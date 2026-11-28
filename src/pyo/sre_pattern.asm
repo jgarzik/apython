@@ -968,9 +968,8 @@ DEF_FUNC sre_pattern_sub_method, SUB_FRAME
     lea rcx, [rel method_type]
     cmp rax, rcx
     je .sub_is_callable
-    lea rcx, [rel builtin_func_type]
-    cmp rax, rcx
-    je .sub_is_callable
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
+    jnz .sub_is_callable
     lea rcx, [rel type_type]
     cmp rax, rcx
     je .sub_is_callable
@@ -1572,9 +1571,8 @@ DEF_FUNC sre_pattern_subn_method, SN_FRAME
     lea rcx, [rel method_type]
     cmp rax, rcx
     je .subn_is_callable
-    lea rcx, [rel builtin_func_type]
-    cmp rax, rcx
-    je .subn_is_callable
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
+    jnz .subn_is_callable
     lea rcx, [rel type_type]
     cmp rax, rcx
     je .subn_is_callable

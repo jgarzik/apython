@@ -395,9 +395,8 @@ DEF_FUNC super_lookup, SL_FRAME
     lea rdx, [rel func_type]
     cmp rcx, rdx
     je .sl_bind_obj
-    lea rdx, [rel builtin_func_type]
-    cmp rcx, rdx
-    je .sl_bind_obj
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
+    jnz .sl_bind_obj
 
 .sl_plain:
     mov rax, [rbp - SL_ATTR]

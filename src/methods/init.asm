@@ -2174,6 +2174,27 @@ DEF_FUNC methods_init
     mov rdi, rax
     call type_stamp_methods
 
+    ;; --- method_descriptor_type & wrapper_descriptor_type ---
+    call dict_new
+    mov rbx, rax
+    ADD_FN mn___call__, builtin_func_dunder_call
+    ADD_FN_N mn___reduce__, builtin_func_reduce, 1, 1
+    extern method_descriptor_type
+    lea rax, [rel method_descriptor_type]
+    mov [rax + PyTypeObject.tp_dict], rbx
+    mov rdi, rax
+    call type_stamp_methods
+
+    call dict_new
+    mov rbx, rax
+    ADD_FN mn___call__, builtin_func_dunder_call
+    ADD_FN_N mn___reduce__, builtin_func_reduce, 1, 1
+    extern wrapper_descriptor_type
+    lea rax, [rel wrapper_descriptor_type]
+    mov [rax + PyTypeObject.tp_dict], rbx
+    mov rdi, rax
+    call type_stamp_methods
+
     ;; --- int, complex and float, registered in init_num.asm ---
     ;; Numeric method bodies live in src/methods/num.asm, and their tp_dict
     ;; registration lives beside them in init_num.asm.

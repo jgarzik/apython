@@ -597,9 +597,8 @@ DEF_FUNC_LOCAL instance_repr_inner, IR_FRAME
     cmp edx, TAG_PTR
     jne .ir_call_dunder
     mov rcx, [rax + PyObject.ob_type]
-    lea r8, [rel builtin_func_type]
-    cmp rcx, r8
-    jne .ir_drop_call
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
+    jz .ir_drop_call
     mov rcx, [rax + PyBuiltinObject.func_ptr]
     lea r8, [rel object_method_repr]
     cmp rcx, r8
@@ -842,9 +841,8 @@ DEF_FUNC_LOCAL instance_str_inner, IS_FRAME
     cmp edx, TAG_PTR
     jne .is_call_dunder
     mov rcx, [rax + PyObject.ob_type]
-    lea r8, [rel builtin_func_type]
-    cmp rcx, r8
-    jne .is_drop_call
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
+    jz .is_drop_call
     mov rcx, [rax + PyBuiltinObject.func_ptr]
     lea r8, [rel object_method_str]
     cmp rcx, r8
@@ -1710,10 +1708,8 @@ DEF_FUNC type_call
     cmp rax, rdx
     je .init_have_callable
 
-    extern builtin_func_type
-    lea rdx, [rel builtin_func_type]
-    cmp rax, rdx
-    jne .init_ask_type_get
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
+    jz .init_ask_type_get
     mov qword [rbp - TC_NO_SELF], 1     ; either way, no manual prepend
     mov rdi, rbx
     xor esi, esi                        ; the receiver check is type_call's own

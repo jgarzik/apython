@@ -149,9 +149,8 @@ DEF_FUNC instance_getattr, IGA_FRAME
     cmp edx, TAG_PTR
     jne .iga_default
     mov rcx, [rax + PyObject.ob_type]
-    lea r8, [rel builtin_func_type]
-    cmp rcx, r8
-    jne .iga_drop_call
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
+    jz .iga_drop_call
     extern object_method_getattribute
     lea r8, [rel object_method_getattribute]
     cmp [rax + PyBuiltinObject.func_ptr], r8
@@ -546,9 +545,8 @@ DEF_FUNC type_refresh_attr_flags
     cmp edx, TAG_PTR
     jne .trg_clear
     mov rcx, [rax + PyObject.ob_type]
-    lea r8, [rel builtin_func_type]
-    cmp rcx, r8
-    jne .trg_drop_set
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
+    jz .trg_drop_set
     lea r8, [rel object_method_getattribute]
     cmp [rax + PyBuiltinObject.func_ptr], r8
     jne .trg_drop_set
@@ -1149,10 +1147,8 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     cmp edx, TAG_PTR
     jne .base_getattr_done
     mov rcx, [rax + PyObject.ob_type]
-    extern builtin_func_type
-    lea rdx, [rel builtin_func_type]
-    cmp rcx, rdx
-    jne .base_getattr_ptr
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
+    jz .base_getattr_ptr
     mov rdi, rax
     mov rsi, rbx
     push rax

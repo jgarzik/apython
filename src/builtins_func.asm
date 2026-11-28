@@ -35,6 +35,8 @@ extern bko_wrapper_names
 extern builtin_func_new
 extern builtin_func_repr_unknown_str
 extern builtin_func_type
+extern method_descriptor_type
+extern wrapper_descriptor_type
 extern exc_TypeError_type
 extern none_singleton
 extern obj_decref
@@ -524,6 +526,17 @@ DEF_FUNC type_stamp_methods, TSM_FRAME
     mov rcx, [rbp - TSM_TYPE]
     mov [rdx + PyBuiltinObject.func_owner], rcx
     mov [rdx + PyBuiltinObject.func_kind], rax
+    cmp rax, BUILTIN_KIND_METHOD
+    jne .tsm_chk_wrap
+    lea r9, [rel method_descriptor_type]
+    mov [rdx + PyObject.ob_type], r9
+    jmp .tsm_typed
+.tsm_chk_wrap:
+    cmp rax, BUILTIN_KIND_WRAPPER
+    jne .tsm_typed
+    lea r9, [rel wrapper_descriptor_type]
+    mov [rdx + PyObject.ob_type], r9
+.tsm_typed:
     pop r8
     pop rcx
     mov r12, [rbx + PyDictObject.entries]
