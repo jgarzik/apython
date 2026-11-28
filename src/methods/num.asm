@@ -42,7 +42,7 @@ section .text
 ;; ############################################################################
 
 ;; ============================================================================
-;; HELPER: int_method_self_to_i64
+;; HELPER: int_method_self_to_i64(rdi = args) -> rax = raw i64, or -1 on error
 ;; Extract raw i64 from self, handling both SmallInt and heap int (subclasses).
 ;; Input: rdi = args pointer (args[0] = self)
 ;; Output: rax = raw i64
@@ -410,6 +410,7 @@ DEF_FUNC_LOCAL itb_order_from_str, OFS_FRAME
     ret
 END_FUNC itb_order_from_str
 
+;; int_method_to_bytes(rdi = args, rsi = nargs) -> rax = bytes Value, or 0 on error
 DEF_FUNC int_method_to_bytes, ITB_FRAME
     push rbx
     push r12
@@ -1181,6 +1182,7 @@ DEF_FUNC_BARE float_self_bits
     ret
 END_FUNC float_self_bits
 
+;; float_method_conjugate(rdi = args, rsi = nargs) -> rax = float Value
 DEF_FUNC_BARE float_method_conjugate
     mov rdi, [rdi]              ; args[0] = self
     call float_self_bits        ; a subclass instance is a pointer, not an
@@ -2201,7 +2203,7 @@ END_FUNC complex_method_getnewargs
 ;; than through the dunder, so there is no recursion to worry about.
 ;; ============================================================================
 
-;; int.__round__(self[, ndigits]) and float.__round__(self[, ndigits])
+;; int_method_round(rdi = args, rsi = nargs) -> rax = rounded Value, or 0 on error
 global int_method_round
 DEF_FUNC_BARE int_method_round
     extern builtin_round_fn
@@ -2326,6 +2328,7 @@ DEF_FUNC float_method_floor
     jmp float_method_to_int
 END_FUNC float_method_floor
 
+;; float_method_ceil(rdi = args, rsi = nargs) -> rax = int Value, or 0 on error
 global float_method_ceil
 DEF_FUNC float_method_ceil
     mov rdi, [rdi]

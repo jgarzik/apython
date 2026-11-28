@@ -900,6 +900,7 @@ DEF_FUNC_BARE trn_encode_cp
 END_FUNC trn_encode_cp
 
 ;; ============================================================================
+;; str_method_translate(rdi = args, rsi = nargs) -> rax = new str Value
 ;; Fails: 0
 TRN_SELF  equ 8
 TRN_TAB   equ 16
@@ -1672,6 +1673,8 @@ DEF_FUNC_LOCAL smt_set_too_many, STM_FRAME
     ret
 END_FUNC smt_set_too_many
 
+;; ============================================================================
+;; str_method_removeprefix(rdi = args, rsi = nargs) -> rax = str Value
 ;; args[0]=self, args[1]=prefix
 ;; If self starts with prefix, return self[len(prefix):], else return self.
 ;; Fails: 0
@@ -2255,6 +2258,7 @@ END_FUNC str_method_encode
 ;; ============================================================================
 ;; str_set_encode_error(rdi = the code point, rsi = its code-point position,
 ;;                        rdx = the codec's name, ecx = the range limit)
+;;   -> rax = 0 (sets UnicodeEncodeError)
 ;;
 ;; "'latin-1' codec can't encode character 'ሴ' in position 1: ordinal not
 ;; in range(256)" -- CPython's wording, built here for the same reason
@@ -2367,6 +2371,7 @@ END_FUNC str_set_encode_error
 ;; ============================================================================
 ;; se_report_unencodable(rdi = the str, rsi = the byte offset of the lead
 ;;                       byte, rdx = the range limit, rcx = the codec's name)
+;;   -> rax = 0 (sets UnicodeEncodeError)
 ;;
 ;; CPython hands its error handler a SPAN of consecutive unencodable
 ;; characters and words the strict message from it: one character is
@@ -2510,6 +2515,7 @@ END_FUNC se_decode_at
 ;; ============================================================================
 ;; str_set_encode_range(rdi = first position, rsi = last position,
 ;;                        rdx = the codec's name, rcx = the range limit)
+;;   -> rax = 0 (sets UnicodeEncodeError)
 ;;
 ;; "'ascii' codec can't encode characters in position 0-3: ordinal not in
 ;; range(128)" -- the plural form, for a run of more than one.

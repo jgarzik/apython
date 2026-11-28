@@ -324,7 +324,7 @@ section .text
 ;; Creates a builtin func wrapper and stores it in the dict.
 ;; ============================================================================
 ;; ============================================================================
-;; dict_add_none(rdi = a dict, rsi = a name C string)
+;; dict_add_none(rdi = dict, rsi = name_cstr) -> void
 ;;
 ;; Stores None under the name.  `__hash__ = None` is how a type says it is
 ;; unhashable, and the stdlib asks by name: list.__hash__ is None decides
@@ -352,6 +352,7 @@ DEF_FUNC_LOCAL dict_add_none, DAN_FRAME
     ret
 END_FUNC dict_add_none
 
+;; dict_add_builtin_func(rdi = dict, rsi = name_cstr, rdx = func_ptr) -> void
 DEF_FUNC dict_add_builtin_func, 8            ; 3 pushes, so rsp is 16-aligned
     push rbx
     push r12
@@ -398,7 +399,7 @@ END_FUNC dict_add_builtin_func
 
 ;; ============================================================================
 ;; HELPER: dict_add_getset(rdi = dict, rsi = name_cstr, rdx = getter,
-;;                         rcx = setter or 0)
+;;                         rcx = setter or 0) -> void
 ;;
 ;; A named pair of C accessors in a type's dict -- CPython's PyGetSetDef.  This
 ;; is what makes `int.real` answer a descriptor instead of raising, and what
@@ -500,7 +501,7 @@ END_FUNC dict_add_getattr
 
 ;; ============================================================================
 ;; HELPER: add_method_to_dict_checked(dict, name_cstr, func_ptr, min_args, max_args)
-;; rdi=dict, rsi=name_cstr, rdx=func_ptr, rcx=min_args, r8=max_args
+;; rdi=dict, rsi=name_cstr, rdx=func_ptr, rcx=min_args, r8=max_args -> void
 ;; Like dict_add_builtin_func but sets arg count bounds.
 ;; ============================================================================
 extern builtin_func_new_checked
@@ -553,7 +554,7 @@ DEF_FUNC add_method_to_dict_checked, 8            ; 3 pushes, so rsp is 16-align
 END_FUNC add_method_to_dict_checked
 
 ;; ============================================================================
-;; add_staticmethod(rdi = type dict, rsi = name cstr, rdx = function)
+;; add_staticmethod(rdi = type dict, rsi = name cstr, rdx = function) -> void
 ;;
 ;; A staticmethod is what keeps maketrans from being handed a self it does not
 ;; want: bytes.maketrans(a, b) and b"".maketrans(a, b) must both see exactly
@@ -611,7 +612,7 @@ DEF_FUNC_LOCAL add_staticmethod, ASM_FRAME
     ret
 END_FUNC add_staticmethod
 
-;; add_new_staticmethod(rdi = type dict, rsi = function) -- register `function`
+;; add_new_staticmethod(rdi = type dict, rsi = function) -> void; register `function`
 ;; as the type's __new__, wrapped so it is not bound to the instance.
 extern staticmethod_construct
 extern staticmethod_type
@@ -665,7 +666,7 @@ DEF_FUNC add_new_staticmethod, 8            ; 3 pushes, so rsp is 16-aligned
     ret
 END_FUNC add_new_staticmethod
 
-;; add_class_getitem(rdi = type dict)
+;; add_class_getitem(rdi = type dict) -> void
 ;; PEP 585: list[int] and friends.  The __class_getitem__ path in
 ;; op_binary_subscr is already wired for type objects; what was missing was an
 ;; entry to find.  _collections_abc takes GenericAlias from `type(list[int])`.
@@ -713,7 +714,7 @@ END_FUNC add_class_getitem
 ;; Populate tp_dict for str_type, list_type, dict_type
 ;; ============================================================================
 ;; ============================================================================
-;; set_add_shared_methods(rdi = a dict)
+;; set_add_shared_methods(rdi = dict) -> void
 ;;
 ;; The methods set and frozenset genuinely share: the ones that only read.
 ;;
@@ -767,7 +768,7 @@ DEF_FUNC_LOCAL set_add_shared_methods, SASM_FRAME
 END_FUNC set_add_shared_methods
 
 ;; ============================================================================
-;; set_add_operator_methods(rdi = a dict, rsi = the ten function pointers)
+;; set_add_operator_methods(rdi = dict, rsi = fn_ptrs[10]) -> void
 ;; The eight set operators plus __len__ and __iter__, registered into one
 ;; type's dict from that type's own bodies.  CPython's frozenset really does carry the reflected four as
 ;; well: hasattr(frozenset, '__rsub__') is True there, and
@@ -803,6 +804,7 @@ END_FUNC set_add_operator_methods
 ;; bounds.  A classmethod took none, so `float.fromhex()` reached an
 ;; implementation that reads args[1] and read past the array.
 
+;; methods_init() -> void (populates builtin types' tp_dict)
 DEF_FUNC methods_init
     push rbx
     push r12

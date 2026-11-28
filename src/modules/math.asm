@@ -701,6 +701,7 @@ END_FUNC math_%1
 MATH_ROUNDER floor, floor, mm_d_floor
 MATH_ROUNDER ceil,  ceil,  mm_d_ceil
 
+;; math_trunc(rdi=args, rsi=nargs) -> rax=Value (0 on error)
 ;; trunc is the same shape without the float fallback: CPython answers a
 ;; TypeError naming __trunc__ for anything that is neither a float nor an int
 ;; nor defines it, rather than coercing.
@@ -880,6 +881,7 @@ MATH_SCALE radians, mm_v_deg2rad
 ;; The integer functions.  All of them are mpz-backed, because their whole
 ;; point is exactness -- math.gcd(2**100, 2**60) has no double in it anywhere.
 ;;
+;; math_index(rdi=Value) -> rax=PyIntObject* (0 if non-int), ecx=owned
 ;; math_index turns a Value into a PyIntObject with a live mpz, and says
 ;; whether the caller has to release it: an int IMMEDIATE has no PyIntObject
 ;; at all, so one is made for it.
@@ -948,7 +950,7 @@ DEF_FUNC_LOCAL math_new_mpz, 8            ; 1 pushes, so rsp is 16-aligned
     ret
 END_FUNC math_new_mpz
 
-;; math_drop_temp(rdi = the PyIntObject, rsi = the owned flag)
+;; math_drop_temp(rdi = the PyIntObject, rsi = the owned flag) -> void
 DEF_FUNC_LOCAL math_drop_temp
     test rsi, rsi
     jz .mdt_done
@@ -1649,6 +1651,7 @@ DEF_FUNC math_bind_kw_named, MBK_FRAME
 END_FUNC math_bind_kw_named
 
 ;; ============================================================================
+;; math_prod(rdi=args, rsi=nargs) -> rax=Value (0 on error)
 ;; math.prod(iterable, *, start=1)
 ;;
 ;; Exact for integers, because it multiplies through the ordinary binary
@@ -1769,6 +1772,7 @@ DEF_FUNC math_prod, MPR_FRAME
 END_FUNC math_prod
 
 ;; ============================================================================
+;; math_isclose(rdi=args, rsi=nargs) -> rax=bool Value (0 on error)
 ;; math.isclose(a, b, *, rel_tol=1e-09, abs_tol=0.0)
 ;; PEP 485's definition, including the identity and infinity short-circuits.
 ;; ============================================================================
@@ -2255,6 +2259,7 @@ DEF_FUNC_LOCAL mlg_natural_log, MNL_FRAME
     ret
 END_FUNC mlg_natural_log
 
+;; math_log(rdi=args, rsi=nargs) -> rax=float Value (0 on error)
 DEF_FUNC math_log, MLG_FRAME
     cmp rsi, 1
     je .mlg_one
@@ -3357,6 +3362,7 @@ MATH_PREDICATE finite
     call obj_decref
 %endmacro
 
+;; math_module_create() -> rax=PyModuleObject*
 MMC_FRAME equ 8             ; + 3 pushes = 32, 16-aligned
 DEF_FUNC math_module_create, MMC_FRAME
     push rbx

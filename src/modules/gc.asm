@@ -100,6 +100,7 @@ DEF_FUNC gc_mod_collect, GMCF_FRAME
 END_FUNC gc_mod_collect
 
 ;; ============================================================================
+;; gc_mod_enable(rdi = args, rsi = nargs) -> rax = None Value
 ;; enable / disable / isenabled
 ;; ============================================================================
 DEF_FUNC gc_mod_enable
@@ -111,6 +112,7 @@ DEF_FUNC gc_mod_enable
     ret
 END_FUNC gc_mod_enable
 
+;; gc_mod_disable(rdi = args, rsi = nargs) -> rax = None Value
 DEF_FUNC gc_mod_disable
     mov qword [rel gc_enabled], 0
     LOAD_NONE rax
@@ -120,6 +122,7 @@ DEF_FUNC gc_mod_disable
     ret
 END_FUNC gc_mod_disable
 
+;; gc_mod_isenabled(rdi = args, rsi = nargs) -> rax = bool Value
 DEF_FUNC gc_mod_isenabled
     cmp qword [rel gc_enabled], 0
     je .gmi_false
@@ -188,6 +191,7 @@ END_FUNC gm_three
 ; from a pair of counters nothing ever incremented, so they were always 0;
 ; the collector's real ones are gc_gen1_collections and gc_gen2_collections,
 ; which are also what its own thresholds are compared against.
+;; gc_mod_get_count(rdi = args, rsi = nargs) -> rax = 3-tuple Value
 DEF_FUNC gc_mod_get_count
     test rsi, rsi
     jnz .gmgc_args
@@ -206,6 +210,7 @@ DEF_FUNC gc_mod_get_count
     ret
 END_FUNC gc_mod_get_count
 
+;; gc_mod_get_threshold(rdi = args, rsi = nargs) -> rax = 3-tuple Value
 DEF_FUNC gc_mod_get_threshold
     test rsi, rsi
     jnz .gmgt_args
@@ -224,6 +229,7 @@ DEF_FUNC gc_mod_get_threshold
 END_FUNC gc_mod_get_threshold
 
 ;; ============================================================================
+;; gc_mod_set_threshold(rdi = args, rsi = nargs) -> rax = None Value
 ;; set_threshold(gen0[, gen1[, gen2]])
 ;; ============================================================================
 GST_ARGS  equ 8
@@ -473,6 +479,7 @@ DEF_FUNC gc_mod_get_referrers, GGF_FRAME
 END_FUNC gc_mod_get_referrers
 
 ;; ============================================================================
+;; gc_mod_freeze(rdi = args, rsi = nargs) -> rax = None Value
 ;; freeze() / unfreeze() / get_freeze_count()
 ;;
 ;; CPython's permanent generation: freeze() moves everything tracked into a
@@ -497,6 +504,7 @@ DEF_FUNC gc_mod_freeze
     ret
 END_FUNC gc_mod_freeze
 
+;; gc_mod_unfreeze(rdi = args, rsi = nargs) -> rax = None Value
 DEF_FUNC gc_mod_unfreeze
     RET_NONE
     leave
@@ -504,6 +512,7 @@ DEF_FUNC gc_mod_unfreeze
     ret
 END_FUNC gc_mod_unfreeze
 
+;; gc_mod_get_freeze_count(rdi = args, rsi = nargs) -> rax = int Value (0)
 DEF_FUNC gc_mod_get_freeze_count
     xor eax, eax
     RET_TAG_SMALLINT
@@ -571,7 +580,7 @@ DEF_FUNC gc_mod_get_stats, GGS_FRAME
     ret
 END_FUNC gc_mod_get_stats
 
-;; gm_stat_put(rdi = dict, rsi = key cstr, rdx = an int64)
+;; gm_stat_put(rdi = dict, rsi = key cstr, rdx = int64) -> void
 DEF_FUNC_LOCAL gm_stat_put
     push rbx
     push r12
@@ -596,6 +605,7 @@ DEF_FUNC_LOCAL gm_stat_put
 END_FUNC gm_stat_put
 
 ;; ============================================================================
+;; gc_mod_is_tracked(rdi = args, rsi = nargs) -> rax = bool Value
 ;; is_tracked(obj)
 ;;
 ;; An immediate -- an int, a float, None -- is not an object at all here, so
@@ -641,6 +651,7 @@ section .data
 gm_referents_out: dq 0
 section .text
 
+;; gm_visit_append(rdi = visited Value) -> void (appends to ts_gm_referents_out)
 DEF_FUNC_LOCAL gm_visit_append, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
@@ -652,6 +663,7 @@ DEF_FUNC_LOCAL gm_visit_append, 8            ; 1 pushes, so rsp is 16-aligned
     ret
 END_FUNC gm_visit_append
 
+;; gc_mod_get_referents(rdi = args, rsi = nargs) -> rax = list Value
 GGR_LIST  equ 8
 GGR_ARGS  equ 16
 GGR_NARGS equ 24
@@ -709,6 +721,7 @@ DEF_FUNC gc_mod_get_referents, GGR_FRAME
 END_FUNC gc_mod_get_referents
 
 ;; ============================================================================
+;; gc_mod_set_debug(rdi = args, rsi = nargs) -> rax = None Value
 ;; set_debug(flags) / get_debug()
 ;; ============================================================================
 DEF_FUNC gc_mod_set_debug
@@ -734,6 +747,7 @@ DEF_FUNC gc_mod_set_debug
     ret
 END_FUNC gc_mod_set_debug
 
+;; gc_mod_get_debug(rdi = args, rsi = nargs) -> rax = int Value
 DEF_FUNC gc_mod_get_debug
     test rsi, rsi
     jnz .ggd_args
@@ -756,7 +770,7 @@ GMC_NAME  equ 16
 GMC_MOD   equ 24
 GMC_FRAME equ 32            ; + 0 pushes = 32
 
-;; gm_add(rdi = dict, rsi = name cstr, rdx = function)
+;; gm_add(rdi = dict, rsi = name cstr, rdx = function) -> void
 GMA_FUNC  equ 8
 GMA_KEY   equ 16
 GMA_FRAME equ 24            ; + 3 pushes = 48
@@ -790,6 +804,7 @@ DEF_FUNC_LOCAL gm_add, GMA_FRAME
     ret
 END_FUNC gm_add
 
+;; gc_module_create() -> rax = PyModuleObject*
 global gc_module_create
 DEF_FUNC gc_module_create, GMC_FRAME
     call dict_new
@@ -920,7 +935,7 @@ DEF_FUNC gc_module_create, GMC_FRAME
     ret
 END_FUNC gc_module_create
 
-;; gm_add_empty_list(rdi = dict, rsi = name cstr)
+;; gm_add_empty_list(rdi = dict, rsi = name cstr) -> rax = PyListObject* (borrowed)
 GME_LIST  equ 8
 GME_KEY   equ 16
 GME_FRAME equ 32            ; + 2 pushes = 48, 16-aligned
@@ -951,7 +966,7 @@ DEF_FUNC_LOCAL gm_add_empty_list, GME_FRAME
     ret
 END_FUNC gm_add_empty_list
 
-;; gm_add_int(rdi = dict, rsi = name cstr, rdx = value)
+;; gm_add_int(rdi = dict, rsi = name cstr, rdx = value) -> void
 GMI_KEY   equ 8
 GMI_VAL   equ 16
 GMI_FRAME equ 32            ; + 2 pushes = 48

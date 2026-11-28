@@ -189,6 +189,7 @@ DEF_FUNC io_bases1
     ret
 END_FUNC io_bases1
 
+;; io_bases2(rdi = type1, rsi = type2) -> rax = two-element bases tuple
 DEF_FUNC_LOCAL io_bases2
     push rbx
     push r12
@@ -289,6 +290,7 @@ IMC_FRAME equ 40            ; + 3 pushes = 64, 16-aligned
     call obj_decref
 %endmacro
 
+;; io_module_create() -> rax = the _iocore module object
 global io_module_create
 DEF_FUNC io_module_create, IMC_FRAME
     push rbx
@@ -604,6 +606,7 @@ io_numbuf: resb 32
 
 section .text
 
+;; io_set_typename(rdi = exc type, rsi = prefix cstr, rdx = Value) -> rax = 0
 global io_set_typename
 DEF_FUNC io_set_typename, 8            ; 3 pushes, so rsp is 16-aligned
     push rbx
@@ -780,6 +783,7 @@ DEF_FUNC fileio_set_not_readable
     ret
 END_FUNC fileio_set_not_readable
 
+;; fileio_set_not_writable() -> rax = 0 (UnsupportedOperation pending)
 DEF_FUNC fileio_set_not_writable
     mov rdi, [rel io_unsupported_type]
     CSTRING rsi, "File not open for writing"
@@ -962,6 +966,7 @@ FI_FRAME  equ FI_STAT       ; 224, + 0 pushes, 16-aligned
 %%no_mode:
 %endmacro
 
+;; fileio_init_fn(rdi = args, rsi = nargs) -> rax = None (rdx = TAG_PTR) or 0
 DEF_FUNC fileio_init_fn, FI_FRAME
     cmp rsi, 2
     jl .fi_argerr
@@ -1619,6 +1624,7 @@ DEF_FUNC_LOCAL fileio_readall_impl, FRA_FRAME
     ret
 END_FUNC fileio_readall_impl
 
+;; fileio_readall_fn(rdi = args, rsi = nargs) -> rax = bytes (rdx = TAG_PTR) or 0
 DEF_FUNC fileio_readall_fn
     test rsi, rsi
     jz .fral_argerr
@@ -1899,6 +1905,7 @@ DEF_FUNC fileio_seek_fn, FS_FRAME
     ret
 END_FUNC fileio_seek_fn
 
+;; fileio_tell_fn(rdi = args, rsi = nargs) -> rax = int Value or 0
 DEF_FUNC fileio_tell_fn
     test rsi, rsi
     jz .ft_argerr
@@ -2024,6 +2031,7 @@ END_FUNC fileio_truncate_fn
 
 ;; ============================================================================
 ;; FileIO.close(), and the predicates
+;; fileio_close_fn(rdi = args, rsi = nargs) -> rax = None (rdx = TAG_PTR) or 0
 ;;
 ;; close() is idempotent, which the buffered layer relies on: it closes the
 ;; raw file in its own close() and again in __del__.
@@ -2062,6 +2070,7 @@ DEF_FUNC fileio_close_fn, FC_FRAME
 END_FUNC fileio_close_fn
 
 
+;; fileio_flush_fn(rdi = args, rsi = nargs) -> rax = None (rdx = TAG_PTR) or 0
 ;; flush() on a raw file has nothing to flush -- there is no buffer -- but it
 ;; still has to exist and still has to refuse a closed file: every buffered
 ;; layer above calls it on the way down.
@@ -2086,6 +2095,7 @@ DEF_FUNC fileio_flush_fn
     ret
 END_FUNC fileio_flush_fn
 
+;; bytesio_flush_fn(rdi = args, rsi = nargs) -> rax = None (rdx = TAG_PTR) or 0
 DEF_FUNC bytesio_flush_fn
     test rsi, rsi
     jz .bfl_argerr
@@ -2107,6 +2117,7 @@ DEF_FUNC bytesio_flush_fn
     ret
 END_FUNC bytesio_flush_fn
 
+;; fileio_fileno_fn(rdi = args, rsi = nargs) -> rax = fd int Value or 0
 DEF_FUNC fileio_fileno_fn
     test rsi, rsi
     jz .ffn_argerr
@@ -2126,6 +2137,7 @@ DEF_FUNC fileio_fileno_fn
     ret
 END_FUNC fileio_fileno_fn
 
+;; fileio_isatty_fn(rdi = args, rsi = nargs) -> rax = bool (rdx = TAG_PTR) or 0
 FIT_BUF   equ 80            ; struct termios is 60 bytes
 FIT_FRAME equ 80            ; + 0 pushes = 80
 
@@ -2190,6 +2202,7 @@ END_FUNC %1
 FIO_PREDICATE fileio_readable_fn, FIO_READABLE, "readable() takes no arguments"
 FIO_PREDICATE fileio_writable_fn, FIO_WRITABLE, "writable() takes no arguments"
 
+;; fileio_seekable_fn(rdi = args, rsi = nargs) -> rax = bool (rdx = TAG_PTR) or 0
 ;; seekable() costs one lseek, and the answer is remembered: a pipe is asked
 ;; on every buffered read otherwise, and each ask is a failing syscall.
 DEF_FUNC fileio_seekable_fn
@@ -2238,6 +2251,7 @@ DEF_FUNC fileio_seekable_fn
 END_FUNC fileio_seekable_fn
 
 ;; ============================================================================
+;; fileio_enter_fn(rdi = args, rsi = nargs) -> rax = self (rdx = TAG_PTR) or 0
 ;; The context manager, which is how nearly every open() in real code is
 ;; written.  __exit__ closes and swallows nothing.
 ;; ============================================================================
@@ -2260,6 +2274,7 @@ DEF_FUNC fileio_enter_fn
     ret
 END_FUNC fileio_enter_fn
 
+;; fileio_exit_fn(rdi = args, rsi = nargs) -> rax = None (rdx = TAG_PTR) or 0
 DEF_FUNC fileio_exit_fn
     test rsi, rsi
     jz .fex_argerr
@@ -2276,6 +2291,7 @@ DEF_FUNC fileio_exit_fn
 END_FUNC fileio_exit_fn
 
 ;; ============================================================================
+;; fileio_repr_fn(rdi = args, rsi = nargs) -> rax = str (rdx = TAG_PTR) or 0
 ;; repr(FileIO), which CPython prints with the name as given -- a path stays
 ;; quoted, an adopted descriptor stays a number.
 ;; ============================================================================
@@ -2461,6 +2477,7 @@ io_bytesio_type: dq 0
 
 section .text
 
+;; fileio_mode_get_fn(rdi = args, rsi = nargs) -> rax = str (rdx = TAG_PTR) or 0
 ;; mode and closed are read-only attributes in CPython, so they are properties
 ;; here too rather than dict entries -- see io_add_property.
 DEF_FUNC fileio_mode_get_fn
@@ -2479,6 +2496,7 @@ DEF_FUNC fileio_mode_get_fn
     ret
 END_FUNC fileio_mode_get_fn
 
+;; fileio_closed_get_fn(rdi = args, rsi = nargs) -> rax = bool (rdx = TAG_PTR) or 0
 DEF_FUNC fileio_closed_get_fn
     test rsi, rsi
     jz .fcg_argerr
@@ -2504,6 +2522,7 @@ END_FUNC fileio_closed_get_fn
 
 
 ;; ============================================================================
+;; fileio_traverse(rdi = self, r14 = visitor) -> rax = 0
 ;; fileio_traverse / fileio_clear -- and the same pair for BytesIO below.
 ;;
 ;; The generic instance_traverse walks every word from the dict slot to
@@ -2531,6 +2550,7 @@ DEF_FUNC fileio_traverse, 8        ; rsp 16-aligned at the call the macros below
     ret
 END_FUNC fileio_traverse
 
+;; fileio_clear(rdi = self) -> rax = 0
 DEF_FUNC fileio_clear, 8            ; 1 push, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
@@ -2558,6 +2578,7 @@ DEF_FUNC fileio_clear, 8            ; 1 push, so rsp is 16-aligned
     ret
 END_FUNC fileio_clear
 
+;; fileio_dealloc(rdi = self) -> void (closes fd, clears fields, tail-calls base)
 DEF_FUNC_LOCAL fileio_dealloc, 8            ; 1 push, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
@@ -2598,7 +2619,7 @@ DEF_FUNC_LOCAL fileio_dealloc, 8            ; 1 push, so rsp is 16-aligned
 END_FUNC fileio_dealloc
 
 ;; ============================================================================
-;; io_add_method(rdi = namespace dict, rsi = name cstr, rdx = implementation)
+;; io_add_method(rdi = namespace dict, rsi = name cstr, rdx = fn) -> void
 ;; ============================================================================
 IAM_NS    equ 8
 IAM_KEY   equ 16
@@ -2777,7 +2798,7 @@ END_FUNC iobase_exit_fn
 %endmacro
 
 ;; ============================================================================
-;; io_add_property(rdi = namespace, rsi = name cstr, rdx = getter)
+;; io_add_property(rdi = namespace, rsi = name cstr, rdx = getter) -> void
 ;;
 ;; A read-only attribute has to be a descriptor, not a dict entry: `closed`
 ;; is computed from the flags, and an entry would let a caller assign to it

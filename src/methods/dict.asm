@@ -1060,6 +1060,7 @@ section .text
 ;; dict's subscript dunders, which lived in methods/object.asm
 ;; ============================================================================
 
+;; dict_dunder_getitem(rdi = args, rsi = nargs) -> rax = item Value, or 0 on error
 DEF_FUNC_BARE dict_dunder_getitem
     REQUIRE_SELF_BARE dict_type, "__getitem__"
     ; The same guards its two siblings carry.  builtin_func_call validates
@@ -1087,6 +1088,7 @@ DEF_FUNC_BARE dict_dunder_getitem
     ret
 END_FUNC dict_dunder_getitem
 
+;; dict_dunder_setitem(rdi = args, rsi = nargs) -> rax = None Value, or 0 on error
 DEF_FUNC dict_dunder_setitem
     REQUIRE_SELF dict_type, "__setitem__"
     cmp rsi, 3
@@ -1117,6 +1119,7 @@ DEF_FUNC dict_dunder_setitem
     ret
 END_FUNC dict_dunder_setitem
 
+;; dict_dunder_delitem(rdi = args, rsi = nargs) -> rax = None Value, or 0 on error
 DEF_FUNC dict_dunder_delitem
     REQUIRE_SELF dict_type, "__delitem__"
     cmp rsi, 2

@@ -726,6 +726,7 @@ DEF_FUNC_LOCAL str_startswith_one, AFF_FRAME3
     ret
 END_FUNC str_startswith_one
 
+;; str_method_startswith(rdi = args, rsi = nargs) -> rax = bool Value, or 0 on error
 DEF_FUNC_BARE str_method_startswith
     lea rdx, [rel str_startswith_one]
     lea rcx, [rel sad_msg_startswith]
@@ -842,6 +843,7 @@ DEF_FUNC_LOCAL str_endswith_one, AFF_FRAME
     ret
 END_FUNC str_endswith_one
 
+;; str_method_endswith(rdi = args, rsi = nargs) -> rax = bool Value, or 0 on error
 DEF_FUNC_BARE str_method_endswith
     lea rdx, [rel str_endswith_one]
     lea rcx, [rel sad_msg_endswith]
@@ -952,6 +954,7 @@ DEF_FUNC str_find_impl, FND_FRAME
     ret
 END_FUNC str_find_impl
 
+;; str_method_find(rdi = args, rsi = nargs) -> rax = int Value, or 0 on error
 DEF_FUNC_BARE str_method_find
     xor edx, edx
     jmp str_find_impl
@@ -1955,6 +1958,7 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
     ret
 END_FUNC str_split_impl
 
+;; str_method_split(rdi = args, rsi = nargs) -> rax = list Value, or 0 on error
 DEF_FUNC_BARE str_method_split
     xor edx, edx                ; scan from the left
     jmp str_split_impl
@@ -1962,7 +1966,7 @@ END_FUNC str_method_split
 
 
 ;; ============================================================================
-;; fmtbuf_append(rdi = &{buf, used, cap}, rsi = data, rdx = length)
+;; fmtbuf_append(rdi = &{buf, used, cap}, rsi = data, rdx = length) -> void
 ;; ============================================================================
 DEF_FUNC_LOCAL fmtbuf_append, 8            ; 3 pushes, so rsp is 16-aligned
     push rbx

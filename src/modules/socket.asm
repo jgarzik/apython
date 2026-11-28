@@ -169,6 +169,7 @@ DEF_FUNC_LOCAL sk_bytes_arg
     ret
 END_FUNC sk_bytes_arg
 
+;; sk_wbuf_arg(rdi=Value) -> rax=writable data ptr, r10=length
 ;; Fails: 0?
 DEF_FUNC_LOCAL sk_wbuf_arg, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
@@ -257,6 +258,7 @@ DEF_FUNC sock_socket_fn, 16
 END_FUNC sock_socket_fn
 
 ;; ============================================================================
+;; sock_close_fn(rdi=args, rsi=nargs) -> rax=None (0 on error)
 ;; _socketcore.close(fd) / dup(fd)
 ;; ============================================================================
 DEF_FUNC sock_close_fn, 16
@@ -279,6 +281,7 @@ DEF_FUNC sock_close_fn, 16
     ret
 END_FUNC sock_close_fn
 
+;; sock_dup_fn(rdi=args, rsi=nargs) -> rax=int fd Value (0 on error)
 DEF_FUNC sock_dup_fn, 16
     test rsi, rsi
     jz .sd_args
@@ -300,6 +303,7 @@ DEF_FUNC sock_dup_fn, 16
 END_FUNC sock_dup_fn
 
 ;; ============================================================================
+;; sock_addr_setup() -> void (unused stub)
 ;; bind(fd, addr) / connect(fd, addr) / connect_ex(fd, addr)
 ;;
 ;; connect_ex answers the errno rather than raising it: that is the whole
@@ -372,6 +376,7 @@ DEF_FUNC_LOCAL sock_bind_like, SBL_FRAME
     ret
 END_FUNC sock_bind_like
 
+;; sock_bind_fn(rdi=args, rsi=nargs) -> rax=None (0 on error)
 DEF_FUNC sock_bind_fn, 16
     cmp rsi, 2
     jl .sb_args
@@ -390,6 +395,7 @@ DEF_FUNC sock_bind_fn, 16
     ret
 END_FUNC sock_bind_fn
 
+;; sock_connect_fn(rdi=args, rsi=nargs) -> rax=None (0 on error)
 DEF_FUNC sock_connect_fn, 16
     cmp rsi, 2
     jl .sn_args
@@ -408,6 +414,7 @@ DEF_FUNC sock_connect_fn, 16
     ret
 END_FUNC sock_connect_fn
 
+;; sock_connect_ex_fn(rdi=args, rsi=nargs) -> rax=int errno Value (0 on error)
 DEF_FUNC sock_connect_ex_fn, 16
     cmp rsi, 2
     jl .sx_args
@@ -431,6 +438,7 @@ DEF_FUNC sock_connect_ex_fn, 16
 END_FUNC sock_connect_ex_fn
 
 ;; ============================================================================
+;; sock_listen_fn(rdi=args, rsi=nargs) -> rax=None (0 on error)
 ;; listen(fd, backlog) / shutdown(fd, how)
 ;; ============================================================================
 DEF_FUNC sock_listen_fn, 8         ; lint: pushes=1 -- the `push rbx` below sits after the
@@ -470,6 +478,7 @@ DEF_FUNC sock_listen_fn, 8         ; lint: pushes=1 -- the `push rbx` below sits
     ret
 END_FUNC sock_listen_fn
 
+;; sock_shutdown_fn(rdi=args, rsi=nargs) -> rax=None (0 on error)
 DEF_FUNC sock_shutdown_fn, 8         ; lint: pushes=1 -- the `push rbx` below sits after the
                             ; argument test, and lint counts only the pushes before
                             ; the first non-push instruction.  Unannotated it read
@@ -616,6 +625,7 @@ DEF_FUNC_LOCAL sock_name_like, SGN_FRAME
     ret
 END_FUNC sock_name_like
 
+;; sock_getsockname_fn(rdi=args, rsi=nargs) -> rax=addr bytes (0 on error)
 DEF_FUNC sock_getsockname_fn, 16
     test rsi, rsi
     jz .sgn_args
@@ -629,6 +639,7 @@ DEF_FUNC sock_getsockname_fn, 16
     ret
 END_FUNC sock_getsockname_fn
 
+;; sock_getpeername_fn(rdi=args, rsi=nargs) -> rax=addr bytes (0 on error)
 DEF_FUNC sock_getpeername_fn, 16
     test rsi, rsi
     jz .sgp_args
@@ -816,6 +827,7 @@ DEF_FUNC_LOCAL sock_recv_common, SRC_FRAME
     ret
 END_FUNC sock_recv_common
 
+;; sock_recv_fn(rdi=args, rsi=nargs) -> rax=bytes (0 on error)
 DEF_FUNC sock_recv_fn, 16
     cmp rsi, 3
     jl .sr_args
@@ -991,6 +1003,7 @@ DEF_FUNC sock_sendmsg_fn, SMG_FRAME
     ret
 END_FUNC sock_sendmsg_fn
 
+;; sock_recvfrom_fn(rdi=args, rsi=nargs) -> rax=(bytes, addr_bytes) (0 on error)
 ;; recvfrom needs the address the datagram came from, so it repeats the body
 ;; with the two extra syscall arguments filled in.
 SRF_FD    equ 8
@@ -1245,6 +1258,7 @@ DEF_FUNC sock_setsockopt_fn, SSO_FRAME
     ret
 END_FUNC sock_setsockopt_fn
 
+;; sock_getsockopt_fn(rdi=args, rsi=nargs) -> rax=bytes (0 on error)
 SGO_FD    equ 8
 SGO_LEVEL equ 16
 SGO_NAME  equ 24
@@ -1371,6 +1385,7 @@ DEF_FUNC sock_socketpair_fn, 24
 END_FUNC sock_socketpair_fn
 
 ;; ============================================================================
+;; sock_set_blocking_fn(rdi=args, rsi=nargs) -> rax=None (0 on error)
 ;; set_blocking(fd, flag) / get_blocking(fd) -- O_NONBLOCK through fcntl,
 ;; which is where a socket's blocking mode actually lives.
 ;; ============================================================================
@@ -1425,6 +1440,7 @@ DEF_FUNC sock_set_blocking_fn, 32
     ret
 END_FUNC sock_set_blocking_fn
 
+;; sock_get_blocking_fn(rdi=args, rsi=nargs) -> rax=bool Value (0 on error)
 DEF_FUNC sock_get_blocking_fn, 16
     test rsi, rsi
     jz .gbk_args

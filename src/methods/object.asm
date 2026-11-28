@@ -188,8 +188,8 @@ END_FUNC scalar_dunder_new
 
 ;; ============================================================================
 ;; ============================================================================
-;; builtin_method_format(self, format_spec) -- __format__ for the four types
-;; the spec mini-language knows how to render itself.
+;; builtin_method_format(rdi = args, rsi = nargs) -> rax = str Value
+;; __format__ for the four types the spec mini-language knows how to render.
 ;;
 ;; CPython gives int, float, str and complex a __format__ of their own, and a
 ;; subclass inherits it.  Without one, `class F(float)` inherited OBJECT's,
@@ -228,6 +228,7 @@ DEF_FUNC builtin_method_format
     ret
 END_FUNC builtin_method_format
 
+;; object_method_format(rdi = args, rsi = nargs) -> rax = str Value
 ;; object.__format__(self, format_spec)
 ;;
 ;; An empty spec is str(self); anything else is an error, because object has no
@@ -403,6 +404,7 @@ omr_mod:  db "_reduce", 0
 omr_attr: db "object_reduce_ex", 0
 section .text
 
+;; object_reduce_impl() -> rax = _reduce.object_reduce_ex (borrowed) or 0
 ORI_KEY   equ 8
 ORI_MOD   equ 16
 ORI_FRAME equ 32            ; + 0 pushes = 32
@@ -458,6 +460,7 @@ DEF_FUNC_LOCAL object_reduce_impl, ORI_FRAME
 END_FUNC object_reduce_impl
 
 ;; ============================================================================
+;; object_method_init(rdi = args, rsi = nargs) -> rax = None Value
 ;; Fails: 0
 extern str_from_cstr
 OMI_SELF  equ 8
@@ -533,6 +536,7 @@ DEF_FUNC object_method_str
     ret
 END_FUNC object_method_str
 
+;; object_method_repr(rdi = args, rsi = nargs) -> rax = str Value
 ;; object.__repr__ is the *default* implementation, not a re-dispatch: it
 ;; writes "<module.qualname object at 0x...>" (matching instance_repr_default
 ;; and CPython's object_repr).  Calling obj_repr here would come back through
@@ -1262,6 +1266,7 @@ DEF_FUNC %1_dunder_%2, DB_FRAME
 END_FUNC %1_dunder_%2
 %endmacro
 
+;; dunder_operand_is_str(rdi = Value) -> eax = 1 if str or subclass, else 0
 ;; What str and bytes accept on the other side of their reflected `%`.
 global dunder_operand_is_str
 DEF_FUNC_BARE dunder_operand_is_str
@@ -1283,6 +1288,7 @@ DEF_FUNC_BARE dunder_operand_is_str
     ret
 END_FUNC dunder_operand_is_str
 
+;; dunder_operand_is_bytes(rdi = Value) -> eax = 1 if bytes/bytearray/subclass, else 0
 global dunder_operand_is_bytes
 DEF_FUNC_BARE dunder_operand_is_bytes
     V_TEST_PTR rdi, rax
@@ -1306,6 +1312,7 @@ DEF_FUNC_BARE dunder_operand_is_bytes
     ret
 END_FUNC dunder_operand_is_bytes
 
+;; dunder_operand_any(rdi = Value) -> eax = 1
 ;; Anything at all: the dict and set slots validate both operands themselves
 ;; and decline a pair they do not want with a NULL Value, which
 ;; DEF_DUNDER_BINARY already turns into NotImplemented.
@@ -1336,12 +1343,14 @@ END_FUNC dunder_operand_any
 ;; name must not: CPython's int.__add__(1, 2.5) is NotImplemented, and code
 ;; that dispatches on that answer -- the numeric tower in fractions and
 ;; decimal does -- reads a computed 3.5 as "int handled it".
+;; dunder_operand_is_int(rdi = Value) -> eax = 1 if int or subclass, else 0
 global dunder_operand_is_int
 DEF_FUNC_BARE dunder_operand_is_int
     V_UNPACK rdi, rdx
     jmp int_is_integer
 END_FUNC dunder_operand_is_int
 
+;; dunder_operand_is_real(rdi = Value) -> eax = 1 if int/float or subclass, else 0
 global dunder_operand_is_real
 DEF_FUNC dunder_operand_is_real, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
@@ -1797,6 +1806,7 @@ DEF_DUNDER_UNARY complex, abs, nb_absolute
 ;; rather than registered as builtin_setattr directly so that the day
 ;; __setattr__ becomes a slot, the owner test in type_install_slots has a
 ;; function to recognise.
+;; object_method_setattr(rdi = args, rsi = nargs) -> rax = None Value
 ;; ============================================================================
 global object_method_setattr
 DEF_FUNC_BARE object_method_setattr
@@ -1808,6 +1818,7 @@ DEF_FUNC_BARE object_method_setattr
     jmp object_generic_setattr
 END_FUNC object_method_setattr
 
+;; object_method_delattr(rdi = args, rsi = nargs) -> rax = None Value
 global object_method_delattr
 DEF_FUNC_BARE object_method_delattr
     ; The generic delete, for the same reason as __setattr__ above.  A NULL
@@ -1818,7 +1829,7 @@ END_FUNC object_method_delattr
 
 
 ;; ============================================================================
-;; object_method_getattribute(args, nargs) -- object.__getattribute__(o, name)
+;; object_method_getattribute(rdi = args, rsi = nargs) -> rax = attr Value
 ;;
 ;; The ordinary resolution, with the object's own __getattribute__ NOT run: a
 ;; user's almost always ends in `return object.__getattribute__(self, attr)`,
@@ -2159,6 +2170,7 @@ DEF_DUNDER_BINARY frozenset, rxor, nb_xor,      1, dunder_operand_any
 DEF_DUNDER_BINARY frozenset, or,   nb_or,       0, dunder_operand_any
 DEF_DUNDER_BINARY frozenset, ror,  nb_or,       1, dunder_operand_any
 
+;; int_dunder_bool(rdi = args, rsi = nargs) -> rax = bool Value
 ;; int's nb_bool takes the (payload, tag) pair rather than a Value -- it hands
 ;; the pair straight to int_unwrap -- so it cannot go through the macro.
 ;; Fails: 0
@@ -2378,6 +2390,7 @@ DEF_FUNC object_method_eq
     ret
 END_FUNC object_method_eq
 
+;; object_method_ne(rdi = args, rsi = nargs) -> rax = bool or NotImplemented Value
 ;; __ne__ delegates to the type's own EQ comparison and inverts it, so a class
 ;; that defines only __eq__ still gets a correct !=.
 ;; Fails: 0
@@ -2460,6 +2473,7 @@ DEF_FUNC object_method_ne
     ret
 END_FUNC object_method_ne
 
+;; object_method_hash(rdi = args, rsi = nargs) -> rax = int Value
 ;; object.__hash__(self) -- the address, which is what obj_hash falls back to
 ;; when a type has no tp_hash, reached directly so a heaptype's slot cannot
 ;; bounce back into itself.
@@ -2508,7 +2522,7 @@ extern dict_subscript
 
 
 
-;; generic_method_hash(args, nargs): args[0]=self
+;; generic_method_hash(rdi = args, rsi = nargs) -> rax = int Value (args[0]=self)
 ;; Fails: 0
 DEF_FUNC generic_method_hash
     cmp rsi, 1

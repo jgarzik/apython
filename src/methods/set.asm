@@ -1023,6 +1023,7 @@ DEF_FUNC_LOCAL set_fold, SF_FRAME
     ret
 END_FUNC set_fold
 
+;; set_method_union(rdi = args, rsi = nargs) -> rax = a Value
 ;; The three variadic entry points.  The operators reach the bodies through
 ;; these too, always with exactly two operands, so they cost one jump.
 ;; Fails: 0

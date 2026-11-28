@@ -329,6 +329,7 @@ LS_KEY     equ 56     ; the key callable, or 0
 LS_REV     equ 64     ; reverse=
 LS_EXC     equ 72     ; current_exception on entry
 LS_NK      equ 80     ; keys computed so far; the error path DECREFs them
+;; list_method_sort(rdi = args, rsi = nargs) -> rax = None Value, or 0 on error
 ;; The MergeState sits at the top of the frame, so that adding a scalar slot
 ;; above cannot silently overlap it.
 ;; Fails: 0
@@ -996,6 +997,7 @@ extern tuple_concat
 extern tuple_repeat
 
 
+;; list_dunder_getitem(rdi = args, rsi = nargs) -> rax = item Value, or 0 on error
 DEF_FUNC_BARE list_dunder_getitem
     REQUIRE_SELF_BARE list_type, "__getitem__"
     mov rax, [rdi]          ; self
@@ -1005,7 +1007,7 @@ DEF_FUNC_BARE list_dunder_getitem
 END_FUNC list_dunder_getitem
 
 ;; ============================================================================
-;; list.__setitem__(self, key, value) → calls list_ass_subscript
+;; list_dunder_setitem(rdi = args, rsi = nargs) -> rax = None Value, or 0 on error
 ;; ============================================================================
 extern list_ass_subscript
 DEF_FUNC list_dunder_setitem
@@ -1027,7 +1029,7 @@ DEF_FUNC list_dunder_setitem
 END_FUNC list_dunder_setitem
 
 ;; ============================================================================
-;; list.__delitem__(self, key) → calls list_ass_subscript with NULL value
+;; list_dunder_delitem(rdi = args, rsi = nargs) -> rax = None Value, or 0 on error
 ;; ============================================================================
 DEF_FUNC list_dunder_delitem
     REQUIRE_SELF list_type, "__delitem__"
@@ -1049,7 +1051,7 @@ DEF_FUNC list_dunder_delitem
 END_FUNC list_dunder_delitem
 
 ;; ============================================================================
-;; list.__contains__(self, item) → calls list_contains
+;; list_dunder_contains(rdi = args, rsi = nargs) -> rax = bool Value, or 0 on error
 ;; ============================================================================
 extern list_contains
 DEF_FUNC list_dunder_contains
@@ -1081,7 +1083,7 @@ DEF_FUNC list_dunder_contains
 END_FUNC list_dunder_contains
 
 ;; ============================================================================
-;; list.__len__(self) → returns SmallInt length
+;; list_dunder_len(rdi = args, rsi = nargs) -> rax = int Value, or 0 on error
 ;; ============================================================================
 DEF_FUNC list_dunder_len
     REQUIRE_SELF list_type, "__len__"
@@ -1095,7 +1097,7 @@ DEF_FUNC list_dunder_len
 END_FUNC list_dunder_len
 
 ;; ============================================================================
-;; list.__iadd__(self, other) → calls list_inplace_concat
+;; list_dunder_iadd(rdi = args, rsi = nargs) -> rax = self Value, or 0 on error
 ;; ============================================================================
 extern list_inplace_concat
 DEF_FUNC_BARE list_dunder_iadd

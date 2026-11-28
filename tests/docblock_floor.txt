@@ -3,23 +3,6 @@
 # file goes above its number.  Lower one with
 #   python3 src/compiler/lint.py --record-docblocks
 # in the commit that earns it; a row at zero is dropped.
-src/methods/bytes_str.asm              18
-src/methods/dict.asm                   3
-src/methods/init.asm                   10
-src/methods/list.asm                   7
-src/methods/num.asm                    5
-src/methods/object.asm                 17
-src/methods/set.asm                    1
-src/methods/str.asm                    5
-src/methods/str_parts.asm              5
-src/methods/str_pred.asm               5
-src/methods/tuple.asm                  6
-src/modules/gc.asm                     19
-src/modules/io.asm                     23
-src/modules/io_bytesio.asm             21
-src/modules/math.asm                   7
-src/modules/posix.asm                  22
-src/modules/socket.asm                 16
 src/opcodes/arith.asm                  5
 src/opcodes/async.asm                  5
 src/opcodes/build.asm                  23
