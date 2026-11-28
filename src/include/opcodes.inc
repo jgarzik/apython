@@ -161,14 +161,10 @@ CMP_GE equ 5
 ; apython's own specialized opcodes.
 ;
 ; The interpreter rewrites a generic opcode into one of these on first
-; execution, once it has seen what the site's operands actually are.  They
-; occupy numbers CPython 3.12 leaves unused, they never reach a .pyc -- marshal
-; has no writer -- and op_meta's rows for them stay all-zero, so a specialized
-; opcode must occupy EXACTLY as many bytes as the generic one it replaced.
-;
-; The specialized opcodes that predate this block are still written as bare
-; literals at their handlers; these are named because five new numbers spread
-; across three files is how a wrong one gets introduced.
+; execution once it observes the site's operand types.  They occupy numbers
+; CPython 3.12 leaves unused, never appear in compiled bytecode or .pyc files,
+; and have all-zero op_meta rows, so each specialized opcode must occupy
+; EXACTLY as many bytes as the generic opcode it replaces.
 OP_BINARY_SUBSCR_LIST_INT    equ 235
 OP_BINARY_SUBSCR_TUPLE_INT   equ 236
 OP_STORE_SUBSCR_LIST_INT     equ 237
@@ -185,10 +181,8 @@ MAKE_FUNC_KWDEFAULTS equ 0x02
 MAKE_FUNC_ANNOTATIONS equ 0x04
 MAKE_FUNC_CLOSURE   equ 0x08
 
-; co_flags constants (CPython 3.12).  CO_VARARGS and CO_VARKEYWORDS used to be
-; defined privately in src/pyo/func.asm; the compiler has to set them, and two
-; independent definitions of the same constant is how a silent one-slot argument
-; offset gets introduced.  One definition, here.
+; co_flags constants (CPython 3.12).  Single source of truth shared by the
+; compiler and runtime (src/pyo/func.asm).
 CO_OPTIMIZED        equ 0x01
 CO_NEWLOCALS        equ 0x02
 CO_VARARGS          equ 0x04

@@ -5,9 +5,10 @@
 ; handled, the dispatch loop's published registers, the "pending" words one
 ; call site leaves for the next, the recursion counters, the frame data
 ; stack, the repr and traceback cycle guards, the trace hooks and the asyncio
-; event loop with its backend.  What is shared under the GIL -- the
-; allocator, freelists, the collector's generations, type and inline caches,
-; interned strings, weakref and signal tables -- stays an ordinary global.
+; event loop with its backend.  Process-wide state (protected by leaf locks
+; or atomics) -- the allocator, freelists, the collector's generations, type
+; and inline caches, interned strings, weakref and signal tables -- stays an
+; ordinary global.
 ;
 ; The block is addressed through the gs segment base, which main sets with
 ; arch_prctl(ARCH_SET_GS) before anything reads a field (tstate_install in

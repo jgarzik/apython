@@ -124,7 +124,7 @@ SRE_MATCH_SUCCESS    equ 1
 SRE_MATCH_ERROR      equ -1
 
 ; ============================================================================
-; SRE_PatternObject layout (64 bytes)
+; SRE_PatternObject layout (80 bytes)
 ; ============================================================================
 struc SRE_PatternObject
     .ob_ref_local:  resd 1  ; +0:  owner-local refcount (0xFFFFFFFF=immortal)
@@ -132,22 +132,22 @@ struc SRE_PatternObject
     .ob_tid:        resd 1  ; +8:  owner ts_tid (0=immortal, 0xFFFFFFFF=merged)
     .ob_mutex:      resd 1  ; +12: 32-bit direct futex lock
     .ob_type:       resq 1  ; +16: pointer to type object
-    .pattern:     resq 1  ; +16: pattern string (PyStrObject*)
-    .flags:       resd 1  ; +24: regex flags
-    .groups:      resd 1  ; +28: number of groups
-    .groupindex:  resq 1  ; +32: group name -> index dict (PyDictObject* or NULL)
-    .indexgroup:  resq 1  ; +40: index -> group name tuple (PyTupleObject* or NULL)
-    .code:        resq 1  ; +48: u32* compiled pattern code
-    .code_len:    resq 1  ; +56: number of u32 code words
+    .pattern:     resq 1  ; +24: pattern string (PyStrObject*)
+    .flags:       resd 1  ; +32: regex flags
+    .groups:      resd 1  ; +36: number of groups
+    .groupindex:  resq 1  ; +40: group name -> index dict (PyDictObject* or NULL)
+    .indexgroup:  resq 1  ; +48: index -> group name tuple (PyTupleObject* or NULL)
+    .code:        resq 1  ; +56: u32* compiled pattern code
+    .code_len:    resq 1  ; +64: number of u32 code words
     ; Whether the pattern was compiled from BYTES.  A bytes pattern matches
     ; bytes-like subjects and answers bytes; a str pattern matches str and
     ; answers str, and mixing them is a TypeError.  The engine itself is the
     ; same: bytes are byte-indexed, which is the ASCII path it already has.
-    .is_bytes:    resq 1  ; +64
+    .is_bytes:    resq 1  ; +72
 endstruc
 
 ; ============================================================================
-; SRE_MatchObject layout (80 bytes + variable marks)
+; SRE_MatchObject layout (88 bytes + variable marks)
 ; ============================================================================
 struc SRE_MatchObject
     .ob_ref_local:  resd 1  ; +0:  owner-local refcount (0xFFFFFFFF=immortal)
@@ -155,19 +155,19 @@ struc SRE_MatchObject
     .ob_tid:        resd 1  ; +8:  owner ts_tid (0=immortal, 0xFFFFFFFF=merged)
     .ob_mutex:      resd 1  ; +12: 32-bit direct futex lock
     .ob_type:       resq 1  ; +16: pointer to type object
-    .pattern:     resq 1  ; +16: SRE_PatternObject* (INCREF'd)
-    .string:      resq 1  ; +24: original string (PyStrObject*, INCREF'd)
-    .str_begin:   resq 1  ; +32: ptr to start of string data
-    .pos:         resq 1  ; +40: search start position (char index)
-    .endpos:      resq 1  ; +48: search end position (char index)
-    .lastindex:   resq 1  ; +56: last matched group index (-1 if none)
-    .lastgroup:   resq 1  ; +64: last matched group name (str* or NULL)
-    .marks_count: resq 1  ; +72: number of mark pairs (* 2)
-    .marks:                ; +80: pairs of i64 char offsets (variable, marks_count * 8)
+    .pattern:     resq 1  ; +24: SRE_PatternObject* (INCREF'd)
+    .string:      resq 1  ; +32: original string (PyStrObject*, INCREF'd)
+    .str_begin:   resq 1  ; +40: ptr to start of string data
+    .pos:         resq 1  ; +48: search start position (char index)
+    .endpos:      resq 1  ; +56: search end position (char index)
+    .lastindex:   resq 1  ; +64: last matched group index (-1 if none)
+    .lastgroup:   resq 1  ; +72: last matched group name (str* or NULL)
+    .marks_count: resq 1  ; +80: number of mark pairs (* 2)
+    .marks:                ; +88: pairs of i64 char offsets (variable, marks_count * 8)
 endstruc
 
 ; ============================================================================
-; SRE_State (stack-allocated match state, 128 bytes)
+; SRE_State (stack-allocated match state, 168 bytes)
 ; Used internally during matching, NOT a Python object.
 ; ============================================================================
 struc SRE_State
@@ -200,8 +200,8 @@ struc SRE_State
     ; 0 when codepoint_buf is borrowed from an SRE_CpCache that outlives this
     ; state.  sre_state_init's construction zeroes the whole struct, so a path
     ; that allocates has to say so; sre_state_fini frees only what it owns.
-    ; A qword rather than a dword because the zero loop clears
-    ; SRE_State_size/8 qwords, and an odd tail would go unzeroed.
+    ; Paired with .error below to keep SRE_State_size a multiple of 8 bytes
+    ; for the qword zeroing loop in sre_state_init.
     .owns_cpbuf:    resd 1  ; +152: 1 = this state must free codepoint_buf
     ; Set when the matcher raised (the recursion limit).  Every sre_match
     ; entered or left after that answers "no match", so the error climbs out
@@ -218,9 +218,9 @@ endstruc
 ; SRE_CpCache -- a decoded subject held across matches.
 ;
 ; Decoding a non-ASCII subject to u32 is O(len), and a scanner builds a fresh
-; SRE_State per iteration, so finditer over such a string used to re-decode it
-; on every step.  The scanner owns one of these and hands it to
-; sre_state_init, which fills it on the first miss and borrows it thereafter.
+; SRE_State per iteration.  To avoid re-decoding on every step, the scanner
+; owns one of these and hands it to sre_state_init, which fills it on the first
+; miss and borrows it thereafter.
 ; It holds the UNCLAMPED decode: endpos narrows codepoint_len per call and
 ; must keep measuring against the whole string.
 ; ============================================================================
@@ -266,21 +266,21 @@ struc SRE_ScannerObject
     .ob_tid:        resd 1  ; +8:  owner ts_tid (0=immortal, 0xFFFFFFFF=merged)
     .ob_mutex:      resd 1  ; +12: 32-bit direct futex lock
     .ob_type:       resq 1  ; +16: pointer to type object
-    .pattern:     resq 1  ; +16  SRE_PatternObject* (INCREF'd)
-    .string:      resq 1  ; +24  PyStrObject* (INCREF'd)
-    .pos:         resq 1  ; +32  current search position (i64)
-    .endpos:      resq 1  ; +40  end position (i64)
+    .pattern:     resq 1  ; +24  SRE_PatternObject* (INCREF'd)
+    .string:      resq 1  ; +32  PyStrObject* (INCREF'd)
+    .pos:         resq 1  ; +40  current search position (i64)
+    .endpos:      resq 1  ; +48  end position (i64)
     ; The scanner builds a fresh SRE_State per call, so the "the last match
     ; was empty" flag has to live here rather than in the state.
-    .must_advance: resq 1 ; +48  forbid an empty match at pos
+    .must_advance: resq 1 ; +56  forbid an empty match at pos
     ; An SRE_CpCache, for the same reason: every iteration would otherwise
     ; re-decode the subject.  Safe here and not in general because the scanner
     ; holds a reference to .string for its whole life and str is immutable, so
     ; the buffer can neither outlive its subject nor go stale.
-    .cp_buf:       resq 1 ; +56  SRE_CpCache.buf
-    .cp_len:       resq 1 ; +64  SRE_CpCache.len
-    .cp_subject:   resq 1 ; +72  SRE_CpCache.subject
-    .cp_borrows:   resq 1 ; +80  SRE_CpCache.borrows -- these four ARE an
+    .cp_buf:       resq 1 ; +64  SRE_CpCache.buf
+    .cp_len:       resq 1 ; +72  SRE_CpCache.len
+    .cp_subject:   resq 1 ; +80  SRE_CpCache.subject
+    .cp_borrows:   resq 1 ; +88  SRE_CpCache.borrows -- these four ARE an
                           ;      SRE_CpCache, laid out inline, and
                           ;      sre_state_init is handed a pointer to the
                           ;      first.  Growing that struct means growing
@@ -293,9 +293,9 @@ SRE_MARKS_INITIAL equ 64
 %endif ; SRE_INC
 
 ;; SRE_SUBJECT_LEN reg -- rax = the subject's length in the unit the engine
-;; indexes: bytes for an ASCII subject, code points for a decoded one.  This
-;; was written out seven times; it is a macro rather than a function because
-;; every site holds live values in r8/r9 that a call would put at risk.
+;; indexes: bytes for an ASCII subject, code points for a decoded one.  Macro
+;; rather than a function because every site holds live values in r8/r9 that a
+;; call would clobber.
 %macro SRE_SUBJECT_LEN 1        ; %1 = the register holding SRE_State*
     mov rax, [%1 + SRE_State.codepoint_buf]
     test rax, rax

@@ -112,8 +112,8 @@ extern val_unpack_cold
     cmp %2, [rel v_ptr_max_m1]
 %endmacro
 
-; Derive the legacy tag of a Value.  %2 may be a register or a memory
-; operand and is left untouched; only %1 is written.
+; Derive the split (payload, tag) tag constant of a Value.  %2 may be a register
+; or a memory operand and is left untouched; only %1 is written.
 %macro V_TAG_OF 2               ; %1 = tag out, %2 = Value (preserved)
     mov %1, %2
     test %1, %1
@@ -184,20 +184,19 @@ extern val_unpack_cold
 ; V_INT(n) -- the Value of a COMPILE-TIME integer constant, folded by NASM.
 ;
 ; An int immediate is just n + V_INT_BIAS, so a literal needs no runtime work
-; at all: `mov rdx, V_INT(0)` is one instruction where `mov rdx, 0` followed by
-; `V_PACK_I64 rdx, rcx` was about sixteen.  Only for constants known to the
-; assembler and inside the immediate range: NASM would fold a wider one into a
-; FLOAT Value without a word, so `check_const_value` in src/compiler/lint.py is
-; what refuses it -- a %define cannot check its own argument.
+; at all: `mov rdx, V_INT(0)` is a single instruction instead of runtime boxing.
+; Only for constants known to the assembler and inside the immediate range:
+; NASM would fold a wider one into a FLOAT Value without a word, so
+; `check_const_value` in src/compiler/lint.py is what refuses it -- a %define
+; cannot check its own argument.
 %define V_INT(n) ((n) + V_INT_BIAS)
 
 ; ==========================================================================
-; MIGRATION SHIMS
+; VALUE / (PAYLOAD, TAG) CONVERSION SHIMS
 ;
-; Bridge between converted code, which passes a single Value, and code that
-; still passes an old (payload, tag) pair.  Both are inline: the classify is
-; a couple of compares, and only an out-of-range integer needs a call.
-; These disappear along with the tags in P6.
+; Bridge between single-word Value code and runtime functions that use the
+; split (payload, tag) ABI.  The inline forms classify with a few compares
+; and call out only for out-of-range integers.
 ; ==========================================================================
 
 ; int64 -> Value, boxing on overflow.  %2 must not be rax.
@@ -319,28 +318,20 @@ extern val_unpack_cold
 %endmacro
 
 ; ==========================================================================
-; V_PACK / V_UNPACK -- the out-of-line form
+; V_PACK / V_UNPACK -- compact out-of-line cold-path form
 ;
-; These two are the most-used macros in the tree, and until this was written
-; each expanded in full: 114 bytes for a V_PACK and about 124 for a V_UNPACK,
-; at 1280 and 950 sites, which came to a ninth of the whole .text segment.
-; Most of that was arms for tags that the site in question never sees.
+; Keeps the hot arms inline (TAG_PTR, TAG_SMALLINT, TAG_NULL for V_PACK;
+; non-NULL pointers and int immediates for V_UNPACK) and calls a cold helper
+; in src/val.asm for the remaining tags, avoiding code-size bloat across
+; hundreds of call sites.
 ;
-; So the arm the site DOES see stays inline -- for V_PACK, a payload that is
-; already the Value (TAG_PTR and TAG_NULL); for V_UNPACK, a real non-NULL
-; pointer -- and everything else is one call to a helper in src/val.asm.  The
-; two hot arms get FASTER as a side effect: a TAG_PTR pack was a
-; four-compare ladder and is now one compare and one predicted branch.
+; The helpers clobber rax and rdx and nothing else, so sites whose operands
+; are already (rax, rdx) need no register saves.  Other operand pairs are
+; shuffled by V_PACK_CALL / V_UNPACK_CALL below, preserving the contract that
+; the macro clobbers %1 and %2 and NOTHING ELSE.
 ;
-; The helpers clobber rax and rdx and nothing else, which is what lets the
-; 496 + 1062 sites whose operands are already (rax, rdx) call them with no
-; register saves at all.  Every other operand pair is shuffled into place by
-; V_PACK_CALL / V_UNPACK_CALL below, which preserve the same contract: the
-; macro clobbers %1 and %2 and NOTHING ELSE.
-;
-; V_PACK_INLINE / V_UNPACK_INLINE keep the old fully-expanded bodies.  Using
-; one is a claim that the site was profiled; say what you measured in the
-; commit that adds it.
+; V_PACK_INLINE / V_UNPACK_INLINE expand all arms inline; use only at
+; profiled hot sites.
 ; ==========================================================================
 
 ; ---------------------------------------------------------------------------
@@ -455,7 +446,7 @@ extern val_unpack_cold
 ; The tag set is {0, 1, 2, 7, 8, 0x85}, so `> TAG_IO_WAIT` is exactly TAG_PTR
 ; and zero is exactly TAG_NULL -- both are the Value already.  A reserved tag
 ; in 3..6 falls through to the helper, which passes it through, which is what
-; the fully-inline form did too.
+; the fully-inline form does too.
 %macro V_PACK 2                 ; %1 = payload in / Value out, %2 = tag (clobbered)
     cmp %2, TAG_IO_WAIT
     ja %%done                   ; TAG_PTR: a pointer is its own Value
@@ -523,11 +514,6 @@ extern val_unpack_cold
 %%skip:
 %endmacro
 
-; Clobbers rdi and all caller-saved registers when the object is freed.
-;
-; The %ifnidni is not cosmetic: DECREF_V's operand is already rdi at a great
-; many sites, and without the guard the macro emits `mov rdi, rdi` there --
-; 593 of them in the linked binary before this was added.
 ; VALUE_EQ_FAST elem, needle, scratch, equal_label, unequal_label
 ;
 ; The two questions about `==` that a Value can answer without calling
@@ -558,6 +544,8 @@ extern val_unpack_cold
 %%general:
 %endmacro
 
+; Clobbers rdi and all caller-saved registers when the object is freed.
+; The %ifnidni avoids emitting redundant `mov rdi, rdi` when %1 is already rdi.
 %macro DECREF_V 2               ; %1 = value, %2 = scratch (clobbered)
     lea %2, [%1 - 1]
     cmp %2, [rel v_ptr_max_m1]

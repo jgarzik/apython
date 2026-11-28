@@ -29,11 +29,9 @@ POSIX_PATH_KIND_IO      equ 3
 ;; PyBytesObject here is NUL-terminated, so for those two the pointer is the
 ;; caller's own path with no copy and rdx comes back 0.
 ;;
-;; __fspath__ is the case that allocates: its result is a new str or bytes,
-;; the returned pointer is into it, and it stays alive exactly as long as the
-;; caller holds it.  rdx is that object.  Every caller used to ignore it --
-;; the contract said "owned" in a flag nobody read -- so every PathLike
-;; argument leaked its resolved path.
+;; __fspath__ allocates a new str or bytes; the returned pointer points into
+;; it, and rdx returns that owned object so the caller keeps it alive until
+;; done and releases it with POSIX_PATH_DONE / POSIX_PATH_CHECK_RET.
 ;;
 ;; POSIX_PATH_DONE is the release, and it belongs immediately after the
 ;; syscall: by then the kernel has copied the path out.  A caller whose error
@@ -49,14 +47,9 @@ POSIX_PATH_KIND_IO      equ 3
 ;; Its docblock carries `Fails: 0`, so every caller writes `ERR_NULL .fail`,
 ;; and .fail still has to clean up and return 0 itself.
 ;;
-;; It returns rather than raising because of the callers that resolve TWO
-;; paths.  rename, symlink, link and putenv convert the first, hold what it
-;; owns, and then convert the second; a raise from the second abandons the C
-;; stack, so the cleanup they have ready never runs and the first path's
-;; resolved string leaks.  This used to raise, the line here used to claim it
-;; did not, and all twenty-four call sites had been written to the claim --
-;; their `jz` arms were dead code, and the four two-path ones leaked about 64
-;; bytes on every refusal of a second argument.
+;; Returns 0 rather than raising so two-path callers (rename, symlink, link,
+;; putenv) can release the first resolved path on error instead of leaking it
+;; when the second conversion fails.
 ;; ============================================================================
 %macro POSIX_PATH_DONE 1        ; %1 = a frame slot holding what rdx returned
     push rax

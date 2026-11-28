@@ -18,26 +18,27 @@
 
 ; Bits of eval_breaker, the one word the dispatch loop's checkpoints test.
 EB_SIGNAL     equ 1             ; a signal arrived; the main thread runs handlers
-EB_GIL_DROP   equ 2             ; a waiting thread wants the GIL (retired in FT)
+EB_GIL_DROP   equ 2             ; unused in free-threaded mode (no GIL)
 EB_STOP_WORLD equ 4             ; STW safepoint requested (GC / fork / shutdown)
 EB_BRC_MERGE  equ 8             ; at least one thread has queued BRC merges
 EB_GC_COLLECT equ 16            ; deferred auto-GC collection at VM safepoint
 
-; ALLOW_THREADS_BEGIN -- give the GIL up before a call that may block.
-; Clobbers every caller-saved register.
+; ALLOW_THREADS_BEGIN -- detach the calling thread (TS_STATE_DETACHED) before
+; a call that may block.  Clobbers every caller-saved register.
 %macro ALLOW_THREADS_BEGIN 0
     extern gil_release
     call gil_release
 %endmacro
 
-; ALLOW_THREADS_END -- take the GIL back.  Preserves rax and rdx (the blocked
-; call's result); clobbers the other caller-saved registers.
+; ALLOW_THREADS_END -- reattach the calling thread (TS_STATE_ATTACHED).
+; Preserves rax and rdx (the blocked call's result); clobbers the other
+; caller-saved registers.
 %macro ALLOW_THREADS_END 0
     extern gil_acquire
     call gil_acquire
 %endmacro
 
-; BLOCKING_CALL fn -- `call fn` with the GIL given up while it runs.  For a
+; BLOCKING_CALL fn -- `call fn` while detached (TS_STATE_DETACHED).  For a
 ; function that may block and touches no interpreter state: the syscall
 ; wrappers in runtime.asm.  rdi, rsi, rdx, rcx, r8 and r9 arrive as set; rax
 ; and rdx come back as the function left them.  Anything the call reads or
