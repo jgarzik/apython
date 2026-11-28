@@ -16,10 +16,25 @@
 %include "object.inc"
 %include "gil.inc"
 %include "value.inc"
+%include "posixpath.inc"
 
 section .text
 
 extern posix_int_arg
+extern posix_path_arg
+extern int_from_i64
+extern int_is_integer
+extern obj_decref
+extern set_oserror_owned
+extern structseq_new
+extern structseq_set
+extern structseq_dealloc
+extern structseq_repr
+extern structseq_getattr
+extern type_type
+extern statvfs
+extern fstatvfs
+extern __errno_location
 extern sys_fcntl
 extern sys_flock
 extern sys_ioctl
@@ -308,3 +323,248 @@ DEF_FUNC posix_flock, PFL_FRAME
     leave
     ret
 END_FUNC posix_flock
+
+%macro STATVFS_FIELD 2                  ; %1 = field idx, %2 = struct offset
+    mov rbx, [rbp - PSVR_BUF]
+    mov rdi, [rbx + %2]
+    call int_from_i64
+    V_PACK rax, rdx
+    mov rdx, rax
+    mov rdi, [rbp - PSVR_OBJ]
+    mov esi, %1
+    call structseq_set
+%endmacro
+
+;; ============================================================================
+;; posix_statvfs_result(rdi = struct statvfs *) -> rax = os.statvfs_result or 0
+;;
+;; Linux x86-64 struct statvfs (112 bytes):
+;;   +0  f_bsize    +8  f_frsize   +16 f_blocks   +24 f_bfree    +32 f_bavail
+;;   +40 f_files    +48 f_ffree    +56 f_favail   +64 f_fsid     +72 f_flag
+;;   +80 f_namemax
+;; Sequence order matches CPython's os.statvfs_result (10 sequence fields,
+;; plus f_fsid as the 11th named-only field).
+;; ============================================================================
+PSVR_BUF   equ 8
+PSVR_OBJ   equ 16
+PSVR_FRAME equ 24                       ; + 1 push = 32, 16-aligned
+DEF_FUNC_LOCAL posix_statvfs_result, PSVR_FRAME
+    push rbx
+    mov [rbp - PSVR_BUF], rdi
+    lea rdi, [rel statvfs_result_type]
+    call structseq_new
+    test rax, rax
+    jz .psvr_out
+    mov [rbp - PSVR_OBJ], rax
+
+    STATVFS_FIELD 0,  0                 ; f_bsize
+    STATVFS_FIELD 1,  8                 ; f_frsize
+    STATVFS_FIELD 2,  16                ; f_blocks
+    STATVFS_FIELD 3,  24                ; f_bfree
+    STATVFS_FIELD 4,  32                ; f_bavail
+    STATVFS_FIELD 5,  40                ; f_files
+    STATVFS_FIELD 6,  48                ; f_ffree
+    STATVFS_FIELD 7,  56                ; f_favail
+    STATVFS_FIELD 8,  72                ; f_flag
+    STATVFS_FIELD 9,  80                ; f_namemax
+    STATVFS_FIELD 10, 64                ; f_fsid (named-only tail)
+
+    mov rax, [rbp - PSVR_OBJ]
+.psvr_out:
+    pop rbx
+    leave
+    ret
+END_FUNC posix_statvfs_result
+
+;; ============================================================================
+;; posix_statvfs(rdi = args, rsi = nargs) -> os.statvfs_result, or 0 on error
+;; Accepts path (str/bytes/PathLike) or integer file descriptor.
+;; ============================================================================
+PSV_PATH  equ 8
+PSV_OWNED equ 16
+PSV_ERR   equ 24
+PSV_BUF   equ 144                       ; 112-byte struct statvfs at [rbp-144..-33]
+PSV_FRAME equ 144                       ; + 0 pushes = 144, 16-aligned
+global posix_statvfs
+DEF_FUNC posix_statvfs, PSV_FRAME
+    NO_KEYWORDS_RET "statvfs() takes no keyword arguments", .psv_fail
+    cmp rsi, 1
+    jne .psv_argerr
+    mov rdi, [rdi]
+    mov [rbp - PSV_PATH], rdi
+
+    mov edx, TAG_PTR
+    V_TEST_PTR rdi, rax
+    jbe .psv_have_tag
+    mov edx, TAG_SMALLINT
+    V_IS_INT rdi, rax
+    jae .psv_have_tag
+    mov edx, TAG_FLOAT
+.psv_have_tag:
+    call int_is_integer
+    test eax, eax
+    jnz .psv_fd
+
+    mov rdi, [rbp - PSV_PATH]
+    CSTRING rsi, "statvfs: path"
+    mov edx, POSIX_PATH_KIND_FD
+    call posix_path_arg
+    ERR_NULL .psv_fail
+    mov [rbp - PSV_OWNED], rdx
+    mov rdi, rax
+    lea rsi, [rbp - PSV_BUF]
+    call statvfs wrt ..plt
+    test eax, eax
+    js .psv_path_err
+    mov rdi, [rbp - PSV_OWNED]
+    test rdi, rdi
+    jz .psv_build
+    call obj_decref
+.psv_build:
+    lea rdi, [rbp - PSV_BUF]
+    call posix_statvfs_result
+    leave
+    ret
+
+.psv_path_err:
+    call __errno_location wrt ..plt
+    mov edi, [rax]
+    mov rsi, [rbp - PSV_PATH]
+    mov rdx, [rbp - PSV_OWNED]
+    call set_oserror_owned
+    jmp .psv_fail
+
+.psv_fd:
+    mov rdi, [rbp - PSV_PATH]
+    call posix_int_arg
+    ERR_M1 .psv_fail
+    mov edi, eax
+    lea rsi, [rbp - PSV_BUF]
+    call fstatvfs wrt ..plt
+    test eax, eax
+    js .psv_fd_err
+    lea rdi, [rbp - PSV_BUF]
+    call posix_statvfs_result
+    leave
+    ret
+
+.psv_fd_err:
+    call __errno_location wrt ..plt
+    mov edi, [rax]
+    xor esi, esi
+    call set_oserror
+    jmp .psv_fail
+
+.psv_argerr:
+    FAIL exc_TypeError_type, "statvfs() takes exactly 1 argument", .psv_fail
+.psv_fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC posix_statvfs
+
+;; ============================================================================
+;; posix_fstatvfs(rdi = args, rsi = nargs) -> os.statvfs_result, or 0 on error
+;; ============================================================================
+PFSV_BUF   equ 112                      ; 112-byte struct statvfs
+PFSV_FRAME equ 112                      ; + 0 pushes = 112, 16-aligned
+global posix_fstatvfs
+DEF_FUNC posix_fstatvfs, PFSV_FRAME
+    NO_KEYWORDS_RET "fstatvfs() takes no keyword arguments", .pfsv_fail
+    cmp rsi, 1
+    jne .pfsv_argerr
+    mov rdi, [rdi]
+    call posix_int_arg
+    ERR_M1 .pfsv_fail
+    mov edi, eax
+    lea rsi, [rbp - PFSV_BUF]
+    call fstatvfs wrt ..plt
+    test eax, eax
+    js .pfsv_err
+    lea rdi, [rbp - PFSV_BUF]
+    call posix_statvfs_result
+    leave
+    ret
+.pfsv_err:
+    call __errno_location wrt ..plt
+    mov edi, [rax]
+    xor esi, esi
+    call set_oserror
+    jmp .pfsv_fail
+.pfsv_argerr:
+    FAIL exc_TypeError_type, "fstatvfs() takes exactly 1 argument", .pfsv_fail
+.pfsv_fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC posix_fstatvfs
+
+section .rodata
+sv_name: db "os.statvfs_result", 0
+sv_f0:   db "f_bsize", 0
+sv_f1:   db "f_frsize", 0
+sv_f2:   db "f_blocks", 0
+sv_f3:   db "f_bfree", 0
+sv_f4:   db "f_bavail", 0
+sv_f5:   db "f_files", 0
+sv_f6:   db "f_ffree", 0
+sv_f7:   db "f_favail", 0
+sv_f8:   db "f_flag", 0
+sv_f9:   db "f_namemax", 0
+sv_f10:  db "f_fsid", 0
+
+align 8
+sv_fields:
+    dq sv_f0,  0
+    dq sv_f1,  1
+    dq sv_f2,  2
+    dq sv_f3,  3
+    dq sv_f4,  4
+    dq sv_f5,  5
+    dq sv_f6,  6
+    dq sv_f7,  7
+    dq sv_f8,  8
+    dq sv_f9,  9
+    dq sv_f10, 10
+
+align 8
+sv_desc:
+    dq 10
+    dq 11
+    dq sv_fields
+
+section .data
+align 8
+global statvfs_result_type
+statvfs_result_type:
+    dq 0x00000000FFFFFFFF       ; ob_ref_local=IMMORTAL, ob_ref_shared=0
+    dq 0                        ; ob_tid=0 (immortal), ob_mutex=0
+    dq type_type                ; ob_type
+    dq sv_name                  ; tp_name
+    dq PyTupleObject_size + 1*8 ; tp_basicsize (10 sequence + 1 named-only tail)
+    dq structseq_dealloc        ; tp_dealloc
+    dq structseq_repr           ; tp_repr
+    dq structseq_repr           ; tp_str
+    dq 0                        ; tp_hash
+    dq 0                        ; tp_call
+    dq structseq_getattr        ; tp_getattr
+    dq 0                        ; tp_setattr
+    dq 0                        ; tp_richcompare
+    dq 0                        ; tp_iter
+    dq 0                        ; tp_iternext
+    dq 0                        ; tp_init
+    dq 0                        ; tp_new
+    dq 0                        ; tp_as_number
+    dq 0                        ; tp_as_sequence
+    dq 0                        ; tp_as_mapping
+    dq 0                        ; tp_base
+    dq 0                        ; tp_dict
+    dq 0                        ; tp_mro
+    dq TYPE_FLAG_TUPLE_SUBCLASS ; tp_flags
+    dq 0                        ; tp_bases
+    dq 0                        ; tp_traverse
+    dq 0                        ; tp_clear
+    dq 0                        ; tp_dictoffset
+    dq 0                        ; tp_tailslots
+    dq 0                        ; tp_as_buffer
+    dq sv_desc                  ; STRUCTSEQ_DESC
