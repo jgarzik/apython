@@ -313,7 +313,7 @@ DEF_FUNC dict_clear_all, DCA_FRAME
 END_FUNC dict_clear_all
 
 ;; ============================================================================
-;; dict_alloc_tables(rdi = dict, rsi = capacity)
+;; dict_alloc_tables(rdi=dict, rsi=capacity) -> void
 ;; Allocates the dense entry array (zeroed, so the unused tail reads as empty)
 ;; and the sparse index array (all DICT_IX_EMPTY).  Sets .capacity.
 ;; ============================================================================
@@ -639,6 +639,7 @@ END_FUNC dict_get
 
     global dict_get_quiet:function
 dict_get_quiet:
+;; dict_get_mro(rdi=dict, rsi=key Value) -> rax = owned Value or 0
 DEF_FUNC dict_get_mro, 8        ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
@@ -794,6 +795,7 @@ DL_FRAME equ 72            ; + 5 pushes = 112, 16-aligned
     lea %1, [r12 + %1*8]
 %endmacro
 
+;; dict_lookup(rdi=dict, rsi=key Value) -> rax = idx/-1/-2, rdx = slot, r8 = hash
 DEF_FUNC dict_lookup, DL_FRAME
     push rbx
     push r12
@@ -1040,8 +1042,8 @@ END_FUNC dict_get_index
 ;; ============================================================================
 
 ;; ============================================================================
-;; dict_resize(PyDictObject *dict)
-;; Double capacity and rehash all entries
+;; dict_resize_to(rdi=PyDictObject *dict, rsi=capacity) -> void
+;; Reallocate tables to rsi capacity and rehash all live entries
 ;; ============================================================================
 DR_DICT  equ 8
 DR_OLDE  equ 16
@@ -1203,7 +1205,7 @@ DS_KEY   equ 16
 DS_VAL   equ 24
 DS_FRAME equ 40            ; + 3 pushes = 64, 16-aligned
 ;; ============================================================================
-;; dict_maybe_track(rdi = the dict, rsi = a key Value, rdx = a value Value)
+;; dict_maybe_track(rdi=dict, rsi=key Value, rdx=value Value) -> void
 ;;
 ;; CPython's _PyDict_MaybeUntrack, from the other end: it untracks during a
 ;; collection, and this never tracks in the first place until there is a
@@ -1426,7 +1428,7 @@ DEF_FUNC dict_set, DS_FRAME
 END_FUNC dict_set
 
 ;; ============================================================================
-;; dict_dealloc(PyObject *self)
+;; dict_dealloc(rdi=PyDictObject *self) -> void
 ;; Free all entries, then free dict
 ;; ============================================================================
 DEF_FUNC dict_dealloc, 8            ; 3 pushes, so rsp is 16-aligned
@@ -1556,7 +1558,7 @@ DEF_FUNC dict_subscript, DSUB_FRAME
 END_FUNC dict_subscript
 
 ;; ============================================================================
-;; dict_ass_subscript(rdi=dict, rsi=key Value, rdx=value Value)
+;; dict_ass_subscript(rdi=dict, rsi=key Value, rdx=value Value) -> rax = 0
 ;; A value Value of 0 (NULL) means "delete this key".
 ;; mp_ass_subscript: set key=value or delete key from dict
 ;; Fails: -1
@@ -1832,7 +1834,7 @@ DEF_FUNC_BARE dict_iter_next
 END_FUNC dict_iter_next
 
 ;; ============================================================================
-;; dict_iter_dealloc(PyObject *self)
+;; dict_iter_dealloc(rdi=PyDictIterObject *self) -> void
 ;; ============================================================================
 DEF_FUNC_LOCAL dict_iter_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
@@ -2833,7 +2835,7 @@ section .text
 ;; ============================================================================
 
 ;; ============================================================================
-;; ---- dict_traverse / dict_clear ----
+;; dict_traverse(rdi=PyDictObject *self) -> void
 ;; ============================================================================
 
 DEF_FUNC dict_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
@@ -2872,6 +2874,7 @@ DEF_FUNC dict_traverse, 8        ; rsp 16-aligned at the call the macros below e
     ret
 END_FUNC dict_traverse
 
+;; dict_clear_gc(rdi=PyDictObject *self) -> void
 DEF_FUNC_BARE dict_clear_gc
     jmp dict_clear_all
 END_FUNC dict_clear_gc

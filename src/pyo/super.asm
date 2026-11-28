@@ -84,8 +84,8 @@ DEF_FUNC_LOCAL sup_streq
 END_FUNC sup_streq
 
 ;; ============================================================================
-;; sup_error(rdi = the exception type, rsi = a template, rdx = the text to
-;;           substitute for the byte 1 in it, or 0)
+;; sup_error(rdi = exc_type, rsi = template, rdx = subst or 0) -> void
+;;           (substitutes rdx for byte 1 in template, calls set_exception)
 ;;
 ;; CPython names the offending type and counts the arguments, and both messages
 ;; are tested against it.  raise_type_error_with_typename next door composes the
@@ -146,7 +146,7 @@ DEF_FUNC_LOCAL sup_error
 END_FUNC sup_error
 
 ;; ============================================================================
-;; super_no_attribute(rdi = the attribute name) -- sets the AttributeError
+;; super_no_attribute(rdi = the attribute name) -> void -- sets AttributeError
 ;; LOAD_SUPER_ATTR reports, and returns.  A super OBJECT gets the same wording
 ;; for free: its tp_getattr answers "not here" and the generic path names the
 ;; type.  The opcode has no object to name, so it composes the same sentence.
@@ -1103,6 +1103,7 @@ DEF_FUNC_LOCAL super_repr, SR_FRAME
 END_FUNC super_repr
 
 ;; ============================================================================
+;; super_dealloc(rdi = PySuperObject *self) -> void
 ;; super_dealloc / super_traverse / super_clear
 ;;
 ;; All three fields are strong: an unbound super has only the first, and a
@@ -1135,6 +1136,7 @@ DEF_FUNC_LOCAL super_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     ret
 END_FUNC super_dealloc
 
+;; super_traverse(rdi = PySuperObject *self, rsi = arg, r14 = visit) -> void
 global super_traverse
 DEF_FUNC super_traverse
     push rbx
@@ -1153,6 +1155,7 @@ DEF_FUNC super_traverse
     ret
 END_FUNC super_traverse
 
+;; super_clear(rdi = PySuperObject *self) -> void
 global super_clear
 DEF_FUNC super_clear
     push rbx

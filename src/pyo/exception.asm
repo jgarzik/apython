@@ -173,7 +173,7 @@ DEF_FUNC_BARE exc_is_exception
 END_FUNC exc_is_exception
 
 ;; ============================================================================
-;; exc_set_context(rdi = new exception, rsi = exception being handled)
+;; exc_set_context(rdi = new exception, rsi = exception being handled) -> void
 ;; Implements CPython's implicit chaining: the exception raised while another
 ;; is being handled gets that one as its __context__.  The chain is first
 ;; scanned for `new` so a re-raise cannot make it point at itself.
@@ -301,7 +301,7 @@ DEF_FUNC exc_from_cstr, 8            ; 1 pushes, so rsp is 16-aligned
 END_FUNC exc_from_cstr
 
 ;; ============================================================================
-;; exc_dealloc(PyExceptionObject *exc)
+;; exc_dealloc(rdi = PyExceptionObject*) -> void
 ;; Free exception and DECREF its fields.
 ;; ============================================================================
 ED_TYPE  equ 8
@@ -2090,6 +2090,7 @@ DEF_FUNC_LOCAL exc_method_reduce, ERD_FRAME
     ret
 END_FUNC exc_method_reduce
 
+;; exc_install_methods() -> void
 global exc_install_methods
 DEF_FUNC exc_install_methods, EIM_FRAME
     push rbx
@@ -2214,6 +2215,7 @@ DEF_FUNC exc_user_new, 8            ; 1 push, so rsp is 16-aligned
     ret
 END_FUNC exc_user_new
 
+;; exc_user_init(rdi = PyTypeObject*) -> rax = Python __init__ (owned) or 0
 DEF_FUNC exc_user_init, 8            ; 1 push, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
@@ -2253,6 +2255,7 @@ DEF_FUNC exc_user_init, 8            ; 1 push, so rsp is 16-aligned
     ret
 END_FUNC exc_user_init
 
+;; exc_type_call(rdi = PyTypeObject*, rsi = args, rdx = nargs) -> rax = Value or 0
 DEF_FUNC exc_type_call, ETC_FRAME
     push rbx
     push r12
@@ -2573,7 +2576,7 @@ DEF_FUNC exc_set_bad_keyword, ERB_FRAME
 END_FUNC exc_set_bad_keyword
 
 ;; exc_store_named(rdi = the exception, rsi = the family,
-;;                 rdx = the 'name' Value or 0, rcx = the second one or 0)
+;;                 rdx = the 'name' Value or 0, rcx = the second one or 0) -> void
 ESN_EXC   equ 8
 ESN_FAM   equ 16
 ESN_V1    equ 24
@@ -3012,7 +3015,7 @@ section .text
 ;; ============================================================================
 
 ;; ============================================================================
-;; ---- exc_traverse / exc_clear ----
+;; exc_traverse(rdi = PyExceptionObject*, r14 = visitproc) -> void
 ;; ============================================================================
 DEF_FUNC exc_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
@@ -3054,6 +3057,7 @@ DEF_FUNC exc_traverse, 8        ; rsp 16-aligned at the call the macros below ex
     ret
 END_FUNC exc_traverse
 
+;; exc_clear_gc(rdi = PyExceptionObject*) -> void
 DEF_FUNC exc_clear_gc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi

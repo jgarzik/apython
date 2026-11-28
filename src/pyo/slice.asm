@@ -99,7 +99,7 @@ DEF_FUNC slice_new, 8            ; 5 pushes, so rsp is 16-aligned
 END_FUNC slice_new
 
 ;; ============================================================================
-;; slice_dealloc(PySliceObject *self)
+;; slice_dealloc(rdi = PySliceObject *self) -> void
 ;; ============================================================================
 SLICE_POOL_MAX equ 16
 
@@ -935,6 +935,7 @@ section .text
 
 ;; ============================================================================
 ;; ---- slice_traverse / slice_clear ----
+;; slice_traverse(rdi = PySliceObject *self, r14 = visit) -> void
 ;; ============================================================================
 DEF_FUNC slice_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
@@ -952,6 +953,7 @@ DEF_FUNC slice_traverse, 8        ; rsp 16-aligned at the call the macros below 
     ret
 END_FUNC slice_traverse
 
+;; slice_clear_gc(rdi = PySliceObject *self) -> void
 DEF_FUNC slice_clear_gc, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
     mov rbx, rdi

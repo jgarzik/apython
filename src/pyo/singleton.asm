@@ -395,9 +395,9 @@ bool_false:
     dq 0                    ; ival      (unused: singletons are GMP-backed)
     dq 0                    ; compact   (0 = GMP-backed)
 
-; bool_init() - Initialize True/False singletons' mpz values and set tp_base
-; Must be called once at startup
 section .text
+;; bool_init() -> void
+;; Initialize True/False singletons' mpz values and set bool_type.tp_base.
 DEF_FUNC bool_init
 
     ; Set bool_type.tp_base = int_type

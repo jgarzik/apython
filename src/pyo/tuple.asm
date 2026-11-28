@@ -226,8 +226,8 @@ DEF_FUNC_BARE tuple_len
     ret
 END_FUNC tuple_len
 
-; tuple_dealloc(PyObject *self)
-; DECREF_VAL each fat item, then free self or return to pool
+;; tuple_dealloc(rdi = PyObject *self) -> void
+;; DECREF_VAL each fat item, then free self or return to pool
 TUPLE_POOL_MAX equ 16
 
 ; Same (head, count) record shape as the frame pools, and the same reason to
@@ -833,6 +833,7 @@ DEF_FUNC tuple_richcompare
     ret                         ; rax = 0, with it pending
 END_FUNC tuple_richcompare
 
+;; tuple_richcompare_inner(rdi = left, rsi = right, edx = op) -> rax = bool Value or 0
 DEF_FUNC_LOCAL tuple_richcompare_inner, TRC_FRAME
     V_UNPACK rdi, rcx           ; left  Value -> (payload, tag)
     V_UNPACK rsi, r8            ; right Value -> (payload, tag)
@@ -991,7 +992,7 @@ DEF_FUNC_LOCAL tuple_richcompare_inner, TRC_FRAME
 END_FUNC tuple_richcompare_inner
 
 ;; ============================================================================
-;; tuple_type_call(PyTypeObject *type, PyObject **args, int64_t nargs)
+;; tuple_type_call(rdi = PyTypeObject *type, rsi = Value *args, rdx = nargs) -> rax = tuple Value
 ;; Constructor: tuple() or tuple(iterable)
 ;; Fails: 0
 ;; ============================================================================
@@ -1305,6 +1306,7 @@ section .text
 
 ;; ============================================================================
 ;; ---- tuple_traverse ----
+;; tuple_traverse(rdi = PyTupleObject *self, r14 = visit) -> void
 ;; ============================================================================
 DEF_FUNC tuple_traverse
     push rbx

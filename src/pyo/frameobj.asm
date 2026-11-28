@@ -1000,7 +1000,8 @@ DEF_FUNC sys_getframemodulename_func, SGM_FRAME
 END_FUNC sys_getframemodulename_func
 
 ;; ============================================================================
-;; The frame snapshot's own behaviour.
+;; frameobj_dealloc(rdi = PyFrameObject*) -> void
+;; Detach from any live PyFrame, release owned refs, and free via gc_dealloc.
 ;; ============================================================================
 DEF_FUNC frameobj_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
@@ -1029,6 +1030,11 @@ DEF_FUNC frameobj_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     ret
 END_FUNC frameobj_dealloc
 
+;; ============================================================================
+;; frameobj_getattr(rdi = PyFrameObject*, rsi = PyStrObject* name) -> rax = Value or 0
+;; Resolve frame attributes (f_back, f_code, f_globals, f_builtins, f_trace,
+;; f_trace_lines, f_trace_opcodes, f_locals, f_lineno, f_lasti).
+;; ============================================================================
 FOG_SELF  equ 8
 FOG_NAME  equ 16
 FOG_FRAME equ 32            ; + 0 pushes = 32
@@ -1275,6 +1281,9 @@ DEF_FUNC frameobj_method_clear, FMC_FRAME
     ret
 END_FUNC frameobj_method_clear
 
+;; ============================================================================
+;; frameobj_repr(rdi = PyFrameObject*) -> rax = PyStrObject*
+;; ============================================================================
 DEF_FUNC frameobj_repr
     CSTRING rdi, "<frame object>"
     extern str_from_cstr

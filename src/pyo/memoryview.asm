@@ -496,7 +496,7 @@ DEF_FUNC_BARE writable_buffer_release
     ret
 END_FUNC writable_buffer_release
 
-;; Proper dealloc:
+;; memoryview_dealloc_proper(rdi = PyMemoryViewObject*) -> void
 DEF_FUNC memoryview_dealloc_proper, 8            ; 1 pushes, so rsp is 16-aligned
     push rdi                           ; save self
     mov rdi, [rdi + PyMemoryViewObject.mv_source]
@@ -816,7 +816,7 @@ DEF_FUNC memoryview_as_bytes
 END_FUNC memoryview_as_bytes
 
 ;; ============================================================================
-;; memoryview_richcompare(rdi = left Value, rsi = right Value, edx = op)
+;; memoryview_richcompare(rdi = left Value, rsi = right Value, edx = op) -> rax, rdx = result or 0
 ;;
 ;; bytes_compare over the shared (pointer, length) reader is the whole of it
 ;; for a contiguous view.  A strided one has no pointer to give, so it is
@@ -1661,6 +1661,9 @@ DEF_FUNC memoryview_method_hex_self, MVH_FRAME
     ret
 END_FUNC memoryview_method_hex_self
 
+;; ============================================================================
+;; memoryview_iter_next(rdi = PyBytesIterObject*) -> rax = item Value or 0
+;; ============================================================================
 DEF_FUNC_BARE memoryview_iter_next
     OBJ_LOCK rdi
     mov rax, [rdi + PyBytesIterObject.it_seq]

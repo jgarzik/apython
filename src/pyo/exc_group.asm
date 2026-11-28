@@ -466,7 +466,7 @@ DEF_FUNC eg_type_call, EGC_FRAME
 END_FUNC eg_type_call
 
 ;; ============================================================================
-;; eg_dealloc(PyExceptionGroupObject *eg)
+;; eg_dealloc(rdi=PyExceptionGroupObject *eg) -> void
 ;; Free exception group and DECREF all fields.
 ;; ============================================================================
 EGD_TYPE  equ 8

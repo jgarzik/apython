@@ -243,7 +243,7 @@ DEF_FUNC str_count_codepoints
 END_FUNC str_count_codepoints
 
 ;; ============================================================================
-;; str_set_length(rdi = PyStrObject*) -- fill ob_length from the bytes.
+;; str_set_length(rdi = PyStrObject*) -> rax = self (fill ob_length from bytes)
 ;; ============================================================================
 DEF_FUNC str_set_length, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
@@ -860,10 +860,8 @@ DEF_FUNC codec_via_python, CVP_FRAME
 END_FUNC codec_via_python
 
 ;; ============================================================================
-;; codec_unknown_encoding(rdi = the encoding str, or 0) -- sets the LookupError
-;; CPython raises, naming the encoding AS WRITTEN.  codec_id normalises before
-;; it compares, and reporting the normalised form said "utf_16" for a lookup
-;; of "utf-16".
+;; codec_unknown_encoding(rdi = encoding str or 0) -> void (sets LookupError)
+;; Sets the LookupError CPython raises, naming the encoding AS WRITTEN.
 ;; ============================================================================
 CUE_MSG   equ 264
 CUE_FRAME equ 280            ; + 1 push = 288, 16-aligned
@@ -1335,7 +1333,7 @@ DEF_FUNC_BARE str_new
 END_FUNC str_new
 
 ;; ============================================================================
-;; str_dealloc(PyObject *self)
+;; str_dealloc(rdi = PyObject *self) -> void
 ;; ============================================================================
 DEF_FUNC_BARE str_dealloc
     ; String data is inline, just free the object
@@ -2496,7 +2494,7 @@ DEF_FUNC str_iter_next, 8            ; 1 pushes, so rsp is 16-aligned
     ret
 END_FUNC str_iter_next
 
-;; str_iter_dealloc(PyObject *self)
+;; str_iter_dealloc(rdi = PyObject *self) -> void
 ;; ============================================================================
 DEF_FUNC str_iter_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx

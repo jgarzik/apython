@@ -50,7 +50,7 @@ extern sre_match_new
 ;; ============================================================================
 
 ;; ============================================================================
-;; sre_pattern_dealloc(PyObject* self)
+;; sre_pattern_dealloc(rdi = PyObject *self) -> void
 ;; ============================================================================
 DEF_FUNC sre_pattern_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
@@ -104,8 +104,8 @@ DEF_FUNC sre_pattern_repr
 END_FUNC sre_pattern_repr
 
 ;; ============================================================================
+;; sre_pattern_do_match(rdi=pat, rsi=str, rdx=pos, rcx=endpos, r8=mode) -> (rax, edx)
 ;; Helper: run match/search/fullmatch and return MatchObject or None
-;; rdi = pattern obj, rsi = string, rdx = pos, rcx = endpos,
 ;; r8 = mode (0=match, 1=search, 2=fullmatch)
 ;; Fails: 0
 ;; (a subject of the wrong kind, or the matcher's own exception: (0, 0))
@@ -225,10 +225,6 @@ DEF_FUNC sre_pattern_do_match, PM_FRAME
 END_FUNC sre_pattern_do_match
 
 ;; ============================================================================
-;; sre_pattern_match_method(self, args, nargs)
-;; Pattern.match(string, pos=0, endpos=sys.maxsize)
-;; ============================================================================
-;; ============================================================================
 ;; sp_arg_i64(rdi: argument Value) -> rax: int64
 ;; Fails: -1
 ;;
@@ -286,6 +282,7 @@ DEF_FUNC_LOCAL sp_arg_i64
     ret
 END_FUNC sp_arg_i64
 
+;; sre_pattern_match_method(rdi = args, rsi = nargs) -> rax = Match/None Value or 0
 DEF_FUNC sre_pattern_match_method
     ; rdi = args (fat array), rsi = nargs
     ; args[0] = self (pattern), args[1..] = user args
@@ -348,7 +345,7 @@ DEF_FUNC sre_pattern_match_method
 END_FUNC sre_pattern_match_method
 
 ;; ============================================================================
-;; sre_pattern_search_method(self, args, nargs)
+;; sre_pattern_search_method(rdi = args, rsi = nargs) -> rax = Match/None Value or 0
 ;; ============================================================================
 DEF_FUNC sre_pattern_search_method, 8            ; 3 pushes, so rsp is 16-aligned
     ; rdi = args (fat array), rsi = nargs
@@ -406,7 +403,7 @@ DEF_FUNC sre_pattern_search_method, 8            ; 3 pushes, so rsp is 16-aligne
 END_FUNC sre_pattern_search_method
 
 ;; ============================================================================
-;; sre_pattern_fullmatch_method(self, args, nargs)
+;; sre_pattern_fullmatch_method(rdi = args, rsi = nargs) -> rax = Match/None Value or 0
 ;; ============================================================================
 DEF_FUNC sre_pattern_fullmatch_method, 8            ; 3 pushes, so rsp is 16-aligned
     ; rdi = args (fat array), rsi = nargs
@@ -626,7 +623,7 @@ DEF_FUNC sre_substr_from_state
 END_FUNC sre_substr_from_state
 
 ;; ============================================================================
-;; sre_pattern_findall_method(self, args, nargs)
+;; sre_pattern_findall_method(rdi = args, rsi = nargs) -> rax = list Value or 0
 ;; Returns list of all non-overlapping matches.
 ;; If pattern has no groups: list of matched strings.
 ;; If 1 group: list of group(1) strings.
@@ -912,7 +909,7 @@ DEF_FUNC sre_pattern_findall_method, FA_FRAME
 END_FUNC sre_pattern_findall_method
 
 ;; ============================================================================
-;; sre_pattern_sub_method(self, args, nargs)
+;; sre_pattern_sub_method(rdi = args, rsi = nargs) -> rax = str/bytes Value or 0
 ;; Pattern.sub(repl, string, count=0)
 ;; ============================================================================
 SUB_PAT      equ 8
@@ -1523,7 +1520,7 @@ DEF_FUNC sre_pattern_sub_method, SUB_FRAME
 END_FUNC sre_pattern_sub_method
 
 ;; ============================================================================
-;; sre_pattern_subn_method(self, args, nargs)
+;; sre_pattern_subn_method(rdi = args, rsi = nargs) -> rax = (res, count) tuple Value or 0
 ;; Like sub but returns (result, count) tuple.
 ;; Duplicated sub loop with count tracking.
 ;; ============================================================================
@@ -2124,7 +2121,7 @@ DEF_FUNC sre_pattern_subn_method, SN_FRAME
 END_FUNC sre_pattern_subn_method
 
 ;; ============================================================================
-;; sre_pattern_split_method(self, args, nargs)
+;; sre_pattern_split_method(rdi = args, rsi = nargs) -> rax = list Value or 0
 ;; Pattern.split(string, maxsplit=0)
 ;; ============================================================================
 SP_PAT      equ 8
@@ -2580,7 +2577,7 @@ DEF_FUNC sre_pattern_getattr
 END_FUNC sre_pattern_getattr
 
 ;; ============================================================================
-;; Helper: strcmp for attribute lookup
+;; sre_strcmp(rdi = str1, rsi = str2) -> eax = 0 if equal, 1 otherwise
 ;; ============================================================================
 DEF_FUNC sre_strcmp
     ; rdi = str1, rsi = str2
@@ -2605,7 +2602,7 @@ DEF_FUNC sre_strcmp
 END_FUNC sre_strcmp
 
 ;; ============================================================================
-;; sre_pattern_copy_method(self, args, nargs)
+;; sre_pattern_copy_method(rdi = args, rsi = nargs) -> rax = self Value (INCREF'd)
 ;; __copy__ / __deepcopy__ — patterns are effectively immutable.
 ;; Returns self (INCREF'd).
 ;; ============================================================================
@@ -2748,7 +2745,7 @@ DEF_FUNC sre_pattern_richcompare
 END_FUNC sre_pattern_richcompare
 
 ;; ============================================================================
-;; sre_pattern_finditer_method(self, args, nargs)
+;; sre_pattern_finditer_method(rdi = args, rsi = nargs) -> rax = scanner Value or 0
 ;; Pattern.finditer(string, pos=0, endpos=sys.maxsize)
 ;; Returns an SRE_Scanner iterator.
 ;; ============================================================================
@@ -2892,7 +2889,7 @@ DEF_FUNC sre_scanner_new, 8            ; 5 pushes, so rsp is 16-aligned
 END_FUNC sre_scanner_new
 
 ;; ============================================================================
-;; sre_scanner_dealloc(rdi=self)
+;; sre_scanner_dealloc(rdi = self) -> void
 ;; ============================================================================
 DEF_FUNC sre_scanner_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
@@ -3058,7 +3055,7 @@ DEF_FUNC sre_scanner_iternext, SI_FRAME
 END_FUNC sre_scanner_iternext
 
 ;; ============================================================================
-;; sre_scanner_search_method(self, args, nargs)
+;; sre_scanner_search_method(rdi = args, rsi = nargs) -> rax = Match/None Value or 0
 ;; scanner.search() — same as iternext but returns None instead of NULL
 ;; ============================================================================
 DEF_FUNC sre_scanner_search_method
@@ -3077,7 +3074,7 @@ DEF_FUNC sre_scanner_search_method
 END_FUNC sre_scanner_search_method
 
 ;; ============================================================================
-;; sre_scanner_match_method(self, args, nargs)
+;; sre_scanner_match_method(rdi = args, rsi = nargs) -> rax = Match/None Value or 0
 ;; scanner.match() — anchored match at current pos, returns match or None
 ;; ============================================================================
 SM2_SELF   equ 8

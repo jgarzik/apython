@@ -134,7 +134,7 @@ DEF_FUNC bytes_from_data, 8            ; 3 pushes, so rsp is 16-aligned
 END_FUNC bytes_from_data
 
 ;; ============================================================================
-;; bytes_dealloc(PyObject *self)
+;; bytes_dealloc(rdi=self) -> void
 ;; Data is inline, just free the object
 ;; ============================================================================
 DEF_FUNC_BARE bytes_dealloc
@@ -493,8 +493,8 @@ END_FUNC bytes_contains
 ;; bytes and bytearray have identical layouts -- ob_size at +16, data at +24 --
 ;; so one implementation serves both; only the wrapper text differs.
 global bytearray_repr
-;; bytes and bytearray no longer share a layout -- a bytearray's data is out
-;; of line -- so each hands the renderer its own (pointer, length) pair.
+;; bytes_repr(rdi=self) -> rax = PyStrObject*, edx = TAG_PTR
+;; Each type passes its own (pointer, length) pair to bytes_repr_impl.
 DEF_FUNC bytes_repr
     mov rsi, [rdi + PyBytesObject.ob_size]
     lea rdi, [rdi + PyBytesObject.data]
@@ -504,6 +504,7 @@ DEF_FUNC bytes_repr
     ret
 END_FUNC bytes_repr
 
+;; bytearray_repr(rdi=self) -> rax = PyStrObject*, edx = TAG_PTR
 DEF_FUNC bytearray_repr, 8            ; 1 push, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
@@ -517,6 +518,7 @@ DEF_FUNC bytearray_repr, 8            ; 1 push, so rsp is 16-aligned
     ret
 END_FUNC bytearray_repr
 
+;; bytes_repr_impl(rdi=data, rsi=len, edx=is_bytearray) -> rax = PyStrObject*, edx = TAG_PTR
 ;; The render buffer is on the HEAP and sized from the input.  It used to be
 ;; 1024 bytes of stack with a `if outpos >= 1000: stop` in the loop, so any
 ;; object whose repr ran past that was silently cut short -- and a cut repr
@@ -826,7 +828,7 @@ DEF_FUNC_BARE bytes_iter_next
 END_FUNC bytes_iter_next
 
 ;; ============================================================================
-;; bytes_iter_dealloc(PyObject *self)
+;; bytes_iter_dealloc(rdi=self) -> void
 ;; ============================================================================
 DEF_FUNC bytes_iter_dealloc, 8            ; 1 push, so rsp is 16-aligned
     push rbx
@@ -846,7 +848,7 @@ DEF_FUNC bytes_iter_dealloc, 8            ; 1 push, so rsp is 16-aligned
 END_FUNC bytes_iter_dealloc
 
 ;; ============================================================================
-;; iter_self - tp_iter for iterators: return self with INCREF
+;; bytes_iter_self(rdi=self) -> rax = self (INCREF'd)
 ;; ============================================================================
 DEF_FUNC_BARE bytes_iter_self
     INCREF rdi
@@ -968,6 +970,7 @@ DEF_FUNC bytes_like_ptr_len, 8            ; 1 push, so rsp is 16-aligned
     ret
 END_FUNC bytes_like_ptr_len
 
+;; bytes_compare(rdi=a, rsi=b, edx=op) -> rax = bool Value or 0
 DEF_FUNC bytes_compare
     V_UNPACK rdi, rcx           ; left  Value -> (payload, tag)
     V_UNPACK rsi, r8            ; right Value -> (payload, tag)
@@ -1207,6 +1210,7 @@ DEF_FUNC bytes_mod_reject_wide
     ret
 END_FUNC bytes_mod_reject_wide
 
+;; bytes_mod_is_byteslike(rdi=val) -> eax = 1 if bytes/bytearray/memoryview else 0
 global bytes_mod_is_byteslike
 DEF_FUNC_BARE bytes_mod_is_byteslike
     xor eax, eax
@@ -1434,6 +1438,7 @@ DEF_FUNC bytes_mod_as_str
     ret
 END_FUNC bytes_mod_as_str
 
+;; bytes_mod_release_args(rdi=prepared, rsi=orig) -> void
 DEF_FUNC_LOCAL bytes_mod_release_args
     ; Only what prepare_args ALLOCATED: it hands back the caller's own object
     ; when there was nothing to convert, and releasing that decrefs a tuple
@@ -2033,7 +2038,7 @@ DEF_FUNC_LOCAL bls_item_byte, BIB_FRAME
 END_FUNC bls_item_byte
 
 ;; ============================================================================
-;; (continued) byteslike_source
+;; byteslike_source(rdi=args, rsi=nargs, rdx..r9=msgs) -> rax = buf or 0, rdx = len
 ;; Fails: 0?
 ;; (0, 0) alone is "empty"; with an exception pending it is a refusal, and the
 ;; temporary list and the buffer have already gone back.

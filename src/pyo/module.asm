@@ -159,7 +159,7 @@ DEF_FUNC module_new_of, MNO_FRAME
 END_FUNC module_new_of
 
 ;; ============================================================================
-;; module_dealloc(PyObject *self)
+;; module_dealloc(rdi = PyModuleObject*) -> void
 ;; ============================================================================
 DEF_FUNC_LOCAL module_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
@@ -1049,7 +1049,7 @@ DEF_FUNC namespace_type_call, NTC_FRAME
     jmp .ntc_fail
 END_FUNC namespace_type_call
 
-;; namespace_set(rdi = ns, rsi = name cstr, rdx = value Value)
+;; namespace_set(rdi = ns, rsi = name cstr, rdx = value Value) -> void
 ;; Helper for building one from assembly; steals nothing, INCREFs via dict_set.
 DEF_FUNC namespace_set
     push rbx
@@ -1071,6 +1071,9 @@ DEF_FUNC namespace_set
     ret
 END_FUNC namespace_set
 
+;; ============================================================================
+;; namespace_dealloc(rdi = PySimpleNamespaceObject*) -> void
+;; ============================================================================
 NSD_TYPE  equ 8
 NSD_FRAME equ 24            ; + 1 push = 32, 16-aligned
 DEF_FUNC_LOCAL namespace_dealloc, NSD_FRAME
@@ -1476,7 +1479,7 @@ section .text
 ;; ============================================================================
 
 ;; ============================================================================
-;; ---- module_traverse / module_clear ----
+;; module_traverse(rdi = PyModuleObject*, r14 = visitproc) -> void
 ;; ============================================================================
 DEF_FUNC module_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
@@ -1492,6 +1495,9 @@ DEF_FUNC module_traverse, 8        ; rsp 16-aligned at the call the macros below
     ret
 END_FUNC module_traverse
 
+;; ============================================================================
+;; module_clear_gc(rdi = PyModuleObject*) -> void
+;; ============================================================================
 DEF_FUNC module_clear_gc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi

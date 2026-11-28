@@ -612,6 +612,7 @@ CB_FRAME equ 48              ; + 0 pushes = 48
 %%ok:
 %endmacro
 
+;; complex_add(rdi=a, rsi=b) -> rax = Value (PyComplexObject*) or 0
 DEF_FUNC complex_add, CB_FRAME
     COMPLEX_BINOP_SETUP
     movsd xmm0, [rbp - CB_A]
@@ -623,6 +624,7 @@ DEF_FUNC complex_add, CB_FRAME
     ret
 END_FUNC complex_add
 
+;; complex_sub(rdi=a, rsi=b) -> rax = Value (PyComplexObject*) or 0
 DEF_FUNC complex_sub, CB_FRAME
     COMPLEX_BINOP_SETUP
     movsd xmm0, [rbp - CB_A]
@@ -634,6 +636,7 @@ DEF_FUNC complex_sub, CB_FRAME
     ret
 END_FUNC complex_sub
 
+;; complex_mul(rdi=a, rsi=b) -> rax = Value (PyComplexObject*) or 0
 ;; _Py_c_prod: (ar*br - ai*bi, ar*bi + ai*br).  The full form is used even when
 ;; one side was promoted from a real, because CPython does: that is why
 ;; complex(inf,0) * 2 is (inf+nanj) and not (inf+0j).
@@ -658,6 +661,7 @@ DEF_FUNC complex_mul, CB_FRAME
     ret
 END_FUNC complex_mul
 
+;; complex_truediv(rdi=a, rsi=b) -> rax = Value (PyComplexObject*) or 0
 ;; _Py_c_quot, Smith's algorithm verbatim.  Not the (a*conj(b))/|b|^2 form: the
 ;; last bits of (1+2j)/(3-4j) differ between the two, and this is the one
 ;; CPython computes.
@@ -736,6 +740,7 @@ DEF_FUNC complex_truediv, CB_FRAME
     ret
 END_FUNC complex_truediv
 
+;; complex_neg(rdi=z) -> rax = Value (PyComplexObject*) or 0
 DEF_FUNC complex_neg, CB_FRAME
     lea rsi, [rbp - CB_A]
     call complex_to_parts
@@ -754,6 +759,7 @@ DEF_FUNC complex_neg, CB_FRAME
     ret
 END_FUNC complex_neg
 
+;; complex_pos(rdi=z) -> rax = Value (PyComplexObject*) or 0
 DEF_FUNC complex_pos, CB_FRAME
     ; +z is z itself -- for a subclass too, which is why this is not an exact
     ; type test.  Declining left the call site storing a NULL Value on the
@@ -792,6 +798,7 @@ DEF_FUNC complex_pos, CB_FRAME
     ret
 END_FUNC complex_pos
 
+;; complex_bool(rdi=z) -> eax = 0 or 1
 ;; bool(z) is False only when both parts are zero.  -0.0 is falsy, so this
 ;; compares against zero rather than testing the sign bit.
 ;;
@@ -1132,6 +1139,7 @@ DEF_FUNC_BARE complex_cmul_raw
     ret
 END_FUNC complex_cmul_raw
 
+;; complex_cdiv_raw(xmm0,xmm1=a, xmm2,xmm3=b) -> xmm0,xmm1 = a/b
 DEF_FUNC_BARE complex_cdiv_raw
     movapd xmm6, xmm2
     andpd xmm6, [rel cx_absmask]
@@ -1451,6 +1459,7 @@ DEF_FUNC complex_get_real
     ret
 END_FUNC complex_get_real
 
+;; complex_get_imag(rdi=self) -> rax = Value (float)
 DEF_FUNC complex_get_imag
     mov rax, [rdi + PyComplexObject.cval_imag]
     V_FROM_F64 rax, rcx

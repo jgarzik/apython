@@ -1703,8 +1703,8 @@ END_FUNC time_%1_func
 DEF_TIME_CONVERT localtime, localtime_r
 DEF_TIME_CONVERT gmtime,    gmtime_r
 
-;; time_seconds_arg -- the optional first argument, truncated to whole
-;; seconds, defaulting to now.  rdi = args, rsi = nargs on entry.
+;; time_seconds_arg(rdi = args, rsi = nargs) -> rax = int64 seconds
+;; Optional first argument truncated to whole seconds, defaulting to now.
 ;; Fails: -1
 ;; With no argument it reads the clock and cannot fail.
 TSA_FRAME equ 32            ; + 0 pushes = 32
@@ -1862,6 +1862,7 @@ DEF_FUNC time_strftime_func, TSF_FRAME
 END_FUNC time_strftime_func
 
 ;; ============================================================================
+;; time_asctime_func(rdi = args, rsi = nargs) -> rax = str Value
 ;; time.asctime([t]) and time.ctime([secs])
 ;;
 ;; Both are strftime with CPython's fixed format; ctime converts first.

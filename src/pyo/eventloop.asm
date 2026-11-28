@@ -101,7 +101,7 @@ DEF_FUNC eventloop_init
 END_FUNC eventloop_init
 
 ;; ============================================================================
-;; eventloop_teardown()
+;; eventloop_teardown() -> void
 ;; Shut down the event loop and backend.
 ;; ============================================================================
 DEF_FUNC eventloop_teardown
@@ -166,6 +166,7 @@ DEF_FUNC task_is_generator
     ret
 END_FUNC task_is_generator
 
+;; task_new(rdi=PyObject *coro) -> rax = AsyncTask* or 0 on TypeError
 DEF_FUNC task_new, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
 
@@ -258,7 +259,7 @@ DEF_FUNC task_new, 8            ; 1 pushes, so rsp is 16-aligned
 END_FUNC task_new
 
 ;; ============================================================================
-;; task_dealloc(AsyncTask *self)
+;; task_dealloc(rdi=AsyncTask *self) -> void
 ;; ============================================================================
 DEF_FUNC task_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
@@ -324,7 +325,7 @@ DEF_FUNC task_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
 END_FUNC task_dealloc
 
 ;; ============================================================================
-;; task_set_send_value(rdi = task, rsi = the Value to resume it with)
+;; task_set_send_value(rdi=AsyncTask *task, rsi=Value) -> void
 ;;
 ;; send_value is an OWNED reference -- task_dealloc releases it -- so every
 ;; store has to release what was there.  Both backends stored none_singleton
@@ -352,7 +353,7 @@ DEF_FUNC task_set_send_value
 END_FUNC task_set_send_value
 
 ;; ============================================================================
-;; task_traverse / task_clear
+;; task_traverse(rdi=AsyncTask *self) -> void
 ;;
 ;; A task holds its coroutine, the coroutine holds a frame, and the frame's
 ;; locals can hold the task -- an ordinary cycle, and one nothing could
@@ -401,6 +402,7 @@ DEF_FUNC task_traverse, 8        ; rsp 16-aligned at the call the macros below e
     ret
 END_FUNC task_traverse
 
+;; task_clear(rdi=AsyncTask *self) -> void
 ;; The coroutine is the field that closes the cycle; the result and the send
 ;; value can too, and neither is read again once the task is unreachable.
 ;; The waiters go with them -- a waiter list on a task nothing can reach is
@@ -449,7 +451,7 @@ DEF_FUNC task_clear
 END_FUNC task_clear
 
 ;; ============================================================================
-;; ready_enqueue(AsyncTask *task)
+;; ready_enqueue(rdi=AsyncTask *task) -> void
 ;; O(1) append to ready queue tail.
 ;; ============================================================================
 DEF_FUNC_BARE ready_enqueue
@@ -510,7 +512,7 @@ DEF_FUNC_BARE ready_dequeue
 END_FUNC ready_dequeue
 
 ;; ============================================================================
-;; task_step(AsyncTask *task)
+;; task_step(rdi=AsyncTask *task) -> void
 ;; Resume the task's coroutine via gen_send. Dispatch on result tag.
 ;; ============================================================================
 TS_TASK  equ 8
@@ -823,7 +825,7 @@ DEF_FUNC task_step, TS_FRAME
 END_FUNC task_step
 
 ;; ============================================================================
-;; task_wake_waiters(AsyncTask *task)
+;; task_wake_waiters(rdi=AsyncTask *task) -> void
 ;; Iterate waiters, set their send_value to task's result, enqueue them.
 ;; ============================================================================
 DEF_FUNC task_wake_waiters, 8            ; 3 pushes, so rsp is 16-aligned
@@ -889,7 +891,7 @@ DEF_FUNC task_wake_waiters, 8            ; 3 pushes, so rsp is 16-aligned
 END_FUNC task_wake_waiters
 
 ;; ============================================================================
-;; task_add_waiter(AsyncTask *awaited, AsyncTask *waiter)
+;; task_add_waiter(rdi=AsyncTask *awaited, rsi=AsyncTask *waiter) -> void
 ;; Add waiter to awaited's waiters array, growing if needed.
 ;; rdi = awaited task, rsi = waiter task
 ;; ============================================================================
@@ -1060,7 +1062,7 @@ DEF_FUNC eventloop_run, ER_FRAME
 END_FUNC eventloop_run
 
 ;; ============================================================================
-;; task_getattr — attribute lookup for task_type
+;; task_getattr(rdi=AsyncTask *self, rsi=PyStrObject *name) -> rax = Value or 0
 ;; Supports: done, result, cancel, cancelled
 ;; ============================================================================
 DEF_FUNC task_getattr
@@ -1147,7 +1149,7 @@ DEF_FUNC task_getattr
 END_FUNC task_getattr
 
 ;; ============================================================================
-;; task_iter_self — tp_iter for task: return self
+;; task_iter_self(rdi=AsyncTask *self) -> rax = AsyncTask* (self, new ref)
 ;; ============================================================================
 DEF_FUNC_BARE task_iter_self
     INCREF rdi
@@ -1156,7 +1158,7 @@ DEF_FUNC_BARE task_iter_self
 END_FUNC task_iter_self
 
 ;; ============================================================================
-;; task_iternext — tp_iternext for task: yield self or stop.
+;; task_iternext(rdi=AsyncTask *self) -> rax = Value (self if pending, 0 if done)
 ;; When awaited, yields itself so the event loop can track the dependency;
 ;; task_step recognizes it by its type.
 ;; ============================================================================
@@ -1207,7 +1209,7 @@ DEF_FUNC_BARE task_iternext
 END_FUNC task_iternext
 
 ;; ============================================================================
-;; task_repr
+;; task_repr(rdi=AsyncTask *self) -> rax = PyStrObject* ("<Task>")
 ;; ============================================================================
 DEF_FUNC_BARE task_repr
     lea rdi, [rel task_repr_str]
@@ -1281,7 +1283,7 @@ DEF_FUNC _task_cancelled_impl
     ret
 END_FUNC _task_cancelled_impl
 
-;; Lazy-init builtin caches
+;; _get_task_done_builtin() -> rax = PyObject* (cached builtin, borrowed)
 DEF_FUNC_LOCAL _get_task_done_builtin
     mov rax, [rel _task_done_cache]
     test rax, rax
@@ -1295,6 +1297,7 @@ DEF_FUNC_LOCAL _get_task_done_builtin
     ret
 END_FUNC _get_task_done_builtin
 
+;; _get_task_result_builtin() -> rax = PyObject* (cached builtin, borrowed)
 DEF_FUNC_LOCAL _get_task_result_builtin
     mov rax, [rel _task_result_cache]
     test rax, rax
@@ -1308,6 +1311,7 @@ DEF_FUNC_LOCAL _get_task_result_builtin
     ret
 END_FUNC _get_task_result_builtin
 
+;; _get_task_cancel_builtin() -> rax = PyObject* (cached builtin, borrowed)
 DEF_FUNC_LOCAL _get_task_cancel_builtin
     mov rax, [rel _task_cancel_cache]
     test rax, rax
@@ -1321,6 +1325,7 @@ DEF_FUNC_LOCAL _get_task_cancel_builtin
     ret
 END_FUNC _get_task_cancel_builtin
 
+;; _get_task_cancelled_builtin() -> rax = PyObject* (cached builtin, borrowed)
 DEF_FUNC_LOCAL _get_task_cancelled_builtin
     mov rax, [rel _task_cancelled_cache]
     test rax, rax

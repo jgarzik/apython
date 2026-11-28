@@ -733,9 +733,8 @@ DEF_FUNC func_bind_kwargs
 END_FUNC func_bind_kwargs
 
 ;; ============================================================================
-;; func_dealloc(PyFuncObject *self)
+;; func_dealloc(rdi = PyFuncObject*) -> void
 ;; Releases references to internal objects and frees the function.
-;; rdi = function object
 ;; ============================================================================
 DEF_FUNC func_dealloc
     push rbx
@@ -826,6 +825,9 @@ section .bss
 sc_msgbuf: resb 256
 section .text
 
+;; ============================================================================
+;; func_setattr(rdi = PyFuncObject*, rsi = name, rdx = value Value) -> rax = 0 or -1
+;; ============================================================================
 SC_WANT equ 8             ; free variables the new code object needs
 SC_HAVE equ 16            ; free variables the function's closure has
 SC_FRAME equ 16           ; + 4 pushes = 48, 16-aligned
@@ -2297,7 +2299,7 @@ END_FUNC cell_construct
 
 
 ;; ============================================================================
-;; cell_dealloc(PyCellObject *self)
+;; cell_dealloc(rdi = PyCellObject*) -> void
 ;; ============================================================================
 DEF_FUNC cell_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
@@ -2465,7 +2467,7 @@ section .text
 ;; ============================================================================
 
 ;; ============================================================================
-;; ---- func_traverse / func_clear ----
+;; func_traverse(rdi = PyFuncObject*, r14 = visitproc) -> void
 ;; ============================================================================
 DEF_FUNC func_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
@@ -2499,6 +2501,9 @@ DEF_FUNC func_traverse, 8        ; rsp 16-aligned at the call the macros below e
     ret
 END_FUNC func_traverse
 
+;; ============================================================================
+;; func_clear(rdi = PyFuncObject*) -> void
+;; ============================================================================
 DEF_FUNC func_clear, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
@@ -2559,7 +2564,7 @@ DEF_FUNC func_clear, 8            ; 1 pushes, so rsp is 16-aligned
 END_FUNC func_clear
 
 ;; ============================================================================
-;; ---- cell_traverse / cell_clear ----
+;; cell_traverse(rdi = PyCellObject*, r14 = visitproc) -> void
 ;; ============================================================================
 DEF_FUNC cell_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
@@ -2573,6 +2578,9 @@ DEF_FUNC cell_traverse, 8        ; rsp 16-aligned at the call the macros below e
     ret
 END_FUNC cell_traverse
 
+;; ============================================================================
+;; cell_clear(rdi = PyCellObject*) -> void
+;; ============================================================================
 DEF_FUNC cell_clear, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
     mov rbx, rdi

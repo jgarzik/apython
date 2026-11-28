@@ -196,6 +196,7 @@ DEF_FUNC obj_call_finalizer, OCF_FRAME
     jmp .del_restore
 END_FUNC obj_call_finalizer
 
+;; instance_dealloc(rdi=self) -> void
 ID_EXC   equ 8
 ID_OWNED equ 16          ; whether the reference below is ours to drop
 ID_FRAME equ 24             ; + 1 push = 32
@@ -813,6 +814,7 @@ IS_EXC   equ 8
 IS_BAD   equ 16            ; what __str__ answered instead of a str, owned
 IS_FRAME equ 24            ; + 1 push = 32, 16-aligned
 
+;; instance_str(rdi=self) -> rax = PyStrObject* or 0
 ;; The same guard instance_repr carries, and for the same loop: the two reach
 ;; each other, so bounding only one of them would report the depth at whichever
 ;; happened to be asked first.
@@ -2169,7 +2171,8 @@ END_FUNC type_call
 ;; ============================================================================
 
 ;; ============================================================================
-;; type_traverse / type_clear -- a heap type is a GC object like any other
+;; type_traverse(rdi=self, rsi=visit) -> void
+;; A heap type is a GC object like any other.
 ;;
 ;; user_type_metatype carried TYPE_FLAG_HAVE_GC and a NULL tp_traverse, so
 ;; every class was tracked and none was reachable THROUGH: the collector could
@@ -2206,6 +2209,7 @@ DEF_FUNC type_traverse, 8        ; rsp 16-aligned at the call the macros below e
     ret
 END_FUNC type_traverse
 
+;; type_clear(rdi=self) -> void
 global type_clear
 DEF_FUNC type_clear, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
@@ -2227,6 +2231,7 @@ DEF_FUNC type_clear, 8            ; 1 pushes, so rsp is 16-aligned
     ret
 END_FUNC type_clear
 
+;; user_type_dealloc(rdi=self) -> void
 DEF_FUNC user_type_dealloc, 16           ; 2 pushes, so rsp is 16-aligned
     push rbx
     push r12
@@ -2495,6 +2500,7 @@ DEF_FUNC_LOCAL instance_slot_floor
     ret
 END_FUNC instance_slot_floor
 
+;; instance_traverse(rdi=self) -> void
 DEF_FUNC instance_traverse
     push rbx
     push r12
@@ -2626,6 +2632,7 @@ DEF_FUNC instance_traverse
     ret
 END_FUNC instance_traverse
 
+;; instance_clear(rdi=self) -> void
 DEF_FUNC instance_clear, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi

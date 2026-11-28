@@ -303,8 +303,6 @@ of them are missing argument validation of one kind.
 - **Stack alignment outside the GMP paths** (see defects).
 - **STW detach coverage:** `fsync`, FIFO `open` and compression of a large
   buffer do not detach for STW safepoints; helgrind/tsan has never been run.
-- **Docblocks without a signature line**, ratcheted by
-  `tests/docblock_floor.txt`.
 
 ## Performance
 

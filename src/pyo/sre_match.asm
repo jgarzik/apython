@@ -207,7 +207,7 @@ DEF_FUNC sre_match_new, MN_FRAME
 END_FUNC sre_match_new
 
 ;; ============================================================================
-;; sre_match_dealloc(PyObject* self)
+;; sre_match_dealloc(rdi = PyObject *self) -> void
 ;; ============================================================================
 DEF_FUNC sre_match_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
@@ -586,7 +586,7 @@ DEF_FUNC sre_match_resolve_group_idx
 END_FUNC sre_match_resolve_group_idx
 
 ;; ============================================================================
-;; sre_match_group_method(self, args, nargs)
+;; sre_match_group_method(rdi = args, rsi = nargs) -> rax = str/None/tuple Value or 0
 ;; group(*args) — return one or more subgroups of the match.
 ;; group() or group(0) returns entire match.
 ;; group(n) returns nth group.
@@ -703,7 +703,7 @@ DEF_FUNC sre_match_group_method, 8            ; 3 pushes, so rsp is 16-aligned
 END_FUNC sre_match_group_method
 
 ;; ============================================================================
-;; sre_match_groups_method(self, args, nargs)
+;; sre_match_groups_method(rdi = args, rsi = nargs) -> rax = tuple Value
 ;; groups(default=None) — return all groups as a tuple.
 ;; ============================================================================
 GS_DEFAULT     equ 8
@@ -807,7 +807,7 @@ DEF_FUNC sre_match_groups_method, GS_FRAME
 END_FUNC sre_match_groups_method
 
 ;; ============================================================================
-;; sre_match_start_method(self, args, nargs)
+;; sre_match_start_method(rdi = args, rsi = nargs) -> rax = int Value or 0
 ;; start(group=0)
 ;; ============================================================================
 DEF_FUNC sre_match_start_method, 8            ; 1 pushes, so rsp is 16-aligned
@@ -857,7 +857,7 @@ DEF_FUNC sre_match_start_method, 8            ; 1 pushes, so rsp is 16-aligned
 END_FUNC sre_match_start_method
 
 ;; ============================================================================
-;; sre_match_end_method(self, args, nargs)
+;; sre_match_end_method(rdi = args, rsi = nargs) -> rax = int Value or 0
 ;; end(group=0)
 ;; ============================================================================
 DEF_FUNC sre_match_end_method, 8            ; 1 pushes, so rsp is 16-aligned
@@ -1117,9 +1117,8 @@ DEF_FUNC sre_match_groupdict_method, GD_FRAME
 END_FUNC sre_match_groupdict_method
 
 ;; ============================================================================
-;; sre_match_expand_method(self, args, nargs)
+;; sre_match_expand_method(rdi = args, rsi = nargs) -> rax = str/bytes Value or 0
 ;; expand(template) -- the template mini-language, in src/pyo/sre_template.asm.
-;; This used to hand the template straight back, so `\1` expanded to `\1`.
 ;; ============================================================================
 EX_SELF   equ 8
 EX_TMPL   equ 16
@@ -1192,7 +1191,7 @@ DEF_FUNC sre_match_expand_method, EX_FRAME
 END_FUNC sre_match_expand_method
 
 ;; ============================================================================
-;; sre_match_copy_method(self, args, nargs)
+;; sre_match_copy_method(rdi = args, rsi = nargs) -> rax = self Value (INCREF'd)
 ;; __copy__ / __deepcopy__ — match objects are effectively immutable.
 ;; Returns self (INCREF'd).
 ;; ============================================================================

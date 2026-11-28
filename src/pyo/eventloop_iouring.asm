@@ -194,7 +194,7 @@ DEF_FUNC uring_init, UI_PARAMS
 END_FUNC uring_init
 
 ;; ============================================================================
-;; uring_teardown()
+;; uring_teardown() -> void
 ;; ============================================================================
 DEF_FUNC uring_teardown
     ; Unmap rings
@@ -291,7 +291,7 @@ DEF_FUNC_LOCAL uring_get_sqe
 END_FUNC uring_get_sqe
 
 ;; ============================================================================
-;; uring_submit_pending() -- hand the queued SQEs to the kernel without
+;; uring_submit_pending() -> void -- hand the queued SQEs to the kernel without
 ;; waiting for anything.  The wait path does the same enter() with
 ;; min_complete=1; this is the half that only submits.
 ;; ============================================================================
@@ -321,6 +321,7 @@ section .bss
 align 8
 
 section .text
+;; uring_submit_timeout(rdi=AsyncTask *task, rsi=uint64_t delay_ns) -> void
 DEF_FUNC uring_submit_timeout
     push rbx
     push r12
@@ -364,7 +365,7 @@ DEF_FUNC uring_submit_timeout
 END_FUNC uring_submit_timeout
 
 ;; ============================================================================
-;; uring_submit_poll(AsyncTask *task, int fd, int events)
+;; uring_submit_poll(rdi=AsyncTask *task, esi=int fd, edx=int events) -> void
 ;; ============================================================================
 DEF_FUNC uring_submit_poll, 8            ; 3 pushes, so rsp is 16-aligned
     push rbx
@@ -395,7 +396,7 @@ DEF_FUNC uring_submit_poll, 8            ; 3 pushes, so rsp is 16-aligned
 END_FUNC uring_submit_poll
 
 ;; ============================================================================
-;; uring_cancel_io(AsyncTask *task)
+;; uring_cancel_io(rdi=AsyncTask *task) -> void
 ;; ============================================================================
 DEF_FUNC uring_cancel_io, 8            ; 1 push, so rsp is 16-aligned
     push rbx
@@ -416,7 +417,7 @@ DEF_FUNC uring_cancel_io, 8            ; 1 push, so rsp is 16-aligned
 END_FUNC uring_cancel_io
 
 ;; ============================================================================
-;; uring_wait_and_drain()
+;; uring_wait_and_drain() -> void
 ;; Submit pending SQEs and drain CQ ring.
 ;; ============================================================================
 DEF_FUNC uring_wait_and_drain

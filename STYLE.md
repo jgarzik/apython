@@ -42,7 +42,7 @@ frames, clobbered callee-saved registers, or unchecked error returns.
 | Every `ret` restores an exact mirror of the entry callee-saved pushes (`; lint: callee-saved` to opt out) | `check_callee_saved` | error |
 | `rbx`, `r12`-`r15` are never written without being saved first (except opcode handlers / `; lint: callee-saved`) | `check_saved_writes` | error |
 | Every opcode handler that `VPOP`s and `RAISE`s balances refcount cleanup against `PyFrame.disp_sp` | `check_unwind_balance` | ratchet |
-| Every function has a `;;` docblock containing a `->` signature line | `check_docblocks` | ratchet |
+| Every function has a `;;` docblock containing a `->` signature line | `check_docblocks` | error |
 
 Lint's reach depends on structure: `DEF_FUNC*` and `END_FUNC` must sit flush at
 column 0, and every function must have a matching `END_FUNC`.

@@ -88,7 +88,7 @@ DEF_FUNC fileobj_new, 8            ; 3 pushes, so rsp is 16-aligned
 END_FUNC fileobj_new
 
 ;; ============================================================================
-;; fileobj_dealloc(PyObject *self)
+;; fileobj_dealloc(rdi = PyFileObject*) -> void
 ;; ============================================================================
 DEF_FUNC_LOCAL fileobj_dealloc, 8            ; 1 push, so rsp is 16-aligned
     push rbx
@@ -481,6 +481,10 @@ global stdout_flush_errno
 stdout_flush_errno: resq 1
 section .text
 
+;; ============================================================================
+;; fileobj_flush_std() -> rax = 0 or negative errno
+;; Drain buffered sys.stdout and record the first failure in stdout_flush_errno.
+;; ============================================================================
 global fileobj_flush_std
 DEF_FUNC fileobj_flush_std
     extern sys_stdout_obj
@@ -589,6 +593,9 @@ DEF_FUNC fileobj_fd_isatty, IAT_FRAME
     ret
 END_FUNC fileobj_fd_isatty
 
+;; ============================================================================
+;; fileobj_isatty(rdi = args, rsi = nargs) -> rax = Value (bool)
+;; ============================================================================
 DEF_FUNC fileobj_isatty, IAT_FRAME
     mov rax, [rdi]              ; self
     mov rdi, [rax + PyFileObject.file_fd]
@@ -713,7 +720,8 @@ DEF_FUNC fileobj_check_open
     ret
 END_FUNC fileobj_check_open
 
-; fileobj_close_method(PyObject **args, int64_t nargs) -> rax = Value
+;; ============================================================================
+;; fileobj_close_method(rdi = args, rsi = nargs) -> rax = Value (None)
 ;; ============================================================================
 DEF_FUNC fileobj_close_method, 8            ; 1 push, so rsp is 16-aligned
     push rbx

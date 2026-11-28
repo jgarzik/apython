@@ -139,7 +139,7 @@ DEF_FUNC structseq_new, SSN_FRAME
 END_FUNC structseq_new
 
 ;; ============================================================================
-;; structseq_set(rdi = obj, esi = field index, rdx = Value)
+;; structseq_set(rdi = obj, esi = field index, rdx = Value) -> void
 ;;
 ;; Takes over the caller's reference, so a builder reads as one line per
 ;; field.  Field indices below n_in_sequence land in the tuple, the rest in
@@ -372,6 +372,7 @@ DEF_FUNC_LOCAL ssr_append_cstr
     ret
 END_FUNC ssr_append_cstr
 
+;; ssr_append_obj(rdi = accum str, rsi = piece str) -> rax = new str (consumes both)
 DEF_FUNC_LOCAL ssr_append_obj
     push rbx
     push r12
@@ -394,7 +395,7 @@ DEF_FUNC_LOCAL ssr_append_obj
 END_FUNC ssr_append_obj
 
 ;; ============================================================================
-;; structseq_dealloc(rdi = self)
+;; structseq_dealloc(rdi = self) -> void
 ;;
 ;; Its own, not tuple's: tuple_dealloc returns a small tuple to the free pool
 ;; by ob_size, and a struct sequence with three visible fields would come back
@@ -708,6 +709,7 @@ DEF_FUNC structseq_set_length
     ret
 END_FUNC structseq_set_length
 
+;; ssq_copy(rdi = dest, rsi = src, rdx = max) -> rax = pointer to NUL
 DEF_FUNC_LOCAL ssq_copy         ; (rdi = dest, rsi = src, rdx = max) -> the NUL
     xor ecx, ecx
 .sqc_loop:
@@ -726,6 +728,7 @@ DEF_FUNC_LOCAL ssq_copy         ; (rdi = dest, rsi = src, rdx = max) -> the NUL
     ret
 END_FUNC ssq_copy
 
+;; ssq_append_i64(rdi = dest, rsi = value) -> rax = pointer to NUL
 DEF_FUNC_LOCAL ssq_append_i64   ; (rdi = dest, rsi = value) -> the NUL
     mov rax, rsi
     TS_LEA r8, ts_numbuf
@@ -754,6 +757,7 @@ DEF_FUNC_LOCAL ssq_append_i64   ; (rdi = dest, rsi = value) -> the NUL
     ret
 END_FUNC ssq_append_i64
 
+;; structseq_init_type(rdi = PyTypeObject *type) -> void
 DEF_FUNC structseq_init_type
     ; Not an acceptable base.  CPython's PyStructSequence_InitType2 asks for no
     ; Py_TPFLAGS_BASETYPE, so none of these twelve can be subclassed there, and

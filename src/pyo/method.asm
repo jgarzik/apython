@@ -289,7 +289,7 @@ DEF_FUNC_LOCAL method_call, MC_FRAME
 END_FUNC method_call
 
 ;; ============================================================================
-;; method_dealloc(PyObject *self)
+;; method_dealloc(rdi = PyMethodObject*) -> void
 ;; Free a bound method, DECREF func and self.
 ;; ============================================================================
 DEF_FUNC_LOCAL method_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
@@ -929,7 +929,7 @@ method_type:
 section .text
 
 ;; ============================================================================
-;; ---- method_traverse / method_clear ----
+;; method_traverse(rdi = PyMethodObject*, r14 = visitproc) -> void
 ;; ============================================================================
 DEF_FUNC method_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
@@ -945,6 +945,9 @@ DEF_FUNC method_traverse, 8        ; rsp 16-aligned at the call the macros below
     ret
 END_FUNC method_traverse
 
+;; ============================================================================
+;; method_clear(rdi = PyMethodObject*) -> void
+;; ============================================================================
 DEF_FUNC method_clear, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi

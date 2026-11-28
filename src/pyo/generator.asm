@@ -454,7 +454,7 @@ END_FUNC async_gen_iternext
 ;; ============================================================================
 
 ;; ============================================================================
-;; gen_dealloc_close(rdi = a generator with a live, suspended frame)
+;; gen_dealloc_close(rdi = a generator with a live, suspended frame) -> void
 ;;
 ;; gen_close, minus the two arms that leave through the unwinder.  A dealloc
 ;; is called from arbitrary depth -- including from inside
@@ -644,6 +644,7 @@ DEF_FUNC gen_gc_finalize, 16            ; + 2 pushes = 32, 16-aligned
     ret
 END_FUNC gen_gc_finalize
 
+;; gen_dealloc(rdi = PyGenObject*) -> void
 DEF_FUNC gen_dealloc, GD_FRAME
     push rbx
     push r12
@@ -866,16 +867,19 @@ DEF_FUNC_LOCAL gen_repr_kind, GRP_FRAME
     ret
 END_FUNC gen_repr_kind
 
+;; gen_repr(rdi = PyGenObject*) -> rax = PyStrObject*
 DEF_FUNC_BARE gen_repr
     lea rsi, [rel gen_repr_str]
     jmp gen_repr_kind
 END_FUNC gen_repr
 
+;; coro_repr(rdi = PyGenObject*) -> rax = PyStrObject*
 DEF_FUNC_BARE coro_repr
     lea rsi, [rel coro_repr_str]
     jmp gen_repr_kind
 END_FUNC coro_repr
 
+;; async_gen_repr(rdi = PyGenObject*) -> rax = PyStrObject*
 DEF_FUNC_BARE async_gen_repr
     lea rsi, [rel async_gen_repr_str]
     jmp gen_repr_kind
@@ -1856,7 +1860,7 @@ DEF_FUNC gen_get_frame
     ret
 END_FUNC gen_get_frame
 
-;; gi_running is a plain flag, not an object.
+;; gen_get_running(rdi = PyGenObject*) -> rax = bool singleton (owned)
 DEF_FUNC gen_get_running
     mov rax, [rdi + PyGenObject.gi_running]
     test rax, rax
@@ -2130,7 +2134,7 @@ END_FUNC async_gen_getattr
 ;; args[0] = self (generator), remaining args follow
 ;; ============================================================================
 
-;; _gen_send_impl(args, nargs) — gen.send(value)
+;; _gen_send_impl(rdi = args, rsi = nargs) -> rax = yielded Value or 0
 ;; Exhaustion is a StopIteration carrying the return value, set and returned
 ;; like any other failure.
 ;; Fails: 0
@@ -2193,7 +2197,7 @@ DEF_FUNC _gen_send_impl, 8            ; 1 pushes, so rsp is 16-aligned
 END_FUNC _gen_send_impl
 
 
-;; _gen_close_impl(args, nargs) — gen.close()
+;; _gen_close_impl(rdi = args, rsi = nargs) -> rax = Value (None) or 0
 ;; Fails: 0
 global _gen_close_impl
 DEF_FUNC _gen_close_impl
@@ -2204,9 +2208,9 @@ DEF_FUNC _gen_close_impl
     ret
 END_FUNC _gen_close_impl
 
-;; _gen_throw_impl(args, nargs) — gen.throw(typ[, val[, tb]]), and
-;; coroutine.throw(), which is the same method.  throw_args_exc in asyncgen.asm
-;; settles the arguments, for agen.athrow() as well.
+;; _gen_throw_impl(rdi = args, rsi = nargs) -> rax = yielded Value or 0
+;; Implements gen.throw(typ[, val[, tb]]) and coroutine.throw().
+;; throw_args_exc in asyncgen.asm settles the arguments, for agen.athrow() as well.
 ;; Fails: 0
 GTI_EXC   equ 8             ; what throw_args_exc answered
 GTI_OWNED equ 16            ; non-zero when GTI_EXC is a reference of ours
@@ -2292,6 +2296,7 @@ section .text
 ;; Lazy-init helpers for gen method builtins
 ;; ============================================================================
 
+;; _get_gen_send_builtin() -> rax = PyBuiltinObject* (borrowed)
 DEF_FUNC_LOCAL _get_gen_send_builtin
     mov rax, [rel _gen_send_cache]
     test rax, rax
@@ -2305,6 +2310,7 @@ DEF_FUNC_LOCAL _get_gen_send_builtin
     ret
 END_FUNC _get_gen_send_builtin
 
+;; _get_gen_close_builtin() -> rax = PyBuiltinObject* (borrowed)
 DEF_FUNC_LOCAL _get_gen_close_builtin
     mov rax, [rel _gen_close_cache]
     test rax, rax
@@ -2318,6 +2324,7 @@ DEF_FUNC_LOCAL _get_gen_close_builtin
     ret
 END_FUNC _get_gen_close_builtin
 
+;; _get_gen_throw_builtin() -> rax = PyBuiltinObject* (borrowed)
 DEF_FUNC_LOCAL _get_gen_throw_builtin
     mov rax, [rel _gen_throw_cache]
     test rax, rax
@@ -2544,7 +2551,7 @@ section .text
 ;; ============================================================================
 
 ;; ============================================================================
-;; ---- gen_traverse / gen_clear ----
+;; gen_traverse(rdi = PyGenObject*, r14 = visitproc) -> void
 ;; ============================================================================
 DEF_FUNC gen_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
@@ -2639,6 +2646,7 @@ DEF_FUNC gen_traverse, 8        ; rsp 16-aligned at the call the macros below ex
     ret
 END_FUNC gen_traverse
 
+;; gen_clear(rdi = PyGenObject*) -> void
 DEF_FUNC gen_clear, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi

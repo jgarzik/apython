@@ -345,6 +345,10 @@ DEF_FUNC tuple_sub_fill, TSF_FRAME
     jmp .tsf_out
 END_FUNC tuple_sub_fill
 
+;; ============================================================================
+;; builtin_sub_init_base(rdi = PyObject*) -> void
+;; Initialize base storage for a list, dict, or set subclass instance.
+;; ============================================================================
 DEF_FUNC builtin_sub_init_base, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
@@ -561,6 +565,10 @@ DEF_FUNC descr_sub_dealloc, 8       ; 1 push, so rsp is 16-aligned
     jmp instance_dealloc
 END_FUNC descr_sub_dealloc
 
+;; ============================================================================
+;; instance_new(rdi = PyTypeObject*) -> rax = PyObject*
+;; Allocate and GC-track a zeroed instance of a heap type (dict created lazily).
+;; ============================================================================
 DEF_FUNC instance_new
     push rbx
     push r12
@@ -610,7 +618,7 @@ DEF_FUNC instance_new
 END_FUNC instance_new
 
 ;; ============================================================================
-;; builtin_sub_dealloc(PyObject *self)
+;; builtin_sub_dealloc(rdi = PyObject*) -> void
 ;; Dealloc for heap-type subclasses of builtin types (bytes, bytearray, etc.)
 ;; These don't have inst_dict — just DECREF the type and free.
 ;; ============================================================================

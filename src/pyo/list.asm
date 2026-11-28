@@ -473,6 +473,9 @@ DEF_FUNC list_append, 8            ; 3 pushes, so rsp is 16-aligned
     jmp .la_ret
 END_FUNC list_append
 
+;; ============================================================================
+;; list_getitem(rdi = PyListObject*, rsi = index) -> rax = Value (owned) or 0
+;; ============================================================================
 DEF_FUNC list_getitem
     OBJ_LOCK rdi
     cmp qword [rdi + PyListObject.ob_item], 0
@@ -513,6 +516,9 @@ DEF_FUNC list_getitem
     ret
 END_FUNC list_getitem
 
+;; ============================================================================
+;; list_setitem(rdi = PyListObject*, rsi = index, rdx = Value) -> rax = 0 or -1
+;; ============================================================================
 DEF_FUNC list_setitem, 8        ; 3 pushes -> 16-aligned
     push rbx
     push r12
@@ -1579,7 +1585,7 @@ DEF_FUNC list_contains, LC_FRAME
 END_FUNC list_contains
 
 ;; ============================================================================
-;; list_dealloc(PyObject *self)
+;; list_dealloc(rdi = PyListObject*) -> void
 ;; DECREF all items, free items array, free or pool list header
 ;; ============================================================================
 DEF_FUNC list_dealloc, 8            ; 3 pushes, so rsp is 16-aligned
@@ -2830,6 +2836,7 @@ LRC_IDX      equ 32
 LRC_RES      equ 40
 LRC_FRAME    equ 48         ; + 0 pushes = 48, 16-aligned
 
+;; list_richcompare_inner(rdi = left, rsi = right Value, edx = op) -> rax = bool*, edx = TAG_PTR (or 0, 0)
 ;; CPython's list_richcompare, followed exactly.  The old version precomputed
 ;; min(len) once and, on finding an unequal element, returned that element's
 ;; verdict.  CPython instead re-reads both sizes -- an element's __eq__ can
@@ -3085,7 +3092,7 @@ section .text
 ; The VISIT_* macros use r14 as the callback.
 
 ;; ============================================================================
-;; ---- list_traverse / list_clear ----
+;; list_traverse(rdi = PyListObject*, r14 = visitproc) -> void
 ;; ============================================================================
 DEF_FUNC list_traverse
     push rbx

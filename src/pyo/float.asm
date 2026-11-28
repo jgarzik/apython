@@ -30,9 +30,8 @@ extern strtod
 extern __gmpz_get_d
 
 ;; ============================================================================
-;; float_from_f64 - Create an inline float from a double in xmm0
-;; Input:  xmm0 = double value
-;; Output: rax = raw double bits (payload), edx = TAG_FLOAT
+;; float_from_f64(xmm0 = double) -> rax = raw double bits, edx = TAG_FLOAT
+;; Create an inline float from a double in xmm0.
 ;; ============================================================================
 DEF_FUNC_BARE float_from_f64
     movq rax, xmm0
@@ -41,9 +40,8 @@ DEF_FUNC_BARE float_from_f64
 END_FUNC float_from_f64
 
 ;; ============================================================================
-;; float_to_f64 - Convert numeric value to double
-;; Input:  rdi = payload, esi = tag
-;; Output: xmm0 = double value
+;; float_to_f64(rdi = payload, esi = tag) -> xmm0 = double
+;; Convert numeric value to double.
 ;; Clobbers: rax, rcx, rdx, rdi, rsi, r8-r11
 ;; ============================================================================
 DEF_FUNC_BARE float_to_f64
@@ -226,6 +224,10 @@ DEF_FUNC_BARE fr_bump_last
     ret
 END_FUNC fr_bump_last
 
+;; ============================================================================
+;; float_repr(rdi = raw double bits or PyFloatObject*, edx = tag) -> rax = PyStrObject*
+;; Uses shortest representation that round-trips.
+;; ============================================================================
 DEF_FUNC float_repr
     ; A float subclass arrives as a pointer with its double inline, and only
     ; the tag can say so: a subnormal's bit pattern is a small integer, which
@@ -891,6 +893,9 @@ FB_FRAME  equ 48            ; + 0 pushes = 48
 %%ok:
 %endmacro
 
+;; ============================================================================
+;; float_add(rdi = left Value, rsi = right Value) -> rax = float Value or 0
+;; ============================================================================
 DEF_FUNC float_add, FB_FRAME
     V_UNPACK rdi, rdx           ; left  Value -> (payload, tag)
     V_UNPACK rsi, rcx           ; right Value -> (payload, tag)
@@ -903,6 +908,9 @@ DEF_FUNC float_add, FB_FRAME
     ret
 END_FUNC float_add
 
+;; ============================================================================
+;; float_sub(rdi = left Value, rsi = right Value) -> rax = float Value or 0
+;; ============================================================================
 DEF_FUNC float_sub, FB_FRAME
     V_UNPACK rdi, rdx           ; left  Value -> (payload, tag)
     V_UNPACK rsi, rcx           ; right Value -> (payload, tag)
@@ -915,6 +923,9 @@ DEF_FUNC float_sub, FB_FRAME
     ret
 END_FUNC float_sub
 
+;; ============================================================================
+;; float_mul(rdi = left Value, rsi = right Value) -> rax = float Value or 0
+;; ============================================================================
 DEF_FUNC float_mul, FB_FRAME
     V_UNPACK rdi, rdx           ; left  Value -> (payload, tag)
     V_UNPACK rsi, rcx           ; right Value -> (payload, tag)
@@ -927,6 +938,9 @@ DEF_FUNC float_mul, FB_FRAME
     ret
 END_FUNC float_mul
 
+;; ============================================================================
+;; float_truediv(rdi = left Value, rsi = right Value) -> rax = float Value or 0
+;; ============================================================================
 DEF_FUNC float_truediv, FB_FRAME
     V_UNPACK rdi, rdx           ; left  Value -> (payload, tag)
     V_UNPACK rsi, rcx           ; right Value -> (payload, tag)
@@ -955,6 +969,9 @@ DEF_FUNC float_truediv, FB_FRAME
     ret
 END_FUNC float_truediv
 
+;; ============================================================================
+;; float_floordiv(rdi = left Value, rsi = right Value) -> rax = float Value or 0
+;; ============================================================================
 DEF_FUNC float_floordiv, FB_FRAME
     V_UNPACK rdi, rdx           ; left  Value -> (payload, tag)
     V_UNPACK rsi, rcx           ; right Value -> (payload, tag)
@@ -983,6 +1000,9 @@ DEF_FUNC float_floordiv, FB_FRAME
     ret
 END_FUNC float_floordiv
 
+;; ============================================================================
+;; float_mod(rdi = left Value, rsi = right Value) -> rax = float Value or 0
+;; ============================================================================
 DEF_FUNC float_mod, FB_FRAME
     V_UNPACK rdi, rdx           ; left  Value -> (payload, tag)
     V_UNPACK rsi, rcx           ; right Value -> (payload, tag)
@@ -1044,6 +1064,9 @@ DEF_FUNC_BARE float_neg
     ret
 END_FUNC float_neg
 
+;; ============================================================================
+;; float_abs(rdi = operand Value) -> rax = float Value, edx = TAG_FLOAT
+;; ============================================================================
 DEF_FUNC_BARE float_abs
     V_TEST_PTR rdi, rax
     ja .fabs_immediate
@@ -1060,9 +1083,8 @@ DEF_FUNC_BARE float_abs
 END_FUNC float_abs
 
 ;; ============================================================================
-;; float_pos(rdi = left, rsi = right, edx = left_tag, ecx = right_tag)
+;; float_pos(rdi = operand Value) -> rax = float Value, edx = TAG_FLOAT
 ;; Unary positive: identity for floats.
-;; Note: called via nb_positive slot — only left operand matters.
 ;; ============================================================================
 DEF_FUNC_BARE float_pos
     V_TEST_PTR rdi, rax
@@ -1079,7 +1101,7 @@ DEF_FUNC_BARE float_pos
 END_FUNC float_pos
 
 ;; ============================================================================
-;; float_pow(rdi = left, rsi = right, edx = left_tag, ecx = right_tag)
+;; float_pow(rdi = left Value, rsi = right Value) -> rax = float/complex Value or 0
 ;;
 ;; CPython's float_pow, followed clause by clause, because the answers this
 ;; has to give are almost all special cases and none of them fall out of a

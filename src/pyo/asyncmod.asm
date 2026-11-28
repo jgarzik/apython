@@ -49,7 +49,7 @@ extern list_append
 ; SleepAwaitable type methods
 
 ;; ============================================================================
-;; asyncio_run(args, nargs) — asyncio.run(coro)
+;; asyncio_run_func(rdi=args, rsi=nargs) -> rax = Value (asyncio.run(coro))
 ;; Fails: 0
 ;; Main event loop entry point.
 ;; ============================================================================
@@ -141,7 +141,7 @@ DEF_FUNC asyncio_run_func, AR_FRAME
 END_FUNC asyncio_run_func
 
 ;; ============================================================================
-;; asyncio_sleep(args, nargs) — asyncio.sleep(delay)
+;; asyncio_sleep_func(rdi=args, rsi=nargs) -> rax = Value (SleepAwaitable*)
 ;; Fails: 0
 ;; Returns a SleepAwaitable.
 ;; ============================================================================
@@ -219,14 +219,14 @@ DEF_FUNC asyncio_sleep_func, 8            ; 1 pushes, so rsp is 16-aligned
 END_FUNC asyncio_sleep_func
 
 ;; ============================================================================
-;; sleep_awaitable_iter_self — tp_iter for SleepAwaitable (return self)
+;; sleep_awaitable_iter_self(rdi=self) -> rax = self (INCREF'd)
 DEF_FUNC_BARE sleep_awaitable_iter_self
     INCREF rdi
     mov rax, rdi
     ret
 END_FUNC sleep_awaitable_iter_self
 
-;; sleep_awaitable_iternext — tp_iternext for SleepAwaitable
+;; sleep_awaitable_iternext(rdi=self) -> rax = SLEEP sentinel Value or 0
 ;; First call: yield (delay_ns, TAG_SLEEP). Second call: return NULL (done).
 ;; ============================================================================
 DEF_FUNC_BARE sleep_awaitable_iternext
@@ -247,7 +247,7 @@ DEF_FUNC_BARE sleep_awaitable_iternext
 END_FUNC sleep_awaitable_iternext
 
 ;; ============================================================================
-;; sleep_awaitable_dealloc
+;; sleep_awaitable_dealloc(rdi=self) -> void
 ;; ============================================================================
 DEF_FUNC_BARE sleep_awaitable_dealloc
     ; No references to release, but it is GC-tracked, so it comes off the
@@ -255,6 +255,7 @@ DEF_FUNC_BARE sleep_awaitable_dealloc
     jmp gc_dealloc             ; tail call
 END_FUNC sleep_awaitable_dealloc
 
+;; sleep_awaitable_traverse(rdi=self, rsi=visit) -> eax = 0
 ;; A tracked type must have a traverse, even when there is nothing to visit:
 ;; the collector calls it on every object it holds.
 DEF_FUNC_BARE sleep_awaitable_traverse
@@ -263,7 +264,7 @@ DEF_FUNC_BARE sleep_awaitable_traverse
 END_FUNC sleep_awaitable_traverse
 
 ;; ============================================================================
-;; asyncio_wait_fd_func(args, nargs) -- _asynciocore.wait_fd(fd, events)
+;; asyncio_wait_fd_func(rdi=args, rsi=nargs) -> rax = Value (IOWaitAwaitable*)
 ;; Fails: 0
 ;;
 ;; The primitive the Python stream layer is built on: an awaitable that
@@ -335,12 +336,14 @@ DEF_FUNC asyncio_wait_fd_func, 40           ; + 1 push = 48, 16-aligned
     ret
 END_FUNC asyncio_wait_fd_func
 
+;; io_wait_awaitable_iter_self(rdi=self) -> rax = self (INCREF'd)
 DEF_FUNC_BARE io_wait_awaitable_iter_self
     INCREF rdi
     mov rax, rdi
     ret
 END_FUNC io_wait_awaitable_iter_self
 
+;; io_wait_awaitable_iternext(rdi=self) -> rax = IO_WAIT sentinel Value or 0
 ;; First call: yield the IO_WAIT sentinel, which suspends the task on the
 ;; descriptor.  Second: exhausted, with None as the value -- readiness is the
 ;; whole answer, and what to do about it is the caller's business.
@@ -356,17 +359,19 @@ DEF_FUNC_BARE io_wait_awaitable_iternext
     ret
 END_FUNC io_wait_awaitable_iternext
 
+;; io_wait_awaitable_dealloc(rdi=self) -> void
 DEF_FUNC_BARE io_wait_awaitable_dealloc
     jmp gc_dealloc              ; tail call; nothing to release
 END_FUNC io_wait_awaitable_dealloc
 
+;; io_wait_awaitable_traverse(rdi=self, rsi=visit) -> eax = 0
 DEF_FUNC_BARE io_wait_awaitable_traverse
     xor eax, eax
     ret
 END_FUNC io_wait_awaitable_traverse
 
 ;; ============================================================================
-;; asyncio_wait_for_func(args, nargs) — asyncio.wait_for(coro, timeout)
+;; asyncio_wait_for_func(rdi=args, rsi=nargs) -> rax = Value (WaitForAwaitable*)
 ;; Fails: 0
 ;; Creates inner task, wraps in WaitForAwaitable.
 ;; ============================================================================
@@ -476,7 +481,7 @@ DEF_FUNC asyncio_wait_for_func, WF_FRAME
 END_FUNC asyncio_wait_for_func
 
 ;; ============================================================================
-;; wait_for_awaitable_iter_self — tp_iter for WaitForAwaitable (return self)
+;; wait_for_awaitable_iter_self(rdi=self) -> rax = self (INCREF'd)
 ;; ============================================================================
 DEF_FUNC_BARE wait_for_awaitable_iter_self
     INCREF rdi
@@ -485,7 +490,7 @@ DEF_FUNC_BARE wait_for_awaitable_iter_self
 END_FUNC wait_for_awaitable_iter_self
 
 ;; ============================================================================
-;; wait_for_awaitable_iternext — tp_iternext for WaitForAwaitable
+;; wait_for_awaitable_iternext(rdi=self) -> rax = self or 0
 ;; Fails: 0?
 ;; State 0: first call — yield self; task_step intercepts it by ob_type.
 ;; State 1: resumed — check inner task, return result or raise TimeoutError.
@@ -560,7 +565,7 @@ DEF_FUNC_BARE wait_for_awaitable_iternext
 END_FUNC wait_for_awaitable_iternext
 
 ;; ============================================================================
-;; wait_for_awaitable_dealloc — tp_dealloc for WaitForAwaitable
+;; wait_for_awaitable_dealloc(rdi=self) -> void
 ;; ============================================================================
 DEF_FUNC_BARE wait_for_awaitable_dealloc
     push rdi                   ; save self
@@ -580,6 +585,7 @@ DEF_FUNC_BARE wait_for_awaitable_dealloc
     jmp gc_dealloc             ; tail call
 END_FUNC wait_for_awaitable_dealloc
 
+;; wait_for_awaitable_traverse(rdi=self, rsi=visit) -> void
 ;; wait_for_awaitable_traverse / _clear -- the inner task and the result.  A
 ;; coroutine's frame can hold the wait_for that is holding its task, which is
 ;; the cycle this makes visible.
@@ -598,6 +604,7 @@ DEF_FUNC wait_for_awaitable_traverse
     ret
 END_FUNC wait_for_awaitable_traverse
 
+;; wait_for_awaitable_clear(rdi=self) -> void
 DEF_FUNC wait_for_awaitable_clear, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
@@ -616,7 +623,7 @@ DEF_FUNC wait_for_awaitable_clear, 8            ; 1 pushes, so rsp is 16-aligned
 END_FUNC wait_for_awaitable_clear
 
 ;; ============================================================================
-;; asyncio_create_task(args, nargs) — asyncio.create_task(coro)
+;; asyncio_create_task_func(rdi=args, rsi=nargs) -> rax = Value (AsyncTask*)
 ;; Fails: 0
 ;; ============================================================================
 ACT_TASK equ 8
@@ -668,7 +675,7 @@ DEF_FUNC asyncio_create_task_func, ACT_FRAME
 END_FUNC asyncio_create_task_func
 
 ;; ============================================================================
-;; asyncio_gather(args, nargs) — asyncio.gather(*coros)
+;; asyncio_gather_func(rdi=args, rsi=nargs) -> rax = Value (GatherAwaitable*)
 ;; Fails: 0
 ;; Creates tasks for all args, returns a GatherAwaitable.
 ;; For simplicity: create tasks, return a list of results when all done.
@@ -865,6 +872,7 @@ DEF_FUNC_LOCAL ag_set_bad_keyword, AGK_FRAME
 END_FUNC ag_set_bad_keyword
 
 ;; ============================================================================
+;; gather_awaitable_iter_self(rdi=self) -> rax = self (INCREF'd)
 ;; The gather awaitable.
 ;;
 ;; It waits on one task at a time, yielding each unfinished one; task_step
@@ -878,6 +886,7 @@ DEF_FUNC_BARE gather_awaitable_iter_self
     ret
 END_FUNC gather_awaitable_iter_self
 
+;; gather_awaitable_iternext(rdi=self) -> rax = AsyncTask* or 0
 GAI_SELF  equ 8
 GAI_LIST  equ 16
 GAI_N     equ 24
@@ -994,6 +1003,7 @@ DEF_FUNC gather_awaitable_iternext, GAI_FRAME
     ret
 END_FUNC gather_awaitable_iternext
 
+;; gather_awaitable_dealloc(rdi=self) -> void
 GAD_I     equ 8
 GAD_FRAME equ 24            ; + 1 push = 32, 16-aligned
 DEF_FUNC gather_awaitable_dealloc, GAD_FRAME
@@ -1027,6 +1037,7 @@ DEF_FUNC gather_awaitable_dealloc, GAD_FRAME
     ret
 END_FUNC gather_awaitable_dealloc
 
+;; gather_awaitable_traverse(rdi=self, rsi=visit) -> void
 ;; gather_awaitable_traverse / _clear.  ga_tasks is a raw AsyncTask*[] rather
 ;; than a list, and stays one -- but every entry is a counted reference, so
 ;; the collector has to be shown them or the tasks look reachable from
@@ -1063,6 +1074,7 @@ DEF_FUNC gather_awaitable_traverse, GAT_FRAME
     ret
 END_FUNC gather_awaitable_traverse
 
+;; gather_awaitable_clear(rdi=self) -> void
 GAC_I     equ 8
 GAC_FRAME equ 32            ; 8 used + 24 pad = 32, 16-aligned
 DEF_FUNC gather_awaitable_clear, GAC_FRAME
@@ -1101,7 +1113,7 @@ DEF_FUNC gather_awaitable_clear, GAC_FRAME
 END_FUNC gather_awaitable_clear
 
 ;; ============================================================================
-;; asyncio_get_running_loop(args, nargs)
+;; asyncio_get_running_loop_func(rdi=args, rsi=nargs) -> rax = Value (None)
 ;; Fails: 0
 ;; ============================================================================
 DEF_FUNC asyncio_get_running_loop_func

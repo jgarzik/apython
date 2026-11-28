@@ -1421,7 +1421,7 @@ DEF_FUNC set_remove
 END_FUNC set_remove
 
 ;; ============================================================================
-;; set_dealloc(PyObject *self)
+;; set_dealloc(rdi = PyObject *self) -> void
 ;; Free all entries, then free set
 ;; ============================================================================
 DEF_FUNC set_dealloc, 8         ; + 5 pushes = 48, 16-aligned
@@ -1778,7 +1778,7 @@ DEF_FUNC_BARE set_iter_next
 END_FUNC set_iter_next
 
 ;; ============================================================================
-;; set_iter_dealloc(PyObject *self)
+;; set_iter_dealloc(rdi = PyObject *self) -> void
 ;; ============================================================================
 DEF_FUNC_LOCAL set_iter_dealloc, 8            ; 1 push, so rsp is 16-aligned
     push rbx
@@ -2030,6 +2030,7 @@ SNB_RIGHT equ 24
     ret
 %%ok:
 %endmacro
+;; set_nb_or(rdi = left, rsi = right) -> rax = new set Value (union) or 0
 DEF_FUNC set_nb_or, SNB_FRAME
     SET_NB_REQUIRE_BOTH
     mov [rbp - SNB_LEFT], rdi         ; args[0] = left
@@ -2382,6 +2383,7 @@ section .text
 
 ;; ============================================================================
 ;; ---- set_traverse / set_clear ----
+;; set_traverse(rdi = set, r14 = visit) -> void
 ;; Set entries are 24 bytes (hash+key+key_tag_qword), distinct from DictEntry (32 bytes).
 ;; ============================================================================
 SET_ENTRY_SIZE_GC    equ 16

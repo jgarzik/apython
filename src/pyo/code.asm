@@ -51,7 +51,7 @@ CN_FRAME equ 16             ; + 2 pushes = 32
 ;; ============================================================================
 
 ;; ============================================================================
-;; code_traverse
+;; code_traverse(rdi=self) -> void
 ;;
 ;; A code object holds nine owned objects, and one of them -- co_consts -- can
 ;; hold another code object.  With no tp_traverse the collector could not see
@@ -100,6 +100,7 @@ END_FUNC code_traverse
 ;; CPython does not track code objects at all; tracking stays here so the
 ;; collector can see through co_consts, but nothing is torn down from under a
 ;; live frame.
+;; code_new(rdi=spec) -> rax = PyCodeObject*
 
 DEF_FUNC code_new, CN_FRAME
     push rbx
@@ -221,7 +222,7 @@ DEF_FUNC code_new, CN_FRAME
 END_FUNC code_new
 
 ;; ============================================================================
-;; code_spec_clear(CodeSpec *spec)
+;; code_spec_clear(rdi=spec) -> void
 ;; Release every object reference the spec holds and zero the slots.  This is
 ;; the single error path for a half-built spec: because code_new steals exactly
 ;; this set, "call code_new" and "call code_spec_clear" are the only two ways a
@@ -252,7 +253,7 @@ DEF_FUNC code_spec_clear
 END_FUNC code_spec_clear
 
 ;; ============================================================================
-;; code_dealloc(PyObject *self)
+;; code_dealloc(rdi=self) -> void
 ;; Free code object and decref contained objects
 ;; ============================================================================
 DEF_FUNC code_dealloc, 8            ; 3 pushes, so rsp is 16-aligned
@@ -1791,6 +1792,7 @@ DEF_FUNC_LOCAL _get_varname_builtin
     ret
 END_FUNC _get_varname_builtin
 
+;; _get_co_positions_builtin() -> rax = PyBuiltinObject* (cached)
 DEF_FUNC_LOCAL _get_co_positions_builtin
     mov rax, [rel _co_positions_cache]
     test rax, rax

@@ -468,6 +468,7 @@ DEF_FUNC weakref_make_shared
     ret
 END_FUNC weakref_make_shared
 
+;; weakref_make(rdi = type, rsi = referent, rdx = callback or 0) -> rax = PyWeakRefObject*
 DEF_FUNC_LOCAL weakref_make, WM_FRAME
     push rbx
     mov [rbp - WM_TYPE], rdi
@@ -680,6 +681,7 @@ DEF_FUNC_LOCAL weakref_make, WM_FRAME
 END_FUNC weakref_make
 
 ;; ============================================================================
+;; ref_dealloc(rdi = PyWeakRefObject *self) -> void
 ;; ref_dealloc / ref_call / ref_repr / ref_hash / ref_richcompare
 ;; ============================================================================
 DEF_FUNC_LOCAL ref_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
@@ -698,8 +700,9 @@ DEF_FUNC_LOCAL ref_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     ret
 END_FUNC ref_dealloc
 
-; Calling a reference yields an owned referent (via obj_try_incref under
-; weakref_lock), or None once it is gone or dying.
+;; ref_deref(rdi = PyWeakRefObject *self) -> rax = referent Value or None Value
+;; Calling a reference yields an owned referent (via obj_try_incref under
+;; weakref_lock), or None once it is gone or dying.
 DEF_FUNC ref_deref, 8               ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
@@ -728,6 +731,7 @@ DEF_FUNC ref_deref, 8               ; + 1 push = 16, 16-aligned
     ret
 END_FUNC ref_deref
 
+;; ref_repr(rdi = PyWeakRefObject *self) -> (rax = PyStrObject*, edx = TAG_PTR)
 RR_SELF  equ 8
 RR_OBJ   equ 16
 RR_BUF   equ 1048
@@ -803,8 +807,9 @@ DEF_FUNC_LOCAL ref_repr, RR_FRAME
     ret
 END_FUNC ref_repr
 
-; A live reference hashes as its referent and caches the result, so it keeps
-; the same hash after the referent dies.
+;; ref_hash(rdi = PyWeakRefObject *self) -> rax = hash int64, or -1 on error
+;; A live reference hashes as its referent and caches the result, so it keeps
+;; the same hash after the referent dies.
 DEF_FUNC_LOCAL ref_hash
     push rbx
     push r12
@@ -846,8 +851,9 @@ DEF_FUNC_LOCAL ref_hash
     ret
 END_FUNC ref_hash
 
-; Two live references compare as their referents do; a dead one only ever
-; equals itself.
+;; ref_richcompare(rdi = self, rsi = other, edx = op) -> rax = bool or NotImplemented Value
+;; Two live references compare as their referents do; a dead one only ever
+;; equals itself.
 RC_SELF  equ 8
 RC_OTHER equ 16
 RC_OP    equ 24
@@ -1140,6 +1146,7 @@ wrr_weakref_name: db "__weakref__", 0
 rc_too_many: db "__new__ expected at most 2 arguments, got ", 0
 section .text
 
+;; ref_construct(rdi = type, rsi = args, rdx = nargs) -> rax = ref Value or 0
 WRC_NARGS equ 8
 WRC_FRAME equ 40            ; + 1 push = 48, and the two pushes below keep it
 DEF_FUNC ref_construct, WRC_FRAME
@@ -1395,6 +1402,7 @@ DEF_FUNC_LOCAL proxy_referent, 8        ; + 1 push = 16, 16-aligned
     ret
 END_FUNC proxy_referent
 
+;; proxy_getattr(rdi = proxy, rsi = name) -> rax = attr Value or 0
 DEF_FUNC proxy_getattr
     push rbx
     push r12
@@ -1465,6 +1473,7 @@ DEF_FUNC proxy_length, PL_FRAME
     ret
 END_FUNC proxy_length
 
+;; proxy_setattr(rdi = proxy, rsi = name, rdx = value) -> rax = 0 or -1
 DEF_FUNC proxy_setattr, 8               ; + 3 pushes = 32, 16-aligned
     push rbx
     push r12
@@ -1506,6 +1515,7 @@ DEF_FUNC proxy_setattr, 8               ; + 3 pushes = 32, 16-aligned
     ret
 END_FUNC proxy_setattr
 
+;; proxy_repr(rdi = proxy) -> (rax = PyStrObject*, edx = tag) or 0
 DEF_FUNC proxy_repr, 8                  ; + 1 push = 16, 16-aligned
     push rbx
     call proxy_referent
@@ -1525,6 +1535,7 @@ DEF_FUNC proxy_repr, 8                  ; + 1 push = 16, 16-aligned
     ret
 END_FUNC proxy_repr
 
+;; proxy_call(rdi = proxy, rsi = args, rdx = nargs) -> rax = result Value or 0
 DEF_FUNC proxy_call, 8                  ; + 3 pushes = 32, 16-aligned
     push rbx
     push r12
@@ -1568,6 +1579,7 @@ END_FUNC proxy_call
 
 ;; ============================================================================
 ;; Module functions
+;; wr_proxy_func(rdi = args, rsi = nargs) -> rax = proxy Value or 0
 ;; ============================================================================
 DEF_FUNC wr_proxy_func
     ; proxy(object[, callback])
@@ -1620,6 +1632,7 @@ DEF_FUNC wr_proxy_func
     ret
 END_FUNC wr_proxy_func
 
+;; wr_getweakrefcount_func(rdi = args, rsi = nargs) -> rax = int Value
 DEF_FUNC wr_getweakrefcount_func, 8     ; + 1 push = 16, 16-aligned
     push rbx
     cmp rsi, 1
@@ -1665,6 +1678,7 @@ DEF_FUNC wr_getweakrefcount_func, 8     ; + 1 push = 16, 16-aligned
     ret
 END_FUNC wr_getweakrefcount_func
 
+;; wr_getweakrefs_func(rdi = args, rsi = nargs) -> rax = list Value
 WGR_RES   equ 8
 WGR_FRAME equ 16                ; + 2 pushes (rbx, r12) = 32, 16-aligned
 DEF_FUNC wr_getweakrefs_func, WGR_FRAME
@@ -1835,6 +1849,7 @@ END_FUNC wr_remove_dead_func
     call obj_decref
 %endmacro
 
+;; weakref_module_create() -> rax = PyModuleObject*
 WRM_FRAME equ 16            ; + 2 pushes = 32, 16-aligned
 DEF_FUNC weakref_module_create, WRM_FRAME
     push rbx

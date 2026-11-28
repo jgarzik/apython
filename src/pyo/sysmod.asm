@@ -312,6 +312,7 @@ END_FUNC sm_add_exe_paths
 %endmacro
 
 ;; ============================================================================
+;; sm_add_str(rdi = name cstr, rsi = val cstr, rdx = dict) -> void
 SAS_DICT  equ 8
 SAS_KEY   equ 16
 SAS_FRAME equ 24            ; + 1 push = 32, 16-aligned
@@ -369,6 +370,7 @@ DEF_FUNC_LOCAL sm_add_owned, SAO_FRAME
     ret
 END_FUNC sm_add_owned
 
+;; sys_module_init(rdi = argc, rsi = argv) -> void
 DEF_FUNC sys_module_init, 40
     push rbx
     push r12
@@ -1727,7 +1729,7 @@ DEF_FUNC sys_breakpointhook_func
 END_FUNC sys_breakpointhook_func
 
 ;; ============================================================================
-;; sys.getrecursionlimit() / sys.setrecursionlimit(n)
+;; sys_getrecursionlimit_func() -> rax = int Value (sys.getrecursionlimit)
 ;; The interpreter has had a recursion counter since the bare SIGSEGV was
 ;; replaced with a RecursionError; these expose the limit it checks.
 ;; ============================================================================
@@ -1989,7 +1991,7 @@ DEF_FUNC sys_set_coroutine_origin_tracking_depth_func
 END_FUNC sys_set_coroutine_origin_tracking_depth_func
 
 ;; ============================================================================
-;; sys_path_add_script_dir(const char *pyc_path)
+;; sys_path_add_script_dir(rdi = const char *pyc_path) -> void
 ;; Extract directory from the .pyc path and prepend to sys.path[0]
 ;; ============================================================================
 DEF_FUNC sys_path_add_script_dir
@@ -2877,7 +2879,7 @@ DEF_FUNC sys_excepthook_func
 END_FUNC sys_excepthook_func
 
 ;; ============================================================================
-;; sys.unraisablehook(unraisable)
+;; sys_unraisablehook_func(rdi = args, rsi = nargs) -> rax = None Value
 ;;
 ;; What CPython calls for an exception that cannot be propagated -- in a
 ;; __del__, or in a generator being finalised.  The argument is a structseq;

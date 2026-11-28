@@ -507,9 +507,6 @@ def check_slot_table(files):
     return bad
 
 
-DOCBLOCK_FLOOR = 'tests/docblock_floor.txt'
-
-
 def docblock_debt(path):
     """(functions with no docblock, docblocks with no `->` signature line).
 
@@ -558,53 +555,20 @@ def docblock_debt(path):
 
 
 def check_docblocks(files):
-    """A ratchet, not a rule: no file may lose ground against the floor.
-
-    The signature line is the only part of a function's contract that nothing
-    else checks -- a wrong register in one is invisible until someone writes a
-    caller from it -- so its absence is a real gap rather than a cosmetic one.
-    Writing one means reading what the function actually returns, which is why
-    this is a floor being paid down rather than an error from the start.  Lower
-    it with `python3 src/compiler/lint.py --record-docblocks` in the commit
-    that earns it.
+    """Every hand-written function must have a `;;` docblock containing a `->`
+    signature line (hard error, tree-wide).
     """
-    floor = {}
-    try:
-        for line in open(DOCBLOCK_FLOOR):
-            line = line.split('#')[0].strip()
-            if line:
-                p, n = line.rsplit(None, 1)
-                floor[p] = int(n)
-    except FileNotFoundError:
-        return []
     bad = []
     for path in files:
         if path in GENERATED:
             continue
-        n = sum(docblock_debt(path))
-        want = floor.get(path, 0)
-        if n > want:
+        nodoc, nosig = docblock_debt(path)
+        n = nodoc + nosig
+        if n:
             bad.append((path, 0,
-                        "%d function(s) with no docblock or no `->` signature,"
-                        " floor is %d" % (n, want),
-                        "write the missing ones, or lower the floor knowingly"))
+                        "%d function(s) with no docblock or no `->` signature" % n,
+                        "add a `;;` docblock with a `->` signature line"))
     return bad
-
-
-def record_docblocks(files):
-    """Rewrite the floor file from what the tree is today."""
-    rows = [(p, sum(docblock_debt(p))) for p in files if p not in GENERATED]
-    rows = [(p, n) for p, n in rows if n]
-    with open(DOCBLOCK_FLOOR, 'w') as fh:
-        fh.write("# Functions with no docblock, or a docblock with no `->`\n"
-                 "# signature line, per file.  A ratchet: lint fails when a\n"
-                 "# file goes above its number.  Lower one with\n"
-                 "#   python3 src/compiler/lint.py --record-docblocks\n"
-                 "# in the commit that earns it; a row at zero is dropped.\n")
-        for path, n in rows:
-            fh.write("%-38s %d\n" % (path, n))
-    print("docblock floor: %d file(s), %d function(s)"
-          % (len(rows), sum(n for _, n in rows)))
 
 
 def check_separators(files):
@@ -1254,9 +1218,6 @@ def check_must_check(files):
 def main():
     os.chdir(ROOT)
     sys.path.insert(0, os.path.join(ROOT, 'src', 'compiler'))
-    if '--record-docblocks' in sys.argv:
-        record_docblocks(all_asm())
-        return 0
     if '--record-unwind' in sys.argv:
         check_unwind_balance(all_asm())
         print("unwind floor recorded")

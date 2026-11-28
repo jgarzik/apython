@@ -1593,7 +1593,8 @@ DEF_FUNC abc_reset_caches_func, RC_FRAME
 END_FUNC abc_reset_caches_func
 
 ;; ============================================================================
-;; Module construction
+;; abc_module_create() -> rax = PyModuleObject*
+;; Module construction for _abc.
 ;; ============================================================================
 
 ABC_FRAME equ 16            ; + 2 pushes = 32, 16-aligned

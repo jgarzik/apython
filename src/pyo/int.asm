@@ -1223,6 +1223,10 @@ DEF_FUNC_BARE int_is_integer
     ret
 END_FUNC int_is_integer
 
+;; ============================================================================
+;; int_unwrap(rdi = payload, edx = tag) -> rdi = payload, edx = tag
+;; Unwrap bool, compact heap int, or int subclass to (int64, TAG_SMALLINT) or GMP.
+;; ============================================================================
 DEF_FUNC_BARE int_unwrap
     ; rdi = payload, edx = tag -> rdi = unwrapped payload, edx = unwrapped tag
     ;
@@ -1548,7 +1552,7 @@ DEF_FUNC int_compare
 END_FUNC int_compare
 
 ;; ============================================================================
-;; int_dealloc(PyObject *self)
+;; int_dealloc(rdi = PyIntObject*) -> void
 ;; Free GMP data + object. SmallInt guard.
 ;; ============================================================================
 DEF_FUNC_BARE int_dealloc

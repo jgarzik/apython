@@ -175,6 +175,7 @@ END_FUNC bytearray_type_call
 %%ok:
 %endmacro
 
+;; bytearray_resize(rdi=self, rsi=new_size) -> eax = 1 on success, 0 on error
 BRS_SELF  equ 8
 BRS_NEW   equ 16
 BRS_CAP   equ 24
@@ -295,6 +296,7 @@ DEF_FUNC_BARE bytearray_getitem
     ret
 END_FUNC bytearray_getitem
 
+;; bytearray_data(rdi=self) -> rax = byte buffer (never NULL)
 DEF_FUNC_BARE bytearray_data
     mov rax, [rdi + PyByteArrayObject.ob_bytes]
     test rax, rax
@@ -1163,7 +1165,7 @@ BAM_OLD   equ 40
 BAM_IDX   equ 48
 BAM_FRAME equ 48            ; + 0 pushes = 48
 
-;; bytearray.append(b)
+;; bytearray_method_append(rdi=args, rsi=nargs) -> rax = None, edx = TAG_PTR
 ;; Fails: 0
 DEF_FUNC bytearray_method_append, BAM_FRAME
     cmp rsi, 2
@@ -1272,7 +1274,7 @@ DEF_FUNC bytearray_extend_from, BAM_FRAME
     ret
 END_FUNC bytearray_extend_from
 
-;; bytearray.extend(iterable)
+;; bytearray_method_extend(rdi=args, rsi=nargs) -> rax = None, edx = TAG_PTR
 ;; Fails: 0
 DEF_FUNC bytearray_method_extend, BAM_FRAME
     cmp rsi, 2
@@ -1297,7 +1299,7 @@ DEF_FUNC bytearray_method_extend, BAM_FRAME
     FAIL exc_TypeError_type, "extend() takes exactly one argument", .bex_oom
 END_FUNC bytearray_method_extend
 
-;; bytearray.insert(i, b)
+;; bytearray_method_insert(rdi=args, rsi=nargs) -> rax = None, edx = TAG_PTR
 ;; Fails: 0
 DEF_FUNC bytearray_method_insert, BAM_FRAME
     cmp rsi, 3
@@ -1454,6 +1456,7 @@ DEF_FUNC bytearray_method_pop, BAM_FRAME
     ret
 END_FUNC bytearray_method_pop
 
+;; bytearray_method_remove(rdi=args, rsi=nargs) -> rax = None, edx = TAG_PTR
 DEF_FUNC bytearray_method_remove, BAM_FRAME
     cmp rsi, 2
     jne .brm_argerr
@@ -1516,6 +1519,7 @@ DEF_FUNC bytearray_method_remove, BAM_FRAME
     ret
 END_FUNC bytearray_method_remove
 
+;; bytearray_method_clear(rdi=args, rsi=nargs) -> rax = None, edx = TAG_PTR
 DEF_FUNC bytearray_method_clear, BAM_FRAME
     mov rdi, [rdi]
     mov [rbp - BAM_SELF], rdi
@@ -1537,6 +1541,7 @@ DEF_FUNC bytearray_method_clear, BAM_FRAME
     ret
 END_FUNC bytearray_method_clear
 
+;; bytearray_method_reverse(rdi=args, rsi=nargs) -> rax = None, edx = TAG_PTR
 DEF_FUNC bytearray_method_reverse, BAM_FRAME
     mov rdi, [rdi]
     mov [rbp - BAM_SELF], rdi
@@ -1565,6 +1570,7 @@ DEF_FUNC bytearray_method_reverse, BAM_FRAME
     ret
 END_FUNC bytearray_method_reverse
 
+;; bytearray_method_copy(rdi=args, rsi=nargs) -> rax = PyByteArrayObject*, edx = TAG_PTR
 DEF_FUNC bytearray_method_copy, BAM_FRAME
     mov rdi, [rdi]
     mov [rbp - BAM_SELF], rdi
@@ -1900,8 +1906,8 @@ END_FUNC bytearray_inplace_repeat
 
 
 ;; ============================================================================
-;; bytearray_export_acquired(rdi = any source object or Value)
-;; bytearray_export_released(rdi = the same)
+;; bytearray_export_acquired(rdi = any source object or Value) -> void
+;; bytearray_export_released(rdi = the same) -> void
 ;;
 ;; The BytesIO pair next door, for the other resizable buffer a memoryview can
 ;; point into.  Both are no-ops unless the source really is a bytearray, so
@@ -1923,6 +1929,7 @@ DEF_FUNC_BARE bytearray_export_acquired
     ret
 END_FUNC bytearray_export_acquired
 
+;; bytearray_export_released(rdi=obj) -> void
 DEF_FUNC_BARE bytearray_export_released
     test rdi, rdi
     jz .ber_out
@@ -1942,7 +1949,7 @@ DEF_FUNC_BARE bytearray_export_released
 END_FUNC bytearray_export_released
 
 ;; ============================================================================
-;; bytearray_dealloc(obj)
+;; bytearray_dealloc(rdi=self) -> void
 ;; ============================================================================
 ;; The buffer is a separate allocation now, so freeing the object is not
 ;; enough.  ob_bytes is NULL for an object whose constructor failed part way.
@@ -1970,7 +1977,7 @@ DEF_FUNC_BARE bytearray_len
 END_FUNC bytearray_len
 
 ;; ============================================================================
-;; bytearray_tp_iter / bytearray_iter_next
+;; bytearray_tp_iter(rdi=self) -> rax = PyBytesIterObject*
 ;; A bytearray was not iterable at all, so `for b in ba` and every stdlib
 ;; census that does type(iter(bytearray())) stopped here.  Same shape as the
 ;; bytes iterator; the index is checked against the current length each time,
@@ -1992,6 +1999,7 @@ DEF_FUNC bytearray_tp_iter, 8            ; 1 pushes, so rsp is 16-aligned
     ret
 END_FUNC bytearray_tp_iter
 
+;; bytearray_iter_next(rdi=iter) -> rax = Value (byte int) or 0
 DEF_FUNC_BARE bytearray_iter_next
     mov r11, [rdi + PyBytesIterObject.it_seq]
     test r11, r11
@@ -2022,6 +2030,7 @@ DEF_FUNC_BARE bytearray_iter_next
     ret
 END_FUNC bytearray_iter_next
 
+;; bytearray_iter_self(rdi=iter) -> rax = iter (INCREF'd)
 DEF_FUNC bytearray_iter_self
     INCREF rdi
     mov rax, rdi
@@ -2029,6 +2038,7 @@ DEF_FUNC bytearray_iter_self
     ret
 END_FUNC bytearray_iter_self
 
+;; bytearray_iter_dealloc(rdi=iter) -> void
 DEF_FUNC bytearray_iter_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
