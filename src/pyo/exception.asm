@@ -2412,12 +2412,10 @@ DEF_FUNC exc_type_call, ETC_FRAME
     mov rdi, rbx
     mov rsi, [rbp - ETC_ARGS]
     mov rdx, [rbp - ETC_NARGS]
+    call rax
     pop r12
     pop rbx
     leave
-    sub rsp, 8                  ; keep the callee's rsp 16-byte aligned
-    call rax
-    add rsp, 8
     V_PACK rax, rdx
     ret
 

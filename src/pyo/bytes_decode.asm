@@ -818,15 +818,18 @@ DEF_FUNC _bytes_decode_impl, BD_FRAME
     mov ecx, 1                  ; decode
     extern codec_via_python
     call codec_via_python
+    test edx, edx
+    jz .bd_python_failed
     pop r12
     pop rbx
     leave
-    test edx, edx
-    jz .bd_python_failed
     V_PACK rax, rdx
     ret
 .bd_python_failed:
     xor eax, eax
+    pop r12
+    pop rbx
+    leave
     ret
 
 .bd_bad_errors:

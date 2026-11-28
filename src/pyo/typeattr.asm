@@ -1335,7 +1335,6 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     leave
     V_PACK rax, rdx
     ret
-    ret
 .tga_mod_plain:
     CSTRING rdi, "builtins"
     extern str_from_cstr_heap

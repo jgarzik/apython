@@ -1996,7 +1996,7 @@ END_FUNC fatal_error
 ;; Reports unimplemented bytecode opcode and exits
 ;; ============================================================================
 EUO_END   equ 1              ; one past the digits: holds the newline
-DEF_FUNC error_unimplemented_opcode, 32             ; space for decimal digits
+DEF_FUNC error_unimplemented_opcode, 32  ; lint: callee-saved (noreturn: calls sys_exit)
 
     mov eax, edi            ; opcode value
 

@@ -1573,7 +1573,8 @@ DEF_FUNC_BARE gap_collect
     push rbx
     push r12
     push r13
-    push r14                    ; four, so rsp stays 16-aligned at the calls
+    push r14
+    push r15                    ; five (+ call return addr = 48), 16-aligned
     mov r13, [rbp - GAP_SELF]
     mov r13, [r13 + PyGenericAliasObject.ga_args]
     xor r14d, r14d              ; the index into the arguments
@@ -1636,6 +1637,7 @@ DEF_FUNC_BARE gap_collect
     inc r14
     jmp .gapc_loop
 .gapc_done:
+    pop r15
     pop r14
     pop r13
     pop r12

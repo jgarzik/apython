@@ -2111,15 +2111,18 @@ DEF_FUNC str_method_encode, SE_FRAME
     mov ecx, r8d                ; 0 = _codecs.encode, 2 = _encode_surrogates
     extern codec_via_python
     call codec_via_python
+    test edx, edx
+    jz .se_python_failed
     pop r12
     pop rbx
     leave
-    test edx, edx
-    jz .se_python_failed
     V_PACK rax, rdx
     ret
 .se_python_failed:
     xor eax, eax
+    pop r12
+    pop rbx
+    leave
     ret
 
 .se_bad_errors:

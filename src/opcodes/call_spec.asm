@@ -299,7 +299,7 @@ END_FUNC op_call_py_exact
 ;; would.  entry_slots is read before frame_free because after it the frame is
 ;; back in the pool.
 ;; ============================================================================
-DEF_FUNC_BARE eval_inline_resume
+DEF_FUNC_BARE eval_inline_resume  ; lint: callee-saved (eval loop VM regs)
     ; The stack top first, while the frame is still there to be asked.  r13 is
     ; callee-saved, so lowering it now means nothing below has to carry the
     ; count across a call -- and the slots are still physically there, which is

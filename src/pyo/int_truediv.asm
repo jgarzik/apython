@@ -317,21 +317,21 @@ DEF_FUNC int_true_divide, ITD_FRAME
 
 .itd_overflow:
     call itd_clear
-    pop r13
-    pop r12
-    pop rbx
     extern exc_OverflowError_type
     extern set_exception
     SET_EXC exc_OverflowError_type, "integer division result too large for a float"
+    pop r13
+    pop r12
+    pop rbx
     leave
     ret
 
 .itd_divzero:
     call itd_clear
+    SET_EXC exc_ZeroDivisionError_type, "division by zero"
     pop r13
     pop r12
     pop rbx
-    SET_EXC exc_ZeroDivisionError_type, "division by zero"
     leave
     ret
 

@@ -502,7 +502,7 @@ END_FUNC dtoa_mm_value
 ;; dtoa_shortest parked in its frame.  Split out because both exponent arms
 ;; do exactly this and differ only in which table they picked.
 ;; ============================================================================
-DEF_FUNC_BARE dtoa_bounds
+DEF_FUNC_BARE dtoa_bounds       ; lint: callee-saved (returns vr/vp/vm in r12-r14)
     push rbx
     mov rbx, [rbp - DT_M2]
 
@@ -747,13 +747,13 @@ END_FUNC df_emit_digits
 ;; The first r10 digits, most significant first.
 ;; ============================================================================
 DEF_FUNC_BARE df_emit_n
-    lea rbx, [rbp - DF_SCRATCH]
+    lea r9, [rbp - DF_SCRATCH]
     mov rcx, [rbp - DF_NDIG]
 .den_loop:
     test r10, r10
     jz .den_done
     dec rcx
-    mov al, [rbx + rcx]
+    mov al, [r9 + rcx]
     mov [rdi], al
     inc rdi
     dec r10
@@ -768,13 +768,13 @@ END_FUNC df_emit_n
 ;; The LAST r10 digits, most significant first -- what follows the point.
 ;; ============================================================================
 DEF_FUNC_BARE df_emit_rest
-    lea rbx, [rbp - DF_SCRATCH]
+    lea r9, [rbp - DF_SCRATCH]
     mov rcx, r10
 .der_loop:
     test rcx, rcx
     jz .der_done
     dec rcx
-    mov al, [rbx + rcx]
+    mov al, [r9 + rcx]
     mov [rdi], al
     inc rdi
     jmp .der_loop

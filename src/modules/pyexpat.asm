@@ -543,35 +543,35 @@ DEF_FUNC px_parser_new, PN_FRAME
 .create_failed:
     mov rdi, [rbp - PN_H]
     call ap_free
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_ValueError_type]
     lea rsi, [rel px_e_create]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .oom:
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_MemoryError_type]
     lea rsi, [rel px_e_oom]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .bad_sep:
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_TypeError_type]
     lea rsi, [rel px_e_sep]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .bad_intern:
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_TypeError_type]
     lea rsi, [rel px_e_intern]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .nargs:
@@ -1001,11 +1001,11 @@ DEF_FUNC px_parser_status, PS_FRAME
     leave
     ret
 .oom:
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_MemoryError_type]
     lea rsi, [rel px_e_oom]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .nargs:
@@ -1248,11 +1248,11 @@ DEF_FUNC px_set_handler, 56
     leave
     ret
 .bad_index:
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_ValueError_type]
     lea rsi, [rel px_e_index]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .nargs:

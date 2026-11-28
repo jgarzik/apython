@@ -38,18 +38,11 @@ frames, clobbered callee-saved registers, or unchecked error returns.
 | `slot_table` rows in `src/slots.asm` targeting the same slot are adjacent | `check_slot_table` | error |
 | Outside `src/opcodes/` and `src/eval.asm`, no jump-style raises (`RAISE`, `raise_exception`, `ERR_*_JUMP`, `PUBLISH_SP`/`IP`); compiler passes only call `comp_error` | `check_raise_wall` | error |
 | Every `call` to a function with `Fails:` in its docblock is checked within 3 insns (`ERR_*`) or annotated `; err: <reason>` | `check_must_check` | error |
+| A tail `jmp` to another global function comes from `DEF_FUNC_BARE` or after `leave` (unless target is in `NORETURN`) | `check_tailjumps` | error |
+| Every `ret` restores an exact mirror of the entry callee-saved pushes (`; lint: callee-saved` to opt out) | `check_callee_saved` | error |
+| `rbx`, `r12`-`r15` are never written without being saved first (except opcode handlers / `; lint: callee-saved`) | `check_saved_writes` | error |
 | Every opcode handler that `VPOP`s and `RAISE`s balances refcount cleanup against `PyFrame.disp_sp` | `check_unwind_balance` | ratchet |
 | Every function has a `;;` docblock containing a `->` signature line | `check_docblocks` | ratchet |
-
-### Scoped Checks (`src/compiler/*.asm` + `src/main.asm`)
-
-| Rule | Check | Severity |
-|------|-------|----------|
-| A tail `jmp` to another global function comes only from `DEF_FUNC_BARE` (unless target is in `NORETURN`) | `check_tailjumps` | error |
-| Every `ret` pops an exact mirror of the entry pushes | `check_callee_saved` | error |
-| `rbx`, `r12`-`r15` are never written without being pushed first | `check_saved_writes` | error |
-
-Write all new code across `src/` to obey the scoped checks as well.
 
 Lint's reach depends on structure: `DEF_FUNC*` and `END_FUNC` must sit flush at
 column 0, and every function must have a matching `END_FUNC`.
