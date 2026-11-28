@@ -225,9 +225,27 @@ DEF_FUNC_LOCAL semlock_alloc, SAL_FRAME
 
     mov rsi, rdi
     mov rdi, [rsi + PyTypeObject.tp_basicsize]
+    cmp rdi, PySemLockObject_size
+    jae .size_ok
+    mov rdi, PySemLockObject_size
+.size_ok:
+    push rdi
+    sub rsp, 8
     call gc_alloc
+    add rsp, 8
+    pop r8                              ; allocated size
     test rax, rax
     jz .fail
+
+    ; Zero any subclass tail slots (__dict__, __slots__) past PySemLockObject_size
+    mov rdx, PySemLockObject_size
+.zero_tail:
+    cmp rdx, r8
+    jae .zero_done
+    mov qword [rax + rdx], 0
+    add rdx, 8
+    jmp .zero_tail
+.zero_done:
 
     mov rcx, [rbp - SAL_HANDLE]
     mov [rax + PySemLockObject.sl_handle], rcx
@@ -269,34 +287,10 @@ DEF_FUNC_LOCAL semlock_dealloc, 8       ; + 1 push = 16-aligned
     push rbx
     mov rbx, rdi
     call gc_untrack
-
-    mov rdi, [rbx + PySemLockObject.sl_handle]
-    mov qword [rbx + PySemLockObject.sl_handle], 0
-    test rdi, rdi
-    jz .no_sem
-    call sem_close wrt ..plt
-.no_sem:
-    mov rdi, [rbx + PySemLockObject.sl_name]
-    mov qword [rbx + PySemLockObject.sl_name], 0
-    XDECREF_V rdi, rax
-
-    ; Clear subclass __dict__ if present
-    mov rax, [rbx + PyObject.ob_type]
-    mov rcx, [rax + PyTypeObject.tp_dictoffset]
-    test rcx, rcx
-    jz .no_dict
-    mov rdi, [rbx + rcx]
-    mov qword [rbx + rcx], 0
-    XDECREF_V rdi, rdx
-.no_dict:
     mov rdi, rbx
-    mov rbx, [rbx + PyObject.ob_type]
+    call semlock_clear
+    mov rdi, rbx
     call gc_dealloc
-    test dword [rbx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
-    jz .done
-    mov rdi, rbx
-    call obj_decref
-.done:
     pop rbx
     leave
     ret
@@ -310,15 +304,8 @@ DEF_FUNC_LOCAL semlock_traverse, 8      ; + 1 push = 16-aligned
     mov rbx, rdi
     mov rax, [rbx + PyObject.ob_type]
     test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
-    jz .no_cls
-    VISIT_PTR rax
-.no_cls:
-    mov rax, [rbx + PyObject.ob_type]
-    mov rcx, [rax + PyTypeObject.tp_dictoffset]
-    test rcx, rcx
     jz .done
-    mov rdi, [rbx + rcx]
-    VISIT_PTR rdi
+    VISIT_PTR rax
 .done:
     pop rbx
     leave
@@ -327,18 +314,21 @@ END_FUNC semlock_traverse
 
 ;; ============================================================================
 ;; semlock_clear(rdi = PySemLockObject*) -> void
+;; Releases SemLock's own resources (sem_close + sl_name).  Called by both
+;; semlock_dealloc and descr_sub_dealloc (for Python subclasses).
 ;; ============================================================================
 DEF_FUNC_LOCAL semlock_clear, 8         ; + 1 push = 16-aligned
     push rbx
     mov rbx, rdi
-    mov rax, [rbx + PyObject.ob_type]
-    mov rcx, [rax + PyTypeObject.tp_dictoffset]
-    test rcx, rcx
-    jz .done
-    mov rdi, [rbx + rcx]
-    mov qword [rbx + rcx], 0
-    XDECREF_V rdi, rdx
-.done:
+    mov rdi, [rbx + PySemLockObject.sl_handle]
+    mov qword [rbx + PySemLockObject.sl_handle], 0
+    test rdi, rdi
+    jz .no_sem
+    call sem_close wrt ..plt
+.no_sem:
+    mov rdi, [rbx + PySemLockObject.sl_name]
+    mov qword [rbx + PySemLockObject.sl_name], 0
+    XDECREF_V rdi, rax
     pop rbx
     leave
     ret
