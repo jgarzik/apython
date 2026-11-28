@@ -591,22 +591,16 @@ DEF_FUNC main, 8
     pop rdi
     call obj_decref
 
-    ; Set __file__ to the path the script was named by.  CPython sets it for
-    ; a script as readily as for an import, and code reads it constantly --
-    ; os.path.dirname(__file__) is the ordinary way to find a data file.  Its
-    ; absence is why trace.py counted nothing: globaltrace_lt reads
-    ; frame.f_globals['__file__'] to decide whether to trace a module at all.
-    lea rax, [rel main_repl_cmd]
-    cmp [rel cmd_source], rax
-    je .main_no_file
+    ; Set __file__ only when running a script file (not -c, -m, REPL, or stdin),
+    ; matching CPython.  (-m sets __file__ when runpy executes the module.)
+    cmp qword [rel cmd_source], 0
+    jne .main_no_file
+    cmp qword [rel cmd_is_stdin], 0
+    jne .main_no_file
     lea rdi, [rel __file__cstr]
     call str_from_cstr_heap
     push rax
     mov rdi, rbx                ; the script path, as given on the command line
-    cmp qword [rel cmd_is_stdin], 0
-    je .main_file_named
-    CSTRING rdi, "<stdin>"
-.main_file_named:
     call str_from_cstr_heap
     push rax
     mov rdx, rax
@@ -621,6 +615,17 @@ DEF_FUNC main, 8
 
     ; Set __package__ = None in globals (top-level module has no package)
     lea rdi, [rel __package__cstr]
+    call str_from_cstr_heap
+    push rax
+    mov rdi, [rsp + 8]         ; globals dict
+    mov rsi, rax
+    lea rdx, [rel none_singleton]
+    call dict_set_str
+    pop rdi
+    call obj_decref
+
+    ; Set __spec__ = None in globals (CPython always defines __main__.__spec__)
+    lea rdi, [rel __spec__cstr]
     call str_from_cstr_heap
     push rax
     mov rdi, [rsp + 8]         ; globals dict
@@ -1545,6 +1550,7 @@ __name__cstr: db "__name__", 0
 __doc__cstr: db "__doc__", 0
 __main__cstr: db "__main__", 0
 __package__cstr: db "__package__", 0
+__spec__cstr: db "__spec__", 0
 __file__cstr: db "__file__", 0
 __builtins__cstr: db "__builtins__", 0
 newline_char: db 10

@@ -26,11 +26,13 @@ extern weakref_module_create
 extern errno_module_create
 extern posix_module_create
 extern io_module_create
+extern posixshmem_module_create
 extern gc_module_create
 extern cmath_module_create
 extern math_module_create
 extern random_module_create
 extern mmap_module_create
+extern multiprocessing_module_create
 extern bz2_module_create
 extern ctypes_module_create
 extern lzma_module_create
@@ -60,11 +62,13 @@ bm_n_errno:    db "errno", 0
 bm_n_weakref:  db "_weakref", 0
 bm_n_posix:    db "posix", 0
 bm_n_io:       db "_iocore", 0
+bm_n_posixshmem: db "_posixshmem", 0
 bm_n_gc:       db "gc", 0
 bm_n_cmath:    db "cmath", 0
 bm_n_math:     db "math", 0
 bm_n_randomcore: db "_randomcore", 0
 bm_n_mmapcore: db "_mmapcore", 0
+bm_n_multiprocessing: db "_multiprocessing", 0
 bm_n_bz2core: db "_bz2core", 0
 bm_n_ctypescore: db "_ctypescore", 0
 bm_n_lzmacore: db "_lzmacore", 0
@@ -94,9 +98,11 @@ builtin_module_table:
     dq bm_n_bz2core, bz2_module_create
     dq bm_n_ctypescore, ctypes_module_create
     dq bm_n_lzmacore, lzma_module_create
+    dq bm_n_multiprocessing, multiprocessing_module_create
     dq bm_n_hashlib,  hashlib_module_create
     dq bm_n_impcore,  impcore_module_create
     dq bm_n_io,       io_module_create
+    dq bm_n_posixshmem, posixshmem_module_create
     dq bm_n_pyexpat,  pyexpat_module_create
     dq bm_n_socket,   socket_module_create
     dq bm_n_signal,   signal_module_create

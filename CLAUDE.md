@@ -399,16 +399,16 @@ No hand-written file exceeds 100k bytes; only generated asm may.
   `_iocore`/`_io` and `_socketcore`/`_socket` use
 - `src/modules/*.asm` — built-in modules and C-library shims:
   `array.asm` (+ `array_ops.asm`, `array_pickle.asm`), `bz2.asm`, `ctypes.asm`,
-  `errno.asm`, `gc.asm`, `hashlib.asm`, `impcore.asm`, `io.asm`, `lzma.asm`,
-  `math.asm`, `mmap.asm`, `native_asyncio.asm` (+ `asyncio_future.asm`,
-  `asyncio_handle.asm`, `asyncio_loop.asm`, `asyncio_ops.asm`,
-  `asyncio_task.asm`, `asyncio_transports.asm`), `posix.asm` (+ `posixproc.asm`,
-  `posixpath.asm`, `posixfd.asm`), `pyexpat.asm` (+ `pyexpat_cb.asm`,
-  `pyexpat_err.asm`), `random.asm`, `signal.asm`, `socket.asm`, `sqlite3.asm`
-  (+ `sqlite3_conn.asm`, `sqlite3_cursor.asm`, `sqlite3_exec.asm`), `sre.asm`,
-  `ssl.asm`, `thread.asm`, `unicodedata.asm` (+ `unicodedata_tables.asm`,
-  `unicodenorm.asm`, `unicodenorm_tables.asm`, `ucd32.asm`, `ucd32_tables.asm`),
-  and `zlib.asm`.
+  `errno.asm`, `gc.asm`, `hashlib.asm`, `impcore.asm`, `io.asm` (+
+  `io_bytesio.asm`), `lzma.asm`, `math.asm`, `mmap.asm`,
+  `multiprocessing.asm`, `native_asyncio.asm` (+ `asyncio_future.asm`,
+  `asyncio_task.asm`, `asyncio_tasks.asm`), `posix.asm` (+ `posixdir.asm`,
+  `posixfd.asm`, `posixid.asm`, `posixpath.asm`, `posixproc.asm`),
+  `posixshmem.asm`, `pyexpat.asm` (+ `pyexpat_cb.asm`), `random.asm`,
+  `signal.asm`, `socket.asm`, `sqlite3.asm` (+ `sqlite3_cb.asm`,
+  `sqlite3_ext.asm`), `sre.asm`, `ssl.asm`, `thread.asm`, `unicodedata.asm`
+  (+ `unicodedataprops.asm`, `unicodenorm.asm`, `unicodenorm_tables.asm`,
+  `ucd32.asm`, `ucd32_tables.asm`), and `zlib.asm`.
   `table.asm` is the single registry both `import_init` and
   `sys.builtin_module_names` read from
 - `src/pyo/exc_oserror.asm` — what OSError does that no other exception does:

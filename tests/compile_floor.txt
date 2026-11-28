@@ -565,6 +565,7 @@ test_module_repr_long_path
 test_module_type_new
 test_mro_entries
 test_multiple_inheritance
+test_multiprocessing
 test_namespace_packages
 test_nanbox_float
 test_nanbox_int
@@ -627,6 +628,7 @@ test_posix_process
 test_posix_putenv
 test_posix
 test_posix_scandir
+test_posixshmem
 test_pow_dunder
 test_pow
 test_prepare_namespace
@@ -673,6 +675,7 @@ test_readinto_buffer_export
 test_re_bytes_pattern_hash
 test_recursion_and_repr
 test_recursion
+test_recvmsg
 test_reduce_protocol
 test_reentrant_clear
 test_reflexive_compare

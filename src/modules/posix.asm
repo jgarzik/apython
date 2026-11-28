@@ -80,6 +80,9 @@ extern structseq_dealloc
 extern dunder_call_1
 extern value_type
 extern strerror
+extern posix_statvfs
+extern posix_fstatvfs
+extern statvfs_result_type
 
 extern sys_stat
 extern sys_lstat
@@ -2981,6 +2984,8 @@ DEF_FUNC posix_module_create, 40
     MODULE_ADD_FUNC posix_set_inheritable, pm_n_set_inheritable
     MODULE_ADD_FUNC posix_device_encoding, pm_n_device_encoding
     MODULE_ADD_FUNC posix_uname, pm_n_uname
+    MODULE_ADD_FUNC posix_statvfs, pm_n_statvfs
+    MODULE_ADD_FUNC posix_fstatvfs, pm_n_fstatvfs
     MODULE_ADD_FUNC posix_strerror, pm_n_strerror
     MODULE_ADD_FUNC posix_urandom, pm_n_urandom
     MODULE_ADD_FUNC posix_waitpid, pm_n_waitpid
@@ -3029,6 +3034,11 @@ DEF_FUNC posix_module_create, 40
     lea rax, [rel stat_result_type]
     INCREF rax
     POSIX_ADD_OBJ pm_n_stat_result, rax
+    lea rdi, [rel statvfs_result_type]
+    call structseq_init_type
+    lea rax, [rel statvfs_result_type]
+    INCREF rax
+    POSIX_ADD_OBJ pm_n_statvfs_result, rax
     lea rax, [rel terminal_size_type]
     INCREF rax
     POSIX_ADD_OBJ pm_n_terminal_size, rax
@@ -3172,6 +3182,9 @@ pm_n_get_inheritable: db "get_inheritable", 0
 pm_n_set_inheritable: db "set_inheritable", 0
 pm_n_device_encoding: db "device_encoding", 0
 pm_n_uname:      db "uname", 0
+pm_n_statvfs:    db "statvfs", 0
+pm_n_fstatvfs:   db "fstatvfs", 0
+pm_n_statvfs_result: db "statvfs_result", 0
 pm_n_uname_result: db "uname_result", 0
 pm_n_strerror:   db "strerror", 0
 pm_n_urandom:    db "urandom", 0

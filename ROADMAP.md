@@ -90,7 +90,6 @@ Each item is a single absent name or module with hundreds of tests behind it.
 
 | Item | Tests | Work |
 |---|---|---|
-| `_multiprocessing` (`SemLock`), `_posixshmem`, fd passing over `recvmsg` | ~1,500 | Unlocks the three `test_multiprocessing_*` packages, `test_concurrent_futures` (255), `ProcessPoolExecutor`, `test_multiprocessing_main_handling`, `compileall -j` |
 | `_gdbm`, `_dbm` | ~230 | Shims over libgdbm.  `test_shelve` silently runs half its classes without them; `test_dbm`, `test_dbm_gnu`, `test_dbm_ndbm` |
 | C-accelerator stand-ins: `_functools` (96), `_uuid` (37), `_queue` (28), `_heapq` (25), `_bisect` (22), `_statistics` (20), `_elementtree` (19), `_stat` (6), `_opcode` (3), `_json`'s five names (12) | ~270 | Mostly re-exports under the C name.  `_json`, `_bisect` and `_stat` are imported as `None` by fresh-module tests today and take the test class with them |
 | `_curses`, `_curses_panel` | 79 | Shim over ncurses |
@@ -110,22 +109,23 @@ on what is missing, so none of this shows in the headline.
   skip -- but nothing that talks to the internet by name can run, `pip
   install` and `urllib` included.  This is the largest gap the test suite
   does not measure, and it goes first in this phase.
-- **Sockets, ~480.** `recvmsg` / `recvmsg_into`
-  (345 skips on their own); IPv6 (`has_ipv6` is False, so every
+- **Sockets, ~295.** IPv6 (`has_ipv6` is False, so every
   v6 test skips); `gethostbyname_ex`, `if_nameindex` and friends,
   `sethostname`; the address families and option constants the build machine
   has (`AF_CAN`, `AF_ALG`, `AF_VSOCK`, UDPLITE, ... -- 275 names missing from
   `socket`).  About sixty network-resource
   tests skip here and pass in the control, for the name-resolution reason
   above.
-- **`posix`, ~250.** The whole `*at` family and `dir_fd=` (`supports_dir_fd`
+- **`posix`, ~245.** The whole `*at` family and `dir_fd=` (`supports_dir_fd`
   is empty, so `os.fwalk` is absent: 30); `posix_spawn` / `posix_spawnp` (43);
   `openpty`, `forkpty`, `login_tty` (21, plus `pty`); `system`, `mkfifo`,
-  `mknod`, `statvfs`, `getrandom`, `wait3`/`wait4`/`waitid`, `readv`/`writev`/
-  `preadv`/`pwritev`, `splice`, `copy_file_range`, `sendfile`, `eventfd`,
-  `memfd_create`, the xattr calls, the scheduler calls, `setgroups`/
-  `initgroups`/`setres*id`, `confstr`, `chroot`, `fchown`, `times_result`.
-  138 names in all; `shutil.disk_usage` is missing because of `statvfs`.
+  `mknod`, `getrandom`, `wait3`/`wait4`/`waitid`, `readv`/`writev`/
+  `preadv`/`pwritev`, `splice`, `copy_file_range`, `eventfd`,
+  `memfd_create`, the xattr calls, the remaining scheduler calls
+  (`sched_setaffinity`, `sched_yield`, `sched_getscheduler`/`setscheduler`,
+  `sched_getparam`/`setparam`, `sched_get_priority_*`, `sched_rr_get_interval`),
+  `setgroups`/`initgroups`/`setres*id`, `confstr`, `chroot`, `fchown`.
+  131 names in all.
 - **`signal`, ~30.** `pthread_sigmask`, `pthread_kill`, `sigwait`,
   `sigwaitinfo`, `sigtimedwait`, `sigpending`, `SIGRTMIN`/`SIGRTMAX`.
 - **`subprocess`.** `umask=`, `user=`, `group=`, `extra_groups=`,
@@ -139,17 +139,14 @@ on what is missing, so none of this shows in the headline.
 One model change with a wide reach: `inspect`, `pydoc`, `doctest`, `pickle`,
 `unittest.mock` and Argument Clinic's tests all ask builtins what they are.
 
-- **Four callable types, not one.** `type(len)`, `type(str.upper)`,
-  `type(int.__add__)`, `type("".upper)` and `type((1).__add__)` are five
-  different answers in CPython and two here.  `types.MethodDescriptorType`,
-  `WrapperDescriptorType`, `MethodWrapperType` and `BuiltinMethodType` lack
-  `__objclass__`, `__self__`, `__get__`, `__name__` in their own `dir()`.
+- **Bound-builtin callable types.** `type("".upper)` and `type((1).__add__)`
+  are `method` here where CPython returns `builtin_function_or_method` and
+  `method-wrapper` (`types.MethodWrapperType`).  `types.MethodDescriptorType`,
+  `WrapperDescriptorType`, and `BuiltinMethodType` also lack `__objclass__`,
+  `__self__`, `__get__`, `__name__` in their own `dir()`.
 - **`__text_signature__` and `__doc__`.** No builtin has either:
   `inspect.signature(len)` raises, `help()` has nothing to show, `type` has no
   `__text_signature__`.  The source for both is CPython's clinic output.
-- **`__module__` of most module-level builtins** defaults to `'builtins'`
-  (`math.log.__module__`), so pickling them by reference fails (only builtins
-  that explicitly set `PyBuiltinObject.func_module` report their module).
 - **A Python stand-in for a C function binds as a method.** `io.open` stored
   as a class attribute becomes a bound method; CPython's does not.  That is
   ~100 `test_io` failures, and the same trap waits in every `lib/` module.
@@ -160,7 +157,7 @@ One model change with a wide reach: `inspect`, `pydoc`, `doctest`, `pickle`,
   are absent from the type's dict.  The structseq types miss `n_fields`,
   `__match_args__` and the tuple protocol in `dir()`.
 - **Function objects** lack `__builtins__` and `__type_params__`; `type` lacks
-  `__annotations__`, `__type_params__`, `__abstractmethods__`.
+  `__annotations__`, `__abstractmethods__`.
 - Yield: `test_inspect` 61, `test_doctest` 67, `test_pydoc` 31, `test_io` 89,
   `test_clinic` 50, plus shares of `test_pickle`, `test_functools`,
   `test_descr`, `test_funcattrs`, `test_structseq`.
@@ -255,9 +252,9 @@ One model change with a wide reach: `inspect`, `pydoc`, `doctest`, `pickle`,
   `test_weakref` 29, `test_gc` 25, `test_finalization` 10.
 - **Tracebacks.** `test_traceback` 50 failing, 122 more behind `cpython_only`.
 - **Buffer protocol.** No shaped / multi-dimensional `cast` (`ndim > 1`) or
-  `'e'` half-float; `mmap` exports no buffer (so `re.search(pat, mmap)` fails);
-  `bytes`, `bytearray`, `memoryview`, `array` lack `__buffer__` /
-  `__release_buffer__`; `PickleBuffer` is not accepted by `memoryview`.
+  `'e'` half-float; `bytes`, `bytearray`, `memoryview`, `array` lack
+  `__buffer__` / `__release_buffer__`; `PickleBuffer` is not accepted by
+  `memoryview`.
   `test_memoryview` 11, `test_buffer` 13, `test_picklebuffer`, out-of-band
   pickle (~90 failing subtests).
 - **Arithmetic.** `2**(2**70)` answers 1; `bytearray.extend(5)` is accepted.
@@ -300,7 +297,7 @@ of them are missing argument validation of one kind.
   LOAD_ATTR under a raising `__getattribute__`); unwinder repairs that are now
   dead.
 - **`V_PACK` / `TAG_*` scaffolding** left from the NaN-box migration.
-- **Stack alignment outside the GMP paths** (see defects).
+- **Stack alignment outside static lint and GMP paths** (see defects).
 - **STW detach coverage:** `fsync`, FIFO `open` and compression of a large
   buffer do not detach for STW safepoints; helgrind/tsan has never been run.
 
@@ -323,13 +320,11 @@ rows are owed.  Ratios are apython speed over CPython's.
 
 ## Open defects
 
-- **Calls made with a misaligned stack, everywhere except the paths into
-  GMP.**  `INT_NEED_MPZ` calls at the wrong parity in every expansion;
-  `dict_lookup` enters `obj_richcompare_bool` misaligned and everything
-  beneath inherits it.  No source-level check can see these.  What works is a
-  CFG walk over the *disassembly* tracking rsp from entry, told that an opcode
-  handler is entered by `jmp` and so at the opposite parity.
-  `tests/gmp_align_probe.sh` covers the GMP sites only.
+- **Dynamic stack-alignment audit outside the GMP paths.**
+  `src/compiler/lint.py` enforces handler and function ABI/alignment checks
+  statically tree-wide, and `tests/gmp_align_probe.sh` samples `rsp` at
+  runtime for GMP calls, but no disassembly-level CFG walk tracks `rsp` across
+  expanded NASM macros and indirect call chains for non-GMP paths.
 - **Attribute lookup is instance-dict-first unless the MRO holds a data
   descriptor.**  Observable only when user code mutates the class during the
   lookup.
@@ -354,11 +349,10 @@ rows are owed.  Ratios are apython speed over CPython's.
 ## Divergences to revisit
 
 `DIVERGENCES.md` entries that this audit found costing tests are scheduled
-above: the single builtin callable type and bound-builtin `method` (Phase 3),
-`mmap`'s missing buffer and `faulthandler` (Phase 2), the narrow buffer slot
-(Phase 7), the standard streams and the REPL (Phase 6), `sys.monitoring` and
-the un-inlined comprehension (Phase 4), and the accelerator stand-ins
-(Phase 1).  Their entries stay in that file for the reasoning until the work
-lands.  What remains is layout and wording that no test in scope asks about;
-treat each as a description, not a decision, and re-open any that a sweep
-shows costing tests.
+above: the bound-builtin `method` callable type (Phase 3), `faulthandler`
+(Phase 2), the narrow buffer slot (Phase 7), the standard streams and the REPL
+(Phase 6), `sys.monitoring` and the un-inlined comprehension (Phase 4), and
+the accelerator stand-ins (Phase 1).  Their entries stay in that file for the
+reasoning until the work lands.  What remains is layout and wording that no
+test in scope asks about; treat each as a description, not a decision, and
+re-open any that a sweep shows costing tests.

@@ -836,10 +836,8 @@ DEF_FUNC exc_getattr_where
     lea rdx, [rel func_type]
     cmp rcx, rdx
     je .fit_bind
-    extern builtin_func_type
-    lea rdx, [rel builtin_func_type]
-    cmp rcx, rdx
-    je .fit_bind
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
+    jnz .fit_bind
     mov edx, TAG_PTR
 .fit_raw:
     ; Already owned from dict_get_mro
@@ -2167,9 +2165,8 @@ DEF_FUNC exc_user_new, 8            ; 1 push, so rsp is 16-aligned
     test rax, rax
     jz .eun_none
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel builtin_func_type]
-    cmp rcx, rdx
-    je .eun_drop_none           ; a builtin: the default, not a definition
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
+    jnz .eun_drop_none          ; a builtin: the default, not a definition
     extern staticmethod_type
     lea rdx, [rel staticmethod_type]
     cmp rcx, rdx
@@ -2180,9 +2177,8 @@ DEF_FUNC exc_user_new, 8            ; 1 push, so rsp is 16-aligned
     V_TEST_PTR rcx, rdx
     ja .eun_out
     mov rcx, [rcx + PyObject.ob_type]
-    lea rdx, [rel builtin_func_type]
-    cmp rcx, rdx
-    je .eun_drop_none
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
+    jnz .eun_drop_none
 .eun_out:
     pop rbx
     leave
@@ -2214,10 +2210,8 @@ DEF_FUNC exc_user_init, 8            ; 1 push, so rsp is 16-aligned
     test rax, rax
     jz .eui_none
     mov rcx, [rax + PyObject.ob_type]
-    extern builtin_func_type
-    lea rdx, [rel builtin_func_type]
-    cmp rcx, rdx
-    jne .eui_found
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
+    jz .eui_found
     test qword [rbx + PyTypeObject.tp_flags], TYPE_FLAG_OSERROR_SUBCLASS
     jz .eui_drop_none
     lea rdx, [rel oserror_method_init]

@@ -420,9 +420,8 @@ DEF_FUNC method_repr, MR_FRAME
     test rax, rax
     jz .mr_ordinary
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel builtin_func_type]
-    cmp rcx, rdx
-    jne .mr_ordinary
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
+    jz .mr_ordinary
     cmp qword [rax + PyBuiltinObject.func_kind], BUILTIN_KIND_ON_TYPE
     je mr_builtin_classmethod
     ; A builtin bound to an INSTANCE is CPython's third form:

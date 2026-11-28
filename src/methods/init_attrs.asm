@@ -419,5 +419,9 @@ attr_type_table:
     ATTR_ROW func_type,              func_getattr,        func_attr_names,    FUNC_ATTR_COUNT
     ATTR_ROW frame_object_type,      frameobj_getattr,    frame_attr_names,   FRAME_ATTR_COUNT
     ATTR_ROW code_type,              code_getattr,        code_attr_names,    CODE_ATTR_COUNT
+    extern method_descriptor_type
+    extern wrapper_descriptor_type
     ATTR_ROW builtin_func_type,      builtin_func_getattr, builtin_attr_names, BUILTIN_ATTR_COUNT
+    ATTR_ROW method_descriptor_type, builtin_func_getattr, builtin_attr_names, BUILTIN_ATTR_COUNT
+    ATTR_ROW wrapper_descriptor_type, builtin_func_getattr, builtin_attr_names, BUILTIN_ATTR_COUNT
 ATTR_TYPE_COUNT equ ($ - attr_type_table) / ATTR_ROW_SIZE

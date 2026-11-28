@@ -38,6 +38,7 @@ SYS_accept4         equ 288
 SYS_sendto          equ 44
 SYS_recvfrom        equ 45
 SYS_sendmsg         equ 46
+SYS_recvmsg         equ 47
 SYS_poll            equ 7
 SYS_bind            equ 49
 SYS_listen          equ 50
@@ -2144,3 +2145,13 @@ DEF_FUNC_BARE sys_sendmsg
     syscall
     ret
 END_FUNC sys_sendmsg
+
+;; ============================================================================
+;; sys_recvmsg(int fd, struct msghdr *msg, int flags) -> ssize_t
+;; ============================================================================
+global sys_recvmsg
+DEF_FUNC_BARE sys_recvmsg
+    mov rax, SYS_recvmsg
+    syscall
+    ret
+END_FUNC sys_recvmsg

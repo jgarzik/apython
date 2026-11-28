@@ -913,6 +913,7 @@ DEF_FUNC_LOCAL ref_richcompare, RC_FRAME
     jz .rc_release_ident
     test rsi, rsi
     jz .rc_release_ident
+    mov edx, CMP_EQ
     call obj_richcompare_bool
     mov ebx, eax
     mov rdi, [rbp - RC_O1]
@@ -920,8 +921,17 @@ DEF_FUNC_LOCAL ref_richcompare, RC_FRAME
     mov rdi, [rbp - RC_O2]
     call obj_decref
     test ebx, ebx
+    js .rc_error
     jz .not_equal
     jmp .equal
+
+.rc_error:
+    xor eax, eax
+    xor edx, edx
+    pop r12
+    pop rbx
+    leave
+    ret
 
 .rc_release_ident:
     mov rdi, [rbp - RC_O1]

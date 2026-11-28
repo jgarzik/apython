@@ -10,10 +10,9 @@ the raw bytes the kernel wants and knows nothing about what is in them; the
 packing and parsing for AF_INET and AF_UNIX are here, where a family is a few
 lines rather than a new struct.
 
-What is deliberately missing: IPv6, sendmsg/recvmsg and share -- Lib/socket.py
-guards each of the last three with hasattr and does without -- and a real
-resolver.  getaddrinfo answers for dotted quads, for the names in /etc/hosts,
-and for nothing else.
+What is deliberately missing: IPv6 and share -- Lib/socket.py guards the
+latter with hasattr and does without -- and a real resolver.  getaddrinfo
+answers for dotted quads, for the names in /etc/hosts, and for nothing else.
 """
 
 import _socketcore as _c
@@ -524,13 +523,21 @@ class socket:
         control = None
         if ancdata:
             parts = []
-            for cmsg_level, cmsg_type, cmsg_data in ancdata:
-                data = bytes(cmsg_data)
+            for item in ancdata:
+                if not isinstance(item, tuple) or len(item) != 3:
+                    raise TypeError(
+                        "sendmsg() argument 2 must be an iterable of 3-tuples")
+                cmsg_level, cmsg_type, cmsg_data = item
+                if isinstance(cmsg_level, float) or isinstance(cmsg_type, float):
+                    raise TypeError("an integer is required")
+                cmsg_level = int(cmsg_level)
+                cmsg_type = int(cmsg_type)
+                data = memoryview(cmsg_data).tobytes()
                 cmsg_len = CMSG_LEN(len(data))
                 pad = CMSG_SPACE(len(data)) - cmsg_len
                 hdr = (cmsg_len.to_bytes(8, "little")
-                       + int(cmsg_level).to_bytes(4, "little", signed=True)
-                       + int(cmsg_type).to_bytes(4, "little", signed=True))
+                       + cmsg_level.to_bytes(4, "little", signed=True)
+                       + cmsg_type.to_bytes(4, "little", signed=True))
                 parts.append(hdr + data + bytes(pad))
             control = b"".join(parts)
         raw_addr = None if address is None else _pack_addr(self._family, address)
@@ -550,6 +557,60 @@ class socket:
         data, addr = self.recvfrom(nbytes or len(buffer), flags)
         buffer[:len(data)] = data
         return len(data), addr
+
+    def recvmsg(self, bufsize, ancbufsize=0, flags=0):
+        if isinstance(bufsize, float):
+            raise TypeError("'float' object cannot be interpreted as an integer")
+        bufsize = int(bufsize)
+        if bufsize < 0:
+            raise ValueError("negative buffer size in recvmsg")
+        if isinstance(ancbufsize, float):
+            raise TypeError("'float' object cannot be interpreted as an integer")
+        ancbufsize = int(ancbufsize)
+        if ancbufsize < 0:
+            raise ValueError("invalid ancillary data buffer length")
+        buf = bytearray(bufsize)
+        n, ctrl, rflags, raw_addr = self._io(
+            False, _c.recvmsg, [buf], ancbufsize, flags)
+        ancdata = _parse_ancdata(ctrl, rflags)
+        addr = None if not raw_addr else _unpack_addr(raw_addr)
+        return (bytes(buf[:n]), ancdata, rflags, addr)
+
+    def recvmsg_into(self, buffers, ancbufsize=0, flags=0):
+        bufs = list(buffers)
+        if isinstance(ancbufsize, float):
+            raise TypeError("'float' object cannot be interpreted as an integer")
+        ancbufsize = int(ancbufsize)
+        if ancbufsize < 0:
+            raise ValueError("invalid ancillary data buffer length")
+        n, ctrl, rflags, raw_addr = self._io(
+            False, _c.recvmsg, bufs, ancbufsize, flags)
+        ancdata = _parse_ancdata(ctrl, rflags)
+        addr = None if not raw_addr else _unpack_addr(raw_addr)
+        return (n, ancdata, rflags, addr)
+
+
+def _parse_ancdata(ctrl, rflags):
+    ancdata = []
+    clen = len(ctrl)
+    off = 0
+    while off + 16 <= clen:
+        cmsg_len = int.from_bytes(ctrl[off:off + 8], "little")
+        cmsg_level = int.from_bytes(ctrl[off + 8:off + 12], "little", signed=True)
+        cmsg_type = int.from_bytes(ctrl[off + 12:off + 16], "little", signed=True)
+        if cmsg_len < 16:
+            break
+        end = off + cmsg_len
+        if end > clen:
+            if rflags & MSG_CTRUNC:
+                ancdata.append((cmsg_level, cmsg_type, bytes(ctrl[off + 16:])))
+            break
+        ancdata.append((cmsg_level, cmsg_type, bytes(ctrl[off + 16:end])))
+        step = (cmsg_len + 7) & ~7
+        if step < 16:
+            break
+        off += step
+    return ancdata
 
 
 SocketType = socket
@@ -576,17 +637,24 @@ def _strerror(err):
 
 
 def CMSG_LEN(length):
+    if isinstance(length, float):
+        raise TypeError("'float' object cannot be interpreted as an integer")
     length = int(length)
-    if length < 0:
+    if length < 0 or length > 0x7FFFFFFF - 16:
         raise OverflowError("CMSG_LEN() argument out of range")
     return 16 + length
 
 
 def CMSG_SPACE(length):
+    if isinstance(length, float):
+        raise TypeError("'float' object cannot be interpreted as an integer")
     length = int(length)
-    if length < 0:
+    if length < 0 or length > 0x7FFFFFFF - 24:
         raise OverflowError("CMSG_SPACE() argument out of range")
-    return 16 + ((length + 7) & ~7)
+    space = 16 + ((length + 7) & ~7)
+    if space > 0x7FFFFFFF:
+        raise OverflowError("CMSG_SPACE() argument out of range")
+    return space
 
 
 __all__ = ["socket", "socketpair", "SocketType", "error", "timeout",
