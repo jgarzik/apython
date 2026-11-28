@@ -98,7 +98,7 @@ DEF_FUNC_BARE op_push_exc_info
 END_FUNC op_push_exc_info
 
 ;; ============================================================================
-;; op_pop_except (89) - Restore the previous handled-exception state
+;; op_pop_except(stack: exc) -> DISPATCH (restores handled_exception; opcode 89)
 ;; TOS = the exception to restore
 ;; ============================================================================
 DEF_FUNC_BARE op_pop_except
@@ -146,7 +146,7 @@ DEF_FUNC_BARE op_pop_except
 END_FUNC op_pop_except
 
 ;; ============================================================================
-;; op_check_exc_match (36) - Check if exception matches a type
+;; op_check_exc_match(stack: exc, match_type) -> DISPATCH (pushes bool; opcode 36)
 ;; TOS = type to match against, TOS1 = exception
 ;; Push True/False, don't pop the exception
 ;; ============================================================================
@@ -192,7 +192,7 @@ DEF_FUNC_BARE op_check_exc_match
     DISPATCH
 END_FUNC op_check_exc_match
 
-;; op_check_eg_match (37) - Check exception group match for except*
+;; op_check_eg_match(stack: exc, match_type) -> DISPATCH (opcode 37, except*)
 ;; Stack in:  [..., exc_value, match_type]
 ;; On match:  [..., rest_or_None, match_eg]  (pop exc_value, push rest, push match)
 ;; No match:  [..., exc_value, None]          (keep exc_value, push None)
@@ -392,7 +392,7 @@ DEF_FUNC op_check_eg_match, CEM_FRAME
 END_FUNC op_check_eg_match
 
 ;; ============================================================================
-;; op_raise_varargs (130) - Raise an exception
+;; op_raise_varargs(ecx=argc, stack: [exc[, cause]]) -> eval_exception_unwind (130)
 ;; arg 0: reraise current exception
 ;; arg 1: raise TOS
 ;; arg 2: raise TOS1 from TOS (chaining, simplified)
@@ -703,7 +703,7 @@ DEF_FUNC_LOCAL raise_coerce_cause, RCC_FRAME
 END_FUNC raise_coerce_cause
 
 ;; ============================================================================
-;; op_reraise (119) - Re-raise the current exception
+;; op_reraise(stack: exc) -> eval_exception_unwind (opcode 119)
 ;; TOS = exception to re-raise
 ;; ============================================================================
 DEF_FUNC_BARE op_reraise

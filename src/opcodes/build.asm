@@ -118,7 +118,7 @@ CN_LTAG  equ 24    ; value tag
 CN_SIZE  equ 40
 
 ;; ============================================================================
-;; op_binary_subscr - obj[key]
+;; op_binary_subscr(stack: obj, key) -> DISPATCH (pushes obj[key])
 ;;
 ;; Pop key, pop obj, call mp_subscript or sq_item, push result.
 ;; Followed by 1 CACHE entry (2 bytes).
@@ -405,7 +405,7 @@ DEF_FUNC_BARE op_binary_subscr
 END_FUNC op_binary_subscr
 
 ;; ============================================================================
-;; op_store_subscr - obj[key] = value
+;; op_store_subscr(stack: value, obj, key) -> DISPATCH (obj[key] = value)
 ;;
 ;; Stack: value, obj, key (TOS)
 ;; Pop key, pop obj, pop value.
@@ -589,7 +589,7 @@ DEF_FUNC_BARE op_store_subscr
 END_FUNC op_store_subscr
 
 ;; ============================================================================
-;; op_build_tuple - Create tuple from TOS items
+;; op_build_tuple(ecx=count, stack: items...) -> DISPATCH (pushes tuple)
 ;;
 ;; ecx = count (number of items to pop)
 ;; Items are on stack bottom-to-top: first item deepest.
@@ -640,7 +640,7 @@ DEF_FUNC op_build_tuple, 24   ; + 0 pushes; a handler is entered ALIGNED, so thi
 END_FUNC op_build_tuple
 
 ;; ============================================================================
-;; op_build_list - Create list from TOS items
+;; op_build_list(ecx=count, stack: items...) -> DISPATCH (pushes list)
 ;;
 ;; ecx = count
 ;; ============================================================================
@@ -687,7 +687,7 @@ DEF_FUNC op_build_list, 24   ; + 0 pushes; a handler is entered ALIGNED, so this
 END_FUNC op_build_list
 
 ;; ============================================================================
-;; op_build_map - Create dict from TOS key/value pairs
+;; op_build_map(ecx=count, stack: k0, v0, ...) -> DISPATCH (pushes dict)
 ;;
 ;; ecx = count (number of key/value pairs)
 ;; Stack (bottom to top): key0, val0, key1, val1, ...
@@ -766,7 +766,7 @@ DEF_FUNC op_build_map, 24   ; + 0 pushes; a handler is entered ALIGNED, so this 
 END_FUNC op_build_map
 
 ;; ============================================================================
-;; op_build_const_key_map - Build dict from const keys tuple + TOS values
+;; op_build_const_key_map(ecx=count, stack: vals..., keys) -> DISPATCH (dict)
 ;;
 ;; ecx = count
 ;; Stack: val0, val1, ..., valN-1, keys_tuple (TOS)
@@ -853,7 +853,7 @@ END_FUNC op_build_const_key_map
 
 
 ;; ============================================================================
-;; op_get_iter - Get iterator from TOS
+;; op_get_iter(stack: obj) -> DISPATCH (pushes iterator)
 ;;
 ;; Pop obj, call tp_iter, push iterator.
 ;; ============================================================================
@@ -925,7 +925,7 @@ DEF_FUNC_BARE op_get_iter
 END_FUNC op_get_iter
 
 ;; ============================================================================
-;; op_for_iter - Advance iterator, or jump if exhausted
+;; op_for_iter(ecx=delta, stack: iter) -> DISPATCH (pushes next, or pops+jumps)
 ;;
 ;; ecx = jump offset (instruction words) if exhausted
 ;; TOS = iterator
@@ -1051,7 +1051,7 @@ DEF_FUNC_BARE op_for_iter
 END_FUNC op_for_iter
 
 ;; ============================================================================
-;; op_end_for - End of for loop cleanup
+;; op_end_for(stack: iter, val) -> DISPATCH (pops both)
 ;;
 ;; In Python 3.12, END_FOR (opcode 4) pops TOS (the exhausted iterator value).
 ;; Actually END_FOR pops 2 items in 3.12.
@@ -1067,7 +1067,7 @@ DEF_FUNC_BARE op_end_for
 END_FUNC op_end_for
 
 ;; ============================================================================
-;; op_list_append - Append TOS to list at stack position
+;; op_list_append(ecx=pos, stack: ..., val) -> DISPATCH (appends val to list)
 ;;
 ;; ecx = position (1-based from TOS before the value to append)
 ;; list is at stack[-(ecx+1)] relative to current TOS
@@ -1097,7 +1097,7 @@ DEF_FUNC_BARE op_list_append
 END_FUNC op_list_append
 
 ;; ============================================================================
-;; op_list_extend - Extend list with iterable
+;; op_list_extend(ecx=pos, stack: ..., iterable) -> DISPATCH (extends list)
 ;;
 ;; ecx = position (list at stack[-(ecx)] after pop)
 ;; Pop TOS (iterable), extend list.
@@ -1263,7 +1263,7 @@ DEF_FUNC op_list_extend, 72   ; + 0 pushes; a handler is entered ALIGNED, so thi
 END_FUNC op_list_extend
 
 ;; ============================================================================
-;; op_is_op - Identity comparison (is / is not)
+;; op_is_op(ecx=invert, stack: left, right) -> DISPATCH (pushes bool)
 ;;
 ;; ecx = 0 for 'is', 1 for 'is not'
 ;; Pop right, pop left, push True/False.
@@ -1319,7 +1319,7 @@ DEF_FUNC_BARE op_is_op
 END_FUNC op_is_op
 
 ;; ============================================================================
-;; op_contains_op - 'in' / 'not in' test
+;; op_contains_op(ecx=invert, stack: left, right) -> DISPATCH (pushes bool)
 ;;
 ;; ecx = 0 for 'in', 1 for 'not in'
 ;; Stack: right (container), left (value)
@@ -1842,7 +1842,7 @@ DEF_FUNC_BARE op_contains_op
 END_FUNC op_contains_op
 
 ;; ============================================================================
-;; op_build_slice - Build a slice object
+;; op_build_slice(ecx=argc, stack: start, stop[, step]) -> DISPATCH (slice)
 ;;
 ;; arg = 2: pop stop, pop start, step=None
 ;; arg = 3: pop step, pop stop, pop start
@@ -1911,7 +1911,7 @@ DEF_FUNC_BARE op_build_slice
 END_FUNC op_build_slice
 
 ;; ============================================================================
-;; op_binary_slice - obj[start:stop]
+;; op_binary_slice(stack: obj, start, stop) -> DISPATCH (pushes obj[start:stop])
 ;;
 ;; Python 3.12: pops stop, start, obj from stack.
 ;; Creates a slice(start, stop), calls mp_subscript(obj, slice).
@@ -2001,7 +2001,7 @@ DEF_FUNC op_binary_slice, BSLC_FRAME
 END_FUNC op_binary_slice
 
 ;; ============================================================================
-;; op_store_slice - obj[start:stop] = value
+;; op_store_slice(stack: value, obj, start, stop) -> DISPATCH (obj[start:stop]=v)
 ;;
 ;; Python 3.12: pops stop, start, obj, value from stack.
 ;; ============================================================================
@@ -2094,7 +2094,7 @@ DEF_FUNC op_store_slice, SSLC_FRAME
 END_FUNC op_store_slice
 
 ;; ============================================================================
-;; op_map_add - Add key:value to dict at stack position
+;; op_map_add(ecx=pos, stack: ..., key, val) -> DISPATCH (inserts key:val)
 ;;
 ;; MAP_ADD (147): used by dict comprehensions
 ;; TOS = value, TOS1 = key
@@ -2139,7 +2139,7 @@ DEF_FUNC op_map_add, 8    ; + 4 pushes at the call; a handler is entered ALIGNED
 END_FUNC op_map_add
 
 ;; ============================================================================
-;; op_dict_update - Update dict with another mapping
+;; op_dict_update(ecx=pos, stack: ..., mapping) -> DISPATCH (updates dict)
 ;;
 ;; DICT_UPDATE (165): dict.update(mapping)
 ;; TOS = mapping, dict at stack[-(ecx+1)] after pop
@@ -2354,7 +2354,7 @@ DEF_FUNC op_dict_update
 END_FUNC op_dict_update
 
 ;; ============================================================================
-;; op_dict_merge - Merge dict (like dict_update but for **kwargs)
+;; op_dict_merge(ecx=pos, stack: ..., mapping) -> DISPATCH (merges **kwargs)
 ;;
 ;; DICT_MERGE (164): like DICT_UPDATE but raises TypeError on duplicate keys
 ;; Used for f(**a, **b) — duplicate keys across ** spreads are errors.
@@ -2612,7 +2612,7 @@ END_FUNC op_dict_merge
 
 
 ;; ============================================================================
-;; op_kw_names - Store keyword argument names for next CALL
+;; op_kw_names(ecx=consti) -> DISPATCH (sets kw_names_pending)
 ;;
 ;; KW_NAMES (172): Store co_consts[arg] as pending kw_names tuple.
 ;; The next CALL opcode will use this tuple.
@@ -2627,7 +2627,7 @@ DEF_FUNC_BARE op_kw_names
 END_FUNC op_kw_names
 
 ;; ============================================================================
-;; op_build_set - Create set from TOS items
+;; op_build_set(ecx=count, stack: items...) -> DISPATCH (pushes set)
 ;;
 ;; ecx = count (number of items to pop)
 ;; Items are on stack bottom-to-top: first item deepest.
@@ -2706,7 +2706,7 @@ DEF_FUNC op_build_set, 24   ; + 0 pushes; a handler is entered ALIGNED, so this 
 END_FUNC op_build_set
 
 ;; ============================================================================
-;; op_set_add - Add TOS to set at stack position
+;; op_set_add(ecx=pos, stack: ..., val) -> DISPATCH (adds val to set)
 ;;
 ;; SET_ADD (146): used by set comprehensions
 ;; ecx = position (1-based from TOS before the value to add)
@@ -2737,7 +2737,7 @@ DEF_FUNC_BARE op_set_add
 END_FUNC op_set_add
 
 ;; ============================================================================
-;; op_set_update - Update set with iterable
+;; op_set_update(ecx=pos, stack: ..., iterable) -> DISPATCH (updates set)
 ;;
 ;; SET_UPDATE (163): set.update(iterable)
 ;; ecx = position (set at stack[-(ecx)] after pop)

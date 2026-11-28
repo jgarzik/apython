@@ -81,6 +81,7 @@ section .text
 section .bss
 ci_msgbuf: resb 64
 section .text
+;; ci_unsupported(rdi = prefix C-str, esi = selector) -> does not return
 DEF_FUNC_BARE ci_unsupported
     TS_LEA r9, ts_errbuf
 .cu_copy:
@@ -127,7 +128,8 @@ DEF_FUNC_BARE ci_unsupported
 END_FUNC ci_unsupported
 
 ;; ============================================================================
-;; op_call_intrinsic_1 - Call 1-arg intrinsic function
+;; op_call_intrinsic_1(ecx = sel, stack: arg -> res) -> DISPATCH
+;; Call 1-arg intrinsic function.
 ;;
 ;; CALL_INTRINSIC_1 (173): arg selects the intrinsic.
 ;; Pop TOS, call intrinsic, push result.
@@ -896,7 +898,8 @@ DEF_FUNC_LOCAL intrinsic_display, ID_FRAME
 END_FUNC intrinsic_display
 
 ;; ============================================================================
-;; op_get_len - Push len(TOS) without popping TOS
+;; op_get_len(stack: obj -> obj, len) -> DISPATCH
+;; Push len(TOS) without popping TOS.
 ;;
 ;; Opcode 30: GET_LEN
 ;; Used by match statements: push len, keep original on stack.
@@ -954,7 +957,8 @@ DEF_FUNC_BARE op_get_len
 END_FUNC op_get_len
 
 ;; ============================================================================
-;; op_setup_annotations - Create __annotations__ dict in locals
+;; op_setup_annotations() -> DISPATCH
+;; Create __annotations__ dict in locals.
 ;;
 ;; Opcode 85: SETUP_ANNOTATIONS
 ;; ============================================================================
@@ -1092,7 +1096,8 @@ DEF_FUNC op_setup_annotations
 END_FUNC op_setup_annotations
 
 ;; ============================================================================
-;; op_load_locals - Push locals dict
+;; op_load_locals(stack: -> locals) -> DISPATCH
+;; Push locals dict.
 ;;
 ;; Opcode 87: LOAD_LOCALS
 ;; ============================================================================
@@ -1108,7 +1113,8 @@ DEF_FUNC_BARE op_load_locals
 END_FUNC op_load_locals
 
 ;; ============================================================================
-;; op_load_from_dict_or_globals - Load from dict on TOS, fallback to globals
+;; op_load_from_dict_or_globals(ecx = name_idx, stack: dict -> val) -> DISPATCH
+;; Load from dict on TOS, fallback to globals then builtins.
 ;;
 ;; Opcode 175: LOAD_FROM_DICT_OR_GLOBALS
 ;; Used in class body comprehensions.
@@ -1184,7 +1190,8 @@ DEF_FUNC_BARE op_load_from_dict_or_globals
 END_FUNC op_load_from_dict_or_globals
 
 ;; ============================================================================
-;; op_load_from_dict_or_deref - Load from dict on TOS, fallback to cell deref
+;; op_load_from_dict_or_deref(ecx = slot, stack: dict -> val) -> DISPATCH
+;; Load from dict on TOS, fallback to cell deref.
 ;;
 ;; Opcode 176: LOAD_FROM_DICT_OR_DEREF
 ;; Used in class bodies that access closure variables directly (e.g. val = x).
@@ -1266,7 +1273,8 @@ DEF_FUNC op_load_from_dict_or_deref, LFDOD_FRAME
 END_FUNC op_load_from_dict_or_deref
 
 ;; ============================================================================
-;; op_match_mapping - Check if TOS is a mapping type
+;; op_match_mapping(stack: subj -> subj, bool) -> DISPATCH
+;; Check if TOS is a mapping type.
 ;;
 ;; Opcode 31: MATCH_MAPPING
 ;; Push True if TOS is dict/mapping, False otherwise. Don't pop TOS.
@@ -1311,7 +1319,8 @@ DEF_FUNC_BARE op_match_mapping
 END_FUNC op_match_mapping
 
 ;; ============================================================================
-;; op_match_sequence - Check if TOS is a sequence type
+;; op_match_sequence(stack: subj -> subj, bool) -> DISPATCH
+;; Check if TOS is a sequence type.
 ;;
 ;; Opcode 32: MATCH_SEQUENCE
 ;; Push True if TOS is list/tuple/sequence (not str/bytes/dict). Don't pop TOS.
@@ -1362,7 +1371,8 @@ DEF_FUNC_BARE op_match_sequence
 END_FUNC op_match_sequence
 
 ;; ============================================================================
-;; op_match_keys - Match mapping keys
+;; op_match_keys(stack: subj, keys -> subj, keys, vals|None) -> DISPATCH
+;; Match mapping keys.
 ;;
 ;; Opcode 33: MATCH_KEYS
 ;; TOS = keys tuple, TOS1 = subject (mapping)
@@ -1443,7 +1453,8 @@ DEF_FUNC op_match_keys, MK_FRAME
 END_FUNC op_match_keys
 
 ;; ============================================================================
-;; op_match_class - Structural pattern matching: match class
+;; op_match_class(ecx = npos, stack: subj, cls, kw -> attrs|None) -> DISPATCH
+;; Structural pattern matching: match class.
 ;;
 ;; Opcode 152: MATCH_CLASS
 ;; Stack before: subject(TOS2), class(TOS1), kw_attrs_tuple(TOS)
@@ -1452,7 +1463,7 @@ END_FUNC op_match_keys
 ;; All 3 inputs consumed.
 ;; ============================================================================
 
-;; Stack layout constants (MC_ prefix)
+; Stack layout constants (MC_ prefix)
 MC_SUBJ      equ 8
 MC_CLASS     equ 16
 MC_KWATTRS   equ 24
@@ -1926,7 +1937,8 @@ section .text
 END_FUNC op_match_class
 
 ;; ============================================================================
-;; op_call_intrinsic_2 - Call 2-arg intrinsic function
+;; op_call_intrinsic_2(ecx = sel, stack: arg1, arg2 -> res) -> DISPATCH
+;; Call 2-arg intrinsic function.
 ;;
 ;; Opcode 174: CALL_INTRINSIC_2
 ;; arg selects the intrinsic.

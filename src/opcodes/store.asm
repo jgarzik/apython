@@ -95,7 +95,8 @@ DS_FRAME  equ 56            ; + 0 pushes = 56, which is 8 mod 16: a handler is
                             ;   entered aligned, so its calls want the odd frame
 
 ;; ============================================================================
-;; op_store_fast - Store TOS into localsplus[arg]
+;; op_store_fast(ecx = slot, stack: val ->) -> DISPATCH
+;; Store TOS into localsplus[arg].
 ;;
 ;; Pops value from stack, stores in fast local slot, XDECREF old value.
 ;; VPOP does not clobber ecx (it only does sub r13,8 / mov reg,[r13]).
@@ -195,7 +196,8 @@ DEF_FUNC_BARE op_store_name
 END_FUNC op_store_name
 
 ;; ============================================================================
-;; op_store_global - Store TOS under co_names[arg] in globals dict
+;; op_store_global(ecx = name_idx, stack: val ->) -> DISPATCH
+;; Store TOS under co_names[arg] in globals dict.
 ;;
 ;; Same as store_name but always uses globals.
 ;; ============================================================================
@@ -224,7 +226,8 @@ DEF_FUNC_BARE op_store_global
 END_FUNC op_store_global
 
 ;; ============================================================================
-;; op_store_attr - Store TOS-1 as attribute of TOS
+;; op_store_attr(ecx = name_idx, stack: val, obj ->) -> DISPATCH
+;; Store TOS-1 as attribute of TOS.
 ;;
 ;; Python 3.12 STORE_ATTR (opcode 95):
 ;;   ecx = name index in co_names
@@ -423,7 +426,8 @@ DEF_FUNC op_store_attr, SA_FRAME
 END_FUNC op_store_attr
 
 ;; ============================================================================
-;; op_store_deref - Store TOS into cell at localsplus[arg]
+;; op_store_deref(ecx = slot, stack: val ->) -> DISPATCH
+;; Store TOS into cell at localsplus[arg].
 ;;
 ;; Gets cell from localsplus[arg], sets cell.ob_ref = TOS.
 ;; Ownership transfers from stack to cell (no INCREF needed).
@@ -443,7 +447,8 @@ DEF_FUNC_BARE op_store_deref
 END_FUNC op_store_deref
 
 ;; ============================================================================
-;; op_delete_deref - Set cell at localsplus[arg] to empty (NULL)
+;; op_delete_deref(ecx = slot) -> DISPATCH
+;; Set cell at localsplus[arg] to empty (NULL).
 ;;
 ;; DECREFs old value if present.
 ;; ============================================================================
@@ -458,7 +463,8 @@ DEF_FUNC_BARE op_delete_deref
 END_FUNC op_delete_deref
 
 ;; ============================================================================
-;; op_delete_fast - Delete local variable (set localsplus[arg] = NULL)
+;; op_delete_fast(ecx = slot) -> DISPATCH
+;; Delete local variable (set localsplus[arg] = NULL).
 ;;
 ;; DECREF old value if present.
 ;; ============================================================================
@@ -477,7 +483,8 @@ DEF_FUNC_BARE op_delete_fast
 END_FUNC op_delete_fast
 
 ;; ============================================================================
-;; op_delete_name - Delete name from locals or globals dict
+;; op_delete_name(ecx = name_idx) -> DISPATCH
+;; Delete name from locals or globals dict.
 ;; ============================================================================
 DEF_FUNC_BARE op_delete_name
     shl ecx, 3                ; payload array: 8-byte stride
@@ -548,7 +555,8 @@ DEF_FUNC_BARE op_delete_name
 END_FUNC op_delete_name
 
 ;; ============================================================================
-;; op_delete_global - Delete name from globals dict
+;; op_delete_global(ecx = name_idx) -> DISPATCH
+;; Delete name from globals dict.
 ;; ============================================================================
 DEF_FUNC_BARE op_delete_global
     shl ecx, 3                ; payload array: 8-byte stride
@@ -571,7 +579,7 @@ DEF_FUNC_BARE op_delete_global
 END_FUNC op_delete_global
 
 ;; ============================================================================
-;; name_error_raise(rsi = the name string) -- does not return
+;; name_error_raise(rsi = the name string) -> does not return
 ;; "name 'g' is not defined", which is CPython's wording and names the name.
 ;; ============================================================================
 NER_BUF   equ 264
@@ -608,7 +616,8 @@ ner_unknown:  db "?", 0
 section .text
 
 ;; ============================================================================
-;; op_delete_attr - Delete attribute from object
+;; op_delete_attr(ecx = name_idx, stack: obj ->) -> DISPATCH
+;; Delete attribute from object.
 ;;
 ;; Calls tp_setattr(obj, name, NULL) to delete.
 ;; Followed by 4 CACHE entries (8 bytes) - WAIT, DELETE_ATTR has no CACHE in 3.12.
@@ -672,7 +681,8 @@ DEF_FUNC op_delete_attr, DA_FRAME
 END_FUNC op_delete_attr
 
 ;; ============================================================================
-;; op_delete_subscr - Delete obj[key]
+;; op_delete_subscr(stack: obj, key ->) -> DISPATCH
+;; Delete obj[key].
 ;;
 ;; Pops key (TOS), pops obj (TOS1).
 ;; Calls mp_ass_subscript(obj, key, NULL) to delete.

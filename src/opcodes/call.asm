@@ -76,7 +76,8 @@ WES_RETTAG equ 40
 WES_FRAME  equ 56           ; + 0 pushes = 48
 
 ;; ============================================================================
-;; op_call - Call a callable object
+;; op_call(ecx=nargs, stack: null_or_self, callable, args...) -> DISPATCH
+;; Call a callable object (pushes result; skips 6B cache).
 ;;
 ;; Python 3.12 CALL opcode (171).
 ;;
@@ -413,7 +414,8 @@ DEF_FUNC op_call, CL_FRAME
 END_FUNC op_call
 
 ;; ============================================================================
-;; op_make_function - Create a function from code object on TOS
+;; op_make_function(ecx=flags, stack: [opts...], code) -> DISPATCH (pushes func)
+;; Create a function from code object on TOS.
 ;;
 ;; Python 3.12 MAKE_FUNCTION (opcode 132).
 ;; arg = flags: 0 = plain, 1 = defaults, 2 = kwdefaults, 4 = annotations, 8 = closure
@@ -508,7 +510,8 @@ DEF_FUNC op_make_function, MF_FRAME
 END_FUNC op_make_function
 
 ;; ============================================================================
-;; op_call_function_ex - Call with *args and optional **kwargs
+;; op_call_function_ex(ecx=flags, stack: NULL, func, args[, kwargs]) -> DISPATCH
+;; Call with *args and optional **kwargs (pushes result).
 ;;
 ;; Python 3.12 CALL_FUNCTION_EX (opcode 142).
 ;; arg & 1: kwargs dict is present on TOS

@@ -84,7 +84,7 @@ LSA_FRAME    equ 120        ; + 0 pushes; a handler is entered by jmp, so
                          ; this is 8 mod 16 and not 0
 
 ;; ============================================================================
-;; op_load_const - Load constant from co_consts[arg]
+;; op_load_const(ecx = idx, stack: -> co_consts[idx]) -> DISPATCH
 ;; ============================================================================
 DEF_FUNC_BARE op_load_const
     ; ecx = arg (index into co_consts)
@@ -96,7 +96,7 @@ DEF_FUNC_BARE op_load_const
 END_FUNC op_load_const
 
 ;; ============================================================================
-;; op_load_fast - Load local variable from frame localsplus[arg]
+;; op_load_fast(ecx = slot, stack: -> localsplus[slot]) -> DISPATCH
 ;; ============================================================================
 DEF_FUNC_BARE op_load_fast
     ; ecx = arg (slot index in localsplus)
@@ -362,7 +362,7 @@ DEF_FUNC_BARE op_load_name
 END_FUNC op_load_name
 
 ;; ============================================================================
-;; op_load_build_class - Push __build_class__ builtin onto the stack
+;; op_load_build_class(stack: -> __build_class__) -> DISPATCH
 ;;
 ;; Opcode 71: LOAD_BUILD_CLASS
 ;; Pushes the __build_class__ function from the global build_class_obj.
@@ -377,7 +377,7 @@ DEF_FUNC_BARE op_load_build_class
 END_FUNC op_load_build_class
 
 ;; ============================================================================
-;; op_load_attr - Load attribute from object
+;; op_load_attr(ecx = (idx<<1)|method, stack: obj -> [self|NULL,] attr) -> DISPATCH
 ;;
 ;; Python 3.12 LOAD_ATTR (opcode 106):
 ;;   ecx = arg
@@ -1421,7 +1421,7 @@ END_FUNC op_load_attr
 
 
 ;; ============================================================================
-;; op_load_closure - Load cell from localsplus[arg]
+;; op_load_closure(ecx = slot, stack: -> cell) -> DISPATCH
 ;;
 ;; Same as LOAD_FAST -- loads the cell object itself (not its contents).
 ;; In Python 3.12, LOAD_CLOSURE is same opcode behavior as LOAD_FAST.
@@ -1434,7 +1434,7 @@ DEF_FUNC_BARE op_load_closure
 END_FUNC op_load_closure
 
 ;; ============================================================================
-;; op_load_deref - Load value through cell in localsplus[arg]
+;; op_load_deref(ecx = slot, stack: -> cell.ob_ref) -> DISPATCH
 ;;
 ;; Gets cell from localsplus[arg], then loads cell.ob_ref.
 ;; Raises NameError if cell is empty (ob_ref == NULL).
@@ -1466,7 +1466,7 @@ DEF_FUNC_BARE op_load_deref
 END_FUNC op_load_deref
 
 ;; ============================================================================
-;; op_load_fast_check - Load local with NULL check
+;; op_load_fast_check(ecx = slot, stack: -> localsplus[slot]) -> DISPATCH
 ;;
 ;; Same as LOAD_FAST but raises UnboundLocalError if slot is NULL.
 ;; Used after DELETE_FAST and in exception handlers.
@@ -1485,7 +1485,7 @@ DEF_FUNC_BARE op_load_fast_check
 END_FUNC op_load_fast_check
 
 ;; ============================================================================
-;; unbound_local_raise(edi = the localsplus slot) -- does not return
+;; unbound_local_raise(edi = the localsplus slot) -> does not return
 ;;
 ;; "cannot access local variable 'x' where it is not associated with a value",
 ;; which is CPython's wording and names the variable.  The name is in the
@@ -1579,7 +1579,7 @@ ulr_unknown:   db "?", 0
 section .text
 
 ;; ============================================================================
-;; op_load_fast_and_clear - Load local and set slot to NULL
+;; op_load_fast_and_clear(ecx = slot, stack: -> old_val) -> DISPATCH
 ;;
 ;; Used by comprehensions to save/restore iteration variable.
 ;; If slot is NULL, pushes NULL (no error).
@@ -2196,7 +2196,7 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
 END_FUNC op_load_super_attr
 
 ;; ============================================================================
-;; raise_name_not_defined(PyStrObject *name)
+;; raise_name_not_defined(rdi = PyStrObject *name) -> does not return
 ;; Raise NameError with message "name 'X' is not defined"
 ;; rdi = name string object
 ;; Does not return.
@@ -2723,7 +2723,7 @@ END_FUNC attr_miss_swallow
 section .text
 
 ;; ============================================================================
-;; op_pop_top - Pop and discard top of stack, DECREF it
+;; op_pop_top(stack: val ->) -> DISPATCH - Pop, discard, DECREF TOS
 ;; ============================================================================
 DEF_FUNC_BARE op_pop_top
     VPOP rax
@@ -2732,7 +2732,7 @@ DEF_FUNC_BARE op_pop_top
 END_FUNC op_pop_top
 
 ;; ============================================================================
-;; op_push_null - Push NULL (0) sentinel onto the value stack
+;; op_push_null(stack: -> NULL) -> DISPATCH - Push NULL (0) sentinel
 ;;
 ;; Used before LOAD_GLOBAL/LOAD_ATTR to mark callable slots.
 ;; ============================================================================
@@ -2742,7 +2742,7 @@ DEF_FUNC_BARE op_push_null
 END_FUNC op_push_null
 
 ;; ============================================================================
-;; op_copy - Copy the i-th item (1-based from top) to top of stack
+;; op_copy(ecx = pos, stack: -> copy of TOS[pos-1]) -> DISPATCH
 ;;
 ;; ecx = arg = position (1 = top of stack)
 ;; Stack layout: ... [r13 - N*8] ... [r13 - 8] [r13]
@@ -2763,7 +2763,7 @@ DEF_FUNC_BARE op_copy
 END_FUNC op_copy
 
 ;; ============================================================================
-;; op_swap - Swap TOS with the i-th item (1-indexed from top)
+;; op_swap(ecx = pos, stack: swap TOS and TOS[pos-1]) -> DISPATCH
 ;;
 ;; ecx = arg = position (1 = top, so swap(1) is a no-op, swap(2) swaps
 ;;   top two items, etc.)

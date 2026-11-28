@@ -76,7 +76,8 @@ SND_FRAME  equ 72           ; + 0 pushes = 64
 section .text
 
 ;; ============================================================================
-;; op_return_value - Return TOS from current frame
+;; op_return_value(stack: val ->) -> eval_return (rax = val)
+;; Return TOS from current frame.
 ;;
 ;; Phase 4 (simple case): module-level code, no previous frame.
 ;; Pop return value and jump to eval_return.
@@ -88,7 +89,8 @@ DEF_FUNC_BARE op_return_value
 END_FUNC op_return_value
 
 ;; ============================================================================
-;; op_return_const - Return co_consts[arg] without popping the stack
+;; op_return_const(ecx = const_idx) -> eval_return (rax = co_consts[arg])
+;; Return co_consts[arg] without popping the stack.
 ;;
 ;; Load constant, INCREF, and jump to eval_return.
 ;; ============================================================================
@@ -102,7 +104,8 @@ DEF_FUNC_BARE op_return_const
 END_FUNC op_return_const
 
 ;; ============================================================================
-;; op_pop_jump_if_false - Pop TOS, jump if falsy
+;; op_pop_jump_if_false(ecx = delta, stack: cond ->) -> DISPATCH
+;; Pop TOS, jump forward by delta words if falsy.
 ;;
 ;; Python 3.12: arg is the absolute target offset in instruction words
 ;; (2-byte units from start of co_code).
@@ -154,7 +157,8 @@ DEF_FUNC_BARE op_pop_jump_if_false
 END_FUNC op_pop_jump_if_false
 
 ;; ============================================================================
-;; op_pop_jump_if_true - Pop TOS, jump if truthy
+;; op_pop_jump_if_true(ecx = delta, stack: cond ->) -> DISPATCH
+;; Pop TOS, jump forward by delta words if truthy.
 ;; ============================================================================
 DEF_FUNC_BARE op_pop_jump_if_true
     VPOP rdi                    ; the Value
@@ -203,7 +207,8 @@ DEF_FUNC_BARE op_pop_jump_if_true
 END_FUNC op_pop_jump_if_true
 
 ;; ============================================================================
-;; op_pop_jump_if_none - Pop TOS, jump if None
+;; op_pop_jump_if_none(ecx = delta, stack: val ->) -> DISPATCH
+;; Pop TOS, jump forward by delta words if None.
 ;; ============================================================================
 DEF_FUNC_BARE op_pop_jump_if_none
     VPOP_VAL rax, r8            ; rax = value, r8 = value tag
@@ -230,7 +235,8 @@ DEF_FUNC_BARE op_pop_jump_if_none
 END_FUNC op_pop_jump_if_none
 
 ;; ============================================================================
-;; op_pop_jump_if_not_none - Pop TOS, jump if NOT None
+;; op_pop_jump_if_not_none(ecx = delta, stack: val ->) -> DISPATCH
+;; Pop TOS, jump forward by delta words if NOT None.
 ;; ============================================================================
 DEF_FUNC_BARE op_pop_jump_if_not_none
     VPOP_VAL rax, r8            ; rax = value, r8 = value tag
@@ -256,7 +262,8 @@ DEF_FUNC_BARE op_pop_jump_if_not_none
 END_FUNC op_pop_jump_if_not_none
 
 ;; ============================================================================
-;; op_jump_forward - Unconditional forward jump
+;; op_jump_forward(ecx = delta) -> DISPATCH
+;; Unconditional forward jump.
 ;;
 ;; arg = number of instruction words to skip
 ;; Each instruction word is 2 bytes, so advance rbx by arg*2 bytes.
@@ -268,7 +275,8 @@ DEF_FUNC_BARE op_jump_forward
 END_FUNC op_jump_forward
 
 ;; ============================================================================
-;; op_jump_backward - Unconditional backward jump
+;; op_jump_backward(ecx = delta) -> DISPATCH
+;; Unconditional backward jump with eval signal check.
 ;;
 ;; arg = number of instruction words to go back
 ;; Subtract arg*2 bytes from rbx.
@@ -286,7 +294,8 @@ DEF_FUNC_BARE op_jump_backward
 END_FUNC op_jump_backward
 
 ;; ============================================================================
-;; op_format_value - Format a value for f-strings
+;; op_format_value(ecx = flags, stack: val [, spec] -> str) -> DISPATCH
+;; Format a value for f-strings.
 ;;
 ;; arg & 0x03: conversion (0=none, 1=!s, 2=!r, 3=!a)
 ;; arg & 0x04: format spec present on stack below value
@@ -668,7 +677,8 @@ END_FUNC op_build_string
 ;; ============================================================================
 
 ;; ============================================================================
-;; op_make_cell - Wrap localsplus[arg] in a cell object
+;; op_make_cell(ecx = slot) -> DISPATCH
+;; Wrap localsplus[arg] in a cell object.
 ;;
 ;; If localsplus[arg] is not already a cell, create one and wrap the value.
 ;; If localsplus[arg] is NULL, create an empty cell.
@@ -701,7 +711,8 @@ DEF_FUNC_BARE op_make_cell
 END_FUNC op_make_cell
 
 ;; ============================================================================
-;; op_copy_free_vars - Copy closure cells into frame's freevar slots
+;; op_copy_free_vars(ecx = count) -> DISPATCH
+;; Copy closure cells into frame's freevar slots.
 ;;
 ;; arg = count of free vars to copy.
 ;; Source: current function's func_closure tuple.
@@ -768,7 +779,8 @@ DEF_FUNC_BARE op_copy_free_vars
 END_FUNC op_copy_free_vars
 
 ;; ============================================================================
-;; op_return_generator - Create generator from current frame
+;; op_return_generator() -> eval_return (rax = gen/coro/async_gen)
+;; Create generator from current frame.
 ;;
 ;; RETURN_GENERATOR (75): First instruction in a generator function.
 ;; Creates a PyGenObject holding the current frame, returns it from eval_frame.
@@ -814,7 +826,8 @@ DEF_FUNC_BARE op_return_generator
 END_FUNC op_return_generator
 
 ;; ============================================================================
-;; op_yield_value - Yield a value from generator
+;; op_yield_value(stack: val ->) -> eval_return (rax = val)
+;; Yield a value from generator.
 ;;
 ;; YIELD_VALUE (150): Pop TOS (value to yield), save frame state,
 ;; return value from eval_frame. The generator is suspended.
@@ -857,7 +870,8 @@ DEF_FUNC_BARE op_yield_value
 END_FUNC op_yield_value
 
 ;; ============================================================================
-;; op_end_send - End of send operation
+;; op_end_send(stack: receiver, val -> val) -> DISPATCH
+;; End of send operation.
 ;;
 ;; END_SEND (5): Pop TOS1 (receiver/generator), keep TOS (value).
 ;; ============================================================================
@@ -875,7 +889,8 @@ DEF_FUNC_BARE op_end_send
 END_FUNC op_end_send
 
 ;; ============================================================================
-;; op_send - Send value to generator/coroutine
+;; op_send(ecx = delta, stack: recv, val -> recv, res) -> DISPATCH
+;; Send value to generator/coroutine.
 ;;
 ;; SEND (123): TOS = value_to_send, TOS1 = receiver (generator)
 ;; arg = jump offset (relative, used if generator exhausted)
@@ -1067,7 +1082,8 @@ DEF_FUNC op_send, SND_FRAME
 END_FUNC op_send
 
 ;; ============================================================================
-;; op_get_yield_from_iter - Get iterator for yield-from
+;; op_get_yield_from_iter(stack: iterable -> iter) -> DISPATCH
+;; Get iterator for yield-from.
 ;;
 ;; GET_YIELD_FROM_ITER (69): TOS should be an iterable.
 ;; If TOS is already a generator, leave it. Otherwise call iter().
@@ -1127,7 +1143,8 @@ DEF_FUNC_BARE op_get_yield_from_iter
 END_FUNC op_get_yield_from_iter
 
 ;; ============================================================================
-;; op_jump_backward_no_interrupt - Jump backward (no interrupt check)
+;; op_jump_backward_no_interrupt(ecx = delta) -> DISPATCH
+;; Jump backward (no interrupt check).
 ;;
 ;; JUMP_BACKWARD_NO_INTERRUPT (134): Same as JUMP_BACKWARD for us.
 ;; ============================================================================

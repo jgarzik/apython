@@ -17,7 +17,7 @@ extern opcode_table
 extern opcode_dispatch_table
 
 ;; ============================================================================
-;; op_import_name - Opcode 108: IMPORT_NAME
+;; op_import_name(ecx = name_idx, stack: level, fromlist -> module) -> DISPATCH
 ;;
 ;; Stack in: [level, fromlist] (TOS = fromlist, TOS1 = level)
 ;; Stack out: [module]
@@ -173,7 +173,7 @@ DEF_FUNC_BARE import_module_dict
 END_FUNC import_module_dict
 
 ;; ============================================================================
-;; op_import_from - Opcode 109: IMPORT_FROM
+;; op_import_from(ecx = name_idx, stack: module -> module, attr) -> DISPATCH
 ;;
 ;; Stack in: [module] (TOS = module, NOT popped)
 ;; Stack out: [module, attr]
@@ -339,7 +339,7 @@ section .text
 
 ;; ============================================================================
 ;; import_from_error(rdi = the module, rsi = the attribute name str)
-;;     -- does not return
+;;     -> does not return
 ;;
 ;; CPython's ceval.c import_from names the attribute, the module, and where
 ;; the module came from:

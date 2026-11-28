@@ -196,7 +196,8 @@ DEF_FUNC_LOCAL async_awaitable_iter, AAI_FRAME
 END_FUNC async_awaitable_iter
 
 ;; ============================================================================
-;; op_get_awaitable - GET_AWAITABLE (131)
+;; op_get_awaitable(ecx=arg, stack: obj) -> DISPATCH (replaces TOS with awaitable)
+;; GET_AWAITABLE (131)
 ;;
 ;; TOS = the object to await, replaced by the iterator that awaits it.
 ;;
@@ -288,7 +289,8 @@ section .text
 END_FUNC op_get_awaitable
 
 ;; ============================================================================
-;; op_get_aiter - GET_AITER (50)
+;; op_get_aiter(stack: obj) -> DISPATCH (pushes aiter)
+;; GET_AITER (50)
 ;;
 ;; Pop TOS, call __aiter__, push the async iterator it returns.
 ;;
@@ -414,7 +416,8 @@ DEF_FUNC_BARE op_get_aiter
 END_FUNC op_get_aiter
 
 ;; ============================================================================
-;; op_get_anext - GET_ANEXT (51)
+;; op_get_anext(stack: aiter) -> DISPATCH (pushes awaitable; keeps aiter)
+;; GET_ANEXT (51)
 ;;
 ;; Peek TOS (async iterator), call __anext__ on it, then push the result.
 ;; The result needs to be awaitable (SEND loop follows in bytecode).
@@ -692,7 +695,8 @@ DEF_FUNC op_before_async_with, BAW_FRAME
 END_FUNC op_before_async_with
 
 ;; ============================================================================
-;; op_end_async_for - END_ASYNC_FOR (54)
+;; op_end_async_for(ecx=delta, stack: aiter, exc) -> DISPATCH (or re-raises)
+;; END_ASYNC_FOR (54)
 ;;
 ;; Exception handler for async for loops.
 ;; If the exception is StopAsyncIteration: pop TOS + TOS1, jump forward by arg.
@@ -772,7 +776,8 @@ DEF_FUNC_BARE op_end_async_for
 END_FUNC op_end_async_for
 
 ;; ============================================================================
-;; op_cleanup_throw - CLEANUP_THROW (55)
+;; op_cleanup_throw(stack: sub_iter, exc) -> DISPATCH (pushes .value, or unwinds)
+;; CLEANUP_THROW (55)
 ;;
 ;; Called after a throw into a subgenerator/coroutine via eval_exception_unwind.
 ;; eval_exception_unwind pushes the exception onto TOS and clears current_exception.

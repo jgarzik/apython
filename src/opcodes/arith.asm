@@ -555,6 +555,7 @@ cmp_swap_table_shared:
     dd PY_GT, PY_GE, PY_EQ, PY_NE, PY_LT, PY_LE
 section .text
 
+;; op_binary_op(ecx=nb_op, stack: left, right) -> DISPATCH (pushes result; skips 2B cache)
 DEF_FUNC_BARE op_binary_op
     ; ecx = NB_* op code
     ; Save the op index before pops (VPOP doesn't clobber ecx)
@@ -1899,7 +1900,7 @@ DEF_FUNC_BARE op_binary_op
 END_FUNC op_binary_op
 
 ;; ============================================================================
-;; op_compare_op - Rich comparison
+;; op_compare_op(ecx=arg, stack: left, right) -> DISPATCH (rich comparison)
 ;;
 ;; Python 3.12: comparison op = arg >> 4
 ;; ecx = arg, extract comparison op by shifting right 4.
@@ -2560,7 +2561,7 @@ section .text
 END_FUNC op_compare_op
 
 ;; ============================================================================
-;; op_unary_negative - Negate TOS
+;; op_unary_negative(stack: x) -> DISPATCH (pushes -x)
 ;;
 ;; Calls type's nb_negative from tp_as_number.
 ;; ============================================================================
@@ -2626,7 +2627,7 @@ DEF_FUNC_BARE op_unary_negative
 END_FUNC op_unary_negative
 
 ;; ============================================================================
-;; op_unary_invert - Bitwise NOT of TOS (~x)
+;; op_unary_invert(stack: x) -> DISPATCH (pushes ~x)
 ;;
 ;; Calls type's nb_invert from tp_as_number.
 ;; ============================================================================
@@ -2673,7 +2674,7 @@ DEF_FUNC_BARE op_unary_invert
 END_FUNC op_unary_invert
 
 ;; ============================================================================
-;; op_unary_not - Logical NOT of TOS
+;; op_unary_not(stack: x) -> DISPATCH (pushes not x)
 ;;
 ;; Calls obj_is_true, then pushes the inverted boolean.
 ;; ============================================================================
