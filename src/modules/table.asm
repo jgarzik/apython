@@ -32,6 +32,7 @@ extern cmath_module_create
 extern math_module_create
 extern random_module_create
 extern mmap_module_create
+extern multiprocessing_module_create
 extern bz2_module_create
 extern ctypes_module_create
 extern lzma_module_create
@@ -67,6 +68,7 @@ bm_n_cmath:    db "cmath", 0
 bm_n_math:     db "math", 0
 bm_n_randomcore: db "_randomcore", 0
 bm_n_mmapcore: db "_mmapcore", 0
+bm_n_multiprocessing: db "_multiprocessing", 0
 bm_n_bz2core: db "_bz2core", 0
 bm_n_ctypescore: db "_ctypescore", 0
 bm_n_lzmacore: db "_lzmacore", 0
@@ -96,6 +98,7 @@ builtin_module_table:
     dq bm_n_bz2core, bz2_module_create
     dq bm_n_ctypescore, ctypes_module_create
     dq bm_n_lzmacore, lzma_module_create
+    dq bm_n_multiprocessing, multiprocessing_module_create
     dq bm_n_hashlib,  hashlib_module_create
     dq bm_n_impcore,  impcore_module_create
     dq bm_n_io,       io_module_create
