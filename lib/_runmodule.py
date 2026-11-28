@@ -57,7 +57,7 @@ def _exists(path):
 
 
 def _find(name):
-    """-> (path, package name) for the file to run, or raise ImportError."""
+    """-> (path, package name, spec name) for the file to run, or raise ImportError."""
     search, leaf, parent = _search_path(name)
     for d in search:
         base = d or "."
@@ -68,9 +68,11 @@ def _find(name):
                     # The module IS the package, so __package__ is the package
                     # itself rather than its parent.
                     pkg = name
+                    spec_name = name + ".__main__"
                 else:
                     pkg = parent
-                return cand, pkg
+                    spec_name = name
+                return cand, pkg, spec_name
         # A package with no __main__.py is a different error from a name that
         # is not there at all, and CPython words it separately.
         if _exists(base + "/" + leaf + "/__init__.py"):
@@ -80,10 +82,31 @@ def _find(name):
     raise ImportError("No module named %r" % (name,), name=name)
 
 
+class _SimpleSpec:
+    """Minimal ModuleSpec fallback when importlib.machinery is unavailable."""
+    def __init__(self, name, origin, parent):
+        self.name = name
+        self.origin = origin
+        self.loader = None
+        self.parent = parent
+        self.submodule_search_locations = None
+        self.has_location = True
+
+
+def _make_spec(spec_name, path, pkg):
+    try:
+        from importlib.machinery import ModuleSpec
+        spec = ModuleSpec(spec_name, None, origin=path)
+        spec.parent = pkg
+        return spec
+    except Exception:
+        return _SimpleSpec(spec_name, path, pkg)
+
+
 def run():
     """Execute the module named by sys.argv[0] in __main__'s namespace."""
     name = sys.argv[0]
-    path, pkg = _find(name)
+    path, pkg, spec_name = _find(name)
 
     # sys.argv[0] becomes the module's own file, as CPython's does, so a
     # program that reports its own name reports something openable.
@@ -97,6 +120,7 @@ def run():
     g = main.__dict__
     g["__file__"] = path
     g["__package__"] = pkg
+    g["__spec__"] = _make_spec(spec_name, path, pkg)
     # __name__ is already "__main__" and __builtins__ is already there:
     # main.asm built this namespace before anything here ran.
     exec(code, g)
