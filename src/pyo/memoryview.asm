@@ -471,27 +471,49 @@ DEF_FUNC_LOCAL mv_source_acquired, MSA_FRAME
     ret
 END_FUNC mv_source_acquired
 
-;; writable_buffer_acquire(rdi = validated bytearray or memoryview) -> void
+;; writable_buffer_acquire(rdi = validated writable buffer) -> void
 ;; The call holding the buffer keeps its argument alive. The export prevents
 ;; a resize or release while that call is using the raw pointer.
 DEF_FUNC_BARE writable_buffer_acquire
+    mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel memoryview_type]
-    cmp [rdi + PyObject.ob_type], rcx
-    jne bytearray_export_acquired
+    cmp rax, rcx
+    je .wba_mv
+    lea rcx, [rel bytearray_type]
+    cmp rax, rcx
+    je bytearray_export_acquired
+    mov rcx, [rax + PyTypeObject.tp_as_buffer]
+    test rcx, rcx
+    jz .wba_done
+    mov esi, BUF_ACQUIRE
+    jmp rcx
+.wba_mv:
     OBJ_LOCK rdi
     inc qword [rdi + PyMemoryViewObject.mv_exports]
     OBJ_UNLOCK rdi
+.wba_done:
     ret
 END_FUNC writable_buffer_acquire
 
 ;; writable_buffer_release(rdi = value passed to writable_buffer_acquire) -> void
 DEF_FUNC_BARE writable_buffer_release
+    mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel memoryview_type]
-    cmp [rdi + PyObject.ob_type], rcx
-    jne bytearray_export_released
+    cmp rax, rcx
+    je .wbr_mv
+    lea rcx, [rel bytearray_type]
+    cmp rax, rcx
+    je bytearray_export_released
+    mov rcx, [rax + PyTypeObject.tp_as_buffer]
+    test rcx, rcx
+    jz .wbr_done
+    mov esi, BUF_RELEASE
+    jmp rcx
+.wbr_mv:
     OBJ_LOCK rdi
     dec qword [rdi + PyMemoryViewObject.mv_exports]
     OBJ_UNLOCK rdi
+.wbr_done:
     ret
 END_FUNC writable_buffer_release
 

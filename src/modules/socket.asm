@@ -66,6 +66,7 @@ extern sys_connect
 extern sys_sendto
 extern sys_recvfrom
 extern sys_sendmsg
+extern sys_recvmsg
 extern sys_setsockopt
 extern sys_getsockopt
 extern sys_getsockname
@@ -184,7 +185,17 @@ DEF_FUNC_LOCAL sk_wbuf_arg, 8            ; 1 pushes, so rsp is 16-aligned
     je .swb_ok
     lea rcx, [rel memoryview_type]
     cmp rax, rcx
-    jne .swb_bad
+    je .swb_mv
+    mov rcx, [rax + PyTypeObject.tp_as_buffer]
+    test rcx, rcx
+    jz .swb_bad
+    mov rdi, rbx
+    mov esi, BUF_GETINFO
+    call rcx                    ; ecx = 1 if writable
+    test ecx, ecx
+    jz .swb_bad
+    jmp .swb_ok
+.swb_mv:
     cmp qword [rdi + PyMemoryViewObject.mv_readonly], 0
     jne .swb_bad
 .swb_ok:
@@ -1002,6 +1013,293 @@ DEF_FUNC sock_sendmsg_fn, SMG_FRAME
     leave
     ret
 END_FUNC sock_sendmsg_fn
+
+;; ============================================================================
+;; recvmsg(fd, buffers_list, ancbufsize, flags)
+;;   -> (nbytes, ctrl_bytes, msg_flags, addr_bytes)
+;;
+;; Builds an iovec array from writable buffers in `buffers_list`, allocates an
+;; optional control buffer of `ancbufsize` bytes, and calls recvmsg(2) via
+;; BLOCKING_CALL.  Writable buffer exports are acquired before the syscall and
+;; released unconditionally on both success and failure.
+;; ============================================================================
+RMG_FD    equ 8
+RMG_FLAGS equ 16
+RMG_IOV   equ 24
+RMG_N     equ 32
+RMG_I     equ 40                    ; count of currently-acquired writable buffers
+RMG_LIST  equ 48
+RMG_CTRL  equ 56                    ; heap control buffer ptr (or 0)
+RMG_CLEN  equ 64                    ; requested ancbufsize
+RMG_RET   equ 72                    ; syscall return value
+RMG_TUP   equ 80
+RMG_V0    equ 88                    ; nbytes Value
+RMG_V1    equ 96                    ; ctrl bytes
+RMG_V2    equ 104                   ; msg_flags Value
+RMG_V3    equ 112                   ; addr bytes
+RMG_MSG   equ 168                   ; 56-byte struct msghdr at [rbp-168..-113]
+RMG_ADDR  equ 168 + SOCKADDR_MAX    ; 128-byte sockaddr buffer
+RMG_FRAME equ ((RMG_ADDR + 15) / 16) * 16 + 8   ; + 1 push = 16-aligned
+DEF_FUNC sock_recvmsg_fn, RMG_FRAME
+    push rbx
+    cmp rsi, 4
+    jl .rmg_args
+    mov rbx, rdi
+    xor eax, eax
+    mov [rbp - RMG_IOV], rax
+    mov [rbp - RMG_I], rax
+    mov [rbp - RMG_CTRL], rax
+    mov [rbp - RMG_CLEN], rax
+    mov [rbp - RMG_V0], rax
+    mov [rbp - RMG_V1], rax
+    mov [rbp - RMG_V2], rax
+    mov [rbp - RMG_V3], rax
+
+    ; Zero the 56-byte struct msghdr
+    mov [rbp - RMG_MSG + 0], rax
+    mov [rbp - RMG_MSG + 8], rax
+    mov [rbp - RMG_MSG + 16], rax
+    mov [rbp - RMG_MSG + 24], rax
+    mov [rbp - RMG_MSG + 32], rax
+    mov [rbp - RMG_MSG + 40], rax
+    mov [rbp - RMG_MSG + 48], rax
+
+    ; fd
+    mov rdi, [rbx]
+    call sk_int_arg
+    ERR_M1 .rmg_fail
+    mov [rbp - RMG_FD], rax
+
+    ; buffers_list must be a list
+    mov rax, [rbx + 8]
+    V_TEST_PTR rax, rcx
+    ja .rmg_badlist
+    test rax, rax
+    jz .rmg_badlist
+    mov rcx, [rax + PyObject.ob_type]
+    lea rdx, [rel list_type]
+    cmp rcx, rdx
+    jne .rmg_badlist
+    mov [rbp - RMG_LIST], rax
+    mov rcx, [rax + PyListObject.ob_size]
+    mov [rbp - RMG_N], rcx
+    test rcx, rcx
+    jz .rmg_iov_done
+
+    ; Allocate struct iovec[n] (16 bytes each)
+    mov rdi, rcx
+    shl rdi, 4
+    call ap_malloc
+    test rax, rax
+    jz .rmg_fail
+    mov [rbp - RMG_IOV], rax
+    mov [rbp - RMG_MSG + 16], rax   ; msg_iov
+    mov rcx, [rbp - RMG_N]
+    mov [rbp - RMG_MSG + 24], rcx   ; msg_iovlen
+
+.rmg_iov_loop:
+    mov rcx, [rbp - RMG_I]
+    cmp rcx, [rbp - RMG_N]
+    jae .rmg_iov_done
+    mov rax, [rbp - RMG_LIST]
+    mov rdx, [rax + PyListObject.ob_item]
+    mov rdi, [rdx + rcx*8]
+    call sk_wbuf_arg                ; rax = ptr, r10 = len
+    ERR_PENDING .rmg_cleanup_fail
+    mov rcx, [rbp - RMG_I]
+    shl rcx, 4
+    mov rdx, [rbp - RMG_IOV]
+    mov [rdx + rcx], rax            ; iov_base
+    mov [rdx + rcx + 8], r10        ; iov_len
+    mov rax, [rbp - RMG_LIST]
+    mov rdx, [rax + PyListObject.ob_item]
+    mov rcx, [rbp - RMG_I]
+    mov rdi, [rdx + rcx*8]
+    call writable_buffer_acquire
+    inc qword [rbp - RMG_I]
+    jmp .rmg_iov_loop
+
+.rmg_iov_done:
+    ; ancbufsize
+    mov rdi, [rbx + 16]
+    call sk_int_arg
+    ERR_M1 .rmg_cleanup_fail
+    test rax, rax
+    js .rmg_bad_anc
+    cmp rax, SOCK_MAX_RECV
+    ja .rmg_toobig
+    mov [rbp - RMG_CLEN], rax
+    test rax, rax
+    jz .rmg_no_ctrl
+    mov rdi, rax
+    call ap_malloc
+    test rax, rax
+    jz .rmg_cleanup_fail
+    mov [rbp - RMG_CTRL], rax
+    mov [rbp - RMG_MSG + 32], rax   ; msg_control
+    mov rcx, [rbp - RMG_CLEN]
+    mov [rbp - RMG_MSG + 40], rcx   ; msg_controllen
+.rmg_no_ctrl:
+
+    ; flags
+    mov rdi, [rbx + 24]
+    call sk_int_arg
+    ERR_M1 .rmg_cleanup_fail
+    mov [rbp - RMG_FLAGS], rax
+
+    ; Peer address buffer on stack
+    mov rdi, rbp
+    sub rdi, RMG_ADDR
+    mov [rbp - RMG_MSG + 0], rdi    ; msg_name
+    mov dword [rbp - RMG_MSG + 8], SOCKADDR_MAX ; msg_namelen
+
+    mov rdi, [rbp - RMG_FD]
+    lea rsi, [rbp - RMG_MSG]
+    mov rdx, [rbp - RMG_FLAGS]
+    BLOCKING_CALL sys_recvmsg
+    mov [rbp - RMG_RET], rax
+
+    ; Release all acquired writable buffers before checking result
+.rmg_rel_loop:
+    mov rcx, [rbp - RMG_I]
+    test rcx, rcx
+    jz .rmg_rel_done
+    dec rcx
+    mov [rbp - RMG_I], rcx
+    mov rax, [rbp - RMG_LIST]
+    mov rdx, [rax + PyListObject.ob_item]
+    mov rdi, [rdx + rcx*8]
+    call writable_buffer_release
+    jmp .rmg_rel_loop
+.rmg_rel_done:
+
+    ; Free iovec array
+    mov rdi, [rbp - RMG_IOV]
+    test rdi, rdi
+    jz .rmg_iov_freed
+    mov qword [rbp - RMG_IOV], 0
+    call ap_free
+.rmg_iov_freed:
+
+    mov rax, [rbp - RMG_RET]
+    SOCK_CHECK_RET rax, .rmg_cleanup_fail
+
+    ; v0: nbytes
+    mov rdi, [rbp - RMG_RET]
+    call int_from_i64
+    V_PACK rax, rdx
+    mov [rbp - RMG_V0], rax
+
+    ; v1: ctrl_bytes
+    mov rdi, [rbp - RMG_CTRL]
+    mov rsi, [rbp - RMG_MSG + 40]   ; actual msg_controllen
+    mov rdx, [rbp - RMG_CLEN]
+    cmp rsi, rdx
+    jbe .rmg_clen_ok
+    mov rsi, rdx
+.rmg_clen_ok:
+    test rdi, rdi
+    jnz .rmg_ctrl_copy
+    lea rdi, [rel sk_n_recvmsg]     ; dummy non-NULL pointer for 0-byte copy
+    xor esi, esi
+.rmg_ctrl_copy:
+    call bytes_from_data
+    mov [rbp - RMG_V1], rax
+    mov rdi, [rbp - RMG_CTRL]
+    test rdi, rdi
+    jz .rmg_ctrl_freed
+    mov qword [rbp - RMG_CTRL], 0
+    call ap_free
+.rmg_ctrl_freed:
+    cmp qword [rbp - RMG_V1], 0
+    je .rmg_cleanup_fail
+
+    ; v2: msg_flags (32-bit int at msghdr+48)
+    movsxd rdi, dword [rbp - RMG_MSG + 48]
+    call int_from_i64
+    V_PACK rax, rdx
+    mov [rbp - RMG_V2], rax
+
+    ; v3: addr_bytes
+    mov esi, dword [rbp - RMG_MSG + 8]
+    cmp rsi, SOCKADDR_MAX
+    jbe .rmg_alen_ok
+    mov esi, SOCKADDR_MAX
+.rmg_alen_ok:
+    mov rdi, rbp
+    sub rdi, RMG_ADDR
+    call bytes_from_data
+    test rax, rax
+    jz .rmg_cleanup_fail
+    mov [rbp - RMG_V3], rax
+
+    ; Build 4-tuple (nbytes, ctrl_bytes, msg_flags, addr_bytes)
+    mov edi, 4
+    call tuple_new
+    test rax, rax
+    jz .rmg_cleanup_fail
+    mov [rbp - RMG_TUP], rax
+    mov rcx, [rax + PyTupleObject.ob_item]
+    mov rdx, [rbp - RMG_V0]
+    mov [rcx + 0], rdx
+    mov rdx, [rbp - RMG_V1]
+    mov [rcx + 8], rdx
+    mov rdx, [rbp - RMG_V2]
+    mov [rcx + 16], rdx
+    mov rdx, [rbp - RMG_V3]
+    mov [rcx + 24], rdx
+    mov rax, [rbp - RMG_TUP]
+    pop rbx
+    leave
+    ret
+
+.rmg_bad_anc:
+    FAIL exc_ValueError_type, "invalid ancillary data buffer length", .rmg_cleanup_fail
+.rmg_toobig:
+    FAIL exc_MemoryError_type, "", .rmg_cleanup_fail
+.rmg_badlist:
+    FAIL exc_TypeError_type, "recvmsg() buffers must be a list", .rmg_fail
+.rmg_args:
+    FAIL exc_TypeError_type, "recvmsg() takes exactly 4 arguments", .rmg_fail
+.rmg_cleanup_fail:
+    ; Release any still-acquired writable buffers
+.rmg_err_rel:
+    mov rcx, [rbp - RMG_I]
+    test rcx, rcx
+    jz .rmg_err_rel_done
+    dec rcx
+    mov [rbp - RMG_I], rcx
+    mov rax, [rbp - RMG_LIST]
+    mov rdx, [rax + PyListObject.ob_item]
+    mov rdi, [rdx + rcx*8]
+    call writable_buffer_release
+    jmp .rmg_err_rel
+.rmg_err_rel_done:
+    mov rdi, [rbp - RMG_IOV]
+    test rdi, rdi
+    jz .rmg_err_ctrl
+    call ap_free
+.rmg_err_ctrl:
+    mov rdi, [rbp - RMG_CTRL]
+    test rdi, rdi
+    jz .rmg_err_vals
+    call ap_free
+.rmg_err_vals:
+    mov rax, [rbp - RMG_V0]
+    XDECREF_V rax, rcx
+    mov rax, [rbp - RMG_V1]
+    XDECREF_V rax, rcx
+    mov rax, [rbp - RMG_V2]
+    XDECREF_V rax, rcx
+    mov rax, [rbp - RMG_V3]
+    XDECREF_V rax, rcx
+.rmg_fail:
+    xor eax, eax
+    xor edx, edx
+    pop rbx
+    leave
+    ret
+END_FUNC sock_recvmsg_fn
 
 ;; sock_recvfrom_fn(rdi=args, rsi=nargs) -> rax=(bytes, addr_bytes) (0 on error)
 ;; recvfrom needs the address the datagram came from, so it repeats the body
@@ -2000,6 +2298,7 @@ DEF_FUNC socket_module_create, SMC_FRAME
     MODULE_ADD_FUNC sock_send_fn,         sk_n_send
     MODULE_ADD_FUNC sock_sendmsg_fn,      sk_n_sendmsg
     MODULE_ADD_FUNC sock_recv_fn,         sk_n_recv
+    MODULE_ADD_FUNC sock_recvmsg_fn,      sk_n_recvmsg
     MODULE_ADD_FUNC sock_recvfrom_fn,     sk_n_recvfrom
     MODULE_ADD_FUNC sock_recv_into_fn,    sk_n_recv_into
     MODULE_ADD_FUNC sock_setsockopt_fn,   sk_n_setsockopt
@@ -2081,6 +2380,7 @@ sk_n_shutdown:     db "shutdown", 0
 sk_n_send:         db "send", 0
 sk_n_sendmsg:      db "sendmsg", 0
 sk_n_recv:         db "recv", 0
+sk_n_recvmsg:      db "recvmsg", 0
 sk_n_recvfrom:     db "recvfrom", 0
 sk_n_recv_into:    db "recv_into", 0
 sk_n_setsockopt:   db "setsockopt", 0
@@ -2216,7 +2516,12 @@ sk_consts:
     SKCONST MSG_DONTWAIT, 64
     SKCONST MSG_EOR, 128
     SKCONST MSG_WAITALL, 256
+    SKCONST MSG_CONFIRM, 2048
+    SKCONST MSG_ERRQUEUE, 8192
     SKCONST MSG_NOSIGNAL, 16384
+    SKCONST MSG_MORE, 32768
+    SKCONST MSG_FASTOPEN, 0x20000000
+    SKCONST MSG_CMSG_CLOEXEC, 0x40000000
 
     SKCONST SHUT_RD, 0
     SKCONST SHUT_WR, 1
