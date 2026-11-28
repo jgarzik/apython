@@ -6,7 +6,9 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "sync.inc"
 
+extern builtin_func_type
 extern dict_get
 extern dict_set
 extern dict_set_str
@@ -142,6 +144,15 @@ DEF_FUNC module_new_of, MNO_FRAME
     call obj_decref
     pop rax
 
+    ; Stamp __module__ on every module-level builtin function in this dict
+    ; that does not already carry one (so time.sleep, math.sin, posix.getpid,
+    ; etc. report their owning module and pickle by reference).
+    push rax
+    mov rdi, r12
+    mov rsi, rbx
+    call module_stamp_builtins
+    pop rax
+
 .mn_tracked:
     push rax
     mov rdi, rax
@@ -154,6 +165,63 @@ DEF_FUNC module_new_of, MNO_FRAME
     leave
     ret
 END_FUNC module_new_of
+
+;; ============================================================================
+;; module_stamp_builtins(rdi = mod_dict, rsi = name_str) -> void
+;; Set PyBuiltinObject.func_module = name_str on every plain builtin function
+;; in mod_dict that has no func_module and no func_owner yet.
+;; ============================================================================
+DEF_FUNC_LOCAL module_stamp_builtins, 8 ; + 3 pushes = 32, 16-aligned
+    push rbx
+    push r12
+    push r13
+    test rdi, rdi
+    jz .done
+    test rsi, rsi
+    jz .done
+    mov rbx, rdi                        ; dict
+    mov r13, rsi                        ; name_str
+    OBJ_LOCK rbx
+    mov r12, [rbx + PyDictObject.entries]
+    test r12, r12
+    jz .unlock
+    mov rcx, [rbx + PyDictObject.capacity]
+    xor r8d, r8d
+.loop:
+    cmp r8, rcx
+    jge .unlock
+    mov rax, r8
+    imul rax, DICT_ENTRY_SIZE
+    add rax, r12
+    mov rdx, [rax + DictEntry.key]
+    test rdx, rdx
+    jz .next
+    mov rax, [rax + DictEntry.value]
+    V_TEST_PTR rax, r9
+    ja .next
+    test rax, rax
+    jz .next
+    lea r9, [rel builtin_func_type]
+    cmp [rax + PyObject.ob_type], r9
+    jne .next
+    cmp qword [rax + PyBuiltinObject.func_owner], 0
+    jne .next
+    cmp qword [rax + PyBuiltinObject.func_module], 0
+    jne .next
+    mov [rax + PyBuiltinObject.func_module], r13
+    INCREF r13
+.next:
+    inc r8
+    jmp .loop
+.unlock:
+    OBJ_UNLOCK rbx
+.done:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC module_stamp_builtins
 
 ;; ============================================================================
 ;; module_dealloc(rdi = PyModuleObject*) -> void
