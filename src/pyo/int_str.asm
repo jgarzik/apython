@@ -1,8 +1,7 @@
 ; pyo/int_str.asm - int <-> text
 ;
-; Split out of pyo/int.asm when that file reached the 100k cap.  The seam is
-; the one it already had: everything here turns an integer into characters or
-; characters into an integer, and nothing here is reached by arithmetic.
+; Companion to pyo/int.asm: owns integer <-> string conversions (parsing, base
+; formatting, and decimal repr/str).  Nothing here is reached by arithmetic.
 ;
 ;   int_from_cstr_base  int("...", base): whitespace, sign, 0b/0o/0x, the
 ;                       underscores, the int64 fast path and GMP behind it

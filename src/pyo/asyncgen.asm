@@ -8,11 +8,9 @@
 ; "the generator awaited something".  This file is those three objects: the two
 ; drives, the constructors, the by-name send/throw/close, and the wrapped value.
 ;
-; Split off generator.asm when it reached the 100k cap.  The seam is the one the
-; names already draw: what stayed is the generator, the coroutine and the async
-; generator THEMSELVES -- construction, resumption, throw, close, dealloc and
-; the collector's view of them -- and their type tables, which this file reaches
-; by name.
+; Companion to generator.asm, which owns generator, coroutine, and async
+; generator objects themselves (construction, resumption, throw, close,
+; dealloc, GC hooks, and type tables).
 ;
 ; The rule that runs through all of it: a wrapped value is the generator's own
 ; `yield` and COMPLETES the await it arrived in, so by name it becomes
@@ -1155,10 +1153,8 @@ DEF_FUNC _agt_throw_impl, AGTT_FRAME
     jne .agtt_out
     mov rcx, [rax + AsyncGenWrapped.agw_value]
     INCREF_V rcx, rdx
-    ; A frame slot and not a push: DECREF_REG is `call obj_dealloc`, and a
-    ; lone push before it made that call at rsp % 16 == 8.  The value has a
-    ; name, so it gets a slot -- which is what the old bug list prescribed for this
-    ; shape rather than a pad.
+    ; Keep the value in a frame slot rather than pushing across DECREF_REG
+    ; (which calls obj_dealloc and requires 16-byte stack alignment).
     mov [rbp - AGTT_VAL], rcx
     mov rdi, rax
     DECREF_REG rdi
@@ -1290,13 +1286,8 @@ END_FUNC _ags_close_impl
 
 ;; _agen_asend_impl(rdi = args, rsi = nargs) -> rax = Value (AsyncGenASend*)
 ;;
-;; agen.asend(value).  It answers an AWAITABLE, the same object
-;; `agen.__anext__()` answers, carrying the value the generator will resume
-;; with -- it does not resume anything itself.  It used to be an alias for
-;; the sync `send`, which resumed the generator immediately and handed back
-;; the wrapped yield, so `await agen.asend(v)` awaited an
-;; async_generator_wrapped_value and the value never reached the generator
-;; at all.
+;; agen.asend(value) returns an AsyncGenASend awaitable carrying the value to
+;; send when resumed (it does not resume the generator itself).
 ;; Fails: 0
 ;; ============================================================================
 DEF_FUNC_LOCAL _agen_asend_impl

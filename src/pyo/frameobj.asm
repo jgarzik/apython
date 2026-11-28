@@ -14,8 +14,8 @@
 ; frameobj_detach is CPython's take_ownership: frame_free calls it just before
 ; the pool reclaims the frame, and it copies out everything that will stop
 ; being readable -- the line, the instruction offset, the fast locals -- and
-; drops both pointers.  After that the object is what this file used to hand
-; back unconditionally, a snapshot, and every attribute still reads.
+; drops both pointers.  After detachment the object holds a self-contained
+; snapshot and every attribute remains readable.
 ;
 ; A traceback entry's frame object (frameobj_from_code) is born detached: by
 ; the time anything looks at a traceback the frame is long gone.
@@ -141,7 +141,7 @@ DEF_FUNC_LOCAL frameobj_new, FON_FRAME
     mov edi, PyFrameObject_size
     lea rsi, [rel frame_object_type]
     extern gc_alloc
-    call gc_alloc               ; sets ob_refcnt = 1 and ob_type
+    call gc_alloc               ; sets ob_ref_local = 1, ob_tid, and ob_type
     test rax, rax
     jz .fon_fail
     mov rbx, rax
@@ -726,7 +726,7 @@ DEF_FUNC frameobj_from_code, FFC_FRAME
     ; what it gave out.
     mov edi, PyFrameObject_size
     lea rsi, [rel frame_object_type]
-    call gc_alloc               ; sets ob_refcnt = 1 and ob_type
+    call gc_alloc               ; sets ob_ref_local = 1, ob_tid, and ob_type
     test rax, rax
     jz .ffc_fail
     mov [rbp - FFC_OBJ], rax
@@ -1179,19 +1179,9 @@ END_FUNC frameobj_getattr
 ;; of a traceback, and unittest's assertRaises calls THAT in its __exit__ --
 ;; which is why its absence stopped nearly every test CPython ships.
 ;;
-;; An EXECUTING frame raises RuntimeError, which is what CPython does; a
-;; suspended generator's frame is CLOSED, which is also what CPython does --
-;; the finally blocks run, gi_frame becomes None, and a later next() raises
-;; StopIteration.  A detached snapshot, which is what a traceback entry holds
-;; by the time anyone looks at it, is simply cleared.
-;;
-;; This used to refuse everything still attached to a live PyFrame, and
-;; nothing noticed because clear_frames is written as
-;;
-;;     try: tb.tb_frame.clear()
-;;     except RuntimeError: pass
-;;
-;; so the suspended-generator half was silently skipped.
+;; An EXECUTING frame raises RuntimeError, a suspended generator's frame is
+;; closed (running finally blocks and setting gi_frame to None), and a detached
+;; snapshot (such as a traceback entry) is cleared directly, matching CPython.
 ;;
 ;; What a detached frame owns and this releases: f_locals, the snapshot
 ;; frameobj_detach copied out of localsplus, and f_trace.  f_back, f_code,

@@ -6,7 +6,7 @@
 ;   - task_step(task) -> resume coro, dispatch result
 ;   - task_wake_waiters(task) -> wake tasks waiting on completion
 ;   - ready_enqueue(task) / ready_dequeue() -> task
-;   - eventloop_run(root_task) -> fat value (main loop)
+;   - eventloop_run(root_task) -> Value (main loop)
 ;   - eventloop_init() / eventloop_teardown()
 ;   - task_type — Python type for AsyncTask
 ;
@@ -86,10 +86,8 @@ DEF_FUNC eventloop_init
     call [rax + IOBackend.init]
 
 .init_done:
-    ; Initialize ready queue
-    ; eventloop_teardown drains the queue and clears root_task, so these are
-    ; a first-run initialisation rather than a way of forgetting a previous
-    ; run's contents -- which is what they used to be.
+    ; Initialize ready queue (eventloop_teardown drains any queued tasks and
+    ; clears root_task between runs).
     mov qword [gs:ThreadState.eventloop + EventLoop.ready_head], 0
     mov qword [gs:ThreadState.eventloop + EventLoop.ready_tail], 0
     mov dword [gs:ThreadState.eventloop + EventLoop.running], 1
@@ -105,10 +103,8 @@ END_FUNC eventloop_init
 ;; Shut down the event loop and backend.
 ;; ============================================================================
 DEF_FUNC eventloop_teardown
-    ; Drain the ready queue first.  It owns a reference per task, and
-    ; eventloop_init used to start the next run by zeroing the head and tail
-    ; over whatever was still linked there -- every one of those tasks leaked,
-    ; and with them their coroutine, its frame and everything the frame held.
+    ; Drain the ready queue first so every queued task (and its coroutine and
+    ; frame) releases the reference owned by the queue.
 .tdn_drain:
     call ready_dequeue
     test rax, rax
@@ -327,14 +323,11 @@ END_FUNC task_dealloc
 ;; ============================================================================
 ;; task_set_send_value(rdi=AsyncTask *task, rsi=Value) -> void
 ;;
-;; send_value is an OWNED reference -- task_dealloc releases it -- so every
-;; store has to release what was there.  Both backends stored none_singleton
-;; over it with neither an incref of the new nor a release of the old: None is
-;; immortal, so nothing crashed, and whatever the field had been holding was
-;; leaked once per timer expiry and once per fd readiness.
+;; send_value is an OWNED reference (task_dealloc releases it), so every store
+;; must incref the new value and release the previous one.
 ;;
-;; The new value is increfd before the old is released, so setting a task's
-;; send_value to what it already holds is safe.
+;; The new value is incref'd before the previous one is released, so setting a
+;; task's send_value to what it already holds is safe.
 ;; ============================================================================
 global task_set_send_value
 DEF_FUNC task_set_send_value
@@ -455,11 +448,8 @@ END_FUNC task_clear
 ;; O(1) append to ready queue tail.
 ;; ============================================================================
 DEF_FUNC_BARE ready_enqueue
-    ; The queue OWNS what it holds.  It used to link tasks through .next with
-    ; no reference at all, which was safe only because the collector could not
-    ; see tasks: make them visible and a cyclic task sitting in the queue
-    ; becomes collectable, and the queue is left following a freed pointer.
-    ; One reference here, released by the drain loop after task_step.
+    ; The queue OWNS a reference to each queued task (keeping cyclic tasks
+    ; alive across GC collections), released by the drain loop after task_step.
     ;
     ; And a task already in the queue is left where it is: the line below
     ; zeroes .next, so enqueuing one twice cut the list off after it.  The
@@ -716,20 +706,10 @@ DEF_FUNC task_step, TS_FRAME
     jmp .ts_ret
 
 .ts_finished:
-    ; A NULL tag from gen_send means the coroutine RETURNED or RAISED, and
-    ; this arm used to assume the first.  Nothing ever wrote
-    ; AsyncTask.exception outside the cancellation path, so `await t` on a
-    ; task that raised saw a done task with no exception, took .ti_done, and
-    ; evaluated to None -- try/except around the await caught nothing, and
-    ; the exception surfaced at interpreter exit instead.  t.result() and
-    ; asyncio.wait_for read the same never-set field.
-    ;
-    ; The exception IS available here: a raise inside a coroutine body does
-    ; not abandon the C stack past the generator frame -- the unwinder's
-    ; no-handler arm returns normally through eval_return -- and gen_send
-    ; deliberately leaves it pending.  The whole re-raise path downstream
-    ; (task_wake_waiters' .tw_set_cancel, task_iternext's .ti_done_exc)
-    ; already exists and was simply unreachable.
+    ; A NULL tag from gen_send means the coroutine either returned normally or
+    ; raised an exception.  A raise inside a coroutine returns through
+    ; eval_return with current_exception left pending; capture any newly raised
+    ; exception on AsyncTask.exception so awaiters, result(), and wait_for see it.
     mov rax, [gs:ThreadState.current_exception]
     test rax, rax
     jz .ts_finished_value
@@ -947,11 +927,9 @@ DEF_FUNC task_add_waiter
     mov [rbx + AsyncTask.waiters], rax
 
 .taw_add:
-    ; The array OWNS what it holds.  It used to be raw pointers, which was
-    ; safe only while a task could not be collected: an awaited task keeps a
-    ; waiter alive for as long as it takes to finish, and nothing else has to
-    ; be holding that waiter.  task_wake_waiters releases them, and
-    ; task_dealloc releases whatever is left.
+    ; The waiters array OWNS a reference to each waiter so awaited tasks keep
+    ; their waiters alive across GC collections; task_wake_waiters and
+    ; task_dealloc release them.
     mov rdi, r12
     call obj_incref
     mov eax, [rbx + AsyncTask.n_waiters]
@@ -966,7 +944,7 @@ DEF_FUNC task_add_waiter
 END_FUNC task_add_waiter
 
 ;; ============================================================================
-;; eventloop_run(AsyncTask *root_task) -> fat value
+;; eventloop_run(AsyncTask *root_task) -> Value
 ;; Main event loop: drain ready queue, step tasks, wait for I/O.
 ;; Returns when root_task completes.
 ;; ============================================================================
@@ -1190,14 +1168,9 @@ DEF_FUNC_BARE task_iternext
 .ti_done_exc:
     ; The task carries an exception: re-raise it into the awaiting frame.
     ;
-    ; This used to store straight into current_exception, which drops
-    ; whatever was already there without releasing it and skips
-    ; __context__ chaining entirely.  Reached from SEND inside an except
-    ; block -- which is exactly where `try: await t` puts it -- that leaks
-    ; the handled exception's reference and loses the chain.  It was
-    ; unreachable until task_step started recording the exception, and is
-    ; live now.  exc_install does both, and takes over the reference
-    ; INCREF just added.  0 with it pending is tp_iternext's "it raised".
+    ; Install via exc_install (which chains __context__ and releases any prior
+    ; current_exception, e.g. when awaiting inside an except block), taking over
+    ; the reference INCREF adds.  Returning 0 with it pending signals a raise.
     INCREF rax
     mov rdi, rax
     extern exc_install

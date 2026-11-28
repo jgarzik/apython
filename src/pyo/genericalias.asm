@@ -1,12 +1,7 @@
 ; pyo/genericalias.asm - types.GenericAlias: `list[int]` as an object (PEP 585)
 ;
-; Split out of pyo/descriptors.asm, which was at the 100k cap that
-; src/compiler/lint.py holds hand-written files to -- four bytes of headroom,
-; so the next line written into it failed the build.  This is the same seam
-; uniontype.asm was cut along and the file's own docblock already named: an
-; alias is a type of its own, reached through __class_getitem__ and nb_or,
-; and it shares nothing with the descriptors around it but the tables that
-; name its slots.
+; Companion to pyo/descriptors.asm and pyo/uniontype.asm: implements
+; GenericAlias (`list[int]`), reached through __class_getitem__ and nb_or.
 ;
 ; union_type stays behind, because it is spelt in the same table block as the
 ; descriptor types; it borrows generic_alias_dealloc and the two are the same
@@ -763,9 +758,8 @@ DEF_FUNC generic_alias_getattr, GAG_FRAME
     test eax, eax
     jz .gag_origin
 
-    ; __args__ is always a tuple, even when the subscript was one thing:
-    ; CPython wraps it, and typing.get_args() and every annotation reader
-    ; expect that.  This used to answer NULL, which reads as "no attribute".
+    ; __args__ is always a tuple, even for a single argument, matching CPython
+    ; and typing.get_args().
     mov rdi, [rbp - GAG_NAME]
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "__args__"
@@ -1357,10 +1351,8 @@ END_FUNC gas_item_for
 ;; ============================================================================
 GC1_ARG   equ 8
 GC1_FN    equ 16
-; Three values used to be carried across calls on the machine stack, one push
-; each -- and a single push makes the call after it misaligned, because
-; DEF_FUNC's frame already leaves rsp where the ABI wants it.  Frame slots
-; instead: they cost the same and they cannot be odd.
+; Saved across calls in frame slots (rather than individual stack pushes) so
+; rsp stays 16-byte aligned for every call.
 GC1_OBJ   equ 24
 GC1_TMP   equ 32
 GC1_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
@@ -1425,11 +1417,9 @@ DEF_FUNC_LOCAL gas_subst_nested, GSN_FRAME
     test rax, rax
     jz .gsn_keep
     mov [rbp - GSN_SUB], rax
-    ; CPython's _Py_subs_parameters substitutes only when __parameters__ "is a
-    ; non-empty tuple" and otherwise CARRIES THE ARGUMENT OVER unchanged.  Both
-    ; of these used to be failures, so `dict[T, list[int]][str]` -- an ordinary
-    ; nested alias with nothing left to substitute -- raised "subscript failed
-    ; without an exception" instead of answering dict[str, list[int]].
+    ; Matching CPython's _Py_subs_parameters: substitute only when
+    ; __parameters__ is a non-empty tuple; otherwise carry the argument over
+    ; unchanged (e.g. `list[int]` inside `dict[T, list[int]][str]`).
     lea rcx, [rel tuple_type]
     cmp [rax + PyObject.ob_type], rcx
     jne .gsn_keep

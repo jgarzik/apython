@@ -361,10 +361,8 @@ DEF_FUNC_BARE op_binary_subscr
     ; rax = result payload, rdx = result tag
     ;
     ; The NULL test comes BEFORE the operands are released.  The unwinder
-    ; restores r13 to the stack as it stood before this instruction, so the
-    ; operands are back on it and the unwind releases them -- releasing them
-    ; here as well frees each twice, which is a crash at whatever touches one
-    ; next rather than here.
+    ; restores r13 to the pre-instruction stack depth, so the operands remain
+    ; on the value stack for unwind cleanup (releasing them here would double-free).
     test edx, edx
     jz .bs_slot_failed
     SAVE_FAT_RESULT            ; save (rax,rdx) — shifts rsp refs by +16
@@ -556,11 +554,9 @@ DEF_FUNC_BARE op_store_subscr
     RAISE exc_TypeError_type, "object does not support item assignment"
 
 .store_done:
-    ; mp_ass_subscript reports failure with -1, the way tp_setattr does.  It
-    ; was never looked at, so `a[5] = 1` on a short array set an IndexError
-    ; and carried on, and the exception surfaced at whatever ran next.  The
-    ; operands stay on the value stack for the unwinder, which restores r13
-    ; to the state before this instruction and releases them there.
+    ; mp_ass_subscript reports failure with -1 (like tp_setattr).  On failure
+    ; leave the operands on the value stack: the unwinder restores r13 to the
+    ; pre-instruction depth and releases them there.
     test eax, eax
     js .ss_slot_failed
     mov rdi, [rsp + SSUB_VAL]
@@ -774,8 +770,7 @@ END_FUNC op_build_map
 CKM_COUNT   equ 8
 CKM_KEYS    equ 16
 CKM_DICT    equ 24
-CKM_I       equ 32        ; the loop index, which used to be pushed across
-                          ; dict_set -- a lone push leaves the call 8 out
+CKM_I       equ 32        ; loop index (in frame so dict_set calls stay 16-aligned)
 DEF_FUNC op_build_const_key_map, 40   ; + 0 pushes; a handler is entered ALIGNED, so this is 8 mod 16
 
     mov [rbp - CKM_COUNT], rcx           ; count
@@ -986,18 +981,14 @@ DEF_FUNC_BARE op_for_iter
 .have_iternext:
     call rax
 .check_next_result:
-    ; rax is the Value tp_iternext or __next__ returned, and 0 means
-    ; exhausted.  Both used to be V_UNPACKed here purely so that the tag
-    ; could be tested for NULL.  0 is the only NULL encoding -- integer 0 is
-    ; V_INT_BIAS -- so the raw test is exact.
+    ; rax is the Value tp_iternext or __next__ returned, and 0 is the unique
+    ; NULL encoding (integer 0 is V_INT_BIAS), so test rax directly.
     test rax, rax
     jnz .next_got_value
 
 .next_null:
-    ; A NULL result means exhaustion unless the step left a *new* exception.
-    ; This check used to guard the __next__ path alone, so an exception
-    ; raised inside a *generator* -- which has a real tp_iternext -- ended
-    ; the loop silently and surfaced only at interpreter exit.
+    ; A NULL result means exhaustion unless the step left a new exception
+    ; pending (covering both __next__ and generators with tp_iternext).
     mov rax, [gs:ThreadState.current_exception]
     cmp rax, [rsp]             ; unchanged from before the step?
     je .exhausted
@@ -1108,8 +1099,7 @@ LE_ITERABLE equ 16
 LE_COUNT    equ 24
 LE_CURSOR   equ 32
 LE_EXC      equ 40        ; current_exception before the iteration started
-LE_I        equ 48        ; the loop index, which used to be pushed across
-                          ; list_append -- a lone push leaves the call 8 out
+LE_I        equ 48        ; loop index (in frame so list_append calls stay 16-aligned)
 LE_TYPE     equ 56        ; the operand's type, for the message
 DEF_FUNC op_list_extend, 72   ; + 0 pushes; a handler is entered ALIGNED, so this is 8 mod 16
     ; locals: [rbp - LE_LIST]=list, [rbp - LE_ITERABLE]=iterable, [rbp - LE_COUNT]=count, [rbp - LE_CURSOR]=items
@@ -1157,12 +1147,8 @@ DEF_FUNC op_list_extend, 72   ; + 0 pushes; a handler is entered ALIGNED, so thi
     ; Generic iterable: use tp_iter/tp_iternext
     jmp .extend_generic
 
-    ; A tuple and a list are the same shape here -- a contiguous Value array
-    ; and a size -- and only the field offsets differ.  Both hand the whole
-    ; run to list_extend_from_array, which grows once and copies once; they
-    ; used to call list_append per element, so a twenty-item list literal
-    ; (which is BUILD_LIST 0 + LOAD_CONST tuple + LIST_EXTEND) walked the
-    ; whole doubling curve.
+    ; Tuples and lists both store a contiguous Value array and length; pass
+    ; the whole slice to list_extend_from_array to grow once and copy in bulk.
 .extend_tuple:
     mov rdx, [rsi + PyTupleObject.ob_size]
     mov rsi, [rsi + PyTupleObject.ob_item]
@@ -1227,11 +1213,9 @@ DEF_FUNC op_list_extend, 72   ; + 0 pushes; a handler is entered ALIGNED, so thi
     mov rdi, [rbp - LE_CURSOR]
     call obj_decref
 
-    ; tp_iternext answers NULL for a clean exhaustion and for a __next__ that
-    ; raised alike, and eb7cdce made the second reachable from ordinary code
-    ; by enabling the legacy __getitem__ protocol.  Without the distinction
-    ; `[*G()]` for a G whose __getitem__ throws built a short list and left
-    ; the exception to surface at some later, unrelated instruction.
+    ; tp_iternext returns NULL both on clean exhaustion and when iteration
+    ; (e.g. __next__ or legacy __getitem__) raised; distinguish the two here so
+    ; exceptions propagate immediately instead of silently truncating the list.
     EXC_RAISED_SINCE [rbp - LE_EXC], rcx, .extend_generic_raised
 
 .extend_done:
@@ -1244,8 +1228,8 @@ DEF_FUNC op_list_extend, 72   ; + 0 pushes; a handler is entered ALIGNED, so thi
 
 .extend_generic_raised:
     ; The iterable is not released here.  The unwinder restores r13 to the
-    ; value stack as it stood before this instruction ran, where VPOP_VAL had
-    ; not yet taken the iterable off it, so the unwind owns that reference.
+    ; pre-instruction value stack depth, where VPOP_VAL had not yet taken the
+    ; iterable off, so the unwind owns that reference.
     extern eval_exception_unwind
     leave
     jmp eval_exception_unwind
@@ -1274,12 +1258,9 @@ DEF_FUNC_BARE op_is_op
     VPOP rsi                   ; right
     VPOP rdi                   ; left
 
-    ; A Value is a canonical bit pattern, so identity IS bit equality: a
-    ; pointer is its own Value, an integer immediate is unique per value, and
-    ; a float per bit pattern.  This used to V_UNPACK both sides and compare
-    ; payload and tag separately -- the same question, in twenty times the
-    ; instructions -- under a comment saying the tag was needed "for SmallInt
-    ; correctness".  It is the encoding that provides that, not the tag.
+    ; A Value is a canonical bit pattern, so identity is raw 64-bit equality:
+    ; pointers, SmallInt immediates, and float bit patterns each have distinct
+    ; encodings with no tag unpacking required.
     xor eax, eax
     cmp rdi, rsi
     sete al
@@ -2640,9 +2621,7 @@ extern set_reserve
 
 BSE_COUNT   equ 8
 BSE_SET     equ 16
-BSE_I       equ 24        ; the loop index, which used to be pushed across
-                          ; set_add and DECREF_V -- a lone push leaves the
-                          ; call 8 out, and that propagates
+BSE_I       equ 24        ; loop index (in frame so set_add/DECREF_V stay 16-aligned)
 DEF_FUNC op_build_set, 24   ; + 0 pushes; a handler is entered ALIGNED, so this is 8 mod 16
 
     mov [rbp - BSE_COUNT], rcx           ; save count
@@ -2748,16 +2727,14 @@ SU_SET      equ 32
 SU_CAP      equ 40
 SU_ENTRIES  equ 48
 SU_EXC      equ 56        ; current_exception before the iteration started
-SU_ITEM     equ 64        ; the item held across set_add, and its tag.  They
-SU_ITAG     equ 72        ; used to be pushed, which left the call 8 out
+SU_ITEM     equ 64        ; item payload held across set_add
+SU_ITAG     equ 72        ; item tag held across set_add
 DEF_FUNC op_set_update
     push rbx
     push r14
-    sub rsp, 72                ; 56 plus the two slots above, which keeps
-                               ; the parity: a handler is entered 16-byte
-                               ; ALIGNED, so `push rbp` plus these two pushes
-                               ; leave rsp 8 out and the frame is what puts it
-                               ; back.  48 computed the ordinary-function rule.
+    sub rsp, 72                ; handler is entered 16-byte aligned; push rbp
+                               ; + 2 pushes leaves rsp 8 mod 16, so 72 bytes
+                               ; restores 16-byte alignment for calls
                                ; locals: [rbp - SU_SOURCE]=set, [rbp - SU_SET]=iterable, [rbp - SU_CAP]=iter, [rbp - SU_ENTRIES]=iter_tag
 
     ; TOS = iterable
@@ -2865,8 +2842,8 @@ DEF_FUNC op_set_update
     DISPATCH
 
 .su_iter_raised:
-    ; The iterable is left alone: the unwinder restores r13 to the stack as
-    ; it stood before this instruction, where VPOP_VAL had not taken it off.
+    ; The iterable is left alone: the unwinder restores r13 to the
+    ; pre-instruction depth, where VPOP_VAL had not taken it off.
     extern eval_exception_unwind
     add rsp, 72
     pop r14

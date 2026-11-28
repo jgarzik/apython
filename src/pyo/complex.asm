@@ -1,11 +1,14 @@
 ; complex.asm - Complex type (a pair of IEEE 754 doubles)
 ;
 ; PyComplexObject layout:
-;   +0  ob_refcnt (8 bytes)
-;   +8  ob_type   (8 bytes)
-;   +16 cval_real (8 bytes: double)
-;   +24 cval_imag (8 bytes: double)
-;   Total: 32 bytes
+;   +0  ob_ref_local  (4 bytes)
+;   +4  ob_ref_shared (4 bytes)
+;   +8  ob_tid        (4 bytes)
+;   +12 ob_mutex      (4 bytes)
+;   +16 ob_type       (8 bytes)
+;   +24 cval_real     (8 bytes: double)
+;   +32 cval_imag     (8 bytes: double)
+;   Total: 40 bytes
 ;
 ; The invariant every slot here keeps: a complex holds two raw doubles and no
 ; references, and every binary slot promotes an int, bool or float operand and

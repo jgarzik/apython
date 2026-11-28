@@ -80,7 +80,7 @@ DEF_FUNC list_iter_new, 8            ; 1 pushes, so rsp is 16-aligned
 
     ; gc_alloc, not ap_malloc: an iterator holds the thing it walks, and a
     ; container holding its own iterator is a cycle only the collector can
-    ; break.  gc_alloc fills ob_refcnt and ob_type itself.
+    ; break.  gc_alloc initializes ob_ref_local=1, ob_tid, and ob_type itself.
     mov edi, PyListIterObject_size
     lea rsi, [rel list_iter_type]
     call gc_alloc
@@ -613,7 +613,7 @@ DEF_FUNC range_longiter_next, RLIN_FRAME
     mov [rbx + PyLongRangeIterObject.it_len], rax
     DECREF_V rdi, rcx
 
-    mov rax, [rbp - RLIN_CUR]          ; the old current, whose reference is handed on
+    mov rax, [rbp - RLIN_CUR]          ; previous current, whose reference is handed on
     pop rbx
     leave
     ret

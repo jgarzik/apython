@@ -38,12 +38,9 @@ SET_EMPTY_CAP equ 1
 
 ; SET_HASH_VALUE key, out -- the hash of a key Value, with the int case inline.
 ;
-; Every one of the three sites that needed a hash used to V_UNPACK the Value,
-; V_PACK the identical word straight back and call obj_hash, whose first
-; instruction is another V_UNPACK -- and whose whole answer for an int
-; immediate is the value itself, because |n| < 2^50 is below PYHASH_MODULUS
-; and int_hash_i64's `.ihi_small` arm returns it unchanged.  Only -1 is
-; special, and only because hash(-1) is reserved for "error".  Nothing in set
+; Fast-paths small-int immediates inline without calling obj_hash: |n| < 2^50
+; is below PYHASH_MODULUS, so an int immediate hashes to itself except -1
+; (mapped to -2 because -1 is reserved for error).  Nothing in set
 ; can observe that fixup today -- every insert and every probe hashes through
 ; here, and set_resize reuses the stored hash -- but it is what keeps this and
 ; obj_hash from ever disagreeing about the same key, which is the invariant
@@ -83,10 +80,9 @@ END_FUNC set_new
 ;; ============================================================================
 ;; set_new_of_type(rdi = set_type or frozenset_type) -> PySetObject*
 ;;
-;; The two share every field of the layout and differ only in ob_type, so the
-;; operators can hand the result the type the left operand had.  They used to
-;; call set_new unconditionally, which is why frozenset({1}) | frozenset({2})
-;; was a set.
+;; set and frozenset share the same layout and differ only in ob_type, so
+;; binary operators pass the left operand's type and return the matching kind
+;; (e.g. frozenset | frozenset -> frozenset).
 ;; ============================================================================
 DEF_FUNC set_new_of_type
     push rbx
@@ -97,7 +93,7 @@ DEF_FUNC set_new_of_type
     mov edi, PyDictObject_size
     mov rsi, r12
     call gc_alloc
-    mov rbx, rax                ; rbx = set (ob_refcnt=1, ob_type set)
+    mov rbx, rax                ; rbx = set (ob_ref_local=1, ob_type set)
 
     mov qword [rbx + PyDictObject.ob_size], 0
     mov qword [rbx + PyDictObject.dk_version], 0
@@ -105,12 +101,9 @@ DEF_FUNC set_new_of_type
     mov qword [rbx + SET_FINGER], 0
     mov qword [rbx + SET_HASH], -1      ; no hash has been asked for yet
 
-    ; The shared empty table: no allocation at all.  A set that is never
-    ; added to -- and a great many are not, starting with the temporary every
-    ; binary operator builds -- costs one gc_alloc and nothing else, and the
-    ; set literal that used to malloc eight slots and then immediately
-    ; malloc sixteen now mallocs once.  dict_new hands out
-    ; dict_empty_entries for the same reason.
+    ; Point at the shared empty table so empty sets and pre-reserved set
+    ; literals pay zero initial table allocation (same pattern as
+    ; dict_empty_entries in dict_new).
     mov qword [rbx + PyDictObject.capacity], SET_EMPTY_CAP
     lea rax, [rel set_empty_entries]
     mov [rbx + PyDictObject.entries], rax
@@ -129,11 +122,8 @@ section .rodata
 ;; ============================================================================
 ;; The table every empty set points at.
 ;;
-;; A set used to allocate its own in set_new_of_type: an ap_malloc and an
-;; ap_memset of eight entries for every set ever made, including the
-;; temporary each binary operator builds and then swaps storage with, and
-;; including the one a set literal builds and set_reserve immediately
-;; replaces -- two mallocs and two memsets for `{1, 2, 3, 4, 5}`.
+;; Avoids an initial ap_malloc/ap_memset for every empty set, binary-operator
+;; temporary, and set literal that set_reserve immediately sizes to fit.
 ;;
 ;; The capacity is ONE, and that is what makes it safe rather than a special
 ;; case.  A read needs no arm: set_find_slot masks the hash to the single
@@ -419,22 +409,17 @@ DEF_FUNC_LOCAL set_find_slot
 .sfs_restart:
     mov qword [rbp - SFS_FREE], 0   ; no reusable slot seen yet
 
-    ; EVERYTHING THE LOOP NEEDS IS IN A REGISTER: the entry array, the mask,
-    ; the key and the hash.  The array used to be reloaded from the set
-    ; header on every probe, and the key was loaded twice from the same
-    ; address -- once inside SET_ENTRY_CLASSIFY and again to compare it --
-    ; so four loads answered what two do.
+    ; Keep everything the probe loop needs in registers (entry array, mask, key,
+    ; and hash) and load each slot's key once per probe.
     mov r14, [rbx + PyDictObject.entries]
     mov r15, [rbx + PyDictObject.capacity]
     dec r15                     ; mask
 
-    ; i = (i * 5 + 1 + perturb) & mask, perturb >>= 5 -- dict's recurrence,
-    ; and dict's for a reason that had to be measured rather than assumed.
+    ; i = (i * 5 + 1 + perturb) & mask, perturb >>= 5 -- dict's recurrence.
     ;
-    ; The probe used to be purely LINEAR, which is fine until keys collide --
-    ; and an int hashes to itself, so `i * 4096` sends every key to slot
-    ; zero.  Two hundred of those formed one run of two hundred and a lookup
-    ; walked half of it.
+    ; Pure linear probing clusters badly when keys collide (an int hashes to
+    ; itself, so multiples of table capacity all map to slot 0 and form a long
+    ; contiguous run).
     ;
     ; CPython's set does not use its dict's recurrence either.  It walks
     ; LINEAR_PROBES (9) consecutive entries before each jump, on the argument
@@ -478,13 +463,9 @@ DEF_FUNC_LOCAL set_find_slot
     cmp r13, [rax + SET_ENTRY_HASH]
     jne .find_next
 
-    ; The stored key is a Value and so is the probe key, and the encoding is a
-    ; bijection: equal Values are the same object, and two equal small ints
-    ; have bit-identical Values.  So `cmp` answers for every int, every
-    ; interned str and every identity hit -- where this used to V_UNPACK the
-    ; entry, call set_keys_equal, V_PACK both operands back and call
-    ; obj_richcompare_bool, two call/ret pairs and about seventy instructions
-    ; to conclude what one compare does.
+    ; Both stored and probe keys are Values, so bit-equality answers for every
+    ; small int, interned str, and identity hit in one `cmp` without calling
+    ; set_keys_equal / obj_richcompare_bool.
     cmp rdi, r12
     je .found_existing
 
@@ -689,7 +670,7 @@ DEF_FUNC_LOCAL set_resize_to, SRT_FRAME
     jmp .rehash_loop
 
 .rehash_done:
-    ; Free the old entries array -- unless it is the shared empty table, which
+    ; Free the previous entries array -- unless it is the shared empty table, which
     ; lives in .rodata and belongs to no set.
     lea rax, [rel set_empty_entries]
     cmp r12, rax
@@ -713,14 +694,10 @@ END_FUNC set_resize_to
 ;; Rebuild at the size the LIVE count asks for: CPython's
 ;; `used > 50000 ? used*2 : used*4`, rounded up to the next power of two.
 ;;
-;; This used to double the CURRENT capacity, which answers a different
-;; question.  A set added to and discarded from in equal measure fills with
-;; tombstones; the tombstones trip the load factor while ob_size stays flat;
-;; the table doubles; and the next round of churn does it again.  n-queens
-;; holds three sets of exactly that shape.  Sizing from the live count makes
-;; one expression do both jobs -- a genuinely full table grows, a
-;; tombstone-heavy one shrinks -- because the rehash drops tombstones on the
-;; way and the new size never sees them.
+;; Sizing from the live count (rather than doubling the current capacity)
+;; handles both growth and churn: a genuinely full table grows, while a
+;; tombstone-heavy table (add/discard churn with flat ob_size, e.g. n-queens)
+;; reclaims tombstones without unbounded growth.
 ;; ============================================================================
 DEF_FUNC_BARE set_resize
     mov rsi, [rdi + PyDictObject.ob_size]
@@ -801,10 +778,8 @@ END_FUNC set_reserve
 ;; its probe position and a tombstone is what keeps a chain alive.  Not one
 ;; key is hashed and not one slot is probed.
 ;;
-;; copy() and the self-half of `a | b` used to walk every slot and call
-;; set_add per element, which is a hash, a probe, a load-factor test and a
-;; possible resize each.  dict_copy_shallow was changed the same way and for
-;; the same reason.
+;; Used by copy() and the self-half of `a | b` to avoid per-element
+;; hashing, probing, and resizing (same approach as dict_copy_shallow).
 ;;
 ;; The caller owns the destination's type; this touches only the table.
 ;; ============================================================================
@@ -822,10 +797,8 @@ DEF_FUNC set_clone_into, 16             ; + 4 pushes = 48, 16-aligned
     cmp qword [r12 + PyDictObject.ob_size], 0
     je .sci_done                ; nothing to carry; the default table is right
 
-    ; The destination's own table goes back first.  This used to go through
-    ; set_resize_to, which zeroes the new array and then re-probes every
-    ; entry into it -- both wasted, because the memcpy below overwrites
-    ; every byte of it.
+    ; Free the destination's current table and allocate directly; the memcpy
+    ; below overwrites every byte so zeroing and re-probing are unnecessary.
     lea rax, [rel set_empty_entries]
     mov rdi, [rbx + PyDictObject.entries]
     cmp rdi, rax
@@ -1071,7 +1044,7 @@ DEF_FUNC set_contains, SCT_FRAME
 END_FUNC set_contains
 
 ;; ============================================================================
-;; set_richcompare(self, other, op, self_tag, other_tag) -> (rax, edx) fat value
+;; set_richcompare(self, other, op, self_tag, other_tag) -> (rax, edx)
 ;; Compares two sets. Only PY_EQ and PY_NE implemented.
 ;; Fails: 0?
 ;; ============================================================================
@@ -1096,11 +1069,8 @@ DEF_FUNC set_richcompare, SRC_FRAME
     mov [rbp - SRC_OTHER], rsi
     mov [rbp - SRC_OP], rdx
 
-    ; Check other is a set or frozenset -- or a SUBCLASS of either, which the
-    ; exact-pointer compare this used to be refused: `S() <= S()` for
-    ; `class S(set)` came out NotImplemented and then TypeError.  Both static
-    ; types carry TYPE_FLAG_SET_SUBCLASS and every subclass inherits it, so
-    ; the flag is exactly the question being asked.
+    ; Check that other is a set, frozenset, or a subclass of either: both
+    ; static types carry TYPE_FLAG_SET_SUBCLASS and subclasses inherit it.
     test r8d, TAG_RC_BIT
     jz .src_not_impl
     mov rax, [rsi + PyObject.ob_type]
@@ -1366,14 +1336,9 @@ END_FUNC set_contains_sq
 ;; -1 alone is "not there"; -1 with an exception pending is an unhashable
 ;; key or an __eq__ that raised.
 ;;
-;; The probe is set_find_slot's, and now it is ONLY set_find_slot's.  This
-;; used to carry an independent second copy of the whole loop -- its own
-;; restart-after-__eq__ guard, its own tombstone handling, its own advance --
-;; three hundred lines from the original.  Two copies of a probe SEQUENCE is
-;; a bug waiting for its occasion, because a key is findable only if the
-;; sequence that placed it is the sequence that goes looking; the moment
-;; set_find_slot started walking ten slots and jumping, the linear copy here
-;; would have stopped finding anything past the tenth.
+;; Delegates probing to set_find_slot so insertion and removal always follow
+;; the exact same probe sequence, tombstone handling, and restart-after-__eq__
+;; guard.
 ;; ============================================================================
 DEF_FUNC set_remove
     push rbx
@@ -1809,7 +1774,7 @@ END_FUNC set_iter_self
 ;; ============================================================================
 ;; frozenset_type_call(self, args, nargs) -> frozenset
 ;; Same as set_type_call but creates frozenset (reuses set_new, sets ob_type)
-;; rdi = self (frozenset_type), rsi = args (16-byte fat slots), rdx = nargs
+;; rdi = self (frozenset_type), rsi = args (8-byte Values), rdx = nargs
 ;; Fails: 0
 ;; ============================================================================
 global frozenset_type_call
@@ -1831,12 +1796,9 @@ DEF_FUNC frozenset_type_call, FTC_FRAME
     V_TEST_PTR r12, rcx
     ja .ftc_not_iterable
 
-    ; frozenset(f) IS f.  A frozenset cannot change, so there is nothing a
-    ; copy of one could be for -- CPython's make_new_set says "frozenset(f)
-    ; is idempotent" and hands the argument straight back.  This built a
-    ; whole second table and answered an object that compared equal but was
-    ; not the same one.  Exact type only: a subclass may carry state that a
-    ; plain frozenset does not.
+    ; frozenset(f) is idempotent: return f itself rather than copying, matching
+    ; CPython's make_new_set.  Exact type only, since a subclass may carry
+    ; extra state.
     mov rax, [r12 + PyObject.ob_type]
     lea rcx, [rel frozenset_type]
     cmp rax, rcx
@@ -2006,11 +1968,9 @@ SNB_FRAME equ 32            ; + 0 pushes = 32
 SNB_LEFT  equ 32
 SNB_RIGHT equ 24
 
-; Both operands of a set operator must be sets.  The method forms are laxer on
-; purpose -- set.union(iterable) takes any iterable -- but the OPERATORS are
-; not: CPython raises TypeError for `{1,2} | [1]`, and these slots used to hand
-; the right operand to set_method_union, which reads it as a PyDictObject.
-; `{1,2} | 5` was an arbitrary read through address 5.
+; Both operands of a set operator must be sets (unlike set.union(iterable),
+; which accepts any iterable): non-set operands must decline rather than
+; being passed to helpers expecting a PyDictObject.
 ;
 ; Declining with a NULL Value rather than raising is what lets the protocol try
 ; the other operand and then a user class's __ror__.
@@ -2057,17 +2017,10 @@ END_FUNC set_nb_and
 ;; ============================================================================
 ;; The in-place set operators.
 ;;
-;; `s &= t` used to fall through to the binary form and REBIND, so every other
-;; name for the same set went on seeing the old value.  The old bug list filed that as a
-;; deliberate omission, on the grounds that a by-name `__iand__` that did not
-;; really mutate would be worse than none at all.  It would be; the answer is
-;; to mutate.
-;;
-;; Each computes the binary result into a fresh set and then swaps the two
-;; sets' storage, so the object the caller is holding is the one that changes.
-;; The temporary leaves holding the old table and releases it on the way out.
-;; Doing it that way means the four share every line of the actual set algebra
-;; with the binary forms, rather than growing a second implementation of it.
+;; Mutate the receiver in place so all aliases see the update.  Each operator
+;; computes the binary result into a fresh temporary set and swaps storage
+;; with the receiver, sharing all set-algebra code with the binary forms;
+;; the temporary then drops the previous table on decref.
 ;;
 ;; frozenset does NOT get these -- it shares set_number_methods, so each one
 ;; asks set_result_type what kind the receiver is and declines for a frozen
@@ -2117,9 +2070,9 @@ DEF_SET_INPLACE xor, set_nb_xor
 ;;   -> rax = the mutated set, with a reference of its own
 ;;
 ;; set and frozenset reuse the dict header, of which a set uses four words.
-;; Swapping them moves the answer into the caller's object and the old table
-;; into the temporary, which then releases it -- so the old keys are dropped
-;; by the ordinary set dealloc rather than by a second copy of it here.
+;; Swapping them moves the answer into the caller's object and the previous
+;; table into the temporary, so ordinary set dealloc releases the previous
+;; keys without duplicating teardown code here.
 ;; ============================================================================
 DEF_FUNC set_swap_storage, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
@@ -2169,7 +2122,7 @@ DEF_FUNC set_swap_storage, 8        ; rsp 16-aligned at the call the macros belo
     inc qword [rbx + PyDictObject.dk_version]
     OBJ_UNLOCK rbx
 
-    DECREF_REG r12              ; releases the old table and its keys
+    DECREF_REG r12              ; releases the previous table and its keys
     mov rax, rbx
     INCREF rax
     add rsp, 8
@@ -2376,15 +2329,14 @@ set_iter_type:
 section .text
 
 ;; ============================================================================
-;; GC traverse and clear.  These lived in gc.asm, which left the collector
-;; holding the reference graph of every type in the system; a type's own
-;; file is the only place that knows which of its fields are owned.
+;; GC traverse and clear: kept beside the type definition since only this
+;; file knows which set fields hold owned references.
 ;; ============================================================================
 
 ;; ============================================================================
 ;; ---- set_traverse / set_clear ----
 ;; set_traverse(rdi = set, r14 = visit) -> void
-;; Set entries are 24 bytes (hash+key+key_tag_qword), distinct from DictEntry (32 bytes).
+;; Set entries are 16 bytes (hash + key Value), distinct from DictEntry (24 bytes).
 ;; ============================================================================
 SET_ENTRY_SIZE_GC    equ 16
 SET_ENTRY_KEY_GC     equ 8
@@ -2427,9 +2379,9 @@ END_FUNC set_traverse
 ;; set_clear_gc(rdi = set) -> void
 ;; Empty a set and release everything it held: tp_clear, and clear().
 ;;
-;; The table is DETACHED first and only then walked, as dict_clear_all and
-;; list_clear do.  Releasing a key runs its __del__, and an add() from there
-;; used to resize -- freeing the table this walk was still reading.
+;; The table is DETACHED first and only then walked (as dict_clear_all and
+;; list_clear do), because releasing a key can invoke __del__, which may
+;; call add() and resize the set.
 SCG_BASE  equ 8                 ; the detached table, to free
 SCG_FRAME equ 16                ; + 4 pushes = 48, 16-aligned
 global set_clear_gc

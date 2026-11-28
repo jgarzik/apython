@@ -5,11 +5,8 @@
 ; what was wrong, and UnicodeError, whose str() is assembled from five named
 ; attributes rather than from .args.
 ;
-; Split out of exception.asm when that file reached the hand-written 100k cap,
-; along the seam it already had: what stayed is the exception ITSELF -- the
-; type table, construction, teardown, attribute access and the methods -- and
-; what came here is only the text it produces.  The same split bytes.asm made
-; for bytes_decode.asm and dict.asm made for dict_views.asm.
+; Companion to exception.asm (which owns exception type tables, construction,
+; teardown, attribute access, and methods); this file owns exception formatting.
 
 %include "macros.inc"
 %include "object.inc"

@@ -76,12 +76,9 @@ section .text
 ;; back, and the values to release are the arguments plus the callable -- which
 ;; is the slot immediately below them in both shapes.
 ;; ============================================================================
-;; The handler has no frame of its own.  It used to need one to hold four
-;; values across `call frame_new` and `call eval_frame`; the second is gone and
-;; the first has become a `call frame_pool_get` on the slow path only, so on
-;; the path every call takes nothing is spilled at all.  A handler is entered
-;; with rsp 16-aligned and DEF_FUNC_BARE leaves it there, which is the parity
-;; the one call below wants.
+;; No frame is allocated here: the fast path spills nothing across calls, and
+;; the slow path's call to frame_pool_get runs with rsp already 16-byte aligned
+;; (handlers are entered aligned via jmp, and DEF_FUNC_BARE preserves that).
 DEF_FUNC_BARE op_call_py_exact
     mov r11, [gs:ThreadState.ts_self]   ; one gs load; the rest are base+disp
     ; ecx is the oparg and must survive to .cpe_deopt, so nothing before the
@@ -283,21 +280,16 @@ END_FUNC op_call_py_exact
 ;;
 ;; The far side of the jump above.
 ;;
-;; eval_return jumps here in place of returning, having already put back
-;; everything a `ret` would have: rbx, r12, r13, r14, rbp and all thirteen
-;; scoped globals.  So this runs exactly where the instruction after
-;; `call eval_frame` used to, and does exactly what stood there.
+;; eval_return jumps here in place of returning, having already restored
+;; rbx, r12, r13, r14, rbp, and all thirteen scoped globals.
 ;;
 ;;   r9  = the frame just left, to free
 ;;   r11 = an exception whose release eval_return deferred to here, or 0
 ;;   rax:rdx = the returned Value; rax == 0 means the callee is unwinding
 ;;
-;; The order below is the order that code had, and two parts of it are not
-;; free to move.  The deferred release comes before frame_free because that is
-;; where it was -- eval_return did it last, the caller did frame_free first --
-;; and its whole point is to run a __del__ where the caller's next opcode
-;; would.  entry_slots is read before frame_free because after it the frame is
-;; back in the pool.
+;; Two ordering constraints must be preserved: the deferred exception release
+;; runs before frame_free (so any __del__ executes in the caller's context),
+;; and entry_slots is read before frame_free returns the frame to the pool.
 ;; ============================================================================
 DEF_FUNC_BARE eval_inline_resume  ; lint: callee-saved (eval loop VM regs)
     ; The stack top first, while the frame is still there to be asked.  r13 is
@@ -308,10 +300,8 @@ DEF_FUNC_BARE eval_inline_resume  ; lint: callee-saved (eval loop VM regs)
     shl r10, 3
     sub r13, r10                        ; N+2 slots go, whichever shape it was
 
-    ; rdx is DEAD: it is the fat-pair tag, and the code this replaces clobbered
-    ; it in its own DECREF before pushing rax.  So only the payload has to
-    ; survive the two calls below, and r15 -- free by the register convention,
-    ; and between frames here -- carries it instead of a stack slot.
+    ; Only rax holds the returned Value (rdx is unused).  Carry rax across the
+    ; two calls below in r15 (callee-saved handler scratch) instead of spilling.
     mov r15, rax
 
     ; The exception eval_return deferred, released before the frame is freed,

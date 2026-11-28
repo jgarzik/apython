@@ -125,10 +125,7 @@ DEF_FUNC_BARE op_pop_jump_if_false
     cmp rdi, rax
     je .pjif_bool_stay
 
-    ; Anything else.  obj_is_true takes a Value, which is exactly what VPOP
-    ; left in rdi -- this used to VPOP_VAL into a (payload, tag) pair and then
-    ; V_PACK it straight back so it could make the call, and obj_is_true
-    ; unpacked it a third time on the way in.
+    ; Anything else.  obj_is_true takes a Value directly (already in rdi).
     ; A handler is reached by `jmp`, so rsp is 16-byte aligned on entry and a
     ; call inside one needs an EVEN number of pushed slots.  Two here, and the
     ; answer is parked in the value's own slot rather than pushed, so both
@@ -175,10 +172,7 @@ DEF_FUNC_BARE op_pop_jump_if_true
     cmp rdi, rax
     je .pjit_bool_stay
 
-    ; Anything else.  obj_is_true takes a Value, which is exactly what VPOP
-    ; left in rdi -- this used to VPOP_VAL into a (payload, tag) pair and then
-    ; V_PACK it straight back so it could make the call, and obj_is_true
-    ; unpacked it a third time on the way in.
+    ; Anything else.  obj_is_true takes a Value directly (already in rdi).
     ; A handler is reached by `jmp`, so rsp is 16-byte aligned on entry and a
     ; call inside one needs an EVEN number of pushed slots.  Two here, and the
     ; answer is parked in the value's own slot rather than pushed, so both
@@ -323,9 +317,8 @@ DEF_FUNC op_format_value, FV_FRAME
     mov [rbp - FV_VALUE], rdi  ; save value
     mov [rbp - FV_VTAG], rax   ; save value tag
 
-    ; !s / !r / !a apply *before* the format spec.  The conversion used to be
-    ; handled only on the no-spec path, so f"{x!r:>6}" formatted x itself and
-    ; dropped the repr; !a was never handled at all.
+    ; !s / !r / !a apply *before* the format spec when one is present (the
+    ; no-spec path below handles its own conversion).
     mov eax, [rbp - FV_ARG]
     and eax, 3
     jz .fv_converted
@@ -532,14 +525,10 @@ END_FUNC op_format_value
 ;; ============================================================================
 ;; op_build_string(ecx = fragment count) -> nothing; pushes the joined str
 ;;
-;; This used to call str_concat once per fragment and DECREF the intermediate,
-;; which is quadratic: an N-fragment f-string did N-1 allocations and copied a
-;; growing prefix every time.  f"{a}-{b}-{c}-{d}-{e}-{a}-{b}-{c}-{d}-{e}" is
-;; nineteen fragments, so nineteen allocations and about ten copies of the
-;; answer.  CPython builds it in one pass.
-;;
-;; Now: one pass to add up the lengths, one allocation, one memcpy per
-;; fragment.  Both PyStrObject lengths are summed -- ob_size in bytes and
+;; Single-pass join (matching CPython): one pass sums total byte and code-point
+;; lengths (ob_size and ob_length) so the result needs only one allocation and
+;; one memcpy per fragment rather than quadratic pairwise concatenation.
+;; Both PyStrObject lengths are summed -- ob_size in bytes and
 ;; ob_length in code points -- because concatenating whole strings
 ;; concatenates their code points too, which is what str_concat relied on and
 ;; what str_set_length would otherwise have to recount.
@@ -839,13 +828,10 @@ DEF_FUNC_BARE op_yield_value
     ; Save frame state for resumption
     mov [r12 + PyFrame.instr_ptr], rbx
     mov [r12 + PyFrame.stack_ptr], r13
-    ; A suspended generator is off the call stack, so it has no caller until
-    ; something resumes it -- and eval_frame links that caller in again on
-    ; every resume.  Keeping the old link is a dangling pointer: the frame it
-    ; names is freed and handed back out by the frame pool as soon as the call
-    ; that resumed us returns.  It reads from Python as an f_back that should
-    ; be None, and it segfaulted in frameobj_for when frameobj_detach followed
-    ; it to give a surviving frame object its chain outward.
+    ; A suspended generator is off the call stack and has no caller until
+    ; eval_frame links one on resume.  Clear prev_frame so it cannot dangle
+    ; once the resuming frame is recycled by the frame pool (which would break
+    ; f_back inspection and frameobj_detach).
     mov qword [r12 + PyFrame.prev_frame], 0
 
     ; If a frame object view was materialized while this generator/coroutine

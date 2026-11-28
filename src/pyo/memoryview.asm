@@ -1,9 +1,8 @@
 ; pyo/memoryview.asm - the memoryview type
 ;
-; Split out of bytes.asm along with bytearray; see the note there.  A
-; memoryview owns nothing: it borrows a buffer from a bytes or a bytearray and
-; tells the owner when to let go again, which is why release() and the export
-; count are as much of this file as the reading is.
+; A memoryview owns no backing storage: it borrows a buffer from a bytes or
+; bytearray exporter and tracks export counts so release() can let the owner
+; resize again.
 
 %include "macros.inc"
 %include "object.inc"
@@ -44,7 +43,7 @@ extern tuple_new
 ;;
 ;; Every operation on a released view is refused, which is the whole point of
 ;; release(): it lets the buffer's owner resize again, so anything still
-;; pointing into the old buffer has to be refused rather than read.  One
+;; pointing into the previous buffer has to be refused rather than read.  One
 ;; compare and one branch, preserving every register -- and asked again after
 ;; anything that ran Python, because an __index__ or a __float__ can release
 ;; the very view it was called for.  The label is the function's own stub:
@@ -536,11 +535,9 @@ END_FUNC memoryview_set_released
 ;; memoryview_item_value(rdi = self, rsi = item index) -> rax = the item, as a
 ;;   complete Value
 ;;
-;; It used to read itemsize bytes little-endian and unsigned and hand back a
-;; bare integer, because that was all cast()'s five accepted formats needed --
-;; and the three callers each stamped TAG_SMALLINT on it themselves.  With the
-;; signed, float, bool and char codes the item is no longer always an int, so
-;; the Value is built here and handed over whole.
+;; Decodes one item according to the view's format code (unsigned/signed
+;; integers, floats, bool, or single-byte char) and returns it as a complete
+;; Value so callers do not assume every item is an integer.
 ;;
 ;; The signedness rule is the character's case, which is not a coincidence:
 ;; the struct module gives every signed code a lowercase letter and its
@@ -992,9 +989,8 @@ DEF_FUNC memoryview_getattr, MVG_FRAME
     MVG_NAME_IS "shape",        .mvg_shape
     MVG_NAME_IS "strides",      .mvg_strides
     MVG_NAME_IS "suboffsets",   .mvg_suboffsets
-    ; Contiguous unless the view has a stride, which `mv[::2]` and `mv[::-1]`
-    ; give it.  All three answered True unconditionally, back when a strided
-    ; view could not be built at all.
+    ; Contiguous unless the view has a non-unit stride (e.g. `mv[::2]` or
+    ; `mv[::-1]`).
     MVG_NAME_IS "c_contiguous", .mvg_contiguous
     MVG_NAME_IS "f_contiguous", .mvg_contiguous
     MVG_NAME_IS "contiguous",   .mvg_contiguous
@@ -1974,9 +1970,8 @@ DEF_FUNC memoryview_ass_subscript, MA_FRAME
     jge .ma_index_error
     mov [rbp - MA_START], rsi
 
-    ; The encode side of the format table.  It used to range-check 0..255 and
-    ; store itemsize bytes whatever the format said, so a cast('b') refused -1
-    ; and a cast('f') stored an integer.
+    ; The encode side of the format table: dispatches on the view's format code
+    ; to validate and store signed/unsigned ints, floats, bools, or chars.
     mov rdi, [rbp - MA_OBJ]
     mov rcx, [rdi + PyMemoryViewObject.mv_format]
     movzx ecx, byte [rcx]
@@ -2469,11 +2464,9 @@ section .rodata
 ; means in NATIVE terms -- which is the only mode cast() has, so `l` and `L`
 ; are eight bytes here as they are on any LP64 CPython.
 ;
-; The table is what the decoder reads, and the two have to be widened
-; together: cast() used to accept only the five unsigned codes because reading
-; itemsize bytes little-endian and unsigned was all memoryview_item_value
-; could do, and it ALIASED `b` onto `B` rather than refusing it -- so
-; `memoryview(b'\xff').cast('b')[0]` was 255, and `.format` then said 'B'.
+; This table and memoryview_item_value / memoryview_ass_subscript share the
+; same supported format set and must be updated together; each code (such as
+; signed `b` vs unsigned `B`) carries its own entry and distinct `.format`.
 ;
 ; `e`, the half-float, is the one native code CPython accepts that this does
 ; not: its decode is a bit layout rather than a load, and nothing in the

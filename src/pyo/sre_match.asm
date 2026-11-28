@@ -242,9 +242,7 @@ END_FUNC sre_match_dealloc
 ;; ============================================================================
 ;; sre_match_repr(PyObject* self) -> PyObject*
 ;;
-;; "<re.Match object; span=(1, 2), match='b'>".  It used to say "<re.Match
-;; object>" and nothing else, so any test that prints a match diverged for a
-;; reason that had nothing to do with the match.
+;; Formats "<re.Match object; span=(1, 2), match='b'>".
 ;;
 ;; CPython's format string is "%.50R" for the matched text, which truncates
 ;; the REPR to fifty code points and does not mark that it did -- a long
@@ -430,11 +428,8 @@ DEF_FUNC sre_match_get_group_str
     test r14, r14
     jnz .group_ascii
 
-    ; ASCII or not?  ob_size counts bytes and ob_length code points, and they
-    ; are equal exactly when every byte is below 0x80 -- the same O(1) question
-    ; sre_state_init asks.  This used to scan the entire subject here too, on
-    ; every m.group(n), so an incremental parser paid for the whole string
-    ; twice per token.
+    ; O(1) ASCII check: ob_size (bytes) equals ob_length (code points) iff
+    ; every byte is below 0x80, avoiding a full-subject scan per m.group(n).
     mov rdi, [rbx + SRE_MatchObject.string]
     mov rax, [rdi + PyStrObject.ob_size]
     cmp rax, [rdi + PyStrObject.ob_length]

@@ -68,7 +68,7 @@ DEF_FUNC staticmethod_construct, 8            ; 1 pushes, so rsp is 16-aligned
     lea rsi, [rel staticmethod_type]
     mov edx, PyStaticMethodObject_size
     call descr_alloc
-    ; ob_refcnt=1, ob_type set
+    ; ob_ref_local=1, ob_tid and ob_type set
     mov [rax + PyStaticMethodObject.sm_callable], rbx
 
     ; A VALUE, as classmethod's is: `staticmethod(0)` is an ordinary call.
@@ -192,7 +192,7 @@ DEF_FUNC classmethod_construct, 8            ; 1 pushes, so rsp is 16-aligned
     lea rsi, [rel classmethod_type]
     mov edx, PyClassMethodObject_size
     call descr_alloc
-    ; ob_refcnt=1, ob_type set
+    ; ob_ref_local=1, ob_tid and ob_type set
     mov [rax + PyClassMethodObject.cm_callable], rbx
 
     ; A VALUE, not a pointer: `classmethod(0)` is an ordinary call and
@@ -403,7 +403,7 @@ DEF_FUNC property_construct, PC_FRAME
     lea rsi, [rel property_type]
     mov edx, PyPropertyObject_size
     call descr_alloc
-    mov rbx, rax                ; rbx = new property (ob_refcnt=1, ob_type set)
+    mov rbx, rax                ; rbx = new property (ob_ref_local=1, ob_tid and ob_type set)
     mov [rbx + PyPropertyObject.prop_get], r13
     mov [rbx + PyPropertyObject.prop_set], r14
     pop rax                     ; fdel
@@ -565,9 +565,8 @@ END_FUNC property_dunder_set_name
 ;;                          rdx = "setter"/"deleter"/"getter")
 ;;   -> rax = 0, always, with the AttributeError pending
 ;;
-;; "property 'r' of 'Plain' object has no setter", which is 3.12's wording.
-;; The old message was 3.10's bare "can't set attribute" and named neither.
-;; Falls back to CPython's own unnamed form when __set_name__ never ran.
+;; "property 'r' of 'Plain' object has no setter" (Python 3.12 wording),
+;; falling back to CPython's unnamed form when __set_name__ never ran.
 ;; ============================================================================
 PRN_RECV equ 8
 PRN_WHAT equ 16
@@ -846,9 +845,8 @@ END_FUNC member_descr_new
 ;; ============================================================================
 ;; member_descr_repr(rdi = the descriptor) -> "<member 'x' of 'S' objects>"
 ;;
-;; CPython's wording, and the same shape a method descriptor's repr has.  It
-;; used to fall through to object's, which prints the type and an address and
-;; says neither which slot nor whose.
+;; CPython's wording (matching method descriptor repr), naming both the slot and
+;; its owning class.
 ;; ============================================================================
 MDR_BUF   equ 272
 MDR_FRAME equ 296            ; + 1 push = 304, 16-aligned
@@ -1740,10 +1738,8 @@ END_FUNC member_descr_get
 ;;   -> rax = 0, or -1 with the exception pending
 ;; Fails: -1
 ;;
-;; The write half.  A delete of a slot that was never assigned is an
-;; AttributeError naming the slot -- CPython's PyMember_SetOne for T_OBJECT_EX
-;; -- where this used to store 0 over 0 and report success, so `del o.x`
-;; twice worked and absence could not be told from presence.
+;; The write half.  Deleting an unset T_OBJECT_EX slot raises AttributeError
+;; naming the slot (matching CPython's PyMember_SetOne).
 ;; ============================================================================
 MDS_SELF  equ 8
 MDS_RECV  equ 16
@@ -1762,7 +1758,7 @@ DEF_FUNC member_descr_set, MDS_FRAME
     mov rcx, [rdi + PyMemberDescrObject.md_offset]
     OBJ_LOCK rsi
     SLOT_ADDR rdx, rsi, rcx
-    mov rax, [rdx]              ; the old Value
+    mov rax, [rdx]              ; previous Value
     mov rcx, [rbp - MDS_VAL]
     test rcx, rcx
     jnz .mds_store
@@ -1773,8 +1769,8 @@ DEF_FUNC member_descr_set, MDS_FRAME
     je .mds_unlock_unset        ; deleting an unset T_OBJECT_EX
 
 .mds_store:
-    ; The new value is counted BEFORE the old one is released: they may be the
-    ; same object, and `o.x = o.x` would otherwise free it between the two.
+    ; The new value is counted BEFORE the previous one is released: they may be
+    ; the same object, and `o.x = o.x` would otherwise free it between the two.
     mov rdi, [rbp - MDS_VAL]
     INCREF_V rdi, rcx
     mov [rdx], rdi

@@ -53,7 +53,7 @@ DEF_FUNC func_new
     mov edi, PyFuncObject_size
     lea rsi, [rel func_type]
     call gc_alloc
-    mov r13, rax            ; r13 = new func object (ob_refcnt=1, ob_type set)
+    mov r13, rax            ; r13 = new func object (ob_ref_local=1, ob_tid and ob_type set)
 
     ; func_code = code; INCREF code
     mov [r13 + PyFuncObject.func_code], rbx
@@ -526,10 +526,8 @@ DEF_FUNC func_call
     ; === Phase 7: Call eval_frame ===
     mov rdi, r12
     call eval_frame
-    ; eval_frame returns a Value and func_call returns a Value.  This used to
-    ; V_UNPACK it, spill both halves into two frame slots across the frame
-    ; free, reload both, and V_PACK it again -- a full classify and re-encode
-    ; on every Python function call, of a word that was never anything else.
+    ; eval_frame returns a packed Value and func_call returns a packed Value;
+    ; preserve rax directly across frame_free with no unpacking.
     mov [rsp+16], rax       ; park the return Value across frame_free
 
     ; Free the frame (unless generator owns it: instr_ptr != 0)
@@ -863,20 +861,16 @@ DEF_FUNC func_setattr, SC_FRAME
     test eax, eax
     jz .set_defaults
 
-    ; __name__ has a field of its own, and CPython keeps it there rather than
-    ; in __dict__.  Storing it in func_dict like any other attribute was what
-    ; made `f.__name__ = "x"` read back as the old name: func_getattr answered
-    ; from the field without ever looking.
+    ; __name__ is stored in its own struct field (read directly by func_getattr),
+    ; not in func_dict, matching CPython.
     lea rdi, [rel fn_attr_name]
     lea rsi, [r12 + PyStrObject.data]
     call ap_strcmp
     test eax, eax
     jz .set_name
 
-    ; __qualname__ and __doc__ have fields of their own for the same reason.
-    ; They used to land in func_dict, so f.__dict__ was non-empty after
-    ; functools.wraps -- CPython keeps both on the function and leaves the
-    ; dict alone until something else is assigned.
+    ; __qualname__ and __doc__ likewise live in struct fields so assigning them
+    ; (e.g. via functools.wraps) leaves func_dict untouched.
     lea rdi, [rel fn_attr_qualname]
     lea rsi, [r12 + PyStrObject.data]
     call ap_strcmp
@@ -1215,13 +1209,8 @@ DEF_FUNC func_setattr, SC_FRAME
     FAIL exc_TypeError_type, "__defaults__ must be set to a tuple object", .fsa_fail
 
 .set_kwdefaults:
-    ; func_call reads this field with dict_get, so whatever is here has to be
-    ; a dict or NULL and nothing else.  The test used to be only "is it a
-    ; heap pointer", which None and a list both pass -- so
-    ; `f.__kwdefaults__ = None` and `f.__kwdefaults__ = [1]` each stored an
-    ; object dict_get then read as a dict header, and a plain assignment
-    ; segfaulted.  CPython maps both NULL and None to "no kw-only defaults"
-    ; and refuses anything that is not a dict.
+    ; func_call reads this field with dict_get, so allow only a dict, None, or
+    ; NULL (mapping both NULL and None to "no kw-only defaults", matching CPython).
     test r13, r13
     jz .set_kwd_clear
     lea rax, [rel none_singleton]
@@ -1750,9 +1739,8 @@ END_FUNC func_getattr
 
 ;; ============================================================================
 ;; func_repr(PyFuncObject *self) -> PyStrObject*
-;; "<function NAME at 0x...>", with NAME the qualified name -- which is what
-;; tells `f` from `C.m` and both from `<lambda>`.  It used to be the fixed
-;; string "<function>".
+;; "<function NAME at 0x...>", using the qualified name (distinguishing `f`,
+;; `C.m`, and `<lambda>`).
 ;; rdi = function object
 ;; ============================================================================
 DEF_FUNC func_repr, 8            ; 1 pushes, so rsp is 16-aligned
@@ -2078,7 +2066,7 @@ DEF_FUNC cell_new
     mov edi, PyCellObject_size
     lea rsi, [rel cell_type]
     call gc_alloc
-    ; rax = new cell (ob_refcnt=1, ob_type set)
+    ; rax = new cell (ob_ref_local=1, ob_tid and ob_type set)
     INCREF_V rbx, r12
     mov [rax + PyCellObject.ob_ref], rbx
 

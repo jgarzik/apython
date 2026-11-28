@@ -156,10 +156,8 @@ BOOL_BITWISE bool_xor, int_xor
 
 ;; ============================================================================
 ;; bool_positive: +False -> 0, +True -> 1
-;; True and False are ordinary heap singletons, so rdi is a pointer -- not the
-;; 0/1 payload this used to be handed before the value representation changed.
-;; Nothing called it until __pos__ started reaching real slots, which is why
-;; the stale convention went unnoticed.
+;; True and False are heap singletons, so rdi is a PyObject* (bool_true or
+;; bool_false), not a 0/1 integer payload.
 ;; ============================================================================
 DEF_FUNC_BARE bool_positive
     lea rcx, [rel bool_true]

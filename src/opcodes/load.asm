@@ -150,9 +150,9 @@ DEF_FUNC_BARE op_load_global
     cmp rax, -1
     je .try_builtins
 
-    ; Found in globals.  Read the value through the FULL index; the cache
-    ; holds sixteen bits of it, and a namespace past 65,535 entries used to
-    ; read its value back through the truncated one -- another variable's.
+    ; Found in globals.  Read the value through the FULL 64-bit index; the
+    ; inline cache stores only 16 bits, so namespaces past 65,535 entries stay
+    ; on this generic path.
     mov rdi, [r12 + PyFrame.globals]
     mov rdi, [rdi + PyDictObject.entries]
     imul rdx, rax, DICT_ENTRY_SIZE
@@ -238,9 +238,7 @@ DEF_FUNC_BARE op_load_global
     ; (does not return)
 
 .lg_push_result:
-    ; rax is the Value straight out of the dict entry.  It used to be
-    ; V_UNPACKed into a (payload, tag) pair above and re-encoded here, around
-    ; a refcount bump that never needed either.
+    ; rax is the Value straight out of the dict entry; bump refcount and push.
     INCREF_V rax, rdx
     VPUSH rax
     ; Skip 4 CACHE entries = 8 bytes
@@ -462,12 +460,9 @@ DEF_FUNC op_load_attr, LA_FRAME
     mov rax, [r8 + PyTypeObject.tp_getattr]
     test rax, rax
     jz .la_resolve_tag_dict
-    ; Call tp_getattr(self Value, name).  The VALUE, not the payload: a
-    ; pointer is its own Value, so this is the same argument .la_is_ptr
-    ; passes, and one tp_getattr can then serve both -- int's has to, since
-    ; an int arrives as an immediate, as a heap int and as a subclass
-    ; instance.  Nothing depended on the old convention: no type with a
-    ; tp_getattr had a non-pointer form until int and float got one.
+    ; Call tp_getattr(self Value, name).  Passing the full Value (a pointer is
+    ; its own Value) lets one tp_getattr serve immediates, heap objects, and
+    ; subclasses alike (e.g. int and float).
     mov rdi, [rbp - LA_OBJVAL]
     mov rsi, [rbp - LA_NAME]
     call rax
@@ -536,11 +531,9 @@ DEF_FUNC op_load_attr, LA_FRAME
     lea rdx, [rel type_getattr]
     cmp rax, rdx
     je .la_call_type_getattr
-    ; A heaptype instance answers through instance_getattr, and it can say
-    ; whether the answer came out of the INSTANCE dict.  That decides whether
-    ; the descriptor protocol below runs at all: a property stored in an
-    ; instance dict is a property object, not a call to its getter, and this
-    ; used to invoke it.
+    ; A heaptype instance answers through instance_getattr_where so we know
+    ; whether the result came from the INSTANCE dict: values stored in an
+    ; instance dict (such as a property object) bypass the descriptor protocol.
     extern instance_getattr
     extern instance_getattr_where
     lea r10, [rel instance_getattr_where]
@@ -688,10 +681,9 @@ DEF_FUNC op_load_attr, LA_FRAME
     call raise_no_attribute
 
 .la_got_attr:
-    ; The descriptor protocol applies to what a TYPE supplies.  A value the
-    ; INSTANCE dict was holding is itself, whatever its type: CPython's
-    ; object.__getattribute__ returns it without looking, and this used to run
-    ; a property's getter and an object's __get__ out of an instance dict.
+    ; The descriptor protocol applies only to type attributes.  A value held
+    ; in the INSTANCE dict is returned as-is (matching CPython's
+    ; object.__getattribute__).
     cmp qword [rbp - LA_FROMINST], 0
     jne .la_check_flag
 
@@ -843,12 +835,8 @@ DEF_FUNC op_load_attr, LA_FRAME
     test rcx, rcx
     jz .la_simple_push
 
-    ; Create bound method(func=attr, self=obj).  im_self is a Value, so an
-    ; immediate binds like anything else: `(7).bit_length` used to be the
-    ; unbound descriptor, which answered `<method 'bit_length' of 'int'
-    ; objects>` where CPython has a bound method, had no __self__, and --
-    ; once the arity bounds were registered -- refused its own zero-argument
-    ; call because the receiver it was never given did not count.
+    ; Create bound method(func=attr, self=obj).  im_self stores a Value, so an
+    ; immediate binds just like a heap object (e.g. `(7).bit_length`).
     mov rdi, [rbp - LA_ATTR]   ; func
     mov rsi, [rbp - LA_OBJ]    ; self
     mov rdx, [rbp - LA_OBJ_TAG]
@@ -887,15 +875,10 @@ DEF_FUNC op_load_attr, LA_FRAME
     jz .la_simple_push
     mov [rbp - LA_TAGTYPE], rax    ; the type, held across the calls below
 
-    ; Does THIS NAME resolve to something that could outrank the instance
-    ; dict?  That used to be asked as TYPE_FLAG_MRO_HAS_DATA_DESCR, which is
-    ; per-CLASS: one @property anywhere in the MRO refused the cache for every
-    ; other attribute of the class, and an ordinary object with one computed
-    ; field paid a full instance_getattr for all of its plain ones.
-    ;
-    ; The per-name answer is only affordable because it is asked once, at
-    ; install, and the version the handler guards on is what keeps it true --
-    ; adding a property to the class, or to a base, stamps a new one.
+    ; Check per-name whether anything in the MRO can outrank the instance dict
+    ; (rather than blocking the entire class on TYPE_FLAG_MRO_HAS_DATA_DESCR).
+    ; This runs once at install time and is guarded by the type version, which
+    ; bumps whenever a class or base mutates.
     ;
     ; attr_may_be_data_descr, not attr_is_data_descr: a descriptor's own type
     ; can gain __set__ long afterwards, and that write refreshes the
@@ -1779,8 +1762,7 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     jz .lsa_not_found
 
 .lsa_walk:
-    ; rcx tracks the current type for the .lsa_next_base step, including the
-    ; no-tp_dict path that used to fall through with rcx undefined.
+    ; rcx tracks the current type for .lsa_next_base, including when tp_dict is NULL.
     mov rcx, rax
     mov rdi, [rax + PyTypeObject.tp_dict]
     test rdi, rdi
@@ -1802,9 +1784,6 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     test rax, rax
     jnz .lsa_walk
     ; The MRO is exhausted: nothing after __thisclass__ defines the name.
-    ; This used to FALL THROUGH into .lsa_bad_class, so
-    ; `super(list, [1]).__len__()` reported "super() argument 1 must be a
-    ; type, not type" instead of an AttributeError naming the attribute.
     jmp .lsa_not_found
 
 .lsa_unbound:
@@ -1960,9 +1939,9 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     mov rdi, [rbp - LSA_NAME]
     extern super_no_attribute
     call super_no_attribute
-    ; DISPATCH saved the stack top as it was BEFORE this handler popped its
-    ; three operands, and the unwinder cleans up from there -- so raising
-    ; without republishing r13 releases those three a second time.
+    ; DISPATCH saved PyFrame.disp_sp prior to popping the three operands, and
+    ; the unwinder cleans up from there -- republish r13 so they are not
+    ; released a second time.
     PUBLISH_SP
     leave
     jmp eval_exception_unwind
@@ -2260,11 +2239,8 @@ END_FUNC raise_name_not_defined
 ;; attribute; a getter that raises unwinds out of here the way it unwinds out
 ;; of any other call, so 0 never means "raised".
 ;;
-;; getattr() and hasattr() each used to do their own partial version of this,
-;; stopping at the raw type-dict entry.  That returned the property object
-;; itself rather than calling it, so `p.v` and `getattr(p, "v")` disagreed --
-;; and collections.namedtuple, which reaches its fields through descriptors
-;; built at runtime, was on the wrong side of the difference.
+;; Shared by getattr() and hasattr() so both execute the full descriptor
+;; protocol (matching obj.name for properties, namedtuple descriptors, etc.).
 ;;
 ;; op_load_attr still has its own copy: it needs the unbound attribute and the
 ;; from-type flag to decide the two-slot push its method form uses, which a

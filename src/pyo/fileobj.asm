@@ -259,9 +259,8 @@ END_FUNC fileobj_write_all
 ;; ============================================================================
 ;; fileobj_emit(rdi = self, rsi = data, rdx = length) -> rax = 0, or -errno
 ;;
-;; The result used to be whatever sys_write left behind and every caller threw
-;; it away, so a write that FAILED was indistinguishable from one that worked:
-;; `apython x.py | head` exited 0 with the tail of its output gone.
+;; Returns 0 on success or -errno on write failure so callers detect errors
+;; such as EPIPE.
 ;;
 ;; One write, or a buffered one.  Anything longer than the buffer goes
 ;; straight out behind whatever is already waiting, which keeps the order
@@ -903,9 +902,8 @@ DEF_FUNC fileobj_writelines, FWL_FRAME
     ERR_M1 .fwl_raised
     mov [rbp - FWL_SELF], rbx
     mov rdi, [rdi + 8]          ; the iterable
-    ; get_iterator_opt still takes the old (payload, tag) pair, so a Value has
-    ; to be taken apart first: handed one whole with a hardcoded TAG_PTR, it
-    ; read ob_type off the number in `writelines(42)`.
+    ; get_iterator_opt takes an unpacked (payload, tag) pair; unpack the Value
+    ; so non-pointer immediates (e.g. writelines(42)) are rejected cleanly.
     V_UNPACK rdi, rsi
     extern get_iterator_opt
     call get_iterator_opt

@@ -13,12 +13,9 @@
 ;   238  UNPACK_SEQUENCE_TUPLE      a, b = tup
 ;   239  UNPACK_SEQUENCE_LIST       a, b = lst
 ;
-; Split out of build.asm, which keeps the generic handlers and the error
-; messages, because that file had 3.5k left under lint's 100k cap for a
-; hand-written file -- not enough for the subscript and unpack specializations
-; that belong beside these.  Same seam as arith.asm/arith_spec.asm and
-; load.asm/load_ic.asm: nothing here calls a file-local helper of the file it
-; came from.
+; Companion to build.asm (which owns the generic handlers and error messages).
+; Nothing here calls a file-local helper of build.asm; deopts jump to the
+; generic handlers with ecx intact.
 ;
 ; FOR_ITER carries a jump offset that can be preceded by an EXTENDED_ARG, so
 ; the deopts here jump to op_for_iter with ecx intact rather than rewinding
@@ -313,7 +310,7 @@ DEF_FUNC_BARE op_store_subscr_list_int
     mov rdx, [rdi + PyListObject.ob_item]
     lea rcx, [rdx + rax*8]          ; the slot
     mov rsi, [r13 - 24]             ; the new value, owned by the stack
-    mov rax, [rcx]                  ; the old occupant, owned by the list
+    mov rax, [rcx]                  ; previous occupant, owned by the list
     mov [rcx], rsi                  ; the list takes the stack's reference
     OBJ_UNLOCK rdi
 

@@ -147,9 +147,8 @@ END_FUNC poll_grow_fds
 DEF_FUNC poll_teardown
     push rbx
     push r12
-    ; Release everything the two arrays still hold.  A loop torn down with
-    ; work outstanding -- a cancelled sleep, a socket nobody read -- used to
-    ; leave those tasks unreferenced by anything and unfreed.
+    ; Release all tasks still held by the fd and timer arrays so tearing down a
+    ; loop with pending work (cancelled sleeps, unread sockets) does not leak.
     mov ebx, [gs:ThreadState.poll_nfds]
     mov dword [gs:ThreadState.poll_nfds], 0
     test ebx, ebx

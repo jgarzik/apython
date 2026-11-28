@@ -160,7 +160,7 @@ END_FUNC bytearray_type_call
 ;; only ob_size moves down.  One byte past ob_size is always a NUL, so the
 ;; data pointer can be handed to anything expecting a C string.
 ;;
-;; The bytes between the old and new length are NOT initialised; the caller
+;; The bytes between the previous and new length are NOT initialised; the caller
 ;; fills them.  bytearray(n) zeroes them itself.
 ;; ============================================================================
 ; Several bytearray mutators move bytes with ap_memmove BEFORE they call

@@ -431,7 +431,7 @@ DEF_FUNC_LOCAL oserror_parse, ONW_FRAME
     test rax, rax
     jnz .install_field
     cmp r12, 16
-    jae .next_field            ; absent filenames leave the old fields alone
+    jae .next_field            ; absent filenames leave existing fields alone
 .install_field:
     INCREF_V rax, rcx
     mov rdi, [rbx + PyOSErrorObject.errno + r12]

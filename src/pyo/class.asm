@@ -91,19 +91,10 @@ DEF_FUNC obj_call_finalizer, OCF_FRAME
     ; Call __del__(self) — dunder_call_1 handles lookup + call
     extern dunder_del
     extern dunder_call_1
-    ; FETCH what was pending, as CPython's PyErr_Fetch does: the slot takes
-    ; over the global's reference and the global is cleared, so __del__ runs
-    ; with nothing pending.  It used to be a snapshot, with the exception left
-    ; in place -- and then every "-1 (or 0) AND an exception pending" answer
-    ; a callee gave inside __del__ read as a failure whenever the finalizer
-    ; was running under an unwind.  `with lock:` in a __del__ did exactly
-    ; that: acquire's timeout of -1 was taken for a refused argument, the
-    ; in-flight exception was raised a second time from inside __del__, and
-    ; the lock was never released.
-    ;
-    ; Moving the reference also retires the refcount juggling that was here:
-    ; nothing __del__ does can release an exception the global no longer
-    ; names.
+    ; Fetch and clear any pending exception (matching CPython's PyErr_Fetch),
+    ; transferring ownership to [rbp - OCF_EXC] so __del__ runs with nothing
+    ; pending and cannot misinterpret a callee's -1/0 return as a failure or
+    ; release the saved exception while running.
     DUNDER_EXC_SAVE [rbp - OCF_EXC]
     mov qword [gs:ThreadState.current_exception], 0
     mov rdi, rbx
@@ -159,11 +150,9 @@ DEF_FUNC obj_call_finalizer, OCF_FRAME
     jmp .del_no_result
 
 .del_report:
-    ; A genuinely new exception: report it in full on stderr -- the object it
-    ; came out of, and the traceback of where inside __del__ it happened --
-    ; then put back the old one.  This used to be one line that named neither.
-    ; CPython names the __del__ FUNCTION, not the object it was called on.
-    ; The lookup is borrowed, and cannot raise: it just found this method.
+    ; A genuinely new exception: report it in full on stderr (naming the
+    ; __del__ function and its traceback, matching CPython), then restore the
+    ; saved exception.  The lookup is borrowed and cannot raise.
     mov rdi, [rbx + PyObject.ob_type]
     lea rax, [rel async_gen_type]
     cmp rdi, rax
@@ -656,8 +645,8 @@ DEF_FUNC_LOCAL instance_repr_inner, IR_FRAME
 .ir_refuse:
     extern set_type_error_with_name
     call set_type_error_with_name
-    mov rdi, [rbp - IR_BAD]     ; and the thing itself goes back: the jump
-    DECREF_V rdi, rcx           ; this used to be left it referenced for ever
+    mov rdi, [rbp - IR_BAD]     ; release the non-string return value
+    DECREF_V rdi, rcx
     jmp .failed
 
 .ir_dunder_none:
@@ -687,9 +676,8 @@ DEF_FUNC_LOCAL instance_repr_inner, IR_FRAME
     jmp .done
 
 .ir_generic:
-    ; object.__repr__: "<module.qualname object at 0x...>", with the module
-    ; left out when it is "builtins".  This used to be the fixed string
-    ; "<instance>", which said neither which class nor which object.
+    ; object.__repr__: "<module.qualname object at 0x...>", omitting the
+    ; module name when it is "builtins".
     mov rdi, rbx
     call instance_repr_default
 
@@ -1011,12 +999,9 @@ TC_NO_SELF  equ 96
 ;; ============================================================================
 ;; TC_NAME dest, cache, literal
 ;;
-;; The interned str for a literal type_call asks for on EVERY construction,
-;; memoised in one qword.  dunder_name_obj is a hash probe and a call; three of
-;; them per object made were 6.7% of a `class C: pass` construction loop once
-;; the probe itself was fixed.  The name it answers with is immortal -- the
-;; intern table never evicts -- so a qword is a complete cache and needs no
-;; invalidation.
+;; Memoizes the interned str for a literal name queried on every type_call
+;; construction, avoiding repeated dunder_name_obj hash probes.  Interned
+;; strings are immortal and never evicted, so one qword needs no invalidation.
 ;; ============================================================================
 %macro TC_NAME 3
     mov %1, [rel %2]
@@ -1120,10 +1105,8 @@ DEF_FUNC_LOCAL tc_winner_metatype, TWM_FRAME
     jz .twm_take
     cmp rdx, rcx
     je .twm_next
-    ; Keep whichever is the subclass of the other.  When neither is, there
-    ; is no winner: that used to leave the one already found, so
-    ; `type("N", (A1, A2), {})` built a class where the class statement, and
-    ; CPython, refuse.
+    ; Keep whichever metaclass is a subclass of the other; if neither is,
+    ; reject as a metaclass conflict (matching CPython's type() and class).
     mov rdi, rcx
     mov rsi, rdx
     extern type_is_subtype
@@ -1306,8 +1289,7 @@ DEF_FUNC type_call
     ret
 
 .tta_conflict:
-    ; Two bases whose metatypes are unrelated.  The scan used to keep
-    ; whichever it met first and build the class with it.
+    ; Two bases have unrelated metatypes: reject with metaclass conflict.
     SET_EXC exc_TypeError_type, "metaclass conflict: the metaclass of a derived class must be a (non-strict) subclass of the metaclasses of all its bases"
     leave                               ; set_exception answered 0
     ret
@@ -1463,11 +1445,9 @@ DEF_FUNC type_call
     test eax, eax
     jnz .exc_subclass_call
 
-    ; An int subclass used to short-circuit here, before anything looked for a
-    ; __new__ of its own -- so a class that defines one never had it called,
-    ; and its extra arguments reached int()'s two-argument form instead:
-    ; `NIC(7, "SEVEN")` came back as "int() second arg must be an integer".
-    ; The shortcut now waits at .new_not_found, beside the str one.
+    ; Look up __new__ in MRO before taking builtin-subclass shortcuts (so an
+    ; int subclass defining __new__ runs its own; the shortcut waits at
+    ; .new_not_found beside the str one).
 
     ; === Look up __new__ in MRO (stop at object_type) ===
     ; Borrowed and interned, so nothing below releases it -- see the note at
@@ -1798,9 +1778,8 @@ DEF_FUNC type_call
     ; === Call __init__(instance, *args) ===
     ; Build args array on machine stack: [instance, arg0, arg1, ...]
     ; Total args = nargs + 1 (for instance)
-    ; One Value per slot.  This carved (nargs+1)*16 and filled at stride 8 --
-    ; twice the stack it needs, left over from the 128-bit representation the
-    ; NaN-box migration ended, and the comment still said "fat values".
+    ; One 8-byte Value per slot, rounded up to an even slot count so rsp stays
+    ; 16-byte aligned for the tp_call below.
     lea rax, [r13 + 2]          ; nargs + 1 slots...
     and rax, -2                 ; ...rounded up to a pair, so rsp stays
     shl rax, 3                  ; 16-aligned for the tp_call below
@@ -1845,15 +1824,11 @@ DEF_FUNC type_call
     ; kw_names_pending by now, and without handing them back a metaclass's
     ; __init__ sees the keyword VALUES as extra positional arguments.
     ;
-    ; A BUILTIN __init__ used to be left with whatever was in the global
-    ; rather than being given these, on the reasoning that what was there was
-    ; still the original call's.  It is not, as soon as __new__ is a Python
-    ; function that forwards: `super().__new__(cls, **kw)` is itself a call
-    ; with keywords, and container_dunder_new does not consume them, so dict's
-    ; __init__ read the leftover names against the wrong argument array and
-    ; `class D(dict)` with a forwarding __new__ failed on `D(a=1)` with
-    ; "'int' object is not iterable".  Handing both kinds the SAME saved names
-    ; is what the slot is for, and it keeps `L(sequence=())` a TypeError --
+    ; Restore the original call's saved kw_names_pending for both Python and
+    ; builtin __init__ calls: __new__ may have consumed or overwritten the
+    ; global (e.g. a forwarding `super().__new__(cls, **kw)`), and passing the
+    ; saved names ensures __init__ sees the exact keyword arguments of the
+    ; class call (keeping `L(sequence=())` a TypeError when unsupported).
     ; list's constructor is still the one that refuses it.
     mov rcx, [rbp - TC_KWNAMES]
     mov [gs:ThreadState.kw_names_pending], rcx     ; func_call clears it again
@@ -1898,17 +1873,12 @@ DEF_FUNC type_call
     extern set_type_error_with_name
     call set_type_error_with_name
     DECREF_V r15, rcx           ; what __init__ did return
-    ; ...and then exactly as if it had raised: the argument carve comes off
-    ; the stack and the instance is released.  This used to jump into the
-    ; unwinder from here, and the instance was never released at all.
+    ; Unwind the argument carve and release the instance, same as .init_raised.
 
 .init_raised:
-    ; What __init__ returned was never looked at, so a raise inside it
-    ; produced a "successful" construction: the caller got an object whose
-    ; __init__ had not finished, and the exception surfaced at whatever ran
-    ; next, as a "During handling of the above exception" chain attached to
-    ; code that had nothing to do with it.  io.StringIO(5) is where it turned
-    ; up -- it raises TypeError from __init__ and got back a StringIO.
+    ; __init__ raised (or returned non-None above): pop the args array, release
+    ; the partially initialized instance, and return NULL so the exception
+    ; propagates immediately.
     lea rax, [r13 + 2]          ; nargs + 1 slots...
     and rax, -2                 ; ...rounded up to a pair, so rsp stays
     shl rax, 3                  ; 16-aligned for the tp_call below
@@ -1940,10 +1910,8 @@ DEF_FUNC type_call
     ; User-defined exception subclass — create PyExceptionObject via exc_type_call
     ; rbx = type, r12 = args, r13 = nargs
 
-    ; ...unless the class defines __new__ in Python.  exc_type_call finds a
-    ; BUILTIN tp_new along tp_base and nothing here used to ask whether there
-    ; was a Python one, so `class E(Exception): def __new__(...)` had its
-    ; constructor silently skipped -- for `E()` as much as for `raise E`.
+    ; Check for a Python-defined __new__ first (exc_type_call only invokes a
+    ; builtin tp_new along tp_base).
     extern exc_user_new
     extern obj_call_n
     mov rdi, rbx
@@ -2055,10 +2023,7 @@ DEF_FUNC type_call
     mov rsi, r15
     lea rdx, [r13 + 1]
     call rax
-    ; A NULL is __init__ having raised.  This used to release "the result"
-    ; either way and hand back the instance, so `E()` for an exception class
-    ; whose __init__ raises answered an E -- with the real exception left
-    ; pending for whatever ran next.
+    ; NULL return means __init__ raised; pop the args array and propagate error.
     mov r15, rax                ; the args array is done with
     lea rax, [r13 + 2]
     and rax, -2
@@ -2146,12 +2111,8 @@ DEF_FUNC type_call
 
 .int_sub_error:
 .tc_fail:
-    ; A construction refused before there is an instance to release, reached
-    ; at more than one stack depth -- so rsp is cut back to the five saved
-    ; registers rather than adjusted by what each site thinks it carved.
-    ; .int_sub_error used to `add rsp, 24` over 56 bytes of locals and pop the
-    ; five callee-saved registers out of the middle of them; nothing noticed
-    ; because every caller was an opcode that unwinds and reloads its own.
+    ; Construction failed before an instance existed; reachable at multiple
+    ; stack depths, so restore rsp directly to the five saved registers.
     xor eax, eax
     lea rsp, [rbp - TC_SAVED]
     pop r15
@@ -2419,11 +2380,8 @@ object_type:
     dq 0                        ; ob_tid=0 (immortal), ob_mutex=0
     dq type_type                ; ob_type
     dq object_name_str          ; tp_name
-    ; object() has no __dict__, so its instances are the bare header.  This
-    ; used to be PyInstanceObject_size -- the header PLUS a dict word that
-    ; object's own tp_dictoffset of 0 says is not there.  Every object() paid
-    ; for it, and `class B(object): pass` put its dict one word further out
-    ; than `class B: pass` did, for two different layouts of the same class.
+    ; object() has no __dict__ (tp_dictoffset == 0), so its instances are just
+    ; the bare header; `class B(object)` and `class B` then share one layout.
     dq OBJ_HEADER_SIZE          ; tp_basicsize
     dq instance_dealloc         ; tp_dealloc
     dq instance_repr            ; tp_repr

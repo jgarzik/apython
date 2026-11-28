@@ -38,11 +38,8 @@ global module_dunder_dir
 ;; Create a new module with given name and dict
 ;; If dict is NULL, creates a new empty dict
 ;;
-;; module_new_of takes the TYPE as well, for a subclass of ModuleType, and
-;; ecx = 0 to leave the dict EMPTY -- which is what module.__new__ hands back
-;; before module.__init__ has run.  The constructor used to allocate
-;; module_type unconditionally, so `class M(ModuleType)` produced a plain
-;; module: type(M("x")) was `module` and isinstance(m, M) was False.
+;; module_new_of takes the target TYPE (for ModuleType subclasses) and
+;; ecx = 0 to leave the dict empty until module.__init__ populates it.
 ;; ============================================================================
 DEF_FUNC module_new
     lea rdx, [rel module_type]
@@ -92,7 +89,7 @@ DEF_FUNC module_new_of, MNO_FRAME
     mov rsi, r13
     call gc_alloc
     pop rcx
-    ; ob_refcnt=1, ob_type set by gc_alloc
+    ; ob_ref_local=1, ob_type set by gc_alloc
     mov rdx, PyModuleObject_size
 .alloc_zero:
     cmp rdx, rcx
@@ -420,14 +417,11 @@ DEF_FUNC module_getattr, MG_FRAME
     jz .mg_really_not_found
     mov [rbp - MG_HOOK], rax    ; borrowed; nothing below runs Python
 
-    ; There is a hook -- but it answers a MISS, and the dict is only half of
-    ; what can find the name.  CPython's module_getattro runs the generic
-    ; lookup first, so anything the type supplies (`__class__`, `__reduce__`,
-    ; a method of a ModuleType subclass) never reaches the hook.  It used to:
-    ; isinstance() reads __class__ off every object, and ran the user's hook
-    ; on any module that had one.  Answering 0 with nothing pending hands the
-    ; name back to the caller's own walk of the type, exactly as a module
-    ; with no hook does.
+    ; A module __getattr__ hook only answers a miss after checking both the
+    ; module dict and the type (matching CPython's module_getattro): attributes
+    ; supplied by the type (`__class__`, `__reduce__`, subclass methods) must
+    ; not invoke the hook.  Returning 0 with no pending exception lets the
+    ; caller walk the type normally.
     mov rdi, [rbx + PyObject.ob_type]
     mov rsi, r12
     extern type_lookup_cached
@@ -563,9 +557,8 @@ DEF_FUNC module_setattr
     ret
 
 .ms_missing:
-    ; CPython raises AttributeError naming the module, exactly as a failed
-    ; READ of the same name does.  Storing a NULL under a fresh key, which is
-    ; what this used to do, invented an entry instead.
+    ; Deleting a missing attribute raises AttributeError naming the module,
+    ; matching a failed attribute read rather than inserting a NULL entry.
     mov qword [gs:ThreadState.attr_error_pending], 0
     extern set_no_attribute
     call set_no_attribute
@@ -577,10 +570,9 @@ END_FUNC module_setattr
 ;; ============================================================================
 ;; module_repr(PyObject *self) -> PyObject*
 ;;
-;; "<module 'sys' (built-in)>" for a module with no __file__, and
-;; "<module 'x' from '/path'>" for one that has it.  This used to answer the
-;; bare name, which reads as a string rather than a module and is the one
-;; repr in the tree that did not even have angle brackets.
+;; Formats "<module 'sys' (built-in)>" for built-in modules,
+;; "<module 'x' from '/path'>" when __file__ is a str, and "<module 'x'>"
+;; otherwise.
 ;;
 ;; Note that __file__ here is the .pyc a module was loaded from, where
 ;; CPython's is the .py -- a difference in that attribute, not in this.
@@ -630,11 +622,9 @@ DEF_FUNC module_repr, MR_FRAME
     mov [rbp - MR_FILE], rax
 .mr_no_file:
 
-    ; "(built-in)" is for a module that really is one.  The decision used to
-    ; be __file__ alone, so anything without one -- types.ModuleType('x'), and
-    ; every module a test builds by hand -- claimed to be built-in.  CPython
-    ; asks __spec__ first and says plain `<module 'x'>` for a module that is
-    ; neither built-in nor loaded from a file.
+    ; "(built-in)" applies only to actual built-in modules; a hand-constructed
+    ; module without __file__ (e.g. types.ModuleType('x')) formats as plain
+    ; `<module 'x'>`.
     ;
     ; __spec__ cannot answer here: it is None or absent on every module in
     ; this tree.  builtin_module_table can, exactly -- it is the list
@@ -1473,9 +1463,8 @@ namespace_type:
 section .text
 
 ;; ============================================================================
-;; GC traverse and clear.  These lived in gc.asm, which left the collector
-;; holding the reference graph of every type in the system; a type's own
-;; file is the only place that knows which of its fields are owned.
+;; GC traverse and clear: kept beside the type definition since only this
+;; file knows which module fields hold owned references.
 ;; ============================================================================
 
 ;; ============================================================================
@@ -1534,18 +1523,12 @@ section .text
 
 ;; ============================================================================
 ;; module_type_new(rdi = type, rsi = args, rdx = nargs)
-;;   -> fat (rax = the new module, rdx = TAG_PTR); (0, 0) with the TypeError
+;;   -> (rax = the new module, rdx = TAG_PTR); (0, 0) with a TypeError
 ;;      pending on a bad argument
 ;; Fails: 0
 ;;
-;; `types.ModuleType(name[, doc])`.  module_type had no tp_new and no tp_init,
-;; so type_call fell through to instance_new, which allocated
-;; PyModuleObject_size bytes and handed back a module whose mod_name and
-;; mod_dict were whatever the allocator left -- before the arity check refused
-;; the arguments and reported "module() takes no arguments".  A constructor
-;; belongs in tp_new, which is what type_call consults; tp_call on a type is
-;; what makes that type's INSTANCES callable.  mappingproxy hit the same
-;; pattern.
+;; Implements `types.ModuleType(name[, doc])` in tp_new (consulted by
+;; type_call; tp_call on a type makes its instances callable).
 ;;
 ;; module_new already writes __name__ and __doc__ = None into the dict, so the
 ;; only extra work is the optional doc.

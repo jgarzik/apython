@@ -12,10 +12,9 @@
 ;                                    jump that follows
 ;   223/224/225                      the same three for floats
 ;
-; Split out of arith.asm, which keeps the generic protocol and the error
-; messages, because that file reached lint's 100k cap.  Nothing here calls
-; into arith.asm's file-local helpers -- the deopts write an opcode byte and
-; re-dispatch rather than jumping to a label.
+; Companion to arith.asm (which owns the generic protocol and error messages).
+; Nothing here calls into arith.asm's file-local helpers: deopts write the
+; generic opcode byte back and re-dispatch rather than jumping to a label.
 
 %include "macros.inc"
 %include "object.inc"
@@ -150,10 +149,9 @@ END_FUNC op_binary_op_mul_float
 ;; ============================================================================
 DEF_FUNC_BARE op_binary_op_truediv_float
     FLOAT_PAIR_OR_DEOPT_M .truediv_float_deopt
-    ; A zero divisor has to raise, and the generic path is what raises.
-    ; ucomisd sets ZF for UNORDERED too, so parity is consulted first: a NaN
-    ; divisor is not a zero one, and treating it as one refused to specialize
-    ; the site for the rest of the program.
+    ; A zero divisor has to raise on the generic path.  ucomisd sets ZF for
+    ; unordered (NaN) as well, so check parity first so a NaN divisor stays
+    ; on the float fast path instead of deopting.
     xorpd xmm2, xmm2
     ucomisd xmm1, xmm2
     jp .truediv_float_nonzero
@@ -248,17 +246,14 @@ END_FUNC op_binary_op_floordiv_int
 ;; These decode nothing.  An integer immediate is `i - 2^50` modulo 2^64, and
 ;; over i in [-2^50, 2^50) that encoding is strictly increasing as an UNSIGNED
 ;; 64-bit number without wrapping -- so `cmp` on the two raw Values, read
-;; unsigned, already IS the signed comparison of the integers they stand for.
-;; The old form unpacked both into (payload, tag) pairs first, twenty
-;; instructions, purely to synthesise a TAG_SMALLINT the next two compared
-;; against.
+;; unsigned, already IS the signed comparison of the integers they stand for,
+;; with no tag unpacking needed.
 ;;
 ;; The answer is then taken branchlessly, after CPython's COMPARISON_BIT
 ;; (Include/internal/pycore_code.h).  `2*(x>=y) + (x<=y)` is 1 for less, 2 for
 ;; greater and 3 for equal -- 0 means unordered, which only floats produce --
 ;; so one byte table indexed by `op*4 + that` answers all six operators with a
-;; single load, no branch, and no BTB entry for the indirect jump the setcc
-;; table used to need.
+;; single load, no branch, and no indirect-jump BTB entry.
 ;;
 ;; The bool is selected with cmov for the same reason: an `i < 1000` whose
 ;; answer changes once in a loop should not cost a mispredict where a cmov

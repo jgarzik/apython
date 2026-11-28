@@ -76,9 +76,8 @@ DEF_FUNC_LOCAL tm_add_int, TAI_FRAME
     ret
 END_FUNC tm_add_int
 
-;; TIME_ADD_FUNC impl, name -- the module dict is in r12, so this is
-;; MODULE_ADD_FUNC by another name; it is spelled out here because the file
-;; predates the macro and the other six registrations still use the long form.
+;; TIME_ADD_FUNC impl, name -- binds a builtin function into the time module
+;; dict in r12.
 extern tzset
 extern tzname
 extern timezone
@@ -739,8 +738,8 @@ DEF_FUNC time_sleep_func, TSL_FRAME
     extern float_to_f64
     call float_to_f64           ; seconds, as a double
 
-    ; NaN is its own answer, and CPython gives it its own wording -- it is not
-    ; "negative", which is what this used to call it.
+    ; NaN gets its own ValueError message in CPython, distinct from negative
+    ; sleep durations.
     ucomisd xmm0, xmm0
     jp .sleep_nan
 
@@ -856,7 +855,7 @@ END_FUNC time_sleep_func
 ;; _strptime_time, because the parsing is a regex over locale tables and has
 ;; no honest assembly form.  This does the same, and the import is LAZY --
 ;; _strptime imports `time`, so doing it at module init would close the
-;; circle before this module exists.
+;; circular import while this module is still initializing.
 ;;
 ;; The looked-up function is cached for the process, the way deprecation_warn
 ;; caches _warnings.warn and for the same reason: the import is the expensive
@@ -1155,7 +1154,7 @@ DEF_FUNC time_module_create
     ;
     ; The four glibc sets from $TZ, and _strptime reads tzname
     ; unconditionally at import.  tzset() is what fills them; localtime_r
-    ; calls it too, but not before this runs.
+    ; calls it too, but not prior to module initialization.
     ; The four names glibc sets from $TZ, published into the module dict.
     ; time.tzset() does the same work again, which is what makes it a
     ; function rather than a no-op: a program that changes $TZ and calls it

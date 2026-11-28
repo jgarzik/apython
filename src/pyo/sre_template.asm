@@ -1,9 +1,7 @@
 ; sre_template.asm - the replacement-template mini-language
 ;
-; Match.expand(), and the string form of Pattern.sub()/subn().  Both were
-; stubs: expand() handed the template straight back and sub() concatenated the
-; replacement verbatim, so `\1`, `\g<name>` and every escape came out as their
-; own source text.
+; Implements Match.expand() and the string/bytes replacement form of
+; Pattern.sub()/subn(), expanding `\1`, `\g<name>`, and template escapes.
 ;
 ; A parsed template is an ordinary list whose elements are either a str -- a
 ; literal run -- or an int, the number of a group to substitute.  That is the
@@ -313,7 +311,7 @@ DEF_FUNC sre_template_parse, TP_FRAME
     ; str replacement for a bytes pattern parses to str pieces, and the
     ; mismatch surfaces only when a substitution joins them.  The caller has
     ; already refused anything that is neither a str nor a bytes.
-    ; bytes keeps its data at +24 and str at +40; the length is at +16 in
+    ; bytes keeps its data at +32 and str at +48; ob_size is at +24 in
     ; both.
     xor ecx, ecx
     mov rax, [rdi + PyObject.ob_type]

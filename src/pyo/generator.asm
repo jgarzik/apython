@@ -59,7 +59,7 @@ DEF_FUNC gen_new
     mov edi, PyGenObject_size
     lea rsi, [rel gen_type]
     call gc_alloc
-    mov r12, rax               ; r12 = gen object (ob_refcnt=1, ob_type set)
+    mov r12, rax               ; r12 = gen object (ob_ref_local=1, ob_tid and ob_type set)
 
     mov [r12 + PyGenObject.gi_frame], rbx
     mov [rbx + PyFrame.gen_owner], r12   ; borrowed; frame.clear() needs it
@@ -122,7 +122,7 @@ DEF_FUNC coro_new
     mov edi, PyGenObject_size
     lea rsi, [rel coro_type]
     call gc_alloc
-    mov r12, rax               ; r12 = coro object (ob_refcnt=1, ob_type set)
+    mov r12, rax               ; r12 = coro object (ob_ref_local=1, ob_tid and ob_type set)
 
     mov [r12 + PyGenObject.gi_frame], rbx
     mov [rbx + PyFrame.gen_owner], r12   ; borrowed; frame.clear() needs it
@@ -177,7 +177,7 @@ DEF_FUNC async_gen_new
     mov edi, PyGenObject_size
     lea rsi, [rel async_gen_type]
     call gc_alloc
-    mov r12, rax               ; ob_refcnt=1, ob_type set
+    mov r12, rax               ; ob_ref_local=1, ob_tid and ob_type set
 
     mov [r12 + PyGenObject.gi_frame], rbx
     mov [rbx + PyFrame.gen_owner], r12   ; borrowed; frame.clear() needs it
@@ -404,7 +404,7 @@ DEF_FUNC_LOCAL async_gen_init_hooks, AGIH_FRAME
 END_FUNC async_gen_init_hooks
 
 ;; ============================================================================
-;; async_gen_iternext(PyGenObject *self) -> fat value (AsyncGenASend wrapper)
+;; async_gen_iternext(PyGenObject *self) -> Value (AsyncGenASend wrapper)
 ;; Called by GET_ANEXT. Creates an AsyncGenASend wrapper that, when iterated
 ;; by SEND, actually resumes the async generator.
 ;; rdi = async generator
@@ -690,13 +690,9 @@ DEF_FUNC gen_dealloc, GD_FRAME
     cmp qword [rdi + PyFrame.instr_ptr], 0
     je .gd_just_free
     INCREF rbx
-    ; The pending exception is TAKEN OUT for the cleanup: the global is
-    ; cleared, so its reference is the register's now, and .gd_close_done
-    ; puts the same one back.  This used to take a second reference as well,
-    ; from when the global was left set across the close -- and once the
-    ; global was cleared here that second one was never given back, so every
-    ; generator collected while an exception was in flight leaked the
-    ; exception, its arguments and its traceback.
+    ; Move any pending exception out of current_exception for the duration of
+    ; cleanup (transferring ownership to r12 without adding an extra ref);
+    ; .gd_close_done restores the same reference afterward.
     DUNDER_EXC_SAVE r12
     mov qword [gs:ThreadState.current_exception], 0
 
@@ -723,9 +719,7 @@ DEF_FUNC gen_dealloc, GD_FRAME
     test rdi, rdi
     jz .gd_close_done
     mov qword [gs:ThreadState.current_exception], 0
-    ; The full report, as CPython's does: the generator itself, then the
-    ; traceback of where inside the cleanup it happened.  One line naming
-    ; neither was all this used to print.
+    ; Print the full unraisable report (generator repr and traceback), matching CPython.
     push rdi
     mov rsi, rbx
     extern traceback_print_unraisable
@@ -831,10 +825,8 @@ END_FUNC gen_iter_self
 ;; ============================================================================
 ;; gen_repr / coro_repr / async_gen_repr (PyObject *self) -> PyStrObject*
 ;;
-;; "<generator object NAME at 0x...>", with the qualified name off the code
-;; object -- which is how a generator expression says "<genexpr>" and a
-;; generator function says its own name.  All three used to be a fixed string
-;; naming only the kind.
+;; "<generator object NAME at 0x...>", using the code object's qualified name
+;; (e.g. "<genexpr>" for a generator expression or the function's qualname).
 ;; ============================================================================
 GRP_KIND  equ 8
 GRP_FRAME equ 24            ; + 1 push = 32, 16-aligned
@@ -939,10 +931,8 @@ DEF_FUNC gen_send
     mov qword [gs:ThreadState.current_exception], 0
     call eval_frame
     pop rcx
-    ; If the generator body raised, that exception is the result and must not
-    ; be overwritten by the caller's saved one -- gen_iternext was fixed for
-    ; this; the identical block here was not, so send() after a raise gave
-    ; StopIteration instead of the exception.
+    ; If the generator body raised, keep that exception active rather than
+    ; overwriting it with the caller's saved exception.
     test rax, rax
     jz .gsend_raised
     mov [gs:ThreadState.current_exception], rcx
@@ -1129,7 +1119,7 @@ DEF_FUNC_LOCAL gt_throw_by_name, GTBN_FRAME
 END_FUNC gt_throw_by_name
 
 ;; ============================================================================
-;; gen_throw(PyGenObject *gen, PyObject *exc_type) -> fat value
+;; gen_throw(PyGenObject *gen, PyObject *exc_type) -> Value
 ;; Throw an exception into a generator/coroutine.
 ;; If gi_frame == NULL → re-raise (generator exhausted).
 ;; Sets current_exception, pushes dummy value onto frame stack,
@@ -1645,18 +1635,10 @@ DEF_FUNC gen_close_impl, GC_FRAME
     test rdi, rdi
     jz .gc_done                     ; already exhausted: nothing to unwind
 
-    ; Throw GeneratorExit in, so that finally blocks and context managers run.
-    ; gen_throw is where the delegation lives: a generator suspended at a
-    ; `yield from` has its SUB-iterator closed first, and then GeneratorExit
-    ; is raised here rather than forwarded, so an inner `except GeneratorExit`
-    ; sees its own close and not a throw from above.  Doing the closing here
-    ; as well closed the child twice.
-    ;
-    ; This used to look as though it delegated.  The unwinder pops the outer
-    ; frame's value stack, which drops the last reference to the sub-generator,
-    ; and gen_dealloc ran its finally -- so the cleanup happened by REFCOUNT
-    ; rather than by delegation.  Hold a second reference to the inner
-    ; generator and it stayed suspended, its finally never running at all.
+    ; Throw GeneratorExit in so finally blocks and context managers run.
+    ; gen_throw handles `yield from` delegation by closing any active
+    ; sub-iterator explicitly (even if held by another reference) before
+    ; raising GeneratorExit in the outer generator.
     extern exc_GeneratorExit_type
     mov rdi, rbx
     lea rsi, [rel exc_GeneratorExit_type]
@@ -1833,15 +1815,9 @@ DEF_GEN_GETTER code,    gi_code
 ;; ============================================================================
 ;; gen_get_frame(rdi = the generator) -> rax = its frame object, or None
 ;;
-;; gi_frame, and cr_frame under the other spelling.  It used to be left out
-;; deliberately: "a PyFrame is pooled and recycled and is not an object with a
-;; type, so there is nothing to hand back."  That stopped being true when
-;; frameobj_for arrived -- it hands out an OWNED frame object for a live
-;; pooled PyFrame, and sys._getframe has been built on it ever since.
-;;
-;; Its absence is not only a missing name.  frame.clear() on a suspended
-;; generator is the one thing that closes one from the outside, and without
-;; gi_frame there is no way to reach the frame to call it.
+;; gi_frame / cr_frame getter: returns an owned PyFrameObject view via
+;; frameobj_for while the generator is alive (enabling frame.clear() on
+;; suspended generators), or None once exhausted.
 ;; ============================================================================
 DEF_FUNC gen_get_frame
     mov rax, [rdi + PyGenObject.gi_frame]
@@ -1920,22 +1896,9 @@ DEF_FUNC coro_getattr
     V_PACK rax, rdx             ; return one Value
     ret
 
-    ; The three below are *bound* methods.  Returning the raw builtin with an
-    ; incref left the coroutine out of the callable entirely, and the
-    ; attribute then worked only by accident: LOAD_ATTR's method fast path
-    ; supplies a receiver of its own, so `o.close()` written out in full
-    ; happened to pass one.  Store the attribute in a variable, or spread the
-    ; arguments, and there is none -- `f = sc().close; f(*())` read args[0]
-    ; off a NULL array, and `f()` read whatever the caller's stack had left
-    ; there and treated it as a generator.
-    ;
-    ; gen_getattr above had the identical defect and was fixed; its comment
-    ; names this exact failure.  async_gen_getattr was written correctly.
-    ; This was the third copy, and it did not come along.
-    ;
-    ; unittest's addCleanup is the shape in the wild: it stores a bound
-    ; method and calls it later with no arguments at all, which is what
-    ; CPython's test_asyncio.test_base_events.test_call_coroutine does.
+    ; Return bound methods carrying the coroutine receiver so storing or
+    ; calling them indirectly (e.g. `f = c.close; f()` or unittest.addCleanup)
+    ; supplies `self` even outside LOAD_METHOD's fast path.
 .cga_send:
     call _get_gen_send_builtin
     mov rdi, rax

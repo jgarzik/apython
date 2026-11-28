@@ -1,12 +1,9 @@
 ; tracebackobj.asm - the traceback OBJECT: what `e.__traceback__` is
 ;
-; Split out of exception.asm, which had grown past the 100k cap for a
-; hand-written file.  The seam is the one that file already had: everything
-; here is the type a traceback IS -- allocation, the three attributes a
-; program reads off one, and the type object -- while raising, chaining and
-; the exception hierarchy stay behind.  RENDERING a traceback is a third
-; thing again and lives in src/traceback.asm, beside both of a code object's
-; side tables.
+; Implements the traceback type itself -- allocation, the three readable
+; attributes, and the type object.  Raising, chaining, and the exception
+; hierarchy live in exception.asm; formatting/rendering lives in
+; src/traceback.asm.
 
 %include "macros.inc"
 %include "object.inc"

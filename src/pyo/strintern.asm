@@ -109,7 +109,7 @@ DEF_FUNC_LOCAL si_grow, SG_FRAME
     mov [rel si_slots], r12
     mov [rel si_capacity], rbx
 
-    ; Re-file the old entries.
+    ; Re-file the previous entries.
     mov rax, [rbp - SG_OLD]
     test rax, rax
     jz .sg_done

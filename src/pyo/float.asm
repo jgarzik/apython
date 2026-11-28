@@ -1,10 +1,13 @@
 ; float.asm - Float type (IEEE 754 double precision)
 ;
-; PyFloatObject layout:
-;   +0  ob_refcnt (8 bytes)
-;   +8  ob_type   (8 bytes)
-;   +16 value     (8 bytes: double)
-;   Total: 24 bytes
+; PyFloatObject layout (used for float subclasses; plain floats are NaN-boxed):
+;   +0  ob_ref_local  (4 bytes)
+;   +4  ob_ref_shared (4 bytes)
+;   +8  ob_tid        (4 bytes)
+;   +12 ob_mutex      (4 bytes)
+;   +16 ob_type       (8 bytes)
+;   +24 value         (8 bytes: double)
+;   Total: 32 bytes
 
 %include "macros.inc"
 %include "object.inc"
@@ -258,12 +261,9 @@ DEF_FUNC float_repr
     ucomisd xmm0, xmm1
     je .is_neg_inf
 
-    ; The general case.  dtoa_shortest computes the shortest decimal that
-    ; reads back as this double directly, in one pass over a table of powers
-    ; of five -- where this used to search "%.1e" through "%.17e", twice each,
-    ; with a strtod after every attempt to see whether it round-tripped.  That
-    ; search cost up to 34 snprintf and 34 strtod calls and was linear in the
-    ; digit count; this is flat, as CPython's dtoa is.
+    ; The general case.  dtoa_shortest computes the shortest round-trip
+    ; decimal for this double directly in one pass over a table of powers of
+    ; five (matching CPython's dtoa).
     ;
     ; Zero is rendered here rather than there: the shortest-decimal question is
     ; about the gap to the neighbouring doubles, and zero has no meaningful
@@ -407,12 +407,8 @@ DEF_FUNC float_format_spec, FS_FRAME
 .ffs_have_spec:
     ; Format using snprintf with appropriate format string
 
-    ; Each of the six letters has its own conversion.  The uppercase ones are
-    ; not cosmetic: C99's %F and %G spell a non-finite result INF and NAN,
-    ; which is the whole difference CPython draws between 'f' and 'F'.  'F'
-    ; used to share fmt_f, so format(float('inf'), 'F') was "inf"; 'G' had no
-    ; case at all and fell to the %g default, so format(1e20, 'G') was
-    ; "1e+20".  'E' was right by accident of already having fmt_E.
+    ; Each of the six letters has its own conversion: C99's %F/%G/%E spell
+    ; non-finite values INF/NAN and uppercase exponent E, matching CPython.
     movzx eax, byte [rbp - FS_TYPE]  ; type char
     cmp byte [rbp - FS_ALT], 0
     jne .ffs_alt_table
@@ -482,13 +478,9 @@ DEF_FUNC float_format_spec, FS_FRAME
     mov eax, 1                ; 1 xmm register
     call snprintf wrt ..plt
 
-    ; snprintf reports what it WOULD have written, and the buffer is 48
-    ; bytes: format(1e300, '.2f') needs 305 and used to come back truncated
-    ; at 46 digits, with the fractional part it was asked for missing
-    ; entirely, and format(1e16, '.30f') was one zero short.  Anything that
-    ; does not fit is rendered again into a heap buffer of the size snprintf
-    ; just named.  The stack path is untouched, which is every ordinary
-    ; magnitude and every repr.
+    ; snprintf returns the full required length; when a large result (such as
+    ; format(1e300, '.2f')) exceeds the 48-byte stack buffer, re-render into a
+    ; heap buffer of that exact size.
     cmp eax, FS_BUFSZ
     jae .ffs_needs_heap
 
@@ -528,10 +520,8 @@ END_FUNC float_format_spec
 ;;   hash(float(n)) == hash(n)
 ;; For non-integer floats, returns a hash derived from the raw bits.
 ;; ============================================================================
-;; _Py_HashDouble, exactly.  The old code returned the truncated integer for
-;; an integral float and an xor of the raw bits otherwise, so hash(1.5) bore
-;; no relation to CPython's and hash(2**61) != hash(float(2**61)) -- an int
-;; and an equal float landed in different dict slots.
+;; Matches CPython's _Py_HashDouble so hash(float(n)) == hash(n) for all
+;; equal int/float pairs (including values >= 2**61).
 FH_EXP   equ 8
 FH_M     equ 16
 FH_FRAME equ 40            ; + 3 pushes = 64, 16-aligned
@@ -774,10 +764,8 @@ END_FUNC float_bool
 ;; float_binop_accepts(rdi = payload, esi = tag) -> eax = 1 when this operand
 ;; is one float arithmetic can consume: a float or an int in any of its shapes.
 ;;
-;; The single definition of what float arithmetic accepts.  It used to be
-;; written out twice inside float_compare and a third time, differently, as
-;; binop_is_number in src/opcodes/arith.asm; the point of naming it is that a
-;; fourth copy cannot now drift from the others.
+;; Single definition of the operand types accepted by float arithmetic and
+;; comparison slots.
 ;; ============================================================================
 DEF_FUNC_BARE float_binop_accepts
     cmp esi, TAG_FLOAT
@@ -1103,23 +1091,11 @@ END_FUNC float_pos
 ;; ============================================================================
 ;; float_pow(rdi = left Value, rsi = right Value) -> rax = float/complex Value or 0
 ;;
-;; CPython's float_pow, followed clause by clause, because the answers this
-;; has to give are almost all special cases and none of them fall out of a
-;; general formula.  What used to be here was x**y = 2**(y*log2(x)) on the
-;; x87, plus fast paths for 0.5 and 2.0 and repeated squaring for an integral
-;; exponent, and it got every one of the IEEE corners wrong:
-;;
-;;   0.0 ** -1        inf, where CPython raises ZeroDivisionError
-;;   (-7.5) ** 2.5    nan -- fyl2x's invalid-operation result, handed back
-;;                    unexamined -- where CPython promotes to complex
-;;   (-1.0) ** inf    nan, where the answer is 1.0
-;;   1.0 ** nan       nan, where the answer is 1.0
-;;   0.0 ** inf       nan, where the answer is 0.0
-;;   2 ** -1074       0.0, because 1/base**1074 overflows on the way
-;;   2.0 ** 10000     inf, where CPython raises OverflowError
-;;
-;; libm's pow is the one that is specified for all of them (C99 Annex F), so
-;; the guards below are only the cases CPython settles before calling it.
+;; Follows CPython's float_pow clause by clause for IEEE 754 and Python edge
+;; cases (e.g. 0.0**-1 -> ZeroDivisionError, negative base with non-integer
+;; exponent -> complex, (-1.0)**inf == 1.0, 1.0**nan == 1.0, 0.0**inf == 0.0,
+;; overflow -> OverflowError), delegating the general case to libm's pow
+;; (C99 Annex F).
 ;; Fails: 0?
 ;; ============================================================================
 FP_LEFT   equ 8             ; iv
@@ -1746,10 +1722,8 @@ END_FUNC float_parse_exp10
 ;; float_int(rdi = self Value) -> SmallInt or GMP int
 ;; Convert float to int by truncation.
 ;;
-;; A Value, as every other nb_ slot takes: an immediate, or a subclass
-;; instance whose double sits inline at the base's offset.  It used to take
-;; raw double bits, which every caller had to know and which made it the one
-;; slot a generic thunk could not call.
+;; Takes a packed Value like every other nb_ slot: either a TAG_FLOAT
+;; immediate or a float subclass instance with an inline double at value.
 ;; Fails: 0
 ;; ============================================================================
 DEF_FUNC float_int
@@ -1845,9 +1819,7 @@ DEF_FUNC float_compare, FC_FRAME
     V_UNPACK rsi, r8            ; right Value -> (payload, tag)
     ; rdi=left, rsi=right, edx=op, ecx=left_tag, r8d=right_tag
     ;
-    ; Both operands must be numeric.  The whitelist lives in
-    ; float_binop_accepts, which the arithmetic slots share; comparison used to
-    ; carry its own two copies of it.
+    ; Both operands must be numeric (shared predicate with float arithmetic).
     ; Everything the code below still needs goes to the frame first: the calls
     ; clobber every caller-saved register, and ecx (the left tag) and r8d (the
     ; right tag) are both read again after this block.

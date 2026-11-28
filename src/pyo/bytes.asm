@@ -367,11 +367,8 @@ DEF_FUNC bytes_contains, BCN_FRAME
 
     mov rbx, rdi               ; bytes obj
 
-    ; An int (or bool) searches for a single byte; a bytes searches for a
-    ; subsequence.  The operand used to go straight to int_to_i64, which
-    ; reads PyIntObject.compact unconditionally -- so 1.5 in b"ab" read raw
-    ; f64 bits as an address -- and the subsequence form was missing
-    ; entirely, so b"a" in b"xaby" was False.
+    ; An int (or bool) searches for a single byte; a bytes-like object searches
+    ; for a subsequence.  Validate tag/type before converting to int64.
     cmp edx, TAG_SMALLINT
     je .bc_immediate
     cmp edx, TAG_PTR
@@ -519,11 +516,8 @@ DEF_FUNC bytearray_repr, 8            ; 1 push, so rsp is 16-aligned
 END_FUNC bytearray_repr
 
 ;; bytes_repr_impl(rdi=data, rsi=len, edx=is_bytearray) -> rax = PyStrObject*, edx = TAG_PTR
-;; The render buffer is on the HEAP and sized from the input.  It used to be
-;; 1024 bytes of stack with a `if outpos >= 1000: stop` in the loop, so any
-;; object whose repr ran past that was silently cut short -- and a cut repr
-;; still carries its closing quote, so it looks well-formed.  bytes(range(256))
-;; needs 5883 characters and got 1001 of them.
+;; The render buffer is heap-allocated and sized from the input length so long
+;; bytes/bytearray reprs are never truncated.
 ;;
 ;; Four output bytes per input byte is the worst any byte can do (\xHH), and
 ;; the wrapper is at most `bytearray(b'` plus `')` plus the NUL, so 4n + 32
@@ -751,13 +745,8 @@ END_FUNC bytes_repr_impl
 ;; Attribute lookup for bytes: handles decode, hex, etc.
 ;; ============================================================================
 DEF_FUNC bytes_getattr
-    ; Nothing of its own.  There used to be a "decode" arm here that answered
-    ; the UNBOUND builtin -- no self attached -- and it ran ahead of the
-    ; tp_dict entry that decode has had since methods_init registered it.  A
-    ; direct `b.decode()` went through LOAD_METHOD and found the dict; `m =
-    ; b.decode` went through LOAD_ATTR and found this, so `m()` read whatever
-    ; args[0] happened to be as the bytes object.  Every shape that reaches a
-    ; builtin through a bound method did the same: `b.decode(*args)` too.
+    ; All methods live in bytes_type.tp_dict so both bound (`m = b.decode`) and
+    ; direct (`b.decode()`) lookups go through standard descriptor binding.
     RET_NULL
     leave
     V_PACK rax, rdx             ; return one Value
@@ -944,10 +933,9 @@ DEF_FUNC bytes_like_ptr_len, 8            ; 1 push, so rsp is 16-aligned
     lea rax, [rel bytearray_empty_data]
     jmp .bpl_yes
 .bpl_memoryview:
-    ; release() zeroes mv_buf and leaves mv_len alone, so a released view
-    ; would hand back a NULL pointer with the old length -- and every caller
-    ; here reads through it.  It is not bytes-like any more; the callers that
-    ; should raise instead of declining call memoryview_check first.
+    ; release() zeroes mv_buf and leaves mv_len alone, so reject a released view
+    ; here before any caller dereferences mv_buf (callers that should raise
+    ; instead of declining check memoryview_check first).
     mov rax, [rdi + PyMemoryViewObject.mv_buf]
     cmp rax, MV_RELEASED
     je .bpl_no
@@ -1468,12 +1456,8 @@ BM_ORIG  equ 24             ; the caller's own args, to tell a copy from it
 BM_FRAME equ 32             ; + 2 pushes = 48, 16-aligned
 
 DEF_FUNC bytes_mod, BM_FRAME
-    ; The right operand stays a Value.  It used to be V_UNPACK'd here and the
-    ; raw payload handed to str_mod -- which is itself an nb_remainder slot and
-    ; unpacks its arguments again.  For `b"%d" % 5` the bare 5 has a zero
-    ; high16, so the second unpack read it as a pointer and dereferenced
-    ; address 0x5.  A heap int survived by luck, a pointer being its own Value,
-    ; which is why tests/cpython/test_int.py:843 never caught it.
+    ; Keep the right operand as a packed Value: str_mod is itself an
+    ; nb_remainder slot and unpacks its own arguments.
     mov [rbp-BM_ARGS], rsi      ; args, still a Value
     V_TEST_PTR rdi, rax         ; ja == not a pointer, so not bytes either
     ja .bm_decline
@@ -1944,11 +1928,9 @@ global bytes_type_call
 ;; byteslike_source(rdi = args, rsi = nargs, rdx = name cstr)
 ;;   -> rax = ap_malloc'd buffer (0 when empty), rdx = length
 ;;
-;; The raw bytes a bytes() or bytearray() call asks for, gathered before
-;; anything is allocated.  CPython accepts no argument, a count, another
-;; bytes-like, or any iterable of ints; the constructors here used to accept
-;; a bytes object and nothing else, which is what stopped _collections_abc
-;; at `type(iter(bytearray()))` and with it every module behind it.
+;; Gather the raw bytes requested by bytes() or bytearray() before allocating
+;; the object: accepts no argument, a count, another bytes-like object, or any
+;; iterable of ints.
 ;;
 ;; The buffer is over-allocated by 8 so bytes objects can zero-terminate.
 ;; ============================================================================
@@ -1960,12 +1942,8 @@ global bytes_type_call
 ;;                                    -3 its __index__ raised: that exception
 ;;                                       is pending and is the one to report
 ;;
-;; One item of the iterable handed to bytes() or bytearray().  It used to test
-;; V_IS_INT and nothing else, so only an int *immediate* was accepted: every
-;; heap PyIntObject -- which under INT_STRESS is every int at all, and
-;; otherwise any value past 2^50 -- was reported as "'int' object cannot be
-;; interpreted as an integer".  Nothing caught it because `make INT_STRESS=1`
-;; silently relinked the unstressed binary.
+;; Validate one item from an iterable passed to bytes() or bytearray(),
+;; accepting SmallInt immediates, heap PyIntObjects, and __index__.
 ;;
 ;; __index__ is honoured because CPython honours it here: bytes([C()]) is b'A'
 ;; when C.__index__ returns 65.  A value too wide for int64 is out of range
@@ -2331,11 +2309,9 @@ extern str_set_length
     jmp .bls_copy
 
 .bls_copy_view:
-    ; A memoryview used to fall through to the iterable path, which takes one
-    ; byte per ITEM -- so bytes(m.cast('I')) was "bytes must be in range(0,
-    ; 256)" for a view whose items are four bytes wide, and a strided view
-    ; has no contiguous run to read at all.  memoryview_as_bytes answers
-    ; both: it lays the items out end to end, which is what bytes() means.
+    ; Materialize memoryviews via memoryview_as_bytes rather than the iterable
+    ; path so multi-byte item formats (e.g. cast('I')) and non-contiguous
+    ; strides lay out raw bytes end to end as bytes() requires.
     extern memoryview_as_bytes
     call memoryview_as_bytes
     ERR_NULL .bls_fail          ; a released view
@@ -2578,11 +2554,8 @@ extern str_set_length
     call set_type_error_counted
     jmp .bls_fail
 .bls_bad_type:
-    ; Reached both when the argument is the wrong TYPE and when materialising
-    ; it RAISED -- list_type_call answers 0 for either.  Substituting "cannot
-    ; convert 'map' object to bytes" over a pending exception threw the real
-    ; one away: a generator or a map that raises part way through reported a
-    ; type error, which is exactly the shape str.join was fixed for.
+    ; list_type_call returns 0 both on type mismatch and when iterating raised;
+    ; propagate any pending exception instead of masking it with a TypeError.
     cmp qword [gs:ThreadState.current_exception], 0
     jne .bls_propagate
     mov rdi, [rbp - BLS_ARGS]

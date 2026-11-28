@@ -1,10 +1,6 @@
 ; pyo/uniontype.asm - types.UnionType: `int | None` as an object
 ;
-; Split out of pyo/descriptors.asm, which was over the 100k cap that
-; src/compiler/lint.py holds hand-written files to.  This is a seam the file
-; already had: the union is a type of its own, reached only through nb_or, and
-; it shares nothing with the descriptors around it but the tables that name
-; its slots.
+; Implements types.UnionType, entered through type's nb_or slot.
 
 %include "macros.inc"
 %include "object.inc"
@@ -55,12 +51,9 @@ DEF_FUNC union_type_or, UTO_FRAME
     test eax, eax
     jz .uto_notimpl
 
-    ; Collect the members.  This used to be a bare tuple_new(2) holding the two
-    ; operands, so int | str | float nested as ((int|str), float): __args__ was
-    ; not flat, and union_richcompare -- which compares the two arg tuples as
-    ; sets -- read the inner union as one opaque member and answered False for
-    ; (int|str|float) == (float|str|int).  The repr hid it, because a member
-    ; that is not a type is printed with obj_repr, which re-enters union_repr.
+    ; Flatten and deduplicate the members into __args__ so `int | str | float`
+    ; produces a flat tuple rather than nested unions, and union_richcompare
+    ; treats `(int|str|float) == (float|str|int)` as equal.
     extern list_new
     xor edi, edi
     call list_new
@@ -335,10 +328,6 @@ END_FUNC union_repr
 ;; ============================================================================
 ;; union_hash(rdi = PyGenericAliasObject*) -> rax = hash
 ;; union_richcompare(rdi = left, rsi = right, edx = op) -> Value
-;;
-;; `hash(int | str)` used to raise: builtin_hash_fn raises when tp_hash is 0,
-;; and copyreg.py hashes `type(int | str)` two lines after the complex one, so
-;; the whole module -- and everything that imports it -- stopped there.
 ;;
 ;; CPython hashes a union as `hash(frozenset(args))` and compares them as
 ;; frozensets.  frozenset_type.tp_hash is 0 here, so instead the args are

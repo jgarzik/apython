@@ -4,11 +4,9 @@
 ; latin-1 -- the UTF-8 validator underneath them, and the UnicodeDecodeError
 ; that reports a failure the way CPython words it.
 ;
-; Split out of pyo/bytes.asm when that file reached the 100k cap.  The seam is
-; a real one: nothing here is reached except through decode, and nothing here
-; touches the bytes object except to read its data.  What stayed behind is
-; bytes ITSELF -- the type, the sequence protocol, repr, comparison, the `%`
-; operator and the constructors.
+; Companion to pyo/bytes.asm, which owns the bytes type, sequence protocol,
+; repr, comparison, `%` formatting, and constructors.  Nothing here is reached
+; except through decode.
 ;
 ; The invariant the whole file is built on: bytes_utf8_check answers WHERE the
 ; first malformed byte is and WHY, in CPython's three words, and every error
@@ -99,9 +97,8 @@ END_FUNC bytes_check_errors_type
 ;;   to its own error exit.
 ;;
 ;; "'utf-8' codec can't decode byte 0xff in position 3: invalid start byte" --
-;; CPython's wording, built here because str() of a UnicodeDecodeError does
-;; not render its fields (once in the old bug list).  Without the text the exception says
-;; nothing about which byte or where.
+;; CPython's wording, built directly here so str() of the exception reports the
+;; offending byte and position.
 ;; ============================================================================
 BRD_POS   equ 8
 BRD_SPAN  equ 16
@@ -421,12 +418,9 @@ DEF_FUNC_BARE bytes_utf8_check
     ; high bit turns up the block is abandoned and the byte ladder below
     ; resumes at the same index, so nothing about the multi-byte cases moves.
     ;
-    ; pmovmskb collects the high bit of each byte, so the vector arm needs no
-    ; mask constant at all.  That matters more than the width does: the 8-byte
-    ; arm's constant cannot be hoisted out of .buc_loop, because the 3-byte
-    ; arms below spend r11 on their own bounds -- so a long ASCII run used to
-    ; re-execute a ten-byte movabs after every multi-byte character.  Now that
-    ; happens only on the way out of the vector arm.
+    ; pmovmskb collects the high bit of each byte without needing a mask
+    ; constant (unlike the 8-byte word arm, whose mask cannot stay hoisted in
+    ; r11 across the 3-byte UTF-8 branches below).
 .buc_ascii_vec:
     lea r8, [rcx + 16]
     cmp r8, rsi
@@ -618,9 +612,8 @@ DEF_FUNC _bytes_decode_impl, BD_FRAME
     mov rax, [rdi + 16]
     mov [rbp - BD_ERRORS], rax
 .bd_no_errors:
-    ; Checked here rather than on the error path.  It used to be validated
-    ; only once a malformation had been found, so a clean decode never looked
-    ; at it and b"ab".decode("utf-8", 5) answered 'ab' where CPython raises.
+    ; Validate the errors argument upfront (even on valid input that never
+    ; hits an error handler), matching CPython.
     push rdi
     sub rsp, 8
     mov rdi, [rbp - BD_ERRORS]

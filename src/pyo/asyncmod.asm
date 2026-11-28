@@ -189,7 +189,7 @@ DEF_FUNC asyncio_sleep_func, 8            ; 1 pushes, so rsp is 16-aligned
     ; Allocate SleepAwaitable
     mov edi, SleepAwaitable_size
     lea rsi, [rel sleep_awaitable_type]
-    call gc_alloc               ; sets ob_refcnt and ob_type
+    call gc_alloc               ; sets ob_ref_local=1, ob_tid, and ob_type
     mov [rax + SleepAwaitable.delay_ns], rbx
     mov dword [rax + SleepAwaitable.yielded], 0
     ; gc_track only once the fields are written, for the reason code_new
@@ -310,7 +310,7 @@ DEF_FUNC asyncio_wait_fd_func, 40           ; + 1 push = 48, 16-aligned
 
     mov edi, IOWaitAwaitable_size
     lea rsi, [rel io_wait_awaitable_type]
-    call gc_alloc               ; sets ob_refcnt and ob_type
+    call gc_alloc               ; sets ob_ref_local=1, ob_tid, and ob_type
     mov [rax + IOWaitAwaitable.fd_events], rbx
     mov dword [rax + IOWaitAwaitable.yielded], 0
     push rax
@@ -435,7 +435,7 @@ DEF_FUNC asyncio_wait_for_func, WF_FRAME
     ; Allocate WaitForAwaitable
     mov edi, WaitForAwaitable_size
     lea rsi, [rel wait_for_awaitable_type]
-    call gc_alloc               ; sets ob_refcnt and ob_type
+    call gc_alloc               ; sets ob_ref_local=1, ob_tid, and ob_type
     mov rcx, [rbp - WF_INNER]
     mov [rax + WaitForAwaitable.inner_task], rcx  ; transfer ownership (task_new ref)
     mov rcx, [rbp - WF_DELAY]
@@ -791,7 +791,7 @@ DEF_FUNC asyncio_gather_func, AGF_FRAME
 .ag_done:
     mov edi, GatherAwaitable_size
     lea rsi, [rel gather_awaitable_type]
-    call gc_alloc               ; sets ob_refcnt and ob_type
+    call gc_alloc               ; sets ob_ref_local=1, ob_tid, and ob_type
     test rax, rax
     jz .ag_failed
     mov [rax + GatherAwaitable.ga_tasks], rbx   ; takes over the array

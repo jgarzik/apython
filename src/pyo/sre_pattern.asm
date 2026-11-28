@@ -228,9 +228,8 @@ END_FUNC sre_pattern_do_match
 ;; sp_arg_i64(rdi: argument Value) -> rax: int64
 ;; Fails: -1
 ;;
-;; pos/endpos arguments used to be read straight out of the payload word,
-;; which is only correct while every integer is a SmallInt.  Normalize here
-;; so bool, compact heap ints, GMP ints and int subclasses all work.
+;; Normalizes pos/endpos integer arguments (SmallInt, bool, compact heap
+;; ints, GMP ints, and int subclasses) to int64.
 ;; Clobbers rax, rcx, rdx, rdi, rsi, r8-r11 like any call.
 ;; ============================================================================
 extern int_unwrap
@@ -744,11 +743,9 @@ DEF_FUNC sre_pattern_findall_method, FA_FRAME
     ; Append group(1) string.
     ; State marks[0:1] = group 1 in CPython convention.
     ;
-    ; A group that did not match is the empty string, not the whole match:
-    ; this used to fall through to .fa_no_groups when marks_size said the
-    ; group was never set, so re.findall('(a)?b', 'b') answered ['b'] where
-    ; CPython answers [''].  The marks now carry -1 for a hole, so the only
-    ; thing to guard is the array's own length.
+    ; An unmatched group yields '' (not the whole match, e.g.
+    ; re.findall('(a)?b', 'b') == ['']).  Unset marks hold -1, so guard
+    ; marks_size against the group index.
     lea rdi, [rbp - FA_STATE]
     mov rax, [rdi + SRE_State.marks]
     mov rsi, -1
@@ -1013,7 +1010,7 @@ DEF_FUNC sre_pattern_sub_method, SUB_FRAME
     ; A string replacement is a template, not a literal: \1, \g<name> and the
     ; escapes all mean something.  It is parsed once here, as CPython's
     ; _compile_template is, rather than per match.  A template that names no
-    ; group collapses to a single literal, and that keeps the old fast path --
+    ; group collapses to a single literal, keeping the literal fast path so
     ; no match object is built for it.
     mov qword [rbp - SUB_TMPL], 0
     mov qword [rbp - SUB_LITERAL], 0
@@ -1123,7 +1120,7 @@ DEF_FUNC sre_pattern_sub_method, SUB_FRAME
     mov r12, [rdi + SRE_State.str_start]  ; match start (char index)
     mov r13, [rdi + SRE_State.str_pos]    ; match end (char index)
 
-    ; Append unmatched text before this match
+    ; Append unmatched text preceding the match
     mov rax, [rbp - SUB_LASTEND]
     cmp rax, r12
     jge .sub_no_prefix
@@ -1613,7 +1610,7 @@ DEF_FUNC sre_pattern_subn_method, SN_FRAME
     ; A string replacement is a template, not a literal: \1, \g<name> and the
     ; escapes all mean something.  It is parsed once here, as CPython's
     ; _compile_template is, rather than per match.  A template that names no
-    ; group collapses to a single literal, and that keeps the old fast path --
+    ; group collapses to a single literal, keeping the literal fast path so
     ; no match object is built for it.
     mov qword [rbp - SN_TMPL], 0
     mov qword [rbp - SN_LITERAL], 0
@@ -2201,10 +2198,9 @@ DEF_FUNC sre_pattern_split_method, SP_FRAME
     mov r12, [rdi + SRE_State.str_start]
     mov r13, [rdi + SRE_State.str_pos]
 
-    ; An empty match at the position the last one ended used to be skipped
-    ; outright, which dropped re.split('x*', 'abc')'s leading ''.  must_advance
-    ; is what keeps that from looping now, so the skip is not needed and was
-    ; only ever wrong.
+    ; Do not skip an empty match at the previous match's end (e.g.
+    ; re.split('x*', 'abc') keeps its leading ''); must_advance prevents
+    ; infinite looping.
 
     ; Append text before match using sre_substr_from_state
     lea rdi, [rbp - SP_STATE]

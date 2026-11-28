@@ -4,12 +4,9 @@
 ; SUBSCR, plus sa_try_specialize, which decides whether a STORE_ATTR site
 ; earns opcode 240.
 ;
-; Split out of load.asm along the seam that file still carried from the
-; concatenation it was made by, because load.asm had reached lint's 100k cap
-; for a hand-written file and no fix to any handler in it could be written at
-; all.  The loads, the attribute protocol they share and the stack shuffles
-; stay there; nothing here calls one of its file-local helpers except
-; unbound_local_raise, which op_delete_fast needs and which is now global.
+; Companion to load.asm (which owns loads, the shared attribute protocol, and
+; stack shuffles).  The only cross-file helper called here is global
+; unbound_local_raise (used by op_delete_fast).
 ;
 ; Register convention (callee-saved, preserved across handlers):
 ;   rbx = bytecode instruction pointer (current position in co_code[])
@@ -470,8 +467,7 @@ END_FUNC op_delete_deref
 ;; ============================================================================
 DEF_FUNC_BARE op_delete_fast
     mov rdi, [r12 + PyFrame.localsplus + rcx*8]       ; old value
-    ; Deleting a local that was never bound is an UnboundLocalError, not a
-    ; no-op: `def f(): del y; y = 1` used to succeed silently.
+    ; Deleting an unbound local raises UnboundLocalError.
     test rdi, rdi
     jz .dfa_unbound
     mov qword [r12 + PyFrame.localsplus + rcx*8], 0
@@ -669,14 +665,9 @@ DEF_FUNC op_delete_attr, DA_FRAME
     jmp eval_exception_unwind
 
 .da_error:
-    ; The object is NOT released here, and this is the whole shape of the bug
-    ; that used to live at this label.  VPOP_VAL only moved r13; the slot
-    ; still holds the pointer, and eval_exception_unwind restores r13 from
-    ; PyFrame.disp_sp -- what DISPATCH published BEFORE the pop -- and releases
-    ; everything above the handler's depth.  Decref'ing here as well freed it
-    ; while the unwinder was still holding it, and `del range(i).start` in a
-    ; loop corrupted the heap.  op_store_attr's .sa_no_setattr, which is the
-    ; same branch of the same question, has always got this right.
+    ; Do not release the object here: VPOP_VAL only moved r13, and
+    ; eval_exception_unwind restores r13 from PyFrame.disp_sp (published prior
+    ; to the pop) and releases the operand on the value stack.
     RAISE exc_AttributeError_type, "cannot delete attribute"
 END_FUNC op_delete_attr
 
@@ -724,12 +715,8 @@ DEF_FUNC op_delete_subscr, DS_FRAME
     mov rsi, [rbp - DS_OTAG]
     DECREF_VAL rdi, rsi
 
-    ; Most of the tree's mp_ass_subscript implementations raise and never come
-    ; back, which is why this used to discard the answer.  array's reports
-    ; failure the other way -- SET_EXC and -1 -- and discarding that meant a
-    ; refused delete simply did not happen, with the exception left pending to
-    ; surface at whatever opcode ran next: `del a[99]` printed nothing at all
-    ; and an IndexError arrived from somewhere else later.
+    ; Check return value: mp_ass_subscript implementations such as array report
+    ; failure via SET_EXC and -1 rather than jumping directly to unwind.
     cmp qword [rbp - DS_RET], 0
     jl .ds_raised
 
@@ -766,9 +753,8 @@ END_FUNC op_delete_subscr
 ;; The key comparison is the one that matters most.  dict_set keeps the FIRST
 ;; writer's key object, so an attribute created under a name that is not the
 ;; interned constant -- setattr(o, "".join(...), 1) -- can never satisfy the
-;; handler's pointer guard.  Refusing to install here is what stops such a site
-;; specializing and deopting on every execution for ever, which is the shape
-;; the old bug list recorded on the load side.
+;; handler's pointer guard.  Refusing to install here prevents such a site from
+;; specializing and deopting on every execution.
 ;;
 ;; A type whose version is zero is never cached.  That is a static type, and
 ;; its instances have no instance dict to write into.
@@ -777,15 +763,10 @@ STS_IP  equ 8
 STS_VER equ 16
 STS_FRAME equ 24                    ; 24 + 3 pushes keeps rsp 16-aligned
 
-; The fourth CACHE word is a backoff counter, and it is what stops a site
-; that can never hit from rewriting its own instruction stream forever.  A
-; STORE_ATTR inside an __init__ is exactly that site: the handler's second
-; guard wants the cached dense index to be inside dk_nentries, and the object
-; being constructed has an empty instance dict or none at all, so the cache
-; misses on the very store that installed it.  Before this, every constructed
-; object cost two writes into the bytecode buffer -- specialize, deopt,
-; specialize -- for a cache that was never once going to answer.  CPython
-; spells the same idea ADAPTIVE_BACKOFF_*.
+; The fourth CACHE word is a backoff counter (cf. CPython's ADAPTIVE_BACKOFF_*)
+; preventing sites that cannot hit -- such as STORE_ATTR in __init__ on fresh
+; empty instance dicts, where guard 2 always misses -- from thrashing
+; specialize/deopt writes into the bytecode buffer on every construction.
 STS_BACKOFF equ 6                   ; CACHE[+6], a word; +0 and +4 are in use
 STS_BACKOFF_N equ 63                ; executions to skip after a deopt
 
@@ -821,13 +802,9 @@ DEF_FUNC_LOCAL sa_try_specialize, STS_FRAME
     jz .sts_out
     mov [rbp - STS_VER], ecx
 
-    ; And nothing in the MRO able to outrank the instance dict FOR THIS NAME.
-    ; That used to be asked as TYPE_FLAG_MRO_HAS_DATA_DESCR, which is
-    ; per-CLASS: one @property anywhere in the MRO refused STORE_ATTR_INSTANCE
-    ; for every other attribute of the class and of every subclass, so an
-    ; ordinary object with one computed field ran the generic handler for all
-    ; of its plain writes.  The load side asks per name a few hundred lines
-    ; above; the store side is the same question with the same answer.
+    ; Check per-name that nothing in the MRO can outrank the instance dict
+    ; (rather than blocking the whole class on TYPE_FLAG_MRO_HAS_DATA_DESCR),
+    ; matching the load side.
     ;
     ; A __slots__ member descriptor is a data descriptor too, and refusing it
     ; here is what keeps the handler -- which writes into the instance dict --

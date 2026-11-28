@@ -1,15 +1,8 @@
 ; super.asm - the super type
 ;
-; `super` used to be a name with nothing behind it: a 27-quadword table whose
-; only filled slots were tp_name and tp_basicsize, and whose ob_type was
-; ITSELF -- so calling it found no tp_call on its metatype and raised "object
-; is not callable".  It existed only because LOAD_SUPER_ATTR needs the name to
-; be loadable; the opcode popped that value, discarded it, and did the MRO
-; walk itself.  `super().m()` therefore worked and `s = super()` did not, and
-; neither did storing one, passing one, or reaching one through getattr.
-;
-; This is the real type.  The lookup is shared with the opcode rather than
-; written twice: super_check computes __self_class__, super_find walks the
+; Implements the `super` type (callable, storable, and reachable via getattr).
+; The lookup is shared with LOAD_SUPER_ATTR rather than duplicated:
+; super_check computes __self_class__, super_find walks the MRO, and
 ; MRO, and super_lookup applies the descriptor protocol to what it finds.
 ; LOAD_SUPER_ATTR's attribute form is a call to super_lookup; its method form
 ; keeps arms of its own, because it pushes two values and leaves a function
@@ -173,12 +166,9 @@ END_FUNC super_no_attribute
 ;; which is what makes super() work through a proxy that forwards attribute
 ;; access.  Anything else is a TypeError, worded as CPython words it.
 ;;
-;; Only the first two were asked, so every shape that does not compile to
-;; LOAD_SUPER_ATTR refused a proxy outright: `s = super(C, p)` then `s.f()`,
-;; `getattr(super(C, p), "f")`, and a super object passed anywhere.  The opcode
-;; handler asks all three, which is why test_descr.test_proxy_super passed --
-;; it happens to use the one shape that specialises -- and why the old bug list read the
-;; difference as position-dependent.
+;; Asking all three cases here matches LOAD_SUPER_ATTR, so proxy objects work
+;; both in specialized `super().f()` calls and with standalone `super(C, p)`
+;; objects.
 ;;
 ;; The third answer is the one place the result is owned: obj_declared_class
 ;; composes it, and it may be a property's fresh object with no other
@@ -708,7 +698,7 @@ DEF_FUNC super_construct, SN_FRAME
 .sn_alloc:
     mov edi, PySuperObject_size
     lea rsi, [rel super_type]
-    call gc_alloc               ; ob_refcnt = 1, ob_type set
+    call gc_alloc               ; ob_ref_local = 1, ob_type set
     mov [rbp - SN_SELF], rax
     mov rcx, [rbp - SN_TYPE]
     mov [rax + PySuperObject.su_type], rcx
@@ -846,12 +836,9 @@ END_FUNC super_own_attr
 ;; super_getattr(rdi = the super object, rsi = the name)
 ;;   -> rax = payload, rdx = tag; (0, 0) for "not here, try the generic path"
 ;;
-;; The (payload, tag) worker behind super_getattr_value, which is the slot:
-;; tp_getattr answers a VALUE, and this was in the table until __self__ could
-;; be an immediate.  Every answer used to be a pointer, and a pointer is its
-;; own Value, so the mismatch was invisible -- until `super(int, 1).__self__`
-;; came back as the payload 1, which op_load_attr's V_UNPACK then read as a
-;; pointer to address 1.
+;; The (payload, tag) worker behind super_getattr_value (the tp_getattr slot).
+;; super_getattr_value packs the result into a Value because __self__ (and
+;; looked-up attributes) may be an immediate such as a SmallInt.
 ;;
 ;; The three attributes of its own answer first -- CPython keeps
 ;; them as members, and `s.__self__` must not be looked for in the MRO -- and

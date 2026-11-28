@@ -1,11 +1,8 @@
 ; pyo/instance_attr.asm - the attribute protocol for a heaptype instance
 ;
-; tp_getattr and tp_setattr for anything __build_class__ built: the
-; __getattribute__ hook, the descriptor and MRO resolution behind it, and the
-; store side.  Split out of class.asm, which keeps the metatype, the
-; constructor and the instance's lifecycle -- these are the part every
-; attribute access in a Python program goes through, and the part worth
-; reading on its own.
+; tp_getattr and tp_setattr for heaptype instances: the __getattribute__ hook,
+; descriptor and MRO resolution, and attribute storage (companion to class.asm,
+; which owns the metatype, construction, and instance lifecycle).
 ;
 ; type_refresh_attr_flags lives here too: it is the cold half of both hot
 ; checks, and it answers the same questions they ask.
@@ -64,11 +61,8 @@ section .text
 ;; instance_getattr(rdi = instance, rsi = name str) -> rax = Value, or 0
 ;;
 ;; tp_getattr for a heaptype instance, and the entry point of the whole
-;; attribute protocol -- which means `__getattribute__` first.  A class that
-;; defines one intercepts EVERY access, found or not: `c.x` runs it even when
-;; x is a plain class attribute.  It used to be ignored entirely, so the only
-;; time a user's ran was when the name was also missing and __getattr__ would
-;; have run anyway.
+;; attribute protocol -- checking `__getattribute__` first, since a class that
+;; defines one intercepts every access whether or not the attribute exists.
 ;;
 ;; object's own is the one every class inherits, and calling it would be an
 ;; infinite regress, so it is recognised and skipped -- and
@@ -142,10 +136,8 @@ DEF_FUNC instance_getattr, IGA_FRAME
     jmp .iga_default
 .iga_hook:
     mov rdi, [rdi + PyObject.ob_type]
-    ; One bit answers what used to be a full MRO walk with a dict lookup per
-    ; entry, on every attribute access -- 20-37% of the instructions in
-    ; attribute-heavy code, spent almost always to conclude that the
-    ; __getattribute__ found is object's own and there is nothing to run.
+    ; Fast-path bit check avoiding a full MRO walk on every attribute access
+    ; when __getattribute__ is object's default.
     ; See TYPE_FLAG_GETATTRIBUTE_OVERRIDDEN in object.inc for who maintains it.
     test qword [rdi + PyTypeObject.tp_flags], TYPE_FLAG_GETATTRIBUTE_OVERRIDDEN
     jz .iga_default
@@ -395,9 +387,9 @@ END_FUNC dict_has_data_descr
 ;; ============================================================================
 ;; type_bump_version(rdi = a type, or NULL) -> nothing
 ;;
-;; Give the type a version number nobody has held before, so that every cache
-;; guarding on the old one misses.  The version is the high 32 bits of
-;; tp_flags; see TYPE_VERSION_SHIFT in object.inc for why it lives there.
+;; Give the type a fresh version number so every inline cache guarding on its
+;; prior version misses.  The version is the high 32 bits of tp_flags; see
+;; TYPE_VERSION_SHIFT in object.inc for why it lives there.
 ;;
 ;; Zero is the "never cached" sentinel, so the counter skips it on wraparound
 ;; the way dk_version does.  Wrapping is not a correctness question either

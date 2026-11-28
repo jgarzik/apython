@@ -10,15 +10,15 @@
 ; tuple_type.tp_dict.  bool_type does exactly this one layer down: a static
 ; type whose tp_basicsize is its base's, with tp_base patched at init.
 ;
-;     +0   ob_refcnt   }
-;     +8   ob_type     }  PyTupleObject, read verbatim by tuple's code
-;     +16  ob_size     }  = n_in_sequence, NOT the field count
-;     +24  ob_hash     }
-;     +32  ob_item -> Value[n_in_sequence]
-;     +40  the named-only fields, one Value each
+;     +0   ob_ref_local/shared/tid/mutex (16 bytes) }
+;     +16  ob_type     }  PyTupleObject, read verbatim by tuple's code
+;     +24  ob_size     }  = n_in_sequence, NOT the field count
+;     +32  ob_hash     }
+;     +40  ob_item -> Value[n_in_sequence]
+;     +48  the named-only fields, one Value each
 ;
 ; ob_item is a separate allocation rather than inline storage, which is what
-; makes the tail safe: nothing tuple does can reach past the 40-byte header.
+; makes the tail safe: nothing tuple does can reach past the 48-byte header.
 ; That is the difference from str and bytes, whose subclasses need
 ; TP_DICT_AT_TAIL because their data IS inline.
 ;
@@ -361,7 +361,7 @@ DEF_FUNC_LOCAL ssr_append_cstr
     push rax
     push rax
     mov rdi, rbx
-    call obj_decref             ; the old accumulator
+    call obj_decref             ; previous accumulator
     mov rdi, r12
     call obj_decref             ; the piece
     pop rax
@@ -383,7 +383,7 @@ DEF_FUNC_LOCAL ssr_append_obj
     push rax
     push rax
     mov rdi, rbx
-    call obj_decref             ; the old accumulator
+    call obj_decref             ; previous accumulator
     mov rdi, r12
     call obj_decref             ; the piece
     pop rax

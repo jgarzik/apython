@@ -59,7 +59,7 @@ DEF_FUNC_BARE op_import_name
     jmp .do_import
 
 .decode_smallint:
-    ; rdx already holds the raw integer payload (no decoding needed for fat values)
+    ; rdx already holds the unpacked SmallInt integer payload
 
 .do_import:
     ; A relative import is resolved against the importing module's package
@@ -84,11 +84,8 @@ DEF_FUNC_BARE op_import_name
 .absolute:
     xor r15d, r15d
 .have_name:
-    ; The flag lives in r15, which the register convention leaves free for a
-    ; handler and which is callee-saved, so it survives import_module.  It
-    ; used to be a FIFTH push, and that is what misaligned this call -- and
-    ; with it every frame the imported module ran, since the misalignment
-    ; propagates down the whole nested interpreter stack.
+    ; Keep the ownership flag in callee-saved r15 (handler scratch) rather than
+    ; pushing a fifth stack slot, keeping rsp 16-byte aligned across import_module.
 
     ; import_module(name_str, fromlist, level)
     mov rdi, rax                ; name
