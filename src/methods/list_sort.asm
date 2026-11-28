@@ -1,27 +1,10 @@
 ; methods/list_sort.asm - list.sort()'s engine: timsort over Values
 ;
-; Split out of methods/list.asm, which kept everything AROUND the sort -- the
-; arity check, the keyword parsing, the key array, emptying the list so a
-; re-entrant mutation is caught, and putting it back.  What is here is the
-; sort itself, and it is a different algorithm from what was there.
-;
-; WHAT WAS THERE, AND WHY IT HAD TO GO
-;
-; A plain bottom-up merge sort: width = 1, 2, 4, ... merging every adjacent
-; pair regardless of the data.  An already-sorted list cost a full n log n
-; comparisons where timsort costs n - 1, and tests/run_list_bench.sh put the
-; three cases that shows -- sorted, reverse-sorted, and a list of hundred-item
-; runs -- at 0.05x, 0.07x and 0.05x of CPython.  Sixty-eight per cent of
-; everything lists lost was in this one function.
-;
-; It also ran on the OLD (payload, tag) representation: it allocated an
-; n x 16 buffer, unpacked every element into it, merged sixteen-byte elements,
-; V_PACKed BOTH OPERANDS OF EVERY COMPARISON, and packed the result back.  A
-; Value is one word.  The array the list already has is the array to sort.
-;
-; WHAT IS HERE
-;
-; Timsort, following CPython's Objects/listsort.txt:
+; methods/list.asm handles everything around the sort -- arity checking,
+; keyword parsing, the key array, temporarily emptying the list to detect
+; re-entrant mutation, and restoring it.  This file implements the sort itself
+; directly over the list's single-word Value array, following CPython's
+; Objects/listsort.txt:
 ;
 ;   - count_run finds the next ascending or strictly-descending run and
 ;     reverses a descending one in place.  The strictness is a stability
@@ -54,10 +37,8 @@
 ;
 ; Nothing here decides what a comparison MEANS.  The fallback comparator is
 ; obj_richcompare_bool with PY_LT, which is CPython's safe_object_compare and
-; is the only thing in the tree that knows about NotImplemented, reflected
-; operands and a raising __lt__.  The ladder that used to be inline here --
-; str, float, tp_richcompare, dunder, reflected -- was a hand-rolled subset of
-; it, and with a comparator chosen up front there is nothing left for it to do.
+; handles NotImplemented, reflected operands, and a raising __lt__ whenever a
+; specialized up-front comparator does not apply.
 
 %include "macros.inc"
 %include "object.inc"

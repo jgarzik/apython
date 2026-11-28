@@ -1,12 +1,9 @@
 ; builtins_func.asm - what a builtin FUNCTION is, beyond being called.
 ;
-; src/builtins.asm is the builtins themselves -- len, abs, sorted and the rest
-; -- and it reached the 100k cap lint.py enforces for a hand-written file.
-; What moved here is the other thing that file held: the PyBuiltinObject's own
-; machinery, which is about the callable rather than about any one builtin.
-; Its attributes (__name__, __qualname__, __module__, __self__, __get__), its
-; repr, its dealloc, the stamp that tells a type's method from a module's
-; function, and builtin_kind_of, which decides which of the two a name is.
+; Implements PyBuiltinObject's machinery beyond invocation: its attributes
+; (__name__, __qualname__, __module__, __self__, __get__), repr, dealloc, the
+; stamp distinguishing a type's method from a module's function, and
+; builtin_kind_of.
 ;
 ; They belong together because they all read the same three fields --
 ; func_name, func_owner and func_kind -- and because func_kind is what answers
@@ -172,11 +169,9 @@ DEF_FUNC builtin_func_getattr, 216      ; + 1 push = 224, 16-aligned
     leave
     ret
 .bfg_missing:
-    ; A module-level builtin is bound to its MODULE, which for everything here
-    ; is builtins: CPython's `len.__self__` is <module 'builtins'>, and its
-    ; meth_reduce reads it to decide between a bare name and a getattr pair.
-    ; The comment that used to sit here said CPython had no __self__ for one,
-    ; and it does.
+    ; A module-level builtin is bound to its module (builtins here): CPython's
+    ; `len.__self__` is <module 'builtins'>, which meth_reduce inspects to
+    ; choose between a bare name and a getattr pair.
     extern builtins_module_obj
     mov rax, [rel builtins_module_obj]
     test rax, rax
@@ -281,9 +276,9 @@ END_FUNC builtin_func_getattr
 ;; ============================================================================
 ;; bfg_get_builtin() -> rax = the shared `__get__` builtin, borrowed, or 0
 ;;
-;; One object for the process, bound to each descriptor on demand.  It used to
-;; live in builtin_func_type's tp_dict, which is exactly why it could not tell
-;; a descriptor from a plain function: a type dict is shared by every instance.
+;; One shared object for the process, bound to each descriptor on demand.
+;; Kept out of builtin_func_type's tp_dict because a type dict is shared by
+;; every instance and cannot distinguish a descriptor from a plain function.
 ;; ============================================================================
 DEF_FUNC_LOCAL bfg_get_builtin
     mov rax, [rel bfg_get_cached]
@@ -339,10 +334,9 @@ END_FUNC builtin_func_dealloc
 ;; objects>" or "<slot wrapper '__add__' of 'int' objects>", depending on
 ;; func_kind.
 ;;
-;; It used to INCREF func_name and hand it back verbatim, so repr(len) was
-;; 'len' and repr(int.bit_length) was 'bit_length'.  That is not cosmetic:
-;; the stdlib classifies a callable by reading its repr, and the three forms
-;; are three different CPython types.
+;; Formats the full CPython repr rather than returning bare func_name: the
+;; stdlib classifies callables by repr, and the three forms correspond to three
+;; distinct CPython types.
 ;; ============================================================================
 BFR_BUF   equ 264           ; the composed repr; two 80-char names plus text
 BFR_FRAME equ 280            ; + 1 push = 288, 16-aligned

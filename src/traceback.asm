@@ -1623,17 +1623,10 @@ END_FUNC tb_print_repeated
 ;; traceback_print_unraisable(rdi = exception, rsi = the object it came out
 ;;                            of, or 0)
 ;;
-;; What CPython's _PyErr_WriteUnraisableMsg prints: a line naming the object,
-;; then the exception's own report -- its traceback and its message, and
-;; nothing else.  It reaches for PyTraceBack_Print rather than the display
-;; routine an uncaught exception goes through, so a __cause__ or a __context__
-;; is not walked here even though the exception carries one.  A generator
-;; dropped inside a `finally` that raises has GeneratorExit as its context in
-;; both interpreters; only this report ever showed it.  A __del__ that raises and a cleanup in a
-;; dropped generator both reach it -- neither has a caller left to hand the
-;; exception to, and both used to print a single line that named the kind of
-;; failure and nothing else, so which object, which line and which exception
-;; were all lost.
+;; Prints CPython's _PyErr_WriteUnraisableMsg format: a header naming the
+;; object, followed by the exception's traceback and message (via
+;; PyTraceBack_Print, without walking __cause__/__context__).  Used for
+;; exceptions raised in __del__ and dropped-generator cleanups.
 ;;
 ;; The object is named by repr, and a repr can itself raise or recurse.  It is
 ;; called only when it is one of the shapes whose repr is a plain string --
@@ -1992,7 +1985,7 @@ END_FUNC traceback_print_unraisable_msg
 ;;
 ;; A list or a tuple is iterated; anything else is printed as its repr, which
 ;; is what CPython's _safe_string arrives at for the same case.  list and tuple
-;; share ob_size at +16 and ob_item at +32, so one loop serves both.
+;; share ob_size at +24 and ob_item at +40, so one loop serves both.
 ;; ============================================================================
 TPN_NOTES equ 8
 TPN_IDX   equ 16

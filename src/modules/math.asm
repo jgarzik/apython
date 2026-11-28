@@ -2873,12 +2873,11 @@ END_FUNC math_hypot
 ;;             triple-length arithmetic (CPython's tl_fma over an fma()) for as
 ;;             long as the running sum stays finite.
 ;;
-;; Everything else is `total = total + p * q`, so a Fraction stays a Fraction,
-;; a Decimal a Decimal and a complex a complex -- it used to be converted to a
-;; double, so sumprod of two Fractions answered a float.  And because the fast
-;; paths never come back, the float sum is the same double CPython's is:
-;; [0.1, 2, 3] . [0.1, 4, 5] is 0.010000000000000002 + 8 + 15, added as
-;; Python objects, not one compensated sum.
+;; Everything else uses `total = total + p * q`, so a Fraction stays a
+;; Fraction, a Decimal a Decimal and a complex a complex rather than coercing
+;; to float.  Because disabled fast paths stay disabled, mixed runs match
+;; CPython's exact object addition: [0.1, 2, 3] . [0.1, 4, 5] is
+;; 0.010000000000000002 + 8 + 15 rather than one compensated sum.
 ;; ============================================================================
 MSF_INT_EN  equ 1
 MSF_INT_USE equ 2

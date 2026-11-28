@@ -33,15 +33,10 @@ extern exc_TypeError_type
 ;; ============================================================================
 ;; dunder_name_obj(rdi = const char *literal) -> rax = PyStrObject*, borrowed
 ;;
-;; dunder_lookup used to build a fresh PyStrObject from its C string on every
-;; call and free it again: ap_strlen, ap_malloc, ap_memcpy, a code-point scan to
-;; set ob_length, a full string hash (the object being new, ob_hash was always
-;; cold), and ap_free.  That sat behind 27 direct call sites and 131 DUNDER_*
-;; macro uses -- every __add__, __iter__, __next__, __len__, __getitem__ and
-;; __enter__ fallback in the interpreter.
-;;
-;; The names are compile-time literals in .rodata, so the pointer is stable per
-;; call site and comparing pointers is enough to recognise one.  A miss interns
+;; Caches interned PyStrObject* singletons keyed by .rodata C-string literal
+;; address so dunder_lookup avoids allocating and hashing a fresh PyStrObject
+;; on every protocol call.  Because names are compile-time .rodata literals,
+;; pointer equality identifies a cached entry; a miss interns it on demand.
 ;; the string once and keeps it forever; the interned object then caches its own
 ;; ob_hash, so the dict probes stop rehashing too.  Two call sites that spell
 ;; the same name in different literals simply get two entries, and -- because
@@ -264,14 +259,9 @@ END_FUNC dunder_exists
 ;; dunder_lookup, started one entry further along the class's OWN MRO, so the
 ;; class's own definition is skipped and everything behind it is not.
 ;;
-;; __init_subclass__ is what needs this.  It used to be looked up on the
-;; LAYOUT base -- the widest of the bases -- which is not where Python says to
-;; look: `class D(Mixin, Base)` picked whichever of the two was wider, so a
-;; hook on the other one never ran.  unittest.TestCase is written that way,
-;; and 44 of CPython 3.12's own test modules ended on the AttributeError that
-;; followed.  Skipping the first entry is also what keeps the class from
-;; calling its own hook on itself: type_wrap_implicit_classmethods has
-;; already put one in its dict by the time this runs.
+;; Used for __init_subclass__: walks the new class's MRO starting past entry 0
+;; (rather than only the layout base) so mixin hooks run and a class never
+;; invokes its own __init_subclass__ on itself.
 ;; ============================================================================
 DLA_FRAME equ 16            ; + 4 pushes = 48, 16-aligned
 global dunder_lookup_after
@@ -338,22 +328,6 @@ END_FUNC dunder_lookup_after
 ;;     what that answers is called WITHOUT self
 ;;   - anything that is NOT a descriptor at all is called exactly as it
 ;;     stands, also WITHOUT self
-;;
-;; The three dunder_call_* used to prepend self unconditionally, so a dunder
-;; that is a DESCRIPTOR was never bound at all -- its __get__ never ran and
-;; the descriptor OBJECT was called instead.  For one with no __call__ that is
-;; a jump to a NULL tp_call: unittest.mock installs exactly this shape
-;; (MagicProxy, one per magic method), and every MagicMock test segfaulted.
-;;
-;; The third arm is the other half of the same mistake, and it stood for
-;; longer.  A dunder that is ALREADY BOUND -- `type("C", (), {"__len__":
-;; L.__len__})` -- is not a descriptor, so self was prepended to a callable
-;; that had one, and every slot reached through the protocol raised TypeError
-;; about arity while the SAME attribute read off the instance worked.  The
-;; worst of them did not raise: a generator's __next__ swallowed the extra
-;; argument and answered the ITERATOR at exhaustion instead of raising
-;; StopIteration, so a `for` over such an object never terminated.  That is
-;; how xml.etree.ElementTree.iterparse builds its iterator.
 ;;
 ;; The question is asked of the TYPE, not of the name: staticmethod(...) and
 ;; a plain callable instance come out right for the same reason a bound
@@ -473,20 +447,13 @@ DEF_FUNC dunder_lookup_special, DLS_FRAME
 END_FUNC dunder_lookup_special
 
 ;; ============================================================================
-;; dunder_call_1(PyObject *self, const char *name) -> (rax=payload, rdx=tag)
-;;
 ;; dunder_call_1(rdi = self, rsi = dunder name C string) -> rax = the result
 ;;   Value, or 0.  0 with NOTHING pending means the type has no such dunder;
 ;;   0 with an exception pending means it raised, or is there and cannot be
 ;;   called ("'int' object is not callable").
 ;; Fails: 0?
 ;;
-;; This said "(rax=payload, rdx=tag)" and had not for some time; the code
-;; already ended `V_PACK rax, rdx`.  A stale signature here is not cosmetic --
-;; V_PACK happened to leave the tag in rdx as well, so SIX callers grew a
-;; `test edx, edx` against a second return value nobody had promised, and they
-;; all broke the moment the pack went away.  dunder_call_2's docblock records
-;; the same trap costing a real str.translate bug.  0 in rax is the answer.
+;; Returns a single packed Value in rax (0 means absent or error).
 ;; ============================================================================
 DEF_FUNC dunder_call_1
     push rbx
@@ -500,15 +467,9 @@ DEF_FUNC dunder_call_1
     mov rdi, [rbx + PyObject.ob_type]
     ; rsi = name already set
     call dunder_lookup
-    ; Absent and "present but not callable" are different answers, and
-    ; V_TEST_PTR alone cannot tell them apart: a pointer is its own Value, so
-    ; NULL and every immediate fail that test together.  Routing both to
-    ; `.not_found` -- a NULL with no exception set -- made an int or a float
-    ; read as ABSENT, and each caller then reported its own idea of a missing
-    ; protocol: `__len__ = 5` became "slot wrapper failed without an
-    ; exception", and `__next__ = 5` became a clean StopIteration, so a `for`
-    ; over it was silently EMPTY where CPython raises.  NULL first, then the
-    ; immediates.
+    ; Distinguish absent (NULL) from present-but-uncallable (immediates/None):
+    ; V_TEST_PTR rejects both NULL and immediates, so test for NULL first so
+    ; non-callable immediates raise TypeError instead of reading as absent.
     test rax, rax
     jz .not_found
     V_TEST_PTR rax, r9
@@ -649,11 +610,7 @@ END_FUNC dunder_call_1
 ;; Look up dunder on self's type, call with (self, other).
 ;; rdi = self (heap ptr), rsi = other payload, rdx = dunder name, ecx = other_tag
 ;;
-;; One Value out, packed -- not the (payload, tag) pair this said for a long
-;; time after it stopped being true.  str.translate believed the comment and
-;; packed the answer a second time, which is a no-op for a pointer and shifts
-;; an int by V_INT_BIAS: a mapping that answered an ordinal reported
-;; "character mapping must be in range(0x110000)".
+;; Returns a single packed Value in rax (not a (payload, tag) pair).
 ;; ============================================================================
 DEF_FUNC dunder_call_2
     push rbx
@@ -669,15 +626,9 @@ DEF_FUNC dunder_call_2
     mov rdi, [rbx + PyObject.ob_type]
     mov rsi, rdx            ; name
     call dunder_lookup
-    ; Absent and "present but not callable" are different answers, and
-    ; V_TEST_PTR alone cannot tell them apart: a pointer is its own Value, so
-    ; NULL and every immediate fail that test together.  Routing both to
-    ; `.not_found` -- a NULL with no exception set -- made an int or a float
-    ; read as ABSENT, and each caller then reported its own idea of a missing
-    ; protocol: `__len__ = 5` became "slot wrapper failed without an
-    ; exception", and `__next__ = 5` became a clean StopIteration, so a `for`
-    ; over it was silently EMPTY where CPython raises.  NULL first, then the
-    ; immediates.
+    ; Distinguish absent (NULL) from present-but-uncallable (immediates/None):
+    ; V_TEST_PTR rejects both NULL and immediates, so test for NULL first so
+    ; non-callable immediates raise TypeError instead of reading as absent.
     test rax, rax
     jz .not_found
     V_TEST_PTR rax, r9
@@ -842,15 +793,13 @@ END_FUNC mapping_getitem_opt
 ;; dunder_call_3(PyObject *self, PyObject *arg1, PyObject *arg2, const char *name,
 ;;               int arg2_tag)
 ;;   -> rax = the result Value, or 0: with nothing pending the dunder is
-;;      absent, with an exception pending it raised or cannot be called.  As
-;;      in dunder_call_1: this said "(rax=payload, rdx=tag)" and did not mean
-;;      it.
+;;      absent, with an exception pending it raised or cannot be called.
 ;; Fails: 0?
 ;;
 ;; Look up dunder on self's type, call with (self, arg1, arg2).
 ;; rdi = self (heap), rsi = arg1 (heap), rdx = arg2, rcx = dunder name,
 ;; r8d = arg2 tag (use TAG_PTR if arg2 is always a heap ptr).
-;; Returns: result fat value (rax=payload, rdx=tag), or (0, TAG_NULL) if not found.
+;; Returns a single packed Value in rax (0 if absent or error).
 ;; ============================================================================
 DC3_BOUND equ 8             ; 1 when __get__ bound it and self is not an argument
 DC3_ARG2  equ 16            ; arg2 as a Value, packed before r15 is needed again
@@ -871,15 +820,9 @@ DEF_FUNC dunder_call_3, DC3_FRAME
     mov rdi, [rbx + PyObject.ob_type]
     mov rsi, rcx            ; name
     call dunder_lookup
-    ; Absent and "present but not callable" are different answers, and
-    ; V_TEST_PTR alone cannot tell them apart: a pointer is its own Value, so
-    ; NULL and every immediate fail that test together.  Routing both to
-    ; `.not_found` -- a NULL with no exception set -- made an int or a float
-    ; read as ABSENT, and each caller then reported its own idea of a missing
-    ; protocol: `__len__ = 5` became "slot wrapper failed without an
-    ; exception", and `__next__ = 5` became a clean StopIteration, so a `for`
-    ; over it was silently EMPTY where CPython raises.  NULL first, then the
-    ; immediates.
+    ; Distinguish absent (NULL) from present-but-uncallable (immediates/None):
+    ; V_TEST_PTR rejects both NULL and immediates, so test for NULL first so
+    ; non-callable immediates raise TypeError instead of reading as absent.
     test rax, rax
     jz .not_found
     V_TEST_PTR rax, r9

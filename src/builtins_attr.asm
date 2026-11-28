@@ -1,9 +1,7 @@
 ; builtins_attr.asm - getattr, hasattr, setattr, delattr, and object's
 ; generic forms of the last two
 ;
-; Split out of builtins_obj.asm, which reached lint's 100k cap for a
-; hand-written file when __setattr__ gained a slot and object.__setattr__
-; needed a second entry point that does not go through it.
+; Implements attribute builtins plus object's generic setattr/delattr.
 ;
 ; The pair that matters is builtin_setattr and object_generic_setattr.  They
 ; share a body and differ in one flag: the first dispatches through the type's
@@ -361,15 +359,14 @@ DEF_FUNC_LOCAL setattr_impl
 
     push rax                           ; save the store to call
     mov rdi, [rbx]                     ; args[0] payload (obj)
-    mov rsi, [rbx + 8]               ; args[1] payload (name, 16-byte stride)
-    mov rdx, [rbx + 16]               ; args[2] payload (value, 16-byte stride)
+    mov rsi, [rbx + 8]               ; args[1] Value (name, 8-byte stride)
+    mov rdx, [rbx + 16]               ; args[2] Value (value, 8-byte stride)
     pop rax                            ; restore tp_setattr
     DUNDER_EXC_SAVE [rbp - SETA_EXC]
     call rax
 
-    ; tp_setattr reports failure by leaving an exception pending, not in a
-    ; register, so a property setter that raised came back here as a success
-    ; and setattr() answered None.  Compared against entry, because
+    ; tp_setattr reports failure by leaving an exception pending rather than
+    ; in a return register.  Compare against the entry snapshot because
     ; current_exception is already set inside an except block.
     EXC_RAISED_SINCE [rbp - SETA_EXC], rcx, .setattr_raised
 

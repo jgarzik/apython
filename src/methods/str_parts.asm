@@ -754,17 +754,13 @@ END_FUNC str_method_splitlines
 ;; str_method_translate(args, nargs) -> a new string
 ;; args[0] = self, args[1] = the table
 ;;
-;; The table is anything subscriptable, not only a dict.  This used to hand
-;; whatever it was given straight to dict_get, with no type check: a list read
-;; its fields as a dict's and the interpreter segfaulted on
-;; `"abc".translate([None] * 200)`.  That is not a contrived call --
-;; re.escape() is `pattern.translate(_special_chars_map)`, and fnmatch builds
-;; every pattern through it.
+;; The table may be any subscriptable object, not only a dict (e.g. lists as
+;; used by re.escape() and fnmatch).
 ;;
-;; CPython's rule, which this now follows: look the ordinal up; a LookupError
-;; means leave the character alone -- that is what a short list and a str
-;; table both give -- None deletes it, an int is an ordinal and a str is
-;; substituted whole.  A table with no subscript at all is a TypeError.
+;; Follows CPython's rule: look the ordinal up; a LookupError leaves the
+;; character unchanged (covering short lists and str tables), None deletes it,
+;; an int substitutes that ordinal, and a str substitutes whole.  A table with
+;; no subscript raises TypeError.
 ;;
 ;; A dict still goes through dict_get, which is the common case and cannot
 ;; raise; everything else goes through mp_subscript.
@@ -1157,8 +1153,7 @@ DEF_FUNC str_method_translate, TRN_FRAME
     jmp .trn_next
 
 .trn_ordinal:
-    ; An ordinal: render it as one character, in UTF-8.  It used to be
-    ; refused above 0x7f, which CPython allows.
+    ; An ordinal in 0..0x10ffff: render it as one UTF-8 character.
     mov rdi, r12
     V_UNPACK rdi, rdx
     call obj_as_index           ; not V_TO_I64: it may be a heap int
@@ -1900,10 +1895,9 @@ DEF_FUNC str_method_encode, SE_FRAME
     mov rcx, [rcx + 16]
     mov [rbp - SE_ERRS], rcx
 .se_no_errors:
-    ; The type is checked here rather than on the error path, which is where
-    ; CPython checks it: "abc".encode("utf-8", 5) is a TypeError there and
-    ; answered b'abc' here, because a clean string never looked at errors= at
-    ; all.  bytes.decode has had the same check for a while.
+    ; Check errors= type upfront (matching CPython and bytes.decode) so a clean
+    ; string still rejects non-str errors= (e.g. "abc".encode("utf-8", 5)
+    ; raises TypeError).
     mov rdi, [rbp - SE_ERRS]
     test rdi, rdi
     jz .se_errs_ok
@@ -2132,14 +2126,12 @@ DEF_FUNC str_method_encode, SE_FRAME
     jmp .se_python
 
 .se_latin1:
-    ; One byte per code point, for the code points that fit in one.  A
-    ; character that does not used to raise regardless of errors=, where the
-    ; ascii arm beside it has honoured ignore and replace for a while:
-    ; "a\u1234b".encode("latin-1", "ignore") was a UnicodeEncodeError.
+    ; One byte per code point for code points <= 0xff; characters above 0xff
+    ; dispatch to the errors= handler (strict, ignore, replace, etc.).
     ;
-    ; The handler is looked up only once something actually fails, as the
-    ; ascii arm does and for the same reason -- CPython reports an unknown
-    ; name only then, so "ab".encode("latin-1", "bogus") succeeds there.
+    ; The handler is looked up only once something actually fails, matching the
+    ; ascii arm and CPython -- an unknown handler name is only reported on
+    ; failure, so "ab".encode("latin-1", "bogus") succeeds.
     mov qword [rbp - SE_EID], 0     ; strict until a failure says otherwise
     mov rdi, [rbx + PyStrObject.ob_length]
     call bytes_new

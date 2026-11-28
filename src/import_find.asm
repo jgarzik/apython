@@ -8,8 +8,7 @@
 ; __init__ contributes and the namespace module made from them, and the
 ; absolute form of a path given on the command line.
 ;
-; Split off when import.asm reached the 100k cap, along the line it already
-; had: everything above decides WHAT to import, this decides WHERE it is.
+; Handles filesystem/sys.path lookup for import_find_and_load_asm (src/import.asm).
 
 
 %include "macros.inc"
@@ -143,12 +142,10 @@ END_FUNC sd_pyc_ok
 ;; pyc_is_stale(rdi = an OPEN fd on the .pyc, rsi = its path) -> eax = 1 when
 ;;   the source beside it has been edited since it was written
 ;;
-;; A .pyc records the source's mtime and size in its header, and CPython
-;; refuses one whose source no longer matches -- otherwise editing a module
-;; and running it again silently runs the old code, which is what happened
-;; here.  The check only applies to the timestamp form: a hash-based .pyc
-;; (flags bit 0) records a hash instead, and an unchecked one is meant to be
-;; taken on trust.  A .pyc with no source beside it is CPython's sourceless
+;; A timestamp-based .pyc records the source's mtime and size in its 16-byte
+;; header and is considered stale when the source beside it no longer matches.
+;; A hash-based .pyc (flags bit 0) records a hash instead, and an unchecked one
+;; is taken on trust.  A .pyc with no source beside it is CPython's sourceless
 ;; form and is always fresh.
 ;;
 ;; The fd is left where it was: this reads the header and seeks back.
@@ -442,7 +439,7 @@ DEF_FUNC import_search_dirs, SD_FRAME
     cmp rax, [rbp - SD_COUNT]
     jge .sd_not_found
 
-    ; Get dir string (fat list: 16-byte stride)
+    ; Get dir string (Value list: 8-byte stride)
     mov rdi, [rbp - SD_DIRS]
     mov rcx, [rdi + PyListObject.ob_item]
     mov rax, [rbp - SD_IDX]
@@ -776,7 +773,7 @@ DEF_FUNC import_search_syspath, SS_FRAME
     cmp rax, [rbp - SS_COUNT]
     jge .ss_not_found
 
-    ; Get dir string (fat list: 16-byte stride)
+    ; Get dir string (Value list: 8-byte stride)
     mov rdi, [rbp - SS_DIRS]
     mov rcx, [rdi + PyListObject.ob_item]
     mov rax, [rbp - SS_IDX]

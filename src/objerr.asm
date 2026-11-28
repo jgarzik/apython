@@ -1,12 +1,8 @@
 ; objerr.asm - the arity and receiver error messages.
 ;
-; Split out of object.asm, which reached the 100k cap that src/compiler/lint.py
-; enforces.  The seam is the one object.asm already had: each of these builds
-; a message into a stack buffer and records the exception.  They share nothing
-; with the object protocol above them but the two append helpers, and every
-; one of them exists for the same reason -- CPython reports the count and the
-; receiver it actually got, and this tree used to report the rule and leave
-; the caller to guess what it had passed.
+; Composes arity, receiver, and AttributeError messages into stack buffers and
+; records the exception, reporting the actual argument count and receiver type
+; (matching CPython).
 ;
 ; Every one RETURNS: set_<name> composes the message, records the exception
 ; and answers 0.  The handful an opcode handler raises with have a jumping
@@ -1041,10 +1037,8 @@ DEF_FUNC set_missing_arguments, RMA_FRAME
 END_FUNC set_missing_arguments
 
 ;; ============================================================================
-;; The AttributeError every failed attribute access ends in.  It moved here
-;; from object.asm, which crossed the 100k cap when the two attributes CPython
-;; hangs on the exception were added -- and this is objerr.asm's subject
-;; exactly: a message built into a buffer and recorded.
+;; Composes and records the AttributeError for failed attribute access,
+;; attaching CPython's `name` and `obj` attributes.
 ;; ============================================================================
 extern value_type
 extern module_type
@@ -1155,10 +1149,8 @@ DEF_FUNC set_attribute_error, RNA_FRAME
     call .rna_set_attr
 
 .rna_pending_raise:
-    ; The hook's own AttributeError goes out.  This used to republish the
-    ; handler's stack pointer and jump, which told the unwinder that
-    ; LOAD_ATTR had released the receiver it had only popped: one object
-    ; leaked per `o.x` whose __getattr__ said no.
+    ; Return with the hook's own AttributeError pending (do not jump directly
+    ; to the unwinder, so the caller can release its receiver cleanly).
     jmp .rna_return
 .rna_name_raised:
     ; The pending AttributeError's own dict could not be searched, and what

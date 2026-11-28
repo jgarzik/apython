@@ -1,14 +1,10 @@
 ; buildclass_ns.asm - what type_from_parts does to a new class's NAMESPACE
 ;
-; Split off from buildclass.asm when it reached the 100k cap that
-; src/compiler/lint.py enforces.  The seam is the one the file already had:
-; each of these takes the class and its dict as arguments and works on the
-; dict alone -- __set_name__ on every descriptor in it, the rule that an
-; __eq__ without a __hash__ makes the class unhashable, the three hooks that
-; are classmethods without saying so, and the private-name mangling a slot
-; name gets -- where everything that stayed behind reads or writes
-; type_from_parts's own frame and registers.  Nothing here calls back into
-; buildclass.asm.
+; Namespace passes run by type_from_parts over a new class's dict: __set_name__
+; on every descriptor, the __eq__-without-__hash__ unhashable rule, implicit
+; classmethod wrapping, and private-name mangling for slot names.  Each pass
+; takes the class and its dict as arguments without touching type_from_parts's
+; frame or calling back into buildclass.asm.
 
 %include "macros.inc"
 %include "object.inc"

@@ -24,7 +24,7 @@
 
 ASM_INIT
 
-; --- from io_bytesio.asm, the half split out of this one ---
+; --- from io_bytesio.asm ---
 extern dict_set
 extern dict_set_str
 extern bytesio_check
@@ -809,11 +809,8 @@ FSA_FRAME equ 32            ; + 0 pushes = 32
 DEF_FUNC_LOCAL fileio_set_attr, FSA_FRAME
     mov [rbp - FSA_SELF], rdi
     mov [rbp - FSA_VAL], rdx
-    ; The key is built FIRST, because dict_new below clobbers rsi and the name
-    ; used to be read out of it afterwards.  That only mattered on the arm
-    ; that creates the dict, which nothing reached while instance_new was
-    ; making one eagerly for every instance; it is the ordinary path now, and
-    ; the first attribute set on a fresh FileIO called ap_strlen on 0x40.
+    ; Build the key string FIRST, because dict_new below clobbers rsi when
+    ; lazily allocating inst_dict for a fresh FileIO instance.
     mov rdi, rsi
     call str_from_cstr_heap
     mov [rbp - FSA_KEY], rax
@@ -1149,14 +1146,9 @@ DEF_FUNC fileio_init_fn, FI_FRAME
     ; so there is no descriptor to leak on the way out either.
     cmp qword [rbp - FI_CLOSEFD], 0
     je .fi_closefd_path
-    ; posix_path_arg is the one converter, and using it is what makes the
-    ; message above honest: this used to be an exact `cmp` against str_type
-    ; while promising "str, bytes or os.PathLike", so `open(b'/etc/hostname')`
-    ; and `open(S('/etc/hostname'))` for any str SUBCLASS were both refused --
-    ; and pdb's own _ScriptTarget is a str subclass, which is 49 of its tests.
-    ; It also brings the embedded-NUL check with it, which used to be
-    ; open-coded here: a C path ends at its first NUL and a Python str does
-    ; not, so open("a\0b") opened "a".
+    ; Convert via posix_path_arg so str, str subclasses, bytes, bytes
+    ; subclasses, and os.PathLike are all accepted with _io's error wording
+    ; and embedded-NUL rejection (a C path stops at its first NUL).
     xor esi, esi                ; the whole sentence comes from the kind
     mov edx, 3                  ; POSIX_PATH_KIND_IO: _io's own sentence
     call posix_path_arg

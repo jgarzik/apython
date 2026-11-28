@@ -97,9 +97,8 @@ END_FUNC int_method_self_to_i64
 ;; wrapping any of those.  The caller must __gmpz_clear it -- unless this
 ;; failed, in which case nothing was initialised.
 ;;
-;; The methods below used to reach for int_method_self_to_i64 instead, which
-;; truncates: (2**70).bit_count() was 2 and (2**70+3).to_bytes(16,'big') was
-;; sixteen bytes of which only the low eight were the number.
+;; Preserves full arbitrary-precision width so methods like bit_count() and
+;; to_bytes() do not truncate integers wider than 64 bits.
 ;; ============================================================================
 DEF_FUNC num_self_to_mpz, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
@@ -264,9 +263,8 @@ IBC_FRAME equ 24            ; + 1 push = 32, 16-aligned
 DEF_FUNC int_method_bit_count, IBC_FRAME
     push rbx
 
-    ; The whole value, not its low 64 bits: this used to go through
-    ; int_method_self_to_i64, so (2**70).bit_count() was 2 and
-    ; (2**64-1).bit_count() was 63.
+    ; Convert at full precision so integers wider than 64 bits are not
+    ; truncated.
     lea rsi, [rbp - IBC_TMP]
     call num_self_to_mpz
     ERR_M1 .ibc_fail
@@ -360,8 +358,8 @@ ITB_FRAME  equ 96           ; + 2 pushes = 112, 16-aligned
 ;; itb_order_from_str -- "big"/"little" as the +-1 mpz_export wants
 ;;
 ;; Shared by to_bytes and from_bytes, which both take byteorder positionally
-;; or by keyword.  The type check is part of the job: the callers used to
-;; accept any pointer and then read PyStrObject.data out of it.
+;; or by keyword.  Validates that the argument is a str before reading
+;; PyStrObject.data.
 ;;
 ;; rdi = the byteorder argument, as a Value
 ;; -> rax = 1 (big), -1 (little), 0 for a str that is neither (ValueError),
@@ -946,10 +944,8 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
     mov [rbp - IFB_ORDER], rax
 
 .ifb_have_order:
-    ; The magnitude, at full width.  This used to accumulate into one 64-bit
-    ; register a byte at a time, so anything past eight bytes silently kept
-    ; only its low end: int.from_bytes((2**70).to_bytes(16,'big'),'big') was
-    ; 0.  signed= was not read at all.
+    ; Accumulate the magnitude at full GMP width (and apply signed= below) so
+    ; inputs wider than 8 bytes do not truncate.
     lea rdi, [rbp - IFB_M]
     extern __gmpz_init
     call __gmpz_init wrt ..plt
@@ -1264,21 +1260,11 @@ END_FUNC fir_pow2_scale
 ;;   -> rax = a Value: the 2-tuple (numerator, denominator)
 ;; Fails: 0
 ;;
-;; Exact for every finite float.  This used to build both halves in one 64-bit
-;; register, which was wrong three ways at once:
-;;
-;;   - anything needing a shift past 62 raised OverflowError wearing the
-;;     message meant for inf and NaN.  (1e300) and (2.0**70) both did, and
-;;     21,998 of CPython's test_statistics errors were this one line.
-;;   - a SUBNORMAL was decoded as if it were normal: the exponent came out one
-;;     too low and the implicit mantissa bit was set, which a subnormal does
-;;     not have.  Both were invisible only because the range check rejected
-;;     every subnormal first.
-;;   - and between 2**63 and about 2**115, where the shift still passed the
-;;     guard but not the register, it silently WRAPPED.  3.0 * 2**62 is the
-;;     smallest case.
-;;
-;; inf and NaN are also two different refusals in CPython, not one.
+;; Exact for every finite float: uses arbitrary-precision GMP scaling so
+;; large exponents (e.g. 1e300 or 2.0**70) neither overflow nor wrap in 64-bit
+;; shifts, and decodes subnormals with no implicit mantissa bit and the
+;; subnormal exponent bias.  Raises OverflowError for inf and ValueError for
+;; NaN, matching CPython.
 ;; ============================================================================
 extern exc_OverflowError_type
 extern exc_MemoryError_type
@@ -1532,9 +1518,8 @@ DEF_FUNC float_method_hex, FH_FRAME
     mov byte [r12], 'p'
     inc r12
 
-    ; The digit loop needed edx, so the exponent came from a frame slot: it
-    ; used to be recomputed here, and the recomputation was the second place
-    ; the subnormal rule had to be applied and was not.
+    ; Read the saved exponent from the frame slot (edx was clobbered by the
+    ; digit loop) so the subnormal adjustment computed earlier is preserved.
     mov eax, [rbp - FH_EXP]
 
     ; Write sign of exponent

@@ -89,16 +89,10 @@ END_FUNC str_method_lower
 
 ;; ============================================================================
 section .rodata
-;; One byte per possible byte value: 1 when it is whitespace as str.split()
-;; and str.strip() understand the term, 0 otherwise.  It replaces a six-way
-;; compare ladder that ran once per character of the haystack, reached through
-;; a call.  The set is the ASCII one -- tab, newline, vertical tab, form feed,
-;; carriage return and space -- which is what the code it replaces tested; the
-;; wider Unicode spaces are not, and cannot be: U+0085 and U+00A0 are two
-;; bytes each in UTF-8, so no byte table can see them.  What the table DOES
-;; add over the ladder it replaces is the four ASCII separators \x1c-\x1f,
-;; which CPython's str.split() and str.strip() treat as whitespace and which
-;; the ladder had simply left out.  The old bug list recorded the rest.
+;; One byte per possible byte value: 1 when it is ASCII whitespace as
+;; str.split() and str.strip() define it (tab, LF, VT, FF, CR, space, and the
+;; four ASCII separators \x1c-\x1f), 0 otherwise.  Wider Unicode spaces
+;; (e.g. U+0085, U+00A0) are multi-byte in UTF-8 and handled separately.
 global str_ws_class
 str_ws_class:
     db 0,0,0,0,0,0,0,0,0,1,1,1,1,1,0,0
@@ -1317,9 +1311,8 @@ DEF_FUNC str_method_join
     mov r12, [r15 + 8]       ; args[1] = the sequence Value
 
     ; The loop below indexes ob_item directly, which only a list or a tuple
-    ; has.  join() takes any iterable, so materialise anything else -- that
-    ; includes a generator, a set, a str and a dict, all of which used to
-    ; read [obj+16] as a count and [obj+32] as an item array.
+    ; has.  join() takes any iterable, so materialise anything else (generators,
+    ; sets, strs, dicts, etc.) before walking it.
     mov qword [rbp - SJ_TMP], 0
     V_TEST_PTR_M [r15 + 8], rax
     ja .join_materialise
@@ -1402,8 +1395,8 @@ DEF_FUNC str_method_join
     mov rdi, [rax + PyObject.ob_type]
     REQUIRE_STR_TYPE rdi, r8, .join_type_error
     add r15, [rax + PyStrObject.ob_size]
-    ; Joining whole strings joins their code points too, so the count is
-    ; arithmetic.  str_new_heap used to rescan the finished buffer for it.
+    ; Joining whole strings adds their code-point counts directly, avoiding a
+    ; rescan of the finished buffer.
     mov rdi, [rax + PyStrObject.ob_length]
     add [rbp - SJ_CPLEN], rdi
     pop rcx
@@ -1718,11 +1711,8 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
     mov r13, r12
     sub r13, [rbp - SPI_SEPLEN]
 .spi_sepr_scan:
-    ; One search per PIECE, as on the forward path above.  This was an
-    ; ap_memcmp CALL for every byte offset, walking backwards -- the same
-    ; anti-pattern .spi_sep_scan's comment names, left behind when the forward
-    ; half was fixed.  ap_memrfind over the part not yet split off finds the
-    ; last separator directly.
+    ; One search per PIECE via ap_memrfind over the unsplit prefix, matching
+    ; the forward path above.
     test r13, r13
     js .spi_sepr_tail
     lea rdi, [rbx + PyStrObject.data]
@@ -3299,11 +3289,9 @@ END_FUNC str_method_rsplit
 ;; ============================================================================
 ;; str.__getnewargs__(self) -> (str(self),)
 ;;
-;; What makes a str SUBCLASS survive copy and pickle.  The reduction protocol
+;; Lets a str SUBCLASS survive copy and pickle.  The reduction protocol
 ;; rebuilds an object as cls.__new__(cls, *args), and without these args it
-;; rebuilds empty -- copy.deepcopy of a str subclass used to hand back the
-;; same object uncopied, and once copy dispatched on the exact type instead it
-;; handed back S('').
+;; would rebuild empty (e.g. S('')).
 ;;
 ;; The argument is a PLAIN str even when self is exact, as CPython's is: the
 ;; constructor is about to be given it, and handing a subclass instance back

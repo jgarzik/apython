@@ -3,8 +3,7 @@
 ; A string literal is where the tokenizer stops and the parser starts doing
 ; character work: the escapes, the \N{...} names, the UTF-8 the escapes emit,
 ; the implicit concatenation of adjacent literals, and the decision that a run
-; of them contains an f-string.  Split out of parse.asm, which had reached the
-; 100k cap for a hand-written file; the seam is the one it already had.
+; of them contains an f-string.
 
 %include "macros.inc"
 %include "object.inc"

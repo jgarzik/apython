@@ -1,17 +1,13 @@
 ;; ============================================================================
 ;; mro.asm -- C3 linearization, and walking it
 ;;
-;; A class could only ever have one base: `class C(A, B)` stored A and dropped
-;; B, silently, so `C().b()` was an AttributeError and `isinstance(C(), B)` was
-;; False.  A heaptype now records every base in tp_bases and the C3
-;; linearization of them in tp_mro.
+;; A heaptype records all its bases in tp_bases and their C3 linearization in
+;; tp_mro.
 ;;
-;; Every place that used to follow tp_base to resolve an attribute or answer a
-;; subclass question steps with type_mro_next instead: given the type the
-;; search started from and where it has got to, it returns the next entry of
-;; that type's MRO.  A static type has no tp_mro, and for it the answer is
-;; still tp_base -- which is why the single-inheritance paths did not have to
-;; change shape.
+;; Attribute resolution and subtype checks step along the MRO with
+;; type_mro_next: given the starting type and the current type, it returns the
+;; next entry of that type's MRO.  A static type has no tp_mro and falls back
+;; to tp_base.
 ;; ============================================================================
 
 %include "object.inc"

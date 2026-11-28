@@ -1,4 +1,4 @@
-; posixmod.asm - the `posix` module
+; posix.asm - the `posix` module
 ;
 ; The platform module os.py imports.  It gates on
 ; `if 'posix' in sys.builtin_module_names`, so the name has to be in
@@ -117,7 +117,7 @@ extern sys_fchmod
 extern sys_fsync
 extern posix_fork
 ; waitpid and the W* status readers live in posixproc.asm, with the rest of
-; the process family -- posix.asm reached the 100k cap.
+; the process family.
 extern posix_waitpid
 extern posix_waitstatus_to_exitcode
 extern posix_wifexited
@@ -179,9 +179,8 @@ section .text
 ;; posix_name_object(rdi = a NUL-terminated C string, esi = 1 for bytes)
 ;;   -> rax = a str or a bytes holding it, or 0
 ;;
-;; A directory entry's name, of the kind the ARGUMENT was.  CPython gives a
-;; bytes path bytes names and a str path str names, and posix_path_arg used to
-;; discard which it had been handed, so every caller built str.
+;; A directory entry's name, matching the kind of the path argument: bytes
+;; paths yield bytes names and str paths yield str names (matching CPython).
 ;;
 ;; Shared with posixdir.asm, which needs the same decision three times.
 ;; ============================================================================
@@ -246,8 +245,6 @@ PSR_OBJ   equ 16
 PSR_FRAME equ 32            ; + 1 push = 40... see below
 
 ; A whole-nanosecond timestamp: seconds * 1e9 + the nanosecond remainder.
-; The three _ns fields published tv_nsec alone, so st_mtime_ns was a number
-; below 1e9 -- the old bug list said they carried the exact value, and they did not.
 %macro STAT_FIELD_NS 3          ; %1 = field index, %2 = tv_sec, %3 = tv_nsec
     mov rax, %2
     mov ecx, 1000000000
@@ -2002,12 +1999,7 @@ END_FUNC posix_ftruncate
 
 
 ;; ============================================================================
-;; The rest of the file-system calls the module was short of: truncate, link,
-;; chown, fchmod, fsync, dup2 and utime.
-;;
-;; The old bug list listed ftruncate among the missing ones; ftruncate was here and
-;; `truncate` -- the path-taking form, which is what shutil and tempfile
-;; reach for -- was not.
+;; File-system calls: truncate, link, chown, fchmod, fsync, dup2 and utime.
 ;; ============================================================================
 
 ;; posix_truncate(rdi=args, rsi=nargs) -> rax=None (0 on error); truncate(path, length)
@@ -2674,8 +2666,8 @@ DEF_FUNC posix_fspath, PFS_FRAME
     test rsi, rsi
     jz .pfs_argerr
     mov rdi, [rdi]
-    ; Kept, because dunder_call_1 below does not preserve rdi and .pfs_bad
-    ; used to read it back out of the register afterwards -- a wild pointer.
+    ; Saved because dunder_call_1 below clobbers rdi and .pfs_bad needs the
+    ; original argument for its error message.
     mov [rbp - PFS_OBJ], rdi
     mov qword [rbp - PFS_EXC], 0
     V_TEST_PTR rdi, rax

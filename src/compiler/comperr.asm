@@ -9,11 +9,9 @@
 ; same reason.
 ;
 ; What lives here: the recording side (comp_error, comp_error_span,
-; comp_error_node), the message builder the messages that name something need
+; comp_error_node), the message builder for messages that name something
 ; (comp_msg_*), the location a SyntaxError carries (comp_attach_location and
-; the source line it quotes), and the warning queue.  Split out of
-; compile.asm when it reached the 100k cap that src/compiler/lint.py
-; enforces; nothing changed but which file it is in.
+; the source line it quotes), and the warning queue.
 
 %include "macros.inc"
 %include "object.inc"
@@ -871,14 +869,13 @@ END_FUNC comp_error_span
 ;; comp_error_node(Comp *c, uint32_t node, const char *msg) -> rax = 0, always
 ;;
 ;; A SyntaxError at a NODE's own span, for the passes that have a node rather
-;; than a token: the symbol table, and the pattern compiler.  Both used to
-;; pass a literal ZERO for the line, and comp_attach_location derives the
-;; source TEXT from the line -- so the message came out with line 0, offset 1,
-;; no source line and no caret.
+;; than a token (the symbol table and the pattern compiler).  Passing the
+;; node's real line lets comp_attach_location include the source line and
+;; caret.
 ;;
 ;; The node's start is on the node; its end comes from the parallel span
-;; table, and an end of -1 means it was never recorded, in which case the span
-;; is the one character comp_error would have given.
+;; table, and an end of -1 means no end was recorded, in which case the span
+;; is the single character comp_error gives.
 ;; ============================================================================
 CEN_NODE  equ 8
 CEN_MSG   equ 16

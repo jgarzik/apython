@@ -1432,8 +1432,8 @@ DEF_FUNC cg_compile_body, CB_FRAME
     ; The cell holding this body's namespace goes into the namespace, where
     ; type.__new__ finds it and repoints it at the finished tp_dict.  Without
     ; that a type alias's lazily-evaluated value reads a snapshot of the
-    ; mapping the body was built in -- `type Later[T] = V` after `A.V = 99`
-    ; answered the old V.
+    ; mapping the body is built in, so `type Later[T] = V` after `A.V = 99`
+    ; would see the previous V.
     mov rdi, rbx
     mov rsi, r12
     mov rdx, [rbp - CB_SCOPE]
@@ -2612,14 +2612,13 @@ DEF_FUNC cg_class_prologue, CQ_FRAME
 
     ; The caller owns CQ_NAME and releases it, and cg_const stores a borrowed
     ; reference, so co_consts needs an owner of its own: the arena, which
-    ; comp_free releases.  The bare INCREF that used to stand here gave it a
-    ; reference and nobody to drop it.
-    ; The QUALIFIED name, not the bare one: a class's __qualname__ comes from
-    ; this store, not from its code object, so `class B` inside `class A`
-    ; reported "B" where CPython reports "A.B".  cg_set_qualname has already
-    ; put the qualified form on the class body's unit, and it is arena-owned,
-    ; so it needs no keeping of its own; the bare name is the fallback for a
-    ; class directly inside the module, where the two are the same anyway.
+    ; comp_free releases (a bare INCREF would have nobody to drop it).
+    ; Store the QUALIFIED name, not the bare one: a class's __qualname__ comes
+    ; from this store rather than its code object, so `class B` inside `class A`
+    ; gets "A.B".  cg_set_qualname puts the qualified form on the class body's
+    ; unit and it is arena-owned, so it needs no keeping of its own; the bare
+    ; name is the fallback for a class directly inside the module, where the
+    ; two are identical.
     mov rsi, [r12 + CompUnit.qualname]
     test rsi, rsi
     jnz .cq_have_qual

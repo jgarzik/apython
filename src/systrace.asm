@@ -90,10 +90,9 @@ align 8
 global eval_hook_mask
 eval_hook_mask:  dq 0
 
-; How many threads have a trace function installed.  Bit 1 of the mask is
-; "this is non-zero": the dispatch table is one for every thread, so it must
-; stay the tracing one while ANY thread traces -- one thread's settrace(None)
-; used to switch tracing off under all the others.
+; Number of threads with an active trace function.  Because the dispatch
+; table is process-wide, bit 1 of eval_hook_mask stays set while any thread
+; is tracing (one thread's settrace(None) must not disable tracing for others).
 systrace_threads: dq 0
 
 section .rodata
@@ -233,12 +232,10 @@ DEF_FUNC_LOCAL systrace_invoke, SI_FRAME
     jz .si_fail
     mov [rbp - SI_ARGS + 8], rax
 
-    ; The 'exception' event and the 'return' of an unwinding frame arrive
-    ; with an exception in flight.  It is taken out of the global while the
-    ; callback runs, so that Python code never runs with one pending, and goes
-    ; back afterwards -- unless the callback raised, in which case its
-    ; exception is the one pending now, chained to the one it replaced exactly
-    ; as exc_install used to chain it.
+    ; The 'exception' event and the 'return' of an unwinding frame arrive with
+    ; an exception in flight.  Clear current_exception while the callback runs
+    ; so Python code never executes with one pending, then restore it (or chain
+    ; a new exception raised by the callback via exc_install).
     mov rax, [gs:ThreadState.current_exception]
     mov [rbp - SI_SAVED], rax
     mov qword [gs:ThreadState.current_exception], 0
@@ -531,17 +528,10 @@ DEF_FUNC systrace_call, 32
     mov rcx, [rax + PyFrameObject.f_lasti]
     sar rcx, 1
     mov [rax + PyFrameObject.ft_prev], rcx
-    ; ...but a seed of LINE ZERO suppresses nothing, because line 0 is not a
-    ; line: it is what a module's RESUME carries, and CPython reports the next
-    ; instruction whatever line it is on.  Seeding it meant an EMPTY module --
-    ; whose only other instruction is the implicit return, also at line 0 --
-    ; compared equal and fired no line event at all.  pdb sets
-    ; _user_requested_quit from a command read during a line event, so with no
-    ; event `pdb empty.py` printed "The program finished and will be
-    ; restarted" for ever.  Leaving the -1 the constructor wrote makes that
-    ; one instruction fire, and changes nothing for any frame that enters on a
-    ; real line -- a function, or a comprehension's own frame, which would
-    ; otherwise re-report the line it was called from.
+    ; Line 0 (a module's RESUME) does not seed ft_line: leaving ft_line at -1
+    ; ensures even an empty module (whose only instruction is the implicit
+    ; return at line 0) fires a line event for debuggers like pdb, while frames
+    ; entering on a real line still avoid re-reporting their entry line.
     mov rcx, [rax + PyFrameObject.f_lineno]
     test rcx, rcx
     jz .stc_seeded
@@ -836,11 +826,9 @@ DEF_FUNC systrace_exception, STE_FRAME
 .ste_release:
     ; Whatever the callback did to current_exception, the unwind that was
     ; already running is the one that continues.
-    ; The reference taken above is spent one of two ways: dropped, when the
-    ; global still holds its own, or moved into the global, when the callback
-    ; raised and its exception took the place of the one in flight.  Setting
-    ; the global AND dropping the reference, as this used to, left the global
-    ; pointing at an object one reference short in the second case.
+    ; Transfer or drop the extra reference taken above: if current_exception
+    ; still points to it, drop our copy; if the callback replaced it, move our
+    ; reference back into current_exception and decref the callback's exception.
     mov rax, [rbp - STE_EXC]
     mov rdi, [gs:ThreadState.current_exception]
     cmp rdi, rax

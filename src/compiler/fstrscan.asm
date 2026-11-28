@@ -1,9 +1,8 @@
 ; fstrscan.asm - where a string literal ends, under PEP 701.
 ;
-; This file is the only definition of that question for an f-string, and the
-; three scanners that used to answer it separately -- the lexer's own
-; .sub_string, par_fstring_field's expression scan, and par_fstring_spec's
-; format-spec scan -- all come here now.
+; This file is the single definition of that question for an f-string, shared
+; by the lexer's .sub_string, par_fstring_field's expression scan, and
+; par_fstring_spec's format-spec scan.
 ;
 ; PEP 701 made the answer recursive.  Before 3.12 an f-string's replacement
 ; field could not contain the quote character that opened the f-string, so the

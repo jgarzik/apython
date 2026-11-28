@@ -321,10 +321,8 @@ END_FUNC object_method_dir
 ;; reduction assembled wrongly does not fail: it makes a pickle that
 ;; unpickles into the wrong object.
 ;;
-;; This used to raise.  `copy.copy(x)` for an ordinary instance is
-;; `cls.__reduce_ex__(x, 4)` and nothing else, so copy, deepcopy and every
-;; pickle of a plain object were a TypeError -- which is what stopped
-;; tarfile, whose addfile() copies its TarInfo.
+;; Needed by copy.copy(x) (which calls cls.__reduce_ex__(x, 4)), deepcopy, and
+;; pickling of ordinary instances (e.g. tarfile.TarInfo).
 ;;
 ;; object.__reduce__(self) is protocol 0, as CPython's is.
 ;; Fails: 0
@@ -1157,8 +1155,7 @@ END_FUNC %1_dunder_%2
 ;; through BINOP_REQUIRE_LEFT, which answers a NULL Value with nothing
 ;; pending.  A builtin's caller reads that as "it raised", finds no exception,
 ;; and falls over -- so list.__add__(5, []) has to be turned into the
-;; TypeError CPython gives.  tuple's three hand-written thunks had that hole
-;; and are regenerated from this.
+;; TypeError CPython gives.
 ;;
 ;; Arity is not checked here.  It is in the registration, and
 ;; builtin_func_call rejects the wrong count before this is entered.
@@ -1561,10 +1558,9 @@ DEF_FUNC %1_dunder_%2, DB_FRAME
     ret
 %endif
 %%bad:
-    ; CPython reports both counts, and counts self in neither.  Its wording
-    ; for a wrapper that takes a RANGE is different again (" expected at most
-    ; 2 arguments, got 3", the leading space its own); ours reports the count
-    ; it wanted, which the old bug list recorded among the wordings that differ.
+    ; CPython reports both counts (counting self in neither) and uses slightly
+    ; different wording for range-arity wrappers (" expected at most 2
+    ; arguments, got 3"); ours reports the expected count.
     dec rsi                     ; rsi is still nargs on this path
     mov edi, 1
     xor edx, edx                ; check_num_args' wording, with no gap
@@ -2136,13 +2132,11 @@ DEF_DUNDER_BINARY dict, or,  nb_or, 0, dunder_operand_any
 DEF_DUNDER_BINARY dict, ror, nb_or, 1, dunder_operand_any
 DEF_SEQ_DUNDER    dict, ior, dict_nb_ior
 
-;; The set operators.  These used to be registered from one shared table into
-;; both types' dicts, so each had to name frozenset_type as a second
-;; acceptable receiver -- and set.__and__(frozenset(...), ...) was accepted
-;; where CPython raises.  CPython gives frozenset its own eight descriptors;
-;; so do we, and each side now names only itself.  The bodies are identical
-;; apart from the receiver check: frozenset_type carries set_number_methods,
-;; so both reach the same slots.
+;; Set and frozenset each register their own eight operator descriptors so
+;; each accepts only its own receiver type (rejecting e.g.
+;; set.__and__(frozenset(...), ...), matching CPython).  The bodies are
+;; identical apart from the receiver check: frozenset_type shares
+;; set_number_methods, so both reach the same slots.
 DEF_DUNDER_BINARY set, sub,  nb_subtract, 0, dunder_operand_any
 DEF_DUNDER_BINARY set, rsub, nb_subtract, 1, dunder_operand_any
 DEF_DUNDER_BINARY set, and,  nb_and,      0, dunder_operand_any
@@ -2478,12 +2472,9 @@ END_FUNC object_method_ne
 ;; when a type has no tp_hash, reached directly so a heaptype's slot cannot
 ;; bounce back into itself.
 ;;
-;; It used to hand back `args[0] + V_INT_BIAS` without unpacking.  For a
-;; pointer the Value IS the address and biasing turns it into an int
-;; immediate, which is the intended answer -- but an int immediate is already
-;; biased, so it was biased twice and int.__hash__(5) was
-;; -1125899906842619.  object_hash takes the decoded pointer; the bias
-;; belongs only on the way out.
+;; Unpacks args[0] before calling object_hash so pointer addresses are hashed
+;; directly and immediate ints are not double-biased (the bias belongs only on
+;; the return Value).
 ;; Fails: 0
 DEF_FUNC object_method_hash
     cmp rsi, 1

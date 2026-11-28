@@ -75,8 +75,7 @@ extern type_apply_hash_rule
 extern type_wrap_implicit_classmethods
 extern type_mangle_name
 
-; Declared inside type_apply_hash_rule until it moved.  The __doc__ default
-; still uses it.
+; Used for the __doc__ default.
 extern none_singleton
 
 section .text
@@ -190,29 +189,20 @@ END_FUNC bc_fill_cell
 ;; is the class -- a cycle a release alone cannot free -- so it is handed to
 ;; the collector on the way out, exactly as a finished class would have been.
 ;;
-;; The heaptype construction shared by __build_class__ and the three-argument
-;; type().  Extracted rather than duplicated: type() used to fall through to
-;; type_call's .normal_type_call, which treats type_type as an ordinary class
-;; -- it allocated an instance-sized block and let type fields be written into
-;; it, printing <class ''> and then aborting with a double free.
+;; Shared heaptype construction for __build_class__ and three-argument type().
 ;;
 ;; The frame is built by hand, not by DEF_FUNC's size argument, so that the
 ;; body's [rbp - TFP_BASE] slot keeps meaning what it meant inside __build_class__.
 ;; ============================================================================
-; The class keywords `class C(B, tag="t")` carries.  __init_subclass__ is
-; called from inside type_from_parts, which never saw them -- so a base that
-; declares `def __init_subclass__(cls, **kw)` was handed an empty kw.  Set
-; around the call and cleared by it, the same convention kw_names_pending uses.
-; class_kwnames_pending / class_kwvalues_pending, which lives in ThreadState (src/include/threadstate.inc).
+; Class keywords (`class C(B, tag="t")`) forwarded to __init_subclass__ inside
+; type_from_parts.  Set around the call and cleared by it, matching the
+; kw_names_pending convention (class_kwnames_pending / class_kwvalues_pending
+; in ThreadState, src/include/threadstate.inc).
 ;
-; The metatype `type.__new__(mcls, ...)` was handed.  It used to be stamped on
-; the finished class by type_method_new, AFTER type_from_parts had already run
-; every descriptor's __set_name__ -- so a __set_name__ saw an owner whose type
-; was the default metatype, and `cls.__members__` inside one was an
-; AttributeError.  enum.py is written exactly that way, so fourteen stdlib
-; modules stopped there.  Set around the call and cleared by it, the same
-; convention class_kwnames_pending uses.  class_metatype_pending, also in
-; ThreadState.
+; Explicit metatype from `type.__new__(mcls, ...)` stamped onto the new class
+; before descriptors' __set_name__ and __init_subclass__ run, so hooks see the
+; real metatype (e.g. enum's cls.__members__).  Set around the call and cleared
+; by it (class_metatype_pending in ThreadState).
 
 
 ;; ============================================================================
@@ -435,13 +425,10 @@ END_FUNC bc_slot_is_dict_name
 ;; Fails: -1
 ;;
 ;; CPython's valid_identifier, plus type_new_slots_impl's two special cases.
-;; Every item must be a str and every str must be an identifier: a non-str was
-;; SKIPPED here, which is worse than refusing it -- `__slots__ = (42,)` built a
-;; class whose declared slot did not exist -- and '__dict__' was only ever
-;; looked for, never counted, so naming it twice was accepted where CPython
-;; says "we already got one".  The same message covers a base that has a dict
-;; already, and the order of the two checks is CPython's, so a __slots__ that
-;; is wrong in more than one way names the same complaint it does.
+;; Every item must be a str and a valid identifier; '__dict__' is rejected if
+;; duplicated or if a base already supplies an instance dict ("we already got
+;; one").  Checks run in CPython's order so multi-error __slots__ match its
+;; wording.
 ;; ============================================================================
 BSV_N      equ 8
 BSV_ITEMS  equ 16
@@ -643,10 +630,9 @@ TFP_RSP   equ 40 + 88
 .tfp_base_done:
     mov [rbp - TFP_BASE], rax   ; layout base, or NULL
 
-    ; A base CPython refuses.  The check goes here rather than in
-    ; __build_class__, where the one for `bool` used to live on its own:
-    ; type(name, bases, ns) reaches this and not that, so `type("B", (bool,),
-    ; {})` was accepted while `class B(bool)` was not.
+    ; Reject non-subclassable bases (e.g. bool) here rather than only in
+    ; __build_class__, so three-argument type(name, bases, ns) enforces the
+    ; same rule.
     cmp qword [rbp - TFP_BASES], 0
     je .tfp_final_ok
     xor r9, r9
@@ -794,7 +780,7 @@ TFP_RSP   equ 40 + 88
     mov edi, HEAPTYPE_ALLOC_SIZE
     lea rsi, [rel user_type_metatype]
     call gc_alloc
-    mov r12, rax            ; r12 = new type object (ob_refcnt=1, ob_type set)
+    mov r12, rax            ; r12 = new type object (ob_ref_local=1, ob_type set)
     mov [gs:ThreadState.build_class_pending], rax  ; register for exception cleanup
 
     ; The class holds a REFERENCE to its metatype, not a borrowed pointer.
@@ -806,13 +792,10 @@ TFP_RSP   equ 40 + 88
     ; first.  user_type_dealloc gives it back and type_traverse reports the
     ; edge, so a metaclass cycle stays collectable.
     ;
-    ; Counted HERE, at the allocation, and not once the metatype is finally
-    ; decided: the line above registers the half-built class in
-    ; build_class_pending, and from that point any raise -- mro_compute
-    ; rejects an inconsistent MRO -- unwinds through user_type_dealloc, which
-    ; releases ob_type.  Taking the reference later made every failed class
-    ; creation a release of one that was never taken, and fifteen of them
-    ; drove user_type_metatype's count to zero.
+    ; Counted here at allocation rather than after metatype resolution: the
+    ; line above registers the half-built class in build_class_pending, so any
+    ; subsequent raise (such as an inconsistent MRO) unwinds through
+    ; user_type_dealloc, which releases ob_type.
     mov rdi, [rax + PyObject.ob_type]
     call obj_incref
 
@@ -871,11 +854,9 @@ TFP_RSP   equ 40 + 88
     lea rcx, [rel bytes_type]
     cmp rax, rcx
     je .bc_layout_no_dict
-    ; memoryview borrows its storage, so a tail dict would not be its to
-    ; write; it gets none rather than a corrupting one.  bytearray used to be
-    ; in the same sentence, back when its data was inline and could move --
-    ; it is a fixed-size header with an out-of-line buffer now, so the dict
-    ; goes past the header like any other builtin's.
+    ; memoryview borrows its storage and gets no tail dict.  bytearray has a
+    ; fixed-size header with an out-of-line buffer, so its dict goes past the
+    ; header like any other builtin.
     extern bytearray_type
     extern memoryview_type
     lea rcx, [rel memoryview_type]
@@ -1228,12 +1209,10 @@ TFP_RSP   equ 40 + 88
     ERR_M1 .tfp_fail_type
 
     ; A str subclass keeps its characters inline, so there is no fixed offset
-    ; past the header to lay a slot at: one put there writes over the string's
-    ; own bytes, which is why this used to be refused outright.  Its slots go
-    ; at the TAIL instead, past the data and past the word the tail __dict__
-    ; occupies, and a member descriptor addresses one with a negative offset.
-    ; tp_tailslots counts them cumulatively, so a subclass's own start where
-    ; its base's stop.
+    ; past the header for slots.  Its slots go at the TAIL instead, past the
+    ; data and past the word the tail __dict__ occupies, addressed by member
+    ; descriptors with negative offsets.  tp_tailslots counts them cumulatively,
+    ; so a subclass's own start where its base's stop.
     mov rax, [rbp - TFP_BASE]
     test rax, rax
     jz .bc_slots_not_tail
@@ -1279,8 +1258,7 @@ TFP_RSP   equ 40 + 88
 .bc_slots_not_tail:
     ; Where the slots start.  A class that declares __slots__ and inherits no
     ; dict has none of its own, so the dict word comes out of the layout and
-    ; the slots take its place -- which is the layout CPython has, and eight
-    ; bytes per instance that used to be a word that could never be written.
+    ; the slots take its place (matching CPython's layout).
     ;
     ; When a base does provide a dict, the class shares it and the slots go
     ; after the whole header, dict word included: putting them at the base's
@@ -1730,17 +1708,16 @@ TFP_RSP   equ 40 + 88
 
 .bc_sub_plain:
     ; Use builtin_sub_dealloc instead of instance_dealloc
-    ; (builtin subclasses don't have inst_dict at +16)
+    ; (builtin subclasses don't have inst_dict at PyObject_size)
     extern builtin_sub_dealloc
     lea rax, [rel builtin_sub_dealloc]
     mov [r12 + PyTypeObject.tp_dealloc], rax
 
 .bc_container_sub:
-    ; Inherit the base's protocol slots.  These have no Python-level dunder
-    ; that instance_getattr could route to, so a subclass with none of them
-    ; is not a container at all: d["k"] = 1 raised, because a heaptype's
-    ; tp_as_mapping is NULL.  type_install_slots runs after this and
-    ; overrides whichever ones the class defines for itself.
+    ; Inherit the base's protocol slots (tp_as_number/sequence/mapping) so
+    ; builtin container subclasses keep container operations.
+    ; type_install_slots runs after this and overrides whichever ones the
+    ; class defines for itself.
     mov rax, [rbp - TFP_BASE]              ; base class
     mov rcx, [rax + PyTypeObject.tp_as_number]
     mov [r12 + PyTypeObject.tp_as_number], rcx
@@ -1775,10 +1752,8 @@ TFP_RSP   equ 40 + 88
 
 .bc_no_set_base:
 
-    ; Fill the type's slots from the dunders it defines.  Until now a
-    ; heaptype's tp_iter, tp_iternext, tp_hash, tp_call, tp_richcompare and
-    ; tp_as_* were all left at zero, and every operation that wanted one had
-    ; to grow its own dunder fallback -- or, more often, not.
+    ; Populate tp_iter, tp_iternext, tp_hash, tp_call, tp_richcompare, and
+    ; tp_as_* slots from the dunders defined on this type.
     extern type_install_slots
     mov rdi, r12
     call type_install_slots
@@ -1805,13 +1780,10 @@ TFP_RSP   equ 40 + 88
     call type_wrap_implicit_classmethods
     ERR_M1 .tfp_fail_type
 
-    ; The metatype, if type.__new__ was handed one, and BEFORE any user code
-    ; runs -- __init_subclass__ below and __set_name__ further down alike.  A
-    ; descriptor is entitled to read an attribute the metaclass supplies off
-    ; the owner it is given; and the global is a REGISTRATION, so it has to be
-    ; put down before anything that might build a class of its own picks it
-    ; up.  It used to be stamped after __init_subclass__, and a class defined
-    ; inside one came out with the outer class's metaclass.
+    ; Stamp the explicit metatype from type.__new__ BEFORE any user code runs
+    ; (__init_subclass__ and __set_name__), so hooks see the real metaclass.
+    ; Clear class_metatype_pending immediately so any nested class built inside
+    ; a hook does not inherit the outer class's metaclass.
     mov rax, [gs:ThreadState.class_metatype_pending]
     test rax, rax
     jz .tfp_default_metatype
@@ -1907,13 +1879,9 @@ TFP_RSP   equ 40 + 88
     mov rdi, r12
     call type_refresh_attr_flags
 
-    ; Call __init_subclass__, resolved the way Python resolves it:
-    ; `super(cls, cls).__init_subclass__`, over the NEW CLASS's own MRO with
-    ; its own entry skipped.  It used to be looked up on TFP_BASE -- the
-    ; layout base, the widest of the bases -- which answers a different
-    ; question: `class D(Mixin, Base)` picked whichever of the two was wider,
-    ; so a hook on the other never ran.  Skipping the first entry is also what
-    ; keeps a class from calling its own hook on itself.
+    ; Call __init_subclass__, resolved as `super(cls, cls).__init_subclass__`
+    ; over the new class's MRO with its own entry skipped (not just TFP_BASE,
+    ; so mixin hooks run and a class never calls its own hook on itself).
     extern dunder_lookup_after
     mov rdi, r12               ; the class being built
     CSTRING rsi, "__init_subclass__"
@@ -2040,10 +2008,9 @@ TFP_RSP   equ 40 + 88
     ; so releasing it is the whole of the cleanup, bar the one-tuple a bare
     ; `__slots__ = 'name'` was wrapped in.
     ;
-    ; Tracked first, if it is not yet.  Its MRO names it, a filled
-    ; __classcell__ names it, each member descriptor names it: cycles, and a
-    ; class the collector has never been told about is one it cannot free.
-    ; An __init_subclass__ that raised used to leave exactly that behind.
+    ; Track in GC first if not already tracked: its MRO, filled __classcell__,
+    ; and member descriptors all reference the class, forming cycles that only
+    ; the collector can free if construction fails after this point.
     lea rsp, [rbp - TFP_RSP]
     mov qword [gs:ThreadState.build_class_pending], 0
     mov rdi, [rbp - TFP_SLOT1]
@@ -2173,8 +2140,8 @@ END_FUNC bc_drop_dict_word
 ;; why it is file-local and named for its one caller.
 ;;
 ;; A base with __slots__ of its own does NOT count: it has a dict word
-;; reserved in its layout that it can never use (the old bug list carried that), so
-;; the offset being non-zero says nothing about whether instances have one.
+;; reserved in its layout that it never uses, so a non-zero tp_dictoffset alone
+;; does not mean instances have a __dict__.
 ;; ============================================================================
 DEF_FUNC_LOCAL bc_base_has_dict
     mov rax, [rbp]              ; type_from_parts' frame
@@ -2210,10 +2177,9 @@ END_FUNC bc_base_has_dict
 ;; process.  gs_owner is borrowed, as everywhere else -- the type owns the dict
 ;; that owns the descriptor, so it cannot outlive it.
 ;;
-;; Read-only on purpose.  CPython's __weakref__ getset has no setter at all,
-;; and __dict__'s cannot be reached from here anyway: the store side gates on
+;; Read-only on purpose: CPython's __weakref__ getset has no setter, and
+;; __dict__'s setter is not wired through here because the store path gates on
 ;; TYPE_FLAG_MRO_HAS_DATA_DESCR, which GS_LAYOUT deliberately keeps clear.
-;; The old bug list carried what that leaves open.
 ;; ============================================================================
 BLE_TYPE  equ 8
 BLE_DICT  equ 16

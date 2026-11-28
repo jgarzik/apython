@@ -95,8 +95,8 @@ DEF_FUNC builtin_abs
     cmp rax, rcx
     je .abs_bool
 
-    ; Anything else goes through the numeric protocol, which now carries
-    ; __abs__ for a user class.  abs(obj) used to be a flat TypeError.
+    ; Anything else goes through the numeric protocol (including __abs__ on
+    ; user classes).
     mov rcx, [rax + PyTypeObject.tp_as_number]
     test rcx, rcx
     jz .abs_type_error
@@ -306,9 +306,8 @@ DEF_FUNC builtin_divmod, DM_FRAME
     jnz .divmod_float_zero
 .divmod_no_float_zero:
 
-    ; Dispatch through the left operand's numeric protocol, the way the //
-    ; and % operators do.  This used to call int_floordiv unconditionally,
-    ; so divmod(1.5, 1.5) handed raw f64 bits to integer code.
+    ; Dispatch through the left operand's numeric protocol, the same way the //
+    ; and % operators do.
     mov rdi, rbx
     mov edx, r13d
     call value_number_methods
@@ -444,7 +443,7 @@ DEF_FUNC builtin_divmod, DM_FRAME
     extern exc_ZeroDivisionError_type
     SET_EXC exc_ZeroDivisionError_type, "float divmod()"
 .divmod_fail:
-    ; The quotient, when the remainder is what failed: it was left behind.
+    ; Release the quotient when the remainder computation fails.
     mov rdi, r15
     mov rsi, [rbp - DM_QTAG]
     DECREF_VAL rdi, rsi
@@ -623,10 +622,8 @@ END_FUNC bool_type_call
 
 ;; float_type_call(rdi = type, rsi = args, rdx = nargs) -> a fat pair
 ;;
-;; The type argument used to be discarded, so `class F(float)` produced a
-;; plain float: the subclass name was lost and its __init__ never ran.  int
-;; and str were right because their family flag routes type_call elsewhere;
-;; float and complex had neither the flag nor a constructor that read rdi.
+;; Preserves the type argument in rdi so `class F(float)` constructs a subclass
+;; instance and runs its __init__.
 ;; Fails: 0
 FTC_TYPE  equ 8
 FTC_BITS  equ 16
@@ -1089,26 +1086,17 @@ DEF_FUNC builtin_hex, HEXB_FRAME
     ret
 END_FUNC builtin_hex
 
-; builtin_eval_fn used to live here: a stub that parsed a single integer
-; literal and raised ValueError for anything else.  It is now a real
-; evaluator in compiler/evalexec.asm, backed by the source compiler.
+; Note: builtin_eval_fn lives in compiler/evalexec.asm, backed by the source
+; compiler.
 
 ;; ============================================================================
 ;; builtin_round_fn(rdi=args, rsi=nargs) -> rax=Value (round(number[, ndigits]))
 ;;
-;; Every arm of this used to round with cvtsd2si, which answers the integer
-;; INDEFINITE value -- 0x8000000000000000 -- for anything outside int64 and
-;; reports nothing about it.  round(1e300), round(inf) and round(nan) were
-;; all -9223372036854775808.  float_int had already learned this lesson for
-;; int(); round() had not, and the two-argument arm had three more of its
-;; own: 10**ndigits was an int64 that wrapped at ndigits >= 19 and looped 400
-;; times for round(x, 400), x * 10**n overflowed to infinity for a large x,
-;; and the cvtsd2si/cvtsi2sd round trip lost the sign of -0.0.
-;;
-;; The float work is float_round_ndigits (src/pyo/float.asm), which rounds
-;; the decimal representation the way CPython's double_round does rather than
-;; the scaled binary value.  The int work is GMP's, so round(10**30, -5) is
-;; an answer rather than "type cannot be rounded".
+;; Float rounding delegates to float_round_ndigits (src/pyo/float.asm), which
+;; rounds the decimal representation like CPython's double_round (avoiding
+;; cvtsd2si overflow on out-of-int64/inf/nan values, preserving -0.0, and
+;; handling arbitrary ndigits).  Integer rounding with negative ndigits uses
+;; GMP so arbitrarily large integers round accurately.
 ;; Fails: 0
 ;; ============================================================================
 
@@ -1181,8 +1169,7 @@ DEF_FUNC builtin_round_fn, RND_FRAME
     ret
 
 .rnd_one_not_float:
-    ; A heap int is its own answer.  It used to go through int_to_i64, which
-    ; truncates: round(10**30) came back as garbage.
+    ; A heap int is its own answer (do not truncate through int_to_i64).
     mov rdi, [rbp - RND_X]
     cmp qword [rbp - RND_XTAG], TAG_PTR
     jne .rnd_one_dunder
@@ -1332,8 +1319,8 @@ DEF_FUNC builtin_round_fn, RND_FRAME
 
 .rnd_two_int:
     ; round(int, n).  A non-negative n leaves it alone; a negative one rounds
-    ; to the nearest multiple of 10**|n|, ties to even.  It used to do that
-    ; through a double, which is wrong the moment the int does not fit one.
+    ; to the nearest multiple of 10**|n| (ties to even) via GMP so arbitrary-
+    ; precision ints do not lose precision through a double.
     mov rax, [rbp - RND_ND]
     test rax, rax
     jns .rnd_int_identity
@@ -1429,9 +1416,8 @@ END_FUNC round_self_double
 ;; int_round_to_power10(rdi = a GMP-backed PyIntObject*, rsi = ndigits < 0)
 ;;   -> rax = a new int, rounded to the nearest multiple of 10**|ndigits|
 ;;
-;; Ties to even, as Python's round() is throughout.  In GMP because the whole
-;; point is the ints a double cannot hold: round(10**30, -5) used to be
-;; "type cannot be rounded", and round(1234, -2) went through a double.
+;; Ties to even, matching Python's round().  Uses GMP so arbitrarily large
+;; integers (e.g. round(10**30, -5)) round without double precision loss.
 ;; ============================================================================
 IRP_SELF  equ 8
 IRP_ND    equ 16

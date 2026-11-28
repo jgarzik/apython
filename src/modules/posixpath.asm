@@ -1,16 +1,10 @@
 ; modules/posixpath.asm - how an argument becomes a path, and how a bad one
 ; is refused
 ;
-; Split out of posix.asm, which was at the 100k cap that src/compiler/lint.py
-; holds hand-written files to.  This is a seam the file already had: the
-; syscall wrappers all begin by turning one argument into a NUL-terminated C
-; string, and posix_path_arg is the only thing that knows how -- str, str
-; subclass, bytes, bytes subclass, or one __fspath__ step, with the embedded
-; NUL refused before any of it reaches the kernel.
-;
-; It is not only posix's.  _io.FileIO opens its path from here too, which is
-; what fixed `open(b"...")` and `open(S("..."))` for a str subclass; the
-; refusal it wants is worded differently, which is what POSIX_PATH_KIND_IO is.
+; Shared path-conversion helpers for posix and _io.FileIO: posix_path_arg
+; turns str, str subclasses, bytes, bytes subclasses, or one __fspath__ step
+; into a NUL-terminated C string while rejecting embedded NULs before reaching
+; the kernel.  POSIX_PATH_KIND_IO selects _io's error wording.
 ;
 ; The message builders it calls -- posix_typename_of, posix_copy_bounded,
 ; posix_set_typename -- and the buffer they write into stay in posix.asm,
@@ -192,13 +186,10 @@ DEF_FUNC posix_path_arg, PPA_FRAME
     leave
     ret
 
-;; Every refusal ends here: the exception is already pending and this answers
-;; 0, which is what the docblock above promises and what all twenty-four call
-;; sites are written for.  It used to RAISE instead, and a raise abandons the C
-;; stack -- so the cleanup each caller had ready for this never ran.  For the
-;; one-path callers that cost nothing; for rename, symlink, link and putenv,
-;; which resolve two paths and hold the first while converting the second, it
-;; leaked the first one's resolved path on every refusal of the second.
+;; Every refusal ends here: returns 0 with the exception already pending
+;; (never raising directly), so callers that hold an already-resolved first
+;; path (rename, symlink, link, putenv) always run their cleanup on refusal of
+;; the second.
 .ppa_fail_out:
     xor eax, eax
     xor edx, edx

@@ -35,8 +35,7 @@ MARSHAL_TYPE_CODE             equ 0x63  ; 'c'
 MARSHAL_MAX_SLOTS             equ 1000000
 MARSHAL_TYPE_UNICODE          equ 0x75  ; 'u'
 MARSHAL_TYPE_SET              equ 0x3c  ; '<'
-; A .pyc never holds a mutable constant, so the reader did not need these
-; until `marshal` became a module a program can call.
+; Mutable container types (used by the marshal module, not .pyc constants).
 MARSHAL_TYPE_LIST             equ 0x5b  ; '['
 MARSHAL_TYPE_DICT             equ 0x7b  ; '{'
 MARSHAL_TYPE_FROZENSET        equ 0x3e  ; '>'
@@ -774,9 +773,6 @@ mdo_binary_float:
 ; claimed before their children are read.  A complex has no children -- nothing
 ; recurses into marshal_read_object between the type byte and the value -- so
 ; mfinish handling FLAG_REF afterwards is correct, exactly as for a float.
-;
-; Until this existed, any .pyc carrying a complex literal hit fatal_error on
-; the unknown type code rather than raising.
 ;--------------------------------------------------------------------------
 mdo_binary_complex:
     call marshal_read_long64   ; real part, raw bits
@@ -1148,10 +1144,8 @@ mdo_code:
     push r13                   ; r13 = code object pointer (after alloc)
     push r14                   ; r14 = bytecode length
     push r15                   ; r15 = scratch
-    ; 136, not the 120 the layout needs: three pushes and a 128-byte block
-    ; leave rsp eight bytes out of 16-alignment, and everything this arm
-    ; calls -- gc_alloc, ap_memcpy, and the nested marshal_read_object that
-    ; reads a code object out of co_consts -- was called that way.
+    ; 136 bytes (not 120): with three pushes this keeps rsp 16-byte aligned
+    ; across gc_alloc, ap_memcpy, and nested marshal_read_object calls.
     sub rsp, 136               ; local storage
 
     ; The ten object slots, before anything can leave the arm early: the
@@ -1262,13 +1256,9 @@ mdo_code:
     mov [rsp + 88], rax         ; the slot must never hold one: the
                                 ; failure path releases what it finds
 
-    ; Every field has to BE what the interpreter will read it as.  Marshal
-    ; checked offsets and lengths and never types, so a crafted .pyc could
-    ; hand co_names a tuple of ints and eval_frame would dereference one as a
-    ; PyStrObject, or hand co_code an int and the dispatcher would jump
-    ; through it.  A .pyc is not a trusted format -- it is a file on disk,
-    ; often written by something other than the program running it -- so the
-    ; reader refuses rather than the eval loop crashing.
+    ; Validate each field's concrete type: .pyc files on disk are untrusted,
+    ; so reject mismatched types here rather than letting eval_frame crash on
+    ; a non-bytes co_code or non-str co_names entry.
     ;
     ; The tag was checked as each field was read, above: these slots hold the
     ; PAYLOAD only, so an immediate would look like a small pointer here.
@@ -1423,7 +1413,7 @@ mdo_code:
     ; r15d already has this from above
     mov [r13 + PyCodeObject.co_nlocalsplus], r15d
 
-    ; co_consts is already a fat tuple — store directly
+    ; co_consts is already a Value tuple — store directly
     mov rax, [rsp + 24]        ; co_consts tuple
     mov [r13 + PyCodeObject.co_consts], rax
 
@@ -1910,12 +1900,10 @@ mdo_set_common:
     jmp mfinish
 
 ;--------------------------------------------------------------------------
-; The reader's state -- the buffer, the position in it, the ref table, the
-; soft-refusal flag and the stack floor -- is per thread, in ThreadState
-; (marshal_buf and its neighbours).  It used to be nine process globals, saved
-; and restored around a nested call: sound for one thread, but an allocation
-; inside a read can start a collection, a finalizer is Python, and Python can
-; hand the GIL to a thread that then unmarshals a module of its own.
+; The reader's state (buffer, position, ref table, soft-refusal flag, and
+; stack floor) is per-thread in ThreadState (marshal_buf and its neighbours),
+; so concurrent unmarshalling or GC finalizers switching threads cannot
+; clobber an in-progress read.
 ;--------------------------------------------------------------------------
 
 ;--------------------------------------------------------------------------
@@ -2174,8 +2162,7 @@ DEF_FUNC marshal_loads_fn, ML_FRAME
     call marshal_init_refs
 
     call marshal_read_object
-    ; The reader answers the old (payload, tag) pair, not a Value: its own
-    ; callers V_PACK each element as they store it.
+    ; marshal_read_object returns a (payload, tag) pair; pack into a Value.
     V_PACK rax, rdx
     mov rbx, rax
 
@@ -2225,9 +2212,7 @@ DEF_FUNC marshal_loads_fn, ML_FRAME
     ; Whatever was built out of it goes back first.
     XDECREF_V rbx, rax
 
-    ; CPython's three answers, and none of them used to be reachable: every
-    ; refusal in the reader called fatal_error, so marshal.loads(b"") printed
-    ; a message and took the process with it.
+    ; Map recorded soft-refusal codes to CPython's EOFError / ValueError.
     cmp qword [rbp - ML_DATA], MARSHAL_ERR_EOF
     je .mlf_eof
     cmp qword [rbp - ML_DATA], MARSHAL_ERR_OBJ

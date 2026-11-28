@@ -16,17 +16,13 @@
 ;; difference except in how long the descriptor is held, and holding it for the
 ;; length of one getdents64 loop rather than for the length of the caller's
 ;; body is the safer of the two.
-;;
-;; It lives in its own file because posix.asm is 300 bytes below the 100k cap.
 ;; ============================================================================
 
 %include "src/include/object.inc"
 %include "src/include/macros.inc"
 %include "src/include/value.inc"
 
-; posix_path_arg's kind and its release, both spelled out here rather than
-; shared with posix.asm: that file is 200 bytes below the 100k cap and moving
-; two definitions into a header would be the whole of a second commit.
+; Local copy of posix_path_arg's kind constant and release macro.
 POSIX_PATH_KIND_PLAIN equ 0
 
 %macro PD_PATH_DONE 1           ; %1 = a frame slot holding what rdx returned
@@ -738,9 +734,8 @@ PSD_OWNED  equ 56           ; what posix_path_arg asked us to release
 PSD_ERR    equ 64           ; (unused: the errno goes straight to set_oserror)
 PSD_PREFIX equ 72           ; the directory, with a separator, as a str
 PSD_ITER   equ 80
-; Whether the argument was a BYTES.  CPython gives a bytes path bytes .name
-; and .path, and posix_path_arg used to discard the distinction, so both were
-; str -- which os.walk(b'.') and the bytes half of glob then propagate.
+; Whether the path argument is BYTES: CPython gives a bytes path bytes .name
+; and .path, which os.walk(b'.') and the bytes half of glob propagate.
 PSD_ISBYTES equ 88
 PSD_FRAME  equ 96           ; + 2 pushes = 112, 16-aligned
 

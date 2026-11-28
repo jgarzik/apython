@@ -299,8 +299,8 @@ DEF_FUNC eval_frame
     push rax
     mov qword [r15 + ThreadState.kw_names_pending], 0
 
-    ; The exception being HANDLED is scoped to the frame as well, and takes
-    ; the slot the alignment pad used to occupy, so the push list stays even.
+    ; The exception being HANDLED is scoped to the frame as well, keeping the
+    ; push count even for 16-byte stack alignment.
     ;
     ; Two rules, and both are CPython's.  A frame that is handling nothing
     ; SHARES its caller's, which is what makes `except E: f()` give a raise
@@ -342,11 +342,8 @@ DEF_FUNC eval_frame
     mov [r15 + ThreadState.eval_co_consts], r14
     mov [r15 + ThreadState.eval_co_names], rcx
 
-    ; Set up for this frame.  The frame that was current until now is this
-    ; one's caller, and linking them is what gives sys._getframe an f_back to
-    ; walk: nothing else maintained the chain, and PyFrame.prev_frame was
-    ; written once, as zero, and never read.  eval_return restores the global
-    ; from its own stack, so the links stay consistent as frames unwind.
+    ; Link this frame's prev_frame to its caller so sys._getframe can walk
+    ; f_back.  eval_return restores eval_saved_r12 from its stack.
     mov rax, [r15 + ThreadState.eval_saved_r12]
     mov [r12 + PyFrame.prev_frame], rax
     ; Where the caller was when it made this call needs no recording: its
@@ -464,10 +461,9 @@ DEF_FUNC_BARE eval_hook_thunk
     mov rdi, rbx
     extern systrace_line
     call systrace_line
-    ; A trace function that raises raises INTO the traced frame, at the
-    ; instruction it was told about -- which has not run, and whose IP and
-    ; stack top DISPATCH has just published.  The answer used to be dropped,
-    ; which left the exception pending while the frame carried on.
+    ; A trace function that raises raises INTO the traced frame at the
+    ; instruction it was told about (whose IP and stack top DISPATCH has just
+    ; published); unwind on negative return.
     test eax, eax
     js eval_exception_unwind
 .eht_done:
@@ -738,11 +734,10 @@ DEF_FUNC_BARE eval_exception_unwind
 
     ; repr_depth is bracketed by repr_push/repr_pop around a container repr,
     ; and the pop is skipped by any raise from inside a nested __repr__.
-    ; Drop the entries of the reprs this unwind discarded -- those recorded at
-    ; an rsp below the landing point -- and no others.  Zeroing the count
-    ; outright also forgot the reprs the unwind landed INSIDE: a __repr__ that
-    ; caught a KeyError made a self-referential list recurse until the machine
-    ; stack ran out, because the outer list was no longer on the guard.
+    ; Drop only the repr entries recorded below the landing rsp (those
+    ; discarded by this unwind) and keep outer entries intact so a nested
+    ; __repr__ that catches an error preserves recursion detection for
+    ; enclosing containers.
     mov rcx, [gs:ThreadState.repr_depth]
     test rcx, rcx
     jz .repr_trimmed
@@ -768,17 +763,10 @@ DEF_FUNC_BARE eval_exception_unwind
     ; reentrancy guard makes the collector a permanent no-op and cyclic
     ; garbage accumulates silently.
     ;
-    ; But clearing it unconditionally was worse.  A __del__ that raises and is
-    ; merely reported unwinds only as far as the finalizer's OWN frame and
-    ; returns to the collector, which is still walking lists anchored in its
-    ; own stack frame -- with the guard now switched off behind it.  The
-    ; finalizer's next allocation past the gen0 threshold, or its next
-    ; gc.collect(), then started a second pass over those same lists, and the
-    ; outer pass was left following links into a frame that had moved on.  It
-    ; surfaced as a segfault in gc_list_remove, pages from anything at fault.
-    ;
-    ; The stack grows down, so the landing point tells the two apart exactly:
-    ; below the collector's frame it survives, above it it is gone.
+    ; Only clear gc_collecting when unwinding PAST the collector's frame
+    ; (higher rsp on this downward-growing stack).  When a raising __del__
+    ; unwinds into its own frame below gc_collect_rsp, the collector is still
+    ; active on the stack and the reentrancy guard must stay set.
     mov rax, [gs:ThreadState.gc_collect_rsp]
     test rax, rax
     jz .gc_flag_done            ; no collection running; nothing to decide
@@ -834,10 +822,8 @@ extern exc_RecursionError_type
     mov rbx, [r12 + PyFrame.disp_ip]           ; restore bytecode IP (pre-advance copy)
     mov r13, [r12 + PyFrame.disp_sp]           ; restore value stack pointer
 
-    ; Record this frame in the exception's traceback.  Every frame the
-    ; exception passes through gets an entry, which is what makes a real
-    ; "most recent call last" report possible; the old code attached one
-    ; empty entry to the first frame and nothing after that.
+    ; Record this frame in the exception's traceback so every frame the
+    ; exception unwinds through appears in the "most recent call last" report.
     cmp byte [gs:ThreadState.tb_suppress_frame], 0
     je .tb_record
     mov byte [gs:ThreadState.tb_suppress_frame], 0

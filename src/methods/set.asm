@@ -382,11 +382,8 @@ DEF_FUNC_LOCAL set_binop_union, SMU_FRAME
     call set_new_of_type
     mov rbx, rax            ; new set
 
-    ; The self half is a whole table the result is about to be given a copy
-    ; of, so it is copied -- slot for slot, no hash, no probe, no
-    ; load-factor test.  It used to be re-inserted element by element, which
-    ; is what set_method_copy stopped doing in 2e05c3e; this is the other
-    ; caller CPython's set_merge has a tier for.
+    ; Copy self's whole table directly -- slot for slot, no hash, no probe,
+    ; no load-factor test -- matching CPython's set_merge fast tier.
     mov rdi, rbx
     mov rsi, r14
     call set_clone_into
@@ -692,12 +689,9 @@ DEF_FUNC_LOCAL set_binop_intersection, SMI_FRAME
     mov rbx, rax            ; new set
 
     ; Intersection is commutative, so WALK THE SMALLER SIDE and probe the
-    ; other.  It used to walk self always: `set(range(5000)) & {0, 1, 2}`
-    ; visited five thousand slots where three would do, and read 0.00x of
-    ; CPython -- 421ms against 1ms -- on tests/run_set_bench.sh.  CPython's
-    ; set_intersection makes the same swap.  Only the walk changes: the
-    ; result's TYPE still comes from the left operand, which is settled
-    ; above, and the membership question is the same either way round.
+    ; other (matching CPython's set_intersection).  Only the walk order
+    ; changes: the result's TYPE still comes from the left operand settled
+    ; above, and membership is symmetric.
     mov r12, r14                ; walk
     mov r13, r15                ; probe
     mov rax, [r15 + PyDictObject.ob_size]

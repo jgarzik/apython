@@ -716,14 +716,9 @@ END_FUNC add_class_getitem
 ;; ============================================================================
 ;; set_add_shared_methods(rdi = dict) -> void
 ;;
-;; The methods set and frozenset genuinely share: the ones that only read.
-;;
-;; The two used to share the whole dict -- one object stored into both types
-;; -- which handed frozenset every mutator as well.  None of those bodies
-;; inspects self, so they did not raise; they WORKED.  frozenset({1}).add(2)
-;; mutated the frozenset in place, and a frozenset is the one type that
-;; exists to be a dict key, so mutating one after it had been used as a key
-;; left the dict unable to find either the old key or the new.
+;; The read-only methods set and frozenset genuinely share.  The two types keep
+;; separate tp_dicts so frozenset does not inherit mutators (mutating a
+;; frozenset in place would corrupt any dict using it as a key).
 ;; ============================================================================
 SASM_DICT  equ 8
 SASM_FRAME equ 16           ; + 0 pushes = 16, 16-aligned
@@ -755,11 +750,10 @@ DEF_FUNC_LOCAL set_add_shared_methods, SASM_FRAME
     mov rdi, [rbp - SASM_DICT]
     call add_class_getitem
 
-    ; The eight operator dunders, __len__ and __iter__ are NOT here.  They
-    ; used to be, and a shared body has to admit both receivers -- which made
-    ; set.__and__(frozenset(...), ...) and set.__len__(frozenset()) legal
-    ; where CPython raises.  Each type registers its own now; see
-    ; set_add_operator_methods.  __contains__ stays shared: it is
+    ; The eight operator dunders, __len__ and __iter__ are NOT registered here;
+    ; each type registers its own via set_add_operator_methods so the receiver
+    ; check rejects cross-type calls like set.__and__(frozenset(...), ...) and
+    ; set.__len__(frozenset()).  __contains__ stays shared: it is
     ; generic_method_contains, and CPython's refusal there carries the
     ; wrapper-descriptor wording, which is a distinction this tree does not
     ; draw yet.
@@ -1160,12 +1154,9 @@ DEF_FUNC methods_init
 
     GEN_GETSET gs___name__,     gen_get_name
     GEN_GETSET gs___qualname__, gen_get_qualname
-    ; gi_frame goes through frameobj_for, which hands out an owned frame
-    ; object for a live pooled PyFrame -- the same thing sys._getframe
-    ; answers with.  The note that used to be here said a PyFrame was not an
-    ; object with a type and so could not be handed back; that has not been
-    ; true since frameobj_for was written, and the absence was what made
-    ; frame.clear() on a suspended generator unreachable.
+    ; gi_frame goes through frameobj_for, which returns an owned frame object
+    ; for a live pooled PyFrame -- the same representation sys._getframe
+    ; returns, enabling frame.clear() on a suspended generator.
     extern gen_get_frame
     GEN_GETSET gs_gi_frame,     gen_get_frame
     GEN_GETSET gs_gi_code,      gen_get_code
@@ -1617,11 +1608,8 @@ DEF_FUNC methods_init
     call type_stamp_methods
 
     ;; --- frozenset methods ---
-    ; Its own dict, holding only what reads.  It used to be set's dict, the
-    ; same object stored into both types, so frozenset carried add, remove,
-    ; discard, pop, clear and update -- and those bodies do not inspect self,
-    ; so they did not raise, they worked.  frozenset({1}).add(2) mutated the
-    ; frozenset.
+    ; Its own dict holding only read-only methods (not shared with set_type, so
+    ; mutators like add/remove/discard/pop/clear/update are absent).
     ;
     ; It has no __init__ either: CPython's has none, and a subclass is filled
     ; by frozenset_type_call through type_call's tp_new path before __init__
@@ -2186,11 +2174,9 @@ DEF_FUNC methods_init
     mov rdi, rax
     call type_stamp_methods
 
-    ;; --- int, complex and float, in init_num.asm ---
-    ;; Moved when this file reached the 100k cap for a hand-written file.
-    ;; The seam is the one src/methods/num.asm already uses: the numeric
-    ;; method BODIES are in that file, and their registration is now beside
-    ;; it rather than here.
+    ;; --- int, complex and float, registered in init_num.asm ---
+    ;; Numeric method bodies live in src/methods/num.asm, and their tp_dict
+    ;; registration lives beside them in init_num.asm.
     extern init_num_types
     call init_num_types
 

@@ -1,10 +1,8 @@
 ; io_bytesio.asm - _io.BytesIO, a file whose storage is memory
 ;
-; Split out of io.asm when that file crossed the 100k cap a hand-written file
-; in this tree is held to.  The seam is one the file already had: io.asm is
-; the module, the four base types and FileIO -- everything whose answers come
-; from a file descriptor -- and this is the one type that has none.  Nothing
-; here makes a syscall.
+; Companion to io.asm: io.asm implements the module, the four base types, and
+; FileIO (descriptor-backed I/O), while this file implements BytesIO (pure
+; in-memory storage with no syscalls).
 ;
 ; What crosses is small, and goes almost entirely one way: the error builders
 ; and a handful of helpers come from io.asm, and only bytesio_check and

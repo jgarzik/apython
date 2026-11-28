@@ -353,13 +353,11 @@ END_FUNC comp_free
 ;; ============================================================================
 ;; comp_intern(const char *s, int64_t len) -> rax = owned PyStrObject*
 ;;
-;; Every identifier and string LITERAL the front end builds goes through here
-;; -- which was not true until 2026-09-06: `par_string_atom` called
-;; str_new_heap directly, so a table this never reached could not share a
-;; constant with anything.  It is a single entry point on purpose: a PyStrObject carries two lengths -- ob_size
-;; in bytes and ob_length in code points -- and a constructor that set only the
-;; first would give non-ASCII identifiers and literals a silently wrong len().
-;; str_new_heap sets both.
+;; Every identifier and string LITERAL the front end builds goes through here.
+;; Keeping a single entry point ensures constants can be shared and that every
+;; PyStrObject has both lengths populated via str_new_heap -- ob_size in bytes
+;; and ob_length in code points -- so non-ASCII identifiers and literals get
+;; the right len().
 ;;
 ;; It also dedups, through the process-wide intern table -- but only for a
 ;; string that LOOKS LIKE AN IDENTIFIER, every byte [A-Za-z0-9_].  That is
@@ -1474,10 +1472,9 @@ END_FUNC comp_mangle_name
 ;;
 ;; CompUnit.consts holds BORROWED references and asm_tuple_from_values takes
 ;; its own when it builds co_consts, so an owned object built for one constant
-;; and handed to cg_const is simply leaked.  Handing it to the object arena
-;; first is what gives it an owner -- comp_free releases the arena however the
-;; compilation ended, which also covers the error paths that used to abandon
-;; it.  Takes ownership of v.
+;; and handed to cg_const would leak without an owner.  Handing it to the
+;; object arena first gives it one: comp_free releases the arena however
+;; compilation ends, including error paths.  Takes ownership of v.
 ;; ============================================================================
 DEF_FUNC comp_keep, 16
     push rbx
@@ -1929,9 +1926,8 @@ END_FUNC src_read_file
 ;; path_is_pyc(const char *path) -> eax = 1 when it is marshalled bytecode
 ;;
 ;; CPython's maybe_pyc_file: a ".pyc" name, or a file that opens with the
-;; 3.12 magic number.  Anything else is source, whatever it is called -- a
-;; script with no extension, like the bin/pip a venv installs, used to be
-;; read as a .pyc and refused for its magic number.
+;; 3.12 magic number.  Anything else is treated as source regardless of
+;; filename, including extensionless scripts like a venv's bin/pip.
 ;; ============================================================================
 PIP_PATH  equ 8
 PIP_FD    equ 16

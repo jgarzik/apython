@@ -583,11 +583,10 @@ DEF_FUNC sym_visit, SV_FRAME
     test eax, eax
     jz .fail
 
-    ; PEP 572 forbids a walrus in two PLACES inside a comprehension, and both
-    ; used to compile: sixty assertions in CPython's test_named_expressions.
-    ; The iterable rule is checked first, because
-    ; `[i for i in a for i2 in (i := b)]` breaks both and CPython reports that
-    ; one.
+    ; PEP 572 forbids a walrus in two places inside a comprehension (the
+    ; iterable expression and rebinding a target).  The iterable rule is checked
+    ; first because `[i for i in a for i2 in (i := b)]` breaks both and CPython
+    ; reports that one.
     cmp dword [rbx + Comp.in_comp_iterable], 0
     je .ne_not_in_iterable
     mov rdi, rbx

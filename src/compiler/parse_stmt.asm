@@ -3474,11 +3474,9 @@ DEF_FUNC_LOCAL ps_type_alias, PTA_FRAME
     jz .fail
     mov [rbp - PTA_VALUE], rax
 
-    ; A node of its own, which the code generator lowers to the assignment
-    ; this used to build directly.  CPython's TypeAlias is not an assignment:
-    ; its value is evaluated lazily, inside a TypeAliasType.  That is the
-    ; runtime half, and it was in the old bug list; the tree is what says what was
-    ; written.
+    ; Emit a dedicated AST_TYPEALIAS node so the tree preserves the statement
+    ; form and codegen can build a lazy TypeAliasType rather than an eager
+    ; assignment.
     mov rdi, rbx
     mov esi, AST_TYPEALIAS
     xor edx, edx

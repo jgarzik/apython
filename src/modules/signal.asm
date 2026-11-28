@@ -235,14 +235,10 @@ END_FUNC signal_report_wakeup_error
 ;;
 ;; sigaction(2) with sa_flags = 0, which is what CPython's PyOS_setsig passes.
 ;;
-;; It used to pass SA_RESTART, on the reading that PEP 475 made restarting the
-;; language's behaviour.  PEP 475 says the retry happens -- it does not say the
-;; KERNEL does it, and CPython deliberately does not let it: with SA_RESTART a
-;; blocked read never returns, so the Python handler cannot run until the read
-;; finishes, and a program whose handler is what UNBLOCKS the read waits for
-;; ever.  `signal.alarm(1)` during `f.read(6)`, where the handler writes the
-;; rest of the data, is exactly that shape, and it is CPython's own
-;; test_io.check_interrupted_read_retry.
+;; Deliberately omits SA_RESTART: PEP 475 requires software retry, not kernel
+;; restart.  With SA_RESTART a blocked read never returns until completion, so
+;; a Python signal handler cannot run to unblock it (e.g. `signal.alarm(1)`
+;; during `f.read(6)`, tested by CPython's test_io.check_interrupted_read_retry).
 ;;
 ;; The restart PEP 475 promises is done in software instead: the syscall
 ;; funnels in runtime.asm retry EINTR themselves, and the ones with a Python
@@ -394,7 +390,7 @@ END_FUNC signal_run_pending
 ;; outside 1..NSIG-1 rather than index the tables with it.
 ;; ============================================================================
 DEF_FUNC_LOCAL signal_arg
-    ; obj_as_index takes the old (payload, tag) pair, not a Value.
+    ; obj_as_index takes an unpacked (payload, tag) pair rather than a Value.
     mov rax, rdi
     V_UNPACK rax, rdx
     mov rdi, rax

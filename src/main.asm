@@ -462,11 +462,8 @@ DEF_FUNC main, 8
     call fileobj_fd_isatty
     test eax, eax
     jnz .flag_repl
-    ; `apython -` reads the program from standard input, as CPython does.  It
-    ; used to be treated as a filename and reached pyc_read_file, which said
-    ; "pyc: cannot open file" -- and a pipeline is how a generated program is
-    ; usually handed to an interpreter.  The text is slurped whole and
-    ; compiled like -c, under the filename CPython gives it.
+    ; `apython -` reads the program from standard input, slurping it whole and
+    ; compiling it like -c under CPython's "<stdin>" filename.
     call main_read_stdin
     test rax, rax
     jz .stdin_failed

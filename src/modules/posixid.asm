@@ -2,16 +2,12 @@
 ;; posixid.asm -- who the process is, what it may do, and the numbers it is
 ;; described by.
 ;;
-;; The credential and process-group calls, the resource questions
-;; (sched_getaffinity, cpu_count, sysconf, times), the descriptor calls that
-;; posix.asm had no room for (pread, pwrite, sendfile, fchdir, statvfs,
+;; The credential and process-group calls, the resource queries
+;; (sched_getaffinity, cpu_count, sysconf, times), additional descriptor and
+;; filesystem calls (pread, pwrite, sendfile, fchdir, statvfs,
 ;; get_terminal_size, pipe2, getrandom, mkfifo), and the constant blocks
 ;; -- O_*, EX_*, ST_*, SCHED_*, PRIO_*, SEEK_*, GRND_*, RTLD_*, RWF_*,
-;; POSIX_FADV_*, CLD_*, P_* -- that every one of them is spelled in terms of.
-;;
-;; A third file rather than a third of posix.asm, which is 200 bytes below the
-;; 100k cap that src/compiler/lint.py enforces; posixdir.asm was split off for
-;; the same reason and is registered the same way.
+;; POSIX_FADV_*, CLD_*, P_* -- registered into posix alongside posixdir.asm.
 ;;
 ;; lib/os.py is CPython's verbatim file, so nearly all of this surfaces under
 ;; its own name the moment it is here: os.cpu_count, os.get_terminal_size,

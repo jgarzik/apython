@@ -1,23 +1,18 @@
 ; init_iter.asm - the builtin iterators' tp_dict, built from one table
 ;
-; Every one of these types has a live tp_iternext and a tp_iter and, until
-; this file, no way to reach either by NAME.  The stdlib asks by name
-; constantly -- heapq.py has `next = it.__next__` at module level, inspect.py
-; has `iter(lines).__next__` -- and CLAUDE.md's "a builtin's behaviour that
-; lives only in a slot" is exactly this failure: `hasattr(it, '__next__')` was
-; False for every builtin iterator in the tree.
+; Every builtin iterator type has tp_iternext and tp_iter slots; this file
+; exposes __iter__ and __next__ (plus pickle helpers where supported) in each
+; type's tp_dict so attribute lookup and hasattr() find them (as heapq.py's
+; `next = it.__next__` and inspect.py's `iter(lines).__next__` require).
 ;
-; A table rather than twenty-two open-coded blocks, on the model of
-; set_add_operator_methods in init.asm: each is otherwise the same four lines,
-; and a block per type is where a missing type_stamp_methods hides.  It lives
-; in its own file because init.asm is within a couple of kilobytes of the
-; hand-written 100k cap.
+; Driven from one table rather than open-coded per-type blocks (on the model of
+; set_add_operator_methods in init.asm) so every type consistently runs
+; type_stamp_methods.
 ;
 ; The thunks themselves are DEF_DUNDER_ITER / DEF_DUNDER_NEXT in
 ; methods/object.asm, beside every other dunder generator -- a NASM macro does
-; not cross a file boundary, and that is where the macros are.  Both read the
-; DEFINING type's slot, so a subclass that defines __next__ does not
-; re-dispatch into itself.
+; not cross a file boundary.  Both read the DEFINING type's slot, so a subclass
+; that defines __next__ does not re-dispatch into itself.
 
 %include "macros.inc"
 %include "object.inc"
@@ -141,9 +136,9 @@ ITER_ROW_SIZE     equ 48
     dq %1_type, %1_dunder_iter, %1_dunder_next, %2, %3, %4
 %endmacro
 
-; The __reduce__ implementations the rows above name.  They used to be
-; declared by the macro itself, which cannot work now that a row may have
-; none: `extern 0` is not a declaration.
+; Declare the __reduce__, __setstate__ and __length_hint__ implementations
+; here rather than inside the macro, since rows without them pass 0 (and
+; `extern 0` is not valid NASM).
 extern list_iter_reduce
 extern tuple_iter_reduce
 extern range_iter_reduce

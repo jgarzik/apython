@@ -1,12 +1,9 @@
 ; builtins_type.asm - isinstance() and issubclass(), and the question they
 ; both have to ask first.
 ;
-; Split out of builtins.asm, which reached the 100k cap that src/compiler/lint.py
-; enforces.  The seam is a real one: these two builtins are the only ones that
-; answer a question about the TYPE RELATIONSHIP between two objects, they share
-; obj_declared_class -- the "what does this object say it is" step CPython takes
-; before it looks at what the object really is -- and each recurses into the
-; other's tuple form.  Nothing else in builtins.asm calls any of the three.
+; Implements isinstance(), issubclass(), and their shared obj_declared_class
+; helper (which checks an object's __class__ attribute before falling back to
+; its concrete type).
 ;
 ; The invariant that matters here: obj_declared_class hands back either 0 or an
 ; OWNED reference, and every exit that can be reached after it has run must
@@ -66,11 +63,9 @@ ISI_FRAME equ 16            ; + 2 pushes = 32
 ;; Returns 0 for anything that is not a heap object, has no __class__, or
 ;; whose __class__ is the type it already has.
 ;; Fails: 0?
-;; A __class__ that RAISES is not a __class__ that is missing: CPython
-;; propagates it out of isinstance(), and this used to unwind with it from
-;; inside whoever asked.  obj_getattr_opt has already taken down the one
-;; AttributeError that only means "absent", so a 0 with nothing pending is
-;; always "nothing declared".
+;; A __class__ lookup that raises propagates out of isinstance().
+;; obj_getattr_opt suppresses only the AttributeError meaning "absent", so 0
+;; with no pending exception always means "nothing declared".
 ;; ============================================================================
 extern obj_getattr_opt
 extern dunder_name_obj
@@ -262,13 +257,9 @@ DEF_FUNC builtin_isinstance, ISI_FRAME
     test eax, eax
     jnz .isinstance_true
 
-    ; ...and only then what the object SAYS it is.  This used to be asked up
-    ; front, before the real type had been consulted at all, which is not
-    ; CPython's order: object_isinstance takes PyObject_TypeCheck first and
-    ; looks up __class__ only when that says no.  The difference is visible as
-    ; soon as the lookup can fail -- `isinstance(x, type(x))` must not run a
-    ; __class__ property, and must answer True rather than propagate when one
-    ; would raise.
+    ; ...and only then check what the object declares via __class__.  Matching
+    ; CPython's object_isinstance order (PyObject_TypeCheck first) ensures
+    ; `isinstance(x, type(x))` never triggers a __class__ property.
     push rcx                    ; the target class: the call clobbers it
     push rcx
     mov rdi, [rbp - ISI_OBJ]
@@ -300,12 +291,9 @@ DEF_FUNC builtin_isinstance, ISI_FRAME
     push r8
     push rsi
     push rsi                   ; keep the stack 16-byte aligned
-    ; Ask again with the element as the second argument, rather than
-    ; testing it here.  CPython recurses over a tuple's elements, so a
-    ; nested tuple, a union, a parameterized generic and a non-class all
-    ; get the answer -- or the refusal -- they get at the top level.  The
-    ; flat loop that used to be here read a non-class element's Value as a
-    ; type pointer: `isinstance(1, (1,))` was a segfault.
+    ; Recurse over each tuple element (matching CPython) so nested tuples,
+    ; unions, parameterized generics, and invalid non-class elements all follow
+    ; the same top-level validation and dispatch.
     mov rdi, [rsi + r8*8]      ; the element, a Value
     sub rsp, 16
     mov rax, [rbp - ISI_OBJ]
@@ -499,8 +487,8 @@ DEF_FUNC builtin_issubclass, ISC_FRAME
     jge .issubclass_false
     push rsi
     push r8
-    ; The same recursion as isinstance's, and for the same reason: an
-    ; element that is not a class was read as one.
+    ; Recurse over each tuple element so nested tuples and non-class elements
+    ; receive the same validation as top-level calls.
     mov rdi, [rsi + r8*8]      ; the element, a Value
     sub rsp, 16
     mov rax, [rbp - ISC_CLS]

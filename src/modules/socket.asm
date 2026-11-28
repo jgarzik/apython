@@ -1970,7 +1970,7 @@ END_FUNC spl_monotonic_ns
 ;; socket_module_create() -> PyObject*
 ;;
 ;; The constants are a table rather than a hundred registration blocks, the
-;; way errnomod does its 130 errnos.  Their values are Linux's, which is the
+;; way errno.asm does its 130 errnos.  Their values are Linux's, which is the
 ;; only platform this interpreter targets; lib/_socket.py re-exports them
 ;; under the names the stdlib expects.
 ;; ============================================================================

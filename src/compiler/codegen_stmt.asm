@@ -605,12 +605,10 @@ END_FUNC cg_s_assign
 ;;     CALL_INTRINSIC_1 11             INTRINSIC_TYPEALIAS
 ;;     <store X>
 ;;
-;; The value is a nested function rather than an expression, and that is the
-;; whole point of the statement form: TypeAliasType.__value__ calls it the
-;; first time anything reads it, so an alias may name another defined further
-;; down and `type Tree = int | list[Tree]` can refer to itself.  It used to be
-;; lowered to the assignment `X = V`, which evaluated the value eagerly and
-;; left X as the value rather than as an alias.
+;; The value is a nested function rather than an eager expression, which is
+;; the whole point of the statement form: TypeAliasType.__value__ calls it on
+;; first access, so an alias may name another defined further down and
+;; `type Tree = int | list[Tree]` can refer to itself.
 ;;
 ;; `type X[T] = V` still lowers its parameters away: CPython wraps the whole
 ;; statement in a second scope that binds them as cells, and nothing here

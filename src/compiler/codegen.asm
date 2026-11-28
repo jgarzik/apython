@@ -101,11 +101,11 @@ DEF_FUNC cg_set_qualname, SQ_FRAME
     cmp dword [rax + Scope.kind], SCOPE_MODULE
     je .sq_have_chain
     ; PEP 695 wraps a `def f[T]` or a `class C[T]` in a hidden function scope
-    ; that binds T.  It has no name, so it used to reach .sq_drop below and
-    ; take the WHOLE chain with it -- `class TopG[T]: class Nested[U]` gave
-    ; "Nested" where CPython gives "TopG.Nested", and every generic method
-    ; lost its class.  It is not part of the qualname anywhere: CPython's
-    ; compiler_set_qualname skips the same block.
+    ; that binds T.  It has no name and is not part of the qualname anywhere:
+    ; skip it instead of dropping the chain in .sq_drop (so
+    ; `class TopG[T]: class Nested[U]` produces "TopG.Nested" and generic
+    ; methods keep their class).  CPython's compiler_set_qualname skips the
+    ; same block.
     push rsi
     push rax
     mov esi, [rax + Scope.node]
@@ -847,16 +847,13 @@ END_FUNC cg_set_loc
 ;; cg_error(Comp *c, const char *msg) -> rax = 0
 ;;
 ;; A codegen-time SyntaxError, at the location the emitters are generating
-;; for.  Every one of these used to pass a literal ZERO for the line, and
-;; comp_attach_location derives the source TEXT from the line -- so
-;; "'break' outside loop" came out as line 0, offset 1, no source line and no
-;; caret, where CPython underlines the keyword.
+;; for.  Passing the real line lets comp_attach_location derive the source
+;; text and underline the offending keyword (e.g. "'break' outside loop").
 ;;
-;; Nothing new is tracked for it.  Comp.cur_unit is the unit cg_stmt is
-;; dispatching into, and the four CompUnit.cur* fields are what cg_set_loc
-;; already maintains from the node for the line table; curcol == -1 is its
-;; "no location", and then there is nothing better to say than what the old
-;; code said.
+;; Comp.cur_unit is the unit cg_stmt is dispatching into, and the four
+;; CompUnit.cur* fields are maintained by cg_set_loc from the node for the
+;; line table; curcol == -1 means no location is available, falling back to
+;; line 0.
 ;; ============================================================================
 CGE_COMP  equ 8
 CGE_MSG   equ 16

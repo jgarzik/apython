@@ -1011,7 +1011,7 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     jmp .merge_gen_loop
 .merge_done:
 
-    ; ---- Phase 1: Strip shard tags & set gc_refs = ob_refcnt in GCG_YOUNG ----
+    ; ---- Phase 1: Strip shard tags & set gc_refs = total refcount in GCG_YOUNG ----
     mov rbx, [r12 + PyGC_Head.gc_next]
 .phase1_loop:
     cmp rbx, r12

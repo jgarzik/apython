@@ -18,8 +18,7 @@ extern obj_decref
 ; The pool's constants live in object.inc, beside PyFrame: the specialized
 ; call pops the smallest class inline and needs them too.  A pool record is
 ; (head, count), selected as a unit with `lea rcx, [rel frame_pool_free_N]`
-; and then indexed -- the count was once reached as a bare [rcx + 8], which
-; made frame_pool_count_N decoration.
+; and indexed using the named field offsets.
 
 
 ;; ============================================================================
@@ -366,9 +365,7 @@ DEF_FUNC frame_free, 8            ; 3 pushes, so rsp is 16-aligned
 
     mov r12d, [rbx + PyFrame.nlocalsplus]  ; r12d = nlocalsplus
     xor r13d, r13d          ; r13d = loop index
-    ; Iterate through localsplus entries.  The index arithmetic is the
-    ; addressing mode's -- it used to be a `mov` and a `shl` per slot, on a
-    ; loop that runs once per local of every call that returns.
+    ; Iterate through localsplus entries using scaled addressing.
     test r12d, r12d
     jz .stack_walk
 .loop:
@@ -431,9 +428,8 @@ DEF_FUNC frame_free, 8            ; 3 pushes, so rsp is 16-aligned
     ret
 
 .ff_pool:
-    ; Calculate frame size for pool return.  The same 64-bit add frame_new
-    ; makes, and it has to be the same or the pool is handed a size the block
-    ; was never allocated at.
+    ; Calculate frame size for pool return using the same 64-bit arithmetic as
+    ; frame_new so the block returns to its original size class.
     mov rdi, [rbx + PyFrame.code]
     mov eax, [rdi + PyCodeObject.co_nlocalsplus]
     mov ecx, [rdi + PyCodeObject.co_stacksize]

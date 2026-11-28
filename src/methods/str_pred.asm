@@ -570,10 +570,9 @@ END_FUNC str_pad_width
 ;;               rdx = pad characters on the right, rcx = the fill, a str)
 ;;   -> (rax = the padded string, rdx = TAG_PTR), or 0 on failure
 ;;
-;; One builder for center, ljust and rjust.  Each used to memset its own
-;; buffer with a single BYTE, so a fill outside ASCII -- `"abc".center(10,
-;; "\u00e9")`, which CPython pads with e-acute -- wrote the first byte of its
-;; UTF-8 ten times and produced a string that is not valid UTF-8 at all.
+;; Shared builder for center, ljust and rjust.  Copies the full UTF-8 fill
+;; character (which may be multi-byte, e.g. "\u00e9") rather than a single-byte
+;; memset so non-ASCII fills produce valid UTF-8.
 ;; ============================================================================
 SPB_SELF  equ 8
 SPB_LEFT  equ 16

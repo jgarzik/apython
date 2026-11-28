@@ -6,8 +6,7 @@
 ; stamp, which is why the block stack records it.
 ;
 ; CG_ESTAR_MARK is written by the except* codegen and compared by the try
-; codegen.  It used to be declared once in each of two files; the two copies
-; drifting apart would have been a silent except* miscompile.
+; codegen; keeping both in this file ensures they share the single definition.
 
 %include "macros.inc"
 %include "object.inc"

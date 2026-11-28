@@ -1,34 +1,23 @@
 ; init_attrs.asm - publishing the attributes a tp_getattr already answers.
 ;
-; dir() sees exactly a type's tp_dict over the MRO plus the instance dict, so
-; an attribute answered only by a tp_getattr can never appear in one -- and
-; neither can it be reached through the TYPE, which is how a great deal of the
-; standard library asks.  inspect.getmembers walks dir(); pydoc walks dir();
-; unittest.mock's autospec walks dir(); `type(FunctionType.__code__)` is how
-; types.py names GetSetDescriptorType.  An exception did not list `args`, a
-; function did not list `__name__`, a frame did not list `f_back`, and a code
-; object listed none of its sixteen co_* at all -- code_type had no tp_dict
-; whatsoever.
+; dir() sees a type's tp_dict over the MRO plus the instance dict, so an
+; attribute answered only by tp_getattr does not appear in dir() and cannot be
+; reached through the type object (which inspect.getmembers, pydoc,
+; unittest.mock autospec, and types.py rely on, e.g. `type(FunctionType.__code__)`).
 ;
-; The mechanism already existed and was built for exactly this:
-; dict_add_getattr makes a read-only getset descriptor whose getter IS the
-; whole tp_getattr and stamps GS_NAMED, so the descriptor carries the name it
-; was registered under and the one function serves every name it knows.
-; methods/init.asm uses it for memoryview's twelve.  This is the same thing for
-; the five types that had the most missing, in a table rather than five blocks,
-; and in its own file because init.asm is within two kilobytes of the
-; hand-written 100k cap.
+; dict_add_getattr builds a read-only getset descriptor whose getter IS the
+; type's tp_getattr with GS_NAMED stamped, so the descriptor carries its
+; registered name and one getter serves every attribute it knows (as
+; methods/init.asm does for memoryview).  This file drives that registration
+; from a table for types with many getattr-backed attributes.
 ;
-; ONLY a name the row's getattr actually answers may be listed.  A getset whose
-; getter returns NULL for its own name raises where the caller expected a miss,
-; and `__doc__` on builtin_function_or_method -- which builtin_func_getattr
-; does not know -- took the interpreter down before it finished starting.
+; ONLY a name the row's getattr actually answers may be listed: a getset whose
+; getter returns NULL for its own name raises where the caller expected a miss
+; (for example, builtin_func_getattr does not handle `__doc__`).
 ;
-; It publishes; it does not implement.  Every name here already read correctly
-; off an instance, and what changes is that the type admits to having it.  The
-; one exception is builtin_function_or_method's __self__, which is a genuine
-; gap: an UNBOUND builtin answered AttributeError where CPython answers the
-; module it belongs to, and that is fixed in builtins.asm rather than here.
+; This publishes existing instance attributes on their type objects rather than
+; implementing them.  (Unbound builtin_function_or_method.__self__ returns its
+; module in builtins.asm.)
 
 %include "macros.inc"
 %include "object.inc"
@@ -136,11 +125,9 @@ END_FUNC attr_types_init
 ;; singleton_add_reduce() -> nothing; Ellipsis and NotImplemented gain
 ;; __reduce__
 ;;
-;; Neither type had a tp_dict at all, so both inherited object.__reduce__ and
-;; were refused by pickle.  CPython answers with the NAME, which pickle
-;; resolves as a global in builtins -- the two singletons are the only objects
-;; reduced that way.  Here rather than in methods/init.asm because that file
-;; is at the hand-written 100k cap.
+;; Gives Ellipsis and NotImplemented tp_dicts with __reduce__, returning their
+;; builtin global names so pickle can round-trip the two singletons instead of
+;; inheriting object.__reduce__.
 ;; ============================================================================
 SAR_FRAME equ 24            ; + 1 push = 32, 16-aligned
 DEF_FUNC_LOCAL singleton_add_reduce, SAR_FRAME

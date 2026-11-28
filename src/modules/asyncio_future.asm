@@ -1,12 +1,13 @@
 ; asyncio_future.asm - native _asyncio.Future and _asyncio.FutureIter types.
 ;
 ; Future is a GC-tracked heaptype built via type_from_parts (like _io.FileIO
-; and _io.BytesIO) with PyFutureObject fields past the standard 3-word
-; PyInstanceObject header (ob_refcnt, ob_type, inst_dict).  This gives Future
-; and every subclass (including Task and Python subclasses with or without
-; __slots__) native __dict__, weakrefs, GC cycle collection, and finalization.
+; and _io.BytesIO) with PyFutureObject fields past the standard 32-byte
+; PyInstanceObject header (ob_ref_local, ob_ref_shared, ob_tid, ob_mutex,
+; ob_type, inst_dict).  This gives Future and every subclass (including Task
+; and Python subclasses with or without __slots__) native __dict__, weakrefs,
+; GC cycle collection, and finalization.
 ;
-; FutureIter is a static GC-tracked iterator type with gi_return_value at +48,
+; FutureIter is a static GC-tracked iterator type with gi_return_value at +56,
 ; matching PyGenObject, so op_send and builtin_next_fn extract Future results
 ; directly on exhaustion without allocating StopIteration on the await path.
 

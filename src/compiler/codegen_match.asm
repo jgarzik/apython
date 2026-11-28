@@ -1380,20 +1380,13 @@ END_FUNC cg_pat_rest
 ;; ============================================================================
 ;; cg_pat_keys(Comp *c, CompUnit *u, uint32_t pat) -> 1 ok, 0 reported
 ;;
-;; Emits the key tuple MATCH_KEYS is about, leaving it on the stack.
+;; Emits the key tuple MATCH_KEYS looks up, leaving it on the stack.
 ;;
-;; It used to fold the keys into one compile-time tuple and hand its constant
-;; index back, which is why it accepted AST_CONST and nothing else -- a key
-;; that is not a literal has no value at compile time and nowhere to go.  So
-;; `case {Color.RED: v}:` was "a mapping pattern's keys must be literals",
-;; and typing's own examples are written that way.  The all-literal fold is
-;; still the fast path, because it is what nearly every mapping pattern is;
-;; a key that is not one is emitted like any other expression and the tuple
-;; is built at run time.  What may be written there at all is settled in the
-;; parser, by pat_mapping_key_ok.
-;; The tuple of keys MATCH_KEYS looks up.  They are constant expressions --
-;; literals or dotted names -- but only literals can be folded into a tuple
-;; here, which is why a non-literal key is rejected rather than emitted.
+;; When every key is an AST_CONST literal (the common case), the keys are
+;; folded into a single compile-time tuple constant.  Otherwise (e.g. dotted
+;; names like `case {Color.RED: v}:`), each key is emitted as an expression
+;; and the tuple is built at run time.  What may appear as a mapping key is
+;; validated in the parser by pat_mapping_key_ok.
 ;; ============================================================================
 PY2_TUPLE equ 32
 PY2_I     equ 40

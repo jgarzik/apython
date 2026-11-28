@@ -154,8 +154,8 @@ DEF_FUNC uniname_lookup, UN_FRAME
     ; absolute for the thirty-one places the sequence jumps -- chiefly the
     ; aliases at the end, which are not in codepoint order at all.
 .scan_table:
-    ; Uppercase the query ONCE.  It used to be folded a character at a time,
-    ; through a call, for every entry -- 46,100 times over a failing lookup.
+    ; Uppercase the query ONCE before scanning so entries compare directly
+    ; without per-entry case folding.
     mov rsi, [rbp - UN_LEN]
     cmp rsi, UN_BUFSZ
     jae .miss                           ; longer than the buffer can hold with
@@ -387,8 +387,8 @@ END_FUNC unn_build_index
 ;;   -> rax = the blob pointer to resume at, rdx = the running codepoint
 ;;
 ;; Binary-searches the checkpoints for the last one at or below the target and
-;; restores the prefix state into the caller's buffer.  With no index it
-;; answers the start of the blob, which is what the scan used to do always.
+;; restores the prefix state into the caller's buffer.  With no index it falls
+;; back to the start of the blob.
 ;; ============================================================================
 USK_CP    equ 8
 USK_OUT   equ 16
