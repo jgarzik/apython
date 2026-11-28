@@ -4,22 +4,22 @@
 # Whole packages outside the mission scope retain only the crash check.
 # Regenerate with: bash tests/pkg_probe.sh --record
 pass test_ast 125
-pass test_asyncio 2571
-pass test_concurrent_futures 0
-pass test_ctypes 517
+pass test_asyncio 2574
+pass test_concurrent_futures 247
+pass test_ctypes 518
 pass test_dataclasses 231
 pass test_doctest 1
-pass test_email 1675
+pass test_email 1674
 pass test_future_stmt 22
 pass test_import 93
-pass test_importlib 1221
-pass test_inspect 263
+pass test_importlib 1222
+pass test_inspect 262
 pass test_json 170
 pass test_lib2to3 668
 pass test_module 26
-pass test_multiprocessing_fork 4
-pass test_multiprocessing_forkserver 4
-pass test_multiprocessing_spawn 4
+pass test_multiprocessing_fork 390
+pass test_multiprocessing_forkserver 386
+pass test_multiprocessing_spawn 389
 pass test_peg_generator 92
 pass test_pydoc 65
 pass test_sqlite3 466

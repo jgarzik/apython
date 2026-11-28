@@ -7,7 +7,7 @@ difference is, why the tree is the way it is, and what changing it would cost.
 time, kept so that revisiting it starts from the reasoning rather than from
 scratch.  `ROADMAP.md` is what decides the order of work, and several entries
 here are scheduled there because CPython's test suite asks about them: the
-builtin callable types, `mmap`'s buffer, `faulthandler`, the buffer slot, the
+bound-builtin callable type, `faulthandler`, the buffer slot, the
 standard streams, the REPL, `sys.monitoring`, the comprehension frame and the
 accelerator stand-ins.  An entry leaves this file in the commit that closes it.
 
@@ -47,22 +47,6 @@ accelerator stand-ins.  An entry leaves this file in the commit that closes it.
 
 ## The platform surface
 
-- **An `mmap` object exports no buffer.**  `src/modules/mmap.asm` is the
-  mapping -- mmap, munmap, mremap, msync, madvise, the raw bytes and the
-  search over them -- and `lib/mmap.py` is the object, on the split
-  `_zlibcore`/`zlib` and `_iocore`/`_io` already use.  A Python class has no
-  `tp_as_buffer`, so `memoryview(m)` refuses, and so does anything that asks
-  for one: `re.search(pat, m)` is the case CPython's own test_mmap uses, and
-  it is the single test of the forty-six that still fails.
-
-  Reading and writing through the object's own syntax is unaffected -- `m[i]`,
-  `m[a:b]`, `m[a:b] = data`, `read`, `write`, `find`, `move`, `flush`,
-  `resize`, `madvise` -- which is what the stdlib's own users of mmap do.
-  Closing it would mean either a real assembly type with a buffer slot, or
-  PEP 688's `__buffer__` honoured for Python classes; the second is the
-  smaller of the two and would also serve every other `lib/` stand-in, so
-  that is the way in if it is ever wanted.
-
 - **`faulthandler` reports deliberate faults, and is silent for a real
   crash.**  CPython's is a C module and has to be: its whole point is to
   report a crash, and by then calling into the interpreter is not safe -- its
@@ -94,15 +78,16 @@ accelerator stand-ins.  An entry leaves this file in the commit that closes it.
   an allocation per call -- worth threading a (pointer, length) pair through
   the bodies if bytearray ever becomes hot.
 
-- **One builtin function type where CPython has four.**  CPython separates
-  `builtin_function_or_method`, `method_descriptor`, `wrapper_descriptor` and
-  a classmethod's bound form; here they are one type with a `func_kind` field,
-  which is enough to repr all four the way CPython does but not enough to
-  answer `type()` the way CPython does.  `type(int.from_bytes)` is `method`
-  rather than `builtin_function_or_method`, and `type(list.append)` is
-  `builtin_function_or_method` rather than `method_descriptor`.  Everything
-  that asks *what* a descriptor is -- `hasattr(f, '__get__')`, `__set__`,
-  the repr -- gets CPython's answer; only the type's name differs.
+- **Bound builtins use `method` where CPython has `builtin_function_or_method`
+  and `method-wrapper`.**  `builtin_function_or_method`, `method_descriptor`,
+  and `wrapper_descriptor` are distinct types here (so `type(len)`,
+  `type(list.append)`, and `type(int.__add__)` match CPython), but binding a
+  builtin or classmethod still produces an ordinary `method` object:
+  `type(int.from_bytes)` and `type("".upper)` are `method` rather than
+  `builtin_function_or_method`, and `type((1).__add__)` is `method` rather
+  than `method-wrapper`.  Everything that asks *what* a descriptor is --
+  `hasattr(f, '__get__')`, `__set__`, the repr -- gets CPython's answer; only
+  the bound type's name differs.
 
 - **A dict does not share its key table, so `gc.get_referents` reports its
   keys.**  CPython gives a dict whose keys are all strings a shared key table
