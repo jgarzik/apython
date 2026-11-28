@@ -39,8 +39,10 @@ extern bytes_type
 extern bytearray_type
 extern int_from_i64
 extern obj_as_index
+extern exc_BufferError_type
 extern exc_TypeError_type
 extern exc_ValueError_type
+extern type_type
 extern set_oserror
 extern set_exception
 extern sys_mmap
@@ -71,9 +73,20 @@ extern sys_madvise
 MC_MAGIC equ 0x4D4D4150         ; "MMAP"
 
 struc MHandle
-    .addr:   resq 1
-    .length: resq 1
-    .magic:  resq 1
+    .addr:    resq 1
+    .length:  resq 1
+    .magic:   resq 1
+    .exports: resq 1
+endstruc
+
+struc PyMmapBufObject
+    .ob_ref_local:  resd 1
+    .ob_ref_shared: resd 1
+    .ob_tid:        resd 1
+    .ob_mutex:      resd 1
+    .ob_type:       resq 1
+    .mb_handle:     resq 1
+    .mb_writable:   resq 1
 endstruc
 
 section .bss
@@ -308,6 +321,7 @@ DEF_FUNC mc_map, MM_FRAME
     mov rcx, [rbp - MM_LEN]
     mov [rax + MHandle.length], rcx
     mov qword [rax + MHandle.magic], MC_MAGIC
+    mov qword [rax + MHandle.exports], 0
 
     mov rdi, rax
     call mc_slot
@@ -353,6 +367,8 @@ DEF_FUNC mc_unmap, MU_FRAME
     jz .mu_unlock_done
     cmp qword [rax + MHandle.magic], MC_MAGIC
     jne .mu_unlock_done
+    cmp qword [rax + MHandle.exports], 0
+    jne .mu_exported
     mov qword [rcx + rdx*8], 0
     mov qword [rax + MHandle.magic], 0
     RT_UNLOCK_GATED mc_handle_lock
@@ -365,6 +381,9 @@ DEF_FUNC mc_unmap, MU_FRAME
     pop rdi
     call ap_free
     jmp .mu_done
+.mu_exported:
+    RT_UNLOCK_GATED mc_handle_lock
+    FAIL exc_BufferError_type, "cannot close exported pointers exist", .mu_fail
 .mu_unlock_done:
     RT_UNLOCK_GATED mc_handle_lock
 .mu_done:
@@ -824,6 +843,12 @@ DEF_FUNC mc_resize, MX_FRAME
     jle .mx_bad
     mov [rbp - MX_NEW], rax
 
+    mov rcx, [rbp - MX_H]
+    RT_LOCK_GATED mc_handle_lock
+    cmp qword [rcx + MHandle.exports], 0
+    jne .mx_exported
+    RT_UNLOCK_GATED mc_handle_lock
+
     mov rdi, [rbp - MX_H]
     mov rsi, [rdi + MHandle.length]
     mov rdi, [rdi + MHandle.addr]
@@ -842,6 +867,9 @@ DEF_FUNC mc_resize, MX_FRAME
     V_PACK rax, rdx
     ret
 
+.mx_exported:
+    RT_UNLOCK_GATED mc_handle_lock
+    FAIL exc_BufferError_type, "mmap can't resize with extant buffers exported.", .mx_fail
 .mx_bad:
     FAIL exc_ValueError_type, "new size must be positive", .mx_fail
 .mx_nargs:
@@ -1025,6 +1053,153 @@ DEF_FUNC mc_advise, MA_FRAME
 END_FUNC mc_advise
 
 ;; ============================================================================
+;; mmapbuf_dealloc(rdi = PyMmapBufObject*) -> void
+;; ============================================================================
+DEF_FUNC_LOCAL mmapbuf_dealloc, 16
+    call ap_free
+    leave
+    ret
+END_FUNC mmapbuf_dealloc
+
+;; ============================================================================
+;; mmapbuf_getbuffer(rdi = PyMmapBufObject*, esi = BUF_*) -> buffer protocol
+;; ============================================================================
+DEF_FUNC_LOCAL mmapbuf_getbuffer, 8     ; + 1 push = 16-aligned
+    push rbx
+    mov rbx, rdi
+    cmp esi, BUF_GETINFO
+    je .info
+    cmp esi, BUF_ACQUIRE
+    je .acquire
+    cmp esi, BUF_RELEASE
+    je .release
+
+    ; BUF_GET: return (rax=addr, rdx=length, ecx=1) or ecx=0 if closed
+    mov rdi, [rbx + PyMmapBufObject.mb_handle]
+    call mc_handle_at
+    test rax, rax
+    jz .closed
+    mov rdx, [rax + MHandle.length]
+    mov rax, [rax + MHandle.addr]
+    mov ecx, 1
+    pop rbx
+    leave
+    ret
+.closed:
+    xor eax, eax
+    xor edx, edx
+    xor ecx, ecx
+    pop rbx
+    leave
+    ret
+
+.acquire:
+    mov rdi, [rbx + PyMmapBufObject.mb_handle]
+    RT_LOCK_GATED mc_handle_lock
+    test rdi, rdi
+    js .acq_done
+    cmp rdi, [rel mc_handle_n]
+    jae .acq_done
+    mov rcx, [rel mc_handles]
+    test rcx, rcx
+    jz .acq_done
+    mov rax, [rcx + rdi*8]
+    test rax, rax
+    jz .acq_done
+    cmp qword [rax + MHandle.magic], MC_MAGIC
+    jne .acq_done
+    inc qword [rax + MHandle.exports]
+.acq_done:
+    RT_UNLOCK_GATED mc_handle_lock
+    pop rbx
+    leave
+    ret
+
+.release:
+    mov rdi, [rbx + PyMmapBufObject.mb_handle]
+    RT_LOCK_GATED mc_handle_lock
+    test rdi, rdi
+    js .rel_done
+    cmp rdi, [rel mc_handle_n]
+    jae .rel_done
+    mov rcx, [rel mc_handles]
+    test rcx, rcx
+    jz .rel_done
+    mov rax, [rcx + rdi*8]
+    test rax, rax
+    jz .rel_done
+    cmp qword [rax + MHandle.magic], MC_MAGIC
+    jne .rel_done
+    cmp qword [rax + MHandle.exports], 0
+    jle .rel_done
+    dec qword [rax + MHandle.exports]
+.rel_done:
+    RT_UNLOCK_GATED mc_handle_lock
+    pop rbx
+    leave
+    ret
+
+.info:
+    lea rax, [rel mb_fmt_B]
+    mov edx, 1
+    mov ecx, dword [rbx + PyMmapBufObject.mb_writable]
+    pop rbx
+    leave
+    ret
+END_FUNC mmapbuf_getbuffer
+
+;; ============================================================================
+;; _mmapcore.as_buffer(handle, writable) -> PyMmapBufObject
+;; ============================================================================
+MAB_H     equ 8
+MAB_WR    equ 16
+MAB_FRAME equ 24                        ; + 1 push = 32, 16-aligned
+DEF_FUNC mc_as_buffer, MAB_FRAME
+    push rbx
+    cmp rsi, 2
+    jne .mab_nargs
+    mov rbx, rdi
+    xor esi, esi
+    call mc_arg_int
+    ERR_M1 .mab_fail
+    mov [rbp - MAB_H], rax
+    mov rdi, rax
+    call mc_handle_at
+    test rax, rax
+    jz .mab_closed
+    mov rdi, rbx
+    mov esi, 1
+    call mc_arg_int
+    ERR_M1 .mab_fail
+    xor ecx, ecx
+    test rax, rax
+    setnz cl
+    mov [rbp - MAB_WR], rcx
+
+    mov edi, PyMmapBufObject_size
+    call ap_malloc
+    INIT_OBJ_RC rax
+    lea rcx, [rel mmapbuf_type]
+    mov [rax + PyObject.ob_type], rcx
+    mov rcx, [rbp - MAB_H]
+    mov [rax + PyMmapBufObject.mb_handle], rcx
+    mov rcx, [rbp - MAB_WR]
+    mov [rax + PyMmapBufObject.mb_writable], rcx
+    pop rbx
+    leave
+    ret
+.mab_closed:
+    FAIL exc_ValueError_type, "mmap closed or invalid", .mab_fail
+.mab_nargs:
+    FAIL exc_TypeError_type, "_mmapcore: wrong number of arguments", .mab_fail
+.mab_fail:
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+END_FUNC mc_as_buffer
+
+;; ============================================================================
 ;; mmap_module_create() -> rax = the module object
 ;; ============================================================================
 MMC_FRAME equ 32                ; + 2 pushes = 48, 16-aligned
@@ -1034,16 +1209,17 @@ DEF_FUNC mmap_module_create, MMC_FRAME
     call dict_new
     mov r12, rax                ; MODULE_ADD_FUNC reads the dict from r12
 
-    MODULE_ADD_FUNC mc_map,    mc_n_map
-    MODULE_ADD_FUNC mc_unmap,  mc_n_unmap
-    MODULE_ADD_FUNC mc_size,   mc_n_size
-    MODULE_ADD_FUNC mc_read,   mc_n_read
-    MODULE_ADD_FUNC mc_write,  mc_n_write
-    MODULE_ADD_FUNC mc_find,   mc_n_find
-    MODULE_ADD_FUNC mc_flush,  mc_n_flush
-    MODULE_ADD_FUNC mc_resize, mc_n_resize
-    MODULE_ADD_FUNC mc_move,   mc_n_move
-    MODULE_ADD_FUNC mc_advise, mc_n_advise
+    MODULE_ADD_FUNC mc_map,       mc_n_map
+    MODULE_ADD_FUNC mc_unmap,     mc_n_unmap
+    MODULE_ADD_FUNC mc_size,      mc_n_size
+    MODULE_ADD_FUNC mc_read,      mc_n_read
+    MODULE_ADD_FUNC mc_write,     mc_n_write
+    MODULE_ADD_FUNC mc_find,      mc_n_find
+    MODULE_ADD_FUNC mc_flush,     mc_n_flush
+    MODULE_ADD_FUNC mc_resize,    mc_n_resize
+    MODULE_ADD_FUNC mc_move,      mc_n_move
+    MODULE_ADD_FUNC mc_advise,    mc_n_advise
+    MODULE_ADD_FUNC mc_as_buffer, mc_n_as_buffer
 
     lea rdi, [rel mc_name]
     call str_from_cstr_heap
@@ -1061,15 +1237,52 @@ DEF_FUNC mmap_module_create, MMC_FRAME
     ret
 END_FUNC mmap_module_create
 
+section .data
+align 8
+mmapbuf_type:
+    dq 0x00000000FFFFFFFF       ; ob_ref_local=IMMORTAL, ob_ref_shared=0
+    dq 0                        ; ob_tid=0 (immortal), ob_mutex=0
+    dq type_type                ; ob_type
+    dq mb_tp_name               ; tp_name
+    dq PyMmapBufObject_size     ; tp_basicsize
+    dq mmapbuf_dealloc          ; tp_dealloc
+    dq 0                        ; tp_repr
+    dq 0                        ; tp_str
+    dq 0                        ; tp_hash
+    dq 0                        ; tp_call
+    dq 0                        ; tp_getattr
+    dq 0                        ; tp_setattr
+    dq 0                        ; tp_richcompare
+    dq 0                        ; tp_iter
+    dq 0                        ; tp_iternext
+    dq 0                        ; tp_init
+    dq 0                        ; tp_new
+    dq 0                        ; tp_as_number
+    dq 0                        ; tp_as_sequence
+    dq 0                        ; tp_as_mapping
+    dq 0                        ; tp_base
+    dq 0                        ; tp_dict
+    dq 0                        ; tp_mro
+    dq 0                        ; tp_flags
+    dq 0                        ; tp_bases
+    dq 0                        ; tp_traverse
+    dq 0                        ; tp_clear
+    dq 0                        ; tp_dictoffset
+    dq 0                        ; tp_tailslots
+    dq mmapbuf_getbuffer        ; tp_as_buffer
+
 section .rodata
-mc_name:     db "_mmapcore", 0
-mc_n_map:    db "map", 0
-mc_n_unmap:  db "unmap", 0
-mc_n_size:   db "size", 0
-mc_n_read:   db "read", 0
-mc_n_write:  db "write", 0
-mc_n_find:   db "find", 0
-mc_n_flush:  db "flush", 0
-mc_n_resize: db "resize", 0
-mc_n_move:   db "move", 0
-mc_n_advise: db "advise", 0
+mb_tp_name:    db "_mmapcore.MmapBuffer", 0
+mb_fmt_B:      db "B", 0
+mc_name:       db "_mmapcore", 0
+mc_n_map:      db "map", 0
+mc_n_unmap:    db "unmap", 0
+mc_n_size:     db "size", 0
+mc_n_read:     db "read", 0
+mc_n_write:    db "write", 0
+mc_n_find:     db "find", 0
+mc_n_flush:    db "flush", 0
+mc_n_resize:   db "resize", 0
+mc_n_move:     db "move", 0
+mc_n_advise:   db "advise", 0
+mc_n_as_buffer: db "as_buffer", 0

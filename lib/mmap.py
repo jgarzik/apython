@@ -2,19 +2,11 @@
 
 The split src/modules/zlib.asm's header states as a contract, and the one
 lib/pyexpat.py records the reasoning for.  `_mmapcore` is the mapping itself:
-the mmap/munmap/mremap/msync/madvise calls, the raw bytes, and the search over
-them, all bounds-checked against the handle's own length before anything
-touches the mapping.  This is everything a Python program sees -- the object,
-the cursor, the ACCESS_* translation, readline, the slice protocol and every
-default.
-
-What is missing, deliberately
------------------------------
-`memoryview(m)` and the buffer protocol.  A Python class cannot export a
-buffer here, so `memoryview(m)`, `m.__buffer__` and anything that writes into
-an mmap through a buffer refuse.  Reading and writing through the object's own
-slice syntax works, which is what the stdlib's own users of mmap do.  That is
-recorded in DIVERGENCES.md rather than approximated.
+the mmap/munmap/mremap/msync calls, the raw bytes, the buffer-protocol view
+object, and the search over them, all bounds-checked against the handle's own
+length before anything touches the mapping.  This is everything a Python
+program sees -- the object, the cursor, the ACCESS_* translation, readline,
+the slice protocol, PEP 688 `__buffer__`, and every default.
 """
 
 import os as _os
@@ -201,13 +193,19 @@ class mmap:
     def close(self):
         if self._closed:
             return
-        self._closed = True
         if self._handle >= 0:
             _core.unmap(self._handle)
             self._handle = -1
+        self._closed = True
         if self._fd != -1:
             _os.close(self._fd)
             self._fd = -1
+
+    def __buffer__(self, flags):
+        self._check()
+        if (flags & 1) and not self._writable:
+            raise BufferError("mmap: cannot create writable buffer")
+        return memoryview(_core.as_buffer(self._handle, 1 if self._writable else 0))
 
     def __del__(self):
         try:
