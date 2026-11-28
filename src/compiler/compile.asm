@@ -177,7 +177,7 @@ END_FUNC comp_src_normalize
 
 ;; ============================================================================
 ;; comp_init(Comp *c, const char *src, int64_t len, PyStrObject *filename,
-;;           int mode)
+;;           int mode) -> nothing
 ;; The filename reference is borrowed; the caller outlives the compilation.
 ;; ============================================================================
 DEF_FUNC comp_init, CI_FRAME
@@ -286,7 +286,7 @@ DEF_FUNC comp_init, CI_FRAME
 END_FUNC comp_init
 
 ;; ============================================================================
-;; comp_free(Comp *c)
+;; comp_free(rdi = Comp *c) -> nothing
 ;; Releases everything a compilation allocated, on the success and failure
 ;; paths alike.  comp.objs is the only refcounted holding, which is exactly why
 ;; every PyObject the front end builds is put there.
@@ -502,7 +502,7 @@ DEF_FUNC comp_name_obj, CNO_FRAME
 END_FUNC comp_name_obj
 
 ;; ============================================================================
-;; comp_set_pending(Comp *c)
+;; comp_set_pending(rdi = Comp *c) -> nothing
 ;;
 ;; Turn the recorded error into a real exception object and make it the pending
 ;; one -- WITHOUT unwinding.  raise_exception would tail-jump into
@@ -1258,6 +1258,7 @@ END_FUNC compile_source_ex
 
 ;; ============================================================================
 ;; cs_unit_setup(CompUnit *u, PyStrObject *filename, const char *name)
+;;   -> nothing
 ;; Wraps cg_unit_init, interning the code object's name.  The unit borrows the
 ;; filename from the caller and owns the name it makes here.
 ;; ============================================================================
@@ -1279,7 +1280,7 @@ DEF_FUNC cs_unit_setup, 16      ; + 2 pushes = 32
 END_FUNC cs_unit_setup
 
 ;; ============================================================================
-;; cs_return_none(CompUnit *u, uint32_t root)
+;; cs_return_none(rdi = CompUnit *u, esi = uint32_t root) -> nothing
 ;; The implicit `return None` every module body ends with.
 ;; ============================================================================
 DEF_FUNC cs_return_none, 8
@@ -2498,6 +2499,9 @@ PYCF_ONLY_AST equ 0x400
 PYCF_TYPE_COMMENTS equ 0x1000
 section .text
 
+;; ============================================================================
+;; co_ast_builder() -> rax = borrowed _ast._from_raw callable, or 0 on error
+;; ============================================================================
 CAB_KEY   equ 8             ; the name being looked up
 CAB_MOD   equ 16            ; the _ast module, while its dict is read
 CAB_FRAME equ 16            ; + 0 pushes = 16

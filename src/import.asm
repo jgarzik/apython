@@ -275,6 +275,9 @@ DEF_FUNC_LOCAL import_add_path_cstr
 END_FUNC import_add_path_cstr
 
 ;; ============================================================================
+;; import_init(rdi=argc, rsi=argv) -> nothing
+;; Initialize pathconfig, sys, builtin modules, and sys.path.
+;; ============================================================================
 DEF_FUNC import_init
     push rbx
     push r12

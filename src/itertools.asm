@@ -697,6 +697,8 @@ END_FUNC enumerate_iternext
 ;; field it releases is zeroed, and the array pointer with them, which is why
 ;; each dealloc's NULL checks matter.  ap_free is NULL-safe.
 ;; ============================================================================
+
+;; filter_traverse(rdi = self) -> nothing
 DEF_FUNC_LOCAL filter_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
     mov rbx, rdi
@@ -712,6 +714,7 @@ DEF_FUNC_LOCAL filter_traverse, 8        ; rsp 16-aligned at the call the macros
     ret
 END_FUNC filter_traverse
 
+;; filter_clear(rdi = self) -> nothing
 DEF_FUNC_LOCAL filter_clear, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
@@ -732,6 +735,7 @@ DEF_FUNC_LOCAL filter_clear, 8            ; 1 pushes, so rsp is 16-aligned
     ret
 END_FUNC filter_clear
 
+;; iters_array_traverse(rdi = self) -> nothing
 ;; zip: an iterator array at +16 walked by a count at +24.
 DEF_FUNC_LOCAL iters_array_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
@@ -757,6 +761,7 @@ DEF_FUNC_LOCAL iters_array_traverse, 8        ; rsp 16-aligned at the call the m
     ret
 END_FUNC iters_array_traverse
 
+;; iters_array_clear(rdi = self) -> nothing
 DEF_FUNC_LOCAL iters_array_clear, 8            ; 3 pushes, so rsp is 16-aligned
     push rbx
     push r12
@@ -790,6 +795,7 @@ DEF_FUNC_LOCAL iters_array_clear, 8            ; 3 pushes, so rsp is 16-aligned
     ret
 END_FUNC iters_array_clear
 
+;; map_traverse(rdi = self) -> nothing
 ;; map: a Value function at +16, then the same array shape one slot along.
 DEF_FUNC_LOCAL map_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
@@ -820,6 +826,7 @@ DEF_FUNC_LOCAL map_traverse, 8        ; rsp 16-aligned at the call the macros be
     ret
 END_FUNC map_traverse
 
+;; map_clear(rdi = self) -> nothing
 DEF_FUNC_LOCAL map_clear, 8            ; 3 pushes, so rsp is 16-aligned
     push rbx
     push r12
@@ -858,6 +865,7 @@ DEF_FUNC_LOCAL map_clear, 8            ; 3 pushes, so rsp is 16-aligned
     ret
 END_FUNC map_clear
 
+;; enumerate_dealloc(rdi = self) -> nothing
 DEF_FUNC_LOCAL enumerate_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
@@ -1251,7 +1259,7 @@ section .bss
 zip_msg_buf: resb 96
 section .text
 
-;; zip_dealloc(self)
+;; zip_dealloc(rdi = self) -> nothing
 DEF_FUNC_LOCAL zip_dealloc, 8            ; 3 pushes, so rsp is 16-aligned
     push rbx
     push r12
@@ -1527,7 +1535,7 @@ DEF_FUNC_LOCAL map_iternext, MI_FRAME
     ret
 END_FUNC map_iternext
 
-;; map_dealloc(self)
+;; map_dealloc(rdi = self) -> nothing
 DEF_FUNC_LOCAL map_dealloc, 8            ; 3 pushes, so rsp is 16-aligned
     push rbx
     push r12
@@ -1776,7 +1784,7 @@ DEF_FUNC_LOCAL filter_iternext
     ret
 END_FUNC filter_iternext
 
-;; filter_dealloc(self)
+;; filter_dealloc(rdi = self) -> nothing
 DEF_FUNC_LOCAL filter_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
@@ -2101,7 +2109,7 @@ DEF_FUNC_LOCAL reversed_iternext, RI_FRAME
     ret
 END_FUNC reversed_iternext
 
-;; reversed_dealloc(self)
+;; reversed_dealloc(rdi = self) -> nothing
 DEF_FUNC_LOCAL reversed_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
@@ -2303,6 +2311,7 @@ END_FUNC enumerate_type_call
 ; needs a type to test against.  The object types already existed; these
 ; wrappers are what let the name be bound to the type instead of the
 ; constructor function.
+;; range_type_call(rdi = type, rsi = args, rdx = nargs) -> rax = PyRangeObject* or 0
 DEF_FUNC_BARE range_type_call
     mov rdi, rsi
     mov rsi, rdx
@@ -2310,24 +2319,28 @@ DEF_FUNC_BARE range_type_call
     jmp builtin_range
 END_FUNC range_type_call
 
+;; zip_type_call(rdi = type, rsi = args, rdx = nargs) -> rax = ZipIterObject* or 0
 DEF_FUNC_BARE zip_type_call
     mov rdi, rsi
     mov rsi, rdx
     jmp builtin_zip
 END_FUNC zip_type_call
 
+;; map_type_call(rdi = type, rsi = args, rdx = nargs) -> rax = MapIterObject* or 0
 DEF_FUNC_BARE map_type_call
     mov rdi, rsi
     mov rsi, rdx
     jmp builtin_map
 END_FUNC map_type_call
 
+;; filter_type_call(rdi = type, rsi = args, rdx = nargs) -> rax = FilterIterObject* or 0
 DEF_FUNC_BARE filter_type_call
     mov rdi, rsi
     mov rsi, rdx
     jmp builtin_filter
 END_FUNC filter_type_call
 
+;; reversed_type_call(rdi = type, rsi = args, rdx = nargs) -> rax = ReversedIterObject* or 0
 DEF_FUNC_BARE reversed_type_call
     mov rdi, rsi
     mov rsi, rdx
@@ -2481,6 +2494,7 @@ DEF_FUNC_LOCAL callable_iter_iternext, CIN_FRAME
     ret
 END_FUNC callable_iter_iternext
 
+;; callable_iter_traverse(rdi = self) -> nothing
 DEF_FUNC_LOCAL callable_iter_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
     mov rbx, rdi
@@ -2493,6 +2507,7 @@ DEF_FUNC_LOCAL callable_iter_traverse, 8        ; rsp 16-aligned at the call the
     ret
 END_FUNC callable_iter_traverse
 
+;; callable_iter_clear(rdi = self) -> nothing
 DEF_FUNC_LOCAL callable_iter_clear, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
@@ -2510,6 +2525,7 @@ DEF_FUNC_LOCAL callable_iter_clear, 8            ; 1 pushes, so rsp is 16-aligne
     ret
 END_FUNC callable_iter_clear
 
+;; callable_iter_dealloc(rdi = self) -> nothing
 DEF_FUNC_LOCAL callable_iter_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
@@ -2616,7 +2632,7 @@ DEF_FUNC_LOCAL seq_iter_iternext, SI_FRAME
     ret
 END_FUNC seq_iter_iternext
 
-;; seq_iter_dealloc(self)
+;; seq_iter_dealloc(rdi = self) -> nothing
 DEF_FUNC_LOCAL seq_iter_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi

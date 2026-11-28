@@ -1214,6 +1214,7 @@ DEF_FUNC cg_seed_doc_const, CSD_FRAME
     ret
 END_FUNC cg_seed_doc_const
 
+;; cg_compile_body(rdi = Comp*, rsi = CompUnit*, edx = node, rcx = kind) -> rax = PyCodeObject* or 0
 DEF_FUNC cg_compile_body, CB_FRAME
     push rbx
     push r12
@@ -1620,7 +1621,7 @@ DEF_FUNC cg_cell_prologue, CP2_FRAME
 END_FUNC cg_cell_prologue
 
 ;; ============================================================================
-;; cg_return_none(CompUnit *u)
+;; cg_return_none(rdi = CompUnit *u) -> nothing
 ;; ============================================================================
 DEF_FUNC cg_return_none, 16
     push rbx
@@ -1658,7 +1659,7 @@ DEF_FUNC cg_return_none, 16
 END_FUNC cg_return_none
 
 ;; ============================================================================
-;; cg_s_functiondef / cg_s_lambda_expr / cg_s_return
+;; cg_s_functiondef(rdi = Comp*, rsi = CompUnit*, edx = node) -> eax = 1 ok, 0 error
 ;; ============================================================================
 CSF_LINE  equ 32
 CSF_FRAME equ 40          ; + 3 pushes = 64
@@ -1722,6 +1723,7 @@ DEF_FUNC cg_s_functiondef, CSF_FRAME
     ret
 END_FUNC cg_s_functiondef
 
+;; cg_e_lambda(rdi = Comp*, rsi = CompUnit*, edx = node) -> eax = 1 ok, 0 error
 DEF_FUNC cg_e_lambda, CSF_FRAME
     push rbx
     push r12
@@ -1746,6 +1748,7 @@ DEF_FUNC cg_e_lambda, CSF_FRAME
     ret
 END_FUNC cg_e_lambda
 
+;; cg_s_return(rdi = Comp*, rsi = CompUnit*, edx = node) -> eax = 1 ok, 0 error
 DEF_FUNC cg_s_return, CSF_FRAME
     push rbx
     push r12
@@ -2164,7 +2167,7 @@ DEF_FUNC cg_emit_generic_base, 32
 END_FUNC cg_emit_generic_base
 
 ;; ============================================================================
-;; cg_s_classdef - `class C(bases): body`
+;; cg_class_value(rdi = Comp*, rsi = CompUnit*, edx = node, rcx = generic) -> eax = 1 ok, 0 error
 ;;
 ;;     PUSH_NULL; LOAD_BUILD_CLASS
 ;;     <the body as a function>; LOAD_CONST 'C'; <bases...>; CALL 2+n
@@ -2351,7 +2354,7 @@ DEF_FUNC cg_class_value, CC4_FRAME
 END_FUNC cg_class_value
 
 ;; ============================================================================
-;; cg_s_classdef - build the class and bind its name.
+;; cg_s_classdef(rdi = Comp*, rsi = CompUnit*, edx = node) -> eax = 1 ok, 0 error
 ;; ============================================================================
 DEF_FUNC cg_s_classdef, CSF_FRAME
     push rbx
@@ -2398,7 +2401,7 @@ DEF_FUNC cg_s_classdef, CSF_FRAME
 END_FUNC cg_s_classdef
 
 ;; ============================================================================
-;; cg_s_decorated - `@d1 @d2 def f(): ...`
+;; cg_s_decorated(rdi = Comp*, rsi = CompUnit*, edx = node) -> eax = 1 ok, 0 error
 ;;
 ;; The decorators are evaluated top to bottom and applied bottom to top, so the
 ;; callables are pushed in source order and the calls come out reversed.
@@ -2563,7 +2566,7 @@ DEF_FUNC cg_s_decorated, CD3_FRAME
 END_FUNC cg_s_decorated
 
 ;; ============================================================================
-;; cg_class_prologue(Comp *c, CompUnit *u, PyStrObject *name, int line)
+;; cg_class_prologue(rdi = Comp*, rsi = CompUnit*, rdx = name, ecx = line) -> eax = 1 ok, 0 error
 ;;     LOAD_NAME __name__ ; STORE_NAME __module__
 ;;     LOAD_CONST 'C'     ; STORE_NAME __qualname__
 ;; ============================================================================

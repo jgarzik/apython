@@ -45,7 +45,7 @@ extern comp_set_pending
 section .text
 
 ;; ============================================================================
-;; comp_attach_location(Comp *c, PyExceptionObject *exc)
+;; comp_attach_location(rdi = Comp *c, rsi = PyExceptionObject *exc) -> nothing
 ;; Replace the exception's args with (msg, (filename, lineno, offset, text)).
 ;; Best-effort: on any allocation failure the bare message is left alone.
 ;; ============================================================================

@@ -61,6 +61,7 @@ extern ap_strcmp
 
 section .text
 
+;; builtin_abs(rdi=args, rsi=nargs) -> rax=Value (0 on error)
 DEF_FUNC builtin_abs
     push rbx
     sub rsp, 8
@@ -487,6 +488,9 @@ DEF_FUNC_LOCAL divmod_is_float
     ret
 END_FUNC divmod_is_float
 
+;; ============================================================================
+;; divmod_is_zero(rdi=payload, esi=tag) -> eax = 1 if zero, 0 otherwise
+;; ============================================================================
 DEF_FUNC_LOCAL divmod_is_zero
     cmp esi, TAG_SMALLINT
     je .diz_int
@@ -666,7 +670,7 @@ END_FUNC float_type_call
 ;; ============================================================================
 
 ;; ============================================================================
-;; 4. builtin_ord(args, nargs) - ord(c)
+;; 4. builtin_ord(rdi=args, rsi=nargs) -> rax=Value (ord(c))
 ;; Fails: 0
 ;; ============================================================================
 ORD_ARG   equ 8             ; args[0] as it arrived, for both refusals
@@ -829,7 +833,7 @@ DEF_FUNC builtin_ord, ORD_FRAME
 END_FUNC builtin_ord
 
 ;; ============================================================================
-;; 5. builtin_chr(args, nargs) - chr(n)
+;; 5. builtin_chr(rdi=args, rsi=nargs) -> rax=Value (chr(n))
 ;; Fails: 0
 ;; ============================================================================
 BC_BUF    equ 16            ; up to four UTF-8 bytes, then a NUL
@@ -984,7 +988,7 @@ DEF_FUNC builtin_chr, 16
 END_FUNC builtin_chr
 
 ;; ============================================================================
-;; 6. builtin_hex(args, nargs) - hex(n)
+;; 6. builtin_hex(rdi=args, rsi=nargs) -> rax=Value (hex(n))
 ;; Fails: 0
 ;; ============================================================================
 HEXB_VAL   equ 8
@@ -1090,7 +1094,7 @@ END_FUNC builtin_hex
 ; evaluator in compiler/evalexec.asm, backed by the source compiler.
 
 ;; ============================================================================
-;; builtin_round_fn(args, nargs) - round(number[, ndigits])
+;; builtin_round_fn(rdi=args, rsi=nargs) -> rax=Value (round(number[, ndigits]))
 ;;
 ;; Every arm of this used to round with cvtsd2si, which answers the integer
 ;; INDEFINITE value -- 0x8000000000000000 -- for anything outside int64 and
@@ -1562,7 +1566,7 @@ END_FUNC int_round_to_power10
 
 
 ;; ============================================================================
-;; builtin_bin(args, nargs) - bin(x)
+;; builtin_bin(rdi=args, rsi=nargs) -> rax=Value (bin(x))
 ;; Returns binary string representation: '0b...' or '-0b...'
 ;; Fails: 0
 ;; ============================================================================
@@ -1666,7 +1670,7 @@ DEF_FUNC builtin_bin, BINB_FRAME
 END_FUNC builtin_bin
 
 ;; ============================================================================
-;; builtin_oct(args, nargs) - oct(x)
+;; builtin_oct(rdi=args, rsi=nargs) -> rax=Value (oct(x))
 ;; Returns octal string representation: '0o...' or '-0o...'
 ;; Fails: 0
 ;; ============================================================================

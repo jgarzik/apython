@@ -516,6 +516,10 @@ DEF_FUNC_LOCAL bc_slots_validate, BSV_FRAME
     ret
 END_FUNC bc_slots_validate
 
+;; ============================================================================
+;; type_from_parts(rdi=name, rsi=bases_tuple_or_null, rdx=namespace_dict)
+;;   -> rax = new PyTypeObject*, or 0 with an exception pending
+;; ============================================================================
 DEF_FUNC type_from_parts
     push rbx
     push r12
@@ -2077,8 +2081,8 @@ TFP_RSP   equ 40 + 88
 END_FUNC type_from_parts
 
 ;; ============================================================================
-;; bc_inherit_lifecycle() -- keep the layout base's tp_dealloc / tp_traverse /
-;; tp_clear when they are not the generic ones
+;; bc_inherit_lifecycle() -> nothing -- keep the layout base's tp_dealloc /
+;; tp_traverse / tp_clear when they are not the generic ones
 ;;
 ;; Reads type_from_parts' r12 (the new type) and [rbp - TFP_BASE] through the
 ;; saved rbp, as bc_base_has_dict does.
@@ -2130,18 +2134,7 @@ DEF_FUNC_LOCAL bc_inherit_lifecycle
 END_FUNC bc_inherit_lifecycle
 
 ;; ============================================================================
-;; bc_base_has_dict() -> eax = 1 when the layout base already gives instances
-;; a __dict__
-;;
-;; Reads type_from_parts' [rbp - TFP_BASE] through the saved rbp, which is
-;; why it is file-local and named for its one caller.
-;;
-;; A base with __slots__ of its own does NOT count: it has a dict word
-;; reserved in its layout that it can never use (the old bug list carried that), so
-;; the offset being non-zero says nothing about whether instances have one.
-;; ============================================================================
-;; ============================================================================
-;; bc_drop_dict_word() -- the class being built has no instance dict
+;; bc_drop_dict_word() -> nothing -- the class being built has no instance dict
 ;;
 ;; Zero tp_dictoffset and pull tp_basicsize back to where the header really
 ;; ends: the layout base's basicsize, or the bare object header when there is
@@ -2172,6 +2165,17 @@ DEF_FUNC_LOCAL bc_drop_dict_word
     ret
 END_FUNC bc_drop_dict_word
 
+;; ============================================================================
+;; bc_base_has_dict() -> eax = 1 when the layout base already gives instances
+;; a __dict__
+;;
+;; Reads type_from_parts' [rbp - TFP_BASE] through the saved rbp, which is
+;; why it is file-local and named for its one caller.
+;;
+;; A base with __slots__ of its own does NOT count: it has a dict word
+;; reserved in its layout that it can never use (the old bug list carried that), so
+;; the offset being non-zero says nothing about whether instances have one.
+;; ============================================================================
 DEF_FUNC_LOCAL bc_base_has_dict
     mov rax, [rbp]              ; type_from_parts' frame
     mov rax, [rax - TFP_BASE]

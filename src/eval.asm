@@ -207,6 +207,9 @@ extern fatal_error
 
 section .text
 
+;; ============================================================================
+;; eval_frame(rdi=PyFrame*) -> rax=Value (0 with exception pending on unwind)
+;; ============================================================================
 DEF_FUNC eval_frame
     SAVE_EVAL_REGS
     mov r15, [gs:ThreadState.ts_self]   ; one gs load; the rest are base+disp
@@ -421,7 +424,7 @@ DEF_FUNC eval_frame
 END_FUNC eval_frame
 
 ;; ============================================================================
-;; eval_dispatch - Main dispatch point
+;; eval_dispatch(rbx=ip, r12=frame, r13=sp, r14=consts) -> noreturn
 ;; Reads the next opcode and arg, advances rbx, and jumps to the handler.
 ;; ============================================================================
 align 16
@@ -430,7 +433,7 @@ DEF_FUNC_BARE eval_dispatch
 END_FUNC eval_dispatch
 
 ;; ============================================================================
-;; eval_hook_thunk - reached in place of every real handler while a hook is on
+;; eval_hook_thunk(rax=opcode, ecx=arg, rbx=ip, r12=frame, r13=sp) -> noreturn
 ;;
 ;; opcode_trace_table has all 256 entries pointing here, so an interpreter-wide
 ;; hook costs one store to opcode_dispatch_table and NOTHING at all when it is
@@ -475,7 +478,7 @@ DEF_FUNC_BARE eval_hook_thunk
 END_FUNC eval_hook_thunk
 
 ;; ============================================================================
-;; eval_return - Return from eval_frame
+;; eval_return(rax=Value, rdx=tag, r12=frame) -> rax=Value, rdx=tag
 ;; rax contains the return value. Restores callee-saved regs and returns.
 ;; ============================================================================
 DEF_FUNC_BARE eval_return
@@ -631,7 +634,7 @@ eval_inline_ret_msg: db "eval_return: an inline frame returned through ret", 0
 section .text
 
 ;; ============================================================================
-;; trace_print_opcode - Print opcode name and arg to stderr
+;; trace_print_opcode(edi=opcode, esi=arg) -> nothing
 ;; Called from eval_dispatch when tracing is enabled.
 ;; edi = opcode number, esi = arg value
 ;; ============================================================================
@@ -712,7 +715,7 @@ END_FUNC trace_print_opcode
 ;; ============================================================================
 
 ;; ============================================================================
-;; eval_exception_unwind - Called when an exception is raised
+;; eval_exception_unwind() -> noreturn
 ;; The exception object must already be stored in [current_exception].
 ;; This routine searches the exception table for a handler. If found,
 ;; it adjusts the value stack and jumps to the handler. If not found,
@@ -1051,6 +1054,7 @@ DEF_FUNC_BARE exc_fetch
     ret
 END_FUNC exc_fetch
 
+;; exc_restore(rdi=exc_or_null) -> nothing
 DEF_FUNC exc_restore
     mov rax, rdi
     mov rdi, [gs:ThreadState.current_exception]
@@ -1087,6 +1091,7 @@ DEF_FUNC set_exception
     ret
 END_FUNC set_exception
 
+;; raise_exception(rdi=exc_type, rsi=msg_cstr) -> noreturn
 DEF_FUNC raise_exception
     call exc_from_cstr
     mov rdi, rax
@@ -1096,7 +1101,7 @@ DEF_FUNC raise_exception
 END_FUNC raise_exception
 
 ;; ============================================================================
-;; raise_exception_obj(PyExceptionObject *exc)
+;; raise_exception_obj(rdi=PyExceptionObject*) -> noreturn
 ;; Set exception and begin unwinding.
 ;; Takes ownership of the exc reference (caller must pass an owned ref).
 ;; ============================================================================

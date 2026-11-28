@@ -1400,9 +1400,10 @@ DEF_FUNC_BARE par_name_is_kwarg
 END_FUNC par_name_is_kwarg
 
 ;; ============================================================================
-;; pat_drop_to(Comp *c, uint64_t mark) - unstage everything pushed since mark.
-;; Only `(p)` needs it: the element is read as if it were the first of a
-;; sequence, and only the closing bracket says it was a group after all.
+;; pat_drop_to(rdi = Comp *c, rsi = uint64_t mark) -> nothing
+;; Unstage everything pushed since mark.  Only `(p)` needs it: the element is
+;; read as if it were the first of a sequence, and only the closing bracket
+;; says it was a group after all.
 ;; ============================================================================
 DEF_FUNC_BARE pat_drop_to
     mov [rdi + Comp.pending + Buf.len], rsi

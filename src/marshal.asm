@@ -233,7 +233,7 @@ mread_bytes_eof:
     ret
 
 ;; ============================================================================
-;; marshal_init_refs() - Initialize the reference list
+;; marshal_init_refs() -> nothing - Initialize the reference list
 ;; ============================================================================
 DEF_FUNC marshal_init_refs
 
@@ -255,7 +255,7 @@ DEF_FUNC marshal_init_refs
 END_FUNC marshal_init_refs
 
 ;; ============================================================================
-;; marshal_add_ref(rdi=payload, rsi=tag) - Add fat value to reference list
+;; marshal_add_ref(rdi=payload, rsi=tag) -> nothing - Add fat value to reference list
 ;; ============================================================================
 DEF_FUNC marshal_add_ref
     push rbx
@@ -296,7 +296,7 @@ DEF_FUNC marshal_add_ref
 END_FUNC marshal_add_ref
 
 ;; ============================================================================
-;; marshal_cleanup_refs() - DECREF all refs and reset count
+;; marshal_cleanup_refs() -> nothing - DECREF all refs and reset count
 ;; Called after marshal_read_object completes to release refs array ownership.
 ;; ============================================================================
 DEF_FUNC marshal_cleanup_refs, 8        ; rsp 16-aligned at the call the macros below expand to
@@ -1526,6 +1526,7 @@ END_FUNC marshal_read_object
 ; this runs before any interpreter frame exists, so there is nothing to raise
 ; into.
 ;--------------------------------------------------------------------------
+;; marshal_require_str(rdi = Value) -> nothing (or fatal_error)
 DEF_FUNC_LOCAL marshal_require_str
     V_TEST_PTR rdi, rax
     ja .mrs_bad
@@ -1542,6 +1543,7 @@ DEF_FUNC_LOCAL marshal_require_str
     call fatal_error
 END_FUNC marshal_require_str
 
+;; marshal_require_bytes(rdi = Value) -> nothing (or fatal_error)
 DEF_FUNC_LOCAL marshal_require_bytes
     V_TEST_PTR rdi, rax
     ja .mrb_bad
@@ -1558,6 +1560,7 @@ DEF_FUNC_LOCAL marshal_require_bytes
     call fatal_error
 END_FUNC marshal_require_bytes
 
+;; marshal_require_tuple(rdi = Value) -> nothing (or fatal_error)
 DEF_FUNC_LOCAL marshal_require_tuple
     V_TEST_PTR rdi, rax
     ja .mrt_bad
@@ -1574,6 +1577,7 @@ DEF_FUNC_LOCAL marshal_require_tuple
     call fatal_error
 END_FUNC marshal_require_tuple
 
+;; marshal_require_strtuple(rdi = Value) -> nothing (or fatal_error)
 ;; A tuple, and every item in it a str: co_names and co_localsplusnames are
 ;; indexed by the opcodes and read as strings without a check.
 DEF_FUNC_LOCAL marshal_require_strtuple

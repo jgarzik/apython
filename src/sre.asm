@@ -681,7 +681,7 @@ DEF_FUNC sre_empty
 END_FUNC sre_empty
 
 ;; ============================================================================
-;; sre_state_fini(SRE_State* state)
+;; sre_state_fini(rdi = SRE_State* state) -> nothing
 ;; Clean up match state.
 ;; ============================================================================
 DEF_FUNC sre_state_fini, 8            ; 1 pushes, so rsp is 16-aligned
@@ -719,7 +719,7 @@ DEF_FUNC sre_state_fini, 8            ; 1 pushes, so rsp is 16-aligned
 END_FUNC sre_state_fini
 
 ;; ============================================================================
-;; sre_state_reset_marks(SRE_State* state)
+;; sre_state_reset_marks(rdi = SRE_State* state) -> nothing
 ;;
 ;; Every attempt at a new starting position begins here, and so does the
 ;; state's own construction.  The whole array goes back to -1: clearing only
@@ -747,7 +747,7 @@ DEF_FUNC_BARE sre_state_reset_marks
 END_FUNC sre_state_reset_marks
 
 ;; ============================================================================
-;; sre_state_set_mark(SRE_State* state, i64 mark_id, i64 pos)
+;; sre_state_set_mark(rdi = SRE_State* state, rsi = i64 mark_id, rdx = i64 pos) -> nothing
 ;; Set a mark (group boundary) in the state.
 ;; ============================================================================
 SRE_MAX_MARKS equ 4096
@@ -2564,7 +2564,7 @@ DEF_FUNC sre_save_marks, 8            ; 1 pushes, so rsp is 16-aligned
 END_FUNC sre_save_marks
 
 ;; ============================================================================
-;; sre_restore_marks(void* saved, SRE_State* state)
+;; sre_restore_marks(rdi = void* saved, rsi = SRE_State* state) -> nothing
 ;; Restore marks from snapshot.
 ;; ============================================================================
 DEF_FUNC sre_restore_marks

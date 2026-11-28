@@ -52,8 +52,8 @@ DEF_FUNC_BARE ast_at
 END_FUNC ast_at
 
 ;; ============================================================================
-;; ast_span_from(rdi = Comp*, rsi = AstSpan*, edx = a token cursor) -- fill it
-;; from the last real token before that cursor.
+;; ast_span_from(rdi = Comp*, rsi = AstSpan*, edx = token cursor) -> nothing
+;; Fill *rsi from the last real token before that cursor.
 ;; ============================================================================
 DEF_FUNC_LOCAL ast_span_from
     mov eax, edx
@@ -119,16 +119,16 @@ DEF_FUNC_LOCAL ast_span_from
     ret
 END_FUNC ast_span_from
 
-;; ast_span_here(rdi = Comp*, rsi = AstSpan*) -- the same, at the cursor now,
-;; which is where the production that just finished ends.
+;; ast_span_here(rdi = Comp*, rsi = AstSpan*) -> nothing
+;; Fill *rsi at the cursor now, where the production that just finished ends.
 DEF_FUNC_BARE ast_span_here
     mov edx, [rdi + Comp.tok_idx]
     jmp ast_span_from
 END_FUNC ast_span_here
 
 ;; ============================================================================
-;; ast_end_at(rdi = Comp*, esi = a node index, edx = a token cursor) -- move
-;; that node's end back to where the cursor was.  For a node built after
+;; ast_end_at(rdi = Comp*, esi = node index, edx = token cursor) -> nothing
+;; Move that node's end back to where the cursor was.  For a node built after
 ;; something that is not part of it: a parameter's node is made once its
 ;; default has been parsed, and CPython's `arg` ends at the name.
 ;; ============================================================================
@@ -147,9 +147,9 @@ DEF_FUNC ast_end_at
 END_FUNC ast_end_at
 
 ;; ============================================================================
-;; ast_end_here(rdi = Comp*, esi = a node index) -- move that node's end to
-;; the cursor now.  For a node made before the last of its own parts was
-;; parsed: a comprehension is built before its closing bracket is consumed,
+;; ast_end_here(rdi = Comp*, esi = node index) -> nothing
+;; Move that node's end to the cursor now.  For a node made before the last of
+;; its own parts was parsed: a comprehension is built before its closing bracket
 ;; and an AnnAssign before its value.
 ;; ============================================================================
 global ast_end_here
@@ -159,8 +159,8 @@ DEF_FUNC_BARE ast_end_here
 END_FUNC ast_end_here
 
 ;; ============================================================================
-;; ast_start_at(rdi = Comp*, esi = a node index, edx = a token index) -- move
-;; that node's START to where that token is.  For a node built when its
+;; ast_start_at(rdi = Comp*, esi = node index, edx = token index) -> nothing
+;; Move that node's START to where that token is.  For a node built when its
 ;; operator was reached, whose production began earlier: CPython's position
 ;; for an infix expression is its first token, parentheses included.
 ;; ============================================================================
@@ -287,7 +287,7 @@ DEF_FUNC_BARE ast_mark
 END_FUNC ast_mark
 
 ;; ============================================================================
-;; ast_push(Comp *c, uint32_t node)
+;; ast_push(rdi = Comp *c, esi = uint32_t node) -> nothing
 ;; ============================================================================
 DEF_FUNC_BARE ast_push
     lea rdi, [rdi + Comp.pending]
@@ -775,7 +775,7 @@ BP_FRAME equ 16             ; + 0 pushes = 16
 section .text
 
 ;; ============================================================================
-;; buf_init(Buf *b, size_t elsz)
+;; buf_init(rdi = Buf *b, rsi = size_t elsz) -> nothing
 ;; Start empty with no allocation.  The first buf_reserve does the malloc, so
 ;; a Buf that is never written costs nothing.
 ;; ============================================================================
@@ -788,7 +788,7 @@ DEF_FUNC_BARE buf_init
 END_FUNC buf_init
 
 ;; ============================================================================
-;; buf_free(Buf *b)
+;; buf_free(rdi = Buf *b) -> nothing
 ;; Release the storage and reset to empty.  Does not touch element contents --
 ;; a Buf holding owned references must be drained by its owner first.
 ;; ============================================================================
@@ -806,7 +806,7 @@ DEF_FUNC buf_free, 8            ; the 8 pads to a 16-aligned rsp at the call
 END_FUNC buf_free
 
 ;; ============================================================================
-;; buf_grow(Buf *b, size_t need)
+;; buf_grow(rdi = Buf *b, rsi = size_t need) -> nothing
 ;; Ensure capacity for at least `need` elements.  Doubles, with a floor of
 ;; BUF_MIN_CAP, so appending n elements costs O(n) copies total.
 ;; ============================================================================
@@ -877,7 +877,7 @@ DEF_FUNC buf_reserve
 END_FUNC buf_reserve
 
 ;; ============================================================================
-;; buf_push_u32(Buf *b, uint32_t v)
+;; buf_push_u32(rdi = Buf *b, esi = uint32_t v) -> nothing
 ;; The child-list and label arenas are dense u32 arrays; this is their hot
 ;; path, so it inlines the capacity check rather than calling buf_reserve.
 ;; ============================================================================
@@ -902,7 +902,7 @@ DEF_FUNC buf_push_u32, BP_FRAME
 END_FUNC buf_push_u32
 
 ;; ============================================================================
-;; buf_push_u8(Buf *b, uint8_t v)
+;; buf_push_u8(rdi = Buf *b, sil = uint8_t v) -> nothing
 ;; Used by the bytecode, exception-table and line-table emitters.
 ;; ============================================================================
 DEF_FUNC buf_push_u8, BP_FRAME
@@ -926,7 +926,7 @@ DEF_FUNC buf_push_u8, BP_FRAME
 END_FUNC buf_push_u8
 
 ;; ============================================================================
-;; buf_push_ptr(Buf *b, void *v)
+;; buf_push_ptr(rdi = Buf *b, rsi = void *v) -> nothing
 ;; The object table (comp.objs) is a Buf of owned PyObject*.
 ;; ============================================================================
 DEF_FUNC buf_push_ptr, BP_FRAME
@@ -950,7 +950,7 @@ DEF_FUNC buf_push_ptr, BP_FRAME
 END_FUNC buf_push_ptr
 
 ;; ============================================================================
-;; arena_init(Arena *a)
+;; arena_init(rdi = Arena *a) -> nothing
 ;; ============================================================================
 DEF_FUNC_BARE arena_init
     mov qword [rdi + Arena.cur], 0
@@ -1017,7 +1017,7 @@ DEF_FUNC arena_alloc, 8         ; lint: pushes=3 -- the slow path's, at .new_chu
 END_FUNC arena_alloc
 
 ;; ============================================================================
-;; arena_free(Arena *a)
+;; arena_free(rdi = Arena *a) -> nothing
 ;; Walk the chunk list and release everything.  This is the whole point of the
 ;; arena: one call disposes of every AST node and symbol the parse produced,
 ;; however the compilation ended.

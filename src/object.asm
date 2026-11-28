@@ -90,7 +90,7 @@ TRASH_LIMIT equ 50
 ; trash_nesting and trash_buf/len/cap live in ThreadState (threadstate.inc).
 
 ;; ============================================================================
-;; obj_dealloc(PyObject *obj)
+;; obj_dealloc(rdi=PyObject*) -> nothing
 ;; Calls type's tp_dealloc if present, else just frees
 ;; ============================================================================
 DEF_FUNC_BARE obj_dealloc
@@ -1295,7 +1295,7 @@ DEF_FUNC dunder_require_self, DRS_FRAME
 END_FUNC dunder_require_self
 
 ;; ============================================================================
-;; require_self_refused / require_self_refused_bare -- JUMPED to, never called
+;; require_self_refused() -> rax=0, rdx=0 (jumped to; leaves caller's frame)
 ;;
 ;; Where dunder_require_self's 0 goes.  Every by-name dunder asks it first,
 ;; before it holds anything, so they all leave the same way: the frame taken
@@ -1311,6 +1311,7 @@ DEF_FUNC_BARE require_self_refused
     ret
 END_FUNC require_self_refused
 
+;; require_self_refused_bare() -> rax=0, rdx=0 (jumped to; no frame)
 global require_self_refused_bare
 DEF_FUNC_BARE require_self_refused_bare
     xor eax, eax
@@ -1425,6 +1426,7 @@ DEF_FUNC rbt_append_cstr
     ret
 END_FUNC rbt_append_cstr
 
+;; rbt_typename(rdi=dest, rsi=Value) -> rax=NUL ptr
 global rbt_typename
 DEF_FUNC rbt_typename, 8            ; 1 push, so rsp is 16-aligned     ; (rdi = dest, rsi = a Value) -> rax = the NUL
     push rbx
@@ -2254,6 +2256,7 @@ extern dunder_call_2
 %%next:
 %endmacro
 
+;; obj_binary_op(rdi=left, rsi=right, edx=op 0..12) -> rax=Value (0 on error)
 DEF_FUNC obj_binary_op, OBO_FRAME
     mov [rbp - OBO_LEFT], rdi
     mov [rbp - OBO_RIGHT], rsi

@@ -102,8 +102,9 @@ END_FUNC fs_walk
 
 ;; ============================================================================
 ;; fs_end(rdi = Comp*, esi = a node, edx = the line, rcx = just past the node,
-;;        r8 = where the line begins) -- the other half: a node built from
-;; source pointers has no token cursor to end it, so its span is written here.
+;;        r8 = where the line begins) -> nothing
+;; The other half: a node built from source pointers has no token cursor to
+;; end it, so its span is written here.
 ;; ============================================================================
 DEF_FUNC_LOCAL fs_end
     push rbx

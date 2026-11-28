@@ -53,8 +53,8 @@ TB_PATH  equ 4096
 section .text
 
 ;; ============================================================================
-;; tb_read_varint -- reads a PEP 626 varint from [r8], advancing r8.
-;; Result in ecx.  rax, rdx, rsi, r9, r10 are preserved; r11 is clobbered.
+;; tb_read_varint(r8 = cursor) -> ecx = varint, r8 = advanced cursor
+;; Reads a PEP 626 varint.  rax, rdx, rsi, r9, r10 are preserved; r11 is clobbered.
 ;; ============================================================================
 DEF_FUNC_BARE tb_read_varint
     push rax
@@ -81,7 +81,7 @@ DEF_FUNC_BARE tb_read_varint
 END_FUNC tb_read_varint
 
 ;; ============================================================================
-;; tb_read_svarint -- zig-zag signed varint; result in ecx.
+;; tb_read_svarint(r8 = cursor) -> ecx = signed varint, r8 = advanced cursor
 ;; ============================================================================
 DEF_FUNC_BARE tb_read_svarint
     call tb_read_varint
@@ -438,7 +438,7 @@ DEF_FUNC code_addr2location_at, A2C_FRAME
 END_FUNC code_addr2location_at
 
 ;; ============================================================================
-;; traceback_here(rdi = exception, rsi = code object, rdx = lasti in code units)
+;; traceback_here(rdi = exception, rsi = code object, rdx = lasti in code units) -> nothing
 ;; Prepends a frame to the exception's traceback, as PyTraceBack_Here does.
 ;; ============================================================================
 TH_EXC   equ 8
@@ -484,7 +484,7 @@ DEF_FUNC traceback_here, TH_FRAME
 END_FUNC traceback_here
 
 ;; ============================================================================
-;; tb_write(rdi = buf, rsi = len) -- stderr
+;; tb_write(rdi = buf, rsi = len) -> nothing (writes to sink or stderr)
 ;; ============================================================================
 DEF_FUNC_BARE tb_write
     mov rax, [gs:ThreadState.tb_output_sink]
@@ -531,7 +531,7 @@ DEF_FUNC_LOCAL tb_write_stream, TWS_FRAME
 END_FUNC tb_write_stream
 
 ;; ============================================================================
-;; tb_write_cstr(rdi = NUL-terminated string)
+;; tb_write_cstr(rdi = NUL-terminated string) -> nothing
 ;; ============================================================================
 DEF_FUNC tb_write_cstr, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
@@ -552,7 +552,7 @@ DEF_FUNC tb_write_cstr, 8            ; 1 pushes, so rsp is 16-aligned
 END_FUNC tb_write_cstr
 
 ;; ============================================================================
-;; tb_write_str(rdi = PyStrObject* or NULL) -- writes nothing for a non-str
+;; tb_write_str(rdi = PyStrObject* or NULL) -> nothing (writes nothing for a non-str)
 ;; ============================================================================
 DEF_FUNC tb_write_str
     test rdi, rdi
@@ -570,7 +570,7 @@ DEF_FUNC tb_write_str
 END_FUNC tb_write_str
 
 ;; ============================================================================
-;; tb_write_dec(rdi = signed value)
+;; tb_write_dec(rdi = signed value) -> nothing
 ;; ============================================================================
 TD_BUF   equ 32
 TD_FRAME equ 48             ; + 0 pushes = 48
@@ -610,7 +610,7 @@ END_FUNC tb_write_dec
 ;; ============================================================================
 ;; tb_write_carets(rdi = the raw source line, rsi = its length in bytes,
 ;;                 rdx = how many leading whitespace bytes were stripped,
-;;                 rcx = the four-qword location)
+;;                 rcx = the four-qword location) -> nothing
 ;;
 ;; CPython's tb_displayline, in the same order:
 ;;
@@ -1407,7 +1407,7 @@ section .text
 
 ;; ============================================================================
 ;; tb_write_source(rdi = filename str, rsi = line number, rdx = code object or
-;;                 0, rcx = lasti in code units)
+;;                 0, rcx = lasti in code units) -> nothing
 ;; Prints the source line stripped and indented four spaces, and under it the
 ;; caret line, when the code object's location table says which part of the
 ;; line the failing instruction came from.  A file that cannot be opened
@@ -1596,7 +1596,7 @@ DEF_FUNC tb_write_source, TS_FRAME
 END_FUNC tb_write_source
 
 ;; ============================================================================
-;; tb_print_repeated(rdi = run length) -- the elision line CPython prints
+;; tb_print_repeated(rdi = run length) -> nothing -- the elision line CPython prints
 ;; ============================================================================
 DEF_FUNC tb_print_repeated, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
@@ -1723,8 +1723,8 @@ DEF_FUNC traceback_unraisable_default_msg, TPU_FRAME
 END_FUNC traceback_unraisable_default_msg
 
 ;; tb_unraisable_name(rdi = the exception being reported, rsi = the object to
-;; name, or 0) -- writes "<repr>\n", or a stand-in when there is no repr to
-;; be had.  The exception is only there to be put back: a repr can raise.
+;; name, or 0) -> nothing -- writes "<repr>\n", or a stand-in when there is no
+;; repr to be had.  The exception is only there to be put back: a repr can raise.
 TUN_EXC   equ 8
 TUN_FRAME equ 16            ; + 0 pushes = 16
 DEF_FUNC_LOCAL tb_unraisable_name, TUN_FRAME
@@ -1779,7 +1779,7 @@ DEF_FUNC_LOCAL tb_unraisable_name, TUN_FRAME
 END_FUNC tb_unraisable_name
 
 ;; ============================================================================
-;; traceback_print_unraisable(rdi = exception, rsi = the object it came out of)
+;; traceback_print_unraisable(rdi = exception, rsi = the object it came out of) -> nothing
 ;;
 ;; The interpreter's way in.  CPython routes this through sys.unraisablehook,
 ;; so a program can collect these rather than have them written to stderr --
@@ -2116,6 +2116,7 @@ TP_LASTL equ 40          ; line number of the previous entry
 TP_CNT   equ 48          ; length of the current run of identical entries
 TP_FRAME equ 72            ; + 1 push = 80, 16-aligned
 TB_RECURSIVE_CUTOFF equ 3
+;; traceback_print(rdi = exception) -> nothing
 TPR_EXC   equ 8
 TPR_SAVED equ 16
 DEF_FUNC traceback_print, 16
@@ -2140,8 +2141,9 @@ DEF_FUNC traceback_print, 16
 END_FUNC traceback_print
 
 ;; ============================================================================
-;; tb_print_one(rsi = exception) -- the body; tb_seen guards against a cycle in
-;; the __cause__ / __context__ chain, which `raise e from e` otherwise turns
+;; tb_print_one(rsi = exception) -> eax = 1 if printed, 0 if NULL or cycle
+;; The body of traceback_print; tb_seen guards against a cycle in the
+;; __cause__ / __context__ chain, which `raise e from e` otherwise turns
 ;; into unbounded recursion.
 ;; ============================================================================
 DEF_FUNC tb_print_one, TP_FRAME
@@ -2448,7 +2450,7 @@ twn_get_str:
 END_FUNC tb_write_exc_typename
 
 ;; ============================================================================
-;; tb_syntax_header(PyObject *exc)
+;; tb_syntax_header(rdi = PyObject *exc) -> nothing
 ;; The File/line/source/caret block a syntax error is printed with.  Does
 ;; nothing for anything else, or for a syntax error with no location.
 ;; ============================================================================

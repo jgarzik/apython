@@ -1950,7 +1950,7 @@ section .text
 ; Uses raw Linux syscalls instead of libc stdio
 
 ;; ============================================================================
-;; fatal_error(const char *msg)
+;; fatal_error(rdi = const char *msg) -> noreturn
 ;; Prints "Error: <msg>\n" to stderr and exits with code 1. Never returns.
 ;; ============================================================================
 DEF_FUNC fatal_error, 8            ; 1 pushes, so rsp is 16-aligned
@@ -1992,7 +1992,7 @@ END_FUNC fatal_error
 
 
 ;; ============================================================================
-;; error_unimplemented_opcode(int opcode)
+;; error_unimplemented_opcode(edi = int opcode) -> noreturn
 ;; Reports unimplemented bytecode opcode and exits
 ;; ============================================================================
 EUO_END   equ 1              ; one past the digits: holds the newline

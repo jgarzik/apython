@@ -184,7 +184,7 @@ END_FUNC builtin_func_new
 
 ;; ============================================================================
 ;; builtin_func_new_checked(void *func_ptr, const char *name_cstr,
-;;                          int64_t min_args, int64_t max_args)
+;;                          int64_t min_args, int64_t max_args) -> PyBuiltinObject*
 ;; Like builtin_func_new but sets arg count bounds for validation.
 ;; rdx = min_args (including self), rcx = max_args (-1 = no max)
 ;; ============================================================================
@@ -2039,12 +2039,8 @@ DEF_FUNC builtin_float, BF_FRAME
 END_FUNC builtin_float
 
 
-;; Helper: add_builtin_type(dict, name_cstr, type_obj, tp_call_fn)
-;; Registers a type object directly in builtins (for isinstance to work).
-;; Sets type_obj.tp_call = tp_call_fn so the type is callable.
-;; rdi=dict, rsi=name_cstr, rdx=type_obj, rcx=tp_call_fn
 ;; ============================================================================
-;; add_builtin_str(dict, const char *key, const char *value)
+;; add_builtin_str(rdi=dict, rsi=key_cstr, rdx=value_cstr) -> nothing
 ;; Bind a plain string constant in the builtins dict.
 ;; ============================================================================
 ABS_DICT equ 8
@@ -2075,6 +2071,8 @@ DEF_FUNC_LOCAL add_builtin_str, ABS_FRAME
     ret
 END_FUNC add_builtin_str
 
+;; add_builtin_type(rdi=dict, rsi=name_cstr, rdx=type_obj, rcx=tp_new_fn) -> nothing
+;; Sets type_obj.tp_new = rcx and registers type_obj in the builtins dict.
 DEF_FUNC_LOCAL add_builtin_type
     push rbx
     push r12
@@ -3014,7 +3012,7 @@ DEF_FUNC builtins_init, 8            ; 1 push, so rsp is 16-aligned
 END_FUNC builtins_init
 
 ;; ============================================================================
-;; add_exc_type_builtin(dict, name_cstr, type_ptr)
+;; add_exc_type_builtin(rdi=dict, rsi=name_cstr, rdx=type_ptr) -> nothing
 ;; Register an exception type object in the builtins dict.
 ;; Types are immortal, so no DECREF needed on the value.
 ;; rdi=dict, rsi=name_cstr, rdx=type_ptr

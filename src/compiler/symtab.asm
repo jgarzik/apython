@@ -187,8 +187,8 @@ DEF_FUNC sym_new, SN_FRAME
 END_FUNC sym_new
 
 ;; ============================================================================
-;; sym_zero(void *p, int unused, size_t n) - a local memset, to avoid pulling
-;; the whole memory interface into this file for one call.
+;; sym_zero(rdi=p, esi=unused, rdx=n) -> nothing; local memset, to avoid
+;; pulling the whole memory interface into this file for one call.
 ;; ============================================================================
 DEF_FUNC_BARE sym_zero
     xor eax, eax
@@ -203,13 +203,14 @@ DEF_FUNC_BARE sym_zero
     ret
 END_FUNC sym_zero
 
+;; sym_push_u32(rdi=Buf *b, esi=uint32_t v) -> rax=new len
 DEF_FUNC_BARE sym_push_u32
     extern buf_push_u32
     jmp buf_push_u32
 END_FUNC sym_push_u32
 
 ;; ============================================================================
-;; sym_free_all(Comp *c) - release every scope's maps and buffers.
+;; sym_free_all(rdi=Comp *c) -> nothing; release every scope's maps & buffers.
 ;; ============================================================================
 DEF_FUNC sym_free_all, 8
     push rbx
@@ -281,7 +282,7 @@ DEF_FUNC sym_get, 8
 END_FUNC sym_get
 
 ;; ============================================================================
-;; sym_set(Comp *c, uint32_t scope, PyStrObject *name, uint32_t flags)
+;; sym_set(rdi=Comp *c, esi=scope, rdx=name, ecx=flags) -> nothing
 ;; ============================================================================
 SS_FLAGS equ 8
 SS_NAME  equ 16
@@ -306,7 +307,7 @@ DEF_FUNC sym_set, SS_FRAME
 END_FUNC sym_set
 
 ;; ============================================================================
-;; sym_add(Comp *c, uint32_t scope, PyStrObject *name, uint32_t add_flags)
+;; sym_add(rdi=Comp *c, esi=scope, rdx=name, ecx=add_flags) -> nothing
 ;; Fold new flags into whatever the name already carries in this block.
 ;; ============================================================================
 SA2_ADD   equ 8
@@ -2571,7 +2572,7 @@ DEF_FUNC sym_finalize, SF_FRAME
 END_FUNC sym_finalize
 
 ;; ============================================================================
-;; sym_add_unique(Buf *b, uint64_t value)
+;; sym_add_unique(rdi=Buf *b, rsi=uint64_t value) -> nothing
 ;; Append unless the buffer already holds an equal string.
 ;; ============================================================================
 DEF_FUNC sym_add_unique, 8

@@ -834,7 +834,7 @@ PK_FRAME equ 72          ; + 1 push = 80, 16-byte aligned
 PK2_FRAME equ 64         ; + 2 pushes = 80, 16-byte aligned; for the handlers
                          ; that save r12
 
-;; ps_simple - pass, break and continue: a keyword and nothing else.
+;; ps_simple(rdi=Comp *c) -> rax = node (pass/break/continue)
 DEF_FUNC_LOCAL ps_simple, PK_FRAME
     push rbx
     mov rbx, rdi
@@ -867,7 +867,7 @@ DEF_FUNC_LOCAL ps_simple, PK_FRAME
     ret
 END_FUNC ps_simple
 
-;; ps_del - `del a, b[0], c.d`
+;; ps_del(rdi=Comp *c) -> rax = AST_DELETE node, 0 error (`del a, b[0], c.d`)
 DEF_FUNC_LOCAL ps_del, PK_FRAME
     push rbx
     mov rbx, rdi
@@ -934,7 +934,7 @@ DEF_FUNC_LOCAL ps_del, PK_FRAME
     ret
 END_FUNC ps_del
 
-;; ps_scope - `global a, b` and `nonlocal a, b`
+;; ps_scope(rdi=Comp *c) -> rax = AST_GLOBAL/NONLOCAL node, 0 error
 DEF_FUNC_LOCAL ps_scope, PK2_FRAME
     push rbx
     push r12
@@ -1004,7 +1004,7 @@ DEF_FUNC_LOCAL ps_scope, PK2_FRAME
     ret
 END_FUNC ps_scope
 
-;; ps_assert - `assert test` or `assert test, message`
+;; ps_assert(rdi=Comp *c) -> rax = AST_ASSERT node, 0 error (`assert t[, m]`)
 DEF_FUNC_LOCAL ps_assert, PK_FRAME
     push rbx
     mov rbx, rdi
@@ -1051,7 +1051,7 @@ DEF_FUNC_LOCAL ps_assert, PK_FRAME
     ret
 END_FUNC ps_assert
 
-;; ps_raise - `raise`, `raise E`, `raise E from F`
+;; ps_raise(rdi=Comp *c) -> rax = AST_RAISE node, 0 error (`raise [E [from F]]`)
 DEF_FUNC_LOCAL ps_raise, PK_FRAME
     push rbx
     mov rbx, rdi
@@ -1188,7 +1188,7 @@ DEF_FUNC par_name_obj, 8
     ret
 END_FUNC par_name_obj
 
-;; ps_import - `import a.b, c as d`
+;; ps_import(rdi=Comp *c) -> rax = AST_IMPORT node, 0 error (`import a.b, c as d`)
 DEF_FUNC_LOCAL ps_import, PK2_FRAME
     push rbx
     push r12
@@ -1280,7 +1280,7 @@ DEF_FUNC_LOCAL ps_import, PK2_FRAME
     ret
 END_FUNC ps_import
 
-;; ps_from - `from a.b import c, d as e` and `from . import x` and `from m import *`
+;; ps_from(rdi=Comp *c) -> rax = AST_IMPORTFROM node, 0 error (`from ... import`)
 PFR_LEVEL equ 64
 PFR_MOD   equ 72
 PFR_FRAME equ 80         ; + 2 pushes = 96
@@ -1981,7 +1981,7 @@ DEF_FUNC par_statement_any, 8
 END_FUNC par_statement_any
 
 ;; ============================================================================
-;; ps_if - `if`, `elif` chains and `else`
+;; ps_if(rdi=Comp *c) -> rax = AST_IF node, 0 error (`if` / `elif` / `else`)
 ;; An `elif` is parsed as an `if` nested inside the outer one's else block,
 ;; which is what makes an arbitrarily long chain need no special handling in
 ;; either the parser or the code generator.
@@ -2083,7 +2083,7 @@ DEF_FUNC_LOCAL ps_if, PIF_FRAME
 END_FUNC ps_if
 
 ;; ============================================================================
-;; ps_while - `while test: body [else: body]`
+;; ps_while(rdi=Comp *c) -> rax = AST_WHILE node, 0 error (`while test: body`)
 ;; ============================================================================
 DEF_FUNC_LOCAL ps_while, PIF_FRAME
     push rbx
@@ -2150,7 +2150,7 @@ DEF_FUNC_LOCAL ps_while, PIF_FRAME
 END_FUNC ps_while
 
 ;; ============================================================================
-;; ps_for - `for target in iter: body [else: body]`
+;; ps_for(rdi=Comp *c) -> rax = AST_FOR node, 0 error (`for t in it: body`)
 ;; The target is parsed as an expression and re-marked, exactly as an
 ;; assignment target is -- `for a, b in pairs` unpacks for the same reason
 ;; `a, b = pair` does.
@@ -3505,7 +3505,7 @@ DEF_FUNC_LOCAL ps_type_alias, PTA_FRAME
 END_FUNC ps_type_alias
 
 ;; ============================================================================
-;; ps_return - `return` and `return value`
+;; ps_return(rdi=Comp *c) -> rax = AST_RETURN node, 0 error (`return [value]`)
 ;; ============================================================================
 DEF_FUNC_LOCAL ps_return, PK_FRAME
     push rbx
@@ -3551,7 +3551,7 @@ END_FUNC ps_return
 
 
 ;; ============================================================================
-;; ps_class - `class C(bases, **kw): body`
+;; ps_class(rdi=Comp *c) -> rax = AST_CLASSDEF node, 0 error (`class C: body`)
 ;;   .a = the name, .b = an AST_CALL holding the bases and keywords,
 ;;   .clist = the body statements
 ;; ============================================================================
@@ -3656,7 +3656,8 @@ DEF_FUNC_LOCAL ps_class, PC_FRAME
 END_FUNC ps_class
 
 ;; ============================================================================
-;; ps_decorated - one or more `@decorator` lines, then a def or class
+;; ps_decorated(rdi=Comp *c) -> rax = AST_DECORATED node, 0 error
+;; One or more `@decorator` lines, then a def or class.
 ;;
 ;; The decorators are evaluated top to bottom and applied bottom to top, which
 ;; is why they are collected in order and the calls emitted in reverse.

@@ -424,7 +424,7 @@ DEF_FUNC cg_pattern, CP3_FRAME
 END_FUNC cg_pattern
 
 ;; ============================================================================
-;; cg_pat_or(Comp *c, CompUnit *u, uint32_t pat, uint64_t fail)
+;; cg_pat_or(rdi = Comp*, rsi = CompUnit*, edx = pat, rcx = fail) -> eax = 1 ok, 0 error
 ;; `p1 | p2 | ...`.  Every alternative but the last matches against a copy, so
 ;; a failure still leaves the subject for the next one; the last consumes it.
 ;; ============================================================================
@@ -533,8 +533,8 @@ DEF_FUNC_LOCAL cg_pat_or, PR_FRAME
 END_FUNC cg_pat_or
 
 ;; ============================================================================
-;; cg_pat_ladder(CompUnit *u, uint64_t *labels, uint64_t n, uint64_t fail,
-;;               int line)
+;; cg_pat_ladder(rdi = CompUnit*, rsi = labels, rdx = n, rcx = fail, r8d = line)
+;;   -> eax = 1
 ;; The failure ladder a destructuring pattern needs: labels[k] pops k values
 ;; and falls into labels[k-1], and labels[0] jumps to `fail`.  Sub-pattern k of
 ;; n jumps to labels[n-1-k], because that is how many of its siblings are still
@@ -592,7 +592,7 @@ END_FUNC cg_pat_ladder
 PAT_MAX_ITEMS equ 64
 
 ;; ============================================================================
-;; cg_pat_sequence(Comp *c, CompUnit *u, uint32_t pat, uint64_t fail)
+;; cg_pat_sequence(rdi = Comp*, rsi = CompUnit*, edx = pat, rcx = fail) -> eax = 1 ok, 0 error
 ;;
 ;;     MATCH_SEQUENCE; POP_JUMP_IF_FALSE fail1
 ;;     GET_LEN; LOAD_CONST n; COMPARE_OP == (or >=); POP_JUMP_IF_FALSE fail1
@@ -791,7 +791,7 @@ DEF_FUNC_LOCAL cg_pat_sequence, PS2_FRAME
 END_FUNC cg_pat_sequence
 
 ;; ============================================================================
-;; cg_pat_class(Comp *c, CompUnit *u, uint32_t pat, uint64_t fail)
+;; cg_pat_class(rdi = Comp*, rsi = CompUnit*, edx = pat, rcx = fail) -> eax = 1 ok, 0 error
 ;;
 ;;     <class>; LOAD_CONST (kwnames); MATCH_CLASS npos
 ;;     COPY 1; POP_JUMP_IF_NONE fail1
@@ -1044,7 +1044,7 @@ DEF_FUNC_LOCAL cg_pat_kwnames, KN_FRAME
 END_FUNC cg_pat_kwnames
 
 ;; ============================================================================
-;; cg_pat_mapping(Comp *c, CompUnit *u, uint32_t pat, uint64_t fail)
+;; cg_pat_mapping(rdi = Comp*, rsi = CompUnit*, edx = pat, rcx = fail) -> eax = 1 ok, 0 error
 ;;
 ;;     MATCH_MAPPING; POP_JUMP_IF_FALSE fail1
 ;;     GET_LEN; LOAD_CONST nkeys; COMPARE_OP >=; POP_JUMP_IF_FALSE fail1

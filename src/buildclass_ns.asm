@@ -27,7 +27,7 @@ extern tuple_new
 section .text
 
 ;; ============================================================================
-;; type_apply_set_name(PyTypeObject *cls, PyDictObject *ns)
+;; type_apply_set_name(rdi=cls, rsi=ns) -> eax = 1 on success, 0 if raised
 ;;
 ;; Call __set_name__(owner, name) on every value in the class body that defines
 ;; one, once the class exists.  It is the hook a descriptor uses to learn what

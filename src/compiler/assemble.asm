@@ -512,6 +512,7 @@ DEF_FUNC_LOCAL asm_work_grow, 40          ; + 3 pushes = 64
     ret
 END_FUNC asm_work_grow
 
+;; asm_stackdepth(rdi = CompUnit *u) -> rax = max depth + slack, -1 underflow/OOM, -2 conflict
 DEF_FUNC asm_stackdepth, AS_FRAME
     push rbx
     push r12
@@ -741,7 +742,7 @@ DEF_FUNC asm_stackdepth, AS_FRAME
 END_FUNC asm_stackdepth
 
 ;; ============================================================================
-;; asm_loc_varint(Buf *b, uint32_t v) / asm_loc_svarint(Buf *b, int32_t d)
+;; asm_loc_varint(rdi = Buf *b, esi = uint32_t v) -> nothing
 ;;
 ;; The line table's varints are 6-bit chunks LEAST significant first, with bit
 ;; 6 as the continuation flag.  Note that this is the opposite order from the
@@ -775,6 +776,7 @@ DEF_FUNC asm_loc_varint, 16     ; + 2 pushes = 32
     ret
 END_FUNC asm_loc_varint
 
+;; asm_loc_svarint(rdi = Buf *b, esi = int32_t d) -> nothing
 DEF_FUNC_BARE asm_loc_svarint
     movsx rsi, esi
     test rsi, rsi
@@ -998,7 +1000,7 @@ DEF_FUNC asm_linetable, AL_FRAME
 END_FUNC asm_linetable
 
 ;; ============================================================================
-;; asm_write(CompUnit *u, uint64_t total, uint8_t *out)
+;; asm_write(rdi = CompUnit *u, rsi = total, rdx = uint8_t *out) -> nothing
 ;;
 ;; The only place CACHE words and EXTENDED_ARG prefixes are ever produced.  The
 ;; caches are written as zeros deliberately: the interpreter's inline
@@ -1636,7 +1638,7 @@ DEF_FUNC asm_kinds_bytes, AKB_FRAME
 END_FUNC asm_kinds_bytes
 
 ;; ============================================================================
-;; asm_exc_varint(Buf *out, uint32_t v, int msb)
+;; asm_exc_varint(rdi = Buf *out, esi = uint32_t v, edx = msb) -> nothing
 ;;
 ;; The exception table's varints are 6-bit chunks MOST significant first, with
 ;; bit 6 as the continuation flag -- the opposite order from the line table's,
@@ -1705,7 +1707,7 @@ DEF_FUNC asm_exc_varint, EV2_FRAME
 END_FUNC asm_exc_varint
 
 ;; ============================================================================
-;; asm_exctab(CompUnit *u, Buf *out, uint64_t total)
+;; asm_exctab(rdi = CompUnit *u, rsi = Buf *out, rdx = total) -> nothing
 ;;
 ;; Every instruction carries the innermost handler covering it, so the ranges
 ;; are just the maximal runs of one stamp.  They come out ascending and
@@ -1996,7 +1998,7 @@ DEF_FUNC asm_push_handler_targets, PT_FRAME
 END_FUNC asm_push_handler_targets
 
 ;; ============================================================================
-;; asm_debug_handlers(CompUnit *u)
+;; asm_debug_handlers(rdi = CompUnit *u) -> nothing
 ;; Prints the handler table when APYTHON_DUMP_HANDLERS is set.  The exception
 ;; table is the one part of the output that cannot be read off the instruction
 ;; stream, so having the raw handlers to compare against is worth the dozen
@@ -2064,6 +2066,7 @@ CL_I     equ 16
 CL_N     equ 24
 CL_FRAME equ 24           ; + 1 push = 32
 section .text
+;; asm_check_labels(rdi = CompUnit *u) -> eax = 1 if every jump target is bound, 0 otherwise
 DEF_FUNC asm_check_labels, CL_FRAME
     push rbx
     mov rbx, rdi

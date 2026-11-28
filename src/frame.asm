@@ -162,7 +162,7 @@ DEF_FUNC frame_pool_get
 END_FUNC frame_pool_get
 
 ;; ============================================================================
-;; frame_pool_put(ptr, size)
+;; frame_pool_put(rdi=ptr, rsi=size) -> nothing
 ;; Return to pool or ap_free. rdi = ptr, rsi = size.
 ;; ============================================================================
 DEF_FUNC frame_pool_put
@@ -337,7 +337,7 @@ DEF_FUNC frame_new, 8            ; 5 pushes, so rsp is 16-aligned
 END_FUNC frame_new
 
 ;; ============================================================================
-;; frame_free(PyFrame *frame)
+;; frame_free(rdi=PyFrame*) -> nothing
 ;; XDECREF all non-NULL localsplus entries, then free the frame.
 ;; rdi = frame
 ;; ============================================================================
@@ -453,7 +453,7 @@ DEF_FUNC frame_free, 8            ; 3 pushes, so rsp is 16-aligned
 END_FUNC frame_free
 
 ;; ============================================================================
-;; frame_pool_drain()
+;; frame_pool_drain() -> nothing
 ;; Free all entries in all pool freelists. Called at exit.
 ;; ============================================================================
 DEF_FUNC frame_pool_drain

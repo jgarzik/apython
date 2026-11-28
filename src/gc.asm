@@ -195,7 +195,7 @@ DEF_FUNC_BARE gc_list_append_shard
 END_FUNC gc_list_append_shard
 
 ;; ============================================================================
-;; gc_list_append(rdi=node, rsi=list_sentinel)
+;; gc_list_append(rdi=node, rsi=list_sentinel) -> nothing
 ;; Insert node at the tail of a tag-0 list (STW young/unreach or shard 0).
 ;; ============================================================================
 DEF_FUNC_BARE gc_list_append
@@ -525,7 +525,7 @@ DEF_FUNC_BARE gc_untrack
 END_FUNC gc_untrack
 
 ;; ============================================================================
-;; gc_dealloc(rdi=obj)
+;; gc_dealloc(rdi=obj) -> nothing
 ;; Untrack and free a potentially GC-tracked object.
 ;; ============================================================================
 DEF_FUNC gc_dealloc, 8            ; + 1 push = 16, 16-aligned
@@ -562,7 +562,7 @@ DEF_FUNC gc_dealloc, 8            ; + 1 push = 16, 16-aligned
 END_FUNC gc_dealloc
 
 ;; ============================================================================
-;; gc_walk_generation(rdi = generation 0..2, rsi = list)
+;; gc_walk_generation(rdi=generation 0..2, rsi=list) -> nothing
 ;; Appends every object tracked in that generation across all 8 shards to list.
 ;; Snapshots under STW into a temporary libc buffer with INCREF'd pointers,
 ;; then appends and DECREFs outside STW.
@@ -778,7 +778,7 @@ END_FUNC gc_drain_obj_buf
 ;; allocating or calling into Python.
 ;; ============================================================================
 
-;; gcd_puts(rdi = NUL-terminated string)
+;; gcd_puts(rdi = NUL-terminated string) -> nothing
 DEF_FUNC_LOCAL gcd_puts, 8                          ; + 1 push = 16
     push rbx
     mov rbx, rdi
@@ -798,7 +798,7 @@ DEF_FUNC_LOCAL gcd_puts, 8                          ; + 1 push = 16
     ret
 END_FUNC gcd_puts
 
-;; gcd_putu(rdi = unsigned) -- decimal, right-to-left into the frame
+;; gcd_putu(rdi = unsigned) -> nothing -- decimal, right-to-left into the frame
 GCU_END   equ 8
 GCU_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
 DEF_FUNC_LOCAL gcd_putu, GCU_FRAME
@@ -822,7 +822,7 @@ DEF_FUNC_LOCAL gcd_putu, GCU_FRAME
     ret
 END_FUNC gcd_putu
 
-;; gcd_putp(rdi = pointer) -- "0x" and lowercase hex
+;; gcd_putp(rdi = pointer) -> nothing -- "0x" and lowercase hex
 GCP_END   equ 8
 GCP_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
 DEF_FUNC_LOCAL gcd_putp, GCP_FRAME
@@ -855,7 +855,7 @@ DEF_FUNC_LOCAL gcd_putp, GCP_FRAME
     ret
 END_FUNC gcd_putp
 
-;; gcd_report(rdi = obj, rsi = "collectable" or "unreachable" cstr)
+;; gcd_report(rdi = obj, rsi = "collectable" or "unreachable" cstr) -> nothing
 DEF_FUNC_LOCAL gcd_report, 16                        ; + 2 pushes = 32
     push rbx
     push r12
@@ -1760,7 +1760,7 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
 END_FUNC gc_collect_gen
 
 ;; ============================================================================
-;; gc_visit_decref(rdi=obj)
+;; gc_visit_decref(rdi=obj) -> nothing
 ;; Visit callback for Phase 2 / res2: decrement gc_refs of visited object.
 ;; ============================================================================
 DEF_FUNC_BARE gc_visit_decref
@@ -1789,7 +1789,7 @@ DEF_FUNC_BARE gc_visit_decref
 END_FUNC gc_visit_decref
 
 ;; ============================================================================
-;; gc_visit_reachable(rdi=obj)
+;; gc_visit_reachable(rdi=obj) -> nothing
 ;; Visit callback for Phase 4 / res4: move node from unreachable to reachable.
 ;; ============================================================================
 GVR_FIN   equ 8

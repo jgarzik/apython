@@ -1007,6 +1007,8 @@ DEF_FUNC slot_mp_subscript
     ret
 END_FUNC slot_mp_subscript
 
+;; slot_mp_ass_subscript(rdi = self, rsi = key Value, rdx = value Value or 0)
+;;   -> rax = 0 on success, or -1 with the exception pending
 SAS_SELF  equ 8
 SAS_KEY   equ 16
 SAS_FRAME equ 24            ; + 1 push = 32
@@ -1445,7 +1447,7 @@ DEF_FUNC slot_tp_call, STC_FRAME
 END_FUNC slot_tp_call
 
 ;; ============================================================================
-;; type_install_slots(rdi = heaptype)
+;; type_install_slots(rdi = heaptype) -> nothing
 ;;
 ;; Fill the type's slots from the dunders it defines.  Called once at class
 ;; creation, and again by type_setattr when a dunder is assigned afterwards,

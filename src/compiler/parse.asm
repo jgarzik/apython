@@ -123,7 +123,7 @@ DEF_FUNC par_kind
 END_FUNC par_kind
 
 ;; ============================================================================
-;; par_advance(Comp *c)
+;; par_advance(rdi = Comp *c) -> nothing
 ;; ============================================================================
 DEF_FUNC_BARE par_advance
     mov eax, [rdi + Comp.tok_idx]
