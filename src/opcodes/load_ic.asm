@@ -11,14 +11,10 @@
 ;   240  STORE_ATTR_INSTANCE    a plain attribute written through the instance
 ;   242  LOAD_ATTR_PROPERTY     a @property, whose getter runs without a call
 ;
-; Split out of load.asm, which keeps the generic handlers, the attribute
-; protocol and the error messages, because that file had reached lint's 100k
-; cap for a hand-written file with 107 bytes to spare -- so no fix to any of
-; these could be written at all.  The seam is the one arith.asm and
-; arith_spec.asm already use, and it works for the same reason: nothing here
-; calls into load.asm's file-local helpers.  Each deopt writes the generic
-; opcode byte back and jumps to the generic handler, entering it with ecx
-; still holding the full oparg.
+; Companion to load.asm (which owns the generic handlers, the attribute
+; protocol, and error messages).  Nothing here calls into load.asm's file-local
+; helpers: each deopt writes the generic opcode byte back and jumps to the
+; generic handler with ecx still holding the full oparg.
 ;
 ; That last point is not a detail.  LOAD_ATTR and LOAD_GLOBAL take a name
 ; index wide enough to carry an EXTENDED_ARG prefix, and op_extended_arg
@@ -58,11 +54,9 @@ section .text
 ;; inside the table, and the key there is the very name object.  A dict has a
 ;; key once, so that is the whole proof and no version is needed.
 ;;
-;; It used to guard on sixteen bits of a per-dict write counter that started
-;; at 1 in every dict.  One code object run against two namespaces -- exec()
-;; twice, or types.FunctionType over a second globals -- passed the guard
-;; whenever the counts agreed and read whatever sat at that index in the
-;; other dict, past the end of its table if it was the smaller.
+;; Self-validating index and key-identity checks (rather than a per-dict write
+;; counter) ensure a code object run against different namespaces (e.g. exec()
+;; or types.FunctionType) never reads out of bounds or from the wrong dict.
 ;;
 ;; The guards run BEFORE anything touches the value stack, so a deopt has
 ;; nothing to undo.
@@ -175,15 +169,9 @@ END_FUNC op_load_global_builtin
 ;; CACHE layout at rbx: [+0]=type version(32b), [+4]=dk_version(16b),
 ;;                      [+6]=descr(64b)
 ;;
-;; The version, and not the type POINTER this used to hold: versions come from
-;; one global counter and are never reused, where an address is.  A class
-;; freed and another allocated in its place passed the pointer compare, with
-;; only sixteen bits of dk_version behind it and a cached descriptor belonging
-;; to the dead class's dict -- so a warm site answered from the wrong class.
-;; It takes a program that creates and drops classes at one call site to see,
-;; which CPython's test_copy does, and whether the addresses coincide depends
-;; on the heap: valgrind was clean over it and a different build laid it out
-;; so it did not happen.
+;; Guard on the monotonic global type version rather than the type pointer:
+;; versions are never reused, so a freed class replaced by a new one at the
+;; same heap address cannot match a stale cached descriptor.
 ;;
 ;; Stack effect: ..., obj -> ..., obj(self), method
 ;; (obj stays as self, cached method pushed on top)
@@ -222,11 +210,10 @@ DEF_FUNC_BARE op_load_attr_method
     ; before and after the shadow to see: a fresh site is cold and takes the
     ; generic path, which is why the obvious test missed it.
     ;
-    ; The proof used here is the strong one: no dict, or an empty one.  Since
-    ; instance dicts became lazy that covers every instance that has had
-    ; nothing stored on it, which is what a method-heavy site mostly walks.
-    ; An instance with attributes deopts and takes the generic path, which is
-    ; where it was before this cache existed.
+    ; Fast path proof: no instance dict, or an empty one (covering every
+    ; instance whose lazy dict has not been populated).  Instances that hold
+    ; attributes probe below and deopt to the generic path if shadowing is
+    ; possible.
     ;
     ; A dict that exists and holds something is PROBED rather than refused:
     ; the question is whether THIS name is in it, and dict_lookup answers
@@ -354,18 +341,15 @@ END_FUNC op_load_attr_method
 ;; needs no INSTANCE dict version at all.  A hit is then exactly what dict_get
 ;; would have returned, without the hash or the probe.
 ;;
-;; That comparison is by POINTER, which is why interning matters to this
-;; opcode: dict_set keeps the FIRST writer's key object, so `self.x` read from
-;; a method other than the one that wrote it used to fail the guard on every
-;; execution when the two names were different objects.  See
-;; src/pyo/strintern.asm.
+;; That comparison is by POINTER, which relies on string interning
+;; (src/pyo/strintern.asm): dict_set keeps the first writer's key object, so
+;; interning ensures `self.x` written in one method matches `self.x` read in
+;; another by pointer identity.
 ;;
-;; One version compare stands in for the three guards this used to make.  It
-;; pins the type -- a freed class cannot be matched by a new one at the same
-;; address, because versions come from a single counter -- and it pins
-;; everything the install site checked about the MRO, because all of that moves
-;; only through type_refresh_attr_flags, which stamps a new version and stamps
-;; it down every subclass.
+;; One type-version compare pins both the type (versions come from a monotonic
+;; global counter, immune to heap address reuse) and every MRO invariant checked
+;; at install time, since mutations flow through type_refresh_attr_flags and
+;; stamp a new version down all subclasses.
 ;; ============================================================================
 DEF_FUNC_BARE op_load_attr_instance
     extern rt_threaded
@@ -382,14 +366,10 @@ DEF_FUNC_BARE op_load_attr_instance
 
     ; Guard 1: the class, in the state the install site vetted it in.
     ;
-    ; One compare where there used to be three.  The version pins the type --
-    ; a freed class cannot be matched by a new one at the same address,
-    ; because versions come from a single counter -- and it pins everything
-    ; the install site checked about the MRO: that no __getattribute__ of the
-    ; class's own runs, and that THIS NAME resolves to nothing that could
-    ; outrank the instance dict.  All of those move only through
-    ; type_refresh_attr_flags, which stamps a new version and stamps it down
-    ; every subclass.
+    ; One type-version compare pins both the type (monotonic counter, immune to
+    ; address reuse) and the install-time MRO checks (no custom __getattribute__,
+    ; no data descriptor for this name), all invalidated via
+    ; type_refresh_attr_flags down every subclass.
     mov rax, [rdi + PyObject.ob_type]
     mov rdx, [rax + PyTypeObject.tp_flags]
     shr rdx, TYPE_VERSION_SHIFT
@@ -413,11 +393,8 @@ DEF_FUNC_BARE op_load_attr_instance
     ; name, so it is always right, and a cached borrowed pointer to it would
     ; be one more thing to keep alive.
     ;
-    ; That comparison is by POINTER, which is why interning matters here:
-    ; dict_set keeps the FIRST writer's key object, so `self.x` read from a
-    ; method other than the one that wrote it used to fail the guard on every
-    ; execution when the two names were different objects.  See
-    ; src/pyo/strintern.asm.
+    ; That comparison is by POINTER, relying on string interning
+    ; (src/pyo/strintern.asm) so `self.x` shares one key object across methods.
     mov rdx, [rsi + PyDictObject.entries]
     imul r8, r8, DICT_ENTRY_SIZE
     add rdx, r8
@@ -492,9 +469,8 @@ END_FUNC op_load_attr_instance
 ;; Only flag=0 sites install: a method-style load of a property would have to
 ;; push [NULL, value], and `obj.prop()` is not a shape worth a second layout.
 ;;
-;; A getter that is not a plain one-parameter Python function -- a lambda with
-;; a default, a builtin, a generator -- deopts and takes the road it took
-;; before this existed.
+;; Any getter that is not a plain one-parameter Python function (e.g. defaults,
+;; a builtin, or a generator) deopts to the generic LOAD_ATTR path.
 ;; ============================================================================
 LAP_OBJ   equ 8
 LAP_RET   equ 16
@@ -798,8 +774,8 @@ DEF_FUNC_BARE op_store_attr_instance
     mov [rdx + DictEntry.value], rsi ; the dict takes the stack's reference
     sub r13, 16                     ; both operands are consumed
 
-    ; The object is parked in a callee-saved register: releasing the old value
-    ; can call obj_dealloc, and that clobbers every caller-saved one.
+    ; The object is parked in a callee-saved register: releasing the previous
+    ; value can call obj_dealloc, and that clobbers every caller-saved one.
     mov r15, rdi
     DECREF_V rax, rcx               ; the value that was there
     DECREF_V r15, rcx               ; the object's stack reference
@@ -812,12 +788,9 @@ DEF_FUNC_BARE op_store_attr_instance
     ; module has enough names, so the deopt jumps with ecx rather than
     ; rewinding rbx.  Nothing has been popped.
     ;
-    ; Ask the install site not to try again for a while.  A STORE_ATTR in an
-    ; __init__ can never hit this cache on the object it just built -- guard 2
-    ; wants the cached index inside dk_nentries and a fresh instance's dict has
-    ; none -- so without the backoff the site specialized on every store and
-    ; deoptimized on the next, writing its own instruction byte twice per
-    ; constructed object for the life of the program.
+    ; Back off re-specialization so sites that cannot hit (such as STORE_ATTR
+    ; in __init__ on fresh empty instance dicts, where guard 2 always misses)
+    ; skip STS_BACKOFF_N executions instead of thrashing the bytecode buffer.
     mov word [rbx + 6], 63          ; STS_BACKOFF_N, in src/opcodes/load.asm
     mov byte [rbx - 2], OP_STORE_ATTR
     jmp op_store_attr
@@ -877,8 +850,8 @@ DEF_FUNC_BARE op_store_attr_slot
     mov [rsi], r8                   ; the slot takes the stack's reference
     sub r13, 16                     ; both operands are consumed
 
-    ; The object goes in a callee-saved register: releasing the old value can
-    ; call obj_dealloc, and that clobbers every caller-saved one.
+    ; The object goes in a callee-saved register: releasing the previous value
+    ; can call obj_dealloc, and that clobbers every caller-saved one.
     mov r15, rdi
     XDECREF_V rax, rcx              ; NULL-safe: the slot may never have been set
     DECREF_V r15, rcx               ; the object's stack reference

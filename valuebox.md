@@ -1,11 +1,8 @@
-# The Value: one NaN-boxed 64-bit word
+# The Value: One NaN-Boxed 64-Bit Word
 
-This document describes apython's value representation. It replaces the earlier
-briefing that specified a 64-bit payload with a parallel sidecar array of u8
-tags; that design shipped, was measured, and was reverted — see
-[History](#history) at the end.
+This document describes apython's 64-bit NaN-boxed value representation.
 
-## The encoding
+## The Encoding
 
 A **Value** is one 64-bit word. Let `high16 = v >> 48`:
 
@@ -25,138 +22,100 @@ V_INT_BIAS   = 0xFFFC_0000_0000_0000  ; immediate int range [-2^50, 2^50)
 V_NAN_LIM    = 0xFFF1_0000_0000_0000  ; raw doubles at or above this are purified
 V_CANON_NAN  = 0x7FF8_0000_0000_0000
 V_PTR_MAX_M1 = 0x0000_FFFF_FFFF_FFFE  ; (v-1) <= this means a non-NULL pointer
-V_MASK48     = 0x0000_FFFF_FFFF_FFFF  ; the payload of a sentinel
+V_MASK48     = 0x0000_FFFF_FFFF_FFFF  ; payload of an async sentinel
 ```
 
-The constants live in `src/include/value.inc`. x86-64 has no `cmp r64, imm64`, so
-each one also has a rip-relative home in `src/val.asm`'s `.rodata` and the
-macros compare against `[rel v_*]`.
+The constants live in `src/include/value.inc`. Because x86-64 has no
+`cmp r64, imm64`, each constant also has a rip-relative home in `src/val.asm`'s
+`.rodata` (`[rel v_*]`).
 
-### Why pointers are raw and floats are offset
+### Why Pointers Are Raw and Floats Are Offset
 
-The obvious NaN box tags the *pointer* (`0xFFFA<<48 | p`) and leaves doubles
-alone. Inverting it — raw pointers in low space, doubles shifted up by 2^48 —
-is strictly better here:
+Keeping heap pointers raw in low space and shifting doubles up by `2^48` gives
+three properties:
 
-- Every object dereference is free. Pointer traffic dominates real Python far
-  more than float traffic does, and a masked pointer costs two cycles on each
-  one.
-- `NULL == 0` survives, so every `test rax, rax` error check and every
-  pointer-only struct field kept working untouched. That property alone removed
-  an enormous amount of churn from the migration.
-- Doubles pay one `add` on the way in and one `sub` on the way out.
+- **Zero-cost pointer dereference.** Pointer traffic dominates Python execution;
+  masking every pointer would add overhead to every object access.
+- **`NULL == 0` survives.** Plain `test reg, reg` error checks and NULL pointer
+  fields work without decoding.
+- **Doubles cost one `add` / `sub`.** Linux x86-64 user virtual addresses are
+  below `2^47` (`high16 == 0`), and non-NaN doubles span `[0, 0xFFF0000000000000]`,
+  mapping cleanly into `[0x0001…, 0xFFF1000000000000]` clear of both pointers
+  and tags.
 
-It works because Linux x86-64 user virtual addresses are below 2^47, so a heap
-pointer always has `high16 == 0`; and because non-NaN doubles span
-`[0, 0xFFF0000000000000]`, which after the offset lands in
-`[0x0001…, 0xFFF1000000000000]` — clear of both pointer space and tag space.
+### NaN Purification
 
-### NaN purification
-
-Raw doubles at or above `V_NAN_LIM` are negative NaNs with high mantissa bits
-set, including the default QNaN x86 produces for `inf - inf`
-(`0xFFF8000000000000`). Those would collide with the integer range, so
-`V_FROM_F64` canonicalises them to `V_CANON_NAN` first: `cmp` + `cmovae` +
-`add`, no branch. Positive NaNs and `0xFFF0xxxx` NaNs pass through unchanged.
-CPython prints `nan` for every NaN sign and payload, so this is unobservable
-from Python.
+Raw doubles `>= V_NAN_LIM` are negative NaNs with high mantissa bits set,
+including x86's default QNaN (`0xFFF8000000000000`). To prevent collision with
+the integer tag range, `V_FROM_F64` canonicalizes them to `V_CANON_NAN`
+branchlessly (`cmp` + `cmovae` + `add`). Positive NaNs and `0xFFF0xxxx` NaNs
+pass through unchanged. CPython renders every NaN as `nan`, so this is
+unobservable from Python.
 
 ### Integers
 
-Immediates cover `[-2^50, 2^50)`. Anything wider is boxed into a
-`PyIntObject`, which is *not* immediately a GMP number:
+Immediates cover `[-2^50, 2^50)`. Anything wider is boxed into a `PyIntObject`
+(starting with the 24-byte `PyObject` header):
 
 ```
-.ob_refcnt +0 | .ob_type +8 | .mpz +16 (mpz_t) | .ival +32 (int64) | .compact +40
+.ob_ref_local +0 | .ob_ref_shared +4 | .ob_tid +8 | .ob_mutex +12 | .ob_type +16
+.mpz +24 (16B mpz_t) | .ival +40 (int64) | .compact +48 (int64)
 ```
 
-`.compact != 0` means `.ival` holds the value and `.mpz` was never initialised.
-`INT_NEED_MPZ` promotes in place on overflow. So the cost of leaving the
-immediate range is one small allocation, not a GMP init.
+`.compact != 0` means `.ival` holds the value and `.mpz` is uninitialized.
+`INT_NEED_MPZ` promotes to GMP in place on overflow, so leaving the immediate
+range costs one small allocation rather than a GMP initialization.
 
 Every `int64 -> Value` conversion must go through `V_PACK_I64` or
-`val_from_i64`, which range-check and box. This is the single biggest hazard of
-the design: `hash()`, `id()`, `int.from_bytes`, `time.time_ns` and every GMP
-result can exceed 2^50.
+`val_from_i64`, which range-check and box. Operations such as `hash()`, `id()`,
+`int.from_bytes`, `time.time_ns`, and GMP conversions can exceed `±2^50`.
 
-### None, True and False
+### `None`, `True`, and `False`
 
-They have no encoding of their own. They are the existing immortal heap
-singletons `none_singleton`, `bool_true` and `bool_false`, and a pointer is its
-own Value. Giving them dedicated tags is what produced the old dual
-representation bug class, where the same object could arrive as either
-`(0, TAG_NONE)` or `(none_singleton, TAG_PTR)` and only one of the two was
-handled.
+These have no dedicated tag encoding; they are the immortal heap singletons
+`none_singleton`, `bool_true`, and `bool_false`, stored as raw pointers.
 
-## Where Values live
+## Where Values Live
 
-Everything stores one word per slot:
+Every slot stores one 64-bit Value word:
 
 - the value stack (`r13`) and `PyFrame.localsplus`
-- `ob_item` for list and tuple
-- `DictEntry.key` / `.value`, and set entries
-- every per-object field that holds a Python value (cell contents, slice
-  start/stop/step, generator return value, exception value, `__slots__`
-  members, the marshal ref table)
-- the `tp_call` argument array — which is why `CALL` no longer copies the
-  value stack into a temporary array before dispatching: the arguments are
-  already a contiguous `Value[]` and `tp_call` gets a pointer into it
-
-Freeing `r15` (the old tag-stack pointer) gave the eval loop a scratch register
-back.
+- `ob_item` for `list` and `tuple`
+- `DictEntry.key` / `.value`, and `set` entries
+- per-object Python value fields (cells, slices, generator results, exception
+  values, `__slots__` members, marshal ref table)
+- the `tp_call` argument array (a contiguous slice of the value stack)
 
 ## Macros
 
-All in `src/include/value.inc`.  These are the ones worth knowing before
-touching the encoding; STYLE.md's macro tables list the rest, including the
-register-operand classifiers and the stack macros built on them.
+All value macros live in `src/include/value.inc` (see `STYLE.md` for the full
+reference):
 
 | Macro | Purpose |
 |---|---|
-| `V_TEST_PTR v, scratch` | Follow with `ja` to branch away when NULL or an immediate |
+| `V_TEST_PTR v, scratch` | `ja` branches away on NULL or immediate (`jbe` = non-NULL pointer) |
 | `V_TEST_PTR_M [m], scratch` | Same, for a Value in memory |
-| `V_TEST_INT_M [m], scratch` | `jae` when it is an int immediate |
-| `V_TEST_F64_M [m], scratch` | `jbe` when it is a float |
-| `V_FROM_F64 v, scratch` / `V_TO_F64 v` | double bits ↔ Value |
-| `V_PACK_I64 v, scratch` / `V_TO_I64 v` | int64 ↔ Value (packing may box) |
-| `INCREF_V v, scratch` | One compare, one branch; no-op unless it is a pointer |
-| `DECREF_V v, scratch` | Same shape; NULL-safe, so `XDECREF_V` is only for clarity |
-| `V_PACK v, tag` / `V_UNPACK v, tag` | Migration shims to and from `(payload, tag)` |
+| `V_TEST_INT_M [m], scratch` | `jae` when int immediate |
+| `V_TEST_F64_M [m], scratch` | `jb` when float immediate |
+| `V_FROM_F64 v, scratch` / `V_TO_F64 v` | double bits <-> Value |
+| `V_PACK_I64 v, scratch` / `V_TO_I64 v` | int64 <-> Value (packing boxes on overflow) |
+| `V_INT(n)` | Assemble-time constant Value for `n` in `[-2^50, 2^50)` |
+| `INCREF_V v, scratch` | Single compare + branch; no-op unless non-NULL pointer |
+| `DECREF_V v, scratch` / `XDECREF_V` | Same shape; NULL-safe, BRC-aware |
+| `V_PACK v, tag` / `V_UNPACK v, tag` | Boundary shims to/from `(payload, tag)` |
 
-`DECREF_V` is the reason the encoding keeps NULL at zero and pointers at the
-bottom: `lea scratch,[v-1]` / `cmp scratch,[rel v_ptr_max_m1]` / `ja skip`
-covers "is a pointer" and "is not NULL" in a single unsigned compare.
+`DECREF_V` exploits `NULL == 0` and low pointer space: `lea scratch, [v - 1]` /
+`cmp scratch, [rel v_ptr_max_m1]` / `ja skip` tests both "is a pointer" and
+"is non-NULL" in one unsigned comparison.
 
 ## Testing
 
-`./apython --selftest-value` runs before the Python suite and checks integer
-boundaries around ±2^50; float cases (signed zero, inf, subnormals, DBL_MAX,
-canonical and x86 NaN, the purification threshold); NULL/pointer
-classification and refcount gating; and `V_PACK`/`V_UNPACK` round-trips.
-A failure reports `group*1000 + case + 1`. Encoding bugs are close
-to undebuggable from Python-level symptoms, so this pays for itself.
-
-`make INT_STRESS=1` builds with every integer of magnitude ≥ 8 boxed onto the
-heap, which makes the ordinary suite exercise the heap-int paths that
-immediates normally hide. It earned its keep the first time it ran, and again
-later: see CLAUDE.md, which records that the flag reached `NASMFLAGS` without
-any object depending on it, so for a long time an incremental
-`make INT_STRESS=1` quietly relinked the unstressed binary. It is not expected
-to pass `make check-cpython`, whose `test_int.py` asserts things like
-`10 is 10`.
-
-`tests/test_nanbox_int.py` and `tests/test_nanbox_float.py` cover the same
-ground from Python.
-
-## History
-
-The first attempt at removing 128-bit "fat" values kept a 64-bit payload but
-moved the tag into a parallel `u8[]` sidecar array — one for the value stack,
-one for each container, one for frame locals. It worked, but it did not pay:
-two streams still had to be kept in step on every push, pop, store and
-collection resize, and the split was a steady source of bugs — a tag read
-without its payload, a payload dereferenced without checking its tag, a
-container resized on one side only.
-
-NaN boxing removes the second stream entirely. `nofat.md`, which specified the
-sidecar design, has been replaced by this document.
+- `./apython --selftest-value` tests integer boundaries around `±2^50`, float
+  edge cases (signed zero, inf, subnormals, `DBL_MAX`, canonical and x86 NaN,
+  purification threshold), NULL/pointer classification, refcount gating, and
+  `V_PACK`/`V_UNPACK` round-trips (failures report `group*1000 + case + 1`).
+- `make INT_STRESS=1` heap-boxes every integer with `|n| >= 8` to exercise
+  heap-int paths across `bash tests/run_tests.sh` (not expected to pass
+  `check-cpython`, which tests CPython small-int identity).
+- `tests/test_nanbox_int.py` and `tests/test_nanbox_float.py` cover the same
+  boundaries from Python.

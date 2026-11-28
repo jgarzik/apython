@@ -53,7 +53,7 @@ CE_FRAME equ 56          ; + 3 pushes = 80
 section .text
 
 ;; ============================================================================
-;; cg_set_qualname(rdi = Comp, rsi = the new CompUnit, edx = its scope index)
+;; cg_set_qualname(rdi = Comp*, rsi = CompUnit*, edx = scope index) -> nothing
 ;;
 ;; CPython's __qualname__: every enclosing scope's name, outermost first, each
 ;; followed by "." if that scope is a class body and ".<locals>." otherwise,
@@ -101,11 +101,11 @@ DEF_FUNC cg_set_qualname, SQ_FRAME
     cmp dword [rax + Scope.kind], SCOPE_MODULE
     je .sq_have_chain
     ; PEP 695 wraps a `def f[T]` or a `class C[T]` in a hidden function scope
-    ; that binds T.  It has no name, so it used to reach .sq_drop below and
-    ; take the WHOLE chain with it -- `class TopG[T]: class Nested[U]` gave
-    ; "Nested" where CPython gives "TopG.Nested", and every generic method
-    ; lost its class.  It is not part of the qualname anywhere: CPython's
-    ; compiler_set_qualname skips the same block.
+    ; that binds T.  It has no name and is not part of the qualname anywhere:
+    ; skip it instead of dropping the chain in .sq_drop (so
+    ; `class TopG[T]: class Nested[U]` produces "TopG.Nested" and generic
+    ; methods keep their class).  CPython's compiler_set_qualname skips the
+    ; same block.
     push rsi
     push rax
     mov esi, [rax + Scope.node]
@@ -234,7 +234,7 @@ DEF_FUNC cg_set_qualname, SQ_FRAME
 END_FUNC cg_set_qualname
 
 ;; ============================================================================
-;; cg_unit_init(CompUnit *u, PyStrObject *filename, PyStrObject *name)
+;; cg_unit_init(rdi = CompUnit*, rsi = filename, rdx = name) -> nothing
 ;; ============================================================================
 CU_FILE  equ 16
 CU_NAME  equ 24
@@ -305,7 +305,7 @@ DEF_FUNC cg_unit_init, CU_FRAME
 END_FUNC cg_unit_init
 
 ;; ============================================================================
-;; cg_unit_free(CompUnit *u)
+;; cg_unit_free(rdi = CompUnit *u) -> nothing
 ;; The consts and names arrays hold borrowed references -- comp.objs owns every
 ;; literal -- so there is nothing to release beyond the storage itself.
 ;; ============================================================================
@@ -492,7 +492,7 @@ DEF_FUNC cg_name, CN_FRAME
 END_FUNC cg_name
 
 ;; ============================================================================
-;; buf_push_ptr_local(Buf *b, uint64_t v)
+;; buf_push_ptr_local(rdi = Buf *b, rsi = uint64_t v) -> nothing
 ;; A local alias so this file does not pull in the whole arena interface just
 ;; for one append.
 ;; ============================================================================
@@ -520,7 +520,7 @@ DEF_FUNC cg_label_new, 8
 END_FUNC cg_label_new
 
 ;; ============================================================================
-;; cg_label_bind(CompUnit *u, uint64_t label)
+;; cg_label_bind(rdi = CompUnit *u, rsi = label) -> nothing
 ;; ============================================================================
 DEF_FUNC_BARE cg_label_bind
     mov rax, [rdi + CompUnit.labels + Buf.data]
@@ -530,7 +530,7 @@ DEF_FUNC_BARE cg_label_bind
 END_FUNC cg_label_bind
 
 ;; ============================================================================
-;; cg_emit_jump(CompUnit *u, int opcode, uint64_t label, int lineno)
+;; cg_emit_jump(rdi = CompUnit*, esi = opcode, rdx = label, ecx = lineno) -> rax = Instr*
 ;; Records the label id in the oparg; the assembler turns it into a delta once
 ;; every instruction's size is known.
 ;; ============================================================================
@@ -552,7 +552,7 @@ DEF_FUNC cg_emit_jump, CJ_FRAME
 END_FUNC cg_emit_jump
 
 ;; ============================================================================
-;; cg_emit_jump_back(CompUnit *u, int opcode, uint64_t label, int lineno)
+;; cg_emit_jump_back(rdi = CompUnit*, esi = opcode, rdx = label, ecx = lineno) -> rax = Instr*
 ;; A backward jump.  The delta is measured the other way round, so the flag
 ;; matters: with IF_JREL_FWD the assembler would compute a negative delta and
 ;; the fixpoint's sanity check would reject it.
@@ -601,11 +601,13 @@ DEF_FUNC cg_loop_push, 16
     ret
 END_FUNC cg_loop_push
 
+;; cg_loop_pop(rdi = CompUnit *u) -> nothing
 DEF_FUNC_BARE cg_loop_pop
     dec qword [rdi + CompUnit.loops + Buf.len]
     ret
 END_FUNC cg_loop_pop
 
+;; cg_loop_top(rdi = CompUnit *u) -> rax = LoopFrame*, or 0
 DEF_FUNC_BARE cg_loop_top
     mov rax, [rdi + CompUnit.loops + Buf.len]
     test rax, rax
@@ -620,7 +622,7 @@ DEF_FUNC_BARE cg_loop_top
 END_FUNC cg_loop_top
 
 ;; ============================================================================
-;; cg_push_handler(CompUnit *u, uint64_t target, uint64_t lasti)
+;; cg_push_handler(rdi = CompUnit*, rsi = target, rdx = lasti) -> rax = handler index
 ;; cg_pop_handler(CompUnit *u)
 ;; Everything emitted between the two is covered by this handler.
 ;; ============================================================================
@@ -657,6 +659,7 @@ DEF_FUNC cg_push_handler, 16
     ret
 END_FUNC cg_push_handler
 
+;; cg_pop_handler(rdi = CompUnit *u) -> nothing
 DEF_FUNC_BARE cg_pop_handler
     mov eax, [rdi + CompUnit.cur_handler]
     cmp eax, -1
@@ -783,7 +786,7 @@ DEF_FUNC cg_cmpop, CC_FRAME
 END_FUNC cg_cmpop
 
 ;; ============================================================================
-;; cg_set_loc(Comp *c, CompUnit *u, uint32_t node)
+;; cg_set_loc(rdi = Comp*, rsi = CompUnit*, edx = node) -> nothing
 ;;
 ;; Point the unit's current location at one node.  cg_expr and cg_stmt call it
 ;; on the way in and put back what was there on the way out, so every
@@ -844,16 +847,13 @@ END_FUNC cg_set_loc
 ;; cg_error(Comp *c, const char *msg) -> rax = 0
 ;;
 ;; A codegen-time SyntaxError, at the location the emitters are generating
-;; for.  Every one of these used to pass a literal ZERO for the line, and
-;; comp_attach_location derives the source TEXT from the line -- so
-;; "'break' outside loop" came out as line 0, offset 1, no source line and no
-;; caret, where CPython underlines the keyword.
+;; for.  Passing the real line lets comp_attach_location derive the source
+;; text and underline the offending keyword (e.g. "'break' outside loop").
 ;;
-;; Nothing new is tracked for it.  Comp.cur_unit is the unit cg_stmt is
-;; dispatching into, and the four CompUnit.cur* fields are what cg_set_loc
-;; already maintains from the node for the line table; curcol == -1 is its
-;; "no location", and then there is nothing better to say than what the old
-;; code said.
+;; Comp.cur_unit is the unit cg_stmt is dispatching into, and the four
+;; CompUnit.cur* fields are maintained by cg_set_loc from the node for the
+;; line table; curcol == -1 means no location is available, falling back to
+;; line 0.
 ;; ============================================================================
 CGE_COMP  equ 8
 CGE_MSG   equ 16
@@ -1021,7 +1021,7 @@ END_FUNC cg_expr
 ;;     fn(Comp *c, CompUnit *u, uint32_t node) -> rax = 1 ok, 0 error
 ;; ============================================================================
 
-;; cg_e_const - LOAD_CONST
+;; cg_e_const(rdi = Comp*, rsi = CompUnit*, edx = node) -> eax = 1 (LOAD_CONST)
 DEF_FUNC_LOCAL cg_e_const, CE_FRAME
     push rbx
     push r12
@@ -1054,7 +1054,7 @@ DEF_FUNC_LOCAL cg_e_const, CE_FRAME
     ret
 END_FUNC cg_e_const
 
-;; cg_e_name - a name load, through cg_nameop
+;; cg_e_name(rdi = Comp*, rsi = CompUnit*, edx = node) -> eax = 1 ok, 0 error
 ;;
 ;; Which opcode that becomes is the symbol table's decision, not the syntax's.
 DEF_FUNC_LOCAL cg_e_name, CE_FRAME
@@ -1086,7 +1086,7 @@ DEF_FUNC_LOCAL cg_e_name, CE_FRAME
     ret
 END_FUNC cg_e_name
 
-;; cg_e_binop - left, right, BINARY_OP
+;; cg_e_binop(rdi = Comp*, rsi = CompUnit*, edx = node) -> eax = 1 ok, 0 error
 DEF_FUNC_LOCAL cg_e_binop, CE_FRAME
     push rbx
     push r12
@@ -1132,7 +1132,7 @@ DEF_FUNC_LOCAL cg_e_binop, CE_FRAME
     ret
 END_FUNC cg_e_binop
 
-;; cg_e_unaryop - operand, then the unary opcode
+;; cg_e_unaryop(rdi = Comp*, rsi = CompUnit*, edx = node) -> eax = 1 ok, 0 error
 ;;
 ;; Unary plus emits nothing at all: CPython drops it, and there is no
 ;; UNARY_POSITIVE opcode in 3.12 to emit even if we wanted one.
@@ -1191,7 +1191,7 @@ DEF_FUNC_LOCAL cg_e_unaryop, CE_FRAME
     ret
 END_FUNC cg_e_unaryop
 
-;; cg_e_boolop - `and` / `or`, short-circuiting through one shared exit
+;; cg_e_boolop(rdi = Comp*, rsi = CompUnit*, edx = node) -> eax = 1 ok, 0 error
 ;;
 ;;     <operand>            for each but the last
 ;;     COPY 1
@@ -1299,7 +1299,7 @@ DEF_FUNC_LOCAL cg_e_boolop, CB_FRAME
     ret
 END_FUNC cg_e_boolop
 
-;; cg_e_ifexp - body if test else orelse
+;; cg_e_ifexp(rdi = Comp*, rsi = CompUnit*, edx = node) -> eax = 1 ok, 0 error
 DEF_FUNC_LOCAL cg_e_ifexp, CB_FRAME
     push rbx
     push r12
@@ -1615,6 +1615,7 @@ DEF_FUNC_LOCAL cg_warn_is_literal, CWIL_FRAME
     ret
 END_FUNC cg_warn_is_literal
 
+;; cg_e_compare(rdi = Comp*, rsi = CompUnit*, edx = node) -> eax = 1 ok, 0 error
 DEF_FUNC_LOCAL cg_e_compare, CB_FRAME
     push rbx
     push r12
@@ -1920,7 +1921,7 @@ DEF_FUNC cg_has_star, 8
 END_FUNC cg_has_star
 
 ;; ============================================================================
-;; cg_e_seq - tuple, list and set displays
+;; cg_e_seq(rdi = Comp*, rsi = CompUnit*, edx = node) -> eax = 1 ok, 0 error
 ;;
 ;; Without any unpacking this is just the elements followed by one BUILD_*.
 ;; With a `*x` among them the container is built empty and extended, because
@@ -2092,7 +2093,7 @@ DEF_FUNC_LOCAL cg_e_seq, CS_FRAME
 END_FUNC cg_e_seq
 
 ;; ============================================================================
-;; cg_e_dict - {k: v, **m}
+;; cg_e_dict(rdi = Comp*, rsi = CompUnit*, edx = node) -> eax = 1 ok, 0 error
 ;; The child list is key/value pairs; a `**m` entry occupies a pair whose value
 ;; slot is unused, so the walk stays uniform.  Runs of literal pairs are built
 ;; with one BUILD_MAP and merged in, which is what keeps {**a, 1: 2} to two
@@ -2368,7 +2369,7 @@ DEF_FUNC_LOCAL cg_e_subscript, CE_FRAME
 END_FUNC cg_e_subscript
 
 ;; ============================================================================
-;; cg_e_slice - a:b or a:b:c, as the operand of a subscript
+;; cg_e_slice(rdi = Comp*, rsi = CompUnit*, edx = node) -> eax = 1 ok, 0 error
 ;; An omitted bound is None, which is what makes x[:n] and x[None:n] the same
 ;; thing to the sequence protocol.
 ;; ============================================================================
@@ -2456,7 +2457,7 @@ DEF_FUNC_LOCAL cg_e_slice, CSL_FRAME
 END_FUNC cg_e_slice
 
 ;; ============================================================================
-;; cg_e_call - func(args)
+;; cg_e_call(rdi = Comp*, rsi = CompUnit*, edx = node) -> eax = 1 ok, 0 error
 ;;
 ;; Two shapes, chosen by whether the call has any `*a` or `**k`.
 ;;

@@ -1,11 +1,9 @@
 ; pyo/dict_views.asm - dict.keys(), dict.values(), dict.items()
 ;
-; Split out of pyo/dict.asm, which reached the 100k cap the tree holds
-; hand-written files to.  The seam is the obvious one: this file is the three
-; VIEW types and everything only they do -- construction, len, iteration,
-; repr, `in`, the four set operators and the set-like comparison -- and
-; pyo/dict.asm is the TABLE.  Nothing here knows how a key is probed for; it
-; asks dict_get and dict_contains like any other caller.
+; Companion to pyo/dict.asm (which owns the hash table).  This file owns the
+; three view types -- construction, len, iteration, repr, `in`, set operators,
+; and set-like comparison -- and queries dict_get/dict_contains like any other
+; caller.
 ;
 ; A view is a two-word object over a borrowed-then-INCREF'd dict and a kind
 ; (0 keys, 1 values, 2 items).  It holds no snapshot: everything reads the
@@ -555,8 +553,8 @@ END_FUNC dvr_len
 ;;
 ;; CPython's all_contained_in: walk a with the ordinary iterator protocol and
 ;; ask b's sq_contains about each element.  Nothing is hashed that b does not
-;; hash itself, which is the whole point -- an items view's VALUES need not be
-;; hashable, and building a set of them is what used to raise on them.
+;; hash itself, so items views with unhashable values compare cleanly without
+;; constructing a temporary set.
 ;; ============================================================================
 DAC_B     equ 8
 DAC_EXC   equ 16
@@ -631,19 +629,13 @@ END_FUNC dvr_all_contained_in
 ;; {"a"}` is True.  Only against something set-like: a view compared with a
 ;; list is unequal rather than an error.
 ;;
-;; The comparison is CPython's dictview_richcompare -- lengths first, then
-;; containment one element at a time.  It used to build a SET out of each
-;; side and compare those, which is wrong twice over:
+;; Matches CPython's dictview_richcompare -- compare lengths first, then check
+;; element-by-element containment rather than materializing temporary sets:
 ;;
-;;   - an items view's values need not be hashable, and hashing them is not
-;;     part of the question.  `{"k": [1]}.items() == {"k": [1]}.items()` is
-;;     True in CPython and raised TypeError here, and so did every ordering
-;;     operator, and so did a comparison whose LENGTHS already settled it.
-;;   - a VALUES view is not set-like at all.  CPython gives it no
-;;     tp_richcompare, so two of them compare by identity and
-;;     `{1: 2}.values() == {1: 2}.values()` is False; here it was True, and
-;;     `{1: 2}.values() == {2}` was True as well.  The values view's slot is
-;;     now 0 and this function refuses one as the right operand.
+;;   - an items view's values need not be hashable (so `{"k": [1]}.items() ==
+;;     {"k": [1]}.items()` succeeds without hashing the list values).
+;;   - a values view is not set-like (its tp_richcompare slot is 0, so two
+;;     values views compare by identity, and this function rejects one as rhs).
 ;;
 ;; Lengths first is not only an optimisation: for the ordering operators a
 ;; size mismatch settles the answer with no containment check at all, which
@@ -951,7 +943,7 @@ DEF_FUNC dict_view_isdisjoint, DVJ_FRAME
     mov [rbp - DVJ_SELF], rax
     mov rdi, [rdi + 8]
 
-    ; get_iterator and call_iternext still speak the old (payload, tag) pair.
+    ; get_iterator takes an unpacked (payload, tag) pair.
     V_UNPACK rdi, rsi
     extern get_iterator
     call get_iterator

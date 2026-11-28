@@ -13,8 +13,8 @@
 ;   all three     __isabstractmethod__, which is how abc sees through a
 ;                 wrapper to the @abstractmethod underneath
 ;
-; Split off when descriptors.asm reached the 100k cap, along the seam between
-; "is a descriptor" and "has attributes".  Nothing here raises by jumping.
+; Companion to descriptors.asm, owning descriptor attribute access and copy
+; helpers.  Nothing here raises by jumping.
 
 %include "macros.inc"
 %include "object.inc"
@@ -255,7 +255,7 @@ DEF_FUNC _prop_setter_impl, 8            ; 1 pushes, so rsp is 16-aligned
     mov rax, [r8 + PyPropertyObject.prop_del]
     mov [rsp + 16], rax         ; args[2] = fdel
 
-    ; The new property is an instance of the OLD one's class, not of property:
+    ; The new property is an instance of the original's class, not of property:
     ; `@Cached.setter` on a property subclass must still hand back a Cached.
     ; CPython's property_copy takes Py_TYPE(old) for the same reason.
     mov rdi, [r8 + PyObject.ob_type]
@@ -304,7 +304,7 @@ DEF_FUNC _prop_getter_impl, 8            ; 1 pushes, so rsp is 16-aligned
     mov rax, [r8 + PyPropertyObject.prop_del]
     mov [rsp + 16], rax         ; args[2] = fdel
 
-    mov rdi, [r8 + PyObject.ob_type]   ; the old property's class, not property
+    mov rdi, [r8 + PyObject.ob_type]   ; original property's class, not property
     mov rsi, rsp
     mov edx, 3
     cmp qword [rsp + 16], 0
@@ -352,7 +352,7 @@ DEF_FUNC _prop_deleter_impl, 8            ; 1 pushes, so rsp is 16-aligned
     mov [rsp + 8], rax          ; args[1] = fset
     mov [rsp + 16], r9          ; args[2] = new fdel
 
-    mov rdi, [r8 + PyObject.ob_type]   ; the old property's class, not property
+    mov rdi, [r8 + PyObject.ob_type]   ; original property's class, not property
     mov rsi, rsp
     mov edx, 3
     call prop_new_of

@@ -2,9 +2,7 @@
 ;
 ; Everything here is below the object model and cannot allocate a Python object
 ; or raise a Python exception.  It is the bottom of the call graph: ap_malloc
-; calls fatal_error when it is out of memory, and fatal_error can only reach
-; sys_write and sys_exit.  That chain used to span three directories and two
-; source trees; it is one file now, and the externs between them are gone.
+; calls fatal_error on OOM, and fatal_error reaches only sys_write and sys_exit.
 ;
 ; These are PLT-free by design -- the memory and string operations are open
 ; coded rather than calling into libc, so a Python-level operation does not
@@ -104,20 +102,13 @@ SYS_pause           equ 34
 ;; ============================================================================
 ;; EINTR, and why these funnels retry it themselves.
 ;;
-;; Signal handlers used to be installed with SA_RESTART, so an interrupted
-;; slow syscall was restarted by the KERNEL and no caller ever saw EINTR.  But
-;; that also meant a Python handler could not run while a read was blocked:
-;; the handler that `signal.alarm(1)` fires during `f.read(6)` never ran, and
-;; a program waiting for it to write the rest of the data waited for ever.
-;; CPython installs with sa_flags = 0 exactly so that the read RETURNS, and
-;; does the retry itself around a PyErr_CheckSignals.
+;; Signal handlers are installed without SA_RESTART (see signal_install) so
+;; blocking I/O in Python can return EINTR and run Python signal handlers
+;; (matching CPython's sa_flags = 0 + PyErr_CheckSignals retry loop).
 ;;
-;; So SA_RESTART is gone (see signal_install), and what it used to do is done
-;; here instead: these two retry EINTR with nothing in between, which is what
-;; every one of their fifty-odd low-level callers -- a write to stderr, the
-;; compiler reading a file -- already assumed.  sys_read_intr and
-;; sys_write_intr are the same syscalls WITHOUT the retry, for the one caller
-;; that has a Python frame to run a handler on: the _iocore file object.
+;; Low-level callers without a Python frame (stderr writes, compiler file reads,
+;; etc.) use sys_read/sys_write which retry EINTR directly; _iocore file objects
+;; use sys_read_intr/sys_write_intr to run signal handlers between retries.
 ;; ============================================================================
 EINTR equ 4
 
@@ -510,8 +501,8 @@ END_FUNC sys_uname
 ;; sys_wait4(pid_t pid, int *status, int options, struct rusage *ru) -> pid_t
 ;; ============================================================================
 DEF_FUNC_BARE sys_wait4
-    ; EINTR is retried here, because SA_RESTART used to do it: see the note
-    ; above sys_write.
+    ; Retry EINTR here (signal handlers run without SA_RESTART; see note above
+    ; sys_write).
     mov r10, rcx               ; 4th arg -- and syscall clobbers rcx, so first
 .retry:
     mov rax, SYS_wait4
@@ -646,8 +637,8 @@ END_FUNC sys_listen
 ;; sys_accept4(fd, addr*, addrlen*, flags) -> int
 ;; ============================================================================
 DEF_FUNC_BARE sys_accept4
-    ; EINTR is retried here, because SA_RESTART used to do it: see the note
-    ; above sys_write.
+    ; Retry EINTR here (signal handlers run without SA_RESTART; see note above
+    ; sys_write).
     mov r10, rcx               ; 4th arg
 .retry:
     mov rax, SYS_accept4
@@ -674,8 +665,8 @@ END_FUNC sys_connect
 ;; sys_sendto(fd, buf, len, flags, dest_addr*, addrlen) -> ssize_t
 ;; ============================================================================
 DEF_FUNC_BARE sys_sendto
-    ; EINTR is retried here, because SA_RESTART used to do it: see the note
-    ; above sys_write.
+    ; Retry EINTR here (signal handlers run without SA_RESTART; see note above
+    ; sys_write).
     mov r10, rcx               ; 4th arg
 .retry:
     mov rax, SYS_sendto
@@ -689,8 +680,8 @@ END_FUNC sys_sendto
 ;; sys_recvfrom(fd, buf, len, flags, src_addr*, addrlen*) -> ssize_t
 ;; ============================================================================
 DEF_FUNC_BARE sys_recvfrom
-    ; EINTR is retried here, because SA_RESTART used to do it: see the note
-    ; above sys_write.
+    ; Retry EINTR here (signal handlers run without SA_RESTART; see note above
+    ; sys_write).
     mov r10, rcx               ; 4th arg
 .retry:
     mov rax, SYS_recvfrom
@@ -744,11 +735,10 @@ END_FUNC sys_getpeername
 ;; wrapper returns -1 in a 32-bit register and leaves the reason in errno.
 ;; ============================================================================
 DEF_FUNC_BARE sys_poll
-    ; NOT retried here.  Linux never restarts poll() whatever SA_RESTART says
-    ; -- the timeout is absolute to the call -- so a retry is not what the
-    ; flag used to do: it re-issued the wait with the WHOLE timeout again and
-    ; ran no handler, which is an unkillable poll.  The caller with a Python
-    ; frame does it, with the remaining time: see socket_poll.
+    ; NOT retried here: Linux never auto-restarts poll() because the timeout is
+    ; relative, and blindly re-issuing with the full timeout would skip signal
+    ; handlers.  Callers with a Python frame retry with remaining time (see
+    ; socket_poll).
     mov rax, SYS_poll
     syscall
     ret
@@ -1107,36 +1097,22 @@ END_FUNC ap_memcmp
 ;; .split, .partition and `in` all reach it, most of them through ap_memfind,
 ;; which tail-jumps here for a one-byte needle.
 ;;
-;; Sixteen bytes at a time with SSE2, which is architecturally guaranteed on
-;; every x86-64 -- no cpuid, no ifunc, nothing to detect.  `pcmpeqb` marks
-;; every matching lane and `pmovmskb` collapses the answer to a 16-bit mask,
-;; so the loop is four instructions per sixteen bytes where the SWAR form it
-;; replaced was twelve per eight.
+;; Sixteen bytes at a time with SSE2 (architecturally guaranteed on x86-64).
+;; `pcmpeqb` marks every matching lane and `pmovmskb` collapses the result to
+;; a 16-bit mask (4 instructions per 16 bytes).
 ;;
 ;; The vector arm runs only while sixteen or more bytes remain, so it never
-;; reads past the end -- the guarantee the SWAR version documented is kept
-;; exactly, without widening any allocation's padding.  Below sixteen the byte
-;; loop is entered directly: the old code had a sixteen-byte byte-at-a-time
-;; PROLOGUE for the same reason, to keep a short scan away from a three-cycle
-;; `imul` broadcast on the critical path (measured at the time: the word loop
-;; alone was 40% slower on `s.count("a")`).  SSE2 has no such setup -- the
-;; broadcast is four cheap shuffles -- but a scan shorter than one vector
-;; still cannot pay for even that, so the test stays.
+;; reads past the end without requiring extra allocation padding.  Short scans
+;; below 16 bytes take the byte loop directly to avoid vector setup overhead.
 ;;
-;; Clobbers rax, rcx, rdi, rsi and xmm0/xmm1 -- narrower than the version it
-;; replaces, which also pushed rbx.  No SysV xmm register is callee-saved, and
-;; no caller of this function touches one.
+;; Clobbers rax, rcx, rdi, rsi, and xmm0/xmm1 (no SysV xmm register is
+;; callee-saved, and no caller uses them across this call).
 ;; ============================================================================
 DEF_FUNC_BARE ap_memchr
-    ; A bounded byte prologue before any setup, kept from the SWAR version and
-    ; for the same reason -- which a first pass at this removed, and the
-    ; benchmark caught within one run.  `A = "abcdefghij" * 100; s.count("a")`
-    ; calls this once per match with the next match ten bytes away, so what it
-    ; measures is the fixed cost per CALL.  A vector setup is four shuffles
-    ; plus two GPR/XMM domain crossings; ten byte compares pipeline better
-    ; than that, and dropping the prologue cost 57% on s_count while making
-    ; every long scan faster.  Sixteen bytes is noise against a scan long
-    ; enough to want the loop.
+    ; Scan up to 16 bytes with a tight byte loop before paying the vector setup
+    ; cost (four shuffles + GPR/XMM domain crossings); this keeps frequent
+    ; short-match scans like `s.count("a")` fast while adding negligible cost
+    ; to long scans.
     mov rcx, rsi
     cmp rcx, 16
     jbe .amk_prologue
@@ -1297,9 +1273,8 @@ DEF_FUNC_BARE ap_strcmp
     cmp rax, rdx
     jne .byte_loop          ; mismatch -> fall back
 
-    ; Check if NUL within these 8 bytes (Mycroft's trick).  Both constants
-    ; used to be movabs'd inside this loop -- twenty bytes of encoding per
-    ; eight bytes compared -- and r8 is no longer touched at all.
+    ; Check if NUL within these 8 bytes (Mycroft's trick), loading the masks
+    ; from .rodata to keep the loop compact and avoid clobbering r8.
     mov rcx, rax
     sub rcx, [rel swar_ones]
     not rax
@@ -1382,9 +1357,8 @@ END_FUNC ap_memfind
 ;; ap_memfind_multi(rdi = hay, rsi = hlen, rdx = needle, rcx = nlen)
 ;;   -> rax = the first match, or 0
 ;;
-;; ap_memfind's needle-of-two-or-more arm, split out so that the one-byte case
-;; reaches ap_memchr without a prologue.  Entered by tail jump, never called
-;; directly; hlen >= nlen >= 2 is already established.
+;; Needle-of-two-or-more arm of ap_memfind (entered by tail jump so the
+;; one-byte case reaches ap_memchr without a prologue); hlen >= nlen >= 2.
 ;; ============================================================================
 DEF_FUNC_LOCAL ap_memfind_multi, AMF_FRAME
     push rbx
@@ -1539,13 +1513,10 @@ END_FUNC tw_lex_search
 ;; ap_memfind_twoway(rdi = hay, rsi = hlen, rdx = needle, rcx = nlen)
 ;;   -> rax = pointer to the first match, or 0
 ;;
-;; Crochemore and Perrin's (1991) two-way algorithm, as CPython's
-;; Objects/stringlib/fastsearch.h implements it: O(n + m) whatever the input,
-;; where the memchr-driven scan beside it is O(n * m) on a needle whose
-;; prefix repeats.  CPython's own string_tests.test_adaptive_find builds
-;; exactly that -- `("a"*N + "b"*N)` shapes at N = 1,000,000 -- and it is why
-;; test_bytes, test_unicode and test_userstring used to be reported as HANG
-;; rather than as failures.
+;; Crochemore and Perrin's (1991) two-way algorithm, matching CPython's
+;; Objects/stringlib/fastsearch.h: O(n + m) worst-case time on periodic
+;; needles (such as `("a"*N + "b"*N)` at N = 1,000,000), where the
+;; memchr-driven scan beside it is O(n * m).
 ;;
 ;; Three parts: the critical factorization (tw_lex_search, twice), a
 ;; compressed Boyer-Moore bad-character table over the low six bits of each
@@ -1950,7 +1921,7 @@ section .text
 ; Uses raw Linux syscalls instead of libc stdio
 
 ;; ============================================================================
-;; fatal_error(const char *msg)
+;; fatal_error(rdi = const char *msg) -> noreturn
 ;; Prints "Error: <msg>\n" to stderr and exits with code 1. Never returns.
 ;; ============================================================================
 DEF_FUNC fatal_error, 8            ; 1 pushes, so rsp is 16-aligned
@@ -1992,11 +1963,11 @@ END_FUNC fatal_error
 
 
 ;; ============================================================================
-;; error_unimplemented_opcode(int opcode)
+;; error_unimplemented_opcode(edi = int opcode) -> noreturn
 ;; Reports unimplemented bytecode opcode and exits
 ;; ============================================================================
 EUO_END   equ 1              ; one past the digits: holds the newline
-DEF_FUNC error_unimplemented_opcode, 32             ; space for decimal digits
+DEF_FUNC error_unimplemented_opcode, 32  ; lint: callee-saved (noreturn: calls sys_exit)
 
     mov eax, edi            ; opcode value
 

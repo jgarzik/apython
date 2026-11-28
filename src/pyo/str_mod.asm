@@ -1,10 +1,7 @@
 ; pyo/str_mod.asm - the `%` operator, for str and for bytes
 ;
-; Split out of pyo/str.asm, which was over the 100k cap that src/compiler/
-; lint.py holds hand-written files to.  This is the seam the file already had:
-; the format-directive scanner and everything it reaches is one unit, entered
-; only through the nb_remainder slot and through bytes_mod, and it shares
-; nothing with the rest of str.asm but the type object.
+; Format-directive scanner and formatter entered through str's nb_remainder
+; slot (str_mod) and bytes_mod.
 
 %include "macros.inc"
 %include "object.inc"
@@ -87,13 +84,10 @@ SM_FRAME   equ 272          ; + 0 pushes = 272; the five pushes below are
 ;;      exception pending
 ;; Fails: 0?
 ;;
-;; str_mod is the nb_remainder slot.  str_mod_impl is what bytes_mod calls, with
-;; the flag that changes what half the conversions mean: %s on a bytes REQUIRES
-;; a bytes-like where str's takes anything, %r has to answer b'x' and not 'x',
-;; %b exists at all, and %c takes a byte.  bytes % used to reach here by
-;; latin-1 decoding the format and every bytes-like argument up front, which
-;; cannot express any of that -- the conversion is only known here, so the
-;; argument is converted here.
+;; str_mod is the nb_remainder slot.  str_mod_impl is shared with bytes_mod
+;; (rdx = 1), converting each argument per directive: for bytes, %s requires
+;; bytes-like, %r formats ascii/bytes repr, %b is enabled, and %c takes a
+;; single byte.
 DEF_FUNC_BARE str_mod
     xor ecx, ecx                ; unused now: every caller is answered 0
     xor edx, edx
@@ -194,11 +188,8 @@ DEF_FUNC str_mod_impl, SM_FRAME
 
     ; The output buffer, which .sm_ensure_cap doubles as needed.
     ;
-    ; It used to start at 8192 bytes -- for EVERY `%` operation, including
-    ; `"%s-%d" % ("abc", i)`, whose answer is eight bytes.  That is over the
-    ; pool allocator's small-object threshold, so it was also a libc round
-    ; trip every time; 256 is a size class, and it still holds every format
-    ; result short of a deliberately long one in a single allocation.
+    ; Start at 256 bytes (a pool allocator size class) to avoid libc malloc
+    ; overhead on typical short format results.
     extern ap_malloc, ap_free, ap_realloc
     mov edi, 256
     call ap_malloc
@@ -330,9 +321,8 @@ DEF_FUNC str_mod_impl, SM_FRAME
 .sm_mark_spec:
     mov qword [rbp-SM_STARWON], 0
     mov qword [rbp-SM_STARPON], 0
-    ; Remember where the flags start.  This used to sit on .sm_skip_flags
-    ; itself, which .sm_skip_one jumps back to once per flag -- so the marker
-    ; ended up *after* the flags and "%-5s" looked like it had none.
+    ; Record where flags start before entering the .sm_skip_flags loop (which
+    ; .sm_skip_one jumps back to per flag).
     mov [rbp-SM_SPECST], rcx
 
 .sm_skip_flags:
@@ -474,11 +464,8 @@ DEF_FUNC str_mod_impl, SM_FRAME
     jne .sm_use_spec
     jmp .sm_dispatch_plain
 .sm_dispatch_str:
-    ; A '%' reaching here is not the literal `%%`: that is taken at the top of
-    ; the directive, before any flag can have been read.  So it is a
-    ; conversion letter, and there is no such conversion -- "%.2%" is an
-    ; error in CPython, and used to come back here as a formatted number with
-    ; a percent sign on it.
+    ; A '%' reaching here is not literal `%%` (handled at directive entry
+    ; before flags/width/precision): "%.2%" is an invalid conversion in CPython.
     movzx eax, byte [rbx + rcx]
     cmp al, '%'
     jne .sm_dispatch_spec_check
@@ -486,15 +473,12 @@ DEF_FUNC str_mod_impl, SM_FRAME
     mov rsi, rcx
     jmp .sm_bad_conv
 .sm_dispatch_spec_check:
-    ; A directive carrying flags, width or precision was skipped outright,
-    ; so "%5s" % "x" returned "x".  Those go through the format-spec engine;
-    ; a bare %s or %d keeps the direct path below.
+    ; Directives with flags, width, or precision go through the format-spec
+    ; engine; bare %s or %d takes the direct path below.
     mov rax, [rbp-SM_SPECST]
     cmp rax, rcx
     jne .sm_use_spec
-    ; The direct path below never learned %X, %o or %b, so those went out
-    ; literally even with no flags; and its %x handled only an int immediate,
-    ; printing "0" for a heap int.  All four go through the spec engine.
+    ; %X, %x (including heap ints), %o, and %b all go through the spec engine.
     movzx eax, byte [rbx + rcx]
     cmp al, 'X'
     je .sm_use_spec
@@ -504,8 +488,8 @@ DEF_FUNC str_mod_impl, SM_FRAME
     je .sm_use_spec
     cmp al, 'b'
     je .sm_use_spec
-    ; %e, %g and their uppercase forms went out literally, and %f fell back
-    ; to str(), so "%f" % 1.5 was "1.5" rather than "1.500000".
+    ; %e, %E, %f, %F, %g, and %G also go through the spec engine for CPython
+    ; precision defaults (e.g. "%f" % 1.5 -> "1.500000").
     cmp al, 'e'
     je .sm_use_spec
     cmp al, 'E'
@@ -956,11 +940,8 @@ DEF_FUNC str_mod_impl, SM_FRAME
     jmp .sm_error
 
 ;; .sm_bad_conv(rdi = the conversion character, rsi = its index) -- CPython's
-;; wording, which names the character twice and says where it was.  Reached
-;; from both dispatchers: the spec path validates against the table, and the
-;; direct path used to print an unknown conversion LITERALLY and consume no
-;; argument, so "%z" % (1,) answered "%z" and then complained about a leftover
-;; argument.
+;; wording, which names the character twice and reports its index.  Reached
+;; from both the spec path and the direct path on any unknown conversion.
 .sm_bad_conv:
     push rdi
     push rsi
@@ -1057,8 +1038,8 @@ DEF_FUNC str_mod_impl, SM_FRAME
     mov rdi, [rbp-SM_KEYVAL]
     mov qword [rbp-SM_KEYVAL], 0
     XDECREF_V rdi, rcx
-    ; A directive that failed part way still holds its spec, and its argument
-    ; when a conversion made a new one.  A raise used to leave both behind.
+    ; Release any in-flight spec object and converted argument owned by a
+    ; directive that failed partway through.
     sub rsp, 8                  ; five pushes: these calls want rsp aligned
     mov rdi, [rbp-SM_SPECOBJ]
     test rdi, rdi

@@ -585,13 +585,13 @@ DEF_FUNC hc_md_names, MN_FRAME
     ; An error, not an INCREF'd None.  Answering None made
     ; `frozenset(_core.md_names())` a confusing TypeError instead of the
     ; MemoryError it actually was.
+    lea rdi, [rel exc_MemoryError_type]
+    lea rsi, [rel hc_e_oom]
+    call set_exception          ; it answers 0, which is this one's failure
     mov rsp, r13
     pop r13
     pop r12
     pop rbx
-    lea rdi, [rel exc_MemoryError_type]
-    lea rsi, [rel hc_e_oom]
-    call set_exception          ; it answers 0, which is this one's failure
     leave
     ret
 END_FUNC hc_md_names
@@ -708,11 +708,11 @@ DEF_FUNC hc_new, 56
     call EVP_MD_CTX_free wrt ..plt
     mov rdi, [rbp - NW_H]
     call ap_free
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_ValueError_type]
     lea rsi, [rel hc_e_init]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .oom_slot:
@@ -727,35 +727,35 @@ DEF_FUNC hc_new, 56
     call ap_free
 .oom_raise:
 .oom:
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_ValueError_type]
     lea rsi, [rel hc_e_oom]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .unknown:
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_ValueError_type]
     lea rsi, [rel hc_e_unknown]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .bad_name:
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_TypeError_type]
     lea rsi, [rel hc_e_unknown]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .nargs:
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_TypeError_type]
     lea rsi, [rel hc_e_nargs]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 END_FUNC hc_new
@@ -798,19 +798,19 @@ DEF_FUNC hc_update, 40
     leave
     ret
 .failed:
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_ValueError_type]
     lea rsi, [rel hc_e_update]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .nargs:
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_TypeError_type]
     lea rsi, [rel hc_e_nargs]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .fail:
@@ -885,37 +885,37 @@ DEF_FUNC hc_digest, DG_FRAME
 .final_failed:
     mov rdi, [rbp - DG_TMP]
     call EVP_MD_CTX_free wrt ..plt
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_ValueError_type]
     lea rsi, [rel hc_e_final]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .copy_failed:
     mov rdi, [rbp - DG_TMP]
     call EVP_MD_CTX_free wrt ..plt
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_ValueError_type]
     lea rsi, [rel hc_e_copy]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .oom:
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_ValueError_type]
     lea rsi, [rel hc_e_oom]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .nargs:
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_TypeError_type]
     lea rsi, [rel hc_e_nargs]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .fail:
@@ -1027,35 +1027,35 @@ DEF_FUNC hc_xof_digest, 56
     jz .failed_raise
     call ap_free
 .failed_raise:
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_ValueError_type]
     lea rsi, [rel hc_e_final]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .oom:
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_ValueError_type]
     lea rsi, [rel hc_e_oom]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .bad_length:
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_ValueError_type]
     lea rsi, [rel hc_e_final]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .nargs:
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_TypeError_type]
     lea rsi, [rel hc_e_nargs]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .fail:
@@ -1140,19 +1140,19 @@ DEF_FUNC hc_copy, 40
     mov rdi, [rbp - CP_H]
     call ap_free
 .oom:
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_ValueError_type]
     lea rsi, [rel hc_e_copy]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .nargs:
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_TypeError_type]
     lea rsi, [rel hc_e_nargs]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .fail:
@@ -1231,11 +1231,11 @@ DEF_FUNC hc_free, 40
     leave
     ret
 .nargs:
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_TypeError_type]
     lea rsi, [rel hc_e_nargs]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .fail:
@@ -1279,11 +1279,11 @@ DEF_FUNC hc_info, 40
     leave                       ; before the tail jump: hc_info_tuple's own
     jmp hc_info_tuple           ; `leave/ret` would otherwise pop a local
 .nargs:
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_TypeError_type]
     lea rsi, [rel hc_e_nargs]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .fail:
@@ -1464,52 +1464,52 @@ DEF_FUNC hc_pbkdf2, 88
 .failed:
     mov rdi, [rbp - PK_OUT]
     call ap_free
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_ValueError_type]
     lea rsi, [rel hc_e_pbkdf2]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .oom:
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_ValueError_type]
     lea rsi, [rel hc_e_oom]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .bad_iter:
 .bad_dklen:
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_ValueError_type]
     lea rsi, [rel hc_e_pbkdf2]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .unknown:
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_ValueError_type]
     lea rsi, [rel hc_e_unknown]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .bad_name:
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_TypeError_type]
     lea rsi, [rel hc_e_unknown]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .nargs:
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_TypeError_type]
     lea rsi, [rel hc_e_nargs]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .fail:
@@ -1617,27 +1617,27 @@ DEF_FUNC hc_scrypt, 104
     jz .failed_raise
     call ap_free
 .failed_raise:
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_ValueError_type]
     lea rsi, [rel hc_e_scrypt]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .oom:
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_ValueError_type]
     lea rsi, [rel hc_e_oom]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .nargs:
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_TypeError_type]
     lea rsi, [rel hc_e_nargs]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .fail:
@@ -1754,35 +1754,35 @@ DEF_FUNC hc_hmac_new, 72
     mov rdi, [rbp - HM_H]
     call ap_free
 .oom:
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_ValueError_type]
     lea rsi, [rel hc_e_init]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .unknown:
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_ValueError_type]
     lea rsi, [rel hc_e_unknown]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .bad_name:
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_TypeError_type]
     lea rsi, [rel hc_e_unknown]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .nargs:
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_TypeError_type]
     lea rsi, [rel hc_e_nargs]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .fail:
@@ -1833,19 +1833,19 @@ DEF_FUNC hc_hmac_update, 40
     leave
     ret
 .failed:
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_ValueError_type]
     lea rsi, [rel hc_e_update]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .nargs:
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_TypeError_type]
     lea rsi, [rel hc_e_nargs]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .fail:
@@ -1917,27 +1917,27 @@ DEF_FUNC hc_hmac_digest, HD_FRAME
 .failed:
     mov rdi, [rbp - HD_TMP]
     call HMAC_CTX_free wrt ..plt
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_ValueError_type]
     lea rsi, [rel hc_e_final]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .oom:
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_ValueError_type]
     lea rsi, [rel hc_e_oom]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .nargs:
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_TypeError_type]
     lea rsi, [rel hc_e_nargs]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .fail:
@@ -2020,19 +2020,19 @@ DEF_FUNC hc_hmac_copy, 40
     mov rdi, [rbp - HP_H]
     call ap_free
 .oom:
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_ValueError_type]
     lea rsi, [rel hc_e_copy]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .nargs:
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_TypeError_type]
     lea rsi, [rel hc_e_nargs]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .fail:
@@ -2071,11 +2071,11 @@ DEF_FUNC hc_hmac_info, 40
     leave                       ; before the tail jump: hc_info_tuple's own
     jmp hc_info_tuple           ; `leave/ret` would otherwise pop a local
 .nargs:
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_TypeError_type]
     lea rsi, [rel hc_e_nargs]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .fail:
@@ -2145,11 +2145,11 @@ DEF_FUNC hc_compare_digest, 40
     leave
     ret
 .nargs:
-    mov rsp, rbx
-    pop rbx
     lea rdi, [rel exc_TypeError_type]
     lea rsi, [rel hc_e_nargs]
     call set_exception          ; it answers 0, which is this one's failure
+    mov rsp, rbx
+    pop rbx
     leave
     ret
 .fail:

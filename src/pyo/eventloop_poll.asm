@@ -97,6 +97,7 @@ DEF_FUNC_LOCAL poll_grow_timers, 8            ; 1 pushes, so rsp is 16-aligned
     ret
 END_FUNC poll_grow_timers
 
+;; poll_grow_fds() -> eax = 1 ok, 0 out of memory
 DEF_FUNC_LOCAL poll_grow_fds
     push rbx
     push r12
@@ -140,15 +141,14 @@ DEF_FUNC_LOCAL poll_grow_fds
 END_FUNC poll_grow_fds
 
 ;; ============================================================================
-;; poll_teardown()
-;; Nothing to clean up for poll backend.
+;; poll_teardown() -> void
+;; Release tasks held by the poll arrays and timer heap.
 ;; ============================================================================
 DEF_FUNC poll_teardown
     push rbx
     push r12
-    ; Release everything the two arrays still hold.  A loop torn down with
-    ; work outstanding -- a cancelled sleep, a socket nobody read -- used to
-    ; leave those tasks unreferenced by anything and unfreed.
+    ; Release all tasks still held by the fd and timer arrays so tearing down a
+    ; loop with pending work (cancelled sleeps, unread sockets) does not leak.
     mov ebx, [gs:ThreadState.poll_nfds]
     mov dword [gs:ThreadState.poll_nfds], 0
     test ebx, ebx
@@ -210,7 +210,7 @@ DEF_FUNC_LOCAL get_monotonic_ns, GMN_TS
 END_FUNC get_monotonic_ns
 
 ;; ============================================================================
-;; poll_submit_timeout(AsyncTask *task, uint64_t delay_ns)
+;; poll_submit_timeout(rdi=AsyncTask *task, rsi=uint64_t delay_ns) -> void
 ;; Insert into timer min-heap.
 ;; ============================================================================
 DEF_FUNC poll_submit_timeout
@@ -264,7 +264,7 @@ DEF_FUNC poll_submit_timeout
 END_FUNC poll_submit_timeout
 
 ;; ============================================================================
-;; poll_submit_poll_fd(AsyncTask *task, int fd, int events)
+;; poll_submit_poll_fd(rdi=AsyncTask *task, esi=int fd, edx=int events) -> void
 ;; Add fd to pollfd array.
 ;; ============================================================================
 DEF_FUNC poll_submit_poll_fd
@@ -309,7 +309,7 @@ DEF_FUNC poll_submit_poll_fd
 END_FUNC poll_submit_poll_fd
 
 ;; ============================================================================
-;; poll_cancel_io(AsyncTask *task)
+;; poll_cancel_io(rdi=AsyncTask *task) -> void
 ;; Remove task from poll arrays and timer heap.
 ;; ============================================================================
 DEF_FUNC poll_cancel_io, 8            ; 1 pushes, so rsp is 16-aligned
@@ -407,7 +407,7 @@ DEF_FUNC poll_cancel_io, 8            ; 1 pushes, so rsp is 16-aligned
 END_FUNC poll_cancel_io
 
 ;; ============================================================================
-;; poll_wait_and_drain()
+;; poll_wait_and_drain() -> void
 ;; Compute min timeout from timer heap, call poll(), process results.
 ;; ============================================================================
 DEF_FUNC poll_wait_and_drain, 8            ; 3 pushes, so rsp is 16-aligned
@@ -595,7 +595,7 @@ END_FUNC poll_wait_and_drain
 ;; Timer heap sift operations (binary min-heap)
 ;; ============================================================================
 
-;; timer_sift_up(int index)
+;; timer_sift_up(eax=int index) -> void
 ;; eax = index of newly inserted element
 DEF_FUNC_LOCAL timer_sift_up
     push rbx
@@ -639,7 +639,7 @@ DEF_FUNC_LOCAL timer_sift_up
     ret
 END_FUNC timer_sift_up
 
-;; timer_sift_down(int index)
+;; timer_sift_down(eax=int index) -> void
 ;; eax = index of element to sift down
 DEF_FUNC_LOCAL timer_sift_down
     push rbx

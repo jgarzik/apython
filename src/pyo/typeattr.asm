@@ -2,29 +2,13 @@
 ; itself, the descriptors `type.__dict__` answers those attributes through,
 ; `type.mro()`, and `type_setattr`.
 ;
-; type_getattr and type_getattr_meta came over when class.asm reached the 100k
-; cap a second time.  This is where they belong: the getset thunks below were
-; already written as "load the interned name and hand it to type_getattr", and
-; type_setattr special-cases the same names the read does.  What stayed in
-; class.asm is the class and the INSTANCE -- construction, the reprs, dealloc
-; and the collector's view of both.
+; Class construction, reprs, dealloc, and GC live in class.asm; attribute
+; lookup/mutation and the `type.__dict__` getset descriptors live here.
 ;
-; type_setattr came over when class.asm reached the 100k cap.  It belongs
-; here by subject: every name it special-cases -- __name__, and the refusal a
-; static type gives -- is one of the attributes this file already answers
-; the read of.
-;
-; `C.__mro__` has worked for a long time: type_getattr special-cases the name
-; before it walks anything.  What did not exist was the entry in
-; `type.__dict__` that CPython answers it THROUGH, and the stdlib reaches for
-; that entry directly rather than for the attribute --
-;
-;     _static_getmro = type.__dict__['__mro__'].__get__
-;
-; is inspect.py's way of reading an MRO without triggering a __getattr__, and
-; it is a KeyError without one.  inspect is imported by dataclasses, pdb,
-; pydoc, doctest, unittest and asyncio, so the one missing key stopped a
-; seventh of the standard library.
+; `type.__dict__` exposes descriptors for `__mro__` and friends because
+; stdlib code (e.g. inspect.py's `type.__dict__['__mro__'].__get__`)
+; reaches for the descriptor directly to read an MRO without triggering
+; `__getattr__`.
 ;
 ; Each descriptor is a getset whose getter is a two-instruction thunk: load
 ; the interned name for its slot, and hand it to type_getattr, which already
@@ -456,12 +440,10 @@ DEF_FUNC type_setattr
     push rcx                    ; keep the stack aligned
 
     ; --- a static type is immutable ---
-    ; `str.foo = 1` used to succeed and put a key in str's own tp_dict, for
-    ; every process-wide str from then on.  CPython refuses: only a heaptype
-    ; is writable, everything else is Py_TPFLAGS_IMMUTABLETYPE.  The check has
-    ; to be ahead of the __name__ rename below, which has its own narrower
-    ; version of it, and ahead of the tp_dict allocation, which would
-    ; otherwise hand a static type a dict just to reject the write into it.
+    ; Only heaptypes are writable; static types are immutable (matching
+    ; CPython's Py_TPFLAGS_IMMUTABLETYPE, rejecting e.g. `str.foo = 1`).
+    ; Checked before __name__ rename and before tp_dict allocation so a
+    ; rejected write never allocates a dict for a static type.
     mov rax, [rdi + PyTypeObject.tp_flags]
     test rax, TYPE_FLAG_HEAPTYPE
     jz .ts_immutable
@@ -643,7 +625,7 @@ DEF_FUNC type_setattr
 .ts_rename:
     ; tp_name points into a PyStrObject's data, and the type owns a reference
     ; to that string -- user_type_dealloc recovers it the same way.  So a
-    ; rename is: take the new one, point at its data, drop the old.
+    ; rename is: take the new one, point at its data, drop the previous one.
     mov rax, rdx
     test rax, rax
     jz .ts_rename_bad
@@ -869,15 +851,12 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     mov [rbp - TGA_ORIGIN], rdi
     mov qword [rbp - TGA_FALLBACK], 0
 
-    ; A DATA descriptor on the metatype outranks everything below -- the
-    ; ladder and the class's own MRO both -- because that is the first thing
-    ; CPython's type_getattro asks.  The class dict used to win, so a
-    ; metaclass property named __module__ (zope.interface's) answered with the
-    ; descriptor the class body stored under the same name.  Only a metaclass
-    ; of the user's own can hold one this ladder does not already answer:
-    ; type's getsets ARE the ladder, and the builtin metatypes are not
-    ; heaptypes, so TYPE_FLAG_HEAP_DATA_DESCR is the gate and an ordinary
-    ; class -- or one made by ABCMeta -- pays one load and one test here.
+    ; A DATA descriptor on the metatype outranks both the special-name ladder
+    ; and the class's own MRO, matching CPython's type_getattro (e.g. a
+    ; metaclass property named __module__ overrides the class dict).  Only a
+    ; user metaclass can hold one not already covered by the ladder, so
+    ; TYPE_FLAG_HEAP_DATA_DESCR gates this check to one load and test in the
+    ; common case.
     mov rax, [rdi + PyObject.ob_type]
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAP_DATA_DESCR
     jnz .tga_meta_data
@@ -1335,7 +1314,6 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     leave
     V_PACK rax, rdx
     ret
-    ret
 .tga_mod_plain:
     CSTRING rdi, "builtins"
     extern str_from_cstr_heap
@@ -1521,10 +1499,9 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     ret
 
 .tga_really_not_found:
-    ; __annotations__ and __type_params__ used to be asked here, after the
-    ; walk, which is what made a subclass answer its base's.  They are in the
-    ; ladder now -- and they come back HERE when both walks miss, because
-    ; each has an empty value to invent rather than an attribute to refuse.
+    ; __annotations__ and __type_params__ are checked in the ladder first (so
+    ; a subclass does not inherit its base's value) and fall back here when
+    ; absent to synthesize an empty default rather than raising AttributeError.
     cmp qword [rbp - TGA_FALLBACK], 1
     je .tga_make_annotations
     cmp qword [rbp - TGA_FALLBACK], 2

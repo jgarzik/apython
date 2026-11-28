@@ -6,10 +6,8 @@
 ; instance_getattr and type_getattr_meta build them; this file is what they
 ; build.
 ;
-; It came out of class.asm, which held the metatype, the instance and this,
-; and was over the size a hand-written file in this tree is allowed.  The seam
-; is clean: nothing here touches a type's layout, and the only thing class.asm
-; still asks of it is method_new.
+; Nothing here touches a type's layout; class.asm calls into this file only
+; through method_new.
 
 %include "macros.inc"
 %include "object.inc"
@@ -60,7 +58,7 @@ DEF_FUNC method_new
     mov edi, PyMethodObject_size
     lea rsi, [rel method_type]
     call gc_alloc
-    ; ob_refcnt=1, ob_type set by gc_alloc
+    ; ob_ref_local=1, ob_type set by gc_alloc
     mov [rax + PyMethodObject.im_func], rbx
     mov [rax + PyMethodObject.im_self], r12
 
@@ -126,9 +124,9 @@ DEF_FUNC method_construct, MTN_FRAME
     je .mtn_not_callable
 
     ; self is a Value: binding to an immediate int is legitimate, and
-    ; method_new's INCREF_V is already written for it.  None is not -- CPython
-    ; names it, because `MethodType(f, None)` is how an unbound method used to
-    ; be spelled and silence there would be a trap.
+    ; method_new's INCREF_V already handles immediates.  None is rejected --
+    ; CPython refuses `MethodType(f, None)` explicitly (unbound methods do not
+    ; exist in Python 3).
     mov rsi, [rbx + 8]
     test rsi, rsi
     jz .mtn_none
@@ -181,9 +179,8 @@ END_FUNC method_construct
 ;; ============================================================================
 ;; The argument array method_call has to build -- im_self and then the
 ;; caller's arguments -- lives in this frame for the sizes real code uses, and
-;; in the allocator above them.  A malloc and a free per call is what a bound
-;; method held in a variable used to cost, and `sorted(key=obj.method)` and a
-;; stored callback are both written that way.
+;; in the allocator above them, avoiding a malloc/free per call for stored
+;; bound methods such as `sorted(key=obj.method)` or callbacks.
 ;;
 ;; The cap is not caution about frame size: `m(*[0] * 10**7)` must stay a
 ;; MemoryError rather than become a stack overflow, and a dynamic `sub rsp`
@@ -208,10 +205,7 @@ DEF_FUNC_LOCAL method_call, MC_FRAME
     lea r14, [rbp - MC_BUF]
     jmp .mc_have_args
 .mc_big:
-    ; (nargs+1) Values, one word each.  This said `shl rdi, 4` -- two words per
-    ; argument -- left over from the fat (payload, tag) representation, so it
-    ; asked for twice the memory it went on to use.  The copy loop below
-    ; already strides by 8.
+    ; (nargs+1) 8-byte Values, matching the 8-byte stride in the copy loop below.
     lea rdi, [rdx + 1]
     shl rdi, 3
     call ap_malloc
@@ -289,7 +283,7 @@ DEF_FUNC_LOCAL method_call, MC_FRAME
 END_FUNC method_call
 
 ;; ============================================================================
-;; method_dealloc(PyObject *self)
+;; method_dealloc(rdi = PyMethodObject*) -> void
 ;; Free a bound method, DECREF func and self.
 ;; ============================================================================
 DEF_FUNC_LOCAL method_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
@@ -313,10 +307,9 @@ END_FUNC method_dealloc
 ;; method_getattr(rdi = bound method, rsi = name str) -> rax = Value, or NULL
 ;;
 ;; `__self__` and `__func__` are the bound method's own two attributes and
-;; are answered here; everything else is the underlying function's.  Both
-;; used to be delegated, and `"x".upper.__self__` reached func_getattr with a
-;; builtin in hand and came back with something that was not an object --
-;; a SIGSEGV on printing it.
+;; are answered here directly; everything else delegates to im_func's
+;; tp_getattr (im_func may be a builtin or arbitrary callable, not just a
+;; Python function).
 ;; ============================================================================
 MG_SELF  equ 8
 MG_NAME  equ 16
@@ -342,26 +335,17 @@ DEF_FUNC method_getattr, MG_FRAME
     test eax, eax
     jz .mg_func
 
-    ; Everything else is the underlying callable's, and the callable's OWN
-    ; type says who answers.  This used to be a single comparison against
-    ; builtin_func_type with func_getattr as the else -- so anything that was
-    ; neither was read as a PyFunctionObject.  func_getattr fetches func_dict
-    ; at +64 and hands it to dict_get; +64 on a PyTypeObject is tp_call, a
-    ; code pointer, and the lookup jumped through it.
+    ; Everything else belongs to the underlying callable, dispatched via its own
+    ; tp_getattr slot.  types.MethodType accepts any callable (e.g.
+    ; `classmethod(types.GenericAlias)` for __class_getitem__, or inspect.unwrap
+    ; probing __wrapped__ on arbitrary callables), so dispatching through
+    ; im_func's tp_getattr handles functions, builtins, types, and user callables
+    ; uniformly.
     ;
-    ; That is not a hypothetical binding.  types.MethodType takes any
-    ; callable, and `classmethod(types.GenericAlias)` is how CPython spells
-    ; __class_getitem__ on asyncio.Future and dozens of other classes; asking
-    ; such a bound method for any name but __self__/__func__ went through the
-    ; garbage pointer.  inspect.unwrap probes __wrapped__ on everything, which
-    ; is how mock.Mock(spec=cls) reached it.
-    ;
-    ; Reading the slot gets func_getattr and builtin_func_getattr for the two
-    ; cases that were handled, and the right answer for every other callable.
-    ; The receiver is im_func and never the method: PyMethodObject is 32 bytes
-    ; with im_func at +16 and im_self at +24, which is exactly where a
-    ; generic alias keeps ga_origin and ga_args, so a method handed to the
-    ; wrong getattr reads as a plausible object of the other kind.
+    ; The receiver passed to tp_getattr must be im_func, never the method
+    ; wrapper itself (PyMethodObject is 40 bytes with im_func at +24 and
+    ; im_self at +32, matching the offsets where PyGenericAliasObject stores
+    ; ga_origin and ga_args).
     mov rdi, [rbp - MG_SELF]
     mov rdi, [rdi + PyMethodObject.im_func]
     mov rsi, [rbp - MG_NAME]    ; the comparison above clobbered it
@@ -929,7 +913,7 @@ method_type:
 section .text
 
 ;; ============================================================================
-;; ---- method_traverse / method_clear ----
+;; method_traverse(rdi = PyMethodObject*, r14 = visitproc) -> void
 ;; ============================================================================
 DEF_FUNC method_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
@@ -945,6 +929,9 @@ DEF_FUNC method_traverse, 8        ; rsp 16-aligned at the call the macros below
     ret
 END_FUNC method_traverse
 
+;; ============================================================================
+;; method_clear(rdi = PyMethodObject*) -> void
+;; ============================================================================
 DEF_FUNC method_clear, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi

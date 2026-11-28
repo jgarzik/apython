@@ -35,11 +35,11 @@ extern type_type
 ;; ============================================================================
 ;; Struct definitions (inline)
 ;; ============================================================================
-;; EnumerateIterObject: +0 refcnt, +8 type, +16 it_iter, +24 it_count  (32B)
-;; ZipIterObject:       +0 refcnt, +8 type, +16 it_iters, +24 it_count, +32 it_strict (40B)
-;; MapIterObject:       +0 refcnt, +8 type, +16 it_func, +24 it_iters, +32 it_count  (40B)
-;; FilterIterObject:    +0 refcnt, +8 type, +16 it_func, +24 it_iter   (32B)
-;; ReversedIterObject:  +0 refcnt, +8 type, +16 it_seq, +24 it_index   (32B)
+;; EnumerateIterObject: +0 PyObject (24B), +24 it_iter, +32 it_count                (40B)
+;; ZipIterObject:       +0 PyObject (24B), +24 it_iters, +32 it_count, +40 it_strict (48B)
+;; MapIterObject:       +0 PyObject (24B), +24 it_func, +32 it_iters, +40 it_count   (48B)
+;; FilterIterObject:    +0 PyObject (24B), +24 it_func, +32 it_iter                  (40B)
+;; ReversedIterObject:  +0 PyObject (24B), +24 it_seq, +32 it_index                  (40B)
 
 ; Offsets (all iterator objects — derived from PyObject_size = 24)
 %define IT_FIELD1       (PyObject_size)
@@ -151,13 +151,10 @@ END_FUNC clear_stopiteration
 ;; __iter__ is iterable, and iter() synthesises a counter that stops at
 ;; IndexError.
 ;;
-;; The _opt form exists because every caller that iterates a user-supplied
-;; argument has its own message: "set() argument is not iterable",
-;; "list.extend() argument must be iterable", "can only assign an iterable".
-;; Seven of them used to read tp_iter off the type themselves and so rejected
-;; the legacy protocol outright -- which is what made CPython's re parser fail
-;; on every non-capturing group, since its SubPattern has __getitem__ and
-;; __len__ and no __iter__.
+;; The _opt form exists because callers that iterate a user-supplied argument
+;; supply their own TypeError wording ("set() argument is not iterable",
+;; "list.extend() argument must be iterable", "can only assign an iterable")
+;; while still supporting tp_iter, __iter__, and the __getitem__ protocol.
 ;;
 ;; Clobbers caller-saved regs.
 ;; Fails: 0
@@ -239,9 +236,8 @@ DEF_FUNC get_iterator_opt, 8            ; 1 pushes, so rsp is 16-aligned
     lea rsi, [rel dunder_iter]
     extern dunder_call_1
     ; Snapshot rather than test for non-NULL: inside an except block
-    ; current_exception is the exception BEING HANDLED, so a plain test said
-    ; "__iter__ raised" for every object that simply has no __iter__ -- and
-    ; the legacy __getitem__ fallback below was never reached there.
+    ; current_exception holds the active exception, so a plain test would
+    ; misread an absent __iter__ as a raise and skip the __getitem__ fallback.
     DUNDER_EXC_SAVE r10
     push r10
     sub rsp, 8
@@ -676,15 +672,10 @@ END_FUNC enumerate_iternext
 ;; ============================================================================
 ;; The traverse/clear pairs for the wrapper iterators.
 ;;
-;; enumerate, zip, map, filter and reversed all came from ap_malloc
-;; with tp_flags 0, so a cycle through one leaked: `a = []; z = zip(a, a);
-;; a.append(z)` collected nothing where CPython collects six objects.  The
-;; simple container iterators were tracked earlier and share one pair, because
-;; each keeps exactly one owned pointer at the same offset.  These do not.
-;;
-;; enumerate and reversed DO fit that shape -- one owned pointer at +16, a raw
-;; integer at +24 -- so they use iter_traverse_one and iter_clear_one
-;; unchanged.  The other four need their own:
+;; All wrapper iterators are GC-tracked so reference cycles through them are
+;; collected.  enumerate and reversed hold one owned pointer at IT_FIELD1 (+24)
+;; and a raw integer at IT_FIELD2 (+32), so they reuse iter_traverse_one and
+;; iter_clear_one unchanged.  The other three need their own:
 ;;
 ;;   filter  two owned pointers, and the first is legitimately NULL for
 ;;           filter(None, xs), so a clear must not read 0 as "already done"
@@ -697,6 +688,8 @@ END_FUNC enumerate_iternext
 ;; field it releases is zeroed, and the array pointer with them, which is why
 ;; each dealloc's NULL checks matter.  ap_free is NULL-safe.
 ;; ============================================================================
+
+;; filter_traverse(rdi = self) -> nothing
 DEF_FUNC_LOCAL filter_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
     mov rbx, rdi
@@ -712,6 +705,7 @@ DEF_FUNC_LOCAL filter_traverse, 8        ; rsp 16-aligned at the call the macros
     ret
 END_FUNC filter_traverse
 
+;; filter_clear(rdi = self) -> nothing
 DEF_FUNC_LOCAL filter_clear, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
@@ -732,7 +726,8 @@ DEF_FUNC_LOCAL filter_clear, 8            ; 1 pushes, so rsp is 16-aligned
     ret
 END_FUNC filter_clear
 
-;; zip: an iterator array at +16 walked by a count at +24.
+;; iters_array_traverse(rdi = self) -> nothing
+;; zip: an iterator array at IT_FIELD1 (+24) walked by a count at IT_FIELD2 (+32).
 DEF_FUNC_LOCAL iters_array_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
     push r12
@@ -757,6 +752,7 @@ DEF_FUNC_LOCAL iters_array_traverse, 8        ; rsp 16-aligned at the call the m
     ret
 END_FUNC iters_array_traverse
 
+;; iters_array_clear(rdi = self) -> nothing
 DEF_FUNC_LOCAL iters_array_clear, 8            ; 3 pushes, so rsp is 16-aligned
     push rbx
     push r12
@@ -790,7 +786,8 @@ DEF_FUNC_LOCAL iters_array_clear, 8            ; 3 pushes, so rsp is 16-aligned
     ret
 END_FUNC iters_array_clear
 
-;; map: a Value function at +16, then the same array shape one slot along.
+;; map_traverse(rdi = self) -> nothing
+;; map: a Value function at MAP_FUNC (+24), then iterator array (+32) and count (+40).
 DEF_FUNC_LOCAL map_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
     push r12
@@ -820,6 +817,7 @@ DEF_FUNC_LOCAL map_traverse, 8        ; rsp 16-aligned at the call the macros be
     ret
 END_FUNC map_traverse
 
+;; map_clear(rdi = self) -> nothing
 DEF_FUNC_LOCAL map_clear, 8            ; 3 pushes, so rsp is 16-aligned
     push rbx
     push r12
@@ -858,6 +856,7 @@ DEF_FUNC_LOCAL map_clear, 8            ; 3 pushes, so rsp is 16-aligned
     ret
 END_FUNC map_clear
 
+;; enumerate_dealloc(rdi = self) -> nothing
 DEF_FUNC_LOCAL enumerate_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
@@ -1126,15 +1125,9 @@ DEF_FUNC_LOCAL zip_iternext, 8            ; 5 pushes, so rsp is 16-aligned
 
 .zip_partial_cleanup:
     ; One iterator exhausted at index r15, so slots 0..r15-1 hold this round's
-    ; items and the rest are still the zeros tuple_new left.  Releasing the
-    ; tuple is the whole cleanup: tuple_dealloc walks those same slots and
-    ; DECREF_Vs each, and a NULL is a no-op there.
-    ;
-    ; This used to DECREF 0..r15-1 by hand FIRST and then release the tuple,
-    ; which released each of them twice -- so every element of a longer
-    ; iterable that landed in the last, incomplete round lost a reference it
-    ; still had.  It needs the SECOND iterable to be the short one to bite:
-    ; with the first exhausted, nothing has been stored yet.
+    ; items and the rest remain zeroed from tuple_new.  Releasing the tuple is
+    ; the whole cleanup: tuple_dealloc walks those slots and DECREF_Vs each
+    ; (NULL is a no-op), so do not DECREF 0..r15-1 separately.
     mov rdi, r14
     call obj_decref
 
@@ -1251,7 +1244,7 @@ section .bss
 zip_msg_buf: resb 96
 section .text
 
-;; zip_dealloc(self)
+;; zip_dealloc(rdi = self) -> nothing
 DEF_FUNC_LOCAL zip_dealloc, 8            ; 3 pushes, so rsp is 16-aligned
     push rbx
     push r12
@@ -1527,7 +1520,7 @@ DEF_FUNC_LOCAL map_iternext, MI_FRAME
     ret
 END_FUNC map_iternext
 
-;; map_dealloc(self)
+;; map_dealloc(rdi = self) -> nothing
 DEF_FUNC_LOCAL map_dealloc, 8            ; 3 pushes, so rsp is 16-aligned
     push rbx
     push r12
@@ -1776,7 +1769,7 @@ DEF_FUNC_LOCAL filter_iternext
     ret
 END_FUNC filter_iternext
 
-;; filter_dealloc(self)
+;; filter_dealloc(rdi = self) -> nothing
 DEF_FUNC_LOCAL filter_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
@@ -1895,10 +1888,9 @@ section .text
     mov rcx, [rcx + PySequenceMethods.sq_length]
     test rcx, rcx
     jz .rev_try_heap_len
-    ; Also need sq_item for iteration.  A heaptype with __len__ now carries
-    ; sq_length from the slot wiring but no sq_item, so erroring here refused
-    ; reversed() on the ordinary __len__ + __getitem__ class it used to work
-    ; for; that class is handled below.
+    ; Require sq_item as well as sq_length: a heaptype with __len__ and
+    ; __getitem__ gets sq_length from slot wiring without sq_item and is
+    ; handled via the heaptype dunder path below.
     mov rdx, [rax + PyTypeObject.tp_as_sequence]
     mov rdx, [rdx + PySequenceMethods.sq_item]
     test rdx, rdx
@@ -2101,7 +2093,7 @@ DEF_FUNC_LOCAL reversed_iternext, RI_FRAME
     ret
 END_FUNC reversed_iternext
 
-;; reversed_dealloc(self)
+;; reversed_dealloc(rdi = self) -> nothing
 DEF_FUNC_LOCAL reversed_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
@@ -2303,6 +2295,7 @@ END_FUNC enumerate_type_call
 ; needs a type to test against.  The object types already existed; these
 ; wrappers are what let the name be bound to the type instead of the
 ; constructor function.
+;; range_type_call(rdi = type, rsi = args, rdx = nargs) -> rax = PyRangeObject* or 0
 DEF_FUNC_BARE range_type_call
     mov rdi, rsi
     mov rsi, rdx
@@ -2310,24 +2303,28 @@ DEF_FUNC_BARE range_type_call
     jmp builtin_range
 END_FUNC range_type_call
 
+;; zip_type_call(rdi = type, rsi = args, rdx = nargs) -> rax = ZipIterObject* or 0
 DEF_FUNC_BARE zip_type_call
     mov rdi, rsi
     mov rsi, rdx
     jmp builtin_zip
 END_FUNC zip_type_call
 
+;; map_type_call(rdi = type, rsi = args, rdx = nargs) -> rax = MapIterObject* or 0
 DEF_FUNC_BARE map_type_call
     mov rdi, rsi
     mov rsi, rdx
     jmp builtin_map
 END_FUNC map_type_call
 
+;; filter_type_call(rdi = type, rsi = args, rdx = nargs) -> rax = FilterIterObject* or 0
 DEF_FUNC_BARE filter_type_call
     mov rdi, rsi
     mov rsi, rdx
     jmp builtin_filter
 END_FUNC filter_type_call
 
+;; reversed_type_call(rdi = type, rsi = args, rdx = nargs) -> rax = ReversedIterObject* or 0
 DEF_FUNC_BARE reversed_type_call
     mov rdi, rsi
     mov rsi, rdx
@@ -2336,7 +2333,7 @@ END_FUNC reversed_type_call
 
 ;; ============================================================================
 ;; Sequence iterator (__getitem__ protocol)
-;; Layout: +0 refcnt, +8 type, +16 it_obj (source), +24 it_index (i64)
+;; Layout: +0 PyObject (24B), +24 it_obj (source), +32 it_index (i64) (40B)
 ;; ============================================================================
 
 ;; seq_iter_new(rdi=obj) -> seq_iter_type instance
@@ -2369,11 +2366,10 @@ END_FUNC seq_iter_new
 ;; ============================================================================
 ;; The two-argument iter(): iter(callable, sentinel).
 ;;
-;; It did not exist -- `iter(f, 0)` was "iter() takes exactly one argument" --
-;; and it is the ordinary way to read a file or a queue until a marker turns
-;; up: `for chunk in iter(lambda: f.read(4096), b"")`.
+;; Calls callable() repeatedly until it equals sentinel
+;; (e.g. `for chunk in iter(lambda: f.read(4096), b"")`).
 ;;
-;; Layout: +16 the callable (owned), +24 the sentinel (an owned Value).
+;; Layout: +0 PyObject (24B), +24 callable (owned), +32 sentinel (owned Value) (40B)
 ;; ============================================================================
 CI_CALL equ IT_FIELD1
 CI_SENT equ IT_FIELD2
@@ -2481,6 +2477,7 @@ DEF_FUNC_LOCAL callable_iter_iternext, CIN_FRAME
     ret
 END_FUNC callable_iter_iternext
 
+;; callable_iter_traverse(rdi = self) -> nothing
 DEF_FUNC_LOCAL callable_iter_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
     mov rbx, rdi
@@ -2493,6 +2490,7 @@ DEF_FUNC_LOCAL callable_iter_traverse, 8        ; rsp 16-aligned at the call the
     ret
 END_FUNC callable_iter_traverse
 
+;; callable_iter_clear(rdi = self) -> nothing
 DEF_FUNC_LOCAL callable_iter_clear, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
@@ -2510,6 +2508,7 @@ DEF_FUNC_LOCAL callable_iter_clear, 8            ; 1 pushes, so rsp is 16-aligne
     ret
 END_FUNC callable_iter_clear
 
+;; callable_iter_dealloc(rdi = self) -> nothing
 DEF_FUNC_LOCAL callable_iter_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
@@ -2616,7 +2615,7 @@ DEF_FUNC_LOCAL seq_iter_iternext, SI_FRAME
     ret
 END_FUNC seq_iter_iternext
 
-;; seq_iter_dealloc(self)
+;; seq_iter_dealloc(rdi = self) -> nothing
 DEF_FUNC_LOCAL seq_iter_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi

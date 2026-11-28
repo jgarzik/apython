@@ -10,11 +10,11 @@
 ;    r12  = current frame pointer (PyFrame*)
 ;    r13  = value stack top pointer (Value[], one 64-bit word per slot)
 ;    r14  = co_consts tuple data pointer (&tuple.ob_item[0])
-;    r15  = free (the single-word representation retired the tag stack)
+;    r15  = free (callee-saved scratch)
 ;    ecx  = opcode arg on handler entry (set by eval_dispatch)
 ;
-;    co_names / co_consts are read from the eval_co_names / eval_co_consts
-;    globals via the LOAD_CO_NAMES macro.
+;    co_names / co_consts are read from ThreadState (gs-relative) via the
+;    LOAD_CO_NAMES macro.
 ;
 ; 2. OPCODE HANDLER RULE
 ;    Never hold live values in caller-saved registers (rax, rcx, rdx,
@@ -24,9 +24,9 @@
 ;      b) Callee-saved reg or rbp-frame local [rbp-N]
 ;
 ; 3. DECREF SAFETY
-;    DECREF_REG contains `call obj_dealloc` which clobbers ALL caller-saved
-;    regs.  DECREF saves/restores rdi only.  Any value in rax, rcx, rdx,
-;    rsi, r8-r11 is destroyed if the refcount reaches zero.
+;    DECREF_REG calls obj_decref_local_zero (which clobbers ALL caller-saved
+;    regs) when ob_ref_local hits zero.  DECREF saves/restores rdi only.  Any
+;    value in rax, rcx, rdx, rsi, r8-r11 is destroyed if the refcount reaches zero.
 ;
 ; 4. REGULAR FUNCTION CONVENTION (SysV ABI)
 ;    rdi = self/first arg.  Use callee-saved regs (rbx, r12-r15) or
@@ -224,12 +224,9 @@
 ; Opcode dispatch - inline decode + jump (direct threading)
 ; Each DISPATCH site gets its own BTB entry for better branch prediction.
 ;
-; The jump goes through opcode_dispatch_table, a pointer, rather than straight
-; at opcode_table.  That is what makes `-t` work: tracing swaps the pointer for
-; a table of 256 entries that all reach eval_trace_thunk, which prints and then
-; jumps to the real handler.  The cost is a load where there used to be an lea,
-; and no branch at all -- the previous arrangement tested a flag only inside
-; eval_dispatch, which nothing reaches, so `-t` printed one opcode per frame.
+; The jump goes through opcode_dispatch_table (a pointer) rather than directly
+; to opcode_table so `-t` tracing can swap it for a 256-entry table targeting
+; eval_trace_thunk with no branch in the dispatch sequence.
 ;
 ; The two words it publishes go into the RUNNING FRAME (r12), not into a
 ; global: the unwinder finds that frame through ThreadState.eval_saved_r12 and
@@ -293,13 +290,9 @@
 ; and it interrupted something half-finished.  So signal_trampoline sets a
 ; flag and the eval loop reads it -- here, at the points CPython reads it.
 ;
-; Those points are the top of a loop and THE RETURN OF A CALL.  The second was
-; missing, and it is the one that matters: a signal arrives while the process
-; is inside a syscall, and the instruction that was running is the call that
-; made it.  With only the loop check, `os.kill(os.getpid(), SIGINT)` followed
-; by straight-line code ran no handler at all -- the flag sat set until the
-; program happened to reach a backward jump, and a program with no loop after
-; it never delivered.
+; Checkpoints sit at loop back-edges and call returns: a signal arriving during
+; a blocking syscall must be delivered when that call returns, even in
+; straight-line code with no following loop.
 ;
 ; Falls through when nothing is pending, which is every time but one; that
 ; path is one load and one branch.  Jumps to the unwinder when a handler
@@ -420,7 +413,7 @@
     ERR_NULL require_self_refused_bare  ; no frame and nothing held: 0, by `ret`
 %endmacro
 
-; Raise an exception with a literal message.  436 sites hand-rolled this triple.
+; Raise an exception with a literal message.
 ; raise_exception does not return, so nothing follows it.
 ;
 ;   RAISE exc_TypeError_type, "descriptive error message"
@@ -634,9 +627,7 @@
     jne %1
 %endmacro
 
-; Build a builtin function and store it in a module dict under its own name.
-; abcmod, weakrefmod and sre_module each carried a byte-identical private copy
-; of this (ABC_ADD_FUNC, WR_ADD_FUNC, SRE_ADD_FUNC).  r12 holds the dict.
+; Build a builtin function and store it in a module dict (r12) under its own name.
 ;
 ;   MODULE_ADD_FUNC impl_symbol, name_cstr_symbol
 ;
@@ -672,14 +663,12 @@
 %endmacro
 
 ; ==========================================================================
-; LEGACY (payload, tag) SUPPORT — being retired
+; SPLIT (payload, tag) ABI SUPPORT
 ; ==========================================================================
 ;
-; Every value store -- the stack, frame locals, containers and object fields
-; -- now holds one NaN-boxed Value (see include/value.inc).  What is left of
-; the split form is the runtime function ABI: functions still return
-; (rax=payload, edx=tag) and take tags as extra arguments.  The V_PACK /
-; V_UNPACK macros bridge the two until P5 finishes the conversion.
+; Value stores (stack, frame locals, containers, object fields) hold a single
+; NaN-boxed Value (see include/value.inc).  Some runtime functions still use
+; the split (rax=payload, edx=tag) ABI; V_PACK / V_UNPACK bridge the two.
 ;
 ; Tag encoding (u8):
 ;   bits 0-6: type tag (TAG_SMALLINT..TAG_PTR)
@@ -719,16 +708,16 @@ TAG_IO_WAIT  equ 8           ; payload = fd | (direction << 32) — async I/O se
     mov %1, [r13 - 8]
 %endmacro
 
-; --- (payload, tag) shims, for call sites not yet converted ---------------
+; --- (payload, tag) stack shims -------------------------------------------
 
-; Push from an old fat pair.  %2 must not be rax.
+; Push from a split (payload, tag) pair.  %2 must not be rax.
 %macro VPUSH_VAL 2              ; %1 = payload (clobbered), %2 = tag (clobbered)
     V_PACK %1, %2
     mov [r13], %1
     add r13, 8
 %endmacro
 
-; Pop into an old fat pair.
+; Pop into a split (payload, tag) pair.
 %macro VPOP_VAL 2               ; %1 = payload dest, %2 = tag dest
     sub r13, 8
     mov %1, [r13]
@@ -737,10 +726,7 @@ TAG_IO_WAIT  equ 8           ; payload = fd | (direction << 32) — async I/O se
 
 ; The fully-inline spellings of the two above.  V_PACK and V_UNPACK send their
 ; cold arms to a helper in src/val.asm (see the comment on V_PACK in
-; value.inc); these keep every arm at the call site.  Reaching for one is a
-; claim that the site was profiled -- say what you measured in the commit that
-; adds it.  Nothing in the tree needs one at present: inlining the int arm of
-; both macros was enough, and it was enough uniformly.
+; value.inc); these expand every arm at the call site for profiled hot paths.
 %macro VPUSH_VAL_INLINE 2       ; %1 = payload (clobbered), %2 = tag (clobbered)
     V_PACK_INLINE %1, %2
     mov [r13], %1
@@ -858,9 +844,7 @@ TAG_IO_WAIT  equ 8           ; payload = fd | (direction << 32) — async I/O se
     lea %1, [rel none_singleton]
 %endmacro
 
-; --- legacy (payload, tag) refcounting and returns ------------------------
-
-; --- (payload, tag) refcount shims, for code not yet converted ------------
+; --- (payload, tag) refcounting and return helpers ------------------------
 ; INCREF a fat value — only when the tag says the payload is refcounted.
 %macro INCREF_VAL 2             ; %1 = payload, %2 = tag reg
     test %2, TAG_RC_BIT
@@ -942,8 +926,8 @@ TAG_IO_WAIT  equ 8           ; payload = fd | (direction << 32) — async I/O se
     mov [%1 + PyFrame.stack_ptr], %3
 %endmacro
 
-; Bound C-level recursion through a container: comparing or hashing a
-; structure that reaches itself recursed until the machine stack ran out.
+; Bound C-level recursion through self-referential containers to prevent
+; machine-stack overflow during comparison or hashing.
 ; %1 is taken when the limit is hit; the counter is reset wholesale by
 ; eval_exception_unwind, since a raise discards these frames.
 %macro C_RECURSION_ENTER 1
@@ -957,10 +941,10 @@ TAG_IO_WAIT  equ 8           ; payload = fd | (direction << 32) — async I/O se
     dec qword [gs:ThreadState.c_recursion_depth]
 %endmacro
 
-; Instance __dict__ access, via the type's tp_dictoffset rather than a fixed
-; +16.  A subclass of list, tuple, dict or set embeds the base layout first
-; and carries its dict after it, so the offset varies by family; a str
-; subclass has none at all.  Only a heaptype ever has a non-zero offset.
+; Instance __dict__ access via the type's tp_dictoffset (rather than a fixed
+; +24).  Subclasses of list, tuple, dict, or set embed the base layout first
+; so the dict offset varies by family; str and bytes subclasses store the dict
+; at the tail (TP_DICT_AT_TAIL).  Only heaptypes have a non-zero tp_dictoffset.
 ;
 ; LOAD_INST_DICT dest, inst, none_label -- dest gets the dict pointer, or the
 ; label is taken when this type's instances have no dict slot.
@@ -995,12 +979,10 @@ TAG_IO_WAIT  equ 8           ; payload = fd | (direction << 32) — async I/O se
 %%done:
 %endmacro
 
-; A str keeps its characters inline, so there is no fixed offset past the
-; header for a __dict__ -- which is why a str subclass had none, and why
-; setting any attribute on one raised.  The pointer goes at the tail instead,
-; past the data and the eight NUL bytes str_new_heap pads with, and
-; tp_dictoffset carries this sentinel to say so.  CPython does the same thing
-; with a negative offset.
+; str and bytes keep variable-length data inline, so there is no fixed offset
+; past the header for __dict__.  The dict pointer sits at the tail instead
+; (past the data and the 8-byte NUL pad), and tp_dictoffset holds this
+; sentinel (analogous to CPython's negative tp_dictoffset).
 TP_DICT_AT_TAIL equ -1
 
 ; MV_ITEM_ADDR dest, view, index, scratch -- the address of a memoryview's
@@ -1074,13 +1056,10 @@ TP_DICT_AT_TAIL equ -1
     jne %2
 %endmacro
 
-; The same question asked of a call that may legitimately CLEAR the pending
-; exception rather than raise: call_iternext swallows a StopIteration by
-; zeroing current_exception, so inside an `except` block the global goes from
-; the handled exception to 0 -- a change, but not a raise.  DUNDER_RAISED
-; alone read that as "it raised", and list(it)/tuple(it) inside a handler
-; returned NULL.  An exception was raised only if one is pending NOW and it
-; is not the one that was already being handled.
+; Like DUNDER_RAISED, for calls that may legitimately CLEAR current_exception
+; (e.g., call_iternext swallowing StopIteration inside an `except` block,
+; where current_exception transitions from the handled exception to 0).
+; Branches to %3 only when a NEW non-NULL exception is pending.
 %macro EXC_RAISED_SINCE 3       ; %1 = saved slot, %2 = scratch, %3 = label
     push %2                     ; the scratch is restored on both paths, so a
     mov %2, [gs:ThreadState.current_exception]  ; caller need not find a dead register
@@ -1094,9 +1073,8 @@ TP_DICT_AT_TAIL equ -1
     pop %2
 %endmacro
 
-; The same, for the container families.  Each exact-type test these replace
-; rejected a subclass: [1] == MyList([1]) was silently False, and
-; {**MyDict(...)} was a TypeError.
+; Require that a type object is list/tuple/dict or a subclass thereof; jump to
+; %3 otherwise.
 %macro REQUIRE_LIST_TYPE 3
     lea %2, [rel list_type]
     cmp %1, %2
@@ -1132,12 +1110,10 @@ TP_DICT_AT_TAIL equ -1
 ; Must be placed at the very top of the slot, before any push: the decline path
 ; unwinds nothing.
 ;
-; Sequence operations live in nb_add / nb_multiply here, where CPython keeps
-; them in sq_concat / sq_repeat and leaves the nb_* slots NULL.  Since
-; op_binary_op now offers a declined pair to the RIGHT operand's slot as well
-; -- CPython's binary_op1 -- `1 + "a"` reaches str_concat with an int on the
-; left.  Assuming the left operand is the slot's own type stopped being safe at
-; that moment.
+; Sequence operations live in nb_add / nb_multiply here (where CPython uses
+; sq_concat / sq_repeat).  Because op_binary_op offers a declined pair to the
+; right operand's slot as well (CPython's binary_op1), e.g. `1 + "a"` reaches
+; str_concat with an int on the left, so slots must validate the left operand.
 %macro BINOP_REQUIRE_LEFT 3
     V_TEST_PTR rdi, rax         ; ja == not a pointer, so not %1 either
     ja %%decline
@@ -1159,9 +1135,7 @@ TP_DICT_AT_TAIL equ -1
 %endmacro
 
 ; Require that a type object is set, frozenset, or a subclass of either; jump
-; away if not.  set was the one family with no such macro, which is why its
-; nb_* slots handed whatever they were given straight to set_method_union --
-; `{1,2} | 5` read address 5 as a set table.
+; to %3 otherwise.
 %macro REQUIRE_SET_TYPE 3
     lea %2, [rel set_type]
     cmp %1, %2
@@ -1174,15 +1148,10 @@ TP_DICT_AT_TAIL equ -1
 %%set_like:
 %endmacro
 
-; An object that its type's TYPE_FLAG_HAVE_GC says is collectable, but which
-; has no GC head all the same: a STATIC type.  Every metatype carries HAVE_GC,
-; because the heap types it makes are collected, so `object`, `str` and `type`
-; itself pass the flag test -- while the sixteen bytes in front of a static
-; type's table are whatever the assembler put there, usually a string.  Read as
-; a PyGC_Head, those bytes put the static type into a collection list and the
-; next phase traversed it; the fault landed in gc_list_remove, and WHICH bytes
-; were there depended on the binary's layout, so it appeared and vanished with
-; edits that had nothing to do with it.
+; Skip static types during GC traversal/tracking.  Metatypes carry HAVE_GC
+; because heap types they create are collected, so static types (`object`,
+; `str`, `type`) pass the HAVE_GC check even though they have no PyGC_Head
+; before their static table.
 ;
 ; A type's own GC-ness is what CPython asks through tp_is_gc, and `type`'s
 ; implementation of that slot is exactly "is this a heap type".  Every visitor
@@ -1199,10 +1168,7 @@ TP_DICT_AT_TAIL equ -1
 %%not_a_type:
 %endmacro
 
-; Require that a type object is str or a str subclass; jump away if not.
-; The exact-type test these replace rejected a str subclass everywhere it
-; appeared -- "a" + MyStr("b") was a TypeError, and "a" == MyStr("a") was
-; silently False.
+; Require that a type object is str or a str subclass; jump to %3 otherwise.
 ; %1 = register holding the PyTypeObject*, %2 = scratch, %3 = fail label.
 %macro REQUIRE_STR_TYPE 3
     lea %2, [rel str_type]
@@ -1236,7 +1202,7 @@ ASM_INIT
 
 ; MRO_NEXT walker, origin -- advance `walker` to the next entry of `origin`'s
 ; method resolution order, or 0 at the end.  For a type with no tp_mro (every
-; static builtin type) this is exactly the old `mov walker, [walker+tp_base]`.
+; static builtin type) this simply follows `[walker + PyTypeObject.tp_base]`.
 ; Clobbers rax, rcx, rdx, rsi, rdi, r8-r11.
 %macro MRO_NEXT 2
 %ifnidni %2, rdi
@@ -1259,13 +1225,8 @@ ASM_INIT
 ;; IMMEDIATE on the other.  r9d/r8d are the left/right tags and rdi/rsi the
 ;; payloads, as VPOP_VAL leaves them.
 ;;
-;; Mixed int/float had no fast arm anywhere: `x * 2` and `2 * x` both took the
-;; whole generic protocol on EVERY execution, with nothing ever rewritten --
-;; binop_left_wrapper, binop_subclass_first, binop_is_number, and then
-;; float_mul, which runs float_binop_accepts and float_to_f64 twice each.
-;; Around two hundred instructions to reach one cvtsi2sd and one mulsd.
-;; CPython does not specialize this either; its binary-op specializer rejects
-;; `!Py_IS_TYPE(lhs, Py_TYPE(rhs))` before it ever looks at float.
+;; Handles mixed float/int-immediate pairs directly (converting the int with
+;; cvtsi2sd) instead of falling back to the generic binary-op protocol.
 ;;
 ;; TWO INTEGERS ARE REFUSED.  That pair belongs to the integer opcode, and
 ;; answering it here would produce a float where Python produces an int.
@@ -1306,11 +1267,8 @@ ASM_INIT
 ;; integers REFUSED, because that pair belongs to the integer opcode and
 ;; answering it here would produce a float where Python produces an int.
 ;;
-;; The pair version cost two V_UNPACKs -- twenty instructions to classify by
-;; high16, subtract a bias and synthesise a tag -- before a six-compare ladder
-;; over those tags could look at them.  This classifies the raw Values with
-;; V_IS_FLOAT, which is the same three instructions V_UNPACK would have spent
-;; on step one, and then stops.
+;; Classifies raw Values directly with V_IS_FLOAT and v_int_lo, avoiding the
+;; tag synthesis overhead of two V_UNPACKs.
 ;;
 ;; Nothing is popped, so a handler using this has nothing to put back on its
 ;; deopt arm: it writes the generic opcode and re-dispatches with the stack as
@@ -1375,7 +1333,8 @@ ASM_INIT
 ;;
 ;; Safe in a specialized handler for the same reason the float form is: an
 ;; integer immediate is never a heaptype instance, so no user __add__ on an
-;; int subclass is bypassed.  A COMPACT HEAP INT is refused here -- see P4.
+;; int subclass is bypassed.  Heap PyIntObjects (including compact ones)
+;; deopt to the generic path.
 ;; ============================================================================
 %macro INT_PAIR_OR_DEOPT 1
     mov rax, [r13 - 8]          ; right

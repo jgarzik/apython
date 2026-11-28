@@ -203,7 +203,7 @@ DEF_FUNC str_sub_new, SSN_FRAME
     add rdi, rcx
     mov rsi, [rbp - SSN_TYPE]
     extern gc_alloc
-    call gc_alloc                   ; sets ob_refcnt and ob_type
+    call gc_alloc                   ; sets ob_ref_local=1, ob_tid, and ob_type
     mov [rax + PyStrObject.ob_size], r12
     mov qword [rax + PyStrObject.ob_hash], -1
     mov [rax + PyStrObject.ob_length], r12   ; corrected after the copy
@@ -235,12 +235,8 @@ DEF_FUNC str_sub_new, SSN_FRAME
     pop rax
 
 .ssn_no_copy:
-    ; The tail __dict__ is not created here either.  The comment that used to
-    ; be here said it had to be, "so that every consumer of LOAD_INST_DICT can
-    ; keep reading a NULL as this family has no dict at all" -- and that was
-    ; already untrue twice over: .ssn_zero_tail below leaves the word at 0,
-    ; instance_setattr's .sa_no_slot arm has created the tail dict on demand
-    ; for as long as it has existed, and bytes subclasses ship a NULL one.
+    ; The tail __dict__ starts NULL (zeroed by .ssn_zero_tail) and is created
+    ; lazily on first attribute write by instance_setattr, matching bytes subclasses.
     ; SSN_SRC is dead by now -- the copy path decref'd it.
     mov [rbp - SSN_SRC], rax
     mov rax, [rbp - SSN_SRC]
@@ -345,6 +341,10 @@ DEF_FUNC tuple_sub_fill, TSF_FRAME
     jmp .tsf_out
 END_FUNC tuple_sub_fill
 
+;; ============================================================================
+;; builtin_sub_init_base(rdi = PyObject*) -> void
+;; Initialize base storage for a list, dict, or set subclass instance.
+;; ============================================================================
 DEF_FUNC builtin_sub_init_base, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
@@ -396,7 +396,7 @@ DEF_FUNC builtin_sub_init_base, 8            ; 1 pushes, so rsp is 16-aligned
     jmp .bsib_done
 
 .bsib_set_table:
-    ; A set keeps the old single-array layout.
+    ; A set uses a single flat entry array layout.
     mov edi, DICT_INIT_CAP * DICT_ENTRY_SIZE
     call ap_malloc
     mov [rbx + PyDictObject.entries], rax
@@ -445,7 +445,7 @@ DEF_FUNC builtin_sub_alloc, BSA_FRAME
     jz .bsa_plain
     mov rdi, rsi
     mov rsi, [rbp - BSA_TYPE]
-    call gc_alloc               ; sets ob_refcnt and ob_type itself
+    call gc_alloc               ; sets ob_ref_local=1, ob_tid, and ob_type itself
     jmp .bsa_zero
 .bsa_plain:
     mov rdi, rsi
@@ -485,7 +485,7 @@ END_FUNC builtin_sub_alloc
 ;; ============================================================================
 ;; descr_alloc(rdi = the class being constructed, rsi = this descriptor's own
 ;;             static type, edx = that type's instance size) -> rax = the new
-;;             instance, ob_refcnt 1 and ob_type set
+;;             instance, ob_ref_local=1, ob_tid and ob_type set
 ;;
 ;; The class a tp_new is called on is NOT always the type it belongs to.
 ;; buildclass copies a builtin base's tp_new into the subclass and type_call
@@ -561,6 +561,10 @@ DEF_FUNC descr_sub_dealloc, 8       ; 1 push, so rsp is 16-aligned
     jmp instance_dealloc
 END_FUNC descr_sub_dealloc
 
+;; ============================================================================
+;; instance_new(rdi = PyTypeObject*) -> rax = PyObject*
+;; Allocate and GC-track a zeroed instance of a heap type (dict created lazily).
+;; ============================================================================
 DEF_FUNC instance_new
     push rbx
     push r12
@@ -572,7 +576,7 @@ DEF_FUNC instance_new
     push rdi                    ; save size for zero-fill
     mov rsi, rbx                ; type
     call gc_alloc
-    mov r12, rax                ; r12 = instance (ob_refcnt=1, ob_type set)
+    mov r12, rax                ; r12 = instance (ob_ref_local=1, ob_tid and ob_type set)
 
     ; Zero-fill body past header (handles slot init to TAG_NULL)
     pop rcx                     ; size in bytes
@@ -610,7 +614,7 @@ DEF_FUNC instance_new
 END_FUNC instance_new
 
 ;; ============================================================================
-;; builtin_sub_dealloc(PyObject *self)
+;; builtin_sub_dealloc(rdi = PyObject*) -> void
 ;; Dealloc for heap-type subclasses of builtin types (bytes, bytearray, etc.)
 ;; These don't have inst_dict — just DECREF the type and free.
 ;; ============================================================================

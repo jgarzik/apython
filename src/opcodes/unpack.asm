@@ -1,10 +1,7 @@
 ; opcodes/unpack.asm - UNPACK_SEQUENCE and UNPACK_EX
 ;
 ; The two opcodes behind `a, b = x` and `a, *b, c = x`, and the ValueError
-; they share.  Split out of opcodes/build.asm, which had reached the 100k cap
-; for a hand-written file; the seam is the one it already had -- these two
-; are the only handlers in it that take a sequence APART, and the only ones
-; that answer for a length.
+; helper they share (companion to opcodes/build.asm).
 ;
 ; Register convention (callee-saved, preserved across handlers):
 ;   rbx = bytecode instruction pointer (current position in co_code[])
@@ -133,17 +130,15 @@ DEF_FUNC_BARE op_unpack_sequence
     jmp unpack_bad_type
 
 .unpack_generic:
-    ; Anything iterable unpacks in Python -- a set, a range, a generator, a
-    ; dict, a str subclass.  Only exact tuple, list and str were accepted, so
-    ; `a, b = {1, 2}` and `a, b = range(2)` raised.
-    ; Stack here: [rsp] = the materialised tuple slot, [rsp+8] = payload,
+    ; Any iterable unpacks in Python (set, range, generator, dict, str subclass,
+    ; etc.); materialize it into a tuple via tuple_type_call.
+    ; Stack here: [rsp] = the materialized tuple slot, [rsp+8] = payload,
     ; [rsp+16] = tag.
     push rcx                        ; expected count
-    sub rsp, 32                     ; scratch Value slot, and the pad that
-                                    ; makes rsp aligned here: three prologue
-                                    ; pushes plus this one is an ODD number of
-                                    ; slots, and the old comment said 24 kept
-                                    ; it aligned when it left it 8 out
+    sub rsp, 32                     ; scratch Value slot + alignment pad
+                                    ; (3 prologue pushes + push rcx = 4 pushes,
+                                    ; even; handler entered aligned, so 32 keeps
+                                    ; rsp 16-byte aligned)
     mov [rsp], rdi
     lea rsi, [rsp]
     extern tuple_type_call
@@ -163,17 +158,12 @@ DEF_FUNC_BARE op_unpack_sequence
 
 
 .unpack_iter_raised:
-    ; tuple_type_call answers NULL when the iteration itself raised -- a
-    ; __getitem__ or __next__ that threw partway through.  Reading ob_type off
-    ; that NULL is how `a, b, c = G()` became a segfault instead of the
-    ; exception G raised.
+    ; tuple_type_call returns NULL when iteration itself raised (e.g. from
+    ; __getitem__ or __next__).
     ;
-    ; The sequence is NOT released here.  The unwinder restores r13 from
-    ; PyFrame.disp_sp, which is the value stack as it stood before this
-    ; instruction ran -- so the sequence VPOP_VAL took off the top is back on
-    ; it, and the unwind releases it.  Decref'ing it here as well frees it
-    ; while the unwinder is still holding it, which valgrind reports as an
-    ; invalid read inside eval_exception_unwind.
+    ; The sequence is NOT released here: the unwinder restores r13 from
+    ; PyFrame.disp_sp (the pre-instruction stack depth), so the sequence
+    ; VPOP_VAL popped is still owned and released by the unwind.
     add rsp, 24                     ; the three words the prologue pushed
     extern eval_exception_unwind
     jmp eval_exception_unwind
@@ -265,12 +255,9 @@ DEF_FUNC_BARE op_unpack_sequence
     ; Count mismatch: rcx expected, r8 actually there.  The two directions get
     ; different messages, and both carry the counts.
     ;
-    ; The sequence is NOT released here, for the reason .unpack_iter_raised
-    ; gives above: the unwinder restores r13 from PyFrame.disp_sp, the value
-    ; the stack pointer had before this instruction, so the slot VPOP_VAL took
-    ; the sequence out of is inside the range the unwind releases.  Releasing
-    ; it here as well drove a live sequence's refcount to zero -- `print(xs)`
-    ; after `except ValueError` read freed memory and segfaulted.
+    ; The sequence is NOT released here, for the same reason as
+    ; .unpack_iter_raised: the unwinder restores r13 from PyFrame.disp_sp
+    ; (the pre-instruction depth), so the unwind owns and releases that slot.
     ;
     ; The materialised tuple is a different matter: nothing else has ever seen
     ; it, so it has to go here or it leaks.
@@ -470,9 +457,8 @@ UEX_REST    equ 40
 UEX_ITAG    equ 48
 UEX_IPAY    equ 56
 UEX_EXC     equ 64        ; current_exception before the iteration started
-; The three values the loops below used to push and pop one at a time.  A
-; lone push leaves the call it spans 8 out, and a misaligned call propagates
-; into every Python frame the interpreter runs beneath it.
+; Loop state lives in frame slots (rather than stack pushes) so calls stay
+; 16-byte aligned.
 UEX_RESTL   equ 72        ; the rest list, while it is being filled
 UEX_I       equ 80        ; the index being read
 UEX_N       equ 88        ; how many are left
@@ -728,8 +714,8 @@ DEF_FUNC op_unpack_ex
 .ue_gen_raised:
     mov rdi, [rbp - UEX_TMPL]  ; the partly built temp list
     call obj_decref
-    ; The iterable is left alone: the unwinder restores r13 to the stack as
-    ; it stood before this instruction, where the pop had not happened.
+    ; Leave the iterable alone: the unwinder restores r13 to its
+    ; pre-instruction depth and releases it.
     extern eval_exception_unwind
     add rsp, 120
     pop r14

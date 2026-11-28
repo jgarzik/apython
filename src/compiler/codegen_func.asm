@@ -1214,6 +1214,7 @@ DEF_FUNC cg_seed_doc_const, CSD_FRAME
     ret
 END_FUNC cg_seed_doc_const
 
+;; cg_compile_body(rdi = Comp*, rsi = CompUnit*, edx = node, rcx = kind) -> rax = PyCodeObject* or 0
 DEF_FUNC cg_compile_body, CB_FRAME
     push rbx
     push r12
@@ -1431,8 +1432,8 @@ DEF_FUNC cg_compile_body, CB_FRAME
     ; The cell holding this body's namespace goes into the namespace, where
     ; type.__new__ finds it and repoints it at the finished tp_dict.  Without
     ; that a type alias's lazily-evaluated value reads a snapshot of the
-    ; mapping the body was built in -- `type Later[T] = V` after `A.V = 99`
-    ; answered the old V.
+    ; mapping the body is built in, so `type Later[T] = V` after `A.V = 99`
+    ; would see the previous V.
     mov rdi, rbx
     mov rsi, r12
     mov rdx, [rbp - CB_SCOPE]
@@ -1620,7 +1621,7 @@ DEF_FUNC cg_cell_prologue, CP2_FRAME
 END_FUNC cg_cell_prologue
 
 ;; ============================================================================
-;; cg_return_none(CompUnit *u)
+;; cg_return_none(rdi = CompUnit *u) -> nothing
 ;; ============================================================================
 DEF_FUNC cg_return_none, 16
     push rbx
@@ -1658,7 +1659,7 @@ DEF_FUNC cg_return_none, 16
 END_FUNC cg_return_none
 
 ;; ============================================================================
-;; cg_s_functiondef / cg_s_lambda_expr / cg_s_return
+;; cg_s_functiondef(rdi = Comp*, rsi = CompUnit*, edx = node) -> eax = 1 ok, 0 error
 ;; ============================================================================
 CSF_LINE  equ 32
 CSF_FRAME equ 40          ; + 3 pushes = 64
@@ -1722,6 +1723,7 @@ DEF_FUNC cg_s_functiondef, CSF_FRAME
     ret
 END_FUNC cg_s_functiondef
 
+;; cg_e_lambda(rdi = Comp*, rsi = CompUnit*, edx = node) -> eax = 1 ok, 0 error
 DEF_FUNC cg_e_lambda, CSF_FRAME
     push rbx
     push r12
@@ -1746,6 +1748,7 @@ DEF_FUNC cg_e_lambda, CSF_FRAME
     ret
 END_FUNC cg_e_lambda
 
+;; cg_s_return(rdi = Comp*, rsi = CompUnit*, edx = node) -> eax = 1 ok, 0 error
 DEF_FUNC cg_s_return, CSF_FRAME
     push rbx
     push r12
@@ -2164,7 +2167,7 @@ DEF_FUNC cg_emit_generic_base, 32
 END_FUNC cg_emit_generic_base
 
 ;; ============================================================================
-;; cg_s_classdef - `class C(bases): body`
+;; cg_class_value(rdi = Comp*, rsi = CompUnit*, edx = node, rcx = generic) -> eax = 1 ok, 0 error
 ;;
 ;;     PUSH_NULL; LOAD_BUILD_CLASS
 ;;     <the body as a function>; LOAD_CONST 'C'; <bases...>; CALL 2+n
@@ -2351,7 +2354,7 @@ DEF_FUNC cg_class_value, CC4_FRAME
 END_FUNC cg_class_value
 
 ;; ============================================================================
-;; cg_s_classdef - build the class and bind its name.
+;; cg_s_classdef(rdi = Comp*, rsi = CompUnit*, edx = node) -> eax = 1 ok, 0 error
 ;; ============================================================================
 DEF_FUNC cg_s_classdef, CSF_FRAME
     push rbx
@@ -2398,7 +2401,7 @@ DEF_FUNC cg_s_classdef, CSF_FRAME
 END_FUNC cg_s_classdef
 
 ;; ============================================================================
-;; cg_s_decorated - `@d1 @d2 def f(): ...`
+;; cg_s_decorated(rdi = Comp*, rsi = CompUnit*, edx = node) -> eax = 1 ok, 0 error
 ;;
 ;; The decorators are evaluated top to bottom and applied bottom to top, so the
 ;; callables are pushed in source order and the calls come out reversed.
@@ -2563,7 +2566,7 @@ DEF_FUNC cg_s_decorated, CD3_FRAME
 END_FUNC cg_s_decorated
 
 ;; ============================================================================
-;; cg_class_prologue(Comp *c, CompUnit *u, PyStrObject *name, int line)
+;; cg_class_prologue(rdi = Comp*, rsi = CompUnit*, rdx = name, ecx = line) -> eax = 1 ok, 0 error
 ;;     LOAD_NAME __name__ ; STORE_NAME __module__
 ;;     LOAD_CONST 'C'     ; STORE_NAME __qualname__
 ;; ============================================================================
@@ -2609,14 +2612,13 @@ DEF_FUNC cg_class_prologue, CQ_FRAME
 
     ; The caller owns CQ_NAME and releases it, and cg_const stores a borrowed
     ; reference, so co_consts needs an owner of its own: the arena, which
-    ; comp_free releases.  The bare INCREF that used to stand here gave it a
-    ; reference and nobody to drop it.
-    ; The QUALIFIED name, not the bare one: a class's __qualname__ comes from
-    ; this store, not from its code object, so `class B` inside `class A`
-    ; reported "B" where CPython reports "A.B".  cg_set_qualname has already
-    ; put the qualified form on the class body's unit, and it is arena-owned,
-    ; so it needs no keeping of its own; the bare name is the fallback for a
-    ; class directly inside the module, where the two are the same anyway.
+    ; comp_free releases (a bare INCREF would have nobody to drop it).
+    ; Store the QUALIFIED name, not the bare one: a class's __qualname__ comes
+    ; from this store rather than its code object, so `class B` inside `class A`
+    ; gets "A.B".  cg_set_qualname puts the qualified form on the class body's
+    ; unit and it is arena-owned, so it needs no keeping of its own; the bare
+    ; name is the fallback for a class directly inside the module, where the
+    ; two are identical.
     mov rsi, [r12 + CompUnit.qualname]
     test rsi, rsi
     jnz .cq_have_qual

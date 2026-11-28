@@ -184,7 +184,7 @@ END_FUNC builtin_func_new
 
 ;; ============================================================================
 ;; builtin_func_new_checked(void *func_ptr, const char *name_cstr,
-;;                          int64_t min_args, int64_t max_args)
+;;                          int64_t min_args, int64_t max_args) -> PyBuiltinObject*
 ;; Like builtin_func_new but sets arg count bounds for validation.
 ;; rdx = min_args (including self), rcx = max_args (-1 = no max)
 ;; ============================================================================
@@ -732,7 +732,7 @@ DEF_FUNC print_sink_write, PSW_FRAME
     extern set_no_attribute
     call set_no_attribute
     mov rdi, rbx
-    call obj_decref             ; the name, which the jump used to leave behind
+    call obj_decref             ; release the temporary attribute name str
 
 .psw_raised:
     mov eax, 1
@@ -902,9 +902,8 @@ DEF_FUNC builtin_print, PR_FRAME
     cmp qword [gs:ThreadState.kw_names_pending], 0
     je .print_no_kw
 
-    ; sep, end, file and flush, and nothing else: an unknown keyword is
-    ; CPython's "'x' is an invalid keyword argument for print()", where it
-    ; used to be skipped without a word.
+    ; Accept only sep, end, file, and flush; reject any other keyword with
+    ; CPython's "'x' is an invalid keyword argument for print()".
     xor eax, eax
     mov [rbp - PR_KW_SEP], rax
     mov [rbp - PR_KW_END], rax
@@ -943,10 +942,8 @@ DEF_FUNC builtin_print, PR_FRAME
     mov [rbp - PR_FLUSH], rax
 
 .print_kw_file:
-    ; file kwarg: the OBJECT, kept as it is.  Reading PyFileObject.file_fd off
-    ; whatever pointer arrived meant a StringIO wrote to whatever its second
-    ; word happened to hold, and a non-pointer was dropped without a word.
-    ; None means sys.stdout, which is the 0 the slot already holds.
+    ; file kwarg: store the sink object itself (supports any object with a
+    ; write() method, such as StringIO).  None means sys.stdout (slot stays 0).
     mov rax, [rbp - PR_KW_FILE]
     lea rcx, [rel none_singleton]
     cmp rax, rcx
@@ -1383,11 +1380,9 @@ DEF_FUNC builtin_len, LEN_FRAME
     ; "__len__ raised"; only the first is a fallback.
     DUNDER_RAISED [rbp - LEN_EXC], .len_failed
 
-    ; There is no last-resort ob_size read here any more.  Every real
-    ; container reaches len() through sq_length, mp_length or __len__; the
-    ; fallback only caught things that have no length at all, and read +16 --
-    ; which for an iterator is it_seq, so len(reversed([1,2,3])) returned a
-    ; heap address.
+    ; No fallback ob_size read: every container with a length implements
+    ; sq_length, mp_length, or __len__, whereas non-containers (like iterators)
+    ; do not have an ob_size field.
     jmp .len_type_error
 
 .make_int:
@@ -1426,12 +1421,9 @@ END_FUNC builtin_len
 ;; range_arg_value(rdi = an argument Value) -> rax = an int Value, owned
 ;; Fails: 0
 ;;
-;; What a range bound is: an int, or anything with __index__, kept AS an
-;; object.  The bounds used to go through obj_as_index_clamped, which is an
-;; int64 and saturates -- so `range(1 << 1000)` was range(0, 2**63 - 1),
-;; where CPython's is an ordinary range over an ordinary int.  Clamping was
-;; not a choice either: _collections_abc builds one at import to name the
-;; type its iterator has, so refusing it takes the standard library with it.
+;; What a range bound is: an int, or anything with __index__, kept as an
+;; arbitrary-precision int Value (no int64 clamping, so e.g. range(1 << 1000)
+;; works as in CPython and _collections_abc).
 ;;
 ;; A plain int is handed back as it stands, with a reference taken.  Anything
 ;; else goes through __index__, whose result is already owned.
@@ -2039,12 +2031,8 @@ DEF_FUNC builtin_float, BF_FRAME
 END_FUNC builtin_float
 
 
-;; Helper: add_builtin_type(dict, name_cstr, type_obj, tp_call_fn)
-;; Registers a type object directly in builtins (for isinstance to work).
-;; Sets type_obj.tp_call = tp_call_fn so the type is callable.
-;; rdi=dict, rsi=name_cstr, rdx=type_obj, rcx=tp_call_fn
 ;; ============================================================================
-;; add_builtin_str(dict, const char *key, const char *value)
+;; add_builtin_str(rdi=dict, rsi=key_cstr, rdx=value_cstr) -> nothing
 ;; Bind a plain string constant in the builtins dict.
 ;; ============================================================================
 ABS_DICT equ 8
@@ -2075,6 +2063,8 @@ DEF_FUNC_LOCAL add_builtin_str, ABS_FRAME
     ret
 END_FUNC add_builtin_str
 
+;; add_builtin_type(rdi=dict, rsi=name_cstr, rdx=type_obj, rcx=tp_new_fn) -> nothing
+;; Sets type_obj.tp_new = rcx and registers type_obj in the builtins dict.
 DEF_FUNC_LOCAL add_builtin_type
     push rbx
     push r12
@@ -3014,7 +3004,7 @@ DEF_FUNC builtins_init, 8            ; 1 push, so rsp is 16-aligned
 END_FUNC builtins_init
 
 ;; ============================================================================
-;; add_exc_type_builtin(dict, name_cstr, type_ptr)
+;; add_exc_type_builtin(rdi=dict, rsi=name_cstr, rdx=type_ptr) -> nothing
 ;; Register an exception type object in the builtins dict.
 ;; Types are immortal, so no DECREF needed on the value.
 ;; rdi=dict, rsi=name_cstr, rdx=type_ptr

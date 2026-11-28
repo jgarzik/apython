@@ -1,14 +1,13 @@
 ; parse_try.asm - the two compound statements that are one unwinder
 ;
 ; `try` and `with` share a frame layout -- the PT2_* block below is theirs
-; together -- because they are the same shape: a suite, then clauses that have
-; to run whether it finished or not.  They came out of parse_stmt.asm when it
-; reached the 100k cap that src/compiler/lint.py enforces, along the seam
-; src/compiler/codegen_try.asm already uses on the other side of the compiler.
+; together -- because they are the same shape: a suite, then clauses that must
+; run whether it finished or not (mirroring src/compiler/codegen_try.asm on
+; the codegen side).
 ;
-; Nothing else moved and nothing changed: par_suite, par_suite_into and
-; par_name_obj stay in parse_stmt.asm, and the SUITE_FOR macros moved to
-; compiler.inc so both files can reach the two words par_suite reads.
+; par_suite, par_suite_into and par_name_obj live in parse_stmt.asm, and
+; compiler.inc provides the SUITE_FOR macros so both files share the two words
+; par_suite reads.
 
 %include "macros.inc"
 %include "object.inc"
@@ -99,13 +98,8 @@ DEF_FUNC ps_try, PT2_FRAME
 
     ; CPython's grammar is `'try' ':' block (except_block+ [else] [finally]
     ; | finally_block)`, so the token after the body MUST be `except` or
-    ; `finally`.  This used to be checked at the very END of the statement
-    ; instead, after the else and finally clauses had been parsed, and it
-    ; blamed a node index in a frame slot that only the handler loop ever
-    ; wrote -- so on the one path that reached it the slot held stack garbage.
-    ; valgrind saw the branch on it; when the garbage happened to be a valid
-    ; index it reported an unrelated node's line, and `try:\n pass\nelse:`
-    ; reported a line PAST the end of the file.
+    ; `finally`.  Checking immediately rejects `try:\n pass\nelse:` at the
+    ; offending token rather than deferring past clause parsing.
     mov rdi, rbx
     call par_kind
     cmp eax, TOK_EXCEPT

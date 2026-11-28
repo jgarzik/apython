@@ -76,7 +76,8 @@ WES_RETTAG equ 40
 WES_FRAME  equ 56           ; + 0 pushes = 48
 
 ;; ============================================================================
-;; op_call - Call a callable object
+;; op_call(ecx=nargs, stack: null_or_self, callable, args...) -> DISPATCH
+;; Call a callable object (pushes result; skips 6B cache).
 ;;
 ;; Python 3.12 CALL opcode (171).
 ;;
@@ -191,10 +192,7 @@ DEF_FUNC op_call, CL_FRAME
     mov rdi, [rbp - CL_CALLABLE]              ; callable
     test rdi, rdi
     jz .not_callable               ; NULL check
-    ; V_TAG_OF used to derive the callable's tag here -- the whole six-compare
-    ; classify -- and store it, so that this could compare it against TAG_PTR
-    ; and .not_callable could V_PACK it back into the Value it already was.
-    ; One test answers both questions: NULL and every immediate fail it.
+    ; V_TEST_PTR rejects NULL and every immediate in a single check.
     V_TEST_PTR rdi, rax
     ja .not_callable
     mov rax, [rdi + PyObject.ob_type]
@@ -361,11 +359,9 @@ DEF_FUNC op_call, CL_FRAME
     ; Pop deeper slot (callable for method, NULL for function) and DECREF
     VPOP rdi
     XDECREF_V rdi, rsi
-    ; Check for exception (a NULL return with current_exception set).  The
-    ; comment here used to say the TAG had to be tested rather than the
-    ; payload, "because None and SmallInt(0) have payload=0".  Neither is true
-    ; of a Value: None is a pointer and integer 0 encodes as V_INT_BIAS, so 0
-    ; is NULL and nothing else.
+    ; Check for exception (NULL return with current_exception set).  In the
+    ; Value encoding, None is a heap pointer and SmallInt(0) is V_INT_BIAS, so
+    ; 0 uniquely represents NULL.
     mov rax, [rbp - CL_RETVAL]
     test rax, rax
     jnz .push_result
@@ -413,7 +409,8 @@ DEF_FUNC op_call, CL_FRAME
 END_FUNC op_call
 
 ;; ============================================================================
-;; op_make_function - Create a function from code object on TOS
+;; op_make_function(ecx=flags, stack: [opts...], code) -> DISPATCH (pushes func)
+;; Create a function from code object on TOS.
 ;;
 ;; Python 3.12 MAKE_FUNCTION (opcode 132).
 ;; arg = flags: 0 = plain, 1 = defaults, 2 = kwdefaults, 4 = annotations, 8 = closure
@@ -508,7 +505,8 @@ DEF_FUNC op_make_function, MF_FRAME
 END_FUNC op_make_function
 
 ;; ============================================================================
-;; op_call_function_ex - Call with *args and optional **kwargs
+;; op_call_function_ex(ecx=flags, stack: NULL, func, args[, kwargs]) -> DISPATCH
+;; Call with *args and optional **kwargs (pushes result).
 ;;
 ;; Python 3.12 CALL_FUNCTION_EX (opcode 142).
 ;; arg & 1: kwargs dict is present on TOS
@@ -560,12 +558,9 @@ DEF_FUNC op_call_function_ex
     mov [rbp - CFX_ARGS], rax
 
     ; Normalize the argument sequence.  CPython emits CALL_FUNCTION_EX with
-    ; whatever iterable the * was applied to -- f(*aset), f(*"ab"), f(*gen),
-    ; f(*range(3)) all arrive here as-is.  Only tuple and list carry an
-    ; ob_item array that can be handed straight to tp_call; the old code
-    ; assumed "not a tuple" meant "a list" and read [obj+16] as the argument
-    ; count and [obj+32] as the Value array, which is memory corruption on
-    ; every other type and a plain dereference of the payload for f(*5).
+    ; whatever iterable * was applied to (set, str, generator, range, etc.).
+    ; Only tuple and list carry an ob_item Value array that can be handed
+    ; straight to tp_call; all other iterables are materialized first.
     V_TEST_PTR_M [rbp - CFX_ARGS], rcx
     ja .cfex_star_not_iterable      ; an immediate is never iterable
     mov rcx, [rax + PyObject.ob_type]
@@ -633,7 +628,7 @@ DEF_FUNC op_call_function_ex
     mov [rbp - CFX_FUNC], rax
     mov [rbp - CFX_FUNC_TAG], rdx
 
-    ; Pop NULL (unused, 16 bytes/slot)
+    ; Pop NULL (unused 8-byte Value slot)
     VPOP rax
 
     ; Get tp_call from func's type
@@ -892,14 +887,9 @@ DEF_FUNC op_call_function_ex
     RAISE exc_TypeError_type, "argument after * must be an iterable"
 
 .cfex_args_raised:
-    ; Materialising the iterable raised: a generator that throws part way, an
-    ; __iter__ or a __next__ that does.  The NULL used to be stored as the
-    ; argument sequence and its ob_type read a few lines below, which is a
-    ; dereference of address zero -- `copy.deepcopy(list[T] | int)` reaches it,
-    ; and that is two of CPython's test modules.
-    ;
-    ; func and the NULL under it are still on the value stack; the unwinder
-    ; releases them with the rest of the frame, which is why r13 is
+    ; Materializing the iterable raised (e.g. from __iter__, __next__, or a
+    ; generator).  Release CFX_ARGS and unwind; func and the NULL under it
+    ; remain on the value stack for the unwinder to release, so r13 is
     ; republished rather than adjusted here.
     mov rdi, [rbp - CFX_ARGS]
     call obj_decref

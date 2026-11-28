@@ -88,7 +88,7 @@ DEF_FUNC fileobj_new, 8            ; 3 pushes, so rsp is 16-aligned
 END_FUNC fileobj_new
 
 ;; ============================================================================
-;; fileobj_dealloc(PyObject *self)
+;; fileobj_dealloc(rdi = PyFileObject*) -> void
 ;; ============================================================================
 DEF_FUNC_LOCAL fileobj_dealloc, 8            ; 1 push, so rsp is 16-aligned
     push rbx
@@ -259,9 +259,8 @@ END_FUNC fileobj_write_all
 ;; ============================================================================
 ;; fileobj_emit(rdi = self, rsi = data, rdx = length) -> rax = 0, or -errno
 ;;
-;; The result used to be whatever sys_write left behind and every caller threw
-;; it away, so a write that FAILED was indistinguishable from one that worked:
-;; `apython x.py | head` exited 0 with the tail of its output gone.
+;; Returns 0 on success or -errno on write failure so callers detect errors
+;; such as EPIPE.
 ;;
 ;; One write, or a buffered one.  Anything longer than the buffer goes
 ;; straight out behind whatever is already waiting, which keeps the order
@@ -481,6 +480,10 @@ global stdout_flush_errno
 stdout_flush_errno: resq 1
 section .text
 
+;; ============================================================================
+;; fileobj_flush_std() -> rax = 0 or negative errno
+;; Drain buffered sys.stdout and record the first failure in stdout_flush_errno.
+;; ============================================================================
 global fileobj_flush_std
 DEF_FUNC fileobj_flush_std
     extern sys_stdout_obj
@@ -589,6 +592,9 @@ DEF_FUNC fileobj_fd_isatty, IAT_FRAME
     ret
 END_FUNC fileobj_fd_isatty
 
+;; ============================================================================
+;; fileobj_isatty(rdi = args, rsi = nargs) -> rax = Value (bool)
+;; ============================================================================
 DEF_FUNC fileobj_isatty, IAT_FRAME
     mov rax, [rdi]              ; self
     mov rdi, [rax + PyFileObject.file_fd]
@@ -713,7 +719,8 @@ DEF_FUNC fileobj_check_open
     ret
 END_FUNC fileobj_check_open
 
-; fileobj_close_method(PyObject **args, int64_t nargs) -> rax = Value
+;; ============================================================================
+;; fileobj_close_method(rdi = args, rsi = nargs) -> rax = Value (None)
 ;; ============================================================================
 DEF_FUNC fileobj_close_method, 8            ; 1 push, so rsp is 16-aligned
     push rbx
@@ -895,9 +902,8 @@ DEF_FUNC fileobj_writelines, FWL_FRAME
     ERR_M1 .fwl_raised
     mov [rbp - FWL_SELF], rbx
     mov rdi, [rdi + 8]          ; the iterable
-    ; get_iterator_opt still takes the old (payload, tag) pair, so a Value has
-    ; to be taken apart first: handed one whole with a hardcoded TAG_PTR, it
-    ; read ob_type off the number in `writelines(42)`.
+    ; get_iterator_opt takes an unpacked (payload, tag) pair; unpack the Value
+    ; so non-pointer immediates (e.g. writelines(42)) are rejected cleanly.
     V_UNPACK rdi, rsi
     extern get_iterator_opt
     call get_iterator_opt

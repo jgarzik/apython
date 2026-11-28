@@ -329,6 +329,7 @@ LS_KEY     equ 56     ; the key callable, or 0
 LS_REV     equ 64     ; reverse=
 LS_EXC     equ 72     ; current_exception on entry
 LS_NK      equ 80     ; keys computed so far; the error path DECREFs them
+;; list_method_sort(rdi = args, rsi = nargs) -> rax = None Value, or 0 on error
 ;; The MergeState sits at the top of the frame, so that adding a scalar slot
 ;; above cannot silently overlap it.
 ;; Fails: 0
@@ -344,17 +345,13 @@ DEF_FUNC list_method_sort, LS_FRAME
     push r14
     push r15
 
-    ; Both "did the sort raise" tests below used to read current_exception and
-    ; compare it against zero.  That global is also the exception *being
-    ; handled*, so inside any `except` block an ordinary L.sort() reported
-    ; failure -- invisible until sorted() stopped discarding this function's
-    ; return value.
+    ; Save and clear current_exception across the sort so an active `except`
+    ; block's handled exception is not mistaken for a sort failure.
     DUNDER_EXC_SAVE [rbp - LS_EXC]
 
     ; sort() takes no positional argument beyond self; only the keywords key
-    ; and reverse.  nargs was never compared against anything, so
-    ; l.sort(42, 42) was accepted.  The check has to be here rather than in
-    ; add_method_to_dict_checked, which counts keyword values in nargs and
+    ; and reverse.  Check here rather than in add_method_to_dict_checked, which
+    ; counts keyword values in nargs and
     ; would therefore reject l.sort(key=f).
     mov rax, rsi                ; nargs, self included
     mov rcx, [gs:ThreadState.kw_names_pending]
@@ -423,9 +420,8 @@ DEF_FUNC list_method_sort, LS_FRAME
     test r10d, r10d
     jnz .ls_kw_not_reverse
 
-    ; reverse= is any object, and its truth is obj_is_true's answer.  The test
-    ; that used to be here compared the Value against bool_true, so
-    ; `reverse=[1]` sorted forwards and `reverse=1.5` did too.
+    ; reverse= accepts any object, evaluated for truthiness via obj_is_true
+    ; rather than checking only for exact bool_true.
     push rax
     push rcx
     push r8
@@ -526,11 +522,9 @@ DEF_FUNC list_method_sort, LS_FRAME
     mov rdi, [rax + r15*8]
     sub rsp, 16                    ; one Value; 16 keeps rsp aligned
     mov [rsp], rdi                 ; args[0] = item
-    ; The key, through obj_call_n: it takes a function, a builtin, a type or
-    ; an instance with a __call__, and refuses anything else BY NAME.  The
-    ; three-way tp_call dance that used to be here read a non-pointer key's
-    ; Value as a type pointer -- `sorted([1, 2], key=0)` -- and called
-    ; through a NULL tp_call for a type that has none.
+    ; Call the key through obj_call_n: it handles functions, builtins, types
+    ; and callable instances, and rejects non-callables (including immediate
+    ; values or types without tp_call) with a proper TypeError.
     mov rdi, [rbp - LS_KEY]
     mov rsi, rsp                   ; args ptr -> &[item]
     mov edx, 1                     ; nargs = 1
@@ -960,11 +954,8 @@ DEF_FUNC list_method_copy, 8            ; 3 pushes, so rsp is 16-aligned
     push r12
     push r13
 
-    ; list_copy, in src/pyo/list.asm, is one ap_memcpy and one INCREF loop.
-    ; This used to be list_new plus a `call list_append` per element, with a
-    ; push and a pop around each call -- two implementations of a shallow
-    ; copy, and the method used the slow one.  list_append was 34.7% of a
-    ; .copy() loop.
+    ; Delegate to list_copy (src/pyo/list.asm), which performs one ap_memcpy
+    ; and one INCREF loop instead of appending element by element.
     mov rdi, [rdi]          ; self
     extern list_copy
     call list_copy
@@ -996,6 +987,7 @@ extern tuple_concat
 extern tuple_repeat
 
 
+;; list_dunder_getitem(rdi = args, rsi = nargs) -> rax = item Value, or 0 on error
 DEF_FUNC_BARE list_dunder_getitem
     REQUIRE_SELF_BARE list_type, "__getitem__"
     mov rax, [rdi]          ; self
@@ -1005,7 +997,7 @@ DEF_FUNC_BARE list_dunder_getitem
 END_FUNC list_dunder_getitem
 
 ;; ============================================================================
-;; list.__setitem__(self, key, value) → calls list_ass_subscript
+;; list_dunder_setitem(rdi = args, rsi = nargs) -> rax = None Value, or 0 on error
 ;; ============================================================================
 extern list_ass_subscript
 DEF_FUNC list_dunder_setitem
@@ -1027,7 +1019,7 @@ DEF_FUNC list_dunder_setitem
 END_FUNC list_dunder_setitem
 
 ;; ============================================================================
-;; list.__delitem__(self, key) → calls list_ass_subscript with NULL value
+;; list_dunder_delitem(rdi = args, rsi = nargs) -> rax = None Value, or 0 on error
 ;; ============================================================================
 DEF_FUNC list_dunder_delitem
     REQUIRE_SELF list_type, "__delitem__"
@@ -1049,7 +1041,7 @@ DEF_FUNC list_dunder_delitem
 END_FUNC list_dunder_delitem
 
 ;; ============================================================================
-;; list.__contains__(self, item) → calls list_contains
+;; list_dunder_contains(rdi = args, rsi = nargs) -> rax = bool Value, or 0 on error
 ;; ============================================================================
 extern list_contains
 DEF_FUNC list_dunder_contains
@@ -1081,7 +1073,7 @@ DEF_FUNC list_dunder_contains
 END_FUNC list_dunder_contains
 
 ;; ============================================================================
-;; list.__len__(self) → returns SmallInt length
+;; list_dunder_len(rdi = args, rsi = nargs) -> rax = int Value, or 0 on error
 ;; ============================================================================
 DEF_FUNC list_dunder_len
     REQUIRE_SELF list_type, "__len__"
@@ -1095,7 +1087,7 @@ DEF_FUNC list_dunder_len
 END_FUNC list_dunder_len
 
 ;; ============================================================================
-;; list.__iadd__(self, other) → calls list_inplace_concat
+;; list_dunder_iadd(rdi = args, rsi = nargs) -> rax = self Value, or 0 on error
 ;; ============================================================================
 extern list_inplace_concat
 DEF_FUNC_BARE list_dunder_iadd
@@ -1283,8 +1275,8 @@ DEF_FUNC list_dunder_init, LDI_FRAME
     mov rdi, rbx            ; args ptr (already has self + iterable)
     mov esi, 2                      ; nargs = 2
     call list_method_extend
-    ; An iterable that raised part-way is the answer; this used to hand back
-    ; None over it and leave the exception for whatever ran next.
+    ; Propagate any exception raised while iterating args[1] instead of
+    ; returning None over it.
     ERR_NULL .ldi_fail
 
 .ldi_done:
@@ -1374,11 +1366,9 @@ DEF_FUNC list_method_extend, LE_FRAME
     ; Generic iterable path
     jmp .extend_generic
 
-    ; A list and a tuple are the same shape here -- a contiguous Value array
-    ; and a size -- so both go to list_extend_from_array, which grows once
-    ; and copies once.  Each used to call list_append per element, and
-    ; l.extend(l) is why that helper handles a source that is the
-    ; destination's own array.
+    ; A list and a tuple share the same shape -- a contiguous Value array and
+    ; a size -- so both use list_extend_from_array, which grows once, copies
+    ; once, and handles self-extension (l.extend(l)).
 .extend_list:
     mov rdi, [rbp - LE_SELF]
     mov rsi, r12

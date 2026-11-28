@@ -1,17 +1,10 @@
-; modtable.asm - the built-in modules, in one place
+; table.asm - the built-in modules, in one place
 ;
-; A module compiled into the interpreter rather than found on sys.path.  Two
-; things need this list and each used to carry its own copy: import_init, which
-; registers every module in sys.modules, and sys.builtin_module_names, which
-; os.py reads to decide which platform module to import.
-;
-; They disagreed.  import_init wired six modules through six byte-identical
-; blocks; sys.builtin_module_names was a hand-written array that had never
-; grown `asyncio` or `errno`, so `'errno' in sys.builtin_module_names` was
-; False for a module that was right there in sys.modules.  os.py's own gate is
-; `if 'posix' in sys.builtin_module_names`, so a stale list is not cosmetic:
-; the platform module can exist and os.py will still say "no os specific
-; module found".
+; Single source of truth for modules compiled into the interpreter rather than
+; found on sys.path, shared by import_init (which populates sys.modules) and
+; sys.builtin_module_names (which os.py gates on via
+; `if 'posix' in sys.builtin_module_names`).  Keeping both in one table ensures
+; they stay in sync.
 ;
 ; A create_fn of 0 means import_init registers that module some other way --
 ; sys builds itself, and builtins wraps a dict that already exists -- but the
@@ -125,10 +118,8 @@ builtin_module_table:
     dq bm_n_unicodedata, unicodedata_module_create
 bmt_end:
 
-; The row count, computed rather than declared.  It used to be a hand-kept
-; equ in object.inc, and adding `math` without touching it truncated the
-; table one row short: `time` fell off the end, so `import time` failed and
-; sys.builtin_module_names did not list it.  Nothing to keep in step now.
+; Computed from the table size so adding or removing a row updates the count
+; automatically.
 align 8
 global builtin_module_count
 builtin_module_count:

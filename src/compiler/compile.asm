@@ -177,7 +177,7 @@ END_FUNC comp_src_normalize
 
 ;; ============================================================================
 ;; comp_init(Comp *c, const char *src, int64_t len, PyStrObject *filename,
-;;           int mode)
+;;           int mode) -> nothing
 ;; The filename reference is borrowed; the caller outlives the compilation.
 ;; ============================================================================
 DEF_FUNC comp_init, CI_FRAME
@@ -286,7 +286,7 @@ DEF_FUNC comp_init, CI_FRAME
 END_FUNC comp_init
 
 ;; ============================================================================
-;; comp_free(Comp *c)
+;; comp_free(rdi = Comp *c) -> nothing
 ;; Releases everything a compilation allocated, on the success and failure
 ;; paths alike.  comp.objs is the only refcounted holding, which is exactly why
 ;; every PyObject the front end builds is put there.
@@ -353,13 +353,11 @@ END_FUNC comp_free
 ;; ============================================================================
 ;; comp_intern(const char *s, int64_t len) -> rax = owned PyStrObject*
 ;;
-;; Every identifier and string LITERAL the front end builds goes through here
-;; -- which was not true until 2026-09-06: `par_string_atom` called
-;; str_new_heap directly, so a table this never reached could not share a
-;; constant with anything.  It is a single entry point on purpose: a PyStrObject carries two lengths -- ob_size
-;; in bytes and ob_length in code points -- and a constructor that set only the
-;; first would give non-ASCII identifiers and literals a silently wrong len().
-;; str_new_heap sets both.
+;; Every identifier and string LITERAL the front end builds goes through here.
+;; Keeping a single entry point ensures constants can be shared and that every
+;; PyStrObject has both lengths populated via str_new_heap -- ob_size in bytes
+;; and ob_length in code points -- so non-ASCII identifiers and literals get
+;; the right len().
 ;;
 ;; It also dedups, through the process-wide intern table -- but only for a
 ;; string that LOOKS LIKE AN IDENTIFIER, every byte [A-Za-z0-9_].  That is
@@ -502,7 +500,7 @@ DEF_FUNC comp_name_obj, CNO_FRAME
 END_FUNC comp_name_obj
 
 ;; ============================================================================
-;; comp_set_pending(Comp *c)
+;; comp_set_pending(rdi = Comp *c) -> nothing
 ;;
 ;; Turn the recorded error into a real exception object and make it the pending
 ;; one -- WITHOUT unwinding.  raise_exception would tail-jump into
@@ -1258,6 +1256,7 @@ END_FUNC compile_source_ex
 
 ;; ============================================================================
 ;; cs_unit_setup(CompUnit *u, PyStrObject *filename, const char *name)
+;;   -> nothing
 ;; Wraps cg_unit_init, interning the code object's name.  The unit borrows the
 ;; filename from the caller and owns the name it makes here.
 ;; ============================================================================
@@ -1279,7 +1278,7 @@ DEF_FUNC cs_unit_setup, 16      ; + 2 pushes = 32
 END_FUNC cs_unit_setup
 
 ;; ============================================================================
-;; cs_return_none(CompUnit *u, uint32_t root)
+;; cs_return_none(rdi = CompUnit *u, esi = uint32_t root) -> nothing
 ;; The implicit `return None` every module body ends with.
 ;; ============================================================================
 DEF_FUNC cs_return_none, 8
@@ -1473,10 +1472,9 @@ END_FUNC comp_mangle_name
 ;;
 ;; CompUnit.consts holds BORROWED references and asm_tuple_from_values takes
 ;; its own when it builds co_consts, so an owned object built for one constant
-;; and handed to cg_const is simply leaked.  Handing it to the object arena
-;; first is what gives it an owner -- comp_free releases the arena however the
-;; compilation ended, which also covers the error paths that used to abandon
-;; it.  Takes ownership of v.
+;; and handed to cg_const would leak without an owner.  Handing it to the
+;; object arena first gives it one: comp_free releases the arena however
+;; compilation ends, including error paths.  Takes ownership of v.
 ;; ============================================================================
 DEF_FUNC comp_keep, 16
     push rbx
@@ -1928,9 +1926,8 @@ END_FUNC src_read_file
 ;; path_is_pyc(const char *path) -> eax = 1 when it is marshalled bytecode
 ;;
 ;; CPython's maybe_pyc_file: a ".pyc" name, or a file that opens with the
-;; 3.12 magic number.  Anything else is source, whatever it is called -- a
-;; script with no extension, like the bin/pip a venv installs, used to be
-;; read as a .pyc and refused for its magic number.
+;; 3.12 magic number.  Anything else is treated as source regardless of
+;; filename, including extensionless scripts like a venv's bin/pip.
 ;; ============================================================================
 PIP_PATH  equ 8
 PIP_FD    equ 16
@@ -2498,6 +2495,9 @@ PYCF_ONLY_AST equ 0x400
 PYCF_TYPE_COMMENTS equ 0x1000
 section .text
 
+;; ============================================================================
+;; co_ast_builder() -> rax = borrowed _ast._from_raw callable, or 0 on error
+;; ============================================================================
 CAB_KEY   equ 8             ; the name being looked up
 CAB_MOD   equ 16            ; the _ast module, while its dict is read
 CAB_FRAME equ 16            ; + 0 pushes = 16

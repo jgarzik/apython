@@ -1,9 +1,6 @@
 ; builtins_pow.asm - pow(), and the modular exponentiation GMP does for it
 ;
-; Split out of builtins_num.asm, which was over the 100k cap that
-; src/compiler/lint.py holds hand-written files to.  This is a seam the file
-; already had: pow's three-argument form is a self-contained piece of GMP, and
-; nothing else in the file reaches its helpers.
+; Implements pow(), including three-argument modular exponentiation via GMP.
 
 %include "macros.inc"
 %include "object.inc"
@@ -138,13 +135,8 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     mov r8d, [rbp - POW_ETAG]
     jmp .pow_two_int
 .pow_reload_float:
-    ; Not two integers.  Everything else goes through obj_binary_op, the same
-    ; protocol `base ** exp` uses, so pow() answers whatever the operator
-    ; answers -- for float subclasses, for complex, and for any class with
-    ; __pow__.  The hand-rolled float path that used to be here tested
-    ; `ob_type == float_type` exactly and knew nothing of complex, so
-    ; pow(F(2.0), 2) raised where F(2.0) ** 2 worked, and pow(1+2j, 2) raised
-    ; where (1+2j) ** 2 worked.
+    ; Not two integers: dispatch through obj_binary_op (the same protocol as
+    ; `base ** exp`), covering float subclasses, complex, and user __pow__.
     mov rdi, r12
     mov esi, [rbp - POW_BTAG]
     V_PACK rdi, rsi
@@ -192,18 +184,10 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     V_PACK rax, rdx             ; builtins return one Value
     ret
 
-; The hand-rolled float path that used to live here is gone with it: one
-; implementation of `**` rather than two that disagreed about what a float is.
-
 .pow_three:
-    ; pow(base, exp, mod) -- modular exponentiation, in GMP.
-    ;
-    ; It used to be an int64 square-and-multiply, so every operand had to be
-    ; an immediate: pow(2, 10**20, 7) and pow(10**30, 3, 10**7) were both
-    ; "pow() arguments must be numeric".  It also rejected a negative
-    ; exponent outright, where CPython since 3.8 answers the modular
-    ; INVERSE, and it tested the exponent's sign before the modulus, so
-    ; pow(2, -1, 0) named the wrong argument.
+    ; pow(base, exp, mod) -- modular exponentiation in GMP.
+    ; Supports arbitrary-precision operands and negative exponents (modular
+    ; inverse, Python 3.8+), checking for a zero modulus first.
     extern int_unwrap
     mov r13, rdi                ; args array
     mov rdi, [r13]

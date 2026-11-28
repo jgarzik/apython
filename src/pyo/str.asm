@@ -243,7 +243,7 @@ DEF_FUNC str_count_codepoints
 END_FUNC str_count_codepoints
 
 ;; ============================================================================
-;; str_set_length(rdi = PyStrObject*) -- fill ob_length from the bytes.
+;; str_set_length(rdi = PyStrObject*) -> rax = self (fill ob_length from bytes)
 ;; ============================================================================
 DEF_FUNC str_set_length, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
@@ -435,10 +435,8 @@ END_FUNC str_cp_offset
 ;;   -> eax = 1 when the window is usable, 0 when nothing can match in it
 ;; Fails: -1
 ;;
-;; The optional start/end arguments shared by find, rfind, index, rindex and
-;; count, resolved once.  Every one of those methods used to ignore them
-;; outright -- "abcabc".find("b", 3) was 1 -- because each read args[0] and
-;; args[1] and stopped.
+;; Resolves the optional start/end window arguments shared by find, rfind,
+;; index, rindex, and count.
 ;;
 ;; They are *code point* indices and clamp like a slice: negative counts from
 ;; the end, end is capped at the length, and a start past the end matches
@@ -860,10 +858,8 @@ DEF_FUNC codec_via_python, CVP_FRAME
 END_FUNC codec_via_python
 
 ;; ============================================================================
-;; codec_unknown_encoding(rdi = the encoding str, or 0) -- sets the LookupError
-;; CPython raises, naming the encoding AS WRITTEN.  codec_id normalises before
-;; it compares, and reporting the normalised form said "utf_16" for a lookup
-;; of "utf-16".
+;; codec_unknown_encoding(rdi = encoding str or 0) -> void (sets LookupError)
+;; Sets the LookupError CPython raises, naming the encoding AS WRITTEN.
 ;; ============================================================================
 CUE_MSG   equ 264
 CUE_FRAME equ 280            ; + 1 push = 288, 16-aligned
@@ -895,12 +891,9 @@ END_FUNC codec_unknown_encoding
 ;; codec_id(rdi = encoding str, or 0 for the default) -> eax
 ;;   0 = utf-8, 1 = ascii, 2 = latin-1, -1 = something else
 ;;
-;; The three codecs the interpreter can do itself.  Anything else is the
-;; registry's business: codec_via_python hands the whole call to
-;; `_codecs.encode` / `_codecs.decode`, which is where the search functions,
-;; the cache and the error handlers all live.  This used to raise LookupError
-;; here instead, so a name the registry would have found was refused before
-;; anyone asked it.
+;; The three codecs handled natively.  Anything else returns -1 so callers
+;; fall through to codec_via_python (`_codecs.encode` / `_codecs.decode`),
+;; which consults the codec registry, cache, and error handlers.
 ;; ============================================================================
 CI_BUF   equ 48
 CI_MSG   equ 240            ; the "unknown encoding: x" message, built in place
@@ -1226,28 +1219,20 @@ END_FUNC str_new_slice
 ;; ============================================================================
 ;; str_char_table -- the 256 one-character latin-1 strings, as real objects
 ;;
-;; There is no interning and no small-string cache, so every `s[i]` and every
-;; step of `for ch in s` used to allocate a fresh object, copy one character
-;; into it, and count its code points.  These are the same 256 objects every
-;; time, so they are built once, at assembly time, and handed out.
+;; Pre-built singletons for all 256 latin-1 code points (matching CPython's
+;; LATIN1(ch) cache) so `s[i]` and `for ch in s` return a static object
+;; without allocating or recounting code points.  Entries above 127 hold
+;; their two-byte UTF-8 encoding (ob_size = 2, ob_length = 1) and are
+;; indexed by code point.
 ;;
-;; latin-1 rather than ASCII, which is the range CPython's own LATIN1(ch)
-;; singletons cover.  Entries above 127 hold TWO bytes -- their UTF-8 encoding
-;; -- so ob_size is 2 where ob_length is 1, and they are indexed by code point
-;; and not by byte.
+;; Each entry is immortal (ob_ref_local = 0xFFFFFFFF, ob_ref_shared = 0,
+;; ob_tid = 0), so ordinary INCREF/DECREF leaves it untouched and it is
+;; permanently excluded from in-place string append.  `ob_hash` starts at -1
+;; and caches the hash on first use.
 ;;
-;; They are immortal: the refcount starts at 0x7fffffffffffffff, the same value
-;; the True/False/None singletons use, so ordinary INCREF/DECREF traffic can
-;; neither free them nor be special-cased at the call sites.  `ob_hash` starts
-;; at -1 and fills in the first time one is hashed, which is a cache the whole
-;; process then shares.
-;;
-;; An immortal refcount also puts them permanently out of reach of the in-place
-;; append in opcodes/arith_spec.asm, which requires a refcount of exactly 2.
-;;
-;; 56 bytes apiece: the 40-byte header, the one byte, and enough padding to
-;; keep the stride 8-aligned and to give the word-at-a-time readers their
-;; 8 bytes past the end.
+;; 64 bytes apiece (STR_CHAR_STRIDE): the 48-byte PyStrObject header plus
+;; 16 bytes for the 1- or 2-byte UTF-8 payload, NUL terminator, and padding
+;; for 8-byte alignment and word-at-a-time readers.
 ;; ============================================================================
 STR_CHAR_STRIDE equ 64
 
@@ -1335,7 +1320,7 @@ DEF_FUNC_BARE str_new
 END_FUNC str_new
 
 ;; ============================================================================
-;; str_dealloc(PyObject *self)
+;; str_dealloc(rdi = PyObject *self) -> void
 ;; ============================================================================
 DEF_FUNC_BARE str_dealloc
     ; String data is inline, just free the object
@@ -1429,11 +1414,9 @@ DEF_FUNC str_repr, 8            ; 3 pushes, so rsp is 16-aligned
     jmp .sr_loop
 
 .sr_wide:
-    ; Above ASCII, repr escapes exactly what is not printable -- CPython's
-    ; rule, and the reason a non-breaking space comes back as an escape and an
-    ; accented letter does not.  Every non-ASCII byte used to be copied
-    ; through, so repr() of a string with a soft hyphen or a combining mark in
-    ; it put the character itself in the output, invisibly.
+    ; Above ASCII, repr escapes any non-printable code point (matching CPython:
+    ; e.g. non-breaking space, soft hyphen, and combining marks are escaped,
+    ; while printable accented letters pass through).
     push rcx
     push rsi
     push rdi
@@ -1546,9 +1529,8 @@ DEF_FUNC str_repr, 8            ; 3 pushes, so rsp is 16-aligned
     jmp .sr_loop
 
 .sr_esc_hex:
-    ; \xNN, for a control character with no letter escape of its own.  These
-    ; used to be copied through raw, so repr("\x00") emitted an actual NUL --
-    ; unreadable, and not something eval() could read back.
+    ; \xNN for control characters without a named escape (so repr("\x00")
+    ; emits a readable, eval()-safe escape rather than a raw NUL).
     mov byte [rdi], 0x5c
     mov byte [rdi + 1], 'x'
     lea r8, [rel sr_hexdigits]
@@ -1964,10 +1946,9 @@ DEF_FUNC str_compare
     je .identical
 
     ; --- Compare over the byte lengths, NOT as C strings ---
-    ; These are counted strings and a NUL is an ordinary byte, so `ap_strcmp`
-    ; was wrong here: "a\0b" == "a\0c" answered True and "a\0b" < "a\0c"
-    ; answered False.  str_contains was moved off ap_strstr for exactly this
-    ; reason; this was the half that was missed.
+    ; These are counted strings and embedded NUL is an ordinary byte, so
+    ; compare with ap_memcmp over byte lengths rather than NUL-terminated
+    ; ap_strcmp (so "a\0b" != "a\0c" and "a\0b" < "a\0c").
     ;
     ; Byte order is also the right ORDER: UTF-8 is constructed so that
     ; comparing encoded bytes lexicographically gives the same answer as
@@ -2055,12 +2036,9 @@ DEF_FUNC str_compare
 .not_string:
     ; Right operand is not a string: DECLINE, for every op.
     ;
-    ; EQ used to answer False here and NE True, which is the right final
-    ; answer but not this slot's to give -- declining is what lets the
-    ; protocol ask the OTHER operand, and it only falls back to identity
-    ; when that declines too.  `'a' == S()` for a class defining __eq__ was
-    ; False where CPython calls S.__eq__, and by name str.__eq__('a', 1) was
-    ; False where CPython says NotImplemented.
+    ; Declining (NotImplemented) for EQ/NE as well lets the protocol try the
+    ; other operand's __eq__/__ne__ before falling back to identity, and makes
+    ; str.__eq__('a', 1) return NotImplemented as in CPython.
     RET_NULL
     pop r12
     pop rbx
@@ -2117,10 +2095,8 @@ DEF_FUNC str_getitem, 8            ; 3 pushes, so rsp is 16-aligned
     test r12, r12
     jl .index_error
 
-    ; Where the code point starts, and how many bytes it occupies.
-    ; One walk.  This used to call str_cp_offset twice, for i and for i+1,
-    ; and each call walks from byte zero -- so indexing a non-ASCII string in
-    ; a loop was quadratic with the walk done twice over.
+    ; Single walk from byte zero to find the code point's start offset, then
+    ; derive its UTF-8 byte width from the leading byte.
     mov rdi, rbx
     mov rsi, r12
     call str_cp_offset
@@ -2496,7 +2472,7 @@ DEF_FUNC str_iter_next, 8            ; 1 pushes, so rsp is 16-aligned
     ret
 END_FUNC str_iter_next
 
-;; str_iter_dealloc(PyObject *self)
+;; str_iter_dealloc(rdi = PyObject *self) -> void
 ;; ============================================================================
 DEF_FUNC str_iter_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx

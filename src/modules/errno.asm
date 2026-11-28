@@ -1,4 +1,4 @@
-; errnomod.asm - the errno module
+; errno.asm - the errno module
 ;
 ; Name-to-number for every errno the platform defines, plus errno.errorcode,
 ; the inverse mapping.  These are frozen Linux x86-64 kernel ABI constants, so

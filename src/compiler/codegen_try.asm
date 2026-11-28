@@ -6,8 +6,7 @@
 ; stamp, which is why the block stack records it.
 ;
 ; CG_ESTAR_MARK is written by the except* codegen and compared by the try
-; codegen.  It used to be declared once in each of two files; the two copies
-; drifting apart would have been a silent except* miscompile.
+; codegen; keeping both in this file ensures they share the single definition.
 
 %include "macros.inc"
 %include "object.inc"
@@ -78,9 +77,9 @@ CT2_FRAME equ 104          ; + 3 pushes = 128
 section .text
 
 ;; ============================================================================
-;; cg_finally_push(CompUnit *u, uint32_t block) / cg_finally_pop(CompUnit *u)
-;; The stack of finally bodies a `return`, `break` or `continue` has to run on
-;; its way out.
+;; cg_finally_push(rdi = CompUnit *u, esi = uint32_t block) -> nothing
+;; Push onto the stack of finally bodies a `return`, `break` or `continue` has
+;; to run on its way out.
 ;; ============================================================================
 DEF_FUNC cg_finally_push, 16
     ; Each entry also carries the handler that was current when the block was
@@ -105,13 +104,17 @@ DEF_FUNC cg_finally_push, 16
     ret
 END_FUNC cg_finally_push
 
+;; ============================================================================
+;; cg_finally_pop(rdi = CompUnit *u) -> nothing
+;; Pop the top entry from u->finallys.
+;; ============================================================================
 DEF_FUNC_BARE cg_finally_pop
     dec qword [rdi + CompUnit.finallys + Buf.len]
     ret
 END_FUNC cg_finally_pop
 
 ;; ============================================================================
-;; cg_finally_push_here(CompUnit *u, uint32_t block)
+;; cg_finally_push_here(rdi = CompUnit *u, esi = uint32_t block) -> nothing
 ;; As cg_finally_push, but stamps the entry with the handler that is current
 ;; *now* rather than with its parent.
 ;;
@@ -675,7 +678,7 @@ DEF_FUNC cg_s_try, CT2_FRAME
 END_FUNC cg_s_try
 
 ;; ============================================================================
-;; cg_exc_cleanup(Comp *c, CompUnit *u, uint64_t label, int line)
+;; cg_exc_cleanup(Comp *c, CompUnit *u, uint64_t label, int line) -> eax = 1
 ;; The three instructions every protected handler falls back to: restore the
 ;; previous exception state and re-raise.
 ;; ============================================================================
@@ -821,6 +824,7 @@ END_FUNC cg_except_clauses
 
 ;; ============================================================================
 ;; cg_one_except(Comp *c, CompUnit *u, uint32_t handler, uint64_t end)
+;;   -> eax = 1 ok, 0 error
 ;;
 ;; `except E as e` binds e for the clause and then deletes it, because Python
 ;; does not let the name outlive the handler -- and the deletion has to happen
@@ -996,6 +1000,7 @@ END_FUNC cg_one_except
 
 ;; ============================================================================
 ;; cg_clear_exc_name(Comp *c, CompUnit *u, uint32_t nameobj, int line)
+;;   -> eax = 1 ok, 0 error
 ;; `e = None; del e`, which is what Python does at the end of an except clause.
 ;; ============================================================================
 CE2_NAME  equ 24
@@ -1382,6 +1387,7 @@ END_FUNC cg_with_item
 
 ;; ============================================================================
 ;; cg_call_exit_none(Comp *c, CompUnit *u, int line, int is_async)
+;;   -> eax = 1 ok, 0 error
 ;; __exit__(None, None, None) on the normal path.  CALL's oparg is 2 because
 ;; the first None sits in the slot a bound method's self would occupy.  An
 ;; async manager's __aexit__ returns an awaitable, so the result is driven to
@@ -1818,6 +1824,7 @@ END_FUNC cg_one_star_except
 
 ;; ============================================================================
 ;; cg_clear_star_name(Comp *c, CompUnit *u, uint32_t nameobj, int line)
+;;   -> eax = 1 ok, 0 error
 ;; The name unbinding, skipped when the clause did not bind one.
 ;; ============================================================================
 DEF_FUNC_BARE cg_clear_star_name

@@ -1,12 +1,12 @@
 ; slice.asm - Slice type implementation
 ;
 ; PySliceObject layout (from object.inc):
-;   +0  ob_refcnt (8 bytes)
-;   +8  ob_type   (8 bytes)
-;   +16 start     (8 bytes: PyObject*)
-;   +24 stop      (8 bytes: PyObject*)
-;   +32 step      (8 bytes: PyObject*)
-;   Total: 40 bytes
+;   +0  ob_ref_local (4), ob_ref_shared (4), ob_tid (4), ob_mutex (4)
+;   +16 ob_type      (8 bytes)
+;   +24 start        (8 bytes: Value)
+;   +32 stop         (8 bytes: Value)
+;   +40 step         (8 bytes: Value)
+;   Total: 48 bytes
 
 %include "macros.inc"
 %include "object.inc"
@@ -69,7 +69,7 @@ DEF_FUNC slice_new, 8            ; 5 pushes, so rsp is 16-aligned
 
 .fill_fields:
     pop r9                  ; step_tag
-    ; ob_refcnt=1, ob_type set by gc_alloc (or still set from pool)
+    ; ob_ref_local=1, ob_type set by gc_alloc (or still set from pool)
     push rax
 
     ; INCREF each while its tag is still around, then pack into a Value
@@ -99,7 +99,7 @@ DEF_FUNC slice_new, 8            ; 5 pushes, so rsp is 16-aligned
 END_FUNC slice_new
 
 ;; ============================================================================
-;; slice_dealloc(PySliceObject *self)
+;; slice_dealloc(rdi = PySliceObject *self) -> void
 ;; ============================================================================
 SLICE_POOL_MAX equ 16
 
@@ -168,11 +168,9 @@ END_FUNC slice_pool_drain
 ;; ============================================================================
 ;; slice_richcompare(rdi = left Value, rsi = right Value, edx = op) -> Value
 ;;
-;; CPython compares two slices as the tuple (start, stop, step), so
-;; slice(1) < slice(2) is True.  slice_type.tp_richcompare was 0, which sent
-;; every comparison to op_compare_op's identity path: ordering was a
-;; TypeError, and equality was identity, so slice(1,2,3) == slice(1,2,3) was
-;; False as well -- the old bug list recorded that half as working.
+;; Compares two slices lexicographically as the tuple (start, stop, step),
+;; matching CPython for both equality and ordering (e.g. slice(1) < slice(2)
+;; is True and slice(1,2,3) == slice(1,2,3) is True).
 ;;
 ;; A NULL Value declines, the way every other tp_richcompare here does.
 ;; ============================================================================
@@ -451,11 +449,10 @@ section .text
 ;; The plain entry point is for the immutable sequences and for
 ;; slice.indices(n), where the length is a number and cannot change.
 ;;
-;; A caller that took the `_live` form must also RE-READ its data pointer
-;; afterwards: a list that shrank has been reallocated, and the pointer it
-;; held is the old one.  CPython's issue #27863 is this same shape, and
-;; `e[0:10:X()] = []` with an X whose __index__ empties e is the test that
-;; found it here.
+;; A caller that uses the `_live` form must also RE-READ its data pointer
+;; afterwards: a list that shrank may have been reallocated, leaving any
+;; earlier pointer stale (cf. CPython issue #27863, e.g. `e[0:10:X()] = []`
+;; where X.__index__ empties e).
 ;; ============================================================================
 SLI_LENP  equ 8             ; the live length pointer, or 0
 SLI_SNONE equ 16            ; start was None
@@ -805,9 +802,9 @@ DEF_SLICE_GETTER stop
 DEF_SLICE_GETTER step
 
 ;; ============================================================================
-;; slice_type_call(self, args, nargs) -> (rax, edx) fat value
+;; slice_type_call(self, args, nargs) -> (rax, edx)
 ;; slice(stop), slice(start, stop), slice(start, stop, step)
-;; rdi = self (slice_type), rsi = args (16-byte fat slots), rdx = nargs
+;; rdi = self (slice_type), rsi = args (8-byte Values), rdx = nargs
 ;; Fails: 0
 ;; ============================================================================
 DEF_FUNC slice_type_call, 8            ; 1 push, so rsp is 16-aligned
@@ -928,13 +925,13 @@ slice_type:
 section .text
 
 ;; ============================================================================
-;; GC traverse and clear.  These lived in gc.asm, which left the collector
-;; holding the reference graph of every type in the system; a type's own
-;; file is the only place that knows which of its fields are owned.
+;; GC traverse and clear: kept beside the type definition since only this
+;; file knows which slice fields hold owned references.
 ;; ============================================================================
 
 ;; ============================================================================
 ;; ---- slice_traverse / slice_clear ----
+;; slice_traverse(rdi = PySliceObject *self, r14 = visit) -> void
 ;; ============================================================================
 DEF_FUNC slice_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
@@ -952,6 +949,7 @@ DEF_FUNC slice_traverse, 8        ; rsp 16-aligned at the call the macros below 
     ret
 END_FUNC slice_traverse
 
+;; slice_clear_gc(rdi = PySliceObject *self) -> void
 DEF_FUNC slice_clear_gc, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
     mov rbx, rdi

@@ -61,10 +61,8 @@ extern opcode_dispatch_table
 ;; every asyncio lock and condition, and essentially every third-party
 ;; awaitable are written.
 ;;
-;; This used to be inlined in GET_AWAITABLE and GET_ANEXT did not do it at
-;; all -- it pushed whatever __anext__ answered, so an __anext__ returning a
-;; plain int did not raise: the SEND that follows spun on it for ever, and a
-;; hang is the one failure that leaves no diagnostic at all.
+;; Shared by GET_AWAITABLE and GET_ANEXT so an invalid __anext__ return value
+;; raises immediately instead of hanging in SEND.
 ;;
 ;; The message is the CALLER's in every failing case, which is why none is
 ;; raised here.  There are five -- await, async for, __aenter__, __aexit__,
@@ -196,7 +194,8 @@ DEF_FUNC_LOCAL async_awaitable_iter, AAI_FRAME
 END_FUNC async_awaitable_iter
 
 ;; ============================================================================
-;; op_get_awaitable - GET_AWAITABLE (131)
+;; op_get_awaitable(ecx=arg, stack: obj) -> DISPATCH (replaces TOS with awaitable)
+;; GET_AWAITABLE (131)
 ;;
 ;; TOS = the object to await, replaced by the iterator that awaits it.
 ;;
@@ -288,7 +287,8 @@ section .text
 END_FUNC op_get_awaitable
 
 ;; ============================================================================
-;; op_get_aiter - GET_AITER (50)
+;; op_get_aiter(stack: obj) -> DISPATCH (pushes aiter)
+;; GET_AITER (50)
 ;;
 ;; Pop TOS, call __aiter__, push the async iterator it returns.
 ;;
@@ -414,7 +414,8 @@ DEF_FUNC_BARE op_get_aiter
 END_FUNC op_get_aiter
 
 ;; ============================================================================
-;; op_get_anext - GET_ANEXT (51)
+;; op_get_anext(stack: aiter) -> DISPATCH (pushes awaitable; keeps aiter)
+;; GET_ANEXT (51)
 ;;
 ;; Peek TOS (async iterator), call __anext__ on it, then push the result.
 ;; The result needs to be awaitable (SEND loop follows in bytecode).
@@ -499,9 +500,8 @@ DEF_FUNC_BARE op_get_anext
 
 .gan_not_awaitable:
     ; rdi is what __anext__ answered.  CPython replaces whatever __await__
-    ; may have left pending with this message and chains the old one as the
-    ; cause; raise_exception already sets __context__, which is the half of
-    ; that a reader sees.
+    ; may have left pending with this message and chains the prior exception as
+    ; the cause; raise_exception already sets __context__.
     mov rsi, rdi
     CSTRING rdi, `'async for' received an invalid object from __anext__: \x01`
     jmp raise_type_error_with_name
@@ -587,9 +587,8 @@ DEF_FUNC op_before_async_with, BAW_FRAME
     test rax, rax
     jz .baw_enter_missing
 
-    ; Got the bound __aenter__.  It carries its receiver already -- that is
-    ; what dunder_lookup_special returns -- so it is called with NO arguments,
-    ; where the old open-coded lookup had to prepend mgr by hand.
+    ; Got the bound __aenter__ (dunder_lookup_special already binds mgr as its
+    ; receiver), so call it with no arguments.
     mov [rbp - BAW_ENTER], rax
     mov rdi, rax
     xor esi, esi                    ; no args array
@@ -692,7 +691,8 @@ DEF_FUNC op_before_async_with, BAW_FRAME
 END_FUNC op_before_async_with
 
 ;; ============================================================================
-;; op_end_async_for - END_ASYNC_FOR (54)
+;; op_end_async_for(ecx=delta, stack: aiter, exc) -> DISPATCH (or re-raises)
+;; END_ASYNC_FOR (54)
 ;;
 ;; Exception handler for async for loops.
 ;; If the exception is StopAsyncIteration: pop TOS + TOS1, jump forward by arg.
@@ -731,22 +731,13 @@ DEF_FUNC_BARE op_end_async_for
 .eaf_reraise:
     ; Not StopAsyncIteration — re-raise the original exception.
     VPOP_VAL rdi, rsi          ; exc payload+tag
-    ; DISPATCH published PyFrame.disp_sp at the depth this handler was ENTERED
-    ; with, and eval_exception_unwind restores r13 from it -- so the pop above
-    ; has to be published too, or the unwinder brings the exception's slot
-    ; back to life while current_exception also points at it.  Its release
-    ; loop then drops the only reference and the global is left dangling: an
-    ; async for over a generator that raises lost the exception outright,
-    ; neither caught nor reported, and the program carried on.
-    ;
-    ; Every other pop-then-raise handler in the tree already does this --
-    ; RAISE_VARARGS, RERAISE, SEND's propagate arm, the two intrinsics.  This
-    ; was the one that did not.  (CLEANUP_THROW below reaches the same place
-    ; from the other side, by peeking and taking a second reference.)
+    ; DISPATCH published PyFrame.disp_sp at the entry depth, and
+    ; eval_exception_unwind restores r13 from it -- publish the pop above so
+    ; the unwinder does not double-release the exception while current_exception
+    ; still points to it.
     PUBLISH_SP
-    ; raise_exception_obj TAKES the reference VPOP_VAL just transferred off
-    ; the stack -- it does not add one.  The comment that used to sit here
-    ; said the opposite.
+    ; raise_exception_obj takes ownership of the reference VPOP_VAL transferred
+    ; off the stack (it does not add a reference).
     call raise_exception_obj
 
 .eaf_stop:
@@ -772,7 +763,8 @@ DEF_FUNC_BARE op_end_async_for
 END_FUNC op_end_async_for
 
 ;; ============================================================================
-;; op_cleanup_throw - CLEANUP_THROW (55)
+;; op_cleanup_throw(stack: sub_iter, exc) -> DISPATCH (pushes .value, or unwinds)
+;; CLEANUP_THROW (55)
 ;;
 ;; Called after a throw into a subgenerator/coroutine via eval_exception_unwind.
 ;; eval_exception_unwind pushes the exception onto TOS and clears current_exception.
@@ -804,7 +796,7 @@ DEF_FUNC_BARE op_cleanup_throw
     jz .ct_si_none
     cmp qword [rdi + PyTupleObject.ob_size], 0
     je .ct_si_none
-    ; value = args[0] (fat value in 16-byte slot)
+    ; value = args[0] (8-byte Value slot)
     mov r8, [rdi + PyTupleObject.ob_item]
     mov r8, [r8]                                ; value Value
     INCREF_V r8, r9

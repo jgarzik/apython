@@ -97,11 +97,10 @@ DEF_FUNC exc_new, EN_FRAME
     cmovg rdi, rax
     mov rsi, rbx               ; type
     call gc_alloc
-    ; ob_refcnt=1, ob_type set by gc_alloc -- but gc_alloc does not count the
-    ; type it stamps, and "exception types are immortal" is true of the
-    ; sixty-nine builtin ones and false of every class a program writes.  An
-    ; uncounted one is freed by the collector out from under live instances,
-    ; because a class's only cycle is with its own MRO tuple.
+    ; gc_alloc initializes ob_ref_local=1, ob_tid, and ob_type, but does not
+    ; incref the type.  Builtin exception types are immortal, whereas user
+    ; exception subclasses are heap types that must be kept alive by their
+    ; instances so GC cannot collect the class out from under them.
     INCREF rbx
     mov [rax + PyExceptionObject.exc_type], rbx
     mov [rax + PyExceptionObject.exc_value], r12
@@ -173,7 +172,7 @@ DEF_FUNC_BARE exc_is_exception
 END_FUNC exc_is_exception
 
 ;; ============================================================================
-;; exc_set_context(rdi = new exception, rsi = exception being handled)
+;; exc_set_context(rdi = new exception, rsi = exception being handled) -> void
 ;; Implements CPython's implicit chaining: the exception raised while another
 ;; is being handled gets that one as its __context__.  The chain is first
 ;; scanned for `new` so a re-raise cannot make it point at itself.
@@ -301,7 +300,7 @@ DEF_FUNC exc_from_cstr, 8            ; 1 pushes, so rsp is 16-aligned
 END_FUNC exc_from_cstr
 
 ;; ============================================================================
-;; exc_dealloc(PyExceptionObject *exc)
+;; exc_dealloc(rdi = PyExceptionObject*) -> void
 ;; Free exception and DECREF its fields.
 ;; ============================================================================
 ED_TYPE  equ 8
@@ -689,9 +688,7 @@ DEF_FUNC exc_getattr_where
     ret
 .not_syntax_attr:
 
-    ; The instance dict comes first: a class attribute used to shadow the
-    ; instance attribute of the same name, so `e.x = 2` then `e.x` read the
-    ; class default.
+    ; Instance dict takes precedence over class attributes.
     mov rdi, [rbx + PyExceptionObject.exc_dict]
     test rdi, rdi
     jz .eg_type_start
@@ -703,9 +700,8 @@ DEF_FUNC exc_getattr_where
     jnz .found_in_dict
 .eg_type_start:
 
-    ; Then the type's MRO (for user-defined subclass attrs).  Only the exact
-    ; type's dict used to be consulted, so a method defined on an exception's
-    ; *base* was invisible.
+    ; Then walk the full MRO so methods/attributes on base exception classes
+    ; are found as well.
     mov r13, [rbx + PyObject.ob_type]   ; origin
     mov r14, r13                        ; walker
 .eg_type_walk:
@@ -1087,18 +1083,9 @@ DEF_FUNC exc_setattr, ESA_FRAME
     je .esa_delete
 
     ; Four names are fields of the object, not entries in its dict, and
-    ; exc_getattr reads them from the fields.  Writing them to the dict left
-    ; the assignment invisible: `e.__cause__ = other` read back as None, and
-    ; the report the traceback printer produced had no cause chain in it.
-    ; `raise x from y` goes through the fields directly, which is why only the
-    ; hand-written form was affected.
-    ; args is the first name exc_getattr compares, and it answers out of the
-    ; exc_args FIELD without ever reading the dict -- so an assignment that
-    ; fell through to the generic dict_set below was silently dropped, and
-    ; e.args went on reading the old tuple.  That is the whole of CPython's
-    ; test_configparser, whose exception classes end __init__ with
-    ; `self.args = (section, source, lineno)`; func_setattr's comment records
-    ; the identical failure for f.__name__.
+    ; exc_getattr reads __cause__/__context__/args directly from struct fields
+    ; (not exc_dict), so handle assignments to these names here to keep the
+    ; fields in sync.
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "args"
     call ap_strcmp
@@ -1699,12 +1686,8 @@ DEF_FUNC exc_method_new, EMN_FRAME
     test qword [rbx + PyTypeObject.tp_flags], TYPE_FLAG_OSERROR_SUBCLASS
     jnz .emn_oserror
 
-    ; A group is BaseExceptionGroup's to build, not this one's: eg_new fills
-    ; eg_exceptions and nothing here would.  `super().__new__(cls, msg, excs)`
-    ; inside an ExceptionGroup subclass lands here -- BaseExceptionGroup
-    ; publishes no __new__ of its own, so the MRO walk runs past it to this
-    ; one -- and used to get back a plain exception whose eg_exceptions was
-    ; never written, which eg_split then read as a tuple.
+    ; BaseExceptionGroup subclasses delegate here via super().__new__(cls, msg,
+    ; excs); dispatch them to eg_new so eg_exceptions is properly populated.
     mov rdi, rbx
     extern exc_BaseExceptionGroup_type
     lea rsi, [rel exc_BaseExceptionGroup_type]
@@ -1959,9 +1942,8 @@ EIM_KEY   equ 8
 EIM_FN    equ 16
 EIM_FRAME equ 40            ; + 1 push = 48, 16-aligned
 
-;; EXC_ADD_METHOD impl, "name" -- one entry in BaseException's tp_dict.
-;; rbx holds the dict.  This was open-coded for the single method that used to
-;; be here; a second one is what turned fifteen lines into a macro.
+;; EXC_ADD_METHOD impl, "name" -- register a method entry in BaseException's
+;; tp_dict (rbx holds the dict).
 ;; EXC_ADD_STATIC impl, "name" -- the same, wrapped in a staticmethod so that
 ;; reading it off an INSTANCE does not bind the instance as its first argument.
 %macro EXC_ADD_STATIC 2
@@ -2090,6 +2072,7 @@ DEF_FUNC_LOCAL exc_method_reduce, ERD_FRAME
     ret
 END_FUNC exc_method_reduce
 
+;; exc_install_methods() -> void
 global exc_install_methods
 DEF_FUNC exc_install_methods, EIM_FRAME
     push rbx
@@ -2214,6 +2197,7 @@ DEF_FUNC exc_user_new, 8            ; 1 push, so rsp is 16-aligned
     ret
 END_FUNC exc_user_new
 
+;; exc_user_init(rdi = PyTypeObject*) -> rax = Python __init__ (owned) or 0
 DEF_FUNC exc_user_init, 8            ; 1 push, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
@@ -2253,6 +2237,7 @@ DEF_FUNC exc_user_init, 8            ; 1 push, so rsp is 16-aligned
     ret
 END_FUNC exc_user_init
 
+;; exc_type_call(rdi = PyTypeObject*, rsi = args, rdx = nargs) -> rax = Value or 0
 DEF_FUNC exc_type_call, ETC_FRAME
     push rbx
     push r12
@@ -2412,12 +2397,10 @@ DEF_FUNC exc_type_call, ETC_FRAME
     mov rdi, rbx
     mov rsi, [rbp - ETC_ARGS]
     mov rdx, [rbp - ETC_NARGS]
+    call rax
     pop r12
     pop rbx
     leave
-    sub rsp, 8                  ; keep the callee's rsp 16-byte aligned
-    call rax
-    add rsp, 8
     V_PACK rax, rdx
     ret
 
@@ -2575,7 +2558,7 @@ DEF_FUNC exc_set_bad_keyword, ERB_FRAME
 END_FUNC exc_set_bad_keyword
 
 ;; exc_store_named(rdi = the exception, rsi = the family,
-;;                 rdx = the 'name' Value or 0, rcx = the second one or 0)
+;;                 rdx = the 'name' Value or 0, rcx = the second one or 0) -> void
 ESN_EXC   equ 8
 ESN_FAM   equ 16
 ESN_V1    equ 24
@@ -2890,13 +2873,7 @@ global %1
     ; constructor allocates exactly PyExceptionObject_size.
     dq PyExceptionObject.exc_dict ; tp_dictoffset
     dq 0                        ; tp_tailslots
-    ; An exception exports no buffer.  This row was MISSING: the commit that
-    ; added tp_as_buffer appended it to all 96 literal static tables and not
-    ; to this macro, so every one of the hundred-odd exception types read the
-    ; NEXT table's ob_refcnt -- 1 or 2 -- as a function pointer.  The tables
-    ; are laid out back to back, so `b"x" == ValueError("y")` called address
-    ; 2 by way of bytes_like_ptr_len.  lint's table check counts only literal
-    ; tables and cannot see a macro, which is why the tree linted clean.
+    ; Exceptions export no buffer protocol (must match PyTypeObject slot count).
     dq 0                        ; tp_as_buffer
 %endmacro
 
@@ -3014,7 +2991,7 @@ section .text
 ;; ============================================================================
 
 ;; ============================================================================
-;; ---- exc_traverse / exc_clear ----
+;; exc_traverse(rdi = PyExceptionObject*, r14 = visitproc) -> void
 ;; ============================================================================
 DEF_FUNC exc_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
@@ -3056,6 +3033,7 @@ DEF_FUNC exc_traverse, 8        ; rsp 16-aligned at the call the macros below ex
     ret
 END_FUNC exc_traverse
 
+;; exc_clear_gc(rdi = PyExceptionObject*) -> void
 DEF_FUNC exc_clear_gc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi

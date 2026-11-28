@@ -138,7 +138,7 @@ DEF_FUNC list_new_from
     mov edi, PyListObject_size
     lea rsi, [rel list_type]
     call gc_alloc
-    mov rbx, rax               ; rbx = list (ob_refcnt=1, ob_type set)
+    mov rbx, rax               ; rbx = list (ob_ref_local=1, ob_type set)
 
 .init_fields:
     mov qword [rbx + PyListObject.ob_size], 0
@@ -473,6 +473,9 @@ DEF_FUNC list_append, 8            ; 3 pushes, so rsp is 16-aligned
     jmp .la_ret
 END_FUNC list_append
 
+;; ============================================================================
+;; list_getitem(rdi = PyListObject*, rsi = index) -> rax = Value (owned) or 0
+;; ============================================================================
 DEF_FUNC list_getitem
     OBJ_LOCK rdi
     cmp qword [rdi + PyListObject.ob_item], 0
@@ -513,6 +516,9 @@ DEF_FUNC list_getitem
     ret
 END_FUNC list_getitem
 
+;; ============================================================================
+;; list_setitem(rdi = PyListObject*, rsi = index, rdx = Value) -> rax = 0 or -1
+;; ============================================================================
 DEF_FUNC list_setitem, 8        ; 3 pushes -> 16-aligned
     push rbx
     push r12
@@ -991,11 +997,9 @@ DEF_FUNC list_ass_subscript, LAS_FRAME
     jmp .las_slice_fail
 
 .las_type_error_pop:
-    ; This used to FALL THROUGH into .las_have_items with r8 and r9 undefined,
-    ; so a non-iterable value ran the insert with a garbage length and pointer.
-    ; It was unreachable in practice while the arm above read tp_iter itself --
-    ; a NULL from tp_iter is rare -- and became reachable the moment the arm
-    ; started asking get_iterator_opt, which answers NULL for "not iterable".
+    ; Reachable when get_iterator_opt returns NULL for a non-iterable value;
+    ; discard saved old_len and exit rather than falling into .las_have_items
+    ; with r8/r9 unset.
     pop rcx                     ; discard saved old_len
     jmp .las_type_error
 
@@ -1245,9 +1249,9 @@ DEF_FUNC list_ass_subscript, LAS_FRAME
     je .ext_from_tuple
 
 .ext_from_iterable:
-    ; Anything else iterable, materialised into a temp list.  CPython accepts
+    ; Anything else iterable, materialised into a temp list: CPython accepts
     ; any iterable for an extended slice and counts it before comparing
-    ; lengths; this arm used to accept only a list or a tuple.
+    ; lengths.
     mov rdi, r12
     mov esi, TAG_PTR
     call get_iterator_opt
@@ -1579,7 +1583,7 @@ DEF_FUNC list_contains, LC_FRAME
 END_FUNC list_contains
 
 ;; ============================================================================
-;; list_dealloc(PyObject *self)
+;; list_dealloc(rdi = PyListObject*) -> void
 ;; DECREF all items, free items array, free or pool list header
 ;; ============================================================================
 DEF_FUNC list_dealloc, 8            ; 3 pushes, so rsp is 16-aligned
@@ -2802,7 +2806,7 @@ section .text
 ;; ============================================================================
 ;; list_richcompare(left, right, op) -> (rax, edx)
 ;; Fails: 0?
-;; Compare two lists. Returns bool fat value.
+;; Compare two lists. Returns bool (rax, edx).
 ;; Supports EQ, NE, LT, LE, GT, GE (lexicographic for ordering).
 ;; ============================================================================
 ; Comparing two structures that reach each other -- a=[]; a.append(a);
@@ -2830,12 +2834,12 @@ LRC_IDX      equ 32
 LRC_RES      equ 40
 LRC_FRAME    equ 48         ; + 0 pushes = 48, 16-aligned
 
-;; CPython's list_richcompare, followed exactly.  The old version precomputed
-;; min(len) once and, on finding an unequal element, returned that element's
-;; verdict.  CPython instead re-reads both sizes -- an element's __eq__ can
-;; clear either list, and bpo-38588 is the test for it -- and if the index has
-;; run off the end of what is left, compares the *current* sizes instead.  So
-;; [X()] == [Y()], where each __eq__ empties the other list, is True.
+;; list_richcompare_inner(rdi = left, rsi = right Value, edx = op) -> rax = bool*, edx = TAG_PTR (or 0, 0)
+;; CPython's list_richcompare, followed exactly: both sizes are re-read on
+;; every iteration because an element's __eq__ can mutate or clear either
+;; list (bpo-38588). If the index has run off the end of what remains, the
+;; *current* sizes are compared instead, so [X()] == [Y()] (where each __eq__
+;; empties the other list) returns True.
 ;; Fails: 0?
 DEF_FUNC_LOCAL list_richcompare_inner, LRC_FRAME
     ; Verify right is a list; anything else is NotImplemented.
@@ -3072,9 +3076,8 @@ list_type:
 section .text
 
 ;; ============================================================================
-;; GC traverse and clear.  These lived in gc.asm, which left the collector
-;; holding the reference graph of every type in the system; a type's own
-;; file is the only place that knows which of its fields are owned.
+;; GC traverse and clear: kept beside the type definition since only this
+;; file knows which list fields hold owned references.
 ;; ============================================================================
 
 ;; ============================================================================
@@ -3085,7 +3088,7 @@ section .text
 ; The VISIT_* macros use r14 as the callback.
 
 ;; ============================================================================
-;; ---- list_traverse / list_clear ----
+;; list_traverse(rdi = PyListObject*, r14 = visitproc) -> void
 ;; ============================================================================
 DEF_FUNC list_traverse
     push rbx

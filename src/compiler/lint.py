@@ -1,27 +1,10 @@
 #!/usr/bin/env python3
-"""Static checks over the assembly, for bug classes that are invisible at
+"""Static checks over the assembly for bug classes that are invisible at
 assembly time and expensive to find at runtime.
 
-Most checks run over every hand-written .asm in the tree; the rest are scoped
-to src/compiler plus src/main.asm, because the rest of src/ predates the
-alignment rule and would drown the signal.  See STYLE.md for which is which.
-
-The two that started it both bit during development:
-
-  1. Reading a 4-byte struct field with a 64-bit `mov`.  NASM assembles it
-     happily; it silently picks up the next field as the high half.  A
-     `mov rdx, [rsi + Token.len]` read the length OR'd with the column, and
-     turned into a multi-gigabyte memcpy.
-
-  2. A call made with rsp not 16-byte aligned.  The SysV ABI requires it and
-     glibc's floating-point paths (strtod, which the number scanner uses) do
-     use aligned SSE stores.  After DEF_FUNC's `push rbp`, `sub rsp, N` and P
-     register pushes, alignment holds when (N + 8*P) is a multiple of 16.
-
-The tree-wide six are there on the opposite grounds: the tree already had zero
-violations of each, so turning them on cost nothing and keeps it that way.  The
-exception was the 4-byte field check, which found one real 8-byte read of
-SRE_PatternObject.flags the moment include/sre.inc was added to its field list.
+All checks run tree-wide over every hand-written .asm file in src/ (plus
+header checks over src/include/*.inc and src/compiler/compiler.inc).
+See STYLE.md for the full list of enforced rules.
 
 Run standalone, or as part of `make check`.
 """
@@ -56,46 +39,76 @@ def check_field_widths(files, fields):
     return bad
 
 def check_tailjumps(files):
-    """A DEF_FUNC pushes rbp; tail-jumping out of one leaks that frame.
+    """A DEF_FUNC pushes rbp; tail-jumping out of one without `leave` leaks that frame.
 
-    `DEF_FUNC f / ... / jmp g / END_FUNC` returns through g's `leave; ret`,
-    which pops the wrong thing and lands on a corrupted stack.  Tail-jumps are
-    fine, but only from DEF_FUNC_BARE.
-
-    A jump to a function that never returns is not a tail call and does not
-    have this problem: nothing comes back through the caller's frame, because
-    nothing comes back at all.  Those targets are listed in NORETURN.
+    `DEF_FUNC f / ... / jmp g / END_FUNC` without a preceding `leave` returns
+    through g's `leave; ret`, corrupting the caller's stack.  Tail-jumps are
+    valid from DEF_FUNC_BARE, from DEF_FUNC after `leave`, from a local
+    subroutine inside a function, or to a NORETURN target.
     """
+    all_defs = set()
+    srcs = {}
+    for p in files:
+        s = open(p).read()
+        srcs[p] = s
+        all_defs.update(re.findall(r'^DEF_FUNC(?:_BARE|_LOCAL)?\s+(\w+)\b', s, re.M))
     bad = []
     for path in files:
-        src = open(path).read()
+        src = srcs[path]
         for m in re.finditer(r'^(DEF_FUNC(?:_LOCAL)?)\s+(\w+)(?:\s*,[^\n]*)?$(.*?)^END_FUNC',
                              src, re.M | re.S):
             name, body = m.group(2), m.group(3)
-            for jm in re.finditer(r'^\s*jmp\s+([a-z_][a-z0-9_]*)\s*(?:;.*)?$', body, re.M):
-                target = jm.group(1)
-                if target in NORETURN:
+            # Local labels defined and called inside this function are local
+            # subroutines (entered via `call`, never pushing rbp).
+            local_labels = set(re.findall(r'^(\.?\w+):', body, re.M))
+            called_locals = {
+                cm.group(1)
+                for cm in re.finditer(r'^\s*call\s+(\.?\w+)\b', body, re.M)
+                if cm.group(1) in local_labels
+            }
+            lines = body.splitlines()
+            in_local_sub = False
+            saw_leave = False
+            for line in lines:
+                code = line.split(';')[0].strip()
+                if not code:
                     continue
-                # A jump to a global function, not a local label or a register.
-                if re.search(r'^(DEF_FUNC(_BARE|_LOCAL)?)\s+%s\b' % re.escape(target),
-                             "\n".join(open(p).read() for p in files), re.M) \
-                   or target in ('buf_grow','buf_push_u32','buf_push_ptr','str_new_heap',
-                                 'cg_has_star','asm_loc_varint','asm_effect_var'):
-                    bad.append((path, 0,
-                                "%s tail-jumps to %s but pushed rbp" % (name, target),
-                                "use DEF_FUNC_BARE for a tail-jump"))
+                lm = re.match(r'^(\.?\w+):$', code)
+                if lm:
+                    if lm.group(1) in called_locals:
+                        in_local_sub = True
+                    saw_leave = False
+                    continue
+                if code == 'leave':
+                    saw_leave = True
+                    continue
+                if re.match(r'^(?:ret|DISPATCH)\b', code):
+                    saw_leave = False
+                    continue
+                jm = re.match(r'^jmp\s+([a-z_][a-z0-9_]*)$', code)
+                if jm:
+                    target = jm.group(1)
+                    if not in_local_sub and not saw_leave \
+                       and target not in NORETURN and target in all_defs:
+                        bad.append((path, 0,
+                                    "%s tail-jumps to %s without `leave`" % (name, target),
+                                    "emit `leave` first or use DEF_FUNC_BARE"))
+                    saw_leave = False
     return bad
 
 # Functions that never return to their caller.  Jumping to one of these is an
-# unwind or an abort, not a tail call, so the caller's frame is irrelevant --
-# eval_exception_unwind alone accounts for 34 of the 39 jumps in src/.
+# unwind or an abort, not a tail call, so the caller's frame is irrelevant.
 NORETURN = frozenset((
     'eval_exception_unwind',
     'raise_exception',
     'raise_exception_obj',
     'raise_type_error_with_name',
+    'raise_type_error_with_typename',
+    'raise_callable_arg',
     'raise_no_attribute',
+    'unpack_bad_type',
     'fatal_error',
+    'error_unimplemented_opcode',
 ))
 
 def check_section(files):
@@ -127,26 +140,20 @@ CALLEE_SAVED = ('rbx', 'r12', 'r13', 'r14', 'r15')
 def check_callee_saved(files):
     """A return path that does not restore every callee-saved register.
 
-    The SysV ABI makes rbx and r12-r15 the caller's to keep, and the whole
-    interpreter relies on it: main holds argc and argv in r14 and r15 across
-    the compile, and the eval loop keeps the frame, the stack top and the
-    consts pointer there.  A compiler function that pushes r14 and returns
-    down a path that forgets to pop it hands main a different argv, and the
-    crash lands in sys.argv construction with nothing pointing back here.
-
-    The check is exact rather than statistical: every function in this tree
+    The SysV ABI makes rbx and r12-r15 the caller's to keep.  Every function
     opens with a run of pushes and closes each return with the mirroring run
-    of pops, so the pops directly above a `ret` must reverse the entry pushes.
-    A local subroutine inside a function -- one that adjusts rsp and returns
-    without touching the saved registers -- is not a function return and is
-    skipped.
+    of pops (or reloads from its own rbp frame).  A function with local
+    subroutines called via `call <local_label>` is skipped, because those
+    subroutines have their own `ret`s.
     """
     bad = []
     for path in files:
         src = open(path).read()
-        for m in re.finditer(r'^(DEF_FUNC(?:_LOCAL|_BARE)?)\s+(\w+)(?:\s*,[^\n]*)?$(.*?)^END_FUNC',
+        for m in re.finditer(r'^(DEF_FUNC(?:_LOCAL|_BARE)?)\s+(\w+)([^\n]*)$(?:(.*?)^END_FUNC)',
                              src, re.M | re.S):
-            name, body = m.group(2), m.group(3)
+            name, hdr_rest, body = m.group(2), m.group(3), m.group(4)
+            if 'lint: callee-saved' in hdr_rest:
+                continue
             code = [l.split(';')[0].strip() for l in body.splitlines()]
             code = [c for c in code if c and not c.endswith(':')]
             entry = []
@@ -160,21 +167,27 @@ def check_callee_saved(files):
                     break
             if not entry:
                 continue
-            if re.search(r'^\s*call\s+\.', body, re.M):
-                continue                        # has local subroutines: their
-                                                # `ret`s are not function returns
+            local_labels = set(re.findall(r'^(\.?\w+):', body, re.M))
+            if any(cm.group(1) in local_labels
+                   for cm in re.finditer(r'^\s*call\s+(\.?\w+)\b', body, re.M)):
+                continue                        # has local subroutines
             for i, c in enumerate(code):
                 if not re.match(r'ret\b', c):
                     continue
                 got = []
                 j = i - 1
-                while j >= 0:
+                while j >= 0 and got != entry:
                     prev = code[j]
                     om = re.match(r'pop\s+(%s)$' % '|'.join(CALLEE_SAVED), prev)
+                    rm = re.match(r'mov\s+(%s)\s*,\s*\[rbp\s*-' % '|'.join(CALLEE_SAVED), prev)
                     if om:
                         got.append(om.group(1))
-                    elif prev == 'leave' or re.match(r'(mov|add|sub|xor|lea|test|cmp|movzx|movsxd|or|and)\b', prev):
-                        pass                    # the result being set up, or the frame torn down
+                    elif rm:
+                        got.append(rm.group(1))
+                    elif prev == 'leave' or re.match(
+                            r'(?:mov|add|sub|xor|lea|test|cmp|movzx|movsxd|or|and|'
+                            r'V_PACK|RET_NULL|RET_NONE|INCREF)\b', prev):
+                        pass                    # result setup or frame teardown
                     else:
                         break
                     j -= 1
@@ -188,47 +201,51 @@ def check_callee_saved(files):
     return bad
 
 def check_saved_writes(files):
-    """A function that writes a callee-saved register it never pushed.
+    """A function that writes a callee-saved register it never saved.
 
-    The mirror image of the check above: not a missing pop but a missing save.
-    It costs the caller the same register either way.
+    Opcode handlers (the dispatch table in src/eval.asm) and eval.asm itself
+    follow the VM register convention rather than SysV callee-saved rules and
+    are exempt.  Internal helpers with a custom register-returning ABI may opt
+    out with `; lint: callee-saved` on their DEF_FUNC line.
     """
+    handlers = set(re.findall(r'^\s*dq\s+(op_\w+)', open('src/eval.asm').read(),
+                              re.M))
     bad = []
     for path in files:
+        if path == 'src/eval.asm':
+            continue
         src = open(path).read()
-        for m in re.finditer(r'^(DEF_FUNC(?:_LOCAL|_BARE)?)\s+(\w+)(?:\s*,[^\n]*)?$(.*?)^END_FUNC',
+        for m in re.finditer(r'^(DEF_FUNC(?:_LOCAL|_BARE)?)\s+(\w+)([^\n]*)$(?:(.*?)^END_FUNC)',
                              src, re.M | re.S):
-            name, body = m.group(2), m.group(3)
+            name, hdr_rest, body = m.group(2), m.group(3), m.group(4)
+            if name in handlers or 'lint: callee-saved' in hdr_rest:
+                continue
+            stripped = "\n".join(l.split(';')[0] for l in body.splitlines())
             saved = set(re.findall(r'^\s*push\s+(%s)\s*$' % '|'.join(CALLEE_SAVED),
-                                   body, re.M))
+                                   stripped, re.M))
+            saved |= set(re.findall(r'^\s*mov\s+\[rbp\s*-[^\]]+\]\s*,\s*(%s)\s*$'
+                                    % '|'.join(CALLEE_SAVED), stripped, re.M))
             for wm in re.finditer(
                     r'^\s*(?:mov|lea|add|sub|xor|or|and|inc|dec|movzx|movsxd|imul|shl|shr|pop|not|neg)'
-                    r'\s+(%s)\s*(?:,|$)' % '|'.join(CALLEE_SAVED), body, re.M):
+                    r'\s+(%s)\s*(?:,|$)' % '|'.join(CALLEE_SAVED), stripped, re.M):
                 reg = wm.group(1)
                 if reg not in saved:
-                    line = body[:wm.start()].count('\n')
                     bad.append((path, 0,
                                 "%s writes %s without saving it" % (name, reg),
                                 wm.group(0).strip()))
                     break
     return bad
 
-# A call does not have to be spelled `call`.  These macros expand to one, and
-# a function whose only calls are inside them was skipped entirely -- which is
-# how list_setitem came to reach obj_dealloc through DECREF_V with rsp 8 out.
 # Macros that expand to a `call`, so a function containing one is subject to
 # the alignment rule even if it has no literal `call` line.
-#
-# V_PACK and V_UNPACK joined this list when their cold arms were hoisted into
-# val_pack_cold / val_unpack_cold; before that they reached val_from_i64_p
-# through V_PACK_I64 and the hole let 1280 functions past check_alignment
-# unexamined.  The helpers are written to be correct at either rsp parity --
-# see their docblocks in src/val.asm -- but the functions AROUND them still
-# have to obey the rule for their own calls, which is what this restores.
-CALL_MACROS = ('DECREF', 'DECREF_REG', 'DECREF_V', 'DECREF_VAL', 'XDECREF_VAL',
-               'INT_NEED_MPZ', 'MODULE_ADD_FUNC', 'MRO_NEXT', 'RAISE',
-               'REQUIRE_SELF', 'REQUIRE_SELF_BARE', 'SET_EXC', 'VISIT_PTR',
-               'VISIT_V', 'V_PACK_I64', 'V_PACK', 'V_UNPACK',
+CALL_MACROS = ('DECREF', 'DECREF_REG', 'DECREF_V', 'DECREF_VAL', 'XDECREF_V',
+               'XDECREF_VAL', 'INT_NEED_MPZ', 'MODULE_ADD_FUNC', 'MRO_NEXT',
+               'RAISE', 'REQUIRE_SELF', 'REQUIRE_SELF_BARE', 'SET_EXC', 'FAIL',
+               'NO_KEYWORDS_RET', 'NO_KEYWORDS_TP_INIT_RET',
+               'OBJ_LOCK', 'OBJ_UNLOCK', 'OBJ_LOCK2', 'OBJ_UNLOCK2',
+               'RT_LOCK', 'RT_UNLOCK', 'RT_LOCK_GATED', 'RT_UNLOCK_GATED',
+               'ALLOW_THREADS_BEGIN', 'ALLOW_THREADS_END', 'BLOCKING_CALL',
+               'VISIT_PTR', 'VISIT_V', 'V_PACK_I64', 'V_PACK', 'V_UNPACK',
                'VPUSH_VAL', 'VPOP_VAL')
 CALLS_RE = r'^\s*(?:call\s|(?:%s)\b)' % '|'.join(CALL_MACROS)
 
@@ -252,11 +269,8 @@ def check_alignment(files):
                                            dict(consts))
             except Exception:
                 pass
-        # `.` matches a newline under re.S, so a trailing `;.*` comment used to
-        # swallow the rest of the file: a DEF_FUNC whose declaration carried a
-        # comment took everything to the last END_FUNC as its body, and 87 of
-        # 290 functions were never examined at all.  The other checks in this
-        # file already use [^\n]* for the same reason.
+        # Use [^\n]* (not .*) so a trailing comment under re.S cannot swallow
+        # across lines to the next END_FUNC.
         for m in re.finditer(r'^(DEF_FUNC(?:_LOCAL)?)\s+(\w+)(?:\s*,\s*([^\s;]+))?[^\n]*$(.*?)^END_FUNC',
                              src, re.M | re.S):
             name, frame, body = m.group(2), m.group(3), m.group(4)
@@ -493,10 +507,6 @@ def check_slot_table(files):
     return bad
 
 
-ALIGN_FLOOR = os.path.join(ROOT, 'tests', 'align_floor.txt')
-DOCBLOCK_FLOOR = 'tests/docblock_floor.txt'
-
-
 def docblock_debt(path):
     """(functions with no docblock, docblocks with no `->` signature line).
 
@@ -545,53 +555,20 @@ def docblock_debt(path):
 
 
 def check_docblocks(files):
-    """A ratchet, not a rule: no file may lose ground against the floor.
-
-    The signature line is the only part of a function's contract that nothing
-    else checks -- a wrong register in one is invisible until someone writes a
-    caller from it -- so its absence is a real gap rather than a cosmetic one.
-    Writing one means reading what the function actually returns, which is why
-    this is a floor being paid down rather than an error from the start.  Lower
-    it with `python3 src/compiler/lint.py --record-docblocks` in the commit
-    that earns it.
+    """Every hand-written function must have a `;;` docblock containing a `->`
+    signature line (hard error, tree-wide).
     """
-    floor = {}
-    try:
-        for line in open(DOCBLOCK_FLOOR):
-            line = line.split('#')[0].strip()
-            if line:
-                p, n = line.rsplit(None, 1)
-                floor[p] = int(n)
-    except FileNotFoundError:
-        return []
     bad = []
     for path in files:
         if path in GENERATED:
             continue
-        n = sum(docblock_debt(path))
-        want = floor.get(path, 0)
-        if n > want:
+        nodoc, nosig = docblock_debt(path)
+        n = nodoc + nosig
+        if n:
             bad.append((path, 0,
-                        "%d function(s) with no docblock or no `->` signature,"
-                        " floor is %d" % (n, want),
-                        "write the missing ones, or lower the floor knowingly"))
+                        "%d function(s) with no docblock or no `->` signature" % n,
+                        "add a `;;` docblock with a `->` signature line"))
     return bad
-
-
-def record_docblocks(files):
-    """Rewrite the floor file from what the tree is today."""
-    rows = [(p, sum(docblock_debt(p))) for p in files if p not in GENERATED]
-    rows = [(p, n) for p, n in rows if n]
-    with open(DOCBLOCK_FLOOR, 'w') as fh:
-        fh.write("# Functions with no docblock, or a docblock with no `->`\n"
-                 "# signature line, per file.  A ratchet: lint fails when a\n"
-                 "# file goes above its number.  Lower one with\n"
-                 "#   python3 src/compiler/lint.py --record-docblocks\n"
-                 "# in the commit that earns it; a row at zero is dropped.\n")
-        for path, n in rows:
-            fh.write("%-38s %d\n" % (path, n))
-    print("docblock floor: %d file(s), %d function(s)"
-          % (len(rows), sum(n for _, n in rows)))
 
 
 def check_separators(files):
@@ -738,17 +715,10 @@ def check_type_tables(files, nfields):
     return bad
 
 def check_macro_type_tables(files, nfields):
-    """A type table a MACRO emits must be the whole PyTypeObject too.
+    """A type table emitted by a macro must match PyTypeObject's full width.
 
-    check_type_tables anchors on a `name_type:` label, and a macro writes
-    `%1:` -- so DEF_EXC_TYPE, which builds every one of the hundred-odd
-    exception types, was invisible to it.  When tp_as_buffer was appended to
-    all 96 literal tables the macro was left at 28 qwords, and each exception
-    type read the NEXT table's ob_refcnt -- 1 or 2 -- as its buffer slot:
-    `b"x" == ValueError("y")` called address 2.
-
-    A macro body is taken for a type table when it lays out both ob_refcnt
-    and tp_name, which no other macro in the tree does.
+    A macro body is recognized as a type table when it lays out both
+    ob_ref_local and tp_name.
     """
     if not nfields:
         return []
@@ -759,7 +729,7 @@ def check_macro_type_tables(files, nfields):
         for m in re.finditer(r'^%macro\s+(\w+)\s+\d+\s*$(.*?)^%endmacro',
                              src, re.S | re.M):
             body = m.group(2)
-            if ('ob_ref_local' not in body and 'ob_refcnt' not in body) or 'tp_name' not in body:
+            if 'ob_ref_local' not in body or 'tp_name' not in body:
                 continue
             n = 0
             for L in body.split('\n'):
@@ -816,16 +786,11 @@ def _rsp_delta(line, consts):
 def _handler_walk(path, name, body, base, consts):
     """Depth-track a handler's body, resolving labels by their arrivals.
 
-    Giving up permanently at the first label -- which is what this used to do
-    -- left every call after it unchecked, and that is where the misaligned
-    ones were: op_import_name's `call import_module` sits under `.have_name`,
-    six instructions past the push that unbalanced it.
-
-    So a label's depth is taken from the depths control can reach it AT: the
-    fall-through, plus every jump that names it.  When they all agree the walk
-    resumes there; when they disagree, or when any of them is unknown, that
-    label stays unknown and so does what follows it.  Two passes, because a
-    forward jump is only measured on the pass that reaches it.
+    Each label's depth is taken from the depths control can reach it at: the
+    fall-through plus every jump that names it.  When all arrivals agree the
+    walk resumes there; when they disagree or any is unknown, that label stays
+    unknown and so does what follows it.  Runs up to three passes so forward
+    jumps settle.
     """
     lines = [l.split(';')[0].strip() for l in body.splitlines()]
     lines = [l for l in lines if l and not l.startswith('%')]
@@ -886,33 +851,15 @@ def _handler_walk(path, name, body, base, consts):
 
 
 def check_handler_alignment(files):
-    """rsp alignment at `call` inside an opcode handler.
+    """rsp alignment at `call` inside an opcode handler (hard error).
 
     A handler is reached by `jmp` from the dispatcher, not by `call`, so there
     is no return address and rsp is 16-byte ALIGNED on entry -- the opposite of
-    an ordinary function.  A call inside one therefore needs an EVEN number of
-    8-byte slots pushed, where an ordinary DEF_FUNC_BARE function needs an odd
-    one.  check_alignment above cannot see this: it counts only prologue
-    pushes, and a handler's pushes are usually mid-body around the call.
+    an ordinary function.  A DEF_FUNC handler's own `push rbp` is an odd slot,
+    so it needs FRAME + 8*pushes == 8 (mod 16); a DEF_FUNC_BARE handler needs
+    0 (mod 16).
 
-    Fourteen calls across twelve handlers were misaligned when this was
-    written, some of them under comments asserting the opposite.  glibc's
-    allocator and strtod do use aligned SSE, and DECREF reaches free().
-
-    Both forms are checked, and they want OPPOSITE parities.  A DEF_FUNC
-    handler's own `push rbp` is an odd slot, so it needs FRAME + 8*pushes to be
-    8 mod 16 where a DEF_FUNC_BARE one needs 0.  Checking only the BARE form
-    was a blind spot that left 25 handlers -- op_call, op_load_attr,
-    op_store_attr, op_build_string and the rest -- calling glibc misaligned
-    under comments computing the ordinary-function rule.
-
-    Which functions are handlers is read from the dispatch table in eval.asm
-    rather than guessed from the name, because plenty of DEF_FUNC_BARE
-    functions beginning with op_ are called normally.
-
-    The walk is linear and stops trusting its count at the first label, since
-    a label may be reached at more than one depth.  That leaves some calls
-    unchecked rather than reporting them wrongly.
+    Which functions are handlers is read from the dispatch table in eval.asm.
     """
     ev = open('src/eval.asm').read()
     handlers = set(re.findall(r'^\s*dq\s+(op_\w+)', ev, re.M))
@@ -926,11 +873,6 @@ def check_handler_alignment(files):
             kind, name, frame, body = m.groups()
             if name not in handlers:
                 continue
-            # DEF_FUNC's own prologue is the odd slot: `push rbp` puts rsp 8
-            # past aligned before the body starts, and `sub rsp, FRAME` moves
-            # it again.  So a DEF_FUNC handler needs FRAME + 8*pushes to be 8
-            # mod 16, where a DEF_FUNC_BARE one needs 0 -- the opposite parity,
-            # and the reason this loop cannot just look at the pushes.
             base = 0
             if kind == 'DEF_FUNC':
                 base = 8
@@ -943,45 +885,11 @@ def check_handler_alignment(files):
                         continue       # a frame size we cannot resolve
             bad += _handler_walk(path, name, body, base, consts)
 
-    # A RATCHET, not a rule.  Forty-four calls were already misaligned when
-    # this check learned to see past a label, in twenty-two handlers, and they
-    # cannot all be repaired in one commit -- each is a hand edit that has to
-    # find the push it belongs to.  What matters is that the number can only
-    # fall: a new one fails the build, and the ones already here are listed by
-    # site so paying one down is a line deleted from the floor.
-    #
-    # They are not cosmetic.  A misaligned call propagates: every frame the
-    # callee runs inherits it, so one bad handler misaligns the whole nested
-    # interpreter stack under it.  The fault surfaces far away and only when
-    # something reaches an aligned SSE store -- libz's inflate does, which is
-    # how this was found at all.
-    floor = set()
-    try:
-        for line in open(ALIGN_FLOOR):
-            line = line.split('#')[0].strip()
-            if line:
-                floor.add(line)
-    except FileNotFoundError:
-        pass
-    if '--record-alignment' in sys.argv:
-        with open(ALIGN_FLOOR, 'w') as fh:
-            fh.write("# Calls made with rsp misaligned inside an opcode handler,\n"
-                     "# one per line as `file handler instruction`.  A ratchet:\n"
-                     "# lint fails on any site not listed here, so the set can\n"
-                     "# only shrink.  Re-record with\n"
-                     "#   python3 src/compiler/lint.py --record-alignment\n"
-                     "# in the commit that pays some of it down.\n")
-            for key, _msg in sorted(bad):
-                fh.write(key + "\n")
-        return []
-    out = []
-    for key, msg in bad:
-        if key not in floor:
-            out.append((key.split()[0], 0, msg,
-                        "a handler is entered ALIGNED, so DEF_FUNC wants "
-                        "FRAME + 8*pushes == 8 (mod 16) and DEF_FUNC_BARE "
-                        "wants 0; pad the odd push"))
-    return out
+    return [(key.split()[0], 0, msg,
+             "a handler is entered ALIGNED, so DEF_FUNC wants "
+             "FRAME + 8*pushes == 8 (mod 16) and DEF_FUNC_BARE "
+             "wants 0; pad the odd push")
+            for key, msg in bad]
 
 
 UNWIND_FLOOR = os.path.join(ROOT, 'tests', 'unwind_floor.txt')
@@ -1310,28 +1218,12 @@ def check_must_check(files):
 def main():
     os.chdir(ROOT)
     sys.path.insert(0, os.path.join(ROOT, 'src', 'compiler'))
-    if '--record-docblocks' in sys.argv:
-        record_docblocks(all_asm())
-        return 0
     if '--record-unwind' in sys.argv:
         check_unwind_balance(all_asm())
         print("unwind floor recorded")
         return 0
-    # Some checks are scoped to src/compiler plus src/main.asm: main holds argc
-    # and argv across compile_source, and DEF_FUNC main + 5 pushes enters
-    # glibc's strtod misaligned on any source file with a float literal.  The
-    # rest of src/ predates the alignment rule and would drown the signal.
-    # See STYLE.md.
-    scoped = sorted(glob.glob('src/compiler/*.asm')) + ['src/main.asm']
-
-    # The other two are clean across the whole tree, so they run over the whole
-    # tree: there is no debt to pay down first, and the only cost of scoping
-    # them narrowly was that they missed things.
     everything = all_asm()
 
-    # Every header that declares a struct, not just the two the compiler uses.
-    # sre.inc and eventloop.inc were missing, which is why the 8-byte read of
-    # SRE_PatternObject.flags in sre_pattern.asm went unseen.
     fields = dword_fields(sorted(glob.glob('src/include/*.inc'))
                           + ['src/compiler/compiler.inc'])
 
@@ -1354,17 +1246,18 @@ def main():
                 + check_raise_wall(everything)
                 + check_must_check(everything)
                 + check_handler_alignment(everything)
-                + check_tailjumps(scoped)
-                + check_callee_saved(scoped) + check_saved_writes(scoped))
+                + check_tailjumps(everything)
+                + check_callee_saved(everything)
+                + check_saved_writes(everything))
     for path, n, what, detail in problems:
         where = "%s:%d" % (path, n) if n else path
         print("%s: %s\n    %s" % (where, what, detail))
     if problems:
         print("\n%d problem(s)" % len(problems))
         return 1
-    print("lint: ok (%d files tree-wide, %d scoped, %d headers, %d dword fields,"
+    print("lint: ok (%d files tree-wide, %d headers, %d dword fields,"
           " %d-qword type tables)"
-          % (len(everything), len(scoped), len(headers), len(fields), nfields))
+          % (len(everything), len(headers), len(fields), nfields))
     return 0
 
 if __name__ == '__main__':

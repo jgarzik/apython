@@ -3,10 +3,10 @@
 ;
 ; src/modules/sqlite3.asm is called BY Python (_sqlite3core);
 ; src/modules/sqlite3_cb.asm is called BY libsqlite3.  They are separate
-; files because the two sides have opposite error discipline and GIL state:
-; blocking libsqlite3 calls release the GIL, so callbacks re-acquire it on
-; entry (when not already held by this thread) and never RAISE into the
-; unwinder.
+; files because the two sides have opposite error discipline and thread
+; attachment state: blocking libsqlite3 calls detach the thread
+; (ALLOW_THREADS_BEGIN), so callbacks reattach on entry (when not already
+; attached) and never RAISE into the unwinder.
 
 %ifndef SQLITE3_INC
 %define SQLITE3_INC

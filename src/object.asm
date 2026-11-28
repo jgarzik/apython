@@ -72,25 +72,22 @@ END_FUNC obj_decref
 
 ; The trashcan.
 ;
-; obj_decref -> obj_dealloc -> tp_dealloc -> obj_decref is one machine frame
-; per level of a nested structure, and nothing bounded it: a list nested 200k
-; deep walked the stack off its guard page the moment it was dropped, and the
-; only symptom was SIGSEGV.  Past a nesting limit the object is set aside
-; instead, on a chain threaded through its own ob_refcnt -- which is zero by
-; definition here, and read by nothing until the object is picked back up --
-; and the outermost dealloc frees the chain iteratively.
+; obj_decref -> obj_dealloc -> tp_dealloc -> obj_decref uses one machine
+; frame per nesting level, which would overflow the stack on deeply nested
+; structures.  Past TRASH_LIMIT, obj_dealloc marks the object definitively
+; dead (REF_TID_MERGED, rc=0), untracks it from GC, and pushes it onto the
+; per-thread out-of-line trash_buf stack; the outermost dealloc drains it
+; iteratively.
 ;
-; This is CPython's Py_TRASHCAN, put in the one place every deallocation
-; already funnels through rather than in each type's tp_dealloc.  The limit is
-; CPython's Py_TRASHCAN_HEADROOM, and it has to be well above 1: the drain
-; below runs at nesting 1, so a smaller one would deposit every child of every
-; drained object and make no progress in the ordinary case.
+; This is CPython's Py_TRASHCAN, centralized in obj_dealloc rather than in
+; each type's tp_dealloc.  TRASH_LIMIT (CPython's Py_TRASHCAN_HEADROOM) must
+; be well above 1 because the drain runs at nesting 1.
 TRASH_LIMIT equ 50
 
 ; trash_nesting and trash_buf/len/cap live in ThreadState (threadstate.inc).
 
 ;; ============================================================================
-;; obj_dealloc(PyObject *obj)
+;; obj_dealloc(rdi=PyObject*) -> nothing
 ;; Calls type's tp_dealloc if present, else just frees
 ;; ============================================================================
 DEF_FUNC_BARE obj_dealloc
@@ -322,15 +319,7 @@ DEF_FUNC obj_repr
     ret
 
 .no_repr:
-    ; A type with no tp_repr used to answer a NULL Value and set no
-    ; exception, and every caller had to guess what that meant: print()
-    ; skipped the argument, and repr(iter({1})) handed ITS caller a missing
-    ; argument -- or, one frame further on, a segfault.
-    ;
-    ; CPython's default: "<set_iterator object at 0x7f...>".  The address is
-    ; this object's own, so it cannot match CPython's -- but neither can
-    ; CPython's match its own from one run to the next, so nothing correct
-    ; can be comparing it, and leaving it out only made the shape wrong.
+    ; Default repr for types with no tp_repr: "<typename object at 0x...>".
     mov rax, [rdi + PyObject.ob_type]
     test rax, rax
     jz .null_obj
@@ -685,18 +674,10 @@ END_FUNC obj_as_slice_index
 ;; obj_as_index(rdi = payload, edx = tag) -> rax = int64
 ;; Fails: -1
 ;;
-;; Convert a Value to a C index, or refuse it with a TypeError.  Every int64
-;; is an answer, so a refusal is -1 AND an exception pending: ERR_M1, straight
-;; after the call.  The four entry points below share the body and the rule.
-;; Callers used to hand
-;; whatever they were given straight to int_to_i64, which reads
-;; PyIntObject.compact unconditionally: a float's payload is raw IEEE bits, so
-;; range(1.5) dereferenced 0x3ff8000000000000, and None's fields decoded as a
-;; garbage length, so range(None) hung.
-;;
-;; Takes the same (payload, tag) pair as int_to_i64 so a call site changes by
-;; one word.  This is where the __index__ protocol belongs once heaptypes
-;; carry real slots.
+;; Convert a Value to a C index, or raise TypeError.  Every int64 is a valid
+;; result, so failure returns -1 with an exception pending (check with ERR_M1).
+;; The four entry points below share the body and take the same (payload, tag)
+;; convention as int_to_i64, consulting __index__ for non-int objects.
 ;;
 ;; obj_as_index_clamped, below, is the same body with an int too wide for an
 ;; index coming back as the nearest end rather than raising.  For a caller
@@ -723,11 +704,8 @@ oai_body:
     je .oai_immediate
     cmp edx, TAG_PTR
     jne .oai_error
-    ; An int subclass WRAPS an int rather than being one -- buildclass gives
-    ; it a PyInstanceObject layout, not room on the end of a PyIntObject -- so
-    ; the value has to be unwrapped before it can be read.  Without this the
-    ; wrapper's own header was read as the number, and every index built from
-    ; one, `class N(int)` or an IntEnum member alike, came out as 0.
+    ; An int subclass wraps an int inside a PyInstanceObject layout rather than
+    ; extending PyIntObject, so unwrap the underlying integer value first.
     extern int_unwrap
     call int_unwrap
     cmp edx, TAG_SMALLINT
@@ -1213,11 +1191,8 @@ END_FUNC type_name_message
 ;; subclass reaches the base's operator, and is the reason this is
 ;; type_is_subtype rather than a pointer compare.
 ;;
-;; The second type is for the pairs that genuinely share one function.  set
-;; and frozenset are registered from one table -- they are siblings, neither a
-;; subtype of the other -- so set_dunder_len has to answer for both.  The
-;; eight set operators used to need it too, and no longer do: each type
-;; carries its own bodies now.
+;; The second type supports sibling types that genuinely share one function
+;; (such as set and frozenset sharing set_dunder_len).
 ;; ============================================================================
 DRS_SELF  equ 8
 DRS_TYPE  equ 16
@@ -1295,7 +1270,7 @@ DEF_FUNC dunder_require_self, DRS_FRAME
 END_FUNC dunder_require_self
 
 ;; ============================================================================
-;; require_self_refused / require_self_refused_bare -- JUMPED to, never called
+;; require_self_refused() -> rax=0, rdx=0 (jumped to; leaves caller's frame)
 ;;
 ;; Where dunder_require_self's 0 goes.  Every by-name dunder asks it first,
 ;; before it holds anything, so they all leave the same way: the frame taken
@@ -1311,6 +1286,7 @@ DEF_FUNC_BARE require_self_refused
     ret
 END_FUNC require_self_refused
 
+;; require_self_refused_bare() -> rax=0, rdx=0 (jumped to; no frame)
 global require_self_refused_bare
 DEF_FUNC_BARE require_self_refused_bare
     xor eax, eax
@@ -1425,6 +1401,7 @@ DEF_FUNC rbt_append_cstr
     ret
 END_FUNC rbt_append_cstr
 
+;; rbt_typename(rdi=dest, rsi=Value) -> rax=NUL ptr
 global rbt_typename
 DEF_FUNC rbt_typename, 8            ; 1 push, so rsp is 16-aligned     ; (rdi = dest, rsi = a Value) -> rax = the NUL
     push rbx
@@ -1728,12 +1705,9 @@ END_FUNC set_seq_repeat_not_index
 ;; binop_is_count(rdi = a Value) -> eax = 1 when it could be a repetition count
 ;;
 ;; An int, a bool, an int subclass, or anything with an __index__.  Every
-;; sq_repeat and sq_inplace_repeat asks this BEFORE seq_repeat_count, because
-;; the answer decides between declining and raising -- and declining is what
-;; lets the right operand's __rmul__ be asked at all.  `[1] * R()`, for an R
-;; with an __rmul__ and nothing else, is R.__rmul__([1]) in CPython; here the
-;; sequence's own slot raised first and the reflected dunder was never
-;; reached.
+;; sq_repeat and sq_inplace_repeat checks this BEFORE seq_repeat_count so
+;; non-count operands decline rather than raising, allowing the right operand's
+;; __rmul__ to run (e.g. `[1] * R()`).
 ;; ============================================================================
 DEF_FUNC_BARE binop_is_count
     mov eax, 1
@@ -1771,17 +1745,10 @@ END_FUNC binop_is_count
 ;; seq_repeat_count(rsi = the count, a Value) -> rax = the count as an i64
 ;; Fails: -1
 ;;
-;; Every sequence's sq_repeat and sq_inplace_repeat comes through here, which
-;; is CPython's sequence_repeat: PyNumber_Check decides whether the argument
-;; is a count at all, and PyNumber_AsSsize_t turns it into one.  Two things
-;; follow from the second, and neither was done.  __index__ counts -- `[1] *
-;; Index()` is a list of three in CPython and was a TypeError here.  And a
-;; value too big for an index is an OverflowError naming the int, where every
-;; caller used to run its own int_fits_i64 and report in terms of the
-;; sequence: "too many items for list repetition" against CPython's "cannot
-;; fit 'int' into an index-sized integer".  The in-place pair did not even do
-;; that -- they took the count through obj_as_index, which truncates, so
-;; `b *= 2**64` emptied the bytearray instead of refusing.
+;; Shared by every sequence's sq_repeat and sq_inplace_repeat (matching
+;; CPython's sequence_repeat / PyNumber_AsSsize_t): accepts __index__ and
+;; raises OverflowError("cannot fit 'int' into an index-sized integer") when
+;; the count exceeds int64 range rather than truncating.
 ;; ============================================================================
 SRC_ARG   equ 8             ; the count as the caller passed it, for the message
 SRC_HELD  equ 16            ; an __index__ result, owned across the conversion
@@ -1879,11 +1846,9 @@ END_FUNC seq_repeat_count
 ;; ============================================================================
 ;; obj_generic_attr(rdi = object Value, rsi = name str) -> Value, or 0
 ;;
-;; The attributes every object has regardless of type.  They used to be
-;; nobody's job: each tp_getattr special-cased its own names and there was no
-;; shared tail, so `(5).__class__` and `obj.__dict__` were AttributeErrors on
-;; every type in the tree.  Called from the miss path of the attribute
-;; lookups, so a type that defines one of these itself still wins.
+;; Fallback attributes shared by every object regardless of type (e.g.
+;; __class__, __dict__).  Called from the miss path of attribute lookups so a
+;; type that defines one itself still wins.
 ;;
 ;; Returns a new reference, or 0 when the name is not one of these.
 ;; ============================================================================
@@ -2254,6 +2219,7 @@ extern dunder_call_2
 %%next:
 %endmacro
 
+;; obj_binary_op(rdi=left, rsi=right, edx=op 0..12) -> rax=Value (0 on error)
 DEF_FUNC obj_binary_op, OBO_FRAME
     mov [rbp - OBO_LEFT], rdi
     mov [rbp - OBO_RIGHT], rsi
@@ -2546,10 +2512,9 @@ section .text
 ;; ============================================================================
 ;; set_hash_not_implemented(rdi = the object)
 ;;   -> rax = 0, always, with the TypeError pending
-;; hash_not_implemented, below, is the form used as tp_hash for unhashable types (dict, list, set, bytearray), and
-;; installed on a class that defines __eq__ without __hash__ or sets
-;; __hash__ = None.  Raises TypeError("unhashable type: 'list'") -- it used to
-;; name nothing, which is the one thing the message is for.
+;; hash_not_implemented, below, is the form used as tp_hash for unhashable
+;; types (dict, list, set, bytearray) and classes that define __eq__ without
+;; __hash__ or set __hash__ = None.  Raises TypeError("unhashable type: '<name>'").
 ;; ============================================================================
 DEF_FUNC set_hash_not_implemented
     extern exc_TypeError_type
@@ -2680,11 +2645,8 @@ OIT_PAD equ 8               ; rbp and one callee-saved push leave the body
                             ; from here -- nb_bool for an int is int_bool,
                             ; which asks GMP.
 DEF_FUNC_BARE obj_is_true
-    ; rdi is a Value.  This used to open with V_UNPACK -- classify by high16,
-    ; subtract a bias, synthesise a tag -- so that the next two instructions
-    ; could compare that tag against two constants.  V_IS_INT and V_IS_FLOAT
-    ; ask the same two questions of the Value directly, three instructions
-    ; each, and the integer arm then needs no decoding at all.
+    ; rdi is a Value: classify immediates directly with V_IS_INT and V_IS_FLOAT
+    ; without unpacking to (payload, tag); the integer arm needs no decoding.
     ;
     ; This runs on every `if`, every `while`, every `and`/`or`, every `not`,
     ; and on the result of every rich comparison.

@@ -114,9 +114,7 @@ IM_PATH_MARGIN equ 64
 ;; Fails: 0
 ;;
 ;; `from . import x` inside a package: level counts how far up from the
-;; importing module's package to start.  Level was read off the stack and then
-;; ignored, so every relative import in the stdlib looked like an import of the
-;; empty name.
+;; importing module's package to start when building the absolute name.
 ;; ============================================================================
 IRR_NAME  equ 8
 IRR_LEVEL equ 16
@@ -275,6 +273,9 @@ DEF_FUNC_LOCAL import_add_path_cstr
 END_FUNC import_add_path_cstr
 
 ;; ============================================================================
+;; import_init(rdi=argc, rsi=argv) -> nothing
+;; Initialize pathconfig, sys, builtin modules, and sys.path.
+;; ============================================================================
 DEF_FUNC import_init
     push rbx
     push r12
@@ -359,15 +360,8 @@ DEF_FUNC import_init
     jmp .ii_mod_loop
 .ii_mods_done:
 
-    ; PYTHONPATH, colon-separated, appended in order.
-    ;
-    ; CPython's own /usr/lib/python3.12 used to be appended here
-    ; unconditionally, nominally "for re module access" -- which never
-    ; worked, because apython cannot run that stdlib.  What it did do, once
-    ; a failing module body stopped being swallowed, was turn "module not
-    ; available" into "module half-imports and then raises from inside
-    ; types.py".  A stdlib on the path has to be the caller's decision.
-    ; Under -E or -I the environment is not consulted.
+    ; PYTHONPATH, colon-separated, appended in order (skipped under -E or -I).
+    ; Any stdlib directory on sys.path is configured explicitly by the caller.
     extern main_sysflags
     cmp byte [rel main_sysflags + SF_IGNORE_ENV], 0
     jne .no_pythonpath
@@ -645,10 +639,9 @@ END_FUNC import_parent_is_package
 ;; import_set_halted(rdi = module name C string)
 ;;   -> rax = 0, always, with the ModuleNotFoundError pending
 ;;
-;; A None sitting in sys.modules is a deliberate BLOCK, not a cached module.
-;; `test.support.import_fresh_module(m, blocked=[x])` puts one there and
-;; expects the import of x to fail; we used to take the dict hit and hand the
-;; None back, so `import x` bound None and raised nothing at all.
+;; A None sitting in sys.modules is a deliberate BLOCK, not a cached module
+;; (e.g. `test.support.import_fresh_module(m, blocked=[x])`), so importing it
+;; raises ModuleNotFoundError.
 ;;
 ;; CPython raises this from _bootstrap._find_and_load, right after the
 ;; sys.modules hit and before anything else, so it is checked for the name
@@ -1238,10 +1231,8 @@ DEF_FUNC import_submodule_attr, ISA_FRAME
 .isa_own:
     mov rdi, [rbp - ISA_MOD]
     mov rsi, [rbp - ISA_ATTR]
-    ; Only a module has a mod_dict.  sys.modules is an ordinary dict and a
-    ; program may put anything in it -- importlib's own import_fresh_module
-    ; does -- so this used to read a field belonging to some other struct and
-    ; hand it to dict_get.
+    ; Only a module has a mod_dict; sys.modules may contain arbitrary objects
+    ; (e.g. from import_fresh_module), so extract it via import_module_dict.
     extern import_module_dict
     call import_module_dict
     mov rdi, rax
@@ -2080,11 +2071,9 @@ DEF_FUNC import_load_module, IF_FRAME
     mov rdi, r12
     call eval_frame
     V_UNPACK rax, rdx           ; eval_frame returns a Value
-    ; A module body that raised returns a NULL Value with current_exception
-    ; set.  This used to be discarded -- "rax = return value (ignore)" -- so
-    ; the module was returned as if it had loaded, the exception stayed
-    ; pending, and the importer's own try/except never saw it.  Every other
-    ; eval_frame caller propagates; see opcodes_call.asm .propagate_exc.
+    ; A module body that raises returns a NULL Value with current_exception
+    ; set; propagate the exception to the importer (matching every other
+    ; eval_frame caller; see opcodes_call.asm .propagate_exc).
     test edx, edx
     jnz .body_returned
     DUNDER_RAISED [rbp - IF_EXC], .body_raised

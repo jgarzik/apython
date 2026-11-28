@@ -30,7 +30,7 @@ extern sre_pattern_type
 ;; sre_compile_func(PyObject **args, int64_t nargs) -> (rax, edx)
 ;; _sre.compile(pattern, flags, code, groups, groupindex, indexgroup)
 ;;
-;; args is a fat value array (16-byte stride):
+;; args is a Value array (8-byte stride):
 ;;   args[0] = pattern (str)
 ;;   args[1] = flags (int)
 ;;   args[2] = code (list of ints)
@@ -114,14 +114,10 @@ DEF_FUNC sre_compile_func, SC_FRAME
 
     ; Iterate the code list, taking the low 32 bits of each integer.
     ;
-    ; "Is it an integer?" and "what is its value?" are two questions, and
-    ; asking only the first used to be enough here because every entry was an
-    ; int immediate.  It is not: a compiled pattern carries 4294967295 --
-    ; MAXREPEAT -- which arithmetic in re._compiler can hand back GMP-backed,
-    ; and a _NamedIntConstant is an int subclass besides.  int_unwrap
-    ; flattens the compact forms but leaves a GMP-backed one as a pointer, so
-    ; testing its tag rejected a perfectly good integer.  `make INT_STRESS=1`
-    ; is what surfaced it: every value of eight or more is on the heap there.
+    ; Extract the full integer value, not just immediate tags: compiled
+    ; patterns carry MAXREPEAT (4294967295) which can be GMP-backed, and
+    ; _NamedIntConstant is an int subclass (int_unwrap flattens compact forms
+    ; but leaves GMP-backed ints as pointers).
     mov r15, [r12 + PyListObject.ob_item]       ; payloads
     xor ecx, ecx               ; index
 .code_loop:

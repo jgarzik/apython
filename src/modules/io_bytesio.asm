@@ -1,10 +1,8 @@
 ; io_bytesio.asm - _io.BytesIO, a file whose storage is memory
 ;
-; Split out of io.asm when that file crossed the 100k cap a hand-written file
-; in this tree is held to.  The seam is one the file already had: io.asm is
-; the module, the four base types and FileIO -- everything whose answers come
-; from a file descriptor -- and this is the one type that has none.  Nothing
-; here makes a syscall.
+; Companion to io.asm: io.asm implements the module, the four base types, and
+; FileIO (descriptor-backed I/O), while this file implements BytesIO (pure
+; in-memory storage with no syscalls).
 ;
 ; What crosses is small, and goes almost entirely one way: the error builders
 ; and a handful of helpers come from io.asm, and only bytesio_check and
@@ -331,6 +329,7 @@ END_FUNC bytesio_init_fn
 
 ;; ============================================================================
 ;; BytesIO.read(size=-1) / read1(size=-1)
+;; bytesio_read_fn(rdi = args, rsi = nargs) -> rax = bytes (rdx = TAG_PTR) or 0
 ;;
 ;; read1 is the same thing here: there is no underlying stream to make a
 ;; second call to, so one call always returns everything asked for.
@@ -396,6 +395,7 @@ END_FUNC bytesio_read_fn
 
 ;; ============================================================================
 ;; BytesIO.readline(size=-1) -- up to and including the newline
+;; bytesio_readline_fn(rdi = args, rsi = nargs) -> rax = bytes (rdx = TAG_PTR) or 0
 ;; ============================================================================
 DEF_FUNC bytesio_readline_fn, BR_FRAME
     test rsi, rsi
@@ -460,6 +460,7 @@ END_FUNC bytesio_readline_fn
 
 ;; ============================================================================
 ;; BytesIO.readinto(b)
+;; bytesio_readinto_fn(rdi = args, rsi = nargs) -> rax = int Value or 0
 ;; ============================================================================
 BRI_SELF  equ 8
 BRI_FRAME equ 16            ; + 0 pushes = 16
@@ -512,6 +513,7 @@ END_FUNC bytesio_readinto_fn
 
 ;; ============================================================================
 ;; BytesIO.write(b) -- a write past the end zero-fills the gap, as a file does
+;; bytesio_write_fn(rdi = args, rsi = nargs) -> rax = int Value or 0
 ;; ============================================================================
 BW_SELF   equ 8
 BW_DATA   equ 16
@@ -617,6 +619,7 @@ END_FUNC bytesio_write_fn
 
 ;; ============================================================================
 ;; BytesIO.seek / tell / truncate / getvalue / getbuffer
+;; bytesio_seek_fn(rdi = args, rsi = nargs) -> rax = int Value or 0
 ;; ============================================================================
 BS_SELF   equ 8
 BS_POS    equ 16
@@ -714,6 +717,7 @@ DEF_FUNC bytesio_seek_fn, BS_FRAME
     ret
 END_FUNC bytesio_seek_fn
 
+;; bytesio_tell_fn(rdi = args, rsi = nargs) -> rax = int Value or 0
 DEF_FUNC bytesio_tell_fn
     test rsi, rsi
     jz .bt_argerr
@@ -733,6 +737,7 @@ DEF_FUNC bytesio_tell_fn
     ret
 END_FUNC bytesio_tell_fn
 
+;; bytesio_truncate_fn(rdi = args, rsi = nargs) -> rax = int Value or 0
 BTR_SELF  equ 8
 BTR_SIZE  equ 16
 BTR_FRAME equ 32            ; + 0 pushes = 32
@@ -806,6 +811,7 @@ DEF_FUNC bytesio_truncate_fn, BTR_FRAME
     ret
 END_FUNC bytesio_truncate_fn
 
+;; bytesio_getvalue_fn(rdi = args, rsi = nargs) -> rax = bytes (rdx = TAG_PTR) or 0
 DEF_FUNC bytesio_getvalue_fn
     test rsi, rsi
     jz .bg_argerr
@@ -839,6 +845,7 @@ DEF_FUNC bytesio_getvalue_fn
     ret
 END_FUNC bytesio_getvalue_fn
 
+;; bytesio_getbuffer_fn(rdi = args, rsi = nargs) -> rax = memoryview (rdx = TAG_PTR) or 0
 ;; getbuffer() hands out a memoryview over the storage itself, so nothing may
 ;; resize it while the view is alive.  CPython counts the live views and
 ;; refuses to write or truncate; the count is decremented by release().
@@ -899,6 +906,7 @@ DEF_FUNC bytesio_getbuffer_fn
 END_FUNC bytesio_getbuffer_fn
 
 ;; ============================================================================
+;; bytesio_close_fn(rdi = args, rsi = nargs) -> rax = None (rdx = TAG_PTR) or 0
 ;; BytesIO.close and the predicates.  close frees the storage, which is what
 ;; makes getvalue() after close a ValueError rather than an empty answer.
 ;; ============================================================================
@@ -942,6 +950,7 @@ DEF_FUNC bytesio_close_fn
     ret
 END_FUNC bytesio_close_fn
 
+;; bytesio_closed_get_fn(rdi = args, rsi = nargs) -> rax = bool (rdx = TAG_PTR) or 0
 DEF_FUNC bytesio_closed_get_fn
     test rsi, rsi
     jz .bcg_argerr
@@ -965,6 +974,7 @@ DEF_FUNC bytesio_closed_get_fn
     ret
 END_FUNC bytesio_closed_get_fn
 
+;; bytesio_true_fn(rdi = args, rsi = nargs) -> rax = True (rdx = TAG_PTR) or 0
 ;; A BytesIO is readable, writable and seekable whenever it is open, so the
 ;; three predicates differ only in nothing at all -- but each still has to
 ;; raise on a closed buffer, which is why they are not one function.
@@ -987,6 +997,7 @@ DEF_FUNC bytesio_true_fn
     ret
 END_FUNC bytesio_true_fn
 
+;; bytesio_enter_fn(rdi = args, rsi = nargs) -> rax = self (rdx = TAG_PTR) or 0
 DEF_FUNC bytesio_enter_fn
     test rsi, rsi
     jz .ben_argerr
@@ -1006,6 +1017,7 @@ DEF_FUNC bytesio_enter_fn
     ret
 END_FUNC bytesio_enter_fn
 
+;; bytesio_exit_fn(rdi = args, rsi = nargs) -> rax = None (rdx = TAG_PTR) or 0
 DEF_FUNC bytesio_exit_fn
     test rsi, rsi
     jz .bex_argerr
@@ -1022,6 +1034,7 @@ DEF_FUNC bytesio_exit_fn
 END_FUNC bytesio_exit_fn
 
 ;; ============================================================================
+;; bytesio_iter_fn(rdi = args, rsi = nargs) -> rax = self (rdx = TAG_PTR) or 0
 ;; Iteration: `for line in BytesIO(...)`.  The object is its own iterator, as
 ;; every file object in Python is.
 ;; ============================================================================
@@ -1044,6 +1057,7 @@ DEF_FUNC bytesio_iter_fn
     ret
 END_FUNC bytesio_iter_fn
 
+;; bytesio_next_fn(rdi = args, rsi = nargs) -> rax = bytes (rdx = TAG_PTR) or 0
 DEF_FUNC bytesio_next_fn
     test rsi, rsi
     jz .bnx_argerr
@@ -1093,7 +1107,8 @@ END_FUNC bytesio_next_fn
 ;; ============================================================================
 
 ;; ============================================================================
-;; io_buffer_acquired / io_buffer_released(rdi = a memoryview's source)
+;; io_buffer_acquired(rdi = a memoryview's source) -> void
+;; io_buffer_released(rdi = a memoryview's source) -> void
 ;;
 ;; Called wherever a memoryview takes or drops a source, whatever that source
 ;; is.  Only a BytesIO counts, and the global is 0 until _io is imported, so
@@ -1120,6 +1135,7 @@ DEF_FUNC_BARE io_buffer_acquired
     ret
 END_FUNC io_buffer_acquired
 
+;; io_buffer_released(rdi = a memoryview's source) -> void
 DEF_FUNC_BARE io_buffer_released
     test rdi, rdi
     jz .ibr_out
@@ -1139,6 +1155,7 @@ DEF_FUNC_BARE io_buffer_released
 END_FUNC io_buffer_released
 
 
+;; bytesio_traverse(rdi = self, r14 = visitor) -> rax = 0
 ;; BytesIO holds no objects at all past the dict -- the buffer is raw memory --
 ;; so its traverse is the dict and nothing more.
 DEF_FUNC bytesio_traverse
@@ -1149,6 +1166,7 @@ DEF_FUNC bytesio_traverse
     ret
 END_FUNC bytesio_traverse
 
+;; bytesio_clear(rdi = self) -> rax = 0
 DEF_FUNC bytesio_clear, 8            ; 1 push, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
@@ -1164,6 +1182,7 @@ DEF_FUNC bytesio_clear, 8            ; 1 push, so rsp is 16-aligned
     ret
 END_FUNC bytesio_clear
 
+;; bytesio_dealloc(rdi = self) -> void (frees buffer, clears fields, tail-calls base)
 DEF_FUNC_LOCAL bytesio_dealloc, 8            ; 1 push, so rsp is 16-aligned
     push rbx
     mov rbx, rdi

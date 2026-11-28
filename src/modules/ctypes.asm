@@ -318,7 +318,9 @@ DEF_FUNC cx_addr, AD_FRAME
     lea rdi, [rel cx_e_buffer]
     mov rsi, [rbp - AD_OBJ]
     call set_type_error_with_name
-    jmp cx_fail
+    xor eax, eax
+    leave
+    ret
 END_FUNC cx_addr
 
 ;; ============================================================================

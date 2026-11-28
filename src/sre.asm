@@ -91,8 +91,8 @@ DEF_FUNC sre_state_init, SSI_FRAME
     mov [rbx + SRE_State.pattern], r12
     mov [rbx + SRE_State.string_obj], r13
 
-    ; Get the subject's data.  bytes keeps it at +24 and str at +40, and both
-    ; put the length at +16 -- so only the data pointer differs.
+    ; Get the subject's data pointer and byte length (bytes via sre_subject_data,
+    ; str via PyStrObject.data and PyStrObject.ob_size).
     mov rax, [r12 + SRE_PatternObject.is_bytes]
     mov [rbx + SRE_State.is_bytes], eax
     test rax, rax
@@ -118,13 +118,8 @@ DEF_FUNC sre_state_init, SSI_FRAME
 
     ; Determine if ASCII or needs Unicode codepoint decode.
     ;
-    ; The str already knows: ob_size counts bytes and ob_length code points,
-    ; and they are equal exactly when every byte is below 0x80.  This used to
-    ; scan the whole subject a byte at a time to learn the same thing, on
-    ; every single call -- so `pat.match(s, pos)` cost O(len(s)) however
-    ; little of it the match looked at, and any parser driving a regex
-    ; forward through a string was quadratic.  json.loads spent 599 ms on
-    ; 95 KB where CPython spent 0.5.
+    ; A str is pure ASCII iff ob_size (bytes) == ob_length (code points),
+    ; giving an O(1) check without scanning the subject on every match.
     ;
     ; A BYTES subject is byte-indexed by definition, so it takes the ASCII
     ; path whatever the values are: \xff in bytes is one element, not the
@@ -370,13 +365,9 @@ DEF_FUNC sre_state_init, SSI_FRAME
     mov [rbx + SRE_State.original_pos], r14
 
 .init_marks:
-    ; Allocate marks array.  Every reader here already treats -1 as "this
-    ; group never matched" -- and every one of them was reading whatever
-    ; ap_malloc left behind, because nothing ever wrote it.  marks_size is a
-    ; high-water mark, not a count of the marks that were set, so a group
-    ; below it that the match never reached is a hole, and the hole read as
-    ; the allocator's zeros: span (0, 0) and an empty string, where CPython
-    ; answers (-1, -1) and None.
+    ; Allocate and initialize the marks array to -1: marks_size is a high-water
+    ; mark, so unvisited group slots below it must read as -1 ("group did not
+    ; match" -> span (-1, -1) and None).
     mov edi, SRE_MARKS_INITIAL * 8
     call ap_malloc
     mov [rbx + SRE_State.marks], rax
@@ -513,9 +504,7 @@ END_FUNC sre_subject_data
 ;; sre_new_slice(rdi = the data, rsi = its length, edx = 1 for bytes)
 ;;   -> rax = a str or a bytes, edx = TAG_PTR
 ;;
-;; Every result the engine builds goes through here, so the kind is decided in
-;; one place rather than at each of the seventeen sites that used to call
-;; str_new_heap directly.
+;; Centralizes str-vs-bytes slice creation for every engine result.
 ;; ============================================================================
 global sre_new_slice
 DEF_FUNC sre_new_slice
@@ -595,12 +584,9 @@ DEF_FUNC sre_concat, SCC_FRAME
     call set_type_error_with_name
     jmp .scc_fail
 .scc_bytes:
-    ; Both operands used to be dereferenced as bytes objects, and one of them
-    ; is whatever a callable replacement returned: `re.sub(b'a', lambda m: 5,
-    ; b'aba')` read PyBytesObject.ob_size off an int immediate.  The str arm
-    ; delegates its check to str_concat; this one makes its own -- and takes
-    ; the data through bytes_like_ptr_len, which is what lets a bytearray
-    ; replacement work, as it does in CPython.
+    ; Validate both operands (one may be a callable replacement's return value)
+    ; and extract bytes-like storage via bytes_like_ptr_len so bytearray
+    ; replacements work as in CPython.
     mov [rbp - SCC_A], rdi
     mov [rbp - SCC_B], rsi
     extern bytes_like_ptr_len
@@ -681,7 +667,7 @@ DEF_FUNC sre_empty
 END_FUNC sre_empty
 
 ;; ============================================================================
-;; sre_state_fini(SRE_State* state)
+;; sre_state_fini(rdi = SRE_State* state) -> nothing
 ;; Clean up match state.
 ;; ============================================================================
 DEF_FUNC sre_state_fini, 8            ; 1 pushes, so rsp is 16-aligned
@@ -719,7 +705,7 @@ DEF_FUNC sre_state_fini, 8            ; 1 pushes, so rsp is 16-aligned
 END_FUNC sre_state_fini
 
 ;; ============================================================================
-;; sre_state_reset_marks(SRE_State* state)
+;; sre_state_reset_marks(rdi = SRE_State* state) -> nothing
 ;;
 ;; Every attempt at a new starting position begins here, and so does the
 ;; state's own construction.  The whole array goes back to -1: clearing only
@@ -747,7 +733,7 @@ DEF_FUNC_BARE sre_state_reset_marks
 END_FUNC sre_state_reset_marks
 
 ;; ============================================================================
-;; sre_state_set_mark(SRE_State* state, i64 mark_id, i64 pos)
+;; sre_state_set_mark(rdi = SRE_State* state, rsi = i64 mark_id, rdx = i64 pos) -> nothing
 ;; Set a mark (group boundary) in the state.
 ;; ============================================================================
 SRE_MAX_MARKS equ 4096
@@ -1820,14 +1806,10 @@ DEF_FUNC sre_match, SM_MFRAME
     pop r8
     pop rcx
     pop rbx
-    ; count starts at -1 and last_pos at "nowhere", as CPython's
-    ; sre_lib.h does.  MAX_UNTIL increments before reading, so -1 makes the
-    ; first entry see 0; starting at 0 made it see 1, and `(ab)+` with min 1
-    ; then decided it had already matched once and went straight to the tail.
-    ; And last_pos = r13 made the zero-width guard fire on the FIRST
-    ; iteration, because the body had not moved yet by definition -- so the
-    ; body was never attempted at all and every multi-character repeat
-    ; matched zero times.
+    ; Initialize count to -1 and last_pos to -1 (matching CPython's sre_lib.h):
+    ; MAX_UNTIL increments count before checking (so the first entry sees 0),
+    ; and last_pos = -1 prevents the zero-width guard from firing before the
+    ; first iteration runs.
     mov qword [rax + SRE_RepeatContext.count], -1
     mov [rax + SRE_RepeatContext.pattern], rbx  ; points to body (after skip/min/max)
     mov [rax + SRE_RepeatContext.prev], r15
@@ -1849,15 +1831,9 @@ DEF_FUNC sre_match, SM_MFRAME
 .op_max_until:
     ; MAX_UNTIL -- greedy repeat body iteration.
     ;
-    ; The count discipline is CPython's, and it has to be exact: rep->count is
-    ; written only by a branch that is about to attempt the body, and put back
-    ; before control reaches the tail.  Incrementing it on the way in and
-    ; decrementing it on every failure path instead left it one too LOW when a
-    ; greedy body attempt failed and the tail then failed as well -- two
-    ; decrements for one increment -- so the enclosing repeat iterated again
-    ; from a count it had already spent.  `(a*)+` against 'a1' recursed until
-    ; the depth limit rather than answering None; `(a*)*` did not, because
-    ; with min == 0 the first branch below is never taken.
+    ; Match CPython's count discipline: rep->count is updated only when
+    ; entering a body attempt and restored before entering the tail, keeping
+    ; backtracking counts exact on nested repeats like `(a*)+`.
     test r15, r15
     jz .op_failure
 
@@ -2564,7 +2540,7 @@ DEF_FUNC sre_save_marks, 8            ; 1 pushes, so rsp is 16-aligned
 END_FUNC sre_save_marks
 
 ;; ============================================================================
-;; sre_restore_marks(void* saved, SRE_State* state)
+;; sre_restore_marks(rdi = void* saved, rsi = SRE_State* state) -> nothing
 ;; Restore marks from snapshot.
 ;; ============================================================================
 DEF_FUNC sre_restore_marks

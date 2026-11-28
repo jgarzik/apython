@@ -102,8 +102,9 @@ END_FUNC fs_walk
 
 ;; ============================================================================
 ;; fs_end(rdi = Comp*, esi = a node, edx = the line, rcx = just past the node,
-;;        r8 = where the line begins) -- the other half: a node built from
-;; source pointers has no token cursor to end it, so its span is written here.
+;;        r8 = where the line begins) -> nothing
+;; The other half: a node built from source pointers has no token cursor to
+;; end it, so its span is written here.
 ;; ============================================================================
 DEF_FUNC_LOCAL fs_end
     push rbx
@@ -526,11 +527,10 @@ DEF_FUNC par_fstring_field, FF_FRAME
 .open_quote:
     xor edx, edx                        ; no prefix, so no flags
 .skip_literal:
-    ; A nested literal is skipped whole, by the same code the lexer uses: a
-    ; backslash escapes, a triple quote runs to its matching three, and a
-    ; nested f-string brings its own replacement fields.  The one-byte quote
-    ; state that used to be here read f"{ "a\"b" }" as ending at the escaped
-    ; quote, and knew nothing of triples or of nesting.
+    ; A nested literal is skipped whole by the same scanner the lexer uses:
+    ; backslashes escape (so f"{ "a\"b" }" does not end at the escaped quote),
+    ; triple quotes run to their matching three, and nested f-strings bring
+    ; their own replacement fields.
     push rcx
     push rcx                            ; pad
     mov rdi, r12
@@ -719,9 +719,9 @@ DEF_FUNC par_fstring_field, FF_FRAME
     jmp .spec_scan
 .spec_deeper:
     ; A nested field inside a spec is a field, not a brace to count: f"{v:{"}"}}"
-    ; has a `}` inside a string inside it, and a depth counter closed the spec
-    ; on that.  The quote argument is 0 because nothing here knows which quote
-    ; opened the enclosing f-string, and it is only used to notice that the
+    ; has a `}` inside a string inside it, so a simple depth counter would close
+    ; the spec early.  The quote argument is 0 because nothing here knows which
+    ; quote opened the enclosing f-string, and it only checks whether the
     ; f-string ENDED -- which the lexer has already ruled out for this span.
     lea rdi, [r12 + 1]
     mov rsi, r13
@@ -736,9 +736,8 @@ DEF_FUNC par_fstring_field, FF_FRAME
     jmp .spec_scan
 .spec_maybe_close:
     ; Every nested field is consumed whole above, so the only `}` that reaches
-    ; here is the one that ends the spec.  The depth counter that used to be
-    ; here is gone, and it had to go: fs_scan_field clobbers rcx, and a
-    ; counter read after that call is whatever the callee left.
+    ; here is the one that ends the spec (note fs_scan_field clobbers rcx, so
+    ; no caller-side brace counter lives in rcx).
     jmp .spec_done
 .spec_done:
     mov [rbp - FF_SEND], r12

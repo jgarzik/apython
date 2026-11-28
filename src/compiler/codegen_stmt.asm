@@ -440,7 +440,8 @@ END_FUNC cg_store
 ;; and leave the stack as they found it.
 ;; ============================================================================
 
-;; cg_s_expr - a bare expression statement: evaluate it and throw it away.
+;; cg_s_expr(Comp *c, CompUnit *u, uint32_t node) -> eax = 1 ok, 0 error
+;; A bare expression statement: evaluate it and throw it away.
 DEF_FUNC_LOCAL cg_s_expr, CST_FRAME
     push rbx
     push r12
@@ -497,7 +498,8 @@ DEF_FUNC_LOCAL cg_s_expr, CST_FRAME
     ret
 END_FUNC cg_s_expr
 
-;; cg_s_pass - no instruction, but a LOCATION.  A `pass` exists to satisfy the
+;; cg_s_pass(Comp *c, CompUnit *u, uint32_t node) -> eax = 1
+;; No instruction, but a LOCATION.  A `pass` exists to satisfy the
 ;; grammar, not the code generator; an empty suite is impossible, so nothing
 ;; needs emitting.
 ;;
@@ -526,7 +528,8 @@ DEF_FUNC_LOCAL cg_s_pass, CST_FRAME
     ret
 END_FUNC cg_s_pass
 
-;; cg_s_assign - `a = b = value`
+;; cg_s_assign(Comp *c, CompUnit *u, uint32_t node) -> eax = 1 ok, 0 error
+;; `a = b = value`
 ;; The value is computed once; each extra target takes a COPY of it, because
 ;; assignment binds a value rather than re-evaluating an expression.
 DEF_FUNC_LOCAL cg_s_assign, CST_FRAME
@@ -602,12 +605,10 @@ END_FUNC cg_s_assign
 ;;     CALL_INTRINSIC_1 11             INTRINSIC_TYPEALIAS
 ;;     <store X>
 ;;
-;; The value is a nested function rather than an expression, and that is the
-;; whole point of the statement form: TypeAliasType.__value__ calls it the
-;; first time anything reads it, so an alias may name another defined further
-;; down and `type Tree = int | list[Tree]` can refer to itself.  It used to be
-;; lowered to the assignment `X = V`, which evaluated the value eagerly and
-;; left X as the value rather than as an alias.
+;; The value is a nested function rather than an eager expression, which is
+;; the whole point of the statement form: TypeAliasType.__value__ calls it on
+;; first access, so an alias may name another defined further down and
+;; `type Tree = int | list[Tree]` can refer to itself.
 ;;
 ;; `type X[T] = V` still lowers its parameters away: CPython wraps the whole
 ;; statement in a second scope that binds them as cells, and nothing here
@@ -958,7 +959,8 @@ DEF_FUNC_LOCAL cg_typealias_value, CTV_FRAME
     ret
 END_FUNC cg_typealias_value
 
-;; cg_s_augassign - `a += b`
+;; cg_s_augassign(Comp *c, CompUnit *u, uint32_t node) -> eax = 1 ok, 0 error
+;; `a += b`
 ;;
 ;; The target is evaluated ONCE.  A name just loads and stores, but a subscript
 ;; or an attribute has an object expression -- and an index expression -- that
@@ -1184,6 +1186,7 @@ HA_N     equ 16
 HA_C     equ 24
 HA_K     equ 32           ; the node's kind, for the AST_FOR fix-up
 HA_FRAME equ 48           ; + 2 pushes = 64
+;; cg_has_annotation_body(Comp *c, uint32_t node) -> eax = 1 if found, 0 else
 ;; The body form skips the kind test on the node itself: a class body is the
 ;; classdef's own child list, and the node would otherwise stop the walk dead.
 ;; The caller must therefore pass a node whose clist really IS a statement list
@@ -1235,6 +1238,9 @@ DEF_FUNC cg_has_annotation_body, HA_FRAME
     ret
 END_FUNC cg_has_annotation_body
 
+;; ============================================================================
+;; cg_has_annotation(Comp *c, uint32_t node) -> eax = 1 if found, 0 else
+;; ============================================================================
 DEF_FUNC cg_has_annotation, HA_FRAME
     push rbx
     push r12
@@ -1369,7 +1375,8 @@ DEF_FUNC cg_has_annotation, HA_FRAME
     ret
 END_FUNC cg_has_annotation
 
-;; cg_s_annassign - `x: T` and `x: T = v`
+;; cg_s_annassign(Comp *c, CompUnit *u, uint32_t node) -> eax = 1 ok, 0 error
+;; `x: T` and `x: T = v`
 ;;
 ;; At module and class scope the annotation is evaluated and recorded in
 ;; __annotations__, which is what makes `x: Undefined` a NameError and what
@@ -1504,7 +1511,8 @@ DEF_FUNC_LOCAL cg_s_annassign, CST_FRAME
     ret
 END_FUNC cg_s_annassign
 
-;; cg_s_delete - `del a, b[0]`
+;; cg_s_delete(Comp *c, CompUnit *u, uint32_t node) -> eax = 1 ok, 0 error
+;; `del a, b[0]`
 DEF_FUNC_LOCAL cg_s_delete, CST_FRAME
     push rbx
     push r12
@@ -1686,7 +1694,8 @@ DEF_FUNC cg_delete_target, CST_FRAME
     ret
 END_FUNC cg_delete_target
 
-;; cg_s_scope - `global x` / `nonlocal x` emit nothing; they are declarations
+;; cg_s_scope(Comp *c, CompUnit *u, uint32_t node) -> eax = 1
+;; `global x` / `nonlocal x` emit nothing; they are declarations
 ;; the symbol table reads, not instructions.
 DEF_FUNC_LOCAL cg_s_scope, CST_FRAME
     mov eax, 1
@@ -1694,7 +1703,8 @@ DEF_FUNC_LOCAL cg_s_scope, CST_FRAME
     ret
 END_FUNC cg_s_scope
 
-;; cg_s_assert - `assert test, msg`
+;; cg_s_assert(Comp *c, CompUnit *u, uint32_t node) -> eax = 1 ok, 0 error
+;; `assert test, msg`
 ;;     <test>; POP_JUMP_IF_TRUE end
 ;;     LOAD_ASSERTION_ERROR; [<msg>; CALL 0]; RAISE_VARARGS 1
 ;;   end:
@@ -1777,7 +1787,8 @@ DEF_FUNC_LOCAL cg_s_assert, CST_FRAME
     ret
 END_FUNC cg_s_assert
 
-;; cg_s_raise - `raise`, `raise E`, `raise E from F`
+;; cg_s_raise(Comp *c, CompUnit *u, uint32_t node) -> eax = 1 ok, 0 error
+;; `raise`, `raise E`, `raise E from F`
 ;; RAISE_VARARGS' oparg is simply how many operands were pushed.
 DEF_FUNC_LOCAL cg_s_raise, CST_FRAME
     push rbx
@@ -1833,7 +1844,7 @@ DEF_FUNC_LOCAL cg_s_raise, CST_FRAME
 END_FUNC cg_s_raise
 
 ;; ============================================================================
-;; cg_load_const_int(CompUnit *u, int64_t v, int line)
+;; cg_load_const_int(CompUnit *u, int64_t v, int line) -> nothing
 ;; A small integer constant, for the import level and similar fixed operands.
 ;; ============================================================================
 DEF_FUNC cg_load_const_int, 16          ; + 2 pushes = 32
@@ -1858,7 +1869,7 @@ DEF_FUNC cg_load_const_int, 16          ; + 2 pushes = 32
 END_FUNC cg_load_const_int
 
 ;; ============================================================================
-;; cg_load_none(CompUnit *u, int line)
+;; cg_load_none(CompUnit *u, int line) -> nothing
 ;; ============================================================================
 DEF_FUNC cg_load_none, 16          ; + 2 pushes = 32
     push rbx
@@ -1881,7 +1892,8 @@ DEF_FUNC cg_load_none, 16          ; + 2 pushes = 32
 END_FUNC cg_load_none
 
 ;; ============================================================================
-;; cg_s_import - `import a.b as c`
+;; cg_s_import(Comp *c, CompUnit *u, uint32_t node) -> eax = 1 ok, 0 error
+;; `import a.b as c`
 ;;
 ;;     LOAD_CONST 0        ; the relative level: absolute
 ;;     LOAD_CONST None     ; no fromlist
@@ -2130,7 +2142,8 @@ DEF_FUNC cg_name_component, CNC_FRAME
 END_FUNC cg_name_component
 
 ;; ============================================================================
-;; cg_s_importfrom - `from a import b as c` and `from . import x`
+;; cg_s_importfrom(Comp *c, CompUnit *u, uint32_t node) -> eax = 1 ok, 0 error
+;; `from a import b as c` and `from . import x`
 ;;
 ;;     LOAD_CONST <level>
 ;;     LOAD_CONST ('b', ...)      ; the fromlist, as a constant tuple
@@ -2455,7 +2468,8 @@ DEF_FUNC cg_block               ; no frame: it uses no slot, and one here
 END_FUNC cg_block
 
 ;; ============================================================================
-;; cg_s_if - if / elif / else
+;; cg_s_if(Comp *c, CompUnit *u, uint32_t node) -> eax = 1 ok, 0 error
+;; if / elif / else
 ;;
 ;;     <test>; POP_JUMP_IF_FALSE orelse
 ;;     <body>; JUMP_FORWARD end
@@ -2551,7 +2565,8 @@ DEF_FUNC_LOCAL cg_s_if, CST_FRAME
 END_FUNC cg_s_if
 
 ;; ============================================================================
-;; cg_s_while - while / else
+;; cg_s_while(Comp *c, CompUnit *u, uint32_t node) -> eax = 1 ok, 0 error
+;; while / else
 ;;
 ;;   top:  <test>; POP_JUMP_IF_FALSE orelse
 ;;         <body>; JUMP_BACKWARD top
@@ -2663,7 +2678,8 @@ DEF_FUNC_LOCAL cg_s_while, CST_FRAME
 END_FUNC cg_s_while
 
 ;; ============================================================================
-;; cg_s_for - for / else
+;; cg_s_for(Comp *c, CompUnit *u, uint32_t node) -> eax = 1 ok, 0 error
+;; for / else
 ;;
 ;;         <iter>; GET_ITER
 ;;   top:  FOR_ITER exit
@@ -2811,7 +2827,7 @@ DEF_FUNC_LOCAL cg_s_for, CST_FRAME
 END_FUNC cg_s_for
 
 ;; ============================================================================
-;; cg_s_break / cg_s_continue
+;; cg_s_break(Comp *c, CompUnit *u, uint32_t node) -> eax = 1 ok, 0 error
 ;; ============================================================================
 DEF_FUNC_LOCAL cg_s_break, CST_FRAME
     push rbx
@@ -2881,6 +2897,9 @@ DEF_FUNC_LOCAL cg_s_break, CST_FRAME
     ret
 END_FUNC cg_s_break
 
+;; ============================================================================
+;; cg_s_continue(Comp *c, CompUnit *u, uint32_t node) -> eax = 1 ok, 0 error
+;; ============================================================================
 DEF_FUNC_LOCAL cg_s_continue, CST_FRAME
     push rbx
     push r12

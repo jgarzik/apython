@@ -1,13 +1,10 @@
 ; modules/posixfd.asm - the two descriptor calls that are neither a read nor a
 ; write: fcntl and flock
 ;
-; A new file rather than more of posix.asm, which is within a few kilobytes of
-; the 100k cap that src/compiler/lint.py holds hand-written files to.  The
-; seam is the one posix.ioctl's docblock already names: the raw call belongs
-; in assembly and the CONSTANTS -- F_GETFL, LOCK_EX and the hundred-odd names
-; CPython's fcntl module publishes -- belong in Python, so lib/fcntl.py is
-; written against these two the way lib/select.py is written against
-; _socketcore.
+; Follows the same boundary as posix.ioctl: the raw syscalls live in assembly
+; and the CONSTANTS -- F_GETFL, LOCK_EX and the hundred-odd names CPython's
+; fcntl module publishes -- live in Python, so lib/fcntl.py is written against
+; these two the way lib/select.py is written against _socketcore.
 ;
 ; Both take the same shape as posix.ioctl, and for the same reason: a bytes
 ; argument is a STRUCT the kernel writes through, so it is copied into a

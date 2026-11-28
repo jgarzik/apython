@@ -424,7 +424,7 @@ DEF_FUNC cg_pattern, CP3_FRAME
 END_FUNC cg_pattern
 
 ;; ============================================================================
-;; cg_pat_or(Comp *c, CompUnit *u, uint32_t pat, uint64_t fail)
+;; cg_pat_or(rdi = Comp*, rsi = CompUnit*, edx = pat, rcx = fail) -> eax = 1 ok, 0 error
 ;; `p1 | p2 | ...`.  Every alternative but the last matches against a copy, so
 ;; a failure still leaves the subject for the next one; the last consumes it.
 ;; ============================================================================
@@ -533,8 +533,8 @@ DEF_FUNC_LOCAL cg_pat_or, PR_FRAME
 END_FUNC cg_pat_or
 
 ;; ============================================================================
-;; cg_pat_ladder(CompUnit *u, uint64_t *labels, uint64_t n, uint64_t fail,
-;;               int line)
+;; cg_pat_ladder(rdi = CompUnit*, rsi = labels, rdx = n, rcx = fail, r8d = line)
+;;   -> eax = 1
 ;; The failure ladder a destructuring pattern needs: labels[k] pops k values
 ;; and falls into labels[k-1], and labels[0] jumps to `fail`.  Sub-pattern k of
 ;; n jumps to labels[n-1-k], because that is how many of its siblings are still
@@ -592,7 +592,7 @@ END_FUNC cg_pat_ladder
 PAT_MAX_ITEMS equ 64
 
 ;; ============================================================================
-;; cg_pat_sequence(Comp *c, CompUnit *u, uint32_t pat, uint64_t fail)
+;; cg_pat_sequence(rdi = Comp*, rsi = CompUnit*, edx = pat, rcx = fail) -> eax = 1 ok, 0 error
 ;;
 ;;     MATCH_SEQUENCE; POP_JUMP_IF_FALSE fail1
 ;;     GET_LEN; LOAD_CONST n; COMPARE_OP == (or >=); POP_JUMP_IF_FALSE fail1
@@ -791,7 +791,7 @@ DEF_FUNC_LOCAL cg_pat_sequence, PS2_FRAME
 END_FUNC cg_pat_sequence
 
 ;; ============================================================================
-;; cg_pat_class(Comp *c, CompUnit *u, uint32_t pat, uint64_t fail)
+;; cg_pat_class(rdi = Comp*, rsi = CompUnit*, edx = pat, rcx = fail) -> eax = 1 ok, 0 error
 ;;
 ;;     <class>; LOAD_CONST (kwnames); MATCH_CLASS npos
 ;;     COPY 1; POP_JUMP_IF_NONE fail1
@@ -1044,7 +1044,7 @@ DEF_FUNC_LOCAL cg_pat_kwnames, KN_FRAME
 END_FUNC cg_pat_kwnames
 
 ;; ============================================================================
-;; cg_pat_mapping(Comp *c, CompUnit *u, uint32_t pat, uint64_t fail)
+;; cg_pat_mapping(rdi = Comp*, rsi = CompUnit*, edx = pat, rcx = fail) -> eax = 1 ok, 0 error
 ;;
 ;;     MATCH_MAPPING; POP_JUMP_IF_FALSE fail1
 ;;     GET_LEN; LOAD_CONST nkeys; COMPARE_OP >=; POP_JUMP_IF_FALSE fail1
@@ -1380,20 +1380,13 @@ END_FUNC cg_pat_rest
 ;; ============================================================================
 ;; cg_pat_keys(Comp *c, CompUnit *u, uint32_t pat) -> 1 ok, 0 reported
 ;;
-;; Emits the key tuple MATCH_KEYS is about, leaving it on the stack.
+;; Emits the key tuple MATCH_KEYS looks up, leaving it on the stack.
 ;;
-;; It used to fold the keys into one compile-time tuple and hand its constant
-;; index back, which is why it accepted AST_CONST and nothing else -- a key
-;; that is not a literal has no value at compile time and nowhere to go.  So
-;; `case {Color.RED: v}:` was "a mapping pattern's keys must be literals",
-;; and typing's own examples are written that way.  The all-literal fold is
-;; still the fast path, because it is what nearly every mapping pattern is;
-;; a key that is not one is emitted like any other expression and the tuple
-;; is built at run time.  What may be written there at all is settled in the
-;; parser, by pat_mapping_key_ok.
-;; The tuple of keys MATCH_KEYS looks up.  They are constant expressions --
-;; literals or dotted names -- but only literals can be folded into a tuple
-;; here, which is why a non-literal key is rejected rather than emitted.
+;; When every key is an AST_CONST literal (the common case), the keys are
+;; folded into a single compile-time tuple constant.  Otherwise (e.g. dotted
+;; names like `case {Color.RED: v}:`), each key is emitted as an expression
+;; and the tuple is built at run time.  What may appear as a mapping key is
+;; validated in the parser by pat_mapping_key_ok.
 ;; ============================================================================
 PY2_TUPLE equ 32
 PY2_I     equ 40

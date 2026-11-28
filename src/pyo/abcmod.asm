@@ -6,17 +6,13 @@
 ; what makes `import abc` work, and with it collections.abc, os, inspect,
 ; typing and most of what stands on them.
 ;
-; The algorithm is CPython's, in Modules/_abc.c.  Two deliberate departures,
-; both once recorded in the old bug list:
+; The algorithm matches CPython's Modules/_abc.c:
 ;
-;   * The registry and the caches hold strong references.  CPython uses weak
-;     ones so a registered class can be collected; here a class that is
-;     registered lives as long as the ABC does.
-;
-; Step 6 -- recursing into cls.__subclasses__() to find a registration made
-; on a subclass of the ABC -- was missing for a long time, because types kept
-; no subclass list.  They do now, in src/pyo/subclasses.asm, and this reads it
-; directly rather than through the Python-level __subclasses__.
+;   * Registries and caches hold weak references via abc_ref (falling back to
+;     strong references only for types that cannot carry weakrefs) so
+;     registered classes remain collectable.
+;   * Step 6 recurses directly into the type's subclass list maintained in
+;     src/pyo/subclasses.asm rather than going through Python __subclasses__.
 ;
 ; State lives in the class's own tp_dict, under the names _py_abc uses, and is
 ; read straight out of it rather than through type_getattr: an ABC's subclass
@@ -168,16 +164,14 @@ END_FUNC abc_fresh_set
 ;; abc_ref(rdi = a class) -> rax = an OWNED reference to what the registry and
 ;;   the caches hold for it
 ;;
-;; A weak reference, which is what CPython's `_abc` keeps in its WeakSets: a
-;; class registered against an ABC, or merely asked about once, used to live
-;; as long as the ABC did.  Registries are process-lifetime, so that is a leak
-;; with no upper bound on what it holds -- a class, its dict, its methods, and
-;; whatever those close over.
+;; Returns a weak reference (matching CPython's _abc WeakSets) so registering
+;; or querying a class against a process-lifetime ABC does not pin the class,
+;; its dict, its methods, or its closures indefinitely.
 ;;
 ;; A ref with no callback is SHARED, so the same class always yields the same
 ;; object: a set lookup finds what a registration put there without any
 ;; special comparison, and a weakref hashes as its referent does.  A class
-;; that cannot carry one is held strongly, as everything was.
+;; that cannot carry a weakref is held strongly.
 ;; ============================================================================
 DEF_FUNC abc_ref, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
@@ -279,9 +273,9 @@ END_FUNC abc_require_class
 ;;   -> rax = the one argument, a class (borrowed)
 ;; Fails: 0
 ;;
-;; The whole signature of _get_dump, _reset_registry and _reset_caches, which
-;; is CPython's METH_O: no keywords, exactly one argument, and that argument
-;; an ABC.  A keyword used to arrive as the class.
+;; Shared argument parser for _get_dump, _reset_registry, and _reset_caches
+;; (CPython's METH_O: no keywords, exactly one positional argument, which must
+;; be an ABC).
 ;; ============================================================================
 ACA_ARGS  equ 8
 ACA_N     equ 16
@@ -333,13 +327,10 @@ END_FUNC abc_get_cache_token
 ;; ============================================================================
 ;; abc_getattr(rdi = object Value, rsi = name str) -> rax = Value, or 0
 ;;
-;; What `getattr(value, "__isabstractmethod__", False)` means, and it has to
-;; be the WHOLE attribute protocol: this used to ask the type's tp_getattr and
-;; then read the type's tp_dict raw, which hands back a descriptor rather than
-;; what the descriptor answers.  Harmless while no wrapper had the name; the
-;; moment classmethod and property published theirs, every wrapper looked
-;; abstract because a getset object is truthy, and a subclass that overrode an
-;; abstract classmethod stayed abstract.
+;; Implements `getattr(value, "__isabstractmethod__", False)` via the full
+;; attribute protocol rather than raw tp_dict reads, so descriptors on
+;; classmethod and property wrappers are evaluated instead of treated as
+;; truthy descriptor objects.
 ;; ============================================================================
 DEF_FUNC_LOCAL abc_getattr
     V_TEST_PTR rdi, rax
@@ -1106,11 +1097,8 @@ END_FUNC abc_subclasscheck_func
 ;;   -> rax = 0, always, with the TypeError pending
 ;;
 ;; "Can't instantiate abstract class Shape without an implementation for
-;;  abstract methods 'area', 'perimeter'" -- CPython's wording, with the
-;; names sorted and the noun agreeing with how many there are.  It used to
-;; say only "Can't instantiate abstract class with abstract methods", which
-;; names neither the class nor what is missing, and those are the two things
-;; the reader needs.
+;;  abstract methods 'area', 'perimeter'" -- CPython's wording, with sorted
+;; method names and singular/plural noun agreement.
 ;; ============================================================================
 TAE_NAMES equ 12 * 8        ; the sorted keys, up to TAE_MAX of them
 TAE_COUNT equ TAE_NAMES + 8
@@ -1260,14 +1248,11 @@ END_FUNC type_abstract_error
 ;; _abc_instancecheck(cls, instance) -> bool
 ;; Fails: 0
 ;;
-;; CPython consults instance.__class__ as well as type(instance), so that an
-;; object which lies about its class is believed -- which is most of what a
-;; mock is for.  This used to check only the type, on the grounds that
-;; nothing here could lie; a property named __class__ has been able to for a
-;; while, and isinstance() of such an object answered by what it really was.
+;; CPython consults instance.__class__ as well as type(instance), so proxy and
+;; mock objects that customize __class__ (e.g. via a property) are respected.
 ;;
-;; The declared class is asked first, as CPython asks it, and the real type
-;; only if the two differ and the first said no.
+;; The declared class is checked first, and the real type is checked only if
+;; the two differ and the first check returns False.
 ;; ============================================================================
 IC_CLS   equ 8
 IC_SUB   equ 16
@@ -1593,7 +1578,8 @@ DEF_FUNC abc_reset_caches_func, RC_FRAME
 END_FUNC abc_reset_caches_func
 
 ;; ============================================================================
-;; Module construction
+;; abc_module_create() -> rax = PyModuleObject*
+;; Module construction for _abc.
 ;; ============================================================================
 
 ABC_FRAME equ 16            ; + 2 pushes = 32, 16-aligned

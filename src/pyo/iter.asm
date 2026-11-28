@@ -50,6 +50,10 @@ DEF_FUNC iter_traverse_one
     ret
 END_FUNC iter_traverse_one
 
+;; ============================================================================
+;; iter_clear_one(rdi = iterator PyObject*) -> void
+;; Clear and DECREF the single held sequence pointer for GC tp_clear.
+;; ============================================================================
 global iter_clear_one
 DEF_FUNC iter_clear_one, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
@@ -65,6 +69,10 @@ DEF_FUNC iter_clear_one, 8            ; 1 pushes, so rsp is 16-aligned
     ret
 END_FUNC iter_clear_one
 
+;; ============================================================================
+;; list_iter_new(rdi = PyListObject*) -> rax = PyListIterObject*
+;; Allocate and GC-track a new list iterator.
+;; ============================================================================
 DEF_FUNC list_iter_new, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
 
@@ -72,7 +80,7 @@ DEF_FUNC list_iter_new, 8            ; 1 pushes, so rsp is 16-aligned
 
     ; gc_alloc, not ap_malloc: an iterator holds the thing it walks, and a
     ; container holding its own iterator is a cycle only the collector can
-    ; break.  gc_alloc fills ob_refcnt and ob_type itself.
+    ; break.  gc_alloc initializes ob_ref_local=1, ob_tid, and ob_type itself.
     mov edi, PyListIterObject_size
     lea rsi, [rel list_iter_type]
     call gc_alloc
@@ -136,7 +144,7 @@ DEF_FUNC_BARE list_iter_next
 END_FUNC list_iter_next
 
 ;; ============================================================================
-;; list_iter_dealloc(PyObject *self)
+;; list_iter_dealloc(rdi = PyListIterObject*) -> void
 ;; ============================================================================
 DEF_FUNC_LOCAL list_iter_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
@@ -241,7 +249,7 @@ DEF_FUNC_BARE tuple_iter_next
 END_FUNC tuple_iter_next
 
 ;; ============================================================================
-;; tuple_iter_dealloc(PyObject *self)
+;; tuple_iter_dealloc(rdi = PyTupleIterObject*) -> void
 ;; ============================================================================
 DEF_FUNC_LOCAL tuple_iter_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
@@ -459,7 +467,7 @@ DEF_FUNC_BARE range_iter_next
 END_FUNC range_iter_next
 
 ;; ============================================================================
-;; range_iter_dealloc(PyObject *self)
+;; range_iter_dealloc(rdi = PyRangeIterObject*) -> void
 ;; ============================================================================
 DEF_FUNC_BARE range_iter_dealloc
     jmp ap_free                ; no references to DECREF, just free
@@ -605,7 +613,7 @@ DEF_FUNC range_longiter_next, RLIN_FRAME
     mov [rbx + PyLongRangeIterObject.it_len], rax
     DECREF_V rdi, rcx
 
-    mov rax, [rbp - RLIN_CUR]          ; the old current, whose reference is handed on
+    mov rax, [rbp - RLIN_CUR]          ; previous current, whose reference is handed on
     pop rbx
     leave
     ret
@@ -640,7 +648,7 @@ DEF_FUNC range_longiter_dealloc, 8  ; + 1 push = 16, 16-aligned
 END_FUNC range_longiter_dealloc
 
 ;; ============================================================================
-;; range_obj_dealloc(PyObject *self)
+;; range_obj_dealloc(rdi = PyRangeObject*) -> void
 ;; ============================================================================
 DEF_FUNC range_obj_dealloc, 8       ; + 1 push = 16, 16-aligned
     push rbx
@@ -912,8 +920,8 @@ DEF_FUNC range_obj_mp_subscript, RMS_FRAME
 END_FUNC range_obj_mp_subscript
 
 ;; ============================================================================
-;; range_obj_reversed: __reversed__ for range objects
-;; Returns a new range_iterator that iterates in reverse.
+;; range_obj_reversed(rdi = PyRangeObject*) -> rax = iterator*, edx = TAG_PTR (or 0, 0)
+;; Returns a new range_iterator or longrange_iterator that iterates in reverse.
 ;; ============================================================================
 RREV_SELF equ 8
 RREV_LEN  equ 16
@@ -1606,6 +1614,7 @@ DEF_RANGE_GETTER step
 ;; tp_dict at all -- every one of these lived only in a slot.  The stdlib asks
 ;; by name: collections.abc.Sequence.register(range) leans on __getitem__ and
 ;; __len__ being there, and reversed(range(n)) goes through __reversed__.
+;; range_dunder_getitem(rdi = args, rsi = nargs) -> rax = Value or 0
 ;; Fails: 0
 DEF_FUNC range_dunder_getitem
     cmp rsi, 2
@@ -1622,6 +1631,9 @@ DEF_FUNC range_dunder_getitem
     ret
 END_FUNC range_dunder_getitem
 
+;; ============================================================================
+;; range_dunder_reversed(rdi = args, rsi = nargs) -> rax = Value or 0
+;; ============================================================================
 DEF_FUNC range_dunder_reversed
     test rsi, rsi
     jz .rdr_bad
@@ -2741,9 +2753,9 @@ DEF_FUNC range_obj_repr, ROR_FRAME
 END_FUNC range_obj_repr
 
 ;; ============================================================================
-;; init_iter_types
-;; Patches list_type.tp_iter and tuple_type.tp_iter at startup
-;; Called from main.asm or builtins_init
+;; init_iter_types() -> void
+;; Patches list_type.tp_iter and tuple_type.tp_iter at startup.
+;; Called from main.asm or builtins_init.
 ;; ============================================================================
 DEF_FUNC_BARE init_iter_types
     ; Set list_type.tp_iter = list_tp_iter

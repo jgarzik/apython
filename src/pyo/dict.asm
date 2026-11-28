@@ -93,10 +93,8 @@ END_FUNC dict_new
 ;; holes and all, which is what keeps the index array's dummies pointing at
 ;; the right slots and keeps insertion order.  CPython's clone_combined_dict_keys.
 ;;
-;; It used to walk every slot of the source and call dict_set per entry -- a
-;; hash, a probe, a tracking check and a version bump for each -- and read
-;; 0.18x of CPython on d_copy and 0.13x on d_from_dict.  Cloning is one
-;; ap_memcpy each way and one pass taking a reference per live element.
+;; Cloning takes one ap_memcpy per table and one pass bumping refcounts on
+;; live entries, avoiding per-entry hashing, probing, and version bumps.
 ;;
 ;; The copy holds exactly what the source holds, so a NON-EMPTY one is
 ;; collector-tracked exactly when the source is and the bit needs no
@@ -201,11 +199,9 @@ END_FUNC dict_copy_shallow
 ;; ============================================================================
 ;; dict_release_tables(rdi = dict) -> void
 ;;
-;; Hand the dict back to the shared empty table, releasing whatever it had.
-;; What clear() means, and cheaper than what it used to do: an ap_memset over
-;; capacity*24 bytes and a `rep stosq` over capacity*8 more, keeping a table
-;; whose contents are all gone.  CPython's dict_clear points ma_keys at
-;; Py_EMPTY_KEYS for the same reason.
+;; Point the dict back at the shared empty table, releasing whatever it owned
+;; (matching CPython's dict_clear pointing ma_keys at Py_EMPTY_KEYS instead of
+;; zeroing and retaining an oversized allocation).
 ;; ============================================================================
 DEF_FUNC dict_release_tables, 8         ; + 1 push = 16, 16-aligned
     push rbx
@@ -313,7 +309,7 @@ DEF_FUNC dict_clear_all, DCA_FRAME
 END_FUNC dict_clear_all
 
 ;; ============================================================================
-;; dict_alloc_tables(rdi = dict, rsi = capacity)
+;; dict_alloc_tables(rdi=dict, rsi=capacity) -> void
 ;; Allocates the dense entry array (zeroed, so the unused tail reads as empty)
 ;; and the sparse index array (all DICT_IX_EMPTY).  Sets .capacity.
 ;; ============================================================================
@@ -639,6 +635,7 @@ END_FUNC dict_get
 
     global dict_get_quiet:function
 dict_get_quiet:
+;; dict_get_mro(rdi=dict, rsi=key Value) -> rax = owned Value or 0
 DEF_FUNC dict_get_mro, 8        ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
@@ -731,12 +728,10 @@ END_FUNC dict_get_mro_nolock
 ;; must not cost a load from the thread state.  So it has no `Fails:` line,
 ;; and its four callers, all in this file, compare the register.
 ;;
-;; TWO probe loops, chosen once on entry, as CPython 3.12 does.  Everything
-;; invariant for the call is in a REGISTER -- the index array, the entry
-;; array, the key, the slot and the mask -- because the loop used to reload
-;; all five from the dict header and the frame on every single iteration.
-;; Eight loads to answer a question that, for an interned name hitting on the
-;; first probe, is one indexed load and one pointer compare.
+;; TWO probe loops, chosen once on entry, as CPython 3.12 does.  Loop
+;; invariants (index array, entry array, key, slot, and mask) stay in
+;; registers so an interned-name hit on the first probe is one indexed load
+;; and one pointer compare.
 ;;
 ;; The str loop is entered only when the probe key is an exact str AND the
 ;; dict's dk_kind says every key in it is one, so it can compare bytes
@@ -746,9 +741,8 @@ END_FUNC dict_get_mro_nolock
 ;; mixed dict gets a correct but slower answer, which is the trade CPython
 ;; makes with its third loop and this does not.
 ;;
-;; Both loops try IDENTITY first.  Interning makes that the answer for every
-;; attribute name, every global and every keyword; it used to sit behind a
-;; frame-slot load and a memory compare.
+;; Both loops check pointer identity first, making interned attribute names,
+;; globals, and keywords hit in a single register compare.
 ;;
 ;; There is no probe counter.  Every slot that is not EMPTY was claimed by an
 ;; insert, so the non-empty count is dk_nentries, which dict_set holds at
@@ -794,6 +788,7 @@ DL_FRAME equ 72            ; + 5 pushes = 112, 16-aligned
     lea %1, [r12 + %1*8]
 %endmacro
 
+;; dict_lookup(rdi=dict, rsi=key Value) -> rax = idx/-1/-2, rdx = slot, r8 = hash
 DEF_FUNC dict_lookup, DL_FRAME
     push rbx
     push r12
@@ -1040,8 +1035,8 @@ END_FUNC dict_get_index
 ;; ============================================================================
 
 ;; ============================================================================
-;; dict_resize(PyDictObject *dict)
-;; Double capacity and rehash all entries
+;; dict_resize_to(rdi=PyDictObject *dict, rsi=capacity) -> void
+;; Reallocate tables to rsi capacity and rehash all live entries
 ;; ============================================================================
 DR_DICT  equ 8
 DR_OLDE  equ 16
@@ -1072,7 +1067,7 @@ DEF_FUNC dict_resize_to, DR_FRAME
     ; Re-append the live entries in their existing order, dropping holes.
     mov qword [rbx + PyDictObject.dk_nentries], 0
     mov qword [rbx + PyDictObject.dk_tombstones], 0
-    xor r12d, r12d              ; index into the old dense array
+    xor r12d, r12d              ; index into prior dense array
 .dr_loop:
     cmp r12, [rbp - DR_OLDN]
     jge .dr_done
@@ -1203,7 +1198,7 @@ DS_KEY   equ 16
 DS_VAL   equ 24
 DS_FRAME equ 40            ; + 3 pushes = 64, 16-aligned
 ;; ============================================================================
-;; dict_maybe_track(rdi = the dict, rsi = a key Value, rdx = a value Value)
+;; dict_maybe_track(rdi=dict, rsi=key Value, rdx=value Value) -> void
 ;;
 ;; CPython's _PyDict_MaybeUntrack, from the other end: it untracks during a
 ;; collection, and this never tracks in the first place until there is a
@@ -1358,14 +1353,9 @@ DEF_FUNC dict_set, DS_FRAME
     ; The slot is stale after a rebuild, and the replacement is found by
     ; PROBING FOR AN EMPTY ONE rather than by looking the key up again.
     ;
-    ; A second dict_lookup is what this used to do, and dict_lookup is
-    ; arbitrary Python: obj_hash on the way in, obj_richcompare_bool on a
-    ; collision.  Either can clear this dict, and clear() points entries at
-    ; the read-only dict_empty_entries and sets the capacity to one -- so the
-    ; store below landed in .rodata, at an index the new capacity does not
-    ; have.  Re-testing for room afterwards does not fix it either: __hash__
-    ; runs on EVERY lookup, so a __hash__ that clears makes the resize and
-    ; the re-lookup chase each other forever.
+    ; Re-running dict_lookup here would invoke user __hash__/__eq__, which can
+    ; clear() the dict back to read-only dict_empty_entries (capacity 1) and
+    ; cause writes into .rodata or an infinite resize loop.
     ;
     ; Nothing needs looking up.  The key is known absent -- the lookup at the
     ; top of this function missed -- and dict_resize runs no user code, so it
@@ -1426,7 +1416,7 @@ DEF_FUNC dict_set, DS_FRAME
 END_FUNC dict_set
 
 ;; ============================================================================
-;; dict_dealloc(PyObject *self)
+;; dict_dealloc(rdi=PyDictObject *self) -> void
 ;; Free all entries, then free dict
 ;; ============================================================================
 DEF_FUNC dict_dealloc, 8            ; 3 pushes, so rsp is 16-aligned
@@ -1540,10 +1530,8 @@ DEF_FUNC dict_subscript, DSUB_FRAME
     jmp .ds_missing_raised
 
 .ds_missing_answered:
-    ; dunder_call_2 hands back a Value and this function ANSWERS with a Value
-    ; -- the docblock above still described the old (payload, tag) pair, and
-    ; unpacking here turned a returned int immediate into a pointer to the
-    ; number.  `__missing__` returning 42 dereferenced address 42.
+    ; dunder_call_2 returns a packed Value, which matches this function's
+    ; return convention directly (no unpacking).
     pop rbx
     leave
     ret
@@ -1556,7 +1544,7 @@ DEF_FUNC dict_subscript, DSUB_FRAME
 END_FUNC dict_subscript
 
 ;; ============================================================================
-;; dict_ass_subscript(rdi=dict, rsi=key Value, rdx=value Value)
+;; dict_ass_subscript(rdi=dict, rsi=key Value, rdx=value Value) -> rax = 0
 ;; A value Value of 0 (NULL) means "delete this key".
 ;; mp_ass_subscript: set key=value or delete key from dict
 ;; Fails: -1
@@ -1581,11 +1569,9 @@ END_FUNC dict_ass_subscript
 ;;
 ;; Delete key from dict.  DECREFs both key and value.
 ;;
-;; The two differ only in what a miss does.  dict_del's header used to
-;; promise "-1 = not found" and then raise instead, so DELETE_NAME's
-;; locals-then-globals fallback never ran and its NameError arm was
-;; unreachable: `del undefined_global` reported the dict's KeyError, where
-;; CPython says "name 'g' is not defined".
+;; The two entry points differ only on a miss: dict_del raises KeyError, while
+;; dict_del_opt returns -1 silently (so DELETE_NAME can fall back from locals
+;; to globals and raise NameError).
 ;; ============================================================================
 DD_DICT  equ 8
 DD_KEYV  equ 16
@@ -1633,13 +1619,9 @@ DEF_FUNC dict_del, DD_FRAME
 
     ; EVERY change to the table is made before either reference is released.
     ;
-    ; A DECREF here can reach a __del__, and a __del__ is arbitrary Python:
-    ; it can call clear() on this very dict, and clear() hands the tables
-    ; back and points dk_indices at the one-slot read-only
-    ; dict_empty_indices.  The store below used to come after, through a
-    ; pointer read before -- so it landed in .rodata, at an index the new
-    ; capacity does not have.  A twenty-key dict and a __del__ that clears it
-    ; was a SIGSEGV.
+    ; A DECREF can invoke __del__, which may clear() this dict and redirect
+    ; dk_indices to read-only dict_empty_indices; updating dk_indices, counts,
+    ; and version before releasing either reference keeps the table consistent.
     mov rcx, [rbx + PyDictObject.dk_indices]
     mov qword [rcx + r12*8], DICT_IX_DUMMY
     dec qword [rbx + PyDictObject.ob_size]
@@ -1832,7 +1814,7 @@ DEF_FUNC_BARE dict_iter_next
 END_FUNC dict_iter_next
 
 ;; ============================================================================
-;; dict_iter_dealloc(PyObject *self)
+;; dict_iter_dealloc(rdi=PyDictIterObject *self) -> void
 ;; ============================================================================
 DEF_FUNC_LOCAL dict_iter_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
@@ -1948,10 +1930,8 @@ DNO_NEW   equ 24
 DNO_FRAME equ 32            ; + 0 pushes = 32
 
 DEF_FUNC dict_nb_or, DNO_FRAME
-    ; Both operands of `|` must be dicts.  These slots used to read whatever
-    ; they were handed as a PyDictObject: `{1:2} | 5` dereferenced address
-    ; 5 + capacity_offset.  A NULL Value declines, so the protocol can still
-    ; reach a user class's __ror__.
+    ; Both operands of `|` must be dicts; decline non-dicts with NULL so the
+    ; binary protocol can still try a user class's __ror__.
     V_TEST_PTR rdi, rax         ; ja == not a pointer, so not a dict either
     ja .nb_or_decline
     V_TEST_PTR rsi, rax
@@ -2232,11 +2212,8 @@ DEF_FUNC_LOCAL dict_richcompare_inner, DRC_FRAME
     ; one: an immediate's payload is not an address, and any other object's
     ; fields are not ob_size/capacity/entries.
     ;
-    ; A *subclass* is one too, and the test used to be for the exact type --
-    ; so `D(x) == D(x)` for any dict subclass answered NotImplemented on the
-    ; right, fell through to identity, and came out False.  CPython's
-    ; dict_richcompare asks PyDict_Check, which admits a subclass; the same
-    ; question here is the flag, which type_from_parts propagates.
+    ; Admit dict subclasses as well (matching CPython's PyDict_Check) via the
+    ; inherited type flag propagated by type_from_parts.
     cmp r8d, TAG_PTR
     jne .drc_not_impl
     mov rax, [rsi + PyObject.ob_type]
@@ -2314,12 +2291,9 @@ DEF_FUNC_LOCAL dict_richcompare_inner, DRC_FRAME
     test rax, rax
     jz .drc_not_equal_rel           ; key not in right
 
-    ; Compare them the way Python does.  This used to be a hand-rolled
-    ; payload-and-tag comparison that answered "not equal" whenever the two
-    ; Values were not the same KIND -- so `{1: 1} == {1: 1.0}` was False, and
-    ; so was `{1: True} == {1: 1}`.  obj_richcompare_bool is what every other
-    ; container search uses: identity first, then __eq__, then the reflected
-    ; operand, and -1 when the comparison raised.
+    ; Compare values with Python equality (handling cross-type equality like
+    ; 1 == 1.0 and True == 1, identity fast path, reflected __eq__, and -1 on
+    ; exception) via obj_richcompare_bool.
     extern obj_richcompare_bool
     mov rdi, [rbp - DRC_LVAL]
     mov rsi, [rbp - DRC_RVAL]
@@ -2799,12 +2773,9 @@ section .rodata
 ;; ============================================================================
 ;; The table every empty dict points at.
 ;;
-;; A dict used to allocate its tables in dict_new: two ap_mallocs and two
-;; `rep stosq` -- 192 bytes of entries and 64 of indices -- for every dict
-;; ever made, including `{}`, every **kwargs frame dict whether or not a
-;; keyword arrives, and every instance __dict__.  malloc and free were 37% of
-;; `{}` in a loop.  CPython allocates nothing: PyDict_New points at one
-;; immortal empty keys object and the table is built on the first insert.
+;; Empty dicts point at this shared immortal table (matching CPython's
+;; Py_EMPTY_KEYS) so creating `{}` or an empty **kwargs / instance __dict__
+;; allocates no hash tables until the first insert.
 ;;
 ;; The capacity is ONE, and that is what makes it safe rather than a special
 ;; case.  Reads need no arm at all: dict_lookup masks the hash to the single
@@ -2833,7 +2804,7 @@ section .text
 ;; ============================================================================
 
 ;; ============================================================================
-;; ---- dict_traverse / dict_clear ----
+;; dict_traverse(rdi=PyDictObject *self) -> void
 ;; ============================================================================
 
 DEF_FUNC dict_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
@@ -2872,6 +2843,7 @@ DEF_FUNC dict_traverse, 8        ; rsp 16-aligned at the call the macros below e
     ret
 END_FUNC dict_traverse
 
+;; dict_clear_gc(rdi=PyDictObject *self) -> void
 DEF_FUNC_BARE dict_clear_gc
     jmp dict_clear_all
 END_FUNC dict_clear_gc

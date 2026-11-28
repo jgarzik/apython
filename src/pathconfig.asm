@@ -681,9 +681,8 @@ DEF_FUNC pathconfig_init, PCI_FRAME
     jnz .pci_exe
 
 .pci_neither:
-    ; Neither: the binary's own directory, laid out as a build tree, which is
-    ; what every apython before this file assumed.  Imports beyond the
-    ; builtins will fail, and say which module they could not find.
+    ; Fallback: use the binary's own directory as a build-tree layout.  Imports
+    ; beyond builtins will fail naming the missing module.
     lea rdi, [rbp - PCI_DIR]
     mov esi, PC_MAX - 1
     call exe_path

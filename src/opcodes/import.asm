@@ -17,7 +17,7 @@ extern opcode_table
 extern opcode_dispatch_table
 
 ;; ============================================================================
-;; op_import_name - Opcode 108: IMPORT_NAME
+;; op_import_name(ecx = name_idx, stack: level, fromlist -> module) -> DISPATCH
 ;;
 ;; Stack in: [level, fromlist] (TOS = fromlist, TOS1 = level)
 ;; Stack out: [module]
@@ -59,7 +59,7 @@ DEF_FUNC_BARE op_import_name
     jmp .do_import
 
 .decode_smallint:
-    ; rdx already holds the raw integer payload (no decoding needed for fat values)
+    ; rdx already holds the unpacked SmallInt integer payload
 
 .do_import:
     ; A relative import is resolved against the importing module's package
@@ -84,11 +84,8 @@ DEF_FUNC_BARE op_import_name
 .absolute:
     xor r15d, r15d
 .have_name:
-    ; The flag lives in r15, which the register convention leaves free for a
-    ; handler and which is callee-saved, so it survives import_module.  It
-    ; used to be a FIFTH push, and that is what misaligned this call -- and
-    ; with it every frame the imported module ran, since the misalignment
-    ; propagates down the whole nested interpreter stack.
+    ; Keep the ownership flag in callee-saved r15 (handler scratch) rather than
+    ; pushing a fifth stack slot, keeping rsp 16-byte aligned across import_module.
 
     ; import_module(name_str, fromlist, level)
     mov rdi, rax                ; name
@@ -173,7 +170,7 @@ DEF_FUNC_BARE import_module_dict
 END_FUNC import_module_dict
 
 ;; ============================================================================
-;; op_import_from - Opcode 109: IMPORT_FROM
+;; op_import_from(ecx = name_idx, stack: module -> module, attr) -> DISPATCH
 ;;
 ;; Stack in: [module] (TOS = module, NOT popped)
 ;; Stack out: [module, attr]
@@ -339,7 +336,7 @@ section .text
 
 ;; ============================================================================
 ;; import_from_error(rdi = the module, rsi = the attribute name str)
-;;     -- does not return
+;;     -> does not return
 ;;
 ;; CPython's ceval.c import_from names the attribute, the module, and where
 ;; the module came from:

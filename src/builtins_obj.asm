@@ -102,15 +102,8 @@ END_FUNC builtin_id
 ;; 8. builtin_hash_fn(rdi = args, rsi = nargs) - hash(x)
 ;;   -> rax = Value
 ;;
-;; obj_hash and nothing else.  This used to reimplement the dispatch -- int
-;; immediate, float immediate, else tp_hash -- and raise when tp_hash was 0.
-;; object_type's was 0 and tp_hash is inherited, so every instance, plain
-;; class, function, module, iterator and object() answered TypeError, while
-;; `d[obj] = 1` worked: dict goes through obj_hash, which falls back to the
-;; address.  Two dispatchers, one of them wrong.
-;;
-;; They must agree in any case, or a key hashes one way going in and another
-;; coming out, so there is no version of this that should have its own copy.
+;; Delegates directly to obj_hash so hash() and dict lookups always agree
+;; (including identity-based default hashing on object_type subclasses).
 ;; Fails: 0
 ;; ============================================================================
 DEF_FUNC builtin_hash_fn
@@ -152,13 +145,7 @@ DEF_FUNC builtin_callable
     ja .callable_false
     mov rdi, [rdi]                     ; args[0] payload
 
-    ; CPython's answer is one line -- type(x)->tp_call != NULL -- and this can
-    ; finally give the same one.  It used to name three static types it knew
-    ; had callable instances (func, builtin_func, method) and test tp_call
-    ; only for heaptypes, because until slot_tp_call existed a heaptype's
-    ; tp_call was always 0 and the allowlist was the only thing that could
-    ; work.  An allowlist answers every type nobody thought of wrong:
-    ; callable(weakref.ref(x)) was False despite weakrefmod setting tp_call.
+    ; Matches CPython's PyCallable_Check: true iff type(x)->tp_call != NULL.
     mov rax, [rdi + PyObject.ob_type]
     cmp qword [rax + PyTypeObject.tp_call], 0
     je .callable_false
@@ -208,9 +195,8 @@ DEF_FUNC builtin_iter_fn
     ret
 
 .iter_sentinel:
-    ; iter(callable, sentinel): call it until it answers the sentinel.  This
-    ; form did not exist, and it is the ordinary way to read a stream until a
-    ; marker turns up -- `iter(lambda: f.read(4096), b"")`.
+    ; iter(callable, sentinel): call until it returns the sentinel
+    ; (e.g. `iter(lambda: f.read(4096), b"")`).
     mov rsi, [rdi + 8]                 ; the sentinel, as a Value
     mov rdi, [rdi]                     ; the callable
     V_TEST_PTR rdi, rax
@@ -751,13 +737,8 @@ section .text
 ;; 14. builtin_sum(rdi = args, rsi = nargs) - sum(iterable[, start])
 ;;   -> rax = Value
 ;; ============================================================================
-;; Every addition goes through obj_binary_op, the whole numeric protocol.
-;; This used to pick between int_add and float_add on the two operands' tags
-;; and never test the result, so anything neither of those slots accepted --
-;; complex, Decimal, any class with __add__ -- left a NULL Value as the
-;; accumulator.  NULL is not an error the loop noticed; it was added to,
-;; DECREFed, and finally returned, and the failure surfaced wherever the
-;; caller next touched it.
+;; Every addition goes through obj_binary_op (the full numeric protocol, so
+;; complex, Decimal, and classes with __add__ all work) and checks for errors.
 ;; Fails: 0
 
 SM_ACC   equ 8              ; the accumulator Value, owned
@@ -1069,15 +1050,8 @@ END_FUNC builtin_sum
 ;   rdi = args (Value[]), rsi = nargs, edx = cmp_op (PY_LT for min, PY_GT for max)
 ;   -> rax = the winning Value, or 0 with an exception pending
 ;
-; Every comparison goes through obj_richcompare_bool.  This used to call
-; tp_richcompare off a hand-rolled type ladder and then test the result
-; against bool_true, which conflated three different answers with "the
-; incumbent keeps": a type the ladder did not recognise, a slot that declined,
-; and a comparison that raised.  max([1j, 2j]) answered 1j where CPython
-; raises TypeError, and a raising __lt__ was swallowed outright -- while
-; sorted() over the same values was correct, because list.sort had already
-; been taught the difference.  It also handed obj_decref the NULL a declining
-; slot returns.
+; Every comparison goes through obj_richcompare_bool, distinguishing false,
+; NotImplemented/TypeError (e.g. complex), and raised exceptions.
 MM_BEST   equ 8             ; the incumbent Value, owned
 MM_CAND   equ 16            ; the candidate Value; owned on the iterator path
 MM_ITER   equ 24
@@ -1619,9 +1593,7 @@ DEF_FUNC dir_default, DD_FRAME
     test rdx, TYPE_FLAG_METATYPE
     jnz .dd_from_type
 
-    ; An ordinary instance: its own __dict__ first, then its type's MRO.  The
-    ; comment here used to claim the instance dict was walked; only the type
-    ; chain ever was, so a class attribute showed up and `self.x = 1` did not.
+    ; An ordinary instance: walk its own __dict__ first, then its type's MRO.
     mov r12, rcx                ; the type, for the walk below
     LOAD_INST_DICT rdx, rax, .dd_have_type
     test rdx, rdx
@@ -1729,10 +1701,8 @@ DEF_FUNC dir_default, DD_FRAME
     test rax, rax
     jz .dd_keys_done
 
-    ; The key stays a Value, and stays on the stack until it is released.
-    ; It used to be unpacked, and only the first of the two calls below was
-    ; handed it packed again: `vars(o)[5] = 1; dir(o)` appended the raw 5 as
-    ; a pointer.  The already-present arm also never released it.
+    ; Keep the key as an owned Value on the stack until released (on both the
+    ; append and already-present paths).
     push rax
     mov rdi, rbx
     mov rsi, rax
@@ -1768,12 +1738,8 @@ END_FUNC dir_default
 ;; builtin_dir(rdi = args, rsi = nargs) - dir(obj)
 ;;   -> rax = Value
 ;;
-;; CPython's PyObject_Dir: ask the object's own __dir__, then sort what comes
-;; back.  object.__dir__ is registered and calls dir_default, so an object
-;; that defines none still gets the default walk -- and one that does define
-;; a __dir__ is finally asked.  Before this, dir() consulted only the MRO's
-;; tp_dicts and object.__dir__ called dir() straight back, so the pair asked
-;; the object nothing and answered a module with object's own dunders.
+;; CPython's PyObject_Dir: invoke the object's __dir__ (with object.__dir__
+;; delegating to dir_default), then sort the returned iterable.
 ;; Fails: 0
 ;; ============================================================================
 BD_OBJ    equ 8       ; the object, as a Value
@@ -2223,10 +2189,9 @@ BO_SAVED  equ 24            ; builtin_open_fn's three saved registers
 ;; Fails: -1
 ;; The failure is IsADirectoryError.
 ;;
-;; Linux lets open(2) succeed on a directory; it is read(2) that fails with
-;; EISDIR, so open("/tmp") used to hand back a file object that failed later
-;; and elsewhere.  CPython fstats the descriptor and raises IsADirectoryError,
-;; and the mode bits say the same thing here.
+;; Linux lets open(2) succeed on a directory (failing only later on read(2)
+;; with EISDIR).  Match CPython by fstat'ing the fd and raising
+;; IsADirectoryError immediately when S_ISDIR is set.
 ;; ============================================================================
 ORD_FD    equ 8
 ORD_NAME  equ 16
@@ -2555,12 +2520,8 @@ global builtin_format_fn
 FMT_OBJ     equ 8
 FMT_SPEC    equ 24
 FMT_FRAME   equ 24          ; + 1 push = 32, 16-aligned
-;
-; 24 and a push, not 32 and an unseen one: the `push rbx` used to come after
-; the arity branch, where lint's counter -- which stops at the first non-push
-; instruction -- could not see it.  The declared frame was then the one that
-; balanced ZERO pushes, and the body ran eight bytes out with dunder_call_2
-; into arbitrary Python inside it.
+; 24 bytes plus one prologue push = 32 (16-byte aligned for all calls in the
+; body, including dunder_call_2).
 DEF_FUNC builtin_format_fn, FMT_FRAME
     push rbx
 
@@ -2571,9 +2532,7 @@ DEF_FUNC builtin_format_fn, FMT_FRAME
 
     mov rbx, rsi               ; rbx = nargs
 
-    ; Save obj.  args[0] is a Value; the slot below used to be filled from
-    ; args[1] as though it were a separate tag, which is what the fat-value
-    ; representation looked like -- so it held the format spec instead.
+    ; Save obj (args[0] is a single 64-bit Value).
     mov rax, [rdi]
     mov [rbp - FMT_OBJ], rax
 
@@ -2603,8 +2562,7 @@ DEF_FUNC builtin_format_fn, FMT_FRAME
     mov [rbp - FMT_SPEC], rax
 
 .fmt_have_spec:
-    ; A class defining __format__ formats itself.  This used to fall straight
-    ; through to str(), so f"{obj:>5}" ignored both the spec and the method.
+    ; A class defining __format__ formats itself with the given format_spec.
     V_TEST_PTR_M [rbp - FMT_OBJ], rcx
     ja .fmt_apply_spec
     mov rdi, [rbp - FMT_OBJ]
@@ -2773,13 +2731,9 @@ DEF_FUNC builtin_vars_fn, VR_FRAME
     V_PACK rax, rdx             ; builtins return one Value
     ret
 
-    ; A NULL instance dict used to answer with a fresh, DETACHED one here, so
-    ; `vars(o)['x'] = 1` silently did not stick and `vars(o) is o.__dict__` was
-    ; False.  It only mattered for int and bytes subclasses then; now that
-    ; instance_new leaves the slot NULL until something needs it, every fresh
-    ; instance reaches this.  .vars_ask goes through obj_getattr_opt to
-    ; __dict__, whose .oga_dict arm creates one AND attaches it -- two paths
-    ; that happened to agree become one path.
+    ; When the instance dict slot is NULL (instance_new allocates lazily),
+    ; .vars_ask delegates to obj_getattr_opt("__dict__"), which creates and
+    ; attaches the dict so `vars(o) is o.__dict__`.
 
 .vars_no_arg:
     ; Same as locals()

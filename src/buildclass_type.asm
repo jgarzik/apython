@@ -1,12 +1,8 @@
 ; buildclass_type.asm - `type`'s own methods
 ;
-; Split off from buildclass.asm before it reached the 100k cap that
-; src/compiler/lint.py enforces.  The seam is the one the file already had:
-; these five are the entries of `type`'s method table -- __new__, __init__,
-; __prepare__, __instancecheck__ and __subclasscheck__ -- each a builtin
-; reached through tp_call, and the only thing any of them wants from the
-; constructor is type_from_parts itself.  Nothing in buildclass.asm calls
-; anything here.
+; Entries of `type`'s method table -- __new__, __init__, __prepare__,
+; __instancecheck__, and __subclasscheck__ -- each reached through tp_call and
+; delegating type construction to type_from_parts in buildclass.asm.
 
 %include "macros.inc"
 %include "object.inc"
@@ -214,25 +210,14 @@ END_FUNC tmn_plain_metatype
 ;; checked its arguments in its own words: name a str, bases a tuple of
 ;; classes, namespace a dict.  All three stay the caller's.
 ;;
-;; The class keywords are the reason this is a function.  `type(n, b, d,
-;; tag=1)` and `super().__new__(mcls, n, b, d, **kw)` are calls with keywords,
-;; so the names are in kw_names_pending and the values follow the positional
-;; arguments -- and neither path did anything with them.  The names stayed
-;; pending, so the next call type_from_parts made was the one that consumed
-;; them: __init_subclass__(cls) took `cls` for the value of `tag` and failed
-;; for want of a positional argument, and where the base had no
-;; __init_subclass__ of its own a keyword nothing accepts was silently
-;; dropped.  Only the class statement with no metaclass worked, because
-;; __build_class__ hands them over itself.  They are handed over here the
-;; same way, through class_kwnames_pending and class_kwvalues_pending.
+;; Forwards keyword arguments from `type(n, b, d, tag=1)` and
+;; `super().__new__(mcls, n, b, d, **kw)` via class_kwnames_pending and
+;; class_kwvalues_pending (matching __build_class__), consuming
+;; kw_names_pending so downstream calls inside type_from_parts do not misread
+;; them.  type_call re-supplies the names to __init__ from its own copy.
 ;;
-;; __new__ CONSUMES kw_names_pending, as every builtin __new__ does:
-;; type_call gives __init__ the names again from its own copy.
-;;
-;; A metatype of `type` is the default, which here is user_type_metatype.
-;; Stamping type_type itself on the class gave it a type whose tp_dealloc is
-;; not a class's, and a class built by `type.__new__(type, ...)` was never
-;; freed.
+;; A metatype of `type` maps to the default user_type_metatype, whose
+;; tp_dealloc handles heap type teardown.
 ;; ============================================================================
 TNI_ARGS  equ 8
 TNI_N     equ 16

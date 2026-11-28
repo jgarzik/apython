@@ -512,6 +512,7 @@ DEF_FUNC_LOCAL asm_work_grow, 40          ; + 3 pushes = 64
     ret
 END_FUNC asm_work_grow
 
+;; asm_stackdepth(rdi = CompUnit *u) -> rax = max depth + slack, -1 underflow/OOM, -2 conflict
 DEF_FUNC asm_stackdepth, AS_FRAME
     push rbx
     push r12
@@ -741,7 +742,7 @@ DEF_FUNC asm_stackdepth, AS_FRAME
 END_FUNC asm_stackdepth
 
 ;; ============================================================================
-;; asm_loc_varint(Buf *b, uint32_t v) / asm_loc_svarint(Buf *b, int32_t d)
+;; asm_loc_varint(rdi = Buf *b, esi = uint32_t v) -> nothing
 ;;
 ;; The line table's varints are 6-bit chunks LEAST significant first, with bit
 ;; 6 as the continuation flag.  Note that this is the opposite order from the
@@ -775,6 +776,7 @@ DEF_FUNC asm_loc_varint, 16     ; + 2 pushes = 32
     ret
 END_FUNC asm_loc_varint
 
+;; asm_loc_svarint(rdi = Buf *b, esi = int32_t d) -> nothing
 DEF_FUNC_BARE asm_loc_svarint
     movsx rsi, esi
     test rsi, rsi
@@ -998,7 +1000,7 @@ DEF_FUNC asm_linetable, AL_FRAME
 END_FUNC asm_linetable
 
 ;; ============================================================================
-;; asm_write(CompUnit *u, uint64_t total, uint8_t *out)
+;; asm_write(rdi = CompUnit *u, rsi = total, rdx = uint8_t *out) -> nothing
 ;;
 ;; The only place CACHE words and EXTENDED_ARG prefixes are ever produced.  The
 ;; caches are written as zeros deliberately: the interpreter's inline
@@ -1475,11 +1477,11 @@ DEF_FUNC_LOCAL akb_is_cell, AIC_FRAME
 END_FUNC akb_is_cell
 
 ; How many CO_FAST_LOCAL slots the last call wrote.  CPython guarantees
-; co_nlocals == len(co_varnames), and once a captured local stopped being
-; LOCAL the old count -- len(varnames) -- was one too many for exactly those
-; functions.  A file-local word rather than a second return value, because
-; asm_kinds_bytes already answers with the bytes object and the only caller
-; reads this on the next line.
+; co_nlocals == len(co_varnames), and captured non-parameter locals carry
+; CO_FAST_CELL without CO_FAST_LOCAL, so len(varnames) overcounts them.  A
+; file-local word rather than a second return value, because asm_kinds_bytes
+; already answers with the bytes object and the only caller reads this on the
+; next line.
 section .bss
 akb_nlocal_out: resq 1
 section .text
@@ -1492,20 +1494,16 @@ section .text
 ;; needed a new slot, then the free variables -- so the kind of a slot is
 ;; decided by where it falls against nlocals and ncells.
 ;;
-;; It used to write CO_FAST_LOCAL for every slot, which nothing read.  It is
-;; read now: LOAD_DEREF's failure has to say whether the empty slot is this
-;; function's own cell (UnboundLocalError) or a free variable from an
-;; enclosing scope (NameError), and those are CPython's two different
-;; exceptions.
+;; LOAD_DEREF's failure uses these bytes to distinguish an empty cell owned by
+;; this function (UnboundLocalError) from a free variable from an enclosing
+;; scope (NameError), matching CPython's two different exceptions.
 ;;
-;; And read for more than that now.  co_varnames, co_cellvars and co_freevars
-;; are each a FILTER over the one names tuple by these bytes, so a local that
-;; a nested block CAPTURED has to carry CO_FAST_CELL even though this layout
-;; leaves it in the varnames region -- `def outer(): z = 1; def inner(): ...`
-;; reported co_varnames ('z', 'inner') and co_cellvars () where CPython says
-;; ('inner',) and ('z',).  CPython's rule, which the same filter over a
-;; CPython .pyc's own kinds bytes already produces: a captured local is CELL,
-;; and LOCAL as well only when it is a PARAMETER.
+;; co_varnames, co_cellvars and co_freevars are each a FILTER over the single
+;; names tuple by these bytes, so a local captured by a nested block must
+;; carry CO_FAST_CELL even though this layout leaves it in the varnames region
+;; (so `def outer(): z = 1; def inner(): ...` yields co_varnames ('inner',)
+;; and co_cellvars ('z',)).  Following CPython's rule: a captured local is
+;; CO_FAST_CELL, and CO_FAST_LOCAL as well only when it is a PARAMETER.
 ;; ============================================================================
 AKB_UNIT   equ 8
 AKB_NLOCAL equ 16
@@ -1524,8 +1522,7 @@ DEF_FUNC asm_kinds_bytes, AKB_FRAME
     mov r12, [rdi + PyVarObject.ob_size]
 
     ; The two boundaries.  A unit with no scope answers zero for both, which
-    ; makes every slot a plain local -- the old behaviour, and right for a
-    ; module body.
+    ; makes every slot a plain local -- the right behaviour for a module body.
     xor eax, eax
     mov [rbp - AKB_NLOCAL], rax
     mov [rbp - AKB_NCELL], rax
@@ -1636,7 +1633,7 @@ DEF_FUNC asm_kinds_bytes, AKB_FRAME
 END_FUNC asm_kinds_bytes
 
 ;; ============================================================================
-;; asm_exc_varint(Buf *out, uint32_t v, int msb)
+;; asm_exc_varint(rdi = Buf *out, esi = uint32_t v, edx = msb) -> nothing
 ;;
 ;; The exception table's varints are 6-bit chunks MOST significant first, with
 ;; bit 6 as the continuation flag -- the opposite order from the line table's,
@@ -1705,7 +1702,7 @@ DEF_FUNC asm_exc_varint, EV2_FRAME
 END_FUNC asm_exc_varint
 
 ;; ============================================================================
-;; asm_exctab(CompUnit *u, Buf *out, uint64_t total)
+;; asm_exctab(rdi = CompUnit *u, rsi = Buf *out, rdx = total) -> nothing
 ;;
 ;; Every instruction carries the innermost handler covering it, so the ranges
 ;; are just the maximal runs of one stamp.  They come out ascending and
@@ -1996,7 +1993,7 @@ DEF_FUNC asm_push_handler_targets, PT_FRAME
 END_FUNC asm_push_handler_targets
 
 ;; ============================================================================
-;; asm_debug_handlers(CompUnit *u)
+;; asm_debug_handlers(rdi = CompUnit *u) -> nothing
 ;; Prints the handler table when APYTHON_DUMP_HANDLERS is set.  The exception
 ;; table is the one part of the output that cannot be read off the instruction
 ;; stream, so having the raw handlers to compare against is worth the dozen
@@ -2064,6 +2061,7 @@ CL_I     equ 16
 CL_N     equ 24
 CL_FRAME equ 24           ; + 1 push = 32
 section .text
+;; asm_check_labels(rdi = CompUnit *u) -> eax = 1 if every jump target is bound, 0 otherwise
 DEF_FUNC asm_check_labels, CL_FRAME
     push rbx
     mov rbx, rdi

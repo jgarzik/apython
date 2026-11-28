@@ -1,5 +1,5 @@
 ; pyo/tuple.asm - Tuple type implementation
-; Fat tuples: each element is 16 bytes (payload + tag) inline
+; Each element is an 8-byte NaN-boxed Value in the ob_item array
 
 %include "macros.inc"
 %include "object.inc"
@@ -40,7 +40,7 @@ extern none_type
 
 ;; ============================================================================
 ;; tuple_new(int64_t size) -> PyTupleObject*
-;; Allocate a tuple with room for 'size' fat items (16 bytes each), zero-filled
+;; Allocate a tuple with room for 'size' 8-byte Value items, zero-filled
 ;; ============================================================================
 DEF_FUNC tuple_new
     push rbx
@@ -85,7 +85,7 @@ DEF_FUNC tuple_new
     mov edi, PyTupleObject_size
     lea rsi, [rel tuple_type]
     call gc_alloc
-    mov rbx, rax                ; rbx = new tuple (ob_refcnt=1, ob_type set)
+    mov rbx, rax                ; rbx = new tuple (ob_ref_local=1, ob_type set)
     mov [rbx + PyTupleObject.ob_size], r12
     mov qword [rbx + PyTupleObject.ob_hash], -1  ; not computed
 
@@ -137,7 +137,7 @@ END_FUNC tuple_new
 
 ;; ============================================================================
 ;; tuple_getitem(PyTupleObject *tuple, int64_t index) -> (rax=payload, rdx=tag)
-;; sq_item: Return fat tuple element with bounds check and INCREF_VAL
+;; sq_item: Return tuple element Value with bounds check and INCREF_V
 ;; Fails: 0
 ;; ============================================================================
 DEF_FUNC_BARE tuple_getitem
@@ -165,7 +165,7 @@ END_FUNC tuple_getitem
 ;; ============================================================================
 ;; tuple_subscript(PyTupleObject *tuple, PyObject *key) -> rax = Value
 ;; mp_subscript: index with int or slice key (for BINARY_SUBSCR)
-;; Returns (rax=payload, edx=tag) fat value
+;; Returns Value in rax
 ;; Fails: 0
 ;; ============================================================================
 DEF_FUNC tuple_subscript
@@ -226,8 +226,8 @@ DEF_FUNC_BARE tuple_len
     ret
 END_FUNC tuple_len
 
-; tuple_dealloc(PyObject *self)
-; DECREF_VAL each fat item, then free self or return to pool
+;; tuple_dealloc(rdi = PyObject *self) -> void
+;; DECREF_V each item, then free self or return to pool
 TUPLE_POOL_MAX equ 16
 
 ; Same (head, count) record shape as the frame pools, and the same reason to
@@ -281,7 +281,7 @@ DEF_FUNC tuple_dealloc, 8            ; 3 pushes, so rsp is 16-aligned
     mov rdi, rbx
     call gc_untrack
     pop rcx               ; restore pool head ptr
-    ; Push to pool: reuse ob_refcnt as next-pointer
+    ; Push to pool: reuse dead object header word at +0 as next-pointer
     mov rdx, [rcx + TUPLE_POOL_HEAD]
     mov [rbx], rdx
     mov [rcx + TUPLE_POOL_HEAD], rbx
@@ -382,7 +382,7 @@ END_FUNC tuple_hash
 
 ;; ============================================================================
 ;; tuple_getslice(PyTupleObject *tuple, PySliceObject *slice) -> PyTupleObject*
-;; Creates a new tuple from a slice of the original. Fat 16-byte slots.
+;; Creates a new tuple from a slice of the original (8-byte Value slots).
 ;; Fails: 0
 ;; ============================================================================
 TGS_NEW   equ 48            ; the tuple being built
@@ -584,7 +584,7 @@ END_FUNC tuple_contains
 
 ;; ============================================================================
 ;; tuple_concat(PyTupleObject *a, PyObject *b) -> PyTupleObject*
-;; Concatenate two tuples with fat 16-byte slots.
+;; Concatenate two tuples (8-byte Value slots).
 ;; Fails: 0
 ;; ============================================================================
 DEF_FUNC tuple_concat
@@ -677,7 +677,7 @@ END_FUNC tuple_concat
 
 ;; ============================================================================
 ;; tuple_repeat(PyTupleObject *tuple, PyObject *count) -> PyTupleObject*
-;; Repeat a tuple with fat 16-byte slots.
+;; Repeat a tuple (8-byte Value slots).
 ;; Fails: 0?
 ;; ============================================================================
 DEF_FUNC tuple_repeat
@@ -691,18 +691,14 @@ DEF_FUNC tuple_repeat
     mov rbx, rdi            ; rbx = tuple
     mov rdi, rsi            ; count (int payload)
     mov edx, ecx            ; count tag (right operand)
-    ; A count too large for int64 used to truncate through __gmpz_get_si,
-    ; so (1,) * (2**64) quietly returned an empty result.
-    ; The count must be an index.  int_fits_i64 and int_to_i64 both read
-    ; PyIntObject fields, so a str or a float count was dereferenced as one:
-    ; "a" * "2" segfaulted and [1] * None reported an OverflowError.
+    ; Validate the count as an index before int_fits_i64/int_to_i64 (which
+    ; expect a PyIntObject) and reject counts outside int64 with OverflowError
+    ; rather than truncating via __gmpz_get_si.
     mov rsi, rdi
     mov rcx, rdx
     V_PACK rsi, rcx
-    ; Not a count at all: DECLINE rather than raise, so the protocol carries
-    ; on to the right operand's __rmul__.  This raised, and `x * R()` for an R
-    ; with an __rmul__ never reached it.  op_binary_op words the failure when
-    ; nothing else answers either.
+    ; Non-count right operand: decline rather than raise so op_binary_op can
+    ; try the right operand's __rmul__ before reporting a TypeError.
     mov rdi, rsi
     push rsi
     extern binop_is_count
@@ -805,7 +801,7 @@ END_FUNC tuple_repeat
 
 ;; ============================================================================
 ;; tuple_richcompare(left, right, op, left_tag, right_tag) -> (rax, edx)
-;; Compare two tuples. Returns bool fat value.
+;; Compare two tuples. Returns bool (rax, edx).
 ;; Supports EQ, NE, LT, LE, GT, GE (lexicographic for ordering).
 ;; Fails: 0?
 ;; ============================================================================
@@ -833,6 +829,7 @@ DEF_FUNC tuple_richcompare
     ret                         ; rax = 0, with it pending
 END_FUNC tuple_richcompare
 
+;; tuple_richcompare_inner(rdi = left, rsi = right, edx = op) -> rax = bool Value or 0
 DEF_FUNC_LOCAL tuple_richcompare_inner, TRC_FRAME
     V_UNPACK rdi, rcx           ; left  Value -> (payload, tag)
     V_UNPACK rsi, r8            ; right Value -> (payload, tag)
@@ -991,7 +988,7 @@ DEF_FUNC_LOCAL tuple_richcompare_inner, TRC_FRAME
 END_FUNC tuple_richcompare_inner
 
 ;; ============================================================================
-;; tuple_type_call(PyTypeObject *type, PyObject **args, int64_t nargs)
+;; tuple_type_call(rdi = PyTypeObject *type, rsi = Value *args, rdx = nargs) -> rax = tuple Value
 ;; Constructor: tuple() or tuple(iterable)
 ;; Fails: 0
 ;; ============================================================================
@@ -1298,13 +1295,13 @@ tuple_type:
 section .text
 
 ;; ============================================================================
-;; GC traverse and clear.  These lived in gc.asm, which left the collector
-;; holding the reference graph of every type in the system; a type's own
-;; file is the only place that knows which of its fields are owned.
+;; GC traverse and clear: kept beside the type definition since only this
+;; file knows which tuple fields hold owned references.
 ;; ============================================================================
 
 ;; ============================================================================
 ;; ---- tuple_traverse ----
+;; tuple_traverse(rdi = PyTupleObject *self, r14 = visit) -> void
 ;; ============================================================================
 DEF_FUNC tuple_traverse
     push rbx

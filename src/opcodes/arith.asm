@@ -555,6 +555,7 @@ cmp_swap_table_shared:
     dd PY_GT, PY_GE, PY_EQ, PY_NE, PY_LT, PY_LE
 section .text
 
+;; op_binary_op(ecx=nb_op, stack: left, right) -> DISPATCH (pushes result; skips 2B cache)
 DEF_FUNC_BARE op_binary_op
     ; ecx = NB_* op code
     ; Save the op index before pops (VPOP doesn't clobber ecx)
@@ -1042,12 +1043,9 @@ DEF_FUNC_BARE op_binary_op
     ; SmallInt check: use saved left tag
     cmp qword [rsp + BO_LTAG], TAG_SMALLINT
     je .binop_smallint_type
-    ; A float immediate has no ob_type to read, so name float_type here.  It
-    ; used to reach its slots only through the coercion arm above, which fires
-    ; only when the OTHER operand is a number too -- so `1.5 * <any other
-    ; type>` never resolved a type at all and went straight to TypeError.
-    ; Invisible while every such pair really was a TypeError; not once a type
-    ; exists that float should hand the pair on to.
+    ; A float immediate has no ob_type to read, so map TAG_FLOAT directly to
+    ; float_type here.  That lets mixed-type operations like `1.5 * <other>`
+    ; resolve float's number slots and decline cleanly to the right operand.
     cmp qword [rsp + BO_LTAG], TAG_FLOAT
     je .binop_float_type
     ; Non-pointer guard: TAG_NONE and the sentinels can't be dereferenced
@@ -1211,11 +1209,9 @@ DEF_FUNC_BARE op_binary_op
     jz .binop_try_right_slot
 
 .binop_have_method:
-    ; There is deliberately no guard here on what the right operand is.  There
-    ; used to be one, and it tested TYPE_FLAG_HEAPTYPE -- which no builtin
-    ; static type carries, so str, list, dict, tuple, bytes, None, range and
-    ; slice all walked straight into int's slots.  Deciding whether a slot can
-    ; handle a pair is the slot's own job now; each declines with a NULL Value.
+    ; There is deliberately no guard here on the right operand's type.
+    ; Deciding whether a slot can handle a pair is the slot's own job; each
+    ; declines with a NULL Value (NotImplemented).
 
 .binop_do_call:
     ; Call the method: rdi = left Value, rsi = right Value
@@ -1233,10 +1229,8 @@ DEF_FUNC_BARE op_binary_op
     pop r8
     pop r9
     V_UNPACK rax, rdx           ; the nb_ slot returns a Value
-    ; A NULL Value is NotImplemented: the slot does not handle this pair, so
-    ; the protocol carries on rather than pushing NULL as the answer.  Without
-    ; this test a slot cannot decline, which is why the int slots used to
-    ; dereference whatever they were handed instead of refusing it.
+    ; A NULL Value means NotImplemented: the slot declines this pair, so the
+    ; protocol continues to the right operand rather than pushing NULL.
     test edx, edx
     jz .binop_try_right_slot
 
@@ -1281,10 +1275,9 @@ DEF_FUNC_BARE op_binary_op
     jmp .binop_try_right_slot
 
 .binop_seq_iconcat:
-    ; The right operand's own nb_add gets its turn before this does; see
-    ; .binop_seq_concat.  `a += obj` for an obj with only an __radd__ is
-    ; obj.__radd__(a) in CPython, and reaching sq_inplace_concat first made it
-    ; "'obj' object is not iterable".
+    ; The right operand's own nb_add runs ahead of sq_inplace_concat; see
+    ; .binop_seq_concat.  In CPython, `a += obj` where obj defines __radd__
+    ; calls obj.__radd__(a) rather than raising "'obj' object is not iterable".
     cmp qword [rsp + BO_SEQFB], 0
     jne .binop_seq_iconcat_direct
     mov qword [rsp + BO_SEQFB], 1
@@ -1428,17 +1421,13 @@ DEF_FUNC_BARE op_binary_op
     jz .binop_try_dunder
 
     ; CPython's binary_op1 drops this half when both types resolve to the same
-    ; slot function.  That used to be unreachable here -- only int and bool
-    ; shared one -- and it stopped being unreachable the moment every heaptype
-    ; overriding an operator started holding the same wrapper.  Calling it
-    ; again would run the LEFT object's __op__ a second time, because the
-    ; wrapper speaks for whichever operand is on the left.
+    ; heaptype slot wrapper: calling it again would run the LEFT object's
+    ; __op__ a second time, because the wrapper dispatches on the left operand.
     ;
-    ; The test is for OUR wrapper on both sides, not merely for two equal
-    ; pointers: two operands of the same builtin type trivially share a slot
-    ; function, and skipping there would be wrong.  It broke `s += t` for two
-    ; plain strs, whose nb_add is str_concat on both sides -- and the left's
-    ; nb_iadd, which is what was actually tried, is absent.
+    ; Test specifically for our heaptype wrapper on both sides, not bare
+    ; pointer equality: two operands of the same builtin type share a slot
+    ; function (e.g. `s += t` for two strs whose nb_add is str_concat while
+    ; nb_iadd is absent) and must not be skipped here.
     push r9
     push rax
     mov ecx, r9d
@@ -1636,13 +1625,11 @@ DEF_FUNC_BARE op_binary_op
     BINOP_DECLINED .binop_no_method
     jmp .binop_have_result
 
-; A dunder that RAISED answers NULL just as an absent one does, and the
-; protocol used to carry on to the next candidate and finally report
-; "unsupported operand type(s)" over the real exception: `t += x` with t an
-; int subclass whose __add__ raised OverflowError said TypeError, while
-; `t + x`, which goes through the slot wrapper, did not.  Nothing is in
-; flight when an opcode starts (the handler that caught the last one cleared
-; it), so a non-zero current_exception here is this call's.
+; A dunder that raised returns NULL just like an absent one, so check
+; current_exception before trying the next candidate to avoid masking the real
+; exception with TypeError.  Nothing is in flight when an opcode starts (the
+; handler that caught any prior exception cleared it), so a non-zero
+; current_exception here belongs to this call.
 .binop_idunder_null:
     DUNDER_NULL_RAISED
     jmp .binop_left_dunder
@@ -1857,10 +1844,9 @@ DEF_FUNC_BARE op_binary_op
     je .binop_try_smallint_truediv
 .binop_tfd_not_int_pair:
     FLOAT_PAIR_OR_DEOPT .binop_generic
-    ; A zero divisor has to raise, and the generic path is what raises.
-    ; ucomisd sets ZF for UNORDERED too, so parity is consulted first: a NaN
-    ; divisor is not a zero one, and treating it as one refused to specialize
-    ; the site for the rest of the program.
+    ; A zero divisor has to raise on the generic path.  ucomisd sets ZF for
+    ; unordered (NaN) as well, so check parity first so a NaN divisor still
+    ; specializes to float division instead of deopting.
     xorpd xmm2, xmm2
     ucomisd xmm1, xmm2
     jp .binop_tfd_nonzero
@@ -1899,7 +1885,7 @@ DEF_FUNC_BARE op_binary_op
 END_FUNC op_binary_op
 
 ;; ============================================================================
-;; op_compare_op - Rich comparison
+;; op_compare_op(ecx=arg, stack: left, right) -> DISPATCH (rich comparison)
 ;;
 ;; Python 3.12: comparison op = arg >> 4
 ;; ecx = arg, extract comparison op by shifting right 4.
@@ -1964,12 +1950,9 @@ DEF_FUNC_BARE op_compare_op
     ; before the general protocol below, but it is safe there for the reason
     ; the arithmetic superinstructions are: a TAG_FLOAT immediate is never a
     ; heaptype instance, so no user __lt__ can be bypassed.
-    ; A float on one side and an integer immediate on the other counts too:
-    ; the specialized handlers take that pair now, as the arithmetic ones have
-    ; since 34c0596.  `x < 0` for a float x used to reach the general protocol
-    ; on every execution with nothing ever rewritten.  TWO integers are not
-    ; this arm's -- they belong to the SmallInt arm above, which has already
-    ; had its chance.
+    ; A float on one side and a SmallInt immediate on the other also takes
+    ; the float specialization, which handles mixed float/int pairs.  Two
+    ; SmallInts belong to the SmallInt arm above, which already had its chance.
     cmp r9d, TAG_FLOAT
     je .cmp_float_left_ok
     cmp r9d, TAG_SMALLINT
@@ -2068,10 +2051,8 @@ DEF_FUNC_BARE op_compare_op
 
 .cmp_no_float:
     ; CPython's do_richcompare tries the RIGHT operand first when its type is
-    ; a proper subclass of the left's -- the same subclass-priority rule the
-    ; arithmetic operators have, and the half the old bug list did not record.
-    ; `P() < Q()` for a Q(P) defining __gt__ called P.__lt__ here and calls
-    ; Q.__gt__ in CPython.
+    ; a proper subclass of the left's (matching the arithmetic subclass-priority
+    ; rule: `P() < Q()` for Q(P) defining __gt__ calls Q.__gt__).
     mov r15d, ecx               ; r15 is the handler scratch; ecx holds the op
     mov rdi, [rsp + BO_LEFT]
     mov esi, [rsp + BO_LTAG]
@@ -2560,7 +2541,7 @@ section .text
 END_FUNC op_compare_op
 
 ;; ============================================================================
-;; op_unary_negative - Negate TOS
+;; op_unary_negative(stack: x) -> DISPATCH (pushes -x)
 ;;
 ;; Calls type's nb_negative from tp_as_number.
 ;; ============================================================================
@@ -2626,7 +2607,7 @@ DEF_FUNC_BARE op_unary_negative
 END_FUNC op_unary_negative
 
 ;; ============================================================================
-;; op_unary_invert - Bitwise NOT of TOS (~x)
+;; op_unary_invert(stack: x) -> DISPATCH (pushes ~x)
 ;;
 ;; Calls type's nb_invert from tp_as_number.
 ;; ============================================================================
@@ -2673,7 +2654,7 @@ DEF_FUNC_BARE op_unary_invert
 END_FUNC op_unary_invert
 
 ;; ============================================================================
-;; op_unary_not - Logical NOT of TOS
+;; op_unary_not(stack: x) -> DISPATCH (pushes not x)
 ;;
 ;; Calls obj_is_true, then pushes the inverted boolean.
 ;; ============================================================================
@@ -2691,9 +2672,7 @@ DEF_FUNC_BARE op_unary_not
     cmp rdi, rax
     je .not_of_false
 
-    ; Anything else.  obj_is_true takes a Value, which is what VPOP left in
-    ; rdi -- this used to unpack into a (payload, tag) pair and V_PACK it
-    ; straight back to make the call.
+    ; Anything else.  obj_is_true takes a Value directly (already in rdi).
     ; rsp is 16-byte aligned on entry to a handler -- they are reached by
     ; `jmp`, not `call` -- so a call inside one needs an EVEN number of pushed
     ; slots.  Two, with the answer parked in the operand's slot.
@@ -2737,10 +2716,8 @@ align 8
 ; callable from a builtin.
 global binary_op_offsets
 binary_op_offsets:
-    ; Symbolic, not literal: these are byte offsets into PyNumberMethods, and
-    ; a reorder of that struc used to mis-dispatch every binary operator in
-    ; silence.  NB_MATRIX_MULTIPLY was a literal 0 -- nb_add -- so 3 @ 4
-    ; returned 7.
+    ; Symbolic byte offsets into PyNumberMethods so struct reordering cannot
+    ; silently mis-dispatch binary operators.
     dq PyNumberMethods.nb_add            ; NB_ADD (0)
     dq PyNumberMethods.nb_and            ; NB_AND (1)
     dq PyNumberMethods.nb_floor_divide   ; NB_FLOOR_DIVIDE (2)

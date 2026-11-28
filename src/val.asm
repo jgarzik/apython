@@ -1,8 +1,8 @@
 ; val.asm - NaN-boxed Value helpers and runtime constant pool
 ;
 ; Defines the rip-relative constant pool declared by include/value.inc, plus
-; the conversion helpers used at the boundaries between the old Value64
-; (payload, tag) world and the new one-word Value world during the migration.
+; the conversion helpers for packing/unpacking Values at (payload, tag)
+; boundaries.
 
 %define VALUE_INC_NO_EXTERN
 %include "macros.inc"
@@ -52,8 +52,8 @@ section .text
 ;; anything wider is boxed into a heap PyIntObject (owned reference).
 ;;
 ;; EVERY int64 -> Value conversion must go through this (or the V_FROM_I64
-;; macro with an overflow branch).  The old SmallInt covered the full i64
-;; range; the immediate range no longer does.
+;; macro with an overflow branch) because immediate ints cover [-2^50, 2^50),
+;; not the full int64 range.
 ;; ============================================================================
 DEF_FUNC val_from_i64
     mov rax, rdi

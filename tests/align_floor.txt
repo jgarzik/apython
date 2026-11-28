@@ -1,6 +1,0 @@
-# Calls made with rsp misaligned inside an opcode handler,
-# one per line as `file handler instruction`.  A ratchet:
-# lint fails on any site not listed here, so the set can
-# only shrink.  Re-record with
-#   python3 src/compiler/lint.py --record-alignment
-# in the commit that pays some of it down.

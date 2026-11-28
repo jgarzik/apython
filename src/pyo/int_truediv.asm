@@ -1,15 +1,10 @@
 ; pyo/int_truediv.asm - int / int, rounded once
 ;
-; Split out of int.asm, which reached lint's 100k cap for a hand-written file
-; the moment this stopped being four instructions.  The seam is clean: this
-; calls int_binop_unpack and the GMP entry points and nothing else file-local,
-; and int.asm's number table names int_true_divide as an extern.
+; Companion to int.asm (which references int_true_divide as an extern in its
+; number table); calls only int_binop_unpack and GMP entry points.
 ;
-; The arithmetic is CPython's long_true_divide.  The old code turned each
-; operand into a double and divided, which rounds THREE times -- mpz_get_d
-; truncates toward zero, twice, and the division rounds again -- so
-; (10**30) / 7 came back 1.4285714285714283e+29 where CPython answers
-; ...285e+29, and 1 / 10**30 was out by an ulp the same way.
+; Implements CPython's long_true_divide with single IEEE 754 rounding (avoiding
+; the triple rounding of converting both operands to double before dividing).
 
 %include "macros.inc"
 %include "object.inc"
@@ -154,15 +149,11 @@ DEF_FUNC int_true_divide, ITD_FRAME
 
     ; --- one rounding, and it is here -----------------------------------
     ;
-    ; The old code turned each operand into a double and divided.  That is
-    ; three roundings, not one: __gmpz_get_d TRUNCATES toward zero, twice,
-    ; and the division rounds again.  (10**30) / 7 came back
-    ; 1.4285714285714283e+29 where CPython answers ...285e+29.
-    ;
     ; CPython's long_true_divide computes the quotient of the two exact
-    ; integers to a few bits more than a mantissa and rounds once.  So: shift
-    ; the numerator until the quotient has 55 bits, divide exactly, fold the
-    ; remainder into the low bit as a sticky, and round half to even.
+    ; integers to a few bits more than a mantissa and rounds once (avoiding
+    ; the triple rounding of two __gmpz_get_d truncations plus a double divide):
+    ; shift the numerator until the quotient has 55 bits, divide exactly, fold
+    ; the remainder into the low bit as a sticky bit, and round half to even.
     lea rdi, [rbp - ITD_A]
     mov esi, 2
     call __gmpz_sizeinbase wrt ..plt
@@ -317,21 +308,21 @@ DEF_FUNC int_true_divide, ITD_FRAME
 
 .itd_overflow:
     call itd_clear
-    pop r13
-    pop r12
-    pop rbx
     extern exc_OverflowError_type
     extern set_exception
     SET_EXC exc_OverflowError_type, "integer division result too large for a float"
+    pop r13
+    pop r12
+    pop rbx
     leave
     ret
 
 .itd_divzero:
     call itd_clear
+    SET_EXC exc_ZeroDivisionError_type, "division by zero"
     pop r13
     pop r12
     pop rbx
-    SET_EXC exc_ZeroDivisionError_type, "division by zero"
     leave
     ret
 

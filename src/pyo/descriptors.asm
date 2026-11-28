@@ -68,7 +68,7 @@ DEF_FUNC staticmethod_construct, 8            ; 1 pushes, so rsp is 16-aligned
     lea rsi, [rel staticmethod_type]
     mov edx, PyStaticMethodObject_size
     call descr_alloc
-    ; ob_refcnt=1, ob_type set
+    ; ob_ref_local=1, ob_tid and ob_type set
     mov [rax + PyStaticMethodObject.sm_callable], rbx
 
     ; A VALUE, as classmethod's is: `staticmethod(0)` is an ordinary call.
@@ -97,7 +97,7 @@ DEF_FUNC staticmethod_construct, 8            ; 1 pushes, so rsp is 16-aligned
 END_FUNC staticmethod_construct
 
 ;; ============================================================================
-;; staticmethod_dealloc(PyObject *self)
+;; staticmethod_dealloc(rdi=PyStaticMethodObject *self) -> void
 ;; ============================================================================
 DEF_FUNC_LOCAL staticmethod_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
@@ -192,7 +192,7 @@ DEF_FUNC classmethod_construct, 8            ; 1 pushes, so rsp is 16-aligned
     lea rsi, [rel classmethod_type]
     mov edx, PyClassMethodObject_size
     call descr_alloc
-    ; ob_refcnt=1, ob_type set
+    ; ob_ref_local=1, ob_tid and ob_type set
     mov [rax + PyClassMethodObject.cm_callable], rbx
 
     ; A VALUE, not a pointer: `classmethod(0)` is an ordinary call and
@@ -221,7 +221,7 @@ DEF_FUNC classmethod_construct, 8            ; 1 pushes, so rsp is 16-aligned
 END_FUNC classmethod_construct
 
 ;; ============================================================================
-;; classmethod_dealloc(PyObject *self)
+;; classmethod_dealloc(rdi=PyClassMethodObject *self) -> void
 ;; ============================================================================
 DEF_FUNC_LOCAL classmethod_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
@@ -403,7 +403,7 @@ DEF_FUNC property_construct, PC_FRAME
     lea rsi, [rel property_type]
     mov edx, PyPropertyObject_size
     call descr_alloc
-    mov rbx, rax                ; rbx = new property (ob_refcnt=1, ob_type set)
+    mov rbx, rax                ; rbx = new property (ob_ref_local=1, ob_tid and ob_type set)
     mov [rbx + PyPropertyObject.prop_get], r13
     mov [rbx + PyPropertyObject.prop_set], r14
     pop rax                     ; fdel
@@ -565,9 +565,8 @@ END_FUNC property_dunder_set_name
 ;;                          rdx = "setter"/"deleter"/"getter")
 ;;   -> rax = 0, always, with the AttributeError pending
 ;;
-;; "property 'r' of 'Plain' object has no setter", which is 3.12's wording.
-;; The old message was 3.10's bare "can't set attribute" and named neither.
-;; Falls back to CPython's own unnamed form when __set_name__ never ran.
+;; "property 'r' of 'Plain' object has no setter" (Python 3.12 wording),
+;; falling back to CPython's unnamed form when __set_name__ never ran.
 ;; ============================================================================
 PRN_RECV equ 8
 PRN_WHAT equ 16
@@ -633,7 +632,7 @@ prop_msg_buf: resb 256
 section .text
 
 ;; ============================================================================
-;; property_dealloc(PyObject *self)
+;; property_dealloc(rdi=PyPropertyObject *self) -> void
 ;; ============================================================================
 DEF_FUNC_LOCAL property_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
@@ -846,9 +845,8 @@ END_FUNC member_descr_new
 ;; ============================================================================
 ;; member_descr_repr(rdi = the descriptor) -> "<member 'x' of 'S' objects>"
 ;;
-;; CPython's wording, and the same shape a method descriptor's repr has.  It
-;; used to fall through to object's, which prints the type and an address and
-;; says neither which slot nor whose.
+;; CPython's wording (matching method descriptor repr), naming both the slot and
+;; its owning class.
 ;; ============================================================================
 MDR_BUF   equ 272
 MDR_FRAME equ 296            ; + 1 push = 304, 16-aligned
@@ -887,7 +885,7 @@ DEF_FUNC_LOCAL member_descr_repr, MDR_FRAME
     ret
 END_FUNC member_descr_repr
 
-;; member_descr_dealloc(PyMemberDescrObject *self)
+;; member_descr_dealloc(rdi=PyMemberDescrObject *self) -> void
 DEF_FUNC member_descr_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
@@ -983,6 +981,7 @@ DEF_FUNC mappingproxy_construct, MPC_FRAME
     ret
 END_FUNC mappingproxy_construct
 
+;; mappingproxy_new(rdi=PyDictObject *dict) -> rax = PyMappingProxyObject*
 DEF_FUNC mappingproxy_new, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi                    ; the dict
@@ -1001,6 +1000,7 @@ DEF_FUNC mappingproxy_new, 8            ; 1 pushes, so rsp is 16-aligned
     ret
 END_FUNC mappingproxy_new
 
+;; mappingproxy_dealloc(rdi=PyMappingProxyObject *self) -> void
 DEF_FUNC_LOCAL mappingproxy_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
@@ -1017,36 +1017,42 @@ DEF_FUNC_LOCAL mappingproxy_dealloc, 8            ; 1 pushes, so rsp is 16-align
 END_FUNC mappingproxy_dealloc
 
 ; Everything below just forwards to the wrapped dict.
+;; mappingproxy_subscript(rdi=proxy, rsi=key Value) -> rax = Value
 DEF_FUNC_BARE mappingproxy_subscript
     mov rdi, [rdi + PyMappingProxyObject.mp_mapping]
     extern dict_subscript
     jmp dict_subscript
 END_FUNC mappingproxy_subscript
 
+;; mappingproxy_len(rdi=proxy) -> rax = int64_t
 DEF_FUNC_BARE mappingproxy_len
     mov rdi, [rdi + PyMappingProxyObject.mp_mapping]
     extern dict_len
     jmp dict_len
 END_FUNC mappingproxy_len
 
+;; mappingproxy_contains(rdi=proxy, rsi=key Value) -> rax = 1, 0, or -1
 DEF_FUNC_BARE mappingproxy_contains
     mov rdi, [rdi + PyMappingProxyObject.mp_mapping]
     extern dict_contains
     jmp dict_contains
 END_FUNC mappingproxy_contains
 
+;; mappingproxy_iter(rdi=proxy) -> rax = PyDictIterObject*
 DEF_FUNC_BARE mappingproxy_iter
     mov rdi, [rdi + PyMappingProxyObject.mp_mapping]
     extern dict_tp_iter
     jmp dict_tp_iter
 END_FUNC mappingproxy_iter
 
+;; mappingproxy_repr(rdi=proxy) -> rax = PyStrObject*
 DEF_FUNC_BARE mappingproxy_repr
     mov rdi, [rdi + PyMappingProxyObject.mp_mapping]
     extern dict_repr
     jmp dict_repr
 END_FUNC mappingproxy_repr
 
+;; mappingproxy_getattr(rdi=proxy, rsi=PyStrObject *name) -> (rax=method, edx=TAG_PTR) or (0, 0)
 MPG_MAP   equ 8
 MPG_NAME  equ 16
 MPG_PTR   equ 24
@@ -1329,6 +1335,7 @@ DEF_FUNC getset_descr_dunder_get
     ret
 END_FUNC getset_descr_dunder_get
 
+;; getset_descr_dunder_set(rdi=Value *args, rsi=nargs) -> rax = None Value or 0
 global getset_descr_dunder_set
 DEF_FUNC getset_descr_dunder_set
     cmp rsi, 3
@@ -1731,10 +1738,8 @@ END_FUNC member_descr_get
 ;;   -> rax = 0, or -1 with the exception pending
 ;; Fails: -1
 ;;
-;; The write half.  A delete of a slot that was never assigned is an
-;; AttributeError naming the slot -- CPython's PyMember_SetOne for T_OBJECT_EX
-;; -- where this used to store 0 over 0 and report success, so `del o.x`
-;; twice worked and absence could not be told from presence.
+;; The write half.  Deleting an unset T_OBJECT_EX slot raises AttributeError
+;; naming the slot (matching CPython's PyMember_SetOne).
 ;; ============================================================================
 MDS_SELF  equ 8
 MDS_RECV  equ 16
@@ -1753,7 +1758,7 @@ DEF_FUNC member_descr_set, MDS_FRAME
     mov rcx, [rdi + PyMemberDescrObject.md_offset]
     OBJ_LOCK rsi
     SLOT_ADDR rdx, rsi, rcx
-    mov rax, [rdx]              ; the old Value
+    mov rax, [rdx]              ; previous Value
     mov rcx, [rbp - MDS_VAL]
     test rcx, rcx
     jnz .mds_store
@@ -1764,8 +1769,8 @@ DEF_FUNC member_descr_set, MDS_FRAME
     je .mds_unlock_unset        ; deleting an unset T_OBJECT_EX
 
 .mds_store:
-    ; The new value is counted BEFORE the old one is released: they may be the
-    ; same object, and `o.x = o.x` would otherwise free it between the two.
+    ; The new value is counted BEFORE the previous one is released: they may be
+    ; the same object, and `o.x = o.x` would otherwise free it between the two.
     mov rdi, [rbp - MDS_VAL]
     INCREF_V rdi, rcx
     mov [rdx], rdi
@@ -2052,6 +2057,7 @@ DEF_FUNC getset_descr_set, GDS_FRAME
     ret
 END_FUNC getset_descr_set
 
+;; getset_descr_dealloc(rdi=PyGetSetDescrObject *self) -> void
 DEF_FUNC_LOCAL getset_descr_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
@@ -2181,6 +2187,7 @@ DEF_FUNC func_dunder_get
     ret
 END_FUNC func_dunder_get
 
+;; staticmethod_dunder_get(rdi=Value *args, rsi=nargs) -> rax = Value
 DEF_FUNC staticmethod_dunder_get
     mov rax, [rdi]
     mov rax, [rax + PyStaticMethodObject.sm_callable]
@@ -2196,6 +2203,7 @@ DEF_FUNC staticmethod_dunder_get
     ret
 END_FUNC staticmethod_dunder_get
 
+;; classmethod_dunder_get(rdi=Value *args, rsi=nargs) -> rax = Value or 0
 DEF_FUNC classmethod_dunder_get, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, [rdi]
@@ -2312,6 +2320,7 @@ DEF_FUNC property_dunder_get
     ret
 END_FUNC property_dunder_get
 
+;; property_dunder_set(rdi=Value *args, rsi=nargs) -> rax = None Value or 0
 PDS2_FRAME equ 16
 
 DEF_FUNC property_dunder_set, PDS2_FRAME
@@ -2337,6 +2346,7 @@ DEF_FUNC property_dunder_set, PDS2_FRAME
     ret
 END_FUNC property_dunder_set
 
+;; property_dunder_delete(rdi=Value *args, rsi=nargs) -> rax = None Value or 0
 DEF_FUNC property_dunder_delete, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     cmp rsi, 2
@@ -2750,7 +2760,7 @@ section .text
 ;; ============================================================================
 
 ;; ============================================================================
-;; ---- staticmethod_traverse / classmethod_traverse / property_traverse ----
+;; staticmethod_traverse(rdi=PyStaticMethodObject *self) -> void
 ;; ============================================================================
 DEF_FUNC staticmethod_traverse
     mov rdi, [rdi + PyStaticMethodObject.sm_callable]
@@ -2762,6 +2772,7 @@ DEF_FUNC staticmethod_traverse
     ret
 END_FUNC staticmethod_traverse
 
+;; staticmethod_clear(rdi=PyStaticMethodObject *self) -> void
 DEF_FUNC staticmethod_clear, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
@@ -2776,6 +2787,7 @@ DEF_FUNC staticmethod_clear, 8            ; 1 pushes, so rsp is 16-aligned
     ret
 END_FUNC staticmethod_clear
 
+;; classmethod_traverse(rdi=PyClassMethodObject *self) -> void
 DEF_FUNC classmethod_traverse
     mov rdi, [rdi + PyClassMethodObject.cm_callable]
     V_TEST_PTR rdi, rax         ; a Value: only a pointer is the collector's
@@ -2786,6 +2798,7 @@ DEF_FUNC classmethod_traverse
     ret
 END_FUNC classmethod_traverse
 
+;; classmethod_clear(rdi=PyClassMethodObject *self) -> void
 DEF_FUNC classmethod_clear, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
@@ -2800,6 +2813,7 @@ DEF_FUNC classmethod_clear, 8            ; 1 pushes, so rsp is 16-aligned
     ret
 END_FUNC classmethod_clear
 
+;; property_traverse(rdi=PyPropertyObject *self) -> void
 DEF_FUNC property_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
     mov rbx, rdi
@@ -2816,6 +2830,7 @@ DEF_FUNC property_traverse, 8        ; rsp 16-aligned at the call the macros bel
     ret
 END_FUNC property_traverse
 
+;; property_clear(rdi=PyPropertyObject *self) -> void
 DEF_FUNC property_clear, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
     mov rbx, rdi

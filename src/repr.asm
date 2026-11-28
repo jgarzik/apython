@@ -27,11 +27,8 @@ extern str_type
 ; Recursion detection for container repr: the objects currently being repr'd,
 ; so that a container holding itself prints "..." instead of recursing.
 ;
-; It used to be a fixed 64 entries, and a 65th was a RecursionError -- so
-; repr(eval("["*70 + "1" + "]"*70)) failed on a structure CPython prints
-; without complaint.  The bound that belongs here is sys.setrecursionlimit's,
-; which is the one the repr's own C recursion is measured against; the array
-; grows to meet it.
+; Bounded by sys.getrecursionlimit() (the array grows dynamically on demand
+; up to that limit).
 ; repr_depth, repr_stack and repr_stack_cap lives in ThreadState (src/include/threadstate.inc).
 ;
 ; An entry is two words: the container, and the machine rsp its repr was
@@ -101,7 +98,7 @@ DEF_FUNC_BARE repr_push
     cmp rax, [gs:ThreadState.repr_stack_cap]
     jl .rp_have_room
 
-    ; Double it, starting at the 64 the fixed array used to be.
+    ; Grow the repr guard stack (initial capacity 64, doubling thereafter).
     push rdi
     push rsi
     mov rsi, [gs:ThreadState.repr_stack_cap]

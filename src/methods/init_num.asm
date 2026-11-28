@@ -1,13 +1,8 @@
 ; init_num.asm - the numeric types' method dicts.
 ;
-; int, complex and float, registered into their tp_dicts exactly as
-; src/methods/init.asm registers everything else -- this is the same code,
-; moved.  src/methods/init.asm reached the 100k cap lint.py enforces for a
-; hand-written file, and the seam src/methods/num.asm already draws is the
-; obvious one: the numeric method BODIES live in that file, so their
-; registration belongs beside it.
-;
-; The macros are src/include/methodinit.inc now, for the same reason.
+; Registers tp_dict for int, complex and float (whose method bodies live in
+; src/methods/num.asm), using the shared registration macros in
+; src/include/methodinit.inc.
 
 %include "macros.inc"
 %include "object.inc"
@@ -127,8 +122,7 @@ section .text
 ;; init_num_types() -> void
 ;;
 ;; Build and install tp_dict for int, complex and float.  Called from
-;; methods_init, in the place the blocks used to sit, so the order every other
-;; type is registered in is unchanged.
+;; methods_init during builtin type setup.
 ;; ============================================================================
 global init_num_types
 DEF_FUNC init_num_types, 8       ; + 1 push = 16, 16-aligned
@@ -343,8 +337,8 @@ DEF_FUNC init_num_types, 8       ; + 1 push = 16, 16-aligned
     ;; --- complex_type methods ---
     ;
     ; __repr__ goes through DEF_DUNDER_STRREPR, which calls the DEFINING
-    ; type's slot rather than the argument's; the naive form recurses on a
-    ; subclass (once in the old bug list).  There is deliberately no __str__: CPython's complex
+    ; type's slot rather than the argument's, avoiding infinite recursion on a
+    ; subclass.  There is deliberately no __str__: CPython's complex
     ; has no tp_str of its own, so `complex.__str__ is object.__str__` is True
     ; there, and leaving it out reproduces that while tp_str = complex_repr
     ; still keeps print(2j) fast.

@@ -211,6 +211,7 @@ END_FUNC str_method_isdigit
 
 
 ;; ============================================================================
+;; str_method_isidentifier(rdi = args, rsi = nargs) -> rax = bool Value
 ;; str_method_isidentifier / isprintable / isascii / isdecimal / isnumeric
 ;;
 ;; ASCII-only, like the rest of the str predicates here: a str is still a byte
@@ -231,6 +232,7 @@ DEF_FUNC str_method_isidentifier
     ret
 END_FUNC str_method_isidentifier
 
+;; str_method_isprintable(rdi = args, rsi = nargs) -> rax = bool Value
 ;; Every byte printable and not a space-only string; the empty string is True.
 DEF_FUNC str_method_isprintable
     ; str_pred_impl in methods/str_case.asm, over the same generated flag
@@ -245,6 +247,7 @@ DEF_FUNC str_method_isprintable
     ret
 END_FUNC str_method_isprintable
 
+;; str_method_isascii(rdi = args, rsi = nargs) -> rax = bool Value
 DEF_FUNC str_method_isascii
     ; str_pred_impl in methods/str_case.asm, over the same generated flag
     ; table the case mappings read.
@@ -258,6 +261,7 @@ DEF_FUNC str_method_isascii
     ret
 END_FUNC str_method_isascii
 
+;; str_method_isdecimal(rdi = args, rsi = nargs) -> rax = bool Value
 ;; isdecimal and isnumeric agree with isdigit over ASCII, which is all a byte
 ;; string can represent.
 DEF_FUNC str_method_isdecimal
@@ -273,6 +277,7 @@ DEF_FUNC str_method_isdecimal
     ret
 END_FUNC str_method_isdecimal
 
+;; str_method_isnumeric(rdi = args, rsi = nargs) -> rax = bool Value
 DEF_FUNC str_method_isnumeric
     ; str_pred_impl in methods/str_case.asm, over the same generated flag
     ; table the case mappings read.
@@ -565,10 +570,9 @@ END_FUNC str_pad_width
 ;;               rdx = pad characters on the right, rcx = the fill, a str)
 ;;   -> (rax = the padded string, rdx = TAG_PTR), or 0 on failure
 ;;
-;; One builder for center, ljust and rjust.  Each used to memset its own
-;; buffer with a single BYTE, so a fill outside ASCII -- `"abc".center(10,
-;; "\u00e9")`, which CPython pads with e-acute -- wrote the first byte of its
-;; UTF-8 ten times and produced a string that is not valid UTF-8 at all.
+;; Shared builder for center, ljust and rjust.  Copies the full UTF-8 fill
+;; character (which may be multi-byte, e.g. "\u00e9") rather than a single-byte
+;; memset so non-ASCII fills produce valid UTF-8.
 ;; ============================================================================
 SPB_SELF  equ 8
 SPB_LEFT  equ 16

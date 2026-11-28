@@ -32,7 +32,7 @@ DS_FRAME equ 56          ; + 5 pushes = 96
 section .text
 
 ;; ============================================================================
-;; dis_puts(const char *s)
+;; dis_puts(rdi = const char *s) -> nothing
 ;; ============================================================================
 DEF_FUNC dis_puts, 8
     push rbx
@@ -48,7 +48,7 @@ DEF_FUNC dis_puts, 8
 END_FUNC dis_puts
 
 ;; ============================================================================
-;; dis_num(int64_t v, int width)
+;; dis_num(rdi = int64_t v, rsi = int width) -> nothing
 ;; Right-aligned decimal, so the columns line up with CPython's dis output.
 ;; ============================================================================
 DN_END   equ 8           ; one past the digits; they are written backwards
@@ -102,7 +102,7 @@ DEF_FUNC dis_num, DN_FRAME
 END_FUNC dis_num
 
 ;; ============================================================================
-;; code_disassemble(PyCodeObject *code)
+;; code_disassemble(rdi = PyCodeObject *code) -> nothing
 ;;
 ;; rbx = code, r12 = byte offset, r13 = length, r14 = co_code base,
 ;; r15 = accumulated EXTENDED_ARG value.
@@ -238,7 +238,7 @@ dis_mode: dq CMODE_EVAL
 section .text
 
 ;; ============================================================================
-;; code_dump_exctab(PyCodeObject *code)
+;; code_dump_exctab(rdi = PyCodeObject *code) -> nothing
 ;; Decode co_exceptiontable the way exc_table_find_handler does and print it.
 ;; A table that reads back wrong here is the fastest signal that the encoder
 ;; and the decoder disagree.
@@ -341,7 +341,7 @@ END_FUNC code_dump_exctab
 section .text
 
 ;; ============================================================================
-;; code_dump_all(PyCodeObject *code)
+;; code_dump_all(rdi = PyCodeObject *code) -> nothing
 ;; The code object and everything nested in its constants.  A compiler bug in a
 ;; method or a comprehension is invisible from the module's own bytecode, so
 ;; the recursion is the point.

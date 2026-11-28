@@ -118,7 +118,7 @@ CN_LTAG  equ 24    ; value tag
 CN_SIZE  equ 40
 
 ;; ============================================================================
-;; op_binary_subscr - obj[key]
+;; op_binary_subscr(stack: obj, key) -> DISPATCH (pushes obj[key])
 ;;
 ;; Pop key, pop obj, call mp_subscript or sq_item, push result.
 ;; Followed by 1 CACHE entry (2 bytes).
@@ -361,10 +361,8 @@ DEF_FUNC_BARE op_binary_subscr
     ; rax = result payload, rdx = result tag
     ;
     ; The NULL test comes BEFORE the operands are released.  The unwinder
-    ; restores r13 to the stack as it stood before this instruction, so the
-    ; operands are back on it and the unwind releases them -- releasing them
-    ; here as well frees each twice, which is a crash at whatever touches one
-    ; next rather than here.
+    ; restores r13 to the pre-instruction stack depth, so the operands remain
+    ; on the value stack for unwind cleanup (releasing them here would double-free).
     test edx, edx
     jz .bs_slot_failed
     SAVE_FAT_RESULT            ; save (rax,rdx) — shifts rsp refs by +16
@@ -405,7 +403,7 @@ DEF_FUNC_BARE op_binary_subscr
 END_FUNC op_binary_subscr
 
 ;; ============================================================================
-;; op_store_subscr - obj[key] = value
+;; op_store_subscr(stack: value, obj, key) -> DISPATCH (obj[key] = value)
 ;;
 ;; Stack: value, obj, key (TOS)
 ;; Pop key, pop obj, pop value.
@@ -556,11 +554,9 @@ DEF_FUNC_BARE op_store_subscr
     RAISE exc_TypeError_type, "object does not support item assignment"
 
 .store_done:
-    ; mp_ass_subscript reports failure with -1, the way tp_setattr does.  It
-    ; was never looked at, so `a[5] = 1` on a short array set an IndexError
-    ; and carried on, and the exception surfaced at whatever ran next.  The
-    ; operands stay on the value stack for the unwinder, which restores r13
-    ; to the state before this instruction and releases them there.
+    ; mp_ass_subscript reports failure with -1 (like tp_setattr).  On failure
+    ; leave the operands on the value stack: the unwinder restores r13 to the
+    ; pre-instruction depth and releases them there.
     test eax, eax
     js .ss_slot_failed
     mov rdi, [rsp + SSUB_VAL]
@@ -589,7 +585,7 @@ DEF_FUNC_BARE op_store_subscr
 END_FUNC op_store_subscr
 
 ;; ============================================================================
-;; op_build_tuple - Create tuple from TOS items
+;; op_build_tuple(ecx=count, stack: items...) -> DISPATCH (pushes tuple)
 ;;
 ;; ecx = count (number of items to pop)
 ;; Items are on stack bottom-to-top: first item deepest.
@@ -640,7 +636,7 @@ DEF_FUNC op_build_tuple, 24   ; + 0 pushes; a handler is entered ALIGNED, so thi
 END_FUNC op_build_tuple
 
 ;; ============================================================================
-;; op_build_list - Create list from TOS items
+;; op_build_list(ecx=count, stack: items...) -> DISPATCH (pushes list)
 ;;
 ;; ecx = count
 ;; ============================================================================
@@ -687,7 +683,7 @@ DEF_FUNC op_build_list, 24   ; + 0 pushes; a handler is entered ALIGNED, so this
 END_FUNC op_build_list
 
 ;; ============================================================================
-;; op_build_map - Create dict from TOS key/value pairs
+;; op_build_map(ecx=count, stack: k0, v0, ...) -> DISPATCH (pushes dict)
 ;;
 ;; ecx = count (number of key/value pairs)
 ;; Stack (bottom to top): key0, val0, key1, val1, ...
@@ -766,7 +762,7 @@ DEF_FUNC op_build_map, 24   ; + 0 pushes; a handler is entered ALIGNED, so this 
 END_FUNC op_build_map
 
 ;; ============================================================================
-;; op_build_const_key_map - Build dict from const keys tuple + TOS values
+;; op_build_const_key_map(ecx=count, stack: vals..., keys) -> DISPATCH (dict)
 ;;
 ;; ecx = count
 ;; Stack: val0, val1, ..., valN-1, keys_tuple (TOS)
@@ -774,8 +770,7 @@ END_FUNC op_build_map
 CKM_COUNT   equ 8
 CKM_KEYS    equ 16
 CKM_DICT    equ 24
-CKM_I       equ 32        ; the loop index, which used to be pushed across
-                          ; dict_set -- a lone push leaves the call 8 out
+CKM_I       equ 32        ; loop index (in frame so dict_set calls stay 16-aligned)
 DEF_FUNC op_build_const_key_map, 40   ; + 0 pushes; a handler is entered ALIGNED, so this is 8 mod 16
 
     mov [rbp - CKM_COUNT], rcx           ; count
@@ -853,7 +848,7 @@ END_FUNC op_build_const_key_map
 
 
 ;; ============================================================================
-;; op_get_iter - Get iterator from TOS
+;; op_get_iter(stack: obj) -> DISPATCH (pushes iterator)
 ;;
 ;; Pop obj, call tp_iter, push iterator.
 ;; ============================================================================
@@ -925,7 +920,7 @@ DEF_FUNC_BARE op_get_iter
 END_FUNC op_get_iter
 
 ;; ============================================================================
-;; op_for_iter - Advance iterator, or jump if exhausted
+;; op_for_iter(ecx=delta, stack: iter) -> DISPATCH (pushes next, or pops+jumps)
 ;;
 ;; ecx = jump offset (instruction words) if exhausted
 ;; TOS = iterator
@@ -986,18 +981,14 @@ DEF_FUNC_BARE op_for_iter
 .have_iternext:
     call rax
 .check_next_result:
-    ; rax is the Value tp_iternext or __next__ returned, and 0 means
-    ; exhausted.  Both used to be V_UNPACKed here purely so that the tag
-    ; could be tested for NULL.  0 is the only NULL encoding -- integer 0 is
-    ; V_INT_BIAS -- so the raw test is exact.
+    ; rax is the Value tp_iternext or __next__ returned, and 0 is the unique
+    ; NULL encoding (integer 0 is V_INT_BIAS), so test rax directly.
     test rax, rax
     jnz .next_got_value
 
 .next_null:
-    ; A NULL result means exhaustion unless the step left a *new* exception.
-    ; This check used to guard the __next__ path alone, so an exception
-    ; raised inside a *generator* -- which has a real tp_iternext -- ended
-    ; the loop silently and surfaced only at interpreter exit.
+    ; A NULL result means exhaustion unless the step left a new exception
+    ; pending (covering both __next__ and generators with tp_iternext).
     mov rax, [gs:ThreadState.current_exception]
     cmp rax, [rsp]             ; unchanged from before the step?
     je .exhausted
@@ -1051,7 +1042,7 @@ DEF_FUNC_BARE op_for_iter
 END_FUNC op_for_iter
 
 ;; ============================================================================
-;; op_end_for - End of for loop cleanup
+;; op_end_for(stack: iter, val) -> DISPATCH (pops both)
 ;;
 ;; In Python 3.12, END_FOR (opcode 4) pops TOS (the exhausted iterator value).
 ;; Actually END_FOR pops 2 items in 3.12.
@@ -1067,7 +1058,7 @@ DEF_FUNC_BARE op_end_for
 END_FUNC op_end_for
 
 ;; ============================================================================
-;; op_list_append - Append TOS to list at stack position
+;; op_list_append(ecx=pos, stack: ..., val) -> DISPATCH (appends val to list)
 ;;
 ;; ecx = position (1-based from TOS before the value to append)
 ;; list is at stack[-(ecx+1)] relative to current TOS
@@ -1097,7 +1088,7 @@ DEF_FUNC_BARE op_list_append
 END_FUNC op_list_append
 
 ;; ============================================================================
-;; op_list_extend - Extend list with iterable
+;; op_list_extend(ecx=pos, stack: ..., iterable) -> DISPATCH (extends list)
 ;;
 ;; ecx = position (list at stack[-(ecx)] after pop)
 ;; Pop TOS (iterable), extend list.
@@ -1108,8 +1099,7 @@ LE_ITERABLE equ 16
 LE_COUNT    equ 24
 LE_CURSOR   equ 32
 LE_EXC      equ 40        ; current_exception before the iteration started
-LE_I        equ 48        ; the loop index, which used to be pushed across
-                          ; list_append -- a lone push leaves the call 8 out
+LE_I        equ 48        ; loop index (in frame so list_append calls stay 16-aligned)
 LE_TYPE     equ 56        ; the operand's type, for the message
 DEF_FUNC op_list_extend, 72   ; + 0 pushes; a handler is entered ALIGNED, so this is 8 mod 16
     ; locals: [rbp - LE_LIST]=list, [rbp - LE_ITERABLE]=iterable, [rbp - LE_COUNT]=count, [rbp - LE_CURSOR]=items
@@ -1157,12 +1147,8 @@ DEF_FUNC op_list_extend, 72   ; + 0 pushes; a handler is entered ALIGNED, so thi
     ; Generic iterable: use tp_iter/tp_iternext
     jmp .extend_generic
 
-    ; A tuple and a list are the same shape here -- a contiguous Value array
-    ; and a size -- and only the field offsets differ.  Both hand the whole
-    ; run to list_extend_from_array, which grows once and copies once; they
-    ; used to call list_append per element, so a twenty-item list literal
-    ; (which is BUILD_LIST 0 + LOAD_CONST tuple + LIST_EXTEND) walked the
-    ; whole doubling curve.
+    ; Tuples and lists both store a contiguous Value array and length; pass
+    ; the whole slice to list_extend_from_array to grow once and copy in bulk.
 .extend_tuple:
     mov rdx, [rsi + PyTupleObject.ob_size]
     mov rsi, [rsi + PyTupleObject.ob_item]
@@ -1227,11 +1213,9 @@ DEF_FUNC op_list_extend, 72   ; + 0 pushes; a handler is entered ALIGNED, so thi
     mov rdi, [rbp - LE_CURSOR]
     call obj_decref
 
-    ; tp_iternext answers NULL for a clean exhaustion and for a __next__ that
-    ; raised alike, and eb7cdce made the second reachable from ordinary code
-    ; by enabling the legacy __getitem__ protocol.  Without the distinction
-    ; `[*G()]` for a G whose __getitem__ throws built a short list and left
-    ; the exception to surface at some later, unrelated instruction.
+    ; tp_iternext returns NULL both on clean exhaustion and when iteration
+    ; (e.g. __next__ or legacy __getitem__) raised; distinguish the two here so
+    ; exceptions propagate immediately instead of silently truncating the list.
     EXC_RAISED_SINCE [rbp - LE_EXC], rcx, .extend_generic_raised
 
 .extend_done:
@@ -1244,8 +1228,8 @@ DEF_FUNC op_list_extend, 72   ; + 0 pushes; a handler is entered ALIGNED, so thi
 
 .extend_generic_raised:
     ; The iterable is not released here.  The unwinder restores r13 to the
-    ; value stack as it stood before this instruction ran, where VPOP_VAL had
-    ; not yet taken the iterable off it, so the unwind owns that reference.
+    ; pre-instruction value stack depth, where VPOP_VAL had not yet taken the
+    ; iterable off, so the unwind owns that reference.
     extern eval_exception_unwind
     leave
     jmp eval_exception_unwind
@@ -1263,7 +1247,7 @@ DEF_FUNC op_list_extend, 72   ; + 0 pushes; a handler is entered ALIGNED, so thi
 END_FUNC op_list_extend
 
 ;; ============================================================================
-;; op_is_op - Identity comparison (is / is not)
+;; op_is_op(ecx=invert, stack: left, right) -> DISPATCH (pushes bool)
 ;;
 ;; ecx = 0 for 'is', 1 for 'is not'
 ;; Pop right, pop left, push True/False.
@@ -1274,12 +1258,9 @@ DEF_FUNC_BARE op_is_op
     VPOP rsi                   ; right
     VPOP rdi                   ; left
 
-    ; A Value is a canonical bit pattern, so identity IS bit equality: a
-    ; pointer is its own Value, an integer immediate is unique per value, and
-    ; a float per bit pattern.  This used to V_UNPACK both sides and compare
-    ; payload and tag separately -- the same question, in twenty times the
-    ; instructions -- under a comment saying the tag was needed "for SmallInt
-    ; correctness".  It is the encoding that provides that, not the tag.
+    ; A Value is a canonical bit pattern, so identity is raw 64-bit equality:
+    ; pointers, SmallInt immediates, and float bit patterns each have distinct
+    ; encodings with no tag unpacking required.
     xor eax, eax
     cmp rdi, rsi
     sete al
@@ -1319,7 +1300,7 @@ DEF_FUNC_BARE op_is_op
 END_FUNC op_is_op
 
 ;; ============================================================================
-;; op_contains_op - 'in' / 'not in' test
+;; op_contains_op(ecx=invert, stack: left, right) -> DISPATCH (pushes bool)
 ;;
 ;; ecx = 0 for 'in', 1 for 'not in'
 ;; Stack: right (container), left (value)
@@ -1842,7 +1823,7 @@ DEF_FUNC_BARE op_contains_op
 END_FUNC op_contains_op
 
 ;; ============================================================================
-;; op_build_slice - Build a slice object
+;; op_build_slice(ecx=argc, stack: start, stop[, step]) -> DISPATCH (slice)
 ;;
 ;; arg = 2: pop stop, pop start, step=None
 ;; arg = 3: pop step, pop stop, pop start
@@ -1911,7 +1892,7 @@ DEF_FUNC_BARE op_build_slice
 END_FUNC op_build_slice
 
 ;; ============================================================================
-;; op_binary_slice - obj[start:stop]
+;; op_binary_slice(stack: obj, start, stop) -> DISPATCH (pushes obj[start:stop])
 ;;
 ;; Python 3.12: pops stop, start, obj from stack.
 ;; Creates a slice(start, stop), calls mp_subscript(obj, slice).
@@ -2001,7 +1982,7 @@ DEF_FUNC op_binary_slice, BSLC_FRAME
 END_FUNC op_binary_slice
 
 ;; ============================================================================
-;; op_store_slice - obj[start:stop] = value
+;; op_store_slice(stack: value, obj, start, stop) -> DISPATCH (obj[start:stop]=v)
 ;;
 ;; Python 3.12: pops stop, start, obj, value from stack.
 ;; ============================================================================
@@ -2094,7 +2075,7 @@ DEF_FUNC op_store_slice, SSLC_FRAME
 END_FUNC op_store_slice
 
 ;; ============================================================================
-;; op_map_add - Add key:value to dict at stack position
+;; op_map_add(ecx=pos, stack: ..., key, val) -> DISPATCH (inserts key:val)
 ;;
 ;; MAP_ADD (147): used by dict comprehensions
 ;; TOS = value, TOS1 = key
@@ -2139,7 +2120,7 @@ DEF_FUNC op_map_add, 8    ; + 4 pushes at the call; a handler is entered ALIGNED
 END_FUNC op_map_add
 
 ;; ============================================================================
-;; op_dict_update - Update dict with another mapping
+;; op_dict_update(ecx=pos, stack: ..., mapping) -> DISPATCH (updates dict)
 ;;
 ;; DICT_UPDATE (165): dict.update(mapping)
 ;; TOS = mapping, dict at stack[-(ecx+1)] after pop
@@ -2354,7 +2335,7 @@ DEF_FUNC op_dict_update
 END_FUNC op_dict_update
 
 ;; ============================================================================
-;; op_dict_merge - Merge dict (like dict_update but for **kwargs)
+;; op_dict_merge(ecx=pos, stack: ..., mapping) -> DISPATCH (merges **kwargs)
 ;;
 ;; DICT_MERGE (164): like DICT_UPDATE but raises TypeError on duplicate keys
 ;; Used for f(**a, **b) — duplicate keys across ** spreads are errors.
@@ -2612,7 +2593,7 @@ END_FUNC op_dict_merge
 
 
 ;; ============================================================================
-;; op_kw_names - Store keyword argument names for next CALL
+;; op_kw_names(ecx=consti) -> DISPATCH (sets kw_names_pending)
 ;;
 ;; KW_NAMES (172): Store co_consts[arg] as pending kw_names tuple.
 ;; The next CALL opcode will use this tuple.
@@ -2627,7 +2608,7 @@ DEF_FUNC_BARE op_kw_names
 END_FUNC op_kw_names
 
 ;; ============================================================================
-;; op_build_set - Create set from TOS items
+;; op_build_set(ecx=count, stack: items...) -> DISPATCH (pushes set)
 ;;
 ;; ecx = count (number of items to pop)
 ;; Items are on stack bottom-to-top: first item deepest.
@@ -2640,9 +2621,7 @@ extern set_reserve
 
 BSE_COUNT   equ 8
 BSE_SET     equ 16
-BSE_I       equ 24        ; the loop index, which used to be pushed across
-                          ; set_add and DECREF_V -- a lone push leaves the
-                          ; call 8 out, and that propagates
+BSE_I       equ 24        ; loop index (in frame so set_add/DECREF_V stay 16-aligned)
 DEF_FUNC op_build_set, 24   ; + 0 pushes; a handler is entered ALIGNED, so this is 8 mod 16
 
     mov [rbp - BSE_COUNT], rcx           ; save count
@@ -2706,7 +2685,7 @@ DEF_FUNC op_build_set, 24   ; + 0 pushes; a handler is entered ALIGNED, so this 
 END_FUNC op_build_set
 
 ;; ============================================================================
-;; op_set_add - Add TOS to set at stack position
+;; op_set_add(ecx=pos, stack: ..., val) -> DISPATCH (adds val to set)
 ;;
 ;; SET_ADD (146): used by set comprehensions
 ;; ecx = position (1-based from TOS before the value to add)
@@ -2737,7 +2716,7 @@ DEF_FUNC_BARE op_set_add
 END_FUNC op_set_add
 
 ;; ============================================================================
-;; op_set_update - Update set with iterable
+;; op_set_update(ecx=pos, stack: ..., iterable) -> DISPATCH (updates set)
 ;;
 ;; SET_UPDATE (163): set.update(iterable)
 ;; ecx = position (set at stack[-(ecx)] after pop)
@@ -2748,16 +2727,14 @@ SU_SET      equ 32
 SU_CAP      equ 40
 SU_ENTRIES  equ 48
 SU_EXC      equ 56        ; current_exception before the iteration started
-SU_ITEM     equ 64        ; the item held across set_add, and its tag.  They
-SU_ITAG     equ 72        ; used to be pushed, which left the call 8 out
+SU_ITEM     equ 64        ; item payload held across set_add
+SU_ITAG     equ 72        ; item tag held across set_add
 DEF_FUNC op_set_update
     push rbx
     push r14
-    sub rsp, 72                ; 56 plus the two slots above, which keeps
-                               ; the parity: a handler is entered 16-byte
-                               ; ALIGNED, so `push rbp` plus these two pushes
-                               ; leave rsp 8 out and the frame is what puts it
-                               ; back.  48 computed the ordinary-function rule.
+    sub rsp, 72                ; handler is entered 16-byte aligned; push rbp
+                               ; + 2 pushes leaves rsp 8 mod 16, so 72 bytes
+                               ; restores 16-byte alignment for calls
                                ; locals: [rbp - SU_SOURCE]=set, [rbp - SU_SET]=iterable, [rbp - SU_CAP]=iter, [rbp - SU_ENTRIES]=iter_tag
 
     ; TOS = iterable
@@ -2865,8 +2842,8 @@ DEF_FUNC op_set_update
     DISPATCH
 
 .su_iter_raised:
-    ; The iterable is left alone: the unwinder restores r13 to the stack as
-    ; it stood before this instruction, where VPOP_VAL had not taken it off.
+    ; The iterable is left alone: the unwinder restores r13 to the
+    ; pre-instruction depth, where VPOP_VAL had not taken it off.
     extern eval_exception_unwind
     add rsp, 72
     pop r14

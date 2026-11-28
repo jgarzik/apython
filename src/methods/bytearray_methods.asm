@@ -1,10 +1,9 @@
 ; bytearray_methods.asm - bytearray's share of bytes' methods
 ;
 ; bytes keeps its data inline and bytearray keeps it out of line, so the
-; bytes bodies cannot read a bytearray directly.  Each read-only method is a
-; trampoline that copies self into a temporary bytes, runs the bytes body on
-; it and wraps the answer back -- and this file is that block, split out of
-; methods/bytes.asm when it crossed the 100k cap.
+; bytes bodies cannot read a bytearray directly.  Each read-only method here is
+; a trampoline that copies self into a temporary bytes, runs the bytes body on
+; it, and wraps the answer back.
 
 %include "macros.inc"
 %include "object.inc"

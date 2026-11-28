@@ -207,7 +207,7 @@ DEF_FUNC sre_match_new, MN_FRAME
 END_FUNC sre_match_new
 
 ;; ============================================================================
-;; sre_match_dealloc(PyObject* self)
+;; sre_match_dealloc(rdi = PyObject *self) -> void
 ;; ============================================================================
 DEF_FUNC sre_match_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
@@ -242,9 +242,7 @@ END_FUNC sre_match_dealloc
 ;; ============================================================================
 ;; sre_match_repr(PyObject* self) -> PyObject*
 ;;
-;; "<re.Match object; span=(1, 2), match='b'>".  It used to say "<re.Match
-;; object>" and nothing else, so any test that prints a match diverged for a
-;; reason that had nothing to do with the match.
+;; Formats "<re.Match object; span=(1, 2), match='b'>".
 ;;
 ;; CPython's format string is "%.50R" for the matched text, which truncates
 ;; the REPR to fifty code points and does not mark that it did -- a long
@@ -430,11 +428,8 @@ DEF_FUNC sre_match_get_group_str
     test r14, r14
     jnz .group_ascii
 
-    ; ASCII or not?  ob_size counts bytes and ob_length code points, and they
-    ; are equal exactly when every byte is below 0x80 -- the same O(1) question
-    ; sre_state_init asks.  This used to scan the entire subject here too, on
-    ; every m.group(n), so an incremental parser paid for the whole string
-    ; twice per token.
+    ; O(1) ASCII check: ob_size (bytes) equals ob_length (code points) iff
+    ; every byte is below 0x80, avoiding a full-subject scan per m.group(n).
     mov rdi, [rbx + SRE_MatchObject.string]
     mov rax, [rdi + PyStrObject.ob_size]
     cmp rax, [rdi + PyStrObject.ob_length]
@@ -586,7 +581,7 @@ DEF_FUNC sre_match_resolve_group_idx
 END_FUNC sre_match_resolve_group_idx
 
 ;; ============================================================================
-;; sre_match_group_method(self, args, nargs)
+;; sre_match_group_method(rdi = args, rsi = nargs) -> rax = str/None/tuple Value or 0
 ;; group(*args) — return one or more subgroups of the match.
 ;; group() or group(0) returns entire match.
 ;; group(n) returns nth group.
@@ -703,7 +698,7 @@ DEF_FUNC sre_match_group_method, 8            ; 3 pushes, so rsp is 16-aligned
 END_FUNC sre_match_group_method
 
 ;; ============================================================================
-;; sre_match_groups_method(self, args, nargs)
+;; sre_match_groups_method(rdi = args, rsi = nargs) -> rax = tuple Value
 ;; groups(default=None) — return all groups as a tuple.
 ;; ============================================================================
 GS_DEFAULT     equ 8
@@ -807,7 +802,7 @@ DEF_FUNC sre_match_groups_method, GS_FRAME
 END_FUNC sre_match_groups_method
 
 ;; ============================================================================
-;; sre_match_start_method(self, args, nargs)
+;; sre_match_start_method(rdi = args, rsi = nargs) -> rax = int Value or 0
 ;; start(group=0)
 ;; ============================================================================
 DEF_FUNC sre_match_start_method, 8            ; 1 pushes, so rsp is 16-aligned
@@ -857,7 +852,7 @@ DEF_FUNC sre_match_start_method, 8            ; 1 pushes, so rsp is 16-aligned
 END_FUNC sre_match_start_method
 
 ;; ============================================================================
-;; sre_match_end_method(self, args, nargs)
+;; sre_match_end_method(rdi = args, rsi = nargs) -> rax = int Value or 0
 ;; end(group=0)
 ;; ============================================================================
 DEF_FUNC sre_match_end_method, 8            ; 1 pushes, so rsp is 16-aligned
@@ -1117,9 +1112,8 @@ DEF_FUNC sre_match_groupdict_method, GD_FRAME
 END_FUNC sre_match_groupdict_method
 
 ;; ============================================================================
-;; sre_match_expand_method(self, args, nargs)
+;; sre_match_expand_method(rdi = args, rsi = nargs) -> rax = str/bytes Value or 0
 ;; expand(template) -- the template mini-language, in src/pyo/sre_template.asm.
-;; This used to hand the template straight back, so `\1` expanded to `\1`.
 ;; ============================================================================
 EX_SELF   equ 8
 EX_TMPL   equ 16
@@ -1192,7 +1186,7 @@ DEF_FUNC sre_match_expand_method, EX_FRAME
 END_FUNC sre_match_expand_method
 
 ;; ============================================================================
-;; sre_match_copy_method(self, args, nargs)
+;; sre_match_copy_method(rdi = args, rsi = nargs) -> rax = self Value (INCREF'd)
 ;; __copy__ / __deepcopy__ — match objects are effectively immutable.
 ;; Returns self (INCREF'd).
 ;; ============================================================================

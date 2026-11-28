@@ -1,14 +1,11 @@
 ; buildclass_stmt.asm - the `class` statement: __build_class__ and its helpers
 ;
-; Split off from buildclass.asm, which reached the 100k cap that
-; src/compiler/lint.py enforces.  The seam is the one the file already had:
-; everything here serves the CLASS STATEMENT -- resolving the bases through
-; __mro_entries__, picking the metaclass, running __prepare__, executing the
-; body in the namespace it returns -- and then hands three finished arguments
-; to type_from_parts, which stayed behind with the rest of the type
-; constructor.  Nothing above the seam calls anything below it.
+; Implements the `class` statement: resolving bases through __mro_entries__,
+; picking the metaclass, running __prepare__, executing the body in the
+; returned namespace, and handing (name, bases, ns) to type_from_parts in
+; buildclass.asm.
 ;
-; bc_call_kw stayed in buildclass.asm: type_from_parts calls it too, for
+; bc_call_kw lives in buildclass.asm because type_from_parts calls it too, for
 ; __init_subclass__.
 
 %include "macros.inc"
@@ -247,22 +244,14 @@ DEF_FUNC_LOCAL bc_prepare_namespace, BPN_FRAME
 .empty_released:
     test rbx, rbx
     jnz .have_ns
-    ; A NULL means either "there is no usable __prepare__" or "it ran and
-    ; raised", and they are not the same: treating the second as the first
-    ; built the class anyway and left the exception to surface somewhere
-    ; unrelated.  -1 says the caller must propagate.
+    ; A NULL means either "no usable __prepare__" or "it raised": return -1
+    ; when an exception is pending so the caller propagates it.
     DUNDER_RAISED [rbp - BPN_EXC], .failed
     jmp .none
 .have_ns:
 
-    ; It has to be a MAPPING.  Anything else was treated as "keep the
-    ; fallback", and None is a pointer -- so a __prepare__ returning None
-    ; passed the test below, the real dict was released, and the class body
-    ; executed with None as its locals.  The first STORE_NAME then handed None
-    ; to dict_set, which read its header as a dict: a SIGSEGV inside
-    ; dict_lookup, from seven lines of ordinary Python.  CPython refuses with
-    ; "BadMeta.__prepare__() must return a mapping, not NoneType", and
-    ; test_types.test_bad___prepare__ is exactly this.
+    ; __prepare__ must return a mapping (not None or an arbitrary object),
+    ; matching CPython's "<meta>.__prepare__() must return a mapping, not ...".
     V_TEST_PTR rbx, rcx
     ja .bad_prepare
     test rbx, rbx
@@ -452,10 +441,9 @@ BCL_RSP   equ 8 + 40 + 64
     cmp rsi, 2
     jl .build_class_error
 
-    ; `class C(metaclass=M)` passes M as a keyword, and it arrives in the
-    ; positional array with its name in kw_names_pending.  Without splitting
-    ; them off, M was treated as a *base* -- which is why metaclass= appeared
-    ; to be ignored: the metatype never got a chance to run.
+    ; `class C(metaclass=M)` passes M as a keyword in the trailing entries of
+    ; the positional array with its name in kw_names_pending.  Split keywords
+    ; off so metaclass= is handled as the metaclass rather than as a base.
     mov rax, [gs:ThreadState.kw_names_pending]
     test rax, rax
     jz .bc_no_kwargs
@@ -479,8 +467,7 @@ BCL_RSP   equ 8 + 40 + 64
     mov rsi, [rbp - BCL_NPOS]
     ; r12 will be used later for the type object
 
-    ; Collect every base into a tuple.  Only args[2] used to be read, so
-    ; `class C(A, B)` silently produced a class that had never heard of B.
+    ; Collect all positional base arguments into a tuple.
     xor eax, eax
     mov [rbp - BCL_BASES], rax
     cmp rsi, 3
@@ -534,9 +521,8 @@ BCL_RSP   equ 8 + 40 + 64
     jmp .bc_no_base
 
 .bc_bases_failed:
-    ; Either a base that is not a class and cannot name one, which is ours to
-    ; report, or an __mro_entries__ that raised, which already is.  The
-    ; second used to be reported as the first, over the exception it raised.
+    ; Either a non-class base (reported below) or an exception raised by
+    ; __mro_entries__ (already pending, so propagate it without overwriting).
     cmp qword [gs:ThreadState.current_exception], 0
     jne .bc_fail
     jmp .build_class_base_error
@@ -576,22 +562,16 @@ BCL_RSP   equ 8 + 40 + 64
     ; metaclass and every base's type -- the one that is a subclass of all the
     ; others, and a TypeError when no such one exists.
     ;
-    ; The three metatypes this interpreter ships stand in for `type` and are
-    ; not in any user metaclass's MRO, so each is normalised to type_type
-    ; before the comparison.  Without that, an ordinary Python base made the
-    ; winner user_type_metatype, no real metaclass was a subclass of it, and
-    ; `class RawIOBase(_io._RawIOBase, IOBase)` in Lib/io.py came out a plain
-    ; type -- so RawIOBase.register(), which is how io tells isinstance() that
-    ; FileIO is a raw stream, did not exist.
+    ; The three built-in metatypes stand in for `type` and are not in any user
+    ; metaclass's MRO, so each is normalised to type_type before subtype
+    ; comparisons (otherwise a plain base yields user_type_metatype and hides a
+    ; user metaclass such as ABCMeta).
     mov r8, [rbp - BCL_META]                ; the winner so far
     test r8, r8
     jz .bc_meta_default
-    ; An explicit metaclass= need not be a type at all: CPython accepts any
-    ; callable, and `class D(object, metaclass=f)` for a plain function is
-    ; legal.  Seeding the scan with one and handing it to type_is_subtype read
-    ; tp_mro off the function.  Before this scan existed an explicit
-    ; metaclass= short-circuited it, so leave a non-type alone the same way --
-    ; it is called directly further down.
+    ; An explicit metaclass= may be any callable, not necessarily a type (e.g.
+    ; `class D(object, metaclass=f)`).  Skip the subtype scan for non-types and
+    ; call it directly below.
     push r8
     sub rsp, 8
     mov rdi, r8
@@ -741,10 +721,8 @@ BCL_RSP   equ 8 + 40 + 64
     mov rdi, r12
     call eval_frame
     V_UNPACK rax, rdx           ; eval_frame returns a Value
-    ; A class body that raised returns NULL with current_exception set.  The
-    ; same omission the module-body path had: the exception was left pending
-    ; and the class built anyway, so `class C: raise X` inside a try/except
-    ; produced a class *and* an error reported somewhere else entirely.
+    ; A class body that raised returns NULL with current_exception set;
+    ; propagate the exception rather than continuing class construction.
     test edx, edx
     jnz .bc_body_ok
     cmp qword [gs:ThreadState.current_exception], 0
@@ -808,10 +786,8 @@ BCL_RSP   equ 8 + 40 + 64
     cmp qword [rbp - BCL_META], 0
     je .bc_no_metaclass
     mov rdi, [rbp - BCL_META]
-    ; Whatever it is, it gets called.  CPython requires a callable here, not a
-    ; type: `class D(metaclass=f)` for a plain function binds D to f's return
-    ; value.  This used to ask type_check_is_class first and quietly build an
-    ; ordinary class when the answer was no, so metaclass=f was ignored.
+    ; CPython requires a callable here, not necessarily a type:
+    ; `class D(metaclass=f)` for a plain function binds D to f's return value.
     extern type_check_is_class
 
     ; meta(name, bases, ns, **kwds)
@@ -980,12 +956,9 @@ DEF_FUNC_LOCAL bc_resolve_bases, BRB_FRAME
     ret
 
 .brb_needs_work:
-    ; Something has to be asked, and an answer may be any length -- so the
-    ; result cannot be written in place over a tuple sized like the input.
-    ; That was the old shape, and it is why every __mro_entries__ returning
-    ; anything but exactly one class came back as "bases must be types":
-    ; typing.List[T] answers two, the origin and Generic, so `class
-    ; C(typing.List[T])` could not be written at all.
+    ; An __mro_entries__ result may have any length (0, 1, or multiple classes,
+    ; e.g. typing.List[T] returns (list, Generic)), so results cannot be written
+    ; in place over a tuple sized like the input.
     ;
     ; Two passes, over a SCRATCH tuple, because __mro_entries__ is user code
     ; and must run exactly once per base.  Each scratch slot holds either the
@@ -1141,12 +1114,9 @@ END_FUNC bc_resolve_bases
 ;; a base of Generic[T], which answers one; typing.List[T] answers two, the
 ;; origin and Generic; a proxy may legitimately answer none.
 ;;
-;; The whole tuple is handed back rather than a single class, because it used
-;; to insist on exactly one: the caller's output tuple was sized like its
-;; input, so a longer answer had nowhere to go and was discarded.  Every shape
-;; but one-class then reached the caller's "bases must be types", which is
-;; why `class C(typing.List[T])` could not be written and test_typing aborted
-;; at import.
+;; Returns the whole tuple rather than a single class, because __mro_entries__
+;; may expand a base to 0, 1, or multiple classes (e.g. typing.List[T] returns
+;; (list, Generic)).
 ;;
 ;; A non-tuple answer is CPython's own error, and is raised rather than
 ;; discarded -- it is a mistake in the object, not an object that declines.

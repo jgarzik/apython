@@ -1088,9 +1088,8 @@ DEF_FUNC lex_run, LR_FRAME
     ; Not valid UTF-8 at all: eax is the offending byte.  CPython refuses the
     ; whole file for this, as a codec error with a position of its own --
     ; "(unicode error) 'utf-8' codec can't decode byte 0xe9 in position 3" --
-    ; and ROADMAP.md records the wording difference.  What matters is that the
-    ; byte is refused rather than becoming part of a name: a Latin-1 source
-    ; used to compile to a different program.
+    ; and ROADMAP.md records the wording difference.  Refusing the byte here
+    ; prevents invalid Latin-1 source from silently becoming part of a name.
     mov [rbp - LR_CP], rax
     call comp_msg_start
     mov [rbp - LR_FLAGS], rax
@@ -1368,9 +1367,8 @@ DEF_FUNC lex_run, LR_FRAME
 
     ; An underscore has to SEPARATE digits: `1__2` and `12__` are not numbers,
     ; and CPython points at the underscore that is not followed by one.  The
-    ; scan takes underscores anywhere, so this is where they are judged; the
-    ; parser used to see the token, fail to convert it, and call it an
-    ; "invalid numeric literal", which names neither the reason nor the base.
+    ; scan takes underscores anywhere, so rejecting them here produces
+    ; CPython's base-specific diagnostic rather than a generic parser failure.
     ;
     ; The radix cases are already gone -- the check above wants the last
     ; character to be a digit -- so what is left is decimal, and hex, whose

@@ -1,26 +1,19 @@
 ; init_repr.asm - the containers' __repr__, reachable by name, from one table
 ;
-; `list.__repr__ is object.__repr__` was True here and is False in CPython.
-; That is CLAUDE.md's "a builtin's behaviour that lives only in a slot" again,
-; and pprint is where it hurts: its dispatch table is keyed on the UNBOUND
-; repr -- `_dispatch[list.__repr__] = _pprint_list`, `_dispatch[dict.__repr__]
-; = _pprint_dict`, ten lines like it -- so list, tuple, dict, set, frozenset,
-; bytearray, mappingproxy and SimpleNamespace all hashed to the SAME key, and
-; the table ended up holding whichever line ran last.  pprint then handed a
-; list to the SimpleNamespace printer, which reads `object.__dict__.items()`:
-; every `'list' object has no attribute '__dict__'` in the sweep came from
-; there, and none of them from __dict__.
+; Registers each container type's own __repr__ in tp_dict so
+; `list.__repr__ is not object.__repr__` (matching CPython).  pprint relies on
+; distinct unbound __repr__ descriptors as keys in its dispatch table
+; (`_dispatch[list.__repr__] = _pprint_list`, `_dispatch[dict.__repr__] = ...`),
+; so sharing object.__repr__ would collide every container onto a single entry.
 ;
-; A table rather than a line per type in init.asm, for the same two reasons
-; init_iter.asm is a table: each is otherwise identical, and init.asm is within
-; a couple of kilobytes of the hand-written 100k cap.
+; Driven from a table rather than per-type blocks, as in init_iter.asm.
 ;
 ; The thunks are DEF_DUNDER_STRREPR in methods/object.asm, beside every other
 ; dunder generator -- a NASM macro does not cross a file boundary.  Each reads
 ; the DEFINING type's slot, so a subclass with a __repr__ of its own wins and
 ; one without inherits the base's rather than re-dispatching into itself.
 ;
-; __repr__ and not __str__, even though every one of these types has
+; Registers __repr__ and not __str__, even though every one of these types has
 ; tp_str == tp_repr: CPython gives none of them a __str__ of its own, and
 ; `member_type.__str__ is object.__str__` is a question enum asks by name.
 

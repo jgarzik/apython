@@ -434,9 +434,8 @@ DEF_FUNC mw_object, MWO_FRAME
     lea rax, [rel ellipsis_singleton]
     cmp rbx, rax
     je .mwo_ellipsis
-    ; StopIteration is the one exception CLASS the format names.  CPython
-    ; writes it because a generator's marshalled return path used to need it;
-    ; nothing else in the type table is an object rather than a shape.
+    ; StopIteration is the one exception class the marshal format encodes by
+    ; dedicated type code; no other entry in the table is a singleton class.
     extern exc_StopIteration_type
     lea rax, [rel exc_StopIteration_type]
     cmp rbx, rax

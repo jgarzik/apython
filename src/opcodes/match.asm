@@ -58,10 +58,7 @@ MK_KEYS    equ 8
 MK_SUBJ    equ 16
 MK_VALS    equ 24
 MK_NKEYS   equ 32
-MK_I       equ 40           ; the loop index, which used to be pushed.  It
-                            ; sits at the very bottom of the carve below --
-                            ; the frame is what lint checks, and 40 is the
-                            ; aligned size for this handler.
+MK_I       equ 40           ; loop index (in frame; 40 is the 16-byte aligned size)
 MK_FRAME   equ 40
 
 ; --- moved to a sibling file by the split ---
@@ -81,6 +78,7 @@ section .text
 section .bss
 ci_msgbuf: resb 64
 section .text
+;; ci_unsupported(rdi = prefix C-str, esi = selector) -> does not return
 DEF_FUNC_BARE ci_unsupported
     TS_LEA r9, ts_errbuf
 .cu_copy:
@@ -127,7 +125,8 @@ DEF_FUNC_BARE ci_unsupported
 END_FUNC ci_unsupported
 
 ;; ============================================================================
-;; op_call_intrinsic_1 - Call 1-arg intrinsic function
+;; op_call_intrinsic_1(ecx = sel, stack: arg -> res) -> DISPATCH
+;; Call 1-arg intrinsic function.
 ;;
 ;; CALL_INTRINSIC_1 (173): arg selects the intrinsic.
 ;; Pop TOS, call intrinsic, push result.
@@ -513,11 +512,8 @@ extern obj_decref
     ret
 
 .is_all_absent:
-    ; Not in the module's dict.  It may still be a SUBMODULE that the
-    ; package's own body never bound: CPython's _handle_fromlist imports each
-    ; name in __all__ that the package does not already have, and IMPORT_FROM
-    ; next door has always done it -- so `__all__ = ["sub"]` used to raise
-    ; here where `from pkg import sub` worked.
+    ; Not in the module's dict; try importing it as a submodule (matching
+    ; CPython's _handle_fromlist and IMPORT_FROM for names listed in __all__).
     call .is_all_name
     mov [rbp - IS_SUBNAME], rsi
     mov rdi, [rbp - IS_MOD]
@@ -738,10 +734,8 @@ extern obj_decref
     jmp eval_exception_unwind
 
 .ci1_unary_positive:
-    ; +x calls the type's nb_positive.  This used to only *test* the slot and
-    ; leave the value alone, which was indistinguishable from identity for
-    ; int and float -- but a user class defining __pos__ now has a real slot,
-    ; and ignoring it returned the operand unchanged.
+    ; +x invokes the type's nb_positive slot (for user classes defining __pos__
+    ; and custom numeric types); int and float immediates return unchanged.
     mov rax, [r13 - 8]
     V_TEST_PTR rax, rcx
     ja .ci1_pos_done            ; an int or float immediate: +x is x
@@ -896,7 +890,8 @@ DEF_FUNC_LOCAL intrinsic_display, ID_FRAME
 END_FUNC intrinsic_display
 
 ;; ============================================================================
-;; op_get_len - Push len(TOS) without popping TOS
+;; op_get_len(stack: obj -> obj, len) -> DISPATCH
+;; Push len(TOS) without popping TOS.
 ;;
 ;; Opcode 30: GET_LEN
 ;; Used by match statements: push len, keep original on stack.
@@ -954,7 +949,8 @@ DEF_FUNC_BARE op_get_len
 END_FUNC op_get_len
 
 ;; ============================================================================
-;; op_setup_annotations - Create __annotations__ dict in locals
+;; op_setup_annotations() -> DISPATCH
+;; Create __annotations__ dict in locals.
 ;;
 ;; Opcode 85: SETUP_ANNOTATIONS
 ;; ============================================================================
@@ -1092,7 +1088,8 @@ DEF_FUNC op_setup_annotations
 END_FUNC op_setup_annotations
 
 ;; ============================================================================
-;; op_load_locals - Push locals dict
+;; op_load_locals(stack: -> locals) -> DISPATCH
+;; Push locals dict.
 ;;
 ;; Opcode 87: LOAD_LOCALS
 ;; ============================================================================
@@ -1108,7 +1105,8 @@ DEF_FUNC_BARE op_load_locals
 END_FUNC op_load_locals
 
 ;; ============================================================================
-;; op_load_from_dict_or_globals - Load from dict on TOS, fallback to globals
+;; op_load_from_dict_or_globals(ecx = name_idx, stack: dict -> val) -> DISPATCH
+;; Load from dict on TOS, fallback to globals then builtins.
 ;;
 ;; Opcode 175: LOAD_FROM_DICT_OR_GLOBALS
 ;; Used in class body comprehensions.
@@ -1184,7 +1182,8 @@ DEF_FUNC_BARE op_load_from_dict_or_globals
 END_FUNC op_load_from_dict_or_globals
 
 ;; ============================================================================
-;; op_load_from_dict_or_deref - Load from dict on TOS, fallback to cell deref
+;; op_load_from_dict_or_deref(ecx = slot, stack: dict -> val) -> DISPATCH
+;; Load from dict on TOS, fallback to cell deref.
 ;;
 ;; Opcode 176: LOAD_FROM_DICT_OR_DEREF
 ;; Used in class bodies that access closure variables directly (e.g. val = x).
@@ -1200,12 +1199,8 @@ LFDOD_FRAME equ 24          ; + 0 pushes = 16
 DEF_FUNC op_load_from_dict_or_deref, LFDOD_FRAME
     mov [rbp - LFDOD_ARG], ecx    ; save arg (localsplus index)
 
-    ; The name is co_localsplusnames[arg], which is what the argument INDEXES.
-    ; It used to come from co_names at the same index -- a different tuple
-    ; entirely -- so a class body that reads a closure variable read whatever
-    ; name happened to sit there: `class C[T]` with an annotation of T got
-    ; co_names[1], which is `__module__`, and the annotation came out as
-    ; '__main__'.
+    ; Resolve the name from co_localsplusnames[arg] (the tuple indexed by the
+    ; localsplus oparg, not co_names).
     mov rax, [r12 + PyFrame.code]
     mov rax, [rax + PyCodeObject.co_localsplusnames]
     test rax, rax
@@ -1266,7 +1261,8 @@ DEF_FUNC op_load_from_dict_or_deref, LFDOD_FRAME
 END_FUNC op_load_from_dict_or_deref
 
 ;; ============================================================================
-;; op_match_mapping - Check if TOS is a mapping type
+;; op_match_mapping(stack: subj -> subj, bool) -> DISPATCH
+;; Check if TOS is a mapping type.
 ;;
 ;; Opcode 31: MATCH_MAPPING
 ;; Push True if TOS is dict/mapping, False otherwise. Don't pop TOS.
@@ -1311,7 +1307,8 @@ DEF_FUNC_BARE op_match_mapping
 END_FUNC op_match_mapping
 
 ;; ============================================================================
-;; op_match_sequence - Check if TOS is a sequence type
+;; op_match_sequence(stack: subj -> subj, bool) -> DISPATCH
+;; Check if TOS is a sequence type.
 ;;
 ;; Opcode 32: MATCH_SEQUENCE
 ;; Push True if TOS is list/tuple/sequence (not str/bytes/dict). Don't pop TOS.
@@ -1362,7 +1359,8 @@ DEF_FUNC_BARE op_match_sequence
 END_FUNC op_match_sequence
 
 ;; ============================================================================
-;; op_match_keys - Match mapping keys
+;; op_match_keys(stack: subj, keys -> subj, keys, vals|None) -> DISPATCH
+;; Match mapping keys.
 ;;
 ;; Opcode 33: MATCH_KEYS
 ;; TOS = keys tuple, TOS1 = subject (mapping)
@@ -1371,7 +1369,7 @@ END_FUNC op_match_sequence
 ;; ============================================================================
 DEF_FUNC op_match_keys, MK_FRAME
 
-    ; TOS = keys tuple, TOS1 = subject (16 bytes/slot)
+    ; TOS = keys tuple, TOS1 = subject (8-byte Value slots)
     ; Peek at both — don't pop either! Push result on top.
     mov rax, [r13 - 8]            ; keys tuple (TOS)
     mov [rbp - MK_KEYS], rax
@@ -1385,10 +1383,8 @@ DEF_FUNC op_match_keys, MK_FRAME
     call tuple_new
     mov [rbp - MK_VALS], rax      ; values tuple
 
-    ; The index lives in the frame, not on the machine stack.  It used to be
-    ; pushed across dict_get, which clobbers rdx -- and that lone push left
-    ; the call 8 out, which propagates into every frame the interpreter runs
-    ; beneath it.  A slot costs the same and says what it holds.
+    ; Keep the loop index in frame slot MK_I rather than pushing across dict_get
+    ; so calls remain 16-byte aligned.
     mov qword [rbp - MK_I], 0
 
 .mk_loop:
@@ -1443,7 +1439,8 @@ DEF_FUNC op_match_keys, MK_FRAME
 END_FUNC op_match_keys
 
 ;; ============================================================================
-;; op_match_class - Structural pattern matching: match class
+;; op_match_class(ecx = npos, stack: subj, cls, kw -> attrs|None) -> DISPATCH
+;; Structural pattern matching: match class.
 ;;
 ;; Opcode 152: MATCH_CLASS
 ;; Stack before: subject(TOS2), class(TOS1), kw_attrs_tuple(TOS)
@@ -1452,7 +1449,7 @@ END_FUNC op_match_keys
 ;; All 3 inputs consumed.
 ;; ============================================================================
 
-;; Stack layout constants (MC_ prefix)
+; Stack layout constants (MC_ prefix)
 MC_SUBJ      equ 8
 MC_CLASS     equ 16
 MC_KWATTRS   equ 24
@@ -1498,10 +1495,7 @@ DEF_FUNC op_match_class, MC_FRAME
     je .mc_smallint_type
     cmp qword [rbp - MC_SUBJ_TAG], TAG_FLOAT
     je .mc_float_type
-    ; Everything else is a real pointer -- None included, since it is an
-    ; ordinary heap singleton.  (The arm here used to be `jz .mc_none_type`,
-    ; which tests the same flag as the `je` above it: the None arm was dead
-    ; and a float subject fell into the dereference below.)
+    ; Everything else is a heap pointer (including None, an ordinary heap singleton).
     mov rdx, [rax + PyObject.ob_type]
     jmp .mc_got_type
 
@@ -1806,11 +1800,9 @@ DEF_FUNC op_match_class, MC_FRAME
 
 .mc_too_few:
     ; "<Class>() accepts N positional sub-patterns (M given)".  Two counts
-    ; and a name, so the whole message is composed rather than templated.
-    ; Reached both when __match_args__ is shorter than the sub-patterns and
-    ; when there is none at all -- CPython raises in both, where this used to
-    ; report no match, so `case C(x):` against a class with no __match_args__
-    ; silently fell through to the next case.
+    ; and a name, so the message is composed dynamically.  Reached both when
+    ; __match_args__ is shorter than the sub-patterns and when __match_args__
+    ; is absent (CPython raises TypeError in both cases).
     call .mc_class_prefix
     mov rdi, rax
     CSTRING rsi, "() accepts "
@@ -1890,13 +1882,9 @@ DEF_FUNC op_match_class, MC_FRAME
 ;; Everything this frame owns, released.  A RAISE abandons the frame, so what
 ;; is not released here is leaked.
 .mc_release_all:
-    ; The unwinder cleans the value stack down from PyFrame.disp_sp, which
-    ; DISPATCH set BEFORE this handler popped its three inputs -- so without
-    ; this it releases them a second time, and the double free surfaced as a
-    ; segfault in the NEXT match, reading ob_type off a class the allocator
-    ; had handed out again.  op_call's .propagate_exc republishes for exactly
-    ; this reason and says so.  Removing this line makes valgrind report a
-    ; use-after-free of the subject, which is how it was confirmed.
+    ; The unwinder cleans the value stack down from PyFrame.disp_sp (saved by
+    ; DISPATCH prior to popping this handler's three inputs); republish r13 so
+    ; those inputs are not double-freed during unwind.
     PUBLISH_SP
     mov rdi, [rbp - MC_RESULT]
     test rdi, rdi
@@ -1926,7 +1914,8 @@ section .text
 END_FUNC op_match_class
 
 ;; ============================================================================
-;; op_call_intrinsic_2 - Call 2-arg intrinsic function
+;; op_call_intrinsic_2(ecx = sel, stack: arg1, arg2 -> res) -> DISPATCH
+;; Call 2-arg intrinsic function.
 ;;
 ;; Opcode 174: CALL_INTRINSIC_2
 ;; arg selects the intrinsic.

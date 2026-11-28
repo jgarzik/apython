@@ -81,9 +81,8 @@ DEF_FUNC eg_new, EGN_FRAME
     mov edi, PyExceptionGroupObject_size
     mov rsi, rbx
     call gc_alloc
-    ; gc_alloc sets ob_refcnt = 1 and stamps ob_type, but does not COUNT the
-    ; type -- and a group's type is as often a program's class as it is one of
-    ; the two builtins.  See exc_new.
+    ; gc_alloc initializes ob_ref_local = 1, ob_tid, and ob_type, but does not
+    ; incref the type -- and a group's type may be a heap subclass.  See exc_new.
     INCREF rbx
     mov [rax + PyExceptionGroupObject.exc_type], rbx
     mov [rax + PyExceptionGroupObject.exc_value], r12
@@ -131,7 +130,7 @@ DEF_FUNC eg_new, EGN_FRAME
     INCREF rdx
     mov [r8], rdx
 .args_set_excs:
-    ; args[1] = exc_tuple (fat slot 1 at offset +16)
+    ; args[1] = exc_tuple (Value slot 1 at offset +8)
     test r13, r13
     jz .args_no_excs
     INCREF r13
@@ -466,7 +465,7 @@ DEF_FUNC eg_type_call, EGC_FRAME
 END_FUNC eg_type_call
 
 ;; ============================================================================
-;; eg_dealloc(PyExceptionGroupObject *eg)
+;; eg_dealloc(rdi=PyExceptionGroupObject *eg) -> void
 ;; Free exception group and DECREF all fields.
 ;; ============================================================================
 EGD_TYPE  equ 8

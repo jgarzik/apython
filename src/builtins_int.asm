@@ -1,9 +1,6 @@
 ; builtins_int.asm - int(), and the three protocols it consults.
 ;
-; Split off when builtins_num.asm reached the 100k cap that
-; src/compiler/lint.py enforces.  The seam is the one the file already had:
-; this is one function, it is a third of the file on its own, and it shares
-; nothing with the builtins around it but the externs below.
+; Implements int() and the conversion protocols it consults.
 ;
 ; What makes it that big is that int() is four converters wearing one name.
 ; A str, bytes or bytearray argument is PARSED, in any base from 2 to 36,
@@ -286,8 +283,7 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     jmp .int_ret
 
 .int_from_float:
-    ; A float subclass instance.  float_int unboxes one itself now, so the
-    ; Value goes straight in; this arm used to read the double out by hand.
+    ; A float subclass instance; float_int handles unboxing directly.
     mov rdi, rbx
     call float_int            ; err: the 0 is this function's own answer
     V_UNPACK rax, rdx

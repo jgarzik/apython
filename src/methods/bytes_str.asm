@@ -189,26 +189,31 @@ DEF_FUNC bytes_case_impl, BCS_FRAME
     ret
 END_FUNC bytes_case_impl
 
+;; bytes_method_upper(rdi = args, rsi = nargs) -> rax = new bytes Value, or 0 on error
 DEF_FUNC_BARE bytes_method_upper
     xor edx, edx
     jmp bytes_case_impl
 END_FUNC bytes_method_upper
 
+;; bytes_method_lower(rdi = args, rsi = nargs) -> rax = new bytes Value, or 0 on error
 DEF_FUNC_BARE bytes_method_lower
     mov edx, 1
     jmp bytes_case_impl
 END_FUNC bytes_method_lower
 
+;; bytes_method_swapcase(rdi = args, rsi = nargs) -> rax = new bytes Value, or 0 on error
 DEF_FUNC_BARE bytes_method_swapcase
     mov edx, 2
     jmp bytes_case_impl
 END_FUNC bytes_method_swapcase
 
+;; bytes_method_capitalize(rdi = args, rsi = nargs) -> rax = new bytes Value, or 0 on error
 DEF_FUNC_BARE bytes_method_capitalize
     mov edx, 3
     jmp bytes_case_impl
 END_FUNC bytes_method_capitalize
 
+;; bytes_method_title(rdi = args, rsi = nargs) -> rax = new bytes Value, or 0 on error
 DEF_FUNC_BARE bytes_method_title
     mov edx, 4
     jmp bytes_case_impl
@@ -403,41 +408,49 @@ DEF_FUNC bytes_pred_impl, BPR_FRAME
     ret
 END_FUNC bytes_pred_impl
 
+;; bytes_method_isalpha(rdi = args, rsi = nargs) -> rax = bool Value, or 0 on error
 DEF_FUNC_BARE bytes_method_isalpha
     xor edx, edx
     jmp bytes_pred_impl
 END_FUNC bytes_method_isalpha
 
+;; bytes_method_isdigit(rdi = args, rsi = nargs) -> rax = bool Value, or 0 on error
 DEF_FUNC_BARE bytes_method_isdigit
     mov edx, 1
     jmp bytes_pred_impl
 END_FUNC bytes_method_isdigit
 
+;; bytes_method_isspace(rdi = args, rsi = nargs) -> rax = bool Value, or 0 on error
 DEF_FUNC_BARE bytes_method_isspace
     mov edx, 2
     jmp bytes_pred_impl
 END_FUNC bytes_method_isspace
 
+;; bytes_method_isalnum(rdi = args, rsi = nargs) -> rax = bool Value, or 0 on error
 DEF_FUNC_BARE bytes_method_isalnum
     mov edx, 3
     jmp bytes_pred_impl
 END_FUNC bytes_method_isalnum
 
+;; bytes_method_isascii(rdi = args, rsi = nargs) -> rax = bool Value, or 0 on error
 DEF_FUNC_BARE bytes_method_isascii
     mov edx, 4
     jmp bytes_pred_impl
 END_FUNC bytes_method_isascii
 
+;; bytes_method_isupper(rdi = args, rsi = nargs) -> rax = bool Value, or 0 on error
 DEF_FUNC_BARE bytes_method_isupper
     mov edx, 5
     jmp bytes_pred_impl
 END_FUNC bytes_method_isupper
 
+;; bytes_method_islower(rdi = args, rsi = nargs) -> rax = bool Value, or 0 on error
 DEF_FUNC_BARE bytes_method_islower
     mov edx, 6
     jmp bytes_pred_impl
 END_FUNC bytes_method_islower
 
+;; bytes_method_istitle(rdi = args, rsi = nargs) -> rax = bool Value, or 0 on error
 DEF_FUNC_BARE bytes_method_istitle
     mov edx, 7
     jmp bytes_pred_impl
@@ -630,16 +643,19 @@ bju_msg_rjust_none:  db "rjust() argument 2 must be a byte string of length 1, n
 bju_msg_center_none: db "center() argument 2 must be a byte string of length 1, not None", 0
 section .text
 
+;; bytes_method_ljust(rdi = args, rsi = nargs) -> rax = new bytes Value, or 0 on error
 DEF_FUNC_BARE bytes_method_ljust
     xor edx, edx
     jmp bytes_just_impl
 END_FUNC bytes_method_ljust
 
+;; bytes_method_rjust(rdi = args, rsi = nargs) -> rax = new bytes Value, or 0 on error
 DEF_FUNC_BARE bytes_method_rjust
     mov edx, 1
     jmp bytes_just_impl
 END_FUNC bytes_method_rjust
 
+;; bytes_method_center(rdi = args, rsi = nargs) -> rax = new bytes Value, or 0 on error
 DEF_FUNC_BARE bytes_method_center
     mov edx, 2
     jmp bytes_just_impl
@@ -1392,11 +1408,13 @@ DEF_FUNC bytes_affix_impl, BRA_FRAME
     ret
 END_FUNC bytes_affix_impl
 
+;; bytes_method_removeprefix(rdi = args, rsi = nargs) -> rax = new bytes Value, or 0 on error
 DEF_FUNC_BARE bytes_method_removeprefix
     xor edx, edx
     jmp bytes_affix_impl
 END_FUNC bytes_method_removeprefix
 
+;; bytes_method_removesuffix(rdi = args, rsi = nargs) -> rax = new bytes Value, or 0 on error
 DEF_FUNC_BARE bytes_method_removesuffix
     mov edx, 1
     jmp bytes_affix_impl

@@ -1344,12 +1344,10 @@ DEF_FUNC bytes_find_impl, BF_FRAME
     jmp .bf_found
 
 .bf_loop:
-    ; One call, not one per position.  This used to walk the range a byte at
-    ; a time calling ap_memcmp, which is O(n*m) and has no fast path at all --
-    ; ap_memfind reaches memchr for a one-byte needle and, when the scan is
-    ; wasting more work than the haystack is long, the two-way search.  That
-    ; is what CPython's own test_adaptive_find measures, and what made
-    ; test_bytes a timeout rather than a row of results.
+    ; One search call via ap_memfind rather than byte-by-byte ap_memcmp:
+    ; ap_memfind uses memchr for one-byte needles and falls back to two-way
+    ; search to avoid O(n*m) worst-case behaviour (measured by CPython's
+    ; test_adaptive_find).
     mov rax, r8
     sub rax, r11                ; remaining
     cmp rax, r9
@@ -2636,10 +2634,9 @@ DEF_FUNC bytes_method_join, BJ_FRAME
     mov [rbp - BJ_LIST], rcx
     mov qword [rbp - BJ_TMP], 0
 
-    ; The loop below indexes ob_item directly, so the argument has to be a
-    ; list or a tuple.  join() takes any iterable, and the type check here
-    ; used to dereference the operand before making it -- b",".join(5) read
-    ; ob_type off the payload.
+    ; The loop below indexes ob_item directly, so check that the operand is a
+    ; heap pointer to a list or tuple before dereferencing ob_type; any other
+    ; iterable (or non-pointer immediate) goes through .bj_materialise.
     V_TEST_PTR_M [rdi + 8], rdx
     ja .bj_materialise
     mov rdx, [rcx + PyObject.ob_type]

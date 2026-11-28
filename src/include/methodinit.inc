@@ -1,12 +1,9 @@
-; methodinit.inc - the macros that put a method into a type's tp_dict.
+; methodinit.inc - Macros that install methods and descriptors into a type's tp_dict.
 ;
-; They lived in src/methods/init.asm, which is the file that uses most of them.
-; init.asm reached the 100k cap for a hand-written file, so the numeric types
-; moved out to init_num.asm -- and a second file using the macros is what made
-; them a shared header rather than a local convenience.
+; Shared by src/methods/init.asm and src/methods/init_num.asm.
 ;
-; Every one of them reads the dict from rbx, except the _D forms, which take a
-; frame slot: the shared method bodies keep theirs there.
+; Each macro reads the target dict from rbx, except the _D forms, which read it
+; from a frame slot [rbp - slot] (used by shared method initialization blocks).
 
 %ifndef METHODINIT_INC
 %define METHODINIT_INC

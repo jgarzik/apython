@@ -40,6 +40,7 @@ extern tuple_subscript
 
 section .text
 
+;; tuple_dunder_getitem(rdi = args, rsi = nargs) -> rax = element/slice Value
 DEF_FUNC_BARE tuple_dunder_getitem
     REQUIRE_SELF_BARE tuple_type, "__getitem__"
     mov rax, [rdi]          ; self
@@ -48,6 +49,7 @@ DEF_FUNC_BARE tuple_dunder_getitem
     jmp tuple_subscript
 END_FUNC tuple_dunder_getitem
 
+;; tuple_dunder_contains(rdi = args, rsi = nargs) -> rax = bool Value
 DEF_FUNC tuple_dunder_contains
     REQUIRE_SELF tuple_type, "__contains__"
     mov rax, [rdi]          ; self
@@ -73,6 +75,7 @@ DEF_FUNC tuple_dunder_contains
     ret
 END_FUNC tuple_dunder_contains
 
+;; tuple_dunder_len(rdi = args, rsi = nargs) -> rax = int Value
 DEF_FUNC tuple_dunder_len
     REQUIRE_SELF tuple_type, "__len__"
     mov rax, [rdi]          ; self
@@ -83,6 +86,7 @@ DEF_FUNC tuple_dunder_len
     ret
 END_FUNC tuple_dunder_len
 
+;; tuple_dunder_add(rdi = args, rsi = nargs) -> rax = tuple Value
 DEF_FUNC_BARE tuple_dunder_add
     REQUIRE_SELF_BARE tuple_type, "__add__"
     mov rax, [rdi]
@@ -91,6 +95,7 @@ DEF_FUNC_BARE tuple_dunder_add
     jmp tuple_concat
 END_FUNC tuple_dunder_add
 
+;; tuple_dunder_mul(rdi = args, rsi = nargs) -> rax = tuple Value
 ;; tuple_repeat DECLINES a count that is not an index -- it answers a NULL
 ;; Value, so that `(1,) * R()` can still reach R.__rmul__ -- and a tail jump
 ;; would have handed that NULL back as the dunder's own answer: `x = (1,)
@@ -114,6 +119,7 @@ DEF_FUNC_BARE tuple_dunder_mul
     ret
 END_FUNC tuple_dunder_mul
 
+;; tuple_dunder_rmul(rdi = args, rsi = nargs) -> rax = tuple Value
 ;; __rmul__ has the operands the other way round, and tuple_repeat wants the
 ;; sequence first.
 DEF_FUNC_BARE tuple_dunder_rmul

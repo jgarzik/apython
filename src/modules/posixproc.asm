@@ -1,9 +1,7 @@
 ; posixproc.asm - the process primitives: fork, exec, wait and signal
 ;
-; fork, execv, _exit, kill, setsid and PEP 3143's fork hooks.  They came out
-; of posixmod.asm, which crossed the size cap when they arrived, and they are
-; a seam of their own: everything else in that file is a question about a
-; FILE, and these are the only ones that make a second process.
+; Process primitives for the posix module: fork, execv, _exit, kill, setsid,
+; waitpid/W* status helpers, and PEP 3143's fork hooks.
 ;
 ; `_posixsubprocess.fork_exec` is written on top of them in lib/, which is
 ; where the argument marshalling and the error pipe belong -- CPython's is C
@@ -904,7 +902,7 @@ section .text
 ;;   posix_putenv(rdi = args, rsi = nargs) -> rax = Value (None), or 0 raising
 ;;   posix_unsetenv(rdi = args, rsi = nargs) -> rax = Value (None), or 0 raising
 ;; ============================================================================
-POSIX_PATH_KIND_PLAIN equ 0     ; spelled out: posix.asm is at the 100k cap
+POSIX_PATH_KIND_PLAIN equ 0     ; matches posixpath.asm
 
 %macro PXE_PATH_DONE 1          ; %1 = a frame slot holding what rdx returned
     mov rdi, %1
@@ -1048,7 +1046,7 @@ END_FUNC posix_unsetenv
 
 ;; ============================================================================
 ;; posixproc_register_env(rdi = the posix module dict) -> void
-;; Two entries, registered from here because posix.asm is at the 100k cap.
+;; Registers posix.putenv and posix.unsetenv in the posix module dict.
 ;; ============================================================================
 PRE_FRAME equ 16            ; + 1 push = 24 ... padded below
 DEF_FUNC posixproc_register_env, PRE_FRAME
@@ -1315,10 +1313,8 @@ global posix_prlimit
 DEF_FUNC posix_prlimit, PRL_FRAME
     push rbx
     push r12
-    ; Exactly 2 or exactly 4.  Three used to be admitted and then silently
-    ; ignored: the `cmp r12, 4 / jb .prl_call` below skips the `new` struct
-    ; whenever the count is short, so posix.prlimit(0, res, 512) reported
-    ; success and set nothing.
+    ; Accept exactly 2 or exactly 4 arguments so 3 arguments raise TypeError
+    ; rather than falling through to the read-only path below.
     cmp rsi, 2
     je .prl_have_argc
     cmp rsi, 4

@@ -1388,11 +1388,9 @@ DEF_FUNC_LOCAL format_int_body, FIB_FRAME
     ret
 
 .fib_wide:
-    ; Too wide for int64.  Decimal comes straight from str(); the other bases
-    ; used to be refused outright ("integer too large for this format"), so
-    ; f"{2**70:x}" raised.  int_base_str renders any of them through GMP; the
-    ; digits are reversed into FIB_BUF so the assembly stage below -- sign,
-    ; prefix, grouping, padding -- runs unchanged.
+    ; Too wide for int64: decimal comes from str(), other bases render through
+    ; GMP via int_base_str.  Digits are reversed into FIB_BUF so the assembly
+    ; stage below (sign, prefix, grouping, padding) runs unchanged.
     mov rax, [r14 - FS_TYPE]
     xor edx, edx                        ; uppercase?
     mov esi, 10
@@ -1530,10 +1528,8 @@ fs_apply_grouping:
 ;;                   width when a zero pad has to be grouped into, else 0)
 ;;   -> rax = a NEW str, owned; the caller releases the body it passed
 ;;
-;; One implementation for both formatters.  format_int_body used to group as
-;; it emitted, and format_float_body did not group at all, so
-;; format(1234567, ",") was right and format(1234567.5, ",.2f") answered
-;; '1234567.50'.
+;; Shared grouping implementation for both format_int_body and
+;; format_float_body.
 ;;
 ;; Two things beyond inserting a character every three digits:
 ;;
@@ -1763,10 +1759,8 @@ END_FUNC format_group_body
 ;; ============================================================================
 FFB_ADDDOT equ 8         ; 1 when an empty type needs its ".0" put back
 FFB_PCT   equ 16         ; 1 when the type letter was '%'
-; The synthesised ".<prec><type>" spec.  32 bytes, because the precision is
-; whatever fits a C int and that is ten digits; four used to be assumed, and
-; the cap that kept it to three was the reason format(1.0, ".5000f") came back
-; with a thousand decimal places instead of five thousand.
+; The synthesised ".<prec><type>" spec: 32 bytes accommodates any C-int
+; precision (up to 10 digits) plus punctuation and NUL.
 FFB_SPEC  equ 48
 FFB_GPREC equ 72         ; the 'g' digit count for an empty type
 FFB_EPREC equ 80         ; the 'e' probe's digit count, one lower
@@ -1808,14 +1802,9 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
     movq rdi, xmm0
 .ffb_not_pct:
 
-    ; An empty type letter is repr, not %g.  format_float_body used to write a
-    ; one-byte spec "r" on the strength of a comment claiming
-    ; float_format_spec had a repr default; it has none, so the letter was
-    ; ignored and the defaults %.6g rendered format(1.0, "") as "1".
-    ;
-    ; CPython's rule: with no precision an empty type is exactly repr(x); with
-    ; one it is 'g' but with at least one digit after the point, so
-    ; format(1.0, ".3") is "1.0" rather than "1".
+    ; Empty type letter: with no precision this is repr(x); with a precision
+    ; it uses 'g' with at least one digit after the decimal point (e.g.
+    ; format(1.0, ".3") is "1.0" rather than "1").
     mov qword [rbp - FFB_ADDDOT], 0
     mov rax, [r12 - FS_TYPE]
     test rax, rax
@@ -2578,11 +2567,9 @@ END_FUNC format_complex_body
 ;;            %-FORMATTING: CHECKING THE ARGUMENT AGAINST THE CONVERSION
 ;; ############################################################################
 ;;
-;; Every numeric conversion in str_mod used to format whatever it was handed,
-;; so "%d" % "x" answered 'x' and "%i" % [] answered '[]' -- a wrong answer
-;; with nothing to say anything was wrong.  This is the check, and the
-;; coercion that goes with it: %d takes a float and truncates, %f takes an int
-;; and widens, and both take an object that offers __index__ or __float__.
+;; Validates and coerces arguments for numeric %-formatting conversions:
+;; %d/%i/%u/%o/%x/%X accept ints, floats (truncated), or __index__ objects;
+;; %e/%f/%g accept floats, ints (widened), or __float__ objects.
 
 extern int_is_integer
 extern int_from_i64

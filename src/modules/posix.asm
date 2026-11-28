@@ -1,4 +1,4 @@
-; posixmod.asm - the `posix` module
+; posix.asm - the `posix` module
 ;
 ; The platform module os.py imports.  It gates on
 ; `if 'posix' in sys.builtin_module_names`, so the name has to be in
@@ -117,7 +117,7 @@ extern sys_fchmod
 extern sys_fsync
 extern posix_fork
 ; waitpid and the W* status readers live in posixproc.asm, with the rest of
-; the process family -- posix.asm reached the 100k cap.
+; the process family.
 extern posix_waitpid
 extern posix_waitstatus_to_exitcode
 extern posix_wifexited
@@ -179,9 +179,8 @@ section .text
 ;; posix_name_object(rdi = a NUL-terminated C string, esi = 1 for bytes)
 ;;   -> rax = a str or a bytes holding it, or 0
 ;;
-;; A directory entry's name, of the kind the ARGUMENT was.  CPython gives a
-;; bytes path bytes names and a str path str names, and posix_path_arg used to
-;; discard which it had been handed, so every caller built str.
+;; A directory entry's name, matching the kind of the path argument: bytes
+;; paths yield bytes names and str paths yield str names (matching CPython).
 ;;
 ;; Shared with posixdir.asm, which needs the same decision three times.
 ;; ============================================================================
@@ -246,8 +245,6 @@ PSR_OBJ   equ 16
 PSR_FRAME equ 32            ; + 1 push = 40... see below
 
 ; A whole-nanosecond timestamp: seconds * 1e9 + the nanosecond remainder.
-; The three _ns fields published tv_nsec alone, so st_mtime_ns was a number
-; below 1e9 -- the old bug list said they carried the exact value, and they did not.
 %macro STAT_FIELD_NS 3          ; %1 = field index, %2 = tv_sec, %3 = tv_nsec
     mov rax, %2
     mov ecx, 1000000000
@@ -289,6 +286,7 @@ PSR_FRAME equ 32            ; + 1 push = 40... see below
     call structseq_set          ; takes over the reference
 %endmacro
 
+;; posix_stat_result(rdi=StatBuf*) -> rax=stat_result object (0 on error)
 DEF_FUNC posix_stat_result, 40
     push rbx
     mov [rbp - PSR_BUF], rdi
@@ -355,6 +353,7 @@ DEF_FUNC posix_stat_result, 40
 END_FUNC posix_stat_result
 
 ;; ============================================================================
+;; posix_stat(rdi=args, rsi=nargs) -> rax=stat_result (0 on error)
 ;; posix.stat(path) / posix.lstat(path) / posix.fstat(fd)
 ;; ============================================================================
 PST_PATH  equ 8
@@ -474,6 +473,7 @@ DEF_FUNC posix_stat, PST_FRAME
     FAIL exc_TypeError_type, "stat() takes at least 1 argument", .pst_fail
 END_FUNC posix_stat
 
+;; posix_lstat(rdi=args, rsi=nargs) -> rax=stat_result (0 on error)
 DEF_FUNC posix_lstat, PST_FRAME
     test rsi, rsi
     jz .plst_argerr
@@ -500,6 +500,7 @@ DEF_FUNC posix_lstat, PST_FRAME
     FAIL exc_TypeError_type, "lstat() takes at least 1 argument", .plst_fail
 END_FUNC posix_lstat
 
+;; posix_fstat(rdi=args, rsi=nargs) -> rax=stat_result (0 on error)
 DEF_FUNC posix_fstat, PST_FRAME
     test rsi, rsi
     jz .pfst_argerr
@@ -763,11 +764,13 @@ DEF_FUNC posix_getcwd_impl, 40
     ret
 END_FUNC posix_getcwd_impl
 
+;; posix_getcwd() -> rax=str Value (0 on error)
 DEF_FUNC_BARE posix_getcwd
     xor edi, edi
     jmp posix_getcwd_impl
 END_FUNC posix_getcwd
 
+;; posix_getcwdb() -> rax=bytes Value (0 on error)
 DEF_FUNC_BARE posix_getcwdb
     mov edi, 1
     jmp posix_getcwd_impl
@@ -875,7 +878,7 @@ POSIX_ONE_PATH posix_unlink, sys_unlink, "unlink", "unlink: path"
 POSIX_ONE_PATH posix_rmdir,  sys_rmdir,  "rmdir",  "rmdir: path"
 POSIX_ONE_PATH posix_chdir,  sys_chdir,  "chdir",  "chdir: path"
 
-;; posix.mkdir(path, mode=0o777)
+;; posix_mkdir(rdi=args, rsi=nargs) -> rax=None (0 on error); mkdir(path, mode=0o777)
 DEF_FUNC posix_mkdir, P1_FRAME
     test rsi, rsi
     jz .pmk_argerr
@@ -927,7 +930,7 @@ DEF_FUNC posix_mkdir, P1_FRAME
     ret
 END_FUNC posix_mkdir
 
-;; posix.chmod(path, mode)
+;; posix_chmod(rdi=args, rsi=nargs) -> rax=None (0 on error); chmod(path, mode)
 DEF_FUNC posix_chmod, P1_FRAME
     cmp rsi, 2
     jl .pch_argerr
@@ -969,7 +972,7 @@ DEF_FUNC posix_chmod, P1_FRAME
     ret
 END_FUNC posix_chmod
 
-;; posix.rename(src, dst) / posix.replace(src, dst)
+;; posix_rename(rdi=args, rsi=nargs) -> rax=None (0 on error); rename/replace(src, dst)
 ;;
 ;; rename(2) already replaces the destination, so os.replace and os.rename are
 ;; the same call here -- which is what they are on POSIX in CPython too.  The
@@ -1042,7 +1045,7 @@ DEF_FUNC posix_rename, PRN_FRAME
     FAIL exc_TypeError_type, "rename() takes exactly 2 arguments", .prn_fail_out
 END_FUNC posix_rename
 
-;; posix.symlink(src, dst) -- create dst as a symbolic link to src
+;; posix_symlink(rdi=args, rsi=nargs) -> rax=None (0 on error); symlink(src, dst)
 ;;
 ;; readlink, lstat and stat's follow_symlinks=False were all here, so a link
 ;; could be inspected and read but never made -- which is why the regression
@@ -1210,6 +1213,7 @@ END_FUNC posix_readlink
 
 ;; ============================================================================
 ;; The file-descriptor calls: open, close, read, write, lseek, dup, access.
+;; posix_open(rdi=args, rsi=nargs) -> rax=int fd Value (0 on error)
 ;; ============================================================================
 POP_PATH  equ 8
 POP_PTR   equ 16
@@ -1392,6 +1396,7 @@ DEF_FUNC posix_typename_of
     ret
 END_FUNC posix_typename_of
 
+;; posix_copy_bounded(rdi=dest, rsi=src cstr, rdx=max) -> rax=NUL ptr
 global posix_copy_bounded
 DEF_FUNC posix_copy_bounded
     xor ecx, ecx
@@ -1411,6 +1416,7 @@ DEF_FUNC posix_copy_bounded
     ret
 END_FUNC posix_copy_bounded
 
+;; posix_close(rdi=args, rsi=nargs) -> rax=None (0 on error)
 DEF_FUNC posix_close, 16
     test rsi, rsi
     jz .pcl_argerr
@@ -1629,6 +1635,7 @@ DEF_FUNC posix_lseek, 16
     ret
 END_FUNC posix_lseek
 
+;; posix_dup(rdi=args, rsi=nargs) -> rax=int fd Value (0 on error)
 DEF_FUNC posix_dup, 16
     test rsi, rsi
     jz .pdp_argerr
@@ -1949,7 +1956,7 @@ DEF_FUNC posix_isatty, PIT_FRAME
 END_FUNC posix_isatty
 
 ;; ============================================================================
-;; posix.ftruncate(fd, length)
+;; posix_ftruncate(rdi=args, rsi=nargs) -> rax=None (0 on error); ftruncate(fd, length)
 ;; ============================================================================
 DEF_FUNC posix_ftruncate, 8         ; lint: pushes=1 -- the `push rbx` below sits after the
                             ; argument test, and lint counts only the pushes before
@@ -1992,15 +1999,10 @@ END_FUNC posix_ftruncate
 
 
 ;; ============================================================================
-;; The rest of the file-system calls the module was short of: truncate, link,
-;; chown, fchmod, fsync, dup2 and utime.
-;;
-;; The old bug list listed ftruncate among the missing ones; ftruncate was here and
-;; `truncate` -- the path-taking form, which is what shutil and tempfile
-;; reach for -- was not.
+;; File-system calls: truncate, link, chown, fchmod, fsync, dup2 and utime.
 ;; ============================================================================
 
-;; posix.truncate(path, length)
+;; posix_truncate(rdi=args, rsi=nargs) -> rax=None (0 on error); truncate(path, length)
 PTR_PATH  equ 8
 PTR_OWNED equ 16
 PTR_LEN   equ 24
@@ -2042,7 +2044,7 @@ DEF_FUNC posix_truncate, PTR_FRAME
     PM_MISSING "truncate", "length", 2, .ptr_fail
 END_FUNC posix_truncate
 
-;; posix.link(src, dst)
+;; posix_link(rdi=args, rsi=nargs) -> rax=None (0 on error); link(src, dst)
 PLK_SRC   equ 8
 PLK_SOWN  equ 16
 PLK_SPTR  equ 24
@@ -2118,7 +2120,7 @@ DEF_FUNC posix_link, PLK_FRAME
     PM_MISSING "link", "dst", 2, .plk_fail_out
 END_FUNC posix_link
 
-;; posix.chown(path, uid, gid)
+;; posix_chown(rdi=args, rsi=nargs) -> rax=None (0 on error); chown(path, uid, gid)
 PCH_PATH  equ 8
 PCH_OWNED equ 16
 PCH_UID   equ 24
@@ -2279,7 +2281,7 @@ END_FUNC posix_dup2
 ; The vector grows UPWARD from its base, so its slot is the DEEPEST one --
 ; naming it 32 put the first pointer over PXV_ARGS and the second over
 ; PXV_PATH.
-;; posix.utime(path, times=None)
+;; posix_utime(rdi=args, rsi=nargs) -> rax=None (0 on error); utime(path, times=None)
 ;;
 ;; utimensat is the only member of the family Linux still keeps.  A NULL
 ;; times means "now", which is what utime(path) alone does; a two-element
@@ -2430,6 +2432,7 @@ DEF_FUNC posix_get_inheritable, 16
     ret
 END_FUNC posix_get_inheritable
 
+;; posix_set_inheritable(rdi=args, rsi=nargs) -> rax=None (0 on error)
 PSI_FD    equ 8
 PSI_WANT  equ 16
 PSI_FRAME equ 32            ; + 0 pushes = 32
@@ -2663,8 +2666,8 @@ DEF_FUNC posix_fspath, PFS_FRAME
     test rsi, rsi
     jz .pfs_argerr
     mov rdi, [rdi]
-    ; Kept, because dunder_call_1 below does not preserve rdi and .pfs_bad
-    ; used to read it back out of the register afterwards -- a wild pointer.
+    ; Saved because dunder_call_1 below clobbers rdi and .pfs_bad needs the
+    ; original argument for its error message.
     mov [rbp - PFS_OBJ], rdi
     mov qword [rbp - PFS_EXC], 0
     V_TEST_PTR rdi, rax
@@ -2756,6 +2759,7 @@ DEF_FUNC posix_fspath, PFS_FRAME
 END_FUNC posix_fspath
 
 ;; ============================================================================
+;; posix_environ_new() -> rax=dict[bytes, bytes] (0 on error)
 ;; posix.environ, a dict[bytes, bytes] built from glibc's `environ`.
 ;;
 ;; os._createenviron decodes it with sys.getfilesystemencoding() and
@@ -2878,6 +2882,7 @@ END_FUNC posix_environ_new
     call obj_decref
 %endmacro
 
+;; posix_module_create() -> rax=PyModuleObject* (0 on error)
 PMC_ENT   equ 8
 PMC_KEY   equ 16
 PMC_MOD   equ 24

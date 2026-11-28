@@ -78,7 +78,7 @@ DEF_FUNC_BARE subclass_reset_after_fork
 END_FUNC subclass_reset_after_fork
 
 ;; ============================================================================
-;; sub_table_refresh() -- keep subclass_live equal to the table's size
+;; sub_table_refresh() -> void (keeps subclass_live equal to table size)
 ;; ============================================================================
 DEF_FUNC_LOCAL sub_table_refresh
     mov rax, [rel subclass_table]
@@ -124,7 +124,7 @@ DEF_FUNC sub_list_for_type, 8            ; 1 pushes, so rsp is 16-aligned
 END_FUNC sub_list_for_type
 
 ;; ============================================================================
-;; sub_list_add(rdi = a base type, rsi = the subclass)
+;; sub_list_add(rdi = a base type, rsi = the subclass) -> void
 ;;
 ;; Records one edge.  The entry is BORROWED -- no INCREF -- which is what
 ;; makes __subclasses__ report live classes only, and what the SubList exists
@@ -196,7 +196,7 @@ DEF_FUNC_LOCAL sub_list_add, SLA_FRAME
 END_FUNC sub_list_add
 
 ;; ============================================================================
-;; subclass_register(rdi = the new type)
+;; subclass_register(rdi = the new type) -> void
 ;;
 ;; Records it against each of its bases.  Called from type_from_parts once
 ;; tp_bases is set, and once at start-up for bool -- the one static subclass
@@ -254,7 +254,7 @@ DEF_FUNC subclass_register, SR_FRAME
 END_FUNC subclass_register
 
 ;; ============================================================================
-;; subclass_unregister(rdi = a type about to be freed)
+;; subclass_unregister(rdi = a type about to be freed) -> void
 ;;
 ;; Out of every list it appears in, and its own list freed if it had one.
 ;; Called from user_type_dealloc, which is the only thing keeping a freed

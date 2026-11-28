@@ -1,11 +1,8 @@
 ; sre_char.asm - the character layer of the SRE engine
 ;
-; What the match engine asks about one character or one position: fetching a
-; code point from the subject, the \d \s \w categories, a character set, the
-; position assertions, and case folding.  Split out of sre.asm, which had
-; reached the 100k cap for a hand-written file; the seam is the one the file
-; already had, between "what is this character" and "how does the pattern
-; walk the subject".
+; Character-layer helpers for the SRE engine: fetching a code point from the
+; subject, \d/\s/\w categories, character sets, position assertions, and case
+; folding.
 
 %include "macros.inc"
 %include "object.inc"
@@ -532,12 +529,9 @@ DEF_FUNC sre_at, SA_FRAME
     mov r8, rdi                ; r8 = state
     mov r9, rsi                ; r9 = pos
     mov ecx, edx               ; ecx = at_code
-    ; \b and \B ask "is this a word character" on each side, and WHICH
-    ; question that is depends on the opcode.  Both handlers used to
-    ; hard-code the ASCII category, so a non-ASCII letter was not a word
-    ; character to them and `\b\d+\b` matched inside "ééé42".  The default
-    ; is the ASCII one: bytes patterns and re.ASCII both compile to the plain
-    ; AT_BOUNDARY, and only a unicode str pattern emits the UNI_ form.
+    ; \b and \B test word-character membership using either ASCII (default, for
+    ; bytes patterns and re.ASCII) or Unicode categories (for UNI_ opcodes on
+    ; str patterns).
     mov qword [rbp - SA_CAT], SRE_CATEGORY_WORD
 
     cmp ecx, SRE_AT_BEGINNING

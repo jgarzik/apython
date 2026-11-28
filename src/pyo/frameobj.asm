@@ -14,8 +14,8 @@
 ; frameobj_detach is CPython's take_ownership: frame_free calls it just before
 ; the pool reclaims the frame, and it copies out everything that will stop
 ; being readable -- the line, the instruction offset, the fast locals -- and
-; drops both pointers.  After that the object is what this file used to hand
-; back unconditionally, a snapshot, and every attribute still reads.
+; drops both pointers.  After detachment the object holds a self-contained
+; snapshot and every attribute remains readable.
 ;
 ; A traceback entry's frame object (frameobj_from_code) is born detached: by
 ; the time anything looks at a traceback the frame is long gone.
@@ -141,7 +141,7 @@ DEF_FUNC_LOCAL frameobj_new, FON_FRAME
     mov edi, PyFrameObject_size
     lea rsi, [rel frame_object_type]
     extern gc_alloc
-    call gc_alloc               ; sets ob_refcnt = 1 and ob_type
+    call gc_alloc               ; sets ob_ref_local = 1, ob_tid, and ob_type
     test rax, rax
     jz .fon_fail
     mov rbx, rax
@@ -726,7 +726,7 @@ DEF_FUNC frameobj_from_code, FFC_FRAME
     ; what it gave out.
     mov edi, PyFrameObject_size
     lea rsi, [rel frame_object_type]
-    call gc_alloc               ; sets ob_refcnt = 1 and ob_type
+    call gc_alloc               ; sets ob_ref_local = 1, ob_tid, and ob_type
     test rax, rax
     jz .ffc_fail
     mov [rbp - FFC_OBJ], rax
@@ -1000,7 +1000,8 @@ DEF_FUNC sys_getframemodulename_func, SGM_FRAME
 END_FUNC sys_getframemodulename_func
 
 ;; ============================================================================
-;; The frame snapshot's own behaviour.
+;; frameobj_dealloc(rdi = PyFrameObject*) -> void
+;; Detach from any live PyFrame, release owned refs, and free via gc_dealloc.
 ;; ============================================================================
 DEF_FUNC frameobj_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
@@ -1029,6 +1030,11 @@ DEF_FUNC frameobj_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     ret
 END_FUNC frameobj_dealloc
 
+;; ============================================================================
+;; frameobj_getattr(rdi = PyFrameObject*, rsi = PyStrObject* name) -> rax = Value or 0
+;; Resolve frame attributes (f_back, f_code, f_globals, f_builtins, f_trace,
+;; f_trace_lines, f_trace_opcodes, f_locals, f_lineno, f_lasti).
+;; ============================================================================
 FOG_SELF  equ 8
 FOG_NAME  equ 16
 FOG_FRAME equ 32            ; + 0 pushes = 32
@@ -1173,19 +1179,9 @@ END_FUNC frameobj_getattr
 ;; of a traceback, and unittest's assertRaises calls THAT in its __exit__ --
 ;; which is why its absence stopped nearly every test CPython ships.
 ;;
-;; An EXECUTING frame raises RuntimeError, which is what CPython does; a
-;; suspended generator's frame is CLOSED, which is also what CPython does --
-;; the finally blocks run, gi_frame becomes None, and a later next() raises
-;; StopIteration.  A detached snapshot, which is what a traceback entry holds
-;; by the time anyone looks at it, is simply cleared.
-;;
-;; This used to refuse everything still attached to a live PyFrame, and
-;; nothing noticed because clear_frames is written as
-;;
-;;     try: tb.tb_frame.clear()
-;;     except RuntimeError: pass
-;;
-;; so the suspended-generator half was silently skipped.
+;; An EXECUTING frame raises RuntimeError, a suspended generator's frame is
+;; closed (running finally blocks and setting gi_frame to None), and a detached
+;; snapshot (such as a traceback entry) is cleared directly, matching CPython.
 ;;
 ;; What a detached frame owns and this releases: f_locals, the snapshot
 ;; frameobj_detach copied out of localsplus, and f_trace.  f_back, f_code,
@@ -1275,6 +1271,9 @@ DEF_FUNC frameobj_method_clear, FMC_FRAME
     ret
 END_FUNC frameobj_method_clear
 
+;; ============================================================================
+;; frameobj_repr(rdi = PyFrameObject*) -> rax = PyStrObject*
+;; ============================================================================
 DEF_FUNC frameobj_repr
     CSTRING rdi, "<frame object>"
     extern str_from_cstr

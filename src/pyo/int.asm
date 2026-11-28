@@ -1,13 +1,18 @@
-; pyo/int.asm - Integer type (fat value TAG_SMALLINT + GMP arbitrary precision)
+; pyo/int.asm - Integer type (NaN-boxed SmallInt + compact/GMP PyIntObject)
 ;
-; Fat value TAG_SMALLINT: tag=1, payload=raw signed i64, full 64-bit range
-; No heap allocation or refcounting needed for inline integers.
+; SmallInt immediate: inline 51-bit signed integer in [-2^50, 2^50); no heap
+; allocation or refcounting needed.
 ;
-; PyIntObject layout (GMP-backed, heap-allocated):
-;   +0  ob_refcnt (8 bytes)
-;   +8  ob_type   (8 bytes)
-;   +16 mpz       (16 bytes: _mp_alloc:4, _mp_size:4, _mp_d:8)
-;   Total: PyIntObject_size = 32
+; PyIntObject layout (heap-allocated; compact int64 or GMP-backed):
+;   +0  ob_ref_local  (4 bytes)
+;   +4  ob_ref_shared (4 bytes)
+;   +8  ob_tid        (4 bytes)
+;   +12 ob_mutex      (4 bytes)
+;   +16 ob_type       (8 bytes)
+;   +24 mpz           (16 bytes: _mp_alloc:4, _mp_size:4, _mp_d:8)
+;   +40 ival          (8 bytes: int64 value, valid iff compact != 0)
+;   +48 compact       (8 bytes: 1 = compact, 0 = GMP-backed)
+;   Total: PyIntObject_size = 56
 
 %include "macros.inc"
 %include "object.inc"
@@ -124,11 +129,8 @@ DEF_FUNC int_promote_mpz, IPM_FRAME
     push rdi                    ; the object again, for after the call
     mov rsi, [rdi + PyIntObject.ival]
     lea rdi, [rdi + PyIntObject.mpz]
-    ; ALIGN rather than count.  The tenth push used to be here to make the
-    ; pushes even, which is right only if the CALLER got its own parity right
-    ; -- and INT_NEED_MPZ, the macro that reaches this, brackets the call with
-    ; a single push, so it arrives at whichever parity its own caller had.
-    ; Measured: two calls in a bignum workload came in eight out.
+    ; Dynamically align rsp before calling GMP: INT_NEED_MPZ may invoke this
+    ; from either stack parity depending on its caller.
     mov [rbp - IPM_RSP], rsp
     and rsp, -16
     call __gmpz_init_set_si wrt ..plt
@@ -1194,9 +1196,9 @@ END_FUNC int_neg
 ;; ============================================================================
 ;; int_is_integer(rdi: payload, edx: tag) -> eax: 1 if this value is an int
 ;;
-;; True for SmallInt, bool, heap PyIntObject (compact or GMP) and int
-;; subclasses.  Builtins that used to test `tag == TAG_SMALLINT` need this
-;; instead, or they reject every integer that lives on the heap.
+;; True for SmallInt, bool, heap PyIntObject (compact or GMP), and int
+;; subclasses; builtins should call this rather than testing TAG_SMALLINT alone
+;; so heap integers are accepted.
 ;; ============================================================================
 DEF_FUNC_BARE int_is_integer
     cmp edx, TAG_SMALLINT
@@ -1223,6 +1225,10 @@ DEF_FUNC_BARE int_is_integer
     ret
 END_FUNC int_is_integer
 
+;; ============================================================================
+;; int_unwrap(rdi = payload, edx = tag) -> rdi = payload, edx = tag
+;; Unwrap bool, compact heap int, or int subclass to (int64, TAG_SMALLINT) or GMP.
+;; ============================================================================
 DEF_FUNC_BARE int_unwrap
     ; rdi = payload, edx = tag -> rdi = unwrapped payload, edx = unwrapped tag
     ;
@@ -1353,40 +1359,7 @@ DEF_FUNC int_compare
     mov r13, rsi             ; b
     mov r14d, r8d            ; r14d = b_tag (right operand tag from caller)
 
-    ; Unwrap int subclass instances
-    ; int_unwrap(rdi=payload, edx=tag) -> rdi=unwrapped, edx=tag
-    ; For tp_richcompare callers: rcx=right_tag, r8d or edx has left_tag
-    ; Since tp_richcompare passes edx=op, we need to determine tags ourselves
-    ; The caller (op_compare_op) passes tags in stack/regs before calling tp_richcompare
-    ; but tp_richcompare only gets (left, right, op). We detect SmallInt by checking
-    ; if value could be a heap pointer (presence of valid ob_type).
-    ; Simpler: since nb_ callers pass rdx=left_tag, rcx=right_tag, but tp_richcompare
-    ; passes edx=op, we check if edx looks like a tag or a comparison op.
-    ; Tags: 0,1,2,3,4,0x105. Ops: 0-5. Overlap at 0-4!
-    ; So we can't distinguish. Instead, just check ob_type validity for heap pointers.
-
-    ; Strategy: try to detect SmallInt by checking if pointer dereference would be valid.
-    ; Since caller already handles both-SmallInt, at least one is a real pointer.
-    ; We use a different approach: check if the value is in a plausible heap range.
-    ; Actually, the simplest: the caller's compare_op fast path catches both-SmallInt.
-    ; For int_compare, we can just assume at least one is a heap int. We need to handle
-    ; int subclass unwrapping and SmallInt-to-GMP conversion.
-
-    ; Check a: is it a heap pointer? (ob_type at +8 would be a valid pointer)
-    ; For SmallInt raw values (arbitrary int64), accessing [rdi+8] would segfault
-    ; on most values. We need a reliable way to detect.
-    ; Use: the caller passes rdx=left_tag for nb_ calls, but edx=op for tp_richcompare.
-    ; Since we saved ebx=edx, we lost the distinction.
-    ;
-    ; NEW APPROACH: Check if ob_type points to int_type or its subclass
-    ; This only works for heap pointers. For SmallInt payloads, we'd crash.
-    ; Since the caller already eliminated both-SmallInt, at least one is heap.
-    ; We can't know WHICH one is SmallInt without tags.
-    ;
-    ; SAFE APPROACH: Make tp_richcompare callers pass tags.
-    ; For now: assume the compare_op caller already handles both-SmallInt,
-    ; so both args are heap pointers (TAG_PTR). Skip int_unwrap tag check.
-    ; int_unwrap with edx=TAG_PTR will do type checking and unwrap subclasses.
+    ; Unwrap int subclass instances using the operand tags passed in ecx/r14d.
 
     ; Unwrap a
     mov rdi, r12
@@ -1548,7 +1521,7 @@ DEF_FUNC int_compare
 END_FUNC int_compare
 
 ;; ============================================================================
-;; int_dealloc(PyObject *self)
+;; int_dealloc(rdi = PyIntObject*) -> void
 ;; Free GMP data + object. SmallInt guard.
 ;; ============================================================================
 DEF_FUNC_BARE int_dealloc
@@ -2356,7 +2329,7 @@ DEF_FUNC int_power, IPW_FRAME
     cmp r14d, TAG_SMALLINT
     jne .pow_wide
     cmp r13, 64
-    jae .pow_wide          ; any base but 0 and +-1 overflows well before this,
+    jae .pow_wide          ; any base except 0 and +-1 overflows below 64,
                            ; and GMP settles those three quickly
     mov eax, 1                      ; result
     mov rsi, rbx           ; b, the running square
@@ -2485,15 +2458,9 @@ DEF_FUNC int_power, IPW_FRAME
     ret                         ; rax = 0, with it pending
 
 .neg_exp:
-    ; int ** negative -> float.  This used to compute 1.0 / base**|exp| with
-    ; a LINEAR loop -- one multiply per unit of the exponent -- so
-    ; 0 ** -10**20 ran 10**20 iterations and never came back, and it divided
-    ; by the 0.0 it had just built rather than raising ZeroDivisionError.
-    ; It also overflowed on the way: 2 ** -1074 is 5e-324, and base**1074 is
-    ; an infinity, so the reciprocal came out 0.0.
-    ;
-    ; float_pow answers all of it, and is the only place the IEEE corners are
-    ; written down.
+    ; int ** negative -> float: delegate to float_pow, which handles all IEEE
+    ; edge cases (0 ** -n ZeroDivisionError, subnormals like 2 ** -1074 without
+    ; intermediate overflow, huge exponents, etc.) in O(1).
     ;
     ; Both operands become doubles through float_to_f64, which is where the
     ; CORRECT conversion lives: it renders the integer to a decimal string and

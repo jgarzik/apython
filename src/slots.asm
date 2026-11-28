@@ -20,10 +20,6 @@
 ; pending exception is what tells the two apart, which is why ordinary code
 ; never runs with one pending.  Every caller of a slot checks; the table of
 ; which value belongs to which slot is in CLAUDE.md, "Errors return".
-;
-; They used to jump into the unwinder instead, because most callers did not
-; look -- and a jump abandons every native frame between the wrapper and the
-; eval loop, with whatever those frames held.
 
 %include "macros.inc"
 %include "object.inc"
@@ -305,9 +301,7 @@ END_FUNC slot_tp_hash
 
 ;; ============================================================================
 ;; Unary numeric slots.  Each is called as nb_xxx(rdi = operand Value) and
-;; returns a Value, or 0 with the exception pending.  Before this, -obj and
-;; ~obj on a user class dereferenced a NULL tp_as_number, and +obj and
-;; abs(obj) were simply ignored.
+;; returns a Value, or 0 with an exception pending.
 ;; ============================================================================
 %macro DEF_UNARY_SLOT 2         ; %1 = function name, %2 = dunder name symbol
 DEF_FUNC %1
@@ -911,12 +905,6 @@ END_FUNC slot_length
 ;; value is a deletion, the same convention instance_setattr and
 ;; mp_ass_subscript use, so one wrapper serves both dunders.
 ;;
-;; There was no row for either name in slot_table, so a class defining
-;; __setattr__ kept the instance_setattr that type_from_parts installs: the
-;; dunder sat in the class dict, answered `'__setattr__' in C.__dict__`, and
-;; was never called.  Both `o.x = v` and `setattr(o, "x", v)` wrote straight
-;; into the instance dict, and `del o.x` deleted without running __delattr__.
-;;
 ;; object supplies both names, so type_install_slots' slot_is_object_default
 ;; check is what keeps an ordinary class -- which merely inherits them -- from
 ;; getting this wrapper and recursing into itself.
@@ -1007,6 +995,8 @@ DEF_FUNC slot_mp_subscript
     ret
 END_FUNC slot_mp_subscript
 
+;; slot_mp_ass_subscript(rdi = self, rsi = key Value, rdx = value Value or 0)
+;;   -> rax = 0 on success, or -1 with the exception pending
 SAS_SELF  equ 8
 SAS_KEY   equ 16
 SAS_FRAME equ 24            ; + 1 push = 32
@@ -1168,12 +1158,9 @@ END_FUNC slot_tp_iternext
 ;; ============================================================================
 ;; slot_tp_call(rdi = self, rsi = Value *args, rdx = nargs) -> Value, or NULL
 ;;
-;; tp_call for a class that defines __call__ in Python.  Until this existed,
-;; tp_call stayed 0 on every heaptype and `x()` worked only because op_call
-;; and obj_call_n each hand-rolled the __call__ lookup themselves.  Everything
-;; that consults tp_call directly did not: `f(*args)` raised TypeError,
-;; callable() answered False, and iter(o, sentinel), min/max's key= and the
-;; weakref and signal callback checks all refused a working callable.
+;; tp_call wrapper for heaptypes that define __call__ in Python, so op_call,
+;; obj_call_n, callable(), iter(o, sentinel), key=, and callback checks all
+;; see a populated tp_call slot.
 ;;
 ;; The dunder is looked up on the TYPE, along the MRO, exactly as
 ;; obj_call_n's does -- not with getattr on the instance, which would find an
@@ -1244,11 +1231,8 @@ DEF_FUNC slot_tp_call, STC_FRAME
     V_TEST_PTR rax, rcx
     ja .stc_not_callable
 
-    ; A __call__ that is a DESCRIPTOR is bound first, and then takes the
-    ; arguments unchanged: the self it would have been handed is already in
-    ; the callable __get__ answered.  Calling the descriptor object itself is
-    ; what every dunder call used to do, and for one with no __call__ of its
-    ; own that is a jump to a NULL tp_call.
+    ; A __call__ that is a descriptor is bound first via dunder_bind and then
+    ; called with the arguments unchanged (self is already bound by __get__).
     mov rdi, rax
     mov rsi, [rbp - STC_SELF]
     extern dunder_bind
@@ -1347,10 +1331,8 @@ DEF_FUNC slot_tp_call, STC_FRAME
     jmp .stc_released
 
 .stc_bound_uncallable:
-    ; The message names what __get__ answered, and this is usually its last
-    ; reference -- so COMPOSE FIRST and release after.  The order used to be
-    ; the other way round, whatever the comment said, and .stc_not_callable
-    ; read the freed object's ob_type.
+    ; Compose the TypeError naming what __get__ returned BEFORE releasing it,
+    ; since this may hold the last reference.
     mov rdi, rax
     extern value_type
     call value_type
@@ -1386,11 +1368,8 @@ DEF_FUNC slot_tp_call, STC_FRAME
     jmp .stc_fail
 
 .stc_not_callable:
-    ; The slot is installed, so __call__ was there at class creation and has
-    ; since been removed or replaced with something uncallable.  Name what was
-    ; found: `__call__ = None` is the common way to get here, and CPython says
-    ; "'NoneType' object is not callable" for it -- the message used to name
-    ; nothing at all.
+    ; __call__ was removed or replaced with a non-callable after slot
+    ; installation (e.g. `__call__ = None`); name its concrete type in the error.
     mov rax, [rbp - STC_FUNC]
     test rax, rax
     jz .stc_nc_anon
@@ -1445,7 +1424,7 @@ DEF_FUNC slot_tp_call, STC_FRAME
 END_FUNC slot_tp_call
 
 ;; ============================================================================
-;; type_install_slots(rdi = heaptype)
+;; type_install_slots(rdi = heaptype) -> nothing
 ;;
 ;; Fill the type's slots from the dunders it defines.  Called once at class
 ;; creation, and again by type_setattr when a dunder is assigned afterwards,
@@ -1509,17 +1488,11 @@ DEF_FUNC type_install_slots, TIS_FRAME
     ; that answered is a heaptype -- the value is in ITS dict -- so the test
     ; above says nothing; what tells them apart is what the value IS.
     ;
-    ; `__hash__ = ref.__hash__`, which is how weakref.WeakMethod is written,
-    ; got the generic wrapper installed over it.  The wrapper looks the name
-    ; up, finds the builtin, and the builtin dispatches on the ARGUMENT's type
-    ; -- straight back into the wrapper.  hash() on one of those recursed
-    ; until the C stack ran out, which is what CPython's test_weakref has been
-    ; dying on.  update_one_slot recognises the same shape and installs the
-    ; defining type's own function.
-    ;
-    ; Only when this type actually DERIVES from the one the method was stamped
-    ; onto.  `class C: __hash__ = int.__hash__` is not that, and CPython
-    ; leaves it to fail on the receiver check, which it does here too.
+    ; When a class assigns a base's builtin slot wrapper directly (e.g.
+    ; `__hash__ = ref.__hash__` in weakref.WeakMethod), install the defining
+    ; type's C slot rather than the generic wrapper (which would recurse back
+    ; through the builtin into itself).  Apply this only when this type derives
+    ; from the defining type; otherwise leave it to fail the receiver check.
     ; edx still carries the tag dunder_lookup_owner answered with.
     cmp edx, TAG_PTR
     jne .own_definition

@@ -312,6 +312,7 @@ END_FUNC sm_add_exe_paths
 %endmacro
 
 ;; ============================================================================
+;; sm_add_str(rdi = name cstr, rsi = val cstr, rdx = dict) -> void
 SAS_DICT  equ 8
 SAS_KEY   equ 16
 SAS_FRAME equ 24            ; + 1 push = 32, 16-aligned
@@ -369,6 +370,7 @@ DEF_FUNC_LOCAL sm_add_owned, SAO_FRAME
     ret
 END_FUNC sm_add_owned
 
+;; sys_module_init(rdi = argc, rsi = argv) -> void
 DEF_FUNC sys_module_init, 40
     push rbx
     push r12
@@ -906,10 +908,8 @@ DEF_FUNC sys_module_init, 40
     ; The modules that are compiled in rather than found on sys.path.  os.py
     ; reads it to decide which platform module to import, and several others
     ; use it to tell a built-in apart from a shadowing file.
-    ; Built from builtin_module_table, the same rows import_init registers
-    ; from.  It used to be a hand-written array here, and it had never grown
-    ; `asyncio` or `errno` -- so a module sitting in sys.modules was absent
-    ; from the list os.py gates its platform import on.
+    ; Built dynamically from builtin_module_table, the same table import_init
+    ; registers from, so it stays in sync with the compiled-in modules.
     ;
     ; The list also carries the modules this tree supplies from lib/ in place
     ; of a CPython builtin.  From a program's point of view they ARE built in
@@ -1203,7 +1203,7 @@ DEF_FUNC sys_module_init, 40
     ; os._createenviron decodes posix.environ with it.  It answers 'utf-8'
     ; unconditionally: PEP 540's locale handling does not exist here, and
     ; neither does the surrogateescape error handler that would make a
-    ; non-UTF-8 filename survive the round trip -- the old bug list recorded the gap.
+    ; non-UTF-8 filename survive the round trip.
     lea rdi, [rel sys_getfsencoding_func]
     lea rsi, [rel sm_getfsencoding]
     call builtin_func_new
@@ -1223,7 +1223,7 @@ DEF_FUNC sys_module_init, 40
     ; --- sys.getfilesystemencodeerrors function ---
     ; os._fscodec reads it next to getfilesystemencoding.  It answers
     ; 'surrogateescape', which is the name CPython uses -- and which
-    ; str.encode here accepts and ignores; the old bug list recorded that.
+    ; str.encode here accepts and ignores.
     lea rdi, [rel sys_getfsencodeerrors_func]
     lea rsi, [rel sm_getfsencodeerrors]
     call builtin_func_new
@@ -1456,9 +1456,8 @@ DEF_FUNC sys_module_init, 40
     mov rdx, r15
     call sm_add_owned
 
-    ; The three every module has.  __spec__ is None here for the same reason
-    ; it is None on an imported module -- nothing builds a ModuleSpec, which
-    ; the old bug list recorded -- and __package__ is "" for a top-level module.
+    ; Standard module attributes: __spec__ and __loader__ are None (no
+    ; ModuleSpec is built here), and __package__ is "" for a top-level module.
     SYS_ADD_OBJ sm_dunder_spec, none_singleton
     SYS_ADD_OBJ sm_dunder_loader, none_singleton
     lea rdi, [rel sm_dunder_package]
@@ -1586,11 +1585,9 @@ DEF_FUNC sys_getsizeof_func, SGS_FRAME
     ret
 
 .sgs_raised:
-    ; __sizeof__ ran and raised.  That is the answer -- except that CPython
-    ; hands back the default over a TypeError, and over nothing else.  This
-    ; arm used to share the one below, which answered the default over any
-    ; exception by zeroing the word without releasing it, and with no
-    ; default replaced whatever was raised with "has no __sizeof__".
+    ; __sizeof__ ran and raised: CPython returns the default only on TypeError
+    ; (releasing the pending exception cleanly) and propagates every other
+    ; exception unchanged.
     cmp qword [rbp - SGS_NARGS], 2
     jl .sgs_fail
     mov rax, [gs:ThreadState.current_exception]
@@ -1656,9 +1653,6 @@ END_FUNC sys_clear_type_cache_func
 ;; an import of an arbitrary dotted name -- and "0" is not either; what is
 ;; honoured is the hook being REPLACEABLE, which is what a debugger and every
 ;; test of one actually use.
-;;
-;; builtin_breakpoint used to be a no-op, so breakpoint() silently did
-;; nothing at all.
 ;; ============================================================================
 DEF_FUNC sys_breakpointhook_func
     extern import_module
@@ -1727,7 +1721,7 @@ DEF_FUNC sys_breakpointhook_func
 END_FUNC sys_breakpointhook_func
 
 ;; ============================================================================
-;; sys.getrecursionlimit() / sys.setrecursionlimit(n)
+;; sys_getrecursionlimit_func() -> rax = int Value (sys.getrecursionlimit)
 ;; The interpreter has had a recursion counter since the bare SIGSEGV was
 ;; replaced with a RecursionError; these expose the limit it checks.
 ;; ============================================================================
@@ -1846,12 +1840,8 @@ END_FUNC sys_get_int_max_str_digits_func
 ;;
 ;; set_int_max_str_digits(maxdigits): 0 is unlimited, otherwise at least 640.
 ;;
-;; The argument is an INDEX.  It went straight to int_to_i64, which reads
-;; PyIntObject.compact off whatever it is handed, so `set_int_max_str_digits(
-;; 1.5)` dereferenced a double's bits and `([])` read a list's header as a
-;; number.  And it may be given by name, which is how CPython's own tests
-;; call it: the keyword used to be taken for the argument whatever it was
-;; called, and its name left in kw_names_pending for the next call to find.
+;; Validates the argument as an index (rejecting non-int types like float or
+;; list) and accepts the keyword name `maxdigits`, consuming kw_names_pending.
 ;; ============================================================================
 SIM_ARGS  equ 8
 SIM_N     equ 16
@@ -1989,7 +1979,7 @@ DEF_FUNC sys_set_coroutine_origin_tracking_depth_func
 END_FUNC sys_set_coroutine_origin_tracking_depth_func
 
 ;; ============================================================================
-;; sys_path_add_script_dir(const char *pyc_path)
+;; sys_path_add_script_dir(rdi = const char *pyc_path) -> void
 ;; Extract directory from the .pyc path and prepend to sys.path[0]
 ;; ============================================================================
 DEF_FUNC sys_path_add_script_dir
@@ -2125,11 +2115,8 @@ DEF_FUNC sys_intern_func
     cmp rax, rcx
     jne .si_not_str
 
-    ; The one table, the same one marshal and the compiler file names in.
-    ; This used to be a private dict of its own, so `sys.intern('foo') is
-    ; 'foo'` was False here and True in CPython -- and functools and enum
-    ; intern names and then compare them with `is`, so every such comparison
-    ; was False.
+    ; Shares the single process-wide intern table with marshal and the compiler
+    ; so `sys.intern('foo') is 'foo'` holds (relied on by functools and enum).
     mov rdi, rbx
     call str_intern
     pop rbx
@@ -2670,7 +2657,7 @@ END_FUNC sys_set_asyncgen_hooks_func
 ;;
 ;; None clears the hook; anything else has to be callable, which is the one
 ;; thing CPython checks here.  The hook is held for the life of the setting,
-;; so the old one is released.
+;; so the previous one is released.
 ;; ============================================================================
 SAHS_VAL   equ 8
 SAHS_WHICH equ 16
@@ -2877,7 +2864,7 @@ DEF_FUNC sys_excepthook_func
 END_FUNC sys_excepthook_func
 
 ;; ============================================================================
-;; sys.unraisablehook(unraisable)
+;; sys_unraisablehook_func(rdi = args, rsi = nargs) -> rax = None Value
 ;;
 ;; What CPython calls for an exception that cannot be propagated -- in a
 ;; __del__, or in a generator being finalised.  The argument is a structseq;

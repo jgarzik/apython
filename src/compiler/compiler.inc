@@ -176,10 +176,10 @@ TOKEN_SHIFT equ 5
 ;;
 ;; CPython says "expected an indented block after 'if' statement on line 3",
 ;; and the statement is the one thing par_suite cannot see: it is called from
-;; fourteen places and takes only a Comp*.  Two words in parse_stmt.asm carry
-;; it, which is safe because par_suite reads them before it can descend into a
-;; nested suite that would overwrite them.  The macros live here rather than
-;; in parse_stmt.asm because parse_try.asm writes them too.
+;; fourteen places and takes only a Comp*.  Two ThreadState fields
+;; (ts_psu_what, ts_psu_line) carry it, which is safe because par_suite reads
+;; them before descending into a nested suite.  Defined here because both
+;; parse_stmt.asm and parse_try.asm use them.
 ;; ============================================================================
 %macro SUITE_FOR 2              ; %1 = the text, %2 = a source of the line
     CSTRING rax, %1
@@ -316,10 +316,7 @@ AST_PAT_AS      equ 81   ; a=pattern (0 = wildcard) b=obj index (name)
 AST_INTERACTIVE equ 82   ; clist=body    (the "single" mode root); produced
                          ; only by compile_ast_raw, never compiled
 
-; PEP 695.  The parameters are parsed into these and then ignored by
-; everything downstream: a type parameter is visible only to annotations, and
-; annotations are not evaluated here.  They exist so that the AST says what
-; the source said -- the old bug list carried what the RUNTIME would additionally need.
+; PEP 695 type-alias and type-parameter AST nodes.
 AST_TYPEALIAS   equ 83   ; a=target name node, b=value; type params on the side
 AST_TYPEPARAMS  equ 84   ; clist=the parameters; hung off a def, class or alias
                          ; through Comp.typeparams rather than a field, because
@@ -608,9 +605,8 @@ struc Comp
     .objs:      resb Buf_size       ; PyObject*[], owned
     .typeparams: resb Buf_size      ; u32[], parallel to .nodes: the
                                     ; AST_TYPEPARAMS node a def, class or type
-                                    ; alias carries, or 0.  A side table
-                                    ; because AstNode is full: PEP 695 arrived
-                                    ; after every field had a use
+                                    ; alias carries, or 0 (kept in a side table
+                                    ; because AstNode has no free fields)
     .typeignores: resb Buf_size     ; u32[] pairs (lineno, obj index of the
                                     ; tag) for every `# type: ignore`, which
                                     ; belongs to the Module rather than to any
@@ -746,11 +742,9 @@ struc CompUnit
     .curend:    resd 1
     .curcol:    resd 1
     .curendcol: resd 1
-    ; The line of the last instruction actually EMITTED, which is not
-    ; .curline: cg_stmt restores that to the enclosing statement's before the
-    ; implicit `return None` and a loop's back edge are emitted, so both got
-    ; the wrong location.  Written by cg_emit and read by whoever needs "where
-    ; did the code actually get to".
+    ; Location of the last instruction actually emitted (distinct from .curline,
+    ; which cg_stmt restores to the enclosing statement before emitting an
+    ; implicit `return None` or loop back-edge).  Updated by cg_emit.
     .lastline:  resd 1
     .lastend:   resd 1
     .lastcol:   resd 1

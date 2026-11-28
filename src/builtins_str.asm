@@ -1,10 +1,8 @@
 ; builtins_str.asm - str() and the arguments it takes
 ;
-; str(x[, encoding[, errors]]) and str's own tp_new, split out of
-; builtins_obj.asm when that file crossed the 100k cap.  The three-argument
-; form is a DECODE, which is why this is longer than a constructor looks:
-; the encoding and the errors handler are each checked by name, in CPython's
-; wording, before anything is decoded.
+; str(x[, encoding[, errors]]) and str's own tp_new.  The three-argument
+; form decodes bytes-like objects, validating encoding and errors names in
+; CPython's wording before decoding.
 
 %include "macros.inc"
 %include "object.inc"
