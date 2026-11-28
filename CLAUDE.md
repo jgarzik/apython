@@ -84,9 +84,7 @@ differing file against that band before calling it a regression; the script
 header lists it in full.
 
 `check-cpython-source` is the harder of the two: that corpus is CPython's own
-and written to be adversarial.  Every file in it matches -- a claim that, until
-2026-08-31, had never actually been tested, because the probe only checked the
-exit status.  Each ratchets against a floor file
+and written to be adversarial.  Each gate ratchets against a floor file
 (`tests/compile_floor.txt`, `tests/cpython_source_floor.txt`); raise one with
 `bash tests/source_probe.sh --record` or
 `bash tests/cpython_source_probe.sh --record` in the commit that earns it.
@@ -100,15 +98,9 @@ make INT_STRESS=1 && bash tests/run_tests.sh
 
 `INT_STRESS=1` boxes every integer with `|n| >= 8` onto the heap, so the
 ordinary suite exercises the heap-int paths that ±2^50 immediates normally
-hide.  It is not expected to pass `check-cpython` (CPython's own test_int
-asserts things like `10 is 10`).
-
-Until 2026-08-31 this command did nothing: the flag reached `NASMFLAGS` but no
-object depended on it, so after an ordinary `make` it relinked the *unstressed*
-binary and the run proved nothing.  Objects now depend on `build/.flags`.  Its
-first real run found a bug immediately -- the item arm of
-`bytes()`/`bytearray()` over an iterable tested `V_IS_INT` and so accepted an
-int *immediate* only.
+hide.  Objects depend on `build/.flags`, so switching build flags triggers a
+full rebuild automatically.  `INT_STRESS=1` is not expected to pass
+`check-cpython` (CPython's own `test_int` asserts things like `10 is 10`).
 
 **Single test:**
 ```bash
@@ -405,53 +397,44 @@ No hand-written file exceeds 100k bytes; only generated asm may.
   TypeVarTuple, TypeAliasType and Generic.  Reached from the
   `CALL_INTRINSIC_1`/`_2` handlers in `src/opcodes/match.asm`, the same split
   `_iocore`/`_io` and `_socketcore`/`_socket` use
-- `src/modules/*.asm` — one file per built-in module, named for the module:
-  `array.asm` (+ `array_ops.asm` for sequence ops, extended slicing, rich
-  comparison, and mutation methods; + `array_pickle.asm` for
-  `_array_reconstructor`, `__reduce_ex__`, and lazy `MutableSequence` ABC
-  registration), `errno.asm`, `gc.asm`, `io.asm`, `math.asm`, `posix.asm`
-  (+ `posixproc.asm`), `signal.asm`, `socket.asm`, `sre.asm`, `zlib.asm`.
-  `table.asm` is the list every one of them is registered from -- `import_init`
-  and `sys.builtin_module_names` both read it, and they used to disagree
+- `src/modules/*.asm` — built-in modules and C-library shims:
+  `array.asm` (+ `array_ops.asm`, `array_pickle.asm`), `bz2.asm`, `ctypes.asm`,
+  `errno.asm`, `gc.asm`, `hashlib.asm`, `impcore.asm`, `io.asm`, `lzma.asm`,
+  `math.asm`, `mmap.asm`, `native_asyncio.asm` (+ `asyncio_future.asm`,
+  `asyncio_handle.asm`, `asyncio_loop.asm`, `asyncio_ops.asm`,
+  `asyncio_task.asm`, `asyncio_transports.asm`), `posix.asm` (+ `posixproc.asm`,
+  `posixpath.asm`, `posixfd.asm`), `pyexpat.asm` (+ `pyexpat_cb.asm`,
+  `pyexpat_err.asm`), `random.asm`, `signal.asm`, `socket.asm`, `sqlite3.asm`
+  (+ `sqlite3_conn.asm`, `sqlite3_cursor.asm`, `sqlite3_exec.asm`), `sre.asm`,
+  `ssl.asm`, `thread.asm`, `unicodedata.asm` (+ `unicodedata_tables.asm`,
+  `unicodenorm.asm`, `unicodenorm_tables.asm`, `ucd32.asm`, `ucd32_tables.asm`),
+  and `zlib.asm`.
+  `table.asm` is the single registry both `import_init` and
+  `sys.builtin_module_names` read from
 - `src/pyo/exc_oserror.asm` — what OSError does that no other exception does:
   the constructor that rewrites its own class from the errno, the four named
   attributes beside `.args`, the message assembled from them, and CPython's
   errno-to-subclass table
-- `src/pyo/exc_str.asm` — how an exception renders itself: `repr()` and
-  `str()` for every exception, plus the two that are not the general case --
-  SyntaxError, which shows the file, the line and a caret before it says what
-  was wrong, and UnicodeError, whose `str()` is assembled from five named
-  attributes rather than from `.args`.  Split off when `exception.asm` reached
-  the 100k cap; what stayed is the exception ITSELF -- the type table,
-  construction, teardown, attribute access and the methods
+- `src/pyo/exc_str.asm` — exception rendering: `repr()` and `str()` for every
+  exception, plus SyntaxError (file, line, and caret) and UnicodeError
+  (assembled from five named attributes); `exception.asm` owns the type table,
+  construction, teardown, attribute access, and methods
 - `src/pyo/*.asm` — Type implementations (int, str, list, dict, tuple, func,
   class, iter, singleton, bytes, bytearray, memoryview, code).
-  `dict_views.asm` is the three view types `dict.keys()`, `.values()` and
-  `.items()` return, and everything only they do; `dict.asm` is the table.
-  Split off when `dict.asm` reached the 100k cap.
-  `bytes_decode.asm` is bytes -> str and why it sometimes cannot be: the three
-  codecs that are not a table, the UTF-8 validator under them, and the
-  UnicodeDecodeError worded the way CPython words it.  Split off when
-  `bytes.asm` reached the 100k cap; what stayed is bytes *itself*.  `class.asm` is
-  the class and the instance -- construction, the reprs, dealloc and the
-  collector's view of both -- while `typeattr.asm` is reading and writing a
-  class's attributes, `type_getattr` included.  Split off when `class.asm`
-  reached the 100k cap a second time.  `instance_alloc.asm` is
-  where an instance comes from, including the constructors a subclass of a
-  builtin needs; `method.asm` is the bound method; `descriptors.asm` is
-  staticmethod, classmethod, property and the getset and member descriptors
-  as DESCRIPTORS -- the constructors, `__get__` / `__set__` / `__delete__`
-  and the type objects -- while `descr_attr.asm` is what the three wrappers
-  answer by name: property's `fget` / `fset` / `fdel` and its `getter()` /
-  `setter()` / `deleter()` copies, `__func__` and the names forwarded to it,
-  and `__isabstractmethod__`.  Split off when `descriptors.asm` reached the
-  100k cap; `str_mod.asm` is the `%`
-  operator, for str and for bytes both -- the conversion is only known there,
-  so the argument is converted there.  `asyncgen.asm` is the three objects an
-  async generator hands out -- the asend and athrow awaitables and the box each
-  `yield` arrives in -- and what drives them; `generator.asm` is the generator,
-  the coroutine and the async generator themselves.  Split off when
-  `generator.asm` reached the 100k cap
+  `dict_views.asm` owns the three view types `dict.keys()`, `.values()`, and
+  `.items()`; `dict.asm` owns the table.
+  `bytes_decode.asm` owns bytes-to-str decoding (UTF-8/latin-1/ASCII, validator,
+  and `UnicodeDecodeError`); `bytes.asm` owns bytes itself.
+  `class.asm` owns class/instance construction, reprs, dealloc, and GC traverse;
+  `typeattr.asm` owns reading and writing class attributes (`type_getattr`).
+  `instance_alloc.asm` owns instance allocation and builtin-subclass
+  constructors; `method.asm` owns bound methods; `descriptors.asm` owns
+  staticmethod, classmethod, property, getset, and member descriptors;
+  `descr_attr.asm` owns their attribute access (`fget`/`fset`/`fdel`,
+  `getter`/`setter`/`deleter`, `__func__`, `__isabstractmethod__`).
+  `str_mod.asm` owns the `%` operator for both str and bytes.
+  `asyncgen.asm` owns async generator awaitables (`asend`/`athrow`/`_wrap`);
+  `generator.asm` owns generator, coroutine, and async generator objects
 - `src/marshal.asm` — .pyc marshal deserializer, the .pyc file reader, and
   the `marshal` module `importlib` calls `loads` on.  `src/marshalw.asm` is
   the other direction: the output buffer, the writers, the identity memo
@@ -469,30 +452,22 @@ No hand-written file exceeds 100k bytes; only generated asm may.
   `src/modules/impcore.asm` is `_impcore`, whose `create_builtin` is where
   BuiltinImporter ends up.  Bytecode is cached under the `apython-312` tag
   only, and `make` precompiles `stdlib/` and `lib/` with apython itself
-- `src/import_find.asm` — WHERE the assembly finder looks: which file under
-  a `sys.path` entry answers a name (a package directory, a cached `.pyc`
-  under either tag, a sourceless `.pyc`, the source), when a `.pyc` is stale,
-  the PEP 420 portions and the namespace module made from them.  Split off
-  when `import.asm` reached the 100k cap; what stayed decides WHAT to import
+- `src/import_find.asm` — assembly finder path resolution: locating a package
+  directory, cached `.pyc`, sourceless `.pyc`, source file, staleness checks,
+  and PEP 420 namespace packages; `import.asm` decides what to import
 - `src/modules/io.asm` — the `_iocore` module: the four `_IOBase` types the rest
   of the I/O stack subclasses, `UnsupportedOperation`, `FileIO` and `BytesIO`.
   The buffering and text layers are `lib/_io.py`, which assembles both halves
   under the name `_io`
-- `src/modules/posix.asm` / `src/modules/posixproc.asm` — the `posix` module: the file and
-  directory syscalls in the first, and everything that makes a second process
-  -- fork, execv, _exit, kill, setsid and PEP 3143's fork hooks -- in the
-  second.  `lib/_posixsubprocess.py` builds `subprocess`'s fork_exec on them.
-  `src/modules/posixpath.asm` is how an ARGUMENT becomes a path -- str, str
-  subclass, bytes, bytes subclass or one `__fspath__` step, with the embedded
-  NUL refused before the kernel sees it -- split off when `posix.asm` reached
-  the 100k cap, along the seam every syscall wrapper already begins at.  It is
-  not only posix's: `_io.FileIO` opens from there too, which is what makes
-  `open(b"...")` and `open()` of a str subclass work.  `src/include/posixpath.inc`
-  is the private ABI the two halves share.  `src/modules/posixfd.asm` is the
-  two descriptor calls that are neither a read nor a write, `fcntl` and
-  `flock`; `lib/fcntl.py` puts the constants and `lockf` on top, and
-  `lib/resource.py` sits the same way on `posix.prlimit` and
-  `posix.getrusage` in `posixproc.asm`
+- `src/modules/posix.asm` / `src/modules/posixproc.asm` — the `posix` module:
+  file and directory syscalls in `posix.asm`; process calls (fork, execv,
+  _exit, kill, setsid, PEP 3143 fork hooks) in `posixproc.asm`.
+  `lib/_posixsubprocess.py` builds `subprocess`'s `fork_exec` on them.
+  `src/modules/posixpath.asm` converts arguments to paths (str, bytes, subclasses,
+  `__fspath__`, embedded NUL check) for both `posix` and `_io.FileIO`, sharing
+  `src/include/posixpath.inc`.  `src/modules/posixfd.asm` owns `fcntl` and
+  `flock`; `lib/fcntl.py` adds constants and `lockf`, and `lib/resource.py`
+  wraps `posix.prlimit` and `posix.getrusage`
 - `src/modules/unicodenorm.asm` — UAX #15: the four normal forms and
   `decomposition()`, over the generated `unicodenorm_tables.asm`.  One engine
   serves two DATABASES -- the current one and the frozen Unicode 3.2 copy
@@ -595,13 +570,11 @@ No hand-written file exceeds 100k bytes; only generated asm may.
   CPython asks the real type first and `__class__` only when that says no, and
   so does this
 - `src/buildclass.asm` — `type_from_parts`, the type constructor.
-  `buildclass_stmt.asm` is the `class` statement in front of it
-  -- `__build_class__`, the bases through `__mro_entries__`, the metaclass and
-  `__prepare__` -- `buildclass_type.asm` is `type`'s own methods, `type.__new__`
-  among them, and `buildclass_ns.asm` is what the constructor does to the
-  new class's namespace: `__set_name__`, the `__eq__`-without-`__hash__`
-  rule, the implicit classmethods and private-name mangling.  All three were
-  split off when `buildclass.asm` reached the 100k cap
+  `buildclass_stmt.asm` owns the `class` statement (`__build_class__`,
+  `__mro_entries__`, metaclass resolution, `__prepare__`);
+  `buildclass_type.asm` owns `type`'s own methods (`type.__new__`);
+  `buildclass_ns.asm` owns namespace processing (`__set_name__`,
+  `__eq__`-without-`__hash__`, implicit classmethods, private-name mangling)
 - `src/slots.asm` — Installs slot wrappers on a heaptype from the dunders it defines
 - `src/mro.asm` — C3 linearization, `type_mro_next`, `type_is_subtype`
 - `src/format.asm` — The format-spec mini-language (`format()`, f-strings, `%`)
@@ -609,9 +582,9 @@ No hand-written file exceeds 100k bytes; only generated asm may.
   `co_exceptiontable`, plus traceback rendering
 - `src/frame.asm` — Frame alloc/dealloc
 - `src/object.asm` — Base PyObject ops (alloc, refcount, dealloc, `obj_richcompare_bool`)
-- `src/objerr.asm` — the arity and receiver error messages, split off when
-  `object.asm` reached the 100k cap.  Each builds its text into a stack
-  buffer and hands it to `raise_exception`; none of them returns
+- `src/objerr.asm` — Arity and receiver error message builders (`set_*`): each
+  formats the message into a stack buffer, records the exception, and returns 0
+  (opcode-level jumping twins `raise_*` live in `src/opcodes/raise.asm`)
 - `src/runtime.asm` — The freestanding layer: syscalls, PLT-free memory and
   string ops, and `fatal_error`
 - `src/alloc.asm` — where memory comes from.  `ap_malloc`, `ap_free` and
@@ -626,8 +599,9 @@ No hand-written file exceeds 100k bytes; only generated asm may.
   whole corpus runs on a mixed pool/libc heap
 - `src/compiler/` — The Python **source** compiler (see below)
 - `src/include/` — `object.inc` (every struct and id enum), `macros.inc`,
-  `value.inc`, `threadstate.inc` (the per-thread state, see above), `opcodes.inc`, and the three private ABIs `sre.inc`,
-  `eventloop.inc` and `listsort.inc`
+  `value.inc`, `sync.inc`, `gil.inc`, `threadstate.inc` (per-thread state),
+  `opcodes.inc`, `posixpath.inc`, and private ABIs (`sre.inc`, `eventloop.inc`,
+  `listsort.inc`)
 
 ## Source Compiler (`src/compiler/`)
 
@@ -648,7 +622,7 @@ f-strings, async, comprehensions, PEP 695 type parameters.
 | `parse_str.asm` | string literals: the escapes, `\N{...}`, implicit concatenation, and whether a run is an f-string |
 | `prule.asm` | **generated** -- `prule_table`, the precedence grammar |
 | `parse_stmt.asm` | statements, and the soft keywords `match` and `type` |
-| `parse_try.asm` | `try` and `with`, which share a frame layout because they are the same shape -- a suite, then clauses that run whether it finished or not.  Split off when `parse_stmt.asm` reached the 100k cap, along the seam `codegen_try.asm` already uses |
+| `parse_try.asm` | `try` and `with` statement parsing (shared frame layout for suite + cleanup clauses) |
 | `pattern.asm` | `match` patterns |
 | `fstring.asm` | f-string fields, lexed as spans of the same source |
 | `fstrscan.asm` | where a literal ends, under PEP 701 -- the one definition the lexer and both field scanners share |
@@ -656,7 +630,7 @@ f-strings, async, comprehensions, PEP 695 type parameters.
 | `codegen.asm` | AST kind → emitter jump table; `_stmt`/`_func`/`_try`/`_comp`/`_match` for the rest.  `_try` also holds `except*`, `with` and `await`: they are one unwinder |
 | `assemble.asm` | EXTENDED_ARG fixpoint, stack depth, exception table, line table |
 | `compile.asm` | pipeline driver and lifetime, and the `code_from_path` and `compile()`/`exec()`/`eval()` entry points |
-| `comperr.asm` | how a compile REPORTS rather than what it compiles: `comp_error` and its siblings (the compiler cannot raise, so an error is recorded and made pending after every buffer is freed), the message builder, the location a SyntaxError carries, and the deferred warnings.  Split off when `compile.asm` reached the 100k cap |
+| `comperr.asm` | compile error and warning reporting: `comp_error` and siblings (recorded and raised after buffers are freed), message builder, SyntaxError location, and deferred warnings |
 | `unicodename.asm` | **generated** -- the names `\N{...}` resolves, front-coded: `db shared, cpdelta, "suffix", 0` per entry, decoded as the scan walks |
 | `gen_unicodename.py` | regenerates `unicodename.asm` from `unicodedata` |
 | `unicodecase.asm` | **generated** -- the case mappings and the character flags |
@@ -856,16 +830,11 @@ Opcodes have trailing CACHE words that must be skipped. Key counts (each = 2 byt
   same mistake: the collector never sees them, so a cycle through one is
   uncollectable.
 
-- **A removed load whose guard stayed.** The `(payload, tag)` conversion deleted many `key_tag` loads; where the `test`/`jz` that used them was left in place it now reads a stale register — `from mod import *` and `dict.popitem()` both failed this way, silently. When deleting a load, delete its test.
-  **And keep reading past the test.** The guard is rarely the only consumer:
-  converting `dunder_lookup`, `dunder_call_1` and `dict_get` to return a Value
-  swept every guard and left five `V_PACK rax, rdx` / `INCREF_VAL rax, rdx`
-  one line below one, still reading the tag register nothing had written. All
-  five produced wrong ANSWERS rather than crashes — an int 2^50 out, or an
-  INCREF skipped and a borrowed reference pushed — so `make check`,
-  `check-cpython`, both `-source` gates, `lint.py` and `INT_STRESS=1` were all
-  green over them. After converting a funnel, grep its call sites for the tag
-  register and read to the next write of it, not to the next branch.
+- **A removed load whose guard stayed.** When deleting a tag load, delete both
+  its `test`/`jz` guard and any downstream `V_PACK`/`INCREF_VAL` consumer that
+  still reads the old tag register. After converting a funnel to return a Value,
+  grep its call sites for the tag register and inspect down to the next write of
+  that register, not just to the next branch.
 
 ## Adding a New Test
 

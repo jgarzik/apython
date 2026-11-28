@@ -1,8 +1,8 @@
 # apython
 
 A Python 3.12 bytecode interpreter and source compiler written in x86-64 NASM
-assembly for Linux, exploring fast single-core Python execution—with a focus on
-floating-point and integer performance—without a JIT.
+assembly for Linux, featuring free-threaded parallel execution (no GIL) and
+fast integer and floating-point performance without a JIT.
 
 ## Table of Contents
 
@@ -33,9 +33,10 @@ interpreter overhead and keep hot paths tight on x86-64 hardware.
 
 On current measurements, apython runs roughly **1.4x–1.5x faster than CPython
 3.12** on macro and core benchmarks (up to **~1.8x–2.1x** on integer and
-floating-point suites) and passes over **70%** of CPython 3.12's matched test
-suite without crashing. See [ROADMAP.md](ROADMAP.md) for live numbers,
-per-suite breakdowns, and remaining gaps.
+floating-point suites) and passes **75.3%** of CPython 3.12's mission-scope
+matched test suite (**73.6%** of the full denominator). See
+[ROADMAP.md](ROADMAP.md) for live numbers, per-suite breakdowns, and remaining
+gaps.
 
 ## Key Highlights
 
@@ -57,9 +58,10 @@ per-suite breakdowns, and remaining gaps.
   `Lib/` (`stdlib/`), paired with native assembly builtin modules
   (`src/modules/`) and thin Python stand-ins (`lib/`) over system libraries
   for TLS/crypto, compression, XML, SQLite, and FFI (`ctypes`).
-- **Reference counting + 3-generation cycle GC** — deterministic deallocation
-  with generational cycle collection across containers, classes, frames,
-  generators, and closures.
+- **Free-threaded runtime (no GIL)** — pthreads execute Python bytecode in
+  parallel across cores (`sys._is_gil_enabled() == False`), with biased
+  reference counting, `rt_threaded`-gated 32-bit futex leaf locks, and an
+  8-shard Stop-The-World (STW) 3-generation cycle collector.
 - **Native `io_uring` / `epoll` async I/O** — pure-assembly `asyncio` event
   loop and TCP streams, with direct Linux syscalls for core I/O paths.
 - **DWARF debug symbols** — full GDB support with frame-pointer unwinding,
@@ -154,6 +156,7 @@ in-tree compiler end to end.
   ./apython --selftest-value    # NaN-box encode/decode boundary checks
   ./apython --selftest-compile  # compiler encoder checks
   ./apython --selftest-alloc    # pool allocator checks
+  ./apython --selftest-sync     # futex lock, BRC, and STW coordinator checks
   ```
 - **GDB:** Binaries are assembled with `-g -F dwarf` and frame pointers, so
   `gdb --args ./apython script.py` provides function names, backtraces, and

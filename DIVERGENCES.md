@@ -182,47 +182,23 @@ would have been extra code to reproduce a regression.
 `tests/test_settrace.py` compares every other event against CPython and
 deliberately filters `'opcode'` out of the one case that asks for it.
 
-## A buffer reached through `tp_as_buffer` is a read-only view of BYTES
+## Buffer protocol limitations (shape, half-float, PyBUF_SIMPLE)
 
-`PyTypeObject` carries a `tp_as_buffer`, and it answers one question -- where
-the memory is and how much of it there is.  CPython's `Py_buffer` answers six
-more: the item format, the item size, the shape, the strides, the suboffsets
-and whether the consumer may write.  So a `memoryview` obtained through the
-slot differs from CPython's in two ways:
+`PyTypeObject.tp_as_buffer` (`BUF_GETINFO` / `BUF_ACQUIRE` / `BUF_RELEASE`)
+exports pointer, byte length, item format, item size, writability, and active
+export counts (so resizing a `bytearray` or `array` under a live view raises
+`BufferError` as in CPython).  Three parts of CPython's `Py_buffer` model remain
+absent:
 
-- It is **read-only**, because the slot has no way to say otherwise: CPython's
-  consumer asks for write access and the exporter grants or refuses it, and
-  there is no request here to carry that in.  A write is refused rather than
-  guessed at.  (Where the bytes may MOVE is a separate question, and the slot
-  does answer it: a view acquires an export and the exporter refuses a resize
-  while one is outstanding, which is why `a.append(x)` under a live view raises
-  BufferError exactly as CPython's does.)
-- It is a view of **bytes**: `format` is `'B'` and `itemsize` is `1`, so
-  `len(memoryview(array('i', [1, 2])))` is 8 here and 2 in CPython, and
-  indexing yields a byte rather than an item.  `bytes(m)` and `m.tobytes()`
-  agree exactly, which is what every caller of `bytes_like_ptr_len` actually
-  reads.
-
-The second is now only half true.  `cast()` handles the native format codes --
-signed and unsigned integers of every width, `f`, `d`, `?` and `c` -- so a
-view MADE by cast() decodes its items correctly.  What a view obtained through
-the SLOT reports is still `'B'` and itemsize 1, because the slot has no field
-to carry a format in: widening it means a new calling convention and every
-`bytes_like_ptr_len` caller with it.
-
-Two things remain absent inside `memoryview` itself, and neither is what the
-slot's narrowness forces:
-
-- **A shaped cast.**  `cast(fmt, shape)` ignores the shape, so `ndim` is
-  always 1 and `shape` a 1-tuple.  CPython refuses multi-dimensional
-  sub-views and iteration outright -- `m[0]` on a 2-D view is a
-  NotImplementedError there -- so what is missing is `ndim`, `shape`,
-  `strides`, a nested `tolist()` and a tuple index.  Measured against
-  CPython's own test_memoryview, it buys nothing: not one of that module's
-  remaining failures here mentions shape or ndim.  Recorded rather than
-  built for exactly that reason.
-- **`e`, the half-float.**  The one native code `cast()` refuses and CPython
-  accepts.  Its decode is a bit layout rather than a load.
+- **A shaped / multi-dimensional cast.**  `cast(fmt, shape)` ignores the shape,
+  so `ndim` is always 1 and `shape` a 1-tuple.  What is missing is `ndim`,
+  `shape`, `strides`, a nested `tolist()` and tuple indexing.
+- **`e`, the half-float.**  The one native format code `cast()` refuses and
+  CPython accepts.  Its decode is a bit layout rather than a load.
+- **Request flags (`PyBUF_SIMPLE`).**  Because the slot does not model request
+  flags, `array.frombytes` names the three types CPython accepts in practice
+  (`bytes`, `bytearray`, `memoryview`) rather than asking the exporter for
+  `PyBUF_SIMPLE`.
 
 ## `sys.stdout.buffer` is a FileIO beside the text half, not underneath it
 
@@ -251,12 +227,6 @@ never reaches the rule.
 
 Making `sys.stdout` a real `TextIOWrapper` over a real `BufferedWriter` closes
 all of it, and costs the start-up above.
-
-`array.frombytes` is the one place the narrow model is visible in the other
-direction.  CPython asks for `PyBUF_SIMPLE`, which an exporter carrying its own
-format declines, so `a.frombytes(another_array)` is a TypeError there -- and
-since the slot does not model the request flags, the three types CPython
-accepts in practice are named instead of asked.
 
 ## Test oracles
 
@@ -386,25 +356,18 @@ PEP 709 inlines a list, set or dict comprehension into the block it is
 written in.  This does not: every comprehension gets a code object, a call
 and a frame, which is what CPython did through 3.11.
 
-It was inlined for a while, and taken out again because it cannot be done
-correctly on a symbol table that classifies a name once per scope.  Inlining
-needs the target to be a fast local of the ENCLOSING scope while every other
-meaning of that name stays what it was, and CPython gets that by giving one
-name two storages at once: for
+Inlining cannot be done correctly on a symbol table that classifies a name once
+per scope.  It needs the target to be a fast local of the enclosing scope while
+every other meaning of that name stays what it was, and CPython gets that by
+giving one name two storages at once: for
 
     x = 5
     y = [x for x in range(3)]
 
-its module code object carries `x` in co_varnames AND in co_names, and
-decides which at each USE.  Saying only one of those redefined the name for
-the whole block, and three things followed -- `[i for i in r]` beside any
-other `i` took the other one over and left it unbound; a target the block
-declared `global` had no fast slot for LOAD_FAST_AND_CLEAR to name, so the
-oparg was -1; and a target captured by a nested lambda became a cell that
-LOAD_FAST_AND_CLEAR then wrote through as though it were not.  Two of those
-were segfaults, in the most ordinary comprehension there is.  Expressing it
-properly means a per-USE classification, which is a larger change than the
-effects it buys.
+its module code object carries `x` in `co_varnames` AND in `co_names`, and
+decides which at each use.  Without per-use classification, a comprehension
+target conflicts with outer locals, `global` declarations, and closure cells.
+Expressing it properly means a per-use classification in the symbol table.
 
 What it costs, and all it costs:
 
@@ -445,12 +408,10 @@ exist.
 
 ## `platform.python_implementation()` answers `CPython`
 
-`sys.version` is `3.12.0 (apython 0.6.0) [NASM x86-64]`, and the bracketed
-compiler field at the end is there because `platform._sys_version` will not
-parse the string without one -- its regex ends in `\[([^\]]+)\]?`, and every
-call into `platform` raised `ValueError: failed to parse CPython sys.version`
-while the field was missing.  `platform` is reached by a great deal of
-ordinary code; `test_wsgiref`'s thirty-five tests all ended there.
+`sys.version` is `3.12.0 (apython 0.6.0) [NASM x86-64]`, including the
+bracketed compiler field that `platform._sys_version`'s regex expects
+(`\[([^\]]+)\]?`).  Without a bracketed field, `platform` raises
+`ValueError: failed to parse CPython sys.version`.
 
 What the string cannot do is say `apython`.  `python_implementation()` is
 `_sys_version()[0]`, and the name is chosen before the regex runs, by three
@@ -558,12 +519,13 @@ module.
 
 ## `sys.getsizeof()` reports the allocation, not CPython's number
 
-`sys.getsizeof(1)` is 48 here and 28 in CPython; `sys.getsizeof('abc')` is 40
+`sys.getsizeof(1)` is 56 here and 28 in CPython; `sys.getsizeof('abc')` is 48
 against 44.  The sizes are honest for this interpreter and simply describe a
-different object: an int carries a compact `ival` and an `mpz_t` slot that is
-only initialised on overflow, where CPython's is a variable-length digit array;
-a str keeps UTF-8 with a byte length and a code-point length, where CPython's
-keeps a latin-1/UCS-2/UCS-4 body with a different header.
+different object (including the 24-byte BRC `PyObject` header): an int carries
+a compact `ival` and an `mpz_t` slot that is only initialised on overflow,
+where CPython's is a variable-length digit array; a str keeps UTF-8 with a byte
+length and a code-point length, where CPython's keeps a latin-1/UCS-2/UCS-4
+body with a different header.
 
 `object.__sizeof__` answers `tp_basicsize` and each type that knows better
 adds its own variable part, which is the shape CPython uses -- so the numbers

@@ -8,11 +8,9 @@ no crashes on CPython's corpora, and performance at or above CPython's.
 
 This file owns "what is left and in what order".  When an item or defect is
 completed, delete it rather than adding historical "done" notes — git history
-is the record of completed work.  `ROADMAP.md` replaces `bugs.md`, whose open
-entries are in the [defect list](#open-defects) below.  `DIVERGENCES.md`
-records where the tree answers differently from CPython and why; nothing in it
-is a ruling, and the entries that cost tests are scheduled here like any other
-gap.
+is the record of completed work.  `DIVERGENCES.md` records where the tree
+answers differently from CPython and why; nothing in it is a ruling, and the
+entries that cost tests are scheduled here like any other gap.
 
 Every number below was measured on 2026-11-28 at `59ccad98` (with
 `array` full parity and `test_functools` fixes), against a CPython 3.12.9
@@ -149,8 +147,9 @@ One model change with a wide reach: `inspect`, `pydoc`, `doctest`, `pickle`,
 - **`__text_signature__` and `__doc__`.** No builtin has either:
   `inspect.signature(len)` raises, `help()` has nothing to show, `type` has no
   `__text_signature__`.  The source for both is CPython's clinic output.
-- **`__module__` of a module-level builtin** is always `builtins`
-  (`math.log.__module__`), so pickling one by reference fails.
+- **`__module__` of most module-level builtins** defaults to `'builtins'`
+  (`math.log.__module__`), so pickling them by reference fails (only builtins
+  that explicitly set `PyBuiltinObject.func_module` report their module).
 - **A Python stand-in for a C function binds as a method.** `io.open` stored
   as a class attribute becomes a bound method; CPython's does not.  That is
   ~100 `test_io` failures, and the same trap waits in every `lib/` module.
@@ -255,10 +254,9 @@ One model change with a wide reach: `inspect`, `pydoc`, `doctest`, `pickle`,
   `test_builtin` 62, `test_class`, `test_super` 13, `test_property` 12,
   `test_weakref` 29, `test_gc` 25, `test_finalization` 10.
 - **Tracebacks.** `test_traceback` 50 failing, 122 more behind `cpython_only`.
-- **Buffer protocol.** A view through `tp_as_buffer` is read-only bytes with
-  no format; no shaped `cast`; PEP 688 `__buffer__` works for a Python class
-  but `mmap` exports none (so `re.search(pat, mmap)` fails), and `bytes`,
-  `bytearray`, `memoryview`, `array` lack `__buffer__` /
+- **Buffer protocol.** No shaped / multi-dimensional `cast` (`ndim > 1`) or
+  `'e'` half-float; `mmap` exports no buffer (so `re.search(pat, mmap)` fails);
+  `bytes`, `bytearray`, `memoryview`, `array` lack `__buffer__` /
   `__release_buffer__`; `PickleBuffer` is not accepted by `memoryview`.
   `test_memoryview` 11, `test_buffer` 13, `test_picklebuffer`, out-of-band
   pickle (~90 failing subtests).
@@ -270,7 +268,7 @@ Everything left is a module a handful of tests short.  266 file modules have a
 gap; 156 of them are within ten tests and sum to about 580.  The larger ones:
 
 `test_re` 52, `test_pickle` 58 and `test_pickletools` 16 (classes found by
-qualified name, `reversed`/`map`/`zip` pickling), `test_codecs` 34 and
+qualified name, `map`/`zip` pickling), `test_codecs` 34 and
 `test_codeccallbacks` 17 (error-handler edge cases), `test_bytes` 36,
 `test_datetime` 30 (`_datetime` reprs), `test_csv` 26 (`Reader`/`Writer`
 types), `test_unicode` 24, `test_marshal` 29, `test_sys` 46, `test_zlib` 21,
@@ -304,8 +302,7 @@ of them are missing argument validation of one kind.
 - **`V_PACK` / `TAG_*` scaffolding** left from the NaN-box migration.
 - **Stack alignment outside the GMP paths** (see defects).
 - **STW detach coverage:** `fsync`, FIFO `open` and compression of a large
-  buffer do not detach for STW safepoints; ctypes' `errno` is global;
-  helgrind/tsan has never been run.
+  buffer do not detach for STW safepoints; helgrind/tsan has never been run.
 - **Docblocks without a signature line**, ratcheted by
   `tests/docblock_floor.txt`.
 
@@ -330,15 +327,11 @@ rows are owed.  Ratios are apython speed over CPython's.
 
 - **Calls made with a misaligned stack, everywhere except the paths into
   GMP.**  `INT_NEED_MPZ` calls at the wrong parity in every expansion;
-  `V_PACK`'s cold path runs after `leave`, eight bytes out; `dict_lookup`
-  enters `obj_richcompare_bool` misaligned and everything beneath inherits it.
-  No source-level check can see these.  What works is a CFG walk over the
-  *disassembly* tracking rsp from entry, told that an opcode handler is
-  entered by `jmp` and so at the opposite parity.  `tests/gmp_align_probe.sh`
-  covers the GMP sites only.
-- **A builtin's own raise is still a non-local jump**, so a C caller cannot
-  absorb it and a builtin `__init__` that refuses its arguments leaks the
-  instance.  `python3 src/compiler/raisemap.py` is the map.
+  `dict_lookup` enters `obj_richcompare_bool` misaligned and everything
+  beneath inherits it.  No source-level check can see these.  What works is a
+  CFG walk over the *disassembly* tracking rsp from entry, told that an opcode
+  handler is entered by `jmp` and so at the opposite parity.
+  `tests/gmp_align_probe.sh` covers the GMP sites only.
 - **Attribute lookup is instance-dict-first unless the MRO holds a data
   descriptor.**  Observable only when user code mutates the class during the
   lookup.

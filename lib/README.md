@@ -1,64 +1,52 @@
-# `lib/` — what stands in for CPython's C modules
+# `lib/` — Python Stand-Ins for CPython's C Modules
 
-apython runs CPython's own standard library: `../stdlib/` is CPython 3.12's
-`Lib/`, unmodified, copied by `tools/vendor_stdlib.sh` (see
-`../stdlib/VENDORED`).  What CPython implements in C, apython implements in
-assembly -- the builtin modules in `../src/modules/` -- or here, in Python.
-This directory is that second half and nothing else.
+apython runs CPython's unmodified standard library (`../stdlib/`, vendored via
+`tools/vendor_stdlib.sh`; version tag in `../stdlib/VENDORED`). What CPython
+implements in C, apython implements either in assembly (`../src/modules/`) or
+here in Python.
 
-It comes AFTER `stdlib/` on `sys.path`, so no file here can shadow a CPython
-module of the same name.  A module that needs to differ from CPython's is a
-bug to fix or a C module to provide; it does not belong ahead of the real one.
-In an installed tree this directory is `lib/python3.12/lib-dynload/`, which is
-where CPython keeps its own C extension modules.
+`lib/` sits **after** `stdlib/` on `sys.path`, so no file here can shadow a
+vendored CPython module. In an installed tree (`make install`), this directory
+is `lib/python3.12/lib-dynload/`.
 
-`test/` is the exception, and is not a stand-in: it is the handful of
-CPython's `Lib/test` helpers that `tests/cpython/` imports, some modified.
-CPython's `Lib/test` is not vendored, so nothing here shadows it.
+`lib/test/` is the exception: it holds the small subset of CPython `Lib/test`
+helpers imported by `tests/cpython/` (CPython's `Lib/test` is not vendored in
+`stdlib/`).
 
 ## Provenance
 
-The files written for apython are covered by the repository's MIT license
-(`../LICENSE`).  Each carries a docstring saying what it implements and what
-it does not.  The files derived from CPython are covered by the Python
-Software Foundation License as well (`LICENSE.python`).
+Files written for apython are covered by the repository's MIT license
+(`../LICENSE`). Files derived from CPython are also covered by the Python
+Software Foundation License (`LICENSE.python`).
 
 | Origin | Files |
 |---|---|
-| Generated from CPython | `_ast.py` (by `src/compiler/gen_ast.py`) |
+| Generated from CPython | `_ast.py` (by `src/compiler/gen_ast.py`), `_cjk.py` / `_codecs_*.py` / `_multibytecodec.py` tables |
 | CPython, modified for apython | `test/` |
-| Written for apython | `_ast_build.py`, `atexit.py`, `audioop.py`, `binascii.py`, `_blake2.py`, `_bz2.py`, `_codecs.py`, `_collections.py`, `_contextvars.py`, `_csv.py`, `_datetime.py`, `_decimal.py`, `faulthandler.py`, `fcntl.py`, `_frozen_importlib.py`, `_frozen_importlib_external.py`, `_importlib_bootstrap.py`, `grp.py`, `_hashlib.py`, `_imp.py`, `_io.py`, `itertools.py`, `_json.py`, `_lsprof.py`, `_lzma.py`, `_md5.py`, `mmap.py`, `_operator.py`, `_pickle.py`, `_posixsubprocess.py`, `pwd.py`, `pyexpat.py`, `_random.py`, `_reduce.py`, `resource.py`, `_runmodule.py`, `select.py`, `_sha1.py`, `_sha2.py`, `_sha3.py`, `_signal.py`, `_socket.py`, `_string.py`, `_struct.py`, `_sysconfigdata__linux_.py`, `syslog.py`, `termios.py`, `_testcapi.py`, `_testinternalcapi.py`, `_thread.py`, `_tokenize.py`, `_typing.py`, `_warnings.py`, `zlib.py` |
+| Written for apython | `_ast_build.py`, `_ast_load.py`, `_asyncio.py`, `atexit.py`, `audioop.py`, `binascii.py`, `_blake2.py`, `_bz2.py`, `_cjk.py`, `_codecs.py`, `_codecs_cn.py`, `_codecs_hk.py`, `_codecs_iso2022.py`, `_codecs_jp.py`, `_codecs_kr.py`, `_codecs_tw.py`, `_collections.py`, `_contextvars.py`, `_csv.py`, `_ctypes.py`, `_ctypes_test.py`, `_datetime.py`, `_decimal.py`, `faulthandler.py`, `fcntl.py`, `_frozen_importlib.py`, `_frozen_importlib_external.py`, `grp.py`, `_hashlib.py`, `_imp.py`, `_importlib_bootstrap.py`, `_io.py`, `itertools.py`, `_json.py`, `_lsprof.py`, `_lzma.py`, `_md5.py`, `mmap.py`, `_multibytecodec.py`, `_operator.py`, `_pickle.py`, `_posixsubprocess.py`, `pwd.py`, `pyexpat.py`, `_random.py`, `_reduce.py`, `_repl.py`, `resource.py`, `_runmodule.py`, `select.py`, `_sha1.py`, `_sha2.py`, `_sha3.py`, `_signal.py`, `_socket.py`, `_sqlite3.py`, `_ssl.py`, `_string.py`, `_struct.py`, `_sysconfigdata__linux_.py`, `syslog.py`, `termios.py`, `_testcapi.py`, `_testinternalcapi.py`, `_thread.py`, `_tokenize.py`, `_typing.py`, `_warnings.py`, `zlib.py` |
 
-The table is the licence attribution for this directory, so a file added
-here belongs in it.
+Keep this table up to date whenever files are added to or removed from `lib/`.
 
-## The two-halves modules
+## Two-Halves Modules
 
-Several C modules are split between assembly and Python: the syscalls, the
-struct layouts and the hot loops are a builtin module named `_<x>core`, and
-the object model on top of them is a file here named for the C module CPython
-has.  The split is invisible from outside -- the types report the C module's
-name in their `__module__`, and CPython's own Python module imports from it
-unchanged.
+Several C modules split between a native assembly core (`_<x>core` in
+`src/modules/`) for syscalls, C library ABIs, struct layouts, and hot loops, and
+a Python wrapper here implementing the Python-facing object model, defaults,
+keyword arguments, and error wordings:
 
-- `_io.py` over `_iocore`: the buffering and text layers over the raw layer
-  and the type objects.  It must not be called `_pyio`, which is CPython's
-  own Python replica of the C module and would then be found in `stdlib/`.
-- `_socket.py` and `select.py` over `_socketcore`: the socket type, the
-  sockaddr packing for AF_INET and AF_UNIX, the timeout loop, and `select()`
-  over `poll()`.  IPv6, `sendmsg`/`recvmsg` and a real resolver are absent:
-  `getaddrinfo` answers for dotted quads and for the names in `/etc/hosts`,
-  and `Lib/socket.py` guards the rest with `hasattr`.
+- `_io.py` over `_iocore`: buffering and text layers over `FileIO`, `BytesIO`,
+  and `_IOBase`.
+- `_socket.py` and `select.py` over `_socketcore`: socket object, `AF_INET` /
+  `AF_UNIX` sockaddr packing, timeouts, `sendmsg`, and `select()` over `poll()`
+  (IPv6, `recvmsg`, and full DNS resolution remain absent).
 - `_signal.py` over `_signalcore`: `ItimerError` and `valid_signals()` over
-  the handlers and the trampoline.
-- `zlib.py`, `_bz2.py`, `_lzma.py` and `_hashlib.py` over `_zlibcore`,
-  `_bz2core`, `_lzmacore` and `_hashlibcore`: shims over the system
-  libraries, where the core takes fixed positional arguments and every
-  default, keyword and error wording is Python's business.
+  signal handlers and trampolines.
+- `zlib.py`, `_bz2.py`, `_lzma.py`, `_hashlib.py`, `_ssl.py`, `_sqlite3.py`,
+  `_ctypes.py`, `pyexpat.py`, `mmap.py`, `_thread.py`, and `_asyncio.py` over
+  their respective `src/modules/` native cores.
 
-## The alias modules
+## Alias Modules
 
-`_datetime.py`, `_json.py`, `_pickle.py` and `_decimal.py` exist so that
-`test.support.import_fresh_module` does not return None for the accelerator;
-none of them is faster than the pure-Python module it re-exports.  See
-DIVERGENCES.md, "The alias modules in lib/".
+`_datetime.py`, `_json.py`, `_pickle.py`, and `_decimal.py` stand in for
+CPython's C accelerators so `test.support.import_fresh_module` does not return
+`None`. See `DIVERGENCES.md` ("The alias modules in `lib/`").
