@@ -122,10 +122,12 @@ on what is missing, so none of this shows in the headline.
   is empty, so `os.fwalk` is absent: 30); `posix_spawn` / `posix_spawnp` (43);
   `openpty`, `forkpty`, `login_tty` (21, plus `pty`); `system`, `mkfifo`,
   `mknod`, `statvfs`, `getrandom`, `wait3`/`wait4`/`waitid`, `readv`/`writev`/
-  `preadv`/`pwritev`, `splice`, `copy_file_range`, `sendfile`, `eventfd`,
-  `memfd_create`, the xattr calls, the scheduler calls, `setgroups`/
-  `initgroups`/`setres*id`, `confstr`, `chroot`, `fchown`, `times_result`.
-  138 names in all; `shutil.disk_usage` is missing because of `statvfs`.
+  `preadv`/`pwritev`, `splice`, `copy_file_range`, `eventfd`,
+  `memfd_create`, the xattr calls, the remaining scheduler calls
+  (`sched_setaffinity`, `sched_yield`, `sched_getscheduler`/`setscheduler`,
+  `sched_getparam`/`setparam`, `sched_get_priority_*`, `sched_rr_get_interval`),
+  `setgroups`/`initgroups`/`setres*id`, `confstr`, `chroot`, `fchown`.
+  134 names in all; `shutil.disk_usage` is missing because of `statvfs`.
 - **`signal`, ~30.** `pthread_sigmask`, `pthread_kill`, `sigwait`,
   `sigwaitinfo`, `sigtimedwait`, `sigpending`, `SIGRTMIN`/`SIGRTMAX`.
 - **`subprocess`.** `umask=`, `user=`, `group=`, `extra_groups=`,
@@ -160,7 +162,7 @@ One model change with a wide reach: `inspect`, `pydoc`, `doctest`, `pickle`,
   are absent from the type's dict.  The structseq types miss `n_fields`,
   `__match_args__` and the tuple protocol in `dir()`.
 - **Function objects** lack `__builtins__` and `__type_params__`; `type` lacks
-  `__annotations__`, `__type_params__`, `__abstractmethods__`.
+  `__annotations__`, `__abstractmethods__`.
 - Yield: `test_inspect` 61, `test_doctest` 67, `test_pydoc` 31, `test_io` 89,
   `test_clinic` 50, plus shares of `test_pickle`, `test_functools`,
   `test_descr`, `test_funcattrs`, `test_structseq`.
@@ -300,7 +302,7 @@ of them are missing argument validation of one kind.
   LOAD_ATTR under a raising `__getattribute__`); unwinder repairs that are now
   dead.
 - **`V_PACK` / `TAG_*` scaffolding** left from the NaN-box migration.
-- **Stack alignment outside the GMP paths** (see defects).
+- **Stack alignment outside static lint and GMP paths** (see defects).
 - **STW detach coverage:** `fsync`, FIFO `open` and compression of a large
   buffer do not detach for STW safepoints; helgrind/tsan has never been run.
 
@@ -323,13 +325,11 @@ rows are owed.  Ratios are apython speed over CPython's.
 
 ## Open defects
 
-- **Calls made with a misaligned stack, everywhere except the paths into
-  GMP.**  `INT_NEED_MPZ` calls at the wrong parity in every expansion;
-  `dict_lookup` enters `obj_richcompare_bool` misaligned and everything
-  beneath inherits it.  No source-level check can see these.  What works is a
-  CFG walk over the *disassembly* tracking rsp from entry, told that an opcode
-  handler is entered by `jmp` and so at the opposite parity.
-  `tests/gmp_align_probe.sh` covers the GMP sites only.
+- **Dynamic stack-alignment audit outside the GMP paths.**
+  `src/compiler/lint.py` enforces handler and function ABI/alignment checks
+  statically tree-wide, and `tests/gmp_align_probe.sh` samples `rsp` at
+  runtime for GMP calls, but no disassembly-level CFG walk tracks `rsp` across
+  expanded NASM macros and indirect call chains for non-GMP paths.
 - **Attribute lookup is instance-dict-first unless the MRO holds a data
   descriptor.**  Observable only when user code mutates the class during the
   lookup.
