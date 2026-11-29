@@ -2912,6 +2912,15 @@ DEF_FUNC posix_module_create, 40
     mov rdi, r12
     call posixid_register       ; the credentials and the constants, from
                                 ; posixid.asm
+    extern posixspawn_register
+    mov rdi, r12
+    call posixspawn_register    ; posix_spawn / posix_spawnp
+    extern posixsys_register
+    mov rdi, r12
+    call posixsys_register      ; PTY, wait3/4/id, getrandom, eventfd, etc.
+    extern posixio_register
+    mov rdi, r12
+    call posixio_register       ; readv/writev/splice/copy_file_range/xattr
     MODULE_ADD_FUNC posix_getcwd, pm_n_getcwd
     MODULE_ADD_FUNC posix_getcwdb, pm_n_getcwdb
     MODULE_ADD_FUNC posix_open, pm_n_open

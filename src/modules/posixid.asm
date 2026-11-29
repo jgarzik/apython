@@ -56,6 +56,36 @@ extern str_type
 extern ap_strcmp
 extern sysconf
 extern __errno_location
+extern obj_as_index
+extern exc_OverflowError_type
+extern set_type_error_counted
+extern get_iterator
+extern call_iternext
+extern structseq_set
+extern tuple_type
+extern list_type
+extern getpgid
+extern getsid
+extern setreuid
+extern setregid
+extern seteuid
+extern setegid
+extern getresuid
+extern getresgid
+extern setresuid
+extern setresgid
+extern setgroups
+extern initgroups
+extern getgrouplist
+extern sched_yield
+extern sched_get_priority_min
+extern sched_get_priority_max
+extern sched_getscheduler
+extern sched_setscheduler
+extern sched_getparam
+extern sched_setparam
+extern sched_rr_get_interval
+extern sched_setaffinity
 
 ;; The syscalls this file is the only user of.  runtime.asm holds the ones
 ;; more than one module wants; these are spelled here, beside the functions
@@ -1170,6 +1200,29 @@ DEF_FUNC posixid_register, PIR_FRAME
     MODULE_ADD_FUNC posixid_sendfile,  pid_n_sendfile
     MODULE_ADD_FUNC posixid_get_terminal_size, pid_n_get_terminal_size
     MODULE_ADD_FUNC posixid_sysconf,   pid_n_sysconf
+    MODULE_ADD_FUNC posixid_getpgid,   pid_n_getpgid
+    MODULE_ADD_FUNC posixid_getsid,    pid_n_getsid
+    MODULE_ADD_FUNC posixid_setpgrp,   pid_n_setpgrp
+    MODULE_ADD_FUNC posixid_setreuid,  pid_n_setreuid
+    MODULE_ADD_FUNC posixid_setregid,  pid_n_setregid
+    MODULE_ADD_FUNC posixid_seteuid,   pid_n_seteuid
+    MODULE_ADD_FUNC posixid_setegid,   pid_n_setegid
+    MODULE_ADD_FUNC posixid_getresuid, pid_n_getresuid
+    MODULE_ADD_FUNC posixid_getresgid, pid_n_getresgid
+    MODULE_ADD_FUNC posixid_setresuid, pid_n_setresuid
+    MODULE_ADD_FUNC posixid_setresgid, pid_n_setresgid
+    MODULE_ADD_FUNC posixid_setgroups, pid_n_setgroups
+    MODULE_ADD_FUNC posixid_initgroups, pid_n_initgroups
+    MODULE_ADD_FUNC posixid_getgrouplist, pid_n_getgrouplist
+    MODULE_ADD_FUNC posixid_sched_yield, pid_n_sched_yield
+    MODULE_ADD_FUNC posixid_sched_get_priority_min, pid_n_sched_get_priority_min
+    MODULE_ADD_FUNC posixid_sched_get_priority_max, pid_n_sched_get_priority_max
+    MODULE_ADD_FUNC posixid_sched_getscheduler, pid_n_sched_getscheduler
+    MODULE_ADD_FUNC posixid_sched_setscheduler, pid_n_sched_setscheduler
+    MODULE_ADD_FUNC posixid_sched_getparam, pid_n_sched_getparam
+    MODULE_ADD_FUNC posixid_sched_setparam, pid_n_sched_setparam
+    MODULE_ADD_FUNC posixid_sched_rr_get_interval, pid_n_sched_rr_get_interval
+    MODULE_ADD_FUNC posixid_sched_setaffinity, pid_n_sched_setaffinity
 
     ; Build posix.sysconf_names dict from pid_sysconf_table.
     call dict_new
@@ -1222,6 +1275,26 @@ DEF_FUNC posixid_register, PIR_FRAME
     INCREF rax
     mov [rbp - PIR_ENT], rax
     lea rdi, [rel pid_n_times_result]
+    call str_from_cstr_heap
+    mov [rbp - PIR_KEY], rax
+    mov rdi, r12
+    mov rsi, rax
+    mov rdx, [rbp - PIR_ENT]
+    call dict_set_str
+    mov rdi, [rbp - PIR_ENT]
+    call obj_decref
+    mov rdi, [rbp - PIR_KEY]
+    call obj_decref
+
+    ; posix.sched_param structseq (custom tp_call accepts int or 1-seq or kw)
+    lea rdi, [rel sched_param_type]
+    call structseq_init_type
+    lea rax, [rel sched_param_new]
+    mov [rel sched_param_type + PyTypeObject.tp_new], rax
+    lea rax, [rel sched_param_type]
+    INCREF rax
+    mov [rbp - PIR_ENT], rax
+    lea rdi, [rel pid_n_sched_param]
     call str_from_cstr_heap
     mov [rbp - PIR_KEY], rax
     mov rdi, r12
@@ -1287,4 +1360,1415 @@ pid_n_get_terminal_size: db "get_terminal_size", 0
 pid_n_sysconf:   db "sysconf", 0
 pid_n_sysconf_names: db "sysconf_names", 0
 pid_n_times_result: db "times_result", 0
+pid_n_getpgid:      db "getpgid", 0
+pid_n_getsid:       db "getsid", 0
+pid_n_setpgrp:      db "setpgrp", 0
+pid_n_setreuid:     db "setreuid", 0
+pid_n_setregid:     db "setregid", 0
+pid_n_seteuid:      db "seteuid", 0
+pid_n_setegid:      db "setegid", 0
+pid_n_getresuid:    db "getresuid", 0
+pid_n_getresgid:    db "getresgid", 0
+pid_n_setresuid:    db "setresuid", 0
+pid_n_setresgid:    db "setresgid", 0
+pid_n_setgroups:    db "setgroups", 0
+pid_n_initgroups:   db "initgroups", 0
+pid_n_getgrouplist: db "getgrouplist", 0
+pid_n_sched_param:  db "sched_param", 0
+pid_n_sched_yield:  db "sched_yield", 0
+pid_n_sched_get_priority_min: db "sched_get_priority_min", 0
+pid_n_sched_get_priority_max: db "sched_get_priority_max", 0
+pid_n_sched_getscheduler: db "sched_getscheduler", 0
+pid_n_sched_setscheduler: db "sched_setscheduler", 0
+pid_n_sched_getparam: db "sched_getparam", 0
+pid_n_sched_setparam: db "sched_setparam", 0
+pid_n_sched_rr_get_interval: db "sched_rr_get_interval", 0
+pid_n_sched_setaffinity: db "sched_setaffinity", 0
+align 8
+pid_1e9: dq 1000000000.0
+
+section .data
+sp_f0: db "sched_priority", 0
+align 8
+sp_fields:
+    dq sp_f0, 0
+    dq 0, 0
+sp_desc:
+    dq 1
+    dq 1
+    dq sp_fields
+sp_type_name: db "posix.sched_param", 0
+
+align 8
+global sched_param_type
+sched_param_type:
+    dq 0x00000000FFFFFFFF
+    dq 0
+    dq type_type
+    dq sp_type_name
+    dq PyTupleObject_size
+    dq structseq_dealloc
+    dq structseq_repr
+    dq structseq_repr
+    dq 0
+    dq 0
+    dq structseq_getattr
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq TYPE_FLAG_TUPLE_SUBCLASS
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq sp_desc                  ; STRUCTSEQ_DESC, one qword past the type
+
 section .text
+
+;; ============================================================================
+;; pid_parse_uid(rdi = Value) -> rax = uid/gid (0xFFFFFFFF for -1), or -2 on err
+;; Validates -1 <= val <= 0xFFFFFFFF (OverflowError otherwise).
+;; Fails: -2
+;; ============================================================================
+DEF_FUNC_LOCAL pid_parse_uid, 16
+    V_UNPACK rdi, rdx
+    call obj_as_index
+    ERR_M1 .ppu_fail
+    cmp rax, -1
+    je .ppu_neg1
+    jl .ppu_ovf
+    mov rcx, 0xFFFFFFFF
+    cmp rax, rcx
+    ja .ppu_ovf
+    leave
+    ret
+.ppu_neg1:
+    mov eax, 0xFFFFFFFF
+    leave
+    ret
+.ppu_ovf:
+    SET_EXC exc_OverflowError_type, "uid/gid out of range"
+.ppu_fail:
+    mov rax, -2
+    leave
+    ret
+END_FUNC pid_parse_uid
+
+;; pid_ret_errno() -> 0 (sets OSError from errno)
+DEF_FUNC_LOCAL pid_ret_errno, 16
+    call __errno_location
+    mov edi, [rax]
+    xor esi, esi
+    call set_oserror
+    xor eax, eax
+    leave
+    ret
+END_FUNC pid_ret_errno
+
+;; ============================================================================
+;; posixid_getpgid(pid) -> int
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC_LOCAL posixid_getpgid, 16
+    cmp rsi, 1
+    jne .gpi_argerr
+    mov rdi, [rdi]
+    V_UNPACK rdi, rdx
+    call obj_as_index
+    ERR_M1 .gpi_fail
+    mov edi, eax
+    call getpgid
+    cmp eax, -1
+    je .gpi_err
+    movsxd rdi, eax
+    call int_from_i64
+    V_PACK rax, rdx
+    leave
+    ret
+.gpi_err:
+    call pid_ret_errno
+    leave
+    ret
+.gpi_argerr:
+    CSTRING rdi, "getpgid() takes exactly 1 argument ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+.gpi_fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC posixid_getpgid
+
+;; posixid_getsid(pid) -> int
+;; Fails: 0
+DEF_FUNC_LOCAL posixid_getsid, 16
+    cmp rsi, 1
+    jne .gsi_argerr
+    mov rdi, [rdi]
+    V_UNPACK rdi, rdx
+    call obj_as_index
+    ERR_M1 .gsi_fail
+    mov edi, eax
+    call getsid
+    cmp eax, -1
+    je .gsi_err
+    movsxd rdi, eax
+    call int_from_i64
+    V_PACK rax, rdx
+    leave
+    ret
+.gsi_err:
+    call pid_ret_errno
+    leave
+    ret
+.gsi_argerr:
+    CSTRING rdi, "getsid() takes exactly 1 argument ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+.gsi_fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC posixid_getsid
+
+;; ============================================================================
+;; posixid_setpgrp() -> None
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC_LOCAL posixid_setpgrp, 16
+    test rsi, rsi
+    jnz .spg_argerr
+    mov eax, SYS_setpgid
+    xor edi, edi
+    xor esi, esi
+    syscall
+    test rax, rax
+    js .spg_oserr
+    lea rax, [rel none_singleton]
+    INCREF rax
+    leave
+    ret
+.spg_oserr:
+    neg rax
+    mov rdi, rax
+    xor esi, esi
+    call set_oserror
+    xor eax, eax
+    leave
+    ret
+.spg_argerr:
+    CSTRING rdi, "setpgrp() takes no arguments ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+    xor eax, eax
+    leave
+    ret
+END_FUNC posixid_setpgrp
+
+;; ============================================================================
+;; posixid_seteuid(euid) / posixid_setegid(egid) -> None
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC_LOCAL posixid_seteuid, 16
+    cmp rsi, 1
+    jne .seu_argerr
+    mov rdi, [rdi]
+    call pid_parse_uid          ; err: -2 checked below
+    cmp rax, -2
+    je .seu_fail
+    mov edi, eax
+    call seteuid
+    test eax, eax
+    js .seu_err
+    lea rax, [rel none_singleton]
+    INCREF rax
+    leave
+    ret
+.seu_err:
+    call pid_ret_errno
+    leave
+    ret
+.seu_argerr:
+    CSTRING rdi, "seteuid() takes exactly 1 argument ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+.seu_fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC posixid_seteuid
+
+;; posixid_setegid(egid) -> None
+;; Fails: 0
+DEF_FUNC_LOCAL posixid_setegid, 16
+    cmp rsi, 1
+    jne .seg_argerr
+    mov rdi, [rdi]
+    call pid_parse_uid          ; err: -2 checked below
+    cmp rax, -2
+    je .seg_fail
+    mov edi, eax
+    call setegid
+    test eax, eax
+    js .seg_err
+    lea rax, [rel none_singleton]
+    INCREF rax
+    leave
+    ret
+.seg_err:
+    call pid_ret_errno
+    leave
+    ret
+.seg_argerr:
+    CSTRING rdi, "setegid() takes exactly 1 argument ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+.seg_fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC posixid_setegid
+
+;; ============================================================================
+;; posixid_setreuid(ruid, euid) / posixid_setregid(rgid, egid) -> None
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC_LOCAL posixid_setreuid, 16
+    push rbx
+    push r12
+    cmp rsi, 2
+    jne .sru_argerr
+    mov rbx, rdi
+    mov rdi, [rbx]
+    call pid_parse_uid          ; err: -2 checked below
+    cmp rax, -2
+    je .sru_fail
+    mov r12, rax
+    mov rdi, [rbx + 8]
+    call pid_parse_uid          ; err: -2 checked below
+    cmp rax, -2
+    je .sru_fail
+    mov edi, r12d
+    mov esi, eax
+    call setreuid
+    test eax, eax
+    js .sru_err
+    lea rax, [rel none_singleton]
+    INCREF rax
+    pop r12
+    pop rbx
+    leave
+    ret
+.sru_err:
+    call pid_ret_errno
+    pop r12
+    pop rbx
+    leave
+    ret
+.sru_argerr:
+    CSTRING rdi, "setreuid() takes exactly 2 arguments ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+.sru_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC posixid_setreuid
+
+;; posixid_setregid(rgid, egid) -> None
+;; Fails: 0
+DEF_FUNC_LOCAL posixid_setregid, 16
+    push rbx
+    push r12
+    cmp rsi, 2
+    jne .srg_argerr
+    mov rbx, rdi
+    mov rdi, [rbx]
+    call pid_parse_uid          ; err: -2 checked below
+    cmp rax, -2
+    je .srg_fail
+    mov r12, rax
+    mov rdi, [rbx + 8]
+    call pid_parse_uid          ; err: -2 checked below
+    cmp rax, -2
+    je .srg_fail
+    mov edi, r12d
+    mov esi, eax
+    call setregid
+    test eax, eax
+    js .srg_err
+    lea rax, [rel none_singleton]
+    INCREF rax
+    pop r12
+    pop rbx
+    leave
+    ret
+.srg_err:
+    call pid_ret_errno
+    pop r12
+    pop rbx
+    leave
+    ret
+.srg_argerr:
+    CSTRING rdi, "setregid() takes exactly 2 arguments ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+.srg_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC posixid_setregid
+
+;; ============================================================================
+;; posixid_getresuid() / posixid_getresgid() -> (real, effective, saved)
+;; Fails: 0
+;; ============================================================================
+GRU_R     equ 4
+GRU_E     equ 8
+GRU_S     equ 12
+GRU_TUP   equ 24
+GRU_FRAME equ 32            ; + 0 pushes = 32
+DEF_FUNC_LOCAL posixid_getresuid, GRU_FRAME
+    test rsi, rsi
+    jnz .gru_argerr
+    lea rdi, [rbp - GRU_R]
+    lea rsi, [rbp - GRU_E]
+    lea rdx, [rbp - GRU_S]
+    call getresuid
+    test eax, eax
+    js .gru_err
+    jmp pid_build_res_tuple
+.gru_err:
+    call pid_ret_errno
+    leave
+    ret
+.gru_argerr:
+    CSTRING rdi, "getresuid() takes no arguments ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+    xor eax, eax
+    leave
+    ret
+END_FUNC posixid_getresuid
+
+;; posixid_getresgid() -> (real, effective, saved)
+;; Fails: 0
+DEF_FUNC_LOCAL posixid_getresgid, GRU_FRAME
+    test rsi, rsi
+    jnz .grg_argerr
+    lea rdi, [rbp - GRU_R]
+    lea rsi, [rbp - GRU_E]
+    lea rdx, [rbp - GRU_S]
+    call getresgid
+    test eax, eax
+    js .grg_err
+    jmp pid_build_res_tuple
+.grg_err:
+    call pid_ret_errno
+    leave
+    ret
+.grg_argerr:
+    CSTRING rdi, "getresgid() takes no arguments ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+    xor eax, eax
+    leave
+    ret
+END_FUNC posixid_getresgid
+
+; Shared tail for getresuid / getresgid (shares GRU_* frame layout)
+pid_build_res_tuple:
+    mov edi, 3
+    call tuple_new
+    test rax, rax
+    jz .pbrt_fail
+    mov [rbp - GRU_TUP], rax
+    mov edi, [rbp - GRU_R]
+    call int_from_i64
+    V_PACK rax, rdx
+    mov rcx, [rbp - GRU_TUP]
+    mov rcx, [rcx + PyTupleObject.ob_item]
+    mov [rcx], rax
+    mov edi, [rbp - GRU_E]
+    call int_from_i64
+    V_PACK rax, rdx
+    mov rcx, [rbp - GRU_TUP]
+    mov rcx, [rcx + PyTupleObject.ob_item]
+    mov [rcx + 8], rax
+    mov edi, [rbp - GRU_S]
+    call int_from_i64
+    V_PACK rax, rdx
+    mov rcx, [rbp - GRU_TUP]
+    mov rcx, [rcx + PyTupleObject.ob_item]
+    mov [rcx + 16], rax
+    mov rax, [rbp - GRU_TUP]
+    leave
+    ret
+.pbrt_fail:
+    xor eax, eax
+    leave
+    ret
+
+;; ============================================================================
+;; posixid_setresuid(r, e, s) / posixid_setresgid(r, e, s) -> None
+;; Fails: 0
+;; ============================================================================
+SRES_R     equ 8
+SRES_E     equ 16
+SRES_FRAME equ 16           ; + 2 pushes = 32
+DEF_FUNC_LOCAL posixid_setresuid, SRES_FRAME
+    push rbx
+    push r12
+    cmp rsi, 3
+    jne .srsu_argerr
+    mov rbx, rdi
+    mov rdi, [rbx]
+    call pid_parse_uid          ; err: -2 checked below
+    cmp rax, -2
+    je .srsu_fail
+    mov [rbp - SRES_R], rax
+    mov rdi, [rbx + 8]
+    call pid_parse_uid          ; err: -2 checked below
+    cmp rax, -2
+    je .srsu_fail
+    mov [rbp - SRES_E], rax
+    mov rdi, [rbx + 16]
+    call pid_parse_uid          ; err: -2 checked below
+    cmp rax, -2
+    je .srsu_fail
+    mov edi, [rbp - SRES_R]
+    mov esi, [rbp - SRES_E]
+    mov edx, eax
+    call setresuid
+    test eax, eax
+    js .srsu_err
+    lea rax, [rel none_singleton]
+    INCREF rax
+    pop r12
+    pop rbx
+    leave
+    ret
+.srsu_err:
+    call pid_ret_errno
+    pop r12
+    pop rbx
+    leave
+    ret
+.srsu_argerr:
+    CSTRING rdi, "setresuid() takes exactly 3 arguments ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+.srsu_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC posixid_setresuid
+
+;; posixid_setresgid(r, e, s) -> None
+;; Fails: 0
+DEF_FUNC_LOCAL posixid_setresgid, SRES_FRAME
+    push rbx
+    push r12
+    cmp rsi, 3
+    jne .srsg_argerr
+    mov rbx, rdi
+    mov rdi, [rbx]
+    call pid_parse_uid          ; err: -2 checked below
+    cmp rax, -2
+    je .srsg_fail
+    mov [rbp - SRES_R], rax
+    mov rdi, [rbx + 8]
+    call pid_parse_uid          ; err: -2 checked below
+    cmp rax, -2
+    je .srsg_fail
+    mov [rbp - SRES_E], rax
+    mov rdi, [rbx + 16]
+    call pid_parse_uid          ; err: -2 checked below
+    cmp rax, -2
+    je .srsg_fail
+    mov edi, [rbp - SRES_R]
+    mov esi, [rbp - SRES_E]
+    mov edx, eax
+    call setresgid
+    test eax, eax
+    js .srsg_err
+    lea rax, [rel none_singleton]
+    INCREF rax
+    pop r12
+    pop rbx
+    leave
+    ret
+.srsg_err:
+    call pid_ret_errno
+    pop r12
+    pop rbx
+    leave
+    ret
+.srsg_argerr:
+    CSTRING rdi, "setresgid() takes exactly 3 arguments ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+.srsg_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC posixid_setresgid
+
+;; ============================================================================
+;; posixid_setgroups(groups) -> None
+;; Fails: 0
+;; ============================================================================
+SGR_ITER  equ 8
+SGR_BUF   equ 16
+SGR_CAP   equ 24
+SGR_CNT   equ 32
+SGR_FRAME equ 48            ; + 2 pushes = 64
+DEF_FUNC_LOCAL posixid_setgroups, SGR_FRAME
+    push rbx
+    push r12
+    cmp rsi, 1
+    jne .sgr_argerr
+    mov rbx, rdi                ; save args pointer before ap_malloc!
+    mov qword [rbp - SGR_BUF], 0
+    mov qword [rbp - SGR_CNT], 0
+    mov qword [rbp - SGR_CAP], 64
+    mov edi, 64 * 4
+    call ap_malloc
+    test rax, rax
+    jz .sgr_fail
+    mov [rbp - SGR_BUF], rax
+
+    mov rdi, [rbx]
+    V_UNPACK rdi, rsi
+    call get_iterator
+    ERR_NULL .sgr_fail_buf
+    mov [rbp - SGR_ITER], rax
+    mov r12, rax
+.sgr_loop:
+    mov rdi, r12
+    call call_iternext          ; err: pending exc checked at .sgr_done_iter
+    test rax, rax
+    jz .sgr_done_iter
+    mov rbx, rax
+    mov rdi, rax
+    call pid_parse_uid          ; err: -2 checked after decref
+    push rax
+    push rax
+    mov rdi, rbx
+    DECREF_V rdi, rcx
+    pop rax
+    pop rax
+    cmp rax, -2
+    je .sgr_fail_iter
+    mov rcx, [rbp - SGR_CNT]
+    cmp rcx, [rbp - SGR_CAP]
+    jl .sgr_store
+    ; Grow buffer x2
+    mov rdx, [rbp - SGR_CAP]
+    shl rdx, 1
+    cmp rdx, 65536
+    jg .sgr_ovf
+    push rax
+    push rdx
+    mov rdi, rdx
+    shl rdi, 2
+    call ap_malloc
+    pop rdx
+    pop r8
+    test rax, rax
+    jz .sgr_fail_iter
+    ; copy old
+    mov rsi, [rbp - SGR_BUF]
+    mov rdi, rax
+    mov rcx, [rbp - SGR_CNT]
+    rep movsd
+    push rax
+    push r8
+    mov rdi, [rbp - SGR_BUF]
+    call ap_free
+    pop rax
+    pop r9
+    mov [rbp - SGR_BUF], r9
+    mov [rbp - SGR_CAP], rdx
+    mov rcx, [rbp - SGR_CNT]
+.sgr_store:
+    mov rdx, [rbp - SGR_BUF]
+    mov [rdx + rcx*4], eax
+    inc qword [rbp - SGR_CNT]
+    jmp .sgr_loop
+.sgr_done_iter:
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .sgr_fail_iter
+    mov rdi, r12
+    call obj_decref
+    mov rdi, [rbp - SGR_CNT]
+    mov rsi, [rbp - SGR_BUF]
+    call setgroups
+    push rax
+    push rax
+    mov rdi, [rbp - SGR_BUF]
+    call ap_free
+    pop rax
+    pop rax
+    test eax, eax
+    js .sgr_err
+    lea rax, [rel none_singleton]
+    INCREF rax
+    pop r12
+    pop rbx
+    leave
+    ret
+.sgr_ovf:
+    SET_EXC exc_ValueError_type, "too many groups"
+.sgr_fail_iter:
+    mov rdi, r12
+    call obj_decref
+.sgr_fail_buf:
+    mov rdi, [rbp - SGR_BUF]
+    test rdi, rdi
+    jz .sgr_fail
+    call ap_free
+    jmp .sgr_fail
+.sgr_err:
+    call pid_ret_errno
+    pop r12
+    pop rbx
+    leave
+    ret
+.sgr_argerr:
+    CSTRING rdi, "setgroups() takes exactly 1 argument ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+.sgr_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC posixid_setgroups
+
+;; ============================================================================
+;; posixid_initgroups(username, gid) -> None
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC_LOCAL posixid_initgroups, 16
+    push rbx
+    push r12
+    cmp rsi, 2
+    jne .ig_argerr
+    mov rbx, rdi
+    mov r12, [rbx]
+    V_TEST_PTR r12, rax
+    ja .ig_type
+    mov rax, [r12 + PyObject.ob_type]
+    lea rcx, [rel str_type]
+    cmp rax, rcx
+    jne .ig_type
+    mov rdi, [rbx + 8]
+    call pid_parse_uid          ; err: -2 checked below
+    cmp rax, -2
+    je .ig_fail
+    lea rdi, [r12 + PyStrObject.data]
+    mov esi, eax
+    call initgroups
+    test eax, eax
+    js .ig_err
+    lea rax, [rel none_singleton]
+    INCREF rax
+    pop r12
+    pop rbx
+    leave
+    ret
+.ig_err:
+    call pid_ret_errno
+    pop r12
+    pop rbx
+    leave
+    ret
+.ig_type:
+    SET_EXC exc_TypeError_type, "initgroups() argument 1 must be str"
+    jmp .ig_fail
+.ig_argerr:
+    CSTRING rdi, "initgroups() takes exactly 2 arguments ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+.ig_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC posixid_initgroups
+
+;; ============================================================================
+;; posixid_getgrouplist(user, group) -> list of gids
+;; Fails: 0
+;; ============================================================================
+GGL_USER  equ 8
+GGL_GID   equ 16
+GGL_NG    equ 24
+GGL_BUF   equ 32
+GGL_LIST  equ 40
+GGL_FRAME equ 48            ; + 2 pushes = 64
+DEF_FUNC_LOCAL posixid_getgrouplist, GGL_FRAME
+    push rbx
+    push r12
+    cmp rsi, 2
+    jne .ggl_argerr
+    mov rbx, rdi
+    mov r12, [rbx]
+    V_TEST_PTR r12, rax
+    ja .ggl_type
+    mov rax, [r12 + PyObject.ob_type]
+    lea rcx, [rel str_type]
+    cmp rax, rcx
+    jne .ggl_type
+    mov [rbp - GGL_USER], r12
+    mov rdi, [rbx + 8]
+    call pid_parse_uid          ; err: -2 checked below
+    cmp rax, -2
+    je .ggl_fail
+    mov [rbp - GGL_GID], rax
+
+    mov dword [rbp - GGL_NG], 64
+    mov edi, 64 * 4
+    call ap_malloc
+    test rax, rax
+    jz .ggl_fail
+    mov [rbp - GGL_BUF], rax
+
+.ggl_try:
+    mov rdi, [rbp - GGL_USER]
+    lea rdi, [rdi + PyStrObject.data]
+    mov esi, [rbp - GGL_GID]
+    mov rdx, [rbp - GGL_BUF]
+    lea rcx, [rbp - GGL_NG]
+    call getgrouplist
+    cmp eax, -1
+    jne .ggl_have
+    ; Buffer too small: GGL_NG now holds required count
+    mov rdi, [rbp - GGL_BUF]
+    call ap_free
+    mov eax, [rbp - GGL_NG]
+    test eax, eax
+    jle .ggl_err
+    movsxd rdi, eax
+    shl rdi, 2
+    call ap_malloc
+    test rax, rax
+    jz .ggl_fail
+    mov [rbp - GGL_BUF], rax
+    jmp .ggl_try
+
+.ggl_have:
+    mov r12d, [rbp - GGL_NG]
+    xor edi, edi
+    call list_new
+    test rax, rax
+    jz .ggl_free_fail
+    mov [rbp - GGL_LIST], rax
+    xor ebx, ebx
+.ggl_loop:
+    cmp ebx, r12d
+    jge .ggl_done
+    mov rax, [rbp - GGL_BUF]
+    mov edi, [rax + rbx*4]
+    call int_from_i64
+    V_PACK rax, rdx
+    push rax
+    push rax
+    mov rdi, [rbp - GGL_LIST]
+    mov rsi, rax
+    call list_append            ; err: OOM-only on plain list
+    pop rdi
+    pop rax
+    DECREF_V rdi, rcx
+    inc ebx
+    jmp .ggl_loop
+.ggl_done:
+    mov rdi, [rbp - GGL_BUF]
+    call ap_free
+    mov rax, [rbp - GGL_LIST]
+    pop r12
+    pop rbx
+    leave
+    ret
+.ggl_free_fail:
+    mov rdi, [rbp - GGL_BUF]
+    call ap_free
+    jmp .ggl_fail
+.ggl_err:
+    call pid_ret_errno
+    pop r12
+    pop rbx
+    leave
+    ret
+.ggl_type:
+    SET_EXC exc_TypeError_type, "getgrouplist() argument 1 must be str"
+    jmp .ggl_fail
+.ggl_argerr:
+    CSTRING rdi, "getgrouplist() takes exactly 2 arguments ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+.ggl_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC posixid_getgrouplist
+
+;; ============================================================================
+;; sched_param_new(rdi = self_type, rsi = args, rdx = nargs) -> sched_param
+;; Accepts sched_param(prio), sched_param(sched_priority=prio), or 1-sequence.
+;; Fails: 0
+;; ============================================================================
+SPN_VAL   equ 8
+SPN_FRAME equ 16            ; + 2 pushes = 32
+DEF_FUNC_LOCAL sched_param_new, SPN_FRAME
+    push rbx
+    push r12
+    mov rax, [gs:ThreadState.kw_names_pending]
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    cmp rdx, 1
+    je .spn_arity_ok
+    cmp rdx, 2
+    jne .spn_argerr
+    ; 2-arg form (sequence, dict) used by structseq.__reduce__ / pickle
+    test rax, rax
+    jnz .spn_argerr
+.spn_arity_ok:
+    test rax, rax
+    jz .spn_pos
+    ; 1 keyword arg: must be "sched_priority"
+    mov rcx, [rax + PyTupleObject.ob_item]
+    mov rdi, [rcx]
+    lea rdi, [rdi + PyStrObject.data]
+    CSTRING r8, "sched_priority"
+    push rsi
+    push rsi
+    mov rsi, r8
+    call ap_strcmp
+    pop rsi
+    pop rsi
+    test eax, eax
+    jnz .spn_badkw
+    mov rdi, [rsi]
+    jmp .spn_store
+.spn_pos:
+    mov rdi, [rsi]
+    ; Also accept a 1-element tuple/list (for copy/pickle/structseq parity)
+    V_TEST_PTR rdi, rcx
+    ja .spn_store
+    mov rcx, [rdi + PyObject.ob_type]
+    lea r8, [rel tuple_type]
+    cmp rcx, r8
+    je .spn_seq
+    lea r8, [rel list_type]
+    cmp rcx, r8
+    jne .spn_store
+.spn_seq:
+    cmp qword [rdi + PyTupleObject.ob_size], 1
+    jne .spn_seqlen
+    mov rcx, [rdi + PyTupleObject.ob_item]
+    mov rdi, [rcx]
+.spn_store:
+    ; CPython's sched_param stores any Python value (e.g. None, int) verbatim
+    mov [rbp - SPN_VAL], rdi
+    lea rdi, [rel sched_param_type]
+    call structseq_new
+    test rax, rax
+    jz .spn_fail
+    mov rbx, rax
+    mov rdx, [rbp - SPN_VAL]
+    INCREF_V rdx, rcx
+    mov rdi, rbx
+    xor esi, esi
+    call structseq_set
+    mov rax, rbx
+    pop r12
+    pop rbx
+    leave
+    ret
+.spn_seqlen:
+    SET_EXC exc_TypeError_type, "sched_param() takes a 1-sequence"
+    jmp .spn_fail
+.spn_badkw:
+    SET_EXC exc_TypeError_type, "sched_param() got an unexpected keyword argument"
+    jmp .spn_fail
+.spn_ovf:
+    SET_EXC exc_OverflowError_type, "sched_priority out of range"
+    jmp .spn_fail
+.spn_argerr:
+    SET_EXC exc_TypeError_type, "sched_param() takes exactly 1 argument"
+.spn_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC sched_param_new
+
+;; pid_extract_sched_param(rdi = Value) -> eax = priority, edx = 0 / -1
+;; Fails: 0
+DEF_FUNC_LOCAL pid_extract_sched_param, 16
+    V_TEST_PTR rdi, rax
+    ja .pesp_type
+    mov rax, [rdi + PyObject.ob_type]
+    lea rcx, [rel sched_param_type]
+    cmp rax, rcx
+    jne .pesp_type
+    mov rcx, [rdi + PyTupleObject.ob_item]
+    mov rdi, [rcx]
+    V_UNPACK rdi, rdx
+    call obj_as_index
+    ERR_M1 .pesp_fail
+    xor edx, edx
+    leave
+    ret
+.pesp_type:
+    SET_EXC exc_TypeError_type, "param must be a sched_param object"
+.pesp_fail:
+    mov edx, -1
+    leave
+    ret
+END_FUNC pid_extract_sched_param
+
+;; posixid_sched_yield() -> None
+;; Fails: 0
+DEF_FUNC_LOCAL posixid_sched_yield, 16
+    test rsi, rsi
+    jnz .sy_argerr
+    call sched_yield
+    test eax, eax
+    js .sy_err
+    lea rax, [rel none_singleton]
+    INCREF rax
+    leave
+    ret
+.sy_err:
+    call pid_ret_errno
+    leave
+    ret
+.sy_argerr:
+    CSTRING rdi, "sched_yield() takes no arguments ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+    xor eax, eax
+    leave
+    ret
+END_FUNC posixid_sched_yield
+
+;; posixid_sched_get_priority_min(policy) -> int
+;; Fails: 0
+DEF_FUNC_LOCAL posixid_sched_get_priority_min, 16
+    cmp rsi, 1
+    jne .spmin_argerr
+    mov rdi, [rdi]
+    V_UNPACK rdi, rdx
+    call obj_as_index
+    ERR_M1 .spmin_fail
+    mov edi, eax
+    call sched_get_priority_min
+    cmp eax, -1
+    je .spmin_err
+    movsxd rdi, eax
+    call int_from_i64
+    V_PACK rax, rdx
+    leave
+    ret
+.spmin_err:
+    call pid_ret_errno
+    leave
+    ret
+.spmin_argerr:
+    CSTRING rdi, "sched_get_priority_min() takes exactly 1 argument ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+.spmin_fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC posixid_sched_get_priority_min
+
+;; posixid_sched_get_priority_max(policy) -> int
+;; Fails: 0
+DEF_FUNC_LOCAL posixid_sched_get_priority_max, 16
+    cmp rsi, 1
+    jne .spmax_argerr
+    mov rdi, [rdi]
+    V_UNPACK rdi, rdx
+    call obj_as_index
+    ERR_M1 .spmax_fail
+    mov edi, eax
+    call sched_get_priority_max
+    cmp eax, -1
+    je .spmax_err
+    movsxd rdi, eax
+    call int_from_i64
+    V_PACK rax, rdx
+    leave
+    ret
+.spmax_err:
+    call pid_ret_errno
+    leave
+    ret
+.spmax_argerr:
+    CSTRING rdi, "sched_get_priority_max() takes exactly 1 argument ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+.spmax_fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC posixid_sched_get_priority_max
+
+;; posixid_sched_getscheduler(pid) -> int
+;; Fails: 0
+DEF_FUNC_LOCAL posixid_sched_getscheduler, 16
+    cmp rsi, 1
+    jne .sgs_argerr
+    mov rdi, [rdi]
+    V_UNPACK rdi, rdx
+    call obj_as_index
+    ERR_M1 .sgs_fail
+    mov edi, eax
+    call sched_getscheduler
+    cmp eax, -1
+    je .sgs_err
+    movsxd rdi, eax
+    call int_from_i64
+    V_PACK rax, rdx
+    leave
+    ret
+.sgs_err:
+    call pid_ret_errno
+    leave
+    ret
+.sgs_argerr:
+    CSTRING rdi, "sched_getscheduler() takes exactly 1 argument ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+.sgs_fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC posixid_sched_getscheduler
+
+;; posixid_sched_setscheduler(pid, policy, param) -> None
+;; Fails: 0
+SSS_PID   equ 4
+SSS_POL   equ 8
+SSS_PAR   equ 12
+SSS_FRAME equ 16            ; + 2 pushes = 32
+DEF_FUNC_LOCAL posixid_sched_setscheduler, SSS_FRAME
+    push rbx
+    push r12
+    cmp rsi, 3
+    jne .sss_argerr
+    mov rbx, rdi
+    mov rdi, [rbx]
+    V_UNPACK rdi, rdx
+    call obj_as_index
+    ERR_M1 .sss_fail
+    mov [rbp - SSS_PID], eax
+    mov rdi, [rbx + 8]
+    V_UNPACK rdi, rdx
+    call obj_as_index
+    ERR_M1 .sss_fail
+    mov [rbp - SSS_POL], eax
+    mov rdi, [rbx + 16]
+    call pid_extract_sched_param    ; err: edx == -1 checked below
+    test edx, edx
+    jnz .sss_fail
+    mov [rbp - SSS_PAR], eax
+    mov edi, [rbp - SSS_PID]
+    mov esi, [rbp - SSS_POL]
+    lea rdx, [rbp - SSS_PAR]
+    call sched_setscheduler
+    test eax, eax
+    js .sss_err
+    lea rax, [rel none_singleton]
+    INCREF rax
+    pop r12
+    pop rbx
+    leave
+    ret
+.sss_err:
+    call pid_ret_errno
+    pop r12
+    pop rbx
+    leave
+    ret
+.sss_argerr:
+    CSTRING rdi, "sched_setscheduler() takes exactly 3 arguments ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+.sss_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC posixid_sched_setscheduler
+
+;; posixid_sched_getparam(pid) -> sched_param
+;; Fails: 0
+SGP_PAR   equ 8
+SGP_FRAME equ 16
+DEF_FUNC_LOCAL posixid_sched_getparam, SGP_FRAME
+    push rbx
+    push r12
+    cmp rsi, 1
+    jne .sgp_argerr
+    mov rdi, [rdi]
+    V_UNPACK rdi, rdx
+    call obj_as_index
+    ERR_M1 .sgp_fail
+    mov edi, eax
+    lea rsi, [rbp - SGP_PAR]
+    call sched_getparam
+    test eax, eax
+    js .sgp_err
+    lea rdi, [rel sched_param_type]
+    call structseq_new
+    test rax, rax
+    jz .sgp_fail
+    mov rbx, rax
+    movsxd rdi, dword [rbp - SGP_PAR]
+    call int_from_i64
+    V_PACK rax, rdx
+    mov rdi, rbx
+    xor esi, esi
+    mov rdx, rax
+    call structseq_set
+    mov rax, rbx
+    pop r12
+    pop rbx
+    leave
+    ret
+.sgp_err:
+    call pid_ret_errno
+    pop r12
+    pop rbx
+    leave
+    ret
+.sgp_argerr:
+    CSTRING rdi, "sched_getparam() takes exactly 1 argument ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+.sgp_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC posixid_sched_getparam
+
+;; posixid_sched_setparam(pid, param) -> None
+;; Fails: 0
+SSP_PAR   equ 8
+SSP_FRAME equ 16
+DEF_FUNC_LOCAL posixid_sched_setparam, SSP_FRAME
+    push rbx
+    push r12
+    cmp rsi, 2
+    jne .ssp_argerr
+    mov rbx, rdi
+    mov rdi, [rbx]
+    V_UNPACK rdi, rdx
+    call obj_as_index
+    ERR_M1 .ssp_fail
+    mov r12d, eax
+    mov rdi, [rbx + 8]
+    call pid_extract_sched_param    ; err: edx == -1 checked below
+    test edx, edx
+    jnz .ssp_fail
+    mov [rbp - SSP_PAR], eax
+    mov edi, r12d
+    lea rsi, [rbp - SSP_PAR]
+    call sched_setparam
+    test eax, eax
+    js .ssp_err
+    lea rax, [rel none_singleton]
+    INCREF rax
+    pop r12
+    pop rbx
+    leave
+    ret
+.ssp_err:
+    call pid_ret_errno
+    pop r12
+    pop rbx
+    leave
+    ret
+.ssp_argerr:
+    CSTRING rdi, "sched_setparam() takes exactly 2 arguments ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+.ssp_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC posixid_sched_setparam
+
+;; posixid_sched_rr_get_interval(pid) -> float
+;; Fails: 0
+SRRI_SEC   equ 16
+SRRI_NSEC  equ 8
+SRRI_FRAME equ 32
+DEF_FUNC_LOCAL posixid_sched_rr_get_interval, SRRI_FRAME
+    cmp rsi, 1
+    jne .srri_argerr
+    mov rdi, [rdi]
+    V_UNPACK rdi, rdx
+    call obj_as_index
+    ERR_M1 .srri_fail
+    mov edi, eax
+    lea rsi, [rbp - SRRI_SEC]   ; struct timespec (16 bytes)
+    call sched_rr_get_interval
+    test eax, eax
+    js .srri_err
+    cvtsi2sd xmm0, qword [rbp - SRRI_SEC]
+    cvtsi2sd xmm1, qword [rbp - SRRI_NSEC]
+    divsd xmm1, [rel pid_1e9]
+    addsd xmm0, xmm1
+    movq rax, xmm0
+    V_FROM_F64 rax, rcx
+    leave
+    ret
+.srri_err:
+    call pid_ret_errno
+    leave
+    ret
+.srri_argerr:
+    CSTRING rdi, "sched_rr_get_interval() takes exactly 1 argument ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+.srri_fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC posixid_sched_rr_get_interval
+
+;; posixid_sched_setaffinity(pid, mask) -> None
+;; Fails: 0
+SSA_PID   equ 8
+SSA_ITER  equ 16
+SSA_MASK  equ 144           ; 128-byte cpu_set_t
+SSA_FRAME equ 160           ; + 2 pushes = 176, 16-aligned
+DEF_FUNC_LOCAL posixid_sched_setaffinity, SSA_FRAME
+    push rbx
+    push r12
+    cmp rsi, 2
+    jne .ssa_argerr
+    mov rbx, rdi
+    mov rdi, [rbx]
+    V_UNPACK rdi, rdx
+    call obj_as_index
+    ERR_M1 .ssa_fail
+    mov [rbp - SSA_PID], rax
+
+    ; Zero 128-byte cpu_set_t
+    xor eax, eax
+    mov ecx, 16
+    lea rdx, [rbp - SSA_MASK]
+.ssa_zero:
+    mov [rdx], rax
+    add rdx, 8
+    dec ecx
+    jnz .ssa_zero
+
+    mov rdi, [rbx + 8]
+    V_UNPACK rdi, rsi
+    call get_iterator
+    ERR_NULL .ssa_fail
+    mov [rbp - SSA_ITER], rax
+    mov r12, rax
+.ssa_loop:
+    mov rdi, r12
+    call call_iternext          ; err: pending exc checked at .ssa_done_iter
+    test rax, rax
+    jz .ssa_done_iter
+    mov rbx, rax
+    V_UNPACK rax, rdx
+    mov rdi, rax
+    call obj_as_index           ; err: checked via ERR_M1 after decref
+    push rax
+    push rax
+    mov rdi, rbx
+    DECREF_V rdi, rcx
+    pop rax
+    pop rax
+    ERR_M1 .ssa_fail_iter
+    test rax, rax
+    jl .ssa_neg
+    cmp rax, 1024
+    jge .ssa_ovf
+    lea rcx, [rbp - SSA_MASK]
+    bts [rcx], rax
+    jmp .ssa_loop
+.ssa_done_iter:
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .ssa_fail_iter
+    mov rdi, r12
+    call obj_decref
+    mov edi, [rbp - SSA_PID]
+    mov esi, 128
+    lea rdx, [rbp - SSA_MASK]
+    call sched_setaffinity
+    test eax, eax
+    js .ssa_err
+    lea rax, [rel none_singleton]
+    INCREF rax
+    pop r12
+    pop rbx
+    leave
+    ret
+.ssa_neg:
+    SET_EXC exc_ValueError_type, "CPU number must be non-negative"
+    jmp .ssa_fail_iter
+.ssa_ovf:
+    SET_EXC exc_OverflowError_type, "CPU number out of range"
+.ssa_fail_iter:
+    mov rdi, r12
+    call obj_decref
+    jmp .ssa_fail
+.ssa_err:
+    call pid_ret_errno
+    pop r12
+    pop rbx
+    leave
+    ret
+.ssa_argerr:
+    CSTRING rdi, "sched_setaffinity() takes exactly 2 arguments ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+.ssa_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC posixid_sched_setaffinity

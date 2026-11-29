@@ -49,6 +49,34 @@ extern sigaction
 extern sys_alarm
 extern sys_pause
 extern strsignal
+extern pthread_sigmask
+extern pthread_kill
+extern sigpending
+extern sigwait
+extern sigwaitinfo
+extern sigtimedwait
+extern __errno_location
+extern clock_gettime
+extern get_iterator
+extern call_iternext
+extern set_new
+extern set_add
+extern structseq_init_type
+extern structseq_new
+extern structseq_set
+extern structseq_dealloc
+extern structseq_repr
+extern structseq_getattr
+extern type_type
+
+SIG_EINTR     equ 4
+SIG_BLOCK     equ 0
+SIG_UNBLOCK   equ 1
+SIG_SETMASK   equ 2
+SIG_RTMIN     equ 34
+SIG_RTMAX     equ 64
+SIG_CLOCK_MONOTONIC equ 1
+SYS_PIDFD_SEND_SIGNAL equ 424
 
 ;; The kernel signal numbers run 1..NSIG-1; glibc's NSIG is 65 here.
 SIG_NSIG      equ 65
@@ -847,9 +875,9 @@ DEF_FUNC signal_method_strsignal, 16
     call obj_as_index
     ERR_M1 .idx_fail
     test rax, rax
-    jle .sts_none
+    jle .sts_range
     cmp rax, SIG_NSIG
-    jae .sts_none
+    jae .sts_range
     mov rdi, rax
     call strsignal
     test rax, rax
@@ -858,6 +886,11 @@ DEF_FUNC signal_method_strsignal, 16
     call str_from_cstr
     leave
     V_PACK rax, rdx
+    ret
+.sts_range:
+    SET_EXC exc_ValueError_type, "signal number out of range"
+    xor eax, eax
+    leave
     ret
 .sts_none:
     lea rax, [rel none_singleton]
@@ -1008,6 +1041,26 @@ DEF_FUNC signal_module_create, SM_FRAME
     MODULE_ADD_FUNC signal_method_strsignal, signal_s_strsignal
     MODULE_ADD_FUNC signal_method_setitimer, signal_s_setitimer
     MODULE_ADD_FUNC signal_method_getitimer, signal_s_getitimer
+    MODULE_ADD_FUNC signal_method_pthread_sigmask, signal_s_pthread_sigmask
+    MODULE_ADD_FUNC signal_method_pthread_kill, signal_s_pthread_kill
+    MODULE_ADD_FUNC signal_method_sigpending, signal_s_sigpending
+    MODULE_ADD_FUNC signal_method_sigwait, signal_s_sigwait
+    MODULE_ADD_FUNC signal_method_sigwaitinfo, signal_s_sigwaitinfo
+    MODULE_ADD_FUNC signal_method_sigtimedwait, signal_s_sigtimedwait
+    MODULE_ADD_FUNC signal_method_pidfd_send_signal, signal_s_pidfd_send_signal
+
+    lea rdi, [rel struct_siginfo_type]
+    call structseq_init_type
+    lea rdi, [rel signal_s_struct_siginfo]
+    call str_from_cstr_heap
+    mov rbx, rax
+    lea rdx, [rel struct_siginfo_type]
+    INCREF rdx
+    mov rdi, r12
+    mov rsi, rbx
+    call dict_set_str
+    mov rdi, rbx
+    call obj_decref
 
     lea rdi, [rel signal_s_name]
     call str_from_cstr_heap
@@ -1300,6 +1353,833 @@ DEF_FUNC_LOCAL sm_add_int_named, SAN_FRAME
     ret
 END_FUNC sm_add_int_named
 
+;; ============================================================================
+;; sig_iterable_to_sigset(rdi = iterable Value, rsi = sigset_t *out) -> 0 / -1
+;; Fails: -1
+;;
+;; Zeroes the 128-byte sigset_t and sets the bit for every signal number
+;; yielded by the iterable.  Validates 1 <= sig < SIG_NSIG.  Global so
+;; posixspawn.asm can share it for setsigmask/setsigdef.
+;; ============================================================================
+SITS_OUT   equ 8
+SITS_ITER  equ 16
+SITS_FRAME equ 32           ; + 2 pushes = 48, 16-aligned
+global sig_iterable_to_sigset
+DEF_FUNC sig_iterable_to_sigset, SITS_FRAME
+    push rbx
+    push r12
+    mov [rbp - SITS_OUT], rsi
+
+    ; Zero the 128-byte sigset_t (16 qwords)
+    xor eax, eax
+    mov ecx, 16
+    mov rdx, rsi
+.sits_zero:
+    mov [rdx], rax
+    add rdx, 8
+    dec ecx
+    jnz .sits_zero
+
+    V_UNPACK rdi, rsi
+    call get_iterator
+    ERR_NULL .sits_fail
+    mov [rbp - SITS_ITER], rax
+    mov r12, rax
+
+.sits_loop:
+    mov rdi, r12
+    call call_iternext          ; err: 0 with exc pending handled below
+    test rax, rax
+    jz .sits_end
+    mov rbx, rax                ; owned Value
+    V_UNPACK rax, rdx
+    mov rdi, rax
+    call obj_as_index           ; err: checked via ERR_M1 after decref
+    push rax
+    push rax
+    mov rdi, rbx
+    DECREF_V rdi, rcx
+    pop rax
+    pop rax
+    ERR_M1 .sits_fail_iter
+    cmp rax, 1
+    jl .sits_range
+    cmp rax, SIG_NSIG
+    jge .sits_range
+    dec rax                     ; 0-based bit index
+    mov rcx, [rbp - SITS_OUT]
+    bts [rcx], rax
+    jmp .sits_loop
+
+.sits_end:
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .sits_fail_iter
+    mov rdi, r12
+    call obj_decref
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.sits_range:
+    SET_EXC exc_ValueError_type, "signal number out of range"
+.sits_fail_iter:
+    mov rdi, r12
+    call obj_decref
+.sits_fail:
+    mov rax, -1
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC sig_iterable_to_sigset
+
+;; ============================================================================
+;; sig_sigset_to_set(rdi = sigset_t *in) -> rax = PySetObject* or 0
+;; Fails: 0
+;; ============================================================================
+SSTS_IN    equ 8
+SSTS_SET   equ 16
+SSTS_FRAME equ 32           ; + 2 pushes = 48, 16-aligned
+DEF_FUNC_LOCAL sig_sigset_to_set, SSTS_FRAME
+    push rbx
+    push r12
+    mov [rbp - SSTS_IN], rdi
+    call set_new
+    test rax, rax
+    jz .ssts_fail
+    mov [rbp - SSTS_SET], rax
+    mov r12, rax
+    mov ebx, 1
+.ssts_loop:
+    cmp ebx, SIG_NSIG
+    jge .ssts_done
+    mov rax, [rbp - SSTS_IN]
+    lea ecx, [ebx - 1]
+    bt [rax], rcx
+    jnc .ssts_next
+    mov edi, ebx
+    call int_from_i64
+    V_PACK rax, rdx
+    push rax
+    push rax
+    mov rdi, r12
+    mov rsi, rax
+    call set_add                ; err: -1 checked below after decref
+    mov rcx, rax
+    pop rdi
+    pop rax
+    push rcx
+    sub rsp, 8
+    DECREF_V rdi, rdx
+    add rsp, 8
+    pop rcx
+    cmp rcx, -1
+    je .ssts_err
+.ssts_next:
+    inc ebx
+    jmp .ssts_loop
+.ssts_done:
+    mov rax, r12
+    pop r12
+    pop rbx
+    leave
+    ret
+.ssts_err:
+    mov rdi, r12
+    call obj_decref
+.ssts_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC sig_sigset_to_set
+
+;; ============================================================================
+;; sig_build_siginfo(rdi = siginfo_t *info) -> rax = struct_siginfo or 0
+;; Fails: 0
+;; ============================================================================
+SBI_INFO  equ 8
+SBI_OBJ   equ 16
+SBI_FRAME equ 32            ; + 2 pushes = 48, 16-aligned
+DEF_FUNC_LOCAL sig_build_siginfo, SBI_FRAME
+    push rbx
+    push r12
+    mov [rbp - SBI_INFO], rdi
+    lea rdi, [rel struct_siginfo_type]
+    call structseq_new
+    test rax, rax
+    jz .sbi_fail
+    mov [rbp - SBI_OBJ], rax
+    mov r12, rax
+    mov rbx, [rbp - SBI_INFO]
+
+    ; 0: si_signo (int32 at +0)
+    movsxd rdi, dword [rbx + 0]
+    call int_from_i64
+    V_PACK rax, rdx
+    mov rdi, r12
+    xor esi, esi
+    mov rdx, rax
+    call structseq_set
+
+    ; 1: si_code (int32 at +8)
+    movsxd rdi, dword [rbx + 8]
+    call int_from_i64
+    V_PACK rax, rdx
+    mov rdi, r12
+    mov esi, 1
+    mov rdx, rax
+    call structseq_set
+
+    ; 2: si_errno (int32 at +4)
+    movsxd rdi, dword [rbx + 4]
+    call int_from_i64
+    V_PACK rax, rdx
+    mov rdi, r12
+    mov esi, 2
+    mov rdx, rax
+    call structseq_set
+
+    ; 3: si_pid (int32 at +16)
+    movsxd rdi, dword [rbx + 16]
+    call int_from_i64
+    V_PACK rax, rdx
+    mov rdi, r12
+    mov esi, 3
+    mov rdx, rax
+    call structseq_set
+
+    ; 4: si_uid (uint32 at +20)
+    mov edi, dword [rbx + 20]
+    call int_from_i64
+    V_PACK rax, rdx
+    mov rdi, r12
+    mov esi, 4
+    mov rdx, rax
+    call structseq_set
+
+    ; 5: si_status (int32 at +24)
+    movsxd rdi, dword [rbx + 24]
+    call int_from_i64
+    V_PACK rax, rdx
+    mov rdi, r12
+    mov esi, 5
+    mov rdx, rax
+    call structseq_set
+
+    ; 6: si_band (int64 at +16)
+    mov rdi, [rbx + 16]
+    call int_from_i64
+    V_PACK rax, rdx
+    mov rdi, r12
+    mov esi, 6
+    mov rdx, rax
+    call structseq_set
+
+    mov rax, r12
+    pop r12
+    pop rbx
+    leave
+    ret
+.sbi_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC sig_build_siginfo
+
+;; ============================================================================
+;; sig_seconds_to_timespec(rdi = Value seconds, rsi = struct timespec *out)
+;;   -> 0 / -1 (raises ValueError on negative/NaN, TypeError on non-number)
+;; Fails: -1
+;; ============================================================================
+STS_OUT   equ 8
+STS_ARG   equ 16
+STS_FRAME equ 32            ; + 0 pushes = 32
+DEF_FUNC_LOCAL sig_seconds_to_timespec, STS_FRAME
+    mov [rbp - STS_OUT], rsi
+    mov [rbp - STS_ARG], rdi
+    V_UNPACK rdi, rsi
+    push rdi
+    push rsi
+    extern float_binop_accepts
+    call float_binop_accepts
+    pop rsi
+    pop rdi
+    test eax, eax
+    jz .stts_type
+    extern float_to_f64
+    call float_to_f64
+    ucomisd xmm0, xmm0
+    jp .stts_nan
+    xorpd xmm2, xmm2
+    ucomisd xmm0, xmm2
+    jb .stts_neg
+    roundsd xmm1, xmm0, 1       ; floor
+    subsd xmm0, xmm1
+    cvttsd2si rax, xmm1
+    mov rcx, [rbp - STS_OUT]
+    mov [rcx], rax              ; tv_sec
+    mulsd xmm0, [rel sig_1e9]
+    cvttsd2si rax, xmm0
+    cmp rax, 1000000000
+    jl .stts_ns_ok
+    inc qword [rcx]
+    sub rax, 1000000000
+.stts_ns_ok:
+    mov [rcx + 8], rax          ; tv_nsec
+    xor eax, eax
+    leave
+    ret
+.stts_type:
+    mov rsi, [rbp - STS_ARG]
+    CSTRING rdi, `'\x01' object cannot be interpreted as an integer`
+    extern set_type_error_with_name
+    call set_type_error_with_name
+    jmp .stts_fail
+.stts_nan:
+    SET_EXC exc_ValueError_type, "Invalid value NaN (not a number)"
+    jmp .stts_fail
+.stts_neg:
+    SET_EXC exc_ValueError_type, "timeout must be non-negative"
+.stts_fail:
+    mov rax, -1
+    leave
+    ret
+END_FUNC sig_seconds_to_timespec
+
+;; ============================================================================
+;; signal_method_pthread_sigmask(args, nargs) -> set of old blocked signals
+;; Fails: 0
+;; ============================================================================
+PSM_HOW   equ 8
+PSM_NEW   equ 144           ; 128 bytes at [rbp-144..-16]
+PSM_OLD   equ 272           ; 128 bytes at [rbp-272..-144]
+PSM_FRAME equ 288           ; + 2 pushes = 304, 16-aligned
+global signal_method_pthread_sigmask
+DEF_FUNC signal_method_pthread_sigmask, PSM_FRAME
+    push rbx
+    push r12
+    cmp rsi, 2
+    jne .psm_argerr
+    mov rbx, rdi
+    mov rdi, [rbx]
+    V_UNPACK rdi, rdx
+    call obj_as_index
+    ERR_M1 .psm_fail
+    mov [rbp - PSM_HOW], rax
+    mov rdi, [rbx + 8]
+    lea rsi, [rbp - PSM_NEW]
+    call sig_iterable_to_sigset
+    ERR_M1 .psm_fail
+
+    mov edi, [rbp - PSM_HOW]
+    lea rsi, [rbp - PSM_NEW]
+    lea rdx, [rbp - PSM_OLD]
+    call pthread_sigmask
+    test eax, eax
+    jnz .psm_oserr
+
+    ; Unblocking signals may have delivered pending Python handlers
+    call signal_run_pending     ; err: pending exc checked below
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .psm_fail
+
+    lea rdi, [rbp - PSM_OLD]
+    call sig_sigset_to_set      ; err: 0 returned directly to caller
+    pop r12
+    pop rbx
+    leave
+    ret
+.psm_oserr:
+    mov edi, eax
+    xor esi, esi
+    call set_oserror
+    jmp .psm_fail
+.psm_argerr:
+    CSTRING rdi, "pthread_sigmask() takes exactly 2 arguments ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+.psm_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC signal_method_pthread_sigmask
+
+;; ============================================================================
+;; signal_method_pthread_kill(args, nargs) -> None
+;; Fails: 0
+;; ============================================================================
+PK_TID   equ 8
+PK_FRAME equ 16             ; + 2 pushes = 32
+global signal_method_pthread_kill
+DEF_FUNC signal_method_pthread_kill, PK_FRAME
+    push rbx
+    push r12
+    cmp rsi, 2
+    jne .pk_argerr
+    mov rbx, rdi
+    mov rdi, [rbx]
+    V_UNPACK rdi, rdx
+    call obj_as_index
+    ERR_M1 .pk_fail
+    mov [rbp - PK_TID], rax
+    mov rdi, [rbx + 8]
+    V_UNPACK rdi, rdx
+    call obj_as_index
+    ERR_M1 .pk_fail
+    mov rdi, [rbp - PK_TID]
+    mov esi, eax
+    call pthread_kill
+    test eax, eax
+    jnz .pk_oserr
+
+    call signal_run_pending     ; err: pending exc checked below
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .pk_fail
+
+    lea rax, [rel none_singleton]
+    INCREF rax
+    pop r12
+    pop rbx
+    leave
+    ret
+.pk_oserr:
+    mov edi, eax
+    xor esi, esi
+    call set_oserror
+    jmp .pk_fail
+.pk_argerr:
+    CSTRING rdi, "pthread_kill() takes exactly 2 arguments ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+.pk_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC signal_method_pthread_kill
+
+;; ============================================================================
+;; signal_method_sigpending(args, nargs) -> set of pending signals
+;; Fails: 0
+;; ============================================================================
+SP_SET   equ 128
+SP_FRAME equ 144            ; + 0 pushes = 144
+global signal_method_sigpending
+DEF_FUNC signal_method_sigpending, SP_FRAME
+    test rsi, rsi
+    jnz .sp_argerr
+    lea rdi, [rbp - SP_SET]
+    call sigpending
+    test eax, eax
+    js .sp_oserr
+    lea rdi, [rbp - SP_SET]
+    call sig_sigset_to_set      ; err: 0 returned directly to caller
+    leave
+    ret
+.sp_oserr:
+    call __errno_location
+    mov edi, [rax]
+    xor esi, esi
+    call set_oserror
+    xor eax, eax
+    leave
+    ret
+.sp_argerr:
+    CSTRING rdi, "sigpending() takes no arguments ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+    xor eax, eax
+    leave
+    ret
+END_FUNC signal_method_sigpending
+
+;; ============================================================================
+;; signal_method_sigwait(args, nargs) -> signal number (int)
+;; Fails: 0
+;; ============================================================================
+SW_SIG   equ 8
+SW_SET   equ 144            ; 128 bytes
+SW_FRAME equ 160            ; + 2 pushes = 176, 16-aligned
+global signal_method_sigwait
+DEF_FUNC signal_method_sigwait, SW_FRAME
+    push rbx
+    push r12
+    cmp rsi, 1
+    jne .sw_argerr
+    mov rdi, [rdi]
+    lea rsi, [rbp - SW_SET]
+    call sig_iterable_to_sigset
+    ERR_M1 .sw_fail
+
+    ALLOW_THREADS_BEGIN
+    lea rdi, [rbp - SW_SET]
+    lea rsi, [rbp - SW_SIG]
+    call sigwait
+    mov ebx, eax
+    ALLOW_THREADS_END
+
+    test ebx, ebx
+    jnz .sw_oserr
+    movsxd rdi, dword [rbp - SW_SIG]
+    call int_from_i64
+    V_PACK rax, rdx
+    pop r12
+    pop rbx
+    leave
+    ret
+.sw_oserr:
+    mov edi, ebx
+    xor esi, esi
+    call set_oserror
+    jmp .sw_fail
+.sw_argerr:
+    CSTRING rdi, "sigwait() takes exactly 1 argument ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+.sw_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC signal_method_sigwait
+
+;; ============================================================================
+;; signal_method_sigwaitinfo(args, nargs) -> struct_siginfo
+;; Fails: 0
+;; ============================================================================
+SWI_SET   equ 128
+SWI_INFO  equ 256
+SWI_FRAME equ 272           ; + 2 pushes = 288, 16-aligned
+global signal_method_sigwaitinfo
+DEF_FUNC signal_method_sigwaitinfo, SWI_FRAME
+    push rbx
+    push r12
+    cmp rsi, 1
+    jne .swi_argerr
+    mov rdi, [rdi]
+    lea rsi, [rbp - SWI_SET]
+    call sig_iterable_to_sigset
+    ERR_M1 .swi_fail
+
+.swi_retry:
+    ALLOW_THREADS_BEGIN
+    lea rdi, [rbp - SWI_SET]
+    lea rsi, [rbp - SWI_INFO]
+    call sigwaitinfo
+    mov r12d, eax
+    xor ebx, ebx
+    test eax, eax
+    jns .swi_no_err
+    call __errno_location
+    mov ebx, [rax]
+.swi_no_err:
+    ALLOW_THREADS_END
+
+    test r12d, r12d
+    jns .swi_ok
+    cmp ebx, SIG_EINTR
+    jne .swi_oserr
+    call signal_run_pending     ; err: pending exc checked below
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .swi_fail
+    jmp .swi_retry
+
+.swi_ok:
+    lea rdi, [rbp - SWI_INFO]
+    call sig_build_siginfo      ; err: 0 returned directly to caller
+    pop r12
+    pop rbx
+    leave
+    ret
+.swi_oserr:
+    mov edi, ebx
+    xor esi, esi
+    call set_oserror
+    jmp .swi_fail
+.swi_argerr:
+    CSTRING rdi, "sigwaitinfo() takes exactly 1 argument ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+.swi_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC signal_method_sigwaitinfo
+
+;; ============================================================================
+;; signal_method_sigtimedwait(args, nargs) -> struct_siginfo or None
+;; Fails: 0
+;; ============================================================================
+STW_SET   equ 128
+STW_INFO  equ 256
+STW_TS    equ 272           ; struct timespec (16 bytes)
+STW_DEAD  equ 288           ; deadline timespec (16 bytes)
+STW_NOW   equ 304           ; current timespec (16 bytes)
+STW_FRAME equ 320           ; + 2 pushes = 336, 16-aligned
+global signal_method_sigtimedwait
+DEF_FUNC signal_method_sigtimedwait, STW_FRAME
+    push rbx
+    push r12
+    cmp rsi, 2
+    jne .stw_argerr
+    mov rbx, rdi
+    mov rdi, [rbx]
+    lea rsi, [rbp - STW_SET]
+    call sig_iterable_to_sigset
+    ERR_M1 .stw_fail
+    mov rdi, [rbx + 8]
+    lea rsi, [rbp - STW_TS]
+    call sig_seconds_to_timespec
+    ERR_M1 .stw_fail
+
+    ; Compute monotonic deadline = now + timeout
+    mov edi, SIG_CLOCK_MONOTONIC
+    lea rsi, [rbp - STW_DEAD]
+    call clock_gettime
+    mov rax, [rbp - STW_DEAD]
+    add rax, [rbp - STW_TS]
+    mov rcx, [rbp - STW_DEAD + 8]
+    add rcx, [rbp - STW_TS + 8]
+    cmp rcx, 1000000000
+    jl .stw_dead_ok
+    inc rax
+    sub rcx, 1000000000
+.stw_dead_ok:
+    mov [rbp - STW_DEAD], rax
+    mov [rbp - STW_DEAD + 8], rcx
+
+.stw_retry:
+    ALLOW_THREADS_BEGIN
+    lea rdi, [rbp - STW_SET]
+    lea rsi, [rbp - STW_INFO]
+    lea rdx, [rbp - STW_TS]
+    call sigtimedwait
+    mov r12d, eax
+    xor ebx, ebx
+    test eax, eax
+    jns .stw_no_err
+    call __errno_location
+    mov ebx, [rax]
+.stw_no_err:
+    ALLOW_THREADS_END
+
+    test r12d, r12d
+    jns .stw_ok
+    cmp ebx, SIG_EAGAIN
+    je .stw_none
+    cmp ebx, SIG_EINTR
+    jne .stw_oserr
+    call signal_run_pending     ; err: pending exc checked below
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .stw_fail
+
+    ; Recompute remaining timeout = deadline - now
+    mov edi, SIG_CLOCK_MONOTONIC
+    lea rsi, [rbp - STW_NOW]
+    call clock_gettime
+    mov rax, [rbp - STW_DEAD]
+    sub rax, [rbp - STW_NOW]
+    mov rcx, [rbp - STW_DEAD + 8]
+    sub rcx, [rbp - STW_NOW + 8]
+    jns .stw_rem_ns_ok
+    dec rax
+    add rcx, 1000000000
+.stw_rem_ns_ok:
+    test rax, rax
+    js .stw_none
+    mov [rbp - STW_TS], rax
+    mov [rbp - STW_TS + 8], rcx
+    jmp .stw_retry
+
+.stw_ok:
+    lea rdi, [rbp - STW_INFO]
+    call sig_build_siginfo      ; err: 0 returned directly to caller
+    pop r12
+    pop rbx
+    leave
+    ret
+.stw_none:
+    lea rax, [rel none_singleton]
+    INCREF rax
+    pop r12
+    pop rbx
+    leave
+    ret
+.stw_oserr:
+    mov edi, ebx
+    xor esi, esi
+    call set_oserror
+    jmp .stw_fail
+.stw_argerr:
+    CSTRING rdi, "sigtimedwait() takes exactly 2 arguments ("
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+.stw_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC signal_method_sigtimedwait
+
+;; ============================================================================
+;; signal_method_pidfd_send_signal(args, nargs) -> None
+;; pidfd_send_signal(pidfd, sig, siginfo=None, flags=0)
+;; Fails: 0
+;; ============================================================================
+PFS_PIDFD equ 8
+PFS_SIG   equ 16
+PFS_FLAGS equ 24
+PFS_FRAME equ 32            ; + 2 pushes = 48, 16-aligned
+global signal_method_pidfd_send_signal
+DEF_FUNC signal_method_pidfd_send_signal, PFS_FRAME
+    push rbx
+    push r12
+    cmp rsi, 2
+    jl .pfs_argerr
+    cmp rsi, 4
+    jg .pfs_argerr
+    mov rbx, rdi
+    mov r12, rsi
+    mov qword [rbp - PFS_FLAGS], 0
+
+    mov rdi, [rbx]
+    V_UNPACK rdi, rdx
+    call obj_as_index
+    ERR_M1 .pfs_fail
+    mov [rbp - PFS_PIDFD], rax
+
+    mov rdi, [rbx + 8]
+    V_UNPACK rdi, rdx
+    call obj_as_index
+    ERR_M1 .pfs_fail
+    mov [rbp - PFS_SIG], rax
+
+    cmp r12, 3
+    jl .pfs_do
+    mov rax, [rbx + 16]
+    lea rcx, [rel none_singleton]
+    cmp rax, rcx
+    jne .pfs_bad_info
+    cmp r12, 4
+    jl .pfs_do
+    mov rdi, [rbx + 24]
+    V_UNPACK rdi, rdx
+    call obj_as_index
+    ERR_M1 .pfs_fail
+    mov [rbp - PFS_FLAGS], rax
+
+.pfs_do:
+    mov eax, SYS_PIDFD_SEND_SIGNAL
+    mov rdi, [rbp - PFS_PIDFD]
+    mov rsi, [rbp - PFS_SIG]
+    xor edx, edx                ; siginfo = NULL
+    mov r10, [rbp - PFS_FLAGS]
+    syscall
+    test rax, rax
+    js .pfs_oserr
+    call signal_run_pending     ; err: pending exc checked below
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .pfs_fail
+    lea rax, [rel none_singleton]
+    INCREF rax
+    pop r12
+    pop rbx
+    leave
+    ret
+.pfs_bad_info:
+    SET_EXC exc_TypeError_type, "siginfo must be None"
+    jmp .pfs_fail
+.pfs_oserr:
+    neg rax
+    mov rdi, rax
+    xor esi, esi
+    call set_oserror
+    jmp .pfs_fail
+.pfs_argerr:
+    CSTRING rdi, "pidfd_send_signal expected 2 to 4 arguments, got "
+    xor edx, edx
+    call set_type_error_counted
+.pfs_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC signal_method_pidfd_send_signal
+
+section .data
+align 8
+siginfo_f0: db "si_signo", 0
+siginfo_f1: db "si_code", 0
+siginfo_f2: db "si_errno", 0
+siginfo_f3: db "si_pid", 0
+siginfo_f4: db "si_uid", 0
+siginfo_f5: db "si_status", 0
+siginfo_f6: db "si_band", 0
+align 8
+siginfo_fields:
+    dq siginfo_f0, 0
+    dq siginfo_f1, 1
+    dq siginfo_f2, 2
+    dq siginfo_f3, 3
+    dq siginfo_f4, 4
+    dq siginfo_f5, 5
+    dq siginfo_f6, 6
+    dq 0, 0
+siginfo_desc:
+    dq 7                        ; n_sequence
+    dq 7                        ; n_fields
+    dq siginfo_fields
+siginfo_type_name: db "signal.struct_siginfo", 0
+
+align 8
+global struct_siginfo_type
+struct_siginfo_type:
+    dq 0x00000000FFFFFFFF       ; ob_ref_local=IMMORTAL, ob_ref_shared=0
+    dq 0                        ; ob_tid=0 (immortal), ob_mutex=0
+    dq type_type
+    dq siginfo_type_name
+    dq PyTupleObject_size
+    dq structseq_dealloc
+    dq structseq_repr
+    dq structseq_repr
+    dq 0
+    dq 0
+    dq structseq_getattr
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq TYPE_FLAG_TUPLE_SUBCLASS
+    dq 0
+    dq 0
+    dq 0
+    dq 0
+    dq 0                        ; tp_tailslots
+    dq 0                        ; tp_as_buffer
+    dq siginfo_desc             ; STRUCTSEQ_DESC
+
 section .rodata
 signal_s_name:      db "_signalcore", 0
 signal_s_signal:    db "signal", 0
@@ -1313,9 +2193,18 @@ signal_s_pause:     db "pause", 0
 signal_s_strsignal: db "strsignal", 0
 signal_s_setitimer: db "setitimer", 0
 signal_s_getitimer: db "getitimer", 0
+signal_s_pthread_sigmask: db "pthread_sigmask", 0
+signal_s_pthread_kill: db "pthread_kill", 0
+signal_s_sigpending: db "sigpending", 0
+signal_s_sigwait:   db "sigwait", 0
+signal_s_sigwaitinfo: db "sigwaitinfo", 0
+signal_s_sigtimedwait: db "sigtimedwait", 0
+signal_s_pidfd_send_signal: db "pidfd_send_signal", 0
+signal_s_struct_siginfo: db "struct_siginfo", 0
 
 align 8
 sig_1e6: dq 1000000.0
+sig_1e9: dq 1000000000.0
 
 sig_c_SIG_DFL: db "SIG_DFL", 0
 sig_c_SIG_IGN: db "SIG_IGN", 0
@@ -1323,6 +2212,11 @@ sig_c_NSIG:    db "NSIG", 0
 sig_c_ITIMER_REAL: db "ITIMER_REAL", 0
 sig_c_ITIMER_VIRTUAL: db "ITIMER_VIRTUAL", 0
 sig_c_ITIMER_PROF: db "ITIMER_PROF", 0
+sig_c_SIG_BLOCK: db "SIG_BLOCK", 0
+sig_c_SIG_UNBLOCK: db "SIG_UNBLOCK", 0
+sig_c_SIG_SETMASK: db "SIG_SETMASK", 0
+sig_c_SIGRTMIN: db "SIGRTMIN", 0
+sig_c_SIGRTMAX: db "SIGRTMAX", 0
 
 align 8
 sig_const_table:
@@ -1332,6 +2226,11 @@ sig_const_table:
     dq sig_c_ITIMER_REAL, 0
     dq sig_c_ITIMER_VIRTUAL, 1
     dq sig_c_ITIMER_PROF, 2
+    dq sig_c_SIG_BLOCK, SIG_BLOCK
+    dq sig_c_SIG_UNBLOCK, SIG_UNBLOCK
+    dq sig_c_SIG_SETMASK, SIG_SETMASK
+    dq sig_c_SIGRTMIN, SIG_RTMIN
+    dq sig_c_SIGRTMAX, SIG_RTMAX
     dq 0, 0
 
 ; 34 signal names

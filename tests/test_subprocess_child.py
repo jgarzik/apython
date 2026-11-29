@@ -58,7 +58,7 @@ posix.close(keep_w)
 print(out.decode().strip())
 
 print()
-print("-- and what cannot be honoured is refused, not dropped")
+print("-- umask and process_group are honoured in the child")
 ORDER = ("args", "executable_list", "close_fds", "fds_to_keep", "cwd",
          "env_list", "p2cread", "p2cwrite", "c2pread", "c2pwrite", "errread",
          "errwrite", "errpipe_read", "errpipe_write", "restore_signals",
@@ -70,18 +70,33 @@ BASE = dict(args=["/bin/true"], executable_list=[b"/bin/true"],
             errread=-1, errwrite=-1, errpipe_read=-1, errpipe_write=-1,
             restore_signals=0, start_new_session=0, process_group=-1,
             gid=None, gids=None, uid=None, umask=-1, preexec_fn=None)
-for field, value in (("uid", 0), ("gid", 0), ("gids", [0]), ("umask", 0o22),
-                     ("process_group", 0)):
-    kw = dict(BASE)
+ORDER23 = ORDER + ("allow_vfork",)
+for label, field, value, cmd in (
+    ("umask", "umask", 0o077, "umask"),
+    ("process_group", "process_group", 0, "echo ok"),
+):
+    r, w = posix.pipe()
+    er, ew = posix.pipe()
+    kw = dict(BASE, allow_vfork=False)
+    kw["args"] = [b"sh", b"-c", cmd.encode()]
+    kw["executable_list"] = [b"/bin/sh"]
+    kw["c2pwrite"] = w
+    kw["errpipe_read"] = er
+    kw["errpipe_write"] = ew
     kw[field] = value
-    try:
-        # CPython raises for these too -- PermissionError from the setuid it
-        # actually attempts, NotImplementedError here -- so only the fact of
-        # a refusal is compared.
-        _posixsubprocess.fork_exec(*[kw[n] for n in ORDER])
-        print(field, "was ACCEPTED")
-    except Exception:
-        print(field, "refused")
+    pid = _posixsubprocess.fork_exec(*[kw[n] for n in ORDER23])
+    posix.close(w)
+    posix.close(ew)
+    out = b""
+    while True:
+        chunk = posix.read(r, 4096)
+        if not chunk:
+            break
+        out += chunk
+    posix.close(r)
+    posix.close(er)
+    posix.waitpid(pid, 0)
+    print(label, out.decode().strip())
 
 print()
 print("-- and the errno the child reports is the errno the caller sees")
