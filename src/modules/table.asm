@@ -33,6 +33,7 @@ extern math_module_create
 extern random_module_create
 extern mmap_module_create
 extern multiprocessing_module_create
+extern bisect_module_create
 extern bz2_module_create
 extern ctypes_module_create
 extern dbm_module_create
@@ -50,6 +51,8 @@ extern zlib_module_create
 extern hashlib_module_create
 extern ssl_module_create
 extern sqlite3_module_create
+extern stat_module_create
+extern statistics_module_create
 extern pyexpat_module_create
 extern thread_module_create
 extern uuid_module_create
@@ -76,6 +79,7 @@ bm_n_math:     db "math", 0
 bm_n_randomcore: db "_randomcore", 0
 bm_n_mmapcore: db "_mmapcore", 0
 bm_n_multiprocessing: db "_multiprocessing", 0
+bm_n_bisect:   db "_bisect", 0
 bm_n_bz2core: db "_bz2core", 0
 bm_n_ctypescore: db "_ctypescore", 0
 bm_n_dbm:      db "_dbm", 0
@@ -92,6 +96,8 @@ bm_n_signal:   db "_signalcore", 0
 bm_n_zlib:     db "_zlibcore", 0
 bm_n_hashlib:  db "_hashlibcore", 0
 bm_n_ssl:      db "_sslcore", 0
+bm_n_stat:     db "_stat", 0
+bm_n_statistics: db "_statistics", 0
 bm_n_impcore:  db "_impcore", 0
 bm_n_pyexpat:  db "_pyexpatcore", 0
 bm_n_thread:   db "_threadcore", 0
@@ -109,6 +115,7 @@ builtin_module_table:
     dq bm_n_asyncio,  asyncio_module_create
     dq bm_n_randomcore, random_module_create
     dq bm_n_mmapcore, mmap_module_create
+    dq bm_n_bisect,   bisect_module_create
     dq bm_n_bz2core, bz2_module_create
     dq bm_n_ctypescore, ctypes_module_create
     dq bm_n_dbm,      dbm_module_create
@@ -129,6 +136,8 @@ builtin_module_table:
     dq bm_n_sqlite3,  sqlite3_module_create
     dq bm_n_sre,      sre_module_create
     dq bm_n_ssl,      ssl_module_create
+    dq bm_n_stat,     stat_module_create
+    dq bm_n_statistics, statistics_module_create
     dq bm_n_thread,   thread_module_create
     dq bm_n_uuid,     uuid_module_create
     dq bm_n_weakref,  weakref_module_create
