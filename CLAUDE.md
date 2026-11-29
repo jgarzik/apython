@@ -399,17 +399,21 @@ No hand-written file exceeds 100k bytes; only generated asm may.
   `CALL_INTRINSIC_1`/`_2` handlers in `src/opcodes/match.asm`, the same split
   `_iocore`/`_io` and `_socketcore`/`_socket` use
 - `src/modules/*.asm` — built-in modules and C-library shims:
-  `array.asm` (+ `array_ops.asm`, `array_pickle.asm`), `bz2.asm`, `ctypes.asm`,
-  `dbm.asm`, `errno.asm`, `gc.asm`, `gdbm.asm`, `hashlib.asm`, `impcore.asm`,
-  `io.asm` (+ `io_bytesio.asm`), `locale.asm`, `lzma.asm`, `math.asm`,
-  `mmap.asm`, `multiprocessing.asm`, `native_asyncio.asm` (+ `asyncio_future.asm`,
-  `asyncio_task.asm`, `asyncio_tasks.asm`), `posix.asm` (+ `posixdir.asm`,
+  `array.asm` (+ `array_ops.asm`, `array_pickle.asm`), `bisect.asm`, `bz2.asm`,
+  `cmath.asm`, `ctypes.asm`, `dbm.asm`, `elementtree.asm` (+ `elementtree_ops.asm`,
+  `elementtree_parser.asm`), `errno.asm`, `functools.asm` (+ `functools_lru.asm`),
+  `gc.asm`, `gdbm.asm`, `hashlib.asm`, `heapq.asm`, `impcore.asm`, `io.asm`
+  (+ `io_bytesio.asm`), `json.asm` (+ `json_encode.asm`), `locale.asm`,
+  `lzma.asm`, `math.asm`, `mmap.asm`, `multiprocessing.asm`,
+  `native_asyncio.asm` (+ `asyncio_future.asm`, `asyncio_task.asm`,
+  `asyncio_tasks.asm`), `opcode.asm`, `posix.asm` (+ `posixdir.asm`,
   `posixfd.asm`, `posixid.asm`, `posixpath.asm`, `posixproc.asm`),
-  `posixshmem.asm`, `pyexpat.asm` (+ `pyexpat_cb.asm`), `random.asm`,
-  `signal.asm`, `socket.asm`, `sqlite3.asm` (+ `sqlite3_cb.asm`,
-  `sqlite3_ext.asm`), `sre.asm`, `ssl.asm`, `thread.asm`, `unicodedata.asm`
-  (+ `unicodedataprops.asm`, `unicodenorm.asm`, `unicodenorm_tables.asm`,
-  `ucd32.asm`, `ucd32_tables.asm`), and `zlib.asm`.
+  `posixshmem.asm`, `pyexpat.asm` (+ `pyexpat_cb.asm`), `queue.asm`,
+  `random.asm`, `signal.asm`, `socket.asm`, `sqlite3.asm` (+ `sqlite3_cb.asm`,
+  `sqlite3_ext.asm`), `sre.asm`, `ssl.asm`, `stat.asm`, `statistics.asm`,
+  `thread.asm`, `unicodedata.asm` (+ `unicodedataprops.asm`, `unicodenorm.asm`,
+  `unicodenorm_tables.asm`, `ucd32.asm`, `ucd32_tables.asm`), `uuid.asm`, and
+  `zlib.asm`.
   `table.asm` is the single registry both `import_init` and
   `sys.builtin_module_names` read from
 - `src/pyo/exc_oserror.asm` — what OSError does that no other exception does:

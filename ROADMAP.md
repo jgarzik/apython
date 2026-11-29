@@ -277,8 +277,7 @@ float), `test_float` 11, `test_complex` 9.
 And in the packages: `test_importlib` 138 (`__import__` with a relative name
 "is not supported"; specs that are `None`), `test_email` 61, `test_zipfile` 39
 (`resolve_dir`), `test_import` 36, `test_unittest` 29, `test_warnings` 25,
-`test_dataclasses` 15, `test_zoneinfo` 13, `test_module` 13, `test_json` 12,
-`test_ctypes` 20.
+`test_dataclasses` 15, `test_zoneinfo` 13, `test_module` 13, `test_ctypes` 20.
 
 Work these by clustering failure messages across modules rather than module
 by module: "TypeError not raised" alone is 124 tests in 31 modules, and most
