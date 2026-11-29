@@ -116,11 +116,11 @@ aname = u.getsockname()
 assert isinstance(aname, bytes) and aname.startswith(b"\x00") and len(aname) > 1
 u.close()
 
-# Extended Linux constants
+# Extended Linux constants (unconditional across Linux CPython builds)
 for cname in (
     "AF_CAN", "AF_ALG", "AF_VSOCK", "SOL_ALG", "SOL_CAN_RAW",
     "IPV6_V6ONLY", "IPV6_HOPLIMIT", "IPV6_TCLASS", "EAI_OVERFLOW",
-    "IPPROTO_ICMPV6", "IPPROTO_SCTP", "BDADDR_ANY", "BDADDR_LOCAL",
+    "IPPROTO_ICMPV6", "IPPROTO_SCTP",
 ):
     assert hasattr(socket, cname), cname
 
