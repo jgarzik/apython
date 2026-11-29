@@ -90,11 +90,10 @@ Each item is a single absent name or module with hundreds of tests behind it.
 
 | Item | Tests | Work |
 |---|---|---|
-| `_gdbm`, `_dbm` | ~230 | Shims over libgdbm.  `test_shelve` silently runs half its classes without them; `test_dbm`, `test_dbm_gnu`, `test_dbm_ndbm` |
 | C-accelerator stand-ins: `_functools` (96), `_uuid` (37), `_queue` (28), `_heapq` (25), `_bisect` (22), `_statistics` (20), `_elementtree` (19), `_stat` (6), `_opcode` (3), `_json`'s five names (12) | ~270 | Mostly re-exports under the C name.  `_json`, `_bisect` and `_stat` are imported as `None` by fresh-module tests today and take the test class with them |
 | `_curses`, `_curses_panel` | 79 | Shim over ncurses |
 | `_symtable` | 27 | The compiler already builds the table; expose it |
-| `_locale` | ~40 | `setlocale`, `localeconv`, `nl_langinfo` and the `LC_*`/`langinfo` constants over libc |
+| `_locale` | ~10 | `nl_langinfo`, langinfo constants (`CODESET`, etc.), `strcoll`, `strxfrm`, and `getencoding` over libc |
 | `_crypt`, `spwd` | ~10 | libc `crypt`; `/etc/shadow` reader |
 | `_tracemalloc` | (control aborts) | Hook `ap_malloc`; also what `-X tracemalloc` and `ResourceWarning`'s hint want |
 

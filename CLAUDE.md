@@ -111,7 +111,8 @@ diff /tmp/expected.txt /tmp/actual.txt
 ```
 
 **Dependencies:** nasm, gcc (linker), libgmp-dev, zlib1g-dev, libbz2-dev,
-liblzma-dev, libssl-dev, libexpat1-dev, libffi-dev, libsqlite3-dev, python3.12
+liblzma-dev, libssl-dev, libexpat1-dev, libffi-dev, libsqlite3-dev,
+libgdbm-dev, libgdbm-compat-dev, python3.12
 
 ## Register Convention (eval loop)
 
@@ -399,9 +400,9 @@ No hand-written file exceeds 100k bytes; only generated asm may.
   `_iocore`/`_io` and `_socketcore`/`_socket` use
 - `src/modules/*.asm` — built-in modules and C-library shims:
   `array.asm` (+ `array_ops.asm`, `array_pickle.asm`), `bz2.asm`, `ctypes.asm`,
-  `errno.asm`, `gc.asm`, `hashlib.asm`, `impcore.asm`, `io.asm` (+
-  `io_bytesio.asm`), `lzma.asm`, `math.asm`, `mmap.asm`,
-  `multiprocessing.asm`, `native_asyncio.asm` (+ `asyncio_future.asm`,
+  `dbm.asm`, `errno.asm`, `gc.asm`, `gdbm.asm`, `hashlib.asm`, `impcore.asm`,
+  `io.asm` (+ `io_bytesio.asm`), `locale.asm`, `lzma.asm`, `math.asm`,
+  `mmap.asm`, `multiprocessing.asm`, `native_asyncio.asm` (+ `asyncio_future.asm`,
   `asyncio_task.asm`, `asyncio_tasks.asm`), `posix.asm` (+ `posixdir.asm`,
   `posixfd.asm`, `posixid.asm`, `posixpath.asm`, `posixproc.asm`),
   `posixshmem.asm`, `pyexpat.asm` (+ `pyexpat_cb.asm`), `random.asm`,
