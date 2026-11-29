@@ -111,6 +111,9 @@ def run():
     except ImportError:
         runpy = None
     if runpy is not None:
+        # CPython sets sys.argv[0] = "-m" before runpy imports parent packages
+        # so package __init__.py sees sys.argv[0] == "-m" (issue 8202).
+        sys.argv[0] = "-m"
         runpy._run_module_as_main(name, alter_argv=True)
         return
 

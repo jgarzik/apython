@@ -348,6 +348,24 @@ DEF_FUNC impcore_module_create, IMC_FRAME
     MODULE_ADD_FUNC impcore_fix_co_filename, imc_n_fix_co_filename
     MODULE_ADD_FUNC impcore_wrap_cfunc, imc_n_wrap_cfunc
 
+    ; Expose -u / PYTHONUNBUFFERED flag to _io._init_stdio()
+    extern main_unbuffered
+    extern bool_true
+    extern bool_false
+    CSTRING rdi, "_unbuffered"
+    call str_from_cstr_heap
+    mov rbx, rax
+    mov rdi, r12
+    mov rsi, rbx
+    lea rdx, [rel bool_false]
+    cmp byte [rel main_unbuffered], 0
+    je .imc_unbuf_set
+    lea rdx, [rel bool_true]
+.imc_unbuf_set:
+    call dict_set               ; err: str key on fresh module dict cannot fail
+    mov rdi, rbx
+    call obj_decref
+
     lea rdi, [rel imc_name]
     call str_from_cstr_heap
     mov rbx, rax

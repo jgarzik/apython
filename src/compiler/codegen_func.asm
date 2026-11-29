@@ -1080,6 +1080,9 @@ DEF_FUNC cg_docstring, CDS_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - CDS_UNIT], rsi
+    extern main_sysflags
+    cmp byte [rel main_sysflags + SF_OPTIMIZE], 2
+    jae .cds_none
 
     mov rdi, rbx
     mov rsi, rdx
@@ -1171,6 +1174,8 @@ DEF_FUNC cg_seed_doc_const, CSD_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - CSD_UNIT], rsi
+    cmp byte [rel main_sysflags + SF_OPTIMIZE], 2
+    jae .csd_none
 
     mov rdi, rbx
     mov rsi, rdx

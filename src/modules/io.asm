@@ -239,7 +239,12 @@ DEF_FUNC io_text_encoding_fn
     leave
     ret
 .te_default:
+    extern main_sysflags
     lea rdi, [rel im_v_locale]
+    cmp byte [rel main_sysflags + SF_UTF8_MODE], 0
+    je .te_ret_cstr
+    CSTRING rdi, "utf-8"
+.te_ret_cstr:
     call str_from_cstr_heap
     mov edx, TAG_PTR
     leave

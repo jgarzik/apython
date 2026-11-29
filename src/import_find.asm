@@ -133,7 +133,7 @@ DEF_FUNC_LOCAL sd_pyc_ok, SPO_FRAME
 .spo_stale:
     mov rdi, [rbp - SPO_FD]
     call sys_close
-    xor eax, eax
+    mov rax, -1
     leave
     ret
 END_FUNC sd_pyc_ok
@@ -370,7 +370,7 @@ DEF_FUNC_LOCAL im_open_pyc, IOP_FRAME
     mov rsi, [rbp - IOP_BUF]
     call sd_pyc_ok
     test rax, rax
-    jnz .iop_out
+    jns .iop_out
 
 .iop_second:
     lea rsi, [rel im_cp_pyc_tag]
@@ -389,7 +389,7 @@ DEF_FUNC_LOCAL im_open_pyc, IOP_FRAME
     mov rsi, [rbp - IOP_BUF]
     call sd_pyc_ok
     test rax, rax
-    jnz .iop_out
+    jns .iop_out
 
 .iop_none:
     mov rax, -1
@@ -673,8 +673,8 @@ DEF_FUNC import_search_dirs, SD_FRAME
     mov rdi, rax
     mov rsi, r12
     call sd_pyc_ok
-    test eax, eax
-    jnz .sd_found_module
+    test rax, rax
+    jns .sd_found_module
 
 .sd_next:
     inc qword [rbp - SD_IDX]
@@ -1002,8 +1002,8 @@ DEF_FUNC import_search_syspath, SS_FRAME
     mov rdi, rax
     mov rsi, r12
     call sd_pyc_ok
-    test eax, eax
-    jnz .ss_found_module
+    test rax, rax
+    jns .ss_found_module
 
 .ss_p6:
     ; --- Pattern 6: <dir>/<full> is a DIRECTORY (PEP 420) ---

@@ -3073,10 +3073,14 @@ END_FUNC bytes_type_call
 ;; constructor has to initialise it or a new object reads a stale value.
 ;; Nothing hashes bytes in a hot loop.
 ;; ============================================================================
+extern hash_seed
 DEF_FUNC_BARE bytes_hash
     mov rcx, [rdi + PyBytesObject.ob_size]
+    test rcx, rcx
+    jz .bh_empty
     lea rsi, [rdi + PyBytesObject.data]
     mov rax, 0xcbf29ce484222325     ; FNV offset basis
+    xor rax, [rel hash_seed]
     mov rdx, 0x100000001b3          ; FNV prime
 .bh_loop4:
     cmp rcx, 4
@@ -3111,6 +3115,9 @@ DEF_FUNC_BARE bytes_hash
     jne .bh_out
     mov rax, -2
 .bh_out:
+    ret
+.bh_empty:
+    xor eax, eax
     ret
 END_FUNC bytes_hash
 section .data
