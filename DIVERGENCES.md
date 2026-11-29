@@ -286,7 +286,7 @@ hook, `PYTHONINSPECT` and `PYTHONSTARTUP` are still pending.
 
 ## The alias modules in lib/
 
-`_datetime`, `_json`, `_pickle` and `_decimal` are stand-ins for CPython's C
+`_datetime`, `_pickle` and `_decimal` are stand-ins for CPython's C
 accelerators, and each says so in its own header.  They exist because
 `test.support.import_fresh_module` returns **None** when a module in its
 `fresh` list cannot be imported, and a test file that then reads

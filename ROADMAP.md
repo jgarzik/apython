@@ -90,7 +90,6 @@ Each item is a single absent name or module with hundreds of tests behind it.
 
 | Item | Tests | Work |
 |---|---|---|
-| C-accelerator stand-ins: `_functools` (96), `_uuid` (37), `_queue` (28), `_heapq` (25), `_bisect` (22), `_statistics` (20), `_elementtree` (19), `_stat` (6), `_opcode` (3), `_json`'s five names (12) | ~270 | Mostly re-exports under the C name.  `_json`, `_bisect` and `_stat` are imported as `None` by fresh-module tests today and take the test class with them |
 | `_curses`, `_curses_panel` | 79 | Shim over ncurses |
 | `_symtable` | 27 | The compiler already builds the table; expose it |
 | `_locale` | ~10 | `nl_langinfo`, langinfo constants (`CODESET`, etc.), `strcoll`, `strxfrm`, and `getencoding` over libc |
@@ -166,8 +165,8 @@ One model change with a wide reach: `inspect`, `pydoc`, `doctest`, `pickle`,
 - **Code-object parity.** `test_dis` still fails at import because a fixture
   finds an integer where CPython's constants tuple contains a nested code
   object.
-- **`dis.stack_effect`** (`_opcode`), `co_lnotab`, `_varname_from_oparg`,
-  `code.replace()` for the three name tuples.
+- **`co_lnotab`, `_varname_from_oparg`, `code.replace()`** for the three name
+  tuples.
 - **The optimiser.** No constant folding (`2 * 3` stays two constants),
   `-O`/`-OO`/`optimize=` do nothing (`assert` still runs, `__debug__` is True,
   docstrings stay), comprehensions are not inlined (PEP 709; `super()` inside
@@ -350,8 +349,8 @@ rows are owed.  Ratios are apython speed over CPython's.
 `DIVERGENCES.md` entries that this audit found costing tests are scheduled
 above: the bound-builtin `method` callable type (Phase 3), `faulthandler`
 (Phase 2), the narrow buffer slot (Phase 7), the standard streams and the REPL
-(Phase 6), `sys.monitoring` and the un-inlined comprehension (Phase 4), and
-the accelerator stand-ins (Phase 1).  Their entries stay in that file for the
+(Phase 6), and `sys.monitoring` and the un-inlined comprehension (Phase 4).
+Their entries stay in that file for the
 reasoning until the work lands.  What remains is layout and wording that no
 test in scope asks about; treat each as a description, not a decision, and
 re-open any that a sweep shows costing tests.

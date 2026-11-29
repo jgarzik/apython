@@ -112,7 +112,7 @@ diff /tmp/expected.txt /tmp/actual.txt
 
 **Dependencies:** nasm, gcc (linker), libgmp-dev, zlib1g-dev, libbz2-dev,
 liblzma-dev, libssl-dev, libexpat1-dev, libffi-dev, libsqlite3-dev,
-libgdbm-dev, libgdbm-compat-dev, python3.12
+libgdbm-dev, libgdbm-compat-dev, uuid-dev, python3.12
 
 ## Register Convention (eval loop)
 
