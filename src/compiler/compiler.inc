@@ -815,6 +815,8 @@ DEF_FREE_CLASS equ 0x080
 ; which of the scope's locals came from a `for` target rather than from an
 ; ordinary assignment inside the body.
 DEF_COMP_ITER  equ 0x100
+; Simple annotated assignment target (`x: T` or `x: T = v`, not `(x): T`).
+DEF_ANNOT      equ 0x200
 
 ; The resolved answer, stored in bits 12..14.
 SCOPE_SHIFT      equ 12

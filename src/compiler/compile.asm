@@ -1635,7 +1635,7 @@ PSC_COMP  equ 8
 PSC_ROOT  equ 16
 PSC_COMPOUND equ 24         ; is the FIRST statement a compound one?
 PSC_FRAME equ 40            ; 24 used + 16 pad = 40, + 1 push = 16-aligned
-DEF_FUNC_LOCAL par_single_check, PSC_FRAME
+DEF_FUNC par_single_check, PSC_FRAME
     push rbx
     mov [rbp - PSC_COMP], rdi
     mov [rbp - PSC_ROOT], rsi

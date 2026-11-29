@@ -270,20 +270,11 @@ DEF_FUNC_LOCAL ga_iter_dealloc, 8
 END_FUNC ga_iter_dealloc
 
 ;; ============================================================================
-;; ga_iter_traverse(rdi = ga_iter, rsi = visit, rdx = arg) -> int
+;; ga_iter_traverse(rdi = ga_iter, r14 = visit callback) -> void
 ;; ============================================================================
 DEF_FUNC_LOCAL ga_iter_traverse
-    mov rax, [rdi + GAITER_OBJ]
-    test rax, rax
-    jz .done
-    mov rdi, rax
-    mov rcx, rsi
-    mov rsi, rdx
-    call rcx
-    leave
-    ret
-.done:
-    xor eax, eax
+    mov rdi, [rdi + GAITER_OBJ]
+    VISIT_PTR rdi
     leave
     ret
 END_FUNC ga_iter_traverse
