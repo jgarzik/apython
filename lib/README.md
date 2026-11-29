@@ -23,7 +23,7 @@ Software Foundation License (`LICENSE.python`).
 |---|---|
 | Generated from CPython | `_ast.py` (by `src/compiler/gen_ast.py`), `_cjk.py` / `_codecs_*.py` / `_multibytecodec.py` tables |
 | CPython, modified for apython | `test/` |
-| Written for apython | `_ast_build.py`, `_ast_load.py`, `_asyncio.py`, `atexit.py`, `audioop.py`, `binascii.py`, `_blake2.py`, `_bz2.py`, `_cjk.py`, `_codecs.py`, `_codecs_cn.py`, `_codecs_hk.py`, `_codecs_iso2022.py`, `_codecs_jp.py`, `_codecs_kr.py`, `_codecs_tw.py`, `_collections.py`, `_contextvars.py`, `_csv.py`, `_ctypes.py`, `_ctypes_test.py`, `_datetime.py`, `_decimal.py`, `faulthandler.py`, `fcntl.py`, `_frozen_importlib.py`, `_frozen_importlib_external.py`, `grp.py`, `_hashlib.py`, `_imp.py`, `_importlib_bootstrap.py`, `_io.py`, `itertools.py`, `_json.py`, `_lsprof.py`, `_lzma.py`, `_md5.py`, `mmap.py`, `_multibytecodec.py`, `_operator.py`, `_pickle.py`, `_posixsubprocess.py`, `pwd.py`, `pyexpat.py`, `_random.py`, `_reduce.py`, `_repl.py`, `resource.py`, `_runmodule.py`, `select.py`, `_sha1.py`, `_sha2.py`, `_sha3.py`, `_signal.py`, `_socket.py`, `_sqlite3.py`, `_ssl.py`, `_string.py`, `_struct.py`, `_sysconfigdata__linux_.py`, `syslog.py`, `termios.py`, `_testcapi.py`, `_testinternalcapi.py`, `_thread.py`, `_tokenize.py`, `_typing.py`, `_warnings.py`, `zlib.py` |
+| Written for apython | `_ast_build.py`, `_ast_load.py`, `_asyncio.py`, `atexit.py`, `audioop.py`, `binascii.py`, `_blake2.py`, `_bz2.py`, `_cjk.py`, `_codecs.py`, `_codecs_cn.py`, `_codecs_hk.py`, `_codecs_iso2022.py`, `_codecs_jp.py`, `_codecs_kr.py`, `_codecs_tw.py`, `_collections.py`, `_contextvars.py`, `_csv.py`, `_ctypes.py`, `_ctypes_test.py`, `_datetime.py`, `_decimal.py`, `faulthandler.py`, `fcntl.py`, `_frozen_importlib.py`, `_frozen_importlib_external.py`, `grp.py`, `_hashlib.py`, `_imp.py`, `_importlib_bootstrap.py`, `_io.py`, `itertools.py`, `_lsprof.py`, `_lzma.py`, `_md5.py`, `mmap.py`, `_multibytecodec.py`, `_operator.py`, `_pickle.py`, `_posixsubprocess.py`, `pwd.py`, `pyexpat.py`, `_random.py`, `_reduce.py`, `_repl.py`, `resource.py`, `_runmodule.py`, `select.py`, `_sha1.py`, `_sha2.py`, `_sha3.py`, `_signal.py`, `_socket.py`, `_sqlite3.py`, `_ssl.py`, `_string.py`, `_struct.py`, `_sysconfigdata__linux_.py`, `syslog.py`, `termios.py`, `_testcapi.py`, `_testinternalcapi.py`, `_thread.py`, `_tokenize.py`, `_typing.py`, `_warnings.py`, `zlib.py` |
 
 Keep this table up to date whenever files are added to or removed from `lib/`.
 
@@ -47,6 +47,6 @@ keyword arguments, and error wordings:
 
 ## Alias Modules
 
-`_datetime.py`, `_json.py`, `_pickle.py`, and `_decimal.py` stand in for
+`_datetime.py`, `_pickle.py`, and `_decimal.py` stand in for
 CPython's C accelerators so `test.support.import_fresh_module` does not return
 `None`. See `DIVERGENCES.md` ("The alias modules in `lib/`").

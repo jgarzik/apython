@@ -8,8 +8,8 @@ time, kept so that revisiting it starts from the reasoning rather than from
 scratch.  `ROADMAP.md` is what decides the order of work, and several entries
 here are scheduled there because CPython's test suite asks about them: the
 bound-builtin callable type, `faulthandler`, the buffer slot, the
-standard streams, the REPL, `sys.monitoring`, the comprehension frame and the
-accelerator stand-ins.  An entry leaves this file in the commit that closes it.
+standard streams, the REPL, `sys.monitoring`, and the comprehension frame.
+An entry leaves this file in the commit that closes it.
 
 ## Object layout and introspection
 
@@ -286,7 +286,7 @@ hook, `PYTHONINSPECT` and `PYTHONSTARTUP` are still pending.
 
 ## The alias modules in lib/
 
-`_datetime`, `_json`, `_pickle` and `_decimal` are stand-ins for CPython's C
+`_datetime`, `_pickle` and `_decimal` are stand-ins for CPython's C
 accelerators, and each says so in its own header.  They exist because
 `test.support.import_fresh_module` returns **None** when a module in its
 `fresh` list cannot be imported, and a test file that then reads

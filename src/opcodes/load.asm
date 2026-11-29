@@ -1011,6 +1011,13 @@ DEF_FUNC op_load_attr, LA_FRAME
     jnz .la_not_method             ; class attribute → [NULL, func]
     test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
     jnz .la_not_method             ; heaptype instance attr → [NULL, func]
+    ; Static types using instance_getattr (e.g. partial, _lru_cache_wrapper)
+    ; already bound methods into PyMethodObject above; anything else returned
+    ; came from the instance __dict__ and must not bind self.
+    extern instance_getattr
+    lea rcx, [rel instance_getattr]
+    cmp [rax + PyTypeObject.tp_getattr], rcx
+    je .la_not_method
     ; Module, function, descriptor wrappers, super, and bound methods answer
     ; from their own namespace rather than binding self.
     lea rcx, [rel module_type]

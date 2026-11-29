@@ -400,12 +400,15 @@ END_FUNC exc_getattr
 
 ;; exc_getattr_where(rdi = exception, rsi = name, rdx = origin out or 0,
 ;;                   rcx = allow unbound methods) -> Value, or 0
-DEF_FUNC exc_getattr_where
+EGW_ORIGIN equ 8
+EGW_FRAME  equ 16               ; + 4 pushes = 48, 16-aligned
+DEF_FUNC exc_getattr_where, EGW_FRAME
     push rbx
     push r12
     push r13
     push r14
 
+    mov [rbp - EGW_ORIGIN], rdx ; save origin-out ptr for .found_in_dict
     mov rbx, rdi            ; exc
     mov r12, rsi            ; name str
     mov rax, [rbx + PyObject.ob_type]
@@ -483,12 +486,20 @@ DEF_FUNC exc_getattr_where
     jnz .get_code
 .not_code:
 
-    ; Check "value" (for StopIteration.value)
+    ; Check "value" (for StopIteration.value).  Only StopIteration has it; on
+    ; any other exception (such as pickle._Stop) `value` is an ordinary
+    ; instance attribute in exc_dict.
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "value"
     call ap_strcmp
     test eax, eax
-    jz .get_value
+    jnz .not_value
+    mov rdi, rbx
+    lea rsi, [rel exc_StopIteration_type]
+    call exc_isinstance         ; err: a static type is never refused
+    test eax, eax
+    jnz .get_value
+.not_value:
 
     ; UnicodeEncodeError's and UnicodeDecodeError's five, which are their
     ; whole point: an error handler is given the exception and reads the span
@@ -816,7 +827,13 @@ DEF_FUNC exc_getattr_where
     ret
 
 .found_in_dict:
-    ; Already owned from dict_get
+    ; Already owned from dict_get; mark as instance attribute so op_load_attr
+    ; does not invoke the descriptor protocol on values held in exc_dict.
+    mov rcx, [rbp - EGW_ORIGIN]
+    test rcx, rcx
+    jz .fid_ret
+    mov qword [rcx], 1
+.fid_ret:
     pop r14
     pop r13
     pop r12
@@ -1008,18 +1025,12 @@ DEF_FUNC exc_getattr_where
     ; Check if tuple has at least 1 element
     cmp qword [rax + PyTupleObject.ob_size], 0
     je .return_none
-    ; Return args[0]
+    ; Return args[0] (as an instance value, never a class descriptor)
     mov rcx, [rax + PyTupleObject.ob_item]
     mov rax, [rcx]
     INCREF_V rax, rdx
     V_UNPACK rax, rdx
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    V_PACK rax, rdx             ; return one Value
-    ret
+    jmp .found_in_dict
 
 .return_none:
     extern none_singleton

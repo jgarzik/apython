@@ -291,6 +291,24 @@ DEF_FUNC import_init
     mov rsi, r12
     call sys_module_init
 
+    ; Cache of native built-in modules for _impcore.create_builtin so
+    ; import_fresh_module() can re-import any built-in after removing it from
+    ; sys.modules.
+    call dict_new
+    mov [rel builtin_modules_cache], rax
+    CSTRING rdi, "sys"
+    call str_from_cstr_heap
+    push rax
+    sub rsp, 8
+    mov rdi, [rel builtin_modules_cache]
+    mov rsi, rax
+    extern sys_module_obj
+    mov rdx, [rel sys_module_obj]
+    call dict_set_str
+    add rsp, 8
+    pop rdi
+    call obj_decref
+
     ; Register builtins module in sys.modules
     lea rdi, [rel im_builtins]
     call str_from_cstr_heap
@@ -315,6 +333,10 @@ DEF_FUNC import_init
     mov rdi, [rel sys_modules_dict]
     pop rsi                     ; key = "builtins"
     push rsi                    ; re-save key for DECREF
+    mov rdx, rbx
+    call dict_set_str
+    mov rdi, [rel builtin_modules_cache]
+    mov rsi, [rsp]
     mov rdx, rbx
     call dict_set_str
     pop rdi                     ; DECREF key (dict_set INCREF'd)
@@ -347,6 +369,10 @@ DEF_FUNC import_init
     push rax                                ; pushed twice to keep rsp aligned
     mov rdi, [rel sys_modules_dict]
     mov rsi, rax
+    mov rdx, rbx
+    call dict_set_str
+    mov rdi, [rel builtin_modules_cache]
+    mov rsi, [rsp]
     mov rdx, rbx
     call dict_set_str
     pop rdi
@@ -2310,6 +2336,9 @@ section .bss
 ; is, and pickling one by name reads it.
 global builtins_module_obj
 builtins_module_obj: resq 1
+
+global builtin_modules_cache
+builtin_modules_cache: resq 1
 
 
 ; A list searched in place of sys.path by the interpreter's own finder, or 0.

@@ -99,6 +99,7 @@ test_bytes_strmethods
 test_bytes_str_text
 test_bytes_subclass_dict
 test_bz2
+test_c_accelerators
 test_call_arg_order
 test_call_arg_ownership
 test_call_ex
@@ -222,6 +223,7 @@ test_crash_regressions
 test_csv
 test_ctypes_basic
 test_data_descriptor_precedence
+test_dbm
 test_decode_errors
 test_deep_dealloc
 test_defaultdict_is_dict
@@ -380,6 +382,7 @@ test_gc_module
 test_gc_reentrant_collect
 test_gc_static_types
 test_gc_suspended_generator_consts
+test_gdbm
 test_gen_adv
 test_generator_close_on_drop
 test_generator_close_throw

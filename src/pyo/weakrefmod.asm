@@ -1055,6 +1055,14 @@ weakref_allowed_types:
     dq io_bytesio_type
 extern array_type
     dq array_type
+extern partial_type
+    dq partial_type
+extern lru_cache_type
+    dq lru_cache_type
+extern simplequeue_type
+    dq simplequeue_type
+extern et_element_type
+    dq et_element_type
     dq task_type
     dq 0
 

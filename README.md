@@ -85,14 +85,17 @@ On Debian/Ubuntu:
 ```bash
 sudo apt-get update
 sudo apt-get install -y nasm gcc libgmp-dev zlib1g-dev libbz2-dev \
-  liblzma-dev libssl-dev libexpat1-dev libffi-dev libsqlite3-dev python3.12
+  liblzma-dev libssl-dev libexpat1-dev libffi-dev libsqlite3-dev \
+  libgdbm-dev libgdbm-compat-dev uuid-dev python3.12
 ```
 
 - `nasm` and `gcc` assemble and link the binary.
 - `libgmp-dev`, `zlib1g-dev`, `libbz2-dev`, `liblzma-dev`, `libssl-dev`,
-  `libexpat1-dev`, `libffi-dev`, and `libsqlite3-dev` back arbitrary-precision
-  integers and standard-library modules (`zlib`, `bz2`, `lzma`, `ssl`/digests,
-  `pyexpat`, `ctypes`, `sqlite3`). This list matches `LDFLAGS` in
+  `libexpat1-dev`, `libffi-dev`, `libsqlite3-dev`, `libgdbm-dev`,
+  `libgdbm-compat-dev`, and `uuid-dev` back arbitrary-precision integers and
+  standard-library modules (`zlib`, `bz2`, `lzma`, `ssl`/digests, `pyexpat`,
+  `_elementtree`, `ctypes`, `sqlite3`, `dbm.gnu`, `dbm.ndbm`, `_uuid`). This
+  list matches `LDFLAGS` in
   [Makefile](Makefile) and [.github/workflows/ci.yml](.github/workflows/ci.yml).
 - `python3.12` is only needed to run the differential test suites (building
   `./apython` itself does not require Python).
