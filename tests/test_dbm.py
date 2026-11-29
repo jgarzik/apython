@@ -9,6 +9,7 @@ import dbm.ndbm as ndbm
 import os
 import pickle
 import shelve
+import sys
 import tempfile
 import threading
 
@@ -72,16 +73,24 @@ with tempfile.TemporaryDirectory() as d:
         print("setdefault existing:", db.setdefault("a", b"other"))
         print("setdefault new:", db.setdefault("newk", b"newv"), db[b"newk"])
 
-        # Empty value (supported on GNU gdbm, skipped on Berkeley DB)
+        # Empty value (supported on GNU gdbm, skipped on Berkeley DB).
+        # CPython 3.12's _dbm.setdefault(key) without a 2nd argument passes
+        # dptr=NULL to libgdbm_compat (causing _dbm.error on GNU gdbm builds),
+        # so pass explicit b"" in the cross-runtime check and test the 1-arg
+        # form on apython.
         if ndbm.library != "Berkeley DB":
             db["empty"] = ""
             assert b"empty" in db and db[b"empty"] == b""
             assert db.get(b"empty") == b""
             assert db.setdefault(b"empty") == b""
-            assert db.setdefault(b"empty_default") == b""
+            assert db.setdefault(b"empty_default", b"") == b""
             assert db[b"empty_default"] == b""
             del db[b"empty"]
             del db[b"empty_default"]
+            if sys.implementation.name == "apython":
+                assert db.setdefault(b"empty_default_1arg") == b""
+                assert db[b"empty_default_1arg"] == b""
+                del db[b"empty_default_1arg"]
 
         del db["newk"]
         print("after del len:", len(db), "newk" in db)
