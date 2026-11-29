@@ -37,8 +37,8 @@ keyword arguments, and error wordings:
 - `_io.py` over `_iocore`: buffering and text layers over `FileIO`, `BytesIO`,
   and `_IOBase`.
 - `_socket.py` and `select.py` over `_socketcore`: socket object, `AF_INET` /
-  `AF_UNIX` sockaddr packing, timeouts, `sendmsg`, and `select()` over `poll()`
-  (IPv6, `recvmsg`, and full DNS resolution remain absent).
+  `AF_INET6` / `AF_UNIX` sockaddr packing, real libc DNS/resolver and interface
+  helpers, timeouts, `sendmsg`/`recvmsg`, and `select()` over `poll()`.
 - `_signal.py` over `_signalcore`: `ItimerError` and `valid_signals()` over
   signal handlers and trampolines.
 - `zlib.py`, `_bz2.py`, `_lzma.py`, `_hashlib.py`, `_ssl.py`, `_sqlite3.py`,
