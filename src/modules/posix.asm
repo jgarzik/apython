@@ -550,6 +550,7 @@ PLD_ERR   equ 64            ; the errno of a failed getdents64, held across
                             ; the cleanup that has to happen before it raises
 PLD_FRAME equ 80            ; + 2 pushes = 96, 16-byte aligned
 
+global posix_listdir
 DEF_FUNC posix_listdir, PLD_FRAME
     push rbx
     push r12
@@ -3067,16 +3068,10 @@ DEF_FUNC posix_module_create, 40
     POSIX_ADD_OBJ pm_n_environ, rax
 .pmc_no_environ:
 
-    ; --- _have_functions, which os.py needs even when empty ---
-    ; os.py:442 uses supports_dir_fd and supports_fd unconditionally, and both
-    ; are defined only inside `if _exists("_have_functions")`.  An empty list
-    ; is the honest answer: no dir_fd= support here.
-    xor edi, edi
-    call list_new
-    test rax, rax
-    jz .pmc_no_have
-    POSIX_ADD_OBJ pm_n_have_functions, rax
-.pmc_no_have:
+    ; --- *at / dir_fd / fd / follow_symlinks functions & _have_functions ---
+    extern posixat_register
+    mov rdi, r12
+    call posixat_register
 
     ; --- wrap the dict in the module ---
     lea rdi, [rel pm_n_posix]

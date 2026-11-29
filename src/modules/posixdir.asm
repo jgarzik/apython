@@ -74,6 +74,13 @@ extern ap_strcmp
 extern none_singleton
 extern bool_true
 extern bool_false
+extern obj_as_index
+extern sys_dup
+extern sys_lseek
+
+PD_AT_FDCWD           equ -100
+PD_AT_SYMLINK_NOFOLLOW equ 0x100
+PD_SYS_NEWFSTATAT     equ 262
 
 global direntry_type
 global scandir_iter_type
@@ -115,6 +122,7 @@ DEF_FUNC direntry_new, DEN_FRAME
     mov [rax + PyDirEntryObject.de_type], rcx
     mov rcx, [rbp - DEN_INO]
     mov [rax + PyDirEntryObject.de_ino], rcx
+    mov qword [rax + PyDirEntryObject.de_dirfd], PD_AT_FDCWD
 
 .den_out:
     leave
@@ -331,6 +339,9 @@ END_FUNC psd_join
 ;; at the other's offset is sixteen bytes past the start of the object.
 ;; ============================================================================
 DEF_FUNC_BARE direntry_statbuf
+    mov r8, [rdi + PyDirEntryObject.de_dirfd]
+    cmp r8, PD_AT_FDCWD
+    jne .dsb_at
     mov rax, [rdi + PyDirEntryObject.de_path]
     mov rcx, [rax + PyObject.ob_type]
     lea rdi, [rel str_type]
@@ -354,6 +365,29 @@ DEF_FUNC_BARE direntry_statbuf
     jz .dsb_ok
     neg rax
     ret
+.dsb_at:
+    ; scandir(fd): stat relative to de_dirfd via newfstatat(dirfd, name, buf, flags)
+    mov rax, [rdi + PyDirEntryObject.de_name]
+    mov rcx, [rax + PyObject.ob_type]
+    lea r9, [rel str_type]
+    cmp rcx, r9
+    jne .dsb_at_bytes
+    lea r9, [rax + PyStrObject.data]
+    jmp .dsb_at_call
+.dsb_at_bytes:
+    lea r9, [rax + PyBytesObject.data]
+.dsb_at_call:
+    xor r10d, r10d
+    test esi, esi
+    jnz .dsb_at_sys
+    mov r10d, PD_AT_SYMLINK_NOFOLLOW
+.dsb_at_sys:
+    mov rdi, r8                 ; dirfd
+    mov rsi, r9                 ; name cstr
+    ; rdx already holds StatBuf*
+    mov eax, PD_SYS_NEWFSTATAT
+    syscall
+    jmp .dsb_check
 .dsb_ok:
     xor eax, eax
     ret
@@ -737,7 +771,8 @@ PSD_ITER   equ 80
 ; Whether the path argument is BYTES: CPython gives a bytes path bytes .name
 ; and .path, which os.walk(b'.') and the bytes half of glob propagate.
 PSD_ISBYTES equ 88
-PSD_FRAME  equ 96           ; + 2 pushes = 112, 16-aligned
+PSD_DIRFD  equ 96
+PSD_FRAME  equ 112          ; + 2 pushes = 128, 16-aligned
 
 DEF_FUNC posix_scandir, PSD_FRAME
     push rbx
@@ -748,6 +783,7 @@ DEF_FUNC posix_scandir, PSD_FRAME
     mov qword [rbp - PSD_ITER], 0
     mov qword [rbp - PSD_FD], -1
     mov qword [rbp - PSD_OWNED], 0
+    mov qword [rbp - PSD_DIRFD], PD_AT_FDCWD
 
     ; The default is ".", as os.scandir()'s is.
     test rsi, rsi
@@ -756,6 +792,15 @@ DEF_FUNC posix_scandir, PSD_FRAME
     IS_NONE rdi, rax
     je .psd_dot
     mov [rbp - PSD_PATH], rdi
+    ; Check for integer fd (scandir(dir_fd))
+    V_IS_INT rdi, rax
+    jae .psd_int_fd
+    V_TEST_PTR rdi, rax
+    ja .psd_path_arg
+    mov rax, [rdi + PyObject.ob_type]
+    test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_INT_SUBCLASS
+    jnz .psd_int_fd
+.psd_path_arg:
     CSTRING rsi, "scandir: path"
     mov edx, POSIX_PATH_KIND_PLAIN
     call posix_path_arg
@@ -764,6 +809,36 @@ DEF_FUNC posix_scandir, PSD_FRAME
     mov [rbp - PSD_OWNED], rdx
     mov [rbp - PSD_ISBYTES], rcx    ; a bytes path gets bytes names and paths
     jmp .psd_prefix
+.psd_int_fd:
+    V_UNPACK rdi, rdx
+    call obj_as_index
+    ERR_M1 .psd_fail
+    mov [rbp - PSD_DIRFD], rax
+    mov qword [rbp - PSD_ISBYTES], 0
+    mov rdi, rax
+    call sys_dup
+    cmp rax, -4095
+    jae .psd_fd_err
+    mov [rbp - PSD_FD], rax
+    mov rdi, rax
+    xor esi, esi
+    xor edx, edx                ; SEEK_SET = 0 (rewind directory)
+    call sys_lseek
+    ; Empty prefix so entry.path == entry.name for scandir(fd)
+    CSTRING rdi, ""
+    xor esi, esi
+    call posix_name_object
+    test rax, rax
+    jz .psd_fail
+    mov [rbp - PSD_PREFIX], rax
+    mov rax, [rbp - PSD_FD]
+    jmp .psd_opened
+.psd_fd_err:
+    neg rax
+    mov rdi, rax
+    mov rsi, [rbp - PSD_PATH]
+    call set_oserror
+    jmp .psd_fail
 .psd_dot:
     mov qword [rbp - PSD_PATH], 0
     mov qword [rbp - PSD_ISBYTES], 0
@@ -907,6 +982,8 @@ DEF_FUNC posix_scandir, PSD_FRAME
     pop rcx
     test rcx, rcx
     jz .psd_fail
+    mov rdx, [rbp - PSD_DIRFD]
+    mov [rcx + PyDirEntryObject.de_dirfd], rdx
     mov rdi, [rbp - PSD_LIST]
     mov rsi, rcx
     push rcx

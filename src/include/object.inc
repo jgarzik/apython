@@ -1409,6 +1409,7 @@ struc PyDirEntryObject
     .de_type:   resq 1      ; +40: d_type from the dirent, DT_UNKNOWN if the
                             ;      filesystem did not say
     .de_ino:    resq 1      ; +48: d_ino, what .inode() answers
+    .de_dirfd:  resq 1      ; +56: dir_fd from scandir(fd), or -100 (AT_FDCWD)
 endstruc
 
 ; The iterator scandir() returns.  It holds the entries it has already built --
