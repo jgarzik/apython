@@ -1914,37 +1914,62 @@ END_FUNC bytearray_inplace_repeat
 ;; every memoryview site can call them unconditionally beside the io_buffer_*
 ;; ones; the two are mutually exclusive by type.
 ;; ============================================================================
-DEF_FUNC_BARE bytearray_export_acquired
+DEF_FUNC bytearray_export_acquired, 8       ; + 1 push = 16, 16-aligned
+    push rbx
     test rdi, rdi
     jz .bea_out
     V_TEST_PTR rdi, rax
     ja .bea_out
-    lea rax, [rel bytearray_type]
-    cmp [rdi + PyObject.ob_type], rax
-    jne .bea_out
-    OBJ_LOCK rdi
-    inc qword [rdi + PyByteArrayObject.ob_exports]
-    OBJ_UNLOCK rdi
+    mov rbx, rdi
+    mov rax, [rdi + PyObject.ob_type]
+    lea rcx, [rel bytearray_type]
+    cmp rax, rcx
+    je .bea_inc
+    mov rdi, rax
+    mov rsi, rcx
+    extern type_is_subtype
+    call type_is_subtype
+    test eax, eax
+    jz .bea_out
+.bea_inc:
+    OBJ_LOCK rbx
+    inc qword [rbx + PyByteArrayObject.ob_exports]
+    OBJ_UNLOCK rbx
 .bea_out:
+    mov rdi, rbx
+    pop rbx
+    leave
     ret
 END_FUNC bytearray_export_acquired
 
 ;; bytearray_export_released(rdi=obj) -> void
-DEF_FUNC_BARE bytearray_export_released
+DEF_FUNC bytearray_export_released, 8       ; + 1 push = 16, 16-aligned
+    push rbx
     test rdi, rdi
     jz .ber_out
     V_TEST_PTR rdi, rax
     ja .ber_out
-    lea rax, [rel bytearray_type]
-    cmp [rdi + PyObject.ob_type], rax
-    jne .ber_out
-    OBJ_LOCK rdi
-    cmp qword [rdi + PyByteArrayObject.ob_exports], 0
+    mov rbx, rdi
+    mov rax, [rdi + PyObject.ob_type]
+    lea rcx, [rel bytearray_type]
+    cmp rax, rcx
+    je .ber_dec
+    mov rdi, rax
+    mov rsi, rcx
+    call type_is_subtype
+    test eax, eax
+    jz .ber_out
+.ber_dec:
+    OBJ_LOCK rbx
+    cmp qword [rbx + PyByteArrayObject.ob_exports], 0
     jle .ber_unlock_out
-    dec qword [rdi + PyByteArrayObject.ob_exports]
+    dec qword [rbx + PyByteArrayObject.ob_exports]
 .ber_unlock_out:
-    OBJ_UNLOCK rdi
+    OBJ_UNLOCK rbx
 .ber_out:
+    mov rdi, rbx
+    pop rbx
+    leave
     ret
 END_FUNC bytearray_export_released
 

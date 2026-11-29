@@ -63,6 +63,7 @@ DEF_FUNC attr_types_init, ATI_FRAME
     call dict_view_add_reversed
     call sre_add_class_getitem
     call singleton_add_reduce
+    call buffer_add_dunder_buffer
 
     mov qword [rbp - ATI_IDX], 0
 
@@ -286,12 +287,52 @@ DEF_FUNC_LOCAL sre_add_class_getitem, SCG_FRAME
     ret
 END_FUNC sre_add_class_getitem
 
+;; ============================================================================
+;; buffer_add_dunder_buffer() -> nothing; bytes/bytearray/memoryview gain __buffer__
+;; ============================================================================
+BAB_IDX   equ 8
+BAB_FRAME equ 24            ; + 1 push = 32, 16-aligned
+DEF_FUNC_LOCAL buffer_add_dunder_buffer, BAB_FRAME
+    push rbx
+    mov qword [rbp - BAB_IDX], 0
+.bab_loop:
+    mov rax, [rbp - BAB_IDX]
+    cmp rax, 3
+    jge .bab_done
+    lea rcx, [rel buffer_types_list]
+    mov rbx, [rcx + rax*8]
+    mov rdi, [rbx + PyTypeObject.tp_dict]
+    test rdi, rdi
+    jz .bab_next
+    lea rsi, [rel an_buffer]
+    extern builtin_dunder_buffer
+    lea rdx, [rel builtin_dunder_buffer]
+    call dict_add_builtin_func
+    mov rdi, rbx
+    call type_stamp_methods
+.bab_next:
+    inc qword [rbp - BAB_IDX]
+    jmp .bab_loop
+.bab_done:
+    pop rbx
+    leave
+    ret
+END_FUNC buffer_add_dunder_buffer
+
 section .rodata
 an_reversed:  db "__reversed__", 0
 an_mapping:   db "mapping", 0
 an_isdisjoint: db "isdisjoint", 0
 an_reduce:    db "__reduce__", 0
 an_bool:      db "__bool__", 0
+an_buffer:    db "__buffer__", 0
+
+align 8
+extern bytes_type
+extern bytearray_type
+extern memoryview_type
+buffer_types_list:
+    dq bytes_type, bytearray_type, memoryview_type
 
 align 8
 dict_view_types:

@@ -110,6 +110,7 @@ DEF_FUNC memoryview_type_call, MV_FRAME
     lea rcx, [rel memoryview_type]
     mov [rax + PyMemoryViewObject.ob_type], rcx
     mov qword [rax + PyMemoryViewObject.mv_exports], 0
+    mov qword [rax + PyMemoryViewObject.mv_hash], -1
     mov [rax + PyMemoryViewObject.mv_source], rdi
     push rax                           ; save result
     push rdi                           ; save for INCREF
@@ -125,14 +126,16 @@ DEF_FUNC memoryview_type_call, MV_FRAME
     ; cannot share one read -- which is what this did while the layouts
     ; happened to match.
     push rax
+    push rdi
     call bytes_like_ptr_len            ; rax = data, r10 = length
     mov rcx, rax
+    pop rdi
     pop rax
     mov [rax + PyMemoryViewObject.mv_buf], rcx
     mov [rax + PyMemoryViewObject.mv_len], r10
 
     ; A view starts out over single bytes, and is read-only exactly when its
-    ; source is.
+    ; source is bytes (or a bytes subclass).
     mov qword [rax + PyMemoryViewObject.mv_itemsize], 1
     mov qword [rax + PyMemoryViewObject.mv_stride], 1
     lea rcx, [rel mv_format_B]
@@ -140,10 +143,27 @@ DEF_FUNC memoryview_type_call, MV_FRAME
     mov rcx, [rdi + PyObject.ob_type]
     lea rdx, [rel bytes_type]
     cmp rcx, rdx
-    sete cl
-    movzx ecx, cl
+    je .mv_fb_ro
+    lea rdx, [rel bytearray_type]
+    cmp rcx, rdx
+    je .mv_fb_rw
+    push rax
+    push rdi
+    mov rdi, rcx
+    lea rsi, [rel bytes_type]
+    extern type_is_subtype
+    call type_is_subtype
+    mov ecx, eax
+    pop rdi
+    pop rax
     mov [rax + PyMemoryViewObject.mv_readonly], rcx
-
+    jmp .mv_fb_ret
+.mv_fb_ro:
+    mov qword [rax + PyMemoryViewObject.mv_readonly], 1
+    jmp .mv_fb_ret
+.mv_fb_rw:
+    mov qword [rax + PyMemoryViewObject.mv_readonly], 0
+.mv_fb_ret:
     mov edx, TAG_PTR
     leave
     ret
@@ -155,7 +175,22 @@ DEF_FUNC memoryview_type_call, MV_FRAME
     lea rcx, [rel memoryview_type]
     cmp rax, rcx
     je .mv_from_view
+    ; Subclasses of bytes or bytearray share the same layout.
+    mov rdi, rax
+    lea rsi, [rel bytes_type]
+    call type_is_subtype
+    test eax, eax
+    jnz .mv_sub_bytes
+    mov rdi, [rbp - MV_ARG]
+    mov rdi, [rdi + PyObject.ob_type]
+    lea rsi, [rel bytearray_type]
+    call type_is_subtype
+    test eax, eax
+    jnz .mv_sub_bytes
     jmp .mv_error
+.mv_sub_bytes:
+    mov rdi, [rbp - MV_ARG]
+    jmp .mv_from_bytes
 
 .mv_from_view:
     ; memoryview(memoryview) shares the same window, as CPython's does -- but
@@ -169,6 +204,7 @@ DEF_FUNC memoryview_type_call, MV_FRAME
     lea rcx, [rel memoryview_type]
     mov [rax + PyMemoryViewObject.ob_type], rcx
     mov qword [rax + PyMemoryViewObject.mv_exports], 0
+    mov qword [rax + PyMemoryViewObject.mv_hash], -1
     OBJ_LOCK rdi
     MV_LIVE_OR rdi, .mv_view_released_free
     mov rcx, [rdi + PyMemoryViewObject.mv_source]
@@ -267,6 +303,7 @@ DEF_FUNC memoryview_type_call, MV_FRAME
     lea rcx, [rel memoryview_type]
     mov [rax + PyMemoryViewObject.ob_type], rcx
     mov qword [rax + PyMemoryViewObject.mv_exports], 0
+    mov qword [rax + PyMemoryViewObject.mv_hash], -1
     mov [rax + PyMemoryViewObject.mv_source], rdi
     push rax
     push rdi
@@ -484,7 +521,7 @@ DEF_FUNC_BARE writable_buffer_acquire
     je bytearray_export_acquired
     mov rcx, [rax + PyTypeObject.tp_as_buffer]
     test rcx, rcx
-    jz .wba_done
+    jz bytearray_export_acquired
     mov esi, BUF_ACQUIRE
     jmp rcx
 .wba_mv:
@@ -506,7 +543,7 @@ DEF_FUNC_BARE writable_buffer_release
     je bytearray_export_released
     mov rcx, [rax + PyTypeObject.tp_as_buffer]
     test rcx, rcx
-    jz .wbr_done
+    jz bytearray_export_released
     mov esi, BUF_RELEASE
     jmp rcx
 .wbr_mv:
@@ -573,6 +610,8 @@ DEF_FUNC memoryview_item_value, MIV_FRAME
     movzx ecx, byte [rcx]
     MV_ITEM_ADDR rax, rdi, rsi, r8
 
+    cmp cl, 'e'
+    je .miv_f16
     cmp cl, 'f'
     je .miv_f32
     cmp cl, 'd'
@@ -636,6 +675,13 @@ DEF_FUNC memoryview_item_value, MIV_FRAME
 .miv_big:
     mov rdi, rax
     call mv_value_from_u64
+    leave
+    ret
+
+.miv_f16:
+    movzx edi, word [rax]
+    call mv_f16_to_f64
+    V_FROM_F64 rax, rcx
     leave
     ret
 
@@ -749,6 +795,10 @@ END_FUNC mv_value_from_u64
 DEF_FUNC memoryview_hash, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
+    ; A cached hash survives release(), matching CPython's memory_hash.
+    mov rax, [rbx + PyMemoryViewObject.mv_hash]
+    cmp rax, -1
+    jne .mvh_ret
     MV_LIVE_OR rbx, .mvh_released
     cmp qword [rbx + PyMemoryViewObject.mv_readonly], 0
     je .mvh_writable
@@ -769,13 +819,20 @@ DEF_FUNC memoryview_hash, 8            ; 1 pushes, so rsp is 16-aligned
     call memoryview_as_bytes
     ERR_NULL .mvh_fail
     push rax
+    sub rsp, 8
     mov rdi, rax
     extern bytes_hash
     call bytes_hash
-    mov rbx, rax
+    mov rcx, rax
+    add rsp, 8
     pop rdi
+    push rcx
+    sub rsp, 8
     call obj_decref
-    mov rax, rbx
+    add rsp, 8
+    pop rax
+    mov [rbx + PyMemoryViewObject.mv_hash], rax
+.mvh_ret:
     pop rbx
     leave
     ret
@@ -1233,7 +1290,7 @@ DEF_FUNC memoryview_method_toreadonly, MVM_FRAME
     lea rdi, [rel memoryview_type]
     mov edx, 1                      ; nargs
     lea rsi, [rbp - MVM_SELF]
-    call memoryview_type_call ; err: the 0 is tested just below, after the unpack
+    call memoryview_type_call   ; err: checked via test rax, rax after V_UNPACK ; err: the 0 is tested just below, after the unpack
     V_UNPACK rax, rdx
     test rax, rax
     jz .mvro_fail
@@ -1280,6 +1337,7 @@ DEF_FUNC memoryview_method_release, MVR_FRAME
     push rax                    ; source has to survive the calls; and a pad
     mov rdi, rax
     call bytearray_export_released
+    mov rdi, [rsp]
     call io_buffer_released     ; a BytesIO counts its live views
     ; And tp_as_buffer's own count, which the dealloc releases and this did
     ; not -- so `m.release()` and `with memoryview(a):` left an array pinned
@@ -1407,9 +1465,16 @@ DEF_FUNC memoryview_method_cast, MVC_FRAME
     cmp rax, rdx
     jne .mvc_badfmt
     cmp qword [rcx + PyStrObject.ob_size], 1
+    je .mvc_len1
+    cmp qword [rcx + PyStrObject.ob_size], 2
     jne .mvc_badfmt
+    cmp byte [rcx + PyStrObject.data], '@'
+    jne .mvc_badfmt
+    movzx eax, byte [rcx + PyStrObject.data + 1]
+    jmp .mvc_lookup
+.mvc_len1:
     movzx eax, byte [rcx + PyStrObject.data]
-
+.mvc_lookup:
     lea rcx, [rel mv_format_table]
 .mvc_scan:
     movzx edx, byte [rcx]
@@ -1442,6 +1507,7 @@ DEF_FUNC memoryview_method_cast, MVC_FRAME
     lea rcx, [rel memoryview_type]
     mov [rax + PyMemoryViewObject.ob_type], rcx
     mov qword [rax + PyMemoryViewObject.mv_exports], 0
+    mov qword [rax + PyMemoryViewObject.mv_hash], -1
     mov rdi, [rbp - MVC_SELF]
     OBJ_LOCK rdi
     MV_LIVE_OR rdi, .mvc_released_free
@@ -1799,6 +1865,7 @@ DEF_FUNC memoryview_subscript, MS_FRAME
     lea rcx, [rel memoryview_type]
     mov [rax + PyMemoryViewObject.ob_type], rcx
     mov qword [rax + PyMemoryViewObject.mv_exports], 0
+    mov qword [rax + PyMemoryViewObject.mv_hash], -1
 
     ; Lock source view across live check, field copy, and source export acquire
     ; so release() cannot free or detach the source concurrently.
@@ -1999,6 +2066,8 @@ DEF_FUNC memoryview_ass_subscript, MA_FRAME
     movzx ecx, byte [rcx]
     mov [rbp - MA_FMT], rcx
 
+    cmp cl, 'e'
+    je .ma_put_float
     cmp cl, 'f'
     je .ma_put_float
     cmp cl, 'd'
@@ -2100,9 +2169,27 @@ DEF_FUNC memoryview_ass_subscript, MA_FRAME
     mov rcx, [rbp - MA_FMT]
     cmp cl, 'd'
     je .ma_put_f64
+    cmp cl, 'e'
+    je .ma_put_f16
     cvtsd2ss xmm0, xmm0
     movss [rsi], xmm0
     jmp .ma_unlock_ok
+.ma_put_f16:
+    movq rdi, xmm0
+    push rsi
+    sub rsp, 8
+    call mv_f64_to_f16          ; err: checked via test/js below after pop rsi
+    add rsp, 8
+    pop rsi
+    test eax, eax
+    js .ma_unlock_f16_ovf
+    mov [rsi], ax
+    jmp .ma_unlock_ok
+.ma_unlock_f16_ovf:
+    mov rdi, [rbp - MA_OBJ]
+    OBJ_UNLOCK rdi
+    extern exc_OverflowError_type
+    FAIL exc_OverflowError_type, "float too large to pack with e format", .ma_fail
 .ma_put_f64:
     movsd [rsi], xmm0
     jmp .ma_unlock_ok
@@ -2209,6 +2296,22 @@ DEF_FUNC memoryview_ass_subscript, MA_FRAME
     cmp r10, rdx
     jne .ma_slice_unlock_size
 
+    ; Contiguous fast path: use ap_memmove so overlapping slice assignments
+    ; like m[2:5] = m[0:3] do not corrupt unread source bytes.
+    mov rcx, [rbp - MA_COUNT]
+    test rcx, rcx
+    jz .ma_slice_unlock_ok
+    cmp qword [rbp - MA_STEP], 1
+    jne .ma_write_strided
+    cmp qword [rdi + PyMemoryViewObject.mv_stride], 1
+    jne .ma_write_strided
+    mov rax, [rbp - MA_START]
+    MV_ITEM_ADDR rdi, rdi, rax, r8
+    mov rsi, [rbp - MA_SRC]
+    extern ap_memmove
+    call ap_memmove
+    jmp .ma_slice_unlock_ok
+.ma_write_strided:
     ; One item at a time: the destination items are mv_stride apart, and for
     ; a slice with a step of its own they are that many further again.  The
     ; SOURCE is contiguous either way.
@@ -2508,6 +2611,7 @@ mv_format_q: db "q", 0
 mv_format_Q: db "Q", 0
 mv_format_n: db "n", 0
 mv_format_N: db "N", 0
+mv_format_e: db "e", 0
 mv_format_f: db "f", 0
 mv_format_d: db "d", 0
 mv_format_P: db "P", 0
@@ -2544,6 +2648,8 @@ mv_format_table:
     dq mv_format_n
     db 'N', 8, 0, 0, 0, 0, 0, 0
     dq mv_format_N
+    db 'e', 2, 0, 0, 0, 0, 0, 0
+    dq mv_format_e
     db 'f', 4, 0, 0, 0, 0, 0, 0
     dq mv_format_f
     db 'd', 8, 0, 0, 0, 0, 0, 0
@@ -2555,3 +2661,209 @@ mv_format_table:
 
 section .rodata
 mv_dunder_buffer: db "__buffer__", 0
+
+section .text
+
+;; ============================================================================
+;; mv_f16_to_f64(edi = uint16_t binary16) -> rax = IEEE-754 binary64 bit pattern
+;; ============================================================================
+DEF_FUNC_BARE mv_f16_to_f64
+    movzx eax, di
+    mov r8d, eax
+    shr r8d, 15
+    shl r8, 63                  ; r8 = sign << 63
+    mov ecx, eax
+    shr ecx, 10
+    and ecx, 0x1F               ; ecx = exp5
+    and eax, 0x3FF              ; eax = frac10
+    test ecx, ecx
+    jz .f16_zero_sub
+    cmp ecx, 31
+    je .f16_inf_nan
+    ; Normal: exp64 = exp5 + 1008, frac64 = frac10 << 42
+    add ecx, 1008
+    shl rcx, 52
+    shl rax, 42
+    or rax, rcx
+    or rax, r8
+    ret
+.f16_zero_sub:
+    test eax, eax
+    jnz .f16_subnorm
+    mov rax, r8                 ; +-0.0
+    ret
+.f16_subnorm:
+    bsr ecx, eax                ; highest set bit in 0..9
+    mov edx, 10
+    sub edx, ecx                ; shift = 10 - bsr (1..10)
+    mov ecx, edx
+    shl eax, cl
+    and eax, 0x3FF              ; strip implicit leading 1
+    mov ecx, 1009               ; 1023 - 14
+    sub ecx, edx                ; exp64 = 1009 - shift
+    shl rcx, 52
+    shl rax, 42
+    or rax, rcx
+    or rax, r8
+    ret
+.f16_inf_nan:
+    mov ecx, 0x7FF
+    shl rcx, 52
+    test eax, eax
+    jz .f16_inf
+    shl rax, 42
+    mov edx, 1
+    shl rdx, 51                 ; quiet NaN bit
+    or rax, rdx
+.f16_inf:
+    or rax, rcx
+    or rax, r8
+    ret
+END_FUNC mv_f16_to_f64
+
+;; ============================================================================
+;; mv_f64_to_f16(rdi = IEEE-754 binary64 bit pattern) -> eax = uint16_t or -1
+;; Fails: -1 (overflow for finite float >= 65520.0)
+;; ============================================================================
+DEF_FUNC_BARE mv_f64_to_f16
+    mov rax, rdi
+    shr rax, 48
+    and eax, 0x8000             ; r8d = sign16 (bit 15)
+    mov r8d, eax
+    mov rcx, rdi
+    shr rcx, 52
+    and ecx, 0x7FF              ; ecx = exp11
+    mov r9, 0x000FFFFFFFFFFFFF
+    and r9, rdi                 ; r9 = frac52
+    cmp ecx, 0x7FF
+    je .f64_inf_nan
+    sub ecx, 1023               ; ecx = unbiased e
+    cmp ecx, 15
+    jg .f64_ovf
+    cmp ecx, -14
+    jl .f64_subnorm
+    ; Normal half-float: round-to-nearest-even at bit 42.
+    mov rax, r9
+    shr rax, 42                 ; mant10
+    mov rdx, 0x000003FFFFFFFFFF ; (1<<42) - 1
+    and r9, rdx                 ; rem42
+    mov r10, 0x0000020000000000 ; 1<<41 (halfway)
+    cmp r9, r10
+    jb .f64_norm_pack
+    ja .f64_norm_inc
+    test eax, 1
+    jz .f64_norm_pack
+.f64_norm_inc:
+    inc eax
+    cmp eax, 1024
+    jl .f64_norm_pack
+    xor eax, eax
+    inc ecx
+    cmp ecx, 15
+    jg .f64_ovf
+.f64_norm_pack:
+    add ecx, 15
+    shl ecx, 10
+    or eax, ecx
+    or eax, r8d
+    ret
+.f64_subnorm:
+    cmp ecx, -25
+    jl .f64_underflow
+    ; mant64 = (1<<52) | frac52, shift = 28 - e (43..53)
+    mov rax, 0x0010000000000000
+    or r9, rax
+    mov edx, 28
+    sub edx, ecx                ; shift in 43..53
+    mov ecx, edx
+    mov rax, r9
+    shr rax, cl                 ; q = mant64 >> shift
+    mov r10d, 1
+    shl r10, cl
+    dec r10
+    and r9, r10                 ; rem = mant64 & ((1<<shift)-1)
+    dec ecx
+    mov r10d, 1
+    shl r10, cl                 ; half = 1 << (shift-1)
+    cmp r9, r10
+    jb .f64_sub_pack
+    ja .f64_sub_inc
+    test eax, 1
+    jz .f64_sub_pack
+.f64_sub_inc:
+    inc eax
+.f64_sub_pack:
+    or eax, r8d                 ; q==1024 naturally sets exp=1, frac=0!
+    ret
+.f64_underflow:
+    mov eax, r8d                ; +-0.0
+    ret
+.f64_inf_nan:
+    test r9, r9
+    jnz .f64_nan
+    mov eax, r8d
+    or eax, 0x7C00
+    ret
+.f64_nan:
+    shr r9, 42
+    mov eax, r8d
+    or eax, 0x7E00
+    or eax, r9d
+    ret
+.f64_ovf:
+    mov eax, -1
+    ret
+END_FUNC mv_f64_to_f16
+
+;; ============================================================================
+;; builtin_dunder_buffer(rdi = args, rsi = nargs) -> memoryview Value or 0
+;; PEP 688 __buffer__(self, flags) for bytes, bytearray, memoryview, array.
+;; Fails: 0
+;; ============================================================================
+BDB_SELF  equ 8
+BDB_FLAGS equ 16
+BDB_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
+global builtin_dunder_buffer
+DEF_FUNC builtin_dunder_buffer, BDB_FRAME
+    NO_KEYWORDS_RET "__buffer__() takes no keyword arguments", .bdb_fail
+    cmp rsi, 2
+    jne .bdb_arity
+    mov rax, [rdi]
+    mov [rbp - BDB_SELF], rax
+    mov rdi, [rdi + 8]
+    V_UNPACK rdi, rdx
+    call obj_as_index
+    ERR_M1 .bdb_fail
+    mov [rbp - BDB_FLAGS], rax
+
+    lea rdi, [rel memoryview_type]
+    lea rsi, [rbp - BDB_SELF]
+    mov edx, 1
+    call memoryview_type_call   ; err: checked via test rax, rax after V_UNPACK
+    V_UNPACK rax, rdx
+    test rax, rax
+    jz .bdb_fail
+    ; If PyBUF_WRITABLE (bit 0) was requested and the view is read-only,
+    ; release/decref the view and raise BufferError.
+    test qword [rbp - BDB_FLAGS], 1
+    jz .bdb_ret
+    cmp qword [rax + PyMemoryViewObject.mv_readonly], 0
+    je .bdb_ret
+    mov rdi, rax
+    call obj_decref
+    extern exc_BufferError_type
+    SET_EXC exc_BufferError_type, "Object is not writable."
+    jmp .bdb_fail
+.bdb_ret:
+    mov edx, TAG_PTR
+    leave
+    V_PACK rax, rdx
+    ret
+.bdb_arity:
+    SET_EXC exc_TypeError_type, "__buffer__() takes exactly one argument"
+.bdb_fail:
+    xor eax, eax
+    xor edx, edx
+    leave
+    ret
+END_FUNC builtin_dunder_buffer

@@ -865,6 +865,7 @@ DEF_FUNC bytesio_getbuffer_fn
     lea rcx, [rel memoryview_type]
     mov [rax + PyMemoryViewObject.ob_type], rcx
     mov qword [rax + PyMemoryViewObject.mv_exports], 0
+    mov qword [rax + PyMemoryViewObject.mv_hash], -1
     mov [rax + PyMemoryViewObject.mv_source], rbx
     OBJ_LOCK rbx
     cmp qword [rbx + PyBytesIOObject.bio_buf], 0

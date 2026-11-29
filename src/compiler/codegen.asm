@@ -91,12 +91,31 @@ DEF_FUNC cg_set_qualname, SQ_FRAME
     call sym_at
     cmp dword [rax + Scope.kind], SCOPE_MODULE
     je .sq_have_chain
+    mov rdx, [rax + Scope.name]         ; this scope's own name (may be 0)
     mov esi, [rax + Scope.parent]       ; the NEXT one out
     test esi, esi
     jz .sq_have_chain
+    ; If this scope's name was declared `global` in its enclosing scope, CPython
+    ; resets the qualname chain to the module root (no `<locals>` prefix).
+    test rdx, rdx
+    jz .sq_no_glob_chk
+    push rsi
+    sub rsp, 8
+    mov rdi, [rbp - SQ_COMP]
+    extern sym_get
+    call sym_get
+    add rsp, 8
+    pop rsi
+    and eax, SCOPE_MASK
+    shr eax, SCOPE_SHIFT
+    cmp eax, SYM_GLOBAL_EXPLICIT
+    je .sq_have_chain
+.sq_no_glob_chk:
     mov rdi, [rbp - SQ_COMP]
     push rsi
+    sub rsp, 8
     call sym_at
+    add rsp, 8
     pop rsi
     cmp dword [rax + Scope.kind], SCOPE_MODULE
     je .sq_have_chain

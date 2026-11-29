@@ -1755,7 +1755,27 @@ DEF_FUNC fileio_writable_buffer, 8            ; 1 push, so rsp is 16-aligned
     je .fwb_ok
     lea rcx, [rel memoryview_type]
     cmp rax, rcx
-    jne .fwb_bad
+    je .fwb_mv
+    ; Subclass of bytearray is writable too.
+    mov rdi, rax
+    lea rsi, [rel bytearray_type]
+    extern type_is_subtype
+    call type_is_subtype
+    test eax, eax
+    jnz .fwb_ok
+    ; Any tp_as_buffer exporter whose BUF_GETINFO reports writable (ecx = 1),
+    ; e.g. array.array or mmap.
+    mov rax, [rbx + PyObject.ob_type]
+    mov rcx, [rax + PyTypeObject.tp_as_buffer]
+    test rcx, rcx
+    jz .fwb_bad
+    mov rdi, rbx
+    mov esi, BUF_GETINFO
+    call rcx
+    test ecx, ecx
+    jnz .fwb_ok
+    jmp .fwb_bad
+.fwb_mv:
     cmp qword [rdi + PyMemoryViewObject.mv_readonly], 0
     jne .fwb_bad
 .fwb_ok:

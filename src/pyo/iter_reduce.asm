@@ -1276,3 +1276,244 @@ DEF_FUNC reversed_length_hint, RLH_FRAME
     leave
     ret
 END_FUNC reversed_length_hint
+
+;; ============================================================================
+;; enumerate_iter_reduce(rdi = args Value[], rsi = nargs) -> (type(self), (iter, count))
+;; Fails: 0
+;; ============================================================================
+EIR_SELF  equ 8
+EIR_TUP   equ 16
+EIR_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
+global enumerate_iter_reduce
+DEF_FUNC enumerate_iter_reduce, EIR_FRAME
+    cmp rsi, 1
+    jne .eir_args
+    mov rax, [rdi]
+    mov [rbp - EIR_SELF], rax
+    mov edi, 2
+    call tuple_new
+    mov [rbp - EIR_TUP], rax
+    mov r11, [rax + PyTupleObject.ob_item]
+    mov rcx, [rbp - EIR_SELF]
+    mov rdx, [rcx + PyObject_size]          ; it_iter
+    test rdx, rdx
+    jnz .eir_have_it
+    lea rdx, [rel none_singleton]
+.eir_have_it:
+    INCREF rdx
+    mov [r11], rdx
+    mov rdi, [rcx + PyObject_size + 8]      ; it_count (raw i64)
+    call int_from_i64
+    V_PACK rax, rdx
+    mov rcx, [rbp - EIR_TUP]
+    mov r11, [rcx + PyTupleObject.ob_item]
+    mov [r11 + 8], rax
+    mov edi, 2
+    call tuple_new
+    mov r11, [rax + PyTupleObject.ob_item]
+    mov rcx, [rbp - EIR_SELF]
+    mov rdx, [rcx + PyObject.ob_type]
+    INCREF rdx
+    mov [r11], rdx
+    mov rdx, [rbp - EIR_TUP]
+    mov [r11 + 8], rdx
+    leave
+    ret
+.eir_args:
+    SET_EXC exc_TypeError_type, "__reduce__() takes exactly one argument"
+    xor eax, eax
+    leave
+    ret
+END_FUNC enumerate_iter_reduce
+
+;; ============================================================================
+;; filter_iter_reduce(rdi = args Value[], rsi = nargs) -> (type(self), (func, iter))
+;; Fails: 0
+;; ============================================================================
+FIR_SELF  equ 8
+FIR_TUP   equ 16
+FIR_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
+global filter_iter_reduce
+DEF_FUNC filter_iter_reduce, FIR_FRAME
+    cmp rsi, 1
+    jne .fir_args
+    mov rax, [rdi]
+    mov [rbp - FIR_SELF], rax
+    mov edi, 2
+    call tuple_new
+    mov [rbp - FIR_TUP], rax
+    mov r11, [rax + PyTupleObject.ob_item]
+    mov rcx, [rbp - FIR_SELF]
+    mov rdx, [rcx + PyObject_size]          ; it_func (Value or 0 -> None)
+    test rdx, rdx
+    jnz .fir_have_fn
+    lea rdx, [rel none_singleton]
+.fir_have_fn:
+    INCREF_V rdx, r8
+    mov [r11], rdx
+    mov rdx, [rcx + PyObject_size + 8]      ; it_iter
+    test rdx, rdx
+    jnz .fir_have_it
+    lea rdx, [rel none_singleton]
+.fir_have_it:
+    INCREF rdx
+    mov [r11 + 8], rdx
+    mov edi, 2
+    call tuple_new
+    mov r11, [rax + PyTupleObject.ob_item]
+    mov rcx, [rbp - FIR_SELF]
+    mov rdx, [rcx + PyObject.ob_type]
+    INCREF rdx
+    mov [r11], rdx
+    mov rdx, [rbp - FIR_TUP]
+    mov [r11 + 8], rdx
+    leave
+    ret
+.fir_args:
+    SET_EXC exc_TypeError_type, "__reduce__() takes exactly one argument"
+    xor eax, eax
+    leave
+    ret
+END_FUNC filter_iter_reduce
+
+;; ============================================================================
+;; map_iter_reduce(rdi = args Value[], rsi = nargs) -> (type(self), (func, *iters))
+;; Fails: 0
+;; ============================================================================
+MIR_SELF  equ 8
+MIR_TUP   equ 16
+MIR_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
+global map_iter_reduce
+DEF_FUNC map_iter_reduce, MIR_FRAME
+    cmp rsi, 1
+    jne .mir_args
+    mov rcx, [rdi]
+    mov [rbp - MIR_SELF], rcx
+    mov rdi, [rcx + PyObject_size + 16]     ; MAP_COUNT
+    inc rdi                                 ; 1 (func) + count
+    call tuple_new
+    mov [rbp - MIR_TUP], rax
+    mov r11, [rax + PyTupleObject.ob_item]
+    mov rcx, [rbp - MIR_SELF]
+    mov rdx, [rcx + PyObject_size]          ; MAP_FUNC (Value)
+    INCREF_V rdx, r8
+    mov [r11], rdx
+    mov r8, [rcx + PyObject_size + 8]       ; MAP_ITERS (PyObject**)
+    mov r9, [rcx + PyObject_size + 16]      ; MAP_COUNT
+    xor r10d, r10d
+.mir_loop:
+    cmp r10, r9
+    jge .mir_done_args
+    mov rdx, [r8 + r10*8]
+    INCREF rdx
+    mov [r11 + 8 + r10*8], rdx
+    inc r10
+    jmp .mir_loop
+.mir_done_args:
+    mov edi, 2
+    call tuple_new
+    mov r11, [rax + PyTupleObject.ob_item]
+    mov rcx, [rbp - MIR_SELF]
+    mov rdx, [rcx + PyObject.ob_type]
+    INCREF rdx
+    mov [r11], rdx
+    mov rdx, [rbp - MIR_TUP]
+    mov [r11 + 8], rdx
+    leave
+    ret
+.mir_args:
+    SET_EXC exc_TypeError_type, "__reduce__() takes exactly one argument"
+    xor eax, eax
+    leave
+    ret
+END_FUNC map_iter_reduce
+
+;; ============================================================================
+;; zip_iter_reduce(rdi = args Value[], rsi = nargs) -> (type(self), (*iters,)) or 3-tuple if strict
+;; Fails: 0
+;; ============================================================================
+ZIR_SELF  equ 8
+ZIR_TUP   equ 16
+ZIR_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
+global zip_iter_reduce
+DEF_FUNC zip_iter_reduce, ZIR_FRAME
+    cmp rsi, 1
+    jne .zir_args
+    mov rcx, [rdi]
+    mov [rbp - ZIR_SELF], rcx
+    mov rdi, [rcx + PyObject_size + 8]      ; it_count
+    call tuple_new
+    mov [rbp - ZIR_TUP], rax
+    mov r11, [rax + PyTupleObject.ob_item]
+    mov rcx, [rbp - ZIR_SELF]
+    mov r8, [rcx + PyObject_size]           ; it_iters (PyObject**)
+    mov r9, [rcx + PyObject_size + 8]       ; it_count
+    xor r10d, r10d
+.zir_loop:
+    cmp r10, r9
+    jge .zir_done_args
+    mov rdx, [r8 + r10*8]
+    INCREF rdx
+    mov [r11 + r10*8], rdx
+    inc r10
+    jmp .zir_loop
+.zir_done_args:
+    mov rcx, [rbp - ZIR_SELF]
+    cmp qword [rcx + PyObject_size + 16], 0 ; ZIP_STRICT
+    jne .zir_strict
+    mov edi, 2
+    call tuple_new
+    mov r11, [rax + PyTupleObject.ob_item]
+    jmp .zir_fill
+.zir_strict:
+    mov edi, 3
+    call tuple_new
+    mov r11, [rax + PyTupleObject.ob_item]
+    extern bool_true
+    lea rdx, [rel bool_true]
+    INCREF rdx
+    mov [r11 + 16], rdx
+.zir_fill:
+    mov rcx, [rbp - ZIR_SELF]
+    mov rdx, [rcx + PyObject.ob_type]
+    INCREF rdx
+    mov [r11], rdx
+    mov rdx, [rbp - ZIR_TUP]
+    mov [r11 + 8], rdx
+    leave
+    ret
+.zir_args:
+    SET_EXC exc_TypeError_type, "__reduce__() takes exactly one argument"
+    xor eax, eax
+    leave
+    ret
+END_FUNC zip_iter_reduce
+
+;; ============================================================================
+;; zip_iter_setstate(rdi = args Value[], rsi = nargs) -> None
+;; Fails: 0
+;; ============================================================================
+global zip_iter_setstate
+DEF_FUNC zip_iter_setstate, 8
+    push rbx
+    cmp rsi, 2
+    jl .ziss_args
+    mov rbx, [rdi]
+    mov rdi, [rdi + 8]
+    extern obj_is_true
+    call obj_is_true
+    ERR_M1 .ziss_fail
+    mov [rbx + PyObject_size + 16], rax     ; ZIP_STRICT
+    lea rax, [rel none_singleton]
+    INCREF rax
+    pop rbx
+    leave
+    ret
+.ziss_args:
+    SET_EXC exc_TypeError_type, "__setstate__() takes exactly one argument"
+.ziss_fail:
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+END_FUNC zip_iter_setstate
