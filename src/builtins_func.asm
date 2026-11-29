@@ -118,21 +118,41 @@ DEF_FUNC builtin_func_getattr, 216      ; + 1 push = 224, 16-aligned
     test eax, eax
     jz .bfg_objclass
 
+    mov rdi, [rbp - BFG_NAME]
+    lea rdi, [rdi + PyStrObject.data]
+    CSTRING rsi, "__doc__"
+    call ap_strcmp
+    test eax, eax
+    jz .bfg_doc
+
     xor eax, eax
     pop rbx
     leave
     ret
 
+.bfg_doc:
+    ; For BUILTIN_KIND_PYWRAP, forward __doc__ to the wrapped Python callable.
+    cmp qword [rbx + PyBuiltinObject.func_kind], BUILTIN_KIND_PYWRAP
+    jne .bfg_no_attr
+    mov rdi, [rbx + PyBuiltinObject.func_self]
+    mov rsi, [rbp - BFG_NAME]
+    extern obj_getattr_opt
+    call obj_getattr_opt
+    test rax, rax
+    jz .bfg_none
+    pop rbx
+    leave
+    ret
+
 .bfg_objclass:
-    ; The class a DESCRIPTOR was found on.  CPython's method_descriptor and
-    ; wrapper_descriptor carry it and its builtin_function_or_method does
-    ; not; inspect reads it to classify, and descr_reduce reads it to pickle.
-    ; There was no arm at all, so str.count.__objclass__ was an
-    ; AttributeError.
-    mov rcx, [rbx + PyBuiltinObject.func_kind]
-    cmp rcx, BUILTIN_KIND_METHOD
+    ; Only method_descriptor and wrapper_descriptor carry __objclass__.
+    ; Bound builtin_function_or_method (e.g. "".upper) does NOT.
+    mov rax, [rbx + PyObject.ob_type]
+    lea rcx, [rel method_descriptor_type]
+    cmp rax, rcx
     je .bfg_owner
-    cmp rcx, BUILTIN_KIND_WRAPPER
+    lea rcx, [rel wrapper_descriptor_type]
+    cmp rax, rcx
     jne .bfg_no_attr
 .bfg_owner:
     mov rax, [rbx + PyBuiltinObject.func_owner]
@@ -149,55 +169,76 @@ DEF_FUNC builtin_func_getattr, 216      ; + 1 push = 224, 16-aligned
     ret
 
 .bfg_self:
-    ; The type this method was found on.  `int.__new__.__self__ is int` is
-    ; not decoration: copyreg._reduce_ex walks the MRO comparing
-    ; `base.__new__.__self__ is base` to find the last non-heap base, and
-    ; without it every protocol-0 and protocol-1 reduction was an
-    ; AttributeError -- which is `copy.copy` and every old pickle.
-    ;
-    ; CPython's method_descriptor and wrapper_descriptor have no __self__ at
-    ; all -- only a bound method does, and it is the receiver -- and that
-    ; difference cannot be expressed here: __self__ is published as a getset
-    ; on the ONE type that stands for CPython's three kinds, so "absent"
-    ; would have to be a per-object answer from a per-type descriptor.
-    ; DIVERGENCES.md records it, beside the entry for a bound builtin being a
-    ; `method`.  What depended on it is fixed elsewhere: builtin_func_reduce
-    ; reads func_kind directly rather than inferring the kind from __self__.
+    ; method_descriptor and wrapper_descriptor have no __self__.
+    mov rax, [rbx + PyObject.ob_type]
+    lea rcx, [rel method_descriptor_type]
+    cmp rax, rcx
+    je .bfg_no_attr
+    lea rcx, [rel wrapper_descriptor_type]
+    cmp rax, rcx
+    je .bfg_no_attr
+
+    ; PYWRAP: return module from sys.modules[func_module] (or builtins module)
+    cmp qword [rbx + PyBuiltinObject.func_kind], BUILTIN_KIND_PYWRAP
+    je .bfg_self_mod
+
+    ; Bound builtin method: return bound func_self Value directly
+    mov rax, [rbx + PyBuiltinObject.func_self]
+    test rax, rax
+    jz .bfg_self_unbound
+    INCREF_V rax, rcx
+    pop rbx
+    leave
+    ret
+
+.bfg_self_unbound:
     mov rax, [rbx + PyBuiltinObject.func_owner]
     test rax, rax
-    jz .bfg_missing
+    jz .bfg_self_mod
     INCREF rax
     pop rbx
     leave
     ret
+
+.bfg_self_mod:
+    mov rsi, [rbx + PyBuiltinObject.func_module]
+    test rsi, rsi
+    jz .bfg_missing
+    extern sys_modules_dict
+    mov rdi, [rel sys_modules_dict]
+    test rdi, rdi
+    jz .bfg_missing
+    extern dict_get
+    call dict_get               ; err: str key lookup in sys.modules cannot raise
+    test rax, rax
+    jnz .bfg_self_ret
 .bfg_missing:
-    ; A module-level builtin is bound to its module (builtins here): CPython's
-    ; `len.__self__` is <module 'builtins'>, which meth_reduce inspects to
-    ; choose between a bare name and a getattr pair.
     extern builtins_module_obj
     mov rax, [rel builtins_module_obj]
     test rax, rax
     jz .bfg_no_module
     INCREF rax
+.bfg_self_ret:
     pop rbx
     leave
     ret
 .bfg_no_module:
-    ; Before the module exists -- during start-up -- there is nothing to name.
     xor eax, eax
     pop rbx
     leave
     ret
 
 .bfg_get:
-    ; Only a descriptor has one.  A module-level builtin and the payload of a
-    ; class or static method answer absent, which is what makes
-    ; hasattr(len, '__get__') False, as it is in CPython.
-    mov rcx, [rbx + PyBuiltinObject.func_kind]
-    cmp rcx, BUILTIN_KIND_FUNCTION
-    je .bfg_absent
-    cmp rcx, BUILTIN_KIND_ON_TYPE
-    je .bfg_absent
+    ; Only method_descriptor and wrapper_descriptor have __get__.
+    ; Bound/unbound builtin_function_or_method answers absent.
+    mov rax, [rbx + PyObject.ob_type]
+    lea rcx, [rel method_descriptor_type]
+    cmp rax, rcx
+    je .bfg_get_do
+    lea rcx, [rel wrapper_descriptor_type]
+    cmp rax, rcx
+    jne .bfg_absent
+.bfg_get_do:
     call bfg_get_builtin
     test rax, rax
     jz .bfg_absent
@@ -250,10 +291,22 @@ DEF_FUNC builtin_func_getattr, 216      ; + 1 push = 224, 16-aligned
     ret
 
 .bfg_module:
-    ; CPython gives a plain builtin its module name ("builtins" by default)
-    ; and a method None.
+    ; method_descriptor and wrapper_descriptor have no __module__.
+    mov rax, [rbx + PyObject.ob_type]
+    lea rcx, [rel method_descriptor_type]
+    cmp rax, rcx
+    je .bfg_no_attr
+    lea rcx, [rel wrapper_descriptor_type]
+    cmp rax, rcx
+    je .bfg_no_attr
+    ; PYWRAP returns its module name; bound methods and on-type builtins return None.
+    cmp qword [rbx + PyBuiltinObject.func_kind], BUILTIN_KIND_PYWRAP
+    je .bfg_mod_check
+    cmp qword [rbx + PyBuiltinObject.func_self], 0
+    jne .bfg_none
     cmp qword [rbx + PyBuiltinObject.func_owner], 0
     jne .bfg_none
+.bfg_mod_check:
     mov rax, [rbx + PyBuiltinObject.func_module]
     test rax, rax
     jz .bfg_mod_default
@@ -320,15 +373,272 @@ DEF_FUNC builtin_func_dealloc, 8            ; 1 push, so rsp is 16-aligned
     jz .no_mod
     call obj_decref
 .no_mod:
+    mov rdi, [rbx + PyBuiltinObject.func_self]
+    XDECREF_V rdi, rax
 
-    ; Free the object
+    ; Free the GC-allocated object
     mov rdi, rbx
-    call ap_free
+    extern gc_dealloc
+    call gc_dealloc
 
     pop rbx
     leave
     ret
 END_FUNC builtin_func_dealloc
+
+;; ============================================================================
+;; builtin_func_traverse(rdi = PyBuiltinObject*, r14 = visitproc) -> void
+;; ============================================================================
+global builtin_func_traverse
+DEF_FUNC builtin_func_traverse, 8      ; + 1 push = 16-aligned
+    push rbx
+    mov rbx, rdi
+    mov rdi, [rbx + PyBuiltinObject.func_self]
+    VISIT_V rdi, rax
+    pop rbx
+    leave
+    ret
+END_FUNC builtin_func_traverse
+
+;; ============================================================================
+;; builtin_func_clear(rdi = PyBuiltinObject*) -> void
+;; ============================================================================
+global builtin_func_clear
+DEF_FUNC builtin_func_clear, 8         ; + 1 push = 16-aligned
+    push rbx
+    mov rbx, rdi
+    mov rdi, [rbx + PyBuiltinObject.func_self]
+    mov qword [rbx + PyBuiltinObject.func_self], 0
+    XDECREF_V rdi, rax
+    pop rbx
+    leave
+    ret
+END_FUNC builtin_func_clear
+
+;; ============================================================================
+;; bound_builtin_new(rdi = PyBuiltinObject *descr, rsi = Value self)
+;;   -> rax = new bound builtin_func_type PyBuiltinObject* (owned)
+;; ============================================================================
+global bound_builtin_new
+DEF_FUNC bound_builtin_new, 8          ; + 3 pushes = 32, 16-aligned
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi                        ; descr
+    mov r12, rsi                        ; self Value
+
+    mov edi, PyBuiltinObject_size
+    lea rsi, [rel builtin_func_type]
+    extern gc_alloc
+    call gc_alloc
+    mov r13, rax
+
+    mov rax, [rbx + PyBuiltinObject.func_id]
+    mov [r13 + PyBuiltinObject.func_id], rax
+    mov rax, [rbx + PyBuiltinObject.func_name]
+    mov [r13 + PyBuiltinObject.func_name], rax
+    test rax, rax
+    jz .bbn_no_name
+    INCREF rax
+.bbn_no_name:
+    mov rax, [rbx + PyBuiltinObject.func_ptr]
+    mov [r13 + PyBuiltinObject.func_ptr], rax
+    mov rax, [rbx + PyBuiltinObject.min_args]
+    mov [r13 + PyBuiltinObject.min_args], rax
+    mov rax, [rbx + PyBuiltinObject.max_args]
+    mov [r13 + PyBuiltinObject.max_args], rax
+    mov rax, [rbx + PyBuiltinObject.func_owner]
+    mov [r13 + PyBuiltinObject.func_owner], rax
+    mov rax, [rbx + PyBuiltinObject.func_kind]
+    mov [r13 + PyBuiltinObject.func_kind], rax
+    mov rax, [rbx + PyBuiltinObject.func_module]
+    mov [r13 + PyBuiltinObject.func_module], rax
+    test rax, rax
+    jz .bbn_no_mod
+    INCREF rax
+.bbn_no_mod:
+    mov [r13 + PyBuiltinObject.func_self], r12
+    INCREF_V r12, rax
+
+    mov rdi, r13
+    extern gc_track
+    call gc_track
+
+    mov rax, r13
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC bound_builtin_new
+
+;; ============================================================================
+;; builtin_pywrap_new(rdi = PyObject *pyfunc, rsi = PyStrObject *modname or 0)
+;;   -> rax = builtin_func_type PyBuiltinObject* wrapping pyfunc (non-binding)
+;; ============================================================================
+global builtin_pywrap_new
+DEF_FUNC builtin_pywrap_new, 8         ; + 3 pushes = 32, 16-aligned
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi                        ; pyfunc
+    mov r12, rsi                        ; modname or 0
+
+    mov edi, PyBuiltinObject_size
+    lea rsi, [rel builtin_func_type]
+    call gc_alloc
+    mov r13, rax
+
+    mov qword [r13 + PyBuiltinObject.func_id], 0
+    mov qword [r13 + PyBuiltinObject.func_ptr], 0
+    mov qword [r13 + PyBuiltinObject.min_args], 0
+    mov qword [r13 + PyBuiltinObject.max_args], -1
+    mov qword [r13 + PyBuiltinObject.func_owner], 0
+    mov qword [r13 + PyBuiltinObject.func_kind], BUILTIN_KIND_PYWRAP
+    mov [r13 + PyBuiltinObject.func_self], rbx
+    INCREF_V rbx, rax
+
+    ; Extract __name__ from pyfunc (if available)
+    CSTRING rdi, "__name__"
+    call str_from_cstr_heap
+    push rax
+    sub rsp, 8
+    mov rdi, rbx
+    mov rsi, rax
+    extern obj_getattr_opt
+    call obj_getattr_opt
+    mov [r13 + PyBuiltinObject.func_name], rax
+    add rsp, 8
+    pop rdi
+    call obj_decref
+
+    ; Module name: explicit arg if given, else pyfunc.__module__
+    test r12, r12
+    jz .bpw_mod_from_fn
+    INCREF r12
+    mov [r13 + PyBuiltinObject.func_module], r12
+    jmp .bpw_track
+.bpw_mod_from_fn:
+    CSTRING rdi, "__module__"
+    call str_from_cstr_heap
+    push rax
+    sub rsp, 8
+    mov rdi, rbx
+    mov rsi, rax
+    call obj_getattr_opt
+    mov [r13 + PyBuiltinObject.func_module], rax
+    add rsp, 8
+    pop rdi
+    call obj_decref
+
+.bpw_track:
+    mov rdi, r13
+    call gc_track
+
+    mov rax, r13
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC builtin_pywrap_new
+
+;; ============================================================================
+;; builtin_func_hash(rdi = PyBuiltinObject*) -> rax = int64 hash
+;; ============================================================================
+global builtin_func_hash
+DEF_FUNC builtin_func_hash, 8          ; + 1 push = 16-aligned
+    push rbx
+    mov rbx, rdi
+    extern object_hash
+    cmp qword [rbx + PyBuiltinObject.func_kind], BUILTIN_KIND_PYWRAP
+    je .bfh_plain
+    mov rdi, [rbx + PyBuiltinObject.func_self]
+    test rdi, rdi
+    jz .bfh_plain
+    ; Bound builtin: hash(func_self addr) ^ hash(func_ptr)
+    xor edx, edx
+    call object_hash
+    push rax
+    sub rsp, 8
+    mov rdi, [rbx + PyBuiltinObject.func_ptr]
+    xor edx, edx
+    call object_hash
+    add rsp, 8
+    pop rcx
+    xor rax, rcx
+    cmp rax, -1
+    jne .bfh_out
+    mov rax, -2
+    jmp .bfh_out
+.bfh_plain:
+    mov rdi, rbx
+    xor edx, edx
+    call object_hash
+.bfh_out:
+    pop rbx
+    leave
+    ret
+END_FUNC builtin_func_hash
+
+;; ============================================================================
+;; builtin_func_richcompare(rdi = left, rsi = right, edx = op) -> Value or 0
+;; ============================================================================
+global builtin_func_richcompare
+DEF_FUNC builtin_func_richcompare
+    cmp edx, PY_EQ
+    je .bfrc_chk
+    cmp edx, PY_NE
+    jne .bfrc_notimpl
+.bfrc_chk:
+    V_TEST_PTR rsi, rax
+    ja .bfrc_notimpl
+    test rsi, rsi
+    jz .bfrc_notimpl
+    mov rax, [rsi + PyObject.ob_type]
+    lea rcx, [rel builtin_func_type]
+    cmp rax, rcx
+    jne .bfrc_notimpl
+    ; Pointer equality always matches
+    cmp rdi, rsi
+    je .bfrc_true
+    ; Two bound builtins (non-PYWRAP) match iff func_ptr and func_self match
+    cmp qword [rdi + PyBuiltinObject.func_kind], BUILTIN_KIND_PYWRAP
+    je .bfrc_false
+    cmp qword [rsi + PyBuiltinObject.func_kind], BUILTIN_KIND_PYWRAP
+    je .bfrc_false
+    mov rax, [rdi + PyBuiltinObject.func_self]
+    test rax, rax
+    jz .bfrc_false
+    cmp rax, [rsi + PyBuiltinObject.func_self]
+    jne .bfrc_false
+    mov rax, [rdi + PyBuiltinObject.func_ptr]
+    cmp rax, [rsi + PyBuiltinObject.func_ptr]
+    jne .bfrc_false
+.bfrc_true:
+    cmp edx, PY_EQ
+    je .bfrc_ret_true
+    jmp .bfrc_ret_false
+.bfrc_false:
+    cmp edx, PY_EQ
+    je .bfrc_ret_false
+.bfrc_ret_true:
+    extern bool_true
+    lea rax, [rel bool_true]
+    INCREF rax
+    leave
+    ret
+.bfrc_ret_false:
+    extern bool_false
+    lea rax, [rel bool_false]
+    INCREF rax
+    leave
+    ret
+.bfrc_notimpl:
+    xor eax, eax
+    leave
+    ret
+END_FUNC builtin_func_richcompare
 
 ;; ============================================================================
 ;; builtin_func_repr(PyObject *self) -> PyObject*
@@ -362,6 +672,15 @@ DEF_FUNC builtin_func_repr, BFR_FRAME
     mov rax, [rbx + PyBuiltinObject.func_name]
     test rax, rax
     jz .fallback
+
+    ; PYWRAP: "<built-in function <name>>"
+    cmp qword [rbx + PyBuiltinObject.func_kind], BUILTIN_KIND_PYWRAP
+    je .plain
+
+    ; Bound builtin method (func_self != 0):
+    ; "<built-in method <name> of <type(self)> object at 0xADDR>"
+    cmp qword [rbx + PyBuiltinObject.func_self], 0
+    jne .bound_repr
 
     mov rcx, [rbx + PyBuiltinObject.func_owner]
     test rcx, rcx
@@ -415,6 +734,38 @@ DEF_FUNC builtin_func_repr, BFR_FRAME
     mov rdi, rax
     mov rsi, [rbx + PyBuiltinObject.func_owner]
     extern obj_repr_address
+    call obj_repr_address       ; writes " at 0xADDR>"
+    lea rdi, [rbp - BFR_BUF]
+    call str_from_cstr
+    pop rbx
+    leave
+    ret
+
+.bound_repr:
+    lea rdi, [rbp - BFR_BUF]
+    lea rsi, [rel bfr_on_type_open]
+    call rbt_append_cstr
+    mov rdi, rax
+    mov rsi, [rbx + PyBuiltinObject.func_name]
+    add rsi, PyStrObject.data
+    call rbt_append_cstr
+    mov rdi, rax
+    CSTRING rsi, " of "
+    call rbt_append_cstr
+    push rax
+    sub rsp, 8
+    mov rdi, [rbx + PyBuiltinObject.func_self]
+    extern value_type
+    call value_type
+    mov rsi, [rax + PyTypeObject.tp_name]
+    add rsp, 8
+    pop rdi
+    call rbt_append_cstr
+    mov rdi, rax
+    CSTRING rsi, " object"
+    call rbt_append_cstr
+    mov rdi, rax
+    mov rsi, [rbx + PyBuiltinObject.func_self]
     call obj_repr_address       ; writes " at 0xADDR>"
     lea rdi, [rbp - BFR_BUF]
     call str_from_cstr
@@ -606,14 +957,10 @@ DEF_FUNC builtin_func_dunder_get
     mov rsi, [rdi + 8]          ; args[1] = the instance
     IS_NONE rsi, rcx
     je .bfg_self
-    V_TEST_PTR rsi, rcx
-    ja .bfg_self                ; an immediate binds nothing, as loads do
     mov rdi, rax
     extern method_new
     call method_new
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .bfg_self:
     INCREF rax

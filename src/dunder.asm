@@ -347,8 +347,14 @@ DEF_FUNC dunder_bind, DB_FRAME
     lea rcx, [rel func_type]
     cmp rax, rcx
     je .db_unbound
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
-    jnz .db_unbound             ; its own convention is args[0] = self
+    extern method_descriptor_type
+    extern wrapper_descriptor_type
+    lea rcx, [rel method_descriptor_type]
+    cmp rax, rcx
+    je .db_unbound
+    lea rcx, [rel wrapper_descriptor_type]
+    cmp rax, rcx
+    je .db_unbound              ; its own convention is args[0] = self
 
     ; Anything else: bind it if its type says how, and otherwise take it
     ; exactly as it stands (consuming the owned rdi passed in).
@@ -1307,18 +1313,14 @@ DEF_FUNC builtin_should_bind, BSB_FRAME
     lea rcx, [rel func_type]
     cmp rax, rcx
     je .bsb_yes
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
-    jz .bsb_no
+    lea rcx, [rel method_descriptor_type]
+    cmp rax, rcx
+    je .bsb_descr
+    lea rcx, [rel wrapper_descriptor_type]
+    cmp rax, rcx
+    jne .bsb_no
 
-    ; A module-level builtin -- len, os.unlink -- is not a descriptor, and
-    ; `class C: f = len` must leave it alone.  That was 219 failures in
-    ; CPython's test_tempfile on its own.
-    mov rcx, [rdi + PyBuiltinObject.func_kind]
-    cmp rcx, BUILTIN_KIND_FUNCTION
-    je .bsb_no
-    cmp rcx, BUILTIN_KIND_ON_TYPE
-    je .bsb_no                      ; its receiver is a class; the wrapper binds
-
+.bsb_descr:
     ; A descriptor, so the receiver has to be one of the owner's -- when the
     ; caller gave one to check.
     test rsi, rsi

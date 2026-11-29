@@ -981,11 +981,24 @@ DEF_FUNC op_load_attr, LA_FRAME
     jne .la_not_method             ; non-pointer can't be a method
     mov rcx, [rax + PyObject.ob_type]
 
-    ; If attr is a bound method (returned by instance_getattr with binding),
-    ; unwrap into [im_func, im_self] push pattern
+    ; If attr is a bound method or method-wrapper (PyMethodObject layout),
+    ; unwrap into [im_func, im_self] push pattern.
     lea rdx, [rel method_type]
     cmp rcx, rdx
     je .la_unwrap_bound_method
+    extern method_wrapper_type
+    lea rdx, [rel method_wrapper_type]
+    cmp rcx, rdx
+    je .la_unwrap_bound_method
+    ; A bound builtin_function_or_method (func_self != 0) or PYWRAP is already
+    ; complete and must NOT push LA_OBJ as an extra self argument.
+    extern builtin_func_type
+    lea rdx, [rel builtin_func_type]
+    cmp rcx, rdx
+    jne .la_not_bound_builtin
+    cmp qword [rax + PyBuiltinObject.func_self], 0
+    jne .la_not_method
+.la_not_bound_builtin:
 
     ; Whether it binds is the object's question: a Python function always
     ; does, a builtin only when it is a method or wrapper descriptor rather
@@ -1056,6 +1069,12 @@ DEF_FUNC op_load_attr, LA_FRAME
     cmp rax, rcx
     je .la_not_method
     lea rcx, [rel method_type]
+    cmp rax, rcx
+    je .la_not_method
+    lea rcx, [rel method_wrapper_type]
+    cmp rax, rcx
+    je .la_not_method
+    lea rcx, [rel builtin_func_type]
     cmp rax, rcx
     je .la_not_method
     jmp .la_method_push            ; built-in tp_getattr → [func, self]

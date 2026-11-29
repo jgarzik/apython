@@ -806,7 +806,14 @@ class BufferedWriter(_BufferedIOMixin):
             self._write_buf.extend(b)
             written = len(b)
             if len(self._write_buf) > self.buffer_size:
-                self._flush_unlocked()
+                try:
+                    self._flush_unlocked()
+                except BlockingIOError as e:
+                    if len(self._write_buf) > self.buffer_size:
+                        over = len(self._write_buf) - self.buffer_size
+                        written -= over
+                        del self._write_buf[-over:]
+                        raise BlockingIOError(e.errno, e.strerror, written)
             return written
 
     def truncate(self, pos=None):
@@ -1792,3 +1799,12 @@ def open(file, mode="r", buffering=-1, encoding=None, errors=None,
 def open_code(path):
     """What the import system uses; a hook in CPython, plain here."""
     return open(path, "rb")
+
+
+# Wrap open and open_code as non-binding builtin_function_or_method objects so
+# storing io.open as a class attribute (e.g. `class C: open = io.open`) does
+# not bind `self` as its first argument, matching CPython's C _io module.
+import _impcore as _impcore_mod
+open = _impcore_mod._wrap_cfunc(open, "_io")
+open_code = _impcore_mod._wrap_cfunc(open_code, "_io")
+del _impcore_mod

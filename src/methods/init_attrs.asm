@@ -390,16 +390,27 @@ code_attr_names:
     dq an_co_exctable, an_co_code
 CODE_ATTR_COUNT equ ($ - code_attr_names) / 8
 
-; --- builtin functions: what builtin_func_getattr answers -------------------
+; --- builtin functions & descriptors ----------------------------------------
 an_b_name:      db "__name__", 0
 an_b_qualname:  db "__qualname__", 0
 an_b_module:    db "__module__", 0
 an_b_self:      db "__self__", 0
+an_b_objclass:  db "__objclass__", 0
 
 align 8
 builtin_attr_names:
     dq an_b_name, an_b_qualname, an_b_module, an_b_self
 BUILTIN_ATTR_COUNT equ ($ - builtin_attr_names) / 8
+
+align 8
+descr_attr_names:
+    dq an_b_name, an_b_qualname, an_b_objclass
+DESCR_ATTR_COUNT equ ($ - descr_attr_names) / 8
+
+align 8
+mw_attr_names:
+    dq an_b_name, an_b_qualname, an_b_self, an_b_objclass
+MW_ATTR_COUNT equ ($ - mw_attr_names) / 8
 
 ; --- GenericAlias and UnionType attributes ---
 an_ga_origin:     db "__origin__", 0
@@ -437,9 +448,11 @@ attr_type_table:
     ATTR_ROW code_type,              code_getattr,        code_attr_names,    CODE_ATTR_COUNT
     extern method_descriptor_type
     extern wrapper_descriptor_type
-    ATTR_ROW builtin_func_type,      builtin_func_getattr, builtin_attr_names, BUILTIN_ATTR_COUNT
-    ATTR_ROW method_descriptor_type, builtin_func_getattr, builtin_attr_names, BUILTIN_ATTR_COUNT
-    ATTR_ROW wrapper_descriptor_type, builtin_func_getattr, builtin_attr_names, BUILTIN_ATTR_COUNT
+    extern method_wrapper_type
+    ATTR_ROW builtin_func_type,      builtin_func_getattr,   builtin_attr_names, BUILTIN_ATTR_COUNT
+    ATTR_ROW method_descriptor_type, builtin_func_getattr,   descr_attr_names,   DESCR_ATTR_COUNT
+    ATTR_ROW wrapper_descriptor_type, builtin_func_getattr,  descr_attr_names,   DESCR_ATTR_COUNT
+    ATTR_ROW method_wrapper_type,    method_wrapper_getattr, mw_attr_names,      MW_ATTR_COUNT
     ATTR_ROW generic_alias_type,     generic_alias_getattr, ga_attr_names,    GA_ATTR_COUNT
     ATTR_ROW union_type,             union_getattr,         union_attr_names, UNION_ATTR_COUNT
 ATTR_TYPE_COUNT equ ($ - attr_type_table) / ATTR_ROW_SIZE
