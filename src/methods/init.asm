@@ -1959,6 +1959,10 @@ DEF_FUNC methods_init
     ; A class is callable, and isinstance(int, Callable) asks by name.
     extern type_dunder_call
     ADD_FN mn___call__, type_dunder_call
+    extern type_dunder_or
+    extern type_dunder_ror
+    ADD_FN_N mn___or__, type_dunder_or, 2, 2
+    ADD_FN_N mn___ror__, type_dunder_ror, 2, 2
 
     lea rax, [rel type_type]
     mov [rax + PyTypeObject.tp_dict], rbx

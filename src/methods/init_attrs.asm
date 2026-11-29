@@ -333,11 +333,14 @@ an_f_annotations: db "__annotations__", 0
 an_f_module:    db "__module__", 0
 an_f_doc:       db "__doc__", 0
 an_f_dict:      db "__dict__", 0
+an_f_builtins:  db "__builtins__", 0
+an_f_tparams:   db "__type_params__", 0
 
 align 8
 func_attr_names:
     dq an_f_name, an_f_qualname, an_f_defaults, an_f_kwdefaults, an_f_closure
     dq an_f_annotations, an_f_module, an_f_doc, an_f_dict
+    dq an_f_builtins, an_f_tparams
 FUNC_ATTR_COUNT equ ($ - func_attr_names) / 8
 
 ; --- frames: what frameobj_getattr answers ----------------------------------
@@ -380,6 +383,8 @@ an_co_kwonly:   db "co_kwonlyargcount", 0
 an_co_linetable: db "co_linetable", 0
 an_co_exctable: db "co_exceptiontable", 0
 an_co_code:     db "co_code", 0
+an_co_lines:    db "co_lines", 0
+an_co_positions: db "co_positions", 0
 
 align 8
 code_attr_names:
@@ -387,7 +392,7 @@ code_attr_names:
     dq an_co_lpnames, an_co_varnames, an_co_cellvars, an_co_freevars
     dq an_co_firstln, an_co_flags, an_co_nlocals, an_co_stacksize
     dq an_co_argcount, an_co_posonly, an_co_kwonly, an_co_linetable
-    dq an_co_exctable, an_co_code
+    dq an_co_exctable, an_co_code, an_co_lines, an_co_positions
 CODE_ATTR_COUNT equ ($ - code_attr_names) / 8
 
 ; --- builtin functions & descriptors ----------------------------------------
@@ -396,21 +401,158 @@ an_b_qualname:  db "__qualname__", 0
 an_b_module:    db "__module__", 0
 an_b_self:      db "__self__", 0
 an_b_objclass:  db "__objclass__", 0
+an_b_doc:       db "__doc__", 0
+an_b_textsig:   db "__text_signature__", 0
 
 align 8
 builtin_attr_names:
-    dq an_b_name, an_b_qualname, an_b_module, an_b_self
+    dq an_b_name, an_b_qualname, an_b_module, an_b_self, an_b_doc, an_b_textsig
 BUILTIN_ATTR_COUNT equ ($ - builtin_attr_names) / 8
 
 align 8
 descr_attr_names:
-    dq an_b_name, an_b_qualname, an_b_objclass
+    dq an_b_name, an_b_qualname, an_b_objclass, an_b_doc, an_b_textsig
 DESCR_ATTR_COUNT equ ($ - descr_attr_names) / 8
 
 align 8
 mw_attr_names:
-    dq an_b_name, an_b_qualname, an_b_self, an_b_objclass
+    dq an_b_name, an_b_qualname, an_b_self, an_b_objclass, an_b_doc, an_b_textsig
 MW_ATTR_COUNT equ ($ - mw_attr_names) / 8
+
+; --- slot-only attributes published on builtin types for dir()/hasattr() ----
+an_m_func:      db "__func__", 0
+an_m_wrapped:   db "__wrapped__", 0
+align 8
+method_attr_names:
+    dq an_m_func, an_b_self, an_b_name, an_b_qualname, an_b_doc, an_b_module
+METHOD_ATTR_COUNT equ ($ - method_attr_names) / 8
+
+an_tb_frame:    db "tb_frame", 0
+an_tb_lasti:    db "tb_lasti", 0
+an_tb_lineno:   db "tb_lineno", 0
+an_tb_next:     db "tb_next", 0
+align 8
+tb_attr_names:
+    dq an_tb_frame, an_tb_lasti, an_tb_lineno, an_tb_next
+TB_ATTR_COUNT equ ($ - tb_attr_names) / 8
+
+an_sm_group:    db "group", 0
+an_sm_groups:   db "groups", 0
+an_sm_gdict:    db "groupdict", 0
+an_sm_start:    db "start", 0
+an_sm_end:      db "end", 0
+an_sm_span:     db "span", 0
+an_sm_expand:   db "expand", 0
+an_sm_pos:      db "pos", 0
+an_sm_endpos:   db "endpos", 0
+an_sm_lastidx:  db "lastindex", 0
+an_sm_lastgrp:  db "lastgroup", 0
+an_sm_re:       db "re", 0
+an_sm_string:   db "string", 0
+an_sm_regs:     db "regs", 0
+align 8
+sre_match_attr_names:
+    dq an_sm_group, an_sm_groups, an_sm_gdict, an_sm_start, an_sm_end
+    dq an_sm_span, an_sm_expand, an_sm_pos, an_sm_endpos, an_sm_lastidx
+    dq an_sm_lastgrp, an_sm_re, an_sm_string, an_sm_regs
+SRE_MATCH_ATTR_COUNT equ ($ - sre_match_attr_names) / 8
+
+an_sp_search:   db "search", 0
+an_sp_match:    db "match", 0
+an_sp_fullm:    db "fullmatch", 0
+an_sp_split:    db "split", 0
+an_sp_findall:  db "findall", 0
+an_sp_finditer: db "finditer", 0
+an_sp_sub:      db "sub", 0
+an_sp_subn:     db "subn", 0
+an_sp_flags:    db "flags", 0
+an_sp_gindex:   db "groupindex", 0
+an_sp_pattern:  db "pattern", 0
+align 8
+sre_pat_attr_names:
+    dq an_sp_search, an_sp_match, an_sp_fullm, an_sp_split, an_sp_findall
+    dq an_sp_finditer, an_sp_sub, an_sp_subn, an_sp_flags, an_sm_groups
+    dq an_sp_gindex, an_sp_pattern
+SRE_PAT_ATTR_COUNT equ ($ - sre_pat_attr_names) / 8
+
+an_se_msg:      db "msg", 0
+an_se_filename: db "filename", 0
+an_se_lineno:   db "lineno", 0
+an_se_offset:   db "offset", 0
+an_se_text:     db "text", 0
+an_se_endln:    db "end_lineno", 0
+an_se_endoff:   db "end_offset", 0
+align 8
+syntaxerr_attr_names:
+    dq an_se_msg, an_se_filename, an_se_lineno, an_se_offset, an_se_text
+    dq an_se_endln, an_se_endoff
+SYNTAXERR_ATTR_COUNT equ ($ - syntaxerr_attr_names) / 8
+
+an_ie_name:     db "name", 0
+an_ie_path:     db "path", 0
+an_ie_nfrom:    db "name_from", 0
+align 8
+importerr_attr_names:
+    dq an_ie_name, an_ie_path, an_ie_nfrom
+IMPORTERR_ATTR_COUNT equ ($ - importerr_attr_names) / 8
+
+an_si_value:    db "value", 0
+align 8
+stopiter_attr_names:
+    dq an_si_value
+STOPITER_ATTR_COUNT equ ($ - stopiter_attr_names) / 8
+
+an_ae_obj:      db "obj", 0
+align 8
+attrerr_attr_names:
+    dq an_ie_name, an_ae_obj
+ATTRERR_ATTR_COUNT equ ($ - attrerr_attr_names) / 8
+
+align 8
+nameerr_attr_names:
+    dq an_ie_name
+NAMEERR_ATTR_COUNT equ ($ - nameerr_attr_names) / 8
+
+an_sl_start:    db "start", 0
+an_sl_stop:     db "stop", 0
+an_sl_step:     db "step", 0
+align 8
+slice_attr_names:
+    dq an_sl_start, an_sl_stop, an_sl_step
+SLICE_ATTR_COUNT equ ($ - slice_attr_names) / 8
+
+an_pr_fget:     db "fget", 0
+an_pr_fset:     db "fset", 0
+an_pr_fdel:     db "fdel", 0
+align 8
+prop_attr_names:
+    dq an_pr_fget, an_pr_fset, an_pr_fdel, an_b_doc
+PROP_ATTR_COUNT equ ($ - prop_attr_names) / 8
+
+align 8
+cm_sm_attr_names:
+    dq an_m_func, an_m_wrapped
+CM_SM_ATTR_COUNT equ ($ - cm_sm_attr_names) / 8
+
+an_cx_real:     db "real", 0
+an_cx_imag:     db "imag", 0
+align 8
+complex_attr_names:
+    dq an_cx_real, an_cx_imag
+COMPLEX_ATTR_COUNT equ ($ - complex_attr_names) / 8
+
+an_su_this:     db "__thisclass__", 0
+an_su_scls:     db "__self_class__", 0
+align 8
+super_attr_names:
+    dq an_su_this, an_b_self, an_su_scls
+SUPER_ATTR_COUNT equ ($ - super_attr_names) / 8
+
+an_cl_cont:     db "cell_contents", 0
+align 8
+cell_attr_names:
+    dq an_cl_cont
+CELL_ATTR_COUNT equ ($ - cell_attr_names) / 8
 
 ; --- GenericAlias and UnionType attributes ---
 an_ga_origin:     db "__origin__", 0
@@ -453,6 +595,22 @@ attr_type_table:
     ATTR_ROW method_descriptor_type, builtin_func_getattr,   descr_attr_names,   DESCR_ATTR_COUNT
     ATTR_ROW wrapper_descriptor_type, builtin_func_getattr,  descr_attr_names,   DESCR_ATTR_COUNT
     ATTR_ROW method_wrapper_type,    method_wrapper_getattr, mw_attr_names,      MW_ATTR_COUNT
-    ATTR_ROW generic_alias_type,     generic_alias_getattr, ga_attr_names,    GA_ATTR_COUNT
-    ATTR_ROW union_type,             union_getattr,         union_attr_names, UNION_ATTR_COUNT
+    ATTR_ROW generic_alias_type,     generic_alias_getattr,  ga_attr_names,      GA_ATTR_COUNT
+    ATTR_ROW union_type,             union_getattr,          union_attr_names,   UNION_ATTR_COUNT
+    ATTR_ROW method_type,            method_getattr,         method_attr_names,  METHOD_ATTR_COUNT
+    ATTR_ROW traceback_type,         traceback_getattr,      tb_attr_names,      TB_ATTR_COUNT
+    ATTR_ROW sre_match_type,         sre_match_getattr,      sre_match_attr_names, SRE_MATCH_ATTR_COUNT
+    ATTR_ROW sre_pattern_type,       sre_pattern_getattr,    sre_pat_attr_names, SRE_PAT_ATTR_COUNT
+    ATTR_ROW exc_SyntaxError_type,   exc_getattr,            syntaxerr_attr_names, SYNTAXERR_ATTR_COUNT
+    ATTR_ROW exc_ImportError_type,   exc_getattr,            importerr_attr_names, IMPORTERR_ATTR_COUNT
+    ATTR_ROW exc_StopIteration_type, exc_getattr,            stopiter_attr_names, STOPITER_ATTR_COUNT
+    ATTR_ROW exc_AttributeError_type, exc_getattr,           attrerr_attr_names, ATTRERR_ATTR_COUNT
+    ATTR_ROW exc_NameError_type,     exc_getattr,            nameerr_attr_names, NAMEERR_ATTR_COUNT
+    ATTR_ROW slice_type,             slice_getattr,          slice_attr_names,   SLICE_ATTR_COUNT
+    ATTR_ROW property_type,          property_getattr,       prop_attr_names,    PROP_ATTR_COUNT
+    ATTR_ROW classmethod_type,       descr_func_attr,        cm_sm_attr_names,   CM_SM_ATTR_COUNT
+    ATTR_ROW staticmethod_type,      descr_func_attr,        cm_sm_attr_names,   CM_SM_ATTR_COUNT
+    ATTR_ROW complex_type,           complex_getattr,        complex_attr_names, COMPLEX_ATTR_COUNT
+    ATTR_ROW super_type,             super_getattr_value,    super_attr_names,   SUPER_ATTR_COUNT
+    ATTR_ROW cell_type,              cell_getattr,           cell_attr_names,    CELL_ATTR_COUNT
 ATTR_TYPE_COUNT equ ($ - attr_type_table) / ATTR_ROW_SIZE

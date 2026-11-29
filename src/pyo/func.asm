@@ -87,6 +87,7 @@ DEF_FUNC func_new
     ; No annotations until MAKE_FUNCTION hands some over.
     mov qword [r13 + PyFuncObject.func_annotations], 0
     mov qword [r13 + PyFuncObject.func_module], 0
+    mov qword [r13 + PyFuncObject.func_type_params], 0
 
     mov rdi, r13
     call gc_track
@@ -799,6 +800,11 @@ DEF_FUNC func_dealloc
     jz .no_func_module
     DECREF_V rdi, rcx
 .no_func_module:
+    mov rdi, [rbx + PyFuncObject.func_type_params]
+    test rdi, rdi
+    jz .no_func_tparams
+    call obj_decref
+.no_func_tparams:
 
     ; Free the function object itself (GC-aware)
     mov rdi, rbx
@@ -899,6 +905,12 @@ DEF_FUNC func_setattr, SC_FRAME
     call ap_strcmp
     test eax, eax
     jz .set_annotations
+
+    CSTRING rdi, "__type_params__"
+    lea rsi, [r12 + PyStrObject.data]
+    call ap_strcmp
+    test eax, eax
+    jz .set_type_params
 
     ; And __code__, which is how a decorator rewrites a function's body:
     ; `func.__code__ = co.replace(co_flags=...)` is types.coroutine, and the
@@ -1091,6 +1103,29 @@ DEF_FUNC func_setattr, SC_FRAME
     ret
 .sa_type:
     FAIL exc_TypeError_type, "__annotations__ must be set to a dict object", .fsa_fail
+
+.set_type_params:
+    test r13, r13
+    jz .stp_type
+    mov rdi, r13
+    V_TEST_PTR rdi, rax
+    ja .stp_type
+    mov rax, [rdi + PyObject.ob_type]
+    lea rcx, [rel tuple_type]
+    cmp rax, rcx
+    jne .stp_type
+    INCREF r13
+    OBJ_LOCK rbx
+    mov rax, [rbx + PyFuncObject.func_type_params]
+    mov [rbx + PyFuncObject.func_type_params], r13
+    OBJ_UNLOCK rbx
+    test rax, rax
+    jz .sa_done
+    mov rdi, rax
+    call obj_decref
+    jmp .sa_done
+.stp_type:
+    FAIL exc_TypeError_type, "__type_params__ must be set to a tuple", .fsa_fail
 
 .set_module:
     ; Anything, including None, as CPython's func_set_module takes; a delete
@@ -1389,6 +1424,20 @@ DEF_FUNC func_getattr
     call ap_strcmp
     test eax, eax
     jz .return_globals
+
+    ; Check for __builtins__
+    CSTRING rdi, "__builtins__"
+    lea rsi, [r12 + PyStrObject.data]
+    call ap_strcmp
+    test eax, eax
+    jz .return_builtins
+
+    ; Check for __type_params__
+    CSTRING rdi, "__type_params__"
+    lea rsi, [r12 + PyStrObject.data]
+    call ap_strcmp
+    test eax, eax
+    jz .return_type_params
 
     ; Check for __doc__
     lea rdi, [rel fn_attr_doc]
@@ -1719,6 +1768,73 @@ DEF_FUNC func_getattr
     pop rbx
     leave
     V_PACK rax, rdx             ; return one Value
+    ret
+
+.return_builtins:
+    ; CPython returns func_globals['__builtins__'] (unwrapping a module to its
+    ; __dict__), falling back to builtins.__dict__.
+    mov rdi, [rbx + PyFuncObject.func_globals]
+    test rdi, rdi
+    jz .rb_default
+    CSTRING rdi, "__builtins__"
+    call str_from_cstr
+    push rax
+    sub rsp, 8
+    mov rdi, [rbx + PyFuncObject.func_globals]
+    mov rsi, rax
+    call dict_get               ; err: str key lookup in globals dict
+    mov rcx, rax
+    add rsp, 8
+    pop rdi
+    push rcx
+    sub rsp, 8
+    call obj_decref
+    add rsp, 8
+    pop rax
+    test rax, rax
+    jz .rb_default
+    V_TEST_PTR rax, rcx
+    ja .rb_ret
+    extern module_type
+    mov rcx, [rax + PyObject.ob_type]
+    lea rdx, [rel module_type]
+    cmp rcx, rdx
+    jne .rb_ret
+    mov rcx, [rax + PyModuleObject.mod_dict]
+    test rcx, rcx
+    jz .rb_ret
+    INCREF rcx
+    push rcx
+    sub rsp, 8
+    mov rdi, rax
+    call obj_decref
+    add rsp, 8
+    pop rax
+    jmp .rb_ret
+.rb_default:
+    extern builtins_dict_global
+    mov rax, [rel builtins_dict_global]
+    test rax, rax
+    jz .not_found
+    INCREF rax
+.rb_ret:
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.return_type_params:
+    mov rax, [rbx + PyFuncObject.func_type_params]
+    test rax, rax
+    jz .rtp_empty
+    INCREF rax
+    jmp .rb_ret
+.rtp_empty:
+    xor edi, edi
+    call tuple_new
+    pop r12
+    pop rbx
+    leave
     ret
 
 .not_found:
@@ -2483,6 +2599,8 @@ DEF_FUNC func_traverse, 8        ; rsp 16-aligned at the call the macros below e
     VISIT_PTR rdi
     mov rax, [rbx + PyFuncObject.func_module]
     VISIT_V rax, rcx
+    mov rdi, [rbx + PyFuncObject.func_type_params]
+    VISIT_PTR rdi
 
     pop rbx
     leave
@@ -2545,6 +2663,12 @@ DEF_FUNC func_clear, 8            ; 1 pushes, so rsp is 16-aligned
     jz .no_fmodule
     DECREF_V rdi, rcx
 .no_fmodule:
+    mov rdi, [rbx + PyFuncObject.func_type_params]
+    mov qword [rbx + PyFuncObject.func_type_params], 0
+    test rdi, rdi
+    jz .no_ftparams
+    call obj_decref
+.no_ftparams:
 
     pop rbx
     leave

@@ -626,6 +626,29 @@ class _BufferedIOMixin(BufferedIOBase):
         self.close()
 
 
+class _BufferedLock:
+    """Non-reentrant per-stream lock that raises RuntimeError on same-thread
+    signal re-entry instead of self-deadlocking (matching CPython's _io).
+    Does NOT hold a reference to the owning stream so immediate refcount-0
+    finalization (__del__ flushing on `open(p, 'wb').write(...)`) still fires."""
+    def __init__(self, label):
+        self._lock = _thread.allocate_lock()
+        self._owner = 0
+        self._label = label
+
+    def __enter__(self):
+        tid = _thread.get_ident()
+        if not self._lock.acquire(False):
+            if self._owner == tid:
+                raise RuntimeError(f"reentrant call inside {self._label}")
+            self._lock.acquire()
+        self._owner = tid
+
+    def __exit__(self, *args):
+        self._owner = 0
+        self._lock.release()
+
+
 class BufferedReader(_BufferedIOMixin):
     """Reads ahead in blocks so a per-line loop is not a syscall per line."""
 
@@ -637,7 +660,7 @@ class BufferedReader(_BufferedIOMixin):
             raise ValueError("invalid buffer size")
         self.buffer_size = buffer_size
         self._reset_read_buf()
-        self._read_lock = _thread.allocate_lock()
+        self._read_lock = _BufferedLock("<_io.BufferedReader>")
 
     def _reset_read_buf(self):
         self._read_buf = b""
@@ -785,7 +808,7 @@ class BufferedWriter(_BufferedIOMixin):
             raise ValueError("invalid buffer size")
         self.buffer_size = buffer_size
         self._write_buf = bytearray()
-        self._write_lock = _thread.allocate_lock()
+        self._write_lock = _BufferedLock("<_io.BufferedWriter>")
 
     def readable(self):
         return False

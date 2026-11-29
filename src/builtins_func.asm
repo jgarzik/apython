@@ -125,21 +125,70 @@ DEF_FUNC builtin_func_getattr, 216      ; + 1 push = 224, 16-aligned
     test eax, eax
     jz .bfg_doc
 
+    mov rdi, [rbp - BFG_NAME]
+    lea rdi, [rdi + PyStrObject.data]
+    CSTRING rsi, "__text_signature__"
+    call ap_strcmp
+    test eax, eax
+    jz .bfg_text_sig
+
     xor eax, eax
     pop rbx
     leave
     ret
 
 .bfg_doc:
-    ; For BUILTIN_KIND_PYWRAP, forward __doc__ to the wrapped Python callable.
+    ; For BUILTIN_KIND_PYWRAP, check wrapped Python callable's __doc__ first.
     cmp qword [rbx + PyBuiltinObject.func_kind], BUILTIN_KIND_PYWRAP
-    jne .bfg_no_attr
+    jne .bfg_doc_table
     mov rdi, [rbx + PyBuiltinObject.func_self]
     mov rsi, [rbp - BFG_NAME]
     extern obj_getattr_opt
     call obj_getattr_opt
     test rax, rax
+    jz .bfg_doc_table
+    lea rcx, [rel none_singleton]
+    cmp rax, rcx
+    jne .bfg_ret_rax
+    mov rdi, rax
+    call obj_decref
+.bfg_doc_table:
+    mov rdi, rbx
+    call bfg_lookup_doc_row
+    test rax, rax
     jz .bfg_none
+    mov rdi, [rax + 24]                 ; BDOC_DOC
+    test rdi, rdi
+    jz .bfg_none
+    call str_from_cstr
+.bfg_ret_rax:
+    pop rbx
+    leave
+    ret
+
+.bfg_text_sig:
+    ; For BUILTIN_KIND_PYWRAP, check wrapped callable's __text_signature__ first.
+    cmp qword [rbx + PyBuiltinObject.func_kind], BUILTIN_KIND_PYWRAP
+    jne .bfg_sig_table
+    mov rdi, [rbx + PyBuiltinObject.func_self]
+    mov rsi, [rbp - BFG_NAME]
+    call obj_getattr_opt
+    test rax, rax
+    jz .bfg_sig_table
+    lea rcx, [rel none_singleton]
+    cmp rax, rcx
+    jne .bfg_ret_rax
+    mov rdi, rax
+    call obj_decref
+.bfg_sig_table:
+    mov rdi, rbx
+    call bfg_lookup_doc_row
+    test rax, rax
+    jz .bfg_none
+    mov rdi, [rax + 16]                 ; BDOC_SIG
+    test rdi, rdi
+    jz .bfg_none
+    call str_from_cstr
     pop rbx
     leave
     ret
@@ -328,6 +377,47 @@ DEF_FUNC builtin_func_getattr, 216      ; + 1 push = 224, 16-aligned
     leave
     ret
 END_FUNC builtin_func_getattr
+
+;; ============================================================================
+;; bfg_lookup_doc_row(rdi = PyBuiltinObject*) -> rax = doc row* or 0
+;; Resolves owner cstr (func_owner->tp_name, else func_module, else "") and
+;; name cstr (func_name) and queries builtin_doc_lookup.
+;; ============================================================================
+DEF_FUNC_LOCAL bfg_lookup_doc_row, 8    ; + 1 push = 16-aligned
+    push rbx
+    mov rbx, rdi
+    mov rsi, [rbx + PyBuiltinObject.func_name]
+    test rsi, rsi
+    jz .bldr_miss
+    lea rsi, [rsi + PyStrObject.data]
+    mov rax, [rbx + PyBuiltinObject.func_owner]
+    test rax, rax
+    jz .bldr_try_mod
+    mov rdi, [rax + PyTypeObject.tp_name]
+    extern builtin_doc_lookup
+    call builtin_doc_lookup
+    jmp .bldr_done
+.bldr_try_mod:
+    mov rax, [rbx + PyBuiltinObject.func_module]
+    test rax, rax
+    jz .bldr_empty_owner
+    lea rdi, [rax + PyStrObject.data]
+    call builtin_doc_lookup
+    test rax, rax
+    jnz .bldr_done
+    mov rsi, [rbx + PyBuiltinObject.func_name]
+    lea rsi, [rsi + PyStrObject.data]
+.bldr_empty_owner:
+    CSTRING rdi, ""
+    call builtin_doc_lookup
+    jmp .bldr_done
+.bldr_miss:
+    xor eax, eax
+.bldr_done:
+    pop rbx
+    leave
+    ret
+END_FUNC bfg_lookup_doc_row
 ;; ============================================================================
 ;; bfg_get_builtin() -> rax = the shared `__get__` builtin, borrowed, or 0
 ;;

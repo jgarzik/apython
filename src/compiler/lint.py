@@ -433,6 +433,7 @@ GENERATED = {
     'src/modules/unicodenorm_tables.asm',
     'src/modules/ucd32_tables.asm',
     'src/dtoa_tables.asm',
+    'src/builtins_doc.asm',
 }
 
 SIZE_CAP = 100 * 1024

@@ -2559,8 +2559,7 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     je .ga_plain
     mov rdi, [rbp - GA_ATTR]
     mov rsi, [rbp - GA_OBJ]
-    call getset_descr_get
-    ERR_NULL_JUMP
+    call getset_descr_get       ; err: 0 goes to the caller as it stands
     mov [rbp - GA_SAVE], rax
     mov rdi, [rbp - GA_ATTR]
     call obj_decref
