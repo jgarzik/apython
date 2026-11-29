@@ -92,6 +92,11 @@ struc ThreadState
     .sys_tracefunc:       resq 1  ; sys.settrace function, Value or 0
     .sys_profilefunc:     resq 1  ; sys.setprofile function, Value or 0
     .systrace_any:        resq 1  ; either of the two is set
+    .ts_trace_event:      resq 1  ; active trace event: 1=call,2=line,3=return,4=exc,5=op
+    .ts_trace_frame:      resq 1  ; PyFrame* currently being traced by systrace_invoke
+    .ts_jump_exc_dirty:   resq 1  ; non-zero if f_lineno unwound an except block
+    .ts_jump_new_exc:     resq 1  ; new handled_exception (owned or 0) to install in eval_hook_thunk
+    .ts_jump_pending:     resq 1  ; non-zero if f_lineno updated disp_ip for eval_hook_thunk
     .coroutine_origin_depth: resq 1
     .asyncgen_firstiter_hook: resq 1
     .asyncgen_finalizer_hook: resq 1

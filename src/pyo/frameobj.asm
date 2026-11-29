@@ -263,7 +263,16 @@ DEF_FUNC frameobj_refresh_pos, 8            ; 1 push, so rsp is 16-aligned
     ; is indexed in code units, so the two are kept apart here.
     mov [rbx + PyFrameObject.f_lasti], rsi
     shr rsi, 1                  ; code units are two bytes
-    call code_addr2line
+    extern code_addr2line_strict
+    call code_addr2line_strict
+    cmp eax, -1
+    jne .frp_store_ln
+    cmp qword [rbx + PyFrameObject.f_lineno], 0
+    jne .frp_done
+    mov rdi, [rbx + PyFrameObject.f_code]
+    mov eax, [rdi + PyCodeObject.co_firstlineno]
+.frp_store_ln:
+    movsxd rax, eax
     mov [rbx + PyFrameObject.f_lineno], rax
 .frp_done:
     pop rbx
@@ -590,7 +599,27 @@ DEF_FUNC frameobj_setattr, 48
 .fsa_trace_store:
     mov [rcx + PyFrameObject.f_trace], rax
     test rdi, rdi
+    jnz .fsa_trace_drop_old
+    ; Transitioning f_trace from NULL -> non-NULL on an already-running frame
+    ; (e.g. pdb.set_trace / bdb.set_step arming its caller): seed ft_line and
+    ; ft_prev from the current position so the remainder of the current line
+    ; (such as POP_TOP after set_trace()) does not fire a spurious 'line' event.
+    test rax, rax
     jz .fsa_ok
+    cmp qword [rcx + PyFrameObject.f_frame], 0
+    je .fsa_ok
+    mov rdi, rcx
+    call frameobj_refresh_pos
+    mov rcx, [rbp - FSA_SELF]
+    mov rax, [rcx + PyFrameObject.f_lasti]
+    sar rax, 1
+    mov [rcx + PyFrameObject.ft_prev], rax
+    mov rax, [rcx + PyFrameObject.f_lineno]
+    test rax, rax
+    jz .fsa_ok
+    mov [rcx + PyFrameObject.ft_line], rax
+    jmp .fsa_ok
+.fsa_trace_drop_old:
     call obj_decref
     jmp .fsa_ok
 
@@ -611,11 +640,13 @@ DEF_FUNC frameobj_setattr, 48
     jmp .fsa_ok
 
 .fsa_lineno:
-    ; pdb's `jump`.  Moving the instruction pointer to the start of another
-    ; line means re-deriving the block stack for the destination, which this
-    ; interpreter does not have the machinery to do; refusing is CPython's
-    ; own answer for a jump it cannot make.
-    SET_EXC exc_ValueError_type, "f_lineno can only be set in a trace function"
+    mov rdi, [rbp - FSA_SELF]
+    mov rsi, [rbp - FSA_VAL]
+    extern systrace_set_lineno
+    call systrace_set_lineno    ; err: returns 0 on success, -1 on error
+    test eax, eax
+    js .fsa_fail
+    jmp .fsa_ok
 .fsa_fail:
     mov rax, -1                 ; tp_setattr: -1 with the exception pending
     leave

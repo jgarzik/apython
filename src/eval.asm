@@ -466,6 +466,27 @@ DEF_FUNC_BARE eval_hook_thunk
     ; published); unwind on negative return.
     test eax, eax
     js eval_exception_unwind
+    ; If the trace function jumped THIS frame via frame.f_lineno = new_line,
+    ; ts_jump_pending holds r12 and disp_ip/disp_sp/handled_exception were updated.
+    cmp [gs:ThreadState.ts_jump_pending], r12
+    jne .eht_done
+    mov qword [gs:ThreadState.ts_jump_pending], 0
+    cmp qword [gs:ThreadState.ts_jump_exc_dirty], 0
+    je .eht_jump_go
+    mov qword [gs:ThreadState.ts_jump_exc_dirty], 0
+    mov rax, [gs:ThreadState.ts_jump_new_exc]
+    mov qword [gs:ThreadState.ts_jump_new_exc], 0
+    mov rdi, [gs:ThreadState.handled_exception]
+    mov [gs:ThreadState.handled_exception], rax
+    test rdi, rdi
+    jz .eht_jump_go
+    call obj_decref
+.eht_jump_go:
+    pop rcx
+    pop rax
+    mov rbx, [r12 + PyFrame.disp_ip]
+    mov r13, [r12 + PyFrame.disp_sp]
+    jmp eval_dispatch
 .eht_done:
     pop rcx
     pop rax
