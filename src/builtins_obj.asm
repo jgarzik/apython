@@ -3322,10 +3322,14 @@ BBP_ARGS  equ 8
 BBP_NARGS equ 16
 BBP_NAME  equ 24
 BBP_HOOK  equ 32
-BBP_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
+BBP_KW    equ 40
+BBP_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
 DEF_FUNC builtin_breakpoint, BBP_FRAME
     mov [rbp - BBP_ARGS], rdi
     mov [rbp - BBP_NARGS], rsi
+    mov rax, [gs:ThreadState.kw_names_pending]
+    mov [rbp - BBP_KW], rax
+    mov qword [gs:ThreadState.kw_names_pending], 0
     extern sys_module_obj
     mov rdi, [rel sys_module_obj]
     test rdi, rdi
@@ -3346,7 +3350,14 @@ DEF_FUNC builtin_breakpoint, BBP_FRAME
     mov rax, [rbp - BBP_HOOK]
     test rax, rax
     jz .bbp_lost
-    mov rdi, rax
+    extern audit_emit_cstr1
+    CSTRING rdi, "builtins.breakpoint"
+    mov rsi, rax
+    call audit_emit_cstr1
+    ERR_M1 .bbp_audit_fail
+    mov rax, [rbp - BBP_KW]
+    mov [gs:ThreadState.kw_names_pending], rax
+    mov rdi, [rbp - BBP_HOOK]
     mov rsi, [rbp - BBP_ARGS]
     mov rdx, [rbp - BBP_NARGS]
     extern obj_call_n
@@ -3359,6 +3370,9 @@ DEF_FUNC builtin_breakpoint, BBP_FRAME
     jz .bbp_raised
     leave
     ret                         ; already a Value
+.bbp_audit_fail:
+    mov rdi, [rbp - BBP_HOOK]
+    DECREF_V rdi, rcx
 .bbp_raised:
     xor eax, eax
     xor edx, edx

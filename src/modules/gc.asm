@@ -341,10 +341,22 @@ DEF_FUNC gc_mod_get_objects, GGO_FRAME
     jg .ggo_range
     mov [rbp - GGO_GEN], rax    ; negative means all of them, as CPython has it
 .ggo_have_gen:
+    ; CPython 3.12 passes generation int (-1 when omitted or None) to gc.get_objects audit.
+    mov rdi, [rbp - GGO_GEN]
+    extern int_from_i64
+    call int_from_i64
+    V_PACK rax, rdx
+    mov [rbp - GGO_ARG], rax
     extern audit_emit_cstr1
     CSTRING rdi, "gc.get_objects"
-    mov rsi, [rbp - GGO_ARG]
-    call audit_emit_cstr1
+    mov rsi, rax
+    call audit_emit_cstr1       ; err: preserved across arg decref below
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - GGO_ARG]
+    DECREF_V rdi, rcx
+    add rsp, 8
+    pop rax
     ERR_M1 .ggo_fail
     xor edi, edi
     call list_new

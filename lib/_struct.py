@@ -252,35 +252,52 @@ def _unpack_one(order, code, size, kind, chunk):
 class _UnpackIterator:
     """Iterator returned by Struct.iter_unpack()."""
 
-    __slots__ = ("_struct", "_buf", "_pos", "_end")
+    __slots__ = ("_struct", "_mv", "_pos", "_end")
 
     def __init__(self, st, buffer):
+        self._mv = None
         if st.size == 0:
             raise error("cannot iteratively unpack with a struct of length 0")
         mv = memoryview(buffer)
         if mv.format != 'B' or mv.ndim != 1:
-            mv = mv.cast('B')
-        data = mv.tobytes()
-        if len(data) % st.size:
+            mv2 = mv.cast('B')
+            mv.release()
+            mv = mv2
+        nbytes = len(mv)
+        if nbytes % st.size:
+            mv.release()
             raise error("iterative unpacking requires a buffer of a multiple "
                         "of %d bytes" % (st.size,))
         self._struct = st
-        self._buf = data
+        self._mv = mv
         self._pos = 0
-        self._end = len(data)
+        self._end = nbytes
+
+    def _release(self):
+        mv = getattr(self, "_mv", None)
+        if mv is not None:
+            self._mv = None
+            mv.release()
+
+    def __del__(self):
+        self._release()
 
     def __iter__(self):
         return self
 
     def __next__(self):
+        mv = self._mv
         pos = self._pos
-        if pos >= self._end:
+        if mv is None or pos >= self._end:
+            self._release()
             raise StopIteration
         sz = self._struct.size
         self._pos = pos + sz
-        return self._struct._unpack_from(self._buf, pos)
+        return self._struct._unpack_from(mv[pos:pos + sz].tobytes(), 0)
 
     def __length_hint__(self):
+        if self._mv is None:
+            return 0
         return (self._end - self._pos) // self._struct.size
 
 

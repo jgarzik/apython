@@ -1206,8 +1206,12 @@ SSL_TGT_DP equ 80               ; computed target stack depth
 SSL_SRC_DP equ 88               ; computed source block depth (for/with/except)
 SSL_EXCNT  equ 96               ; count of exited except blocks
 SSL_EXDEP  equ 160              ; up to 8 exited except handler depths (64B)
-SSL_ERRBUF equ 288              ; 128B formatted ValueError buffer
-SSL_FSIZE  equ 288              ; + 4 pushes = 320, 16-aligned
+SSL_SRCH_N equ 168              ; unique active lasti==1 handler count at src
+SSL_TGTH_N equ 176              ; unique active lasti==1 handler count at tgt
+SSL_SRCH   equ 304              ; up to 16 active (target<<32)|depth keys at src (128B)
+SSL_TGTH   equ 432              ; up to 16 active (target<<32)|depth keys at tgt (128B)
+SSL_ERRBUF equ 560              ; 128B formatted ValueError buffer
+SSL_FSIZE  equ 560              ; + 4 pushes = 592, 16-aligned
 
 global systrace_set_lineno
 DEF_FUNC systrace_set_lineno, SSL_FSIZE
@@ -1247,13 +1251,13 @@ DEF_FUNC systrace_set_lineno, SSL_FSIZE
     jne .ssl_only_in_trace
     mov [rbp - SSL_FRAME], r12
 
-    ; Check active trace event: 'call' -> specific message; only 'line'/'opcode' allowed.
+    ; Check active trace event: 'call' -> specific message; only 'line' allowed
+    ; (CPython 3.12 forbids jumping from 'opcode' where expression temporaries
+    ; may be live on the value stack).
     mov rax, [gs:ThreadState.ts_trace_event]
     cmp rax, 1
     je .ssl_from_call
     cmp rax, 2
-    je .ssl_event_ok
-    cmp rax, 5
     jne .ssl_only_line
 .ssl_event_ok:
 
@@ -1295,9 +1299,14 @@ DEF_FUNC systrace_set_lineno, SSL_FSIZE
 
 .ssl_have_tgt:
     ; 4. Scan co_exceptiontable for except/finally/with block nesting.
+    ; Collect active lasti==1 handlers by unique (target << 32) | depth key for
+    ; src and tgt so a nested try that splits an enclosing except block into
+    ; multiple ranges still recognizes src and tgt as being in the SAME handler.
     mov qword [rbp - SSL_TGT_DP], 0
     mov qword [rbp - SSL_SRC_DP], 0
     mov qword [rbp - SSL_EXCNT], 0
+    mov qword [rbp - SSL_SRCH_N], 0
+    mov qword [rbp - SSL_TGTH_N], 0
 
     mov rax, [r13 + PyCodeObject.co_exceptiontable]
     test rax, rax
@@ -1310,7 +1319,7 @@ DEF_FUNC systrace_set_lineno, SSL_FSIZE
 
 .ssl_et_loop:
     cmp rbx, r14
-    jae .ssl_scan_for
+    jae .ssl_et_finish
     ; Decode 4 varints: start, length, target, depth_lasti
     call .ssl_et_varint
     mov r8d, eax                            ; start
@@ -1338,33 +1347,55 @@ DEF_FUNC systrace_set_lineno, SSL_FSIZE
     jae .ssl_et_eval
     or ecx, 2                               ; bit 1 = tgt_in
 .ssl_et_eval:
+    test ecx, ecx
+    jz .ssl_et_loop
     ; Classify this entry:
     ; - lasti == 1 -> except/finally handler body (PUSH_EXC_INFO active)
     test r11d, 1
     jz .ssl_et_try_or_with
-    ; Inside an except/finally handler body!
-    ; tgt_in && !src_in -> illegal jump INTO except block
-    cmp ecx, 2
-    je .ssl_into_except
-    ; Record block depth contribution
-    test ecx, 2
-    jz .ssl_et_exc_src
-    inc qword [rbp - SSL_TGT_DP]
-.ssl_et_exc_src:
-    test ecx, 1
-    jz .ssl_et_loop
-    inc qword [rbp - SSL_SRC_DP]
-    ; src_in && !tgt_in -> jumping OUT of this except block; record its depth
-    cmp ecx, 1
-    jne .ssl_et_loop
-    mov rax, [rbp - SSL_EXCNT]
-    cmp rax, 8
-    jae .ssl_et_loop
+    ; Build unique handler key: (target << 32) | (depth_lasti >> 1)
+    mov rax, r10
+    shl rax, 32
     mov edx, r11d
-    shr edx, 1                              ; handler base depth (includes prev_exc slot)
-    lea rsi, [rbp - SSL_EXDEP]
-    mov [rsi + rax*8], rdx
-    inc qword [rbp - SSL_EXCNT]
+    shr edx, 1
+    or rax, rdx                             ; rax = handler key
+    test ecx, 1
+    jz .ssl_et_rec_tgt
+    ; Insert rax into SSL_SRCH if not already present (max 16)
+    mov r8, [rbp - SSL_SRCH_N]
+    lea rsi, [rbp - SSL_SRCH]
+    xor edx, edx
+.ssl_srch_dup:
+    cmp rdx, r8
+    jae .ssl_srch_add
+    cmp [rsi + rdx*8], rax
+    je .ssl_et_rec_tgt
+    inc rdx
+    jmp .ssl_srch_dup
+.ssl_srch_add:
+    cmp r8, 16
+    jae .ssl_et_rec_tgt
+    mov [rsi + r8*8], rax
+    inc qword [rbp - SSL_SRCH_N]
+.ssl_et_rec_tgt:
+    test ecx, 2
+    jz .ssl_et_loop
+    ; Insert rax into SSL_TGTH if not already present (max 16)
+    mov r8, [rbp - SSL_TGTH_N]
+    lea rsi, [rbp - SSL_TGTH]
+    xor edx, edx
+.ssl_tgth_dup:
+    cmp rdx, r8
+    jae .ssl_tgth_add
+    cmp [rsi + rdx*8], rax
+    je .ssl_et_loop
+    inc rdx
+    jmp .ssl_tgth_dup
+.ssl_tgth_add:
+    cmp r8, 16
+    jae .ssl_et_loop
+    mov [rsi + r8*8], rax
+    inc qword [rbp - SSL_TGTH_N]
     jmp .ssl_et_loop
 
 .ssl_et_try_or_with:
@@ -1398,6 +1429,89 @@ DEF_FUNC systrace_set_lineno, SSL_FSIZE
     jz .ssl_et_loop
     inc qword [rbp - SSL_SRC_DP]
     jmp .ssl_et_loop
+
+.ssl_et_finish:
+    ; Reconcile unique active lasti==1 handler sets between src and tgt:
+    ; 1. Every handler active at tgt MUST already be active at src (cannot jump
+    ;    into a different/nested except block).
+    mov rax, [rbp - SSL_TGTH_N]
+    add [rbp - SSL_TGT_DP], rax
+    mov rax, [rbp - SSL_SRCH_N]
+    add [rbp - SSL_SRC_DP], rax
+    xor ecx, ecx
+.ssl_chk_tgt_h:
+    cmp rcx, [rbp - SSL_TGTH_N]
+    jae .ssl_chk_src_h
+    lea rsi, [rbp - SSL_TGTH]
+    mov rax, [rsi + rcx*8]                  ; tgt handler key
+    lea rdi, [rbp - SSL_SRCH]
+    xor edx, edx
+.ssl_find_in_src:
+    cmp rdx, [rbp - SSL_SRCH_N]
+    jae .ssl_into_except                    ; tgt in an except handler src is NOT in
+    cmp [rdi + rdx*8], rax
+    je .ssl_tgt_h_ok
+    inc rdx
+    jmp .ssl_find_in_src
+.ssl_tgt_h_ok:
+    inc rcx
+    jmp .ssl_chk_tgt_h
+
+.ssl_chk_src_h:
+    ; 2. Every handler active at src but NOT at tgt is an exited except block.
+    xor ecx, ecx
+.ssl_src_h_loop:
+    cmp rcx, [rbp - SSL_SRCH_N]
+    jae .ssl_sort_exdep
+    lea rsi, [rbp - SSL_SRCH]
+    mov rax, [rsi + rcx*8]                  ; src handler key
+    lea rdi, [rbp - SSL_TGTH]
+    xor edx, edx
+.ssl_find_in_tgt:
+    cmp rdx, [rbp - SSL_TGTH_N]
+    jae .ssl_rec_exited
+    cmp [rdi + rdx*8], rax
+    je .ssl_src_h_next
+    inc rdx
+    jmp .ssl_find_in_tgt
+.ssl_rec_exited:
+    mov r8, [rbp - SSL_EXCNT]
+    cmp r8, 8
+    jae .ssl_src_h_next
+    mov eax, eax                            ; low 32 bits = handler base depth
+    lea rdi, [rbp - SSL_EXDEP]
+    mov [rdi + r8*8], rax
+    inc qword [rbp - SSL_EXCNT]
+.ssl_src_h_next:
+    inc rcx
+    jmp .ssl_src_h_loop
+
+.ssl_sort_exdep:
+    ; Sort SSL_EXDEP ascending so .ssl_unwind_exc_loop (which runs in reverse)
+    ; always unwinds the deepest (innermost) exited except block first.
+    mov r8, [rbp - SSL_EXCNT]
+    cmp r8, 2
+    jb .ssl_scan_for
+    lea rdi, [rbp - SSL_EXDEP]
+    xor ecx, ecx
+.ssl_sort_i:
+    inc rcx
+    cmp rcx, r8
+    jae .ssl_scan_for
+    mov rax, [rdi + rcx*8]
+    mov rdx, rcx
+.ssl_sort_j:
+    test rdx, rdx
+    jz .ssl_sort_ins
+    mov r9, [rdi + rdx*8 - 8]
+    cmp r9, rax
+    jbe .ssl_sort_ins
+    mov [rdi + rdx*8], r9
+    dec rdx
+    jmp .ssl_sort_j
+.ssl_sort_ins:
+    mov [rdi + rdx*8], rax
+    jmp .ssl_sort_i
 
 .ssl_scan_for:
     ; 5. Scan bytecode for FOR_ITER / FOR_ITER_LIST / FOR_ITER_RANGE loops,

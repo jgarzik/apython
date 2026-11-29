@@ -913,57 +913,138 @@ END_FUNC sys_stdlib_module_names_build
 
 ;; ============================================================================
 ;; sys_current_exceptions_fn(rdi = args, rsi = nargs) -> dict {tid: exc_or_None}
+;; Snapshots (ts_ident, owned handled_exception) for all live threads under a
+;; stop-the-world pause so neither tstate_list_head nor any worker's
+;; handled_exception can be freed or replaced during traversal.
 ;; Fails: 0
 ;; ============================================================================
 SCE_DICT  equ 8
 SCE_KEY   equ 16
-SCE_VAL   equ 24
-SCE_NEXT  equ 32
-SCE_FRAME equ 40                ; + 1 push = 48, 16-aligned
+SCE_BUF   equ 24                ; raw ap_malloc buffer of (ident, owned exc) pairs
+SCE_CNT   equ 32
+SCE_IDX   equ 40
+SCE_FRAME equ 48                ; + 2 pushes = 64, 16-aligned
 global sys_current_exceptions_fn
 DEF_FUNC sys_current_exceptions_fn, SCE_FRAME
     push rbx
+    push r12
     NO_KEYWORDS_RET "_current_exceptions() takes no keyword arguments", .sce_fail
     test rsi, rsi
     jnz .sce_arity
+
+    ; Pause all worker threads while snapshotting thread list + handled exceptions.
+    extern stw_stop_world
+    call stw_stop_world
+
+    ; Count live ThreadStates.
+    xor ecx, ecx
+    mov rbx, [rel tstate_list_head]
+.sce_cnt_loop:
+    test rbx, rbx
+    jz .sce_cnt_done
+    inc rcx
+    mov rbx, [rbx + ThreadState.ts_next]
+    jmp .sce_cnt_loop
+.sce_cnt_done:
+    mov [rbp - SCE_CNT], rcx
+    mov qword [rbp - SCE_BUF], 0
+    test rcx, rcx
+    jz .sce_resume
+
+    mov rdi, rcx
+    shl rdi, 4                  ; 16 bytes per (ident, exc) entry
+    call ap_malloc
+    mov [rbp - SCE_BUF], rax
+    mov r12, rax
+    xor ecx, ecx
+    mov rbx, [rel tstate_list_head]
+.sce_snap_loop:
+    test rbx, rbx
+    jz .sce_resume
+    cmp rcx, [rbp - SCE_CNT]
+    jae .sce_resume
+    mov rax, [rbx + ThreadState.ts_ident]
+    mov [r12], rax
+    mov rdi, [rbx + ThreadState.handled_exception]
+    test rdi, rdi
+    jnz .sce_have_exc
+    lea rdi, [rel none_singleton]
+.sce_have_exc:
+    mov [r12 + 8], rdi
+    push rcx
+    sub rsp, 8
+    call obj_incref
+    add rsp, 8
+    pop rcx
+    add r12, 16
+    inc rcx
+    mov rbx, [rbx + ThreadState.ts_next]
+    jmp .sce_snap_loop
+
+.sce_resume:
+    extern stw_start_world
+    call stw_start_world
+
     call dict_new
     test rax, rax
-    jz .sce_fail
+    jz .sce_drop_buf_fail
     mov [rbp - SCE_DICT], rax
-
-    mov rbx, [rel tstate_list_head]
-.sce_thread:
-    test rbx, rbx
-    jz .sce_done
-    mov rax, [rbx + ThreadState.ts_next]
-    mov [rbp - SCE_NEXT], rax
-    mov rax, [rbx + ThreadState.handled_exception]
-    test rax, rax
-    jnz .sce_have_val
-    lea rax, [rel none_singleton]
-.sce_have_val:
-    mov [rbp - SCE_VAL], rax
-    mov rdi, [rbx + ThreadState.ts_ident]
+    mov qword [rbp - SCE_IDX], 0
+.sce_build_loop:
+    mov rax, [rbp - SCE_IDX]
+    cmp rax, [rbp - SCE_CNT]
+    jae .sce_free_buf
+    inc qword [rbp - SCE_IDX]
+    shl rax, 4
+    add rax, [rbp - SCE_BUF]
+    mov r12, rax                ; entry ptr
+    mov rdi, [r12]              ; ts_ident
     call int_from_i64
     V_PACK rax, rdx
     mov [rbp - SCE_KEY], rax
     mov rdi, [rbp - SCE_DICT]
     mov rsi, [rbp - SCE_KEY]
-    mov rdx, [rbp - SCE_VAL]
+    mov rdx, [r12 + 8]          ; owned exc_or_None
     call dict_set_str
     mov rax, [rbp - SCE_KEY]
     DECREF_V rax, rcx
-    mov rbx, [rbp - SCE_NEXT]
-    jmp .sce_thread
+    mov rdi, [r12 + 8]
+    call obj_decref
+    jmp .sce_build_loop
+
+.sce_free_buf:
+    mov rdi, [rbp - SCE_BUF]
+    test rdi, rdi
+    jz .sce_done
+    call ap_free
 .sce_done:
     mov rax, [rbp - SCE_DICT]
+    pop r12
     pop rbx
     leave
     ret
+.sce_drop_buf_fail:
+    mov r12, [rbp - SCE_BUF]
+    test r12, r12
+    jz .sce_fail
+    xor ebx, ebx
+.sce_df_loop:
+    cmp rbx, [rbp - SCE_CNT]
+    jae .sce_df_free
+    mov rdi, [r12 + 8]
+    call obj_decref
+    add r12, 16
+    inc rbx
+    jmp .sce_df_loop
+.sce_df_free:
+    mov rdi, [rbp - SCE_BUF]
+    call ap_free
+    jmp .sce_fail
 .sce_arity:
     SET_EXC exc_TypeError_type, "_current_exceptions() takes no arguments"
 .sce_fail:
     xor eax, eax
+    pop r12
     pop rbx
     leave
     ret

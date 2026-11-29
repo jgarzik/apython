@@ -2320,7 +2320,7 @@ DEF_FUNC_LOCAL main_run_excepthook, MRE_FRAME
     test rax, rax
     jz .mre_fallback
 
-    ; Look up sys.excepthook
+    ; Look up sys.excepthook (may be absent -> audit still runs with hook=None)
     CSTRING rdi, "excepthook"
     call str_from_cstr_heap
     mov [rbp - MRE_KEY], rax
@@ -2331,8 +2331,6 @@ DEF_FUNC_LOCAL main_run_excepthook, MRE_FRAME
     mov [rbp - MRE_HOOK], rax
     mov rdi, [rbp - MRE_KEY]
     call obj_decref
-    cmp qword [rbp - MRE_HOOK], 0
-    je .mre_fallback
 
     ; Clear current_exception during audit + hook execution
     mov qword [gs:ThreadState.current_exception], 0
@@ -2340,68 +2338,115 @@ DEF_FUNC_LOCAL main_run_excepthook, MRE_FRAME
     mov [rbp - MRE_KW], rax
     mov qword [gs:ThreadState.kw_names_pending], 0
 
+    ; Capture OWNED references to (exc_type, exc_val, exc_tb) before any audit
+    ; callback can mutate exc.__traceback__ and free the original traceback.
+    extern obj_incref
     mov rax, [rbp - MRE_EXC]
     mov rdx, [rax + PyObject.ob_type]
     mov [rbp - MRE_ARGS], rdx
+    mov rdi, rdx
+    call obj_incref
+    mov rax, [rbp - MRE_EXC]
     mov [rbp - MRE_ARGS + 8], rax
+    mov rdi, rax
+    call obj_incref
+    mov rax, [rbp - MRE_EXC]
     mov rcx, [rax + PyExceptionObject.exc_tb]
     test rcx, rcx
     jnz .mre_have_tb
     lea rcx, [rel none_singleton]
 .mre_have_tb:
     mov [rbp - MRE_ARGS + 16], rcx
+    mov rdi, rcx
+    call obj_incref
 
-    ; Audit sys.excepthook(hook, exc_type, exc_val, exc_tb)
+    ; Audit sys.excepthook(hook_or_None, exc_type, exc_val, exc_tb)
     extern audit_emit_cstr4
     CSTRING rdi, "sys.excepthook"
     mov rsi, [rbp - MRE_HOOK]
+    test rsi, rsi
+    jnz .mre_audit_go
+    lea rsi, [rel none_singleton]
+.mre_audit_go:
     mov rdx, [rbp - MRE_ARGS]
     mov rcx, [rbp - MRE_ARGS + 8]
     mov r8, [rbp - MRE_ARGS + 16]
-    call audit_emit_cstr4       ; err: if audit raises, print its exc & fall back
+    call audit_emit_cstr4       ; err: RuntimeError suppresses; other exc is unraisable
     test rax, rax
     jns .mre_invoke
     mov rdi, [gs:ThreadState.current_exception]
-    test rdi, rdi
-    jz .mre_drop_fallback
-    call traceback_print
-    mov rdi, [gs:ThreadState.current_exception]
     mov qword [gs:ThreadState.current_exception], 0
+    test rdi, rdi
+    jz .mre_invoke
+    ; RuntimeError suppresses exception reporting completely (CPython PyErr_PrintEx).
+    push rdi
+    sub rsp, 8
+    mov rdi, [rdi + PyObject.ob_type]
+    extern exc_RuntimeError_type
+    lea rsi, [rel exc_RuntimeError_type]
+    extern type_is_subtype
+    call type_is_subtype
+    add rsp, 8
+    pop rdi
+    test eax, eax
+    jz .mre_audit_unraisable
     call obj_decref
-    jmp .mre_drop_fallback
+    jmp .mre_cleanup
+.mre_audit_unraisable:
+    push rdi
+    sub rsp, 8
+    xor esi, esi
+    CSTRING rdx, "in audit hook"
+    extern traceback_print_unraisable_msg
+    call traceback_print_unraisable_msg
+    add rsp, 8
+    pop rdi
+    call obj_decref
 
 .mre_invoke:
-    ; Call sys.excepthook(exc_type, exc_val, exc_tb)
     mov rdi, [rbp - MRE_HOOK]
+    test rdi, rdi
+    jz .mre_missing_hook
+    ; Call sys.excepthook(exc_type, exc_val, exc_tb)
     lea rsi, [rbp - MRE_ARGS]
     mov edx, 3
     call obj_call_n             ; err: if hook raises, report it + original exc
     test rax, rax
     jz .mre_hook_err
     DECREF_V rax, rcx
+    jmp .mre_cleanup
+.mre_hook_err:
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    test rdi, rdi
+    jz .mre_missing_hook
+    push rdi
+    sub rsp, 8
+    call traceback_print
+    add rsp, 8
+    pop rdi
+    call obj_decref
+.mre_missing_hook:
+    mov rdi, [rbp - MRE_EXC]
+    call traceback_print
+.mre_cleanup:
     mov rcx, [rbp - MRE_KW]
     mov [gs:ThreadState.kw_names_pending], rcx
     mov rdi, [rbp - MRE_HOOK]
+    test rdi, rdi
+    jz .mre_drop_args
     DECREF_V rdi, rcx
+.mre_drop_args:
+    mov rdi, [rbp - MRE_ARGS]
+    call obj_decref
+    mov rdi, [rbp - MRE_ARGS + 8]
+    call obj_decref
+    mov rdi, [rbp - MRE_ARGS + 16]
+    call obj_decref
     mov rax, [rbp - MRE_EXC]
     mov [gs:ThreadState.current_exception], rax
     leave
     ret
-.mre_hook_err:
-    mov rdi, [gs:ThreadState.current_exception]
-    test rdi, rdi
-    jz .mre_drop_fallback
-    call traceback_print
-    mov rdi, [gs:ThreadState.current_exception]
-    mov qword [gs:ThreadState.current_exception], 0
-    call obj_decref
-.mre_drop_fallback:
-    mov rcx, [rbp - MRE_KW]
-    mov [gs:ThreadState.kw_names_pending], rcx
-    mov rdi, [rbp - MRE_HOOK]
-    DECREF_V rdi, rcx
-    mov rax, [rbp - MRE_EXC]
-    mov [gs:ThreadState.current_exception], rax
 .mre_fallback:
     mov rdi, [rbp - MRE_EXC]
     call traceback_print

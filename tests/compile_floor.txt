@@ -58,6 +58,7 @@ test_await_raises
 test_bad_arguments
 test_batch2_buffer_pickle
 test_batch2_obj_compiler
+test_batch2_review_fixes
 test_batch2_sys_audit
 test_batch2_tracing
 test_binary_dunders

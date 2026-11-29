@@ -591,6 +591,12 @@ class socket:
             fd = _index_int(fileno)
             if fd < 0:
                 raise ValueError("invalid fileno")
+            self._family = _index_int(family) if family != -1 else -1
+            self._type = _index_int(type) if type != -1 else -1
+            self._proto = _index_int(proto) if proto != -1 else -1
+            self._timeout = None
+            import sys as _sys_audit
+            _sys_audit.audit("socket.__new__", self, self._family, self._type, self._proto)
             # Validate fd is an open socket and auto-detect family/type/proto if -1
             raw_type = _c.getsockopt(fd, SOL_SOCKET, SO_TYPE, 4)
             det_type = raw_type[0] | (raw_type[1] << 8) | (raw_type[2] << 16) | (raw_type[3] << 24)

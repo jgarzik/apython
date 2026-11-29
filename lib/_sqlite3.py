@@ -1555,8 +1555,6 @@ class Connection:
 
         _core.busy_timeout(db_h, int(float(timeout) * 1000))
 
-        self._db = db_h
-        sys.audit("sqlite3.connect/handle", self)
         self._detect_types = int(detect_types)
         self._isolation_level = iso
         self._autocommit = ac
@@ -1568,6 +1566,14 @@ class Connection:
         self.row_factory = None
         self.text_factory = str
         self._callbacks = {}
+        self._statement_cache = None
+        self._db = db_h
+        try:
+            sys.audit("sqlite3.connect/handle", self)
+        except BaseException:
+            self._db = 0
+            _core.close(db_h, 0)
+            raise
         self._statement_cache = functools.lru_cache(maxsize=int(cached_statements))(self)
         self._initialized = True
 

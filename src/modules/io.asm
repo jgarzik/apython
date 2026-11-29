@@ -1123,6 +1123,18 @@ DEF_FUNC fileio_init_fn, FI_FRAME
     or rax, FIO_OPEN | FIO_CLOSEFD
     mov [rbp - FI_FLAGS], rax
 
+    ; Emit CPython 3.12 "open"(path_or_fd, mode, flags) audit event once the
+    ; OS flags are known and before opening the file or adopting the fd.
+    mov rax, [rbp - FI_OFLAGS]
+    V_PACK_I64 rax, rcx
+    extern audit_emit_cstr3
+    CSTRING rdi, "open"
+    mov rsi, [rbp - FI_FILE]
+    mov rdx, [rbp - FI_MODE]
+    mov rcx, rax
+    call audit_emit_cstr3
+    ERR_M1 .fi_path_refused
+
     ; An int for `file` adopts the descriptor; closefd then defaults to False
     ; the way CPython's does not -- CPython keeps it True and demands the
     ; caller say otherwise, so match that and only honour an explicit False.

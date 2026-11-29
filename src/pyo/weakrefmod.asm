@@ -2193,10 +2193,12 @@ DEF_FUNC_LOCAL proxy_subscript, PSUB_FRAME
     call rax
     jmp .psub_done
 .psub_dunder:
+    ; Check tp_as_sequence->sq_item if available, else __getitem__ via dunder_call_2
     mov rdi, rbx
+    mov rsi, [rbp - PSUB_KEY]
+    V_UNPACK rsi, rcx
     extern dunder_getitem
-    lea rsi, [rel dunder_getitem]
-    mov rdx, [rbp - PSUB_KEY]
+    lea rdx, [rel dunder_getitem]
     extern dunder_call_2
     call dunder_call_2          ; err: 0 checked below
     test rax, rax
@@ -2256,10 +2258,10 @@ DEF_FUNC_LOCAL proxy_ass_subscript, PASS_FRAME
     test rdx, rdx
     jz .pass_del_dunder
     mov rdi, rbx
+    mov rsi, [rbp - PASS_KEY]
+    V_UNPACK rdx, r8
     extern dunder_setitem
-    lea rsi, [rel dunder_setitem]
-    mov rdx, [rbp - PASS_KEY]
-    mov rcx, [rbp - PASS_VAL]
+    lea rcx, [rel dunder_setitem]
     extern dunder_call_3
     call dunder_call_3          ; err: tested below
     test rax, rax
@@ -2274,8 +2276,9 @@ DEF_FUNC_LOCAL proxy_ass_subscript, PASS_FRAME
     jmp .pass_m1
 .pass_del_dunder:
     mov rdi, rbx
-    CSTRING rsi, "__delitem__"
-    mov rdx, [rbp - PASS_KEY]
+    mov rsi, [rbp - PASS_KEY]
+    V_UNPACK rsi, rcx
+    CSTRING rdx, "__delitem__"
     call dunder_call_2          ; err: tested below
     test rax, rax
     jz .pass_del_err
@@ -2308,10 +2311,15 @@ END_FUNC proxy_ass_subscript
 ;; proxy_contains(rdi = proxy, rsi = item) -> 1, 0, or -1
 ;; Fails: -1
 ;; ============================================================================
-DEF_FUNC_LOCAL proxy_contains, 16
+PCON_ITEM  equ 8
+PCON_ITER  equ 16
+PCON_ARG   equ 24
+PCON_FRAME equ 32               ; + 2 pushes = 48, 16-aligned
+DEF_FUNC_LOCAL proxy_contains, PCON_FRAME
     push rbx
     push r12
     mov rbx, rsi
+    mov [rbp - PCON_ITEM], rsi
     call proxy_referent
     ERR_NULL .pcon_fail
     mov r12, rax
@@ -2327,12 +2335,14 @@ DEF_FUNC_LOCAL proxy_contains, 16
     call rax
     jmp .pcon_done
 .pcon_dunder:
+    mov rdi, r12
+    mov rsi, rbx
+    V_UNPACK rsi, rcx
     extern dunder_contains
-    lea rsi, [rel dunder_contains]
-    mov rdx, rbx
+    lea rdx, [rel dunder_contains]
     call dunder_call_2          ; err: tested below
     test rax, rax
-    jz .pcon_err
+    jz .pcon_no_dunder
     mov rbx, rax
     mov rdi, rax
     extern obj_is_true
@@ -2344,6 +2354,67 @@ DEF_FUNC_LOCAL proxy_contains, 16
     add rsp, 8
     pop rax
     jmp .pcon_done
+.pcon_no_dunder:
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .pcon_err
+    ; Fallback to iteration protocol (__iter__ / sequence __getitem__), matching Python `in`.
+    mov [rbp - PCON_ARG], r12
+    lea rdi, [rbp - PCON_ARG]
+    mov esi, 1
+    extern builtin_iter_fn
+    call builtin_iter_fn        ; err: 0 checked below
+    test rax, rax
+    jz .pcon_err
+    mov [rbp - PCON_ITER], rax
+.pcon_iter_loop:
+    mov rdi, [rbp - PCON_ITER]
+    extern call_iternext
+    call call_iternext          ; err: 0 checked below via current_exception
+    test rax, rax
+    jz .pcon_iter_end
+    mov rbx, rax                ; owned elem
+    ; Identity short-circuit (for pointers, handles NaN containment too)
+    cmp rbx, [rbp - PCON_ITEM]
+    jne .pcon_iter_cmp
+    V_TEST_PTR rbx, rcx
+    ja .pcon_iter_cmp
+    mov rdi, rbx
+    call obj_decref
+    mov rdi, [rbp - PCON_ITER]
+    DECREF_V rdi, rcx
+    mov eax, 1
+    jmp .pcon_done
+.pcon_iter_cmp:
+    mov rdi, rbx
+    mov rsi, [rbp - PCON_ITEM]
+    mov edx, CMP_EQ
+    extern obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 handled below after decref
+    push rax
+    sub rsp, 8
+    mov rdi, rbx
+    DECREF_V rdi, rcx
+    add rsp, 8
+    pop rax
+    test rax, rax
+    js .pcon_iter_err
+    jnz .pcon_iter_found
+    jmp .pcon_iter_loop
+.pcon_iter_found:
+    mov rdi, [rbp - PCON_ITER]
+    DECREF_V rdi, rcx
+    mov eax, 1
+    jmp .pcon_done
+.pcon_iter_end:
+    mov rdi, [rbp - PCON_ITER]
+    DECREF_V rdi, rcx
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .pcon_err
+    xor eax, eax
+    jmp .pcon_done
+.pcon_iter_err:
+    mov rdi, [rbp - PCON_ITER]
+    DECREF_V rdi, rcx
 .pcon_err:
     mov rax, -1
 .pcon_done:
