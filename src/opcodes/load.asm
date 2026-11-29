@@ -592,6 +592,14 @@ DEF_FUNC op_load_attr, LA_FRAME
     extern generic_alias_getattr
     lea rdx, [rel generic_alias_getattr]
     cmp rax, rdx
+    je .la_getattr_as_is
+    extern descr_func_attr
+    lea rdx, [rel descr_func_attr]
+    cmp rax, rdx
+    je .la_getattr_as_is
+    extern property_getattr
+    lea rdx, [rel property_getattr]
+    cmp rax, rdx
     jne .la_getattr_go
 .la_getattr_as_is:
     mov qword [rbp - LA_FROMINST], 1
@@ -643,6 +651,9 @@ DEF_FUNC op_load_attr, LA_FRAME
     jmp .la_check_flag
 
 .la_try_dict:
+    ; Reset LA_FROMINST: tp_getattr missed, so anything found in the type's
+    ; MRO dict IS a class attribute and must run the descriptor protocol.
+    mov qword [rbp - LA_FROMINST], 0
     ; No tp_getattr, or it found nothing: ask the class what it defines for
     ; this name.  Reading only the exact type's dict hid everything object
     ; supplies -- `[].__len__` and `None.__new__` among them -- so this is an
@@ -2387,6 +2398,12 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     je .ga_getattr_as_is
     lea rdx, [rel generic_alias_getattr]
     cmp rcx, rdx
+    je .ga_getattr_as_is
+    lea rdx, [rel descr_func_attr]
+    cmp rcx, rdx
+    je .ga_getattr_as_is
+    lea rdx, [rel property_getattr]
+    cmp rcx, rdx
     jne .ga_getattr_go
 .ga_getattr_as_is:
     mov qword [rbp - GA_FROMINST], 1
@@ -2410,6 +2427,9 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     ret
 
 .ga_type_dict:
+    ; Reset GA_FROMINST: tp_getattr missed, so anything found in the type's
+    ; MRO dict IS a class attribute and must run the descriptor protocol.
+    mov qword [rbp - GA_FROMINST], 0
     ; Walk the MRO, not just the exact type.  Stopping at the first tp_dict
     ; made everything object supplies invisible from an instance: `None.__new__`
     ; raised while `object.__new__` was fine, because only lookups on a TYPE

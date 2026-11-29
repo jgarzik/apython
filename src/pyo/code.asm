@@ -1261,14 +1261,37 @@ DEF_FUNC code_method_replace, CR_FRAME
     call code_new
     ; If co_code came from the source code object, despecialize the copy so
     ; live inline-cache opcodes and raw pointers do not leak into the clone.
+    ; Otherwise (user-supplied co_code), rewrite any opcode in 200..243 (our
+    ; private specialized range, never valid in Python 3.12) to sentinel 254
+    ; carrying the original opcode in its oparg so execution raises
+    ; SystemError("unknown opcode <n>") instead of jumping into an IC handler.
     lea rdx, [rbx + PyCodeObject.co_code]
     cmp [r12 + CodeSpec.code_bytes], rdx
-    jne .cr_ret
+    jne .cr_sanitize_user_code
     push rax
     lea rdi, [rax + PyCodeObject.co_code]
     mov esi, [rax + PyCodeObject.co_code_len]
     call code_despecialize_buf
     pop rax
+    jmp .cr_ret
+.cr_sanitize_user_code:
+    lea rdi, [rax + PyCodeObject.co_code]
+    mov esi, [rax + PyCodeObject.co_code_len]
+    xor ecx, ecx
+.cr_san_loop:
+    lea rdx, [rcx + 2]
+    cmp rdx, rsi
+    ja .cr_ret
+    movzx r8d, byte [rdi + rcx]
+    cmp r8d, 200
+    jb .cr_san_next
+    cmp r8d, 243
+    ja .cr_san_next
+    mov byte [rdi + rcx], 254
+    mov byte [rdi + rcx + 1], r8b
+.cr_san_next:
+    add rcx, 2
+    jmp .cr_san_loop
 .cr_ret:
     mov edx, TAG_PTR
     pop r13

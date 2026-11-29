@@ -637,6 +637,7 @@ class BufferedReader(_BufferedIOMixin):
             raise ValueError("invalid buffer size")
         self.buffer_size = buffer_size
         self._reset_read_buf()
+        self._read_lock = _thread.allocate_lock()
 
     def _reset_read_buf(self):
         self._read_buf = b""
@@ -658,7 +659,8 @@ class BufferedReader(_BufferedIOMixin):
         size = _size_or_none(size)
         if size is not None and size < -1:
             raise ValueError("invalid number of bytes to read")
-        return self._read_unlocked(size)
+        with self._read_lock:
+            return self._read_unlocked(size)
 
     def _read_unlocked(self, n=None):
         self._checkDetached()
@@ -704,7 +706,8 @@ class BufferedReader(_BufferedIOMixin):
         return out[:n] if out else nodata_val
 
     def peek(self, size=0):
-        return self._peek_unlocked(_ssize(size))
+        with self._read_lock:
+            return self._peek_unlocked(_ssize(size))
 
     def _peek_unlocked(self, n=0):
         self._checkDetached()
@@ -725,46 +728,50 @@ class BufferedReader(_BufferedIOMixin):
             size = self.buffer_size
         if size == 0:
             return b""
-        self._peek_unlocked(1)
-        return self._read_unlocked(min(size, len(self._read_buf)
-                                       - self._read_pos))
+        with self._read_lock:
+            self._peek_unlocked(1)
+            return self._read_unlocked(min(size, len(self._read_buf)
+                                           - self._read_pos))
 
     def _readinto(self, buf, read1):
         self._checkDetached()
         if not isinstance(buf, memoryview):
             buf = memoryview(buf)
         buf = buf.cast("B")
-        written = 0
-        n = len(self._read_buf) - self._read_pos
-        if n > 0:
-            if n > len(buf):
-                n = len(buf)
-            buf[:n] = self._read_buf[self._read_pos:self._read_pos + n]
-            self._read_pos += n
-            written = n
-            if read1:
-                return written
-        while written < len(buf):
-            n = self.raw.readinto(buf[written:])
-            if not n:
-                break
-            written += n
-            if read1:
-                break
-        return written
+        with self._read_lock:
+            written = 0
+            n = len(self._read_buf) - self._read_pos
+            if n > 0:
+                if n > len(buf):
+                    n = len(buf)
+                buf[:n] = self._read_buf[self._read_pos:self._read_pos + n]
+                self._read_pos += n
+                written = n
+                if read1:
+                    return written
+            while written < len(buf):
+                n = self.raw.readinto(buf[written:])
+                if not n:
+                    break
+                written += n
+                if read1:
+                    break
+            return written
 
     def tell(self):
-        return _BufferedIOMixin.tell(self) - len(self._read_buf) + self._read_pos
+        with self._read_lock:
+            return _BufferedIOMixin.tell(self) - len(self._read_buf) + self._read_pos
 
     def seek(self, pos, whence=0):
         if whence not in (0, 1, 2):
             raise ValueError("invalid whence value")
         self._checkClosed("seek of closed file")
-        if whence == 1:
-            pos -= len(self._read_buf) - self._read_pos
-        pos = _BufferedIOMixin.seek(self, pos, whence)
-        self._reset_read_buf()
-        return pos
+        with self._read_lock:
+            if whence == 1:
+                pos -= len(self._read_buf) - self._read_pos
+            pos = _BufferedIOMixin.seek(self, pos, whence)
+            self._reset_read_buf()
+            return pos
 
 
 class BufferedWriter(_BufferedIOMixin):

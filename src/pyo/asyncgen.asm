@@ -212,6 +212,9 @@ DEF_FUNC ags_iternext
 .agsi_body_raised:
     add rsp, 8                  ; the scratch pushed before eval_frame
     mov qword [r12 + PyGenObject.gi_running], 0
+    extern gen_pep479_check
+    mov rdi, r12
+    call gen_pep479_check
     mov rdi, [r12 + PyGenObject.gi_frame]
     test rdi, rdi
     jz .agsi_body_raised_closed
@@ -1348,3 +1351,269 @@ DEF_FUNC _get_agen_asend_builtin
     leave
     ret
 END_FUNC _get_agen_asend_builtin
+
+;; ============================================================================
+;; anext_awaitable_type - wrapper returned by anext(ait, default)
+;;
+;; Layout matches PyGenObject.gi_return_value at +56 so op_send reads the
+;; return value on exhaustion automatically.
+;; ============================================================================
+struc AnextAwaitable
+    .ob_ref_local:   resd 1
+    .ob_ref_shared:  resd 1
+    .ob_tid:         resd 1
+    .ob_mutex:       resd 1
+    .ob_type:        resq 1
+    .aa_awaitable:   resq 1     ; +24: inner awaitable Value (owned)
+    .aa_iter:        resq 1     ; +32: resolved awaitable iterator (owned)
+    .aa_default:     resq 1     ; +40: default Value (owned)
+    .aa_done:        resq 1     ; +48: 1 once exhausted
+    .aa_return_val:  resq 1     ; +56: == PyGenObject.gi_return_value (owned)
+endstruc
+
+;; anext_awaitable_new(rdi = awaitable Value [stolen], rsi = default Value [borrowed])
+;;   -> rax = AnextAwaitable* (owned)
+global anext_awaitable_new
+DEF_FUNC anext_awaitable_new            ; 0 frame + 2 pushes = 16-aligned
+    push rbx
+    push r12
+    mov rbx, rdi                        ; awaitable (stolen)
+    mov r12, rsi                        ; default (borrowed)
+
+    mov edi, AnextAwaitable_size
+    call ap_malloc
+    INIT_OBJ_RC rax
+    lea rcx, [rel anext_awaitable_type]
+    mov [rax + PyObject.ob_type], rcx
+    mov [rax + AnextAwaitable.aa_awaitable], rbx
+    mov qword [rax + AnextAwaitable.aa_iter], 0
+    INCREF_V r12, rcx
+    mov [rax + AnextAwaitable.aa_default], r12
+    mov qword [rax + AnextAwaitable.aa_done], 0
+    mov qword [rax + AnextAwaitable.aa_return_val], 0
+
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC anext_awaitable_new
+
+;; ============================================================================
+;; aa_dealloc(rdi = AnextAwaitable*) -> void
+;; ============================================================================
+DEF_FUNC_LOCAL aa_dealloc, 8            ; + 1 push = 16-aligned
+    push rbx
+    mov rbx, rdi
+    mov rdi, [rbx + AnextAwaitable.aa_awaitable]
+    XDECREF_V rdi, rax
+    mov rdi, [rbx + AnextAwaitable.aa_iter]
+    test rdi, rdi
+    jz .aad_no_iter
+    call obj_decref
+.aad_no_iter:
+    mov rdi, [rbx + AnextAwaitable.aa_default]
+    XDECREF_V rdi, rax
+    mov rdi, [rbx + AnextAwaitable.aa_return_val]
+    XDECREF_V rdi, rax
+    mov rdi, rbx
+    call ap_free
+    pop rbx
+    leave
+    ret
+END_FUNC aa_dealloc
+
+;; ============================================================================
+;; aa_iter_self(rdi = AnextAwaitable*) -> AnextAwaitable* (owned)
+;; ============================================================================
+DEF_FUNC_LOCAL aa_iter_self
+    INCREF rdi
+    mov rax, rdi
+    leave
+    ret
+END_FUNC aa_iter_self
+
+;; aa_iternext(rdi = AnextAwaitable*) -> Value or 0
+AAI_SAVED_EXC equ 8
+AAI_FRAME     equ 16                    ; + 2 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL aa_iternext, AAI_FRAME
+    push rbx
+    push r12
+    mov rbx, rdi
+
+    cmp qword [rbx + AnextAwaitable.aa_done], 0
+    jne .aai_done_empty
+
+    ; Lazily obtain iterator from inner awaitable
+    mov r12, [rbx + AnextAwaitable.aa_iter]
+    test r12, r12
+    jnz .aai_step
+
+    extern async_awaitable_iter
+    mov rdi, [rbx + AnextAwaitable.aa_awaitable]
+    call async_awaitable_iter
+    test rax, rax
+    jz .aai_bad_awaitable
+    mov [rbx + AnextAwaitable.aa_iter], rax
+    mov r12, rax
+
+.aai_step:
+    mov rax, [gs:ThreadState.current_exception]
+    mov [rbp - AAI_SAVED_EXC], rax
+    mov qword [gs:ThreadState.current_exception], 0
+
+    mov rax, [r12 + PyObject.ob_type]
+    mov rax, [rax + PyTypeObject.tp_iternext]
+    test rax, rax
+    jz .aai_restore_not_iter
+    mov rdi, r12
+    call rax
+    test rax, rax
+    jnz .aai_yielded
+
+    ; NULL return from inner iterator: did it raise or finish normally?
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .aai_inner_finished
+
+    ; Check if StopAsyncIteration
+    extern exc_isinstance
+    lea rsi, [rel exc_StopAsyncIteration_type]
+    call exc_isinstance                 ; err: static exc type cannot fail
+    test eax, eax
+    jz .aai_propagate_exc
+
+    ; Caught StopAsyncIteration -> drop it, restore caller exc, return default
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+    mov rax, [rbp - AAI_SAVED_EXC]
+    mov [gs:ThreadState.current_exception], rax
+
+    mov rax, [rbx + AnextAwaitable.aa_default]
+    INCREF_V rax, rcx
+    mov [rbx + AnextAwaitable.aa_return_val], rax
+    mov qword [rbx + AnextAwaitable.aa_done], 1
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.aai_inner_finished:
+    mov rax, [rbp - AAI_SAVED_EXC]
+    mov [gs:ThreadState.current_exception], rax
+    ; Copy inner return value if present, else None
+    mov rcx, [r12 + PyObject.ob_type]
+    cmp qword [rcx + PyTypeObject.tp_basicsize], PyGenObject.gi_return_value + 8
+    jl .aai_fin_none
+    mov rax, [r12 + PyGenObject.gi_return_value]
+    test rax, rax
+    jz .aai_fin_none
+    INCREF_V rax, rcx
+    jmp .aai_fin_store
+.aai_fin_none:
+    lea rax, [rel none_singleton]
+    INCREF rax
+.aai_fin_store:
+    mov [rbx + AnextAwaitable.aa_return_val], rax
+    mov qword [rbx + AnextAwaitable.aa_done], 1
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.aai_yielded:
+    mov rcx, [rbp - AAI_SAVED_EXC]
+    mov [gs:ThreadState.current_exception], rcx
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.aai_propagate_exc:
+    mov rdi, [rbp - AAI_SAVED_EXC]
+    test rdi, rdi
+    jz .aai_prop_done
+    call obj_decref
+.aai_prop_done:
+    mov qword [rbx + AnextAwaitable.aa_done], 1
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.aai_bad_awaitable:
+    ; edx == 1: exception already pending; edx == 2/3/0: set TypeError
+    cmp edx, 1
+    je .aai_done_empty
+    cmp edx, 3
+    je .aai_bad_coro
+    cmp edx, 2
+    je .aai_bad_noniter
+    mov rsi, [rbx + AnextAwaitable.aa_awaitable]
+    CSTRING rdi, `anext(): __anext__ returned non-awaitable of type '\x01'`
+    extern set_type_error_with_name
+    call set_type_error_with_name
+    jmp .aai_done_empty
+.aai_bad_coro:
+    SET_EXC exc_TypeError_type, "__await__() returned a coroutine"
+    jmp .aai_done_empty
+.aai_bad_noniter:
+    mov rsi, rcx
+    CSTRING rdi, `__await__() returned non-iterator of type '\x01'`
+    call set_type_error_with_name
+    jmp .aai_done_empty
+
+.aai_restore_not_iter:
+    mov rax, [rbp - AAI_SAVED_EXC]
+    mov [gs:ThreadState.current_exception], rax
+    SET_EXC exc_TypeError_type, "awaitable is not an iterator"
+.aai_done_empty:
+    mov qword [rbx + AnextAwaitable.aa_done], 1
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC aa_iternext
+
+section .rodata
+anext_awaitable_name_str: db "anext_awaitable", 0
+
+section .data
+align 8
+global anext_awaitable_type
+anext_awaitable_type:
+    dq 0x00000000FFFFFFFF       ; ob_ref_local=IMMORTAL, ob_ref_shared=0
+    dq 0                        ; ob_tid=0 (immortal), ob_mutex=0
+    dq type_type                ; ob_type
+    dq anext_awaitable_name_str ; tp_name
+    dq AnextAwaitable_size      ; tp_basicsize
+    dq aa_dealloc               ; tp_dealloc
+    dq 0                        ; tp_repr
+    dq 0                        ; tp_str
+    dq 0                        ; tp_hash
+    dq 0                        ; tp_call
+    dq 0                        ; tp_getattr
+    dq 0                        ; tp_setattr
+    dq 0                        ; tp_richcompare
+    dq aa_iter_self             ; tp_iter
+    dq aa_iternext              ; tp_iternext
+    dq 0                        ; tp_init
+    dq 0                        ; tp_new
+    dq 0                        ; tp_as_number
+    dq 0                        ; tp_as_sequence
+    dq 0                        ; tp_as_mapping
+    dq 0                        ; tp_base
+    dq 0                        ; tp_dict
+    dq 0                        ; tp_mro
+    dq TYPE_FLAG_AWAITABLE      ; tp_flags
+    dq 0                        ; tp_bases
+    dq 0                        ; tp_traverse
+    dq 0                        ; tp_clear
+    dq 0                        ; tp_dictoffset
+    dq 0                        ; tp_tailslots
+    dq 0                        ; tp_as_buffer
+section .text

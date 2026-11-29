@@ -2830,18 +2830,30 @@ DEF_FUNC builtin_aiter_fn, AIT_FRAME
     test rdi, rdi
     jz .aiter_type_error
 
-    ; __aiter__, not __iter__: a list has a tp_iter and is not an async
-    ; iterable at all, so `aiter([])` answered its ordinary list_iterator.
+    ; Builtin async_generator uses tp_iter (no __aiter__ in tp_dict);
+    ; user async iterables define __aiter__ as a Python method.
+    extern async_gen_type
+    mov rax, [rdi + PyObject.ob_type]
+    lea rcx, [rel async_gen_type]
+    cmp rax, rcx
+    je .aiter_slot
+
     push rdi
     extern dunder_exists
-    mov rdi, [rdi + PyObject.ob_type]
+    mov rdi, rax
     CSTRING rsi, "__aiter__"
     call dunder_exists
     pop rdi
     test eax, eax
     jz .aiter_type_error
-    ; Call tp_iter
-    mov rax, [rdi + PyObject.ob_type]
+
+    extern dunder_call_1
+    CSTRING rsi, "__aiter__"
+    call dunder_call_1          ; err: 0 on failure propagates pending exc
+    leave
+    ret
+
+.aiter_slot:
     mov rax, [rax + PyTypeObject.tp_iter]
     test rax, rax
     jz .aiter_type_error
@@ -2912,41 +2924,55 @@ DEF_FUNC builtin_anext_fn, AN_FRAME
     mov qword [rbp - AN_DEFTAG], 0
 
 .an_call:
-    ; Call tp_iternext
+    ; Builtin async_generator uses tp_iternext (returns AsyncGenASend);
+    ; user async iterators define __anext__ as a Python method.
     mov rdi, [rbp - AN_ITER]
     mov rax, [rdi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_iternext]
-    test rax, rax
+    lea rcx, [rel async_gen_type]
+    cmp rax, rcx
+    je .an_call_slot
+
+    mov rdi, rax
+    CSTRING rsi, "__anext__"
+    call dunder_exists
+    test eax, eax
     jz .an_type_error
 
     mov rdi, [rbp - AN_ITER]
-    call rax                   ; returns (rax, edx)
-    V_UNPACK rax, rdx           ; tp_iternext returns a Value
-    test edx, edx
-    jnz .an_got_value
+    CSTRING rsi, "__anext__"
+    call dunder_call_1          ; err: 0 propagates pending exc
+    test rax, rax
+    jz .an_reraise
+    jmp .an_have_awaitable
 
-    ; Got NULL — check if we have a default
+.an_call_slot:
+    mov rax, [rax + PyTypeObject.tp_iternext]
+    test rax, rax
+    jz .an_type_error
+    call rax
+    test rax, rax
+    jz .an_reraise
+
+.an_have_awaitable:
+    ; 1 arg: return the awaitable directly.
+    ; 2 args: wrap in anext_awaitable(awaitable, default) so StopAsyncIteration
+    ;         raised when awaiting returns default.
     cmp qword [rbp - AN_NARGS], 2
-    jb .an_reraise
+    jb .an_ret_val
 
-    ; Clear the exception and return default
-    mov qword [gs:ThreadState.current_exception], 0
-    mov rax, [rbp - AN_DEFAULT]
-    mov edx, [rbp - AN_DEFTAG]
-    INCREF_VAL rax, rdx
+    mov rdi, rax
+    mov rsi, [rbp - AN_DEFAULT]
+    movzx edx, byte [rbp - AN_DEFTAG]
+    V_PACK rsi, rdx
+    extern anext_awaitable_new
+    call anext_awaitable_new
+.an_ret_val:
     leave
-    V_PACK rax, rdx             ; builtins return one Value
-    ret
-
-.an_got_value:
-    leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .an_reraise:
-    ; No default — let the exception propagate
+    xor eax, eax
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .an_type_error:

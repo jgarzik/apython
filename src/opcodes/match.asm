@@ -695,20 +695,104 @@ extern obj_decref
     DISPATCH
 
 .ci1_stopiter_error:
-    ; INTRINSIC_STOPITERATION_ERROR: convert StopIteration to RuntimeError
-    ; Only converts if exception IS StopIteration; otherwise re-raise as-is
+    ; INTRINSIC_STOPITERATION_ERROR: convert StopIteration (or StopAsyncIteration
+    ; in an async generator) to RuntimeError with __cause__ and __context__ set.
+    ; Otherwise re-raise the exception as-is.
     mov rax, [r13 - 8]            ; TOS payload (exception)
     test rax, rax
-    jz .ci1_si_convert
-    mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel exc_StopIteration_type]
-    cmp rcx, rdx
-    jne .ci1_si_reraise
-.ci1_si_convert:
-    ; Pop the exception, raise RuntimeError instead
+    jz .ci1_si_bare
+    ; Determine frame code flags (CO_COROUTINE / CO_ASYNC_GENERATOR)
+    mov r8, [r12 + PyFrame.code]
+    mov r8d, [r8 + PyCodeObject.co_flags]
+    test r8d, CO_ASYNC_GENERATOR
+    jnz .ci1_si_check_agen
+
+    ; Ordinary generator or coroutine: check isinstance(exc, StopIteration)
+    push r8
+    push rax
+    mov rdi, rax
+    lea rsi, [rel exc_StopIteration_type]
+    extern exc_isinstance
+    call exc_isinstance           ; err: static exc type cannot fail
+    mov ecx, eax
+    pop rax
+    pop r8
+    test ecx, ecx
+    jz .ci1_si_reraise
+    test r8d, CO_COROUTINE
+    jnz .ci1_si_msg_coro
+    CSTRING r9, "generator raised StopIteration"
+    jmp .ci1_si_wrap
+.ci1_si_msg_coro:
+    CSTRING r9, "coroutine raised StopIteration"
+    jmp .ci1_si_wrap
+
+.ci1_si_check_agen:
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    extern exc_StopAsyncIteration_type
+    lea rsi, [rel exc_StopAsyncIteration_type]
+    call exc_isinstance           ; err: static exc type cannot fail
+    mov ecx, eax
+    add rsp, 8
+    pop rax
+    test ecx, ecx
+    jnz .ci1_si_msg_agen_sai
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    lea rsi, [rel exc_StopIteration_type]
+    call exc_isinstance           ; err: static exc type cannot fail
+    mov ecx, eax
+    add rsp, 8
+    pop rax
+    test ecx, ecx
+    jz .ci1_si_reraise
+    CSTRING r9, "async generator raised StopIteration"
+    jmp .ci1_si_wrap
+.ci1_si_msg_agen_sai:
+    CSTRING r9, "async generator raised StopAsyncIteration"
+
+.ci1_si_wrap:
+    ; Pop orig exc from TOS (owned) and wrap in RuntimeError(r9) with __cause__
+    VPOP rdi                      ; orig exc (owned)
+    PUBLISH_SP
+    push rdi                      ; save orig exc
+    push r9                       ; save msg cstr (16-aligned: 2 pushes)
+    mov rdi, r9
+    extern str_from_cstr
+    call str_from_cstr
+    pop r9
+    push rax                      ; save msg str (owned)
+    lea rdi, [rel exc_RuntimeError_type]
+    mov rsi, rax
+    mov edx, TAG_PTR
+    extern exc_new
+    call exc_new                  ; rax = new RuntimeError (owned)
+    pop rdi                       ; msg str
+    push rax                      ; save RuntimeError (16-aligned with orig exc)
+    call obj_decref               ; release msg str
+    pop rax                       ; RuntimeError
+    pop r8                        ; orig exc (owned)
+    ; __cause__ = orig (takes ownership of r8 ref), __suppress_context__ = 1,
+    ; and __context__ = orig (exc_set_context INCREFs)
+    mov [rax + PyExceptionObject.exc_cause], r8
+    mov qword [rax + PyExceptionObject.exc_suppress], 1
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    mov rsi, r8
+    extern exc_set_context
+    call exc_set_context
+    add rsp, 8
+    pop rdi                       ; RuntimeError (owned)
+    extern raise_exception_obj
+    jmp raise_exception_obj
+
+.ci1_si_bare:
     VPOP rdi
-    DECREF_V rdi, rsi
-    PUBLISH_SP  ; update — popped and DECREF'd
+    PUBLISH_SP
     RAISE exc_RuntimeError_type, "generator raised StopIteration"
 .ci1_si_reraise:
     ; Not StopIteration — pop from TOS, set as current_exception, re-raise

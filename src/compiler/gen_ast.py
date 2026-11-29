@@ -92,6 +92,7 @@ w("")
 w('    __module__ = "ast"')
 w("")
 w("    _fields = ()")
+w("    __match_args__ = ()")
 w("    _attributes = ()")
 w("")
 w("    def __init__(self, *args, **kwargs):")
@@ -123,6 +124,7 @@ for cls in classes:
     body = ['    __module__ = "ast"']
     if cls._fields != base._fields:
         body.append("    _fields = %r" % (cls._fields,))
+        body.append("    __match_args__ = _fields")
     attrs = getattr(cls, "_attributes", ())
     if attrs != getattr(base, "_attributes", ()):
         body.append("    _attributes = %r" % (attrs,))
