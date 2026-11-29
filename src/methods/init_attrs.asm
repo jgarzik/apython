@@ -401,6 +401,22 @@ builtin_attr_names:
     dq an_b_name, an_b_qualname, an_b_module, an_b_self
 BUILTIN_ATTR_COUNT equ ($ - builtin_attr_names) / 8
 
+; --- GenericAlias and UnionType attributes ---
+an_ga_origin:     db "__origin__", 0
+an_ga_args:       db "__args__", 0
+an_ga_params:     db "__parameters__", 0
+an_ga_unpacked:   db "__unpacked__", 0
+
+align 8
+ga_attr_names:
+    dq an_ga_origin, an_ga_args, an_ga_params, an_ga_unpacked
+GA_ATTR_COUNT equ ($ - ga_attr_names) / 8
+
+align 8
+union_attr_names:
+    dq an_ga_args, an_ga_params
+UNION_ATTR_COUNT equ ($ - union_attr_names) / 8
+
 ATTR_ROW_TYPE    equ 0
 ATTR_ROW_GETATTR equ 8
 ATTR_ROW_NAMES   equ 16
@@ -424,4 +440,6 @@ attr_type_table:
     ATTR_ROW builtin_func_type,      builtin_func_getattr, builtin_attr_names, BUILTIN_ATTR_COUNT
     ATTR_ROW method_descriptor_type, builtin_func_getattr, builtin_attr_names, BUILTIN_ATTR_COUNT
     ATTR_ROW wrapper_descriptor_type, builtin_func_getattr, builtin_attr_names, BUILTIN_ATTR_COUNT
+    ATTR_ROW generic_alias_type,     generic_alias_getattr, ga_attr_names,    GA_ATTR_COUNT
+    ATTR_ROW union_type,             union_getattr,         union_attr_names, UNION_ATTR_COUNT
 ATTR_TYPE_COUNT equ ($ - attr_type_table) / ATTR_ROW_SIZE

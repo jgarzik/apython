@@ -1076,10 +1076,11 @@ DEF_FUNC methods_init
     extern generic_alias_dunder_or, generic_alias_dunder_ror
     ADD_FN ga_n_or, generic_alias_dunder_or
     ADD_FN ga_n_ror, generic_alias_dunder_ror
-    extern generic_alias_dunder_reduce, generic_alias_dunder_getitem, generic_alias_dunder_dir
+    extern generic_alias_dunder_reduce, generic_alias_dunder_getitem, generic_alias_dunder_dir, generic_alias_dunder_iter
     ADD_FN ga_n_reduce, generic_alias_dunder_reduce
     ADD_FN ga_n_getitem, generic_alias_dunder_getitem
     ADD_FN ga_n_dir, generic_alias_dunder_dir
+    ADD_FN ga_n_iter, generic_alias_dunder_iter
     extern generic_alias_type
     lea rax, [rel generic_alias_type]
     mov [rax + PyTypeObject.tp_dict], rbx
@@ -2943,6 +2944,7 @@ ga_n_mro_entries:   db "__mro_entries__", 0
 ga_n_reduce:        db "__reduce__", 0
 ga_n_getitem:       db "__getitem__", 0
 ga_n_dir:           db "__dir__", 0
+ga_n_iter:          db "__iter__", 0
 ga_n_instancecheck: db "__instancecheck__", 0
 ga_n_subclasscheck: db "__subclasscheck__", 0
 ga_n_or:          db "__or__", 0

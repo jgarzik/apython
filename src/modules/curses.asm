@@ -600,6 +600,10 @@ DEF_FUNC_LOCAL curses_update_lines_cols_impl, CULC_FRAME
     jz .done
     V_TEST_PTR rax, rcx
     ja .drop_mod
+    extern module_type
+    lea rcx, [rel module_type]
+    cmp [rax + PyObject.ob_type], rcx
+    jne .drop_mod
     mov rdi, [rax + PyModuleObject.mod_dict]
     test rdi, rdi
     jz .drop_mod

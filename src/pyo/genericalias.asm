@@ -349,6 +349,22 @@ DEF_FUNC_LOCAL ga_iter_iternext, 8
 END_FUNC ga_iter_iternext
 
 ;; ============================================================================
+;; generic_alias_dunder_iter(rdi = args, rsi = nargs) -> _generic_alias_iterator
+;; ============================================================================
+global generic_alias_dunder_iter
+DEF_FUNC generic_alias_dunder_iter
+    NO_KEYWORDS_RET "__iter__() takes no keyword arguments", .fail
+    mov rdi, [rdi]
+    call generic_alias_iter
+    leave
+    ret
+.fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC generic_alias_dunder_iter
+
+;; ============================================================================
 ;; ga_iter_dunder_iter(rdi = args, rsi = nargs) -> self
 ;; ============================================================================
 global ga_iter_dunder_iter
@@ -2484,6 +2500,7 @@ END_FUNC gap_already
 ;;   -> rax = new length
 ;; The display form used inside a generic alias or a union: a type shows as
 ;; its unqualified name, Ellipsis as "...", anything else as its repr.
+GEN_HAD_MOD equ 8
 DEF_FUNC ga_emit_name, 8            ; 3 pushes, so rsp is 16-aligned
     push rbx
     push r12
@@ -2540,25 +2557,39 @@ DEF_FUNC ga_emit_name, 8            ; 3 pushes, so rsp is 16-aligned
     ; CPython qualifies a class with its module here as it does in a repr:
     ; `__main__.C | None`, and `int | None` for anything in builtins.  The
     ; module comes from the type's dict, and the name is what follows the
-    ; last dot of tp_name -- a builtin whose tp_name already carries its
-    ; module would otherwise be printed with it twice.
+    ; last dot of tp_name ONLY when a module came from tp_dict -- a static C
+    ; type like `re.Match` has no `__module__` in tp_dict and already carries
+    ; its module in tp_name.
+    mov qword [rbp - GEN_HAD_MOD], 0 ; 1 once __module__ was found in tp_dict
     mov rdi, [r12 + PyTypeObject.tp_dict]
     test rdi, rdi
     jz .gen_no_module
     push rdi
+    sub rsp, 8
     CSTRING rdi, "__module__"
     extern str_from_cstr
     call str_from_cstr
+    add rsp, 8
     pop rdi
     test rax, rax
     jz .gen_no_module
+    push rax                        ; save owned "__module__" key
+    sub rsp, 8
     mov rsi, rax
     extern dict_get_mro
-    call dict_get_mro                   ; err: checked via test rax, rax below
+    call dict_get_mro               ; err: checked via test rax, rax below
+    mov rcx, rax
+    add rsp, 8
+    pop rdi                         ; release owned "__module__" key
+    push rcx
+    sub rsp, 8
+    call obj_decref
+    add rsp, 8
+    pop rax
     test rax, rax
     jz .gen_no_module
     V_TEST_PTR rax, rcx
-    ja .gen_no_module
+    ja .gen_mod_drop_val
     push rax                        ; save owned __module__ ref (+8; sub 8 below)
     sub rsp, 8
     mov rcx, [rax + PyObject.ob_type]
@@ -2568,6 +2599,7 @@ DEF_FUNC ga_emit_name, 8            ; 3 pushes, so rsp is 16-aligned
     mov rcx, [rax + PyStrObject.ob_size]
     test rcx, rcx
     jz .gen_mod_drop_no
+    mov qword [rbp - GEN_HAD_MOD], 1
     lea rdi, [rax + PyStrObject.data]
     cmp rcx, 8
     jne .gen_copy_module
@@ -2601,10 +2633,14 @@ DEF_FUNC ga_emit_name, 8            ; 3 pushes, so rsp is 16-aligned
     add rsp, 8
     pop rdi
     call obj_decref
+    jmp .gen_no_module
+.gen_mod_drop_val:
+    DECREF_V rax, rcx
 
 .gen_no_module:
     ; Prefer __qualname__ (e.g. BaseTest.test_repr.<locals>.MyList) for
-    ; Python heaptypes, falling back to tp_name after the last dot.
+    ; Python heaptypes, falling back to tp_name (after the last dot only when
+    ; __module__ was already read from tp_dict).
     test qword [r12 + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
     jz .gen_use_tp_name
     mov rdi, r12
@@ -2642,6 +2678,8 @@ DEF_FUNC ga_emit_name, 8            ; 3 pushes, so rsp is 16-aligned
     call obj_decref
 .gen_use_tp_name:
     mov rsi, [r12 + PyTypeObject.tp_name]
+    cmp qword [rbp - GEN_HAD_MOD], 0
+    je .gen_name_copy
     mov rdi, rsi
     xor ecx, ecx
 .gen_last_dot:

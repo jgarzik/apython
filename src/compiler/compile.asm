@@ -2019,15 +2019,15 @@ DEF_FUNC code_from_path, CP_FRAME
 .skip_first_loop:
     cmp rcx, rsi
     jae .skip_first_done
-    mov al, [rdi + rcx]
-    cmp al, 10
+    mov r8b, [rdi + rcx]
+    cmp r8b, 10
     je .skip_first_done
     mov byte [rdi + rcx], ' '
     inc rcx
     jmp .skip_first_loop
 .skip_first_done:
 .no_skip_line:
-    mov rdx, rax
+    mov rdx, [rbp - CP_FILE]
     mov ecx, CMODE_EXEC
     call compile_source
     mov rbx, rax

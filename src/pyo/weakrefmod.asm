@@ -1065,8 +1065,6 @@ extern et_element_type
     dq et_element_type
 extern generic_alias_type
     dq generic_alias_type
-extern union_type
-    dq union_type
     dq task_type
     dq 0
 
