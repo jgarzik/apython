@@ -37,6 +37,8 @@ extern bisect_module_create
 extern bz2_module_create
 extern crypt_module_create
 extern ctypes_module_create
+extern curses_module_create
+extern curses_panel_module_create
 extern dbm_module_create
 extern elementtree_module_create
 extern functools_module_create
@@ -89,6 +91,8 @@ bm_n_bisect:   db "_bisect", 0
 bm_n_bz2core: db "_bz2core", 0
 bm_n_crypt:   db "_crypt", 0
 bm_n_ctypescore: db "_ctypescore", 0
+bm_n_curses:  db "_curses", 0
+bm_n_curses_panel: db "_curses_panel", 0
 bm_n_dbm:      db "_dbm", 0
 bm_n_elementtree: db "_elementtree", 0
 bm_n_functools: db "_functools", 0
@@ -131,6 +135,8 @@ builtin_module_table:
     dq bm_n_bz2core, bz2_module_create
     dq bm_n_crypt,    crypt_module_create
     dq bm_n_ctypescore, ctypes_module_create
+    dq bm_n_curses,   curses_module_create
+    dq bm_n_curses_panel, curses_panel_module_create
     dq bm_n_dbm,      dbm_module_create
     dq bm_n_elementtree, elementtree_module_create
     dq bm_n_functools, functools_module_create
