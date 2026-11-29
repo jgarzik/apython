@@ -8,12 +8,12 @@ pass test_asyncio 2574
 pass test_concurrent_futures 247
 pass test_ctypes 518
 pass test_dataclasses 231
-pass test_doctest 63
+pass test_doctest 65
 pass test_email 1674
 pass test_future_stmt 22
 pass test_import 93
 pass test_importlib 1226
-pass test_inspect 271
+pass test_inspect 272
 pass test_json 179
 pass test_lib2to3 670
 pass test_module 26
@@ -29,5 +29,5 @@ pass test_tools 38
 pass test_ttk 0
 pass test_unittest 1034
 pass test_warnings 130
-pass test_zipfile 296
+pass test_zipfile 330
 pass test_zoneinfo 180

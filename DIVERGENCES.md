@@ -156,19 +156,17 @@ would have been extra code to reproduce a regression.
 `tests/test_settrace.py` compares every other event against CPython and
 deliberately filters `'opcode'` out of the one case that asks for it.
 
-## Buffer protocol limitations (shape, half-float, PyBUF_SIMPLE)
+## Buffer protocol limitations (shape, PyBUF_SIMPLE)
 
 `PyTypeObject.tp_as_buffer` (`BUF_GETINFO` / `BUF_ACQUIRE` / `BUF_RELEASE`)
 exports pointer, byte length, item format, item size, writability, and active
 export counts (so resizing a `bytearray` or `array` under a live view raises
-`BufferError` as in CPython).  Three parts of CPython's `Py_buffer` model remain
+`BufferError` as in CPython).  Two parts of CPython's `Py_buffer` model remain
 absent:
 
 - **A shaped / multi-dimensional cast.**  `cast(fmt, shape)` ignores the shape,
   so `ndim` is always 1 and `shape` a 1-tuple.  What is missing is `ndim`,
   `shape`, `strides`, a nested `tolist()` and tuple indexing.
-- **`e`, the half-float.**  The one native format code `cast()` refuses and
-  CPython accepts.  Its decode is a bit layout rather than a load.
 - **Request flags (`PyBUF_SIMPLE`).**  Because the slot does not model request
   flags, `array.frombytes` names the three types CPython accepts in practice
   (`bytes`, `bytearray`, `memoryview`) rather than asking the exporter for

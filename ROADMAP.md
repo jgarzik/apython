@@ -116,21 +116,16 @@ on what is missing, so none of this shows in the headline.
 
 - **`co_lnotab`, `_varname_from_oparg`, `code.replace()`** for the three name
   tuples.
-- **The optimiser.** No constant folding (`2 * 3` stays two constants),
-  `compile(..., optimize=)` override, and comprehensions are not inlined
-  (PEP 709; `super()` inside one is a NameError).  `test_peepholer` asserts
-  constant folding and comprehension inlining.
+- **The optimiser.** No constant folding (`2 * 3` stays two constants), and
+  comprehensions are not inlined (PEP 709; `super()` inside one is a
+  NameError).  `test_peepholer` asserts constant folding and comprehension
+  inlining.
 - **`ast`.** `feature_version` and type comments are accepted and ignored
   (`test_type_comments` 10); `compile()` of source with a NUL byte has the
   wrong message.
-- **Tracing.** `frame.f_lineno` cannot be assigned, so `pdb`'s `jump` and
-  `JumpTestCase` fail (61 errors, two of which loop until memory runs out);
-  trace events differ on 176 `test_sys_settrace` assertions; `test_pdb` 41,
-  `test_bdb` 5, `test_cprofile` 10.  Assigning `f_lineno` is
-  CPython's `frame_setlineno`: `marklines`, then `mark_stacks`, an abstract
-  interpretation of the block stack to a fixpoint.
-- **`sys.monitoring`** (PEP 669) is absent; `sys.audit` hooks never fire
-  (`test_audit` 20).
+- **Tracing.** Remaining trace event edge cases in `test_sys_settrace`,
+  `test_pdb`, `test_bdb`, and `test_cprofile`.
+- **`sys.monitoring`** (PEP 669) is absent.
 - **`tokenize`**: 26 failures, mostly errors that should be `TokenError`.
 
 ### Phase 5 -- Remaining typing edge cases
@@ -143,12 +138,10 @@ on what is missing, so none of this shows in the headline.
 - **Interactive mode.** Incomplete-input compilation and continuation,
   `PYTHONSTARTUP`, and `readline`.
   See `test_repl`, `test_code_module`, and `test_readline`.
-- **Remaining flags/env vars:** `-b`/`-bb` (`BytesWarning` emission),
-  `-X faulthandler`, `-X tracemalloc`, `PYTHONVERBOSE`, `PYTHONBREAKPOINT`,
-  `PYTHONFAULTHANDLER`, `PYTHONTRACEMALLOC`.
-- **`sys`.** `stdlib_module_names`, `monitoring`, `getdlopenflags`,
-  `_current_exceptions`; `sys.hash_info.algorithm` and the hash values for
-  str and tuple differ (`test_hash`, `test_tuple`).
+- **Remaining flags/env vars:** `-X faulthandler`, `-X tracemalloc`,
+  `PYTHONVERBOSE`, `PYTHONFAULTHANDLER`, `PYTHONTRACEMALLOC`.
+- **`sys`.** `monitoring`, `getdlopenflags`; `sys.hash_info.algorithm` and the
+  hash values for str and tuple differ (`test_hash`, `test_tuple`).
 - Remaining yield: `test_cmd_line`, `test_cmd_line_script`, `test_runpy`,
   `test_source_encoding` 15, `test_site`.
 
@@ -162,18 +155,16 @@ on what is missing, so none of this shows in the headline.
   `test_global`, `test_string_literals`, `test_eof`, `test_future_stmt` 9.
   f-string field errors have two messages where CPython has a dozen, reported
   at the token rather than in the field (`test_fstring`).
-- **Object model.** `obj.__class__ = int` is accepted; a dict subclass used as
-  `exec()` locals does not have `__getitem__` consulted; exceptions and
-  `__notes__`; `RecursionError` in `isinstance` chains; `test_descr` 53,
-  `test_builtin` 62, `test_class`, `test_super` 13, `test_property` 12,
-  `test_weakref` 29, `test_gc` 25, `test_finalization` 10.
+- **Object model.** A dict subclass used as `exec()` locals does not have
+  `__getitem__` consulted; exceptions and `__notes__`; `RecursionError` in
+  `isinstance` chains; remaining gaps in `test_descr`, `test_builtin`,
+  `test_class`, `test_super`, `test_property`, `test_weakref`, `test_gc`,
+  `test_finalization`.
 - **Tracebacks.** `test_traceback` 50 failing, 122 more behind `cpython_only`.
-- **Buffer protocol.** No shaped / multi-dimensional `cast` (`ndim > 1`) or
-  `'e'` half-float; `bytes`, `bytearray`, `memoryview`, `array` lack
-  `__buffer__` / `__release_buffer__`; `PickleBuffer` is not accepted by
-  `memoryview`.
-  `test_memoryview` 11, `test_buffer` 13, `test_picklebuffer`, out-of-band
-  pickle (~90 failing subtests).
+- **Buffer protocol.** No shaped / multi-dimensional `cast` (`ndim > 1`,
+  `shape`/`strides`, nested `tolist()`, tuple indexing); remaining gaps in
+  `test_memoryview`, `test_buffer`, `test_picklebuffer`, and out-of-band
+  pickle.
 - **Arithmetic.** `2**(2**70)` answers 1; `bytearray.extend(5)` is accepted.
 
 ### Phase 8 -- The long tail
@@ -181,21 +172,19 @@ on what is missing, so none of this shows in the headline.
 Everything left is a module a handful of tests short.  266 file modules have a
 gap; 156 of them are within ten tests and sum to about 580.  The larger ones:
 
-`test_re` 52, `test_pickle` 58 and `test_pickletools` 16 (classes found by
-qualified name, `map`/`zip` pickling), `test_codecs` 34 and
+`test_re` 52, `test_pickle` and `test_pickletools` 16, `test_codecs` 34 and
 `test_codeccallbacks` 17 (error-handler edge cases), `test_bytes` 36,
 `test_datetime` 30 (`_datetime` reprs), `test_csv` 26 (`Reader`/`Writer`
-types), `test_unicode` 24, `test_marshal` 29, `test_sys` 46, `test_zlib` 21,
+types), `test_unicode` 24, `test_marshal` 29, `test_sys` 42, `test_zlib` 21,
 `test_memoryio` 24, `test_time` 24, `test_file` 16,
 `test_binascii` 16, `test_deque` 15, `test_exception_group` 14,
 `test_threading` 22, `test_math` 16 (`gamma`, `lgamma`, n-ary `hypot` round
 differently), `test_iter` 13, `test_dict` 26, `test_range` 13, `test_set` 12,
-`test_enum` 12, `test_httpservers` 12, `test_struct` 15 (`e`, the half
-float), `test_float` 11, `test_complex` 9.
+`test_enum` 12, `test_httpservers` 12, `test_float` 11, `test_complex` 9.
 
 And in the packages: `test_importlib` 138 (`__import__` with a relative name
-"is not supported"; specs that are `None`), `test_email` 61, `test_zipfile` 39
-(`resolve_dir`), `test_import` 36, `test_unittest` 29, `test_warnings` 25,
+"is not supported"; specs that are `None`), `test_email` 61,
+`test_import` 36, `test_unittest` 29, `test_warnings` 25,
 `test_dataclasses` 15, `test_zoneinfo` 13, `test_module` 13, `test_ctypes` 20.
 
 Work these by clustering failure messages across modules rather than module
