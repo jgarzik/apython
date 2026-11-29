@@ -35,6 +35,7 @@ extern mmap_module_create
 extern multiprocessing_module_create
 extern bz2_module_create
 extern ctypes_module_create
+extern dbm_module_create
 extern gdbm_module_create
 extern lzma_module_create
 extern unicodedata_module_create
@@ -72,6 +73,7 @@ bm_n_mmapcore: db "_mmapcore", 0
 bm_n_multiprocessing: db "_multiprocessing", 0
 bm_n_bz2core: db "_bz2core", 0
 bm_n_ctypescore: db "_ctypescore", 0
+bm_n_dbm:      db "_dbm", 0
 bm_n_gdbm:     db "_gdbm", 0
 bm_n_lzmacore: db "_lzmacore", 0
 bm_n_unicodedata: db "unicodedata", 0
@@ -99,6 +101,7 @@ builtin_module_table:
     dq bm_n_mmapcore, mmap_module_create
     dq bm_n_bz2core, bz2_module_create
     dq bm_n_ctypescore, ctypes_module_create
+    dq bm_n_dbm,      dbm_module_create
     dq bm_n_gdbm,     gdbm_module_create
     dq bm_n_lzmacore, lzma_module_create
     dq bm_n_multiprocessing, multiprocessing_module_create
