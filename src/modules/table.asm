@@ -36,6 +36,7 @@ extern multiprocessing_module_create
 extern bz2_module_create
 extern ctypes_module_create
 extern dbm_module_create
+extern functools_module_create
 extern gdbm_module_create
 extern locale_module_create
 extern lzma_module_create
@@ -76,6 +77,7 @@ bm_n_multiprocessing: db "_multiprocessing", 0
 bm_n_bz2core: db "_bz2core", 0
 bm_n_ctypescore: db "_ctypescore", 0
 bm_n_dbm:      db "_dbm", 0
+bm_n_functools: db "_functools", 0
 bm_n_gdbm:     db "_gdbm", 0
 bm_n_locale:   db "_locale", 0
 bm_n_lzmacore: db "_lzmacore", 0
@@ -106,6 +108,7 @@ builtin_module_table:
     dq bm_n_bz2core, bz2_module_create
     dq bm_n_ctypescore, ctypes_module_create
     dq bm_n_dbm,      dbm_module_create
+    dq bm_n_functools, functools_module_create
     dq bm_n_gdbm,     gdbm_module_create
     dq bm_n_locale,   locale_module_create
     dq bm_n_lzmacore, lzma_module_create
