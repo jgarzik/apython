@@ -6,9 +6,9 @@ difference is, why the tree is the way it is, and what changing it would cost.
 **None of these is a ruling.**  Each is a description of a choice made at the
 time, kept so that revisiting it starts from the reasoning rather than from
 scratch.  `ROADMAP.md` is what decides the order of work, and several entries
-here are scheduled there because CPython's test suite asks about them: the
-bound-builtin callable type, `faulthandler`, the buffer slot, the
-standard streams, the REPL, `sys.monitoring`, and the comprehension frame.
+here are scheduled there because CPython's test suite asks about them:
+`faulthandler`, the buffer slot, the REPL, `sys.monitoring`, and the
+comprehension frame.
 An entry leaves this file in the commit that closes it.
 
 ## Object layout and introspection
@@ -77,17 +77,6 @@ An entry leaves this file in the commit that closes it.
   body and releases it.  Correct, and cheap for a scratch buffer, but it is
   an allocation per call -- worth threading a (pointer, length) pair through
   the bodies if bytearray ever becomes hot.
-
-- **Bound builtins use `method` where CPython has `builtin_function_or_method`
-  and `method-wrapper`.**  `builtin_function_or_method`, `method_descriptor`,
-  and `wrapper_descriptor` are distinct types here (so `type(len)`,
-  `type(list.append)`, and `type(int.__add__)` match CPython), but binding a
-  builtin or classmethod still produces an ordinary `method` object:
-  `type(int.from_bytes)` and `type("".upper)` are `method` rather than
-  `builtin_function_or_method`, and `type((1).__add__)` is `method` rather
-  than `method-wrapper`.  Everything that asks *what* a descriptor is --
-  `hasattr(f, '__get__')`, `__set__`, the repr -- gets CPython's answer; only
-  the bound type's name differs.
 
 - **A dict does not share its key table, so `gc.get_referents` reports its
   keys.**  CPython gives a dict whose keys are all strings a shared key table
@@ -184,34 +173,6 @@ absent:
   flags, `array.frombytes` names the three types CPython accepts in practice
   (`bytes`, `bytearray`, `memoryview`) rather than asking the exporter for
   `PyBUF_SIMPLE`.
-
-## `sys.stdout.buffer` is a FileIO beside the text half, not underneath it
-
-`sys.stdout` is the assembly file object, which writes to its descriptor
-directly and keeps its own 8 KB buffer; CPython's is a `TextIOWrapper` sitting
-ON a `BufferedWriter`, and `sys.stdout.buffer` IS that writer.  Here the binary
-half is an `_io.FileIO` over the same descriptor, built the first time it is
-asked for and kept.
-
-It is built lazily because building it eagerly means importing `_io` before
-anything runs, and that is **1.1 ms to 2.9 ms on every invocation** of the
-interpreter -- measured, not estimated.  Only a program that asks for the
-binary half pays for it.
-
-Two consequences.  `type(sys.stdout.buffer).__name__` is `FileIO` rather than
-`BufferedWriter`.  And because the two halves reach one descriptor
-independently rather than one sitting on the other, handing out the binary half
-turns the text half's buffering OFF -- which keeps
-
-    print("one"); sys.stdout.buffer.write(b"two\n"); print("three")
-
-in program order, where CPython, whose buffered text is flushed last, emits
-`two` first.  Giving up the buffering is the cheaper of the two wrongs: a
-program that mixes the halves is asking about order, and one that does not
-never reaches the rule.
-
-Making `sys.stdout` a real `TextIOWrapper` over a real `BufferedWriter` closes
-all of it, and costs the start-up above.
 
 ## Test oracles
 
@@ -315,25 +276,6 @@ succeed too, so the nine names CPython publishes are forwarded through PEP
 test harness: every name in them answers a true fact about this interpreter
 or raises NotImplementedError, and nothing pretends to exercise a C API that
 is not here.
-
-## A builtin method bound to an instance is a `method`
-
-`"x".upper` is a `builtin_function_or_method` in CPython and a `method` here.
-Both are callable, both carry `__self__`, both repr as
-`<built-in method upper of str object at 0x...>`, and both answer the same
-`__name__` and `__qualname__`; what differs is `type()`.
-
-CPython binds a builtin by making a copy of the descriptor with its receiver
-stored inside it, which is why the type does not change.  Here the ordinary
-bound-method object does the work, which is one object type instead of two
-and one calling convention instead of two -- `method_call` prepends `im_self`
-and dispatches through `im_func`'s `tp_call`, exactly as it does for a Python
-function.
-
-Changing it means a `func_self` field on `PyBuiltinObject`, a bound/unbound
-distinction in `builtin_func_call`, and a second repr; the gain is the name
-`type()` prints.  This is the same choice recorded above about having one
-builtin callable type where CPython has four.
 
 ## A comprehension keeps a frame of its own
 

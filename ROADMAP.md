@@ -100,65 +100,27 @@ on what is missing, so none of this shows in the headline.
 - **Sockets (niche Linux families), ~15.** `AF_CAN` (ISO-TP / J1939),
   `AF_ALG` (kernel crypto API / `sendmsg_afalg`), and `AF_QIPCRTR` sockaddr
   packing.
-- **`posix`, ~245.** The whole `*at` family and `dir_fd=` (`supports_dir_fd`
-  is empty, so `os.fwalk` is absent: 30); `posix_spawn` / `posix_spawnp` (43);
-  `openpty`, `forkpty`, `login_tty` (21, plus `pty`); `system`, `mkfifo`,
-  `mknod`, `getrandom`, `wait3`/`wait4`/`waitid`, `readv`/`writev`/
-  `preadv`/`pwritev`, `splice`, `copy_file_range`, `eventfd`,
-  `memfd_create`, the xattr calls, the remaining scheduler calls
-  (`sched_setaffinity`, `sched_yield`, `sched_getscheduler`/`setscheduler`,
-  `sched_getparam`/`setparam`, `sched_get_priority_*`, `sched_rr_get_interval`),
-  `setgroups`/`initgroups`/`setres*id`, `confstr`, `chroot`, `fchown`.
-  131 names in all.
-- **`signal`, ~30.** `pthread_sigmask`, `pthread_kill`, `sigwait`,
-  `sigwaitinfo`, `sigtimedwait`, `sigpending`, `SIGRTMIN`/`SIGRTMAX`.
-- **`subprocess`.** `umask=`, `user=`, `group=`, `extra_groups=`,
-  `process_group=` raise NotImplementedError though the syscalls now exist.
+- **`posix` remaining edge calls.** `getpriority`/`setpriority`, `unshare`,
+  `tcsetpgrp`, and `execve(fd)` support.
 - **`select`, `time`, `mmap`.** A handful of constants each; `clock_settime`.
 - **`faulthandler`, 33.** Reports nothing for a real fault.  Needs a handler
   that walks the frame chain from signal context with raw `write(2)`.
 
-### Phase 3 -- Builtin callables and what introspection sees
+### Phase 3 -- Remaining introspection & Argument Clinic
 
-One model change with a wide reach: `inspect`, `pydoc`, `doctest`, `pickle`,
-`unittest.mock` and Argument Clinic's tests all ask builtins what they are.
-
-- **Bound-builtin callable types.** `type("".upper)` and `type((1).__add__)`
-  are `method` here where CPython returns `builtin_function_or_method` and
-  `method-wrapper` (`types.MethodWrapperType`).  `types.MethodDescriptorType`,
-  `WrapperDescriptorType`, and `BuiltinMethodType` also lack `__objclass__`,
-  `__self__`, `__get__`, `__name__` in their own `dir()`.
-- **`__text_signature__` and `__doc__`.** No builtin has either:
-  `inspect.signature(len)` raises, `help()` has nothing to show, `type` has no
-  `__text_signature__`.  The source for both is CPython's clinic output.
-- **A Python stand-in for a C function binds as a method.** `io.open` stored
-  as a class attribute becomes a bound method; CPython's does not.  That is
-  ~100 `test_io` failures, and the same trap waits in every `lib/` module.
-- **Slot-only attributes are invisible to `dir()` and `hasattr` on the type.**
-  `re.Match.group`, `os.stat_result.st_size`, `SyntaxError.lineno`,
-  `types.TracebackType.tb_frame`, `types.CodeType.co_lines`,
-  `types.MethodType.__func__` and several hundred more exist on instances and
-  are absent from the type's dict.  The structseq types miss `n_fields`,
-  `__match_args__` and the tuple protocol in `dir()`.
-- **Function objects** lack `__builtins__` and `__type_params__`; `type` lacks
-  `__annotations__`, `__abstractmethods__`.
-- Yield: `test_inspect` 61, `test_doctest` 67, `test_pydoc` 31, `test_io` 89,
-  `test_clinic` 50, plus shares of `test_pickle`, `test_functools`,
-  `test_descr`, `test_funcattrs`, `test_structseq`.
+- Remaining `test_inspect`, `test_pydoc`, `test_clinic`, and `test_funcattrs`
+  edge cases beyond builtin callable types, `__text_signature__`/`__doc__`,
+  structseq descriptors, and slot-only attributes.
 
 ### Phase 4 -- Code objects, the compiler's public face, tracing
 
-- **Code-object parity.** `test_dis` still fails at import because a fixture
-  finds an integer where CPython's constants tuple contains a nested code
-  object.
 - **`co_lnotab`, `_varname_from_oparg`, `code.replace()`** for the three name
   tuples.
 - **The optimiser.** No constant folding (`2 * 3` stays two constants),
-  `-O`/`-OO`/`optimize=` do nothing (`assert` still runs, `__debug__` is True,
-  docstrings stay), comprehensions are not inlined (PEP 709; `super()` inside
-  one is a NameError).  `test_peepholer` asserts all three.
-- **`ast`.** Node classes have no `__match_args__` (39 in `test_ast`);
-  `feature_version` and type comments are accepted and ignored
+  `compile(..., optimize=)` override, and comprehensions are not inlined
+  (PEP 709; `super()` inside one is a NameError).  `test_peepholer` asserts
+  constant folding and comprehension inlining.
+- **`ast`.** `feature_version` and type comments are accepted and ignored
   (`test_type_comments` 10); `compile()` of source with a NUL byte has the
   wrong message.
 - **Tracing.** `frame.f_lineno` cannot be assigned, so `pdb`'s `jump` and
@@ -179,34 +141,19 @@ One model change with a wide reach: `inspect`, `pydoc`, `doctest`, `pickle`,
 ### Phase 6 -- The command line and start-up
 
 - **Interactive mode.** Incomplete-input compilation and continuation,
-  `PYTHONINSPECT`, `PYTHONSTARTUP`, and `readline`.
+  `PYTHONSTARTUP`, and `readline`.
   See `test_repl`, `test_code_module`, and `test_readline`.
-- **Flags accepted and ignored:** `-O`, `-OO`, `-bb` (no BytesWarning), `-R`,
-  `-X utf8`, `-X dev`, `-X faulthandler`, `-X tracemalloc`,
-  `-X int_max_str_digits`, `-X pycache_prefix`, `-X warn_default_encoding`;
-  and the environment forms `PYTHONOPTIMIZE`, `PYTHONHASHSEED`,
-  `PYTHONIOENCODING`, `PYTHONUTF8`, `PYTHONVERBOSE`, `PYTHONDEVMODE`,
-  `PYTHONPYCACHEPREFIX`, `PYTHONBREAKPOINT`, `PYTHONINTMAXSTRDIGITS`,
+- **Remaining flags/env vars:** `-b`/`-bb` (`BytesWarning` emission),
+  `-X faulthandler`, `-X tracemalloc`, `PYTHONVERBOSE`, `PYTHONBREAKPOINT`,
   `PYTHONFAULTHANDLER`, `PYTHONTRACEMALLOC`.
-- **Script on stdin with no `-`.** Running a piped script without `-` still
-  needs stdin dispatch parity.
-- **Standard streams.** `sys.stdout` has no `reconfigure` (48 failures in
-  `test_regrtest`), its `.buffer` is a `FileIO`, its repr is `<stdout>`.  Make
-  the three streams real `TextIOWrapper`s over `BufferedWriter`s; the cost was
-  measured at 1-3 ms of start-up and needs paying down, not avoiding.
 - **`sys`.** `stdlib_module_names`, `monitoring`, `getdlopenflags`,
   `_current_exceptions`; `sys.hash_info.algorithm` and the hash values for
   str and tuple differ (`test_hash`, `test_tuple`).
-- Yield: `test_tools` 34, `test_cmd_line` 30, `test_cmd_line_script` 47,
-  `test_regrtest` 56, `test_runpy`, `test_utf8_mode`, `test_source_encoding`
-  15, `test_subprocess` 20, `test_site`.
+- Remaining yield: `test_cmd_line`, `test_cmd_line_script`, `test_runpy`,
+  `test_source_encoding` 15, `test_site`.
 
 ### Phase 7 -- Language semantics and diagnostics
 
-- **Generators and coroutines.** `send(non-None)` to a fresh generator is
-  accepted; a finished coroutine can be awaited again; PEP 479 is not applied
-  (a `StopIteration` escaping a generator stays one).  `test_asyncgen` 29,
-  `test_coroutines` 25, `test_generators` 10.
 - **Finalisation warnings.** No `ResourceWarning` for an unclosed file or
   socket (`test_io`, `test_fileio`, `test_socket`, `test_logging`).
 - **Errors the compiler does not raise.** `test_except_star` 33,
@@ -318,8 +265,7 @@ rows are owed.  Ratios are apython speed over CPython's.
 ## Divergences to revisit
 
 `DIVERGENCES.md` entries that this audit found costing tests are scheduled
-above: the bound-builtin `method` callable type (Phase 3), `faulthandler`
-(Phase 2), the narrow buffer slot (Phase 7), the standard streams and the REPL
+above: `faulthandler` (Phase 2), the narrow buffer slot (Phase 7), the REPL
 (Phase 6), and `sys.monitoring` and the un-inlined comprehension (Phase 4).
 Their entries stay in that file for the
 reasoning until the work lands.  What remains is layout and wording that no
