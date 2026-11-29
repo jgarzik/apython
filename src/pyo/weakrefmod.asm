@@ -1059,6 +1059,8 @@ extern partial_type
     dq partial_type
 extern lru_cache_type
     dq lru_cache_type
+extern simplequeue_type
+    dq simplequeue_type
     dq task_type
     dq 0
 

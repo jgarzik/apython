@@ -38,8 +38,10 @@ extern ctypes_module_create
 extern dbm_module_create
 extern functools_module_create
 extern gdbm_module_create
+extern heapq_module_create
 extern locale_module_create
 extern lzma_module_create
+extern queue_module_create
 extern unicodedata_module_create
 extern socket_module_create
 extern marshal_module_init
@@ -79,8 +81,10 @@ bm_n_ctypescore: db "_ctypescore", 0
 bm_n_dbm:      db "_dbm", 0
 bm_n_functools: db "_functools", 0
 bm_n_gdbm:     db "_gdbm", 0
+bm_n_heapq:    db "_heapq", 0
 bm_n_locale:   db "_locale", 0
 bm_n_lzmacore: db "_lzmacore", 0
+bm_n_queue:    db "_queue", 0
 bm_n_unicodedata: db "unicodedata", 0
 bm_n_socket:   db "_socketcore", 0
 bm_n_marshal:  db "marshal", 0
@@ -110,6 +114,7 @@ builtin_module_table:
     dq bm_n_dbm,      dbm_module_create
     dq bm_n_functools, functools_module_create
     dq bm_n_gdbm,     gdbm_module_create
+    dq bm_n_heapq,    heapq_module_create
     dq bm_n_locale,   locale_module_create
     dq bm_n_lzmacore, lzma_module_create
     dq bm_n_multiprocessing, multiprocessing_module_create
@@ -118,6 +123,7 @@ builtin_module_table:
     dq bm_n_io,       io_module_create
     dq bm_n_posixshmem, posixshmem_module_create
     dq bm_n_pyexpat,  pyexpat_module_create
+    dq bm_n_queue,    queue_module_create
     dq bm_n_socket,   socket_module_create
     dq bm_n_signal,   signal_module_create
     dq bm_n_sqlite3,  sqlite3_module_create
