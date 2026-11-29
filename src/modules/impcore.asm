@@ -23,7 +23,9 @@
 %include "value.inc"
 
 extern dict_new
+extern dict_get
 extern module_new
+extern builtin_modules_cache
 extern obj_decref
 extern str_from_cstr_heap
 extern str_type
@@ -67,6 +69,20 @@ DEF_FUNC impcore_create_builtin, ICB_FRAME
     cmp rax, rcx
     jne .icb_type
     mov [rbp - ICB_NAME], rdi
+    ; Check native built-in module cache first (so import_fresh_module works
+    ; on built-in modules removed from sys.modules).
+    mov rax, [rel builtin_modules_cache]
+    test rax, rax
+    jz .icb_try_lib
+    mov rdi, rax
+    mov rsi, [rbp - ICB_NAME]
+    call dict_get
+    ERR_DICT_GET .icb_propagate
+    test rax, rax
+    jz .icb_try_lib
+    leave
+    ret
+.icb_try_lib:
     DUNDER_EXC_SAVE [rbp - ICB_EXC]
     ; The search covers the stand-ins' directory and nothing else, however
     ; sys.path has been rearranged: pip's bootstrap replaces it outright.
