@@ -208,4 +208,26 @@ with tempfile.TemporaryDirectory() as td:
     assert r.returncode == 0, r.stderr
     assert r.stdout.decode().splitlines() == ["init_argv0 -m", "sub_ok"], r.stdout
 print("misc_cli_ok")
+
+# 11. Daemon thread holding stdout lock at shutdown must not deadlock
+r = subprocess.run(
+    [PY, "-I", "-c", """
+import os, sys, threading, time
+r_fd, w_fd = os.pipe()
+os.dup2(w_fd, 1)
+os.close(w_fd)
+def f():
+    while True:
+        sys.stdout.write("x" * 100000)
+        sys.stdout.flush()
+t = threading.Thread(target=f, daemon=True)
+t.start()
+time.sleep(0.15)
+"""],
+    capture_output=True,
+    timeout=5,
+)
+assert r.returncode != 0, (r.returncode, r.stderr)
+assert b"Fatal Python error: _enter_buffered_busy" in r.stderr, r.stderr
+print("shutdown_daemon_no_deadlock_ok")
 print("ALL_OK")

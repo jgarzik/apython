@@ -622,6 +622,13 @@ class _BufferedIOMixin(BufferedIOBase):
     def seekable(self):
         return self._checkDetached().seekable()
 
+    def _lock_label(self):
+        try:
+            return repr(self)
+        except Exception:
+            return "<%s.%s>" % (self.__class__.__module__,
+                                self.__class__.__qualname__)
+
     def flush_and_close(self):
         self.close()
 
@@ -641,6 +648,19 @@ class _BufferedLock:
         if not self._lock.acquire(False):
             if self._owner == tid:
                 raise RuntimeError(f"reentrant call inside {self._label}")
+            import sys
+            if sys.is_finalizing():
+                import posix
+                msg = (
+                    f"Fatal Python error: _enter_buffered_busy: could not "
+                    f"acquire lock for {self._label} at interpreter shutdown, "
+                    f"possibly due to daemon threads\n"
+                )
+                try:
+                    posix.write(2, msg.encode("utf-8", "replace"))
+                except OSError:
+                    pass
+                posix._exit(1)
             self._lock.acquire()
         self._owner = tid
 
@@ -660,7 +680,7 @@ class BufferedReader(_BufferedIOMixin):
             raise ValueError("invalid buffer size")
         self.buffer_size = buffer_size
         self._reset_read_buf()
-        self._read_lock = _BufferedLock("<_io.BufferedReader>")
+        self._read_lock = _BufferedLock(self._lock_label())
 
     def _reset_read_buf(self):
         self._read_buf = b""
@@ -808,7 +828,7 @@ class BufferedWriter(_BufferedIOMixin):
             raise ValueError("invalid buffer size")
         self.buffer_size = buffer_size
         self._write_buf = bytearray()
-        self._write_lock = _BufferedLock("<_io.BufferedWriter>")
+        self._write_lock = _BufferedLock(self._lock_label())
 
     def readable(self):
         return False
