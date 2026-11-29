@@ -4,6 +4,7 @@
 %include "macros.inc"
 %include "object.inc"
 %include "gil.inc"
+%include "threadstate.inc"
 extern ap_malloc
 extern ap_free
 extern obj_decref
@@ -478,34 +479,257 @@ section .bss
 ; never left the buffer, gets the "Exception ignored" report and exit 120.
 global stdout_flush_errno
 stdout_flush_errno: resq 1
+global stdout_flush_exc
+stdout_flush_exc: resq 1
+global stdout_flush_stream
+stdout_flush_stream: resq 1
 section .text
 
 ;; ============================================================================
-;; fileobj_flush_std() -> rax = 0 or negative errno
-;; Drain buffered sys.stdout and record the first failure in stdout_flush_errno.
+;; fileobj_flush_one(rdi = stream Value, esi = record_err_flag) -> rax = 0 or <0
+;; Flushes a single stream (either legacy file_type or any Python TextIOWrapper).
+;; Caller must have saved/cleared current_exception.
 ;; ============================================================================
-global fileobj_flush_std
-DEF_FUNC fileobj_flush_std
-    extern sys_stdout_obj
-    mov rdi, [rel sys_stdout_obj]
+FFO_OBJ   equ 8
+FFO_REC   equ 16
+FFO_NAME  equ 24
+FFO_METH  equ 32
+FFO_KW    equ 40
+FFO_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
+DEF_FUNC_LOCAL fileobj_flush_one, FFO_FRAME
     test rdi, rdi
-    jz .ffs_none
+    jz .ffo_ok
+    lea rax, [rel none_singleton]
+    cmp rdi, rax
+    je .ffo_ok
+    V_TEST_PTR rdi, rax
+    ja .ffo_ok
+    mov [rbp - FFO_OBJ], rdi
+    mov [rbp - FFO_REC], rsi
+
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel file_type]
     cmp rax, rcx
-    jne .ffs_none               ; sys.stdout was replaced by a Python object
+    jne .ffo_py
     call fileobj_drain
     test rax, rax
-    jns .ffs_done
+    jns .ffo_ret
+    cmp qword [rbp - FFO_REC], 0
+    je .ffo_ret
     cmp qword [rel stdout_flush_errno], 0
-    jne .ffs_done               ; the first failure is the one reported
+    jne .ffo_ret
+    cmp qword [rel stdout_flush_exc], 0
+    jne .ffo_ret
     mov rcx, rax
     neg rcx
     mov [rel stdout_flush_errno], rcx
-.ffs_done:
+    jmp .ffo_ret
+
+.ffo_py:
+    ; Check .closed attribute first so we don't call .flush() on a closed stream.
+    extern obj_getattr_opt
+    extern obj_is_true
+    extern obj_call_n
+    CSTRING rdi, "closed"
+    call str_from_cstr_heap
+    mov [rbp - FFO_NAME], rax
+    mov rdi, [rbp - FFO_OBJ]
+    mov rsi, rax
+    call obj_getattr_opt        ; err: cleared below if raised
+    mov [rbp - FFO_METH], rax
+    mov rdi, [rbp - FFO_NAME]
+    call obj_decref
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .ffo_chk_closed
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+.ffo_chk_closed:
+    mov rax, [rbp - FFO_METH]
+    test rax, rax
+    jz .ffo_do_flush
+    mov rdi, rax
+    call obj_is_true            ; err: cleared below if raised
+    mov rcx, rax
+    mov rdi, [rbp - FFO_METH]
+    push rcx
+    sub rsp, 8
+    DECREF_V rdi, rdx
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .ffo_closed_res
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+.ffo_closed_res:
+    add rsp, 8
+    pop rcx
+    test rcx, rcx
+    jg .ffo_ok                  ; stream is closed
+
+.ffo_do_flush:
+    CSTRING rdi, "flush"
+    call str_from_cstr_heap
+    mov [rbp - FFO_NAME], rax
+    mov rdi, [rbp - FFO_OBJ]
+    mov rsi, rax
+    call obj_getattr_opt        ; err: cleared below if raised
+    mov [rbp - FFO_METH], rax
+    mov rdi, [rbp - FFO_NAME]
+    call obj_decref
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .ffo_have_flush
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+.ffo_have_flush:
+    mov rdi, [rbp - FFO_METH]
+    test rdi, rdi
+    jz .ffo_ok
+    mov rax, [gs:ThreadState.kw_names_pending]
+    mov [rbp - FFO_KW], rax
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    xor esi, esi
+    xor edx, edx
+    call obj_call_n             ; err: captured below
+    mov rcx, [rbp - FFO_KW]
+    mov [gs:ThreadState.kw_names_pending], rcx
+    mov [rbp - FFO_NAME], rax   ; result or 0
+    mov rdi, [rbp - FFO_METH]
+    DECREF_V rdi, rcx
+    mov rdi, [rbp - FFO_NAME]
+    test rdi, rdi
+    jz .ffo_flush_err
+    DECREF_V rdi, rcx
+    jmp .ffo_ok
+
+.ffo_flush_err:
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    test rdi, rdi
+    jz .ffo_err_ret
+    cmp qword [rbp - FFO_REC], 0
+    je .ffo_drop_exc
+    cmp qword [rel stdout_flush_exc], 0
+    jne .ffo_drop_exc
+    cmp qword [rel stdout_flush_errno], 0
+    jne .ffo_drop_exc
+    ; Strip internal _io.py traceback frames so shutdown flush errors match
+    ; CPython's C _io.TextIOWrapper ("Exception ignored in: ...\nOSError: ...").
+    mov rax, [rdi + PyExceptionObject.exc_tb]
+    test rax, rax
+    jz .ffo_store_exc
+    mov qword [rdi + PyExceptionObject.exc_tb], 0
+    push rdi
+    sub rsp, 8
+    mov rdi, rax
+    call obj_decref
+    add rsp, 8
+    pop rdi
+.ffo_store_exc:
+    mov [rel stdout_flush_exc], rdi
+    mov rax, [rbp - FFO_OBJ]
+    INCREF rax
+    mov [rel stdout_flush_stream], rax
+    jmp .ffo_err_ret
+.ffo_drop_exc:
+    call obj_decref
+.ffo_err_ret:
+    mov rax, -1
+    jmp .ffo_ret
+.ffo_ok:
+    xor eax, eax
+.ffo_ret:
     leave
     ret
-.ffs_none:
+END_FUNC fileobj_flush_one
+
+;; ============================================================================
+;; fileobj_flush_std() -> rax = 0 or negative
+;; Drain sys.stdout and sys.stderr (whether legacy file_type or TextIOWrapper).
+;; Preserves current_exception across the call.
+;; ============================================================================
+FFS_EXC   equ 8
+FFS_DICT  equ 16
+FFS_KEY   equ 24
+FFS_OBJ   equ 32
+FFS_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
+global fileobj_flush_std
+DEF_FUNC fileobj_flush_std, FFS_FRAME
+    mov rax, [gs:ThreadState.current_exception]
+    mov [rbp - FFS_EXC], rax
+    mov qword [gs:ThreadState.current_exception], 0
+
+    extern sys_module_obj
+    extern dict_get_str
+    mov rax, [rel sys_module_obj]
+    test rax, rax
+    jz .ffs_fallback
+    mov rax, [rax + PyModuleObject.mod_dict]
+    test rax, rax
+    jz .ffs_fallback
+    mov [rbp - FFS_DICT], rax
+
+    ; Flush sys.stdout (record_err = 1)
+    CSTRING rdi, "stdout"
+    call str_from_cstr_heap
+    mov [rbp - FFS_KEY], rax
+    mov rdi, [rbp - FFS_DICT]
+    mov rsi, rax
+    call dict_get_str           ; err: cleared if raised
+    mov [rbp - FFS_OBJ], rax
+    mov rdi, [rbp - FFS_KEY]
+    call obj_decref
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .ffs_out_call
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+.ffs_out_call:
+    mov rdi, [rbp - FFS_OBJ]
+    test rdi, rdi
+    jz .ffs_stderr
+    mov esi, 1
+    call fileobj_flush_one
+    mov rdi, [rbp - FFS_OBJ]
+    DECREF_V rdi, rcx
+
+.ffs_stderr:
+    ; Flush sys.stderr (record_err = 0)
+    CSTRING rdi, "stderr"
+    call str_from_cstr_heap
+    mov [rbp - FFS_KEY], rax
+    mov rdi, [rbp - FFS_DICT]
+    mov rsi, rax
+    call dict_get_str           ; err: cleared if raised
+    mov [rbp - FFS_OBJ], rax
+    mov rdi, [rbp - FFS_KEY]
+    call obj_decref
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .ffs_err_call
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+.ffs_err_call:
+    mov rdi, [rbp - FFS_OBJ]
+    test rdi, rdi
+    jz .ffs_done
+    xor esi, esi
+    call fileobj_flush_one
+    mov rdi, [rbp - FFS_OBJ]
+    DECREF_V rdi, rcx
+    jmp .ffs_done
+
+.ffs_fallback:
+    extern sys_stdout_obj
+    mov rdi, [rel sys_stdout_obj]
+    test rdi, rdi
+    jz .ffs_done
+    mov esi, 1
+    call fileobj_flush_one
+
+.ffs_done:
+    mov rax, [rbp - FFS_EXC]
+    mov [gs:ThreadState.current_exception], rax
     xor eax, eax
     leave
     ret

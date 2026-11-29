@@ -1587,7 +1587,9 @@ SPI_LIST   equ 40
 SPI_RIGHT  equ 48
 SPI_LEN    equ 56
 SPI_ASCII  equ 64           ; the haystack is ASCII, so every piece is too
-SPI_FRAME  equ 80           ; + 4 pushes = 112, still 16-aligned
+SPI_SEPV   equ 72           ; resolved sep Value (0 = default None)
+SPI_MAXV   equ 80           ; resolved maxsplit Value (0 = default -1)
+SPI_FRAME  equ 96           ; + 4 pushes = 128, still 16-aligned
 
 DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
     push rbx
@@ -1603,10 +1605,81 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
     mov qword [rbp - SPI_SEP], 0
     mov qword [rbp - SPI_SEPLEN], 0
     mov qword [rbp - SPI_MAX], -1
+    mov qword [rbp - SPI_SEPV], 0
+    mov qword [rbp - SPI_MAXV], 0
 
-    cmp rsi, 2
-    jl .spi_ready
-    mov rax, [rdi + 8]              ; separator, or None
+    ; Resolve positional + keyword args (sep=None, maxsplit=-1)
+    mov r12, [gs:ThreadState.kw_names_pending]
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    mov r13, rsi                    ; npos = nargs
+    test r12, r12
+    jz .spi_pos_args
+    sub r13, [r12 + PyTupleObject.ob_size]
+.spi_pos_args:
+    cmp r13, 2
+    jl .spi_kw_args
+    mov rax, [rdi + 8]
+    mov [rbp - SPI_SEPV], rax
+    cmp r13, 3
+    jl .spi_kw_args
+    mov rax, [rdi + 16]
+    mov [rbp - SPI_MAXV], rax
+.spi_kw_args:
+    test r12, r12
+    jz .spi_apply_args
+    mov r14, [r12 + PyTupleObject.ob_size]
+    push rdi                        ; save args across ap_strcmp
+    sub rsp, 8
+    xor ecx, ecx
+.spi_kw_loop:
+    cmp rcx, r14
+    jge .spi_kw_done
+    mov rax, [r12 + PyTupleObject.ob_item]
+    mov r8, [rax + rcx*8]
+    mov rax, [rsp + 8]              ; args
+    mov r9, r13
+    add r9, rcx
+    mov r9, [rax + r9*8]            ; kw value
+    push rcx
+    push r9
+    lea rdi, [r8 + PyStrObject.data]
+    CSTRING rsi, "sep"
+    extern ap_strcmp
+    call ap_strcmp
+    pop r9
+    pop rcx
+    test eax, eax
+    jnz .spi_kw_chk_max
+    mov [rbp - SPI_SEPV], r9
+    jmp .spi_kw_next
+.spi_kw_chk_max:
+    push rcx
+    push r9
+    mov rax, [r12 + PyTupleObject.ob_item]
+    mov r8, [rax + rcx*8]
+    lea rdi, [r8 + PyStrObject.data]
+    CSTRING rsi, "maxsplit"
+    extern ap_strcmp
+    call ap_strcmp
+    pop r9
+    pop rcx
+    test eax, eax
+    jnz .spi_kw_bad
+    mov [rbp - SPI_MAXV], r9
+.spi_kw_next:
+    inc rcx
+    jmp .spi_kw_loop
+.spi_kw_bad:
+    add rsp, 16
+    SET_EXC exc_TypeError_type, "split() got an unexpected keyword argument"
+    jmp .spi_fail
+.spi_kw_done:
+    add rsp, 16
+
+.spi_apply_args:
+    mov rax, [rbp - SPI_SEPV]
+    test rax, rax
+    jz .spi_check_max
     lea rcx, [rel none_singleton]
     cmp rax, rcx
     je .spi_check_max
@@ -1622,14 +1695,12 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
     mov [rbp - SPI_SEP], rcx
 
 .spi_check_max:
-    cmp rsi, 3
-    jl .spi_ready
-    push rdi
-    mov rdi, [rdi + 16]
+    mov rdi, [rbp - SPI_MAXV]
+    test rdi, rdi
+    jz .spi_ready
     V_UNPACK rdi, rdx
     call obj_as_index
-    ERR_M1 .spi_fail_pop
-    pop rdi
+    ERR_M1 .spi_fail
     test rax, rax
     js .spi_ready                   ; a negative maxsplit means no limit
     mov [rbp - SPI_MAX], rax

@@ -592,6 +592,14 @@ DEF_FUNC op_load_attr, LA_FRAME
     extern generic_alias_getattr
     lea rdx, [rel generic_alias_getattr]
     cmp rax, rdx
+    je .la_getattr_as_is
+    extern descr_func_attr
+    lea rdx, [rel descr_func_attr]
+    cmp rax, rdx
+    je .la_getattr_as_is
+    extern property_getattr
+    lea rdx, [rel property_getattr]
+    cmp rax, rdx
     jne .la_getattr_go
 .la_getattr_as_is:
     mov qword [rbp - LA_FROMINST], 1
@@ -643,6 +651,9 @@ DEF_FUNC op_load_attr, LA_FRAME
     jmp .la_check_flag
 
 .la_try_dict:
+    ; Reset LA_FROMINST: tp_getattr missed, so anything found in the type's
+    ; MRO dict IS a class attribute and must run the descriptor protocol.
+    mov qword [rbp - LA_FROMINST], 0
     ; No tp_getattr, or it found nothing: ask the class what it defines for
     ; this name.  Reading only the exact type's dict hid everything object
     ; supplies -- `[].__len__` and `None.__new__` among them -- so this is an
@@ -970,11 +981,24 @@ DEF_FUNC op_load_attr, LA_FRAME
     jne .la_not_method             ; non-pointer can't be a method
     mov rcx, [rax + PyObject.ob_type]
 
-    ; If attr is a bound method (returned by instance_getattr with binding),
-    ; unwrap into [im_func, im_self] push pattern
+    ; If attr is a bound method or method-wrapper (PyMethodObject layout),
+    ; unwrap into [im_func, im_self] push pattern.
     lea rdx, [rel method_type]
     cmp rcx, rdx
     je .la_unwrap_bound_method
+    extern method_wrapper_type
+    lea rdx, [rel method_wrapper_type]
+    cmp rcx, rdx
+    je .la_unwrap_bound_method
+    ; A bound builtin_function_or_method (func_self != 0) or PYWRAP is already
+    ; complete and must NOT push LA_OBJ as an extra self argument.
+    extern builtin_func_type
+    lea rdx, [rel builtin_func_type]
+    cmp rcx, rdx
+    jne .la_not_bound_builtin
+    cmp qword [rax + PyBuiltinObject.func_self], 0
+    jne .la_not_method
+.la_not_bound_builtin:
 
     ; Whether it binds is the object's question: a Python function always
     ; does, a builtin only when it is a method or wrapper descriptor rather
@@ -1045,6 +1069,12 @@ DEF_FUNC op_load_attr, LA_FRAME
     cmp rax, rcx
     je .la_not_method
     lea rcx, [rel method_type]
+    cmp rax, rcx
+    je .la_not_method
+    lea rcx, [rel method_wrapper_type]
+    cmp rax, rcx
+    je .la_not_method
+    lea rcx, [rel builtin_func_type]
     cmp rax, rcx
     je .la_not_method
     jmp .la_method_push            ; built-in tp_getattr → [func, self]
@@ -2387,6 +2417,12 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     je .ga_getattr_as_is
     lea rdx, [rel generic_alias_getattr]
     cmp rcx, rdx
+    je .ga_getattr_as_is
+    lea rdx, [rel descr_func_attr]
+    cmp rcx, rdx
+    je .ga_getattr_as_is
+    lea rdx, [rel property_getattr]
+    cmp rcx, rdx
     jne .ga_getattr_go
 .ga_getattr_as_is:
     mov qword [rbp - GA_FROMINST], 1
@@ -2410,6 +2446,9 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     ret
 
 .ga_type_dict:
+    ; Reset GA_FROMINST: tp_getattr missed, so anything found in the type's
+    ; MRO dict IS a class attribute and must run the descriptor protocol.
+    mov qword [rbp - GA_FROMINST], 0
     ; Walk the MRO, not just the exact type.  Stopping at the first tp_dict
     ; made everything object supplies invisible from an instance: `None.__new__`
     ; raised while `object.__new__` was fine, because only lookups on a TYPE
@@ -2520,8 +2559,7 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     je .ga_plain
     mov rdi, [rbp - GA_ATTR]
     mov rsi, [rbp - GA_OBJ]
-    call getset_descr_get
-    ERR_NULL_JUMP
+    call getset_descr_get       ; err: 0 goes to the caller as it stands
     mov [rbp - GA_SAVE], rax
     mov rdi, [rbp - GA_ATTR]
     call obj_decref

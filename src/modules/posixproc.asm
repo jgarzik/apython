@@ -532,11 +532,43 @@ DEF_FUNC posix_execv, PXV_FRAME
     ERR_NULL .pxv_fail
 
     ; The environment: the caller's when there is one, this process's when
-    ; there is not.
+    ; there is not.  Accept plain dicts, lists/tuples of "K=V", AND arbitrary
+    ; Mappings (like os.environ = _Environ) via psp_build_env.
     mov rdx, [rel environ]
     cmp qword [rbp - PXV_NARGS], 3
     jl .pxv_have_env
     mov rdi, [rbx + 16]
+    V_TEST_PTR rdi, rax
+    ja .pxv_env_std
+    mov rax, [rdi + PyObject.ob_type]
+    lea rcx, [rel dict_type]
+    cmp rax, rcx
+    je .pxv_env_std
+    lea rcx, [rel list_type]
+    cmp rax, rcx
+    je .pxv_env_std
+    lea rcx, [rel tuple_type]
+    cmp rax, rcx
+    je .pxv_env_std
+    extern psp_build_env
+    call psp_build_env
+    ERR_NULL .pxv_fail
+    mov rdx, rax
+    push rdx
+    sub rsp, 8
+    mov rdi, [rbp - PXV_PATH]
+    lea rsi, [rbp - PXV_VEC]
+    call sys_execve
+    pop r8
+    pop rdi
+    push rax
+    sub rsp, 8
+    extern psp_free_strvec
+    call psp_free_strvec
+    add rsp, 8
+    pop rax
+    POSIX_CHECK_RET rax, 0, .pxv_fail
+.pxv_env_std:
     lea rsi, [rbp - PXV_ENV]
     lea rdx, [rbp - PXV_ENVBUF_SLOT]
     call pxv_env_vector

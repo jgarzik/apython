@@ -45,11 +45,12 @@ extern obj_decref
 extern list_new
 extern list_append
 extern exc_TypeError_type
+extern exc_AttributeError_type
 extern set_exception
 
 ;; The attributes exposed, in slot order.  Every one of them is a name
 ;; type_getattr answers from the type itself rather than from its dict.
-TYA_COUNT equ 11
+TYA_COUNT equ 16
 
 section .bss
 alignb 64
@@ -76,7 +77,12 @@ tya_dict:          db "__dict__", 0
 tya_basicsize:     db "__basicsize__", 0
 tya_dictoffset:    db "__dictoffset__", 0
 tya_weakrefoffset: db "__weakrefoffset__", 0
-tya_flags:         db "__flags__", 0
+tya_flags:          db "__flags__", 0
+tya_annotations:    db "__annotations__", 0
+tya_abstractmethods: db "__abstractmethods__", 0
+tya_text_signature: db "__text_signature__", 0
+tya_doc:            db "__doc__", 0
+tya_type_params:    db "__type_params__", 0
 
 ;; Parallel to tya_names: the C string for each slot, so the registration is
 ;; one loop rather than ten copies of it.
@@ -84,7 +90,8 @@ align 8
 tya_cstrs:
     dq tya_mro, tya_bases, tya_base, tya_name, tya_qualname
     dq tya_module, tya_dict, tya_basicsize, tya_dictoffset, tya_weakrefoffset
-    dq tya_flags
+    dq tya_flags, tya_annotations, tya_abstractmethods, tya_text_signature
+    dq tya_doc, tya_type_params
 
 section .text
 
@@ -99,6 +106,8 @@ section .text
 ;; instances are classes.  A class IS a type object, so the test is that its
 ;; own type is a metatype.
 ;; ============================================================================
+TYF_SELF  equ 8
+TYF_NAME  equ 16
 TYF_FRAME equ 16            ; + 0 pushes = 16
 DEF_FUNC_LOCAL tya_fetch, TYF_FRAME
     V_TEST_PTR rdi, rax
@@ -108,8 +117,22 @@ DEF_FUNC_LOCAL tya_fetch, TYF_FRAME
     jz .tyf_not_a_type
     test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
     jz .tyf_not_a_type
+    mov [rbp - TYF_SELF], rdi
+    mov [rbp - TYF_NAME], rsi
+    call type_getattr           ; err: 0 means missing (no exc) or raised
+    test rax, rax
+    jnz .tyf_done
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .tyf_done
+    mov rdi, [rbp - TYF_SELF]
+    mov rsi, [rbp - TYF_NAME]
+    xor edx, edx
+    extern set_no_attribute
+    call set_no_attribute
+    xor eax, eax
+.tyf_done:
     leave
-    jmp type_getattr
+    ret
 .tyf_not_a_type:
     SET_EXC exc_TypeError_type, "descriptor requires a type object"
     leave
@@ -159,6 +182,11 @@ TYA_GET tya_get_dict,          6
 TYA_GET tya_get_basicsize,     7
 TYA_GET tya_get_dictoffset,    8
 TYA_GET tya_get_weakrefoffset, 9
+TYA_GET tya_get_annotations,   11
+TYA_GET tya_get_abstractmethods, 12
+TYA_GET tya_get_text_signature, 13
+TYA_GET tya_get_doc,           14
+TYA_GET tya_get_type_params,   15
 
 ;; ============================================================================
 ;; tya_get_flags(rdi = the class) -> rax = its Py_TPFLAGS_* word, as an int
@@ -287,6 +315,8 @@ tya_getters:
     dq tya_get_mro, tya_get_bases, tya_get_base, tya_get_name
     dq tya_get_qualname, tya_get_module, tya_get_dict, tya_get_basicsize
     dq tya_get_dictoffset, tya_get_weakrefoffset, tya_get_flags
+    dq tya_get_annotations, tya_get_abstractmethods, tya_get_text_signature
+    dq tya_get_doc, tya_get_type_params
 section .text
 
 ;; ============================================================================
@@ -968,10 +998,28 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jz .tga_annotations
 
     lea rdi, [rbx + PyStrObject.data]
+    CSTRING rsi, "__abstractmethods__"
+    call ap_strcmp
+    test eax, eax
+    jz .tga_abstractmethods
+
+    lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__type_params__"
     call ap_strcmp
     test eax, eax
     jz .tga_type_params
+
+    lea rdi, [rbx + PyStrObject.data]
+    CSTRING rsi, "__text_signature__"
+    call ap_strcmp
+    test eax, eax
+    jz .tga_text_sig
+
+    lea rdi, [rbx + PyStrObject.data]
+    CSTRING rsi, "__doc__"
+    call ap_strcmp
+    test eax, eax
+    jz .tga_doc
 
     ; Check type->tp_dict, then walk tp_base chain
 .tga_walk:
@@ -1250,6 +1298,10 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     ; other half of the same commit's mistake: a metaclass with annotations of
     ; its own supplies them to its instances, and
     ; `class Meta(type): registry: dict = {}` gave `C.__annotations__` as {}.
+    ; Skip type_type itself: its tp_dict holds the getset descriptor.
+    lea rax, [rel type_type]
+    cmp r12, rax
+    je .tga_really_really_not_found
     mov rdi, [r12 + PyTypeObject.tp_dict]
     test rdi, rdi
     jz .tga_ann_try_meta
@@ -1260,6 +1312,21 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
 .tga_ann_try_meta:
     mov qword [rbp - TGA_FALLBACK], 1
     jmp .tga_meta_start
+
+.tga_abstractmethods:
+    ; Only a class's OWN dict answers __abstractmethods__, never type_type's
+    ; getset descriptor and never inherited from a base class.
+    lea rax, [rel type_type]
+    cmp r12, rax
+    je .tga_really_really_not_found
+    mov rdi, [r12 + PyTypeObject.tp_dict]
+    test rdi, rdi
+    jz .tga_really_really_not_found
+    mov rsi, rbx
+    call dict_get_mro
+    test rax, rax
+    jnz .tga_found
+    jmp .tga_really_really_not_found
 
 .tga_type_params:
     mov rdi, [r12 + PyTypeObject.tp_dict]
@@ -1391,6 +1458,14 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     mov [rbp - TGA_META], r12
 
 .tga_meta_walk:
+    ; For __annotations__ / __type_params__ fallback walks, stop before
+    ; type_type so we never return type_type's own getset_descriptor.
+    cmp qword [rbp - TGA_FALLBACK], 0
+    je .tga_meta_walk_check
+    lea rax, [rel type_type]
+    cmp r12, rax
+    je .tga_really_not_found
+.tga_meta_walk_check:
     mov rdi, [r12 + PyTypeObject.tp_dict]
     test rdi, rdi
     jz .tga_meta_next
@@ -1522,7 +1597,143 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     pop rax
     call obj_decref
     jmp .tga_really_really_not_found
+
+.tga_text_sig:
+    ; Heaptypes have __text_signature__ == None unless explicitly set in own dict.
+    mov rdi, [r12 + PyTypeObject.tp_dict]
+    test rdi, rdi
+    jz .tga_ts_static
+    ; Skip type_type's own getset descriptor when looking up on type itself
+    lea rax, [rel type_type]
+    cmp r12, rax
+    je .tga_ts_static
+    mov rsi, rbx
+    extern dict_get_mro
+    call dict_get_mro
+    test rax, rax
+    jnz .tga_ret_owned
+.tga_ts_static:
+    test dword [r12 + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jnz .tga_ret_none
+    mov rsi, [r12 + PyTypeObject.tp_name]
+    test rsi, rsi
+    jz .tga_ret_none
+    CSTRING rdi, ""
+    extern builtin_doc_lookup
+    call builtin_doc_lookup
+    test rax, rax
+    jz .tga_ret_none
+    mov rdi, [rax + 16]                 ; BDOC_SIG
+    test rdi, rdi
+    jz .tga_ret_none
+    call str_from_cstr_heap
+    jmp .tga_ret_owned
+
+.tga_doc:
+    ; Check own tp_dict first (except on type_type itself, whose tp_dict holds the getset).
+    lea rax, [rel type_type]
+    cmp r12, rax
+    je .tga_doc_static
+    mov rdi, [r12 + PyTypeObject.tp_dict]
+    test rdi, rdi
+    jz .tga_doc_static
+    mov rsi, rbx
+    call dict_get_mro
+    test rax, rax
+    jz .tga_doc_static
+    ; If a static type has a None placeholder for __doc__ in tp_dict, fall
+    ; through to builtin_doc_lookup for its CPython docstring.
+    test dword [r12 + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jnz .tga_ret_owned
+    lea rcx, [rel none_singleton]
+    cmp rax, rcx
+    jne .tga_ret_owned
+    mov rdi, rax
+    call obj_decref
+.tga_doc_static:
+    test dword [r12 + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jnz .tga_ret_none
+    mov rsi, [r12 + PyTypeObject.tp_name]
+    test rsi, rsi
+    jz .tga_ret_none
+    CSTRING rdi, ""
+    call builtin_doc_lookup
+    test rax, rax
+    jz .tga_ret_none
+    mov rdi, [rax + 24]                 ; BDOC_DOC
+    test rdi, rdi
+    jz .tga_ret_none
+    call str_from_cstr_heap
+    jmp .tga_ret_owned
+
+.tga_ret_none:
+    extern none_singleton
+    lea rax, [rel none_singleton]
+    INCREF rax
+.tga_ret_owned:
+    pop r12
+    pop rbx
+    leave
+    ret
 END_FUNC type_getattr_meta
+
+;; ============================================================================
+;; type_dunder_or(rdi = Value *args, rsi = nargs) -> Value
+;; type.__or__(self, other) -> UnionType or NotImplemented
+;; Fails: 0
+;; ============================================================================
+global type_dunder_or
+DEF_FUNC type_dunder_or
+    cmp rsi, 2
+    jne .tdo_arity
+    mov rax, [rdi]
+    mov rsi, [rdi + 8]
+    mov rdi, rax
+    extern union_type_or
+    call union_type_or          ; err: NULL with no exc pending means NotImplemented
+    test rax, rax
+    jnz .tdo_ret
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .tdo_ret
+    extern notimpl_singleton
+    lea rax, [rel notimpl_singleton]
+    INCREF rax
+.tdo_ret:
+    leave
+    ret
+.tdo_arity:
+    SET_EXC exc_TypeError_type, "descriptor '__or__' of 'type' object needs an argument"
+    leave
+    ret
+END_FUNC type_dunder_or
+
+;; ============================================================================
+;; type_dunder_ror(rdi = Value *args, rsi = nargs) -> Value
+;; type.__ror__(self, other) -> UnionType or NotImplemented
+;; Fails: 0
+;; ============================================================================
+global type_dunder_ror
+DEF_FUNC type_dunder_ror
+    cmp rsi, 2
+    jne .tdr_arity
+    mov rax, [rdi + 8]
+    mov rsi, [rdi]
+    mov rdi, rax
+    call union_type_or          ; err: NULL with no exc pending means NotImplemented
+    test rax, rax
+    jnz .tdr_ret
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .tdr_ret
+    lea rax, [rel notimpl_singleton]
+    INCREF rax
+.tdr_ret:
+    leave
+    ret
+.tdr_arity:
+    SET_EXC exc_TypeError_type, "descriptor '__ror__' of 'type' object needs an argument"
+    leave
+    ret
+END_FUNC type_dunder_ror
 
 ;; ============================================================================
 ;; ts_meta_descr_set(rdi = a class, rsi = the name, rdx = the value Value, or

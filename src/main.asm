@@ -67,6 +67,13 @@ DEF_FUNC main, 8
     call tstate_install
     extern gil_init
     call gil_init               ; this thread is the main one, and holds the GIL
+    ; Match CPython Py_PreInitialize: initialize LC_CTYPE from the environment
+    ; so nl_langinfo(CODESET) / _locale.getencoding() reflects UTF-8 vs POSIX/C
+    ; locale while leaving LC_NUMERIC in "C" for strtod.
+    extern setlocale
+    xor edi, edi                ; LC_CTYPE = 0 on Linux
+    CSTRING rsi, ""
+    call setlocale
     mov edi, r14d
     mov rsi, r15
 
@@ -516,9 +523,14 @@ DEF_FUNC main, 8
     jne .flag_not_b
     mov byte [rel main_no_bytecode], 1
 .flag_not_b:
+    cmp dl, 'u'
+    jne .flag_not_u
+    mov byte [rel main_unbuffered], 1
+.flag_not_u:
     cmp dl, 'R'
     jne .flag_not_r
     mov byte [rel main_sysflags + SF_HASH_RANDOM], 1
+    mov byte [rel main_force_hash_random], 1
 .flag_not_r:
     cmp dl, 'x'
     jne .flag_char_step
@@ -771,6 +783,16 @@ DEF_FUNC main, 8
     call obj_decref
     pop rdi
     call obj_decref
+    ; Set __cached__ = None for script files, matching CPython.
+    CSTRING rdi, "__cached__"
+    call str_from_cstr_heap
+    push rax
+    mov rdi, [rsp + 8]         ; globals dict
+    mov rsi, rax
+    lea rdx, [rel none_singleton]
+    call dict_set_str
+    pop rdi
+    call obj_decref
 .main_no_file:
 
     ; Set __package__ = None in globals (top-level module has no package)
@@ -837,6 +859,13 @@ DEF_FUNC main, 8
     ; from here on goes through (lib/_importlib_bootstrap.py says how).
     CSTRING rdi, "import _importlib_bootstrap"
     mov esi, 27
+    call main_run_startup
+    test eax, eax
+    jnz .check_uncaught
+    ; Upgrade early bootstrap stdio streams to real _io.TextIOWrapper stacks
+    ; (runs even under -S, matching CPython's init_sys_streams).
+    CSTRING rdi, "import _io; _io._init_stdio()"
+    mov esi, 29
     call main_run_startup
     test eax, eax
     jnz .check_uncaught
@@ -964,7 +993,7 @@ DEF_FUNC main, 8
     V_IS_INT rax, rcx
     jae .se_int
     V_TEST_PTR rax, rcx
-    ja .se_one                     ; a float status is not a status
+    ja .se_print_val                ; float / non-int value: print str(val) to stderr
     mov rcx, [rax + PyObject.ob_type]
     extern int_type
     lea rdx, [rel int_type]
@@ -975,19 +1004,39 @@ DEF_FUNC main, 8
     lea rdx, [rel bool_type]
     cmp rcx, rdx
     je .se_bigint
-    extern str_type
-    lea rdx, [rel str_type]
-    cmp rcx, rdx
-    jne .se_one
-    ; A message: print it and exit 1.
-    mov rdx, [rax + PyStrObject.ob_size]
-    lea rsi, [rax + PyStrObject.data]
-    mov edi, 2
-    call sys_write
-    mov edi, 2
-    lea rsi, [rel newline_char]
-    mov edx, 1
-    call sys_write
+.se_print_val:
+    ; Flush stdout, convert value to str, write str + '\n' to stderr, exit 1.
+    push rax
+    sub rsp, 8
+    call fileobj_flush_std
+    add rsp, 8
+    pop rdi
+    ; Clear current_exception briefly while calling obj_str / stderr.write
+    mov rcx, [gs:ThreadState.current_exception]
+    push rcx
+    sub rsp, 8
+    mov qword [gs:ThreadState.current_exception], 0
+    extern obj_str
+    call obj_str
+    test rax, rax
+    jz .se_print_err_clear
+    push rax                        ; save str obj (rsp aligned: 3 pushes? wait: +16 above = aligned)
+    sub rsp, 8
+    mov rdi, rax
+    call main_write_stderr_line
+    add rsp, 8
+    pop rdi
+    call obj_decref
+.se_print_err_clear:
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .se_print_restore
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+.se_print_restore:
+    add rsp, 8
+    pop rcx
+    mov [gs:ThreadState.current_exception], rcx
     jmp .se_one
 
 .se_bigint:
@@ -1072,6 +1121,35 @@ DEF_FUNC main, 8
     ; Reported here, after the traceback of an uncaught exception, because that
     ; is the order CPython prints the two in, and while allocation is still
     ; safe -- the collection just above has already run arbitrary __del__s.
+    extern stdout_flush_exc
+    extern stdout_flush_stream
+    mov rax, [rel stdout_flush_exc]
+    test rax, rax
+    jz .chk_flush_errno
+    mov qword [rel stdout_flush_exc], 0
+    mov rcx, [rel stdout_flush_stream]
+    mov qword [rel stdout_flush_stream], 0
+    push rax
+    push rcx
+    mov rdi, rax
+    mov rsi, rcx
+    test rsi, rsi
+    jnz .have_fexc_stream
+    extern sys_stdout_obj
+    mov rsi, [rel sys_stdout_obj]
+.have_fexc_stream:
+    extern traceback_unraisable_default
+    call traceback_unraisable_default
+    pop rdi
+    test rdi, rdi
+    jz .fexc_drop_exc
+    call obj_decref
+.fexc_drop_exc:
+    pop rdi
+    call obj_decref
+    mov ebx, 120
+    jmp .no_flush_failure
+.chk_flush_errno:
     extern stdout_flush_errno
     mov rax, [rel stdout_flush_errno]
     test rax, rax
@@ -1087,9 +1165,7 @@ DEF_FUNC main, 8
     push rax
     push rax                        ; twice: the call below stays aligned
     mov rdi, rax
-    extern sys_stdout_obj
     mov rsi, [rel sys_stdout_obj]
-    extern traceback_unraisable_default
     call traceback_unraisable_default
     pop rdi
     pop rdi
@@ -1316,16 +1392,27 @@ DEF_FUNC_LOCAL main_record_xw
     cmp byte [rdx + 4], 0
     je .utf8_on
     cmp byte [rdx + 4], '='
-    jne .done
+    jne .chk_wde
     cmp byte [rdx + 5], '0'
-    jne .utf8_on
+    je .utf8_chk_zero
+    cmp byte [rdx + 5], '1'
+    jne .utf8_bad
     cmp byte [rdx + 6], 0
-    jne .utf8_on
+    jne .utf8_bad
+    jmp .utf8_on
+.utf8_chk_zero:
+    cmp byte [rdx + 6], 0
+    jne .utf8_bad
+    mov byte [rel main_utf8_override], 1
     mov byte [rel main_sysflags + SF_UTF8_MODE], 0
     jmp .done
 .utf8_on:
+    mov byte [rel main_utf8_override], 1
     mov byte [rel main_sysflags + SF_UTF8_MODE], 1
     jmp .done
+.utf8_bad:
+    CSTRING rdi, "invalid -X utf8 option value"
+    call main_config_error
 .chk_wde:
     push rdx
     sub rsp, 8
@@ -1347,7 +1434,7 @@ DEF_FUNC_LOCAL main_record_xw
     add rsp, 8
     pop rdx
     test eax, eax
-    jz .done
+    jz .chk_int_max
     ; "-X pycache_prefix" or "-X pycache_prefix=" resets to None; else sets str
     mov byte [rel main_pycache_override], 1
     cmp byte [rdx + 14], '='
@@ -1359,6 +1446,30 @@ DEF_FUNC_LOCAL main_record_xw
     jmp .done
 .pyc_reset:
     mov qword [rel main_pycache_prefix], 0
+    jmp .done
+.chk_int_max:
+    push rdx
+    sub rsp, 8
+    mov rdi, rdx
+    lea rsi, [rel xopt_int_max_str_digits]
+    call main_str_prefix
+    add rsp, 8
+    pop rdx
+    test eax, eax
+    jz .done
+    cmp byte [rdx + 18], '='
+    jne .int_max_bad
+    lea rdi, [rdx + 19]
+    call main_parse_int_max
+    test rdx, rdx
+    jnz .int_max_bad
+    extern sys_int_max_str_digits
+    mov [rel sys_int_max_str_digits], rax
+    mov byte [rel main_int_max_set], 1
+    jmp .done
+.int_max_bad:
+    CSTRING rdi, "invalid -X int_max_str_digits value"
+    call main_config_error
 .done:
     leave
     ret
@@ -1840,15 +1951,355 @@ DEF_FUNC main_env_flags
     add [rel main_sysflags + SF_VERBOSE], al
     ; PYTHONPYCACHEPREFIX (unless overridden by -X pycache_prefix)
     cmp byte [rel main_pycache_override], 0
-    jne .mef_out
+    jne .mef_unbuf
     CSTRING rdi, "PYTHONPYCACHEPREFIX"
     call main_env_set
-    jz .mef_out
+    jz .mef_unbuf
     mov [rel main_pycache_prefix], rax
+.mef_unbuf:
+    CSTRING rdi, "PYTHONUNBUFFERED"
+    call main_env_set
+    jz .mef_utf8
+    mov byte [rel main_unbuffered], 1
+.mef_utf8:
+    cmp byte [rel main_utf8_override], 0
+    jne .mef_intmax
+    CSTRING rdi, "PYTHONUTF8"
+    call main_env_set
+    jz .mef_intmax
+    cmp byte [rax], '1'
+    jne .mef_utf8_chk0
+    cmp byte [rax + 1], 0
+    jne .mef_utf8_bad
+    mov byte [rel main_sysflags + SF_UTF8_MODE], 1
+    mov byte [rel main_utf8_override], 1
+    jmp .mef_intmax
+.mef_utf8_chk0:
+    cmp byte [rax], '0'
+    jne .mef_utf8_bad
+    cmp byte [rax + 1], 0
+    jne .mef_utf8_bad
+    mov byte [rel main_sysflags + SF_UTF8_MODE], 0
+    mov byte [rel main_utf8_override], 1
+    jmp .mef_intmax
+.mef_utf8_bad:
+    CSTRING rdi, "invalid PYTHONUTF8 environment variable value"
+    call main_config_error
+.mef_intmax:
+    cmp byte [rel main_int_max_set], 0
+    jne .mef_out
+    CSTRING rdi, "PYTHONINTMAXSTRDIGITS"
+    call main_env_set
+    jz .mef_out
+    mov rdi, rax
+    call main_parse_int_max
+    test rdx, rdx
+    jnz .mef_intmax_bad
+    mov [rel sys_int_max_str_digits], rax
+    mov byte [rel main_int_max_set], 1
+    jmp .mef_out
+.mef_intmax_bad:
+    CSTRING rdi, "invalid PYTHONINTMAXSTRDIGITS environment variable"
+    call main_config_error
 .mef_out:
+    ; PEP 540: POSIX / C locale enables UTF-8 mode automatically unless
+    ; explicitly overridden by -X utf8=... or PYTHONUTF8=...
+    cmp byte [rel main_utf8_override], 0
+    jne .mef_hash
+    extern nl_langinfo
+    mov edi, 14                         ; CODESET
+    call nl_langinfo
+    test rax, rax
+    jz .mef_hash
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    CSTRING rsi, "ANSI_X3.4-1968"
+    call ap_strcmp
+    test eax, eax
+    jz .mef_posix_utf8
+    mov rdi, [rsp + 8]
+    CSTRING rsi, "ASCII"
+    call ap_strcmp
+    test eax, eax
+    jz .mef_posix_utf8
+    mov rdi, [rsp + 8]
+    CSTRING rsi, "US-ASCII"
+    call ap_strcmp
+    test eax, eax
+    jnz .mef_posix_done
+.mef_posix_utf8:
+    mov byte [rel main_sysflags + SF_UTF8_MODE], 1
+.mef_posix_done:
+    add rsp, 8
+    pop rax
+.mef_hash:
+    call main_init_hash_seed
     leave
     ret
 END_FUNC main_env_flags
+
+;; main_config_error(rdi = msg cstr) -> prints to stderr and exits 1
+DEF_FUNC_LOCAL main_config_error, 8     ; + 1 push = 16, 16-aligned
+    push rdi
+    call ap_strlen
+    mov rdx, rax
+    pop rsi
+    mov edi, 2
+    call sys_write
+    mov edi, 2
+    lea rsi, [rel main_nl]
+    mov edx, 1
+    call sys_write
+    mov edi, 1
+    call sys_exit_now
+    ud2
+END_FUNC main_config_error
+
+;; main_parse_int_max(rdi = cstr) -> rax = val, rdx = 0 ok / -1 invalid
+;; Accepts decimal integer == 0 or in [640, 2147483647].
+DEF_FUNC_LOCAL main_parse_int_max
+    xor eax, eax
+    xor ecx, ecx
+.mpim_loop:
+    movzx r8d, byte [rdi]
+    test r8d, r8d
+    jz .mpim_end
+    sub r8d, '0'
+    cmp r8d, 9
+    ja .mpim_bad
+    imul rax, rax, 10
+    add rax, r8
+    cmp rax, 0x7fffffff
+    ja .mpim_bad
+    inc ecx
+    inc rdi
+    jmp .mpim_loop
+.mpim_end:
+    test ecx, ecx
+    jz .mpim_bad
+    test rax, rax
+    jz .mpim_ok
+    cmp rax, 640
+    jb .mpim_bad
+.mpim_ok:
+    xor edx, edx
+    leave
+    ret
+.mpim_bad:
+    mov rdx, -1
+    leave
+    ret
+END_FUNC main_parse_int_max
+
+;; main_init_hash_seed() -> seeds hash_seed and sets SF_HASH_RANDOM
+DEF_FUNC_LOCAL main_init_hash_seed
+    extern hash_seed
+    extern getrandom
+    cmp byte [rel main_sysflags + SF_IGNORE_ENV], 0
+    jne .mihs_random
+    cmp byte [rel main_force_hash_random], 0
+    jne .mihs_random
+    CSTRING rdi, "PYTHONHASHSEED"
+    call main_env_set
+    jz .mihs_random
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    CSTRING rsi, "random"
+    call ap_strcmp
+    test eax, eax
+    jz .mihs_pop_random
+    ; Parse decimal integer in [0, 4294967295]
+    mov rdi, [rsp + 8]
+    xor rax, rax
+    xor ecx, ecx
+.mihs_parse:
+    movzx r8d, byte [rdi]
+    test r8d, r8d
+    jz .mihs_parsed
+    sub r8d, '0'
+    cmp r8d, 9
+    ja .mihs_bad
+    imul rax, rax, 10
+    add rax, r8
+    mov r9, 0xffffffff
+    cmp rax, r9
+    ja .mihs_bad
+    inc ecx
+    inc rdi
+    jmp .mihs_parse
+.mihs_parsed:
+    test ecx, ecx
+    jz .mihs_bad
+    add rsp, 8
+    pop rdi
+    test rax, rax
+    jnz .mihs_seeded
+    ; PYTHONHASHSEED=0 disables hash randomization
+    mov qword [rel hash_seed], 0
+    mov byte [rel main_sysflags + SF_HASH_RANDOM], 0
+    leave
+    ret
+.mihs_seeded:
+    ; SplitMix64 mixing so any seed in [1..2^32-1] gives a full 64-bit seed
+    mov rcx, 0x9e3779b97f4a7c15
+    add rax, rcx
+    mov rdx, rax
+    shr rdx, 30
+    xor rax, rdx
+    mov rcx, 0xbf58476d1ce4e5b9
+    imul rax, rcx
+    mov rdx, rax
+    shr rdx, 27
+    xor rax, rdx
+    mov rcx, 0x94d049bb133111eb
+    imul rax, rcx
+    mov rdx, rax
+    shr rdx, 31
+    xor rax, rdx
+    test rax, rax
+    jnz .mihs_store_seeded
+    mov eax, 1
+.mihs_store_seeded:
+    mov [rel hash_seed], rax
+    mov byte [rel main_sysflags + SF_HASH_RANDOM], 1
+    leave
+    ret
+.mihs_bad:
+    add rsp, 8
+    pop rdi
+    CSTRING rdi, 'PYTHONHASHSEED must be "random" or an integer in range [0; 4294967295]'
+    call main_config_error
+.mihs_pop_random:
+    add rsp, 8
+    pop rax
+.mihs_random:
+    lea rdi, [rel hash_seed]
+    mov esi, 8
+    xor edx, edx
+    call getrandom
+    cmp qword [rel hash_seed], 0
+    jne .mihs_rand_ok
+    mov qword [rel hash_seed], 1
+.mihs_rand_ok:
+    mov byte [rel main_sysflags + SF_HASH_RANDOM], 1
+    leave
+    ret
+END_FUNC main_init_hash_seed
+
+;; main_write_stderr_line(rdi = PyStrObject*) -> void
+;; Writes str + '\n' to sys.stderr (or fd 2 fallback) and flushes.
+MWSL_STR  equ 8
+MWSL_ERR  equ 16
+MWSL_KEY  equ 24
+MWSL_METH equ 32
+MWSL_ARG  equ 40
+MWSL_KW   equ 48
+MWSL_FRAME equ 48           ; + 0 pushes = 48, 16-aligned
+DEF_FUNC_LOCAL main_write_stderr_line, MWSL_FRAME
+    mov [rbp - MWSL_STR], rdi
+    mov rax, [rel sys_module_obj]
+    test rax, rax
+    jz .mwsl_fd2
+    mov rax, [rax + PyModuleObject.mod_dict]
+    test rax, rax
+    jz .mwsl_fd2
+    CSTRING rdi, "stderr"
+    call str_from_cstr_heap
+    mov [rbp - MWSL_KEY], rax
+    mov rdi, [rel sys_module_obj]
+    mov rdi, [rdi + PyModuleObject.mod_dict]
+    mov rsi, rax
+    call dict_get_str
+    mov [rbp - MWSL_ERR], rax
+    mov rdi, [rbp - MWSL_KEY]
+    call obj_decref
+    mov rax, [rbp - MWSL_ERR]
+    test rax, rax
+    jz .mwsl_fd2
+    lea rcx, [rel none_singleton]
+    cmp rax, rcx
+    je .mwsl_drop_fd2
+    ; Look up stderr.write
+    CSTRING rdi, "write"
+    call str_from_cstr_heap
+    mov [rbp - MWSL_KEY], rax
+    mov rdi, [rbp - MWSL_ERR]
+    mov rsi, rax
+    extern obj_getattr_opt
+    call obj_getattr_opt
+    mov [rbp - MWSL_METH], rax
+    mov rdi, [rbp - MWSL_KEY]
+    call obj_decref
+    mov rax, [rbp - MWSL_METH]
+    test rax, rax
+    jz .mwsl_drop_fd2
+    mov rax, [gs:ThreadState.kw_names_pending]
+    mov [rbp - MWSL_KW], rax
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    mov rax, [rbp - MWSL_STR]
+    mov [rbp - MWSL_ARG], rax
+    mov rdi, [rbp - MWSL_METH]
+    lea rsi, [rbp - MWSL_ARG]
+    mov edx, 1
+    extern obj_call_n
+    call obj_call_n             ; err: tested immediately below
+    test rax, rax
+    jz .mwsl_py_err
+    DECREF_V rax, rcx
+    ; Write newline
+    lea rdi, [rel main_nl_str]
+    call str_from_cstr_heap
+    mov [rbp - MWSL_ARG], rax
+    mov rdi, [rbp - MWSL_METH]
+    lea rsi, [rbp - MWSL_ARG]
+    mov edx, 1
+    call obj_call_n             ; err: tested below after decref
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - MWSL_ARG]
+    call obj_decref
+    add rsp, 8
+    pop rax
+    test rax, rax
+    jz .mwsl_py_err
+    DECREF_V rax, rcx
+    mov rcx, [rbp - MWSL_KW]
+    mov [gs:ThreadState.kw_names_pending], rcx
+    mov rdi, [rbp - MWSL_METH]
+    DECREF_V rdi, rcx
+    mov rdi, [rbp - MWSL_ERR]
+    DECREF_V rdi, rcx
+    call fileobj_flush_std
+    leave
+    ret
+.mwsl_py_err:
+    mov rcx, [rbp - MWSL_KW]
+    mov [gs:ThreadState.kw_names_pending], rcx
+    mov rdi, [rbp - MWSL_METH]
+    DECREF_V rdi, rcx
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .mwsl_drop_fd2
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+.mwsl_drop_fd2:
+    mov rdi, [rbp - MWSL_ERR]
+    DECREF_V rdi, rcx
+.mwsl_fd2:
+    mov rax, [rbp - MWSL_STR]
+    mov rdx, [rax + PyStrObject.ob_size]
+    lea rsi, [rax + PyStrObject.data]
+    mov edi, 2
+    call sys_write
+    mov edi, 2
+    lea rsi, [rel newline_char]
+    mov edx, 1
+    call sys_write
+    leave
+    ret
+END_FUNC main_write_stderr_line
 
 ;; ============================================================================
 ;; main_env_set(rdi = variable name) -> ZF clear when it is set and non-empty
@@ -1952,12 +2403,18 @@ main_flag_index: db SF_DEBUG, SF_OPTIMIZE, SF_DONT_WRITE_BC, SF_NO_USER_SITE
                  db SF_NO_SITE, SF_IGNORE_ENV, SF_VERBOSE, SF_BYTES_WARNING
                  db SF_QUIET, SF_SAFE_PATH
 main_nl: db 10
+main_nl_str: db 10, 0
 
 section .bss
 global main_no_bytecode
 main_no_bytecode: resb 1
 global main_skip_first_line
 main_skip_first_line: resb 1
+global main_unbuffered
+main_unbuffered: resb 1
+main_utf8_override: resb 1
+main_int_max_set: resb 1
+main_force_hash_random: resb 1
 main_pycache_override: resb 1
 alignb 8
 main_pycache_prefix: resq 1
@@ -1988,6 +2445,7 @@ chbp_v_always:      db "always", 0
 chbp_v_never:       db "never", 0
 xopt_warn_def_enc:  db "warn_default_encoding", 0
 xopt_pycache_pref:  db "pycache_prefix", 0
+xopt_int_max_str_digits: db "int_max_str_digits", 0
 main_repl_cmd: db "__import__('_repl').interact(__import__('__main__').__dict__)"
 main_repl_cmd_len equ $ - main_repl_cmd
     db 0

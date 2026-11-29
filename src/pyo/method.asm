@@ -36,6 +36,10 @@ extern set_exception
 extern set_type_error_counted
 
 global method_new
+global method_new_exact
+global method_wrapper_new
+global method_wrapper_type
+global method_wrapper_getattr
 global method_construct
 global method_type
 global method_traverse
@@ -44,11 +48,37 @@ global method_clear
 section .text
 
 ;; ============================================================================
-;; method_new(func, self) -> PyMethodObject*
-;; Create a bound method wrapping func+self.
-;; rdi = func (callable), rsi = self (instance)
+;; method_new(func, self) -> bound callable object
+;; Routes CPython's three bound-callable types:
+;;   wrapper_descriptor  -> method-wrapper (method_wrapper_type)
+;;   method_descriptor / builtin_function_or_method -> builtin_function_or_method (bound)
+;;   anything else (Python function, etc.) -> method (method_type)
+;; rdi = func (callable), rsi = self (instance Value)
 ;; ============================================================================
-DEF_FUNC method_new
+DEF_FUNC_BARE method_new
+    mov rax, [rdi + PyObject.ob_type]
+    extern wrapper_descriptor_type
+    lea rcx, [rel wrapper_descriptor_type]
+    cmp rax, rcx
+    je method_wrapper_new
+    extern method_descriptor_type
+    lea rcx, [rel method_descriptor_type]
+    cmp rax, rcx
+    je .mn_bound_builtin
+    lea rcx, [rel builtin_func_type]
+    cmp rax, rcx
+    je .mn_bound_builtin
+    jmp method_new_exact
+.mn_bound_builtin:
+    extern bound_builtin_new
+    jmp bound_builtin_new
+END_FUNC method_new
+
+;; ============================================================================
+;; method_new_exact(func, self) -> PyMethodObject* (always method_type)
+;; Used by types.MethodType(func, obj) and method_new for Python functions.
+;; ============================================================================
+DEF_FUNC method_new_exact
     push rbx
     push r12
 
@@ -80,7 +110,38 @@ DEF_FUNC method_new
     pop rbx
     leave
     ret
-END_FUNC method_new
+END_FUNC method_new_exact
+
+;; ============================================================================
+;; method_wrapper_new(rdi = wrapper_descriptor*, rsi = self Value) -> PyMethodObject*
+;; Create a method-wrapper (types.MethodWrapperType) binding wrapper_descriptor.
+;; ============================================================================
+DEF_FUNC method_wrapper_new
+    push rbx
+    push r12
+
+    mov rbx, rdi                ; wrapper_descriptor
+    mov r12, rsi                ; self Value
+
+    mov edi, PyMethodObject_size
+    lea rsi, [rel method_wrapper_type]
+    call gc_alloc
+    mov [rax + PyMethodObject.im_func], rbx
+    mov [rax + PyMethodObject.im_self], r12
+
+    push rax
+    mov rdi, rbx
+    call obj_incref
+    INCREF_V r12, rax
+    mov rdi, [rsp]
+    call gc_track
+    pop rax
+
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC method_wrapper_new
 
 ;; ============================================================================
 ;; method_construct(rdi = the class, rsi = args, rdx = nargs)
@@ -134,7 +195,7 @@ DEF_FUNC method_construct, MTN_FRAME
     cmp rsi, rax
     je .mtn_none
 
-    call method_new
+    call method_new_exact
     mov edx, TAG_PTR
     pop rbx
     leave
@@ -417,19 +478,6 @@ DEF_FUNC method_repr, MR_FRAME
     ; builtin_function_or_method -- which is a divergence of its own, and one
     ; DIVERGENCES.md records; the repr is not.
     mov rax, [rdi + PyMethodObject.im_func]
-    test rax, rax
-    jz .mr_ordinary
-    mov rcx, [rax + PyObject.ob_type]
-    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
-    jz .mr_ordinary
-    cmp qword [rax + PyBuiltinObject.func_kind], BUILTIN_KIND_ON_TYPE
-    je mr_builtin_classmethod
-    ; A builtin bound to an INSTANCE is CPython's third form:
-    ; "<built-in method upper of str object at 0x...>".  It read as
-    ; "<bound method upper of 'x'>" -- which is the form for a Python
-    ; function, and the wrong one for a method the interpreter supplies.
-    jmp mr_builtin_instance
-
 .mr_ordinary:
     CSTRING rsi, "<bound method "
 .mr_pre:
@@ -766,14 +814,12 @@ DEF_FUNC method_richcompare, MRC_FRAME
     jne .mrc_not_impl
 
 .mrc_kinds:
-    ; The other side has to be a method too.  A non-pointer never is, and
-    ; answering False here rather than NotImplemented would stop the other
-    ; operand's own __eq__ from ever being asked.
+    ; The other side must have the exact same type (method vs method, or
+    ; method-wrapper vs method-wrapper).
     test r8d, TAG_RC_BIT
     jz .mrc_not_impl
     mov rax, [rsi + PyObject.ob_type]
-    lea rcx, [rel method_type]
-    cmp rax, rcx
+    cmp rax, [rdi + PyObject.ob_type]
     jne .mrc_not_impl
 
     ; im_self by identity.
@@ -872,7 +918,42 @@ END_FUNC method_hash
 
 section .data
 
-method_name_str:    db "method", 0
+method_name_str:         db "method", 0
+method_wrapper_name_str: db "method-wrapper", 0
+
+; method_wrapper_type - bound slot wrapper (e.g. (1).__add__, str.upper.__get__)
+align 8
+method_wrapper_type:
+    dq 0x00000000FFFFFFFF       ; ob_ref_local=IMMORTAL, ob_ref_shared=0
+    dq 0                        ; ob_tid=0 (immortal), ob_mutex=0
+    dq type_type                ; ob_type
+    dq method_wrapper_name_str  ; tp_name
+    dq PyMethodObject_size      ; tp_basicsize
+    dq method_dealloc           ; tp_dealloc
+    dq method_wrapper_repr      ; tp_repr
+    dq method_wrapper_repr      ; tp_str
+    dq method_hash              ; tp_hash
+    dq method_call              ; tp_call
+    dq method_wrapper_getattr   ; tp_getattr
+    dq 0                        ; tp_setattr
+    dq method_richcompare       ; tp_richcompare
+    dq 0                        ; tp_iter
+    dq 0                        ; tp_iternext
+    dq 0                        ; tp_init
+    dq 0                        ; tp_new
+    dq 0                        ; tp_as_number
+    dq 0                        ; tp_as_sequence
+    dq 0                        ; tp_as_mapping
+    dq 0                        ; tp_base
+    dq 0                        ; tp_dict
+    dq 0                        ; tp_mro
+    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_FINAL | TYPE_FLAG_BUILTIN_FUNC ; tp_flags
+    dq 0                        ; tp_bases
+    dq method_traverse          ; tp_traverse
+    dq method_clear             ; tp_clear
+    dq 0                        ; tp_dictoffset
+    dq 0                        ; tp_tailslots
+    dq 0                        ; tp_as_buffer
 
 ; method_type - type descriptor for bound methods
 align 8
@@ -910,6 +991,123 @@ method_type:
     dq 0                        ; tp_as_buffer
 
 section .text
+
+;; ============================================================================
+;; method_wrapper_repr(rdi = PyMethodObject*) -> PyStrObject*
+;; Formats "<method-wrapper '<name>' of <type> object at 0xADDR>".
+;; ============================================================================
+MWR_BUF   equ 256
+MWR_FRAME equ 264           ; + 1 push = 272, 16-aligned
+DEF_FUNC_LOCAL method_wrapper_repr, MWR_FRAME
+    push rbx
+    mov rbx, rdi
+
+    lea rdi, [rbp - MWR_BUF]
+    CSTRING rsi, "<method-wrapper '"
+    call rbt_append_cstr
+    mov rdi, rax
+    mov rcx, [rbx + PyMethodObject.im_func]
+    mov rsi, [rcx + PyBuiltinObject.func_name]
+    test rsi, rsi
+    jz .mwr_noname
+    add rsi, PyStrObject.data
+    call rbt_append_cstr
+    mov rdi, rax
+.mwr_noname:
+    CSTRING rsi, "' of "
+    call rbt_append_cstr
+    push rax
+    sub rsp, 8
+    mov rdi, [rbx + PyMethodObject.im_self]
+    extern value_type
+    call value_type
+    mov rsi, [rax + PyTypeObject.tp_name]
+    add rsp, 8
+    pop rdi
+    call rbt_append_cstr
+    mov rdi, rax
+    CSTRING rsi, " object"
+    call rbt_append_cstr
+    mov rdi, rax
+    mov rsi, [rbx + PyMethodObject.im_self]
+    call obj_repr_address
+    lea rdi, [rbp - MWR_BUF]
+    call str_from_cstr
+    pop rbx
+    leave
+    ret
+END_FUNC method_wrapper_repr
+
+;; ============================================================================
+;; method_wrapper_getattr(rdi = PyMethodObject*, rsi = name str) -> Value or 0
+;; Answers __self__, __name__, __qualname__, __objclass__ (and forwards rest).
+;; ============================================================================
+MWG_NAME  equ 8
+MWG_FRAME equ 16            ; + 2 pushes = 32, 16-aligned
+DEF_FUNC method_wrapper_getattr, MWG_FRAME
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov r12, rsi
+    mov [rbp - MWG_NAME], rsi
+
+    lea rdi, [r12 + PyStrObject.data]
+    CSTRING rsi, "__self__"
+    extern ap_strcmp
+    call ap_strcmp
+    test eax, eax
+    jz .mwg_self
+
+    lea rdi, [r12 + PyStrObject.data]
+    CSTRING rsi, "__name__"
+    call ap_strcmp
+    test eax, eax
+    jz .mwg_fwd
+    lea rdi, [r12 + PyStrObject.data]
+    CSTRING rsi, "__qualname__"
+    call ap_strcmp
+    test eax, eax
+    jz .mwg_fwd
+    lea rdi, [r12 + PyStrObject.data]
+    CSTRING rsi, "__objclass__"
+    call ap_strcmp
+    test eax, eax
+    jz .mwg_fwd
+    lea rdi, [r12 + PyStrObject.data]
+    CSTRING rsi, "__doc__"
+    call ap_strcmp
+    test eax, eax
+    jz .mwg_fwd
+    lea rdi, [r12 + PyStrObject.data]
+    CSTRING rsi, "__text_signature__"
+    call ap_strcmp
+    test eax, eax
+    jz .mwg_fwd
+
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.mwg_self:
+    mov rax, [rbx + PyMethodObject.im_self]
+    INCREF_V rax, rcx
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.mwg_fwd:
+    mov rdi, [rbx + PyMethodObject.im_func]
+    mov rsi, [rbp - MWG_NAME]
+    extern builtin_func_getattr
+    call builtin_func_getattr
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC method_wrapper_getattr
 
 ;; ============================================================================
 ;; method_traverse(rdi = PyMethodObject*, r14 = visitproc) -> void

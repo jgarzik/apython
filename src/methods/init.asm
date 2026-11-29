@@ -1959,6 +1959,10 @@ DEF_FUNC methods_init
     ; A class is callable, and isinstance(int, Callable) asks by name.
     extern type_dunder_call
     ADD_FN mn___call__, type_dunder_call
+    extern type_dunder_or
+    extern type_dunder_ror
+    ADD_FN_N mn___or__, type_dunder_or, 2, 2
+    ADD_FN_N mn___ror__, type_dunder_ror, 2, 2
 
     lea rax, [rel type_type]
     mov [rax + PyTypeObject.tp_dict], rbx
@@ -2198,10 +2202,12 @@ DEF_FUNC methods_init
     call type_stamp_methods
 
     ;; --- method_descriptor_type & wrapper_descriptor_type ---
+    extern builtin_func_dunder_get
     call dict_new
     mov rbx, rax
     ADD_FN mn___call__, builtin_func_dunder_call
     ADD_FN_N mn___reduce__, builtin_func_reduce, 1, 1
+    ADD_FN mn___get__, builtin_func_dunder_get
     extern method_descriptor_type
     lea rax, [rel method_descriptor_type]
     mov [rax + PyTypeObject.tp_dict], rbx
@@ -2212,8 +2218,20 @@ DEF_FUNC methods_init
     mov rbx, rax
     ADD_FN mn___call__, builtin_func_dunder_call
     ADD_FN_N mn___reduce__, builtin_func_reduce, 1, 1
+    ADD_FN mn___get__, builtin_func_dunder_get
     extern wrapper_descriptor_type
     lea rax, [rel wrapper_descriptor_type]
+    mov [rax + PyTypeObject.tp_dict], rbx
+    mov rdi, rax
+    call type_stamp_methods
+
+    ;; --- method_wrapper_type ("method-wrapper", e.g. (1).__add__) ---
+    call dict_new
+    mov rbx, rax
+    ADD_FN mn___call__, method_dunder_call
+    ADD_FN_N mn___reduce__, method_reduce, 1, 1
+    extern method_wrapper_type
+    lea rax, [rel method_wrapper_type]
     mov [rax + PyTypeObject.tp_dict], rbx
     mov rdi, rax
     call type_stamp_methods

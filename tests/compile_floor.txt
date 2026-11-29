@@ -66,6 +66,7 @@ test_bool_arith
 test_bool
 test_buffer_protocol
 test_builtin_arity
+test_builtin_callables
 test_builtin_dunder_new
 test_builtin_dunder_str
 test_builtin_errors
@@ -619,6 +620,7 @@ test_percent_format
 test_percent_star
 test_percent_typecheck
 test_phase1_modules
+test_phase3_introspection
 test_phase4
 test_phase6
 test_pickle_builtins
@@ -626,10 +628,12 @@ test_pickle_module
 test_poll_eintr
 test_pop_except_release
 test_posix_bytes_paths
+test_posix_dirfd
 test_posix_files
 test_posix_identity
 test_posix_more
 test_posix_pathlike
+test_posix_phase2
 test_posix_process
 test_posix_putenv
 test_posix
@@ -737,6 +741,7 @@ test_shutdown_finalizer
 test_signal_delivery
 test_signal_eintr
 test_signal_fsize
+test_signal_phase2
 test_signal
 test_signal_siginterrupt
 test_signal_wakeup_fd
@@ -788,6 +793,7 @@ test_sre_scanner_and_boundary
 test_ssl_basic
 test_ssl_shapes
 test_static_bases
+test_stdio_cli_phase6
 test_stdlib_glue
 test_stdlib_shims
 test_stdout_binary_half
@@ -915,6 +921,7 @@ test_union_flatten
 test_union_generic_alias
 test_union_hash
 test_unittest_package
+test_unlock2_bugs
 test_unpack_dict
 test_unpack_refcount
 test_unpack_spec

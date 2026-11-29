@@ -270,11 +270,18 @@ DEF_FUNC gen_iternext
     ; The body raised, and that exception is the result.  The caller's, if it
     ; had one, is ours to drop: the global gave up its reference above.
     test rcx, rcx
-    jz .gs_exc_settled
+    jz .gs_exc_pep479
     push rax
     push rdx
     mov rdi, rcx
     call obj_decref
+    pop rdx
+    pop rax
+.gs_exc_pep479:
+    push rax
+    push rdx
+    mov rdi, rbx
+    call gen_pep479_check
     pop rdx
     pop rax
 .gs_exc_settled:
@@ -323,6 +330,12 @@ DEF_FUNC gen_iternext
     ret
 
 .exhausted:
+    mov rax, [rbx + PyObject.ob_type]
+    lea rcx, [rel coro_type]
+    cmp rax, rcx
+    jne .exhausted_plain
+    SET_EXC exc_RuntimeError_type, "cannot reuse already awaited coroutine"
+.exhausted_plain:
     RET_NULL
     pop r12
     pop rbx
@@ -338,6 +351,122 @@ DEF_FUNC gen_iternext
     leave
     ret
 END_FUNC gen_iternext
+
+;; ============================================================================
+;; gen_pep479_check(rdi = PyGenObject *gen) -> void
+;;
+;; PEP 479: if current_exception is a StopIteration (or StopAsyncIteration for
+;; an async generator) escaping the frame body, replace it with a RuntimeError
+;; chained via __cause__ and __context__.
+;; ============================================================================
+global gen_pep479_check
+DEF_FUNC gen_pep479_check, 8            ; + 3 pushes = 32, 16-aligned
+    push rbx
+    push r12
+    push r13
+
+    mov rbx, rdi                        ; gen
+    mov r12, [gs:ThreadState.current_exception]
+    test r12, r12
+    jz .p479_done
+
+    ; Check if async_gen_type
+    mov rax, [rbx + PyObject.ob_type]
+    lea rcx, [rel async_gen_type]
+    cmp rax, rcx
+    je .p479_async
+
+    ; gen_type or coro_type: check StopIteration
+    extern exc_isinstance
+    mov rdi, r12
+    lea rsi, [rel exc_StopIteration_type]
+    call exc_isinstance                 ; err: static exc type cannot fail
+    test eax, eax
+    jz .p479_done
+
+    mov rax, [rbx + PyObject.ob_type]
+    lea rcx, [rel coro_type]
+    cmp rax, rcx
+    je .p479_coro_msg
+    CSTRING r13, "generator raised StopIteration"
+    jmp .p479_wrap
+.p479_coro_msg:
+    CSTRING r13, "coroutine raised StopIteration"
+    jmp .p479_wrap
+
+.p479_async:
+    mov rdi, r12
+    lea rsi, [rel exc_StopAsyncIteration_type]
+    call exc_isinstance                 ; err: static exc type cannot fail
+    test eax, eax
+    jnz .p479_async_sai
+    mov rdi, r12
+    lea rsi, [rel exc_StopIteration_type]
+    call exc_isinstance                 ; err: static exc type cannot fail
+    test eax, eax
+    jz .p479_done
+    CSTRING r13, "async generator raised StopIteration"
+    jmp .p479_wrap
+.p479_async_sai:
+    CSTRING r13, "async generator raised StopAsyncIteration"
+
+.p479_wrap:
+    ; Create RuntimeError(r13) with __cause__ = __context__ = r12
+    mov rdi, r13
+    call str_from_cstr
+    push rax                            ; msg str (owned)
+    sub rsp, 8                          ; 16-align
+    lea rdi, [rel exc_RuntimeError_type]
+    mov rsi, rax
+    mov edx, TAG_PTR
+    call exc_new
+    mov r13, rax                        ; new RuntimeError (owned)
+    add rsp, 8
+    pop rdi
+    call obj_decref                     ; release msg str
+
+    ; Set __cause__ = r12 (owned) and __suppress_context__ = 1, plus __context__ = r12
+    INCREF r12
+    mov [r13 + PyExceptionObject.exc_cause], r12
+    mov qword [r13 + PyExceptionObject.exc_suppress], 1
+    mov rdi, r13
+    mov rsi, r12
+    call exc_set_context
+
+    ; Replace current_exception with r13 (drops old owned ref on r12)
+    mov [gs:ThreadState.current_exception], r13
+    mov rdi, r12
+    call obj_decref
+
+.p479_done:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC gen_pep479_check
+
+;; gen_ignored_exit_error(rdi = PyGenObject *gen) -> void (sets RuntimeError)
+DEF_FUNC_LOCAL gen_ignored_exit_error
+    mov rax, [rdi + PyObject.ob_type]
+    lea rcx, [rel coro_type]
+    cmp rax, rcx
+    je .gie_coro
+    lea rcx, [rel async_gen_type]
+    cmp rax, rcx
+    je .gie_agen
+    SET_EXC exc_RuntimeError_type, "generator ignored GeneratorExit"
+    leave
+    ret
+.gie_coro:
+    SET_EXC exc_RuntimeError_type, "coroutine ignored GeneratorExit"
+    leave
+    ret
+.gie_agen:
+    SET_EXC exc_RuntimeError_type, "async generator ignored GeneratorExit"
+    leave
+    ret
+END_FUNC gen_ignored_exit_error
 
 ;; gen_running_error(self) -> NULL with ValueError pending
 DEF_FUNC_LOCAL gen_running_error
@@ -482,7 +611,8 @@ DEF_FUNC_LOCAL gen_dealloc_close, GDC_FRAME
 
     ; It yielded instead of finishing.  Python reports that; here it is
     ; recorded rather than raised, because there is nowhere to raise to.
-    SET_EXC exc_RuntimeError_type, "generator ignored GeneratorExit"
+    mov rdi, rbx
+    call gen_ignored_exit_error
     jmp .gdc_free
 
 .gdc_settle:
@@ -899,6 +1029,16 @@ DEF_FUNC gen_send
     test r12, r12
     jz .gs_exhausted
 
+    ; Sending non-None to a just-started generator or coroutine is a TypeError.
+    cmp qword [rbx + PyGenObject.gi_started], 0
+    jne .gs_started_ok
+    cmp r14d, TAG_PTR
+    jne .gs_just_started_err
+    lea rax, [rel none_singleton]
+    cmp r13, rax
+    jne .gs_just_started_err
+.gs_started_ok:
+
     ; Atomically claim gi_running (0 -> 1) before resuming
     xor eax, eax
     mov ecx, 1
@@ -939,11 +1079,18 @@ DEF_FUNC gen_send
     jmp .gsend_settled
 .gsend_raised:
     test rcx, rcx
-    jz .gsend_settled
+    jz .gsend_pep479
     push rax
     push rdx
     mov rdi, rcx
     call obj_decref
+    pop rdx
+    pop rax
+.gsend_pep479:
+    push rax
+    push rdx
+    mov rdi, rbx
+    call gen_pep479_check
     pop rdx
     pop rax
 .gsend_settled:
@@ -990,6 +1137,12 @@ DEF_FUNC gen_send
     ret
 
 .gs_exhausted:
+    mov rax, [rbx + PyObject.ob_type]
+    lea rcx, [rel coro_type]
+    cmp rax, rcx
+    jne .gs_exhausted_plain
+    SET_EXC exc_RuntimeError_type, "cannot reuse already awaited coroutine"
+.gs_exhausted_plain:
     RET_NULL
     pop r14
     pop r13
@@ -997,6 +1150,25 @@ DEF_FUNC gen_send
     pop rbx
     leave
     V_PACK rax, rdx             ; return one Value
+    ret
+
+.gs_just_started_err:
+    mov rax, [rbx + PyObject.ob_type]
+    lea rcx, [rel coro_type]
+    cmp rax, rcx
+    je .gs_just_started_coro
+    SET_EXC exc_TypeError_type, "can't send non-None value to a just-started generator"
+    jmp .gs_just_started_ret
+.gs_just_started_coro:
+    SET_EXC exc_TypeError_type, "can't send non-None value to a just-started coroutine"
+.gs_just_started_ret:
+    RET_NULL
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    V_PACK rax, rdx
     ret
 
 .gs_error:
@@ -1345,9 +1517,13 @@ DEF_FUNC gen_throw, GT_FRAME
     ; raising StopIteration over the top of it freed it twice.  Otherwise
     ; the caller's own pending exception goes back.
     cmp qword [gs:ThreadState.current_exception], 0
-    jne .gt_exhausted_propagating
+    jne .gt_exhausted_pep479
     mov rcx, [rbp - GT_SAVED_EXC]
     mov [gs:ThreadState.current_exception], rcx
+    jmp .gt_exhausted_propagating
+.gt_exhausted_pep479:
+    mov rdi, rbx
+    call gen_pep479_check
 .gt_exhausted_propagating:
 
     ; Exhausted.  Clear before freeing, as gen_iternext does.
@@ -1683,8 +1859,8 @@ DEF_FUNC gen_close_impl, GC_FRAME
 .gc_ignored_exit:
     ; It yielded instead of finishing, which Python reports.  Set rather than
     ; raised, for the reason in this function's header.
-    extern exc_RuntimeError_type
-    SET_EXC exc_RuntimeError_type, "generator ignored GeneratorExit"
+    mov rdi, [rbp - GC_GEN]
+    call gen_ignored_exit_error
     mov eax, 1
     pop rbx
     leave

@@ -15,6 +15,7 @@ OSError rather than silently becoming the wrong class.
 """
 
 import _bz2core
+import _thread
 
 __all__ = ["BZ2Compressor", "BZ2Decompressor"]
 
@@ -46,8 +47,11 @@ def _translate(exc):
 class _Stream:
     """What the two objects share: one core handle, ended once."""
 
+    _lock = None
+
     def __init__(self, mode, level):
         self._handle = -1
+        self._lock = _thread.allocate_lock()
         try:
             self._handle = _bz2core.stream_new(mode, level)
         except ValueError as e:
@@ -61,11 +65,19 @@ class _Stream:
         except ValueError as e:
             raise _translate(e) from None
 
-    def _close(self):
+    def _close_unlocked(self):
         h = self._handle
         self._handle = -1
         if h >= 0:
             _bz2core.stream_free(h)
+
+    def _close(self):
+        lock = self._lock
+        if lock is not None:
+            with lock:
+                self._close_unlocked()
+        else:
+            self._close_unlocked()
 
     def __del__(self):
         # A compressor holds 900 KB of block buffer at level 9, so a loop over
@@ -94,19 +106,21 @@ class BZ2Compressor(_Stream):
         super().__init__(_COMPRESS, compresslevel)
 
     def compress(self, data):
-        if self._flushed:
-            raise ValueError("Compressor has been flushed")
-        return self._feed(data, _BZ_RUN)
+        with self._lock:
+            if self._flushed:
+                raise ValueError("Compressor has been flushed")
+            return self._feed(data, _BZ_RUN)
 
     def flush(self):
-        if self._flushed:
-            # CPython words the two refusals differently, and a caller sees
-            # the difference.
-            raise ValueError("Repeated call to flush()")
-        out = self._feed(b"", _BZ_FINISH)
-        self._flushed = True
-        self._close()
-        return out
+        with self._lock:
+            if self._flushed:
+                # CPython words the two refusals differently, and a caller sees
+                # the difference.
+                raise ValueError("Repeated call to flush()")
+            out = self._feed(b"", _BZ_FINISH)
+            self._flushed = True
+            self._close_unlocked()
+            return out
 
 
 class BZ2Decompressor(_Stream):
@@ -133,17 +147,22 @@ class BZ2Decompressor(_Stream):
         super().__init__(_DECOMPRESS, 0)
 
     def decompress(self, data, max_length=-1):
-        if self.eof:
-            raise EOFError("End of stream already reached")
         max_length = _index(max_length, "max_length")
-        if self._handle < 0:
-            # Never initialised: see the class attributes above.  A closed
-            # handle cannot reach here, because eof is checked first.
+        lock = self._lock
+        if lock is None:
+            if self.eof:
+                raise EOFError("End of stream already reached")
             _check_buffer(data)
             return b""
-        out = self._feed(data, _BZ_RUN, max_length)
-        self._refresh()
-        return out
+        with lock:
+            if self.eof:
+                raise EOFError("End of stream already reached")
+            if self._handle < 0:
+                _check_buffer(data)
+                return b""
+            out = self._feed(data, _BZ_RUN, max_length)
+            self._refresh()
+            return out
 
     def _refresh(self):
         eof, needs_input, unused = _bz2core.stream_state(self._handle)
@@ -156,7 +175,7 @@ class BZ2Decompressor(_Stream):
             # rather than at collection.  unused_data has already been copied
             # out of the core.
             self.needs_input = False
-            self._close()
+            self._close_unlocked()
 
 
 def _check_buffer(data):

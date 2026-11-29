@@ -3,31 +3,31 @@
 # its number, and a new crash fails the target.
 # Whole packages outside the mission scope retain only the crash check.
 # Regenerate with: bash tests/pkg_probe.sh --record
-pass test_ast 125
+pass test_ast 126
 pass test_asyncio 2574
 pass test_concurrent_futures 247
 pass test_ctypes 518
 pass test_dataclasses 231
-pass test_doctest 1
+pass test_doctest 63
 pass test_email 1674
 pass test_future_stmt 22
 pass test_import 93
-pass test_importlib 1222
-pass test_inspect 262
-pass test_json 170
-pass test_lib2to3 668
+pass test_importlib 1226
+pass test_inspect 271
+pass test_json 179
+pass test_lib2to3 670
 pass test_module 26
-pass test_multiprocessing_fork 390
+pass test_multiprocessing_fork 391
 pass test_multiprocessing_forkserver 386
-pass test_multiprocessing_spawn 389
+pass test_multiprocessing_spawn 390
 pass test_peg_generator 92
-pass test_pydoc 65
+pass test_pydoc 79
 pass test_sqlite3 466
 pass test_tkinter 0
 pass test_tomllib 13
-pass test_tools 4
+pass test_tools 38
 pass test_ttk 0
-pass test_unittest 1027
-pass test_warnings 127
+pass test_unittest 1034
+pass test_warnings 130
 pass test_zipfile 296
 pass test_zoneinfo 180

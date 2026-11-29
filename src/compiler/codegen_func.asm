@@ -57,6 +57,7 @@ CF_SCOPE  equ 32
 CF_LINE   equ 40
 CF_ARGS   equ 48
 CF_CODE   equ 56
+CF_CIDX   equ 64          ; co_consts index of the compiled child code object
 CF_I      equ 72
 CF_RET    equ 80          ; the return annotation node, or 0
 CF_FLAGS  equ 88
@@ -331,6 +332,33 @@ DEF_FUNC cg_function, CF_FRAME
     test eax, eax
     jz .fail
 
+    ; --- compile the body first so the nested code object lands in the
+    ;     enclosing co_consts before default literals (matching CPython's
+    ;     constant ordering that test_dis inspects) ---
+    mov rdi, rbx
+    lea rsi, [rbp - CF_UNIT]
+    mov rdx, r13
+    mov rcx, [rbp - CF_FLAGS]
+    call cg_compile_body
+    mov [rbp - CF_CODE], rax
+    test rax, rax
+    jz .fail
+    ; CompUnit.consts holds a BORROWED pointer; the arena owns this reference.
+    mov rdi, rbx
+    mov rsi, rax
+    call ast_obj
+
+    ; Reserve the child code object's constant slot in the enclosing unit.
+    mov rdi, [rbp - CF_PARENT]
+    mov rsi, [rbp - CF_CODE]
+    call cg_const
+    mov [rbp - CF_CIDX], rax
+
+    ; Restore enclosing scope for defaults/annotations/closure evaluation.
+    mov rax, [rbp - CF_PARENT]
+    mov eax, [rax + CompUnit.scope]
+    mov [rbx + Comp.cur_scope], eax
+
     ; --- defaults are evaluated HERE, in the enclosing scope ---
     mov rdi, rbx
     mov rsi, [rbp - CF_PARENT]
@@ -375,27 +403,10 @@ DEF_FUNC cg_function, CF_FRAME
     je .fail
     or [rbp - CF_I], rax
 
-    ; --- compile the body into a unit of its own ---
-    mov rdi, rbx
-    lea rsi, [rbp - CF_UNIT]
-    mov rdx, r13
-    mov rcx, [rbp - CF_FLAGS]
-    call cg_compile_body
-    mov [rbp - CF_CODE], rax
-    test rax, rax
-    jz .fail
-    ; CompUnit.consts holds a BORROWED pointer; the arena owns this reference.
-    mov rdi, rbx
-    mov rsi, rax
-    call ast_obj
-
-    ; The finished code object becomes a constant of the enclosing unit.
-    mov rdi, [rbp - CF_PARENT]
-    mov rsi, [rbp - CF_CODE]
-    call cg_const
-    mov rdx, rax
+    ; Push the child code object and build the function.
     mov rdi, [rbp - CF_PARENT]
     mov esi, OP_LOAD_CONST
+    mov rdx, [rbp - CF_CIDX]
     mov rcx, [rbp - CF_LINE]
     call cg_emit
 
@@ -405,10 +416,6 @@ DEF_FUNC cg_function, CF_FRAME
     mov rcx, [rbp - CF_LINE]
     call cg_emit
 
-    ; Restore the enclosing scope for whatever follows.
-    mov rax, [rbp - CF_PARENT]
-    mov eax, [rax + CompUnit.scope]
-    mov [rbx + Comp.cur_scope], eax
     mov eax, 1
     jmp .ret
 .fail:
@@ -1073,6 +1080,9 @@ DEF_FUNC cg_docstring, CDS_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - CDS_UNIT], rsi
+    extern main_sysflags
+    cmp byte [rel main_sysflags + SF_OPTIMIZE], 2
+    jae .cds_none
 
     mov rdi, rbx
     mov rsi, rdx
@@ -1164,6 +1174,8 @@ DEF_FUNC cg_seed_doc_const, CSD_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - CSD_UNIT], rsi
+    cmp byte [rel main_sysflags + SF_OPTIMIZE], 2
+    jae .csd_none
 
     mov rdi, rbx
     mov rsi, rdx

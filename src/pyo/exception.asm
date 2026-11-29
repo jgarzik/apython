@@ -725,7 +725,22 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     call dict_get_mro
     V_UNPACK rax, rdx           ; dict_get returns a Value
     test edx, edx
-    jnz .found_in_type
+    jz .eg_type_next
+    ; Skip self-referential getset descriptors published by init_attrs.asm
+    ; (whose gs_get == exc_getattr) so they fall through to .not_found
+    ; defaults instead of recursing or leaking the descriptor object.
+    cmp edx, TAG_PTR
+    jne .found_in_type
+    mov rcx, [rax + PyObject.ob_type]
+    extern getset_descr_type
+    lea r8, [rel getset_descr_type]
+    cmp rcx, r8
+    jne .found_in_type
+    lea r8, [rel exc_getattr]
+    cmp [rax + PyGetSetDescrObject.gs_get], r8
+    jne .found_in_type
+    mov rdi, rax
+    call obj_decref
 .eg_type_next:
     MRO_NEXT r14, r13
     jmp .eg_type_walk
@@ -763,6 +778,11 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     test eax, eax
     jz .eg_import_default
     lea rdi, [r12 + PyStrObject.data]
+    CSTRING rsi, "name_from"
+    call ap_strcmp
+    test eax, eax
+    jz .eg_import_default
+    lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "msg"
     call ap_strcmp
     test eax, eax
@@ -794,10 +814,14 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     ret
 
 .eg_name_default:
-    ; `name` belongs to both, so ask about AttributeError and fall through to
-    ; the ImportError question.
+    ; `name` belongs to AttributeError, NameError, and ImportError.
     mov rdi, rbx
     lea rsi, [rel exc_AttributeError_type]
+    call exc_isinstance         ; err: a static type is never refused
+    test eax, eax
+    jnz .return_none
+    mov rdi, rbx
+    lea rsi, [rel exc_NameError_type]
     call exc_isinstance         ; err: a static type is never refused
     test eax, eax
     jnz .return_none

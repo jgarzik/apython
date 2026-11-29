@@ -133,6 +133,8 @@ regen:
 	mv src/modules/ucd32_tables.asm.new src/modules/ucd32_tables.asm
 	$(PYTHON) src/compiler/gen_ast.py > lib/_ast.py.new
 	mv lib/_ast.py.new lib/_ast.py
+	$(PYTHON) src/compiler/gen_builtins_doc.py > src/builtins_doc.asm.new
+	mv src/builtins_doc.asm.new src/builtins_doc.asm
 	$(PYTHON) src/compiler/gen_encodings.py lib/encodings
 	$(PYTHON) src/gen_dtoa.py
 

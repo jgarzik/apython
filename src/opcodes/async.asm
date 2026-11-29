@@ -77,7 +77,8 @@ extern dunder_lookup
 extern dunder_call_1
 extern raise_type_error_with_name
 
-DEF_FUNC_LOCAL async_awaitable_iter, AAI_FRAME
+global async_awaitable_iter
+DEF_FUNC async_awaitable_iter, AAI_FRAME
     mov [rbp - AAI_OBJ], rdi
     V_TEST_PTR rdi, rax
     ja .aai_no
@@ -158,10 +159,19 @@ DEF_FUNC_LOCAL async_awaitable_iter, AAI_FRAME
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel coro_type]
     cmp rcx, rdx
-    je .aai_not_iter
+    je .aai_coro
     cmp qword [rcx + PyTypeObject.tp_iternext], 0
     je .aai_not_iter
     xor edx, edx
+    leave
+    ret
+
+.aai_coro:
+    mov rdi, rax
+    call obj_decref
+    xor ecx, ecx
+    xor eax, eax
+    mov edx, 3
     leave
     ret
 
@@ -230,11 +240,19 @@ DEF_FUNC_BARE op_get_awaitable
     pop rax
 
     ; CPython GET_AWAITABLE: if the awaitable is a coroutine that is already
-    ; awaiting another awaitable (`cr_await is not None`), reject the second
-    ; `await` with RuntimeError("coroutine is being awaited already").
+    ; finished (`cr_frame is None`), reject with "cannot reuse already awaited
+    ; coroutine"; if awaiting another awaitable (`cr_await is not None`), reject
+    ; with "coroutine is being awaited already".
     lea rcx, [rel coro_type]
     cmp [rax + PyObject.ob_type], rcx
     jne .gaw_push
+    cmp qword [rax + PyGenObject.gi_frame], 0
+    jne .gaw_check_yf
+    mov rdi, rax
+    call obj_decref
+    PUBLISH_SP
+    RAISE exc_RuntimeError_type, "cannot reuse already awaited coroutine"
+.gaw_check_yf:
     push rax
     sub rsp, 8
     mov rdi, rax
@@ -244,6 +262,7 @@ DEF_FUNC_BARE op_get_awaitable
     add rsp, 8
     pop rdi
     call obj_decref
+    PUBLISH_SP
     RAISE exc_RuntimeError_type, "coroutine is being awaited already"
 .gaw_not_awaited:
     add rsp, 8
@@ -257,6 +276,8 @@ DEF_FUNC_BARE op_get_awaitable
     je .gaw_propagate
     cmp edx, 2
     je .gaw_not_iter
+    cmp edx, 3
+    je .gaw_ret_coro
     VPEEK rsi
     cmp ecx, 1
     je .gaw_aenter
@@ -275,6 +296,9 @@ DEF_FUNC_BARE op_get_awaitable
     mov rsi, r8
     CSTRING rdi, `__await__() returned non-iterator of type '\x01'`
     jmp raise_type_error_with_name
+
+.gaw_ret_coro:
+    RAISE exc_TypeError_type, "__await__() returned a coroutine"
 
 .gaw_propagate:
     extern eval_exception_unwind

@@ -27,6 +27,7 @@ class AST:
     __module__ = "ast"
 
     _fields = ()
+    __match_args__ = ()
     _attributes = ()
 
     def __init__(self, *args, **kwargs):
@@ -45,6 +46,7 @@ class AST:
 class alias(AST):
     __module__ = "ast"
     _fields = ('name', 'asname')
+    __match_args__ = _fields
     _attributes = ('lineno', 'col_offset', 'end_lineno', 'end_col_offset')
     asname = None
 
@@ -52,6 +54,7 @@ class alias(AST):
 class arg(AST):
     __module__ = "ast"
     _fields = ('arg', 'annotation', 'type_comment')
+    __match_args__ = _fields
     _attributes = ('lineno', 'col_offset', 'end_lineno', 'end_col_offset')
     annotation = None
     type_comment = None
@@ -60,6 +63,7 @@ class arg(AST):
 class arguments(AST):
     __module__ = "ast"
     _fields = ('posonlyargs', 'args', 'vararg', 'kwonlyargs', 'kw_defaults', 'kwarg', 'defaults')
+    __match_args__ = _fields
     vararg = None
     kwarg = None
 
@@ -123,6 +127,7 @@ class NotIn(cmpop):
 class comprehension(AST):
     __module__ = "ast"
     _fields = ('target', 'iter', 'ifs', 'is_async')
+    __match_args__ = _fields
 
 
 class excepthandler(AST):
@@ -133,6 +138,7 @@ class excepthandler(AST):
 class ExceptHandler(excepthandler):
     __module__ = "ast"
     _fields = ('type', 'name', 'body')
+    __match_args__ = _fields
     type = None
     name = None
 
@@ -145,108 +151,129 @@ class expr(AST):
 class Attribute(expr):
     __module__ = "ast"
     _fields = ('value', 'attr', 'ctx')
+    __match_args__ = _fields
 
 
 class Await(expr):
     __module__ = "ast"
     _fields = ('value',)
+    __match_args__ = _fields
 
 
 class BinOp(expr):
     __module__ = "ast"
     _fields = ('left', 'op', 'right')
+    __match_args__ = _fields
 
 
 class BoolOp(expr):
     __module__ = "ast"
     _fields = ('op', 'values')
+    __match_args__ = _fields
 
 
 class Call(expr):
     __module__ = "ast"
     _fields = ('func', 'args', 'keywords')
+    __match_args__ = _fields
 
 
 class Compare(expr):
     __module__ = "ast"
     _fields = ('left', 'ops', 'comparators')
+    __match_args__ = _fields
 
 
 class Constant(expr):
     __module__ = "ast"
     _fields = ('value', 'kind')
+    __match_args__ = _fields
     kind = None
 
 
 class Dict(expr):
     __module__ = "ast"
     _fields = ('keys', 'values')
+    __match_args__ = _fields
 
 
 class DictComp(expr):
     __module__ = "ast"
     _fields = ('key', 'value', 'generators')
+    __match_args__ = _fields
 
 
 class FormattedValue(expr):
     __module__ = "ast"
     _fields = ('value', 'conversion', 'format_spec')
+    __match_args__ = _fields
     format_spec = None
 
 
 class GeneratorExp(expr):
     __module__ = "ast"
     _fields = ('elt', 'generators')
+    __match_args__ = _fields
 
 
 class IfExp(expr):
     __module__ = "ast"
     _fields = ('test', 'body', 'orelse')
+    __match_args__ = _fields
 
 
 class JoinedStr(expr):
     __module__ = "ast"
     _fields = ('values',)
+    __match_args__ = _fields
 
 
 class Lambda(expr):
     __module__ = "ast"
     _fields = ('args', 'body')
+    __match_args__ = _fields
 
 
 class List(expr):
     __module__ = "ast"
     _fields = ('elts', 'ctx')
+    __match_args__ = _fields
 
 
 class ListComp(expr):
     __module__ = "ast"
     _fields = ('elt', 'generators')
+    __match_args__ = _fields
 
 
 class Name(expr):
     __module__ = "ast"
     _fields = ('id', 'ctx')
+    __match_args__ = _fields
 
 
 class NamedExpr(expr):
     __module__ = "ast"
     _fields = ('target', 'value')
+    __match_args__ = _fields
 
 
 class Set(expr):
     __module__ = "ast"
     _fields = ('elts',)
+    __match_args__ = _fields
 
 
 class SetComp(expr):
     __module__ = "ast"
     _fields = ('elt', 'generators')
+    __match_args__ = _fields
 
 
 class Slice(expr):
     __module__ = "ast"
     _fields = ('lower', 'upper', 'step')
+    __match_args__ = _fields
     lower = None
     upper = None
     step = None
@@ -255,32 +282,38 @@ class Slice(expr):
 class Starred(expr):
     __module__ = "ast"
     _fields = ('value', 'ctx')
+    __match_args__ = _fields
 
 
 class Subscript(expr):
     __module__ = "ast"
     _fields = ('value', 'slice', 'ctx')
+    __match_args__ = _fields
 
 
 class Tuple(expr):
     __module__ = "ast"
     _fields = ('elts', 'ctx')
+    __match_args__ = _fields
 
 
 class UnaryOp(expr):
     __module__ = "ast"
     _fields = ('op', 'operand')
+    __match_args__ = _fields
 
 
 class Yield(expr):
     __module__ = "ast"
     _fields = ('value',)
+    __match_args__ = _fields
     value = None
 
 
 class YieldFrom(expr):
     __module__ = "ast"
     _fields = ('value',)
+    __match_args__ = _fields
 
 
 class expr_context(AST):
@@ -302,6 +335,7 @@ class Store(expr_context):
 class keyword(AST):
     __module__ = "ast"
     _fields = ('arg', 'value')
+    __match_args__ = _fields
     _attributes = ('lineno', 'col_offset', 'end_lineno', 'end_col_offset')
     arg = None
 
@@ -309,6 +343,7 @@ class keyword(AST):
 class match_case(AST):
     __module__ = "ast"
     _fields = ('pattern', 'guard', 'body')
+    __match_args__ = _fields
     guard = None
 
 
@@ -319,21 +354,25 @@ class mod(AST):
 class Expression(mod):
     __module__ = "ast"
     _fields = ('body',)
+    __match_args__ = _fields
 
 
 class FunctionType(mod):
     __module__ = "ast"
     _fields = ('argtypes', 'returns')
+    __match_args__ = _fields
 
 
 class Interactive(mod):
     __module__ = "ast"
     _fields = ('body',)
+    __match_args__ = _fields
 
 
 class Module(mod):
     __module__ = "ast"
     _fields = ('body', 'type_ignores')
+    __match_args__ = _fields
 
 
 class operator(AST):
@@ -400,6 +439,7 @@ class pattern(AST):
 class MatchAs(pattern):
     __module__ = "ast"
     _fields = ('pattern', 'name')
+    __match_args__ = _fields
     pattern = None
     name = None
 
@@ -407,38 +447,45 @@ class MatchAs(pattern):
 class MatchClass(pattern):
     __module__ = "ast"
     _fields = ('cls', 'patterns', 'kwd_attrs', 'kwd_patterns')
+    __match_args__ = _fields
 
 
 class MatchMapping(pattern):
     __module__ = "ast"
     _fields = ('keys', 'patterns', 'rest')
+    __match_args__ = _fields
     rest = None
 
 
 class MatchOr(pattern):
     __module__ = "ast"
     _fields = ('patterns',)
+    __match_args__ = _fields
 
 
 class MatchSequence(pattern):
     __module__ = "ast"
     _fields = ('patterns',)
+    __match_args__ = _fields
 
 
 class MatchSingleton(pattern):
     __module__ = "ast"
     _fields = ('value',)
+    __match_args__ = _fields
 
 
 class MatchStar(pattern):
     __module__ = "ast"
     _fields = ('name',)
+    __match_args__ = _fields
     name = None
 
 
 class MatchValue(pattern):
     __module__ = "ast"
     _fields = ('value',)
+    __match_args__ = _fields
 
 
 class stmt(AST):
@@ -449,30 +496,35 @@ class stmt(AST):
 class AnnAssign(stmt):
     __module__ = "ast"
     _fields = ('target', 'annotation', 'value', 'simple')
+    __match_args__ = _fields
     value = None
 
 
 class Assert(stmt):
     __module__ = "ast"
     _fields = ('test', 'msg')
+    __match_args__ = _fields
     msg = None
 
 
 class Assign(stmt):
     __module__ = "ast"
     _fields = ('targets', 'value', 'type_comment')
+    __match_args__ = _fields
     type_comment = None
 
 
 class AsyncFor(stmt):
     __module__ = "ast"
     _fields = ('target', 'iter', 'body', 'orelse', 'type_comment')
+    __match_args__ = _fields
     type_comment = None
 
 
 class AsyncFunctionDef(stmt):
     __module__ = "ast"
     _fields = ('name', 'args', 'body', 'decorator_list', 'returns', 'type_comment', 'type_params')
+    __match_args__ = _fields
     returns = None
     type_comment = None
 
@@ -480,12 +532,14 @@ class AsyncFunctionDef(stmt):
 class AsyncWith(stmt):
     __module__ = "ast"
     _fields = ('items', 'body', 'type_comment')
+    __match_args__ = _fields
     type_comment = None
 
 
 class AugAssign(stmt):
     __module__ = "ast"
     _fields = ('target', 'op', 'value')
+    __match_args__ = _fields
 
 
 class Break(stmt):
@@ -495,6 +549,7 @@ class Break(stmt):
 class ClassDef(stmt):
     __module__ = "ast"
     _fields = ('name', 'bases', 'keywords', 'body', 'decorator_list', 'type_params')
+    __match_args__ = _fields
 
 
 class Continue(stmt):
@@ -504,22 +559,26 @@ class Continue(stmt):
 class Delete(stmt):
     __module__ = "ast"
     _fields = ('targets',)
+    __match_args__ = _fields
 
 
 class Expr(stmt):
     __module__ = "ast"
     _fields = ('value',)
+    __match_args__ = _fields
 
 
 class For(stmt):
     __module__ = "ast"
     _fields = ('target', 'iter', 'body', 'orelse', 'type_comment')
+    __match_args__ = _fields
     type_comment = None
 
 
 class FunctionDef(stmt):
     __module__ = "ast"
     _fields = ('name', 'args', 'body', 'decorator_list', 'returns', 'type_comment', 'type_params')
+    __match_args__ = _fields
     returns = None
     type_comment = None
 
@@ -527,21 +586,25 @@ class FunctionDef(stmt):
 class Global(stmt):
     __module__ = "ast"
     _fields = ('names',)
+    __match_args__ = _fields
 
 
 class If(stmt):
     __module__ = "ast"
     _fields = ('test', 'body', 'orelse')
+    __match_args__ = _fields
 
 
 class Import(stmt):
     __module__ = "ast"
     _fields = ('names',)
+    __match_args__ = _fields
 
 
 class ImportFrom(stmt):
     __module__ = "ast"
     _fields = ('module', 'names', 'level')
+    __match_args__ = _fields
     module = None
     level = None
 
@@ -549,11 +612,13 @@ class ImportFrom(stmt):
 class Match(stmt):
     __module__ = "ast"
     _fields = ('subject', 'cases')
+    __match_args__ = _fields
 
 
 class Nonlocal(stmt):
     __module__ = "ast"
     _fields = ('names',)
+    __match_args__ = _fields
 
 
 class Pass(stmt):
@@ -563,6 +628,7 @@ class Pass(stmt):
 class Raise(stmt):
     __module__ = "ast"
     _fields = ('exc', 'cause')
+    __match_args__ = _fields
     exc = None
     cause = None
 
@@ -570,32 +636,38 @@ class Raise(stmt):
 class Return(stmt):
     __module__ = "ast"
     _fields = ('value',)
+    __match_args__ = _fields
     value = None
 
 
 class Try(stmt):
     __module__ = "ast"
     _fields = ('body', 'handlers', 'orelse', 'finalbody')
+    __match_args__ = _fields
 
 
 class TryStar(stmt):
     __module__ = "ast"
     _fields = ('body', 'handlers', 'orelse', 'finalbody')
+    __match_args__ = _fields
 
 
 class TypeAlias(stmt):
     __module__ = "ast"
     _fields = ('name', 'type_params', 'value')
+    __match_args__ = _fields
 
 
 class While(stmt):
     __module__ = "ast"
     _fields = ('test', 'body', 'orelse')
+    __match_args__ = _fields
 
 
 class With(stmt):
     __module__ = "ast"
     _fields = ('items', 'body', 'type_comment')
+    __match_args__ = _fields
     type_comment = None
 
 
@@ -606,6 +678,7 @@ class type_ignore(AST):
 class TypeIgnore(type_ignore):
     __module__ = "ast"
     _fields = ('lineno', 'tag')
+    __match_args__ = _fields
 
 
 class type_param(AST):
@@ -616,17 +689,20 @@ class type_param(AST):
 class ParamSpec(type_param):
     __module__ = "ast"
     _fields = ('name',)
+    __match_args__ = _fields
 
 
 class TypeVar(type_param):
     __module__ = "ast"
     _fields = ('name', 'bound')
+    __match_args__ = _fields
     bound = None
 
 
 class TypeVarTuple(type_param):
     __module__ = "ast"
     _fields = ('name',)
+    __match_args__ = _fields
 
 
 class unaryop(AST):
@@ -652,6 +728,7 @@ class USub(unaryop):
 class withitem(AST):
     __module__ = "ast"
     _fields = ('context_expr', 'optional_vars')
+    __match_args__ = _fields
     optional_vars = None
 
 

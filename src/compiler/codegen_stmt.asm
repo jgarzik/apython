@@ -1712,6 +1712,16 @@ DEF_FUNC_LOCAL cg_s_assert, CST_FRAME
     push rbx
     push r12
     push r13
+    extern main_sysflags
+    cmp byte [rel main_sysflags + SF_OPTIMIZE], 0
+    je .csa_emit
+    mov eax, 1
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.csa_emit:
     mov rbx, rdi
     mov r12, rsi
     mov r13, rdx

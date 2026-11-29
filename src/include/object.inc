@@ -375,6 +375,7 @@ struc PyFuncObject
     .func_module:   resq 1  ; +104: __module__ once assigned, or NULL for the
                             ;      globals' __name__ -- a field, like __doc__,
                             ;      so functools.wraps and friends can set it
+    .func_type_params: resq 1 ; +112: __type_params__ tuple or NULL (empty ())
 endstruc
 
 ; Code object
@@ -1408,6 +1409,7 @@ struc PyDirEntryObject
     .de_type:   resq 1      ; +40: d_type from the dirent, DT_UNKNOWN if the
                             ;      filesystem did not say
     .de_ino:    resq 1      ; +48: d_ino, what .inode() answers
+    .de_dirfd:  resq 1      ; +56: dir_fd from scandir(fd), or -100 (AT_FDCWD)
 endstruc
 
 ; The iterator scandir() returns.  It holds the entries it has already built --
@@ -1888,8 +1890,9 @@ struc PyBuiltinObject
     ; method_descriptor and wrapper_descriptor -- reprd three ways; this tree
     ; has one, so the type it belongs to and which kind it is are fields.
     .func_owner:  resq 1  ; +64: the type whose method this is, or 0
-    .func_kind:   resq 1  ; +72: 0 plain function, 1 method, 2 slot wrapper
+    .func_kind:   resq 1  ; +72: 0 plain function, 1 method, 2 slot wrapper, 3 on-type, 4 pywrap
     .func_module: resq 1  ; +80: module name str (owned) for non-builtins, or 0
+    .func_self:   resq 1  ; +88: bound receiver Value (or wrapped PyFuncObject* for PYWRAP), or 0
 endstruc
 
 BUILTIN_KIND_FUNCTION equ 0
@@ -1902,6 +1905,9 @@ BUILTIN_KIND_WRAPPER  equ 2
 ; check in builtin_func_call has to leave them alone, since what arrives is a
 ; class or nothing at all rather than one of the owner's instances.
 BUILTIN_KIND_ON_TYPE equ 3
+; Python stand-in function wrapped as a non-binding builtin_function_or_method
+; (used by lib/*.py modules like _io.open so storing on a class never binds).
+BUILTIN_KIND_PYWRAP  equ 4
 
 ;; ============================================================================
 ;; The GC header, and the traverse helpers

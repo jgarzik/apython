@@ -1664,7 +1664,10 @@ END_FUNC str_hash
 ;; itself, and siphash would be slower.
 ;; ============================================================================
 DEF_FUNC_BARE str_hash_bytes
+    test rsi, rsi
+    jz .empty
     mov rax, 0xcbf29ce484222325     ; FNV offset basis
+    xor rax, [rel hash_seed]
     mov rdx, 0x100000001b3          ; FNV prime
     ; 4x unrolled FNV-1a loop
 align 16
@@ -1702,7 +1705,16 @@ align 16
     mov rax, -2
 .out:
     ret
+.empty:
+    xor eax, eax
+    ret
 END_FUNC str_hash_bytes
+
+section .bss
+alignb 8
+global hash_seed
+hash_seed: resq 1
+section .text
 
 ;; ============================================================================
 ;; str_concat(PyObject *a, PyObject *b, ?, ecx=right_tag) -> (rax,edx) fat value

@@ -239,7 +239,12 @@ DEF_FUNC io_text_encoding_fn
     leave
     ret
 .te_default:
+    extern main_sysflags
     lea rdi, [rel im_v_locale]
+    cmp byte [rel main_sysflags + SF_UTF8_MODE], 0
+    je .te_ret_cstr
+    CSTRING rdi, "utf-8"
+.te_ret_cstr:
     call str_from_cstr_heap
     mov edx, TAG_PTR
     leave
@@ -1592,7 +1597,7 @@ DEF_FUNC_LOCAL fileio_readall_impl, FRA_FRAME
     je .fra_handler_raised
     neg rax
     cmp rax, EAGAIN
-    je .fra_eof                 ; what has been read so far is the answer
+    je .fra_eagain
     push rax
     mov rdi, [rbp - FRA_BUF]
     call ap_free
@@ -1600,6 +1605,17 @@ DEF_FUNC_LOCAL fileio_readall_impl, FRA_FRAME
     xor esi, esi
     call set_oserror
     jmp .fail
+.fra_eagain:
+    ; If bytes were already read, return them; if nothing was read yet on a
+    ; non-blocking descriptor, return None (distinguishing EAGAIN from EOF).
+    cmp qword [rbp - FRA_LEN], 0
+    jne .fra_eof
+    mov rdi, [rbp - FRA_BUF]
+    call ap_free
+    LOAD_NONE rax
+    INCREF rax
+    leave
+    ret
 .fra_handler_raised:
     mov rdi, [rbp - FRA_BUF]
     call ap_free

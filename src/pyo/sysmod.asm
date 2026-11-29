@@ -381,8 +381,8 @@ DEF_FUNC sys_module_init, 40
     mov [rbp - SMI_ARGC], rdi          ; argc
     mov [rbp - SMI_ARGV], rsi         ; argv
 
-    ; Initialize int_max_str_digits to 4300 (CPython default)
-    mov qword [rel sys_int_max_str_digits], 4300
+    ; sys_int_max_str_digits defaults to 4300 in .data and may already have been
+    ; overridden by -X int_max_str_digits or PYTHONINTMAXSTRDIGITS in main.asm.
 
     ; Create sys.modules dict
     call dict_new
@@ -1023,7 +1023,11 @@ DEF_FUNC sys_module_init, 40
     inc r12d
     cmp r12d, SYSFLAGS_COUNT
     jb .flags_field
-    SS_SET 17, V_INT(4300)
+    mov rdx, [rel sys_int_max_str_digits]
+    V_PACK_I64 rdx, rax
+    mov rdi, rbx
+    mov esi, 17
+    call structseq_set
     lea rdi, [rel sm_flags]
     call str_from_cstr_heap
     push rax
@@ -2730,7 +2734,10 @@ END_FUNC sah_store
 SDH_VAL   equ 8
 SDH_REPR  equ 16
 SDH_KW    equ 24
-SDH_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
+SDH_ENC   equ 32
+SDH_TMP   equ 40
+SDH_ARGS  equ 56            ; 2 qwords at -56, -48
+SDH_FRAME equ 64            ; + 0 pushes = 64, 16-aligned
 DEF_FUNC sys_displayhook_func, SDH_FRAME
     cmp rsi, 1
     jne .sdh_args
@@ -2759,14 +2766,187 @@ DEF_FUNC sys_displayhook_func, SDH_FRAME
     mov rcx, [rbp - SDH_KW]
     mov [gs:ThreadState.kw_names_pending], rcx
 
+    test rax, rax
+    jnz .sdh_printed
+
+    ; If printing failed with UnicodeEncodeError, re-encode with
+    ; backslashreplace using sys.stdout.encoding and retry (CPython displayhook).
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .sdh_fail_repr
+    extern exc_UnicodeEncodeError_type
+    extern exc_isinstance
+    lea rsi, [rel exc_UnicodeEncodeError_type]
+    call exc_isinstance         ; err: static exception type never raises
+    test eax, eax
+    jz .sdh_fail_repr
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+
+    ; Fetch sys.stdout.encoding (fallback "ascii")
+    mov qword [rbp - SDH_ENC], 0
+    mov rax, [rel sys_module_obj]
+    test rax, rax
+    jz .sdh_enc_fallback
+    CSTRING rdi, "stdout"
+    call str_from_cstr_heap
+    mov [rbp - SDH_TMP], rax
+    mov rdi, [rel sys_module_obj]
+    mov rdi, [rdi + PyModuleObject.mod_dict]
+    mov rsi, rax
+    call dict_get_str
+    mov rdx, rax
+    mov rdi, [rbp - SDH_TMP]
+    push rdx
+    sub rsp, 8
+    call obj_decref
+    add rsp, 8
+    pop rdx
+    test rdx, rdx
+    jz .sdh_enc_fallback
+    mov [rbp - SDH_TMP], rdx
+    CSTRING rdi, "encoding"
+    call str_from_cstr_heap
     push rax
-    push rax                    ; pad
+    sub rsp, 8
+    mov rdi, [rbp - SDH_TMP]
+    mov rsi, rax
+    call obj_getattr_opt        ; err: cleared below
+    mov [rbp - SDH_ENC], rax
+    add rsp, 8
+    pop rdi
+    call obj_decref
+    mov rdi, [rbp - SDH_TMP]
+    DECREF_V rdi, rcx
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .sdh_chk_enc
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+.sdh_chk_enc:
+    mov rax, [rbp - SDH_ENC]
+    test rax, rax
+    jz .sdh_enc_fallback
+    V_TEST_PTR rax, rcx
+    ja .sdh_enc_drop
+    lea rcx, [rel str_type]
+    cmp [rax + PyObject.ob_type], rcx
+    je .sdh_have_enc
+.sdh_enc_drop:
+    mov rdi, rax
+    DECREF_V rdi, rcx
+.sdh_enc_fallback:
+    CSTRING rdi, "ascii"
+    call str_from_cstr_heap
+    mov [rbp - SDH_ENC], rax
+.sdh_have_enc:
+    ; bytes = text.encode(encoding, 'backslashreplace')
+    CSTRING rdi, "encode"
+    call str_from_cstr_heap
+    mov [rbp - SDH_TMP], rax
+    mov rdi, [rbp - SDH_REPR]
+    mov rsi, rax
+    call obj_getattr_opt
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - SDH_TMP]
+    call obj_decref
+    add rsp, 8
+    pop rdi                     ; bound encode method
+    test rdi, rdi
+    jz .sdh_fail_enc
+    mov [rbp - SDH_TMP], rdi
+    mov rax, [rbp - SDH_ENC]
+    mov [rbp - SDH_ARGS], rax
+    CSTRING rdi, "backslashreplace"
+    call str_from_cstr_heap
+    mov [rbp - SDH_ARGS + 8], rax
+    mov rax, [gs:ThreadState.kw_names_pending]
+    mov [rbp - SDH_KW], rax
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    mov rdi, [rbp - SDH_TMP]
+    lea rsi, [rbp - SDH_ARGS]
+    mov edx, 2
+    call obj_call_n             ; err: tested below after cleanup
+    mov rcx, [rbp - SDH_KW]
+    mov [gs:ThreadState.kw_names_pending], rcx
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - SDH_ARGS + 8]
+    call obj_decref
+    mov rdi, [rbp - SDH_TMP]
+    DECREF_V rdi, rcx
+    add rsp, 8
+    pop rax                     ; encoded bytes or 0
+    test rax, rax
+    jz .sdh_fail_enc
+    ; escaped_str = bytes.decode(encoding, 'strict')
+    mov [rbp - SDH_TMP], rax
+    CSTRING rdi, "decode"
+    call str_from_cstr_heap
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - SDH_TMP]
+    mov rsi, rax
+    call obj_getattr_opt
+    mov rcx, rax
+    add rsp, 8
+    pop rdi
+    push rcx
+    sub rsp, 8
+    call obj_decref
+    mov rdi, [rbp - SDH_TMP]
+    call obj_decref
+    add rsp, 8
+    pop rdi                     ; bound decode method
+    test rdi, rdi
+    jz .sdh_fail_enc
+    mov [rbp - SDH_TMP], rdi
+    mov rax, [rbp - SDH_ENC]
+    mov [rbp - SDH_ARGS], rax
+    CSTRING rdi, "strict"
+    call str_from_cstr_heap
+    mov [rbp - SDH_ARGS + 8], rax
+    mov rax, [gs:ThreadState.kw_names_pending]
+    mov [rbp - SDH_KW], rax
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    mov rdi, [rbp - SDH_TMP]
+    lea rsi, [rbp - SDH_ARGS]
+    mov edx, 2
+    call obj_call_n             ; err: tested below after cleanup
+    mov rcx, [rbp - SDH_KW]
+    mov [gs:ThreadState.kw_names_pending], rcx
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - SDH_ARGS + 8]
+    call obj_decref
+    mov rdi, [rbp - SDH_TMP]
+    DECREF_V rdi, rcx
+    mov rdi, [rbp - SDH_ENC]
+    call obj_decref
+    add rsp, 8
+    pop rax                     ; escaped str or 0
+    test rax, rax
+    jz .sdh_fail_repr
+    ; Replace SDH_REPR with escaped str and retry builtin_print
+    mov rdi, [rbp - SDH_REPR]
+    mov [rbp - SDH_REPR], rax
+    call obj_decref
+    mov rax, [gs:ThreadState.kw_names_pending]
+    mov [rbp - SDH_KW], rax
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    lea rdi, [rbp - SDH_REPR]
+    mov esi, 1
+    call builtin_print          ; err: tested below after kw restore
+    mov rcx, [rbp - SDH_KW]
+    mov [gs:ThreadState.kw_names_pending], rcx
+    test rax, rax
+    jz .sdh_fail_repr
+
+.sdh_printed:
     mov rdi, [rbp - SDH_REPR]
     call obj_decref
-    pop rax
-    pop rax
-    test rax, rax
-    jz .sdh_failed              ; the write raised
 
     ; builtins._ = value
     lea rdi, [rel sm_underscore]
@@ -2791,6 +2971,12 @@ DEF_FUNC sys_displayhook_func, SDH_FRAME
     V_PACK rax, rdx
     ret
 
+.sdh_fail_enc:
+    mov rdi, [rbp - SDH_ENC]
+    call obj_decref
+.sdh_fail_repr:
+    mov rdi, [rbp - SDH_REPR]
+    call obj_decref
 .sdh_failed:
     leave
     xor eax, eax

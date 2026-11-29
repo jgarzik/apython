@@ -568,6 +568,22 @@ DEF_FUNC builtin_func_reduce
     test rsi, rsi
     jz .bfr_args
     mov rdi, [rdi]
+    ; A bound builtin method (e.g. "".upper, int.from_bytes) reduces as
+    ; (getattr, (self, name)), matching CPython's meth_reduce.
+    mov rcx, [rdi + PyBuiltinObject.func_kind]
+    cmp rcx, BUILTIN_KIND_PYWRAP
+    je .bfr_plain
+    mov rax, [rdi + PyBuiltinObject.func_self]
+    test rax, rax
+    jz .bfr_not_bound
+    mov rsi, [rdi + PyBuiltinObject.func_name]
+    mov rdi, rax
+    call ir_bound_reduce
+    test rax, rax
+    jz .bfr_failed
+    leave
+    ret
+.bfr_not_bound:
     ; A DESCRIPTOR reduces through the class it was found on.  CPython has a
     ; separate descr_reduce for method_descriptor and wrapper_descriptor --
     ; (getattr, (__objclass__, __name__)) -- and meth_reduce, the bare name,

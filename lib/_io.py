@@ -103,9 +103,9 @@ def _normalize_encoding(encoding):
     if encoding is None:
         return "utf-8"
     name = encoding.lower().replace("_", "-")
-    if name in ("utf-8", "utf8", "u8", "utf", "locale"):
+    if name in ("utf-8", "utf8", "u8", "utf"):
         return "utf-8"
-    if name in ("ascii", "us-ascii", "646"):
+    if name in ("ascii", "us-ascii", "646", "ansi-x3.4-1968"):
         return "ascii"
     if name in ("latin-1", "latin1", "iso-8859-1", "iso8859-1", "8859",
                 "cp819", "latin", "l1"):
@@ -622,8 +622,51 @@ class _BufferedIOMixin(BufferedIOBase):
     def seekable(self):
         return self._checkDetached().seekable()
 
+    def _lock_label(self):
+        try:
+            return repr(self)
+        except Exception:
+            return "<%s.%s>" % (self.__class__.__module__,
+                                self.__class__.__qualname__)
+
     def flush_and_close(self):
         self.close()
+
+
+class _BufferedLock:
+    """Non-reentrant per-stream lock that raises RuntimeError on same-thread
+    signal re-entry instead of self-deadlocking (matching CPython's _io).
+    Does NOT hold a reference to the owning stream so immediate refcount-0
+    finalization (__del__ flushing on `open(p, 'wb').write(...)`) still fires."""
+    def __init__(self, label):
+        self._lock = _thread.allocate_lock()
+        self._owner = 0
+        self._label = label
+
+    def __enter__(self):
+        tid = _thread.get_ident()
+        if not self._lock.acquire(False):
+            if self._owner == tid:
+                raise RuntimeError(f"reentrant call inside {self._label}")
+            import sys
+            if sys.is_finalizing():
+                import posix
+                msg = (
+                    f"Fatal Python error: _enter_buffered_busy: could not "
+                    f"acquire lock for {self._label} at interpreter shutdown, "
+                    f"possibly due to daemon threads\n"
+                )
+                try:
+                    posix.write(2, msg.encode("utf-8", "replace"))
+                except OSError:
+                    pass
+                posix._exit(1)
+            self._lock.acquire()
+        self._owner = tid
+
+    def __exit__(self, *args):
+        self._owner = 0
+        self._lock.release()
 
 
 class BufferedReader(_BufferedIOMixin):
@@ -637,6 +680,7 @@ class BufferedReader(_BufferedIOMixin):
             raise ValueError("invalid buffer size")
         self.buffer_size = buffer_size
         self._reset_read_buf()
+        self._read_lock = _BufferedLock(self._lock_label())
 
     def _reset_read_buf(self):
         self._read_buf = b""
@@ -658,7 +702,8 @@ class BufferedReader(_BufferedIOMixin):
         size = _size_or_none(size)
         if size is not None and size < -1:
             raise ValueError("invalid number of bytes to read")
-        return self._read_unlocked(size)
+        with self._read_lock:
+            return self._read_unlocked(size)
 
     def _read_unlocked(self, n=None):
         self._checkDetached()
@@ -704,7 +749,8 @@ class BufferedReader(_BufferedIOMixin):
         return out[:n] if out else nodata_val
 
     def peek(self, size=0):
-        return self._peek_unlocked(_ssize(size))
+        with self._read_lock:
+            return self._peek_unlocked(_ssize(size))
 
     def _peek_unlocked(self, n=0):
         self._checkDetached()
@@ -725,46 +771,50 @@ class BufferedReader(_BufferedIOMixin):
             size = self.buffer_size
         if size == 0:
             return b""
-        self._peek_unlocked(1)
-        return self._read_unlocked(min(size, len(self._read_buf)
-                                       - self._read_pos))
+        with self._read_lock:
+            self._peek_unlocked(1)
+            return self._read_unlocked(min(size, len(self._read_buf)
+                                           - self._read_pos))
 
     def _readinto(self, buf, read1):
         self._checkDetached()
         if not isinstance(buf, memoryview):
             buf = memoryview(buf)
         buf = buf.cast("B")
-        written = 0
-        n = len(self._read_buf) - self._read_pos
-        if n > 0:
-            if n > len(buf):
-                n = len(buf)
-            buf[:n] = self._read_buf[self._read_pos:self._read_pos + n]
-            self._read_pos += n
-            written = n
-            if read1:
-                return written
-        while written < len(buf):
-            n = self.raw.readinto(buf[written:])
-            if not n:
-                break
-            written += n
-            if read1:
-                break
-        return written
+        with self._read_lock:
+            written = 0
+            n = len(self._read_buf) - self._read_pos
+            if n > 0:
+                if n > len(buf):
+                    n = len(buf)
+                buf[:n] = self._read_buf[self._read_pos:self._read_pos + n]
+                self._read_pos += n
+                written = n
+                if read1:
+                    return written
+            while written < len(buf):
+                n = self.raw.readinto(buf[written:])
+                if not n:
+                    break
+                written += n
+                if read1:
+                    break
+            return written
 
     def tell(self):
-        return _BufferedIOMixin.tell(self) - len(self._read_buf) + self._read_pos
+        with self._read_lock:
+            return _BufferedIOMixin.tell(self) - len(self._read_buf) + self._read_pos
 
     def seek(self, pos, whence=0):
         if whence not in (0, 1, 2):
             raise ValueError("invalid whence value")
         self._checkClosed("seek of closed file")
-        if whence == 1:
-            pos -= len(self._read_buf) - self._read_pos
-        pos = _BufferedIOMixin.seek(self, pos, whence)
-        self._reset_read_buf()
-        return pos
+        with self._read_lock:
+            if whence == 1:
+                pos -= len(self._read_buf) - self._read_pos
+            pos = _BufferedIOMixin.seek(self, pos, whence)
+            self._reset_read_buf()
+            return pos
 
 
 class BufferedWriter(_BufferedIOMixin):
@@ -778,7 +828,7 @@ class BufferedWriter(_BufferedIOMixin):
             raise ValueError("invalid buffer size")
         self.buffer_size = buffer_size
         self._write_buf = bytearray()
-        self._write_lock = _thread.allocate_lock()
+        self._write_lock = _BufferedLock(self._lock_label())
 
     def readable(self):
         return False
@@ -799,7 +849,14 @@ class BufferedWriter(_BufferedIOMixin):
             self._write_buf.extend(b)
             written = len(b)
             if len(self._write_buf) > self.buffer_size:
-                self._flush_unlocked()
+                try:
+                    self._flush_unlocked()
+                except BlockingIOError as e:
+                    if len(self._write_buf) > self.buffer_size:
+                        over = len(self._write_buf) - self.buffer_size
+                        written -= over
+                        del self._write_buf[-over:]
+                        raise BlockingIOError(e.errno, e.strerror, written)
             return written
 
     def truncate(self, pos=None):
@@ -1108,9 +1165,17 @@ class TextIOWrapper(TextIOBase):
         if newline not in (None, "", "\n", "\r", "\r\n"):
             raise ValueError("illegal newline value: %r" % (newline,))
         if encoding is None:
-            encoding = "utf-8"
+            import sys as _sys
+            if _sys.flags.utf8_mode:
+                encoding = "utf-8"
+            else:
+                import _locale
+                encoding = _locale.getencoding() or "utf-8"
         elif not isinstance(encoding, str):
             raise ValueError("invalid encoding: %r" % encoding)
+        elif encoding == "locale":
+            import _locale
+            encoding = _locale.getencoding() or "utf-8"
         if errors is None:
             errors = "strict"
         elif not isinstance(errors, str):
@@ -1148,15 +1213,22 @@ class TextIOWrapper(TextIOBase):
                     pass
 
     def __repr__(self):
+        parts = ["<%s.%s" % (self.__class__.__module__,
+                             self.__class__.__qualname__)]
         try:
             name = self.name
         except Exception:
-            return "<%s.%s encoding=%r>" % (self.__class__.__module__,
-                                            self.__class__.__qualname__,
-                                            self.encoding)
-        return "<%s.%s name=%r encoding=%r>" % (self.__class__.__module__,
-                                                self.__class__.__qualname__,
-                                                name, self.encoding)
+            pass
+        else:
+            parts.append(" name=%r" % (name,))
+        try:
+            mode = self.mode
+        except Exception:
+            pass
+        else:
+            parts.append(" mode=%r" % (mode,))
+        parts.append(" encoding=%r>" % (self.encoding,))
+        return "".join(parts)
 
     @property
     def encoding(self):
@@ -1768,10 +1840,8 @@ def open(file, mode="r", buffering=-1, encoding=None, errors=None,
 
         encoding = text_encoding(encoding)
         if encoding == "locale":
-            # There is no locale module here and no LANG to consult; UTF-8 is
-            # what the interpreter itself encodes in, and reporting the name
-            # rather than the placeholder is what f.encoding is for.
-            encoding = "UTF-8"
+            import _locale
+            encoding = _locale.getencoding() or "UTF-8"
         text = TextIOWrapper(buffer, encoding, errors, newline,
                              line_buffering)
         result = text
@@ -1785,3 +1855,104 @@ def open(file, mode="r", buffering=-1, encoding=None, errors=None,
 def open_code(path):
     """What the import system uses; a hook in CPython, plain here."""
     return open(path, "rb")
+
+
+def _make_std_stream(fd, name, mode, is_read, encoding, errors,
+                     unbuffered, force_line_buffering):
+    import posix
+    try:
+        posix.fstat(fd)
+    except OSError:
+        return None
+    raw = FileIO(fd, "rb" if is_read else "wb", closefd=False)
+    raw.name = name
+    if unbuffered:
+        buf = BufferedReader(raw) if is_read else raw
+        line_buffering = False
+        write_through = True
+    else:
+        buf = BufferedReader(raw) if is_read else BufferedWriter(raw)
+        line_buffering = True if force_line_buffering else raw.isatty()
+        write_through = False
+    text = TextIOWrapper(buf, encoding=encoding, errors=errors, newline=None,
+                         line_buffering=line_buffering,
+                         write_through=write_through)
+    text.mode = mode
+    return text
+
+
+def _init_stdio():
+    """Replace early bootstrap stdio streams with real _io.TextIOWrapper stacks."""
+    import _impcore
+    import _locale
+    import posix
+    import sys
+
+    unbuffered = bool(getattr(_impcore, "_unbuffered", False))
+    locale_enc = _locale.getencoding() or "utf-8"
+    locale_norm = locale_enc.lower().replace("_", "-")
+    is_posix_locale = locale_norm in ("ansi-x3.4-1968", "ascii", "us-ascii", "646")
+
+    env_enc = None
+    env_err = None
+    if not sys.flags.ignore_environment:
+        raw_ioenc = posix.environ.get(b"PYTHONIOENCODING")
+        if raw_ioenc:
+            ioenc = raw_ioenc.decode("ascii", "surrogateescape")
+            if ":" in ioenc:
+                e_part, err_part = ioenc.split(":", 1)
+                if e_part:
+                    env_enc = e_part
+                if err_part:
+                    env_err = err_part
+            elif ioenc:
+                env_enc = ioenc
+
+    if env_enc:
+        try:
+            import codecs
+            encoding = codecs.lookup(env_enc).name
+        except Exception:
+            encoding = env_enc
+        default_errors = "strict"
+    elif sys.flags.utf8_mode:
+        encoding = "utf-8"
+        default_errors = "surrogateescape"
+    elif is_posix_locale:
+        encoding = "ascii"
+        default_errors = "surrogateescape"
+    elif locale_norm == "utf-8":
+        encoding = "utf-8"
+        default_errors = "strict"
+    else:
+        encoding = locale_enc
+        default_errors = "strict"
+
+    errors = env_err if env_err else default_errors
+
+    old_out = getattr(sys, "stdout", None)
+    if old_out is not None and hasattr(old_out, "flush"):
+        try:
+            old_out.flush()
+        except Exception:
+            pass
+
+    stdin_obj = _make_std_stream(0, "<stdin>", "r", True,
+                                 encoding, errors, unbuffered, False)
+    stdout_obj = _make_std_stream(1, "<stdout>", "w", False,
+                                  encoding, errors, unbuffered, False)
+    stderr_obj = _make_std_stream(2, "<stderr>", "w", False,
+                                  encoding, "backslashreplace", unbuffered, True)
+
+    sys.stdin = sys.__stdin__ = stdin_obj
+    sys.stdout = sys.__stdout__ = stdout_obj
+    sys.stderr = sys.__stderr__ = stderr_obj
+
+
+# Wrap open and open_code as non-binding builtin_function_or_method objects so
+# storing io.open as a class attribute (e.g. `class C: open = io.open`) does
+# not bind `self` as its first argument, matching CPython's C _io module.
+import _impcore as _impcore_mod
+open = _impcore_mod._wrap_cfunc(open, "_io")
+open_code = _impcore_mod._wrap_cfunc(open_code, "_io")
+del _impcore_mod

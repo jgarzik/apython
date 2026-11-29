@@ -155,15 +155,13 @@ DEF_FUNC builtin_func_new, 8            ; 3 pushes, so rsp is 16-aligned
     call str_from_cstr_heap
     mov r13, rax                ; r13 = name string object
 
-    ; Allocate PyBuiltinObject
+    ; Allocate PyBuiltinObject via gc_alloc so bound builtins & pywraps
+    ; (which hold arbitrary Python objects in func_self) participate in GC.
     mov edi, PyBuiltinObject_size
-    call ap_malloc
-    ; rax = new object
-
-    ; Fill header
-    INIT_OBJ_RC rax
-    lea rcx, [rel builtin_func_type]
-    mov [rax + PyObject.ob_type], rcx
+    lea rsi, [rel builtin_func_type]
+    extern gc_alloc
+    call gc_alloc
+    ; rax = new object (ob_ref_local=1, ob_tid and ob_type set by gc_alloc)
 
     ; Fill builtin-specific fields
     mov qword [rax + PyBuiltinObject.func_id], 0   ; not used for func_ptr dispatch
@@ -174,6 +172,7 @@ DEF_FUNC builtin_func_new, 8            ; 3 pushes, so rsp is 16-aligned
     mov qword [rax + PyBuiltinObject.func_owner], 0
     mov qword [rax + PyBuiltinObject.func_kind], BUILTIN_KIND_FUNCTION
     mov qword [rax + PyBuiltinObject.func_module], 0
+    mov qword [rax + PyBuiltinObject.func_self], 0
 
     pop r13
     pop r12
@@ -210,6 +209,12 @@ END_FUNC builtin_func_new_checked
 ;; ============================================================================
 DEF_FUNC_BARE builtin_func_call
     ; self = rdi, args = rsi, nargs = rdx
+    ; Fast-check: wrapped Python function (non-binding C-function stand-in)
+    cmp qword [rdi + PyBuiltinObject.func_kind], BUILTIN_KIND_PYWRAP
+    je .bfc_pywrap
+    ; Bound builtin method (e.g. "".upper, int.from_bytes): prepend func_self
+    cmp qword [rdi + PyBuiltinObject.func_self], 0
+    jne .bfc_bound
     ; A method descriptor reached UNBOUND has to be handed one of its own
     ; type's instances.  Nothing checked, so `list.append((1, 2), 9)` read a
     ; tuple's header as a list's and tried to grow it -- "Fatal: out of
@@ -281,6 +286,116 @@ DEF_FUNC_BARE builtin_func_call
     mov rdi, rsi                ; args
     mov rsi, rdx                ; nargs
     jmp rax
+
+.bfc_pywrap:
+    ; Delegate verbatim to wrapped Python callable (preserving rsi, rdx, and
+    ; kw_names_pending).
+    mov rdi, [rdi + PyBuiltinObject.func_self]
+    mov rax, [rdi + PyObject.ob_type]
+    mov rax, [rax + PyTypeObject.tp_call]
+    jmp rax
+
+.bfc_bound:
+    ; Prepend func_self to args and invoke the underlying builtin with
+    ; nargs + 1, preserving kw_names_pending.
+    push rbp
+    mov rbp, rsp
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov rbx, rdi                ; PyBuiltinObject*
+    mov r12, rsi                ; caller args
+    mov r13, rdx                ; caller nargs
+    lea r14, [r13 + 1]          ; total nargs = nargs + 1
+
+    ; Allocate (nargs + 1) * 8 bytes on stack (16-aligned) or heap for > 16
+    cmp r14, 16
+    ja .bfc_bound_heap
+    sub rsp, 128                ; 16 qwords, rsp stays 16-aligned
+    mov rax, rsp
+    jmp .bfc_bound_fill
+.bfc_bound_heap:
+    lea rdi, [r14 * 8]
+    call ap_malloc
+.bfc_bound_fill:
+    mov rcx, [rbx + PyBuiltinObject.func_self]
+    mov [rax], rcx              ; new_args[0] = func_self
+    xor ecx, ecx
+.bfc_bound_copy:
+    cmp rcx, r13
+    jge .bfc_bound_dispatch
+    mov r8, [r12 + rcx*8]
+    mov [rax + rcx*8 + 8], r8
+    inc rcx
+    jmp .bfc_bound_copy
+.bfc_bound_dispatch:
+    ; Validate positional arity bounds (min_args/max_args include self)
+    mov r8, r14
+    mov rcx, [gs:ThreadState.kw_names_pending]
+    test rcx, rcx
+    jz .bfc_bound_npos
+    sub r8, [rcx + PyTupleObject.ob_size]
+.bfc_bound_npos:
+    mov rcx, [rbx + PyBuiltinObject.min_args]
+    test rcx, rcx
+    jz .bfc_bound_no_min
+    cmp r8, rcx
+    jl .bfc_bound_too_few
+.bfc_bound_no_min:
+    mov rcx, [rbx + PyBuiltinObject.max_args]
+    cmp rcx, -1
+    je .bfc_bound_call
+    cmp r8, rcx
+    jg .bfc_bound_too_many
+.bfc_bound_call:
+    mov r12, rax                ; remember new_args buffer
+    mov rdi, rax                ; args
+    mov rsi, r14                ; nargs + 1
+    mov rax, [rbx + PyBuiltinObject.func_ptr]
+    call rax
+    jmp .bfc_bound_cleanup
+.bfc_bound_too_few:
+    mov r12, rax
+    mov rdi, rbx
+    mov rcx, [rbx + PyBuiltinObject.min_args]
+    xor r9d, r9d
+    call .bfc_arity_helper
+    xor eax, eax
+    jmp .bfc_bound_cleanup
+.bfc_bound_too_many:
+    mov r12, rax
+    mov rdi, rbx
+    mov rcx, [rbx + PyBuiltinObject.max_args]
+    mov r9d, 1
+    call .bfc_arity_helper
+    xor eax, eax
+.bfc_bound_cleanup:
+    cmp r14, 16
+    ja .bfc_bound_free_heap
+    add rsp, 128
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    pop rbp
+    ret
+.bfc_bound_free_heap:
+    push rax
+    sub rsp, 8
+    mov rdi, r12
+    call ap_free
+    add rsp, 8
+    pop rax
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    pop rbp
+    ret
+.bfc_arity_helper:
+    ; Call .bfc_arity as a subroutine (r8=npos, rcx=bound, r9d=too_many, rdi=self)
+    jmp .bfc_arity
 
 .bfc_no_receiver:
     ; A method descriptor reached unbound with NO arguments at all.  This used
@@ -2421,14 +2536,15 @@ DEF_FUNC builtins_init, 8            ; 1 push, so rsp is 16-aligned
     lea rdx, [rel ellipsis_singleton]
     call add_exc_type_builtin
 
-    ; __debug__ is True: there is no -O here, and nothing strips an assert.
-    ; CPython makes it a compile-time constant; a builtin answers every read
-    ; the same way, and the stdlib does read it -- test_exceptions decorates a
-    ; whole class with @unittest.skipUnless(__debug__, ...), which is a
-    ; NameError without this.
+    ; __debug__ is True unless -O / -OO / PYTHONOPTIMIZE is active.
+    extern main_sysflags
     mov rdi, rbx
     lea rsi, [rel bi_name_debug]
     lea rdx, [rel bool_true]
+    cmp byte [rel main_sysflags + SF_OPTIMIZE], 0
+    je .bi_debug_set
+    lea rdx, [rel bool_false]
+.bi_debug_set:
     call add_exc_type_builtin
 
     ; Register exception types as builtins
@@ -3207,6 +3323,11 @@ builtin_func_name_str: db "builtin_function_or_method", 0
 method_descriptor_name_str: db "method_descriptor", 0
 wrapper_descriptor_name_str: db "wrapper_descriptor", 0
 
+extern builtin_func_hash
+extern builtin_func_richcompare
+extern builtin_func_traverse
+extern builtin_func_clear
+
 ; Builtin function type object
 align 8
 global builtin_func_type
@@ -3219,11 +3340,11 @@ builtin_func_type:
     dq builtin_func_dealloc     ; tp_dealloc
     dq builtin_func_repr        ; tp_repr
     dq builtin_func_repr        ; tp_str
-    dq 0                        ; tp_hash
+    dq builtin_func_hash        ; tp_hash
     dq builtin_func_call        ; tp_call
     dq builtin_func_getattr     ; tp_getattr
     dq 0                        ; tp_setattr
-    dq 0                        ; tp_richcompare
+    dq builtin_func_richcompare ; tp_richcompare
     dq 0                        ; tp_iter
     dq 0                        ; tp_iternext
     dq 0                        ; tp_init
@@ -3234,10 +3355,10 @@ builtin_func_type:
     dq 0                        ; tp_base
     dq 0                        ; tp_dict
     dq 0                        ; tp_mro
-    dq TYPE_FLAG_BUILTIN_FUNC   ; tp_flags
+    dq TYPE_FLAG_BUILTIN_FUNC | TYPE_FLAG_HAVE_GC ; tp_flags
     dq 0                        ; tp_bases
-    dq 0                        ; tp_traverse
-    dq 0                        ; tp_clear
+    dq builtin_func_traverse    ; tp_traverse
+    dq builtin_func_clear       ; tp_clear
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
@@ -3269,10 +3390,10 @@ method_descriptor_type:
     dq 0                        ; tp_base
     dq 0                        ; tp_dict
     dq 0                        ; tp_mro
-    dq TYPE_FLAG_BUILTIN_FUNC   ; tp_flags
+    dq TYPE_FLAG_BUILTIN_FUNC | TYPE_FLAG_HAVE_GC ; tp_flags
     dq 0                        ; tp_bases
-    dq 0                        ; tp_traverse
-    dq 0                        ; tp_clear
+    dq builtin_func_traverse    ; tp_traverse
+    dq builtin_func_clear       ; tp_clear
     dq 0                        ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
@@ -3304,10 +3425,10 @@ wrapper_descriptor_type:
     dq 0                        ; tp_base
     dq 0                        ; tp_dict
     dq 0                        ; tp_mro
-    dq TYPE_FLAG_BUILTIN_FUNC   ; tp_flags
+    dq TYPE_FLAG_BUILTIN_FUNC | TYPE_FLAG_HAVE_GC ; tp_flags
     dq 0                        ; tp_bases
-    dq 0                        ; tp_traverse
-    dq 0                        ; tp_clear
+    dq builtin_func_traverse    ; tp_traverse
+    dq builtin_func_clear       ; tp_clear
     dq 0                        ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer

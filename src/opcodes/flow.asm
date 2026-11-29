@@ -973,6 +973,18 @@ DEF_FUNC op_send, SND_FRAME
     DUNDER_EXC_SAVE [rbp - SND_EXC]
     mov rdi, [rbp - SND_RECV]
     mov rax, [rdi + PyObject.ob_type]
+    ; If a delegated coroutine finished during gen_throw delegation, its frame
+    ; is already cleared and its return value is in gi_return_value; go straight
+    ; to .send_exhausted rather than triggering the reuse error.
+    lea rcx, [rel coro_type]
+    cmp rax, rcx
+    jne .send_do_iternext
+    cmp qword [rdi + PyGenObject.gi_frame], 0
+    jne .send_do_iternext
+    xor eax, eax
+    xor edx, edx
+    jmp .send_check_result
+.send_do_iternext:
     mov rax, [rax + PyTypeObject.tp_iternext]
     call rax
     V_UNPACK rax, rdx           ; tp_iternext returns a Value

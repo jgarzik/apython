@@ -492,14 +492,38 @@ SSC_N     equ 40
 SSC_EXC   equ 48            ; current_exception on entry, to tell a raising
                             ; __next__ from a clean exhaustion
 SSC_MAX   equ 56            ; n_fields: the tail is constructible too
-SSC_FRAME equ 64            ; + 0 pushes = 64
+SSC_DICT  equ 64            ; optional 2nd arg: dict of tail fields, or 0
+SSC_DESC  equ 72            ; StructSeqDesc*
+SSC_FRAME equ 80            ; + 0 pushes = 80, 16-aligned
 
 DEF_FUNC structseq_type_new, SSC_FRAME
     mov [rbp - SSC_TYPE], rdi
+    mov qword [rbp - SSC_DICT], 0
     test rdx, rdx
     jz .ssc_argerr
     cmp rdx, 2
     jg .ssc_argerr
+    cmp rdx, 2
+    jne .ssc_no_dict
+    mov rax, [rsi + 8]
+    V_TEST_PTR rax, rcx
+    ja .ssc_bad_dict
+    test rax, rax
+    jz .ssc_bad_dict
+    extern dict_type
+    extern type_is_subtype
+    push rdi
+    push rsi
+    mov rdi, [rax + PyObject.ob_type]
+    lea rsi, [rel dict_type]
+    call type_is_subtype
+    pop rsi
+    pop rdi
+    test eax, eax
+    jz .ssc_bad_dict
+    mov rax, [rsi + 8]
+    mov [rbp - SSC_DICT], rax
+.ssc_no_dict:
     ; TWO limits, not one.  n_in_sequence is the tuple's length and the
     ; MINIMUM; n_fields counts the named-only tail as well and is the
     ; maximum.  CPython accepts anything between them and leaves the rest
@@ -507,6 +531,7 @@ DEF_FUNC structseq_type_new, SSC_FRAME
     ; of _strptime.py and hands over all eleven -- and demanding exactly nine
     ; was every strptime call in the stdlib.
     mov rax, [rdi + STRUCTSEQ_DESC]
+    mov [rbp - SSC_DESC], rax
     mov rcx, [rax + StructSeqDesc.n_fields]
     mov rax, [rax + StructSeqDesc.n_in_sequence]
     mov [rbp - SSC_N], rax
@@ -569,6 +594,53 @@ DEF_FUNC structseq_type_new, SSC_FRAME
     jl .ssc_too_short
     mov rdi, [rbp - SSC_ITER]
     call obj_decref
+
+    ; If optional dict 2nd arg was provided, fill any unset tail fields from it.
+    cmp qword [rbp - SSC_DICT], 0
+    je .ssc_ret_ok
+    push rbx
+    push r12
+    xor ebx, ebx
+.ssc_dict_loop:
+    mov r12, [rbp - SSC_DESC]
+    cmp rbx, [r12 + StructSeqDesc.n_fields]
+    jge .ssc_dict_done
+    mov rcx, [r12 + StructSeqDesc.fields]
+    mov rax, rbx
+    shl rax, 4
+    mov rdx, [rcx + rax + StructSeqField.index]
+    cmp rdx, [rbp - SSC_I]              ; don't overwrite fields already set by seq
+    jl .ssc_dict_next
+    push rdx
+    sub rsp, 8
+    mov rdi, [rcx + rax + StructSeqField.name]
+    call str_from_cstr_heap
+    mov r12, rax                        ; key str (owned)
+    mov rdi, [rbp - SSC_DICT]
+    mov rsi, r12
+    extern dict_get
+    call dict_get                       ; err: str key lookup in dict
+    mov rcx, rax                        ; val Value (owned) or 0
+    push rcx
+    sub rsp, 8
+    mov rdi, r12
+    call obj_decref
+    add rsp, 8
+    pop rdx                             ; val Value (owned) or 0
+    add rsp, 8
+    pop rsi                             ; field index
+    test rdx, rdx
+    jz .ssc_dict_next
+    mov rdi, [rbp - SSC_OBJ]
+    call structseq_set                  ; takes over owned val ref
+.ssc_dict_next:
+    inc rbx
+    jmp .ssc_dict_loop
+.ssc_dict_done:
+    pop r12
+    pop rbx
+
+.ssc_ret_ok:
     mov rax, [rbp - SSC_OBJ]
     mov edx, TAG_PTR
     leave
@@ -658,6 +730,8 @@ DEF_FUNC structseq_type_new, SSC_FRAME
     ret
 .ssc_not_sequence:
     FAIL exc_TypeError_type, "constructor requires a sequence", .ssc_fail
+.ssc_bad_dict:
+    FAIL exc_TypeError_type, "constructor takes a dict as second argument", .ssc_fail
 .ssc_argerr:
     FAIL exc_TypeError_type, "structseq() missing required argument 'sequence' (pos 1)", .ssc_fail
 END_FUNC structseq_type_new
@@ -758,7 +832,149 @@ DEF_FUNC_LOCAL ssq_append_i64   ; (rdi = dest, rsi = value) -> the NUL
 END_FUNC ssq_append_i64
 
 ;; structseq_init_type(rdi = PyTypeObject *type) -> void
-DEF_FUNC structseq_init_type
+;; ============================================================================
+;; structseq_reduce(rdi = Value *args, rsi = nargs) -> rax = Value (owned)
+;; __reduce__ for all structseq types: returns
+;;   (type(self), (plain_tuple_of_sequence_items, dict_of_tail_fields))
+;; so copy.copy, copy.deepcopy, and pickle round-trip struct_time, stat_result,
+;; etc. faithfully (matching CPython's structseq_reduce).
+;; Fails: 0
+;; ============================================================================
+SSRED_SELF  equ 8
+SSRED_DESC  equ 16
+SSRED_SEQ   equ 24
+SSRED_DICT  equ 32
+SSRED_PAIR  equ 40
+SSRED_FRAME equ 48            ; + 2 pushes = 64, 16-aligned
+DEF_FUNC_LOCAL structseq_reduce, SSRED_FRAME
+    push rbx
+    push r12
+    cmp rsi, 1
+    jne .ssr_arity
+    mov rbx, [rdi]
+    mov [rbp - SSRED_SELF], rbx
+    mov rax, [rbx + PyObject.ob_type]
+    mov rax, [rax + STRUCTSEQ_DESC]
+    mov [rbp - SSRED_DESC], rax
+
+    ; 1. Plain tuple of the n_in_sequence items
+    mov rdi, [rax + StructSeqDesc.n_in_sequence]
+    extern tuple_new
+    call tuple_new
+    mov [rbp - SSRED_SEQ], rax
+    mov r12, [rax + PyTupleObject.ob_item]
+    mov rcx, [rbp - SSRED_DESC]
+    mov rcx, [rcx + StructSeqDesc.n_in_sequence]
+    mov r8, [rbx + PyTupleObject.ob_item]
+    xor edx, edx
+.ssr_seq_loop:
+    cmp rdx, rcx
+    jge .ssr_dict
+    mov rax, [r8 + rdx*8]
+    test rax, rax
+    jnz .ssr_seq_have
+    lea rax, [rel none_singleton]
+.ssr_seq_have:
+    INCREF_V rax, r9
+    mov [r12 + rdx*8], rax
+    inc rdx
+    jmp .ssr_seq_loop
+
+.ssr_dict:
+    ; 2. Dict of named tail fields (index >= n_in_sequence)
+    extern dict_new
+    call dict_new
+    mov [rbp - SSRED_DICT], rax
+    xor r12d, r12d
+.ssr_tail_loop:
+    mov rax, [rbp - SSRED_DESC]
+    cmp r12, [rax + StructSeqDesc.n_fields]
+    jge .ssr_build_ret
+    mov rcx, [rax + StructSeqDesc.fields]
+    mov rdx, r12
+    shl rdx, 4
+    mov r8, [rcx + rdx + StructSeqField.index]
+    mov r9, [rax + StructSeqDesc.n_in_sequence]
+    cmp r8, r9
+    jl .ssr_tail_next
+    ; Load value from tail slot (index - n_in_sequence)
+    sub r8, r9
+    mov rbx, [rbp - SSRED_SELF]
+    mov rax, [rbx + PyTupleObject_size + r8*8]
+    test rax, rax
+    jnz .ssr_tail_val
+    lea rax, [rel none_singleton]
+.ssr_tail_val:
+    push rax
+    sub rsp, 8
+    mov rdi, [rcx + rdx + StructSeqField.name]
+    call str_from_cstr_heap
+    mov rbx, rax                        ; key str (owned)
+    add rsp, 8
+    pop rdx                             ; val Value (borrowed; dict_set_str INCREFs)
+    mov rdi, [rbp - SSRED_DICT]
+    mov rsi, rbx
+    extern dict_set_str
+    call dict_set_str
+    mov rdi, rbx
+    call obj_decref
+.ssr_tail_next:
+    inc r12
+    jmp .ssr_tail_loop
+
+.ssr_build_ret:
+    ; Build inner pair (seq_tuple, tail_dict)
+    mov edi, 2
+    call tuple_new
+    mov [rbp - SSRED_PAIR], rax
+    mov rcx, [rax + PyTupleObject.ob_item]
+    mov rdx, [rbp - SSRED_SEQ]
+    mov [rcx], rdx                      ; transfer ownership
+    mov rdx, [rbp - SSRED_DICT]
+    mov [rcx + 8], rdx                  ; transfer ownership
+
+    ; Build outer pair (type(self), (seq_tuple, tail_dict))
+    mov edi, 2
+    call tuple_new
+    mov rcx, [rax + PyTupleObject.ob_item]
+    mov rbx, [rbp - SSRED_SELF]
+    mov rdx, [rbx + PyObject.ob_type]
+    INCREF rdx
+    mov [rcx], rdx
+    mov rdx, [rbp - SSRED_PAIR]
+    mov [rcx + 8], rdx                  ; transfer ownership
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.ssr_arity:
+    SET_EXC exc_TypeError_type, "__reduce__() takes exactly one argument"
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC structseq_reduce
+
+;; ============================================================================
+;; structseq_init_type(rdi = PyTypeObject *type) -> void
+;; ============================================================================
+SSI_TYPE   equ 8
+SSI_DESC   equ 16
+SSI_DICT   equ 24
+SSI_NAMED  equ 32
+SSI_TUP    equ 40
+SSI_I      equ 48
+SSI_FRAME  equ 56           ; + 3 pushes = 80, 16-aligned
+DEF_FUNC structseq_init_type, SSI_FRAME
+    push rbx
+    push r12
+    push r13
+
+    mov [rbp - SSI_TYPE], rdi
+    mov rax, [rdi + STRUCTSEQ_DESC]
+    mov [rbp - SSI_DESC], rax
+
     ; Not an acceptable base.  CPython's PyStructSequence_InitType2 asks for no
     ; Py_TPFLAGS_BASETYPE, so none of these twelve can be subclassed there, and
     ; all twelve could be here.  What came out was not merely something CPython
@@ -788,6 +1004,193 @@ DEF_FUNC structseq_init_type
     mov [rdi + PyTypeObject.tp_as_sequence], rcx
     mov rcx, [rax + PyTypeObject.tp_as_mapping]
     mov [rdi + PyTypeObject.tp_as_mapping], rcx
+
+    ; Populate tp_dict if not already initialized
+    cmp qword [rdi + PyTypeObject.tp_dict], 0
+    jne .ssi_done
+    call dict_new
+    mov [rbp - SSI_DICT], rax
+    mov rdi, [rbp - SSI_TYPE]
+    mov [rdi + PyTypeObject.tp_dict], rax
+
+    ; Register getset descriptors for every named field in desc->fields, and
+    ; count how many sequence positions (0 .. n_in_sequence-1) are genuinely
+    ; named (not shadowed by an earlier tail field with the same name, as
+    ; stat_result does for float st_atime/st_mtime/st_ctime over slots 7..9).
+    mov qword [rbp - SSI_NAMED], 0
+    xor ebx, ebx
+.ssi_field_loop:
+    mov r12, [rbp - SSI_DESC]
+    cmp rbx, [r12 + StructSeqDesc.n_fields]
+    jge .ssi_meta
+    mov r13, [r12 + StructSeqDesc.fields]
+    mov rax, rbx
+    shl rax, 4
+    mov rcx, [r13 + rax + StructSeqField.index]
+    cmp rcx, [r12 + StructSeqDesc.n_in_sequence]
+    jge .ssi_add_getset
+    ; Check whether an earlier row already used this field's name (shadowed tail)
+    mov rdi, [r13 + rax + StructSeqField.name]
+    xor r8d, r8d
+.ssi_chk_dup:
+    cmp r8, rbx
+    jge .ssi_is_named_seq
+    mov r9, r8
+    shl r9, 4
+    mov rsi, [r13 + r9 + StructSeqField.name]
+    push rdi
+    push r8
+    call ap_strcmp
+    pop r8
+    pop rdi
+    test eax, eax
+    jz .ssi_add_getset                  ; duplicate name -> unnamed sequence slot
+    inc r8
+    jmp .ssi_chk_dup
+.ssi_is_named_seq:
+    inc qword [rbp - SSI_NAMED]
+.ssi_add_getset:
+    mov r12, [rbp - SSI_DESC]
+    mov r13, [r12 + StructSeqDesc.fields]
+    mov rax, rbx
+    shl rax, 4
+    mov rdi, [rbp - SSI_DICT]
+    mov rsi, [r13 + rax + StructSeqField.name]
+    lea rdx, [rel structseq_getattr]
+    extern dict_add_getattr
+    call dict_add_getattr
+    inc rbx
+    jmp .ssi_field_loop
+
+.ssi_meta:
+    ; n_sequence_fields = desc->n_in_sequence
+    ; n_unnamed_fields  = n_in_sequence - n_named_seq
+    ; n_fields          = desc->n_fields
+    mov r12, [rbp - SSI_DESC]
+    mov rbx, [r12 + StructSeqDesc.n_in_sequence]
+    sub rbx, [rbp - SSI_NAMED]          ; rbx = n_unnamed_fields
+
+    ; Store n_sequence_fields
+    CSTRING rdi, "n_sequence_fields"
+    call str_from_cstr_heap
+    mov r13, rax
+    mov rdx, [r12 + StructSeqDesc.n_in_sequence]
+    V_PACK_I64 rdx, rcx
+    mov rdi, [rbp - SSI_DICT]
+    mov rsi, r13
+    call dict_set_str
+    mov rdi, r13
+    call obj_decref
+
+    ; Store n_unnamed_fields
+    CSTRING rdi, "n_unnamed_fields"
+    call str_from_cstr_heap
+    mov r13, rax
+    mov rdx, rbx
+    V_PACK_I64 rdx, rcx
+    mov rdi, [rbp - SSI_DICT]
+    mov rsi, r13
+    call dict_set_str
+    mov rdi, r13
+    call obj_decref
+
+    ; Store n_fields = desc->n_fields
+    CSTRING rdi, "n_fields"
+    call str_from_cstr_heap
+    mov r13, rax
+    mov rdx, [r12 + StructSeqDesc.n_fields]
+    V_PACK_I64 rdx, rcx
+    mov rdi, [rbp - SSI_DICT]
+    mov rsi, r13
+    call dict_set_str
+    mov rdi, r13
+    call obj_decref
+
+    ; Build __match_args__ tuple of the n_named_seq sequence field names in index order
+    mov rdi, [rbp - SSI_NAMED]
+    call tuple_new
+    mov [rbp - SSI_TUP], rax
+    mov qword [rbp - SSI_I], 0          ; next tuple slot
+    xor ebx, ebx                        ; seq index 0 .. n_in_sequence-1
+.ssi_ma_seq:
+    mov r12, [rbp - SSI_DESC]
+    cmp rbx, [r12 + StructSeqDesc.n_in_sequence]
+    jge .ssi_ma_store
+    ; Find field with index == rbx whose name wasn't shadowed earlier
+    xor r13d, r13d
+.ssi_ma_find:
+    cmp r13, [r12 + StructSeqDesc.n_fields]
+    jge .ssi_ma_next_seq
+    mov rcx, [r12 + StructSeqDesc.fields]
+    mov rax, r13
+    shl rax, 4
+    cmp [rcx + rax + StructSeqField.index], rbx
+    jne .ssi_ma_next_f
+    ; Check if shadowed by an earlier row with the same name
+    mov rdi, [rcx + rax + StructSeqField.name]
+    xor r8d, r8d
+.ssi_ma_dup:
+    cmp r8, r13
+    jge .ssi_ma_take
+    mov r9, r8
+    shl r9, 4
+    mov rsi, [rcx + r9 + StructSeqField.name]
+    push rcx
+    push rdi
+    push r8
+    sub rsp, 8
+    call ap_strcmp
+    add rsp, 8
+    pop r8
+    pop rdi
+    pop rcx
+    test eax, eax
+    jz .ssi_ma_next_seq                 ; shadowed -> skip unnamed slot
+    inc r8
+    jmp .ssi_ma_dup
+.ssi_ma_take:
+    call str_from_cstr_heap
+    mov rcx, [rbp - SSI_TUP]
+    mov rcx, [rcx + PyTupleObject.ob_item]
+    mov rdx, [rbp - SSI_I]
+    mov [rcx + rdx*8], rax              ; transfer owned str
+    inc qword [rbp - SSI_I]
+    jmp .ssi_ma_next_seq
+.ssi_ma_next_f:
+    inc r13
+    jmp .ssi_ma_find
+.ssi_ma_next_seq:
+    inc rbx
+    jmp .ssi_ma_seq
+
+.ssi_ma_store:
+    CSTRING rdi, "__match_args__"
+    call str_from_cstr_heap
+    mov r13, rax
+    mov rdi, [rbp - SSI_DICT]
+    mov rsi, r13
+    mov rdx, [rbp - SSI_TUP]
+    call dict_set_str
+    mov rdi, r13
+    call obj_decref
+    mov rdi, [rbp - SSI_TUP]
+    call obj_decref
+
+    ; Register __reduce__
+    mov rdi, [rbp - SSI_DICT]
+    CSTRING rsi, "__reduce__"
+    lea rdx, [rel structseq_reduce]
+    extern dict_add_builtin_func
+    call dict_add_builtin_func
+
+    mov rdi, [rbp - SSI_TYPE]
+    extern type_stamp_methods
+    call type_stamp_methods
+
+.ssi_done:
+    pop r13
+    pop r12
+    pop rbx
     leave
     ret
 END_FUNC structseq_init_type

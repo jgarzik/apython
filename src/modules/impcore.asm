@@ -275,6 +275,66 @@ DEF_FUNC impcore_fix_co_filename, IFC_FRAME
 END_FUNC impcore_fix_co_filename
 
 ;; ============================================================================
+;; impcore_wrap_cfunc(rdi = Value *args, rsi = nargs) -> Value
+;; _impcore._wrap_cfunc(fn[, module_name]) -> builtin_function_or_method
+;; Wraps a Python function as a non-binding builtin_function_or_method so C
+;; module stand-ins in lib/*.py (such as _io.open) do not bind as methods when
+;; stored as class attributes.
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC_LOCAL impcore_wrap_cfunc, 16   ; + 0 pushes = 16-aligned
+    cmp rsi, 1
+    jb .iwc_arity
+    cmp rsi, 2
+    ja .iwc_arity
+    mov rax, [rdi]                      ; args[0] = callable
+    V_TEST_PTR rax, rcx
+    ja .iwc_not_call
+    test rax, rax
+    jz .iwc_not_call
+    mov rcx, [rax + PyObject.ob_type]
+    cmp qword [rcx + PyTypeObject.tp_call], 0
+    je .iwc_not_call
+
+    xor r8d, r8d                        ; modname = NULL
+    cmp rsi, 2
+    jb .iwc_make
+    mov rdx, [rdi + 8]
+    lea rcx, [rel none_singleton]
+    cmp rdx, rcx
+    je .iwc_make
+    V_TEST_PTR rdx, rcx
+    ja .iwc_bad_mod
+    test rdx, rdx
+    jz .iwc_bad_mod
+    extern str_type
+    mov rcx, [rdx + PyObject.ob_type]
+    lea r9, [rel str_type]
+    cmp rcx, r9
+    jne .iwc_bad_mod
+    mov r8, rdx
+.iwc_make:
+    mov rdi, rax
+    mov rsi, r8
+    extern builtin_pywrap_new
+    call builtin_pywrap_new
+    leave
+    ret
+.iwc_arity:
+    SET_EXC exc_TypeError_type, "_wrap_cfunc() takes 1 or 2 arguments"
+    leave
+    ret
+.iwc_not_call:
+    SET_EXC exc_TypeError_type, "_wrap_cfunc() first argument must be callable"
+    leave
+    ret
+.iwc_bad_mod:
+    SET_EXC exc_TypeError_type, "_wrap_cfunc() module must be str or None"
+    leave
+    ret
+END_FUNC impcore_wrap_cfunc
+
+;; ============================================================================
 ;; impcore_module_create() -> rax = the module object
 ;; ============================================================================
 IMC_FRAME equ 16            ; + 2 pushes = 32, 16-aligned
@@ -286,6 +346,25 @@ DEF_FUNC impcore_module_create, IMC_FRAME
     mov r12, rax                ; MODULE_ADD_FUNC reads the dict from r12
     MODULE_ADD_FUNC impcore_create_builtin, imc_n_create_builtin
     MODULE_ADD_FUNC impcore_fix_co_filename, imc_n_fix_co_filename
+    MODULE_ADD_FUNC impcore_wrap_cfunc, imc_n_wrap_cfunc
+
+    ; Expose -u / PYTHONUNBUFFERED flag to _io._init_stdio()
+    extern main_unbuffered
+    extern bool_true
+    extern bool_false
+    CSTRING rdi, "_unbuffered"
+    call str_from_cstr_heap
+    mov rbx, rax
+    mov rdi, r12
+    mov rsi, rbx
+    lea rdx, [rel bool_false]
+    cmp byte [rel main_unbuffered], 0
+    je .imc_unbuf_set
+    lea rdx, [rel bool_true]
+.imc_unbuf_set:
+    call dict_set               ; err: str key on fresh module dict cannot fail
+    mov rdi, rbx
+    call obj_decref
 
     lea rdi, [rel imc_name]
     call str_from_cstr_heap
@@ -314,3 +393,4 @@ section .rodata
 imc_name:               db "_impcore", 0
 imc_n_create_builtin:   db "create_builtin", 0
 imc_n_fix_co_filename:  db "fix_co_filename", 0
+imc_n_wrap_cfunc:       db "_wrap_cfunc", 0

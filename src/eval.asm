@@ -1103,15 +1103,78 @@ END_FUNC raise_exception_obj
 
 
 
-; op_unimplemented - Handler for unimplemented opcodes
-; The opcode is in eax (set by dispatch). Calls fatal error.
+; op_unimplemented - Handler for unknown/invalid opcodes
+; Raises SystemError("unknown opcode <n>") matching CPython 3.12.
+; Sentinel opcode 254 carries the original user-supplied opcode in its oparg
+; byte (used when code.replace(co_code=...) supplies an opcode in 200..243 that
+; would otherwise collide with apython's internal specialized opcodes).
 op_unimplemented:
-    ; eax still holds the opcode from dispatch
-    ; but dispatch already jumped here, so we need the opcode
-    ; Recalculate: rbx was advanced by 2, so opcode is at [rbx-2]
-    movzx edi, byte [rbx-2]
-    call error_unimplemented_opcode
-    ; does not return
+    movzx edi, byte [rbx - 2]
+    cmp edi, 254
+    jne .ou_fmt
+    movzx edi, byte [rbx - 1]
+.ou_fmt:
+    sub rsp, 64                 ; buffer + alignment (rsp is 16-aligned on entry)
+    lea rsi, [rsp]
+    CSTRING rdx, "unknown opcode "
+    ; copy prefix
+    xor ecx, ecx
+.ou_cp:
+    mov al, [rdx + rcx]
+    mov [rsi + rcx], al
+    test al, al
+    jz .ou_num
+    inc rcx
+    jmp .ou_cp
+.ou_num:
+    ; format decimal edi (0..255) at rsi + rcx
+    lea r8, [rsi + rcx]
+    mov eax, edi
+    cmp eax, 100
+    jb .ou_lt100
+    xor edx, edx
+    mov r9d, 100
+    div r9d
+    add al, '0'
+    mov [r8], al
+    inc r8
+    mov eax, edx
+    xor edx, edx
+    mov r9d, 10
+    div r9d
+    add al, '0'
+    mov [r8], al
+    inc r8
+    add dl, '0'
+    mov [r8], dl
+    inc r8
+    jmp .ou_term
+.ou_lt100:
+    cmp eax, 10
+    jb .ou_lt10
+    xor edx, edx
+    mov r9d, 10
+    div r9d
+    add al, '0'
+    mov [r8], al
+    inc r8
+    add dl, '0'
+    mov [r8], dl
+    inc r8
+    jmp .ou_term
+.ou_lt10:
+    add al, '0'
+    mov [r8], al
+    inc r8
+.ou_term:
+    mov byte [r8], 0
+    extern exc_SystemError_type
+    extern set_exception
+    lea rdi, [rel exc_SystemError_type]
+    lea rsi, [rsp]
+    call set_exception
+    add rsp, 64
+    jmp eval_exception_unwind
 
 ; op_cache - CACHE opcode (0): no-op, just dispatch next
 op_cache:
