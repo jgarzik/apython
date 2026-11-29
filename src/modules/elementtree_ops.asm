@@ -775,7 +775,7 @@ DEF_FUNC_LOCAL et_call_elementpath, ECP_FRAME
     test rax, rax
     jz .fail_str
 .have_mod_borrowed:
-    INCREF_V rax, rcx
+    ; dict_get returns an owned reference; do not double-INCREF
     mov [rbp - ECP_MOD], rax
     mov rdi, [rbp - ECP_STR]
     call obj_decref

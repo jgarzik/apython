@@ -2242,7 +2242,7 @@ DEF_FUNC_LOCAL xp_cb_default, CBDF_FRAME
     call dict_get                       ; err: checked via current_exception below
     test rax, rax
     jz .not_found
-    INCREF_V rax, rcx
+    ; dict_get returns an owned reference
     mov [rbp - CBDF_VAL], rax
     mov rdi, [rbp - CBDF_KEY]
     call obj_decref
@@ -2339,7 +2339,7 @@ DEF_FUNC_LOCAL xp_cb_unknown_encoding, CBUE_FRAME
     call obj_decref
     jmp .get_fn
 .have_mod_b:
-    INCREF_V rax, rcx
+    ; dict_get returns an owned reference
     mov [rbp - CBUE_MOD], rax
     mov rdi, [rbp - CBUE_STR]
     call obj_decref

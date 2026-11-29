@@ -115,6 +115,9 @@ et_comment_factory: resq 1
 et_pi_factory:      resq 1
 
 ; Iterative trashcan state for deeply nested Element trees (test_trashcan: 200k)
+alignb 64
+et_trash_lock:      resd 1
+alignb 8
 et_dealloc_depth:   resq 1
 et_dealloc_head:    resq 1
 
@@ -288,21 +291,25 @@ END_FUNC et_element_clear_slot
 ;; et_element_dealloc(rdi = PyElementObject*) -> void
 ;; tp_dealloc with iterative trashcan so 200,000+ nested Elements never
 ;; overflow the call stack (test_xml_etree_c.test_trashcan).
+;; Untracks from GC before repurposing gc_prev as the deferred-list link, and
+;; guards the shared depth/head words with et_trash_lock for free-threading.
 ;; ============================================================================
 DEF_FUNC_LOCAL et_element_dealloc, 0    ; + 2 pushes = 16, 16-aligned
     push rbx
     push r12
     mov rbx, rdi
 
-    ; If nested deeply inside element_dealloc, defer onto linked list via el_tag
+    ; Untrack from the GC list FIRST so gc_prev is free to reuse as link ptr.
+    call gc_untrack
+
+    RT_LOCK_GATED et_trash_lock
     mov rax, [rel et_dealloc_depth]
     cmp rax, ET_TRASHCAN_LIMIT
     jb .run_now
     mov rcx, [rel et_dealloc_head]
-    ; Save el_tag? No — push this dead element on deferred stack using ob_ref_local/shared
-    ; wait: use gc_prev (already untracked by obj_dealloc!) as next link!
     mov [rbx - GC_HEAD_SIZE + PyGC_Head.gc_prev], rcx
     mov [rel et_dealloc_head], rbx
+    RT_UNLOCK_GATED et_trash_lock
     pop r12
     pop rbx
     leave
@@ -310,9 +317,9 @@ DEF_FUNC_LOCAL et_element_dealloc, 0    ; + 2 pushes = 16, 16-aligned
 
 .run_now:
     inc qword [rel et_dealloc_depth]
+    RT_UNLOCK_GATED et_trash_lock
+
     mov r12, [rbx + PyObject.ob_type]
-    mov rdi, rbx
-    call gc_untrack
     mov rdi, rbx
     call et_element_clear_fields
     mov rdi, rbx
@@ -323,22 +330,22 @@ DEF_FUNC_LOCAL et_element_dealloc, 0    ; + 2 pushes = 16, 16-aligned
     call obj_decref
 
 .after_one:
+    RT_LOCK_GATED et_trash_lock
     dec qword [rel et_dealloc_depth]
     ; When back at depth 0, iteratively drain any deferred Elements
     cmp qword [rel et_dealloc_depth], 0
-    jne .done
+    jne .unlock_done
 .drain_loop:
     mov rbx, [rel et_dealloc_head]
     test rbx, rbx
-    jz .done
+    jz .unlock_done
     mov rcx, [rbx - GC_HEAD_SIZE + PyGC_Head.gc_prev]
     mov [rel et_dealloc_head], rcx
     mov qword [rbx - GC_HEAD_SIZE + PyGC_Head.gc_prev], 0
-
     inc qword [rel et_dealloc_depth]
+    RT_UNLOCK_GATED et_trash_lock
+
     mov r12, [rbx + PyObject.ob_type]
-    mov rdi, rbx
-    call gc_untrack
     mov rdi, rbx
     call et_element_clear_fields
     mov rdi, rbx
@@ -348,10 +355,12 @@ DEF_FUNC_LOCAL et_element_dealloc, 0    ; + 2 pushes = 16, 16-aligned
     mov rdi, r12
     call obj_decref
 .drain_next:
+    RT_LOCK_GATED et_trash_lock
     dec qword [rel et_dealloc_depth]
     jmp .drain_loop
 
-.done:
+.unlock_done:
+    RT_UNLOCK_GATED et_trash_lock
     pop r12
     pop rbx
     leave
