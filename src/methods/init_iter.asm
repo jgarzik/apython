@@ -104,6 +104,10 @@ DEF_FUNC iter_types_init, ITI_FRAME
     jmp .iti_loop
 
 .iti_done:
+    lea rax, [rel enumerate_iter_type]
+    mov rdi, [rax + PyTypeObject.tp_dict]
+    extern add_class_getitem
+    call add_class_getitem
     pop rbx
     leave
     ret
@@ -155,6 +159,7 @@ extern reversed_length_hint
 extern seq_iter_reduce
 extern reversed_iter_reduce
 extern reversed_iter_setstate
+extern ga_iter_reduce
 
 align 8
 iter_type_table:
@@ -184,4 +189,5 @@ iter_type_table:
     ITER_ROW_PICKLE seq_iter, seq_iter_reduce, seqiter_setstate, 0
     ITER_ROW_PICKLE reversed_iter, reversed_iter_reduce, reversed_iter_setstate, reversed_length_hint
     ITER_ROW sre_scanner
+    ITER_ROW_PICKLE ga_iter, ga_iter_reduce, 0, 0
 ITER_TYPE_COUNT equ ($ - iter_type_table) / ITER_ROW_SIZE

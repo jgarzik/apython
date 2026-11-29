@@ -1886,12 +1886,14 @@ CAX_I     equ 48
 CAX_NKW   equ 56
 CAX_CHILD equ 64
 CAX_HAVE  equ 72            ; is a mapping already on the stack?
+CAX_GEN   equ 80            ; PEP 695: append Generic[T] to bases list?
 CAX_FRAME equ 80            ; + 0 pushes = 80, 16-aligned
 DEF_FUNC cg_class_args_ex, CAX_FRAME
     mov [rbp - CAX_COMP], rdi
     mov [rbp - CAX_UNIT], rsi
     mov [rbp - CAX_LIST], rdx
     mov [rbp - CAX_LINE], rcx
+    mov [rbp - CAX_GEN], r8
     mov qword [rbp - CAX_NKW], 0
     mov qword [rbp - CAX_HAVE], 0
     mov qword [rbp - CAX_I], 0
@@ -1965,6 +1967,21 @@ DEF_FUNC cg_class_args_ex, CAX_FRAME
     jmp .cax_pos
 
 .cax_to_tuple:
+    ; PEP 695: `class C[T](*bases):` appends Generic[T] to the bases list
+    ; before LIST_TO_TUPLE. Stack has [tp_tuple, NULL, build_class, bases_list]
+    ; (4 items, so extra=-1 -> OP_COPY 4 reaches tp_tuple).
+    cmp qword [rbp - CAX_GEN], 0
+    je .cax_do_tuple
+    mov rdi, [rbp - CAX_UNIT]
+    mov esi, -1
+    mov rdx, [rbp - CAX_LINE]
+    call cg_emit_generic_base
+    mov rdi, [rbp - CAX_UNIT]
+    mov esi, OP_LIST_APPEND
+    mov edx, 1
+    mov rcx, [rbp - CAX_LINE]
+    call cg_emit
+.cax_do_tuple:
     mov rdi, [rbp - CAX_UNIT]
     mov esi, OP_CALL_INTRINSIC_1
     mov edx, INTRINSIC_LIST_TO_TUPLE
@@ -2310,6 +2327,7 @@ DEF_FUNC cg_class_value, CC4_FRAME
     mov rsi, r12
     mov rdx, [rbp - CC4_BASES]
     mov rcx, [rbp - CC4_LINE]
+    mov r8, [rbp - CC4_GENERIC]
     call cg_class_args_ex
     test eax, eax
     jz .fail

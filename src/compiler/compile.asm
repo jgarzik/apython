@@ -1635,7 +1635,7 @@ PSC_COMP  equ 8
 PSC_ROOT  equ 16
 PSC_COMPOUND equ 24         ; is the FIRST statement a compound one?
 PSC_FRAME equ 40            ; 24 used + 16 pad = 40, + 1 push = 16-aligned
-DEF_FUNC_LOCAL par_single_check, PSC_FRAME
+DEF_FUNC par_single_check, PSC_FRAME
     push rbx
     mov [rbp - PSC_COMP], rdi
     mov [rbp - PSC_ROOT], rsi
@@ -2010,7 +2010,24 @@ DEF_FUNC code_from_path, CP_FRAME
 
     mov rdi, [rbp - CP_SRC]
     mov rsi, [rbp - CP_LEN]
-    mov rdx, rax
+    ; -x: skip the first line of source (preserving line numbers with a blank line)
+    extern main_skip_first_line
+    cmp byte [rel main_skip_first_line], 0
+    je .no_skip_line
+    mov byte [rel main_skip_first_line], 0
+    xor ecx, ecx
+.skip_first_loop:
+    cmp rcx, rsi
+    jae .skip_first_done
+    mov r8b, [rdi + rcx]
+    cmp r8b, 10
+    je .skip_first_done
+    mov byte [rdi + rcx], ' '
+    inc rcx
+    jmp .skip_first_loop
+.skip_first_done:
+.no_skip_line:
+    mov rdx, [rbp - CP_FILE]
     mov ecx, CMODE_EXEC
     call compile_source
     mov rbx, rax

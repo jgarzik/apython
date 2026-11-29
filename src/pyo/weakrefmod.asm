@@ -1063,6 +1063,8 @@ extern simplequeue_type
     dq simplequeue_type
 extern et_element_type
     dq et_element_type
+extern generic_alias_type
+    dq generic_alias_type
     dq task_type
     dq 0
 

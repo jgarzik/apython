@@ -86,14 +86,10 @@ full gate set, both sweeps and the benchmarks.
 
 ### Phase 1 -- Whole modules behind one missing piece
 
-Each item is a single absent name or module with hundreds of tests behind it.
+Each item is a single absent name or module with tests behind it.
 
 | Item | Tests | Work |
 |---|---|---|
-| `_curses`, `_curses_panel` | 79 | Shim over ncurses |
-| `_symtable` | 27 | The compiler already builds the table; expose it |
-| `_locale` | ~10 | `nl_langinfo`, langinfo constants (`CODESET`, etc.), `strcoll`, `strxfrm`, and `getencoding` over libc |
-| `_crypt`, `spwd` | ~10 | libc `crypt`; `/etc/shadow` reader |
 | `_tracemalloc` | (control aborts) | Hook `ap_malloc`; also what `-X tracemalloc` and `ResourceWarning`'s hint want |
 
 ### Phase 2 -- The platform surface
@@ -101,19 +97,9 @@ Each item is a single absent name or module with hundreds of tests behind it.
 `posix` and `_socket` are subsets, and the test suite skips rather than fails
 on what is missing, so none of this shows in the headline.
 
-- **Name resolution does not work.** `socket.getaddrinfo("www.python.org",
-  80)` and `gethostbyname` raise `gaierror: Name or service not known`; only
-  names that need no DNS resolve.  No test counts this -- the network tests
-  skip -- but nothing that talks to the internet by name can run, `pip
-  install` and `urllib` included.  This is the largest gap the test suite
-  does not measure, and it goes first in this phase.
-- **Sockets, ~295.** IPv6 (`has_ipv6` is False, so every
-  v6 test skips); `gethostbyname_ex`, `if_nameindex` and friends,
-  `sethostname`; the address families and option constants the build machine
-  has (`AF_CAN`, `AF_ALG`, `AF_VSOCK`, UDPLITE, ... -- 275 names missing from
-  `socket`).  About sixty network-resource
-  tests skip here and pass in the control, for the name-resolution reason
-  above.
+- **Sockets (niche Linux families), ~15.** `AF_CAN` (ISO-TP / J1939),
+  `AF_ALG` (kernel crypto API / `sendmsg_afalg`), and `AF_QIPCRTR` sockaddr
+  packing.
 - **`posix`, ~245.** The whole `*at` family and `dir_fd=` (`supports_dir_fd`
   is empty, so `os.fwalk` is absent: 30); `posix_spawn` / `posix_spawnp` (43);
   `openpty`, `forkpty`, `login_tty` (21, plus `pty`); `system`, `mkfifo`,
@@ -185,29 +171,16 @@ One model change with a wide reach: `inspect`, `pydoc`, `doctest`, `pickle`,
   (`test_audit` 20).
 - **`tokenize`**: 26 failures, mostly errors that should be `TokenError`.
 
-### Phase 5 -- Generics and typing
+### Phase 5 -- Remaining typing edge cases
 
-- `types.GenericAlias`: cannot be weak-referenced, cannot be pickled,
-  `GenericAlias(origin, args)` miscounts its arguments on the reduce path, and
-  `__args__`, `__origin__`, `__parameters__`, `__getitem__`, `__iter__`,
-  `__instancecheck__` are missing from the type.  `types.UnionType` likewise.
-- `isinstance(x, typing.Union[...])` and `issubclass` refuse a `typing` union.
-- `Generic` subclasses fail "is not a generic class" on several subscription
-  shapes, including `Unpack` / `TypeVarTuple` forms; `class C[T](*bases)` gets
-  no `Generic[T]` base.
-- Yield: `test_typing` 138, `test_types` 20, `test_genericalias` 12,
-  `test_isinstance` 16, shares of `test_dataclasses` and `test_functools`.
+- Remaining `test_typing` edge cases (~50 failing/erroring out of 633) and
+  `test_types` (~15), plus shares of `test_dataclasses` and `test_functools`.
 
 ### Phase 6 -- The command line and start-up
 
 - **Interactive mode.** Incomplete-input compilation and continuation,
   `PYTHONINSPECT`, `PYTHONSTARTUP`, and `readline`.
   See `test_repl`, `test_code_module`, and `test_readline`.
-- **Flags that are rejected:** `-V`, `-VV`, `-x`, `--help-env`,
-  `--help-xoptions`, `--help-all`, `--check-hash-based-pycs`, and any `-X` or
-  `-W` written without a space (`-Xutf8`, `-Wd`).  The last alone is 65
-  failures: CPython's test helpers pass `-X faulthandler -I -Xutf8` to every
-  child.
 - **Flags accepted and ignored:** `-O`, `-OO`, `-bb` (no BytesWarning), `-R`,
   `-X utf8`, `-X dev`, `-X faulthandler`, `-X tracemalloc`,
   `-X int_max_str_digits`, `-X pycache_prefix`, `-X warn_default_encoding`;
@@ -215,9 +188,8 @@ One model change with a wide reach: `inspect`, `pydoc`, `doctest`, `pickle`,
   `PYTHONIOENCODING`, `PYTHONUTF8`, `PYTHONVERBOSE`, `PYTHONDEVMODE`,
   `PYTHONPYCACHEPREFIX`, `PYTHONBREAKPOINT`, `PYTHONINTMAXSTRDIGITS`,
   `PYTHONFAULTHANDLER`, `PYTHONTRACEMALLOC`.
-- **Running things that are not a file:** a directory or zip with
-  `__main__.py`, and a script on stdin with no `-`.  A missing script exits 1
-  where CPython exits 2.
+- **Script on stdin with no `-`.** Running a piped script without `-` still
+  needs stdin dispatch parity.
 - **Standard streams.** `sys.stdout` has no `reconfigure` (48 failures in
   `test_regrtest`), its `.buffer` is a `FileIO`, its repr is `<stdout>`.  Make
   the three streams real `TextIOWrapper`s over `BufferedWriter`s; the cost was
@@ -267,7 +239,7 @@ qualified name, `map`/`zip` pickling), `test_codecs` 34 and
 `test_codeccallbacks` 17 (error-handler edge cases), `test_bytes` 36,
 `test_datetime` 30 (`_datetime` reprs), `test_csv` 26 (`Reader`/`Writer`
 types), `test_unicode` 24, `test_marshal` 29, `test_sys` 46, `test_zlib` 21,
-`test_memoryio` 24, `test_time` 24, `test_locale` 35, `test_file` 16,
+`test_memoryio` 24, `test_time` 24, `test_file` 16,
 `test_binascii` 16, `test_deque` 15, `test_exception_group` 14,
 `test_threading` 22, `test_math` 16 (`gamma`, `lgamma`, n-ary `hypot` round
 differently), `test_iter` 13, `test_dict` 26, `test_range` 13, `test_set` 12,

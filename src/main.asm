@@ -34,6 +34,13 @@ extern module_new
 extern sys_modules_dict
 extern sys_module_obj
 extern sys_write
+extern stat
+extern open
+extern read
+extern close
+extern snprintf
+extern strerror
+extern __errno_location
 
 ;; ============================================================================
 ;; main(int argc, char **argv) -> int
@@ -98,64 +105,6 @@ DEF_FUNC main, 8
 
     cmp r14d, 2
     jl .options
-
-    ; Check for --version flag
-    mov rax, [r15 + 8]          ; rax = argv[1]
-    cmp word [rax], 0x2d2d      ; "--" little-endian
-    jne .not_version
-    mov rcx, [rax + 2]          ; load 8 bytes: "version\0"
-    mov rdx, 0x006e6f6973726576 ; "version\0" little-endian
-    cmp rcx, rdx
-    jne .not_version
-
-    ; Print version and exit 0
-    mov edi, 1                  ; stdout
-    lea rsi, [rel version_msg]
-    mov edx, version_msg_len
-    call sys_write
-    xor eax, eax
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
-.not_version:
-
-    ; Check for -h / --help / -?  CPython accepts all three, writes the help to
-    ; stdout and exits 0, so we do the same.  The options listed are ours: a
-    ; help screen naming flags this interpreter does not implement would be
-    ; worse than no help screen at all.
-    mov rdi, [r15 + 8]          ; rdi = argv[1]
-    lea rsi, [rel help_flag]
-    call ap_strcmp
-    test eax, eax
-    je .do_help
-    mov rdi, [r15 + 8]
-    lea rsi, [rel help_short_flag]
-    call ap_strcmp
-    test eax, eax
-    je .do_help
-    mov rdi, [r15 + 8]
-    lea rsi, [rel help_q_flag]
-    call ap_strcmp
-    test eax, eax
-    jne .not_help
-.do_help:
-    mov edi, 1                  ; stdout
-    lea rsi, [rel help_msg]
-    mov edx, help_msg_len
-    call sys_write
-    xor eax, eax
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
-.not_help:
 
     ; Check for --selftest-value flag (NaN-box encoding self-test)
     mov rdi, [r15 + 8]          ; rdi = argv[1]
@@ -301,13 +250,151 @@ DEF_FUNC main, 8
     cmp byte [rax + 1], 0
     je .flag_stdin              ; a bare "-" is the program on stdin
 
-    ; -c <command>.  CPython leaves sys.argv[0] as "-c" and drops the command
-    ; itself, so move the "-c" token down over it and shift by one; what is
-    ; left is ["-c", *the rest].
+    ; Long options starting with "--"
+    cmp byte [rax + 1], '-'
+    jne .flag_short
+    cmp byte [rax + 2], 0
+    jne .flag_long_opt
+    ; Bare "--": end of interpreter options
+    add r15, 8
+    dec r14d
+    cmp r14d, 2
+    jl .flag_no_program
+    jmp .flags_done
+
+.flag_long_opt:
+    mov rdi, rax
+    lea rsi, [rel version_flag]
+    call ap_strcmp
+    test eax, eax
+    je .do_version
+    mov rdi, [r15 + 8]
+    lea rsi, [rel help_flag]
+    call ap_strcmp
+    test eax, eax
+    je .do_help
+    mov rdi, [r15 + 8]
+    lea rsi, [rel help_env_flag]
+    call ap_strcmp
+    test eax, eax
+    je .do_help_env
+    mov rdi, [r15 + 8]
+    lea rsi, [rel help_xopt_flag]
+    call ap_strcmp
+    test eax, eax
+    je .do_help_xopt
+    mov rdi, [r15 + 8]
+    lea rsi, [rel help_all_flag]
+    call ap_strcmp
+    test eax, eax
+    je .do_help_all
+    ; --check-hash-based-pycs[=default|always|never]
+    mov rdi, [r15 + 8]
+    lea rsi, [rel check_hash_pyc_flag]
+    call main_str_prefix
+    test eax, eax
+    jz .usage
+    mov rax, [r15 + 8]
+    add rax, check_hash_pyc_len
+    cmp byte [rax], '='
+    je .chbp_inline
+    cmp byte [rax], 0
+    jne .usage
+    cmp r14d, 3
+    jl .usage
+    mov rdi, [r15 + 16]
+    call main_validate_hash_pyc
+    test eax, eax
+    jz .usage
+    add r15, 16
+    sub r14d, 2
+    jmp .flag_loop
+.chbp_inline:
+    lea rdi, [rax + 1]
+    call main_validate_hash_pyc
+    test eax, eax
+    jz .usage
+    jmp .flag_one
+
+.do_version:
+    mov edi, 1
+    lea rsi, [rel version_msg]
+    mov edx, version_msg_len
+    call sys_write
+    jmp .exit_zero
+.do_version_vv:
+    mov edi, 1
+    lea rsi, [rel version_msg_vv]
+    mov edx, version_msg_vv_len
+    call sys_write
+    jmp .exit_zero
+.do_help:
+    mov edi, 1
+    lea rsi, [rel help_msg]
+    mov edx, help_msg_len
+    call sys_write
+    jmp .exit_zero
+.do_help_env:
+    mov edi, 1
+    lea rsi, [rel help_env_msg]
+    mov edx, help_env_msg_len
+    call sys_write
+    jmp .exit_zero
+.do_help_xopt:
+    mov edi, 1
+    lea rsi, [rel help_xopt_msg]
+    mov edx, help_xopt_msg_len
+    call sys_write
+    jmp .exit_zero
+.do_help_all:
+    mov edi, 1
+    lea rsi, [rel help_msg]
+    mov edx, help_msg_len
+    call sys_write
+    mov edi, 1
+    lea rsi, [rel help_env_msg]
+    mov edx, help_env_msg_len
+    call sys_write
+    mov edi, 1
+    lea rsi, [rel help_xopt_msg]
+    mov edx, help_xopt_msg_len
+    call sys_write
+.exit_zero:
+    xor eax, eax
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.flag_short:
+    ; -h / -? (even after other flags)
+    cmp byte [rax + 2], 0
+    jne .chk_v_short
+    cmp byte [rax + 1], 'h'
+    je .do_help
+    cmp byte [rax + 1], '?'
+    je .do_help
+.chk_v_short:
+    ; -V or -VV
+    cmp byte [rax + 1], 'V'
+    jne .chk_c_short
+    cmp byte [rax + 2], 0
+    je .do_version
+    cmp byte [rax + 2], 'V'
+    jne .usage
+    cmp byte [rax + 3], 0
+    je .do_version_vv
+    jmp .usage
+
+.chk_c_short:
+    ; -c <command> OR -c<command>
     cmp byte [rax + 1], 'c'
     jne .flag_not_c
     cmp byte [rax + 2], 0
-    jne .flag_not_c
+    jne .flag_c_attached
     cmp r14d, 3
     jl .usage
     mov rcx, [r15 + 8]          ; the "-c" token
@@ -317,23 +404,19 @@ DEF_FUNC main, 8
     add r15, 8
     dec r14d
     jmp .flags_done
+.flag_c_attached:
+    lea rdx, [rax + 2]
+    mov [rel cmd_source], rdx
+    lea rcx, [rel main_dash_c_tok]
+    mov [r15 + 8], rcx
+    jmp .flags_done
 
 .flag_not_c:
-    ; -m <module>.  Resolving a module name means walking sys.path and asking
-    ; the import machinery, and neither exists this early -- code_from_path
-    ; above runs before builtins_init and import_init.  So the flag becomes a
-    ; fixed bootstrap command and the module NAME takes argv[1]'s place: that
-    ; is where lib/_runmodule.py reads it from, and where CPython leaves the
-    ; module's own file once it is resolved.
-    ;
-    ; sys.argv therefore comes out as [<module>, *the rest], which is
-    ; CPython's shape, and sys_path_add_script_dir sees a name with no slash
-    ; in it and answers "." -- the working directory, which is what CPython
-    ; puts at sys.path[0] for -m.
+    ; -m <module> OR -m<module>
     cmp byte [rax + 1], 'm'
     jne .flag_not_m
     cmp byte [rax + 2], 0
-    jne .flag_not_m
+    jne .flag_m_attached
     cmp r14d, 3
     jl .usage
     lea rax, [rel main_runmodule_cmd]
@@ -341,25 +424,56 @@ DEF_FUNC main, 8
     add r15, 8
     dec r14d
     jmp .flags_done
+.flag_m_attached:
+    lea rdx, [rax + 2]
+    mov [r15 + 8], rdx
+    lea rax, [rel main_runmodule_cmd]
+    mov [rel cmd_source], rax
+    jmp .flags_done
 
 .flag_not_m:
-    ; -X <opt> and -W <spec> take a second token; both are ignored whole.
-    cmp byte [rax + 2], 0
-    jne .flag_word
+    ; -X <opt> / -X<opt> and -W <spec> / -W<spec>
     movzx ecx, byte [rax + 1]
     cmp cl, 'X'
-    je .flag_two
+    je .flag_xw
     cmp cl, 'W'
+    je .flag_xw
+    jmp .flag_word
+
+.flag_xw:
+    cmp byte [rax + 2], 0
     je .flag_two
+    ; Attached argument: arg starts at rax + 2, consume 1 token
+    lea rdx, [rax + 2]
+    movzx ecx, byte [rax + 1]
+    call main_record_xw
+    jmp .flag_one
 
 .flag_word:
-    ; Every character after the '-' has to be one this accepts, so that -OO
-    ; and -bb work and -z does not.
+    ; Every character after the '-' has to be one this accepts, so that -OO,
+    ; -bb, -Ev, -x work and -z does not.  Also support clustered -c/-m/-W/-X
+    ; at the end of a cluster? CPython allows e.g. -EO -c... as separate tokens
+    ; and -X... / -W... attached.
     lea rcx, [rax + 1]
 .flag_char:
     movzx edx, byte [rcx]
     test dl, dl
     jz .flag_one
+    ; Handle -V / -h / -? / -c / -m / -W / -X inside a cluster (e.g. -EV, -Im, -Ec, -IXutf8)
+    cmp dl, 'V'
+    je .do_version
+    cmp dl, 'h'
+    je .do_help
+    cmp dl, '?'
+    je .do_help
+    cmp dl, 'c'
+    je .cluster_c
+    cmp dl, 'm'
+    je .cluster_m
+    cmp dl, 'W'
+    je .cluster_xw
+    cmp dl, 'X'
+    je .cluster_xw
     lea rsi, [rel main_noop_flags]
 .flag_char_scan:
     movzx edi, byte [rsi]
@@ -370,9 +484,6 @@ DEF_FUNC main, 8
     inc rsi
     jmp .flag_char_scan
 .flag_char_next:
-    ; Each flag is a count in main_sysflags, at its sys.flags index; -I is
-    ; -E -s -P as well as itself, and -B also seeds sys.dont_write_bytecode,
-    ; which pyc_write_cache reads.  -u and -R are accepted and change nothing.
     lea rsi, [rel main_flag_chars]
     xor edi, edi
 .flag_index:
@@ -402,11 +513,74 @@ DEF_FUNC main, 8
     mov byte [rel main_sysflags + SF_INSPECT], 1
 .flag_not_interactive:
     cmp dl, 'B'
-    jne .flag_char_step
+    jne .flag_not_b
     mov byte [rel main_no_bytecode], 1
+.flag_not_b:
+    cmp dl, 'R'
+    jne .flag_not_r
+    mov byte [rel main_sysflags + SF_HASH_RANDOM], 1
+.flag_not_r:
+    cmp dl, 'x'
+    jne .flag_char_step
+    mov byte [rel main_skip_first_line], 1
 .flag_char_step:
     inc rcx
     jmp .flag_char
+
+.cluster_c:
+    cmp byte [rcx + 1], 0
+    jne .cluster_c_att
+    cmp r14d, 3
+    jl .usage
+    mov rdx, [r15 + 16]
+    mov [rel cmd_source], rdx
+    lea rcx, [rel main_dash_c_tok]
+    mov [r15 + 16], rcx
+    add r15, 8
+    dec r14d
+    jmp .flags_done
+.cluster_c_att:
+    lea rdx, [rcx + 1]
+    mov [rel cmd_source], rdx
+    lea rcx, [rel main_dash_c_tok]
+    mov [r15 + 8], rcx
+    jmp .flags_done
+
+.cluster_m:
+    cmp byte [rcx + 1], 0
+    jne .cluster_m_att
+    cmp r14d, 3
+    jl .usage
+    lea rax, [rel main_runmodule_cmd]
+    mov [rel cmd_source], rax
+    add r15, 8
+    dec r14d
+    jmp .flags_done
+.cluster_m_att:
+    lea rdx, [rcx + 1]
+    mov [r15 + 8], rdx
+    lea rax, [rel main_runmodule_cmd]
+    mov [rel cmd_source], rax
+    jmp .flags_done
+
+.cluster_xw:
+    cmp byte [rcx + 1], 0
+    jne .cluster_xw_att
+    cmp r14d, 3
+    jl .usage
+    mov r8d, edx                        ; 'W' or 'X'
+    mov rdx, [r15 + 16]
+    mov ecx, r8d
+    call main_record_xw
+    add r15, 16
+    sub r14d, 2
+    jmp .flag_loop
+.cluster_xw_att:
+    mov r8d, edx
+    lea rdx, [rcx + 1]
+    mov ecx, r8d
+    call main_record_xw
+    jmp .flag_one
 
 .flag_one:
     add r15, 8
@@ -415,31 +589,9 @@ DEF_FUNC main, 8
 .flag_two:
     cmp r14d, 3
     jl .usage
-    ; Keep the option for sys.warnoptions / sys._xoptions, which
-    ; main_sys_options builds once sys exists.  `-X dev` is also
-    ; sys.flags.dev_mode, and sys.flags is built before then.
     mov rdx, [r15 + 16]             ; the option's argument
     movzx ecx, byte [rax + 1]
-    cmp cl, 'W'
-    jne .flag_two_x
-    mov rcx, [rel main_wopt_count]
-    cmp rcx, MAIN_OPT_MAX
-    jae .flag_two_done
-    lea rsi, [rel main_wopts]
-    mov [rsi + rcx * 8], rdx
-    inc qword [rel main_wopt_count]
-    jmp .flag_two_done
-.flag_two_x:
-    mov rcx, [rel main_xopt_count]
-    cmp rcx, MAIN_OPT_MAX
-    jae .flag_two_done
-    lea rsi, [rel main_xopts]
-    mov [rsi + rcx * 8], rdx
-    inc qword [rel main_xopt_count]
-    cmp dword [rdx], 'dev'          ; "dev" and its NUL
-    jne .flag_two_done
-    mov byte [rel main_sysflags + SF_DEV_MODE], 1
-.flag_two_done:
+    call main_record_xw
     add r15, 16
     sub r14d, 2
     jmp .flag_loop
@@ -480,11 +632,19 @@ DEF_FUNC main, 8
     ; Save argv[1] (the .pyc filename, or "-c", after any shift)
     mov rbx, [r15 + 8]         ; rbx = argv[1]
 
-    ; A script is named by its absolute path from here on, as CPython has
-    ; done since 3.9: it is __file__, every traceback's co_filename, and what
-    ; sys.path[0] is the directory of.  sys.argv[0] keeps the path as given.
+    ; If argv[1] is a directory or a zip archive, delegate to _runmodule.run_path()
+    ; so __main__.py / __main__.pyc inside the directory or zip executes with
+    ; sys.path[0] set to that path.
     cmp qword [rel cmd_source], 0
     jne .script_named
+    mov rdi, rbx
+    call main_is_dir_or_zip
+    test eax, eax
+    jz .regular_script
+    lea rax, [rel main_runpath_cmd]
+    mov [rel cmd_source], rax
+    jmp .script_named
+.regular_script:
     mov rdi, rbx
     extern pathconfig_script
     call pathconfig_script
@@ -1036,9 +1196,229 @@ DEF_FUNC main, 8
     leave
     ret
 .load_failed_plain:
-    CSTRING rdi, "Error: failed to load file"
-    call fatal_error
+    ; CPython exits with code 2 when a script file cannot be opened.
+    mov rdi, rbx
+    call main_open_error
+    ; does not return
 END_FUNC main
+
+;; main_open_error(rdi = path cstr) -> exits 2 with CPython-style message
+MOE_BUF   equ 512
+MOE_FRAME equ 512                       ; + 0 pushes = 512, 16-aligned
+DEF_FUNC_LOCAL main_open_error, MOE_FRAME
+    push rdi
+    sub rsp, 8
+    call __errno_location
+    mov eax, [rax]
+    test eax, eax
+    jnz .have_err
+    mov eax, 2                          ; ENOENT default
+.have_err:
+    push rax
+    sub rsp, 8
+    mov edi, eax
+    call strerror
+    mov r9, rax
+    add rsp, 8
+    pop r8                              ; errno
+    add rsp, 8
+    pop rcx                             ; path
+    lea rdi, [rbp - MOE_BUF]
+    mov esi, 510
+    lea rdx, [rel main_cant_open_fmt]
+    xor eax, eax
+    call snprintf
+    mov rdx, rax
+    mov edi, 2
+    lea rsi, [rbp - MOE_BUF]
+    call sys_write
+    mov edi, 2
+    extern sys_exit_now
+    call sys_exit_now
+    ud2
+END_FUNC main_open_error
+
+;; main_str_prefix(rdi = s, rsi = prefix) -> eax = 1 if s starts with prefix
+DEF_FUNC_LOCAL main_str_prefix
+    xor ecx, ecx
+.loop:
+    movzx eax, byte [rsi + rcx]
+    test al, al
+    jz .yes
+    cmp al, [rdi + rcx]
+    jne .no
+    inc ecx
+    jmp .loop
+.yes:
+    mov eax, 1
+    leave
+    ret
+.no:
+    xor eax, eax
+    leave
+    ret
+END_FUNC main_str_prefix
+
+;; main_validate_hash_pyc(rdi = val cstr) -> eax = 1 if default|always|never
+DEF_FUNC_LOCAL main_validate_hash_pyc, 8 ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    lea rsi, [rel chbp_v_default]
+    call ap_strcmp
+    test eax, eax
+    jz .ok
+    mov rdi, rbx
+    lea rsi, [rel chbp_v_always]
+    call ap_strcmp
+    test eax, eax
+    jz .ok
+    mov rdi, rbx
+    lea rsi, [rel chbp_v_never]
+    call ap_strcmp
+    test eax, eax
+    jz .ok
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+.ok:
+    mov eax, 1
+    pop rbx
+    leave
+    ret
+END_FUNC main_validate_hash_pyc
+
+;; main_record_xw(ecx = 'W'|'X', rdx = arg cstr) -> void
+DEF_FUNC_LOCAL main_record_xw
+    cmp cl, 'W'
+    jne .rec_x
+    mov rcx, [rel main_wopt_count]
+    cmp rcx, MAIN_OPT_MAX
+    jae .done
+    lea rsi, [rel main_wopts]
+    mov [rsi + rcx * 8], rdx
+    inc qword [rel main_wopt_count]
+    jmp .done
+.rec_x:
+    mov rcx, [rel main_xopt_count]
+    cmp rcx, MAIN_OPT_MAX
+    jae .done
+    lea rsi, [rel main_xopts]
+    mov [rsi + rcx * 8], rdx
+    inc qword [rel main_xopt_count]
+    cmp dword [rdx], 'dev'              ; "dev\0"
+    jne .chk_utf8
+    mov byte [rel main_sysflags + SF_DEV_MODE], 1
+    jmp .done
+.chk_utf8:
+    cmp dword [rdx], 'utf8'
+    jne .chk_wde
+    cmp byte [rdx + 4], 0
+    je .utf8_on
+    cmp byte [rdx + 4], '='
+    jne .done
+    cmp byte [rdx + 5], '0'
+    jne .utf8_on
+    cmp byte [rdx + 6], 0
+    jne .utf8_on
+    mov byte [rel main_sysflags + SF_UTF8_MODE], 0
+    jmp .done
+.utf8_on:
+    mov byte [rel main_sysflags + SF_UTF8_MODE], 1
+    jmp .done
+.chk_wde:
+    push rdx
+    sub rsp, 8
+    mov rdi, rdx
+    lea rsi, [rel xopt_warn_def_enc]
+    call ap_strcmp
+    add rsp, 8
+    pop rdx
+    test eax, eax
+    jnz .chk_pyc_pref
+    mov byte [rel main_sysflags + SF_WARN_DEF_ENC], 1
+    jmp .done
+.chk_pyc_pref:
+    push rdx
+    sub rsp, 8
+    mov rdi, rdx
+    lea rsi, [rel xopt_pycache_pref]
+    call main_str_prefix
+    add rsp, 8
+    pop rdx
+    test eax, eax
+    jz .done
+    ; "-X pycache_prefix" or "-X pycache_prefix=" resets to None; else sets str
+    mov byte [rel main_pycache_override], 1
+    cmp byte [rdx + 14], '='
+    jne .pyc_reset
+    cmp byte [rdx + 15], 0
+    je .pyc_reset
+    lea rax, [rdx + 15]
+    mov [rel main_pycache_prefix], rax
+    jmp .done
+.pyc_reset:
+    mov qword [rel main_pycache_prefix], 0
+.done:
+    leave
+    ret
+END_FUNC main_record_xw
+
+;; main_is_dir_or_zip(rdi = path cstr) -> eax = 1 if directory or zip file, else 0
+MDZ_STAT  equ 160                       ; struct stat (144 bytes)
+MDZ_BUF   equ 176                       ; 4-byte magic buffer
+MDZ_PATH  equ 184
+MDZ_FRAME equ 192                       ; + 0 pushes = 192, 16-aligned
+DEF_FUNC_LOCAL main_is_dir_or_zip, MDZ_FRAME
+    mov [rbp - MDZ_PATH], rdi
+    lea rsi, [rbp - MDZ_STAT]
+    call stat
+    test eax, eax
+    jnz .no
+    ; Linux x86-64 struct stat: st_mode is u32 at offset +24
+    mov eax, [rbp - MDZ_STAT + 24]
+    and eax, 0xF000
+    cmp eax, 0x4000                     ; S_IFDIR
+    je .yes
+    cmp eax, 0x8000                     ; S_IFREG
+    jne .no
+    ; Check zip magic ("PK\x03\x04" or "PK\x05\x06")
+    mov rdi, [rbp - MDZ_PATH]
+    xor esi, esi                        ; O_RDONLY
+    xor edx, edx
+    call open
+    test eax, eax
+    js .no
+    push rax
+    sub rsp, 8
+    mov edi, eax
+    lea rsi, [rbp - MDZ_BUF]
+    mov edx, 4
+    call read
+    mov rcx, rax
+    add rsp, 8
+    pop rdi
+    push rcx
+    sub rsp, 8
+    call close
+    add rsp, 8
+    pop rcx
+    cmp rcx, 4
+    jne .no
+    mov eax, [rbp - MDZ_BUF]
+    cmp eax, 0x04034B50                 ; "PK\x03\x04"
+    je .yes
+    cmp eax, 0x06054B50                 ; "PK\x05\x06"
+    je .yes
+.no:
+    xor eax, eax
+    leave
+    ret
+.yes:
+    mov eax, 1
+    leave
+    ret
+END_FUNC main_is_dir_or_zip
 
 ;; ============================================================================
 ;; main_usage_error(rdi = the message) -> does not return; exits 2
@@ -1299,6 +1679,26 @@ DEF_FUNC main_sys_options, MSO_FRAME
     inc qword [rbp - MSO_I]
     jmp .mso_x_loop
 .mso_out:
+    ; Populate sys.pycache_prefix if set via PYTHONPYCACHEPREFIX or -X pycache_prefix
+    mov rax, [rel main_pycache_prefix]
+    test rax, rax
+    jz .mso_out_cleanup
+    mov rdi, rax
+    call str_from_cstr_heap
+    mov [rbp - MSO_CUR], rax
+    CSTRING rdi, "pycache_prefix"
+    call str_from_cstr_heap
+    mov [rbp - MSO_KEY], rax
+    mov rdi, [rel sys_module_obj]
+    mov rdi, [rdi + PyModuleObject.mod_dict]
+    mov rsi, rax
+    mov rdx, [rbp - MSO_CUR]
+    call dict_set_str
+    mov rdi, [rbp - MSO_KEY]
+    call obj_decref
+    mov rdi, [rbp - MSO_CUR]
+    call obj_decref
+.mso_out_cleanup:
     mov rdi, [rbp - MSO_XDICT]
     test rdi, rdi
     jz .mso_out_list
@@ -1350,6 +1750,51 @@ END_FUNC mso_append_owned
 ;; when the variable is set and not empty -- unless -E or -I said the
 ;; environment is not to be consulted.
 ;; ============================================================================
+;; main_env_count(rdi = variable name) -> eax = parsed count (0 if unset/empty,
+;; positive int value or 1 if non-numeric non-empty).
+DEF_FUNC_LOCAL main_env_count
+    extern getenv
+    call getenv
+    test rax, rax
+    jz .zero
+    movzx ecx, byte [rax]
+    test cl, cl
+    jz .zero
+    xor edx, edx
+    xor r8d, r8d
+.digits:
+    movzx ecx, byte [rax]
+    sub ecx, '0'
+    cmp ecx, 9
+    ja .non_digit
+    imul edx, edx, 10
+    add edx, ecx
+    inc r8d
+    inc rax
+    jmp .digits
+.non_digit:
+    test r8d, r8d
+    jz .one
+    test edx, edx
+    jle .one
+    cmp edx, 255
+    jbe .ret_val
+    mov edx, 255
+.ret_val:
+    mov eax, edx
+    leave
+    ret
+.one:
+    mov eax, 1
+    leave
+    ret
+.zero:
+    xor eax, eax
+    leave
+    ret
+END_FUNC main_env_count
+
+;; main_env_flags() -> nothing; updates main_sysflags from PYTHON* env vars
 DEF_FUNC main_env_flags
     cmp byte [rel main_sysflags + SF_IGNORE_ENV], 0
     jne .mef_out
@@ -1365,9 +1810,41 @@ DEF_FUNC main_env_flags
 .mef_bc:
     CSTRING rdi, "PYTHONDONTWRITEBYTECODE"
     call main_env_set
-    jz .mef_out
+    jz .mef_dev
     mov byte [rel main_sysflags + SF_DONT_WRITE_BC], 1
     mov byte [rel main_no_bytecode], 1
+.mef_dev:
+    CSTRING rdi, "PYTHONDEVMODE"
+    call main_env_set
+    jz .mef_insp
+    mov byte [rel main_sysflags + SF_DEV_MODE], 1
+.mef_insp:
+    CSTRING rdi, "PYTHONINSPECT"
+    call main_env_set
+    jz .mef_wde
+    mov byte [rel main_sysflags + SF_INSPECT], 1
+.mef_wde:
+    CSTRING rdi, "PYTHONWARNDEFAULTENCODING"
+    call main_env_set
+    jz .mef_dbg
+    mov byte [rel main_sysflags + SF_WARN_DEF_ENC], 1
+.mef_dbg:
+    CSTRING rdi, "PYTHONDEBUG"
+    call main_env_count
+    add [rel main_sysflags + SF_DEBUG], al
+    CSTRING rdi, "PYTHONOPTIMIZE"
+    call main_env_count
+    add [rel main_sysflags + SF_OPTIMIZE], al
+    CSTRING rdi, "PYTHONVERBOSE"
+    call main_env_count
+    add [rel main_sysflags + SF_VERBOSE], al
+    ; PYTHONPYCACHEPREFIX (unless overridden by -X pycache_prefix)
+    cmp byte [rel main_pycache_override], 0
+    jne .mef_out
+    CSTRING rdi, "PYTHONPYCACHEPREFIX"
+    call main_env_set
+    jz .mef_out
+    mov [rel main_pycache_prefix], rax
 .mef_out:
     leave
     ret
@@ -1468,7 +1945,7 @@ section .rodata
 ; sys.flags is counted there (main_flag_chars below); -E, -s, -S, -I and -P
 ; change what startup does, and the rest are reported but switch off
 ; machinery apython does not have.  An unknown flag is refused outright.
-main_noop_flags: db "EISBubdqvOPRsi", 0
+main_noop_flags: db "EISBubdqvOPRsix", 0
 ; The flags that are a field of sys.flags, and that field's index.
 main_flag_chars: db "dOBsSEvbqP", 0
 main_flag_index: db SF_DEBUG, SF_OPTIMIZE, SF_DONT_WRITE_BC, SF_NO_USER_SITE
@@ -1479,6 +1956,11 @@ main_nl: db 10
 section .bss
 global main_no_bytecode
 main_no_bytecode: resb 1
+global main_skip_first_line
+main_skip_first_line: resb 1
+main_pycache_override: resb 1
+alignb 8
+main_pycache_prefix: resq 1
 global main_sysflags
 main_sysflags: resb SYSFLAGS_COUNT     ; sys.flags, by SF_ index (macros.inc)
 MAIN_OPT_MAX equ 32
@@ -1490,8 +1972,22 @@ main_xopt_count: resq 1
 
 section .rodata
 
-; What -m runs.  The module name is in sys.argv[0]; see the -m arm above.
+; What -m and directory/zip runs invoke.
 main_runmodule_cmd: db "import _runmodule; _runmodule.run()", 0
+main_runpath_cmd:   db "import _runmodule; _runmodule.run_path()", 0
+main_dash_c_tok:    db "-c", 0
+main_cant_open_fmt: db "apython: can't open file '%s': [Errno %d] %s", 10, 0
+version_flag:       db "--version", 0
+help_env_flag:      db "--help-env", 0
+help_xopt_flag:     db "--help-xoptions", 0
+help_all_flag:      db "--help-all", 0
+check_hash_pyc_flag: db "--check-hash-based-pycs", 0
+check_hash_pyc_len  equ $ - check_hash_pyc_flag - 1
+chbp_v_default:     db "default", 0
+chbp_v_always:      db "always", 0
+chbp_v_never:       db "never", 0
+xopt_warn_def_enc:  db "warn_default_encoding", 0
+xopt_pycache_pref:  db "pycache_prefix", 0
 main_repl_cmd: db "__import__('_repl').interact(__import__('__main__').__dict__)"
 main_repl_cmd_len equ $ - main_repl_cmd
     db 0
@@ -1539,13 +2035,37 @@ help_msg:
     db "file   : a .py file to compile and run, or a .pyc file to run directly", 10
 help_msg_len equ $ - help_msg
 
+help_env_msg:
+    db "Environment variables:", 10
+    db "PYTHONDEBUG       : turn on parser debugging output", 10
+    db "PYTHONDEVMODE     : enable development mode", 10
+    db "PYTHONDONTWRITEBYTECODE: do not write .pyc files on import", 10
+    db "PYTHONINSPECT     : inspect interactively after running script", 10
+    db "PYTHONNOUSERSITE  : do not add user site directory to sys.path", 10
+    db "PYTHONOPTIMIZE    : remove assert and __debug__-dependent statements", 10
+    db "PYTHONPYCACHEPREFIX: root directory for bytecode cache", 10
+    db "PYTHONSAFEPATH    : do not prepend a potentially unsafe path to sys.path", 10
+    db "PYTHONVERBOSE     : trace import statements", 10
+    db "PYTHONWARNINGS    : warning control", 10
+help_env_msg_len equ $ - help_env_msg
+help_xopt_msg:
+    db "Implementation-specific -X options:", 10
+    db "-X dev                : enable Python Development Mode", 10
+    db "-X faulthandler       : dump Python traceback on fatal signals", 10
+    db "-X pycache_prefix=PATH: enable writing .pyc files to a parallel tree", 10
+    db "-X utf8[=0|1]         : enable/disable UTF-8 mode", 10
+    db "-X warn_default_encoding: warn when encoding=None is used", 10
+help_xopt_msg_len equ $ - help_xopt_msg
+
 selftest_flag: db "--selftest-value", 0
 selftest_compile_flag: db "--selftest-compile", 0
 selftest_alloc_flag: db "--selftest-alloc", 0
 selftest_sync_flag: db "--selftest-sync", 0
 dis_flag: db "--dis", 0
-version_msg: db "apython ", VERSION_STR, 10
+version_msg: db "Python 3.12.9 (apython ", VERSION_STR, ")", 10
 version_msg_len equ $ - version_msg
+version_msg_vv: db "Python 3.12.9 (apython ", VERSION_STR, ") [NASM x86-64]", 10
+version_msg_vv_len equ $ - version_msg_vv
 __name__cstr: db "__name__", 0
 __doc__cstr: db "__doc__", 0
 __main__cstr: db "__main__", 0

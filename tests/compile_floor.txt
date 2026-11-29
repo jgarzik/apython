@@ -123,6 +123,7 @@ test_classmethod_metaclass
 test_class_name_at_module
 test_class_namespace_copy
 test_class_ns_foreign_key
+test_cli_flags
 test_cli_interactive
 test_cli
 test_closures
@@ -398,6 +399,7 @@ test_genericalias_mro_entries
 test_genericalias_or_subclass
 test_generic_alias_subst
 test_generic_alias_value
+test_generics_typing
 test_gen_exc_info
 test_gen_return2
 test_gen_return
@@ -616,6 +618,7 @@ test_percent_errors
 test_percent_format
 test_percent_star
 test_percent_typecheck
+test_phase1_modules
 test_phase4
 test_phase6
 test_pickle_builtins
@@ -768,6 +771,7 @@ test_smallstr_iter
 test_smallstr_methods
 test_smallstr_ops
 test_smallstr
+test_socket_dns_ipv6
 test_socket_module
 test_socket
 test_sort_str

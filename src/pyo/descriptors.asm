@@ -2607,7 +2607,7 @@ union_type:
     dq 0                            ; tp_new
     dq union_number_methods         ; tp_as_number
     dq 0                            ; tp_as_sequence
-    dq 0                            ; tp_as_mapping
+    dq union_mapping_methods        ; tp_as_mapping
     dq 0                            ; tp_base
     dq 0                            ; tp_dict
     dq 0                            ; tp_mro
@@ -2623,6 +2623,13 @@ union_type:
 section .text
 
 section .data
+align 8
+extern union_subscript
+union_mapping_methods:
+    dq 0                            ; mp_length
+    dq union_subscript              ; mp_subscript
+    dq 0                            ; mp_ass_subscript
+
 align 8
 union_number_methods:
     times 15 dq 0

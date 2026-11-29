@@ -1,23 +1,9 @@
 ; symtab.asm - Scope analysis
 ;
-; Two passes over the tree.  The first records what each block binds and what
-; it uses; the second classifies every name as local, cell, free, explicit
-; global or implicit global.  That classification is the whole reason this file
-; exists: it is what decides whether a name compiles to LOAD_FAST, LOAD_NAME,
-; LOAD_GLOBAL or LOAD_DEREF, and none of those can be chosen from the syntax
-; alone.  `x` in a function is a local if the function assigns it ANYWHERE,
-; including after the use.
-;
-; The rule that matters most is a negative one.  Module and class blocks are
-; not function-like, so nothing in them is ever a fast local: every name goes
-; through the frame's locals mapping.  That mapping is exactly the dict handed
-; to exec(src, d), which is why exec can return results through it -- and why
-; getting this wrong would break every caller of exec while leaving functions
-; looking fine.
-;
-; The name maps are ordinary PyDictObjects.  Collision handling, resizing and
-; refcounting come for free, and they are the reason this file is a few hundred
-; lines rather than a few thousand.
+; Two passes over the AST: pass 1 records bindings and uses per block; pass 2
+; classifies each name as local, cell, free, or explicit/implicit global.
+; Module and class blocks are not function-like, so names there use LOAD_NAME.
+; Name maps are PyDictObjects.
 
 %include "macros.inc"
 %include "object.inc"
@@ -420,6 +406,8 @@ DEF_FUNC sym_visit, SV_FRAME
     je .check_return
     cmp eax, AST_TYPEALIAS
     je .typealias
+    cmp eax, AST_ANNASSIGN
+    je .annassign
     cmp eax, AST_FOR
     je .maybe_async
     cmp eax, AST_WITH
@@ -456,6 +444,48 @@ DEF_FUNC sym_visit, SV_FRAME
     mov rsi, r12
     mov rcx, r8
     call sym_add
+    jmp .ok
+
+.annassign:
+    mov rax, [rbp - SV_NPTR]
+    mov esi, [rax + AstNode.a]
+    mov rdi, rbx
+    call ast_at
+    cmp byte [rax + AstNode.kind], AST_NAME
+    jne .children
+    mov rcx, [rbp - SV_NPTR]
+    mov r8d, DEF_LOCAL | DEF_ANNOT
+    cmp byte [rcx + AstNode.subkind], 0
+    je .ann_add
+    cmp dword [rcx + AstNode.c], 0
+    je .ann_rest
+    mov r8d, DEF_LOCAL
+.ann_add:
+    mov esi, [rax + AstNode.a]
+    mov rdi, rbx
+    call ast_obj_at
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, rax
+    mov ecx, r8d
+    call sym_add
+.ann_rest:
+    mov rax, [rbp - SV_NPTR]
+    mov edx, [rax + AstNode.b]
+    mov rdi, rbx
+    mov rsi, r12
+    call sym_visit
+    test eax, eax
+    jz .fail
+    mov rax, [rbp - SV_NPTR]
+    mov edx, [rax + AstNode.c]
+    test edx, edx
+    jz .ok
+    mov rdi, rbx
+    mov rsi, r12
+    call sym_visit
+    test eax, eax
+    jz .fail
     jmp .ok
 
 ;; `global x` / `nonlocal x`: a declaration about a name, not a binding of it.
@@ -495,13 +525,26 @@ DEF_FUNC sym_visit, SV_FRAME
     mov rsi, rax
     mov rdi, rbx
     call ast_obj_at
+    push rax
     mov rdx, rax
+    mov rdi, rbx
+    mov rsi, r12
+    call sym_get
+    pop rdx
+    test eax, DEF_PARAM
+    jnz .param_decl_err
     mov rdi, rbx
     mov rsi, r12
     mov rcx, [rbp - SV_KIND]
     call sym_add
     inc qword [rbp - SV_I]
     jmp .decl_loop
+.param_decl_err:
+    CSTRING rdx, "name is parameter and global"
+    cmp qword [rbp - SV_KIND], DEF_GLOBAL
+    je .out_of_scope
+    CSTRING rdx, "name is parameter and nonlocal"
+    jmp .out_of_scope
 
 ;; `import a` and `from m import a as b` bind a name in this block.
 .alias:

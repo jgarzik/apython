@@ -34,8 +34,10 @@ ok contextvars
 ok copy
 ok copyreg
 ok cProfile
+ok crypt
 ok csv
 ok ctypes
+ok curses
 ok dataclasses
 ok datetime
 ok dbm
@@ -154,6 +156,7 @@ ok _strptime
 ok struct
 ok subprocess
 ok sunau
+ok symtable
 ok sysconfig
 ok tabnanny
 ok tarfile

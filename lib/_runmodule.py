@@ -106,6 +106,14 @@ def _make_spec(spec_name, path, pkg):
 def run():
     """Execute the module named by sys.argv[0] in __main__'s namespace."""
     name = sys.argv[0]
+    try:
+        import runpy
+    except ImportError:
+        runpy = None
+    if runpy is not None:
+        runpy._run_module_as_main(name, alter_argv=True)
+        return
+
     path, pkg, spec_name = _find(name)
 
     # sys.argv[0] becomes the module's own file, as CPython's does, so a
@@ -123,4 +131,36 @@ def run():
     g["__spec__"] = _make_spec(spec_name, path, pkg)
     # __name__ is already "__main__" and __builtins__ is already there:
     # main.asm built this namespace before anything here ran.
+    exec(code, g)
+
+
+def run_path():
+    """Execute a directory or zip archive containing __main__.py / __main__.pyc."""
+    path = sys.argv[0]
+    if sys.path:
+        sys.path[0] = path
+    else:
+        sys.path.insert(0, path)
+    try:
+        import runpy
+    except ImportError:
+        runpy = None
+    if runpy is not None:
+        runpy._run_module_as_main("__main__", alter_argv=False)
+        return
+    # Standalone fallback when runpy is unavailable
+    cand = path + "/__main__.py"
+    if not _exists(cand):
+        sys.stderr.write(
+            "%s: can't find '__main__' module in %r\n" % (sys.executable, path)
+        )
+        sys.exit(1)
+    with open(cand, "rb") as f:
+        src = f.read()
+    code = compile(src, cand, "exec", dont_inherit=True)
+    main = sys.modules["__main__"]
+    g = main.__dict__
+    g["__file__"] = cand
+    g["__package__"] = ""
+    g["__spec__"] = _make_spec("__main__", cand, "")
     exec(code, g)

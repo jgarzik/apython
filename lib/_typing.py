@@ -18,6 +18,16 @@ other.
 """
 
 
+import sys
+
+
+def _caller(depth=2):
+    try:
+        return sys._getframe(depth).f_globals.get("__name__", "__main__")
+    except (AttributeError, ValueError):
+        return None
+
+
 def _idfunc(x):
     """-> its argument, unchanged.
 
@@ -35,6 +45,8 @@ class TypeVar:
     arrive as a thunk the compiler built -- PEP 695 evaluates a bound lazily
     so it may name a parameter declared after it.
     """
+
+    __module__ = "typing"
 
     # "__dict__" because CPython's TypeVar, ParamSpec and TypeVarTuple carry
     # a managed dict: typing_extensions -- vendored into pip -- sets
@@ -59,6 +71,9 @@ class TypeVar:
         self._covariant = bool(covariant)
         self._contravariant = bool(contravariant)
         self._infer_variance = bool(infer_variance)
+        def_mod = _caller()
+        if def_mod != "typing":
+            self.__module__ = def_mod
 
     @property
     def __name__(self):
@@ -102,6 +117,9 @@ class TypeVar:
         return prefix + self._name
 
     def __typing_subst__(self, arg):
+        fn = _typing_hook("_typevar_subst")
+        if fn is not None:
+            return fn(self, arg)
         return arg
 
     # `A | int` and `int | A`.  CPython's TypeVar is a C type carrying both,
@@ -123,6 +141,7 @@ class TypeVar:
 
 
 class ParamSpecArgs:
+    __module__ = "typing"
     __slots__ = ("__origin__",)
 
     def __init__(self, origin):
@@ -138,6 +157,7 @@ class ParamSpecArgs:
 
 
 class ParamSpecKwargs:
+    __module__ = "typing"
     __slots__ = ("__origin__",)
 
     def __init__(self, origin):
@@ -155,6 +175,7 @@ class ParamSpecKwargs:
 class ParamSpec:
     """`**P` in `def f[**P]()`: a whole parameter list as one variable."""
 
+    __module__ = "typing"
     __slots__ = ("_name", "_bound", "_evaluate_bound", "_covariant",
                  "_contravariant", "_infer_variance", "__dict__")
 
@@ -168,6 +189,29 @@ class ParamSpec:
         self._covariant = bool(covariant)
         self._contravariant = bool(contravariant)
         self._infer_variance = bool(infer_variance)
+        def_mod = _caller()
+        if def_mod != "typing":
+            self.__module__ = def_mod
+
+    def __typing_subst__(self, arg):
+        fn = _typing_hook("_paramspec_subst")
+        if fn is not None:
+            return fn(self, arg)
+        return arg
+
+    def __typing_prepare_subst__(self, alias, args):
+        fn = _typing_hook("_paramspec_prepare_subst")
+        if fn is not None:
+            return fn(self, alias, args)
+        return args
+
+    def __or__(self, right):
+        import typing
+        return typing.Union[self, right]
+
+    def __ror__(self, left):
+        import typing
+        return typing.Union[left, self]
 
     @property
     def __name__(self):
@@ -218,17 +262,34 @@ class ParamSpec:
 class TypeVarTuple:
     """`*Ts` in `def f[*Ts]()`: any number of types as one variable."""
 
+    __module__ = "typing"
     __slots__ = ("_name", "__dict__")
 
     def __init__(self, name):
         self._name = name
+        def_mod = _caller()
+        if def_mod != "typing":
+            self.__module__ = def_mod
 
     @property
     def __name__(self):
         return self._name
 
     def __iter__(self):
-        yield Unpack(self)
+        try:
+            import typing
+            yield typing.Unpack[self]
+        except (ImportError, AttributeError):
+            yield Unpack(self)
+
+    def __typing_subst__(self, arg):
+        raise TypeError("Substitution of bare TypeVarTuple is not supported")
+
+    def __typing_prepare_subst__(self, alias, args):
+        fn = _typing_hook("_typevartuple_prepare_subst")
+        if fn is not None:
+            return fn(self, alias, args)
+        return args
 
     def __repr__(self):
         return self._name
@@ -290,13 +351,21 @@ class TypeAliasType:
     right-hand side at definition time.
     """
 
-    __slots__ = ("_name", "_value", "_evaluate_value", "_type_params")
+    __module__ = "typing"
+    __slots__ = ("_name", "_value", "_evaluate_value", "_type_params",
+                 "_module")
 
     def __init__(self, name, value, *, type_params=()):
         self._name = name
         self._value = value
         self._evaluate_value = None
         self._type_params = tuple(type_params)
+        self._module = _caller()
+
+    def __getattribute__(self, name):
+        if name == "__module__":
+            return object.__getattribute__(self, "_module")
+        return object.__getattribute__(self, name)
 
     @property
     def __name__(self):
@@ -313,11 +382,26 @@ class TypeAliasType:
     def __type_params__(self):
         return self._type_params
 
+    @property
+    def __parameters__(self):
+        return self._type_params
+
     def __repr__(self):
         return self._name
 
     def __getitem__(self, args):
-        return _GenericAlias(self, args if isinstance(args, tuple) else (args,))
+        if not self._type_params:
+            raise TypeError("Only generic type aliases are subscriptable")
+        from types import GenericAlias
+        return GenericAlias(self, args)
+
+    def __or__(self, right):
+        import typing
+        return typing.Union[self, right]
+
+    def __ror__(self, left):
+        import typing
+        return typing.Union[left, self]
 
     def __reduce__(self):
         return self._name
@@ -473,6 +557,7 @@ def _typealias(args):
     name, type_params, evaluate_value = args
     alias = TypeAliasType(name, None, type_params=type_params or ())
     alias._evaluate_value = evaluate_value
+    alias._module = _caller(2)
     return alias
 
 

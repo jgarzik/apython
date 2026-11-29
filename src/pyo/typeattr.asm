@@ -1196,7 +1196,11 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
 
 .tga_return_module:
     ; A class defined in Python records its own __module__ in its dict; only
-    ; a builtin type falls through to the default below.
+    ; a builtin type falls through to the default below. Skip type_type itself
+    ; whose tp_dict holds the __module__ getset descriptor for class objects.
+    lea rax, [rel type_type]
+    cmp r12, rax
+    je .tga_module_builtin
     mov rdi, [r12 + PyTypeObject.tp_dict]
     test rdi, rdi
     jz .tga_module_builtin

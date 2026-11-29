@@ -3034,6 +3034,9 @@ DEF_FUNC array_module_create, AMC_FRAME
     mov rdi, rbx
     lea rsi, [rel array_m_new]
     call add_new_staticmethod
+    mov rdi, rbx
+    extern add_class_getitem
+    call add_class_getitem
     lea rax, [rel array_type]
     mov [rax + PyTypeObject.tp_dict], rbx
     mov rdi, rax

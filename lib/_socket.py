@@ -6,13 +6,9 @@ presents itself to the stdlib as `_socket`: CPython's own Lib/socket.py
 imports it unchanged and subclasses the socket type below.
 
 The line between the halves is the sockaddr.  _socketcore takes and returns
-the raw bytes the kernel wants and knows nothing about what is in them; the
-packing and parsing for AF_INET and AF_UNIX are here, where a family is a few
-lines rather than a new struct.
-
-What is deliberately missing: IPv6 and share -- Lib/socket.py guards the
-latter with hasattr and does without -- and a real resolver.  getaddrinfo
-answers for dotted quads, for the names in /etc/hosts, and for nothing else.
+the raw bytes the kernel wants and wraps the libc resolver/inet/interface
+functions; the packing and parsing for AF_INET, AF_INET6, and AF_UNIX are
+here, where a family is a few lines rather than a new struct.
 """
 
 import _socketcore as _c
@@ -27,18 +23,45 @@ del _name
 error = OSError
 timeout = TimeoutError
 
+BDADDR_ANY = "00:00:00:00:00:00"
+BDADDR_LOCAL = "00:00:00:FF:FF:FF"
+
 
 class gaierror(OSError):
     """Address-related error from getaddrinfo()."""
 
 
 class herror(OSError):
-    """Address-related error from the (absent) name resolver."""
+    """Address-related error from gethostbyname_ex() / gethostbyaddr()."""
 
 
-has_ipv6 = False
+def _probe_ipv6():
+    try:
+        fd = _c.socket(AF_INET6, SOCK_STREAM | SOCK_CLOEXEC, 0)
+    except OSError:
+        return False
+    try:
+        _c.close(fd)
+    except OSError:
+        pass
+    return True
+
+
+has_ipv6 = _probe_ipv6()
+del _probe_ipv6
 
 _GLOBAL_DEFAULT_TIMEOUT = None
+
+
+def _as_timeout(t):
+    if t is None:
+        return None
+    if isinstance(t, (str, bytes, bytearray)):
+        raise TypeError("a real number is required, not %s" % type(t).__name__)
+    t = float(t)
+    if t < 0:
+        raise ValueError("Timeout value out of range")
+    return t
 
 
 def getdefaulttimeout():
@@ -47,19 +70,41 @@ def getdefaulttimeout():
 
 def setdefaulttimeout(t):
     global _GLOBAL_DEFAULT_TIMEOUT
-    if t is not None:
-        t = float(t)
-        if t < 0:
-            raise ValueError("Timeout value out of range")
-    _GLOBAL_DEFAULT_TIMEOUT = t
+    _GLOBAL_DEFAULT_TIMEOUT = _as_timeout(t)
 
 
 def gethostname():
     return _c.gethostname()
 
 
+def sethostname(name):
+    if isinstance(name, str):
+        name = name.encode("utf-8")
+    _c.sethostname(name)
+
+
+def if_nameindex():
+    return _c.if_nameindex()
+
+
+def if_nametoindex(name):
+    if isinstance(name, str):
+        name = name.encode("utf-8")
+    return _c.if_nametoindex(name)
+
+
+def if_indextoname(index):
+    return _c.if_indextoname(index)
+
+
 def dup(fd):
-    return _c.dup(fd)
+    newfd = _c.dup(fd)
+    try:
+        import os
+        os.set_inheritable(newfd, False)
+    except Exception:
+        pass
+    return newfd
 
 
 def close(fd):
@@ -68,13 +113,28 @@ def close(fd):
 
 # ---------------------------------------------------------------- byte order
 
+def _index_int(x):
+    if isinstance(x, bool):
+        return int(x)
+    if isinstance(x, int):
+        return x
+    idx = getattr(type(x), "__index__", None)
+    if idx is not None:
+        return idx(x)
+    raise TypeError("'%s' object cannot be interpreted as an integer" % type(x).__name__)
+
+
 def htons(x):
-    x = int(x) & 0xFFFF
+    x = _index_int(x)
+    if x < 0 or x > 0xFFFF:
+        raise OverflowError("can't convert negative int to unsigned" if x < 0 else "int too large to convert")
     return ((x & 0xFF) << 8) | (x >> 8)
 
 
 def htonl(x):
-    x = int(x) & 0xFFFFFFFF
+    x = _index_int(x)
+    if x < 0 or x > 0xFFFFFFFF:
+        raise OverflowError("can't convert negative int to unsigned" if x < 0 else "int too large to convert")
     return (((x & 0xFF) << 24) | ((x & 0xFF00) << 8) |
             ((x >> 8) & 0xFF00) | (x >> 24))
 
@@ -134,104 +194,204 @@ def inet_ntoa(packed):
 
 
 def inet_pton(family, ip):
-    if family != AF_INET:
-        raise OSError("unsupported address family")
-    return inet_aton(ip)
+    if isinstance(ip, bytes):
+        raise TypeError("inet_pton() argument 2 must be str, not bytes")
+    if not isinstance(ip, str):
+        raise TypeError("inet_pton() argument 2 must be str, not %s" % type(ip).__name__)
+    return _c.inet_pton(family, ip)
 
 
 def inet_ntop(family, packed):
-    if family != AF_INET:
-        raise OSError("unsupported address family")
-    return inet_ntoa(packed)
+    return _c.inet_ntop(family, packed)
 
 
-def _is_dotted_quad(host):
-    parts = host.split(".")
-    if len(parts) != 4:
-        return False
-    for p in parts:
-        if not p or not p.isdigit() or int(p) > 255:
-            return False
-    return True
+def _encode_idna(name):
+    if name is None:
+        return None
+    if isinstance(name, (bytes, bytearray)):
+        return bytes(name)
+    if not isinstance(name, str):
+        raise TypeError("must be str, bytes, or None, not %s" % type(name).__name__)
+    try:
+        return name.encode("ascii")
+    except UnicodeEncodeError:
+        return name.encode("idna")
 
 
-_hosts_cache = None
-
-
-def _hosts():
-    """/etc/hosts, as a name -> address mapping.  This is the whole resolver."""
-    global _hosts_cache
-    if _hosts_cache is None:
-        table = {}
+def _resolve_v4(host):
+    """Resolve an AF_INET host (str or bytes) to 4 packed address bytes."""
+    if host is None:
+        raise TypeError("host must be str, bytes, or bytearray")
+    if isinstance(host, (bytes, bytearray)):
+        host_b = bytes(host)
+        if host_b == b"":
+            return b"\x00\x00\x00\x00"
+        if host_b == b"<broadcast>":
+            return b"\xff\xff\xff\xff"
         try:
-            with open("/etc/hosts") as f:
-                for line in f:
-                    line = line.split("#")[0].split()
-                    if len(line) < 2 or not _is_dotted_quad(line[0]):
-                        continue
-                    for name in line[1:]:
-                        table.setdefault(name, line[0])
+            host_s = host_b.decode("ascii")
+        except UnicodeDecodeError:
+            host_s = None
+    elif isinstance(host, str):
+        if host == "":
+            return b"\x00\x00\x00\x00"
+        if host == "<broadcast>":
+            return b"\xff\xff\xff\xff"
+        host_s = host
+        host_b = _encode_idna(host)
+    else:
+        raise TypeError("host must be str, bytes, or bytearray")
+    if host_s is not None:
+        try:
+            return _c.inet_pton(AF_INET, host_s)
         except OSError:
             pass
-        table.setdefault("localhost", "127.0.0.1")
-        _hosts_cache = table
-    return _hosts_cache
+    rc, res = _c.getaddrinfo(host_b, None, AF_INET, 0, 0, 0)
+    if rc != 0:
+        raise gaierror(rc, res)
+    if not res:
+        raise gaierror(EAI_NONAME, "Name or service not known")
+    raw = res[0][4]
+    return raw[4:8]
+
+
+def _resolve_v6(host, scope_id):
+    """Resolve an AF_INET6 host (str or bytes) -> (16 packed bytes, scope_id)."""
+    if host is None:
+        raise TypeError("host must be str, bytes, or bytearray")
+    if isinstance(host, (bytes, bytearray)):
+        host_b = bytes(host)
+        if host_b == b"":
+            return (bytes(16), scope_id)
+        try:
+            host_s = host_b.decode("ascii")
+        except UnicodeDecodeError:
+            host_s = None
+    elif isinstance(host, str):
+        if host == "":
+            return (bytes(16), scope_id)
+        host_s = host
+        host_b = _encode_idna(host)
+    else:
+        raise TypeError("host must be str, bytes, or bytearray")
+    if host_s is not None and "%" not in host_s:
+        try:
+            return (_c.inet_pton(AF_INET6, host_s), scope_id)
+        except OSError:
+            pass
+    rc, res = _c.getaddrinfo(host_b, None, AF_INET6, 0, 0, 0)
+    if rc != 0:
+        raise gaierror(rc, res)
+    if not res:
+        raise gaierror(EAI_NONAME, "Name or service not known")
+    raw = res[0][4]
+    res_scope = raw[24] | (raw[25] << 8) | (raw[26] << 16) | (raw[27] << 24)
+    if scope_id == 0:
+        scope_id = res_scope
+    return (raw[8:24], scope_id)
 
 
 def gethostbyname(host):
-    return _resolve(host)
+    packed = _resolve_v4(host)
+    return inet_ntoa(packed)
+
+
+def gethostbyname_ex(host):
+    if isinstance(host, str):
+        if host == "":
+            host_b = gethostname().encode("utf-8")
+        elif host == "<broadcast>":
+            return ("255.255.255.255", [], ["255.255.255.255"])
+        else:
+            host_b = _encode_idna(host)
+    elif isinstance(host, (bytes, bytearray)):
+        host_b = bytes(host)
+        if host_b == b"":
+            host_b = gethostname().encode("utf-8")
+        elif host_b == b"<broadcast>":
+            return ("255.255.255.255", [], ["255.255.255.255"])
+    else:
+        raise TypeError("gethostbyname_ex() argument must be str or bytes")
+    rc, res = _c.gethostbyname_ex(host_b)
+    if rc != 0:
+        # Match CPython: verify via getaddrinfo when gethostbyname_r fails so
+        # unknown hostnames raise gaierror while empty/no-data raises herror.
+        if host == "" or host == b"":
+            raise herror(rc, res)
+        grc, gmsg = _c.getaddrinfo(host_b, None, AF_INET, 0, 0, 0)
+        if grc != 0:
+            raise gaierror(grc, gmsg)
+        raise herror(rc, res)
+    name, aliases, raw_addrs = res
+    addrs = [inet_ntoa(a) for a in raw_addrs if len(a) == 4]
+    return (name, aliases, addrs)
 
 
 def gethostbyaddr(ip):
-    name = None
-    for k, v in _hosts().items():
-        if v == ip:
-            name = k
-            break
-    if name is None:
-        raise herror(1, "Unknown host")
-    return (name, [], [ip])
-
-
-def _resolve(host):
-    """A host as a dotted quad, for the few names that can be answered."""
-    if host is None or host == "":
-        return "0.0.0.0"
-    if host == "<broadcast>":
-        return "255.255.255.255"
-    if _is_dotted_quad(host):
-        return host
-    addr = _hosts().get(host)
-    if addr is None:
-        raise gaierror(EAI_NONAME, "Name or service not known")
-    return addr
-
-
-_SERVICES = {
-    "echo": 7, "ftp-data": 20, "ftp": 21, "ssh": 22, "telnet": 23,
-    "smtp": 25, "domain": 53, "http": 80, "www": 80, "pop3": 110,
-    "sunrpc": 111, "nntp": 119, "ntp": 123, "imap2": 143, "snmp": 161,
-    "https": 443, "submission": 587, "imaps": 993, "pop3s": 995,
-}
+    if isinstance(ip, str):
+        ip_b = _encode_idna(ip)
+        ip_s = ip
+    elif isinstance(ip, (bytes, bytearray)):
+        ip_b = bytes(ip)
+        try:
+            ip_s = ip_b.decode("ascii")
+        except UnicodeDecodeError:
+            ip_s = None
+    else:
+        raise TypeError("gethostbyaddr() argument must be str or bytes")
+    family = None
+    packed = None
+    if ip_s == "":
+        ip_b = gethostname().encode("utf-8")
+        ip_s = None
+    if ip_s is not None:
+        try:
+            packed = _c.inet_pton(AF_INET, ip_s)
+            family = AF_INET
+        except OSError:
+            try:
+                packed = _c.inet_pton(AF_INET6, ip_s)
+                family = AF_INET6
+            except OSError:
+                pass
+    if packed is None:
+        grc, gres = _c.getaddrinfo(ip_b, None, AF_UNSPEC, 0, 0, 0)
+        if grc != 0:
+            raise gaierror(grc, gres)
+        if not gres:
+            raise gaierror(EAI_NONAME, "Name or service not known")
+        family = gres[0][0]
+        raw = gres[0][4]
+        if family == AF_INET:
+            packed = raw[4:8]
+        elif family == AF_INET6:
+            packed = raw[8:24]
+        else:
+            raise herror(1, "Unknown host")
+    rc, res = _c.gethostbyaddr(packed, family)
+    if rc != 0:
+        raise herror(rc, res)
+    name, aliases, raw_addrs = res
+    addrs = [_c.inet_ntop(family, a) for a in raw_addrs]
+    return (name, aliases, addrs)
 
 
 def getservbyname(name, proto=None):
-    port = _SERVICES.get(name)
+    port = _c.getservbyname(name, proto)
     if port is None:
         raise OSError("service/proto not found")
     return port
 
 
 def getservbyport(port, proto=None):
-    for k, v in _SERVICES.items():
-        if v == port:
-            return k
-    raise OSError("port/proto not found")
+    name = _c.getservbyport(port, proto)
+    if name is None:
+        raise OSError("port/proto not found")
+    return name
 
 
 def getprotobyname(name):
-    table = {"ip": 0, "icmp": 1, "igmp": 2, "tcp": 6, "udp": 17, "raw": 255}
-    proto = table.get(name)
+    proto = _c.getprotobyname(name)
     if proto is None:
         raise OSError("protocol not found")
     return proto
@@ -240,6 +400,8 @@ def getprotobyname(name):
 def _port_number(port):
     if port is None:
         return 0
+    if isinstance(port, float):
+        raise TypeError("'float' object cannot be interpreted as an integer")
     if isinstance(port, bytes):
         port = port.decode("ascii")
     if isinstance(port, str):
@@ -250,45 +412,109 @@ def _port_number(port):
 
 
 def getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
-    """Numeric only, plus whatever /etc/hosts answers for."""
-    if family not in (0, AF_INET):
-        raise gaierror(EAI_FAMILY, "Address family for hostname not supported")
-    if host is None:
-        ip = "0.0.0.0" if flags & AI_PASSIVE else "127.0.0.1"
+    host_arg = _encode_idna(host) if host is not None else None
+    if port is None:
+        port_arg = None
+    elif isinstance(port, (bytes, bytearray)):
+        port_arg = bytes(port)
+    elif isinstance(port, str):
+        port_arg = port.encode("utf-8")
+    elif isinstance(port, int):
+        port_arg = str(int(port))
     else:
-        if isinstance(host, bytes):
-            host = host.decode("ascii")
-        ip = _resolve(host)
-    p = _port_number(port)
-    kinds = [type] if type else [SOCK_STREAM, SOCK_DGRAM]
+        raise gaierror(EAI_SERVICE, "Int or String expected")
+    rc, res = _c.getaddrinfo(host_arg, port_arg, family, type, proto, flags)
+    if rc != 0:
+        raise gaierror(rc, res)
     out = []
-    for k in kinds:
-        pr = proto
-        if not pr:
-            pr = IPPROTO_TCP if k == SOCK_STREAM else IPPROTO_UDP
-        out.append((AF_INET, k, pr, "", (ip, p)))
+    for fam, socktype, pr, canon, raw in res:
+        out.append((fam, socktype, pr, canon, _unpack_addr(raw)))
     return out
 
 
 def getnameinfo(sockaddr, flags):
-    host, port = sockaddr[0], sockaddr[1]
-    return (host, str(port))
+    if not isinstance(sockaddr, tuple):
+        raise TypeError("getnameinfo() argument 1 must be a tuple")
+    n = len(sockaddr)
+    if not (2 <= n <= 4):
+        raise TypeError("illegal sockaddr argument")
+    host = sockaddr[0]
+    port = sockaddr[1]
+    if not isinstance(host, str):
+        raise TypeError("sockaddr resolved to non-str")
+    port = _index_int(port)
+    if port < 0 or port > 0xFFFF:
+        raise OverflowError("getnameinfo(): port must be 0-65535.")
+    flowinfo = _index_int(sockaddr[2]) if n >= 3 else 0
+    scope_id = _index_int(sockaddr[3]) if n >= 4 else 0
+    if flowinfo < 0 or flowinfo > 0xFFFFF:
+        raise OverflowError("getnameinfo(): flowinfo must be 0-1048575.")
+    if scope_id < 0 or scope_id > 0xFFFFFFFF:
+        raise OverflowError("getnameinfo(): scope_id must be 0-4294967295.")
+    fam = AF_INET6 if n >= 3 else AF_UNSPEC
+    host_b = _encode_idna(host)
+    rc, res = _c.getaddrinfo(host_b, str(int(port)), fam, SOCK_DGRAM, 0, 0)
+    if rc != 0:
+        raise gaierror(rc, res)
+    if len(res) != 1:
+        raise OSError("sockaddr resolved to multiple addresses")
+    raw = res[0][4]
+    if n >= 3 and len(raw) >= 28:
+        b = bytearray(raw)
+        b[4:8] = flowinfo.to_bytes(4, "big")
+        b[24:28] = scope_id.to_bytes(4, "little")
+        raw = bytes(b)
+    rc, out = _c.getnameinfo(raw, flags)
+    if rc != 0:
+        raise gaierror(rc, out)
+    return out
 
 
 def _pack_addr(family, address):
     if family == AF_INET:
+        if not isinstance(address, tuple) or len(address) != 2:
+            raise TypeError("AF_INET address must be a pair (host, port)")
         host, port = address[0], address[1]
+        if isinstance(port, float):
+            raise TypeError("'float' object cannot be interpreted as an integer")
         port = _port_number(port)
         if port < 0 or port > 0xFFFF:
             raise OverflowError("getsockaddrarg: port must be 0-65535.")
         head = bytes([AF_INET & 0xFF, (AF_INET >> 8) & 0xFF,
                       (port >> 8) & 0xFF, port & 0xFF])
-        return head + inet_aton(_resolve(host)) + bytes(8)
+        return head + _resolve_v4(host) + bytes(8)
+    if family == AF_INET6:
+        if not isinstance(address, tuple) or not (2 <= len(address) <= 4):
+            raise TypeError("AF_INET6 address must be a tuple of length 2 to 4")
+        host = address[0]
+        port = address[1]
+        flowinfo = address[2] if len(address) >= 3 else 0
+        scope_id = address[3] if len(address) >= 4 else 0
+        if isinstance(port, float) or isinstance(flowinfo, float) or isinstance(scope_id, float):
+            raise TypeError("'float' object cannot be interpreted as an integer")
+        port = _port_number(port)
+        flowinfo = int(flowinfo)
+        scope_id = int(scope_id)
+        if port < 0 or port > 0xFFFF:
+            raise OverflowError("getsockaddrarg: port must be 0-65535.")
+        if flowinfo < 0 or flowinfo > 0xFFFFF:
+            raise OverflowError("getsockaddrarg: flowinfo must be 0-1048575.")
+        if scope_id < 0 or scope_id > 0xFFFFFFFF:
+            raise OverflowError("getsockaddrarg: scope_id must be 0-4294967295.")
+        packed, scope_id = _resolve_v6(host, scope_id)
+        return (AF_INET6.to_bytes(2, "little")
+                + port.to_bytes(2, "big")
+                + flowinfo.to_bytes(4, "big")
+                + packed
+                + scope_id.to_bytes(4, "little"))
     if family == AF_UNIX:
         if isinstance(address, str):
-            path = address.encode("utf-8")
+            path = address.encode("utf-8", "surrogateescape")
         else:
             path = bytes(address)
+        # Empty path is Linux abstract-namespace autobind (family header only).
+        if not path:
+            return bytes([AF_UNIX & 0xFF, 0])
         # A filesystem path is NUL-terminated; an ABSTRACT name -- one that
         # begins with a NUL -- is not, and its length is what delimits it, so
         # a terminator there would make it a different name.
@@ -302,9 +528,15 @@ def _unpack_addr(raw):
     if len(raw) < 2:
         return ""
     family = raw[0] | (raw[1] << 8)
-    if family == AF_INET:
+    if family == AF_INET and len(raw) >= 8:
         port = (raw[2] << 8) | raw[3]
         return (inet_ntoa(raw[4:8]), port)
+    if family == AF_INET6 and len(raw) >= 28:
+        port = (raw[2] << 8) | raw[3]
+        flowinfo = (raw[4] << 24) | (raw[5] << 16) | (raw[6] << 8) | raw[7]
+        host = _c.inet_ntop(AF_INET6, raw[8:24])
+        scope_id = raw[24] | (raw[25] << 8) | (raw[26] << 16) | (raw[27] << 24)
+        return (host, port, flowinfo, scope_id)
     if family == AF_UNIX:
         path = raw[2:]
         if path[:1] == b"\x00":
@@ -312,8 +544,8 @@ def _unpack_addr(raw):
         i = 0
         while i < len(path) and path[i] != 0:
             i += 1
-        return path[:i].decode("utf-8")
-    return bytes(raw)
+        return path[:i].decode("utf-8", "surrogateescape")
+    return (family, bytes(raw[2:]))
 
 
 # -------------------------------------------------------------------- socket
@@ -326,21 +558,57 @@ class socket:
     descriptor plus a poll() before each operation that would have waited.
     """
 
-    def __init__(self, family=AF_INET, type=SOCK_STREAM, proto=0, fileno=None):
-        nonblock = bool(type & SOCK_NONBLOCK)
+    def __init__(self, family=-1, type=-1, proto=-1, fileno=None):
+        self._fd = -1
         if fileno is None:
+            if family == -1:
+                family = AF_INET
+            if type == -1:
+                type = SOCK_STREAM
+            if proto == -1:
+                proto = 0
+            family = _index_int(family)
+            type = _index_int(type)
+            proto = _index_int(proto)
+            nonblock = bool(type & SOCK_NONBLOCK)
             # SOCK_CLOEXEC, as CPython does: a descriptor Python opens is
             # non-inheritable by default (PEP 446), so it does not survive
             # into a child process.  The bit is not part of .type.
             self._fd = _c.socket(family, type | SOCK_CLOEXEC, proto)
+            self._family = family
+            self._type = type & ~(SOCK_NONBLOCK | SOCK_CLOEXEC)
+            self._proto = proto
+            self._timeout = 0.0 if nonblock else None
+            if not nonblock and _GLOBAL_DEFAULT_TIMEOUT is not None:
+                self.settimeout(_GLOBAL_DEFAULT_TIMEOUT)
         else:
-            self._fd = int(fileno)
-        self._family = family
-        self._type = type & ~(SOCK_NONBLOCK | SOCK_CLOEXEC)
-        self._proto = proto
-        self._timeout = 0.0 if nonblock else None
-        if not nonblock and _GLOBAL_DEFAULT_TIMEOUT is not None:
-            self.settimeout(_GLOBAL_DEFAULT_TIMEOUT)
+            fd = _index_int(fileno)
+            if fd < 0:
+                raise ValueError("invalid fileno")
+            # Validate fd is an open socket and auto-detect family/type/proto if -1
+            raw_type = _c.getsockopt(fd, SOL_SOCKET, SO_TYPE, 4)
+            det_type = raw_type[0] | (raw_type[1] << 8) | (raw_type[2] << 16) | (raw_type[3] << 24)
+            if family == -1:
+                raw_dom = _c.getsockopt(fd, SOL_SOCKET, SO_DOMAIN, 4)
+                family = raw_dom[0] | (raw_dom[1] << 8) | (raw_dom[2] << 16) | (raw_dom[3] << 24)
+            else:
+                family = _index_int(family)
+            if type == -1:
+                type = det_type
+            else:
+                type = _index_int(type)
+            if proto == -1:
+                raw_pr = _c.getsockopt(fd, SOL_SOCKET, SO_PROTOCOL, 4)
+                proto = raw_pr[0] | (raw_pr[1] << 8) | (raw_pr[2] << 16) | (raw_pr[3] << 24)
+            else:
+                proto = _index_int(proto)
+            self._fd = fd
+            self._family = family
+            self._type = type & ~(SOCK_NONBLOCK | SOCK_CLOEXEC)
+            self._proto = proto
+            self._timeout = None if _c.get_blocking(fd) else 0.0
+            if self._timeout is None and _GLOBAL_DEFAULT_TIMEOUT is not None:
+                self.settimeout(_GLOBAL_DEFAULT_TIMEOUT)
 
     # --- identity
 
@@ -402,13 +670,11 @@ class socket:
         self.settimeout(None if flag else 0.0)
 
     def settimeout(self, value):
+        value = _as_timeout(value)
         if value is None:
             self._timeout = None
             _c.set_blocking(self._check(), True)
             return
-        value = float(value)
-        if value < 0:
-            raise ValueError("Timeout value out of range")
         self._timeout = value
         _c.set_blocking(self._check(), False)
 
@@ -473,7 +739,7 @@ class socket:
 
     def dup(self):
         return socket(self._family, self._type, self._proto,
-                      fileno=_c.dup(self._check()))
+                      fileno=dup(self._check()))
 
     # --- names and options
 
@@ -554,8 +820,17 @@ class socket:
         return data, _unpack_addr(raw)
 
     def recvfrom_into(self, buffer, nbytes=0, flags=0):
-        data, addr = self.recvfrom(nbytes or len(buffer), flags)
-        buffer[:len(data)] = data
+        view = memoryview(buffer).cast("B")
+        buflen = len(view)
+        nbytes = _index_int(nbytes)
+        if nbytes < 0:
+            raise ValueError("negative buffersize in recvfrom_into")
+        if nbytes == 0:
+            nbytes = buflen
+        elif nbytes > buflen:
+            raise ValueError("nbytes is greater than the length of the buffer")
+        data, addr = self.recvfrom(nbytes, flags)
+        view[:len(data)] = data
         return len(data), addr
 
     def recvmsg(self, bufsize, ancbufsize=0, flags=0):
@@ -617,7 +892,7 @@ SocketType = socket
 
 
 def socketpair(family=AF_UNIX, type=SOCK_STREAM, proto=0):
-    a, b = _c.socketpair(family, type, proto)
+    a, b = _c.socketpair(family, type | SOCK_CLOEXEC, proto)
     return (socket(family, type, proto, fileno=a),
             socket(family, type, proto, fileno=b))
 
@@ -658,11 +933,13 @@ def CMSG_SPACE(length):
 
 
 __all__ = ["socket", "socketpair", "SocketType", "error", "timeout",
-           "gaierror", "herror", "has_ipv6", "getdefaulttimeout",
-           "setdefaulttimeout", "gethostname", "gethostbyname",
-           "gethostbyaddr", "getaddrinfo", "getnameinfo", "getservbyname",
+           "gaierror", "herror", "has_ipv6", "BDADDR_ANY", "BDADDR_LOCAL",
+           "getdefaulttimeout", "setdefaulttimeout", "gethostname", "sethostname",
+           "gethostbyname", "gethostbyname_ex", "gethostbyaddr",
+           "getaddrinfo", "getnameinfo", "getservbyname",
            "getservbyport", "getprotobyname", "dup", "close",
            "inet_aton", "inet_ntoa", "inet_pton", "inet_ntop",
+           "if_nameindex", "if_nametoindex", "if_indextoname",
            "htons", "htonl", "ntohs", "ntohl",
            "CMSG_LEN", "CMSG_SPACE"]
 __all__.extend([_n for _n in dir(_c) if _n.isupper()])

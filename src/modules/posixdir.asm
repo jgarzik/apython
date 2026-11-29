@@ -1044,6 +1044,9 @@ DEF_FUNC posixdir_register, PDR_FRAME
     PD_ADD_FN de_n_inode,      direntry_m_inode
     PD_ADD_FN de_n_is_junction, direntry_m_is_junction
     PD_ADD_FN de_n_fspath,     direntry_m_fspath
+    mov rdi, rbx
+    extern add_class_getitem
+    call add_class_getitem
 
     call dict_new
     test rax, rax

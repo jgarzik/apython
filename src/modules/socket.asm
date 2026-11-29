@@ -78,6 +78,7 @@ extern sys_close
 extern sys_dup
 extern sys_fcntl
 extern sys_uname
+extern socket_dns_register
 
 ;; ============================================================================
 ;; SOCK_CHECK_RET reg, exit -- the kernel returns -errno in [-4095, -1].  The
@@ -2341,6 +2342,10 @@ DEF_FUNC socket_module_create, SMC_FRAME
     jmp .smc_loop
 
 .smc_finish:
+    mov rdi, [rbp - SMC_DICT]
+    call socket_dns_register
+    test eax, eax
+    jz .smc_fail
     lea rdi, [rel sk_n_module]
     call str_from_cstr_heap
     mov rbx, rax

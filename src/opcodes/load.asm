@@ -588,6 +588,10 @@ DEF_FUNC op_load_attr, LA_FRAME
     extern super_getattr_value
     lea rdx, [rel super_getattr_value]
     cmp rax, rdx
+    je .la_getattr_as_is
+    extern generic_alias_getattr
+    lea rdx, [rel generic_alias_getattr]
+    cmp rax, rdx
     jne .la_getattr_go
 .la_getattr_as_is:
     mov qword [rbp - LA_FROMINST], 1
@@ -1027,6 +1031,10 @@ DEF_FUNC op_load_attr, LA_FRAME
     cmp rax, rcx
     je .la_not_method
     lea rcx, [rel classmethod_type]
+    cmp rax, rcx
+    je .la_not_method
+    extern generic_alias_type
+    lea rcx, [rel generic_alias_type]
     cmp rax, rcx
     je .la_not_method
     lea rcx, [rel staticmethod_type]
@@ -2375,6 +2383,9 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     je .ga_getattr_as_is
     ; And a super's, as in op_load_attr: its answer is already final.
     lea rdx, [rel super_getattr_value]
+    cmp rcx, rdx
+    je .ga_getattr_as_is
+    lea rdx, [rel generic_alias_getattr]
     cmp rcx, rdx
     jne .ga_getattr_go
 .ga_getattr_as_is:
