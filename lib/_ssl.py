@@ -981,6 +981,8 @@ class _SSLContext(metaclass=_ImmutableType):
             raise _ssl_error()
 
     def load_dh_params(self, path):
+        import sys as _sys_audit
+        _sys_audit.audit("open", path, "rb", 0)
         bpath = _fspath_bytes(path, "path")
         bio = _c.BIO_new_file(bpath, b"rb")
         if bio is None:

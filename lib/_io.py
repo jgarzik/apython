@@ -1783,6 +1783,9 @@ def open(file, mode="r", buffering=-1, encoding=None, errors=None,
                 + (appending and "a" or "")
                 + (updating and "+" or ""))
 
+    import sys as _sys_audit
+    _sys_audit.audit("open", file, raw_mode, 0)
+
     if opener is None:
         raw = FileIO(file, raw_mode, closefd)
     else:

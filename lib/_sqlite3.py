@@ -1542,6 +1542,8 @@ class Connection:
         if uri:
             flags |= _SQLITE_OPEN_URI
 
+        sys.audit("sqlite3.connect", database)
+
         rc, db_h = _core.open(db_bytes, flags)
         if db_h == 0 and rc == SQLITE_NOMEM:
             raise MemoryError()
@@ -1554,6 +1556,7 @@ class Connection:
         _core.busy_timeout(db_h, int(float(timeout) * 1000))
 
         self._db = db_h
+        sys.audit("sqlite3.connect/handle", self)
         self._detect_types = int(detect_types)
         self._isolation_level = iso
         self._autocommit = ac
@@ -2012,6 +2015,7 @@ class Connection:
             """Enable dynamic loading of SQLite extension modules."""
             self._check_thread()
             self._check_connection()
+            sys.audit("sqlite3.enable_load_extension", self, enable)
             rc = _core.enable_load_extension(self._db, 1 if enable else 0)
             if rc != SQLITE_OK:
                 raise OperationalError("Error enabling load extension")
@@ -2020,6 +2024,7 @@ class Connection:
             """Load SQLite extension module."""
             self._check_thread()
             self._check_connection()
+            sys.audit("sqlite3.load_extension", self, name)
             name_b = _encode_cstr(name, "name")
             entry_b = None if entrypoint is None else _encode_cstr(entrypoint, "entrypoint")
             rc, errmsg = _core.load_extension(self._db, name_b, entry_b)

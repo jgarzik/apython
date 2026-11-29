@@ -96,6 +96,8 @@ class mmap:
         __init__, which is one argument short of a constructor.
         """
         self = super().__new__(cls)
+        import sys as _sys_audit
+        _sys_audit.audit("mmap.__new__", fileno, length, access, offset)
         self._build(fileno, length, flags, prot, access, offset)
         return self
 

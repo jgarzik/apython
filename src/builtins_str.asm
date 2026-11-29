@@ -174,6 +174,33 @@ DEF_FUNC builtin_str_fn, SB_FRAME
     cmp qword [rbp - SB_OBJ], 0
     je .str_no_args
     mov rdi, [rbp - SB_OBJ]
+    ; -b / -bb BytesWarning when calling str(bytes/bytearray) without encoding
+    extern main_sysflags
+    cmp byte [rel main_sysflags + SF_BYTES_WARNING], 0
+    je .str_call_obj_str
+    V_TEST_PTR rdi, rax
+    ja .str_call_obj_str
+    mov rax, [rdi + PyObject.ob_type]
+    lea rcx, [rel bytes_type]
+    cmp rax, rcx
+    je .str_warn_bytes
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
+    jnz .str_warn_bytes
+    lea rcx, [rel bytearray_type]
+    cmp rax, rcx
+    jne .str_call_obj_str
+    extern bytes_warning_emit
+    CSTRING rdi, "str() on a bytearray instance"
+    call bytes_warning_emit
+    ERR_M1 .str_failed
+    mov rdi, [rbp - SB_OBJ]
+    jmp .str_call_obj_str
+.str_warn_bytes:
+    CSTRING rdi, "str() on a bytes instance"
+    call bytes_warning_emit
+    ERR_M1 .str_failed
+    mov rdi, [rbp - SB_OBJ]
+.str_call_obj_str:
     call obj_str
     leave
     ret

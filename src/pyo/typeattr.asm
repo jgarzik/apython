@@ -309,6 +309,114 @@ DEF_FUNC type_cpython_flags, 8      ; + 1 push = 16, 16-aligned
     ret
 END_FUNC type_cpython_flags
 
+;; ============================================================================
+;; tya_set_bases(rdi = class, rsi = new_bases tuple or 0) -> 0 ok, -1 error
+;; Fails: -1
+;; ============================================================================
+TSB_CLS   equ 8
+TSB_NEW   equ 16
+TSB_MRO   equ 24
+TSB_FRAME equ 32            ; + 2 pushes = 48, 16-aligned
+DEF_FUNC_LOCAL tya_set_bases, TSB_FRAME
+    push rbx
+    push r12
+    mov [rbp - TSB_CLS], rdi
+    mov [rbp - TSB_NEW], rsi
+    test rsi, rsi
+    jz .tsb_del_err
+    test qword [rdi + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jz .tsb_static_err
+    V_TEST_PTR rsi, rax
+    ja .tsb_type_err
+    extern tuple_type
+    lea rcx, [rel tuple_type]
+    cmp [rsi + PyObject.ob_type], rcx
+    jne .tsb_type_err
+    mov rcx, [rsi + PyTupleObject.ob_size]
+    test rcx, rcx
+    jz .tsb_empty_err
+    mov rbx, [rsi + PyTupleObject.ob_item]
+    xor r12d, r12d
+.tsb_chk:
+    cmp r12, rcx
+    jge .tsb_audit
+    mov rax, [rbx + r12*8]
+    V_TEST_PTR rax, rdx
+    ja .tsb_item_err
+    cmp rax, [rbp - TSB_CLS]
+    je .tsb_cycle_err
+    mov rdx, [rax + PyObject.ob_type]
+    test dword [rdx + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
+    jz .tsb_item_err
+    inc r12
+    jmp .tsb_chk
+.tsb_audit:
+    extern audit_emit_cstr3
+    CSTRING rdi, "object.__setattr__"
+    mov rsi, [rbp - TSB_CLS]
+    mov rdx, [rel tya_names + 8]    ; "__bases__" str
+    mov rcx, [rbp - TSB_NEW]
+    call audit_emit_cstr3
+    ERR_M1 .tsb_fail
+    mov rdi, [rbp - TSB_CLS]
+    mov rsi, [rbp - TSB_NEW]
+    extern mro_compute
+    call mro_compute
+    ERR_NULL .tsb_fail
+    mov [rbp - TSB_MRO], rax
+    mov rbx, [rbp - TSB_CLS]
+    mov rdi, [rbp - TSB_NEW]
+    call obj_incref
+    mov rdi, [rbx + PyTypeObject.tp_bases]
+    mov rax, [rbp - TSB_NEW]
+    mov [rbx + PyTypeObject.tp_bases], rax
+    test rdi, rdi
+    jz .tsb_set_base
+    call obj_decref
+.tsb_set_base:
+    mov rax, [rbp - TSB_NEW]
+    mov rax, [rax + PyTupleObject.ob_item]
+    mov rax, [rax]
+    mov [rbx + PyTypeObject.tp_base], rax
+    mov rdi, [rbx + PyTypeObject.tp_mro]
+    mov rax, [rbp - TSB_MRO]
+    mov [rbx + PyTypeObject.tp_mro], rax
+    test rdi, rdi
+    jz .tsb_bump
+    call obj_decref
+.tsb_bump:
+    mov rdi, rbx
+    call type_bump_version_tree
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+.tsb_del_err:
+    SET_EXC exc_TypeError_type, "can't delete __bases__ attribute"
+    jmp .tsb_fail
+.tsb_static_err:
+    SET_EXC exc_TypeError_type, "cannot set '__bases__' attribute of immutable type"
+    jmp .tsb_fail
+.tsb_type_err:
+    SET_EXC exc_TypeError_type, "can only assign tuple to __bases__"
+    jmp .tsb_fail
+.tsb_empty_err:
+    SET_EXC exc_TypeError_type, "can only assign non-empty tuple to __bases__"
+    jmp .tsb_fail
+.tsb_item_err:
+    SET_EXC exc_TypeError_type, "bases must be types"
+    jmp .tsb_fail
+.tsb_cycle_err:
+    SET_EXC exc_TypeError_type, "a __bases__ item causes an inheritance cycle"
+.tsb_fail:
+    mov rax, -1
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC tya_set_bases
+
 section .rodata
 align 8
 tya_getters:
@@ -351,7 +459,11 @@ DEF_FUNC type_dict_add_attrs, TDA_FRAME
     mov [rcx + rbx*8], rax
     lea rcx, [rel tya_getters]
     mov rdi, [rcx + rbx*8]
-    xor esi, esi                ; read-only, as CPython's are
+    xor esi, esi                ; read-only by default
+    cmp rbx, 1                  ; slot 1 is __bases__
+    jne .tda_mk_gs
+    lea rsi, [rel tya_set_bases]
+.tda_mk_gs:
     mov rdx, rax
     call getset_descr_new
     test rax, rax
@@ -525,6 +637,24 @@ DEF_FUNC type_setattr
     pop rsi
     test eax, eax
     jz .ts_requalify
+
+    ; --- __bases__ updates tp_bases / tp_base / tp_mro ---
+    lea rdi, [rsi + PyStrObject.data]
+    push rsi
+    push rdx
+    CSTRING rsi, "__bases__"
+    call ap_strcmp
+    pop rdx
+    pop rsi
+    test eax, eax
+    jnz .ts_not_name
+    mov rdi, rbx
+    mov rsi, rdx
+    call tya_set_bases          ; err: status returned directly
+    pop rcx
+    pop rbx
+    leave
+    ret
 .ts_not_name:
     mov rdi, rbx
     mov rdi, [rbx + PyTypeObject.tp_dict]
@@ -668,6 +798,18 @@ DEF_FUNC type_setattr
     mov rcx, [rbx + PyTypeObject.tp_flags]
     test rcx, TYPE_FLAG_HEAPTYPE
     jz .ts_rename_static
+    push rax
+    push rsi
+    CSTRING rdi, "object.__setattr__"
+    mov rdx, rsi                ; "__name__" str
+    mov rsi, rbx                ; class
+    mov rcx, rax                ; new name str
+    call audit_emit_cstr3       ; err: tested below after pops
+    pop rsi
+    pop r8                      ; saved new name str
+    test rax, rax
+    js .ts_fail
+    mov rax, r8
     mov rdi, rax
     push rax
     call obj_incref

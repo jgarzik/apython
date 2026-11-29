@@ -2297,6 +2297,21 @@ RC_FRAME equ 24          ; + 1 push = 32
 DEF_FUNC ev_run_code, RC_FRAME
     push rbx
     mov [rbp - RC_CODE], rdi
+    push rsi
+    push rdx
+    push rcx
+    sub rsp, 8
+    extern audit_emit_cstr1
+    mov rsi, rdi
+    CSTRING rdi, "exec"
+    call audit_emit_cstr1       ; err: tested below after pops
+    add rsp, 8
+    pop rcx
+    pop rdx
+    pop rsi
+    test rax, rax
+    js .rc_audit_fail
+    mov rdi, [rbp - RC_CODE]
     call frame_new                      ; (code, globals, builtins, locals)
     mov [rbp - RC_FRAME_P], rax
     mov rbx, rax
@@ -2309,6 +2324,11 @@ DEF_FUNC ev_run_code, RC_FRAME
     call frame_free
 
     mov rax, [rbp - RC_RET]
+    pop rbx
+    leave
+    ret
+.rc_audit_fail:
+    xor eax, eax
     pop rbx
     leave
     ret
@@ -2431,6 +2451,17 @@ DEF_FUNC builtin_eval_fn, EV_FRAME
     call str_from_cstr_heap
     mov [rbp - EV_CODE], rax            ; parked: the filename, "<string>"
 
+    extern audit_emit_cstr2
+    CSTRING rdi, "compile"
+    mov rsi, rbx
+    mov rdx, rax
+    call audit_emit_cstr2       ; err: decref filename then propagate
+    test rax, rax
+    jns .ev_audit_ok
+    mov rdi, [rbp - EV_CODE]
+    call obj_decref
+    jmp .propagate
+.ev_audit_ok:
     call comp_note_caller_future        ; PEP 563 is inherited; see the helper
     mov rdi, r12
     mov rsi, r13
@@ -2819,6 +2850,11 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     mov rax, [rbp - CO_FLAGS]
     and eax, CO_FUTURE_ANNOTATIONS | CO_FUTURE_BARRY_AS_BDFL
     or [gs:ThreadState.comp_inherit_future], rax
+    CSTRING rdi, "compile"
+    mov rsi, rbx
+    mov rdx, r12
+    call audit_emit_cstr2
+    ERR_M1 .propagate
     cmp qword [rbp - CO_SRC], 0
     jne .co_text
     mov rdi, rbx
@@ -2970,6 +3006,16 @@ DEF_FUNC builtin_exec_fn, EV_FRAME
     lea rdi, [rel ev_string_name]
     call str_from_cstr_heap
     mov [rbp - EV_CODE], rax
+    CSTRING rdi, "compile"
+    mov rsi, rbx
+    mov rdx, rax
+    call audit_emit_cstr2       ; err: decref filename then propagate
+    test rax, rax
+    jns .ex_audit_ok
+    mov rdi, [rbp - EV_CODE]
+    call obj_decref
+    jmp .propagate
+.ex_audit_ok:
     call comp_note_caller_future        ; PEP 563 is inherited; see the helper
     mov rdi, r12
     mov rsi, r13

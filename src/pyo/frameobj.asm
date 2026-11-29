@@ -825,6 +825,18 @@ DEF_FUNC sys_getframe_func, SGF_FRAME
     call frameobj_for
     test rax, rax
     jz .sgf_null
+    mov rbx, rax
+    extern audit_emit_cstr1
+    CSTRING rdi, "sys._getframe"
+    mov rsi, rbx
+    call audit_emit_cstr1       ; err: tested below after decref
+    test rax, rax
+    jns .sgf_ok
+    mov rdi, rbx
+    call obj_decref
+    jmp .sgf_null
+.sgf_ok:
+    mov rax, rbx
     mov edx, TAG_PTR
     pop rbx
     leave
@@ -938,6 +950,26 @@ DEF_FUNC sys_getframemodulename_func, SGM_FRAME
     pop rcx
     mov rcx, rax
 .sgm_have_depth:
+    mov rbx, rcx
+    mov rdi, rbx
+    call int_from_i64
+    V_PACK rax, rdx
+    push rax
+    sub rsp, 8
+    CSTRING rdi, "sys._getframemodulename"
+    mov rsi, rax
+    call audit_emit_cstr1       ; err: tested below after decref
+    mov rcx, rax
+    add rsp, 8
+    pop rdi
+    push rcx
+    sub rsp, 8
+    DECREF_V rdi, rdx
+    add rsp, 8
+    pop rcx
+    test rcx, rcx
+    js .sgm_fail
+    mov rcx, rbx
     mov rbx, [gs:ThreadState.eval_saved_r12]
 .sgm_descend:
     test rbx, rbx

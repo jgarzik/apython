@@ -1311,12 +1311,12 @@ DEF_FUNC sys_module_init, 40
     mov rsi, rax
     mov rdx, r15
     call sm_add_owned
-    ; audit() and addaudithook() do nothing: there are no audit hooks here,
-    ; and with none installed CPython's audit() is a no-op too.  os.walk,
-    ; os.listdir and half of shutil call audit() unconditionally, and an
-    ; AttributeError from it stopped them.
-    SYS_ADD_FUNC sys_audit_func, sm_audit
-    SYS_ADD_FUNC sys_audit_func, sm_addaudithook
+    extern sys_audit_fn
+    extern sys_addaudithook_fn
+    extern sys_breakpointhook_v2
+    extern sys_current_exceptions_fn
+    SYS_ADD_FUNC sys_audit_fn, sm_audit
+    SYS_ADD_FUNC sys_addaudithook_fn, sm_addaudithook
 
     ; --- sys._getframe / sys._getframemodulename ---
     ;
@@ -1331,10 +1331,11 @@ DEF_FUNC sys_module_init, 40
     SYS_ADD_FUNC sys_clear_type_cache_func, sm_clear_type_cache
     extern sys_current_frames_func
     SYS_ADD_FUNC sys_current_frames_func, sm_current_frames
+    SYS_ADD_FUNC sys_current_exceptions_fn, sm_current_exceptions
     ; breakpointhook and __breakpointhook__ are ONE object, as excepthook and
     ; __excepthook__ are: `sys.breakpointhook is sys.__breakpointhook__` is
     ; how a program asks whether a debugger has replaced it.
-    SYS_ADD_FUNC_ALIAS sys_breakpointhook_func, sm_breakpointhook, \
+    SYS_ADD_FUNC_ALIAS sys_breakpointhook_v2, sm_breakpointhook, \
                        sm_dunder_breakpointhook
 
     ; --- the tracing hooks ---
@@ -1469,14 +1470,13 @@ DEF_FUNC sys_module_init, 40
     mov rdx, r15
     call sm_add_str
 
-    ; sys.stdlib_module_names is deliberately NOT here.  It is a frozenset
-    ; whose whole use is membership -- code asks whether a name is the
-    ; standard library's -- and the only set this tree can build honestly is
-    ; the builtin modules plus lib/'s C stand-ins.  `"os" in
-    ; sys.stdlib_module_names` would then be False, which is a wrong answer
-    ; where an AttributeError is merely a missing one; that is the
-    ; half-implemented-is-worse shape.  A complete list means a generated
-    ; table of what lib/ ships, which is `make regen` work.
+    ; --- sys.stdlib_module_names ---
+    extern sys_stdlib_module_names_build
+    call sys_stdlib_module_names_build
+    mov rsi, rax
+    CSTRING rdi, "stdlib_module_names"
+    mov rdx, r15
+    call sm_add_owned
 
     ; --- Create the sys module object ---
     lea rdi, [rel sm_sys]
@@ -1648,81 +1648,7 @@ DEF_FUNC sys_clear_type_cache_func
     ret
 END_FUNC sys_clear_type_cache_func
 
-;; ============================================================================
-;; sys.breakpointhook(*args, **kwargs) -> whatever pdb.set_trace answers
-;;
-;; What breakpoint() calls.  CPython's default reads $PYTHONBREAKPOINT, and
-;; imports and calls whatever it names; the built-in default is
-;; pdb.set_trace.  The environment variable is not honoured here -- that is
-;; an import of an arbitrary dotted name -- and "0" is not either; what is
-;; honoured is the hook being REPLACEABLE, which is what a debugger and every
-;; test of one actually use.
-;; ============================================================================
-DEF_FUNC sys_breakpointhook_func
-    extern import_module
-    extern str_from_cstr_heap
-    CSTRING rdi, "pdb"
-    call str_from_cstr_heap
-    test rax, rax
-    jz .sbh_none
-    mov rdi, rax
-    push rdi
-    xor esi, esi
-    xor edx, edx
-    call import_module          ; err: its 0 is tested below, once the name is released
-    pop rdi
-    push rax
-    call obj_decref
-    pop rax
-    test rax, rax
-    jz .sbh_none
-    push rax
-    CSTRING rdi, "set_trace"
-    call str_from_cstr_heap
-    mov rsi, rax
-    mov rdi, [rsp]
-    push rsi
-    call obj_getattr_opt
-    pop rdi
-    push rax
-    call obj_decref
-    pop rax
-    pop rdi                     ; the module
-    push rax
-    call obj_decref
-    pop rax
-    test rax, rax
-    jz .sbh_none
-    mov rdi, rax
-    push rdi
-    xor esi, esi
-    xor edx, edx
-    call obj_call_n             ; err: .sbh_raised, below
-    pop rdi
-    push rax
-    DECREF_V rdi, rcx           ; a Value: pdb.set_trace may be anything
-    pop rax
-    test rax, rax
-    jz .sbh_raised
-    leave
-    ret
-.sbh_raised:
-    xor eax, eax
-    xor edx, edx
-    leave
-    ret
-.sbh_none:
-    ; No pdb, or it would not import.  Answer None rather than raising: a
-    ; breakpoint() in a program with no debugger available should not stop it.
-    mov rdi, [gs:ThreadState.current_exception]
-    mov qword [gs:ThreadState.current_exception], 0
-    XDECREF_V rdi, rcx          ; the import's own exception, dropped not leaked
-    lea rax, [rel none_singleton]
-    INCREF rax
-    mov edx, TAG_PTR
-    leave
-    ret
-END_FUNC sys_breakpointhook_func
+; sys_breakpointhook_v2 lives in src/audit.asm.
 
 ;; ============================================================================
 ;; sys_getrecursionlimit_func() -> rax = int Value (sys.getrecursionlimit)
@@ -1779,10 +1705,9 @@ END_FUNC sys_setrecursionlimit_func
 ;; Fails: 0
 ;; ============================================================================
 DEF_FUNC sys_exit_func
-    ; sys.exit raises SystemExit; it does not call the exit syscall.  Calling
-    ; it directly skipped every `finally` block and context-manager __exit__
-    ; between here and the top, and made `except SystemExit` unwritable.
-    ; main.asm turns an uncaught SystemExit into the process status.
+    NO_KEYWORDS_RET "exit() takes no keyword arguments", .se_fail
+    cmp rsi, 1
+    ja .se_too_many
     xor edx, edx                ; no argument -> SystemExit()
     cmp rsi, 1
     jne .se_raise
@@ -1801,6 +1726,12 @@ DEF_FUNC sys_exit_func
     mov rdi, rax
     extern exc_install
     call exc_install            ; takes the reference
+    xor eax, eax
+    leave
+    ret
+.se_too_many:
+    SET_EXC exc_TypeError_type, "exit expected at most 1 argument"
+.se_fail:
     xor eax, eax
     leave
     ret
@@ -2080,17 +2011,7 @@ DEF_FUNC sys_getfsencodeerrors_func
     ret
 END_FUNC sys_getfsencodeerrors_func
 
-;; sys.audit(event, *args) / sys.addaudithook(hook) -> None
-;;
-;; No hooks, so nothing to run.  Both are here because the stdlib calls
-;; audit() on the way into any number of ordinary operations and does not
-;; guard it.
-;; ============================================================================
-DEF_FUNC sys_audit_func
-    LOAD_NONE rax
-    leave
-    ret
-END_FUNC sys_audit_func
+; sys_audit_fn and sys_addaudithook_fn live in src/audit.asm.
 
 ;; ============================================================================
 ;; sys.getfilesystemencoding() -> 'utf-8'
@@ -2268,6 +2189,7 @@ sm_getsizeof:    db "getsizeof", 0
 sm_orig_argv:    db "orig_argv", 0
 sm_clear_type_cache: db "_clear_type_cache", 0
 sm_current_frames: db "_current_frames", 0
+sm_current_exceptions: db "_current_exceptions", 0
 sm_breakpointhook: db "breakpointhook", 0
 sm_dunder_breakpointhook: db "__breakpointhook__", 0
 sm_api_version:  db "api_version", 0

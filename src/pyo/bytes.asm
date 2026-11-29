@@ -959,11 +959,11 @@ DEF_FUNC bytes_like_ptr_len, 8            ; 1 push, so rsp is 16-aligned
 END_FUNC bytes_like_ptr_len
 
 ;; bytes_compare(rdi=a, rsi=b, edx=op) -> rax = bool Value or 0
-DEF_FUNC bytes_compare
+DEF_FUNC bytes_compare, 8       ; + 1 push = 16, 16-aligned
+    push rbx
     V_UNPACK rdi, rcx           ; left  Value -> (payload, tag)
     V_UNPACK rsi, r8            ; right Value -> (payload, tag)
     ; rdi=a, rsi=b, edx=op
-    push rbx
     mov ebx, edx              ; save op in ebx
 
     ; Either side may be bytes OR bytearray -- `b"ab" == bytearray(b"ab")` is
@@ -971,7 +971,7 @@ DEF_FUNC bytes_compare
     ; The two layouts differ, so each side is reduced to a (pointer, length)
     ; pair before the walk.
     cmp r8d, TAG_PTR          ; b may be an int or float immediate, whose
-    jne .bytes_cmp_not_impl   ; payload is not an address
+    jne .bytes_cmp_ret_ni     ; payload is not an address
     push rsi
     push rdi
     mov rdi, rsi
@@ -1056,6 +1056,33 @@ DEF_FUNC bytes_compare
     leave
     ret
 .bytes_cmp_not_impl:
+    ; -b / -bb BytesWarning on bytes == str or bytes != str
+    extern main_sysflags
+    cmp byte [rel main_sysflags + SF_BYTES_WARNING], 0
+    je .bytes_cmp_ret_ni
+    cmp ebx, PY_EQ
+    je .bytes_cmp_chk_warn
+    cmp ebx, PY_NE
+    jne .bytes_cmp_ret_ni
+.bytes_cmp_chk_warn:
+    mov rax, [rsi + PyObject.ob_type]
+    extern str_type
+    lea rcx, [rel str_type]
+    cmp rax, rcx
+    je .bytes_cmp_warn_str
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jz .bytes_cmp_ret_ni
+.bytes_cmp_warn_str:
+    extern bytes_warning_emit
+    CSTRING rdi, "Comparison between bytes and string"
+    call bytes_warning_emit     ; err: checked via test/jns immediately below
+    test rax, rax
+    jns .bytes_cmp_ret_ni
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+.bytes_cmp_ret_ni:
     ; NotImplemented is a NULL return, so op_compare_op can try the reflected
     ; operand and then fall back to identity.  Returning None instead made
     ; b"a" == 5 and every ordering comparison evaluate to None.

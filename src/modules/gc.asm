@@ -295,16 +295,42 @@ END_FUNC gc_mod_set_threshold
 ;; ============================================================================
 GGO_LIST  equ 8
 GGO_GEN   equ 16
+GGO_ARG   equ 24
 GGO_FRAME equ 40            ; + 1 push = 48, 16-aligned
 
 DEF_FUNC gc_mod_get_objects, GGO_FRAME
     push rbx
+    ; Accept optional positional or keyword `generation=None`.
+    mov rax, [gs:ThreadState.kw_names_pending]
+    test rax, rax
+    jz .ggo_pos
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    cmp qword [rax + PyTupleObject.ob_size], 1
+    jne .ggo_args
+    cmp rsi, 1
+    jne .ggo_args
+    mov rcx, [rax + PyTupleObject.ob_item]
+    mov rcx, [rcx]
+    push rdi
+    push rsi
+    lea rdi, [rcx + PyStrObject.data]
+    CSTRING rsi, "generation"
+    extern ap_strcmp
+    call ap_strcmp
+    pop rsi
+    pop rdi
+    test eax, eax
+    jnz .ggo_args
+.ggo_pos:
     cmp rsi, 1
     ja .ggo_args
     mov qword [rbp - GGO_GEN], -1       ; all of them
+    lea rax, [rel none_singleton]
+    mov [rbp - GGO_ARG], rax
     test rsi, rsi
     jz .ggo_have_gen
     mov rdi, [rdi]
+    mov [rbp - GGO_ARG], rdi
     LOAD_NONE rax
     cmp rdi, rax
     je .ggo_have_gen
@@ -315,6 +341,11 @@ DEF_FUNC gc_mod_get_objects, GGO_FRAME
     jg .ggo_range
     mov [rbp - GGO_GEN], rax    ; negative means all of them, as CPython has it
 .ggo_have_gen:
+    extern audit_emit_cstr1
+    CSTRING rdi, "gc.get_objects"
+    mov rsi, [rbp - GGO_ARG]
+    call audit_emit_cstr1
+    ERR_M1 .ggo_fail
     xor edi, edi
     call list_new
     mov [rbp - GGO_LIST], rax
@@ -378,6 +409,42 @@ DEF_FUNC gc_mod_get_referrers, GGF_FRAME
     push r14                    ; four pushes keep rsp 16-aligned at the calls
     mov [rbp - GGF_ARGS], rdi
     mov [rbp - GGF_NARGS], rsi
+
+    extern audit_hook_count
+    cmp qword [rel audit_hook_count], 0
+    je .ggf_no_audit
+    mov rdi, rsi
+    extern tuple_new
+    call tuple_new
+    mov rbx, rax
+    mov r12, [rbx + PyTupleObject.ob_item]
+    mov r13, [rbp - GGF_ARGS]
+    xor ecx, ecx
+.ggf_aud_fill:
+    cmp rcx, [rbp - GGF_NARGS]
+    jge .ggf_aud_call
+    mov rdx, [r13 + rcx*8]
+    INCREF_V rdx, r8
+    mov [r12 + rcx*8], rdx
+    inc rcx
+    jmp .ggf_aud_fill
+.ggf_aud_call:
+    CSTRING rdi, "gc.get_referrers"
+    mov rsi, rbx
+    call audit_emit_cstr1       ; err: tested below after decref
+    mov r12, rax
+    mov rdi, rbx
+    call obj_decref
+    test r12, r12
+    jns .ggf_no_audit
+    xor eax, eax
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.ggf_no_audit:
 
     xor edi, edi
     call list_new
@@ -681,6 +748,39 @@ DEF_FUNC gc_mod_get_referents, GGR_FRAME
     push r14
     mov [rbp - GGR_ARGS], rdi
     mov [rbp - GGR_NARGS], rsi
+
+    cmp qword [rel audit_hook_count], 0
+    je .ggr_no_audit
+    mov rdi, rsi
+    call tuple_new
+    mov rbx, rax
+    mov r12, [rbx + PyTupleObject.ob_item]
+    mov r14, [rbp - GGR_ARGS]
+    xor ecx, ecx
+.ggr_aud_fill:
+    cmp rcx, [rbp - GGR_NARGS]
+    jge .ggr_aud_call
+    mov rdx, [r14 + rcx*8]
+    INCREF_V rdx, r8
+    mov [r12 + rcx*8], rdx
+    inc rcx
+    jmp .ggr_aud_fill
+.ggr_aud_call:
+    CSTRING rdi, "gc.get_referents"
+    mov rsi, rbx
+    call audit_emit_cstr1       ; err: tested below after decref
+    mov r12, rax
+    mov rdi, rbx
+    call obj_decref
+    test r12, r12
+    jns .ggr_no_audit
+    xor eax, eax
+    pop r14
+    pop r12
+    pop rbx
+    leave
+    ret
+.ggr_no_audit:
     xor edi, edi
     call list_new
     mov [rbp - GGR_LIST], rax

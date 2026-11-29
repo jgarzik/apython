@@ -977,6 +977,12 @@ DEF_FUNC marshal_dumps_fn, MDS_FRAME
     ja .mds_args
     mov rdi, [rdi]
     mov [rbp - MDS_VAL], rdi
+    extern audit_emit_cstr2
+    CSTRING rdi, "marshal.dumps"
+    mov rsi, [rbp - MDS_VAL]
+    mov rdx, V_INT(4)
+    call audit_emit_cstr2
+    ERR_M1 .mds_oom
     call mw_begin
     mov rdi, [rbp - MDS_VAL]
     call mw_object
@@ -1030,6 +1036,12 @@ DEF_FUNC marshal_dump_fn, MDP_FRAME
     mov rbx, rdi
     mov rax, [rbx + 8]
     mov [rbp - MDP_FILE], rax
+
+    CSTRING rdi, "marshal.dumps"
+    mov rsi, [rbx]
+    mov rdx, V_INT(4)
+    call audit_emit_cstr2
+    ERR_M1 .mdp_propagate
 
     call mw_begin
     mov rdi, [rbx]
@@ -1124,7 +1136,7 @@ END_FUNC marshal_dump_fn
 ;; is right for the one caller anybody has -- a .pyc, or a file holding one
 ;; object -- and wrong for the other.  DIVERGENCES.md carries it.
 ;; ============================================================================
-extern marshal_loads_fn
+extern marshal_loads_noaudit
 MDL_ARGS  equ 24            ; the one Value handed on to loads
 MDL_DATA  equ 32
 MDL_FILE  equ 40
@@ -1139,6 +1151,10 @@ DEF_FUNC marshal_load_fn, MDL_FRAME
     mov rdi, [rdi]
 
     mov [rbp - MDL_FILE], rdi
+    extern audit_emit_cstr0
+    CSTRING rdi, "marshal.load"
+    call audit_emit_cstr0
+    ERR_M1 .mdl_fail
     CSTRING rdi, "read"
     call str_intern_cstr
     test rax, rax
@@ -1173,7 +1189,7 @@ DEF_FUNC marshal_load_fn, MDL_FRAME
     mov [rbp - MDL_ARGS], rax
     lea rdi, [rbp - MDL_ARGS]
     mov esi, 1
-    call marshal_loads_fn       ; err: its 0 is this function's, once the data is released
+    call marshal_loads_noaudit  ; err: its 0 is this function's, once the data is released
     mov [rbp - MDL_ARGS], rax
     mov rdi, [rbp - MDL_DATA]
     DECREF_V rdi, rsi
