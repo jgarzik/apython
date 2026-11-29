@@ -638,6 +638,12 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     call ap_strcmp
     test eax, eax
     jz .syn_attr
+    lea rdi, [r12 + PyStrObject.data]
+    CSTRING rsi, "print_file_and_line"
+    mov r14d, 7
+    call ap_strcmp
+    test eax, eax
+    jz .syn_attr
     jmp .not_syntax_attr
 
 .syn_attr:
@@ -657,6 +663,8 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     test edx, edx
     jnz .found_in_dict
 .syn_from_args:
+    cmp r14d, 7
+    je .return_none
     mov rax, [rbx + PyExceptionObject.exc_args]
     test rax, rax
     jz .return_none
@@ -1210,13 +1218,40 @@ DEF_FUNC exc_setattr, ESA_FRAME
     FAIL exc_TypeError_type, "__dict__ must be set to a dictionary", .esa_fail
 
 .esa_delete:
-    ; `del e.args` is refused rather than reported as a missing attribute:
-    ; the field always exists, and CPython names it.
+    ; `del e.args` and the core exception slots raise TypeError, not AttributeError.
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "args"
     call ap_strcmp
     test eax, eax
+    jz .esa_del_args
+    lea rdi, [r12 + PyStrObject.data]
+    CSTRING rsi, "__traceback__"
+    call ap_strcmp
+    test eax, eax
+    jz .esa_del_slot
+    lea rdi, [r12 + PyStrObject.data]
+    CSTRING rsi, "__cause__"
+    call ap_strcmp
+    test eax, eax
+    jz .esa_del_slot
+    lea rdi, [r12 + PyStrObject.data]
+    CSTRING rsi, "__context__"
+    call ap_strcmp
+    test eax, eax
+    jz .esa_del_slot
+    lea rdi, [r12 + PyStrObject.data]
+    CSTRING rsi, "__suppress_context__"
+    call ap_strcmp
+    test eax, eax
+    jz .esa_del_slot
+    lea rdi, [r12 + PyStrObject.data]
+    CSTRING rsi, "__dict__"
+    call ap_strcmp
+    test eax, eax
     jnz .esa_delete_dict
+.esa_del_slot:
+    FAIL exc_TypeError_type, "cannot delete attribute", .esa_fail
+.esa_del_args:
     FAIL exc_TypeError_type, "args may not be deleted", .esa_fail
 .esa_delete_dict:
     mov rax, [rbx + PyExceptionObject.exc_dict]
@@ -2120,6 +2155,8 @@ DEF_FUNC exc_install_methods, EIM_FRAME
     EXC_ADD_METHOD exc_method_with_traceback, "with_traceback"
     EXC_ADD_METHOD exc_method_add_note, "add_note"
     EXC_ADD_METHOD exc_method_reduce, "__reduce__"
+    extern exc_method_setstate
+    EXC_ADD_METHOD exc_method_setstate, "__setstate__"
     ; Stamp the owner on it, which is what makes builtin_func_call check the
     ; receiver.  Without it `BaseException.__init__([], 'a')` wrote a tuple
     ; into a list's 57th byte -- exc_args' offset -- and released whatever

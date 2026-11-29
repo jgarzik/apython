@@ -726,6 +726,117 @@ DEF_FUNC unicode_error_str, UES_FRAME
     ret
 END_FUNC unicode_error_str
 
+;; ============================================================================
+;; exc_method_setstate(rdi = args Value[], rsi = nargs) -> None or 0
+;; BaseException.__setstate__(self, state):
+;;   None -> no-op; dict -> setattr(self, k, v) for each item; else TypeError.
+;; Fails: 0
+;; ============================================================================
+ESS_SELF  equ 8
+ESS_DICT  equ 16
+ESS_IDX   equ 24
+ESS_FRAME equ 32            ; + 2 pushes = 48, 16-aligned
+global exc_method_setstate
+extern set_exception
+DEF_FUNC exc_method_setstate, ESS_FRAME
+    push rbx
+    push r12
+    NO_KEYWORDS_RET "__setstate__() takes no keyword arguments", .ess_fail
+    cmp rsi, 2
+    jne .ess_arity
+    mov rax, [rdi]
+    mov [rbp - ESS_SELF], rax
+    mov rbx, [rdi + 8]
+    extern none_singleton
+    lea rcx, [rel none_singleton]
+    cmp rbx, rcx
+    je .ess_none
+    V_TEST_PTR rbx, rax
+    ja .ess_not_dict
+    test rbx, rbx
+    jz .ess_not_dict
+    mov rax, [rbx + PyObject.ob_type]
+    extern dict_type
+    REQUIRE_DICT_TYPE rax, rcx, .ess_not_dict
+    ; Snapshot entries into a dict copy so setattr cannot mutate the table under us.
+    mov rdi, rbx
+    extern dict_copy_shallow
+    call dict_copy_shallow      ; err: checked via test rax, rax below
+    test rax, rax
+    jz .ess_fail
+    mov [rbp - ESS_DICT], rax
+    mov qword [rbp - ESS_IDX], 0
+.ess_loop:
+    mov r12, [rbp - ESS_DICT]
+    mov rax, [rbp - ESS_IDX]
+    cmp rax, [r12 + PyDictObject.capacity]
+    jae .ess_done_dict
+    inc qword [rbp - ESS_IDX]
+    mov rcx, [r12 + PyDictObject.entries]
+    imul rax, rax, DICT_ENTRY_SIZE
+    mov rdx, [rcx + rax + DictEntry.key]
+    test rdx, rdx
+    jz .ess_loop
+    cmp qword [rcx + rax + DictEntry.hash], ENTRY_TOMBSTONE_HASH
+    je .ess_loop
+    mov rbx, [rcx + rax + DictEntry.value]
+    ; Key must be str for setattr
+    V_TEST_PTR rdx, r8
+    ja .ess_bad_key
+    mov r8, [rdx + PyObject.ob_type]
+    extern str_type
+    lea r9, [rel str_type]
+    cmp r8, r9
+    je .ess_set
+    test qword [r8 + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jz .ess_bad_key
+.ess_set:
+    sub rsp, 32
+    mov rax, [rbp - ESS_SELF]
+    mov [rsp], rax
+    mov [rsp + 8], rdx
+    mov [rsp + 16], rbx
+    mov rdi, rsp
+    mov esi, 3
+    extern builtin_setattr
+    call builtin_setattr        ; err: 0 checked below
+    add rsp, 32
+    test rax, rax
+    jz .ess_drop_fail
+    DECREF_V rax, rcx
+    jmp .ess_loop
+.ess_bad_key:
+    extern exc_TypeError_type
+    SET_EXC exc_TypeError_type, "attribute name must be string"
+.ess_drop_fail:
+    mov rdi, [rbp - ESS_DICT]
+    extern obj_decref
+    call obj_decref
+    jmp .ess_fail
+.ess_done_dict:
+    mov rdi, [rbp - ESS_DICT]
+    call obj_decref
+.ess_none:
+    RET_NONE
+    pop r12
+    pop rbx
+    leave
+    V_PACK rax, rdx
+    ret
+.ess_not_dict:
+    SET_EXC exc_TypeError_type, "state is not a dictionary"
+    jmp .ess_fail
+.ess_arity:
+    SET_EXC exc_TypeError_type, "__setstate__() takes exactly one argument"
+.ess_fail:
+    xor eax, eax
+    xor edx, edx
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC exc_method_setstate
+
 
 
 section .rodata

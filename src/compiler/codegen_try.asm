@@ -114,6 +114,29 @@ DEF_FUNC_BARE cg_finally_pop
 END_FUNC cg_finally_pop
 
 ;; ============================================================================
+;; cg_in_except_star(rdi = CompUnit *u) -> eax = 1 if inside an except* body
+;; ============================================================================
+global cg_in_except_star
+DEF_FUNC_BARE cg_in_except_star
+    mov rcx, [rdi + CompUnit.finallys + Buf.len]
+    mov rdx, [rdi + CompUnit.finallys + Buf.data]
+.cies_loop:
+    test rcx, rcx
+    jz .cies_no
+    dec rcx
+    mov eax, [rdx + rcx*8]
+    cmp eax, CG_ESTAR_MARK
+    je .cies_yes
+    jmp .cies_loop
+.cies_yes:
+    mov eax, 1
+    ret
+.cies_no:
+    xor eax, eax
+    ret
+END_FUNC cg_in_except_star
+
+;; ============================================================================
 ;; cg_finally_push_here(rdi = CompUnit *u, esi = uint32_t block) -> nothing
 ;; As cg_finally_push, but stamps the entry with the handler that is current
 ;; *now* rather than with its parent.

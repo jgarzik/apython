@@ -924,8 +924,23 @@ DEF_FUNC_LOCAL ps_del, PK_FRAME
     leave
     ret
 .bad_target:
+    ; rsi still holds the failed target node index popped right above.
     mov rdi, rbx
-    CSTRING rsi, "cannot delete that expression"
+    call ast_at
+    movzx ecx, byte [rax + AstNode.kind]
+    cmp ecx, AST_CONST
+    je .bt_literal
+    cmp ecx, AST_CALL
+    je .bt_call
+    CSTRING rsi, "cannot delete expression"
+    jmp .bt_report
+.bt_literal:
+    CSTRING rsi, "cannot delete literal"
+    jmp .bt_report
+.bt_call:
+    CSTRING rsi, "cannot delete function call"
+.bt_report:
+    mov rdi, rbx
     call par_syntax_error
 .fail:
     xor eax, eax

@@ -421,6 +421,7 @@ DEF_FUNC property_construct, PC_FRAME
     ; never reaches a class body keeps NULL and falls back to CPython's
     ; unnamed wording.
     mov qword [rbx + PyPropertyObject.prop_name], 0
+    mov qword [rbx + PyPropertyObject.prop_getter_doc], 0
 
     ; All four are Values, not pointers.  CPython takes any object for each --
     ; property(f, None, None, 5).__doc__ is 5, and f.__doc__ may be an int --
@@ -440,13 +441,17 @@ DEF_FUNC property_construct, PC_FRAME
     INCREF_V rdi, rax
 .pc_no_fdel:
 
-    ; __doc__: the explicit one if given, else fget's own -- which is what
-    ; CPython copies, so that help() on a property says something.
+    ; __doc__: the explicit non-None one if given, else fget.__doc__ if non-None.
     mov rdi, [rbx + PyPropertyObject.prop_doc]
     test rdi, rdi
     jz .pc_doc_from_fget
+    lea rax, [rel none_singleton]
+    cmp rdi, rax
+    je .pc_doc_clear_none
     INCREF_V rdi, rax
     jmp .pc_doc_done
+.pc_doc_clear_none:
+    mov qword [rbx + PyPropertyObject.prop_doc], 0
 
 .pc_doc_from_fget:
     mov rdi, r13
@@ -460,11 +465,28 @@ DEF_FUNC property_construct, PC_FRAME
     mov rsi, rax
     mov rdi, r13
     extern obj_getattr_opt
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: checked below via current_exception
     test rax, rax
-    jz .pc_doc_done
+    jz .pc_doc_check_exc
+    lea rcx, [rel none_singleton]
+    cmp rax, rcx
+    je .pc_doc_drop_none
     ; obj_getattr_opt hands back a new reference; the property keeps it.
     mov [rbx + PyPropertyObject.prop_doc], rax
+    mov qword [rbx + PyPropertyObject.prop_getter_doc], 1
+    jmp .pc_doc_done
+.pc_doc_drop_none:
+    mov rdi, rax
+    call obj_decref
+    jmp .pc_doc_done
+.pc_doc_check_exc:
+    cmp qword [gs:ThreadState.current_exception], 0
+    je .pc_doc_done
+    mov rdi, rbx
+    call gc_track
+    mov rdi, rbx
+    call obj_decref
+    jmp .pc_fail
 .pc_doc_done:
 
     mov rdi, rbx
@@ -523,8 +545,10 @@ PSN_NAME  equ 8          ; the name, held across the release below
 PSN_PROP  equ 16         ; and the property, for the same reason
 PSN_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 DEF_FUNC property_dunder_set_name, PSN_FRAME
+    cmp qword [gs:ThreadState.kw_names_pending], 0
+    jne .psn_kw_err
     cmp rsi, 3
-    jb .psn_done
+    jne .psn_arity_err
     mov rax, [rdi]              ; the property
     mov rdx, [rdi + 16]         ; the name Value (one Value per slot)
     ; The name goes in the FRAME before anything is released.  It was held in
@@ -558,6 +582,17 @@ DEF_FUNC property_dunder_set_name, PSN_FRAME
     leave
     V_PACK rax, rdx             ; builtins return one Value
     ret
+.psn_kw_err:
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    SET_EXC exc_TypeError_type, "__set_name__() takes no keyword arguments"
+    xor eax, eax
+    leave
+    ret
+.psn_arity_err:
+    SET_EXC exc_TypeError_type, "__set_name__() takes 2 positional arguments"
+    xor eax, eax
+    leave
+    ret
 END_FUNC property_dunder_set_name
 
 ;; ============================================================================
@@ -590,7 +625,7 @@ DEF_FUNC property_set_no_accessor, PRN_FRAME
     call rbt_append_cstr
     mov rdi, rax
     mov rsi, [rbp - PRN_RECV]
-    call rbt_typename
+    call .prn_append_qualname
     mov rdi, rax
     lea rsi, [rel prop_msg_has_no]
     call rbt_append_cstr
@@ -600,7 +635,7 @@ DEF_FUNC property_set_no_accessor, PRN_FRAME
     call rbt_append_cstr
     mov rdi, rax
     mov rsi, [rbp - PRN_RECV]
-    call rbt_typename
+    call .prn_append_qualname
     mov rdi, rax
     lea rsi, [rel prop_msg_has_no]
     call rbt_append_cstr
@@ -614,6 +649,23 @@ DEF_FUNC property_set_no_accessor, PRN_FRAME
     pop rbx
     leave
     ret
+; Append receiver type's __qualname__ (for heap types) or tp_name.
+; rdi = buf cursor, rsi = receiver Value -> rax = new buf cursor
+.prn_append_qualname:
+    V_TEST_PTR rsi, rcx
+    ja .prn_aq_fallback
+    test rsi, rsi
+    jz .prn_aq_fallback
+    mov rcx, [rsi + PyObject.ob_type]
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jz .prn_aq_fallback
+    mov rcx, [rcx + HT_QUALNAME]
+    test rcx, rcx
+    jz .prn_aq_fallback
+    lea rsi, [rcx + PyStrObject.data]
+    jmp rbt_append_cstr
+.prn_aq_fallback:
+    jmp rbt_typename
 END_FUNC property_set_no_accessor
 
 section .rodata

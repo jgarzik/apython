@@ -766,6 +766,7 @@ struc PyPropertyObject
     .prop_doc:    resq 1  ; +48: __doc__, a str or NULL (writable attribute)
     .prop_name:   resq 1  ; +56: attribute name, a str or NULL (set via
                           ;      __set_name__ for Python 3.12 error messages)
+    .prop_getter_doc: resq 1 ; +64: 1 if prop_doc came from fget.__doc__
 endstruc
 
 ; Generator object

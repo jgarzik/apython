@@ -3322,8 +3322,45 @@ DEF_FUNC in_walrus, IW_FRAME
     leave
     ret
 .bad_target:
+    ; ecx still holds [rax + AstNode.kind] from the AST_NAME check above.
+    cmp ecx, AST_TUPLE
+    je .bt_tuple
+    cmp ecx, AST_LIST
+    je .bt_list
+    cmp ecx, AST_SUBSCRIPT
+    je .bt_subscript
+    cmp ecx, AST_ATTRIBUTE
+    je .bt_attribute
+    cmp ecx, AST_CALL
+    je .bt_call
+    cmp ecx, AST_LAMBDA
+    je .bt_lambda
+    cmp ecx, AST_CONST
+    je .bt_literal
+    CSTRING rsi, "cannot use assignment expressions with expression"
+    jmp .bt_report
+.bt_tuple:
+    CSTRING rsi, "cannot use assignment expressions with tuple"
+    jmp .bt_report
+.bt_list:
+    CSTRING rsi, "cannot use assignment expressions with list"
+    jmp .bt_report
+.bt_subscript:
+    CSTRING rsi, "cannot use assignment expressions with subscript"
+    jmp .bt_report
+.bt_attribute:
+    CSTRING rsi, "cannot use assignment expressions with attribute"
+    jmp .bt_report
+.bt_call:
+    CSTRING rsi, "cannot use assignment expressions with call"
+    jmp .bt_report
+.bt_lambda:
+    CSTRING rsi, "cannot use assignment expressions with lambda"
+    jmp .bt_report
+.bt_literal:
+    CSTRING rsi, "cannot use assignment expressions with literal"
+.bt_report:
     mov rdi, rbx
-    CSTRING rsi, "cannot use ':=' with that target"
     call par_syntax_error
 .fail:
     xor eax, eax

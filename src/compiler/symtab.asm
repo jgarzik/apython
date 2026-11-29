@@ -3292,13 +3292,11 @@ DEF_FUNC sym_enter_comp, SEC_FRAME
     mov r13, rdx
     mov [rbp - SEC_NODE], rdx
 
-    ; A comprehension written inside an ITERABLE is visited with that flag up,
-    ; and its own element is not an iterable -- `[i for i in [k for k in a]]`
-    ; may put a walrus in the inner element.  Its own clauses raise the flag
-    ; again where they need it.
+    ; PEP 572 forbids walrus anywhere inside a comprehension's iterable
+    ; expression, including inside a nested comprehension written there.
+    ; Save in_comp_iterable across the walk without clearing it.
     mov eax, [rbx + Comp.in_comp_iterable]
     mov [rbp - SEC_ITBL], eax
-    mov dword [rbx + Comp.in_comp_iterable], 0
 
     ; Every comprehension gets a scope of its own, generator expression or
     ; not.  PEP 709 inlines the three eager kinds into the block they are

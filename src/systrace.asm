@@ -1400,7 +1400,9 @@ DEF_FUNC systrace_set_lineno, SSL_FSIZE
     jmp .ssl_et_loop
 
 .ssl_scan_for:
-    ; 5. Scan bytecode for FOR_ITER / FOR_ITER_LIST / FOR_ITER_RANGE loops.
+    ; 5. Scan bytecode for FOR_ITER / FOR_ITER_LIST / FOR_ITER_RANGE loops,
+    ; skipping every instruction's inline CACHE words (which may hold arbitrary
+    ; specialized pointer/version/hash bytes that look like opcodes).
     ; Each loop at offset i with arg extends over (i, i + 2 + arg].
     xor r14d, r14d                          ; i = 0
     xor r8d, r8d                            ; ext_arg accumulator
@@ -1419,13 +1421,22 @@ DEF_FUNC systrace_set_lineno, SSL_FSIZE
     inc r14
     jmp .ssl_for_loop
 .ssl_for_not_ext:
+    ; Map specialized opcodes 200..243 back to their generic base opcode so we
+    ; both recognize FOR_ITER_* and skip the exact inline cache count.
+    cmp eax, 200
+    jb .ssl_for_base_ok
+    cmp eax, 244
+    jae .ssl_for_base_ok
+    extern cd_base_op
+    lea r10, [rel cd_base_op]
+    movzx eax, byte [r10 + rax - 200]
+.ssl_for_base_ok:
+    extern op_meta
+    lea r10, [rel op_meta]
+    movzx r10d, byte [r10 + rax*4]          ; inline cache word count
     cmp al, OP_FOR_ITER
     je .ssl_for_found
-    cmp al, 213                             ; FOR_ITER_LIST
-    je .ssl_for_found
-    cmp al, 214                             ; FOR_ITER_RANGE
-    je .ssl_for_found
-    inc r14
+    lea r14, [r14 + r10 + 1]                ; advance past opcode + CACHE words
     jmp .ssl_for_loop
 .ssl_for_found:
     ; Loop body spans (r14, r14 + 2 + rcx] (end = r14 + 2 + rcx, END_FOR at end)
@@ -1455,7 +1466,7 @@ DEF_FUNC systrace_set_lineno, SSL_FSIZE
     jz .ssl_for_next
     inc qword [rbp - SSL_SRC_DP]
 .ssl_for_next:
-    add r14, 2                              ; skip FOR_ITER + its 1 CACHE word
+    lea r14, [r14 + r10 + 1]                ; skip FOR_ITER + its CACHE word
     jmp .ssl_for_loop
 
 .ssl_validate_depth:

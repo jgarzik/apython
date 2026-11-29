@@ -1646,11 +1646,12 @@ SA_ARG_SZ   equ 32
     mov rcx, r13
     call audit_emit_cstr3
     ERR_M1 .sa_fail
-    ; Swap ob_type (INCREF new, DECREF old)
+    ; Atomically swap ob_type (INCREF new before publish, xchg, DECREF old) so
+    ; concurrent threads modifying __class__ cannot double-decref the old type.
     mov rdi, r13
     call obj_incref
-    mov rdi, [rbx + PyObject.ob_type]
-    mov [rbx + PyObject.ob_type], r13
+    mov rdi, r13
+    xchg [rbx + PyObject.ob_type], rdi
     call obj_decref
     jmp .sa_ok
 .sa_class_del_err:

@@ -126,6 +126,7 @@ struc ThreadState
                                   ;   _thread._local keeps its namespaces
     .import_path_override: resq 1 ; search path for one import, or NULL
     .comp_inherit_future: resq 1  ; PEP 563 inherited by the next compile
+    .comp_optimize_override: resq 1 ; 0 = use SF_OPTIMIZE; 1/2/3 = optimize 0/1/2
     .tb_seen_n:           resq 1  ; traceback printing: cycle guard count
     .tb_chain_suppress:   resq 1  ;   print no __cause__/__context__ chain
     .tb_output_sink:      resq 1  ;   redirected stream for a contextual report

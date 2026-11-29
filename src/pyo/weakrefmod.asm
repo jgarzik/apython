@@ -373,13 +373,18 @@ DEF_FUNC weakref_run_callbacks, WC_FRAME
     inc qword [rbp - WC_IDX]
     test rbx, rbx
     jz .cb_loop
+    RT_LOCK_GATED weakref_lock
     mov r12, [rbx + PyWeakRefObject.wr_callback]
+    mov qword [rbx + PyWeakRefObject.wr_callback], 0
+    RT_UNLOCK_GATED weakref_lock
     test r12, r12
     jz .cb_loop
+    V_TEST_PTR r12, rax
+    ja .cb_drop_cb
     mov rax, [r12 + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_call]
     test rax, rax
-    jz .cb_loop
+    jz .cb_drop_cb
 
     DUNDER_EXC_SAVE [rbp - WC_EXC]
     mov qword [gs:ThreadState.current_exception], 0
@@ -402,8 +407,11 @@ DEF_FUNC weakref_run_callbacks, WC_FRAME
     mov rax, [rbp - WC_EXC]
     mov [gs:ThreadState.current_exception], rax
     test rdi, rdi
-    jz .cb_loop
+    jz .cb_drop_cb
     call obj_decref
+.cb_drop_cb:
+    mov rdi, r12
+    DECREF_V rdi, rcx
     jmp .cb_loop
 
 .cb_done:
@@ -1888,6 +1896,9 @@ DEF_FUNC weakref_module_create, WRM_FRAME
     WR_ADD_TYPE proxy_type,         wrm_ProxyType
     WR_ADD_TYPE callableproxy_type, wrm_CallableProxyType
 
+    ; Install __reversed__ on proxy_type and callableproxy_type so reversed(p) works.
+    call proxy_install_methods
+
     lea rdi, [rel wrm_name]
     call str_from_cstr_heap
     push rax
@@ -1938,7 +1949,7 @@ weakref_type:
     dq ref_repr                 ; tp_str
     dq ref_hash                 ; tp_hash
     dq ref_deref                ; tp_call — calling a reference derefs it
-    dq 0                        ; tp_getattr
+    dq ref_getattr              ; tp_getattr (__callback__)
     dq 0                        ; tp_setattr
     dq ref_richcompare          ; tp_richcompare
     dq 0                        ; tp_iter
@@ -1966,9 +1977,53 @@ proxy_seq_methods:
     dq 0                        ; sq_repeat
     dq 0                        ; sq_item
     dq 0                        ; sq_ass_item
-    dq 0                        ; sq_contains
+    dq proxy_contains           ; sq_contains
     dq 0                        ; sq_inplace_concat
     dq 0                        ; sq_inplace_repeat
+
+align 8
+proxy_mapping_methods:
+    dq proxy_length             ; mp_length
+    dq proxy_subscript          ; mp_subscript
+    dq proxy_ass_subscript      ; mp_ass_subscript
+
+align 8
+proxy_number_methods:
+    dq proxy_nb_add             ; nb_add
+    dq proxy_nb_sub             ; nb_subtract
+    dq proxy_nb_mul             ; nb_multiply
+    dq proxy_nb_mod             ; nb_remainder
+    dq proxy_nb_divmod          ; nb_divmod
+    dq proxy_nb_pow             ; nb_power
+    dq proxy_nb_neg             ; nb_negative
+    dq proxy_nb_pos             ; nb_positive
+    dq proxy_nb_abs             ; nb_absolute
+    dq proxy_nb_bool            ; nb_bool
+    dq proxy_nb_invert          ; nb_invert
+    dq proxy_nb_lshift          ; nb_lshift
+    dq proxy_nb_rshift          ; nb_rshift
+    dq proxy_nb_and             ; nb_and
+    dq proxy_nb_xor             ; nb_xor
+    dq proxy_nb_or              ; nb_or
+    dq proxy_nb_int             ; nb_int
+    dq proxy_nb_float           ; nb_float
+    dq proxy_nb_floordiv        ; nb_floor_divide
+    dq proxy_nb_truediv         ; nb_true_divide
+    dq proxy_nb_index           ; nb_index
+    dq proxy_nb_iadd            ; nb_iadd
+    dq proxy_nb_isub            ; nb_isub
+    dq proxy_nb_imul            ; nb_imul
+    dq proxy_nb_imod            ; nb_irem
+    dq proxy_nb_ipow            ; nb_ipow
+    dq proxy_nb_ilshift         ; nb_ilshift
+    dq proxy_nb_irshift         ; nb_irshift
+    dq proxy_nb_iand            ; nb_iand
+    dq proxy_nb_ixor            ; nb_ixor
+    dq proxy_nb_ior             ; nb_ior
+    dq proxy_nb_ifloordiv       ; nb_ifloor_divide
+    dq proxy_nb_itruediv        ; nb_itrue_divide
+    dq proxy_nb_matmul          ; nb_matmul
+    dq proxy_nb_imatmul         ; nb_imatmul
 
 align 8
 global proxy_type
@@ -1985,14 +2040,14 @@ proxy_type:
     dq 0                        ; tp_call
     dq proxy_getattr
     dq proxy_setattr
+    dq proxy_richcompare        ; tp_richcompare
+    dq proxy_iter               ; tp_iter
+    dq proxy_iternext           ; tp_iternext
     dq 0
     dq 0
-    dq 0
-    dq 0
-    dq 0
-    dq 0
+    dq proxy_number_methods     ; tp_as_number
     dq proxy_seq_methods        ; tp_as_sequence
-    dq 0
+    dq proxy_mapping_methods    ; tp_as_mapping
     dq 0
     dq 0
     dq 0
@@ -2019,14 +2074,14 @@ callableproxy_type:
     dq proxy_call
     dq proxy_getattr
     dq proxy_setattr
+    dq proxy_richcompare        ; tp_richcompare
+    dq proxy_iter               ; tp_iter
+    dq proxy_iternext           ; tp_iternext
     dq 0
     dq 0
-    dq 0
-    dq 0
-    dq 0
-    dq 0
+    dq proxy_number_methods     ; tp_as_number
     dq proxy_seq_methods        ; tp_as_sequence
-    dq 0
+    dq proxy_mapping_methods    ; tp_as_mapping
     dq 0
     dq 0
     dq 0
@@ -2037,6 +2092,733 @@ callableproxy_type:
     dq 0
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+
+section .text
+
+;; ============================================================================
+;; ref_getattr(rdi = PyWeakRefObject*, rsi = name PyStrObject*) -> Value or 0
+;; Exposes __callback__ on weakref objects (returns callback or None).
+;; Fails: 0?
+;; ============================================================================
+DEF_FUNC_LOCAL ref_getattr, 8
+    push rbx
+    mov rbx, rdi
+    lea rdi, [rsi + PyStrObject.data]
+    CSTRING rsi, "__callback__"
+    extern ap_strcmp
+    call ap_strcmp
+    test eax, eax
+    jnz .rg_miss
+    RT_LOCK_GATED weakref_lock
+    mov rax, [rbx + PyWeakRefObject.wr_callback]
+    test rax, rax
+    jnz .rg_have
+    lea rax, [rel none_singleton]
+.rg_have:
+    INCREF_V rax, rcx
+    RT_UNLOCK_GATED weakref_lock
+    pop rbx
+    leave
+    ret
+.rg_miss:
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+END_FUNC ref_getattr
+
+;; ============================================================================
+;; proxy_unwrap(rdi = Value) -> rax = unwrapped Value, edx = 1 owned / 0 borrowed / -1 err
+;; Fails: -1 (in edx)
+;; ============================================================================
+DEF_FUNC_LOCAL proxy_unwrap, 8
+    push rbx
+    mov rbx, rdi
+    V_TEST_PTR rdi, rax
+    ja .pu_keep
+    test rdi, rdi
+    jz .pu_keep
+    mov rax, [rdi + PyObject.ob_type]
+    lea rcx, [rel proxy_type]
+    cmp rax, rcx
+    je .pu_deref
+    lea rcx, [rel callableproxy_type]
+    cmp rax, rcx
+    jne .pu_keep
+.pu_deref:
+    call proxy_referent
+    ERR_NULL .pu_err
+    mov edx, 1
+    pop rbx
+    leave
+    ret
+.pu_keep:
+    mov rax, rbx
+    xor edx, edx
+    pop rbx
+    leave
+    ret
+.pu_err:
+    xor eax, eax
+    mov edx, -1
+    pop rbx
+    leave
+    ret
+END_FUNC proxy_unwrap
+
+;; ============================================================================
+;; proxy_subscript(rdi = proxy, rsi = key) -> Value or 0
+;; Fails: 0
+;; ============================================================================
+PSUB_KEY   equ 8
+PSUB_REF   equ 16
+PSUB_FRAME equ 16               ; + 2 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL proxy_subscript, PSUB_FRAME
+    push rbx
+    push r12
+    mov [rbp - PSUB_KEY], rsi
+    call proxy_referent
+    ERR_NULL .psub_fail
+    mov [rbp - PSUB_REF], rax
+    mov rbx, rax
+    mov rcx, [rbx + PyObject.ob_type]
+    mov rdx, [rcx + PyTypeObject.tp_as_mapping]
+    test rdx, rdx
+    jz .psub_dunder
+    mov rax, [rdx + PyMappingMethods.mp_subscript]
+    test rax, rax
+    jz .psub_dunder
+    mov rdi, rbx
+    mov rsi, [rbp - PSUB_KEY]
+    call rax
+    jmp .psub_done
+.psub_dunder:
+    mov rdi, rbx
+    extern dunder_getitem
+    lea rsi, [rel dunder_getitem]
+    mov rdx, [rbp - PSUB_KEY]
+    extern dunder_call_2
+    call dunder_call_2          ; err: 0 checked below
+    test rax, rax
+    jnz .psub_done
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .psub_done
+    SET_EXC exc_TypeError_type, "object is not subscriptable"
+.psub_done:
+    mov r12, rax
+    mov rdi, [rbp - PSUB_REF]
+    call obj_decref
+    mov rax, r12
+    pop r12
+    pop rbx
+    leave
+    ret
+.psub_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC proxy_subscript
+
+;; ============================================================================
+;; proxy_ass_subscript(rdi = proxy, rsi = key, rdx = val or 0 for del) -> 0 or -1
+;; Fails: -1
+;; ============================================================================
+PASS_KEY   equ 8
+PASS_VAL   equ 16
+PASS_REF   equ 24
+PASS_FRAME equ 32               ; + 2 pushes = 48, 16-aligned
+DEF_FUNC_LOCAL proxy_ass_subscript, PASS_FRAME
+    push rbx
+    push r12
+    mov [rbp - PASS_KEY], rsi
+    mov [rbp - PASS_VAL], rdx
+    call proxy_referent
+    ERR_NULL .pass_fail
+    mov [rbp - PASS_REF], rax
+    mov rbx, rax
+    mov rcx, [rbx + PyObject.ob_type]
+    mov rdx, [rcx + PyTypeObject.tp_as_mapping]
+    test rdx, rdx
+    jz .pass_dunder
+    mov rax, [rdx + PyMappingMethods.mp_ass_subscript]
+    test rax, rax
+    jz .pass_dunder
+    mov rdi, rbx
+    mov rsi, [rbp - PASS_KEY]
+    mov rdx, [rbp - PASS_VAL]
+    call rax
+    mov r12, rax
+    jmp .pass_done
+.pass_dunder:
+    mov rdx, [rbp - PASS_VAL]
+    test rdx, rdx
+    jz .pass_del_dunder
+    mov rdi, rbx
+    extern dunder_setitem
+    lea rsi, [rel dunder_setitem]
+    mov rdx, [rbp - PASS_KEY]
+    mov rcx, [rbp - PASS_VAL]
+    extern dunder_call_3
+    call dunder_call_3          ; err: tested below
+    test rax, rax
+    jz .pass_set_err
+    DECREF_V rax, rcx
+    xor r12d, r12d
+    jmp .pass_done
+.pass_set_err:
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .pass_m1
+    SET_EXC exc_TypeError_type, "object does not support item assignment"
+    jmp .pass_m1
+.pass_del_dunder:
+    mov rdi, rbx
+    CSTRING rsi, "__delitem__"
+    mov rdx, [rbp - PASS_KEY]
+    call dunder_call_2          ; err: tested below
+    test rax, rax
+    jz .pass_del_err
+    DECREF_V rax, rcx
+    xor r12d, r12d
+    jmp .pass_done
+.pass_del_err:
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .pass_m1
+    SET_EXC exc_TypeError_type, "object does not support item deletion"
+.pass_m1:
+    mov r12, -1
+.pass_done:
+    mov rdi, [rbp - PASS_REF]
+    call obj_decref
+    mov rax, r12
+    pop r12
+    pop rbx
+    leave
+    ret
+.pass_fail:
+    mov rax, -1
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC proxy_ass_subscript
+
+;; ============================================================================
+;; proxy_contains(rdi = proxy, rsi = item) -> 1, 0, or -1
+;; Fails: -1
+;; ============================================================================
+DEF_FUNC_LOCAL proxy_contains, 16
+    push rbx
+    push r12
+    mov rbx, rsi
+    call proxy_referent
+    ERR_NULL .pcon_fail
+    mov r12, rax
+    mov rdi, r12
+    mov rsi, rbx
+    mov rcx, [r12 + PyObject.ob_type]
+    mov rdx, [rcx + PyTypeObject.tp_as_sequence]
+    test rdx, rdx
+    jz .pcon_dunder
+    mov rax, [rdx + PySequenceMethods.sq_contains]
+    test rax, rax
+    jz .pcon_dunder
+    call rax
+    jmp .pcon_done
+.pcon_dunder:
+    extern dunder_contains
+    lea rsi, [rel dunder_contains]
+    mov rdx, rbx
+    call dunder_call_2          ; err: tested below
+    test rax, rax
+    jz .pcon_err
+    mov rbx, rax
+    mov rdi, rax
+    extern obj_is_true
+    call obj_is_true            ; err: preserved across decref below
+    push rax
+    sub rsp, 8
+    mov rdi, rbx
+    DECREF_V rdi, rcx
+    add rsp, 8
+    pop rax
+    jmp .pcon_done
+.pcon_err:
+    mov rax, -1
+.pcon_done:
+    push rax
+    sub rsp, 8
+    mov rdi, r12
+    call obj_decref
+    add rsp, 8
+    pop rax
+    pop r12
+    pop rbx
+    leave
+    ret
+.pcon_fail:
+    mov rax, -1
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC proxy_contains
+
+;; ============================================================================
+;; proxy_iter(rdi = proxy) -> iterator Value or 0
+;; Fails: 0
+;; ============================================================================
+PI_ARG   equ 8
+PI_FRAME equ 16                 ; + 2 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL proxy_iter, PI_FRAME
+    push rbx
+    push r12
+    call proxy_referent
+    ERR_NULL .pit_fail
+    mov rbx, rax
+    mov [rbp - PI_ARG], rax
+    lea rdi, [rbp - PI_ARG]
+    mov esi, 1
+    extern builtin_iter_fn
+    call builtin_iter_fn        ; err: 0 returned after dropping referent
+    mov r12, rax
+    mov rdi, rbx
+    call obj_decref
+    mov rax, r12
+    pop r12
+    pop rbx
+    leave
+    ret
+.pit_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC proxy_iter
+
+;; ============================================================================
+;; proxy_iternext(rdi = proxy) -> next Value or 0 (exhausted/exception)
+;; Fails: 0?
+;; ============================================================================
+DEF_FUNC_LOCAL proxy_iternext, 16
+    push rbx
+    push r12
+    call proxy_referent
+    ERR_NULL .pin_fail
+    mov rbx, rax
+    mov rcx, [rbx + PyObject.ob_type]
+    mov rax, [rcx + PyTypeObject.tp_iternext]
+    test rax, rax
+    jz .pin_dunder
+    mov rdi, rbx
+    call rax
+    mov r12, rax
+    jmp .pin_done
+.pin_dunder:
+    mov rdi, rbx
+    extern dunder_next
+    lea rsi, [rel dunder_next]
+    extern dunder_call_1
+    call dunder_call_1          ; err: 0 (exhausted/raised) returned after decref
+    mov r12, rax
+    test rax, rax
+    jnz .pin_done
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .pin_done
+    SET_EXC exc_TypeError_type, "object is not an iterator"
+.pin_done:
+    mov rdi, rbx
+    call obj_decref
+    mov rax, r12
+    pop r12
+    pop rbx
+    leave
+    ret
+.pin_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC proxy_iternext
+
+;; ============================================================================
+;; proxy_dunder_reversed(rdi = args, rsi = nargs) -> reversed(referent) or 0
+;; Fails: 0
+;; ============================================================================
+PDR_ARG   equ 8
+PDR_FRAME equ 16                ; + 2 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL proxy_dunder_reversed, PDR_FRAME
+    push rbx
+    push r12
+    cmp rsi, 1
+    jne .pdr_arity
+    mov rdi, [rdi]
+    call proxy_referent
+    ERR_NULL .pdr_fail
+    mov rbx, rax
+    mov [rbp - PDR_ARG], rax
+    lea rdi, [rbp - PDR_ARG]
+    mov esi, 1
+    extern builtin_reversed
+    call builtin_reversed       ; err: 0 returned after dropping referent
+    mov r12, rax
+    mov rdi, rbx
+    call obj_decref
+    mov rax, r12
+    pop r12
+    pop rbx
+    leave
+    ret
+.pdr_arity:
+    SET_EXC exc_TypeError_type, "__reversed__() takes no arguments"
+.pdr_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC proxy_dunder_reversed
+
+;; ============================================================================
+;; proxy_richcompare(rdi = a, rsi = b, edx = op) -> bool Value or 0
+;; Unwraps proxy operands and delegates to referent's tp_richcompare.
+;; Fails: 0?
+;; ============================================================================
+PRC_A     equ 8
+PRC_OA    equ 16
+PRC_B     equ 24
+PRC_OB    equ 32
+PRC_OP    equ 40
+PRC_FRAME equ 48                ; + 2 pushes = 64, 16-aligned
+DEF_FUNC_LOCAL proxy_richcompare, PRC_FRAME
+    push rbx
+    push r12
+    mov [rbp - PRC_B], rsi
+    mov [rbp - PRC_OP], rdx
+    call proxy_unwrap           ; err: edx == -1 tested below
+    test edx, edx
+    js .prc_fail
+    mov [rbp - PRC_A], rax
+    mov [rbp - PRC_OA], rdx
+    mov rdi, [rbp - PRC_B]
+    call proxy_unwrap           ; err: edx == -1 tested below
+    test edx, edx
+    js .prc_drop_a_fail
+    mov [rbp - PRC_B], rax
+    mov [rbp - PRC_OB], rdx
+    mov rdi, [rbp - PRC_A]
+    mov rsi, [rbp - PRC_B]
+    mov rdx, [rbp - PRC_OP]
+    extern obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 tested below
+    mov r12, rax
+    cmp qword [rbp - PRC_OA], 0
+    je .prc_no_a
+    mov rdi, [rbp - PRC_A]
+    call obj_decref
+.prc_no_a:
+    cmp qword [rbp - PRC_OB], 0
+    je .prc_no_b
+    mov rdi, [rbp - PRC_B]
+    call obj_decref
+.prc_no_b:
+    test r12, r12
+    js .prc_fail
+    jnz .prc_true
+    RET_FALSE
+    pop r12
+    pop rbx
+    leave
+    V_PACK rax, rdx
+    ret
+.prc_true:
+    RET_TRUE
+    pop r12
+    pop rbx
+    leave
+    V_PACK rax, rdx
+    ret
+.prc_drop_a_fail:
+    cmp qword [rbp - PRC_OA], 0
+    je .prc_fail
+    mov rdi, [rbp - PRC_A]
+    call obj_decref
+.prc_fail:
+    xor eax, eax
+    xor edx, edx
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC proxy_richcompare
+
+;; ============================================================================
+;; proxy_binop_common(rdi = a, rsi = b, rdx = PyNumberMethods slot offset) -> Value or 0
+;; Unwraps proxy operands and calls a's or b's PyNumberMethods slot.
+;; Fails: 0?
+;; ============================================================================
+PBO_A     equ 8
+PBO_OA    equ 16
+PBO_B     equ 24
+PBO_OB    equ 32
+PBO_SLOT  equ 40
+PBO_RES   equ 48
+PBO_FRAME equ 48                ; + 2 pushes = 64, 16-aligned
+DEF_FUNC_LOCAL proxy_binop_common, PBO_FRAME
+    push rbx
+    push r12
+    mov [rbp - PBO_B], rsi
+    mov [rbp - PBO_SLOT], rdx
+    call proxy_unwrap           ; err: edx == -1 tested below
+    test edx, edx
+    js .pbo_fail
+    mov [rbp - PBO_A], rax
+    mov [rbp - PBO_OA], rdx
+    mov rdi, [rbp - PBO_B]
+    call proxy_unwrap           ; err: edx == -1 tested below
+    test edx, edx
+    js .pbo_drop_a_fail
+    mov [rbp - PBO_B], rax
+    mov [rbp - PBO_OB], rdx
+    mov qword [rbp - PBO_RES], 0
+
+    ; Try left operand's nb slot
+    mov rdi, [rbp - PBO_A]
+    call proxy_get_nb
+    test rax, rax
+    jz .pbo_try_right
+    mov rcx, [rbp - PBO_SLOT]
+    mov rax, [rax + rcx]
+    test rax, rax
+    jz .pbo_try_right
+    mov rdi, [rbp - PBO_A]
+    mov rsi, [rbp - PBO_B]
+    call rax
+    mov [rbp - PBO_RES], rax
+    test rax, rax
+    jnz .pbo_done
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .pbo_done
+
+.pbo_try_right:
+    mov rdi, [rbp - PBO_B]
+    call proxy_get_nb
+    test rax, rax
+    jz .pbo_done
+    mov rcx, [rbp - PBO_SLOT]
+    mov rax, [rax + rcx]
+    test rax, rax
+    jz .pbo_done
+    mov rdi, [rbp - PBO_A]
+    mov rsi, [rbp - PBO_B]
+    call rax
+    mov [rbp - PBO_RES], rax
+
+.pbo_done:
+    cmp qword [rbp - PBO_OA], 0
+    je .pbo_no_a
+    mov rdi, [rbp - PBO_A]
+    call obj_decref
+.pbo_no_a:
+    cmp qword [rbp - PBO_OB], 0
+    je .pbo_no_b
+    mov rdi, [rbp - PBO_B]
+    call obj_decref
+.pbo_no_b:
+    mov rax, [rbp - PBO_RES]
+    pop r12
+    pop rbx
+    leave
+    ret
+.pbo_drop_a_fail:
+    cmp qword [rbp - PBO_OA], 0
+    je .pbo_fail
+    mov rdi, [rbp - PBO_A]
+    call obj_decref
+.pbo_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC proxy_binop_common
+
+;; proxy_get_nb(rdi = Value) -> rax = PyNumberMethods* or 0
+DEF_FUNC_BARE proxy_get_nb
+    V_TEST_INT_M rdi, rax
+    jae .pgn_int
+    V_TEST_PTR rdi, rax
+    ja .pgn_float
+    test rdi, rdi
+    jz .pgn_null
+    mov rax, [rdi + PyObject.ob_type]
+    mov rax, [rax + PyTypeObject.tp_as_number]
+    ret
+.pgn_int:
+    extern int_number_methods
+    lea rax, [rel int_number_methods]
+    ret
+.pgn_float:
+    extern float_number_methods
+    lea rax, [rel float_number_methods]
+    ret
+.pgn_null:
+    xor eax, eax
+    ret
+END_FUNC proxy_get_nb
+
+%macro PROXY_BINOP 2
+DEF_FUNC_BARE proxy_nb_%1
+    mov edx, PyNumberMethods.nb_%2
+    jmp proxy_binop_common
+END_FUNC proxy_nb_%1
+%endmacro
+
+PROXY_BINOP add,       add
+PROXY_BINOP sub,       subtract
+PROXY_BINOP mul,       multiply
+PROXY_BINOP mod,       remainder
+PROXY_BINOP divmod,    divmod
+PROXY_BINOP lshift,    lshift
+PROXY_BINOP rshift,    rshift
+PROXY_BINOP and,       and
+PROXY_BINOP xor,       xor
+PROXY_BINOP or,        or
+PROXY_BINOP floordiv,  floor_divide
+PROXY_BINOP truediv,   true_divide
+PROXY_BINOP matmul,    matmul
+PROXY_BINOP iadd,      iadd
+PROXY_BINOP isub,      isub
+PROXY_BINOP imul,      imul
+PROXY_BINOP imod,      irem
+PROXY_BINOP ilshift,   ilshift
+PROXY_BINOP irshift,   irshift
+PROXY_BINOP iand,      iand
+PROXY_BINOP ixor,      ixor
+PROXY_BINOP ior,       ior
+PROXY_BINOP ifloordiv, ifloor_divide
+PROXY_BINOP itruediv,  itrue_divide
+PROXY_BINOP imatmul,   imatmul
+
+;; proxy_nb_pow(rdi = a, rsi = b) -> Value or 0
+DEF_FUNC_BARE proxy_nb_pow
+    mov edx, PyNumberMethods.nb_power
+    jmp proxy_binop_common
+END_FUNC proxy_nb_pow
+
+;; proxy_nb_ipow(rdi = a, rsi = b) -> Value or 0
+DEF_FUNC_BARE proxy_nb_ipow
+    mov edx, PyNumberMethods.nb_ipow
+    jmp proxy_binop_common
+END_FUNC proxy_nb_ipow
+
+;; proxy_unary_common(rdi = proxy, rsi = PyNumberMethods slot offset) -> Value or 0
+DEF_FUNC_LOCAL proxy_unary_common, 16
+    push rbx
+    push r12
+    mov rbx, rsi
+    call proxy_referent
+    ERR_NULL .puc_fail
+    mov r12, rax
+    mov rcx, [r12 + PyObject.ob_type]
+    mov rdx, [rcx + PyTypeObject.tp_as_number]
+    test rdx, rdx
+    jz .puc_null
+    mov rax, [rdx + rbx]
+    test rax, rax
+    jz .puc_null
+    mov rdi, r12
+    call rax
+    jmp .puc_done
+.puc_null:
+    xor eax, eax
+.puc_done:
+    mov rbx, rax
+    mov rdi, r12
+    call obj_decref
+    mov rax, rbx
+    pop r12
+    pop rbx
+    leave
+    ret
+.puc_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC proxy_unary_common
+
+%macro PROXY_UNARY 2
+DEF_FUNC_BARE proxy_nb_%1
+    mov esi, PyNumberMethods.nb_%2
+    jmp proxy_unary_common
+END_FUNC proxy_nb_%1
+%endmacro
+
+PROXY_UNARY neg,    negative
+PROXY_UNARY pos,    positive
+PROXY_UNARY abs,    absolute
+PROXY_UNARY invert, invert
+PROXY_UNARY int,    int
+PROXY_UNARY float,  float
+PROXY_UNARY index,  index
+
+;; proxy_nb_bool(rdi = proxy) -> 1, 0, or -1
+DEF_FUNC_LOCAL proxy_nb_bool, 8
+    push rbx
+    call proxy_referent
+    ERR_NULL .pnb_fail
+    mov rbx, rax
+    mov rdi, rax
+    call obj_is_true            ; err: -1 preserved across decref below
+    push rax
+    sub rsp, 8
+    mov rdi, rbx
+    call obj_decref
+    add rsp, 8
+    pop rax
+    pop rbx
+    leave
+    ret
+.pnb_fail:
+    mov rax, -1
+    pop rbx
+    leave
+    ret
+END_FUNC proxy_nb_bool
+
+;; proxy_install_methods() -> nothing; installs __reversed__ on proxy types
+DEF_FUNC_LOCAL proxy_install_methods, 8
+    push rbx
+    call dict_new
+    mov rbx, rax
+    mov rdi, rbx
+    CSTRING rsi, "__reversed__"
+    lea rdx, [rel proxy_dunder_reversed]
+    extern dict_add_builtin_func
+    call dict_add_builtin_func
+    mov [rel proxy_type + PyTypeObject.tp_dict], rbx
+    lea rdi, [rel proxy_type]
+    extern type_stamp_methods
+    call type_stamp_methods
+
+    call dict_new
+    mov rbx, rax
+    mov rdi, rbx
+    CSTRING rsi, "__reversed__"
+    lea rdx, [rel proxy_dunder_reversed]
+    call dict_add_builtin_func
+    mov [rel callableproxy_type + PyTypeObject.tp_dict], rbx
+    lea rdi, [rel callableproxy_type]
+    call type_stamp_methods
+    pop rbx
+    leave
+    ret
+END_FUNC proxy_install_methods
 
 section .rodata
 wrm_name:              db "_weakref", 0

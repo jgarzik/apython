@@ -2649,8 +2649,9 @@ CO_KWI   equ 64
 CO_SRC   equ 72          ; the source bytes, str or bytes: only the two
 CO_SRCLEN equ 80         ;   fields differ, and the offsets differ with them
 CO_KWJ   equ 88          ; which signature name a keyword is being tried at
-CO_SLOTS equ 144         ; the six arguments, at -144 .. -104
-CO_FRAME equ 152         ; + 3 pushes = 176, 16-byte aligned
+CO_SLOTS  equ 144        ; the six arguments, at -144 .. -104
+CO_OLDOPT equ 152        ; saved ThreadState.comp_optimize_override
+CO_FRAME  equ 168        ; + 3 pushes = 192, 16-byte aligned
 DEF_FUNC builtin_compile_fn, CO_FRAME
     push rbx
     push r12
@@ -2658,6 +2659,8 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     mov [rbp - CO_ARGS], rdi
     mov [rbp - CO_NARGS], rsi
     mov qword [rbp - CO_FLAGS], 0
+    mov rax, [gs:ThreadState.comp_optimize_override]
+    mov [rbp - CO_OLDOPT], rax
     xor eax, eax
 .co_clear:
     mov qword [rbp - CO_SLOTS + rax*8], 0
@@ -2750,6 +2753,23 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     ERR_M1 .propagate
     mov [rbp - CO_FLAGS], rax
 .co_have_flags:
+    ; optimize (slot 5): default -1 (use interpreter's -O), or 0/1/2.
+    mov rdi, [rbp - CO_SLOTS + 40]
+    test rdi, rdi
+    jz .co_opt_default
+    V_UNPACK rdi, rdx
+    call obj_as_index
+    ERR_M1 .propagate
+    cmp rax, -1
+    jl .bad_optimize
+    cmp rax, 2
+    jg .bad_optimize
+    inc rax                             ; -1->0, 0->1, 1->2, 2->3
+    mov [gs:ThreadState.comp_optimize_override], rax
+    jmp .co_have_opt
+.co_opt_default:
+    mov qword [gs:ThreadState.comp_optimize_override], 0
+.co_have_opt:
     mov rbx, [rbp - CO_SLOTS]           ; source
     mov r12, [rbp - CO_SLOTS + 8]       ; filename
     mov r13, [rbp - CO_SLOTS + 16]      ; mode
@@ -2866,6 +2886,8 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     call compile_ast_input
     test rax, rax
     jz .propagate
+    mov rcx, [rbp - CO_OLDOPT]
+    mov [gs:ThreadState.comp_optimize_override], rcx
     pop r13
     pop r12
     pop rbx
@@ -2881,6 +2903,8 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     call compile_source
     test rax, rax
     jz .propagate
+    mov rcx, [rbp - CO_OLDOPT]
+    mov [gs:ThreadState.comp_optimize_override], rcx
     pop r13
     pop r12
     pop rbx
@@ -2888,6 +2912,8 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     ret
 
 .propagate:
+    mov rcx, [rbp - CO_OLDOPT]
+    mov [gs:ThreadState.comp_optimize_override], rcx
     RET_NULL
     pop r13
     pop r12
@@ -2923,6 +2949,8 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     pop rax
     test rax, rax
     jz .propagate               ; a pointer is its own Value, as compile_source's
+    mov rcx, [rbp - CO_OLDOPT]
+    mov [gs:ThreadState.comp_optimize_override], rcx
     pop r13                     ; code object is a few lines above
     pop r12
     pop rbx
@@ -2946,6 +2974,8 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     FAIL exc_TypeError_type, "compile() arg 3 must be a string", .propagate
 .unsupported_mode:
     FAIL exc_ValueError_type, "compile() mode must be 'exec', 'eval' or 'single'", .propagate
+.bad_optimize:
+    FAIL exc_ValueError_type, "compile(): invalid optimize value", .propagate
 END_FUNC builtin_compile_fn
 
 ;; ============================================================================

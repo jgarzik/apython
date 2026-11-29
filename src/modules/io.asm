@@ -528,6 +528,7 @@ im_a_name:       db "name", 0
 im_a_mode:       db "mode", 0
 global im_a_closed
 im_a_closed:     db "closed", 0
+im_a_blksize:    db "_blksize", 0
 im_repr_open:    db "<_io.FileIO name=", 0
 im_repr_mid:     db " mode='", 0
 im_repr_end:     db "' closefd=True>", 0
@@ -2548,6 +2549,28 @@ DEF_FUNC fileio_closed_get_fn
     ret
 END_FUNC fileio_closed_get_fn
 
+;; fileio_blksize_get_fn(rdi = args, rsi = nargs) -> rax = int Value or 0
+DEF_FUNC fileio_blksize_get_fn
+    test rsi, rsi
+    jz .fbg_argerr
+    mov rdi, [rdi]
+    mov rax, [rdi + PyFileIOObject.fio_blksize]
+    test rax, rax
+    jg .fbg_pack
+    mov eax, IO_DEFAULT_BUFFER_SIZE
+.fbg_pack:
+    V_PACK_I64 rax, rcx
+    leave
+    ret
+.fbg_argerr:
+    FAIL exc_TypeError_type, "_blksize getter takes 1 argument", .fbg_fail
+.fbg_fail:
+    xor eax, eax
+    xor edx, edx
+    leave
+    ret
+END_FUNC fileio_blksize_get_fn
+
 
 ;; ============================================================================
 ;; fileio_traverse(rdi = self, r14 = visitor) -> rax = 0
@@ -2912,6 +2935,7 @@ DEF_FUNC_LOCAL io_make_fileio, MFI_FRAME
 
     IO_PROPERTY im_a_mode,   fileio_mode_get_fn
     IO_PROPERTY im_a_closed, fileio_closed_get_fn
+    IO_PROPERTY im_a_blksize, fileio_blksize_get_fn
 
     ; __module__ so the repr reads _io.FileIO, as CPython's does.
     lea rdi, [rel im_n_module]
