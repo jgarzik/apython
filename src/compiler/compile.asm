@@ -2010,6 +2010,23 @@ DEF_FUNC code_from_path, CP_FRAME
 
     mov rdi, [rbp - CP_SRC]
     mov rsi, [rbp - CP_LEN]
+    ; -x: skip the first line of source (preserving line numbers with a blank line)
+    extern main_skip_first_line
+    cmp byte [rel main_skip_first_line], 0
+    je .no_skip_line
+    mov byte [rel main_skip_first_line], 0
+    xor ecx, ecx
+.skip_first_loop:
+    cmp rcx, rsi
+    jae .skip_first_done
+    mov al, [rdi + rcx]
+    cmp al, 10
+    je .skip_first_done
+    mov byte [rdi + rcx], ' '
+    inc rcx
+    jmp .skip_first_loop
+.skip_first_done:
+.no_skip_line:
     mov rdx, rax
     mov ecx, CMODE_EXEC
     call compile_source
