@@ -29,9 +29,10 @@ extern ap_malloc
 extern ap_strlen
 extern _bytes_decode_impl
 extern add_method_to_dict_checked
+extern bool_false
+extern bool_true
 extern builtin_func_new_checked
 extern bytes_from_data
-extern bytes_like_ptr_len
 extern bytes_type
 extern dict_new
 extern dict_set_str
@@ -251,11 +252,18 @@ DEF_FUNC_LOCAL dbm_parse_datum, DPD_FRAME
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jnz .is_str
 
-    mov rdi, rbx
-    call bytes_like_ptr_len             ; rax = ptr, r10 = len, ecx = ok
-    test ecx, ecx
+    ; Accept bytes and bytes subclasses only (matches CPython's s# / robuffer)
+    lea rcx, [rel bytes_type]
+    cmp rax, rcx
+    je .is_bytes
+    mov rdi, rax
+    lea rsi, [rel bytes_type]
+    call type_is_subtype
+    test eax, eax
     jz .bad_type
-    mov rdx, r10
+.is_bytes:
+    lea rax, [rbx + PyBytesObject.data]
+    mov rdx, [rbx + PyBytesObject.ob_size]
     jmp .check_len
 
 .is_str:
@@ -1039,6 +1047,131 @@ DEF_FUNC_LOCAL dbm_m_exit
 END_FUNC dbm_m_exit
 
 ;; ============================================================================
+;; dbm_m_len(rdi = args, rsi = nargs) -> int Value or 0
+;; ============================================================================
+DEF_FUNC_LOCAL dbm_m_len
+    NO_KEYWORDS_RET "__len__() takes no keyword arguments", .fail
+    mov rdi, [rdi]
+    call dbm_length
+    ERR_M1 .fail
+    mov rdi, rax
+    call int_from_i64
+    V_PACK rax, rdx
+    leave
+    ret
+.fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC dbm_m_len
+
+;; ============================================================================
+;; dbm_m_bool(rdi = args, rsi = nargs) -> bool or 0
+;; ============================================================================
+DEF_FUNC_LOCAL dbm_m_bool
+    NO_KEYWORDS_RET "__bool__() takes no keyword arguments", .fail
+    mov rdi, [rdi]
+    call dbm_bool
+    ERR_M1 .fail
+    test eax, eax
+    jnz .ret_true
+    lea rax, [rel bool_false]
+    INCREF rax
+    leave
+    ret
+.ret_true:
+    lea rax, [rel bool_true]
+    INCREF rax
+    leave
+    ret
+.fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC dbm_m_bool
+
+;; ============================================================================
+;; dbm_m_contains(rdi = args, rsi = nargs) -> bool or 0
+;; ============================================================================
+DEF_FUNC_LOCAL dbm_m_contains
+    NO_KEYWORDS_RET "__contains__() takes no keyword arguments", .fail
+    mov rsi, [rdi + 8]
+    mov rdi, [rdi]
+    call dbm_contains
+    ERR_M1 .fail
+    test eax, eax
+    jnz .ret_true
+    lea rax, [rel bool_false]
+    INCREF rax
+    leave
+    ret
+.ret_true:
+    lea rax, [rel bool_true]
+    INCREF rax
+    leave
+    ret
+.fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC dbm_m_contains
+
+;; ============================================================================
+;; dbm_m_getitem(rdi = args, rsi = nargs) -> bytes or 0
+;; ============================================================================
+DEF_FUNC_LOCAL dbm_m_getitem
+    NO_KEYWORDS_RET "__getitem__() takes no keyword arguments", .fail
+    mov rsi, [rdi + 8]
+    mov rdi, [rdi]
+    call dbm_subscript
+    ERR_NULL .fail
+    leave
+    ret
+.fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC dbm_m_getitem
+
+;; ============================================================================
+;; dbm_m_setitem(rdi = args, rsi = nargs) -> None or 0
+;; ============================================================================
+DEF_FUNC_LOCAL dbm_m_setitem
+    NO_KEYWORDS_RET "__setitem__() takes no keyword arguments", .fail
+    mov rdx, [rdi + 16]
+    mov rsi, [rdi + 8]
+    mov rdi, [rdi]
+    call dbm_ass_sub
+    ERR_M1 .fail
+    LOAD_NONE rax
+    leave
+    ret
+.fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC dbm_m_setitem
+
+;; ============================================================================
+;; dbm_m_delitem(rdi = args, rsi = nargs) -> None or 0
+;; ============================================================================
+DEF_FUNC_LOCAL dbm_m_delitem
+    NO_KEYWORDS_RET "__delitem__() takes no keyword arguments", .fail
+    mov rsi, [rdi + 8]
+    mov rdi, [rdi]
+    xor edx, edx
+    call dbm_ass_sub
+    ERR_M1 .fail
+    LOAD_NONE rax
+    leave
+    ret
+.fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC dbm_m_delitem
+
+;; ============================================================================
 ;; dbm_open_fn(rdi = args, rsi = nargs) -> PyDbmObject* or 0
 ;; _dbm.open(filename, flags='r', mode=0o666)
 ;; ============================================================================
@@ -1349,6 +1482,48 @@ DEF_FUNC dbm_module_create, DMC_FRAME
     mov r8d, 4
     call add_method_to_dict_checked
 
+    mov rdi, rbx
+    lea rsi, [rel db_n_len]
+    lea rdx, [rel dbm_m_len]
+    mov ecx, 1
+    mov r8d, 1
+    call add_method_to_dict_checked
+
+    mov rdi, rbx
+    lea rsi, [rel db_n_bool]
+    lea rdx, [rel dbm_m_bool]
+    mov ecx, 1
+    mov r8d, 1
+    call add_method_to_dict_checked
+
+    mov rdi, rbx
+    lea rsi, [rel db_n_contains]
+    lea rdx, [rel dbm_m_contains]
+    mov ecx, 2
+    mov r8d, 2
+    call add_method_to_dict_checked
+
+    mov rdi, rbx
+    lea rsi, [rel db_n_getitem]
+    lea rdx, [rel dbm_m_getitem]
+    mov ecx, 2
+    mov r8d, 2
+    call add_method_to_dict_checked
+
+    mov rdi, rbx
+    lea rsi, [rel db_n_setitem]
+    lea rdx, [rel dbm_m_setitem]
+    mov ecx, 3
+    mov r8d, 3
+    call add_method_to_dict_checked
+
+    mov rdi, rbx
+    lea rsi, [rel db_n_delitem]
+    lea rdx, [rel dbm_m_delitem]
+    mov ecx, 2
+    mov r8d, 2
+    call add_method_to_dict_checked
+
     lea rax, [rel dbm_type]
     mov [rax + PyTypeObject.tp_dict], rbx
     mov rdi, rax
@@ -1545,6 +1720,12 @@ db_n_get:             db "get", 0
 db_n_setdefault:      db "setdefault", 0
 db_n_enter:           db "__enter__", 0
 db_n_exit:            db "__exit__", 0
+db_n_len:             db "__len__", 0
+db_n_bool:            db "__bool__", 0
+db_n_contains:        db "__contains__", 0
+db_n_getitem:         db "__getitem__", 0
+db_n_setitem:         db "__setitem__", 0
+db_n_delitem:         db "__delitem__", 0
 db_n_dunder_mod:      db "__module__", 0
 db_n_dunder_qname:    db "__qualname__", 0
 db_s_utf8:            db "utf-8", 0
