@@ -1061,6 +1061,8 @@ extern lru_cache_type
     dq lru_cache_type
 extern simplequeue_type
     dq simplequeue_type
+extern et_element_type
+    dq et_element_type
     dq task_type
     dq 0
 
