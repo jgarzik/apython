@@ -12,6 +12,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "threadstate.inc"
 
 ; --- objects and refcounting ---
 extern obj_decref
@@ -36,7 +37,10 @@ extern type_is_subtype
 ; --- singletons and the exception plumbing ---
 extern bool_true
 extern bool_false
+extern exc_RecursionError_type
 extern exc_TypeError_type
+extern obj_richcompare_bool
+extern recursion_limit
 extern set_exception
 
 section .text
@@ -214,7 +218,7 @@ DEF_FUNC builtin_isinstance, ISI_FRAME
     mov rcx, [rcx + PyGenericAliasObject.ga_args]
     jmp .isinstance_tuple
 .isinstance_not_union:
-    ; Any class, including one built by a user metaclass.
+    ; First check if arg2 is a real class (type or user metaclass instance).
     push rcx
     push rdx
     mov rdi, rcx
@@ -223,7 +227,7 @@ DEF_FUNC builtin_isinstance, ISI_FRAME
     pop rdx
     pop rcx
     test eax, eax
-    jz .isinstance_type_error
+    jz .isinstance_nonclass
 
     ; A metaclass may define __instancecheck__ -- that is how ABCMeta makes
     ; isinstance() consult a registry rather than the MRO.
@@ -242,6 +246,69 @@ DEF_FUNC builtin_isinstance, ISI_FRAME
     test eax, eax
     jz .isinstance_false
     jmp .isinstance_true
+
+.isinstance_nonclass:
+    ; Non-class arg2 (e.g. typing.Union[int, str], typing._GenericAlias, or a
+    ; duck-typed AbstractSuper with __bases__):
+    ; 1. Check type(arg2).__instancecheck__(arg2, obj) first!
+    push rcx
+    push rdx
+    mov rdi, rcx
+    mov rsi, [rbp - ISI_OBJ]
+    CSTRING rdx, "__instancecheck__"
+    call type_custom_check
+    ERR_M1 .isinstance_fail
+    pop rdx
+    pop rcx
+    cmp eax, -1
+    je .isinstance_abstract
+    test eax, eax
+    jz .isinstance_false
+    jmp .isinstance_true
+
+.isinstance_abstract:
+    ; 2. Duck-typed abstract class fallback: arg2 must have a tuple __bases__.
+    push rcx
+    push rdx
+    mov rdi, rcx
+    call abstract_get_bases
+    pop rdx
+    pop rcx
+    ERR_PENDING .isinstance_fail
+    test rax, rax
+    jz .isinstance_type_error
+    push rcx
+    push rdx
+    mov rdi, rax
+    call obj_decref
+    pop rdx
+    pop rcx
+
+    ; Read obj.__class__ (any value, not restricted to real classes)
+    push rcx
+    push rdx
+    lea rdi, [rel isi_class_attr]
+    call dunder_name_obj
+    mov rsi, rax
+    mov rdi, [rbp - ISI_OBJ]
+    call obj_getattr_opt
+    test rax, rax
+    jnz .isi_abs_have_cls
+    call swallow_attr_error
+.isi_abs_have_cls:
+    pop rdx
+    pop rcx
+    ERR_PENDING .isinstance_fail
+    test rax, rax
+    jz .isinstance_false
+    mov [rbp - ISI_DECL], rax   ; released on every exit via .isi_release_declared
+    mov rdi, rax
+    mov rsi, rcx
+    call abstract_issubclass
+    ERR_M1 .isinstance_fail
+    test eax, eax
+    jnz .isinstance_true
+    jmp .isinstance_false
 
 .isinstance_check:
     ; The MRO, not the tp_base chain: a class with several bases is an
@@ -278,6 +345,11 @@ DEF_FUNC builtin_isinstance, ISI_FRAME
     jmp .isinstance_false
 
 .isinstance_tuple:
+    ; Recursion guard for deeply nested tuples (test_isinstance_recursion_limit)
+    mov rax, [gs:ThreadState.c_recursion_depth]
+    cmp rax, 1500
+    jge .isinstance_rec_err
+    inc qword [gs:ThreadState.c_recursion_depth]
     ; rcx = tuple of types. Check obj against each.
     mov rbx, rcx               ; rbx = tuple
     mov r12, rdx               ; r12 = obj's type (saved)
@@ -286,7 +358,7 @@ DEF_FUNC builtin_isinstance, ISI_FRAME
     xor r8d, r8d               ; index
 .isinstance_tuple_loop:
     cmp r8, rcx
-    jge .isinstance_false
+    jge .isinstance_tuple_false
     push rcx
     push r8
     push rsi
@@ -301,8 +373,9 @@ DEF_FUNC builtin_isinstance, ISI_FRAME
     mov [rsp + 8], rdi
     mov rdi, rsp
     mov esi, 2
-    call builtin_isinstance
-    ERR_NULL .isinstance_fail   ; an element that was refused, or whose hook raised
+    call builtin_isinstance             ; err: checked via test rax, rax below
+    test rax, rax
+    jz .isinstance_tuple_fail
     add rsp, 16
     V_UNPACK rax, rdx
     lea rcx, [rel bool_true]
@@ -311,9 +384,20 @@ DEF_FUNC builtin_isinstance, ISI_FRAME
     pop rsi
     pop r8
     pop rcx
-    je .isinstance_true
+    je .isinstance_tuple_true
     inc r8
     jmp .isinstance_tuple_loop
+.isinstance_tuple_true:
+    dec qword [gs:ThreadState.c_recursion_depth]
+    jmp .isinstance_true
+.isinstance_tuple_false:
+    dec qword [gs:ThreadState.c_recursion_depth]
+    jmp .isinstance_false
+.isinstance_tuple_fail:
+    dec qword [gs:ThreadState.c_recursion_depth]
+    jmp .isinstance_fail
+.isinstance_rec_err:
+    FAIL exc_RecursionError_type, "maximum recursion depth exceeded in __instancecheck__", .isinstance_fail
 
 .isinstance_false:
     call .isi_release_declared
@@ -338,11 +422,11 @@ DEF_FUNC builtin_isinstance, ISI_FRAME
     ret
 
 .isi_release_declared:
-    mov rdi, [rbp - ISI_DECL]
-    test rdi, rdi
+    mov rax, [rbp - ISI_DECL]
+    test rax, rax
     jz .isi_nothing
     mov qword [rbp - ISI_DECL], 0
-    jmp obj_decref
+    DECREF_V rax, rcx
 .isi_nothing:
     ret
 
@@ -395,51 +479,65 @@ DEF_FUNC builtin_issubclass, ISC_FRAME
     mov rcx, [rdi + 8]         ; rcx = args[1] = parent
     V_UNPACK rcx, r9
 
-    ; The SECOND argument decides first.  CPython's PyObject_IsSubclass
-    ; takes the tuple branch before it looks at the first argument at all,
-    ; so `issubclass((), ())` is False there -- the empty tuple runs out of
-    ; members before anything is checked -- and was an error here.  Each
-    ; member's recursion validates the first argument in its own right.
+    ; The SECOND argument decides first:
+    ;   - tuple -> recurse over elements
+    ;   - types.UnionType -> recurse over ga_args
+    ;   - types.GenericAlias -> TypeError
+    ;   - type(arg2).__subclasscheck__ -> custom hook (handles ABCMeta,
+    ;     typing.Union, typing._GenericAlias, etc.)
     cmp r9d, TAG_PTR
     jne .issubclass_check_arg1
     mov rax, [rcx + PyObject.ob_type]
     lea r10, [rel tuple_type]
     cmp rax, r10
     je .issubclass_tuple
-
-.issubclass_check_arg1:
-    ; Validate first arg is a type.  A user metaclass makes its instances
-    ; classes too, so this is a subtype test, not three pointer compares.
-    cmp r8d, TAG_PTR
-    jne .issubclass_arg1_error
-    push rcx
-    push rdx
-    push r9
-    mov rdi, rdx
-    call type_check_is_class
-    pop r9
-    pop rdx
-    pop rcx
-    test eax, eax
-    jz .issubclass_arg1_error
-
-    ; Only now is a non-class second argument an error of its own, and
-    ; type_check_is_class clobbered the type read above.
-    cmp r9d, TAG_PTR
-    jne .issubclass_arg2_error
-    mov rax, [rcx + PyObject.ob_type]
-    lea r10, [rel generic_alias_type]
-    cmp rax, r10
-    je .issubclass_generic
-    ; A union is its members, exactly as a tuple of them would be.  The
-    ; message here has always said "or a union"; nothing accepted one.
     lea r10, [rel union_type]
     cmp rax, r10
     jne .issubclass_not_union
     mov rcx, [rcx + PyGenericAliasObject.ga_args]
     jmp .issubclass_tuple
 .issubclass_not_union:
-    ; Validate second arg is a type
+    lea r10, [rel generic_alias_type]
+    cmp rax, r10
+    je .issubclass_generic
+
+    ; Custom __subclasscheck__ on type(arg2) before checking arg1/arg2 are types
+    push rcx
+    push rdx
+    push r8
+    push r9
+    mov rdi, rcx
+    mov rsi, [rbp - ISC_CLS]
+    CSTRING rdx, "__subclasscheck__"
+    call type_custom_check
+    ERR_M1 .issubclass_fail
+    pop r9
+    pop r8
+    pop rdx
+    pop rcx
+    cmp eax, -1
+    jne .issubclass_from_hook
+
+.issubclass_check_arg1:
+    ; Check if arg1 is a real class
+    cmp r8d, TAG_PTR
+    jne .issubclass_arg1_error
+    push rcx
+    push rdx
+    push r9
+    sub rsp, 8
+    mov rdi, rdx
+    call type_check_is_class
+    add rsp, 8
+    pop r9
+    pop rdx
+    pop rcx
+    test eax, eax
+    jz .issubclass_abstract_check
+
+    ; arg1 is a real class; check if arg2 is a real class
+    cmp r9d, TAG_PTR
+    jne .issubclass_arg2_error
     push rcx
     push rdx
     mov rdi, rcx
@@ -447,35 +545,89 @@ DEF_FUNC builtin_issubclass, ISC_FRAME
     pop rdx
     pop rcx
     test eax, eax
-    jz .issubclass_arg2_error
+    jz .issubclass_abstract_arg2
 
-    ; Single type check.  A metaclass __subclasscheck__ -- ABCMeta's, above
-    ; all -- decides before the MRO is walked, since a virtual subclass is
-    ; not in anyone's MRO.
-.issubclass_walk:
-    push rcx
-    push rdx
-    mov rdi, rcx                ; the parent class
-    mov rsi, rdx                ; the candidate subclass
-    CSTRING rdx, "__subclasscheck__"
-    call type_custom_check
-    ERR_M1 .issubclass_fail
-    pop rdx
-    pop rcx
-    cmp eax, -1
-    jne .issubclass_from_hook
+    ; Fast path: both arg1 and arg2 are real classes
     mov rdi, rdx
     mov rsi, rcx
     call type_is_subtype
     test eax, eax
     jnz .issubclass_true
     jmp .issubclass_false
+
+.issubclass_abstract_check:
+    ; arg1 is not a real class: must have tuple __bases__ (duck-typed class)
+    push rcx
+    push rdx
+    push r9
+    sub rsp, 8
+    mov rdi, [rbp - ISC_CLS]
+    call abstract_get_bases             ; err: checked via ERR_PENDING after pop
+    add rsp, 8
+    pop r9
+    pop rdx
+    pop rcx
+    ERR_PENDING .issubclass_fail
+    test rax, rax
+    jz .issubclass_arg1_error
+    push rcx
+    push rdx
+    push r9
+    sub rsp, 8
+    mov rdi, rax
+    call obj_decref
+    add rsp, 8
+    pop r9
+    pop rdx
+    pop rcx
+    cmp r9d, TAG_PTR
+    jne .issubclass_arg2_error
+
+.issubclass_abstract_arg2:
+    ; Verify arg2 is a real class OR has tuple __bases__
+    push rcx
+    push rdx
+    mov rdi, rcx
+    call type_check_is_class
+    pop rdx
+    pop rcx
+    test eax, eax
+    jnz .issubclass_do_abstract
+    push rcx
+    push rdx
+    mov rdi, rcx
+    call abstract_get_bases
+    pop rdx
+    pop rcx
+    ERR_PENDING .issubclass_fail
+    test rax, rax
+    jz .issubclass_arg2_error
+    push rcx
+    push rdx
+    mov rdi, rax
+    call obj_decref
+    pop rdx
+    pop rcx
+
+.issubclass_do_abstract:
+    mov rdi, [rbp - ISC_CLS]
+    mov rsi, rcx
+    call abstract_issubclass
+    ERR_M1 .issubclass_fail
+    test eax, eax
+    jnz .issubclass_true
+    jmp .issubclass_false
+
 .issubclass_from_hook:
     test eax, eax
     jnz .issubclass_true
     jmp .issubclass_false
 
 .issubclass_tuple:
+    mov rax, [gs:ThreadState.c_recursion_depth]
+    cmp rax, 1500
+    jge .issubclass_rec_err
+    inc qword [gs:ThreadState.c_recursion_depth]
     ; rcx = tuple of types. Check cls against each.
     mov rbx, rcx               ; rbx = tuple
     mov r12, rdx               ; r12 = cls (saved)
@@ -484,7 +636,7 @@ DEF_FUNC builtin_issubclass, ISC_FRAME
     xor r8d, r8d               ; index
 .issubclass_tuple_loop:
     cmp r8, r13
-    jge .issubclass_false
+    jge .issubclass_tuple_false
     push rsi
     push r8
     ; Recurse over each tuple element so nested tuples and non-class elements
@@ -496,17 +648,29 @@ DEF_FUNC builtin_issubclass, ISC_FRAME
     mov [rsp + 8], rdi
     mov rdi, rsp
     mov esi, 2
-    call builtin_issubclass
-    ERR_NULL .issubclass_fail
+    call builtin_issubclass             ; err: checked via test rax, rax below
+    test rax, rax
+    jz .issubclass_tuple_fail
     add rsp, 16
     V_UNPACK rax, rdx
     lea rcx, [rel bool_true]
     cmp rax, rcx
     pop r8
     pop rsi
-    je .issubclass_true
+    je .issubclass_tuple_true
     inc r8
     jmp .issubclass_tuple_loop
+.issubclass_tuple_true:
+    dec qword [gs:ThreadState.c_recursion_depth]
+    jmp .issubclass_true
+.issubclass_tuple_false:
+    dec qword [gs:ThreadState.c_recursion_depth]
+    jmp .issubclass_false
+.issubclass_tuple_fail:
+    dec qword [gs:ThreadState.c_recursion_depth]
+    jmp .issubclass_fail
+.issubclass_rec_err:
+    FAIL exc_RecursionError_type, "maximum recursion depth exceeded in __subclasscheck__", .issubclass_fail
 
 .issubclass_false:
     lea rax, [rel bool_false]
@@ -558,3 +722,157 @@ END_FUNC builtin_issubclass
 
 section .rodata
 isi_class_attr:  db "__class__", 0
+isi_bases_attr:  db "__bases__", 0
+
+section .text
+
+;; ============================================================================
+;; swallow_attr_error() -> void
+;; Clears pending AttributeError (or subclass), matching CPython's
+;; _PyObject_LookupAttr / abstract_get_bases masking semantics.
+;; Preserves rax = 0.
+;; ============================================================================
+DEF_FUNC_LOCAL swallow_attr_error, 0
+    mov rax, [gs:ThreadState.current_exception]
+    test rax, rax
+    jz .done
+    mov rdi, [rax + PyObject.ob_type]
+    extern exc_AttributeError_type
+    lea rsi, [rel exc_AttributeError_type]
+    call type_is_subtype
+    test eax, eax
+    jz .done
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    mov qword [gs:ThreadState.attr_error_pending], 0
+    call obj_decref
+.done:
+    xor eax, eax
+    leave
+    ret
+END_FUNC swallow_attr_error
+
+;; ============================================================================
+;; abstract_get_bases(rdi = obj Value) -> rax = owned tuple of __bases__, or 0
+;; Fails: 0? (0 with no pending exc means absent or not a tuple)
+;; ============================================================================
+AGB_OBJ   equ 8
+AGB_FRAME equ 16                        ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL abstract_get_bases, AGB_FRAME
+    mov [rbp - AGB_OBJ], rdi
+    V_TEST_PTR rdi, rax
+    ja .none
+    test rdi, rdi
+    jz .none
+    lea rdi, [rel isi_bases_attr]
+    call dunder_name_obj
+    mov rsi, rax
+    mov rdi, [rbp - AGB_OBJ]
+    call obj_getattr_opt                ; err: AttributeError masked; others via ERR_PENDING
+    test rax, rax
+    jnz .have_val
+    call swallow_attr_error
+    jmp .none
+.have_val:
+    V_TEST_PTR rax, rcx
+    ja .drop_val
+    lea rcx, [rel tuple_type]
+    cmp [rax + PyObject.ob_type], rcx
+    je .ok
+    mov rdi, rax
+    call obj_decref
+.none:
+    xor eax, eax
+    leave
+    ret
+.drop_val:
+    DECREF_V rax, rcx
+    xor eax, eax
+    leave
+    ret
+.ok:
+    leave
+    ret
+END_FUNC abstract_get_bases
+
+;; ============================================================================
+;; abstract_issubclass(rdi = derived Value, rsi = cls Value) -> rax = 1, 0, or -1
+;; Recursive duck-typed __bases__ walk with C recursion guard.
+;; Fails: -1
+;; ============================================================================
+AIS_DER   equ 8
+AIS_CLS   equ 16
+AIS_BASES equ 24
+AIS_IDX   equ 32
+AIS_FRAME equ 32                        ; + 0 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL abstract_issubclass, AIS_FRAME
+    mov [rbp - AIS_DER], rdi
+    mov [rbp - AIS_CLS], rsi
+
+    mov rax, [gs:ThreadState.c_recursion_depth]
+    cmp rax, 1500
+    jge .rec_err
+    inc qword [gs:ThreadState.c_recursion_depth]
+
+    ; Fast identity check + richcompare equality (derived == cls)
+    cmp rdi, rsi
+    je .ret_true
+    mov edx, PY_EQ
+    call obj_richcompare_bool           ; err: checked via test eax, eax / js
+    test eax, eax
+    js .ret_err
+    jnz .ret_true
+
+    ; Walk derived.__bases__
+    mov rdi, [rbp - AIS_DER]
+    call abstract_get_bases
+    ERR_PENDING .ret_err
+    test rax, rax
+    jz .ret_false
+    mov [rbp - AIS_BASES], rax
+    mov qword [rbp - AIS_IDX], 0
+.loop:
+    mov rax, [rbp - AIS_BASES]
+    mov rcx, [rbp - AIS_IDX]
+    cmp rcx, [rax + PyTupleObject.ob_size]
+    jge .loop_false
+    mov r8, [rax + PyTupleObject.ob_item]
+    mov rdi, [r8 + rcx*8]
+    mov rsi, [rbp - AIS_CLS]
+    call abstract_issubclass
+    ERR_M1 .loop_err
+    test eax, eax
+    jnz .loop_true
+    inc qword [rbp - AIS_IDX]
+    jmp .loop
+.loop_true:
+    mov rdi, [rbp - AIS_BASES]
+    call obj_decref
+.ret_true:
+    dec qword [gs:ThreadState.c_recursion_depth]
+    mov eax, 1
+    leave
+    ret
+.loop_false:
+    mov rdi, [rbp - AIS_BASES]
+    call obj_decref
+.ret_false:
+    dec qword [gs:ThreadState.c_recursion_depth]
+    xor eax, eax
+    leave
+    ret
+.loop_err:
+    mov rdi, [rbp - AIS_BASES]
+    call obj_decref
+.ret_err:
+    dec qword [gs:ThreadState.c_recursion_depth]
+    mov rax, -1
+    leave
+    ret
+.rec_err:
+    FAIL exc_RecursionError_type, "maximum recursion depth exceeded in __subclasscheck__", .rec_fail
+.rec_fail:
+    mov rax, -1
+    leave
+    ret
+END_FUNC abstract_issubclass

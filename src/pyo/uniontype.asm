@@ -12,6 +12,7 @@ extern generic_alias_new
 extern generic_alias_type
 extern obj_decref
 extern obj_incref
+extern set_exception
 extern str_new_heap
 extern union_type
 section .text
@@ -203,16 +204,47 @@ END_FUNC union_type_or
 DEF_FUNC union_getattr, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
+    push rsi
+    sub rsp, 8
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "__args__"
     call ap_strcmp
     test eax, eax
-    jnz .ug_missing
+    jz .ug_args
 
+    mov rax, [rsp + 8]
+    lea rdi, [rax + PyStrObject.data]
+    CSTRING rsi, "__parameters__"
+    call ap_strcmp
+    test eax, eax
+    jz .ug_params
+
+    ; Everything else falls through to NULL so obj_getattr_raw / op_load_attr
+    ; walks union_type's MRO (tp_dict methods + object_type) and binds cleanly.
+    add rsp, 8
+    pop rsi
+    jmp .ug_missing
+
+.ug_args:
+    add rsp, 8
+    pop rsi
     mov rax, [rbx + PyGenericAliasObject.ga_args]
     mov rdi, rax
     call obj_incref
     mov rax, [rbx + PyGenericAliasObject.ga_args]
+    mov edx, TAG_PTR
+    pop rbx
+    leave
+    ret
+
+.ug_params:
+    add rsp, 8
+    pop rsi
+    mov rdi, rbx
+    extern generic_alias_parameters
+    call generic_alias_parameters
+    test rax, rax
+    jz .ug_missing
     mov edx, TAG_PTR
     pop rbx
     leave
@@ -329,12 +361,9 @@ END_FUNC union_repr
 ;; union_hash(rdi = PyGenericAliasObject*) -> rax = hash
 ;; union_richcompare(rdi = left, rsi = right, edx = op) -> Value
 ;;
-;; CPython hashes a union as `hash(frozenset(args))` and compares them as
-;; frozensets.  frozenset_type.tp_hash is 0 here, so instead the args are
-;; combined with XOR, which induces exactly the same equivalence: order does
-;; not matter and a repeat is absorbed, so `int | str` and `str | int` hash
-;; alike.  The values differ from CPython's; nothing observes them, and the
-;; language only requires that equal objects hash equal.
+;; Matches CPython's `hash(frozenset(args))` bit-for-bit using the exact same
+;; fold as frozenset_hash (ga_args is already deduplicated), so
+;; `hash(int | str) == hash(typing.Union[int, str]) == hash(frozenset((int, str)))`.
 ;; ============================================================================
 UH_FRAME equ 16             ; + 2 pushes = 32
 DEF_FUNC union_hash, UH_FRAME
@@ -356,24 +385,37 @@ DEF_FUNC union_hash, UH_FRAME
     extern obj_hash
     call obj_hash
     ERR_M1 .uh_raised
+    ; Same per-element scramble as frozenset_hash:
+    ; acc ^= ((h ^ 89869747) ^ (h << 16)) * 3644798167
+    mov rsi, rax
+    mov edi, 89869747
+    xor rsi, rdi
+    mov rdi, rax
+    shl rdi, 16
+    xor rsi, rdi
+    mov rdi, 3644798167
+    imul rsi, rdi
     pop rcx
     pop rdx
-    xor rdx, rax
+    xor rdx, rsi
     push rdx
     inc rcx
     cmp rcx, r12
     jb .uh_loop
     pop rax
 .uh_done:
-    ; A light avalanche, so that two unions differing only in one member do
-    ; not collide merely because XOR preserves low bits.
-    mov rdx, rax
-    shr rdx, 32
-    imul rdx, rdx, 1000003
-    xor rax, rdx
+    mov rcx, r12
+    inc rcx
+    mov edi, 1927868237
+    imul rcx, rdi
+    xor rax, rcx
+    mov edi, 69069
+    imul rax, rdi
+    mov edi, 907133923
+    add rax, rdi
     cmp rax, -1
     jne .uh_ret
-    mov rax, -2
+    mov eax, 590923713
 .uh_ret:
     pop r12
     pop rbx
@@ -384,11 +426,9 @@ DEF_FUNC union_hash, UH_FRAME
     mov rax, -1
     jmp .uh_ret
 .uh_empty:
+    xor r12d, r12d
     xor eax, eax
-    pop r12
-    pop rbx
-    leave
-    ret
+    jmp .uh_done
 END_FUNC union_hash
 
 ;; ============================================================================
@@ -536,3 +576,165 @@ DEF_FUNC_LOCAL union_args_subset, UAS_FRAME
     leave
     ret
 END_FUNC union_args_subset
+
+;; ============================================================================
+;; union_subscript(rdi = UnionType, rsi = key Value) -> Value or 0
+;; Substitutes type parameters in a union (e.g. `(list[T] | int)[str]`) and
+;; re-unions the resulting members via `|` (flattening & deduplicating).
+;; Fails: 0
+;; ============================================================================
+USUB_SELF  equ 8
+USUB_KEY   equ 16
+USUB_GA    equ 24
+USUB_SUB   equ 32
+USUB_ACC   equ 40
+USUB_IDX   equ 48
+USUB_FRAME equ 48                       ; + 0 pushes = 48, 16-aligned
+global union_subscript
+DEF_FUNC union_subscript, USUB_FRAME
+    mov [rbp - USUB_SELF], rdi
+    mov [rbp - USUB_KEY], rsi
+
+    ; Build temporary GenericAlias(union_type, self.ga_args) and run
+    ; generic_alias_subscript on it.
+    lea rdi, [rel union_type]
+    mov rcx, [rbp - USUB_SELF]
+    mov rsi, [rcx + PyGenericAliasObject.ga_args]
+    call generic_alias_new
+    test rax, rax
+    jz .fail
+    mov [rbp - USUB_GA], rax
+
+    mov rdi, rax
+    mov rsi, [rbp - USUB_KEY]
+    extern generic_alias_subscript
+    call generic_alias_subscript
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - USUB_GA]
+    call obj_decref
+    add rsp, 8
+    pop rax
+    test rax, rax
+    jz .fail
+    mov [rbp - USUB_SUB], rax
+
+    ; Fold `|` over the substituted args tuple
+    mov r8, [rax + PyGenericAliasObject.ga_args]
+    mov rcx, [r8 + PyTupleObject.ob_size]
+    test rcx, rcx
+    jz .fail_sub
+    mov r9, [r8 + PyTupleObject.ob_item]
+    mov rax, [r9]
+    INCREF_V rax, rdx
+    mov [rbp - USUB_ACC], rax
+    mov qword [rbp - USUB_IDX], 1
+.fold:
+    mov rdx, [rbp - USUB_SUB]
+    mov r8, [rdx + PyGenericAliasObject.ga_args]
+    mov rcx, [rbp - USUB_IDX]
+    cmp rcx, [r8 + PyTupleObject.ob_size]
+    jge .done
+    mov r9, [r8 + PyTupleObject.ob_item]
+    mov rdi, [rbp - USUB_ACC]
+    mov rsi, [r9 + rcx*8]
+    extern obj_binary_op
+    mov edx, NB_OR
+    call obj_binary_op                  ; err: checked via test rax, rax
+    push rax
+    sub rsp, 8
+    mov rax, [rbp - USUB_ACC]
+    DECREF_V rax, rcx
+    add rsp, 8
+    pop rax
+    test rax, rax
+    jz .fail_sub
+    mov [rbp - USUB_ACC], rax
+    inc qword [rbp - USUB_IDX]
+    jmp .fold
+.done:
+    mov rdi, [rbp - USUB_SUB]
+    call obj_decref
+    mov rax, [rbp - USUB_ACC]
+    leave
+    ret
+.fail_sub:
+    mov rdi, [rbp - USUB_SUB]
+    call obj_decref
+.fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC union_subscript
+
+;; union_dunder_getitem(rdi = args, rsi = nargs) -> Value or 0
+global union_dunder_getitem
+DEF_FUNC union_dunder_getitem
+    NO_KEYWORDS_RET "__getitem__() takes no keyword arguments", .fail
+    cmp rsi, 2
+    jne .bad
+    mov rsi, [rdi + 8]
+    mov rdi, [rdi]
+    call union_subscript                ; err: returned directly
+    leave
+    ret
+.bad:
+    extern exc_TypeError_type
+    FAIL exc_TypeError_type, "__getitem__() takes exactly one argument", .fail
+.fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC union_dunder_getitem
+
+;; union_dunder_instancecheck(rdi = args, rsi = nargs) -> bool Value or 0
+global union_dunder_instancecheck
+DEF_FUNC union_dunder_instancecheck
+    NO_KEYWORDS_RET "__instancecheck__() takes no keyword arguments", .fail
+    cmp rsi, 2
+    jne .bad
+    sub rsp, 16
+    mov rax, [rdi + 8]                  ; obj
+    mov rcx, [rdi]                      ; self (union)
+    mov [rsp], rax
+    mov [rsp + 8], rcx
+    mov rdi, rsp
+    mov esi, 2
+    extern builtin_isinstance
+    call builtin_isinstance             ; err: returned directly
+    add rsp, 16
+    leave
+    ret
+.bad:
+    FAIL exc_TypeError_type, "__instancecheck__() takes exactly one argument", .fail
+.fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC union_dunder_instancecheck
+
+;; union_dunder_subclasscheck(rdi = args, rsi = nargs) -> bool Value or 0
+global union_dunder_subclasscheck
+DEF_FUNC union_dunder_subclasscheck
+    NO_KEYWORDS_RET "__subclasscheck__() takes no keyword arguments", .fail
+    cmp rsi, 2
+    jne .bad
+    sub rsp, 16
+    mov rax, [rdi + 8]                  ; cls
+    mov rcx, [rdi]                      ; self (union)
+    mov [rsp], rax
+    mov [rsp + 8], rcx
+    mov rdi, rsp
+    mov esi, 2
+    extern builtin_issubclass
+    call builtin_issubclass             ; err: returned directly
+    add rsp, 16
+    leave
+    ret
+.bad:
+    FAIL exc_TypeError_type, "__subclasscheck__() takes exactly one argument", .fail
+.fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC union_dunder_subclasscheck

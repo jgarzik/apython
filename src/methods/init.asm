@@ -1076,8 +1076,26 @@ DEF_FUNC methods_init
     extern generic_alias_dunder_or, generic_alias_dunder_ror
     ADD_FN ga_n_or, generic_alias_dunder_or
     ADD_FN ga_n_ror, generic_alias_dunder_ror
+    extern generic_alias_dunder_reduce, generic_alias_dunder_getitem, generic_alias_dunder_dir
+    ADD_FN ga_n_reduce, generic_alias_dunder_reduce
+    ADD_FN ga_n_getitem, generic_alias_dunder_getitem
+    ADD_FN ga_n_dir, generic_alias_dunder_dir
     extern generic_alias_type
     lea rax, [rel generic_alias_type]
+    mov [rax + PyTypeObject.tp_dict], rbx
+    mov rdi, rax
+    call type_stamp_methods
+
+    call dict_new
+    mov rbx, rax
+    ADD_FN ga_n_or, generic_alias_dunder_or
+    ADD_FN ga_n_ror, generic_alias_dunder_ror
+    extern union_dunder_getitem, union_dunder_instancecheck, union_dunder_subclasscheck
+    ADD_FN ga_n_getitem, union_dunder_getitem
+    ADD_FN ga_n_instancecheck, union_dunder_instancecheck
+    ADD_FN ga_n_subclasscheck, union_dunder_subclasscheck
+    extern union_type
+    lea rax, [rel union_type]
     mov [rax + PyTypeObject.tp_dict], rbx
     mov rdi, rax
     call type_stamp_methods
@@ -1100,6 +1118,8 @@ DEF_FUNC methods_init
     mov rdi, rbx
     lea rsi, [rel mappingproxy_dunder_new]
     call add_new_staticmethod
+    mov rdi, rbx
+    call add_class_getitem
     extern mappingproxy_type
     lea rax, [rel mappingproxy_type]
     mov [rax + PyTypeObject.tp_dict], rbx
@@ -1300,6 +1320,8 @@ DEF_FUNC methods_init
     GEN_GETSET gs_ag_running,    gen_get_running
     GEN_GETSET gs_ag_await,      gen_get_yieldfrom
     GEN_GETSET gs_ag_suspended,  gen_get_suspended
+    mov rdi, rbx
+    call add_class_getitem
 
     extern async_gen_type
     lea rax, [rel async_gen_type]
@@ -2917,6 +2939,11 @@ frozenset_operator_fns:
     dq frozenset_dunder_ror
 
 section .rodata
-ga_n_mro_entries: db "__mro_entries__", 0
+ga_n_mro_entries:   db "__mro_entries__", 0
+ga_n_reduce:        db "__reduce__", 0
+ga_n_getitem:       db "__getitem__", 0
+ga_n_dir:           db "__dir__", 0
+ga_n_instancecheck: db "__instancecheck__", 0
+ga_n_subclasscheck: db "__subclasscheck__", 0
 ga_n_or:          db "__or__", 0
 ga_n_ror:         db "__ror__", 0

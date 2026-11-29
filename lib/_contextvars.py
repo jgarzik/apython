@@ -20,6 +20,9 @@ class _Missing:
 _NO_DEFAULT = _Missing()
 
 
+_GenericAlias = type(list[int])
+
+
 class Token:
     """What `ContextVar.set` hands back, so the change can be undone."""
 
@@ -43,6 +46,8 @@ class Token:
     def __repr__(self):
         used = " used" if self._used else ""
         return "<Token%s var=%r at 0x%x>" % (used, self._var, id(self))
+
+    __class_getitem__ = classmethod(_GenericAlias)
 
 
 class ContextVar:
@@ -98,8 +103,7 @@ class ContextVar:
             d = " default=%r" % (self._default,)
         return "<ContextVar name=%r%s at 0x%x>" % (self._name, d, id(self))
 
-    def __class_getitem__(cls, item):
-        return cls
+    __class_getitem__ = classmethod(_GenericAlias)
 
 
 class Context:

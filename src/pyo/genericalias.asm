@@ -42,6 +42,10 @@ extern str_from_cstr
 extern str_new_heap
 extern str_type
 extern tuple_new
+extern type_is_subtype
+extern list_new
+extern list_append
+extern list_type
 extern obj_call_n
 extern rbt_append_cstr
 extern mapping_getitem_opt
@@ -92,26 +96,46 @@ DEF_FUNC generic_alias_new_for
     mov r13, rdi                ; cls
     mov rbx, rsi                ; origin
     mov r12, rdx                ; args
-    ; builtin_sub_alloc is the allocation half every builtin constructor that
-    ; honours its class uses: it reads tp_basicsize, routes a heaptype through
-    ; gc_alloc (a heaptype ALWAYS carries TYPE_FLAG_HAVE_GC, and a plain
-    ; ap_malloc hands the collector a pointer sixteen bytes short of what it
-    ; gave out) and a static type through ap_malloc, and zeroes the tail so a
-    ; subclass's __dict__ and slots start empty.
+    ; Normalize non-tuple args to a 1-element tuple so GenericAlias(list, int)
+    ; and GenericAlias(list, (int,)) share identical ga_args, hash, and eq.
+    xor r14d, r14d              ; r14 = 1 if we allocated a wrapper tuple
+    test r12, r12
+    jz .gan_args_ready
+    V_TEST_PTR r12, rax
+    ja .gan_wrap_arg
+    lea rcx, [rel tuple_type]
+    cmp [r12 + PyObject.ob_type], rcx
+    je .gan_args_ready
+.gan_wrap_arg:
+    mov edi, 1
+    call tuple_new
+    test rax, rax
+    jz .gan_oom
+    mov rcx, [rax + PyTupleObject.ob_item]
+    mov [rcx], r12
+    INCREF_V r12, rdx
+    mov r12, rax                ; owned 1-tuple
+    mov r14d, 1
+.gan_args_ready:
     mov rdi, r13
     call builtin_sub_alloc
     test rax, rax
-    jz .gan_oom
+    jz .gan_oom_drop
     mov [rax + PyGenericAliasObject.ga_origin], rbx
     mov [rax + PyGenericAliasObject.ga_args], r12
     mov qword [rax + PyGenericAliasObject.ga_starred], 0
     push rax
+    test rbx, rbx
+    jz .gan_no_orig_inc
     mov rdi, rbx
     call obj_incref
-    ; ga_args is a VALUE, not a pointer: `list[0]` puts an int immediate here
-    ; and obj_incref on one writes through the number.
+.gan_no_orig_inc:
+    ; Transfer ownership if we allocated the wrapper tuple; else INCREF
+    test r14d, r14d
+    jnz .gan_args_owned
     mov rax, r12
     INCREF_V rax, rcx
+.gan_args_owned:
     ; A heaptype subclass is named by its instances and must be held.
     lea rcx, [rel generic_alias_type]
     cmp r13, rcx
@@ -126,6 +150,11 @@ DEF_FUNC generic_alias_new_for
     pop rbx
     leave
     ret
+.gan_oom_drop:
+    test r14d, r14d
+    jz .gan_oom
+    mov rdi, r12
+    call obj_decref
 .gan_oom:
     xor eax, eax
     pop r14
@@ -178,56 +207,273 @@ END_FUNC generic_alias_dealloc
 ;; the crash; importlib.resources is one line of it.
 ;; ============================================================================
 ;; ============================================================================
-;; generic_alias_iter(rdi = the alias) -> rax = an iterator over one item, the
-;;   same alias with its star set
+;; generic_alias_iter(rdi = the alias) -> rax = _generic_alias_iterator
 ;;
-;; PEP 646 compiles `*tuple[int, str]` in an annotation as the expression
-;; followed by UNPACK_SEQUENCE 1, so the value that reaches __annotations__ is
-;; whatever iterating the alias yields once.  CPython's is the alias again
-;; with __unpacked__ True; without a tp_iter at all the unpack said
-;; "'types.GenericAlias' object is not iterable".
-;;
-;; A one-item tuple and its own iterator, rather than a new iterator type:
-;; there is exactly one item and it is built here.
+;; PEP 646 compiles `*tuple[int, str]` by iterating the alias once to produce
+;; a copy with __unpacked__ = True. Using a dedicated iterator type also lets
+;; `ga_iter.__reduce__()` return `(iter, (unstarred,))`, which makes pickling
+;; and copying starred aliases (`*tuple[int, ...]`) non-recursive, matching
+;; CPython's `_Py_GenericAliasIterType`.
 ;; ============================================================================
-GAI_TUP   equ 8
-GAI_FRAME equ 16            ; + 0 pushes = 16-aligned
-DEF_FUNC generic_alias_iter, GAI_FRAME
-    mov rsi, [rdi + PyGenericAliasObject.ga_args]
-    mov rdi, [rdi + PyGenericAliasObject.ga_origin]
-    call generic_alias_new
+GAITER_OBJ  equ PyObject_size           ; offset 24: PyGenericAliasObject* (or 0 if exhausted)
+GAITER_SIZE equ PyObject_size + 8       ; 32 bytes
+
+DEF_FUNC generic_alias_iter, 16         ; + 0 pushes = 16, 16-aligned
+    push rbx
+    sub rsp, 8
+    mov rbx, rdi
+    mov edi, GAITER_SIZE
+    lea rsi, [rel ga_iter_type]
+    extern gc_alloc
+    call gc_alloc
     test rax, rax
     jz .gai_fail
-    mov qword [rax + PyGenericAliasObject.ga_starred], 1
-    mov [rbp - GAI_TUP], rax
-    mov edi, 1
-    extern tuple_new
-    call tuple_new
-    test rax, rax
-    jz .gai_fail
-    mov rcx, [rax + PyTupleObject.ob_item]
-    mov rdx, [rbp - GAI_TUP]
-    mov [rcx], rdx              ; the tuple takes the reference
-    mov [rbp - GAI_TUP], rax
+    mov [rax + GAITER_OBJ], rbx
+    INCREF rbx
+    mov rbx, rax
     mov rdi, rax
-    mov esi, TAG_PTR
-    extern get_iterator
-    call get_iterator
-    ERR_NULL .gai_fail_tuple
-    push rax
-    mov rdi, [rbp - GAI_TUP]
-    call obj_decref             ; the iterator holds it now
-    pop rax
+    extern gc_track
+    call gc_track
+    mov rax, rbx
+    add rsp, 8
+    pop rbx
     leave
     ret
-.gai_fail_tuple:
-    mov rdi, [rbp - GAI_TUP]
-    call obj_decref
 .gai_fail:
+    add rsp, 8
+    pop rbx
     xor eax, eax
     leave
     ret
 END_FUNC generic_alias_iter
+
+;; ============================================================================
+;; ga_iter_dealloc(rdi = ga_iter) -> void
+;; ============================================================================
+DEF_FUNC_LOCAL ga_iter_dealloc, 8
+    push rbx
+    mov rbx, rdi
+    extern gc_untrack
+    call gc_untrack
+    mov rdi, [rbx + GAITER_OBJ]
+    test rdi, rdi
+    jz .done
+    mov qword [rbx + GAITER_OBJ], 0
+    call obj_decref
+.done:
+    mov rdi, rbx
+    extern gc_dealloc
+    call gc_dealloc
+    pop rbx
+    leave
+    ret
+END_FUNC ga_iter_dealloc
+
+;; ============================================================================
+;; ga_iter_traverse(rdi = ga_iter, rsi = visit, rdx = arg) -> int
+;; ============================================================================
+DEF_FUNC_LOCAL ga_iter_traverse
+    mov rax, [rdi + GAITER_OBJ]
+    test rax, rax
+    jz .done
+    mov rdi, rax
+    mov rcx, rsi
+    mov rsi, rdx
+    call rcx
+    leave
+    ret
+.done:
+    xor eax, eax
+    leave
+    ret
+END_FUNC ga_iter_traverse
+
+;; ============================================================================
+;; ga_iter_clear(rdi = ga_iter) -> int
+;; ============================================================================
+DEF_FUNC_LOCAL ga_iter_clear
+    mov rax, [rdi + GAITER_OBJ]
+    test rax, rax
+    jz .done
+    mov qword [rdi + GAITER_OBJ], 0
+    mov rdi, rax
+    call obj_decref
+.done:
+    xor eax, eax
+    leave
+    ret
+END_FUNC ga_iter_clear
+
+;; ============================================================================
+;; ga_iter_tp_iter(rdi = ga_iter) -> self (owned)
+;; ============================================================================
+DEF_FUNC_LOCAL ga_iter_tp_iter
+    INCREF rdi
+    mov rax, rdi
+    leave
+    ret
+END_FUNC ga_iter_tp_iter
+
+;; ============================================================================
+;; ga_iter_iternext(rdi = ga_iter) -> starred GenericAlias Value or 0
+;; ============================================================================
+DEF_FUNC_LOCAL ga_iter_iternext, 8
+    push rbx
+    mov rbx, rdi
+    mov rax, [rbx + GAITER_OBJ]
+    test rax, rax
+    jz .exhausted
+    mov qword [rbx + GAITER_OBJ], 0
+    push rax
+    sub rsp, 8
+    mov rdi, [rax + PyObject.ob_type]
+    mov rsi, [rax + PyGenericAliasObject.ga_origin]
+    mov rdx, [rax + PyGenericAliasObject.ga_args]
+    call generic_alias_new_for
+    mov rbx, rax
+    add rsp, 8
+    pop rdi
+    call obj_decref
+    test rbx, rbx
+    jz .fail
+    mov qword [rbx + PyGenericAliasObject.ga_starred], 1
+    mov rax, rbx
+    mov edx, TAG_PTR
+    pop rbx
+    leave
+    V_PACK rax, rdx
+    ret
+.exhausted:
+    xor eax, eax
+    xor edx, edx
+    pop rbx
+    leave
+    ret
+.fail:
+    xor eax, eax
+    xor edx, edx
+    pop rbx
+    leave
+    ret
+END_FUNC ga_iter_iternext
+
+;; ============================================================================
+;; ga_iter_dunder_iter(rdi = args, rsi = nargs) -> self
+;; ============================================================================
+global ga_iter_dunder_iter
+DEF_FUNC ga_iter_dunder_iter
+    NO_KEYWORDS_RET "__iter__() takes no keyword arguments", .fail
+    mov rax, [rdi]
+    INCREF rax
+    leave
+    ret
+.fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC ga_iter_dunder_iter
+
+;; ============================================================================
+;; ga_iter_dunder_next(rdi = args, rsi = nargs) -> next Value or StopIteration
+;; ============================================================================
+global ga_iter_dunder_next
+DEF_FUNC ga_iter_dunder_next
+    NO_KEYWORDS_RET "__next__() takes no keyword arguments", .fail
+    mov rdi, [rdi]
+    call ga_iter_iternext               ; err: StopIteration raised on 0 when no exc pending
+    test rax, rax
+    jnz .ok
+    ERR_PENDING .fail
+    extern exc_StopIteration_type
+    FAIL exc_StopIteration_type, "", .fail
+.ok:
+    leave
+    ret
+.fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC ga_iter_dunder_next
+
+;; ============================================================================
+;; ga_iter_reduce(rdi = args, rsi = nargs) -> (iter, (unstarred_ga,)) or (iter, ((),))
+;; ============================================================================
+GAIR_SELF  equ 8
+GAIR_ITEM  equ 16
+GAIR_ARGS  equ 24
+GAIR_FRAME equ 32                       ; + 0 pushes = 32, 16-aligned
+global ga_iter_reduce
+DEF_FUNC ga_iter_reduce, GAIR_FRAME
+    NO_KEYWORDS_RET "__reduce__() takes no keyword arguments", .fail
+    mov rax, [rdi]
+    mov [rbp - GAIR_SELF], rax
+    mov rcx, [rax + GAITER_OBJ]
+    test rcx, rcx
+    jz .empty
+    ; If ga_starred is set, build an unstarred copy so pickling terminates.
+    cmp qword [rcx + PyGenericAliasObject.ga_starred], 0
+    je .use_direct
+    mov rdi, [rcx + PyObject.ob_type]
+    mov rsi, [rcx + PyGenericAliasObject.ga_origin]
+    mov rdx, [rcx + PyGenericAliasObject.ga_args]
+    call generic_alias_new_for
+    test rax, rax
+    jz .fail
+    mov [rbp - GAIR_ITEM], rax
+    jmp .pack
+.use_direct:
+    INCREF rcx
+    mov [rbp - GAIR_ITEM], rcx
+    jmp .pack
+.empty:
+    xor edi, edi
+    extern tuple_new
+    call tuple_new
+    test rax, rax
+    jz .fail
+    mov [rbp - GAIR_ITEM], rax
+.pack:
+    mov edi, 1
+    call tuple_new
+    test rax, rax
+    jz .fail_item
+    mov rcx, [rax + PyTupleObject.ob_item]
+    mov rdx, [rbp - GAIR_ITEM]
+    mov [rcx], rdx                      ; transfers ownership
+    mov [rbp - GAIR_ARGS], rax
+    extern ir_iter_builtin
+    call ir_iter_builtin
+    test rax, rax
+    jz .fail_args
+    push rax
+    sub rsp, 8
+    mov edi, 2
+    call tuple_new
+    mov rdx, rax
+    add rsp, 8
+    pop rcx
+    test rdx, rdx
+    jz .fail_args
+    INCREF rcx
+    mov r8, [rdx + PyTupleObject.ob_item]
+    mov [r8], rcx
+    mov r9, [rbp - GAIR_ARGS]
+    mov [r8 + 8], r9                    ; transfers ownership
+    mov rax, rdx
+    leave
+    ret
+.fail_args:
+    mov rdi, [rbp - GAIR_ARGS]
+    call obj_decref
+    jmp .fail
+.fail_item:
+    mov rdi, [rbp - GAIR_ITEM]
+    call obj_decref
+.fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC ga_iter_reduce
 
 ;; ============================================================================
 ;; generic_alias_construct(rdi = type, rsi = args, rdx = nargs) -> Value
@@ -433,16 +679,13 @@ DEF_FUNC generic_alias_repr, GAR_FRAME
     mov r13d, 1
 .gar_no_star:
 
-    mov rax, [rdi + PyGenericAliasObject.ga_origin]
-    test rax, rax
+    mov rdi, [rdi + PyGenericAliasObject.ga_origin]
+    test rdi, rdi
     jz .gar_open
-    mov rsi, [rax + PyObject.ob_type]
-    test rsi, rsi
-    jz .gar_open
-    test qword [rsi + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
-    jz .gar_open
-    mov rdi, rax
-    call .gar_qualified
+    mov rsi, rbx
+    mov rdx, r13
+    call ga_emit_name
+    mov r13, rax
 
 .gar_open:
     mov byte [rbx + r13], '['
@@ -461,6 +704,14 @@ DEF_FUNC generic_alias_repr, GAR_FRAME
     cmp rax, rcx
     jne .gar_one
     mov r14, [rdi + PyTupleObject.ob_size]
+    test r14, r14
+    jnz .gar_tuple_nonempty
+    ; Empty tuple args: list[()] prints as "list[()]"
+    mov byte [rbx + r13], '('
+    mov byte [rbx + r13 + 1], ')'
+    add r13, 2
+    jmp .gar_close
+.gar_tuple_nonempty:
     mov r15, [rdi + PyTupleObject.ob_item]
     xor r12d, r12d
 .gar_tuple_loop:
@@ -473,12 +724,18 @@ DEF_FUNC generic_alias_repr, GAR_FRAME
     add r13, 2
 .gar_no_comma:
     mov rdi, [r15 + r12*8]
-    call .gar_emit_one
+    mov rsi, rbx
+    mov rdx, r13
+    call ga_emit_name
+    mov r13, rax
     inc r12
     jmp .gar_tuple_loop
 
 .gar_one:
-    call .gar_emit_one
+    mov rsi, rbx
+    mov rdx, r13
+    call ga_emit_name
+    mov r13, rax
     jmp .gar_close
 
 ;; .gar_emit_one(rdi = a Value) -- append its display form to the buffer
@@ -785,7 +1042,57 @@ DEF_FUNC generic_alias_getattr, GAG_FRAME
     CSTRING rsi, "__unpacked__"
     call ap_strcmp
     test eax, eax
+    je .gag_unpacked
+
+    mov rdi, [rbp - GAG_NAME]
+    lea rdi, [rdi + PyStrObject.data]
+    CSTRING rsi, "__typing_unpacked_tuple_args__"
+    call ap_strcmp
+    test eax, eax
+    je .gag_unpacked_tuple_args
+
+    ; Matching CPython's ga_getattro: proxy to ga_origin FIRST unless the name
+    ; is in _ATTR_EXCEPTIONS (which includes __origin__, __args__, __parameters__,
+    ; __mro_entries__, __reduce__, __reduce_ex__, __copy__, __deepcopy__, __or__,
+    ; __ror__, __dir__, __class__, __bases__, __dict__, __weakref__, etc.).
+    ; If in _ATTR_EXCEPTIONS or absent on ga_origin, return NULL so
+    ; obj_getattr_raw / op_load_attr falls back to GenericAlias's own MRO.
+.gag_proxy_check:
+    mov rdi, [rbp - GAG_NAME]
+    lea rdi, [rdi + PyStrObject.data]
+    call ga_is_attr_exception
+    test eax, eax
     jnz .gag_missing
+    mov rdi, [rbx + PyGenericAliasObject.ga_origin]
+    test rdi, rdi
+    jz .gag_missing
+    mov rsi, [rbp - GAG_NAME]
+    call obj_getattr_opt
+    test rax, rax
+    jz .gag_missing
+    pop rbx
+    leave
+    ret
+
+.gag_unpacked_tuple_args:
+    cmp qword [rbx + PyGenericAliasObject.ga_starred], 0
+    je .gag_uta_none
+    mov rax, [rbx + PyGenericAliasObject.ga_origin]
+    lea rcx, [rel tuple_type]
+    cmp rax, rcx
+    jne .gag_uta_none
+    jmp .gag_args
+.gag_uta_none:
+    extern none_singleton
+    lea rax, [rel none_singleton]
+    INCREF rax
+    mov edx, TAG_PTR
+    pop rbx
+    leave
+    V_PACK rax, rdx
+    ret
+
+.gag_unpacked:
     cmp qword [rbx + PyGenericAliasObject.ga_starred], 0
     je .gag_not_unpacked
     lea rax, [rel bool_true]
@@ -892,7 +1199,7 @@ GAP_SELF  equ 8
 GAP_OUT   equ 16
 GAP_N     equ 24
 GAP_FRAME equ 32            ; + 2 pushes = 48, 16-aligned
-DEF_FUNC_LOCAL generic_alias_parameters, GAP_FRAME
+DEF_FUNC generic_alias_parameters, GAP_FRAME
     push rbx
     push r12
     mov [rbp - GAP_SELF], rdi
@@ -1018,9 +1325,10 @@ GAS_KEY    equ 16
 GAS_PARAMS equ 24           ; __parameters__, owned
 GAS_ITEMS  equ 32           ; the key as a tuple, owned
 GAS_ARGS   equ 40           ; self's arguments as a tuple, owned
-GAS_NEW    equ 48           ; the tuple being built, owned
+GAS_NEW    equ 48           ; the list being built, owned
 GAS_I      equ 56
-GAS_FRAME  equ 64           ; + 2 pushes = 80, 16-aligned
+GAS_UNPACK equ 64           ; whether current arg is an unpacked TypeVarTuple
+GAS_FRAME  equ 80           ; + 2 pushes = 96, 16-aligned
 
 DEF_FUNC generic_alias_subscript, GAS_FRAME
     push rbx
@@ -1040,14 +1348,69 @@ DEF_FUNC generic_alias_subscript, GAS_FRAME
     cmp qword [rax + PyTupleObject.ob_size], 0
     je .gas_no_params
 
-    ; The key as a tuple.  `a[int]` and `a[int, str]` differ only in whether
-    ; the subscript already arrived as one.
+    ; The key as a tuple, with any *tuple[...] / Unpack[Tuple[...]] spliced in
+    ; (matching CPython's _unpack_args).
     mov rbx, [rbp - GAS_KEY]
     call gas_as_tuple
     test rax, rax
     jz .gas_fail
     mov [rbp - GAS_ITEMS], rax
+    mov rdi, rax
+    call gas_unpack_args
+    test rax, rax
+    jz .gas_fail
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - GAS_ITEMS]
+    call obj_decref
+    add rsp, 8
+    pop rax
+    mov [rbp - GAS_ITEMS], rax
 
+    ; Let any variadic/ParamSpec parameter prepare/pack the argument tuple via
+    ; param.__typing_prepare_subst__(self, items).
+    mov qword [rbp - GAS_I], 0
+.gas_prep_loop:
+    mov rax, [rbp - GAS_PARAMS]
+    mov rcx, [rbp - GAS_I]
+    cmp rcx, [rax + PyTupleObject.ob_size]
+    jge .gas_prep_done
+    mov rax, [rax + PyTupleObject.ob_item]
+    mov rbx, [rax + rcx*8]
+    V_TEST_PTR rbx, rdx
+    ja .gas_prep_next
+    mov rdi, rbx
+    CSTRING rsi, "__typing_prepare_subst__"
+    call gap_has_attr
+    test eax, eax
+    jz .gas_prep_next
+    mov rdi, rbx
+    CSTRING rsi, "__typing_prepare_subst__"
+    mov rdx, [rbp - GAS_SELF]
+    mov rcx, [rbp - GAS_ITEMS]
+    call gas_call_2
+    test rax, rax
+    jz .gas_fail
+    ; Ensure prepared result is a tuple (normalize via gas_as_tuple)
+    push rax
+    sub rsp, 8
+    mov rbx, rax
+    call gas_as_tuple
+    mov r12, rax
+    add rsp, 8
+    pop rdi
+    DECREF_V rdi, rcx
+    test r12, r12
+    jz .gas_fail
+    mov rdi, [rbp - GAS_ITEMS]
+    call obj_decref
+    mov [rbp - GAS_ITEMS], r12
+.gas_prep_next:
+    inc qword [rbp - GAS_I]
+    jmp .gas_prep_loop
+
+.gas_prep_done:
+    mov rax, [rbp - GAS_ITEMS]
     mov rcx, [rbp - GAS_PARAMS]
     mov rcx, [rcx + PyTupleObject.ob_size]
     cmp [rax + PyTupleObject.ob_size], rcx
@@ -1063,7 +1426,8 @@ DEF_FUNC generic_alias_subscript, GAS_FRAME
     mov [rbp - GAS_ARGS], rax
 
     mov rdi, [rax + PyTupleObject.ob_size]
-    call tuple_new
+    extern list_new
+    call list_new
     test rax, rax
     jz .gas_fail
     mov [rbp - GAS_NEW], rax
@@ -1076,17 +1440,27 @@ DEF_FUNC generic_alias_subscript, GAS_FRAME
     jge .gas_built
     mov rax, [rax + PyTupleObject.ob_item]
     mov rbx, [rax + rcx*8]              ; the argument, a Value
+    mov qword [rbp - GAS_UNPACK], 0
 
-    ; Arm one: a TypeVar, recognised as typing recognises one.
+    ; Non-pointer Values are kept as-is.
     V_TEST_PTR rbx, rcx
     ja .gas_keep
+
+    ; Check _is_unpacked_typevartuple(arg) before substitution so a tuple
+    ; returned by Unpack[Ts][...] is spliced into GAS_NEW.
+    mov rdi, rbx
+    call gas_is_unpacked_tvt
+    ERR_M1 .gas_fail
+    mov [rbp - GAS_UNPACK], rax
+
+    ; Arm one: a TypeVar/ParamSpec/TypeVarTuple with __typing_subst__.
     mov rdi, rbx
     CSTRING rsi, "__typing_subst__"
     call gap_has_attr
     test eax, eax
     jnz .gas_typevar
 
-    ; Arm two: something still generic of its own -- a nested alias.
+    ; Arm two: something still generic of its own -- a nested alias / Unpack[Ts].
     mov rdi, rbx
     CSTRING rsi, "__parameters__"
     call gap_has_attr
@@ -1094,12 +1468,10 @@ DEF_FUNC generic_alias_subscript, GAS_FRAME
     jnz .gas_nested
 
 .gas_keep:
-    mov rax, [rbp - GAS_NEW]
-    mov rcx, [rbp - GAS_I]
-    mov rax, [rax + PyTupleObject.ob_item]
-    mov [rax + rcx*8], rbx
-    mov rax, rbx
-    INCREF_V rax, rcx
+    mov rdi, [rbp - GAS_NEW]
+    mov rsi, rbx
+    extern list_append
+    call list_append                    ; err: internal list cannot fail
     jmp .gas_next
 
 .gas_typevar:
@@ -1117,11 +1489,7 @@ DEF_FUNC generic_alias_subscript, GAS_FRAME
     call gas_call_1
     test rax, rax
     jz .gas_fail
-    mov rcx, [rbp - GAS_NEW]
-    mov rcx, [rcx + PyTupleObject.ob_item]
-    mov rdx, [rbp - GAS_I]
-    mov [rcx + rdx*8], rax              ; the call's reference goes in
-    jmp .gas_next
+    jmp .gas_store_res
 
 .gas_nested:
     mov rdi, rbx
@@ -1130,35 +1498,84 @@ DEF_FUNC generic_alias_subscript, GAS_FRAME
     call gas_subst_nested
     test rax, rax
     jz .gas_fail
-    mov rcx, [rbp - GAS_NEW]
-    mov rcx, [rcx + PyTupleObject.ob_item]
-    mov rdx, [rbp - GAS_I]
-    mov [rcx + rdx*8], rax
+.gas_store_res:
+    ; rax = owned Value. If GAS_UNPACK != 0 and rax is a tuple, splice its items.
+    cmp qword [rbp - GAS_UNPACK], 0
+    je .gas_append_one
+    V_TEST_PTR rax, rcx
+    ja .gas_append_one
+    lea rcx, [rel tuple_type]
+    cmp [rax + PyObject.ob_type], rcx
+    jne .gas_append_one
+    mov r12, rax                        ; owned tuple to splice
+    xor ebx, ebx
+.gas_splice_loop:
+    cmp rbx, [r12 + PyTupleObject.ob_size]
+    jge .gas_splice_done
+    mov rcx, [r12 + PyTupleObject.ob_item]
+    mov rsi, [rcx + rbx*8]
+    mov rdi, [rbp - GAS_NEW]
+    call list_append                    ; err: internal list cannot fail
+    inc rbx
+    jmp .gas_splice_loop
+.gas_splice_done:
+    mov rdi, r12
+    call obj_decref
     jmp .gas_next
+
+.gas_append_one:
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - GAS_NEW]
+    mov rsi, rax
+    call list_append                    ; err: internal list cannot fail
+    add rsp, 8
+    pop rdi
+    DECREF_V rdi, rcx
 
 .gas_next:
     inc qword [rbp - GAS_I]
     jmp .gas_loop
 
 .gas_built:
-    ; ga_args holds the bare object when the subscript was one thing, and a
-    ; tuple otherwise -- `list[int]` stores int, `tuple[int, str]` stores the
-    ; pair.  Handing back a one-tuple here instead would make
-    ; `list[T][int] == list[int]` False, since richcompare compares the field
-    ; rather than what __args__ wraps it into.
-    mov rsi, [rbp - GAS_NEW]
-    cmp qword [rsi + PyTupleObject.ob_size], 1
-    jne .gas_emit
-    mov rax, [rsi + PyTupleObject.ob_item]
-    mov rsi, [rax]
-.gas_emit:
-    mov rdi, [rbp - GAS_SELF]
-    mov rdi, [rdi + PyGenericAliasObject.ga_origin]
-    call generic_alias_new
+    ; Convert GAS_NEW list to a tuple, then splice any *tuple[...] produced
+    ; inside nested substitutions, and instantiate Py_TYPE(self)(origin, args).
+    mov rdi, [rbp - GAS_NEW]
+    call gas_list_to_tuple
     test rax, rax
     jz .gas_fail
+    mov r12, rax
+    mov rdi, r12
+    call gas_unpack_args
     push rax
+    sub rsp, 8
+    mov rdi, r12
+    call obj_decref
+    add rsp, 8
+    pop r12
+    test r12, r12
+    jz .gas_fail
+
+    mov rcx, [rbp - GAS_SELF]
+    mov rdi, [rcx + PyObject.ob_type]
+    mov rsi, [rcx + PyGenericAliasObject.ga_origin]
+    mov rdx, r12
+    call generic_alias_new_for
+    push rax
+    sub rsp, 8
+    mov rdi, r12
+    call obj_decref
+    add rsp, 8
+    pop rax
+    test rax, rax
+    jz .gas_fail
+    mov rcx, [rbp - GAS_SELF]
+    mov rdx, [rcx + PyGenericAliasObject.ga_starred]
+    mov [rax + PyGenericAliasObject.ga_starred], rdx
+    push rax
+    sub rsp, 8
     call gas_release
+    add rsp, 8
     pop rax
     mov edx, TAG_PTR
     pop r12
@@ -1390,18 +1807,265 @@ DEF_FUNC_LOCAL gas_call_1, GC1_FRAME
 END_FUNC gas_call_1
 
 ;; ============================================================================
+;; gas_call_2(rdi = obj, rsi = method name cstr, rdx = arg0, rcx = arg1)
+;;   -> rax = result Value, or 0 with exception pending
+;; ============================================================================
+GC2_ARG0  equ 8
+GC2_ARG1  equ 16
+GC2_FN    equ 24
+GC2_OBJ   equ 32
+GC2_TMP   equ 40
+GC2_FRAME equ 48                        ; + 0 pushes = 48, 16-aligned
+DEF_FUNC_LOCAL gas_call_2, GC2_FRAME
+    mov [rbp - GC2_OBJ], rdi
+    mov [rbp - GC2_ARG0], rdx
+    mov [rbp - GC2_ARG1], rcx
+    mov rdi, rsi
+    call str_from_cstr_heap
+    mov [rbp - GC2_FN], rax
+    test rax, rax
+    jz .gc2_fail
+    mov rdi, [rbp - GC2_OBJ]
+    mov rsi, rax
+    call obj_getattr_opt
+    mov [rbp - GC2_TMP], rax
+    mov rdi, [rbp - GC2_FN]
+    call obj_decref
+    mov rdi, [rbp - GC2_TMP]
+    test rdi, rdi
+    jz .gc2_fail
+    mov [rbp - GC2_FN], rdi
+    sub rsp, 16
+    mov rax, [rbp - GC2_ARG0]
+    mov [rsp], rax
+    mov rax, [rbp - GC2_ARG1]
+    mov [rsp + 8], rax
+    mov rsi, rsp
+    mov edx, 2
+    call obj_call_n                     ; err: 0 propagated to caller
+    add rsp, 16
+    mov [rbp - GC2_TMP], rax
+    mov rdi, [rbp - GC2_FN]
+    DECREF_V rdi, rcx
+    mov rax, [rbp - GC2_TMP]
+    leave
+    ret
+.gc2_fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC gas_call_2
+
+;; ============================================================================
+;; gas_list_to_tuple(rdi = PyListObject*) -> rax = owned PyTupleObject*, or 0
+;; ============================================================================
+DEF_FUNC_LOCAL gas_list_to_tuple, 8
+    push rbx
+    mov rbx, rdi
+    mov rdi, [rbx + PyListObject.ob_size]
+    call tuple_new
+    test rax, rax
+    jz .fail
+    mov rcx, [rbx + PyListObject.ob_size]
+    mov rsi, [rbx + PyListObject.ob_item]
+    mov rdi, [rax + PyTupleObject.ob_item]
+    xor r8d, r8d
+.loop:
+    cmp r8, rcx
+    jge .done
+    mov rdx, [rsi + r8*8]
+    mov [rdi + r8*8], rdx
+    INCREF_V rdx, r9
+    inc r8
+    jmp .loop
+.done:
+    pop rbx
+    leave
+    ret
+.fail:
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+END_FUNC gas_list_to_tuple
+
+;; ============================================================================
+;; gas_is_unpacked_tvt(rdi = obj ptr) -> rax = 1, 0, or -1 on error
+;; Checks getattr(obj, "__typing_is_unpacked_typevartuple__", False).
+;; Fails: -1
+;; ============================================================================
+DEF_FUNC_LOCAL gas_is_unpacked_tvt, 8
+    push rbx
+    mov rbx, rdi
+    ; Builtin/user types never carry __typing_is_unpacked_typevartuple__
+    mov rax, [rbx + PyObject.ob_type]
+    lea rcx, [rel type_type]
+    cmp rax, rcx
+    je .false
+    mov rdi, rbx
+    CSTRING rsi, "__typing_is_unpacked_typevartuple__"
+    call gas_getattr                    ; err: 0 on missing; check ERR_PENDING
+    test rax, rax
+    jz .check_err
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    extern obj_is_true
+    call obj_is_true                    ; err: -1 propagated directly
+    mov rbx, rax
+    add rsp, 8
+    pop rdi
+    DECREF_V rdi, rcx
+    mov rax, rbx
+    pop rbx
+    leave
+    ret
+.check_err:
+    ERR_PENDING .err
+.false:
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+.err:
+    mov rax, -1
+    pop rbx
+    leave
+    ret
+END_FUNC gas_is_unpacked_tvt
+
+;; ============================================================================
+;; gas_unpack_args(rdi = PyTupleObject*) -> rax = new owned PyTupleObject* or 0
+;; Implements CPython's _unpack_args: splices finite unpacked tuple args
+;; (`__typing_unpacked_tuple_args__` tuples not ending with Ellipsis).
+;; ============================================================================
+GUA_IN    equ 8
+GUA_LIST  equ 16
+GUA_IDX   equ 24
+GUA_SUB   equ 32
+GUA_FRAME equ 40                        ; + 1 push = 48, 16-aligned
+DEF_FUNC_LOCAL gas_unpack_args, GUA_FRAME
+    push rbx
+    mov [rbp - GUA_IN], rdi
+    mov rdi, [rdi + PyTupleObject.ob_size]
+    call list_new
+    test rax, rax
+    jz .fail
+    mov [rbp - GUA_LIST], rax
+    mov qword [rbp - GUA_IDX], 0
+.loop:
+    mov rax, [rbp - GUA_IN]
+    mov rcx, [rbp - GUA_IDX]
+    cmp rcx, [rax + PyTupleObject.ob_size]
+    jge .done
+    mov rax, [rax + PyTupleObject.ob_item]
+    mov rbx, [rax + rcx*8]
+    V_TEST_PTR rbx, rdx
+    ja .keep
+    ; Skip real type objects
+    mov rax, [rbx + PyObject.ob_type]
+    lea rdx, [rel type_type]
+    cmp rax, rdx
+    je .keep
+    ; Fast path: starred tuple GenericAlias
+    lea rdx, [rel generic_alias_type]
+    cmp rax, rdx
+    jne .lookup_attr
+    cmp qword [rbx + PyGenericAliasObject.ga_starred], 0
+    je .keep
+    mov rax, [rbx + PyGenericAliasObject.ga_origin]
+    lea rdx, [rel tuple_type]
+    cmp rax, rdx
+    jne .keep
+    mov rax, [rbx + PyGenericAliasObject.ga_args]
+    INCREF rax
+    jmp .have_sub
+.lookup_attr:
+    mov rdi, rbx
+    CSTRING rsi, "__typing_unpacked_tuple_args__"
+    call gas_getattr                    ; err: 0 on missing; check ERR_PENDING
+    test rax, rax
+    jnz .have_sub
+    ERR_PENDING .fail_list
+    jmp .keep
+.have_sub:
+    mov [rbp - GUA_SUB], rax
+    lea rdx, [rel tuple_type]
+    cmp [rax + PyObject.ob_type], rdx
+    jne .drop_sub_keep
+    ; Do not unpack variable-length tuple[T, ...] (last item is Ellipsis)
+    mov rcx, [rax + PyTupleObject.ob_size]
+    test rcx, rcx
+    jz .do_splice
+    mov rdx, [rax + PyTupleObject.ob_item]
+    mov rdx, [rdx + rcx*8 - 8]
+    extern ellipsis_singleton
+    lea r8, [rel ellipsis_singleton]
+    cmp rdx, r8
+    je .drop_sub_keep
+.do_splice:
+    xor ebx, ebx
+.splice_loop:
+    mov rax, [rbp - GUA_SUB]
+    cmp rbx, [rax + PyTupleObject.ob_size]
+    jge .splice_done
+    mov rdx, [rax + PyTupleObject.ob_item]
+    mov rsi, [rdx + rbx*8]
+    mov rdi, [rbp - GUA_LIST]
+    call list_append                    ; err: internal list cannot fail
+    inc rbx
+    jmp .splice_loop
+.splice_done:
+    mov rdi, [rbp - GUA_SUB]
+    call obj_decref
+    jmp .next
+.drop_sub_keep:
+    mov rdi, [rbp - GUA_SUB]
+    call obj_decref
+.keep:
+    mov rdi, [rbp - GUA_LIST]
+    mov rsi, rbx
+    call list_append                    ; err: internal list cannot fail
+.next:
+    inc qword [rbp - GUA_IDX]
+    jmp .loop
+.done:
+    mov rdi, [rbp - GUA_LIST]
+    call gas_list_to_tuple
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - GUA_LIST]
+    call obj_decref
+    add rsp, 8
+    pop rax
+    pop rbx
+    leave
+    ret
+.fail_list:
+    mov rdi, [rbp - GUA_LIST]
+    call obj_decref
+.fail:
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+END_FUNC gas_unpack_args
+
+;; ============================================================================
 ;; gas_subst_nested(rdi = an argument that is still generic,
 ;;                   rsi = the outer __parameters__, rdx = the outer items)
 ;;   -> rax = the argument with ITS parameters filled in, owned, or 0
 ;;
-;; A nested alias asks for the items its own __parameters__ name, in its own
-;; order -- `dict[T, list[S]][int, str]` hands `list[S]` just the `str`.
+;; Matches CPython's subs_tvars: splices tuple items when a parameter is
+;; iterable (TypeVarTuple) so `Unpack[Ts]` and nested variadic generics receive
+;; unpacked subargs.
 ;; ============================================================================
 GSN_ARG    equ 8
 GSN_SUB    equ 16           ; its __parameters__, owned
-GSN_ITEMS  equ 24           ; the tuple built for it, owned
+GSN_ITEMS  equ 24           ; the list built for it, owned
 GSN_OPARAM equ 32           ; the outer __parameters__, borrowed
 GSN_OITEMS equ 40           ; the outer items, borrowed
+GSN_PARAM  equ 48           ; current sub-parameter
 GSN_FRAME  equ 56           ; + 1 push = 64, 16-aligned
 DEF_FUNC_LOCAL gas_subst_nested, GSN_FRAME
     push rbx
@@ -1417,16 +2081,13 @@ DEF_FUNC_LOCAL gas_subst_nested, GSN_FRAME
     test rax, rax
     jz .gsn_keep
     mov [rbp - GSN_SUB], rax
-    ; Matching CPython's _Py_subs_parameters: substitute only when
-    ; __parameters__ is a non-empty tuple; otherwise carry the argument over
-    ; unchanged (e.g. `list[int]` inside `dict[T, list[int]][str]`).
     lea rcx, [rel tuple_type]
     cmp [rax + PyObject.ob_type], rcx
     jne .gsn_keep
     mov rdi, [rax + PyTupleObject.ob_size]
     test rdi, rdi
     jz .gsn_keep
-    call tuple_new
+    call list_new
     test rax, rax
     jz .gsn_fail
     mov [rbp - GSN_ITEMS], rax
@@ -1438,28 +2099,77 @@ DEF_FUNC_LOCAL gas_subst_nested, GSN_FRAME
     jge .gsn_filled
     mov rax, [rax + PyTupleObject.ob_item]
     mov rdi, [rax + rbx*8]
+    mov [rbp - GSN_PARAM], rdi
     mov rsi, [rbp - GSN_OPARAM]
     mov rdx, [rbp - GSN_OITEMS]
     call gas_item_for
     test rax, rax
-    jz .gsn_fail
-    mov rcx, [rbp - GSN_ITEMS]
-    mov rcx, [rcx + PyTupleObject.ob_item]
-    mov [rcx + rbx*8], rax
-    INCREF_V rax, rdx
+    jnz .gsn_have_item
+    ; Parameter not in outer params: keep sub-param unchanged
+    mov rsi, [rbp - GSN_PARAM]
+    mov rdi, [rbp - GSN_ITEMS]
+    call list_append                    ; err: internal list cannot fail
+    jmp .gsn_next
+.gsn_have_item:
+    ; If param is iterable (TypeVarTuple) and item is a tuple, splice its items.
+    push rax
+    sub rsp, 8
+    V_TEST_PTR rax, rcx
+    ja .gsn_append_single
+    lea rcx, [rel tuple_type]
+    cmp [rax + PyObject.ob_type], rcx
+    jne .gsn_append_single
+    mov rdi, [rbp - GSN_PARAM]
+    V_TEST_PTR rdi, rcx
+    ja .gsn_append_single
+    CSTRING rsi, "__iter__"
+    call gap_has_attr
+    test eax, eax
+    jz .gsn_append_single
+    add rsp, 8
+    pop rdi                             ; borrowed tuple item
+    xor ecx, ecx
+.gsn_splice:
+    cmp rcx, [rdi + PyTupleObject.ob_size]
+    jge .gsn_next
+    push rdi
+    push rcx
+    mov rax, [rdi + PyTupleObject.ob_item]
+    mov rsi, [rax + rcx*8]
+    mov rdi, [rbp - GSN_ITEMS]
+    call list_append                    ; err: internal list cannot fail
+    pop rcx
+    pop rdi
+    inc rcx
+    jmp .gsn_splice
+.gsn_append_single:
+    add rsp, 8
+    pop rsi
+    mov rdi, [rbp - GSN_ITEMS]
+    call list_append                    ; err: internal list cannot fail
+.gsn_next:
     inc rbx
     jmp .gsn_loop
 
 .gsn_filled:
-    mov rdi, [rbp - GSN_ARG]
-    mov rsi, [rbp - GSN_ITEMS]
-    call gas_subscript_any
+    mov rdi, [rbp - GSN_ITEMS]
+    call gas_list_to_tuple
+    test rax, rax
+    jz .gsn_fail
     push rax
+    sub rsp, 8
+    mov rdi, [rbp - GSN_ARG]
+    mov rsi, rax
+    call gas_subscript_any
+    mov rbx, rax
+    add rsp, 8
+    pop rdi
+    call obj_decref
     mov rdi, [rbp - GSN_SUB]
     call obj_decref
     mov rdi, [rbp - GSN_ITEMS]
     call obj_decref
-    pop rax
+    mov rax, rbx
     pop rbx
     leave
     ret
@@ -1586,17 +2296,32 @@ DEF_FUNC_BARE gap_collect
     test rbx, rbx
     jz .gapc_next
 
-    ; A NESTED alias contributes its own parameters, not itself:
-    ; list[list[T]].__parameters__ is (~T,) in CPython.  generic_alias_
-    ; parameters has a frame of its own, so this recurses, and the tuple it
-    ; answers is walked through the same TypeVar test and the same dedup.
-    lea rcx, [rel generic_alias_type]
-    cmp [rbx + PyObject.ob_type], rcx
-    jne .gapc_plain
+    ; Any object carrying __parameters__ (GenericAlias, subclasses, UnionType,
+    ; typing._GenericAlias, typing._UnpackGenericAlias) contributes its
+    ; parameters in order; otherwise a TypeVar/ParamSpec/TypeVarTuple is
+    ; recognised by __typing_subst__.
+    CSTRING rdi, "__parameters__"
+    call str_from_cstr_heap
+    push rax
+    sub rsp, 8
     mov rdi, rbx
-    call generic_alias_parameters
+    mov rsi, rax
+    call obj_getattr_opt                ; err: best-effort attribute probe
+    mov rcx, rax
+    add rsp, 8
+    pop rdi
+    push rcx
+    sub rsp, 8
+    call obj_decref
+    add rsp, 8
+    pop rax
     test rax, rax
-    jz .gapc_next
+    jz .gapc_plain
+    V_TEST_PTR rax, rcx
+    ja .gapc_drop_params_val
+    lea rcx, [rel tuple_type]
+    cmp [rax + PyObject.ob_type], rcx
+    jne .gapc_drop_params_obj
     push rax
     mov r15, rax
     xor ecx, ecx
@@ -1614,9 +2339,15 @@ DEF_FUNC_BARE gap_collect
     pop rdi
     call obj_decref
     jmp .gapc_next
+.gapc_drop_params_obj:
+    mov rdi, rax
+    call obj_decref
+    jmp .gapc_plain
+.gapc_drop_params_val:
+    DECREF_V rax, rcx
 
 .gapc_plain:
-    ; Is it a TypeVar?  typing asks by __typing_subst__, and so does this.
+    ; Is it a TypeVar / ParamSpec / TypeVarTuple?
     mov rdi, rbx
     CSTRING rsi, "__typing_subst__"
     call gap_has_attr
@@ -1801,10 +2532,16 @@ DEF_FUNC ga_emit_name, 8            ; 3 pushes, so rsp is 16-aligned
     ja .gen_repr
     test r12, r12
     jz .gen_repr
+    ; A list argument inside GenericAlias (e.g. Callable[[int, str], float])
+    ; formats each element via ga_emit_name so types print as `int`, not `<class 'int'>`.
+    mov rax, [r12 + PyObject.ob_type]
+    extern list_type
+    lea rcx, [rel list_type]
+    cmp rax, rcx
+    je .gen_list
     ; Any class, whichever metatype made it -- a class built by a metaclass of
     ; its own is still a class, and comparing ob_type against the two
     ; metatypes this tree ships answered no for it.
-    mov rax, [r12 + PyObject.ob_type]
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
     jz .gen_repr
 
@@ -1825,8 +2562,8 @@ DEF_FUNC ga_emit_name, 8            ; 3 pushes, so rsp is 16-aligned
     test rax, rax
     jz .gen_no_module
     mov rsi, rax
-    extern dict_get
-    call dict_get_mro
+    extern dict_get_mro
+    call dict_get_mro                   ; err: checked via test rax, rax below
     test rax, rax
     jz .gen_no_module
     V_TEST_PTR rax, rcx
@@ -1875,6 +2612,44 @@ DEF_FUNC ga_emit_name, 8            ; 3 pushes, so rsp is 16-aligned
     call obj_decref
 
 .gen_no_module:
+    ; Prefer __qualname__ (e.g. BaseTest.test_repr.<locals>.MyList) for
+    ; Python heaptypes, falling back to tp_name after the last dot.
+    test qword [r12 + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jz .gen_use_tp_name
+    mov rdi, r12
+    CSTRING rsi, "__qualname__"
+    call gas_getattr
+    test rax, rax
+    jz .gen_use_tp_name
+    push rax
+    sub rsp, 8
+    mov rcx, [rax + PyObject.ob_type]
+    lea rdx, [rel str_type]
+    cmp rcx, rdx
+    jne .gen_qn_drop
+    mov rcx, [rax + PyStrObject.ob_size]
+    lea rdi, [rax + PyStrObject.data]
+    xor edx, edx
+.gen_qn_loop:
+    cmp rdx, rcx
+    jge .gen_qn_done
+    cmp r13, 240
+    jae .gen_qn_done
+    mov al, [rdi + rdx]
+    mov [rbx + r13], al
+    inc r13
+    inc rdx
+    jmp .gen_qn_loop
+.gen_qn_done:
+    add rsp, 8
+    pop rdi
+    call obj_decref
+    jmp .gen_out
+.gen_qn_drop:
+    add rsp, 8
+    pop rdi
+    call obj_decref
+.gen_use_tp_name:
     mov rsi, [r12 + PyTypeObject.tp_name]
     mov rdi, rsi
     xor ecx, ecx
@@ -1900,6 +2675,43 @@ DEF_FUNC ga_emit_name, 8            ; 3 pushes, so rsp is 16-aligned
     mov [rbx + r13], al
     inc r13
     jmp .gen_name_copy
+
+.gen_list:
+    cmp r13, 240
+    jae .gen_out
+    mov byte [rbx + r13], '['
+    inc r13
+    mov rcx, [r12 + PyListObject.ob_size]
+    xor edx, edx
+.gen_list_loop:
+    cmp rdx, rcx
+    jge .gen_list_close
+    test rdx, rdx
+    jz .gen_list_elem
+    cmp r13, 238
+    jae .gen_list_close
+    mov byte [rbx + r13], ','
+    mov byte [rbx + r13 + 1], ' '
+    add r13, 2
+.gen_list_elem:
+    push rcx
+    push rdx
+    mov rax, [r12 + PyListObject.ob_item]
+    mov rdi, [rax + rdx*8]
+    mov rsi, rbx
+    mov rdx, r13
+    call ga_emit_name
+    mov r13, rax
+    pop rdx
+    pop rcx
+    inc rdx
+    jmp .gen_list_loop
+.gen_list_close:
+    cmp r13, 240
+    jae .gen_out
+    mov byte [rbx + r13], ']'
+    inc r13
+    jmp .gen_out
 
 .gen_repr:
     mov rdi, r12
@@ -1969,6 +2781,10 @@ DEF_FUNC generic_alias_hash, GAH_FRAME
     imul r12, r12, 1000003
     xor r12, rax
 .gah_done:
+    cmp qword [rbx + PyGenericAliasObject.ga_starred], 0
+    je .gah_unstarred
+    xor r12, 0x55555555
+.gah_unstarred:
     mov rax, r12
     cmp rax, -1
     jne .gah_ret
@@ -1998,21 +2814,36 @@ DEF_FUNC generic_alias_richcompare, GRC_FRAME
     jne .grc_decline
 .grc_ok:
     mov [rbp - GRC_OP], edx
-    ; Both sides must be aliases; anything else declines so the protocol can
-    ; try the other operand.
+    ; Both sides must be GenericAlias (or subclass); anything else declines.
     V_TEST_PTR rdi, rax
     ja .grc_decline
     V_TEST_PTR rsi, rax
     ja .grc_decline
-    mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel generic_alias_type]
-    cmp rax, rcx
-    jne .grc_decline
-    mov rax, [rsi + PyObject.ob_type]
-    cmp rax, rcx
-    jne .grc_decline
     mov [rbp - GRC_LEFT], rdi
     mov [rbp - GRC_RIGHT], rsi
+    mov rdi, [rdi + PyObject.ob_type]
+    lea rsi, [rel generic_alias_type]
+    cmp rdi, rsi
+    je .grc_chk_right
+    call type_is_subtype
+    test eax, eax
+    jz .grc_decline
+.grc_chk_right:
+    mov rax, [rbp - GRC_RIGHT]
+    mov rdi, [rax + PyObject.ob_type]
+    lea rsi, [rel generic_alias_type]
+    cmp rdi, rsi
+    je .grc_types_ok
+    call type_is_subtype
+    test eax, eax
+    jz .grc_decline
+.grc_types_ok:
+    mov rdi, [rbp - GRC_LEFT]
+    mov rsi, [rbp - GRC_RIGHT]
+    ; Unpacked (*tuple[int]) != non-unpacked (tuple[int])
+    mov rax, [rdi + PyGenericAliasObject.ga_starred]
+    cmp rax, [rsi + PyGenericAliasObject.ga_starred]
+    jne .grc_false
 
     mov rdi, [rdi + PyGenericAliasObject.ga_origin]
     mov rsi, [rsi + PyGenericAliasObject.ga_origin]
@@ -2068,6 +2899,274 @@ DEF_FUNC generic_alias_richcompare, GRC_FRAME
     ret
 END_FUNC generic_alias_richcompare
 
+;; ============================================================================
+;; ga_is_attr_exception(rdi = name cstr) -> eax = 1 if attribute must NOT be
+;; proxied to ga_origin (matches CPython Objects/genericaliasobject.c).
+;; ============================================================================
+DEF_FUNC_LOCAL ga_is_attr_exception, 8  ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    lea rdx, [rel ga_attr_exc_table]
+.loop:
+    mov rsi, [rdx]
+    test rsi, rsi
+    jz .no
+    push rdx
+    sub rsp, 8
+    mov rdi, rbx
+    call ap_strcmp
+    add rsp, 8
+    pop rdx
+    test eax, eax
+    jz .yes
+    add rdx, 8
+    jmp .loop
+.yes:
+    mov eax, 1
+    pop rbx
+    leave
+    ret
+.no:
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+END_FUNC ga_is_attr_exception
+
+;; ============================================================================
+;; generic_alias_dunder_reduce(rdi = args, rsi = nargs) ->
+;;   (cls, (origin, args)) when unstarred, or (next, (ga_iter(unstarred),))
+;;   when starred (matching CPython's ga_reduce).
+;; ============================================================================
+GARED_SELF  equ 8
+GARED_ARGS  equ 16
+GARED_NEXT  equ 24
+GARED_FRAME equ 32                      ; + 0 pushes = 32, 16-aligned
+global generic_alias_dunder_reduce
+DEF_FUNC generic_alias_dunder_reduce, GARED_FRAME
+    NO_KEYWORDS_RET "__reduce__() takes no keyword arguments", .fail
+    mov rax, [rdi]
+    mov [rbp - GARED_SELF], rax
+    cmp qword [rax + PyGenericAliasObject.ga_starred], 0
+    jne .starred
+
+    ; Build inner (origin, args)
+    mov edi, 2
+    call tuple_new
+    test rax, rax
+    jz .fail
+    mov [rbp - GARED_ARGS], rax
+    mov r8, [rbp - GARED_SELF]
+    mov r9, [rax + PyTupleObject.ob_item]
+    mov rcx, [r8 + PyGenericAliasObject.ga_origin]
+    INCREF_V rcx, rdx
+    mov [r9], rcx
+    mov rcx, [r8 + PyGenericAliasObject.ga_args]
+    INCREF_V rcx, rdx
+    mov [r9 + 8], rcx
+    ; Build outer (type(self), (origin, args))
+    mov edi, 2
+    call tuple_new
+    test rax, rax
+    jz .fail_inner
+    mov r8, [rbp - GARED_SELF]
+    mov r9, [rax + PyTupleObject.ob_item]
+    mov rcx, [r8 + PyObject.ob_type]
+    INCREF rcx
+    mov [r9], rcx
+    mov rcx, [rbp - GARED_ARGS]
+    mov [r9 + 8], rcx                   ; transfers ownership
+    leave
+    ret
+
+.starred:
+    ; Starred alias: return (builtins.next, (ga_iter(unstarred),))
+    mov r8, [rbp - GARED_SELF]
+    mov rdi, [r8 + PyObject.ob_type]
+    mov rsi, [r8 + PyGenericAliasObject.ga_origin]
+    mov rdx, [r8 + PyGenericAliasObject.ga_args]
+    call generic_alias_new_for
+    test rax, rax
+    jz .fail
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    call generic_alias_iter
+    mov rcx, rax
+    add rsp, 8
+    pop rdi
+    push rcx
+    sub rsp, 8
+    call obj_decref                     ; iterator holds unstarred now
+    add rsp, 8
+    pop rax
+    test rax, rax
+    jz .fail
+    mov [rbp - GARED_ARGS], rax         ; temporarily holds iterator
+    mov edi, 1
+    call tuple_new
+    test rax, rax
+    jz .fail_inner
+    mov rcx, [rax + PyTupleObject.ob_item]
+    mov rdx, [rbp - GARED_ARGS]
+    mov [rcx], rdx                      ; transfers iterator ownership
+    mov [rbp - GARED_ARGS], rax         ; now holds 1-tuple (iter,)
+
+    ; Look up builtins.next (dict_get returns OWNED Value)
+    CSTRING rdi, "next"
+    call str_from_cstr_heap
+    test rax, rax
+    jz .fail_inner
+    push rax
+    sub rsp, 8
+    extern builtins_dict_global
+    mov rdi, [rel builtins_dict_global]
+    mov rsi, rax
+    extern dict_get
+    call dict_get                       ; err: checked via test rax, rax below
+    mov rcx, rax
+    add rsp, 8
+    pop rdi
+    push rcx
+    sub rsp, 8
+    call obj_decref
+    add rsp, 8
+    pop rax
+    test rax, rax
+    jz .fail_inner
+    mov [rbp - GARED_NEXT], rax         ; owned builtins.next
+
+    mov edi, 2
+    call tuple_new
+    test rax, rax
+    jz .fail_next
+    mov r9, [rax + PyTupleObject.ob_item]
+    mov rcx, [rbp - GARED_NEXT]
+    mov [r9], rcx                       ; transfers ownership
+    mov rcx, [rbp - GARED_ARGS]
+    mov [r9 + 8], rcx                   ; transfers ownership
+    leave
+    ret
+
+.fail_next:
+    mov rdi, [rbp - GARED_NEXT]
+    DECREF_V rdi, rcx
+.fail_inner:
+    mov rdi, [rbp - GARED_ARGS]
+    call obj_decref
+.fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC generic_alias_dunder_reduce
+
+;; ============================================================================
+;; generic_alias_dunder_getitem(rdi = args, rsi = nargs) -> Value or 0
+;; ============================================================================
+global generic_alias_dunder_getitem
+DEF_FUNC generic_alias_dunder_getitem
+    NO_KEYWORDS_RET "__getitem__() takes no keyword arguments", .fail
+    cmp rsi, 2
+    jne .bad_arity
+    mov rsi, [rdi + 8]
+    mov rdi, [rdi]
+    call generic_alias_subscript
+    leave
+    ret
+.bad_arity:
+    FAIL exc_TypeError_type, "__getitem__() takes exactly one argument", .fail
+.fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC generic_alias_dunder_getitem
+
+;; ============================================================================
+;; generic_alias_dunder_dir(rdi = args, rsi = nargs) -> list of attr names
+;; ============================================================================
+GADIR_SELF  equ 8
+GADIR_LIST  equ 16
+GADIR_FRAME equ 16                      ; + 0 pushes = 16, 16-aligned
+global generic_alias_dunder_dir
+DEF_FUNC generic_alias_dunder_dir, GADIR_FRAME
+    NO_KEYWORDS_RET "__dir__() takes no keyword arguments", .fail
+    mov rax, [rdi]
+    mov [rbp - GADIR_SELF], rax
+    ; Start from dir(self.__origin__)
+    mov rcx, [rax + PyGenericAliasObject.ga_origin]
+    sub rsp, 16
+    mov [rsp], rcx
+    mov rdi, rsp
+    mov esi, 1
+    extern builtin_dir
+    call builtin_dir                    ; err: checked via test rax, rax
+    add rsp, 16
+    test rax, rax
+    jz .fail
+    mov [rbp - GADIR_LIST], rax
+    ; Append __origin__, __args__, __parameters__, __unpacked__
+    lea r8, [rel ga_dir_extra]
+.add_loop:
+    mov rdi, [r8]
+    test rdi, rdi
+    jz .done
+    push r8
+    sub rsp, 8
+    call str_from_cstr_heap
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - GADIR_LIST]
+    mov rsi, rax
+    call list_append                    ; err: best-effort dir list
+    add rsp, 8
+    pop rdi
+    call obj_decref
+    add rsp, 8
+    pop r8
+    add r8, 8
+    jmp .add_loop
+.done:
+    mov rax, [rbp - GADIR_LIST]
+    leave
+    ret
+.fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC generic_alias_dunder_dir
+
+section .rodata
+ga_ae_class:     db "__class__", 0
+ga_ae_origin:    db "__origin__", 0
+ga_ae_args:      db "__args__", 0
+ga_ae_unpacked:  db "__unpacked__", 0
+ga_ae_params:    db "__parameters__", 0
+ga_ae_uta:       db "__typing_unpacked_tuple_args__", 0
+ga_ae_mro:       db "__mro_entries__", 0
+ga_ae_redex:     db "__reduce_ex__", 0
+ga_ae_red:       db "__reduce__", 0
+ga_ae_copy:      db "__copy__", 0
+ga_ae_dcopy:     db "__deepcopy__", 0
+ga_ae_bases:     db "__bases__", 0
+ga_ae_dict:      db "__dict__", 0
+ga_ae_weakref:   db "__weakref__", 0
+ga_ae_inst:      db "__instancecheck__", 0
+ga_ae_sub:       db "__subclasscheck__", 0
+ga_ae_or:        db "__or__", 0
+ga_ae_ror:       db "__ror__", 0
+ga_ae_dir:       db "__dir__", 0
+
+align 8
+ga_attr_exc_table:
+    dq ga_ae_class, ga_ae_origin, ga_ae_args, ga_ae_unpacked, ga_ae_params
+    dq ga_ae_uta, ga_ae_mro, ga_ae_redex, ga_ae_red, ga_ae_copy, ga_ae_dcopy
+    dq ga_ae_bases, ga_ae_dict, ga_ae_weakref, ga_ae_inst, ga_ae_sub
+    dq ga_ae_or, ga_ae_ror, ga_ae_dir, 0
+
+align 8
+ga_dir_extra:
+    dq ga_ae_origin, ga_ae_args, ga_ae_params, ga_ae_unpacked, 0
+
 section .data
 
 align 8
@@ -2111,5 +3210,43 @@ generic_alias_type:
     dq 0                            ; tp_traverse
     dq 0                            ; tp_clear
     dq 0                            ; tp_dictoffset
+    dq 0                        ; tp_tailslots
+    dq 0                        ; tp_as_buffer
+
+section .rodata
+ga_iter_name_str: db "generic_alias_iterator", 0
+
+section .data
+align 8
+global ga_iter_type
+ga_iter_type:
+    dq 0x00000000FFFFFFFF       ; ob_ref_local=IMMORTAL, ob_ref_shared=0
+    dq 0                        ; ob_tid=0 (immortal), ob_mutex=0
+    dq type_type                ; ob_type
+    dq ga_iter_name_str         ; tp_name
+    dq GAITER_SIZE              ; tp_basicsize
+    dq ga_iter_dealloc          ; tp_dealloc
+    dq 0                        ; tp_repr
+    dq 0                        ; tp_str
+    dq 0                        ; tp_hash
+    dq 0                        ; tp_call
+    dq 0                        ; tp_getattr
+    dq 0                        ; tp_setattr
+    dq 0                        ; tp_richcompare
+    dq ga_iter_tp_iter          ; tp_iter
+    dq ga_iter_iternext         ; tp_iternext
+    dq 0                        ; tp_init
+    dq 0                        ; tp_new
+    dq 0                        ; tp_as_number
+    dq 0                        ; tp_as_sequence
+    dq 0                        ; tp_as_mapping
+    dq 0                        ; tp_base
+    dq 0                        ; tp_dict
+    dq 0                        ; tp_mro
+    dq TYPE_FLAG_HAVE_GC        ; tp_flags
+    dq 0                        ; tp_bases
+    dq ga_iter_traverse         ; tp_traverse
+    dq ga_iter_clear            ; tp_clear
+    dq 0                        ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
