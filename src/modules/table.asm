@@ -37,6 +37,7 @@ extern bz2_module_create
 extern ctypes_module_create
 extern dbm_module_create
 extern gdbm_module_create
+extern locale_module_create
 extern lzma_module_create
 extern unicodedata_module_create
 extern socket_module_create
@@ -75,6 +76,7 @@ bm_n_bz2core: db "_bz2core", 0
 bm_n_ctypescore: db "_ctypescore", 0
 bm_n_dbm:      db "_dbm", 0
 bm_n_gdbm:     db "_gdbm", 0
+bm_n_locale:   db "_locale", 0
 bm_n_lzmacore: db "_lzmacore", 0
 bm_n_unicodedata: db "unicodedata", 0
 bm_n_socket:   db "_socketcore", 0
@@ -103,6 +105,7 @@ builtin_module_table:
     dq bm_n_ctypescore, ctypes_module_create
     dq bm_n_dbm,      dbm_module_create
     dq bm_n_gdbm,     gdbm_module_create
+    dq bm_n_locale,   locale_module_create
     dq bm_n_lzmacore, lzma_module_create
     dq bm_n_multiprocessing, multiprocessing_module_create
     dq bm_n_hashlib,  hashlib_module_create
