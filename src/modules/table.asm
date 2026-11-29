@@ -35,6 +35,7 @@ extern mmap_module_create
 extern multiprocessing_module_create
 extern bisect_module_create
 extern bz2_module_create
+extern crypt_module_create
 extern ctypes_module_create
 extern dbm_module_create
 extern elementtree_module_create
@@ -50,6 +51,7 @@ extern unicodedata_module_create
 extern socket_module_create
 extern marshal_module_init
 extern signal_module_create
+extern spwd_module_create
 extern zlib_module_create
 extern hashlib_module_create
 extern ssl_module_create
@@ -84,6 +86,7 @@ bm_n_mmapcore: db "_mmapcore", 0
 bm_n_multiprocessing: db "_multiprocessing", 0
 bm_n_bisect:   db "_bisect", 0
 bm_n_bz2core: db "_bz2core", 0
+bm_n_crypt:   db "_crypt", 0
 bm_n_ctypescore: db "_ctypescore", 0
 bm_n_dbm:      db "_dbm", 0
 bm_n_elementtree: db "_elementtree", 0
@@ -99,6 +102,7 @@ bm_n_unicodedata: db "unicodedata", 0
 bm_n_socket:   db "_socketcore", 0
 bm_n_marshal:  db "marshal", 0
 bm_n_signal:   db "_signalcore", 0
+bm_n_spwd:     db "spwd", 0
 bm_n_zlib:     db "_zlibcore", 0
 bm_n_hashlib:  db "_hashlibcore", 0
 bm_n_ssl:      db "_sslcore", 0
@@ -123,6 +127,7 @@ builtin_module_table:
     dq bm_n_mmapcore, mmap_module_create
     dq bm_n_bisect,   bisect_module_create
     dq bm_n_bz2core, bz2_module_create
+    dq bm_n_crypt,    crypt_module_create
     dq bm_n_ctypescore, ctypes_module_create
     dq bm_n_dbm,      dbm_module_create
     dq bm_n_elementtree, elementtree_module_create
@@ -158,6 +163,7 @@ builtin_module_table:
     dq bm_n_marshal,  marshal_module_init
     dq bm_n_math,     math_module_create
     dq bm_n_posix,    posix_module_create
+    dq bm_n_spwd,     spwd_module_create
     dq bm_n_sys,      0                 ; built by sys_module_init
     dq bm_n_time,     time_module_create
     dq bm_n_unicodedata, unicodedata_module_create

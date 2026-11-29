@@ -27,7 +27,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y nasm libgmp-dev zlib1g-dev libbz2-dev \
             liblzma-dev libssl-dev libexpat1-dev libffi-dev libsqlite3-dev \
-            libgdbm-dev libgdbm-compat-dev uuid-dev
+            libgdbm-dev libgdbm-compat-dev uuid-dev libcrypt-dev
 
       - name: Build
         run: make
