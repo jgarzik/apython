@@ -255,11 +255,13 @@ END_FUNC bc_solid_base
 ;; bc_take_qualname(r12 = the new heaptype) -> rax = 0
 ;; Fails: -1
 ;;
-;; Moves __qualname__ out of tp_dict and into ht_qualname.  CPython's type_new
-;; does the same.  Whether it IS a str was settled by bc_check_qualname before
-;; the type existed, so the only failure left is the lookup's own: tp_dict is
-;; a copy of the caller's namespace, and a key in it that is not a str can
-;; refuse to be compared with the name.
+;; Moves __qualname__ out of tp_dict and into ht_qualname, or defaults
+;; ht_qualname to an owned reference to the type's initial name string when
+;; the namespace did not specify one (matching CPython's type_new_set_ht_name).
+;; Whether an explicit __qualname__ IS a str was settled by bc_check_qualname
+;; before the type existed, so the only failure left is the lookup's own:
+;; tp_dict is a copy of the caller's namespace, and a key in it that is not a
+;; str can refuse to be compared with the name.
 ;; ============================================================================
 BTQ_KEY   equ 8
 BTQ_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
@@ -303,6 +305,15 @@ DEF_FUNC_LOCAL bc_take_qualname, BTQ_FRAME
     mov rdi, [rbp - BTQ_KEY]
     call obj_decref
 .btq_done:
+    cmp qword [r12 + HT_QUALNAME], 0
+    jne .btq_ret
+    mov rdi, [r12 + PyTypeObject.tp_name]
+    test rdi, rdi
+    jz .btq_ret
+    sub rdi, PyStrObject.data
+    mov [r12 + HT_QUALNAME], rdi
+    call obj_incref
+.btq_ret:
     xor eax, eax
     leave
     ret
