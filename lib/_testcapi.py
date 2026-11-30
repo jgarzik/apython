@@ -288,10 +288,10 @@ def get_feature_macros():
 # than a wrapper, because it records the CALLER's frames and a Python wrapper
 # would be the first of them.
 # ---------------------------------------------------------------------------
-from _tracemalloc import (_track as tracemalloc_track,
-                          _untrack as tracemalloc_untrack,
-                          _get_traceback as tracemalloc_get_traceback,
-                          _check_alloc0 as test_pymem_alloc0)
+from _testtracemalloc import (track as tracemalloc_track,
+                              untrack as tracemalloc_untrack,
+                              get_traceback as tracemalloc_get_traceback,
+                              check_alloc0 as test_pymem_alloc0)
 
 
 def tracemalloc_track_race():

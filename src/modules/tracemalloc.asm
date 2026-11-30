@@ -60,6 +60,7 @@ tm_limit: dq 1
 
 section .rodata
 tm_module: db "_tracemalloc", 0
+tm_test_module: db "_testtracemalloc", 0
 tm_start_name: db "start", 0
 tm_stop_name: db "stop", 0
 tm_clear_name: db "clear_traces", 0
@@ -70,10 +71,10 @@ tm_usage_name: db "get_traced_memory", 0
 tm_reset_peak_name: db "reset_peak", 0
 tm_get_object_name: db "_get_object_traceback", 0
 tm_get_traces_name: db "_get_traces", 0
-tm_track_name: db "_track", 0
-tm_untrack_name: db "_untrack", 0
-tm_get_traceback_name: db "_get_traceback", 0
-tm_alloc0_name: db "_check_alloc0", 0
+tm_track_name: db "track", 0
+tm_untrack_name: db "untrack", 0
+tm_get_traceback_name: db "get_traceback", 0
+tm_alloc0_name: db "check_alloc0", 0
 align 8
 tm_unknown_frame:
     dq 9, 0
@@ -737,7 +738,7 @@ DEF_FUNC_LOCAL tm_args_key, 8
     ret
 END_FUNC tm_args_key
 
-;; _track(domain, ptr, size[, release_gil]) -> None
+;; _testtracemalloc.track(domain, ptr, size[, release_gil]) -> None
 ;; PyTraceMalloc_Track: record a block an extension allocated itself, with
 ;; the caller's frames. A second track of the same (domain, ptr) replaces the
 ;; first. RuntimeError when not tracing, as _testcapi reports CPython's -2.
@@ -747,7 +748,7 @@ TK_PTR equ 16
 TK_DOMAIN equ 24
 TK_FRAME equ 32
 DEF_FUNC_LOCAL tm_track, TK_FRAME
-    NO_KEYWORDS_RET "_track() takes no keyword arguments", .fail
+    NO_KEYWORDS_RET "track() takes no keyword arguments", .fail
     lea rax, [rsi - 3]
     cmp rax, 1
     ja .arity
@@ -770,21 +771,21 @@ DEF_FUNC_LOCAL tm_track, TK_FRAME
     RT_UNLOCK tm_lock
     FAIL exc_RuntimeError_type, "PyTraceMalloc_Track error", .fail
 .arity:
-    FAIL exc_TypeError_type, "_track() takes 3 or 4 arguments", .fail
+    FAIL exc_TypeError_type, "track() takes 3 or 4 arguments", .fail
 .fail:
     xor eax, eax
     leave
     ret
 END_FUNC tm_track
 
-;; _untrack(domain, ptr[, release_gil]) -> None
+;; _testtracemalloc.untrack(domain, ptr[, release_gil]) -> None
 ;; PyTraceMalloc_Untrack: forget a block, whether or not it was tracked.
 ;; RuntimeError when not tracing, as _testcapi reports CPython's -2.
 TU_PTR equ 8                            ; decoded upward from TU_DOMAIN
 TU_DOMAIN equ 16
 TU_FRAME equ 16
 DEF_FUNC_LOCAL tm_untrack, TU_FRAME
-    NO_KEYWORDS_RET "_untrack() takes no keyword arguments", .fail
+    NO_KEYWORDS_RET "untrack() takes no keyword arguments", .fail
     lea rax, [rsi - 2]
     cmp rax, 1
     ja .arity
@@ -806,14 +807,14 @@ DEF_FUNC_LOCAL tm_untrack, TU_FRAME
     RT_UNLOCK tm_lock
     FAIL exc_RuntimeError_type, "PyTraceMalloc_Untrack error", .fail
 .arity:
-    FAIL exc_TypeError_type, "_untrack() takes 2 or 3 arguments", .fail
+    FAIL exc_TypeError_type, "untrack() takes 2 or 3 arguments", .fail
 .fail:
     xor eax, eax
     leave
     ret
 END_FUNC tm_untrack
 
-;; _get_traceback(domain, ptr) -> frames or None
+;; _testtracemalloc.get_traceback(domain, ptr) -> frames or None
 ;; _PyTraceMalloc_GetTraceback: the frames recorded for (domain, ptr).
 DEF_FUNC_LOCAL tm_get_traceback, TU_FRAME
     TM_ARITY 2, .fail
@@ -833,7 +834,7 @@ DEF_FUNC_LOCAL tm_get_traceback, TU_FRAME
     ret
 END_FUNC tm_get_traceback
 
-;; _check_alloc0() -> None
+;; _testtracemalloc.check_alloc0() -> None
 ;; A zero-byte request through every allocator entry, traced or not: what
 ;; _testcapi.test_pymem_alloc0 asks of PyMem_Malloc(0) and its siblings,
 ;; asked of the funnel every allocation here goes through.
@@ -1035,6 +1036,31 @@ DEF_FUNC_LOCAL tm_get_traces, 8
     ret
 END_FUNC tm_get_traces
 
+;; tm_module_from(rdi = module name, rsi = owned namespace) -> the module
+;; Consumes the namespace reference; the module holds its own.
+DEF_FUNC_LOCAL tm_module_from, 8
+    push rbx
+    push r12
+    push r13
+    mov r12, rsi
+    call str_from_cstr_heap
+    mov rbx, rax
+    mov rdi, rbx
+    mov rsi, r12
+    call module_new
+    mov r13, rax
+    mov rdi, rbx
+    call obj_decref
+    mov rdi, r12
+    call obj_decref
+    mov rax, r13
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC tm_module_from
+
 ;; tracemalloc_module_create() -> the _tracemalloc module
 DEF_FUNC tracemalloc_module_create, 8
     push rbx
@@ -1052,25 +1078,37 @@ DEF_FUNC tracemalloc_module_create, 8
     MODULE_ADD_FUNC tm_reset_peak, tm_reset_peak_name
     MODULE_ADD_FUNC tm_get_object, tm_get_object_name
     MODULE_ADD_FUNC tm_get_traces, tm_get_traces_name
-    MODULE_ADD_FUNC tm_track, tm_track_name
-    MODULE_ADD_FUNC tm_untrack, tm_untrack_name
-    MODULE_ADD_FUNC tm_get_traceback, tm_get_traceback_name
-    MODULE_ADD_FUNC tm_check_alloc0, tm_alloc0_name
     lea rdi, [rel tm_module]
-    call str_from_cstr_heap
-    mov rbx, rax
-    mov rdi, rbx
     mov rsi, r12
-    call module_new
-    mov r13, rax
-    mov rdi, rbx
-    call obj_decref
-    mov rdi, r12
-    call obj_decref
-    mov rax, r13
+    call tm_module_from
     pop r13
     pop r12
     pop rbx
     leave
     ret
 END_FUNC tracemalloc_module_create
+
+;; testtracemalloc_module_create() -> the _testtracemalloc module
+;;
+;; PyTraceMalloc_Track's side of the table, which CPython reaches only from C
+;; and lib/_testcapi.py re-exports under _testcapi's names.  A module of its
+;; own so that _tracemalloc's surface stays CPython's.
+DEF_FUNC testtracemalloc_module_create, 8
+    push rbx
+    push r12
+    push r13
+    call dict_new
+    mov r12, rax
+    MODULE_ADD_FUNC tm_track, tm_track_name
+    MODULE_ADD_FUNC tm_untrack, tm_untrack_name
+    MODULE_ADD_FUNC tm_get_traceback, tm_get_traceback_name
+    MODULE_ADD_FUNC tm_check_alloc0, tm_alloc0_name
+    lea rdi, [rel tm_test_module]
+    mov rsi, r12
+    call tm_module_from
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC testtracemalloc_module_create

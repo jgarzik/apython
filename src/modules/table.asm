@@ -65,6 +65,7 @@ extern pyexpat_module_create
 extern thread_module_create
 extern faulthandler_module_create
 extern tracemalloc_module_create
+extern testtracemalloc_module_create
 extern uuid_module_create
 
 section .rodata
@@ -121,6 +122,7 @@ bm_n_impcore:  db "_impcore", 0
 bm_n_pyexpat:  db "_pyexpatcore", 0
 bm_n_thread:   db "_threadcore", 0
 bm_n_tracemalloc: db "_tracemalloc", 0
+bm_n_testtracemalloc: db "_testtracemalloc", 0
 bm_n_uuid:     db "_uuid", 0
 
 align 8
@@ -166,6 +168,7 @@ builtin_module_table:
     dq bm_n_stat,     stat_module_create
     dq bm_n_statistics, statistics_module_create
     dq bm_n_symtable, symtable_module_create
+    dq bm_n_testtracemalloc, testtracemalloc_module_create
     dq bm_n_thread,   thread_module_create
     dq bm_n_tracemalloc, tracemalloc_module_create
     dq bm_n_uuid,     uuid_module_create
