@@ -44,9 +44,9 @@ SCOPE="$TESTDIR/conformance_scope.txt"
 CPYTHON_LIB=${CPYTHON_LIB:-$HOME/tmp/repo/cpython/Lib}
 TIMEOUT=${PKG_TIMEOUT:-300}
 JOBS=${PKG_JOBS:-5}
-# A runaway allocation should fail the directory, not the machine.  3 GB is
-# far more than any of these needs and well under what a desktop has.
-VLIMIT=${PKG_VLIMIT:-3000000}
+# A runaway allocation should fail the directory, not the machine.  6 GB leaves
+# headroom for multi-worker forkserver/process-pool suites (matching conformance.py).
+VLIMIT=${PKG_VLIMIT:-6000000}
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
