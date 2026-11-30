@@ -260,6 +260,7 @@ test_descriptor_class_access
 test_descriptor_receiver
 test_descriptors
 test_descriptor_subclass
+test_diagnostics_startup
 test_dict_assign_with_property
 test_dict_bugs
 test_dict_clear_reentrant
