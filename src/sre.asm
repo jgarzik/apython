@@ -134,10 +134,11 @@ DEF_FUNC sre_state_init, SSI_FRAME
     jne .need_unicode          ; an empty str has both at 0 and lands here too
 
 .ascii_done:
-    ; Pure ASCII: str_begin/str_end are byte ptrs, charsize=1
-    ; String length in chars = byte length.  ob_size is at the same offset in
-    ; bytes and str, so this reads either.
-    mov rax, [r13 + PyStrObject.ob_size]
+    ; Pure ASCII / bytes-like: str_begin/str_end are byte ptrs, charsize=1.
+    ; Compute length from str_end - str_begin so buffer subjects (memoryview,
+    ; array) do not read PyStrObject.ob_size from the wrong struct offset.
+    mov rax, [rbx + SRE_State.str_end]
+    sub rax, [rbx + SRE_State.str_begin]
 
     ; Clamp effective length with endpos
     mov rcx, [rbp - SSI_ENDPOS] ; endpos
@@ -411,39 +412,29 @@ extern ap_memcpy
     jz .srs_not_string
     mov rax, [rdi + PyObject.ob_type]
 
-    ; Which kind the pattern wants.
-    xor r8d, r8d
-    test r12, r12
-    jz .srs_have_kind
-    mov r8, [r12 + SRE_PatternObject.is_bytes]
-.srs_have_kind:
-
     lea rcx, [rel str_type]
     cmp rax, rcx
     je .srs_is_str
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jnz .srs_is_str
 
-    extern bytes_type
-    extern bytearray_type
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
-    je .srs_is_bytes
-    lea rcx, [rel bytearray_type]
-    cmp rax, rcx
-    je .srs_is_bytes
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
-    jnz .srs_is_bytes
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTEARRAY_SUBCLASS
+    mov rdi, rbx
+    extern bytes_like_ptr_len
+    call bytes_like_ptr_len
+    test ecx, ecx
     jnz .srs_is_bytes
     jmp .srs_not_string
 
 .srs_is_str:
-    test r8, r8
+    test r12, r12
+    jz .srs_ok
+    cmp qword [r12 + SRE_PatternObject.is_bytes], 0
     jnz .srs_want_bytes
     jmp .srs_ok
 .srs_is_bytes:
-    test r8, r8
+    test r12, r12
+    jz .srs_want_str
+    cmp qword [r12 + SRE_PatternObject.is_bytes], 0
     jz .srs_want_str
     jmp .srs_ok
 
@@ -481,21 +472,9 @@ END_FUNC sre_require_subject
 ;; ============================================================================
 global sre_subject_data
 DEF_FUNC sre_subject_data
-    mov rax, [r13 + PyObject.ob_type]
-    lea rcx, [rel bytearray_type]
-    cmp rax, rcx
-    je .ssd_bytearray
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTEARRAY_SUBCLASS
-    jnz .ssd_bytearray
-    lea rax, [r13 + PyBytesObject.data]
-    mov rdx, [r13 + PyBytesObject.ob_size]
-    leave
-    ret
-.ssd_bytearray:
-    extern bytearray_data
     mov rdi, r13
-    call bytearray_data         ; -> rax = the buffer, never NULL
-    mov rdx, [r13 + PyByteArrayObject.ob_size]
+    call bytes_like_ptr_len
+    mov rdx, r10
     leave
     ret
 END_FUNC sre_subject_data

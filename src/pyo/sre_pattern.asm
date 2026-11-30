@@ -93,12 +93,284 @@ DEF_FUNC sre_pattern_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     ret
 END_FUNC sre_pattern_dealloc
 
+section .rodata
+spr_prefix:     db "re.compile(", 0
+spr_comma:      db ", ", 0
+spr_f_ignore:   db "re.IGNORECASE", 0
+spr_f_locale:   db "re.LOCALE", 0
+spr_f_multi:    db "re.MULTILINE", 0
+spr_f_dotall:   db "re.DOTALL", 0
+spr_f_unicode:  db "re.UNICODE", 0
+spr_f_verbose:  db "re.VERBOSE", 0
+spr_f_debug:    db "re.DEBUG", 0
+spr_f_ascii:    db "re.ASCII", 0
+spr_hex_digits: db "0123456789abcdef"
+
+align 8
+spr_flag_table:
+    dq 0x002, spr_f_ignore
+    dq 0x004, spr_f_locale
+    dq 0x008, spr_f_multi
+    dq 0x010, spr_f_dotall
+    dq 0x020, spr_f_unicode
+    dq 0x040, spr_f_verbose
+    dq 0x080, spr_f_debug
+    dq 0x100, spr_f_ascii
+    dq 0, 0
+section .text
+
 ;; ============================================================================
 ;; sre_pattern_repr(PyObject* self) -> PyObject*
+;; Format as `re.compile(<repr(pattern[:200])>[, <flags>])`, matching CPython's
+;; Modules/_sre/sre.c::pattern_repr.
 ;; ============================================================================
-DEF_FUNC sre_pattern_repr
-    CSTRING rdi, "re.compile(...)"
-    call str_from_cstr_heap
+SPR_TMP   equ 8                 ; temporary truncated pattern object, or 0
+SPR_REPR  equ 16                ; repr(pattern[:200]) PyStrObject*
+SPR_BUF   equ 24                ; malloc'd output buffer
+SPR_FLAGS equ 32                ; masked flags uint64
+SPR_ANY   equ 40                ; 1 once at least one flag token written
+SPR_FRAME equ 48                ; + 3 pushes? make 56 -> + 3 pushes = 80
+DEF_FUNC sre_pattern_repr, 56
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov qword [rbp - SPR_TMP], 0
+    mov qword [rbp - SPR_REPR], 0
+    mov qword [rbp - SPR_BUF], 0
+    mov qword [rbp - SPR_ANY], 0
+
+    mov r12, [rbx + SRE_PatternObject.pattern]
+    cmp qword [rbx + SRE_PatternObject.is_bytes], 0
+    jne .spr_bytes_trunc
+
+    ; str pattern: walk up to 200 UTF-8 codepoints
+    mov rcx, [r12 + PyStrObject.ob_size]
+    cmp rcx, 200
+    jbe .spr_have_pat
+    lea rdx, [r12 + PyStrObject.data]
+    xor r8d, r8d                ; byte index
+    xor r9d, r9d                ; codepoint count
+.spr_u8_loop:
+    cmp r8, rcx
+    jae .spr_have_pat           ; <= 200 codepoints total
+    cmp r9, 200
+    jae .spr_u8_cut
+    movzx eax, byte [rdx + r8]
+    inc r8
+    and al, 0xC0
+    cmp al, 0x80                ; UTF-8 continuation byte?
+    je .spr_u8_loop
+    inc r9
+    jmp .spr_u8_loop
+.spr_u8_cut:
+    ; Step back 1? No: r9 hit 200 right before the 201st lead byte; we haven't
+    ; consumed the 201st byte yet, so r8 is the exact byte length of 200 chars.
+    ; Wait: advance past any continuation bytes of char #200!
+.spr_u8_cont:
+    cmp r8, rcx
+    jae .spr_have_pat
+    movzx eax, byte [rdx + r8]
+    and al, 0xC0
+    cmp al, 0x80
+    jne .spr_u8_slice
+    inc r8
+    jmp .spr_u8_cont
+.spr_u8_slice:
+    mov rdi, rdx
+    mov rsi, r8
+    extern str_new_heap
+    call str_new_heap
+    test rax, rax
+    jz .spr_fail
+    mov [rbp - SPR_TMP], rax
+    mov r12, rax
+    jmp .spr_have_pat
+
+.spr_bytes_trunc:
+    mov rdi, r12
+    extern bytes_like_ptr_len
+    call bytes_like_ptr_len
+    test ecx, ecx
+    jz .spr_have_pat
+    cmp r10, 200
+    jbe .spr_have_pat
+    mov rdi, rax
+    mov esi, 200
+    extern bytes_from_data
+    call bytes_from_data
+    test rax, rax
+    jz .spr_fail
+    mov [rbp - SPR_TMP], rax
+    mov r12, rax
+
+.spr_have_pat:
+    mov rdi, r12
+    extern obj_repr
+    call obj_repr               ; err: tested below
+    mov [rbp - SPR_REPR], rax
+    mov rdi, [rbp - SPR_TMP]
+    test rdi, rdi
+    jz .spr_no_tmp
+    call obj_decref
+    mov qword [rbp - SPR_TMP], 0
+.spr_no_tmp:
+    mov r12, [rbp - SPR_REPR]
+    test r12, r12
+    jz .spr_fail
+
+    ; Compute display flags: suppress default re.UNICODE on str patterns.
+    mov eax, [rbx + SRE_PatternObject.flags]
+    cmp qword [rbx + SRE_PatternObject.is_bytes], 0
+    jne .spr_flags_ok
+    mov ecx, eax
+    and ecx, 0x124              ; LOCALE | UNICODE | ASCII
+    cmp ecx, 0x020              ; only UNICODE set
+    jne .spr_flags_ok
+    and eax, ~0x020
+.spr_flags_ok:
+    mov [rbp - SPR_FLAGS], rax
+
+    ; Allocate output buffer: repr_len + 256
+    mov rdi, [r12 + PyStrObject.ob_size]
+    add rdi, 256
+    call ap_malloc
+    test rax, rax
+    jz .spr_fail
+    mov [rbp - SPR_BUF], rax
+    mov r13, rax                ; write cursor
+
+    ; Append "re.compile("
+    lea rsi, [rel spr_prefix]
+    mov rdi, r13
+    mov edx, 11
+    extern ap_memcpy
+    call ap_memcpy
+    add r13, 11
+
+    ; Append repr_str
+    mov rdx, [r12 + PyStrObject.ob_size]
+    lea rsi, [r12 + PyStrObject.data]
+    mov rdi, r13
+    push rdx
+    sub rsp, 8
+    call ap_memcpy
+    add rsp, 8
+    pop rdx
+    add r13, rdx
+
+    ; Append ", <flags>" if flags != 0
+    mov rax, [rbp - SPR_FLAGS]
+    test rax, rax
+    jz .spr_close
+
+    mov byte [r13], ','
+    mov byte [r13 + 1], ' '
+    add r13, 2
+
+    lea rbx, [rel spr_flag_table]
+.spr_flag_loop:
+    mov rax, [rbx]
+    test rax, rax
+    jz .spr_flag_rest
+    test [rbp - SPR_FLAGS], rax
+    jz .spr_flag_next
+    not rax
+    and [rbp - SPR_FLAGS], rax
+    cmp qword [rbp - SPR_ANY], 0
+    je .spr_flag_no_bar
+    mov byte [r13], '|'
+    inc r13
+.spr_flag_no_bar:
+    mov qword [rbp - SPR_ANY], 1
+    mov rsi, [rbx + 8]
+.spr_copy_name:
+    movzx eax, byte [rsi]
+    test al, al
+    jz .spr_flag_next
+    mov [r13], al
+    inc r13
+    inc rsi
+    jmp .spr_copy_name
+.spr_flag_next:
+    add rbx, 16
+    jmp .spr_flag_loop
+
+.spr_flag_rest:
+    mov rax, [rbp - SPR_FLAGS]
+    test rax, rax
+    jz .spr_close
+    cmp qword [rbp - SPR_ANY], 0
+    je .spr_hex_no_bar
+    mov byte [r13], '|'
+    inc r13
+.spr_hex_no_bar:
+    mov byte [r13], '0'
+    mov byte [r13 + 1], 'x'
+    add r13, 2
+    ; Emit lowercase hex of eax (non-zero uint32)
+    mov ecx, 28
+    xor edx, edx                ; started flag
+    lea r8, [rel spr_hex_digits]
+.spr_hex_loop:
+    mov r9d, eax
+    shr r9d, cl
+    and r9d, 0xF
+    test edx, edx
+    jnz .spr_hex_emit
+    test r9d, r9d
+    jz .spr_hex_next
+    mov edx, 1
+.spr_hex_emit:
+    movzx r9d, byte [r8 + r9]
+    mov [r13], r9b
+    inc r13
+.spr_hex_next:
+    sub ecx, 4
+    jns .spr_hex_loop
+
+.spr_close:
+    mov byte [r13], ')'
+    inc r13
+
+    mov rdi, [rbp - SPR_BUF]
+    mov rsi, r13
+    sub rsi, rdi
+    call str_new_heap
+    mov rbx, rax
+    mov rdi, [rbp - SPR_BUF]
+    extern ap_free
+    call ap_free
+    mov rdi, [rbp - SPR_REPR]
+    call obj_decref
+    mov rax, rbx
+    mov edx, TAG_PTR
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.spr_fail:
+    mov rdi, [rbp - SPR_BUF]
+    test rdi, rdi
+    jz .spr_f1
+    call ap_free
+.spr_f1:
+    mov rdi, [rbp - SPR_REPR]
+    test rdi, rdi
+    jz .spr_f2
+    call obj_decref
+.spr_f2:
+    mov rdi, [rbp - SPR_TMP]
+    test rdi, rdi
+    jz .spr_f3
+    call obj_decref
+.spr_f3:
+    RET_NULL
+    pop r13
+    pop r12
+    pop rbx
     leave
     ret
 END_FUNC sre_pattern_repr
@@ -2600,6 +2872,7 @@ END_FUNC sre_strcmp
 ;; __copy__ / __deepcopy__ — patterns are effectively immutable.
 ;; Returns self (INCREF'd).
 ;; ============================================================================
+global sre_pattern_copy_method
 DEF_FUNC sre_pattern_copy_method
     mov rax, [rdi]             ; self payload
     INCREF rax
@@ -2675,19 +2948,19 @@ DEF_FUNC sre_pattern_richcompare
     cmp r13d, PY_NE
     je .prc_compare
 
-    ; Return NotImplemented → for now return False
-    xor eax, eax
-    RET_NONE
+    ; Ordering comparisons are not defined on re.Pattern -> NotImplemented (NULL)
+.prc_notimpl:
+    RET_NULL
     jmp .prc_ret
 
 .prc_compare:
-    ; Check right is also a Pattern
+    ; Check right is also a Pattern; if not, return NotImplemented (NULL)
     cmp r8d, TAG_PTR
-    jne .prc_ne_result
+    jne .prc_notimpl
     mov rax, [r12 + PyObject.ob_type]
     lea rcx, [rel sre_pattern_type]
     cmp rax, rcx
-    jne .prc_ne_result
+    jne .prc_notimpl
 
     ; Compare flags
     mov eax, [rbx + SRE_PatternObject.flags]
