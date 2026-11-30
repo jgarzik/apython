@@ -1249,6 +1249,28 @@ DEF_FUNC methods_init
     mov rdi, rax
     call type_stamp_methods
 
+    ;; --- anext_awaitable (returned by anext(ait, default)) ---
+    call dict_new
+    mov rbx, rax
+
+    extern aa_dunder_iter
+    extern aa_dunder_next
+    extern aa_method_send
+    extern aa_method_close
+    extern aa_method_throw
+    ADD_FN mn___iter__, aa_dunder_iter
+    ADD_FN mn___await__, aa_dunder_iter
+    ADD_FN mn___next__, aa_dunder_next
+    ADD_FN mn_send, aa_method_send
+    ADD_FN mn_close, aa_method_close
+    ADD_FN mn_throw, aa_method_throw
+
+    extern anext_awaitable_type
+    lea rax, [rel anext_awaitable_type]
+    mov [rax + PyTypeObject.tp_dict], rbx
+    mov rdi, rax
+    call type_stamp_methods
+
     ;; A coroutine is awaited rather than iterated, so it gets the same
     ;; three methods and the cr_* spellings of the same fields.
     call dict_new

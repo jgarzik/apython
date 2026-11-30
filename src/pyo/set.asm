@@ -1340,11 +1340,43 @@ END_FUNC set_contains_sq
 ;; the exact same probe sequence, tombstone handling, and restart-after-__eq__
 ;; guard.
 ;; ============================================================================
-DEF_FUNC set_remove
+SRM_TMP   equ 8             ; temporary frozenset for an unhashable set key, or 0
+SRM_KEY   equ 16            ; key Value passed to frozenset_type_call
+SRM_FRAME equ 32            ; + 4 pushes = 64, 16-aligned
+DEF_FUNC set_remove, SRM_FRAME
     push rbx
     push r12
     push r13
-    push r14                    ; unused; the pair keeps rsp 16-aligned
+    push r14
+
+    mov qword [rbp - SRM_TMP], 0
+    V_TEST_PTR rsi, rax
+    ja .sr_not_set
+    test rsi, rsi
+    jz .sr_not_set
+    mov rax, [rsi + PyObject.ob_type]
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_SET_SUBCLASS
+    jz .sr_not_set
+    mov rcx, [rax + PyTypeObject.tp_hash]
+    test rcx, rcx
+    jz .sr_unhashable
+    lea rdx, [rel hash_not_implemented]
+    cmp rcx, rdx
+    jne .sr_not_set
+.sr_unhashable:
+    mov [rbp - SRM_KEY], rsi
+    push rdi
+    lea rsi, [rbp - SRM_KEY]
+    lea rdi, [rel frozenset_type]
+    mov edx, 1
+    call frozenset_type_call    ; err: tested below, after pop
+    pop rdi
+    V_UNPACK rax, rdx
+    test rax, rax
+    jz .sr_not_found
+    mov [rbp - SRM_TMP], rax
+    mov rsi, rax
+.sr_not_set:
 
     mov rbx, rdi                ; set
     mov r12, rsi                ; the key, a Value
@@ -1377,6 +1409,15 @@ DEF_FUNC set_remove
     mov rax, -1
 
 .sr_done:
+    mov rdi, [rbp - SRM_TMP]
+    test rdi, rdi
+    jz .sr_out
+    push rax
+    sub rsp, 8
+    call obj_decref
+    add rsp, 8
+    pop rax
+.sr_out:
     pop r14
     pop r13
     pop r12
