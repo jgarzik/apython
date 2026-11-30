@@ -47,27 +47,12 @@ An entry leaves this file in the commit that closes it.
 
 ## The platform surface
 
-- **`faulthandler` reports deliberate faults, and is silent for a real
-  crash.**  CPython's is a C module and has to be: its whole point is to
-  report a crash, and by then calling into the interpreter is not safe -- its
-  handler writes the traceback from the signal context itself.  `lib/`'s is
-  Python over the `signal` module, so its handlers run the way every
-  Python-level signal handler in this tree runs: the C handler records the
-  signal and the eval loop delivers it at the top of an instruction.
-
-  That is enough for a signal a program RAISES -- `register(SIGUSR1)` really
-  does dump -- and for `dump_traceback_later`, which is `setitimer` with
-  SIGALRM and really does fire.  It is not enough for a genuine SIGSEGV: the
-  process is already somewhere the eval loop will not be reached, so the
-  report never comes.
-
-  Writing it in assembly would not be enough either; it would have to walk
-  r12's frame chain from the signal context and write with a raw `write(2)`,
-  never touching the allocator or the eval loop.  That is a real piece of
-  work for a report that only matters when the interpreter has already
-  failed, and having the module at all is what 113 of test_regrtest's tests
-  were waiting on.  `all_threads` is accepted and ignored: the dump is of the
-  calling thread only.
+- **`faulthandler` shows Python frames from the `_thread` shim.** CPython
+  implements thread startup and primitive locks in C, so those frames are
+  absent from its dumps. The signal handler reads the snapshot published
+  before a call or at a periodic bytecode checkpoint. Explicit dumps refresh
+  all requested stacks. Native stack exhaustion still needs an alternate
+  signal stack installed by apython.
 
 ## Performance, where the answer is already right
 
@@ -430,9 +415,9 @@ where CPython's is a variable-length digit array; a str keeps UTF-8 with a byte
 length and a code-point length, where CPython's keeps a latin-1/UCS-2/UCS-4
 body with a different header.
 
-`object.__sizeof__` answers `tp_basicsize` and each type that knows better
-adds its own variable part, which is the shape CPython uses -- so the numbers
-move correctly with the data even though they do not match.
+`object.__sizeof__` includes the payload and terminator for bytes. For other
+types its default is `tp_basicsize`. Types with their own `__sizeof__` can
+include variable storage.
 
 What this costs is `test.support.check_sizeof`, which asserts exact figures:
 those tests fail rather than crash, and they are measuring CPython's layout
