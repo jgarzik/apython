@@ -2025,12 +2025,16 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     je .lsa_attr_mode
 
     ; Method mode: CPython order: push func (deeper), then self (TOS) -- but
-    ; only for something that BINDS.  A module-level builtin parked in a class
-    ; body does not, and pushing self under it prepends the receiver to its
-    ; arguments: `super().f([1,2])` for `f = len` became len(self, [1,2]).
+    ; only for something that BINDS, and only when super() is instance-bound.
+    ; A class-bound super(C, cls) has LSA_SELF == LSA_ORIGIN (descriptor
+    ; __get__(None, cls)), so a plain function stays unbound (e.g.
+    ; IntEnum.__dict__['__new__'] accessed via super().__new__(cls, val)).
+    mov [rbp - LSA_ATTR], rax
     cmp qword [rbp - LSA_ATTR_TAG], TAG_PTR
     jne .lsa_method_unbound
-    mov [rbp - LSA_ATTR], rax
+    mov rcx, [rbp - LSA_SELF]
+    cmp rcx, [rbp - LSA_ORIGIN]
+    je .lsa_method_unbound
     mov rdi, rax
     xor esi, esi                   ; super() has already chosen the receiver
     call builtin_should_bind     ; err: no receiver given, nothing to refuse
