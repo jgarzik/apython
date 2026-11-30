@@ -172,6 +172,7 @@ ok tokenize
 ok tomllib
 ok trace
 ok traceback
+ok tracemalloc
 ok tty
 ok turtledemo
 ok types
