@@ -451,6 +451,17 @@ DEF_FUNC_BARE eval_hook_thunk
     test qword [rel eval_hook_mask], 12
     jz .eht_no_snapshot
     mov rdi, [gs:ThreadState.ts_self]
+    ; A native call can block or fault before the next dispatch. Publish
+    ; its exact call site. Sample other bytecode so -X dev does not spend
+    ; most execution time formatting Python stacks.
+    cmp eax, OP_CALL
+    je .eht_check_snapshot
+    cmp eax, OP_CALL_FUNCTION_EX
+    je .eht_check_snapshot
+    dec dword [rdi + ThreadState.ts_fault_budget]
+    jg .eht_no_snapshot
+.eht_check_snapshot:
+    mov dword [rdi + ThreadState.ts_fault_budget], 64
     cmp [rdi + ThreadState.ts_fault_frame], r12
     jne .eht_snapshot
     mov rdx, [r12 + PyFrame.code]

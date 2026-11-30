@@ -484,6 +484,7 @@ DEF_FUNC_BARE faultdump_after_fork
     jnz .next
     mov qword [gs:ThreadState.ts_fault_slot], 0
     mov qword [gs:ThreadState.ts_fault_frame], 0
+    mov qword [gs:ThreadState.ts_fault_budget], 0
     ret
 END_FUNC faultdump_after_fork
 
