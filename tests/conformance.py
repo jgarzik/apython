@@ -104,12 +104,18 @@ def read_outcomes(events, returncode):
 
 
 def run_module(side, binary, worker, lib, output, module, source, timeout, limit,
-               retests):
+               retests, pycache):
     label = side + "-" + module
     event_path = output / (label + ".jsonl")
     event_path.unlink(missing_ok=True)
     env = os.environ.copy()
-    env.update(PYTHONPATH=str(lib), PYTHONDONTWRITEBYTECODE="1")
+    env.update(
+        PYTHONPATH=str(lib),
+        PYTHONDONTWRITEBYTECODE="1",
+        # Isolate pycache lookups to an empty directory so stale *.apython-312.pyc
+        # files inside CPython's Lib/ never shadow the current compiler.
+        PYTHONPYCACHEPREFIX=str(pycache),
+    )
     # Children inherit the address limit. Keep each test in its own session
     # so even a forked child that outlives the test can be reaped on timeout.
     command = [
@@ -187,6 +193,8 @@ def sweep(args, modules, output, scope):
         (prefix / "lib").symlink_to(ROOT / "lib", target_is_directory=True)
         (prefix / "stdlib").symlink_to(args.lib, target_is_directory=True)
         (prefix / "build").symlink_to(ROOT / "build", target_is_directory=True)
+        pycache = prefix / "pycache"
+        pycache.mkdir()
 
         jobs = {}
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
@@ -199,7 +207,7 @@ def sweep(args, modules, output, scope):
                     retests = [rule for rule in scope["retest"]
                                if rule.startswith("test." + name + ".")] if side == "ap" else []
                     args_for_module = (side, binary, worker, args.lib, output,
-                                       name, source, timeout, limit, retests)
+                                       name, source, timeout, limit, retests, pycache)
                     jobs[name, side] = pool.submit(run_module, *args_for_module)
             report(((suite, name, jobs[name, "ap"].result(), jobs[name, "cp"].result())
                     for suite, name, _ in modules), scope["exclude"])
