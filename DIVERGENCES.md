@@ -313,7 +313,7 @@ table can hold two storages there is something to measure against.
 
 ## `platform.python_implementation()` answers `CPython`
 
-`sys.version` is `3.12.0 (apython 0.6.0) [NASM x86-64]`, including the
+`sys.version` is `3.12.9 (apython 0.7.0) [NASM x86-64]`, including the
 bracketed compiler field that `platform._sys_version`'s regex expects
 (`\[([^\]]+)\]?`).  Without a bracketed field, `platform` raises
 `ValueError: failed to parse CPython sys.version`.
