@@ -704,7 +704,7 @@ DEF_FUNC codec_via_python, CVP_FRAME
     ; Both callables come out at once: the module is imported either way, and
     ; caching only the one asked for means importing again for the other.
     push rbx
-    CSTRING rdi, "encode"
+    CSTRING rdi, "_encode_text"
     call str_from_cstr_heap
     push rax
     mov rdi, [rbx + PyModuleObject.mod_dict]
@@ -719,7 +719,7 @@ DEF_FUNC codec_via_python, CVP_FRAME
     pop rbx
 
     push rbx
-    CSTRING rdi, "decode"
+    CSTRING rdi, "_decode_text"
     call str_from_cstr_heap
     push rax
     mov rdi, [rbx + PyModuleObject.mod_dict]
