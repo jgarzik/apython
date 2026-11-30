@@ -4,7 +4,11 @@ import signal
 import sys
 
 import _faulthandler
-from _faulthandler import disable, is_enabled, _read_null, _sigabrt, _sigfpe, _sigsegv
+from _faulthandler import (
+    cancel_dump_traceback_later, disable, is_enabled,
+    _read_null, _sigabrt, _sigfpe, _sigsegv,
+)
+from operator import index
 
 __all__ = [
     "enable", "disable", "is_enabled", "dump_traceback",
@@ -12,8 +16,8 @@ __all__ = [
     "dump_traceback_later", "cancel_dump_traceback_later",
 ]
 
-_state = {"registered": {}, "later": None}
-
+_FATAL = frozenset((signal.SIGILL, signal.SIGABRT, signal.SIGBUS,
+                    signal.SIGFPE, signal.SIGSEGV))
 
 def _destination(file):
     if file is None:
@@ -46,103 +50,48 @@ def dump_traceback(file=None, all_threads=True):
     _faulthandler.dump_traceback(fd, bool(all_threads))
 
 
-def _fileno(file):
-    return _destination(file)[0]
-
-
-def _write(fd, text):
-    import os
-    data = text.encode("utf-8", "backslashreplace")
-    while data:
-        n = os.write(fd, data)
-        if n <= 0:
-            break
-        data = data[n:]
-
-
-def _dump(fd, frame):
-    lines = ["Stack (most recent call first):\n"]
-    while frame is not None:
-        code = frame.f_code
-        lines.append('  File "%s", line %d in %s\n'
-                     % (code.co_filename, frame.f_lineno, code.co_name))
-        frame = frame.f_back
-    _write(fd, "".join(lines))
-
-
-def _make_handler(fd, previous):
-    def handler(signum, frame):
-        _dump(fd, frame)
-        if callable(previous):
-            previous(signum, frame)
-    return handler
+def _signum(signum):
+    signum = index(signum)
+    if not 0 < signum < signal.NSIG:
+        raise ValueError("signal number out of range")
+    if signum in _FATAL:
+        raise RuntimeError("signal %d cannot be registered, use enable() instead"
+                           % signum)
+    return signum
 
 
 def register(signum, file=None, all_threads=True, chain=False):
-    """Dump a traceback when `signum` is received, then optionally chain."""
-    signum = int(signum)
-    fd = _fileno(file)
-    previous = signal.getsignal(signum)
-    handler = _make_handler(fd, previous if chain else None)
-    signal.signal(signum, handler)
-    _state["registered"][signum] = (fd, chain, previous)
+    """Dump stacks when signum is received and optionally chain its handler."""
+    signum = _signum(signum)
+    fd, file = _destination(file)
+    _faulthandler.register(signum, fd, bool(all_threads), bool(chain), file)
 
 
 def unregister(signum):
-    """Undo register(); True when it had been registered."""
-    signum = int(signum)
-    entry = _state["registered"].pop(signum, None)
-    if entry is None:
-        return False
-    previous = entry[2]
-    try:
-        signal.signal(signum, previous if previous is not None
-                      else signal.SIG_DFL)
-    except (OSError, ValueError, RuntimeError):
-        pass
-    return True
+    """Restore signum's previous handler and report whether it was registered."""
+    return _faulthandler.unregister(_signum(signum))
 
 
 def dump_traceback_later(timeout, repeat=False, file=None, exit=False):
-    """Dump a traceback after `timeout` seconds, as a watchdog.
-
-    signal.setitimer with SIGALRM, so it fires wherever a Python-level signal
-    handler can run -- which is at the top of an instruction, and therefore
-    not inside a C loop that never returns.
-    """
-    if timeout <= 0:
+    """Dump all threads after timeout seconds, even in a blocking native call."""
+    # Unlike float(), the numeric argument converter does not accept strings.
+    if isinstance(timeout, (str, bytes, bytearray)):
+        raise TypeError("timeout must be a real number")
+    timeout = float(timeout)
+    if not timeout > 0:
         raise ValueError("timeout must be greater than 0")
-    fd = _fileno(file)
-
-    def fired(signum, frame):
-        _write(fd, "Timeout (%s)!\n" % (_format_timeout(timeout),))
-        _dump(fd, frame)
-        if exit:
-            import os
-            os._exit(1)
-        if not repeat:
-            cancel_dump_traceback_later()
-
-    signal.signal(signal.SIGALRM, fired)
-    interval = timeout if repeat else 0.0
-    signal.setitimer(signal.ITIMER_REAL, timeout, interval)
-    _state["later"] = (fd, exit)
-
-
-def cancel_dump_traceback_later():
-    """Disarm the watchdog dump_traceback_later armed."""
-    if _state["later"] is None:
-        return
-    try:
-        signal.setitimer(signal.ITIMER_REAL, 0.0, 0.0)
-        signal.signal(signal.SIGALRM, signal.SIG_DFL)
-    except (OSError, ValueError, RuntimeError):
-        pass
-    _state["later"] = None
-
-
-def _format_timeout(seconds):
-    seconds = int(seconds)
+    if timeout >= 9223372036.854776:
+        raise OverflowError("timeout value is too large")
+    micros = int(timeout * 1000000)
+    if micros == 0:
+        raise ValueError("timeout must be greater than 0")
+    fd, file = _destination(file)
+    seconds, fraction = divmod(micros, 1000000)
     hours, seconds = divmod(seconds, 3600)
     minutes, seconds = divmod(seconds, 60)
-    return "%d:%02d:%02d" % (hours, minutes, seconds)
+    when = "%d:%02d:%02d" % (hours, minutes, seconds)
+    if fraction:
+        when += ".%06d" % fraction
+    header = ("Timeout (%s)!\n" % when).encode("ascii")
+    _faulthandler.dump_traceback_later(fd, micros, bool(repeat), bool(exit),
+                                       header, file)

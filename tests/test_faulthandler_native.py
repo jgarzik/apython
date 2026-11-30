@@ -35,3 +35,22 @@ result = subprocess.run([sys.executable, "-E", "-c", code],
                         capture_output=True, timeout=10)
 print(result.returncode)
 print(result.stderr.decode("ascii").rstrip())
+
+code = """
+import ctypes
+import faulthandler
+
+def wait():
+    ctypes.CDLL(None).usleep(300000)
+
+faulthandler.dump_traceback_later(30)
+faulthandler.dump_traceback_later(0.05)
+wait()
+faulthandler.cancel_dump_traceback_later()
+faulthandler.cancel_dump_traceback_later()
+"""
+result = subprocess.run([sys.executable, "-E", "-c", code],
+                        capture_output=True, timeout=10)
+print(result.returncode)
+print(result.stderr.count(b"Timeout (0:00:00.050000)!") == 1)
+print(b'  File "<string>", line 6 in wait' in result.stderr)

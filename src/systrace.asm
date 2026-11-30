@@ -85,7 +85,8 @@ align 64
 systrace_lock:   dd 0
 align 8
 
-; bit 0 = -t opcode printer, bit 1 = sys.settrace, bit 2 = fault snapshots.
+; Bits 0 and 1 select -t and sys.settrace. Bits 2 and 3 select fault snapshots
+; for installed signal handlers and the native watchdog respectively.
 global eval_hook_mask
 eval_hook_mask:  dq 0
 
@@ -115,9 +116,9 @@ section .text
 ;; ============================================================================
 global eval_hooks_set
 DEF_FUNC eval_hooks_set
-    RT_LOCK_GATED systrace_lock
+    RT_LOCK systrace_lock
     call eval_hooks_set_locked
-    RT_UNLOCK_GATED systrace_lock
+    RT_UNLOCK systrace_lock
     leave
     ret
 END_FUNC eval_hooks_set
@@ -919,7 +920,7 @@ DEF_FUNC systrace_install, STI_FRAME
     push r12
     mov rbx, rdi
     mov r12, rsi
-    RT_LOCK_GATED systrace_lock
+    RT_LOCK systrace_lock
     mov rax, [rbx + ThreadState.sys_tracefunc]
     mov [rbp - STI_OLD], rax
     mov [rbx + ThreadState.sys_tracefunc], r12
@@ -945,7 +946,7 @@ DEF_FUNC systrace_install, STI_FRAME
     mov eax, 1
 .sti_store:
     mov [rbx + ThreadState.systrace_any], rax
-    RT_UNLOCK_GATED systrace_lock
+    RT_UNLOCK systrace_lock
     ; The old function last: releasing it can run Python.
     mov rdi, [rbp - STI_OLD]
     test rdi, rdi

@@ -448,7 +448,7 @@ END_FUNC eval_dispatch
 DEF_FUNC_BARE eval_hook_thunk
     push rax
     push rcx                    ; two pushes: rsp keeps whatever alignment it had
-    test qword [rel eval_hook_mask], 4
+    test qword [rel eval_hook_mask], 12
     jz .eht_no_snapshot
     mov rdi, [gs:ThreadState.ts_self]
     mov rsi, r12
