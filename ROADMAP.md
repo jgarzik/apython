@@ -82,7 +82,6 @@ Each item is a single absent name or module with tests behind it.
 
 | Item | Tests | Work |
 |---|---|---|
-| `_tracemalloc` | 51 | Hook `ap_malloc`; also what `-X tracemalloc` and `ResourceWarning`'s hint want |
 | `sys.monitoring` | 66 | PEP 669 per-code-object instrumentation and event dispatch |
 
 ### Phase 2 -- The platform surface
@@ -96,8 +95,9 @@ on what is missing, so none of this shows in the headline.
 - **`posix` remaining edge calls.** `getpriority`/`setpriority`, `unshare`,
   `tcsetpgrp`, and `execve(fd)` support.
 - **`select`, `time`, `mmap`.** A handful of constants each; `clock_settime`.
-- **`faulthandler`, 34.** Reports nothing for a real fault.  Needs a handler
-  that walks the frame chain from signal context with raw `write(2)`.
+- **`faulthandler`, 7.** Two all-thread dump tests see extra `_thread` shim
+  frames. Stack exhaustion needs an alternate signal stack. Four tests
+  exercise CPython's native fatal-error or extension-module reporting.
 
 ### Phase 3 -- Remaining introspection & Argument Clinic
 
@@ -117,8 +117,9 @@ on what is missing, so none of this shows in the headline.
   byte has the wrong message (`test_compile` 63).
 - **Tracing.** Remaining trace event edge cases in `test_sys_settrace` (77),
   `test_pdb` (10), `test_bdb` (4), and `test_cprofile`.
-- **`tokenize`**: 11 failures remaining, primarily PEP 701 f-string
-  `FSTRING_START`/`FSTRING_MIDDLE`/`FSTRING_END` token splitting.
+- **`tokenize`, 3.** Two variants of the basic tokenizer test expect a
+  different indentation error offset. The third checks the compiler's
+  diagnostic for invalid source bytes inside an f-string.
 
 ### Phase 5 -- Remaining typing edge cases
 
@@ -130,8 +131,7 @@ on what is missing, so none of this shows in the headline.
 - **Interactive mode.** Incomplete-input compilation and continuation,
   `PYTHONSTARTUP`, and `readline`.
   See `test_repl`, `test_code_module`, and `test_readline`.
-- **Remaining flags/env vars:** `-X faulthandler`, `-X tracemalloc`,
-  `PYTHONVERBOSE`, `PYTHONFAULTHANDLER`, `PYTHONTRACEMALLOC`.
+- **Remaining startup environment variable.** `PYTHONVERBOSE`.
 - **`sys`.** `monitoring`, `getdlopenflags`; `sys.hash_info.algorithm` and the
   hash values for str and tuple differ (`test_hash`, `test_tuple`).
 - Remaining yield: `test_cmd_line` (11), `test_cmd_line_script` (6),

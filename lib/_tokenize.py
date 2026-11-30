@@ -19,6 +19,9 @@ DEDENT = 6
 OP = 55
 AWAIT = 56
 ASYNC = 57
+FSTRING_START = 61
+FSTRING_MIDDLE = 62
+FSTRING_END = 63
 COMMENT = 64
 NL = 65
 ERRORTOKEN = 66
@@ -50,6 +53,8 @@ _MATCH_OPEN = {')': '(', ']': '[', '}': '{'}
 
 _MAX_INDENT = 100
 _MAX_PARENS = 200
+_MAX_FSTRING = 149
+_MAX_FSTRING_FIELDS = 3
 
 # Every prefix a 3.12 string literal may carry, in either case.
 _STRING_PREFIXES = frozenset((
@@ -67,6 +72,70 @@ def _is_id_continue(c):
 
 class TokenError(Exception):
     pass
+
+
+class _FString:
+    def __init__(self, prefix, quote, start, line):
+        self.raw = 'r' in prefix.lower()
+        self.quote = quote
+        self.start = start
+        self.line = line
+        # Each field owns the brace at its recorded parenthesis depth.
+        self.fields = []
+        self.in_format = False
+        self.middle_start = None
+        self.middle_parts = []
+        self.middle_lines = []
+
+    def unterminated(self, lnum):
+        kind = 'triple-quoted f-string' if len(self.quote) == 3 else 'f-string'
+        row, col = self.start
+        return SyntaxError(
+            "unterminated %s literal (detected at line %d)" % (kind, lnum),
+            ('<string>', row, col + 1, self.line))
+
+    def scan_middle(self, line, pos, lnum):
+        """Return the end of a literal chunk and the delimiter that follows."""
+        i = pos
+        while i < len(line):
+            c = line[i]
+            if line.startswith(self.quote, i):
+                return i, 'quote'
+            if c in '{}':
+                if not self.fields and line.startswith(c * 2, i):
+                    return i + 1, 'escape'
+                return i, c
+            if c in '\r\n' and len(self.quote) == 1:
+                if self.in_format:
+                    return i, 'newline'
+                raise self.unterminated(lnum)
+            if c == '\\' and i + 1 < len(line):
+                if not self.raw and line.startswith('\\N{', i):
+                    name_end = line.find('}', i + 3)
+                    if name_end != -1:
+                        i = name_end + 1
+                        continue
+                if line[i + 1] not in '{}':
+                    i += 2
+                    if line.startswith('\r\n', i - 1):
+                        i += 1
+                    continue
+            i += 1
+        return i, None
+
+    def middle(self, line, pos, end, lnum, delimiter):
+        if self.middle_start is None:
+            self.middle_start = (lnum, pos)
+        self.middle_parts.append(line[pos:end])
+        self.middle_lines.append(line)
+        if delimiter is None:
+            return None
+        token = (FSTRING_MIDDLE, ''.join(self.middle_parts),
+                 self.middle_start, (lnum, end), ''.join(self.middle_lines))
+        self.middle_start = None
+        self.middle_parts.clear()
+        self.middle_lines.clear()
+        return token
 
 
 class TokenizerIter:
@@ -119,6 +188,7 @@ class TokenizerIter:
     def _run(self):
         indents = [0]
         paren_stack = []
+        fstrings = []
         contstr = None          # (text, quote, startpos, startline, is_triple)
         pending_indent = None   # (col, raw_ws, ws_lnum, ws_len)
         lnum = 0
@@ -147,7 +217,7 @@ class TokenizerIter:
                 contstr = None
                 blank_logical = False
                 pos = end
-            elif not paren_stack and at_line_start:
+            elif not paren_stack and not fstrings and at_line_start:
                 # Indentation, but only for a line that has something on it.
                 col = 0
                 while pos < maxpos:
@@ -173,6 +243,8 @@ class TokenizerIter:
                         nl = line[pos:]
                         end_col = pos + len(nl) if nl else pos + 1
                         yield (NL, nl, (lnum, pos), (lnum, end_col), line)
+                    else:
+                        line = ''
                     continue
                 if (line[pos] == '\\' and pos + 1 < maxpos
                         and line[pos + 1] in '\r\n'):
@@ -212,6 +284,38 @@ class TokenizerIter:
                 blank_logical = False
 
             while pos < maxpos:
+                fstring = fstrings[-1] if fstrings else None
+                if fstring is not None and (not fstring.fields or fstring.in_format):
+                    end, delimiter = fstring.scan_middle(line, pos, lnum)
+                    if delimiter == '}' and not fstring.fields:
+                        raise SyntaxError("f-string: single '}' is not allowed",
+                                          ('<string>', lnum, end + 1, line))
+                    token = fstring.middle(line, pos, end, lnum, delimiter)
+                    if delimiter is None:
+                        break
+                    if (token[1] or delimiter in ('}', 'newline')
+                            or (fstring.in_format and line.startswith('{{', end))):
+                        yield token
+                    pos = end
+                    if delimiter == 'escape':
+                        pos += 1
+                        continue
+                    if delimiter == 'quote':
+                        if fstring.fields:
+                            raise SyntaxError("unexpected EOF in multi-line statement",
+                                              ('<string>', lnum, 0, line))
+                        pos += len(fstring.quote)
+                        yield (FSTRING_END, fstring.quote, (lnum, end),
+                               (lnum, pos), line)
+                        fstrings.pop()
+                        continue
+                    if delimiter == '{':
+                        if len(fstring.fields) >= _MAX_FSTRING_FIELDS:
+                            raise SyntaxError("f-string: expressions nested too deeply",
+                                              ('<string>', lnum, pos + 1, line))
+                        fstring.fields.append((len(paren_stack) + 1, fstring.in_format))
+                    fstring.in_format = False
+
                 c = line[pos]
 
                 if c in ' \t\f':
@@ -254,8 +358,23 @@ class TokenizerIter:
                 quote_start = _string_prefix_end(line, pos)
                 if quote_start is not None:
                     quote = _quote_at(line, quote_start)
+                    prefix = line[pos:quote_start]
+                    if 'f' in prefix.lower():
+                        if len(fstrings) >= _MAX_FSTRING:
+                            raise SyntaxError("too many nested f-strings",
+                                              ('<string>', lnum, pos + 1, line))
+                        end = quote_start + len(quote)
+                        fstrings.append(_FString(prefix, quote, (lnum, pos), line))
+                        yield (FSTRING_START, line[pos:end], (lnum, pos),
+                               (lnum, end), line)
+                        pos = end
+                        blank_logical = False
+                        continue
                     end = _scan_string(line, quote_start + len(quote), quote)
                     if end is None:
+                        if fstring is not None and quote == fstring.quote and len(quote) == 1:
+                            raise SyntaxError("f-string: expecting '}'",
+                                              ('<string>', lnum, pos + 1, line))
                         if len(quote) == 3:
                             contstr = (line[pos:], quote, (lnum, pos),
                                        line, True)
@@ -307,6 +426,14 @@ class TokenizerIter:
 
                 ops = (_OPERATORS + _EXTRA_OPERATORS
                        if self._extra else _OPERATORS)
+                at_field = (fstring is not None and fstring.fields
+                            and len(paren_stack) == fstring.fields[-1][0])
+                if at_field and c == ':':
+                    ttype = OP if self._extra else _EXACT_OP[':']
+                    yield (ttype, ':', (lnum, pos), (lnum, pos + 1), line)
+                    pos += 1
+                    fstring.in_format = True
+                    continue
                 for op in ops:
                     if line.startswith(op, pos):
                         if op in _OPENERS:
@@ -332,6 +459,8 @@ class TokenizerIter:
                                 paren_stack.pop()
                             elif paren_stack:
                                 paren_stack.pop()
+                            if at_field and op == '}':
+                                _, fstring.in_format = fstring.fields.pop()
                         ttype = OP if self._extra else _EXACT_OP.get(op, OP)
                         yield (ttype, op, (lnum, pos), (lnum, pos + len(op)),
                                line)
@@ -348,7 +477,7 @@ class TokenizerIter:
 
             if pos >= maxpos and not line.endswith(('\n', '\r')):
                 # A last line with no newline still ends the logical one.
-                if not blank_logical and not paren_stack and contstr is None:
+                if not blank_logical and not paren_stack and not fstrings and contstr is None:
                     if self._extra:
                         yield (NEWLINE, '', (lnum, maxpos), (lnum, maxpos + 1),
                                line)
@@ -357,6 +486,13 @@ class TokenizerIter:
                                line)
                     at_line_start = True
                     blank_logical = True
+
+        if fstrings:
+            fstring = fstrings[-1]
+            if fstring.fields:
+                raise SyntaxError("unexpected EOF in multi-line statement",
+                                  ('<string>', lnum, len(line.rstrip('\r\n')) + 1, line))
+            raise fstring.unterminated(lnum)
 
         if contstr is not None:
             if contstr[4]:
@@ -380,8 +516,9 @@ class TokenizerIter:
             yield (ENDMARKER, '', (lnum, 0), (lnum, 0), '')
         else:
             for _ in indents[1:]:
-                yield (DEDENT, '', (lnum, -1), (lnum, -1), '')
-            yield (ENDMARKER, '', (lnum, -1), (lnum, -1), '')
+                yield (DEDENT, '', (lnum, -1), (lnum, -1), line)
+            if lnum:
+                yield (ENDMARKER, '', (lnum, -1), (lnum, -1), line)
 
 
 def _escaped(line, i):

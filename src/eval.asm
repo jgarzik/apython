@@ -441,14 +441,44 @@ END_FUNC eval_dispatch
 ;; entry per site on the indirect jump precisely so each predicts its own
 ;; successor.
 ;;
-;; Two independent reasons to be here -- `-t` printing opcodes and
-;; sys.settrace wanting line events -- so eval_hook_mask says which, and both
-;; run when both are on.  rax holds the opcode and ecx the argument, exactly
+;; The mask selects opcode printing, trace events, and fault snapshots.
+;; rax holds the opcode and ecx the argument, exactly
 ;; as the real handler expects them.
 ;; ============================================================================
 DEF_FUNC_BARE eval_hook_thunk
     push rax
     push rcx                    ; two pushes: rsp keeps whatever alignment it had
+    test qword [rel eval_hook_mask], 12
+    jz .eht_no_snapshot
+    mov rdi, [gs:ThreadState.ts_self]
+    ; A native call can block or fault before the next dispatch. Publish
+    ; its exact call site. Sample other bytecode so -X dev does not spend
+    ; most execution time formatting Python stacks.
+    cmp eax, OP_CALL
+    je .eht_check_snapshot
+    cmp eax, OP_CALL_FUNCTION_EX
+    je .eht_check_snapshot
+    dec dword [rdi + ThreadState.ts_fault_budget]
+    jg .eht_no_snapshot
+.eht_check_snapshot:
+    mov dword [rdi + ThreadState.ts_fault_budget], 64
+    cmp [rdi + ThreadState.ts_fault_frame], r12
+    jne .eht_snapshot
+    mov rdx, [r12 + PyFrame.code]
+    cmp [rdi + ThreadState.ts_fault_code], rdx
+    jne .eht_snapshot
+    lea rdx, [rbx - 2]
+    cmp rdx, [rdi + ThreadState.ts_fault_ip_start]
+    jb .eht_snapshot
+    cmp rdx, [rdi + ThreadState.ts_fault_ip_end]
+    jb .eht_no_snapshot
+.eht_snapshot:
+    mov rsi, r12
+    extern faultdump_publish
+    call faultdump_publish
+    mov rax, [rsp + 8]
+    mov rcx, [rsp]
+.eht_no_snapshot:
     test qword [rel eval_hook_mask], 1
     jz .eht_no_print
     mov edi, eax

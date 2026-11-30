@@ -63,6 +63,9 @@ extern statistics_module_create
 extern symtable_module_create
 extern pyexpat_module_create
 extern thread_module_create
+extern faulthandler_module_create
+extern tracemalloc_module_create
+extern testtracemalloc_module_create
 extern uuid_module_create
 
 section .rodata
@@ -95,6 +98,7 @@ bm_n_curses:  db "_curses", 0
 bm_n_curses_panel: db "_curses_panel", 0
 bm_n_dbm:      db "_dbm", 0
 bm_n_elementtree: db "_elementtree", 0
+bm_n_faulthandler: db "_faulthandler", 0
 bm_n_functools: db "_functools", 0
 bm_n_gdbm:     db "_gdbm", 0
 bm_n_heapq:    db "_heapq", 0
@@ -117,6 +121,8 @@ bm_n_symtable: db "_symtable", 0
 bm_n_impcore:  db "_impcore", 0
 bm_n_pyexpat:  db "_pyexpatcore", 0
 bm_n_thread:   db "_threadcore", 0
+bm_n_tracemalloc: db "_tracemalloc", 0
+bm_n_testtracemalloc: db "_testtracemalloc", 0
 bm_n_uuid:     db "_uuid", 0
 
 align 8
@@ -139,6 +145,7 @@ builtin_module_table:
     dq bm_n_curses_panel, curses_panel_module_create
     dq bm_n_dbm,      dbm_module_create
     dq bm_n_elementtree, elementtree_module_create
+    dq bm_n_faulthandler, faulthandler_module_create
     dq bm_n_functools, functools_module_create
     dq bm_n_gdbm,     gdbm_module_create
     dq bm_n_heapq,    heapq_module_create
@@ -161,7 +168,9 @@ builtin_module_table:
     dq bm_n_stat,     stat_module_create
     dq bm_n_statistics, statistics_module_create
     dq bm_n_symtable, symtable_module_create
+    dq bm_n_testtracemalloc, testtracemalloc_module_create
     dq bm_n_thread,   thread_module_create
+    dq bm_n_tracemalloc, tracemalloc_module_create
     dq bm_n_uuid,     uuid_module_create
     dq bm_n_weakref,  weakref_module_create
     dq bm_n_zlib,     zlib_module_create

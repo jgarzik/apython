@@ -67,6 +67,9 @@ remaining gaps.
   loop and TCP streams, with direct Linux syscalls for core I/O paths.
 - **DWARF debug symbols** — full GDB support with frame-pointer unwinding,
   function boundaries, and `.asm` source-level stepping.
+- **Runtime diagnostics** — `tracemalloc` tracks allocator blocks and their
+  Python source locations. `faulthandler` writes stack snapshots on fatal
+  signals and watchdog timeouts, including during blocking native calls.
 
 ## AI LLM Level
 

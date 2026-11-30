@@ -650,6 +650,22 @@
     call obj_decref
 %endmacro
 
+; A Python freelist hands out a previously allocated block as a new object.
+; rax is the object pointer, %1 the allocation prefix, and %2 the object size.
+%macro TRACE_FREELIST_REUSE 2
+    extern tracemalloc_running
+    extern tracemalloc_record
+    cmp dword [rel tracemalloc_running], 0
+    je %%done
+    lea rdi, [rax - %1]
+    mov esi, %1 + %2
+    call tracemalloc_record
+%if %1 != 0
+    add rax, %1
+%endif
+%%done:
+%endmacro
+
 ; Load co_names payload pointer (&tuple.ob_item[0]) into a register
 %macro LOAD_CO_NAMES 1          ; %1 = dest reg
     mov %1, [gs:ThreadState.eval_co_names]

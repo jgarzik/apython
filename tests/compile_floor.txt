@@ -260,6 +260,7 @@ test_descriptor_class_access
 test_descriptor_receiver
 test_descriptors
 test_descriptor_subclass
+test_diagnostics_startup
 test_dict_assign_with_property
 test_dict_bugs
 test_dict_clear_reentrant
@@ -338,6 +339,7 @@ test_exec_builtins_value
 test_exec_custom_locals
 test_extended_slice
 test_faulthandler
+test_faulthandler_native
 test_fileio
 test_final_types
 test_float_as_integer_ratio
@@ -904,9 +906,12 @@ test_time_clocks
 test_time_module
 test_time_ns
 test_tokenize_edges
+test_tokenize_fstring
 test_traceback_carets
 test_traceback
 test_traceback_tb_next
+test_tracemalloc_domains
+test_tracemalloc
 test_trace_pending_keywords
 test_truthiness
 test_tuple_identity

@@ -151,6 +151,14 @@ DEF_FUNC frame_pool_get
     lea rdx, [rcx + FRAME_POOL_COUNT]     ; &pool_count_N
     dec dword [rdx]
     ; rax = recycled frame
+    extern tracemalloc_running
+    extern tracemalloc_record
+    cmp dword [rel tracemalloc_running], 0
+    je .fp_reused
+    mov esi, edi
+    mov rdi, rax
+    call tracemalloc_record
+.fp_reused:
     leave
     ret
 

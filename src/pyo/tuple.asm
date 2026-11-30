@@ -74,6 +74,7 @@ DEF_FUNC tuple_new
     mov rdx, [rax]                      ; next link in dead header
     mov [rcx + TUPLE_POOL_HEAD], rdx
     dec dword [rcx + 8]         ; count--
+    TRACE_FREELIST_REUSE GC_HEAD_SIZE, PyTupleObject_size
     INIT_OBJ_RC rax
     mov rbx, rax
     mov [rbx + PyTupleObject.ob_size], r12

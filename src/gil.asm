@@ -49,6 +49,9 @@ extern brc_register_thread
 extern brc_drain_thread
 extern brc_reset_after_fork
 extern alloc_reset_after_fork
+extern tracemalloc_fork_prepare
+extern tracemalloc_fork_done
+extern faultdump_thread_exit, faultdump_after_fork, faulthandler_after_fork
 extern systrace_after_fork_child
 extern weakref_reset_after_fork
 extern gc_reset_after_fork
@@ -101,6 +104,9 @@ DEF_FUNC gil_init
     call mallopt
     call pthread_self
     mov [gs:ThreadState.ts_ident], rax
+    mov eax, SYS_gettid_nr
+    syscall
+    mov [gs:ThreadState.ts_native_id], rax
     mov rax, [gs:ThreadState.ts_self]
     mov dword [rax + ThreadState.ts_tid], 1
     mov dword [rax + ThreadState.ts_state], TS_STATE_ATTACHED
@@ -153,6 +159,8 @@ END_FUNC tstate_link
 DEF_FUNC tstate_unlink
     lea rdi, [rel tstate_list_lock]
     call rt_mutex_lock
+    mov rdi, [gs:ThreadState.ts_self]
+    call faultdump_thread_exit
     mov rax, [gs:ThreadState.ts_self]
     mov rcx, [rax + ThreadState.ts_next]
     mov rdx, [rax + ThreadState.ts_prev]
@@ -346,8 +354,11 @@ DEF_FUNC gil_fork, GF_FRAME
     call stw_stop_world
     mov qword [rbp - GF_STW], 1
 .gf_do_fork:
+    call tracemalloc_fork_prepare
     call fork
     mov [rbp - GF_PID], rax
+    call tracemalloc_fork_done
+    mov rax, [rbp - GF_PID]
     test eax, eax
     jz .gf_child
     jns .gf_parent_ok
@@ -393,6 +404,8 @@ DEF_FUNC gil_fork, GF_FRAME
     mov eax, SYS_gettid_nr
     syscall
     mov [gs:ThreadState.ts_native_id], rax
+    call faultdump_after_fork
+    call faulthandler_after_fork
 
     ; A non-main thread was created with all signals blocked; as the child's
     ; sole thread it becomes the main thread and unblocks signals.

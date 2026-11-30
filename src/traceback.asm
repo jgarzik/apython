@@ -97,7 +97,8 @@ END_FUNC tb_read_svarint
 
 ;; ============================================================================
 ;; code_addr2line(rdi = PyCodeObject*, rsi = instruction offset in code units)
-;;   -> eax = line number, or 0 when the table does not cover the offset
+;;   -> eax = line number and [r10, r11) = entry's code-unit range,
+;;      or all zero when the table does not cover the offset
 ;; ============================================================================
 DEF_FUNC_BARE code_addr2line
     mov r8, [rdi + PyCodeObject.co_linetable]
@@ -167,6 +168,8 @@ DEF_FUNC_BARE code_addr2line
 
 .a2l_none:
     xor eax, eax
+    xor r10d, r10d
+    xor r11d, r11d
     ret
 END_FUNC code_addr2line
 

@@ -115,6 +115,13 @@ struc ThreadState
     .ts_prev:             resq 1  ;   tstate_list_head anchors (src/gil.asm)
     .ts_ident:            resq 1  ; pthread_self(), what get_ident() answers
     .ts_native_id:        resq 1  ; gettid()
+    .ts_fault_slot:        resq 1  ; process-lifetime diagnostic stack buffers
+    .ts_fault_frame:       resq 1  ; most recently published frame and code
+    .ts_fault_code:        resq 1
+    .ts_fault_line:        resq 1
+    .ts_fault_ip_start:    resq 1
+    .ts_fault_ip_end:      resq 1
+    .ts_fault_budget:      resq 1  ; dispatches until the next sampled snapshot
     .ts_tid:              resd 1  ; compact monotonic owner ID (main=1; 0=immortal)
     .ts_state:            resd 1  ; TS_STATE_ATTACHED / DETACHED / PARKED
     .ts_dict_ver:         resq 1  ; thread-local dict version clock ((tid<<40)|seq)
@@ -196,6 +203,7 @@ struc ThreadState
     .ts_sc_bump:          resq 32 ; per-class current pool bump ptr
     .ts_sc_bump_end:      resq 32 ; per-class current pool end ptr
     .ts_alloc_live:       resq 1  ; signed net live blocks for this thread
+    .ts_tracemalloc_pause: resq 1 ; suppress tracing while building diagnostic results
     .ts_frame_pool:       resq 8  ; 4 x (head:8, count:4, pad:4)
     .ts_int_freelist:     resq 1  ; PyIntObject freelist head
     .ts_int_freelist_cnt: resq 1  ; PyIntObject freelist count

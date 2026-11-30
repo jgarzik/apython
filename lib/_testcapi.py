@@ -278,3 +278,40 @@ def get_feature_macros():
         "Py_REF_DEBUG": False,
         "USE_STACKCHECK": False,
     }
+
+
+# ---------------------------------------------------------------------------
+# PyTraceMalloc_Track and its siblings.  These are real: src/modules/
+# tracemalloc.asm keeps traces per (domain, address) and the allocator's own
+# blocks are domain 0, so an extension's blocks in another domain sit beside
+# them exactly as in CPython.  The track entry is the builtin itself rather
+# than a wrapper, because it records the CALLER's frames and a Python wrapper
+# would be the first of them.
+# ---------------------------------------------------------------------------
+from _testtracemalloc import (track as tracemalloc_track,
+                              untrack as tracemalloc_untrack,
+                              get_traceback as tracemalloc_get_traceback,
+                              check_alloc0 as test_pymem_alloc0)
+
+
+def tracemalloc_track_race():
+    # gh-128679: tracemalloc.stop() while other threads track and untrack.
+    # Each thread gets RuntimeError once tracing has stopped, which is the
+    # -2 CPython's C threads ignore.
+    import threading
+    import tracemalloc
+
+    def worker():
+        try:
+            tracemalloc_track(123, 10, 1)
+            tracemalloc_untrack(123, 10)
+        except RuntimeError:
+            pass
+
+    tracemalloc.start()
+    threads = [threading.Thread(target=worker) for _ in range(50)]
+    for t in threads:
+        t.start()
+    tracemalloc.stop()
+    for t in threads:
+        t.join()

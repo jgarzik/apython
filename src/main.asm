@@ -676,6 +676,7 @@ DEF_FUNC main, 8
     call main_sys_options
     extern signal_default_init
     call signal_default_init
+    call main_start_diagnostics
 
     ; Load the file -> code object.  A .py is compiled here; anything else is
     ; read as marshalled bytecode.  With -c there is no file: the command is
@@ -2095,6 +2096,139 @@ DEF_FUNC main_env_flags
     ret
 END_FUNC main_env_flags
 
+;; main_find_xoption(rdi = name) -> pointer to suffix (NUL or '=') or 0
+;; CPython reads the first matching option for configuration.
+DEF_FUNC_LOCAL main_find_xoption
+    push rbx
+    push r12
+    mov r12, rdi
+    xor ebx, ebx
+.next:
+    cmp rbx, [rel main_xopt_count]
+    jae .missing
+    lea rax, [rel main_xopts]
+    mov rdi, [rax + rbx*8]
+    mov rsi, r12
+    call main_str_prefix
+    test eax, eax
+    jz .advance
+    mov al, [rdi + rcx]
+    test al, al
+    jz .found
+    cmp al, '='
+    je .found
+.advance:
+    inc rbx
+    jmp .next
+.found:
+    lea rax, [rdi + rcx]
+    jmp .done
+.missing:
+    xor eax, eax
+.done:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC main_find_xoption
+
+;; main_parse_trace_frames(rdi = decimal cstr) -> count or -1
+MPT_END equ 8
+DEF_FUNC_LOCAL main_parse_trace_frames, 16
+    lea rsi, [rbp - MPT_END]
+    mov edx, 10
+    extern strtol
+    call strtol
+    mov rcx, [rbp - MPT_END]
+    cmp byte [rcx], 0
+    jne .invalid
+    cmp rax, 0x7fffffff
+    ja .invalid
+    leave
+    ret
+.invalid:
+    mov rax, -1
+    leave
+    ret
+END_FUNC main_parse_trace_frames
+
+;; main_start_diagnostics() -> nothing; apply native diagnostic startup options
+DEF_FUNC_LOCAL main_start_diagnostics
+    push rbx
+    push r12
+    xor ebx, ebx                           ; allocation traceback depth
+    movzx r12d, byte [rel main_sysflags + SF_DEV_MODE]
+    cmp byte [rel main_sysflags + SF_IGNORE_ENV], 0
+    jne .options
+    CSTRING rdi, "PYTHONFAULTHANDLER"
+    call main_env_set
+    setnz al
+    or r12b, al
+    CSTRING rdi, "PYTHONTRACEMALLOC"
+    call main_env_set
+    jz .options
+    mov rdi, rax
+    call main_parse_trace_frames
+    test rax, rax
+    js .bad_env
+    mov rbx, rax
+.options:
+    CSTRING rdi, "faulthandler"
+    call main_find_xoption
+    test rax, rax
+    setnz al
+    or r12b, al
+    CSTRING rdi, "tracemalloc"
+    call main_find_xoption
+    test rax, rax
+    jz .diagnostics
+    mov ebx, 1
+    cmp byte [rax], '='
+    jne .diagnostics
+    lea rdi, [rax + 1]
+    call main_parse_trace_frames
+    test rax, rax
+    js .bad_option
+    mov rbx, rax
+.diagnostics:
+    test r12d, r12d
+    jz .tracing
+    mov edi, 2
+    mov esi, 1
+    xor edx, edx
+    extern faulthandler_enable_fd
+    call faulthandler_enable_fd
+    test eax, eax
+    js .bad_faulthandler
+.tracing:
+    test rbx, rbx
+    jz .done
+    cmp rbx, 65535
+    ja .outside_limit
+    mov rdi, rbx
+    extern tracemalloc_start
+    call tracemalloc_start
+.done:
+    pop r12
+    pop rbx
+    leave
+    ret
+.bad_env:
+    CSTRING rdi, "PYTHONTRACEMALLOC: invalid number of frames"
+    jmp .error
+.bad_option:
+    CSTRING rdi, "-X tracemalloc=NFRAME: invalid number of frames"
+    jmp .error
+.outside_limit:
+    CSTRING rdi, "ValueError: the number of frames must be in range [1; 65535]"
+    jmp .error
+.bad_faulthandler:
+    CSTRING rdi, "cannot enable faulthandler"
+.error:
+    call main_config_error
+    ud2
+END_FUNC main_start_diagnostics
+
 ;; main_config_error(rdi = msg cstr) -> prints to stderr and exits 1
 DEF_FUNC_LOCAL main_config_error, 8     ; + 1 push = 16, 16-aligned
     push rdi
@@ -2707,12 +2841,14 @@ help_env_msg:
     db "Environment variables:", 10
     db "PYTHONDEBUG       : turn on parser debugging output", 10
     db "PYTHONDEVMODE     : enable development mode", 10
+    db "PYTHONFAULTHANDLER: dump Python traceback on fatal signals", 10
     db "PYTHONDONTWRITEBYTECODE: do not write .pyc files on import", 10
     db "PYTHONINSPECT     : inspect interactively after running script", 10
     db "PYTHONNOUSERSITE  : do not add user site directory to sys.path", 10
     db "PYTHONOPTIMIZE    : remove assert and __debug__-dependent statements", 10
     db "PYTHONPYCACHEPREFIX: root directory for bytecode cache", 10
     db "PYTHONSAFEPATH    : do not prepend a potentially unsafe path to sys.path", 10
+    db "PYTHONTRACEMALLOC : trace Python allocations with this many frames", 10
     db "PYTHONVERBOSE     : trace import statements", 10
     db "PYTHONWARNINGS    : warning control", 10
 help_env_msg_len equ $ - help_env_msg
@@ -2721,6 +2857,7 @@ help_xopt_msg:
     db "-X dev                : enable Python Development Mode", 10
     db "-X faulthandler       : dump Python traceback on fatal signals", 10
     db "-X pycache_prefix=PATH: enable writing .pyc files to a parallel tree", 10
+    db "-X tracemalloc[=N]    : trace Python allocations, keeping N frames (default 1)", 10
     db "-X utf8[=0|1]         : enable/disable UTF-8 mode", 10
     db "-X warn_default_encoding: warn when encoding=None is used", 10
 help_xopt_msg_len equ $ - help_xopt_msg

@@ -1840,26 +1840,20 @@ DEF_FUNC bytes_concat
 
     mov r13, [rbx + PyBytesObject.ob_size]
     add r13, r14
-    lea rdi, [r13 + PyBytesObject.data + 8]
-    call ap_malloc
-    INIT_OBJ_RC rax
-    lea rcx, [rel bytes_type]
-    mov [rax + PyObject.ob_type], rcx
-    mov [rax + PyBytesObject.ob_size], r13
+    mov rdi, r13
+    call bytes_new
 
-    push rax
+    mov r13, rax
     lea rdi, [rax + PyBytesObject.data]
     lea rsi, [rbx + PyBytesObject.data]
     mov rdx, [rbx + PyBytesObject.ob_size]
     call ap_memcpy
-    mov rax, [rsp]
     mov rdi, [rbx + PyBytesObject.ob_size]
-    lea rdi, [rax + PyBytesObject.data + rdi]
+    lea rdi, [r13 + PyBytesObject.data + rdi]
     mov rsi, r12
     mov rdx, r14
     call ap_memcpy
-    pop rax
-    mov qword [rax + PyBytesObject.data + r13], 0
+    mov rax, r13
     mov edx, TAG_PTR
     pop r14
     pop r13
@@ -1937,13 +1931,9 @@ DEF_FUNC bytes_repeat
     cmp r14, 0x10000000
     ja .brep_toobig
 
-    lea rdi, [r14 + PyBytesObject.data + 8]
-    call ap_malloc
-    push rax
-    INIT_OBJ_RC rax
-    lea rcx, [rel bytes_type]
-    mov [rax + PyObject.ob_type], rcx
-    mov [rax + PyBytesObject.ob_size], r14
+    mov rdi, r14
+    call bytes_new
+    mov r14, rax
 
     lea rdi, [rax + PyBytesObject.data]
     xor ecx, ecx
@@ -1961,8 +1951,7 @@ DEF_FUNC bytes_repeat
     inc rcx
     jmp .brep_loop
 .brep_done:
-    pop rax
-    mov qword [rax + PyBytesObject.data + r14], 0
+    mov rax, r14
     mov edx, TAG_PTR
     pop r14
     pop r13
@@ -3061,6 +3050,9 @@ DEF_FUNC bytes_type_call, BTC_FRAME
 .btc_have_buf:
     mov rcx, [rbp - BTC_LEN]
     mov rdx, [rbp - BTC_TYPE]
+    lea rax, [rel bytes_type]
+    cmp rdx, rax
+    je .btc_exact
     lea rdi, [rcx + PyBytesObject.data + 8]
     ; A subclass carrying a __dict__ at its tail needs one more word for it.
     cmp qword [rdx + PyTypeObject.tp_dictoffset], TP_DICT_AT_TAIL
@@ -3098,6 +3090,13 @@ DEF_FUNC bytes_type_call, BTC_FRAME
     jne .btc_no_tail_zero
     mov qword [rbx + PyBytesObject.data + rcx + 8], 0    ; the tail __dict__
 .btc_no_tail_zero:
+    jmp .btc_release_buf
+.btc_exact:
+    mov rdi, [rbp - BTC_BUF]
+    mov rsi, rcx
+    call bytes_from_data
+    mov rbx, rax
+.btc_release_buf:
     mov rdi, [rbp - BTC_BUF]
     test rdi, rdi
     jz .btc_no_free
