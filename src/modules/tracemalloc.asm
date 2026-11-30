@@ -18,6 +18,8 @@ extern module_new, builtin_func_new, obj_decref
 extern str_from_cstr_heap, str_new_heap
 extern int_from_i64, obj_as_index
 extern exc_TypeError_type, exc_ValueError_type, exc_MemoryError_type
+extern exc_RuntimeError_type
+extern ap_malloc, ap_free, ap_realloc
 extern set_exception
 extern none_singleton, bool_true, bool_false
 
@@ -29,6 +31,7 @@ struc Trace
     .address:   resq 1
     .size:      resq 1
     .storage:   resq 1
+    .domain:    resq 1
     .nframe:    resd 1
     .total:     resd 1
     .frames:
@@ -67,6 +70,10 @@ tm_usage_name: db "get_traced_memory", 0
 tm_reset_peak_name: db "reset_peak", 0
 tm_get_object_name: db "_get_object_traceback", 0
 tm_get_traces_name: db "_get_traces", 0
+tm_track_name: db "_track", 0
+tm_untrack_name: db "_untrack", 0
+tm_get_traceback_name: db "_get_traceback", 0
+tm_alloc0_name: db "_check_alloc0", 0
 align 8
 tm_unknown_frame:
     dq 9, 0
@@ -87,8 +94,10 @@ section .text
     je %2
 %endmacro
 
-;; tm_find_link(rdi = allocation address) -> rax = address of bucket/link
-;; whose value is the matching Trace*, or NULL. Caller holds tm_lock.
+;; tm_find_link(rdi = allocation address, rsi = domain) -> rax = address of
+;; bucket/link whose value is the matching Trace*, or NULL. Caller holds
+;; tm_lock. The allocator's own blocks are domain 0; PyTraceMalloc_Track's
+;; callers name others.
 DEF_FUNC_BARE tm_find_link
     mov rax, rdi
     shr rax, 4
@@ -103,14 +112,17 @@ DEF_FUNC_BARE tm_find_link
     test rcx, rcx
     jz .done
     cmp [rcx + Trace.address], rdi
+    jne .link
+    cmp [rcx + Trace.domain], rsi
     je .done
+.link:
     lea rax, [rcx + Trace.next]
     jmp .next
 .done:
     ret
 END_FUNC tm_find_link
 
-;; tm_forget_locked(rdi = allocation address) -> nothing
+;; tm_forget_locked(rdi = allocation address, rsi = domain) -> nothing
 DEF_FUNC_LOCAL tm_forget_locked
     call tm_find_link
     mov rdi, [rax]
@@ -129,13 +141,15 @@ DEF_FUNC_LOCAL tm_forget_locked
     ret
 END_FUNC tm_forget_locked
 
-;; tm_capture_locked(rdi = address, rsi = requested bytes) -> nothing
+;; tm_capture_locked(rdi = address, rsi = requested bytes, rdx = domain)
+;;   -> nothing
 ;; The current thread owns its frame chain. Capture only published frames,
 ;; including when an allocation happens while a new frame is being set up.
 TC_NFRAME equ 8
 TC_TOTAL equ 16
 TC_STORAGE equ 24
-DEF_FUNC_LOCAL tm_capture_locked, 24
+TC_DOMAIN equ 32
+DEF_FUNC_LOCAL tm_capture_locked, 40
     push rbx
     push r12
     push r13
@@ -144,6 +158,8 @@ DEF_FUNC_LOCAL tm_capture_locked, 24
 
     mov rbx, rdi
     mov r12, rsi
+    mov [rbp - TC_DOMAIN], rdx
+    mov rsi, rdx
     call tm_forget_locked
     cmp dword [gs:ThreadState.ts_tracemalloc_pause], 0
     jne .done
@@ -183,6 +199,8 @@ DEF_FUNC_LOCAL tm_capture_locked, 24
     mov [r14 + Trace.address], rbx
     mov [r14 + Trace.size], r12
     mov [r14 + Trace.storage], r15
+    mov rax, [rbp - TC_DOMAIN]
+    mov [r14 + Trace.domain], rax
     mov eax, [rbp - TC_NFRAME]
     mov [r14 + Trace.nframe], eax
     mov eax, [rbp - TC_TOTAL]
@@ -216,6 +234,7 @@ DEF_FUNC_LOCAL tm_capture_locked, 24
     jmp .copy_frame
 .insert:
     mov rdi, rbx
+    mov rsi, [rbp - TC_DOMAIN]
     call tm_find_link
     mov qword [r14 + Trace.next], 0
     mov [rax], r14
@@ -240,16 +259,22 @@ END_FUNC tm_capture_locked
 
 ;; tracemalloc_record(rdi = address, rsi = size) -> rax = address
 ;; Used for a fresh allocation and when a Python freelist reissues a block.
-DEF_FUNC tracemalloc_record, 8
+DEF_FUNC tracemalloc_record
     push rbx
+    push r12
     mov rbx, rdi
+    mov r12, rsi
     RT_LOCK tm_lock
     cmp dword [rel tracemalloc_running], 0
     je .unlock
+    mov rdi, rbx
+    mov rsi, r12
+    xor edx, edx
     call tm_capture_locked
 .unlock:
     RT_UNLOCK tm_lock
     mov rax, rbx
+    pop r12
     pop rbx
     leave
     ret
@@ -278,6 +303,8 @@ DEF_FUNC tracemalloc_free, 8
     test rdi, rdi
     jz .release
     RT_LOCK tm_lock
+    mov rdi, rbx
+    xor esi, esi
     call tm_forget_locked
     RT_UNLOCK tm_lock
 .release:
@@ -301,6 +328,7 @@ DEF_FUNC tracemalloc_realloc, 8
     mov [rbp - TR_RESIZED], rax
     test rdi, rdi
     jz .record
+    xor esi, esi
     call tm_forget_locked
 .record:
     cmp dword [rel tracemalloc_running], 0
@@ -309,6 +337,7 @@ DEF_FUNC tracemalloc_realloc, 8
     jne .done
     mov rdi, [rbp - TR_RESIZED]
     mov rsi, rbx
+    xor edx, edx
     call tm_capture_locked
 .done:
     RT_UNLOCK tm_lock
@@ -607,18 +636,10 @@ DEF_FUNC_LOCAL tm_get_usage, 8
     ret
 END_FUNC tm_get_usage
 
-;; _get_object_traceback(obj) -> frames or None
-DEF_FUNC_LOCAL tm_get_object, 8
+;; tm_traceback_of(rdi = address, rsi = domain) -> owned frames or None
+;; Fails: 0
+DEF_FUNC_LOCAL tm_traceback_of, 8
     push rbx
-    TM_ARITY 1, .fail
-    mov rdi, [rdi]
-    V_TEST_PTR rdi, rax
-    ja .missing
-    mov rax, [rdi + PyObject.ob_type]
-    test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HAVE_GC
-    jz .lookup
-    sub rdi, GC_HEAD_SIZE
-.lookup:
     RT_LOCK tm_lock
     call tm_find_link
     mov rdi, [rax]
@@ -640,7 +661,6 @@ DEF_FUNC_LOCAL tm_get_object, 8
     jmp .done
 .unlock_missing:
     RT_UNLOCK tm_lock
-.missing:
     lea rax, [rel none_singleton]
     jmp .done
 .oom:
@@ -651,7 +671,194 @@ DEF_FUNC_LOCAL tm_get_object, 8
     pop rbx
     leave
     ret
+END_FUNC tm_traceback_of
+
+;; _get_object_traceback(obj) -> frames or None
+DEF_FUNC_LOCAL tm_get_object
+    TM_ARITY 1, .fail
+    mov rdi, [rdi]
+    V_TEST_PTR rdi, rax
+    ja .missing
+    mov rax, [rdi + PyObject.ob_type]
+    test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HAVE_GC
+    jz .lookup
+    sub rdi, GC_HEAD_SIZE
+.lookup:
+    xor esi, esi
+    call tm_traceback_of
+    ERR_NULL .fail
+    leave
+    ret
+.missing:
+    lea rax, [rel none_singleton]
+    leave
+    ret
+.fail:
+    xor eax, eax
+    leave
+    ret
 END_FUNC tm_get_object
+
+;; tm_args_key(rdi = args, rsi = nargs, edx = how many of them to decode)
+;;   -> fills [rcx], [rcx + 8], ... with the decoded integers; rax = 0
+;; Fails: -1
+;;
+;; PyTraceMalloc_Track's arguments as _testcapi parses them: a domain, an
+;; address and, for a track, a size. They are plain integers; anything with
+;; __index__ is accepted, as PyArg_ParseTuple's "I" and "n" accept it.
+DEF_FUNC_LOCAL tm_args_key, 8
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rcx
+    lea r13, [rdi + rdx*8]
+.next:
+    cmp rbx, r13
+    jae .ok
+    mov rdi, [rbx]
+    V_UNPACK rdi, rdx
+    call obj_as_index
+    ERR_M1 .fail
+    mov [r12], rax
+    add rbx, 8
+    add r12, 8
+    jmp .next
+.ok:
+    xor eax, eax
+    jmp .done
+.fail:
+    mov rax, -1
+.done:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC tm_args_key
+
+;; _track(domain, ptr, size[, release_gil]) -> None
+;; PyTraceMalloc_Track: record a block an extension allocated itself, with
+;; the caller's frames. A second track of the same (domain, ptr) replaces the
+;; first. RuntimeError when not tracing, as _testcapi reports CPython's -2.
+;; There is no GIL to release, so release_gil is accepted and ignored.
+TK_SIZE equ 8                           ; decoded upward from TK_DOMAIN
+TK_PTR equ 16
+TK_DOMAIN equ 24
+TK_FRAME equ 32
+DEF_FUNC_LOCAL tm_track, TK_FRAME
+    NO_KEYWORDS_RET "_track() takes no keyword arguments", .fail
+    lea rax, [rsi - 3]
+    cmp rax, 1
+    ja .arity
+    mov edx, 3
+    lea rcx, [rbp - TK_DOMAIN]
+    call tm_args_key
+    ERR_M1 .fail
+    RT_LOCK tm_lock
+    cmp dword [rel tracemalloc_running], 0
+    je .stopped
+    mov rdi, [rbp - TK_PTR]
+    mov rsi, [rbp - TK_SIZE]
+    mov rdx, [rbp - TK_DOMAIN]
+    call tm_capture_locked
+    RT_UNLOCK tm_lock
+    lea rax, [rel none_singleton]
+    leave
+    ret
+.stopped:
+    RT_UNLOCK tm_lock
+    FAIL exc_RuntimeError_type, "PyTraceMalloc_Track error", .fail
+.arity:
+    FAIL exc_TypeError_type, "_track() takes 3 or 4 arguments", .fail
+.fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC tm_track
+
+;; _untrack(domain, ptr[, release_gil]) -> None
+;; PyTraceMalloc_Untrack: forget a block, whether or not it was tracked.
+;; RuntimeError when not tracing, as _testcapi reports CPython's -2.
+TU_PTR equ 8                            ; decoded upward from TU_DOMAIN
+TU_DOMAIN equ 16
+TU_FRAME equ 16
+DEF_FUNC_LOCAL tm_untrack, TU_FRAME
+    NO_KEYWORDS_RET "_untrack() takes no keyword arguments", .fail
+    lea rax, [rsi - 2]
+    cmp rax, 1
+    ja .arity
+    mov edx, 2
+    lea rcx, [rbp - TU_DOMAIN]
+    call tm_args_key
+    ERR_M1 .fail
+    RT_LOCK tm_lock
+    cmp dword [rel tracemalloc_running], 0
+    je .stopped
+    mov rdi, [rbp - TU_PTR]
+    mov rsi, [rbp - TU_DOMAIN]
+    call tm_forget_locked
+    RT_UNLOCK tm_lock
+    lea rax, [rel none_singleton]
+    leave
+    ret
+.stopped:
+    RT_UNLOCK tm_lock
+    FAIL exc_RuntimeError_type, "PyTraceMalloc_Untrack error", .fail
+.arity:
+    FAIL exc_TypeError_type, "_untrack() takes 2 or 3 arguments", .fail
+.fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC tm_untrack
+
+;; _get_traceback(domain, ptr) -> frames or None
+;; _PyTraceMalloc_GetTraceback: the frames recorded for (domain, ptr).
+DEF_FUNC_LOCAL tm_get_traceback, TU_FRAME
+    TM_ARITY 2, .fail
+    mov edx, 2
+    lea rcx, [rbp - TU_DOMAIN]
+    call tm_args_key
+    ERR_M1 .fail
+    mov rdi, [rbp - TU_PTR]
+    mov rsi, [rbp - TU_DOMAIN]
+    call tm_traceback_of
+    ERR_NULL .fail
+    leave
+    ret
+.fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC tm_get_traceback
+
+;; _check_alloc0() -> None
+;; A zero-byte request through every allocator entry, traced or not: what
+;; _testcapi.test_pymem_alloc0 asks of PyMem_Malloc(0) and its siblings,
+;; asked of the funnel every allocation here goes through.
+DEF_FUNC_LOCAL tm_check_alloc0
+    TM_ARITY 0, .fail
+    xor edi, edi
+    call ap_malloc
+    mov rdi, rax
+    call ap_free
+    xor edi, edi
+    xor esi, esi
+    call ap_realloc                     ; realloc(NULL, 0)
+    mov rdi, rax
+    xor esi, esi
+    call ap_realloc                     ; realloc(p, 0)
+    mov rdi, rax
+    call ap_free
+    lea rax, [rel none_singleton]
+    leave
+    ret
+.fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC tm_check_alloc0
 
 ;; tm_copy_table() -> rax = copied chain, rdx = count, or rdx = -1 on OOM
 DEF_FUNC_LOCAL tm_copy_table
@@ -731,9 +938,12 @@ DEF_FUNC_LOCAL tm_snapshot_row
     call tuple_new
     mov r14, rax
     mov rax, [rax + PyTupleObject.ob_item]
-    mov rcx, V_INT(0)
-    mov [rax], rcx
     mov [rax + 16], rbx
+    mov rdi, [r12 + Trace.domain]
+    call int_from_i64
+    V_PACK rax, rdx
+    mov rcx, [r14 + PyTupleObject.ob_item]
+    mov [rcx], rax
     mov rdi, [r12 + Trace.size]
     call int_from_i64
     V_PACK rax, rdx
@@ -842,6 +1052,10 @@ DEF_FUNC tracemalloc_module_create, 8
     MODULE_ADD_FUNC tm_reset_peak, tm_reset_peak_name
     MODULE_ADD_FUNC tm_get_object, tm_get_object_name
     MODULE_ADD_FUNC tm_get_traces, tm_get_traces_name
+    MODULE_ADD_FUNC tm_track, tm_track_name
+    MODULE_ADD_FUNC tm_untrack, tm_untrack_name
+    MODULE_ADD_FUNC tm_get_traceback, tm_get_traceback_name
+    MODULE_ADD_FUNC tm_check_alloc0, tm_alloc0_name
     lea rdi, [rel tm_module]
     call str_from_cstr_heap
     mov rbx, rax

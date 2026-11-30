@@ -910,6 +910,7 @@ test_tokenize_fstring
 test_traceback_carets
 test_traceback
 test_traceback_tb_next
+test_tracemalloc_domains
 test_tracemalloc
 test_trace_pending_keywords
 test_truthiness
