@@ -149,6 +149,8 @@ DEF_FUNC_LOCAL frameobj_new, FON_FRAME
     mov qword [rbx + PyFrameObject.f_trace], 0
     mov qword [rbx + PyFrameObject.f_trace_lines], 1
     mov qword [rbx + PyFrameObject.f_trace_opcodes], 0
+    mov qword [rbx + PyFrameObject.f_lineno], 0
+    mov qword [rbx + PyFrameObject.f_lasti], 0
     mov qword [rbx + PyFrameObject.ft_line], -1
     mov qword [rbx + PyFrameObject.ft_prev], -1
     ; The view is live from here: the frame keeps a borrowed pointer back, and
@@ -243,22 +245,16 @@ DEF_FUNC frameobj_refresh_pos, 8            ; 1 push, so rsp is 16-aligned
     mov rdi, [rbx + PyFrameObject.f_code]
     test rdi, rdi
     jz .frp_done
-    mov rax, [gs:ThreadState.eval_saved_r12]
-    cmp rax, rcx
-    jne .frp_not_current
-    mov rsi, [rcx + PyFrame.disp_ip]   ; the running frame's last DISPATCH
-    jmp .frp_have_ip
-.frp_not_current:
     mov rsi, [rcx + PyFrame.disp_ip]
     test rsi, rsi
     jnz .frp_have_ip
     mov rsi, [rcx + PyFrame.instr_ptr]
 .frp_have_ip:
     test rsi, rsi
-    jz .frp_done
+    jz .frp_no_ip
     lea rax, [rdi + PyCodeObject.co_code]
     sub rsi, rax                ; the byte offset
-    js .frp_done
+    js .frp_no_ip
     ; f_lasti is a BYTE offset into co_code, as CPython's is; the line table
     ; is indexed in code units, so the two are kept apart here.
     mov [rbx + PyFrameObject.f_lasti], rsi
@@ -267,6 +263,7 @@ DEF_FUNC frameobj_refresh_pos, 8            ; 1 push, so rsp is 16-aligned
     call code_addr2line_strict
     cmp eax, -1
     jne .frp_store_ln
+.frp_no_ip:
     cmp qword [rbx + PyFrameObject.f_lineno], 0
     jne .frp_done
     mov rdi, [rbx + PyFrameObject.f_code]

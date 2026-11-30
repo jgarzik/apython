@@ -845,10 +845,13 @@ extern exc_RecursionError_type
 
     ; Record this frame in the exception's traceback so every frame the
     ; exception unwinds through appears in the "most recent call last" report.
+    ; Suppressed unwinds (RERAISE, bare raise, CLEANUP_THROW, recursion limit)
+    ; jump directly to unwind in CPython without recording a duplicate
+    ; traceback entry or firing another 'exception' trace event.
     cmp byte [gs:ThreadState.tb_suppress_frame], 0
     je .tb_record
     mov byte [gs:ThreadState.tb_suppress_frame], 0
-    jmp .skip_tb
+    jmp .no_trace_exc
 .tb_record:
     mov rax, [gs:ThreadState.current_exception]
     test rax, rax

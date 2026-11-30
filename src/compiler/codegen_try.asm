@@ -680,7 +680,7 @@ DEF_FUNC cg_s_try, CT2_FRAME
     mov rdi, r12
     mov esi, OP_RERAISE
     xor edx, edx
-    mov rcx, [rbp - CT2_LINE]
+    xor ecx, ecx                        ; synthetic finally reraise: NO_LINE
     call cg_emit
     mov rdi, r12
     call cg_pop_handler
@@ -859,6 +859,7 @@ END_FUNC cg_except_clauses
 ;; does not let the name outlive the handler -- and the deletion has to happen
 ;; on the exceptional path too, which is the inner region here.
 ;; ============================================================================
+OE_OLDL  equ 8
 OE_END   equ 32
 OE_NEXT  equ 40
 OE_LINE  equ 48
@@ -921,6 +922,10 @@ DEF_FUNC cg_one_except, OE_FRAME
     call cg_emit
     jmp .body
 .bind_name:
+    mov eax, [r12 + CompUnit.curline]
+    mov [rbp - OE_OLDL], rax
+    mov eax, [rbp - OE_LINE]
+    mov [r12 + CompUnit.curline], eax
     mov rsi, [rbp - OE_NAME]
     mov rdi, rbx
     call ast_obj_at
@@ -930,6 +935,8 @@ DEF_FUNC cg_one_except, OE_FRAME
     mov ecx, CTX_STORE
     xor r8d, r8d
     call cg_nameop
+    mov rcx, [rbp - OE_OLDL]
+    mov [r12 + CompUnit.curline], ecx
     test eax, eax
     jz .fail
     ; From here the name is bound, so an exception inside the clause has to
@@ -1032,6 +1039,7 @@ END_FUNC cg_one_except
 ;;   -> eax = 1 ok, 0 error
 ;; `e = None; del e`, which is what Python does at the end of an except clause.
 ;; ============================================================================
+CE2_OLDL  equ 8
 CE2_NAME  equ 24
 CE2_LINE  equ 32
 CE2_FRAME equ 40          ; + 3 pushes = 64
@@ -1058,21 +1066,30 @@ DEF_FUNC cg_clear_exc_name, CE2_FRAME
     mov rdi, rbx
     call ast_obj_at
     mov r13, rax
-    mov rdx, rax
+    mov eax, [r12 + CompUnit.curline]
+    mov [rbp - CE2_OLDL], rax
+    mov eax, [rbp - CE2_LINE]
+    mov [r12 + CompUnit.curline], eax
+    mov rdx, r13
     mov rdi, rbx
     mov rsi, r12
     mov ecx, CTX_STORE
     xor r8d, r8d
     call cg_nameop
     test eax, eax
-    jz .fail
+    jz .fail_restore
     mov rdx, r13
     mov rdi, rbx
     mov rsi, r12
     mov ecx, CTX_DEL
     xor r8d, r8d
     call cg_nameop
+    mov rcx, [rbp - CE2_OLDL]
+    mov [r12 + CompUnit.curline], ecx
     jmp .ret
+.fail_restore:
+    mov rcx, [rbp - CE2_OLDL]
+    mov [r12 + CompUnit.curline], ecx
 .fail:
     xor eax, eax
 .ret:
@@ -1542,19 +1559,19 @@ DEF_FUNC cg_except_star_clauses, ES_FRAME
     mov rdi, r12
     mov esi, OP_PUSH_EXC_INFO
     xor edx, edx
-    mov rcx, [rbp - ES_LINE]
+    xor ecx, ecx                        ; synthetic except* plumbing: NO_LINE
     call cg_emit
     mov rdi, r12
     mov esi, OP_BUILD_LIST
     xor edx, edx
-    mov rcx, [rbp - ES_LINE]
+    xor ecx, ecx
     call cg_emit
     ; The group itself stays beneath everything, because PREP_RERAISE_STAR
     ; needs it at the end to rebuild what is left.
     mov rdi, r12
     mov esi, OP_COPY
     mov edx, 2
-    mov rcx, [rbp - ES_LINE]
+    xor ecx, ecx
     call cg_emit
 
     mov rdi, rbx
@@ -1589,17 +1606,17 @@ DEF_FUNC cg_except_star_clauses, ES_FRAME
     mov rdi, r12
     mov esi, OP_LIST_APPEND
     mov edx, 1
-    mov rcx, [rbp - ES_LINE]
+    xor ecx, ecx                        ; synthetic except* finish: NO_LINE
     call cg_emit
     mov rdi, r12
     mov esi, OP_CALL_INTRINSIC_2
     mov edx, INTRINSIC_PREP_RERAISE_STAR
-    mov rcx, [rbp - ES_LINE]
+    xor ecx, ecx
     call cg_emit
     mov rdi, r12
     mov esi, OP_COPY
     mov edx, 1
-    mov rcx, [rbp - ES_LINE]
+    xor ecx, ecx
     call cg_emit
     mov rdi, r12
     call cg_label_new
@@ -1607,14 +1624,14 @@ DEF_FUNC cg_except_star_clauses, ES_FRAME
     mov rdi, r12
     mov esi, OP_POP_JUMP_IF_NOT_NONE
     mov rdx, rax
-    mov rcx, [rbp - ES_LINE]
+    xor ecx, ecx
     call cg_emit_jump
 
     ; Nothing left: drop the None and restore the previous exception state.
     mov rdi, r12
     mov esi, OP_POP_TOP
     xor edx, edx
-    mov rcx, [rbp - ES_LINE]
+    xor ecx, ecx
     call cg_emit
 
     ; The protected region ends here, before either exit's POP_EXCEPT.  Leaving
@@ -1626,12 +1643,12 @@ DEF_FUNC cg_except_star_clauses, ES_FRAME
     mov rdi, r12
     mov esi, OP_POP_EXCEPT
     xor edx, edx
-    mov rcx, [rbp - ES_LINE]
+    xor ecx, ecx
     call cg_emit
     mov rdi, r12
     mov esi, OP_JUMP_FORWARD
     mov rdx, [rbp - ES_END]
-    mov rcx, [rbp - ES_LINE]
+    xor ecx, ecx
     call cg_emit_jump
 
     ; Something is left: it goes out in place of the original group.
@@ -1641,23 +1658,23 @@ DEF_FUNC cg_except_star_clauses, ES_FRAME
     mov rdi, r12
     mov esi, OP_SWAP
     mov edx, 2
-    mov rcx, [rbp - ES_LINE]
+    xor ecx, ecx
     call cg_emit
     mov rdi, r12
     mov esi, OP_POP_EXCEPT
     xor edx, edx
-    mov rcx, [rbp - ES_LINE]
+    xor ecx, ecx
     call cg_emit
     mov rdi, r12
     mov esi, OP_RERAISE
     xor edx, edx
-    mov rcx, [rbp - ES_LINE]
+    xor ecx, ecx
     call cg_emit
 
     mov rdi, rbx
     mov rsi, r12
     mov rdx, [rbp - ES_CLEAN]
-    mov rcx, [rbp - ES_LINE]
+    xor ecx, ecx
     call cg_exc_cleanup
 .ok:
     mov eax, 1
@@ -1677,6 +1694,7 @@ END_FUNC cg_except_star_clauses
 ;; One `except*` clause.  Entered with the unmatched remainder on top; leaves
 ;; the new remainder there, matched or not.
 ;; ============================================================================
+OS_OLDL  equ 8
 OS_LINE  equ 40
 OS_NAME  equ 48
 OS_NEXT  equ 56
@@ -1735,6 +1753,10 @@ DEF_FUNC_LOCAL cg_one_star_except, OS_FRAME
     ; Bind the subgroup, or drop it.
     cmp qword [rbp - OS_NAME], 0
     je .discard
+    mov eax, [r12 + CompUnit.curline]
+    mov [rbp - OS_OLDL], rax
+    mov eax, [rbp - OS_LINE]
+    mov [r12 + CompUnit.curline], eax
     mov rsi, [rbp - OS_NAME]
     mov rdi, rbx
     call ast_obj_at
@@ -1744,6 +1766,8 @@ DEF_FUNC_LOCAL cg_one_star_except, OS_FRAME
     mov ecx, CTX_STORE
     xor r8d, r8d
     call cg_nameop
+    mov rcx, [rbp - OS_OLDL]
+    mov [r12 + CompUnit.curline], ecx
     test eax, eax
     jz .fail
     jmp .body
@@ -1785,14 +1809,14 @@ DEF_FUNC_LOCAL cg_one_star_except, OS_FRAME
     mov rdi, rbx
     mov rsi, r12
     mov rdx, [rbp - OS_NAME]
-    mov rcx, [rbp - OS_LINE]
+    xor ecx, ecx                        ; synthetic except* cleanup: NO_LINE
     call cg_clear_star_name
     test eax, eax
     jz .fail
     mov rdi, r12
     mov esi, OP_JUMP_FORWARD
     mov rdx, [rbp - OS_AFTER]
-    mov rcx, [rbp - OS_LINE]
+    xor ecx, ecx
     call cg_emit_jump
 
     mov rdi, r12
@@ -1801,24 +1825,24 @@ DEF_FUNC_LOCAL cg_one_star_except, OS_FRAME
     mov rdi, rbx
     mov rsi, r12
     mov rdx, [rbp - OS_NAME]
-    mov rcx, [rbp - OS_LINE]
+    xor ecx, ecx
     call cg_clear_star_name
     test eax, eax
     jz .fail
     mov rdi, r12
     mov esi, OP_LIST_APPEND
     mov edx, 3
-    mov rcx, [rbp - OS_LINE]
+    xor ecx, ecx
     call cg_emit
     mov rdi, r12
     mov esi, OP_POP_TOP                 ; the offset the unwinder pushed
     xor edx, edx
-    mov rcx, [rbp - OS_LINE]
+    xor ecx, ecx
     call cg_emit
     mov rdi, r12
     mov esi, OP_JUMP_FORWARD
     mov rdx, [rbp - OS_AFTER]
-    mov rcx, [rbp - OS_LINE]
+    xor ecx, ecx
     call cg_emit_jump
 
     ; No match: drop the None CHECK_EG_MATCH left.
@@ -1828,7 +1852,7 @@ DEF_FUNC_LOCAL cg_one_star_except, OS_FRAME
     mov rdi, r12
     mov esi, OP_POP_TOP
     xor edx, edx
-    mov rcx, [rbp - OS_LINE]
+    xor ecx, ecx
     call cg_emit
 
     mov rdi, r12
@@ -2190,7 +2214,7 @@ DEF_FUNC cg_s_asyncfor, AF_FRAME
     mov rdi, r12
     mov esi, OP_JUMP_BACKWARD
     mov rdx, [rbp - AF_TOP]
-    mov rcx, [rbp - AF_LINE]
+    xor ecx, ecx                        ; synthetic async-for back-edge: NO_LINE
     call cg_emit_jump_back
 
     mov rdi, r12

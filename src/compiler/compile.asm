@@ -1290,7 +1290,31 @@ DEF_FUNC cs_return_none, 8
     lea rsi, [rel none_singleton]
     mov rdi, rbx
     call cg_const
-    mov rdx, rax
+    mov r9, rax
+
+    ; Same incoming-label check as cg_return_none: if a branch targets the
+    ; implicit module return, mark it NO_LINE so control arriving from an
+    ; earlier branch does not jump onto the last lexical line.
+    mov rax, [rbx + CompUnit.instrs + Buf.len]
+    mov rcx, [rbx + CompUnit.labels + Buf.len]
+    mov rdx, [rbx + CompUnit.labels + Buf.data]
+    xor r8d, r8d
+.csrn_lbl_loop:
+    cmp r8, rcx
+    jae .csrn_linear
+    cmp dword [rdx + r8*4], eax
+    je .csrn_noline
+    inc r8
+    jmp .csrn_lbl_loop
+.csrn_noline:
+    mov rdi, rbx
+    mov esi, OP_RETURN_CONST
+    mov rdx, r9
+    xor ecx, ecx
+    call cg_emit
+    or byte [rax + Instr.flags], IF_NOLINE
+    jmp .crn_have_line
+.csrn_linear:
     mov rdi, rbx
     mov esi, OP_RETURN_CONST
     ; CPython gives the implicit return the line of the last statement, not
@@ -1307,7 +1331,7 @@ DEF_FUNC cs_return_none, 8
     mov [rbx + CompUnit.curcol], edx
     mov edx, [rbx + CompUnit.lastendcol]
     mov [rbx + CompUnit.curendcol], edx
-    mov rdx, rax                ; the const index, saved above
+    mov rdx, r9                 ; the const index, saved above
     call cg_emit
     ; An EMPTY body leaves lastline at 0, and line 0 is what CPython gives
     ; that return -- `compile("")` has the single run (0, 4, 0), covering the

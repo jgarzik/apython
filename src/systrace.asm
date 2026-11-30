@@ -737,9 +737,6 @@ DEF_FUNC systrace_line, STLN_FRAME
     jne .sln_fire_opcode
 .sln_after_opcode:
 
-    cmp qword [rax + PyFrameObject.f_trace_lines], 0
-    je .sln_none
-
     ; RESUME never starts a line.  Skipping it without recording its line is
     ; what makes a module's first statement report -- CPython gives a module's
     ; RESUME line 0 and this compiler gives it line 1, so recording it would
@@ -771,6 +768,12 @@ DEF_FUNC systrace_line, STLN_FRAME
     jmp .sln_none
 .sln_real_line:
     movsxd rax, eax
+    ; Keep f_lineno tracking the last executed real line even when f_trace_lines
+    ; is False, so a subsequent return on a NO_LINE implicit RETURN_CONST still
+    ; reports the line of the last executed statement.
+    mov [rcx + PyFrameObject.f_lineno], rax
+    cmp qword [rcx + PyFrameObject.f_trace_lines], 0
+    je .sln_none
     cmp rdx, [rcx + PyFrameObject.ft_prev]
     mov [rcx + PyFrameObject.ft_prev], rdx
     jb .sln_set_fire            ; backward jump to a real line always fires
@@ -779,7 +782,6 @@ DEF_FUNC systrace_line, STLN_FRAME
     je .sln_none
 .sln_set_fire:
     mov [rcx + PyFrameObject.ft_line], rax
-    mov [rcx + PyFrameObject.f_lineno], rax
 
 .sln_fire:
     lea rdi, [rel ev_line]
@@ -841,6 +843,7 @@ DEF_FUNC systrace_exception, STE_FRAME
     jz .ste_done
     mov [rbp - STE_EXC], rbx
     INCREF rbx
+    xor r12d, r12d
 
     mov edi, 3
     extern tuple_new
@@ -866,16 +869,17 @@ DEF_FUNC systrace_exception, STE_FRAME
     lea rdi, [rel ev_exception]
     mov rsi, [rbp - STE_TUP]
     call systrace_local
+    mov r12d, eax               ; -1 if callback raised, 0 otherwise
 
     mov rdi, [rbp - STE_TUP]
     call obj_decref
 
 .ste_release:
-    ; Whatever the callback did to current_exception, the unwind that was
-    ; already running is the one that continues.
-    ; Transfer or drop the extra reference taken above: if current_exception
-    ; still points to it, drop our copy; if the callback replaced it, move our
-    ; reference back into current_exception and decref the callback's exception.
+    ; If the trace callback raised an exception, CPython lets the callback's
+    ; exception replace the in-flight exception (with tracing already disabled
+    ; by systrace_result).  Otherwise restore STE_EXC if it was cleared.
+    test r12d, r12d
+    js .ste_drop_saved
     mov rax, [rbp - STE_EXC]
     mov rdi, [gs:ThreadState.current_exception]
     cmp rdi, rax
@@ -884,6 +888,10 @@ DEF_FUNC systrace_exception, STE_FRAME
     test rdi, rdi
     jz .ste_done
 .ste_drop:
+    call obj_decref
+    jmp .ste_done
+.ste_drop_saved:
+    mov rdi, [rbp - STE_EXC]
     call obj_decref
 .ste_done:
     pop r12

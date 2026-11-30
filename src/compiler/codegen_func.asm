@@ -1660,9 +1660,37 @@ DEF_FUNC cg_return_none, 16
     INCREF rsi
     mov rdi, rbx
     call cg_const
-    mov rdx, rax
+    mov r12, rax
+
+    ; If any jump/label targets this implicit return (e.g., from an earlier
+    ; branch of an if/else, loop exit, or try/except), give it NO_LINE so
+    ; control flowing into it does not report a spurious line event on the
+    ; last lexical statement (e.g. a dead `else: pass` or loop body).  For a
+    ; linear fallthrough with no incoming label, inherit lastline as CPython
+    ; does for `x = 1\ny = 2\n`.
+    mov rax, [rbx + CompUnit.instrs + Buf.len]
+    mov rcx, [rbx + CompUnit.labels + Buf.len]
+    mov rdx, [rbx + CompUnit.labels + Buf.data]
+    xor r8d, r8d
+.crn_lbl_loop:
+    cmp r8, rcx
+    jae .crn_linear
+    cmp dword [rdx + r8*4], eax
+    je .crn_noline
+    inc r8
+    jmp .crn_lbl_loop
+.crn_noline:
     mov rdi, rbx
     mov esi, OP_RETURN_CONST
+    mov rdx, r12
+    xor ecx, ecx
+    call cg_emit
+    or byte [rax + Instr.flags], IF_NOLINE
+    jmp .crn_done
+.crn_linear:
+    mov rdi, rbx
+    mov esi, OP_RETURN_CONST
+    mov rdx, r12
     ; The last statement's location, not "no location" -- the same rule
     ; cs_return_none follows for a module body, and for the same reason:
     ; .curline has been restored to the enclosing statement's by now, so the
@@ -1677,9 +1705,9 @@ DEF_FUNC cg_return_none, 16
     mov [rbx + CompUnit.curendcol], r8d
     call cg_emit
     cmp dword [rax + Instr.line], 0     ; cg_emit clobbered rcx
-    jnz .crn_has_line
+    jnz .crn_done
     or byte [rax + Instr.flags], IF_NOLINE
-.crn_has_line:
+.crn_done:
     pop r12
     pop rbx
     leave
@@ -1689,6 +1717,7 @@ END_FUNC cg_return_none
 ;; ============================================================================
 ;; cg_s_functiondef(rdi = Comp*, rsi = CompUnit*, edx = node) -> eax = 1 ok, 0 error
 ;; ============================================================================
+CSF_BEFORE equ 8
 CSF_LINE  equ 32
 CSF_FRAME equ 40          ; + 3 pushes = 64
 DEF_FUNC cg_s_functiondef, CSF_FRAME
@@ -1802,6 +1831,8 @@ DEF_FUNC cg_s_return, CSF_FRAME
     jz .fail
     ; A return leaving a try/finally has to run the finally body first, and
     ; the value it is returning is already on the stack while that happens.
+    mov rax, [r12 + CompUnit.instrs + Buf.len]
+    mov [rbp - CSF_BEFORE], rax         ; before-unwind instr count
     mov rdi, rbx
     mov rsi, r12
     xor edx, edx
@@ -1810,14 +1841,25 @@ DEF_FUNC cg_s_return, CSF_FRAME
     call cg_unwind_finallys
     test eax, eax
     jz .fail
+    mov rcx, [rbp - CSF_LINE]
+    mov rax, [r12 + CompUnit.instrs + Buf.len]
+    cmp rax, [rbp - CSF_BEFORE]
+    je .ret_val_line
+    xor ecx, ecx                        ; finally/cleanup ran: NO_LINE
+.ret_val_line:
     mov rdi, r12
     mov esi, OP_RETURN_VALUE
     xor edx, edx
-    mov rcx, [rbp - CSF_LINE]
     call cg_emit
+    test dword [rax + Instr.line], -1
+    jnz .ret_val_ok
+    or byte [rax + Instr.flags], IF_NOLINE
+.ret_val_ok:
     mov eax, 1
     jmp .ret
 .bare:
+    mov rax, [r12 + CompUnit.instrs + Buf.len]
+    mov [rbp - CSF_BEFORE], rax         ; before-unwind instr count
     mov rdi, rbx
     mov rsi, r12
     xor edx, edx
@@ -1826,8 +1868,24 @@ DEF_FUNC cg_s_return, CSF_FRAME
     call cg_unwind_finallys
     test eax, eax
     jz .fail
+    lea rsi, [rel none_singleton]
+    INCREF rsi
     mov rdi, r12
-    call cg_return_none
+    call cg_const
+    mov rdx, rax
+    mov rcx, [rbp - CSF_LINE]
+    mov rax, [r12 + CompUnit.instrs + Buf.len]
+    cmp rax, [rbp - CSF_BEFORE]
+    je .bare_emit
+    xor ecx, ecx                        ; finally/cleanup ran: NO_LINE
+.bare_emit:
+    mov rdi, r12
+    mov esi, OP_RETURN_CONST
+    call cg_emit
+    cmp dword [rax + Instr.line], 0
+    jnz .bare_ok
+    or byte [rax + Instr.flags], IF_NOLINE
+.bare_ok:
     mov eax, 1
     jmp .ret
 .fail:
