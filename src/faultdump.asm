@@ -22,6 +22,8 @@ FD_CAPACITY equ FD_FRAMES * (2 * FD_CHARS * 10 + 64) + 8
 struc FaultBuffer
     .busy: resd 1
     .size: resd 1
+    .line_start: resd 1       ; top frame's formatted line number
+    .line_end: resd 1
     .text: resb FD_CAPACITY
     alignb 8
 endstruc
@@ -272,7 +274,8 @@ FDP_FRAME equ 16
 FDP_INDEX equ 24
 FDP_IP_START equ 32
 FDP_IP_END equ 40
-DEF_FUNC faultdump_publish, 40
+FDP_REUSE equ 48
+DEF_FUNC faultdump_publish, 56
     push rbx
     push r12
     push r13
@@ -280,8 +283,15 @@ DEF_FUNC faultdump_publish, 40
     push r15
     mov rbx, rdi
     mov r12, rsi
+.find_published:
     test r12, r12
     jz .done
+    cmp qword [r12 + PyFrame.disp_ip], 0
+    jne .published_frame
+    mov r12, [r12 + PyFrame.prev_frame]
+    jmp .find_published
+.published_frame:
+    mov dword [rbp - FDP_REUSE], 0
     mov rax, [r12 + PyFrame.code]
     cmp [rbx + ThreadState.ts_fault_frame], r12
     jne .decode
@@ -306,10 +316,12 @@ DEF_FUNC faultdump_publish, 40
     cmp [rbx + ThreadState.ts_fault_code], rdx
     jne .take
     cmp [rbx + ThreadState.ts_fault_line], eax
-    jne .take
+    jne .same_frame
     mov [rbx + ThreadState.ts_fault_ip_start], r10
     mov [rbx + ThreadState.ts_fault_ip_end], r11
     jmp .done
+.same_frame:
+    mov dword [rbp - FDP_REUSE], 1
 .take:
     mov rdi, rbx
     call fd_slot
@@ -341,6 +353,11 @@ DEF_FUNC faultdump_publish, 40
     mov [rbx + ThreadState.ts_fault_ip_start], rax
     mov rax, [rbp - FDP_IP_END]
     mov [rbx + ThreadState.ts_fault_ip_end], rax
+    cmp dword [rbp - FDP_REUSE], 0
+    jne .copy_stack
+.rebuild:
+    mov dword [r14 + FaultBuffer.line_start], 0
+    mov dword [r14 + FaultBuffer.line_end], 0
     lea r15, [r14 + FaultBuffer.text]
     mov ebx, FD_FRAMES
 .frame:
@@ -354,12 +371,26 @@ DEF_FUNC faultdump_publish, 40
     mov rsi, [rax + PyCodeObject.co_filename]
     call fd_put_name
     FD_APPEND fd_line
+    cmp ebx, FD_FRAMES
+    jne .line
+    lea rax, [r14 + FaultBuffer.text]
+    mov rdx, rdi
+    sub rdx, rax
+    mov [r14 + FaultBuffer.line_start], edx
+.line:
     mov r15, rdi
     mov rdi, r12
     call faultdump_line
     mov rdi, r15
     mov esi, eax
     call fd_put_number
+    cmp ebx, FD_FRAMES
+    jne .function
+    lea rax, [r14 + FaultBuffer.text]
+    mov rdx, rdi
+    sub rdx, rax
+    mov [r14 + FaultBuffer.line_end], edx
+.function:
     FD_APPEND fd_function
     mov rax, [rbp - FDP_FRAME]
     mov rsi, [rax + PyCodeObject.co_name]
@@ -375,6 +406,35 @@ DEF_FUNC faultdump_publish, 40
     jnz .frame
     mov rdi, r15
     FD_APPEND fd_ellipsis
+    mov r15, rdi
+    jmp .publish
+.copy_stack:
+    ; The executing frame and its callers are unchanged. The previous buffer
+    ; stays immutable even when a diagnostic reader has pinned it.
+    mov rax, [r13 + FaultSlot.published]
+    test rax, rax
+    js .rebuild
+    imul rax, FaultBuffer_size
+    add rax, [r13 + FaultSlot.buffers]
+    mov r15, rax
+    mov ecx, [r15 + FaultBuffer.line_start]
+    test ecx, ecx
+    jz .rebuild
+    lea rsi, [r15 + FaultBuffer.text]
+    lea rdi, [r14 + FaultBuffer.text]
+    mov [r14 + FaultBuffer.line_start], ecx
+    rep movsb
+    mov esi, [rbp - FDP_LINE]
+    call fd_put_number
+    lea rax, [r14 + FaultBuffer.text]
+    mov rdx, rdi
+    sub rdx, rax
+    mov [r14 + FaultBuffer.line_end], edx
+    mov ecx, [r15 + FaultBuffer.size]
+    mov edx, [r15 + FaultBuffer.line_end]
+    sub ecx, edx
+    lea rsi, [r15 + rdx + FaultBuffer.text]
+    rep movsb
     mov r15, rdi
 .publish:
     lea rax, [r14 + FaultBuffer.text]

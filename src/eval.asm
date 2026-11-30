@@ -451,6 +451,17 @@ DEF_FUNC_BARE eval_hook_thunk
     test qword [rel eval_hook_mask], 12
     jz .eht_no_snapshot
     mov rdi, [gs:ThreadState.ts_self]
+    cmp [rdi + ThreadState.ts_fault_frame], r12
+    jne .eht_snapshot
+    mov rdx, [r12 + PyFrame.code]
+    cmp [rdi + ThreadState.ts_fault_code], rdx
+    jne .eht_snapshot
+    lea rdx, [rbx - 2]
+    cmp rdx, [rdi + ThreadState.ts_fault_ip_start]
+    jb .eht_snapshot
+    cmp rdx, [rdi + ThreadState.ts_fault_ip_end]
+    jb .eht_no_snapshot
+.eht_snapshot:
     mov rsi, r12
     extern faultdump_publish
     call faultdump_publish
