@@ -1949,25 +1949,163 @@ END_FUNC obj_generic_attr
 ;; The identity shortcut comes first, as in CPython: a container holding an
 ;; object finds it even if its __eq__ is broken or raises.
 ;; ============================================================================
+;; ============================================================================
+;; obj_richcompare(rdi = left Value, rsi = right Value, edx = op) -> rax = Value
+;; Fails: 0
+;;
+;; Full CPython PyObject_RichCompare protocol (subclass-first, left slot,
+;; reflected right slot, identity fallback for ==/!=, TypeError for ordering).
+;; ============================================================================
+ORC_LEFT  equ 8
+ORC_RIGHT equ 16
+ORC_OP    equ 24
+ORC_EXC   equ 32
+ORC_RES   equ 40
+ORC_FRAME equ 48            ; + 0 pushes = 48
+
+global obj_richcompare
+DEF_FUNC obj_richcompare, ORC_FRAME
+    mov [rbp - ORC_LEFT], rdi
+    mov [rbp - ORC_RIGHT], rsi
+    mov [rbp - ORC_OP], rdx
+
+    INCREF_V rdi, rax
+    INCREF_V rsi, rax
+
+    DUNDER_EXC_SAVE [rbp - ORC_EXC]
+
+    ; Subclass-first rule: if right's type is a proper subclass of left's and
+    ; defines tp_richcompare, ask right first with the reversed operator.
+    mov rsi, [rbp - ORC_RIGHT]
+    V_TEST_PTR rsi, rax
+    ja .orc_left_first
+    mov rdi, [rbp - ORC_LEFT]
+    call value_type
+    test rax, rax
+    jz .orc_left_first
+    mov rcx, [rbp - ORC_RIGHT]
+    mov rcx, [rcx + PyObject.ob_type]
+    cmp rax, rcx
+    je .orc_left_first
+    mov rdi, rcx
+    mov rsi, rax
+    call type_is_subtype
+    test eax, eax
+    jz .orc_left_first
+    mov rdi, [rbp - ORC_RIGHT]
+    mov rdi, [rdi + PyObject.ob_type]
+    mov rax, [rdi + PyTypeObject.tp_richcompare]
+    test rax, rax
+    jz .orc_left_first
+    mov rdi, [rbp - ORC_RIGHT]
+    mov rsi, [rbp - ORC_LEFT]
+    mov edx, [rbp - ORC_OP]
+    lea rcx, [rel orb_swap_table]
+    movsxd rdx, edx
+    mov edx, [rcx + rdx*4]
+    call rax
+    test rax, rax
+    jnz .orc_have_result
+    DUNDER_RAISED [rbp - ORC_EXC], .orc_error
+
+.orc_left_first:
+    mov rdi, [rbp - ORC_LEFT]
+    call value_type
+    test rax, rax
+    jz .orc_identity
+    mov rax, [rax + PyTypeObject.tp_richcompare]
+    test rax, rax
+    jz .orc_reflected
+    mov rdi, [rbp - ORC_LEFT]
+    mov rsi, [rbp - ORC_RIGHT]
+    mov edx, [rbp - ORC_OP]
+    call rax
+    test rax, rax
+    jnz .orc_have_result
+    DUNDER_RAISED [rbp - ORC_EXC], .orc_error
+
+.orc_reflected:
+    mov rdi, [rbp - ORC_RIGHT]
+    call value_type
+    test rax, rax
+    jz .orc_identity
+    mov rax, [rax + PyTypeObject.tp_richcompare]
+    test rax, rax
+    jz .orc_identity
+    mov rdi, [rbp - ORC_RIGHT]
+    mov rsi, [rbp - ORC_LEFT]
+    mov edx, [rbp - ORC_OP]
+    lea rcx, [rel orb_swap_table]
+    movsxd rdx, edx
+    mov edx, [rcx + rdx*4]
+    call rax
+    test rax, rax
+    jnz .orc_have_result
+    DUNDER_RAISED [rbp - ORC_EXC], .orc_error
+
+.orc_identity:
+    mov edx, [rbp - ORC_OP]
+    cmp edx, PY_EQ
+    je .orc_id_eq
+    cmp edx, PY_NE
+    je .orc_id_ne
+    lea rax, [rel orb_unorderable_msgs]
+    movsxd rdx, edx
+    mov rdx, [rax + rdx*8]
+    mov rdi, [rbp - ORC_LEFT]
+    mov rsi, [rbp - ORC_RIGHT]
+    extern cmp_msg_open
+    lea rcx, [rel cmp_msg_open]
+    call compose_binop_type_error
+    mov rsi, rax
+    lea rdi, [rel exc_TypeError_type]
+    extern set_exception
+    call set_exception
+    jmp .orc_error
+
+.orc_id_eq:
+    mov rax, [rbp - ORC_LEFT]
+    cmp rax, [rbp - ORC_RIGHT]
+    je .orc_ret_true
+    jmp .orc_ret_false
+.orc_id_ne:
+    mov rax, [rbp - ORC_LEFT]
+    cmp rax, [rbp - ORC_RIGHT]
+    jne .orc_ret_true
+.orc_ret_false:
+    extern bool_false
+    lea rax, [rel bool_false]
+    INCREF rax
+    jmp .orc_have_result
+.orc_ret_true:
+    extern bool_true
+    lea rax, [rel bool_true]
+    INCREF rax
+    jmp .orc_have_result
+
+.orc_error:
+    xor eax, eax
+.orc_have_result:
+    mov [rbp - ORC_RES], rax
+    mov rdi, [rbp - ORC_LEFT]
+    DECREF_V rdi, rdx
+    mov rdi, [rbp - ORC_RIGHT]
+    DECREF_V rdi, rdx
+    mov rax, [rbp - ORC_RES]
+    leave
+    ret
+END_FUNC obj_richcompare
+
+;; obj_richcompare_bool(rdi = left Value, rsi = right Value, edx = op) -> rax = 0, 1, or -1
 ORB_LEFT  equ 8
 ORB_RIGHT equ 16
 ORB_OP    equ 24
-ORB_EXC   equ 32
-ORB_RES   equ 40
+ORB_RES   equ 32
 ORB_FRAME equ 48            ; + 0 pushes = 48
 
 DEF_FUNC obj_richcompare_bool, ORB_FRAME
     ; Two int immediates settle every operator right here, with no frame, no
-    ; pair of references, no subclass question and no slot lookup.  The
-    ; encoding is monotonic -- an immediate is i + V_INT_BIAS and the whole
-    ; range lands in [0xFFF8.., 0xFFFF..] without wrapping -- so an UNSIGNED
-    ; compare of the two Values IS the integer compare, which is the same
-    ; identity list.sort's int comparator uses.
-    ;
-    ; It is worth an arm of its own because of what the general path costs for
-    ; two small integers: int_compare builds a bool OBJECT, this function
-    ; tests it with obj_is_true and then releases it.  Those three were 62% of
-    ; min() and max() over a list of them.
+    ; pair of references, no subclass question and no slot lookup.
     V_IS_INT rdi, rax
     jb .orb_general
     V_IS_INT rsi, rax
@@ -1983,8 +2121,6 @@ DEF_FUNC obj_richcompare_bool, ORB_FRAME
 .orb_int_gt:
     mov eax, 4
 .orb_int_have:
-    ; Each operator is the set of relations it accepts; the answer is whether
-    ; the one that holds is in it.
     and edx, 7
     lea rcx, [rel orb_int_ops]
     movzx ecx, byte [rcx + rdx]
@@ -1995,177 +2131,36 @@ DEF_FUNC obj_richcompare_bool, ORB_FRAME
     ret
 
 .orb_general:
-    mov [rbp - ORB_LEFT], rdi
-    mov [rbp - ORB_RIGHT], rsi
-    mov [rbp - ORB_OP], rdx
-
-    ; Hold a strong reference to both operands for the duration.  A
-    ; comparison can run arbitrary Python: CPython's own
-    ; test_count_index_remove_crashes has an __eq__ that clears the very list
-    ; being searched, which frees the element the caller handed us as a
-    ; borrowed slot reference (bpo-38610).  Doing it here rather than in each
-    ; of the six search loops means no loop can forget.
-    INCREF_V rdi, rax
-    INCREF_V rsi, rax
-
-    ; Identity: for == this is true and for != false, without consulting the
-    ; type at all.  One compare, since a Value is one word.
-    mov rdi, [rbp - ORB_LEFT]
-    cmp rdi, [rbp - ORB_RIGHT]
-    jne .orb_compare
-    mov edx, [rbp - ORB_OP]
+    ; Identity fast path for container semantics (PyObject_RichCompareBool):
+    ; x == x is True and x != x is False even for NaN or broken __eq__.
+    cmp rdi, rsi
+    jne .orb_call
     cmp edx, PY_EQ
     je .orb_true
     cmp edx, PY_NE
     je .orb_false
-
-.orb_compare:
-    DUNDER_EXC_SAVE [rbp - ORB_EXC]
-
-    ; --- the subclass-first rule ---
-    ; When the RIGHT operand's type is a proper subclass of the left's, it is
-    ; asked first, with the operator reversed.  COMPARE_OP has always done
-    ; this; obj_richcompare_bool is what every CONTAINER asks, and it went
-    ; straight to the left's slot -- so for a str subclass whose __eq__
-    ; answers False, `SK("hello") == "hello"` was False and
-    ; `SK("hello") in ["hello"]` was True.  Forty-three call sites: `in` on
-    ; every container, list.count, list.index, list.remove, tuple.count,
-    ; min, max and the sort.
-    ;
-    ; Looser than the arithmetic rule, exactly as CPython's do_richcompare is:
-    ; a proper subclass with a tp_richcompare is enough, with no question
-    ; about which methods it overrides.
-    mov rsi, [rbp - ORB_RIGHT]
-    V_TEST_PTR rsi, rax
-    ja .orb_left_first          ; an immediate is int or float exactly
-    mov rdi, [rbp - ORB_LEFT]
-    call value_type
-    test rax, rax
-    jz .orb_left_first
-    mov rcx, [rbp - ORB_RIGHT]
-    mov rcx, [rcx + PyObject.ob_type]
-    cmp rax, rcx
-    je .orb_left_first          ; same type: nothing to prefer
-    mov rdi, rcx
-    mov rsi, rax
-    call type_is_subtype
-    test eax, eax
-    jz .orb_left_first
-    mov rdi, [rbp - ORB_RIGHT]
-    mov rdi, [rdi + PyObject.ob_type]
-    mov rax, [rdi + PyTypeObject.tp_richcompare]
-    test rax, rax
-    jz .orb_left_first
-    mov rdi, [rbp - ORB_RIGHT]
-    mov rsi, [rbp - ORB_LEFT]
-    mov edx, [rbp - ORB_OP]
-    lea rcx, [rel orb_swap_table]
-    movsxd rdx, edx
-    mov edx, [rcx + rdx*4]      ; the reversed op
-    call rax
-    test rax, rax
-    jnz .orb_have_result
-    ; It declined, or it raised.  A raise is the caller's; a decline means
-    ; the ordinary order still gets its turn.
-    DUNDER_RAISED [rbp - ORB_EXC], .orb_error
-
-.orb_left_first:
-    ; Left operand's tp_richcompare.
-    mov rdi, [rbp - ORB_LEFT]
-    call value_type
-    test rax, rax
-    jz .orb_identity
-    mov rax, [rax + PyTypeObject.tp_richcompare]
-    test rax, rax
-    jz .orb_reflected
-    mov rdi, [rbp - ORB_LEFT]
-    mov rsi, [rbp - ORB_RIGHT]
-    mov edx, [rbp - ORB_OP]
-    call rax
-    test rax, rax
-    jnz .orb_have_result
-    DUNDER_RAISED [rbp - ORB_EXC], .orb_error
-
-.orb_reflected:
-    ; NotImplemented from the left: try the right operand with the op
-    ; reversed, which is how a subclass or a mixed-type comparison gets its
-    ; say.
-    mov rdi, [rbp - ORB_RIGHT]
-    call value_type
-    test rax, rax
-    jz .orb_identity
-    mov rax, [rax + PyTypeObject.tp_richcompare]
-    test rax, rax
-    jz .orb_identity
-    mov rdi, [rbp - ORB_RIGHT]
-    mov rsi, [rbp - ORB_LEFT]
-    mov edx, [rbp - ORB_OP]
-    lea rcx, [rel orb_swap_table]
-    movsxd rdx, edx
-    mov edx, [rcx + rdx*4]      ; the reversed op
-    call rax
-    test rax, rax
-    jnz .orb_have_result
-    DUNDER_RAISED [rbp - ORB_EXC], .orb_error
-
-.orb_identity:
-    ; Neither side had an opinion.  Equality falls back to identity, which
-    ; the fast path above already ruled out, so the answer is fixed.
-    mov edx, [rbp - ORB_OP]
-    cmp edx, PY_EQ
-    je .orb_false
-    cmp edx, PY_NE
-    je .orb_true
-    ; Name the operator the caller actually asked for.  A flat "unorderable
-    ; types" here read differently from the identical failure raised by
-    ; COMPARE_OP and by list.sort, and min()/max() go through this one.
-    lea rax, [rel orb_unorderable_msgs]
-    movsxd rdx, edx
-    mov rdx, [rax + rdx*8]
-    ; ...and both types, which is the rest of CPython's sentence.  min() and
-    ; max() come through here, and said only that it was not supported.
-    mov rdi, [rbp - ORB_LEFT]
-    mov rsi, [rbp - ORB_RIGHT]
-    extern cmp_msg_open
-    lea rcx, [rel cmp_msg_open]
-    call compose_binop_type_error
-    mov rsi, rax
-    lea rdi, [rel exc_TypeError_type]
-    ; set_exception, not raise_exception: this function holds a reference to
-    ; both operands, and an unwind from here abandons the C stack and leaks
-    ; them.  -1 is what the contract above already promises.
-    extern set_exception
-    call set_exception
-    jmp .orb_error
-
-.orb_have_result:
-    mov [rbp - ORB_RES], rax    ; the result Value, owned
+.orb_call:
+    call obj_richcompare
+    ERR_NULL .orb_error
+    mov [rbp - ORB_RES], rax
     mov rdi, rax
-    call obj_is_true            ; err: its -1, with the exception, is this function's too
-    mov [rbp - ORB_OP], rax     ; the op is finished with; reuse the slot
+    call obj_is_true            ; err: -1 with exception pending propagates
+    mov [rbp - ORB_OP], rax
     mov rdi, [rbp - ORB_RES]
     DECREF_V rdi, rdx
     mov rax, [rbp - ORB_OP]
-    jmp .orb_done
-
+    leave
+    ret
 .orb_true:
     mov eax, 1
-    jmp .orb_done
-
+    leave
+    ret
 .orb_false:
     xor eax, eax
-    jmp .orb_done
-
+    leave
+    ret
 .orb_error:
-    mov rax, -1                 ; all 64 bits, as obj_is_true's is
-
-.orb_done:
-    mov [rbp - ORB_RES], rax
-    mov rdi, [rbp - ORB_LEFT]
-    DECREF_V rdi, rdx
-    mov rdi, [rbp - ORB_RIGHT]
-    DECREF_V rdi, rdx
-    mov rax, [rbp - ORB_RES]
+    mov rax, -1
     leave
     ret
 END_FUNC obj_richcompare_bool

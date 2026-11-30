@@ -971,6 +971,7 @@ END_FUNC member_descr_dealloc
 ;; ============================================================================
 extern dict_get
 extern str_new_heap
+extern str_from_cstr_heap
 extern obj_repr
 extern obj_incref
 ;; ============================================================================
@@ -1097,12 +1098,109 @@ DEF_FUNC_BARE mappingproxy_iter
     jmp dict_tp_iter
 END_FUNC mappingproxy_iter
 
-;; mappingproxy_repr(rdi=proxy) -> rax = PyStrObject*
-DEF_FUNC_BARE mappingproxy_repr
+;; mappingproxy_str(rdi=proxy) -> rax = PyStrObject*
+;; Fails: 0
+DEF_FUNC_BARE mappingproxy_str
     mov rdi, [rdi + PyMappingProxyObject.mp_mapping]
-    extern dict_repr
-    jmp dict_repr
+    extern obj_str
+    jmp obj_str
+END_FUNC mappingproxy_str
+
+;; mappingproxy_repr(rdi=proxy) -> rax = PyStrObject*
+;; Formats "mappingproxy(%r)" matching CPython Objects/descrobject.c.
+;; Fails: 0
+MPR_INNER equ 8
+MPR_PRE   equ 16
+MPR_MID   equ 24
+MPR_SUF   equ 32
+MPR_FRAME equ 48                ; + 0 pushes = 48, 16-aligned
+DEF_FUNC mappingproxy_repr, MPR_FRAME
+    mov rdi, [rdi + PyMappingProxyObject.mp_mapping]
+    call obj_repr
+    test rax, rax
+    jz .mpr_fail
+    mov [rbp - MPR_INNER], rax
+
+    CSTRING rdi, "mappingproxy("
+    call str_from_cstr_heap
+    mov [rbp - MPR_PRE], rax
+
+    mov rdi, rax
+    mov rsi, [rbp - MPR_INNER]
+    extern str_concat
+    call str_concat
+    ERR_NULL .mpr_fail_pre
+    mov [rbp - MPR_MID], rax
+
+    CSTRING rdi, ")"
+    call str_from_cstr_heap
+    mov [rbp - MPR_SUF], rax
+
+    mov rdi, [rbp - MPR_MID]
+    mov rsi, rax
+    call str_concat
+    ERR_NULL .mpr_fail_suf
+
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - MPR_SUF]
+    call obj_decref
+    mov rdi, [rbp - MPR_MID]
+    call obj_decref
+    mov rdi, [rbp - MPR_PRE]
+    call obj_decref
+    mov rdi, [rbp - MPR_INNER]
+    call obj_decref
+    add rsp, 8
+    pop rax
+    leave
+    ret
+
+.mpr_fail_suf:
+    mov rdi, [rbp - MPR_SUF]
+    call obj_decref
+    mov rdi, [rbp - MPR_MID]
+    call obj_decref
+.mpr_fail_pre:
+    mov rdi, [rbp - MPR_PRE]
+    call obj_decref
+    mov rdi, [rbp - MPR_INNER]
+    call obj_decref
+.mpr_fail:
+    xor eax, eax
+    leave
+    ret
 END_FUNC mappingproxy_repr
+
+;; mappingproxy_richcompare(rdi=proxy, rsi=other, edx=op) -> rax = Value
+;; Delegates to PyObject_RichCompare(proxy->mp_mapping, other, op).
+;; Fails: 0?
+DEF_FUNC_BARE mappingproxy_richcompare
+    mov rdi, [rdi + PyMappingProxyObject.mp_mapping]
+    extern obj_richcompare
+    jmp obj_richcompare
+END_FUNC mappingproxy_richcompare
+
+;; mappingproxy_nb_or(rdi=left, rsi=right) -> rax = new dict or 0 (NotImplemented)
+;; Supports PEP 584 `mp | d`, `d | mp`, and `mp1 | mp2`.
+;; Fails: 0?
+DEF_FUNC_BARE mappingproxy_nb_or
+    lea rcx, [rel mappingproxy_type]
+    V_TEST_PTR rdi, rax
+    ja .mp_or_chk_r
+    cmp [rdi + PyObject.ob_type], rcx
+    jne .mp_or_chk_r
+    mov rdi, [rdi + PyMappingProxyObject.mp_mapping]
+.mp_or_chk_r:
+    V_TEST_PTR rsi, rax
+    ja .mp_or_go
+    cmp [rsi + PyObject.ob_type], rcx
+    jne .mp_or_go
+    mov rsi, [rsi + PyMappingProxyObject.mp_mapping]
+.mp_or_go:
+    extern dict_nb_or
+    jmp dict_nb_or
+END_FUNC mappingproxy_nb_or
 
 ;; mappingproxy_getattr(rdi=proxy, rsi=PyStrObject *name) -> (rax=method, edx=TAG_PTR) or (0, 0)
 MPG_MAP   equ 8
@@ -2759,17 +2857,17 @@ mappingproxy_type:
     dq PyMappingProxyObject_size    ; tp_basicsize
     dq mappingproxy_dealloc         ; tp_dealloc
     dq mappingproxy_repr            ; tp_repr
-    dq mappingproxy_repr            ; tp_str
+    dq mappingproxy_str             ; tp_str
     dq 0                            ; tp_hash
     dq 0                            ; tp_call
     dq mappingproxy_getattr         ; tp_getattr
     dq 0                            ; tp_setattr
-    dq 0                            ; tp_richcompare
+    dq mappingproxy_richcompare     ; tp_richcompare
     dq mappingproxy_iter            ; tp_iter
     dq 0                            ; tp_iternext
     dq 0                            ; tp_init
     dq mappingproxy_construct       ; tp_new
-    dq 0                            ; tp_as_number
+    dq mappingproxy_number_methods  ; tp_as_number
     dq mappingproxy_seq_methods     ; tp_as_sequence
     dq mappingproxy_map_methods     ; tp_as_mapping
     dq 0                            ; tp_base
@@ -2782,6 +2880,14 @@ mappingproxy_type:
     dq 0                            ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
+
+align 8
+mappingproxy_number_methods:
+    dq 0, 0, 0, 0, 0, 0, 0, 0       ; add..positive
+    dq 0, 0, 0, 0, 0, 0, 0          ; absolute..xor
+    dq mappingproxy_nb_or           ; nb_or +120
+    dq 0, 0, 0, 0, 0                ; int..index
+    dq 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 ; inplace slots
 
 align 8
 mappingproxy_seq_methods:
