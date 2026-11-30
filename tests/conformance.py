@@ -16,6 +16,32 @@ ROOT = Path(__file__).resolve().parent.parent
 WORKER = ROOT / "tests" / "conformance_worker.py"
 SCOPE = ROOT / "tests" / "conformance_scope.txt"
 
+# File suites that must be loaded by module name (via unittest discovery)
+# rather than executed as __main__ scripts: test_runpy's recursive __main__
+# test loops when Lib/test is placed first on sys.path, and the others have
+# no `if __name__ == "__main__": unittest.main()` entry point.
+NAMED_MODULES = frozenset({
+    "test_monitoring",
+    "test_runpy",
+    "test_tabnanny",
+    "test_type_aliases",
+    "test_type_annotations",
+    "test_type_params",
+    "test_xml_dom_xmlbuilder",
+})
+
+# Per-module virtual address-space overrides (KiB), applied symmetrically to
+# both interpreters: CPython's tracemalloc race tests abort at 3 GiB and its
+# multiprocessing circular-import test in test_importlib can hang at 3 GiB.
+MEMORY_KIB_OVERRIDES = {
+    "test_importlib": 6 * 1024 * 1024,
+    "test_tracemalloc": 6 * 1024 * 1024,
+}
+
+
+def module_memory_bytes(name, default_kib):
+    return max(default_kib, MEMORY_KIB_OVERRIDES.get(name, 0)) * 1024
+
 
 def read_scope(path):
     rules = {"exclude": [], "retest": []}
@@ -168,11 +194,12 @@ def sweep(args, modules, output, scope):
                 timeout = args.file_timeout if suite == "files" else args.package_timeout
                 if name == "test_zipfile64":
                     timeout = args.zip64_timeout
+                limit = module_memory_bytes(name, args.memory_kib)
                 for side, binary in (("ap", apython), ("cp", args.cpython)):
                     retests = [rule for rule in scope["retest"]
                                if rule.startswith("test." + name + ".")] if side == "ap" else []
                     args_for_module = (side, binary, worker, args.lib, output,
-                                       name, source, timeout, args.memory_kib * 1024, retests)
+                                       name, source, timeout, limit, retests)
                     jobs[name, side] = pool.submit(run_module, *args_for_module)
             report(((suite, name, jobs[name, "ap"].result(), jobs[name, "cp"].result())
                     for suite, name, _ in modules), scope["exclude"])
@@ -203,7 +230,8 @@ def main():
     modules = []
     for path in sorted(testdir.glob("test_*")):
         if path.suffix == ".py":
-            modules.append(("files", path.stem, path))
+            source = None if path.stem in NAMED_MODULES else path
+            modules.append(("files", path.stem, source))
         elif (path / "__init__.py").is_file():
             modules.append(("packages", path.name, None))
     requested = set(args.modules)
