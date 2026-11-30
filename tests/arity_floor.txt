@@ -238,6 +238,10 @@ bytearray.__add__/0
 bytearray.__add__/1
 bytearray.__add__/2
 bytearray.__add__/3
+bytearray.__buffer__/0
+bytearray.__buffer__/1
+bytearray.__buffer__/2
+bytearray.__buffer__/3
 bytearray.capitalize/0
 bytearray.capitalize/1
 bytearray.capitalize/2
@@ -510,6 +514,10 @@ bytes.__add__/0
 bytes.__add__/1
 bytes.__add__/2
 bytes.__add__/3
+bytes.__buffer__/0
+bytes.__buffer__/1
+bytes.__buffer__/2
+bytes.__buffer__/3
 bytes.__bytes__/0
 bytes.__bytes__/1
 bytes.__bytes__/2
@@ -1646,6 +1654,10 @@ list.__str__/0
 list.__str__/1
 list.__str__/2
 list.__str__/3
+memoryview.__buffer__/0
+memoryview.__buffer__/1
+memoryview.__buffer__/2
+memoryview.__buffer__/3
 memoryview.cast/0
 memoryview.cast/1
 memoryview.cast/2
