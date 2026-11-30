@@ -764,7 +764,9 @@ DEF_FUNC main, 8
     call obj_decref
 
     ; Set __file__ only when running a script file (not -c, -m, REPL, or stdin),
-    ; matching CPython.  (-m sets __file__ when runpy executes the module.)
+    ; matching CPython.  (-m sets __file__ via runpy; non-interactive stdin sets
+    ; __file__ = "<stdin>" after `import site` so site.abs_paths() doesn't
+    ; rewrite it.)
     cmp qword [rel cmd_source], 0
     jne .main_no_file
     cmp qword [rel cmd_is_stdin], 0
@@ -772,7 +774,7 @@ DEF_FUNC main, 8
     lea rdi, [rel __file__cstr]
     call str_from_cstr_heap
     push rax
-    mov rdi, rbx                ; the script path, as given on the command line
+    mov rdi, rbx                ; script path, as given on the command line
     call str_from_cstr_heap
     push rax
     mov rdx, rax
@@ -783,7 +785,7 @@ DEF_FUNC main, 8
     call obj_decref
     pop rdi
     call obj_decref
-    ; Set __cached__ = None for script files, matching CPython.
+    ; Set __cached__ = None, matching CPython.
     CSTRING rdi, "__cached__"
     call str_from_cstr_heap
     push rax
@@ -877,6 +879,38 @@ DEF_FUNC main, 8
     test eax, eax
     jnz .check_uncaught
 .site_done:
+    ; Non-interactive stdin sets __file__ = "<stdin>" and __cached__ = None
+    ; AFTER site.py runs (matching CPython's PyRun_SimpleFileObject) so
+    ; site.abs_paths() does not turn "<stdin>" into "<cwd>/<stdin>".
+    cmp qword [rel cmd_is_stdin], 0
+    je .stdin_meta_done
+    lea rax, [rel main_repl_cmd]
+    cmp [rel cmd_source], rax
+    je .stdin_meta_done
+    lea rdi, [rel __file__cstr]
+    call str_from_cstr_heap
+    push rax
+    CSTRING rdi, "<stdin>"
+    call str_from_cstr_heap
+    push rax
+    mov rdi, r14
+    mov rsi, [rsp + 8]
+    mov rdx, rax
+    call dict_set_str
+    pop rdi
+    call obj_decref
+    pop rdi
+    call obj_decref
+    CSTRING rdi, "__cached__"
+    call str_from_cstr_heap
+    push rax
+    mov rdi, r14
+    mov rsi, rax
+    lea rdx, [rel none_singleton]
+    call dict_set_str
+    pop rdi
+    call obj_decref
+.stdin_meta_done:
 
     ; sys.path[0]: the script's directory, '' for -c and stdin, and the
     ; working directory for -m -- which a trailing slash on it gives.
@@ -931,7 +965,11 @@ DEF_FUNC main, 8
     test rdi, rdi
     jz .program_ok
 
-    ; An uncaught SystemExit is the process status, not an error report.
+    ; An uncaught SystemExit is the process status, not an error report --
+    ; unless -i is about to drop into the interactive REPL, in which case
+    ; CPython prints the SystemExit traceback and enters the REPL.
+    cmp byte [rel main_repl_after_program], 0
+    jne .not_system_exit
     push rdi
     lea rsi, [rel exc_SystemExit_type]
     extern exc_SystemExit_type
@@ -940,6 +978,18 @@ DEF_FUNC main, 8
     pop rdi
     test eax, eax
     jnz .system_exit
+
+    ; Unhandled KeyboardInterrupt terminates via default SIGINT (-2) after
+    ; printing the traceback and running teardown, matching CPython.
+    push rdi
+    extern exc_KeyboardInterrupt_type
+    lea rsi, [rel exc_KeyboardInterrupt_type]
+    call exc_isinstance     ; err: a static type is never refused
+    pop rdi
+    test eax, eax
+    jz .not_system_exit
+    mov byte [rel main_exit_sigint], 1
+.not_system_exit:
 
     ; Print the traceback and the exception, CPython's shape.
     extern traceback_print
@@ -1219,6 +1269,21 @@ DEF_FUNC main, 8
     ; Drain frame pools
     call frame_pool_drain
 
+    ; If terminated by an unhandled KeyboardInterrupt, re-raise SIGINT with
+    ; SIG_DFL so waitpid observes -SIGINT (-2) as CPython does.
+    cmp byte [rel main_exit_sigint], 0
+    je .exit_return
+    extern signal
+    extern getpid
+    extern kill
+    mov edi, 2                  ; SIGINT
+    xor esi, esi                ; SIG_DFL
+    call signal
+    call getpid
+    mov edi, eax
+    mov esi, 2                  ; SIGINT
+    call kill
+.exit_return:
     mov eax, ebx
     pop r15
     pop r14
@@ -2619,6 +2684,7 @@ cmd_is_stdin: resq 1
 ; The stdin text, kept so it is not freed while the compile reads it.
 stdin_buf: resq 1
 main_repl_after_program: resb 1
+main_exit_sigint: resb 1
 
 section .rodata
 help_flag: db "--help", 0

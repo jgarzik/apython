@@ -140,7 +140,7 @@ def run():
 def run_path():
     """Execute a directory or zip archive containing __main__.py / __main__.pyc."""
     path = sys.argv[0]
-    if sys.path:
+    if sys.path and sys.path[0] == "":
         sys.path[0] = path
     else:
         sys.path.insert(0, path)
