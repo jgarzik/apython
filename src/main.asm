@@ -663,8 +663,19 @@ DEF_FUNC main, 8
     mov rbx, rax
 .script_named:
 
-    ; Initialize subsystems
+    ; Initialize subsystems before compiling/loading the entry script so
+    ; PEP 263 coding cookies can import _codecs during code_from_path and
+    ; SyntaxError reporting already has sys.stderr / sys.excepthook ready.
     call bool_init
+    call builtins_init
+    mov r13, rax                ; r13 = builtins dict
+    call methods_init
+    mov edi, r14d               ; argc
+    mov rsi, r15                ; argv
+    call import_init
+    call main_sys_options
+    extern signal_default_init
+    call signal_default_init
 
     ; Load the file -> code object.  A .py is compiled here; anything else is
     ; read as marshalled bytecode.  With -c there is no file: the command is
@@ -672,8 +683,8 @@ DEF_FUNC main, 8
     mov rdi, [rel cmd_source]
     test rdi, rdi
     jz .load_from_path
-    ; r12 and r13 are the code object and the builtins dict further down, and
-    ; are free until then; being callee-saved they survive the calls here.
+    push r13                    ; preserve builtins dict across -c/stdin compile
+    sub rsp, 8
     extern ap_strlen
     call ap_strlen
     mov r13, rax                ; the command's length
@@ -695,6 +706,8 @@ DEF_FUNC main, 8
     mov rdi, r12
     call obj_decref
     mov rax, r13
+    add rsp, 8
+    pop r13
     jmp .have_code
 .load_from_path:
     mov rdi, rbx
@@ -704,29 +717,7 @@ DEF_FUNC main, 8
     jz .load_failed
     mov r12, rax                ; r12 = code object
 
-    ; Create builtins dict
-    call builtins_init
-    mov r13, rax                ; r13 = builtins dict
-
-    ; Initialize type methods (str, list, dict tp_dict)
-    call methods_init
-
-    ; Initialize import system (sys module, sys.modules, etc.)
-    mov edi, r14d               ; argc
-    mov rsi, r15                ; argv
-    call import_init
-    call main_sys_options
-
-    ; SIGINT raises KeyboardInterrupt rather than killing the process where it
-    ; stands, which is what every `except KeyboardInterrupt` in the stdlib is
-    ; written against.  After import_init, because it builds a builtin
-    ; function object and the type machinery has to be up.
-    extern signal_default_init
-    call signal_default_init
-
-    ; The SyntaxWarnings the compile recorded, now that there is an
-    ; interpreter to emit them from: code_from_path above runs before
-    ; builtins_init and import_init, so nothing could be imported then.
+    ; The SyntaxWarnings the compile recorded, now emitted before running main.
     extern comp_flush_warnings
     call comp_flush_warnings
 

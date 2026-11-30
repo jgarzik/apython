@@ -1412,6 +1412,105 @@ def _encode_text(obj, encoding="utf-8", errors="strict"):
     return out
 
 
+def _decode_source(data, filename="<string>"):
+    """Decode Python source bytes according to PEP 263 (coding cookie + BOM).
+
+    Called from the compiler's C/ASM entry points only when the raw bytes
+    start with a UTF-8 BOM or contain 'coding:'/'coding=' in the first two
+    lines. Raises SyntaxError on unknown encoding, BOM/cookie mismatch, or
+    decode failure, matching CPython's Parser/tokenizer.c.
+    """
+    b = _as_bytes(data)
+    has_bom = b.startswith(b"\xef\xbb\xbf")
+    if has_bom:
+        b = b[3:]
+
+    # Scan at most the first two lines for a PEP 263 coding comment.
+    cookie = None
+    lines = b.split(b"\n", 2)[:2]
+    for line in lines:
+        if line.endswith(b"\r"):
+            line = line[:-1]
+        i = 0
+        ln = len(line)
+        while i < ln and line[i] in (0x20, 0x09, 0x0c):
+            i += 1
+        if i >= ln:
+            continue
+        if line[i] != 0x23:     # not a comment line: stop scanning
+            break
+        # Search for b"coding" followed by ':' or '='
+        pos = i + 1
+        while pos + 7 <= ln:
+            idx = line.find(b"coding", pos)
+            if idx < 0 or idx + 6 >= ln:
+                break
+            sep = line[idx + 6]
+            if sep in (0x3a, 0x3d):     # ':' or '='
+                j = idx + 7
+                while j < ln and line[j] in (0x20, 0x09):
+                    j += 1
+                k = j
+                while k < ln:
+                    c = line[k]
+                    if (0x41 <= c <= 0x5a or 0x61 <= c <= 0x7a or
+                            0x30 <= c <= 0x39 or c in (0x2d, 0x5f, 0x2e)):
+                        k += 1
+                    else:
+                        break
+                if k > j:
+                    cookie = line[j:k].decode("ascii")
+                    break
+            pos = idx + 6
+        if cookie is not None:
+            break
+
+    def _normal_name(name):
+        low = name.lower().replace("_", "-")
+        if low == "utf-8" or low.startswith("utf-8-"):
+            return "utf-8"
+        if low in ("latin-1", "iso-8859-1", "iso-latin-1") or \
+                low.startswith(("latin-1-", "iso-8859-1-", "iso-latin-1-")):
+            return "iso-8859-1"
+        return name
+
+    if cookie is not None:
+        norm = _normal_name(cookie)
+        if has_bom and norm != "utf-8":
+            raise SyntaxError(
+                "encoding problem: %s with BOM" % norm, (filename, 0, 0, "")
+            )
+        try:
+            ci = lookup(norm)
+        except LookupError:
+            raise SyntaxError(
+                "unknown encoding: %s" % cookie, (filename, 0, 0, "")
+            ) from None
+        if not getattr(ci, "_is_text_encoding", True):
+            raise SyntaxError(
+                "unknown encoding: %s" % cookie, (filename, 0, 0, "")
+            )
+        try:
+            out = ci[1](b, "strict")[0]
+        except UnicodeDecodeError as exc:
+            raise SyntaxError(
+                "(unicode error) %s" % exc, (filename, 1, 0, "")
+            ) from None
+        if not isinstance(out, str):
+            raise SyntaxError(
+                "encoding problem: %s" % cookie, (filename, 0, 0, "")
+            )
+        return out
+
+    # BOM with no coding cookie -> decode as UTF-8
+    try:
+        return b.decode("utf-8", "strict")
+    except UnicodeDecodeError as exc:
+        raise SyntaxError(
+            "(unicode error) %s" % exc, (filename, 1, 0, "")
+        ) from None
+
+
 def _decode_text(obj, encoding="utf-8", errors="strict"):
     ci = lookup(encoding)
     if not getattr(ci, "_is_text_encoding", True):

@@ -1055,3 +1055,168 @@ DEF_FUNC_LOCAL css_offset, 8
     leave
     ret
 END_FUNC css_offset
+
+section .data
+cds_fn_cache: dq 0
+section .text
+
+;; ============================================================================
+;; comp_decode_bytes_source(rdi = const char *src, rsi = int64_t len,
+;;                          rdx = PyStrObject *filename)
+;;   -> rax = 1 if no recoding needed (use original UTF-8 bytes as-is),
+;;      rax = owned PyStrObject* if decoded via PEP 263 / BOM,
+;;      rax = 0 on error (SyntaxError pending).
+;;
+;; Fast path scans only the first 3 bytes for a UTF-8 BOM and the first two
+;; lines for the ASCII substring "coding:" / "coding=", so ordinary UTF-8
+;; files pay zero allocations and zero Python calls.
+;; Fails: 0
+;; ============================================================================
+CDS_SRC   equ 8
+CDS_LEN   equ 16
+CDS_FILE  equ 24
+CDS_KW    equ 32
+CDS_ARGS  equ 48                ; two Values: [rbp-48]=bytes, [rbp-40]=filename
+CDS_FRAME equ 64                ; + 2 pushes = 80, 16-aligned
+global comp_decode_bytes_source
+DEF_FUNC comp_decode_bytes_source, CDS_FRAME
+    push rbx
+    push r12
+    mov [rbp - CDS_SRC], rdi
+    mov [rbp - CDS_LEN], rsi
+    mov [rbp - CDS_FILE], rdx
+
+    ; Check UTF-8 BOM (EF BB BF)
+    cmp rsi, 3
+    jb .cds_scan_lines
+    cmp byte [rdi], 0xEF
+    jne .cds_scan_lines
+    cmp byte [rdi + 1], 0xBB
+    jne .cds_scan_lines
+    cmp byte [rdi + 2], 0xBF
+    je .cds_slow
+
+.cds_scan_lines:
+    ; Scan first two lines for "coding:" or "coding=".
+    xor ecx, ecx                ; byte index
+    xor r8d, r8d                ; newlines seen (0 or 1)
+.cds_scan:
+    cmp rcx, rsi
+    jae .cds_passthrough
+    movzx eax, byte [rdi + rcx]
+    cmp al, 10
+    jne .cds_chk_c
+    inc r8d
+    cmp r8d, 2
+    jae .cds_passthrough
+    inc rcx
+    jmp .cds_scan
+.cds_chk_c:
+    cmp al, 'c'
+    jne .cds_scan_next
+    lea r9, [rcx + 7]
+    cmp r9, rsi
+    ja .cds_scan_next
+    cmp byte [rdi + rcx + 1], 'o'
+    jne .cds_scan_next
+    cmp byte [rdi + rcx + 2], 'd'
+    jne .cds_scan_next
+    cmp byte [rdi + rcx + 3], 'i'
+    jne .cds_scan_next
+    cmp byte [rdi + rcx + 4], 'n'
+    jne .cds_scan_next
+    cmp byte [rdi + rcx + 5], 'g'
+    jne .cds_scan_next
+    movzx eax, byte [rdi + rcx + 6]
+    cmp al, ':'
+    je .cds_slow
+    cmp al, '='
+    je .cds_slow
+.cds_scan_next:
+    inc rcx
+    jmp .cds_scan
+
+.cds_passthrough:
+    mov eax, 1
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.cds_slow:
+    ; If the import system is not up yet (e.g. --selftest-compile), pass through.
+    extern builtin_import_obj
+    cmp qword [rel builtin_import_obj], 0
+    je .cds_passthrough
+
+    mov rax, [gs:ThreadState.kw_names_pending]
+    mov [rbp - CDS_KW], rax
+    mov qword [gs:ThreadState.kw_names_pending], 0
+
+    ; Look up and cache _codecs._decode_source
+    mov rbx, [rel cds_fn_cache]
+    test rbx, rbx
+    jnz .cds_have_fn
+    CSTRING rdi, "_codecs"
+    call str_from_cstr_heap
+    mov r12, rax
+    mov rdi, rax
+    xor esi, esi
+    xor edx, edx
+    extern import_module
+    call import_module          ; err: tested below
+    mov rbx, rax
+    mov rdi, r12
+    call obj_decref
+    test rbx, rbx
+    jz .cds_fail_restore
+    CSTRING rdi, "_decode_source"
+    call str_from_cstr_heap
+    mov r12, rax
+    mov rdi, [rbx + PyModuleObject.mod_dict]
+    mov rsi, rax
+    extern dict_get
+    call dict_get               ; err: tested below
+    mov rbx, rax
+    mov rdi, r12
+    call obj_decref
+    test rbx, rbx
+    jz .cds_fail_restore
+    mov [rel cds_fn_cache], rbx
+
+.cds_have_fn:
+    mov rdi, [rbp - CDS_SRC]
+    mov rsi, [rbp - CDS_LEN]
+    extern bytes_from_data
+    call bytes_from_data
+    test rax, rax
+    jz .cds_fail_restore
+    mov [rbp - CDS_ARGS], rax
+    mov rcx, [rbp - CDS_FILE]
+    mov [rbp - CDS_ARGS + 8], rcx
+
+    mov rdi, rbx
+    lea rsi, [rbp - CDS_ARGS]
+    mov edx, 2
+    extern obj_call_n
+    call obj_call_n             ; err: 0 propagates SyntaxError
+    mov rbx, rax
+    mov rdi, [rbp - CDS_ARGS]
+    call obj_decref
+    mov rcx, [rbp - CDS_KW]
+    mov [gs:ThreadState.kw_names_pending], rcx
+    mov rax, rbx
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.cds_fail_restore:
+    mov rcx, [rbp - CDS_KW]
+    mov [gs:ThreadState.kw_names_pending], rcx
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC comp_decode_bytes_source

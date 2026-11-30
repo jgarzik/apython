@@ -1998,6 +1998,7 @@ END_FUNC path_is_pyc
 ;; compile leaves its exception pending, exactly as pyc_read_file's callers
 ;; already expect.
 ;; ============================================================================
+CP_DEC   equ 8
 CP_SRC   equ 16
 CP_LEN   equ 24
 CP_FILE  equ 32
@@ -2051,10 +2052,30 @@ DEF_FUNC code_from_path, CP_FRAME
     jmp .skip_first_loop
 .skip_first_done:
 .no_skip_line:
+    mov qword [rbp - CP_DEC], 0
+    mov rdx, [rbp - CP_FILE]
+    extern comp_decode_bytes_source
+    call comp_decode_bytes_source
+    ERR_NULL .cp_dec_fail
+    cmp rax, 1
+    je .cp_raw_src
+    mov [rbp - CP_DEC], rax
+    lea rdi, [rax + PyStrObject.data]
+    mov rsi, [rax + PyStrObject.ob_size]
+    jmp .cp_compile
+.cp_raw_src:
+    mov rdi, [rbp - CP_SRC]
+    mov rsi, [rbp - CP_LEN]
+.cp_compile:
     mov rdx, [rbp - CP_FILE]
     mov ecx, CMODE_EXEC
     call compile_source
     mov rbx, rax
+    mov rdi, [rbp - CP_DEC]
+    test rdi, rdi
+    jz .cp_no_dec
+    call obj_decref
+.cp_no_dec:
     mov rdi, [rbp - CP_FILE]
     call obj_decref
     mov rdi, [rbp - CP_SRC]
@@ -2063,6 +2084,10 @@ DEF_FUNC code_from_path, CP_FRAME
     pop rbx
     leave
     ret
+.cp_dec_fail:
+    mov rdi, [rbp - CP_FILE]
+    call obj_decref
+    jmp .free_src
 
 .free_src:
     mov rdi, [rbp - CP_SRC]
@@ -2106,6 +2131,7 @@ EV_GLOB  equ 32
 EV_LOC   equ 40
 EV_BLT   equ 48
 EV_OWNLOC equ 56         ; a locals dict we materialised, ours to release
+EV_DEC   equ 64          ; decoded PyStrObject* for PEP 263 bytes source, or 0
 EV_FRAME equ 72          ; + 3 pushes = 96
 
 section .bss
@@ -2449,12 +2475,34 @@ DEF_FUNC builtin_eval_fn, EV_FRAME
     ; eval() strips leading spaces and tabs from a source string -- and only
     ; those two, and only at the front.  That is why eval("  1+2") works while
     ; exec("  x=1") is an IndentationError.
+    mov qword [rbp - EV_DEC], 0
     lea r12, [rbx + PyStrObject.data]
     mov r13, [rbx + PyStrObject.ob_size]
     jmp .strip
 .ev_bytes_src:
-    ; bytes is source too, and CPython says so: the text is read as UTF-8
-    ; either way, and a bytes carries the same two fields at its own offsets.
+    ; bytes source may carry a PEP 263 coding cookie or UTF-8 BOM.
+    mov qword [rbp - EV_DEC], 0
+    lea rdi, [rel ev_string_name]
+    call str_from_cstr_heap
+    push rax
+    sub rsp, 8
+    lea rdi, [rbx + PyBytesObject.data]
+    mov rsi, [rbx + PyBytesObject.ob_size]
+    mov rdx, rax
+    call comp_decode_bytes_source       ; err: tested after releasing filename
+    mov r12, rax
+    add rsp, 8
+    pop rdi
+    call obj_decref
+    test r12, r12
+    jz .propagate
+    cmp r12, 1
+    je .ev_bytes_raw
+    mov [rbp - EV_DEC], r12
+    mov r13, [r12 + PyStrObject.ob_size]
+    lea r12, [r12 + PyStrObject.data]
+    jmp .strip
+.ev_bytes_raw:
     lea r12, [rbx + PyBytesObject.data]
     mov r13, [rbx + PyBytesObject.ob_size]
 .strip:
@@ -2480,6 +2528,11 @@ DEF_FUNC builtin_eval_fn, EV_FRAME
     call comp_audit_compile     ; err: decref filename then propagate
     test rax, rax
     jns .ev_audit_ok
+    mov rdi, [rbp - EV_DEC]
+    test rdi, rdi
+    jz .ev_audit_drop_fn
+    call obj_decref
+.ev_audit_drop_fn:
     mov rdi, [rbp - EV_CODE]
     call obj_decref
     jmp .propagate
@@ -2491,6 +2544,11 @@ DEF_FUNC builtin_eval_fn, EV_FRAME
     mov ecx, CMODE_EVAL
     call compile_source
     mov r12, rax                        ; the code object, or 0
+    mov rdi, [rbp - EV_DEC]
+    test rdi, rdi
+    jz .ev_no_dec
+    call obj_decref
+.ev_no_dec:
     mov rdi, [rbp - EV_CODE]
     call obj_decref                     ; the code object took its own reference
     test r12, r12
@@ -2729,7 +2787,9 @@ CO_OLDOPT equ 152        ; saved ThreadState.comp_optimize_override
 CO_NEWOPT equ 160        ; parsed optimize override (0 = inherit, 1/2/3 = 0/1/2)
 CO_OLDFUT equ 168        ; saved ThreadState.comp_inherit_future
 CO_DONTINH equ 176       ; parsed dont_inherit boolean (0/1)
-CO_FRAME  equ 184        ; + 3 pushes = 208, 16-byte aligned
+CO_DEC    equ 184        ; decoded PyStrObject* for PEP 263 bytes source, or 0
+CO_ISBYTES equ 192       ; 1 if source was bytes, 0 otherwise
+CO_FRAME  equ 200        ; + 3 pushes = 224, 16-byte aligned
 DEF_FUNC builtin_compile_fn, CO_FRAME
     push rbx
     push r12
@@ -2739,6 +2799,8 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     mov qword [rbp - CO_FLAGS], 0
     mov qword [rbp - CO_NEWOPT], 0
     mov qword [rbp - CO_DONTINH], 0
+    mov qword [rbp - CO_DEC], 0
+    mov qword [rbp - CO_ISBYTES], 0
     mov rax, [gs:ThreadState.comp_optimize_override]
     mov [rbp - CO_OLDOPT], rax
     mov rax, [gs:ThreadState.comp_inherit_future]
@@ -2875,6 +2937,7 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     mov [rbp - CO_SRCLEN], rax
     jmp .co_have_src
 .co_bytes_src:
+    mov qword [rbp - CO_ISBYTES], 1
     lea rax, [rbx + PyBytesObject.data]
     mov [rbp - CO_SRC], rax
     mov rax, [rbx + PyBytesObject.ob_size]
@@ -2992,6 +3055,21 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     leave
     ret
 .co_text:
+    cmp qword [rbp - CO_ISBYTES], 0
+    je .co_text_ready
+    mov rdi, [rbp - CO_SRC]
+    mov rsi, [rbp - CO_SRCLEN]
+    mov rdx, r12
+    call comp_decode_bytes_source
+    ERR_NULL .propagate
+    cmp rax, 1
+    je .co_text_ready
+    mov [rbp - CO_DEC], rax
+    lea rcx, [rax + PyStrObject.data]
+    mov [rbp - CO_SRC], rcx
+    mov rcx, [rax + PyStrObject.ob_size]
+    mov [rbp - CO_SRCLEN], rcx
+.co_text_ready:
     mov rdi, [rbp - CO_SRC]
     mov rsi, [rbp - CO_SRCLEN]
     mov rdx, r12
@@ -3001,6 +3079,15 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     call compile_source
     test rax, rax
     jz .propagate
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - CO_DEC]
+    test rdi, rdi
+    jz .co_done_no_dec
+    call obj_decref
+.co_done_no_dec:
+    add rsp, 8
+    pop rax
     mov rcx, [rbp - CO_OLDOPT]
     mov [gs:ThreadState.comp_optimize_override], rcx
     mov rcx, [rbp - CO_OLDFUT]
@@ -3012,6 +3099,11 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     ret
 
 .propagate:
+    mov rdi, [rbp - CO_DEC]
+    test rdi, rdi
+    jz .co_prop_no_dec
+    call obj_decref
+.co_prop_no_dec:
     mov rcx, [rbp - CO_OLDOPT]
     mov [gs:ThreadState.comp_optimize_override], rcx
     mov rcx, [rbp - CO_OLDFUT]
@@ -3051,6 +3143,15 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     pop rax
     test rax, rax
     jz .propagate               ; a pointer is its own Value, as compile_source's
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - CO_DEC]
+    test rdi, rdi
+    jz .co_ast_no_dec
+    call obj_decref
+.co_ast_no_dec:
+    add rsp, 8
+    pop rax
     mov rcx, [rbp - CO_OLDOPT]
     mov [gs:ThreadState.comp_optimize_override], rcx
     mov rcx, [rbp - CO_OLDFUT]
@@ -3129,10 +3230,33 @@ DEF_FUNC builtin_exec_fn, EV_FRAME
     lea rcx, [rel str_type]
     cmp rax, rcx
     jne .bad_source
+    mov qword [rbp - EV_DEC], 0
     lea r12, [rbx + PyStrObject.data]
     mov r13, [rbx + PyStrObject.ob_size]
     jmp .ex_have_src
 .ex_bytes_src:
+    mov qword [rbp - EV_DEC], 0
+    lea rdi, [rel ev_string_name]
+    call str_from_cstr_heap
+    push rax
+    sub rsp, 8
+    lea rdi, [rbx + PyBytesObject.data]
+    mov rsi, [rbx + PyBytesObject.ob_size]
+    mov rdx, rax
+    call comp_decode_bytes_source       ; err: tested after releasing filename
+    mov r12, rax
+    add rsp, 8
+    pop rdi
+    call obj_decref
+    test r12, r12
+    jz .propagate
+    cmp r12, 1
+    je .ex_bytes_raw
+    mov [rbp - EV_DEC], r12
+    mov r13, [r12 + PyStrObject.ob_size]
+    lea r12, [r12 + PyStrObject.data]
+    jmp .ex_have_src
+.ex_bytes_raw:
     lea r12, [rbx + PyBytesObject.data]
     mov r13, [rbx + PyBytesObject.ob_size]
 .ex_have_src:
@@ -3145,6 +3269,11 @@ DEF_FUNC builtin_exec_fn, EV_FRAME
     call comp_audit_compile     ; err: decref filename then propagate
     test rax, rax
     jns .ex_audit_ok
+    mov rdi, [rbp - EV_DEC]
+    test rdi, rdi
+    jz .ex_audit_drop_fn
+    call obj_decref
+.ex_audit_drop_fn:
     mov rdi, [rbp - EV_CODE]
     call obj_decref
     jmp .propagate
@@ -3156,6 +3285,11 @@ DEF_FUNC builtin_exec_fn, EV_FRAME
     mov ecx, CMODE_EXEC
     call compile_source
     mov r12, rax
+    mov rdi, [rbp - EV_DEC]
+    test rdi, rdi
+    jz .ex_no_dec
+    call obj_decref
+.ex_no_dec:
     mov rdi, [rbp - EV_CODE]
     call obj_decref
     test r12, r12
