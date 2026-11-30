@@ -1517,3 +1517,227 @@ DEF_FUNC zip_iter_setstate, 8
     leave
     ret
 END_FUNC zip_iter_setstate
+
+;; ============================================================================
+;; tableiter_reduce_core(rdi = PyDictIterObject*, esi = stride (SET_ENTRY_SIZE
+;;                       or DictEntry_size), edx = is_rev (0 or 1))
+;;   -> rax = (iter, (list_of_remaining,)) tuple Value, or 0
+;;
+;; Non-destructively snapshots remaining entries from it_index into a fresh
+;; list so set_iterator and dict_*iterator objects pickle without exhausting
+;; the live iterator, matching CPython's setiter_reduce / dictiter_reduce.
+;; Fails: 0
+;; ============================================================================
+TIR_ITER   equ 8
+TIR_STRIDE equ 16
+TIR_REV    equ 24
+TIR_LIST   equ 32
+TIR_IDX    equ 40
+TIR_KIND   equ 48
+TIR_KEY    equ 56
+TIR_VAL    equ 64
+TIR_FRAME  equ 80           ; + 2 pushes = 96, 16-aligned
+DEF_FUNC_LOCAL tableiter_reduce_core, TIR_FRAME
+    push rbx
+    push r12
+    mov [rbp - TIR_ITER], rdi
+    mov [rbp - TIR_STRIDE], rsi
+    mov [rbp - TIR_REV], rdx
+
+    mov rbx, [rdi + PyDictIterObject.it_dict]
+    mov rax, [rdi + PyDictIterObject.it_index]
+    mov [rbp - TIR_IDX], rax
+    xor eax, eax
+    cmp rsi, DictEntry_size
+    jne .tir_kind_set
+    mov rax, [rdi + PyDictIterObject.it_kind]
+.tir_kind_set:
+    mov [rbp - TIR_KIND], rax
+
+    xor edi, edi
+    extern list_new
+    call list_new
+    test rax, rax
+    jz .tir_fail
+    mov [rbp - TIR_LIST], rax
+    test rbx, rbx
+    jz .tir_build_tuple         ; exhausted/cleared iterator -> iter([])
+
+.tir_loop:
+    OBJ_LOCK rbx
+    mov rcx, [rbp - TIR_IDX]
+    mov rsi, [rbx + PyDictObject.entries]
+    cmp qword [rbp - TIR_REV], 0
+    jne .tir_check_rev
+    cmp rcx, [rbx + PyDictObject.capacity]
+    jge .tir_unlock_done
+    mov rax, rcx
+    inc rcx
+    mov [rbp - TIR_IDX], rcx
+    jmp .tir_read_entry
+.tir_check_rev:
+    test rcx, rcx
+    js .tir_unlock_done
+    mov rax, rcx
+    dec rcx
+    mov [rbp - TIR_IDX], rcx
+.tir_read_entry:
+    imul rax, [rbp - TIR_STRIDE]
+    add rax, rsi
+    mov r8, [rax + SET_ENTRY_KEY]
+    test r8, r8
+    jz .tir_unlock_skip
+    mov r12, [rbp - TIR_KIND]
+    cmp r12, 1
+    je .tir_grab_val
+    ja .tir_grab_item
+    ; kind 0: key (also used for set_iter)
+    INCREF_V r8, rdx
+    mov [rbp - TIR_KEY], r8
+    OBJ_UNLOCK rbx
+    mov rdi, [rbp - TIR_LIST]
+    mov rsi, [rbp - TIR_KEY]
+    extern list_append
+    call list_append            ; err: tested below
+    mov rdi, [rbp - TIR_KEY]
+    DECREF_V rdi, rdx
+    jmp .tir_loop
+.tir_grab_val:
+    mov r8, [rax + DictEntry.value]
+    INCREF_V r8, rdx
+    mov [rbp - TIR_KEY], r8
+    OBJ_UNLOCK rbx
+    mov rdi, [rbp - TIR_LIST]
+    mov rsi, [rbp - TIR_KEY]
+    call list_append            ; err: list_append on fresh list
+    mov rdi, [rbp - TIR_KEY]
+    DECREF_V rdi, rdx
+    jmp .tir_loop
+.tir_grab_item:
+    mov r9, [rax + DictEntry.value]
+    INCREF_V r8, rdx
+    INCREF_V r9, rdx
+    mov [rbp - TIR_KEY], r8
+    mov [rbp - TIR_VAL], r9
+    OBJ_UNLOCK rbx
+    mov edi, 2
+    call tuple_new
+    test rax, rax
+    jz .tir_item_oom
+    mov rdx, [rax + PyTupleObject.ob_item]
+    mov r8, [rbp - TIR_KEY]
+    mov r9, [rbp - TIR_VAL]
+    mov [rdx], r8               ; steals key ref
+    mov [rdx + 8], r9           ; steals val ref
+    mov r12, rax
+    mov rdi, [rbp - TIR_LIST]
+    mov rsi, r12
+    call list_append            ; err: fresh list
+    mov rdi, r12
+    call obj_decref
+    jmp .tir_loop
+.tir_item_oom:
+    mov rdi, [rbp - TIR_KEY]
+    DECREF_V rdi, rdx
+    mov rdi, [rbp - TIR_VAL]
+    DECREF_V rdi, rdx
+    jmp .tir_drop_list
+.tir_unlock_skip:
+    OBJ_UNLOCK rbx
+    jmp .tir_loop
+.tir_unlock_done:
+    OBJ_UNLOCK rbx
+
+.tir_build_tuple:
+    mov rdi, [rbp - TIR_LIST]
+    call ir_one_tuple           ; steals list ref
+    test rax, rax
+    jz .tir_drop_list
+    mov r12, rax                ; args = (list,)
+    call ir_iter_builtin        ; err: tested below
+    test rax, rax
+    jz .tir_drop_args
+    mov rdi, rax                ; iter builtin (borrowed; ir_reduce_tuple INCREFs)
+    mov rsi, r12                ; args tuple (stolen by ir_reduce_tuple)
+    xor edx, edx
+    xor ecx, ecx                ; 2-tuple (iter, (list,))
+    call ir_reduce_tuple
+    jmp .tir_out
+.tir_drop_args:
+    mov rdi, r12
+    call obj_decref
+    jmp .tir_fail
+.tir_drop_list:
+    mov rdi, [rbp - TIR_LIST]
+    call obj_decref
+.tir_fail:
+    xor eax, eax
+.tir_out:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC tableiter_reduce_core
+
+;; ============================================================================
+;; setiter_reduce(rdi = args Value[], rsi = nargs) -> (iter, (list,))
+;; Fails: 0
+;; ============================================================================
+global setiter_reduce
+DEF_FUNC setiter_reduce
+    cmp rsi, 1
+    jne .sir_args
+    mov rdi, [rdi]
+    mov esi, SET_ENTRY_SIZE
+    xor edx, edx
+    call tableiter_reduce_core  ; err: 0 propagates directly
+    leave
+    ret
+.sir_args:
+    SET_EXC exc_TypeError_type, "__reduce__() takes exactly one argument"
+    xor eax, eax
+    leave
+    ret
+END_FUNC setiter_reduce
+
+;; ============================================================================
+;; dictiter_reduce(rdi = args Value[], rsi = nargs) -> (iter, (list,))
+;; Fails: 0
+;; ============================================================================
+global dictiter_reduce
+DEF_FUNC dictiter_reduce
+    cmp rsi, 1
+    jne .dir_args
+    mov rdi, [rdi]
+    mov esi, DictEntry_size
+    xor edx, edx
+    call tableiter_reduce_core  ; err: 0 propagates directly
+    leave
+    ret
+.dir_args:
+    SET_EXC exc_TypeError_type, "__reduce__() takes exactly one argument"
+    xor eax, eax
+    leave
+    ret
+END_FUNC dictiter_reduce
+
+;; ============================================================================
+;; dictrev_reduce(rdi = args Value[], rsi = nargs) -> (iter, (list,))
+;; Fails: 0
+;; ============================================================================
+global dictrev_reduce
+DEF_FUNC dictrev_reduce
+    cmp rsi, 1
+    jne .drr_args
+    mov rdi, [rdi]
+    mov esi, DictEntry_size
+    mov edx, 1
+    call tableiter_reduce_core  ; err: 0 propagates directly
+    leave
+    ret
+.drr_args:
+    SET_EXC exc_TypeError_type, "__reduce__() takes exactly one argument"
+    xor eax, eax
+    leave
+    ret
+END_FUNC dictrev_reduce

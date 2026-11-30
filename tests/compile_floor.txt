@@ -33,6 +33,7 @@ test_async_gen_await
 test_asyncgen_gc_finalizer
 test_asyncgen_hooks
 test_async_gen
+test_asyncgen_set_edges
 test_async_gen_sleep
 test_asyncio_native_future
 test_asyncio_native_loop
@@ -62,6 +63,7 @@ test_batch2_review_fixes
 test_batch2_sys_audit
 test_batch2_tracing
 test_binary_dunders
+test_binascii_edges
 test_binop_calls_once
 test_binop_concat_declines
 test_binop_matrix
@@ -90,6 +92,7 @@ test_bytes_bytearray_args
 test_bytes_bytearray_repr
 test_bytes_ctor_errors
 test_bytes_dunder
+test_bytes_edges
 test_bytes_hash_tuple_cmp
 test_bytes_index_count
 test_bytesio
@@ -138,6 +141,7 @@ test_cmdline_warnoptions
 test_codec_args
 test_codec_handlers
 test_codecs_binding
+test_codecs_edges
 test_codecs_module
 test_codecs
 test_codecs_registry_bridge
@@ -227,9 +231,11 @@ test_core_helper_errors
 test_coro_bound_methods
 test_coro_throw_traceback
 test_crash_regressions
+test_csv_edges
 test_csv
 test_ctypes_basic
 test_data_descriptor_precedence
+test_datetime_pickle
 test_dbm
 test_decode_errors
 test_deep_dealloc
@@ -323,6 +329,7 @@ test_exceptions
 test_exception_str_repr
 test_exception_subclass_init
 test_exception_traceback_api
+test_except_star_edges
 test_except_star_nested
 test_except_star
 test_exc_named_attrs_refcount
@@ -442,6 +449,7 @@ test_import_self_replace
 test_import_star_all
 test_import_submodule_binding
 test_import_sys
+test_import_unified
 test_index_arguments
 test_index_wide
 test_inheritance
@@ -479,6 +487,7 @@ test_io_exc_re_errors
 test_io_module
 test_io_prereqs
 test_io
+test_io_reentrant_lock
 test_io_size_args
 test_io_subclass
 test_io_tail
@@ -522,6 +531,7 @@ test_lzma
 test_maketrans
 test_map_multi
 test_mappingproxy_call
+test_mappingproxy
 test_marshal_dumps_interned
 test_marshal_hostile
 test_marshal_interned
@@ -539,6 +549,7 @@ test_member_descriptor_protocol
 test_membership
 test_memmove_boundaries
 test_memoryview_buffer
+test_memoryview_edges
 test_memoryview_error_exits
 test_memoryview_exports
 test_memoryview_formats
@@ -629,6 +640,7 @@ test_phase3_introspection
 test_phase4
 test_phase6
 test_pickle_builtins
+test_pickle_io_reduce
 test_pickle_module
 test_poll_eintr
 test_pop_except_release
@@ -704,6 +716,7 @@ test_repr_element_raises
 test_repr
 test_repr_reentrant
 test_repr_str_cycle
+test_re_repr_buffer
 test_re_review
 test_re_sub_mismatched_repl
 test_re_sub_raises
@@ -739,6 +752,7 @@ test_set_subclass_clear_dealloc
 test_set_subclass_compare
 test_set_subclass_protocol
 test_set_tombstone_reuse
+test_settrace_events
 test_set_value_probe
 test_set_variadic
 test_shim_modules
@@ -786,6 +800,7 @@ test_socket_module
 test_socket
 test_sort_str
 test_sort_timsort
+test_source_encoding_pep263
 test_source_import
 test_sqlite3
 test_sre2
@@ -797,6 +812,7 @@ test_sre
 test_sre_scanner_and_boundary
 test_ssl_basic
 test_ssl_shapes
+test_startup_metadata
 test_static_bases
 test_stdio_cli_phase6
 test_stdlib_glue
@@ -855,6 +871,7 @@ test_sum_compensated
 test_sum_int_fast
 test_sum_protocol
 test_super_bad_object
+test_super_class_bound
 test_super_classmethod_refcount
 test_super_descriptors
 test_super_immediate
@@ -886,6 +903,7 @@ test_time_clock_info
 test_time_clocks
 test_time_module
 test_time_ns
+test_tokenize_edges
 test_traceback_carets
 test_traceback
 test_traceback_tb_next
@@ -953,5 +971,6 @@ test_zero_valued_lookup
 test_zip_strict_message
 test_zip_strict
 test_zip_uneven
+test_zlib_edges
 test_zlib_max_length
 test_zlib

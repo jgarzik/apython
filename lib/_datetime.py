@@ -73,9 +73,13 @@ except ImportError:
         source = os.path.join(sys._stdlib_dir, '_pydatetime.py')
         with open(source, 'r') as handle:
             text = handle.read()
-        # __name__ stays '_datetime', so the classes built here report this
-        # module -- which is what CPython's C classes do too.
-        exec(compile(text, source, 'exec'), globals())
+        # CPython's C _datetime types report __module__ == 'datetime' (not
+        # '_datetime'), so pickle resolves them through sys.modules['datetime'].
+        ns = dict(globals())
+        ns['__name__'] = 'datetime'
+        exec(compile(text, source, 'exec'), ns)
+        ns['__name__'] = __name__
+        globals().update(ns)
 
     _run_pure_source()
     del _run_pure_source

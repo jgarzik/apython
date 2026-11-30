@@ -10,7 +10,10 @@ import unittest
 class RecordingResult(unittest.TextTestResult):
     def record(self, outcome, test, reason=""):
         # unittest sends skipped subtests to addSkip, not addSubTest.
-        test = getattr(test, "test_case", test)
+        # Check _SubTest explicitly: ordinary TestCases can define a method
+        # named `test_case` (e.g. test_fnmatch), which getattr would shadow.
+        if isinstance(test, unittest.case._SubTest):
+            test = test.test_case
         name = test.id()
         if name.startswith("__main__."):
             name = module + name[len("__main__"):]

@@ -374,12 +374,17 @@ DEF_FUNC bytes_contains, BCN_FRAME
     cmp edx, TAG_PTR
     jne .bc_type_error
     mov rax, [rsi + PyObject.ob_type]
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
-    je .bc_sub
-    REQUIRE_INT_TYPE rax, rcx, .bc_type_error
+    REQUIRE_INT_TYPE rax, rcx, .bc_try_bytes_like
     mov edx, TAG_PTR            ; the macro above clobbered the tag register
     jmp .bc_byte
+.bc_try_bytes_like:
+    mov rdi, rsi
+    call bytes_like_ptr_len
+    test ecx, ecx
+    jz .bc_type_error
+    mov r14, rax                ; needle data
+    mov r12, r10                ; needle length
+    jmp .bc_sub_have_ptr
 .bc_immediate:
     mov edx, TAG_SMALLINT
 .bc_byte:
@@ -420,8 +425,9 @@ DEF_FUNC bytes_contains, BCN_FRAME
 .bc_sub:
     ; Naive subsequence search: needle is short in practice.
     mov r12, [rsi + PyBytesObject.ob_size]      ; needle length
-    mov r13, [rbx + PyBytesObject.ob_size]      ; haystack length
     lea r14, [rsi + PyBytesObject.data]         ; needle data
+.bc_sub_have_ptr:
+    mov r13, [rbx + PyBytesObject.ob_size]      ; haystack length
     test r12, r12
     jz .bc_found                                ; b"" is in everything
     mov rax, r13
@@ -972,6 +978,26 @@ DEF_FUNC bytes_compare, 8       ; + 1 push = 16, 16-aligned
     ; pair before the walk.
     cmp r8d, TAG_PTR          ; b may be an int or float immediate, whose
     jne .bytes_cmp_ret_ni     ; payload is not an address
+    ; Ordering ops on bytes only accept bytes (or bytes subclasses) on the
+    ; right; returning NotImplemented lets bytearray's reflected op run while
+    ; rejecting bytes < memoryview and bytes < array with TypeError.
+    cmp ebx, PY_EQ
+    je .bytes_cmp_types_ok
+    cmp ebx, PY_NE
+    je .bytes_cmp_types_ok
+    mov rax, [rdi + PyObject.ob_type]
+    lea rcx, [rel bytes_type]
+    cmp rax, rcx
+    je .bytes_cmp_left_is_bytes
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
+    jz .bytes_cmp_types_ok
+.bytes_cmp_left_is_bytes:
+    mov rax, [rsi + PyObject.ob_type]
+    cmp rax, rcx
+    je .bytes_cmp_types_ok
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
+    jz .bytes_cmp_ret_ni
+.bytes_cmp_types_ok:
     push rsi
     push rdi
     mov rdi, rsi
@@ -1888,6 +1914,21 @@ DEF_FUNC bytes_repeat
     jg .brep_positive
     xor r12d, r12d
 .brep_positive:
+    cmp r12, 1
+    jne .brep_alloc
+    lea rcx, [rel bytes_type]
+    cmp [rbx + PyObject.ob_type], rcx
+    jne .brep_alloc
+    mov rax, rbx
+    INCREF rax
+    mov edx, TAG_PTR
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.brep_alloc:
 
     mov r13, [rbx + PyBytesObject.ob_size]
     mov r14, r13

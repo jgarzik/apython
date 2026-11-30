@@ -42,6 +42,54 @@ import zipimport
 sys.path_hooks.insert(0, zipimport.zipimporter)
 sys.path_importer_cache.clear()
 
+
+def _norm_abspath(path):
+    """Normalize a relative path against cwd without importing os/posixpath."""
+    if not path.startswith("/"):
+        import posix
+        path = posix.getcwd() + "/" + path
+    parts = []
+    for comp in path.split("/"):
+        if not comp or comp == ".":
+            continue
+        if comp == "..":
+            if parts:
+                parts.pop()
+        else:
+            parts.append(comp)
+    return "/" + "/".join(parts)
+
+
+# Populate importlib.__spec__ (it was loaded pre-bootstrap before PathFinder
+# existed, leaving __spec__ == None and breaking `apython -m importlib`).
+_imp_mod = sys.modules.get("importlib")
+if _imp_mod is not None and getattr(_imp_mod, "__spec__", None) is None:
+    _imp_spec = _bootstrap_external.PathFinder.find_spec("importlib")
+    if _imp_spec is not None:
+        _bootstrap._init_module_attrs(_imp_spec, _imp_mod)
+del _imp_mod
+
+# Populate __main__.__loader__ (and absolutize script __main__.__file__) to
+# match CPython's startup metadata across -c, stdin, .py, and .pyc runs.
+_main_mod = sys.modules.get("__main__")
+if _main_mod is not None and not hasattr(_main_mod, "__loader__"):
+    _main_file = getattr(_main_mod, "__file__", None)
+    if _main_file is not None and _main_file != "<stdin>":
+        if not _main_file.startswith("/"):
+            _main_file = _norm_abspath(_main_file)
+            _main_mod.__file__ = _main_file
+        if _main_file.endswith((".pyc", ".pyo")):
+            _main_mod.__loader__ = _bootstrap_external.SourcelessFileLoader(
+                "__main__", _main_file
+            )
+        else:
+            _main_mod.__loader__ = _bootstrap_external.SourceFileLoader(
+                "__main__", _main_file
+            )
+    else:
+        _main_mod.__loader__ = _bootstrap.BuiltinImporter
+del _main_mod
+
 _find_and_load_unwrapped = _bootstrap._find_and_load
 _import = __import__
 
@@ -88,6 +136,83 @@ def _remove_importlib_frames(exc):
 def _find_and_load(name):
     try:
         return _find_and_load_unwrapped(name, _import)
+    except BaseException as exc:
+        _remove_importlib_frames(exc)
+        raise
+
+
+def _emit_import_warning(msg, category):
+    w = sys.modules.get("_warnings") or sys.modules.get("warnings")
+    if w is None:
+        try:
+            import _warnings as w
+        except ImportError:
+            return
+    w.warn(msg, category, stacklevel=3)
+
+
+def _resolve_relative(name, globals_, level):
+    """Resolve a relative module name against caller globals (CPython resolve_name)."""
+    try:
+        package = globals_.get("__package__")
+        spec = globals_.get("__spec__")
+        if package is not None:
+            if not isinstance(package, str):
+                raise TypeError("package must be a string")
+            if spec is not None:
+                parent = spec.parent
+                if package != parent:
+                    _emit_import_warning(
+                        "__package__ != __spec__.parent",
+                        DeprecationWarning,
+                    )
+        elif spec is not None:
+            package = spec.parent
+            if not isinstance(package, str):
+                raise TypeError("__spec__.parent must be a string")
+        else:
+            _emit_import_warning(
+                "can't resolve package from __spec__ or __package__, "
+                "falling back on __name__ and __path__",
+                ImportWarning,
+            )
+            if "__name__" not in globals_:
+                raise KeyError("'__name__' not in globals")
+            package = globals_["__name__"]
+            if not isinstance(package, str):
+                raise TypeError("__name__ must be a string")
+            if "__path__" not in globals_:
+                dot = package.rfind(".")
+                if dot == -1:
+                    raise ImportError(
+                        "attempted relative import with no known parent package"
+                    )
+                package = package[:dot]
+
+        if not package:
+            raise ImportError(
+                "attempted relative import with no known parent package"
+            )
+        last_dot = len(package)
+        for _ in range(1, level):
+            last_dot = package.rfind(".", 0, last_dot)
+            if last_dot == -1:
+                raise ImportError(
+                    "attempted relative import beyond top-level package"
+                )
+        base = package[:last_dot]
+        if not name:
+            return base
+        return base + "." + name
+    except BaseException as exc:
+        _remove_importlib_frames(exc)
+        raise
+
+
+def _handle_fromlist(module, fromlist):
+    """Ensure submodules named in fromlist are imported (CPython _handle_fromlist)."""
+    try:
+        return _bootstrap._handle_fromlist(module, fromlist, _import)
     except BaseException as exc:
         _remove_importlib_frames(exc)
         raise

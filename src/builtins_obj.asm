@@ -3022,13 +3022,15 @@ extern tuple_type
 extern tuple_new
 extern list_type
 extern import_module
+extern import_module_level
+extern exc_ImportError_type
 
 BIM_ARGS     equ 8
 BIM_FROMLIST equ 16
 BIM_LEVEL    equ 24
 BIM_NAME     equ 32
 BIM_NPOS     equ 40
-BIM_TEMP     equ 48         ; a wrapped fromlist, released before returning
+BIM_GLOBALS  equ 48         ; 0 = omitted (NULL), non-zero = explicit Value
 BIM_FRAME    equ 64         ; + 0 pushes = 64
 
 DEF_FUNC builtin_import_fn, BIM_FRAME
@@ -3036,11 +3038,7 @@ DEF_FUNC builtin_import_fn, BIM_FRAME
     mov [rbp - BIM_NPOS], rsi
     mov qword [rbp - BIM_FROMLIST], 0
     mov qword [rbp - BIM_LEVEL], 0
-    mov qword [rbp - BIM_TEMP], 0
-    ; BIM_NAME belongs in this block too: .imp_check_name reads 0 as "no name
-    ; was given", and with neither a positional argument nor name= nothing
-    ; ever wrote the slot -- so `__import__()` tested uninitialised stack and
-    ; then used it as a PyStrObject*.
+    mov qword [rbp - BIM_GLOBALS], 0
     mov qword [rbp - BIM_NAME], 0
 
     ; Keyword arguments sit after the positional ones, named in order by
@@ -3086,15 +3084,14 @@ DEF_FUNC builtin_import_fn, BIM_FRAME
     test eax, eax
     jz .imp_kw_level
 
-    ; globals= and locals= are accepted and ignored, as the positional forms
-    ; are; anything else is a genuine error.
     push r11
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "globals"
     call ap_strcmp
     pop r11
     test eax, eax
-    jz .imp_kw_next
+    jz .imp_kw_globals
+
     push r11
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "locals"
@@ -3102,6 +3099,7 @@ DEF_FUNC builtin_import_fn, BIM_FRAME
     pop r11
     test eax, eax
     jz .imp_kw_next
+
     push r11
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "name"
@@ -3109,13 +3107,11 @@ DEF_FUNC builtin_import_fn, BIM_FRAME
     pop r11
     test eax, eax
     jnz .imp_kw_bad
-    add rsp, 8
-    pop r9
-    pop rax
-    pop rcx
     mov [rbp - BIM_NAME], r11
-    inc r9
-    jmp .imp_kw_loop
+    jmp .imp_kw_next
+.imp_kw_globals:
+    mov [rbp - BIM_GLOBALS], r11
+    jmp .imp_kw_next
 .imp_kw_fromlist:
     mov [rbp - BIM_FROMLIST], r11
     jmp .imp_kw_next
@@ -3133,10 +3129,16 @@ DEF_FUNC builtin_import_fn, BIM_FRAME
     ; Positional: name, globals, locals, fromlist, level
     mov rdi, [rbp - BIM_ARGS]
     mov rsi, [rbp - BIM_NPOS]
+    cmp rsi, 5
+    jg .imp_too_many
     test rsi, rsi
     jz .imp_check_name
     mov rax, [rdi]
     mov [rbp - BIM_NAME], rax
+    cmp rsi, 2
+    jl .imp_check_name
+    mov rax, [rdi + 8]
+    mov [rbp - BIM_GLOBALS], rax
     cmp rsi, 4
     jl .imp_check_name
     mov rax, [rdi + 24]
@@ -3150,159 +3152,41 @@ DEF_FUNC builtin_import_fn, BIM_FRAME
     mov rdi, [rbp - BIM_NAME]
     test rdi, rdi
     jz .imp_nargs_error
-    ; And it has to be a str.  import_module reads PyStrObject.data off it, so
-    ; an int immediate was a SIGSEGV and a heap singleton was worse than one:
-    ; __import__(None) read whatever .rodata sits near None and answered
-    ; "No module named 'plemented'".
-    V_TEST_PTR rdi, rax
-    ja .imp_name_error
-    mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
-    jne .imp_name_error
 
-    ; level: only 0 is honoured.  A relative import needs the caller's
-    ; __package__, which this entry point does not consult, so say so rather
-    ; than import the wrong module.
+    ; Decode level via __index__ (default 0 when omitted)
+    xor ecx, ecx
     mov rdi, [rbp - BIM_LEVEL]
     test rdi, rdi
-    jz .imp_level_ok
+    jz .imp_do
     V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .imp_fail
-    test rax, rax
-    jnz .imp_level_error
-.imp_level_ok:
-
-    ; import_module reads the fromlist as a tuple, so what reaches it has to
-    ; be one.  __import__("sys", None, None, 0) -- a falsy fromlist CPython
-    ; accepts -- faulted on ob_size; None was the only shape rejected here.
-    ; A list is passed through, since that is what `from x import *` compiles
-    ; to and it carries ob_size in the same place; anything else truthy is
-    ; wrapped, so "there is a fromlist" survives without handing over a shape
-    ; that will be dereferenced as one.
-    mov rax, [rbp - BIM_FROMLIST]
-    test rax, rax
-    jz .imp_do
-    V_TEST_PTR rax, rcx
-    ja .imp_no_fromlist         ; an immediate is not a sequence of names
-    LOAD_NONE rcx
-    cmp rax, rcx
-    je .imp_no_fromlist
-    mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel tuple_type]
-    cmp rcx, rdx
-    je .imp_do
-    lea rdx, [rel list_type]
-    cmp rcx, rdx
-    je .imp_do
-
-    mov rdi, rax
-    call obj_is_true
-    ERR_M1 .imp_fail
-    test eax, eax
-    jz .imp_no_fromlist
-    mov edi, 1
-    call tuple_new
-    test rax, rax
-    jz .imp_no_fromlist
-    mov [rbp - BIM_TEMP], rax
-    mov rcx, [rbp - BIM_FROMLIST]
-    mov rdx, [rax + PyTupleObject.ob_item]
-    mov [rdx], rcx
-    mov rax, rcx
-    INCREF_V rax, rcx
-    mov rax, [rbp - BIM_TEMP]
-    mov [rbp - BIM_FROMLIST], rax
-    jmp .imp_do
-.imp_no_fromlist:
-    mov qword [rbp - BIM_FROMLIST], 0
+    mov rcx, rax
 
 .imp_do:
     mov rdi, [rbp - BIM_NAME]
-    mov rsi, [rbp - BIM_FROMLIST]
-    xor edx, edx                ; level = 0
-    call import_module          ; err: tested four lines down, as .imp_failed
-    ; import_module never sets rdx, so V_PACK was branching on whatever the
-    ; last call left there -- re-encoding the module *pointer* as an int or a
-    ; double, i.e. a Value whose payload is a pointer but whose tag says
-    ; otherwise.  A module is a pointer; a pointer is its own Value.
-    mov edx, TAG_PTR
-    test rax, rax
-    jz .imp_failed
-
-    ; With a non-empty fromlist the caller wants the module it named, not the
-    ; package that anchors it.  import_module has already put every level in
-    ; sys.modules, so the leaf is one lookup away.
-    mov rcx, [rbp - BIM_FROMLIST]
-    test rcx, rcx
-    jz .imp_done
-    push rax
-    mov rdi, rcx
-    call obj_is_true            ; err: a tuple or a list by now, whose length cannot raise
-    mov edx, TAG_PTR            ; obj_is_true clobbers rdx, and the pack below
-    test eax, eax               ; branches on it
-    pop rax
-    jz .imp_done
-
-    push rax                    ; the package, still owned
-    mov rdi, [rel sys_modules_dict]
-    mov rsi, [rbp - BIM_NAME]
-    V_PACK rsi, rdx
-    call dict_get
-    ERR_PENDING .imp_leaf_raised
-    test rax, rax
-    jz .imp_leaf_missing
-    V_UNPACK rax, rdx
-    mov rdi, rax                ; already owned from dict_get
-    pop rax                     ; the package
-    push rdi
-    call obj_decref
-    pop rax
-    mov edx, TAG_PTR
-    jmp .imp_done
-.imp_leaf_missing:
-    pop rax                     ; no leaf: the package is the honest answer
-    mov edx, TAG_PTR
-
-.imp_done:
-    cmp qword [rbp - BIM_TEMP], 0
-    je .imp_no_temp
-    push rax
-    push rdx
-    mov rdi, [rbp - BIM_TEMP]
-    mov qword [rbp - BIM_TEMP], 0
-    call obj_decref
-    pop rdx
-    pop rax
-.imp_no_temp:
+    mov rsi, [rbp - BIM_GLOBALS]
+    mov rdx, [rbp - BIM_FROMLIST]
+    ; rcx = level
+    call import_module_level
+    ERR_NULL .imp_fail
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
-.imp_failed:
-    ; NULL means the module body raised and the exception is still pending.
-    cmp qword [gs:ThreadState.current_exception], 0
-    jne .imp_fail
-    extern exc_ImportError_type
-    FAIL exc_ImportError_type, "import failed", .imp_fail
-
 .imp_kw_bad:
-    FAIL exc_TypeError_type, "__import__() got an unexpected keyword argument", .imp_fail
-.imp_level_error:
-    FAIL exc_NotImplementedError_type, "__import__(): relative import is not supported", .imp_fail
-.imp_nargs_error:
-    FAIL exc_TypeError_type, "__import__() requires at least 1 argument", .imp_fail
-.imp_name_error:
-    SET_EXC exc_TypeError_type, "module name must be a string"
-.imp_fail:
-    RET_NULL                    ; .imp_done releases BIM_TEMP, and `leave` the rest
-    jmp .imp_done
-.imp_leaf_raised:               ; sys.modules could not be searched
-    mov rdi, [rsp]              ; the package, which is not the answer now
-    call obj_decref
     add rsp, 8
-    jmp .imp_fail
+    pop r9
+    pop rax
+    pop rcx
+    FAIL exc_TypeError_type, "__import__() got an unexpected keyword argument", .imp_fail
+.imp_too_many:
+    FAIL exc_TypeError_type, "__import__() takes at most 5 arguments", .imp_fail
+.imp_nargs_error:
+    SET_EXC exc_TypeError_type, "__import__() missing required argument 'name' (pos 1)"
+.imp_fail:
+    xor eax, eax
+    leave
+    ret
 END_FUNC builtin_import_fn
 
 ;; ============================================================================

@@ -1579,6 +1579,463 @@ DEF_FUNC_LOCAL aa_iternext, AAI_FRAME
     ret
 END_FUNC aa_iternext
 
+;; aa_getattr_cstr(rdi = obj, rsi = cstr) -> rax = attr Value or 0 (exc set)
+AAGC_OBJ   equ 8
+AAGC_STR   equ 16
+AAGC_VAL   equ 24
+AAGC_FRAME equ 32               ; + 0 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL aa_getattr_cstr, AAGC_FRAME
+    mov [rbp - AAGC_OBJ], rdi
+    mov rdi, rsi
+    extern str_from_cstr_heap
+    call str_from_cstr_heap
+    mov [rbp - AAGC_STR], rax
+    mov rdi, [rbp - AAGC_OBJ]
+    mov rsi, rax
+    extern obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 means missing (no exc) or exc pending
+    mov [rbp - AAGC_VAL], rax
+    mov rdi, [rbp - AAGC_STR]
+    call obj_decref
+    mov rax, [rbp - AAGC_VAL]
+    leave
+    ret
+END_FUNC aa_getattr_cstr
+
+;; ============================================================================
+;; aa_dunder_iter(rdi = args, rsi = nargs) -> rax = self (Value, owned)
+;; anext_awaitable.__iter__() and __await__() both return self.
+;; Fails: 0
+;; ============================================================================
+global aa_dunder_iter
+DEF_FUNC aa_dunder_iter
+    cmp rsi, 1
+    jne .aadi_arity
+    mov rax, [rdi]
+    INCREF rax
+    leave
+    ret
+.aadi_arity:
+    SET_EXC exc_TypeError_type, "__await__() takes no arguments"
+    xor eax, eax
+    leave
+    ret
+END_FUNC aa_dunder_iter
+
+;; ============================================================================
+;; aa_dunder_next(rdi = args, rsi = nargs) -> rax = Value or 0 (StopIteration)
+;; Fails: 0
+;; ============================================================================
+AADN_SELF  equ 8
+AADN_VAL   equ 16
+AADN_FRAME equ 32               ; + 0 pushes = 32, 16-aligned
+global aa_dunder_next
+DEF_FUNC aa_dunder_next, AADN_FRAME
+    cmp rsi, 1
+    jne .aadn_arity
+    mov rdi, [rdi]
+    mov [rbp - AADN_SELF], rdi
+    call aa_iternext            ; err: 0 means either exception or finished
+    test rax, rax
+    jnz .aadn_out
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .aadn_out
+    ; Finished normally (or caught StopAsyncIteration): raise StopIteration(val)
+    mov rcx, [rbp - AADN_SELF]
+    mov rsi, [rcx + AnextAwaitable.aa_return_val]
+    mov qword [rcx + AnextAwaitable.aa_return_val], 0
+    mov [rbp - AADN_VAL], rsi
+    lea rdi, [rel exc_StopIteration_type]
+    test rsi, rsi
+    jz .aadn_no_val
+    lea rax, [rel none_singleton]
+    cmp rsi, rax
+    jne .aadn_have_val
+.aadn_no_val:
+    xor esi, esi
+.aadn_have_val:
+    call exc_new
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - AADN_VAL]
+    XDECREF_V rdi, rcx
+    add rsp, 8
+    pop rdi
+    call exc_install
+    xor eax, eax
+.aadn_out:
+    leave
+    ret
+.aadn_arity:
+    SET_EXC exc_TypeError_type, "__next__() takes no arguments"
+    xor eax, eax
+    leave
+    ret
+END_FUNC aa_dunder_next
+
+;; ============================================================================
+;; aa_method_send(rdi = args, rsi = nargs) -> rax = Value or 0
+;; Fails: 0
+;; ============================================================================
+AAMS_SELF  equ 8
+AAMS_VAL   equ 16
+AAMS_SAVED equ 24
+AAMS_FN    equ 32
+AAMS_FRAME equ 48               ; + 2 pushes = 64, 16-aligned
+global aa_method_send
+DEF_FUNC aa_method_send, AAMS_FRAME
+    push rbx
+    push r12
+    cmp rsi, 2
+    jne .aams_arity
+    mov rbx, [rdi]              ; self
+    mov r12, [rdi + 8]          ; value to send
+    mov [rbp - AAMS_SELF], rbx
+    mov [rbp - AAMS_VAL], r12
+
+    ; send(None) is identical to __next__()
+    lea rax, [rel none_singleton]
+    cmp r12, rax
+    jne .aams_non_none
+    lea rdi, [rbp - AAMS_SELF]
+    mov esi, 1
+    call aa_dunder_next         ; err: 0 propagates as-is
+    jmp .aams_out
+
+.aams_non_none:
+    cmp qword [rbx + AnextAwaitable.aa_done], 0
+    jne .aams_stop
+    mov rdi, [rbx + AnextAwaitable.aa_iter]
+    test rdi, rdi
+    jnz .aams_have_iter
+    ; Lazily obtain inner iterator
+    mov rdi, [rbx + AnextAwaitable.aa_awaitable]
+    call async_awaitable_iter
+    test rax, rax
+    jz .aams_bad_awaitable
+    mov [rbx + AnextAwaitable.aa_iter], rax
+    mov rdi, rax
+.aams_have_iter:
+    ; Call inner.send(val), catching StopAsyncIteration -> StopIteration(default)
+    mov rax, [gs:ThreadState.current_exception]
+    mov [rbp - AAMS_SAVED], rax
+    mov qword [gs:ThreadState.current_exception], 0
+
+    CSTRING rsi, "send"
+    call aa_getattr_cstr        ; err: tested below
+    test rax, rax
+    jz .aams_no_send
+    mov [rbp - AAMS_FN], rax
+    mov rdi, rax
+    lea rsi, [rbp - AAMS_VAL]
+    mov edx, 1
+    extern obj_call_n
+    call obj_call_n             ; err: tested below
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - AAMS_FN]
+    call obj_decref
+    add rsp, 8
+    pop rax
+    test rax, rax
+    jz .aams_check_exc
+    mov rcx, [rbp - AAMS_SAVED]
+    mov [gs:ThreadState.current_exception], rcx
+    jmp .aams_out
+
+.aams_no_send:
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .aams_check_exc
+    extern exc_AttributeError_type
+    SET_EXC exc_AttributeError_type, "iterator has no 'send' method"
+    jmp .aams_propagate
+
+.aams_check_exc:
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .aams_stop_restore
+    lea rsi, [rel exc_StopAsyncIteration_type]
+    call exc_isinstance         ; err: static exc type
+    test eax, eax
+    jz .aams_propagate
+    ; Caught StopAsyncIteration -> drop it and raise StopIteration(default)
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+    mov rax, [rbp - AAMS_SAVED]
+    mov [gs:ThreadState.current_exception], rax
+    mov qword [rbx + AnextAwaitable.aa_done], 1
+    mov rsi, [rbx + AnextAwaitable.aa_default]
+    lea rdi, [rel exc_StopIteration_type]
+    lea rax, [rel none_singleton]
+    cmp rsi, rax
+    jne .aams_si_val
+    xor esi, esi
+.aams_si_val:
+    call exc_new
+    mov rdi, rax
+    call exc_install
+    xor eax, eax
+    jmp .aams_out
+
+.aams_propagate:
+    mov qword [rbx + AnextAwaitable.aa_done], 1
+    mov rdi, [rbp - AAMS_SAVED]
+    test rdi, rdi
+    jz .aams_ret0
+    call obj_decref
+.aams_ret0:
+    xor eax, eax
+    jmp .aams_out
+
+.aams_stop_restore:
+    mov rax, [rbp - AAMS_SAVED]
+    mov [gs:ThreadState.current_exception], rax
+.aams_stop:
+    mov qword [rbx + AnextAwaitable.aa_done], 1
+    lea rdi, [rel exc_StopIteration_type]
+    xor esi, esi
+    call exc_new
+    mov rdi, rax
+    call exc_install
+    xor eax, eax
+    jmp .aams_out
+
+.aams_bad_awaitable:
+    mov qword [rbx + AnextAwaitable.aa_done], 1
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .aams_ret0
+    SET_EXC exc_TypeError_type, "anext(): __anext__ returned non-awaitable"
+    xor eax, eax
+    jmp .aams_out
+
+.aams_arity:
+    SET_EXC exc_TypeError_type, "send() takes exactly one argument"
+    xor eax, eax
+.aams_out:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC aa_method_send
+
+;; ============================================================================
+;; aa_method_close(rdi = args, rsi = nargs) -> rax = None
+;; Fails: 0
+;; ============================================================================
+global aa_method_close
+DEF_FUNC aa_method_close, 8     ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, [rdi]
+    mov qword [rbx + AnextAwaitable.aa_done], 1
+    mov rdi, [rbx + AnextAwaitable.aa_iter]
+    test rdi, rdi
+    jz .aamc_none
+    CSTRING rsi, "close"
+    call aa_getattr_cstr        ; err: missing close() is ignored
+    test rax, rax
+    jz .aamc_clear
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    xor esi, esi
+    xor edx, edx
+    call obj_call_n             ; err: propagate if close() raised
+    mov rbx, rax
+    add rsp, 8
+    pop rdi
+    call obj_decref
+    test rbx, rbx
+    jz .aamc_fail
+    mov rdi, rbx
+    DECREF_V rdi, rcx
+    jmp .aamc_none
+.aamc_clear:
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    test rdi, rdi
+    jz .aamc_none
+    call obj_decref
+.aamc_none:
+    lea rax, [rel none_singleton]
+    INCREF rax
+    pop rbx
+    leave
+    ret
+.aamc_fail:
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+END_FUNC aa_method_close
+
+;; ============================================================================
+;; aa_method_throw(rdi = args, rsi = nargs) -> rax = Value or 0
+;; Fails: 0
+;; ============================================================================
+AAMT_SELF  equ 8
+AAMT_ARGS  equ 16
+AAMT_NARGS equ 24
+AAMT_SAVED equ 32
+AAMT_FN    equ 40
+AAMT_FRAME equ 48               ; + 1 push? make 56 -> 64
+global aa_method_throw
+DEF_FUNC aa_method_throw, 56
+    push rbx
+    cmp rsi, 2
+    jl .aamt_arity
+    cmp rsi, 4
+    jg .aamt_arity
+    mov rbx, [rdi]
+    mov [rbp - AAMT_SELF], rbx
+    mov [rbp - AAMT_ARGS], rdi
+    mov [rbp - AAMT_NARGS], rsi
+
+    mov rdi, [rbx + AnextAwaitable.aa_iter]
+    test rdi, rdi
+    jz .aamt_raise_direct
+    cmp qword [rbx + AnextAwaitable.aa_done], 0
+    jne .aamt_raise_direct
+
+    mov rax, [gs:ThreadState.current_exception]
+    mov [rbp - AAMT_SAVED], rax
+    mov qword [gs:ThreadState.current_exception], 0
+
+    CSTRING rsi, "throw"
+    call aa_getattr_cstr        ; err: missing throw() -> raise directly
+    test rax, rax
+    jz .aamt_no_throw
+    mov [rbp - AAMT_FN], rax
+    mov rdi, rax
+    mov rsi, [rbp - AAMT_ARGS]
+    add rsi, 8
+    mov rdx, [rbp - AAMT_NARGS]
+    dec rdx
+    call obj_call_n             ; err: tested below
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - AAMT_FN]
+    call obj_decref
+    add rsp, 8
+    pop rax
+    test rax, rax
+    jz .aamt_check_exc
+    mov rcx, [rbp - AAMT_SAVED]
+    mov [gs:ThreadState.current_exception], rcx
+    pop rbx
+    leave
+    ret
+
+.aamt_check_exc:
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .aamt_done_stop
+    lea rsi, [rel exc_StopAsyncIteration_type]
+    call exc_isinstance         ; err: static exc type
+    test eax, eax
+    jz .aamt_propagate
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+    mov rax, [rbp - AAMT_SAVED]
+    mov [gs:ThreadState.current_exception], rax
+    mov qword [rbx + AnextAwaitable.aa_done], 1
+    mov rsi, [rbx + AnextAwaitable.aa_default]
+    lea rdi, [rel exc_StopIteration_type]
+    lea rax, [rel none_singleton]
+    cmp rsi, rax
+    jne .aamt_si_val
+    xor esi, esi
+.aamt_si_val:
+    call exc_new
+    mov rdi, rax
+    call exc_install
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+
+.aamt_propagate:
+    mov qword [rbx + AnextAwaitable.aa_done], 1
+    mov rdi, [rbp - AAMT_SAVED]
+    test rdi, rdi
+    jz .aamt_ret0
+    call obj_decref
+.aamt_ret0:
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+
+.aamt_done_stop:
+    mov rax, [rbp - AAMT_SAVED]
+    mov [gs:ThreadState.current_exception], rax
+    mov qword [rbx + AnextAwaitable.aa_done], 1
+    lea rdi, [rel exc_StopIteration_type]
+    xor esi, esi
+    call exc_new
+    mov rdi, rax
+    call exc_install
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+
+.aamt_no_throw:
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    test rdi, rdi
+    jz .aamt_no_throw_r
+    call obj_decref
+.aamt_no_throw_r:
+    mov rax, [rbp - AAMT_SAVED]
+    mov [gs:ThreadState.current_exception], rax
+.aamt_raise_direct:
+    mov qword [rbx + AnextAwaitable.aa_done], 1
+    mov rdi, [rbp - AAMT_ARGS]
+    mov rdi, [rdi + 8]          ; exc or exc type
+    V_TEST_PTR rdi, rax
+    ja .aamt_bad_exc
+    test rdi, rdi
+    jz .aamt_bad_exc
+    mov rax, [rdi + PyObject.ob_type]
+    extern exc_type_is_base
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
+    jz .aamt_inst
+    ; Instantiate type
+    mov rax, [rax + PyTypeObject.tp_call]
+    xor esi, esi
+    xor edx, edx
+    call rax                    ; err: tested below
+    test rax, rax
+    jz .aamt_ret0
+    mov rdi, rax
+    call exc_install
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+.aamt_inst:
+    INCREF rdi
+    call exc_install
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+.aamt_bad_exc:
+    SET_EXC exc_TypeError_type, "exceptions must be classes or instances deriving from BaseException"
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+.aamt_arity:
+    SET_EXC exc_TypeError_type, "throw() takes from 1 to 3 arguments"
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+END_FUNC aa_method_throw
+
 section .rodata
 anext_awaitable_name_str: db "anext_awaitable", 0
 

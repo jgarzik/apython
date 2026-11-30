@@ -29,6 +29,7 @@ rest.
 import _codecs
 import _iocore
 import _thread
+import _threadcore
 import abc
 
 from _iocore import (BlockingIOError, BytesIO, DEFAULT_BUFFER_SIZE, FileIO,
@@ -532,6 +533,9 @@ class _BufferedIOMixin(BufferedIOBase):
     def __init__(self, raw):
         self._raw = raw
 
+    def __getstate__(self):
+        raise TypeError("cannot pickle '%s' object" % (type(self).__name__,))
+
     def seek(self, pos, whence=0):
         new_position = self._checkDetached().seek(pos, whence)
         if new_position < 0:
@@ -633,40 +637,11 @@ class _BufferedIOMixin(BufferedIOBase):
         self.close()
 
 
-class _BufferedLock:
-    """Non-reentrant per-stream lock that raises RuntimeError on same-thread
-    signal re-entry instead of self-deadlocking (matching CPython's _io).
-    Does NOT hold a reference to the owning stream so immediate refcount-0
-    finalization (__del__ flushing on `open(p, 'wb').write(...)`) still fires."""
-    def __init__(self, label):
-        self._lock = _thread.allocate_lock()
-        self._owner = 0
-        self._label = label
-
-    def __enter__(self):
-        tid = _thread.get_ident()
-        if not self._lock.acquire(False):
-            if self._owner == tid:
-                raise RuntimeError(f"reentrant call inside {self._label}")
-            import sys
-            if sys.is_finalizing():
-                import posix
-                msg = (
-                    f"Fatal Python error: _enter_buffered_busy: could not "
-                    f"acquire lock for {self._label} at interpreter shutdown, "
-                    f"possibly due to daemon threads\n"
-                )
-                try:
-                    posix.write(2, msg.encode("utf-8", "replace"))
-                except OSError:
-                    pass
-                posix._exit(1)
-            self._lock.acquire()
-        self._owner = tid
-
-    def __exit__(self, *args):
-        self._owner = 0
-        self._lock.release()
+def _BufferedLock(label):
+    """Non-reentrant per-stream lock implemented in native _threadcore so
+    acquire+owner tracking and owner clear+release have no Python signal
+    re-entry window. Does NOT reference the owning stream."""
+    return _threadcore.owned_lock_new(label)
 
 
 class BufferedReader(_BufferedIOMixin):
@@ -1158,6 +1133,9 @@ class TextIOWrapper(TextIOBase):
 
     _CHUNK_SIZE = 2048
 
+    def __getstate__(self):
+        raise TypeError("cannot pickle '%s' object" % (type(self).__name__,))
+
     def __init__(self, buffer, encoding=None, errors=None, newline=None,
                  line_buffering=False, write_through=False):
         if newline is not None and not isinstance(newline, str):
@@ -1644,6 +1622,7 @@ class StringIO(TextIOWrapper):
     """
 
     def __init__(self, initial_value="", newline="\n"):
+        self._newline_arg = newline
         super().__init__(BytesIO(), encoding="utf-8",
                          errors="surrogatepass", newline=newline)
         if newline is None:
@@ -1654,6 +1633,28 @@ class StringIO(TextIOWrapper):
                                 % type(initial_value).__name__)
             self.write(initial_value)
             self.seek(0)
+
+    def __getstate__(self):
+        if self.closed:
+            raise ValueError("__getstate__ on closed file")
+        return (self.getvalue(), self._newline_arg, self.tell(), None)
+
+    def __setstate__(self, state):
+        if not isinstance(state, tuple) or len(state) != 4:
+            raise TypeError("StringIO.__setstate__ argument should be 4-tuple")
+        initval, newline, pos, d = state
+        if not isinstance(initval, str):
+            raise TypeError("first item of state must be a string")
+        if newline is not None and not isinstance(newline, str):
+            raise TypeError("second item of state must be a string or None")
+        if not isinstance(pos, int) or pos < 0:
+            raise ValueError("third item of state must be a non-negative integer")
+        if d is not None and not isinstance(d, dict):
+            raise TypeError("fourth item of state should be a dict or None")
+        StringIO.__init__(self, initval, newline)
+        self.seek(pos)
+        if d is not None:
+            self.__dict__.update(d)
 
     def write(self, s):
         if not isinstance(s, str):

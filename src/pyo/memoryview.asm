@@ -906,6 +906,15 @@ MRC_TR    equ 32
 MRC_OP    equ 40
 MRC_FRAME equ 48            ; 40 used + 8 pad = 48, 16-aligned
 DEF_FUNC memoryview_richcompare, MRC_FRAME
+    ; Memoryviews only support == and !=; ordering ops return NotImplemented.
+    cmp edx, PY_EQ
+    je .mrc_eqne
+    cmp edx, PY_NE
+    je .mrc_eqne
+    RET_NULL
+    leave
+    ret
+.mrc_eqne:
     mov [rbp - MRC_LEFT], rdi
     mov [rbp - MRC_RIGHT], rsi
     mov [rbp - MRC_OP], rdx
@@ -1082,6 +1091,8 @@ DEF_FUNC memoryview_getattr, MVG_FRAME
 
 .mvg_contiguous:
     mov rdi, [rbp - MVG_SELF]
+    MV_LIVE_OR rdi, .mvg_released
+    mov rdi, [rbp - MVG_SELF]
     cmp qword [rdi + PyMemoryViewObject.mv_stride], 1
     je .mvg_true
     RET_FALSE
@@ -1104,6 +1115,8 @@ DEF_FUNC memoryview_getattr, MVG_FRAME
     jmp .mvg_int
 
 .mvg_ndim:
+    mov rdi, [rbp - MVG_SELF]
+    MV_LIVE_OR rdi, .mvg_released
     mov eax, 1
 .mvg_int:
     V_PACK_I64 rax, rcx
@@ -1214,6 +1227,8 @@ DEF_FUNC memoryview_getattr, MVG_FRAME
     ret
 
 .mvg_suboffsets:
+    mov rdi, [rbp - MVG_SELF]
+    MV_LIVE_OR rdi, .mvg_released
     xor edi, edi
     call tuple_new
     mov edx, TAG_PTR
@@ -1953,12 +1968,10 @@ DEF_FUNC memoryview_subscript, MS_FRAME
     jmp .ms_index_error
 
 .ms_int_index_heap:
-    mov rax, [rsi + PyObject.ob_type]   ; int_to_i64 reads PyIntObject.compact
-    REQUIRE_INT_TYPE rax, rcx, .ms_type_error   ; unconditionally
     mov rdi, rsi
     mov edx, TAG_PTR
-    ; obj_as_index_seq, not int_to_i64: that truncates through
-    ; __gmpz_get_si, so `memoryview(b"ab")[2**70]` answered the first byte.
+    ; obj_as_index_seq handles int subclasses and custom __index__ objects
+    ; without truncating large ints through __gmpz_get_si.
     lea rsi, [rel ms_index_msg]
     extern obj_as_index_seq
     call obj_as_index_seq
@@ -2238,7 +2251,33 @@ DEF_FUNC memoryview_ass_subscript, MA_FRAME
     mov rax, [rsi + PyObject.ob_type]
     lea rcx, [rel slice_type]
     cmp rax, rcx
+    je .ma_is_slice
+    ; A tuple of all slice objects is multidimensional slice assignment -> NotImplementedError.
+    extern tuple_type
+    lea rcx, [rel tuple_type]
+    cmp rax, rcx
     jne .ma_int_key
+    mov rcx, [rsi + PyTupleObject.ob_size]
+    test rcx, rcx
+    jz .ma_int_key
+    mov r8, [rsi + PyTupleObject.ob_item]
+    lea r9, [rel slice_type]
+    xor edx, edx
+.ma_tup_chk:
+    cmp rdx, rcx
+    jge .ma_multi_slice_ni
+    mov rax, [r8 + rdx*8]
+    V_TEST_PTR rax, r10
+    ja .ma_int_key
+    test rax, rax
+    jz .ma_int_key
+    cmp [rax + PyObject.ob_type], r9
+    jne .ma_int_key
+    inc rdx
+    jmp .ma_tup_chk
+.ma_multi_slice_ni:
+    FAIL exc_NotImplementedError_type, "memoryview: sub-view assignment not implemented", .ma_fail
+.ma_is_slice:
 
     mov rdi, [rbp - MA_OBJ]
     call memoryview_nitems

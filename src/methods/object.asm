@@ -327,10 +327,39 @@ END_FUNC object_method_dir
 ;; object.__reduce__(self) is protocol 0, as CPython's is.
 ;; Fails: 0
 ;; ============================================================================
+;; ============================================================================
+;; object_method_reduce(rdi = args, rsi = nargs) -> rax = tuple Value
+;; object.__reduce__(self): invokes _reduce.object_reduce_ex(self, None) so an
+;; overridden __reduce__ can safely delegate to object.__reduce__(self) without
+;; recursing back into itself.
+;; Fails: 0
+;; ============================================================================
 ORX_ARGS  equ 16            ; two Values: args[0] = self, args[1] = protocol
 ORX_FN    equ 24
 ORX_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
 DEF_FUNC object_method_reduce, ORX_FRAME
+    cmp rsi, 1
+    jne .or_bad_nargs
+    mov rax, [rdi]
+    mov [rbp - ORX_ARGS], rax   ; args[0] = self
+    extern none_singleton
+    lea rax, [rel none_singleton]
+    INCREF rax
+    mov [rbp - ORX_ARGS + 8], rax   ; args[1] = None sentinel (skip override check)
+    jmp object_method_reduce_ex.orx_dispatch
+.or_bad_nargs:
+    SET_EXC exc_TypeError_type, "object.__reduce__() takes no arguments"
+    xor eax, eax
+    leave
+    ret
+END_FUNC object_method_reduce
+
+;; ============================================================================
+;; object_method_reduce_ex(rdi = args, rsi = nargs) -> rax = tuple Value
+;; object.__reduce_ex__(self, protocol=0): invokes _reduce.object_reduce_ex.
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC object_method_reduce_ex, ORX_FRAME
     test rsi, rsi
     jz .orx_nargs
     mov rax, [rdi]
@@ -357,7 +386,7 @@ DEF_FUNC object_method_reduce, ORX_FRAME
     add rsp, 8
     add rsp, 8                  ; the pushed protocol is not needed again
     mov [rbp - ORX_ARGS + 8], rax   ; args[1] = the protocol
-
+.orx_dispatch:
     call object_reduce_impl
     test rax, rax
     jz .orx_failed
@@ -369,7 +398,7 @@ DEF_FUNC object_method_reduce, ORX_FRAME
     push rax
     sub rsp, 8
     mov rdi, [rbp - ORX_ARGS + 8]
-    DECREF_V rdi, rcx           ; the protocol int, which V_PACK may have boxed
+    DECREF_V rdi, rcx           ; the protocol int/None
     add rsp, 8
     pop rax
     leave
@@ -377,7 +406,7 @@ DEF_FUNC object_method_reduce, ORX_FRAME
 
 .orx_failed:
     mov rdi, [rbp - ORX_ARGS + 8]
-    DECREF_V rdi, rcx           ; the protocol int, which V_PACK may have boxed
+    DECREF_V rdi, rcx
     SET_EXC exc_TypeError_type, "cannot pickle this object: _reduce is not available"
     jmp .orx_fail
 .orx_nargs:
@@ -386,7 +415,7 @@ DEF_FUNC object_method_reduce, ORX_FRAME
     xor eax, eax
     leave
     ret
-END_FUNC object_method_reduce
+END_FUNC object_method_reduce_ex
 
 ;; ============================================================================
 ;; object_reduce_impl() -> rax = _reduce.object_reduce_ex, borrowed, or 0

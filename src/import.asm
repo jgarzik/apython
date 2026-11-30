@@ -55,6 +55,13 @@ extern sys_module_init
 extern builtins_dict_global
 extern exc_ImportError_type
 extern exc_ModuleNotFoundError_type
+extern exc_TypeError_type
+extern exc_ValueError_type
+extern exc_KeyError_type
+extern dict_type
+extern obj_is_true
+extern obj_getattr_opt
+extern int_from_i64
 extern str_concat
 
 ; The path search, src/import_find.asm
@@ -120,19 +127,71 @@ IRR_NAME  equ 8
 IRR_LEVEL equ 16
 IRR_PKG   equ 24
 IRR_LEN   equ 32
-IRR_BUF   equ 1064          ; 1024 bytes, [rbp-1064, rbp-40)
+IRR_GLOBS equ 40
+IRR_ARG2  equ 48            ; args[2] = level Value
+IRR_ARG1  equ 56            ; args[1] = globals
+IRR_ARG0  equ 64            ; args[0] = name
+IRR_BUF   equ 1096          ; 1024 bytes, [rbp-1096, rbp-72)
 global import_resolve_relative
-IRR_FRAME equ 1072          ; + 2 pushes = 1088
+IRR_FRAME equ 1104          ; + 2 pushes = 1120, 16-aligned
 DEF_FUNC import_resolve_relative, IRR_FRAME
     push rbx
     push r12
     mov [rbp - IRR_NAME], rdi
+    mov [rbp - IRR_GLOBS], rsi
     mov [rbp - IRR_LEVEL], rdx
 
-    ; The importing module's package.  __package__ is set at import time; for
-    ; a package itself it is the package's own name.
+    ; CPython resolve_name: NULL globals -> KeyError("'__name__' not in globals"),
+    ; non-dict globals (including explicit None) -> TypeError("globals must be a dict").
     test rsi, rsi
-    jz .irr_no_package
+    jz .irr_null_globals
+    V_TEST_PTR rsi, rcx
+    ja .irr_bad_globals
+    mov rax, [rsi + PyObject.ob_type]
+    lea rcx, [rel dict_type]
+    cmp rax, rcx
+    je .irr_globals_ok
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_DICT_SUBCLASS
+    jz .irr_bad_globals
+.irr_globals_ok:
+
+    ; Once importlib is installed, delegate full PEP 328/366/451 resolution
+    ; (__package__ / __spec__.parent / __name__+__path__ + warnings) to
+    ; lib/_importlib_bootstrap.py::_resolve_relative.
+    CSTRING rdi, "_resolve_relative"
+    call im_importlib_func
+    ERR_PENDING .irr_fail
+    test rax, rax
+    jz .irr_fallback
+    mov rbx, rax                ; owned _resolve_relative fn
+    mov rdi, [rbp - IRR_LEVEL]
+    call int_from_i64
+    V_PACK rax, rdx
+    mov [rbp - IRR_ARG2], rax
+    mov rcx, [rbp - IRR_GLOBS]
+    mov [rbp - IRR_ARG1], rcx
+    mov rcx, [rbp - IRR_NAME]
+    mov [rbp - IRR_ARG0], rcx
+    mov rdi, rbx
+    lea rsi, [rbp - IRR_ARG0]
+    mov edx, 3
+    call obj_call_n             ; err: tested after releasing fn & level
+    mov r12, rax
+    mov rdi, [rbp - IRR_ARG2]
+    DECREF_V rdi, rcx
+    mov rdi, rbx
+    DECREF_V rdi, rcx
+    mov rax, r12
+    test rax, rax
+    jz .irr_fail
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.irr_fallback:
+    ; Early bootstrap fallback before _importlib_bootstrap is loaded.
+    mov rsi, [rbp - IRR_GLOBS]
     push rsi
     lea rdi, [rel irr_package_key]
     call str_from_cstr_heap
@@ -160,7 +219,7 @@ DEF_FUNC import_resolve_relative, IRR_FRAME
 
     ; Copy the package name, then drop one trailing component per extra level.
     lea rbx, [rbp - IRR_BUF]
-    cmp rcx, IRR_BUF - 64
+    cmp rcx, 960
     jae .irr_drop_no_pkg
     mov [rbp - IRR_LEN], rcx
     mov rdi, rbx
@@ -213,6 +272,10 @@ DEF_FUNC import_resolve_relative, IRR_FRAME
     leave
     ret
 
+.irr_null_globals:
+    FAIL exc_KeyError_type, "'__name__' not in globals", .irr_fail
+.irr_bad_globals:
+    FAIL exc_TypeError_type, "globals must be a dict", .irr_fail
 .irr_beyond_top:
     FAIL exc_ImportError_type, "attempted relative import beyond top-level package", .irr_fail
 .irr_drop_no_pkg:
@@ -221,7 +284,7 @@ DEF_FUNC import_resolve_relative, IRR_FRAME
 .irr_no_package:
     SET_EXC exc_ImportError_type, "attempted relative import with no known parent package"
 .irr_fail:
-    xor eax, eax                ; nothing is held: the package name is borrowed
+    xor eax, eax
     pop r12
     pop rbx
     leave
@@ -343,6 +406,16 @@ DEF_FUNC import_init
     call obj_decref
     mov rdi, rbx                ; DECREF module (dict_set INCREF'd)
     call obj_decref
+
+    ; Cache the interned "__import__" key and default builtin object so
+    ; IMPORT_NAME can detect overrides in one pointer comparison.
+    CSTRING rdi, "__import__"
+    call str_intern_cstr
+    mov [rel builtin_import_key], rax
+    mov rdi, [rel builtins_dict_global]
+    mov rsi, rax
+    call dict_get_str
+    mov [rel builtin_import_obj], rax
 
     ; Every remaining builtin module, from the one table
     ; sys.builtin_module_names is also built from.
@@ -733,15 +806,354 @@ DEF_FUNC_LOCAL import_set_halted, IRH_BUF
 END_FUNC import_set_halted
 
 ;; ============================================================================
+;; import_module_level(rdi = name, rsi = globals, rdx = fromlist, rcx = level)
+;;   -> rax = module (new reference), or 0 with exception pending
+;; Fails: 0
+;;
+;; Unified implementation of CPython's PyImport_ImportModuleLevelObject,
+;; shared by both builtin __import__() and IMPORT_NAME.
+;; ============================================================================
+IML_NAME     equ 8
+IML_GLOBALS  equ 16
+IML_FROMLIST equ 24
+IML_LEVEL    equ 32
+IML_ABSNAME  equ 40          ; owned PyStrObject*
+IML_MOD      equ 48          ; owned Value
+IML_ARG1     equ 56          ; call args[1] (higher addr)
+IML_ARG0     equ 64          ; call args[0] (lower addr)
+IML_EXC      equ 72          ; saved current_exception on entry
+IML_FRAME    equ 72          ; + 3 pushes = 96, 16-aligned
+global import_module_level
+DEF_FUNC import_module_level, IML_FRAME
+    push rbx
+    push r12
+    push r13
+
+    mov [rbp - IML_NAME], rdi
+    mov [rbp - IML_GLOBALS], rsi
+    mov [rbp - IML_FROMLIST], rdx
+    mov [rbp - IML_LEVEL], rcx
+    mov qword [rbp - IML_ABSNAME], 0
+    mov qword [rbp - IML_MOD], 0
+    DUNDER_EXC_SAVE [rbp - IML_EXC]
+
+    ; Validate name is str (or str subclass)
+    test rdi, rdi
+    jz .iml_empty_name
+    V_TEST_PTR rdi, rax
+    ja .iml_bad_name
+    mov rax, [rdi + PyObject.ob_type]
+    lea r8, [rel str_type]
+    cmp rax, r8
+    je .iml_name_ok
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jz .iml_bad_name
+.iml_name_ok:
+
+    ; Validate level >= 0
+    cmp qword [rbp - IML_LEVEL], 0
+    jl .iml_neg_level
+    jg .iml_rel_name
+
+    ; level == 0: empty name is ValueError("Empty module name")
+    cmp qword [rdi + PyStrObject.ob_size], 0
+    je .iml_empty_name
+    mov [rbp - IML_ABSNAME], rdi
+    call obj_incref
+    jmp .iml_have_absname
+
+.iml_rel_name:
+    mov rdi, [rbp - IML_NAME]
+    mov rsi, [rbp - IML_GLOBALS]
+    mov rdx, [rbp - IML_LEVEL]
+    call import_resolve_relative
+    ERR_NULL .iml_fail
+    mov [rbp - IML_ABSNAME], rax
+
+.iml_have_absname:
+    ; Fast path: check sys.modules[abs_name]
+    mov rdi, [rel sys_modules_dict]
+    mov rsi, [rbp - IML_ABSNAME]
+    call dict_get
+    ERR_PENDING .iml_fail
+    test rax, rax
+    jz .iml_load
+    lea rcx, [rel none_singleton]
+    cmp rax, rcx
+    je .iml_cached_none
+
+    mov [rbp - IML_MOD], rax
+
+    ; Wait for concurrent initialization in another thread if threaded
+    extern gil_threaded
+    cmp qword [rel gil_threaded], 0
+    je .iml_cached_ready
+    CSTRING rdi, "_ensure_initialized"
+    call im_importlib_func
+    ERR_PENDING .iml_fail
+    test rax, rax
+    jz .iml_cached_ready
+    mov rbx, rax                ; owned helper
+    mov rcx, [rbp - IML_ABSNAME]
+    mov [rbp - IML_ARG0], rcx
+    mov rdi, rbx
+    lea rsi, [rbp - IML_ARG0]
+    mov edx, 1
+    call obj_call_n             ; err: tested after decref
+    mov r12, rax
+    mov rdi, rbx
+    DECREF_V rdi, rcx
+    test r12, r12
+    jz .iml_fail
+    DECREF_V r12, rcx
+    ; Re-fetch sys.modules[abs_name] after waiting
+    mov rdi, [rel sys_modules_dict]
+    mov rsi, [rbp - IML_ABSNAME]
+    call dict_get
+    ERR_PENDING .iml_fail
+    mov rdi, [rbp - IML_MOD]
+    mov [rbp - IML_MOD], rax
+    push rax
+    sub rsp, 8
+    DECREF_V rdi, rcx
+    add rsp, 8
+    pop rax
+    test rax, rax
+    jz .iml_load
+    lea rcx, [rel none_singleton]
+    cmp rax, rcx
+    jne .iml_cached_ready
+    mov qword [rbp - IML_MOD], 0
+    jmp .iml_cached_none
+
+.iml_cached_ready:
+    mov rax, [rbp - IML_MOD]
+    extern array_module_obj
+    cmp rax, [rel array_module_obj]
+    jne .iml_have_mod
+    extern array_register_abc
+    call array_register_abc
+    jmp .iml_have_mod
+
+.iml_cached_none:
+    mov rdi, rax
+    call obj_decref
+
+.iml_load:
+    ; Prefer importlib._bootstrap._find_and_load once bootstrap has run
+    CSTRING rdi, "_find_and_load"
+    call im_importlib_func
+    ERR_PENDING .iml_fail
+    test rax, rax
+    jz .iml_load_asm
+    mov rbx, rax                ; owned _find_and_load
+    mov rcx, [rbp - IML_ABSNAME]
+    mov [rbp - IML_ARG0], rcx
+    mov rdi, rbx
+    lea rsi, [rbp - IML_ARG0]
+    mov edx, 1
+    call obj_call_n             ; err: tested after decref
+    mov r12, rax
+    mov rdi, rbx
+    DECREF_V rdi, rcx
+    test r12, r12
+    jz .iml_fail
+    mov [rbp - IML_MOD], r12
+    jmp .iml_have_mod
+
+.iml_load_asm:
+    ; Early startup before _importlib_bootstrap is installed
+    mov rdi, [rbp - IML_ABSNAME]
+    mov rsi, [rbp - IML_FROMLIST]
+    xor edx, edx
+    call import_module_asm
+    ERR_NULL .iml_fail
+    mov [rbp - IML_MOD], rax
+    jmp .iml_return_mod
+
+.iml_have_mod:
+    ; Decide whether fromlist is truthy (CPython PyImport_ImportModuleLevelObject)
+    mov rax, [rbp - IML_FROMLIST]
+    test rax, rax
+    jz .iml_no_from
+    lea rcx, [rel none_singleton]
+    cmp rax, rcx
+    je .iml_no_from
+    mov rdi, rax
+    call obj_is_true
+    ERR_M1 .iml_fail
+    test eax, eax
+    jz .iml_no_from
+
+    ; Non-empty fromlist: if mod has __path__, call _handle_fromlist
+    CSTRING rdi, "__path__"
+    call str_from_cstr_heap
+    mov rbx, rax
+    mov rdi, [rbp - IML_MOD]
+    mov rsi, rbx
+    call obj_getattr_opt
+    mov r12, rax
+    mov rdi, rbx
+    call obj_decref
+    DUNDER_RAISED [rbp - IML_EXC], .iml_fail
+    test r12, r12
+    jz .iml_return_mod
+    DECREF_V r12, rcx
+
+    CSTRING rdi, "_handle_fromlist"
+    call im_importlib_func
+    ERR_PENDING .iml_fail
+    test rax, rax
+    jz .iml_return_mod
+    mov rbx, rax                ; owned _handle_fromlist
+    mov rcx, [rbp - IML_MOD]
+    mov [rbp - IML_ARG0], rcx
+    mov rcx, [rbp - IML_FROMLIST]
+    mov [rbp - IML_ARG1], rcx
+    mov rdi, rbx
+    lea rsi, [rbp - IML_ARG0]
+    mov edx, 2
+    call obj_call_n             ; err: tested after decref
+    mov r12, rax
+    mov rdi, rbx
+    DECREF_V rdi, rcx
+    test r12, r12
+    jz .iml_fail
+    mov rdi, [rbp - IML_MOD]
+    mov [rbp - IML_MOD], r12
+    DECREF_V rdi, rcx
+    jmp .iml_return_mod
+
+.iml_no_from:
+    ; Empty fromlist: return top-level (level==0) or prefix up to first dot in name
+    mov r12, [rbp - IML_NAME]
+    mov r13, [r12 + PyStrObject.ob_size]
+    cmp qword [rbp - IML_LEVEL], 0
+    je .iml_scan_dot
+    test r13, r13
+    jz .iml_return_mod          ; relative empty name -> return mod directly
+.iml_scan_dot:
+    lea r8, [r12 + PyStrObject.data]
+    xor ebx, ebx
+.iml_dot_loop:
+    cmp rbx, r13
+    jae .iml_return_mod         ; no dot in name -> return mod directly
+    cmp byte [r8 + rbx], '.'
+    je .iml_have_dot
+    inc rbx
+    jmp .iml_dot_loop
+
+.iml_have_dot:
+    cmp qword [rbp - IML_LEVEL], 0
+    jne .iml_rel_no_from
+    ; level == 0: recursively import front = name[:dot]
+    lea rdi, [r12 + PyStrObject.data]
+    mov rsi, rbx
+    call str_new_heap
+    mov r12, rax
+    mov rdi, r12
+    xor esi, esi
+    xor edx, edx
+    xor ecx, ecx
+    call import_module_level    ; err: checked after releasing front
+    mov r13, rax
+    mov rdi, r12
+    call obj_decref
+    test r13, r13
+    jz .iml_fail
+    mov rdi, [rbp - IML_MOD]
+    mov [rbp - IML_MOD], r13
+    DECREF_V rdi, rcx
+    jmp .iml_return_mod
+
+.iml_rel_no_from:
+    ; level > 0, dotted name: to_return = abs_name[:len(abs_name) - (len(name) - dot)]
+    mov rcx, r13
+    sub rcx, rbx                ; cut_off = len(name) - dot
+    mov r12, [rbp - IML_ABSNAME]
+    mov rsi, [r12 + PyStrObject.ob_size]
+    sub rsi, rcx
+    lea rdi, [r12 + PyStrObject.data]
+    call str_new_heap
+    mov r12, rax                ; owned to_return
+    mov rdi, [rel sys_modules_dict]
+    mov rsi, r12
+    call dict_get               ; err: tested after releasing to_return
+    mov r13, rax
+    ERR_PENDING .iml_rel_missing_drop
+    test r13, r13
+    jz .iml_rel_not_in_sysmod
+    mov rdi, r12
+    call obj_decref
+    mov rdi, [rbp - IML_MOD]
+    mov [rbp - IML_MOD], r13
+    DECREF_V rdi, rcx
+    jmp .iml_return_mod
+
+.iml_rel_not_in_sysmod:
+    mov rdi, r12
+    call obj_decref
+    SET_EXC exc_KeyError_type, "module not in sys.modules as expected"
+    jmp .iml_fail
+.iml_rel_missing_drop:
+    mov rdi, r12
+    call obj_decref
+    jmp .iml_fail
+
+.iml_empty_name:
+    FAIL exc_ValueError_type, "Empty module name", .iml_fail
+.iml_bad_name:
+    FAIL exc_TypeError_type, "module name must be a string", .iml_fail
+.iml_neg_level:
+    FAIL exc_ValueError_type, "level must be >= 0", .iml_fail
+
+.iml_return_mod:
+    mov rdi, [rbp - IML_ABSNAME]
+    test rdi, rdi
+    jz .iml_ret_ok
+    call obj_decref
+.iml_ret_ok:
+    mov rax, [rbp - IML_MOD]
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.iml_fail:
+    mov rdi, [rbp - IML_MOD]
+    DECREF_V rdi, rcx
+    mov rdi, [rbp - IML_ABSNAME]
+    test rdi, rdi
+    jz .iml_ret_zero
+    call obj_decref
+.iml_ret_zero:
+    xor eax, eax
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC import_module_level
+
+;; ============================================================================
 ;; import_module(PyObject *name_str, PyObject *fromlist, int64_t level) -> PyObject*
 ;; Fails: 0
-;; Main import entry point
-;; name_str = module name from co_names
-;; fromlist = tuple of names or None
-;; level = 0 for absolute, >0 for relative
-;; Returns: module object (new reference)
+;; Compatibility wrapper for internal callers passing (name, fromlist, level).
 ;; ============================================================================
-DEF_FUNC import_module, IF_FRAME
+DEF_FUNC_BARE import_module
+    mov rcx, rdx                ; level
+    mov rdx, rsi                ; fromlist
+    xor esi, esi                ; globals = NULL
+    jmp import_module_level
+END_FUNC import_module
+
+;; ============================================================================
+;; import_module_asm(PyObject *name_str, PyObject *fromlist, int64_t level) -> PyObject*
+;; Fails: 0
+;; Early-bootstrap fallback loader used before _importlib_bootstrap is installed.
+;; ============================================================================
+DEF_FUNC_LOCAL import_module_asm, IF_FRAME
     push rbx
     push r12
     push r13
@@ -1178,7 +1590,7 @@ IMW_CALL_ARG equ 16
     pop rbx
     leave
     ret
-END_FUNC import_module
+END_FUNC import_module_asm
 
 
 ;; ============================================================================
@@ -2339,6 +2751,11 @@ builtins_module_obj: resq 1
 
 global builtin_modules_cache
 builtin_modules_cache: resq 1
+
+global builtin_import_key
+builtin_import_key: resq 1
+global builtin_import_obj
+builtin_import_obj: resq 1
 
 
 ; A list searched in place of sys.path by the interpreter's own finder, or 0.

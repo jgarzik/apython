@@ -8,8 +8,8 @@ the keyword arguments and every default.  So each core call takes a fixed
 number of positional arguments and answers with a bytes, an int or a tuple.
 
 The core reports a failure as ValueError, because it has no way to raise a
-class defined in Python.  Every entry point here turns that into
-`zlib.error`, which is what a program catches.
+class defined in Python.  Entry points map stream runtime errors to
+`zlib.error` while keeping argument-validation failures as `ValueError`.
 """
 
 import _zlibcore
@@ -23,9 +23,6 @@ __all__ = [
     "Z_HUFFMAN_ONLY", "Z_NO_COMPRESSION", "Z_NO_FLUSH", "Z_PARTIAL_FLUSH",
     "Z_RLE", "Z_SYNC_FLUSH", "Z_TREES",
 ]
-
-# Private, and named in __all__ nowhere -- but _compression.DecompressReader
-# imports it by name, so gzip and tarfile need it to exist.
 
 
 class error(Exception):
@@ -64,12 +61,7 @@ _INFLATE = 1
 
 
 def crc32(data, value=0):
-    """The CRC-32 of data, continuing from value.
-
-    libz's own, so it agrees with every other zlib: a .zip records the crc32
-    of what it holds, and a reader that computes a different one refuses the
-    file.
-    """
+    """The CRC-32 of data, continuing from value."""
     try:
         return _zlibcore.crc32(data, value & 0xffffffff)
     except ValueError as e:
@@ -89,11 +81,19 @@ class _Stream:
 
     def __init__(self, mode, level, wbits, memLevel, strategy):
         self._handle = -1
+        # Invalid initialization options raise ValueError (matching CPython).
+        self._handle = _zlibcore.stream_new(
+            mode, level, wbits, memLevel, strategy)
+
+    def _set_dict(self, zdict):
         try:
-            self._handle = _zlibcore.stream_new(
-                mode, level, wbits, memLevel, strategy)
+            _zlibcore.stream_set_dict(self._handle, zdict)
         except ValueError as e:
+            self._close()
             raise error(str(e)) from None
+        except BaseException:
+            self._close()
+            raise
 
     def _feed(self, data, flush, max_length=0):
         if self._handle < 0:
@@ -109,9 +109,13 @@ class _Stream:
         if h >= 0:
             _zlibcore.stream_free(h)
 
+    def __reduce__(self):
+        raise TypeError("cannot pickle '%s' object" % type(self).__name__)
+
+    def __reduce_ex__(self, protocol):
+        raise TypeError("cannot pickle '%s' object" % type(self).__name__)
+
     def __del__(self):
-        # libz's deflate window is 256 KB at the default settings, so a loop
-        # over a thousand files that dropped its compressobjs would notice.
         try:
             self._close()
         except Exception:
@@ -124,13 +128,12 @@ class Compress(_Stream):
     def __init__(self, level=Z_DEFAULT_COMPRESSION, method=DEFLATED,
                  wbits=MAX_WBITS, memLevel=DEF_MEM_LEVEL,
                  strategy=Z_DEFAULT_STRATEGY, zdict=None):
-        if zdict is not None:
-            raise error("zdict is not supported")
         if method != DEFLATED:
-            # libz's own refusal, and CPython's: a ValueError, not zlib.error.
             raise ValueError("Invalid initialization option")
         super().__init__(_DEFLATE, level, wbits, memLevel, strategy)
         self._flushed = False
+        if zdict is not None:
+            self._set_dict(zdict)
 
     def compress(self, data):
         if self._flushed:
@@ -147,24 +150,32 @@ class Compress(_Stream):
         return out
 
     def copy(self):
-        # libz has deflateCopy, but the handle table has no way to hand back
-        # a second handle onto a copied stream without a core entry point of
-        # its own.  Nothing in the stdlib's compression stack copies a
-        # compressor; refusing says so rather than answering wrongly.
-        raise error("Compress.copy() is not supported")
+        if self._flushed or self._handle < 0:
+            raise ValueError("Inconsistent stream state")
+        new_handle = _zlibcore.stream_copy(self._handle)
+        clone = object.__new__(Compress)
+        clone._handle = new_handle
+        clone._flushed = False
+        return clone
+
+    def __copy__(self):
+        return self.copy()
+
+    def __deepcopy__(self, memo):
+        return self.copy()
 
 
 class Decompress(_Stream):
     """What decompressobj() returns."""
 
     def __init__(self, wbits=MAX_WBITS, zdict=b""):
-        if zdict:
-            raise error("zdict is not supported")
         super().__init__(_INFLATE, 0, wbits, DEF_MEM_LEVEL,
                          Z_DEFAULT_STRATEGY)
         self.unused_data = b""
         self.unconsumed_tail = b""
         self.eof = False
+        if not (isinstance(zdict, bytes) and len(zdict) == 0):
+            self._set_dict(zdict)
 
     def _refresh(self):
         eof, tail, unused = _zlibcore.stream_state(self._handle)
@@ -174,10 +185,8 @@ class Decompress(_Stream):
             self.unused_data += unused
 
     def decompress(self, data, max_length=0):
-        # CPython hands the leftover back as unconsumed_tail and the CALLER
-        # feeds it in again -- which is what every documented max_length loop
-        # does -- so the copy the core parked has to go, or the input doubles
-        # every round.  _ZlibDecompressor is the other way round and keeps it.
+        if max_length < 0:
+            raise ValueError("max_length must be non-negative")
         if self._handle >= 0:
             _zlibcore.stream_drop_tail(self._handle)
         out = self._feed(data, Z_NO_FLUSH, max_length)
@@ -185,60 +194,71 @@ class Decompress(_Stream):
         return out
 
     def flush(self, length=DEF_BUF_SIZE):
+        if length <= 0:
+            raise ValueError("length must be greater than zero")
         if self._handle < 0:
             return b""
-        # Not dropped here: CPython's flush() really does inflate whatever is
-        # left in unconsumed_tail.
         out = self._feed(b"", Z_FINISH)
         self._refresh()
         self._close()
         return out
 
     def copy(self):
-        raise error("Decompress.copy() is not supported")
+        if self._handle < 0:
+            raise ValueError("Inconsistent stream state")
+        new_handle = _zlibcore.stream_copy(self._handle)
+        clone = object.__new__(Decompress)
+        clone._handle = new_handle
+        clone.unused_data = self.unused_data
+        clone.unconsumed_tail = self.unconsumed_tail
+        clone.eof = self.eof
+        return clone
+
+    def __copy__(self):
+        return self.copy()
+
+    def __deepcopy__(self, memo):
+        return self.copy()
 
 
 class _ZlibDecompressor(_Stream):
-    """The one-shot-per-block decompressor gzip and tarfile read through.
-
-    CPython added it in 3.11 and it is private, but _compression.DecompressReader
-    is written against it and nothing else -- so `tarfile.open(..., "r:gz")`
-    needs it by name.  It differs from Decompress in what it promises about
-    its input: `needs_input` says whether the caller must read more, which is
-    how the reader knows when to go back to the file.
-    """
+    """The one-shot-per-block decompressor gzip and tarfile read through."""
 
     def __init__(self, wbits=MAX_WBITS, zdict=b""):
-        if zdict:
-            raise error("zdict is not supported")
         super().__init__(_INFLATE, 0, wbits, DEF_MEM_LEVEL,
                          Z_DEFAULT_STRATEGY)
         self.eof = False
         self.needs_input = True
         self.unused_data = b""
+        self._pending = b""
+        if not (isinstance(zdict, bytes) and len(zdict) == 0):
+            self._set_dict(zdict)
 
     def decompress(self, data, max_length=-1):
-        if max_length < 0:
-            max_length = 0
-        out = self._feed(data, Z_NO_FLUSH, max_length)
+        if self.eof:
+            raise EOFError("End of stream already reached")
+        if max_length == 0:
+            if data:
+                self._pending += bytes(data)
+                self.needs_input = False
+            return b""
+        if self._pending:
+            data = self._pending + bytes(data)
+            self._pending = b""
+        limit = 0 if max_length < 0 else max_length
+        out = self._feed(data, Z_NO_FLUSH, limit)
         eof, tail, unused = _zlibcore.stream_state(self._handle)
         self.eof = eof
         if unused:
             self.unused_data += unused
-        # Buffered input left over means the caller must not read more yet.
-        self.needs_input = not tail
+        self.needs_input = not tail and not self._pending
         return out
 
 
 def compressobj(level=Z_DEFAULT_COMPRESSION, method=DEFLATED,
                 wbits=MAX_WBITS, memLevel=DEF_MEM_LEVEL,
                 strategy=Z_DEFAULT_STRATEGY, zdict=None):
-    """A streaming compressor.
-
-    wbits carries zlib's three conventions in one number: positive is a zlib
-    wrapper, negative is raw deflate -- which is what zipfile and tarfile ask
-    for -- and 16 added on top is a gzip wrapper.
-    """
+    """A streaming compressor."""
     return Compress(level, method, wbits, memLevel, strategy, zdict)
 
 
@@ -249,17 +269,19 @@ def decompressobj(wbits=MAX_WBITS, zdict=b""):
 
 def compress(data, /, level=Z_DEFAULT_COMPRESSION, wbits=MAX_WBITS):
     """Compress data in one call."""
-    c = Compress(level, DEFLATED, wbits, DEF_MEM_LEVEL, Z_DEFAULT_STRATEGY)
+    try:
+        c = Compress(level, DEFLATED, wbits, DEF_MEM_LEVEL, Z_DEFAULT_STRATEGY)
+    except ValueError as e:
+        raise error(str(e)) from None
     return c.compress(data) + c.flush()
 
 
 def decompress(data, /, wbits=MAX_WBITS, bufsize=DEF_BUF_SIZE):
-    """Decompress data in one call.
-
-    bufsize is accepted and ignored: the core grows its output buffer by
-    doubling and does not need to be told how large the answer will be.
-    """
-    d = Decompress(wbits)
+    """Decompress data in one call."""
+    try:
+        d = Decompress(wbits)
+    except ValueError as e:
+        raise error(str(e)) from None
     out = d.decompress(data)
     out += d.flush()
     if not d.eof:

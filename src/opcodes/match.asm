@@ -2068,7 +2068,9 @@ DEF_FUNC_BARE op_call_intrinsic_2
     ; Delegate to prep_reraise_star(orig, excs_list)
     VPOP_VAL rsi, rdx              ; rsi = exc_list
     VPOP_VAL rdi, rcx              ; rdi = orig_exc
+    PUBLISH_SP
     call prep_reraise_star
+    ERR_NULL eval_exception_unwind
     VPUSH_PTR rax
     DISPATCH
 END_FUNC op_call_intrinsic_2

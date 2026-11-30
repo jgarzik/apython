@@ -5,8 +5,14 @@
 
 extern dict_get
 extern eval_dispatch
-extern import_module
+extern import_module_level
+extern builtin_import_key
+extern builtin_import_obj
+extern none_singleton
+extern obj_as_index
+extern obj_call_n
 extern obj_decref
+extern set_exception
 extern raise_exception
 extern exc_ImportError_type
 extern exc_raise_import
@@ -15,6 +21,7 @@ extern str_type
 extern obj_dealloc
 extern opcode_table
 extern opcode_dispatch_table
+extern eval_exception_unwind
 
 ;; ============================================================================
 ;; op_import_name(ecx = name_idx, stack: level, fromlist -> module) -> DISPATCH
@@ -22,117 +29,125 @@ extern opcode_dispatch_table
 ;; Stack in: [level, fromlist] (TOS = fromlist, TOS1 = level)
 ;; Stack out: [module]
 ;;
-;; ecx = arg = index into co_names for module name
+;; Mirrors CPython Python/ceval.c::import_name: looks up __import__ in
+;; frame.builtins; takes the fast native import_module_level path when it is
+;; the default builtin, or calls custom __import__(name, globals, locals,
+;; fromlist, level) when overridden.
 ;; ============================================================================
-DEF_FUNC_BARE op_import_name
+OIN_NAME     equ 8
+OIN_FROMLIST equ 16
+OIN_LEVEL    equ 24
+OIN_FUNC     equ 32
+OIN_ARG4     equ 40          ; args[4] = level Value
+OIN_ARG3     equ 48          ; args[3] = fromlist Value
+OIN_ARG2     equ 56          ; args[2] = locals Value
+OIN_ARG1     equ 64          ; args[1] = globals Value
+OIN_ARG0     equ 72          ; args[0] = name Value (lowest addr)
+OIN_FRAME    equ 72          ; + 0 pushes, entered 16-aligned -> push rbp + 72 = 80 (16-aligned)
+
+DEF_FUNC op_import_name, OIN_FRAME
     ; Get module name from co_names[ecx] (payload array: 8-byte stride)
     shl ecx, 3
     LOAD_CO_NAMES rax
-    mov rax, [rax + rcx]       ; name_str from co_names
+    mov rax, [rax + rcx]        ; name_str from co_names
+    mov [rbp - OIN_NAME], rax
 
-    ; Pop fromlist (TOS)
-    VPOP_VAL rsi, r8            ; fromlist payload+tag
+    ; Pop fromlist (TOS) and level (TOS1) as raw Values
+    VPOP rax
+    mov [rbp - OIN_FROMLIST], rax
+    VPOP rax
+    mov [rbp - OIN_LEVEL], rax
+    mov qword [rbp - OIN_FUNC], 0
 
-    ; Pop level (TOS1)
-    VPOP_VAL rdx, rcx           ; level payload+tag
-
-    ; Save name, fromlist (payload+tag), and level for later.  FOUR pushes,
-    ; deliberately: a handler is jumped to rather than called, so rsp arrives
-    ; 16-aligned and every call below has to be made at an even push count.
-    push rax                    ; name
-    push r8                     ; fromlist tag
-    push rsi                    ; fromlist payload
-    push rdx                    ; level
-
-    ; The two operands are ours now.  PyFrame.disp_sp was captured by
-    ; eval_dispatch *before* those pops, so a non-local unwind out of
-    ; import_module would have walked the value stack back down over both
-    ; slots and DECREF'd them a second time -- a double free of the
-    ; fromlist tuple on every failing import.
+    ; Both operands are owned by this frame now.
     PUBLISH_SP
 
-    ; Decode level from SmallInt
-    cmp ecx, TAG_SMALLINT
-    je .decode_smallint
-    ; Not a SmallInt — assume 0
-    xor edx, edx
-    jmp .do_import
-
-.decode_smallint:
-    ; rdx already holds the unpacked SmallInt integer payload
-
-.do_import:
-    ; A relative import is resolved against the importing module's package
-    ; before anything else happens; import_module only knows absolute names.
-    test rdx, rdx
-    jz .absolute
-    push rax
-    sub rsp, 8                  ; pad: an odd push makes the call below odd
-    mov rdi, rax                ; the name as written
-    mov rsi, [r12 + PyFrame.globals]
-    extern import_resolve_relative
-    call import_resolve_relative
-    ERR_NULL_JUMP               ; no parent package, or one too many dots
-    mov rdx, rax                ; the resolved name, owned
-    add rsp, 8
-    pop rax
-    mov [rsp + 24], rdx         ; keep it where the saved name lives
-    mov rax, rdx
-    xor edx, edx                    ; it is absolute now
-    mov r15d, 1                 ; and the name is ours to release
-    jmp .have_name
-.absolute:
-    xor r15d, r15d
-.have_name:
-    ; Keep the ownership flag in callee-saved r15 (handler scratch) rather than
-    ; pushing a fifth stack slot, keeping rsp 16-byte aligned across import_module.
-
-    ; import_module(name_str, fromlist, level)
-    mov rdi, rax                ; name
-    mov rsi, [rsp + 8]          ; fromlist
-    ; rdx = level (already set)
-    call import_module
-    ERR_NULL_JUMP               ; the import failed: its exception is pending
-    ; rax = module (new reference)
-
-    test r15d, r15d
-    jz .no_resolved_name
-    push rax
-    sub rsp, 8                  ; pad, as above
-    mov rdi, [rsp + 40]         ; the resolved name we built
-    call obj_decref
-    add rsp, 8
-    pop rax
-.no_resolved_name:
-
-    add rsp, 8                  ; discard level (SmallInt, no refcount)
-
-    ; DECREF fromlist (may be None/TAG_NONE — use fat DECREF_VAL)
-    pop rdi                     ; fromlist payload
-    pop rsi                     ; fromlist tag
-    push rax                    ; save module across DECREF
-    DECREF_VAL rdi, rsi
-    pop rax                     ; restore module
-
-    add rsp, 8                  ; pop saved name (borrowed ref, no DECREF)
-
-    ; Push module onto value stack
+    ; Look up __import__ in frame.builtins (CPython import_name).
+    mov rdi, [r12 + PyFrame.builtins]
+    test rdi, rdi
+    jz .oin_no_import
+    mov rsi, [rel builtin_import_key]
+    call dict_get
+    ERR_PENDING .oin_unwind
     test rax, rax
-    jz .import_failed
-    VPUSH_PTR rax
+    jz .oin_no_import
+    mov [rbp - OIN_FUNC], rax
+
+    ; Fast path when builtins.__import__ has not been overridden
+    cmp rax, [rel builtin_import_obj]
+    jne .oin_custom_import
+
+    ; Release owned lookup ref (immortal, no-op)
+    mov qword [rbp - OIN_FUNC], 0
+    DECREF_V rax, rcx
+
+    ; Decode level via __index__
+    mov rdi, [rbp - OIN_LEVEL]
+    V_UNPACK rdi, rdx
+    call obj_as_index
+    ERR_M1 .oin_unwind
+
+    mov rdi, [rbp - OIN_NAME]
+    mov rsi, [r12 + PyFrame.globals]
+    mov rdx, [rbp - OIN_FROMLIST]
+    mov rcx, rax                ; level
+    call import_module_level
+    ERR_NULL .oin_unwind
+    jmp .oin_push_done
+
+.oin_custom_import:
+    ; Call custom __import__(name, globals, locals_or_None, fromlist, level)
+    mov rax, [rbp - OIN_NAME]
+    mov [rbp - OIN_ARG0], rax
+    mov rax, [r12 + PyFrame.globals]
+    test rax, rax
+    jnz .oin_have_globs
+    LOAD_NONE rax
+.oin_have_globs:
+    mov [rbp - OIN_ARG1], rax
+    mov rax, [r12 + PyFrame.locals]
+    test rax, rax
+    jnz .oin_have_locs
+    LOAD_NONE rax
+.oin_have_locs:
+    mov [rbp - OIN_ARG2], rax
+    mov rax, [rbp - OIN_FROMLIST]
+    mov [rbp - OIN_ARG3], rax
+    mov rax, [rbp - OIN_LEVEL]
+    mov [rbp - OIN_ARG4], rax
+
+    mov rdi, [rbp - OIN_FUNC]
+    lea rsi, [rbp - OIN_ARG0]
+    mov edx, 5
+    call obj_call_n
+    ERR_NULL .oin_unwind
+
+.oin_push_done:
+    ; Release fromlist, level, and custom import func (if any)
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - OIN_FUNC]
+    DECREF_V rdi, rcx
+    mov rdi, [rbp - OIN_FROMLIST]
+    DECREF_V rdi, rcx
+    mov rdi, [rbp - OIN_LEVEL]
+    DECREF_V rdi, rcx
+    add rsp, 8
+    pop rax
+    VPUSH rax
+    leave
     DISPATCH
 
-.import_failed:
-    ; import_module raises for a module it cannot find, but returns NULL for
-    ; one whose body raised -- that exception is already pending and must be
-    ; propagated, not replaced.
-    extern eval_exception_unwind
-    cmp qword [gs:ThreadState.current_exception], 0
-    jne .propagate_import_exc
-    RAISE exc_ImportError_type, "import failed"
-
-.propagate_import_exc:
-    PUBLISH_SP
+.oin_no_import:
+    SET_EXC exc_ImportError_type, "__import__ not found"
+.oin_unwind:
+    mov rdi, [rbp - OIN_FUNC]
+    DECREF_V rdi, rcx
+    mov rdi, [rbp - OIN_FROMLIST]
+    DECREF_V rdi, rcx
+    mov rdi, [rbp - OIN_LEVEL]
+    DECREF_V rdi, rcx
+    leave
     jmp eval_exception_unwind
 END_FUNC op_import_name
 

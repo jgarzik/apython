@@ -155,6 +155,9 @@ extern range_iter_length_hint
 extern dictiter_length_hint
 extern setiter_length_hint
 extern dictrev_length_hint
+extern setiter_reduce
+extern dictiter_reduce
+extern dictrev_reduce
 extern reversed_length_hint
 extern seq_iter_reduce
 extern reversed_iter_reduce
@@ -176,16 +179,13 @@ iter_type_table:
     ITER_ROW_PICKLE bytes_iter, bytes_iter_reduce, seqiter_setstate, seqiter_length_hint
     ITER_ROW_PICKLE bytearray_iter, bytearray_iter_reduce, seqiter_setstate, seqiter_length_hint
     ITER_ROW memoryview_iter
-    ; The four that walk a sparse entry table, plus the set's: what is left
-    ; is the occupied slots from the index on, which is what
-    ; dictiter_length_hint counts.  They have no __reduce__ of their own --
-    ; CPython's pickles such an iterator by draining it into a list, and
-    ; nothing here does that yet -- so the row carries the hint alone.
-    ITER_ROW_PICKLE set_iter, 0, 0, setiter_length_hint
-    ITER_ROW_PICKLE dict_iter, 0, 0, dictiter_length_hint
-    ITER_ROW_PICKLE dict_value_iter, 0, 0, dictiter_length_hint
-    ITER_ROW_PICKLE dict_item_iter, 0, 0, dictiter_length_hint
-    ITER_ROW_PICKLE dict_rev_iter, 0, 0, dictrev_length_hint
+    ; Snapshot remaining occupied slots into a list for pickling, matching
+    ; CPython's setiter_reduce and dictiter_reduce.
+    ITER_ROW_PICKLE set_iter, setiter_reduce, 0, setiter_length_hint
+    ITER_ROW_PICKLE dict_iter, dictiter_reduce, 0, dictiter_length_hint
+    ITER_ROW_PICKLE dict_value_iter, dictiter_reduce, 0, dictiter_length_hint
+    ITER_ROW_PICKLE dict_item_iter, dictiter_reduce, 0, dictiter_length_hint
+    ITER_ROW_PICKLE dict_rev_iter, dictrev_reduce, 0, dictrev_length_hint
     ITER_ROW_PICKLE enumerate_iter, enumerate_iter_reduce, 0, 0
     ITER_ROW_PICKLE zip_iter, zip_iter_reduce, zip_iter_setstate, 0
     ITER_ROW_PICKLE map_iter, map_iter_reduce, 0, 0

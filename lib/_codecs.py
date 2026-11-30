@@ -217,7 +217,16 @@ def replace_errors(exc):
     _require(exc, UnicodeEncodeError, UnicodeDecodeError,
              UnicodeTranslateError)
     if issubclass(type(exc), UnicodeEncodeError):
-        return ("?", exc.end)
+        if not isinstance(exc.object, str):
+            raise TypeError("object attribute must be str")
+        start = max(0, min(exc.start, len(exc.object)))
+        end = max(start, min(exc.end, len(exc.object)))
+        return ("?" * (end - start), exc.end)
+    if issubclass(type(exc), UnicodeDecodeError):
+        if not isinstance(exc.object, bytes):
+            raise TypeError("object attribute must be bytes")
+    elif not isinstance(exc.object, str):
+        raise TypeError("object attribute must be str")
     return ("�", exc.end)
 
 
@@ -468,7 +477,62 @@ def _as_bytes(data):
         return data
     if isinstance(data, bytearray):
         return bytes(data)
-    return bytes(data)
+    if isinstance(data, str):
+        raise TypeError("a bytes-like object is required, not 'str'")
+    try:
+        mv = memoryview(data)
+    except TypeError:
+        raise TypeError("a bytes-like object is required, not '%s'"
+                        % (type(data).__name__,)) from None
+    try:
+        return mv.tobytes()
+    finally:
+        mv.release()
+
+
+def _call_error_handler(handler, exc, n, allow_bytes=False, offset=0):
+    """Invoke a codec error handler and validate its (replacement, pos) result.
+
+    Returns (replacement, resume, obj) where obj is the (possibly mutated)
+    exc.object, allowing callers to pick up in-place exc.object replacements
+    as CPython's codec error helpers do.
+    """
+    orig_obj = exc.object
+    res = handler(exc)
+    if not isinstance(res, tuple) or len(res) != 2:
+        raise TypeError("encoding error handler must return (str/bytes, int) tuple"
+                        if allow_bytes else
+                        "decoding error handler must return (str, int) tuple")
+    replacement, resume = res
+    if allow_bytes:
+        if not isinstance(replacement, (str, bytes)):
+            raise TypeError("encoding error handler must return (str/bytes, int) tuple")
+    else:
+        if not isinstance(replacement, str):
+            raise TypeError("decoding error handler must return (str, int) tuple")
+    if not isinstance(resume, int):
+        raise TypeError("error handler must return an integer position")
+    new_obj = exc.object
+    if new_obj is not orig_obj:
+        if allow_bytes:
+            if not isinstance(new_obj, str):
+                raise TypeError("object attribute must be str")
+        else:
+            if not isinstance(new_obj, bytes):
+                raise TypeError("object attribute must be bytes")
+        total = len(new_obj)
+        if offset and total >= offset:
+            n = total - offset
+        else:
+            offset = 0
+            n = total
+    else:
+        total = n + offset
+    if resume < 0:
+        resume += total
+    if resume < offset or resume > total:
+        raise IndexError("position %d from error handler out of bounds" % resume)
+    return replacement, resume - offset, new_obj
 
 
 def utf_8_encode(s, errors=None):
@@ -525,13 +589,11 @@ def _utf_8_encode_handled(s, errors):
             # where CPython looks one up too.
             handler = lookup_error(errors)
         exc = UnicodeEncodeError("utf-8", s, i, j, "surrogates not allowed")
-        replacement, resume = handler(exc)
-        if resume < 0:
-            resume += n
-        if resume <= i or resume > n:
-            raise IndexError("position %d from error handler out of bounds"
-                             % resume)
-        if isinstance(replacement, (bytes, bytearray)):
+        replacement, resume, new_s = _call_error_handler(handler, exc, n, allow_bytes=True)
+        if new_s is not s:
+            s = new_s
+            n = len(s)
+        if isinstance(replacement, bytes):
             out.extend(replacement)
         else:
             # A str replacement is encoded in turn, strictly: a handler may
@@ -544,30 +606,37 @@ def _utf_8_encode_handled(s, errors):
 def _utf_8_decode(data, errors=None, final=False):
     b = _as_bytes(data)
     if not final:
-        # An incremental decoder is handed arbitrary chunks, so the tail may
-        # be half of a character.  Hold back an incomplete sequence and report
-        # how much was actually consumed; the caller keeps the rest and
-        # prepends it to the next chunk.
+        # Hold back only a VALID incomplete UTF-8 prefix; invalid lead bytes
+        # (0xC0, 0xC1, 0xF5..0xFF) or invalid 2nd bytes (overlong/out-of-range)
+        # must fail immediately rather than waiting for more input.
         n = len(b)
         i = n - 1
         limit = n - 4
         while i >= 0 and i > limit:
             c = b[i]
             if c < 0x80:
-                break               # a complete one-byte character
-            if c >= 0xC0:
-                # The start of a sequence.  Its length is written in the
-                # leading bits; if the chunk is shorter than that, hold it.
-                if c >= 0xF0:
-                    need = 4
-                elif c >= 0xE0:
-                    need = 3
-                else:
-                    need = 2
-                if n - i < need:
-                    b = b[:i]
                 break
-            i -= 1                  # a continuation byte: keep walking back
+            if c >= 0xC0:
+                if 0xC2 <= c <= 0xF4:
+                    if c >= 0xF0:
+                        need = 4
+                    elif c >= 0xE0:
+                        need = 3
+                    else:
+                        need = 2
+                    rem = n - i
+                    if rem < need:
+                        valid = True
+                        if rem >= 2:
+                            b1 = b[i + 1]
+                            if (c == 0xE0 and b1 < 0xA0) or \
+                               (c == 0xF0 and b1 < 0x90) or \
+                               (c == 0xF4 and b1 > 0x8F):
+                                valid = False
+                        if valid:
+                            b = b[:i]
+                break
+            i -= 1
     errors = errors or "strict"
     if errors in ("strict", "ignore", "replace"):
         return (b.decode("utf-8", errors), len(b))
@@ -586,7 +655,7 @@ def _utf_8_decode_handled(b, errors):
     out = []
     i = 0
     n = len(b)
-    handler = lookup_error(errors)
+    handler = None
     while i < n:
         try:
             out.append(bytes(b[i:]).decode("utf-8", "strict"))
@@ -595,13 +664,16 @@ def _utf_8_decode_handled(b, errors):
             out.append(bytes(b[i:i + exc.start]).decode("utf-8", "strict"))
             start = i + exc.start
             end = i + exc.end
-            replacement, resume = handler(
-                UnicodeDecodeError("utf-8", bytes(b), start, end, exc.reason))
-            if resume < 0:
-                resume += n
-            if resume <= start or resume > n:
-                raise IndexError("position %d from error handler out of bounds"
-                                 % resume)
+            if handler is None:
+                handler = lookup_error(errors)
+            replacement, resume, new_b = _call_error_handler(
+                handler,
+                UnicodeDecodeError("utf-8", bytes(b), start, end, exc.reason),
+                n,
+            )
+            if new_b is not b:
+                b = new_b
+                n = len(b)
             out.append(replacement)
             i = resume
     return "".join(out)
@@ -626,6 +698,7 @@ def _encode_charset(codec, s, errors, limit, reason):
     out = bytearray()
     i = 0
     n = len(s)
+    handler = None
     while i < n:
         o = ord(s[i])
         if o < limit:
@@ -635,14 +708,14 @@ def _encode_charset(codec, s, errors, limit, reason):
         j = i
         while j < n and ord(s[j]) >= limit:
             j += 1
+        if handler is None:
+            handler = lookup_error(errors)
         exc = UnicodeEncodeError(codec, s, i, j, reason)
-        replacement, resume = lookup_error(errors)(exc)
-        if resume < 0:
-            resume += n
-        if resume <= i or resume > n:
-            raise IndexError("position %d from error handler out of bounds"
-                             % resume)
-        if isinstance(replacement, (bytes, bytearray)):
+        replacement, resume, new_s = _call_error_handler(handler, exc, n, allow_bytes=True)
+        if new_s is not s:
+            s = new_s
+            n = len(s)
+        if isinstance(replacement, bytes):
             out.extend(replacement)
         else:
             for ch in replacement:
@@ -661,6 +734,7 @@ def _decode_charset(codec, data, errors, limit, reason):
     out = []
     i = 0
     n = len(b)
+    handler = None
     while i < n:
         if b[i] < limit:
             out.append(chr(b[i]))
@@ -669,13 +743,13 @@ def _decode_charset(codec, data, errors, limit, reason):
         j = i
         while j < n and b[j] >= limit:
             j += 1
+        if handler is None:
+            handler = lookup_error(errors)
         exc = UnicodeDecodeError(codec, b, i, j, reason)
-        replacement, resume = lookup_error(errors)(exc)
-        if resume < 0:
-            resume += n
-        if resume <= i or resume > n:
-            raise IndexError("position %d from error handler out of bounds"
-                             % resume)
+        replacement, resume, new_b = _call_error_handler(handler, exc, n)
+        if new_b is not b:
+            b = new_b
+            n = len(b)
         out.append(replacement)
         i = resume
     return ("".join(out), n)
@@ -716,21 +790,34 @@ def charmap_build(decoding_table):
 
 
 def _charmap_get(mapping, byte):
-    """-> the character byte `byte` decodes to, or None if it decodes to none.
+    """-> the character/str byte `byte` decodes to, or None if it decodes to none.
 
     A decoding table is a 256-character str, and CPython marks a hole in one
-    with U+FFFE; a mapping may also be a dict, where a hole is a missing key
-    or an explicit None.
+    with U+FFFE; a mapping may also be a dict/subscriptable mapping whose value
+    is None, a str, or an int in range(0x110000) (with 0xFFFE meaning undefined).
     """
     if isinstance(mapping, str):
         if byte >= len(mapping):
             return None
         ch = mapping[byte]
     else:
-        ch = mapping.get(byte)
-    if ch is None or ch == "\ufffe":
+        try:
+            ch = mapping[byte]
+        except KeyError:
+            return None
+    if ch is None:
         return None
-    return ch
+    if isinstance(ch, int):
+        if ch < 0 or ch >= 0x110000:
+            raise TypeError("character mapping must be in range(0x110000)")
+        if ch == 0xFFFE:
+            return None
+        return chr(ch)
+    if isinstance(ch, str):
+        if ch == "\ufffe":
+            return None
+        return ch
+    raise TypeError("character mapping must return integer, None or str")
 
 
 def charmap_decode(data, errors=None, mapping=None):
@@ -748,6 +835,7 @@ def charmap_decode(data, errors=None, mapping=None):
     out = []
     i = 0
     n = len(b)
+    handler = None
     while i < n:
         ch = _charmap_get(mapping, b[i])
         if ch is not None:
@@ -755,17 +843,34 @@ def charmap_decode(data, errors=None, mapping=None):
             i += 1
             continue
         j = i + 1
+        if handler is None:
+            handler = lookup_error(errors)
         exc = UnicodeDecodeError("charmap", b, i, j,
                                  "character maps to <undefined>")
-        replacement, resume = lookup_error(errors)(exc)
-        if resume < 0:
-            resume += n
-        if resume <= i or resume > n:
-            raise IndexError("position %d from error handler out of bounds"
-                             % resume)
+        replacement, resume, new_b = _call_error_handler(handler, exc, n)
+        if new_b is not b:
+            b = new_b
+            n = len(b)
         out.append(replacement)
         i = resume
     return ("".join(out), n)
+
+
+def _charmap_enc_get(mapping, cp):
+    try:
+        v = mapping[cp]
+    except KeyError:
+        return None
+    if v is None:
+        return None
+    if isinstance(v, int):
+        if v < 0 or v > 255:
+            raise TypeError("character mapping must be in range(256)")
+        return v
+    if isinstance(v, bytes):
+        return v
+    raise TypeError("character mapping must return integer, bytes or None, not %s"
+                    % type(v).__name__)
 
 
 def charmap_encode(s, errors=None, mapping=None):
@@ -782,32 +887,39 @@ def charmap_encode(s, errors=None, mapping=None):
     out = bytearray()
     i = 0
     n = len(s)
+    handler = None
     while i < n:
-        v = mapping.get(ord(s[i]))
+        v = _charmap_enc_get(mapping, ord(s[i]))
         if v is not None:
-            out.append(v)
+            if isinstance(v, int):
+                out.append(v)
+            else:
+                out.extend(v)
             i += 1
             continue
         j = i
-        while j < n and mapping.get(ord(s[j])) is None:
+        while j < n and _charmap_enc_get(mapping, ord(s[j])) is None:
             j += 1
+        if handler is None:
+            handler = lookup_error(errors)
         exc = UnicodeEncodeError("charmap", s, i, j,
                                  "character maps to <undefined>")
-        replacement, resume = lookup_error(errors)(exc)
-        if resume < 0:
-            resume += n
-        if resume <= i or resume > n:
-            raise IndexError("position %d from error handler out of bounds"
-                             % resume)
-        if isinstance(replacement, (bytes, bytearray)):
+        replacement, resume, new_s = _call_error_handler(handler, exc, n, allow_bytes=True)
+        if new_s is not s:
+            s = new_s
+            n = len(s)
+        if isinstance(replacement, bytes):
             out.extend(replacement)
         else:
             for ch in replacement:
-                v = mapping.get(ord(ch))
+                v = _charmap_enc_get(mapping, ord(ch))
                 if v is None:
                     raise UnicodeEncodeError("charmap", s, i, j,
                                              "character maps to <undefined>")
-                out.append(v)
+                if isinstance(v, int):
+                    out.append(v)
+                else:
+                    out.extend(v)
         i = resume
     return (bytes(out), n)
 
@@ -1149,13 +1261,12 @@ def utf_7_decode(data, errors=None, final=False):
 
     def fail(start, end, reason):
         """-> where to resume, having appended whatever the handler gave."""
+        nonlocal b, n
         exc = UnicodeDecodeError("utf7", b, start, end, reason)
-        replacement, resume = lookup_error(errors)(exc)
-        if resume < 0:
-            resume += n
-        if resume < 0 or resume > n:
-            raise IndexError("position %d from error handler out of bounds"
-                             % resume)
+        replacement, resume, new_b = _call_error_handler(lookup_error(errors), exc, n)
+        if new_b is not b:
+            b = new_b
+            n = len(b)
         out.append(replacement)
         return resume
 
@@ -1243,14 +1354,185 @@ def utf_7_decode(data, errors=None, final=False):
 
 
 
+def _add_codec_note(exc, direction, encoding):
+    if isinstance(exc, Exception):
+        try:
+            exc.add_note("%s with '%s' codec failed" % (direction, encoding))
+        except Exception:
+            pass
+
+
 def encode(obj, encoding="utf-8", errors="strict"):
     # By index, not by name: a search function may answer a plain 4-tuple,
     # which CPython accepts as readily as a CodecInfo.
-    return lookup(encoding)[0](obj, errors)[0]
+    encoder = lookup(encoding)[0]
+    try:
+        res = encoder(obj, errors)
+    except Exception as exc:
+        _add_codec_note(exc, "encoding", encoding)
+        raise
+    if not isinstance(res, tuple) or len(res) != 2:
+        raise TypeError("encoder must return a tuple (object, integer)")
+    return res[0]
 
 
 def decode(obj, encoding="utf-8", errors="strict"):
-    return lookup(encoding)[1](obj, errors)[0]
+    decoder = lookup(encoding)[1]
+    try:
+        res = decoder(obj, errors)
+    except Exception as exc:
+        _add_codec_note(exc, "decoding", encoding)
+        raise
+    if not isinstance(res, tuple) or len(res) != 2:
+        raise TypeError("decoder must return a tuple (object, integer)")
+    return res[0]
+
+
+def _encode_text(obj, encoding="utf-8", errors="strict"):
+    ci = lookup(encoding)
+    if not getattr(ci, "_is_text_encoding", True):
+        raise LookupError(
+            "'%s' is not a text encoding; use codecs.encode() to handle "
+            "arbitrary codecs" % (encoding,)
+        )
+    try:
+        res = ci[0](obj, errors)
+    except Exception as exc:
+        _add_codec_note(exc, "encoding", encoding)
+        raise
+    if not isinstance(res, tuple) or len(res) != 2:
+        raise TypeError("encoder must return a tuple (object, integer)")
+    out = res[0]
+    if not isinstance(out, bytes):
+        raise TypeError(
+            "'%s' encoder returned '%s' instead of 'bytes'; "
+            "use codecs.encode() to encode to arbitrary types"
+            % (encoding, type(out).__name__)
+        )
+    return out
+
+
+def _decode_source(data, filename="<string>"):
+    """Decode Python source bytes according to PEP 263 (coding cookie + BOM).
+
+    Called from the compiler's C/ASM entry points only when the raw bytes
+    start with a UTF-8 BOM or contain 'coding:'/'coding=' in the first two
+    lines. Raises SyntaxError on unknown encoding, BOM/cookie mismatch, or
+    decode failure, matching CPython's Parser/tokenizer.c.
+    """
+    b = _as_bytes(data)
+    has_bom = b.startswith(b"\xef\xbb\xbf")
+    if has_bom:
+        b = b[3:]
+
+    # Scan at most the first two lines for a PEP 263 coding comment.
+    cookie = None
+    lines = b.split(b"\n", 2)[:2]
+    for line in lines:
+        if line.endswith(b"\r"):
+            line = line[:-1]
+        i = 0
+        ln = len(line)
+        while i < ln and line[i] in (0x20, 0x09, 0x0c):
+            i += 1
+        if i >= ln:
+            continue
+        if line[i] != 0x23:     # not a comment line: stop scanning
+            break
+        # Search for b"coding" followed by ':' or '='
+        pos = i + 1
+        while pos + 7 <= ln:
+            idx = line.find(b"coding", pos)
+            if idx < 0 or idx + 6 >= ln:
+                break
+            sep = line[idx + 6]
+            if sep in (0x3a, 0x3d):     # ':' or '='
+                j = idx + 7
+                while j < ln and line[j] in (0x20, 0x09):
+                    j += 1
+                k = j
+                while k < ln:
+                    c = line[k]
+                    if (0x41 <= c <= 0x5a or 0x61 <= c <= 0x7a or
+                            0x30 <= c <= 0x39 or c in (0x2d, 0x5f, 0x2e)):
+                        k += 1
+                    else:
+                        break
+                if k > j:
+                    cookie = line[j:k].decode("ascii")
+                    break
+            pos = idx + 6
+        if cookie is not None:
+            break
+
+    def _normal_name(name):
+        low = name.lower().replace("_", "-")
+        if low == "utf-8" or low.startswith("utf-8-"):
+            return "utf-8"
+        if low in ("latin-1", "iso-8859-1", "iso-latin-1") or \
+                low.startswith(("latin-1-", "iso-8859-1-", "iso-latin-1-")):
+            return "iso-8859-1"
+        return name
+
+    if cookie is not None:
+        norm = _normal_name(cookie)
+        if has_bom and norm != "utf-8":
+            raise SyntaxError(
+                "encoding problem: %s with BOM" % norm, (filename, 0, 0, "")
+            )
+        try:
+            ci = lookup(norm)
+        except LookupError:
+            raise SyntaxError(
+                "unknown encoding: %s" % cookie, (filename, 0, 0, "")
+            ) from None
+        if not getattr(ci, "_is_text_encoding", True):
+            raise SyntaxError(
+                "unknown encoding: %s" % cookie, (filename, 0, 0, "")
+            )
+        try:
+            out = ci[1](b, "strict")[0]
+        except UnicodeDecodeError as exc:
+            raise SyntaxError(
+                "(unicode error) %s" % exc, (filename, 1, 0, "")
+            ) from None
+        if not isinstance(out, str):
+            raise SyntaxError(
+                "encoding problem: %s" % cookie, (filename, 0, 0, "")
+            )
+        return out
+
+    # BOM with no coding cookie -> decode as UTF-8
+    try:
+        return b.decode("utf-8", "strict")
+    except UnicodeDecodeError as exc:
+        raise SyntaxError(
+            "(unicode error) %s" % exc, (filename, 1, 0, "")
+        ) from None
+
+
+def _decode_text(obj, encoding="utf-8", errors="strict"):
+    ci = lookup(encoding)
+    if not getattr(ci, "_is_text_encoding", True):
+        raise LookupError(
+            "'%s' is not a text encoding; use codecs.decode() to handle "
+            "arbitrary codecs" % (encoding,)
+        )
+    try:
+        res = ci[1](obj, errors)
+    except Exception as exc:
+        _add_codec_note(exc, "decoding", encoding)
+        raise
+    if not isinstance(res, tuple) or len(res) != 2:
+        raise TypeError("decoder must return a tuple (object, integer)")
+    out = res[0]
+    if not isinstance(out, str):
+        raise TypeError(
+            "'%s' decoder returned '%s' instead of 'str'; "
+            "use codecs.decode() to decode to arbitrary types"
+            % (encoding, type(out).__name__)
+        )
+    return out
 
 
 # --- the codecs the built-in search function offers -------------------------
@@ -1289,31 +1571,63 @@ def utf_8_sig_decode(data, errors=None, final=False):
     return (text, consumed + prefix)
 
 
-def _utf_n_encode(s, errors, width, big):
-    out = bytearray()
-    for ch in s:
-        n = ord(ch)
-        if width == 2:
-            if n > 0xFFFF:
-                n -= 0x10000
-                hi = 0xD800 + (n >> 10)
-                lo = 0xDC00 + (n & 0x3FF)
-                units = (hi, lo)
-            else:
-                units = (n,)
-            for u in units:
-                if big:
-                    out.append(u >> 8)
-                    out.append(u & 0xFF)
-                else:
-                    out.append(u & 0xFF)
-                    out.append(u >> 8)
+def _utf_n_emit_char(out, n, width, big):
+    if width == 2:
+        if n > 0xFFFF:
+            n -= 0x10000
+            hi = 0xD800 + (n >> 10)
+            lo = 0xDC00 + (n & 0x3FF)
+            units = (hi, lo)
         else:
-            b = [n & 0xFF, (n >> 8) & 0xFF, (n >> 16) & 0xFF, (n >> 24) & 0xFF]
+            units = (n,)
+        for u in units:
             if big:
-                b.reverse()
-            out.extend(b)
-    return (bytes(out), len(s))
+                out.append(u >> 8)
+                out.append(u & 0xFF)
+            else:
+                out.append(u & 0xFF)
+                out.append(u >> 8)
+    else:
+        b = [n & 0xFF, (n >> 8) & 0xFF, (n >> 16) & 0xFF, (n >> 24) & 0xFF]
+        if big:
+            b.reverse()
+        out.extend(b)
+
+
+def _utf_n_encode(s, errors, width, big, codec=None):
+    errors = errors or "strict"
+    if codec is None:
+        codec = ("utf-16" if width == 2 else "utf-32") + ("-be" if big else "-le")
+    out = bytearray()
+    i = 0
+    n = len(s)
+    handler = None
+    while i < n:
+        cp = ord(s[i])
+        if 0xD800 <= cp <= 0xDFFF:
+            j = i
+            while j < n and 0xD800 <= ord(s[j]) <= 0xDFFF:
+                j += 1
+            if handler is None:
+                handler = lookup_error(errors)
+            exc = UnicodeEncodeError(codec, s, i, j, "surrogates not allowed")
+            replacement, resume, new_s = _call_error_handler(handler, exc, n, allow_bytes=True)
+            if new_s is not s:
+                s = new_s
+                n = len(s)
+            if isinstance(replacement, bytes):
+                out.extend(replacement)
+            else:
+                for ch in replacement:
+                    rcp = ord(ch)
+                    if 0xD800 <= rcp <= 0xDFFF:
+                        raise UnicodeEncodeError(codec, s, i, j, "surrogates not allowed")
+                    _utf_n_emit_char(out, rcp, width, big)
+            i = resume
+            continue
+        _utf_n_emit_char(out, cp, width, big)
+        i += 1
+    return (bytes(out), n)
 
 
 def _utf_n_decode(data, errors, width, big, codec, offset=0,
@@ -1341,15 +1655,19 @@ def _utf_n_decode(data, errors, width, big, codec, offset=0,
 
     def fail(start, end, reason):
         """The handler decides; a strict one raises out of here."""
+        nonlocal b, n, whole, offset
         exc = UnicodeDecodeError(codec, whole, start + offset, end + offset,
                                  reason)
-        replacement, resume = lookup_error(errors)(exc)
-        if resume < 0:
-            resume += n + offset
-        resume -= offset
-        if resume <= start or resume > n:
-            raise IndexError("position %d from error handler out of bounds"
-                             % (resume + offset,))
+        replacement, resume, new_obj = _call_error_handler(
+            lookup_error(errors), exc, n, offset=offset)
+        if new_obj is not whole:
+            whole = new_obj
+            if offset and len(whole) >= offset:
+                b = whole[offset:]
+            else:
+                offset = 0
+                b = whole
+            n = len(b)
         return replacement, resume
 
     while i < n:
@@ -1375,6 +1693,8 @@ def _utf_n_decode(data, errors, width, big, codec, offset=0,
         if width == 2:
             if 0xD800 <= v < 0xDC00:
                 if i + 4 > n:
+                    if not final:
+                        break
                     replacement, i = fail(i, i + 2, "unexpected end of data")
                     out.append(replacement)
                     continue

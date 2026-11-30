@@ -140,4 +140,34 @@ def outer():
 
 print(outer().__qualname__, outer().B.__qualname__)
 print(type("Z", (), {"__qualname__": "Q.Z"}).__qualname__)
+
+# Three-argument type(name, bases, {}) owns an initial __qualname__ equal to
+# the original name, independent of subsequent __name__ renames (as done by
+# test_datetime.load_tests).
+Dyn = type("Original", (object,), {})
+Dyn.__name__ += "_Suffix"
+print("dyn rename name:", Dyn.__name__, Dyn.__qualname__)
+Dyn.__qualname__ += "_Qual"
+print("dyn rename qual:", Dyn.__name__, Dyn.__qualname__)
+
+# Same for dynamic exception subclasses and custom metaclasses.
+DynExc = type("MyErr", (ValueError,), {})
+DynExc.__name__ = "RenamedErr"
+print("dyn exc:", DynExc.__name__, DynExc.__qualname__)
+
+class Meta(type):
+    pass
+
+DynMeta = Meta("MetaCls", (), {})
+DynMeta.__name__ = "MetaRenamed"
+print("dyn meta:", DynMeta.__name__, DynMeta.__qualname__)
+
+DynEmpty = type("", (), {})
+DynEmpty.__name__ = "WasEmpty"
+print("dyn empty:", repr(DynEmpty.__name__), repr(DynEmpty.__qualname__))
+
+# Dynamic type with explicit __qualname__ also renames independently.
+DynExpl = type("Orig", (), {"__qualname__": "Outer.Orig"})
+DynExpl.__name__ += "_Fast"
+print("dyn expl:", DynExpl.__name__, DynExpl.__qualname__)
 print("done 2")

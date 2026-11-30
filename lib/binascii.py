@@ -19,6 +19,26 @@ class Incomplete(Exception):
     pass
 
 
+def _as_buffer(data):
+    if isinstance(data, bytes):
+        return data
+    if isinstance(data, bytearray):
+        return bytes(data)
+    if isinstance(data, str):
+        raise TypeError("a bytes-like object is required, not 'str'")
+    try:
+        mv = memoryview(data)
+    except TypeError:
+        raise TypeError("a bytes-like object is required, not '%s'"
+                        % (type(data).__name__,)) from None
+    try:
+        if not mv.c_contiguous:
+            raise BufferError("underlying buffer is not C-contiguous")
+        return mv.tobytes()
+    finally:
+        mv.release()
+
+
 def _as_bytes(data, name="argument"):
     if isinstance(data, str):
         try:
@@ -26,15 +46,27 @@ def _as_bytes(data, name="argument"):
         except UnicodeEncodeError:
             raise ValueError("string argument should contain only ASCII "
                              "characters") from None
-    if isinstance(data, (bytes, bytearray, memoryview)):
+    if isinstance(data, bytes):
+        return data
+    if isinstance(data, bytearray):
         return bytes(data)
-    raise TypeError("argument should be a bytes-like object or ASCII string, "
-                    "not '%s'" % (type(data).__name__,))
+    try:
+        mv = memoryview(data)
+    except TypeError:
+        raise TypeError("argument should be bytes, buffer or ASCII string, "
+                        "not '%s'" % (type(data).__name__,)) from None
+    try:
+        if not mv.c_contiguous:
+            raise TypeError("argument should be bytes, buffer or ASCII string, "
+                            "not '%s'" % (type(data).__name__,))
+        return mv.tobytes()
+    finally:
+        mv.release()
 
 
 # -- hex --------------------------------------------------------------------
 def b2a_hex(data, sep=None, bytes_per_sep=1):
-    data = _as_bytes(data)
+    data = _as_buffer(data)
     if sep is None:
         return data.hex().encode("ascii")
     return data.hex(sep if isinstance(sep, str) else sep.decode("ascii"),
@@ -65,7 +97,7 @@ _B64_INDEX = {c: i for i, c in enumerate(_B64_CHARS)}
 
 
 def b2a_base64(data, *, newline=True):
-    data = _as_bytes(data)
+    data = _as_buffer(data)
     out = bytearray()
     for i in range(0, len(data), 3):
         chunk = data[i:i + 3]
@@ -171,7 +203,7 @@ def _crc_table():
 
 
 def crc32(data, crc=0):
-    data = _as_bytes(data)
+    data = _as_buffer(data)
     table = _crc_table()
     crc = (~crc) & 0xffffffff
     for b in data:
@@ -179,8 +211,8 @@ def crc32(data, crc=0):
     return (~crc) & 0xffffffff
 
 
-def crc_hqx(data, crc=0):
-    data = _as_bytes(data)
+def crc_hqx(data, crc):
+    data = _as_buffer(data)
     for b in data:
         crc = ((crc << 8) & 0xff00) ^ _hqx_table()[((crc >> 8) & 0xff) ^ b]
     return crc & 0xffff
@@ -221,17 +253,27 @@ def b2a_qp(data, quotetabs=False, istext=True, header=False):
     the decoder removes.  Without either, this encoded but did not round-trip
     through anything that reflows or trims.
     """
-    data = _as_bytes(data)
+    data = _as_buffer(data)
     out = bytearray()
     n = len(data)
+    crlf = b"\r\n" in data
+    nl = b"\r\n" if crlf else b"\n"
     linelen = 0
     i = 0
     while i < n:
         b = data[i]
         if istext and b in (0x0a, 0x0d):
-            out.append(b)
-            if b == 0x0a:
+            if b == 0x0d and i + 1 < n and data[i + 1] == 0x0a:
+                out.extend(nl)
                 linelen = 0
+                i += 2
+                continue
+            if b == 0x0a:
+                out.extend(nl)
+                linelen = 0
+                i += 1
+                continue
+            out.append(b)
             i += 1
             continue
 
@@ -241,16 +283,26 @@ def b2a_qp(data, quotetabs=False, istext=True, header=False):
             j = i + 1
             while j < n and data[j] in (0x20, 0x09):
                 j += 1
-            at_end = j >= n or (istext and data[j] in (0x0a, 0x0d))
+            at_end = (j >= n or (istext and (
+                data[j] == 0x0a or
+                (data[j] == 0x0d and j + 1 < n and data[j + 1] == 0x0a)
+            )))
             if not at_end:
                 width = 1
                 enc = None
             else:
                 width = 3
                 enc = b
-        elif b == 0x20 and header:
+        elif b == 0x20 and header and not quotetabs:
             width = 1
             enc = None
+        elif b == 0x5f and header:   # '_' must be escaped in header mode
+            width = 3
+            enc = b
+        elif (b == 0x2e and linelen == 0 and
+              (i + 1 >= n or data[i + 1] in (0x0a, 0x0d, 0x00))):
+            width = 3
+            enc = b
         elif 0x21 <= b <= 0x3c or 0x3e <= b <= 0x7e:
             width = 1
             enc = None
@@ -261,7 +313,7 @@ def b2a_qp(data, quotetabs=False, istext=True, header=False):
         # 76 columns including the soft break's own `=`.
         if linelen + width > 75:
             out.append(0x3d)
-            out.append(0x0a)
+            out.extend(nl)
             linelen = 0
 
         if b == 0x20 and header and enc is None:
@@ -283,20 +335,26 @@ def a2b_qp(data, header=False):
     while i < n:
         b = data[i]
         if b == 0x3d:                 # '='
-            if i + 1 < n and data[i + 1] in (0x0a, 0x0d):
-                i += 2
-                if i <= n and data[i - 1] == 0x0d and i < n and data[i] == 0x0a:
+            i += 1
+            if i >= n:
+                break                 # trailing '=' dropped
+            if data[i] == 0x0a:       # '=\n' soft break
+                i += 1
+                continue
+            if data[i] == 0x0d:       # '=\r...' skip through '\n' or EOF
+                while i < n and data[i] != 0x0a:
+                    i += 1
+                if i < n and data[i] == 0x0a:
                     i += 1
                 continue
-            if i + 2 < n:
+            if i + 1 < n:
                 try:
-                    out.append(int(data[i + 1:i + 3].decode("ascii"), 16))
-                    i += 3
+                    out.append(int(data[i:i + 2].decode("ascii"), 16))
+                    i += 2
                     continue
                 except ValueError:
                     pass
-            out.append(b)
-            i += 1
+            out.append(0x3d)
         elif header and b == 0x5f:    # '_'
             out.append(0x20)
             i += 1
@@ -307,7 +365,7 @@ def a2b_qp(data, header=False):
 
 
 def b2a_uu(data, *, backtick=False):
-    data = _as_bytes(data)
+    data = _as_buffer(data)
     if len(data) > 45:
         raise Error("At most 45 bytes at once")
     def enc(v):
@@ -329,15 +387,33 @@ def a2b_uu(data):
     data = _as_bytes(data)
     if not data:
         return b""
-    length = (data[0] - 0x20) & 0x3f
-    body = data[1:].rstrip(b"\n\r")
+    bin_len = (data[0] - 0x20) & 0x3f
+    ascii_idx = 1
+    ascii_len = len(data) - 1
     out = bytearray()
-    for i in range(0, len(body), 4):
-        chunk = body[i:i + 4] + b" " * (4 - len(body[i:i + 4]))
-        v = 0
-        for c in chunk:
-            v = (v << 6) | ((c - 0x20) & 0x3f)
-        out.append((v >> 16) & 0xff)
-        out.append((v >> 8) & 0xff)
-        out.append(v & 0xff)
-    return bytes(out[:length])
+    leftbits = 0
+    leftchar = 0
+    while bin_len > 0:
+        this_ch = data[ascii_idx] if ascii_len > 0 else 0
+        ascii_idx += 1
+        ascii_len -= 1
+        if this_ch in (0x0a, 0x0d) or ascii_len < 0:
+            this_ch = 0
+        else:
+            if this_ch < 0x20 or this_ch > 0x60:
+                raise Error("Illegal char")
+            this_ch = (this_ch - 0x20) & 0x3f
+        leftchar = (leftchar << 6) | this_ch
+        leftbits += 6
+        if leftbits >= 8:
+            leftbits -= 8
+            out.append((leftchar >> leftbits) & 0xff)
+            leftchar &= (1 << leftbits) - 1
+            bin_len -= 1
+    while ascii_len > 0:
+        this_ch = data[ascii_idx]
+        ascii_idx += 1
+        ascii_len -= 1
+        if this_ch not in (0x20, 0x60, 0x0a, 0x0d):
+            raise Error("Trailing garbage")
+    return bytes(out)

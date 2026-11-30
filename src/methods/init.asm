@@ -231,6 +231,7 @@ extern object_method_init
 extern object_method_init_subclass
 extern object_method_ne
 extern object_method_reduce
+extern object_method_reduce_ex
 extern object_method_repr
 extern object_method_sizeof
 extern object_method_str
@@ -1248,6 +1249,40 @@ DEF_FUNC methods_init
     mov rdi, rax
     call type_stamp_methods
 
+    ;; --- anext_awaitable (returned by anext(ait, default)) ---
+    call dict_new
+    mov rbx, rax
+
+    extern aa_dunder_iter
+    extern aa_dunder_next
+    extern aa_method_send
+    extern aa_method_close
+    extern aa_method_throw
+    ADD_FN mn___iter__, aa_dunder_iter
+    ADD_FN mn___await__, aa_dunder_iter
+    ADD_FN mn___next__, aa_dunder_next
+    ADD_FN mn_send, aa_method_send
+    ADD_FN mn_close, aa_method_close
+    ADD_FN mn_throw, aa_method_throw
+
+    extern anext_awaitable_type
+    lea rax, [rel anext_awaitable_type]
+    mov [rax + PyTypeObject.tp_dict], rbx
+    mov rdi, rax
+    call type_stamp_methods
+
+    ;; --- re.Pattern type dict (__copy__, __deepcopy__) ---
+    call dict_new
+    mov rbx, rax
+    extern sre_pattern_copy_method
+    ADD_FN mn___copy__, sre_pattern_copy_method
+    ADD_FN mn___deepcopy__, sre_pattern_copy_method
+    extern sre_pattern_type
+    lea rax, [rel sre_pattern_type]
+    mov [rax + PyTypeObject.tp_dict], rbx
+    mov rdi, rax
+    call type_stamp_methods
+
     ;; A coroutine is awaited rather than iterated, so it gets the same
     ;; three methods and the cr_* spellings of the same fields.
     call dict_new
@@ -1828,7 +1863,7 @@ DEF_FUNC methods_init
     ADD_FN_N mn___dir__, object_method_dir, 1, 1
     ADD_FN mn___reduce__, object_method_reduce
 
-    ADD_FN mn___reduce_ex__, object_method_reduce
+    ADD_FN mn___reduce_ex__, object_method_reduce_ex
 
     ; The comparisons, which every class inherits and the stdlib binds by
     ; name: `__ne__ = MutableMapping.__ne__` reaches object's.
@@ -2774,6 +2809,8 @@ mn___await__:   db "__await__", 0
 mn___dir__:     db "__dir__", 0
 global mn___reduce__
 mn___reduce__:  db "__reduce__", 0
+mn___copy__:    db "__copy__", 0
+mn___deepcopy__: db "__deepcopy__", 0
 global mn___setstate__
 mn___setstate__: db "__setstate__", 0
 global mn___length_hint__

@@ -12,25 +12,23 @@ is the record of completed work.  `DIVERGENCES.md` records where the tree
 answers differently from CPython and why; nothing in it is a ruling, and the
 entries that cost tests are scheduled here like any other gap.
 
-Every number below was measured on 2026-11-28 at `59ccad98` (with
-`array` full parity and `test_functools` fixes), against a CPython 3.12.9
-built from `~/tmp/repo/cpython`.  They are a snapshot for ranking, not a
+Every number below was measured on 2026-11-30 at `1f1dbe35`, against a CPython
+3.12.9 built from `~/tmp/repo/cpython`.  They are a snapshot for ranking, not a
 ledger: re-measure at each phase gate.
 
 ## Where we are
 
 The latest matched CPython 3.12.9 run (`make conformance`) reports
-**31,679 of 42,073** passing test IDs in mission scope (**75.30%**; files
-22,287/30,693, packages 9,392/11,380) and **31,728 of 43,096** against the
-full measured denominator (**73.62%**; files 22,336/31,015, packages
-9,392/12,081).  In that sweep, apython hit SIGSEGV in `test_bz2` and
-`test_code` and timed out in `test_builtin`, `test_io` and `test_pdb`; the
-CPython control timed out in `test_runpy` and crashed in `test_tracemalloc`.
+**39,482 of 42,362** passing test IDs in mission scope (**93.20%**; files
+28,514/30,998 = 91.99%, packages 10,968/11,364 = 96.52%) and **39,531 of 43,385**
+against the full measured denominator (**91.12%**; files 28,563/31,320, packages
+10,968/12,065), with **zero crashes, hangs, or timeouts** across all suites.
 
 The unit, CPython, source, curated CPython-source and stdlib gates pass
 (`make check`, `make check-cpython`, `make check-source`,
 `make check-cpython-source`, `make check-stdlib`, `make EXC_STRICT=1`).
-The aggregate macro benchmark measured 1.41x CPython and the core suite 1.52x.
+Against pinned CPython 3.12.9, the core benchmark suite measured **1.54x**
+CPython and the macro suite **1.30x**.
 
 ### How to re-measure
 
@@ -48,10 +46,6 @@ completed control runs.
 
 The older scripts still provide the aggregate snapshot above and the package
 floor. Their aggregate counting is different from the matched-ID report.
-
-The control is itself imperfect: under it `test_runpy` hangs,
-`test_tracemalloc` aborts and `test_monitoring` reports no tests, so those
-modules contribute nothing to the denominator.
 
 ## Decisions that set the target
 
@@ -71,12 +65,10 @@ it. `tests/conformance_scope.txt` records the current audit and opts individual
 behavioural definitions guarded by `cpython_only` into the matched run.
 
 Measured, by running those tests with the implementation name patched to
-`cpython`: of about 490, **116 already pass**, 311 fail and the rest do not
-run.  114 of the failures are `test_traceback` wanting one function,
-`_testcapi.exception_print`; and un-skipping `test_call` exposes a segfault
-in `test_super_deep` (deep recursion overruns the C stack).
-With that denominator the strict figure today is about 80%, and 95% is about
-6,400 tests away.
+`cpython`: 114 of the `test_traceback` failures want `_testcapi.exception_print`,
+and un-skipping `test_call` exposes a segfault in `test_super_deep` (deep
+recursion overruns the C stack).  At 93.20% mission conformance, 95% is **762
+tests away**.
 
 ## The sequence
 
@@ -90,7 +82,8 @@ Each item is a single absent name or module with tests behind it.
 
 | Item | Tests | Work |
 |---|---|---|
-| `_tracemalloc` | (control aborts) | Hook `ap_malloc`; also what `-X tracemalloc` and `ResourceWarning`'s hint want |
+| `_tracemalloc` | 51 | Hook `ap_malloc`; also what `-X tracemalloc` and `ResourceWarning`'s hint want |
+| `sys.monitoring` | 66 | PEP 669 per-code-object instrumentation and event dispatch |
 
 ### Phase 2 -- The platform surface
 
@@ -103,35 +96,34 @@ on what is missing, so none of this shows in the headline.
 - **`posix` remaining edge calls.** `getpriority`/`setpriority`, `unshare`,
   `tcsetpgrp`, and `execve(fd)` support.
 - **`select`, `time`, `mmap`.** A handful of constants each; `clock_settime`.
-- **`faulthandler`, 33.** Reports nothing for a real fault.  Needs a handler
+- **`faulthandler`, 34.** Reports nothing for a real fault.  Needs a handler
   that walks the frame chain from signal context with raw `write(2)`.
 
 ### Phase 3 -- Remaining introspection & Argument Clinic
 
-- Remaining `test_inspect`, `test_pydoc`, `test_clinic`, and `test_funcattrs`
-  edge cases beyond builtin callable types, `__text_signature__`/`__doc__`,
-  structseq descriptors, and slot-only attributes.
+- Remaining `test_inspect` (41), `test_pydoc`, `test_clinic` (56), and
+  `test_funcattrs` edge cases beyond builtin callable types,
+  `__text_signature__`/`__doc__`, structseq descriptors, and slot-only
+  attributes.
 
 ### Phase 4 -- Code objects, the compiler's public face, tracing
 
-- **`co_lnotab`, `_varname_from_oparg`, `code.replace()`** for the three name
-  tuples.
 - **The optimiser.** No constant folding (`2 * 3` stays two constants), and
   comprehensions are not inlined (PEP 709; `super()` inside one is a
-  NameError).  `test_peepholer` asserts constant folding and comprehension
-  inlining.
+  NameError).  `test_peepholer` (39) and `test_dis` (69) assert constant
+  folding and comprehension inlining.
 - **`ast`.** `feature_version` and type comments are accepted and ignored
-  (`test_type_comments` 10); `compile()` of source with a NUL byte has the
-  wrong message.
-- **Tracing.** Remaining trace event edge cases in `test_sys_settrace`,
-  `test_pdb`, `test_bdb`, and `test_cprofile`.
-- **`sys.monitoring`** (PEP 669) is absent.
-- **`tokenize`**: 26 failures, mostly errors that should be `TokenError`.
+  (`test_ast` 44, `test_type_comments` 10); `compile()` of source with a NUL
+  byte has the wrong message (`test_compile` 63).
+- **Tracing.** Remaining trace event edge cases in `test_sys_settrace` (77),
+  `test_pdb` (10), `test_bdb` (4), and `test_cprofile`.
+- **`tokenize`**: 11 failures remaining, primarily PEP 701 f-string
+  `FSTRING_START`/`FSTRING_MIDDLE`/`FSTRING_END` token splitting.
 
 ### Phase 5 -- Remaining typing edge cases
 
-- Remaining `test_typing` edge cases (~50 failing/erroring out of 633) and
-  `test_types` (~15), plus shares of `test_dataclasses` and `test_functools`.
+- Remaining `test_typing` (35), `test_type_params` (27), and `test_types`
+  edge cases, plus shares of `test_dataclasses` and `test_functools`.
 
 ### Phase 6 -- The command line and start-up
 
@@ -142,50 +134,48 @@ on what is missing, so none of this shows in the headline.
   `PYTHONVERBOSE`, `PYTHONFAULTHANDLER`, `PYTHONTRACEMALLOC`.
 - **`sys`.** `monitoring`, `getdlopenflags`; `sys.hash_info.algorithm` and the
   hash values for str and tuple differ (`test_hash`, `test_tuple`).
-- Remaining yield: `test_cmd_line`, `test_cmd_line_script`, `test_runpy`,
-  `test_source_encoding` 15, `test_site`.
+- Remaining yield: `test_cmd_line` (11), `test_cmd_line_script` (6),
+  `test_site`.
 
 ### Phase 7 -- Language semantics and diagnostics
 
 - **Finalisation warnings.** No `ResourceWarning` for an unclosed file or
-  socket (`test_io`, `test_fileio`, `test_socket`, `test_logging`).
-- **Errors the compiler does not raise.** `test_except_star` 33,
-  `test_named_expressions` 20, `test_exceptions` 40, `test_syntax` 22,
-  `test_grammar` 13, `test_positional_only_arg` 13, `test_scope`,
-  `test_global`, `test_string_literals`, `test_eof`, `test_future_stmt` 9.
-  f-string field errors have two messages where CPython has a dozen, reported
-  at the token rather than in the field (`test_fstring`).
+  socket (`test_io` 81, `test_fileio`, `test_socket` 23, `test_logging`).
+- **Errors the compiler does not raise.** `test_named_expressions`,
+  `test_exceptions` (38), `test_syntax`, `test_grammar`,
+  `test_positional_only_arg`, `test_scope`, `test_global`,
+  `test_string_literals`, `test_eof`, `test_future_stmt`.
+  f-string field errors have fewer distinct messages than CPython, reported
+  at the token rather than in the field (`test_fstring` 31).
 - **Object model.** A dict subclass used as `exec()` locals does not have
   `__getitem__` consulted; exceptions and `__notes__`; `RecursionError` in
-  `isinstance` chains; remaining gaps in `test_descr`, `test_builtin`,
-  `test_class`, `test_super`, `test_property`, `test_weakref`, `test_gc`,
-  `test_finalization`.
-- **Tracebacks.** `test_traceback` 50 failing, 122 more behind `cpython_only`.
+  `isinstance` chains; remaining gaps in `test_descr` (48), `test_builtin`
+  (37), `test_class`, `test_super`, `test_property`, `test_weakref`, `test_gc`
+  (22), `test_finalization`.
+- **Tracebacks.** `test_traceback` 151 remaining (including 122 behind
+  `cpython_only` / `_testcapi.exception_print`).
 - **Buffer protocol.** No shaped / multi-dimensional `cast` (`ndim > 1`,
   `shape`/`strides`, nested `tolist()`, tuple indexing); remaining gaps in
-  `test_memoryview`, `test_buffer`, `test_picklebuffer`, and out-of-band
+  `test_buffer` (84), `test_array` (41), `test_picklebuffer`, and out-of-band
   pickle.
 - **Arithmetic.** `2**(2**70)` answers 1; `bytearray.extend(5)` is accepted.
 
 ### Phase 8 -- The long tail
 
-Everything left is a module a handful of tests short.  266 file modules have a
-gap; 156 of them are within ten tests and sum to about 580.  The larger ones:
+Everything left is a module a handful of tests short.  230 suites have a
+mission gap; 152 of them are within ten tests and sum to 531.  The larger ones:
 
-`test_re` 52, `test_pickle` and `test_pickletools` 16, `test_codecs` 34 and
-`test_codeccallbacks` 17 (error-handler edge cases), `test_bytes` 36,
-`test_datetime` 30 (`_datetime` reprs), `test_csv` 26 (`Reader`/`Writer`
-types), `test_unicode` 24, `test_marshal` 29, `test_sys` 42, `test_zlib` 21,
-`test_memoryio` 24, `test_time` 24, `test_file` 16,
-`test_binascii` 16, `test_deque` 15, `test_exception_group` 14,
-`test_threading` 22, `test_math` 16 (`gamma`, `lgamma`, n-ary `hypot` round
-differently), `test_iter` 13, `test_dict` 26, `test_range` 13, `test_set` 12,
-`test_enum` 12, `test_httpservers` 12, `test_float` 11, `test_complex` 9.
+`test_re` 37, `test_pickle` 36, `test_bytes` 34, `test_decimal` 34,
+`test_datetime` 30, `test_marshal` 28, `test_context` 28, `test_os` 26,
+`test_ordered_dict` 26, `test_time` 25, `test_peg_generator` 25,
+`test_unicode` 24, `test_enumerate` 23, `test_dict_version` 22, `test_codecs`
+21, `test_code` 21, `test_threading` 20, `test_set` 20, `test_memoryio` 16,
+`test_math` 16 (`gamma`, `lgamma`, n-ary `hypot` round differently),
+`test_asyncgen` 17, `test_enum` 14.
 
-And in the packages: `test_importlib` 138 (`__import__` with a relative name
-"is not supported"; specs that are `None`), `test_email` 61,
-`test_import` 36, `test_unittest` 29, `test_warnings` 25,
-`test_dataclasses` 15, `test_zoneinfo` 13, `test_module` 13, `test_ctypes` 20.
+And in the packages: `test_importlib` 84, `test_import` 33, `test_warnings` 21,
+`test_zoneinfo` 13, `test_unittest` 12, `test_dataclasses` 12, `test_module` 13,
+`test_ctypes` 14.
 
 Work these by clustering failure messages across modules rather than module
 by module: "TypeError not raised" alone is 124 tests in 31 modules, and most
@@ -236,8 +226,6 @@ rows are owed.  Ratios are apython speed over CPython's.
 - **A dunder's result is type-checked for `__str__`, `__repr__` and
   `__format__` only**; `__hash__`, `__int__`, `__index__` and `__float__`
   results differ from CPython in wording.
-- **A relative import with no `__name__` in globals** raises ImportError where
-  CPython raises KeyError.
 - **Source that is not valid UTF-8** is refused with our own wording, one
   column off for a bad four-byte lead.
 - **`co_varnames` of a module code object lists its globals.**

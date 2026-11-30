@@ -2,9 +2,11 @@
 
 import contextlib
 import io
+import json
 import unittest
 
-from conformance import read_outcomes, report
+from conformance import MEMORY_KIB_OVERRIDES, NAMED_MODULES, module_memory_bytes, read_outcomes, report
+import conformance_worker
 
 
 DONE = ("done", "", "")
@@ -57,6 +59,38 @@ class ConformanceTests(unittest.TestCase):
         self.assertIn("2/2 (100.00%) mission", output.getvalue())
         self.assertNotIn("1 missing", output.getvalue())
         self.assertNotIn("1 host", output.getvalue())
+
+    def test_recording_handles_subtest_and_test_case_method_name(self):
+        class CaseWithTestCaseMethod(unittest.TestCase):
+            def test_case(self):
+                pass
+
+        buf = io.StringIO()
+        conformance_worker.events = buf
+        conformance_worker.module = "test.test_fnmatch"
+        res = conformance_worker.RecordingResult(io.StringIO(), False, 0)
+        tc = CaseWithTestCaseMethod("test_case")
+        res.record("pass", tc)
+        sub = unittest.case._SubTest(tc, "msg", {"k": 1})
+        res.record("skip", sub, "reason")
+        rows = [json.loads(line) for line in buf.getvalue().splitlines()]
+        self.assertEqual(rows[0][0], "pass")
+        self.assertTrue(rows[0][1].endswith("CaseWithTestCaseMethod.test_case"))
+        self.assertEqual(rows[1][0], "skip")
+        self.assertEqual(rows[1][1], rows[0][1])
+        self.assertEqual(rows[1][2], "reason")
+
+    def test_named_modules_and_memory_overrides(self):
+        self.assertIn("test_runpy", NAMED_MODULES)
+        self.assertIn("test_monitoring", NAMED_MODULES)
+        self.assertEqual(
+            module_memory_bytes("test_tracemalloc", 3_000_000),
+            MEMORY_KIB_OVERRIDES["test_tracemalloc"] * 1024,
+        )
+        self.assertEqual(
+            module_memory_bytes("test_math", 3_000_000),
+            3_000_000 * 1024,
+        )
 
 
 if __name__ == "__main__":

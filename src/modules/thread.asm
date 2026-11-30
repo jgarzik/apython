@@ -45,15 +45,27 @@ extern dict_new
 extern dict_set
 extern module_new
 extern obj_decref
+extern obj_incref
 extern obj_dealloc
 extern obj_call_n
 extern str_from_cstr_heap
+extern str_concat
+extern str_type
+extern type_type
 extern builtin_func_new
 extern int_from_i64
 extern obj_as_index
 extern set_exception
+extern exc_new
+extern exc_install
 extern exc_RuntimeError_type
+extern exc_TypeError_type
 extern exc_ValueError_type
+extern interp_finalizing
+extern add_method_to_dict_checked
+extern type_stamp_methods
+extern write
+extern _exit
 extern tstate_install
 extern tstate_link
 extern tstate_unlink
@@ -107,6 +119,22 @@ struc ThreadStart
     .tstate:    resq 1      ; its ThreadState, zeroed
     .bootstrap: resq 1      ; _thread._bootstrap
     .argv:      resq 3      ; function, args, kwargs: the bootstrap's arguments
+endstruc
+
+; Non-reentrant owner-tracked context-manager lock for buffered I/O.
+; Acquire+owner store and owner clear+release execute atomically in native
+; code so no Python signal handler can run between them or inside __enter__.
+struc PyOwnedLockObject
+    .ob_ref_local:  resd 1  ; +0
+    .ob_ref_shared: resd 1  ; +4
+    .ob_tid:        resd 1  ; +8
+    .ob_mutex:      resd 1  ; +12
+    .ob_type:       resq 1  ; +16
+    .sem:           resb 32 ; +24
+    .guard:         resd 1  ; +56
+    .pad:           resd 1  ; +60
+    .owner:         resq 1  ; +64
+    .label:         resq 1  ; +72
 endstruc
 
 section .data
@@ -819,6 +847,236 @@ DEF_FUNC tc_set_interval
 END_FUNC tc_set_interval
 
 ;; ============================================================================
+;; OwnedLock: non-reentrant owner-tracked context-manager lock for _io.
+;; ============================================================================
+
+;; ol_dealloc(rdi = PyOwnedLockObject*) -> void
+OLD_FRAME equ 8                 ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL ol_dealloc, OLD_FRAME
+    push rbx
+    mov rbx, rdi
+    lea rdi, [rbx + PyOwnedLockObject.sem]
+    call sem_destroy
+    mov rdi, [rbx + PyOwnedLockObject.label]
+    test rdi, rdi
+    jz .old_no_label
+    call obj_decref
+.old_no_label:
+    mov rdi, rbx
+    call ap_free
+    pop rbx
+    leave
+    ret
+END_FUNC ol_dealloc
+
+;; tc_owned_lock_new(rdi = args, rsi = nargs) -> Value (PyOwnedLockObject*)
+;; Fails: 0
+OLN_FRAME equ 16                ; + 2 pushes = 32, 16-aligned
+DEF_FUNC tc_owned_lock_new, OLN_FRAME
+    push rbx
+    push r12
+    cmp rsi, 1
+    jne .oln_bad_arg
+    mov r12, [rdi]
+    V_TEST_PTR r12, rax
+    ja .oln_bad_arg
+    mov rax, [r12 + PyObject.ob_type]
+    lea rcx, [rel str_type]
+    cmp rax, rcx
+    jne .oln_bad_arg
+
+    mov edi, PyOwnedLockObject_size
+    call ap_malloc
+    mov rbx, rax
+    INIT_OBJ_RC rbx
+    lea rax, [rel owned_lock_type]
+    mov [rbx + PyObject.ob_type], rax
+    mov dword [rbx + PyOwnedLockObject.guard], 0
+    mov dword [rbx + PyOwnedLockObject.pad], 0
+    mov qword [rbx + PyOwnedLockObject.owner], 0
+    mov [rbx + PyOwnedLockObject.label], r12
+    mov rdi, r12
+    call obj_incref
+    lea rdi, [rbx + PyOwnedLockObject.sem]
+    xor esi, esi
+    mov edx, 1
+    call sem_init
+    mov rax, rbx
+    pop r12
+    pop rbx
+    leave
+    ret
+.oln_bad_arg:
+    SET_EXC exc_TypeError_type, "owned_lock_new() expects one str argument"
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC tc_owned_lock_new
+
+;; ol_enter(rdi = args, rsi = nargs) -> Value (None)
+;; Fails: 0
+OLE_ERR   equ 8
+OLE_FRAME equ 16                ; + 2 pushes = 32, 16-aligned
+DEF_FUNC ol_enter, OLE_FRAME
+    push rbx
+    push r12
+    mov rbx, [rdi]              ; self
+    call pthread_self
+    mov r12, rax                ; current thread ident
+
+    lea rdi, [rbx + PyOwnedLockObject.sem]
+    call sem_trywait
+    test eax, eax
+    jz .ole_acquired
+
+    cmp [rbx + PyOwnedLockObject.owner], r12
+    je .ole_reentrant
+
+    cmp qword [rel interp_finalizing], 0
+    jne .ole_finalizing
+
+.ole_wait:
+    ALLOW_THREADS_BEGIN
+    lea rdi, [rbx + PyOwnedLockObject.sem]
+    call sem_wait
+    mov dword [rbp - OLE_ERR], 0
+    test eax, eax
+    jz .ole_back
+    call __errno_location
+    mov eax, [rax]
+    mov [rbp - OLE_ERR], eax
+    mov eax, -1
+.ole_back:
+    ALLOW_THREADS_END
+    test eax, eax
+    jz .ole_acquired
+    cmp dword [rbp - OLE_ERR], EINTR_ERRNO
+    jne .ole_wait
+    call signal_run_pending
+    test eax, eax
+    jz .ole_wait
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.ole_acquired:
+    mov [rbx + PyOwnedLockObject.owner], r12
+    RET_NONE
+    pop r12
+    pop rbx
+    leave
+    V_PACK rax, rdx
+    ret
+
+.ole_reentrant:
+    lea rdi, [rel ol_reentrant_prefix]
+    call str_from_cstr_heap
+    mov r12, rax
+    mov rdi, r12
+    mov rsi, [rbx + PyOwnedLockObject.label]
+    call str_concat
+    ERR_NULL .ole_reent_fail
+    mov rbx, rax
+    mov rdi, r12
+    call obj_decref
+    lea rdi, [rel exc_RuntimeError_type]
+    mov rsi, rbx
+    call exc_new
+    mov r12, rax
+    mov rdi, rbx
+    call obj_decref
+    mov rdi, r12
+    call exc_install
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+.ole_reent_fail:
+    mov rdi, r12
+    call obj_decref
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.ole_finalizing:
+    mov edi, 2
+    lea rsi, [rel ol_fatal_pre]
+    mov edx, ol_fatal_pre_len
+    call write
+    mov rcx, [rbx + PyOwnedLockObject.label]
+    mov edi, 2
+    lea rsi, [rcx + PyStrObject.data]
+    mov rdx, [rcx + PyStrObject.ob_size]
+    call write
+    mov edi, 2
+    lea rsi, [rel ol_fatal_post]
+    mov edx, ol_fatal_post_len
+    call write
+    mov edi, 1
+    call _exit
+END_FUNC ol_enter
+
+;; ol_exit(rdi = args, rsi = nargs) -> Value (None)
+;; Fails: 0
+OLX_VAL   equ 8
+OLX_FRAME equ 8                 ; + 1 push = 16, 16-aligned
+DEF_FUNC ol_exit, OLX_FRAME
+    push rbx
+    mov rbx, [rdi]              ; self
+    lea rdi, [rbx + PyOwnedLockObject.guard]
+    call rt_mutex_lock
+    lea rdi, [rbx + PyOwnedLockObject.sem]
+    lea rsi, [rbp - OLX_VAL]
+    call sem_getvalue
+    cmp dword [rbp - OLX_VAL], 0
+    jg .olx_unlocked
+    mov qword [rbx + PyOwnedLockObject.owner], 0
+    lea rdi, [rbx + PyOwnedLockObject.sem]
+    call sem_post
+    lea rdi, [rbx + PyOwnedLockObject.guard]
+    call rt_mutex_unlock
+    RET_NONE
+    pop rbx
+    leave
+    V_PACK rax, rdx
+    ret
+.olx_unlocked:
+    lea rdi, [rbx + PyOwnedLockObject.guard]
+    call rt_mutex_unlock
+    SET_EXC exc_RuntimeError_type, "release unlocked lock"
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+END_FUNC ol_exit
+
+;; ol_reinit(rdi = args, rsi = nargs) -> Value (None)
+;; Fails: 0
+OLR_FRAME equ 8                 ; + 1 push = 16, 16-aligned
+DEF_FUNC ol_reinit, OLR_FRAME
+    push rbx
+    mov rbx, [rdi]
+    mov dword [rbx + PyOwnedLockObject.guard], 0
+    mov qword [rbx + PyOwnedLockObject.owner], 0
+    lea rdi, [rbx + PyOwnedLockObject.sem]
+    xor esi, esi
+    mov edx, 1
+    call sem_init
+    RET_NONE
+    pop rbx
+    leave
+    V_PACK rax, rdx
+    ret
+END_FUNC ol_reinit
+
+;; ============================================================================
 ;; thread_module_create() -> rax = the `_threadcore` module
 ;; ============================================================================
 TMC_FRAME equ 16                ; + 2 pushes = 32, 16-aligned
@@ -826,6 +1084,37 @@ global thread_module_create
 DEF_FUNC thread_module_create, TMC_FRAME
     push rbx
     push r12
+
+    ; Initialize owned_lock_type.tp_dict once
+    lea rax, [rel owned_lock_type]
+    cmp qword [rax + PyTypeObject.tp_dict], 0
+    jne .tmc_ol_ready
+    call dict_new
+    mov rbx, rax
+    mov rdi, rbx
+    lea rsi, [rel ol_n_enter]
+    lea rdx, [rel ol_enter]
+    mov ecx, 1
+    mov r8d, 1
+    call add_method_to_dict_checked
+    mov rdi, rbx
+    lea rsi, [rel ol_n_exit]
+    lea rdx, [rel ol_exit]
+    mov ecx, 1
+    mov r8d, 4
+    call add_method_to_dict_checked
+    mov rdi, rbx
+    lea rsi, [rel ol_n_reinit]
+    lea rdx, [rel ol_reinit]
+    mov ecx, 1
+    mov r8d, 1
+    call add_method_to_dict_checked
+    lea rax, [rel owned_lock_type]
+    mov [rax + PyTypeObject.tp_dict], rbx
+    mov rdi, rax
+    call type_stamp_methods
+.tmc_ol_ready:
+
     call dict_new
     mov r12, rax                ; MODULE_ADD_FUNC reads the dict from r12
 
@@ -842,6 +1131,7 @@ DEF_FUNC thread_module_create, TMC_FRAME
     MODULE_ADD_FUNC tc_lock_acquire,   tc_n_lock_acquire
     MODULE_ADD_FUNC tc_lock_release,   tc_n_lock_release
     MODULE_ADD_FUNC tc_lock_locked,    tc_n_lock_locked
+    MODULE_ADD_FUNC tc_owned_lock_new, tc_n_owned_lock_new
     MODULE_ADD_FUNC tc_get_interval,   tc_n_get_interval
     MODULE_ADD_FUNC tc_set_interval,   tc_n_set_interval
 
@@ -860,6 +1150,40 @@ DEF_FUNC thread_module_create, TMC_FRAME
     ret
 END_FUNC thread_module_create
 
+section .data
+align 8
+owned_lock_type:
+    dq 0x00000000FFFFFFFF               ; ob_ref_local=IMMORTAL, ob_ref_shared=0
+    dq 0                                ; ob_tid=0 (immortal), ob_mutex=0
+    dq type_type                        ; ob_type
+    dq ol_tp_name                       ; tp_name
+    dq PyOwnedLockObject_size           ; tp_basicsize
+    dq ol_dealloc                       ; tp_dealloc
+    dq 0                                ; tp_repr
+    dq 0                                ; tp_str
+    dq 0                                ; tp_hash
+    dq 0                                ; tp_call
+    dq 0                                ; tp_getattr
+    dq 0                                ; tp_setattr
+    dq 0                                ; tp_richcompare
+    dq 0                                ; tp_iter
+    dq 0                                ; tp_iternext
+    dq 0                                ; tp_init
+    dq 0                                ; tp_new
+    dq 0                                ; tp_as_number
+    dq 0                                ; tp_as_sequence
+    dq 0                                ; tp_as_mapping
+    dq 0                                ; tp_base
+    dq 0                                ; tp_dict (set in thread_module_create)
+    dq 0                                ; tp_mro
+    dq 0                                ; tp_flags
+    dq 0                                ; tp_bases
+    dq 0                                ; tp_traverse
+    dq 0                                ; tp_clear
+    dq 0                                ; tp_dictoffset
+    dq 0                                ; tp_tailslots
+    dq 0                                ; tp_as_buffer
+
 section .rodata
 tc_name:              db "_threadcore", 0
 tc_n_start:           db "start", 0
@@ -875,5 +1199,15 @@ tc_n_lock_reinit:     db "lock_reinit", 0
 tc_n_lock_acquire:    db "lock_acquire", 0
 tc_n_lock_release:    db "lock_release", 0
 tc_n_lock_locked:     db "lock_locked", 0
+tc_n_owned_lock_new:  db "owned_lock_new", 0
 tc_n_get_interval:    db "get_interval", 0
 tc_n_set_interval:    db "set_interval", 0
+ol_tp_name:           db "_threadcore.OwnedLock", 0
+ol_n_enter:           db "__enter__", 0
+ol_n_exit:            db "__exit__", 0
+ol_n_reinit:          db "_at_fork_reinit", 0
+ol_reentrant_prefix:  db "reentrant call inside ", 0
+ol_fatal_pre:         db "Fatal Python error: _enter_buffered_busy: could not acquire lock for "
+ol_fatal_pre_len      equ $ - ol_fatal_pre
+ol_fatal_post:        db " at interpreter shutdown, possibly due to daemon threads", 10
+ol_fatal_post_len     equ $ - ol_fatal_post

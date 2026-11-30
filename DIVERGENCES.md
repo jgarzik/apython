@@ -311,26 +311,6 @@ scope, and that a generator expression keeps its own frame in both.
 `tests/test_comprehension_inline.py` pins the pair, so the day the symbol
 table can hold two storages there is something to measure against.
 
-## code.replace() cannot change co_varnames, co_freevars or co_cellvars
-
-Every other field CPython's `code.replace()` accepts is here: the seven
-counts and flags, the bytecode, the constants and names, the three strings,
-and the two side tables.  The three that are refused are the ones this code
-object does not store.  CPython keeps `co_varnames`, `co_cellvars` and
-`co_freevars` as three tuples; this keeps one `co_localsplusnames` with a
-parallel `co_localspluskinds` string saying which of the three each name is,
-which is the 3.11 layout and what the frame's `localsplus` is addressed by.
-Replacing one of the three therefore means rebuilding both, and validating
-that the result still describes the same frame.
-
-Nothing in CPython's own standard library replaces them -- `types.coroutine`
-changes `co_flags`, and that is the only use of `replace()` the library
-makes -- and a caller that changes a variable name without changing the
-bytecode that addresses it has broken the code object either way.  They raise
-a TypeError naming all three rather than "unexpected keyword argument", so
-the message says what is missing rather than pretending the field does not
-exist.
-
 ## `platform.python_implementation()` answers `CPython`
 
 `sys.version` is `3.12.0 (apython 0.6.0) [NASM x86-64]`, including the
@@ -438,9 +418,7 @@ same test and arrives at `_hashlib.hmac_new` too.
 which is precisely the exception `hmac.py` catches, at its lines 61 and 199, to
 fall back to its own Python implementation.  So the wrong path is entered and
 then declined, and the observable behaviour is CPython's; what differs is
-which of `hmac.py`'s two branches runs for a lambda.  This is the
-single-builtin-callable-type divergence recorded above, reaching one more
-module.
+which of `hmac.py`'s two branches runs for a lambda.
 
 ## `sys.getsizeof()` reports the allocation, not CPython's number
 
