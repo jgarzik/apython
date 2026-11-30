@@ -231,50 +231,137 @@ DEF_FUNC_LOCAL _get_prop_deleter_builtin
 END_FUNC _get_prop_deleter_builtin
 
 ;; ============================================================================
-;; _prop_setter_impl(args, nargs) — property.setter(func)
-;; args[0] = property (self from bound method), args[1] = func
-;; -> rax = a new property with the same fget/fdel and the new fset
+;; property_copy(rdi = old, rsi = get_or_0, rdx = set_or_0, rcx = del_or_0)
+;;   -> rax = new property Value, or 0 raising
+;; Matches CPython's property_copy: preserves explicit doc when getter_doc==0,
+;; passes doc=None when getter_doc==1 and get!=None so __init__ re-reads
+;; fget.__doc__, calls type(old)(get, set, del, doc), and copies prop_name.
+;; Fails: 0
+;; ============================================================================
+PCOPY_OLD   equ 8
+PCOPY_ARGS  equ 40              ; 4 Values: [get, set, del, doc] at -40..-16
+PCOPY_FRAME equ 48              ; + 2 pushes = 64, 16-aligned
+DEF_FUNC_LOCAL property_copy, PCOPY_FRAME
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov [rbp - PCOPY_OLD], rdi
+    lea r8, [rel none_singleton]
+
+    ; get
+    test rsi, rsi
+    jz .pc_old_get
+    cmp rsi, r8
+    jne .pc_have_get
+.pc_old_get:
+    mov rsi, [rbx + PyPropertyObject.prop_get]
+    test rsi, rsi
+    jnz .pc_have_get
+    mov rsi, r8
+.pc_have_get:
+    mov [rbp - PCOPY_ARGS], rsi
+
+    ; set
+    test rdx, rdx
+    jz .pc_old_set
+    cmp rdx, r8
+    jne .pc_have_set
+.pc_old_set:
+    mov rdx, [rbx + PyPropertyObject.prop_set]
+    test rdx, rdx
+    jnz .pc_have_set
+    mov rdx, r8
+.pc_have_set:
+    mov [rbp - PCOPY_ARGS + 8], rdx
+
+    ; del
+    test rcx, rcx
+    jz .pc_old_del
+    cmp rcx, r8
+    jne .pc_have_del
+.pc_old_del:
+    mov rcx, [rbx + PyPropertyObject.prop_del]
+    test rcx, rcx
+    jnz .pc_have_del
+    mov rcx, r8
+.pc_have_del:
+    mov [rbp - PCOPY_ARGS + 16], rcx
+
+    ; doc: if old.prop_getter_doc && get != None -> None; else old.prop_doc or None
+    cmp qword [rbx + PyPropertyObject.prop_getter_doc], 0
+    je .pc_keep_doc
+    cmp rsi, r8
+    je .pc_keep_doc
+    mov rax, r8
+    jmp .pc_have_doc
+.pc_keep_doc:
+    mov rax, [rbx + PyPropertyObject.prop_doc]
+    test rax, rax
+    jnz .pc_have_doc
+    mov rax, r8
+.pc_have_doc:
+    mov [rbp - PCOPY_ARGS + 24], rax
+
+    mov rdi, [rbx + PyObject.ob_type]
+    lea rsi, [rbp - PCOPY_ARGS]
+    mov edx, 4
+    extern obj_call_n
+    call obj_call_n             ; err: 0 checked below
+    test rax, rax
+    jz .pc_out
+    mov r12, rax
+    ; If new is a property (or subclass) and old had prop_name, copy it.
+    mov rbx, [rbp - PCOPY_OLD]
+    mov rcx, [rbx + PyPropertyObject.prop_name]
+    test rcx, rcx
+    jz .pc_ret_new
+    V_TEST_PTR r12, rdx
+    ja .pc_ret_new
+    mov rdi, [r12 + PyObject.ob_type]
+    extern property_type
+    lea rsi, [rel property_type]
+    extern type_is_subtype
+    call type_is_subtype
+    test eax, eax
+    jz .pc_ret_new
+    mov rdi, [r12 + PyPropertyObject.prop_name]
+    test rdi, rdi
+    jz .pc_no_oldname
+    call obj_decref
+.pc_no_oldname:
+    mov rdi, [rbx + PyPropertyObject.prop_name]
+    mov [r12 + PyPropertyObject.prop_name], rdi
+    extern obj_incref
+    call obj_incref
+.pc_ret_new:
+    mov rax, r12
+.pc_out:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC property_copy
+
+;; ============================================================================
+;; _prop_setter_impl(args, nargs) -> rax = copied property Value or 0
 ;; Fails: 0
 ;; ============================================================================
 extern method_one_arg_check
-DEF_FUNC _prop_setter_impl, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC _prop_setter_impl, 8            ; 1 push = 16, 16-aligned
     push rbx
-    mov rbx, rdi                ; args: args[0] = property, args[1] = new fset
+    mov rbx, rdi
     CSTRING rdx, "property.setter() takes no keyword arguments"
     CSTRING rcx, "property.setter() takes exactly one argument ("
     call method_one_arg_check
     ERR_NULL .psi_fail
-    mov r8, [rbx]               ; old property
-    mov r9, [rbx + 8]          ; new fset
-
-    ; Build args for property_construct: (fget, fset, fdel)
-    sub rsp, 32                 ; three Values, rsp stays aligned
-    mov rax, [r8 + PyPropertyObject.prop_get]
-    mov [rsp], rax              ; args[0] = fget
-    mov [rsp + 8], r9           ; args[1] = new fset
-    mov rax, [r8 + PyPropertyObject.prop_del]
-    mov [rsp + 16], rax         ; args[2] = fdel
-
-    ; The new property is an instance of the original's class, not of property:
-    ; `@Cached.setter` on a property subclass must still hand back a Cached.
-    ; CPython's property_copy takes Py_TYPE(old) for the same reason.
-    mov rdi, [r8 + PyObject.ob_type]
-    mov rsi, rsp                ; args
-    mov edx, 3                  ; nargs
-    ; Check if fdel is NULL — if so, pass 2 args
-    cmp qword [rsp + 16], 0
-    jne .psi_call
-    mov edx, 2
-.psi_call:
-    call prop_new_of
-    add rsp, 32
-    mov edx, TAG_PTR
-
+    mov rdi, [rbx]
+    xor esi, esi
+    mov rdx, [rbx + 8]
+    xor ecx, ecx
+    call property_copy          ; err: 0 returned as-is
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
-
 .psi_fail:
     xor eax, eax
     pop rbx
@@ -283,46 +370,24 @@ DEF_FUNC _prop_setter_impl, 8            ; 1 pushes, so rsp is 16-aligned
 END_FUNC _prop_setter_impl
 
 ;; ============================================================================
-;; _prop_getter_impl(args, nargs) — property.getter(func)
-;; -> rax = a new property with the new fget and the same fset/fdel
+;; _prop_getter_impl(args, nargs) -> rax = copied property Value or 0
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC _prop_getter_impl, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC _prop_getter_impl, 8            ; 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
     CSTRING rdx, "property.getter() takes no keyword arguments"
     CSTRING rcx, "property.getter() takes exactly one argument ("
     call method_one_arg_check
     ERR_NULL .pgi_fail
-    mov r8, [rbx]               ; old property
-    mov r9, [rbx + 8]          ; new fget
-
-    sub rsp, 32                 ; three Values, rsp stays aligned
-    mov [rsp], r9               ; args[0] = new fget
-    mov rax, [r8 + PyPropertyObject.prop_set]
-    mov [rsp + 8], rax          ; args[1] = fset
-    mov rax, [r8 + PyPropertyObject.prop_del]
-    mov [rsp + 16], rax         ; args[2] = fdel
-
-    mov rdi, [r8 + PyObject.ob_type]   ; original property's class, not property
-    mov rsi, rsp
-    mov edx, 3
-    cmp qword [rsp + 16], 0
-    jne .pgi_call
-    mov edx, 2
-    cmp qword [rsp + 8], 0
-    jne .pgi_call
-    mov edx, 1
-.pgi_call:
-    call prop_new_of
-    add rsp, 32
-    mov edx, TAG_PTR
-
+    mov rdi, [rbx]
+    mov rsi, [rbx + 8]
+    xor edx, edx
+    xor ecx, ecx
+    call property_copy          ; err: 0 returned as-is
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
-
 .pgi_fail:
     xor eax, eax
     pop rbx
@@ -331,39 +396,24 @@ DEF_FUNC _prop_getter_impl, 8            ; 1 pushes, so rsp is 16-aligned
 END_FUNC _prop_getter_impl
 
 ;; ============================================================================
-;; _prop_deleter_impl(args, nargs) — property.deleter(func)
-;; -> rax = a new property with the same fget/fset and the new fdel
+;; _prop_deleter_impl(args, nargs) -> rax = copied property Value or 0
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC _prop_deleter_impl, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC _prop_deleter_impl, 8            ; 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
     CSTRING rdx, "property.deleter() takes no keyword arguments"
     CSTRING rcx, "property.deleter() takes exactly one argument ("
     call method_one_arg_check
     ERR_NULL .pdi_fail
-    mov r8, [rbx]               ; old property
-    mov r9, [rbx + 8]          ; new fdel
-
-    sub rsp, 32                 ; three Values, rsp stays aligned
-    mov rax, [r8 + PyPropertyObject.prop_get]
-    mov [rsp], rax              ; args[0] = fget
-    mov rax, [r8 + PyPropertyObject.prop_set]
-    mov [rsp + 8], rax          ; args[1] = fset
-    mov [rsp + 16], r9          ; args[2] = new fdel
-
-    mov rdi, [r8 + PyObject.ob_type]   ; original property's class, not property
-    mov rsi, rsp
-    mov edx, 3
-    call prop_new_of
-    add rsp, 32
-    mov edx, TAG_PTR
-
+    mov rdi, [rbx]
+    xor esi, esi
+    xor edx, edx
+    mov rcx, [rbx + 8]
+    call property_copy          ; err: 0 returned as-is
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
-
 .pdi_fail:
     xor eax, eax
     pop rbx

@@ -528,6 +528,7 @@ im_a_name:       db "name", 0
 im_a_mode:       db "mode", 0
 global im_a_closed
 im_a_closed:     db "closed", 0
+im_a_blksize:    db "_blksize", 0
 im_repr_open:    db "<_io.FileIO name=", 0
 im_repr_mid:     db " mode='", 0
 im_repr_end:     db "' closefd=True>", 0
@@ -1121,6 +1122,18 @@ DEF_FUNC fileio_init_fn, FI_FRAME
     mov rax, rdx
     or rax, FIO_OPEN | FIO_CLOSEFD
     mov [rbp - FI_FLAGS], rax
+
+    ; Emit CPython 3.12 "open"(path_or_fd, mode, flags) audit event once the
+    ; OS flags are known and before opening the file or adopting the fd.
+    mov rax, [rbp - FI_OFLAGS]
+    V_PACK_I64 rax, rcx
+    extern audit_emit_cstr3
+    CSTRING rdi, "open"
+    mov rsi, [rbp - FI_FILE]
+    mov rdx, [rbp - FI_MODE]
+    mov rcx, rax
+    call audit_emit_cstr3
+    ERR_M1 .fi_path_refused
 
     ; An int for `file` adopts the descriptor; closefd then defaults to False
     ; the way CPython's does not -- CPython keeps it True and demands the
@@ -1755,7 +1768,27 @@ DEF_FUNC fileio_writable_buffer, 8            ; 1 push, so rsp is 16-aligned
     je .fwb_ok
     lea rcx, [rel memoryview_type]
     cmp rax, rcx
-    jne .fwb_bad
+    je .fwb_mv
+    ; Subclass of bytearray is writable too.
+    mov rdi, rax
+    lea rsi, [rel bytearray_type]
+    extern type_is_subtype
+    call type_is_subtype
+    test eax, eax
+    jnz .fwb_ok
+    ; Any tp_as_buffer exporter whose BUF_GETINFO reports writable (ecx = 1),
+    ; e.g. array.array or mmap.
+    mov rax, [rbx + PyObject.ob_type]
+    mov rcx, [rax + PyTypeObject.tp_as_buffer]
+    test rcx, rcx
+    jz .fwb_bad
+    mov rdi, rbx
+    mov esi, BUF_GETINFO
+    call rcx
+    test ecx, ecx
+    jnz .fwb_ok
+    jmp .fwb_bad
+.fwb_mv:
     cmp qword [rdi + PyMemoryViewObject.mv_readonly], 0
     jne .fwb_bad
 .fwb_ok:
@@ -2528,6 +2561,28 @@ DEF_FUNC fileio_closed_get_fn
     ret
 END_FUNC fileio_closed_get_fn
 
+;; fileio_blksize_get_fn(rdi = args, rsi = nargs) -> rax = int Value or 0
+DEF_FUNC fileio_blksize_get_fn
+    test rsi, rsi
+    jz .fbg_argerr
+    mov rdi, [rdi]
+    mov rax, [rdi + PyFileIOObject.fio_blksize]
+    test rax, rax
+    jg .fbg_pack
+    mov eax, IO_DEFAULT_BUFFER_SIZE
+.fbg_pack:
+    V_PACK_I64 rax, rcx
+    leave
+    ret
+.fbg_argerr:
+    FAIL exc_TypeError_type, "_blksize getter takes 1 argument", .fbg_fail
+.fbg_fail:
+    xor eax, eax
+    xor edx, edx
+    leave
+    ret
+END_FUNC fileio_blksize_get_fn
+
 
 ;; ============================================================================
 ;; fileio_traverse(rdi = self, r14 = visitor) -> rax = 0
@@ -2892,6 +2947,7 @@ DEF_FUNC_LOCAL io_make_fileio, MFI_FRAME
 
     IO_PROPERTY im_a_mode,   fileio_mode_get_fn
     IO_PROPERTY im_a_closed, fileio_closed_get_fn
+    IO_PROPERTY im_a_blksize, fileio_blksize_get_fn
 
     ; __module__ so the repr reads _io.FileIO, as CPython's does.
     lea rdi, [rel im_n_module]

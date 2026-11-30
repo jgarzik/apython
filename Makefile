@@ -135,6 +135,8 @@ regen:
 	mv lib/_ast.py.new lib/_ast.py
 	$(PYTHON) src/compiler/gen_builtins_doc.py > src/builtins_doc.asm.new
 	mv src/builtins_doc.asm.new src/builtins_doc.asm
+	$(PYTHON) src/compiler/gen_stdlib_names.py > src/stdlib_names.asm.new
+	mv src/stdlib_names.asm.new src/stdlib_names.asm
 	$(PYTHON) src/compiler/gen_encodings.py lib/encodings
 	$(PYTHON) src/gen_dtoa.py
 

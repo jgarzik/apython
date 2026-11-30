@@ -74,6 +74,8 @@ def setdefaulttimeout(t):
 
 
 def gethostname():
+    import sys
+    sys.audit("socket.gethostname")
     return _c.gethostname()
 
 
@@ -570,14 +572,18 @@ class socket:
             family = _index_int(family)
             type = _index_int(type)
             proto = _index_int(proto)
+            self._fd = -1
+            self._family = family
+            self._type = type & ~(SOCK_NONBLOCK | SOCK_CLOEXEC)
+            self._proto = proto
+            self._timeout = None
+            import sys as _sys_audit
+            _sys_audit.audit("socket.__new__", self, family, type, proto)
             nonblock = bool(type & SOCK_NONBLOCK)
             # SOCK_CLOEXEC, as CPython does: a descriptor Python opens is
             # non-inheritable by default (PEP 446), so it does not survive
             # into a child process.  The bit is not part of .type.
             self._fd = _c.socket(family, type | SOCK_CLOEXEC, proto)
-            self._family = family
-            self._type = type & ~(SOCK_NONBLOCK | SOCK_CLOEXEC)
-            self._proto = proto
             self._timeout = 0.0 if nonblock else None
             if not nonblock and _GLOBAL_DEFAULT_TIMEOUT is not None:
                 self.settimeout(_GLOBAL_DEFAULT_TIMEOUT)
@@ -585,6 +591,12 @@ class socket:
             fd = _index_int(fileno)
             if fd < 0:
                 raise ValueError("invalid fileno")
+            self._family = _index_int(family) if family != -1 else -1
+            self._type = _index_int(type) if type != -1 else -1
+            self._proto = _index_int(proto) if proto != -1 else -1
+            self._timeout = None
+            import sys as _sys_audit
+            _sys_audit.audit("socket.__new__", self, self._family, self._type, self._proto)
             # Validate fd is an open socket and auto-detect family/type/proto if -1
             raw_type = _c.getsockopt(fd, SOL_SOCKET, SO_TYPE, 4)
             det_type = raw_type[0] | (raw_type[1] << 8) | (raw_type[2] << 16) | (raw_type[3] << 24)
@@ -702,6 +714,8 @@ class socket:
     # --- setup
 
     def bind(self, address):
+        import sys as _sys_audit
+        _sys_audit.audit("socket.bind", self, address)
         _c.bind(self._check(), _pack_addr(self._family, address))
 
     def listen(self, backlog=None):
@@ -710,6 +724,8 @@ class socket:
         _c.listen(self._check(), backlog)
 
     def connect(self, address):
+        import sys as _sys_audit
+        _sys_audit.audit("socket.connect", self, address)
         raw = _pack_addr(self._family, address)
         try:
             _c.connect(self._check(), raw)

@@ -434,6 +434,7 @@ GENERATED = {
     'src/modules/ucd32_tables.asm',
     'src/dtoa_tables.asm',
     'src/builtins_doc.asm',
+    'src/stdlib_names.asm',
 }
 
 SIZE_CAP = 100 * 1024

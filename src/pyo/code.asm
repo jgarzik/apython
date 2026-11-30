@@ -1394,6 +1394,7 @@ END_FUNC code_despecialize_buf
 
 section .rodata
 ; Generic Python 3.12 opcode for each specialized opcode 200..243 (0 = unused).
+global cd_base_op
 cd_base_op:
     db 116, 116,   0, 106, 106,   0,   0,   0,   0, 107  ; 200..209
     db   0, 122, 122,  93,  93, 107, 107, 122, 122, 122  ; 210..219

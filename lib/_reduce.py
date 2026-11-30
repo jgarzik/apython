@@ -20,6 +20,23 @@ src/methods/object.asm imports this by name.
 """
 
 import copyreg
+import sys as _sys
+import types as _types
+
+_UNPICKLABLE_TYPES = frozenset((
+    staticmethod,
+    classmethod,
+    memoryview,
+    property,
+    _types.CodeType,
+    _types.FrameType,
+    _types.TracebackType,
+    _types.GeneratorType,
+    _types.CoroutineType,
+    _types.AsyncGeneratorType,
+    _types.MappingProxyType,
+    _types.ModuleType,
+))
 
 
 def _reduce_newobj(obj):
@@ -85,6 +102,8 @@ def object_reduce_ex(obj, protocol):
         cls_reduce = getattr(type(obj), "__reduce__", None)
         if cls_reduce is not None and cls_reduce is not _OBJECT_REDUCE:
             return reduce()
+    if type(obj) in _UNPICKLABLE_TYPES:
+        raise TypeError("cannot pickle '%s' object" % (type(obj).__name__,))
     if protocol >= 2:
         return _reduce_newobj(obj)
     return copyreg._reduce_ex(obj, protocol)

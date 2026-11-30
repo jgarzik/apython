@@ -2297,6 +2297,21 @@ RC_FRAME equ 24          ; + 1 push = 32
 DEF_FUNC ev_run_code, RC_FRAME
     push rbx
     mov [rbp - RC_CODE], rdi
+    push rsi
+    push rdx
+    push rcx
+    sub rsp, 8
+    extern audit_emit_cstr1
+    mov rsi, rdi
+    CSTRING rdi, "exec"
+    call audit_emit_cstr1       ; err: tested below after pops
+    add rsp, 8
+    pop rcx
+    pop rdx
+    pop rsi
+    test rax, rax
+    js .rc_audit_fail
+    mov rdi, [rbp - RC_CODE]
     call frame_new                      ; (code, globals, builtins, locals)
     mov [rbp - RC_FRAME_P], rax
     mov rbx, rax
@@ -2309,6 +2324,11 @@ DEF_FUNC ev_run_code, RC_FRAME
     call frame_free
 
     mov rax, [rbp - RC_RET]
+    pop rbx
+    leave
+    ret
+.rc_audit_fail:
+    xor eax, eax
     pop rbx
     leave
     ret
@@ -2431,6 +2451,15 @@ DEF_FUNC builtin_eval_fn, EV_FRAME
     call str_from_cstr_heap
     mov [rbp - EV_CODE], rax            ; parked: the filename, "<string>"
 
+    mov rdi, rbx
+    mov rsi, rax
+    call comp_audit_compile     ; err: decref filename then propagate
+    test rax, rax
+    jns .ev_audit_ok
+    mov rdi, [rbp - EV_CODE]
+    call obj_decref
+    jmp .propagate
+.ev_audit_ok:
     call comp_note_caller_future        ; PEP 563 is inherited; see the helper
     mov rdi, r12
     mov rsi, r13
@@ -2607,19 +2636,76 @@ section .text
 ;; however this call ends, or it would name the next call's arguments.
 ;; ============================================================================
 
-CO_ARGS  equ 8
-CO_NARGS equ 16
-CO_MODE  equ 24
-CO_FLAGS equ 32
-CO_NPOS  equ 40
-CO_RAW   equ 48          ; the raw tree, while _ast._from_raw runs on it
+;; ============================================================================
+;; comp_audit_compile(rdi = source Value, rsi = filename Value) -> eax = 0 or -1
+;; Emits the CPython 3.12 "compile" audit event: text `str` sources are passed
+;; as UTF-8 `bytes`, while `bytes` and AST sources are passed as-is.
+;; Fails: -1
+;; ============================================================================
+CAC_FN    equ 8
+CAC_TMP   equ 16
+CAC_FRAME equ 16            ; + 2 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL comp_audit_compile, CAC_FRAME
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov [rbp - CAC_FN], rsi
+    mov qword [rbp - CAC_TMP], 0
+    V_TEST_PTR rbx, rax
+    ja .cac_emit
+    test rbx, rbx
+    jz .cac_emit
+    mov rax, [rbx + PyObject.ob_type]
+    lea rcx, [rel str_type]
+    cmp rax, rcx
+    jne .cac_emit
+    lea rdi, [rbx + PyStrObject.data]
+    mov rsi, [rbx + PyStrObject.ob_size]
+    extern bytes_from_data
+    call bytes_from_data
+    mov [rbp - CAC_TMP], rax
+    mov rbx, rax
+.cac_emit:
+    extern audit_emit_cstr2
+    CSTRING rdi, "compile"
+    mov rsi, rbx
+    mov rdx, [rbp - CAC_FN]
+    call audit_emit_cstr2       ; err: preserved across tmp decref below
+    mov r12, rax
+    mov rdi, [rbp - CAC_TMP]
+    test rdi, rdi
+    jz .cac_done
+    call obj_decref
+.cac_done:
+    mov rax, r12
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC comp_audit_compile
+
+;; ============================================================================
+;; builtin_compile_fn(args, nargs) -> Value
+;;   compile(source, filename, mode[, flags[, dont_inherit[, optimize]]])
+;; Fails: 0
+;; ============================================================================
+CO_ARGS   equ 8
+CO_NARGS  equ 16
+CO_MODE   equ 24
+CO_FLAGS  equ 32
+CO_NPOS   equ 40
+CO_RAW    equ 48         ; the raw tree, while _ast._from_raw runs on it
 CO_KWNAMES equ 56        ; the pending keyword names, while they are scanned
-CO_KWI   equ 64
-CO_SRC   equ 72          ; the source bytes, str or bytes: only the two
+CO_KWI    equ 64
+CO_SRC    equ 72         ; the source bytes, str or bytes: only the two
 CO_SRCLEN equ 80         ;   fields differ, and the offsets differ with them
-CO_KWJ   equ 88          ; which signature name a keyword is being tried at
-CO_SLOTS equ 144         ; the six arguments, at -144 .. -104
-CO_FRAME equ 152         ; + 3 pushes = 176, 16-byte aligned
+CO_KWJ    equ 88         ; which signature name a keyword is being tried at
+CO_SLOTS  equ 144        ; the six arguments, at -144 .. -104
+CO_OLDOPT equ 152        ; saved ThreadState.comp_optimize_override
+CO_NEWOPT equ 160        ; parsed optimize override (0 = inherit, 1/2/3 = 0/1/2)
+CO_OLDFUT equ 168        ; saved ThreadState.comp_inherit_future
+CO_DONTINH equ 176       ; parsed dont_inherit boolean (0/1)
+CO_FRAME  equ 184        ; + 3 pushes = 208, 16-byte aligned
 DEF_FUNC builtin_compile_fn, CO_FRAME
     push rbx
     push r12
@@ -2627,6 +2713,12 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     mov [rbp - CO_ARGS], rdi
     mov [rbp - CO_NARGS], rsi
     mov qword [rbp - CO_FLAGS], 0
+    mov qword [rbp - CO_NEWOPT], 0
+    mov qword [rbp - CO_DONTINH], 0
+    mov rax, [gs:ThreadState.comp_optimize_override]
+    mov [rbp - CO_OLDOPT], rax
+    mov rax, [gs:ThreadState.comp_inherit_future]
+    mov [rbp - CO_OLDFUT], rax
     xor eax, eax
 .co_clear:
     mov qword [rbp - CO_SLOTS + rax*8], 0
@@ -2719,6 +2811,24 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     ERR_M1 .propagate
     mov [rbp - CO_FLAGS], rax
 .co_have_flags:
+    ; optimize (slot 5): default -1 (use interpreter's -O), or 0/1/2.
+    ; Kept in CO_NEWOPT until after the audit callback so hooks never inherit it.
+    mov rdi, [rbp - CO_SLOTS + 40]
+    test rdi, rdi
+    jz .co_opt_default
+    V_UNPACK rdi, rdx
+    call obj_as_index
+    ERR_M1 .propagate
+    cmp rax, -1
+    jl .bad_optimize
+    cmp rax, 2
+    jg .bad_optimize
+    inc rax                             ; -1->0, 0->1, 1->2, 2->3
+    mov [rbp - CO_NEWOPT], rax
+    jmp .co_have_opt
+.co_opt_default:
+    mov qword [rbp - CO_NEWOPT], 0
+.co_have_opt:
     mov rbx, [rbp - CO_SLOTS]           ; source
     mov r12, [rbp - CO_SLOTS + 8]       ; filename
     mov r13, [rbp - CO_SLOTS + 16]      ; mode
@@ -2805,20 +2915,38 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     mov [rbp - CO_MODE], rcx
     mov rdi, [rbp - CO_SLOTS + 32]       ; dont_inherit
     test rdi, rdi
-    jz .co_inherit
+    jz .co_audit
     extern obj_is_true
     call obj_is_true
     ERR_M1 .propagate
-    test eax, eax
-    jz .co_inherit
-    mov qword [gs:ThreadState.comp_inherit_future], 0
-    jmp .co_future_flags
-.co_inherit:
+    mov [rbp - CO_DONTINH], rax
+.co_audit:
+    ; Emit the compile audit event BEFORE publishing per-invocation optimize or
+    ; future flags to ThreadState so audit hooks cannot observe or clobber them.
+    mov rdi, rbx
+    mov rsi, r12
+    call comp_audit_compile
+    ERR_M1 .propagate
+
+    ; Re-save outer ThreadState settings in case the audit hook updated anything,
+    ; then publish this compile()'s future flags and optimize override.
+    mov rax, [gs:ThreadState.comp_optimize_override]
+    mov [rbp - CO_OLDOPT], rax
+    mov rax, [gs:ThreadState.comp_inherit_future]
+    mov [rbp - CO_OLDFUT], rax
+    cmp qword [rbp - CO_DONTINH], 0
+    jne .co_no_inherit
     call comp_note_caller_future
+    jmp .co_future_flags
+.co_no_inherit:
+    mov qword [gs:ThreadState.comp_inherit_future], 0
 .co_future_flags:
     mov rax, [rbp - CO_FLAGS]
     and eax, CO_FUTURE_ANNOTATIONS | CO_FUTURE_BARRY_AS_BDFL
     or [gs:ThreadState.comp_inherit_future], rax
+    mov rax, [rbp - CO_NEWOPT]
+    mov [gs:ThreadState.comp_optimize_override], rax
+
     cmp qword [rbp - CO_SRC], 0
     jne .co_text
     mov rdi, rbx
@@ -2830,6 +2958,10 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     call compile_ast_input
     test rax, rax
     jz .propagate
+    mov rcx, [rbp - CO_OLDOPT]
+    mov [gs:ThreadState.comp_optimize_override], rcx
+    mov rcx, [rbp - CO_OLDFUT]
+    mov [gs:ThreadState.comp_inherit_future], rcx
     pop r13
     pop r12
     pop rbx
@@ -2845,6 +2977,10 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     call compile_source
     test rax, rax
     jz .propagate
+    mov rcx, [rbp - CO_OLDOPT]
+    mov [gs:ThreadState.comp_optimize_override], rcx
+    mov rcx, [rbp - CO_OLDFUT]
+    mov [gs:ThreadState.comp_inherit_future], rcx
     pop r13
     pop r12
     pop rbx
@@ -2852,6 +2988,10 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     ret
 
 .propagate:
+    mov rcx, [rbp - CO_OLDOPT]
+    mov [gs:ThreadState.comp_optimize_override], rcx
+    mov rcx, [rbp - CO_OLDFUT]
+    mov [gs:ThreadState.comp_inherit_future], rcx
     RET_NULL
     pop r13
     pop r12
@@ -2887,6 +3027,10 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     pop rax
     test rax, rax
     jz .propagate               ; a pointer is its own Value, as compile_source's
+    mov rcx, [rbp - CO_OLDOPT]
+    mov [gs:ThreadState.comp_optimize_override], rcx
+    mov rcx, [rbp - CO_OLDFUT]
+    mov [gs:ThreadState.comp_inherit_future], rcx
     pop r13                     ; code object is a few lines above
     pop r12
     pop rbx
@@ -2910,6 +3054,8 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     FAIL exc_TypeError_type, "compile() arg 3 must be a string", .propagate
 .unsupported_mode:
     FAIL exc_ValueError_type, "compile() mode must be 'exec', 'eval' or 'single'", .propagate
+.bad_optimize:
+    FAIL exc_ValueError_type, "compile(): invalid optimize value", .propagate
 END_FUNC builtin_compile_fn
 
 ;; ============================================================================
@@ -2970,6 +3116,15 @@ DEF_FUNC builtin_exec_fn, EV_FRAME
     lea rdi, [rel ev_string_name]
     call str_from_cstr_heap
     mov [rbp - EV_CODE], rax
+    mov rdi, rbx
+    mov rsi, rax
+    call comp_audit_compile     ; err: decref filename then propagate
+    test rax, rax
+    jns .ex_audit_ok
+    mov rdi, [rbp - EV_CODE]
+    call obj_decref
+    jmp .propagate
+.ex_audit_ok:
     call comp_note_caller_future        ; PEP 563 is inherited; see the helper
     mov rdi, r12
     mov rsi, r13

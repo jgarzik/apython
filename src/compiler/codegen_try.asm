@@ -114,6 +114,29 @@ DEF_FUNC_BARE cg_finally_pop
 END_FUNC cg_finally_pop
 
 ;; ============================================================================
+;; cg_in_except_star(rdi = CompUnit *u) -> eax = 1 if inside an except* body
+;; ============================================================================
+global cg_in_except_star
+DEF_FUNC_BARE cg_in_except_star
+    mov rcx, [rdi + CompUnit.finallys + Buf.len]
+    mov rdx, [rdi + CompUnit.finallys + Buf.data]
+.cies_loop:
+    test rcx, rcx
+    jz .cies_no
+    dec rcx
+    mov eax, [rdx + rcx*8]
+    cmp eax, CG_ESTAR_MARK
+    je .cies_yes
+    jmp .cies_loop
+.cies_yes:
+    mov eax, 1
+    ret
+.cies_no:
+    xor eax, eax
+    ret
+END_FUNC cg_in_except_star
+
+;; ============================================================================
 ;; cg_finally_push_here(rdi = CompUnit *u, esi = uint32_t block) -> nothing
 ;; As cg_finally_push, but stamps the entry with the handler that is current
 ;; *now* rather than with its parent.
@@ -541,6 +564,12 @@ DEF_FUNC cg_s_try, CT2_FRAME
     call cg_push_handler
 .no_body_handler:
 
+    mov rdi, r12
+    mov esi, OP_NOP
+    xor edx, edx
+    mov rcx, [rbp - CT2_LINE]
+    call cg_emit
+
     mov rdi, rbx
     mov rsi, r12
     mov rdx, r13
@@ -567,7 +596,7 @@ DEF_FUNC cg_s_try, CT2_FRAME
     mov rdi, r12
     mov esi, OP_JUMP_FORWARD
     mov rdx, [rbp - CT2_END]
-    mov rcx, [rbp - CT2_LINE]
+    xor ecx, ecx                        ; synthetic jump: NO_LINE
     call cg_emit_jump
 
     ; --- the handlers ---
@@ -609,7 +638,7 @@ DEF_FUNC cg_s_try, CT2_FRAME
     mov rdi, r12
     mov esi, OP_JUMP_FORWARD
     mov rdx, rax
-    mov rcx, [rbp - CT2_LINE]
+    xor ecx, ecx                        ; synthetic jump: NO_LINE
     call cg_emit_jump
 
     mov rdi, r12
@@ -625,7 +654,7 @@ DEF_FUNC cg_s_try, CT2_FRAME
     mov rdi, r12
     mov esi, OP_PUSH_EXC_INFO
     xor edx, edx
-    mov rcx, [rbp - CT2_LINE]
+    xor ecx, ecx                        ; synthetic handler entry: NO_LINE
     call cg_emit
 
     ; The exception state PUSH_EXC_INFO just pushed is live for the whole of
@@ -697,17 +726,17 @@ DEF_FUNC cg_exc_cleanup, XC_FRAME
     mov rdi, rbx
     mov esi, OP_COPY
     mov edx, 3
-    mov rcx, [rbp - XC_LINE]
+    xor ecx, ecx
     call cg_emit
     mov rdi, rbx
     mov esi, OP_POP_EXCEPT
     xor edx, edx
-    mov rcx, [rbp - XC_LINE]
+    xor ecx, ecx
     call cg_emit
     mov rdi, rbx
     mov esi, OP_RERAISE
     mov edx, 1
-    mov rcx, [rbp - XC_LINE]
+    xor ecx, ecx
     call cg_emit
     mov eax, 1
     pop r12
@@ -764,7 +793,7 @@ DEF_FUNC cg_except_clauses, CT2_FRAME
     mov rdi, r12
     mov esi, OP_PUSH_EXC_INFO
     xor edx, edx
-    mov rcx, [rbp - CT2_LINE]
+    xor ecx, ecx                        ; synthetic handler entry: NO_LINE
     call cg_emit
 
     mov rdi, rbx
@@ -800,14 +829,14 @@ DEF_FUNC cg_except_clauses, CT2_FRAME
     mov rdi, r12
     mov esi, OP_RERAISE
     xor edx, edx
-    mov rcx, [rbp - CT2_LINE]
+    xor ecx, ecx                        ; synthetic reraise: NO_LINE
     call cg_emit
     mov rdi, r12
     call cg_pop_handler
     mov rdi, rbx
     mov rsi, r12
     mov rdx, [rbp - CT2_CLEAN]
-    mov rcx, [rbp - CT2_LINE]
+    xor ecx, ecx
     call cg_exc_cleanup
 .no_handlers:
     mov eax, 1
@@ -937,19 +966,19 @@ DEF_FUNC cg_one_except, OE_FRAME
     mov rdi, r12
     mov esi, OP_POP_EXCEPT
     xor edx, edx
-    mov rcx, [rbp - OE_LINE]
+    xor ecx, ecx
     call cg_emit
     mov rdi, rbx
     mov rsi, r12
     mov rdx, [rbp - OE_NAME]
-    mov rcx, [rbp - OE_LINE]
+    xor ecx, ecx
     call cg_clear_exc_name
     test eax, eax
     jz .fail
     mov rdi, r12
     mov esi, OP_JUMP_FORWARD
     mov rdx, [rbp - OE_END]
-    mov rcx, [rbp - OE_LINE]
+    xor ecx, ecx
     call cg_emit_jump
 
     ; The exceptional path out of the clause: unbind, then re-raise.
@@ -959,14 +988,14 @@ DEF_FUNC cg_one_except, OE_FRAME
     mov rdi, rbx
     mov rsi, r12
     mov rdx, [rbp - OE_NAME]
-    mov rcx, [rbp - OE_LINE]
+    xor ecx, ecx
     call cg_clear_exc_name
     test eax, eax
     jz .fail
     mov rdi, r12
     mov esi, OP_RERAISE
     mov edx, 1
-    mov rcx, [rbp - OE_LINE]
+    xor ecx, ecx
     call cg_emit
     jmp .next
 
@@ -974,12 +1003,12 @@ DEF_FUNC cg_one_except, OE_FRAME
     mov rdi, r12
     mov esi, OP_POP_EXCEPT
     xor edx, edx
-    mov rcx, [rbp - OE_LINE]
+    xor ecx, ecx
     call cg_emit
     mov rdi, r12
     mov esi, OP_JUMP_FORWARD
     mov rdx, [rbp - OE_END]
-    mov rcx, [rbp - OE_LINE]
+    xor ecx, ecx
     call cg_emit_jump
 
 .next:

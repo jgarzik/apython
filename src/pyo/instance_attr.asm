@@ -1463,8 +1463,13 @@ SA_ARG_SZ   equ 32
     cmp word [r12 + PyStrObject.data], '__'
     jne .sa_plain_name
     lea rdi, [r12 + PyStrObject.data]
-    CSTRING rsi, "__dict__"
+    CSTRING rsi, "__class__"
     extern ap_strcmp
+    call ap_strcmp
+    test eax, eax
+    jz .sa_set_class
+    lea rdi, [r12 + PyStrObject.data]
+    CSTRING rsi, "__dict__"
     call ap_strcmp
     test eax, eax
     jz .sa_layout_dict
@@ -1609,6 +1614,57 @@ SA_ARG_SZ   equ 32
     extern exc_TypeError_type
     lea rdi, [rel exc_TypeError_type]
     call set_exception
+    jmp .sa_fail
+
+.sa_set_class:
+    ; __class__ assignment: must be a heaptype with matching object layout.
+    test r13, r13
+    jz .sa_class_del_err
+    V_TEST_PTR r13, rax
+    ja .sa_class_type_err
+    mov rax, [r13 + PyObject.ob_type]
+    test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
+    jz .sa_class_type_err
+    ; Both old and new types must be mutable heaptypes with matching basicsize
+    ; and dictoffset.
+    mov rcx, [rbx + PyObject.ob_type]
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jz .sa_class_layout_err
+    test qword [r13 + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jz .sa_class_layout_err
+    mov rax, [rcx + PyTypeObject.tp_basicsize]
+    cmp rax, [r13 + PyTypeObject.tp_basicsize]
+    jne .sa_class_diff_err
+    mov rax, [rcx + PyTypeObject.tp_dictoffset]
+    cmp rax, [r13 + PyTypeObject.tp_dictoffset]
+    jne .sa_class_diff_err
+    ; Audit object.__setattr__(self, '__class__', new_cls)
+    extern audit_emit_cstr3
+    CSTRING rdi, "object.__setattr__"
+    mov rsi, rbx
+    mov rdx, r12
+    mov rcx, r13
+    call audit_emit_cstr3
+    ERR_M1 .sa_fail
+    ; Atomically swap ob_type (INCREF new before publish, xchg, DECREF old) so
+    ; concurrent threads modifying __class__ cannot double-decref the old type.
+    mov rdi, r13
+    call obj_incref
+    mov rdi, r13
+    xchg [rbx + PyObject.ob_type], rdi
+    call obj_decref
+    jmp .sa_ok
+.sa_class_del_err:
+    SET_EXC exc_TypeError_type, "can't delete __class__ attribute"
+    jmp .sa_fail
+.sa_class_type_err:
+    SET_EXC exc_TypeError_type, "__class__ must be set to a class"
+    jmp .sa_fail
+.sa_class_layout_err:
+    SET_EXC exc_TypeError_type, "__class__ assignment only supported for mutable types or ModuleType subclasses"
+    jmp .sa_fail
+.sa_class_diff_err:
+    SET_EXC exc_TypeError_type, "__class__ assignment: object layout differs"
     jmp .sa_fail
 
 .sa_layout_weakref:

@@ -3023,6 +3023,8 @@ DEF_FUNC array_module_create, AMC_FRAME
     AM_ADD_METHOD array_m_setitem,     "__setitem__"
     AM_ADD_METHOD array_m_delitem,     "__delitem__"
     AM_ADD_METHOD array_m_len,         "__len__"
+    extern builtin_dunder_buffer
+    AM_ADD_METHOD builtin_dunder_buffer, "__buffer__"
     AM_ADD_METHOD array_m_iter,        "__iter__"
     AM_ADD_METHOD array_m_contains,    "__contains__"
     AM_ADD_METHOD array_m_add,         "__add__"

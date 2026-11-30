@@ -160,6 +160,11 @@ extern seq_iter_reduce
 extern reversed_iter_reduce
 extern reversed_iter_setstate
 extern ga_iter_reduce
+extern enumerate_iter_reduce
+extern filter_iter_reduce
+extern map_iter_reduce
+extern zip_iter_reduce
+extern zip_iter_setstate
 
 align 8
 iter_type_table:
@@ -181,10 +186,10 @@ iter_type_table:
     ITER_ROW_PICKLE dict_value_iter, 0, 0, dictiter_length_hint
     ITER_ROW_PICKLE dict_item_iter, 0, 0, dictiter_length_hint
     ITER_ROW_PICKLE dict_rev_iter, 0, 0, dictrev_length_hint
-    ITER_ROW enumerate_iter
-    ITER_ROW zip_iter
-    ITER_ROW map_iter
-    ITER_ROW filter_iter
+    ITER_ROW_PICKLE enumerate_iter, enumerate_iter_reduce, 0, 0
+    ITER_ROW_PICKLE zip_iter, zip_iter_reduce, zip_iter_setstate, 0
+    ITER_ROW_PICKLE map_iter, map_iter_reduce, 0, 0
+    ITER_ROW_PICKLE filter_iter, filter_iter_reduce, 0, 0
     ITER_ROW callable_iter
     ITER_ROW_PICKLE seq_iter, seq_iter_reduce, seqiter_setstate, 0
     ITER_ROW_PICKLE reversed_iter, reversed_iter_reduce, reversed_iter_setstate, reversed_length_hint

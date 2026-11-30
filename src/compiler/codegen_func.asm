@@ -1081,7 +1081,15 @@ DEF_FUNC cg_docstring, CDS_FRAME
     mov rbx, rdi
     mov [rbp - CDS_UNIT], rsi
     extern main_sysflags
-    cmp byte [rel main_sysflags + SF_OPTIMIZE], 2
+    mov rax, [gs:ThreadState.comp_optimize_override]
+    test rax, rax
+    jnz .cds_opt_override
+    movzx eax, byte [rel main_sysflags + SF_OPTIMIZE]
+    jmp .cds_opt_check
+.cds_opt_override:
+    dec rax
+.cds_opt_check:
+    cmp eax, 2
     jae .cds_none
 
     mov rdi, rbx
@@ -1174,7 +1182,15 @@ DEF_FUNC cg_seed_doc_const, CSD_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - CSD_UNIT], rsi
-    cmp byte [rel main_sysflags + SF_OPTIMIZE], 2
+    mov rax, [gs:ThreadState.comp_optimize_override]
+    test rax, rax
+    jnz .csd_opt_override
+    movzx eax, byte [rel main_sysflags + SF_OPTIMIZE]
+    jmp .csd_opt_check
+.csd_opt_override:
+    dec rax
+.csd_opt_check:
+    cmp eax, 2
     jae .csd_none
 
     mov rdi, rbx

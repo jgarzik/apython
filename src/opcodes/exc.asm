@@ -209,7 +209,7 @@ CEM_MATCH  equ 24
 CEM_REST   equ 32
 CEM_TMP1   equ 40
 CEM_TMP2   equ 48
-CEM_FRAME  equ 56           ; + 0 pushes = 48
+CEM_FRAME  equ 56           ; handler entered 16-aligned: + push rbp = 64
 DEF_FUNC op_check_eg_match, CEM_FRAME
 
     VPOP rsi                 ; rsi = match_type
@@ -217,7 +217,16 @@ DEF_FUNC op_check_eg_match, CEM_FRAME
     mov [rbp - CEM_EXC], rdi
     mov [rbp - CEM_MTYPE], rsi
 
+    ; PEP 654: catching BaseExceptionGroup / ExceptionGroup (or a subclass,
+    ; directly or inside a tuple) with except* is a runtime TypeError.
+    mov rdi, rsi
+    call cem_check_not_eg_type  ; err: returns -1 with TypeError set
+    test eax, eax
+    js .cem_err
+
     ; Check if exc_value is None → no match
+    mov rdi, [rbp - CEM_EXC]
+    mov rsi, [rbp - CEM_MTYPE]
     lea rax, [rel none_singleton]
     cmp rdi, rax
     je .cem_no_match
@@ -225,7 +234,7 @@ DEF_FUNC op_check_eg_match, CEM_FRAME
     ; Case 1/2: isinstance(exc_value, match_type)?
     ; rdi = exc, rsi = type already set
     call exc_isinstance
-    ERR_M1_JUMP
+    ERR_M1 .cem_err
     test eax, eax
     jz .cem_check_group_split
 
@@ -285,11 +294,11 @@ DEF_FUNC op_check_eg_match, CEM_FRAME
 
 .cem_full_group_match:
     ; Case 1: exc_value is ExceptionGroup and isinstance matches entirely
-    ; Do eg_split to separate matching from non-matching
+    ; Do cem_do_split to separate matching from non-matching
     mov rdi, [rbp - CEM_EXC]
     mov rsi, [rbp - CEM_MTYPE]
-    call eg_split
-    ERR_PENDING_JUMP
+    call cem_do_split           ; err: checked via ERR_PENDING below
+    ERR_PENDING .cem_err
     ; rax = match_eg (or NULL), rdx = rest_eg (or NULL)
     mov [rbp - CEM_MATCH], rax
     mov [rbp - CEM_REST], rdx
@@ -331,11 +340,11 @@ DEF_FUNC op_check_eg_match, CEM_FRAME
     test eax, eax
     jz .cem_no_match
 
-    ; It IS an ExceptionGroup — split it
+    ; It IS an ExceptionGroup — split it (honoring custom subclass .split())
     mov rdi, [rbp - CEM_EXC]
     mov rsi, [rbp - CEM_MTYPE]
-    call eg_split
-    ERR_PENDING_JUMP
+    call cem_do_split           ; err: checked via ERR_PENDING below
+    ERR_PENDING .cem_err
     ; rax = match_eg (or NULL), rdx = rest_eg (or NULL)
     mov [rbp - CEM_MATCH], rax
     mov [rbp - CEM_REST], rdx
@@ -389,7 +398,212 @@ DEF_FUNC op_check_eg_match, CEM_FRAME
 
     leave
     DISPATCH
+.cem_err:
+    ; disp_sp was not published after VPOP, so eval_exception_unwind restores
+    ; r13 from disp_sp and decrefs both match_type and exc_value.
+    leave
+    jmp eval_exception_unwind
 END_FUNC op_check_eg_match
+
+;; ============================================================================
+;; cem_check_not_eg_type(rdi = match_type Value) -> eax = 0 ok, -1 TypeError
+;; Rejects BaseExceptionGroup / ExceptionGroup (or subclass) in except* clause.
+;; Fails: -1
+;; ============================================================================
+CNE_TUP   equ 8
+CNE_IDX   equ 16
+CNE_FRAME equ 16                ; + 2 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL cem_check_not_eg_type, CNE_FRAME
+    push rbx
+    push r12
+    V_TEST_PTR rdi, rax
+    ja .cne_ok
+    test rdi, rdi
+    jz .cne_ok
+    mov rbx, rdi
+    mov rax, [rbx + PyObject.ob_type]
+    extern tuple_type
+    lea rcx, [rel tuple_type]
+    cmp rax, rcx
+    je .cne_tuple
+    ; Single type: check if subclass of BaseExceptionGroup
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
+    jz .cne_ok
+    mov rdi, rbx
+    extern exc_BaseExceptionGroup_type
+    lea rsi, [rel exc_BaseExceptionGroup_type]
+    extern type_is_subtype
+    call type_is_subtype
+    test eax, eax
+    jnz .cne_reject
+    jmp .cne_ok
+.cne_tuple:
+    mov [rbp - CNE_TUP], rbx
+    mov qword [rbp - CNE_IDX], 0
+.cne_tloop:
+    mov rbx, [rbp - CNE_TUP]
+    mov rcx, [rbp - CNE_IDX]
+    cmp rcx, [rbx + PyTupleObject.ob_size]
+    jae .cne_ok
+    inc qword [rbp - CNE_IDX]
+    mov rax, [rbx + PyTupleObject.ob_item]
+    mov rdi, [rax + rcx*8]
+    call cem_check_not_eg_type  ; err: propagated directly below
+    test eax, eax
+    js .cne_fail
+    jmp .cne_tloop
+.cne_ok:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+.cne_reject:
+    SET_EXC exc_TypeError_type, "catching ExceptionGroup with except* is not allowed. Use except instead."
+.cne_fail:
+    mov eax, -1
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC cem_check_not_eg_type
+
+;; ============================================================================
+;; cem_do_split(rdi = eg_obj, rsi = match_type) -> (rax = match or 0, rdx = rest or 0)
+;; Uses C eg_split for builtin BaseExceptionGroup/ExceptionGroup; for Python
+;; subclasses, calls exc.split(match_type) and validates the 2-tuple return
+;; (gh-128049).
+;; Fails: 0?
+;; ============================================================================
+CDS_EG    equ 8
+CDS_MT    equ 16
+CDS_FN    equ 24
+CDS_RES   equ 32
+CDS_ERR   equ 160               ; 128B formatted TypeError buffer
+CDS_FRAME equ 160               ; + 2 pushes = 176, 16-aligned
+DEF_FUNC_LOCAL cem_do_split, CDS_FRAME
+    push rbx
+    push r12
+    mov rax, [rdi + PyObject.ob_type]
+    extern exc_ExceptionGroup_type
+    lea rcx, [rel exc_ExceptionGroup_type]
+    cmp rax, rcx
+    je .cds_builtin
+    lea rcx, [rel exc_BaseExceptionGroup_type]
+    cmp rax, rcx
+    je .cds_builtin
+    ; Subclass: invoke exc.split(match_type)
+    mov [rbp - CDS_EG], rdi
+    mov [rbp - CDS_MT], rsi
+    CSTRING rdi, "split"
+    call str_from_cstr_heap
+    mov r12, rax
+    mov rdi, [rbp - CDS_EG]
+    mov rsi, rax
+    extern obj_getattr_opt
+    call obj_getattr_opt        ; err: tested below
+    mov [rbp - CDS_FN], rax
+    mov rdi, r12
+    call obj_decref
+    mov rdi, [rbp - CDS_FN]
+    test rdi, rdi
+    jz .cds_builtin_reload
+    lea rsi, [rbp - CDS_MT]
+    mov edx, 1
+    extern obj_call_n
+    call obj_call_n             ; err: tested below
+    mov [rbp - CDS_RES], rax
+    mov rdi, [rbp - CDS_FN]
+    DECREF_V rdi, rcx
+    mov rbx, [rbp - CDS_RES]
+    test rbx, rbx
+    jz .cds_err
+    ; Validate result is a 2-tuple
+    V_TEST_PTR rbx, rax
+    ja .cds_not_tuple
+    mov rax, [rbx + PyObject.ob_type]
+    lea rcx, [rel tuple_type]
+    cmp rax, rcx
+    jne .cds_not_tuple
+    cmp qword [rbx + PyTupleObject.ob_size], 2
+    jne .cds_bad_len
+    mov rcx, [rbx + PyTupleObject.ob_item]
+    mov rax, [rcx]              ; match
+    mov rdx, [rcx + 8]          ; rest
+    lea r8, [rel none_singleton]
+    cmp rax, r8
+    jne .cds_inc_m
+    xor eax, eax
+    jmp .cds_chk_r
+.cds_inc_m:
+    INCREF_V rax, r9
+.cds_chk_r:
+    cmp rdx, r8
+    jne .cds_inc_r
+    xor edx, edx
+    jmp .cds_drop_res
+.cds_inc_r:
+    INCREF_V rdx, r9
+.cds_drop_res:
+    push rax
+    push rdx
+    mov rdi, rbx
+    call obj_decref
+    pop rdx
+    pop rax
+    pop r12
+    pop rbx
+    leave
+    ret
+.cds_builtin_reload:
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .cds_err
+    mov rdi, [rbp - CDS_EG]
+    mov rsi, [rbp - CDS_MT]
+.cds_builtin:
+    call eg_split               ; err: propagated to caller
+    pop r12
+    pop rbx
+    leave
+    ret
+.cds_not_tuple:
+    extern snprintf
+    mov rdi, rbx
+    extern value_type
+    call value_type
+    mov rcx, [rax + PyTypeObject.tp_name]
+    lea rdi, [rbp - CDS_ERR]
+    mov esi, 120
+    CSTRING rdx, "split must return a tuple, not %s"
+    xor eax, eax
+    call snprintf
+    mov rdi, rbx
+    DECREF_V rdi, rcx
+    lea rdi, [rel exc_TypeError_type]
+    lea rsi, [rbp - CDS_ERR]
+    extern set_exception
+    call set_exception
+    jmp .cds_err
+.cds_bad_len:
+    lea rdi, [rbp - CDS_ERR]
+    mov esi, 120
+    CSTRING rdx, "split must return a 2-tuple, got tuple of size %ld"
+    mov rcx, [rbx + PyTupleObject.ob_size]
+    xor eax, eax
+    call snprintf
+    mov rdi, rbx
+    call obj_decref
+    lea rdi, [rel exc_TypeError_type]
+    lea rsi, [rbp - CDS_ERR]
+    call set_exception
+.cds_err:
+    xor eax, eax
+    xor edx, edx
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC cem_do_split
 
 ;; ============================================================================
 ;; op_raise_varargs(ecx=argc, stack: [exc[, cause]]) -> eval_exception_unwind (130)

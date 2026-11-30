@@ -517,10 +517,10 @@ DEF_FUNC_LOCAL cg_s_pass, CST_FRAME
     mov ecx, [rax + AstNode.lineno]
     test ecx, ecx
     jz .csp_done
-    mov [rbx + CompUnit.lastline], ecx
-    mov [rbx + CompUnit.lastend], ecx
-    mov dword [rbx + CompUnit.lastcol], -1
-    mov dword [rbx + CompUnit.lastendcol], -1
+    mov rdi, rbx
+    mov esi, OP_NOP
+    xor edx, edx
+    call cg_emit
 .csp_done:
     mov eax, 1
     pop rbx
@@ -1713,8 +1713,16 @@ DEF_FUNC_LOCAL cg_s_assert, CST_FRAME
     push r12
     push r13
     extern main_sysflags
-    cmp byte [rel main_sysflags + SF_OPTIMIZE], 0
-    je .csa_emit
+    mov rax, [gs:ThreadState.comp_optimize_override]
+    test rax, rax
+    jnz .csa_opt_override
+    movzx eax, byte [rel main_sysflags + SF_OPTIMIZE]
+    jmp .csa_opt_check
+.csa_opt_override:
+    dec rax
+.csa_opt_check:
+    test eax, eax
+    jz .csa_emit
     mov eax, 1
     pop r13
     pop r12
@@ -2545,7 +2553,7 @@ DEF_FUNC_LOCAL cg_s_if, CST_FRAME
     mov rdi, r12
     mov esi, OP_JUMP_FORWARD
     mov rdx, [rbp - CST_TMP2]
-    mov rcx, [rbp - CST_LINE]
+    xor ecx, ecx                        ; synthetic jump: NO_LINE (matches CPython)
     call cg_emit_jump
 .no_else:
     mov rdi, r12
@@ -2651,15 +2659,11 @@ DEF_FUNC_LOCAL cg_s_while, CST_FRAME
     test eax, eax
     jz .fail
 
-    ; The body's line, not the header's -- see cg_s_for's back edge.
+    ; Synthetic loop back-edge: NO_LINE (matches CPython 3.12).
     mov rdi, r12
     mov esi, OP_JUMP_BACKWARD
     mov rdx, [rbp - CST_I]
-    mov ecx, [r12 + CompUnit.lastline]
-    test ecx, ecx
-    jnz .while_back_line
-    mov rcx, [rbp - CST_LINE]
-.while_back_line:
+    xor ecx, ecx
     call cg_emit_jump_back
 
     mov rdi, r12
@@ -2789,20 +2793,11 @@ DEF_FUNC_LOCAL cg_s_for, CST_FRAME
     test eax, eax
     jz .fail
 
-    ; The back edge belongs to the BODY, not to the loop header.  CPython
-    ; gives JUMP_BACKWARD the line of the last statement in the body and
-    ; END_FOR the line of the `for`; this gave both the `for`, so a traced
-    ; loop reported an extra 'line' event per iteration naming that line
-    ; twice.  cg_block has just run, so lastline is where the body ended --
-    ; CST_LINE has already been restored to the statement's.
+    ; Synthetic loop back-edge: NO_LINE (matches CPython 3.12).
     mov rdi, r12
     mov esi, OP_JUMP_BACKWARD
     mov rdx, [rbp - CST_I]
-    mov ecx, [r12 + CompUnit.lastline]
-    test ecx, ecx
-    jnz .for_back_line
-    mov rcx, [rbp - CST_LINE]
-.for_back_line:
+    xor ecx, ecx
     call cg_emit_jump_back
 
     mov rdi, r12
@@ -2895,8 +2890,19 @@ DEF_FUNC_LOCAL cg_s_break, CST_FRAME
     xor eax, eax
     jmp .ret
 .outside:
+    mov rdi, r12
+    extern cg_in_except_star
+    call cg_in_except_star
+    test eax, eax
+    jnz .brk_estar
     mov rdi, rbx
     CSTRING rsi, "'break' outside loop"
+    call cg_error
+    xor eax, eax
+    jmp .ret
+.brk_estar:
+    mov rdi, rbx
+    CSTRING rsi, "'break', 'continue' and 'return' cannot appear in an except* block"
     call cg_error
     xor eax, eax
 .ret:
@@ -2950,8 +2956,18 @@ DEF_FUNC_LOCAL cg_s_continue, CST_FRAME
     xor eax, eax
     jmp .ret
 .outside:
+    mov rdi, r12
+    call cg_in_except_star
+    test eax, eax
+    jnz .cont_estar
     mov rdi, rbx
     CSTRING rsi, "'continue' not properly in loop"
+    call cg_error
+    xor eax, eax
+    jmp .ret
+.cont_estar:
+    mov rdi, rbx
+    CSTRING rsi, "'break', 'continue' and 'return' cannot appear in an except* block"
     call cg_error
     xor eax, eax
 .ret:

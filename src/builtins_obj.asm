@@ -3320,54 +3320,76 @@ END_FUNC builtin_import_fn
 ;; ============================================================================
 BBP_ARGS  equ 8
 BBP_NARGS equ 16
-BBP_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+BBP_NAME  equ 24
+BBP_HOOK  equ 32
+BBP_KW    equ 40
+BBP_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
 DEF_FUNC builtin_breakpoint, BBP_FRAME
     mov [rbp - BBP_ARGS], rdi
     mov [rbp - BBP_NARGS], rsi
+    mov rax, [gs:ThreadState.kw_names_pending]
+    mov [rbp - BBP_KW], rax
+    mov qword [gs:ThreadState.kw_names_pending], 0
     extern sys_module_obj
     mov rdi, [rel sys_module_obj]
     test rdi, rdi
-    jz .bbp_none
+    jz .bbp_lost
     extern str_from_cstr_heap
     CSTRING rdi, "breakpointhook"
     call str_from_cstr_heap
     test rax, rax
-    jz .bbp_none
+    jz .bbp_lost
+    mov [rbp - BBP_NAME], rax
     mov rsi, rax
     mov rdi, [rel sys_module_obj]
-    push rsi
     extern obj_getattr_opt
-    call obj_getattr_opt
-    pop rdi
-    push rax
+    call obj_getattr_opt        ; err: tested below
+    mov [rbp - BBP_HOOK], rax
+    mov rdi, [rbp - BBP_NAME]
     call obj_decref
-    pop rax
+    mov rax, [rbp - BBP_HOOK]
     test rax, rax
-    jz .bbp_none
-    mov rdi, rax
-    push rdi
+    jz .bbp_lost
+    extern audit_emit_cstr1
+    CSTRING rdi, "builtins.breakpoint"
+    mov rsi, rax
+    call audit_emit_cstr1
+    ERR_M1 .bbp_audit_fail
+    mov rax, [rbp - BBP_KW]
+    mov [gs:ThreadState.kw_names_pending], rax
+    mov rdi, [rbp - BBP_HOOK]
     mov rsi, [rbp - BBP_ARGS]
     mov rdx, [rbp - BBP_NARGS]
     extern obj_call_n
     call obj_call_n             ; err: .bbp_raised, below
-    pop rdi
-    push rax
+    mov [rbp - BBP_NAME], rax
+    mov rdi, [rbp - BBP_HOOK]
     DECREF_V rdi, rcx           ; a Value: sys.breakpointhook may be anything
-    pop rax
+    mov rax, [rbp - BBP_NAME]
     test rax, rax
     jz .bbp_raised
     leave
     ret                         ; already a Value
+.bbp_audit_fail:
+    mov rdi, [rbp - BBP_HOOK]
+    DECREF_V rdi, rcx
 .bbp_raised:
     xor eax, eax
     xor edx, edx
     leave
     ret
-.bbp_none:
-    ; No sys, or no hook on it.  None, as a breakpoint with nowhere to go.
+.bbp_lost:
+    ; CPython raises RuntimeError("lost sys.breakpointhook") when absent.
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .bbp_lost_set
     mov qword [gs:ThreadState.current_exception], 0
-    RET_NONE
+    call obj_decref
+.bbp_lost_set:
+    extern exc_RuntimeError_type
+    SET_EXC exc_RuntimeError_type, "lost sys.breakpointhook"
+    xor eax, eax
+    xor edx, edx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC builtin_breakpoint

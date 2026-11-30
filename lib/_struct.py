@@ -11,6 +11,7 @@ The format language is CPython's, including the two alignment rules: `@`
 """
 
 import math
+import sys
 
 __all__ = ["calcsize", "pack", "pack_into", "unpack", "unpack_from",
            "iter_unpack", "Struct", "error"]
@@ -64,12 +65,18 @@ _BYTE_ORDERS = {
 
 
 def _parse(fmt):
-    """(byteorder, [(code, count, size, align, kind), ...], total_size)."""
+    """(str_fmt, byteorder, [(code, count, size, align, kind), ...], total_size)."""
     if isinstance(fmt, (bytes, bytearray)):
-        fmt = fmt.decode('ascii')
+        try:
+            fmt = fmt.decode('ascii')
+        except UnicodeDecodeError:
+            raise UnicodeDecodeError('ascii', bytes(fmt), 0, len(fmt),
+                                     'struct format must be ASCII') from None
     if not isinstance(fmt, str):
         raise TypeError("Struct() argument 1 must be a str or bytes object, "
                         "not %s" % (type(fmt).__name__,))
+    if '\x00' in fmt:
+        raise error("embedded null character")
     native = True
     order = 'little'
     i = 0
@@ -82,17 +89,20 @@ def _parse(fmt):
     items = []
     size = 0
     n = len(fmt)
+    maxsz = sys.maxsize
     while i < n:
         c = fmt[i]
-        if c in ' \t\n':
+        if c in ' \t\n\r\f\v':
             i += 1
             continue
         count = None
         start = i
-        while i < n and fmt[i].isdigit():
+        while i < n and '0' <= fmt[i] <= '9':
             i += 1
         if i > start:
             count = int(fmt[start:i])
+            if count > maxsz:
+                raise error("total struct size too long")
         if i >= n:
             raise error("repeat count given without format specifier")
         c = fmt[i]
@@ -113,15 +123,22 @@ def _parse(fmt):
         if native and calign > 1:
             pad = (-size) % calign
             if pad:
+                if size + pad > maxsz:
+                    raise error("total struct size too long")
                 items.append(('x', pad, 1, 1, 'x'))
                 size += pad
         if kind in ('s', 'p'):
+            if size + count > maxsz:
+                raise error("total struct size too long")
             items.append((c, count, count, 1, kind))
             size += count
         else:
+            add = csize * count
+            if size + add > maxsz:
+                raise error("total struct size too long")
             items.append((c, count, csize, calign, kind))
-            size += csize * count
-    return order, items, size
+            size += add
+    return fmt, order, items, size
 
 
 # -- IEEE-754, without a bit-level primitive ---------------------------------
@@ -232,14 +249,65 @@ def _unpack_one(order, code, size, kind, chunk):
     raise error("bad char in struct format")
 
 
+class _UnpackIterator:
+    """Iterator returned by Struct.iter_unpack()."""
+
+    __slots__ = ("_struct", "_mv", "_pos", "_end")
+
+    def __init__(self, st, buffer):
+        self._mv = None
+        if st.size == 0:
+            raise error("cannot iteratively unpack with a struct of length 0")
+        mv = memoryview(buffer)
+        if mv.format != 'B' or mv.ndim != 1:
+            mv2 = mv.cast('B')
+            mv.release()
+            mv = mv2
+        nbytes = len(mv)
+        if nbytes % st.size:
+            mv.release()
+            raise error("iterative unpacking requires a buffer of a multiple "
+                        "of %d bytes" % (st.size,))
+        self._struct = st
+        self._mv = mv
+        self._pos = 0
+        self._end = nbytes
+
+    def _release(self):
+        mv = getattr(self, "_mv", None)
+        if mv is not None:
+            self._mv = None
+            mv.release()
+
+    def __del__(self):
+        self._release()
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        mv = self._mv
+        pos = self._pos
+        if mv is None or pos >= self._end:
+            self._release()
+            raise StopIteration
+        sz = self._struct.size
+        self._pos = pos + sz
+        return self._struct._unpack_from(mv[pos:pos + sz].tobytes(), 0)
+
+    def __length_hint__(self):
+        if self._mv is None:
+            return 0
+        return (self._end - self._pos) // self._struct.size
+
+
 class Struct:
     """A compiled format.  CPython caches these; so does struct.py above."""
 
     __slots__ = ("format", "size", "_order", "_items")
 
     def __init__(self, format):
-        self._order, self._items, self.size = _parse(format)
-        self.format = format
+        self.format, self._order, self._items, self.size = _parse(format)
 
     def pack(self, *args):
         out = []
@@ -267,9 +335,12 @@ class Struct:
                 i += 1
                 if not isinstance(v, (bytes, bytearray)):
                     raise error("argument for 'p' must be a bytes object")
-                v = bytes(v[:min(count - 1, 255)])
-                out.append(bytes([len(v)]) + v
-                           + b'\x00' * (count - 1 - len(v)))
+                if count == 0:
+                    continue
+                payload = bytes(v[:count - 1])
+                n = len(payload) if len(payload) <= 255 else 255
+                out.append(bytes([n]) + payload
+                           + b'\x00' * (count - 1 - len(payload)))
                 continue
             for _ in range(count):
                 if i >= len(args):
@@ -294,34 +365,51 @@ class Struct:
         return n
 
     def pack_into(self, buffer, offset, *args):
+        mv = memoryview(buffer)
+        if mv.readonly:
+            raise TypeError("argument must be read-write bytes-like object, "
+                            "not %s" % (type(buffer).__name__,))
+        bmv = mv.cast('B') if (mv.format != 'B' or mv.ndim != 1) else mv
         data = self.pack(*args)
+        buflen = len(bmv)
+        orig_offset = offset
         if offset < 0:
-            offset += len(buffer)
-        if offset < 0 or offset + len(data) > len(buffer):
+            offset += buflen
+        if offset < 0 or offset + len(data) > buflen:
+            if orig_offset < 0:
+                raise error("no space to pack %d bytes at offset %d"
+                            % (len(data), orig_offset))
             raise error("pack_into requires a buffer of at least %d bytes for "
                         "packing %d bytes at offset %d (actual buffer size is "
                         "%d)" % (offset + len(data), len(data), offset,
-                                 len(buffer)))
-        buffer[offset:offset + len(data)] = data
+                                 buflen))
+        bmv[offset:offset + len(data)] = data
 
     def unpack(self, buffer):
-        if len(buffer) != self.size:
+        mv = memoryview(buffer)
+        bmv = mv.cast('B') if (mv.format != 'B' or mv.ndim != 1) else mv
+        if len(bmv) != self.size:
             raise error("unpack requires a buffer of %d bytes" % (self.size,))
-        return self._unpack_from(buffer, 0)
+        return self._unpack_from(bmv.tobytes(), 0)
 
     def unpack_from(self, buffer, offset=0):
+        mv = memoryview(buffer)
+        bmv = mv.cast('B') if (mv.format != 'B' or mv.ndim != 1) else mv
+        buflen = len(bmv)
+        orig_offset = offset
         if offset < 0:
-            offset += len(buffer)
-        if offset < 0 or len(buffer) - offset < self.size:
+            offset += buflen
+        if offset < 0 or buflen - offset < self.size:
             raise error("unpack_from requires a buffer of at least %d bytes "
                         "for unpacking %d bytes at offset %d (actual buffer "
                         "size is %d)"
-                        % (self.size + offset, self.size, offset,
-                           len(buffer)))
-        return self._unpack_from(buffer, offset)
+                        % (self.size + orig_offset, self.size, orig_offset,
+                           buflen))
+        return self._unpack_from(bmv.tobytes(), offset)
 
     def _unpack_from(self, buffer, offset):
-        buffer = bytes(buffer)
+        if not isinstance(buffer, bytes):
+            buffer = bytes(buffer)
         out = []
         pos = offset
         for code, count, size, align, kind in self._items:
@@ -333,6 +421,9 @@ class Struct:
                 pos += count
                 continue
             if kind == 'p':
+                if count == 0:
+                    out.append(b'')
+                    continue
                 n = buffer[pos]
                 if n > count - 1:
                     n = count - 1
@@ -346,13 +437,7 @@ class Struct:
         return tuple(out)
 
     def iter_unpack(self, buffer):
-        if self.size == 0:
-            raise error("cannot iteratively unpack with a struct of length 0")
-        if len(buffer) % self.size:
-            raise error("iterative unpacking requires a buffer of a multiple "
-                        "of %d bytes" % (self.size,))
-        for off in range(0, len(buffer), self.size):
-            yield self._unpack_from(buffer, off)
+        return _UnpackIterator(self, buffer)
 
 
 _cache = {}

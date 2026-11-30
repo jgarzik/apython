@@ -77,6 +77,18 @@ class PickleBuffer:
             self._view = None
             view.release()
 
+    def __buffer__(self, flags):
+        view = self._view
+        if view is None:
+            raise ValueError(
+                "operation forbidden on released PickleBuffer object")
+        if (flags & 1) and view.readonly:
+            raise BufferError("Object is not writable.")
+        return memoryview(view)
+
+    def __release_buffer__(self, view):
+        view.release()
+
 
 # The nine names CPython's _pickle also publishes, resolved on first use.
 #

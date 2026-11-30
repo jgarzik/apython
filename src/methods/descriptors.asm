@@ -208,20 +208,22 @@ DEF_FUNC property_method_init, PMI_FRAME
     PMI_MOVE prop_set
     PMI_MOVE prop_del
     PMI_MOVE prop_doc
+    mov rax, [r12 + PyPropertyObject.prop_getter_doc]
+    mov [rbx + PyPropertyObject.prop_getter_doc], rax
 
-    ; A SUBCLASS keeps __doc__ in its own instance dict.  property's fget,
-    ; fset and fdel are read through property_getattr, which a subclass
-    ; instance still reaches -- but __doc__ never gets that far, because the
-    ; MRO walk finds the SUBCLASS's own class docstring first, and for a class
-    ; that has none that is None.  CPython's property_init_impl writes it to
-    ; the instance for exactly this reason.
+    ; A SUBCLASS keeps __doc__ in its own instance dict or slot.
+    ; Match CPython's property_init_impl: always call setattr(self, "__doc__",
+    ; doc or None); if that raises AttributeError and the doc did NOT come
+    ; from fget.__doc__ (getter_doc == 0), clear the error and drop prop_doc.
     mov rax, [rbx + PyObject.ob_type]
     lea rcx, [rel property_type]
     cmp rax, rcx
     je .pmi_done
     mov r13, [rbx + PyPropertyObject.prop_doc]
     test r13, r13
-    jz .pmi_done
+    jnz .pmi_have_doc
+    lea r13, [rel none_singleton]
+.pmi_have_doc:
     lea rdi, [rel pmi_doc_name]
     extern dunder_name_obj
     call dunder_name_obj                    ; an interned "__doc__"
@@ -234,7 +236,27 @@ DEF_FUNC property_method_init, PMI_FRAME
     mov rdx, r13                            ; the doc, a Value
     call rax
     movsxd rax, eax
-    ERR_M1 .pmi_store_failed
+    test rax, rax
+    jns .pmi_done
+    ; setattr failed: silently drop AttributeError when getter_doc == 0.
+    cmp qword [rbx + PyPropertyObject.prop_getter_doc], 0
+    jne .pmi_store_failed
+    mov rax, [gs:ThreadState.current_exception]
+    test rax, rax
+    jz .pmi_store_failed
+    mov rdi, [rax + PyObject.ob_type]
+    extern exc_AttributeError_type
+    lea rsi, [rel exc_AttributeError_type]
+    extern type_is_subtype
+    call type_is_subtype
+    test eax, eax
+    jz .pmi_store_failed
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+    mov rdi, [rbx + PyPropertyObject.prop_doc]
+    mov qword [rbx + PyPropertyObject.prop_doc], 0
+    XDECREF_V rdi, rcx
 .pmi_done:
 
     mov rdi, r12                            ; the throwaway, now emptied

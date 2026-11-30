@@ -198,10 +198,13 @@ def start_new_thread(function, args, kwargs=_NO_KWARGS):
         raise TypeError("first arg must be callable")
     if not isinstance(args, tuple):
         raise TypeError("2nd arg must be a tuple")
+    raw_kw = None if kwargs is _NO_KWARGS else kwargs
     if kwargs is _NO_KWARGS:
         kwargs = {}
     elif not isinstance(kwargs, dict):
         raise TypeError("optional 3rd arg must be a dictionary")
+    import sys as _sys_audit
+    _sys_audit.audit("_thread.start_new_thread", function, args, raw_kw)
     return _core.start(_bootstrap, function, args, kwargs)
 
 

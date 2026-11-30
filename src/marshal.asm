@@ -2110,7 +2110,36 @@ ML_DATA   equ 8
 ML_LEN    equ 16
 ML_SAVE   equ 96            ; nine saved marshal globals, rbp-96 up to rbp-32
 ML_FRAME  equ 104           ; + 1 push = 112, 16-aligned
-DEF_FUNC marshal_loads_fn, ML_FRAME
+MLW_ARGS  equ 8
+MLW_NARGS equ 16
+MLW_FRAME equ 16
+DEF_FUNC marshal_loads_fn, MLW_FRAME
+    cmp rsi, 1
+    jne .ml_fwd
+    mov [rbp - MLW_ARGS], rdi
+    mov [rbp - MLW_NARGS], rsi
+    extern audit_emit_cstr1
+    mov rsi, [rdi]
+    CSTRING rdi, "marshal.loads"
+    call audit_emit_cstr1
+    ERR_M1 .ml_audit_fail
+    mov rdi, [rbp - MLW_ARGS]
+    mov rsi, [rbp - MLW_NARGS]
+.ml_fwd:
+    call marshal_loads_noaudit  ; err: propagated directly to caller
+    leave
+    ret
+.ml_audit_fail:
+    xor eax, eax
+    xor edx, edx
+    leave
+    ret
+END_FUNC marshal_loads_fn
+
+;; marshal_loads_noaudit(rdi = args, rsi = nargs) -> rax = unmarshalled object or 0
+;; Fails: 0
+global marshal_loads_noaudit
+DEF_FUNC marshal_loads_noaudit, ML_FRAME
     push rbx
     cmp rsi, 1
     jne .mlf_arity
@@ -2234,7 +2263,7 @@ DEF_FUNC marshal_loads_fn, ML_FRAME
     pop rbx
     leave
     ret
-END_FUNC marshal_loads_fn
+END_FUNC marshal_loads_noaudit
 
 ;; ============================================================================
 ;; marshal_module_init() -> rax = the `marshal` module, owned, or 0

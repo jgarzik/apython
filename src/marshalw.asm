@@ -968,6 +968,7 @@ END_FUNC mw_end
 ;; a format nothing reads.
 ;; ============================================================================
 MDS_VAL   equ 8             ; the object, across mw_begin
+MDS_VER   equ 16            ; version Value (owned if heap int, or immediate)
 MDS_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 global marshal_dumps_fn
 DEF_FUNC marshal_dumps_fn, MDS_FRAME
@@ -975,8 +976,35 @@ DEF_FUNC marshal_dumps_fn, MDS_FRAME
     jz .mds_args
     cmp rsi, 2
     ja .mds_args
-    mov rdi, [rdi]
-    mov [rbp - MDS_VAL], rdi
+    mov rax, [rdi]
+    mov [rbp - MDS_VAL], rax
+    mov rax, V_INT(4)
+    mov [rbp - MDS_VER], rax
+    cmp rsi, 2
+    jb .mds_audit
+    mov rdi, [rdi + 8]
+    V_UNPACK rdi, rdx
+    extern obj_as_index
+    call obj_as_index
+    ERR_M1 .mds_oom
+    mov rdi, rax
+    extern int_from_i64
+    call int_from_i64
+    V_PACK rax, rdx
+    mov [rbp - MDS_VER], rax
+.mds_audit:
+    extern audit_emit_cstr2
+    CSTRING rdi, "marshal.dumps"
+    mov rsi, [rbp - MDS_VAL]
+    mov rdx, [rbp - MDS_VER]
+    call audit_emit_cstr2       ; err: preserved across ver decref below
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - MDS_VER]
+    DECREF_V rdi, rcx
+    add rsp, 8
+    pop rax
+    ERR_M1 .mds_oom
     call mw_begin
     mov rdi, [rbp - MDS_VAL]
     call mw_object
@@ -1019,7 +1047,8 @@ MDP_ARGS  equ 24            ; the one Value handed to .write; see the note on
 MDP_FILE  equ 32
 MDP_BYTES equ 40
 MDP_NAME  equ 48
-MDP_FRAME equ 56            ; + 1 push = 64, 16-aligned
+MDP_VER   equ 56
+MDP_FRAME equ 72            ; + 1 push = 80, 16-aligned
 global marshal_dump_fn
 DEF_FUNC marshal_dump_fn, MDP_FRAME
     push rbx
@@ -1030,6 +1059,30 @@ DEF_FUNC marshal_dump_fn, MDP_FRAME
     mov rbx, rdi
     mov rax, [rbx + 8]
     mov [rbp - MDP_FILE], rax
+    mov rax, V_INT(4)
+    mov [rbp - MDP_VER], rax
+    cmp rsi, 3
+    jb .mdp_audit
+    mov rdi, [rbx + 16]
+    V_UNPACK rdi, rdx
+    call obj_as_index
+    ERR_M1 .mdp_propagate
+    mov rdi, rax
+    call int_from_i64
+    V_PACK rax, rdx
+    mov [rbp - MDP_VER], rax
+.mdp_audit:
+    CSTRING rdi, "marshal.dumps"
+    mov rsi, [rbx]
+    mov rdx, [rbp - MDP_VER]
+    call audit_emit_cstr2       ; err: preserved across ver decref below
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - MDP_VER]
+    DECREF_V rdi, rcx
+    add rsp, 8
+    pop rax
+    ERR_M1 .mdp_propagate
 
     call mw_begin
     mov rdi, [rbx]
@@ -1124,7 +1177,7 @@ END_FUNC marshal_dump_fn
 ;; is right for the one caller anybody has -- a .pyc, or a file holding one
 ;; object -- and wrong for the other.  DIVERGENCES.md carries it.
 ;; ============================================================================
-extern marshal_loads_fn
+extern marshal_loads_noaudit
 MDL_ARGS  equ 24            ; the one Value handed on to loads
 MDL_DATA  equ 32
 MDL_FILE  equ 40
@@ -1139,6 +1192,10 @@ DEF_FUNC marshal_load_fn, MDL_FRAME
     mov rdi, [rdi]
 
     mov [rbp - MDL_FILE], rdi
+    extern audit_emit_cstr0
+    CSTRING rdi, "marshal.load"
+    call audit_emit_cstr0
+    ERR_M1 .mdl_fail
     CSTRING rdi, "read"
     call str_intern_cstr
     test rax, rax
@@ -1173,7 +1230,7 @@ DEF_FUNC marshal_load_fn, MDL_FRAME
     mov [rbp - MDL_ARGS], rax
     lea rdi, [rbp - MDL_ARGS]
     mov esi, 1
-    call marshal_loads_fn       ; err: its 0 is this function's, once the data is released
+    call marshal_loads_noaudit  ; err: its 0 is this function's, once the data is released
     mov [rbp - MDL_ARGS], rax
     mov rdi, [rbp - MDL_DATA]
     DECREF_V rdi, rsi

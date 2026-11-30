@@ -254,6 +254,114 @@ DEF_FUNC subclass_register, SR_FRAME
 END_FUNC subclass_register
 
 ;; ============================================================================
+;; subclass_rebind_bases(rdi = cls, rsi = old_bases_tuple_or_0, rdx = new_bases_tuple)
+;;   -> void
+;; Removes cls from each old base's SubList (preserving cls's own SubList of
+;; descendants) and adds cls to each new base's SubList under subclass_lock.
+;; ============================================================================
+SRB_CLS   equ 8
+SRB_OLD   equ 16
+SRB_NEW   equ 24
+SRB_IDX   equ 32
+SRB_FRAME equ 40            ; + 2 pushes = 56 -> use 48 (+2=64, 16-aligned)
+SRB_FSIZE equ 48
+global subclass_rebind_bases
+DEF_FUNC subclass_rebind_bases, SRB_FSIZE
+    push rbx
+    push r12
+    mov [rbp - SRB_CLS], rdi
+    mov [rbp - SRB_OLD], rsi
+    mov [rbp - SRB_NEW], rdx
+    RT_LOCK_GATED subclass_lock
+
+    ; 1. Remove cls from each old base's SubList.
+    mov rax, [rbp - SRB_OLD]
+    test rax, rax
+    jz .srb_add_new
+    mov qword [rbp - SRB_IDX], 0
+.srb_old_loop:
+    mov rax, [rbp - SRB_OLD]
+    mov rcx, [rbp - SRB_IDX]
+    cmp rcx, [rax + PyTupleObject.ob_size]
+    jge .srb_add_new
+    inc qword [rbp - SRB_IDX]
+    mov rax, [rax + PyTupleObject.ob_item]
+    mov rdi, [rax + rcx*8]
+    V_TEST_PTR rdi, rax
+    ja .srb_old_loop
+    test rdi, rdi
+    jz .srb_old_loop
+    call sub_list_for_type
+    test rax, rax
+    jz .srb_old_loop
+    mov r12, rax                ; SubList*
+    mov rcx, [r12 + SubList.count]
+.srb_rem_scan:
+    dec rcx
+    js .srb_old_loop
+    mov rdx, [r12 + SubList.items]
+    mov r8, [rdx + rcx*8]
+    cmp r8, [rbp - SRB_CLS]
+    jne .srb_rem_scan
+    mov r9, [r12 + SubList.count]
+    dec r9
+.srb_rem_shift:
+    cmp rcx, r9
+    jge .srb_rem_shrink
+    mov r8, [rdx + rcx*8 + 8]
+    mov [rdx + rcx*8], r8
+    inc rcx
+    jmp .srb_rem_shift
+.srb_rem_shrink:
+    mov [r12 + SubList.count], r9
+    jmp .srb_old_loop
+
+.srb_add_new:
+    ; 2. Add cls to each new base's SubList (avoiding duplicates).
+    mov rax, [rbp - SRB_NEW]
+    test rax, rax
+    jz .srb_done
+    mov qword [rbp - SRB_IDX], 0
+.srb_new_loop:
+    mov rax, [rbp - SRB_NEW]
+    mov rcx, [rbp - SRB_IDX]
+    cmp rcx, [rax + PyTupleObject.ob_size]
+    jge .srb_done
+    inc qword [rbp - SRB_IDX]
+    mov rax, [rax + PyTupleObject.ob_item]
+    mov rbx, [rax + rcx*8]
+    V_TEST_PTR rbx, rax
+    ja .srb_new_loop
+    test rbx, rbx
+    jz .srb_new_loop
+    mov rdi, rbx
+    call sub_list_for_type
+    test rax, rax
+    jz .srb_do_add
+    mov rcx, [rax + SubList.count]
+    mov rdx, [rax + SubList.items]
+.srb_dup_chk:
+    dec rcx
+    js .srb_do_add
+    mov r8, [rdx + rcx*8]
+    cmp r8, [rbp - SRB_CLS]
+    je .srb_new_loop
+    jmp .srb_dup_chk
+.srb_do_add:
+    mov rdi, rbx
+    mov rsi, [rbp - SRB_CLS]
+    call sub_list_add
+    jmp .srb_new_loop
+
+.srb_done:
+    RT_UNLOCK_GATED subclass_lock
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC subclass_rebind_bases
+
+;; ============================================================================
 ;; subclass_unregister(rdi = a type about to be freed) -> void
 ;;
 ;; Out of every list it appears in, and its own list freed if it had one.

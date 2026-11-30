@@ -78,7 +78,7 @@ SKIP = {'__init_subclass__', '__subclasshook__', '__del__', '__class__',
         'sleep', 'settrace', 'setprofile', 'setswitchinterval',
         'setrecursionlimit', '_settraceallthreads', '_setprofileallthreads',
         'set_debug', 'set_threshold', 'freeze', 'disable', 'enable', 'pthread_kill',
-        'excepthook', 'unraisablehook', 'displayhook', 'exit', '_exit',
+        'excepthook', 'unraisablehook', 'displayhook', 'addaudithook', 'exit', '_exit',
         'abort', 'fork', 'kill', 'pause', 'alarm', 'setitimer', 'open',
         'print', 'exec', 'eval', '__import__', 'globals', 'locals', 'vars',
         'dir', 'call_tracing', 'settimeout', 'run', 'throw', 'send', 'close'}

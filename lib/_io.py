@@ -1794,6 +1794,7 @@ def open(file, mode="r", buffering=-1, encoding=None, errors=None,
         # opener that ignores it and returns a descriptor from mkstemp, so an
         # ignored opener opened the directory and raised IsADirectoryError.
         import posix
+        import sys as _sys_audit
         if creating:
             flags = posix.O_CREAT | posix.O_EXCL | posix.O_WRONLY
         elif writing:
@@ -1804,6 +1805,7 @@ def open(file, mode="r", buffering=-1, encoding=None, errors=None,
             flags = posix.O_RDONLY
         if updating:
             flags = (flags & ~(posix.O_RDONLY | posix.O_WRONLY)) | posix.O_RDWR
+        _sys_audit.audit("open", file, raw_mode, flags | getattr(posix, "O_CLOEXEC", 0))
         fd = opener(file, flags)
         if not isinstance(fd, int):
             raise TypeError("expected integer from opener")

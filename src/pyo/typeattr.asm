@@ -309,6 +309,410 @@ DEF_FUNC type_cpython_flags, 8      ; + 1 push = 16, 16-aligned
     ret
 END_FUNC type_cpython_flags
 
+;; ============================================================================
+;; tya_solid_base(rdi = PyTypeObject*) -> rax = solid base PyTypeObject*
+;; Walks tp_base until hitting a non-heaptype or a type that adds instance
+;; storage beyond __dict__ (matches CPython's solid_base / extra_ivars).
+;; ============================================================================
+DEF_FUNC_BARE tya_solid_base
+    mov rax, rdi
+.tsol_loop:
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jz .tsol_done
+    cmp qword [rax + PyTypeObject.tp_tailslots], 0
+    jne .tsol_done
+    mov rcx, [rax + PyTypeObject.tp_base]
+    test rcx, rcx
+    jz .tsol_done
+    ; extra = tp_basicsize - base.tp_basicsize (- 8 if this type newly added __dict__)
+    mov rdx, [rax + PyTypeObject.tp_basicsize]
+    sub rdx, [rcx + PyTypeObject.tp_basicsize]
+    cmp qword [rax + PyTypeObject.tp_dictoffset], 0
+    je .tsol_chk_extra
+    cmp qword [rcx + PyTypeObject.tp_dictoffset], 0
+    jne .tsol_chk_extra
+    sub rdx, 8
+.tsol_chk_extra:
+    test rdx, rdx
+    jg .tsol_done
+    mov rax, rcx
+    jmp .tsol_loop
+.tsol_done:
+    ret
+END_FUNC tya_solid_base
+
+;; ============================================================================
+;; tya_collect_postorder(rdi = PyTypeObject*, rsi = owned PyListObject* worklist)
+;;   -> void
+;; Post-order DFS over live subclasses (via sub_list_snapshot), appending each
+;; unique type once (owned ref in worklist). Reversing worklist yields a valid
+;; topological order (parents before all descendants) even for diamond DAGs.
+;; ============================================================================
+TCP_CLS   equ 8
+TCP_LIST  equ 16
+TCP_SUBS  equ 24
+TCP_IDX   equ 32
+TCP_FRAME equ 48            ; + 2 pushes = 64, 16-aligned
+DEF_FUNC_LOCAL tya_collect_postorder, TCP_FRAME
+    push rbx
+    push r12
+    mov [rbp - TCP_CLS], rdi
+    mov [rbp - TCP_LIST], rsi
+
+    ; Already visited? Linear scan of worklist.
+    mov rcx, [rsi + PyListObject.ob_size]
+    mov rdx, [rsi + PyListObject.ob_item]
+    xor eax, eax
+.tcp_seen:
+    cmp rax, rcx
+    jge .tcp_visit
+    cmp [rdx + rax*8], rdi
+    je .tcp_ret
+    inc rax
+    jmp .tcp_seen
+
+.tcp_visit:
+    extern sub_list_snapshot
+    call sub_list_snapshot
+    mov [rbp - TCP_SUBS], rax
+    test rax, rax
+    jz .tcp_append
+    mov qword [rbp - TCP_IDX], 0
+.tcp_sub_loop:
+    mov rbx, [rbp - TCP_SUBS]
+    mov rcx, [rbp - TCP_IDX]
+    cmp rcx, [rbx + PyListObject.ob_size]
+    jge .tcp_subs_done
+    inc qword [rbp - TCP_IDX]
+    mov rdx, [rbx + PyListObject.ob_item]
+    mov rdi, [rdx + rcx*8]
+    mov rsi, [rbp - TCP_LIST]
+    call tya_collect_postorder
+    jmp .tcp_sub_loop
+.tcp_subs_done:
+    mov rdi, [rbp - TCP_SUBS]
+    call obj_decref
+
+.tcp_append:
+    ; Re-check not already added by a diamond branch
+    mov rdi, [rbp - TCP_CLS]
+    mov rsi, [rbp - TCP_LIST]
+    mov rcx, [rsi + PyListObject.ob_size]
+    mov rdx, [rsi + PyListObject.ob_item]
+    xor eax, eax
+.tcp_seen2:
+    cmp rax, rcx
+    jge .tcp_do_append
+    cmp [rdx + rax*8], rdi
+    je .tcp_ret
+    inc rax
+    jmp .tcp_seen2
+.tcp_do_append:
+    mov rdi, [rbp - TCP_LIST]
+    mov rsi, [rbp - TCP_CLS]
+    extern list_append
+    call list_append            ; err: list is local scratch, never being sorted
+.tcp_ret:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC tya_collect_postorder
+
+;; ============================================================================
+;; tya_set_bases(rdi = class, rsi = new_bases tuple or 0) -> 0 ok, -1 error
+;; Validates post-audit, enforces cycle & solid-base layout checks, stages MRO
+;; updates across the entire descendant DAG with full rollback on error, then
+;; rebinds subclass registrations, refreshes slots, and bumps cache versions.
+;; Fails: -1
+;; ============================================================================
+TSB_CLS   equ 8
+TSB_NEW   equ 16
+TSB_SOLID equ 24
+TSB_EXACT equ 32
+TSB_WORK  equ 40
+TSB_N     equ 48
+TSB_OLDM  equ 56
+TSB_NEWM  equ 64
+TSB_DONE  equ 72
+TSB_FRAME equ 80            ; + 2 pushes = 96, 16-aligned
+DEF_FUNC_LOCAL tya_set_bases, TSB_FRAME
+    push rbx
+    push r12
+    mov [rbp - TSB_CLS], rdi
+    mov [rbp - TSB_NEW], rsi
+    test rsi, rsi
+    jz .tsb_del_err
+    test qword [rdi + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jz .tsb_static_err
+    V_TEST_PTR rsi, rax
+    ja .tsb_type_err
+    extern tuple_type
+    lea rcx, [rel tuple_type]
+    cmp [rsi + PyObject.ob_type], rcx
+    jne .tsb_type_err
+    mov rcx, [rsi + PyTupleObject.ob_size]
+    test rcx, rcx
+    jz .tsb_empty_err
+
+    ; Audit before staging/mutating so reentrant hooks cannot invalidate staged state.
+    extern audit_emit_cstr3
+    CSTRING rdi, "object.__setattr__"
+    mov rsi, [rbp - TSB_CLS]
+    mov rdx, [rel tya_names + 8]    ; "__bases__" str
+    mov rcx, [rbp - TSB_NEW]
+    call audit_emit_cstr3
+    ERR_M1 .tsb_fail
+
+    ; Re-validate every base (type, no direct/indirect cycle, compatible solid base).
+    mov rdi, [rbp - TSB_CLS]
+    test qword [rdi + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jz .tsb_static_err
+    call tya_solid_base
+    mov [rbp - TSB_SOLID], rax
+    mov qword [rbp - TSB_EXACT], 0
+
+    mov rax, [rbp - TSB_NEW]
+    mov rcx, [rax + PyTupleObject.ob_size]
+    test rcx, rcx
+    jz .tsb_empty_err
+    xor r12d, r12d
+.tsb_chk:
+    mov rax, [rbp - TSB_NEW]
+    cmp r12, [rax + PyTupleObject.ob_size]
+    jge .tsb_chk_done
+    mov rbx, [rax + PyTupleObject.ob_item]
+    mov rbx, [rbx + r12*8]
+    V_TEST_PTR rbx, rdx
+    ja .tsb_item_err
+    test rbx, rbx
+    jz .tsb_item_err
+    mov rdx, [rbx + PyObject.ob_type]
+    test dword [rdx + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
+    jz .tsb_item_err
+    ; Reject direct or indirect inheritance cycles: issubclass(base, cls)
+    mov rdi, rbx
+    mov rsi, [rbp - TSB_CLS]
+    call type_is_subtype
+    test eax, eax
+    jnz .tsb_cycle_err
+    ; Layout compatibility: solid_base(cls) must be a subtype of solid_base(base)
+    mov rdi, rbx
+    call tya_solid_base
+    mov rbx, rax                ; sb = solid_base(base)
+    cmp rbx, [rbp - TSB_SOLID]
+    jne .tsb_chk_sub_solid
+    mov qword [rbp - TSB_EXACT], 1
+    jmp .tsb_chk_next
+.tsb_chk_sub_solid:
+    mov rdi, [rbp - TSB_SOLID]
+    mov rsi, rbx
+    call type_is_subtype
+    test eax, eax
+    jz .tsb_layout_err
+.tsb_chk_next:
+    inc r12
+    jmp .tsb_chk
+
+.tsb_chk_done:
+    ; At least one new base must preserve cls's solid base (e.g. int subclass
+    ; cannot drop int to inherit only from object).
+    cmp qword [rbp - TSB_EXACT], 0
+    je .tsb_layout_err
+
+    ; Collect cls and all live descendants in post-order, then reverse for
+    ; topological order (cls at index 0, every parent before its children).
+    xor edi, edi
+    extern list_new
+    call list_new
+    mov [rbp - TSB_WORK], rax
+    mov rdi, [rbp - TSB_CLS]
+    mov rsi, rax
+    call tya_collect_postorder
+    mov rax, [rbp - TSB_WORK]
+    mov rcx, [rax + PyListObject.ob_size]
+    mov [rbp - TSB_N], rcx
+    ; Reverse worklist in place
+    mov rdx, [rax + PyListObject.ob_item]
+    xor r8d, r8d
+    lea r9, [rcx - 1]
+.tsb_rev:
+    cmp r8, r9
+    jge .tsb_rev_done
+    mov rax, [rdx + r8*8]
+    mov rbx, [rdx + r9*8]
+    mov [rdx + r8*8], rbx
+    mov [rdx + r9*8], rax
+    inc r8
+    dec r9
+    jmp .tsb_rev
+.tsb_rev_done:
+
+    ; Allocate old_mro[] and new_mro[] staging arrays.
+    mov rdi, [rbp - TSB_N]
+    shl rdi, 3
+    extern ap_malloc
+    call ap_malloc
+    mov [rbp - TSB_OLDM], rax
+    mov rdi, [rbp - TSB_N]
+    shl rdi, 3
+    call ap_malloc
+    mov [rbp - TSB_NEWM], rax
+
+    ; Snapshot old_mro[i] for every class in worklist.
+    mov rax, [rbp - TSB_WORK]
+    mov rdx, [rax + PyListObject.ob_item]
+    mov r8, [rbp - TSB_OLDM]
+    xor ecx, ecx
+.tsb_save_mro:
+    cmp rcx, [rbp - TSB_N]
+    jge .tsb_stage
+    mov rbx, [rdx + rcx*8]
+    mov rax, [rbx + PyTypeObject.tp_mro]
+    mov [r8 + rcx*8], rax
+    inc rcx
+    jmp .tsb_save_mro
+
+.tsb_stage:
+    ; Compute and tentatively install new MROs in topological order.
+    mov qword [rbp - TSB_DONE], 0
+.tsb_mro_loop:
+    mov r12, [rbp - TSB_DONE]
+    cmp r12, [rbp - TSB_N]
+    jge .tsb_commit
+    mov rax, [rbp - TSB_WORK]
+    mov rax, [rax + PyListObject.ob_item]
+    mov rbx, [rax + r12*8]      ; target class
+    mov rdi, rbx
+    test r12, r12
+    jnz .tsb_sub_bases
+    mov rsi, [rbp - TSB_NEW]
+    jmp .tsb_do_mro
+.tsb_sub_bases:
+    mov rsi, [rbx + PyTypeObject.tp_bases]
+.tsb_do_mro:
+    extern mro_compute
+    call mro_compute
+    ERR_NULL .tsb_rollback
+    mov rcx, [rbp - TSB_NEWM]
+    mov [rcx + r12*8], rax
+    mov [rbx + PyTypeObject.tp_mro], rax
+    inc qword [rbp - TSB_DONE]
+    jmp .tsb_mro_loop
+
+.tsb_rollback:
+    ; Restore every tentatively replaced tp_mro and free staged MRO tuples.
+    mov r12, [rbp - TSB_DONE]
+.tsb_rb_loop:
+    test r12, r12
+    jz .tsb_rb_free
+    dec r12
+    mov rax, [rbp - TSB_WORK]
+    mov rax, [rax + PyListObject.ob_item]
+    mov rbx, [rax + r12*8]
+    mov rcx, [rbp - TSB_OLDM]
+    mov rax, [rcx + r12*8]
+    mov [rbx + PyTypeObject.tp_mro], rax
+    mov rcx, [rbp - TSB_NEWM]
+    mov rdi, [rcx + r12*8]
+    call obj_decref
+    jmp .tsb_rb_loop
+.tsb_rb_free:
+    mov rdi, [rbp - TSB_OLDM]
+    extern ap_free
+    call ap_free
+    mov rdi, [rbp - TSB_NEWM]
+    call ap_free
+    mov rdi, [rbp - TSB_WORK]
+    call obj_decref
+    jmp .tsb_fail
+
+.tsb_commit:
+    ; All MROs succeeded! Swap cls->tp_bases/tp_base, rebind subclass lists,
+    ; release old MROs/bases, refresh inherited slots, and bump cache versions.
+    mov rbx, [rbp - TSB_CLS]
+    mov rdi, [rbp - TSB_NEW]
+    call obj_incref
+    mov r12, [rbx + PyTypeObject.tp_bases]  ; old_bases (owned ref)
+    mov rax, [rbp - TSB_NEW]
+    mov [rbx + PyTypeObject.tp_bases], rax
+    mov rcx, [rax + PyTupleObject.ob_item]
+    mov rcx, [rcx]
+    mov [rbx + PyTypeObject.tp_base], rcx
+
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, rax
+    extern subclass_rebind_bases
+    call subclass_rebind_bases
+
+    test r12, r12
+    jz .tsb_drop_old_mros
+    mov rdi, r12
+    call obj_decref
+
+.tsb_drop_old_mros:
+    xor r12d, r12d
+.tsb_dom_loop:
+    cmp r12, [rbp - TSB_N]
+    jge .tsb_free_stage
+    mov rcx, [rbp - TSB_OLDM]
+    mov rdi, [rcx + r12*8]
+    test rdi, rdi
+    jz .tsb_dom_next
+    call obj_decref
+.tsb_dom_next:
+    inc r12
+    jmp .tsb_dom_loop
+
+.tsb_free_stage:
+    mov rdi, [rbp - TSB_OLDM]
+    call ap_free
+    mov rdi, [rbp - TSB_NEWM]
+    call ap_free
+    mov rdi, [rbp - TSB_WORK]
+    call obj_decref
+
+    ; Recompute inherited protocol slots and invalidate caches for cls + tree.
+    mov rdi, [rbp - TSB_CLS]
+    extern type_install_slots_tree
+    call type_install_slots_tree
+    mov rdi, [rbp - TSB_CLS]
+    call type_bump_version_tree
+
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+.tsb_del_err:
+    SET_EXC exc_TypeError_type, "can't delete __bases__ attribute"
+    jmp .tsb_fail
+.tsb_static_err:
+    SET_EXC exc_TypeError_type, "cannot set '__bases__' attribute of immutable type"
+    jmp .tsb_fail
+.tsb_type_err:
+    SET_EXC exc_TypeError_type, "can only assign tuple to __bases__"
+    jmp .tsb_fail
+.tsb_empty_err:
+    SET_EXC exc_TypeError_type, "can only assign non-empty tuple to __bases__"
+    jmp .tsb_fail
+.tsb_item_err:
+    SET_EXC exc_TypeError_type, "bases must be types"
+    jmp .tsb_fail
+.tsb_cycle_err:
+    SET_EXC exc_TypeError_type, "a __bases__ item causes an inheritance cycle"
+    jmp .tsb_fail
+.tsb_layout_err:
+    SET_EXC exc_TypeError_type, "__bases__ assignment: object layout differs"
+.tsb_fail:
+    mov rax, -1
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC tya_set_bases
+
 section .rodata
 align 8
 tya_getters:
@@ -351,7 +755,11 @@ DEF_FUNC type_dict_add_attrs, TDA_FRAME
     mov [rcx + rbx*8], rax
     lea rcx, [rel tya_getters]
     mov rdi, [rcx + rbx*8]
-    xor esi, esi                ; read-only, as CPython's are
+    xor esi, esi                ; read-only by default
+    cmp rbx, 1                  ; slot 1 is __bases__
+    jne .tda_mk_gs
+    lea rsi, [rel tya_set_bases]
+.tda_mk_gs:
     mov rdx, rax
     call getset_descr_new
     test rax, rax
@@ -525,6 +933,24 @@ DEF_FUNC type_setattr
     pop rsi
     test eax, eax
     jz .ts_requalify
+
+    ; --- __bases__ updates tp_bases / tp_base / tp_mro ---
+    lea rdi, [rsi + PyStrObject.data]
+    push rsi
+    push rdx
+    CSTRING rsi, "__bases__"
+    call ap_strcmp
+    pop rdx
+    pop rsi
+    test eax, eax
+    jnz .ts_not_name
+    mov rdi, rbx
+    mov rsi, rdx
+    call tya_set_bases          ; err: status returned directly
+    pop rcx
+    pop rbx
+    leave
+    ret
 .ts_not_name:
     mov rdi, rbx
     mov rdi, [rbx + PyTypeObject.tp_dict]
@@ -668,6 +1094,18 @@ DEF_FUNC type_setattr
     mov rcx, [rbx + PyTypeObject.tp_flags]
     test rcx, TYPE_FLAG_HEAPTYPE
     jz .ts_rename_static
+    push rax
+    push rsi
+    CSTRING rdi, "object.__setattr__"
+    mov rdx, rsi                ; "__name__" str
+    mov rsi, rbx                ; class
+    mov rcx, rax                ; new name str
+    call audit_emit_cstr3       ; err: tested below after pops
+    pop rsi
+    pop r8                      ; saved new name str
+    test rax, rax
+    js .ts_fail
+    mov rax, r8
     mov rdi, rax
     push rax
     call obj_incref

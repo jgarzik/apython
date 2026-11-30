@@ -81,8 +81,10 @@ def LOG_UPTO(pri):
 
 def _default_ident():
     import sys
-    argv0 = (sys.argv[0] if getattr(sys, "argv", None) else "") or ""
-    return os.path.basename(argv0) or "python"
+    argv = getattr(sys, "argv", None)
+    if not argv or not argv[0]:
+        return None
+    return os.path.basename(argv[0]) or None
 
 
 def _open():
@@ -106,12 +108,19 @@ def _open():
     return s
 
 
-def openlog(ident=None, logoption=0, facility=LOG_USER):
+_UNSET = object()
+
+
+def openlog(ident=_UNSET, logoption=0, facility=LOG_USER):
     """Set the tag, the options and the default facility for later calls."""
     global _ident, _logoption, _facility
-    if ident is not None and not isinstance(ident, str):
+    import sys
+    if ident is _UNSET:
+        ident = _default_ident()
+    elif ident is not None and not isinstance(ident, str):
         raise TypeError("openlog() argument 'ident' must be str, not %s"
                         % type(ident).__name__)
+    sys.audit("syslog.openlog", ident, logoption, facility)
     _ident = _default_ident() if ident is None else ident
     _logoption = logoption
     _facility = facility
@@ -122,6 +131,8 @@ def openlog(ident=None, logoption=0, facility=LOG_USER):
 def closelog():
     """Drop the connection and forget the ident, as CPython's does."""
     global _sock, _connected, _ident, _logoption, _facility
+    import sys
+    sys.audit("syslog.closelog")
     if _sock is not None:
         _sock.close()
     _sock = None
@@ -136,6 +147,8 @@ def setlogmask(maskpri):
     QUERY, which is syslog(3)'s rule and the one a caller relies on to read
     the mask without changing it."""
     global _logmask
+    import sys
+    sys.audit("syslog.setlogmask", maskpri)
     old = _logmask
     if maskpri:
         _logmask = maskpri
@@ -148,18 +161,22 @@ def syslog(priority, message=None):
     A priority with no facility bits takes the one openlog() set, which is
     what the `priority | facility` arithmetic in every caller assumes.
     """
+    import sys
     if message is None:
         message = priority
         priority = LOG_INFO
     if not isinstance(message, str):
         raise TypeError("syslog() argument 'message' must be str, not %s"
                         % type(message).__name__)
+    sys.audit("syslog.syslog", priority, message)
+    if _ident is None:
+        openlog()
     if not _logmask & LOG_MASK(priority & 7):
         return None
     if not priority & ~7:
         priority |= _facility
 
-    ident = _ident if _ident is not None else _default_ident()
+    ident = _ident or _default_ident() or "python"
     tag = ident
     if _logoption & LOG_PID:
         tag = "%s[%d]" % (ident, os.getpid())

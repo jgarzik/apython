@@ -187,6 +187,7 @@ struc PyMemoryViewObject
     ; what anything handing the raw pointer to a syscall has to insist on.
     .mv_stride:   resq 1  ; +72
     .mv_exports:  resq 1  ; blocking I/O borrows the view's buffer
+    .mv_hash:     resq 1  ; cached hash (-1 if not yet computed; survives release)
 endstruc
 
 ; A released memoryview: mv_buf is 0 and every operation raises.  The source
@@ -765,6 +766,7 @@ struc PyPropertyObject
     .prop_doc:    resq 1  ; +48: __doc__, a str or NULL (writable attribute)
     .prop_name:   resq 1  ; +56: attribute name, a str or NULL (set via
                           ;      __set_name__ for Python 3.12 error messages)
+    .prop_getter_doc: resq 1 ; +64: 1 if prop_doc came from fget.__doc__
 endstruc
 
 ; Generator object

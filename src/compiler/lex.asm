@@ -1702,13 +1702,20 @@ DEF_FUNC lex_run, LR_FRAME
     mov r8, r15
     sub r8, [r14 + Lexer.line_start]    ; the column, before rdx is claimed
     push r8
+    mov r15d, r11d                      ; preserve 1 vs 3 (triple-quoted) across calls
     ; CPython names the line the scan gave up on, which for a triple-quoted
     ; literal is not the line the token started on, and ends the span where it
     ; begins rather than one character later.
     call comp_msg_start
     push rax                    ; the buffer, which is the message
     mov rdi, rax
+    cmp r15d, 3
+    je .str_unterm_triple
     CSTRING rsi, "unterminated string literal (detected at line "
+    jmp .str_unterm_prefix
+.str_unterm_triple:
+    CSTRING rsi, "unterminated triple-quoted string literal (detected at line "
+.str_unterm_prefix:
     call comp_msg_cstr
     mov rdi, rax
     mov esi, [r14 + Lexer.lineno]

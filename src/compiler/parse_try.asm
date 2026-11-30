@@ -110,6 +110,7 @@ DEF_FUNC ps_try, PT2_FRAME
 
 .have_except:
 
+    mov qword [rbp - PT2_STAR], -1
     mov rdi, rbx
     call ast_mark
     mov [rbp - PT2_HMARK], rax
@@ -133,11 +134,24 @@ DEF_FUNC ps_try, PT2_FRAME
     ; the try.  The mixed form is a syntax error CPython also rejects.
     mov rdi, rbx
     call par_kind
+    xor ecx, ecx
     cmp eax, TOK_STAR
-    jne .not_star
+    jne .chk_star_mix
     mov rdi, rbx
     call par_advance
-    mov qword [rbp - PT2_STAR], 1
+    mov ecx, 1
+.chk_star_mix:
+    mov rax, [rbp - PT2_STAR]
+    cmp rax, -1
+    je .set_star
+    cmp rax, rcx
+    je .not_star
+    mov rdi, rbx
+    CSTRING rsi, "cannot have both 'except' and 'except*'"
+    call par_syntax_error
+    jmp .fail
+.set_star:
+    mov [rbp - PT2_STAR], rcx
 .not_star:
 
     mov rdi, rbx
@@ -299,6 +313,8 @@ DEF_FUNC ps_try, PT2_FRAME
     mov rdx, [rbp - PT2_FIN]
     mov [rax + AstNode.c], edx
     mov rdx, [rbp - PT2_STAR]
+    cmp rdx, 1
+    sete dl
     mov [rax + AstNode.subkind], dl
     mov rax, [rbp - PT2_NODE]
     pop rbx
