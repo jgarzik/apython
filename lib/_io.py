@@ -29,6 +29,7 @@ rest.
 import _codecs
 import _iocore
 import _thread
+import _threadcore
 import abc
 
 from _iocore import (BlockingIOError, BytesIO, DEFAULT_BUFFER_SIZE, FileIO,
@@ -633,40 +634,11 @@ class _BufferedIOMixin(BufferedIOBase):
         self.close()
 
 
-class _BufferedLock:
-    """Non-reentrant per-stream lock that raises RuntimeError on same-thread
-    signal re-entry instead of self-deadlocking (matching CPython's _io).
-    Does NOT hold a reference to the owning stream so immediate refcount-0
-    finalization (__del__ flushing on `open(p, 'wb').write(...)`) still fires."""
-    def __init__(self, label):
-        self._lock = _thread.allocate_lock()
-        self._owner = 0
-        self._label = label
-
-    def __enter__(self):
-        tid = _thread.get_ident()
-        if not self._lock.acquire(False):
-            if self._owner == tid:
-                raise RuntimeError(f"reentrant call inside {self._label}")
-            import sys
-            if sys.is_finalizing():
-                import posix
-                msg = (
-                    f"Fatal Python error: _enter_buffered_busy: could not "
-                    f"acquire lock for {self._label} at interpreter shutdown, "
-                    f"possibly due to daemon threads\n"
-                )
-                try:
-                    posix.write(2, msg.encode("utf-8", "replace"))
-                except OSError:
-                    pass
-                posix._exit(1)
-            self._lock.acquire()
-        self._owner = tid
-
-    def __exit__(self, *args):
-        self._owner = 0
-        self._lock.release()
+def _BufferedLock(label):
+    """Non-reentrant per-stream lock implemented in native _threadcore so
+    acquire+owner tracking and owner clear+release have no Python signal
+    re-entry window. Does NOT reference the owning stream."""
+    return _threadcore.owned_lock_new(label)
 
 
 class BufferedReader(_BufferedIOMixin):
