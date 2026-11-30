@@ -1422,13 +1422,20 @@ DEF_FUNC_LOCAL code_hash, CH_FRAME
     cmp rdx, r10
     ja .ch_code_done
     movzx edx, byte [rcx + PyCodeObject.co_code + rsi]
-    movzx edx, byte [r8 + rdx]
+    cmp edx, 200
+    jb .ch_op_ok
+    cmp edx, 244
+    jae .ch_op_ok
+    movzx r11d, byte [r8 + rdx - 200]
+    test r11d, r11d
+    cmovnz edx, r11d
+.ch_op_ok:
     imul rax, rax, 1000003
     xor rax, rdx
     movzx r11d, byte [rcx + PyCodeObject.co_code + rsi + 1]
     imul rax, rax, 1000003
     xor rax, r11
-    movzx edx, byte [r9 + rdx*4 + 2]
+    movzx edx, byte [r9 + rdx*4]        ; cache word count at op_meta[op].cache (+0)
     inc edx
     shl edx, 1
     add rsi, rdx
@@ -1515,16 +1522,30 @@ DEF_FUNC_LOCAL code_richcompare, CRC_FRAME
     cmp rax, r10
     ja .crc_code_eq
     movzx eax, byte [rbx + PyCodeObject.co_code + rcx]
-    movzx eax, byte [r8 + rax]
+    cmp eax, 200
+    jb .crc_l_ok
+    cmp eax, 244
+    jae .crc_l_ok
+    movzx r11d, byte [r8 + rax - 200]
+    test r11d, r11d
+    cmovnz eax, r11d
+.crc_l_ok:
     movzx edx, byte [r12 + PyCodeObject.co_code + rcx]
-    movzx edx, byte [r8 + rdx]
+    cmp edx, 200
+    jb .crc_r_ok
+    cmp edx, 244
+    jae .crc_r_ok
+    movzx r11d, byte [r8 + rdx - 200]
+    test r11d, r11d
+    cmovnz edx, r11d
+.crc_r_ok:
     cmp eax, edx
     jne .crc_notequal
     movzx r11d, byte [rbx + PyCodeObject.co_code + rcx + 1]
     movzx edx, byte [r12 + PyCodeObject.co_code + rcx + 1]
     cmp r11d, edx
     jne .crc_notequal
-    movzx edx, byte [r9 + rax*4 + 2]    ; cache word count
+    movzx edx, byte [r9 + rax*4]        ; cache word count at op_meta[op].cache (+0)
     inc edx
     shl edx, 1
     add rcx, rdx

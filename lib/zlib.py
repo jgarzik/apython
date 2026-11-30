@@ -269,13 +269,19 @@ def decompressobj(wbits=MAX_WBITS, zdict=b""):
 
 def compress(data, /, level=Z_DEFAULT_COMPRESSION, wbits=MAX_WBITS):
     """Compress data in one call."""
-    c = Compress(level, DEFLATED, wbits, DEF_MEM_LEVEL, Z_DEFAULT_STRATEGY)
+    try:
+        c = Compress(level, DEFLATED, wbits, DEF_MEM_LEVEL, Z_DEFAULT_STRATEGY)
+    except ValueError as e:
+        raise error(str(e)) from None
     return c.compress(data) + c.flush()
 
 
 def decompress(data, /, wbits=MAX_WBITS, bufsize=DEF_BUF_SIZE):
     """Decompress data in one call."""
-    d = Decompress(wbits)
+    try:
+        d = Decompress(wbits)
+    except ValueError as e:
+        raise error(str(e)) from None
     out = d.decompress(data)
     out += d.flush()
     if not d.eof:
