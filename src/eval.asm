@@ -441,14 +441,22 @@ END_FUNC eval_dispatch
 ;; entry per site on the indirect jump precisely so each predicts its own
 ;; successor.
 ;;
-;; Two independent reasons to be here -- `-t` printing opcodes and
-;; sys.settrace wanting line events -- so eval_hook_mask says which, and both
-;; run when both are on.  rax holds the opcode and ecx the argument, exactly
+;; The mask selects opcode printing, trace events, and fault snapshots.
+;; rax holds the opcode and ecx the argument, exactly
 ;; as the real handler expects them.
 ;; ============================================================================
 DEF_FUNC_BARE eval_hook_thunk
     push rax
     push rcx                    ; two pushes: rsp keeps whatever alignment it had
+    test qword [rel eval_hook_mask], 4
+    jz .eht_no_snapshot
+    mov rdi, [gs:ThreadState.ts_self]
+    mov rsi, r12
+    extern faultdump_publish
+    call faultdump_publish
+    mov rax, [rsp + 8]
+    mov rcx, [rsp]
+.eht_no_snapshot:
     test qword [rel eval_hook_mask], 1
     jz .eht_no_print
     mov edi, eax

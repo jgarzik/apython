@@ -85,8 +85,7 @@ align 64
 systrace_lock:   dd 0
 align 8
 
-; bit 0 = the -t opcode printer, bit 1 = sys.settrace.  Two independent
-; reasons to want the same table, so they cannot simply overwrite each other.
+; bit 0 = -t opcode printer, bit 1 = sys.settrace, bit 2 = fault snapshots.
 global eval_hook_mask
 eval_hook_mask:  dq 0
 

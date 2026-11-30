@@ -63,6 +63,7 @@ extern statistics_module_create
 extern symtable_module_create
 extern pyexpat_module_create
 extern thread_module_create
+extern faulthandler_module_create
 extern tracemalloc_module_create
 extern uuid_module_create
 
@@ -96,6 +97,7 @@ bm_n_curses:  db "_curses", 0
 bm_n_curses_panel: db "_curses_panel", 0
 bm_n_dbm:      db "_dbm", 0
 bm_n_elementtree: db "_elementtree", 0
+bm_n_faulthandler: db "_faulthandler", 0
 bm_n_functools: db "_functools", 0
 bm_n_gdbm:     db "_gdbm", 0
 bm_n_heapq:    db "_heapq", 0
@@ -141,6 +143,7 @@ builtin_module_table:
     dq bm_n_curses_panel, curses_panel_module_create
     dq bm_n_dbm,      dbm_module_create
     dq bm_n_elementtree, elementtree_module_create
+    dq bm_n_faulthandler, faulthandler_module_create
     dq bm_n_functools, functools_module_create
     dq bm_n_gdbm,     gdbm_module_create
     dq bm_n_heapq,    heapq_module_create

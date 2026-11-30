@@ -1,16 +1,4 @@
-# faulthandler, which is a lib/ stand-in here rather than a C module.
-#
-# CPython's has to be C: its whole point is to report a crash, and by then
-# calling into the interpreter is not safe.  This one is Python over the
-# `signal` module, which reports faults a program causes DELIBERATELY and
-# hangs that are not wedged inside a C loop, and is silent for a real
-# SIGSEGV -- the eval loop that delivers a Python-level handler is never
-# reached.  DIVERGENCES.md records that.
-#
-# What the tests below compare is the API and the report's FORMAT, both of
-# which are CPython's exactly.  The thread id in the header is not: CPython
-# prints a real pointer and this prints zero, because there is only ever one
-# thread, so the header is normalised away.
+# Exercise the public faulthandler API and normalize the thread identifier.
 import os
 import signal
 import sys

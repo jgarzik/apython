@@ -1,37 +1,10 @@
-"""faulthandler - dump the Python traceback on a fault or a timeout.
-
-CPython's is a C module, and it has to be: its whole point is to report a
-crash, and by then calling into the interpreter is not safe.  This one is
-Python over the `signal` module, and the difference is worth stating plainly
-rather than discovering.
-
-What works
-----------
-`dump_traceback` walks the frame chain with sys._getframe and writes it in
-CPython's format.  `register` and `unregister` are signal.signal, so a signal
-a program sends itself -- SIGUSR1, SIGTERM -- really does dump a traceback.
-`dump_traceback_later` is signal.setitimer with SIGALRM, so a watchdog over
-code that keeps running really does fire.  `enable`, `disable` and
-`is_enabled` install and remove handlers for the fatal signals.
-
-What does not
--------------
-A handler here runs the way every Python-level signal handler in this tree
-runs: the C handler records the signal and the eval loop delivers it at the
-top of an instruction.  That is fine for a signal a program RAISES and for a
-timer, and it is not fine for a genuine SIGSEGV -- the process is already in a
-state where the eval loop will not be reached, so the report never comes.
-CPython's C handler writes the traceback from the signal context itself and
-does not need the interpreter.
-
-So this reports faults a program causes deliberately and hangs that are not
-wedged inside a C loop, and it is silent for a real crash.  That is recorded
-in DIVERGENCES.md.  `all_threads` is accepted and ignored, because there is
-only ever one.
-"""
+"""Dump Python stacks on fatal signals, user signals, and timeouts."""
 
 import signal
 import sys
+
+import _faulthandler
+from _faulthandler import disable, is_enabled, _read_null, _sigabrt, _sigfpe, _sigsegv
 
 __all__ = [
     "enable", "disable", "is_enabled", "dump_traceback",
@@ -39,33 +12,42 @@ __all__ = [
     "dump_traceback_later", "cancel_dump_traceback_later",
 ]
 
-# The signals CPython's enable() takes over, with the words it reports them
-# by -- "Segmentation fault", not "SIGSEGV".
-_FATAL = (
-    ("SIGSEGV", "Segmentation fault"),
-    ("SIGFPE", "Floating point exception"),
-    ("SIGABRT", "Aborted"),
-    ("SIGBUS", "Bus error"),
-    ("SIGILL", "Illegal instruction"),
-)
+_state = {"registered": {}, "later": None}
 
-_state = {
-    "enabled": False,
-    "file": None,
-    "saved": {},        # signum -> the handler enable() displaced
-    "registered": {},   # signum -> (file, chain, previous handler)
-    "later": None,      # (file, exit) while a timer is armed
-}
+
+def _destination(file):
+    if file is None:
+        file = sys.stderr
+        if file is None:
+            raise RuntimeError("sys.stderr is None")
+    elif isinstance(file, int):
+        if file < 0:
+            raise ValueError("file is not a valid file descriptor")
+        return file, None
+    fd = file.fileno()
+    if not isinstance(fd, int) or not 0 <= fd < 2**31 - 1:
+        raise RuntimeError("file.fileno() is not a valid file descriptor")
+    try:
+        file.flush()
+    except BaseException:
+        pass
+    return fd, file
+
+
+def enable(file=None, all_threads=True):
+    """Enable traceback dumps for fatal signals."""
+    fd, file = _destination(file)
+    _faulthandler.enable(fd, bool(all_threads), file)
+
+
+def dump_traceback(file=None, all_threads=True):
+    """Write the current thread's stack, or all Python threads' stacks."""
+    fd, file = _destination(file)
+    _faulthandler.dump_traceback(fd, bool(all_threads))
 
 
 def _fileno(file):
-    """CPython takes a file object or a raw fd; regrtest passes an fd."""
-    if file is None:
-        file = sys.stderr
-    if isinstance(file, int):
-        return file
-    fd = file.fileno()
-    return fd
+    return _destination(file)[0]
 
 
 def _write(fd, text):
@@ -78,80 +60,22 @@ def _write(fd, text):
         data = data[n:]
 
 
-def _frames(frame):
-    out = []
+def _dump(fd, frame):
+    lines = ["Stack (most recent call first):\n"]
     while frame is not None:
-        out.append(frame)
-        frame = frame.f_back
-    return out
-
-
-def _dump(fd, frame, header="Current thread"):
-    lines = ["%s 0x%016x (most recent call first):\n" % (header, 0)]
-    for f in _frames(frame):
-        code = f.f_code
+        code = frame.f_code
         lines.append('  File "%s", line %d in %s\n'
-                     % (code.co_filename, f.f_lineno, code.co_name))
+                     % (code.co_filename, frame.f_lineno, code.co_name))
+        frame = frame.f_back
     _write(fd, "".join(lines))
 
 
-def dump_traceback(file=None, all_threads=True):
-    """Write the current thread's traceback to `file` (default sys.stderr)."""
-    _dump(_fileno(file), sys._getframe(1))
-
-
-def _make_handler(fd, name, chain_to=None, exit_after=False):
-    # `name` is None for register(), which dumps the traceback and nothing
-    # else; only enable()'s fatal handlers announce themselves, and they do it
-    # in CPython's words.
+def _make_handler(fd, previous):
     def handler(signum, frame):
-        if name is not None:
-            _write(fd, "Fatal Python error: %s\n\n" % (name,))
         _dump(fd, frame)
-        if chain_to is not None and callable(chain_to):
-            chain_to(signum, frame)
-        if exit_after:
-            import os
-            os._exit(1)
+        if callable(previous):
+            previous(signum, frame)
     return handler
-
-
-def enable(file=None, all_threads=True):
-    """Install a handler for each fatal signal.
-
-    See the module docstring: a real SIGSEGV will not reach it.
-    """
-    fd = _fileno(file)
-    disable()
-    saved = {}
-    for name, reported in _FATAL:
-        signum = getattr(signal, name, None)
-        if signum is None:
-            continue
-        try:
-            saved[signum] = signal.signal(signum, _make_handler(fd, reported))
-        except (OSError, ValueError, RuntimeError):
-            continue
-    _state["saved"] = saved
-    _state["enabled"] = True
-    _state["file"] = fd
-
-
-def disable():
-    """Remove the handlers enable() installed."""
-    for signum, previous in _state["saved"].items():
-        try:
-            signal.signal(signum, previous if previous is not None
-                          else signal.SIG_DFL)
-        except (OSError, ValueError, RuntimeError):
-            pass
-    _state["saved"] = {}
-    _state["enabled"] = False
-    _state["file"] = None
-
-
-def is_enabled():
-    return _state["enabled"]
 
 
 def register(signum, file=None, all_threads=True, chain=False):
@@ -159,7 +83,7 @@ def register(signum, file=None, all_threads=True, chain=False):
     signum = int(signum)
     fd = _fileno(file)
     previous = signal.getsignal(signum)
-    handler = _make_handler(fd, None, chain_to=previous if chain else None)
+    handler = _make_handler(fd, previous if chain else None)
     signal.signal(signum, handler)
     _state["registered"][signum] = (fd, chain, previous)
 
