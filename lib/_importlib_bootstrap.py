@@ -93,6 +93,76 @@ def _find_and_load(name):
         raise
 
 
+def _resolve_relative(name, globals_, level):
+    """Resolve a relative module name against caller globals (CPython resolve_name)."""
+    import _warnings
+    try:
+        package = globals_.get("__package__")
+        spec = globals_.get("__spec__")
+        if package is not None:
+            if not isinstance(package, str):
+                raise TypeError("package must be a string")
+            if spec is not None:
+                parent = spec.parent
+                if package != parent:
+                    _warnings.warn(
+                        "__package__ != __spec__.parent",
+                        DeprecationWarning,
+                        stacklevel=2,
+                    )
+        elif spec is not None:
+            package = spec.parent
+            if not isinstance(package, str):
+                raise TypeError("__spec__.parent must be a string")
+        else:
+            _warnings.warn(
+                "can't resolve package from __spec__ or __package__, "
+                "falling back on __name__ and __path__",
+                ImportWarning,
+                stacklevel=2,
+            )
+            if "__name__" not in globals_:
+                raise KeyError("'__name__' not in globals")
+            package = globals_["__name__"]
+            if not isinstance(package, str):
+                raise TypeError("__name__ must be a string")
+            if "__path__" not in globals_:
+                dot = package.rfind(".")
+                if dot == -1:
+                    raise ImportError(
+                        "attempted relative import with no known parent package"
+                    )
+                package = package[:dot]
+
+        if not package:
+            raise ImportError(
+                "attempted relative import with no known parent package"
+            )
+        last_dot = len(package)
+        for _ in range(1, level):
+            last_dot = package.rfind(".", 0, last_dot)
+            if last_dot == -1:
+                raise ImportError(
+                    "attempted relative import beyond top-level package"
+                )
+        base = package[:last_dot]
+        if not name:
+            return base
+        return base + "." + name
+    except BaseException as exc:
+        _remove_importlib_frames(exc)
+        raise
+
+
+def _handle_fromlist(module, fromlist):
+    """Ensure submodules named in fromlist are imported (CPython _handle_fromlist)."""
+    try:
+        return _bootstrap._handle_fromlist(module, fromlist, _import)
+    except BaseException as exc:
+        _remove_importlib_frames(exc)
+        raise
+
+
 def _ensure_initialized(name):
     """Wait until `name`, found in sys.modules, has finished importing.
 
