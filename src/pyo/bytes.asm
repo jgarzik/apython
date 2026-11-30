@@ -374,12 +374,17 @@ DEF_FUNC bytes_contains, BCN_FRAME
     cmp edx, TAG_PTR
     jne .bc_type_error
     mov rax, [rsi + PyObject.ob_type]
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
-    je .bc_sub
-    REQUIRE_INT_TYPE rax, rcx, .bc_type_error
+    REQUIRE_INT_TYPE rax, rcx, .bc_try_bytes_like
     mov edx, TAG_PTR            ; the macro above clobbered the tag register
     jmp .bc_byte
+.bc_try_bytes_like:
+    mov rdi, rsi
+    call bytes_like_ptr_len
+    test ecx, ecx
+    jz .bc_type_error
+    mov r14, rax                ; needle data
+    mov r12, r10                ; needle length
+    jmp .bc_sub_have_ptr
 .bc_immediate:
     mov edx, TAG_SMALLINT
 .bc_byte:
@@ -420,8 +425,9 @@ DEF_FUNC bytes_contains, BCN_FRAME
 .bc_sub:
     ; Naive subsequence search: needle is short in practice.
     mov r12, [rsi + PyBytesObject.ob_size]      ; needle length
-    mov r13, [rbx + PyBytesObject.ob_size]      ; haystack length
     lea r14, [rsi + PyBytesObject.data]         ; needle data
+.bc_sub_have_ptr:
+    mov r13, [rbx + PyBytesObject.ob_size]      ; haystack length
     test r12, r12
     jz .bc_found                                ; b"" is in everything
     mov rax, r13
@@ -1888,6 +1894,21 @@ DEF_FUNC bytes_repeat
     jg .brep_positive
     xor r12d, r12d
 .brep_positive:
+    cmp r12, 1
+    jne .brep_alloc
+    lea rcx, [rel bytes_type]
+    cmp [rbx + PyObject.ob_type], rcx
+    jne .brep_alloc
+    mov rax, rbx
+    INCREF rax
+    mov edx, TAG_PTR
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.brep_alloc:
 
     mov r13, [rbx + PyBytesObject.ob_size]
     mov r14, r13

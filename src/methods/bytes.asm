@@ -437,15 +437,14 @@ DEF_FUNC bytes_fromhex_impl, BFH_FRAME
     jge .bfh_done
     mov rdx, [rbp - BFH_SRC]
     movzx eax, byte [rdx + PyStrObject.data + rcx]
-    ; Whitespace between bytes is skipped, as CPython's is.
+    ; Whitespace between bytes is skipped, as CPython's is (space and \t\n\v\f\r).
     cmp al, ' '
     je .bfh_skip
     cmp al, 9
-    je .bfh_skip
-    cmp al, 10
-    je .bfh_skip
+    jb .bfh_not_ws
     cmp al, 13
-    je .bfh_skip
+    jbe .bfh_skip
+.bfh_not_ws:
 
     call bfh_digit
     cmp eax, -1
@@ -749,6 +748,9 @@ DEF_FUNC_LOCAL bytes_method_affix, BAF_FRAME
     jl .baf_window
     mov rdi, [rbp - BAF_ARGS]
     mov rdi, [rdi + 16]
+    lea rax, [rel none_singleton]
+    cmp rdi, rax
+    je .baf_start_clamped
     V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .baf_fail
@@ -766,9 +768,12 @@ DEF_FUNC_LOCAL bytes_method_affix, BAF_FRAME
 .baf_start_clamped:
     cmp qword [rbp - BAF_NARGS], 4
     jl .baf_window
-    push r11
     mov rdi, [rbp - BAF_ARGS]
     mov rdi, [rdi + 24]
+    lea rax, [rel none_singleton]
+    cmp rdi, rax
+    je .baf_window
+    push r11
     V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .baf_fail
@@ -1045,10 +1050,13 @@ DEF_FUNC bytes_method_count, BC_FRAME
     xor r11d, r11d              ; start = 0
     cmp qword [rbp - BC_NARGS], 3
     jl .bc_have_range
-    push r8
-    push r9
     mov rdi, [rbp - BC_ARGS]
     mov rdi, [rdi + 16]
+    lea rax, [rel none_singleton]
+    cmp rdi, rax
+    je .bc_start_ok
+    push r8
+    push r9
     V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .bc_fail
@@ -1065,12 +1073,15 @@ DEF_FUNC bytes_method_count, BC_FRAME
     ja .bc_zero
     cmp qword [rbp - BC_NARGS], 4
     jl .bc_have_range
+    mov rdi, [rbp - BC_ARGS]
+    mov rdi, [rdi + 24]
+    lea rax, [rel none_singleton]
+    cmp rdi, rax
+    je .bc_have_range
     push r8
     push r9
     push r11
     sub rsp, 8
-    mov rdi, [rbp - BC_ARGS]
-    mov rdi, [rdi + 24]
     V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .bc_fail
@@ -1259,6 +1270,9 @@ DEF_FUNC bytes_find_impl, BF_FRAME
     jl .bf_have_range
     mov rdi, [rbp - BF_ARGS]
     mov rdi, [rdi + 16]
+    lea rax, [rel none_singleton]
+    cmp rdi, rax
+    je .bf_start_ok
     V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .bf_fail
@@ -1272,9 +1286,12 @@ DEF_FUNC bytes_find_impl, BF_FRAME
 .bf_start_ok:
     cmp qword [rbp - BF_NARGS], 4
     jl .bf_have_range
-    push r11
     mov rdi, [rbp - BF_ARGS]
     mov rdi, [rdi + 24]
+    lea rax, [rel none_singleton]
+    cmp rdi, rax
+    je .bf_have_range
+    push r11
     V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .bf_fail
@@ -1295,6 +1312,10 @@ DEF_FUNC bytes_find_impl, BF_FRAME
 .bf_have_range:
     mov r9, [rbp - BF_NLEN]                 ; sub_len
 
+    ; start > end (including start > len) never matches, even for b"".
+    cmp r11, r8
+    ja .bf_not_found
+
     ; An empty needle is found at the start position -- at the END position
     ; when the scan runs the other way, which is what rfind answers.
     test r9, r9
@@ -1305,8 +1326,6 @@ DEF_FUNC bytes_find_impl, BF_FRAME
     jmp .bf_found_at_start
 .bf_nonempty:
 
-    cmp r11, r8
-    ja .bf_not_found
     mov rax, r8
     sub rax, r11
     cmp r9, rax
@@ -2160,7 +2179,9 @@ BSP_SEPLEN equ 8
 BSP_MAX    equ 16           ; splits left, or negative for "no limit"
 BSP_RIGHT  equ 24           ; 1 for rsplit
 BSP_SEP    equ 32           ; the separator object, for the refusal
-BSP_FRAME  equ 40           ; + 5 pushes = 80, 16-aligned
+BSP_SEPV   equ 40           ; resolved sep Value (0 = omitted/None)
+BSP_MAXV   equ 48           ; resolved maxsplit Value (0 = omitted)
+BSP_FRAME  equ 56           ; + 5 pushes = 96, 16-aligned
 
 DEF_FUNC bytes_split_impl, BSP_FRAME
     push rbx
@@ -2169,53 +2190,109 @@ DEF_FUNC bytes_split_impl, BSP_FRAME
     push r14
     push r15
     mov [rbp - BSP_RIGHT], rdx
+    mov qword [rbp - BSP_SEPV], 0
+    mov qword [rbp - BSP_MAXV], 0
+
+    ; Parse optional positional and keyword arguments (sep=None, maxsplit=-1).
+    mov r12, [gs:ThreadState.kw_names_pending]
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    mov r13, rsi                    ; npos = nargs
+    test r12, r12
+    jz .bsp_pos_args
+    sub r13, [r12 + PyTupleObject.ob_size]
+.bsp_pos_args:
+    cmp r13, 2
+    jl .bsp_kw_args
+    mov rax, [rdi + 8]
+    mov [rbp - BSP_SEPV], rax
+    cmp r13, 3
+    jl .bsp_kw_args
+    mov rax, [rdi + 16]
+    mov [rbp - BSP_MAXV], rax
+.bsp_kw_args:
+    test r12, r12
+    jz .bsp_args_done
+    mov r14, [r12 + PyTupleObject.ob_size]
+    push rdi                        ; save args across ap_strcmp
+    sub rsp, 8
+    xor ecx, ecx
+.bsp_kw_loop:
+    cmp rcx, r14
+    jge .bsp_kw_done
+    mov rax, [r12 + PyTupleObject.ob_item]
+    mov r8, [rax + rcx*8]
+    mov rax, [rsp + 8]              ; args
+    mov r9, r13
+    add r9, rcx
+    mov r9, [rax + r9*8]            ; kw value
+    push rcx
+    push r9
+    lea rdi, [r8 + PyStrObject.data]
+    CSTRING rsi, "sep"
+    extern ap_strcmp
+    call ap_strcmp
+    pop r9
+    pop rcx
+    test eax, eax
+    jnz .bsp_kw_chk_max
+    cmp qword [rbp - BSP_SEPV], 0
+    jne .bsp_dup_kw
+    mov [rbp - BSP_SEPV], r9
+    jmp .bsp_kw_next
+.bsp_kw_chk_max:
+    push rcx
+    push r9
+    mov rax, [r12 + PyTupleObject.ob_item]
+    mov r8, [rax + rcx*8]
+    lea rdi, [r8 + PyStrObject.data]
+    CSTRING rsi, "maxsplit"
+    call ap_strcmp
+    pop r9
+    pop rcx
+    test eax, eax
+    jnz .bsp_bad_kw
+    cmp qword [rbp - BSP_MAXV], 0
+    jne .bsp_dup_kw
+    mov [rbp - BSP_MAXV], r9
+.bsp_kw_next:
+    inc rcx
+    jmp .bsp_kw_loop
+.bsp_kw_done:
+    add rsp, 8
+    pop rdi
+.bsp_args_done:
 
     ; rbx and r15 hold DATA POINTERS, not objects: a bytearray keeps its bytes
     ; out of line, so reading them through a bytes layout found the header.
-    mov r14, rsi                ; nargs
-    push rdi
-    sub rsp, 8
     mov rdi, [rdi]
     call bytes_like_ptr_len
-    add rsp, 8
-    pop rdi
     test ecx, ecx
     jz .bsp_type
     mov rbx, rax                ; self data
     mov r12, r10                ; self_len
 
-    ; maxsplit, argument three.  It was never read: `cmp r14, 2 / jl` chose
-    ; between whitespace and separator mode and nothing else looked at nargs,
-    ; so b'a,b,,c'.split(b',', 1) answered four pieces.  A negative value, and
-    ; the default, mean no limit.
     mov qword [rbp - BSP_MAX], -1
-    cmp r14, 3
-    jl .bsp_have_max
-    push rdi
-    sub rsp, 8
-    mov rdi, [rdi + 16]         ; args[2]
+    mov rdi, [rbp - BSP_MAXV]
+    test rdi, rdi
+    jz .bsp_have_max
     V_UNPACK rdi, rdx
     extern obj_as_index
     call obj_as_index
     ERR_M1 .bsp_fail
-    add rsp, 8
-    pop rdi
     mov [rbp - BSP_MAX], rax
 .bsp_have_max:
 
-    cmp r14, 2
-    jl .bsp_no_sep
-    ; sep=None asks for whitespace mode, which bytes_like_ptr_len below would
-    ; refuse: b'a b'.split(None, 1) was a TypeError.
-    mov rax, [rdi + 8]
-    LOAD_NONE rcx
+    mov rax, [rbp - BSP_SEPV]
+    test rax, rax
+    jz .bsp_no_sep
+    lea rcx, [rel none_singleton]
     cmp rax, rcx
     je .bsp_no_sep
 
     ; Separator mode
     push r12
     sub rsp, 8
-    mov rdi, [rdi + 8]
+    mov rdi, rax
     mov [rbp - BSP_SEP], rdi
     call bytes_like_ptr_len
     add rsp, 8
@@ -2244,11 +2321,9 @@ DEF_FUNC bytes_split_impl, BSP_FRAME
     cmp al, ' '
     je .bsp_ws_skip
     cmp al, 9
-    je .bsp_ws_skip
-    cmp al, 10
-    je .bsp_ws_skip
+    jb .bsp_ws_word
     cmp al, 13
-    je .bsp_ws_skip
+    jbe .bsp_ws_skip
     jmp .bsp_ws_word
 
 .bsp_ws_skip:
@@ -2269,11 +2344,9 @@ DEF_FUNC bytes_split_impl, BSP_FRAME
     cmp al, ' '
     je .bsp_ws_wordend
     cmp al, 9
-    je .bsp_ws_wordend
-    cmp al, 10
-    je .bsp_ws_wordend
+    jb .bsp_ws_wordscan
     cmp al, 13
-    je .bsp_ws_wordend
+    jbe .bsp_ws_wordend
     jmp .bsp_ws_wordscan
 
 .bsp_ws_wordend:
@@ -2509,17 +2582,16 @@ DEF_FUNC bytes_split_impl, BSP_FRAME
     V_PACK rax, rdx             ; builtins return one Value
     ret
 
-;; .bsp_is_space(al = a byte) -> eax = 1 when it is one of the four bytes the
-;; forward scan treats as whitespace.
+;; .bsp_is_space(al = a byte) -> eax = 1 when it is ASCII whitespace
+;; (space 0x20 or \t\n\v\f\r 0x09..0x0d).
 .bsp_is_space:
     cmp al, ' '
     je .bsp_is_space_yes
     cmp al, 9
-    je .bsp_is_space_yes
-    cmp al, 10
-    je .bsp_is_space_yes
+    jb .bsp_is_space_no
     cmp al, 13
-    je .bsp_is_space_yes
+    jbe .bsp_is_space_yes
+.bsp_is_space_no:
     xor eax, eax
     ret
 .bsp_is_space_yes:
@@ -2556,6 +2628,12 @@ DEF_FUNC bytes_split_impl, BSP_FRAME
     CSTRING rdi, `a bytes-like object is required, not '\x01'`
     extern set_type_error_with_name
     call set_type_error_with_name
+    jmp .bsp_fail
+.bsp_dup_kw:
+    SET_EXC exc_TypeError_type, "argument for split() given by name and position"
+    jmp .bsp_fail
+.bsp_bad_kw:
+    SET_EXC exc_TypeError_type, "split() got an unexpected keyword argument"
     jmp .bsp_fail
 .bsp_type:
     SET_EXC exc_TypeError_type, "a bytes-like object is required"
