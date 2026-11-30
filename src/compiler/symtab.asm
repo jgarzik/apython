@@ -402,8 +402,6 @@ DEF_FUNC sym_visit, SV_FRAME
     je .mark_generator
     cmp eax, AST_AWAIT
     je .mark_coroutine
-    cmp eax, AST_RETURN
-    je .check_return
     cmp eax, AST_TYPEALIAS
     je .typealias
     cmp eax, AST_ANNASSIGN

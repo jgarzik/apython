@@ -283,6 +283,9 @@ DEF_FUNC op_check_eg_match, CEM_FRAME
     VPUSH_PTR rax            ; push rest = None
 
     mov rax, [rbp - CEM_MATCH]
+    mov rdi, rax
+    call cem_set_handled
+    mov rax, [rbp - CEM_MATCH]
     VPUSH_PTR rax            ; push match_eg (owns ref from eg_new)
 
     ; DECREF match_type
@@ -319,7 +322,12 @@ DEF_FUNC op_check_eg_match, CEM_FRAME
     ; Push match (or None if NULL — shouldn't happen since isinstance matched)
     mov rax, [rbp - CEM_MATCH]
     test rax, rax
-    jnz .cem_push_match
+    jz .cem_push_none_match
+    mov rdi, rax
+    call cem_set_handled
+    mov rax, [rbp - CEM_MATCH]
+    jmp .cem_push_match
+.cem_push_none_match:
     lea rax, [rel none_singleton]
     INCREF rax
 .cem_push_match:
@@ -366,7 +374,9 @@ DEF_FUNC op_check_eg_match, CEM_FRAME
 .cem_split_push_rest:
     VPUSH_PTR rax
 
-    ; Push match
+    ; Push match and install it as the active handled exception (PEP 654)
+    mov rdi, [rbp - CEM_MATCH]
+    call cem_set_handled
     mov rax, [rbp - CEM_MATCH]
     VPUSH_PTR rax
 
@@ -404,6 +414,24 @@ DEF_FUNC op_check_eg_match, CEM_FRAME
     leave
     jmp eval_exception_unwind
 END_FUNC op_check_eg_match
+
+;; ============================================================================
+;; cem_set_handled(rdi = match PyObject*) -> void
+;; Installs match as ThreadState.handled_exception (PEP 654 CHECK_EG_MATCH),
+;; replacing and releasing the previous handled exception after installation.
+;; ============================================================================
+DEF_FUNC_LOCAL cem_set_handled
+    INCREF rdi
+    mov rsi, [gs:ThreadState.handled_exception]
+    mov [gs:ThreadState.handled_exception], rdi
+    test rsi, rsi
+    jz .csh_done
+    mov rdi, rsi
+    call obj_decref
+.csh_done:
+    leave
+    ret
+END_FUNC cem_set_handled
 
 ;; ============================================================================
 ;; cem_check_not_eg_type(rdi = match_type Value) -> eax = 0 ok, -1 TypeError
@@ -526,7 +554,7 @@ DEF_FUNC_LOCAL cem_do_split, CDS_FRAME
     cmp rax, rcx
     jne .cds_not_tuple
     cmp qword [rbx + PyTupleObject.ob_size], 2
-    jne .cds_bad_len
+    jb .cds_bad_len
     mov rcx, [rbx + PyTupleObject.ob_item]
     mov rax, [rcx]              ; match
     mov rdx, [rcx + 8]          ; rest

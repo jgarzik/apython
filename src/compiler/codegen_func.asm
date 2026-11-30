@@ -1813,6 +1813,21 @@ DEF_FUNC cg_s_return, CSF_FRAME
     mov rbx, rdi
     mov r12, rsi
     mov r13, rdx
+    ; Check 'return' outside function in source order (after earlier except* checks).
+    mov rdi, rbx
+    mov esi, [r12 + CompUnit.scope]
+    call sym_at
+    cmp dword [rax + Scope.kind], SCOPE_FUNCTION
+    je .ret_in_func
+    cmp dword [rax + Scope.kind], SCOPE_LAMBDA
+    je .ret_in_func
+    mov rdi, rbx
+    mov esi, r13d
+    CSTRING rdx, "'return' outside function"
+    extern comp_error_node
+    call comp_error_node
+    jmp .fail
+.ret_in_func:
     mov rdi, rbx
     mov rsi, r13
     call ast_at

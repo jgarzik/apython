@@ -1572,200 +1572,397 @@ END_FUNC eg_is_base_exception_group
 ;; ============================================================================
 ;; prep_reraise_star(orig, excs_list) -> PyObject*
 ;; Filter Nones from excs_list, merge remaining into new EG if needed.
-;; rdi = orig exception (owned ref), rsi = list of rest values (owned ref)
-;; Returns: None (all handled) or exception to re-raise (new ref).
+;; ============================================================================
+;; eg_collect_leaves(rdi = exc PyObject*, rsi = leaf_list PyListObject*) -> void
+;; Recursively appends all non-BaseExceptionGroup leaf exception pointers from
+;; exc into leaf_list.
+;; ============================================================================
+ECL_EXC   equ 8
+ECL_LIST  equ 16
+ECL_FRAME equ 16                ; + 2 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL eg_collect_leaves, ECL_FRAME
+    push rbx
+    push r12
+    mov [rbp - ECL_EXC], rdi
+    mov [rbp - ECL_LIST], rsi
+    lea rax, [rel none_singleton]
+    cmp rdi, rax
+    je .ecl_done
+    call eg_is_base_exception_group
+    test eax, eax
+    jnz .ecl_group
+    mov rdi, [rbp - ECL_LIST]
+    mov rsi, [rbp - ECL_EXC]
+    call list_append            ; err: internal scratch list
+    jmp .ecl_done
+.ecl_group:
+    mov rax, [rbp - ECL_EXC]
+    mov rbx, [rax + PyExceptionGroupObject.eg_exceptions]
+    xor r12d, r12d
+.ecl_loop:
+    cmp r12, [rbx + PyTupleObject.ob_size]
+    jge .ecl_done
+    mov rax, [rbx + PyTupleObject.ob_item]
+    mov rdi, [rax + r12*8]
+    mov rsi, [rbp - ECL_LIST]
+    call eg_collect_leaves
+    inc r12
+    jmp .ecl_loop
+.ecl_done:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC eg_collect_leaves
+
+;; ============================================================================
+;; eg_project_rec(rdi = eg PyExceptionGroupObject*, rsi = leaf_list PyListObject*)
+;;   -> rax = projected EG (new ref), or 0 (either no leaves matched or error)
+;; Fails: 0?
+;;
+;; Builds the sub-ExceptionGroup of eg containing every leaf whose pointer
+;; appears in leaf_list, preserving eg's nesting structure, subclass type, and
+;; metadata via eg_derive (mirrors CPython's exception_group_projection).
+;; ============================================================================
+EPR_EG    equ 8
+EPR_LEAF  equ 16
+EPR_KEPT  equ 24
+EPR_TUP   equ 32
+EPR_IDX   equ 40
+EPR_FRAME equ 40                ; + 3 pushes = 64, 16-aligned
+DEF_FUNC_LOCAL eg_project_rec, EPR_FRAME
+    push rbx
+    push r12
+    push r13
+    mov [rbp - EPR_EG], rdi
+    mov [rbp - EPR_LEAF], rsi
+    xor edi, edi
+    call list_new
+    mov [rbp - EPR_KEPT], rax
+    mov rax, [rbp - EPR_EG]
+    mov rbx, [rax + PyExceptionGroupObject.eg_exceptions]
+    mov [rbp - EPR_TUP], rbx
+    mov qword [rbp - EPR_IDX], 0
+.epr_loop:
+    mov r12, [rbp - EPR_IDX]
+    mov rbx, [rbp - EPR_TUP]
+    cmp r12, [rbx + PyTupleObject.ob_size]
+    jge .epr_finish
+    mov rax, [rbx + PyTupleObject.ob_item]
+    mov r13, [rax + r12*8]      ; child exception
+    mov rdi, r13
+    call eg_is_base_exception_group
+    test eax, eax
+    jnz .epr_sub_group
+    ; Leaf: linear scan leaf_list for pointer identity match
+    mov rax, [rbp - EPR_LEAF]
+    mov rcx, [rax + PyListObject.ob_size]
+    mov rdx, [rax + PyListObject.ob_item]
+    xor r8d, r8d
+.epr_scan:
+    cmp r8, rcx
+    jge .epr_next
+    cmp [rdx + r8*8], r13
+    je .epr_keep_leaf
+    inc r8
+    jmp .epr_scan
+.epr_keep_leaf:
+    mov rdi, [rbp - EPR_KEPT]
+    mov rsi, r13
+    call list_append            ; err: internal scratch list
+    jmp .epr_next
+.epr_sub_group:
+    mov rdi, r13
+    mov rsi, [rbp - EPR_LEAF]
+    call eg_project_rec         ; err: checked via ERR_PENDING below
+    ERR_PENDING .epr_err
+    test rax, rax
+    jz .epr_next
+    mov r13, rax
+    mov rdi, [rbp - EPR_KEPT]
+    mov rsi, r13
+    call list_append            ; err: internal scratch list
+    mov rdi, r13
+    call obj_decref
+.epr_next:
+    inc qword [rbp - EPR_IDX]
+    jmp .epr_loop
+.epr_finish:
+    mov rax, [rbp - EPR_KEPT]
+    cmp qword [rax + PyListObject.ob_size], 0
+    je .epr_empty
+    mov rdi, [rbp - EPR_EG]
+    mov rsi, rax
+    call eg_derive              ; err: propagated directly (0 + exc pending)
+    mov rbx, rax
+    mov rdi, [rbp - EPR_KEPT]
+    call obj_decref
+    mov rax, rbx
+    jmp .epr_ret
+.epr_empty:
+.epr_err:
+    mov rdi, [rbp - EPR_KEPT]
+    call obj_decref
+    xor eax, eax
+.epr_ret:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC eg_project_rec
+
+;; ============================================================================
+;; prep_reraise_star(orig, excs_list) -> PyObject* or 0
+;; Fails: 0
+;;
+;; PEP 654 / CPython _PyExc_PrepReraiseStar:
+;; rdi = orig exception (owned ref), rsi = list of rest/raised values (owned ref)
+;; Returns: None (all handled), exception to re-raise (new ref), or 0 on error.
 ;; Consumes references to both orig and excs_list.
 ;; ============================================================================
-PRS_ORIG  equ 8
-PRS_LIST  equ 16
-PRS_FIRST equ 24
-PRS_FLAT  equ 32
-PRS_FRAME equ 32            ; + 2 pushes = 48
+PRS_ORIG     equ 8
+PRS_LIST     equ 16
+PRS_RAISED   equ 24
+PRS_RERAISED equ 32
+PRS_LEAVES   equ 40
+PRS_RERAEG   equ 48
+PRS_RES      equ 56
+PRS_FRAME    equ 56             ; + 3 pushes = 80, 16-aligned
 DEF_FUNC prep_reraise_star, PRS_FRAME
     push rbx
     push r12
+    push r13
 
     mov [rbp - PRS_ORIG], rdi
     mov [rbp - PRS_LIST], rsi
+    mov qword [rbp - PRS_RAISED], 0
+    mov qword [rbp - PRS_RERAISED], 0
+    mov qword [rbp - PRS_LEAVES], 0
+    mov qword [rbp - PRS_RERAEG], 0
+    mov qword [rbp - PRS_RES], 0
 
-    ; Phase 1: Count non-None entries, find first non-None
     mov rcx, [rsi + PyListObject.ob_size]
-    mov rsi, [rsi + PyListObject.ob_item]
-    xor ebx, ebx                ; non-None count
-    xor r12d, r12d              ; first non-None ptr
-    xor edx, edx
-    lea r8, [rel none_singleton]
-.scan:
-    cmp rdx, rcx
-    jge .scan_done
-    mov rdi, [rsi + rdx*8]     ; list item
-    cmp rdi, r8                 ; skip None
-    je .scan_next
-    inc ebx
-    test r12, r12
-    jnz .scan_next
-    mov r12, rdi                ; save first non-None
-.scan_next:
-    inc rdx
-    jmp .scan
-.scan_done:
-    mov [rbp - PRS_FIRST], r12
+    test rcx, rcx
+    jz .prs_all_none
 
-    test ebx, ebx
-    jz .all_none
-    cmp ebx, 1
-    je .single
-
-    ; Multiple non-None: check if orig is an ExceptionGroup
+    ; Non-EG orig: naked exception was caught and wrapped; at most one
+    ; non-None entry exists in excs_list.
     mov rdi, [rbp - PRS_ORIG]
     call eg_is_base_exception_group
     test eax, eax
-    jz .not_eg
+    jnz .prs_orig_is_eg
 
-    ; orig IS an EG: flatten sub-exceptions from all non-None rest items
+    mov rax, [rbp - PRS_LIST]
+    mov rcx, [rax + PyListObject.ob_size]
+    mov rsi, [rax + PyListObject.ob_item]
+    xor edx, edx
+    lea r8, [rel none_singleton]
+.prs_naked_scan:
+    cmp rdx, rcx
+    jge .prs_all_none
+    mov rax, [rsi + rdx*8]
+    cmp rax, r8
+    jne .prs_return_borrowed
+    inc rdx
+    jmp .prs_naked_scan
+
+.prs_orig_is_eg:
     xor edi, edi
     call list_new
-    mov [rbp - PRS_FLAT], rax
+    mov [rbp - PRS_RAISED], rax
+    xor edi, edi
+    call list_new
+    mov [rbp - PRS_RERAISED], rax
 
-    ; Iterate excs_list, collect sub-exceptions from non-None items
+    ; Split non-None excs into reraised_list (same metadata as orig) vs raised_list.
+    mov rbx, [rbp - PRS_ORIG]
+    xor r12d, r12d
+.prs_split_loop:
     mov rax, [rbp - PRS_LIST]
-    mov rcx, [rax + PyListObject.ob_size]
-    xor edx, edx
-.flat_loop:
-    cmp rdx, rcx
-    jge .flat_done
-    mov rax, [rbp - PRS_LIST]
-    mov rsi, [rax + PyListObject.ob_item]      ; payload array
-    mov rdi, [rsi + rdx*8]                    ; list item
+    cmp r12, [rax + PyListObject.ob_size]
+    jge .prs_split_done
+    mov rsi, [rax + PyListObject.ob_item]
+    mov r13, [rsi + r12*8]
     lea r8, [rel none_singleton]
-    cmp rdi, r8
-    je .flat_next
+    cmp r13, r8
+    je .prs_split_next
 
-    ; non-None item — check if it's an EG
-    push rdx
-    push rcx
+    ; is_same_exception_metadata(e, orig) && eg_is_base_exception_group(e)
+    mov rdi, r13
     call eg_is_base_exception_group
-    pop rcx
-    pop rdx
     test eax, eax
-    jz .flat_append_single
+    jz .prs_is_raised
+    mov rax, [r13 + PyExceptionGroupObject.exc_tb]
+    cmp rax, [rbx + PyExceptionGroupObject.exc_tb]
+    jne .prs_is_raised
+    mov rax, [r13 + PyExceptionGroupObject.exc_cause]
+    cmp rax, [rbx + PyExceptionGroupObject.exc_cause]
+    jne .prs_is_raised
+    mov rax, [r13 + PyExceptionGroupObject.exc_context]
+    cmp rax, [rbx + PyExceptionGroupObject.exc_context]
+    jne .prs_is_raised
 
-    ; It's an EG: append each sub-exception from eg_exceptions tuple
-    mov rax, [rbp - PRS_LIST]
-    mov rsi, [rax + PyListObject.ob_item]       ; payloads
-    mov rdi, [rsi + rdx*8]                      ; the EG payload
-    mov rax, [rdi + PyExceptionGroupObject.eg_exceptions]
-    mov r8, [rax + PyTupleObject.ob_size]
-    push rdx
-    push rcx
+    mov rdi, [rbp - PRS_RERAISED]
+    mov rsi, r13
+    call list_append            ; err: internal scratch list
+    jmp .prs_split_next
+
+.prs_is_raised:
+    mov rdi, [rbp - PRS_RAISED]
+    mov rsi, r13
+    call list_append            ; err: internal scratch list
+
+.prs_split_next:
+    inc r12
+    jmp .prs_split_loop
+
+.prs_split_done:
+    ; Project orig onto leaves of reraised_list (if any).
+    mov rax, [rbp - PRS_RERAISED]
+    cmp qword [rax + PyListObject.ob_size], 0
+    je .prs_combine
+
+    xor edi, edi
+    call list_new
+    mov [rbp - PRS_LEAVES], rax
+    xor r12d, r12d
+.prs_collect_loop:
+    mov rax, [rbp - PRS_RERAISED]
+    cmp r12, [rax + PyListObject.ob_size]
+    jge .prs_collect_done
+    mov rsi, [rax + PyListObject.ob_item]
+    mov rdi, [rsi + r12*8]
+    mov rsi, [rbp - PRS_LEAVES]
+    call eg_collect_leaves
+    inc r12
+    jmp .prs_collect_loop
+.prs_collect_done:
+    mov rdi, [rbp - PRS_ORIG]
+    mov rsi, [rbp - PRS_LEAVES]
+    call eg_project_rec         ; err: checked via ERR_PENDING below
+    ERR_PENDING .prs_cleanup
+    mov [rbp - PRS_RERAEG], rax
+
+.prs_combine:
+    mov rax, [rbp - PRS_RAISED]
+    cmp qword [rax + PyListObject.ob_size], 0
+    jne .prs_have_raised
+
+    ; No newly raised exceptions: return reraised_eg (or None if NULL)
+    mov rax, [rbp - PRS_RERAEG]
+    test rax, rax
+    jz .prs_all_none
+    mov qword [rbp - PRS_RERAEG], 0
+    mov [rbp - PRS_RES], rax
+    jmp .prs_cleanup
+
+.prs_have_raised:
+    ; Append reraised_eg (if any) to raised_list
+    mov rsi, [rbp - PRS_RERAEG]
+    test rsi, rsi
+    jz .prs_check_raised_len
+    mov rdi, [rbp - PRS_RAISED]
+    call list_append            ; err: internal scratch list
+    mov rdi, [rbp - PRS_RERAEG]
+    mov qword [rbp - PRS_RERAEG], 0
+    call obj_decref
+
+.prs_check_raised_len:
+    mov rax, [rbp - PRS_RAISED]
+    mov rcx, [rax + PyListObject.ob_size]
+    cmp rcx, 1
+    jne .prs_wrap_raised
+    mov rax, [rax + PyListObject.ob_item]
+    mov rax, [rax]
+    jmp .prs_return_borrowed
+
+.prs_wrap_raised:
+    ; Build tuple from raised_list and determine ExceptionGroup vs BaseExceptionGroup
+    mov rdi, rcx
+    call tuple_new
+    mov rbx, rax                ; rbx = tuple
+    mov rax, [rbp - PRS_RAISED]
+    mov r12, [rax + PyListObject.ob_size]
+    xor r13d, r13d              ; 0 = all Exception, 1 = has BaseException
     xor ecx, ecx
-.sub_loop:
-    cmp rcx, r8
-    jge .sub_done
+.prs_copy_raised:
+    cmp rcx, r12
+    jge .prs_copy_raised_done
     push rcx
-    push r8
-    push rax
-    mov r9, [rax + PyTupleObject.ob_item]       ; payloads
-    mov rsi, [r9 + rcx*8]
-    mov rdi, [rbp - PRS_FLAT]
-    call list_append          ; err: a list built here is not being sorted
-    pop rax
-    pop r8
+    mov rax, [rbp - PRS_RAISED]
+    mov r8, [rax + PyListObject.ob_item]
+    mov rdi, [r8 + rcx*8]
+    push rdi
+    INCREF rdi
+    mov r9, [rbx + PyTupleObject.ob_item]
+    mov [r9 + rcx*8], rdi
+    pop rdi
+    lea rsi, [rel exc_Exception_type]
+    call exc_isinstance         ; err: exc_Exception_type is always valid
+    test eax, eax
+    jnz .prs_copy_raised_next
+    mov r13d, 1
+.prs_copy_raised_next:
     pop rcx
     inc rcx
-    jmp .sub_loop
-.sub_done:
-    pop rcx
-    pop rdx
-    jmp .flat_next
-
-.flat_append_single:
-    ; Non-EG exception: append directly
-    push rdx
-    push rcx
-    mov rax, [rbp - PRS_LIST]
-    mov rsi, [rax + PyListObject.ob_item]       ; payloads
-    mov rsi, [rsi + rdx*8]                       ; list item payload
-    mov rdi, [rbp - PRS_FLAT]
-    call list_append          ; err: a list built here is not being sorted
-    pop rcx
-    pop rdx
-
-.flat_next:
-    inc rdx
-    jmp .flat_loop
-
-.flat_done:
-    ; Convert flat list to tuple
-    mov rax, [rbp - PRS_FLAT]
-    mov rcx, [rax + PyListObject.ob_size]
-    push rcx
-    mov edi, ecx
-    call tuple_new
-    mov rbx, rax                   ; rbx = new tuple
-    pop rcx
-    mov rax, [rbp - PRS_FLAT]
-    mov r8, [rax + PyListObject.ob_item]       ; list payloads
-    xor edx, edx
-.copy_flat:
-    cmp rdx, rcx
-    jge .copy_flat_done
-    push rcx
-    mov rdi, [r8 + rdx*8]      ; list item payload
-    V_UNPACK rdi, r11
-    INCREF_VAL rdi, r11
-    mov r10, [rbx + PyTupleObject.ob_item]       ; tuple payloads
-    V_PACK rdi, r11
-    mov [r10 + rdx * 8], rdi
-    pop rcx
-    inc rdx
-    jmp .copy_flat
-.copy_flat_done:
-
-    ; Create new EG(orig.ob_type, orig.exc_value, flat_tuple)
-    mov rax, [rbp - PRS_ORIG]
-    mov rdi, [rax + PyExceptionGroupObject.ob_type]
-    mov rsi, [rax + PyExceptionGroupObject.exc_value]
+    jmp .prs_copy_raised
+.prs_copy_raised_done:
+    CSTRING rdi, ""
+    call str_from_cstr_heap
+    mov r12, rax                ; empty message str
+    lea rdi, [rel exc_ExceptionGroup_type]
+    test r13d, r13d
+    jz .prs_make_eg
+    lea rdi, [rel exc_BaseExceptionGroup_type]
+.prs_make_eg:
+    mov rsi, r12
     mov rdx, rbx
     call eg_new
-    mov r12, rax                   ; r12 = result
-
-    ; DECREF the tuple (eg_new INCREFed it)
+    mov [rbp - PRS_RES], rax
+    mov rdi, r12
+    call obj_decref
     mov rdi, rbx
     call obj_decref
-    ; DECREF flat list
-    mov rdi, [rbp - PRS_FLAT]
-    call obj_decref
+    jmp .prs_cleanup
 
-    mov rax, r12
-    jmp .cleanup
-
-.not_eg:
-    ; orig is not EG — return first non-None
-    mov rax, [rbp - PRS_FIRST]
+.prs_return_borrowed:
     INCREF rax
-    jmp .cleanup
+    mov [rbp - PRS_RES], rax
+    jmp .prs_cleanup
 
-.single:
-    ; Single non-None: return it
-    mov rax, r12
-    INCREF rax
-    jmp .cleanup
-
-.all_none:
-    ; All handled: return None
+.prs_all_none:
     lea rax, [rel none_singleton]
     INCREF rax
+    mov [rbp - PRS_RES], rax
 
-.cleanup:
-    ; DECREF orig and excs_list
-    push rax
+.prs_cleanup:
+    mov rdi, [rbp - PRS_RERAEG]
+    test rdi, rdi
+    jz .prs_c1
+    call obj_decref
+.prs_c1:
+    mov rdi, [rbp - PRS_LEAVES]
+    test rdi, rdi
+    jz .prs_c2
+    call obj_decref
+.prs_c2:
+    mov rdi, [rbp - PRS_RERAISED]
+    test rdi, rdi
+    jz .prs_c3
+    call obj_decref
+.prs_c3:
+    mov rdi, [rbp - PRS_RAISED]
+    test rdi, rdi
+    jz .prs_c4
+    call obj_decref
+.prs_c4:
     mov rdi, [rbp - PRS_LIST]
     call obj_decref
     mov rdi, [rbp - PRS_ORIG]
     call obj_decref
-    pop rax
-
+    mov rax, [rbp - PRS_RES]
+    pop r13
     pop r12
     pop rbx
     leave
