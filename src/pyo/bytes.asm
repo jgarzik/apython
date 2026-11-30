@@ -978,6 +978,26 @@ DEF_FUNC bytes_compare, 8       ; + 1 push = 16, 16-aligned
     ; pair before the walk.
     cmp r8d, TAG_PTR          ; b may be an int or float immediate, whose
     jne .bytes_cmp_ret_ni     ; payload is not an address
+    ; Ordering ops on bytes only accept bytes (or bytes subclasses) on the
+    ; right; returning NotImplemented lets bytearray's reflected op run while
+    ; rejecting bytes < memoryview and bytes < array with TypeError.
+    cmp ebx, PY_EQ
+    je .bytes_cmp_types_ok
+    cmp ebx, PY_NE
+    je .bytes_cmp_types_ok
+    mov rax, [rdi + PyObject.ob_type]
+    lea rcx, [rel bytes_type]
+    cmp rax, rcx
+    je .bytes_cmp_left_is_bytes
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
+    jz .bytes_cmp_types_ok
+.bytes_cmp_left_is_bytes:
+    mov rax, [rsi + PyObject.ob_type]
+    cmp rax, rcx
+    je .bytes_cmp_types_ok
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
+    jz .bytes_cmp_ret_ni
+.bytes_cmp_types_ok:
     push rsi
     push rdi
     mov rdi, rsi
