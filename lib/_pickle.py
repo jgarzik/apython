@@ -124,6 +124,27 @@ _FORWARDED = {
 }
 
 
+class _BuiltinFunc:
+    """Non-descriptor callable wrapper matching C builtin functions.
+
+    Assigning _pickle.dump as a class attribute (as pickletester.CPickleTests
+    does) must not bind `self` as the first argument.
+    """
+
+    def __init__(self, fn, name):
+        self._fn = fn
+        self.__name__ = name
+        self.__qualname__ = name
+        self.__doc__ = getattr(fn, "__doc__", None)
+        self.__module__ = "_pickle"
+
+    def __call__(self, *args, **kwargs):
+        return self._fn(*args, **kwargs)
+
+
+_FUNC_NAMES = frozenset(("dump", "dumps", "load", "loads"))
+
+
 def __getattr__(name):
     try:
         source = _FORWARDED[name]
@@ -132,6 +153,8 @@ def __getattr__(name):
             "module %r has no attribute %r" % (__name__, name)) from None
     import pickle
     value = getattr(pickle, source)
+    if name in _FUNC_NAMES:
+        value = _BuiltinFunc(value, name)
     globals()[name] = value         # resolve once; __getattr__ is the slow path
     return value
 

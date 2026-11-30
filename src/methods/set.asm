@@ -1932,6 +1932,7 @@ END_FUNC set_sub_fill
 global set_method_reduce
 SRD_SELF  equ 8
 SRD_LIST  equ 16
+SRD_STATE equ 24
 SRD_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 DEF_FUNC set_method_reduce, SRD_FRAME
     mov rdi, [rdi]                      ; args[0] = self, always a pointer
@@ -1952,15 +1953,30 @@ DEF_FUNC set_method_reduce, SRD_FRAME
     call ir_one_tuple                   ; takes the list's reference
     test rax, rax
     jz .srd_drop_list
+    mov [rbp - SRD_LIST], rax           ; reuse slot for args tuple
 
-    mov rsi, rax                        ; the args tuple; its reference is taken
+    ; Preserve __dict__ / __slots__ state on set/frozenset subclasses, matching
+    ; CPython's set_reduce (which calls PyObject_GetOptionalAttr __getstate__).
+    lea rdi, [rbp - SRD_SELF]
+    mov esi, 1
+    extern object_method_getstate
+    call object_method_getstate
+    ERR_NULL .srd_drop_list
+    mov [rbp - SRD_STATE], rax
+
+    mov rsi, [rbp - SRD_LIST]           ; the args tuple; its reference is taken
     mov rdi, [rbp - SRD_SELF]
     mov rdi, [rdi + PyObject.ob_type]   ; type(self), borrowed; incref'd inside
-    extern none_singleton
-    lea rdx, [rel none_singleton]
-    mov ecx, 1                          ; there IS a state, and it is None
+    mov rdx, rax                        ; state Value, borrowed; incref'd inside
+    mov ecx, 1                          ; always 3-tuple (type, (list,), state)
     extern ir_reduce_tuple
     call ir_reduce_tuple
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - SRD_STATE]
+    DECREF_V rdi, rcx
+    add rsp, 8
+    pop rax
     test rax, rax
     jz .srd_failed
     mov edx, TAG_PTR

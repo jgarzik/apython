@@ -533,6 +533,9 @@ class _BufferedIOMixin(BufferedIOBase):
     def __init__(self, raw):
         self._raw = raw
 
+    def __getstate__(self):
+        raise TypeError("cannot pickle '%s' object" % (type(self).__name__,))
+
     def seek(self, pos, whence=0):
         new_position = self._checkDetached().seek(pos, whence)
         if new_position < 0:
@@ -1130,6 +1133,9 @@ class TextIOWrapper(TextIOBase):
 
     _CHUNK_SIZE = 2048
 
+    def __getstate__(self):
+        raise TypeError("cannot pickle '%s' object" % (type(self).__name__,))
+
     def __init__(self, buffer, encoding=None, errors=None, newline=None,
                  line_buffering=False, write_through=False):
         if newline is not None and not isinstance(newline, str):
@@ -1616,6 +1622,7 @@ class StringIO(TextIOWrapper):
     """
 
     def __init__(self, initial_value="", newline="\n"):
+        self._newline_arg = newline
         super().__init__(BytesIO(), encoding="utf-8",
                          errors="surrogatepass", newline=newline)
         if newline is None:
@@ -1626,6 +1633,28 @@ class StringIO(TextIOWrapper):
                                 % type(initial_value).__name__)
             self.write(initial_value)
             self.seek(0)
+
+    def __getstate__(self):
+        if self.closed:
+            raise ValueError("__getstate__ on closed file")
+        return (self.getvalue(), self._newline_arg, self.tell(), None)
+
+    def __setstate__(self, state):
+        if not isinstance(state, tuple) or len(state) != 4:
+            raise TypeError("StringIO.__setstate__ argument should be 4-tuple")
+        initval, newline, pos, d = state
+        if not isinstance(initval, str):
+            raise TypeError("first item of state must be a string")
+        if newline is not None and not isinstance(newline, str):
+            raise TypeError("second item of state must be a string or None")
+        if not isinstance(pos, int) or pos < 0:
+            raise ValueError("third item of state must be a non-negative integer")
+        if d is not None and not isinstance(d, dict):
+            raise TypeError("fourth item of state should be a dict or None")
+        StringIO.__init__(self, initval, newline)
+        self.seek(pos)
+        if d is not None:
+            self.__dict__.update(d)
 
     def write(self, s):
         if not isinstance(s, str):

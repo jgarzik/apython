@@ -23,7 +23,7 @@ import copyreg
 import sys as _sys
 import types as _types
 
-_UNPICKLABLE_TYPES = frozenset((
+_unpicklable = [
     staticmethod,
     classmethod,
     memoryview,
@@ -36,7 +36,24 @@ _UNPICKLABLE_TYPES = frozenset((
     _types.AsyncGeneratorType,
     _types.MappingProxyType,
     _types.ModuleType,
-))
+]
+try:
+    import _iocore as _iocore_mod
+    _unpicklable.append(_iocore_mod.FileIO)
+except Exception:
+    pass
+try:
+    import _thread as _thread_mod
+    _unpicklable.append(_thread_mod.LockType)
+except Exception:
+    pass
+try:
+    import _threadcore as _threadcore_mod
+    _unpicklable.append(type(_threadcore_mod.owned_lock_new()))
+except Exception:
+    pass
+_UNPICKLABLE_TYPES = frozenset(_unpicklable)
+del _unpicklable
 
 
 def _reduce_newobj(obj):
@@ -83,25 +100,24 @@ def _reduce_newobj(obj):
 
 
 def object_reduce_ex(obj, protocol):
-    """What object.__reduce_ex__ answers.
+    """What object.__reduce_ex__ (and object.__reduce__ when protocol is None)
+    answers.
 
-    A type that OVERRIDES __reduce__ is asked first, and its answer is the
-    whole answer -- that is how every builtin iterator, range, slice, Ellipsis
-    and NotImplemented get pickled, and CPython's object___reduce_ex___impl
-    makes the same test before anything else.  Without it, a __reduce__ added
-    to a builtin type had no effect at all: pickle and copy both come through
-    here, and both went straight past it to the generic reduction, which then
-    refused the type it could not rebuild from a class and a state dict.
-
-    Otherwise: protocol 0 and 1 take copyreg's _reconstructor route, and 2 and
-    later take the __newobj__ one.  object.__reduce__(self) is protocol 0, as
-    CPython's is.
+    When called via object.__reduce_ex__(obj, protocol), a type that OVERRIDES
+    __reduce__ is asked first, and its answer is the whole answer -- matching
+    CPython's object___reduce_ex___impl.  When called directly via
+    object.__reduce__(obj) (protocol is None), skip that dispatch so an
+    overridden __reduce__ can safely call object.__reduce__(self) without
+    infinite recursion.
     """
-    reduce = getattr(obj, "__reduce__", None)
-    if reduce is not None:
-        cls_reduce = getattr(type(obj), "__reduce__", None)
-        if cls_reduce is not None and cls_reduce is not _OBJECT_REDUCE:
-            return reduce()
+    if protocol is None:
+        protocol = 0
+    else:
+        reduce = getattr(obj, "__reduce__", None)
+        if reduce is not None:
+            cls_reduce = getattr(type(obj), "__reduce__", None)
+            if cls_reduce is not None and cls_reduce is not _OBJECT_REDUCE:
+                return reduce()
     if type(obj) in _UNPICKLABLE_TYPES:
         raise TypeError("cannot pickle '%s' object" % (type(obj).__name__,))
     if protocol >= 2:

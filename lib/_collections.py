@@ -32,6 +32,7 @@ from types import GenericAlias as _GenericAlias
 
 
 class defaultdict(dict):
+    __module__ = "collections"
     """defaultdict(default_factory=None, /, [...]) --> dict with a default.
 
     A real dict subclass, which is not a detail: isinstance(d, dict) is what
@@ -100,6 +101,7 @@ class defaultdict(dict):
 
 
 class deque:
+    __module__ = "collections"
     """deque([iterable[, maxlen]]) --> deque object
 
     A list with a live WINDOW in it: the elements are _items[_head:_tail] and

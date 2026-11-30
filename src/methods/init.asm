@@ -231,6 +231,7 @@ extern object_method_init
 extern object_method_init_subclass
 extern object_method_ne
 extern object_method_reduce
+extern object_method_reduce_ex
 extern object_method_repr
 extern object_method_sizeof
 extern object_method_str
@@ -1828,7 +1829,7 @@ DEF_FUNC methods_init
     ADD_FN_N mn___dir__, object_method_dir, 1, 1
     ADD_FN mn___reduce__, object_method_reduce
 
-    ADD_FN mn___reduce_ex__, object_method_reduce
+    ADD_FN mn___reduce_ex__, object_method_reduce_ex
 
     ; The comparisons, which every class inherits and the stdlib binds by
     ; name: `__ne__ = MutableMapping.__ne__` reaches object's.
