@@ -141,9 +141,18 @@ def _find_and_load(name):
         raise
 
 
+def _emit_import_warning(msg, category):
+    w = sys.modules.get("_warnings") or sys.modules.get("warnings")
+    if w is None:
+        try:
+            import _warnings as w
+        except ImportError:
+            return
+    w.warn(msg, category, stacklevel=3)
+
+
 def _resolve_relative(name, globals_, level):
     """Resolve a relative module name against caller globals (CPython resolve_name)."""
-    import _warnings
     try:
         package = globals_.get("__package__")
         spec = globals_.get("__spec__")
@@ -153,21 +162,19 @@ def _resolve_relative(name, globals_, level):
             if spec is not None:
                 parent = spec.parent
                 if package != parent:
-                    _warnings.warn(
+                    _emit_import_warning(
                         "__package__ != __spec__.parent",
                         DeprecationWarning,
-                        stacklevel=2,
                     )
         elif spec is not None:
             package = spec.parent
             if not isinstance(package, str):
                 raise TypeError("__spec__.parent must be a string")
         else:
-            _warnings.warn(
+            _emit_import_warning(
                 "can't resolve package from __spec__ or __package__, "
                 "falling back on __name__ and __path__",
                 ImportWarning,
-                stacklevel=2,
             )
             if "__name__" not in globals_:
                 raise KeyError("'__name__' not in globals")

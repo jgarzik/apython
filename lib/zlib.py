@@ -174,7 +174,7 @@ class Decompress(_Stream):
         self.unused_data = b""
         self.unconsumed_tail = b""
         self.eof = False
-        if zdict is not b"":
+        if not (isinstance(zdict, bytes) and len(zdict) == 0):
             self._set_dict(zdict)
 
     def _refresh(self):
@@ -231,7 +231,7 @@ class _ZlibDecompressor(_Stream):
         self.needs_input = True
         self.unused_data = b""
         self._pending = b""
-        if zdict is not b"":
+        if not (isinstance(zdict, bytes) and len(zdict) == 0):
             self._set_dict(zdict)
 
     def decompress(self, data, max_length=-1):
