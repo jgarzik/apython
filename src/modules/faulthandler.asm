@@ -8,7 +8,7 @@
 ASM_INIT
 
 extern faultdump_dump, faultdump_refresh, faultdump_write
-extern eval_hooks_set
+extern eval_hooks_set, eval_hook_mask
 extern sigaction, __errno_location, sigfillset, pthread_sigmask
 extern pthread_create, pthread_join, sys_exit_now, ap_memcpy
 extern bytes_type, obj_as_index
@@ -876,7 +876,12 @@ DEF_FUNC_LOCAL fh_watch, 296
     mov [rbp - FHW_HEADER], rax
     mov r13, [rbx + 40]
     INCREF_V r13, rax
-    mov edi, 1
+    ; Active hooks already publish other threads before blocking calls.
+    ; Refresh the whole world only when arming diagnostics for the first
+    ; time, including threads that blocked before any hook was installed.
+    xor edi, edi
+    test qword [rel eval_hook_mask], 12
+    setz dil
     mov esi, 1
     call faultdump_refresh
     RT_LOCK fh_lock
