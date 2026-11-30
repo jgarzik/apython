@@ -458,6 +458,14 @@ END_FUNC ap_block_size
 ;; Lock-free per-thread fast path (zero gs: stores via ts_self base reg).
 ;; ============================================================================
 DEF_FUNC_BARE ap_malloc
+    extern tracemalloc_running
+    extern tracemalloc_malloc
+    cmp dword [rel tracemalloc_running], 0
+    jne tracemalloc_malloc
+END_FUNC ap_malloc
+
+;; ap_malloc_raw(rdi = size) -> allocation without a tracing callback
+DEF_FUNC_BARE ap_malloc_raw
 %ifndef NO_POOL
     lea rax, [rdi - 1]
     cmp rax, AP_SMALL_MAX - 1
@@ -500,13 +508,13 @@ DEF_FUNC_BARE ap_malloc
     pop rbp
     test eax, eax
     jz .aml_libc
-    jmp ap_malloc
+    jmp ap_malloc_raw
 
 .aml_big:
     test rdi, rdi
     jnz .aml_libc
     mov edi, AP_ALIGN
-    jmp ap_malloc
+    jmp ap_malloc_raw
 %endif
 
 .aml_libc:
@@ -522,7 +530,7 @@ DEF_FUNC_BARE ap_malloc
 .aml_oom:
     lea rdi, [rel ap_oom_msg]
     call fatal_error        ; never returns
-END_FUNC ap_malloc
+END_FUNC ap_malloc_raw
 
 ;; ============================================================================
 ;; ap_free(rdi = ptr) -> void
@@ -532,6 +540,13 @@ END_FUNC ap_malloc
 ;; Spills AP_BATCH blocks to ap_global_free once local count hits AP_LOCAL_MAX.
 ;; ============================================================================
 DEF_FUNC_BARE ap_free
+    extern tracemalloc_free
+    cmp dword [rel tracemalloc_running], 0
+    jne tracemalloc_free
+END_FUNC ap_free
+
+;; ap_free_raw(rdi = pointer) -> nothing, without a tracing callback
+DEF_FUNC_BARE ap_free_raw
     test rdi, rdi
     jz .afr_done
     mov r10, [gs:ThreadState.ts_self]
@@ -562,7 +577,7 @@ DEF_FUNC_BARE ap_free
     jmp free wrt ..plt
 .afr_done:
     ret
-END_FUNC ap_free
+END_FUNC ap_free_raw
 
 ;; ============================================================================
 ;; ap_live_blocks() -> rax = blocks handed out and not yet freed
@@ -705,6 +720,13 @@ END_FUNC alloc_reset_after_fork
 ;; one class -- this hands back the same pointer and copies nothing.
 ;; ============================================================================
 DEF_FUNC_BARE ap_realloc
+    extern tracemalloc_realloc
+    cmp dword [rel tracemalloc_running], 0
+    jne tracemalloc_realloc
+END_FUNC ap_realloc
+
+;; ap_realloc_raw(rdi = pointer, rsi = size) -> resized allocation, untraced
+DEF_FUNC_BARE ap_realloc_raw
     test rdi, rdi
     jz .arl_as_malloc
 %ifndef NO_POOL
@@ -732,7 +754,7 @@ DEF_FUNC_BARE ap_realloc
     mov rbx, rdi                            ; the old block
     mov r12, rcx                            ; ...and its size
     mov rdi, rsi
-    call ap_malloc                          ; small -> a pool, large -> libc
+    call ap_malloc_raw                      ; small -> a pool, large -> libc
     mov rdi, rax
     mov rsi, rbx
     mov rdx, r12                            ; the whole old BLOCK, so no min()
@@ -740,7 +762,7 @@ DEF_FUNC_BARE ap_realloc
     call ap_memcpy
     mov r12, rax
     mov rdi, rbx
-    call ap_free
+    call ap_free_raw
     mov rax, r12
     pop r12
     pop rbx
@@ -753,6 +775,10 @@ DEF_FUNC_BARE ap_realloc
 
 .arl_libc:
 %endif
+    test rsi, rsi
+    jnz .arl_libc_sized
+    mov esi, 1
+.arl_libc_sized:
     push rbp
     mov rbp, rsp
     call realloc wrt ..plt
@@ -762,11 +788,11 @@ DEF_FUNC_BARE ap_realloc
     ret
 .arl_as_malloc:
     mov rdi, rsi
-    jmp ap_malloc
+    jmp ap_malloc_raw
 .arl_oom:
     lea rdi, [rel ap_oom_msg]
     call fatal_error        ; never returns
-END_FUNC ap_realloc
+END_FUNC ap_realloc_raw
 
 section .rodata
 ap_oom_msg: db "Fatal: out of memory", 0

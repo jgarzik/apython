@@ -35,6 +35,7 @@ extern ap_strcmp
 ;; slice_new(PyObject *start, PyObject *stop, PyObject *step) -> PySliceObject*
 ;; INCREFs all three args. Caller should pass none_singleton for missing values.
 ;; ============================================================================
+SN_TEMPOBJ equ 8                 ; step tag, then the new object
 DEF_FUNC slice_new, 8            ; 5 pushes, so rsp is 16-aligned
     ; rdi=start, rsi=stop, rdx=step, ecx=start_tag, r8d=stop_tag, r9d=step_tag
     push rbx
@@ -48,7 +49,7 @@ DEF_FUNC slice_new, 8            ; 5 pushes, so rsp is 16-aligned
     mov r13, rdx           ; step
     mov r14d, ecx          ; start_tag
     mov r15d, r8d          ; stop_tag
-    push r9                ; save step_tag across malloc
+    mov [rbp - SN_TEMPOBJ], r9    ; save step_tag across malloc
 
     ; Check this thread's slice pool first
     mov rdx, [gs:ThreadState.ts_self]
@@ -59,6 +60,7 @@ DEF_FUNC slice_new, 8            ; 5 pushes, so rsp is 16-aligned
     mov rcx, [rax]
     mov [rdx + ThreadState.ts_slice_pool_head], rcx
     dec dword [rdx + ThreadState.ts_slice_pool_count]
+    TRACE_FREELIST_REUSE GC_HEAD_SIZE, PySliceObject_size
     INIT_OBJ_RC rax  ; reinit refcount
     jmp .fill_fields
 
@@ -68,9 +70,9 @@ DEF_FUNC slice_new, 8            ; 5 pushes, so rsp is 16-aligned
     call gc_alloc
 
 .fill_fields:
-    pop r9                  ; step_tag
+    mov r9, [rbp - SN_TEMPOBJ]    ; step_tag
     ; ob_ref_local=1, ob_type set by gc_alloc (or still set from pool)
-    push rax
+    mov [rbp - SN_TEMPOBJ], rax
 
     ; INCREF each while its tag is still around, then pack into a Value
     INCREF_VAL rbx, r14
@@ -79,15 +81,15 @@ DEF_FUNC slice_new, 8            ; 5 pushes, so rsp is 16-aligned
     V_PACK rbx, r14
     V_PACK r12, r15
     V_PACK r13, r9
-    mov rax, [rsp]
+    mov rax, [rbp - SN_TEMPOBJ]
     mov [rax + PySliceObject.start], rbx
     mov [rax + PySliceObject.stop], r12
     mov [rax + PySliceObject.step], r13
 
     ; Track in GC
-    mov rdi, [rsp]          ; obj ptr saved on stack
+    mov rdi, [rbp - SN_TEMPOBJ]
     call gc_track
-    pop rax
+    mov rax, [rbp - SN_TEMPOBJ]
 
     pop r15
     pop r14

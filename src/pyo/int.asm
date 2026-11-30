@@ -192,7 +192,15 @@ DEF_FUNC_BARE int_alloc_raw
     mov rcx, [rax]
     mov [rdx + ThreadState.ts_int_freelist], rcx
     dec qword [rdx + ThreadState.ts_int_freelist_cnt]
+    extern tracemalloc_running
+    extern tracemalloc_record
+    cmp dword [rel tracemalloc_running], 0
+    jne .ial_trace
     ret
+.ial_trace:
+    mov rdi, rax
+    mov esi, PyIntObject_size
+    jmp tracemalloc_record
 .ial_malloc:
 %endif
     push rbp

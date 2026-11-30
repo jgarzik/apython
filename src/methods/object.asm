@@ -272,7 +272,7 @@ DEF_FUNC object_method_format
 END_FUNC object_method_format
 
 ;; ============================================================================
-;; object.__sizeof__(self) -> the type's tp_basicsize
+;; object.__sizeof__(self) -> allocation size for bytes, tp_basicsize otherwise
 ;; ============================================================================
 DEF_FUNC object_method_sizeof
     mov rax, [rdi]
@@ -280,8 +280,20 @@ DEF_FUNC object_method_sizeof
     ja .oso_zero
     test rax, rax
     jz .oso_zero
-    mov rax, [rax + PyObject.ob_type]
-    mov rdi, [rax + PyTypeObject.tp_basicsize]
+    mov rcx, [rax + PyObject.ob_type]
+    mov rdi, [rcx + PyTypeObject.tp_basicsize]
+    test dword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
+    jz .oso_return
+    mov rdi, [rax + PyBytesObject.ob_size]
+    add rdi, PyBytesObject.data + 1
+    extern bytes_type
+    cmp rcx, bytes_type
+    je .oso_return
+    add rdi, 7                 ; subclass storage has a padded terminator
+    cmp qword [rcx + PyTypeObject.tp_dictoffset], TP_DICT_AT_TAIL
+    jne .oso_return
+    add rdi, 8
+.oso_return:
     call int_from_i64
     leave
     V_PACK rax, rdx

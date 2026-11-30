@@ -49,6 +49,8 @@ extern brc_register_thread
 extern brc_drain_thread
 extern brc_reset_after_fork
 extern alloc_reset_after_fork
+extern tracemalloc_fork_prepare
+extern tracemalloc_fork_done
 extern systrace_after_fork_child
 extern weakref_reset_after_fork
 extern gc_reset_after_fork
@@ -346,8 +348,11 @@ DEF_FUNC gil_fork, GF_FRAME
     call stw_stop_world
     mov qword [rbp - GF_STW], 1
 .gf_do_fork:
+    call tracemalloc_fork_prepare
     call fork
     mov [rbp - GF_PID], rax
+    call tracemalloc_fork_done
+    mov rax, [rbp - GF_PID]
     test eax, eax
     jz .gf_child
     jns .gf_parent_ok

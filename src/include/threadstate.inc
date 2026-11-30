@@ -196,6 +196,7 @@ struc ThreadState
     .ts_sc_bump:          resq 32 ; per-class current pool bump ptr
     .ts_sc_bump_end:      resq 32 ; per-class current pool end ptr
     .ts_alloc_live:       resq 1  ; signed net live blocks for this thread
+    .ts_tracemalloc_pause: resq 1 ; suppress tracing while building diagnostic results
     .ts_frame_pool:       resq 8  ; 4 x (head:8, count:4, pad:4)
     .ts_int_freelist:     resq 1  ; PyIntObject freelist head
     .ts_int_freelist_cnt: resq 1  ; PyIntObject freelist count
