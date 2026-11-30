@@ -574,10 +574,14 @@ DEF_FUNC systrace_call, 32
     mov rcx, [rax + PyFrameObject.f_lasti]
     sar rcx, 1
     mov [rax + PyFrameObject.ft_prev], rcx
-    ; Line 0 (a module's RESUME) does not seed ft_line: leaving ft_line at -1
-    ; ensures even an empty module (whose only instruction is the implicit
-    ; return at line 0) fires a line event for debuggers like pdb, while frames
-    ; entering on a real line still avoid re-reporting their entry line.
+    ; Seed ft_line ONLY when resuming a generator/coroutine (f_lasti > 0) so
+    ; it does not re-report the line it suspended on.  On a fresh entry
+    ; (f_lasti == 0, RESUME 0), leave ft_line at -1: RESUME itself is skipped
+    ; by systrace_line, while one-line functions (`def f(): return 1`), class
+    ; bodies (whose __module__/__qualname__ start on co_firstlineno), and empty
+    ; modules still fire their entry line event as CPython does.
+    test rcx, rcx
+    jz .stc_seeded
     mov rcx, [rax + PyFrameObject.f_lineno]
     test rcx, rcx
     jz .stc_seeded

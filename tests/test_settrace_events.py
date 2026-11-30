@@ -223,4 +223,64 @@ assert evs_star == [
     (5, 'return'),
 ], f"try_except_star_caught: {evs_star}"
 
+
+# 10. One-line function & class body fire line event on entry line (f_lasti == 0)
+def one_line(): return 42
+
+
+evs_one = trace_events(one_line)
+assert evs_one == [(0, 'call'), (0, 'line'), (0, 'return')], f"one_line: {evs_one}"
+
+
+# 11. break and continue through finally emit the break/continue line before finally
+def break_through_finally():
+    for i in range(2):
+        try:
+            if i == 1:
+                break
+        finally:
+            x = i
+
+
+evs_bf = trace_events(break_through_finally)
+assert evs_bf == [
+    (0, 'call'),
+    (1, 'line'),
+    (2, 'line'),
+    (3, 'line'),
+    (6, 'line'),
+    (1, 'line'),
+    (2, 'line'),
+    (3, 'line'),
+    (4, 'line'),
+    (6, 'line'),
+    (6, 'return'),
+], f"break_through_finally: {evs_bf}"
+
+
+def continue_through_finally():
+    for i in range(2):
+        try:
+            if i == 0:
+                continue
+        finally:
+            x = i
+
+
+evs_cf = trace_events(continue_through_finally)
+assert evs_cf == [
+    (0, 'call'),
+    (1, 'line'),
+    (2, 'line'),
+    (3, 'line'),
+    (4, 'line'),
+    (6, 'line'),
+    (1, 'line'),
+    (2, 'line'),
+    (3, 'line'),
+    (6, 'line'),
+    (1, 'line'),
+    (1, 'return'),
+], f"continue_through_finally: {evs_cf}"
+
 print("OK")

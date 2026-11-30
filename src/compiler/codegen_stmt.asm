@@ -2851,12 +2851,24 @@ DEF_FUNC_LOCAL cg_s_break, CST_FRAME
     test rax, rax
     jz .outside
     ; A break or continue leaving a try/finally inside the loop has to run that
-    ; finally body on its way out, exactly as a return does.
+    ; finally body on its way out, exactly as a return does.  When any finally
+    ; or with-cleanup runs, emit a NOP on the break line first so tracing hits
+    ; the break line BEFORE the finally body, and give the trailing pop/jump
+    ; NO_LINE so tracing does not jump back to the break line afterwards.
     mov ecx, [rax + LoopFrame.fdepth]
     mov [rbp - CST_N], rcx
+    cmp [r12 + CompUnit.finallys + Buf.len], rcx
+    jbe .brk_no_pre_nop
+    mov rdi, r12
+    mov esi, OP_NOP
+    xor edx, edx
+    mov rcx, [rbp - CST_LINE]
+    call cg_emit
+    mov qword [rbp - CST_LINE], 0       ; trailing pops/jump: NO_LINE
+.brk_no_pre_nop:
     mov rdi, rbx
     mov rsi, r12
-    mov rdx, rcx
+    mov rdx, [rbp - CST_N]
     xor ecx, ecx                        ; break and continue carry no value
     xor r8d, r8d                        ; the loop's own items are popped below
     call cg_unwind_finallys
@@ -2934,9 +2946,18 @@ DEF_FUNC_LOCAL cg_s_continue, CST_FRAME
     jz .outside
     mov ecx, [rax + LoopFrame.fdepth]
     mov [rbp - CST_N], rcx
+    cmp [r12 + CompUnit.finallys + Buf.len], rcx
+    jbe .cont_no_pre_nop
+    mov rdi, r12
+    mov esi, OP_NOP
+    xor edx, edx
+    mov rcx, [rbp - CST_LINE]
+    call cg_emit
+    mov qword [rbp - CST_LINE], 0       ; trailing jump: NO_LINE
+.cont_no_pre_nop:
     mov rdi, rbx
     mov rsi, r12
-    mov rdx, rcx
+    mov rdx, [rbp - CST_N]
     xor ecx, ecx                        ; break and continue carry no value
     xor r8d, r8d                        ; the loop's own items are popped below
     call cg_unwind_finallys

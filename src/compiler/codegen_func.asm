@@ -1858,6 +1858,16 @@ DEF_FUNC cg_s_return, CSF_FRAME
     mov eax, 1
     jmp .ret
 .bare:
+    cmp qword [r12 + CompUnit.finallys + Buf.len], 0
+    je .bare_no_pre_nop
+    ; Emit NOP on the bare return line before running finally/with cleanup so
+    ; tracing visits the return line before the cleanup body (matches CPython).
+    mov rdi, r12
+    mov esi, OP_NOP
+    xor edx, edx
+    mov rcx, [rbp - CSF_LINE]
+    call cg_emit
+.bare_no_pre_nop:
     mov rax, [r12 + CompUnit.instrs + Buf.len]
     mov [rbp - CSF_BEFORE], rax         ; before-unwind instr count
     mov rdi, rbx
