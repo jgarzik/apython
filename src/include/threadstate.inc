@@ -119,6 +119,8 @@ struc ThreadState
     .ts_fault_frame:       resq 1  ; most recently published frame and code
     .ts_fault_code:        resq 1
     .ts_fault_line:        resq 1
+    .ts_fault_ip_start:    resq 1
+    .ts_fault_ip_end:      resq 1
     .ts_tid:              resd 1  ; compact monotonic owner ID (main=1; 0=immortal)
     .ts_state:            resd 1  ; TS_STATE_ATTACHED / DETACHED / PARKED
     .ts_dict_ver:         resq 1  ; thread-local dict version clock ((tid<<40)|seq)

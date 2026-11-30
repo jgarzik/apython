@@ -64,7 +64,8 @@ section .text
     rep movsb
 %endmacro
 
-;; faultdump_line(rdi = published frame) -> eax = Python source line or 0
+;; faultdump_line(rdi = published frame) -> eax = source line and r10/r11 =
+;; code-unit range, or all zero when unknown
 DEF_FUNC_BARE faultdump_line
     mov rsi, [rdi + PyFrame.disp_ip]
     test rsi, rsi
@@ -76,6 +77,8 @@ DEF_FUNC_BARE faultdump_line
     jmp code_addr2line
 .unknown:
     xor eax, eax
+    xor r10d, r10d
+    xor r11d, r11d
     ret
 END_FUNC faultdump_line
 
@@ -267,7 +270,9 @@ END_FUNC fd_slot
 FDP_LINE equ 8
 FDP_FRAME equ 16
 FDP_INDEX equ 24
-DEF_FUNC faultdump_publish, 24
+FDP_IP_START equ 32
+FDP_IP_END equ 40
+DEF_FUNC faultdump_publish, 40
     push rbx
     push r12
     push r13
@@ -277,17 +282,34 @@ DEF_FUNC faultdump_publish, 24
     mov r12, rsi
     test r12, r12
     jz .done
+    mov rax, [r12 + PyFrame.code]
+    cmp [rbx + ThreadState.ts_fault_frame], r12
+    jne .decode
+    cmp [rbx + ThreadState.ts_fault_code], rax
+    jne .decode
+    mov rdx, [r12 + PyFrame.disp_ip]
+    cmp rdx, [rbx + ThreadState.ts_fault_ip_start]
+    jb .decode
+    cmp rdx, [rbx + ThreadState.ts_fault_ip_end]
+    jb .done
+.decode:
     mov rdi, r12
     call faultdump_line
     mov [rbp - FDP_LINE], eax
-    mov rax, [r12 + PyFrame.code]
+    mov rdx, [r12 + PyFrame.code]
+    lea r10, [rdx + r10*2 + PyCodeObject.co_code]
+    lea r11, [rdx + r11*2 + PyCodeObject.co_code]
+    mov [rbp - FDP_IP_START], r10
+    mov [rbp - FDP_IP_END], r11
     cmp [rbx + ThreadState.ts_fault_frame], r12
     jne .take
-    cmp [rbx + ThreadState.ts_fault_code], rax
+    cmp [rbx + ThreadState.ts_fault_code], rdx
     jne .take
-    mov eax, [rbp - FDP_LINE]
     cmp [rbx + ThreadState.ts_fault_line], eax
-    je .done
+    jne .take
+    mov [rbx + ThreadState.ts_fault_ip_start], r10
+    mov [rbx + ThreadState.ts_fault_ip_end], r11
+    jmp .done
 .take:
     mov rdi, rbx
     call fd_slot
@@ -315,6 +337,10 @@ DEF_FUNC faultdump_publish, 24
     mov [rbx + ThreadState.ts_fault_code], rax
     mov eax, [rbp - FDP_LINE]
     mov [rbx + ThreadState.ts_fault_line], eax
+    mov rax, [rbp - FDP_IP_START]
+    mov [rbx + ThreadState.ts_fault_ip_start], rax
+    mov rax, [rbp - FDP_IP_END]
+    mov [rbx + ThreadState.ts_fault_ip_end], rax
     lea r15, [r14 + FaultBuffer.text]
     mov ebx, FD_FRAMES
 .frame:
@@ -478,6 +504,7 @@ END_FUNC faultdump_write
 FDS_NAME equ 88
 FDS_STYLE equ 8
 FDS_GC equ 16
+FDS_ATTEMPTS equ 24
 DEF_FUNC_LOCAL fd_dump_slot, 88
     push rbx
     push r12
@@ -489,6 +516,8 @@ DEF_FUNC_LOCAL fd_dump_slot, 88
     mov r13, rdx
     mov [rbp - FDS_STYLE], ecx
     mov [rbp - FDS_GC], r8d
+    mov dword [rbp - FDS_ATTEMPTS], 2
+.acquire:
     mov r14, [r12 + FaultSlot.published]
     test r14, r14
     js .skip
@@ -498,11 +527,11 @@ DEF_FUNC_LOCAL fd_dump_slot, 88
     xor eax, eax
     mov edx, 1
     lock cmpxchg [r15 + FaultBuffer.busy], edx
-    jne .skip
+    jne .retry
     cmp [r12 + FaultSlot.tid], r13
     jne .drop
     cmp [r12 + FaultSlot.published], r14
-    jne .drop
+    jne .drop_retry
     cmp dword [r15 + FaultBuffer.size], 0
     je .drop
     test r9d, r9d
@@ -551,6 +580,12 @@ DEF_FUNC_LOCAL fd_dump_slot, 88
     jmp .done
 .drop:
     mov dword [r15 + FaultBuffer.busy], 0
+    jmp .skip
+.drop_retry:
+    mov dword [r15 + FaultBuffer.busy], 0
+.retry:
+    dec dword [rbp - FDS_ATTEMPTS]
+    jnz .acquire
 .skip:
     xor eax, eax
 .done:

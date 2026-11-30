@@ -3,6 +3,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "gil.inc"
 
 ASM_INIT
 
@@ -332,11 +333,12 @@ DEF_FUNC_LOCAL fh_enable
     mov esi, eax
     mov edi, r12d
     mov rdx, [rbx + 16]
+    mov ebx, eax
     call faulthandler_enable_fd
     test eax, eax
     js .oserror
     ; A thread may already be blocked inside a native call when enabled.
-    mov edi, 1
+    mov edi, ebx
     mov esi, 1
     call faultdump_refresh
     LOAD_NONE rax
@@ -424,7 +426,7 @@ DEF_FUNC_LOCAL fh_dump
     mov esi, ebx
     mov edx, [gs:ThreadState.ts_native_id]
     xor ecx, ecx
-    call faultdump_dump
+    BLOCKING_CALL faultdump_dump
     LOAD_NONE rax
     jmp .done
 .fail:
