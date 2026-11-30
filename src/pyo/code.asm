@@ -6,22 +6,31 @@
 
 extern exc_TypeError_type
 extern exc_IndexError_type
+extern exc_ValueError_type
+extern exc_SystemError_type
 extern set_exception
 extern none_singleton
+extern bool_true
+extern bool_false
 extern ap_free
 extern ap_malloc
 extern ap_memcpy
+extern ap_memcmp
 extern ap_memset
 extern ap_strcmp
 extern obj_decref
 extern obj_dealloc
 extern obj_incref
+extern obj_richcompare_bool
 extern str_from_cstr
 extern type_type
 extern obj_as_index
 extern bytes_type
+extern bytes_new
 extern tuple_type
+extern tuple_new
 extern str_type
+extern str_hash
 ; code objects are not GC-tracked (allocated by marshal via ap_malloc)
 
 ; --- code_new frame layout ---
@@ -951,15 +960,15 @@ code_type:
     dq code_dealloc     ; tp_dealloc
     dq code_repr        ; tp_repr
     dq code_repr        ; tp_str
-    dq 0                ; tp_hash
+    dq code_hash        ; tp_hash
     dq 0                ; tp_call
     dq code_getattr     ; tp_getattr
     dq 0                ; tp_setattr
-    dq 0                ; tp_richcompare
+    dq code_richcompare ; tp_richcompare
     dq 0                ; tp_iter
     dq 0                ; tp_iternext
     dq 0                ; tp_init
-    dq 0                ; tp_new
+    dq code_type_new    ; tp_new
     dq 0                ; tp_as_number
     dq 0                ; tp_as_sequence
     dq 0                ; tp_as_mapping
@@ -1054,30 +1063,873 @@ DEF_FUNC_LOCAL _get_co_replace_builtin
 END_FUNC _get_co_replace_builtin
 
 ;; ============================================================================
+;; code_tuple_all_str(rdi = PyTupleObject*) -> rax = 0 or -1
+;; Fails: -1
+;; Verify every slot in a code-name tuple is a str, matching CPython's
+;; intern_strings() check ("non-string found in code slot").
+;; ============================================================================
+DEF_FUNC_LOCAL code_tuple_all_str
+    mov rcx, [rdi + PyTupleObject.ob_size]
+    mov rdx, [rdi + PyTupleObject.ob_item]
+    xor esi, esi
+    lea r8, [rel str_type]
+.ctas_loop:
+    cmp rsi, rcx
+    jae .ctas_ok
+    mov rax, [rdx + rsi*8]
+    V_TEST_PTR rax, r9
+    ja .ctas_bad
+    test rax, rax
+    jz .ctas_bad
+    mov r9, [rax + PyObject.ob_type]
+    cmp r9, r8
+    je .ctas_next
+    test qword [r9 + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jz .ctas_bad
+.ctas_next:
+    inc rsi
+    jmp .ctas_loop
+.ctas_ok:
+    xor eax, eax
+    leave
+    ret
+.ctas_bad:
+    SET_EXC exc_SystemError_type, "non-string found in code slot"
+    mov rax, -1
+    leave
+    ret
+END_FUNC code_tuple_all_str
+
+;; ============================================================================
+;; code_find_str_in_tuple(rdi = tuple, rsi = str) -> rax = index or -1
+;; ============================================================================
+CFS_TUP   equ 8
+CFS_STR   equ 16
+CFS_LEN   equ 24
+CFS_FRAME equ 32                ; + 2 pushes = 48, 16-aligned
+DEF_FUNC_LOCAL code_find_str_in_tuple, CFS_FRAME
+    push rbx
+    push r12
+    mov [rbp - CFS_TUP], rdi
+    mov [rbp - CFS_STR], rsi
+    mov rax, [rsi + PyStrObject.ob_size]
+    mov [rbp - CFS_LEN], rax
+    xor ebx, ebx
+    mov r12, [rdi + PyTupleObject.ob_size]
+.cfs_loop:
+    cmp rbx, r12
+    jae .cfs_not_found
+    mov rcx, [rbp - CFS_TUP]
+    mov rcx, [rcx + PyTupleObject.ob_item]
+    mov rdi, [rcx + rbx*8]
+    mov rdx, [rbp - CFS_LEN]
+    cmp [rdi + PyStrObject.ob_size], rdx
+    jne .cfs_next
+    lea rdi, [rdi + PyStrObject.data]
+    mov rsi, [rbp - CFS_STR]
+    lea rsi, [rsi + PyStrObject.data]
+    call ap_memcmp
+    test eax, eax
+    jz .cfs_found
+.cfs_next:
+    inc rbx
+    jmp .cfs_loop
+.cfs_found:
+    mov rax, rbx
+    pop r12
+    pop rbx
+    leave
+    ret
+.cfs_not_found:
+    mov rax, -1
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC code_find_str_in_tuple
+
+;; ============================================================================
+;; code_build_localsplus(rdi = varnames, rsi = cellvars, rdx = freevars,
+;;                       rcx = &out_kinds) -> rax = localsplusnames tuple
+;; Fails: 0
+;;
+;; Merge (varnames, cellvars, freevars) into CPython 3.12's unified
+;; (localsplusnames, localspluskinds), folding any cellvar that also appears
+;; in varnames into CO_FAST_LOCAL | CO_FAST_CELL at its varnames slot.
+;; ============================================================================
+CBLP_VAR   equ 8
+CBLP_CELL  equ 16
+CBLP_FREE  equ 24
+CBLP_OUTK  equ 32
+CBLP_NAMES equ 40
+CBLP_KINDS equ 48
+CBLP_TOTAL equ 56
+CBLP_OFF   equ 64
+CBLP_FRAME equ 72                ; + 3 pushes = 96, 16-aligned
+DEF_FUNC_LOCAL code_build_localsplus, CBLP_FRAME
+    push rbx
+    push r12
+    push r13
+
+    mov [rbp - CBLP_VAR], rdi
+    mov [rbp - CBLP_CELL], rsi
+    mov [rbp - CBLP_FREE], rdx
+    mov [rbp - CBLP_OUTK], rcx
+
+    call code_tuple_all_str
+    ERR_M1 .cbl_fail
+    mov rdi, [rbp - CBLP_CELL]
+    call code_tuple_all_str
+    ERR_M1 .cbl_fail
+    mov rdi, [rbp - CBLP_FREE]
+    call code_tuple_all_str
+    ERR_M1 .cbl_fail
+
+    ; Compute final nlocalsplus = nvar + (ncell - overlaps) + nfree
+    mov rdi, [rbp - CBLP_VAR]
+    mov rax, [rdi + PyTupleObject.ob_size]
+    mov rdi, [rbp - CBLP_FREE]
+    add rax, [rdi + PyTupleObject.ob_size]
+    mov rdi, [rbp - CBLP_CELL]
+    mov r12, [rdi + PyTupleObject.ob_size]
+    add rax, r12
+    mov [rbp - CBLP_TOTAL], rax
+
+    xor ebx, ebx
+.cbl_count_ov:
+    cmp rbx, r12
+    jae .cbl_alloc
+    mov rdi, [rbp - CBLP_CELL]
+    mov rdi, [rdi + PyTupleObject.ob_item]
+    mov rsi, [rdi + rbx*8]
+    mov rdi, [rbp - CBLP_VAR]
+    call code_find_str_in_tuple
+    test rax, rax
+    js .cbl_ov_next
+    dec qword [rbp - CBLP_TOTAL]
+.cbl_ov_next:
+    inc rbx
+    jmp .cbl_count_ov
+
+.cbl_alloc:
+    mov rdi, [rbp - CBLP_TOTAL]
+    call tuple_new
+    mov [rbp - CBLP_NAMES], rax
+    mov rdi, [rbp - CBLP_TOTAL]
+    call bytes_new
+    mov [rbp - CBLP_KINDS], rax
+
+    ; 1. Copy varnames as CO_FAST_LOCAL
+    mov qword [rbp - CBLP_OFF], 0
+    mov rdi, [rbp - CBLP_VAR]
+    mov r12, [rdi + PyTupleObject.ob_size]
+    xor ebx, ebx
+.cbl_copy_var:
+    cmp rbx, r12
+    jae .cbl_copy_cell_init
+    mov rax, [rbp - CBLP_VAR]
+    mov rax, [rax + PyTupleObject.ob_item]
+    mov r13, [rax + rbx*8]
+    mov rdi, r13
+    call obj_incref
+    mov rcx, [rbp - CBLP_OFF]
+    mov rax, [rbp - CBLP_NAMES]
+    mov rax, [rax + PyTupleObject.ob_item]
+    mov [rax + rcx*8], r13
+    mov rax, [rbp - CBLP_KINDS]
+    mov byte [rax + PyBytesObject.data + rcx], CO_FAST_LOCAL
+    inc qword [rbp - CBLP_OFF]
+    inc rbx
+    jmp .cbl_copy_var
+
+    ; 2. Merge or append cellvars as CO_FAST_CELL
+.cbl_copy_cell_init:
+    mov rdi, [rbp - CBLP_CELL]
+    mov r12, [rdi + PyTupleObject.ob_size]
+    xor ebx, ebx
+.cbl_copy_cell:
+    cmp rbx, r12
+    jae .cbl_copy_free_init
+    mov rax, [rbp - CBLP_CELL]
+    mov rax, [rax + PyTupleObject.ob_item]
+    mov r13, [rax + rbx*8]
+    mov rdi, [rbp - CBLP_VAR]
+    mov rsi, r13
+    call code_find_str_in_tuple
+    test rax, rax
+    js .cbl_cell_append
+    mov rcx, [rbp - CBLP_KINDS]
+    or byte [rcx + PyBytesObject.data + rax], CO_FAST_CELL
+    jmp .cbl_cell_next
+.cbl_cell_append:
+    mov rdi, r13
+    call obj_incref
+    mov rcx, [rbp - CBLP_OFF]
+    mov rax, [rbp - CBLP_NAMES]
+    mov rax, [rax + PyTupleObject.ob_item]
+    mov [rax + rcx*8], r13
+    mov rax, [rbp - CBLP_KINDS]
+    mov byte [rax + PyBytesObject.data + rcx], CO_FAST_CELL
+    inc qword [rbp - CBLP_OFF]
+.cbl_cell_next:
+    inc rbx
+    jmp .cbl_copy_cell
+
+    ; 3. Append freevars as CO_FAST_FREE
+.cbl_copy_free_init:
+    mov rdi, [rbp - CBLP_FREE]
+    mov r12, [rdi + PyTupleObject.ob_size]
+    xor ebx, ebx
+.cbl_copy_free:
+    cmp rbx, r12
+    jae .cbl_done
+    mov rax, [rbp - CBLP_FREE]
+    mov rax, [rax + PyTupleObject.ob_item]
+    mov r13, [rax + rbx*8]
+    mov rdi, r13
+    call obj_incref
+    mov rcx, [rbp - CBLP_OFF]
+    mov rax, [rbp - CBLP_NAMES]
+    mov rax, [rax + PyTupleObject.ob_item]
+    mov [rax + rcx*8], r13
+    mov rax, [rbp - CBLP_KINDS]
+    mov byte [rax + PyBytesObject.data + rcx], CO_FAST_FREE
+    inc qword [rbp - CBLP_OFF]
+    inc rbx
+    jmp .cbl_copy_free
+
+.cbl_done:
+    mov rcx, [rbp - CBLP_OUTK]
+    mov rax, [rbp - CBLP_KINDS]
+    mov [rcx], rax
+    mov rax, [rbp - CBLP_NAMES]
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.cbl_fail:
+    xor eax, eax
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC code_build_localsplus
+
+;; ============================================================================
+;; code_validate_spec(rdi = CodeSpec*, rsi = varnames_len) -> rax = 0 or -1
+;; Fails: -1
+;; Check non-negative integer fields and co_nlocals == len(co_varnames).
+;; ============================================================================
+DEF_FUNC_LOCAL code_validate_spec
+    cmp dword [rdi + CodeSpec.argcount], 0
+    jl .cvs_neg
+    cmp dword [rdi + CodeSpec.posonlyargcount], 0
+    jl .cvs_neg
+    cmp dword [rdi + CodeSpec.kwonlyargcount], 0
+    jl .cvs_neg
+    cmp dword [rdi + CodeSpec.nlocals], 0
+    jl .cvs_neg
+    cmp dword [rdi + CodeSpec.stacksize], 0
+    jl .cvs_neg
+    cmp dword [rdi + CodeSpec.flags], 0
+    jl .cvs_neg
+    cmp dword [rdi + CodeSpec.firstlineno], 0
+    jl .cvs_neg
+    movsxd rax, dword [rdi + CodeSpec.nlocals]
+    cmp rax, rsi
+    jne .cvs_nlocals
+    xor eax, eax
+    leave
+    ret
+.cvs_neg:
+    SET_EXC exc_ValueError_type, "code: integer field must be non-negative"
+    mov rax, -1
+    leave
+    ret
+.cvs_nlocals:
+    SET_EXC exc_ValueError_type, "code: co_nlocals != len(co_varnames)"
+    mov rax, -1
+    leave
+    ret
+END_FUNC code_validate_spec
+
+;; ============================================================================
+;; code_sanitize_user_code(rdi = PyCodeObject*) -> void
+;; Rewrite opcodes 200..243 in user-supplied bytecode to sentinel 254 so
+;; execution raises SystemError("unknown opcode <n>").
+;; ============================================================================
+DEF_FUNC_LOCAL code_sanitize_user_code
+    mov esi, [rdi + PyCodeObject.co_code_len]
+    lea rdi, [rdi + PyCodeObject.co_code]
+    xor ecx, ecx
+.csu_loop:
+    lea rdx, [rcx + 2]
+    cmp rdx, rsi
+    ja .csu_done
+    movzx r8d, byte [rdi + rcx]
+    cmp r8d, 200
+    jb .csu_next
+    cmp r8d, 243
+    ja .csu_next
+    mov byte [rdi + rcx], 254
+    mov byte [rdi + rcx + 1], r8b
+.csu_next:
+    add rcx, 2
+    jmp .csu_loop
+.csu_done:
+    leave
+    ret
+END_FUNC code_sanitize_user_code
+
+;; ============================================================================
+;; code_hash(rdi = PyCodeObject*) -> rax = int64 hash (never -1)
+;; ============================================================================
+CH_CODE  equ 8
+CH_FRAME equ 16                 ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL code_hash, CH_FRAME
+    mov [rbp - CH_CODE], rdi
+    mov rdi, [rdi + PyCodeObject.co_name]
+    call str_hash
+    mov rcx, [rbp - CH_CODE]
+    movsxd rdx, dword [rcx + PyCodeObject.co_argcount]
+    xor rax, rdx
+    imul rax, rax, 1000003
+    movsxd rdx, dword [rcx + PyCodeObject.co_posonlyargcount]
+    xor rax, rdx
+    imul rax, rax, 1000003
+    movsxd rdx, dword [rcx + PyCodeObject.co_kwonlyargcount]
+    xor rax, rdx
+    imul rax, rax, 1000003
+    movsxd rdx, dword [rcx + PyCodeObject.co_nlocals]
+    xor rax, rdx
+    imul rax, rax, 1000003
+    movsxd rdx, dword [rcx + PyCodeObject.co_flags]
+    xor rax, rdx
+    imul rax, rax, 1000003
+    movsxd rdx, dword [rcx + PyCodeObject.co_firstlineno]
+    xor rax, rdx
+    ; Mix despecialized bytecode (base_op, oparg) skipping inline cache words
+    xor esi, esi
+    movsxd r10, dword [rcx + PyCodeObject.co_code_len]
+    lea r8, [rel cd_base_op]
+    extern op_meta
+    lea r9, [rel op_meta]
+.ch_code_loop:
+    lea rdx, [rsi + 2]
+    cmp rdx, r10
+    ja .ch_code_done
+    movzx edx, byte [rcx + PyCodeObject.co_code + rsi]
+    movzx edx, byte [r8 + rdx]
+    imul rax, rax, 1000003
+    xor rax, rdx
+    movzx r11d, byte [rcx + PyCodeObject.co_code + rsi + 1]
+    imul rax, rax, 1000003
+    xor rax, r11
+    movzx edx, byte [r9 + rdx*4 + 2]
+    inc edx
+    shl edx, 1
+    add rsi, rdx
+    jmp .ch_code_loop
+.ch_code_done:
+    cmp rax, -1
+    jne .ch_ok
+    mov rax, -2
+.ch_ok:
+    leave
+    ret
+END_FUNC code_hash
+
+;; ============================================================================
+;; code_richcompare(rdi = left, rsi = right, edx = op) -> rax = Value or 0
+;; Fails: 0?
+;; Structural equality for code objects (despecializing bytecode opcodes).
+;; ============================================================================
+CRC_LEFT  equ 8
+CRC_RIGHT equ 16
+CRC_OP    equ 24
+CRC_FRAME equ 32                ; + 2 pushes = 48, 16-aligned
+DEF_FUNC_LOCAL code_richcompare, CRC_FRAME
+    push rbx
+    push r12
+    cmp edx, PY_EQ
+    je .crc_op_ok
+    cmp edx, PY_NE
+    je .crc_op_ok
+    xor eax, eax                ; NotImplemented
+    pop r12
+    pop rbx
+    leave
+    ret
+.crc_op_ok:
+    V_TEST_PTR rsi, rax
+    ja .crc_notimpl
+    test rsi, rsi
+    jz .crc_notimpl
+    mov rax, [rsi + PyObject.ob_type]
+    lea rcx, [rel code_type]
+    cmp rax, rcx
+    jne .crc_notimpl
+
+    mov [rbp - CRC_LEFT], rdi
+    mov [rbp - CRC_RIGHT], rsi
+    mov [rbp - CRC_OP], edx
+    cmp rdi, rsi
+    je .crc_equal
+
+    ; Scalar fields
+    mov eax, [rdi + PyCodeObject.co_argcount]
+    cmp eax, [rsi + PyCodeObject.co_argcount]
+    jne .crc_notequal
+    mov eax, [rdi + PyCodeObject.co_posonlyargcount]
+    cmp eax, [rsi + PyCodeObject.co_posonlyargcount]
+    jne .crc_notequal
+    mov eax, [rdi + PyCodeObject.co_kwonlyargcount]
+    cmp eax, [rsi + PyCodeObject.co_kwonlyargcount]
+    jne .crc_notequal
+    mov eax, [rdi + PyCodeObject.co_nlocals]
+    cmp eax, [rsi + PyCodeObject.co_nlocals]
+    jne .crc_notequal
+    mov eax, [rdi + PyCodeObject.co_flags]
+    cmp eax, [rsi + PyCodeObject.co_flags]
+    jne .crc_notequal
+    mov eax, [rdi + PyCodeObject.co_firstlineno]
+    cmp eax, [rsi + PyCodeObject.co_firstlineno]
+    jne .crc_notequal
+    mov eax, [rdi + PyCodeObject.co_code_len]
+    cmp eax, [rsi + PyCodeObject.co_code_len]
+    jne .crc_notequal
+
+    ; Compare despecialized bytecode (skip inline cache words)
+    mov rbx, rdi
+    mov r12, rsi
+    xor ecx, ecx
+    movsxd r10, dword [rbx + PyCodeObject.co_code_len]
+    lea r8, [rel cd_base_op]
+    extern op_meta
+    lea r9, [rel op_meta]
+.crc_code_loop:
+    lea rax, [rcx + 2]
+    cmp rax, r10
+    ja .crc_code_eq
+    movzx eax, byte [rbx + PyCodeObject.co_code + rcx]
+    movzx eax, byte [r8 + rax]
+    movzx edx, byte [r12 + PyCodeObject.co_code + rcx]
+    movzx edx, byte [r8 + rdx]
+    cmp eax, edx
+    jne .crc_notequal
+    movzx r11d, byte [rbx + PyCodeObject.co_code + rcx + 1]
+    movzx edx, byte [r12 + PyCodeObject.co_code + rcx + 1]
+    cmp r11d, edx
+    jne .crc_notequal
+    movzx edx, byte [r9 + rax*4 + 2]    ; cache word count
+    inc edx
+    shl edx, 1
+    add rcx, rdx
+    jmp .crc_code_loop
+
+.crc_code_eq:
+    ; Compare co_name, co_names, co_localsplusnames, co_localspluskinds, co_consts
+    mov rdi, [rbx + PyCodeObject.co_name]
+    mov rsi, [r12 + PyCodeObject.co_name]
+    mov edx, PY_EQ
+    call obj_richcompare_bool
+    test rax, rax
+    jl .crc_err
+    je .crc_notequal
+
+    mov rdi, [rbx + PyCodeObject.co_names]
+    mov rsi, [r12 + PyCodeObject.co_names]
+    mov edx, PY_EQ
+    call obj_richcompare_bool
+    test rax, rax
+    jl .crc_err
+    je .crc_notequal
+
+    mov rdi, [rbx + PyCodeObject.co_localsplusnames]
+    mov rsi, [r12 + PyCodeObject.co_localsplusnames]
+    mov edx, PY_EQ
+    call obj_richcompare_bool
+    test rax, rax
+    jl .crc_err
+    je .crc_notequal
+
+    mov rdi, [rbx + PyCodeObject.co_localspluskinds]
+    mov rsi, [r12 + PyCodeObject.co_localspluskinds]
+    mov edx, PY_EQ
+    call obj_richcompare_bool
+    test rax, rax
+    jl .crc_err
+    je .crc_notequal
+
+    mov rdi, [rbx + PyCodeObject.co_consts]
+    mov rsi, [r12 + PyCodeObject.co_consts]
+    mov edx, PY_EQ
+    call obj_richcompare_bool
+    test rax, rax
+    jl .crc_err
+    je .crc_notequal
+
+    mov rdi, [rbx + PyCodeObject.co_linetable]
+    mov rsi, [r12 + PyCodeObject.co_linetable]
+    mov edx, PY_EQ
+    call obj_richcompare_bool
+    test rax, rax
+    jl .crc_err
+    je .crc_notequal
+
+    mov rdi, [rbx + PyCodeObject.co_exceptiontable]
+    mov rsi, [r12 + PyCodeObject.co_exceptiontable]
+    mov edx, PY_EQ
+    call obj_richcompare_bool
+    test rax, rax
+    jl .crc_err
+    je .crc_notequal
+
+.crc_equal:
+    cmp dword [rbp - CRC_OP], PY_EQ
+    je .crc_ret_true
+    jmp .crc_ret_false
+.crc_notequal:
+    cmp dword [rbp - CRC_OP], PY_NE
+    je .crc_ret_true
+.crc_ret_false:
+    lea rax, [rel bool_false]
+    INCREF rax
+    pop r12
+    pop rbx
+    leave
+    ret
+.crc_ret_true:
+    lea rax, [rel bool_true]
+    INCREF rax
+    pop r12
+    pop rbx
+    leave
+    ret
+.crc_notimpl:
+.crc_err:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC code_richcompare
+
+;; ============================================================================
+;; code_type_new(rdi = type, rsi = args, rdx = nargs) -> (rax = PyCodeObject*, edx = TAG_PTR)
+;; Fails: 0
+;; types.CodeType(argcount, posonlyargcount, kwonlyargcount, nlocals, stacksize,
+;;                flags, codestring, constants, names, varnames, filename, name,
+;;                qualname, firstlineno, linetable, exceptiontable=b'',
+;;                freevars=(), cellvars=())
+;; ============================================================================
+CTN_ARGS  equ 8
+CTN_NARGS equ 16
+CTN_FREE  equ 24                ; temp empty tuple if omitted
+CTN_CELL  equ 32                ; temp empty tuple if omitted
+CTN_EXCTB equ 40                ; temp empty bytes if omitted
+CTN_KINDS equ 48
+CTN_SPEC  equ 56 + CodeSpec_size
+CTN_FRAME equ ((CTN_SPEC + 15) / 16) * 16 + 8   ; + 3 pushes = 16-aligned
+DEF_FUNC_LOCAL code_type_new, CTN_FRAME
+    push rbx
+    push r12
+    push r13
+    mov [rbp - CTN_ARGS], rsi
+    mov [rbp - CTN_NARGS], rdx
+    mov qword [rbp - CTN_FREE], 0
+    mov qword [rbp - CTN_CELL], 0
+    mov qword [rbp - CTN_EXCTB], 0
+
+    cmp rdx, 15
+    jl .ctn_arity
+    cmp rdx, 18
+    jg .ctn_arity
+
+    lea rdi, [rbp - CTN_SPEC]
+    xor esi, esi
+    mov edx, CodeSpec_size
+    call ap_memset
+
+    mov rbx, [rbp - CTN_ARGS]
+    lea r12, [rbp - CTN_SPEC]
+
+    ; 0..5: argcount, posonlyargcount, kwonlyargcount, nlocals, stacksize, flags
+    mov rdi, [rbx + 0*8]
+    V_UNPACK rdi, rdx
+    call obj_as_index
+    ERR_M1 .ctn_fail_spec
+    mov [r12 + CodeSpec.argcount], eax
+
+    mov rdi, [rbx + 1*8]
+    V_UNPACK rdi, rdx
+    call obj_as_index
+    ERR_M1 .ctn_fail_spec
+    mov [r12 + CodeSpec.posonlyargcount], eax
+
+    mov rdi, [rbx + 2*8]
+    V_UNPACK rdi, rdx
+    call obj_as_index
+    ERR_M1 .ctn_fail_spec
+    mov [r12 + CodeSpec.kwonlyargcount], eax
+
+    mov rdi, [rbx + 3*8]
+    V_UNPACK rdi, rdx
+    call obj_as_index
+    ERR_M1 .ctn_fail_spec
+    mov [r12 + CodeSpec.nlocals], eax
+
+    mov rdi, [rbx + 4*8]
+    V_UNPACK rdi, rdx
+    call obj_as_index
+    ERR_M1 .ctn_fail_spec
+    mov [r12 + CodeSpec.stacksize], eax
+
+    mov rdi, [rbx + 5*8]
+    V_UNPACK rdi, rdx
+    call obj_as_index
+    ERR_M1 .ctn_fail_spec
+    mov [r12 + CodeSpec.flags], eax
+
+    ; 13: firstlineno
+    mov rdi, [rbx + 13*8]
+    V_UNPACK rdi, rdx
+    call obj_as_index
+    ERR_M1 .ctn_fail_spec
+    mov [r12 + CodeSpec.firstlineno], eax
+
+    ; 6: codestring (bytes)
+    mov rdi, [rbx + 6*8]
+    V_TEST_PTR rdi, rax
+    ja .ctn_bad_type
+    mov rax, [rdi + PyObject.ob_type]
+    lea rcx, [rel bytes_type]
+    cmp rax, rcx
+    jne .ctn_bad_type
+    lea rax, [rdi + PyBytesObject.data]
+    mov [r12 + CodeSpec.code_bytes], rax
+    mov rax, [rdi + PyBytesObject.ob_size]
+    mov [r12 + CodeSpec.code_len], rax
+
+    ; 7: constants (tuple), 8: names (tuple), 9: varnames (tuple)
+    mov rdi, [rbx + 7*8]
+    V_TEST_PTR rdi, rax
+    ja .ctn_bad_type
+    lea rcx, [rel tuple_type]
+    cmp [rdi + PyObject.ob_type], rcx
+    jne .ctn_bad_type
+    mov [r12 + CodeSpec.consts], rdi
+    call obj_incref
+
+    mov rdi, [rbx + 8*8]
+    V_TEST_PTR rdi, rax
+    ja .ctn_bad_type
+    lea rcx, [rel tuple_type]
+    cmp [rdi + PyObject.ob_type], rcx
+    jne .ctn_bad_type
+    mov [r12 + CodeSpec.names], rdi
+    call obj_incref
+
+    mov rdi, [rbx + 9*8]
+    V_TEST_PTR rdi, rax
+    ja .ctn_bad_type
+    lea rcx, [rel tuple_type]
+    cmp [rdi + PyObject.ob_type], rcx
+    jne .ctn_bad_type
+
+    ; 10: filename (str), 11: name (str), 12: qualname (str)
+    mov rdi, [rbx + 10*8]
+    V_TEST_PTR rdi, rax
+    ja .ctn_bad_type
+    lea rcx, [rel str_type]
+    cmp [rdi + PyObject.ob_type], rcx
+    jne .ctn_bad_type
+    mov [r12 + CodeSpec.filename], rdi
+    call obj_incref
+
+    mov rdi, [rbx + 11*8]
+    V_TEST_PTR rdi, rax
+    ja .ctn_bad_type
+    lea rcx, [rel str_type]
+    cmp [rdi + PyObject.ob_type], rcx
+    jne .ctn_bad_type
+    mov [r12 + CodeSpec.name], rdi
+    call obj_incref
+
+    mov rdi, [rbx + 12*8]
+    V_TEST_PTR rdi, rax
+    ja .ctn_bad_type
+    lea rcx, [rel str_type]
+    cmp [rdi + PyObject.ob_type], rcx
+    jne .ctn_bad_type
+    mov [r12 + CodeSpec.qualname], rdi
+    call obj_incref
+
+    ; 14: linetable (bytes)
+    mov rdi, [rbx + 14*8]
+    V_TEST_PTR rdi, rax
+    ja .ctn_bad_type
+    lea rcx, [rel bytes_type]
+    cmp [rdi + PyObject.ob_type], rcx
+    jne .ctn_bad_type
+    mov [r12 + CodeSpec.linetable], rdi
+    call obj_incref
+
+    ; 15: exceptiontable (optional bytes, default b'')
+    cmp qword [rbp - CTN_NARGS], 16
+    jl .ctn_default_exctb
+    mov rdi, [rbx + 15*8]
+    V_TEST_PTR rdi, rax
+    ja .ctn_bad_type
+    lea rcx, [rel bytes_type]
+    cmp [rdi + PyObject.ob_type], rcx
+    jne .ctn_bad_type
+    mov [r12 + CodeSpec.exceptiontable], rdi
+    call obj_incref
+    jmp .ctn_get_free
+.ctn_default_exctb:
+    xor edi, edi
+    call bytes_new
+    mov [r12 + CodeSpec.exceptiontable], rax
+
+.ctn_get_free:
+    ; 16: freevars (optional tuple, default ())
+    cmp qword [rbp - CTN_NARGS], 17
+    jl .ctn_default_free
+    mov r13, [rbx + 16*8]
+    V_TEST_PTR r13, rax
+    ja .ctn_bad_type
+    lea rcx, [rel tuple_type]
+    cmp [r13 + PyObject.ob_type], rcx
+    jne .ctn_bad_type
+    jmp .ctn_get_cell
+.ctn_default_free:
+    xor edi, edi
+    call tuple_new
+    mov [rbp - CTN_FREE], rax
+    mov r13, rax
+
+.ctn_get_cell:
+    ; 17: cellvars (optional tuple, default ())
+    cmp qword [rbp - CTN_NARGS], 18
+    jl .ctn_default_cell
+    mov rsi, [rbx + 17*8]
+    V_TEST_PTR rsi, rax
+    ja .ctn_bad_type
+    lea rcx, [rel tuple_type]
+    cmp [rsi + PyObject.ob_type], rcx
+    jne .ctn_bad_type
+    jmp .ctn_validate
+.ctn_default_cell:
+    xor edi, edi
+    call tuple_new
+    mov [rbp - CTN_CELL], rax
+    mov rsi, rax
+
+.ctn_validate:
+    push rsi                    ; save cellvars
+    sub rsp, 8
+    mov rdi, r12
+    mov rax, [rbx + 9*8]        ; varnames
+    mov rsi, [rax + PyTupleObject.ob_size]
+    call code_validate_spec
+    add rsp, 8
+    pop rsi
+    ERR_M1 .ctn_fail_spec
+
+    mov rdi, [rbx + 9*8]        ; varnames
+    ; rsi = cellvars
+    mov rdx, r13                ; freevars
+    lea rcx, [rbp - CTN_KINDS]
+    call code_build_localsplus
+    ERR_NULL .ctn_fail_spec
+    mov [r12 + CodeSpec.localsplusnames], rax
+    mov rax, [rbp - CTN_KINDS]
+    mov [r12 + CodeSpec.localspluskinds], rax
+
+    ; Release any temporary default empty tuples before building
+    mov rdi, [rbp - CTN_FREE]
+    test rdi, rdi
+    jz .ctn_no_tmp_free
+    mov qword [rbp - CTN_FREE], 0
+    call obj_decref
+.ctn_no_tmp_free:
+    mov rdi, [rbp - CTN_CELL]
+    test rdi, rdi
+    jz .ctn_build
+    mov qword [rbp - CTN_CELL], 0
+    call obj_decref
+
+.ctn_build:
+    mov rdi, r12
+    call code_new
+    push rax
+    mov rdi, rax
+    call code_sanitize_user_code
+    pop rax
+    mov edx, TAG_PTR
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.ctn_arity:
+    SET_EXC exc_TypeError_type, "code() takes 15 to 18 positional arguments"
+    jmp .ctn_fail_raw
+.ctn_bad_type:
+    SET_EXC exc_TypeError_type, "code() argument has wrong type"
+.ctn_fail_spec:
+    mov rdi, [rbp - CTN_FREE]
+    test rdi, rdi
+    jz .ctn_f1
+    call obj_decref
+.ctn_f1:
+    mov rdi, [rbp - CTN_CELL]
+    test rdi, rdi
+    jz .ctn_f2
+    call obj_decref
+.ctn_f2:
+    lea rdi, [rbp - CTN_SPEC]
+    call code_spec_clear
+.ctn_fail_raw:
+    xor eax, eax
+    xor edx, edx
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC code_type_new
+
+;; ============================================================================
 ;; code_method_replace(args, nargs)
 ;;   -> rax = a new PyCodeObject with some fields changed, rdx = TAG_PTR
 ;;
-;;
-;; `co.replace(co_flags=...)`, which is how types.coroutine marks a generator
-;; function as a coroutine -- and so how asyncio gets imported at all.  Every
-;; argument is keyword-only, as CPython's is; what is not named is copied.
-;;
-;; co_varnames, co_freevars and co_cellvars are refused rather than silently
-;; ignored: this code object keeps one localsplusnames tuple with a parallel
-;; kinds string, so replacing one of the three means rebuilding both, and a
-;; caller that changes them without changing the bytecode has broken the
-;; object anyway.  DIVERGENCES.md records it.
+;; Every argument is keyword-only, as CPython's is; what is not named is
+;; copied.  Supports co_varnames, co_freevars, and co_cellvars by rebuilding
+;; (co_localsplusnames, co_localspluskinds) through code_build_localsplus.
 ;; Fails: 0
 ;; ============================================================================
-CR_ARGS   equ 8
-CR_NARGS  equ 16
-CR_KW     equ 24
-CR_NKW    equ 32
-CR_I      equ 40
-CR_SRC    equ 48
-CR_OFF    equ 56          ; the CodeSpec offset the current keyword writes
-CR_SPEC   equ 64 + CodeSpec_size
-CR_FRAME  equ ((CR_SPEC + 15) / 16) * 16 + 8    ; + 3 pushes = 16-aligned
+CR_ARGS      equ 8
+CR_NARGS     equ 16
+CR_KW        equ 24
+CR_NKW       equ 32
+CR_I         equ 40
+CR_SRC       equ 48
+CR_OFF       equ 56          ; the CodeSpec offset the current keyword writes
+CR_VARNAMES  equ 64          ; user-supplied co_varnames tuple (borrowed) or 0
+CR_CELLVARS  equ 72          ; user-supplied co_cellvars tuple (borrowed) or 0
+CR_FREEVARS  equ 80          ; user-supplied co_freevars tuple (borrowed) or 0
+CR_TMP_VAR   equ 88          ; owned temp varnames tuple if extracted from src
+CR_TMP_CELL  equ 96          ; owned temp cellvars tuple if extracted from src
+CR_TMP_FREE  equ 104         ; owned temp freevars tuple if extracted from src
+CR_NEW_KINDS equ 112         ; out param for code_build_localsplus
+CR_SPEC      equ 120 + CodeSpec_size
+CR_FRAME     equ ((CR_SPEC + 15) / 16) * 16 + 8    ; + 3 pushes = 16-aligned
 global code_method_replace
 DEF_FUNC code_method_replace, CR_FRAME
     push rbx
@@ -1087,6 +1939,12 @@ DEF_FUNC code_method_replace, CR_FRAME
     mov [rbp - CR_NARGS], rsi
     mov qword [rbp - CR_KW], 0
     mov qword [rbp - CR_NKW], 0
+    mov qword [rbp - CR_VARNAMES], 0
+    mov qword [rbp - CR_CELLVARS], 0
+    mov qword [rbp - CR_FREEVARS], 0
+    mov qword [rbp - CR_TMP_VAR], 0
+    mov qword [rbp - CR_TMP_CELL], 0
+    mov qword [rbp - CR_TMP_FREE], 0
 
     ; The keywords, and how many of the arguments are actually positional.
     mov rax, [gs:ThreadState.kw_names_pending]
@@ -1164,7 +2022,7 @@ DEF_FUNC code_method_replace, CR_FRAME
 .cr_kw_loop:
     mov rax, [rbp - CR_I]
     cmp rax, [rbp - CR_NKW]
-    jae .cr_build
+    jae .cr_validate_and_rebuild
     mov rcx, [rbp - CR_KW]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov r13, [rcx + rax*8]              ; the keyword's name
@@ -1256,16 +2114,160 @@ DEF_FUNC code_method_replace, CR_FRAME
     inc qword [rbp - CR_I]
     jmp .cr_kw_loop
 
+.cr_unknown_kw:
+    ; Check the three localsplus name-tuple keywords
+    lea rdi, [r13 + PyStrObject.data]
+    CSTRING rsi, "co_varnames"
+    call ap_strcmp
+    test eax, eax
+    jz .cr_set_varnames
+    lea rdi, [r13 + PyStrObject.data]
+    CSTRING rsi, "co_freevars"
+    call ap_strcmp
+    test eax, eax
+    jz .cr_set_freevars
+    lea rdi, [r13 + PyStrObject.data]
+    CSTRING rsi, "co_cellvars"
+    call ap_strcmp
+    test eax, eax
+    jz .cr_set_cellvars
+    FAIL exc_TypeError_type, "replace() got an unexpected keyword argument", .cr_fail_spec
+
+.cr_set_varnames:
+    V_TEST_PTR rbx, rax
+    ja .cr_bad_type
+    test rbx, rbx
+    jz .cr_bad_type
+    lea rcx, [rel tuple_type]
+    cmp [rbx + PyObject.ob_type], rcx
+    jne .cr_bad_type
+    mov [rbp - CR_VARNAMES], rbx
+    jmp .cr_kw_next
+
+.cr_set_freevars:
+    V_TEST_PTR rbx, rax
+    ja .cr_bad_type
+    test rbx, rbx
+    jz .cr_bad_type
+    lea rcx, [rel tuple_type]
+    cmp [rbx + PyObject.ob_type], rcx
+    jne .cr_bad_type
+    mov [rbp - CR_FREEVARS], rbx
+    jmp .cr_kw_next
+
+.cr_set_cellvars:
+    V_TEST_PTR rbx, rax
+    ja .cr_bad_type
+    test rbx, rbx
+    jz .cr_bad_type
+    lea rcx, [rel tuple_type]
+    cmp [rbx + PyObject.ob_type], rcx
+    jne .cr_bad_type
+    mov [rbp - CR_CELLVARS], rbx
+    jmp .cr_kw_next
+
+.cr_validate_and_rebuild:
+    lea r12, [rbp - CR_SPEC]
+    mov rbx, [rbp - CR_SRC]
+    ; Expected varnames length: new co_varnames if supplied, else src->co_nlocals
+    mov rax, [rbp - CR_VARNAMES]
+    test rax, rax
+    jz .cr_src_vlen
+    mov rsi, [rax + PyTupleObject.ob_size]
+    jmp .cr_do_validate
+.cr_src_vlen:
+    movsxd rsi, dword [rbx + PyCodeObject.co_nlocals]
+.cr_do_validate:
+    mov rdi, r12
+    call code_validate_spec
+    ERR_M1 .cr_fail_spec
+
+    ; If any of co_varnames / co_cellvars / co_freevars was passed, rebuild
+    ; (localsplusnames, localspluskinds) through code_build_localsplus.
+    mov rax, [rbp - CR_VARNAMES]
+    or rax, [rbp - CR_CELLVARS]
+    or rax, [rbp - CR_FREEVARS]
+    jz .cr_build
+
+    mov rax, [rbp - CR_VARNAMES]
+    test rax, rax
+    jnz .cr_have_var
+    mov rdi, rbx
+    mov esi, CO_FAST_LOCAL
+    call code_names_of_kind
+    mov [rbp - CR_TMP_VAR], rax
+    mov [rbp - CR_VARNAMES], rax
+.cr_have_var:
+    mov rax, [rbp - CR_CELLVARS]
+    test rax, rax
+    jnz .cr_have_cell
+    mov rdi, rbx
+    mov esi, CO_FAST_CELL
+    call code_names_of_kind
+    mov [rbp - CR_TMP_CELL], rax
+    mov [rbp - CR_CELLVARS], rax
+.cr_have_cell:
+    mov rax, [rbp - CR_FREEVARS]
+    test rax, rax
+    jnz .cr_have_free
+    mov rdi, rbx
+    mov esi, CO_FAST_FREE
+    call code_names_of_kind
+    mov [rbp - CR_TMP_FREE], rax
+    mov [rbp - CR_FREEVARS], rax
+.cr_have_free:
+    mov rdi, [rbp - CR_VARNAMES]
+    mov rsi, [rbp - CR_CELLVARS]
+    mov rdx, [rbp - CR_FREEVARS]
+    lea rcx, [rbp - CR_NEW_KINDS]
+    call code_build_localsplus
+    ERR_NULL .cr_fail_spec
+
+    ; Swap rebuilt localsplusnames and localspluskinds into CodeSpec
+    push rax
+    mov rdi, [r12 + CodeSpec.localsplusnames]
+    test rdi, rdi
+    jz .cr_no_old_lpn
+    call obj_decref
+.cr_no_old_lpn:
+    pop rax
+    mov [r12 + CodeSpec.localsplusnames], rax
+    mov rdi, [r12 + CodeSpec.localspluskinds]
+    test rdi, rdi
+    jz .cr_no_old_lpk
+    call obj_decref
+.cr_no_old_lpk:
+    mov rax, [rbp - CR_NEW_KINDS]
+    mov [r12 + CodeSpec.localspluskinds], rax
+
+    ; Drop any temp tuples extracted from src
+    mov rdi, [rbp - CR_TMP_VAR]
+    test rdi, rdi
+    jz .cr_dt1
+    mov qword [rbp - CR_TMP_VAR], 0
+    call obj_decref
+.cr_dt1:
+    mov rdi, [rbp - CR_TMP_CELL]
+    test rdi, rdi
+    jz .cr_dt2
+    mov qword [rbp - CR_TMP_CELL], 0
+    call obj_decref
+.cr_dt2:
+    mov rdi, [rbp - CR_TMP_FREE]
+    test rdi, rdi
+    jz .cr_build
+    mov qword [rbp - CR_TMP_FREE], 0
+    call obj_decref
+
 .cr_build:
     lea rdi, [rbp - CR_SPEC]
     call code_new
     ; If co_code came from the source code object, despecialize the copy so
     ; live inline-cache opcodes and raw pointers do not leak into the clone.
-    ; Otherwise (user-supplied co_code), rewrite any opcode in 200..243 (our
-    ; private specialized range, never valid in Python 3.12) to sentinel 254
-    ; carrying the original opcode in its oparg so execution raises
-    ; SystemError("unknown opcode <n>") instead of jumping into an IC handler.
-    lea rdx, [rbx + PyCodeObject.co_code]
+    ; Otherwise sanitize user-supplied bytecode.
+    mov rcx, [rbp - CR_SRC]
+    lea rdx, [rcx + PyCodeObject.co_code]
+    lea r12, [rbp - CR_SPEC]
     cmp [r12 + CodeSpec.code_bytes], rdx
     jne .cr_sanitize_user_code
     push rax
@@ -1275,23 +2277,10 @@ DEF_FUNC code_method_replace, CR_FRAME
     pop rax
     jmp .cr_ret
 .cr_sanitize_user_code:
-    lea rdi, [rax + PyCodeObject.co_code]
-    mov esi, [rax + PyCodeObject.co_code_len]
-    xor ecx, ecx
-.cr_san_loop:
-    lea rdx, [rcx + 2]
-    cmp rdx, rsi
-    ja .cr_ret
-    movzx r8d, byte [rdi + rcx]
-    cmp r8d, 200
-    jb .cr_san_next
-    cmp r8d, 243
-    ja .cr_san_next
-    mov byte [rdi + rcx], 254
-    mov byte [rdi + rcx + 1], r8b
-.cr_san_next:
-    add rcx, 2
-    jmp .cr_san_loop
+    push rax
+    mov rdi, rax
+    call code_sanitize_user_code
+    pop rax
 .cr_ret:
     mov edx, TAG_PTR
     pop r13
@@ -1301,31 +2290,24 @@ DEF_FUNC code_method_replace, CR_FRAME
     V_PACK rax, rdx
     ret
 
-.cr_unknown_kw:
-    ; The three that cannot be replaced are named separately, because "no
-    ; such keyword" would be a lie about them.
-    lea rdi, [r13 + PyStrObject.data]
-    CSTRING rsi, "co_varnames"
-    call ap_strcmp
-    test eax, eax
-    jz .cr_refused
-    lea rdi, [r13 + PyStrObject.data]
-    CSTRING rsi, "co_freevars"
-    call ap_strcmp
-    test eax, eax
-    jz .cr_refused
-    lea rdi, [r13 + PyStrObject.data]
-    CSTRING rsi, "co_cellvars"
-    call ap_strcmp
-    test eax, eax
-    jz .cr_refused
-    FAIL exc_TypeError_type, "replace() got an unexpected keyword argument", .cr_fail_spec
-.cr_refused:
-    FAIL exc_TypeError_type, \
-        "replace() cannot change co_varnames, co_freevars or co_cellvars", .cr_fail_spec
 .cr_bad_type:
     SET_EXC exc_TypeError_type, "replace() got the wrong type for a field"
 .cr_fail_spec:
+    mov rdi, [rbp - CR_TMP_VAR]
+    test rdi, rdi
+    jz .cr_ft1
+    call obj_decref
+.cr_ft1:
+    mov rdi, [rbp - CR_TMP_CELL]
+    test rdi, rdi
+    jz .cr_ft2
+    call obj_decref
+.cr_ft2:
+    mov rdi, [rbp - CR_TMP_FREE]
+    test rdi, rdi
+    jz .cr_ft3
+    call obj_decref
+.cr_ft3:
     ; The spec holds a reference on every field copied out of the source.
     lea rdi, [rbp - CR_SPEC]
     call code_spec_clear
