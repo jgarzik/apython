@@ -55,9 +55,13 @@ extern adler32
 extern deflateInit2_
 extern deflate
 extern deflateEnd
+extern deflateCopy
+extern deflateSetDictionary
 extern inflateInit2_
 extern inflate
 extern inflateEnd
+extern inflateCopy
+extern inflateSetDictionary
 extern zlibVersion
 
 ; --- z_stream, from /usr/include/zlib.h on x86-64 -------------------------
@@ -97,11 +101,15 @@ struc ZHandle
     .tail_len:   resq 1
     .unused:     resq 1  ; input past the end of an inflate stream, ours
     .unused_len: resq 1
+    .zdict:      resq 1  ; preset inflate dictionary (for Z_NEED_DICT), ours
+    .zdict_len:  resq 1
+    .wbits:      resq 1  ; windowBits passed to init (negative = raw)
     .magic:      resq 1  ; ZC_MAGIC while the handle is open, 0 once freed
 endstruc
 
 Z_OK            equ 0
 Z_STREAM_END    equ 1
+Z_NEED_DICT     equ 2
 Z_BUF_ERROR     equ -5
 Z_NO_FLUSH      equ 0
 Z_FINISH        equ 4
@@ -130,6 +138,8 @@ zn_stream_new:   db "stream_new", 0
 zn_stream_feed:  db "stream_feed", 0
 zn_stream_state: db "stream_state", 0
 zn_stream_drop_tail: db "stream_drop_tail", 0
+zn_stream_set_dict:  db "stream_set_dict", 0
+zn_stream_copy:      db "stream_copy", 0
 zn_stream_free:  db "stream_free", 0
 zn_version:      db "ZLIB_VERSION", 0
 zc_e_init:       db "failed to initialise the compression stream", 0
@@ -469,6 +479,8 @@ DEF_FUNC zc_stream_new, ZN_FRAME
 
     mov rax, [rbp - ZN_H]
     mov qword [rax + ZHandle.magic], ZC_MAGIC
+    mov rcx, [rbp - ZN_WBITS]
+    mov [rax + ZHandle.wbits], rcx
     mov rcx, [rbp - ZN_MODE]
     mov [rax + ZHandle.mode], rcx
     test rcx, rcx
@@ -788,11 +800,35 @@ DEF_FUNC zc_stream_feed, ZF_FRAME
 
     cmp r9d, Z_STREAM_END
     je .zf_stream_end
+    cmp r9d, Z_NEED_DICT
+    je .zf_need_dict
     cmp r9d, Z_BUF_ERROR
-    je .zf_done                         ; no progress possible: that is an end
+    je .zf_buf_error
     cmp r9d, Z_OK
     jne .zf_zerror
+    jmp .zf_check_avail
 
+.zf_need_dict:
+    ; Preset dictionary requested by zlib header: apply stored zdict if present.
+    mov rsi, [rbx + ZHandle.zdict]
+    test rsi, rsi
+    jz .zf_zerror
+    lea rdi, [rbx + ZHandle.zs]
+    mov edx, [rbx + ZHandle.zdict_len]
+    call inflateSetDictionary wrt ..plt
+    test eax, eax
+    jz .zf_loop
+    mov r9d, eax
+    jmp .zf_zerror
+
+.zf_buf_error:
+    ; When avail_out == 0 (notably inflate(..., Z_FINISH) filling the output
+    ; buffer), Z_BUF_ERROR means grow the output buffer and retry; otherwise
+    ; no more progress is possible.
+    cmp dword [rbx + ZHandle.zs + ZStream.avail_out], 0
+    jne .zf_done
+
+.zf_check_avail:
     ; Still going.  A full output buffer means grow and continue; room left
     ; over means libz had nothing more to write on this pass.
     cmp dword [rbx + ZHandle.zs + ZStream.avail_out], 0
@@ -1166,6 +1202,15 @@ DEF_FUNC zc_stream_free, ZR_FRAME
     add rsp, 8
     pop rax
 .zr_no_unused:
+    mov rdi, [rax + ZHandle.zdict]
+    test rdi, rdi
+    jz .zr_no_zdict
+    push rax
+    sub rsp, 8
+    call ap_free
+    add rsp, 8
+    pop rax
+.zr_no_zdict:
     mov rdi, rax
     call ap_free
 
@@ -1188,6 +1233,295 @@ DEF_FUNC zc_stream_free, ZR_FRAME
 END_FUNC zc_stream_free
 
 ;; ============================================================================
+;; _zlibcore.stream_set_dict(handle, zdict) -> None
+;; Fails: 0
+;; Sets a preset compression/decompression dictionary on a live stream.
+;; For deflate and raw inflate (wbits < 0), applies immediately to libz; for
+;; headered inflate (wbits >= 0), stores a copy to supply on Z_NEED_DICT.
+;; ============================================================================
+ZSD_ARGS  equ 8
+ZSD_PTR   equ 16
+ZSD_LEN   equ 24
+ZSD_FRAME equ 32                ; + 2 pushes = 48, 16-aligned
+DEF_FUNC zc_stream_set_dict, ZSD_FRAME
+    push rbx
+    push r12
+    mov r12, rsp
+    and rsp, -16
+    cmp rsi, 2
+    jne .zsd_nargs
+    mov [rbp - ZSD_ARGS], rdi
+    xor esi, esi
+    call zc_arg_int
+    ERR_M1 .zsd_fail
+    mov rdi, rax
+    call zc_handle_at
+    test rax, rax
+    jz .zsd_bad_handle
+    mov rbx, rax
+    cmp qword [rbx + ZHandle.ended], 0
+    jne .zsd_ended
+
+    mov rdi, [rbp - ZSD_ARGS]
+    mov rdi, [rdi + 8]
+    call zc_buffer
+    test rax, rax
+    jz .zsd_type
+    mov [rbp - ZSD_PTR], rax
+    mov [rbp - ZSD_LEN], rdx
+
+    test rdx, rdx
+    jz .zsd_ok
+
+    cmp qword [rbx + ZHandle.mode], 0
+    jne .zsd_inflate
+    lea rdi, [rbx + ZHandle.zs]
+    mov rsi, rax
+    mov edx, edx
+    call deflateSetDictionary wrt ..plt
+    test eax, eax
+    jz .zsd_ok
+    mov rdi, rbx
+    mov esi, eax
+    call zc_set_z
+    jmp .zsd_fail
+
+.zsd_inflate:
+    cmp qword [rbx + ZHandle.wbits], 0
+    jge .zsd_store
+    lea rdi, [rbx + ZHandle.zs]
+    mov rsi, rax
+    mov edx, edx
+    call inflateSetDictionary wrt ..plt
+    test eax, eax
+    jz .zsd_ok
+    mov rdi, rbx
+    mov esi, eax
+    call zc_set_z
+    jmp .zsd_fail
+
+.zsd_store:
+    mov rdi, [rbx + ZHandle.zdict]
+    test rdi, rdi
+    jz .zsd_alloc
+    call ap_free
+    mov qword [rbx + ZHandle.zdict], 0
+    mov qword [rbx + ZHandle.zdict_len], 0
+.zsd_alloc:
+    mov rdi, [rbp - ZSD_LEN]
+    call ap_malloc
+    test rax, rax
+    jz .zsd_mem
+    mov [rbx + ZHandle.zdict], rax
+    mov rdx, [rbp - ZSD_LEN]
+    mov [rbx + ZHandle.zdict_len], rdx
+    mov rdi, rax
+    mov rsi, [rbp - ZSD_PTR]
+    call ap_memcpy
+
+.zsd_ok:
+    LOAD_NONE rax
+    mov edx, TAG_PTR
+    mov rsp, r12
+    pop r12
+    pop rbx
+    leave
+    V_PACK rax, rdx
+    ret
+.zsd_bad_handle:
+    FAIL exc_ValueError_type, "invalid stream handle", .zsd_fail
+.zsd_ended:
+    FAIL exc_ValueError_type, "stream is already finished", .zsd_fail
+.zsd_mem:
+    FAIL exc_ValueError_type, "out of memory while compressing", .zsd_fail
+.zsd_type:
+    lea rdi, [rel zc_e_notbytes]
+    mov rax, [rbp - ZSD_ARGS]
+    mov rsi, [rax + 8]
+    call set_type_error_with_name
+    jmp .zsd_fail
+.zsd_nargs:
+    SET_EXC exc_TypeError_type, "_zlibcore: wrong number of arguments"
+.zsd_fail:
+    xor eax, eax
+    mov rsp, r12
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC zc_stream_set_dict
+
+;; ============================================================================
+;; _zlibcore.stream_copy(handle) -> new_handle int
+;; Fails: 0
+;; Clones a live deflate or inflate ZHandle using deflateCopy / inflateCopy.
+;; ============================================================================
+ZCP_DST   equ 8
+ZCP_FRAME equ 16                ; + 2 pushes = 32, 16-aligned
+DEF_FUNC zc_stream_copy, ZCP_FRAME
+    push rbx
+    push r12
+    mov r12, rsp
+    and rsp, -16
+    cmp rsi, 1
+    jne .zcp_nargs
+    xor esi, esi
+    call zc_arg_int
+    ERR_M1 .zcp_fail
+    mov rdi, rax
+    call zc_handle_at
+    test rax, rax
+    jz .zcp_bad_handle
+    mov rbx, rax
+    cmp qword [rbx + ZHandle.ended], 0
+    jne .zcp_bad_handle
+
+    mov edi, ZHandle_size
+    call ap_malloc
+    test rax, rax
+    jz .zcp_mem
+    mov [rbp - ZCP_DST], rax
+    mov rdi, rax
+    xor esi, esi
+    mov edx, ZHandle_size
+    call ap_memset
+
+    mov rdi, [rbp - ZCP_DST]
+    mov qword [rdi + ZHandle.magic], ZC_MAGIC
+    mov rax, [rbx + ZHandle.mode]
+    mov [rdi + ZHandle.mode], rax
+    mov rax, [rbx + ZHandle.eof]
+    mov [rdi + ZHandle.eof], rax
+    mov rax, [rbx + ZHandle.wbits]
+    mov [rdi + ZHandle.wbits], rax
+
+    lea rdi, [rdi + ZHandle.zs]
+    lea rsi, [rbx + ZHandle.zs]
+    cmp qword [rbx + ZHandle.mode], 0
+    jne .zcp_inflate
+    call deflateCopy wrt ..plt
+    jmp .zcp_check
+.zcp_inflate:
+    call inflateCopy wrt ..plt
+.zcp_check:
+    test eax, eax
+    jnz .zcp_zerr
+
+    ; Copy tail buffer if present
+    mov rdx, [rbx + ZHandle.tail_len]
+    test rdx, rdx
+    jz .zcp_no_tail
+    mov rdi, rdx
+    call ap_malloc
+    test rax, rax
+    jz .zcp_oom_end
+    mov rcx, [rbp - ZCP_DST]
+    mov [rcx + ZHandle.tail], rax
+    mov rdx, [rbx + ZHandle.tail_len]
+    mov [rcx + ZHandle.tail_len], rdx
+    mov rdi, rax
+    mov rsi, [rbx + ZHandle.tail]
+    call ap_memcpy
+.zcp_no_tail:
+    ; Copy unused buffer if present
+    mov rdx, [rbx + ZHandle.unused_len]
+    test rdx, rdx
+    jz .zcp_no_unused
+    mov rdi, rdx
+    call ap_malloc
+    test rax, rax
+    jz .zcp_oom_end
+    mov rcx, [rbp - ZCP_DST]
+    mov [rcx + ZHandle.unused], rax
+    mov rdx, [rbx + ZHandle.unused_len]
+    mov [rcx + ZHandle.unused_len], rdx
+    mov rdi, rax
+    mov rsi, [rbx + ZHandle.unused]
+    call ap_memcpy
+.zcp_no_unused:
+    ; Copy zdict buffer if present
+    mov rdx, [rbx + ZHandle.zdict_len]
+    test rdx, rdx
+    jz .zcp_no_zdict
+    mov rdi, rdx
+    call ap_malloc
+    test rax, rax
+    jz .zcp_oom_end
+    mov rcx, [rbp - ZCP_DST]
+    mov [rcx + ZHandle.zdict], rax
+    mov rdx, [rbx + ZHandle.zdict_len]
+    mov [rcx + ZHandle.zdict_len], rdx
+    mov rdi, rax
+    mov rsi, [rbx + ZHandle.zdict]
+    call ap_memcpy
+.zcp_no_zdict:
+    mov rdi, [rbp - ZCP_DST]
+    call zc_handle_alloc
+    test rax, rax
+    jl .zcp_oom_end
+    mov rdi, rax
+    call int_from_i64
+    mov rsp, r12
+    pop r12
+    pop rbx
+    leave
+    V_PACK rax, rdx
+    ret
+
+.zcp_zerr:
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - ZCP_DST]
+    call ap_free
+    add rsp, 8
+    pop rsi
+    mov rdi, rbx
+    call zc_set_z
+    jmp .zcp_fail
+.zcp_oom_end:
+    mov rax, [rbp - ZCP_DST]
+    lea rdi, [rax + ZHandle.zs]
+    cmp qword [rax + ZHandle.mode], 0
+    jne .zcp_end_inf
+    call deflateEnd wrt ..plt
+    jmp .zcp_free_bufs
+.zcp_end_inf:
+    call inflateEnd wrt ..plt
+.zcp_free_bufs:
+    mov rbx, [rbp - ZCP_DST]
+    mov rdi, [rbx + ZHandle.tail]
+    test rdi, rdi
+    jz .zcp_fb1
+    call ap_free
+.zcp_fb1:
+    mov rdi, [rbx + ZHandle.unused]
+    test rdi, rdi
+    jz .zcp_fb2
+    call ap_free
+.zcp_fb2:
+    mov rdi, [rbx + ZHandle.zdict]
+    test rdi, rdi
+    jz .zcp_fb3
+    call ap_free
+.zcp_fb3:
+    mov rdi, rbx
+    call ap_free
+.zcp_mem:
+    FAIL exc_ValueError_type, "out of memory while compressing", .zcp_fail
+.zcp_bad_handle:
+    FAIL exc_ValueError_type, "Inconsistent stream state", .zcp_fail
+.zcp_nargs:
+    SET_EXC exc_TypeError_type, "_zlibcore: wrong number of arguments"
+.zcp_fail:
+    xor eax, eax
+    mov rsp, r12
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC zc_stream_copy
+
+;; ============================================================================
 ;; zlib_module_create() -> PyObject*
 ;; ============================================================================
 ZM_FRAME equ 8              ; + 3 pushes = 32, 16-aligned
@@ -1204,6 +1538,8 @@ DEF_FUNC zlib_module_create, ZM_FRAME
     MODULE_ADD_FUNC zc_stream_new,   zn_stream_new
     MODULE_ADD_FUNC zc_stream_feed,  zn_stream_feed
     MODULE_ADD_FUNC zc_stream_drop_tail, zn_stream_drop_tail
+    MODULE_ADD_FUNC zc_stream_set_dict,  zn_stream_set_dict
+    MODULE_ADD_FUNC zc_stream_copy,      zn_stream_copy
     MODULE_ADD_FUNC zc_stream_state, zn_stream_state
     MODULE_ADD_FUNC zc_stream_free,  zn_stream_free
 
