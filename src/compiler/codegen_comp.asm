@@ -2021,6 +2021,7 @@ DEF_FUNC_LOCAL cg_e_comp_inlined, CI_FRAME
     mov esi, OP_STORE_FAST
     mov rcx, [rbp - CI_LINE]
     call cg_emit
+    or byte [rax + Instr.flags], IF_MAYBE_NULL
     jmp .er_loop
 .er_done:
     add rsp, 8

@@ -447,6 +447,8 @@ IF_LINE0     equ 0x20   ; the location is line ZERO, which is not the same as
                         ; no location: CPython gives a module's leading RESUME
                         ; line 0, and `co_lines()` says so.  Instr.line cannot
                         ; carry it, because 0 there means "unset"
+IF_MAYBE_NULL equ 0x40  ; STORE_FAST restoring a LOAD_FAST_AND_CLEAR slot may
+                        ; write NULL, so opt_locals treats it as unbinding
 
 ;; ===========================================================================
 ;; Opcode metadata.  One table drives four things: CACHE padding, instruction

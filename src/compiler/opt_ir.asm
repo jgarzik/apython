@@ -1361,9 +1361,13 @@ DEF_FUNC opt_ir, OIR_FRAME
     or [rbp - OIR_CHG], rax
 
     cmp qword [rbp - OIR_CHG], 0
-    je .done
+    je .locals
     dec qword [rbp - OIR_ROUNDS]
     jnz .round
+
+.locals:
+    mov rdi, rbx
+    call opt_locals
 
 .done:
     pop r13
@@ -1372,5 +1376,432 @@ DEF_FUNC opt_ir, OIR_FRAME
     leave
     ret
 END_FUNC opt_ir
+
+;; ============================================================================
+;; opt_locals(rdi = CompUnit *u) -> nothing
+;;
+;; Definite-assignment pass choosing LOAD_FAST (unchecked) vs LOAD_FAST_CHECK:
+;;   - First 64 locals (0..63): global forward must-be-bound bitmask dataflow
+;;     over all normal and exception edges, seeded at entry with all parameters
+;;     (argcount + kwonly + varargs + varkw).
+;;   - Locals >= 64: intra-basic-block tracking (a prior STORE_FAST or
+;;     LOAD_FAST_CHECK in the same basic block allows subsequent LOAD_FAST,
+;;     reset at jump/handler targets and basic-block terminators).
+;;   - DELETE_FAST, LOAD_FAST_AND_CLEAR, and STORE_FAST with IF_MAYBE_NULL
+;;     mark the local unbound.
+;; ============================================================================
+OL_N       equ 32
+OL_IN      equ 40                       ; uint64_t[N]
+OL_VIS     equ 48                       ; uint8_t[N]
+OL_INQ     equ 56                       ; uint8_t[N]
+OL_QUEUE   equ 64                       ; uint32_t[N]
+OL_HEAD    equ 72
+OL_TAIL    equ 80
+OL_NPARAMS equ 88
+OL_NLOCALS equ 96
+OL_TGT     equ 104                      ; uint8_t[N + 1]
+OL_BB      equ 112                      ; uint8_t[nlocals] (only if > 64)
+OL_MASK    equ 120
+OL_FRAME   equ 136                      ; + 3 pushes = 160 (16-aligned)
+DEF_FUNC_LOCAL opt_locals, OL_FRAME
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, [rbx + CompUnit.instrs + Buf.len]
+    mov [rbp - OL_N], r12
+    test r12, r12
+    jz .ret_raw
+
+    ; Compute parameter count (always occupy localsplus[0..nparams-1]).
+    mov eax, [rbx + CompUnit.argcount]
+    add eax, [rbx + CompUnit.kwonly]
+    mov ecx, [rbx + CompUnit.flags]
+    test ecx, CO_VARARGS
+    jz .no_va
+    inc eax
+.no_va:
+    test ecx, CO_VARKEYWORDS
+    jz .no_kw
+    inc eax
+.no_kw:
+    mov [rbp - OL_NPARAMS], rax
+
+    ; Compute total fast-local count from the unit's scope (if any).
+    xor eax, eax
+    mov rdi, [rbx + CompUnit.comp]
+    test rdi, rdi
+    jz .have_nloc
+    mov esi, [rbx + CompUnit.scope]
+    extern sym_at
+    call sym_at
+    mov rax, [rax + Scope.localsplus + Buf.len]
+.have_nloc:
+    mov [rbp - OL_NLOCALS], rax
+
+    ; Allocate dataflow tables.
+    mov rdi, r12
+    shl rdi, 3
+    call ap_malloc
+    mov [rbp - OL_IN], rax
+    mov rdi, r12
+    call ap_malloc
+    mov [rbp - OL_VIS], rax
+    mov rdi, r12
+    call ap_malloc
+    mov [rbp - OL_INQ], rax
+    lea rdi, [r12 + 1]                  ; circular queue capacity N + 1
+    shl rdi, 2
+    call ap_malloc
+    mov [rbp - OL_QUEUE], rax
+
+    ; Zero vis[] and inq[].
+    mov r8, [rbp - OL_VIS]
+    mov r9, [rbp - OL_INQ]
+    xor ecx, ecx
+.z_arr:
+    cmp rcx, r12
+    jae .z_done
+    mov byte [r8 + rcx], 0
+    mov byte [r9 + rcx], 0
+    inc rcx
+    jmp .z_arr
+.z_done:
+
+    ; Compute entry_mask for locals 0..63 from nparams.
+    mov rcx, [rbp - OL_NPARAMS]
+    mov rax, -1
+    cmp rcx, 64
+    jae .have_emask
+    mov eax, 1
+    shl rax, cl
+    dec rax
+.have_emask:
+
+    ; Seed entry 0 in circular queue.
+    mov r8, [rbp - OL_IN]
+    mov [r8], rax
+    mov r8, [rbp - OL_VIS]
+    mov byte [r8], 1
+    mov r8, [rbp - OL_INQ]
+    mov byte [r8], 1
+    mov r8, [rbp - OL_QUEUE]
+    mov dword [r8], 0
+    mov qword [rbp - OL_HEAD], 0
+    mov qword [rbp - OL_TAIL], 1
+
+.wl_loop:
+    mov rax, [rbp - OL_HEAD]
+    cmp rax, [rbp - OL_TAIL]
+    je .wl_done
+    ; Pop idx from queue[head % N].
+    mov rdx, [rbp - OL_QUEUE]
+    mov r13d, [rdx + rax*4]
+    inc rax
+    cmp rax, r12
+    jbe .wl_h_ok
+    xor eax, eax
+.wl_h_ok:
+    mov [rbp - OL_HEAD], rax
+    mov rdx, [rbp - OL_INQ]
+    mov byte [rdx + r13], 0
+
+    ; Load m = in_mask[r13].
+    mov rdx, [rbp - OL_IN]
+    mov rax, [rdx + r13*8]
+    mov [rbp - OL_MASK], rax
+
+    ; 1) Exception edges carry m BEFORE instr[r13] executes.
+    mov r8, [rbx + CompUnit.instrs + Buf.data]
+    mov rcx, r13
+    shl rcx, INSTR_SHIFT
+    lea r9, [r8 + rcx]                  ; Instr*
+    movzx edx, word [r9 + Instr.handler]
+.exc_edge:
+    test edx, edx
+    jz .transfer
+    dec edx
+    mov r10, [rbx + CompUnit.handlers + Buf.data]
+    imul r11, rdx, Handler_size
+    mov eax, [r10 + r11 + Handler.target]
+    mov rcx, [rbx + CompUnit.labels + Buf.data]
+    mov edi, [rcx + rax*4]              ; target instr idx
+    mov rsi, [rbp - OL_MASK]
+    push r10
+    push r11
+    call .propagate
+    pop r11
+    pop r10
+    mov edx, [r10 + r11 + Handler.parent]
+    inc edx
+    jmp .exc_edge
+
+    ; 2) Apply instr[r13]'s transfer function to OL_MASK (locals 0..63).
+.transfer:
+    mov r8, [rbx + CompUnit.instrs + Buf.data]
+    mov rcx, r13
+    shl rcx, INSTR_SHIFT
+    lea r9, [r8 + rcx]
+    movzx eax, byte [r9 + Instr.opcode]
+    mov ecx, [r9 + Instr.oparg]
+    cmp ecx, 64
+    jae .edges
+    mov edx, 1
+    shl rdx, cl
+    cmp eax, OP_STORE_FAST
+    je .tr_store
+    cmp eax, OP_LOAD_FAST
+    je .tr_set
+    cmp eax, OP_LOAD_FAST_CHECK
+    je .tr_set
+    cmp eax, OP_DELETE_FAST
+    je .tr_clear
+    cmp eax, OP_LOAD_FAST_AND_CLEAR
+    je .tr_clear
+    jmp .edges
+.tr_store:
+    test byte [r9 + Instr.flags], IF_MAYBE_NULL
+    jnz .tr_clear
+.tr_set:
+    or [rbp - OL_MASK], rdx
+    jmp .edges
+.tr_clear:
+    not rdx
+    and [rbp - OL_MASK], rdx
+
+    ; 3) Propagate updated OL_MASK to normal successors.
+.edges:
+    mov r8, [rbx + CompUnit.instrs + Buf.data]
+    mov rcx, r13
+    shl rcx, INSTR_SHIFT
+    lea r9, [r8 + rcx]
+    movzx eax, byte [r9 + Instr.opcode]
+    lea rdx, [rel op_meta]
+    movzx r10d, byte [rdx + rax*4 + OpMeta.flags]
+
+    test r10b, OM_JUMP
+    jz .edge_fall
+    mov eax, [r9 + Instr.oparg]
+    mov rcx, [rbx + CompUnit.labels + Buf.data]
+    mov edi, [rcx + rax*4]
+    mov rsi, [rbp - OL_MASK]
+    push r9
+    push r10
+    call .propagate
+    pop r10
+    pop r9
+
+.edge_fall:
+    test r10b, OM_NOFALL
+    jnz .wl_loop
+    test byte [r9 + Instr.flags], IF_NOFALL
+    jnz .wl_loop
+    lea edi, [r13 + 1]
+    mov rsi, [rbp - OL_MASK]
+    call .propagate
+    jmp .wl_loop
+
+.wl_done:
+    ; Rewrite locals 0..63 from in_mask[i].
+    mov r8, [rbx + CompUnit.instrs + Buf.data]
+    mov r9, [rbp - OL_IN]
+    mov r10, [rbp - OL_VIS]
+    xor ecx, ecx
+.rw64:
+    cmp rcx, r12
+    jae .check_gt64
+    cmp byte [r10 + rcx], 0
+    je .rw64_next
+    mov rdx, rcx
+    shl rdx, INSTR_SHIFT
+    movzx eax, byte [r8 + rdx + Instr.opcode]
+    cmp eax, OP_LOAD_FAST
+    je .rw64_load
+    cmp eax, OP_LOAD_FAST_CHECK
+    jne .rw64_next
+.rw64_load:
+    mov eax, [r8 + rdx + Instr.oparg]
+    cmp eax, 64
+    jae .rw64_next
+    mov rsi, [r9 + rcx*8]
+    bt rsi, rax
+    jc .rw64_unchecked
+    mov byte [r8 + rdx + Instr.opcode], OP_LOAD_FAST_CHECK
+    jmp .rw64_next
+.rw64_unchecked:
+    mov byte [r8 + rdx + Instr.opcode], OP_LOAD_FAST
+.rw64_next:
+    inc rcx
+    jmp .rw64
+
+.check_gt64:
+    ; Intra-basic-block pass for locals >= 64 (only when nlocals > 64).
+    mov rax, [rbp - OL_NLOCALS]
+    cmp rax, 64
+    jbe .free_all
+
+    lea rdi, [r12 + 1]
+    call ap_malloc
+    mov [rbp - OL_TGT], rax
+    mov rdi, rbx
+    mov rsi, rax
+    mov rdx, r12
+    call opt_build_targets
+
+    mov rdi, [rbp - OL_NLOCALS]
+    call ap_malloc
+    mov [rbp - OL_BB], rax
+
+    ; Seed entry block: params >= 64 are bound at block 0, rest 0.
+    mov rdx, [rbp - OL_NLOCALS]
+    mov r8, [rbp - OL_NPARAMS]
+    xor ecx, ecx
+.bb_init:
+    cmp rcx, rdx
+    jae .bb_scan
+    xor r9d, r9d
+    cmp rcx, r8
+    setb r9b
+    mov [rax + rcx], r9b
+    inc rcx
+    jmp .bb_init
+
+.bb_scan:
+    mov r8, [rbx + CompUnit.instrs + Buf.data]
+    mov r9, [rbp - OL_TGT]
+    mov r10, [rbp - OL_BB]
+    mov r11, [rbp - OL_NLOCALS]
+    xor r13d, r13d                      ; i = 0
+.bb_loop:
+    cmp r13, r12
+    jae .bb_done
+    test r13, r13
+    jz .bb_no_reset
+    cmp byte [r9 + r13], 0
+    je .bb_no_reset
+    ; New basic block starts at target r13: clear bb_bound[64..nlocals-1].
+    mov ecx, 64
+.bb_clr1:
+    cmp rcx, r11
+    jae .bb_no_reset
+    mov byte [r10 + rcx], 0
+    inc rcx
+    jmp .bb_clr1
+.bb_no_reset:
+    mov rdx, r13
+    shl rdx, INSTR_SHIFT
+    lea rsi, [r8 + rdx]
+    movzx eax, byte [rsi + Instr.opcode]
+    mov ecx, [rsi + Instr.oparg]
+    cmp rcx, 64
+    jb .bb_end_chk
+    cmp rcx, r11
+    jae .bb_end_chk
+
+    cmp eax, OP_STORE_FAST
+    je .bb_store
+    cmp eax, OP_DELETE_FAST
+    je .bb_del
+    cmp eax, OP_LOAD_FAST_AND_CLEAR
+    je .bb_del
+    cmp eax, OP_LOAD_FAST
+    je .bb_load
+    cmp eax, OP_LOAD_FAST_CHECK
+    jne .bb_end_chk
+.bb_load:
+    cmp byte [r10 + rcx], 0
+    jne .bb_load_ok
+    mov byte [rsi + Instr.opcode], OP_LOAD_FAST_CHECK
+    mov byte [r10 + rcx], 1             ; checked load guarantees bound after
+    jmp .bb_end_chk
+.bb_load_ok:
+    mov byte [rsi + Instr.opcode], OP_LOAD_FAST
+    jmp .bb_end_chk
+.bb_store:
+    test byte [rsi + Instr.flags], IF_MAYBE_NULL
+    jnz .bb_del
+    mov byte [r10 + rcx], 1
+    jmp .bb_end_chk
+.bb_del:
+    mov byte [r10 + rcx], 0
+
+.bb_end_chk:
+    ; If instr ends the basic block (jump or nofall), reset for next instr.
+    lea rdx, [rel op_meta]
+    movzx ecx, byte [rdx + rax*4 + OpMeta.flags]
+    test cl, OM_JUMP | OM_NOFALL
+    jnz .bb_reset_after
+    test byte [rsi + Instr.flags], IF_NOFALL
+    jz .bb_next
+.bb_reset_after:
+    mov ecx, 64
+.bb_clr2:
+    cmp rcx, r11
+    jae .bb_next
+    mov byte [r10 + rcx], 0
+    inc rcx
+    jmp .bb_clr2
+.bb_next:
+    inc r13
+    jmp .bb_loop
+
+.bb_done:
+    mov rdi, [rbp - OL_BB]
+    call ap_free
+    mov rdi, [rbp - OL_TGT]
+    call ap_free
+
+.free_all:
+    mov rdi, [rbp - OL_IN]
+    call ap_free
+    mov rdi, [rbp - OL_VIS]
+    call ap_free
+    mov rdi, [rbp - OL_INQ]
+    call ap_free
+    mov rdi, [rbp - OL_QUEUE]
+    call ap_free
+
+.ret_raw:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+
+; Local helper: .propagate(edi = target_idx, rsi = mask)
+; Intersects mask into in_mask[target_idx] and enqueues if newly visited or changed.
+.propagate:
+    cmp rdi, r12
+    jae .p_done
+    mov rax, [rbp - OL_VIS]
+    mov rcx, [rbp - OL_IN]
+    cmp byte [rax + rdi], 0
+    jne .p_merge
+    mov byte [rax + rdi], 1
+    mov [rcx + rdi*8], rsi
+    jmp .p_enqueue
+.p_merge:
+    mov rax, [rcx + rdi*8]
+    and rsi, rax
+    cmp rsi, rax
+    je .p_done
+    mov [rcx + rdi*8], rsi
+.p_enqueue:
+    mov rax, [rbp - OL_INQ]
+    cmp byte [rax + rdi], 0
+    jne .p_done
+    mov byte [rax + rdi], 1
+    mov rax, [rbp - OL_TAIL]
+    mov rcx, [rbp - OL_QUEUE]
+    mov [rcx + rax*4], edi
+    inc rax
+    cmp rax, r12
+    jbe .p_t_ok
+    xor eax, eax
+.p_t_ok:
+    mov [rbp - OL_TAIL], rax
+.p_done:
+    ret
+END_FUNC opt_locals
 
 ASM_INIT
