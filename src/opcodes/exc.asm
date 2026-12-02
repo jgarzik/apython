@@ -686,11 +686,11 @@ DEF_FUNC_BARE op_raise_varargs
 .raise_exc:
     ; TOS is the exception to raise
     xor r15d, r15d                 ; no `from` clause
-    VPOP_VAL rdi, r8
+    VPOP rdi
     PUBLISH_SP  ; update saved stack — VPOP consumed the item
 
 .raise_normalize:
-    ; rdi/r8 = the exception operand, r15 = the raw `from` operand as a Value
+    ; rdi = the exception Value, r15 = the raw `from` operand as a Value
     ; (0 when there is no `from`).  Both forms of the opcode arrive here, and
     ; the exception is normalised BEFORE the cause is looked at -- which is
     ; the order CPython reports the two errors in, so `raise 5 from 5`
@@ -698,10 +698,8 @@ DEF_FUNC_BARE op_raise_varargs
 
     ; Check if it's already an exception object or a type
     ; If it's a type, create an instance with no args
-    cmp r8d, TAG_PTR
-    jne .raise_bad_no_decref  ; non-pointer can't be an exception
-    test rdi, rdi
-    jz .raise_bad_no_decref   ; NULL can't be an exception
+    V_TEST_PTR rdi, rax
+    ja .raise_bad_no_decref   ; non-pointer or NULL can't be an exception
 
     ; Check INSTANCE first (most common case: raise SomeException("msg"))
     ; An instance's ob_type chain might be an exception type
@@ -856,7 +854,7 @@ DEF_FUNC_BARE op_raise_varargs
     ; TOS = cause, TOS1 = exception.  The cause is carried in r15 (callee-saved,
     ; so it survives the normaliser's calls) and applied at .raise_exc_obj.
     VPOP r15                  ; cause, as an encoded Value; never 0 here
-    VPOP_VAL rdi, r8          ; exception
+    VPOP rdi                  ; exception Value
     PUBLISH_SP  ; update saved stack — VPOPs consumed both
     jmp .raise_normalize
 END_FUNC op_raise_varargs
@@ -950,7 +948,7 @@ END_FUNC raise_coerce_cause
 ;; ============================================================================
 DEF_FUNC_BARE op_reraise
     ; Pop the exception from value stack
-    VPOP_VAL rdi, r8
+    VPOP rdi
     PUBLISH_SP  ; update saved stack — VPOP consumed the item
 
     ; Store it as current exception

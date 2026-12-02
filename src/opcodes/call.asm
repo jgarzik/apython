@@ -212,11 +212,8 @@ DEF_FUNC op_call, CL_FRAME
     mov rdi, rcx              ; type
     lea rsi, [rel dunder_call]
     call dunder_lookup
-    V_UNPACK rax, rdx           ; owned Value
-    test edx, edx
-    jz .not_callable
-    cmp edx, TAG_PTR
-    jne .not_callable
+    V_TEST_PTR rax, rdx
+    ja .not_callable
     ; Found __call__ — use its tp_call to dispatch
     mov rcx, rax              ; owned __call__ func
     mov rax, [rcx + PyObject.ob_type]
@@ -342,8 +339,6 @@ DEF_FUNC op_call, CL_FRAME
     test rcx, rcx
     jz .args_done
 .decref_args:
-    ; One classify per argument per call, to feed DECREF_VAL a tag it does not
-    ; need -- the two slots popped just below have always used the Value form.
     VPOP rdi
     mov [rbp - CL_NARGS], rcx     ; save loop counter (DECREF_V may call obj_dealloc)
     DECREF_V rdi, rsi
@@ -431,9 +426,8 @@ DEF_FUNC op_make_function, MF_FRAME
     mov qword [rbp - MF_ANNOS], 0           ; annotations = NULL default
 
     ; Pop code object from value stack (always TOS)
-    VPOP_VAL rdi, rax
+    VPOP rdi
     mov [rbp - MF_CODE], rdi
-    mov [rbp - MF_CTAG], rax              ; save code tag
 
     ; Pop in CPython 3.12 order (reverse of push): 0x08, 0x04, 0x02, 0x01
 
@@ -491,11 +485,12 @@ DEF_FUNC op_make_function, MF_FRAME
     mov rcx, [rbp - MF_ANNOS]
     mov [rax + PyFuncObject.func_annotations], rcx
 
-    ; Save func obj, DECREF the code object (tag-aware)
+    ; Save func obj, DECREF the code object
     push rax
+    push rax                    ; keep rsp 16-byte aligned
     mov rdi, [rbp - MF_CODE]
-    mov rsi, [rbp - MF_CTAG]
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rsi
+    pop rax
     pop rax
 
     ; Push function onto value stack
@@ -624,19 +619,16 @@ DEF_FUNC op_call_function_ex
 .cfex_args_ok:
 
     ; Pop func
-    VPOP_VAL rax, rdx
+    VPOP rax
     mov [rbp - CFX_FUNC], rax
-    mov [rbp - CFX_FUNC_TAG], rdx
 
     ; Pop NULL (unused 8-byte Value slot)
     VPOP rax
 
     ; Get tp_call from func's type
     mov rdi, [rbp - CFX_FUNC]
-    test rdi, rdi
-    jz .cfex_not_callable
-    cmp qword [rbp - CFX_FUNC_TAG], TAG_PTR
-    jne .cfex_not_callable
+    V_TEST_PTR rdi, rax
+    ja .cfex_not_callable
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_call]
     test rax, rax
@@ -672,19 +664,13 @@ DEF_FUNC op_call_function_ex
     mov rdi, [rbp - CFX_FUNC]
     mov rax, [rbp - CFX_TPCALL]
     call rax
-    V_UNPACK rax, rdx           ; tp_call returns a Value
     mov [rbp - CFX_RESULT], rax
-    mov [rbp - CFX_RETTAG], rdx
 
     ; Free temp args if allocated
     mov rdi, [rbp - CFX_TEMP]
     test rdi, rdi
     jz .cfex_cleanup
-    push rax
-    push rdx
     call ap_free
-    pop rdx
-    pop rax
     jmp .cfex_cleanup
 
 .cfex_merge_kwargs:
@@ -786,7 +772,7 @@ DEF_FUNC op_call_function_ex
     cmp rcx, [r12 + PyDictObject.capacity]
     jge .cfex_dict_done
 
-    ; Check if entry at index has key and value_tag != TAG_NULL
+    ; Check if entry at index has a live key
     imul rax, rcx, DictEntry_size
     add rax, rbx
     mov rsi, [rax + DictEntry.key]
@@ -828,9 +814,7 @@ DEF_FUNC op_call_function_ex
     add rdx, [rbp - CFX_NKW]
     mov rax, [rbp - CFX_TPCALL]
     call rax
-    V_UNPACK rax, rdx           ; tp_call returns a Value
     mov [rbp - CFX_RESULT], rax
-    mov [rbp - CFX_RETTAG], rdx
 
     ; Clear kw_names_pending
     mov qword [gs:ThreadState.kw_names_pending], 0
@@ -931,10 +915,9 @@ DEF_FUNC op_call_function_ex
     mov rdi, [rbp - CFX_FUNC]
     call obj_decref
 
-    ; Check for exception (TAG_NULL return with current_exception set)
+    ; Check for exception (NULL Value return with current_exception set)
     mov rax, [rbp - CFX_RESULT]
-    mov rdx, [rbp - CFX_RETTAG]
-    test rdx, rdx                    ; TAG_NULL = 0 means error
+    test rax, rax
     jnz .cfex_push_result
     mov rcx, [gs:ThreadState.current_exception]
     test rcx, rcx
@@ -944,7 +927,7 @@ DEF_FUNC op_call_function_ex
     jmp .cfex_propagate_exc
 
 .cfex_push_result:
-    VPUSH_VAL rax, rdx
+    VPUSH rax
 
     add rsp, CFX_CARVE
     pop r12
@@ -965,8 +948,6 @@ DEF_FUNC op_call_function_ex
 
 .cfex_not_callable:
     mov rsi, [rbp - CFX_FUNC]
-    mov rcx, [rbp - CFX_FUNC_TAG]
-    V_PACK rsi, rcx
     CSTRING rdi, `'\x01' object is not callable`
     extern raise_type_error_with_name
     jmp raise_type_error_with_name
@@ -997,14 +978,14 @@ DEF_FUNC op_before_with
     sub rsp, 40
 
     ; Pop mgr
-    VPOP_VAL rax, rdx
+    VPOP rax
     mov [rbp - BW_MGR], rax
     mov rbx, rax                    ; rbx = mgr
 
-    ; An int or float manager has no type pointer to walk: its payload is a
-    ; value, not an address.  `with 5:` dereferenced it.
-    cmp edx, TAG_PTR
-    jne .bw_not_a_manager
+    ; An int or float manager has no type pointer to walk: its Value is not
+    ; an address.  `with 5:` dereferenced it.
+    V_TEST_PTR rax, rdx
+    ja .bw_not_a_manager
 
     ; __exit__, through the descriptor protocol -- CPython's
     ; _PyObject_LookupSpecial.  This read the type's OWN tp_dict and called
@@ -1039,8 +1020,7 @@ DEF_FUNC op_before_with
     GETATTR_HOOK_SKIP .bw_exit_ga_ok
     ERR_PENDING_JUMP
 .bw_exit_ga_ok:
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .bw_no_exit_decref_name
     ; tp_getattr already bound it to the instance.
     mov rdi, r12
@@ -1084,8 +1064,7 @@ DEF_FUNC op_before_with
     GETATTR_HOOK_SKIP .bw_enter_ga_ok
     ERR_PENDING_JUMP
 .bw_enter_ga_ok:
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .bw_no_enter_decref_name
     ; Already bound, so it takes no self argument.
     push rax
@@ -1105,9 +1084,7 @@ DEF_FUNC op_before_with
     call rcx
     test rax, rax               ; a NULL Value is a raise -- see .bw_enter_raised
     jz .bw_enter_raised
-    V_UNPACK rax, rdx
     mov [rbp - BW_ENTER], rax
-    mov [rbp - BW_RETTAG], rdx
     jmp .bw_enter_called
 
 .bw_enter_bound:
@@ -1132,9 +1109,7 @@ DEF_FUNC op_before_with
     pop rax
     test rax, rax               ; a NULL Value is a raise
     jz .bw_enter_raised
-    V_UNPACK rax, rdx           ; tp_call returns a Value
-    mov [rbp - BW_ENTER], rax              ; save __enter__ result
-    mov [rbp - BW_RETTAG], rdx             ; save __enter__ result tag
+    mov [rbp - BW_ENTER], rax       ; save __enter__ result Value
 .bw_enter_called:
 
     ; DECREF mgr
@@ -1143,8 +1118,7 @@ DEF_FUNC op_before_with
 
     ; Push __enter__ result
     mov rax, [rbp - BW_ENTER]
-    mov rdx, [rbp - BW_RETTAG]
-    VPUSH_VAL rax, rdx
+    VPUSH rax
 
     add rsp, 40
     pop r12
@@ -1158,15 +1132,12 @@ DEF_FUNC op_before_with
     ; entered by nobody.  Pushing the NULL instead let the exception escape the
     ; enclosing `try` altogether: `try: with E(): pass / except ValueError` did
     ; not catch an __enter__ that raised ValueError.
-    ;
-    ; The test must precede V_UNPACK, which maps NULL and integer 0 to the
-    ; same payload.
     mov rax, [gs:ThreadState.current_exception]
     test rax, rax
     jz .bw_enter_null_no_exc
     VPOP rdi                        ; the bound __exit__ pushed above
     XDECREF_V rdi, rsi
-    mov rdi, [rbp - BW_MGR]         ; and the reference VPOP_VAL took
+    mov rdi, [rbp - BW_MGR]         ; and the reference VPOP took
     call obj_decref
     add rsp, 40
     pop r12
@@ -1219,7 +1190,7 @@ DEF_FUNC op_before_with
     ; Every path here is past .bw_exit_pushed, so the bound __exit__ has
     ; already OVERWRITTEN mgr's slot on the value stack: the unwinder gives
     ; back what is in the slot, which is the method, and nobody gives back the
-    ; reference VPOP_VAL took on mgr.  .bw_no_exit above needs no such line --
+    ; reference VPOP took on mgr.  .bw_no_exit above needs no such line --
     ; it is reached before the push, with mgr still in its own slot.
     ; COMPOSE FIRST, then release.  The message names the manager's TYPE, and
     ; this decref can be the last one -- an __exit__ bound from a descriptor
@@ -1240,7 +1211,7 @@ DEF_FUNC op_before_with
 
 .bw_lookup_raised_after_exit:
     ; __exit__ is on the value stack in mgr's slot; the unwinder gives that
-    ; back, and the reference VPOP_VAL took on mgr is this frame's.
+    ; back, and the reference VPOP took on mgr is this frame's.
     mov rdi, [rbp - BW_MGR]
     call obj_decref
 .bw_lookup_raised:
@@ -1256,11 +1227,7 @@ DEF_FUNC op_before_with
     jmp eval_exception_unwind
 
 .bw_not_a_manager:
-    ; An int, a float or None.  BW_MGR holds the PAYLOAD, not a Value, so the
-    ; tag VPOP_VAL left in rdx is what turns it back into one that names a
-    ; type -- reading the payload as a pointer is what an int payload is not.
     mov rsi, [rbp - BW_MGR]
-    VALUE_FOR_TYPE rsi, rdx
     CSTRING rdi, `'\x01' object does not support the context manager protocol`
     jmp raise_type_error_with_name
 END_FUNC op_before_with
@@ -1344,25 +1311,12 @@ DEF_FUNC op_with_except_start, WES_FRAME
     call rax
     add rsp, 32
 
-    ; A NULL Value is a raise, not a result.  Test it BEFORE V_UNPACK: that
-    ; maps NULL to payload 0 AND integer 0 to payload 0, so after it the two
-    ; are indistinguishable.  A raw Value of 0 is NULL and nothing else.
-    ;
-    ; Pushing it instead is what made an exception raised inside __exit__,
-    ; while another was in flight, a SIGSEGV: POP_JUMP_IF_TRUE popped the 0
-    ; and obj_is_true dereferenced address 0.  This is CPython's
-    ; ERROR_IF(res == NULL, error) in WITH_EXCEPT_START.
+    ; A NULL Value is a raise, not a result.
     test rax, rax
     jz .wes_raised
 
-    V_UNPACK rax, rdx           ; tp_call returns a Value
-    mov [rbp - WES_RESULT], rax                ; save result
-    mov [rbp - WES_RETTAG], rdx                ; save result tag
-
     ; Push result onto value stack
-    mov rax, [rbp - WES_RESULT]
-    mov rdx, [rbp - WES_RETTAG]
-    VPUSH_VAL rax, rdx
+    VPUSH rax
 
     leave
     DISPATCH

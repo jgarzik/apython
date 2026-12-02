@@ -2538,8 +2538,7 @@ DEF_FUNC builtin_format_fn, FMT_FRAME
     extern dunder_call_2
     lea rdx, [rel fmt_dunder_name]
     call dunder_call_2          ; err: 0, absent or raised, falls through `jnz .fmt_dunder_ok`
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jnz .fmt_dunder_ok
     ; NULL means either "no __format__" or "__format__ raised"; falling
     ; through in the second case replaced the real exception.
@@ -2551,31 +2550,30 @@ DEF_FUNC builtin_format_fn, FMT_FRAME
     ; return 5` handed an int to f-strings and to str.format, both of which
     ; then read a string out of it.
     push rax
-    push rdx
+    push rax
     mov rdi, rax
-    mov rsi, rdx
     extern format_require_str
     call format_require_str
     ERR_M1 .fmt_bad_result
-    pop rdx
+    pop rax
     pop rax
     ; If an empty spec was allocated here, release it.
     cmp rbx, 2
     jge .fmt_done
     push rax
-    push rdx
+    push rax
     mov rdi, [rbp - FMT_SPEC]
     call obj_decref
-    pop rdx
+    pop rax
     pop rax
     jmp .fmt_done
 
 .fmt_bad_result:
     ; __format__ answered something that is not a str: it is ours, and it is
     ; still on the stack.
-    pop rdx
     pop rdi
-    DECREF_VAL rdi, rdx
+    pop rdi
+    DECREF_V rdi, rdx
 .fmt_propagate:
     ; The exception is pending.  The empty spec made here goes back first.
     cmp rbx, 2
@@ -2583,7 +2581,7 @@ DEF_FUNC builtin_format_fn, FMT_FRAME
     mov rdi, [rbp - FMT_SPEC]
     call obj_decref
 .fmt_fail:
-    RET_NULL
+    xor eax, eax
     jmp .fmt_done
 
 .fmt_apply_spec:
@@ -2592,14 +2590,13 @@ DEF_FUNC builtin_format_fn, FMT_FRAME
     mov rdi, [rbp - FMT_OBJ]
     mov rsi, [rbp - FMT_SPEC]
     call format_apply_spec      ; err: its 0 leaves through .fmt_done, spec released
-    V_UNPACK rax, rdx
     cmp rbx, 2
     jge .fmt_done
     push rax
-    push rdx
+    push rax
     mov rdi, [rbp - FMT_SPEC]
     call obj_decref
-    pop rdx
+    pop rax
     pop rax
     jmp .fmt_done
 
@@ -2611,15 +2608,14 @@ DEF_FUNC builtin_format_fn, FMT_FRAME
     cmp rbx, 2
     jge .fmt_done
     push rax
-    push rdx
+    push rax
     mov rdi, [rbp - FMT_SPEC]
     call obj_decref
-    pop rdx
+    pop rax
     pop rax
 .fmt_done:
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .fmt_too_few:

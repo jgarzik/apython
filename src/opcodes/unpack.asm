@@ -70,19 +70,19 @@ DEF_FUNC_BARE op_unpack_sequence
     mov byte [rbx - 2], OP_UNPACK_SEQUENCE_TUPLE
 .us_no_spec:
 
-    VPOP_VAL rdi, r8           ; rdi = sequence (tuple or list), r8 = tag
-    cmp r8d, TAG_PTR
-    jne .unpack_type_error
+    VPOP rdi                   ; rdi = sequence Value
+    V_TEST_PTR rdi, r8
+    ja .unpack_type_error
 
     ; Determine if tuple or list and get item array + size.
     ;
-    ; Three saved words, and the third is the one that matters: the
-    ; materialising path below builds a tuple out of an arbitrary iterable,
-    ; and that tuple is ours to release, while the original is not -- the
-    ; unwinder releases the original for us if this instruction raises.  The
-    ; slot holds the tuple, or 0 when there is none.
-    push r8                    ; [rsp+16] save tag
-    push rdi                   ; [rsp+8]  save payload
+    ; Three saved words (with pad for alignment), and the third is the one that
+    ; matters: the materialising path below builds a tuple out of an arbitrary
+    ; iterable, and that tuple is ours to release, while the original is not --
+    ; the unwinder releases the original for us if this instruction raises.
+    ; The slot holds the tuple, or 0 when there is none.
+    push rdi                   ; [rsp+16] pad (keeps 3-word depth unchanged)
+    push rdi                   ; [rsp+8]  save sequence Value
     push 0                     ; [rsp]    the materialised tuple, or 0
 
     mov rax, [rdi + PyObject.ob_type]
@@ -126,7 +126,6 @@ DEF_FUNC_BARE op_unpack_sequence
     cmp qword [rdx + PyMappingMethods.mp_subscript], 0
     jne .unpack_generic
 .unpack_not_iterable:
-    mov esi, TAG_PTR
     jmp unpack_bad_type
 
 .unpack_generic:
@@ -163,14 +162,13 @@ DEF_FUNC_BARE op_unpack_sequence
     ;
     ; The sequence is NOT released here: the unwinder restores r13 from
     ; PyFrame.disp_sp (the pre-instruction stack depth), so the sequence
-    ; VPOP_VAL popped is still owned and released by the unwind.
+    ; VPOP popped is still owned and released by the unwind.
     add rsp, 24                     ; the three words the prologue pushed
     extern eval_exception_unwind
     jmp eval_exception_unwind
 
 .unpack_type_error:
-    ; rdi = payload, r8 = tag; unpack_bad_type names the type CPython names.
-    mov rsi, r8
+    ; rdi = sequence Value; unpack_bad_type names the type CPython names.
     jmp unpack_bad_type
 
 .unpack_tuple:
@@ -243,9 +241,9 @@ DEF_FUNC_BARE op_unpack_sequence
     jz .unpack_done_seq
     call obj_decref
 .unpack_done_seq:
-    pop rdi                    ; sequence payload
-    pop rsi                    ; sequence tag
-    DECREF_VAL rdi, rsi
+    pop rdi                    ; sequence Value
+    pop rsi                    ; discard pad
+    DECREF_V rdi, rsi
 
     ; Skip 1 CACHE entry = 2 bytes
     add rbx, 2
@@ -317,7 +315,7 @@ DEF_FUNC_BARE op_unpack_sequence
     call str_new
     pop rbx
     pop rcx
-    ; rax = new string (TAG_PTR, refcount=1, ownership transferred to stack)
+    ; rax = new string (refcount=1, ownership transferred to stack)
     mov [r13 + rcx*8], rax    ; a string pointer is its own Value
     inc rcx
     dec ebx
@@ -487,15 +485,12 @@ DEF_FUNC op_unpack_ex
     mov r14d, eax              ; r14 = count_after
 
     ; Pop iterable
-    VPOP_VAL rdi, rax
-    mov [rbp - UEX_ITAG], rax          ; iterable tag
-    mov [rbp - UEX_IPAY], rdi          ; iterable payload
+    VPOP rdi
+    mov [rbp - UEX_IPAY], rdi          ; iterable Value
 
-    ; An int or a float has no type pointer to walk: its payload is a value,
-    ; not an address.  op_unpack_sequence has always checked this and this did
-    ; not, so `a, *b = 5` read ob_type off the number itself and segfaulted.
-    cmp eax, TAG_PTR
-    jne .ue_type_error
+    ; An int or a float has no type pointer to walk.
+    V_TEST_PTR rdi, rax
+    ja .ue_type_error
 
     ; Get length
     mov rdi, [rbp - UEX_IPAY]
@@ -522,7 +517,6 @@ DEF_FUNC op_unpack_ex
     call list_copy
     mov rdi, [rbp - UEX_IPAY]
     mov [rbp - UEX_IPAY], rax
-    mov qword [rbp - UEX_ITAG], TAG_PTR
     push rax
     push rax
     call obj_decref
@@ -576,9 +570,9 @@ DEF_FUNC op_unpack_ex
     ; Get item at index UEX_I from iterable
     mov rdi, [rbp - UEX_IPAY]
     mov rsi, [rbp - UEX_I]
-    call .ue_getitem           ; rax = payload, rdx = tag (borrowed)
-    INCREF_VAL rax, rdx
-    VPUSH_VAL rax, rdx
+    call .ue_getitem           ; rax = Value (borrowed)
+    INCREF_V rax, rdx
+    VPUSH rax
 
     dec qword [rbp - UEX_I]
     dec qword [rbp - UEX_N]
@@ -600,11 +594,9 @@ DEF_FUNC op_unpack_ex
 
     mov rdi, [rbp - UEX_IPAY]
     mov rsi, [rbp - UEX_I]
-    call .ue_getitem           ; rax = payload, rdx = tag (borrowed)
+    call .ue_getitem           ; rax = Value (borrowed)
     mov rsi, rax
     mov rdi, [rbp - UEX_RESTL]
-    ; edx = item tag from .ue_getitem (already set)
-    V_PACK rsi, rdx         ; list_append takes a Value
     call list_append           ; list_append does INCREF -- err: a list built here is not being sorted
     inc qword [rbp - UEX_I]
     dec qword [rbp - UEX_N]
@@ -623,9 +615,9 @@ DEF_FUNC op_unpack_ex
 .ue_before_loop:
     mov rdi, [rbp - UEX_IPAY]
     mov rsi, [rbp - UEX_I]
-    call .ue_getitem           ; rax = payload, rdx = tag (borrowed)
-    INCREF_VAL rax, rdx
-    VPUSH_VAL rax, rdx
+    call .ue_getitem           ; rax = Value (borrowed)
+    INCREF_V rax, rdx
+    VPUSH rax
 
     cmp qword [rbp - UEX_I], 0
     je .ue_no_before
@@ -633,10 +625,9 @@ DEF_FUNC op_unpack_ex
     jmp .ue_before_loop
 
 .ue_no_before:
-    ; DECREF iterable (tag-aware)
+    ; DECREF iterable
     mov rdi, [rbp - UEX_IPAY]
-    mov rsi, [rbp - UEX_ITAG]         ; iterable tag
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rsi
 
     add rsp, 120
     pop r14
@@ -646,7 +637,7 @@ DEF_FUNC op_unpack_ex
 
 .ue_generic:
     ; Generic iterable: iterate into a temp list, then unpack from it
-    ; [rbp - UEX_IPAY] = iterable payload, [rbp - UEX_ITAG] = iterable tag
+    ; [rbp - UEX_IPAY] = iterable Value
     ; ebx = count_before, r14 = count_after (must preserve)
     mov rdi, [rbp - UEX_IPAY]
     call get_iterator_opt       ; see the note in .extend_generic
@@ -669,21 +660,17 @@ DEF_FUNC op_unpack_ex
     test rax, rax
     jz .ue_gen_done
     mov rdi, [rbp - UEX_ITER]
-    call rax                   ; tp_iternext(iter) → (payload, tag)
-    V_UNPACK rax, rdx           ; tp_iternext returns a Value
-    test edx, edx
+    call rax                   ; tp_iternext(iter) -> Value or 0
+    test rax, rax
     jz .ue_gen_done
 
     ; Append to temp list
-    mov [rbp - UEX_I], rax     ; the item, held across list_append
-    mov [rbp - UEX_N], rdx     ; and its tag
+    mov [rbp - UEX_I], rax     ; the item Value, held across list_append
     mov rdi, [rbp - UEX_TMPL]
     mov rsi, rax
-    V_PACK rsi, rdx         ; list_append takes a Value
     call list_append          ; err: a list built here is not being sorted
     mov rdi, [rbp - UEX_I]
-    mov rsi, [rbp - UEX_N]
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rsi
     jmp .ue_gen_loop
 
 .ue_gen_done:
@@ -698,15 +685,13 @@ DEF_FUNC op_unpack_ex
 
     ; DECREF original iterable
     mov rdi, [rbp - UEX_IPAY]
-    mov rsi, [rbp - UEX_ITAG]
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rsi
 
-    ; Replace iterable with temp list, update tag
+    ; Replace iterable with temp list
     mov rax, [rbp - UEX_TMPL]
     mov [rbp - UEX_IPAY], rax
-    mov qword [rbp - UEX_ITAG], TAG_PTR
 
-    ; Now fall through to .ue_list path (reload rdi — clobbered by DECREF_VAL above)
+    ; Now fall through to .ue_list path (reload rdi — clobbered by DECREF_V above)
     mov rdi, rax
     jmp .ue_list
 
@@ -736,48 +721,41 @@ DEF_FUNC op_unpack_ex
 
 .ue_type_error:
     mov rdi, [rbp - UEX_IPAY]
-    mov rsi, [rbp - UEX_ITAG]
     jmp unpack_bad_type
 
-; Helper: get item at index rsi from iterable rdi (returns borrowed ref: rax=payload, rdx=tag)
+; Helper: get item at index rsi from iterable rdi (returns borrowed Value in rax)
 .ue_getitem:
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel list_type]
     cmp rax, rcx
     je .ue_gi_list
-    ; tuple: payload + tag arrays
     mov rax, [rdi + PyTupleObject.ob_item]
-    mov rax, [rax + rsi * 8]       ; payload
-    V_UNPACK rax, rdx
+    mov rax, [rax + rsi * 8]
     ret
 .ue_gi_list:
     mov rax, [rdi + PyListObject.ob_item]
-    mov rax, [rax + rsi * 8]      ; payload
-    V_UNPACK rax, rdx
+    mov rax, [rax + rsi * 8]
     ret
 END_FUNC op_unpack_ex
 
 ;; ============================================================================
-;; unpack_bad_type(rdi = the payload, rsi = its tag) -> does not return; the
-;;   composed TypeError is raised
+;; unpack_bad_type(rdi = Value) -> does not return; the composed TypeError
+;;   is raised
 ;;
 ;; "cannot unpack non-iterable int object", which is how CPython words both
-;; refusals.  The type is resolved from the TAG rather than by packing the
-;; pair back into a Value and asking value_type: packing a smallint outside
-;; the immediate range allocates, and this path never comes back to free it.
+;; refusals.
 ;;
-;; Nothing is released here.  The value is still in the stack slot VPOP_VAL
+;; Nothing is released here.  The value is still in the stack slot VPOP
 ;; took it from, and eval_exception_unwind is what gives that reference back.
 ;; ============================================================================
 DEF_FUNC_BARE unpack_bad_type
-    cmp rsi, TAG_FLOAT
-    je .ubt_float
-    cmp rsi, TAG_PTR
-    jne .ubt_int                ; TAG_SMALLINT, and any tag with no object
-    test rdi, rdi
-    jz .ubt_int
+    V_TEST_PTR rdi, rax
+    ja .ubt_imm
     mov rsi, [rdi + PyObject.ob_type]
     jmp .ubt_raise
+.ubt_imm:
+    V_IS_FLOAT rdi, rax
+    jb .ubt_float
 .ubt_int:
     lea rsi, [rel int_type]
     jmp .ubt_raise

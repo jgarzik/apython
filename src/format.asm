@@ -2795,7 +2795,7 @@ section .text
 END_FUNC fmt_percent_coerce
 
 ;; ============================================================================
-;; format_require_str(rdi = the payload __format__ answered, rsi = its tag)
+;; format_require_str(rdi = Value __format__ answered)
 ;;   -> rax = 0 when it is a str or a str subclass
 ;; Fails: -1
 ;;
@@ -2807,8 +2807,8 @@ extern set_type_error_with_name
 extern str_type
 global format_require_str
 DEF_FUNC_BARE format_require_str
-    cmp rsi, TAG_PTR
-    jne .frs_bad
+    V_TEST_PTR rdi, rcx
+    ja .frs_bad
     mov rcx, [rdi + PyObject.ob_type]
     lea rdx, [rel str_type]
     cmp rcx, rdx
@@ -2819,9 +2819,7 @@ DEF_FUNC_BARE format_require_str
     xor eax, eax
     ret
 .frs_bad:
-    mov rdx, rsi
     mov rsi, rdi
-    VALUE_FOR_TYPE rsi, rdx     ; a payload, back to something that names a type
     CSTRING rdi, `__format__ must return a str, not \x01`
     sub rsp, 8                  ; bare: realign for the call
     call set_type_error_with_name

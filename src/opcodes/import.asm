@@ -248,8 +248,7 @@ DEF_FUNC op_import_from, IF2_FRAME
     GETATTR_HOOK_SKIP .if_ga_ok
     ERR_PENDING_JUMP
 .if_ga_ok:
-    V_UNPACK rax, rdx           ; tp_getattr returns a Value
-    test edx, edx
+    test rax, rax
     jnz .if_got_attr
 
     ; tp_getattr returned NULL -- try dict_get directly.  A module's PEP 562
@@ -267,8 +266,7 @@ DEF_FUNC op_import_from, IF2_FRAME
     mov rsi, [rbp - IF_ATTR]
     call dict_get
     ERR_DICT_GET_JUMP
-    V_UNPACK rax, rdx           ; dict_get returns a Value
-    test edx, edx
+    test rax, rax
     jnz .if_found_in_dict
     jmp .if_try_submodule
 
@@ -282,18 +280,17 @@ DEF_FUNC op_import_from, IF2_FRAME
     mov rsi, [rbp - IF_ATTR]
     call dict_get
     ERR_DICT_GET_JUMP
-    V_UNPACK rax, rdx           ; dict_get returns a Value
-    test edx, edx
+    test rax, rax
     jnz .if_found_in_dict
     jmp .if_try_submodule
 
 .if_found_in_dict:
-    VPUSH_VAL rax, rdx
+    VPUSH rax
     leave
     DISPATCH
 
 .if_got_attr:
-    VPUSH_VAL rax, rdx
+    VPUSH rax
     leave
     DISPATCH
 

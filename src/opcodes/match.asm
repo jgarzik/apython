@@ -264,9 +264,9 @@ extern obj_decref
 
 .ci1_import_star:
     ; Pop module from TOS (r13 = eval value stack)
-    VPOP_VAL rdi, rsi
-    cmp rsi, TAG_PTR
-    jne .is_done
+    VPOP rdi
+    V_TEST_PTR rdi, rsi
+    ja .is_done
 
     ; Set up stack frame
     push rbp
@@ -371,18 +371,17 @@ extern obj_decref
     mov rbx, rax                      ; save key in callee-saved rbx
     mov rdi, [rbp - IS_MODDICT]
     mov rsi, rax                      ; key = "__all__"
-    call dict_get                     ; → (rax=value, rdx=tag) or (0, 0)
+    call dict_get                     ; -> rax = owned Value or 0
     ERR_DICT_GET_JUMP
-    V_UNPACK rax, rdx           ; dict_get returns a Value
     ; Save result before DECREF of key
     push rax
-    push rdx
+    push rax                          ; twice: keep rsp 16-byte aligned
     mov rdi, rbx                      ; DECREF "__all__" key string
     call obj_decref
-    pop rdx                           ; value tag
-    pop rax                           ; value payload
+    pop rax
+    pop rax                           ; value Value
 
-    test edx, edx                     ; TAG_NULL = not found?
+    test rax, rax
     jz .is_no_all
 
     ;; --- __all__ found ---
@@ -392,13 +391,10 @@ extern obj_decref
     ; slot -- so a str works (a sequence of one-character names, and it really
     ; does bind them) and a set, a dict or an int is
     ; "'X' object does not support indexing".
-    mov rbx, rax                      ; rbx = __all__ object
+    mov rbx, rax                      ; rbx = __all__ Value
     mov qword [rbp - IS_SQITEM], 0
-    ; The tag, not V_TEST_PTR: dict_get's result was already V_UNPACKed, so
-    ; rax is a raw payload and `__all__ = 5` would look like a pointer to
-    ; address 5.
-    cmp edx, TAG_PTR
-    jne .is_all_not_seq
+    V_TEST_PTR rbx, rdx
+    ja .is_all_not_seq
 
     extern list_type
     mov rax, [rbx + PyObject.ob_type]
@@ -450,26 +446,19 @@ extern obj_decref
 
     ; Look up name in mod_dict
     mov rdi, [rbp - IS_MODDICT]
-    xor edx, edx
-    call dict_get                     ; → (rax=value, rdx=value_tag) or (0, 0)
+    call dict_get                     ; -> rax = owned Value or 0
     ERR_DICT_GET_JUMP
-    V_UNPACK rax, rdx           ; dict_get returns a Value
-    test edx, edx
+    test rax, rax
     jz .is_all_absent                 ; the module does not define it
 
-    ; dict_set(locals, key=name, value, value_tag, key_tag)
+    ; dict_set(locals, key=name, value)
     ; Reload the name: dict_get clobbers the caller-saved registers.
-    mov r9, rax                       ; save value payload
-    mov r10, rdx                      ; save value tag
-    push r9
-    push r10
+    push rax
+    push rax                          ; twice: keep rsp 16-byte aligned
     call .is_all_name
-    pop r10
-    pop r9
+    pop rdx                           ; value Value
+    pop rax
     mov rdi, [rbp - IS_LOCALS]
-    mov rdx, r9                       ; value payload
-    mov rcx, r10                      ; value tag
-    V_PACK rdx, rcx
     push rdx
     sub rsp, 8
     call dict_set                   ; err: tested below after releasing dict_get ref
@@ -504,7 +493,6 @@ extern obj_decref
     mov rsi, [rbp - IS_IDX]
     call rax
     ERR_NULL_JUMP
-    V_UNPACK rax, rdx
     mov rsi, rax                      ; an owned one-character str; the locals
                                       ; dict takes its own reference, and the
                                       ; leak is bounded by len(__all__)
@@ -560,17 +548,9 @@ extern obj_decref
     jmp .is_done
 
 .is_all_not_seq_ptr:
-    ; Reached once rbx is known to be a real pointer, which is its own Value.
-    ; The tag register has been reused for the type walk by this point, so
-    ; these paths must not go through the V_PACK below.
-    mov rsi, rbx
-    jmp .is_all_not_seq_raise
 .is_all_not_seq:
-    ; raise_type_error_with_name takes a Value; rbx and edx are the unpacked
-    ; pair dict_get handed back.
+    ; raise_type_error_with_name takes a Value; rbx is already the owned Value.
     mov rsi, rbx
-    mov ecx, edx
-    V_PACK rsi, rcx
 .is_all_not_seq_raise:
     ; __all__ is already owned from dict_get.
     mov [rbp - IS_SUBNAME], rsi
@@ -600,13 +580,11 @@ extern obj_decref
     test rsi, rsi
     jz .is_dict_unlock_next
     mov rdx, [rbx + DictEntry.value]
-    mov rax, rsi
-    V_UNPACK rax, r8
 
     ; Skip names starting with '_'
-    cmp r8d, TAG_PTR
-    jne .is_dict_pin                  ; non-string → copy
-    cmp byte [rax + PyStrObject.data], '_'
+    V_TEST_PTR rsi, r8
+    ja .is_dict_pin                   ; non-string → copy
+    cmp byte [rsi + PyStrObject.data], '_'
     je .is_dict_unlock_next
 
 .is_dict_pin:
@@ -795,7 +773,7 @@ extern obj_decref
     RAISE exc_RuntimeError_type, "generator raised StopIteration"
 .ci1_si_reraise:
     ; Not StopIteration — pop from TOS, set as current_exception, re-raise
-    VPOP_VAL rax, rsi              ; exception (ref transferred from stack)
+    VPOP rax                       ; exception (ref transferred from stack)
     PUBLISH_SP  ; update — popped and transferred
     mov rcx, [gs:ThreadState.current_exception]
     mov [gs:ThreadState.current_exception], rax
@@ -852,9 +830,9 @@ extern obj_decref
 
 .ci1_list_to_tuple:
     ; Convert list to tuple
-    VPOP_VAL rdi, rsi           ; rdi = list, rsi = tag
-    cmp rsi, TAG_PTR
-    jne .ci1_l2t_error
+    VPOP rdi                   ; rdi = list Value
+    V_TEST_PTR rdi, rsi
+    ja .ci1_l2t_error
     push rdi                   ; save for DECREF
 
     ; Get list size and items
@@ -1203,10 +1181,10 @@ DEF_FUNC_BARE op_load_from_dict_or_globals
     push rsi
 
     ; Pop dict from TOS
-    VPOP_VAL rdi, r8
+    VPOP rdi
     push rdi                    ; save dict
-    cmp r8, TAG_PTR
-    jne .lfdg_not_dict
+    V_TEST_PTR rdi, r8
+    ja .lfdg_not_dict
 
     ; Try dict first
     mov rsi, [rsp + 8]         ; name
@@ -1302,16 +1280,15 @@ DEF_FUNC op_load_from_dict_or_deref, LFDOD_FRAME
 .lfdod_have_name:
 
     ; Pop dict from TOS
-    VPOP_VAL rdi, r8
+    VPOP rdi
     mov [rbp - LFDOD_DICT], rdi   ; save dict
-    cmp r8, TAG_PTR
-    jne .lfdod_error
+    V_TEST_PTR rdi, r8
+    ja .lfdod_error
 
     ; Try dict first (the name is a string, so it is already a Value)
     call dict_get
     ERR_DICT_GET_JUMP
-    V_UNPACK rax, rdx           ; dict_get returns an owned Value
-    test edx, edx
+    test rax, rax
     jnz .lfdod_found_owned
 
     ; Not in dict — fall back to cell deref (like LOAD_DEREF)
@@ -1322,20 +1299,19 @@ DEF_FUNC op_load_from_dict_or_deref, LFDOD_FRAME
     mov rax, [rax + PyCellObject.ob_ref]
     test rax, rax                 ; 0 means an empty cell
     jz .lfdod_error
-    V_UNPACK rax, rdx
 
 .lfdod_found:
     ; INCREF result (borrowed ref from cell) before DECREF dict
-    INCREF_VAL rax, rdx
+    INCREF_V rax, rdx
 .lfdod_found_owned:
     ; Save result across DECREF of owned dict ref
     push rax
-    push rdx
+    push rax
     mov rdi, [rbp - LFDOD_DICT]
     DECREF rdi
-    pop rdx
     pop rax
-    VPUSH_VAL rax, rdx
+    pop rax
+    VPUSH rax
     leave
     DISPATCH
 
@@ -1484,17 +1460,13 @@ DEF_FUNC op_match_keys, MK_FRAME
     mov rdi, [rbp - MK_SUBJ]
     call dict_get
     ERR_DICT_GET_JUMP
-    V_UNPACK rax, rdx           ; dict_get returns a Value
-    test edx, edx
+    test rax, rax
     jz .mk_fail
-
-    mov r9, rdx                 ; r9 = value tag from dict_get
 
     ; Store value in values tuple (already owned from dict_get)
     mov rdx, [rbp - MK_I]
     mov rcx, [rbp - MK_VALS]
-    mov r8, [rcx + PyTupleObject.ob_item]         ; payloads
-    V_PACK rax, r9
+    mov r8, [rcx + PyTupleObject.ob_item]
     mov [r8 + rdx * 8], rax
 
     inc qword [rbp - MK_I]
@@ -1563,30 +1535,26 @@ DEF_FUNC op_match_class, MC_FRAME
     mov [rbp - MC_KWATTRS], rax
     VPOP rax                        ; class (TOS1)
     mov [rbp - MC_CLASS], rax
-    VPOP_VAL rax, rdx               ; subject (TOS2) + tag
+    VPOP rax                        ; subject Value (TOS2)
     mov [rbp - MC_SUBJ], rax
-    mov [rbp - MC_SUBJ_TAG], rdx
 
     mov [rbp - MC_NPOS], rcx        ; save npos
     mov qword [rbp - MC_RESULT], 0  ; result tuple (NULL initially)
     mov qword [rbp - MC_MATCHARGS], 0  ; __match_args__ (NULL initially)
 
     ;; --- isinstance check ---
-    ;; Get subject's type (SmallInt/None-aware)
+    ;; Get subject's type (immediate-aware)
     mov rax, [rbp - MC_SUBJ]
-    cmp qword [rbp - MC_SUBJ_TAG], TAG_SMALLINT
-    je .mc_smallint_type
-    cmp qword [rbp - MC_SUBJ_TAG], TAG_FLOAT
-    je .mc_float_type
+    V_TEST_PTR rax, rdx
+    ja .mc_imm_type
     ; Everything else is a heap pointer (including None, an ordinary heap singleton).
     mov rdx, [rax + PyObject.ob_type]
     jmp .mc_got_type
 
-.mc_smallint_type:
+.mc_imm_type:
     lea rdx, [rel int_type]
-    jmp .mc_got_type
-
-.mc_float_type:
+    V_IS_INT rax, rcx
+    jae .mc_got_type
     lea rdx, [rel float_type]
 
 .mc_got_type:
@@ -1623,20 +1591,14 @@ DEF_FUNC op_match_class, MC_FRAME
     pop rdi                         ; restore dict
     push rsi                        ; save string for DECREF
     call dict_get_mro
-    V_UNPACK rax, rdx           ; dict_get returns a Value
     pop rsi                         ; rsi = string to DECREF
-    push rdx                        ; save dict_get tag
-    push rax                        ; save dict_get payload
-    push rax                        ; and a pad: r8 is still down there, so
-                                    ; these two alone leave the call 8 out
+    push rax                        ; save dict_get_mro Value
     mov rdi, rsi
     call obj_decref
-    pop rax
-    pop rax                         ; restore dict_get payload
-    pop rdx                         ; restore dict_get tag
+    pop rax                         ; restore dict_get_mro Value
     pop r8                          ; restore type pointer
 
-    test edx, edx
+    test rax, rax
     jnz .mc_matchargs_found
 
 .mc_matchargs_next_base:
@@ -1650,22 +1612,11 @@ DEF_FUNC op_match_class, MC_FRAME
     jmp .mc_too_few
 
 .mc_matchargs_found:
-    ; rax = whatever the MRO answered with (borrowed, from dict_get).  It has
-    ; to BE a tuple: this read ob_size and ob_item off it unchecked, and
-    ; `__match_args__ = None` walked a pointer made of the singleton's
-    ; header.  CPython names the class and what it got.
-    ; An EXACT tuple, as CPython's PyTuple_CheckExact demands: a tuple
-    ; subclass is refused there too.
-    ;
-    ; rax and edx are a PAYLOAD and a TAG here, not a Value -- that is what
-    ; dict_get was unpacked into above -- so the question is asked of the
-    ; tag.  Asking V_TEST_PTR of the payload instead said that the payload of
-    ; `__match_args__ = 1` was a pointer, because 1 is a perfectly good
-    ; address, and the dereference below read type 1.
+    ; rax = whatever the MRO answered with (owned Value from dict_get_mro).
+    ; It has to BE an exact tuple: CPython's PyTuple_CheckExact demands it.
     mov [rbp - MC_BADVAL], rax
-    mov [rbp - MC_BADTAG], rdx
-    cmp edx, TAG_PTR
-    jne .mc_matchargs_not_tuple
+    V_TEST_PTR rax, rdx
+    ja .mc_matchargs_not_tuple
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel tuple_type]
     cmp rcx, rdx
@@ -1708,8 +1659,8 @@ DEF_FUNC op_match_class, MC_FRAME
 
     ; Call subject's tp_getattr(subject, name)
     mov rdi, [rbp - MC_SUBJ]
-    cmp qword [rbp - MC_SUBJ_TAG], TAG_SMALLINT
-    je .mc_fail                     ; SmallInt has no attrs
+    V_TEST_PTR rdi, rax
+    ja .mc_fail                     ; immediate has no attrs
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_getattr]
     test rax, rax
@@ -1718,17 +1669,13 @@ DEF_FUNC op_match_class, MC_FRAME
     GETATTR_HOOK_SKIP .mc_ga_pos
     ERR_PENDING_JUMP
 .mc_ga_pos:
-    V_UNPACK rax, rdx           ; tp_getattr returns a Value
-    test edx, edx
+    test rax, rax
     jz .mc_fail                     ; attr not found
 
-    ; Store in result tuple[i] (already owns a ref from tp_getattr, fat: *16)
-    ; rdx = tag from tp_getattr (save before clobbering)
-    mov r9, rdx                     ; save tag
+    ; Store in result tuple[i] (already owns a ref from tp_getattr)
     mov rcx, [rbp - MC_IDX]
     mov rdx, [rbp - MC_RESULT]
-    mov r8, [rdx + PyTupleObject.ob_item]        ; payloads
-    V_PACK rax, r9
+    mov r8, [rdx + PyTupleObject.ob_item]
     mov [r8 + rcx * 8], rax
 
     inc qword [rbp - MC_IDX]
@@ -1749,8 +1696,8 @@ DEF_FUNC op_match_class, MC_FRAME
 
     ; Call subject's tp_getattr(subject, name)
     mov rdi, [rbp - MC_SUBJ]
-    cmp qword [rbp - MC_SUBJ_TAG], TAG_SMALLINT
-    je .mc_fail                     ; SmallInt has no attrs
+    V_TEST_PTR rdi, rax
+    ja .mc_fail                     ; immediate has no attrs
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_getattr]
     test rax, rax
@@ -1759,18 +1706,14 @@ DEF_FUNC op_match_class, MC_FRAME
     GETATTR_HOOK_SKIP .mc_ga_kw
     ERR_PENDING_JUMP
 .mc_ga_kw:
-    V_UNPACK rax, rdx           ; tp_getattr returns a Value
-    test edx, edx
+    test rax, rax
     jz .mc_fail                     ; attr not found
 
-    ; Store in result tuple[npos + j] (fat: *16)
-    ; rdx = tag from tp_getattr (save before clobbering)
-    mov r9, rdx                     ; save tag
+    ; Store in result tuple[npos + j]
     mov rcx, [rbp - MC_IDX]
     add rcx, [rbp - MC_NPOS]
     mov rdx, [rbp - MC_RESULT]
-    mov r8, [rdx + PyTupleObject.ob_item]        ; payloads
-    V_PACK rax, r9
+    mov r8, [rdx + PyTupleObject.ob_item]
     mov [r8 + rcx * 8], rax
 
     inc qword [rbp - MC_IDX]
@@ -1780,6 +1723,7 @@ DEF_FUNC op_match_class, MC_FRAME
     ; Push result tuple, DECREF inputs
     mov rax, [rbp - MC_RESULT]
     push rax                        ; save result
+    push rax                        ; keep rsp 16-byte aligned
 
     ; DECREF __match_args__ if held
     mov rdi, [rbp - MC_MATCHARGS]
@@ -1788,10 +1732,9 @@ DEF_FUNC op_match_class, MC_FRAME
     call obj_decref
 
 .mc_success_decref_inputs:
-    ; DECREF subject (tag-aware, may be SmallInt)
+    ; DECREF subject
     mov rdi, [rbp - MC_SUBJ]
-    mov rsi, [rbp - MC_SUBJ_TAG]
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rsi
     ; DECREF class
     mov rdi, [rbp - MC_CLASS]
     DECREF_REG rdi
@@ -1799,6 +1742,7 @@ DEF_FUNC op_match_class, MC_FRAME
     mov rdi, [rbp - MC_KWATTRS]
     DECREF_REG rdi
 
+    pop rax
     pop rax                         ; restore result tuple
     VPUSH_PTR rax
     leave
@@ -1825,10 +1769,9 @@ DEF_FUNC op_match_class, MC_FRAME
     call obj_decref
 
 .mc_fail_decref_inputs:
-    ; DECREF subject (tag-aware, may be SmallInt)
+    ; DECREF subject
     mov rdi, [rbp - MC_SUBJ]
-    mov rsi, [rbp - MC_SUBJ_TAG]
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rsi
     ; DECREF class
     mov rdi, [rbp - MC_CLASS]
     DECREF_REG rdi
@@ -1848,14 +1791,11 @@ DEF_FUNC op_match_class, MC_FRAME
     ; name goes into the template first, because the class itself is
     ; released too.
     mov rdi, [rbp - MC_BADVAL]
-    mov rsi, [rbp - MC_BADTAG]
-    V_PACK rdi, rsi
     extern value_type
     call value_type
     mov [rbp - MC_BADTYPE], rax
     mov rdi, [rbp - MC_BADVAL]
-    mov rsi, [rbp - MC_BADTAG]
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rsi
     call .mc_class_prefix
     mov rdi, rax
     CSTRING rsi, `.__match_args__ must be a tuple (got \x01)`
@@ -1982,8 +1922,7 @@ DEF_FUNC op_match_class, MC_FRAME
     call obj_decref
 .mra_no_args:
     mov rdi, [rbp - MC_SUBJ]
-    mov rsi, [rbp - MC_SUBJ_TAG]
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rsi
     mov rdi, [rbp - MC_CLASS]
     DECREF_REG rdi
     mov rdi, [rbp - MC_KWATTRS]
@@ -2065,8 +2004,8 @@ DEF_FUNC_BARE op_call_intrinsic_2
 .ci2_prep_reraise:
     ; INTRINSIC_PREP_RERAISE_STAR: TOS = exc_list, TOS1 = orig_exc
     ; Delegate to prep_reraise_star(orig, excs_list)
-    VPOP_VAL rsi, rdx              ; rsi = exc_list
-    VPOP_VAL rdi, rcx              ; rdi = orig_exc
+    VPOP rsi                       ; rsi = exc_list
+    VPOP rdi                       ; rdi = orig_exc
     PUBLISH_SP
     call prep_reraise_star
     ERR_NULL eval_exception_unwind
