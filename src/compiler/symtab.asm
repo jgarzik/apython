@@ -2053,7 +2053,8 @@ SPC_NI    equ 40
 SPC_NN    equ 48
 SPC_CHILD equ 56
 SPC_NAME  equ 64
-SPC_FRAME equ 72          ; + 3 pushes = 96
+SPC_NCELL equ 72
+SPC_FRAME equ 88          ; + 3 pushes = 112
 DEF_FUNC sym_promote_cells, SPC_FRAME
     push rbx
     push r12
@@ -2109,15 +2110,34 @@ DEF_FUNC sym_promote_cells, SPC_FRAME
     and eax, 7
     cmp eax, SYM_FREE
     je .free_in_child
-    ; A class body that binds a name some block inside it captured keeps that
-    ; name LOCAL -- its own stores must stay STORE_NAME -- and records the
-    ; capture in DEF_FREE_CLASS instead.  It is still free as far as WE are
-    ; concerned: the cell it needs is ours to make.  CPython gets this without
-    ; a special case, because analyze_block merges a child's free set into its
-    ; own and hands that up regardless of how its symbols resolved.
     test ecx, DEF_FREE_CLASS
     jz .next_name
 .free_in_child:
+    ; An inlined comprehension shares the enclosing frame directly: only a
+    ; non-inlined descendant (def/lambda/genexp) needs a real cell in parent.
+    mov qword [rbp - SPC_NCELL], 1
+    push rcx
+    push rcx                            ; 16-byte aligned
+    mov rdi, rbx
+    mov rsi, [rbp - SPC_CHILD]
+    call sym_at
+    pop rcx
+    pop rcx
+    test dword [rax + Scope.flags], SCF_INLINED
+    jz .fic_checked
+    test ecx, DEF_NONINLINE_FREE
+    jnz .fic_checked
+    ; Only suppress cell promotion when parent is function-like (same frame
+    ; as the binding).  A SCOPE_CLASS has a separate frame from its enclosing
+    ; function, so a free var of a class-body comprehension must still travel
+    ; as DEF_FREE_CLASS and force a cell in the enclosing function.
+    mov rdi, rbx
+    mov rsi, r12
+    call sym_at
+    cmp dword [rax + Scope.kind], SCOPE_CLASS
+    je .fic_checked
+    mov qword [rbp - SPC_NCELL], 0
+.fic_checked:
 
     ; Then it must be a cell here, if we are the block that binds it.
     mov rdi, rbx
@@ -2132,7 +2152,12 @@ DEF_FUNC sym_promote_cells, SPC_FRAME
     cmp eax, SYM_CELL
     je .next_name
     cmp eax, SYM_FREE
+    jne .not_already_free
+    cmp qword [rbp - SPC_NCELL], 0
     je .next_name
+    or ecx, DEF_NONINLINE_FREE
+    jmp .store_scope
+.not_already_free:
     ; We do not bind it, so it comes from further out and has to travel through
     ; this block as a free variable of its own.  Without this a two-level
     ; closure breaks: in `def f(): a=1; def g(): def h(): return a`, g never
@@ -2193,8 +2218,13 @@ DEF_FUNC sym_promote_cells, SPC_FRAME
     mov ecx, eax
     and ecx, ~SCOPE_MASK
     or ecx, SYM_FREE << SCOPE_SHIFT
+    cmp qword [rbp - SPC_NCELL], 0
+    je .store_scope
+    or ecx, DEF_NONINLINE_FREE
     jmp .store_scope
 .bound_here:
+    cmp qword [rbp - SPC_NCELL], 0
+    je .next_name
     ; The module never boxes anything.  Its frame carries no cells, so a cell
     ; made here is a NULL one and every LOAD_DEREF through it is a wild read;
     ; CPython runs analyze_cells for a FunctionBlock only.  Nothing should
@@ -2240,15 +2270,17 @@ DEF_FUNC sym_promote_cells, SPC_FRAME
     jnz .make_cell
 
 .class_free:
-    ; Keep the scope, add the flag.  sym_finalize reads it and lists the name
-    ; among the free variables anyway -- that trailing slot is the one the
-    ; LOAD_CLOSURE inside the class body will name.
+    ; Keep the scope, add DEF_FREE_CLASS (and DEF_NONINLINE_FREE if needed so
+    ; an enclosing function knows to box the name into a cell for this class).
     mov rdi, rbx
     mov rsi, r12
     mov rdx, [rbp - SPC_NAME]
     call sym_get
     mov ecx, eax
     or ecx, DEF_FREE_CLASS
+    cmp qword [rbp - SPC_NCELL], 0
+    je .store_scope
+    or ecx, DEF_NONINLINE_FREE
     jmp .store_scope
 
 .make_cell:
@@ -2544,6 +2576,13 @@ DEF_FUNC sym_finalize, SF_FRAME
     jmp .cell_loop
 
 .build_lp:
+    ; PEP 709: reserve fast slots in this unit for any inlined comprehension
+    ; locals/cells that are not already in varnames/cellvars/freevars.
+    mov rdi, rbx
+    mov rsi, r12
+    extern sym_collect_inlined_vars
+    call sym_collect_inlined_vars
+
     mov rdi, rbx
     mov rsi, r12
     call sym_at
@@ -3296,18 +3335,9 @@ DEF_FUNC sym_enter_comp, SEC_FRAME
     mov eax, [rbx + Comp.in_comp_iterable]
     mov [rbp - SEC_ITBL], eax
 
-    ; Every comprehension gets a scope of its own, generator expression or
-    ; not.  PEP 709 inlines the three eager kinds into the block they are
-    ; written in, and that was done here -- but inlining needs the target to
-    ; be a fast local of the ENCLOSING scope while every other meaning of
-    ; that name stays what it was, and CPython gets that by giving one name
-    ; two storages at once.  This symbol table classifies a name once per
-    ; scope, so binding the target in the parent redefined it for the whole
-    ; block: `[i for i in r]` beside any other `i` took the other one over,
-    ; a target the parent declared `global` had no slot to be saved into at
-    ; all, and one captured by a nested lambda became a cell that
-    ; LOAD_FAST_AND_CLEAR then wrote through as if it were not.  Two of the
-    ; three were segfaults.  DIVERGENCES.md records what is left.
+    ; Each comprehension keeps its own Scope so shadowing and class-scope
+    ; visibility stay exact; sync list/set/dict comprehensions are then marked
+    ; SCF_INLINED at .comp_ok and emitted inline into the enclosing frame.
     mov rdi, rbx
     mov rsi, r13
     call ast_at
@@ -3546,6 +3576,11 @@ DEF_FUNC sym_enter_comp, SEC_FRAME
     test dword [rax + Scope.flags], SCF_ASYNC_DEF
     jz .comp_bad
 .comp_ok:
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    extern sym_comp_finalize_inline
+    call sym_comp_finalize_inline
     mov eax, 1
     jmp .ret
 .comp_bad:

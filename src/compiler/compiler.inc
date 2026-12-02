@@ -820,6 +820,9 @@ DEF_FREE_CLASS equ 0x080
 DEF_COMP_ITER  equ 0x100
 ; Simple annotated assignment target (`x: T` or `x: T = v`, not `(x): T`).
 DEF_ANNOT      equ 0x200
+; Free variable required by a non-inlined nested block (def/lambda/genexp),
+; so an enclosing function must box it in a cell rather than keeping it fast.
+DEF_NONINLINE_FREE equ 0x400
 
 ; The resolved answer, stored in bits 12..14.
 SCOPE_SHIFT      equ 12
@@ -845,6 +848,8 @@ SCF_ASYNC_DEF equ 0x08
 ; __classdict__ free variable holding the mapping and reads through it with
 ; LOAD_FROM_DICT_OR_GLOBALS.  CPython calls the same bit ste_can_see_class_scope.
 SCF_SEES_CLASS equ 0x04
+; PEP 709: sync list/set/dict comprehension inlined into its enclosing frame.
+SCF_INLINED    equ 0x10
 
 struc Scope
     .parent:    resd 1          ; scope index, 0 = none
