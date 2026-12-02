@@ -231,12 +231,12 @@ INT_KIND_GMP  equ 2
 ; halves of that at once.
 ; ==========================================================================
 
-%macro INCREF_V 2               ; %1 = value, %2 = scratch (clobbered)
+%macro _INCREF_V 3              ; %1 = value, %2 = scratch, %3 = ts_tid addr
     lea %2, [%1 - 1]
     cmp %2, [rel v_ptr_max_m1]
     ja %%skip
     mov _R32_%+%2, [%1 + PyObject.ob_tid]
-    cmp _R32_%+%2, [gs:ThreadState.ts_tid]
+    cmp _R32_%+%2, [%3]
     jne %%nonlocal
     inc dword [%1 + PyObject.ob_ref_local]
     jmp %%skip
@@ -245,6 +245,15 @@ INT_KIND_GMP  equ 2
     jz %%skip
     lock add dword [%1 + PyObject.ob_ref_shared], REF_SHARED_ONE
 %%skip:
+%endmacro
+
+%macro INCREF_V 2               ; %1 = value, %2 = scratch (clobbered)
+    _INCREF_V %1, %2, gs:ThreadState.ts_tid
+%endmacro
+
+; Handler-only form: reads ts_tid through pinned r15 (ThreadState*) instead of gs:.
+%macro INCREF_V_VM 2            ; %1 = value, %2 = scratch (clobbered)
+    _INCREF_V %1, %2, r15 + ThreadState.ts_tid
 %endmacro
 
 ; VALUE_EQ_FAST elem, needle, scratch, equal_label, unequal_label
@@ -279,12 +288,12 @@ INT_KIND_GMP  equ 2
 
 ; Clobbers rdi and all caller-saved registers when the object is freed.
 ; The %ifnidni avoids emitting redundant `mov rdi, rdi` when %1 is already rdi.
-%macro DECREF_V 2               ; %1 = value, %2 = scratch (clobbered)
+%macro _DECREF_V 3              ; %1 = value, %2 = scratch, %3 = ts_tid addr
     lea %2, [%1 - 1]
     cmp %2, [rel v_ptr_max_m1]
     ja %%skip
     mov _R32_%+%2, [%1 + PyObject.ob_tid]
-    cmp _R32_%+%2, [gs:ThreadState.ts_tid]
+    cmp _R32_%+%2, [%3]
     jne %%nonlocal
     dec dword [%1 + PyObject.ob_ref_local]
     jnz %%skip
@@ -309,9 +318,22 @@ INT_KIND_GMP  equ 2
 %%skip:
 %endmacro
 
+%macro DECREF_V 2               ; %1 = value, %2 = scratch (clobbered)
+    _DECREF_V %1, %2, gs:ThreadState.ts_tid
+%endmacro
+
 ; DECREF_V is already NULL-safe; XDECREF_V exists for call-site clarity.
 %macro XDECREF_V 2              ; %1 = value, %2 = scratch (clobbered)
-    DECREF_V %1, %2
+    _DECREF_V %1, %2, gs:ThreadState.ts_tid
+%endmacro
+
+; Handler-only forms: read ts_tid through pinned r15 (ThreadState*) instead of gs:.
+%macro DECREF_V_VM 2            ; %1 = value, %2 = scratch (clobbered)
+    _DECREF_V %1, %2, r15 + ThreadState.ts_tid
+%endmacro
+
+%macro XDECREF_V_VM 2           ; %1 = value, %2 = scratch (clobbered)
+    _DECREF_V %1, %2, r15 + ThreadState.ts_tid
 %endmacro
 
 %endif ; VALUE_INC

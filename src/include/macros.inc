@@ -111,9 +111,9 @@
 ; Biased reference counting (heap pointers only — callers must not pass SmallInts).
 ; INCREF_OBJ reg, scratch: owner-local plain inc, immortal (ob_tid==0) no-op,
 ; remote inline `lock add ob_ref_shared, REF_SHARED_ONE`.
-%macro INCREF_OBJ 2             ; %1 = PyObject* reg, %2 = scratch 64-bit reg
+%macro _INCREF_OBJ 3            ; %1 = PyObject* reg, %2 = scratch, %3 = ts_tid addr
     mov _R32_%+%2, [%1 + PyObject.ob_tid]
-    cmp _R32_%+%2, [gs:ThreadState.ts_tid]
+    cmp _R32_%+%2, [%3]
     jne %%nonlocal
     inc dword [%1 + PyObject.ob_ref_local]
     jmp %%done
@@ -122,6 +122,14 @@
     jz %%done
     lock add dword [%1 + PyObject.ob_ref_shared], REF_SHARED_ONE
 %%done:
+%endmacro
+
+%macro INCREF_OBJ 2             ; %1 = PyObject* reg, %2 = scratch 64-bit reg
+    _INCREF_OBJ %1, %2, gs:ThreadState.ts_tid
+%endmacro
+
+%macro INCREF_OBJ_VM 2          ; handler-only: uses pinned r15 (ThreadState*)
+    _INCREF_OBJ %1, %2, r15 + ThreadState.ts_tid
 %endmacro
 
 %macro INCREF 1                 ; %1 = PyObject* reg (preserves all GPRs)
@@ -136,15 +144,28 @@
 %endif
 %endmacro
 
-; Internal helper for DECREF / DECREF_REG / DECREF_V / XDECREF_V.
-; %1 = PyObject* reg, %2 = 1 to preserve rdi across slow-path calls (0 otherwise).
+%macro INCREF_VM 1              ; handler-only: preserves all GPRs, uses r15
+%ifidni %1, rax
+    push rcx
+    INCREF_OBJ_VM %1, rcx
+    pop rcx
+%else
+    push rax
+    INCREF_OBJ_VM %1, rax
+    pop rax
+%endif
+%endmacro
+
+; Internal helper for DECREF / DECREF_REG / DECREF_VM / DECREF_REG_VM.
+; %1 = PyObject* reg, %2 = 1 to preserve rdi across slow-path calls (0 otherwise),
+; %3 = ts_tid memory address (`gs:ThreadState.ts_tid` or `r15 + ThreadState.ts_tid`).
 ; Preserves ALL GPRs on the owner non-zero and immortal fast paths, and keeps
 ; rsp 16-byte aligned across slow-path calls.
-%macro _DECREF_PTR_FAST 2
+%macro _DECREF_PTR_FAST 3
 %ifidni %1, rax
     push rcx
     mov ecx, [%1 + PyObject.ob_tid]
-    cmp ecx, [gs:ThreadState.ts_tid]
+    cmp ecx, [%3]
     jne %%nonlocal
     pop rcx
     dec dword [%1 + PyObject.ob_ref_local]
@@ -176,7 +197,7 @@
 %else
     push rax
     mov eax, [%1 + PyObject.ob_tid]
-    cmp eax, [gs:ThreadState.ts_tid]
+    cmp eax, [%3]
     jne %%nonlocal
     pop rax
     dec dword [%1 + PyObject.ob_ref_local]
@@ -213,12 +234,21 @@
 %endmacro
 
 %macro DECREF 1                 ; %1 = PyObject* reg (preserves all GPRs on fast path; preserves rdi on slow path)
-    _DECREF_PTR_FAST %1, 1
+    _DECREF_PTR_FAST %1, 1, gs:ThreadState.ts_tid
 %endmacro
 
 ; DECREF for a register operand.  Preserves all GPRs on fast path; clobbers rdi and caller-saved regs on zero.
 %macro DECREF_REG 1
-    _DECREF_PTR_FAST %1, 0
+    _DECREF_PTR_FAST %1, 0, gs:ThreadState.ts_tid
+%endmacro
+
+; Handler-only forms using pinned r15 (ThreadState*).
+%macro DECREF_VM 1
+    _DECREF_PTR_FAST %1, 1, r15 + ThreadState.ts_tid
+%endmacro
+
+%macro DECREF_REG_VM 1
+    _DECREF_PTR_FAST %1, 0, r15 + ThreadState.ts_tid
 %endmacro
 
 ; Opcode dispatch - inline decode + jump (direct threading)
@@ -239,7 +269,7 @@
     ; `make EXC_STRICT=1`: an instruction that ends with an exception still
     ; pending is a bug -- it either lost an error or left a stale one for
     ; ERR_PENDING / ERR_M1 to misread -- and this is where it stops.
-    cmp qword [gs:ThreadState.current_exception], 0
+    cmp qword [r15 + ThreadState.current_exception], 0
     je %%exc_strict_ok
     ud2
 %%exc_strict_ok:
@@ -272,6 +302,12 @@
     mov [rax + PyFrame.disp_ip], rbx
     pop rax
 %endmacro
+%macro PUBLISH_SP_VM 0
+    mov [r12 + PyFrame.disp_sp], r13
+%endmacro
+%macro PUBLISH_IP_VM 0
+    mov [r12 + PyFrame.disp_ip], rbx
+%endmacro
 
 ; CLEAR_ATTR_ERROR_PENDING -- every ordinary attribute lookup clears
 ; ThreadState.attr_error_pending.  It is almost always zero already, and a
@@ -281,6 +317,12 @@
     cmp qword [gs:ThreadState.attr_error_pending], 0
     je %%clear_done
     mov qword [gs:ThreadState.attr_error_pending], 0
+%%clear_done:
+%endmacro
+%macro CLEAR_ATTR_ERROR_PENDING_VM 0
+    cmp qword [r15 + ThreadState.attr_error_pending], 0
+    je %%clear_done
+    mov qword [r15 + ThreadState.attr_error_pending], 0
 %%clear_done:
 %endmacro
 
@@ -655,9 +697,10 @@
 %%done:
 %endmacro
 
-; Load co_names payload pointer (&tuple.ob_item[0]) into a register
+; Load co_names payload pointer (&tuple.ob_item[0]) into a register.
+; Handler-only: reads through pinned r15 (ThreadState*).
 %macro LOAD_CO_NAMES 1          ; %1 = dest reg
-    mov %1, [gs:ThreadState.eval_co_names]
+    mov %1, [r15 + ThreadState.eval_co_names]
 %endmacro
 
 ; Compute the linear address of a ThreadState field into %1.  Preserves flags
