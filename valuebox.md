@@ -102,7 +102,6 @@ reference):
 | `V_INT(n)` | Assemble-time constant Value for `n` in `[-2^50, 2^50)` |
 | `INCREF_V v, scratch` | Single compare + branch; no-op unless non-NULL pointer |
 | `DECREF_V v, scratch` / `XDECREF_V` | Same shape; NULL-safe, BRC-aware |
-| `V_PACK v, tag` / `V_UNPACK v, tag` | Boundary shims to/from `(payload, tag)` |
 
 `DECREF_V` exploits `NULL == 0` and low pointer space: `lea scratch, [v - 1]` /
 `cmp scratch, [rel v_ptr_max_m1]` / `ja skip` tests both "is a pointer" and
@@ -112,8 +111,10 @@ reference):
 
 - `./apython --selftest-value` tests integer boundaries around `±2^50`, float
   edge cases (signed zero, inf, subnormals, `DBL_MAX`, canonical and x86 NaN,
-  purification threshold), NULL/pointer classification, refcount gating, and
-  `V_PACK`/`V_UNPACK` round-trips (failures report `group*1000 + case + 1`).
+  purification threshold), NULL/pointer classification, refcount gating,
+  `V_INT` / `V_PACK_I64` (immediate and boxed overflow + register preservation),
+  async sentinels (`VH_SLEEP` / `VH_IOWAIT` + `v_mask48`), and `int_unwrap`
+  (failures report `group*1000 + case + 1`).
 - `make INT_STRESS=1` heap-boxes every integer with `|n| >= 8` to exercise
   heap-int paths across `bash tests/run_tests.sh` (not expected to pass
   `check-cpython`, which tests CPython small-int identity).

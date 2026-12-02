@@ -43,6 +43,7 @@ frames, clobbered callee-saved registers, or unchecked error returns.
 | `rbx`, `r12`-`r15` are never written without being saved first (except opcode handlers / `; lint: callee-saved`) | `check_saved_writes` | error |
 | Every opcode handler that `VPOP`s and `RAISE`s balances refcount cleanup against `PyFrame.disp_sp` | `check_unwind_balance` | ratchet |
 | Every function has a `;;` docblock containing a `->` signature line | `check_docblocks` | error |
+| No legacy split-value `(payload, tag)` macros (`V_PACK`, `V_UNPACK`, `*_VAL`, etc.) or `TAG_*` constants in `.asm` or `.inc` | `check_no_split_value` | error |
 
 Lint's reach depends on structure: `DEF_FUNC*` and `END_FUNC` must sit flush at
 column 0, and every function must have a matching `END_FUNC`.
@@ -138,7 +139,7 @@ deopt by writing the generic opcode byte back.
 |------|-----------|----------|
 | Global functions | `snake_case` | `type_call`, `str_from_cstr` |
 | Local labels | `.dot_prefixed` | `.fail`, `.done`, `.not_found` |
-| Constants / `equ` | `UPPER_SNAKE` | `TAG_PTR`, `OBJ_HEADER_SIZE` |
+| Constants / `equ` | `UPPER_SNAKE` | `V_INT_LO`, `OBJ_HEADER_SIZE` |
 | Frame-layout `equ` | `XX_FIELD` (2-3 char prefix + field) | `CL_NARGS`, `LA_OBJ` |
 | Macros | `UPPER_SNAKE` | `VPUSH`, `DECREF_REG`, `DEF_FUNC` |
 | Struct fields | `.dot_prefixed` | `.ob_type`, `.tp_call` |
@@ -186,10 +187,10 @@ END_FUNC func_name
 ### Rules for `DEF_FUNC_BARE` and Tail Calls
 
 - **No calls from a bare leaf unless it aligns `rsp` explicitly.** Macros such
-  as `DECREF_V`, `VISIT_V`, `VISIT_PTR`, `INT_NEED_MPZ`, `MRO_NEXT`, `V_PACK`,
-  `V_UNPACK`, `V_PACK_I64`, `OBJ_LOCK`, `OBJ_UNLOCK`, and `SET_EXC` all contain
-  `call`. A normal bare function enters with `rsp % 16 == 8`, so calling from
-  one without an odd push or `sub rsp, 8` violates SysV alignment.
+  as `DECREF_V`, `VISIT_V`, `VISIT_PTR`, `INT_NEED_MPZ`, `MRO_NEXT`,
+  `V_PACK_I64`, `OBJ_LOCK`, `OBJ_UNLOCK`, and `SET_EXC` all contain `call`. A
+  normal bare function enters with `rsp % 16 == 8`, so calling from one without
+  an odd push or `sub rsp, 8` violates SysV alignment.
 - **No external labels sharing a deleted frame.** Verify nothing outside
   `END_FUNC` jumps into a function's `leave; ret` before removing its prologue.
 - **Frame pointers aid debugging.** Unwinding is frame-pointer-based, so a bare
@@ -510,7 +511,7 @@ Never manipulate `r13` directly outside stack macros:
 | `VPUSH_PTR reg` | Push a heap pointer (a pointer is its own Value) |
 | `VPUSH_INT reg, scratch` | Push an int64, boxing on overflow outside `[-2^50, 2^50)` |
 | `VPUSH_FLOAT reg, scratch` | Push raw float64 bits |
-| `VPUSH_NONE` | Push `none_singleton` (INCREF'd) |
+| `VPUSH_NONE` | Push `none_singleton` (immortal, no refcount write) |
 | `VPUSH_BOOL reg` | Push `bool_true`/`bool_false` for `0`/`1`; clobbers `reg` |
 | `VPUSH_NULL` | Push NULL Value (`0`) |
 | `VPOP reg` | Pop one Value |
@@ -518,12 +519,10 @@ Never manipulate `r13` directly outside stack macros:
 | `VDROP n` / `VUNDROP n` | Drop or restore `n` stack slots without decref |
 | `FRAME_PUSH_NONE frame, scratch` / `FRAME_PUSH_VALUE frame, val, scratch` | Push onto another frame's value stack |
 | `SPUSH_PTR reg` | Build a 16-byte-aligned 1-arg array on the machine stack (`add rsp, 16` after call) |
-| `SAVE_FAT_RESULT` / `RESTORE_FAT_RESULT` | Push/pop `(rax, rdx)` (shifts `rsp` by 16) |
 | `SAVE_EVAL_REGS` / `RESTORE_EVAL_REGS` | Push/pop `rbx, r12-r15` (5 pushes — flips 16-byte parity) |
 
-`VPUSH_INT`, `VPUSH_FLOAT`, and `VPUSH_VAL` clobber both operands, and their
-scratch register must not be `rax`. `VPUSH_INT` may call `val_from_i64_p` on
-overflow.
+`VPUSH_INT` and `VPUSH_FLOAT` clobber both operands, and their scratch register
+must not be `rax`. `VPUSH_INT` may call `val_from_i64_p` on overflow.
 
 ## Value Macros (`src/include/value.inc`)
 
@@ -539,7 +538,6 @@ See `valuebox.md` for the 64-bit NaN-boxed encoding.
 | `V_TEST_PTR_M m64, scratch` | Same as `V_TEST_PTR` on memory |
 | `V_TEST_INT_M m64, scratch` | Same as `V_IS_INT` on memory |
 | `V_TEST_F64_M m64, scratch` | Same as `V_IS_FLOAT` on memory |
-| `V_TAG_OF tag, v` | Derive legacy `TAG_*`; preserves `v` (register or memory) |
 | `VALUE_EQ_FAST elem, needle, scratch, eq_lbl, ne_lbl` | Fast identity/immediate equality check for containers |
 
 ### Convert
@@ -552,14 +550,6 @@ See `valuebox.md` for the 64-bit NaN-boxed encoding.
 | `V_TO_I64 v` | In place |
 | `V_INT(n)` | Assemble-time Value constant for `n` in `[-2^50, 2^50)` (`mov rdx, V_INT(0)`) |
 | `V_PACK_I64 i, scratch` | Boxes on overflow (contains a `call`; scratch != `rax`) |
-| `V_PACK pay, tag` / `V_UNPACK v, tag` | Out-of-line boundary shims between Value and `(payload, tag)` |
-
-`V_PACK` and `V_UNPACK` keep hot arms inline and call `val_pack_cold` /
-`val_unpack_cold` (`src/val.asm`) for cold arms. Both contain a `call` (tracked
-by `check_alignment`), accept any register including `rax` for `tag`, and their
-cold helpers are safe at either `rsp` parity and clobber only `rax` and `rdx`.
-Use them only at boundaries with `(payload, tag)` code — never double-pack or
-double-unpack.
 
 ## Refcounting Macros
 
@@ -579,8 +569,6 @@ double-unpack.
   its slow path, clobbering all caller-saved registers.
 - **Guard redundant `mov rdi, rdi` in macros** using `%ifnidni %1, rdi` when
   writing new macros that pass an operand in `rdi`.
-- Prefer `_V` forms over legacy `(payload, tag)` `_VAL` shims in Value-native
-  code.
 
 ## Other Common Macros
 
@@ -591,10 +579,10 @@ double-unpack.
 | `CSTRING_DUNDER reg, "name"` | Inline `.rodata` dunder string |
 | `LOAD_CO_NAMES reg` | Load `gs:ThreadState.eval_co_names` |
 | `TS_LEA reg, field` | Compute linear address of a `ThreadState` field via `ts_self` |
-| `RET_NULL` | `xor eax, eax` / `xor edx, edx` |
-| `RET_NONE` / `RET_TRUE` / `RET_FALSE` | Owned singleton in `rax` + `edx = TAG_PTR` |
-| `RET_BOOL_RAX` | `0`/`1` in `rax` -> owned bool + `edx = TAG_PTR` |
-| `LOAD_NONE dst` | `lea dst, [rel none_singleton]` (caller `INCREF`s if returning owned) |
+| `RET_NULL` | `xor eax, eax` (NULL Value in `rax`) |
+| `RET_NONE` / `RET_TRUE` / `RET_FALSE` | Immortal singleton Value in `rax` |
+| `RET_BOOL_RAX` | `0`/`1` in `rax` -> immortal bool Value in `rax` (clobbers `rdx`) |
+| `LOAD_NONE dst` | `lea dst, [rel none_singleton]` (immortal; no refcount write needed) |
 | `IS_NONE v, scratch` | Sets `ZF=1` if `v == none_singleton` (`v` may be memory) |
 | `REQUIRE_SELF type[, args_reg]` / `REQUIRE_SELF_BARE` | Validate receiver type on unbound builtin method calls |
 | `MODULE_ADD_FUNC dict, fn, "name"` | Register a builtin function in a module dict |
