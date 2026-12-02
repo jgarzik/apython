@@ -45,25 +45,18 @@ extern obj_dealloc
 extern opcode_table
 extern opcode_dispatch_table
 
-;; Stack/frame layout constants for tag-aware handlers.
-;; Push-based: "tags behind payloads" — payload offsets match old code.
-;; When result is pushed on top, add 8 to all offsets.
+;; Stack/frame layout constants for handlers.
 
-; op_binary_subscr: 2-operand push layout [rsp+...]
-BSUB_KEY   equ 0     ; key payload (pushed last)
-BSUB_OBJ   equ 8     ; obj payload
-BSUB_KTAG  equ 16    ; key tag
-BSUB_OTAG  equ 24    ; obj tag
-BSUB_SIZE  equ 32
+; op_binary_subscr: 2-operand push layout [rsp+...] (16-byte aligned)
+BSUB_KEY   equ 0     ; key Value (pushed last)
+BSUB_OBJ   equ 8     ; obj Value
+BSUB_SIZE  equ 16
 
-; op_store_subscr: 3-operand push layout [rsp+...]
-SSUB_VAL   equ 0     ; value payload (pushed last)
-SSUB_KEY   equ 8     ; key payload
-SSUB_OBJ   equ 16    ; obj payload
-SSUB_KTAG  equ 24    ; key tag
-SSUB_OTAG  equ 32    ; obj tag
-SSUB_VTAG  equ 40    ; value tag (pushed first)
-SSUB_SIZE  equ 48
+; op_store_subscr: 3-operand push layout [rsp+...] (16-byte aligned with 8B pad)
+SSUB_VAL   equ 0     ; value Value (pushed last)
+SSUB_KEY   equ 8     ; key Value
+SSUB_OBJ   equ 16    ; obj Value
+SSUB_SIZE  equ 32
 
 ; op_build_slice 2-arg: [rsp+...]
 BSL2_STOP  equ 0     ; stop payload
@@ -103,19 +96,16 @@ SSLC_OTAG  equ 64    ; obj tag
 SSLC_VTAG  equ 72    ; value tag
 SSLC_FRAME equ 88            ; + 0 pushes = 80, 16-aligned
 
-; op_map_add: 2-operand push layout [rsp+...]
-MA_VAL   equ 0     ; value (TOS, pushed last)
-MA_KEY   equ 8     ; key (TOS1)
-MA_VTAG  equ 16    ; value tag
-MA_KTAG  equ 24    ; key tag
-MA_SIZE  equ 32
+; op_map_add: 2-operand push layout [rsp+...] (16-byte aligned)
+MA_VAL   equ 0     ; value Value (TOS, pushed last)
+MA_KEY   equ 8     ; key Value (TOS1)
+MA_SIZE  equ 16
 
-; op_contains_op: push layout with invert at bottom [rsp+...]
-CN_RIGHT equ 0     ; container payload
-CN_LEFT  equ 8     ; value payload
-CN_RTAG  equ 16    ; container tag
-CN_LTAG  equ 24    ; value tag
-CN_SIZE  equ 40
+; op_contains_op: push layout with invert at bottom [rsp+...] (16-byte aligned)
+CN_RIGHT equ 0     ; container Value
+CN_LEFT  equ 8     ; value Value
+CN_INV   equ 16    ; invert flag (0 = in, 1 = not in)
+CN_SIZE  equ 32
 
 ;; ============================================================================
 ;; op_binary_subscr(stack: obj, key) -> DISPATCH (pushes obj[key])
@@ -149,18 +139,15 @@ DEF_FUNC_BARE op_binary_subscr
     mov byte [rbx - 2], OP_BINARY_SUBSCR_LIST_INT
 .bs_no_spec:
 
-    VPOP_VAL rsi, r8            ; rsi = key, r8 = key tag
-    VPOP_VAL rdi, r9            ; rdi = obj, r9 = obj tag
+    VPOP rsi                   ; rsi = key Value
+    VPOP rdi                   ; rdi = obj Value
 
-    ; Tags behind payloads: intermediate [rsp] refs unchanged
-    push r9                    ; save obj tag (deepest)
-    push r8                    ; save key tag
-    push rdi                   ; save obj
-    push rsi                   ; save key
+    push rdi                   ; [rsp + BSUB_OBJ] = obj Value
+    push rsi                   ; [rsp + BSUB_KEY] = key Value
 
-    ; Non-pointer tags can't be subscripted (SmallInt, Float, None, Bool)
-    cmp r9d, TAG_PTR
-    jne .subscr_error
+    ; Non-pointer Values can't be subscripted (int, float, etc.)
+    V_TEST_PTR rdi, rax
+    ja .subscr_error
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_as_mapping]
     test rax, rax
@@ -169,16 +156,13 @@ DEF_FUNC_BARE op_binary_subscr
     test rax, rax
     jz .try_sequence
 
-    ; Call mp_subscript(rdi = obj, rsi = key Value)
-    mov rdx, r8                ; rdx = key tag
-    V_PACK rsi, rdx
+    ; Call mp_subscript(rdi = obj, rsi = key Value) -> rax = Value
     call rax
-    V_UNPACK rax, rdx          ; mp_subscript returns a Value
     jmp .subscr_done
 
 .try_sequence:
     ; Try sq_item (need to convert key to int64)
-    mov rdi, [rsp + 8]        ; reload obj
+    mov rdi, [rsp + BSUB_OBJ]  ; reload obj
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_as_sequence]
     test rax, rax
@@ -188,31 +172,28 @@ DEF_FUNC_BARE op_binary_subscr
     jz .no_subscript
 
     ; Convert key to int64
-    cmp qword [rsp + 16], TAG_SMALLINT   ; key tag
-    je .seq_key_smallint
-    mov rdi, [rsp]             ; key (heap object)
-    mov rdx, [rsp + 16]       ; key tag
-    V_PACK rdi, rdx
+    mov rdi, [rsp + BSUB_KEY]  ; key Value
+    V_IS_INT rdi, rax
+    jae .seq_key_smallint
     call int_to_i64
     mov rsi, rax               ; rsi = int64 index
     jmp .seq_key_ready
 .seq_key_smallint:
-    mov rsi, [rsp]             ; key payload IS the int64 index
+    mov rsi, rdi
+    V_TO_I64 rsi               ; rsi = int64 index
 .seq_key_ready:
 
-    mov rdi, [rsp + 8]        ; reload obj
+    mov rdi, [rsp + BSUB_OBJ]  ; reload obj
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_as_sequence]
     mov rax, [rax + PySequenceMethods.sq_item]
     call rax
-    V_UNPACK rax, rdx          ; sq_item returns a Value
     jmp .subscr_done
 
 .no_subscript:
     ; Try __class_getitem__ on type objects FIRST (for MyClass[args] syntax)
-    mov rdi, [rsp+8]              ; obj
-    cmp qword [rsp+24], TAG_SMALLINT  ; obj tag
-    je .try_getitem_dunder
+    ; obj is already verified to be a heap pointer at entry.
+    mov rdi, [rsp + BSUB_OBJ]
     ; "Is this object a class?" is TYPE_FLAG_METATYPE on its type, not a
     ; comparison against the two metatypes this tree happens to ship: a class
     ; built by a metaclass of its own answers no to those.  os.PathLike is one
@@ -225,22 +206,17 @@ DEF_FUNC_BARE op_binary_subscr
 
 .try_getitem_dunder:
     ; Try __getitem__ on heaptype
-    mov rdi, [rsp+8]          ; obj
-    cmp qword [rsp+24], TAG_PTR
-    jne .subscr_error
+    mov rdi, [rsp + BSUB_OBJ]
     mov rax, [rdi + PyObject.ob_type]
     mov rdx, [rax + PyTypeObject.tp_flags]
     test rdx, TYPE_FLAG_HEAPTYPE
     jz .subscr_error
     extern dunder_getitem
     extern dunder_call_2
-    mov rsi, [rsp]            ; key = other
+    mov rsi, [rsp + BSUB_KEY] ; key Value
     lea rdx, [rel dunder_getitem]
-    mov ecx, [rsp + 16]      ; key tag = other_tag
-    V_PACK rsi, rcx
     call dunder_call_2          ; err: 0, absent or raised, falls through `jnz .subscr_done`
-    V_UNPACK rax, rdx           ; returns a Value
-    test edx, edx
+    test rax, rax
     jnz .subscr_done
     jmp .subscr_error
 
@@ -251,24 +227,20 @@ DEF_FUNC_BARE op_binary_subscr
     ; Registering one to make the subscript work made both answer yes, which
     ; is what typing and the ABCs read to decide whether something is
     ; subscriptable at all.
-    mov rdi, [rsp+8]
+    mov rdi, [rsp + BSUB_OBJ]
     lea rax, [rel type_type]
     cmp rdi, rax
     jne .cgi_lookup
-    mov rsi, [rsp]                  ; the key
-    mov rcx, [rsp + 16]
-    V_PACK rsi, rcx
+    mov rsi, [rsp + BSUB_KEY]       ; key Value
     extern generic_alias_new
     call generic_alias_new
-    mov edx, TAG_PTR
     jmp .subscr_done
 
 .cgi_lookup:
     ; obj is a type — look up __class_getitem__ in its tp_dict (walk MRO)
-    ; Stack: [rsp]=key, [rsp+8]=obj
     extern dunder_lookup
     extern classmethod_type
-    mov rdi, [rsp+8]              ; obj (the type itself)
+    mov rdi, [rsp + BSUB_OBJ]     ; obj (the type itself)
     CSTRING rsi, "__class_getitem__"
     call dunder_lookup
     test rax, rax               ; owned Value; 0 is the miss
@@ -307,11 +279,9 @@ DEF_FUNC_BARE op_binary_subscr
     push rdi
     sub rsp, 8
     sub rsp, 16
-    mov rax, [rsp + 32 + BSUB_OBJ]  ; obj (type/cls) — always a pointer
+    mov rax, [rsp + 32 + BSUB_OBJ]  ; obj (type/cls)
     mov [rsp], rax                   ; args[0] = cls
-    mov rax, [rsp + 32 + BSUB_KEY]  ; key
-    mov r8, [rsp + 32 + BSUB_KTAG]  ; key tag
-    V_PACK rax, r8
+    mov rax, [rsp + 32 + BSUB_KEY]  ; key Value
     mov [rsp + 8], rax               ; args[1] = key
     mov rsi, rsp                     ; args ptr
     mov edx, 2                       ; nargs = 2
@@ -325,7 +295,6 @@ DEF_FUNC_BARE op_binary_subscr
     call obj_decref
     add rsp, 8
     pop rax
-    V_UNPACK rax, rdx           ; tp_call returns a Value
     jmp .subscr_done
 
 .subscr_error:
@@ -333,14 +302,9 @@ DEF_FUNC_BARE op_binary_subscr
     ; an instance: "type 'C' is not subscriptable" against "'C' object is not
     ; subscriptable".  A program reads the first to tell a missing
     ; __class_getitem__ from a missing __getitem__.
-    ; The slot holds a PAYLOAD and its tag separately, not a Value: testing
-    ; the payload with V_TEST_PTR calls the int 1 a pointer and dereferences
-    ; it.  The tag is what says which it is.
     mov rdi, [rsp + BSUB_OBJ]
-    cmp qword [rsp + BSUB_OTAG], TAG_PTR
-    jne .sub_err_instance
-    test rdi, rdi
-    jz .sub_err_instance
+    V_TEST_PTR rdi, rax
+    ja .sub_err_instance
     mov rax, [rdi + PyObject.ob_type]
     test rax, rax
     jz .sub_err_instance
@@ -351,33 +315,30 @@ DEF_FUNC_BARE op_binary_subscr
     CSTRING rdi, `type '\x01' is not subscriptable`
     call raise_type_error_with_typename
 .sub_err_instance:
-    mov rax, [rsp + BSUB_OBJ]
-    mov rdx, [rsp + BSUB_OTAG]
-    V_PACK rax, rdx
-    mov rsi, rax
+    mov rsi, [rsp + BSUB_OBJ]
     extern raise_type_error_with_name
     CSTRING rdi, `'\x01' object is not subscriptable`
     call raise_type_error_with_name
 
 .subscr_done:
-    ; rax = result payload, rdx = result tag
+    ; rax = result Value
     ;
     ; The NULL test comes BEFORE the operands are released.  The unwinder
     ; restores r13 to the pre-instruction stack depth, so the operands remain
     ; on the value stack for unwind cleanup (releasing them here would double-free).
-    test edx, edx
+    test rax, rax
     jz .bs_slot_failed
-    SAVE_FAT_RESULT            ; save (rax,rdx) — shifts rsp refs by +16
+    push rax                   ; save result Value (+16 with pad)
+    sub rsp, 8
     mov rdi, [rsp + 16 + BSUB_KEY]
-    mov rsi, [rsp + 16 + BSUB_KTAG]
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rsi
     mov rdi, [rsp + 16 + BSUB_OBJ]
-    mov rsi, [rsp + 16 + BSUB_OTAG]
-    DECREF_VAL rdi, rsi
-    RESTORE_FAT_RESULT
+    DECREF_V rdi, rsi
+    add rsp, 8
+    pop rax
     add rsp, BSUB_SIZE
 
-    VPUSH_VAL rax, rdx
+    VPUSH rax
 
     ; Skip 1 CACHE entry = 2 bytes
     add rbx, 2
@@ -429,21 +390,18 @@ DEF_FUNC_BARE op_store_subscr
     mov byte [rbx - 2], OP_STORE_SUBSCR_LIST_INT
 .ss_no_spec:
 
-    VPOP_VAL rsi, r8            ; key + tag
-    VPOP_VAL rdi, r9            ; obj + tag
-    VPOP_VAL rdx, r10           ; value + tag
+    VPOP rsi                   ; key Value
+    VPOP rdi                   ; obj Value
+    VPOP rdx                   ; value Value
 
-    ; Tags behind payloads: intermediate [rsp] refs unchanged
-    push r10                   ; save value tag (deepest)
-    push r9                    ; save obj tag
-    push r8                    ; save key tag
-    push rdi                   ; save obj
-    push rsi                   ; save key
-    push rdx                   ; save value
+    sub rsp, 8                 ; pad for 16-byte alignment (32B total)
+    push rdi                   ; [rsp + SSUB_OBJ] = obj Value
+    push rsi                   ; [rsp + SSUB_KEY] = key Value
+    push rdx                   ; [rsp + SSUB_VAL] = value Value
 
-    ; Non-pointer tags can't be subscript-assigned
-    cmp r9d, TAG_PTR
-    jne .store_type_error
+    ; Non-pointer Values can't be subscript-assigned
+    V_TEST_PTR rdi, rax
+    ja .store_type_error
 
     ; Try mp_ass_subscript first
     mov rax, [rdi + PyObject.ob_type]
@@ -455,16 +413,12 @@ DEF_FUNC_BARE op_store_subscr
     jz .store_try_seq
 
     ; Call mp_ass_subscript(obj, key Value, value Value)
-    mov rcx, r8                ; key tag
-    V_PACK rsi, rcx
-    mov rcx, r10               ; value tag
-    V_PACK rdx, rcx
     call rax
     jmp .store_done
 
 .store_try_seq:
     ; Try sq_ass_item
-    mov rdi, [rsp + 16]       ; obj
+    mov rdi, [rsp + SSUB_OBJ]
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_as_sequence]
     test rax, rax
@@ -474,16 +428,12 @@ DEF_FUNC_BARE op_store_subscr
     jz .store_error
 
     ; Convert key to int64
-    mov rdi, [rsp + 8]        ; key
-    mov rdx, [rsp + SSUB_KTAG] ; key tag
-    V_PACK rdi, rdx
+    mov rdi, [rsp + SSUB_KEY]  ; key Value
     call int_to_i64
     mov rsi, rax               ; index
 
-    mov rdi, [rsp + 16]       ; obj
-    mov rdx, [rsp]             ; value
-    mov rcx, [rsp + SSUB_VTAG] ; value tag
-    V_PACK rdx, rcx            ; sq_ass_item takes a value Value
+    mov rdi, [rsp + SSUB_OBJ]
+    mov rdx, [rsp + SSUB_VAL]  ; value Value
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_as_sequence]
     mov rax, [rax + PySequenceMethods.sq_ass_item]
@@ -492,7 +442,7 @@ DEF_FUNC_BARE op_store_subscr
 
 .store_error:
     ; Try __setitem__ on heaptype
-    mov rdi, [rsp+16]         ; obj
+    mov rdi, [rsp + SSUB_OBJ]
     mov rax, [rdi + PyObject.ob_type]
     mov rdx, [rax + PyTypeObject.tp_flags]
     test rdx, TYPE_FLAG_HEAPTYPE
@@ -501,15 +451,12 @@ DEF_FUNC_BARE op_store_subscr
     ; Look up __setitem__
     extern dunder_setitem
     extern dunder_lookup
-    mov rdi, [rsp+16]         ; obj
+    mov rdi, [rsp + SSUB_OBJ]
     mov rdi, [rdi + PyObject.ob_type]
     lea rsi, [rel dunder_setitem]
     call dunder_lookup
-    V_UNPACK rax, rdx           ; owned Value
-    test edx, edx
-    jz .store_type_error
-    cmp edx, TAG_PTR
-    jne .store_type_error
+    V_TEST_PTR rax, rdx         ; owned Value; 0 or immediate -> miss
+    ja .store_type_error
 
     ; Call __setitem__(self, key, value) via tp_call
     mov rcx, rax              ; owned func
@@ -525,15 +472,11 @@ DEF_FUNC_BARE op_store_subscr
     sub rsp, 8
     ; Build the args array: [self, key, value]
     sub rsp, 32               ; three Values, rsp stays aligned
-    mov r8, [rsp + 48 + SSUB_OBJ]   ; self (a heap instance, so already a Value)
+    mov r8, [rsp + 48 + SSUB_OBJ]
     mov [rsp], r8
-    mov r8, [rsp + 48 + SSUB_KEY]   ; key payload
-    mov r9, [rsp + 48 + SSUB_KTAG]
-    V_PACK r8, r9
+    mov r8, [rsp + 48 + SSUB_KEY]
     mov [rsp + 8], r8
-    mov r8, [rsp + 48 + SSUB_VAL]   ; value payload
-    mov r9, [rsp + 48 + SSUB_VTAG]
-    V_PACK r8, r9
+    mov r8, [rsp + 48 + SSUB_VAL]
     mov [rsp + 16], r8
     mov rdi, rcx              ; callable
     mov rsi, rsp              ; args ptr
@@ -563,14 +506,11 @@ DEF_FUNC_BARE op_store_subscr
     test eax, eax
     js .ss_slot_failed
     mov rdi, [rsp + SSUB_VAL]
-    mov rsi, [rsp + SSUB_VTAG]
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rsi
     mov rdi, [rsp + SSUB_KEY]
-    mov rsi, [rsp + SSUB_KTAG]
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rsi
     mov rdi, [rsp + SSUB_OBJ]
-    mov rsi, [rsp + SSUB_OTAG]
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rsi
     add rsp, SSUB_SIZE
 
     ; Skip 1 CACHE entry = 2 bytes
@@ -621,11 +561,9 @@ DEF_FUNC op_build_tuple, 24   ; + 0 pushes; a handler is entered ALIGNED, so thi
 .build_tuple_fill:
     mov rax, rdx
     shl rax, 3                 ; index * 8
-    mov rsi, [r13 + rax]      ; item from stack
-    V_UNPACK rsi, rdi         ; tuples still store (payload, tag)
+    mov rsi, [r13 + rax]      ; item Value from stack
     mov rax, [rbp - BT_TUPLE]
-    mov r8, [rax + PyTupleObject.ob_item]       ; payloads
-    V_PACK rsi, rdi
+    mov r8, [rax + PyTupleObject.ob_item]
     mov [r8 + rdx * 8], rsi
     inc rdx
     cmp rdx, [rbp - BT_COUNT]
@@ -856,12 +794,12 @@ END_FUNC op_build_const_key_map
 ;; Pop obj, call tp_iter, push iterator.
 ;; ============================================================================
 DEF_FUNC_BARE op_get_iter
-    VPOP_VAL rdi, r8           ; rdi = iterable obj, r8 = tag
-    cmp r8d, TAG_PTR
-    jne .not_iterable
+    VPOP rdi                   ; rdi = iterable Value
+    V_TEST_PTR rdi, rax
+    ja .not_iterable
 
-    push r8                    ; save tag (deeper)
-    push rdi                   ; save payload
+    push rdi                   ; save iterable ([rsp + 8])
+    sub rsp, 8                 ; 16-byte align
 
     ; Get tp_iter from type
     mov rax, [rdi + PyObject.ob_type]
@@ -878,11 +816,10 @@ DEF_FUNC_BARE op_get_iter
     lea rsi, [rel dunder_iter]
     extern dunder_call_1
     call dunder_call_1          ; err: 0, absent or raised, falls through `jnz .have_iter_result`
-    V_UNPACK rax, rdx           ; returns a Value
-    test edx, edx
+    test rax, rax
     jnz .have_iter_result
     ; __iter__ not found — try __getitem__ sequence protocol
-    mov rdi, [rsp]             ; restore obj
+    mov rdi, [rsp + 8]         ; restore obj
     jmp .try_getitem
 
 .have_iter:
@@ -891,13 +828,14 @@ DEF_FUNC_BARE op_get_iter
     ERR_NULL_JUMP
 .have_iter_result:
     push rax                   ; save iterator on machine stack
+    sub rsp, 8                 ; 16-byte align
 
-    ; DECREF the original iterable (tag-aware)
-    mov rdi, [rsp + 8]        ; iterable payload
-    mov rsi, [rsp + 16]       ; iterable tag
-    DECREF_VAL rdi, rsi
+    ; DECREF the original iterable (guaranteed heap ptr)
+    mov rdi, [rsp + 24]
+    call obj_decref
+    add rsp, 8
     pop rax                    ; restore iterator
-    add rsp, 16                ; discard iterable payload + tag
+    add rsp, 16                ; discard saved iterable + pad
 
     VPUSH_PTR rax
     DISPATCH
@@ -1069,23 +1007,21 @@ END_FUNC op_end_for
 ;; ============================================================================
 DEF_FUNC_BARE op_list_append
     ; TOS = value to append
-    VPOP_VAL rsi, r8           ; rsi = value, r8 = value tag
+    VPOP rsi                   ; rsi = value Value
 
     ; list is at stack[-(ecx)] after popping (payload slots)
     neg rcx
     shl rcx, 3                ; -ecx * 8
     mov rdi, [r13 + rcx]      ; rdi = list
 
-    push r8                    ; save value tag (deeper)
-    push rsi                   ; save value payload
-    mov rdx, r8                ; item tag for list_append
-    V_PACK rsi, rdx         ; list_append takes a Value
+    push rsi                   ; save value Value
+    sub rsp, 8                 ; 16-byte align
     call list_append
     ERR_M1_JUMP
     ; list_append does INCREF, so DECREF to compensate
-    pop rdi                    ; value payload
-    pop rsi                    ; value tag
-    DECREF_VAL rdi, rsi
+    mov rdi, [rsp + 8]
+    DECREF_V rdi, rsi
+    add rsp, 16
 
     DISPATCH
 END_FUNC op_list_append
@@ -1108,25 +1044,25 @@ DEF_FUNC op_list_extend, 72   ; + 0 pushes; a handler is entered ALIGNED, so thi
     ; locals: [rbp - LE_LIST]=list, [rbp - LE_ITERABLE]=iterable, [rbp - LE_COUNT]=count, [rbp - LE_CURSOR]=items
 
     ; TOS = iterable
-    VPOP_VAL rsi, r8           ; rsi = iterable (tuple or list)
+    VPOP rsi                   ; rsi = iterable Value
     mov [rbp - LE_ITERABLE], rsi          ; save iterable
-    ; Its type, for the message, resolved from the TAG: an int or a float has
-    ; no ob_type to read.
+    ; Its type, for the message: an immediate int or float has no ob_type.
     extern int_type
     extern float_type
-    lea rax, [rel int_type]
-    cmp r8d, TAG_PTR
-    je .le_ptr_type
-    cmp r8d, TAG_FLOAT
-    jne .le_type_stored
-    lea rax, [rel float_type]
-    jmp .le_type_stored
-.le_ptr_type:
+    V_TEST_PTR rsi, rax
+    ja .le_imm_type
     mov rax, [rsi + PyObject.ob_type]
-.le_type_stored:
     mov [rbp - LE_TYPE], rax
-    cmp r8d, TAG_PTR
-    jne .extend_type_error
+    jmp .le_is_ptr
+.le_imm_type:
+    lea rax, [rel int_type]
+    V_IS_FLOAT rsi, rdx
+    ja .le_imm_stored
+    lea rax, [rel float_type]
+.le_imm_stored:
+    mov [rbp - LE_TYPE], rax
+    jmp .extend_type_error
+.le_is_ptr:
 
     ; list is at stack[-(ecx)] after popping (payload slots)
     neg rcx
@@ -1190,24 +1126,21 @@ DEF_FUNC op_list_extend, 72   ; + 0 pushes; a handler is entered ALIGNED, so thi
     test rax, rax
     jz .extend_generic_done
     mov rdi, [rbp - LE_CURSOR]
-    call rax                   ; tp_iternext(iter) → (payload, tag)
-    V_UNPACK rax, rdx           ; tp_iternext returns a Value
-    test edx, edx
+    call rax                   ; tp_iternext(iter) → Value or NULL (0)
+    test rax, rax
     jz .extend_generic_done    ; StopIteration
 
     ; Append to list
     push rax
-    push rdx
+    sub rsp, 8                 ; 16-byte align
     mov rdi, [rbp - LE_LIST]          ; list
     mov rsi, rax
-    ; edx = tag (already set)
-    V_PACK rsi, rdx         ; list_append takes a Value
     call list_append
     ERR_M1_JUMP
     ; DECREF item (list_append INCREFs)
-    pop rsi                    ; tag
-    pop rdi                    ; payload
-    DECREF_VAL rdi, rsi
+    mov rdi, [rsp + 8]
+    DECREF_V rdi, rsi
+    add rsp, 16
     jmp .extend_generic_loop
 
 .extend_generic_done:
@@ -1357,19 +1290,18 @@ DEF_FUNC_BARE op_contains_op
 .contains_generic:
     mov r8d, ecx               ; save invert flag
 
-    VPOP_VAL rsi, r9           ; rsi = right (container), r9 = tag
-    VPOP_VAL rdi, r10          ; rdi = left (value to find), r10 = tag
+    VPOP rsi                   ; rsi = right (container Value)
+    VPOP rdi                   ; rdi = left (value to find Value)
 
-    ; Tags behind payloads, invert at bottom
-    push r8                    ; save invert (deepest)
-    push r10                   ; left tag
-    push r9                    ; right tag
-    push rdi                   ; save left
-    push rsi                   ; save right
+    ; 32-byte push layout (16-byte aligned): [rsp+0]=right, [rsp+8]=left, [rsp+16]=invert
+    sub rsp, 8                 ; alignment pad
+    push r8                    ; [rsp + CN_INV] = invert
+    push rdi                   ; [rsp + CN_LEFT] = left Value
+    push rsi                   ; [rsp + CN_RIGHT] = right Value
 
     ; Check sq_contains
-    cmp r9d, TAG_PTR
-    jne .contains_type_error
+    V_TEST_PTR rsi, rax
+    ja .contains_type_error
     mov rax, [rsi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_as_sequence]
     test rax, rax
@@ -1379,31 +1311,23 @@ DEF_FUNC_BARE op_contains_op
     jz .contains_error
 
     ; Call sq_contains(container, value Value) -> 0/1
-    mov rdi, [rsp]             ; container
-    mov rsi, [rsp + 8]        ; value
-    mov rdx, [rsp + CN_LTAG]  ; value tag
-    V_PACK rsi, rdx
-    ; Five saved words is an odd number of slots, and rsp is 16-byte aligned
-    ; on entry to a handler.  The pad is local to the call rather than added
-    ; to the prologue, because this handler has a dozen exits and each unwinds
-    ; the saved words itself.
-    sub rsp, 8
+    mov rdi, [rsp + CN_RIGHT]  ; container
+    mov rsi, [rsp + CN_LEFT]   ; value Value
     call rax
     movsxd rax, eax
     ERR_M1_JUMP
-    add rsp, 8
-    push rax                   ; save result on machine stack
+    push rax                   ; save result (+16 with pad)
+    sub rsp, 8
 
-    ; DECREF both (tag-aware, +8 for push rax)
-    mov rdi, [rsp + 8 + CN_RIGHT]
-    mov rsi, [rsp + 8 + CN_RTAG]
-    DECREF_VAL rdi, rsi
-    mov rdi, [rsp + 8 + CN_LEFT]
-    mov rsi, [rsp + 8 + CN_LTAG]
-    DECREF_VAL rdi, rsi
+    ; DECREF both
+    mov rdi, [rsp + 16 + CN_RIGHT]
+    DECREF_V rdi, rsi
+    mov rdi, [rsp + 16 + CN_LEFT]
+    DECREF_V rdi, rsi
+    add rsp, 8
     pop rax                    ; result
-    add rsp, CN_SIZE - 8       ; discard payloads + tags (CN_INV popped next)
-    pop rcx                    ; invert
+    mov rcx, [rsp + CN_INV]    ; invert
+    add rsp, CN_SIZE
 
     ; Invert if 'not in'
     xor eax, ecx
@@ -1422,7 +1346,7 @@ DEF_FUNC_BARE op_contains_op
 
 .contains_error:
     ; Try __contains__ on heaptype
-    mov rdi, [rsp]            ; container
+    mov rdi, [rsp + CN_RIGHT] ; container
     mov rax, [rdi + PyObject.ob_type]
     mov rdx, [rax + PyTypeObject.tp_flags]
     test rdx, TYPE_FLAG_HEAPTYPE
@@ -1430,43 +1354,38 @@ DEF_FUNC_BARE op_contains_op
 
     extern dunder_contains
     extern dunder_call_2
-    mov rdi, [rsp]            ; container = self
-    mov rsi, [rsp+8]          ; value = other
+    mov rdi, [rsp + CN_RIGHT] ; container = self
+    mov rsi, [rsp + CN_LEFT]  ; value = other Value
     lea rdx, [rel dunder_contains]
-    mov rcx, [rsp+24]         ; value tag = other_tag
-    V_PACK rsi, rcx
     call dunder_call_2          ; err: 0, absent or raised, goes to .contains_check_blocked
-    V_UNPACK rax, rdx           ; returns a Value
-    test edx, edx             ; TAG_NULL = not found
+    test rax, rax
     jz .contains_check_blocked
 
     ; Convert result to boolean (obj_is_true)
-    push rdx                   ; save tag
-    push rax                   ; save payload
+    push rax                   ; save result Value (+16 with pad)
+    sub rsp, 8
     mov rdi, rax
-    mov rsi, rdx
     extern obj_is_true
     extern obj_richcompare_bool
-    V_PACK rdi, rsi
     call obj_is_true
     ERR_M1_JUMP                 ; __bool__ or __len__ raised
-    mov ecx, eax              ; save truthiness
-    pop rdi                    ; payload
-    pop rsi                    ; tag
-    DECREF_VAL rdi, rsi
-    mov eax, ecx
+    mov [rsp], rax             ; save truthiness in pad slot across DECREF_V
+    mov rdi, [rsp + 8]         ; result Value
+    DECREF_V rdi, rsi
+    pop rax                    ; truthiness
+    add rsp, 8                 ; discard saved result
 
-    ; Continue with result in eax — DECREF operands (tag-aware)
-    push rax                   ; +8 shifts CN_ offsets
-    mov rdi, [rsp + 8 + CN_RIGHT]
-    mov rsi, [rsp + 8 + CN_RTAG]
-    DECREF_VAL rdi, rsi
-    mov rdi, [rsp + 8 + CN_LEFT]
-    mov rsi, [rsp + 8 + CN_LTAG]
-    DECREF_VAL rdi, rsi
+    ; Continue with result in eax — DECREF operands
+    push rax                   ; +16 with pad
+    sub rsp, 8
+    mov rdi, [rsp + 16 + CN_RIGHT]
+    DECREF_V rdi, rsi
+    mov rdi, [rsp + 16 + CN_LEFT]
+    DECREF_V rdi, rsi
+    add rsp, 8
     pop rax
-    add rsp, CN_SIZE - 8      ; discard payloads + tags
-    pop rcx                    ; invert
+    mov rcx, [rsp + CN_INV]
+    add rsp, CN_SIZE
     xor eax, ecx
     test eax, eax
     jz .contains_false
@@ -1476,10 +1395,8 @@ DEF_FUNC_BARE op_contains_op
 .contains_check_blocked:
     ; dunder_call_2 answers NULL both for "no __contains__" and for
     ; "__contains__ is None".  In Python the second explicitly disables the
-    ; protocol, so it is a TypeError rather than licence to iterate.  The
-    ; distinction only became observable once __iter__ reached tp_iter and
-    ; the iteration fallback actually worked.
-    mov rdi, [rsp]
+    ; protocol, so it is a TypeError rather than licence to iterate.
+    mov rdi, [rsp + CN_RIGHT]
     mov rdi, [rdi + PyObject.ob_type]
     lea rsi, [rel dunder_contains]
     extern dunder_lookup
@@ -1492,9 +1409,7 @@ DEF_FUNC_BARE op_contains_op
 
 .contains_iter_fallback:
     ; Fallback: iterate container via tp_iter, compare each element
-    mov rdi, [rsp + CN_RIGHT]   ; container
-    cmp qword [rsp + CN_RTAG], TAG_PTR
-    jne .contains_type_error
+    mov rdi, [rsp + CN_RIGHT]   ; container (already verified ptr)
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_iter]
     test rax, rax
@@ -1504,96 +1419,54 @@ DEF_FUNC_BARE op_contains_op
     test rax, rax
     jz .contains_getitem_fallback
     mov rcx, [gs:ThreadState.current_exception]
-    push rcx                     ; what was in flight before the loop, so a
-                                 ; NULL below can be told from an exhaustion
-    push rax                     ; save iterator (+16 shift now)
+    push rcx                     ; what was in flight before the loop
+    push rax                     ; save iterator (+16 shift, still 16-aligned)
 
 .contains_iter_loop:
-    ; Call tp_iternext(iterator) → (rax=payload, edx=tag) or (0, TAG_NULL)
+    ; Call tp_iternext(iterator) → rax = Value or NULL (0)
     mov rdi, [rsp]              ; iterator
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_iternext]
     call rax
-    V_UNPACK rax, rdx           ; tp_iternext returns a Value
-    test edx, edx
-    jz .contains_iter_not_found  ; TAG_NULL = exhausted
+    test rax, rax
+    jz .contains_iter_not_found  ; NULL = exhausted
 
-    ; Identity check: payload and tag both match → found
-    ; +8 for iterator push on stack
+    ; Identity check: same Value bits → found
     cmp rax, [rsp + 16 + CN_LEFT]
-    jne .contains_iter_try_eq
-    cmp edx, [rsp + 16 + CN_LTAG]
     je .contains_iter_found_decref
 
-.contains_iter_try_eq:
-    ; obj_richcompare_bool answers for every combination of representations
-    ; and propagates a raising __eq__.  What stood here open-coded the
-    ; comparison instead, and handled exactly two shapes: both SmallInt, or a
-    ; TAG_PTR element.  A SmallInt element against a heap-int value fell
-    ; through to identity and answered False -- so `98 in memoryview(b"abc..")`
-    ; was False while `98 in list(mv)` was True, and every int outside the
-    ; immediate range disagreed with itself depending on which side it sat on.
-    push rax                     ; save elem payload
-    push rdx                     ; save elem tag
+    ; Value equality via obj_richcompare_bool(elem, left, PY_EQ)
+    push rax                     ; save elem Value (+16 with pad)
+    sub rsp, 8
     mov rdi, rax
-    mov rsi, rdx
-    V_PACK rdi, rsi              ; element -> Value
-    mov rsi, [rsp + 16 + 16 + CN_LEFT]
-    mov rcx, [rsp + 16 + 16 + CN_LTAG]
-    push rdi
-    sub rsp, 8                   ; keep rsp 16-aligned across the call
-    V_PACK rsi, rcx              ; the searched value -> Value
-    mov rdi, [rsp + 8]
-    mov edx, 2                   ; PY_EQ, set last: V_PACK can box, and the
-                                 ; call that boxes clobbers rdx
+    mov rsi, [rsp + 32 + CN_LEFT]
+    mov edx, 2                   ; PY_EQ
     call obj_richcompare_bool
-    add rsp, 16
+    add rsp, 8
+    pop rdi                      ; elem Value
     test eax, eax
     jl .contains_iter_eq_raised
     test eax, eax
-    pop rdx                      ; elem tag
-    pop rax                      ; elem payload
-    jnz .contains_iter_found_decref_elem
+    jnz .contains_iter_found_decref_rdi
+    DECREF_V rdi, rsi
     jmp .contains_iter_loop
 
 .contains_iter_eq_raised:
     ; __eq__ raised.  Drop the element and the iterator and let the pending
     ; exception through rather than answering False.
-    pop rdx
-    pop rax
-    mov rdi, rax
-    mov rsi, rdx
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rsi
     pop rdi                      ; iterator
     call obj_decref
-    ; The two operands stay untouched.  They came off the value stack, and the
-    ; unwinder walks that stack and releases what is on it -- releasing them
-    ; here as the non-raising exits do would be one decref too many, and for
-    ; `x in iter(...)`, where the container IS the iterator, freed the object
-    ; the unwinder then read.  rsp needs no repair either: the unwinder
-    ; restores it from eval_base_rsp, which is how every RAISE in this file
-    ; leaves the machine stack.
     extern eval_exception_unwind
     jmp eval_exception_unwind
 
 .contains_iter_raised:
-    ; Same reasoning as .contains_iter_eq_raised: the operands came off the
-    ; value stack and the unwinder releases them, and it restores rsp from
-    ; eval_base_rsp, so the saved slot needs no repair.
     jmp eval_exception_unwind
 
-.contains_iter_found_decref_elem:
-    ; DECREF element if needed
-    mov rdi, rax
-    mov rsi, rdx
-    DECREF_VAL rdi, rsi
-    jmp .contains_iter_found
-
 .contains_iter_found_decref:
-    ; Element matched by identity, DECREF it
     mov rdi, rax
-    mov rsi, rdx
-    DECREF_VAL rdi, rsi
+.contains_iter_found_decref_rdi:
+    DECREF_V rdi, rsi
 
 .contains_iter_found:
     ; DECREF iterator
@@ -1607,12 +1480,6 @@ DEF_FUNC_BARE op_contains_op
     ; DECREF iterator
     pop rdi                      ; iterator
     call obj_decref
-    ; NULL from tp_iternext is a clean exhaustion and a raise alike, and
-    ; answering False for the second buried it: `99 in gen()` for a generator
-    ; that throws returned False, and the exception surfaced later at some
-    ; unrelated instruction.  The comparison is against what was in flight
-    ; before the loop, not against 0 -- inside an `except` block
-    ; current_exception already holds the exception being handled.
     mov rcx, [gs:ThreadState.current_exception]
     test rcx, rcx
     jz .contains_iter_nf_done
@@ -1623,17 +1490,17 @@ DEF_FUNC_BARE op_contains_op
     xor eax, eax                ; not found
 
 .contains_iter_result:
-    ; DECREF operands (tag-aware)
-    push rax
-    mov rdi, [rsp + 8 + CN_RIGHT]
-    mov rsi, [rsp + 8 + CN_RTAG]
-    DECREF_VAL rdi, rsi
-    mov rdi, [rsp + 8 + CN_LEFT]
-    mov rsi, [rsp + 8 + CN_LTAG]
-    DECREF_VAL rdi, rsi
+    ; DECREF operands
+    push rax                     ; +16 with pad
+    sub rsp, 8
+    mov rdi, [rsp + 16 + CN_RIGHT]
+    DECREF_V rdi, rsi
+    mov rdi, [rsp + 16 + CN_LEFT]
+    DECREF_V rdi, rsi
+    add rsp, 8
     pop rax
-    add rsp, CN_SIZE - 8         ; discard payloads + tags
-    pop rcx                       ; invert
+    mov rcx, [rsp + CN_INV]
+    add rsp, CN_SIZE
     xor eax, ecx
     test eax, eax
     jz .contains_false
@@ -1642,137 +1509,76 @@ DEF_FUNC_BARE op_contains_op
 
 .contains_getitem_fallback:
     ; Fallback: iterate via __getitem__(0), __getitem__(1), ... until IndexError
-    ; Check if container is a heaptype with __getitem__
-    mov rdi, [rsp + CN_RIGHT]
-    cmp qword [rsp + CN_RTAG], TAG_PTR
-    jne .contains_type_error
+    mov rdi, [rsp + CN_RIGHT]   ; already verified ptr
     mov rax, [rdi + PyObject.ob_type]
     mov rdx, [rax + PyTypeObject.tp_flags]
     test rdx, TYPE_FLAG_HEAPTYPE
     jz .contains_type_error
-    ; The exception that was already pending, if any: current_exception is
-    ; also the exception BEING HANDLED, so a bare test for non-NULL below said
-    ; "__getitem__ raised" for every lookup made inside an `except` block.
-    ; r15 is the handler scratch register the eval loop leaves free, and a
-    ; call preserves it.
     DUNDER_EXC_SAVE r15
     ; Probe __getitem__ exists by trying index 0
-    push qword 0                 ; push index counter (+8 shift)
+    push qword 0                 ; index counter at [rsp + 8]
+    sub rsp, 8                   ; 16-byte align (+16 shift total)
 
 .contains_gi_loop:
-    mov rdi, [rsp + 8 + CN_RIGHT]  ; container
-    mov rsi, [rsp]                  ; index (i64)
+    mov rdi, [rsp + 16 + CN_RIGHT]  ; container
+    mov rsi, [rsp + 8]              ; index (i64)
     V_PACK_I64 rsi, rcx
     extern dunder_getitem
     lea rdx, [rel dunder_getitem]
     call dunder_call_2          ; err: 0, absent or raised, goes to .contains_gi_null_result
-    V_UNPACK rax, rdx           ; returns a Value
-    test edx, edx
+    test rax, rax
     jz .contains_gi_null_result
     ; Check for exception (IndexError = stop)
     EXC_RAISED_SINCE r15, rcx, .contains_gi_check_exc
     jmp .contains_gi_got_elem
 
 .contains_gi_null_result:
-    ; TAG_NULL: either dunder not found, or exception raised
     EXC_RAISED_SINCE r15, rcx, .contains_gi_check_exc
-    ; First call with index 0: if no exception and TAG_NULL, dunder not found
-    cmp qword [rsp], 0
+    ; First call with index 0: if no exception and NULL, dunder not found
+    cmp qword [rsp + 8], 0
     je .contains_gi_no_dunder
-    ; For index > 0, TAG_NULL without exception means iteration done
-    add rsp, 8
+    ; For index > 0, NULL without exception means iteration done
+    add rsp, 16
     xor eax, eax
     jmp .contains_iter_result
 
 .contains_gi_got_elem:
+    ; Got element Value in rax. Compare with search value.
+    cmp rax, [rsp + 16 + CN_LEFT]
+    je .contains_gi_found_decref_rax
 
-    ; Got element: (rax=payload, edx=tag). Compare with search value.
-    push rax
-    push rdx
-    ; Identity check
-    cmp rax, [rsp + 16 + 8 + CN_LEFT]
-    jne .contains_gi_try_eq
-    cmp edx, [rsp + 16 + 8 + CN_LTAG]
-    je .contains_gi_found_pop2
-
-.contains_gi_try_eq:
-    ; SmallInt fast path
-    mov r8d, [rsp]                     ; elem tag
-    mov ecx, [rsp + 16 + 8 + CN_LTAG] ; value tag
-    cmp r8d, TAG_SMALLINT
-    jne .contains_gi_slow_eq
-    cmp ecx, TAG_SMALLINT
-    jne .contains_gi_slow_eq
-    cmp rax, [rsp + 16 + 8 + CN_LEFT]
-    pop rdx
-    pop rax
-    je .contains_gi_found
-    jmp .contains_gi_next
-
-.contains_gi_slow_eq:
-    ; Use tp_richcompare for PTR types
-    mov rdi, [rsp + 8]                ; elem payload
-    mov rsi, [rsp + 16 + 8 + CN_LEFT] ; value payload
-    mov edx, 2                         ; PY_EQ
-    mov ecx, [rsp]                     ; elem tag
-    mov r8d, [rsp + 16 + 8 + CN_LTAG] ; value tag
-    cmp ecx, TAG_PTR
-    jne .contains_gi_no_match
-    mov rax, [rdi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_richcompare]
-    test rax, rax
-    jz .contains_gi_no_match
-    V_PACK rdi, rcx             ; left  -> Value
-    V_PACK rsi, r8              ; right -> Value
-    call rax
-    ERR_PENDING_JUMP
-    V_UNPACK rax, rdx           ; tp_richcompare returns a Value
-    push rax
-    push rdx
+    push rax                     ; save elem Value (+16 with pad)
+    sub rsp, 8
     mov rdi, rax
-    mov rsi, rdx
-    V_PACK rdi, rsi
-    call obj_is_true
-    ERR_M1_JUMP                 ; __bool__ or __len__ raised
-    mov r8d, eax
-    pop rsi
-    pop rdi
-    DECREF_VAL rdi, rsi
-    pop rdx                            ; elem tag
-    pop rax                            ; elem payload
-    test r8d, r8d
-    jnz .contains_gi_found_decref_elem
-    jmp .contains_gi_next_decref
-
-.contains_gi_no_match:
-    pop rdx
-    pop rax
-
-.contains_gi_next_decref:
-    ; DECREF element
-    mov rdi, rax
-    mov rsi, rdx
-    DECREF_VAL rdi, rsi
-
-.contains_gi_next:
-    inc qword [rsp]                    ; index++
+    mov rsi, [rsp + 32 + CN_LEFT]
+    mov edx, 2                   ; PY_EQ
+    call obj_richcompare_bool
+    add rsp, 8
+    pop rdi                      ; elem Value
+    test eax, eax
+    jl .contains_gi_eq_raised
+    test eax, eax
+    jnz .contains_gi_found_decref_rdi
+    DECREF_V rdi, rsi
+    inc qword [rsp + 8]          ; index++
     jmp .contains_gi_loop
 
-.contains_gi_found_pop2:
-    pop rdx
-    pop rax
-.contains_gi_found_decref_elem:
+.contains_gi_eq_raised:
+    DECREF_V rdi, rsi
+    add rsp, 16
+    extern eval_exception_unwind
+    jmp eval_exception_unwind
+
+.contains_gi_found_decref_rax:
     mov rdi, rax
-    mov rsi, rdx
-    DECREF_VAL rdi, rsi
-.contains_gi_found:
-    add rsp, 8                         ; pop index counter
+.contains_gi_found_decref_rdi:
+    DECREF_V rdi, rsi
+    add rsp, 16                  ; pop index counter + pad
     mov eax, 1
     jmp .contains_iter_result
 
 .contains_gi_check_exc:
     ; Exception raised. If IndexError → not found. Otherwise re-raise.
-    ; DECREF the NULL result if any
     extern exc_IndexError_type
     mov rax, [gs:ThreadState.current_exception]
     mov rcx, [rax + PyObject.ob_type]
@@ -1783,44 +1589,23 @@ DEF_FUNC_BARE op_contains_op
     mov rdi, rax
     mov qword [gs:ThreadState.current_exception], 0
     call obj_decref
-    add rsp, 8                         ; pop index counter
+    add rsp, 16                  ; pop index counter + pad
     xor eax, eax
     jmp .contains_iter_result
 
 .contains_gi_reraise:
-    ; Re-raise the exception
-    add rsp, 8                         ; pop index counter
-    ; Exception is already set in current_exception
+    add rsp, 16                  ; pop index counter + pad
     extern eval_exception_unwind
     jmp eval_exception_unwind
 
 .contains_gi_no_dunder:
-    add rsp, 8                         ; pop index counter
+    add rsp, 16                  ; pop index counter + pad
     ; Fall through to type error
 
 .contains_type_error:
-    ; CPython names the type: "argument of type 'ValueError' is not iterable".
-    ; The container is on the push frame as a (payload, tag) PAIR -- this
-    ; handler is not converted -- so it has to become a Value before anything
-    ; reads its type.  Only the NAME is wanted, so an immediate is replaced by
-    ; a canonical one of its own kind rather than boxed: V_PACK on a wide
-    ; smallint allocates, and this path raises rather than returning.
     mov rdi, [rsp + CN_RIGHT]
-    mov rdx, [rsp + CN_RTAG]
-    cmp edx, TAG_PTR
-    je .cte_named
-    cmp edx, TAG_FLOAT
-    je .cte_float
-    mov rdi, V_INT(0)           ; any int immediate names `int`
-    jmp .cte_named
-.cte_float:
-    xor edi, edi                ; 0.0 names `float`
-    V_FROM_F64 rdi, rax
-.cte_named:
     CSTRING rsi, "argument of type '"
     CSTRING rdx, "' is not iterable"
-    sub rsp, 8                  ; five pushes: realign before the call, which
-                                ; does not return, so nothing undoes this
     extern raise_typed_message
     call raise_typed_message
 END_FUNC op_contains_op
@@ -2032,38 +1817,29 @@ END_FUNC op_store_slice
 ;; TOS = value, TOS1 = key
 ;; dict is at stack[-(ecx+2)] relative to current TOS (before pops)
 ;; ============================================================================
-DEF_FUNC op_map_add, 8    ; + 4 pushes at the call; a handler is entered ALIGNED,
+DEF_FUNC op_map_add, 8    ; + 2 pushes at the call; a handler is entered ALIGNED,
                           ; so frame + pushes must be 8 mod 16
     push rcx                   ; save oparg
 
-    VPOP_VAL rdx, r8           ; rdx = value (TOS), r8 = value tag
-    VPOP_VAL rsi, r9           ; rsi = key (TOS1), r9 = key tag
+    VPOP rdx                   ; rdx = value Value (TOS)
+    VPOP rsi                   ; rsi = key Value (TOS1)
 
-    ; dict is at stack[-(ecx)] after the 2 pops (payload slots)
+    ; dict is at stack[-(ecx)] after the 2 pops
     pop rcx                    ; restore oparg
     neg rcx
     shl rcx, 3                ; -ecx * 8
     mov rdi, [r13 + rcx]      ; rdi = dict
 
-    ; Save key and value with tags behind payloads
-    push r9                    ; key tag (deepest)
-    push r8                    ; value tag
-    push rsi                   ; key
-    push rdx                   ; value
-    mov rcx, [rsp + MA_VTAG]  ; value tag
-    mov r8, [rsp + MA_KTAG]   ; key tag
-    V_PACK rsi, r8            ; dict_set takes Values
-    V_PACK rdx, rcx
+    push rsi                   ; [rsp + MA_KEY] = key Value
+    push rdx                   ; [rsp + MA_VAL] = value Value
     call dict_set
     ERR_M1_JUMP
 
-    ; DECREF key and value (tag-aware, dict_set INCREF'd them)
+    ; DECREF key and value (dict_set INCREF'd them); keep rsp 16-aligned
     mov rdi, [rsp + MA_VAL]
-    mov rsi, [rsp + MA_VTAG]
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rsi
     mov rdi, [rsp + MA_KEY]
-    mov rsi, [rsp + MA_KTAG]
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rsi
     add rsp, MA_SIZE
 
     leave
@@ -2090,9 +1866,9 @@ DEF_FUNC op_dict_update
     push r14                   ; extra callee-saved
     sub rsp, 64                ; locals + alignment
 
-    VPOP_VAL rsi, r8           ; rsi = mapping to merge from
-    cmp r8d, TAG_PTR
-    jne .du_not_mapping_val    ; an int or a float is not a mapping either
+    VPOP rsi                   ; rsi = mapping Value to merge from
+    V_TEST_PTR rsi, rax
+    ja .du_name_it             ; an int or a float is not a mapping either
     mov [rbp - DU_SOURCE], rsi
 
     ; dict is at stack[-(ecx)] after pop (payload slots)
@@ -2266,13 +2042,6 @@ DEF_FUNC op_dict_update
     extern exc_RuntimeError_type
     RAISE exc_RuntimeError_type, "dict mutated during update"
 
-.du_not_mapping_val:
-    ; A non-pointer operand, still named by its type: V_PACK rebuilds the
-    ; Value that raise_type_error_with_name wants.
-    mov rdx, r8
-    V_PACK rsi, rdx
-    jmp .du_name_it
-
 .du_not_mapping:
     ; CPython's wording for `{**x}` where x has no keys().
     mov rsi, [rbp - DU_SOURCE]
@@ -2311,7 +2080,7 @@ DEF_FUNC op_dict_merge
 
     mov qword [rbp - DM_TEMP], 0
 
-    VPOP_VAL rsi, r8           ; rsi = mapping to merge from
+    VPOP rsi                   ; rsi = mapping Value to merge from
     mov [rbp - DM_SOURCE], rsi
 
     ; The callable sits under the map, the args tuple and its own NULL, which
@@ -2324,10 +2093,9 @@ DEF_FUNC op_dict_merge
     mov rax, [r13 + rax]
     mov [rbp - DM_FUNC], rax
 
-    ; ...and the source's TYPE, resolved from the tag: an int or a float is
-    ; not an object with an ob_type to read.
-    cmp r8d, TAG_PTR
-    jne .dm_immediate_type
+    ; ...and the source's TYPE: an immediate int or float has no ob_type to read.
+    V_TEST_PTR rsi, rax
+    ja .dm_immediate_type
     mov rax, [rsi + PyObject.ob_type]
     mov [rbp - DM_TYPE], rax
 
@@ -2525,8 +2293,8 @@ DEF_FUNC op_dict_merge
     extern float_type
     extern int_type
     lea rax, [rel int_type]
-    cmp r8d, TAG_FLOAT
-    jne .dm_immediate_stored
+    V_IS_FLOAT rsi, rdx
+    ja .dm_immediate_stored
     lea rax, [rel float_type]
 .dm_immediate_stored:
     mov [rbp - DM_TYPE], rax
@@ -2645,23 +2413,21 @@ END_FUNC op_build_set
 DEF_FUNC_BARE op_set_add
 
     ; TOS = value to add
-    VPOP_VAL rsi, r8           ; rsi = value, r8 = value tag
+    VPOP rsi                   ; rsi = value Value
 
-    ; set is at stack[-(ecx)] after popping (payload slots)
+    ; set is at stack[-(ecx)] after popping
     neg rcx
     shl rcx, 3                ; -ecx * 8
     mov rdi, [r13 + rcx]      ; rdi = set
 
-    push r8                    ; save value tag (deeper)
-    push rsi                   ; save value payload
-    mov rdx, r8
-    V_PACK rsi, rdx            ; set_add takes a key Value
+    push rsi                   ; save value Value
+    sub rsp, 8                 ; 16-byte align
     call set_add
     ERR_M1_JUMP
     ; set_add does INCREF, so DECREF to compensate
-    pop rdi                    ; value payload
-    pop rsi                    ; value tag
-    DECREF_VAL rdi, rsi
+    mov rdi, [rsp + 8]
+    DECREF_V rdi, rsi
+    add rsp, 16
 
     DISPATCH
 END_FUNC op_set_add
@@ -2689,12 +2455,10 @@ DEF_FUNC op_set_update
                                ; locals: [rbp - SU_SOURCE]=set, [rbp - SU_SET]=iterable, [rbp - SU_CAP]=iter, [rbp - SU_ENTRIES]=iter_tag
 
     ; TOS = iterable
-    VPOP_VAL rsi, rax          ; rsi = iterable
-    mov [rbp - SU_ENTRIES], rax          ; iterable tag
-    mov [rbp - SU_SET], rsi              ; ...and the value, for the message
-    cmp eax, TAG_PTR
-    jne .su_type_error
-    mov [rbp - SU_SET], rsi          ; save iterable
+    VPOP rsi                   ; rsi = iterable Value
+    mov [rbp - SU_SET], rsi    ; save iterable (also used for error message)
+    V_TEST_PTR rsi, rax
+    ja .su_type_error
 
     ; set is at stack[-(ecx)] after popping (payload slots)
     neg rcx
@@ -2754,25 +2518,21 @@ DEF_FUNC op_set_update
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_iternext]
     call rax
-    V_UNPACK rax, rdx           ; tp_iternext returns a Value
-    test edx, edx
+    test rax, rax
     jz .su_iter_done
 
-    ; rax = next item (owned ref), rdx = tag from tp_iternext
-    mov [rbp - SU_ITAG], rdx   ; save item tag
-    mov [rbp - SU_ITEM], rax   ; save item payload
+    ; rax = next item Value (owned ref)
+    mov [rbp - SU_ITEM], rax
     mov rdi, [rbp - SU_SOURCE]          ; set
-    mov rsi, rax               ; item
-    V_PACK rsi, rdx            ; set_add takes a key Value
-    call set_add               ; set_add does INCREF
+    mov rsi, rax                        ; item Value
+    call set_add                        ; set_add does INCREF
     ERR_M1_JUMP
     mov rdi, [rbp - SU_ITEM]
-    mov rsi, [rbp - SU_ITAG]
-    DECREF_VAL rdi, rsi        ; DECREF to compensate (set_add INCREF'd)
+    DECREF_V rdi, rsi                   ; DECREF to compensate (set_add INCREF'd)
     jmp .su_iter_loop
 
 .su_iter_done:
-    ; DECREF iterator (heap ptr, no tag needed)
+    ; DECREF iterator (heap ptr)
     mov rdi, [rbp - SU_CAP]
     call obj_decref
 
@@ -2780,10 +2540,9 @@ DEF_FUNC op_set_update
     ; them apart: `{*G()}` for a raising __getitem__ built a short set.
     EXC_RAISED_SINCE [rbp - SU_EXC], rcx, .su_iter_raised
 
-    ; DECREF iterable (tag-aware)
+    ; DECREF iterable
     mov rdi, [rbp - SU_SET]
-    mov rsi, [rbp - SU_ENTRIES]
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rsi
 
     add rsp, 72
     pop r14
@@ -2856,10 +2615,9 @@ DEF_FUNC op_set_update
 .su_set_unlock_done:
     OBJ_UNLOCK r10
 .su_set_done:
-    ; DECREF iterable (tag-aware)
+    ; DECREF iterable
     mov rdi, [rbp - SU_SET]
-    mov rsi, [rbp - SU_ENTRIES]
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rsi
 
     add rsp, 72
     pop r14
@@ -2870,22 +2628,9 @@ DEF_FUNC op_set_update
 .su_type_error:
     ; CPython names the type: "'int' object is not iterable", which is what
     ; `{*5}` and `s.update(5)` both say.
-    extern int_type
-    extern float_type
-    lea rsi, [rel int_type]
-    mov rax, [rbp - SU_ENTRIES]
-    cmp eax, TAG_PTR
-    je .su_ptr_type
-    cmp eax, TAG_FLOAT
-    jne .su_have_type
-    lea rsi, [rel float_type]
-    jmp .su_have_type
-.su_ptr_type:
     mov rsi, [rbp - SU_SET]
-    mov rsi, [rsi + PyObject.ob_type]
-.su_have_type:
     CSTRING rdi, `'\x01' object is not iterable`
-    extern raise_type_error_with_typename
-    jmp raise_type_error_with_typename
+    extern raise_type_error_with_name
+    jmp raise_type_error_with_name
 END_FUNC op_set_update
 
