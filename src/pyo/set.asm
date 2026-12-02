@@ -854,13 +854,38 @@ DEF_FUNC set_clone_into, 16             ; + 4 pushes = 48, 16-aligned
 END_FUNC set_clone_into
 
 ;; ============================================================================
-;; set_add(rdi = set, rsi = key Value) -> rax = 0
+;; set_add(rdi=set, rsi=key Value) -> rax = 0
+;; ABI: leaf
 ;; Fails: -1
-;;
-;; It fails when the key cannot be hashed or a key's __eq__ raises.
+;; Add key to set (borrows key; INCREFs on insert).  Fails (-1) when key
+;; cannot be hashed or __eq__ raises.
 ;; ============================================================================
+DEF_FUNC_BARE set_add
+    xor edx, edx
+    jmp set_add_impl
+END_FUNC set_add
+
+;; ============================================================================
+;; set_add_steal(rdi=set, rsi=owned key Value) -> rax = 0
+;; ABI: leaf
+;; Fails: -1
+;; Add key to set, stealing caller's reference on success (0).  If the key is
+;; already present, releases the duplicate stolen key after OBJ_UNLOCK.  On
+;; error (-1), caller retains ownership of key.
+;; ============================================================================
+DEF_FUNC_BARE set_add_steal
+    mov edx, 1
+    jmp set_add_impl
+END_FUNC set_add_steal
+
+;; ============================================================================
+;; set_add_impl(rdi=set, rsi=key Value, edx=steal) -> rax = 0
+;; Fails: -1
+;; Shared core for set_add (0) and set_add_steal (1).
+;; ============================================================================
+SAD_STEAL equ 8
 SAD_FRAME equ 16            ; + 4 pushes = 48, 16-aligned
-DEF_FUNC set_add, SAD_FRAME
+DEF_FUNC_LOCAL set_add_impl, SAD_FRAME
     push rbx
     push r12
     push r13
@@ -868,6 +893,7 @@ DEF_FUNC set_add, SAD_FRAME
 
     mov rbx, rdi                ; set
     mov r12, rsi                ; the key, a Value
+    mov [rbp - SAD_STEAL], rdx
 
     SET_HASH_VALUE r12, r13, .sad_fail      ; r13 = hash
 
@@ -880,7 +906,7 @@ DEF_FUNC set_add, SAD_FRAME
     ; rax = entry ptr, edx = 1 if existing, 0 if empty; OBJ_LOCK rbx is HELD
 
     test edx, edx
-    jnz .sad_unlock_done        ; key already exists, do nothing
+    jnz .sad_existing           ; key already exists
 
     ; Ensure room under OBJ_LOCK rbx (handles fresh shared empty table too:
     ; (0 + 0 + 1)*5 = 5 >= 1*3 = 3 always triggers resize).
@@ -921,12 +947,14 @@ DEF_FUNC set_add, SAD_FRAME
     dec qword [rbx + PyDictObject.dk_tombstones]
 .fresh_slot:
     mov [rax + SET_ENTRY_HASH], r13
+    cmp qword [rbp - SAD_STEAL], 0
+    jne .sad_key_owned
     INCREF_V r12, rcx
+.sad_key_owned:
     mov [rax + SET_ENTRY_KEY], r12
     inc qword [rbx + PyDictObject.ob_size]
     inc qword [rbx + PyDictObject.dk_version]
 
-.sad_unlock_done:
     OBJ_UNLOCK rbx
 .done:
     xor eax, eax
@@ -937,10 +965,16 @@ DEF_FUNC set_add, SAD_FRAME
     pop rbx
     leave
     ret
+.sad_existing:
+    OBJ_UNLOCK rbx
+    cmp qword [rbp - SAD_STEAL], 0
+    je .done
+    DECREF_V r12, rcx           ; release stolen duplicate key outside lock
+    jmp .done
 .sad_fail:
     mov rax, -1                 ; unhashable, or __eq__ raised; nothing was stored
     jmp .sad_out
-END_FUNC set_add
+END_FUNC set_add_impl
 
 ;; ============================================================================
 ;; set_contains(rdi = the set, rsi = the key Value) -> eax = 0 or 1
@@ -1569,14 +1603,13 @@ DEF_FUNC set_type_call, STC_FRAME
     test rax, rax
     jz .stc_iter_done
 
-    ; Add to set (set_add INCREFs, so DECREF the iternext ref after)
+    ; Add to set (steal-on-success; on -1, .stc_add_raised releases it)
     mov rdi, rbx            ; set
     mov rsi, rax            ; key Value
     push rax                ; save key Value (1 push = odd, matches ABI)
-    call set_add
+    call set_add_steal
     ERR_M1 .stc_add_raised
-    pop rdi                 ; key Value
-    DECREF_V rdi, rsi       ; release iternext's reference
+    add rsp, 8
     jmp .stc_iter_loop
 
 .stc_iter_done:
@@ -1888,10 +1921,9 @@ DEF_FUNC frozenset_type_call, FTC_FRAME
     mov rdi, rbx
     mov rsi, rax
     push rax
-    call set_add
+    call set_add_steal
     ERR_M1 .ftc_add_raised
-    pop rdi
-    DECREF_V rdi, rsi
+    add rsp, 8
     jmp .ftc_iter_loop
 
 .ftc_iter_done:

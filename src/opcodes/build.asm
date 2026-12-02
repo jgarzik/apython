@@ -16,6 +16,9 @@ section .text
 
 extern dict_get
 extern dict_set
+extern dict_set_steal_v
+extern dict_set_steal_kv
+extern set_add_steal
 extern get_iterator_opt
 extern raise_unpack_count
 extern eval_dispatch
@@ -630,7 +633,7 @@ DEF_FUNC op_build_map, 24   ; + 0 pushes; a handler is entered ALIGNED, so this 
     mov rcx, [rbp - BM_COUNT]
     shl rcx, 1                 ; count * 2
     test rcx, rcx
-    jz .build_map_done
+    jz .build_map_push
 
     mov rdi, rcx
     shl rdi, 3                 ; total_items * 8 bytes/slot
@@ -639,16 +642,16 @@ DEF_FUNC op_build_map, 24   ; + 0 pushes; a handler is entered ALIGNED, so this 
     xor edx, edx              ; pair index
 .build_map_fill:
     cmp rdx, [rbp - BM_COUNT]
-    jge .build_map_done
+    jge .build_map_push
     push rdx
     sub rsp, 8                  ; pad: a handler is entered 16-aligned, so the
                                 ; single push above leaves the call 8 out
     mov rdi, [rbp - BM_DICT]         ; dict
     mov rax, rdx
     shl rax, 4                 ; pair_index * 16 (2 payload slots)
-    mov rsi, [r13 + rax]      ; key
-    mov rdx, [r13 + rax + 8]  ; value
-    call dict_set
+    mov rsi, [r13 + rax]      ; key (owned)
+    mov rdx, [r13 + rax + 8]  ; value (owned)
+    call dict_set_steal_kv
     ERR_M1 .build_map_fail
     add rsp, 8
     pop rdx
@@ -657,33 +660,29 @@ DEF_FUNC op_build_map, 24   ; + 0 pushes; a handler is entered ALIGNED, so this 
 
 .build_map_fail:
     add rsp, 8
-    pop rdx
-    mov rdi, [rbp - BM_DICT]
-    call obj_decref
-    leave
-    extern eval_exception_unwind
-    jmp eval_exception_unwind
-
-.build_map_done:
-    ; dict_set does INCREF on key+value, so DECREF all stack items
+    pop rdx                    ; failing pair index i (pairs 0..i-1 owned by BM_DICT)
+    ; Release unstolen slots [i*2 .. count*2 - 1]
+    shl rdx, 1
     mov rcx, [rbp - BM_COUNT]
     shl rcx, 1
-    test rcx, rcx
-    jz .build_map_push
-    xor edx, edx
-.build_map_fixref:
+.build_map_fail_loop:
     cmp rdx, rcx
-    jge .build_map_push
-    mov rax, rdx
-    shl rax, 3                ; index * 8
-    mov rdi, [r13 + rax]
+    jge .build_map_fail_done
+    mov rdi, [r13 + rdx*8]
     push rdx
     push rcx
     DECREF_V_VM rdi, rsi
     pop rcx
     pop rdx
     inc rdx
-    jmp .build_map_fixref
+    jmp .build_map_fail_loop
+.build_map_fail_done:
+    mov rdi, [rbp - BM_DICT]
+    call obj_decref
+    PUBLISH_SP_VM              ; r13 already popped all count*2 slots (Rule B)
+    leave
+    extern eval_exception_unwind
+    jmp eval_exception_unwind
 
 .build_map_push:
     mov rax, [rbp - BM_DICT]
@@ -732,40 +731,42 @@ DEF_FUNC op_build_const_key_map, 40   ; + 0 pushes; a handler is entered ALIGNED
 .bckm_fill:
     mov rdx, [rbp - CKM_I]
     cmp rdx, [rbp - CKM_COUNT]
-    jge .bckm_done
+    jge .bckm_decref_keys
     mov rdi, [rbp - CKM_DICT]         ; dict
     mov rax, [rbp - CKM_KEYS]         ; keys tuple
     mov r10, [rax + PyTupleObject.ob_item]       ; payloads
-    mov rsi, [r10 + rdx*8]                        ; key payload
-    mov r9, rdx
-    mov rax, rdx
-    shl rax, 3                ; index * 8
-    mov rdx, [r13 + rax]      ; value
-    call dict_set
-    ERR_M1_JUMP
+    mov rsi, [r10 + rdx*8]                        ; key (borrowed from tuple)
+    mov rdx, [r13 + rdx*8]                        ; value (owned on stack)
+    call dict_set_steal_v
+    ERR_M1 .bckm_fail
     inc qword [rbp - CKM_I]
     jmp .bckm_fill
 
-.bckm_done:
-    ; DECREF values from stack
+.bckm_fail:
+    ; Values 0..i-1 are owned by CKM_DICT; release unstolen i..count-1.
+    mov rdx, [rbp - CKM_I]
     mov rcx, [rbp - CKM_COUNT]
-    test rcx, rcx
-    jz .bckm_push
-    xor edx, edx
-.bckm_fixref:
+.bckm_fail_loop:
     cmp rdx, rcx
-    jge .bckm_decref_keys
-    mov rax, rdx
-    shl rax, 3                ; index * 8
-    mov rdi, [r13 + rax]
+    jge .bckm_fail_done
+    mov rdi, [r13 + rdx*8]
     push rdx
     push rcx
     DECREF_V_VM rdi, rsi
     pop rcx
     pop rdx
     inc rdx
-    jmp .bckm_fixref
+    jmp .bckm_fail_loop
+.bckm_fail_done:
+    mov rdi, [rbp - CKM_KEYS]
+    call obj_decref
+    mov rdi, [rbp - CKM_DICT]
+    call obj_decref
+    PUBLISH_SP_VM              ; r13 already popped keys + all count values (Rule B)
+    leave
+    jmp eval_exception_unwind
 
+.bckm_done:
 .bckm_decref_keys:
     ; DECREF keys tuple
     mov rdi, [rbp - CKM_KEYS]
@@ -1925,33 +1926,21 @@ END_FUNC op_store_slice
 ;; TOS = value, TOS1 = key
 ;; dict is at stack[-(ecx+2)] relative to current TOS (before pops)
 ;; ============================================================================
-DEF_FUNC op_map_add, 8    ; + 2 pushes at the call; a handler is entered ALIGNED,
+DEF_FUNC_BARE op_map_add
     PUBLISH_FRAME
-                          ; so frame + pushes must be 8 mod 16
-    push rcx                   ; save oparg
 
-    VPOP rdx                   ; rdx = value Value (TOS)
-    VPOP rsi                   ; rsi = key Value (TOS1)
+    VPOP rdx                   ; rdx = owned value Value (TOS)
+    VPOP rsi                   ; rsi = owned key Value (TOS1)
 
     ; dict is at stack[-(ecx)] after the 2 pops
-    pop rcx                    ; restore oparg
     neg rcx
     shl rcx, 3                ; -ecx * 8
     mov rdi, [r13 + rcx]      ; rdi = dict
 
-    push rsi                   ; [rsp + MA_KEY] = key Value
-    push rdx                   ; [rsp + MA_VAL] = value Value
-    call dict_set
+    ; Steal-on-success: on -1, unwinder releases both stack slots (Rule A).
+    call dict_set_steal_kv
     ERR_M1_JUMP
 
-    ; DECREF key and value (dict_set INCREF'd them); keep rsp 16-aligned
-    mov rdi, [rsp + MA_VAL]
-    DECREF_V_VM rdi, rsi
-    mov rdi, [rsp + MA_KEY]
-    DECREF_V_VM rdi, rsi
-    add rsp, MA_SIZE
-
-    leave
     DISPATCH
 END_FUNC op_map_add
 
@@ -2507,33 +2496,37 @@ DEF_FUNC op_build_set, 24   ; + 0 pushes; a handler is entered ALIGNED, so this 
 .build_set_fill:
     mov rdx, [rbp - BSE_I]
     cmp rdx, [rbp - BSE_COUNT]
-    jge .build_set_done
+    jge .build_set_push
     mov rdi, [rbp - BSE_SET]         ; set
-    mov rax, rdx
-    shl rax, 3                ; index * 8
-    mov rsi, [r13 + rax]     ; item
-    call set_add               ; set_add does INCREF
-    ERR_M1_JUMP
+    mov rsi, [r13 + rdx*8]           ; item (owned)
+    call set_add_steal
+    ERR_M1 .build_set_fail
     inc qword [rbp - BSE_I]
     jmp .build_set_fill
 
-.build_set_done:
-    ; set_add does INCREF on key, so DECREF all stack items to compensate
-    mov rcx, [rbp - BSE_COUNT]
-    test rcx, rcx
-    jz .build_set_push
-    mov qword [rbp - BSE_I], 0
-.build_set_fixref:
+.build_set_fail:
+    ; Items 0..i-1 are owned by BSE_SET; release unstolen i..count-1.
     mov rdx, [rbp - BSE_I]
-    cmp rdx, [rbp - BSE_COUNT]
-    jge .build_set_push
-    mov rax, rdx
-    shl rax, 3                ; index * 8
-    mov rdi, [r13 + rax]
+    mov rcx, [rbp - BSE_COUNT]
+.build_set_fail_loop:
+    cmp rdx, rcx
+    jge .build_set_fail_done
+    mov rdi, [r13 + rdx*8]
+    push rdx
+    push rcx
     DECREF_V_VM rdi, rsi
-    inc qword [rbp - BSE_I]
-    jmp .build_set_fixref
+    pop rcx
+    pop rdx
+    inc rdx
+    jmp .build_set_fail_loop
+.build_set_fail_done:
+    mov rdi, [rbp - BSE_SET]
+    call obj_decref
+    PUBLISH_SP_VM              ; r13 already popped all count items (Rule B)
+    leave
+    jmp eval_exception_unwind
 
+.build_set_done:
 .build_set_push:
     mov rax, [rbp - BSE_SET]
     VPUSH_PTR rax
@@ -2551,7 +2544,7 @@ END_FUNC op_build_set
 DEF_FUNC_BARE op_set_add
     PUBLISH_FRAME
 
-    ; TOS = value to add
+    ; TOS = owned value to add (steal-on-success; on -1 unwinder frees slot)
     VPOP rsi                   ; rsi = value Value
 
     ; set is at stack[-(ecx)] after popping
@@ -2559,14 +2552,8 @@ DEF_FUNC_BARE op_set_add
     shl rcx, 3                ; -ecx * 8
     mov rdi, [r13 + rcx]      ; rdi = set
 
-    push rsi                   ; save value Value
-    sub rsp, 8                 ; 16-byte align
-    call set_add
+    call set_add_steal
     ERR_M1_JUMP
-    ; set_add does INCREF, so DECREF to compensate
-    mov rdi, [rsp + 8]
-    DECREF_V_VM rdi, rsi
-    add rsp, 16
 
     DISPATCH
 END_FUNC op_set_add
@@ -2661,15 +2648,24 @@ DEF_FUNC op_set_update
     test rax, rax
     jz .su_iter_done
 
-    ; rax = next item Value (owned ref)
+    ; rax = next item Value (owned ref; steal-on-success)
     mov [rbp - SU_ITEM], rax
     mov rdi, [rbp - SU_SOURCE]          ; set
     mov rsi, rax                        ; item Value
-    call set_add                        ; set_add does INCREF
-    ERR_M1_JUMP
-    mov rdi, [rbp - SU_ITEM]
-    DECREF_V_VM rdi, rsi                   ; DECREF to compensate (set_add INCREF'd)
+    call set_add_steal
+    ERR_M1 .su_add_failed
     jmp .su_iter_loop
+
+.su_add_failed:
+    mov rdi, [rbp - SU_ITEM]
+    DECREF_V_VM rdi, rsi
+    mov rdi, [rbp - SU_CAP]
+    call obj_decref
+    add rsp, 72
+    pop r14
+    pop rbx
+    leave
+    jmp eval_exception_unwind
 
 .su_iter_done:
     ; DECREF iterator (heap ptr)

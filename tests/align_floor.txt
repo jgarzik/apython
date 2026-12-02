@@ -110,7 +110,6 @@ dict_dealloc
 dict_iter_next
 dict_maybe_track
 dict_method_get
-dict_method_setdefault
 dict_nb_ior
 dict_nb_or
 dict_repr

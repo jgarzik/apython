@@ -25,6 +25,7 @@
 
 extern dict_get_index
 extern dict_set
+extern dict_set_steal_v
 extern instance_setattr
 extern member_descr_type
 extern unbound_local_raise
@@ -135,18 +136,13 @@ DEF_FUNC_BARE op_store_name
     cmp rax, rcx
     jne .mapping_set
 
-    ; dict_set(dict, key, value)
+    ; dict_set_steal_v(dict, key, owned_value) — steal-on-success; on -1
+    ; unwinder releases the popped slot via Rule A (disp_sp before VPOP).
     ; rdi = dict (already set)
     mov rsi, r8                ; rsi = name (key)
-    mov rdx, r9                ; rdx = value Value
-    push r9
-    push r9                    ; keep rsp 16-byte aligned
-    call dict_set
+    mov rdx, r9                ; rdx = value Value (owned)
+    call dict_set_steal_v
     ERR_M1_JUMP
-    pop r9
-    pop r9
-    ; DECREF value to release the stack's reference (dict_set INCREFed it)
-    DECREF_V_VM r9, r10
     DISPATCH
 
 .mapping_set:
@@ -173,13 +169,8 @@ DEF_FUNC_BARE op_store_name
     ; is what it was before and is right for anything dict-shaped.
     mov rsi, r8
     mov rdx, r9
-    push r9
-    push r9                    ; keep rsp 16-byte aligned
-    call dict_set
+    call dict_set_steal_v
     ERR_M1_JUMP
-    pop r9
-    pop r9
-    DECREF_V_VM r9, r10
     DISPATCH
 END_FUNC op_store_name
 
@@ -197,18 +188,12 @@ DEF_FUNC_BARE op_store_global
     mov r8, [r8 + rcx]        ; r8 = name (key)
     VPOP r9                   ; r9 = value Value
 
-    ; Always store in globals
+    ; Always store in globals (steal-on-success)
     mov rdi, [r12 + PyFrame.globals]
     mov rsi, r8                ; rsi = name (key)
-    mov rdx, r9                ; rdx = value Value
-    push r9
-    push r9                    ; keep rsp 16-byte aligned
-    call dict_set
+    mov rdx, r9                ; rdx = value Value (owned)
+    call dict_set_steal_v
     ERR_M1_JUMP
-    pop r9
-    pop r9
-    ; DECREF value to release the stack's reference (dict_set INCREFed it)
-    DECREF_V_VM r9, r10
     DISPATCH
 END_FUNC op_store_global
 
