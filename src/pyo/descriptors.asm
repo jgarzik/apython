@@ -724,10 +724,10 @@ DEF_FUNC_LOCAL property_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
 END_FUNC property_dealloc
 
 ;; ============================================================================
-;; property_descr_get(PyPropertyObject *prop, PyObject *obj) -> PyObject*
+;; property_descr_get(PyPropertyObject *prop, PyObject *obj) -> Value
 ;; Called by LOAD_ATTR when a property is found in the type dict.
-;; Invokes prop.fget(obj). Returns result (owned ref), as the (rax, edx) pair;
-;; (0, 0) with the exception pending when the getter raised or there is none.
+;; Invokes prop.fget(obj). Returns result (owned Value), or 0 with the
+;; exception pending when the getter raised or there is none.
 ;; Fails: 0
 ;; ============================================================================
 DEF_FUNC property_descr_get
@@ -751,7 +751,6 @@ DEF_FUNC property_descr_get
     mov edx, 1
     call obj_call_n             ; err: 0 goes to the caller as it stands
     add rsp, 16
-    V_UNPACK rax, rdx           ; the pair the callers of this expect
 
     pop r12
     pop rbx
@@ -763,7 +762,7 @@ DEF_FUNC property_descr_get
     mov rsi, r12
     lea rdx, [rel prop_msg_getter]
     call property_set_no_accessor
-    RET_NULL
+    xor eax, eax
     pop r12
     pop rbx
     leave
@@ -2437,8 +2436,7 @@ DEF_FUNC property_dunder_get
     jz .pdg2_self
     mov rdi, rax
     mov rsi, rdx
-    call property_descr_get     ; err: (0, 0) packs to the 0 this __get__ answers
-    V_PACK rax, rdx
+    call property_descr_get     ; err: 0 is what this __get__ answers
     leave
     ret
 .pdg2_self:

@@ -615,8 +615,7 @@ DEF_FUNC op_load_attr_property, LAP_FRAME
     LOAD_CO_NAMES rcx
     mov rsi, [rcx + rsi]
     extern attr_getattr_hook
-    call attr_getattr_hook          ; -> (rax, edx); edx = 0 leaves it pending
-    V_PACK rax, rdx
+    call attr_getattr_hook          ; -> rax = Value; 0 leaves it pending
     test rax, rax
     jz .lap_propagate
 .lap_have:

@@ -52,35 +52,30 @@ extern opcode_dispatch_table
 
 ; op_load_attr frame layout (DEF_FUNC op_load_attr, LA_FRAME)
 LA_FLAG      equ 8
-LA_OBJ       equ 16
+LA_OBJ       equ 16   ; the object as a Value
 LA_NAME      equ 24
-LA_ATTR      equ 32
+LA_ATTR      equ 32   ; the resolved attribute as a Value
 LA_FROM_TYPE equ 40
 LA_CLASS     equ 48   ; used by classmethod path
-LA_ATTR_TAG  equ 56
-LA_OBJ_TAG   equ 64
-LA_OBJVAL    equ 72   ; the object as a Value, for the generic tail
-LA_WALK      equ 80   ; the MRO cursor while searching the type dicts
-LA_TAGTYPE   equ 88   ; the type an immediate resolved to, the walk's origin
-LA_OWNMRO    equ 96   ; the attribute came from the CLASS's own MRO
-LA_FROMMETA  equ 104  ; type_getattr_meta's out-parameter
-LA_FROMINST  equ 112  ; instance_getattr_where's: the INSTANCE dict answered
-LA_FRAME     equ 136        ; + 0 pushes = 128
+LA_WALK      equ 56   ; the MRO cursor while searching the type dicts
+LA_TAGTYPE   equ 64   ; the type an immediate resolved to, the walk's origin
+LA_OWNMRO    equ 72   ; the attribute came from the CLASS's own MRO
+LA_FROMMETA  equ 80   ; type_getattr_meta's out-parameter
+LA_FROMINST  equ 88   ; instance_getattr_where's: the INSTANCE dict answered
+LA_SAVE      equ 96   ; scratch Value across DECREF calls
+LA_FRAME     equ 104  ; + 0 pushes (8 mod 16: handler entered aligned)
 
 ; op_load_super_attr frame layout (DEF_FUNC op_load_super_attr, LSA_FRAME)
 LSA_SELF     equ 8
 LSA_CLASS    equ 16
 LSA_NAME     equ 24
 LSA_FLAG     equ 32
-LSA_ATTR_TAG equ 40
-LSA_ATTR     equ 48
-LSA_BIND     equ 56
-LSA_ORIGIN   equ 64      ; the MRO super() searches: the instance's, not the class's
-LSA_SELFTAG  equ 72      ; unused: LSA_SELF holds the Value itself
-LSA_CLASSTAG equ 80      ; and so is the class
-LSA_SAVEDEXC equ 88      ; current_exception before the proxy path's lookup
-LSA_ARGS     equ 104     ; the two-element array super_construct reads
-LSA_FRAME    equ 120        ; + 0 pushes; a handler is entered by jmp, so
+LSA_ATTR     equ 40
+LSA_BIND     equ 48
+LSA_ORIGIN   equ 56      ; the MRO super() searches: the instance's, not the class's
+LSA_SAVEDEXC equ 64      ; current_exception before the proxy path's lookup
+LSA_ARGS     equ 80      ; the two-element array super_construct reads
+LSA_FRAME    equ 88      ; + 0 pushes; a handler is entered by jmp, so
                          ; this is 8 mod 16 and not 0
 
 ;; ============================================================================
@@ -144,7 +139,6 @@ DEF_FUNC_BARE op_load_global
     ; Try globals first: dict_get_index(globals, name) -> slot or -1
     mov rdi, [r12 + PyFrame.globals]
     mov rsi, [rsp]             ; rsi = name
-    mov edx, TAG_PTR
     call dict_get_index
     ERR_DICT_IDX_JUMP
     cmp rax, -1
@@ -200,7 +194,6 @@ DEF_FUNC_BARE op_load_global
     mov rdi, [r12 + PyFrame.builtins]
     pop rsi                    ; rsi = name
     push rsi                   ; save name for error message
-    mov edx, TAG_PTR
     call dict_get_index
     ERR_DICT_IDX_JUMP
     cmp rax, -1
@@ -413,43 +406,29 @@ DEF_FUNC op_load_attr, LA_FRAME
     mov rsi, [rsi + rax]    ; name string
     mov [rbp - LA_NAME], rsi
 
-    ; Pop obj.  Keep the Value as well as the (payload, tag) pair: the
-    ; generic tail classifies a Value, and an immediate's payload is not one.
-    VPEEK rcx
-    mov [rbp - LA_OBJVAL], rcx
-    VPOP_VAL rdi, rax
+    ; Pop obj (Value)
+    VPOP rdi
     mov [rbp - LA_OBJ], rdi
-    mov [rbp - LA_OBJ_TAG], rax
     ; Only the type_getattr path writes this, and every other path reads it
     ; as "the class's own mro answered", which is what 0 means.
     mov qword [rbp - LA_FROMMETA], 0
 
-    ; Dispatch on obj tag — resolve non-pointer tags to their type
-    cmp qword [rbp - LA_OBJ_TAG], TAG_PTR
-    je .la_is_ptr
-    cmp qword [rbp - LA_OBJ_TAG], TAG_SMALLINT
-    je .la_resolve_int
-    cmp qword [rbp - LA_OBJ_TAG], TAG_FLOAT
-    je .la_resolve_float
+    ; Dispatch on obj kind — resolve non-pointer immediates to their type
+    V_TEST_PTR rdi, rax
+    jbe .la_is_ptr
+    V_IS_INT rdi, rax
+    jae .la_resolve_int
+    V_IS_FLOAT rdi, rax
+    jb .la_resolve_float
     jmp .la_attr_error
 
-    ; --- Non-pointer tag resolution: look up attr in type's tp_getattr or tp_dict ---
-.la_resolve_bool:
-    extern bool_type
-    lea r8, [rel bool_type]
-    jmp .la_resolve_tag_type
-
+    ; --- Non-pointer resolution: look up attr in type's tp_getattr or tp_dict ---
 .la_resolve_int:
     lea r8, [rel int_type]
     jmp .la_resolve_tag_type
 
 .la_resolve_float:
     lea r8, [rel float_type]
-    jmp .la_resolve_tag_type
-
-.la_resolve_none:
-    lea r8, [rel none_type]
-    ; fall through
 
 .la_resolve_tag_type:
     ; r8 = type object for the non-pointer value.  Record it before anything
@@ -463,15 +442,13 @@ DEF_FUNC op_load_attr, LA_FRAME
     ; Call tp_getattr(self Value, name).  Passing the full Value (a pointer is
     ; its own Value) lets one tp_getattr serve immediates, heap objects, and
     ; subclasses alike (e.g. int and float).
-    mov rdi, [rbp - LA_OBJVAL]
+    mov rdi, [rbp - LA_OBJ]
     mov rsi, [rbp - LA_NAME]
     call rax
     ERR_PENDING_JUMP
-    V_UNPACK rax, rdx           ; tp_getattr returns a Value
-    test edx, edx
+    test rax, rax
     jz .la_resolve_tag_dict     ; found nothing: the tp_dicts still might
     mov [rbp - LA_ATTR], rax
-    mov [rbp - LA_ATTR_TAG], rdx
     jmp .la_got_attr
 
 .la_resolve_tag_dict:
@@ -496,8 +473,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     mov rdi, rax
     mov rsi, [rbp - LA_NAME]
     call dict_get_mro
-    V_UNPACK rax, rdx           ; dict_get returns a Value
-    test edx, edx
+    test rax, rax
     jnz .la_tag_found
 .la_tag_next:
     mov rax, [rbp - LA_WALK]
@@ -506,7 +482,6 @@ DEF_FUNC op_load_attr, LA_FRAME
     jmp .la_tag_loop
 .la_tag_found:
     mov [rbp - LA_ATTR], rax
-    mov [rbp - LA_ATTR_TAG], rdx
     mov qword [rbp - LA_FROM_TYPE], 1
     jmp .la_got_attr
 
@@ -562,8 +537,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     mov qword [rbp - LA_FROMMETA], 0
     lea rdx, [rbp - LA_FROMMETA]
     call type_getattr_meta
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .la_try_dict
     cmp qword [rbp - LA_FROMMETA], 0
     jne .la_getattr_done
@@ -608,10 +582,9 @@ DEF_FUNC op_load_attr, LA_FRAME
     GETATTR_HOOK_SKIP .la_ga_ok
     ERR_PENDING_JUMP
 .la_ga_ok:
-    V_UNPACK rax, rdx           ; tp_getattr returns a Value
-    test edx, edx
+    test rax, rax
     jz .la_try_dict             ; tp_getattr returned NULL — fallback to tp_dict
-    jmp .la_getattr_done        ; load-bearing: the arm below unpacks again
+    jmp .la_getattr_done
 
 .la_getattr_done_v:
     ; instance_getattr_where hands back a Value, and a NULL one means it found
@@ -627,13 +600,11 @@ DEF_FUNC op_load_attr, LA_FRAME
     je .la_try_dict
     jmp .la_no_such_attr
 .la_gdv_found:
-    V_UNPACK rax, rdx
     cmp qword [rbp - LA_FROMINST], 2
     je .la_getattr_unbound
 
 .la_getattr_done:
     mov [rbp - LA_ATTR], rax
-    mov [rbp - LA_ATTR_TAG], rdx   ; save tag from tp_getattr
     ; LA_FROM_TYPE stays 0 — tp_getattr already handled binding
     jmp .la_got_attr
 
@@ -647,7 +618,6 @@ DEF_FUNC op_load_attr, LA_FRAME
     mov qword [rbp - LA_FROMINST], 0
     mov qword [rbp - LA_FROM_TYPE], 1
     mov [rbp - LA_ATTR], rax
-    mov [rbp - LA_ATTR_TAG], rdx
     jmp .la_check_flag
 
 .la_try_dict:
@@ -666,11 +636,9 @@ DEF_FUNC op_load_attr, LA_FRAME
     call type_lookup_cached     ; rax = owned Value (or 0), rcx = owner
     test rax, rax
     jz .la_attr_error
-    V_UNPACK rax, rdx           ; temporary until load.asm uses Value
 .la_dict_found:
     ; type_lookup_cached already returns an owned reference.
     mov [rbp - LA_ATTR], rax
-    mov [rbp - LA_ATTR_TAG], rdx   ; save tag from type_lookup_cached
     mov qword [rbp - LA_FROM_TYPE], 1
     jmp .la_got_attr
 
@@ -678,19 +646,18 @@ DEF_FUNC op_load_attr, LA_FRAME
     ; Last: the attributes every object has -- __class__, __dict__ -- which
     ; no individual tp_getattr provides.  A type that defines one itself has
     ; already been consulted above and wins.
-    mov rdi, [rbp - LA_OBJVAL]
+    mov rdi, [rbp - LA_OBJ]
     mov rsi, [rbp - LA_NAME]
     extern obj_generic_attr
     call obj_generic_attr
     test rax, rax
     jz .la_no_such_attr
     mov [rbp - LA_ATTR], rax
-    mov qword [rbp - LA_ATTR_TAG], TAG_PTR
     mov qword [rbp - LA_FROM_TYPE], 0
     jmp .la_got_attr
 
 .la_no_such_attr:
-    mov rdi, [rbp - LA_OBJVAL]
+    mov rdi, [rbp - LA_OBJ]
     mov rsi, [rbp - LA_NAME]
     extern raise_no_attribute
     xor edx, edx
@@ -704,9 +671,9 @@ DEF_FUNC op_load_attr, LA_FRAME
     jne .la_check_flag
 
     ; === Descriptor protocol: check for staticmethod/classmethod ===
-    mov rax, [rbp - LA_ATTR]   ; attr
-    cmp qword [rbp - LA_ATTR_TAG], TAG_PTR
-    jne .la_check_flag         ; not a heap pointer — skip descriptor check
+    mov rax, [rbp - LA_ATTR]   ; attr Value
+    V_TEST_PTR rax, rcx
+    ja .la_check_flag          ; not a heap pointer — skip descriptor check
     mov rcx, [rax + PyObject.ob_type]
 
     lea rdx, [rel staticmethod_type]
@@ -754,49 +721,46 @@ DEF_FUNC op_load_attr, LA_FRAME
     ; class.  And the descriptor has to have come from the class's OWN mro --
     ; one found on the metatype is an ordinary instance access, where the
     ; class IS the instance.
-    mov rsi, [rbp - LA_OBJ]    ; obj (instance)
+    mov rsi, [rbp - LA_OBJ]    ; obj (Value)
+    V_TEST_PTR rsi, rcx
+    ja .la_descr_imm_args
     mov rdx, [rsi + PyObject.ob_type] ; type(obj)
-    mov rax, [rbp - LA_OBJVAL]
-    V_TEST_PTR rax, rcx         ; the Value, not the tag: VPOP_VAL writes only
-    ja .la_descr_have_args      ; the low half of the tag slot
     cmp qword [rbp - LA_FROMMETA], 0
     jne .la_descr_have_args
     test qword [rdx + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
     jz .la_descr_have_args
     mov rdx, rsi               ; owner = the class
     LOAD_NONE rsi              ; instance = None
+    jmp .la_descr_have_args
+.la_descr_imm_args:
+    mov rdx, [rbp - LA_TAGTYPE]
 .la_descr_have_args:
     mov rdi, [rbp - LA_ATTR]   ; descriptor (attr)
     lea rcx, [rel dunder_get]
     call dunder_call_3          ; err: .la_propagate, once both are released
-    V_UNPACK rax, rdx           ; returns a Value
-
-    ; rax = result from __get__, rdx = result tag
-    SAVE_FAT_RESULT            ; save (rax,rdx) across DECREF calls
+    mov [rbp - LA_SAVE], rax
 
     ; DECREF descriptor wrapper
     mov rdi, [rbp - LA_ATTR]
     call obj_decref
     ; DECREF obj
     mov rdi, [rbp - LA_OBJ]
-    mov rsi, [rbp - LA_OBJ_TAG]
-    DECREF_VAL rdi, rsi         ; a payload, not necessarily a pointer
+    DECREF_V rdi, rsi
 
-    RESTORE_FAT_RESULT
-    ; As above: a user __get__ that raised returns NULL, and pushing it lost
+    mov rax, [rbp - LA_SAVE]
+    ; As above: a user __get__ that raised returns 0, and pushing it lost
     ; the exception.
-    test edx, edx
+    test rax, rax
     jz .la_propagate
     cmp qword [rbp - LA_FLAG], 0
     jne .la_descr_get_flag1
-    VPUSH_VAL rax, rdx
+    VPUSH rax
     jmp .la_done
 
 .la_descr_get_flag1:
     ; flag=1: push NULL + result
-    xor ecx, ecx
     VPUSH_NULL
-    VPUSH_VAL rax, rdx
+    VPUSH rax
     jmp .la_done
 
 .la_handle_getset:
@@ -807,29 +771,22 @@ DEF_FUNC op_load_attr, LA_FRAME
     cmp qword [rbp - LA_FROM_TYPE], 0
     je .la_check_flag
     mov rdi, [rbp - LA_ATTR]
-    mov rsi, [rbp - LA_OBJVAL]
+    mov rsi, [rbp - LA_OBJ]
     extern getset_descr_get
     call getset_descr_get       ; -> a Value
     ERR_NULL_JUMP
-    push rax
-    push rax                    ; twice: rsp stays 16-byte aligned
+    mov [rbp - LA_SAVE], rax
     mov rdi, [rbp - LA_ATTR]
     call obj_decref             ; the descriptor, INCREF'd by the dict walk
     mov rdi, [rbp - LA_OBJ]
-    mov rsi, [rbp - LA_OBJ_TAG]
-    DECREF_VAL rdi, rsi
-    pop rax
-    pop rax
+    DECREF_V rdi, rsi
+    mov rax, [rbp - LA_SAVE]
     cmp qword [rbp - LA_FLAG], 0
     jne .la_getset_flag1
     VPUSH rax
     jmp .la_done
 .la_getset_flag1:
-    push rax
-    push rax
     VPUSH_NULL
-    pop rax
-    pop rax
     VPUSH rax
     jmp .la_done
 
@@ -843,8 +800,8 @@ DEF_FUNC op_load_attr, LA_FRAME
     cmp qword [rbp - LA_FROM_TYPE], 0
     je .la_try_ic_instance
     mov rax, [rbp - LA_ATTR]
-    cmp qword [rbp - LA_ATTR_TAG], TAG_PTR
-    jne .la_simple_push         ; not a heap pointer
+    V_TEST_PTR rax, rcx
+    ja .la_simple_push          ; not a heap pointer
     mov rcx, [rax + PyObject.ob_type]
     mov rcx, [rcx + PyTypeObject.tp_call]
     test rcx, rcx
@@ -853,9 +810,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     ; Create bound method(func=attr, self=obj).  im_self stores a Value, so an
     ; immediate binds just like a heap object (e.g. `(7).bit_length`).
     mov rdi, [rbp - LA_ATTR]   ; func
-    mov rsi, [rbp - LA_OBJ]    ; self
-    mov rdx, [rbp - LA_OBJ_TAG]
-    V_PACK rsi, rdx
+    mov rsi, [rbp - LA_OBJ]    ; self Value
     call method_new
     VPUSH_PTR rax
 
@@ -864,8 +819,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     call obj_decref
     ; DECREF obj (method_new INCREFed it)
     mov rdi, [rbp - LA_OBJ]
-    mov rsi, [rbp - LA_OBJ_TAG]
-    DECREF_VAL rdi, rsi         ; a payload, not necessarily a pointer
+    DECREF_V rdi, rsi
     jmp .la_done
 
 .la_try_ic_instance:
@@ -874,9 +828,9 @@ DEF_FUNC op_load_attr, LA_FRAME
     ; the dense index the name sits at.
     cmp qword [rbp - LA_FROMINST], 0
     je .la_simple_push
-    cmp qword [rbp - LA_OBJ_TAG], TAG_PTR
-    jne .la_simple_push
     mov rdi, [rbp - LA_OBJ]
+    V_TEST_PTR rdi, rax
+    ja .la_simple_push
     mov rax, [rdi + PyObject.ob_type]
     ; A __getattribute__ of the class's own runs instead of all of this.
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_GETATTRIBUTE_OVERRIDDEN
@@ -931,7 +885,6 @@ DEF_FUNC op_load_attr, LA_FRAME
     jz .la_simple_push
     mov rdi, rsi
     mov rsi, [rbp - LA_NAME]
-    mov edx, TAG_PTR
     extern dict_get_index
     call dict_get_index
     ERR_DICT_IDX_JUMP
@@ -960,23 +913,19 @@ DEF_FUNC op_load_attr, LA_FRAME
 
 .la_simple_push:
     mov rax, [rbp - LA_ATTR]
-    mov rdx, [rbp - LA_ATTR_TAG]
-    VPUSH_VAL rax, rdx
+    VPUSH rax
 
-    ; DECREF obj -- tag-aware.  An immediate's payload is not an address,
-    ; and this path is reachable with one now that the generic tail
-    ; (__class__, __dict__) answers for every kind of value.
+    ; DECREF obj
     mov rdi, [rbp - LA_OBJ]
-    mov rsi, [rbp - LA_OBJ_TAG]
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rsi
 
     jmp .la_done
 
 .la_method_load:
     ; flag=1: method-style load
     mov rax, [rbp - LA_ATTR]
-    cmp qword [rbp - LA_ATTR_TAG], TAG_PTR
-    jne .la_not_method             ; non-pointer can't be a method
+    V_TEST_PTR rax, rcx
+    ja .la_not_method              ; non-pointer can't be a method
     mov rcx, [rax + PyObject.ob_type]
 
     ; If attr is a bound method or method-wrapper (PyMethodObject layout),
@@ -1028,9 +977,9 @@ DEF_FUNC op_load_attr, LA_FRAME
     ; back an unbound method that still needs self; the exceptions are the ones
     ; whose tp_getattr reads out of a namespace rather than off a type, where
     ; the answer is already a plain function.
-    cmp qword [rbp - LA_OBJ_TAG], TAG_PTR
-    jne .la_method_push            ; non-ptr obj can't be heaptype
     mov rdi, [rbp - LA_OBJ]
+    V_TEST_PTR rdi, rax
+    ja .la_method_push             ; non-ptr obj can't be heaptype
     mov rax, [rdi + PyObject.ob_type]
     ; If obj IS a type, the attribute is unbound → [NULL, func]
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
@@ -1083,9 +1032,9 @@ DEF_FUNC op_load_attr, LA_FRAME
     jne .la_method_push
 
     ; Verify type has tp_dict with valid dk_version
-    mov rdi, [rbp - LA_OBJ]       ; obj
-    cmp qword [rbp - LA_OBJ_TAG], TAG_PTR
-    jne .la_method_push            ; non-pointer obj, skip IC
+    mov rdi, [rbp - LA_OBJ]        ; obj Value
+    V_TEST_PTR rdi, rax
+    ja .la_method_push             ; non-pointer obj, skip IC
     mov rcx, [rdi + PyObject.ob_type]
     mov rdx, [rcx + PyTypeObject.tp_dict]
     test rdx, rdx
@@ -1110,8 +1059,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     mov rax, [rbp - LA_ATTR]
     VPUSH_PTR rax              ; push func (deeper slot = callable)
     mov rax, [rbp - LA_OBJ]
-    mov rdx, [rbp - LA_OBJ_TAG]
-    VPUSH_VAL rax, rdx         ; push self with correct tag (SmallInt/Float/etc.)
+    VPUSH rax                  ; push self Value
     jmp .la_done
 
 .la_unwrap_bound_method:
@@ -1119,8 +1067,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     ; Unwrap: push im_func (deeper), im_self (TOS).
     ; DECREF obj (not used — method has its own self ref).
     mov rdi, [rbp - LA_OBJ]
-    mov rsi, [rbp - LA_OBJ_TAG]
-    DECREF_VAL rdi, rsi         ; a payload, not necessarily a pointer
+    DECREF_V rdi, rsi
 
     mov rax, [rbp - LA_ATTR]    ; bound method
     ; INCREF im_func and im_self (we're creating new refs on the value stack)
@@ -1151,13 +1098,10 @@ DEF_FUNC op_load_attr, LA_FRAME
 .la_not_method:
     ; Non-function attr with flag=1: push NULL then attr
     mov rdi, [rbp - LA_OBJ]
-    mov rsi, [rbp - LA_OBJ_TAG]
-    DECREF_VAL rdi, rsi         ; a payload, not necessarily a pointer
-    xor eax, eax
+    DECREF_V rdi, rsi
     VPUSH_NULL              ; push NULL
     mov rax, [rbp - LA_ATTR]
-    mov rdx, [rbp - LA_ATTR_TAG]
-    VPUSH_VAL rax, rdx         ; push attr
+    VPUSH rax               ; push attr
     jmp .la_done
 
 .la_handle_staticmethod:
@@ -1178,8 +1122,7 @@ DEF_FUNC op_load_attr, LA_FRAME
 
     ; DECREF obj (not binding it as self)
     mov rdi, [rbp - LA_OBJ]
-    mov rsi, [rbp - LA_OBJ_TAG]
-    DECREF_VAL rdi, rsi         ; a payload, not necessarily a pointer
+    DECREF_V rdi, rsi
 
     cmp qword [rbp - LA_FLAG], 0
     jne .la_sm_flag1
@@ -1207,17 +1150,15 @@ DEF_FUNC op_load_attr, LA_FRAME
     cmp qword [rbp - LA_OWNMRO], 0
     je .la_property_run
     mov rdi, [rbp - LA_OBJ]
-    mov rsi, [rbp - LA_OBJ_TAG]
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rsi
     mov rax, [rbp - LA_ATTR]
-    mov edx, TAG_PTR
     cmp qword [rbp - LA_FLAG], 0
     jne .la_prop_self_flag1
-    VPUSH_VAL rax, rdx
+    VPUSH rax
     jmp .la_done
 .la_prop_self_flag1:
     VPUSH_NULL
-    VPUSH_VAL rax, rdx
+    VPUSH rax
     jmp .la_done
 
 .la_property_run:
@@ -1238,9 +1179,9 @@ DEF_FUNC op_load_attr, LA_FRAME
     ; value], and `obj.prop()` is not a shape worth a second cache layout.
     cmp qword [rbp - LA_FLAG], 0
     jne .la_prop_call
-    cmp qword [rbp - LA_OBJ_TAG], TAG_PTR
-    jne .la_prop_call
     mov rdi, [rbp - LA_OBJ]
+    V_TEST_PTR rdi, rax
+    ja .la_prop_call
     mov rax, [rdi + PyObject.ob_type]
     ; A __getattribute__ of the class's own runs instead of all of this.
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_GETATTRIBUTE_OVERRIDDEN
@@ -1313,46 +1254,41 @@ DEF_FUNC op_load_attr, LA_FRAME
 .la_prop_call:
     ; Call property_descr_get(property, obj)
     mov rdi, [rbp - LA_ATTR]   ; property descriptor
-    mov rsi, [rbp - LA_OBJ]    ; obj
-    call property_descr_get    ; err: edx = 0 is offered to __getattr__ below
+    mov rsi, [rbp - LA_OBJ]    ; obj Value
+    call property_descr_get    ; err: 0 is offered to __getattr__ below
     ; A getter that raised an AttributeError has not failed -- it has said the
     ; attribute is absent, which is what __getattr__ is the hook for.  Asked
-    ; here, before the object below is released, and before the tag says NULL.
-    test edx, edx
+    ; here, before the object below is released.
+    test rax, rax
     jnz .la_prop_got
     mov rdi, [rbp - LA_OBJ]
     mov rsi, [rbp - LA_NAME]
     extern attr_getattr_hook
-    call attr_getattr_hook     ; -> (rax, edx); edx = 0 leaves it pending
+    call attr_getattr_hook     ; -> rax = Value; 0 leaves it pending
 .la_prop_got:
-    SAVE_FAT_RESULT            ; save (rax,rdx) across DECREF calls
+    mov [rbp - LA_SAVE], rax
 
     ; DECREF property wrapper
     mov rdi, [rbp - LA_ATTR]
     call obj_decref
     ; DECREF obj
     mov rdi, [rbp - LA_OBJ]
-    mov rsi, [rbp - LA_OBJ_TAG]
-    DECREF_VAL rdi, rsi         ; a payload, not necessarily a pointer
+    DECREF_V rdi, rsi
 
-    RESTORE_FAT_RESULT
-    ; A getter that raised hands back NULL.  Pushing that and dispatching on
-    ; left a (0,0) pair on the value stack where the frame expected a value:
-    ; the exception escaped its own try block, and a getter that touched self
-    ; segfaulted.
-    test edx, edx
+    mov rax, [rbp - LA_SAVE]
+    ; A getter that raised hands back 0.
+    test rax, rax
     jz .la_propagate
     ; Push result (property_descr_get already returns owned ref)
     cmp qword [rbp - LA_FLAG], 0
     jne .la_prop_flag1
-    VPUSH_VAL rax, rdx
+    VPUSH rax
     jmp .la_done
 
 .la_prop_flag1:
     ; flag=1: push NULL + result (it's a value, not a method)
-    xor ecx, ecx
     VPUSH_NULL
-    VPUSH_VAL rax, rdx
+    VPUSH rax
     jmp .la_done
 
 .la_handle_classmethod:
@@ -1377,11 +1313,9 @@ DEF_FUNC op_load_attr, LA_FRAME
     ; and asking the narrow question bound the metaclass instead.
     ; An immediate int or float has no ob_type to read: `(5).from_bytes`
     ; reaches a classmethod through one.
-    mov rdi, [rbp - LA_OBJ]    ; obj, as a payload -- the tag is separate
-    cmp qword [rbp - LA_OBJ_TAG], TAG_PTR
-    jne .la_cm_of_type
-    test rdi, rdi
-    jz .la_cm_of_type
+    mov rdi, [rbp - LA_OBJ]    ; obj Value
+    V_TEST_PTR rdi, rax
+    ja .la_cm_of_type
     mov rax, [rdi + PyObject.ob_type]
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
     jnz .la_cm_obj_is_type
@@ -1404,8 +1338,7 @@ DEF_FUNC op_load_attr, LA_FRAME
 .la_cm_have_class:
     ; DECREF obj
     mov rdi, [rbp - LA_OBJ]
-    mov rsi, [rbp - LA_OBJ_TAG]
-    DECREF_VAL rdi, rsi         ; a payload, not necessarily a pointer
+    DECREF_V rdi, rsi
 
     cmp qword [rbp - LA_FLAG], 0
     jne .la_cm_flag1
@@ -1652,28 +1585,22 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     mov rax, [rsi + rax]          ; name string
     mov [rbp - LSA_NAME], rax
 
-    ; Pop self, class, global_super.  self stays a VALUE -- it is handed to
-    ; super_lookup and to method_new, both of which take one, and it is
-    ; released with DECREF_V; unpacking it would turn the immediate int of
-    ; `super(int, 1).bit_length` into a pointer to address 1.
+    ; Pop self, class, global_super (all Values).
     VPOP rax                       ; self
     mov [rbp - LSA_SELF], rax
-    VPOP_VAL rax, rdx              ; class
-    mov [rbp - LSA_CLASS], rax
-    mov [rbp - LSA_CLASSTAG], rdx
-    VPOP rdi              ; global_super -- DECREF and discard
-    DECREF_V rdi, rsi
+    VPOP rdi                       ; class
+    mov [rbp - LSA_CLASS], rdi
+    VPOP rax                       ; global_super -- DECREF and discard
+    DECREF_V rax, rsi
 
     ; Argument 1 has to be a type: every walk below is over its MRO, and
     ; `super(1, self)` read a tp_mro off the number.  CPython checks this one
     ; FIRST, so `super(1, 5)` complains about the 1.  Whether it is a class is
     ; the metatype flag rather than a pointer compare, because a class built
     ; by a metaclass of its own has a metatype of its own.
-    cmp qword [rbp - LSA_CLASSTAG], TAG_PTR
-    jne .lsa_bad_class
     mov rdi, [rbp - LSA_CLASS]
-    test rdi, rdi
-    jz .lsa_bad_class
+    V_TEST_PTR rdi, rax
+    ja .lsa_bad_class
     mov rax, [rdi + PyObject.ob_type]
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
     jz .lsa_bad_class
@@ -1781,15 +1708,15 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     lea r8, [rbp - LSA_BIND]        ; LSA_BIND is unused on this path
     extern super_lookup
     call super_lookup
-    SAVE_FAT_RESULT
+    mov [rbp - LSA_ATTR], rax
     mov rdi, [rbp - LSA_CLASS]
     call obj_decref
     mov rdi, [rbp - LSA_SELF]
     DECREF_V rdi, rax
-    RESTORE_FAT_RESULT
-    test edx, edx
+    mov rax, [rbp - LSA_ATTR]
+    test rax, rax
     jz .lsa_attr_failed
-    VPUSH_VAL rax, rdx
+    VPUSH rax
     jmp .lsa_done
 .lsa_attr_failed:
     cmp qword [rbp - LSA_BIND], 0
@@ -1815,10 +1742,9 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     push rax                       ; twice: rsp stays 16-byte aligned
     mov rsi, [rbp - LSA_NAME]      ; name
     call dict_get_mro
-    V_UNPACK rax, rdx           ; dict_get returns a Value
     pop rcx
     pop rcx                        ; restore current type
-    test edx, edx               ; the tag, not the payload: a hit may be int 0
+    test rax, rax
     jnz .lsa_found
 
 .lsa_next_base:
@@ -1911,22 +1837,9 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
 .lsa_bad_class:
     ; Compose the message while the operands are still held, then release them
     ; and raise: the raise abandons this frame, so nothing may be owed by then.
-    ; The type to name, from the TAG: LSA_CLASS is a payload and an int one is
-    ; the number itself, which value_type would read as a Value.
-    mov rax, [rbp - LSA_CLASSTAG]
-    cmp eax, TAG_PTR
-    jne .lsa_bad_class_imm
     mov rdi, [rbp - LSA_CLASS]
-    mov rsi, [rdi + PyObject.ob_type]
-    jmp .lsa_bad_class_name
-.lsa_bad_class_imm:
-    extern int_type
-    extern float_type
-    lea rsi, [rel int_type]
-    cmp eax, TAG_SMALLINT
-    je .lsa_bad_class_name
-    lea rsi, [rel float_type]
-.lsa_bad_class_name:
+    call value_type
+    mov rsi, rax
     lea rdi, [rel lsa_bad_class_msg]
     extern type_name_message
     call type_name_message
@@ -1934,8 +1847,7 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     mov rdi, [rbp - LSA_SELF]
     DECREF_V rdi, rsi
     mov rdi, [rbp - LSA_CLASS]
-    mov rsi, [rbp - LSA_CLASSTAG]
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rsi
     ; DISPATCH saved the stack top from before the three operands were popped.
     PUBLISH_SP
     lea rdi, [rel exc_TypeError_type]
@@ -1990,25 +1902,22 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     jmp eval_exception_unwind
 
 .lsa_found:
-    ; rax = attribute value, rdx = tag (owned from dict_get_mro)
-    mov [rbp - LSA_ATTR_TAG], rdx
-    push rax                       ; save attr
+    ; rax = attribute Value (owned from dict_get_mro)
+    mov [rbp - LSA_ATTR], rax
 
     ; DECREF class
     mov rdi, [rbp - LSA_CLASS]
     call obj_decref
 
-    pop rax                        ; restore attr
+    mov rax, [rbp - LSA_ATTR]
 
     ; A staticmethod reached through super() must be unwrapped and pushed
     ; unbound.  super().__new__(cls) supplies cls itself, so binding self here
     ; would call __new__(cls, cls, ...) — and a staticmethod wrapper has no
     ; tp_call, so it would raise "object is not callable" first.  LOAD_ATTR
     ; does the same thing at .la_handle_staticmethod.
-    ; rax is the decoded payload here, not a Value, so the tag is what says
-    ; whether it is safe to dereference.
-    cmp qword [rbp - LSA_ATTR_TAG], TAG_PTR
-    jne .lsa_check_flag
+    V_TEST_PTR rax, rcx
+    ja .lsa_check_flag
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel staticmethod_type]
     cmp rcx, rdx
@@ -2028,8 +1937,8 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     ; __get__(None, cls)), so a plain function stays unbound (e.g.
     ; IntEnum.__dict__['__new__'] accessed via super().__new__(cls, val)).
     mov [rbp - LSA_ATTR], rax
-    cmp qword [rbp - LSA_ATTR_TAG], TAG_PTR
-    jne .lsa_method_unbound
+    V_TEST_PTR rax, rcx
+    ja .lsa_method_unbound
     mov rcx, [rbp - LSA_SELF]
     cmp rcx, [rbp - LSA_ORIGIN]
     je .lsa_method_unbound
@@ -2040,9 +1949,8 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     mov rax, [rbp - LSA_ATTR]
     test ecx, ecx
     jz .lsa_method_unbound
-    mov rdx, [rbp - LSA_ATTR_TAG]
-    VPUSH_VAL rax, rdx             ; push func (deeper = callable)
-    mov rax, [rbp - LSA_SELF]     ; self (already has ref from stack)
+    VPUSH rax                      ; push func (deeper = callable)
+    mov rax, [rbp - LSA_SELF]      ; self (already has ref from stack)
     VPUSH rax                      ; push self (TOS) -- a Value
     jmp .lsa_done
 
@@ -2052,8 +1960,7 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     DECREF_V rdi, rcx              ; self is not going on the stack
     VPUSH_NULL
     mov rax, [rbp - LSA_ATTR]
-    mov rdx, [rbp - LSA_ATTR_TAG]
-    VPUSH_VAL rax, rdx
+    VPUSH rax
     jmp .lsa_done
 
 .lsa_attr_mode:
@@ -2064,8 +1971,8 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     ; never touched: a list subclass whose __init__ did super().__init__(*a)
     ; came out empty.  The non-star form works because the compiler emits
     ; method mode for it, which is why this went unnoticed.
-    cmp qword [rbp - LSA_ATTR_TAG], TAG_PTR
-    jne .lsa_attr_plain
+    V_TEST_PTR rax, rcx
+    ja .lsa_attr_plain
     ; A builtin method is equally a descriptor -- super().__init__ on a list
     ; subclass resolves to list.__init__, which is one of these -- but a
     ; module-level builtin parked in a class body is not, and super().f must
@@ -2084,12 +1991,12 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     mov rdi, rax
     mov rsi, [rbp - LSA_SELF]
     call method_new                ; INCREFs both
-    push rax                       ; the bound method, ours
+    mov [rbp - LSA_BIND], rax
     mov rdi, [rbp - LSA_ATTR]
     call obj_decref                ; release our ref on the function
     mov rdi, [rbp - LSA_SELF]
     DECREF_V rdi, rax              ; and on self
-    pop rax
+    mov rax, [rbp - LSA_BIND]
     VPUSH_PTR rax
     jmp .lsa_done
 
@@ -2097,39 +2004,38 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     ; Not a function.  A property still has to be RUN -- `super().value` is
     ; the getter's answer, not the descriptor -- and anything else is the
     ; class attribute itself.
-    cmp qword [rbp - LSA_ATTR_TAG], TAG_PTR
-    jne .lsa_attr_value
+    V_TEST_PTR rax, rcx
+    ja .lsa_attr_value
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel property_type]
     cmp rcx, rdx
     je .lsa_attr_property
 .lsa_attr_value:
-    push rax                      ; save attr
+    mov [rbp - LSA_ATTR], rax
     mov rdi, [rbp - LSA_SELF]
     DECREF_V rdi, rax
-    pop rax
-    mov rdx, [rbp - LSA_ATTR_TAG]
-    VPUSH_VAL rax, rdx             ; push attr
+    mov rax, [rbp - LSA_ATTR]
+    VPUSH rax                      ; push attr
     jmp .lsa_done
 
 .lsa_attr_property:
     mov [rbp - LSA_ATTR], rax
     mov rdi, rax
     mov rsi, [rbp - LSA_SELF]
-    call property_descr_get        ; -> (rax, rdx), owned  ; err: edx = 0 goes to .lsa_propagate
-    SAVE_FAT_RESULT
+    call property_descr_get        ; -> rax = Value, owned  ; err: 0 goes to .lsa_propagate
+    mov [rbp - LSA_BIND], rax
     mov rdi, [rbp - LSA_ATTR]
     call obj_decref
     mov rdi, [rbp - LSA_SELF]
     DECREF_V rdi, rax
-    RESTORE_FAT_RESULT
-    test edx, edx
+    mov rax, [rbp - LSA_BIND]
+    test rax, rax
     jz .lsa_propagate              ; the getter raised
     cmp qword [rbp - LSA_FLAG], 0
     je .lsa_prop_one
     VPUSH_NULL                     ; a value, not a method: NULL beneath it
 .lsa_prop_one:
-    VPUSH_VAL rax, rdx
+    VPUSH rax
     jmp .lsa_done
 
 .lsa_propagate:
@@ -2297,17 +2203,15 @@ END_FUNC raise_name_not_defined
 GA_OBJ      equ 8
 GA_NAME     equ 16
 GA_ATTR     equ 24
-GA_ATTRTAG  equ 32
-GA_FROMTYPE equ 40
-GA_CLASS    equ 48
-GA_TYPE     equ 56
-GA_SAVE     equ 64
-GA_SAVETAG  equ 72
-GA_WALK     equ 80          ; the MRO cursor
-GA_OWNMRO   equ 88          ; the attribute came from the CLASS's own MRO
-GA_FROMMETA equ 96          ; type_getattr_meta's out-parameter
-GA_FROMINST equ 104         ; instance_getattr_where's: instance storage
-GA_FRAME    equ 120         ; + 1 push = 128
+GA_FROMTYPE equ 32
+GA_CLASS    equ 40
+GA_TYPE     equ 48
+GA_SAVE     equ 56
+GA_WALK     equ 64          ; the MRO cursor
+GA_OWNMRO   equ 72          ; the attribute came from the CLASS's own MRO
+GA_FROMMETA equ 80          ; type_getattr_meta's out-parameter
+GA_FROMINST equ 88          ; instance_getattr_where's: instance storage
+GA_FRAME    equ 104         ; + 1 push = 112 (16-aligned)
 DEF_FUNC obj_getattr_raw, GA_FRAME
     push rbx
     mov [rbp - GA_OBJ], rdi
@@ -2389,14 +2293,12 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     leave
     ret
 .ga_where_found:
-    V_UNPACK rax, rdx
     jmp .ga_getattr_done
 .ga_call_type_getattr:
     mov qword [rbp - GA_FROMMETA], 0
     lea rdx, [rbp - GA_FROMMETA]
     call type_getattr_meta
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .ga_type_dict
     cmp qword [rbp - GA_FROMMETA], 0
     jne .ga_getattr_done
@@ -2433,12 +2335,10 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     GETATTR_HOOK_SKIP .ga_ga_ok
     ERR_PENDING_JUMP
 .ga_ga_ok:
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .ga_type_dict
 .ga_getattr_done:
     mov [rbp - GA_ATTR], rax
-    mov [rbp - GA_ATTRTAG], rdx
     jmp .ga_have_attr
 
 .ga_none:
@@ -2467,8 +2367,7 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     mov rdi, rax
     mov rsi, [rbp - GA_NAME]
     call dict_get_mro
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jnz .ga_from_type
 .ga_mro_next:
     mov rax, [rbp - GA_WALK]
@@ -2477,7 +2376,6 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     jmp .ga_mro_loop
 .ga_from_type:
     mov [rbp - GA_ATTR], rax
-    mov [rbp - GA_ATTRTAG], rdx
     mov qword [rbp - GA_FROMTYPE], 1
     jmp .ga_have_attr
 
@@ -2490,7 +2388,6 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     test rax, rax
     jz .ga_missing
     mov [rbp - GA_ATTR], rax
-    mov qword [rbp - GA_ATTRTAG], TAG_PTR
 
 .ga_have_attr:
     ; --- the descriptor protocol, over whatever the lookup produced ---
@@ -2498,9 +2395,9 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     ; __slots__ slot is a property object, not a call to its getter.
     cmp qword [rbp - GA_FROMINST], 0
     jne .ga_plain
-    cmp qword [rbp - GA_ATTRTAG], TAG_PTR
-    jne .ga_plain
     mov rax, [rbp - GA_ATTR]
+    V_TEST_PTR rax, rcx
+    ja .ga_plain
     mov rcx, [rax + PyObject.ob_type]
 
     lea rdx, [rel staticmethod_type]
@@ -2625,26 +2522,20 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
 .ga_property_run:
     mov rdi, [rbp - GA_ATTR]
     mov rsi, [rbp - GA_OBJ]
-    call property_descr_get     ; err: edx = 0 is offered to __getattr__ below
+    call property_descr_get     ; err: 0 is offered to __getattr__ below
     ; As in op_load_attr: an AttributeError out of the getter is the attribute
     ; saying it is absent, and a class with __getattr__ gets its chance at the
     ; name.  getattr(o, n, default) reaches the property through here.
-    test edx, edx
+    test rax, rax
     jnz .ga_prop_got
     mov rdi, [rbp - GA_OBJ]
     mov rsi, [rbp - GA_NAME]
     call attr_getattr_hook
 .ga_prop_got:
-    ; property_descr_get hands back the (payload, tag) pair, already unpacked.
-    ; Unpacking it again read the payload as a Value: a small int came back as
-    ; a pointer to its own numeric value, and the first thing to touch it died.
     mov [rbp - GA_SAVE], rax
-    mov [rbp - GA_SAVETAG], rdx
     mov rdi, [rbp - GA_ATTR]
     call obj_decref
     mov rax, [rbp - GA_SAVE]
-    mov rdx, [rbp - GA_SAVETAG]
-    V_PACK rax, rdx
     pop rbx
     leave
     ret
@@ -2654,9 +2545,9 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     ; instance does not.
     cmp qword [rbp - GA_FROMTYPE], 0
     je .ga_done
-    cmp qword [rbp - GA_ATTRTAG], TAG_PTR
-    jne .ga_done
     mov rax, [rbp - GA_ATTR]
+    V_TEST_PTR rax, rcx
+    ja .ga_done
     mov rcx, [rax + PyObject.ob_type]
     cmp qword [rcx + PyTypeObject.tp_call], 0
     je .ga_done
@@ -2676,8 +2567,6 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
 
 .ga_done:
     mov rax, [rbp - GA_ATTR]
-    mov rdx, [rbp - GA_ATTRTAG]
-    V_PACK rax, rdx
     pop rbx
     leave
     ret

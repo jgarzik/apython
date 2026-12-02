@@ -953,15 +953,12 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     extern getset_descr_get
     call getset_descr_get       ; err: its 0, exception pending, is ours
     test rax, rax
-    jnz .getset_value
+    jnz .getset_result
     cmp qword [gs:ThreadState.attr_error_pending], 0
-    je .getset_value
+    je .getset_result
     mov rdi, rbx
     mov rsi, [rbp - IG_NAME]
     call attr_getattr_hook
-    jmp .getset_result
-.getset_value:
-    V_UNPACK rax, rdx
 .getset_result:
     mov rcx, [rbp - IG_WHERE]
     test rcx, rcx
@@ -973,7 +970,6 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .found_type_raw:
@@ -1185,7 +1181,7 @@ END_FUNC instance_getattr_default
 
 ;; ============================================================================
 ;; attr_getattr_hook(rdi = the object, rsi = the name str)
-;;   -> rax = payload, edx = tag; edx == 0 means the exception is still pending
+;;   -> rax = Value; 0 means the exception is still pending
 ;;
 ;; Offer a FAILED lookup to __getattr__.  instance_getattr asks the hook at
 ;; .ig_ask_getattr when the search found nothing, but a search that found the
@@ -1254,8 +1250,7 @@ DEF_FUNC attr_getattr_hook, AGH_FRAME
     mov rsi, [rbp - AGH_NAME]
     lea rdx, [rel ig_getattr_name]
     call dunder_call_2          ; err: 0, absent or raised, falls through `jnz .agh_out`
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jnz .agh_out
 
     ; The hook raised in its turn.  An AttributeError from it is still the
@@ -1272,7 +1267,6 @@ DEF_FUNC attr_getattr_hook, AGH_FRAME
     mov qword [gs:ThreadState.attr_error_pending], 1
 .agh_zero:
     xor eax, eax
-    xor edx, edx
 .agh_out:
     pop rbx
     leave
@@ -1280,7 +1274,6 @@ DEF_FUNC attr_getattr_hook, AGH_FRAME
 
 .agh_no:
     xor eax, eax
-    xor edx, edx
     pop rbx
     leave
     ret
