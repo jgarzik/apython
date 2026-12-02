@@ -1110,7 +1110,7 @@ MPR_SUF   equ 32
 MPR_FRAME equ 48                ; + 0 pushes = 48, 16-aligned
 DEF_FUNC mappingproxy_repr, MPR_FRAME
     mov rdi, [rdi + PyMappingProxyObject.mp_mapping]
-    call obj_repr
+    call obj_repr               ; err: 0 checked below
     test rax, rax
     jz .mpr_fail
     mov [rbp - MPR_INNER], rax

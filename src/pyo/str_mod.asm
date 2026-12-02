@@ -561,7 +561,7 @@ DEF_FUNC str_mod_impl, SM_FRAME
     inc rcx                     ; past the conversion character
     push rcx                    ; .sm_copy_str pops the input position
     mov rdi, rax
-    call obj_str                ; int.__str__ = int_repr
+    call obj_str                ; err: 0 checked at shared join label (int.__str__ = int_repr)
     jmp .sm_copy_str
 .sm_bare_d_decline:
     dec r15                     ; put the argument back
@@ -598,7 +598,7 @@ DEF_FUNC str_mod_impl, SM_FRAME
     push rcx
     call .sm_get_arg
     mov rdi, rax
-    call obj_str
+    call obj_str                ; err: 0 checked below
     ; rax = str result
     jmp .sm_copy_str
 
@@ -623,14 +623,14 @@ DEF_FUNC str_mod_impl, SM_FRAME
     V_PACK_I64 rax, rdx
 .sm_int_go:
     mov rdi, rax
-    call obj_str               ; int.__str__ = int_repr
+    call obj_str               ; err: 0 checked at shared join label (int.__str__ = int_repr)
     jmp .sm_copy_str
 
 .sm_repr:
     push rcx
     call .sm_get_arg
     mov rdi, rax
-    call obj_repr
+    call obj_repr               ; err: 0 checked below
     jmp .sm_copy_str
 
 .sm_hex:
@@ -1296,7 +1296,7 @@ DEF_FUNC str_mod_impl, SM_FRAME
 
 .sm_sc_repr:
     mov rdi, [rbp-SM_VALUE]
-    call obj_repr
+    call obj_repr               ; err: 0 checked below
     test rax, rax
     jz .sm_conv_failed
     mov [rbp-SM_VALUE], rax

@@ -68,6 +68,7 @@ itertools_iter_self:
 ;; Tries tp_iternext first, falls back to __next__ for heaptypes.
 ;; Clears StopIteration from current_exception (normal exhaustion).
 ;; Leaves other exceptions (ZeroDivisionError etc.) for callers to propagate.
+;; Fails: 0?
 ;; ============================================================================
 extern dunder_next
 DEF_FUNC call_iternext, 8            ; 1 pushes, so rsp is 16-aligned
@@ -598,7 +599,7 @@ DEF_FUNC_LOCAL enumerate_iternext, 8            ; 3 pushes, so rsp is 16-aligned
 
     ; Call underlying iterator's iternext
     mov rdi, [rbx + IT_FIELD1]       ; it_iter
-    call call_iternext
+    call call_iternext          ; err: 0 propagates both exhaustion and exception
     test rax, rax
     jz .enum_exhausted
     mov r12, rax             ; r12 = value Value from iternext
@@ -2345,7 +2346,7 @@ DEF_FUNC_LOCAL callable_iter_iternext, CIN_FRAME
     mov rax, [rbp - CIN_SELF]
     mov rsi, [rax + CI_SENT]
     mov edx, PY_EQ
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 checked below
     cmp eax, -1
     je .cin_cmp_failed
     test eax, eax

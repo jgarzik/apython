@@ -332,7 +332,7 @@ DEF_FUNC_LOCAL abc_getattr
     test rdi, rdi
     jz .aga_none
     extern obj_getattr_opt
-    call obj_getattr_opt        ; a new reference, or 0 with no exception set
+    call obj_getattr_opt        ; err: 0 returned directly to caller (a new reference, or 0 with no exception set)
     leave
     ret
 .aga_none:
@@ -1280,6 +1280,7 @@ DEF_FUNC abc_instancecheck_func, IC_FRAME
     mov rdi, [rbp - IC_INST]
     extern obj_getattr_opt
     call obj_getattr_opt
+    ERR_PENDING .propagate
     test rax, rax
     jz .ic_no_declared
     push rax

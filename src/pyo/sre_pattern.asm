@@ -2910,7 +2910,7 @@ DEF_FUNC sre_pattern_richcompare, 8 ; + 3 pushes = 32, 16-aligned
     mov rsi, [r12 + SRE_PatternObject.pattern]
     mov edx, PY_EQ
     extern obj_richcompare_bool
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 handled by caller
     cmp eax, 1
     jne .prc_ne_result
 

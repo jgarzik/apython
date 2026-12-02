@@ -525,7 +525,7 @@ DEF_FUNC_LOCAL et_m_insert, EINS_FRAME
     mov [rbp - EINS_SELF], rax          ; temp name str
     mov rdi, [rbp - EINS_A0]
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     push rax
     sub rsp, 8
     mov rdi, [rbp - EINS_SELF]
@@ -586,7 +586,7 @@ DEF_FUNC_LOCAL et_m_remove, ERM_FRAME
     mov [rbp - ERM_STR], rax
     mov rdi, [rbp - ERM_SELF]
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     push rax
     sub rsp, 8
     mov rdi, [rbp - ERM_STR]
@@ -789,7 +789,7 @@ DEF_FUNC_LOCAL et_call_elementpath, ECP_FRAME
     mov [rbp - ECP_STR], rax
     mov rdi, [rbp - ECP_MOD]
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     push rax
     sub rsp, 8
     mov rdi, [rbp - ECP_STR]
@@ -1029,7 +1029,7 @@ DEF_FUNC_LOCAL et_m_deepcopy, EDC_FRAME
     mov [rbp - EDC_STR], rax
     mov rdi, [rbp - EDC_NEW]
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     push rax
     sub rsp, 8
     mov rdi, [rbp - EDC_STR]

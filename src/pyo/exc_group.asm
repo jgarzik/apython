@@ -589,7 +589,7 @@ DEF_FUNC eg_str, EST_FRAME
     ; it costs nothing and is what CPython's %S does.
     mov rdi, [rbx + PyExceptionGroupObject.exc_value]
     extern obj_str
-    call obj_str
+    call obj_str                ; err: 0 checked below
     test rax, rax
     jz .est_failed
     mov [rbp - EST_MSG], rax
@@ -1112,7 +1112,7 @@ DEF_FUNC_LOCAL eg_derive, EGDV_FRAME
     mov rbx, rax
     mov rdi, [rbp - EGDV_EG]
     mov rsi, rbx
-    call obj_getattr_opt            ; bound, through the MRO
+    call obj_getattr_opt            ; err: 0 checked below (absent or pending error) (bound, through the MRO)
     push rax
     push rax
     mov rdi, rbx
@@ -1220,7 +1220,7 @@ DEF_FUNC_LOCAL eg_derive, EGDV_FRAME
     mov rbx, rax                    ; rbx = the name, for the rest of the block
     mov rdi, [rbp - EGDV_EG]
     mov rsi, rbx
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov [rbp - EGDV_NOTES], rax
     test rax, rax
     jz .egd_notes_absent

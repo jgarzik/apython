@@ -663,7 +663,7 @@ DEF_FUNC tuple_contains, TCN_FRAME
     ; Comparing the two Value words only ever found an identical object.
     mov rsi, r12
     mov edx, PY_EQ
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 checked below
     cmp eax, -1
     je .tc_error
     test eax, eax
@@ -971,7 +971,7 @@ DEF_FUNC_LOCAL tuple_richcompare_inner, TRC_FRAME
     ; buys it.
     VALUE_EQ_FAST rdi, rsi, rdx, .trc_elem_next, .trc_elem_differ
     mov edx, PY_EQ
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 checked below
     cmp eax, -1
     je .trc_error
     test eax, eax
@@ -999,7 +999,7 @@ DEF_FUNC_LOCAL tuple_richcompare_inner, TRC_FRAME
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov rsi, [rcx + rax * 8]
     mov edx, [rbp - TRC_OP]
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 checked below
     cmp eax, -1
     je .trc_error
     RET_BOOL_RAX
@@ -1150,7 +1150,7 @@ DEF_FUNC tuple_type_call, TTC_FRAME
 .ttc_loop:
     mov rdi, [rbp - TTC_ITER]
     extern call_iternext
-    call call_iternext
+    call call_iternext          ; err: .ttc_done checks EXC_RAISED_SINCE
     test rax, rax
     jz .ttc_done
 

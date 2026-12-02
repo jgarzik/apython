@@ -1871,7 +1871,7 @@ DEF_FUNC traceback_unraisable_default_msg, TPU_FRAME
     mov rdi, [rel sys_module_obj]
     mov rsi, rax
     extern obj_getattr_opt
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov [rbp - TPU_SINK], rax
     mov [gs:ThreadState.tb_output_sink], rax
     mov rdi, [rbp - TPU_NAME]
@@ -1924,7 +1924,7 @@ DEF_FUNC_LOCAL tb_unraisable_name, TUN_FRAME
     test rdi, rdi
     jz .tpu_unknown
     extern obj_repr
-    call obj_repr
+    call obj_repr               ; err: 0 checked below
     V_TEST_PTR rax, rdx
     ja .tpu_failed
     mov rcx, [rax + PyObject.ob_type]
@@ -2016,7 +2016,7 @@ DEF_FUNC traceback_print_unraisable_msg, TPH_FRAME
     mov rdi, rbx
     mov rsi, rax
     extern obj_getattr_opt
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov rbx, rax
     pop rdi
     call obj_decref
@@ -2245,7 +2245,7 @@ DEF_FUNC_LOCAL tb_print_notes, TPN_FRAME
     mov rax, [rbp - TPN_NOTES]
     mov rax, [rax + PyListObject.ob_item]
     mov rdi, [rax + rcx*8]
-    call obj_str
+    call obj_str                ; err: 0 checked below
     test rax, rax
     jz .tpn_next                            ; str() raised; skip this note
     mov [rbp - TPN_TMP], rax
@@ -2261,7 +2261,7 @@ DEF_FUNC_LOCAL tb_print_notes, TPN_FRAME
 
 .tpn_repr:
     mov rdi, [rbp - TPN_NOTES]
-    call obj_repr
+    call obj_repr               ; err: 0 checked below
     test rax, rax
     jz .tpn_out
     mov [rbp - TPN_TMP], rax
@@ -2498,7 +2498,7 @@ DEF_FUNC tb_print_one, TP_FRAME
     call tb_write_exc_typename
 
     mov rdi, [rbp - TP_EXC]
-    call obj_str
+    call obj_str                ; err: 0 checked below
     test rax, rax
     jz .tp_newline
     mov [rbp - TP_TMP], rax
@@ -2608,7 +2608,7 @@ twn_get_str:
     mov rdi, [rbp - TWN_TYPE]
     mov rsi, rax
     extern obj_getattr_opt
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     push rax
     sub rsp, 8
     mov rdi, [rbp - TWN_KEY]

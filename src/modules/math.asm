@@ -1667,14 +1667,14 @@ DEF_FUNC math_prod, MPR_FRAME
 
 .mpr_loop:
     mov rdi, rbx
-    call call_iternext
+    call call_iternext          ; err: .mpr_stop checks EXC_RAISED_SINCE
     test rax, rax
     jz .mpr_stop
     mov [rbp - MPR_ITEM], rax
     mov rdi, [rbp - MPR_ACC]
     mov rsi, rax
     mov edx, NB_MULTIPLY
-    call obj_binary_op
+    call obj_binary_op          ; err: 0 checked below after releasing item and acc
     mov [rbp - MPR_NEW], rax
     mov rdi, [rbp - MPR_ITEM]
     DECREF_V rdi, rdx
@@ -2490,7 +2490,7 @@ DEF_FUNC math_fsum, FSM_FRAME
 
 .fsm_next:
     mov rdi, [rbp - FSM_ITER]
-    call call_iternext
+    call call_iternext          ; err: .fsm_end checks current_exception
     test rax, rax
     jz .fsm_end
     push rax
@@ -2953,7 +2953,7 @@ DEF_FUNC_LOCAL msp_add_into, MAI_FRAME
     mov [rbp - MAI_TERM], rsi
     mov rdi, [rdi]
     mov edx, NB_ADD
-    call obj_binary_op
+    call obj_binary_op          ; err: 0 checked below after releasing term
     mov [rbp - MAI_NEW], rax
     mov rdi, [rbp - MAI_TERM]
     DECREF_V rdi, rcx
@@ -3031,7 +3031,7 @@ DEF_FUNC math_sumprod, MSP_FRAME
 .msp_loop:
     mov qword [rbp - MSP_STOP], 0
     mov rdi, [rbp - MSP_IP]
-    call call_iternext
+    call call_iternext          ; err: EXC_RAISED_SINCE checked below on 0
     mov [rbp - MSP_A], rax
     test rax, rax
     jnz .msp_next_q
@@ -3039,7 +3039,7 @@ DEF_FUNC math_sumprod, MSP_FRAME
     or qword [rbp - MSP_STOP], 1
 .msp_next_q:
     mov rdi, [rbp - MSP_IQ]
-    call call_iternext
+    call call_iternext          ; err: EXC_RAISED_SINCE checked below on 0
     mov [rbp - MSP_B], rax
     test rax, rax
     jnz .msp_have_pair
@@ -3168,8 +3168,7 @@ DEF_FUNC math_sumprod, MSP_FRAME
     mov rsi, [rbp - MSP_B]
     mov edx, NB_MULTIPLY
     call obj_binary_op
-    test rax, rax
-    jz .msp_fail
+    ERR_NULL .msp_fail
     mov rsi, rax
     lea rdi, [rbp - MSP_TOTAL]
     call msp_add_into

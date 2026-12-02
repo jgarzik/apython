@@ -242,7 +242,7 @@ DEF_FUNC sort_cmp_tuple, STU_FRAME
     mov rsi, [rsi + r12*8]
     VALUE_EQ_FAST rdi, rsi, rdx, .sct_equal, .sct_differ_here
     mov edx, PY_EQ
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 checked below
     cmp eax, -1
     je .sct_error
     test eax, eax
@@ -277,7 +277,7 @@ DEF_FUNC sort_cmp_tuple, STU_FRAME
     jz .sct_elem
 .sct_general:
     mov edx, PY_LT
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 handled by caller
     jmp .sct_out
 .sct_elem:
     call [rbx + MS_ELEMCMP]

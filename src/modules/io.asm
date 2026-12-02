@@ -2331,7 +2331,7 @@ DEF_FUNC fileio_repr_fn, FRP_FRAME
 
     mov rdi, [rbp - FRP_SELF]
     mov rdi, [rdi + PyFileIOObject.fio_name]
-    call obj_repr
+    call obj_repr               ; err: 0 checked below
     mov rsi, rax
     lea rdi, [rbp - FRP_PARTS]
     call fileio_str_append
@@ -2723,6 +2723,7 @@ DEF_FUNC iobase_enter_fn, IBE_FRAME
     mov rsi, rax
     mov rdi, [rbp - IBE_SELF]
     call obj_getattr_opt
+    ERR_PENDING .fail
     test rax, rax
     jz .ibe_ok                  ; no `closed` attribute at all
     mov rdi, rax

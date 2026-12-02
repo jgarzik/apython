@@ -212,7 +212,7 @@ DEF_FUNC repr_held, 8               ; + 1 push = 16, 16-aligned
     mov rbx, rdi
     INCREF_V rbx, rax
     mov rdi, rbx
-    call obj_repr
+    call obj_repr               ; err: 0 returned after cleanup
     mov [rbp - RH_RESULT], rax
     DECREF_V rbx, rax
     mov rax, [rbp - RH_RESULT]
@@ -278,7 +278,7 @@ DEF_FUNC list_repr, RB_FRAME3               ; buf ptr, used, capacity
 
     ; Call obj_repr on pinned item, then release pin
     mov rdi, r13
-    call obj_repr
+    call obj_repr               ; err: 0 checked below
     push rax
     push rax
     DECREF_V r13, rcx
@@ -414,7 +414,7 @@ DEF_FUNC tuple_repr, RB_FRAME3
     ; Get element at index r12
     mov rax, [rbx + PyTupleObject.ob_item]
     mov rdi, [rax + r12 * 8]       ; the element Value
-    call obj_repr                  ; obj_repr decodes it itself
+    call obj_repr                  ; err: 0 checked below (obj_repr decodes it itself)
     test rax, rax
     jz .tr_elem_failed
 
@@ -553,7 +553,7 @@ DEF_FUNC dict_repr, RB_FRAME
 
     push r12                   ; save entry index across calls
     mov rdi, r13
-    call obj_repr
+    call obj_repr               ; err: 0 checked below
     push rax
     push rax                   ; keep rsp 16-aligned across DECREF_V
     DECREF_V r13, rcx
@@ -584,7 +584,7 @@ DEF_FUNC dict_repr, RB_FRAME
 
     ; repr(value)
     mov rdi, [rbp - RB_HELD]
-    call obj_repr              ; held since before the key's repr
+    call obj_repr              ; err: 0 checked below (held since before the key's repr)
     push rax
     push rax                   ; twice: rsp keeps its alignment
     mov rdi, [rbp - RB_HELD]
@@ -802,7 +802,7 @@ DEF_FUNC set_repr, RB_FRAME
 
     push r12
     mov rdi, r13
-    call obj_repr
+    call obj_repr               ; err: 0 checked below
     push rax
     push rax
     DECREF_V r13, rcx

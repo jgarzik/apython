@@ -2589,7 +2589,7 @@ DEF_FUNC list_type_call, LTC_FRAME
 .ltc_loop:
     mov rdi, [rbp - LTC_ITER]
     extern call_iternext
-    call call_iternext
+    call call_iternext          ; err: .ltc_done checks EXC_RAISED_SINCE
     test rax, rax
     jz .ltc_done            ; StopIteration
 

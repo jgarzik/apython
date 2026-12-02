@@ -1434,7 +1434,7 @@ DEF_FUNC_BARE op_contains_op
     mov rdi, rax
     mov rsi, [rsp + 32 + CN_LEFT]
     mov edx, 2                   ; PY_EQ
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 handled by caller
     add rsp, 8
     pop rdi                      ; elem Value
     test eax, eax
@@ -1546,7 +1546,7 @@ DEF_FUNC_BARE op_contains_op
     mov rdi, rax
     mov rsi, [rsp + 32 + CN_LEFT]
     mov edx, 2                   ; PY_EQ
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 handled by caller
     add rsp, 8
     pop rdi                      ; elem Value
     test eax, eax
@@ -2096,7 +2096,7 @@ DEF_FUNC op_dict_update
     mov rdi, [rbp - DU_SOURCE]
     mov rsi, rbx
     extern obj_getattr_opt
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov r14, rax
     mov rdi, rbx
     extern obj_decref
@@ -2333,13 +2333,17 @@ DEF_FUNC op_dict_merge
     mov rdi, [rbp - DM_SOURCE]
     mov rsi, rax
     extern obj_getattr_opt
-    call obj_getattr_opt
+    call obj_getattr_opt                ; err: checked below after releasing name
     mov rbx, rax
     pop rdi
     pop rdi
     call obj_decref                     ; the name
     test rbx, rbx
-    jz .dm_type_error
+    jnz .dm_have_keys
+    cmp qword [r15 + ThreadState.current_exception], 0
+    jne .dm_propagate
+    jmp .dm_type_error
+.dm_have_keys:
     mov rdi, rbx
     DECREF_V_VM rdi, rcx                   ; the bound method; dict() calls it again
 
@@ -2387,7 +2391,7 @@ DEF_FUNC op_dict_merge
     mov rdi, [rbp - DM_KEYV]            ; still held; the table may be gone
     sub rsp, 8                  ; this handler carves an odd frame
     extern obj_str
-    call obj_str
+    call obj_str                ; err: 0 checked below
     add rsp, 8
     push rax
     push rax                            ; pad

@@ -1058,7 +1058,7 @@ DEF_FUNC main, 8
     sub rsp, 8
     mov qword [gs:ThreadState.current_exception], 0
     extern obj_str
-    call obj_str
+    call obj_str                ; err: 0 checked below
     test rax, rax
     jz .se_print_err_clear
     push rax                        ; save str obj (rsp aligned: 3 pushes? wait: +16 above = aligned)
@@ -2416,7 +2416,7 @@ DEF_FUNC_LOCAL main_write_stderr_line, MWSL_FRAME
     mov rdi, [rbp - MWSL_ERR]
     mov rsi, rax
     extern obj_getattr_opt
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov [rbp - MWSL_METH], rax
     mov rdi, [rbp - MWSL_KEY]
     call obj_decref

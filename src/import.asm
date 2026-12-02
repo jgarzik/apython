@@ -989,7 +989,7 @@ DEF_FUNC import_module_level, IML_FRAME
     mov rbx, rax
     mov rdi, [rbp - IML_MOD]
     mov rsi, rbx
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov r12, rax
     mov rdi, rbx
     call obj_decref

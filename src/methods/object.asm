@@ -244,7 +244,7 @@ DEF_FUNC object_method_format
     cmp qword [rax + PyStrObject.ob_size], 0
     jne .omf_unsupported
     mov rdi, [rdi]
-    call obj_str
+    call obj_str                ; err: 0 returned directly to caller
     leave
     ret
 .omf_bad:
@@ -549,7 +549,7 @@ DEF_FUNC object_method_str
     jz .oms_bad
     mov rdi, [rdi]
     extern obj_repr
-    call obj_repr
+    call obj_repr               ; err: 0 returned directly to caller
     leave
     ret
 .oms_bad:

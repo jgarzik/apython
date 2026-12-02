@@ -2211,6 +2211,7 @@ END_FUNC raise_name_not_defined
 ;; from-type flag to decide the two-slot push its method form uses, which a
 ;; function returning one value cannot give it.  tests/test_getattr_descriptors.py
 ;; pins the two to agree.
+;; Fails: 0?
 ;; ============================================================================
 GA_OBJ      equ 8
 GA_NAME     equ 16
@@ -2611,11 +2612,12 @@ END_FUNC obj_getattr_raw
 ;; in the global -- which is what isinstance() asks of every object it is
 ;; handed.  So it is swallowed on both answers; rax is carried across in the
 ;; frame.
+;; Fails: 0?
 ;; ============================================================================
 GAO_VAL   equ 8
 GAO_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 DEF_FUNC obj_getattr_opt, GAO_FRAME
-    call obj_getattr_raw
+    call obj_getattr_raw        ; err: swallows attr_error_pending and forwards non-attr errors
     cmp qword [gs:ThreadState.attr_error_pending], 0
     je .gao_out
     mov [rbp - GAO_VAL], rax

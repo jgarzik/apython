@@ -261,6 +261,7 @@ END_FUNC obj_dealloc
 
 ;; ============================================================================
 ;; obj_repr(rdi=Value) -> rax = PyStrObject* (or 0 on error)
+;; Fails: 0
 ;; Dispatches: int immediate -> int_repr, float -> float_repr, pointer -> tp_repr.
 ;; ============================================================================
 DEF_FUNC obj_repr
@@ -512,6 +513,7 @@ END_FUNC obj_repr_address
 
 ;; ============================================================================
 ;; obj_str(rdi=Value) -> rax = PyStrObject* (or 0 on error)
+;; Fails: 0
 ;; Dispatches: int immediate -> int_repr, float -> float_repr, pointer -> tp_str
 ;; falling back to obj_repr.
 ;; ============================================================================
@@ -1514,7 +1516,7 @@ rvr_body:
     mov [rbp - RVR_PREFIX], rax
 
     mov rdi, [rbp - RVR_OBJ]
-    call obj_repr
+    call obj_repr               ; err: 0 checked below
     test rax, rax
     jnz .rvr_have_repr
     ; repr itself raised.  Let that exception stand rather than replacing it
@@ -1999,6 +2001,7 @@ DEF_FUNC obj_richcompare, ORC_FRAME
 END_FUNC obj_richcompare
 
 ;; obj_richcompare_bool(rdi = left Value, rsi = right Value, edx = op) -> rax = 0, 1, or -1
+;; Fails: -1
 ORB_LEFT  equ 8
 ORB_RIGHT equ 16
 ORB_OP    equ 24
@@ -2117,6 +2120,7 @@ extern dunder_call_2
 %endmacro
 
 ;; obj_binary_op(rdi=left, rsi=right, edx=op 0..12) -> rax=Value (0 on error)
+;; Fails: 0
 DEF_FUNC obj_binary_op, OBO_FRAME
     mov [rbp - OBO_LEFT], rdi
     mov [rbp - OBO_RIGHT], rsi

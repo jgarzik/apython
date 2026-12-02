@@ -144,7 +144,7 @@ DEF_FUNC builtin_func_getattr, 216      ; + 1 push = 224, 16-aligned
     mov rdi, [rbx + PyBuiltinObject.func_self]
     mov rsi, [rbp - BFG_NAME]
     extern obj_getattr_opt
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     test rax, rax
     jz .bfg_doc_table
     lea rcx, [rel none_singleton]
@@ -172,7 +172,7 @@ DEF_FUNC builtin_func_getattr, 216      ; + 1 push = 224, 16-aligned
     jne .bfg_sig_table
     mov rdi, [rbx + PyBuiltinObject.func_self]
     mov rsi, [rbp - BFG_NAME]
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     test rax, rax
     jz .bfg_sig_table
     lea rcx, [rel none_singleton]
@@ -596,7 +596,7 @@ DEF_FUNC builtin_pywrap_new, 8         ; + 3 pushes = 32, 16-aligned
     mov rdi, rbx
     mov rsi, rax
     extern obj_getattr_opt
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov [r13 + PyBuiltinObject.func_name], rax
     add rsp, 8
     pop rdi
@@ -615,7 +615,7 @@ DEF_FUNC builtin_pywrap_new, 8         ; + 3 pushes = 32, 16-aligned
     sub rsp, 8
     mov rdi, rbx
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov [r13 + PyBuiltinObject.func_module], rax
     add rsp, 8
     pop rdi

@@ -214,7 +214,7 @@ DEF_FUNC tuple_method_index, 16
     ; "no match".
     mov rsi, r12
     mov edx, PY_EQ
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 checked below
     cmp eax, -1
     je .tindex_error
     test eax, eax
@@ -279,7 +279,7 @@ DEF_FUNC tuple_method_count, TCT_FRAME
     ; with its own __eq__ was never counted.
     mov rsi, r12
     mov edx, PY_EQ
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 checked below
     cmp eax, -1
     je .tcount_error
     test eax, eax

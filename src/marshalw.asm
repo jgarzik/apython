@@ -1098,7 +1098,7 @@ DEF_FUNC marshal_dump_fn, MDP_FRAME
     mov [rbp - MDP_NAME], rax
     mov rdi, [rbp - MDP_FILE]
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     push rax
     push rax
     mov rdi, [rbp - MDP_NAME]
@@ -1196,7 +1196,7 @@ DEF_FUNC marshal_load_fn, MDL_FRAME
     mov [rbp - MDL_NAME], rax
     mov rdi, [rbp - MDL_FILE]
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     push rax
     push rax
     mov rdi, [rbp - MDL_NAME]

@@ -583,8 +583,7 @@ DEF_FUNC method_repr, MR_FRAME
     mov [rbp - MR_LEN], r12
     extern obj_repr
     call obj_repr
-    test rax, rax
-    jz .mr_close
+    ERR_NULL .mr_fail
     mov r12, [rbp - MR_LEN]
     mov rcx, [rax + PyStrObject.ob_size]
     lea rsi, [rax + PyStrObject.data]
@@ -612,6 +611,12 @@ DEF_FUNC method_repr, MR_FRAME
     mov rsi, r12
     extern str_new_heap
     call str_new_heap
+    pop r12
+    pop rbx
+    leave
+    ret
+.mr_fail:
+    xor eax, eax
     pop r12
     pop rbx
     leave
@@ -732,7 +737,7 @@ DEF_FUNC_LOCAL mr_func_name, MFN_FRAME
     mov [rbp - MFN_NAME], rax
     mov rdi, [rbp - MFN_FUNC]
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     push rax
     sub rsp, 8
     mov rdi, [rbp - MFN_NAME]
@@ -747,7 +752,7 @@ DEF_FUNC_LOCAL mr_func_name, MFN_FRAME
     mov [rbp - MFN_NAME], rax
     mov rdi, [rbp - MFN_FUNC]
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     push rax
     sub rsp, 8
     mov rdi, [rbp - MFN_NAME]
@@ -827,7 +832,7 @@ DEF_FUNC method_richcompare, MRC_FRAME
     je .mrc_true                ; the common case, and it cannot raise
     extern obj_richcompare_bool
     mov edx, PY_EQ
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 checked below
     test eax, eax
     js .mrc_error               ; the comparison raised
     jz .mrc_false

@@ -251,7 +251,7 @@ DEF_FUNC dict_view_repr, DVR_FRAME
     call obj_decref
 
     mov rdi, rbx
-    call obj_repr
+    call obj_repr               ; err: 0 returned after cleanup
     mov [rbp - DVR_TEXT], rax
     mov rdi, rbx
     call obj_decref
@@ -398,7 +398,7 @@ DEF_FUNC dict_items_view_contains, 8    ; + 1 push = 16, 16-aligned
     mov rax, [rbx + PyTupleObject.ob_item]
     mov rsi, [rax + 8]                  ; the value the pair carries
     mov edx, PY_EQ
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 checked below
     add rsp, 8
     pop rdi
     push rax
@@ -497,7 +497,7 @@ DEF_FUNC_LOCAL dict_view_binop, DVB_FRAME
     mov rdi, [rbp - DVB_LEFT]
     mov edx, [rbp - DVB_OP]
     extern obj_binary_op
-    call obj_binary_op          ; borrows both operands
+    call obj_binary_op          ; err: 0 returned after releasing both sets (borrows both)
     mov [rbp - DVB_RES], rax
     mov rdi, [rbp - DVB_RIGHT]
     DECREF_V rdi, rcx
@@ -575,7 +575,7 @@ DEF_FUNC_LOCAL dvr_all_contained_in, DAC_FRAME
 .dac_loop:
     mov rdi, r12
     extern call_iternext
-    call call_iternext
+    call call_iternext          ; err: .dac_exhausted checks EXC_RAISED_SINCE
     test rax, rax
     jz .dac_exhausted
     mov rbx, rax                ; the element, owned
@@ -948,7 +948,7 @@ DEF_FUNC dict_view_isdisjoint, DVJ_FRAME
 .dvj_loop:
     mov rdi, [rbp - DVJ_ITER]
     extern call_iternext
-    call call_iternext
+    call call_iternext          ; err: .dvj_exhausted checks current_exception
     test rax, rax
     jz .dvj_exhausted
     mov rbx, rax                        ; the item Value, ours

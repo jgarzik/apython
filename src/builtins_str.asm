@@ -201,7 +201,7 @@ DEF_FUNC builtin_str_fn, SB_FRAME
     ERR_M1 .str_failed
     mov rdi, [rbp - SB_OBJ]
 .str_call_obj_str:
-    call obj_str
+    call obj_str                ; err: 0 returned directly to caller
     leave
     ret
 

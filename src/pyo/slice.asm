@@ -282,7 +282,7 @@ DEF_FUNC slice_repr, 8            ; 3 pushes, so rsp is 16-aligned
     mov rbx, rax
     mov rdi, rbx
     extern obj_repr
-    call obj_repr
+    call obj_repr               ; err: 0 checked below
     test rax, rax
     jz .sr_fail
     mov r12, rax                    ; "(start, stop, step)"

@@ -821,7 +821,7 @@ DEF_FUNC_LOCAL tb_m_start, TBS_FRAME
     push r10
     sub rsp, 8
     mov rsi, r10
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov r11, rax
     add rsp, 8
     pop rdi
@@ -930,7 +930,7 @@ DEF_FUNC_LOCAL tb_m_end, TBE_FRAME
     mov rdi, [rax + PyElementObject.el_tag]
     mov rsi, [rbp - TBE_TAG]
     mov edx, PY_EQ
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 checked below
     test eax, eax
     js .fail_elem
     jz .mismatch
@@ -942,7 +942,7 @@ DEF_FUNC_LOCAL tb_m_end, TBE_FRAME
     mov [rbp - TBE_STR], rax
     mov rdi, [rbp - TBE_ELEM]
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     push rax
     sub rsp, 8
     mov rdi, [rbp - TBE_STR]
@@ -1650,7 +1650,7 @@ DEF_FUNC_LOCAL xp_call_target, XCT_FRAME
     mov rcx, [rbp - XCT_SELF]
     mov rdi, [rcx + PyXmlParserObject.xp_target]
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     push rax
     sub rsp, 8
     mov rdi, [rbp - XCT_STR]
@@ -2980,7 +2980,7 @@ DEF_FUNC_LOCAL xp_m_parse_whole, XPW_FRAME
     mov [rbp - XPW_STR], rax
     mov rdi, [rbp - XPW_FILE]
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     push rax
     sub rsp, 8
     mov rdi, [rbp - XPW_STR]

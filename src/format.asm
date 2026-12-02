@@ -831,7 +831,7 @@ DEF_FUNC format_apply_spec, FS_FRAME
 
 .fs_body_str:
     mov rdi, [rbp - FS_VALUE]
-    call obj_str
+    call obj_str                ; err: 0 checked below
     test rax, rax
     jz .fs_failed
     mov [rbp - FS_BODY], rax

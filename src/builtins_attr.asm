@@ -120,7 +120,7 @@ DEF_FUNC builtin_getattr, 32
     mov rdi, [rbx]                 ; args[0], as a Value
     mov rsi, [rbx + 8]             ; args[1], the name
     extern obj_getattr_raw
-    call obj_getattr_raw
+    call obj_getattr_raw        ; err: .getattr_missing distinguishes miss from raise
     test rax, rax
     jz .getattr_missing
     call attr_found_swallow     ; found: a hook's "absent" behind it is stale
@@ -226,7 +226,7 @@ DEF_FUNC builtin_hasattr, 24
     mov rdi, [rbx]
     mov rsi, [rbx + 8]
     extern obj_getattr_raw
-    call obj_getattr_raw
+    call obj_getattr_raw        ; err: .hasattr_missing distinguishes miss from raise
     test rax, rax
     jz .hasattr_missing
     call attr_found_swallow

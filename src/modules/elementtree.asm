@@ -437,7 +437,7 @@ DEF_FUNC_LOCAL et_element_repr, ER_FRAME
 .have_tag:
     INCREF_V rdi, rcx
     mov [rbp - ER_TAG], rdi
-    call obj_repr
+    call obj_repr               ; err: 0 checked below
     mov rcx, rax
     mov rdi, [rbp - ER_TAG]
     mov [rbp - ER_TREPR], rcx
@@ -1375,7 +1375,7 @@ DEF_FUNC_LOCAL et_iter_next, EITN_FRAME
     mov rax, [rbp - EITN_ITEM]
     mov rdi, [rax + PyElementObject.el_tag]
     mov edx, PY_EQ
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 checked below
     test eax, eax
     js .fail_item
     jnz .yield_item
@@ -1621,7 +1621,7 @@ DEF_FUNC_LOCAL et_subelement_fn, SE_FRAME
     mov [rbp - SE_STR], rax
     mov rdi, [rbp - SE_PARENT]
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     push rax
     sub rsp, 8
     mov rdi, [rbp - SE_STR]
@@ -1655,7 +1655,7 @@ DEF_FUNC_LOCAL et_subelement_fn, SE_FRAME
     mov [rbp - SE_STR], rax
     mov rdi, [rbp - SE_PARENT]
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     push rax
     sub rsp, 8
     mov rdi, [rbp - SE_STR]

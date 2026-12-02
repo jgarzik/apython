@@ -2525,7 +2525,7 @@ DEF_FUNC_LOCAL cwm_putwin, CPW_FRAME
     sub rsp, 8
     mov rdi, [rbp - CPW_FILE]
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov rbx, rax
     add rsp, 8
     pop rdi

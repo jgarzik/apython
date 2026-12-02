@@ -309,7 +309,7 @@ DEF_FUNC structseq_repr, SSR_FRAME
     mov rdi, [rbp - SSR_SELF]
     mov rdi, [rdi + PyTupleObject.ob_item]
     mov rdi, [rdi + rbx*8]
-    call obj_repr
+    call obj_repr               ; err: 0 checked below
     test rax, rax
     jz .ssr_fail
     mov rsi, rax

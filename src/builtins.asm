@@ -696,7 +696,7 @@ DEF_FUNC_LOCAL print_sink_resolve, PSR_FRAME
     mov rdi, [rbp - PSR_SINK]
     mov rsi, rax
     extern obj_getattr_opt
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov [rbp - PSR_SINK], rax   ; the sink, owned
     mov rdi, [rbp - PSR_NAME]
     call obj_decref             ; the name
@@ -817,7 +817,7 @@ DEF_FUNC print_sink_write, PSW_FRAME
     mov rdi, [rbp - PSW_SINK]
     mov rsi, rbx
     extern obj_getattr_raw
-    call obj_getattr_raw
+    call obj_getattr_raw        ; err: checked at .psw_no_write after releasing name
     mov [rbp - PSW_NAME], rax
     mov rdi, rbx
     call obj_decref             ; the name
@@ -925,7 +925,7 @@ DEF_FUNC_LOCAL print_sink_flush, PSF_FRAME
     mov rbx, rax
     mov rdi, [rbp - PSF_SINK]
     mov rsi, rbx
-    call obj_getattr_raw
+    call obj_getattr_raw        ; err: checked at .psf_no_flush after releasing name
     mov [rbp - PSF_NAME], rax
     mov rdi, rbx
     call obj_decref             ; the name
@@ -1106,7 +1106,7 @@ align 16
     mov rax, r13
     shl rax, 3                  ; one Value per slot
     mov rdi, [rbx + rax]       ; arg Value
-    call obj_str
+    call obj_str                ; err: 0 checked below
     mov r14, rax                ; r14 = result PyStrObject* (or 0 on error)
 
     test r14, r14
@@ -1704,7 +1704,7 @@ DEF_FUNC builtin_repr
     jne .repr_error
 
     mov rdi, [rdi]             ; args[0]
-    call obj_repr
+    call obj_repr               ; err: 0 returned directly to caller
     leave
     ret
 

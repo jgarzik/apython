@@ -1208,7 +1208,7 @@ BI_BASE_ARG equ 16
     jz .ile_no_repr
     mov [rsp + 56], rax
     mov rdi, rax
-    call obj_repr
+    call obj_repr               ; err: 0 checked below
     push rax
     mov rdi, [rsp + 64]         ; the temporary bytes, under the pushed repr
     call obj_decref
@@ -1218,7 +1218,7 @@ BI_BASE_ARG equ 16
     jmp .ile_no_repr
 .ile_repr_src:
     mov rdi, [rbp - BI_OBJ]
-    call obj_repr
+    call obj_repr               ; err: 0 checked below
     test rax, rax
     jnz .ile_have_repr
 .ile_no_repr:

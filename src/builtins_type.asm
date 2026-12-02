@@ -90,7 +90,7 @@ DEF_FUNC obj_declared_class, ODC_FRAME
     call dunder_name_obj        ; borrowed, interned by literal
     mov rsi, rax
     mov rdi, [rbp - ODC_OBJ]
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     test rax, rax
     jz .odc_none                ; absent -- or it raised, and that is pending
 
@@ -288,7 +288,7 @@ DEF_FUNC builtin_isinstance, ISI_FRAME
     call dunder_name_obj
     mov rsi, rax
     mov rdi, [rbp - ISI_OBJ]
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: pending exception handled below
     test rax, rax
     jnz .isi_abs_have_cls
     call swallow_attr_error
