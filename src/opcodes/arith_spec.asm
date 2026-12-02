@@ -768,10 +768,9 @@ DEF_FUNC_BARE op_binary_op_inplace_add_unicode
     INPLACE_ADD_TARGET_OR_DEOPT rax, .biau_deopt
 
     ; --- append in place -----------------------------------------------
-    ; Save right operand across ap_realloc/ap_memcpy in a 16-byte stack pair;
-    ; [rsp + 8] = right, [rsp] = relocated left across ap_memcpy.
-    push rdx
-    sub rsp, 8
+    ; The right operand has to survive both calls, and r14 is the free
+    ; callee-saved handler scratch register.
+    mov r14, rdx
     mov rdi, rax
     mov rsi, [rax + PyStrObject.ob_size]
     add rsi, [rdx + PyStrObject.ob_size]
@@ -780,21 +779,21 @@ DEF_FUNC_BARE op_binary_op_inplace_add_unicode
 
     ; realloc may have moved the object, and its header still describes the
     ; string as it was -- which is exactly what the copy offset needs.
-    mov [rsp], rax
-    mov r8, [rsp + 8]
+    push rax
+    push rax                            ; two slots: rsp stays 16-aligned
     mov rcx, [rax + PyStrObject.ob_size]
     lea rdi, [rax + PyStrObject.data + rcx]
-    lea rsi, [r8 + PyStrObject.data]
-    mov rdx, [r8 + PyStrObject.ob_size]
+    lea rsi, [r14 + PyStrObject.data]
+    mov rdx, [r14 + PyStrObject.ob_size]
     call ap_memcpy
-    mov rax, [rsp]
-    mov r8, [rsp + 8]
+    pop rax
+    pop rax
 
     ; Both lengths are additions.  Concatenating whole strings concatenates
     ; their code points, so nothing is rescanned.
-    mov rcx, [r8 + PyStrObject.ob_size]
+    mov rcx, [r14 + PyStrObject.ob_size]
     add [rax + PyStrObject.ob_size], rcx
-    mov rcx, [r8 + PyStrObject.ob_length]
+    mov rcx, [r14 + PyStrObject.ob_length]
     add [rax + PyStrObject.ob_length], rcx
     mov rcx, [rax + PyStrObject.ob_size]
     mov qword [rax + PyStrObject.data + rcx], 0
@@ -810,9 +809,7 @@ DEF_FUNC_BARE op_binary_op_inplace_add_unicode
     dec dword [rax + PyObject.ob_ref_local]
 
     sub r13, 16                 ; both operands leave the stack
-    add rsp, 8
-    pop rdi                     ; right operand
-    DECREF_V_VM rdi, rcx
+    DECREF_V_VM r14, rcx
     add rbx, 4                  ; the CACHE, and the STORE_FAST just performed
     DISPATCH
 

@@ -421,7 +421,7 @@ DEF_FUNC eval_frame
 END_FUNC eval_frame
 
 ;; ============================================================================
-;; eval_dispatch(rbx=ip, r12=frame, r13=sp, r14=consts) -> noreturn
+;; eval_dispatch(rbx=ip, r12=frame, r13=sp, r15=tstate) -> noreturn
 ;; Reads the next opcode and arg, advances rbx, and jumps to the handler.
 ;; ============================================================================
 align 16

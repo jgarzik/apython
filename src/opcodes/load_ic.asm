@@ -775,13 +775,10 @@ DEF_FUNC_BARE op_store_attr_instance_value
     mov [rdx + DictEntry.value], rsi ; the dict takes the stack's reference
     sub r13, 16                     ; both operands are consumed
 
-    ; Preserve the object across DECREF_V (slow path clobbers caller-saved regs).
-    push rdi
-    push rdi
-    DECREF_V_VM rax, rcx               ; the value that was there
-    pop rdi
-    pop rdi
-    DECREF_V_VM rdi, rcx               ; the object's stack reference
+    ; Carry the object across DECREF_V_VM in r14 (free callee-saved scratch).
+    mov r14, rdi
+    DECREF_V_VM rax, rcx            ; the value that was there
+    DECREF_V_VM r14, rcx            ; the object's stack reference
 
     add rbx, 8                      ; skip 4 CACHE entries
     DISPATCH
@@ -853,13 +850,10 @@ DEF_FUNC_BARE op_store_attr_slot
     mov [rsi], r8                   ; the slot takes the stack's reference
     sub r13, 16                     ; both operands are consumed
 
-    ; Preserve the object across XDECREF_V (slow path clobbers caller-saved regs).
-    push rdi
-    push rdi
-    XDECREF_V_VM rax, rcx              ; NULL-safe: the slot may never have been set
-    pop rdi
-    pop rdi
-    DECREF_V_VM rdi, rcx               ; the object's stack reference
+    ; Carry the object across XDECREF_V_VM in r14 (free callee-saved scratch).
+    mov r14, rdi
+    XDECREF_V_VM rax, rcx           ; NULL-safe: the slot may never have been set
+    DECREF_V_VM r14, rcx            ; the object's stack reference
 
     add rbx, 8                      ; skip 4 CACHE entries
     DISPATCH

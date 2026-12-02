@@ -315,12 +315,9 @@ DEF_FUNC_BARE op_store_subscr_list_int
 
     sub r13, 24                     ; all three operands are consumed
 
-    push rdi
-    push rdi                        ; 16-byte aligned across DECREF_V slow path
-    DECREF_V_VM rax, rdx               ; the value that was there
-    pop rdi
-    pop rdi
-    DECREF_V_VM rdi, rdx               ; the container's stack reference
+    mov r14, rdi                    ; r14 = free callee-saved handler scratch
+    DECREF_V_VM rax, rdx            ; the value that was there
+    DECREF_V_VM r14, rdx            ; the container's stack reference
 
     add rbx, 2                      ; skip 1 CACHE entry
     DISPATCH

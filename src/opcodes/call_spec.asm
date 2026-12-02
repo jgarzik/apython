@@ -299,10 +299,9 @@ DEF_FUNC_BARE eval_inline_resume  ; lint: callee-saved (eval loop VM regs)
     shl r10, 3
     sub r13, r10                        ; N+2 slots go, whichever shape it was
 
-    ; Only rax holds the returned Value.  Park it in [rsp + 8] (with [rsp]
-    ; as scratch/pad) so rsp stays 16-aligned across all calls below.
-    push rax
-    push r9
+    ; Only rax holds the returned Value.  Carry it across the calls below in
+    ; r14 (free callee-saved handler scratch) instead of spilling to the stack.
+    mov r14, rax
 
     ; The exception eval_return deferred, released before the frame is freed,
     ; which is the order it had: eval_return did this last and the caller did
@@ -310,9 +309,12 @@ DEF_FUNC_BARE eval_inline_resume  ; lint: callee-saved (eval loop VM regs)
     ; next opcode would, and that is here.
     test r11, r11
     jz .eir_no_deferred
+    push r9
+    push r9                             ; twice: rsp keeps its alignment
     mov rdi, r11
     call obj_decref
-    mov r9, [rsp]
+    pop r9
+    pop r9
 .eir_no_deferred:
     mov rdi, r9
     call frame_free
@@ -331,8 +333,7 @@ DEF_FUNC_BARE eval_inline_resume  ; lint: callee-saved (eval loop VM regs)
 .eir_have_callable:
     DECREF_V_VM rdi, rcx
 
-    add rsp, 8
-    pop rax
+    mov rax, r14
     test rax, rax
     jz .eir_propagate
     VPUSH rax
