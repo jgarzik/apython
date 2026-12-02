@@ -2537,7 +2537,6 @@ DEF_FUNC builtin_format_fn, FMT_FRAME
     mov rsi, [rbp - FMT_SPEC]
     extern dunder_call_2
     lea rdx, [rel fmt_dunder_name]
-    mov ecx, TAG_PTR
     call dunder_call_2          ; err: 0, absent or raised, falls through `jnz .fmt_dunder_ok`
     V_UNPACK rax, rdx
     test edx, edx

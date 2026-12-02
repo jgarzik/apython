@@ -1974,9 +1974,9 @@ DEF_FUNC_LOCAL reversed_iternext, RI_FRAME
     ; Heaptype: call __getitem__(seq, index)
     mov rdi, [rbx + IT_FIELD1]   ; seq
     mov rsi, [rbx + IT_FIELD2]   ; index (raw i64 = SmallInt payload)
+    V_PACK_I64 rsi, rcx
     extern dunder_getitem
     lea rdx, [rel dunder_getitem]
-    mov ecx, TAG_SMALLINT
     extern dunder_call_2
     call dunder_call_2          ; err: 0, absent or raised, goes to .revi_check_exc
     V_UNPACK rax, rdx           ; returns a Value
@@ -2487,9 +2487,9 @@ DEF_FUNC_LOCAL seq_iter_iternext, SI_FRAME
     ; Call __getitem__(it_obj, it_index)
     mov rdi, [rbx + IT_FIELD1]     ; obj
     mov rsi, [rbx + IT_FIELD2]     ; index (raw i64 = SmallInt payload)
+    V_PACK_I64 rsi, rcx
     extern dunder_getitem
     lea rdx, [rel dunder_getitem]
-    mov ecx, TAG_SMALLINT          ; other_tag for index
     extern dunder_call_2
     call dunder_call_2          ; err: 0, absent or raised, goes to .si_check_exc
     V_UNPACK rax, rdx           ; returns a Value

@@ -2249,7 +2249,6 @@ DEF_FUNC obj_binary_op, OBO_FRAME
     test rdx, rdx
     jz .obo_rdunder
     mov rsi, [rbp - OBO_RIGHT]
-    mov ecx, TAG_PTR
     call dunder_call_2          ; err: OBO_ANSWERED tells a miss from a raise
     test rax, rax
     OBO_ANSWERED
@@ -2267,7 +2266,6 @@ DEF_FUNC obj_binary_op, OBO_FRAME
     test rdx, rdx
     jz .obo_unsupported
     mov rsi, [rbp - OBO_LEFT]   ; reflected: the right operand is self
-    mov ecx, TAG_PTR
     call dunder_call_2          ; err: OBO_ANSWERED tells a miss from a raise
     test rax, rax
     OBO_ANSWERED

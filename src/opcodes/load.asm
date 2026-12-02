@@ -663,9 +663,10 @@ DEF_FUNC op_load_attr, LA_FRAME
     mov rdi, [rdi + PyObject.ob_type]
     mov rsi, [rbp - LA_NAME]
     extern type_lookup_cached
-    call type_lookup_cached     ; rax = payload, edx = tag, rcx = owner
-    test edx, edx
+    call type_lookup_cached     ; rax = owned Value (or 0), rcx = owner
+    test rax, rax
     jz .la_attr_error
+    V_UNPACK rax, rdx           ; temporary until load.asm uses Value
 .la_dict_found:
     ; type_lookup_cached already returns an owned reference.
     mov [rbp - LA_ATTR], rax
@@ -767,7 +768,6 @@ DEF_FUNC op_load_attr, LA_FRAME
 .la_descr_have_args:
     mov rdi, [rbp - LA_ATTR]   ; descriptor (attr)
     lea rcx, [rel dunder_get]
-    mov r8d, TAG_PTR             ; both are always heap pointers
     call dunder_call_3          ; err: .la_propagate, once both are released
     V_UNPACK rax, rdx           ; returns a Value
 
@@ -902,11 +902,9 @@ DEF_FUNC op_load_attr, LA_FRAME
     ; __set__ at all -- so what it lets through can never become one.
     mov rdi, rax
     mov rsi, [rbp - LA_NAME]
-    call type_lookup_cached        ; rax = payload (owned), edx = tag
-    test edx, edx
-    jz .la_ic_name_free            ; the MRO does not define it at all
-    cmp edx, TAG_PTR
-    jne .la_ic_name_free           ; and an immediate is never a descriptor
+    call type_lookup_cached        ; rax = owned Value (or 0)
+    V_TEST_PTR rax, rdx
+    ja .la_ic_name_free            ; absent or immediate (never a descriptor)
     push rax
     sub rsp, 8
     mov rdi, rax
@@ -1261,9 +1259,9 @@ DEF_FUNC op_load_attr, LA_FRAME
     ; this is the one place to check that the two agree.
     mov rdi, rax
     mov rsi, [rbp - LA_NAME]
-    call type_lookup_cached        ; rax = payload (owned), edx = tag
-    cmp edx, TAG_PTR
-    jne .la_prop_call
+    call type_lookup_cached        ; rax = owned Value (or 0)
+    V_TEST_PTR rax, rdx
+    ja .la_prop_call
     mov r8, rax
     cmp r8, [rbp - LA_ATTR]
     jne .la_prop_drop_call         ; a different answer: do not cache this one
@@ -2546,7 +2544,6 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     mov rdx, [rbp - GA_OBJ]
 .ga_user_call:
     lea rcx, [rel dunder_get]
-    mov r8d, TAG_PTR
     call dunder_call_3          ; err: 0 goes to the caller as it stands
     mov [rbp - GA_SAVE], rax
     mov rdi, [rbp - GA_ATTR]

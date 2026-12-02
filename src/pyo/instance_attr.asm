@@ -166,7 +166,6 @@ DEF_FUNC instance_getattr, IGA_FRAME
     mov rdi, [rbp - IGA_SELF]
     mov rsi, [rbp - IGA_NAME]
     lea rdx, [rel ig_getattribute_name]
-    mov ecx, TAG_PTR
     call dunder_call_2          ; a (payload, tag) pair, not a Value  ; err: 0, absent or raised, is tested below
     V_UNPACK rax, rdx
     test edx, edx
@@ -728,9 +727,12 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     mov [rbp - IG_ORIGIN], rdi
     mov rsi, r12
     extern type_lookup_cached
-    call type_lookup_cached             ; rax/edx = value, rcx = the owner
-    test edx, edx
-    jnz .found_type
+    call type_lookup_cached             ; rax = owned Value (or 0), rcx = the owner
+    test rax, rax
+    jz .ig_mro_miss
+    V_UNPACK rax, rdx                   ; temporary until instance_attr uses Value
+    jmp .found_type
+.ig_mro_miss:
 
     ; Nothing in the MRO.  On the descriptor-first order that leaves the
     ; instance dict still unread.
@@ -1059,7 +1061,6 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     mov rdi, rbx
     mov rsi, [rbp - IG_NAME]    ; the attribute name str
     lea rdx, [rel ig_getattr_name]
-    mov ecx, TAG_PTR
     extern dunder_call_2
     call dunder_call_2          ; err: 0, absent or raised, goes to .getattr_raised
     V_UNPACK rax, rdx
@@ -1252,7 +1253,6 @@ DEF_FUNC attr_getattr_hook, AGH_FRAME
     mov rdi, [rbp - AGH_OBJ]
     mov rsi, [rbp - AGH_NAME]
     lea rdx, [rel ig_getattr_name]
-    mov ecx, TAG_PTR
     call dunder_call_2          ; err: 0, absent or raised, falls through `jnz .agh_out`
     V_UNPACK rax, rdx
     test edx, edx
@@ -1321,15 +1321,13 @@ DEF_FUNC instance_setattr
     ; reference is borrowed the same way.
     mov rdi, rax
     mov rsi, r12                ; name
-    call type_lookup_cached     ; rax = payload (owned), edx = tag
+    call type_lookup_cached     ; rax = owned Value (or 0)
+    V_TEST_PTR rax, rdx
+    ja .sa_no_slot
     mov r9, rax
-    test edx, edx
-    jz .sa_no_slot
 
 .sa_found_type:
-    ; Check if it's a member descriptor (r9 = owned value if TAG_PTR)
-    cmp edx, TAG_PTR
-    jne .sa_no_slot
+    ; Check if it's a member descriptor (r9 = owned heap pointer)
     mov r14, r9                 ; keep owned descriptor in callee-saved r14
     extern member_descr_type
     lea rcx, [rel member_descr_type]

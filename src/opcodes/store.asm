@@ -281,14 +281,11 @@ DEF_FUNC op_store_attr, SA_FRAME
     jz .sa_no_property
     mov rdi, rcx
     mov rsi, [rbp - SA_NAME]
-    call type_lookup_cached     ; rax = payload (owned), edx = tag
-    test edx, edx
-    jz .sa_no_property
+    call type_lookup_cached     ; rax = owned Value (or 0)
+    V_TEST_PTR rax, rdx
+    ja .sa_no_property          ; absent or immediate — not a descriptor
 
 .sa_found_in_type:
-    ; Check if it's a descriptor (only TAG_PTR can be a descriptor)
-    cmp edx, TAG_PTR
-    jne .sa_no_property           ; non-pointer — not a descriptor
     mov [rbp - SA_DESC], rax      ; owned ref from type_lookup_cached
     mov rcx, [rax + PyObject.ob_type]
 
@@ -328,6 +325,7 @@ DEF_FUNC op_store_attr, SA_FRAME
     mov rdx, [rbp - SA_VAL]     ; value
     lea rcx, [rel dunder_set]
     mov r8d, [rbp - SA_VTAG]    ; value tag
+    V_PACK rdx, r8
     call dunder_call_3          ; err: 0, absent or raised, goes to .sa_descr_cleanup
     V_UNPACK rax, rdx           ; returns a Value
     ; DECREF result if non-NULL
@@ -815,11 +813,9 @@ DEF_FUNC_LOCAL sa_try_specialize, STS_FRAME
     ; once, at install; the version guard is what keeps the answer true.
     mov rdi, rax
     mov rsi, r13
-    call type_lookup_cached         ; rax = payload (owned), edx = tag
-    test edx, edx
-    jz .sts_name_free               ; the MRO does not define it at all
-    cmp edx, TAG_PTR
-    jne .sts_name_free              ; and an immediate is never a descriptor
+    call type_lookup_cached         ; rax = owned Value (or 0)
+    V_TEST_PTR rax, rdx
+    ja .sts_name_free               ; absent or immediate (never a descriptor)
     mov rdi, rax
 
     mov rcx, [rdi + PyObject.ob_type]

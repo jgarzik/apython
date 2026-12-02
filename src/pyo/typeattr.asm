@@ -2191,10 +2191,7 @@ DEF_FUNC_LOCAL ts_meta_descr_set, TSM_FRAME
 .tsm_general:
     cmp qword [rbp - TSM_VAL], 0
     je .tsm_delete
-    mov rax, [rbp - TSM_VAL]
-    V_UNPACK rax, rdx           ; dunder_call_3 takes a (payload, tag) arg2
-    mov r8d, edx
-    mov rdx, rax
+    mov rdx, [rbp - TSM_VAL]
     mov rdi, [rbp - TSM_DESC]
     mov rsi, [rbp - TSM_CLS]
     extern dunder_set
@@ -2207,7 +2204,6 @@ DEF_FUNC_LOCAL ts_meta_descr_set, TSM_FRAME
     mov rdi, [rbp - TSM_DESC]
     mov rsi, [rbp - TSM_CLS]
     CSTRING rdx, "__delete__"
-    mov ecx, TAG_PTR
     extern dunder_call_2
     call dunder_call_2
     ERR_PENDING .tsm_raised
@@ -2239,9 +2235,9 @@ TMD_DESCR equ 8
 TMD_FRAME equ 16
 DEF_FUNC type_meta_data_descr, TMD_FRAME
     extern type_lookup_cached
-    call type_lookup_cached     ; rax = payload (owned), edx = tag, rcx = the owner
-    cmp edx, TAG_PTR
-    jne .tmd_no
+    call type_lookup_cached     ; rax = owned Value (or 0), rcx = the owner
+    V_TEST_PTR rax, rdx
+    ja .tmd_no
     mov [rbp - TMD_DESCR], rax
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
     jz .tmd_drop_no

@@ -369,7 +369,6 @@ DEF_FUNC op_format_value, FV_FRAME
     jne .fv_type_error
     mov rsi, rax
     lea rdx, [rel fv_format_name]
-    mov ecx, TAG_PTR
     extern dunder_call_2
     call dunder_call_2          ; err: 0, absent or raised, goes to .fv_spec_dunder_none
     V_UNPACK rax, rdx
@@ -449,7 +448,6 @@ DEF_FUNC op_format_value, FV_FRAME
     push rsi
     push rsi
     lea rdx, [rel fv_format_name]
-    mov ecx, TAG_PTR
     call dunder_call_2          ; err: 0, absent or raised, goes to .fv_bare_dunder_none
     V_UNPACK rax, rdx
     pop rdi

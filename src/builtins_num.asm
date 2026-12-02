@@ -1285,9 +1285,9 @@ DEF_FUNC builtin_round_fn, RND_FRAME
     mov rdi, [rbp - RND_X]
     cmp qword [rbp - RND_XTAG], TAG_PTR
     jne .rnd_type_error         ; an immediate has no __round__ of its own
-    mov rsi, [rbp - RND_ND]     ; dunder_call_2 takes the (payload, tag) pair
+    mov rsi, [rbp - RND_ND]
+    V_PACK_I64 rsi, rcx
     CSTRING rdx, "__round__"
-    mov ecx, TAG_SMALLINT
     extern dunder_call_2
     call dunder_call_2
     ERR_PENDING .rnd_fail

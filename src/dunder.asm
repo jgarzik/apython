@@ -368,7 +368,6 @@ DEF_FUNC dunder_bind, DB_FRAME
     mov rsi, [rbp - DB_SELF]
     mov rdx, [rsi + PyObject.ob_type]
     lea rcx, [rel dunder_get]
-    mov r8d, TAG_PTR            ; both are heap pointers
     call dunder_call_3          ; err: 0, absent or raised, goes to .db_raised
     push rax
     sub rsp, 8
@@ -605,16 +604,9 @@ DEF_FUNC dunder_call_1
 END_FUNC dunder_call_1
 
 ;; ============================================================================
-;; dunder_call_2(PyObject *self, PyObject *other, const char *name, int other_tag)
-;;   -> rax = the result Value, or a NULL one when there is no such dunder,
-;;      or a NULL one with an exception pending when it raised or cannot be
-;;      called
+;; dunder_call_2(rdi = self ptr, rsi = other Value, rdx = dunder name)
+;;   -> rax = the result Value, or 0 when absent / raised
 ;; Fails: 0?
-;;
-;; Look up dunder on self's type, call with (self, other).
-;; rdi = self (heap ptr), rsi = other payload, rdx = dunder name, ecx = other_tag
-;;
-;; Returns a single packed Value in rax (not a (payload, tag) pair).
 ;; ============================================================================
 DEF_FUNC dunder_call_2
     push rbx
@@ -623,8 +615,7 @@ DEF_FUNC dunder_call_2
     push r14
 
     mov rbx, rdi            ; rbx = self
-    mov r12, rsi            ; r12 = other payload
-    mov r14, rcx            ; r14 = other tag
+    mov r12, rsi            ; r12 = other Value
 
     ; Lookup dunder on self's type
     mov rdi, [rbx + PyObject.ob_type]
@@ -662,8 +653,7 @@ DEF_FUNC dunder_call_2
 
     sub rsp, 16             ; 2 Values
     mov [rsp], rbx          ; args[0] = self
-    V_PACK r12, r14         ; args[1] = other
-    mov [rsp+8], r12
+    mov [rsp+8], r12        ; args[1] = other Value
     mov rdi, r13            ; callable
     mov rsi, rsp            ; args ptr
     mov edx, 2              ; nargs
@@ -787,26 +777,18 @@ END_FUNC dunder_call_2
 global mapping_getitem_opt
 DEF_FUNC mapping_getitem_opt
     lea rdx, [rel dunder_getitem]
-    mov ecx, TAG_PTR            ; the key is a pointer; its Value is itself
     call dunder_call_2          ; err: 0 goes to the caller as it stands
     leave
     ret
 END_FUNC mapping_getitem_opt
 
 ;; ============================================================================
-;; dunder_call_3(PyObject *self, PyObject *arg1, PyObject *arg2, const char *name,
-;;               int arg2_tag)
-;;   -> rax = the result Value, or 0: with nothing pending the dunder is
-;;      absent, with an exception pending it raised or cannot be called.
+;; dunder_call_3(rdi = self ptr, rsi = arg1 Value, rdx = arg2 Value, rcx = name)
+;;   -> rax = the result Value, or 0 when absent / raised
 ;; Fails: 0?
-;;
-;; Look up dunder on self's type, call with (self, arg1, arg2).
-;; rdi = self (heap), rsi = arg1 (heap), rdx = arg2, rcx = dunder name,
-;; r8d = arg2 tag (use TAG_PTR if arg2 is always a heap ptr).
-;; Returns a single packed Value in rax (0 if absent or error).
 ;; ============================================================================
 DC3_BOUND equ 8             ; 1 when __get__ bound it and self is not an argument
-DC3_ARG2  equ 16            ; arg2 as a Value, packed before r15 is needed again
+DC3_ARG2  equ 16            ; arg2 Value
 DC3_FRAME equ 24            ; + 5 pushes = 64, 16-aligned
 DEF_FUNC dunder_call_3, DC3_FRAME
     push rbx
@@ -816,9 +798,8 @@ DEF_FUNC dunder_call_3, DC3_FRAME
     push r15
 
     mov rbx, rdi            ; rbx = self
-    mov r12, rsi            ; r12 = arg1
-    mov r13, rdx            ; r13 = arg2
-    mov r15d, r8d           ; r15d = arg2 tag
+    mov r12, rsi            ; r12 = arg1 Value
+    mov r13, rdx            ; r13 = arg2 Value
 
     ; Lookup dunder on self's type
     mov rdi, [rbx + PyObject.ob_type]
@@ -834,11 +815,7 @@ DEF_FUNC dunder_call_3, DC3_FRAME
     IS_NONE rax, r9
     je .dunder_is_none
 
-    ; Bind it, if it is a descriptor rather than a plain function.  This is
-    ; also the call dunder_bind itself makes, for __get__: that one is an
-    ; ordinary function on every class that defines it, so the recursion stops
-    ; at the func_type arm.
-    V_PACK r13, r15         ; arg2 as a Value, before r15 is needed again
+    ; Bind it, if it is a descriptor rather than a plain function.
     mov [rbp - DC3_ARG2], r13
     mov rdi, rax
     mov rsi, rbx

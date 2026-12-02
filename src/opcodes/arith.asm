@@ -332,6 +332,7 @@ DEF_FUNC_LOCAL binop_subclass_first, BSF_FRAME
     mov rsi, [rbp - BSF_LEFT]
     mov rdx, [rbp - BSF_RNAME]
     mov ecx, [rbp - BSF_LTAG]
+    V_PACK rsi, rcx
     extern dunder_call_2
     call dunder_call_2          ; err: 0, absent or raised, goes to .bsf_none_or_raised
     V_UNPACK rax, rdx
@@ -476,6 +477,7 @@ DEF_FUNC_LOCAL cmp_subclass_first, CSF_FRAME
     mov rdi, [rbp - CSF_RIGHT]
     mov rsi, [rbp - CSF_LEFT]
     mov ecx, [rbp - CSF_LTAG]
+    V_PACK rsi, rcx
     extern dunder_call_2
     call dunder_call_2          ; err: 0, absent or raised, goes to .csf_none_or_raised
     V_UNPACK rax, rdx
@@ -1558,6 +1560,7 @@ DEF_FUNC_BARE op_binary_op
     mov rdi, [rsp + 8 + BO_LEFT]
     mov rsi, [rsp + 8 + BO_RIGHT]
     mov rcx, [rsp + 8 + BO_RTAG]
+    V_PACK rsi, rcx
     call dunder_call_2          ; err: 0, absent or raised, goes to .binop_idunder_null
     V_UNPACK rax, rdx           ; returns a Value
     pop r9
@@ -1583,6 +1586,7 @@ DEF_FUNC_BARE op_binary_op
     mov rdi, [rsp + 8 + BO_LEFT]
     mov rsi, [rsp + 8 + BO_RIGHT]
     mov rcx, [rsp + 8 + BO_RTAG]   ; other_tag = right's tag
+    V_PACK rsi, rcx
     call dunder_call_2          ; err: 0, absent or raised, goes to .binop_ldunder_null
     V_UNPACK rax, rdx           ; returns a Value
     pop r9
@@ -1618,6 +1622,7 @@ DEF_FUNC_BARE op_binary_op
     mov rdi, [rsp + BO_RIGHT]
     mov rsi, [rsp + BO_LEFT]
     mov rcx, [rsp + BO_LTAG]       ; other_tag = left's tag
+    V_PACK rsi, rcx
     call dunder_call_2          ; err: 0, absent or raised, goes to .binop_rdunder_null
     V_UNPACK rax, rdx           ; returns a Value
     test edx, edx
@@ -2128,6 +2133,7 @@ DEF_FUNC_BARE op_compare_op
     ; rdi = left (still set from above)
     ; rsi = right (still set)
     mov ecx, [rsp + 16]            ; right_tag from stack
+    V_PACK rsi, rcx
     call dunder_call_2          ; err: 0, absent or raised, falls through `jnz .cmp_have_dunder_result`
     V_UNPACK rax, rdx           ; returns a Value
     pop rcx
@@ -2177,6 +2183,7 @@ DEF_FUNC_BARE op_compare_op
     mov rdx, [rax + PY_EQ*8]   ; rdx = "__eq__" name
     push rcx
     mov ecx, [rsp + 8 + BO_RTAG]  ; right_tag (+8 for push rcx)
+    V_PACK rsi, rcx
     call dunder_call_2          ; err: 0, absent or raised, falls through `jnz .cmp_ne_from_eq_have`
     V_UNPACK rax, rdx           ; returns a Value
     pop rcx
@@ -2364,6 +2371,7 @@ DEF_FUNC_BARE op_compare_op
                                    ; dunder_call_2 dispatches into Python
     mov rsi, [rsp + 16 + BO_LEFT]  ; other = left payload
     mov ecx, [rsp + 16 + BO_LTAG]  ; other_tag = left's tag
+    V_PACK rsi, rcx
     call dunder_call_2          ; err: 0, absent or raised, falls through `jnz .cmp_right_dunder_have`
     V_UNPACK rax, rdx           ; returns a Value
     add rsp, 8

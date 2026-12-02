@@ -411,7 +411,6 @@ DEF_FUNC slot_tp_richcompare
     ; dunder_call_2 takes `other` as a payload plus its tag, not a Value.
     mov rdi, rbx
     mov rsi, r12
-    V_UNPACK rsi, rcx
     extern dunder_call_3
     extern obj_dealloc
     extern dunder_call_2
@@ -460,7 +459,6 @@ SC_EXC   equ 8
 SC_FRAME equ 16             ; + 0 pushes = 16, 16-aligned
 DEF_FUNC slot_sq_contains, SC_FRAME
     DUNDER_EXC_SAVE [rbp - SC_EXC]
-    V_UNPACK rsi, rcx           ; dunder_call_2 wants (payload, tag)
     lea rdx, [rel sl_contains_name]
     call dunder_call_2          ; err: 0, absent or raised, goes to .sc_failed
     V_UNPACK rax, rdx
@@ -609,7 +607,6 @@ DEF_FUNC %1, SB_FRAME
     DUNDER_EXC_SAVE [rbp - SB_EXC]
     mov rdi, [rbp - SB_LEFT]
     mov rsi, [rbp - SB_RIGHT]
-    V_UNPACK rsi, rcx           ; dunder_call_2 wants (payload, tag)
     lea rdx, [rel %2]
     call dunder_call_2
     V_UNPACK rax, rdx
@@ -640,7 +637,6 @@ DEF_FUNC %1, SB_FRAME
     DUNDER_EXC_SAVE [rbp - SB_EXC]
     mov rdi, [rbp - SB_RIGHT]
     mov rsi, [rbp - SB_LEFT]
-    V_UNPACK rsi, rcx
     lea rdx, [rel %4]
     call dunder_call_2
     V_UNPACK rax, rdx
@@ -774,7 +770,6 @@ DEF_FUNC slot_binop_reflect_first, SBR_FRAME
     DUNDER_EXC_SAVE [rbp - SBR_EXC]
     mov rdi, [rbp - SBR_RIGHT]
     mov rsi, [rbp - SBR_LEFT]
-    V_UNPACK rsi, rcx
     mov rdx, [rbp - SBR_NAME]
     extern dunder_call_2
     call dunder_call_2          ; err: 0, absent or raised, goes to .sbr_none_or_raised
@@ -925,8 +920,6 @@ DEF_FUNC slot_tp_setattr, STA_FRAME
     mov rsi, [rbp - STA_NAME]
     mov rdx, rbx
     lea rcx, [rel sl_setattr_name]
-    mov r8d, TAG_PTR
-    V_UNPACK rdx, r8
     call dunder_call_3          ; err: 0, absent or raised, goes to .sta_failed
     test rax, rax               ; dunder_call_3 answers with a Value; 0 is the miss
     jz .sta_failed
@@ -942,7 +935,6 @@ DEF_FUNC slot_tp_setattr, STA_FRAME
     mov rdi, [rbp - STA_SELF]
     mov rsi, [rbp - STA_NAME]
     lea rdx, [rel sl_delattr_name]
-    mov ecx, TAG_PTR
     call dunder_call_2          ; err: 0, absent or raised, goes to .sta_failed
     test rax, rax               ; dunder_call_2 answers with a Value; 0 is the miss
     jz .sta_failed
@@ -977,9 +969,6 @@ END_FUNC slot_tp_setattr
 ;; dict_ass_subscript uses.
 ;; ============================================================================
 DEF_FUNC slot_mp_subscript
-    mov rdx, rsi
-    V_UNPACK rdx, rcx
-    mov rsi, rdx
     lea rdx, [rel sl_getitem_name]
     call dunder_call_2          ; err: 0, absent or raised, goes to .failed
     V_UNPACK rax, rdx
@@ -1011,8 +1000,6 @@ DEF_FUNC slot_mp_ass_subscript, SAS_FRAME
     mov rsi, [rbp - SAS_KEY]
     mov rdx, rbx
     lea rcx, [rel sl_setitem_name]
-    mov r8d, TAG_PTR                    ; dunder_call_3 packs arg2 with this
-    V_UNPACK rdx, r8
     call dunder_call_3          ; err: 0, absent or raised, goes to .failed
     test rax, rax               ; dunder_call_3 answers with a Value; 0 is the miss
     jz .failed
@@ -1026,7 +1013,6 @@ DEF_FUNC slot_mp_ass_subscript, SAS_FRAME
 .delete:
     mov rdi, [rbp - SAS_SELF]
     mov rsi, [rbp - SAS_KEY]
-    V_UNPACK rsi, rcx
     lea rdx, [rel sl_delitem_name]
     call dunder_call_2          ; err: 0, absent or raised, goes to .failed
     test rax, rax               ; dunder_call_2 answers with a Value; 0 is the miss

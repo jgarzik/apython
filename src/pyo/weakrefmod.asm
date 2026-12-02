@@ -2180,7 +2180,6 @@ DEF_FUNC_LOCAL proxy_subscript, PSUB_FRAME
     ; Check tp_as_sequence->sq_item if available, else __getitem__ via dunder_call_2
     mov rdi, rbx
     mov rsi, [rbp - PSUB_KEY]
-    V_UNPACK rsi, rcx
     extern dunder_getitem
     lea rdx, [rel dunder_getitem]
     extern dunder_call_2
@@ -2243,7 +2242,6 @@ DEF_FUNC_LOCAL proxy_ass_subscript, PASS_FRAME
     jz .pass_del_dunder
     mov rdi, rbx
     mov rsi, [rbp - PASS_KEY]
-    V_UNPACK rdx, r8
     extern dunder_setitem
     lea rcx, [rel dunder_setitem]
     extern dunder_call_3
@@ -2261,7 +2259,6 @@ DEF_FUNC_LOCAL proxy_ass_subscript, PASS_FRAME
 .pass_del_dunder:
     mov rdi, rbx
     mov rsi, [rbp - PASS_KEY]
-    V_UNPACK rsi, rcx
     CSTRING rdx, "__delitem__"
     call dunder_call_2          ; err: tested below
     test rax, rax
@@ -2321,7 +2318,6 @@ DEF_FUNC_LOCAL proxy_contains, PCON_FRAME
 .pcon_dunder:
     mov rdi, r12
     mov rsi, rbx
-    V_UNPACK rsi, rcx
     extern dunder_contains
     lea rdx, [rel dunder_contains]
     call dunder_call_2          ; err: tested below

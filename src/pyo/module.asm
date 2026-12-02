@@ -491,10 +491,10 @@ DEF_FUNC module_getattr, MG_FRAME
     mov rdi, [rbx + PyObject.ob_type]
     mov rsi, r12
     extern type_lookup_cached
-    call type_lookup_cached     ; rax = payload (owned), edx = tag
-    test edx, edx
+    call type_lookup_cached     ; rax = owned Value (or 0)
+    test rax, rax
     jz .mg_check_generic
-    DECREF_VAL rax, rdx
+    DECREF_V rax, rdx
     mov rdi, [rbp - MG_HOOK]
     DECREF_V rdi, rcx
     jmp .mg_really_not_found

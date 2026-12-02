@@ -42,11 +42,10 @@ TC_MASK      equ TC_SLOTS - 1
 TC_VERSION   equ 0              ; 0 marks a slot that has never been filled
 TC_TYPE      equ 8
 TC_NAME      equ 16             ; OWNED -- see the note in type_lookup_cached
-TC_VALUE     equ 24             ; the Value dict_get returned, borrowed
-TC_TAG       equ 32             ; 0 means "this class does not define it"
-TC_OWNER     equ 40             ; the MRO entry whose dict answered
-; Padded to 64 bytes (one cache line) rather than 48 so no entry spans two
-; cache lines and slot indexing is a shift (TC_SHIFT = 6) rather than a multiply.
+TC_VALUE     equ 24             ; the Value dict_get returned, borrowed (0 = miss)
+TC_OWNER     equ 32             ; the MRO entry whose dict answered
+; Padded to 64 bytes (one cache line) so no entry spans two cache lines
+; and slot indexing is a shift (TC_SHIFT = 6) rather than a multiply.
 TC_ENTRY     equ 64
 TC_SHIFT     equ 6              ; log2(TC_ENTRY)
 TC_LOCK_CNT  equ 64             ; 64 cache-line-padded bucket locks
@@ -183,25 +182,23 @@ END_FUNC type_cache_clear
 
 ;; ============================================================================
 ;; type_lookup_cached(rdi = a type, rsi = an interned name)
-;;   -> rax = the payload (owned), edx = the tag (0 = not found), rcx = the owner
+;;   -> rax = owned Value (0 = not found), rcx = the owner
 ;;
-;; What the MRO walk it replaces returns, and in the same registers: the value
-;; found in the first tp_dict along the MRO that has the name, and the type
-;; whose dict that was.  The reference is OWNED.
+;; What the MRO walk it replaces returns: the value found in the first
+;; tp_dict along the MRO that has the name, and the type whose dict that
+;; was.  The reference is OWNED.
 ;;
-;; A negative answer is cached too.  "This class has no __iter__" is asked as
-;; often as any positive lookup and costs a full walk to establish.
+;; A negative answer (rax = 0) is cached too.
 ;; ============================================================================
 TLC_TYPE    equ 8
 TLC_NAME    equ 16
 TLC_SLOT    equ 24
 TLC_VER     equ 32
 TLC_OLDNAME equ 40              ; the name this fill displaces, to release
-TLC_RESVAL  equ 48              ; the answer, across that release
-TLC_RESTAG  equ 56
-TLC_RESOWN  equ 64
-TLC_IDX     equ 72              ; slot index (0..TC_SLOTS-1) for bucket lock
-TLC_FRAME   equ 88              ; 88 + 3 pushes keeps rsp 16-aligned
+TLC_RESVAL  equ 48              ; the answer Value, across that release
+TLC_RESOWN  equ 56
+TLC_IDX     equ 64              ; slot index (0..TC_SLOTS-1) for bucket lock
+TLC_FRAME   equ 72              ; 72 + 3 pushes = 96, 16-aligned
 
 DEF_FUNC type_lookup_cached, TLC_FRAME
     push rbx
@@ -243,9 +240,6 @@ DEF_FUNC type_lookup_cached, TLC_FRAME
     mov [rbp - TLC_SLOT], r13
 
     ; Lock bucket, read live tp_version under lock, and test hit.
-    ; Holding the bucket lock across version read + INCREF pairs with
-    ; type_cache_quiesce() in type_setattr so TC_VALUE cannot be freed
-    ; while a reader with a matching version is INCREFing it.
     TC_LOCK_SLOT r8
     mov rax, [rbx + PyTypeObject.tp_flags]
     shr rax, TYPE_VERSION_SHIFT
@@ -260,8 +254,7 @@ DEF_FUNC type_lookup_cached, TLC_FRAME
     cmp [r13 + TC_NAME], r12
     jne .tlc_miss_unlock
     mov rax, [r13 + TC_VALUE]
-    mov edx, [r13 + TC_TAG]
-    INCREF_VAL rax, edx
+    INCREF_V rax, rdx
     mov rcx, [r13 + TC_OWNER]
     TC_UNLOCK_SLOT r8
     jmp .tlc_out
@@ -272,9 +265,8 @@ DEF_FUNC type_lookup_cached, TLC_FRAME
 
 .tlc_miss_unlock:
     TC_UNLOCK_SLOT r8
-    call tc_walk                        ; rax/edx = owned value, rcx = owner
+    call tc_walk                        ; rax = owned Value (or 0), rcx = owner
     mov [rbp - TLC_RESVAL], rax
-    mov [rbp - TLC_RESTAG], edx
     mov [rbp - TLC_RESOWN], rcx
     mov r13, [rbp - TLC_SLOT]
     mov r8, [rbp - TLC_IDX]
@@ -288,10 +280,8 @@ DEF_FUNC type_lookup_cached, TLC_FRAME
     jne .tlc_skip_fill
 
     mov rax, [rbp - TLC_RESVAL]
-    mov edx, [rbp - TLC_RESTAG]
     mov rcx, [rbp - TLC_RESOWN]
     mov [r13 + TC_VALUE], rax
-    mov [r13 + TC_TAG], edx
     mov [r13 + TC_OWNER], rcx
     mov [r13 + TC_TYPE], rbx
 
@@ -309,7 +299,6 @@ DEF_FUNC type_lookup_cached, TLC_FRAME
     call obj_decref
 .tlc_filled:
     mov rax, [rbp - TLC_RESVAL]
-    mov edx, [rbp - TLC_RESTAG]
     mov rcx, [rbp - TLC_RESOWN]
     jmp .tlc_out
 
@@ -325,7 +314,7 @@ DEF_FUNC type_lookup_cached, TLC_FRAME
 END_FUNC type_lookup_cached
 
 ;; ============================================================================
-;; tc_walk() -> rax = the payload, edx = the tag, rcx = the owner
+;; tc_walk() -> rax = owned Value (or 0), rcx = the owner
 ;;
 ;; The MRO walk itself, over the type and name type_lookup_cached parked in
 ;; its frame.  Only callable from there.
@@ -350,12 +339,11 @@ DEF_FUNC_BARE tc_walk
     jnz .tcw_locked
     extern dict_get_mro_nolock
     call dict_get_mro_nolock
-    jmp .tcw_unpack
+    jmp .tcw_check
 .tcw_locked:
     call dict_get_mro
-.tcw_unpack:
-    V_UNPACK rax, rdx
-    test edx, edx
+.tcw_check:
+    test rax, rax
     jnz .tcw_found
 .tcw_next:
     mov rdi, r14
@@ -373,7 +361,6 @@ DEF_FUNC_BARE tc_walk
 
 .tcw_not_found:
     xor eax, eax
-    xor edx, edx
     xor ecx, ecx
     pop r14
     pop r12

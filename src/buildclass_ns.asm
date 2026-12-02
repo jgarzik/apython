@@ -154,7 +154,6 @@ DEF_FUNC type_apply_set_name, TSN_FRAME
     mov rsi, [rbp - TSN_CLS]            ; owner
     mov rdx, [rbp - TSN_NAME]           ; name
     lea rcx, [rel tsn_name]
-    mov r8d, TAG_PTR
     call dunder_call_3          ; err: 0, absent or raised, goes to .raised_drop
     test rax, rax               ; dunder_call_3 answers with a Value; 0 is the miss
     jz .raised_drop

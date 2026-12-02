@@ -1136,7 +1136,6 @@ DEF_FUNC str_method_translate, TRN_FRAME
     mov rdi, [rbp - TRN_TAB]
     mov rsi, rbx
     V_PACK_I64 rsi, rcx
-    V_UNPACK rsi, rcx
     extern dunder_getitem
     lea rdx, [rel dunder_getitem]
     call dunder_call_2          ; -> a Value, already packed  ; err: 0, absent or raised, is tested below

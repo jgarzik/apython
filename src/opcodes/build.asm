@@ -236,6 +236,7 @@ DEF_FUNC_BARE op_binary_subscr
     mov rsi, [rsp]            ; key = other
     lea rdx, [rel dunder_getitem]
     mov ecx, [rsp + 16]      ; key tag = other_tag
+    V_PACK rsi, rcx
     call dunder_call_2          ; err: 0, absent or raised, falls through `jnz .subscr_done`
     V_UNPACK rax, rdx           ; returns a Value
     test edx, edx
@@ -1431,6 +1432,7 @@ DEF_FUNC_BARE op_contains_op
     mov rsi, [rsp+8]          ; value = other
     lea rdx, [rel dunder_contains]
     mov rcx, [rsp+24]         ; value tag = other_tag
+    V_PACK rsi, rcx
     call dunder_call_2          ; err: 0, absent or raised, goes to .contains_check_blocked
     V_UNPACK rax, rdx           ; returns a Value
     test edx, edx             ; TAG_NULL = not found
@@ -1657,10 +1659,10 @@ DEF_FUNC_BARE op_contains_op
 
 .contains_gi_loop:
     mov rdi, [rsp + 8 + CN_RIGHT]  ; container
-    mov rsi, [rsp]                  ; index (SmallInt value)
+    mov rsi, [rsp]                  ; index (i64)
+    V_PACK_I64 rsi, rcx
     extern dunder_getitem
     lea rdx, [rel dunder_getitem]
-    mov ecx, TAG_SMALLINT           ; index is SmallInt
     call dunder_call_2          ; err: 0, absent or raised, goes to .contains_gi_null_result
     V_UNPACK rax, rdx           ; returns a Value
     test edx, edx
@@ -1938,7 +1940,6 @@ DEF_FUNC op_binary_slice, BSLC_FRAME
     jz .bslc_not_subscriptable
     mov rsi, [rbp - BSLC_SLICE]
     lea rdx, [rel dunder_getitem]
-    mov ecx, TAG_PTR
     call dunder_call_2          ; err: 0, absent or raised, goes to .bslc_not_subscriptable
     test rax, rax
     jz .bslc_not_subscriptable
@@ -2011,7 +2012,6 @@ DEF_FUNC op_store_slice, SSLC_FRAME
     jz .sslc_no_ass
     mov rsi, [rbp - SSLC_SLICE]
     mov rdx, [rbp - SSLC_VAL]
-    V_UNPACK rdx, r8            ; temporary until dunder_call_3 takes Value
     extern dunder_setitem
     extern dunder_call_3
     lea rcx, [rel dunder_setitem]

@@ -1448,15 +1448,15 @@ DEF_FUNC type_call
     ; every time and churned the entry's owned reference on the way past.
     mov rdi, rbx
     mov rsi, r15
-    call type_lookup_cached     ; rax/edx = the value (owned), rcx = the owner
-    test edx, edx
+    call type_lookup_cached     ; rax = owned Value (or 0), rcx = the owner
+    test rax, rax
     jz .new_not_found
     ; The hand walk stopped AT object_type and the cache walks past it.
     ; object's own __new__ is instance_new's business, not a definition.
     lea rdi, [rel object_type]
     cmp rcx, rdi
     jne .new_found
-    DECREF_VAL rax, rdx
+    DECREF_V rax, rdx
     jmp .new_not_found
 
 .new_not_found:
@@ -1539,9 +1539,9 @@ DEF_FUNC type_call
     jmp .lookup_init
 
 .new_found:
-    ; rax = __new__ func ptr (owned), edx = tag
-    cmp edx, TAG_PTR
-    jne .tc_new_not_ptr
+    ; rax = __new__ Value (owned)
+    V_TEST_PTR rax, rdx
+    ja .tc_new_not_ptr
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel staticmethod_type]
     cmp rcx, rdx
@@ -1653,7 +1653,7 @@ DEF_FUNC type_call
     mov rdi, [r14 + PyObject.ob_type]
     mov rsi, r15
     call type_lookup_cached
-    test edx, edx
+    test rax, rax
     jnz .init_found
 
     ; __init__ not found anywhere
@@ -1680,7 +1680,7 @@ DEF_FUNC type_call
     lea r8, [rel object_type]
     cmp rcx, r8
     jne .init_is_defined
-    DECREF_VAL rax, rdx
+    DECREF_V rax, rdx
     TC_REFUSE_EXTRA_ARGS 0
     jmp .no_init
 .init_is_defined:
@@ -1730,7 +1730,6 @@ DEF_FUNC type_call
     mov rsi, r14                        ; arg1 = the instance
     mov rdx, [r14 + PyObject.ob_type]   ; arg2 = its type
     lea rcx, [rel dunder_get]           ; the dunder's name
-    mov r8d, TAG_PTR                    ; arg2 is always a heap pointer
     call dunder_call_3          ; err: 0, absent or raised, goes to .init_bind_raised
     V_UNPACK rax, rdx
     test edx, edx
