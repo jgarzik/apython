@@ -1621,12 +1621,24 @@ SA_ARG_SZ   equ 32
 .sa_class_no_wr_pre:
     mov rdi, r13
     call obj_incref
+    OBJ_LOCK rbx
     mov rdi, r13
     xchg [rbx + PyObject.ob_type], rdi
+    OBJ_UNLOCK rbx
     test qword [rdi + PyTypeObject.tp_flags], TYPE_FLAG_WEAKREF
     jz .sa_class_no_wr_post
     lock or qword [r13 + PyTypeObject.tp_flags], TYPE_FLAG_WEAKREF
 .sa_class_no_wr_post:
+    extern rt_threaded
+    cmp byte [rel rt_threaded], 0
+    je .sa_class_decref_old
+    push rdi
+    push rdi
+    extern ic_read_quiesce
+    call ic_read_quiesce
+    pop rdi
+    pop rax
+.sa_class_decref_old:
     call obj_decref
     jmp .sa_ok
 .sa_class_del_err:

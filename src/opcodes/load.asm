@@ -1031,9 +1031,11 @@ DEF_FUNC op_load_attr, LA_FRAME
     jmp .la_method_push            ; built-in tp_getattr → [func, self]
 
 .la_ic_check:
+%ifdef NO_THREADED_IC
     extern rt_threaded
     cmp byte [rel rt_threaded], 0
     jne .la_method_push
+%endif
 
     ; Verify type has tp_dict with valid dk_version
     mov rdi, [rbp - LA_OBJ]        ; obj Value
@@ -1050,20 +1052,38 @@ DEF_FUNC op_load_attr, LA_FRAME
     shr rax, TYPE_VERSION_SHIFT
     test eax, eax
     jz .la_method_push             ; no version: not cacheable
-    mov [rbx], eax                 ; CACHE[+0] = type version
-    mov rax, [rbp - LA_ATTR]
-    mov [rbx + 6], rax             ; CACHE[+6] = descr (8 bytes unaligned)
     ; Dictless immutable static builtin type with no tp_getattr (dict, list,
-    ; str, set, tuple, bytes, ...): single tp_version guard suffices!
+    ; str, set, tuple, bytes, ...): single tp_version guard suffices and is
+    ; lock-free in free-threaded mode (static tp_dict is immutable and builtin
+    ; descriptors are immortal).  Monotonic single-shot CACHE under rt_threaded.
     test r8, TYPE_FLAG_HEAPTYPE | TYPE_FLAG_METATYPE
     jnz .la_ic_with_values
     cmp qword [rcx + PyTypeObject.tp_dictoffset], 0
     jne .la_ic_with_values
     cmp qword [rcx + PyTypeObject.tp_getattr], 0
     jne .la_ic_with_values
+    extern ic_spec_lock
+    RT_LOCK_GATED ic_spec_lock
+    extern rt_threaded
+    cmp byte [rel rt_threaded], 0
+    je .la_ic_nd_write
+    cmp dword [rbx], 0
+    jne .la_ic_nd_unlock           ; already published in MT: keep CACHE immutable
+.la_ic_nd_write:
+    mov [rbx], eax                 ; CACHE[+0] = type version
+    mov rax, [rbp - LA_ATTR]
+    mov [rbx + 6], rax             ; CACHE[+6] = descr (8 bytes unaligned)
     mov byte [rbx - 2], OP_LOAD_ATTR_METHOD_NO_DICT
+.la_ic_nd_unlock:
+    RT_UNLOCK_GATED ic_spec_lock
     jmp .la_method_push
 .la_ic_with_values:
+    extern rt_threaded
+    cmp byte [rel rt_threaded], 0
+    jne .la_method_push
+    mov [rbx], eax                 ; CACHE[+0] = type version
+    mov rax, [rbp - LA_ATTR]
+    mov [rbx + 6], rax             ; CACHE[+6] = descr (8 bytes unaligned)
     mov rdx, [rdx + PyDictObject.dk_version]
     mov word [rbx + 4], dx         ; CACHE[+4] = dk_version (low 16 bits)
     mov byte [rbx - 2], OP_LOAD_ATTR_METHOD_WITH_VALUES

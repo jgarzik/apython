@@ -1293,14 +1293,30 @@ op_resume:
     CHECK_EVAL_SIGNALS
     DISPATCH
 .resume_quicken:
-    cmp byte [rel rt_threaded], 0
-    jne .resume_done_quicken
     cmp qword [rel eval_hook_mask], 0
     jne .resume_done_quicken
+    cmp byte [rel rt_threaded], 0
+    jne .resume_quicken_mt
     mov rdi, rax
     extern code_quicken
     call code_quicken
     jmp .resume_done_quicken
+.resume_quicken_mt:
+%ifdef NO_THREADED_IC
+    jmp .resume_done_quicken
+%else
+    extern ic_spec_lock
+    RT_LOCK ic_spec_lock
+    cmp dword [rax + PyCodeObject.co_quickened], 0
+    jne .resume_quicken_unlock
+    cmp qword [rel eval_hook_mask], 0
+    jne .resume_quicken_unlock
+    mov rdi, rax
+    call code_quicken
+.resume_quicken_unlock:
+    RT_UNLOCK ic_spec_lock
+    jmp .resume_done_quicken
+%endif
 
 ; op_interpreter_exit - INTERPRETER_EXIT opcode (3)
 ; Pop the return value from the value stack and return from eval_frame.

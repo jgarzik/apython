@@ -277,6 +277,7 @@ CALL_MACROS = ('DECREF', 'DECREF_REG', 'DECREF_OBJ', 'DECREF_V', 'XDECREF_V',
                'NO_KEYWORDS_RET', 'NO_KEYWORDS_TP_INIT_RET',
                'OBJ_LOCK', 'OBJ_UNLOCK', 'OBJ_LOCK2', 'OBJ_UNLOCK2',
                'RT_LOCK', 'RT_UNLOCK', 'RT_LOCK_GATED', 'RT_UNLOCK_GATED',
+               'IC_READ_LOCK_VM', 'IC_READ_UNLOCK_VM',
                'ALLOW_THREADS_BEGIN', 'ALLOW_THREADS_END', 'BLOCKING_CALL',
                'VISIT_PTR', 'VISIT_V', 'V_PACK_I64')
 CALLS_RE = r'^\s*(?:call\s|(?:%s)\b)' % '|'.join(CALL_MACROS)
@@ -1438,7 +1439,8 @@ for _r, _aliases in (
 
 SYSV_CALLER_SAVED = frozenset(('rax', 'rcx', 'rdx', 'rsi', 'rdi', 'r8', 'r9', 'r10', 'r11'))
 LEAF_PRESERVE_MACROS = frozenset(('OBJ_LOCK', 'OBJ_UNLOCK', 'OBJ_LOCK2', 'OBJ_UNLOCK2',
-                                  'RT_LOCK', 'RT_UNLOCK', 'RT_LOCK_GATED', 'RT_UNLOCK_GATED'))
+                                  'RT_LOCK', 'RT_UNLOCK', 'RT_LOCK_GATED', 'RT_UNLOCK_GATED',
+                                  'IC_READ_LOCK_VM', 'IC_READ_UNLOCK_VM'))
 
 _WRITE_DST_RE = re.compile(
     r'^(?:lock\s+)?(?:mov|movzx|movsx|movsxd|lea|add|sub|xor|or|and|inc|dec|'

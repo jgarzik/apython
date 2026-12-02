@@ -875,6 +875,11 @@ DEF_FUNC_BARE op_load_attr_method_no_dict_s1
 
 .lamnd_s1_deopt:
     VPUSH r14
+    extern rt_threaded
+    cmp byte [rel rt_threaded], 0
+    jne .lamnd_s1_deopt_mt
+    mov dword [rbx], 0
+.lamnd_s1_deopt_mt:
     mov byte [rbx - 2], OP_LOAD_ATTR
     jmp op_load_attr
 END_FUNC op_load_attr_method_no_dict_s1

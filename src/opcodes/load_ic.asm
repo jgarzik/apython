@@ -189,6 +189,11 @@ DEF_FUNC_BARE op_load_attr_method_no_dict
     DISPATCH
 
 .lamnd_deopt:
+    extern rt_threaded
+    cmp byte [rel rt_threaded], 0
+    jne .lamnd_deopt_mt
+    mov dword [rbx], 0              ; ST: allow fresh re-specialization
+.lamnd_deopt_mt:
     mov byte [rbx - 2], OP_LOAD_ATTR
     jmp op_load_attr
 END_FUNC op_load_attr_method_no_dict
@@ -896,10 +901,10 @@ END_FUNC op_store_attr_slot
 ;; code_quicken(rdi = PyCodeObject*) -> nothing
 ;;
 ;; One-shot linear quickening pass called from op_resume on first execution
-;; (when rt_threaded == 0 and eval_hook_mask == 0).  Rewrites only the FIRST
-;; opcode byte of empirically hottest adjacent pairs (leaving the second
-;; instruction intact so mid-pair jump targets stay valid and
-;; code_despecialize_buf restores canonical bytecode byte-for-byte):
+;; (when eval_hook_mask == 0; serialized by ic_spec_lock when rt_threaded != 0).
+;; Rewrites only the FIRST opcode byte of empirically hottest adjacent pairs
+;; (leaving the second instruction intact so mid-pair jump targets stay valid
+;; and code_despecialize_buf restores canonical bytecode byte-for-byte):
 ;;
 ;;   LOAD_FAST  + LOAD_FAST     -> OP_LOAD_FAST_LOAD_FAST (214)
 ;;   STORE_FAST + LOAD_FAST     -> OP_STORE_FAST_LOAD_FAST (215)
@@ -910,10 +915,12 @@ END_FUNC op_store_attr_slot
 ;; Never fuses across EXTENDED_ARG (144), and leaves STORE_FAST untouched when
 ;; immediately preceded by FOR_ITER (93) or BINARY_OP +/- (122) so runtime
 ;; specialization can form FOR_ITER_RANGE_STORE_FAST / ADD/SUB_INT_STORE_FAST.
+;; Publishes co_quickened = 1 LAST so concurrent readers never observe partial
+;; quickening.
 ;; ============================================================================
 global code_quicken
 DEF_FUNC_BARE code_quicken
-    mov dword [rdi + PyCodeObject.co_quickened], 1
+    push rdi                        ; save PyCodeObject* for release publish
     lea r8, [rdi + PyCodeObject.co_code]
     mov r9d, [rdi + PyCodeObject.co_code_len]
     xor ecx, ecx                    ; byte offset i
@@ -1023,6 +1030,8 @@ DEF_FUNC_BARE code_quicken
     jmp .cq_loop
 
 .cq_done:
+    pop rdi
+    mov dword [rdi + PyCodeObject.co_quickened], 1
     ret
 END_FUNC code_quicken
 

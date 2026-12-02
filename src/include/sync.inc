@@ -63,6 +63,11 @@ BRC_NBUCKETS       equ 64
 BRC_BUCKET_MASK    equ (BRC_NBUCKETS - 1)
 BRC_BUCKET_STRIDE  equ 64       ; cache-line padded per bucket
 
+; Striped per-thread IC reader locks (cache-line padded, indexed by ts_tid & 63)
+IC_READ_LOCK_CNT    equ 64
+IC_READ_LOCK_MASK   equ (IC_READ_LOCK_CNT - 1)
+IC_READ_LOCK_STRIDE equ 64
+
 ; ---------------------------------------------------------------------------
 ; Leaf per-object locking macros.  Preserve ALL registers (only flags change).
 ; ---------------------------------------------------------------------------
@@ -161,6 +166,20 @@ BRC_BUCKET_STRIDE  equ 64       ; cache-line padded per bucket
     extern rt_mutex_unlock_p
     call rt_mutex_unlock_p
     pop rdi
+%endmacro
+
+; Thread-indexed IC read-side stripe lock (r15 = ThreadState*, preserves ALL GPRs).
+; Used on free-threaded IC read paths (already known rt_threaded != 0) so
+; concurrent readers hit private L1 cache lines while rare mutators quiesce
+; with ic_read_quiesce().  Strictly leaf: never acquire OBJ_LOCK inside.
+%macro IC_READ_LOCK_VM 0
+    extern ic_read_lock_vm
+    call ic_read_lock_vm
+%endmacro
+
+%macro IC_READ_UNLOCK_VM 0
+    extern ic_read_unlock_vm
+    call ic_read_unlock_vm
 %endmacro
 
 %endif ; SYNC_INC

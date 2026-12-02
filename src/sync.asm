@@ -74,6 +74,15 @@ global brc_buckets
 brc_buckets:    resb (BRC_NBUCKETS * BRC_BUCKET_STRIDE)
 alignb 64
 brc_pending_total: resq 1
+alignb 64
+; Global leaf lock serializing cold IC installs and one-shot code_quicken.
+global ic_spec_lock
+ic_spec_lock:   resd 1
+alignb 64
+; 64 cache-line-padded per-thread IC read locks (indexed by ts_tid & 63).
+; Readers hit private L1 lines; rare mutators quiesce via ic_read_quiesce().
+global ic_read_locks
+ic_read_locks:  resb (IC_READ_LOCK_CNT * IC_READ_LOCK_STRIDE)
 
 section .text
 
@@ -254,6 +263,124 @@ DEF_FUNC_BARE rt_mutex_unlock_p
     pop rax
     ret
 END_FUNC rt_mutex_unlock_p
+
+;; ============================================================================
+;; ic_read_lock_vm() -> nothing (r15 = ThreadState*)
+;; ABI: preserve
+;; Clobbers: none
+;;
+;; Acquire this thread's private cache-line-padded IC reader stripe
+;; (ic_read_locks[ts_tid & 63]).  Preserves EVERY GPR (flags change).
+;; ============================================================================
+global ic_read_lock_vm
+DEF_FUNC_BARE ic_read_lock_vm
+    push rax
+    push rdx
+    push rdi
+    mov edi, [gs:ThreadState.ts_tid]
+    and edi, IC_READ_LOCK_MASK
+    shl rdi, 6
+    lea rax, [rel ic_read_locks]
+    add rdi, rax
+    xor eax, eax
+    mov edx, 1
+    lock cmpxchg [rdi], edx
+    jnz .irl_slow
+    pop rdi
+    pop rdx
+    pop rax
+    ret
+.irl_slow:
+    call rt_mutex_lock_p
+    pop rdi
+    pop rdx
+    pop rax
+    ret
+END_FUNC ic_read_lock_vm
+
+;; ============================================================================
+;; ic_read_unlock_vm() -> nothing (r15 = ThreadState*)
+;; ABI: preserve
+;; Clobbers: none
+;;
+;; Release this thread's private IC reader stripe.  Preserves EVERY GPR.
+;; ============================================================================
+global ic_read_unlock_vm
+DEF_FUNC_BARE ic_read_unlock_vm
+    push rax
+    push rdi
+    mov edi, [gs:ThreadState.ts_tid]
+    and edi, IC_READ_LOCK_MASK
+    shl rdi, 6
+    lea rax, [rel ic_read_locks]
+    add rdi, rax
+    xor eax, eax
+    xchg [rdi], eax
+    cmp eax, 2
+    je .iru_wake
+    pop rdi
+    pop rax
+    ret
+.iru_wake:
+    push rcx
+    push rdx
+    push rsi
+    push r8
+    push r9
+    push r10
+    push r11
+    mov eax, SYS_futex
+    mov esi, FUTEX_WAKE_PRIVATE
+    mov edx, 1
+    xor r10d, r10d
+    xor r8d, r8d
+    xor r9d, r9d
+    syscall
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rsi
+    pop rdx
+    pop rcx
+    pop rdi
+    pop rax
+    ret
+END_FUNC ic_read_unlock_vm
+
+;; ============================================================================
+;; ic_read_quiesce() -> nothing
+;;
+;; Quiescence barrier for rare mutators of IC-shared dicts (globals, builtins)
+;; and class attributes (type_setattr, __class__ reassignment): acquires and
+;; releases every stripe of ic_read_locks[0..63] so every concurrent lock-free
+;; IC reader has finished reading/INCREFing before old tables/values are freed.
+;; ============================================================================
+global ic_read_quiesce
+DEF_FUNC ic_read_quiesce
+    cmp byte [rel rt_threaded], 0
+    je .irq_done
+    push rbx
+    push r12
+    lea rbx, [rel ic_read_locks]
+    xor r12d, r12d
+.irq_loop:
+    cmp r12d, IC_READ_LOCK_CNT
+    jae .irq_out
+    mov rdi, rbx
+    call rt_mutex_lock
+    mov rdi, rbx
+    call rt_mutex_unlock
+    add rbx, IC_READ_LOCK_STRIDE
+    inc r12d
+    jmp .irq_loop
+.irq_out:
+    pop r12
+    pop rbx
+.irq_done:
+    leave
+    ret
+END_FUNC ic_read_quiesce
 
 ;; ============================================================================
 ;; rt_mutex_lock2_p(rdi = mutex1, rsi = mutex2) -> nothing

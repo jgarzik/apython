@@ -943,6 +943,11 @@ DEF_FUNC dict_method_popitem
 .dpopitem_ver_store:
     mov [rbx + PyDictObject.dk_version], rax
     OBJ_UNLOCK rbx
+    cmp dword [rbx + PyDictObject.dk_flags], 0
+    je .dpopitem_no_quiesce
+    extern ic_read_quiesce
+    call ic_read_quiesce
+.dpopitem_no_quiesce:
 
     ; Build (key, value) 2-tuple; owns r13 and r14 directly
     mov edi, 2

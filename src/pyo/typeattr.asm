@@ -994,6 +994,8 @@ DEF_FUNC type_setattr
     call type_clear_version_tree
     extern type_cache_quiesce
     call type_cache_quiesce
+    extern ic_read_quiesce
+    call ic_read_quiesce
     pop rdx
     pop rdx
     pop rsi

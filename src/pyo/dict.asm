@@ -149,8 +149,9 @@ DEF_FUNC dict_copy_shallow      ; 4 pushes, so rsp stays 16-aligned
     mov [r12 + PyDictObject.dk_tombstones], rax
     mov rax, [rbx + PyDictObject.ob_size]
     mov [r12 + PyDictObject.ob_size], rax
-    mov rax, [rbx + PyDictObject.dk_kind]
-    mov [r12 + PyDictObject.dk_kind], rax
+    mov eax, [rbx + PyDictObject.dk_kind]
+    mov [r12 + PyDictObject.dk_kind], eax
+    mov dword [r12 + PyDictObject.dk_flags], 0
 
     ; One reference for each key and value the copy now holds.  A hole in the
     ; dense array carries a zero key and owns nothing.
@@ -214,7 +215,7 @@ DEF_FUNC dict_release_tables, 8         ; + 1 push = 16, 16-aligned
     mov rdi, [rbx + PyDictObject.dk_indices]
     call ap_free
     mov qword [rbx + PyDictObject.capacity], 1
-    mov qword [rbx + PyDictObject.dk_kind], 1   ; no keys left to disprove it
+    mov dword [rbx + PyDictObject.dk_kind], 1   ; no keys left to disprove it
     lea rax, [rel dict_empty_entries]
     mov [rbx + PyDictObject.entries], rax
     lea rax, [rel dict_empty_indices]
@@ -265,11 +266,18 @@ DEF_FUNC dict_clear_all, DCA_FRAME
     jmp .dca_reset
 
 .dca_detach:
+    mov qword [rbx + PyDictObject.dk_nentries], 0
+    cmp dword [rbx + PyDictObject.dk_flags], 0
+    je .dca_no_quiesce
+    extern ic_read_quiesce
+    call ic_read_quiesce
+.dca_no_quiesce:
+    lea rcx, [rel dict_empty_entries]
     mov [rbx + PyDictObject.entries], rcx
     lea rcx, [rel dict_empty_indices]
     mov [rbx + PyDictObject.dk_indices], rcx
     mov qword [rbx + PyDictObject.capacity], 1
-    mov qword [rbx + PyDictObject.dk_kind], 1   ; no keys left to disprove it
+    mov dword [rbx + PyDictObject.dk_kind], 1   ; no keys left to disprove it
 
 .dca_reset:
     mov qword [rbx + PyDictObject.ob_size], 0
@@ -657,7 +665,7 @@ END_FUNC dict_get_mro
 ;; ============================================================================
 global dict_get_mro_nolock
 DEF_FUNC_BARE dict_get_mro_nolock
-    cmp qword [rdi + PyDictObject.dk_kind], 0
+    cmp dword [rdi + PyDictObject.dk_kind], 0
     je dict_get_mro
     mov r8, [rsi + PyStrObject.ob_hash]
     cmp r8, -1
@@ -800,7 +808,7 @@ DEF_FUNC dict_lookup, DL_FRAME
 .dl_str_have_hash:
     mov [rbp - DL_HASH], rax
     OBJ_LOCK rdi
-    cmp qword [rdi + PyDictObject.dk_kind], 0
+    cmp dword [rdi + PyDictObject.dk_kind], 0
     je .dl_generic_setup        ; a key of some other type is in the table
     DL_SETUP
     jmp .dls_probe
@@ -1030,11 +1038,12 @@ END_FUNC dict_get_index
 DR_DICT  equ 8
 DR_OLDE  equ 16
 DR_OLDN  equ 24
-DR_FRAME equ 40            ; + 3 pushes = 64, 16-aligned
+DR_FRAME equ 32            ; + 4 pushes = 64, 16-aligned
 DEF_FUNC dict_resize_to, DR_FRAME
     push rbx
     push r12
     push r13
+    push r14
     mov rbx, rdi
     mov r12, rsi                ; the capacity asked for
     mov [rbp - DR_DICT], rbx
@@ -1042,6 +1051,15 @@ DEF_FUNC dict_resize_to, DR_FRAME
     mov [rbp - DR_OLDE], rax
     mov rax, [rbx + PyDictObject.dk_nentries]
     mov [rbp - DR_OLDN], rax
+    ; If this dict has lock-free IC readers (globals/builtins), hide entries
+    ; via dk_nentries = 0 and quiesce all reader stripes before swapping/freeing
+    ; tables; keep dk_nentries == 0 until the new dense array is fully copied.
+    mov qword [rbx + PyDictObject.dk_nentries], 0
+    cmp dword [rbx + PyDictObject.dk_flags], 0
+    je .dr_no_quiesce
+    extern ic_read_quiesce
+    call ic_read_quiesce
+.dr_no_quiesce:
     ; r12, not rcx: ap_free below is a call and rcx is caller-saved.
     mov rdi, [rbx + PyDictObject.dk_indices]
     lea rax, [rel dict_empty_indices]
@@ -1054,9 +1072,11 @@ DEF_FUNC dict_resize_to, DR_FRAME
     call dict_alloc_tables
 
     ; Re-append the live entries in their existing order, dropping holes.
-    mov qword [rbx + PyDictObject.dk_nentries], 0
+    ; Track new dense count in r14 and publish dk_nentries only after all
+    ; entries are copied so concurrent IC readers never see partial entries.
     mov qword [rbx + PyDictObject.dk_tombstones], 0
     xor r12d, r12d              ; index into prior dense array
+    xor r14d, r14d              ; index into new dense array
 .dr_loop:
     cmp r12, [rbp - DR_OLDN]
     jge .dr_done
@@ -1080,10 +1100,9 @@ DEF_FUNC dict_resize_to, DR_FRAME
     DICT_PROBE_NEXT rdx, r8, rcx
     jmp .dr_probe
 .dr_place:
-    mov rdi, [rbx + PyDictObject.dk_nentries]
-    mov [rsi + rdx*8], rdi
+    mov [rsi + rdx*8], r14
     mov rsi, [rbx + PyDictObject.entries]
-    imul rcx, rdi, DICT_ENTRY_SIZE
+    imul rcx, r14, DICT_ENTRY_SIZE
     add rsi, rcx
     mov rcx, [rax + DictEntry.hash]
     mov [rsi + DictEntry.hash], rcx
@@ -1091,19 +1110,21 @@ DEF_FUNC dict_resize_to, DR_FRAME
     mov [rsi + DictEntry.key], rcx
     mov rcx, [rax + DictEntry.value]
     mov [rsi + DictEntry.value], rcx
-    inc qword [rbx + PyDictObject.dk_nentries]
+    inc r14
 
 .dr_next:
     inc r12
     jmp .dr_loop
 
 .dr_done:
+    mov [rbx + PyDictObject.dk_nentries], r14
     mov rdi, [rbp - DR_OLDE]
     lea rax, [rel dict_empty_entries]
     cmp rdi, rax
     je .dr_out
     call ap_free
 .dr_out:
+    pop r14
     pop r13
     pop r12
     pop rbx
@@ -1352,6 +1373,11 @@ DEF_FUNC_LOCAL dict_set_impl, DS_FRAME
 .ds_upd_val_owned:
     DICT_STAMP_VERSION rbx, rax
     OBJ_UNLOCK rbx
+    cmp dword [rbx + PyDictObject.dk_flags], 0
+    je .ds_upd_no_quiesce
+    extern ic_read_quiesce
+    call ic_read_quiesce
+.ds_upd_no_quiesce:
     DECREF_V r12, rax
     test byte [rbp - DS_STEAL], 2
     jz .ds_done
@@ -1369,7 +1395,7 @@ DEF_FUNC_LOCAL dict_set_impl, DS_FRAME
     ; good.  Only an INSERT can do it: a lookup that misses changes nothing,
     ; and a delete leaves the remaining keys as they were.  CPython rebuilds
     ; the whole table here; one word is enough for the one bit we use.
-    cmp qword [rbx + PyDictObject.dk_kind], 0
+    cmp dword [rbx + PyDictObject.dk_kind], 0
     je .ds_kind_known
     mov rax, [rbp - DS_KEY]
     V_TEST_PTR rax, rcx
@@ -1379,7 +1405,7 @@ DEF_FUNC_LOCAL dict_set_impl, DS_FRAME
     cmp rcx, rax
     je .ds_kind_known
 .ds_not_str:
-    mov qword [rbx + PyDictObject.dk_kind], 0
+    mov dword [rbx + PyDictObject.dk_kind], 0
 .ds_kind_known:
     ; Room for one more dense entry?
     mov rax, [rbx + PyDictObject.dk_nentries]
@@ -1511,7 +1537,7 @@ DEF_FUNC dict_setdefault, DSD_FRAME
     mov r13, r8                 ; hash
 
     ; Update dk_kind if key is not an exact str.
-    cmp qword [rbx + PyDictObject.dk_kind], 0
+    cmp dword [rbx + PyDictObject.dk_kind], 0
     je .dsd_kind_known
     mov rax, [rbp - DSD_KEY]
     V_TEST_PTR rax, rcx
@@ -1521,7 +1547,7 @@ DEF_FUNC dict_setdefault, DSD_FRAME
     cmp rcx, rax
     je .dsd_kind_known
 .dsd_not_str:
-    mov qword [rbx + PyDictObject.dk_kind], 0
+    mov dword [rbx + PyDictObject.dk_kind], 0
 .dsd_kind_known:
 
     ; Ensure room for one more dense entry.
@@ -1806,6 +1832,12 @@ DEF_FUNC dict_del, DD_FRAME
     inc qword [rbx + PyDictObject.dk_tombstones]
     DICT_STAMP_VERSION rbx, rax
     OBJ_UNLOCK rbx
+    cmp dword [rbx + PyDictObject.dk_flags], 0
+    je .dd_release
+    mov r12, rdi
+    extern ic_read_quiesce
+    call ic_read_quiesce
+    mov rdi, r12
 
 .dd_release:
     ; The table no longer refers to either of these, so whatever a __del__
@@ -2074,6 +2106,11 @@ DEF_FUNC dict_pop_key, DPK_FRAME
     inc qword [rbx + PyDictObject.dk_tombstones]
     DICT_STAMP_VERSION rbx, rax
     OBJ_UNLOCK rbx
+    cmp dword [rbx + PyDictObject.dk_flags], 0
+    je .dpk_no_quiesce
+    extern ic_read_quiesce
+    call ic_read_quiesce
+.dpk_no_quiesce:
     DECREF_V r13, rcx           ; release key outside lock
     mov rax, [rbp - DPK_VAL]
     pop r13
