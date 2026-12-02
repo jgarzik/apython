@@ -51,6 +51,7 @@ extern cg_await_value
 extern cg_push_handler
 extern cg_pop_handler
 extern none_singleton
+extern tuple_type
 
 
 ; --- Named frame-layout constants ---
@@ -376,6 +377,7 @@ DEF_FUNC cg_comp_body, CB2_FRAME
     mov rdx, r13
     xor ecx, ecx
     xor r8d, r8d
+    xor r9d, r9d
     call cg_comp_clause
     test eax, eax
     jz .fail
@@ -427,13 +429,16 @@ END_FUNC cg_comp_body
 
 ;; ============================================================================
 ;; cg_comp_clause(Comp *c, CompUnit *u, uint32_t node, uint64_t i,
-;;                int on_stack) -> 1 ok, 0 error
+;;                int on_stack, uint64_t depth) -> 1 ok, 0 error
 ;; One `for` clause, with the remaining ones -- and finally the element --
 ;; nested inside it.
 ;;
 ;; `on_stack` says where the OUTERMOST iterator comes from: a nested
 ;; comprehension is a function and takes it as the parameter `.0`, an inlined
 ;; one has it on the stack already.  It only matters for clause 0.
+;; `depth` counts live iterators currently on the stack above the accumulator
+;; (may be less than `i` when an inner clause uses the 1-element assignment
+;; idiom `for y in [expr]`).
 ;; ============================================================================
 CC5_I     equ 32
 CC5_LINE  equ 40
@@ -446,7 +451,8 @@ CC5_KIND  equ 88
 CC5_CONT  equ 96
 CC5_ASYNC equ 104
 CC5_STACK equ 112         ; is the outermost iterator already on the stack?
-CC5_FRAME equ 120         ; + 3 pushes = 144
+CC5_DEPTH equ 120         ; live iterators on the stack above accumulator
+CC5_FRAME equ 136         ; + 3 pushes = 160
 DEF_FUNC cg_comp_clause, CC5_FRAME
     push rbx
     push r12
@@ -456,6 +462,7 @@ DEF_FUNC cg_comp_clause, CC5_FRAME
     mov r13, rdx
     mov [rbp - CC5_I], rcx
     mov [rbp - CC5_STACK], r8
+    mov [rbp - CC5_DEPTH], r9
 
     mov rdi, rbx
     mov rsi, r13
@@ -475,7 +482,7 @@ DEF_FUNC cg_comp_clause, CC5_FRAME
     mov rdi, rbx
     mov rsi, r12
     mov rdx, r13
-    mov rcx, [rbp - CC5_N]
+    mov rcx, [rbp - CC5_DEPTH]
     call cg_comp_element
     jmp .ret
 
@@ -514,6 +521,130 @@ DEF_FUNC cg_comp_clause, CC5_FRAME
     jz .fail
     jmp .loop_top
 .inner_iter:
+    ; Sync inner clause assignment idiom: `for y in [expr]` or `for y in (expr,)`
+    ; (including constant-folded 1-tuple) evaluates expr once and stores directly
+    ; into target without GET_ITER / FOR_ITER / END_FOR.
+    cmp qword [rbp - CC5_ASYNC], 0
+    jne .inner_iter_loop
+    mov rdi, rbx
+    mov rsi, [rbp - CC5_CL]
+    call ast_at
+    mov esi, [rax + AstNode.b]
+    mov rdi, rbx
+    call ast_at
+    movzx ecx, byte [rax + AstNode.kind]
+    cmp ecx, AST_LIST
+    je .check_single_seq
+    cmp ecx, AST_TUPLE
+    je .check_single_seq
+    cmp ecx, AST_CONST
+    jne .inner_iter_loop
+    mov esi, [rax + AstNode.a]
+    mov rdi, rbx
+    call ast_obj_at
+    V_TEST_PTR rax, rcx
+    ja .inner_iter_loop
+    test rax, rax
+    jz .inner_iter_loop
+    mov rcx, [rax + PyObject.ob_type]
+    lea rdx, [rel tuple_type]
+    cmp rcx, rdx
+    jne .inner_iter_loop
+    cmp qword [rax + PyTupleObject.ob_size], 1
+    jne .inner_iter_loop
+    ; 1-element constant tuple: LOAD_CONST item[0]
+    mov rax, [rax + PyTupleObject.ob_item]
+    mov rsi, [rax]
+    mov rdi, r12
+    call cg_const
+    mov rdx, rax
+    mov rdi, r12
+    mov esi, OP_LOAD_CONST
+    mov rcx, [rbp - CC5_LINE]
+    call cg_emit
+    jmp .single_assign
+
+.check_single_seq:
+    cmp dword [rax + AstNode.nchild], 1
+    jne .inner_iter_loop
+    mov rsi, rax
+    xor edx, edx
+    mov rdi, rbx
+    call ast_child
+    push rax
+    push rax                            ; 16-byte aligned
+    mov rdi, rbx
+    mov rsi, rax
+    call ast_at
+    cmp byte [rax + AstNode.kind], AST_STARRED
+    pop rdx
+    pop rdx
+    je .inner_iter_loop
+    mov rdi, rbx
+    mov rsi, r12
+    call cg_expr
+    test eax, eax
+    jz .fail
+
+.single_assign:
+    mov rdi, rbx
+    mov rsi, [rbp - CC5_CL]
+    call ast_at
+    mov edx, [rax + AstNode.a]
+    mov rdi, rbx
+    mov rsi, r12
+    call cg_store
+    test eax, eax
+    jz .fail
+
+    mov rdi, r12
+    call cg_label_new
+    mov [rbp - CC5_EXIT], rax
+
+    mov qword [rbp - CC5_J], 0
+.sa_cond:
+    mov rdi, rbx
+    mov rsi, [rbp - CC5_CL]
+    call ast_at
+    mov ecx, [rax + AstNode.nchild]
+    cmp [rbp - CC5_J], rcx
+    jae .sa_nest
+    mov rsi, rax
+    mov rdx, [rbp - CC5_J]
+    mov rdi, rbx
+    call ast_child
+    mov rdx, rax
+    mov rdi, rbx
+    mov rsi, r12
+    call cg_expr
+    test eax, eax
+    jz .fail
+    mov rdi, r12
+    mov esi, OP_POP_JUMP_IF_FALSE
+    mov rdx, [rbp - CC5_EXIT]
+    mov rcx, [rbp - CC5_LINE]
+    call cg_emit_jump
+    inc qword [rbp - CC5_J]
+    jmp .sa_cond
+
+.sa_nest:
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    mov rcx, [rbp - CC5_I]
+    inc rcx
+    mov r8, [rbp - CC5_STACK]
+    mov r9, [rbp - CC5_DEPTH]           ; no iterator pushed on stack!
+    call cg_comp_clause
+    test eax, eax
+    jz .fail
+    mov rdi, r12
+    mov rsi, [rbp - CC5_EXIT]
+    call cg_label_bind
+    mov eax, 1
+    jmp .ret
+
+.inner_iter_loop:
     mov rdi, rbx
     mov rsi, [rbp - CC5_CL]
     call ast_at
@@ -632,6 +763,8 @@ DEF_FUNC cg_comp_clause, CC5_FRAME
     mov rcx, [rbp - CC5_I]
     inc rcx
     mov r8, [rbp - CC5_STACK]
+    mov r9, [rbp - CC5_DEPTH]
+    inc r9                              ; this clause has 1 live iterator on stack
     call cg_comp_clause
     test eax, eax
     jz .fail

@@ -331,6 +331,9 @@ AST_FUNCTIONTYPE equ 88  ; clist=argument types, a=the return type
 
 AST_COUNT       equ 88
 
+; AstNode.flags bits (AST_CONST only; scope-creating nodes store a scope index)
+AF_FOLDED equ 0x0001
+
 ; AstNode.subkind for expression context
 CTX_LOAD  equ 0
 CTX_STORE equ 1

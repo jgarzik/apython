@@ -1067,11 +1067,8 @@ CB_FRAME  equ 88          ; + 3 pushes = 112
 ;; cg_docstring(Comp *c, CompUnit *u, uint32_t body) -> rax = 1 ok, 0 error
 ;;
 ;; A module or class body whose first statement is a bare string literal binds
-;; it as __doc__.  A function needs nothing here -- func_doc reads co_consts[0],
-;; which the same statement fills -- but a module and a class have to store it
-;; by name, and without that `C.__doc__` was None for every documented class.
-;; Anything else as the first statement, including an expression that merely
-;; begins with a string, leaves __doc__ alone.
+;; it as __doc__.  A function needs nothing here -- func_doc reads co_consts[0]
+;; -- while a module or class must store __doc__ by name.
 ;; ============================================================================
 CDS_UNIT  equ 16
 CDS_LINE  equ 24
@@ -1117,6 +1114,8 @@ DEF_FUNC cg_docstring, CDS_FRAME
     movzx ecx, byte [rax + AstNode.kind]
     cmp ecx, AST_CONST
     jne .cds_none
+    test word [rax + AstNode.flags], AF_FOLDED
+    jnz .cds_none
     mov esi, [rax + AstNode.a]
     mov rdi, rbx
     call ast_obj_at
@@ -1216,6 +1215,8 @@ DEF_FUNC cg_seed_doc_const, CSD_FRAME
     movzx ecx, byte [rax + AstNode.kind]
     cmp ecx, AST_CONST
     jne .csd_none
+    test word [rax + AstNode.flags], AF_FOLDED
+    jnz .csd_none
     mov esi, [rax + AstNode.a]
     mov rdi, rbx
     call ast_obj_at
