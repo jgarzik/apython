@@ -4,10 +4,10 @@
 ; bytecode once the generic handler has seen what the site actually does, and
 ; each of which guards the shape it was specialized for:
 ;
-;   200  LOAD_GLOBAL_MODULE     name found in the module globals
-;   201  LOAD_GLOBAL_BUILTIN    name found in builtins
-;   203  LOAD_ATTR_METHOD       a method reached through the type dict
-;   204  LOAD_ATTR_INSTANCE     a plain attribute reached through the instance
+;   112  LOAD_GLOBAL_MODULE           name found in the module globals
+;   111  LOAD_GLOBAL_BUILTIN          name found in builtins
+;    82  LOAD_ATTR_METHOD_WITH_VALUES a method reached through the type dict
+;    73  LOAD_ATTR_INSTANCE_VALUE     a plain attribute reached through the instance
 ;   240  STORE_ATTR_INSTANCE    a plain attribute written through the instance
 ;   242  LOAD_ATTR_PROPERTY     a @property, whose getter runs without a call
 ;
@@ -46,7 +46,7 @@ extern builtins_dict_global
 section .text
 
 ;; ============================================================================
-;; op_load_global_module (200) -> nothing; pushes the global and dispatches
+;; op_load_global_module (112) -> nothing; pushes the global and dispatches
 ;;
 ;; The specialized LOAD_GLOBAL for a name that was found in the module's own
 ;; globals.  Reads the entry by its cached dense index, which costs neither
@@ -105,7 +105,7 @@ DEF_FUNC_BARE op_load_global_module
 END_FUNC op_load_global_module
 
 ;; ============================================================================
-;; op_load_global_builtin (201) -> nothing; pushes the builtin and dispatches
+;; op_load_global_builtin (111) -> nothing; pushes the builtin and dispatches
 ;;
 ;; The specialized LOAD_GLOBAL for a name that was not in the module globals
 ;; and was found in builtins.  The builtins entry is verified the way the
@@ -161,7 +161,7 @@ DEF_FUNC_BARE op_load_global_builtin
 END_FUNC op_load_global_builtin
 
 ;; ============================================================================
-;; op_load_attr_method_with_values (203) - Specialized LOAD_ATTR for method-style loads
+;; op_load_attr_method_with_values (82) - Specialized LOAD_ATTR for method-style loads
 ;;
 ;; Fast path for flag=1 method loads from type dict (no tp_getattr path).
 ;; Guards: the type's VERSION matches, tp_dict dk_version matches, and the
@@ -315,7 +315,7 @@ DEF_FUNC_BARE op_load_attr_method_with_values
 END_FUNC op_load_attr_method_with_values
 
 ;; ============================================================================
-;; op_load_attr_instance_value (204) -> nothing; replaces TOS with the attribute
+;; op_load_attr_instance_value (73) -> nothing; replaces TOS with the attribute
 ;;
 ;; The data-load counterpart of LOAD_ATTR_METHOD.  A plain `self.x` had no
 ;; inline cache at all: LOAD_ATTR's only one was for methods, so an ordinary
@@ -438,7 +438,7 @@ END_FUNC op_load_attr_instance_value
 
 
 ;; ============================================================================
-;; op_load_attr_property (242) -> nothing; replaces TOS with the getter's result
+;; op_load_attr_property (77) -> nothing; replaces TOS with the getter's result
 ;;
 ;; `self.scale` where scale is a @property.  The generic handler reaches the
 ;; getter through op_load_attr's whole prologue, instance_getattr,
@@ -668,7 +668,7 @@ DEF_FUNC op_load_attr_property, LAP_FRAME
 END_FUNC op_load_attr_property
 
 ;; ============================================================================
-;; op_store_attr_instance_value (240) -> nothing; stores and pops both operands
+;; op_store_attr_instance_value (113) -> nothing; stores and pops both operands
 ;;
 ;; `self.x = v` where x already exists in the instance dict.  The generic
 ;; handler builds an 88-byte frame, saves the exception state, walks the MRO
@@ -798,7 +798,7 @@ END_FUNC op_store_attr_instance_value
 
 
 ;; ============================================================================
-;; op_store_attr_slot (243) -> nothing; writes TOS1 into TOS's __slots__ slot
+;; op_store_attr_slot (148) -> nothing; writes TOS1 into TOS's __slots__ slot
 ;;
 ;; `self.x = v` where x is a __slots__ member.  STORE_ATTR_INSTANCE cannot
 ;; serve it and must not try -- a member descriptor is a data descriptor, and

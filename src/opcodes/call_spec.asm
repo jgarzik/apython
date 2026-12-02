@@ -57,7 +57,7 @@ extern op_call
 section .text
 
 ;; ============================================================================
-;; op_call_py_exact_args (241) -> nothing; replaces the call sequence with its result
+;; op_call_py_exact_args (23) -> nothing; replaces the call sequence with its result
 ;;
 ;; Guards, in the order that rejects soonest:
 ;;   - no keyword names pending

@@ -168,7 +168,7 @@ CMP_GE equ 5
 ; occupy EXACTLY as many bytes as the generic opcode it replaces.
 ; ============================================================================
 
-; BINARY_OP specializations (replace BINARY_OP, 3 bytes, 1 CACHE)
+; BINARY_OP specializations (replace BINARY_OP, 2 bytes, 1 CACHE)
 OP_BINARY_OP_ADD_FLOAT       equ 6
 OP_BINARY_OP_ADD_INT         equ 7
 OP_BINARY_OP_MULTIPLY_FLOAT  equ 13
@@ -176,41 +176,41 @@ OP_BINARY_OP_MULTIPLY_INT    equ 14
 OP_BINARY_OP_SUBTRACT_FLOAT  equ 16
 OP_BINARY_OP_SUBTRACT_INT    equ 18
 
-; BINARY_OP INPLACE_ADD_UNICODE (replace BINARY_OP, 4 bytes, 3 CACHE)
+; BINARY_OP INPLACE_ADD_UNICODE (replace BINARY_OP, 2 bytes, 1 CACHE)
 OP_BINARY_OP_INPLACE_ADD_UNICODE equ 10
 
-; BINARY_SUBSCR specializations (replace BINARY_SUBSCR, 3 bytes, 0 CACHE)
+; BINARY_SUBSCR specializations (replace BINARY_SUBSCR, 2 bytes, 1 CACHE)
 OP_BINARY_SUBSCR_LIST_INT    equ 21
 OP_BINARY_SUBSCR_TUPLE_INT   equ 22
 
-; CALL specialization (replace CALL, 3 bytes, 3 CACHE)
+; CALL specialization (replace CALL, 2 bytes, 3 CACHE)
 OP_CALL_PY_EXACT_ARGS        equ 23
 
-; COMPARE_OP specializations (replace COMPARE_OP, 3 bytes, 1 CACHE)
+; COMPARE_OP specializations (replace COMPARE_OP, 2 bytes, 1 CACHE)
 OP_COMPARE_OP_FLOAT          equ 57
 OP_COMPARE_OP_INT            equ 58
 
-; FOR_ITER specializations (replace FOR_ITER, 3 bytes, 0 CACHE)
+; FOR_ITER specializations (replace FOR_ITER, 2 bytes, 1 CACHE)
 OP_FOR_ITER_LIST             equ 62
 OP_FOR_ITER_RANGE            equ 64
 
-; LOAD_ATTR specializations (replace LOAD_ATTR, 3 bytes, 9 CACHE)
+; LOAD_ATTR specializations (replace LOAD_ATTR, 2 bytes, 9 CACHE)
 OP_LOAD_ATTR_INSTANCE_VALUE  equ 73
 OP_LOAD_ATTR_PROPERTY        equ 77
 OP_LOAD_ATTR_METHOD_WITH_VALUES equ 82
 
-; LOAD_GLOBAL specializations (replace LOAD_GLOBAL, 3 bytes, 1 CACHE)
+; LOAD_GLOBAL specializations (replace LOAD_GLOBAL, 2 bytes, 4 CACHE)
 OP_LOAD_GLOBAL_BUILTIN       equ 111
 OP_LOAD_GLOBAL_MODULE        equ 112
 
-; STORE_ATTR specializations (replace STORE_ATTR, 3 bytes, 4 CACHE)
+; STORE_ATTR specializations (replace STORE_ATTR, 2 bytes, 4 CACHE)
 OP_STORE_ATTR_INSTANCE_VALUE equ 113
 OP_STORE_ATTR_SLOT           equ 148
 
-; STORE_SUBSCR specialization (replace STORE_SUBSCR, 3 bytes, 0 CACHE)
+; STORE_SUBSCR specialization (replace STORE_SUBSCR, 2 bytes, 1 CACHE)
 OP_STORE_SUBSCR_LIST_INT     equ 160
 
-; UNPACK_SEQUENCE specializations (replace UNPACK_SEQUENCE, 3 bytes, 0 CACHE)
+; UNPACK_SEQUENCE specializations (replace UNPACK_SEQUENCE, 2 bytes, 1 CACHE)
 OP_UNPACK_SEQUENCE_LIST      equ 161
 OP_UNPACK_SEQUENCE_TUPLE     equ 166
 
@@ -221,7 +221,7 @@ OP_UNPACK_SEQUENCE_TUPLE     equ 166
 ; in CPython bytecode, and have all-zero op_meta rows.
 ; ============================================================================
 
-; BINARY_OP fused superinstructions (3 bytes, 1 CACHE)
+; BINARY_OP specializations (replace BINARY_OP, 2 bytes, 1 CACHE)
 OP_BINARY_OP_TRUEDIV_FLOAT   equ 200
 OP_BINARY_OP_FLOORDIV_INT    equ 201
 OP_BINARY_OP_AND_INT         equ 202
@@ -233,7 +233,7 @@ OP_BINARY_OP_RSHIFT_INT      equ 207
 OP_BINARY_OP_POWER_INT       equ 208
 OP_BINARY_OP_TRUEDIV_INT     equ 209
 
-; COMPARE_OP fused with POP_JUMP (variable size, superinstruction)
+; COMPARE_OP fused with trailing POP_JUMP_IF_{FALSE,TRUE} (2 bytes, 1 CACHE)
 OP_COMPARE_OP_INT_JUMP_FALSE equ 210
 OP_COMPARE_OP_INT_JUMP_TRUE  equ 211
 OP_COMPARE_OP_FLOAT_JUMP_FALSE equ 212

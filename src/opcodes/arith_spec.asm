@@ -550,7 +550,7 @@ END_FUNC op_binary_op_truediv_int
 ;; ============================================================================
 ;; op_compare_op_float (57) -> nothing; pushes the bool and dispatches
 ;;
-;; The float comparison superinstructions (223, 224, 225).
+;; The float comparison superinstructions (57, 212, 213).
 ;;
 ;; op_compare_op had a both-SmallInt arm and nothing else, so a pair of float
 ;; immediates fell through to the general protocol: float_binop_accepts, then

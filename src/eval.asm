@@ -1159,12 +1159,12 @@ END_FUNC raise_exception_obj
 
 ; op_unimplemented - Handler for unknown/invalid opcodes
 ; Raises SystemError("unknown opcode <n>") matching CPython 3.12.
-; Sentinel opcode 254 carries the original user-supplied opcode in its oparg
-; byte (used when code.replace(co_code=...) supplies an opcode in 200..243 that
-; would otherwise collide with apython's internal specialized opcodes).
+; Sentinel opcode 255 carries the original user-supplied opcode in its oparg
+; byte (used when code.replace(co_code=...) or CodeType() supplies an opcode
+; that collides with one of apython's specialized opcodes in cd_base_op).
 op_unimplemented:
     movzx edi, byte [rbx - 2]
-    cmp edi, 254
+    cmp edi, 255
     jne .ou_fmt
     movzx edi, byte [rbx - 1]
 .ou_fmt:
@@ -1924,22 +1924,44 @@ opn_CALL_INTRINSIC_1: db "CALL_INTRINSIC_1", 0
 opn_CALL_INTRINSIC_2: db "CALL_INTRINSIC_2", 0
 opn_LOAD_FROM_DICT_OR_GLOBALS: db "LOAD_FROM_DICT_OR_GLOBALS", 0
 opn_LOAD_FROM_DICT_OR_DEREF: db "LOAD_FROM_DICT_OR_DEREF", 0
-opn_LOAD_GLOBAL_MODULE: db "LOAD_GLOBAL_MODULE", 0
-opn_LOAD_GLOBAL_BUILTIN: db "LOAD_GLOBAL_BUILTIN", 0
-opn_LOAD_ATTR_METHOD: db "LOAD_ATTR_METHOD", 0
-opn_COMPARE_OP_INT: db "COMPARE_OP_INT", 0
+opn_BINARY_OP_ADD_FLOAT: db "BINARY_OP_ADD_FLOAT", 0
 opn_BINARY_OP_ADD_INT: db "BINARY_OP_ADD_INT", 0
+opn_BINARY_OP_INPLACE_ADD_UNICODE: db "BINARY_OP_INPLACE_ADD_UNICODE", 0
+opn_BINARY_OP_MULTIPLY_FLOAT: db "BINARY_OP_MULTIPLY_FLOAT", 0
+opn_BINARY_OP_MULTIPLY_INT: db "BINARY_OP_MULTIPLY_INT", 0
+opn_BINARY_OP_SUBTRACT_FLOAT: db "BINARY_OP_SUBTRACT_FLOAT", 0
 opn_BINARY_OP_SUBTRACT_INT: db "BINARY_OP_SUBTRACT_INT", 0
-opn_FOR_ITER_LIST: db "FOR_ITER_LIST", 0
-opn_FOR_ITER_RANGE: db "FOR_ITER_RANGE", 0
 opn_BINARY_SUBSCR_LIST_INT: db "BINARY_SUBSCR_LIST_INT", 0
 opn_BINARY_SUBSCR_TUPLE_INT: db "BINARY_SUBSCR_TUPLE_INT", 0
-opn_STORE_SUBSCR_LIST_INT: db "STORE_SUBSCR_LIST_INT", 0
-opn_UNPACK_SEQUENCE_TUPLE: db "UNPACK_SEQUENCE_TUPLE", 0
-opn_UNPACK_SEQUENCE_LIST: db "UNPACK_SEQUENCE_LIST", 0
-opn_STORE_ATTR_INSTANCE: db "STORE_ATTR_INSTANCE", 0
-opn_CALL_PY_EXACT: db "CALL_PY_EXACT", 0
+opn_CALL_PY_EXACT_ARGS: db "CALL_PY_EXACT_ARGS", 0
+opn_COMPARE_OP_FLOAT: db "COMPARE_OP_FLOAT", 0
+opn_COMPARE_OP_INT: db "COMPARE_OP_INT", 0
+opn_FOR_ITER_LIST: db "FOR_ITER_LIST", 0
+opn_FOR_ITER_RANGE: db "FOR_ITER_RANGE", 0
+opn_LOAD_ATTR_INSTANCE_VALUE: db "LOAD_ATTR_INSTANCE_VALUE", 0
 opn_LOAD_ATTR_PROPERTY: db "LOAD_ATTR_PROPERTY", 0
+opn_LOAD_ATTR_METHOD_WITH_VALUES: db "LOAD_ATTR_METHOD_WITH_VALUES", 0
+opn_LOAD_GLOBAL_BUILTIN: db "LOAD_GLOBAL_BUILTIN", 0
+opn_LOAD_GLOBAL_MODULE: db "LOAD_GLOBAL_MODULE", 0
+opn_STORE_ATTR_INSTANCE_VALUE: db "STORE_ATTR_INSTANCE_VALUE", 0
+opn_STORE_ATTR_SLOT: db "STORE_ATTR_SLOT", 0
+opn_STORE_SUBSCR_LIST_INT: db "STORE_SUBSCR_LIST_INT", 0
+opn_UNPACK_SEQUENCE_LIST: db "UNPACK_SEQUENCE_LIST", 0
+opn_UNPACK_SEQUENCE_TUPLE: db "UNPACK_SEQUENCE_TUPLE", 0
+opn_BINARY_OP_TRUEDIV_FLOAT: db "BINARY_OP_TRUEDIV_FLOAT", 0
+opn_BINARY_OP_FLOORDIV_INT: db "BINARY_OP_FLOORDIV_INT", 0
+opn_BINARY_OP_AND_INT: db "BINARY_OP_AND_INT", 0
+opn_BINARY_OP_OR_INT: db "BINARY_OP_OR_INT", 0
+opn_BINARY_OP_XOR_INT: db "BINARY_OP_XOR_INT", 0
+opn_BINARY_OP_REMAINDER_INT: db "BINARY_OP_REMAINDER_INT", 0
+opn_BINARY_OP_LSHIFT_INT: db "BINARY_OP_LSHIFT_INT", 0
+opn_BINARY_OP_RSHIFT_INT: db "BINARY_OP_RSHIFT_INT", 0
+opn_BINARY_OP_POWER_INT: db "BINARY_OP_POWER_INT", 0
+opn_BINARY_OP_TRUEDIV_INT: db "BINARY_OP_TRUEDIV_INT", 0
+opn_COMPARE_OP_INT_JUMP_FALSE: db "COMPARE_OP_INT_JUMP_FALSE", 0
+opn_COMPARE_OP_INT_JUMP_TRUE: db "COMPARE_OP_INT_JUMP_TRUE", 0
+opn_COMPARE_OP_FLOAT_JUMP_FALSE: db "COMPARE_OP_FLOAT_JUMP_FALSE", 0
+opn_COMPARE_OP_FLOAT_JUMP_TRUE: db "COMPARE_OP_FLOAT_JUMP_TRUE", 0
 
 ;; ============================================================================
 ;; Opcode name lookup table (256 entries, in .data for relocations)
@@ -1954,24 +1976,24 @@ opcode_names:
     dq opn_INTERPRETER_EXIT           ; 3
     dq opn_END_FOR                    ; 4
     dq opn_END_SEND                   ; 5
-    dq opn_unknown                    ; 6
-    dq opn_unknown                    ; 7
+    dq opn_BINARY_OP_ADD_FLOAT        ; 6
+    dq opn_BINARY_OP_ADD_INT          ; 7
     dq opn_unknown                    ; 8
     dq opn_NOP                        ; 9
-    dq opn_unknown                    ; 10
+    dq opn_BINARY_OP_INPLACE_ADD_UNICODE ; 10
     dq opn_UNARY_NEGATIVE             ; 11
     dq opn_UNARY_NOT                  ; 12
-    dq opn_unknown                    ; 13
-    dq opn_unknown                    ; 14
+    dq opn_BINARY_OP_MULTIPLY_FLOAT   ; 13
+    dq opn_BINARY_OP_MULTIPLY_INT     ; 14
     dq opn_UNARY_INVERT               ; 15
-    dq opn_unknown                    ; 16
+    dq opn_BINARY_OP_SUBTRACT_FLOAT   ; 16
     dq opn_unknown                    ; 17
-    dq opn_unknown                    ; 18
+    dq opn_BINARY_OP_SUBTRACT_INT     ; 18
     dq opn_unknown                    ; 19
     dq opn_unknown                    ; 20
-    dq opn_unknown                    ; 21
-    dq opn_unknown                    ; 22
-    dq opn_unknown                    ; 23
+    dq opn_BINARY_SUBSCR_LIST_INT     ; 21
+    dq opn_BINARY_SUBSCR_TUPLE_INT    ; 22
+    dq opn_CALL_PY_EXACT_ARGS         ; 23
     dq opn_unknown                    ; 24
     dq opn_BINARY_SUBSCR              ; 25
     dq opn_BINARY_SLICE               ; 26
@@ -2005,14 +2027,14 @@ opcode_names:
     dq opn_END_ASYNC_FOR              ; 54
     dq opn_CLEANUP_THROW              ; 55
     dq opn_unknown                    ; 56
-    dq opn_unknown                    ; 57
-    dq opn_unknown                    ; 58
+    dq opn_COMPARE_OP_FLOAT           ; 57
+    dq opn_COMPARE_OP_INT             ; 58
     dq opn_unknown                    ; 59
     dq opn_STORE_SUBSCR               ; 60
     dq opn_DELETE_SUBSCR              ; 61
-    dq opn_unknown                    ; 62
+    dq opn_FOR_ITER_LIST              ; 62
     dq opn_unknown                    ; 63
-    dq opn_unknown                    ; 64
+    dq opn_FOR_ITER_RANGE             ; 64
     dq opn_unknown                    ; 65
     dq opn_unknown                    ; 66
     dq opn_unknown                    ; 67
@@ -2021,16 +2043,16 @@ opcode_names:
     dq opn_unknown                    ; 70
     dq opn_LOAD_BUILD_CLASS           ; 71
     dq opn_unknown                    ; 72
-    dq opn_unknown                    ; 73
+    dq opn_LOAD_ATTR_INSTANCE_VALUE   ; 73
     dq opn_LOAD_ASSERTION_ERROR       ; 74
     dq opn_RETURN_GENERATOR           ; 75
     dq opn_unknown                    ; 76
-    dq opn_unknown                    ; 77
+    dq opn_LOAD_ATTR_PROPERTY         ; 77
     dq opn_unknown                    ; 78
     dq opn_unknown                    ; 79
     dq opn_unknown                    ; 80
     dq opn_unknown                    ; 81
-    dq opn_unknown                    ; 82
+    dq opn_LOAD_ATTR_METHOD_WITH_VALUES ; 82
     dq opn_RETURN_VALUE               ; 83
     dq opn_unknown                    ; 84
     dq opn_SETUP_ANNOTATIONS          ; 85
@@ -2059,9 +2081,9 @@ opcode_names:
     dq opn_IMPORT_NAME                ; 108
     dq opn_IMPORT_FROM                ; 109
     dq opn_JUMP_FORWARD               ; 110
-    dq opn_unknown                    ; 111
-    dq opn_unknown                    ; 112
-    dq opn_unknown                    ; 113
+    dq opn_LOAD_GLOBAL_BUILTIN        ; 111
+    dq opn_LOAD_GLOBAL_MODULE         ; 112
+    dq opn_STORE_ATTR_INSTANCE_VALUE  ; 113
     dq opn_POP_JUMP_IF_FALSE          ; 114
     dq opn_POP_JUMP_IF_TRUE           ; 115
     dq opn_LOAD_GLOBAL                ; 116
@@ -2096,7 +2118,7 @@ opcode_names:
     dq opn_LIST_APPEND                ; 145
     dq opn_SET_ADD                    ; 146
     dq opn_MAP_ADD                    ; 147
-    dq opn_unknown                    ; 148
+    dq opn_STORE_ATTR_SLOT            ; 148
     dq opn_COPY_FREE_VARS             ; 149
     dq opn_YIELD_VALUE                ; 150
     dq opn_RESUME                     ; 151
@@ -2108,13 +2130,13 @@ opcode_names:
     dq opn_BUILD_STRING               ; 157
     dq opn_unknown                    ; 158
     dq opn_unknown                    ; 159
-    dq opn_unknown                    ; 160
-    dq opn_unknown                    ; 161
+    dq opn_STORE_SUBSCR_LIST_INT      ; 160
+    dq opn_UNPACK_SEQUENCE_LIST       ; 161
     dq opn_LIST_EXTEND                ; 162
     dq opn_SET_UPDATE                 ; 163
     dq opn_DICT_MERGE                 ; 164
     dq opn_DICT_UPDATE                ; 165
-    dq opn_unknown                    ; 166
+    dq opn_UNPACK_SEQUENCE_TUPLE      ; 166
     dq opn_unknown                    ; 167
     dq opn_unknown                    ; 168
     dq opn_unknown                    ; 169
@@ -2148,21 +2170,21 @@ opcode_names:
     dq opn_unknown                    ; 197
     dq opn_unknown                    ; 198
     dq opn_unknown                    ; 199
-    dq opn_LOAD_GLOBAL_MODULE         ; 200
-    dq opn_LOAD_GLOBAL_BUILTIN        ; 201
-    dq opn_unknown                    ; 202
-    dq opn_LOAD_ATTR_METHOD           ; 203
-    dq opn_unknown                    ; 204
-    dq opn_unknown                    ; 205
-    dq opn_unknown                    ; 206
-    dq opn_unknown                    ; 207
-    dq opn_unknown                    ; 208
-    dq opn_COMPARE_OP_INT             ; 209
-    dq opn_unknown                    ; 210
-    dq opn_BINARY_OP_ADD_INT          ; 211
-    dq opn_BINARY_OP_SUBTRACT_INT     ; 212
-    dq opn_FOR_ITER_LIST              ; 213
-    dq opn_FOR_ITER_RANGE             ; 214
+    dq opn_BINARY_OP_TRUEDIV_FLOAT    ; 200
+    dq opn_BINARY_OP_FLOORDIV_INT     ; 201
+    dq opn_BINARY_OP_AND_INT          ; 202
+    dq opn_BINARY_OP_OR_INT           ; 203
+    dq opn_BINARY_OP_XOR_INT          ; 204
+    dq opn_BINARY_OP_REMAINDER_INT    ; 205
+    dq opn_BINARY_OP_LSHIFT_INT       ; 206
+    dq opn_BINARY_OP_RSHIFT_INT       ; 207
+    dq opn_BINARY_OP_POWER_INT        ; 208
+    dq opn_BINARY_OP_TRUEDIV_INT      ; 209
+    dq opn_COMPARE_OP_INT_JUMP_FALSE  ; 210
+    dq opn_COMPARE_OP_INT_JUMP_TRUE   ; 211
+    dq opn_COMPARE_OP_FLOAT_JUMP_FALSE ; 212
+    dq opn_COMPARE_OP_FLOAT_JUMP_TRUE ; 213
+    dq opn_unknown                    ; 214
     dq opn_unknown                    ; 215
     dq opn_unknown                    ; 216
     dq opn_unknown                    ; 217
@@ -2183,14 +2205,14 @@ opcode_names:
     dq opn_unknown                    ; 232
     dq opn_unknown                    ; 233
     dq opn_unknown                    ; 234
-    dq opn_BINARY_SUBSCR_LIST_INT    ; 235
-    dq opn_BINARY_SUBSCR_TUPLE_INT   ; 236
-    dq opn_STORE_SUBSCR_LIST_INT     ; 237
-    dq opn_UNPACK_SEQUENCE_TUPLE     ; 238
-    dq opn_UNPACK_SEQUENCE_LIST      ; 239
-    dq opn_STORE_ATTR_INSTANCE       ; 240
-    dq opn_CALL_PY_EXACT             ; 241
-    dq opn_LOAD_ATTR_PROPERTY        ; 242
+    dq opn_unknown                    ; 235
+    dq opn_unknown                    ; 236
+    dq opn_unknown                    ; 237
+    dq opn_unknown                    ; 238
+    dq opn_unknown                    ; 239
+    dq opn_unknown                    ; 240
+    dq opn_unknown                    ; 241
+    dq opn_unknown                    ; 242
     dq opn_unknown                    ; 243
     dq opn_unknown                    ; 244
     dq opn_unknown                    ; 245
