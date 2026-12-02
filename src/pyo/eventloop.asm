@@ -270,8 +270,7 @@ DEF_FUNC task_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
 
     ; XDECREF result
     mov rdi, [rbx + AsyncTask.result]
-    V_UNPACK rdi, rsi
-    XDECREF_VAL rdi, rsi
+    XDECREF_V rdi, rsi
 
     ; XDECREF exception
     mov rdi, [rbx + AsyncTask.exception]
@@ -550,29 +549,29 @@ DEF_FUNC task_step, TS_FRAME
     mov rdi, [rbx + AsyncTask.coro]
     mov rsi, [rbx + AsyncTask.send_value]   ; already a Value
     call gen_send
-    V_UNPACK rax, rdx          ; gen_send returns a Value
     jmp .ts_stepped
 .ts_step_iternext:
     mov rdi, [rbx + AsyncTask.coro]
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_iternext]
     call rax
-    V_UNPACK rax, rdx          ; tp_iternext answers a Value too
 .ts_stepped:
 
-    ; Check for exhaustion (NULL tag = coroutine returned)
-    test edx, edx
+    ; Check for exhaustion (NULL Value = coroutine returned)
+    test rax, rax
     jz .ts_finished
 
-    ; Dispatch on the yielded value.  Sleep and io-wait carry raw data and
-    ; need their own tags; a yielded task or wait_for is an ordinary object,
-    ; so it is identified by its type rather than by a tag of its own.
-    cmp edx, TAG_SLEEP
+    ; Dispatch on the yielded Value's high 16 bits.  Sleep and io-wait carry
+    ; raw 48-bit payloads with dedicated sentinel prefixes (VH_SLEEP/VH_IOWAIT);
+    ; a yielded task or wait_for is an ordinary pointer object (high16 == 0).
+    mov rdx, rax
+    shr rdx, 48
+    cmp edx, VH_SLEEP
     je .ts_sleep
-    cmp edx, TAG_IO_WAIT
+    cmp edx, VH_IOWAIT
     je .ts_io_wait
-    cmp edx, TAG_PTR
-    jne .ts_plain_value
+    test edx, edx
+    jnz .ts_plain_value
     ; rcx/rsi are scratch here; r13 must not be touched -- it is the VM value
     ; stack pointer and task_step does not save it.
     mov rcx, [rax + PyObject.ob_type]
@@ -593,12 +592,9 @@ DEF_FUNC task_step, TS_FRAME
     jmp .ts_ret
 
 .ts_sleep:
-    ; rax = delay_ns
-    mov rdi, [gs:ThreadState.eventloop + EventLoop.backend]
-    mov rdi, [rdi + IOBackend.submit_timeout]
-    mov rsi, rbx               ; task
-    mov rdx, rax               ; delay_ns
-    ; swap args: submit_timeout(task, delay_ns)
+    ; low 48 bits of rax = delay_ns
+    and rax, [rel v_mask48]
+    ; submit_timeout(task, delay_ns)
     mov rdi, rbx
     mov rsi, rax
     mov rax, [gs:ThreadState.eventloop + EventLoop.backend]
@@ -606,12 +602,10 @@ DEF_FUNC task_step, TS_FRAME
     jmp .ts_ret
 
 .ts_io_wait:
-    ; rax = fd | (direction << 32)
+    ; low 48 bits of rax = fd | (direction << 32)
+    and rax, [rel v_mask48]
     mov r12, rax
-    mov edi, eax               ; fd = low 32 bits
     shr r12, 32
-    mov esi, r12d              ; events (POLLIN=1, POLLOUT=4)
-    mov rdx, rbx               ; task
     ; submit_poll_fd(task, fd, events)
     mov rdi, rbx
     mov esi, eax               ; fd
@@ -757,7 +751,7 @@ DEF_FUNC task_step, TS_FRAME
 
     ; Store CancelledError exception on the task
     ; gen_throw may have left it in current_exception, or coro caught it
-    test edx, edx
+    test rax, rax
     jnz .ts_cancel_caught
     ; Exception propagated (NULL return) — grab from current_exception, and
     ; for the same reason as above, only if it is not the one that was
@@ -1014,10 +1008,9 @@ DEF_FUNC eventloop_run, ER_FRAME
     jmp .er_release
 
 .er_result:
-    ; Return root task's result
+    ; Return root task's result (Value)
     mov rax, [rbx + AsyncTask.result]
-    V_UNPACK rax, rdx
-    INCREF_VAL rax, rdx
+    INCREF_V rax, rdx
 
 .er_release:
 
@@ -1027,9 +1020,9 @@ DEF_FUNC eventloop_run, ER_FRAME
     test rdi, rdi
     jz .er_out
     push rax
-    push rdx
+    sub rsp, 8
     call obj_decref
-    pop rdx
+    add rsp, 8
     pop rax
 .er_out:
 
@@ -1206,9 +1199,7 @@ DEF_FUNC _task_result_impl
     ; Return result
     mov rax, [rax + AsyncTask.result]
     INCREF_V rax, rdx
-    V_UNPACK rax, rdx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .tr_not_done:

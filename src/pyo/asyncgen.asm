@@ -158,10 +158,9 @@ DEF_FUNC ags_iternext
     jmp .agsi_body_raised
 .agsend_settled:
     add rsp, 8
-    V_UNPACK rax, rdx           ; eval_frame returns a Value
-    ; rax = result payload, rdx = result tag
+    ; rax = result Value
     push rax
-    push rdx
+    sub rsp, 8
 
     ; Mark as not running
     mov qword [r12 + PyGenObject.gi_running], 0
@@ -175,9 +174,8 @@ DEF_FUNC ags_iternext
     ; does and for the same reason.
     mov qword [r12 + PyGenObject.gi_frame], 0
     call frame_free
-    pop rdx                    ; result tag
-    pop rax                    ; result payload
-    V_PACK rax, rdx
+    add rsp, 8
+    pop rax                    ; result Value
     mov [r12 + PyGenObject.gi_return_value], rax
 
     ; Mark wrapper as closed
@@ -229,9 +227,8 @@ DEF_FUNC ags_iternext
     ret
 
 .agsi_yielded:
-    pop rdx                    ; result tag
-    pop rax                    ; result payload
-    V_PACK rax, rdx
+    add rsp, 8
+    pop rax                    ; result Value
 
     ; Only a boxed value is this generator's own item.  Anything else is an
     ; `await` inside the body yielding outward, and has to reach the event loop
@@ -331,7 +328,6 @@ END_FUNC ags_iternext
 DEF_FUNC_BARE ags_iter_self
     INCREF rdi
     mov rax, rdi
-    mov edx, TAG_PTR
     ret
 END_FUNC ags_iter_self
 
@@ -388,8 +384,7 @@ DEF_FUNC ags_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
 
     ; DECREF stored return value if present
     mov rdi, [rbx + AsyncGenASend.gi_return_value]
-    V_UNPACK rdi, rsi
-    DECREF_VAL rdi, rsi
+    XDECREF_V rdi, rsi
 
     ; ...and the value the awaitable was going to resume with, which is
     ; asend's argument or athrow's exception.  Both are owned, and neither
@@ -463,19 +458,18 @@ DEF_FUNC agt_iternext, AGT_FRAME
     mov rdi, r12
     call gen_throw
     push rax
-    push rdx
+    sub rsp, 8
     mov rdi, [rbp - AGT_EXC]
     DECREF_V rdi, rsi
-    pop rdx
+    add rsp, 8
     pop rax
 
-    test edx, edx
+    test rax, rax
     jz .agt_throw_done
 
     ; A value came out.  The generator's own yield is a wrapped box; anything
     ; else is an `await` inside the handler passing outward, and reaches the
     ; loop unchanged with ags_state left at 0 so the next drive resumes.
-    V_PACK rax, rdx
     V_TEST_PTR rax, rcx
     ja .agt_out
     test rax, rax
@@ -514,7 +508,6 @@ DEF_FUNC agt_iternext, AGT_FRAME
     ; no result at all, and .agt_null's 0 is then the failure.
     mov rdi, r12
     call gen_close              ; err: a 0 is this drive's own, through .agt_null
-    V_PACK rax, rdx
     mov [rbx + AsyncGenASend.gi_return_value], rax
     mov dword [rbx + AsyncGenASend.ags_state], 2
     jmp .agt_null
@@ -1137,7 +1130,7 @@ DEF_FUNC _agt_throw_impl, AGTT_FRAME
     mov rsi, [rdi + 8]          ; the exception, a class or an instance
     mov rdi, rcx
     call gen_throw
-    test edx, edx
+    test rax, rax
     jz .agtt_finished
 
     ; A value came out.  A wrapped box is the generator's own `yield`, and from
@@ -1145,7 +1138,6 @@ DEF_FUNC _agt_throw_impl, AGTT_FRAME
     ; StopIteration(value), which is what CPython's async_gen_unwrap_value does
     ; with one.  Anything else is an `await` inside the handler passing outward,
     ; and reaches the caller unchanged.
-    V_PACK rax, rdx
     V_TEST_PTR rax, rcx
     ja .agtt_out
     test rax, rax

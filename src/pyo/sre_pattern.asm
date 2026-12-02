@@ -344,7 +344,6 @@ DEF_FUNC sre_pattern_repr, 56
     mov rdi, [rbp - SPR_REPR]
     call obj_decref
     mov rax, rbx
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
@@ -458,7 +457,6 @@ DEF_FUNC sre_pattern_do_match, PM_FRAME
     call sre_state_fini
 
     mov rax, r12
-    mov edx, TAG_PTR
 
     pop r14
     pop r13
@@ -593,7 +591,6 @@ DEF_FUNC sre_pattern_match_method
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .match_error:
@@ -650,7 +647,6 @@ DEF_FUNC sre_pattern_search_method, 8            ; 3 pushes, so rsp is 16-aligne
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .search_error:
@@ -708,7 +704,6 @@ DEF_FUNC sre_pattern_fullmatch_method, 8            ; 3 pushes, so rsp is 16-ali
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .fm_error:
@@ -868,7 +863,6 @@ DEF_FUNC sre_substr_from_state
     mov rsi, rax
     sub rsi, r14
     call str_new_heap
-    mov edx, TAG_PTR
 
     pop r14
     pop r13
@@ -990,14 +984,12 @@ DEF_FUNC sre_pattern_findall_method, FA_FRAME
     ; rax = str payload, edx = tag
     mov rdi, r14
     mov rsi, rax
-    ; edx already set
     push rax
-    push rdx
-    V_PACK rsi, rdx         ; list_append takes a Value
+    sub rsp, 8
     call list_append          ; err: a list built here is not being sorted
-    pop rdx
+    add rsp, 8
     pop rax
-    DECREF_VAL rax, rdx
+    DECREF_V rax, rdx
     lea rdi, [rbp - FA_STATE]
     mov rcx, [rdi + SRE_State.str_pos]
     jmp .fa_advance
@@ -1023,14 +1015,12 @@ DEF_FUNC sre_pattern_findall_method, FA_FRAME
     ; rax = payload, edx = tag (str or None)
     mov rdi, r14
     mov rsi, rax
-    ; edx already set
     push rax
-    push rdx
-    V_PACK rsi, rdx         ; list_append takes a Value
+    sub rsp, 8
     call list_append          ; err: a list built here is not being sorted
-    pop rdx
+    add rsp, 8
     pop rax
-    DECREF_VAL rax, rdx
+    DECREF_V rax, rdx
     lea rdi, [rbp - FA_STATE]
     mov rcx, [rdi + SRE_State.str_pos]
     jmp .fa_advance
@@ -1081,8 +1071,7 @@ DEF_FUNC sre_pattern_findall_method, FA_FRAME
     push rcx
     lea esi, [ecx - 1]
     movsx rsi, esi
-    mov r8, [rbx + PyTupleObject.ob_item]       ; payloads
-    V_PACK rax, rdx
+    mov r8, [rbx + PyTupleObject.ob_item]
     mov [r8 + rsi * 8], rax
 
     pop rcx
@@ -1207,10 +1196,8 @@ DEF_FUNC sre_pattern_sub_method, SUB_FRAME
     jb .sub_error
 
     ; repl = user_args[0], string = user_args[1]
-    mov rax, [rdi + 8]       ; args[1] = repl
-    V_UNPACK rax, rcx
+    mov rax, [rdi + 8]       ; args[1] = repl (Value)
     mov [rbp - SUB_REPL], rax
-    mov [rbp - SUB_REPL_TAG], rcx
     mov rax, [rdi + 16]       ; args[2] = string
     mov [rbp - SUB_STR], rax
 
@@ -1219,9 +1206,9 @@ DEF_FUNC sre_pattern_sub_method, SUB_FRAME
     ;  on str_type/int_type/etc. for constructor use, making all instances
     ;  appear callable)
     mov qword [rbp - SUB_CALLABLE], 0
-    cmp ecx, TAG_PTR
-    jne .sub_repl_not_callable
     mov rax, [rbp - SUB_REPL]
+    V_TEST_PTR rax, rcx
+    ja .sub_repl_not_callable
     mov rax, [rax + PyObject.ob_type]  ; type(repl)
     lea rcx, [rel func_type]
     cmp rax, rcx
@@ -1282,12 +1269,9 @@ DEF_FUNC sre_pattern_sub_method, SUB_FRAME
     ; and .sub_expand_repl dereferenced the NULL -- and the exact type
     ; compare sent a str SUBCLASS down that same road, where the sibling
     ; Match.expand went out of its way to accept one.
-    ; The slot holds a PAYLOAD, not a Value -- the tag is beside it -- so an
-    ; int immediate of 5 looks exactly like the address 5 to V_TEST_PTR.
-    cmp qword [rbp - SUB_REPL_TAG], TAG_PTR
-    jne .sub_repl_type
-    test rax, rax
-    jz .sub_repl_type
+    ; SUB_REPL holds a Value; non-pointer immediates and NULL fail V_TEST_PTR.
+    V_TEST_PTR rax, rcx
+    ja .sub_repl_type
     ; A str or a bytes, whichever the pattern is: CPython parses either
     ; against either, and a kind that differs from the pattern's fails only
     ; when a substitution is actually made -- in the join that assembles the
@@ -1336,8 +1320,6 @@ DEF_FUNC sre_pattern_sub_method, SUB_FRAME
 
 .sub_repl_type:
     mov rsi, [rbp - SUB_REPL]
-    mov rdx, [rbp - SUB_REPL_TAG]
-    V_PACK rsi, rdx
     CSTRING rdi, `expected str instance, \x01 found`
     extern set_type_error_with_name
     call set_type_error_with_name
@@ -1392,7 +1374,6 @@ DEF_FUNC sre_pattern_sub_method, SUB_FRAME
     ; Concat with result
     mov rdi, [rbp - SUB_RESULT]
     mov rsi, rax
-    mov ecx, TAG_PTR
     push rax                   ; save for DECREF
     push rdi
     push rsi
@@ -1427,7 +1408,6 @@ DEF_FUNC sre_pattern_sub_method, SUB_FRAME
     jnz .sub_after_repl
     mov rdi, [rbp - SUB_RESULT]
     mov rsi, [rbp - SUB_LITERAL]
-    mov ecx, TAG_PTR
     push rdi
     push rsi
     mov rax, [rbp - SUB_PAT]
@@ -1473,7 +1453,6 @@ DEF_FUNC sre_pattern_sub_method, SUB_FRAME
 .sub_expand_kind_ok:
     mov rsi, [rsp]
     mov rdi, [rbp - SUB_RESULT]
-    mov ecx, TAG_PTR
     push rdi
     push rsi
     mov rax, [rbp - SUB_PAT]
@@ -1637,7 +1616,6 @@ DEF_FUNC sre_pattern_sub_method, SUB_FRAME
     call sre_substr_from_state
     mov rdi, [rbp - SUB_RESULT]
     mov rsi, rax
-    mov ecx, TAG_PTR
     push rax
     push rdi
     push rsi
@@ -1812,17 +1790,15 @@ DEF_FUNC sre_pattern_subn_method, SN_FRAME
     jb .subn_error
 
     mov rax, [rdi + 8]
-    V_UNPACK rax, rcx
     mov [rbp - SN_REPL], rax
-    mov [rbp - SN_REPL_TAG], rcx
     mov rax, [rdi + 16]
     mov [rbp - SN_STR], rax
 
     ; Check if repl is callable by type whitelist
     mov qword [rbp - SN_CALLABLE], 0
-    cmp ecx, TAG_PTR
-    jne .subn_repl_not_callable
     mov rax, [rbp - SN_REPL]
+    V_TEST_PTR rax, rcx
+    ja .subn_repl_not_callable
     mov rax, [rax + PyObject.ob_type]  ; type(repl)
     lea rcx, [rel func_type]
     cmp rax, rcx
@@ -1877,12 +1853,9 @@ DEF_FUNC sre_pattern_subn_method, SN_FRAME
     ; As in sub: neither callable nor a str is a TypeError, and a str
     ; subclass is a str.  Falling through left the template and the literal
     ; both NULL for the expander to dereference.
-    ; The slot holds a PAYLOAD, not a Value -- the tag is beside it -- so an
-    ; int immediate of 5 looks exactly like the address 5 to V_TEST_PTR.
-    cmp qword [rbp - SN_REPL_TAG], TAG_PTR
-    jne .subn_repl_type
-    test rax, rax
-    jz .subn_repl_type
+    ; SN_REPL holds a Value; non-pointer immediates and NULL fail V_TEST_PTR.
+    V_TEST_PTR rax, rcx
+    ja .subn_repl_type
     ; A str or a bytes, whichever the pattern is: CPython parses either
     ; against either, and a kind that differs from the pattern's fails only
     ; when a substitution is actually made -- in the join that assembles the
@@ -1931,8 +1904,6 @@ DEF_FUNC sre_pattern_subn_method, SN_FRAME
 
 .subn_repl_type:
     mov rsi, [rbp - SN_REPL]
-    mov rdx, [rbp - SN_REPL_TAG]
-    V_PACK rsi, rdx
     CSTRING rdi, `expected str instance, \x01 found`
     extern set_type_error_with_name
     call set_type_error_with_name
@@ -1981,7 +1952,6 @@ DEF_FUNC sre_pattern_subn_method, SN_FRAME
     call sre_substr_from_state
     mov rdi, [rbp - SN_RESULT]
     mov rsi, rax
-    mov ecx, TAG_PTR
     push rax
     push rdi
     push rsi
@@ -2016,7 +1986,6 @@ DEF_FUNC sre_pattern_subn_method, SN_FRAME
     jnz .subn_after_repl
     mov rdi, [rbp - SN_RESULT]
     mov rsi, [rbp - SN_LITERAL]
-    mov ecx, TAG_PTR
     push rdi
     push rsi
     mov rax, [rbp - SN_PAT]
@@ -2062,7 +2031,6 @@ DEF_FUNC sre_pattern_subn_method, SN_FRAME
 .subn_expand_kind_ok:
     mov rsi, [rsp]
     mov rdi, [rbp - SN_RESULT]
-    mov ecx, TAG_PTR
     push rdi
     push rsi
     mov rax, [rbp - SN_PAT]
@@ -2220,7 +2188,6 @@ DEF_FUNC sre_pattern_subn_method, SN_FRAME
     call sre_substr_from_state
     mov rdi, [rbp - SN_RESULT]
     mov rsi, rax
-    mov ecx, TAG_PTR
     push rax
     push rdi
     push rsi
@@ -2464,14 +2431,12 @@ DEF_FUNC sre_pattern_split_method, SP_FRAME
     call sre_substr_from_state
     mov rdi, r14
     mov rsi, rax
-    ; edx already set
     push rax
-    push rdx
-    V_PACK rsi, rdx         ; list_append takes a Value
+    sub rsp, 8
     call list_append          ; err: a list built here is not being sorted
-    pop rdx
+    add rsp, 8
     pop rax
-    DECREF_VAL rax, rdx
+    DECREF_V rax, rdx
 
     ; Append capturing groups 1..N
     test r15d, r15d
@@ -2504,14 +2469,12 @@ DEF_FUNC sre_pattern_split_method, SP_FRAME
 .split_cap_append:
     mov rdi, r14
     mov rsi, rax
-    ; edx already set
     push rax
-    push rdx
-    V_PACK rsi, rdx         ; list_append takes a Value
+    sub rsp, 8
     call list_append          ; err: a list built here is not being sorted
-    pop rdx
+    add rsp, 8
     pop rax
-    DECREF_VAL rax, rdx
+    DECREF_V rax, rdx
 
     pop rbx
     inc ebx
@@ -2552,14 +2515,12 @@ DEF_FUNC sre_pattern_split_method, SP_FRAME
     call sre_substr_from_state
     mov rdi, r14
     mov rsi, rax
-    ; edx already set
     push rax
-    push rdx
-    V_PACK rsi, rdx         ; list_append takes a Value
+    sub rsp, 8
     call list_append          ; err: a list built here is not being sorted
-    pop rdx
+    add rsp, 8
     pop rax
-    DECREF_VAL rax, rdx
+    DECREF_V rax, rdx
 
     lea rdi, [rbp - SP_STATE]
     call sre_state_fini
@@ -2702,7 +2663,6 @@ DEF_FUNC sre_pattern_getattr
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .ga_match:
@@ -2902,9 +2862,7 @@ END_FUNC sre_pattern_hash
 ;; ============================================================================
 extern str_compare
 
-DEF_FUNC sre_pattern_richcompare
-    V_UNPACK rdi, rcx           ; left  Value -> (payload, tag)
-    V_UNPACK rsi, r8            ; right Value -> (payload, tag)
+DEF_FUNC sre_pattern_richcompare, 8 ; + 3 pushes = 32, 16-aligned
     push rbx
     push r12
     push r13
@@ -2926,8 +2884,8 @@ DEF_FUNC sre_pattern_richcompare
 
 .prc_compare:
     ; Check right is also a Pattern; if not, return NotImplemented (NULL)
-    cmp r8d, TAG_PTR
-    jne .prc_notimpl
+    V_TEST_PTR r12, rcx
+    ja .prc_notimpl
     mov rax, [r12 + PyObject.ob_type]
     lea rcx, [rel sre_pattern_type]
     cmp rax, rcx
@@ -3246,7 +3204,6 @@ DEF_FUNC sre_scanner_iternext, SI_FRAME
     mov [rbx + SRE_ScannerObject.pos], rax
 
     pop rax                    ; match object
-    mov edx, TAG_PTR           ; the tag was never set on this path: the
                                ; caller V_PACKs (rax, rdx), so scanner.search()
                                ; handed back whatever edx happened to hold.
                                ; With the ordinary allocator that looked like a
@@ -3305,7 +3262,6 @@ DEF_FUNC sre_scanner_search_method
     RET_NONE
 .ssm_done:
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC sre_scanner_search_method
 
@@ -3456,7 +3412,6 @@ DEF_FUNC sre_scanner_getattr
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .sga_match:

@@ -184,11 +184,8 @@ DEF_FUNC_LOCAL tp_set_error, TPE_FRAME
     mov rbx, rax
     pop rdi
     call obj_decref
-    test rbx, rbx
-    jz .tpe_plain
-    V_UNPACK rbx, rdx
-    cmp edx, TAG_PTR
-    jne .tpe_plain
+    V_TEST_PTR rbx, rdx
+    ja .tpe_plain
 
     push rbx                    ; save owned `re` module
     sub rsp, 8
@@ -227,11 +224,8 @@ DEF_FUNC_LOCAL tp_set_error, TPE_FRAME
     mov rdi, rbx
     call obj_decref             ; the error class
     pop rax
-    test rax, rax
-    jz .tpe_plain
-    V_UNPACK rax, rdx
-    cmp edx, TAG_PTR
-    jne .tpe_plain
+    V_TEST_PTR rax, rdx
+    ja .tpe_plain
     push rax
     mov rdi, [rbp - TPE_MSG]
     call obj_decref
@@ -1035,7 +1029,6 @@ DEF_FUNC sre_template_expand, TE_FRAME
     ERR_NULL .te_fail
 .te_joined:
     add rsp, 16
-    V_UNPACK rax, rdx
     mov [rbp - TE_IDX], rax
 
     mov rdi, [rbp - TE_SEP]

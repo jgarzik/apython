@@ -86,9 +86,9 @@ DEF_FUNC asyncio_run_func, AR_FRAME
     ; Run the event loop
     mov rdi, r12
     call eventloop_run
-    ; rax = result payload, edx = tag
-    push rdx
+    ; rax = result Value
     push rax
+    sub rsp, 8
 
     ; Teardown event loop
     call eventloop_teardown
@@ -97,8 +97,8 @@ DEF_FUNC asyncio_run_func, AR_FRAME
     mov rdi, r12
     call obj_decref
 
+    add rsp, 8
     pop rax
-    pop rdx
 
     ; An exception that reached the root task is re-raised here, once the
     ; loop is down: the run() call is where the caller expects to see it.
@@ -109,7 +109,6 @@ DEF_FUNC asyncio_run_func, AR_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .ar_raise_root:
@@ -572,10 +571,9 @@ DEF_FUNC_BARE wait_for_awaitable_dealloc
 .wfad_no_inner:
     pop rdi
     push rdi
-    ; XDECREF_VAL gi_return_value
+    ; XDECREF gi_return_value
     mov rax, [rdi + WaitForAwaitable.gi_return_value]
-    V_UNPACK rax, rdx
-    XDECREF_VAL rax, rdx
+    XDECREF_V rax, rdx
     pop rdi
     jmp gc_dealloc             ; tail call
 END_FUNC wait_for_awaitable_dealloc
