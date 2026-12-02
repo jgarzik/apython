@@ -43,7 +43,9 @@ CL_TPCALL    equ 56
 CL_CFUNC     equ 64            ; the C function, while sys.setprofile is on
 CL_OWN_FN    equ 72            ; owned __call__ dunder ref to release on cleanup, or 0
 CL_SAVED_R13 equ 80
-CL_FRAME     equ 104         ; + 0 pushes = 96
+CL_MON_FN    equ 88            ; PEP 669 original callable (0 when monitoring off)
+CL_MON_ARG   equ 96            ; PEP 669 arg0 or MISSING
+CL_FRAME     equ 120           ; + 0 pushes = 120 (8 mod 16: handler entered aligned)
 
 ; op_make_function locals (DEF_FUNC op_make_function, MF_FRAME)
 MF_FLAGS   equ 8
@@ -55,7 +57,9 @@ MF_CTAG    equ 48
 MF_ANNOS   equ 56
 MF_FRAME   equ 72           ; + 0 pushes = 64
 
-; op_call_function_ex locals (manual frame, push rbx; push r12; sub rsp, 48)
+; op_call_function_ex locals (manual frame, push rbx; push r12; sub rsp, CFX_CARVE)
+CFX_SAVED_RBX equ 8
+CFX_SAVED_R12 equ 16
 CFX_FUNC    equ 32
 CFX_ARGS    equ 40
 CFX_KWARGS  equ 48
@@ -236,6 +240,35 @@ DEF_FUNC op_call, CL_FRAME
     mov [rbp - CL_CALLABLE], rdi               ; callable = callable_or_self
 
 .setup_call:
+    mov qword [rbp - CL_MON_FN], 0
+    test qword [rel eval_hook_mask], EVAL_HOOK_MONITOR
+    jz .cl_no_mon_pre
+    mov rdx, [rbp - CL_CALLABLE]
+    mov [rbp - CL_MON_FN], rdx
+    mov rcx, [rbp - CL_NARGS]
+    cmp qword [rbp - CL_IS_METHOD], 0
+    jne .cl_mon_arg_method
+    test rcx, rcx
+    jz .cl_mon_arg_missing
+    neg rcx
+    mov rcx, [r13 + rcx*8]      ; args[0]
+    jmp .cl_mon_arg_ready
+.cl_mon_arg_method:
+    inc rcx
+    neg rcx
+    mov rcx, [r13 + rcx*8]      ; self
+    jmp .cl_mon_arg_ready
+.cl_mon_arg_missing:
+    extern mon_missing_obj
+    lea rcx, [rel mon_missing_obj]
+.cl_mon_arg_ready:
+    mov [rbp - CL_MON_ARG], rcx
+    mov rdi, r12
+    mov rsi, rbx
+    extern mon_on_call
+    call mon_on_call
+    ERR_M1_JUMP
+.cl_no_mon_pre:
     ; Get tp_call from the callable's type
     mov rdi, [rbp - CL_CALLABLE]              ; callable
     test rdi, rdi
@@ -367,6 +400,22 @@ DEF_FUNC op_call, CL_FRAME
     jmp .cleanup
 
 .cleanup:
+    ; PEP 669 C_RETURN / C_RAISE before args/callable are popped and DECREFed.
+    cmp qword [rbp - CL_MON_FN], 0
+    je .cl_no_mon_post
+    mov rdi, r12
+    mov rsi, rbx
+    mov rdx, [rbp - CL_MON_FN]
+    mov rcx, [rbp - CL_MON_ARG]
+    mov r8, [rbp - CL_RETVAL]
+    extern mon_on_call_done
+    call mon_on_call_done       ; err: -1 checked below (C_RETURN callback raised)
+    test eax, eax
+    jns .cl_no_mon_post
+    mov rdi, [rbp - CL_RETVAL]
+    mov qword [rbp - CL_RETVAL], 0
+    XDECREF_V_VM rdi, rsi
+.cl_no_mon_post:
     ; Release owned __call__ dunder reference if the dunder path ran.
     mov rdi, [rbp - CL_OWN_FN]
     test rdi, rdi
@@ -571,7 +620,8 @@ CFX_KWNAMES equ 104      ; kw_names tuple
 CFX_RETTAG  equ 112      ; return tag from tp_call
 CFX_TEMP    equ 120      ; temp args buffer for fat tuple extraction
 CFX_FUNC_TAG equ 128     ; func tag for SmallInt check
-CFX_FRAME2  equ 144      ; new frame size (manual push, so offset from rbp-16)
+CFX_MON_ARG  equ 136     ; PEP 669 arg0 or MISSING (0 when monitoring off)
+CFX_FRAME2   equ 160     ; new frame size (manual push, so offset from rbp-16)
 ; What the prologue actually subtracts.  A handler is JUMPED to, so rsp
 ; arrives 16-aligned and `push rbp` plus two more pushes leave it 8 out; the
 ; carve has to be odd-by-eight to put it back.  It was CFX_FRAME2 - 16, which
@@ -674,6 +724,39 @@ DEF_FUNC op_call_function_ex
 
     ; Pop NULL (unused 8-byte Value slot)
     VPOP rax
+
+    ; PEP 669 CALL event for CALL_FUNCTION_EX
+    mov qword [rbp - CFX_MON_ARG], 0
+    test qword [rel eval_hook_mask], EVAL_HOOK_MONITOR
+    jz .cfex_no_mon_pre
+    mov rax, [rbp - CFX_ARGS]
+    cmp qword [rax + PyVarObject.ob_size], 0
+    je .cfex_mon_missing
+    mov rcx, [rax + PyObject.ob_type]
+    lea rdx, [rel tuple_type]
+    cmp rcx, rdx
+    je .cfex_mon_tuple
+    mov rcx, [rax + PyListObject.ob_item]
+    mov rcx, [rcx]
+    jmp .cfex_mon_arg_ok
+.cfex_mon_tuple:
+    mov rcx, [rax + PyTupleObject.ob_item]
+    mov rcx, [rcx]
+    jmp .cfex_mon_arg_ok
+.cfex_mon_missing:
+    lea rcx, [rel mon_missing_obj]
+.cfex_mon_arg_ok:
+    mov [rbp - CFX_MON_ARG], rcx
+    mov rdi, [rbp - CFX_SAVED_R12]
+    mov rsi, [rbp - CFX_SAVED_RBX]
+    mov rdx, [rbp - CFX_FUNC]
+    call mon_on_call            ; err: -1 checked below -> cleanup & unwind
+    test eax, eax
+    jns .cfex_no_mon_pre
+    mov qword [rbp - CFX_RESULT], 0
+    mov qword [rbp - CFX_MON_ARG], 0
+    jmp .cfex_cleanup
+.cfex_no_mon_pre:
 
     ; Get tp_call from func's type
     mov rdi, [rbp - CFX_FUNC]
@@ -947,6 +1030,21 @@ DEF_FUNC op_call_function_ex
     mov qword [r15 + ThreadState.kw_names_pending], 0
 
 .cfex_cleanup_shared:
+    ; PEP 669 C_RETURN / C_RAISE before args/func are DECREFed
+    cmp qword [rbp - CFX_MON_ARG], 0
+    je .cfex_no_mon_post
+    mov rdi, [rbp - CFX_SAVED_R12]
+    mov rsi, [rbp - CFX_SAVED_RBX]
+    mov rdx, [rbp - CFX_FUNC]
+    mov rcx, [rbp - CFX_MON_ARG]
+    mov r8, [rbp - CFX_RESULT]
+    call mon_on_call_done       ; err: -1 checked below
+    test eax, eax
+    jns .cfex_no_mon_post
+    mov rdi, [rbp - CFX_RESULT]
+    mov qword [rbp - CFX_RESULT], 0
+    XDECREF_V_VM rdi, rsi
+.cfex_no_mon_post:
     ; DECREF args tuple
     mov rdi, [rbp - CFX_ARGS]
     call obj_decref

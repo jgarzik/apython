@@ -960,6 +960,24 @@ DEF_FUNC op_send, SND_FRAME
     ; for ever because the StopAsyncIteration that ends it never arrived.
     EXC_RAISED_SINCE [rbp - SND_EXC], rax, .send_propagate
 
+    ; PEP 669 STOP_ITERATION on implicit generator/coro exhaustion in SEND
+    extern eval_hook_mask
+    test qword [rel eval_hook_mask], EVAL_HOOK_MONITOR
+    jz .send_no_mon_stop
+    mov rax, [r12 + PyFrame.code]
+    lea r10, [rax + PyCodeObject.co_code]
+    mov rcx, [rbp - SND_ARG]
+    lea rsi, [rbx + 2]
+    lea rsi, [rsi + rcx*2]
+    sub rsi, r10                ; end_send_off
+    mov rdi, r12
+    mov rdx, [rbp - SND_RECV]
+    extern mon_on_stop_iteration
+    call mon_on_stop_iteration  ; err: -1 checked below -> .send_propagate
+    test eax, eax
+    js .send_propagate
+.send_no_mon_stop:
+
     ; Receiver exhausted. Push return value (for yield-from protocol).
     ; Gen/coro/task/awaitable/asend all have gi_return_value at offset +56.
     ; Guard: only read if receiver's type has tp_basicsize >= 64.

@@ -36,6 +36,14 @@ extern none_singleton
 extern set_exception
 extern exc_ValueError_type
 extern exc_TypeError_type
+extern exc_StopIteration_type
+extern func_type
+extern method_type
+extern gen_type
+extern coro_type
+extern coro_wrapper_type
+extern super_type
+extern super_construct
 extern exc_fetch
 extern exc_restore
 extern eval_hooks_set
@@ -985,6 +993,241 @@ DEF_FUNC mon_eval_branch, MEB_FSIZE
     leave
     ret
 END_FUNC mon_eval_branch
+
+;; ============================================================================
+;; mon_on_call(rdi = PyFrame*, rsi = post_ip, rdx = callable, rcx = arg0)
+;;   -> eax = 0 or -1
+;; Fails: -1
+;; Fires PEP 669 CALL(code, byte_offset, callable, arg0).
+;; ============================================================================
+global mon_on_call
+DEF_FUNC mon_on_call
+    mov r8, rcx                 ; arg0
+    mov rcx, rdx                ; callable
+    mov rdi, [rdi + PyFrame.code]
+    lea rdx, [rdi + PyCodeObject.co_code]
+    sub rsi, 2
+    sub rsi, rdx                ; byte_offset
+    mov edx, esi
+    mov esi, MON_EV_CALL
+    mov r9d, 2
+    call mon_fire_event         ; err: propagated directly to caller
+    leave
+    ret
+END_FUNC mon_on_call
+
+;; ============================================================================
+;; mon_on_call_done(rdi = PyFrame*, rsi = post_ip, rdx = callable, rcx = arg0,
+;;                  r8 = retval_or_0) -> eax = 0 or -1
+;; Fails: -1
+;; Fires C_RETURN (when retval != 0) or protected C_RAISE (when retval == 0)
+;; for non-Python callables (types other than func_type / method_type).
+;; ============================================================================
+global mon_on_call_done
+DEF_FUNC mon_on_call_done
+    ; Python functions and bound methods do not fire C_RETURN / C_RAISE.
+    V_TEST_PTR rdx, rax
+    ja .mocd_not_py
+    mov rax, [rdx + PyObject.ob_type]
+    lea r9, [rel func_type]
+    cmp rax, r9
+    je .mocd_ok
+    lea r9, [rel method_type]
+    cmp rax, r9
+    je .mocd_ok
+.mocd_not_py:
+    mov rdi, [rdi + PyFrame.code]
+    lea r9, [rdi + PyCodeObject.co_code]
+    sub rsi, 2
+    sub rsi, r9                 ; byte_offset
+    mov r9, r8                  ; retval_or_0
+    mov r8, rcx                 ; arg0
+    mov rcx, rdx                ; callable
+    mov edx, esi                ; byte_offset
+    test r9, r9
+    jz .mocd_c_raise
+    mov esi, MON_EV_C_RETURN
+    mov r9d, 2
+    call mon_fire_event         ; err: propagated directly to caller
+    leave
+    ret
+.mocd_c_raise:
+    mov esi, MON_EV_C_RAISE
+    mov r9d, 2
+    call mon_fire_exc_event
+.mocd_ok:
+    xor eax, eax
+    leave
+    ret
+END_FUNC mon_on_call_done
+
+;; ============================================================================
+;; mon_on_stop_iteration(rdi = PyFrame*, esi = end_byte_off, rdx = iter_obj)
+;;   -> eax = 0 or -1
+;; Fails: -1
+;; Fires STOP_ITERATION(code, end_byte_off, StopIteration(retval)) when a
+;; generator or coroutine exhausts implicitly in FOR_ITER or SEND.
+;; ============================================================================
+MSI_CODE  equ 8
+MSI_OFF   equ 16
+MSI_RET   equ 24
+MSI_EXC   equ 32
+MSI_FSIZE equ 32                ; + 2 pushes = 48 (16-aligned)
+global mon_on_stop_iteration
+DEF_FUNC mon_on_stop_iteration, MSI_FSIZE
+    push rbx
+    push r12
+    ; Only generators / coroutines produce implicit StopIteration.
+    V_TEST_PTR rdx, rax
+    ja .msi_ok
+    mov rax, [rdx + PyObject.ob_type]
+    lea rcx, [rel gen_type]
+    cmp rax, rcx
+    je .msi_is_gen
+    lea rcx, [rel coro_type]
+    cmp rax, rcx
+    je .msi_is_gen
+    lea rcx, [rel coro_wrapper_type]
+    cmp rax, rcx
+    jne .msi_ok
+    mov rdx, [rdx + PyCoroWrapperObject.cw_coro]
+    test rdx, rdx
+    jz .msi_ok
+.msi_is_gen:
+    mov rbx, [rdi + PyFrame.code]
+    mov [rbp - MSI_CODE], rbx
+    mov [rbp - MSI_OFF], rsi
+    mov r12, [rdx + PyGenObject.gi_return_value]
+    mov [rbp - MSI_RET], r12
+
+    ; Fast exit if STOP_ITERATION is not active here (avoid allocating exc)
+    mov rdi, rbx
+    mov edx, esi
+    shr edx, 1
+    mov esi, MON_EV_STOP_ITERATION
+    call mon_get_active_tools
+    test eax, eax
+    jz .msi_ok
+
+    ; Build StopIteration(gi_return_value) or StopIteration()
+    lea rdi, [rel exc_StopIteration_type]
+    mov rax, [rdi + PyObject.ob_type]
+    mov rax, [rax + PyTypeObject.tp_call]
+    lea rsi, [rbp - MSI_RET]
+    xor edx, edx
+    cmp qword [rbp - MSI_RET], 0
+    je .msi_call_ctor
+    mov edx, 1
+.msi_call_ctor:
+    call rax                    ; err: 0 checked below
+    test rax, rax
+    jz .msi_fail
+    mov [rbp - MSI_EXC], rax
+
+    mov rdi, [rbp - MSI_CODE]
+    mov esi, MON_EV_STOP_ITERATION
+    mov edx, [rbp - MSI_OFF]
+    mov rcx, rax
+    xor r8d, r8d
+    mov r9d, 1
+    call mon_fire_event         ; err: saved in ebx across decref
+    mov ebx, eax
+    mov rdi, [rbp - MSI_EXC]
+    call obj_decref
+    mov eax, ebx
+    pop r12
+    pop rbx
+    leave
+    ret
+.msi_ok:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+.msi_fail:
+    mov eax, -1
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC mon_on_stop_iteration
+
+;; ============================================================================
+;; mon_load_super_obj(rdi = PyFrame*, rsi = post_ip, rdx = global_super,
+;;                    rcx = cls, r8 = self, r9d = has2) -> rax = super_obj or 0
+;; Fails: 0
+;; Runs PEP 669 CALL + super construction + C_RETURN/C_RAISE for LOAD_SUPER_ATTR.
+;; ============================================================================
+MLSO_FRAME  equ 8
+MLSO_IP     equ 16
+MLSO_SUPER  equ 24
+MLSO_ARG0   equ 32
+MLSO_HAS2   equ 40
+MLSO_ARGS   equ 56              ; 2-element Value array [cls, self]
+MLSO_OBJ    equ 64
+MLSO_FSIZE  equ 64              ; + 2 pushes = 80 (16-aligned)
+global mon_load_super_obj
+DEF_FUNC mon_load_super_obj, MLSO_FSIZE
+    push rbx
+    push r12
+    mov [rbp - MLSO_FRAME], rdi
+    mov [rbp - MLSO_IP], rsi
+    mov [rbp - MLSO_SUPER], rdx
+    mov [rbp - MLSO_HAS2], r9
+    mov [rbp - MLSO_ARGS], rcx
+    mov [rbp - MLSO_ARGS + 8], r8
+
+    mov rax, rcx
+    test r9d, r9d
+    jnz .mlso_arg_ok
+    lea rax, [rel mon_missing_obj]
+.mlso_arg_ok:
+    mov [rbp - MLSO_ARG0], rax
+    mov rcx, rax
+    call mon_on_call
+    ERR_M1 .mlso_fail
+
+    mov rdi, [rbp - MLSO_SUPER]
+    lea rax, [rel super_type]
+    cmp rdi, rax
+    jne .mlso_custom
+    lea rsi, [rbp - MLSO_ARGS]
+    mov edx, 2
+    call super_construct        ; err: 0 handled via mon_on_call_done below
+    jmp .mlso_after
+.mlso_custom:
+    lea rsi, [rbp - MLSO_ARGS]
+    mov rdx, [rbp - MLSO_HAS2]
+    call obj_call_n             ; err: 0 handled via mon_on_call_done below
+.mlso_after:
+    mov [rbp - MLSO_OBJ], rax
+    mov rdi, [rbp - MLSO_FRAME]
+    mov rsi, [rbp - MLSO_IP]
+    mov rdx, [rbp - MLSO_SUPER]
+    mov rcx, [rbp - MLSO_ARG0]
+    mov r8, rax
+    call mon_on_call_done       ; err: -1 checked below
+    mov rbx, [rbp - MLSO_OBJ]
+    test rbx, rbx
+    jz .mlso_fail
+    test eax, eax
+    jns .mlso_ok
+    mov rdi, rbx
+    call obj_decref
+.mlso_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+.mlso_ok:
+    mov rax, rbx
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC mon_load_super_obj
 
 ;; ============================================================================
 ;; monitoring_code_dealloc(rdi = PyCodeObject*) -> void

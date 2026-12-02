@@ -76,7 +76,9 @@ LSA_BIND     equ 48
 LSA_ORIGIN   equ 56      ; the MRO super() searches: the instance's, not the class's
 LSA_SAVEDEXC equ 64      ; current_exception before the proxy path's lookup
 LSA_ARGS     equ 80      ; the two-element array super_construct reads
-LSA_FRAME    equ 88      ; + 0 pushes; a handler is entered by jmp, so
+LSA_SUPER    equ 88      ; PEP 669 global_super operand
+LSA_HAS2     equ 96      ; PEP 669 oparg & 2
+LSA_FRAME    equ 104     ; + 0 pushes; a handler is entered by jmp, so
                          ; this is 8 mod 16 and not 0
 
 ;; ============================================================================
@@ -1808,10 +1810,13 @@ END_FUNC op_load_fast_and_clear
 DEF_FUNC op_load_super_attr, LSA_FRAME
     PUBLISH_FRAME
 
-    ; Save method flag
+    ; Save method flag and zero-arg/2-arg super flag
     mov eax, ecx
     and eax, 1
     mov [rbp - LSA_FLAG], rax
+    mov eax, ecx
+    and eax, 2
+    mov [rbp - LSA_HAS2], rax
 
     ; Get name from co_names
     shr ecx, 2
@@ -1826,7 +1831,10 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     mov [rbp - LSA_SELF], rax
     VPOP rdi                       ; class
     mov [rbp - LSA_CLASS], rdi
-    VPOP rax                       ; global_super -- DECREF and discard
+    VPOP rax                       ; global_super
+    extern eval_hook_mask
+    test qword [rel eval_hook_mask], EVAL_HOOK_MONITOR
+    jnz .lsa_monitored
     DECREF_V_VM rax, rsi
 
     ; Argument 1 has to be a type: every walk below is over its MRO, and
@@ -2024,9 +2032,28 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     test rax, rax
     jz .lsa_propagate
     mov [rbp - LSA_BIND], rax       ; the super object, owned
+    jmp .lsa_via_getattr
 
+.lsa_monitored:
+    mov [rbp - LSA_SUPER], rax
+    mov rdi, r12
+    mov rsi, rbx
+    mov rdx, rax
+    mov rcx, [rbp - LSA_CLASS]
+    mov r8, [rbp - LSA_SELF]
+    mov r9, [rbp - LSA_HAS2]
+    extern mon_load_super_obj
+    call mon_load_super_obj     ; err: 0 checked below after DECREF
+    mov [rbp - LSA_BIND], rax
+    mov rdi, [rbp - LSA_SUPER]
+    DECREF_V_VM rdi, rsi
+    cmp qword [rbp - LSA_BIND], 0
+    je .lsa_declared_raised
+    jmp .lsa_via_getattr
+
+.lsa_via_getattr:
     DUNDER_EXC_SAVE [rbp - LSA_SAVEDEXC]
-    mov rdi, rax
+    mov rdi, [rbp - LSA_BIND]
     mov rsi, [rbp - LSA_NAME]
     extern super_getattr_value
     call super_getattr_value
@@ -2037,7 +2064,7 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     jne .lsa_via_have
     ; A zero is either "nothing on the MRO has the name", which this words,
     ; or a property getter that raised, which is already pending.
-    EXC_RAISED_SINCE [rbp - LSA_SAVEDEXC], rax, .lsa_propagate
+    EXC_RAISED_SINCE [rbp - LSA_SAVEDEXC], rax, .lsa_declared_raised
     jmp .lsa_not_found
 
 .lsa_via_have:

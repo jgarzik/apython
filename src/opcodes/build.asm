@@ -953,7 +953,7 @@ DEF_FUNC_BARE op_for_iter
     call obj_decref
     mov rax, [rsp]
     mov [r15 + ThreadState.current_exception], rax
-    jmp .exhausted
+    jmp .exhausted_explicit
 
 .next_propagate:
     add rsp, 16                ; discard the saved exception and jump offset
@@ -969,6 +969,26 @@ DEF_FUNC_BARE op_for_iter
 
     ; Skip 1 CACHE entry = 2 bytes
     add rbx, 2
+    test qword [rel eval_hook_mask], EVAL_HOOK_MONITOR
+    jnz .fi_mon_branch_next
+    DISPATCH
+
+.fi_mon_branch_next:
+    PUBLISH_SP_VM
+    mov rdi, [r12 + PyFrame.code]
+    lea r10, [rdi + PyCodeObject.co_code]
+    mov rax, rbx
+    sub rax, r10                ; to_off = from_off + 4
+    V_PACK_I64 rax, r11
+    mov rcx, rax                ; arg0 = to_off
+    lea rdx, [rbx - 4]
+    sub rdx, r10                ; from_off
+    mov esi, MON_EV_BRANCH
+    xor r8d, r8d
+    mov r9d, 1
+    extern mon_fire_event
+    call mon_fire_event
+    ERR_M1_JUMP
     DISPATCH
 
 .exhausted:
@@ -976,6 +996,8 @@ DEF_FUNC_BARE op_for_iter
     ; instruction words past the CACHE. The +1 skips the END_FOR instruction.
     add rsp, 8                 ; drop the saved exception snapshot
     pop rcx                    ; restore jump offset
+    test qword [rel eval_hook_mask], EVAL_HOOK_MONITOR
+    jnz .fi_mon_exhausted_impl
     lea rcx, [rcx + 1]        ; arg + 1 (skip END_FOR too)
     add rbx, 2                 ; skip cache first
     lea rbx, [rbx + rcx*2]    ; then jump forward
@@ -984,6 +1006,61 @@ DEF_FUNC_BARE op_for_iter
     VPOP rdi
     DECREF_V_VM rdi, rsi
 
+    DISPATCH
+
+.exhausted_explicit:
+    ; Explicit StopIteration caught from __next__ (no STOP_ITERATION event).
+    add rsp, 8
+    pop rcx
+    test qword [rel eval_hook_mask], EVAL_HOOK_MONITOR
+    jnz .fi_mon_exhausted_branch
+    lea rcx, [rcx + 1]
+    add rbx, 2
+    lea rbx, [rbx + rcx*2]
+    VPOP rdi
+    DECREF_V_VM rdi, rsi
+    DISPATCH
+
+.fi_mon_exhausted_impl:
+    ; Fire STOP_ITERATION for implicit generator/coro exhaustion at END_FOR offset.
+    push rcx
+    push rcx                    ; keep 16-byte alignment
+    mov rdi, [r12 + PyFrame.code]
+    lea r10, [rdi + PyCodeObject.co_code]
+    lea rsi, [rbx + 2]
+    lea rsi, [rsi + rcx*2]
+    sub rsi, r10                ; end_for_off = from_off + 4 + arg*2
+    VPEEK rdx                   ; iterator (still on stack)
+    mov rdi, r12
+    extern mon_on_stop_iteration
+    call mon_on_stop_iteration
+    ERR_M1_JUMP
+    pop rcx
+    pop rcx
+.fi_mon_exhausted_branch:
+    lea rax, [rcx + 1]
+    lea rdx, [rbx + 2]
+    lea rax, [rdx + rax*2]      ; new_rbx = target past END_FOR
+    push rax
+    push rax                    ; keep 16-byte alignment
+    VPOP rdi
+    PUBLISH_SP_VM
+    DECREF_V_VM rdi, rsi
+    mov rdi, [r12 + PyFrame.code]
+    lea r10, [rdi + PyCodeObject.co_code]
+    mov rax, [rsp]              ; new_rbx
+    sub rax, r10                ; to_off
+    V_PACK_I64 rax, r11
+    mov rcx, rax
+    lea rdx, [rbx - 2]
+    sub rdx, r10                ; from_off
+    mov esi, MON_EV_BRANCH
+    xor r8d, r8d
+    mov r9d, 1
+    call mon_fire_event
+    ERR_M1_JUMP
+    pop rbx
+    add rsp, 8
     DISPATCH
 END_FUNC op_for_iter
 
