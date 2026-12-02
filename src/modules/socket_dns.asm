@@ -115,7 +115,6 @@ section .text
 DEF_FUNC_LOCAL sd_int_arg, 8
     push rbx
     mov rbx, rdi
-    V_UNPACK rdi, rdx
     call int_is_integer
     test eax, eax
     jz .bad_type
@@ -125,7 +124,6 @@ DEF_FUNC_LOCAL sd_int_arg, 8
     push rax
     sub rsp, 8
     mov rdi, rbx
-    V_UNPACK rdi, rdx
     call int_fits_i64
     mov ecx, eax
     add rsp, 8

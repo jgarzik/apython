@@ -122,7 +122,6 @@ section .text
 ;; ============================================================================
 DEF_FUNC_LOCAL sk_int_arg, 8            ; 1 pushes, so rsp is 16-aligned
     push rdi
-    V_UNPACK rdi, rdx
     call int_is_integer
     test eax, eax
     jz .sia_bad
@@ -133,7 +132,6 @@ DEF_FUNC_LOCAL sk_int_arg, 8            ; 1 pushes, so rsp is 16-aligned
     pop rdi
     push rax
     sub rsp, 8
-    V_UNPACK rdi, rdx
     call int_fits_i64
     add rsp, 8
     test eax, eax

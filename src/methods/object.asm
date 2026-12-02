@@ -1356,7 +1356,6 @@ END_FUNC dunder_operand_any
 ;; dunder_operand_is_int(rdi = Value) -> eax = 1 if int or subclass, else 0
 global dunder_operand_is_int
 DEF_FUNC_BARE dunder_operand_is_int
-    V_UNPACK rdi, rdx
     jmp int_is_integer
 END_FUNC dunder_operand_is_int
 
@@ -1383,7 +1382,6 @@ DEF_FUNC dunder_operand_is_real, 8            ; 1 pushes, so rsp is 16-aligned
     jnz .doir_yes
 .doir_int:
     mov rdi, rbx
-    V_UNPACK rdi, rdx
     call int_is_integer
     pop rbx
     leave

@@ -382,9 +382,11 @@ DEF_FUNC builtin_enumerate, EN_FRAME
     ; start = int(args[1])  (positional)
     mov rdi, [rbx + 8]
     mov [rbp - EN_BADVAL], rdi
-    V_UNPACK rdi, rdx       ; args[1]
-    cmp edx, TAG_SMALLINT
-    jne .enum_type_error
+    extern int_is_integer
+    call int_is_integer
+    test eax, eax
+    jz .enum_type_error
+    mov rdi, [rbp - EN_BADVAL]
     call int_to_i64
     mov [rbp - EN_START], rax
     jmp .enum_get_iter
@@ -444,9 +446,10 @@ DEF_FUNC builtin_enumerate, EN_FRAME
     mov rbx, [rbp - EN_ARGS]
     mov rdi, [rbx + r11]           ; the value Value
     mov [rbp - EN_BADVAL], rdi
-    V_UNPACK rdi, rdx
-    cmp edx, TAG_SMALLINT
-    jne .enum_type_error
+    call int_is_integer
+    test eax, eax
+    jz .enum_type_error
+    mov rdi, [rbp - EN_BADVAL]
     call int_to_i64
     mov [rbp - EN_START], rax
     pop r9

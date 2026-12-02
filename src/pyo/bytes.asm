@@ -359,7 +359,6 @@ BCN_ARG   equ 8             ; the operand as it arrived, for the refusal
 BCN_FRAME equ 48            ; + 4 pushes = 80, 16-aligned
 DEF_FUNC bytes_contains, BCN_FRAME
     mov [rbp - BCN_ARG], rsi
-    V_UNPACK rsi, rdx           ; decode the operand Value
     push rbx
     push r12
     push r13
@@ -368,14 +367,13 @@ DEF_FUNC bytes_contains, BCN_FRAME
     mov rbx, rdi               ; bytes obj
 
     ; An int (or bool) searches for a single byte; a bytes-like object searches
-    ; for a subsequence.  Validate tag/type before converting to int64.
-    cmp edx, TAG_SMALLINT
-    je .bc_immediate
-    cmp edx, TAG_PTR
-    jne .bc_type_error
+    ; for a subsequence.  Validate type before converting to int64.
+    V_IS_INT rsi, rax
+    jae .bc_byte
+    V_TEST_PTR rsi, rax
+    ja .bc_type_error
     mov rax, [rsi + PyObject.ob_type]
     REQUIRE_INT_TYPE rax, rcx, .bc_try_bytes_like
-    mov edx, TAG_PTR            ; the macro above clobbered the tag register
     jmp .bc_byte
 .bc_try_bytes_like:
     mov rdi, rsi
@@ -385,26 +383,24 @@ DEF_FUNC bytes_contains, BCN_FRAME
     mov r14, rax                ; needle data
     mov r12, r10                ; needle length
     jmp .bc_sub_have_ptr
-.bc_immediate:
-    mov edx, TAG_SMALLINT
 .bc_byte:
-    mov rdi, rsi                ; int_to_i64 takes the payload plus the tag
-    ; ...and int_to_i64 TRUNCATES a wide one through __gmpz_get_si, so
+    mov rdi, rsi
+    ; int_to_i64 TRUNCATES a wide one through __gmpz_get_si, so
     ; `(1 << 70) in b"abc"` answered False rather than raising: a number
     ; that does not fit is certainly not a byte.
-    cmp edx, TAG_PTR
-    jne .bc_have_int
+    V_TEST_PTR rdi, rax
+    ja .bc_have_int
     push rsi
-    push rdx
+    push rsi
     extern int_fits_i64
     call int_fits_i64
-    pop rdx
+    pop rsi
     pop rsi
     test eax, eax
     jz .bc_range_error
     mov rdi, rsi
 .bc_have_int:
-    call int_to_i64             ; in edx, not a packed Value
+    call int_to_i64
     ; A byte value outside 0..255 can never be present, and CPython raises
     ; for it rather than answering False.
     cmp rax, 255
@@ -2015,13 +2011,10 @@ DEF_FUNC_LOCAL bls_item_byte, BIB_FRAME
     mov rax, [rdi + PyObject.ob_type]
     REQUIRE_INT_TYPE rax, rcx, .bib_try_index
 
-    mov edx, TAG_PTR
     call int_fits_i64
     test eax, eax
     jz .bib_range               ; wider than int64 is certainly not a byte
     mov rdi, [rbp - BIB_ITEM]
-    mov edx, TAG_PTR
-    call int_unwrap             ; an int subclass wraps its value
     call int_to_i64
     jmp .bib_check
 
@@ -2183,12 +2176,10 @@ DEF_FUNC byteslike_source, BLS_FRAME
 
     ; A heap int, which may be wider than an index.
     mov rdi, rax
-    mov edx, TAG_PTR
     call int_fits_i64
     test eax, eax
     jz .bls_index_overflow
     mov rdi, [rbp - BLS_IDXOBJ]
-    mov edx, TAG_PTR
     call int_to_i64
     mov rbx, rax
     mov rdi, [rbp - BLS_IDXOBJ]
@@ -2328,7 +2319,6 @@ extern str_set_length
     mov rbx, rdi
     jmp .bls_count_have
 .bls_count_obj:
-    mov edx, TAG_PTR
     ; A count that does not fit is an OverflowError, not a truncation:
     ; bytes(2**70) answered b"" and bytearray(-(2**70)) "negative count".
     push rdi
@@ -2337,7 +2327,6 @@ extern str_set_length
     pop rdi
     test eax, eax
     jz .bls_count_overflow
-    mov edx, TAG_PTR
     call int_to_i64
     mov rbx, rax
 .bls_count_have:

@@ -378,13 +378,11 @@ DEF_FUNC_LOCAL range_bound_i64, RBI_FRAME
     V_IS_INT rdi, rax
     jae .rbi_immediate
     mov [rbp - RBI_V], rdi
-    mov edx, TAG_PTR
     extern int_fits_i64
     call int_fits_i64
     test eax, eax
     jz .rbi_wide
     mov rdi, [rbp - RBI_V]
-    mov edx, TAG_PTR
     extern int_to_i64
     call int_to_i64
     xor edx, edx
@@ -729,13 +727,11 @@ DEF_FUNC_LOCAL range_wide_length, RWL_FRAME
     V_IS_INT rax, rcx
     jae .rwl_immediate
     mov rdi, rax
-    mov edx, TAG_PTR
     call int_fits_i64
     test eax, eax
     jz .rwl_too_wide
     mov rdi, [rbp - RWL_LEN]
     push rdi
-    mov edx, TAG_PTR
     call int_to_i64
     pop rdi
     push rax

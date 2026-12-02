@@ -389,14 +389,6 @@ DEF_FUNC posix_statvfs, PSV_FRAME
     mov rdi, [rdi]
     mov [rbp - PSV_PATH], rdi
 
-    mov edx, TAG_PTR
-    V_TEST_PTR rdi, rax
-    jbe .psv_have_tag
-    mov edx, TAG_SMALLINT
-    V_IS_INT rdi, rax
-    jae .psv_have_tag
-    mov edx, TAG_FLOAT
-.psv_have_tag:
     call int_is_integer
     test eax, eax
     jnz .psv_fd

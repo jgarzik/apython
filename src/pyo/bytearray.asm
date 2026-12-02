@@ -1022,16 +1022,14 @@ DEF_FUNC bytearray_contains, BCT_FRAME
     ; not a tag test: under INT_STRESS=1 every int is a heap object, and a
     ; pointer test sent them all down the bytes-like path.
     mov rdi, rsi
-    V_UNPACK rdi, rdx
     call int_is_integer
     test eax, eax
     jz .bct_object
     ; A width obj_as_index would refuse as an index is simply out of range
     ; for a byte, and CPython says so rather than naming a C type.
     mov rdi, [rbp - BCT_VAL]
-    V_UNPACK rdi, rdx
-    cmp edx, TAG_PTR
-    jne .bct_narrow
+    V_TEST_PTR rdi, rdx
+    ja .bct_narrow
     extern int_fits_i64
     call int_fits_i64
     test eax, eax

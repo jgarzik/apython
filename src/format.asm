@@ -1200,7 +1200,6 @@ DEF_FUNC_LOCAL format_int_body, FIB_FRAME
     ; Value -> i64.  A value too wide for int64 is out of scope for the
     ; non-decimal bases here; base 10 goes through str() instead.
     mov rdi, [r14 - FS_VALUE]
-    V_UNPACK rdi, rdx
     call int_fits_i64
     test eax, eax
     jz .fib_wide
@@ -2695,7 +2694,6 @@ DEF_FUNC fmt_percent_coerce, FPC_FRAME
 .fpc_arg_is_int:
     sub rsp, 8
     mov rdi, [rbp - FPC_VAL]
-    V_UNPACK rdi, rdx
     call int_is_integer
     add rsp, 8
     ret

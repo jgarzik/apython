@@ -1175,7 +1175,6 @@ DEF_FUNC str_method_translate, TRN_FRAME
     ; or an int subclass, and an immediate-only test called all three "not an
     ; integer".  Under INT_STRESS=1 every ordinal above 7 is one of them.
     mov rdi, rax
-    V_UNPACK rdi, rdx
     call int_is_integer
     test eax, eax
     jnz .trn_ordinal

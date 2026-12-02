@@ -141,7 +141,6 @@ END_FUNC mp_str_arg
 ;; ============================================================================
 DEF_FUNC_LOCAL mp_int_arg, 8            ; + 1 push = 16-aligned
     push rdi
-    V_UNPACK rdi, rdx
     call int_is_integer
     test eax, eax
     jz .bad
@@ -152,7 +151,6 @@ DEF_FUNC_LOCAL mp_int_arg, 8            ; + 1 push = 16-aligned
     pop rdi
     push rax
     sub rsp, 8
-    V_UNPACK rdi, rdx
     call int_fits_i64
     add rsp, 8
     test eax, eax

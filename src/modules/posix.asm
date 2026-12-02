@@ -425,16 +425,6 @@ DEF_FUNC posix_stat, PST_FRAME
     mov [rbp - PST_PATH], rdi
     ; os.stat(fd) is os.fstat(fd): CPython's stat takes an open file
     ; descriptor wherever it takes a path, and os.path.exists relies on it.
-    ; int_is_integer wants the (payload, tag) pair, and it is the only test
-    ; that says yes to a heap int and a bool as well as to an immediate.
-    mov edx, TAG_PTR
-    V_TEST_PTR rdi, rax
-    jbe .pst_have_tag
-    mov edx, TAG_SMALLINT
-    V_IS_INT rdi, rax
-    jae .pst_have_tag
-    mov edx, TAG_FLOAT
-.pst_have_tag:
     call int_is_integer
     test eax, eax
     jnz .pst_fd
@@ -1290,7 +1280,6 @@ END_FUNC posix_open
 ;; ============================================================================
 DEF_FUNC posix_int_arg, 8            ; 1 pushes, so rsp is 16-aligned
     push rdi
-    V_UNPACK rdi, rdx
     call int_is_integer
     test eax, eax
     jz .pia_bad
@@ -1299,7 +1288,6 @@ DEF_FUNC posix_int_arg, 8            ; 1 pushes, so rsp is 16-aligned
     ; a value itself now, but it words the refusal for an index -- and a
     ; descriptor is a C int, which is how CPython words this one.
     mov rdi, [rsp]
-    V_UNPACK rdi, rdx
     call int_fits_i64
     test eax, eax
     jz .pia_range

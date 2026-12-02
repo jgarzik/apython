@@ -804,7 +804,6 @@ DEF_FUNC builtin_chr, 16
     cmp rax, rcx
     jne .chr_have_value
     push rdi
-    mov edx, TAG_PTR
     extern int_fits_i64
     call int_fits_i64
     pop rdi
@@ -947,7 +946,6 @@ DEF_FUNC builtin_hex, HEXB_FRAME
     ; honours __index__; int_base_str renders any width through GMP.
     mov rdi, [rdi]
     mov [rbp - HEXB_VAL], rdi
-    V_UNPACK rdi, rdx
     call int_is_integer
     test eax, eax
     jnz .hex_have_value
@@ -1175,12 +1173,10 @@ DEF_FUNC builtin_round_fn, RND_FRAME
     cmp [rbx + PyObject.ob_type], rax
     jne .rnd_type_error
     mov rdi, rbx
-    mov edx, TAG_PTR
     call int_fits_i64
     test eax, eax
     jz .rnd_nd_huge
     mov rdi, rbx
-    mov edx, TAG_PTR
     call int_to_i64
     mov [rbp - RND_ND], rax
     jmp .rnd_have_nd
@@ -1506,7 +1502,6 @@ DEF_FUNC builtin_bin, BINB_FRAME
     ; honours __index__; int_base_str renders any width through GMP.
     mov rdi, [rdi]
     mov [rbp - BINB_VAL], rdi
-    V_UNPACK rdi, rdx
     call int_is_integer
     test eax, eax
     jnz .bin_have_value
@@ -1609,7 +1604,6 @@ DEF_FUNC builtin_oct, OCTB_FRAME
     ; honours __index__; int_base_str renders any width through GMP.
     mov rdi, [rdi]
     mov [rbp - OCTB_VAL], rdi
-    V_UNPACK rdi, rdx
     call int_is_integer
     test eax, eax
     jnz .oct_have_value

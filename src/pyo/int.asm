@@ -222,16 +222,18 @@ DEF_FUNC_BARE smallint_to_pyint
 END_FUNC smallint_to_pyint
 
 ;; ============================================================================
-;; int_fits_i64(rdi = payload, edx = tag) -> eax = 1 when the value fits
+;; int_fits_i64(rdi = Value) -> eax = 1 when the value fits signed int64
 ;;
 ;; int_to_i64 truncates through __gmpz_get_si, so a count of 2**64 came back
 ;; as 0 and [0] * (2**64) quietly returned [] instead of raising.
+;; ============================================================================
 DEF_FUNC int_fits_i64
-    cmp edx, TAG_SMALLINT
-    je .ifi_yes
-    cmp edx, TAG_PTR
-    jne .ifi_yes                ; not an int at all; the caller's type check
+    V_IS_INT rdi, rax
+    jae .ifi_yes
+    V_TEST_PTR rdi, rax
+    ja .ifi_yes                 ; not an int at all; the caller's type check
                                 ; deals with that
+    mov edx, TAG_PTR
     call int_unwrap             ; see int_to_i64
     cmp edx, TAG_SMALLINT
     je .ifi_yes
@@ -252,18 +254,20 @@ DEF_FUNC int_fits_i64
 END_FUNC int_fits_i64
 
 ;; ============================================================================
-;; int_to_i64(PyObject *obj) -> int64_t
-;; Extract integer value as C int64. Handles SmallInt.
+;; int_to_i64(rdi = Value) -> rax = int64_t
+;; Extract integer value as C int64. Handles immediate ints, bool, compact
+;; heap ints, GMP ints, and int subclasses.
 ;; ============================================================================
 DEF_FUNC_BARE int_to_i64
-    cmp edx, TAG_SMALLINT
-    je .smallint
+    V_IS_INT rdi, rax
+    jae .imm
     ; An int SUBCLASS wraps an int rather than being one -- buildclass gives
     ; it a PyInstanceObject layout, not room on the end of a PyIntObject -- so
     ; reading .compact here would read the wrapper's own header.  Most callers
     ; unwrap first; the ones that only checked the type with REQUIRE_INT_TYPE
     ; did not, and every value they read came out as 0.  int_unwrap is cheap
     ; and idempotent: for an exact int it is one compare.
+    mov edx, TAG_PTR
     call int_unwrap
     cmp edx, TAG_SMALLINT
     je .smallint
@@ -277,6 +281,10 @@ DEF_FUNC_BARE int_to_i64
     ret
 .compact:
     mov rax, [rdi + PyIntObject.ival]
+    ret
+.imm:
+    mov rax, rdi
+    V_TO_I64 rax
     ret
 .smallint:
     mov rax, rdi
@@ -1153,19 +1161,17 @@ END_FUNC int_neg
 ;; If rdi is a PyIntSubclassObject, extract the int_value.
 ;; If rdi is a SmallInt or GMP int, leave unchanged.
 ;; ============================================================================
-;; int_is_integer(rdi: payload, edx: tag) -> eax: 1 if this value is an int
+;; int_is_integer(rdi: Value) -> eax: 1 if this value is an int
 ;;
-;; True for SmallInt, bool, heap PyIntObject (compact or GMP), and int
-;; subclasses; builtins should call this rather than testing TAG_SMALLINT alone
+;; True for immediate int, bool, heap PyIntObject (compact or GMP), and int
+;; subclasses; builtins should call this rather than testing V_IS_INT alone
 ;; so heap integers are accepted.
 ;; ============================================================================
 DEF_FUNC_BARE int_is_integer
-    cmp edx, TAG_SMALLINT
-    je .iii_yes
-    test edx, TAG_RC_BIT
-    jz .iii_no
-    test rdi, rdi
-    jz .iii_no
+    V_IS_INT rdi, rax
+    jae .iii_yes
+    V_TEST_PTR rdi, rax
+    ja .iii_no
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel int_type]
     cmp rax, rcx
@@ -1265,11 +1271,13 @@ DEF_FUNC_BARE int_binop_unpack
     mov r13, rsi                ; r13  = right payload
     mov r14d, ecx               ; r14d = right tag
 
-    call int_is_integer         ; rdi/edx already hold the left operand
+    V_PACK rdi, rdx
+    call int_is_integer
     test eax, eax
     jz .ibu_decline
     mov rdi, r13
     mov edx, r14d
+    V_PACK rdi, rdx
     call int_is_integer
     test eax, eax
     jz .ibu_decline

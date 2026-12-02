@@ -521,13 +521,15 @@ DEF_FUNC_LOCAL sp_arg_i64
     call int_unwrap
     cmp edx, TAG_SMALLINT
     je .sai_small
+    cmp edx, TAG_PTR
+    jne .sai_type_error
     ; int_to_i64 reads PyIntObject fields off whatever it is given, so a str
     ; pos fed __gmpz_get_si a garbage limb pointer.
     push rdi
-    push rdx
+    push rdi
     extern int_is_integer
     call int_is_integer
-    pop rdx
+    pop rdi
     pop rdi
     test eax, eax
     jz .sai_type_error

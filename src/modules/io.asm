@@ -1139,7 +1139,6 @@ DEF_FUNC fileio_init_fn, FI_FRAME
     ; the way CPython's does not -- CPython keeps it True and demands the
     ; caller say otherwise, so match that and only honour an explicit False.
     mov rdi, [rbp - FI_FILE]
-    V_UNPACK rdi, rdx
     call int_is_integer
     test eax, eax
     jz .fi_open_path

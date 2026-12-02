@@ -1085,7 +1085,6 @@ DEF_FUNC main, 8
     ; A heap int still has to fit a process status; take it modulo 256 the
     ; way the kernel does with the low byte of the syscall argument.
     mov rdi, rax
-    mov edx, TAG_PTR
     extern int_to_i64
     call int_to_i64
     mov ebx, eax

@@ -2370,7 +2370,6 @@ DEF_FUNC list_inplace_repeat, LIR_FRAME
     ; Checked before the pushes, so the decline is a bare leave/ret.
     push rdi                    ; save the left Value (both are leaves, so the
     mov rdi, rsi                ; odd rsp across the calls is harmless)
-    V_UNPACK rdi, rdx           ; right Value -> (payload, tag)
     call int_is_integer
     pop rdi
     test eax, eax

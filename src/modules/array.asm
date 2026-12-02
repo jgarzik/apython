@@ -800,10 +800,10 @@ DEF_FUNC_LOCAL array_int_arg
     mov rax, [rdi + PyObject.ob_type]
     REQUIRE_INT_TYPE rax, rcx, .aia_hand_over
     push rdi
-    push rdx
+    push rdi
     extern int_fits_i64
     call int_fits_i64
-    pop rdx
+    pop rdi
     pop rdi
     test eax, eax
     jz .aia_wide

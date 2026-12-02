@@ -1500,7 +1500,6 @@ DEF_FUNC_LOCAL gdbm_open_fn, GOP_FRAME
     jl .parse_path
     mov rbx, [rbp - GOP_ARGS]
     mov rdi, [rbx + 16]
-    V_UNPACK rdi, rdx
     call int_is_integer
     test eax, eax
     jz .bad_mode_type
@@ -1509,7 +1508,6 @@ DEF_FUNC_LOCAL gdbm_open_fn, GOP_FRAME
     ERR_M1 .fail
     mov [rbp - GOP_MODE], rax
     mov rdi, [rbx + 16]
-    V_UNPACK rdi, rdx
     call int_fits_i64
     test eax, eax
     jz .mode_overflow

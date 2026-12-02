@@ -500,20 +500,12 @@ DEF_FUNC str_pad_width, SPW_FRAME
     mov [rbp - SPW_MODE], rsi
     mov [rbp - SPW_ARG], rdi
     extern int_is_integer
-    V_UNPACK rdi, rdx
-    push rdi
-    push rdx
     call int_is_integer
-    pop rdx
-    pop rdi
     test eax, eax
     jz .spw_index
+    mov rdi, [rbp - SPW_ARG]
     extern int_fits_i64
-    push rdi
-    push rdx
     call int_fits_i64
-    pop rdx
-    pop rdi
     test eax, eax
     jz .spw_overflow
 .spw_index:

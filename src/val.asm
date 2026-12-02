@@ -122,7 +122,6 @@ DEF_FUNC val_to_i64
     ret
 .heap:
     ; Heap PyIntObject (or anything else the caller vouched for).
-    mov edx, TAG_PTR
     call int_to_i64
     xor edx, edx
     leave

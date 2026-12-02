@@ -329,18 +329,15 @@ DEF_FUNC_LOCAL oserror_parse, ONW_FRAME
     jne .third
     mov r12, [rbp - ONW_ERRNO]
     mov rdi, r12
-    V_UNPACK rdi, rdx
     call int_is_integer
     test eax, eax
     jz .third
     mov rdi, r12
-    V_UNPACK rdi, rdx
     extern int_fits_i64
     call int_fits_i64
     test eax, eax
     jz .third
     mov rdi, r12
-    V_UNPACK rdi, rdx
     call int_to_i64
     lea rsi, [rel oserror_errnomap]
 .find_errno:
@@ -617,17 +614,14 @@ DEF_FUNC_LOCAL oserror_as_written, OAW_FRAME
     ERR_NULL .return
     mov [rbp - OAW_INT], rax
     mov rdi, rax
-    V_UNPACK rdi, rdx
     call int_is_integer
     test eax, eax
     jz .bad_index
     mov rdi, [rbp - OAW_INT]
-    V_UNPACK rdi, rdx
     call int_fits_i64
     test eax, eax
     jz .overflow
     mov rdi, [rbp - OAW_INT]
-    V_UNPACK rdi, rdx
     call int_to_i64
     V_PACK_I64 rax, rcx
     mov [rbp - OAW_RESULT], rax

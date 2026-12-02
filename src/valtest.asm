@@ -147,7 +147,6 @@ DEF_FUNC value_selftest, 8            ; 5 pushes, so rsp is 16-aligned
     shr rax, 48
     jnz .int_fail                   ; must be a raw pointer (high16 == 0)
     mov rdi, rbx
-    mov edx, TAG_PTR
     call int_to_i64
     cmp rax, r13
     jne .int_fail
@@ -285,7 +284,6 @@ DEF_FUNC value_selftest, 8            ; 5 pushes, so rsp is 16-aligned
     ; Expect a heap PyIntObject holding the original value.
     cmp rsi, TAG_PTR
     jne .pk_fail
-    mov edx, TAG_PTR
     push rdi
     call int_to_i64
     cmp rax, r15
@@ -500,7 +498,6 @@ DEF_FUNC value_selftest, 8            ; 5 pushes, so rsp is 16-aligned
     cmp rdi, r13                    ; the boxing arm parks rdi in its scratch
     jne .sh_fail
     mov rdi, r14
-    mov edx, TAG_PTR
     call int_to_i64
     mov r15, 1 << 55
     cmp rax, r15

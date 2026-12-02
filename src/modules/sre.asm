@@ -131,16 +131,14 @@ DEF_FUNC sre_compile_func, SC_FRAME
                                ; all flatten to a value here
     cmp edx, TAG_SMALLINT
     je .code_have_value
+    cmp edx, TAG_PTR
+    jne .code_type_error_pop
     ; Still a pointer: a GMP-backed int is an integer too, and taking the tag
     ; as the answer rejected one.
-    push rdx
     push rdi
-    sub rsp, 8
     extern int_is_integer
     call int_is_integer
-    add rsp, 8
     pop rdi
-    pop rdx
     test eax, eax
     jz .code_type_error_pop
     extern int_to_i64

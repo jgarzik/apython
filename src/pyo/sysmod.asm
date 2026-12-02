@@ -1554,7 +1554,6 @@ DEF_FUNC sys_getsizeof_func, SGS_FRAME
     jz .sgs_ret
     push rax
     mov rdi, rax
-    V_UNPACK rdi, rdx
     extern int_to_i64
     call int_to_i64
     add rax, GC_HEAD_SIZE
@@ -1658,12 +1657,11 @@ DEF_FUNC sys_setrecursionlimit_func
     cmp rsi, 1
     jne .srl_error
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     extern int_is_integer
     push rdi
-    push rdx
+    push rdi
     call int_is_integer
-    pop rdx
+    pop rdi
     pop rdi
     test eax, eax
     jz .srl_error

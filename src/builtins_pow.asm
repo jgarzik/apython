@@ -32,7 +32,7 @@ extern obj_decref
 section .text
 
 ;; ============================================================================
-;; pow_is_plain_int(rdi = payload, edx = tag) -> eax = 1 for an int that is
+;; pow_is_plain_int(rdi = Value) -> eax = 1 for an int that is
 ;;   int or bool EXACTLY, 0 for a subclass or anything else
 ;;
 ;; int_is_integer accepts a subclass, which is right for arithmetic and wrong
@@ -40,12 +40,10 @@ section .text
 ;; ============================================================================
 DEF_FUNC_BARE pow_is_plain_int
     mov eax, 1
-    cmp edx, TAG_SMALLINT
-    je .pipi_done
-    test edx, TAG_RC_BIT
-    jz .pipi_no
-    test rdi, rdi
-    jz .pipi_no
+    V_IS_INT rdi, rcx
+    jae .pipi_done
+    V_TEST_PTR rdi, rcx
+    ja .pipi_no
     mov rcx, [rdi + PyObject.ob_type]
     lea rdx, [rel int_type]
     cmp rcx, rdx
@@ -91,25 +89,17 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
 
 .pow_two:
     ; pow(base, exp) — extract operands and delegate to int_power/float path
-    mov rax, [rdi]          ; args[0] = base
-    V_UNPACK rax, rcx
-    mov rbx, [rdi + 8]      ; args[1] = exp
-    V_UNPACK rbx, r8
+    mov r12, [rdi]              ; args[0] = base Value
+    mov r13, [rdi + 8]          ; args[1] = exp Value
 
     ; Both integers?  Delegate to int_power, which handles SmallInt, heap
     ; ints and int subclasses (and GMP overflow) itself.
     extern int_is_integer
-    mov [rbp - POW_BTAG], rcx
-    mov [rbp - POW_ETAG], r8
-    mov r12, rax                ; base payload
-    mov r13, rbx                ; exp payload
-    mov rdi, rax
-    mov edx, ecx
+    mov rdi, r12
     call int_is_integer
     test eax, eax
     jz .pow_reload_float
     mov rdi, r13
-    mov edx, [rbp - POW_ETAG]
     call int_is_integer
     test eax, eax
     jz .pow_reload_float
@@ -119,69 +109,47 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     ; pow(2, PowRight(3)) where CPython answers PowRight.__rpow__.  A heap
     ; object whose type is neither int nor bool exactly is such a subclass.
     mov rdi, r12
-    mov edx, [rbp - POW_BTAG]
     call pow_is_plain_int
     test eax, eax
     jz .pow_reload_float
     mov rdi, r13
-    mov edx, [rbp - POW_ETAG]
     call pow_is_plain_int
     test eax, eax
     jz .pow_reload_float
-
-    mov rax, r12
-    mov rbx, r13
-    mov ecx, [rbp - POW_BTAG]
-    mov r8d, [rbp - POW_ETAG]
     jmp .pow_two_int
+
 .pow_reload_float:
     ; Not two integers: dispatch through obj_binary_op (the same protocol as
     ; `base ** exp`), covering float subclasses, complex, and user __pow__.
     mov rdi, r12
-    mov esi, [rbp - POW_BTAG]
-    V_PACK rdi, rsi
     mov rsi, r13
-    mov edx, [rbp - POW_ETAG]
-    V_PACK rsi, rdx
     mov edx, NB_POWER
     extern obj_binary_op
     call obj_binary_op
-    test rax, rax
-    jz .pow_propagate
-    V_UNPACK rax, rdx
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .pow_propagate:
     xor eax, eax                ; a NULL Value, with the exception pending
-    xor edx, edx
     pop r13
     pop r12
     pop rbx
     leave
     ret
-.pow_two_int:
 
-    ; int ** int — call int_power(base, exp, base_tag, exp_tag)
+.pow_two_int:
+    ; int ** int — call int_power(base Value, exp Value)
     extern int_power
-    mov rdi, rax            ; base payload
-    mov rsi, rbx            ; exp payload
-    mov edx, ecx            ; base tag (TAG_SMALLINT)
-    mov ecx, r8d            ; exp tag (TAG_SMALLINT)
-    V_PACK rdi, rdx
-    V_PACK rsi, rcx
+    mov rdi, r12
+    mov rsi, r13
     call int_power            ; err: the 0 is this builtin's own answer
-    V_UNPACK rax, rdx       ; int_power returns a Value
-    ; rax = result payload, edx = result tag
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .pow_three:

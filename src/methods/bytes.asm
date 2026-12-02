@@ -69,7 +69,6 @@ section .text
     ; and every int subclass instance all arrive as pointers, and a tag test
     ; sends them down the bytes-like path to be read as an object header.
     mov rdi, [rbp - %1]
-    V_UNPACK rdi, rdx
     call int_is_integer
     test eax, eax
     jz %%done                   ; a bytes-like: leave it alone
@@ -77,9 +76,8 @@ section .text
     ; for a byte, and CPython says so: `b"abc".find(1 << 70)` is a
     ; ValueError there and was an OverflowError about a C type here.
     mov rdi, [rbp - %1]
-    V_UNPACK rdi, rdx
-    cmp edx, TAG_PTR
-    jne %%narrow
+    V_TEST_PTR rdi, rdx
+    ja %%narrow
     extern int_fits_i64
     call int_fits_i64
     test eax, eax

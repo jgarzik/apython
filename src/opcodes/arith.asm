@@ -927,6 +927,7 @@ DEF_FUNC_BARE op_binary_op
     mov r15d, r9d
     mov rdi, [rsp + BO_LEFT]
     mov rdx, [rsp + BO_LTAG]
+    V_PACK rdi, rdx
     call int_is_integer
     mov r9d, r15d
     mov rdi, [rsp + BO_LEFT]
@@ -986,6 +987,7 @@ DEF_FUNC_BARE op_binary_op
     mov r15d, r9d
     mov rdi, [rsp + BO_RIGHT]
     mov rdx, [rsp + BO_RTAG]
+    V_PACK rdi, rdx
     call int_is_integer
     mov r9d, r15d
     mov rdi, [rsp + BO_LEFT]

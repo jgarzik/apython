@@ -2174,7 +2174,6 @@ DEF_FUNC memoryview_ass_subscript, MA_FRAME
     je .ma_put_bool
 
     mov rdi, [rbp - MA_VAL]
-    V_UNPACK rdi, rdx
     call int_is_integer         ; not a tag test: a heap int, a bool and an
     test eax, eax               ; int subclass are all integers here
     jz .ma_value_type

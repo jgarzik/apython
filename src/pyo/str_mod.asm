@@ -427,7 +427,12 @@ DEF_FUNC str_mod_impl, SM_FRAME
 .sm_star_to_i64:
     push rcx
     mov rdi, rax
+    push rdi
+    push rdx
+    V_PACK rdi, rdx
     call int_is_integer
+    pop rdx
+    pop rdi
     test eax, eax
     jz .sm_star_bad
     call int_unwrap             ; rdi, edx: a compact int flattens to a smallint
@@ -1372,7 +1377,6 @@ DEF_FUNC str_mod_impl, SM_FRAME
     jmp .sm_sc_format
 .sm_sc_char_int:
     mov rdi, [rbp-SM_VALUE]
-    V_UNPACK rdi, rdx
     extern int_is_integer
     call int_is_integer
     test eax, eax
@@ -1382,7 +1386,6 @@ DEF_FUNC str_mod_impl, SM_FRAME
     ; OverflowError, with a message naming the conversion.  The bytes arm just
     ; below has always done its own for the same reason.
     mov rdi, [rbp-SM_VALUE]
-    V_UNPACK rdi, rdx
     extern int_to_i64
     call int_to_i64
     test rax, rax
@@ -1448,12 +1451,10 @@ DEF_FUNC str_mod_impl, SM_FRAME
     jmp .sm_sc_bc_from_cp
 .sm_sc_bc_int:
     mov rdi, [rbp-SM_VALUE]
-    V_UNPACK rdi, rdx
     call int_is_integer
     test eax, eax
     jz .sm_sc_bc_bad
     mov rdi, [rbp-SM_VALUE]
-    V_UNPACK rdi, rdx
     extern int_to_i64
     call int_to_i64
     test rax, rax

@@ -283,7 +283,6 @@ global curses_int_arg
 DEF_FUNC curses_int_arg, 8
     push rbx
     mov rbx, rdi
-    V_UNPACK rdi, rdx
     call int_is_integer
     test eax, eax
     jz .bad_type
@@ -293,7 +292,6 @@ DEF_FUNC curses_int_arg, 8
     push rax
     sub rsp, 8
     mov rdi, rbx
-    V_UNPACK rdi, rdx
     call int_fits_i64
     mov ecx, eax
     add rsp, 8
@@ -329,12 +327,10 @@ DEF_FUNC_LOCAL curses_int_in_range, CIR_FRAME
     mov [rbp - CIR_LO], rsi
     mov [rbp - CIR_HI], rdx
     mov [rbp - CIR_MSG], rcx
-    V_UNPACK rdi, rdx
     call int_is_integer
     test eax, eax
     jz .bad_type
     mov rdi, rbx
-    V_UNPACK rdi, rdx
     call int_fits_i64
     test eax, eax
     jz .out_of_range

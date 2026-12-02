@@ -832,7 +832,6 @@ DEF_FUNC_LOCAL lru_cache_type_new, LCN_FRAME
     lea rax, [rel none_singleton]
     cmp rdi, rax
     je .maxsz_none
-    V_UNPACK rdi, rdx
     call int_is_integer
     test eax, eax
     jz .bad_maxsz
@@ -841,7 +840,6 @@ DEF_FUNC_LOCAL lru_cache_type_new, LCN_FRAME
     ERR_M1 .fail
     mov [rbp - LCN_MAXSZ], rax
     mov rdi, [rbp - LCN_KW2]
-    V_UNPACK rdi, rdx
     call int_fits_i64
     test eax, eax
     jz .maxsz_overflow

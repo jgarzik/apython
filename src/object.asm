@@ -676,10 +676,10 @@ oai_body:
 ;; raises here; a SLICE bound is the exception, and clamps.
 .oai_to_i64:
     push rdi
-    push rdx
+    push rdi
     extern int_fits_i64
     call int_fits_i64
-    pop rdx
+    pop rdi
     pop rdi
     test eax, eax
     jz .oai_too_wide
@@ -1701,12 +1701,11 @@ DEF_FUNC seq_repeat_count, SRC_FRAME
 
 .src_have_int:
     mov rdi, rsi
-    V_UNPACK rdi, rdx
     push rdi
-    push rdx
+    push rdi
     extern int_fits_i64
     call int_fits_i64
-    pop rdx
+    pop rdi
     pop rdi
     test eax, eax
     jz .src_overflow

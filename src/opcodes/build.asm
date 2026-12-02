@@ -192,6 +192,7 @@ DEF_FUNC_BARE op_binary_subscr
     je .seq_key_smallint
     mov rdi, [rsp]             ; key (heap object)
     mov rdx, [rsp + 16]       ; key tag
+    V_PACK rdi, rdx
     call int_to_i64
     mov rsi, rax               ; rsi = int64 index
     jmp .seq_key_ready
@@ -475,6 +476,7 @@ DEF_FUNC_BARE op_store_subscr
     ; Convert key to int64
     mov rdi, [rsp + 8]        ; key
     mov rdx, [rsp + SSUB_KTAG] ; key tag
+    V_PACK rdi, rdx
     call int_to_i64
     mov rsi, rax               ; index
 

@@ -997,7 +997,6 @@ BI_BASE_ARG equ 16
     test eax, eax
     pop rdi                      ; rdi = __index__ result
     jz .int_base_range_error     ; doesn't fit → definitely out of 2-36 range
-    mov edx, TAG_PTR             ; heap int
     call int_to_i64
     jmp .int_have_base
 .int_base_si_from_index:
@@ -1021,7 +1020,6 @@ BI_BASE_ARG equ 16
     test eax, eax
     pop rdi                      ; rdi = heap int obj
     jz .int_base_range_error     ; doesn't fit → out of 2-36 range
-    mov edx, TAG_PTR             ; heap int
     call int_to_i64
     jmp .int_have_base
 .int_base_smallint:

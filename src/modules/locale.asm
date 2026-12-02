@@ -249,7 +249,6 @@ DEF_FUNC_LOCAL loc_setlocale_fn, LSL_FRAME
 
     ; arg 1: category (int)
     mov rdi, [rbx]
-    V_UNPACK rdi, rdx
     call int_is_integer
     test eax, eax
     jz .bad_cat_type
@@ -258,7 +257,6 @@ DEF_FUNC_LOCAL loc_setlocale_fn, LSL_FRAME
     ERR_M1 .fail
     mov [rbp - LSL_CAT], rax
     mov rdi, [rbx]
-    V_UNPACK rdi, rdx
     call int_fits_i64
     test eax, eax
     jz .cat_overflow
@@ -1171,7 +1169,6 @@ DEF_FUNC_LOCAL loc_nl_langinfo_fn, 24   ; + 1 push = 32, 16-aligned
     NO_KEYWORDS_RET "nl_langinfo() takes no keyword arguments", .fail
     mov rbx, [rdi]
     mov rdi, rbx
-    V_UNPACK rdi, rdx
     call int_is_integer
     test eax, eax
     jz .bad_type
@@ -1180,7 +1177,6 @@ DEF_FUNC_LOCAL loc_nl_langinfo_fn, 24   ; + 1 push = 32, 16-aligned
     ERR_M1 .fail
     mov [rbp - LNL_ITEM], rax
     mov rdi, rbx
-    V_UNPACK rdi, rdx
     call int_fits_i64
     test eax, eax
     jz .overflow
@@ -1366,7 +1362,6 @@ DEF_FUNC_LOCAL loc_dcgettext_fn, LDC_FRAME
     lea rax, [rax + PyStrObject.data]
     mov [rbp - LDC_MSG], rax
     mov rdi, [rbx + 16]
-    V_UNPACK rdi, rdx
     call int_is_integer
     test eax, eax
     jz .bad_cat

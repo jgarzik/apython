@@ -75,12 +75,10 @@ DEF_FUNC_LOCAL bs_get_len, BGL_FRAME
     ERR_NULL .fail
     mov [rbp - BGL_RES], rax
     mov rdi, rax
-    V_UNPACK rdi, rdx
     call int_fits_i64
     test eax, eax
     jz .ovf
     mov rdi, [rbp - BGL_RES]
-    V_UNPACK rdi, rdx
     call int_to_i64
     push rax
     sub rsp, 8

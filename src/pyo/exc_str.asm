@@ -298,7 +298,6 @@ DEF_FUNC exc_syntax_str, SS_FRAME
     cmp rcx, rdx
     jne .ss_close
     mov rdi, rax
-    mov edx, TAG_PTR
     call int_to_i64
     jmp .ss_line_have
 .ss_line_imm:

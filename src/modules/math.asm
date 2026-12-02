@@ -609,18 +609,15 @@ DEF_FUNC math_%1, MRD_FRAME
     ; to, and it has to be answered here: neither int nor float carries
     ; __floor__ in its tp_dict, so the lookup below would miss and send
     ; math.floor(10**30 + 1) through a double, losing the 1.
-    V_UNPACK rdi, rdx
-    push rdi
-    push rdx
     call int_is_integer
-    pop rdx
-    pop rdi
     test eax, eax
     jz %%try_dunder
     ; int_unwrap rewrites the TAG as well as the payload -- it flattens a
     ; bool and a compact heap int to TAG_SMALLINT -- so the tag it returns is
     ; the one to use.  That is also what normalises math.floor(True) to 1 and
     ; math.floor(IntSubclass(5)) to a plain 5, as CPython does.
+    mov rdi, [rbp - MRD_VAL]
+    V_UNPACK rdi, rdx
     call int_unwrap
     cmp edx, TAG_SMALLINT
     je %%as_smallint
@@ -707,14 +704,11 @@ DEF_FUNC math_trunc, MTR_FRAME
     V_IS_FLOAT rdi, rax
     jbe .mtr_float
 
-    V_UNPACK rdi, rdx
-    push rdi
-    push rdx
     call int_is_integer
-    pop rdx
-    pop rdi
     test eax, eax
     jz .mtr_dunder
+    mov rdi, [rbp - MTR_VAL]
+    V_UNPACK rdi, rdx
     call int_unwrap
     cmp edx, TAG_SMALLINT
     je .mtr_as_smallint
@@ -875,15 +869,12 @@ DEF_FUNC_LOCAL math_index, MIX_FRAME
     ; rdi = a Value -> rax = PyIntObject* with a live mpz, ecx = 1 when the
     ; caller must int_dealloc it.  rax = 0 when it is not an integer.
     mov [rbp - MIX_VAL], rdi
-    V_UNPACK rdi, rdx
-    push rdi
-    push rdx
     call int_is_integer
-    pop rdx
-    pop rdi
     test eax, eax
     jz .mix_no
 
+    mov rdi, [rbp - MIX_VAL]
+    V_UNPACK rdi, rdx
     call int_unwrap
     cmp edx, TAG_SMALLINT
     je .mix_from_small
@@ -2350,14 +2341,14 @@ DEF_FUNC math_ldexp, MLD_FRAME
     movsd [rbp - MLD_X], xmm0
     pop rdi
     mov rdi, [rdi + 8]
-    V_UNPACK rdi, rdx
     push rdi
-    push rdx
+    push rdi
     call int_is_integer
-    pop rdx
+    pop rdi
     pop rdi
     test eax, eax
     jz .mld_exp_type
+    V_UNPACK rdi, rdx
     call int_unwrap
     cmp edx, TAG_SMALLINT
     je .mld_have_exp
