@@ -876,6 +876,9 @@ DEF_FUNC_BARE op_for_iter
     VPEEK rdi
 
     ; Try to specialize (first execution)
+    extern eval_hook_mask
+    test qword [rel eval_hook_mask], EVAL_HOOK_MONITOR
+    jnz .fi_no_specialize
     mov rax, [rdi + PyObject.ob_type]
     lea rdx, [rel range_iter_type]
     cmp rax, rdx

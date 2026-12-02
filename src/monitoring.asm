@@ -9,6 +9,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "opcodes.inc"
 %include "methodinit.inc"
 
 extern ap_malloc
@@ -17,8 +18,11 @@ extern ap_memset
 extern ap_memcpy
 extern obj_decref
 extern obj_dealloc
+extern obj_is_true
 extern obj_as_index
 extern obj_call_n
+extern bool_true
+extern bool_false
 extern str_from_cstr_heap
 extern str_type
 extern code_type
@@ -605,6 +609,382 @@ DEF_FUNC mon_fire_exc_event, MFEE_FRAME
     leave
     ret
 END_FUNC mon_fire_exc_event
+
+;; ============================================================================
+;; mon_on_pre_opcode(edi = op, esi = arg, rdx = post_ip, rcx = PyFrame*,
+;;                   r8 = sp) -> eax = 0 (normal), 1 (branch wrapper), -1 (err)
+;; Fails: -1
+;; Called from eval_hook_thunk when EVAL_HOOK_MONITOR is set.
+;; Fires LINE, INSTRUCTION, PY_START/PY_RESUME, PY_RETURN, PY_YIELD, JUMP,
+;; and flags POP_JUMP_IF_* for mon_op_branch_handler when BRANCH is active.
+;; ============================================================================
+MOPO_OP     equ 8
+MOPO_ARG    equ 16
+MOPO_FRAME  equ 24
+MOPO_SP     equ 32
+MOPO_CODE   equ 40
+MOPO_BOFF   equ 48
+MOPO_IDX    equ 56
+MOPO_FSIZE  equ 64              ; + 2 pushes = 80 (16-aligned)
+global mon_on_pre_opcode
+DEF_FUNC mon_on_pre_opcode, MOPO_FSIZE
+    push rbx
+    push r12
+    cmp qword [gs:ThreadState.tracing_depth], 0
+    jne .mopo_ok
+
+    mov [rbp - MOPO_OP], rdi
+    mov [rbp - MOPO_ARG], rsi
+    mov [rbp - MOPO_FRAME], rcx
+    mov [rbp - MOPO_SP], r8
+
+    mov rbx, [rcx + PyFrame.code]
+    mov [rbp - MOPO_CODE], rbx
+    lea rax, [rbx + PyCodeObject.co_code]
+    sub rdx, 2                  ; pre-advance IP
+    sub rdx, rax                ; byte offset
+    mov [rbp - MOPO_BOFF], rdx
+    shr rdx, 1                  ; instruction index (halfwords)
+    mov [rbp - MOPO_IDX], rdx
+
+    ; --- 1. LINE event (fires BEFORE INSTRUCTION) ---
+    mov eax, [rbp - MOPO_OP]
+    cmp eax, OP_RESUME
+    je .mopo_after_line
+    cmp eax, OP_CACHE
+    je .mopo_after_line
+    cmp eax, OP_EXTENDED_ARG
+    je .mopo_after_line
+
+    ; Fast check: is LINE enabled globally or locally on this code object?
+    cmp byte [rel mon_global_tools + MON_EV_LINE], 0
+    jne .mopo_do_line
+    mov rax, [rbx + PyCodeObject.co_monitoring]
+    test rax, rax
+    jz .mopo_after_line
+    cmp byte [rax + PyCodeMonitoring.local_tools + MON_EV_LINE], 0
+    je .mopo_after_line
+
+.mopo_do_line:
+    mov rdi, rbx
+    mov rsi, [rbp - MOPO_IDX]
+    call code_addr2line_strict
+    test eax, eax
+    js .mopo_after_line         ; NO_LINE (code 15) never fires LINE
+
+    mov r12, [rbp - MOPO_FRAME]
+    mov ecx, [r12 + PyFrame.mon_last_line]
+    mov edx, [r12 + PyFrame.mon_last_off]
+    mov [r12 + PyFrame.mon_last_line], eax
+    mov esi, [rbp - MOPO_BOFF]
+    mov [r12 + PyFrame.mon_last_off], esi
+
+    cmp ecx, -1
+    je .mopo_fire_line          ; first line after frame entry / RESUME
+    cmp eax, ecx
+    jne .mopo_fire_line         ; line number changed
+    cmp esi, edx
+    ja .mopo_after_line         ; forward within same line: do not fire
+.mopo_fire_line:
+    mov rdi, rbx
+    mov rsi, [rbp - MOPO_IDX]
+    mov edx, eax
+    call mon_fire_line
+    ERR_M1 .mopo_fail
+
+.mopo_after_line:
+    ; --- 2. INSTRUCTION event (re-checks active tools after LINE) ---
+    mov eax, [rbp - MOPO_OP]
+    cmp eax, OP_RESUME
+    je .mopo_op_resume
+    cmp eax, OP_END_FOR
+    je .mopo_ok
+    cmp eax, OP_EXTENDED_ARG
+    je .mopo_ok
+    cmp eax, OP_CACHE
+    je .mopo_ok
+
+    mov rdi, rbx
+    mov esi, MON_EV_INSTRUCTION
+    mov edx, [rbp - MOPO_BOFF]
+    xor ecx, ecx
+    xor r8d, r8d
+    xor r9d, r9d
+    call mon_fire_event
+    ERR_M1 .mopo_fail
+
+    ; --- 3. Opcode-specific pre-events ---
+    mov eax, [rbp - MOPO_OP]
+    cmp eax, OP_RETURN_VALUE
+    je .mopo_op_ret_val
+    cmp eax, OP_RETURN_CONST
+    je .mopo_op_ret_const
+    cmp eax, OP_YIELD_VALUE
+    je .mopo_op_yield
+    cmp eax, OP_JUMP_FORWARD
+    je .mopo_op_jump_fwd
+    cmp eax, OP_JUMP_BACKWARD
+    je .mopo_op_jump_bwd
+    cmp eax, OP_JUMP_BACKWARD_NO_INTERRUPT
+    je .mopo_op_jump_bwd
+    cmp eax, OP_POP_JUMP_IF_FALSE
+    je .mopo_op_branch
+    cmp eax, OP_POP_JUMP_IF_TRUE
+    je .mopo_op_branch
+    cmp eax, OP_POP_JUMP_IF_NOT_NONE
+    je .mopo_op_branch
+    cmp eax, OP_POP_JUMP_IF_NONE
+    je .mopo_op_branch
+    jmp .mopo_ok
+
+.mopo_op_resume:
+    ; Reset frame line tracking so first instruction after RESUME fires LINE.
+    mov r12, [rbp - MOPO_FRAME]
+    mov dword [r12 + PyFrame.mon_last_line], -1
+    mov dword [r12 + PyFrame.mon_last_off], -1
+    mov esi, MON_EV_PY_START
+    test dword [rbp - MOPO_ARG], 3
+    jz .mopo_resume_fire
+    mov esi, MON_EV_PY_RESUME
+.mopo_resume_fire:
+    mov rdi, rbx
+    mov edx, [rbp - MOPO_BOFF]
+    xor ecx, ecx
+    xor r8d, r8d
+    xor r9d, r9d
+    call mon_fire_event
+    ERR_M1 .mopo_fail
+    jmp .mopo_ok
+
+.mopo_op_ret_val:
+    mov rax, [rbp - MOPO_SP]
+    mov rcx, [rax - 8]          ; peek TOS (borrowed across callback)
+    mov rdi, rbx
+    mov esi, MON_EV_PY_RETURN
+    mov edx, [rbp - MOPO_BOFF]
+    xor r8d, r8d
+    mov r9d, 1
+    call mon_fire_event
+    ERR_M1 .mopo_fail
+    jmp .mopo_ok
+
+.mopo_op_ret_const:
+    mov rax, [rbx + PyCodeObject.co_consts]
+    mov rax, [rax + PyTupleObject.ob_item]
+    mov rcx, [rbp - MOPO_ARG]
+    mov rcx, [rax + rcx*8]
+    mov rdi, rbx
+    mov esi, MON_EV_PY_RETURN
+    mov edx, [rbp - MOPO_BOFF]
+    xor r8d, r8d
+    mov r9d, 1
+    call mon_fire_event
+    ERR_M1 .mopo_fail
+    jmp .mopo_ok
+
+.mopo_op_yield:
+    mov rax, [rbp - MOPO_SP]
+    mov rcx, [rax - 8]          ; peek TOS
+    mov rdi, rbx
+    mov esi, MON_EV_PY_YIELD
+    mov edx, [rbp - MOPO_BOFF]
+    xor r8d, r8d
+    mov r9d, 1
+    call mon_fire_event
+    ERR_M1 .mopo_fail
+    jmp .mopo_ok
+
+.mopo_op_jump_fwd:
+    mov rax, [rbp - MOPO_ARG]
+    shl rax, 1
+    add rax, [rbp - MOPO_BOFF]
+    add rax, 2
+    V_PACK_I64 rax, r10
+    mov rcx, rax
+    mov rdi, rbx
+    mov esi, MON_EV_JUMP
+    mov edx, [rbp - MOPO_BOFF]
+    xor r8d, r8d
+    mov r9d, 1
+    call mon_fire_event
+    ERR_M1 .mopo_fail
+    jmp .mopo_ok
+
+.mopo_op_jump_bwd:
+    mov rax, [rbp - MOPO_BOFF]
+    add rax, 2
+    mov rdx, [rbp - MOPO_ARG]
+    shl rdx, 1
+    sub rax, rdx
+    V_PACK_I64 rax, r10
+    mov rcx, rax
+    mov rdi, rbx
+    mov esi, MON_EV_JUMP
+    mov edx, [rbp - MOPO_BOFF]
+    xor r8d, r8d
+    mov r9d, 1
+    call mon_fire_event
+    ERR_M1 .mopo_fail
+    jmp .mopo_ok
+
+.mopo_op_branch:
+    mov rdi, rbx
+    mov esi, MON_EV_BRANCH
+    mov edx, [rbp - MOPO_IDX]
+    call mon_get_active_tools
+    test eax, eax
+    jz .mopo_ok
+    mov eax, 1
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.mopo_ok:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+.mopo_fail:
+    mov eax, -1
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC mon_on_pre_opcode
+
+;; ============================================================================
+;; mon_eval_branch(edi = op, esi = arg, rdx = post_ip, rcx = PyFrame*,
+;;                 r8 = sp) -> rax = new_ip (0 on error), rdx = new_sp
+;; Fails: 0
+;; Evaluates POP_JUMP_IF_{FALSE,TRUE,NONE,NOT_NONE} and fires PEP 669 BRANCH.
+;; Keeps the four fast-path handlers in src/opcodes/flow.asm completely untouched.
+;; ============================================================================
+MEB_OP    equ 8
+MEB_ARG   equ 16
+MEB_IP    equ 24
+MEB_FRAME equ 32
+MEB_NEWSP equ 40
+MEB_VAL   equ 48
+MEB_NEWIP equ 56
+MEB_TAKEN equ 64
+MEB_FSIZE equ 64                ; + 2 pushes = 80 (16-aligned)
+global mon_eval_branch
+DEF_FUNC mon_eval_branch, MEB_FSIZE
+    push rbx
+    push r12
+    mov [rbp - MEB_OP], rdi
+    mov [rbp - MEB_ARG], rsi
+    mov [rbp - MEB_IP], rdx
+    mov [rbp - MEB_FRAME], rcx
+    lea r12, [r8 - 8]           ; new_sp after popping condition
+    mov [rbp - MEB_NEWSP], r12
+    mov rbx, [r12]              ; popped condition Value (not published yet)
+    mov [rbp - MEB_VAL], rbx
+
+    cmp edi, OP_POP_JUMP_IF_NONE
+    je .meb_none
+    cmp edi, OP_POP_JUMP_IF_NOT_NONE
+    je .meb_not_none
+
+    ; POP_JUMP_IF_FALSE (114) / POP_JUMP_IF_TRUE (115)
+    lea rax, [rel bool_true]
+    cmp rbx, rax
+    je .meb_is_true
+    lea rax, [rel bool_false]
+    cmp rbx, rax
+    je .meb_is_false
+    mov rdi, rbx
+    call obj_is_true
+    ERR_M1 .meb_fail            ; unwinder frees condition via pre-pop disp_sp
+    mov [rbp - MEB_TAKEN], rax
+    mov rcx, [rbp - MEB_FRAME]
+    mov [rcx + PyFrame.disp_sp], r12
+    mov rdi, rbx
+    DECREF_V rdi, rsi
+    mov rax, [rbp - MEB_TAKEN]
+    jmp .meb_truth_done
+.meb_is_true:
+    mov rcx, [rbp - MEB_FRAME]
+    mov [rcx + PyFrame.disp_sp], r12
+    mov eax, 1
+    jmp .meb_truth_done
+.meb_is_false:
+    mov rcx, [rbp - MEB_FRAME]
+    mov [rcx + PyFrame.disp_sp], r12
+    xor eax, eax
+.meb_truth_done:
+    cmp qword [rbp - MEB_OP], OP_POP_JUMP_IF_FALSE
+    jne .meb_have_taken
+    xor eax, 1
+    jmp .meb_have_taken
+
+.meb_none:
+    mov rcx, [rbp - MEB_FRAME]
+    mov [rcx + PyFrame.disp_sp], r12
+    lea rax, [rel none_singleton]
+    xor edx, edx
+    cmp rbx, rax
+    sete dl
+    mov [rbp - MEB_TAKEN], rdx
+    mov rdi, rbx
+    DECREF_V rdi, rsi
+    mov rax, [rbp - MEB_TAKEN]
+    jmp .meb_have_taken
+
+.meb_not_none:
+    mov rcx, [rbp - MEB_FRAME]
+    mov [rcx + PyFrame.disp_sp], r12
+    lea rax, [rel none_singleton]
+    xor edx, edx
+    cmp rbx, rax
+    setne dl
+    mov [rbp - MEB_TAKEN], rdx
+    mov rdi, rbx
+    DECREF_V rdi, rsi
+    mov rax, [rbp - MEB_TAKEN]
+
+.meb_have_taken:
+    mov rcx, [rbp - MEB_ARG]
+    mov rdx, [rbp - MEB_IP]
+    test eax, eax
+    jz .meb_set_target
+    lea rdx, [rdx + rcx*2]
+.meb_set_target:
+    mov [rbp - MEB_NEWIP], rdx
+
+    ; Fire BRANCH(code, from_off, to_off)
+    mov rcx, [rbp - MEB_FRAME]
+    mov rdi, [rcx + PyFrame.code]
+    lea r10, [rdi + PyCodeObject.co_code]
+    mov rax, rdx
+    sub rax, r10                ; to_off
+    V_PACK_I64 rax, r11
+    mov rcx, rax                ; arg0 = to_off
+    mov rdx, [rbp - MEB_IP]
+    sub rdx, 2
+    sub rdx, r10                ; from_off
+    mov esi, MON_EV_BRANCH
+    xor r8d, r8d
+    mov r9d, 1
+    call mon_fire_event
+    ERR_M1 .meb_fail
+
+    mov rax, [rbp - MEB_NEWIP]
+    mov rdx, [rbp - MEB_NEWSP]
+    pop r12
+    pop rbx
+    leave
+    ret
+.meb_fail:
+    xor eax, eax
+    xor edx, edx
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC mon_eval_branch
 
 ;; ============================================================================
 ;; monitoring_code_dealloc(rdi = PyCodeObject*) -> void

@@ -117,6 +117,9 @@ DEF_FUNC op_call, CL_FRAME
     ; is not rewritten and immediately deopted on every execution.
     cmp qword [r15 + ThreadState.kw_names_pending], 0
     jne .cl_no_spec
+    extern eval_hook_mask
+    test qword [rel eval_hook_mask], EVAL_HOOK_MONITOR
+    jnz .cl_no_spec
     mov r8d, ecx
     add r8d, 2
     neg r8
