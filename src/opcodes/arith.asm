@@ -818,7 +818,7 @@ DEF_FUNC_BARE op_binary_op
     cvtsi2sd xmm1, rsi
     divsd xmm0, xmm1
     movq rax, xmm0
-    mov byte [rbx - 2], OP_BINARY_OP_TRUEDIV_FLOAT
+    mov byte [rbx - 2], OP_BINARY_OP_TRUEDIV_INT
     VPUSH_FLOAT rax, r15
     add rbx, 2
     DISPATCH
@@ -1973,10 +1973,10 @@ DEF_FUNC_BARE op_compare_op
     mov byte [rbx - 2], OP_COMPARE_OP_FLOAT   ; plain COMPARE_OP_FLOAT
     jmp .cmp_float_rerun
 .cmp_spec_float_jf:
-    mov byte [rbx - 2], OP_COMPARE_OP_FLOAT   ; plain COMPARE_OP_FLOAT
+    mov byte [rbx - 2], OP_COMPARE_OP_FLOAT_JUMP_FALSE
     jmp .cmp_float_rerun
 .cmp_spec_float_jt:
-    mov byte [rbx - 2], OP_COMPARE_OP_FLOAT
+    mov byte [rbx - 2], OP_COMPARE_OP_FLOAT_JUMP_TRUE
 .cmp_float_rerun:
     ; The operands are still on the stack -- VPOP_VAL only moved r13 -- so
     ; putting it back and re-dispatching runs the new opcode on them.  The

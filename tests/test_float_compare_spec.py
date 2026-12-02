@@ -39,6 +39,20 @@ def loops():
             r.append((c1,c2,c3,c4))
     return r
 out.append(repr(loops()))
+# POP_JUMP_IF_TRUE fusion (if not (a op b): emits COMPARE_OP + POP_JUMP_IF_TRUE)
+def loops_jt():
+    r = []
+    for a in vals:
+        for b in vals:
+            c1 = c2 = c3 = c4 = 0
+            for _ in range(3):
+                if not (a < b): c1 += 1
+                if not (a >= b): c2 += 1
+                if not (a == b): c3 += 1
+                if not (a != b): c4 += 1
+            r.append((c1,c2,c3,c4))
+    return r
+out.append(repr(loops_jt()))
 # mixed operands must still work after the site has specialized
 def mixed():
     r = []
