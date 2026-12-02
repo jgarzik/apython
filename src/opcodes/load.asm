@@ -364,7 +364,7 @@ extern build_class_obj
 
 DEF_FUNC_BARE op_load_build_class
     mov rax, [rel build_class_obj]
-    INCREF_VM rax
+    INCREF_OBJ_VM rax, rdx
     VPUSH_PTR rax
     DISPATCH
 END_FUNC op_load_build_class

@@ -836,7 +836,7 @@ DEF_FUNC op_call_function_ex
     mov rax, [rbp - CFX_KWNAMES]
     mov r8, [rax + PyTupleObject.ob_item]       ; payloads
     mov [r8 + rdx * 8], rsi
-    INCREF_VM rsi                   ; tuple owns a ref
+    INCREF_OBJ_VM rsi, rax          ; tuple owns a ref
     pop rdx
     pop rcx
     inc edx                      ; next kw slot

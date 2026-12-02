@@ -182,7 +182,7 @@ DEF_FUNC_BARE op_load_attr_method_no_dict
     jne .lamnd_deopt
 
     mov rax, [rbx + 6]              ; cached descriptor (PyBuiltinObject*)
-    INCREF_VM rax
+    INCREF_OBJ_VM rax, rdx
     mov [r13 - 8], rax              ; overwrite obj slot with method
     VPUSH_PTR rdi                   ; push obj on top as self
     add rbx, 18                     ; skip 9 CACHE entries
@@ -274,30 +274,28 @@ DEF_FUNC_BARE op_load_attr_method_with_values
     ; co_names, hashed it, and probed an unrelated slot -- and that slot was
     ; empty, so the guard reported absence for a name that was present.  The
     ; 32-bit move zero-extends, which is the whole fix.
-    push rbx
-    push r12
     LOAD_CO_NAMES rdx
     mov esi, ecx
     shr esi, 1                    ; the arg is (name index << 1 | flag)
     mov rdx, [rdx + rsi*8]        ; the name str
     mov r8, [rdx + PyStrObject.ob_hash]
     cmp r8, -1
-    je .lam_shadow_deopt          ; unhashed: not worth computing here
+    je .lam_deopt                 ; unhashed: not worth computing here
     mov r11, [rax + PyDictObject.dk_indices]
     test r11, r11
-    jz .lam_shadow_deopt          ; the tables are allocated lazily
+    jz .lam_deopt                 ; the tables are allocated lazily
     mov r9, [rax + PyDictObject.capacity]
     test r9, r9
-    jz .lam_shadow_deopt
+    jz .lam_deopt
     dec r9                        ; the mask
     mov rdx, r8                   ; perturb, separate from the original hash
     mov r10, r8
     and r10, r9                   ; the first slot dict_lookup would try
-    mov r12d, 4                   ; at most four steps, then give up
+    mov r14d, 4                   ; at most four steps, then give up (r14 = free scratch)
 .lam_probe:
     mov rsi, [r11 + r10*8]
     cmp rsi, DICT_IX_EMPTY
-    je .lam_probe_absent          ; where dict_lookup stops and reports a miss
+    je .lam_no_shadow             ; where dict_lookup stops and reports a miss
     cmp rsi, DICT_IX_DUMMY
     je .lam_probe_next            ; a tombstone: dict_lookup walks past it too
 
@@ -310,22 +308,19 @@ DEF_FUNC_BARE op_load_attr_method_with_values
     imul rsi, rsi, DICT_ENTRY_SIZE
     add rsi, [rax + PyDictObject.entries]
     cmp r8, [rsi + DictEntry.hash]
-    je .lam_shadow_deopt
+    je .lam_deopt
 
 .lam_probe_next:
-    dec r12d
-    jz .lam_shadow_deopt
+    dec r14d
+    jz .lam_deopt
     DICT_PROBE_NEXT r10, rdx, r9
     jmp .lam_probe
-.lam_probe_absent:
-    pop r12
-    pop rbx
 .lam_no_shadow:
 
     ; Guards passed! CPython order: method (deeper), obj/self (TOS)
     ; obj is currently at [r13-8]; overwrite it with method, push obj on top
     mov rax, [rbx + 6]            ; cached descriptor (method ptr)
-    INCREF_VM rax
+    INCREF_OBJ_VM rax, rdx
     mov rcx, [r13 - 8]            ; save obj (payload of TOS)
     mov [r13 - 8], rax            ; overwrite obj position with method
     VPUSH_PTR rcx                  ; push obj on top as self
@@ -334,10 +329,6 @@ DEF_FUNC_BARE op_load_attr_method_with_values
     add rbx, 18
     DISPATCH
 
-.lam_shadow_deopt:
-    pop r12
-    pop rbx
-    ; Fall through to the ordinary deopt.
 .lam_deopt:
     ; Deopt into the generic handler with the argument ecx already
     ; holds.  Rewinding rbx by two and re-dispatching would drop a
@@ -564,7 +555,7 @@ DEF_FUNC op_load_attr_property, LAP_FRAME
     ; reference for the same window; this has none, so it takes one.
     ; CPython's _PyFrame_PushUnspecialized does the same.
     mov [rbp - LAP_FN], rsi
-    INCREF_VM rsi
+    INCREF_OBJ_VM rsi, rdx
 
     ; The frame, built here rather than by frame_new -- the code object, its
     ; two size fields and the getter's globals are all in hand, and the one

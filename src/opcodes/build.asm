@@ -1221,18 +1221,10 @@ DEF_FUNC_BARE op_is_op
     ; Invert if 'is not'
     xor eax, r8d
 
-    ; Push bool result
+    ; Push bool result (immortal singletons — no INCREF needed)
     extern bool_true
     extern bool_false
-    test eax, eax
-    jz .is_false
-    lea rax, [rel bool_true]
-    jmp .is_push
-.is_false:
-    lea rax, [rel bool_false]
-.is_push:
-    INCREF_VM rax
-    VPUSH_PTR rax
+    VPUSH_BOOL rax
     DISPATCH
 END_FUNC op_is_op
 
@@ -1265,29 +1257,21 @@ DEF_FUNC_BARE op_contains_op
 
     mov rdi, rsi                    ; the container
     mov rsi, [r13 - 16]             ; the value to find
-    push rcx                        ; the invert flag (reused for result below)
-    sub rsp, 8                      ; one push is odd; rsp must be 16-aligned
+    mov r14d, ecx                   ; invert flag in free callee-saved scratch
     call rax
     movsxd rax, eax
     ERR_M1_JUMP
-    ; Carry (result ^ invert) in the saved stack slot across the two releases
-    ; below -- either can call obj_dealloc, clobbering every caller-saved reg.
-    xor eax, [rsp + 8]
-    mov [rsp + 8], eax
+    ; Carry (result ^ invert) in r14d across the two releases below.
+    xor r14d, eax
 
-    mov rdi, [r13 - 8]
-    DECREF_V_VM rdi, rdx
+    mov rdi, [r13 - 8]              ; container (verified heap ptr above)
+    DECREF_OBJ_VM rdi, rdx
     mov rdi, [r13 - 16]
     DECREF_V_VM rdi, rdx
     sub r13, 16
 
-    add rsp, 8
-    pop rcx                         ; result ^ invert
-    lea rax, [rel bool_false]
-    test ecx, ecx
-    jz .contains_push
-    lea rax, [rel bool_true]
-    jmp .contains_push
+    VPUSH_BOOL r14
+    DISPATCH
 
 .contains_generic:
     mov r8d, ecx               ; save invert flag
@@ -1342,7 +1326,6 @@ DEF_FUNC_BARE op_contains_op
 .contains_false:
     lea rax, [rel bool_false]
 .contains_push:
-    INCREF_VM rax
     VPUSH_PTR rax
     DISPATCH
 
@@ -1754,7 +1737,7 @@ DEF_FUNC op_binary_slice, BSLC_FRAME
     sub r13, 16                     ; drop stop, start
     mov [r13 - 8], rax              ; replace obj with result
     mov rdi, [rbp - BSLC_OBJ]
-    DECREF_REG_VM rdi
+    DECREF_OBJ_VM rdi, rcx
     leave
     DISPATCH
 
@@ -1767,7 +1750,7 @@ DEF_FUNC op_binary_slice, BSLC_FRAME
     add rdx, rcx
     sub r13, 16
     mov [r13 - 8], rdx
-    DECREF_REG_LEAF rax
+    DECREF_OBJ_LEAF rax, rcx
     leave
     DISPATCH
 
@@ -1788,7 +1771,7 @@ DEF_FUNC op_binary_slice, BSLC_FRAME
     sub r13, 16
     mov [r13 - 8], rax
     mov rdi, [rbp - BSLC_OBJ]
-    DECREF_REG_VM rdi
+    DECREF_OBJ_VM rdi, rcx
     leave
     DISPATCH
 
@@ -1828,7 +1811,7 @@ DEF_FUNC op_binary_slice, BSLC_FRAME
     sub rsp, 8                 ; 16-align across DECREF_V
 
     mov rdi, [rbp - BSLC_SLICE]
-    DECREF_REG_VM rdi
+    DECREF_OBJ_VM rdi, rcx
     mov rdi, [rbp - BSLC_START]
     DECREF_V_VM rdi, rcx
     mov rdi, [rbp - BSLC_STOP]
@@ -1902,7 +1885,7 @@ DEF_FUNC op_store_slice, SSLC_FRAME
 .sslc_stored:
 
     mov rdi, [rbp - SSLC_SLICE]
-    DECREF_REG_VM rdi
+    DECREF_OBJ_VM rdi, rcx
     mov rdi, [rbp - SSLC_START]
     DECREF_V_VM rdi, rcx
     mov rdi, [rbp - SSLC_STOP]

@@ -263,7 +263,7 @@ DEF_FUNC_BARE %1
 %endif
 
     VREPLACE2 rax
-    DECREF_REG_LEAF rdi
+    DECREF_OBJ_LEAF rdi, rdx
 
     add rbx, 2                      ; skip 1 CACHE entry
     DISPATCH
@@ -318,7 +318,7 @@ DEF_FUNC_BARE op_store_subscr_list_int
 
     mov r14, rdi                    ; r14 = free callee-saved handler scratch
     DECREF_V_LEAF rax, rdx            ; the value that was there
-    DECREF_V_LEAF r14, rdx            ; the container's stack reference
+    DECREF_OBJ_LEAF r14, rdx          ; the container's stack reference
 
     add rbx, 2                      ; skip 1 CACHE entry
     DISPATCH
@@ -389,7 +389,7 @@ DEF_FUNC_BARE %1
 %if %4
     OBJ_UNLOCK rdi
 %endif
-    DECREF_REG_LEAF rdi
+    DECREF_OBJ_LEAF rdi, rdx
     add rbx, 2                      ; skip 1 CACHE entry
     DISPATCH
 
@@ -434,7 +434,7 @@ DEF_FUNC_BARE op_unpack_sequence_two_tuple
     mov [r13 - 8], rax
     mov [r13], r8
     add r13, 8
-    DECREF_REG_LEAF rdi
+    DECREF_OBJ_LEAF rdi, rdx
     add rbx, 2                      ; skip 1 CACHE entry
     DISPATCH
 

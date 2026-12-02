@@ -976,10 +976,8 @@ DEF_FUNC op_send, SND_FRAME
     test rax, rax
     jnz .send_have_retval
 .send_no_retval:
-    ; No return value — push None
-    lea rax, [rel none_singleton]
-    INCREF_VM rax
-    VPUSH_PTR rax
+    ; No return value — push None (immortal)
+    VPUSH_NONE
     jmp .send_exhausted_jump
 .send_have_retval:
     ; INCREF the return value (we're copying it onto the stack)
@@ -1006,9 +1004,7 @@ DEF_FUNC op_send, SND_FRAME
     ; Unsupported receiver — just push None and continue
     mov rdi, [rbp - SND_SENT]
     DECREF_V_VM rdi, rsi
-    lea rax, [rel none_singleton]
-    INCREF_VM rax
-    VPUSH_PTR rax
+    VPUSH_NONE
     add rbx, 2
     leave
     DISPATCH

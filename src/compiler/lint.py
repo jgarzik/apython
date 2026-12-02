@@ -270,8 +270,8 @@ def check_saved_writes(files):
 
 # Macros that expand to a `call`, so a function containing one is subject to
 # the alignment rule even if it has no literal `call` line.
-CALL_MACROS = ('DECREF', 'DECREF_REG', 'DECREF_V', 'XDECREF_V',
-               'DECREF_VM', 'DECREF_REG_VM', 'DECREF_V_VM', 'XDECREF_V_VM',
+CALL_MACROS = ('DECREF', 'DECREF_REG', 'DECREF_OBJ', 'DECREF_V', 'XDECREF_V',
+               'DECREF_VM', 'DECREF_REG_VM', 'DECREF_OBJ_VM', 'DECREF_V_VM', 'XDECREF_V_VM',
                'INT_NEED_MPZ', 'MODULE_ADD_FUNC', 'MRO_NEXT',
                'RAISE', 'REQUIRE_SELF', 'REQUIRE_SELF_BARE', 'SET_EXC', 'FAIL',
                'NO_KEYWORDS_RET', 'NO_KEYWORDS_TP_INIT_RET',
@@ -1277,6 +1277,7 @@ def check_no_split_value(files, headers):
 VM_TS_MACROS = re.compile(
     r'\b(INCREF_V_VM|DECREF_V_VM|XDECREF_V_VM|DECREF_V_LEAF|XDECREF_V_LEAF|'
     r'INCREF_OBJ_VM|INCREF_VM|DECREF_VM|DECREF_REG_VM|DECREF_REG_LEAF|'
+    r'DECREF_OBJ_VM|DECREF_OBJ_LEAF|'
     r'CLEAR_ATTR_ERROR_PENDING_VM|PUBLISH_SP_VM|PUBLISH_IP_VM|LOAD_CO_NAMES)\b'
 )
 
@@ -1285,7 +1286,8 @@ R15_WRITE = re.compile(
     r'shl|shr|sar|pop|not|neg|xchg|cmov\w+|VPOP|VPEEK|DUNDER_EXC_SAVE)\s+'
     r'r15[dwb]?\b|'
     r'(?:VPUSH_INT|VPUSH_FLOAT|INCREF_V(?:_VM)?|DECREF_V(?:_VM|_LEAF)?|'
-    r'XDECREF_V(?:_VM|_LEAF)?|INCREF_OBJ(?:_VM)?|V_IS_INT|V_IS_FLOAT|'
+    r'XDECREF_V(?:_VM|_LEAF)?|INCREF_OBJ(?:_VM)?|DECREF_OBJ(?:_VM|_LEAF)?|'
+    r'INIT_OBJ_RC_S|V_IS_INT|V_IS_FLOAT|'
     r'V_TEST_PTR|V_FROM_F64|V_FROM_I64|V_PACK_I64)\s+[^,\n]+,\s*r15[dwb]?\b)'
 )
 
@@ -1351,7 +1353,7 @@ def check_handler_vm_regs(files):
 LAZY_NEEDS_PUB = re.compile(
     r'\b(?:call|RAISE|raise_exception|eval_exception_unwind|'
     r'ERR_NULL_JUMP|ERR_M1_JUMP|ERR_PENDING_JUMP|'
-    r'DECREF_V_VM|XDECREF_V_VM|DECREF_REG_VM|DECREF_VM)\b'
+    r'DECREF_V_VM|XDECREF_V_VM|DECREF_REG_VM|DECREF_OBJ_VM|DECREF_VM)\b'
 )
 LAZY_PUB = re.compile(r'\b(?:PUBLISH_FRAME|CHECK_EVAL_SIGNALS)\b')
 LAZY_LEAF_OK = frozenset(('op_interpreter_exit',))

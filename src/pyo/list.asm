@@ -130,7 +130,7 @@ DEF_FUNC list_new_from
     mov [rdx + ThreadState.ts_list_pool_head], rcx
     dec dword [rdx + ThreadState.ts_list_pool_count]
     TRACE_FREELIST_REUSE GC_HEAD_SIZE, PyListObject_size
-    INIT_OBJ_RC rax  ; reinit refcount
+    INIT_OBJ_RC_S rax, rcx ; reinit refcount
     mov rbx, rax
     jmp .init_fields
 

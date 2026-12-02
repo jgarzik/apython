@@ -432,9 +432,11 @@ Every heap object begins with the 24-byte `PyObject` header:
 | `+12` | `ob_mutex` | `resd 1` | Direct 32-bit Linux futex lock |
 | `+16` | `ob_type` | `resq 1` | `PyTypeObject*` |
 
-- Initialize freshly allocated non-GC objects with `INIT_OBJ_RC reg` (sets
-  `ob_ref_local = 1`, `ob_ref_shared = 0`, `ob_tid = gs:ThreadState.ts_tid`,
-  `ob_mutex = 0`). `gc_alloc` initializes the header automatically.
+- Initialize freshly allocated non-GC objects with `INIT_OBJ_RC reg` (or
+  scratch-aware `INIT_OBJ_RC_S reg, scratch` on hot allocation paths to avoid
+  `push`/`pop`; sets `ob_ref_local = 1`, `ob_ref_shared = 0`,
+  `ob_tid = gs:ThreadState.ts_tid`, `ob_mutex = 0`). `gc_alloc` initializes the
+  header automatically.
 - Static immortal objects (types, singletons) start with:
   ```nasm
       dq 0x00000000FFFFFFFF       ; ob_ref_local=IMMORTAL, ob_ref_shared=0
@@ -586,12 +588,13 @@ See `valuebox.md` for the 64-bit NaN-boxed encoding.
 |------|----------|
 | `call obj_decref` / `call obj_incref` | Pointer already in `rdi`; NULL-safe, BRC-aware, out of line (default) |
 | `INCREF reg` | Known non-NULL heap pointer, inline BRC fast path (preserves all GPRs) |
-| `INCREF_OBJ reg, scratch` | Known non-NULL heap pointer, inline BRC fast path using explicit scratch |
+| `INCREF_OBJ reg, scratch` / `INCREF_OBJ_VM reg, scratch` | Known non-NULL heap pointer, inline BRC fast path using explicit scratch (no `push`/`pop`) |
 | `DECREF_REG reg` | Known non-NULL heap pointer, inline BRC fast path; clobbers `rdi` |
+| `DECREF_OBJ reg, scratch` / `DECREF_OBJ_VM reg, scratch` | Known non-NULL heap pointer, inline BRC fast path using explicit scratch (no `push`/`pop`); clobbers `rdi` on slow path |
 | `INCREF_V value, scratch` | Any Value; no-op unless non-NULL pointer |
 | `DECREF_V value, scratch` | Any Value; NULL-safe, BRC-aware |
 | `XDECREF_V value, scratch` | Alias of `DECREF_V` for readability at nullable sites |
-| `DECREF_V_LEAF value, scratch` / `DECREF_REG_LEAF reg` | Pure-leaf opcode handlers (no prior `PUBLISH_FRAME`; `r12 == PyFrame*` and `rbx == ip + 2` intact): publishes `disp_ip` only on cold refcount-zero dealloc |
+| `DECREF_V_LEAF value, scratch` / `DECREF_OBJ_LEAF reg, scratch` / `DECREF_REG_LEAF reg` | Pure-leaf opcode handlers (no prior `PUBLISH_FRAME`; `r12 == PyFrame*` and `rbx == ip + 2` intact): publishes `disp_ip` only on cold refcount-zero dealloc (`DECREF_OBJ_LEAF` avoids `push`/`pop`) |
 
 - **`INCREF` does not check for NULL or immediates.** Use `INCREF_V` for
   arbitrary Values or `call obj_incref` for nullable pointers.

@@ -79,7 +79,7 @@ DEF_FUNC tuple_new
     mov [rcx + TUPLE_POOL_HEAD], rdx
     dec dword [rcx + TUPLE_POOL_COUNT]
     TRACE_FREELIST_REUSE GC_HEAD_SIZE, PyTupleObject_size
-    INIT_OBJ_RC rax
+    INIT_OBJ_RC_S rax, rdx
     mov rbx, rax
     mov [rbx + PyTupleObject.ob_size], r12
     mov qword [rbx + PyTupleObject.ob_hash], -1
@@ -179,7 +179,7 @@ DEF_FUNC tuple_new_from_stack, 8        ; + 3 pushes = 32, 16-aligned
     mov [rcx + TUPLE_POOL_HEAD], rdx
     dec dword [rcx + TUPLE_POOL_COUNT]
     TRACE_FREELIST_REUSE GC_HEAD_SIZE, PyTupleObject_size
-    INIT_OBJ_RC rax
+    INIT_OBJ_RC_S rax, rdx
     mov rbx, rax
     mov [rbx + PyTupleObject.ob_size], r12
     mov qword [rbx + PyTupleObject.ob_hash], -1

@@ -188,7 +188,7 @@ DEF_FUNC int_new_compact
     push r12
     mov rbx, rdi
     call int_alloc_raw
-    INIT_OBJ_RC rax
+    INIT_OBJ_RC_S rax, rcx
     lea rcx, [rel int_type]
     mov [rax + PyObject.ob_type], rcx
     mov [rax + PyIntObject.ival], rbx
@@ -471,7 +471,7 @@ DEF_FUNC_BARE int_add
     sub rsp, 8              ; the GMP calls want rsp 16-byte aligned
     call int_alloc_raw
     mov rbx, rax
-    INIT_OBJ_RC rbx
+    INIT_OBJ_RC_S rbx, rcx
     lea rcx, [rel int_type]
     mov [rbx + PyObject.ob_type], rcx
     mov qword [rbx + PyIntObject.compact], 0  ; GMP-backed
@@ -528,7 +528,7 @@ DEF_FUNC_BARE int_add
     ; Allocate result
     call int_alloc_raw
     push rax                ; save result ptr
-    INIT_OBJ_RC rax
+    INIT_OBJ_RC_S rax, rcx
     lea rcx, [rel int_type]
     mov [rax + PyObject.ob_type], rcx
     mov qword [rax + PyIntObject.compact], 0  ; GMP-backed
@@ -632,7 +632,7 @@ DEF_FUNC_BARE int_sub
 .b_ready:
     call int_alloc_raw
     push rax
-    INIT_OBJ_RC rax
+    INIT_OBJ_RC_S rax, rcx
     lea rcx, [rel int_type]
     mov [rax + PyObject.ob_type], rcx
     mov qword [rax + PyIntObject.compact], 0  ; GMP-backed
@@ -722,7 +722,7 @@ DEF_FUNC_BARE int_mul
 .b_ready:
     call int_alloc_raw
     push rax
-    INIT_OBJ_RC rax
+    INIT_OBJ_RC_S rax, rcx
     lea rcx, [rel int_type]
     mov [rax + PyObject.ob_type], rcx
     mov qword [rax + PyIntObject.compact], 0  ; GMP-backed
@@ -864,7 +864,7 @@ DEF_FUNC_BARE int_floordiv
 
     call int_alloc_raw
     mov [rbp - FD_NEW], rax
-    INIT_OBJ_RC rax
+    INIT_OBJ_RC_S rax, rcx
     lea rcx, [rel int_type]
     mov [rax + PyObject.ob_type], rcx
     mov qword [rax + PyIntObject.compact], 0  ; GMP-backed
@@ -1008,7 +1008,7 @@ DEF_FUNC_BARE int_mod
 
     call int_alloc_raw
     mov [rbp - MD_NEW], rax
-    INIT_OBJ_RC rax
+    INIT_OBJ_RC_S rax, rcx
     lea rcx, [rel int_type]
     mov [rax + PyObject.ob_type], rcx
     mov qword [rax + PyIntObject.compact], 0  ; GMP-backed
@@ -1092,7 +1092,7 @@ DEF_FUNC_BARE int_neg
     mov rbx, rdi
     call int_alloc_raw
     mov r12, rax
-    INIT_OBJ_RC r12
+    INIT_OBJ_RC_S r12, rax
     lea rax, [rel int_type]
     mov [r12 + PyObject.ob_type], rax
     mov qword [r12 + PyIntObject.compact], 0  ; GMP-backed
@@ -1539,7 +1539,7 @@ DEF_FUNC_BARE int_and
 .b_ok:
     call int_alloc_raw
     push rax
-    INIT_OBJ_RC rax
+    INIT_OBJ_RC_S rax, rcx
     lea rcx, [rel int_type]
     mov [rax + PyObject.ob_type], rcx
     mov qword [rax + PyIntObject.compact], 0  ; GMP-backed
@@ -1623,7 +1623,7 @@ DEF_FUNC_BARE int_or
 .b_ok:
     call int_alloc_raw
     push rax
-    INIT_OBJ_RC rax
+    INIT_OBJ_RC_S rax, rcx
     lea rcx, [rel int_type]
     mov [rax + PyObject.ob_type], rcx
     mov qword [rax + PyIntObject.compact], 0  ; GMP-backed
@@ -1708,7 +1708,7 @@ DEF_FUNC_BARE int_xor
 .b_ok:
     call int_alloc_raw
     push rax
-    INIT_OBJ_RC rax
+    INIT_OBJ_RC_S rax, rcx
     lea rcx, [rel int_type]
     mov [rax + PyObject.ob_type], rcx
     mov qword [rax + PyIntObject.compact], 0  ; GMP-backed
@@ -1758,7 +1758,7 @@ DEF_FUNC_BARE int_invert
     mov rbx, rdi
     call int_alloc_raw
     push rax
-    INIT_OBJ_RC rax
+    INIT_OBJ_RC_S rax, rcx
     lea rcx, [rel int_type]
     mov [rax + PyObject.ob_type], rcx
     mov qword [rax + PyIntObject.compact], 0  ; GMP-backed
@@ -1960,7 +1960,7 @@ DEF_FUNC int_lshift
     push rcx
     call int_alloc_raw
     push rax
-    INIT_OBJ_RC rax
+    INIT_OBJ_RC_S rax, rcx
     lea rcx, [rel int_type]
     mov [rax + PyObject.ob_type], rcx
     mov qword [rax + PyIntObject.compact], 0  ; GMP-backed
@@ -2094,7 +2094,7 @@ DEF_FUNC int_rshift, RS_FRAME
 .gmp_path:
     call int_alloc_raw
     mov [rbp - RS_NEW], rax
-    INIT_OBJ_RC rax
+    INIT_OBJ_RC_S rax, rcx
     lea rcx, [rel int_type]
     mov [rax + PyObject.ob_type], rcx
     mov qword [rax + PyIntObject.compact], 0  ; GMP-backed
@@ -2282,7 +2282,7 @@ DEF_FUNC int_power, IPW_FRAME
     push rcx
     call int_alloc_raw
     push rax
-    INIT_OBJ_RC rax
+    INIT_OBJ_RC_S rax, rcx
     lea rcx, [rel int_type]
     mov [rax + PyObject.ob_type], rcx
     mov qword [rax + PyIntObject.compact], 0  ; GMP-backed
