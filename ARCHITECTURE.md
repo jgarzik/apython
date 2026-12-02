@@ -146,9 +146,12 @@ unwinder (`RAISE`, `raise_exception`, `ERR_*_JUMP`). Every called function
 records the exception and returns through its normal epilogue so owned
 references are released (see [STYLE.md](STYLE.md#error-handling-errors-return-protocol)
 for `Fails:` docblocks, `ERR_*` macros, and `check_raise_wall`).
-`python3 src/compiler/raisemap.py` maps handler jump targets, and
+`python3 src/compiler/raisemap.py` maps handler jump targets,
 `tests/raise_probe.sh` verifies error-path leak counts against
-`tests/raise_leak_floor.txt`.
+`tests/raise_leak_floor.txt`, and `tests/align_probe.py` walks the
+disassembled CFG of every `STT_FUNC` symbol to verify SysV 16-byte `rsp`
+alignment (`0` misaligned `@plt`/indirect calls allowed; internal calls
+ratcheted in `tests/align_floor.txt`).
 
 ### Type Slot Failure Contracts
 

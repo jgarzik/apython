@@ -191,11 +191,6 @@ interpreter lock (`sys._is_gil_enabled() -> False`; `src/sync.asm` and
   waiting for readiness.** Each receive pins the buffer for the syscall.
   If it would block, the Python socket wrapper waits and retries with a new
   export. CPython holds one export across the entire wait.
-- **Not every blocking call detaches for STW safepoints.**  The ones that do
-  are sleep, lock waits, `read`/`write`, the socket calls, `poll`/`epoll`,
-  `io_uring_enter`, `connect`, `waitpid`, `flock`, `pause`, `input()`,
-  `sqlite3`, `ffi_call` and the OpenSSL calls that do socket I/O.  `open()` on
-  a FIFO, `fsync` and compression of a large buffer do not yet detach.
 - **`_thread._local`, `RLock` and the lock type are Python classes** over
   `_threadcore`, where CPython's are C types.  Their behaviour is the
   stdlib's; their `type()` is an ordinary class.
