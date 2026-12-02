@@ -233,17 +233,14 @@ DEF_FUNC builtin_divmod, DM_FRAME
     push r13
     push r14
     push r15
-    ; TAG_NULL until there is a quotient: .divmod_fail releases whatever
-    ; this names, and r15 is the caller's until then.
-    mov qword [rbp - DM_QTAG], 0
+    ; 0 until there is a quotient: .divmod_fail releases r15 if non-zero.
+    xor r15d, r15d
 
     cmp rsi, 2
     jne .divmod_error
 
-    mov rbx, [rdi]              ; args[0] = a
-    V_UNPACK rbx, r13
-    mov r12, [rdi + 8]          ; args[1] = b
-    V_UNPACK r12, r14
+    mov rbx, [rdi]              ; args[0] = a (Value)
+    mov r12, [rdi + 8]          ; args[1] = b (Value)
 
     ; nb_divmod first, where the type has one.  Building the pair out of //
     ; and % is only a stand-in for types that do not define __divmod__, and
@@ -252,7 +249,6 @@ DEF_FUNC builtin_divmod, DM_FRAME
     ; it had written for this.  No builtin here fills nb_divmod, so this arm
     ; exists for classes, which reach it through the slot wrapper.
     mov rdi, rbx
-    mov edx, r13d
     extern value_number_methods
     call value_number_methods
     test rax, rax
@@ -261,11 +257,7 @@ DEF_FUNC builtin_divmod, DM_FRAME
     test rax, rax
     jz .divmod_no_slot
     mov rdi, rbx
-    mov edx, r13d
     mov rsi, r12
-    mov ecx, r14d
-    V_PACK rdi, rdx
-    V_PACK rsi, rcx
     call rax
     ERR_PENDING .divmod_fail    ; a 0 with something pending is not a decline
     test rax, rax
@@ -284,17 +276,14 @@ DEF_FUNC builtin_divmod, DM_FRAME
     ; reaching it through nb_floor_divide reported the floor division's own
     ; message instead.
     mov rdi, r12
-    mov esi, r14d
     call divmod_is_zero
     test eax, eax
     jz .divmod_no_float_zero
     mov rdi, rbx
-    mov esi, r13d
     call divmod_is_float
     test eax, eax
     jnz .divmod_float_zero
     mov rdi, r12
-    mov esi, r14d
     call divmod_is_float
     test eax, eax
     jnz .divmod_float_zero
@@ -303,7 +292,6 @@ DEF_FUNC builtin_divmod, DM_FRAME
     ; Dispatch through the left operand's numeric protocol, the same way the //
     ; and % operators do.
     mov rdi, rbx
-    mov edx, r13d
     call value_number_methods
     test rax, rax
     jz .divmod_type_error
@@ -312,11 +300,7 @@ DEF_FUNC builtin_divmod, DM_FRAME
     jz .divmod_type_error
 
     mov rdi, rbx
-    mov edx, r13d
     mov rsi, r12
-    mov ecx, r14d
-    V_PACK rdi, rdx
-    V_PACK rsi, rcx
     call rax
     ERR_PENDING .divmod_fail
     ; A slot may decline: this branch taught int_floordiv and int_mod to
@@ -327,7 +311,6 @@ DEF_FUNC builtin_divmod, DM_FRAME
     test rax, rax
     jnz .divmod_have_quot
     mov rdi, r12
-    mov edx, r14d
     call value_number_methods   ; the RIGHT operand's, as the reflected op
     test rax, rax
     jz .divmod_type_error
@@ -335,23 +318,16 @@ DEF_FUNC builtin_divmod, DM_FRAME
     test rax, rax
     jz .divmod_type_error
     mov rdi, rbx
-    mov edx, r13d
     mov rsi, r12
-    mov ecx, r14d
-    V_PACK rdi, rdx
-    V_PACK rsi, rcx
     call rax
     ERR_PENDING .divmod_fail
     test rax, rax
     jz .divmod_type_error
 .divmod_have_quot:
-    V_UNPACK rax, rdx           ; int_floordiv returns a Value
-    mov r15, rax                ; r15 = quotient payload
-    mov [rbp - DM_QTAG], rdx   ; save quotient tag
+    mov r15, rax                ; r15 = quotient Value
 
     ; Same for the remainder.
     mov rdi, rbx
-    mov edx, r13d
     call value_number_methods
     test rax, rax
     jz .divmod_type_error
@@ -360,17 +336,12 @@ DEF_FUNC builtin_divmod, DM_FRAME
     jz .divmod_type_error
 
     mov rdi, rbx
-    mov edx, r13d
     mov rsi, r12
-    mov ecx, r14d
-    V_PACK rdi, rdx
-    V_PACK rsi, rcx
     call rax
     ERR_PENDING .divmod_fail
     test rax, rax
     jnz .divmod_have_rem
     mov rdi, r12
-    mov edx, r14d
     call value_number_methods
     test rax, rax
     jz .divmod_pop_type_error
@@ -378,29 +349,20 @@ DEF_FUNC builtin_divmod, DM_FRAME
     test rax, rax
     jz .divmod_pop_type_error
     mov rdi, rbx
-    mov edx, r13d
     mov rsi, r12
-    mov ecx, r14d
-    V_PACK rdi, rdx
-    V_PACK rsi, rcx
     call rax
     ERR_PENDING .divmod_fail
     test rax, rax
     jz .divmod_pop_type_error
 .divmod_have_rem:
-    V_UNPACK rax, rdx           ; int_mod returns a Value
-    mov r12, rax                ; r12 = remainder payload
-    mov r13, rdx                ; r13 = remainder tag
+    mov r12, rax                ; r12 = remainder Value
 
     ; Create 2-tuple (quotient, remainder)
     mov edi, 2
     extern tuple_new
     call tuple_new
     mov rbx, [rax + PyTupleObject.ob_item]
-    mov rcx, [rbp - DM_QTAG]                     ; quotient tag
-    V_PACK r15, rcx
     mov [rbx], r15
-    V_PACK r12, r13
     mov [rbx + 8], r12
 
     pop r15
@@ -422,11 +384,7 @@ DEF_FUNC builtin_divmod, DM_FRAME
     ; Name both operands, as CPython does: with two of them, "unsupported"
     ; alone does not say which.
     mov rdi, rbx
-    mov edx, r13d
-    V_PACK rdi, rdx
     mov rsi, r12
-    mov ecx, r14d
-    V_PACK rsi, rcx
     CSTRING rdx, "unsupported operand type(s) for divmod()"
     extern set_binop_type_error
     call set_binop_type_error
@@ -436,9 +394,7 @@ DEF_FUNC builtin_divmod, DM_FRAME
     SET_EXC exc_ZeroDivisionError_type, "float divmod()"
 .divmod_fail:
     ; Release the quotient when the remainder computation fails.
-    mov rdi, r15
-    mov rsi, [rbp - DM_QTAG]
-    DECREF_VAL rdi, rsi
+    XDECREF_V r15, rsi
     xor eax, eax
     pop r15
     pop r14
@@ -450,19 +406,19 @@ DEF_FUNC builtin_divmod, DM_FRAME
 END_FUNC builtin_divmod
 
 ;; ============================================================================
-;; divmod_is_float(rdi = payload, esi = tag) -> eax = 1 for a float or a
+;; divmod_is_float(rdi = Value) -> eax = 1 for a float or a
 ;; float subclass instance
-;; divmod_is_zero(rdi = payload, esi = tag)  -> eax = 1 for a zero int or float
+;; divmod_is_zero(rdi = Value)  -> eax = 1 for a zero int or float
 ;;
 ;; divmod(1.5, 0) is "float divmod()" in CPython even though the divisor is an
 ;; int, so the two questions are asked separately: is the divisor zero, and is
 ;; either operand a float.
 ;; ============================================================================
 DEF_FUNC_LOCAL divmod_is_float
-    cmp esi, TAG_FLOAT
-    je .dif_yes
-    cmp esi, TAG_PTR
-    jne .dif_no
+    V_IS_FLOAT rdi, rax
+    jb .dif_yes
+    V_TEST_PTR rdi, rax
+    ja .dif_no
     lea rax, [rel float_type]
     cmp [rdi + PyObject.ob_type], rax
     je .dif_yes
@@ -480,15 +436,15 @@ DEF_FUNC_LOCAL divmod_is_float
 END_FUNC divmod_is_float
 
 ;; ============================================================================
-;; divmod_is_zero(rdi=payload, esi=tag) -> eax = 1 if zero, 0 otherwise
+;; divmod_is_zero(rdi = Value) -> eax = 1 if zero, 0 otherwise
 ;; ============================================================================
 DEF_FUNC_LOCAL divmod_is_zero
-    cmp esi, TAG_SMALLINT
-    je .diz_int
-    cmp esi, TAG_FLOAT
-    je .diz_raw
-    cmp esi, TAG_PTR
-    jne .diz_no
+    V_IS_INT rdi, rax
+    jae .diz_int
+    V_IS_FLOAT rdi, rax
+    jb .diz_raw
+    V_TEST_PTR rdi, rax
+    ja .diz_no
     lea rax, [rel float_type]
     cmp [rdi + PyObject.ob_type], rax
     je .diz_obj
@@ -500,6 +456,7 @@ DEF_FUNC_LOCAL divmod_is_zero
     movsd xmm0, [rdi + PyFloatObject.value]
     jmp .diz_test
 .diz_raw:
+    V_TO_F64 rdi
     movq xmm0, rdi
 .diz_test:
     xorpd xmm1, xmm1
@@ -510,6 +467,7 @@ DEF_FUNC_LOCAL divmod_is_zero
     leave
     ret
 .diz_int:
+    V_TO_I64 rdi
     test rdi, rdi
     jnz .diz_no
     mov eax, 1

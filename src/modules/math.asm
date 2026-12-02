@@ -163,7 +163,6 @@ DEF_FUNC math_to_double, MTD_FRAME
     jz .mtd_slow
 
     mov rdi, [rbp - MTD_VAL]
-    V_UNPACK rdi, rsi
     call float_to_f64           ; its mpz arm rounds to nearest, as CPython's
                                 ; PyLong_AsDouble does, rather than truncating
     ; An int too large for a double came back as an infinity, and every
@@ -229,7 +228,6 @@ DEF_FUNC math_to_double, MTD_FRAME
     test eax, eax
     jz .mtd_drop
     mov rdi, [rbp - MTD_VAL]
-    V_UNPACK rdi, rsi
     call float_to_f64
     ; A __float__ that answered a float SUBCLASS handed back a reference; an
     ; immediate owns nothing, and DECREF_V knows the difference.  The double
@@ -2944,7 +2942,6 @@ DEF_FUNC_LOCAL msp_flt_kind, MFK_FRAME
     cmp rax, rcx
     jne .mfk_no
 .mfk_heap_int:
-    mov esi, TAG_PTR
     call float_to_f64           ; rounds to nearest, as PyLong_AsDouble does
     movapd xmm1, xmm0
     andpd xmm1, [rel mm_absmask]

@@ -2410,12 +2410,14 @@ DEF_FUNC int_power, IPW_FRAME
     ; damage mpz_get_si would do.
     mov rdi, rbx
     mov esi, r14d
+    V_PACK rdi, rsi
     extern float_to_f64
     call float_to_f64
     movsd [rbp - IPW_BASED], xmm0
     ; The exponent, as the object rather than the int64 r13 holds when it fit.
     mov rdi, r12
     mov esi, dword [rbp - IPW_ETAG]
+    V_PACK rdi, rsi
     call float_to_f64
     movq rsi, xmm0
     V_FROM_F64 rsi, rax
@@ -2628,7 +2630,6 @@ END_FUNC int_abs
 ;; Fails: 0
 ;; ============================================================================
 DEF_FUNC int_float
-    V_UNPACK rdi, rsi
     extern float_to_f64
     call float_to_f64
     movq rax, xmm0

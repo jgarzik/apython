@@ -137,20 +137,13 @@ DEF_FUNC complex_to_parts, CTP_FRAME
 .ctp_heap_number:
     ; A heap int, a bool or a heap float.  float_to_f64 knows all three, and
     ; for a GMP-backed int it is the only correct route (__gmpz_get_d).
-    mov esi, TAG_PTR
     jmp .ctp_real
 
 .ctp_immediate:
     V_IS_INT rdi, rax
-    jae .ctp_int_immediate
+    jae .ctp_real
     V_IS_FLOAT rdi, rax
     ja .ctp_no                  ; neither an int nor a float immediate
-    V_TO_F64 rdi
-    mov esi, TAG_FLOAT
-    jmp .ctp_real
-.ctp_int_immediate:
-    V_TO_I64 rdi
-    mov esi, TAG_SMALLINT
 
 .ctp_real:
     ; A real operand: the imaginary part is +0.0.

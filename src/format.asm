@@ -1770,11 +1770,6 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
     ; The value has to be a float for float_format_spec; an int with a float
     ; type letter is converted first, as CPython does.
     mov rdi, [r12 - FS_VALUE]
-    V_UNPACK rdi, rdx
-    cmp edx, TAG_FLOAT
-    je .ffb_have_double
-    ; An int with a float type letter is converted first, as CPython does.
-    mov rsi, rdx                        ; the tag
     extern float_to_f64
     call float_to_f64
     movq rdi, xmm0                      ; raw double bits
@@ -1983,10 +1978,6 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
 .ffb_ewp_fixed:
     ; The ordinary 'g' path below, with ADD_DOT_0 still set.
     mov rdi, [r12 - FS_VALUE]
-    V_UNPACK rdi, rdx
-    cmp edx, TAG_FLOAT
-    je .ffb_build_spec
-    mov rsi, rdx
     call float_to_f64
     movq rdi, xmm0
     jmp .ffb_build_spec

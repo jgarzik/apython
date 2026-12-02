@@ -860,7 +860,7 @@ oai_bad_index_msg: db "__index__ returned non-int (type ", 1, ")", 0
 section .text
 
 ;; ============================================================================
-;; value_number_methods(rdi = payload, edx = tag) -> rax = PyNumberMethods*, or 0
+;; value_number_methods(rdi = Value) -> rax = PyNumberMethods*, or 0
 ;;
 ;; Resolve a Value's numeric protocol table, immediates included.  Callers that
 ;; want an arithmetic slot need this rather than assuming int: builtin_divmod
@@ -868,12 +868,12 @@ section .text
 ;; 1.5 // 1.5 has always worked.
 ;; ============================================================================
 DEF_FUNC_BARE value_number_methods
-    cmp edx, TAG_SMALLINT
-    je .vnm_int
-    cmp edx, TAG_FLOAT
-    je .vnm_float
-    cmp edx, TAG_PTR
-    jne .vnm_none
+    V_IS_INT rdi, rax
+    jae .vnm_int
+    V_IS_FLOAT rdi, rax
+    jb .vnm_float
+    V_TEST_PTR rdi, rax
+    ja .vnm_none
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_as_number]
     ret

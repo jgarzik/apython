@@ -1079,12 +1079,11 @@ STV_FRAME equ 32            ; + 0 pushes = 32
 DEF_FUNC_LOCAL sig_seconds_to_timeval, STV_FRAME
     mov [rbp - STV_PTR], rsi
     mov [rbp - STV_ARG], rdi
-    V_UNPACK rdi, rsi
     push rdi
-    push rsi
+    push rdi
     extern float_binop_accepts
     call float_binop_accepts
-    pop rsi
+    pop rdi
     pop rdi
     test eax, eax
     jz .stv_type
@@ -1572,12 +1571,11 @@ STS_FRAME equ 32            ; + 0 pushes = 32
 DEF_FUNC_LOCAL sig_seconds_to_timespec, STS_FRAME
     mov [rbp - STS_OUT], rsi
     mov [rbp - STS_ARG], rdi
-    V_UNPACK rdi, rsi
     push rdi
-    push rsi
+    push rdi
     extern float_binop_accepts
     call float_binop_accepts
-    pop rsi
+    pop rdi
     pop rdi
     test eax, eax
     jz .stts_type

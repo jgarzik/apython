@@ -712,12 +712,11 @@ DEF_FUNC time_sleep_func, TSL_FRAME
 
     mov rdi, [rdi]
     mov [rbp - TSL_ARG], rdi
-    V_UNPACK rdi, rsi
     extern float_binop_accepts
     push rdi
-    push rsi
+    push rdi
     call float_binop_accepts
-    pop rsi
+    pop rdi
     pop rdi
     test eax, eax
     jz .sleep_type_error

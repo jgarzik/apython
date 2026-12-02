@@ -1823,12 +1823,10 @@ extern obj_as_index_object
 global array_float_arg
 DEF_FUNC array_float_arg, AFA_FRAME
     mov [rbp - AFA_VAL], rdi
-    V_UNPACK rdi, rsi
     call float_binop_accepts
     test eax, eax
     jz .afa_try_dunder
     mov rdi, [rbp - AFA_VAL]
-    V_UNPACK rdi, rsi
     call float_to_f64
     cmp qword [gs:ThreadState.current_exception], 0
     jne .afa_fail
@@ -1861,7 +1859,6 @@ DEF_FUNC array_float_arg, AFA_FRAME
     ERR_NULL .afa_fail
     mov [rbp - AFA_TMP], rax
     mov rdi, rax
-    V_UNPACK rdi, rsi
     call float_to_f64
     sub rsp, 16
     movsd [rsp], xmm0
@@ -1890,7 +1887,6 @@ DEF_FUNC array_float_arg, AFA_FRAME
     jz .afa_bad_dunder_ret
 .afa_conv_float:
     mov rdi, rax
-    V_UNPACK rdi, rsi
     call float_to_f64
     sub rsp, 16
     movsd [rsp], xmm0

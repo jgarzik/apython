@@ -155,41 +155,13 @@ section .text
 ;; Followed by 1 CACHE entry (2 bytes) that must be skipped.
 ;; ============================================================================
 ;; ============================================================================
-;; binop_is_number(rdi = payload, rsi = tag) -> eax 0/1
-;; True for the three things float arithmetic may be coerced with: an int
-;; immediate, a float immediate, and a heap int or bool.
+;; binop_is_number(rdi = Value) -> eax 0/1
+;; True for the types float arithmetic may coerce with: int/float immediates,
+;; heap ints, bools, and int/float subclasses.  Shared with float_binop_accepts.
 ;; ============================================================================
 DEF_FUNC_BARE binop_is_number
-    cmp rsi, TAG_SMALLINT
-    je .bn_yes
-    cmp rsi, TAG_FLOAT
-    je .bn_yes
-    test rsi, TAG_RC_BIT
-    jz .bn_no
-    test rdi, rdi
-    jz .bn_no
-    mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel int_type]
-    cmp rax, rcx
-    je .bn_yes
-    lea rcx, [rel bool_type]
-    cmp rax, rcx
-    je .bn_yes
-    lea rcx, [rel float_type]
-    cmp rax, rcx
-    je .bn_yes
-    mov rax, [rax + PyTypeObject.tp_flags]
-    test rax, TYPE_FLAG_INT_SUBCLASS
-    jnz .bn_yes
-    ; A float subclass keeps its double inline, where float_to_f64 reads it.
-    test rax, TYPE_FLAG_FLOAT_SUBCLASS
-    jnz .bn_yes
-.bn_no:
-    xor eax, eax
-    ret
-.bn_yes:
-    mov eax, 1
-    ret
+    extern float_binop_accepts
+    jmp float_binop_accepts
 END_FUNC binop_is_number
 
 
@@ -914,6 +886,7 @@ DEF_FUNC_BARE op_binary_op
     jne .binop_check_right_float
     mov rdi, [rsp + BO_RIGHT]
     mov rsi, [rsp + BO_RTAG]
+    V_PACK rdi, rsi
     call binop_is_number
     mov rdi, [rsp + BO_LEFT]
     mov rsi, [rsp + BO_RIGHT]
@@ -930,6 +903,7 @@ DEF_FUNC_BARE op_binary_op
     ; nb_remainder with a float on the right and dereferenced it as a PyInt.
     mov rdi, [rsp + BO_LEFT]
     mov rsi, [rsp + BO_LTAG]
+    V_PACK rdi, rsi
     call binop_is_number
     mov rdi, [rsp + BO_LEFT]
     mov rsi, [rsp + BO_RIGHT]
@@ -1154,6 +1128,7 @@ DEF_FUNC_BARE op_binary_op
     push r9                     ; caller-saved, and both are needed below
     mov rdi, [rsp + 16 + BO_RIGHT]
     mov rsi, [rsp + 16 + BO_RTAG]
+    V_PACK rdi, rsi
     call binop_is_number
     pop r9
     pop rdx
@@ -1169,6 +1144,7 @@ DEF_FUNC_BARE op_binary_op
     push r9
     mov rdi, [rsp + 16 + BO_LEFT]
     mov rsi, [rsp + 16 + BO_LTAG]
+    V_PACK rdi, rsi
     call binop_is_number
     pop r9
     pop rdx
@@ -2045,6 +2021,7 @@ DEF_FUNC_BARE op_compare_op
 .cmp_probe_not_heap:
     extern float_binop_accepts
     mov r15d, ecx               ; r15 is the handler scratch; ecx holds the op
+    V_PACK rdi, rsi
     call float_binop_accepts
     mov ecx, r15d
     mov rdi, [rsp + BO_LEFT]

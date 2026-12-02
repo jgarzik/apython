@@ -1800,11 +1800,10 @@ DEF_FUNC builtin_float, BF_FRAME
     mov rdi, [rdi]             ; args[0] (Value)
     V_IS_FLOAT rdi, rsi
     jb .float_passthrough
-    V_UNPACK rdi, rsi
 
-    ; TAG_PTR: check for string
-    cmp esi, TAG_PTR
-    jne .float_numeric          ; non-pointer tag → numeric conversion
+    ; Check if pointer (string/bytes/bytearray/heap object)
+    V_TEST_PTR rdi, rsi
+    ja .float_numeric          ; non-pointer immediate -> numeric conversion
 
     ; Check if it's a string
     mov rax, [rdi + PyObject.ob_type]
@@ -1979,10 +1978,10 @@ DEF_FUNC builtin_float, BF_FRAME
     ; float_to_f64 answers 0.0 for anything it does not recognise, so
     ; float(None) and float([1]) quietly produced 0.0.
     push rdi
-    push rsi
+    push rdi
     extern binop_is_number
     call binop_is_number
-    pop rsi
+    pop rdi
     pop rdi
     test eax, eax
     jz .float_bad_type
@@ -1990,13 +1989,12 @@ DEF_FUNC builtin_float, BF_FRAME
     extern float_to_f64
     call float_to_f64          ; xmm0 = double
     extern float_from_f64
-    call float_from_f64        ; rax = double bits, edx = TAG_FLOAT
+    call float_from_f64        ; rax = float Value
 
     leave
     ret
 
 .float_bad_type:
-    V_PACK rdi, rsi
     mov rsi, rdi
     CSTRING rdi, `float() argument must be a string or a real number, not '\x01'`
     call set_type_error_with_name

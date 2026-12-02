@@ -1790,11 +1790,10 @@ DEF_FUNC_LOCAL pat_parse_ts_pair, PTP_FRAME
 .ptp_sec:
     ; Seconds float or int
     mov rdi, rbx
-    V_UNPACK rdi, rsi
     push rdi
-    push rsi
+    push rdi
     call float_binop_accepts
-    pop rsi
+    pop rdi
     pop rdi
     test eax, eax
     jz .ptp_bad
