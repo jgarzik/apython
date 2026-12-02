@@ -70,7 +70,6 @@ DEF_FUNC int_method_self_to_i64
     leave
     ret
 .imsi_bad:
-    V_PACK rdi, rdx
     mov rsi, rdi
     CSTRING rdi, `descriptor for 'int' objects doesn't apply to a '\x01' object`
     extern set_type_error_with_name
@@ -126,7 +125,6 @@ DEF_FUNC num_self_to_mpz, 8            ; 1 pushes, so rsp is 16-aligned
     ret
 
 .nsm_bad:
-    V_PACK rdi, rdx
     mov rsi, rdi
     CSTRING rdi, `descriptor for 'int' objects doesn't apply to a '\x01' object`
     extern set_type_error_with_name
@@ -1014,12 +1012,6 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
 
 .ifb_plain:
     mov rax, [rbp - IFB_VAL]
-    mov edx, TAG_PTR
-    V_TEST_PTR rax, rcx
-    jbe .ifb_plain_done
-    xor edx, edx                    ; an immediate: it is its own Value
-    mov rdx, TAG_PTR
-.ifb_plain_done:
     pop r12
     pop rbx
     leave
@@ -1133,8 +1125,7 @@ DEF_FUNC_BARE float_method_conjugate
     mov rdi, [rdi]              ; args[0] = self
     call float_self_bits        ; a subclass instance is a pointer, not an
                                 ; immediate: see float_self_bits
-    mov edx, TAG_FLOAT
-    V_PACK rax, rdx             ; builtins return one Value
+    V_FROM_F64 rax, rdx         ; builtins return one Value
     ret
 END_FUNC float_method_conjugate
 
@@ -1949,8 +1940,7 @@ DEF_FUNC float_classmethod_fromhex, FFH_FRAME
     cmp rax, rcx
     jne .ffh_wrap
     mov rax, [rbp - FFH_RES]
-    mov edx, TAG_FLOAT
-    V_PACK rax, rdx                 ; before the leave: its cold path is a call
+    V_FROM_F64 rax, rdx
     pop r13
     pop r12
     pop rbx
@@ -1959,8 +1949,7 @@ DEF_FUNC float_classmethod_fromhex, FFH_FRAME
 
 .ffh_wrap:
     mov rax, [rbp - FFH_RES]
-    mov edx, TAG_FLOAT
-    V_PACK rax, rdx
+    V_FROM_F64 rax, rdx
     mov [rbp - FFH_RES], rax        ; the float as a Value, the one argument
     mov rdi, [rbp - FFH_CLS]
     lea rsi, [rbp - FFH_RES]
@@ -2081,7 +2070,6 @@ DEF_FUNC complex_method_complex
     extern obj_incref
     call obj_incref
     pop rax
-    mov edx, TAG_PTR
     leave
     ret
 END_FUNC complex_method_complex
@@ -2110,7 +2098,6 @@ DEF_FUNC complex_method_getnewargs, CMG_FRAME
     V_FROM_F64 rax, rsi
     mov [rdx + 8], rax
     mov rax, [rbp - CMG_TUP]
-    mov edx, TAG_PTR
     leave
     ret
 END_FUNC complex_method_getnewargs

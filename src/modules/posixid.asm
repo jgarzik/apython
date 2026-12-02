@@ -168,7 +168,6 @@ DEF_FUNC %1, 16
 %%ok:
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     leave
     ret
 %%argerr:
@@ -217,7 +216,6 @@ DEF_FUNC posixid_setpgid, 24
 .spg_ok:
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -305,7 +303,6 @@ DEF_FUNC posixid_getgroups, GG_FRAME
     mov rdi, [rbp - GG_BUF]
     call ap_free
     mov rax, [rbp - GG_OUT]
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -396,7 +393,6 @@ DEF_FUNC posixid_sched_getaffinity, SGA_FRAME
     jmp .sga_loop
 .sga_done:
     mov rax, [rbp - SGA_SET]
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -453,7 +449,6 @@ DEF_FUNC posixid_cpu_count, CC_FRAME
 .cc_unknown:
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -518,7 +513,6 @@ DEF_FUNC posixid_times, TMS_FRAME
     mov rdx, [rdx + PyTupleObject.ob_item]
     mov [rdx + 32], rax
     mov rax, [rbp - TMS_TUPLE]
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -608,7 +602,6 @@ DEF_FUNC posixid_pread, PR_FRAME
     mov [rdi + PyBytesObject.ob_size], rax
     mov byte [rdi + PyBytesObject.data + rax], 0
     mov rax, rdi
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -848,7 +841,6 @@ DEF_FUNC posixid_get_terminal_size, GTS_FRAME
     mov rcx, [rbx + PyTupleObject.ob_item]
     mov [rcx + 8], rax
     mov rax, rbx
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret

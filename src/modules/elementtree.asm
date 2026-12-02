@@ -1397,7 +1397,7 @@ DEF_FUNC_LOCAL et_iter_next, EITN_FRAME
     mov qword [r9 + rcx*8], 0
     mov qword [r9 + rcx*8 + 8], 0
     mov [rbp - EITN_ITEM], rax
-    V_UNPACK rdx, r10
+    V_TO_I64 rdx
     mov [rbp - EITN_KIND], rdx
 
     cmp rdx, 2

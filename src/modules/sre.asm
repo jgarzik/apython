@@ -443,11 +443,9 @@ DEF_FUNC sre_template_func
     cmp rsi, 2
     jb .tmpl_error
     ; Return the template argument (args[1]) with INCREF
-    mov rax, [rdi + 8]       ; template payload
-    V_UNPACK rax, rdx       ; args[1]
-    INCREF_VAL rax, rdx
+    mov rax, [rdi + 8]       ; args[1] Value
+    INCREF_V rax, rdx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .tmpl_error:
     SET_EXC exc_TypeError_type, "template() requires 2 arguments"

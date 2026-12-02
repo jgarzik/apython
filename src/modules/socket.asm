@@ -2052,7 +2052,6 @@ DEF_FUNC sock_epoll_ctl_fn, 32
     pop rbx
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     leave
     ret
 .sctl_args:
@@ -2210,7 +2209,6 @@ DEF_FUNC sock_epoll_wait_fn, SEW_FRAME
     mov rdi, [rbp - SEW_EVS]
     call ap_free
     mov rax, [rbp - SEW_OUT]
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret

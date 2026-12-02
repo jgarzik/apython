@@ -873,7 +873,6 @@ DEF_FUNC signal_method_strsignal, 16
     mov rdi, rax
     call str_from_cstr
     leave
-    V_PACK rax, rdx
     ret
 .sts_range:
     SET_EXC exc_ValueError_type, "signal number out of range"

@@ -593,7 +593,7 @@ DEF_FUNC_LOCAL ste_build_tree, SBT_FRAME
     test rsi, rsi
     jz .sym_next
     mov rax, [rdx + DictEntry.value]
-    V_UNPACK rax, r8                    ; internal SmallInt flags
+    V_TO_I64 rax                        ; internal SmallInt flags
     ; Reject parameter declared global or nonlocal (SyntaxError)
     test eax, DEF_PARAM
     jz .sym_no_conflict

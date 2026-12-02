@@ -890,7 +890,6 @@ DEF_FUNC_LOCAL lru_cache_type_new, LCN_FRAME
     mov rdi, rax
     call gc_track
     mov rax, rbx
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret

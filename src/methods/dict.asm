@@ -805,15 +805,12 @@ DEF_FUNC dict_classmethod_fromkeys, DFK_FRAME
     extern none_singleton
     lea rax, [rel none_singleton]
     mov [rbp - DFK_VAL], rax
-    mov qword [rbp - DFK_VTAG], TAG_PTR
 
     ; If nargs >= 3, use args[2] as value
     cmp rsi, 3
     jl .dfk_get_iter
-    mov rax, [rdi + 16]            ; value payload
-    V_UNPACK rax, rcx       ; args[2]
+    mov rax, [rdi + 16]            ; args[2] Value
     mov [rbp - DFK_VAL], rax
-    mov [rbp - DFK_VTAG], rcx
 
 .dfk_get_iter:
     ; Get iterator from args[1] (iterable)
@@ -862,23 +859,16 @@ DEF_FUNC dict_classmethod_fromkeys, DFK_FRAME
     mov rdi, [rbp - DFK_ITER]
     extern call_iternext
     call call_iternext
-    V_UNPACK rax, rdx           ; call_iternext returns a Value
-    test edx, edx
+    test rax, rax
     jz .dfk_done                   ; iterator exhausted
 
-    ; rax=key payload, rdx=key tag
-    ; Save key before loading value (which overwrites rdx)
-    mov rsi, rax                   ; key payload
-    mov r8, rdx                    ; key tag
-    V_PACK rsi, r8
-    mov rbx, rsi                   ; the key is OWNED: the iterator handed it
-                                   ; over, and the dict takes its own
+    ; rax = key Value (OWNED: the iterator handed it over, and the dict takes its own)
+    mov rsi, rax
+    mov rbx, rsi
 
     ; dict_set(dict, key Value, value Value)
     mov rdi, [rbp - DFK_DICT]
-    mov rdx, [rbp - DFK_VAL]       ; value payload
-    mov rcx, [rbp - DFK_VTAG]      ; value tag
-    V_PACK rdx, rcx
+    mov rdx, [rbp - DFK_VAL]
     call dict_set              ; err: tested once the key is released
     mov r12, rax
     DECREF_V rbx, rax

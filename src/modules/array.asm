@@ -354,7 +354,6 @@ DEF_FUNC array_item_value, AIV_FRAME
     ; answered array('Q', [2**64-1])[0] as -1.
     call array_int_from_u64
     leave
-    V_PACK rax, rdx
     ret
 
 .aiv_int:
@@ -414,7 +413,6 @@ DEF_FUNC_LOCAL array_int_from_u64, 8            ; + 1 push = 16, 16-aligned
     extern __gmpz_set_ui
     call __gmpz_set_ui wrt ..plt
     mov rax, rbx
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -1326,7 +1324,6 @@ DEF_FUNC array_repr, ARP_FRAME
     mov rdi, rsp
     call str_from_cstr_heap
     add rsp, 128
-    mov edx, TAG_PTR
     leave
     ret
 
@@ -1397,7 +1394,6 @@ DEF_FUNC array_repr, ARP_FRAME
     mov rdi, [rbp - ARP_LIST]
     call obj_decref
     pop rax
-    mov edx, TAG_PTR
     leave
     ret
 
@@ -1813,13 +1809,7 @@ DEF_FUNC array_m_tolist
     jne .amt_arity
     mov rdi, [rdi]
     call array_tolist           ; err: its 0 is this method's own
-    mov edx, TAG_PTR
-    test rax, rax
-    jnz .amt_ok
-    xor edx, edx
-.amt_ok:
     leave
-    V_PACK rax, rdx
     ret
 .amt_arity:
     SET_EXC exc_TypeError_type, "tolist() takes no arguments"
@@ -1896,14 +1886,8 @@ DEF_FUNC array_m_tobytes, 8
 .amb_have:
     call bytes_from_data
     OBJ_UNLOCK rbx
-    mov edx, TAG_PTR
-    test rax, rax
-    jnz .amb_ok
-    xor edx, edx
-.amb_ok:
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .amb_arity:
     FAIL exc_TypeError_type, "tobytes() takes no arguments", .amb_fail

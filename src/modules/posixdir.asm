@@ -218,7 +218,6 @@ DEF_FUNC direntry_repr, DER_FRAME
     ; was usable and under APYTHON_MALLOC=libc was not: repr(entry) came back
     ; as an int holding the string's ADDRESS.  bytes_repr_impl carries a
     ; comment about the identical trap.
-    mov edx, TAG_PTR
     leave
     ret
 
@@ -578,7 +577,6 @@ DEF_FUNC direntry_m_stat, DMS_FRAME
     jnz .dms_err
     lea rdi, [rbp - DMS_BUF]
     call posix_stat_result
-    V_PACK rax, rdx
     leave
     ret
 .dms_err:

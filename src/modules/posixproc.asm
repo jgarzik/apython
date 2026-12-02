@@ -1148,7 +1148,6 @@ DEF_FUNC posix_waitpid, PWP_FRAME   ; lint: pushes=1 -- see PWP_FRAME above
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx + 8], rax
     mov rax, [rbp - PWP_TUP]
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -1194,7 +1193,6 @@ END_FUNC %1
 pw_ret_int:
     mov rdi, rax
     call val_from_i64
-    mov edx, TAG_PTR
     leave
     ret
 
@@ -1207,7 +1205,6 @@ pw_ret_bool:
     lea rax, [rel bool_false]
 .prb_out:
     INCREF rax
-    mov edx, TAG_PTR
     leave
     ret
 
@@ -1392,7 +1389,6 @@ DEF_FUNC posix_prlimit, PRL_FRAME
     mov rcx, [rbx + PyTupleObject.ob_item]
     mov [rcx + 8], rax
     mov rax, rbx
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -1482,7 +1478,6 @@ DEF_FUNC posix_getrusage, GRU_FRAME
     jb .gru_long_loop
 
     mov rax, [rbp - GRU_TUP]
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave

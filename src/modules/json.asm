@@ -1108,7 +1108,6 @@ DEF_FUNC_LOCAL scanner_type_new, STN_FRAME
     mov rdi, [rbp - STN_OBJ]
     call gc_track
     mov rax, [rbp - STN_OBJ]
-    mov edx, TAG_PTR
     leave
     ret
 

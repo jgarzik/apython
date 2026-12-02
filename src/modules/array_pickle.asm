@@ -394,8 +394,7 @@ DEF_FUNC array__array_reconstructor, AREC_FRAME
     jz .arec_fc_append
     bswap rax
 .arec_fc_append:
-    mov edx, TAG_FLOAT
-    V_PACK rax, rdx
+    V_FROM_F64 rax, rdx
     mov rdi, [rbp - AREC_OUT]
     mov rsi, rax
     call array_append_value

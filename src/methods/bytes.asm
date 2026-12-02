@@ -516,7 +516,6 @@ DEF_FUNC bytes_fromhex_impl, BFH_FRAME
     mov edx, 1
     extern type_call
     call type_call              ; err: 0 goes to the caller, once the bytes are released
-    V_UNPACK rax, rdx
     mov rcx, rax
     add rsp, 8
     pop rdi
@@ -2693,7 +2692,6 @@ DEF_FUNC bytes_method_join, BJ_FRAME
     ERR_PENDING .bj_fail        ; the argument's __iter__ raised
     test rax, rax
     jz .bj_not_iterable_pop
-    V_UNPACK rax, rdx
     mov rdi, rax
     call obj_decref
     pop rdi

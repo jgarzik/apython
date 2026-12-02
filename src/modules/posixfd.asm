@@ -130,7 +130,6 @@ DEF_FUNC posix_fcntl, PFC_FRAME
     lea rdi, [rbp - PFC_BUF]
     mov rsi, [rbp - PFC_LEN]
     call bytes_from_data
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -304,7 +303,6 @@ DEF_FUNC posix_flock, PFL_FRAME
     js .pfl_failed
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     leave
     ret
 .pfl_failed:

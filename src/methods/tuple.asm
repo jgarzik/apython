@@ -63,10 +63,8 @@ DEF_FUNC tuple_dunder_contains
 .tdc_false:
     lea rax, [rel bool_false]
 .tdc_done:
-    mov edx, TAG_PTR
     INCREF rax
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .tdc_fail:
     xor eax, eax                ; an element's __eq__ raised

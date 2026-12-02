@@ -623,7 +623,6 @@ DEF_FUNC str_pad_build, SPB_FRAME
 .spb_right_done:
 
     mov rax, [rbp - SPB_OUT]
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -696,7 +695,6 @@ DEF_FUNC str_method_center, PA_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .center_return_self:
@@ -768,7 +766,6 @@ DEF_FUNC str_method_ljust, PA_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .ljust_return_self:
@@ -839,7 +836,6 @@ DEF_FUNC str_method_rjust, PA_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .rjust_return_self:

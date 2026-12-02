@@ -845,7 +845,6 @@ DEF_FUNC_LOCAL encoder_type_new, ETN_FRAME
     mov rdi, rax
     call gc_track
     mov rax, rbx
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -946,12 +945,12 @@ DEF_FUNC_LOCAL enc_write_float, EWF_FRAME
 
     ; Extract raw double into xmm0
     mov rdi, rdx
-    V_UNPACK rdi, rcx
-    cmp ecx, TAG_PTR
-    jne .imm_f
+    V_TEST_PTR rdi, rcx
+    ja .imm_f
     movq xmm0, [rdi + PyFloatObject.value]
     jmp .check_special
 .imm_f:
+    V_TO_F64 rdi
     movq xmm0, rdi
 
 .check_special:
@@ -1151,12 +1150,10 @@ DEF_FUNC_LOCAL enc_write_obj, EWO_FRAME
 
 .is_imm:
     ; Distinguish immediate float vs immediate int
-    mov rax, rdx
-    V_UNPACK rax, rcx
-    cmp ecx, TAG_SMALLINT
-    je .do_int
-    cmp ecx, TAG_FLOAT
-    je .do_float
+    V_IS_INT rdx, rcx
+    jae .do_int
+    V_IS_FLOAT rdx, rcx
+    jb .do_float
     jmp .do_default
 
 .do_null:
@@ -1484,12 +1481,10 @@ DEF_FUNC_LOCAL enc_write_dict_key, EWK_FRAME
     jmp .bad_key
 
 .k_imm:
-    mov rax, rdx
-    V_UNPACK rax, rcx
-    cmp ecx, TAG_SMALLINT
-    je .k_int
-    cmp ecx, TAG_FLOAT
-    je .k_float
+    V_IS_INT rdx, rcx
+    jae .k_int
+    V_IS_FLOAT rdx, rcx
+    jb .k_float
     jmp .bad_key
 
 .k_true:

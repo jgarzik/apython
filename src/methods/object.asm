@@ -471,11 +471,8 @@ DEF_FUNC_LOCAL object_reduce_impl, ORI_FRAME
     mov rdi, [rbp - ORI_MOD]
     call obj_decref             ; sys.modules keeps the module alive
     pop rax
-    test rax, rax
-    jz .ori_fail
-    V_UNPACK rax, rdx
-    cmp edx, TAG_PTR
-    jne .ori_fail
+    V_TEST_PTR rax, rdx
+    ja .ori_fail
     mov [rel omr_cached], rax       ; cache owns ref from dict_get
 .ori_out:
     leave
@@ -579,7 +576,6 @@ DEF_FUNC object_method_repr, 16
     extern instance_repr_default
     call instance_repr_default
     leave
-    V_PACK rax, rdx
     ret
 
 .omr_imm:
@@ -929,11 +925,9 @@ DEF_FUNC %1_dunder_next, DN_FRAME
     test rax, rax
     jz %%bad
     call rax
-    V_UNPACK rax, rdx           ; tp_iternext answers a Value
-    test edx, edx
+    test rax, rax
     jz %%stop
     leave
-    V_PACK rax, rdx
     ret
 
 %%stop:
@@ -2340,12 +2334,10 @@ DEF_FUNC object_method_eq
     mov edx, CMP_EQ
     call rax
     ERR_PENDING .ome_failed
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .ome_notimpl
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .ome_failed:
     xor eax, eax
@@ -2401,22 +2393,20 @@ DEF_FUNC object_method_ne
     mov edx, CMP_EQ
     call rax
     ERR_PENDING .omn_failed
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .omn_notimpl
     lea rcx, [rel notimpl_singleton]
     cmp rax, rcx
     je .omn_release_notimpl
     push rax
-    push rdx
+    sub rsp, 8
     mov rdi, rax
-    V_PACK rdi, rdx
     extern obj_is_true
     call obj_is_true            ; err: tested as rbx below, once the answer is released
     mov rbx, rax
-    pop rdx
-    pop rdi
-    DECREF_VAL rdi, rdx
+    mov rdi, [rsp + 8]
+    DECREF_V rdi, rdx
+    add rsp, 16
     cmp rbx, -1                 ; never an answer: __bool__ raised
     je .omn_failed
     test ebx, ebx
@@ -2473,10 +2463,23 @@ DEF_FUNC object_method_hash
     cmp rsi, 1
     jl .omh_error
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
+    V_IS_INT rdi, rdx
+    jae .omh_imm_int
+    V_IS_FLOAT rdi, rdx
+    jb .omh_imm_float
     extern object_hash
     call object_hash
     mov rdi, rax                ; boxed, not biased: see DEF_DUNDER_HASH
+    call val_from_i64
+    leave
+    ret
+.omh_imm_int:
+    V_TO_I64 rdi
+    call val_from_i64
+    leave
+    ret
+.omh_imm_float:
+    V_TO_F64 rdi
     call val_from_i64
     leave
     ret
@@ -2623,8 +2626,7 @@ DEF_FUNC %1_dunder_%2, DB_FRAME
     mov edx, %3
     DUNDER_EXC_SAVE [rbp - DB_EXC]
     call rax
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jnz %%out
 
     ; A slot declines with a NULL Value; by name that has to be
@@ -2634,10 +2636,8 @@ DEF_FUNC %1_dunder_%2, DB_FRAME
     extern notimpl_singleton
     lea rax, [rel notimpl_singleton]
     INCREF rax
-    mov edx, TAG_PTR
 %%out:
     leave
-    V_PACK rax, rdx
     ret
 %%bad:
     ; CPython reports both counts, and counts self in neither.

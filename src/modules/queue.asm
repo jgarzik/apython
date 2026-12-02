@@ -347,7 +347,6 @@ DEF_FUNC_LOCAL sq_type_new, SQN_FRAME
     mov rdi, [rbp - SQN_OBJ]
     call gc_track
     mov rax, [rbp - SQN_OBJ]
-    mov edx, TAG_PTR
     leave
     ret
 

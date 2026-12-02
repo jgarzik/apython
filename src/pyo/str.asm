@@ -807,11 +807,10 @@ DEF_FUNC codec_via_python, CVP_FRAME
     lea rsi, [rbp - CVP_ARGS]
     mov edx, 3
     call rcx
-    V_UNPACK rax, rdx
 
 .cvp_release:
     push rax
-    push rdx
+    sub rsp, 8                  ; 16-byte align
     mov rdi, [rbp - CVP_ENC]
     test rdi, rdi
     jz .cvp_no_enc_ref
@@ -822,7 +821,7 @@ DEF_FUNC codec_via_python, CVP_FRAME
     jz .cvp_no_err_ref
     call obj_decref
 .cvp_no_err_ref:
-    pop rdx
+    add rsp, 8
     pop rax
     pop rbx
     leave
@@ -832,7 +831,6 @@ DEF_FUNC codec_via_python, CVP_FRAME
     extern exc_TypeError_type
     SET_EXC exc_TypeError_type, "_codecs.encode is not callable"
     xor eax, eax
-    xor edx, edx
     jmp .cvp_release
 
 .cvp_missing:

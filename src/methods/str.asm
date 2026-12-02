@@ -570,7 +570,6 @@ DEF_FUNC_LOCAL str_affix_dispatch, SAD_FRAME
     add rsp, 64
     ERR_NULL .sad_fail                  ; a candidate that is not a str
 
-    V_UNPACK rax, rdx
     lea rcx, [rel bool_true]
     cmp rax, rcx
     je .sad_true
@@ -1362,11 +1361,10 @@ DEF_FUNC str_method_join
     jge .join_len_done
     push rcx
     mov rax, [r12 + PyListObject.ob_item]
-    mov rax, [rax + rcx * 8]    ; payload
-    V_UNPACK rax, rsi
-    ; Verify element is TAG_PTR and a str
-    cmp esi, TAG_PTR
-    jne .join_type_error
+    mov rax, [rax + rcx * 8]    ; element Value
+    ; Verify element is a heap pointer and a str
+    V_TEST_PTR rax, rsi
+    ja .join_type_error
     mov rdi, [rax + PyObject.ob_type]
     REQUIRE_STR_TYPE rdi, r8, .join_type_error
     add r15, [rax + PyStrObject.ob_size]
@@ -2305,7 +2303,6 @@ DEF_FUNC str_method_format, SF_FRAME
     mov esi, 2
     extern builtin_format_fn
     call builtin_format_fn      ; err: .fm_fail, from .fm_have_text, spec released
-    V_UNPACK rax, rdx
     add rsp, 24
     mov r14, rax
     pop rdi
@@ -2321,7 +2318,6 @@ DEF_FUNC str_method_format, SF_FRAME
     mov rdi, rsp
     mov esi, 1
     call builtin_format_fn      ; err: .fm_fail, from .fm_have_text
-    V_UNPACK rax, rdx
     add rsp, 16
     mov r14, rax
 
@@ -3139,25 +3135,20 @@ DEF_FUNC str_method_format_map, FM_FRAME
     mov rdi, [rbp - FM_MAP]
     mov rsi, rax
     call fm_lookup
-    mov [rbp - FM_VALUE], rax   ; the Value, before it is taken apart
+    mov [rbp - FM_VALUE], rax
     mov [rbp - FM_OWNED], r8
-    V_UNPACK rax, rdx
-    ; A miss answers a NULL Value.  Nothing checked, and obj_str below then
-    ; dereferenced it: every missing key was a segfault rather than a KeyError.
-    test edx, edx
+    test rax, rax
     jz .fmap_lookup_failed
-    ; rax = value payload, edx = value tag
     push rax
-    push rdx
+    sub rsp, 8
 
     ; DECREF key
     mov rdi, [rsp + 16]         ; key str
     call obj_decref
 
     ; Convert value to string
-    pop rsi                     ; value tag
-    pop rdi                     ; value payload
-    V_PACK rdi, rsi
+    add rsp, 8
+    pop rdi                     ; value Value
     ; The suffixes, when the field had any.  dict_get answered a borrowed
     ; reference, so it is INCREF'd first and fm_apply_suffix owns it.
     mov rax, [rsp + 16]         ; the '}' position: key, next, '}' on the stack

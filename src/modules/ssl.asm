@@ -756,7 +756,6 @@ DEF_FUNC_LOCAL ssl_call, SC_FRAME
     call ap_free
 .sc_done:
     mov rax, [rbp - SC_VAL]
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
@@ -1214,7 +1213,6 @@ DEF_FUNC ssl_keylog_drain, KD_FRAME
     mov rdi, [rbp - KD_BUF]
     call free wrt ..plt
     mov rax, [rbp - KD_OBJ]
-    mov edx, TAG_PTR
     leave
     ret
 .kd_unlock_empty:
@@ -1222,7 +1220,6 @@ DEF_FUNC ssl_keylog_drain, KD_FRAME
     call pthread_mutex_unlock wrt ..plt
     xor edi, edi
     call bytes_new
-    mov edx, TAG_PTR
     leave
     ret
 END_FUNC ssl_keylog_drain

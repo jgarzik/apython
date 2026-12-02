@@ -218,7 +218,6 @@ DEF_FUNC math_to_double, MTD_FRAME
     jz .mtd_no
 .mtd_call:
     mov rdi, [rbp - MTD_VAL]
-    mov edx, TAG_PTR
     call rcx
     test rax, rax
     jz .mtd_slot_no

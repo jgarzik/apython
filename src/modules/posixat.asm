@@ -513,7 +513,6 @@ DEF_FUNC_LOCAL pat_stat_common, PS_FRAME
 .ps_build:
     lea rdi, [rbp - PS_ST]
     call posix_stat_result
-    V_PACK rax, rdx
     pop r12
     pop rbx
     leave

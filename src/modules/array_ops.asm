@@ -2106,7 +2106,6 @@ DEF_FUNC array_richcompare_direct, ARD_FRAME
 .ard_ret_true:
     lea rax, [rel bool_true]
     INCREF rax
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -2118,7 +2117,6 @@ DEF_FUNC array_richcompare_direct, ARD_FRAME
 .ard_ret_false:
     lea rax, [rel bool_false]
     INCREF rax
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret

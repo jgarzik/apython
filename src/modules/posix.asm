@@ -223,7 +223,6 @@ DEF_FUNC posix_sized_object, PSO_FRAME
     ret
 .pso_bytes:
     call bytes_from_data
-    mov edx, TAG_PTR            ; bytes_from_data answers a bare pointer
     leave
     ret
 END_FUNC posix_sized_object
@@ -644,7 +643,6 @@ DEF_FUNC posix_listdir, PLD_FRAME
     mov rdi, [rbp - PLD_BUF]
     call ap_free
     mov rax, [rbp - PLD_LIST]
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -733,7 +731,6 @@ DEF_FUNC posix_getcwd_impl, 40
     jmp .pcw_wrap
 .pcw_bytes:
     call bytes_from_data
-    mov edx, TAG_PTR
 .pcw_wrap:
     push rax
     push rdx
@@ -851,7 +848,6 @@ DEF_FUNC %1, P1_FRAME
     call %2
     POSIX_PATH_CHECK_RET rax, [rbp - P1_PATH], [rbp - P1_OWNED], %%fail
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
     ret
 %%fail:
@@ -902,7 +898,6 @@ DEF_FUNC posix_mkdir, P1_FRAME
     call sys_mkdir
     POSIX_PATH_CHECK_RET rax, [rbp - P1_PATH], [rbp - P1_OWNED], .pmk_fail
     LOAD_NONE rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -944,7 +939,6 @@ DEF_FUNC posix_chmod, P1_FRAME
     call sys_chmod
     POSIX_PATH_CHECK_RET rax, [rbp - P1_PATH], [rbp - P1_OWNED], .pch_fail
     LOAD_NONE rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -1017,7 +1011,6 @@ DEF_FUNC posix_rename, PRN_FRAME
     POSIX_PATH_DONE [rbp - PRN_DOWN]
     POSIX_PATH_DONE [rbp - PRN_SOWN]
     LOAD_NONE rax
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -1094,7 +1087,6 @@ DEF_FUNC posix_symlink, PSL_FRAME
     POSIX_PATH_DONE [rbp - PSL_DOWN]
     POSIX_PATH_DONE [rbp - PSL_SOWN]
     LOAD_NONE rax
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -1250,7 +1242,6 @@ DEF_FUNC posix_open, POP_FRAME
     POSIX_PATH_CHECK_RET rax, [rbp - POP_PATH], [rbp - POP_OWNED], .pop_fail
     mov rdi, rax
     call val_from_i64
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -1410,7 +1401,6 @@ DEF_FUNC posix_close, 16
     call sys_close
     POSIX_CHECK_RET rax, 0, .pcl_fail
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
     ret
 .pcl_argerr:
@@ -1486,7 +1476,6 @@ DEF_FUNC posix_read, PRD_FRAME
     call ap_free
     pop rax
     pop rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -1548,7 +1537,6 @@ DEF_FUNC posix_write, 24
     POSIX_CHECK_RET rax, 0, .pwr_fail
     mov rdi, rax
     call val_from_i64
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -1597,7 +1585,6 @@ DEF_FUNC posix_lseek, 16
     POSIX_CHECK_RET rax, 0, .pls_fail
     mov rdi, rax
     call val_from_i64
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -1628,7 +1615,6 @@ DEF_FUNC posix_dup, 16
     POSIX_CHECK_RET rax, 0, .pdp_fail
     mov rdi, rax
     call val_from_i64
-    mov edx, TAG_PTR
     leave
     ret
 .pdp_argerr:
@@ -1675,7 +1661,6 @@ DEF_FUNC posix_access, PAC_FRAME
     lea rax, [rel bool_false]
 .pac_out:
     INCREF rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -1722,7 +1707,6 @@ DEF_FUNC posix_pipe, PPI_FRAME
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx + 8], rax
     mov rax, [rbp - PPI_TUP]
-    mov edx, TAG_PTR
     leave
     ret
 .ppi_fail:
@@ -1737,7 +1721,6 @@ DEF_FUNC posix_getpid, 16
     call sys_getpid
     mov rdi, rax
     call val_from_i64
-    mov edx, TAG_PTR
     leave
     ret
 END_FUNC posix_getpid
@@ -1754,7 +1737,6 @@ DEF_FUNC posix_umask, 16
     POSIX_CHECK_RET rax, 0, .pum_fail
     mov rdi, rax
     call val_from_i64
-    mov edx, TAG_PTR
     leave
     ret
 .pum_argerr:
@@ -1845,7 +1827,6 @@ DEF_FUNC posix_ioctl, PIO_FRAME
     mov rsi, [rbp - PIO_LEN]
     extern bytes_from_data
     call bytes_from_data
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -1919,7 +1900,6 @@ DEF_FUNC posix_isatty, PIT_FRAME
     lea rax, [rel bool_false]
 .pit_out:
     INCREF rax
-    mov edx, TAG_PTR
     leave
     ret
 .pit_argerr:
@@ -1956,7 +1936,6 @@ DEF_FUNC posix_ftruncate, 8         ; lint: pushes=1 -- the `push rbx` below sit
     call sys_ftruncate
     POSIX_CHECK_RET rax, 0, .pft_fail
     LOAD_NONE rax
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -2005,7 +1984,6 @@ DEF_FUNC posix_truncate, PTR_FRAME
     call sys_truncate
     POSIX_PATH_CHECK_RET rax, [rbp - PTR_PATH], [rbp - PTR_OWNED], .ptr_fail
     LOAD_NONE rax
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -2065,7 +2043,6 @@ DEF_FUNC posix_link, PLK_FRAME
 .plk_ok:
     call .plk_release
     LOAD_NONE rax
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -2127,7 +2104,6 @@ DEF_FUNC posix_chown, PCH_FRAME
     call sys_chown
     POSIX_PATH_CHECK_RET rax, [rbp - PCH_PATH], [rbp - PCH_OWNED], .pch_fail
     LOAD_NONE rax
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -2154,7 +2130,6 @@ DEF_FUNC %1, 16
     call %2
     POSIX_CHECK_RET rax, 0, %%fail
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
     ret
 %%argerr:
@@ -2189,7 +2164,6 @@ DEF_FUNC %1, 16
     call %2
     POSIX_CHECK_RET rax, 0, %%fail
     LOAD_NONE rax
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -2333,7 +2307,6 @@ DEF_FUNC posix_utime, PUT_FRAME
     pop rax
     POSIX_CHECK_RET rax, 0, .put_fail
     LOAD_NONE rax
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -2395,7 +2368,6 @@ DEF_FUNC posix_get_inheritable, 16
     lea rax, [rel bool_false]
 .pgi_out:
     INCREF rax
-    mov edx, TAG_PTR
     leave
     ret
 .pgi_argerr:
@@ -2447,7 +2419,6 @@ DEF_FUNC posix_set_inheritable, PSI_FRAME
     call sys_fcntl
     POSIX_CHECK_RET rax, 0, .psi_fail
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
     ret
 .psi_argerr:
@@ -2469,7 +2440,6 @@ DEF_FUNC posix_device_encoding, 16
     test rsi, rsi
     jz .pde_argerr
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
     ret
 .pde_argerr:
@@ -2523,7 +2493,6 @@ DEF_FUNC posix_uname, PUN_FRAME
     jmp .pun_loop
 .pun_done:
     mov rax, [rbp - PUN_OBJ]
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -2617,7 +2586,6 @@ DEF_FUNC posix_urandom, PUR_FRAME
     call ap_free
     pop rax
     pop rax
-    mov edx, TAG_PTR
     leave
     ret
 .pur_negative:
@@ -2675,13 +2643,11 @@ DEF_FUNC posix_fspath, PFS_FRAME
     cmp rcx, rdx
     jne .pfs_bad_result
 .pfs_result_ok:
-    mov edx, TAG_PTR
     leave
     ret
 .pfs_self:
     mov rax, rdi
     INCREF rax
-    mov edx, TAG_PTR
     leave
     ret
 

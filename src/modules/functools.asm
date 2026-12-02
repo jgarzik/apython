@@ -809,7 +809,6 @@ DEF_FUNC_LOCAL partial_type_new, PTN_FRAME
     mov rdi, rbx
     call gc_track
     mov rax, rbx
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret

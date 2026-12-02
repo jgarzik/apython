@@ -184,8 +184,7 @@ DEF_FUNC list_method_insert
     mov r12, rax            ; index
 
     pop rax
-    mov r13, [rax + 16]     ; item = args[2] payload (16B stride)
-    V_UNPACK r13, r14       ; args[2]
+    mov r13, [rax + 16]     ; item = args[2] Value
 
     OBJ_LOCK rbx
     cmp qword [rbx + PyListObject.ob_item], 0
@@ -229,8 +228,7 @@ DEF_FUNC list_method_insert
 
 .ins_place:
     mov rax, [rbx + PyListObject.ob_item]
-    INCREF_VAL r13, r14
-    V_PACK r13, r14
+    INCREF_V r13, r14
     mov [rax + r12 * 8], r13
     inc qword [rbx + PyListObject.ob_size]
     OBJ_UNLOCK rbx
@@ -1045,10 +1043,8 @@ DEF_FUNC list_dunder_contains
     extern bool_false
     lea rax, [rel bool_false]
 .ldc_done:
-    mov edx, TAG_PTR
     INCREF rax
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .ldc_fail:
     xor eax, eax                ; an element's __eq__ raised
@@ -1326,13 +1322,12 @@ DEF_FUNC list_method_extend, LE_FRAME
     ; Check if list is being sorted (ob_item == NULL)
     cmp qword [rbx + PyListObject.ob_item], 0
     je .extend_sorting
-    mov r12, [rdi + 8]      ; iterable payload
-    V_UNPACK r12, r13       ; args[1]
+    mov r12, [rdi + 8]      ; iterable Value
     mov [rbp - LE_SELF], rbx
 
     ; Check iterable type for fast paths
-    test r13d, TAG_RC_BIT
-    jz .extend_generic         ; non-pointer → must use generic iter
+    V_TEST_PTR r12, rax
+    ja .extend_type_error   ; a non-pointer is never iterable
 
     mov rax, [r12 + PyObject.ob_type]
     lea rcx, [rel list_type]
@@ -1370,8 +1365,6 @@ DEF_FUNC list_method_extend, LE_FRAME
 .extend_generic:
     ; get_iterator_opt, not a tp_iter read: an object with __getitem__
     ; and no __iter__ is iterable, and the slot read rejected it.
-    test r13d, TAG_RC_BIT
-    jz .extend_type_error       ; a non-pointer is never iterable
     mov rdi, r12
     call get_iterator_opt
     ERR_PENDING .extend_iter_raised     ; __iter__ raised; nothing is held yet
@@ -1387,24 +1380,21 @@ DEF_FUNC list_method_extend, LE_FRAME
     test rax, rax
     jz .extend_iter_done
     mov rdi, [rbp - LE_ITER]
-    call rax                    ; tp_iternext(iter) → (payload, tag)
-    V_UNPACK rax, rdx           ; tp_iternext returns a Value
-    test edx, edx
+    call rax                    ; tp_iternext(iter) → Value or NULL (0)
+    test rax, rax
     jz .extend_iter_done        ; StopIteration
 
     ; Append item to list
     push rax
-    push rdx
+    sub rsp, 8                  ; 16-byte align
     mov rdi, [rbp - LE_SELF]
     mov rsi, rax
-    ; edx = tag (already set)
-    V_PACK rsi, rdx         ; list_append takes a Value
     call list_append
     ERR_M1 .extend_append_failed
     ; DECREF item (list_append INCREFs internally)
-    pop rsi                     ; tag
-    pop rdi                     ; payload
-    DECREF_VAL rdi, rsi
+    mov rdi, [rsp + 8]
+    DECREF_V rdi, rsi
+    add rsp, 16
     jmp .extend_iter_loop
 
 .extend_iter_done:
@@ -1412,23 +1402,17 @@ DEF_FUNC list_method_extend, LE_FRAME
     mov rdi, [rbp - LE_ITER]
     call obj_decref
 
-    ; NULL means exhausted or raised, and only the pending exception says
-    ; which: L.extend(G()) for a raising __getitem__ appended a short run and
-    ; answered None.
     EXC_RAISED_SINCE [rbp - LE_EXC], rcx, .extend_iter_raised
     jmp .extend_done            ; nothing pending: an ordinary exhaustion
 
 .extend_append_failed:
-    ; Another thread began sorting this list while the iterator ran.  The
-    ; item and the iterator are still ours.
-    pop rsi
-    pop rdi
-    DECREF_VAL rdi, rsi
+    mov rdi, [rsp + 8]
+    DECREF_V rdi, rsi
+    add rsp, 16
     mov rdi, [rbp - LE_ITER]
     call obj_decref
 .extend_iter_raised:
     xor eax, eax                ; a NULL Value, with the exception pending
-    xor edx, edx
     pop r13
     pop r12
     pop rbx
@@ -1444,25 +1428,10 @@ DEF_FUNC list_method_extend, LE_FRAME
     ret
 
 .extend_type_error:
-    ; The METHOD's wording, which is not the opcode's: CPython says
-    ; "'int' object is not iterable" here and "Value after * must be an
-    ; iterable, not int" for the `*x` that LIST_EXTEND compiles from.  The
-    ; type comes from the TAG, because an int or a float has no ob_type.
-    extern int_type
-    extern float_type
-    lea rsi, [rel int_type]
-    cmp r13d, TAG_PTR
-    je .lme_ptr_type
-    cmp r13d, TAG_FLOAT
-    jne .lme_have_type
-    lea rsi, [rel float_type]
-    jmp .lme_have_type
-.lme_ptr_type:
-    mov rsi, [r12 + PyObject.ob_type]
-.lme_have_type:
+    mov rsi, r12
     CSTRING rdi, `'\x01' object is not iterable`
-    extern set_type_error_with_typename
-    call set_type_error_with_typename
+    extern set_type_error_with_name
+    call set_type_error_with_name
     jmp .extend_iter_raised
 .extend_sorting:
     call set_list_sorting_error

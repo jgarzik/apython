@@ -711,7 +711,6 @@ DEF_FUNC str_method_splitlines, SL_FRAME
     push rax
     mov rdi, r13
     mov rsi, rax
-    V_PACK rsi, rdx         ; list_append takes a Value
     call list_append          ; err: a list built here is not being sorted
     pop rdi
     call obj_decref
@@ -748,7 +747,6 @@ DEF_FUNC str_method_splitlines, SL_FRAME
     push rax
     mov rdi, r13
     mov rsi, rax
-    V_PACK rsi, rdx         ; list_append takes a Value
     call list_append          ; err: a list built here is not being sorted
     pop rdi
     call obj_decref
@@ -771,7 +769,6 @@ DEF_FUNC str_method_splitlines, SL_FRAME
     push rax
     mov rdi, r13
     mov rsi, rax
-    V_PACK rsi, rdx         ; list_append takes a Value
     call list_append          ; err: a list built here is not being sorted
     pop rdi
     call obj_decref
@@ -1264,7 +1261,6 @@ DEF_FUNC str_method_translate, TRN_FRAME
     mov rdi, [rbp - TRN_LIST]
     call obj_decref
     mov rax, r12
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -2147,12 +2143,11 @@ DEF_FUNC str_method_encode, SE_FRAME
     mov ecx, r8d                ; 0 = _codecs.encode, 2 = _encode_surrogates
     extern codec_via_python
     call codec_via_python
-    test edx, edx
+    test rax, rax
     jz .se_python_failed
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .se_python_failed:
     xor eax, eax

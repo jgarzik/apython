@@ -475,7 +475,6 @@ DEF_FUNC_LOCAL semlock_type_new, SLN_FRAME
     mov rcx, [rbp - SLN_MAXVAL]
     call semlock_alloc
     ERR_NULL .alloc_fail
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
