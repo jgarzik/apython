@@ -1925,11 +1925,8 @@ DEF_FUNC_LOCAL tb_unraisable_name, TUN_FRAME
     jz .tpu_unknown
     extern obj_repr
     call obj_repr
-    V_UNPACK rax, rdx
-    cmp edx, TAG_PTR
-    jne .tpu_failed
-    test rax, rax
-    jz .tpu_failed
+    V_TEST_PTR rax, rdx
+    ja .tpu_failed
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel str_type]
     cmp rcx, rdx
@@ -2134,10 +2131,7 @@ DEF_FUNC traceback_print_unraisable_msg, TPH_FRAME
     mov rax, [rbp - TPH_SAVED]
     mov [gs:ThreadState.current_exception], rax
     pop rax
-    test rax, rax
-    jz .tph_hook_done
-    V_UNPACK rax, rdx
-    XDECREF_VAL rax, rdx
+    XDECREF_V rax, rdx
 .tph_hook_done:
     mov rdi, [rbp - TPH_ARG]
     call obj_decref
@@ -2252,7 +2246,6 @@ DEF_FUNC_LOCAL tb_print_notes, TPN_FRAME
     mov rax, [rax + PyListObject.ob_item]
     mov rdi, [rax + rcx*8]
     call obj_str
-    V_UNPACK rax, rdx
     test rax, rax
     jz .tpn_next                            ; str() raised; skip this note
     mov [rbp - TPN_TMP], rax
@@ -2506,7 +2499,6 @@ DEF_FUNC tb_print_one, TP_FRAME
 
     mov rdi, [rbp - TP_EXC]
     call obj_str
-    V_UNPACK rax, rdx
     test rax, rax
     jz .tp_newline
     mov [rbp - TP_TMP], rax

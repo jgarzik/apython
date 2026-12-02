@@ -105,11 +105,9 @@ DEF_FUNC builtin_abs
     jz .abs_type_error
     mov rdi, rbx                ; a pointer is its own Value
     call rcx
-    V_UNPACK rax, rdx
     add rsp, 8
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .abs_bool:
@@ -144,11 +142,9 @@ DEF_FUNC builtin_abs
 .abs_gmp_neg:
     mov rdi, rbx               ; a heap int pointer is its own Value
     call int_neg
-    V_UNPACK rax, rdx           ; int_neg returns a Value
     add rsp, 8
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .abs_smallint:
@@ -178,11 +174,10 @@ DEF_FUNC builtin_abs
     V_TO_F64 rbx
     btr rbx, 63
     mov rax, rbx
-    mov edx, TAG_FLOAT
+    V_FROM_F64 rax, rdx
     add rsp, 8
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .abs_float:
@@ -835,7 +830,6 @@ DEF_FUNC builtin_chr, 16
     mov esi, 1
     call str_new
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .chr_utf8_encode:
@@ -856,7 +850,6 @@ DEF_FUNC builtin_chr, 16
     mov esi, 2
     call str_new                ; str_new, so U+0080..U+00FF share one object
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .chr_3byte:
@@ -881,7 +874,6 @@ DEF_FUNC builtin_chr, 16
     lea rdi, [rbp - BC_BUF]
     call str_from_cstr
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .chr_4byte:
@@ -908,7 +900,6 @@ DEF_FUNC builtin_chr, 16
     lea rdi, [rbp - BC_BUF]
     call str_from_cstr
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .chr_too_wide:
@@ -1012,7 +1003,6 @@ DEF_FUNC builtin_hex, HEXB_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .hex_nargs_error:
@@ -1548,7 +1538,6 @@ DEF_FUNC builtin_bin, BINB_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .bin_nargs_error:
@@ -1650,7 +1639,6 @@ DEF_FUNC builtin_oct, OCTB_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .oct_nargs_error:
@@ -1714,7 +1702,6 @@ DEF_FUNC complex_type_call, CTC_FRAME
     mov rdi, [rbp - CTC_VAL]
     call obj_decref
     mov rax, [rbp - CTC_TYPE]
-    mov edx, TAG_PTR
 .ctc_out:
     leave
     ret
@@ -1954,7 +1941,6 @@ DEF_FUNC builtin_complex, BCX_FRAME
     push rdi
     call obj_incref
     pop rax
-    mov edx, TAG_PTR
     leave
     ret
 .bcx_one_build:

@@ -1480,31 +1480,29 @@ DEF_FUNC builtin_len, LEN_FRAME
     DUNDER_EXC_SAVE [rbp - LEN_EXC]
     lea rsi, [rel dunder_len]
     call dunder_call_1          ; err: 0, absent or raised, goes to .no_dunder_len
-    V_UNPACK rax, rdx           ; returns a Value
-    test edx, edx
+    test rax, rax
     jz .no_dunder_len
 
     ; __len__ returned a result — extract integer value
-    push rdx                ; save tag for SmallInt check
-    push rax                ; save result for DECREF
-    ; Check if SmallInt (tag == TAG_SMALLINT)
-    cmp qword [rsp + 8], TAG_SMALLINT
-    je .len_smallint
+    V_IS_INT rax, rdx
+    jae .len_smallint
     ; Heap int — read value (assume fits in 64 bits)
+    push rax                ; save result for DECREF
+    sub rsp, 8
     extern int_to_i64
     mov rdi, rax
     call int_to_i64
+    add rsp, 8
     pop rdi                 ; DECREF the int result
-    add rsp, 8              ; discard saved tag
     push rax                ; save extracted value
-    call obj_decref
+    sub rsp, 8
+    DECREF_V rdi, rsi
+    add rsp, 8
     pop rax
     jmp .make_int
 
 .len_smallint:
-    ; SmallInt: payload IS the int64 value, no DECREF needed
-    pop rax                 ; restore payload
-    add rsp, 8              ; discard saved tag
+    V_TO_I64 rax
     jmp .make_int
 
 .no_dunder_len:
@@ -2194,7 +2192,6 @@ DEF_FUNC_LOCAL add_builtin_type
     mov rdi, rsi
     call str_from_cstr_heap
     mov rcx, rax               ; key str
-    V_PACK rdx, rcx
 
     ; dict_set(dict, key, type_obj)
     mov rdi, rbx

@@ -1008,7 +1008,6 @@ DEF_FUNC marshal_dumps_fn, MDS_FRAME
     call mw_end
     test rax, rax
     jz .mds_failed
-    mov edx, TAG_PTR
     leave
     ret
 .mds_failed:
@@ -1129,7 +1128,6 @@ DEF_FUNC marshal_dump_fn, MDP_FRAME
     DECREF_V rdi, rsi
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -1230,7 +1228,6 @@ DEF_FUNC marshal_load_fn, MDL_FRAME
     mov rdi, [rbp - MDL_DATA]
     DECREF_V rdi, rsi
     mov rax, [rbp - MDL_ARGS]
-    mov edx, TAG_PTR
     leave
     ret
 

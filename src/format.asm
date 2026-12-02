@@ -832,8 +832,7 @@ DEF_FUNC format_apply_spec, FS_FRAME
 .fs_body_str:
     mov rdi, [rbp - FS_VALUE]
     call obj_str
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .fs_failed
     mov [rbp - FS_BODY], rax
     ; A precision truncates a string, and it counts characters: cutting at a
@@ -1908,7 +1907,6 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
     mov rsi, rbx
     mov rdx, rcx
     call float_format_spec
-    V_UNPACK rax, rdx
     pop rdi
     test rax, rax
     jz .ffb_ewp_fixed
@@ -2063,7 +2061,6 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
     pop rax
 .ffb_ewp_no_trim:
 .ffb_ewp_trimmed:
-    mov edx, TAG_PTR
     jmp .ffb_have_string
 
     ;; .ffb_emit_number -- append rax as decimal digits at [rbx + rcx].
@@ -2167,7 +2164,6 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
     mov rsi, rbx
     mov rdx, rcx
     call float_format_spec
-    V_UNPACK rax, rdx
 
     cmp qword [rbp - FFB_PCT], 0
     jne .ffb_add_pct
@@ -2444,7 +2440,6 @@ DEF_FUNC_LOCAL format_complex_body, FCB_FRAME
     mov rdx, [rbp - FCB_SPECLEN]
     extern float_format_spec
     call float_format_spec
-    V_UNPACK rax, rdx
     mov [rbp - FCB_RE], rax
 
     mov rax, [rbp - FCB_SELF]
@@ -2452,7 +2447,6 @@ DEF_FUNC_LOCAL format_complex_body, FCB_FRAME
     lea rsi, [rbp - FCB_SPEC]
     mov rdx, [rbp - FCB_SPECLEN]
     call float_format_spec
-    V_UNPACK rax, rdx
     mov [rbp - FCB_IM], rax
 
     ; ---- join: [sign] re [+] im 'j' ----------------------------------------
@@ -2537,7 +2531,6 @@ DEF_FUNC_LOCAL format_complex_body, FCB_FRAME
     mov rdi, [rbp - FCB_SELF]
     extern complex_repr
     call complex_repr
-    V_UNPACK rax, rdx
     mov qword [r12 - FS_SIGNCH], 0
     pop r12
     pop rbx

@@ -330,7 +330,6 @@ DEF_FUNC list_repr, RB_FRAME3               ; buf ptr, used, capacity
     call ap_free
 
     pop rax                    ; return str
-    mov edx, TAG_PTR           ; ap_free clobbers rdx
 
     ; Pop from repr stack
     call repr_pop
@@ -361,7 +360,6 @@ DEF_FUNC list_repr, RB_FRAME3               ; buf ptr, used, capacity
     ; Return "[...]" for recursive reference
     CSTRING rdi, "[...]"
     call str_from_cstr_heap
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
@@ -461,7 +459,6 @@ DEF_FUNC tuple_repr, RB_FRAME3
     call ap_free
 
     pop rax
-    mov edx, TAG_PTR           ; ap_free clobbers rdx
     call repr_pop
     pop r13
     pop r12
@@ -485,7 +482,6 @@ DEF_FUNC tuple_repr, RB_FRAME3
 .tr_recursive:
     CSTRING rdi, "(...)"
     call str_from_cstr_heap
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
@@ -640,7 +636,6 @@ DEF_FUNC dict_repr, RB_FRAME
     call ap_free
 
     pop rax
-    mov edx, TAG_PTR           ; ap_free clobbers rdx
     call repr_pop
     pop r14
     pop r13
@@ -675,7 +670,6 @@ DEF_FUNC dict_repr, RB_FRAME
 .dr_recursive:
     CSTRING rdi, "{...}"
     call str_from_cstr_heap
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
@@ -865,7 +859,6 @@ DEF_FUNC set_repr, RB_FRAME
     call ap_free
 
     pop rax
-    mov edx, TAG_PTR           ; ap_free clobbers rdx
     call repr_pop
     pop r14
     pop r13
@@ -892,7 +885,6 @@ DEF_FUNC set_repr, RB_FRAME
 .sr_recursive:
     CSTRING rdi, "{...}"
     call str_from_cstr_heap
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12

@@ -2619,16 +2619,12 @@ DEF_FUNC_BARE obj_is_true
     lea rsi, [rel dunder_bool]
     call dunder_call_1
     ERR_PENDING .fail
-    V_UNPACK rax, rdx           ; returns a Value
-    test edx, edx              ; TAG_NULL = there is no __bool__
+    test rax, rax              ; NULL = there is no __bool__
     jz .check_dunder_len
 
     ; __bool__ returned a result — must be bool
-    ; Check TAG_PTR pointing to bool_type
-    cmp edx, TAG_PTR
-    jne .dunder_bool_type_error
-    test rax, rax
-    jz .dunder_bool_type_error
+    V_TEST_PTR rax, rdx
+    ja .dunder_bool_type_error
     mov rcx, [rax + PyObject.ob_type]
     extern bool_type
     lea r8, [rel bool_type]
@@ -2657,10 +2653,7 @@ DEF_FUNC_BARE obj_is_true
 
 .dunder_bool_type_error:
     ; __bool__ didn't return bool — DECREF result and raise TypeError
-    ; rax=payload, edx=tag from dunder_call_1
-    mov rdi, rax
-    mov esi, edx
-    DECREF_VAL rdi, rsi
+    DECREF_V rax, rsi
     FAIL exc_TypeError_type, "__bool__ should return bool, returned non-bool", .fail
 
 .check_dunder_len:
@@ -2670,14 +2663,14 @@ DEF_FUNC_BARE obj_is_true
     lea rsi, [rel dunder_len]
     call dunder_call_1
     ERR_PENDING .fail
-    V_UNPACK rax, rdx           ; returns a Value
-    test edx, edx              ; TAG_NULL = not found
-    jz .true                ; no __len__ → truthy by default
+    test rax, rax              ; NULL = not found
+    jz .true                   ; no __len__ → truthy by default
 
     ; __len__ returned a result — check for negative
-    cmp edx, TAG_SMALLINT
-    jne .len_check_ptr
-    ; SmallInt: check if negative
+    V_IS_INT rax, rdx
+    jb .len_check_ptr
+    V_TO_I64 rax
+    ; Immediate int: check if negative
     test rax, rax
     js .len_negative_error
     ; Non-negative SmallInt: truthy if != 0
@@ -2691,16 +2684,14 @@ DEF_FUNC_BARE obj_is_true
 
 .len_check_ptr:
     ; Non-SmallInt result: use obj_is_true
-    push rdx                   ; save tag
-    push rax                   ; save payload
+    push rax
+    sub rsp, 8
     mov rdi, rax
-    mov rsi, rdx
-    V_PACK rdi, rsi
     call obj_is_true            ; err: the -1 is handed up as it came
     mov rbx, rax                ; the receiver is done with; DECREF clobbers rcx
-    pop rdi                    ; payload
-    pop rsi                    ; tag
-    DECREF_VAL rdi, rsi
+    mov rdi, [rsp + 8]
+    DECREF_V rdi, rsi
+    add rsp, 16
     mov rax, rbx
     add rsp, OIT_PAD
     pop rbx
@@ -2808,11 +2799,8 @@ DEF_FUNC type_repr, TR_FRAME
     mov rsi, rax
     mov rdi, [rbp - TR_LEN]
     call dict_get_mro
-    V_UNPACK rax, rdx
-    test edx, edx
-    jz .tr_name
-    cmp edx, TAG_PTR
-    jne .tr_name
+    V_TEST_PTR rax, rdx
+    ja .tr_name
     mov [rbp - TR_LEN], rax         ; owned __module__ ref
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel str_type]
@@ -2875,11 +2863,8 @@ DEF_FUNC type_repr, TR_FRAME
     mov rdi, [rbp - TR_LEN]
     mov qword [rbp - TR_LEN], 0
     call dict_get_mro
-    V_UNPACK rax, rdx
-    test edx, edx
-    jz .tr_name_from_tp
-    cmp edx, TAG_PTR
-    jne .tr_name_from_tp
+    V_TEST_PTR rax, rdx
+    ja .tr_name_from_tp
     mov [rbp - TR_LEN], rax         ; owned __qualname__ ref
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel str_type]

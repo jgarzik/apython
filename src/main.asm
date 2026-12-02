@@ -938,7 +938,6 @@ DEF_FUNC main, 8
     ; Execute the bytecode
     mov rdi, rbx
     call eval_frame
-    V_UNPACK rax, rdx           ; eval_frame returns a Value
     ; rax = return value (ignore for module-level code)
 
     ; Clean up
@@ -2713,7 +2712,6 @@ DEF_FUNC main_run_startup, MIS_FRAME
     sub rsp, 8
     mov rdi, rax
     call eval_frame
-    V_UNPACK rax, rdx
     add rsp, 8
     pop rdi
     call frame_free

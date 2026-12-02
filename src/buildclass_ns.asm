@@ -129,16 +129,8 @@ DEF_FUNC type_apply_set_name, TSN_FRAME
     extern dict_get
     call dict_get
     ERR_DICT_GET .raised        ; the key is the namespace's own, and anyone's
-    V_UNPACK rax, rdx
-    test edx, edx
-    jz .next                            ; deleted while we walked
-    ; The classification is the TAG's to make: after V_UNPACK rax holds a
-    ; payload, and testing a payload as if it were a Value calls a small int a
-    ; pointer.
-    cmp edx, TAG_PTR
-    jne .next
-    test rax, rax
-    jz .next
+    V_TEST_PTR rax, rdx
+    ja .next                            ; deleted or non-pointer immediate
     mov rbx, rax
 
     ; Looked up on the type, not the instance: an instance attribute called
