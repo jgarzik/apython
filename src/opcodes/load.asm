@@ -1045,14 +1045,26 @@ DEF_FUNC op_load_attr, LA_FRAME
 
     ; Write CACHE: [+0]=type version(32b), [+4]=dk_version(16b), [+6]=descr(64b)
     mov rax, [rcx + PyTypeObject.tp_flags]
+    mov r8, rax
     shr rax, TYPE_VERSION_SHIFT
     test eax, eax
     jz .la_method_push             ; no version: not cacheable
     mov [rbx], eax                 ; CACHE[+0] = type version
-    mov rdx, [rdx + PyDictObject.dk_version]
-    mov word [rbx + 4], dx         ; CACHE[+4] = dk_version (low 16 bits)
     mov rax, [rbp - LA_ATTR]
     mov [rbx + 6], rax             ; CACHE[+6] = descr (8 bytes unaligned)
+    ; Dictless immutable static builtin type with no tp_getattr (dict, list,
+    ; str, set, tuple, bytes, ...): single tp_version guard suffices!
+    test r8, TYPE_FLAG_HEAPTYPE | TYPE_FLAG_METATYPE
+    jnz .la_ic_with_values
+    cmp qword [rcx + PyTypeObject.tp_dictoffset], 0
+    jne .la_ic_with_values
+    cmp qword [rcx + PyTypeObject.tp_getattr], 0
+    jne .la_ic_with_values
+    mov byte [rbx - 2], OP_LOAD_ATTR_METHOD_NO_DICT
+    jmp .la_method_push
+.la_ic_with_values:
+    mov rdx, [rdx + PyDictObject.dk_version]
+    mov word [rbx + 4], dx         ; CACHE[+4] = dk_version (low 16 bits)
     mov byte [rbx - 2], OP_LOAD_ATTR_METHOD_WITH_VALUES
 
 .la_method_push:

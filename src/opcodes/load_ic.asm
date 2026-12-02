@@ -161,6 +161,39 @@ DEF_FUNC_BARE op_load_global_builtin
 END_FUNC op_load_global_builtin
 
 ;; ============================================================================
+;; op_load_attr_method_no_dict (81) -> nothing; pushes [method, self] and dispatches
+;;
+;; Specialized LOAD_ATTR for dictless immutable static builtin instances
+;; (dict, list, str, set, frozenset, tuple, bytes, bytearray, ...).
+;; Because the static type's tp_dict never mutates after startup and
+;; tp_dictoffset == 0 (no instance dict can shadow the method), a single
+;; tp_version guard is complete and sufficient.
+;;
+;; CACHE layout at rbx: [+0]=type version(32b), [+6]=descr(64b)
+;; ============================================================================
+DEF_FUNC_BARE op_load_attr_method_no_dict
+    VPEEK rdi                       ; obj (stays as self)
+    V_TEST_PTR rdi, rax
+    ja .lamnd_deopt
+    mov rax, [rdi + PyObject.ob_type]
+    mov rdx, [rax + PyTypeObject.tp_flags]
+    shr rdx, TYPE_VERSION_SHIFT
+    cmp edx, [rbx]                  ; CACHE[+0] = static type version
+    jne .lamnd_deopt
+
+    mov rax, [rbx + 6]              ; cached descriptor (PyBuiltinObject*)
+    INCREF_VM rax
+    mov [r13 - 8], rax              ; overwrite obj slot with method
+    VPUSH_PTR rdi                   ; push obj on top as self
+    add rbx, 18                     ; skip 9 CACHE entries
+    DISPATCH
+
+.lamnd_deopt:
+    mov byte [rbx - 2], OP_LOAD_ATTR
+    jmp op_load_attr
+END_FUNC op_load_attr_method_no_dict
+
+;; ============================================================================
 ;; op_load_attr_method_with_values (82) - Specialized LOAD_ATTR for method-style loads
 ;;
 ;; Fast path for flag=1 method loads from type dict (no tp_getattr path).

@@ -349,3 +349,131 @@ DEF_FUNC_BARE eval_inline_resume  ; lint: callee-saved (eval loop VM regs)
     PUBLISH_SP_VM
     jmp eval_exception_unwind
 END_FUNC eval_inline_resume
+
+;; ============================================================================
+;; op_call_builtin_method (28) -> nothing; calls PyBuiltinObject directly
+;;
+;; Handles both unbound builtin methods (counts.get(k, 0), out.append(c)) and
+;; plain builtin functions (len(x), ord(c), chr(i)).  Guards no pending kwargs,
+;; no active sys.setprofile hook, exact builtin_func_type with func_self == 0
+;; and func_kind != BUILTIN_KIND_PYWRAP, exact receiver ob_type == func_owner
+;; (when func_owner != 0 and not ON_TYPE), and min_args/max_args bounds.
+;;
+;; Skips op_call's 104-byte stack frame, tp_call indirection, and
+;; builtin_func_call's prologue/type_is_subtype walk.  Deopts jump to op_call
+;; with ecx intact (preserves EXTENDED_ARG).
+;; ============================================================================
+DEF_FUNC_BARE op_call_builtin_method
+    cmp qword [r15 + ThreadState.kw_names_pending], 0
+    jne .cbm_deopt
+    cmp qword [r15 + ThreadState.sys_profilefunc], 0
+    jne .cbm_deopt
+
+    mov r8d, ecx
+    add r8d, 2
+    neg r8
+    mov rdi, [r13 + r8*8]               ; func_or_null
+    mov r10d, ecx                       ; total_nargs
+    test rdi, rdi
+    jz .cbm_plain
+    inc r10d                            ; method call: self is args[0]
+    lea r9, [r13 + r8*8 + 8]            ; args_ptr = &self
+    jmp .cbm_check_fn
+.cbm_plain:
+    mov rdi, [r13 + r8*8 + 8]           ; callable
+    lea r9, [r13 + r8*8 + 16]           ; args_ptr = &arg0
+.cbm_check_fn:
+    V_TEST_PTR rdi, rax
+    ja .cbm_deopt
+    extern builtin_func_type
+    lea rax, [rel builtin_func_type]
+    cmp [rdi + PyObject.ob_type], rax
+    jne .cbm_deopt
+    cmp qword [rdi + PyBuiltinObject.func_self], 0
+    jne .cbm_deopt
+    cmp qword [rdi + PyBuiltinObject.func_kind], BUILTIN_KIND_PYWRAP
+    je .cbm_deopt
+
+    ; Receiver type guard for unbound method descriptors (func_owner != 0)
+    mov rdx, [rdi + PyBuiltinObject.func_owner]
+    test rdx, rdx
+    jz .cbm_check_arity
+    cmp qword [rdi + PyBuiltinObject.func_kind], BUILTIN_KIND_ON_TYPE
+    je .cbm_check_arity
+    test r10d, r10d
+    jz .cbm_deopt
+    mov rax, [r9]                       ; args[0] = self
+    V_TEST_PTR rax, r11
+    ja .cbm_deopt
+    cmp [rax + PyObject.ob_type], rdx   ; exact match (subclasses deopt)
+    jne .cbm_deopt
+
+.cbm_check_arity:
+    mov rax, [rdi + PyBuiltinObject.min_args]
+    test rax, rax
+    jz .cbm_min_ok
+    cmp r10, rax
+    jl .cbm_deopt
+.cbm_min_ok:
+    mov rax, [rdi + PyBuiltinObject.max_args]
+    cmp rax, -1
+    je .cbm_call
+    jge .cbm_have_max
+    neg rax
+    sub rax, 2
+.cbm_have_max:
+    cmp r10, rax
+    jg .cbm_deopt
+
+.cbm_call:
+    ; Past the last guard.  Publish frame state and call func_ptr(args, nargs).
+    PUBLISH_FRAME
+    mov rax, [rdi + PyBuiltinObject.func_ptr]
+    push rcx                            ; [rsp + 8] = nargs
+    sub rsp, 8                          ; [rsp] = retval slot; 16-byte aligned
+    mov rdi, r9                         ; arg1 = args_ptr
+    mov rsi, r10                        ; arg2 = total_nargs
+    call rax
+    mov [rsp], rax                      ; save retval
+
+    ; Pop & DECREF nargs args + shallower + deeper slot (matches op_call).
+    mov rcx, [rsp + 8]
+    test rcx, rcx
+    jz .cbm_args_done
+.cbm_decref_args:
+    VPOP rdi
+    mov [rsp + 8], rcx
+    DECREF_V_VM rdi, rsi
+    mov rcx, [rsp + 8]
+    dec rcx
+    jnz .cbm_decref_args
+.cbm_args_done:
+    VPOP rdi                            ; self or callable
+    DECREF_V_VM rdi, rsi
+    VPOP rdi                            ; callable or NULL
+    XDECREF_V_VM rdi, rsi
+
+    pop rax                             ; retval
+    add rsp, 8                          ; drop nargs slot
+    test rax, rax
+    jz .cbm_err
+
+    VPUSH rax
+    add rbx, 6                          ; skip 3 CACHE entries
+    CHECK_EVAL_SIGNALS
+    DISPATCH
+
+.cbm_err:
+    cmp qword [r15 + ThreadState.current_exception], 0
+    jnz .cbm_unwind
+    extern exc_SystemError_type
+    extern set_exception
+    SET_EXC exc_SystemError_type, "NULL result without error in call"
+.cbm_unwind:
+    PUBLISH_SP_VM
+    jmp eval_exception_unwind
+
+.cbm_deopt:
+    mov byte [rbx - 2], OP_CALL
+    jmp op_call
+END_FUNC op_call_builtin_method

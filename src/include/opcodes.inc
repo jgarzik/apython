@@ -183,8 +183,9 @@ OP_BINARY_OP_INPLACE_ADD_UNICODE equ 10
 OP_BINARY_SUBSCR_LIST_INT    equ 21
 OP_BINARY_SUBSCR_TUPLE_INT   equ 22
 
-; CALL specialization (replace CALL, 2 bytes, 3 CACHE)
+; CALL specializations (replace CALL, 2 bytes, 3 CACHE)
 OP_CALL_PY_EXACT_ARGS        equ 23
+OP_CALL_BUILTIN_METHOD       equ 28
 
 ; COMPARE_OP specializations (replace COMPARE_OP, 2 bytes, 1 CACHE)
 OP_COMPARE_OP_FLOAT          equ 57
@@ -197,6 +198,7 @@ OP_FOR_ITER_RANGE            equ 64
 ; LOAD_ATTR specializations (replace LOAD_ATTR, 2 bytes, 9 CACHE)
 OP_LOAD_ATTR_INSTANCE_VALUE  equ 73
 OP_LOAD_ATTR_PROPERTY        equ 77
+OP_LOAD_ATTR_METHOD_NO_DICT  equ 81
 OP_LOAD_ATTR_METHOD_WITH_VALUES equ 82
 
 ; LOAD_GLOBAL specializations (replace LOAD_GLOBAL, 2 bytes, 4 CACHE)

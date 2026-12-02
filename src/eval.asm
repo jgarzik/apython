@@ -17,6 +17,7 @@ extern op_store_fast
 extern op_load_global
 extern op_load_global_module
 extern op_load_global_builtin
+extern op_load_attr_method_no_dict
 extern op_load_attr_method_with_values
 extern op_load_attr_instance_value
 extern op_binary_op_and_int
@@ -115,6 +116,7 @@ extern op_unpack_sequence_tuple
 extern op_store_attr_instance_value
 extern op_store_attr_slot
 extern op_call_py_exact_args
+extern op_call_builtin_method
 extern op_load_attr_property
 extern op_unpack_sequence_list
 extern op_binary_subscr_tuple_int
@@ -1481,7 +1483,7 @@ opcode_table:
     dq op_binary_subscr      ; 25  = BINARY_SUBSCR
     dq op_binary_slice       ; 26  = BINARY_SLICE
     dq op_store_slice        ; 27  = STORE_SLICE
-    dq op_unimplemented      ; 28
+    dq op_call_builtin_method ; 28  = CALL_BUILTIN_METHOD (specialized)
     dq op_unimplemented      ; 29
     dq op_get_len            ; 30  = GET_LEN
     dq op_match_mapping      ; 31  = MATCH_MAPPING
@@ -1534,7 +1536,7 @@ opcode_table:
     dq op_unimplemented      ; 78
     dq op_unimplemented      ; 79
     dq op_unimplemented      ; 80
-    dq op_unimplemented      ; 81
+    dq op_load_attr_method_no_dict     ; 81 = LOAD_ATTR_METHOD_NO_DICT (specialized)
     dq op_load_attr_method_with_values ; 82 = LOAD_ATTR_METHOD_WITH_VALUES (specialized)
     dq op_return_value       ; 83  = RETURN_VALUE
     dq op_unimplemented      ; 84
