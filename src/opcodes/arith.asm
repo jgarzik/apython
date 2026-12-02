@@ -79,7 +79,7 @@ CO_SIZE  equ 32
 ; V_UNPACK left rax and edx both zero.  edx is left alone -- the decline paths
 ; read it.
 %macro CMP_DECLINED_OR_RAISED 2
-    mov rax, [gs:ThreadState.current_exception]
+    mov rax, [r15 + ThreadState.current_exception]
     test rax, rax
     jz %2
     cmp rax, [rsp + %1 + CO_EXC]
@@ -98,7 +98,7 @@ CO_SIZE  equ 32
 ; (rax, edx) hold the returned Value; r9 holds the op code and does not
 ; survive obj_decref.
 %macro DUNDER_NULL_RAISED 0
-    cmp qword [gs:ThreadState.current_exception], 0
+    cmp qword [r15 + ThreadState.current_exception], 0
     jne .binop_subclass_raised
 %endmacro
 
@@ -1027,9 +1027,9 @@ DEF_FUNC_BARE op_binary_op
     push rax
     sub rsp, 8                 ; 16-byte align (+16 shift)
     mov rdi, [rsp + 16 + BO_RIGHT]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     mov rdi, [rsp + 16 + BO_LEFT]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     add rsp, 8
     pop rax
     add rsp, BO_SIZE           ; discard saved operands
@@ -1606,7 +1606,7 @@ DEF_FUNC_BARE op_compare_op
     push rax                   ; [rsp + CO_EXC], filled below
     push rdi                   ; [rsp + BO_LEFT] = left Value
     push rsi                   ; [rsp + BO_RIGHT] = right Value
-    mov rax, [gs:ThreadState.current_exception]
+    mov rax, [r15 + ThreadState.current_exception]
     mov [rsp + CO_EXC], rax
 
     ; Float coercion: use float_compare when one operand is a float immediate
@@ -1793,9 +1793,9 @@ DEF_FUNC_BARE op_compare_op
     push rax
     sub rsp, 8                 ; 16-byte align (+16 shift)
     mov rdi, [rsp + 16 + BO_RIGHT]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     mov rdi, [rsp + 16 + BO_LEFT]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     add rsp, 8
     pop rax
     add rsp, CO_SIZE
@@ -1956,23 +1956,23 @@ section .text
     je .cmp_id_true
 .cmp_id_false:
     mov rdi, [rsp + BO_LEFT]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     mov rdi, [rsp + BO_RIGHT]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     add rsp, CO_SIZE
     lea rax, [rel bool_false]
-    INCREF rax
+    INCREF_VM rax
     VPUSH_PTR rax
     add rbx, 2
     DISPATCH
 .cmp_id_true:
     mov rdi, [rsp + BO_LEFT]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     mov rdi, [rsp + BO_RIGHT]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     add rsp, CO_SIZE
     lea rax, [rel bool_true]
-    INCREF rax
+    INCREF_VM rax
     VPUSH_PTR rax
     add rbx, 2
     DISPATCH
@@ -2023,7 +2023,7 @@ DEF_FUNC_BARE op_unary_negative
     ; DECREF old operand, keeping rsp 16-byte aligned
     mov rdi, [rsp + 8]
     mov [rsp + 8], rax
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     add rsp, 8
     pop rax
 
@@ -2083,7 +2083,7 @@ DEF_FUNC_BARE op_unary_invert
     ERR_NULL_JUMP
     mov rdi, [rsp + 8]
     mov [rsp + 8], rax
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     add rsp, 8
     pop rax
     VPUSH rax
@@ -2127,7 +2127,7 @@ DEF_FUNC_BARE op_unary_not
     ERR_M1_JUMP                 ; __bool__ or __len__ raised
     mov rdi, [rsp]
     mov [rsp], rax              ; park the answer where it was
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     pop rax
     add rsp, 8
 
@@ -2148,7 +2148,7 @@ DEF_FUNC_BARE op_unary_not
 .push_false:
     lea rax, [rel bool_false]
 .push_bool:
-    INCREF rax
+    INCREF_VM rax
     VPUSH_PTR rax
     DISPATCH
 END_FUNC op_unary_not

@@ -80,10 +80,9 @@ section .text
 ;; the slow path's call to frame_pool_get runs with rsp already 16-byte aligned
 ;; (handlers are entered aligned via jmp, and DEF_FUNC_BARE preserves that).
 DEF_FUNC_BARE op_call_py_exact_args
-    mov r11, [gs:ThreadState.ts_self]   ; one gs load; the rest are base+disp
     ; ecx is the oparg and must survive to .cpe_deopt, so nothing before the
     ; last guard touches rcx.
-    cmp qword [r11 + ThreadState.kw_names_pending], 0
+    cmp qword [r15 + ThreadState.kw_names_pending], 0
     jne .cpe_deopt
 
     mov r8d, ecx
@@ -140,12 +139,11 @@ DEF_FUNC_BARE op_call_py_exact_args
     ; Before the first inline call top and end are both zero, so the compare
     ; fails and the region gets made below; after it, this is the whole
     ; allocation.
-    mov rsi, [r11 + ThreadState.frame_datastack_top]
-    lea rdx, [rsi + r9]
-    cmp rdx, [r11 + ThreadState.frame_datastack_end]
+    mov r11, [r15 + ThreadState.frame_datastack_top]
+    lea rdx, [r11 + r9]
+    cmp rdx, [r15 + ThreadState.frame_datastack_end]
     ja .cpe_frame_slow
-    mov [r11 + ThreadState.frame_datastack_top], rdx
-    mov r11, rsi
+    mov [r15 + ThreadState.frame_datastack_top], rdx
 
 .cpe_frame_ready:
     ; frame_new's header, minus what this path already knows.  prev_frame is
@@ -331,7 +329,7 @@ DEF_FUNC_BARE eval_inline_resume  ; lint: callee-saved (eval loop VM regs)
     jnz .eir_have_callable
     mov rdi, [r13 + 8]
 .eir_have_callable:
-    DECREF_V rdi, rcx
+    DECREF_V_VM rdi, rcx
 
     add rsp, 8
     pop rax
@@ -347,6 +345,6 @@ DEF_FUNC_BARE eval_inline_resume  ; lint: callee-saved (eval loop VM regs)
 .eir_propagate:
     ; The callee raised and found no handler.  rbx is still the CALL's own
     ; address, which is what the unwinder reads out of PyFrame.disp_ip.
-    PUBLISH_SP
+    PUBLISH_SP_VM
     jmp eval_exception_unwind
 END_FUNC eval_inline_resume

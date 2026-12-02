@@ -92,9 +92,9 @@ END_FUNC op_return_value
 ;; ============================================================================
 DEF_FUNC_BARE op_return_const
     ; ecx = arg (index into co_consts)
-    mov rax, [gs:ThreadState.eval_co_consts]
+    mov rax, [r15 + ThreadState.eval_co_consts]
     mov rax, [rax + rcx * 8]
-    INCREF_V rax, rdx
+    INCREF_V_VM rax, rdx
     mov qword [r12 + PyFrame.instr_ptr], 0  ; mark frame as "returned" (not yielded)
     jmp eval_return
 END_FUNC op_return_const
@@ -132,7 +132,7 @@ DEF_FUNC_BARE op_pop_jump_if_false
     ERR_M1_JUMP                 ; __bool__ or __len__ raised
     mov rdi, [rsp]              ; the value
     mov [rsp], rax              ; park the answer where it was
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     pop rax                     ; the answer
     pop rcx                     ; the jump target
     test eax, eax
@@ -179,7 +179,7 @@ DEF_FUNC_BARE op_pop_jump_if_true
     ERR_M1_JUMP                 ; __bool__ or __len__ raised
     mov rdi, [rsp]              ; the value
     mov [rsp], rax              ; park the answer where it was
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     pop rax                     ; the answer
     pop rcx                     ; the jump target
     test eax, eax
@@ -212,7 +212,7 @@ DEF_FUNC_BARE op_pop_jump_if_none
     ; IS None: save jump offset, DECREF, jump
     push rcx                   ; save jump offset
     push rcx                   ; keep rsp 16-byte aligned
-    DECREF_V rax, rsi
+    DECREF_V_VM rax, rsi
     pop rcx
     pop rcx                    ; restore jump offset
     lea rbx, [rbx + rcx*2]
@@ -220,7 +220,7 @@ DEF_FUNC_BARE op_pop_jump_if_none
 
 .not_none:
     ; NOT None: just DECREF and continue
-    DECREF_V rax, rsi
+    DECREF_V_VM rax, rsi
     DISPATCH
 END_FUNC op_pop_jump_if_none
 
@@ -239,7 +239,7 @@ DEF_FUNC_BARE op_pop_jump_if_not_none
     ; NOT None: save jump offset, DECREF, jump
     push rcx                   ; save jump offset
     push rcx                   ; keep rsp 16-byte aligned
-    DECREF_V rax, rsi
+    DECREF_V_VM rax, rsi
     pop rcx
     pop rcx                    ; restore jump offset
     lea rbx, [rbx + rcx*2]
@@ -247,7 +247,7 @@ DEF_FUNC_BARE op_pop_jump_if_not_none
 
 .is_none:
     ; IS None: just DECREF and continue
-    DECREF_V rax, rsi
+    DECREF_V_VM rax, rsi
     DISPATCH
 END_FUNC op_pop_jump_if_not_none
 
@@ -332,7 +332,7 @@ DEF_FUNC op_format_value, FV_FRAME
     push rax
     push rax
     mov rdi, [rbp - FV_VALUE]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     pop rax
     pop rax
     mov [rbp - FV_VALUE], rax
@@ -374,7 +374,7 @@ DEF_FUNC op_format_value, FV_FRAME
 .fv_spec_dunder_none:
     ; NULL is either "no __format__" or "__format__ raised"; falling through
     ; in the second case replaced the exception with a formatting result.
-    cmp qword [gs:ThreadState.current_exception], 0
+    cmp qword [r15 + ThreadState.current_exception], 0
     jne .fv_have_result         ; it raised; rax is already 0
     mov rdi, [rbp - FV_VALUE]   ; no __format__: fall through as before
 
@@ -392,7 +392,7 @@ DEF_FUNC op_format_value, FV_FRAME
 
 .fv_conv_failed:
     extern eval_exception_unwind
-    PUBLISH_SP
+    PUBLISH_SP_VM
     leave
     jmp eval_exception_unwind
 
@@ -448,7 +448,7 @@ DEF_FUNC op_format_value, FV_FRAME
     pop rax
     jmp .fv_have_result
 .fv_bare_dunder_none:
-    cmp qword [gs:ThreadState.current_exception], 0
+    cmp qword [r15 + ThreadState.current_exception], 0
     jne .fv_have_result         ; it raised; rax is already 0
     ; No __format__: fall through to str() as before.
     mov rdi, [rbp - FV_VALUE]
@@ -469,11 +469,11 @@ DEF_FUNC op_format_value, FV_FRAME
 
     ; DECREF original value
     mov rdi, [rbp - FV_VALUE]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
 
     ; DECREF fmt_spec if present
     mov rdi, [rbp - FV_SPEC]
-    XDECREF_V rdi, rsi
+    XDECREF_V_VM rdi, rsi
 
 .fv_push:
     add rsp, 8
@@ -590,7 +590,7 @@ DEF_FUNC op_build_string, BS_FRAME
     mov r9, [rbp - BS_BASE]
     mov rdi, [r9 + rcx*8]
     push rcx
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     pop rcx
     inc rcx
     jmp .bs_decref_loop
@@ -656,7 +656,7 @@ DEF_FUNC_BARE op_make_cell
     ; Release the slot's reference; cell_new took its own
     push rax
     push rdx
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     pop rdx
     pop rax
 
@@ -715,7 +715,7 @@ DEF_FUNC_BARE op_copy_free_vars
 
     ; Get cell Value from closure tuple item[i]
     mov r9, [rdi + r8*8]
-    INCREF_V r9, r11
+    INCREF_V_VM r9, r11
 
     ; Compute destination index: edx + r8d
     mov r10d, edx
@@ -829,7 +829,7 @@ DEF_FUNC_BARE op_end_send
     VPOP rdi                   ; receiver Value
     push rax
     push rax                   ; keep rsp 16-byte aligned
-    DECREF_V rdi, rsi          ; DECREF receiver
+    DECREF_V_VM rdi, rsi          ; DECREF receiver
     pop rax
     pop rax
     VPUSH rax                  ; push value back
@@ -906,10 +906,10 @@ DEF_FUNC op_send, SND_FRAME
     mov rdi, [rbp - SND_RECV]
     mov rcx, [rdi + PyCoroWrapperObject.cw_coro]
     mov rcx, [rcx + PyGenObject.gi_return_value]
-    INCREF_V rcx, rdx
+    INCREF_V_VM rcx, rdx
     mov rdx, [rdi + PyCoroWrapperObject.gi_return_value]
     mov [rdi + PyCoroWrapperObject.gi_return_value], rcx
-    XDECREF_V rdx, r8
+    XDECREF_V_VM rdx, r8
     xor eax, eax
     jmp .send_check_result
 
@@ -945,7 +945,7 @@ DEF_FUNC op_send, SND_FRAME
 
     ; DECREF sent value
     mov rdi, [rbp - SND_SENT]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
 
     mov rax, [rbp - SND_RESULT]
     test rax, rax
@@ -988,12 +988,12 @@ DEF_FUNC op_send, SND_FRAME
 .send_no_retval:
     ; No return value — push None
     lea rax, [rel none_singleton]
-    INCREF rax
+    INCREF_VM rax
     VPUSH_PTR rax
     jmp .send_exhausted_jump
 .send_have_retval:
     ; INCREF the return value (we're copying it onto the stack)
-    INCREF_V rax, rdx
+    INCREF_V_VM rax, rdx
     VPUSH rax
 .send_exhausted_jump:
     ; Skip 1 CACHE entry = 2 bytes, then jump forward by arg * 2 bytes
@@ -1007,7 +1007,7 @@ DEF_FUNC op_send, SND_FRAME
     ; The receiver raised.  Its exception belongs to this frame's handlers --
     ; which is what makes END_ASYNC_FOR, and every `try` around an `await`,
     ; work at all.
-    PUBLISH_SP
+    PUBLISH_SP_VM
     leave
     extern eval_exception_unwind
     jmp eval_exception_unwind
@@ -1015,9 +1015,9 @@ DEF_FUNC op_send, SND_FRAME
 .send_error:
     ; Unsupported receiver — just push None and continue
     mov rdi, [rbp - SND_SENT]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     lea rax, [rel none_singleton]
-    INCREF rax
+    INCREF_VM rax
     VPUSH_PTR rax
     add rbx, 2
     leave
@@ -1068,7 +1068,7 @@ DEF_FUNC_BARE op_get_yield_from_iter
 
     ; DECREF original iterable
     mov rdi, [rsp + 16]        ; iterable Value
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
 
     add rsp, 8
     pop rax                    ; restore iterator

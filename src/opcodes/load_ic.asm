@@ -90,7 +90,7 @@ DEF_FUNC_BARE op_load_global_module
     jz .lgm_no_null
     VPUSH_NULL
 .lgm_no_null:
-    INCREF_V rax, rdx
+    INCREF_V_VM rax, rdx
     VPUSH rax
     add rbx, 8
     DISPATCH
@@ -149,7 +149,7 @@ DEF_FUNC_BARE op_load_global_builtin
     jz .lgb_no_null
     VPUSH_NULL
 .lgb_no_null:
-    INCREF_V rax, rdx
+    INCREF_V_VM rax, rdx
     VPUSH rax
     add rbx, 8
     DISPATCH
@@ -292,7 +292,7 @@ DEF_FUNC_BARE op_load_attr_method_with_values
     ; Guards passed! CPython order: method (deeper), obj/self (TOS)
     ; obj is currently at [r13-8]; overwrite it with method, push obj on top
     mov rax, [rbx + 6]            ; cached descriptor (method ptr)
-    INCREF rax
+    INCREF_VM rax
     mov rcx, [r13 - 8]            ; save obj (payload of TOS)
     mov [r13 - 8], rax            ; overwrite obj position with method
     VPUSH_PTR rcx                  ; push obj on top as self
@@ -416,13 +416,13 @@ DEF_FUNC_BARE op_load_attr_instance_value
     ; that raise_no_attribute should hand over rather than replace, and every
     ; ordinary lookup clears it -- object.asm calls that "it cannot survive a
     ; lookup".  This is a lookup.
-    CLEAR_ATTR_ERROR_PENDING
+    CLEAR_ATTR_ERROR_PENDING_VM
 
     ; INCREF the attribute BEFORE releasing the object: the object may hold
     ; the only reference to the dict the attribute lives in.
-    INCREF_V rax, rdx
+    INCREF_V_VM rax, rdx
     mov [r13 - 8], rax             ; the attribute replaces the object
-    DECREF_V rdi, rdx              ; rdi is still the object
+    DECREF_V_VM rdi, rdx              ; rdi is still the object
 
     add rbx, 18                    ; skip 9 CACHE entries
     DISPATCH
@@ -530,7 +530,7 @@ DEF_FUNC op_load_attr_property, LAP_FRAME
     ; reference for the same window; this has none, so it takes one.
     ; CPython's _PyFrame_PushUnspecialized does the same.
     mov [rbp - LAP_FN], rsi
-    INCREF rsi
+    INCREF_VM rsi
 
     ; The frame, built here rather than by frame_new -- the code object, its
     ; two size fields and the getter's globals are all in hand, and the one
@@ -548,11 +548,11 @@ DEF_FUNC op_load_attr_property, LAP_FRAME
     shl r9, 3
     add r9, FRAME_HEADER_SIZE
 
-    mov r11, [gs:ThreadState.frame_datastack_top]
+    mov r11, [r15 + ThreadState.frame_datastack_top]
     lea rdx, [r11 + r9]
-    cmp rdx, [gs:ThreadState.frame_datastack_end]
+    cmp rdx, [r15 + ThreadState.frame_datastack_end]
     ja .lap_frame_slow
-    mov [gs:ThreadState.frame_datastack_top], rdx
+    mov [r15 + ThreadState.frame_datastack_top], rdx
 
 .lap_frame_ready:
     ; frame_new's header, minus prev_frame -- eval_frame overwrites that from
@@ -582,7 +582,7 @@ DEF_FUNC op_load_attr_property, LAP_FRAME
     ; The getter's one parameter is the object, and that store is also this
     ; slot's initialisation -- only the slots beyond it need zeroing.
     mov rdx, [rbp - LAP_OBJ]
-    INCREF_V rdx, rcx
+    INCREF_V_VM rdx, rcx
     mov [r11 + PyFrame.localsplus], rdx
     mov edx, 1
     cmp edx, r8d
@@ -625,11 +625,11 @@ DEF_FUNC op_load_attr_property, LAP_FRAME
     ; attr_error_pending says a __getattr__ raised an AttributeError that
     ; raise_no_attribute should hand over rather than replace, and every
     ; ordinary lookup clears it.  This is a lookup.
-    CLEAR_ATTR_ERROR_PENDING
+    CLEAR_ATTR_ERROR_PENDING_VM
 
     mov rdi, [rbp - LAP_OBJ]
     mov [r13 - 8], rax              ; the result replaces the object
-    DECREF_V rdi, rdx               ; whose stack reference is now spent
+    DECREF_V_VM rdi, rdx               ; whose stack reference is now spent
     add rbx, 18                     ; skip 9 CACHE entries
     leave
     DISPATCH
@@ -639,10 +639,10 @@ DEF_FUNC op_load_attr_property, LAP_FRAME
     ; arguments before propagating, and rbx is not advanced: the unwinder
     ; reads the current IP from PyFrame.disp_ip, which DISPATCH set.
     mov rdi, [rbp - LAP_OBJ]
-    DECREF_V rdi, rdx
+    DECREF_V_VM rdi, rdx
     sub r13, 8
     leave
-    PUBLISH_SP
+    PUBLISH_SP_VM
     jmp eval_exception_unwind
 
 .lap_frame_slow:
@@ -778,10 +778,10 @@ DEF_FUNC_BARE op_store_attr_instance_value
     ; Preserve the object across DECREF_V (slow path clobbers caller-saved regs).
     push rdi
     push rdi
-    DECREF_V rax, rcx               ; the value that was there
+    DECREF_V_VM rax, rcx               ; the value that was there
     pop rdi
     pop rdi
-    DECREF_V rdi, rcx               ; the object's stack reference
+    DECREF_V_VM rdi, rcx               ; the object's stack reference
 
     add rbx, 8                      ; skip 4 CACHE entries
     DISPATCH
@@ -856,10 +856,10 @@ DEF_FUNC_BARE op_store_attr_slot
     ; Preserve the object across XDECREF_V (slow path clobbers caller-saved regs).
     push rdi
     push rdi
-    XDECREF_V rax, rcx              ; NULL-safe: the slot may never have been set
+    XDECREF_V_VM rax, rcx              ; NULL-safe: the slot may never have been set
     pop rdi
     pop rdi
-    DECREF_V rdi, rcx               ; the object's stack reference
+    DECREF_V_VM rdi, rcx               ; the object's stack reference
 
     add rbx, 8                      ; skip 4 CACHE entries
     DISPATCH

@@ -232,10 +232,10 @@ DEF_FUNC_BARE op_get_awaitable
     ; hands back self, so releasing it earlier and then using the result was
     ; a use-after-free that surfaced two opcodes later inside SEND.
     VPOP rdi
-    PUBLISH_SP
+    PUBLISH_SP_VM
     push rax
     sub rsp, 8
-    DECREF_V rdi, rcx
+    DECREF_V_VM rdi, rcx
     add rsp, 8
     pop rax
 
@@ -250,7 +250,7 @@ DEF_FUNC_BARE op_get_awaitable
     jne .gaw_check_yf
     mov rdi, rax
     call obj_decref
-    PUBLISH_SP
+    PUBLISH_SP_VM
     RAISE exc_RuntimeError_type, "cannot reuse already awaited coroutine"
 .gaw_check_yf:
     push rax
@@ -262,7 +262,7 @@ DEF_FUNC_BARE op_get_awaitable
     add rsp, 8
     pop rdi
     call obj_decref
-    PUBLISH_SP
+    PUBLISH_SP_VM
     RAISE exc_RuntimeError_type, "coroutine is being awaited already"
 .gaw_not_awaited:
     add rsp, 8
@@ -402,7 +402,7 @@ DEF_FUNC_BARE op_get_aiter
     ; __aiter__ ran and raised.  The iterable is ours and the unwinder will
     ; not release it, so drop it before leaving.
     call obj_decref
-    PUBLISH_SP
+    PUBLISH_SP_VM
     jmp eval_exception_unwind
 
 .gai_error:
@@ -420,7 +420,7 @@ DEF_FUNC_BARE op_get_aiter
     ; not before the message is composed.
     mov rsi, rdi
     VPUSH_PTR rdi
-    PUBLISH_SP
+    PUBLISH_SP_VM
     jmp .gai_raise
 
 .gai_iter_error:
@@ -511,7 +511,7 @@ DEF_FUNC_BARE op_get_anext
 
     push rax
     sub rsp, 8
-    DECREF_V rdi, rcx           ; what __anext__ answered, now converted
+    DECREF_V_VM rdi, rcx           ; what __anext__ answered, now converted
     add rsp, 8
     pop rax
 
@@ -642,7 +642,7 @@ DEF_FUNC op_before_async_with, BAW_FRAME
 .baw_exit_missing:
     ; dunder_lookup_special answers 0 for "absent" and for "the lookup itself
     ; raised"; only the first is a TypeError of our own.
-    cmp qword [gs:ThreadState.current_exception], 0
+    cmp qword [r15 + ThreadState.current_exception], 0
     jne .baw_lookup_raised
 .baw_no_exit:
     ; The same two wordings op_before_with uses, and for the same reason:
@@ -696,7 +696,7 @@ DEF_FUNC op_before_async_with, BAW_FRAME
     jmp eval_exception_unwind
 
 .baw_enter_missing:
-    cmp qword [gs:ThreadState.current_exception], 0
+    cmp qword [r15 + ThreadState.current_exception], 0
     jne .baw_enter_raised
 .baw_no_enter:
     ; The __aexit__ method pushed above has taken mgr's slot, so the unwinder
@@ -751,7 +751,7 @@ DEF_FUNC_BARE op_end_async_for
     ; eval_exception_unwind restores r13 from it -- publish the pop above so
     ; the unwinder does not double-release the exception while current_exception
     ; still points to it.
-    PUBLISH_SP
+    PUBLISH_SP_VM
     ; raise_exception_obj takes ownership of the reference VPOP transferred
     ; off the stack (it does not add a reference).
     call raise_exception_obj
@@ -763,11 +763,11 @@ DEF_FUNC_BARE op_end_async_for
     sub rsp, 8                 ; pad: rsp is 16-aligned on entry to a
                                ; handler, so a call needs an even push list
     push rcx                   ; save arg
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
 
     ; Pop aiter
     VPOP rdi
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     pop rcx                    ; restore arg
     add rsp, 8
 
@@ -815,11 +815,11 @@ DEF_FUNC_BARE op_cleanup_throw
     ; value = args[0] (8-byte Value slot)
     mov r8, [rdi + PyTupleObject.ob_item]
     mov r8, [r8]                                ; value Value
-    INCREF_V r8, r9
+    INCREF_V_VM r8, r9
     jmp .ct_si_got_val
 .ct_si_none:
     lea r8, [rel none_singleton]
-    INCREF r8
+    INCREF_VM r8
 .ct_si_got_val:
     ; Save extracted value across DECREFs (twice for 16-byte alignment)
     push r8
@@ -829,7 +829,7 @@ DEF_FUNC_BARE op_cleanup_throw
     call obj_decref
     ; Pop and DECREF the sub-iterator
     VPOP rdi
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     ; Restore extracted value and push
     pop r8
     pop r8
@@ -845,13 +845,13 @@ DEF_FUNC_BARE op_cleanup_throw
     ; INCREF for current_exception (stack still owns its ref;
     ; eval_exception_unwind will restore r13 from saved value and
     ; XDECREF_V items when adjusting to the next handler's depth)
-    INCREF rax
-    mov [gs:ThreadState.current_exception], rax
+    INCREF_VM rax
+    mov [r15 + ThreadState.current_exception], rax
     ; No traceback entry: the throw that reached this handler already
     ; recorded this frame, and CPython's CLEANUP_THROW goes straight to
     ; exception_unwind rather than through the label that records one.
     ; Without this every frame delegating a throw appeared twice.
-    mov byte [gs:ThreadState.tb_suppress_frame], 1
+    mov byte [r15 + ThreadState.tb_suppress_frame], 1
     jmp eval_exception_unwind
 END_FUNC op_cleanup_throw
 

@@ -106,7 +106,7 @@ DEF_FUNC_BARE op_for_iter_range
     add rbx, 2                     ; skip CACHE
     lea rbx, [rbx + rcx*2]        ; jump forward
     VPOP rdi
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     DISPATCH
 
 .fir_deopt:
@@ -164,7 +164,7 @@ DEF_FUNC_BARE op_for_iter_list
     ; Get item and pin under OBJ_LOCK
     mov rdx, [r11 + PyListObject.ob_item]
     mov rax, [rdx + rcx * 8]      ; the item Value
-    INCREF_V rax, rdx
+    INCREF_V_VM rax, rdx
 
     ; Advance index
     inc qword [rdi + PyListIterObject.it_index]
@@ -194,7 +194,7 @@ DEF_FUNC_BARE op_for_iter_list
     add rbx, 2                     ; skip CACHE
     lea rbx, [rbx + rcx*2]        ; jump forward
     VPOP rdi
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     DISPATCH
 
 .fil_deopt:
@@ -256,13 +256,13 @@ DEF_FUNC_BARE %1
 
     mov rdx, [rdi + PyListObject.ob_item]
     mov rax, [rdx + rax*8]          ; the item, already a Value
-    INCREF_V rax, rdx
+    INCREF_V_VM rax, rdx
 %if %3
     OBJ_UNLOCK rdi
 %endif
 
     VREPLACE2 rax
-    DECREF_V rdi, rdx
+    DECREF_V_VM rdi, rdx
 
     add rbx, 2                      ; skip 1 CACHE entry
     DISPATCH
@@ -317,10 +317,10 @@ DEF_FUNC_BARE op_store_subscr_list_int
 
     push rdi
     push rdi                        ; 16-byte aligned across DECREF_V slow path
-    DECREF_V rax, rdx               ; the value that was there
+    DECREF_V_VM rax, rdx               ; the value that was there
     pop rdi
     pop rdi
-    DECREF_V rdi, rdx               ; the container's stack reference
+    DECREF_V_VM rdi, rdx               ; the container's stack reference
 
     add rbx, 2                      ; skip 1 CACHE entry
     DISPATCH
@@ -381,7 +381,7 @@ DEF_FUNC_BARE %1
     js %%done
     mov eax, ecx
     mov rax, [rsi + rax*8]
-    INCREF_V rax, rdx
+    INCREF_V_VM rax, rdx
     mov [r13 + r10*8], rax
     inc r10
     dec ecx
@@ -391,7 +391,7 @@ DEF_FUNC_BARE %1
 %if %4
     OBJ_UNLOCK rdi
 %endif
-    DECREF_V rdi, rdx
+    DECREF_V_VM rdi, rdx
     add rbx, 2                      ; skip 1 CACHE entry
     DISPATCH
 

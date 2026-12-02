@@ -812,7 +812,7 @@ DEF_FUNC_BARE op_binary_op_inplace_add_unicode
     sub r13, 16                 ; both operands leave the stack
     add rsp, 8
     pop rdi                     ; right operand
-    DECREF_V rdi, rcx
+    DECREF_V_VM rdi, rcx
     add rbx, 4                  ; the CACHE, and the STORE_FAST just performed
     DISPATCH
 

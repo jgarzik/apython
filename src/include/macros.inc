@@ -303,10 +303,16 @@
     pop rax
 %endmacro
 %macro PUBLISH_SP_VM 0
-    mov [r12 + PyFrame.disp_sp], r13
+    push rax
+    mov rax, [r15 + ThreadState.eval_saved_r12]
+    mov [rax + PyFrame.disp_sp], r13
+    pop rax
 %endmacro
 %macro PUBLISH_IP_VM 0
-    mov [r12 + PyFrame.disp_ip], rbx
+    push rax
+    mov rax, [r15 + ThreadState.eval_saved_r12]
+    mov [rax + PyFrame.disp_ip], rbx
+    pop rax
 %endmacro
 
 ; CLEAR_ATTR_ERROR_PENDING -- every ordinary attribute lookup clears

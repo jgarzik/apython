@@ -902,7 +902,7 @@ UNWIND_STOP = re.compile(r'^\s*(?:DISPATCH\b|ret\b|jmp\b|leave\b'
                          r'|RAISE\b|SET_EXC\b|END_FUNC\b)')
 UNWIND_DECREF = re.compile(r'^\s*(?:call\s+obj_decref\b|X?DECREF_V(?:_VM|AL)?\b'
                            r'|DECREF_REG(?:_VM)?\b)')
-UNWIND_PUBLISH = re.compile(r'\[r12\s*\+\s*PyFrame\.disp_sp\]\s*,\s*r13|^\s*PUBLISH_SP\b')
+UNWIND_PUBLISH = re.compile(r'\[r12\s*\+\s*PyFrame\.disp_sp\]\s*,\s*r13|^\s*PUBLISH_SP(?:_VM)?\b')
 
 
 def check_unwind_balance(files):
@@ -1119,7 +1119,7 @@ COMPILER_SETTERS = frozenset(('SET_EXC', 'FAIL', 'set_exception',
                               'exc_install', 'NO_KEYWORDS_RET',
                               'NO_KEYWORDS_TP_INIT_RET'))
 WALL_TOKEN = re.compile(r'[A-Za-z_][\w]*')
-WALL_PUBLISH = frozenset(('PUBLISH_SP', 'PUBLISH_IP'))
+WALL_PUBLISH = frozenset(('PUBLISH_SP', 'PUBLISH_IP', 'PUBLISH_SP_VM', 'PUBLISH_IP_VM'))
 
 
 def check_raise_wall(files):
