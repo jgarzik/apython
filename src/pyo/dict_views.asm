@@ -475,6 +475,8 @@ END_FUNC dict_view_to_set
 ;; ============================================================================
 DVB_OP    equ 8
 DVB_LEFT  equ 16
+DVB_RIGHT equ 24
+DVB_RES   equ 32
 DVB_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 DEF_FUNC_LOCAL dict_view_binop, DVB_FRAME
     mov [rbp - DVB_OP], rdx
@@ -490,11 +492,18 @@ DEF_FUNC_LOCAL dict_view_binop, DVB_FRAME
     call dict_view_to_set
     test rax, rax
     jz .dvb_fail_left
+    mov [rbp - DVB_RIGHT], rax
     mov rsi, rax
     mov rdi, [rbp - DVB_LEFT]
     mov edx, [rbp - DVB_OP]
     extern obj_binary_op
-    call obj_binary_op          ; consumes both
+    call obj_binary_op          ; borrows both operands
+    mov [rbp - DVB_RES], rax
+    mov rdi, [rbp - DVB_RIGHT]
+    DECREF_V rdi, rcx
+    mov rdi, [rbp - DVB_LEFT]
+    DECREF_V rdi, rcx
+    mov rax, [rbp - DVB_RES]
     leave
     ret
 .dvb_fail_left:
