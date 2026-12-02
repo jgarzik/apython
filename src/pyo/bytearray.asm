@@ -1217,6 +1217,11 @@ END_FUNC bytearray_method_append
 DEF_FUNC bytearray_extend_from, BAM_FRAME
     mov [rbp - BAM_SELF], rdi
     mov [rbp - BAM_ARG], rsi
+    ; Reject int immediates: extend(iterable) not extend(int).
+    ; byteslike_source would treat an int as a count (for the constructor),
+    ; but extend must only accept iterables of ints.
+    V_IS_INT rsi, rax
+    jae .bex_int_reject
     ; byteslike_source takes an args array, so hand it the one slot.
     lea rdi, [rbp - BAM_ARG]
     mov esi, 1
@@ -1269,6 +1274,11 @@ DEF_FUNC bytearray_extend_from, BAM_FRAME
     jz .bef_fail_out
     call ap_free
 .bef_fail_out:
+    xor eax, eax
+    leave
+    ret
+.bex_int_reject:
+    SET_EXC exc_TypeError_type, "extend() argument must be iterable"
     xor eax, eax
     leave
     ret
