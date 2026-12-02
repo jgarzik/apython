@@ -1,8 +1,8 @@
 # Assembly Style Guide
 
 Rules, APIs, and conventions for writing x86-64 NASM in this codebase. Read
-`CLAUDE.md` first for architecture context (register convention, free-threaded
-runtime, struct layouts, build commands).
+[ARCHITECTURE.md](ARCHITECTURE.md) first for architecture context (register
+convention, free-threaded runtime, struct layouts, runtime contracts).
 
 This guide covers all of `src/`, including `src/compiler/`. Where
 `src/compiler/` differs, the difference is called out under

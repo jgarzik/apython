@@ -190,6 +190,7 @@ in-tree compiler end to end.
 
 | Document | Contents |
 |----------|----------|
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Eval loop, free-threaded runtime, slot/dict contracts, source layout, compiler pipeline, and testing oracles |
 | [ROADMAP.md](ROADMAP.md) | Project mission, measured conformance and benchmark numbers, phased work plan, and open defects |
 | [DIVERGENCES.md](DIVERGENCES.md) | Known and intentional differences from CPython 3.12 and the rationale behind them |
 | [valuebox.md](valuebox.md) | Design of the 64-bit NaN-boxed `Value` representation and integer boxing |

@@ -85,7 +85,7 @@ HEADERS = $(wildcard src/include/*.inc) $(wildcard src/compiler/*.inc)
 
 # ...and on the flags they were assembled with.  Without this, `make
 # INT_STRESS=1` after an ordinary `make` finds every object up to date and
-# relinks the *unstressed* binary -- so the stress run documented in CLAUDE.md
+# relinks the *unstressed* binary -- so the stress run documented in README.md
 # silently proves nothing.
 #
 # The stamp is written while the makefile is being *parsed*, not by a rule: a

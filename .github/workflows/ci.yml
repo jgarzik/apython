@@ -21,7 +21,7 @@ jobs:
       # two that used to be named here: -lz, -lcrypto and -lexpat happened to
       # be on the runner image, so nothing noticed they were missing from this
       # list until -lbz2 and -llzma were not.  The list matches the
-      # Dependencies line in CLAUDE.md; keep the three in step.
+      # Dependencies section in README.md; keep the three in step.
       - name: Install dependencies
         run: |
           sudo apt-get update
