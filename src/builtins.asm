@@ -225,57 +225,57 @@ DEF_FUNC_BARE builtin_func_call
     ; class methods, which are wrapped in their own descriptor objects and so
     ; are never stamped -- exactly the ones whose first argument is a class
     ; rather than an instance.
+    ; Compute positional count r8 = nargs - nkw before the receiver check so
+    ; `str.upper(foo=1)` (0 positional args) takes .bfc_no_receiver instead of
+    ; reading a keyword value as self.
+    mov r8, rdx
+    mov r9, [gs:ThreadState.kw_names_pending]
+    test r9, r9
+    jz .bfc_have_npos
+    sub r8, [r9 + PyTupleObject.ob_size]
+.bfc_have_npos:
     mov rcx, [rdi + PyBuiltinObject.func_owner]
     test rcx, rcx
     jz .bfc_receiver_ok
     cmp qword [rdi + PyBuiltinObject.func_kind], BUILTIN_KIND_ON_TYPE
     je .bfc_receiver_ok         ; its receiver is a class, not an instance
-    test rdx, rdx
-    jz .bfc_no_receiver         ; no arguments at all, so no receiver either
+    test r8, r8
+    jz .bfc_no_receiver         ; no positional arguments, so no receiver either
+    ; 3 pushes from DEF_FUNC_BARE entry (rsp % 16 == 8) leave rsp 16-aligned.
     push rdi
     push rsi
     push rdx
-    sub rsp, 8
     mov rdi, [rsi]              ; args[0], the receiver
     extern value_type
     call value_type
     test rax, rax
     jz .bfc_wrong_receiver
     mov rdi, rax
-    mov rsi, [rsp + 24]
+    mov rsi, [rsp + 16]
     mov rsi, [rsi + PyBuiltinObject.func_owner]
     extern type_is_subtype
     call type_is_subtype
     test eax, eax
     jz .bfc_wrong_receiver
-    add rsp, 8
     pop rdx
     pop rsi
     pop rdi
+    ; Recompute r8 and r9 after value_type/type_is_subtype clobbered them.
+    mov r8, rdx
+    mov r9, [gs:ThreadState.kw_names_pending]
+    test r9, r9
+    jz .bfc_receiver_ok
+    sub r8, [r9 + PyTupleObject.ob_size]
 
 .bfc_receiver_ok:
-    ; The bounds are positional counts, and a keyword argument arrives in the
-    ; same array with its name in kw_names_pending -- so `(-2).to_bytes(2,
-    ; "big", signed=True)` is three by nargs and two by the signature.  Only
-    ; the positional ones are counted; a method that takes no keywords at all
-    ; still says so itself, as it did before any of this.
-    mov r8, rdx
-    mov rcx, [gs:ThreadState.kw_names_pending]
-    test rcx, rcx
-    jz .bfc_have_npos
-    sub r8, [rcx + PyTupleObject.ob_size]
-.bfc_have_npos:
-    ; Reject keyword arguments if builtin doesn't accept them
-    test rcx, rcx
+    ; Reject keyword arguments if builtin doesn't accept them (max_args >= 0).
+    test r9, r9
     jz .bfc_keywords_ok
     mov rcx, [rdi + PyBuiltinObject.max_args]
     test rcx, rcx
-    jl .bfc_keywords_ok    ; -1: accepts keywords
-    ; Keywords not accepted: raise TypeError
-    lea rdi, [rel exc_TypeError_type]
-    lea rsi, [rel kw_err_tail]
-    call set_exception
-    ret
+    jl .bfc_keywords_ok    ; < 0: accepts keywords
+    extern set_builtin_no_kwargs
+    jmp set_builtin_no_kwargs   ; tail-jump keeps rsp aligned; clears kw_names_pending
 .bfc_keywords_ok:
     ; Check min_args (0 = no check)
     mov rcx, [rdi + PyBuiltinObject.min_args]
@@ -351,19 +351,16 @@ DEF_FUNC_BARE builtin_func_call
     jz .bfc_bound_npos
     sub r8, [rcx + PyTupleObject.ob_size]
 .bfc_bound_npos:
-    ; Reject keyword arguments if builtin doesn't accept them
+    ; Reject keyword arguments if builtin doesn't accept them (max_args >= 0).
     test rcx, rcx
     jz .bfc_bound_keywords_ok
     mov rcx, [rbx + PyBuiltinObject.max_args]
     test rcx, rcx
-    jl .bfc_bound_keywords_ok    ; -1: accepts keywords
-    ; Keywords not accepted: raise TypeError
-    lea rdi, [rel exc_TypeError_type]
-    lea rsi, [rel kw_err_tail]
-    call set_exception
-    add rsp, 128
-    pop rbx
-    ret
+    jl .bfc_bound_keywords_ok    ; < 0: accepts keywords
+    mov r12, rax                 ; remember new_args buffer for .bfc_bound_cleanup
+    mov rdi, rbx
+    call set_builtin_no_kwargs   ; clears kw_names_pending, sets TypeError, rax = 0
+    jmp .bfc_bound_cleanup
 .bfc_bound_keywords_ok:
     mov rcx, [rbx + PyBuiltinObject.min_args]
     test rcx, rcx
@@ -428,26 +425,13 @@ DEF_FUNC_BARE builtin_func_call
     jmp .bfc_arity
 
 .bfc_no_receiver:
-    ; A method descriptor reached unbound with NO arguments at all.  This used
-    ; to fall through to the arity check with the comment "the arity check
-    ; ruled" -- and that was the bug, because min_args is 0 for everything
-    ; registered with ADD_FN rather than ADD_FN_N, and 0 means "no check".  So
-    ; the body was entered with a NULL args array and dereferenced args[0].
-    ;
-    ;     def g(): yield 1
-    ;     type(g()).close(*())
-    ;
-    ; is five lines and a SIGSEGV, and seven more methods had the same hole:
-    ; coroutine.close, BaseException/OSError/StopIteration.__reduce__, and
-    ; __get__ on property, classmethod and staticmethod.  Checking it here
-    ; rather than in each of them is what makes the next one impossible --
-    ; every builtin method funnels through this function, which is why the
-    ; receiver TYPE check above lives here too.
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    ; A method descriptor reached unbound with NO positional arguments at all.
     extern set_missing_receiver
     jmp set_missing_receiver        ; rdi = the descriptor; its 0 is ours
 
 .bfc_wrong_receiver:
-    add rsp, 8
+    mov qword [gs:ThreadState.kw_names_pending], 0
     pop rdx
     pop rsi
     pop rdi
@@ -466,6 +450,7 @@ DEF_FUNC_BARE builtin_func_call
     mov rcx, [rdi + PyBuiltinObject.max_args]
     mov r9d, 1
 .bfc_arity:
+    mov qword [gs:ThreadState.kw_names_pending], 0
     mov rdx, r8                 ; the positional count, which is what is wrong
     dec rcx                     ; self counts in neither number
     dec rdx
@@ -3198,7 +3183,6 @@ bi_name_isinstance:   db "isinstance", 0
 bi_name_issubclass:   db "issubclass", 0
 bi_name_repr:         db "repr", 0
 bi_name_float:        db "float", 0
-kw_err_tail:          db "() takes no keyword arguments", 0
 bi_name_complex:      db "complex", 0
 bi_name_bool:         db "bool", 0
 bi_name_object:       db "object", 0
@@ -3344,4 +3328,4 @@ bi_name_frozenset:         db "frozenset", 0
 
 section .data
 
-%include "src/builtins_types.inc"
+%include "builtins_types.inc"

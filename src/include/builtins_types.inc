@@ -1,6 +1,9 @@
 ; builtins_types.inc - type objects and globals for builtin functions
 ; Included by builtins.asm to keep it under the 100k hand-written file cap.
 
+%ifndef BUILTINS_TYPES_INC
+%define BUILTINS_TYPES_INC
+
 section .data
 
 global builtins_dict_global
@@ -126,3 +129,5 @@ wrapper_descriptor_type:
 section .bss
 global bfg_get_cached
 bfg_get_cached: resq 1      ; the shared `__get__` builtin, built once
+
+%endif ; BUILTINS_TYPES_INC

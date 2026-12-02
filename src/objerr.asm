@@ -532,6 +532,54 @@ DEF_FUNC set_builtin_arity, RBA_FRAME
 END_FUNC set_builtin_arity
 
 ;; ============================================================================
+;; set_builtin_no_kwargs(rdi = PyBuiltinObject*) -> rax = 0
+;;
+;; Clears kw_names_pending and raises TypeError matching CPython 3.12:
+;;   wrapper <name>() takes no keyword arguments    (BUILTIN_KIND_WRAPPER)
+;;   <owner>.<name>() takes no keyword arguments    (method descriptor / bound)
+;;   <name>() takes no keyword arguments            (plain builtin function)
+;; ============================================================================
+RNK_DESC  equ 8
+RNK_BUF   equ 240
+RNK_FRAME equ 240           ; + 0 pushes = 240, 16-aligned
+global set_builtin_no_kwargs
+DEF_FUNC set_builtin_no_kwargs, RNK_FRAME
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    mov [rbp - RNK_DESC], rdi
+    lea rdi, [rbp - RNK_BUF]
+    mov rcx, [rbp - RNK_DESC]
+    cmp qword [rcx + PyBuiltinObject.func_kind], BUILTIN_KIND_WRAPPER
+    jne .rnk_not_wrapper
+    CSTRING rsi, "wrapper "
+    call rbt_append_cstr
+    mov rdi, rax
+    jmp .rnk_bare_name
+.rnk_not_wrapper:
+    cmp qword [rcx + PyBuiltinObject.func_owner], 0
+    je .rnk_bare_name
+    mov rsi, [rcx + PyBuiltinObject.func_owner]
+    mov rsi, [rsi + PyTypeObject.tp_name]
+    call rbt_append_cstr
+    mov rdi, rax
+    CSTRING rsi, "."
+    call rbt_append_cstr
+    mov rdi, rax
+.rnk_bare_name:
+    mov rcx, [rbp - RNK_DESC]
+    mov rsi, [rcx + PyBuiltinObject.func_name]
+    lea rsi, [rsi + PyStrObject.data]
+    call rbt_append_cstr
+    mov rdi, rax
+    CSTRING rsi, "() takes no keyword arguments"
+    call rbt_append_cstr
+    lea rdi, [rel exc_TypeError_type]
+    lea rsi, [rbp - RNK_BUF]
+    call set_exception
+    leave
+    ret
+END_FUNC set_builtin_no_kwargs
+
+;; ============================================================================
 ;; set_new_bad_class(rdi = the type whose __new__ this is, rsi = the class
 ;;                   argument as a Value, edx = 0 no argument / 1 not a type
 ;;                   / 2 not a subtype / 3 not safe)
