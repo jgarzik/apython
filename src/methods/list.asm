@@ -25,6 +25,8 @@ extern ap_strcmp
 extern obj_decref
 extern list_new
 extern list_append
+extern list_append_steal
+extern list_append_slow
 extern list_type
 extern tuple_type
 extern none_singleton
@@ -52,25 +54,51 @@ section .text
 ;; ############################################################################
 
 ;; ============================================================================
-;; list_method_append(args, nargs) -> None
-;; args[0]=self, args[1]=item
+;; list_method_append(rdi = args, rsi = nargs) -> rax = None
+;; ABI: leaf
 ;; Fails: 0
+;; args[0]=self, args[1]=item.  Fast path appends inline without a frame;
+;; growth and sorting errors tail-jump to list_method_append_slow.
 ;; ============================================================================
-DEF_FUNC list_method_append
-    mov rax, [rdi]          ; self (list)
+DEF_FUNC_BARE list_method_append
+    mov rdx, [rdi]          ; self (list)
     mov rsi, [rdi + 8]      ; item Value (args[1])
-    mov rdi, rax
-    call list_append
-    ERR_M1 .lma_fail
+    OBJ_LOCK rdx
+    mov rcx, [rdx + PyListObject.ob_item]
+    test rcx, rcx
+    jz .lma_slow
+    mov rax, [rdx + PyListObject.ob_size]
+    cmp rax, [rdx + PyListObject.allocated]
+    jge .lma_slow
+    INCREF_V rsi, r8
+    mov [rcx + rax * 8], rsi
+    inc rax
+    mov [rdx + PyListObject.ob_size], rax
+    OBJ_UNLOCK rdx
+    RET_NONE
+    ret
+.lma_slow:
+    mov rdi, rdx
+    jmp list_method_append_slow
+END_FUNC list_method_append
 
+;; ============================================================================
+;; list_method_append_slow(rdi = list, rsi = item Value) -> rax = None
+;; Fails: 0
+;; Cold path for list_method_append (entered with OBJ_LOCK rdi HELD).
+;; ============================================================================
+DEF_FUNC_LOCAL list_method_append_slow
+    xor edx, edx            ; steal = 0
+    call list_append_slow
+    ERR_M1 .lmas_fail
     RET_NONE
     leave
     ret
-.lma_fail:
+.lmas_fail:
     xor eax, eax
     leave
     ret
-END_FUNC list_method_append
+END_FUNC list_method_append_slow
 
 ;; ============================================================================
 ;; list_method_pop(args, nargs) -> removed item
@@ -1384,16 +1412,13 @@ DEF_FUNC list_method_extend, LE_FRAME
     test rax, rax
     jz .extend_iter_done        ; StopIteration
 
-    ; Append item to list
+    ; Append item to list (steal-on-success; on -1, .extend_append_failed releases it)
     push rax
     sub rsp, 8                  ; 16-byte align
     mov rdi, [rbp - LE_SELF]
     mov rsi, rax
-    call list_append
+    call list_append_steal
     ERR_M1 .extend_append_failed
-    ; DECREF item (list_append INCREFs internally)
-    mov rdi, [rsp + 8]
-    DECREF_V rdi, rsi
     add rsp, 16
     jmp .extend_iter_loop
 

@@ -63,7 +63,8 @@ LA_OWNMRO    equ 72   ; the attribute came from the CLASS's own MRO
 LA_FROMMETA  equ 80   ; type_getattr_meta's out-parameter
 LA_FROMINST  equ 88   ; instance_getattr_where's: the INSTANCE dict answered
 LA_SAVE      equ 96   ; scratch Value across DECREF calls
-LA_FRAME     equ 104  ; + 0 pushes (8 mod 16: handler entered aligned)
+LA_PRE_VER   equ 104  ; tp_version snapshot captured before lookup (MT IC install)
+LA_FRAME     equ 120  ; + 0 pushes (8 mod 16: handler entered aligned)
 
 ; op_load_super_attr frame layout (DEF_FUNC op_load_super_attr, LSA_FRAME)
 LSA_SELF     equ 8
@@ -83,22 +84,20 @@ LSA_FRAME    equ 88      ; + 0 pushes; a handler is entered by jmp, so
 ;; ============================================================================
 DEF_FUNC_BARE op_load_const
     ; ecx = arg (index into co_consts)
-    mov rax, [r15 + ThreadState.eval_co_consts]
-    mov rax, [rax + rcx * 8]
-    INCREF_V_VM rax, rdx
-    VPUSH rax
-    DISPATCH
+    mov r14, [r15 + ThreadState.eval_co_consts]
+    mov r14, [r14 + rcx * 8]
+    INCREF_V_VM r14, rdx
+    DISPATCH_S1
 END_FUNC op_load_const
 
 ;; ============================================================================
-;; op_load_fast(ecx = slot, stack: -> localsplus[slot]) -> DISPATCH
+;; op_load_fast(ecx = slot, stack: -> localsplus[slot]) -> DISPATCH_S1
 ;; ============================================================================
 DEF_FUNC_BARE op_load_fast
     ; ecx = arg (slot index in localsplus)
-    mov rax, [r12 + PyFrame.localsplus + rcx*8]
-    INCREF_V_VM rax, rdx
-    VPUSH rax
-    DISPATCH
+    mov r14, [r12 + PyFrame.localsplus + rcx*8]
+    INCREF_V_VM r14, rdx
+    DISPATCH_S1
 END_FUNC op_load_fast
 
 ;; ============================================================================
@@ -148,8 +147,8 @@ DEF_FUNC_BARE op_load_global
     ; Found in globals.  Read the value through the FULL 64-bit index; the
     ; inline cache stores only 16 bits, so namespaces past 65,535 entries stay
     ; on this generic path.
-    mov rdi, [r12 + PyFrame.globals]
-    mov rdi, [rdi + PyDictObject.entries]
+    mov rsi, [r12 + PyFrame.globals]
+    mov rdi, [rsi + PyDictObject.entries]
     imul rdx, rax, DICT_ENTRY_SIZE
     add rdi, rdx               ; rdi = entry ptr
 
@@ -160,6 +159,8 @@ DEF_FUNC_BARE op_load_global
     mov rdx, [rsp]
     cmp [rdi + DictEntry.key], rdx
     jne .lg_mod_generic
+    or dword [rsi + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
+    mov word [rbx], 1          ; CACHE[0] = published as MODULE
     mov word [rbx + 2], ax     ; CACHE[1] = index
     mov byte [rbx - 2], OP_LOAD_GLOBAL_MODULE
 .lg_mod_generic:
@@ -168,6 +169,7 @@ DEF_FUNC_BARE op_load_global
     jmp .lg_push_result
 
 .lg_threaded:
+%ifdef NO_THREADED_IC
     mov rdi, [r12 + PyFrame.globals]
     mov rsi, [rsp]
     call dict_get
@@ -185,6 +187,85 @@ DEF_FUNC_BARE op_load_global
     VPUSH rax
     add rbx, 8
     DISPATCH
+%else
+    mov rdi, [r12 + PyFrame.globals]
+    mov rsi, [rsp]
+    extern dict_get_with_index
+    call dict_get_with_index
+    test rax, rax
+    jnz .lg_mt_mod_found
+    cmp rdx, -2
+    je .lg_threaded_exc
+    ; Miss in globals: rcx holds globals->dk_version captured under OBJ_LOCK.
+    mov [rsp + 8], rcx
+    mov rdi, [r12 + PyFrame.builtins]
+    mov rsi, [rsp]
+    call dict_get_with_index
+    test rax, rax
+    jnz .lg_mt_bi_found
+    cmp rdx, -2
+    je .lg_threaded_exc
+    jmp .not_found
+
+.lg_mt_mod_found:
+    cmp rdx, 0xFFFF
+    ja .lg_mt_push
+    cmp rcx, [rsp]
+    jne .lg_mt_push
+    mov rdi, [r12 + PyFrame.globals]
+    lock or dword [rdi + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
+    extern ic_spec_lock
+    RT_LOCK ic_spec_lock
+    cmp word [rbx], 0
+    je .lg_mt_mod_write
+    mov byte [rbx - 2], OP_LOAD_GLOBAL
+    push rax
+    push rdx
+    extern ic_read_quiesce
+    call ic_read_quiesce
+    pop rdx
+    pop rax
+.lg_mt_mod_write:
+    mov word [rbx], 1          ; CACHE[0] = published as MODULE
+    mov word [rbx + 2], dx     ; CACHE[1] = dense index
+    mov byte [rbx - 2], OP_LOAD_GLOBAL_MODULE
+    RT_UNLOCK ic_spec_lock
+    jmp .lg_mt_push
+
+.lg_mt_bi_found:
+    cmp rdx, 0xFFFF
+    ja .lg_mt_push
+    cmp rcx, [rsp]
+    jne .lg_mt_push
+    mov rdi, [r12 + PyFrame.builtins]
+    lock or dword [rdi + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
+    extern ic_spec_lock
+    RT_LOCK ic_spec_lock
+    cmp word [rbx], 0
+    je .lg_mt_bi_write
+    mov byte [rbx - 2], OP_LOAD_GLOBAL
+    push rax
+    push rdx
+    extern ic_read_quiesce
+    call ic_read_quiesce
+    pop rdx
+    pop rax
+.lg_mt_bi_write:
+    mov rsi, [rsp + 8]         ; saved globals->dk_version
+    mov dword [rbx + 4], esi   ; CACHE[2..3] = low 32 bits (seq)
+    mov word [rbx + 2], dx     ; CACHE[1] = dense index into builtins
+    shr rsi, 40
+    or si, 0x8000              ; bit 15 = published as BUILTIN + thread id
+    mov word [rbx], si         ; CACHE[0] = (tid | 0x8000)
+    mov byte [rbx - 2], OP_LOAD_GLOBAL_BUILTIN
+    RT_UNLOCK ic_spec_lock
+
+.lg_mt_push:
+    add rsp, 16
+    mov r14, rax
+    add rbx, 8
+    DISPATCH_S1
+%endif
 .lg_threaded_exc:
     add rsp, 16
     PUBLISH_SP_VM
@@ -201,24 +282,26 @@ DEF_FUNC_BARE op_load_global
     je .not_found
 
     ; Found in builtins: the value through the full index, as above.
-    mov rdi, [r12 + PyFrame.builtins]
-    mov rdi, [rdi + PyDictObject.entries]
+    mov rsi, [r12 + PyFrame.builtins]
+    mov rdi, [rsi + PyDictObject.entries]
     imul rdx, rax, DICT_ENTRY_SIZE
     add rdi, rdx               ; rdi = entry ptr
 
     ; Specialize to LOAD_GLOBAL_BUILTIN on the same two conditions.  The
-    ; cache then holds the index and 32 bits of the GLOBALS version: the
-    ; builtins entry is re-verified by its key, the globals dict only by the
-    ; fact that nothing has been written to it since.
+    ; cache holds [+0]=(tid|0x8000), [+2]=index, [+4]=globals dk_version lo32.
     cmp rax, 0xFFFF
     ja .lg_bi_generic
     mov rdx, [rsp]
     cmp [rdi + DictEntry.key], rdx
     jne .lg_bi_generic
+    or dword [rsi + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
     mov word [rbx + 2], ax     ; CACHE[1] = index
     mov rdx, [r12 + PyFrame.globals]
     mov rdx, [rdx + PyDictObject.dk_version]
-    mov dword [rbx + 4], edx   ; CACHE[2..3] = globals version
+    mov dword [rbx + 4], edx   ; CACHE[2..3] = globals version lo32
+    shr rdx, 40
+    or dx, 0x8000
+    mov word [rbx], dx         ; CACHE[0] = (tid | 0x8000)
     mov byte [rbx - 2], OP_LOAD_GLOBAL_BUILTIN
 .lg_bi_generic:
     mov rax, [rdi + DictEntry.value]
@@ -364,7 +447,7 @@ extern build_class_obj
 
 DEF_FUNC_BARE op_load_build_class
     mov rax, [rel build_class_obj]
-    INCREF_VM rax
+    INCREF_OBJ_VM rax, rdx
     VPUSH_PTR rax
     DISPATCH
 END_FUNC op_load_build_class
@@ -489,9 +572,12 @@ DEF_FUNC op_load_attr, LA_FRAME
     jmp .la_got_attr
 
 .la_is_ptr:
-    ; Look up attribute
-    ; Check if obj's type has tp_getattr
+    ; Look up attribute; snapshot pre-lookup tp_version so MT IC installs can
+    ; verify no type_setattr occurred between lookup and CACHE publication.
     mov rax, [rdi + PyObject.ob_type]
+    mov rdx, [rax + PyTypeObject.tp_flags]
+    shr rdx, TYPE_VERSION_SHIFT
+    mov [rbp - LA_PRE_VER], rdx
     mov rax, [rax + PyTypeObject.tp_getattr]
     test rax, rax
     jz .la_try_dict
@@ -883,7 +969,11 @@ DEF_FUNC op_load_attr, LA_FRAME
 .la_ic_name_free:
     extern rt_threaded
     cmp byte [rel rt_threaded], 0
+%ifdef NO_THREADED_IC
     jne .la_simple_push
+%else
+    jne .la_ic_inst_mt
+%endif
 
     mov rdi, [rbp - LA_OBJ]
     LOAD_INST_DICT rsi, rdi, .la_simple_push
@@ -915,7 +1005,85 @@ DEF_FUNC op_load_attr, LA_FRAME
     shr rcx, TYPE_VERSION_SHIFT
     mov dword [rbx], ecx           ; CACHE[+0] = the type's version
     mov byte [rbx - 2], OP_LOAD_ATTR_INSTANCE_VALUE
-    ; fall through
+    jmp .la_simple_push
+
+%ifndef NO_THREADED_IC
+.la_ic_inst_mt:
+    ; Pin plain instance dict under OBJ_LOCK inst, then look up index+key
+    ; atomically via dict_get_with_index.
+    mov rdi, [rbp - LA_OBJ]
+    OBJ_LOCK rdi
+    LOAD_INST_DICT rsi, rdi, .la_ic_inst_mt_unlock
+    test rsi, rsi
+    jz .la_ic_inst_mt_unlock
+    extern dict_type
+    lea rax, [rel dict_type]
+    cmp [rsi + PyObject.ob_type], rax
+    jne .la_ic_inst_mt_unlock
+    INCREF_OBJ_VM rsi, rdx
+    OBJ_UNLOCK rdi
+
+    ; rsi = pinned plain dict; save it in LA_SAVE across dict_get_with_index.
+    mov [rbp - LA_SAVE], rsi
+    mov rdi, rsi
+    mov rsi, [rbp - LA_NAME]
+    extern dict_get_with_index
+    call dict_get_with_index       ; rax=val(owned), rdx=idx, rcx=stored key
+    test rax, rax
+    jz .la_ic_inst_mt_miss
+    ; Check index <= 0xFFFF and key pointer identity; release lookup value.
+    xor r8d, r8d                   ; r8d = 1 if cacheable
+    cmp rdx, 0xFFFF
+    ja .la_ic_inst_mt_drop_val
+    cmp rcx, [rbp - LA_NAME]
+    jne .la_ic_inst_mt_drop_val
+    mov r8d, 1
+.la_ic_inst_mt_drop_val:
+    push rdx                       ; save dense index
+    push r8                        ; save cacheable flag (2 pushes = 16-aligned)
+    mov rdi, rax
+    DECREF_V_VM rdi, rcx
+    mov rdi, [rbp - LA_SAVE]
+    call obj_decref
+    pop r8
+    pop rdx
+    test r8d, r8d
+    jz .la_simple_push
+
+    ; Verify tp_version is unchanged since pre-lookup snapshot.
+    mov rcx, [rbp - LA_TAGTYPE]
+    mov rcx, [rcx + PyTypeObject.tp_flags]
+    shr rcx, TYPE_VERSION_SHIFT
+    test ecx, ecx
+    jz .la_simple_push
+    cmp rcx, [rbp - LA_PRE_VER]
+    jne .la_simple_push
+
+    extern ic_spec_lock
+    RT_LOCK ic_spec_lock
+    cmp dword [rbx], 0
+    jne .la_ic_inst_mt_spec_unlock ; already published in MT: keep immutable
+    mov word [rbx + 4], dx         ; CACHE[+4] = dense index
+    mov dword [rbx], ecx           ; CACHE[+0] = type version
+    mov byte [rbx - 2], OP_LOAD_ATTR_INSTANCE_VALUE
+.la_ic_inst_mt_spec_unlock:
+    RT_UNLOCK ic_spec_lock
+    jmp .la_simple_push
+
+.la_ic_inst_mt_miss:
+    cmp rdx, -2
+    je .la_ic_inst_mt_err
+    mov rdi, [rbp - LA_SAVE]
+    call obj_decref
+    jmp .la_simple_push
+.la_ic_inst_mt_err:
+    mov rdi, [rbp - LA_SAVE]
+    call obj_decref
+    jmp .la_propagate
+.la_ic_inst_mt_unlock:
+    OBJ_UNLOCK rdi
+    jmp .la_simple_push
+%endif
 
 .la_simple_push:
     mov rax, [rbp - LA_ATTR]
@@ -1033,9 +1201,11 @@ DEF_FUNC op_load_attr, LA_FRAME
     jmp .la_method_push            ; built-in tp_getattr → [func, self]
 
 .la_ic_check:
+%ifdef NO_THREADED_IC
     extern rt_threaded
     cmp byte [rel rt_threaded], 0
     jne .la_method_push
+%endif
 
     ; Verify type has tp_dict with valid dk_version
     mov rdi, [rbp - LA_OBJ]        ; obj Value
@@ -1052,23 +1222,58 @@ DEF_FUNC op_load_attr, LA_FRAME
     shr rax, TYPE_VERSION_SHIFT
     test eax, eax
     jz .la_method_push             ; no version: not cacheable
-    mov [rbx], eax                 ; CACHE[+0] = type version
-    mov rax, [rbp - LA_ATTR]
-    mov [rbx + 6], rax             ; CACHE[+6] = descr (8 bytes unaligned)
     ; Dictless immutable static builtin type with no tp_getattr (dict, list,
-    ; str, set, tuple, bytes, ...): single tp_version guard suffices!
+    ; str, set, tuple, bytes, ...): single tp_version guard suffices and is
+    ; lock-free in free-threaded mode (static tp_dict is immutable and builtin
+    ; descriptors are immortal).  Monotonic single-shot CACHE under rt_threaded.
     test r8, TYPE_FLAG_HEAPTYPE | TYPE_FLAG_METATYPE
     jnz .la_ic_with_values
     cmp qword [rcx + PyTypeObject.tp_dictoffset], 0
     jne .la_ic_with_values
     cmp qword [rcx + PyTypeObject.tp_getattr], 0
     jne .la_ic_with_values
+    extern ic_spec_lock
+    RT_LOCK_GATED ic_spec_lock
+    extern rt_threaded
+    cmp byte [rel rt_threaded], 0
+    je .la_ic_nd_write
+    cmp dword [rbx], 0
+    jne .la_ic_nd_unlock           ; already published in MT: keep CACHE immutable
+.la_ic_nd_write:
+    mov [rbx], eax                 ; CACHE[+0] = type version
+    mov rax, [rbp - LA_ATTR]
+    mov [rbx + 6], rax             ; CACHE[+6] = descr (8 bytes unaligned)
     mov byte [rbx - 2], OP_LOAD_ATTR_METHOD_NO_DICT
+.la_ic_nd_unlock:
+    RT_UNLOCK_GATED ic_spec_lock
     jmp .la_method_push
 .la_ic_with_values:
+%ifdef NO_THREADED_IC
+    extern rt_threaded
+    cmp byte [rel rt_threaded], 0
+    jne .la_method_push
+%else
+    ; Verify tp_version is unchanged since pre-lookup snapshot so a concurrent
+    ; type_setattr cannot pair a new version with a displaced descriptor.
+    cmp rax, [rbp - LA_PRE_VER]
+    jne .la_method_push
+%endif
+    extern ic_spec_lock
+    RT_LOCK_GATED ic_spec_lock
+    extern rt_threaded
+    cmp byte [rel rt_threaded], 0
+    je .la_ic_wv_write
+    cmp dword [rbx], 0
+    jne .la_ic_wv_unlock           ; already published in MT: keep immutable
+.la_ic_wv_write:
+    mov [rbx], eax                 ; CACHE[+0] = type version
+    mov rax, [rbp - LA_ATTR]
+    mov [rbx + 6], rax             ; CACHE[+6] = descr (8 bytes unaligned)
     mov rdx, [rdx + PyDictObject.dk_version]
     mov word [rbx + 4], dx         ; CACHE[+4] = dk_version (low 16 bits)
     mov byte [rbx - 2], OP_LOAD_ATTR_METHOD_WITH_VALUES
+.la_ic_wv_unlock:
+    RT_UNLOCK_GATED ic_spec_lock
 
 .la_method_push:
     ; It's a function -> method call pattern
@@ -1180,9 +1385,11 @@ DEF_FUNC op_load_attr, LA_FRAME
     jmp .la_done
 
 .la_property_run:
+%ifdef NO_THREADED_IC
     extern rt_threaded
     cmp byte [rel rt_threaded], 0
     jne .la_prop_call
+%endif
     ; === IC: try to specialize as LOAD_ATTR_PROPERTY (242) ===
     ;
     ; This is where a @property is actually run, and until now it was the only
@@ -1262,12 +1469,26 @@ DEF_FUNC op_load_attr, LA_FRAME
     ; Install BEFORE the getter runs: the getter is arbitrary Python and may
     ; rewrite the very class this cached, and a version stamped after it would
     ; be the new one against a getter read before it.
-    mov [rbx + 4], rax             ; CACHE[+4] = the getter
     mov rcx, [rbp - LA_TAGTYPE]
     mov rcx, [rcx + PyTypeObject.tp_flags]
     shr rcx, TYPE_VERSION_SHIFT
+    test ecx, ecx
+    jz .la_prop_call
+    cmp rcx, [rbp - LA_PRE_VER]
+    jne .la_prop_call
+    extern ic_spec_lock
+    RT_LOCK_GATED ic_spec_lock
+    extern rt_threaded
+    cmp byte [rel rt_threaded], 0
+    je .la_prop_ic_write
+    cmp dword [rbx], 0
+    jne .la_prop_ic_unlock         ; already published in MT: keep immutable
+.la_prop_ic_write:
+    mov [rbx + 4], rax             ; CACHE[+4] = the getter
     mov dword [rbx], ecx           ; CACHE[+0] = the type's version
     mov byte [rbx - 2], OP_LOAD_ATTR_PROPERTY
+.la_prop_ic_unlock:
+    RT_UNLOCK_GATED ic_spec_lock
 
 .la_prop_call:
     ; Call property_descr_get(property, obj)

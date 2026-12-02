@@ -1998,12 +1998,10 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
     push r12
     push r13
     call .spi_piece
-    push rax
     mov rdi, [rbp - SPI_LIST]
     mov rsi, rax
-    call list_append          ; err: a list built here is not being sorted
-    pop rdi
-    call obj_decref
+    extern list_append_steal
+    call list_append_steal    ; err: a list built here is not being sorted
     pop r13
     pop r12
     ret

@@ -50,6 +50,7 @@ section .text
 
 ;; ============================================================================
 ;; val_from_i64(rdi: int64) -> rax: Value
+;; ABI: leaf
 ;;
 ;; Encode a signed 64-bit integer.  Values in [-2^50, 2^50) become immediates;
 ;; anything wider is boxed into a heap PyIntObject (owned reference).
@@ -79,6 +80,8 @@ END_FUNC val_from_i64
 
 ;; ============================================================================
 ;; val_from_i64_p(rdi: int64) -> rax: Value
+;; ABI: preserve
+;; Clobbers: rax
 ;;
 ;; As val_from_i64, but preserves every register except rax so the V_PACK_I64
 ;; macro can call it from anywhere without knowing what is live.

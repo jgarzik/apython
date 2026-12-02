@@ -270,13 +270,14 @@ def check_saved_writes(files):
 
 # Macros that expand to a `call`, so a function containing one is subject to
 # the alignment rule even if it has no literal `call` line.
-CALL_MACROS = ('DECREF', 'DECREF_REG', 'DECREF_V', 'XDECREF_V',
-               'DECREF_VM', 'DECREF_REG_VM', 'DECREF_V_VM', 'XDECREF_V_VM',
+CALL_MACROS = ('DECREF', 'DECREF_REG', 'DECREF_OBJ', 'DECREF_V', 'XDECREF_V',
+               'DECREF_VM', 'DECREF_REG_VM', 'DECREF_OBJ_VM', 'DECREF_V_VM', 'XDECREF_V_VM',
                'INT_NEED_MPZ', 'MODULE_ADD_FUNC', 'MRO_NEXT',
                'RAISE', 'REQUIRE_SELF', 'REQUIRE_SELF_BARE', 'SET_EXC', 'FAIL',
                'NO_KEYWORDS_RET', 'NO_KEYWORDS_TP_INIT_RET',
                'OBJ_LOCK', 'OBJ_UNLOCK', 'OBJ_LOCK2', 'OBJ_UNLOCK2',
                'RT_LOCK', 'RT_UNLOCK', 'RT_LOCK_GATED', 'RT_UNLOCK_GATED',
+               'IC_READ_LOCK_VM', 'IC_READ_UNLOCK_VM',
                'ALLOW_THREADS_BEGIN', 'ALLOW_THREADS_END', 'BLOCKING_CALL',
                'VISIT_PTR', 'VISIT_V', 'V_PACK_I64')
 CALLS_RE = r'^\s*(?:call\s|(?:%s)\b)' % '|'.join(CALL_MACROS)
@@ -1277,6 +1278,7 @@ def check_no_split_value(files, headers):
 VM_TS_MACROS = re.compile(
     r'\b(INCREF_V_VM|DECREF_V_VM|XDECREF_V_VM|DECREF_V_LEAF|XDECREF_V_LEAF|'
     r'INCREF_OBJ_VM|INCREF_VM|DECREF_VM|DECREF_REG_VM|DECREF_REG_LEAF|'
+    r'DECREF_OBJ_VM|DECREF_OBJ_LEAF|'
     r'CLEAR_ATTR_ERROR_PENDING_VM|PUBLISH_SP_VM|PUBLISH_IP_VM|LOAD_CO_NAMES)\b'
 )
 
@@ -1285,7 +1287,8 @@ R15_WRITE = re.compile(
     r'shl|shr|sar|pop|not|neg|xchg|cmov\w+|VPOP|VPEEK|DUNDER_EXC_SAVE)\s+'
     r'r15[dwb]?\b|'
     r'(?:VPUSH_INT|VPUSH_FLOAT|INCREF_V(?:_VM)?|DECREF_V(?:_VM|_LEAF)?|'
-    r'XDECREF_V(?:_VM|_LEAF)?|INCREF_OBJ(?:_VM)?|V_IS_INT|V_IS_FLOAT|'
+    r'XDECREF_V(?:_VM|_LEAF)?|INCREF_OBJ(?:_VM)?|DECREF_OBJ(?:_VM|_LEAF)?|'
+    r'INIT_OBJ_RC_S|V_IS_INT|V_IS_FLOAT|'
     r'V_TEST_PTR|V_FROM_F64|V_FROM_I64|V_PACK_I64)\s+[^,\n]+,\s*r15[dwb]?\b)'
 )
 
@@ -1351,7 +1354,7 @@ def check_handler_vm_regs(files):
 LAZY_NEEDS_PUB = re.compile(
     r'\b(?:call|RAISE|raise_exception|eval_exception_unwind|'
     r'ERR_NULL_JUMP|ERR_M1_JUMP|ERR_PENDING_JUMP|'
-    r'DECREF_V_VM|XDECREF_V_VM|DECREF_REG_VM|DECREF_VM)\b'
+    r'DECREF_V_VM|XDECREF_V_VM|DECREF_REG_VM|DECREF_OBJ_VM|DECREF_VM)\b'
 )
 LAZY_PUB = re.compile(r'\b(?:PUBLISH_FRAME|CHECK_EVAL_SIGNALS)\b')
 LAZY_LEAF_OK = frozenset(('op_interpreter_exit',))
@@ -1380,10 +1383,13 @@ def check_lazy_publish(files):
                             "from DISPATCH and use PUBLISH_FRAME on non-leaf paths"))
                 break
 
-    # 2. Verify eval_hook_thunk and every non-leaf opcode_table handler publish.
+    # 2. Verify eval_hook_thunk and every non-leaf opcode_table(_s1) handler publish.
     ev = open('src/eval.asm').read()
-    tm = re.search(r'opcode_table:(.*?)(?:\n\S|\Z)', ev, re.S)
-    handlers = set(re.findall(r'dq\s+(op_\w+)', tm.group(1))) | {'eval_hook_thunk'}
+    handlers = {'eval_hook_thunk'}
+    for tbl in ('opcode_table', 'opcode_table_s1'):
+        tm = re.search(r'^%s:(.*?)(?:\n\S|\Z)' % tbl, ev, re.M | re.S)
+        if tm:
+            handlers |= set(re.findall(r'dq\s+(op_\w+)', tm.group(1)))
     for path in files:
         src = open(path).read()
         for m in re.finditer(
@@ -1405,6 +1411,267 @@ def check_lazy_publish(files):
                                 "add PUBLISH_FRAME at handler entry or on the slow path "
                                 "before any VPOP/call/RAISE: %s" % code.strip()))
                     break
+    return bad
+
+
+# Canonical 64-bit GPR names for ABI contract verification.
+_REG64 = {}
+for _r, _aliases in (
+    ('rax', ('rax', 'eax', 'ax', 'al', 'ah')),
+    ('rcx', ('rcx', 'ecx', 'cx', 'cl', 'ch')),
+    ('rdx', ('rdx', 'edx', 'dx', 'dl', 'dh')),
+    ('rbx', ('rbx', 'ebx', 'bx', 'bl', 'bh')),
+    ('rsi', ('rsi', 'esi', 'si', 'sil')),
+    ('rdi', ('rdi', 'edi', 'di', 'dil')),
+    ('rbp', ('rbp', 'ebp', 'bp', 'bpl')),
+    ('rsp', ('rsp', 'esp', 'sp', 'spl')),
+    ('r8',  ('r8',  'r8d',  'r8w',  'r8b')),
+    ('r9',  ('r9',  'r9d',  'r9w',  'r9b')),
+    ('r10', ('r10', 'r10d', 'r10w', 'r10b')),
+    ('r11', ('r11', 'r11d', 'r11w', 'r11b')),
+    ('r12', ('r12', 'r12d', 'r12w', 'r12b')),
+    ('r13', ('r13', 'r13d', 'r13w', 'r13b')),
+    ('r14', ('r14', 'r14d', 'r14w', 'r14b')),
+    ('r15', ('r15', 'r15d', 'r15w', 'r15b')),
+):
+    for _a in _aliases:
+        _REG64[_a] = _r
+
+SYSV_CALLER_SAVED = frozenset(('rax', 'rcx', 'rdx', 'rsi', 'rdi', 'r8', 'r9', 'r10', 'r11'))
+LEAF_PRESERVE_MACROS = frozenset(('OBJ_LOCK', 'OBJ_UNLOCK', 'OBJ_LOCK2', 'OBJ_UNLOCK2',
+                                  'RT_LOCK', 'RT_UNLOCK', 'RT_LOCK_GATED', 'RT_UNLOCK_GATED',
+                                  'IC_READ_LOCK_VM', 'IC_READ_UNLOCK_VM'))
+
+_WRITE_DST_RE = re.compile(
+    r'^(?:lock\s+)?(?:mov|movzx|movsx|movsxd|lea|add|sub|xor|or|and|inc|dec|'
+    r'not|neg|shl|shr|sar|sal|rol|ror|imul|cmov\w+|set\w+|bsf|bsr|pop|bswap|'
+    r'INCREF_OBJ(?:_VM)?|V_FROM_I64|V_TO_I64|V_FROM_F64|V_TO_F64|V_IS_INT|'
+    r'V_IS_FLOAT|V_TEST_PTR|RET_NULL|RET_NONE|RET_TRUE|RET_FALSE)\b\s*(.*)$'
+)
+
+
+def _docblock_above(lines, func_idx):
+    j = func_idx - 1
+    while j >= 0:
+        s = lines[j].strip()
+        if not s or s.startswith('global ') or s.startswith('extern ') \
+                or s.startswith('align ') or re.match(r'^\w+\s+equ\b', s) \
+                or (s.startswith(';') and not s.startswith(';;')):
+            j -= 1
+            continue
+        break
+    if j < 0 or not lines[j].startswith(';;'):
+        return []
+    k = j
+    while k >= 0 and lines[k].startswith(';;'):
+        k -= 1
+    return lines[k + 1:j + 1]
+
+
+def _written_gprs(body, preserve_syms):
+    """Return (written_regs, called_non_preserve, tail_non_preserve)."""
+    written = set()
+    called_non_preserve = []
+    tail_non_preserve = []
+    local_labels = set(re.findall(r'^(\.?\w+):', body, re.M))
+
+    for raw in body.splitlines():
+        code = raw.split(';', 1)[0].strip()
+        if not code or code.endswith(':'):
+            continue
+        op = code.split()[0]
+        if op == 'syscall':
+            written |= {'rax', 'rcx', 'r11'}
+            continue
+        if op in ('cdq', 'cqo'):
+            written.add('rdx')
+            continue
+        if op in ('mul', 'div', 'idiv'):
+            written |= {'rax', 'rdx'}
+            continue
+        if op == 'lock':
+            rest = code[4:].strip()
+            if rest.startswith('cmpxchg'):
+                written.add('rax')
+            continue
+        if op == 'cmpxchg':
+            written.add('rax')
+            continue
+        if op in ('xchg', 'xadd'):
+            ops = [o.strip() for o in code[len(op):].split(',')]
+            for o in ops:
+                r = _REG64.get(o)
+                if r:
+                    written.add(r)
+            continue
+        if op in ('RET_NULL', 'RET_NONE', 'RET_TRUE', 'RET_FALSE'):
+            written.add('rax')
+            continue
+        if op == 'RET_BOOL_RAX':
+            written |= {'rax', 'rdx'}
+            continue
+        if op in ('INCREF_V', 'INCREF_V_VM', 'INCREF_OBJ', 'INCREF_OBJ_VM'):
+            ops = [o.strip() for o in code[len(op):].split(',')]
+            if len(ops) >= 2 and ops[1] in _REG64:
+                written.add(_REG64[ops[1]])
+            continue
+        if op == 'call':
+            tgt = code.split()[1]
+            if tgt not in local_labels and tgt not in preserve_syms:
+                called_non_preserve.append(tgt)
+            continue
+        if op in CALL_MACROS:
+            if op not in LEAF_PRESERVE_MACROS:
+                called_non_preserve.append(op)
+            continue
+        if op == 'jmp':
+            tgt = code.split()[1]
+            if tgt not in local_labels and not tgt.startswith('[') and tgt not in preserve_syms:
+                tail_non_preserve.append(tgt)
+            continue
+        m = _WRITE_DST_RE.match(code)
+        if m:
+            rest = m.group(1)
+            if rest:
+                dst = rest.split(',', 1)[0].strip()
+                r = _REG64.get(dst)
+                if r:
+                    written.add(r)
+                # Two-operand macros whose 2nd arg is scratch (V_IS_INT, V_TEST_PTR, V_FROM_I64, V_FROM_F64)
+                if op in ('V_IS_INT', 'V_IS_FLOAT', 'V_TEST_PTR', 'V_FROM_I64', 'V_FROM_F64'):
+                    parts = [p.strip() for p in rest.split(',')]
+                    if len(parts) >= 2 and parts[1] in _REG64:
+                        written.add(_REG64[parts[1]])
+                    if op in ('V_IS_INT', 'V_IS_FLOAT', 'V_TEST_PTR') and r:
+                        written.discard(r)
+    return written, called_non_preserve, tail_non_preserve
+
+
+def check_abi_contracts(files):
+    """Verify documented `;; ABI: leaf` and `;; ABI: preserve` contracts.
+
+    - `;; ABI: leaf`: must be DEF_FUNC_BARE, touch no callee-saved register,
+      and make no non-preserve calls (cold tail `jmp` is allowed unless
+      `;; Clobbers:` is explicitly declared).  If `;; Clobbers:` is declared,
+      every written GPR must appear in it.
+    - `;; ABI: preserve`: every written GPR not listed in `;; Clobbers:`
+      (default `none`) must be saved and restored via push/pop, and any call
+      to a non-preserve callee requires saving all non-clobbered SysV
+      caller-saved registers.
+    """
+    # Pass 1: discover all `;; ABI:`-annotated functions and their metadata.
+    parsed = []
+    preserve_syms = set()
+    for path in files:
+        src = open(path).read()
+        if 'ABI:' not in src:
+            continue
+        lines = src.splitlines()
+        for m in re.finditer(r'^(DEF_FUNC(?:_LOCAL|_BARE)?)\s+(\w+)([^\n]*)$(?:(.*?)^END_FUNC)',
+                             src, re.M | re.S):
+            form, name, body = m.group(1), m.group(2), m.group(4)
+            func_line = src[:m.start()].count('\n')
+            doc = _docblock_above(lines, func_line)
+            abi = None
+            clobbers = None
+            for dl in doc:
+                am = re.match(r'^;;\s*ABI:\s*(\S+)', dl)
+                if am:
+                    abi = am.group(1)
+                cm = re.match(r'^;;\s*Clobbers:\s*(.+)$', dl)
+                if cm:
+                    clobbers = cm.group(1).strip()
+            if abi is not None:
+                parsed.append((path, func_line + 1, form, name, body, abi, clobbers))
+                if abi == 'preserve':
+                    preserve_syms.add(name)
+
+    bad = []
+    for path, lineno, form, name, body, abi, clobbers_raw in parsed:
+        if abi not in ('leaf', 'preserve'):
+            bad.append((path, lineno,
+                        "%s has invalid or missing `;; ABI:` (%r)" % (name, abi),
+                        "use `;; ABI: leaf` or `;; ABI: preserve`"))
+            continue
+
+        clobbers = None
+        if clobbers_raw is not None:
+            if clobbers_raw.lower() == 'none':
+                clobbers = set()
+            else:
+                clobbers = set()
+                unknown = []
+                for tok in re.split(r'[,\s]+', clobbers_raw):
+                    if not tok or tok.lower() == 'flags':
+                        continue
+                    r = _REG64.get(tok.lower())
+                    if r:
+                        clobbers.add(r)
+                    else:
+                        unknown.append(tok)
+                if unknown:
+                    bad.append((path, lineno,
+                                "%s has unknown Clobbers register(s): %s"
+                                % (name, ", ".join(unknown)),
+                                "list canonical 64-bit GPRs (e.g. rax, rdx) or `none`"))
+                    continue
+
+        written, called_non_pres, tail_non_pres = _written_gprs(body, preserve_syms)
+        written.discard('rsp')
+
+        if abi == 'leaf':
+            if form != 'DEF_FUNC_BARE':
+                bad.append((path, lineno,
+                            "ABI: leaf function %s must use DEF_FUNC_BARE" % name,
+                            "found %s" % form))
+            cs_written = sorted(written & (set(CALLEE_SAVED) | {'rbp'}))
+            if cs_written:
+                bad.append((path, lineno,
+                            "ABI: leaf function %s writes callee-saved %s"
+                            % (name, ", ".join(cs_written)),
+                            "move slow work to a cold helper"))
+            if called_non_pres:
+                bad.append((path, lineno,
+                            "ABI: leaf function %s calls non-preserve %s"
+                            % (name, ", ".join(sorted(set(called_non_pres)))),
+                            "use a cold tail jump or remove ABI: leaf"))
+            if clobbers is not None:
+                if tail_non_pres:
+                    bad.append((path, lineno,
+                                "ABI: leaf %s declares Clobbers but tail-jumps to %s"
+                                % (name, ", ".join(sorted(set(tail_non_pres)))),
+                                "drop Clobbers or tail-jump only to ABI: preserve"))
+                extra = sorted(written - clobbers)
+                if extra:
+                    bad.append((path, lineno,
+                                "ABI: leaf %s writes undeclared register(s) %s"
+                                % (name, ", ".join(extra)),
+                                "declared Clobbers: %s" % (clobbers_raw or "none")))
+        else:
+            # ABI: preserve
+            allowed = clobbers if clobbers is not None else set()
+            stripped = "\n".join(l.split(';', 1)[0] for l in body.splitlines())
+            pushed = set(re.findall(r'^\s*push\s+(\w+)\s*$', stripped, re.M))
+            popped = set(re.findall(r'^\s*pop\s+(\w+)\s*$', stripped, re.M))
+            saved = {_REG64[r] for r in (pushed & popped) if r in _REG64}
+            if form != 'DEF_FUNC_BARE':
+                saved.add('rbp')
+            # Every written register must be saved/restored or in Clobbers.
+            unpreserved = sorted(written - saved - allowed)
+            if unpreserved:
+                bad.append((path, lineno,
+                            "ABI: preserve %s modifies unpreserved register(s) %s"
+                            % (name, ", ".join(unpreserved)),
+                            "push/pop them or list them in `;; Clobbers:`"))
+            # Any call to a non-preserve helper clobbers SysV caller-saved regs.
+            if called_non_pres or tail_non_pres:
+                miss = sorted(SYSV_CALLER_SAVED - saved - allowed)
+                if miss:
+                    bad.append((path, lineno,
+                                "ABI: preserve %s calls/jumps to %s without saving %s"
+                                % (name, ", ".join(sorted(set(called_non_pres + tail_non_pres))),
+                                   ", ".join(miss)),
+                                "save all non-clobbered caller-saved GPRs"))
     return bad
 
 
@@ -1445,7 +1712,8 @@ def main():
                 + check_saved_writes(everything)
                 + check_no_split_value(everything, headers)
                 + check_handler_vm_regs(everything)
-                + check_lazy_publish(everything))
+                + check_lazy_publish(everything)
+                + check_abi_contracts(everything))
     for path, n, what, detail in problems:
         where = "%s:%d" % (path, n) if n else path
         print("%s: %s\n    %s" % (where, what, detail))

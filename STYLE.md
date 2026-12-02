@@ -50,6 +50,7 @@ runs inside `make check`.
 | No legacy split-value `(payload, tag)` macros (`V_PACK`, `V_UNPACK`, `*_VAL`, etc.) or `TAG_*` constants in `.asm` or `.inc` | `check_no_split_value` | error |
 | No opcode handler writes pinned `r15` (`ThreadState*`); no non-handler invokes `*_VM` / `*_LEAF` / `LOAD_CO_NAMES` or reads `[r15 + ThreadState.*]` without setting `r15` | `check_handler_vm_regs` | error |
 | `DISPATCH` never writes `disp_ip`/`disp_sp`; `eval_hook_thunk` and every non-leaf handler execute `PUBLISH_FRAME` (or `CHECK_EVAL_SIGNALS`) before any `call`/`RAISE`/`ERR_*_JUMP`/`*_VM` decref | `check_lazy_publish` | error |
+| Functions with `;; ABI: leaf` / `;; ABI: preserve` and optional `;; Clobbers:` obey their frameless, call, and register-preservation contracts | `check_abi_contracts` | error |
 
 Lint's reach depends on structure: `DEF_FUNC*` and `END_FUNC` must sit flush at
 column 0, and every function must have a matching `END_FUNC`.
@@ -245,6 +246,19 @@ Heavy separator for every function, exactly 79 columns (`;; ` + 76 `=`):
 - Include a `Fails:` line (`Fails: 0`, `Fails: 0?`, or `Fails: -1`) whenever a
   called function can set an exception and return an error sentinel (see
   [Error Handling](#error-handling)).
+- Internal calling conventions (verified by `check_abi_contracts` in `lint.py`):
+  - `;; ABI: leaf` — frameless (`DEF_FUNC_BARE`), zero callee-saved writes, no
+    non-preserve `call` on the fast path (cold tail `jmp` to a slow helper is
+    allowed). Optional `;; Clobbers: <regs>` pins the exact modified GPR set
+    (no non-preserve tail `jmp` when `Clobbers:` is present).
+  - `;; ABI: preserve` — preserves every GPR except those listed in
+    `;; Clobbers:` (default `none`). Auto-discovered by `tests/align_probe.py`
+    so macros may invoke it without 16-byte stack alignment padding.
+- Ownership transfer (`*_steal*` helpers): consumed parameters follow
+  **steal-on-success** semantics — ownership transfers to the container iff the
+  callee returns success (`0`); on failure (`-1`), the caller retains ownership
+  (matching opcode handler Rule A unwind balance). Duplicates or overwritten
+  entries are released *after* `OBJ_UNLOCK`.
 
 ## Comments
 
@@ -418,9 +432,11 @@ Every heap object begins with the 24-byte `PyObject` header:
 | `+12` | `ob_mutex` | `resd 1` | Direct 32-bit Linux futex lock |
 | `+16` | `ob_type` | `resq 1` | `PyTypeObject*` |
 
-- Initialize freshly allocated non-GC objects with `INIT_OBJ_RC reg` (sets
-  `ob_ref_local = 1`, `ob_ref_shared = 0`, `ob_tid = gs:ThreadState.ts_tid`,
-  `ob_mutex = 0`). `gc_alloc` initializes the header automatically.
+- Initialize freshly allocated non-GC objects with `INIT_OBJ_RC reg` (or
+  scratch-aware `INIT_OBJ_RC_S reg, scratch` on hot allocation paths to avoid
+  `push`/`pop`; sets `ob_ref_local = 1`, `ob_ref_shared = 0`,
+  `ob_tid = gs:ThreadState.ts_tid`, `ob_mutex = 0`). `gc_alloc` initializes the
+  header automatically.
 - Static immortal objects (types, singletons) start with:
   ```nasm
       dq 0x00000000FFFFFFFF       ; ob_ref_local=IMMORTAL, ob_ref_shared=0
@@ -572,12 +588,13 @@ See `valuebox.md` for the 64-bit NaN-boxed encoding.
 |------|----------|
 | `call obj_decref` / `call obj_incref` | Pointer already in `rdi`; NULL-safe, BRC-aware, out of line (default) |
 | `INCREF reg` | Known non-NULL heap pointer, inline BRC fast path (preserves all GPRs) |
-| `INCREF_OBJ reg, scratch` | Known non-NULL heap pointer, inline BRC fast path using explicit scratch |
+| `INCREF_OBJ reg, scratch` / `INCREF_OBJ_VM reg, scratch` | Known non-NULL heap pointer, inline BRC fast path using explicit scratch (no `push`/`pop`) |
 | `DECREF_REG reg` | Known non-NULL heap pointer, inline BRC fast path; clobbers `rdi` |
+| `DECREF_OBJ reg, scratch` / `DECREF_OBJ_VM reg, scratch` | Known non-NULL heap pointer, inline BRC fast path using explicit scratch (no `push`/`pop`); clobbers `rdi` on slow path |
 | `INCREF_V value, scratch` | Any Value; no-op unless non-NULL pointer |
 | `DECREF_V value, scratch` | Any Value; NULL-safe, BRC-aware |
 | `XDECREF_V value, scratch` | Alias of `DECREF_V` for readability at nullable sites |
-| `DECREF_V_LEAF value, scratch` / `DECREF_REG_LEAF reg` | Pure-leaf opcode handlers (no prior `PUBLISH_FRAME`; `r12 == PyFrame*` and `rbx == ip + 2` intact): publishes `disp_ip` only on cold refcount-zero dealloc |
+| `DECREF_V_LEAF value, scratch` / `DECREF_OBJ_LEAF reg, scratch` / `DECREF_REG_LEAF reg` | Pure-leaf opcode handlers (no prior `PUBLISH_FRAME`; `r12 == PyFrame*` and `rbx == ip + 2` intact): publishes `disp_ip` only on cold refcount-zero dealloc (`DECREF_OBJ_LEAF` avoids `push`/`pop`) |
 
 - **`INCREF` does not check for NULL or immediates.** Use `INCREF_V` for
   arbitrary Values or `call obj_incref` for nullable pointers.
@@ -590,7 +607,7 @@ See `valuebox.md` for the 64-bit NaN-boxed encoding.
 
 | Macro | Notes |
 |-------|-------|
-| `DISPATCH` | Decode and jump via `opcode_dispatch_table`; clobbers `rax`, `rcx`, `rdx`; advances `rbx` by 2; never returns |
+| `DISPATCH` / `DISPATCH_S1` | Decode and jump via `opcode_dispatch_table` (State 0) or `opcode_dispatch_table_s1` (State 1, TOS in `r14`; spills under `NO_STACK_CACHE=1`); clobbers `rax`, `rcx`, `rdx`; advances `rbx` by 2; never returns |
 | `CSTRING reg, "text"` | Inline `.rodata` string; always returns to `.text` |
 | `CSTRING_DUNDER reg, "name"` | Inline `.rodata` dunder string |
 | `LOAD_CO_NAMES reg` | Load `gs:ThreadState.eval_co_names` |

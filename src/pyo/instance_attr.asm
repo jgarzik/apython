@@ -535,12 +535,17 @@ DEF_FUNC type_refresh_attr_flags
 
     extern type_lock
     RT_LOCK_GATED type_lock
-    call type_bump_version
+
+    ; Compute all refreshed flags in r13 FIRST, then publish them atomically
+    ; via lock cmpxchg BEFORE stamping the new tp_version.  Never transiently
+    ; clear TYPE_FLAG_MRO_HAS_DATA_DESCR / TYPE_FLAG_HAS_DEL while concurrent
+    ; readers inspect tp_flags.
+    xor r13d, r13d                      ; r13 = new flag bitmask
 
     lea rsi, [rel ig_getattribute_name]
     call dunder_lookup
     V_TEST_PTR rax, rdx
-    ja .trg_clear               ; nothing in the MRO, or not a pointer
+    ja .trg_data_descr                  ; nothing in the MRO, or not a pointer
     mov rcx, [rax + PyObject.ob_type]
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
     jz .trg_drop_set
@@ -549,22 +554,13 @@ DEF_FUNC type_refresh_attr_flags
     jne .trg_drop_set
     mov rdi, rax
     call obj_decref
-    jmp .trg_clear
+    jmp .trg_data_descr
 .trg_drop_set:
     mov rdi, rax
     call obj_decref
-.trg_set:
-    lock or qword [rbx + PyTypeObject.tp_flags], TYPE_FLAG_GETATTRIBUTE_OVERRIDDEN
-    jmp .trg_data_descr
-.trg_clear:
-    mov rax, TYPE_FLAG_GETATTRIBUTE_OVERRIDDEN
-    not rax
-    lock and [rbx + PyTypeObject.tp_flags], rax
+    or r13, TYPE_FLAG_GETATTRIBUTE_OVERRIDDEN
 
 .trg_data_descr:
-    mov rax, TYPE_FLAG_MRO_HAS_DATA_DESCR | TYPE_FLAG_HEAP_DATA_DESCR
-    not rax
-    lock and [rbx + PyTypeObject.tp_flags], rax
     mov r12, rbx                        ; the MRO walker
 .trg_mro:
     test r12, r12
@@ -575,25 +571,36 @@ DEF_FUNC type_refresh_attr_flags
     call dict_has_data_descr
     test eax, eax
     jz .trg_mro_next
-    lock or qword [rbx + PyTypeObject.tp_flags], TYPE_FLAG_MRO_HAS_DATA_DESCR
+    or r13, TYPE_FLAG_MRO_HAS_DATA_DESCR
     test qword [r12 + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
     jz .trg_mro_next
-    lock or qword [rbx + PyTypeObject.tp_flags], TYPE_FLAG_HEAP_DATA_DESCR
+    or r13, TYPE_FLAG_HEAP_DATA_DESCR
     jmp .trg_has_del
 .trg_mro_next:
     MRO_NEXT r12, rbx
     jmp .trg_mro
 
 .trg_has_del:
-    mov rax, TYPE_FLAG_HAS_DEL
-    not rax
-    lock and [rbx + PyTypeObject.tp_flags], rax
     mov rdi, rbx
     lea rsi, [rel trg_del_name]
     call dunder_exists
     test eax, eax
-    jz .trg_children
-    lock or qword [rbx + PyTypeObject.tp_flags], TYPE_FLAG_HAS_DEL
+    jz .trg_publish_flags
+    or r13, TYPE_FLAG_HAS_DEL
+
+.trg_publish_flags:
+    mov r8, ~(TYPE_FLAG_GETATTRIBUTE_OVERRIDDEN | TYPE_FLAG_MRO_HAS_DATA_DESCR | \
+              TYPE_FLAG_HEAP_DATA_DESCR | TYPE_FLAG_HAS_DEL)
+.trg_cas:
+    mov rax, [rbx + PyTypeObject.tp_flags]
+    mov rdx, rax
+    and rdx, r8
+    or rdx, r13
+    lock cmpxchg [rbx + PyTypeObject.tp_flags], rdx
+    jne .trg_cas
+
+    mov rdi, rbx
+    call type_bump_version
 
 .trg_children:
     RT_UNLOCK_GATED type_lock
@@ -646,6 +653,55 @@ END_FUNC type_refresh_attr_flags
 %endmacro
 
 ;; ============================================================================
+;; inst_dict_get(rdi=instance, rsi=name) -> rax=owned Value (0 on miss/error),
+;;                                          rdx=dict_get error code (-1 or -2)
+;;
+;; Safe instance-dict lookup: in single-threaded mode tail-calls dict_get;
+;; when rt_threaded != 0 pins inst_dict under OBJ_LOCK inst so concurrent
+;; `obj.__dict__ = new_dict` cannot free the dict during dict_get.
+;; ============================================================================
+DEF_FUNC_LOCAL inst_dict_get, 8         ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    extern rt_threaded
+    cmp byte [rel rt_threaded], 0
+    jne .idg_mt
+    LOAD_INST_DICT rdi, rbx, .idg_miss
+    test rdi, rdi
+    jz .idg_miss
+    pop rbx
+    leave
+    jmp dict_get
+.idg_mt:
+    OBJ_LOCK rbx
+    LOAD_INST_DICT rax, rbx, .idg_mt_unlock_miss
+    test rax, rax
+    jz .idg_mt_unlock_miss
+    INCREF_OBJ rax, rcx
+    OBJ_UNLOCK rbx
+    mov rbx, rax
+    mov rdi, rbx
+    call dict_get                       ; err: forwarded to caller via rax/rdx
+    push rax
+    push rdx                            ; 2 pushes = 16-aligned
+    mov rdi, rbx
+    call obj_decref
+    pop rdx
+    pop rax
+    pop rbx
+    leave
+    ret
+.idg_mt_unlock_miss:
+    OBJ_UNLOCK rbx
+.idg_miss:
+    xor eax, eax
+    mov rdx, -1
+    pop rbx
+    leave
+    ret
+END_FUNC inst_dict_get
+
+;; ============================================================================
 ;; instance_getattr_default(PyInstanceObject *self, PyObject *name,
 ;;                          int64_t *from_inst_dict_or_null,
 ;;                          ecx = 1 to accept a method UNBOUND) -> Value
@@ -662,6 +718,7 @@ END_FUNC type_refresh_attr_flags
 ;; set it is a hook saying absent; with anything else pending it is a failure.
 ;; Fails: 0?
 ;; ============================================================================
+
 IG_NAME   equ 8
 IG_ORIGIN equ 16        ; the type the MRO walk started from
 IG_DESCR1 equ 24        ; 1 when the MRO was consulted BEFORE the dict
@@ -704,11 +761,9 @@ DEF_FUNC instance_getattr_default, IG_FRAME
 .inst_dict_first:
 
     ; Check self's instance dict first; a type may have none at all.
-    LOAD_INST_DICT rdi, rbx, .check_type_dict
-    test rdi, rdi
-    jz .check_type_dict
+    mov rdi, rbx
     mov rsi, r12
-    call dict_get
+    call inst_dict_get
     ERR_DICT_GET .getattr_unwind
     test rax, rax
     jnz .found_inst
@@ -734,11 +789,9 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     cmp qword [rbp - IG_DESCR1], 0
     je .not_found
     mov qword [rbp - IG_DESCR1], 0
-    LOAD_INST_DICT rdi, rbx, .not_found
-    test rdi, rdi
-    jz .not_found
+    mov rdi, rbx
     mov rsi, [rbp - IG_NAME]
-    call dict_get
+    call inst_dict_get
     ERR_DICT_GET .getattr_unwind
     test rax, rax
     jnz .found_inst
@@ -791,11 +844,9 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     ; IG_HELD already holds our owned ref across the instance dict lookup.
     push rax
     sub rsp, 8
-    LOAD_INST_DICT rdi, rbx, .ft_no_inst
-    test rdi, rdi
-    jz .ft_no_inst
+    mov rdi, rbx
     mov rsi, [rbp - IG_NAME]
-    call dict_get
+    call inst_dict_get
     ERR_DICT_GET .ig_dict_raised
     test rax, rax
     jz .ft_no_inst
@@ -1443,9 +1494,31 @@ SA_ARG_SZ   equ 32
     jz .sa_layout_weakref
 .sa_plain_name:
     ; No slot found. Fall back to the instance dict.
+    ; In free-threaded mode, pin inst_dict under OBJ_LOCK rbx so concurrent
+    ; `obj.__dict__ = new_dict` cannot free it during dict_set / dict_del_opt.
+    xor r14d, r14d                      ; r14 = pinned dict to decref (0 in ST)
+    extern rt_threaded
+    cmp byte [rel rt_threaded], 0
+    jne .sa_plain_mt
     LOAD_INST_DICT rdi, rbx, .sa_no_dict_slot
     test rdi, rdi
     jnz .sa_have_dict
+    jmp .sa_no_dict_yet
+.sa_plain_mt:
+    OBJ_LOCK rbx
+    LOAD_INST_DICT rdi, rbx, .sa_plain_mt_no_slot
+    test rdi, rdi
+    jz .sa_plain_mt_null
+    INCREF_OBJ rdi, rcx
+    mov r14, rdi
+    OBJ_UNLOCK rbx
+    jmp .sa_have_dict
+.sa_plain_mt_no_slot:
+    OBJ_UNLOCK rbx
+    jmp .sa_no_dict_slot
+.sa_plain_mt_null:
+    OBJ_UNLOCK rbx
+.sa_no_dict_yet:
 
     ; inst_dict is NULL — check if __slots__ class (can't set arbitrary attrs)
     mov rax, [rbx + PyObject.ob_type]
@@ -1464,10 +1537,23 @@ SA_ARG_SZ   equ 32
     test rdi, rdi
     jnz .sa_dict_race_lost
     STORE_INST_DICT rbx, r14, rcx, .sa_unlock_no_dict
+    cmp byte [rel rt_threaded], 0
+    je .sa_dict_pub_st
+    INCREF_OBJ r14, rcx
+    OBJ_UNLOCK rbx
+    mov rdi, r14
+    mov [rsp], r14                      ; pop r14 below keeps pinned ref
+    jmp .sa_dict_ready
+.sa_dict_pub_st:
     OBJ_UNLOCK rbx
     mov rdi, r14
     jmp .sa_dict_ready
 .sa_dict_race_lost:
+    cmp byte [rel rt_threaded], 0
+    je .sa_dict_race_st
+    INCREF_OBJ rdi, rcx
+    mov [rsp], rdi                      ; pop r14 below keeps pinned ref
+.sa_dict_race_st:
     OBJ_UNLOCK rbx
     push rdi
     push rdi
@@ -1499,7 +1585,16 @@ SA_ARG_SZ   equ 32
     jz .sa_dict_del
     mov rsi, r12                ; name
     mov rdx, r13                ; value
-    call dict_set
+    call dict_set               ; err: checked via ERR_M1 after releasing pinned dict
+    test r14, r14
+    jz .sa_dict_set_chk
+    push rax
+    push rax
+    mov rdi, r14
+    call obj_decref
+    pop rax
+    pop rcx
+.sa_dict_set_chk:
     ERR_M1 .sa_fail
 .sa_ok:
     xor eax, eax
@@ -1514,6 +1609,15 @@ SA_ARG_SZ   equ 32
     mov rsi, r12                ; name
     extern dict_del_opt
     call dict_del_opt           ; -1 when it was never there -- err: the key is an attribute name, a str
+    test r14, r14
+    jz .sa_dict_del_chk
+    push rax
+    push rax
+    mov rdi, r14
+    call obj_decref
+    pop rax
+    pop rcx
+.sa_dict_del_chk:
     test eax, eax
     jnz .sa_del_missing
     jmp .sa_ok
@@ -1621,12 +1725,24 @@ SA_ARG_SZ   equ 32
 .sa_class_no_wr_pre:
     mov rdi, r13
     call obj_incref
+    OBJ_LOCK rbx
     mov rdi, r13
     xchg [rbx + PyObject.ob_type], rdi
+    OBJ_UNLOCK rbx
     test qword [rdi + PyTypeObject.tp_flags], TYPE_FLAG_WEAKREF
     jz .sa_class_no_wr_post
     lock or qword [r13 + PyTypeObject.tp_flags], TYPE_FLAG_WEAKREF
 .sa_class_no_wr_post:
+    extern rt_threaded
+    cmp byte [rel rt_threaded], 0
+    je .sa_class_decref_old
+    push rdi
+    push rdi
+    extern ic_read_quiesce
+    call ic_read_quiesce
+    pop rdi
+    pop rax
+.sa_class_decref_old:
     call obj_decref
     jmp .sa_ok
 .sa_class_del_err:

@@ -59,6 +59,19 @@ ifdef POOL_TINY
 NASMFLAGS += -DAP_SPAN_TINY
 endif
 
+# NO_STACK_CACHE=1 disables the 1-slot register-cached operand stack (r14 /
+# State-1 dispatch table), materializing TOS onto the memory stack at every
+# DISPATCH_S1 for clean A/B benchmarking and regression isolation.
+ifdef NO_STACK_CACHE
+NASMFLAGS += -DNO_STACK_CACHE
+endif
+
+# NO_THREADED_IC=1 disables free-threaded inline caches and quickening (reverts
+# to deopting/skipping ICs when rt_threaded != 0) for clean MT A/B benchmarking.
+ifdef NO_THREADED_IC
+NASMFLAGS += -DNO_THREADED_IC
+endif
+
 CC = cc
 # -lm is for complex: hypot, pow, atan2, exp, log, cos and sin, which
 # src/pyo/complex.asm calls for the general complex power and for abs().

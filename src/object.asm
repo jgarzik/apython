@@ -31,6 +31,8 @@ extern type_call
 
 ;; ============================================================================
 ;; obj_incref(PyObject *obj) -> nothing
+;; ABI: preserve
+;; Clobbers: none
 ;; Biased increment reference count; NULL-safe.  Preserves ALL GPRs (matching
 ;; the historical single-instruction `inc` contract callers rely on).
 ;; ============================================================================

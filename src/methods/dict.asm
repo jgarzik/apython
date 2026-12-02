@@ -696,77 +696,24 @@ END_FUNC dict_method_update
 
 ;; ============================================================================
 ;; dict_method_setdefault(args, nargs) -> value
-;; args[0]=self, args[1]=key, args[2]=default (optional, default=None)
+;; ABI: leaf
+;; Fails: 0
+;; args[0]=self, args[1]=key, optional args[2]=default (None).
+;; Tail-jumps into single-pass dict_setdefault.
 ;; ============================================================================
-DEF_FUNC dict_method_setdefault, 8            ; 5 pushes, so rsp is 16-aligned
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-
-    mov rbx, [rdi]          ; self (dict)
-    mov r12, [rdi + 8]      ; args[1], the key Value
-    mov r13, rsi            ; nargs
-
-    ; Save args ptr for default value access
-    push rdi
-
-    mov rdi, rbx
-    mov rsi, r12
-    call dict_get
-    ERR_PENDING .sd_fail_args
-    test rax, rax           ; a Value, and 0 is the only miss
-    jnz .sd_found
-
-    ; Not found - determine default value
-    pop rdi                 ; restore args ptr
-    cmp r13, 3
-    jl .sd_use_none
-    mov r13, [rdi + 16]     ; args[2], the default
-    jmp .sd_set_default
-
-.sd_use_none:
-    lea r13, [rel none_singleton]
-
-.sd_set_default:
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, r13
-    call dict_set
-    ERR_M1 .sd_fail
-
-    mov rax, r13
-    INCREF_V rax, rdx
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.sd_found:
-    add rsp, 8              ; discard saved args ptr (dict_get already returned owned Value)
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.sd_fail_args:
-    add rsp, 8              ; discard saved args ptr
-.sd_fail:                   ; the key could not be hashed, or an __eq__ raised
-    xor eax, eax
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
+extern dict_setdefault
+DEF_FUNC_BARE dict_method_setdefault
+    mov rax, rdi            ; args
+    mov rdi, [rax]          ; self (dict)
+    mov rdx, rsi            ; nargs
+    mov rsi, [rax + 8]      ; key Value
+    cmp rdx, 3
+    jl .dms_none
+    mov rdx, [rax + 16]     ; default Value
+    jmp dict_setdefault
+.dms_none:
+    lea rdx, [rel none_singleton]
+    jmp dict_setdefault
 END_FUNC dict_method_setdefault
 
 ;; ============================================================================
@@ -996,6 +943,11 @@ DEF_FUNC dict_method_popitem
 .dpopitem_ver_store:
     mov [rbx + PyDictObject.dk_version], rax
     OBJ_UNLOCK rbx
+    cmp dword [rbx + PyDictObject.dk_flags], 0
+    je .dpopitem_no_quiesce
+    extern ic_read_quiesce
+    call ic_read_quiesce
+.dpopitem_no_quiesce:
 
     ; Build (key, value) 2-tuple; owns r13 and r14 directly
     mov edi, 2

@@ -109,6 +109,16 @@
 %endif
 %endmacro
 
+; Scratch-aware variant of INIT_OBJ_RC: no push/pop on the allocation fast path.
+%macro INIT_OBJ_RC_S 2          ; %1 = PyObject* reg, %2 = distinct 64-bit scratch
+%ifidni %1, %2
+    %error "INIT_OBJ_RC_S reg and scratch must differ"
+%endif
+    mov qword [%1 + PyObject.ob_ref_local], 1   ; ob_ref_local=1, ob_ref_shared=0
+    mov _R32_%+%2, [gs:ThreadState.ts_tid]      ; zero-extends -> ob_mutex=0
+    mov [%1 + PyObject.ob_tid], %2
+%endmacro
+
 ; Biased reference counting (heap pointers only — callers must not pass SmallInts).
 ; INCREF_OBJ reg, scratch: owner-local plain inc, immortal (ob_tid==0) no-op,
 ; remote inline `lock add ob_ref_shared, REF_SHARED_ONE`.
@@ -252,6 +262,83 @@
     _DECREF_PTR_FAST %1, 0, r15 + ThreadState.ts_tid
 %endmacro
 
+; Scratch-aware DECREF for a known non-NULL PyObject* (no push/pop on fast path).
+; Clobbers %2 on fast path; clobbers rdi and caller-saved regs on zero dealloc.
+%macro _DECREF_OBJ_FAST 3       ; %1 = PyObject* reg, %2 = distinct scratch, %3 = ts_tid addr
+%ifidni %1, %2
+    %error "DECREF_OBJ reg and scratch must differ"
+%endif
+    mov _R32_%+%2, [%1 + PyObject.ob_tid]
+    cmp _R32_%+%2, [%3]
+    jne %%nonlocal
+    dec dword [%1 + PyObject.ob_ref_local]
+    jnz %%skip
+%ifnidni %1, rdi
+    mov rdi, %1
+%endif
+    extern obj_decref_local_zero
+    call obj_decref_local_zero
+    jmp %%skip
+%%nonlocal:
+    test _R32_%+%2, _R32_%+%2
+    jz %%skip
+    push rdi
+    push rdi
+%ifnidni %1, rdi
+    mov rdi, %1
+%endif
+    extern obj_decref_shared_p
+    call obj_decref_shared_p
+    pop rdi
+    pop rdi
+%%skip:
+%endmacro
+
+%macro DECREF_OBJ 2             ; %1 = PyObject* reg, %2 = distinct 64-bit scratch
+    _DECREF_OBJ_FAST %1, %2, gs:ThreadState.ts_tid
+%endmacro
+
+%macro DECREF_OBJ_VM 2          ; handler-only: uses pinned r15 (ThreadState*)
+    _DECREF_OBJ_FAST %1, %2, r15 + ThreadState.ts_tid
+%endmacro
+
+; Scratch-aware leaf-handler DECREF for a known non-NULL PyObject* (no push/pop
+; on fast path).  Publishes disp_ip = [rbx - 2] only on cold zero/nonlocal paths.
+; Requires r12 = PyFrame*, rbx = ip + 2.
+%macro DECREF_OBJ_LEAF 2        ; %1 = PyObject* reg, %2 = distinct 64-bit scratch
+%ifidni %1, %2
+    %error "DECREF_OBJ_LEAF reg and scratch must differ"
+%endif
+    mov _R32_%+%2, [%1 + PyObject.ob_tid]
+    cmp _R32_%+%2, [r15 + ThreadState.ts_tid]
+    jne %%nonlocal
+    dec dword [%1 + PyObject.ob_ref_local]
+    jnz %%skip
+%ifnidni %1, rdi
+    mov rdi, %1
+%endif
+    lea r11, [rbx - 2]
+    mov [r12 + PyFrame.disp_ip], r11
+    extern obj_decref_local_zero
+    call obj_decref_local_zero
+    jmp %%skip
+%%nonlocal:
+    test _R32_%+%2, _R32_%+%2
+    jz %%skip
+    push rdi
+    push rdi
+%ifnidni %1, rdi
+    mov rdi, %1
+%endif
+    lea r11, [rbx - 2]
+    mov [r12 + PyFrame.disp_ip], r11
+    extern obj_decref_shared_p
+    call obj_decref_shared_p
+    pop rdi
+    pop rdi
+%%skip:
+%endmacro
+
 ; Leaf-handler form: same as DECREF_REG_VM, plus publishes disp_ip = [rbx - 2]
 ; on the cold zero-refcount / nonlocal dealloc path so __del__ sees the exact
 ; instruction offset under lazy publication.  Requires r12 = PyFrame*, rbx = ip+2.
@@ -343,6 +430,30 @@
     add rbx, 2                     ; advance past instruction word
     mov rdx, [rel opcode_dispatch_table]
     jmp [rdx + rax*8]             ; dispatch to handler
+%endmacro
+
+; State-1 opcode dispatch (TOS cached in r14; memory stack holds deeper slots).
+; When NO_STACK_CACHE is defined, spills r14 and dispatches in State 0 for A/B
+; comparison.  When tracing hooks are active, opcode_dispatch_table_s1 points
+; to opcode_trace_table_s1 (eval_s1_hook_thunk spills r14 before eval_hook_thunk).
+%macro DISPATCH_S1 0
+%ifdef NO_STACK_CACHE
+    VPUSH r14
+    DISPATCH
+%else
+%ifdef EXC_STRICT
+    cmp qword [r15 + ThreadState.current_exception], 0
+    je %%exc_strict_s1_ok
+    ud2
+%%exc_strict_s1_ok:
+%endif
+    movzx eax, byte [rbx]         ; load opcode
+    movzx ecx, byte [rbx+1]      ; load arg into ecx
+    add rbx, 2                     ; advance past instruction word
+    extern opcode_dispatch_table_s1
+    mov rdx, [rel opcode_dispatch_table_s1]
+    jmp [rdx + rax*8]             ; dispatch to State-1 handler (r14 = TOS)
+%endif
 %endmacro
 
 ; PUBLISH_FRAME [scratch] -- publish current instruction IP ([rbx - 2]) and

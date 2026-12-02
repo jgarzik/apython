@@ -1026,7 +1026,7 @@ DEF_FUNC str_from_cstr_heap
     ; rax = new PyStrObject*
 
     ; Fill header
-    INIT_OBJ_RC rax
+    INIT_OBJ_RC_S rax, rcx
     lea rcx, [rel str_type]
     mov [rax + PyObject.ob_type], rcx
     mov [rax + PyStrObject.ob_size], r12
@@ -1090,7 +1090,7 @@ DEF_FUNC str_alloc_bytes
     lea rdi, [rbx + PyStrObject.data + 8]
     call ap_malloc
 
-    INIT_OBJ_RC rax
+    INIT_OBJ_RC_S rax, rcx
     lea rcx, [rel str_type]
     mov [rax + PyObject.ob_type], rcx
     mov [rax + PyStrObject.ob_size], rbx
@@ -1122,7 +1122,7 @@ DEF_FUNC str_new_heap, 8            ; 3 pushes, so rsp is 16-aligned
     mov r13, rax             ; r13 = new PyStrObject*
 
     ; Fill header
-    INIT_OBJ_RC r13
+    INIT_OBJ_RC_S r13, rcx
     lea rcx, [rel str_type]
     mov [r13 + PyObject.ob_type], rcx
     mov [r13 + PyStrObject.ob_size], r12
@@ -1338,7 +1338,7 @@ DEF_FUNC str_repr, 8            ; 3 pushes, so rsp is 16-aligned
     mov r13, rax             ; r13 = new str
 
     ; Fill header
-    INIT_OBJ_RC r13
+    INIT_OBJ_RC_S r13, rcx
     lea rcx, [rel str_type]
     mov [r13 + PyObject.ob_type], rcx
     mov qword [r13 + PyStrObject.ob_hash], -1
@@ -1738,7 +1738,7 @@ DEF_FUNC str_concat
     push rax                ; save new str
 
     ; Fill header
-    INIT_OBJ_RC rax
+    INIT_OBJ_RC_S rax, rcx
     lea rcx, [rel str_type]
     mov [rax + PyObject.ob_type], rcx
     mov [rax + PyStrObject.ob_size], r13
@@ -1835,7 +1835,7 @@ DEF_FUNC str_repeat
     push rax                ; save
 
     ; Fill header
-    INIT_OBJ_RC rax
+    INIT_OBJ_RC_S rax, rcx
     lea rcx, [rel str_type]
     mov [rax + PyObject.ob_type], rcx
     mov [rax + PyStrObject.ob_size], r14
@@ -2324,7 +2324,7 @@ DEF_FUNC str_getslice, SGS_FRAME
     add rdi, PyStrObject.data + 8
     call ap_malloc
     mov [rbp - SGS_OUT], rax
-    INIT_OBJ_RC rax
+    INIT_OBJ_RC_S rax, rdx
     lea rdx, [rel str_type]
     mov [rax + PyObject.ob_type], rdx
     mov qword [rax + PyStrObject.ob_hash], -1
@@ -2405,7 +2405,7 @@ DEF_FUNC str_tp_iter, 8            ; 1 pushes, so rsp is 16-aligned
     mov edi, PyStrIterObject_size
     call ap_malloc
 
-    INIT_OBJ_RC rax
+    INIT_OBJ_RC_S rax, rcx
     lea rcx, [rel str_iter_type]
     mov [rax + PyObject.ob_type], rcx
     mov [rax + PyStrIterObject.it_seq], rbx

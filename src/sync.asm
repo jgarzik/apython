@@ -74,6 +74,17 @@ global brc_buckets
 brc_buckets:    resb (BRC_NBUCKETS * BRC_BUCKET_STRIDE)
 alignb 64
 brc_pending_total: resq 1
+alignb 64
+; Global leaf lock serializing cold IC installs and one-shot code_quicken.
+global ic_spec_lock
+ic_spec_lock:   resd 1
+global ic_membarrier_ok
+ic_membarrier_ok: resb 1
+alignb 64
+; 64 cache-line-padded per-thread IC read locks (fallback if SYS_membarrier
+; PRIVATE_EXPEDITED is unavailable).
+global ic_read_locks
+ic_read_locks:  resb (IC_READ_LOCK_CNT * IC_READ_LOCK_STRIDE)
 
 section .text
 
@@ -85,6 +96,18 @@ section .text
 ;; ============================================================================
 global rt_enable_threading
 DEF_FUNC_BARE rt_enable_threading
+    ; Register Linux PRIVATE_EXPEDITED membarrier once before threads start
+    ; so IC_READ_LOCK_VM / IC_READ_UNLOCK_VM can use zero-atomic asymmetric RCU.
+    cmp byte [rel ic_membarrier_ok], 0
+    jne .ret_mb_done
+    mov eax, SYS_membarrier
+    mov edi, MEMBARRIER_CMD_REGISTER_PRIVATE_EXPEDITED
+    xor esi, esi
+    syscall
+    test eax, eax
+    jnz .ret_mb_done
+    mov byte [rel ic_membarrier_ok], 1
+.ret_mb_done:
     mov qword [rel gil_threaded], 1
     mov al, 1
     xchg [rel rt_threaded], al
@@ -163,6 +186,8 @@ END_FUNC rt_mutex_unlock
 
 ;; ============================================================================
 ;; rt_mutex_lock_p(rdi = uint32_t *mutex) -> nothing
+;; ABI: preserve
+;; Clobbers: none
 ;;
 ;; Register-preserving wrapper around rt_mutex_lock (preserves EVERY GPR,
 ;; clobbers only flags).  Fast uncontended path saves only rax and rdx.
@@ -212,6 +237,8 @@ END_FUNC rt_mutex_lock_p
 
 ;; ============================================================================
 ;; rt_mutex_unlock_p(rdi = uint32_t *mutex) -> nothing
+;; ABI: preserve
+;; Clobbers: none
 ;;
 ;; Register-preserving wrapper around rt_mutex_unlock (preserves EVERY GPR,
 ;; clobbers only flags).
@@ -252,7 +279,173 @@ DEF_FUNC_BARE rt_mutex_unlock_p
 END_FUNC rt_mutex_unlock_p
 
 ;; ============================================================================
+;; ic_read_lock_vm() -> nothing (r15 = ThreadState*)
+;; ABI: preserve
+;; Clobbers: none
+;;
+;; Acquire this thread's private cache-line-padded IC reader stripe
+;; (ic_read_locks[ts_tid & 63]).  Preserves EVERY GPR (flags change).
+;; ============================================================================
+global ic_read_lock_vm
+DEF_FUNC_BARE ic_read_lock_vm
+    push rax
+    push rdx
+    push rdi
+    mov edi, [gs:ThreadState.ts_tid]
+    and edi, IC_READ_LOCK_MASK
+    shl rdi, 6
+    lea rax, [rel ic_read_locks]
+    add rdi, rax
+    xor eax, eax
+    mov edx, 1
+    lock cmpxchg [rdi], edx
+    jnz .irl_slow
+    pop rdi
+    pop rdx
+    pop rax
+    ret
+.irl_slow:
+    call rt_mutex_lock_p
+    pop rdi
+    pop rdx
+    pop rax
+    ret
+END_FUNC ic_read_lock_vm
+
+;; ============================================================================
+;; ic_read_unlock_vm() -> nothing (r15 = ThreadState*)
+;; ABI: preserve
+;; Clobbers: none
+;;
+;; Release this thread's private IC reader stripe.  Preserves EVERY GPR.
+;; ============================================================================
+global ic_read_unlock_vm
+DEF_FUNC_BARE ic_read_unlock_vm
+    push rax
+    push rdi
+    mov edi, [gs:ThreadState.ts_tid]
+    and edi, IC_READ_LOCK_MASK
+    shl rdi, 6
+    lea rax, [rel ic_read_locks]
+    add rdi, rax
+    xor eax, eax
+    xchg [rdi], eax
+    cmp eax, 2
+    je .iru_wake
+    pop rdi
+    pop rax
+    ret
+.iru_wake:
+    push rcx
+    push rdx
+    push rsi
+    push r8
+    push r9
+    push r10
+    push r11
+    mov eax, SYS_futex
+    mov esi, FUTEX_WAKE_PRIVATE
+    mov edx, 1
+    xor r10d, r10d
+    xor r8d, r8d
+    xor r9d, r9d
+    syscall
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rsi
+    pop rdx
+    pop rcx
+    pop rdi
+    pop rax
+    ret
+END_FUNC ic_read_unlock_vm
+
+;; ============================================================================
+;; ic_read_quiesce() -> nothing
+;;
+;; Quiescence barrier for rare mutators of IC-shared dicts (globals, builtins)
+;; and class attributes (type_setattr, __class__ reassignment): acquires and
+;; releases every stripe of ic_read_locks[0..63] so every concurrent lock-free
+;; IC reader has finished reading/INCREFing before old tables/values are freed.
+;; ============================================================================
+global ic_read_quiesce
+DEF_FUNC ic_read_quiesce
+    cmp byte [rel rt_threaded], 0
+    je .irq_done
+    push rbx
+    push r12
+    cmp byte [rel ic_membarrier_ok], 0
+    je .irq_fallback
+
+    ; Asymmetric-RCU grace period:
+    ; 1. PRIVATE_EXPEDITED membarrier issues a full barrier on every running CPU
+    ;    in this process, ordering the mutator's prior publish against every
+    ;    reader's ts_ic_active store.
+    ; 2. Wait until every other thread observes ts_ic_active == 0 (each read
+    ;    section is ~15 leaf instructions with no locks or syscalls).
+    mov eax, SYS_membarrier
+    mov edi, MEMBARRIER_CMD_PRIVATE_EXPEDITED
+    xor esi, esi
+    syscall
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_lock
+    mov r12, [gs:ThreadState.ts_self]
+    mov rbx, [rel tstate_list_head]
+.irq_ts_loop:
+    test rbx, rbx
+    jz .irq_ts_done
+    cmp rbx, r12
+    je .irq_ts_next
+    cmp dword [rbx + ThreadState.ts_ic_active], 0
+    je .irq_ts_next
+    mov ecx, 64
+.irq_spin:
+    pause
+    cmp dword [rbx + ThreadState.ts_ic_active], 0
+    je .irq_ts_next
+    dec ecx
+    jnz .irq_spin
+    mov eax, SYS_sched_yield
+    syscall
+    cmp dword [rbx + ThreadState.ts_ic_active], 0
+    je .irq_ts_next
+    mov ecx, 64
+    jmp .irq_spin
+.irq_ts_next:
+    mov rbx, [rbx + ThreadState.ts_next]
+    jmp .irq_ts_loop
+.irq_ts_done:
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_unlock
+    jmp .irq_out
+
+.irq_fallback:
+    lea rbx, [rel ic_read_locks]
+    xor r12d, r12d
+.irq_loop:
+    cmp r12d, IC_READ_LOCK_CNT
+    jae .irq_out
+    mov rdi, rbx
+    call rt_mutex_lock
+    mov rdi, rbx
+    call rt_mutex_unlock
+    add rbx, IC_READ_LOCK_STRIDE
+    inc r12d
+    jmp .irq_loop
+.irq_out:
+    pop r12
+    pop rbx
+.irq_done:
+    leave
+    ret
+END_FUNC ic_read_quiesce
+
+;; ============================================================================
 ;; rt_mutex_lock2_p(rdi = mutex1, rsi = mutex2) -> nothing
+;; ABI: preserve
+;; Clobbers: none
 ;;
 ;; Lock two futex words in ascending pointer order, avoiding deadlock and
 ;; handling mutex1 == mutex2 safely.  Preserves EVERY GPR.
@@ -285,6 +478,8 @@ END_FUNC rt_mutex_lock2_p
 
 ;; ============================================================================
 ;; rt_mutex_unlock2_p(rdi = mutex1, rsi = mutex2) -> nothing
+;; ABI: preserve
+;; Clobbers: none
 ;;
 ;; Unlock two futex words (handling mutex1 == mutex2).  Preserves EVERY GPR.
 ;; ============================================================================
@@ -662,6 +857,8 @@ END_FUNC obj_decref_shared
 
 ;; ============================================================================
 ;; obj_decref_shared_p(rdi = PyObject *obj) -> nothing
+;; ABI: preserve
+;; Clobbers: rdi
 ;;
 ;; Register-preserving wrapper around obj_decref_shared for DECREF_V's cold
 ;; non-local path.

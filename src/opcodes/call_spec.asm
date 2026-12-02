@@ -428,24 +428,21 @@ DEF_FUNC_BARE op_call_builtin_method
 .cbm_call:
     ; Past the last guard.  Publish frame state and call func_ptr(args, nargs).
     PUBLISH_FRAME
+    mov r14d, ecx                       ; r14 = nargs (free callee-saved scratch)
     mov rax, [rdi + PyBuiltinObject.func_ptr]
-    push rcx                            ; [rsp + 8] = nargs
-    sub rsp, 8                          ; [rsp] = retval slot; 16-byte aligned
     mov rdi, r9                         ; arg1 = args_ptr
     mov rsi, r10                        ; arg2 = total_nargs
     call rax
-    mov [rsp], rax                      ; save retval
+    push rax                            ; [rsp + 8] = retval
+    sub rsp, 8                          ; 16-byte align across DECREF_V_VM
 
     ; Pop & DECREF nargs args + shallower + deeper slot (matches op_call).
-    mov rcx, [rsp + 8]
-    test rcx, rcx
+    test r14, r14
     jz .cbm_args_done
 .cbm_decref_args:
     VPOP rdi
-    mov [rsp + 8], rcx
     DECREF_V_VM rdi, rsi
-    mov rcx, [rsp + 8]
-    dec rcx
+    dec r14
     jnz .cbm_decref_args
 .cbm_args_done:
     VPOP rdi                            ; self or callable
@@ -453,8 +450,8 @@ DEF_FUNC_BARE op_call_builtin_method
     VPOP rdi                            ; callable or NULL
     XDECREF_V_VM rdi, rsi
 
+    add rsp, 8
     pop rax                             ; retval
-    add rsp, 8                          ; drop nargs slot
     test rax, rax
     jz .cbm_err
 

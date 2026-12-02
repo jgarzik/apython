@@ -130,7 +130,7 @@ DEF_FUNC list_new_from
     mov [rdx + ThreadState.ts_list_pool_head], rcx
     dec dword [rdx + ThreadState.ts_list_pool_count]
     TRACE_FREELIST_REUSE GC_HEAD_SIZE, PyListObject_size
-    INIT_OBJ_RC rax  ; reinit refcount
+    INIT_OBJ_RC_S rax, rcx ; reinit refcount
     mov rbx, rax
     jmp .init_fields
 
@@ -415,64 +415,116 @@ END_FUNC list_extend_from_array
 
 ;; ============================================================================
 ;; list_append(rdi=list, rsi=item Value) -> rax = 0
+;; ABI: leaf
 ;; Fails: -1
 ;; Append item, growing if needed.  INCREFs the item.  The one refusal is a
 ;; list that is being sorted, so a caller appending to a list it built itself
 ;; has nothing to check and says so.
 ;; ============================================================================
-DEF_FUNC list_append, 8            ; 3 pushes, so rsp is 16-aligned
+DEF_FUNC_BARE list_append
+    OBJ_LOCK rdi
+    mov rcx, [rdi + PyListObject.ob_item]
+    test rcx, rcx
+    jz .la_slow
+    mov rax, [rdi + PyListObject.ob_size]
+    cmp rax, [rdi + PyListObject.allocated]
+    jge .la_slow
+    INCREF_V rsi, rdx
+    mov [rcx + rax * 8], rsi
+    inc rax
+    mov [rdi + PyListObject.ob_size], rax
+    OBJ_UNLOCK rdi
+    xor eax, eax
+    ret
+.la_slow:
+    xor edx, edx                ; steal = 0 (borrow + INCREF)
+    jmp list_append_slow        ; enters with OBJ_LOCK rdi HELD
+END_FUNC list_append
+
+;; ============================================================================
+;; list_append_steal(rdi=list, rsi=owned item Value) -> rax = 0
+;; ABI: leaf
+;; Fails: -1
+;; Append item, stealing the caller's reference on success (0).  On error (-1,
+;; list being sorted), caller retains ownership of rsi.
+;; ============================================================================
+DEF_FUNC_BARE list_append_steal
+    OBJ_LOCK rdi
+    mov rcx, [rdi + PyListObject.ob_item]
+    test rcx, rcx
+    jz .las_slow
+    mov rax, [rdi + PyListObject.ob_size]
+    cmp rax, [rdi + PyListObject.allocated]
+    jge .las_slow
+    mov [rcx + rax * 8], rsi
+    inc rax
+    mov [rdi + PyListObject.ob_size], rax
+    OBJ_UNLOCK rdi
+    xor eax, eax
+    ret
+.las_slow:
+    mov edx, 1                  ; steal = 1 (consume on success)
+    jmp list_append_slow        ; enters with OBJ_LOCK rdi HELD
+END_FUNC list_append_steal
+
+;; ============================================================================
+;; list_append_slow(rdi=list, rsi=item Value, edx=steal) -> rax = 0
+;; Fails: -1
+;; Cold path for list_append / list_append_steal / list_method_append.
+;; Entered with OBJ_LOCK rdi HELD; always unlocks before returning.
+;; ============================================================================
+DEF_FUNC list_append_slow, 8    ; + 3 pushes = 32, 16-aligned
     push rbx
     push r12
     push r13
 
-    mov rbx, rdi               ; list
-    mov r12, rsi               ; item Value
-    OBJ_LOCK rbx
-    cmp qword [rbx + PyListObject.ob_item], 0
-    je .la_sorting
+    mov rbx, rdi                ; list
+    mov r12, rsi                ; item Value
+    mov r13d, edx               ; steal flag (0=borrow, 1=steal)
 
-    ; Check if need to grow
+    cmp qword [rbx + PyListObject.ob_item], 0
+    je .las_sorting
+
+    ; Re-check capacity (or grow by doubling)
     mov rax, [rbx + PyListObject.ob_size]
     cmp rax, [rbx + PyListObject.allocated]
-    jl .no_grow
+    jl .las_no_grow
 
-    ; Double capacity
     mov rdi, [rbx + PyListObject.allocated]
-    shl rdi, 1                 ; new_cap = old * 2
+    shl rdi, 1                  ; new_cap = old * 2
     mov [rbx + PyListObject.allocated], rdi
 
-    ; Realloc payload array
     mov rdi, [rbx + PyListObject.ob_item]
     mov rsi, [rbx + PyListObject.allocated]
-    shl rsi, 3                 ; new_cap * 8
+    shl rsi, 3                  ; new_cap * 8
     call ap_realloc
     mov [rbx + PyListObject.ob_item], rax
 
-.no_grow:
-    ; Append the item
+.las_no_grow:
     mov rax, [rbx + PyListObject.ob_size]
     mov rcx, [rbx + PyListObject.ob_item]
-    INCREF_V r12, r13
+    test r13d, r13d
+    jnz .las_store
+    INCREF_V r12, rdx
+.las_store:
     mov [rcx + rax * 8], r12
-
-    ; Increment size
-    inc qword [rbx + PyListObject.ob_size]
+    inc rax
+    mov [rbx + PyListObject.ob_size], rax
     OBJ_UNLOCK rbx
-
     xor eax, eax
-.la_ret:
+.las_ret:
     pop r13
     pop r12
     pop rbx
     leave
     ret
 
-.la_sorting:
+.las_sorting:
     OBJ_UNLOCK rbx
     call set_list_sorting_error
     mov rax, -1
-    jmp .la_ret
-END_FUNC list_append
+    jmp .las_ret
+END_FUNC list_append_slow
 
 ;; ============================================================================
 ;; list_getitem(rdi = PyListObject*, rsi = index) -> rax = Value (owned) or 0
@@ -1484,6 +1536,8 @@ END_FUNC list_ass_subscript
 
 ;; ============================================================================
 ;; list_len(PyObject *self) -> int64_t
+;; ABI: leaf
+;; Clobbers: rax
 ;; ============================================================================
 DEF_FUNC_BARE list_len
     mov rax, [rdi + PyListObject.ob_size]
@@ -1654,6 +1708,8 @@ extern list_repr
 
 ;; ============================================================================
 ;; list_bool(PyObject *self) -> int (0/1)
+;; ABI: leaf
+;; Clobbers: rax
 ;; ============================================================================
 DEF_FUNC_BARE list_bool
     cmp qword [rdi + PyListObject.ob_size], 0
@@ -2593,16 +2649,10 @@ DEF_FUNC list_type_call, LTC_FRAME
     test rax, rax
     jz .ltc_done            ; StopIteration
 
-    ; Append item to list
-    push rax                ; save item Value
-    sub rsp, 8
+    ; Append item to list, transferring iternext's owned reference
     mov rdi, rbx
     mov rsi, rax
-    call list_append          ; err: the list was built just above
-    ; DECREF item (list_append INCREFs internally)
-    add rsp, 8
-    pop rdi                 ; item Value
-    DECREF_V rdi, rsi
+    call list_append_steal      ; err: the list was built just above
     jmp .ltc_loop
 
 .ltc_done:

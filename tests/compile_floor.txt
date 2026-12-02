@@ -631,6 +631,7 @@ test_oserror_layout
 test_oserror
 test_oserror_subclass_errno
 test_os_write_buffer
+test_ownership_steal
 test_path_arg_refusals
 test_pending_exception
 test_pep646
@@ -899,6 +900,7 @@ test_termios
 test_thread_basic
 test_thread_ffi_callbacks
 test_thread_gc_stw
+test_thread_ic
 test_threading_runs
 test_thread_lock
 test_thread_parallel

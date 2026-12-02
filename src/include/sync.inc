@@ -38,10 +38,14 @@
 %define _R32_r14 r14d
 %define _R32_r15 r15d
 
-; Linux futex ABI
+; Linux futex / membarrier / sched_yield ABI
+SYS_sched_yield    equ 24
 SYS_futex          equ 202
+SYS_membarrier     equ 324
 FUTEX_WAIT_PRIVATE equ 128
 FUTEX_WAKE_PRIVATE equ 129
+MEMBARRIER_CMD_PRIVATE_EXPEDITED          equ 8
+MEMBARRIER_CMD_REGISTER_PRIVATE_EXPEDITED equ 16
 
 ; ThreadState.ts_state values
 TS_STATE_ATTACHED  equ 0
@@ -62,6 +66,11 @@ REF_FLAGS_MASK     equ 3
 BRC_NBUCKETS       equ 64
 BRC_BUCKET_MASK    equ (BRC_NBUCKETS - 1)
 BRC_BUCKET_STRIDE  equ 64       ; cache-line padded per bucket
+
+; Striped per-thread IC reader locks (cache-line padded, indexed by ts_tid & 63)
+IC_READ_LOCK_CNT    equ 64
+IC_READ_LOCK_MASK   equ (IC_READ_LOCK_CNT - 1)
+IC_READ_LOCK_STRIDE equ 64
 
 ; ---------------------------------------------------------------------------
 ; Leaf per-object locking macros.  Preserve ALL registers (only flags change).
@@ -161,6 +170,35 @@ BRC_BUCKET_STRIDE  equ 64       ; cache-line padded per bucket
     extern rt_mutex_unlock_p
     call rt_mutex_unlock_p
     pop rdi
+%endmacro
+
+; Asymmetric-RCU IC read-side guard (r15 = ThreadState*, preserves ALL GPRs).
+; On Linux 4.14+ (ic_membarrier_ok == 1): single thread-local L1 store (~0.3 ns,
+; zero lock/fence/call); rare mutators pair via SYS_membarrier PRIVATE_EXPEDITED
+; in ic_read_quiesce().  Falls back to 64-stripe futex locks if membarrier is
+; unavailable.  Strictly leaf: never acquire OBJ_LOCK or ic_spec_lock inside.
+%macro IC_READ_LOCK_VM 0
+    extern ic_membarrier_ok
+    cmp byte [rel ic_membarrier_ok], 0
+    je %%slow
+    mov dword [r15 + ThreadState.ts_ic_active], 1
+    jmp %%done
+%%slow:
+    extern ic_read_lock_vm
+    call ic_read_lock_vm
+%%done:
+%endmacro
+
+%macro IC_READ_UNLOCK_VM 0
+    extern ic_membarrier_ok
+    cmp byte [rel ic_membarrier_ok], 0
+    je %%slow
+    mov dword [r15 + ThreadState.ts_ic_active], 0
+    jmp %%done
+%%slow:
+    extern ic_read_unlock_vm
+    call ic_read_unlock_vm
+%%done:
 %endmacro
 
 %endif ; SYNC_INC

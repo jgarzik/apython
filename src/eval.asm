@@ -157,6 +157,62 @@ extern op_before_async_with
 extern op_end_async_for
 extern op_cleanup_throw
 
+; State-1 (register-cached TOS in r14) opcode handlers (src/opcodes/stack_s1.asm)
+extern op_cache_s1
+extern op_nop_s1
+extern op_pop_top_s1
+extern op_return_value_s1
+extern op_load_const_s1
+extern op_load_fast_s1
+extern op_load_fast_check_s1
+extern op_store_fast_s1
+extern op_load_fast_load_fast_s1
+extern op_load_fast_load_const_s1
+extern op_store_fast_load_fast_s1
+extern op_store_fast_jump_backward_s1
+extern op_jump_forward_s1
+extern op_pop_jump_if_false_s1
+extern op_pop_jump_if_true_s1
+extern op_pop_jump_if_none_s1
+extern op_pop_jump_if_not_none_s1
+extern op_copy_s1
+extern op_swap_s1
+extern op_unary_negative_s1
+extern op_unary_not_s1
+extern op_unary_invert_s1
+extern op_load_global_module_s1
+extern op_load_global_builtin_s1
+; Specialized State-1 handlers (src/opcodes/stack_s1_spec.asm)
+extern op_binary_op_add_float_s1
+extern op_binary_op_add_int_s1
+extern op_binary_op_multiply_float_s1
+extern op_binary_op_multiply_int_s1
+extern op_binary_op_subtract_float_s1
+extern op_binary_op_subtract_int_s1
+extern op_binary_subscr_list_int_s1
+extern op_binary_subscr_tuple_int_s1
+extern op_compare_op_float_s1
+extern op_compare_op_int_s1
+extern op_load_attr_instance_value_s1
+extern op_load_attr_method_no_dict_s1
+extern op_is_op_s1
+extern op_store_subscr_list_int_s1
+extern op_binary_op_truediv_float_s1
+extern op_binary_op_floordiv_int_s1
+extern op_binary_op_and_int_s1
+extern op_binary_op_or_int_s1
+extern op_binary_op_xor_int_s1
+extern op_binary_op_remainder_int_s1
+extern op_binary_op_lshift_int_s1
+extern op_binary_op_rshift_int_s1
+extern op_binary_op_truediv_int_s1
+extern op_compare_op_int_jump_false_s1
+extern op_compare_op_int_jump_true_s1
+extern op_compare_op_float_jump_false_s1
+extern op_compare_op_float_jump_true_s1
+extern op_binary_op_add_int_store_fast_s1
+extern op_binary_op_subtract_int_store_fast_s1
+
 ; External error handler
 extern error_unimplemented_opcode
 
@@ -1237,14 +1293,30 @@ op_resume:
     CHECK_EVAL_SIGNALS
     DISPATCH
 .resume_quicken:
-    cmp byte [rel rt_threaded], 0
-    jne .resume_done_quicken
     cmp qword [rel eval_hook_mask], 0
     jne .resume_done_quicken
+    cmp byte [rel rt_threaded], 0
+    jne .resume_quicken_mt
     mov rdi, rax
     extern code_quicken
     call code_quicken
     jmp .resume_done_quicken
+.resume_quicken_mt:
+%ifdef NO_THREADED_IC
+    jmp .resume_done_quicken
+%else
+    extern ic_spec_lock
+    RT_LOCK ic_spec_lock
+    cmp dword [rax + PyCodeObject.co_quickened], 0
+    jne .resume_quicken_unlock
+    cmp qword [rel eval_hook_mask], 0
+    jne .resume_quicken_unlock
+    mov rdi, rax
+    call code_quicken
+.resume_quicken_unlock:
+    RT_UNLOCK ic_spec_lock
+    jmp .resume_done_quicken
+%endif
 
 ; op_interpreter_exit - INTERPRETER_EXIT opcode (3)
 ; Pop the return value from the value stack and return from eval_frame.
@@ -1408,11 +1480,46 @@ op_load_assertion_error:
     DISPATCH
 
 ;; ============================================================================
+;; eval_s1_spill_dispatch(rax = op, ecx = arg, r14 = cached TOS) -> State-0 handler
+;; Default entry in opcode_table_s1: materializes cached TOS onto [r13] and
+;; transfers control to the canonical State-0 handler.
+;; ============================================================================
+DEF_FUNC_BARE eval_s1_spill_dispatch
+    VPUSH r14
+    mov rdx, [rel opcode_dispatch_table]
+    jmp [rdx + rax*8]
+END_FUNC eval_s1_spill_dispatch
+
+;; ============================================================================
+;; eval_s1_hook_thunk(rax = op, ecx = arg, r14 = cached TOS) -> eval_hook_thunk
+;; State-1 tracing entry: spills cached TOS so trace/profile/fault hooks always
+;; observe the canonical State-0 stack.
+;; ============================================================================
+DEF_FUNC_BARE eval_s1_hook_thunk
+    VPUSH r14
+    jmp eval_hook_thunk
+END_FUNC eval_s1_hook_thunk
+
+;; ============================================================================
+;; op_extended_arg_s1(ecx = hi arg, r14 = cached TOS) -> DISPATCH_S1
+;; State-1 EXTENDED_ARG: composes next opcode's argument while keeping r14 live.
+;; ============================================================================
+DEF_FUNC_BARE op_extended_arg_s1
+    shl ecx, 8
+    movzx eax, byte [rbx]
+    movzx edx, byte [rbx + 1]
+    or ecx, edx
+    add rbx, 2
+    mov rdx, [rel opcode_dispatch_table_s1]
+    jmp [rdx + rax*8]
+END_FUNC op_extended_arg_s1
+
+;; ============================================================================
 ;; Read-mostly hot interpreter globals (co-located on one 64-byte cache line)
 ;;
 ;; Every opcode dispatch, inline cache, OBJ_LOCK fast path, and call/frame
 ;; entry reads one or more of these words, and none is written during normal
-;; execution.  Packing them on one dedicated 64B line keeps all five resident
+;; execution.  Packing them on one dedicated 64B line keeps all six resident
 ;; in a single L1D line with zero false sharing against writable globals.
 ;; ============================================================================
 section .data
@@ -1424,6 +1531,11 @@ align 64
 ; eval_hooks_set, in src/systrace.asm, is what writes here.
 global opcode_dispatch_table
 opcode_dispatch_table: dq opcode_table
+
+; State-1 (TOS cached in r14) dispatch table pointer; toggled alongside
+; opcode_dispatch_table by eval_hooks_set in src/systrace.asm.
+global opcode_dispatch_table_s1
+opcode_dispatch_table_s1: dq opcode_table_s1
 
 ; Bits 0 and 1 select -t and sys.settrace. Bits 2 and 3 select fault snapshots
 ; for installed signal handlers and the native watchdog respectively.
@@ -1444,7 +1556,7 @@ builtins_dict_global:  dq 0
 ; worker thread or foreign callback closure is admitted.
 global rt_threaded
 rt_threaded:           db 0
-                       times 31 db 0   ; pad read-mostly line to 64 bytes
+                       times 23 db 0   ; pad read-mostly line to 64 bytes
 
 align 64
 ; 256 identical entries: the thunk reads the opcode out of rax, so it does not
@@ -1452,6 +1564,11 @@ align 64
 global opcode_trace_table
 opcode_trace_table:
     times 256 dq eval_hook_thunk
+
+align 64
+global opcode_trace_table_s1
+opcode_trace_table_s1:
+    times 256 dq eval_s1_hook_thunk
 
 global opcode_table
 opcode_table:
@@ -1711,6 +1828,92 @@ opcode_table:
     dq op_unimplemented      ; 253
     dq op_unimplemented      ; 254
     dq op_unimplemented      ; 255
+
+; State-1 (TOS cached in r14) 256-entry dispatch table.  Opcodes without a
+; dedicated S1 handler point to eval_s1_spill_dispatch, which spills r14 onto
+; [r13] and jumps into opcode_dispatch_table[rax].
+align 64
+global opcode_table_s1
+opcode_table_s1:
+    dq op_cache_s1               ; 0   = CACHE
+    dq op_pop_top_s1             ; 1   = POP_TOP
+    times 4 dq eval_s1_spill_dispatch     ; 2..5
+    dq op_binary_op_add_float_s1 ; 6   = BINARY_OP_ADD_FLOAT
+    dq op_binary_op_add_int_s1   ; 7   = BINARY_OP_ADD_INT
+    dq eval_s1_spill_dispatch    ; 8
+    dq op_nop_s1                 ; 9   = NOP
+    dq eval_s1_spill_dispatch    ; 10
+    dq op_unary_negative_s1      ; 11  = UNARY_NEGATIVE
+    dq op_unary_not_s1           ; 12  = UNARY_NOT
+    dq op_binary_op_multiply_float_s1 ; 13 = BINARY_OP_MULTIPLY_FLOAT
+    dq op_binary_op_multiply_int_s1   ; 14 = BINARY_OP_MULTIPLY_INT
+    dq op_unary_invert_s1        ; 15  = UNARY_INVERT
+    dq op_binary_op_subtract_float_s1 ; 16 = BINARY_OP_SUBTRACT_FLOAT
+    dq eval_s1_spill_dispatch    ; 17
+    dq op_binary_op_subtract_int_s1   ; 18 = BINARY_OP_SUBTRACT_INT
+    times 2 dq eval_s1_spill_dispatch     ; 19..20
+    dq op_binary_subscr_list_int_s1   ; 21 = BINARY_SUBSCR_LIST_INT
+    dq op_binary_subscr_tuple_int_s1  ; 22 = BINARY_SUBSCR_TUPLE_INT
+    times 34 dq eval_s1_spill_dispatch    ; 23..56
+    dq op_compare_op_float_s1    ; 57  = COMPARE_OP_FLOAT
+    dq op_compare_op_int_s1      ; 58  = COMPARE_OP_INT
+    times 14 dq eval_s1_spill_dispatch    ; 59..72
+    dq op_load_attr_instance_value_s1 ; 73 = LOAD_ATTR_INSTANCE_VALUE
+    times 7 dq eval_s1_spill_dispatch     ; 74..80
+    dq op_load_attr_method_no_dict_s1 ; 81 = LOAD_ATTR_METHOD_NO_DICT
+    dq eval_s1_spill_dispatch    ; 82
+    dq op_return_value_s1        ; 83  = RETURN_VALUE
+    times 15 dq eval_s1_spill_dispatch    ; 84..98
+    dq op_swap_s1                ; 99  = SWAP
+    dq op_load_const_s1          ; 100 = LOAD_CONST
+    times 9 dq eval_s1_spill_dispatch     ; 101..109
+    dq op_jump_forward_s1        ; 110 = JUMP_FORWARD
+    dq op_load_global_builtin_s1 ; 111 = LOAD_GLOBAL_BUILTIN
+    dq op_load_global_module_s1  ; 112 = LOAD_GLOBAL_MODULE
+    dq eval_s1_spill_dispatch    ; 113
+    dq op_pop_jump_if_false_s1   ; 114 = POP_JUMP_IF_FALSE
+    dq op_pop_jump_if_true_s1    ; 115 = POP_JUMP_IF_TRUE
+    dq eval_s1_spill_dispatch    ; 116
+    dq op_is_op_s1               ; 117 = IS_OP
+    times 2 dq eval_s1_spill_dispatch     ; 118..119
+    dq op_copy_s1                ; 120 = COPY
+    times 3 dq eval_s1_spill_dispatch     ; 121..123
+    dq op_load_fast_s1           ; 124 = LOAD_FAST
+    dq op_store_fast_s1          ; 125 = STORE_FAST
+    dq eval_s1_spill_dispatch    ; 126
+    dq op_load_fast_check_s1     ; 127 = LOAD_FAST_CHECK
+    dq op_pop_jump_if_not_none_s1 ; 128 = POP_JUMP_IF_NOT_NONE
+    dq op_pop_jump_if_none_s1    ; 129 = POP_JUMP_IF_NONE
+    times 14 dq eval_s1_spill_dispatch    ; 130..143
+    dq op_extended_arg_s1        ; 144 = EXTENDED_ARG
+    times 15 dq eval_s1_spill_dispatch    ; 145..159
+    dq op_store_subscr_list_int_s1    ; 160 = STORE_SUBSCR_LIST_INT
+    times 39 dq eval_s1_spill_dispatch    ; 161..199
+    dq op_binary_op_truediv_float_s1  ; 200 = BINARY_OP_TRUEDIV_FLOAT
+    dq op_binary_op_floordiv_int_s1   ; 201 = BINARY_OP_FLOORDIV_INT
+    dq op_binary_op_and_int_s1        ; 202 = BINARY_OP_AND_INT
+    dq op_binary_op_or_int_s1         ; 203 = BINARY_OP_OR_INT
+    dq op_binary_op_xor_int_s1        ; 204 = BINARY_OP_XOR_INT
+    dq op_binary_op_remainder_int_s1  ; 205 = BINARY_OP_REMAINDER_INT
+    dq op_binary_op_lshift_int_s1     ; 206 = BINARY_OP_LSHIFT_INT
+    dq op_binary_op_rshift_int_s1     ; 207 = BINARY_OP_RSHIFT_INT
+    dq eval_s1_spill_dispatch         ; 208
+    dq op_binary_op_truediv_int_s1    ; 209 = BINARY_OP_TRUEDIV_INT
+    dq op_compare_op_int_jump_false_s1   ; 210 = COMPARE_OP_INT_JUMP_FALSE
+    dq op_compare_op_int_jump_true_s1    ; 211 = COMPARE_OP_INT_JUMP_TRUE
+    dq op_compare_op_float_jump_false_s1 ; 212 = COMPARE_OP_FLOAT_JUMP_FALSE
+    dq op_compare_op_float_jump_true_s1  ; 213 = COMPARE_OP_FLOAT_JUMP_TRUE
+    dq op_load_fast_load_fast_s1         ; 214 = LOAD_FAST_LOAD_FAST
+    dq op_store_fast_load_fast_s1        ; 215 = STORE_FAST_LOAD_FAST
+    dq op_load_fast_load_const_s1        ; 216 = LOAD_FAST_LOAD_CONST
+    dq op_store_fast_jump_backward_s1    ; 217 = STORE_FAST_JUMP_BACKWARD
+    dq eval_s1_spill_dispatch            ; 218
+    dq op_binary_op_add_int_store_fast_s1      ; 219 = BINARY_OP_ADD_INT_STORE_FAST
+    dq op_binary_op_subtract_int_store_fast_s1 ; 220 = BINARY_OP_SUBTRACT_INT_STORE_FAST
+    times 35 dq eval_s1_spill_dispatch         ; 221..255
+%if ($ - opcode_table_s1) != 256 * 8
+    %error "opcode_table_s1 must contain exactly 256 entries"
+%endif
 
 ;; ============================================================================
 ;; The main thread's ThreadState (src/include/threadstate.inc)

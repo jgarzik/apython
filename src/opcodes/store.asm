@@ -25,6 +25,7 @@
 
 extern dict_get_index
 extern dict_set
+extern dict_set_steal_v
 extern instance_setattr
 extern member_descr_type
 extern unbound_local_raise
@@ -135,18 +136,13 @@ DEF_FUNC_BARE op_store_name
     cmp rax, rcx
     jne .mapping_set
 
-    ; dict_set(dict, key, value)
+    ; dict_set_steal_v(dict, key, owned_value) — steal-on-success; on -1
+    ; unwinder releases the popped slot via Rule A (disp_sp before VPOP).
     ; rdi = dict (already set)
     mov rsi, r8                ; rsi = name (key)
-    mov rdx, r9                ; rdx = value Value
-    push r9
-    push r9                    ; keep rsp 16-byte aligned
-    call dict_set
+    mov rdx, r9                ; rdx = value Value (owned)
+    call dict_set_steal_v
     ERR_M1_JUMP
-    pop r9
-    pop r9
-    ; DECREF value to release the stack's reference (dict_set INCREFed it)
-    DECREF_V_VM r9, r10
     DISPATCH
 
 .mapping_set:
@@ -173,13 +169,8 @@ DEF_FUNC_BARE op_store_name
     ; is what it was before and is right for anything dict-shaped.
     mov rsi, r8
     mov rdx, r9
-    push r9
-    push r9                    ; keep rsp 16-byte aligned
-    call dict_set
+    call dict_set_steal_v
     ERR_M1_JUMP
-    pop r9
-    pop r9
-    DECREF_V_VM r9, r10
     DISPATCH
 END_FUNC op_store_name
 
@@ -197,18 +188,12 @@ DEF_FUNC_BARE op_store_global
     mov r8, [r8 + rcx]        ; r8 = name (key)
     VPOP r9                   ; r9 = value Value
 
-    ; Always store in globals
+    ; Always store in globals (steal-on-success)
     mov rdi, [r12 + PyFrame.globals]
     mov rsi, r8                ; rsi = name (key)
-    mov rdx, r9                ; rdx = value Value
-    push r9
-    push r9                    ; keep rsp 16-byte aligned
-    call dict_set
+    mov rdx, r9                ; rdx = value Value (owned)
+    call dict_set_steal_v
     ERR_M1_JUMP
-    pop r9
-    pop r9
-    ; DECREF value to release the stack's reference (dict_set INCREFed it)
-    DECREF_V_VM r9, r10
     DISPATCH
 END_FUNC op_store_global
 
@@ -726,9 +711,10 @@ END_FUNC op_delete_subscr
 ;; A type whose version is zero is never cached.  That is a static type, and
 ;; its instances have no instance dict to write into.
 ;; ============================================================================
-STS_IP  equ 8
-STS_VER equ 16
-STS_FRAME equ 24                    ; 24 + 3 pushes keeps rsp 16-aligned
+STS_IP   equ 8
+STS_VER  equ 16
+STS_TYPE equ 24
+STS_FRAME equ 40                    ; 40 + 3 pushes = 64, keeps rsp 16-aligned
 
 ; The fourth CACHE word is a backoff counter (cf. CPython's ADAPTIVE_BACKOFF_*)
 ; preventing sites that cannot hit -- such as STORE_ATTR in __init__ on fresh
@@ -763,6 +749,7 @@ DEF_FUNC_LOCAL sa_try_specialize, STS_FRAME
     jne .sts_out
 
     ; The version the handler will guard on.
+    mov [rbp - STS_TYPE], rax
     mov rcx, [rax + PyTypeObject.tp_flags]
     shr rcx, TYPE_VERSION_SHIFT
     test ecx, ecx
@@ -817,17 +804,42 @@ DEF_FUNC_LOCAL sa_try_specialize, STS_FRAME
     movsx rdx, ax
     cmp rdx, rax
     jne .sts_out
+%ifdef NO_THREADED_IC
     extern rt_threaded
     cmp byte [rel rt_threaded], 0
     jne .sts_out
+%endif
+    ; Verify tp_version unchanged since pre-lookup snapshot.
+    mov rcx, [rbp - STS_TYPE]
+    mov rcx, [rcx + PyTypeObject.tp_flags]
+    shr rcx, TYPE_VERSION_SHIFT
+    cmp ecx, [rbp - STS_VER]
+    jne .sts_out
+    extern ic_spec_lock
+    RT_LOCK_GATED ic_spec_lock
     mov rcx, [rbp - STS_IP]
+    extern rt_threaded
+    cmp byte [rel rt_threaded], 0
+    je .sts_member_write
+    cmp dword [rcx], 0
+    jne .sts_member_unlock          ; already published in MT: keep immutable
+.sts_member_write:
     mov edx, [rbp - STS_VER]
     mov dword [rcx], edx
     mov word [rcx + 4], ax
     mov byte [rcx - 2], OP_STORE_ATTR_SLOT
+.sts_member_unlock:
+    RT_UNLOCK_GATED ic_spec_lock
     jmp .sts_out
 
 .sts_name_free:
+    extern rt_threaded
+    cmp byte [rel rt_threaded], 0
+%ifdef NO_THREADED_IC
+    jne .sts_out
+%else
+    jne .sts_name_free_mt
+%endif
 
     LOAD_INST_DICT rbx, r12, .sts_out
     test rbx, rbx
@@ -855,15 +867,79 @@ DEF_FUNC_LOCAL sa_try_specialize, STS_FRAME
     je .sts_out
 
     ; Install: version, index, then the opcode byte last.
-    ; Multi-word inline caches are disabled in free-threaded mode.
-    extern rt_threaded
-    cmp byte [rel rt_threaded], 0
-    jne .sts_out
     mov rcx, [rbp - STS_IP]
     mov eax, [rbp - STS_VER]
     mov dword [rcx], eax
     mov word [rcx + 4], r12w
     mov byte [rcx - 2], OP_STORE_ATTR_INSTANCE_VALUE
+    jmp .sts_out
+
+%ifndef NO_THREADED_IC
+.sts_name_free_mt:
+    ; Pin plain instance dict under OBJ_LOCK inst, then look up index+key
+    ; atomically via dict_get_with_index.
+    OBJ_LOCK r12
+    LOAD_INST_DICT rbx, r12, .sts_mt_unlock
+    test rbx, rbx
+    jz .sts_mt_unlock
+    extern dict_type
+    lea rax, [rel dict_type]
+    cmp [rbx + PyObject.ob_type], rax
+    jne .sts_mt_unlock
+    INCREF_OBJ rbx, rdx
+    OBJ_UNLOCK r12
+
+    mov rdi, rbx
+    mov rsi, r13
+    extern dict_get_with_index
+    call dict_get_with_index        ; rax=val(owned), rdx=idx, rcx=stored key
+    test rax, rax
+    jz .sts_mt_drop_dict
+    xor r8d, r8d
+    cmp rdx, 0xFFFF
+    jae .sts_mt_drop_val
+    cmp rcx, r13
+    jne .sts_mt_drop_val
+    mov r8d, 1
+.sts_mt_drop_val:
+    push rdx
+    push r8                         ; 2 pushes = 16-aligned
+    mov rdi, rax
+    DECREF_V rdi, rcx
+    mov rdi, rbx
+    call obj_decref
+    pop r8
+    pop rdx
+    test r8d, r8d
+    jz .sts_out
+
+    ; Verify tp_version unchanged since pre-lookup snapshot.
+    mov rax, [rbp - STS_TYPE]
+    mov rax, [rax + PyTypeObject.tp_flags]
+    shr rax, TYPE_VERSION_SHIFT
+    cmp eax, [rbp - STS_VER]
+    jne .sts_out
+
+    extern ic_spec_lock
+    RT_LOCK ic_spec_lock
+    mov rcx, [rbp - STS_IP]
+    cmp dword [rcx], 0
+    jne .sts_mt_spec_unlock         ; already published in MT: keep immutable
+    mov dword [rcx], eax
+    mov word [rcx + 4], dx
+    mov byte [rcx - 2], OP_STORE_ATTR_INSTANCE_VALUE
+.sts_mt_spec_unlock:
+    RT_UNLOCK ic_spec_lock
+    jmp .sts_out
+
+.sts_mt_drop_dict:
+    mov rdi, rbx
+    call obj_decref
+    jmp .sts_out
+.sts_mt_unlock:
+    OBJ_UNLOCK r12
+    jmp .sts_out
+%endif
 
 .sts_out:
     pop r13

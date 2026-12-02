@@ -254,8 +254,11 @@ struc PyDictObject
     ; goes in.  It is what lets the str probe loop skip asking whether the
     ; STORED key is a str too, which is a load and two compares on every
     ; hash-matching probe.  CPython's dk_kind, one bit of it.
-    .dk_kind: resq 1      ; +80
+    .dk_kind:  resd 1     ; +80: 1 while all keys are exact str
+    .dk_flags: resd 1     ; +84: DICT_FLAG_* (shared IC reader quiescence)
 endstruc
+
+DICT_FLAG_IC_SHARED equ 1 ; dict has lock-free IC readers; mutators quiesce
 
 ; The dict is CPython's compact layout: a sparse index array over a *dense*
 ; entry array appended in insertion order.  Iteration walks the dense array,

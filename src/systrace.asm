@@ -63,8 +63,11 @@ extern frameobj_for
 extern frameobj_refresh_pos
 extern code_addr2line
 extern opcode_dispatch_table
+extern opcode_dispatch_table_s1
 extern opcode_trace_table
+extern opcode_trace_table_s1
 extern opcode_table
+extern opcode_table_s1
 
 ; Per thread, as CPython's are, so in ThreadState (src/include/threadstate.inc):
 ;   sys_tracefunc, sys_profilefunc  the trace and profile functions, as
@@ -134,11 +137,14 @@ DEF_FUNC_LOCAL eval_hooks_set_locked
     and [rel eval_hook_mask], rax
 .ehs_apply:
     lea rax, [rel opcode_table]
+    lea rdx, [rel opcode_table_s1]
     cmp qword [rel eval_hook_mask], 0
     je .ehs_store
     lea rax, [rel opcode_trace_table]
+    lea rdx, [rel opcode_trace_table_s1]
 .ehs_store:
     mov [rel opcode_dispatch_table], rax
+    mov [rel opcode_dispatch_table_s1], rdx
     leave
     ret
 END_FUNC eval_hooks_set_locked
