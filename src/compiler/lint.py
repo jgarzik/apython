@@ -1382,10 +1382,13 @@ def check_lazy_publish(files):
                             "from DISPATCH and use PUBLISH_FRAME on non-leaf paths"))
                 break
 
-    # 2. Verify eval_hook_thunk and every non-leaf opcode_table handler publish.
+    # 2. Verify eval_hook_thunk and every non-leaf opcode_table(_s1) handler publish.
     ev = open('src/eval.asm').read()
-    tm = re.search(r'opcode_table:(.*?)(?:\n\S|\Z)', ev, re.S)
-    handlers = set(re.findall(r'dq\s+(op_\w+)', tm.group(1))) | {'eval_hook_thunk'}
+    handlers = {'eval_hook_thunk'}
+    for tbl in ('opcode_table', 'opcode_table_s1'):
+        tm = re.search(r'^%s:(.*?)(?:\n\S|\Z)' % tbl, ev, re.M | re.S)
+        if tm:
+            handlers |= set(re.findall(r'dq\s+(op_\w+)', tm.group(1)))
     for path in files:
         src = open(path).read()
         for m in re.finditer(

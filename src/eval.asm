@@ -157,6 +157,32 @@ extern op_before_async_with
 extern op_end_async_for
 extern op_cleanup_throw
 
+; State-1 (register-cached TOS in r14) opcode handlers (src/opcodes/stack_s1.asm)
+extern op_cache_s1
+extern op_nop_s1
+extern op_pop_top_s1
+extern op_return_value_s1
+extern op_load_const_s1
+extern op_load_fast_s1
+extern op_load_fast_check_s1
+extern op_store_fast_s1
+extern op_load_fast_load_fast_s1
+extern op_load_fast_load_const_s1
+extern op_store_fast_load_fast_s1
+extern op_store_fast_jump_backward_s1
+extern op_jump_forward_s1
+extern op_pop_jump_if_false_s1
+extern op_pop_jump_if_true_s1
+extern op_pop_jump_if_none_s1
+extern op_pop_jump_if_not_none_s1
+extern op_copy_s1
+extern op_swap_s1
+extern op_unary_negative_s1
+extern op_unary_not_s1
+extern op_unary_invert_s1
+extern op_load_global_module_s1
+extern op_load_global_builtin_s1
+
 ; External error handler
 extern error_unimplemented_opcode
 
@@ -1408,11 +1434,46 @@ op_load_assertion_error:
     DISPATCH
 
 ;; ============================================================================
+;; eval_s1_spill_dispatch(rax = op, ecx = arg, r14 = cached TOS) -> State-0 handler
+;; Default entry in opcode_table_s1: materializes cached TOS onto [r13] and
+;; transfers control to the canonical State-0 handler.
+;; ============================================================================
+DEF_FUNC_BARE eval_s1_spill_dispatch
+    VPUSH r14
+    mov rdx, [rel opcode_dispatch_table]
+    jmp [rdx + rax*8]
+END_FUNC eval_s1_spill_dispatch
+
+;; ============================================================================
+;; eval_s1_hook_thunk(rax = op, ecx = arg, r14 = cached TOS) -> eval_hook_thunk
+;; State-1 tracing entry: spills cached TOS so trace/profile/fault hooks always
+;; observe the canonical State-0 stack.
+;; ============================================================================
+DEF_FUNC_BARE eval_s1_hook_thunk
+    VPUSH r14
+    jmp eval_hook_thunk
+END_FUNC eval_s1_hook_thunk
+
+;; ============================================================================
+;; op_extended_arg_s1(ecx = hi arg, r14 = cached TOS) -> DISPATCH_S1
+;; State-1 EXTENDED_ARG: composes next opcode's argument while keeping r14 live.
+;; ============================================================================
+DEF_FUNC_BARE op_extended_arg_s1
+    shl ecx, 8
+    movzx eax, byte [rbx]
+    movzx edx, byte [rbx + 1]
+    or ecx, edx
+    add rbx, 2
+    mov rdx, [rel opcode_dispatch_table_s1]
+    jmp [rdx + rax*8]
+END_FUNC op_extended_arg_s1
+
+;; ============================================================================
 ;; Read-mostly hot interpreter globals (co-located on one 64-byte cache line)
 ;;
 ;; Every opcode dispatch, inline cache, OBJ_LOCK fast path, and call/frame
 ;; entry reads one or more of these words, and none is written during normal
-;; execution.  Packing them on one dedicated 64B line keeps all five resident
+;; execution.  Packing them on one dedicated 64B line keeps all six resident
 ;; in a single L1D line with zero false sharing against writable globals.
 ;; ============================================================================
 section .data
@@ -1424,6 +1485,11 @@ align 64
 ; eval_hooks_set, in src/systrace.asm, is what writes here.
 global opcode_dispatch_table
 opcode_dispatch_table: dq opcode_table
+
+; State-1 (TOS cached in r14) dispatch table pointer; toggled alongside
+; opcode_dispatch_table by eval_hooks_set in src/systrace.asm.
+global opcode_dispatch_table_s1
+opcode_dispatch_table_s1: dq opcode_table_s1
 
 ; Bits 0 and 1 select -t and sys.settrace. Bits 2 and 3 select fault snapshots
 ; for installed signal handlers and the native watchdog respectively.
@@ -1444,7 +1510,7 @@ builtins_dict_global:  dq 0
 ; worker thread or foreign callback closure is admitted.
 global rt_threaded
 rt_threaded:           db 0
-                       times 31 db 0   ; pad read-mostly line to 64 bytes
+                       times 23 db 0   ; pad read-mostly line to 64 bytes
 
 align 64
 ; 256 identical entries: the thunk reads the opcode out of rax, so it does not
@@ -1452,6 +1518,11 @@ align 64
 global opcode_trace_table
 opcode_trace_table:
     times 256 dq eval_hook_thunk
+
+align 64
+global opcode_trace_table_s1
+opcode_trace_table_s1:
+    times 256 dq eval_s1_hook_thunk
 
 global opcode_table
 opcode_table:
@@ -1711,6 +1782,54 @@ opcode_table:
     dq op_unimplemented      ; 253
     dq op_unimplemented      ; 254
     dq op_unimplemented      ; 255
+
+; State-1 (TOS cached in r14) 256-entry dispatch table.  Opcodes without a
+; dedicated S1 handler point to eval_s1_spill_dispatch, which spills r14 onto
+; [r13] and jumps into opcode_dispatch_table[rax].
+align 64
+global opcode_table_s1
+opcode_table_s1:
+    dq op_cache_s1               ; 0   = CACHE
+    dq op_pop_top_s1             ; 1   = POP_TOP
+    times 7 dq eval_s1_spill_dispatch     ; 2..8
+    dq op_nop_s1                 ; 9   = NOP
+    dq eval_s1_spill_dispatch    ; 10
+    dq op_unary_negative_s1      ; 11  = UNARY_NEGATIVE
+    dq op_unary_not_s1           ; 12  = UNARY_NOT
+    times 2 dq eval_s1_spill_dispatch     ; 13..14
+    dq op_unary_invert_s1        ; 15  = UNARY_INVERT
+    times 67 dq eval_s1_spill_dispatch    ; 16..82
+    dq op_return_value_s1        ; 83  = RETURN_VALUE
+    times 15 dq eval_s1_spill_dispatch    ; 84..98
+    dq op_swap_s1                ; 99  = SWAP
+    dq op_load_const_s1          ; 100 = LOAD_CONST
+    times 9 dq eval_s1_spill_dispatch     ; 101..109
+    dq op_jump_forward_s1        ; 110 = JUMP_FORWARD
+    dq op_load_global_builtin_s1 ; 111 = LOAD_GLOBAL_BUILTIN
+    dq op_load_global_module_s1  ; 112 = LOAD_GLOBAL_MODULE
+    dq eval_s1_spill_dispatch    ; 113
+    dq op_pop_jump_if_false_s1   ; 114 = POP_JUMP_IF_FALSE
+    dq op_pop_jump_if_true_s1    ; 115 = POP_JUMP_IF_TRUE
+    times 4 dq eval_s1_spill_dispatch     ; 116..119
+    dq op_copy_s1                ; 120 = COPY
+    times 3 dq eval_s1_spill_dispatch     ; 121..123
+    dq op_load_fast_s1           ; 124 = LOAD_FAST
+    dq op_store_fast_s1          ; 125 = STORE_FAST
+    dq eval_s1_spill_dispatch    ; 126
+    dq op_load_fast_check_s1     ; 127 = LOAD_FAST_CHECK
+    dq op_pop_jump_if_not_none_s1 ; 128 = POP_JUMP_IF_NOT_NONE
+    dq op_pop_jump_if_none_s1    ; 129 = POP_JUMP_IF_NONE
+    times 14 dq eval_s1_spill_dispatch    ; 130..143
+    dq op_extended_arg_s1        ; 144 = EXTENDED_ARG
+    times 69 dq eval_s1_spill_dispatch    ; 145..213
+    dq op_load_fast_load_fast_s1 ; 214 = LOAD_FAST_LOAD_FAST
+    dq op_store_fast_load_fast_s1 ; 215 = STORE_FAST_LOAD_FAST
+    dq op_load_fast_load_const_s1 ; 216 = LOAD_FAST_LOAD_CONST
+    dq op_store_fast_jump_backward_s1 ; 217 = STORE_FAST_JUMP_BACKWARD
+    times 38 dq eval_s1_spill_dispatch    ; 218..255
+%if ($ - opcode_table_s1) != 256 * 8
+    %error "opcode_table_s1 must contain exactly 256 entries"
+%endif
 
 ;; ============================================================================
 ;; The main thread's ThreadState (src/include/threadstate.inc)

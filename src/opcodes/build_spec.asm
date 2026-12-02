@@ -95,8 +95,13 @@ DEF_FUNC_BARE op_for_iter_range
 .fir_no_overflow:
     mov [rdi + PyRangeIterObject.it_current], rax
 
-    VPUSH_INT rdx, rcx                  ; push value
-    add rbx, 2                     ; skip CACHE
+    V_FROM_I64 rdx, rcx, .fir_box_slow
+    mov r14, rdx                    ; cache yielded SmallInt in r14
+    add rbx, 2                      ; skip CACHE
+    DISPATCH_S1
+.fir_box_slow:
+    VPUSH_INT rdx, rcx              ; overflow outside +-2^50: box and stay S0
+    add rbx, 2                      ; skip CACHE
     DISPATCH
 
 .fir_exhausted:
@@ -163,17 +168,16 @@ DEF_FUNC_BARE op_for_iter_list
 
     ; Get item and pin under OBJ_LOCK
     mov rdx, [r11 + PyListObject.ob_item]
-    mov rax, [rdx + rcx * 8]      ; the item Value
-    INCREF_V_VM rax, rdx
+    mov r14, [rdx + rcx * 8]       ; the item Value -> cached TOS in r14
+    INCREF_V_VM r14, rdx
 
     ; Advance index
     inc qword [rdi + PyListIterObject.it_index]
     OBJ_UNLOCK r11
 
     add rsp, 8                     ; discard saved jump offset
-    VPUSH rax
     add rbx, 2                     ; skip CACHE
-    DISPATCH
+    DISPATCH_S1
 
 .fil_unlock_exhausted:
     OBJ_UNLOCK r11

@@ -90,10 +90,10 @@ DEF_FUNC_BARE op_load_global_module
     jz .lgm_no_null
     VPUSH_NULL
 .lgm_no_null:
-    INCREF_V_VM rax, rdx
-    VPUSH rax
+    mov r14, rax
+    INCREF_V_VM r14, rdx
     add rbx, 8
-    DISPATCH
+    DISPATCH_S1
 
 .lgm_deopt:
     ; Deopt into the generic handler with the argument ecx already
@@ -149,10 +149,10 @@ DEF_FUNC_BARE op_load_global_builtin
     jz .lgb_no_null
     VPUSH_NULL
 .lgb_no_null:
-    INCREF_V_VM rax, rdx
-    VPUSH rax
+    mov r14, rax
+    INCREF_V_VM r14, rdx
     add rbx, 8
-    DISPATCH
+    DISPATCH_S1
 
 .lgb_deopt:
     ; See .lgm_deopt.
@@ -1032,30 +1032,28 @@ END_FUNC code_quicken
 DEF_FUNC_BARE op_load_fast_load_fast
     mov rax, [r12 + PyFrame.localsplus + rcx*8]
     movzx edx, byte [rbx + 1]
-    mov rsi, [r12 + PyFrame.localsplus + rdx*8]
+    mov r14, [r12 + PyFrame.localsplus + rdx*8]
     INCREF_V_VM rax, r8
-    INCREF_V_VM rsi, r8
+    INCREF_V_VM r14, r8
     mov [r13], rax
-    mov [r13 + 8], rsi
-    add r13, 16
+    add r13, 8
     add rbx, 2
-    DISPATCH
+    DISPATCH_S1
 END_FUNC op_load_fast_load_fast
 
 ;; ============================================================================
 ;; op_store_fast_load_fast (215) -> nothing; stores TOS into ecx, pushes next_arg
 ;; ============================================================================
 DEF_FUNC_BARE op_store_fast_load_fast
-    mov rax, [r13 - 8]
+    VPOP rax
     mov rdi, [r12 + PyFrame.localsplus + rcx*8]
     mov [r12 + PyFrame.localsplus + rcx*8], rax
     DECREF_V_LEAF rdi, r9
     movzx edx, byte [rbx + 1]
-    mov rsi, [r12 + PyFrame.localsplus + rdx*8]
-    INCREF_V_VM rsi, r9
-    mov [r13 - 8], rsi
+    mov r14, [r12 + PyFrame.localsplus + rdx*8]
+    INCREF_V_VM r14, r9
     add rbx, 2
-    DISPATCH
+    DISPATCH_S1
 END_FUNC op_store_fast_load_fast
 
 ;; ============================================================================
@@ -1064,15 +1062,14 @@ END_FUNC op_store_fast_load_fast
 DEF_FUNC_BARE op_load_fast_load_const
     mov rax, [r12 + PyFrame.localsplus + rcx*8]
     movzx edx, byte [rbx + 1]
-    mov rsi, [r15 + ThreadState.eval_co_consts]
-    mov rsi, [rsi + rdx*8]
+    mov r14, [r15 + ThreadState.eval_co_consts]
+    mov r14, [r14 + rdx*8]
     INCREF_V_VM rax, r8
-    INCREF_V_VM rsi, r8
+    INCREF_V_VM r14, r8
     mov [r13], rax
-    mov [r13 + 8], rsi
-    add r13, 16
+    add r13, 8
     add rbx, 2
-    DISPATCH
+    DISPATCH_S1
 END_FUNC op_load_fast_load_const
 
 ;; ============================================================================

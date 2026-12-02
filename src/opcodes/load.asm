@@ -83,22 +83,20 @@ LSA_FRAME    equ 88      ; + 0 pushes; a handler is entered by jmp, so
 ;; ============================================================================
 DEF_FUNC_BARE op_load_const
     ; ecx = arg (index into co_consts)
-    mov rax, [r15 + ThreadState.eval_co_consts]
-    mov rax, [rax + rcx * 8]
-    INCREF_V_VM rax, rdx
-    VPUSH rax
-    DISPATCH
+    mov r14, [r15 + ThreadState.eval_co_consts]
+    mov r14, [r14 + rcx * 8]
+    INCREF_V_VM r14, rdx
+    DISPATCH_S1
 END_FUNC op_load_const
 
 ;; ============================================================================
-;; op_load_fast(ecx = slot, stack: -> localsplus[slot]) -> DISPATCH
+;; op_load_fast(ecx = slot, stack: -> localsplus[slot]) -> DISPATCH_S1
 ;; ============================================================================
 DEF_FUNC_BARE op_load_fast
     ; ecx = arg (slot index in localsplus)
-    mov rax, [r12 + PyFrame.localsplus + rcx*8]
-    INCREF_V_VM rax, rdx
-    VPUSH rax
-    DISPATCH
+    mov r14, [r12 + PyFrame.localsplus + rcx*8]
+    INCREF_V_VM r14, rdx
+    DISPATCH_S1
 END_FUNC op_load_fast
 
 ;; ============================================================================

@@ -68,9 +68,17 @@ SKIP_FUNCS = frozenset((
 
 def find_handlers():
     ev = open(os.path.join(ROOT, "src", "eval.asm")).read()
-    m = re.search(r"opcode_table:(.*?)(?:\n\S|\Z)", ev, re.S)
-    handlers = set(re.findall(r"dq\s+(op_\w+)", m.group(1)))
-    handlers |= {"eval_dispatch", "eval_hook_thunk", "eval_exception_unwind"}
+    handlers = {
+        "eval_dispatch",
+        "eval_hook_thunk",
+        "eval_exception_unwind",
+        "eval_s1_spill_dispatch",
+        "eval_s1_hook_thunk",
+    }
+    for tbl in ("opcode_table", "opcode_table_s1"):
+        m = re.search(r"^%s:(.*?)(?:\n\S|\Z)" % tbl, ev, re.M | re.S)
+        if m:
+            handlers |= set(re.findall(r"dq\s+(op_\w+)", m.group(1)))
     return handlers
 
 
