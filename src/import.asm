@@ -1701,7 +1701,6 @@ DEF_FUNC import_submodule_attr, ISA_FRAME
     mov [rbp - ISA_T1], rax
     mov rdi, [rbp - ISA_T2]
     mov rsi, rax
-    mov ecx, TAG_PTR
     call str_concat           ; err: both strs were built from C strings just above
     push rax
     sub rsp, 8
@@ -1717,7 +1716,6 @@ DEF_FUNC import_submodule_attr, ISA_FRAME
 
     mov rdi, [rbp - ISA_T2]
     mov rsi, [rbp - ISA_ATTR]
-    mov ecx, TAG_PTR
     call str_concat           ; err: its 0 is [ISA_T1], tested below once T2 is released
     mov [rbp - ISA_T1], rax
     mov rdi, [rbp - ISA_T2]

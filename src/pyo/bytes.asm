@@ -2424,7 +2424,6 @@ extern str_set_length
     ; A non-iterable has CPython's own wording here -- "cannot convert 'X'
     ; object to bytes" -- and list() below would report it as not iterable.
     extern get_iterator_opt
-    mov rsi, TAG_PTR
     call get_iterator_opt
     ERR_PENDING .bls_fail
     test rax, rax
@@ -2886,7 +2885,6 @@ DEF_FUNC_LOCAL bytes_bad_keyword
     jz .out
     lea rdi, [rel exc_TypeError_type]
     mov rsi, r12
-    mov edx, TAG_PTR
     call exc_new
     mov rbx, rax
     mov rdi, r12

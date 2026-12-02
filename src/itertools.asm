@@ -159,46 +159,23 @@ END_FUNC clear_stopiteration
 ;; Clobbers caller-saved regs.
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC get_iterator
+DEF_FUNC get_iterator, 8            ; + 1 push = 16, 16-aligned
     push rbx
-    push r12
-    mov rbx, rdi                ; the payload and tag, kept for the message
-    mov r12d, esi
+    mov rbx, rdi                ; Value, kept for the error message
     call get_iterator_opt
     ERR_PENDING .gi_out         ; __iter__ raised: 0, as it stands
     test rax, rax
     jz .gi_not_iterable
 .gi_out:
-    pop r12
     pop rbx
     leave
     ret
 .gi_not_iterable:
-    ; CPython names the type: "'int' object is not iterable".  A bare
-    ; "object is not iterable" is the same sentence with the one word that
-    ; identifies the mistake taken out of it.  The type comes from the
-    ; (payload, tag) pair directly rather than from V_PACK, which would
-    ; ALLOCATE for a large int -- on the error path, and unowned.
-    cmp r12d, TAG_SMALLINT
-    je .gi_int
-    cmp r12d, TAG_FLOAT
-    je .gi_float
-    test rbx, rbx
-    jz .gi_unknown
-    mov rsi, [rbx + PyObject.ob_type]
-    jmp .gi_raise
-.gi_int:
-    lea rsi, [rel int_type]
-    jmp .gi_raise
-.gi_float:
-    lea rsi, [rel float_type]
-    jmp .gi_raise
-.gi_unknown:
-    xor esi, esi                ; no type: the helper says "object"
-.gi_raise:
+    ; CPython names the type: "'int' object is not iterable".
+    mov rsi, rbx
     lea rdi, [rel gi_not_iterable_msg]
-    extern set_type_error_with_typename
-    call set_type_error_with_typename   ; answers 0, which is the result
+    extern set_type_error_with_name
+    call set_type_error_with_name       ; answers 0, which is the result
     jmp .gi_out
 END_FUNC get_iterator
 
@@ -207,17 +184,15 @@ gi_not_iterable_msg: db "'", 1, "' object is not iterable", 0
 section .text
 
 ;; ============================================================================
-;; get_iterator_opt(rdi = obj payload, esi = obj tag) -> rax = iterator,
-;;   owned, or 0.  See get_iterator, above.
+;; get_iterator_opt(rdi = Value) -> rax = iterator, owned, or 0.
 ;; Fails: 0?
 ;; ============================================================================
 DEF_FUNC get_iterator_opt, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
-    ; rdi = obj payload, esi = obj tag
 
-    ; Non-pointer tags cannot be iterated (SmallInt, Float, None, Bool)
-    test esi, TAG_RC_BIT
-    jz .no_iter
+    ; Immediates and NULL cannot be iterated (int, float, NULL)
+    V_TEST_PTR rdi, rax
+    ja .no_iter
 
     mov rax, [rdi + PyObject.ob_type]
     test rax, rax
@@ -244,8 +219,7 @@ DEF_FUNC get_iterator_opt, 8            ; 1 pushes, so rsp is 16-aligned
     call dunder_call_1          ; err: 0, absent or raised, falls through `jnz .validate_iter`
     add rsp, 8
     pop r10
-    V_UNPACK rax, rdx           ; returns a Value
-    test edx, edx
+    test rax, rax
     jnz .validate_iter
 
     ; __iter__ returned NULL: did it raise, or is there no __iter__ at all?
@@ -305,6 +279,7 @@ DEF_FUNC get_iterator_opt, 8            ; 1 pushes, so rsp is 16-aligned
     pop rsi
     pop rsi
     CSTRING rdi, `iter() returned non-iterator of type '\x01'`
+    extern set_type_error_with_typename
     call set_type_error_with_typename
     jmp .iter_failed
 
@@ -314,6 +289,7 @@ DEF_FUNC get_iterator_opt, 8            ; 1 pushes, so rsp is 16-aligned
     call value_type             ; int or float; there is nothing to release
     mov rsi, rax
     CSTRING rdi, `iter() returned non-iterator of type '\x01'`
+    extern set_type_error_with_typename
     call set_type_error_with_typename
     jmp .iter_failed
 
@@ -395,12 +371,10 @@ DEF_FUNC builtin_enumerate, EN_FRAME
     cmp r12, 2
     jg .enum_error
 
-    ; Save iterable to local (args[0])
+    ; Save iterable Value to local (args[0])
     mov rbx, [rbp - EN_ARGS]
-    mov rax, [rbx]              ; args[0] = the iterable
-    V_UNPACK rax, rdx
+    mov rax, [rbx]              ; args[0] = the iterable Value
     mov [rbp - EN_ITER], rax
-    mov [rbp - EN_ITERTAG], rdx
 
     cmp r12, 2
     jne .enum_get_iter
@@ -508,16 +482,10 @@ DEF_FUNC builtin_enumerate, EN_FRAME
     cmp r8, 1
     jge .enum_error
 
-    ; Save iterable value to locals (do NOT overwrite args - that corrupts value stack!)
+    ; Save iterable Value to locals (do NOT overwrite args - that corrupts value stack!)
     mov rbx, [rbp - EN_ARGS]
-    push rdi
-    push rsi
-    mov rdi, [rbx + r11]           ; the iterable Value
-    V_UNPACK rdi, rsi
-    mov [rbp - EN_ITER], rdi
-    mov [rbp - EN_ITERTAG], rsi
-    pop rsi
-    pop rdi
+    mov r10, [rbx + r11]           ; the iterable Value
+    mov [rbp - EN_ITER], r10
     ; Mark that we now have 1 effective positional (but don't change r8!)
     mov qword [rbp - EN_NPOS], 1
     jmp .enum_kw_next
@@ -545,15 +513,12 @@ DEF_FUNC builtin_enumerate, EN_FRAME
     jne .enum_get_iter
     ; No iterable= kwarg — iterable is positional args[0]
     mov rbx, [rbp - EN_ARGS]
-    mov rax, [rbx]              ; args[0] = the iterable
-    V_UNPACK rax, rdx
+    mov rax, [rbx]              ; args[0] = the iterable Value
     mov [rbp - EN_ITER], rax
-    mov [rbp - EN_ITERTAG], rdx
 
 .enum_get_iter:
     ; Get iterator from saved iterable (locals, not args - args on value stack)
     mov rdi, [rbp - EN_ITER]
-    mov rsi, [rbp - EN_ITERTAG]
     call get_iterator
     ERR_NULL .enum_fail
     mov rbx, rax                  ; rbx = underlying iterator
@@ -573,7 +538,6 @@ DEF_FUNC builtin_enumerate, EN_FRAME
     mov rdi, rax
     call gc_track
     pop rax
-    mov edx, TAG_PTR
 
     pop r13
     pop r12
@@ -591,16 +555,12 @@ DEF_FUNC builtin_enumerate, EN_FRAME
     jnz .enum_te_have_iterable
     mov rax, [rbp - EN_ARGS]
     mov rdi, [rax]
-    V_UNPACK rdi, rsi
     mov [rbp - EN_ITER], rdi
-    mov [rbp - EN_ITERTAG], rsi
 .enum_te_have_iterable:
     mov rdi, [rbp - EN_ITER]
-    mov rsi, [rbp - EN_ITERTAG]
     call get_iterator                   ; 0 if it is not one
     ERR_NULL .enum_fail
     mov rdi, rax
-    V_UNPACK rdi, rdx
     call obj_decref
     mov rsi, [rbp - EN_BADVAL]
     CSTRING rdi, `'\x01' object cannot be interpreted as an integer`
@@ -984,7 +944,6 @@ DEF_FUNC builtin_zip, ZP_FRAME
     mov rax, r14
     shl rax, 3                  ; one Value per slot
     mov rdi, [rbx + rax]
-    V_UNPACK rdi, rsi
     push r13
     push r14
     call get_iterator
@@ -1323,7 +1282,6 @@ DEF_FUNC builtin_map
     lea rax, [rcx + 1]
     shl rax, 3                  ; one Value per slot
     mov rdi, [rbx + rax]        ; args[i+1]
-    V_UNPACK rdi, rsi
     push rcx
     call get_iterator
     ERR_NULL .map_iter_failed
@@ -1595,7 +1553,6 @@ DEF_FUNC builtin_filter, 8            ; 3 pushes, so rsp is 16-aligned
 .filter_get_iter:
     ; Get iterator from args[1]
     mov rdi, [rbx + 8]
-    V_UNPACK rdi, rsi       ; args[1]
     call get_iterator
     ERR_NULL .filter_iter_failed
     mov rbx, rax             ; rbx = underlying iterator
@@ -2144,7 +2101,6 @@ DEF_FUNC builtin_sorted, SO_FRAME
     ; Get iterator from args[0]
     mov rax, rdi
     mov rdi, [rax]              ; args[0]
-    V_UNPACK rdi, rsi
     call get_iterator
     ERR_NULL .sorted_fail
     mov rbx, rax               ; rbx = iterator

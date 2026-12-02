@@ -410,7 +410,6 @@ DEF_FUNC_LOCAL et_m_extend, EX_FRAME
     je .self_extend
 
     mov rdi, rcx
-    V_UNPACK rdi, rsi
     call get_iterator
     ERR_NULL .fail
     mov [rbp - EX_ITER], rax
@@ -1460,7 +1459,6 @@ DEF_FUNC_LOCAL et_m_setstate, ESS_FRAME
     call list_new
     mov [rbp - ESS_CH], rax
     mov rdi, [rbp - ESS_ITEM]
-    V_UNPACK rdi, rsi
     call get_iterator                   ; err: checked via test rax, rax after decref
     push rax
     sub rsp, 8

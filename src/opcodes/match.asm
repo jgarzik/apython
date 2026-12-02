@@ -767,7 +767,6 @@ extern obj_decref
     push rax                      ; save msg str (owned)
     lea rdi, [rel exc_RuntimeError_type]
     mov rsi, rax
-    mov edx, TAG_PTR
     extern exc_new
     call exc_new                  ; rax = new RuntimeError (owned)
     pop rdi                       ; msg str

@@ -3090,7 +3090,6 @@ DEF_FUNC_LOCAL xp_m_setevents, XSE_FRAME
 .parse_iter:
     mov qword [rbp - XSE_FLAGS], 0
     mov rdi, rdx
-    V_UNPACK rdi, rsi
     call get_iterator
     ERR_NULL .fail
     mov [rbp - XSE_ITER], rax

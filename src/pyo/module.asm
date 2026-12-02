@@ -860,7 +860,6 @@ DEF_FUNC_LOCAL mrf_append, MRA_FRAME
     mov [rbp - MRA_B], rsi
     test rsi, rsi
     jz .mra_fail
-    mov ecx, TAG_PTR
     extern str_concat
     call str_concat
     ERR_NULL .mra_fail

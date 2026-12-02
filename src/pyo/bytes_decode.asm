@@ -213,7 +213,6 @@ DEF_FUNC bytes_set_decode_error, BRD_FRAME
     sub rsp, 8
     mov rsi, rax
     lea rdi, [rel exc_UnicodeDecodeError_type]
-    mov edx, TAG_PTR
     call exc_new
     add rsp, 8
     pop rdi

@@ -1373,7 +1373,6 @@ DEF_FUNC list_method_extend, LE_FRAME
     test r13d, TAG_RC_BIT
     jz .extend_type_error       ; a non-pointer is never iterable
     mov rdi, r12
-    mov esi, TAG_PTR
     call get_iterator_opt
     ERR_PENDING .extend_iter_raised     ; __iter__ raised; nothing is held yet
     test rax, rax

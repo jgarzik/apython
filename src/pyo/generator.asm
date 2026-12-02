@@ -418,7 +418,6 @@ DEF_FUNC gen_pep479_check, 8            ; + 3 pushes = 32, 16-aligned
     sub rsp, 8                          ; 16-align
     lea rdi, [rel exc_RuntimeError_type]
     mov rsi, rax
-    mov edx, TAG_PTR
     call exc_new
     mov r13, rax                        ; new RuntimeError (owned)
     add rsp, 8

@@ -1110,7 +1110,6 @@ DEF_FUNC_BARE op_get_yield_from_iter
 
     ; get_iterator_opt, not a tp_iter read: an object with __getitem__ and no
     ; __iter__ is iterable, and `yield from` rejected it.
-    mov esi, TAG_PTR
     call get_iterator_opt
     ERR_PENDING_JUMP
     test rax, rax

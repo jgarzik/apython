@@ -1308,13 +1308,8 @@ DEF_FUNC str_method_join
     ; CPython says "can only join an iterable" where tuple() would say
     ; "'int' object is not iterable".
     mov rdi, [r15 + 8]
-    V_UNPACK rdi, rsi
-    push rdi
-    push rsi
     extern get_iterator_opt
-    call get_iterator_opt       ; err: 0 when there is no iterator to be had; .join_iter_miss tells that from a raise, once the argument is popped
-    pop rsi
-    pop rdi
+    call get_iterator_opt       ; err: 0 when there is no iterator to be had; .join_iter_miss tells that from a raise
     test rax, rax
     jz .join_iter_miss
     mov rdi, rax

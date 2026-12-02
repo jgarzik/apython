@@ -1940,7 +1940,6 @@ DEF_FUNC_LOCAL posixid_setgroups, SGR_FRAME
     mov [rbp - SGR_BUF], rax
 
     mov rdi, [rbx]
-    V_UNPACK rdi, rsi
     call get_iterator
     ERR_NULL .sgr_fail_buf
     mov [rbp - SGR_ITER], rax
@@ -2668,7 +2667,6 @@ DEF_FUNC_LOCAL posixid_sched_setaffinity, SSA_FRAME
     jnz .ssa_zero
 
     mov rdi, [rbx + 8]
-    V_UNPACK rdi, rsi
     call get_iterator
     ERR_NULL .ssa_fail
     mov [rbp - SSA_ITER], rax

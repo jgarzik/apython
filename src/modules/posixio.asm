@@ -150,7 +150,6 @@ DEF_FUNC_LOCAL pio_iov_common, IOV_FRAME
 
     mov rax, [rbp - IOV_ARGS]
     mov rdi, [rax + 8]          ; buffers iterable
-    V_UNPACK rdi, rsi
     call get_iterator
     ERR_NULL .iov_fail
     mov [rbp - IOV_ITER], rax

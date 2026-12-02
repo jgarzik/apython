@@ -1528,7 +1528,6 @@ rvr_body:
     mov [rbp - RVR_REPR], rax
     mov rdi, [rbp - RVR_PREFIX]
     mov rsi, rax
-    mov ecx, TAG_PTR
     call str_concat           ; err: obj_repr answered, and it answers a str
     mov [rbp - RVR_FULL], rax
 
@@ -1546,7 +1545,6 @@ rvr_body:
     mov [rbp - RVR_REPR], rax
     mov rdi, [rbp - RVR_FULL]
     mov rsi, rax
-    mov ecx, TAG_PTR
     call str_concat           ; err: both strs were built from C strings just above
     push rax
     mov rdi, [rbp - RVR_FULL]
@@ -1559,7 +1557,6 @@ rvr_body:
 
     lea rdi, [rel exc_ValueError_type]
     mov rsi, [rbp - RVR_FULL]
-    mov edx, TAG_PTR
     call exc_new
     mov [rbp - RVR_PREFIX], rax     ; the exception; that slot is free now
     mov rdi, [rbp - RVR_FULL]

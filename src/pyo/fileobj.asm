@@ -1113,7 +1113,6 @@ DEF_FUNC fileobj_writelines, FWL_FRAME
     mov rdi, [rdi + 8]          ; the iterable
     ; get_iterator_opt takes an unpacked (payload, tag) pair; unpack the Value
     ; so non-pointer immediates (e.g. writelines(42)) are rejected cleanly.
-    V_UNPACK rdi, rsi
     extern get_iterator_opt
     call get_iterator_opt
     ERR_PENDING .fwl_raised

@@ -571,7 +571,6 @@ DEF_FUNC dict_method_update, DU_FRAME
     lea rcx, [rel list_type]
     cmp rax, rcx
     je .du_pair_direct
-    mov esi, TAG_PTR
     extern get_iterator_opt
     call get_iterator_opt
     ERR_PENDING .du_propagate   ; the pair's __iter__ raised
@@ -821,7 +820,6 @@ DEF_FUNC dict_classmethod_fromkeys, DFK_FRAME
     ; One Value per argument slot, so args[1] is at +8 and args[2] at +16.
     mov rax, rdi                   ; save args ptr
     mov rdi, [rax + 8]            ; args[1], the iterable
-    V_UNPACK rdi, rsi             ; get_iterator takes a (payload, tag) pair
     extern get_iterator
     call get_iterator
     ERR_NULL .dfk_no_iter

@@ -224,7 +224,6 @@ DEF_FUNC_LOCAL psp_build_argv, PBA_FRAME
     mov [rbp - PBA_VEC], rax
 
     mov rdi, [rbp - PBA_SRC]
-    V_UNPACK rdi, rsi
     call get_iterator
     ERR_NULL .pba_fail
     mov [rbp - PBA_ITER], rax
@@ -371,7 +370,6 @@ DEF_FUNC psp_build_env, PBE_FRAME
     jz .pbe_fail
     mov [rbp - PBE_ITEMS], rax
 
-    V_UNPACK rax, rsi
     mov rdi, rax
     call get_iterator
     ERR_NULL .pbe_fail
@@ -564,7 +562,6 @@ DEF_FUNC_LOCAL psp_parse_file_actions, PFA_FRAME
     push r12
     mov [rbp - PFA_FA], rsi
 
-    V_UNPACK rdi, rsi
     call get_iterator
     ERR_NULL .pfa_fail
     mov [rbp - PFA_ITER], rax

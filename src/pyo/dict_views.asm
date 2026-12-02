@@ -566,7 +566,6 @@ DEF_FUNC_LOCAL dvr_all_contained_in, DAC_FRAME
     mov [rbp - DAC_B], rsi
     DUNDER_EXC_SAVE [rbp - DAC_EXC]
 
-    mov esi, TAG_PTR            ; a is always a set or a view, so a pointer
     extern get_iterator
     call get_iterator
     ERR_NULL .dac_error
@@ -942,7 +941,6 @@ DEF_FUNC dict_view_isdisjoint, DVJ_FRAME
     mov rdi, [rdi + 8]
 
     ; get_iterator takes an unpacked (payload, tag) pair.
-    V_UNPACK rdi, rsi
     extern get_iterator
     call get_iterator
     ERR_NULL .dvj_raised

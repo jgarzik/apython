@@ -356,7 +356,6 @@ DEF_FUNC_LOCAL ssr_append_cstr
     mov r12, rax
     mov rdi, rbx
     mov rsi, r12
-    mov ecx, TAG_PTR
     call str_concat           ; err: both strs were built from C strings just above
     push rax
     push rax
@@ -378,7 +377,6 @@ DEF_FUNC_LOCAL ssr_append_obj
     push r12
     mov rbx, rdi
     mov r12, rsi
-    mov ecx, TAG_PTR
     call str_concat             ; rdi is the accumulator already -- err: obj_repr answered, and it answers a str
     push rax
     push rax
@@ -540,7 +538,6 @@ DEF_FUNC structseq_type_new, SSC_FRAME
     ; The sequence is walked with the ordinary iterator protocol, so a list, a
     ; tuple and a generator all work -- as they do in CPython.
     mov rdi, [rsi]
-    V_UNPACK rdi, rsi           ; get_iterator still takes (payload, tag), not
     call get_iterator_opt       ; a Value; passing only the payload left the
     ERR_PENDING .ssc_fail
                                 ; tag register holding whatever was in it

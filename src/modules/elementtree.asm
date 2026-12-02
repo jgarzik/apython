@@ -991,7 +991,6 @@ DEF_FUNC_LOCAL et_elem_ass_subscript, EEAS_FRAME
     call list_new
     mov [rbp - EEAS_LIST], rax
     mov rdi, [rbp - EEAS_VAL]
-    V_UNPACK rdi, rsi
     call get_iterator
     ERR_NULL .fail_list
     mov [rbp - EEAS_ITER], rax

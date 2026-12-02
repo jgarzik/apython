@@ -849,14 +849,12 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     extern str_concat
     mov rdi, [rsp + 16]                    ; prefix str
     mov rsi, [rsp + 8]                     ; name str
-    mov ecx, TAG_PTR                       ; right_tag (heap str)
     call str_concat           ; err: both strs were built from C strings just above
     push rax                               ; save partial
 
     ; Concat: partial + suffix
     mov rdi, rax                           ; partial
     mov rsi, [rsp + 8]                     ; suffix str
-    mov ecx, TAG_PTR                       ; right_tag (heap str)
     call str_concat           ; err: both strs were built from C strings just above
     mov rbx, rax                           ; rbx = full message str
 
@@ -874,7 +872,6 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     ; Raise TypeError with the message
     lea rdi, [rel exc_TypeError_type]
     mov rsi, rbx
-    mov edx, TAG_PTR
     call exc_new
     push rax                               ; save exc
     mov rdi, rbx
@@ -1291,7 +1288,6 @@ BI_BASE_ARG equ 16
     ; Concat prefix_str + repr_str → full message
     mov rdi, [rsp + 48]
     mov rsi, [rsp + 56]
-    mov ecx, TAG_PTR            ; right_tag (heap str)
     call str_concat           ; err: obj_repr answered, and it answers a str
     mov [rsp + 64], rax
 
@@ -1304,7 +1300,6 @@ BI_BASE_ARG equ 16
     ; Create ValueError
     lea rdi, [rel exc_ValueError_type]
     mov rsi, [rsp + 64]
-    mov edx, TAG_PTR
     call exc_new
     mov rbx, rax                        ; rbx = exc (callee-saved)
 

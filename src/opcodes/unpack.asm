@@ -649,7 +649,6 @@ DEF_FUNC op_unpack_ex
     ; [rbp - UEX_IPAY] = iterable payload, [rbp - UEX_ITAG] = iterable tag
     ; ebx = count_before, r14 = count_after (must preserve)
     mov rdi, [rbp - UEX_IPAY]
-    mov esi, TAG_PTR
     call get_iterator_opt       ; see the note in .extend_generic
     ERR_PENDING_JUMP
     test rax, rax

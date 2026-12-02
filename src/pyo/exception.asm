@@ -284,7 +284,6 @@ DEF_FUNC exc_from_cstr, 8            ; 1 pushes, so rsp is 16-aligned
     ; Now create exception: exc_new(type, str, TAG_PTR)
     mov rdi, rbx
     mov rsi, rax
-    mov edx, TAG_PTR
     call exc_new
     ; rax = exception obj
     ; exc_new INCREFs the str, so we need to DECREF our copy

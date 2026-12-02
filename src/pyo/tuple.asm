@@ -1050,7 +1050,6 @@ DEF_FUNC tuple_type_call, TTC_FRAME
 
     ; Get iterator from arg
     mov rdi, [r12]          ; args[0]
-    V_UNPACK rdi, rsi
     extern get_iterator
     call get_iterator
     ERR_NULL .ttc_exc_cleanup

@@ -178,7 +178,6 @@ DEF_FUNC builtin_iter_fn
     jne .iter_error
 
     mov rdi, [rdi]                     ; args[0]
-    V_UNPACK rdi, rsi
 
     ; Use get_iterator which handles tp_iter, __iter__, __getitem__, validation
     extern get_iterator
@@ -475,7 +474,6 @@ DEF_FUNC builtin_any, ANY_FRAME
     V_TEST_PTR_M [rdi], r11      ; args[0] a pointer?
     ja .any_type_error
     mov rdi, [rdi]
-    mov esi, TAG_PTR
     call get_iterator_opt       ; not tp_iter: the legacy __getitem__ protocol
     ERR_PENDING .any_raised
     test rax, rax               ; counts as iterable too
@@ -591,7 +589,6 @@ DEF_FUNC builtin_all, ALL_FRAME
     V_TEST_PTR_M [rdi], r11      ; args[0] a pointer?
     ja .all_type_error
     mov rdi, [rdi]
-    mov esi, TAG_PTR
     call get_iterator_opt       ; not tp_iter: the legacy __getitem__ protocol
     ERR_PENDING .all_raised
     test rax, rax               ; counts as iterable too
@@ -788,7 +785,6 @@ DEF_FUNC builtin_sum, SM_FRAME
                                 ; the error message still has to name this
     V_TEST_PTR rdi, rax
     ja .sum_not_iterable        ; an immediate is never iterable
-    mov esi, TAG_PTR
     call get_iterator_opt
     ERR_PENDING .sum_fail_no_iter
     test rax, rax
@@ -1297,7 +1293,6 @@ DEF_FUNC_LOCAL minmax_impl, MM_FRAME
     mov rdi, [rdi]              ; args[0], the iterable
     V_TEST_PTR rdi, rax
     ja .mm_not_iterable         ; an immediate is never iterable
-    mov esi, TAG_PTR
     call get_iterator_opt       ; see the note in builtin_sum
     ERR_PENDING .mm_ret0        ; __iter__ raised; nothing is held yet
     test rax, rax

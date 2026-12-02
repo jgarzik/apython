@@ -1722,11 +1722,9 @@ section .text
 ;; ============================================================================
 DEF_FUNC str_concat
     BINOP_REQUIRE_LEFT str_type, TYPE_FLAG_STR_SUBCLASS, 1
-    V_UNPACK rdi, rdx           ; left  Value -> (payload, tag)
-    V_UNPACK rsi, rcx           ; right Value -> (payload, tag)
-    ; Check right tag first — non-TAG_PTR means not a heap string
-    cmp ecx, TAG_PTR
-    jne .concat_type_error
+    ; Non-pointer Value cannot be a string
+    V_TEST_PTR rsi, rcx
+    ja .concat_type_error
     ; Verify right operand is a string (ob_type == str_type)
     mov rax, [rsi + PyObject.ob_type]
     REQUIRE_STR_TYPE rax, rdx, .concat_type_error
@@ -1783,10 +1781,6 @@ DEF_FUNC str_concat
     ret
 
 .concat_type_error:
-    mov rdi, rsi
-    mov rsi, rcx
-    VALUE_FOR_TYPE rdi, rsi
-    mov rsi, rdi
     CSTRING rdi, `can only concatenate str (not "\x01") to str`
     extern set_type_error_with_name
     call set_type_error_with_name
@@ -1921,35 +1915,21 @@ END_FUNC str_repeat
 ;; ============================================================================
 
 DEF_FUNC str_compare
-    V_UNPACK rdi, rcx           ; left  Value -> (payload, tag)
-    V_UNPACK rsi, r8            ; right Value -> (payload, tag)
     push rbx
     push r12
 
     mov ebx, edx            ; save op
 
-    ; --- Resolve right operand to a data pointer (-> rsi) ---
-    ; Non-string guard: TAG_RC_BIT (bit 8) is set only for TAG_PTR (0x105).
-    ; Non-pointer tags (0-4) and unset r8 from max/min: if TAG_RC_BIT clear
-    ; → not a string.
-    test r8d, TAG_RC_BIT
-    jz .not_string
+    ; --- Identity fast path: rdi is a str ptr Value, so only the same str matches ---
+    cmp rdi, rsi
+    je .identical
+
+    ; Non-pointer Value cannot be a string
+    V_TEST_PTR rsi, r8
+    ja .not_string
     ; Heap pointer — verify ob_type == str_type
     mov rax, [rsi + PyObject.ob_type]
     REQUIRE_STR_TYPE rax, rdx, .not_string
-
-    ; --- Identity, before either string's data is touched ---
-    ; CPython answers this in PyUnicode_RichCompare ahead of everything else.
-    ; A str is never a NaN, so one object compares equal to itself under every
-    ; op, and the common `s == s` from a dict probe costs one compare.
-    ;
-    ; AFTER the type check, and that ordering is the whole correctness of it.
-    ; V_UNPACK leaves PAYLOADS in rdi and rsi, and an int immediate's payload
-    ; is the bare number -- so `cmp rdi, rsi` above the guard was comparing a
-    ; string's ADDRESS against an integer's VALUE, and Linux heap addresses sit
-    ; well inside the +-2^50 immediate range.  `s == id(s)` answered True.
-    cmp rdi, rsi
-    je .identical
 
     ; --- Compare over the byte lengths, NOT as C strings ---
     ; These are counted strings and embedded NUL is an ordinary byte, so

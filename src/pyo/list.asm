@@ -892,7 +892,6 @@ DEF_FUNC list_ass_subscript, LAS_FRAME
     ; its SubPattern has __len__ and __getitem__ and no __iter__, and
     ; _parser.py splices with `self.data[i:i+1] = p`.
     mov rdi, r12
-    mov esi, TAG_PTR
     push rcx                    ; old_len; the call below clobbers rcx
     call get_iterator_opt
     ERR_PENDING .las_slice_fail
@@ -1244,7 +1243,6 @@ DEF_FUNC list_ass_subscript, LAS_FRAME
     ; any iterable for an extended slice and counts it before comparing
     ; lengths.
     mov rdi, r12
-    mov esi, TAG_PTR
     call get_iterator_opt
     ERR_PENDING .las_slice_fail
     test rax, rax
@@ -2272,7 +2270,6 @@ DEF_FUNC list_inplace_concat, LIC_FRAME
     ; get_iterator_opt, not a tp_iter read: an object with __getitem__
     ; and no __iter__ is iterable, and the slot read rejected it.
     mov rdi, r12
-    mov esi, TAG_PTR
     call get_iterator_opt
     ERR_PENDING .lic_fail
     test rax, rax
@@ -2619,7 +2616,6 @@ DEF_FUNC list_type_call, LTC_FRAME
 
     ; Get iterator from arg (supports heaptypes with __iter__)
     mov rdi, [r12]          ; args[0]
-    V_UNPACK rdi, rsi
     extern get_iterator
     call get_iterator
     ERR_NULL .ltc_exc_cleanup

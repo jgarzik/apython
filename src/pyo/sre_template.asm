@@ -241,7 +241,6 @@ DEF_FUNC_LOCAL tp_set_error, TPE_FRAME
 .tpe_index:
     lea rdi, [rel exc_IndexError_type]
     mov rsi, [rbp - TPE_MSG]
-    mov edx, TAG_PTR
     call exc_new
     push rax
     mov rdi, [rbp - TPE_MSG]
@@ -253,7 +252,6 @@ DEF_FUNC_LOCAL tp_set_error, TPE_FRAME
     ; No `re` in sys.modules, or it has no error: the message on its own.
     lea rdi, [rel exc_ValueError_type]
     mov rsi, [rbp - TPE_MSG]
-    mov edx, TAG_PTR
     call exc_new
     push rax
     mov rdi, [rbp - TPE_MSG]

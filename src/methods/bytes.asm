@@ -2690,7 +2690,6 @@ DEF_FUNC bytes_method_join, BJ_FRAME
     ja .bj_not_iterable_pop
     test rdi, rdi
     jz .bj_not_iterable_pop
-    mov esi, TAG_PTR
     extern get_iterator_opt
     call get_iterator_opt
     ERR_PENDING .bj_fail        ; the argument's __iter__ raised

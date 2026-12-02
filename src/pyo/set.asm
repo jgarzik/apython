@@ -1559,7 +1559,6 @@ DEF_FUNC set_type_call, STC_FRAME
     ; get_iterator_opt, not tp_iter: an object with __getitem__ and no
     ; __iter__ is iterable, and reading the slot rejects it.
     mov rdi, r12
-    mov esi, TAG_PTR
     call get_iterator_opt
     ERR_PENDING .stc_iter_raised
     test rax, rax
@@ -1889,7 +1888,6 @@ DEF_FUNC frozenset_type_call, FTC_FRAME
     ; get_iterator_opt, not tp_iter: an object with __getitem__ and no
     ; __iter__ is iterable, and reading the slot rejects it.
     mov rdi, r12
-    mov esi, TAG_PTR
     call get_iterator_opt
     ERR_PENDING .ftc_iter_raised
     test rax, rax

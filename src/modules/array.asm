@@ -1026,7 +1026,6 @@ DEF_FUNC array_extend_iterable, 40
     ; The real tag, not TAG_PTR: array('i', 5) hands an int IMMEDIATE here,
     ; and calling it a pointer dereferences the number 5.
     mov rdi, rbx
-    V_UNPACK rdi, rsi
     call get_iterator_opt
     ERR_PENDING .aei_fail
     test rax, rax

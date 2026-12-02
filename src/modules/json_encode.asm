@@ -1708,7 +1708,6 @@ DEF_FUNC_LOCAL enc_collect_dict_items, ECD_FRAME
     jz .fail_list
     mov [rbp - ECD_TUP], rax
     mov rdi, rax
-    V_UNPACK rdi, rsi
     call get_iterator                   ; err: checked via test rax, rax after decref
     push rax
     sub rsp, 8

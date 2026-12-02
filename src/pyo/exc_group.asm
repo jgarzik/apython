@@ -264,7 +264,6 @@ DEF_FUNC eg_type_call, EGC_FRAME
     ; CPython reports Item 0 instead.
     mov rdi, r12
     extern get_iterator_opt
-    mov esi, TAG_PTR
     call get_iterator_opt
     ERR_PENDING .egc_propagate
     test rax, rax

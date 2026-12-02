@@ -1359,7 +1359,6 @@ DEF_FUNC sig_iterable_to_sigset, SITS_FRAME
     dec ecx
     jnz .sits_zero
 
-    V_UNPACK rdi, rsi
     call get_iterator
     ERR_NULL .sits_fail
     mov [rbp - SITS_ITER], rax

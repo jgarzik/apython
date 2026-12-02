@@ -1173,7 +1173,6 @@ DEF_FUNC op_list_extend, 72   ; + 0 pushes; a handler is entered ALIGNED, so thi
     ; and no __iter__ is iterable, and the slot read rejected it.
     ; This is what `f(*seq)`, `[*seq]` and `(*seq,)` compile to.
     mov rdi, [rbp - LE_ITERABLE]         ; iterable
-    mov esi, TAG_PTR
     call get_iterator_opt
     ERR_PENDING_JUMP
     test rax, rax
@@ -1833,61 +1832,46 @@ DEF_FUNC_BARE op_build_slice
     je .bs_three
 
     ; arg=2: TOS=stop, TOS1=start
-    VPOP_VAL rsi, r8          ; stop
-    VPOP_VAL rdi, r9          ; start
-    ; Save payloads+tags for later DECREF
-    push r9                ; start tag (deepest)
-    push r8                ; stop tag
-    push rdi               ; start
-    push rsi               ; stop
-    ; slice_new(rdi=start, rsi=stop, rdx=step, ecx=start_tag, r8d=stop_tag, r9d=step_tag)
+    VPOP rsi                   ; stop Value
+    VPOP rdi                   ; start Value
+    push rdi                   ; save start
+    push rsi                   ; save stop (2 pushes = 16-aligned)
     lea rdx, [rel none_singleton]  ; step = None
-    mov ecx, r9d           ; start_tag
-    ; r8 already = stop_tag
-    mov r9d, TAG_PTR       ; step_tag = TAG_PTR (none_singleton)
     call slice_new
-    push rax               ; save slice (+8 shifts BSL2_ offsets)
-    mov rdi, [rsp + 8 + BSL2_STOP]
-    mov rsi, [rsp + 8 + BSL2_PTAG]
-    DECREF_VAL rdi, rsi
-    mov rdi, [rsp + 8 + BSL2_START]
-    mov rsi, [rsp + 8 + BSL2_STAG]
-    DECREF_VAL rdi, rsi
+    push rax
+    sub rsp, 8                 ; 16-align across DECREF_V
+    mov rdi, [rsp + 16]        ; stop
+    DECREF_V rdi, rcx
+    mov rdi, [rsp + 24]        ; start
+    DECREF_V rdi, rcx
+    add rsp, 8
     pop rax
-    add rsp, BSL2_SIZE
-    VPUSH_PTR rax
+    add rsp, 16
+    VPUSH rax
     DISPATCH
 
 .bs_three:
     ; arg=3: TOS=step, TOS1=stop, TOS2=start
-    VPOP_VAL rdx, r8          ; step
-    VPOP_VAL rsi, r9          ; stop
-    VPOP_VAL rdi, r10         ; start
-    ; Save payloads+tags for later DECREF
-    push r10               ; start tag (deepest)
-    push r9                ; stop tag
-    push r8                ; step tag
-    push rdi               ; start
-    push rsi               ; stop
-    push rdx               ; step
-    ; slice_new(rdi=start, rsi=stop, rdx=step, ecx=start_tag, r8d=stop_tag, r9d=step_tag)
-    mov ecx, r10d          ; start_tag
-    ; r8=step_tag, r9=stop_tag from above. Swap for slice_new convention.
-    xchg r8, r9            ; now r8=stop_tag, r9=step_tag
+    VPOP rdx                   ; step Value
+    VPOP rsi                   ; stop Value
+    VPOP rdi                   ; start Value
+    sub rsp, 8                 ; pad for 16-alignment with 3 pushes
+    push rdi                   ; start
+    push rsi                   ; stop
+    push rdx                   ; step
     call slice_new
-    push rax               ; save slice (+8 shifts BSL3_ offsets)
-    mov rdi, [rsp + 8 + BSL3_STEP]
-    mov rsi, [rsp + 8 + BSL3_EPTAG]
-    DECREF_VAL rdi, rsi
-    mov rdi, [rsp + 8 + BSL3_STOP]
-    mov rsi, [rsp + 8 + BSL3_PTAG]
-    DECREF_VAL rdi, rsi
-    mov rdi, [rsp + 8 + BSL3_START]
-    mov rsi, [rsp + 8 + BSL3_STAG]
-    DECREF_VAL rdi, rsi
+    push rax
+    sub rsp, 8                 ; 16-align across DECREF_V
+    mov rdi, [rsp + 16]        ; step
+    DECREF_V rdi, rcx
+    mov rdi, [rsp + 24]        ; stop
+    DECREF_V rdi, rcx
+    mov rdi, [rsp + 32]        ; start
+    DECREF_V rdi, rcx
+    add rsp, 8
     pop rax
-    add rsp, BSL3_SIZE
-    VPUSH_PTR rax
+    add rsp, 32
+    VPUSH rax
     DISPATCH
 END_FUNC op_build_slice
 
@@ -1899,36 +1883,24 @@ END_FUNC op_build_slice
 ;; ============================================================================
 DEF_FUNC op_binary_slice, BSLC_FRAME
 
-    ; Pop stop (TOS), start (TOS1), obj (TOS2) — save payloads + tags
-    VPOP_VAL rsi, rax          ; stop
-    mov [rbp - BSLC_PTAG], rax
-    VPOP_VAL rdi, rax          ; start
-    mov [rbp - BSLC_STAG], rax
+    ; Pop stop (TOS), start (TOS1), obj (TOS2)
+    VPOP rsi                   ; stop Value
+    VPOP rdi                   ; start Value
     mov [rbp - BSLC_START], rdi
     mov [rbp - BSLC_STOP], rsi
-    VPOP_VAL rax, rcx
-    mov [rbp - BSLC_OTAG], rcx
+    VPOP rax                   ; obj Value
     mov [rbp - BSLC_OBJ], rax
 
-    ; Create slice(start, stop, None) with tags
-    mov rdi, [rbp - BSLC_START]
-    mov rsi, [rbp - BSLC_STOP]
-    lea rdx, [rel none_singleton]  ; step = None
-    mov ecx, [rbp - BSLC_STAG]    ; start_tag
-    mov r8d, [rbp - BSLC_PTAG]    ; stop_tag
-    mov r9d, TAG_PTR               ; step_tag (None)
+    ; Create slice(start, stop, None)
+    lea rdx, [rel none_singleton]
     call slice_new
     mov [rbp - BSLC_SLICE], rax
 
-    ; Call mp_subscript(obj, slice, key_tag).  All three of these loads ran
-    ; unguarded: the object may be an immediate, whose payload is not an
-    ; address, and a real object may have no mapping methods at all.  5[0:1]
-    ; and obj[1:2] on any user class were both SIGSEGV.
+    ; Call mp_subscript(obj, slice)
     mov rdi, [rbp - BSLC_OBJ]
-    cmp qword [rbp - BSLC_OTAG], TAG_PTR
-    jne .bslc_not_subscriptable
-    mov rsi, rax           ; slice as key
-    mov edx, TAG_PTR       ; key tag = slice (always TAG_PTR)
+    V_TEST_PTR rdi, rcx
+    ja .bslc_not_subscriptable
+    mov rsi, rax               ; slice Value
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_as_mapping]
     test rax, rax
@@ -1936,29 +1908,25 @@ DEF_FUNC op_binary_slice, BSLC_FRAME
     mov rax, [rax + PyMappingMethods.mp_subscript]
     test rax, rax
     jz .bslc_try_dunder
-    call rax               ; rsi is a slice pointer, already a Value
+    call rax
     ERR_NULL_JUMP
-    V_UNPACK rax, rdx      ; mp_subscript returns a Value
 
 .bslc_have_result:
-    SAVE_FAT_RESULT        ; save (rax,rdx) result
+    push rax
+    sub rsp, 8                 ; 16-align across DECREF_V
 
-    ; DECREF slice (heap ptr, no tag needed)
     mov rdi, [rbp - BSLC_SLICE]
     DECREF_REG rdi
-    ; DECREF start, stop, obj (tag-aware)
     mov rdi, [rbp - BSLC_START]
-    mov rsi, [rbp - BSLC_STAG]
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rcx
     mov rdi, [rbp - BSLC_STOP]
-    mov rsi, [rbp - BSLC_PTAG]
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rcx
     mov rdi, [rbp - BSLC_OBJ]
-    mov rsi, [rbp - BSLC_OTAG]
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rcx
 
-    RESTORE_FAT_RESULT
-    VPUSH_VAL rax, rdx
+    add rsp, 8
+    pop rax
+    VPUSH rax
     leave
     DISPATCH
 
@@ -1972,8 +1940,7 @@ DEF_FUNC op_binary_slice, BSLC_FRAME
     lea rdx, [rel dunder_getitem]
     mov ecx, TAG_PTR
     call dunder_call_2          ; err: 0, absent or raised, goes to .bslc_not_subscriptable
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .bslc_not_subscriptable
     jmp .bslc_have_result
 
@@ -1988,39 +1955,27 @@ END_FUNC op_binary_slice
 ;; ============================================================================
 DEF_FUNC op_store_slice, SSLC_FRAME
 
-    ; Pop stop (TOS), start (TOS1), obj (TOS2), value (TOS3) — save tags
-    VPOP_VAL rsi, rax          ; stop
-    mov [rbp - SSLC_PTAG], rax
-    VPOP_VAL rdi, rax          ; start
-    mov [rbp - SSLC_STAG], rax
+    ; Pop stop (TOS), start (TOS1), obj (TOS2), value (TOS3)
+    VPOP rsi                   ; stop Value
+    VPOP rdi                   ; start Value
     mov [rbp - SSLC_START], rdi
     mov [rbp - SSLC_STOP], rsi
-    VPOP_VAL rax, rcx
-    mov [rbp - SSLC_OTAG], rcx
+    VPOP rax                   ; obj Value
     mov [rbp - SSLC_OBJ], rax
-    VPOP_VAL rax, rcx
-    mov [rbp - SSLC_VTAG], rcx
+    VPOP rax                   ; value Value
     mov [rbp - SSLC_VAL], rax
 
-    ; Create slice(start, stop, None) with tags
-    mov rdi, [rbp - SSLC_START]
-    mov rsi, [rbp - SSLC_STOP]
-    lea rdx, [rel none_singleton]  ; step = None
-    mov ecx, [rbp - SSLC_STAG]    ; start_tag
-    mov r8d, [rbp - SSLC_PTAG]    ; stop_tag
-    mov r9d, TAG_PTR               ; step_tag (None)
+    ; Create slice(start, stop, None)
+    lea rdx, [rel none_singleton]
     call slice_new
     mov [rbp - SSLC_SLICE], rax
 
-    ; Call mp_ass_subscript(obj, slice, value, key_tag, value_tag).  As in
-    ; op_binary_slice, none of these three loads was guarded.
+    ; Call mp_ass_subscript(obj, slice, value)
     mov rdi, [rbp - SSLC_OBJ]
-    cmp qword [rbp - SSLC_OTAG], TAG_PTR
-    jne .sslc_no_ass
-    mov rsi, rax           ; slice
-    mov rdx, [rbp - SSLC_VAL]
-    mov r8, [rbp - SSLC_VTAG]     ; value tag
-    V_PACK rdx, r8                 ; mp_ass_subscript takes a value Value
+    V_TEST_PTR rdi, rcx
+    ja .sslc_no_ass
+    mov rsi, rax               ; slice Value
+    mov rdx, [rbp - SSLC_VAL]  ; value Value
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_as_mapping]
     test rax, rax
@@ -2034,22 +1989,16 @@ DEF_FUNC op_store_slice, SSLC_FRAME
 
 .sslc_stored:
 
-    ; DECREF slice (heap ptr, no tag needed)
     mov rdi, [rbp - SSLC_SLICE]
     DECREF_REG rdi
-    ; DECREF start, stop, obj, value (tag-aware)
     mov rdi, [rbp - SSLC_START]
-    mov rsi, [rbp - SSLC_STAG]
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rcx
     mov rdi, [rbp - SSLC_STOP]
-    mov rsi, [rbp - SSLC_PTAG]
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rcx
     mov rdi, [rbp - SSLC_OBJ]
-    mov rsi, [rbp - SSLC_OTAG]
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rcx
     mov rdi, [rbp - SSLC_VAL]
-    mov rsi, [rbp - SSLC_VTAG]
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rcx
 
     leave
     DISPATCH
@@ -2061,8 +2010,8 @@ DEF_FUNC op_store_slice, SSLC_FRAME
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
     jz .sslc_no_ass
     mov rsi, [rbp - SSLC_SLICE]
-    mov rdx, [rbp - SSLC_VAL]   ; dunder_call_3 takes the value's payload and
-    mov r8, [rbp - SSLC_VTAG]   ; tag separately, not a packed Value
+    mov rdx, [rbp - SSLC_VAL]
+    V_UNPACK rdx, r8            ; temporary until dunder_call_3 takes Value
     extern dunder_setitem
     extern dunder_call_3
     lea rcx, [rel dunder_setitem]
@@ -2791,7 +2740,6 @@ DEF_FUNC op_set_update
     ; Generic: get_iterator_opt, which also accepts the legacy __getitem__
     ; protocol.  `{*seq}` compiles to this.
     mov rdi, rsi
-    mov esi, TAG_PTR
     call get_iterator_opt
     ERR_PENDING_JUMP
     test rax, rax

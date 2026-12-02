@@ -1674,7 +1674,6 @@ DEF_FUNC math_prod, MPR_FRAME
     mov rdi, [rbx]
     V_TEST_PTR rdi, rax
     ja .mpr_not_iterable
-    mov esi, TAG_PTR
     call get_iterator_opt       ; err: .mpr_not_iterable asks whether it raised
     test rax, rax
     jz .mpr_not_iterable
@@ -2494,7 +2493,6 @@ DEF_FUNC math_fsum, FSM_FRAME
     cmp rsi, 1
     jne .fsm_args
     mov rdi, [rdi]
-    V_UNPACK rdi, rsi           ; get_iterator wants (payload, tag)
     call get_iterator
     ERR_NULL .fsm_propagate
     mov [rbp - FSM_ITER], rax
@@ -3035,7 +3033,6 @@ DEF_FUNC math_sumprod, MSP_FRAME
     mov rdi, [rdi]
     V_TEST_PTR rdi, rax
     ja .msp_p_not_iter
-    mov esi, TAG_PTR
     call get_iterator_opt       ; err: .msp_p_not_iter asks whether it raised
     test rax, rax
     jz .msp_p_not_iter
@@ -3044,7 +3041,6 @@ DEF_FUNC math_sumprod, MSP_FRAME
     mov rdi, [rdi + 8]
     V_TEST_PTR rdi, rax
     ja .msp_q_not_iter
-    mov esi, TAG_PTR
     call get_iterator_opt       ; err: .msp_q_not_iter asks whether it raised
     test rax, rax
     jz .msp_q_not_iter

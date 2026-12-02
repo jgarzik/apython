@@ -144,7 +144,6 @@ DEF_FUNC_LOCAL ft_reduce_fn, FR_FRSZ
 
     ; iter = get_iterator(iterable)
     mov rdi, [rbx + 8]
-    V_UNPACK rdi, rsi
     call get_iterator
     ERR_NULL .fail_acc
     mov [rbp - FR_ITER], rax
