@@ -1241,12 +1241,15 @@ ASM_INIT
 ;; int subclass is bypassed.  Heap PyIntObjects (including compact ones)
 ;; deopt to the generic path.
 ;; ============================================================================
+; An int immediate has bits 63..51 all set (v >= V_INT_LO = 0xFFF8<<48), so
+; `(left & right) >= V_INT_LO` unsigned holds iff both are int immediates.
+; Clobbers r8 in addition to rax/rdx.
 %macro INT_PAIR_OR_DEOPT 1
     mov rax, [r13 - 8]          ; right
     mov rdx, [r13 - 16]         ; left
-    cmp rax, [rel v_int_lo]
-    jb %1
-    cmp rdx, [rel v_int_lo]
+    mov r8, rax
+    and r8, rdx
+    cmp r8, [rel v_int_lo]
     jb %1
 %endmacro
 

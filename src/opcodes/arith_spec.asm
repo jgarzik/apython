@@ -315,10 +315,11 @@ END_FUNC op_compare_op_int
 ;; ============================================================================
 DEF_FUNC_BARE op_binary_op_and_int
     INT_PAIR_OR_DEOPT .and_int_deopt
-    sub rax, [rel v_int_bias]
-    sub rdx, [rel v_int_bias]
+    mov rcx, [rel v_int_bias]
+    sub rax, rcx
+    sub rdx, rcx
     and rax, rdx
-    add rax, [rel v_int_bias]
+    add rax, rcx
     VREPLACE2 rax
     add rbx, 2                 ; skip CACHE
     DISPATCH
@@ -331,16 +332,17 @@ END_FUNC op_binary_op_and_int
 ;; ============================================================================
 ;; op_binary_op_or_int (203) -> nothing; pushes the result and dispatches
 ;;
-;; Guard: both operands TAG_SMALLINT.  There is no overflow arm -- see the
+;; Guard: both operands int immediates.  There is no overflow arm -- see the
 ;; note on .binop_try_smallint_and above for why a bitwise op on two
 ;; immediates is always an immediate.
 ;; ============================================================================
 DEF_FUNC_BARE op_binary_op_or_int
     INT_PAIR_OR_DEOPT .or_int_deopt
-    sub rax, [rel v_int_bias]
-    sub rdx, [rel v_int_bias]
+    mov rcx, [rel v_int_bias]
+    sub rax, rcx
+    sub rdx, rcx
     or rax, rdx
-    add rax, [rel v_int_bias]
+    add rax, rcx
     VREPLACE2 rax
     add rbx, 2                 ; skip CACHE
     DISPATCH
@@ -353,16 +355,14 @@ END_FUNC op_binary_op_or_int
 ;; ============================================================================
 ;; op_binary_op_xor_int (204) -> nothing; pushes the result and dispatches
 ;;
-;; Guard: both operands TAG_SMALLINT.  There is no overflow arm -- see the
-;; note on .binop_try_smallint_and above for why a bitwise op on two
-;; immediates is always an immediate.
+;; Guard: both operands int immediates.  For any immediate v(i) = i + V_INT_BIAS,
+;; bits 63..51 are 1, bit 50 is ~sign(i), and bits 49..0 are i[49:0], so
+;; v(i) ^ v(j) ^ V_INT_BIAS == v(i ^ j) directly without decoding.
 ;; ============================================================================
 DEF_FUNC_BARE op_binary_op_xor_int
     INT_PAIR_OR_DEOPT .xor_int_deopt
-    sub rax, [rel v_int_bias]
-    sub rdx, [rel v_int_bias]
     xor rax, rdx
-    add rax, [rel v_int_bias]
+    xor rax, [rel v_int_bias]
     VREPLACE2 rax
     add rbx, 2                 ; skip CACHE
     DISPATCH

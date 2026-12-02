@@ -1993,6 +1993,12 @@ END_FUNC op_compare_op
 DEF_FUNC_BARE op_unary_negative
     VPOP rdi                   ; rdi = operand Value
 
+    ; Int immediate fast path: v(-i) = 2*V_INT_BIAS - v(i) = V_INT_LO - v(i)
+    ; mod 2^64.  Strict `ja` excludes V_INT_LO (-2^50), whose negation +2^50
+    ; overflows the immediate range and falls through to box.
+    cmp rdi, [rel v_int_lo]
+    ja .neg_smallint
+
     ; Float immediate fast path: inline sign flip, no DECREF needed
     V_IS_FLOAT rdi, rax
     jb .neg_float
@@ -2031,10 +2037,16 @@ DEF_FUNC_BARE op_unary_negative
     VPUSH rax
     DISPATCH
 
+.neg_smallint:
+    mov rax, [rel v_int_lo]
+    sub rax, rdi
+    VPUSH rax
+    DISPATCH
+
 .neg_float:
     V_TO_F64 rdi
     btc rdi, 63
-    VPUSH_FLOAT rdi, r15
+    VPUSH_FLOAT rdi, rax
     DISPATCH
 
 .neg_type_error:
@@ -2048,6 +2060,12 @@ END_FUNC op_unary_negative
 ;; ============================================================================
 DEF_FUNC_BARE op_unary_invert
     VPOP rdi                   ; rdi = operand Value
+
+    ; Int immediate fast path: flipping bits 50..0 gives v(~i) directly and
+    ; never overflows the immediate range [-2^50, 2^50).
+    cmp rdi, [rel v_int_lo]
+    jae .inv_smallint
+
     push rdi
     sub rsp, 8                 ; 16-byte align
 
@@ -2076,6 +2094,11 @@ DEF_FUNC_BARE op_unary_invert
     add rsp, 8
     pop rax
     VPUSH rax
+    DISPATCH
+
+.inv_smallint:
+    xor rdi, [rel v_int_invert_mask]
+    VPUSH rdi
     DISPATCH
 
 .inv_type_error:

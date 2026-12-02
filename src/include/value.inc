@@ -52,9 +52,10 @@ V_NAN_LIM     equ 0xFFF1000000000000   ; raw double bits >= this need purifying
 V_CANON_NAN   equ 0x7FF8000000000000   ; canonical quiet NaN
 V_SLEEP_LO    equ 0xFFF2000000000000   ; async sleep sentinel base
 V_IOWAIT_LO   equ 0xFFF3000000000000   ; async io-wait sentinel base
-V_INT_LO      equ 0xFFF8000000000000   ; v >= this => int immediate
-V_INT_BIAS    equ 0xFFFC000000000000   ; i = v - bias, range [-2^50, 2^50)
-V_MASK48      equ 0x0000FFFFFFFFFFFF
+V_INT_LO          equ 0xFFF8000000000000   ; v >= this => int immediate
+V_INT_BIAS        equ 0xFFFC000000000000   ; i = v - bias, range [-2^50, 2^50)
+V_INT_INVERT_MASK equ 0x0007FFFFFFFFFFFF   ; ~V_INT_LO: v(~i) = v(i) ^ mask
+V_MASK48          equ 0x0000FFFFFFFFFFFF
 V_INT_SHIFT   equ 50                   ; log2 of the int immediate magnitude
 V_NULL        equ 0
 
@@ -74,6 +75,7 @@ extern v_nan_lim
 extern v_canon_nan
 extern v_int_lo
 extern v_int_bias
+extern v_int_invert_mask
 extern v_mask48
 extern v_sleep_lo
 extern v_iowait_lo
@@ -264,15 +266,15 @@ INT_KIND_GMP  equ 2
 ; Anything else -- a bool, which is a heap singleton; a heap integer, which
 ; is outside the immediate range; a float; a class with its own __eq__ --
 ; falls through and is compared properly.
+; Both operands are int immediates iff their top 13 bits are all 1, i.e.
+; `(elem & needle) >= V_INT_LO` unsigned.
 %macro VALUE_EQ_FAST 5          ; %1 elem, %2 needle, %3 scratch, %4 eq, %5 ne
     cmp %1, %2
     je %4
-    V_IS_INT %1, %3
-    jb %%general
-    V_IS_INT %2, %3
-    jb %%general
-    jmp %5
-%%general:
+    mov %3, %1
+    and %3, %2
+    cmp %3, [rel v_int_lo]
+    jae %5
 %endmacro
 
 ; Clobbers rdi and all caller-saved registers when the object is freed.

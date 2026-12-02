@@ -30,19 +30,21 @@ global v_nan_lim
 global v_canon_nan
 global v_int_lo
 global v_int_bias
+global v_int_invert_mask
 global v_mask48
 global v_sleep_lo
 global v_iowait_lo
 
-v_f64_off:      dq V_F64_OFF
-v_ptr_max_m1:   dq V_PTR_MAX_M1
-v_nan_lim:      dq V_NAN_LIM
-v_canon_nan:    dq V_CANON_NAN
-v_int_lo:       dq V_INT_LO
-v_int_bias:     dq V_INT_BIAS
-v_mask48:       dq V_MASK48
-v_sleep_lo:     dq V_SLEEP_LO
-v_iowait_lo:    dq V_IOWAIT_LO
+v_f64_off:         dq V_F64_OFF
+v_ptr_max_m1:      dq V_PTR_MAX_M1
+v_nan_lim:         dq V_NAN_LIM
+v_canon_nan:       dq V_CANON_NAN
+v_int_lo:          dq V_INT_LO
+v_int_bias:        dq V_INT_BIAS
+v_int_invert_mask: dq V_INT_INVERT_MASK
+v_mask48:          dq V_MASK48
+v_sleep_lo:        dq V_SLEEP_LO
+v_iowait_lo:       dq V_IOWAIT_LO
 
 section .text
 
