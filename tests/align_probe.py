@@ -24,16 +24,39 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FLOOR_PATH = os.path.join(ROOT, "tests", "align_floor.txt")
 BINARY = os.environ.get("APYTHON", os.path.join(ROOT, "apython"))
 
-# Register-preserving internal helpers intentionally invoked from macros that
-# push an odd number of scratch registers; they do not use aligned SSE or PLT.
-PRESERVE_HELPERS = frozenset((
-    "rt_mutex_lock_p",
-    "rt_mutex_unlock_p",
-    "rt_mutex_lock2_p",
-    "rt_mutex_unlock2_p",
-    "obj_decref_shared_p",
-    "obj_incref_shared_p",
-))
+# Register-preserving internal helpers (`;; ABI: preserve`) intentionally
+# invoked from macros that push an odd number of scratch registers; they do
+# not use aligned SSE or PLT.  Auto-discovered from docblocks in src/.
+def find_preserve_helpers():
+    found = set()
+    src_root = os.path.join(ROOT, "src")
+    for dirpath, _, filenames in os.walk(src_root):
+        for fn in filenames:
+            if not fn.endswith(".asm"):
+                continue
+            lines = open(os.path.join(dirpath, fn)).read().splitlines()
+            for i, line in enumerate(lines):
+                m = re.match(r"^DEF_FUNC(?:_LOCAL|_BARE)?\s+(\w+)", line)
+                if not m:
+                    continue
+                j = i - 1
+                while j >= 0:
+                    s = lines[j].strip()
+                    if not s or s.startswith(("global ", "extern ", "align ")) \
+                            or re.match(r"^\w+\s+equ\b", s) \
+                            or (s.startswith(";") and not s.startswith(";;")):
+                        j -= 1
+                        continue
+                    break
+                while j >= 0 and lines[j].startswith(";;"):
+                    if re.match(r"^;;\s*ABI:\s*preserve\b", lines[j]):
+                        found.add(m.group(1))
+                        break
+                    j -= 1
+    return frozenset(found)
+
+
+PRESERVE_HELPERS = find_preserve_helpers()
 
 SKIP_FUNCS = frozenset((
     "main",

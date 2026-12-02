@@ -33,6 +33,8 @@ extern __gmpz_get_d
 
 ;; ============================================================================
 ;; float_from_f64(xmm0 = double) -> rax = Value
+;; ABI: leaf
+;; Clobbers: rax, rdx
 ;; Encode a double in xmm0 as a NaN-boxed float Value.
 ;; ============================================================================
 DEF_FUNC_BARE float_from_f64

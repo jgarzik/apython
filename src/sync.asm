@@ -163,6 +163,8 @@ END_FUNC rt_mutex_unlock
 
 ;; ============================================================================
 ;; rt_mutex_lock_p(rdi = uint32_t *mutex) -> nothing
+;; ABI: preserve
+;; Clobbers: none
 ;;
 ;; Register-preserving wrapper around rt_mutex_lock (preserves EVERY GPR,
 ;; clobbers only flags).  Fast uncontended path saves only rax and rdx.
@@ -212,6 +214,8 @@ END_FUNC rt_mutex_lock_p
 
 ;; ============================================================================
 ;; rt_mutex_unlock_p(rdi = uint32_t *mutex) -> nothing
+;; ABI: preserve
+;; Clobbers: none
 ;;
 ;; Register-preserving wrapper around rt_mutex_unlock (preserves EVERY GPR,
 ;; clobbers only flags).
@@ -253,6 +257,8 @@ END_FUNC rt_mutex_unlock_p
 
 ;; ============================================================================
 ;; rt_mutex_lock2_p(rdi = mutex1, rsi = mutex2) -> nothing
+;; ABI: preserve
+;; Clobbers: none
 ;;
 ;; Lock two futex words in ascending pointer order, avoiding deadlock and
 ;; handling mutex1 == mutex2 safely.  Preserves EVERY GPR.
@@ -285,6 +291,8 @@ END_FUNC rt_mutex_lock2_p
 
 ;; ============================================================================
 ;; rt_mutex_unlock2_p(rdi = mutex1, rsi = mutex2) -> nothing
+;; ABI: preserve
+;; Clobbers: none
 ;;
 ;; Unlock two futex words (handling mutex1 == mutex2).  Preserves EVERY GPR.
 ;; ============================================================================
@@ -662,6 +670,8 @@ END_FUNC obj_decref_shared
 
 ;; ============================================================================
 ;; obj_decref_shared_p(rdi = PyObject *obj) -> nothing
+;; ABI: preserve
+;; Clobbers: rdi
 ;;
 ;; Register-preserving wrapper around obj_decref_shared for DECREF_V's cold
 ;; non-local path.

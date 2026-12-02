@@ -1484,6 +1484,8 @@ END_FUNC list_ass_subscript
 
 ;; ============================================================================
 ;; list_len(PyObject *self) -> int64_t
+;; ABI: leaf
+;; Clobbers: rax
 ;; ============================================================================
 DEF_FUNC_BARE list_len
     mov rax, [rdi + PyListObject.ob_size]
@@ -1654,6 +1656,8 @@ extern list_repr
 
 ;; ============================================================================
 ;; list_bool(PyObject *self) -> int (0/1)
+;; ABI: leaf
+;; Clobbers: rax
 ;; ============================================================================
 DEF_FUNC_BARE list_bool
     cmp qword [rdi + PyListObject.ob_size], 0

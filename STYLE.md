@@ -50,6 +50,7 @@ runs inside `make check`.
 | No legacy split-value `(payload, tag)` macros (`V_PACK`, `V_UNPACK`, `*_VAL`, etc.) or `TAG_*` constants in `.asm` or `.inc` | `check_no_split_value` | error |
 | No opcode handler writes pinned `r15` (`ThreadState*`); no non-handler invokes `*_VM` / `*_LEAF` / `LOAD_CO_NAMES` or reads `[r15 + ThreadState.*]` without setting `r15` | `check_handler_vm_regs` | error |
 | `DISPATCH` never writes `disp_ip`/`disp_sp`; `eval_hook_thunk` and every non-leaf handler execute `PUBLISH_FRAME` (or `CHECK_EVAL_SIGNALS`) before any `call`/`RAISE`/`ERR_*_JUMP`/`*_VM` decref | `check_lazy_publish` | error |
+| Functions with `;; ABI: leaf` / `;; ABI: preserve` and optional `;; Clobbers:` obey their frameless, call, and register-preservation contracts | `check_abi_contracts` | error |
 
 Lint's reach depends on structure: `DEF_FUNC*` and `END_FUNC` must sit flush at
 column 0, and every function must have a matching `END_FUNC`.
@@ -245,6 +246,19 @@ Heavy separator for every function, exactly 79 columns (`;; ` + 76 `=`):
 - Include a `Fails:` line (`Fails: 0`, `Fails: 0?`, or `Fails: -1`) whenever a
   called function can set an exception and return an error sentinel (see
   [Error Handling](#error-handling)).
+- Internal calling conventions (verified by `check_abi_contracts` in `lint.py`):
+  - `;; ABI: leaf` — frameless (`DEF_FUNC_BARE`), zero callee-saved writes, no
+    non-preserve `call` on the fast path (cold tail `jmp` to a slow helper is
+    allowed). Optional `;; Clobbers: <regs>` pins the exact modified GPR set
+    (no non-preserve tail `jmp` when `Clobbers:` is present).
+  - `;; ABI: preserve` — preserves every GPR except those listed in
+    `;; Clobbers:` (default `none`). Auto-discovered by `tests/align_probe.py`
+    so macros may invoke it without 16-byte stack alignment padding.
+- Ownership transfer (`*_steal*` helpers): consumed parameters follow
+  **steal-on-success** semantics — ownership transfers to the container iff the
+  callee returns success (`0`); on failure (`-1`), the caller retains ownership
+  (matching opcode handler Rule A unwind balance). Duplicates or overwritten
+  entries are released *after* `OBJ_UNLOCK`.
 
 ## Comments
 
