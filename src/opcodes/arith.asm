@@ -1393,7 +1393,16 @@ DEF_FUNC_BARE op_binary_op
     V_TO_I64 r11
     add rax, r11
     jo .binop_generic
+    extern eval_hook_mask
+    cmp qword [rel eval_hook_mask], 0
+    jne .binop_add_int_plain
+    cmp byte [rbx + 2], OP_STORE_FAST
+    jne .binop_add_int_plain
+    mov byte [rbx - 2], OP_BINARY_OP_ADD_INT_STORE_FAST
+    jmp .binop_add_int_push
+.binop_add_int_plain:
     mov byte [rbx - 2], OP_BINARY_OP_ADD_INT
+.binop_add_int_push:
     VPUSH_INT rax, rcx
     add rbx, 2
     DISPATCH
@@ -1433,7 +1442,16 @@ DEF_FUNC_BARE op_binary_op
     V_TO_I64 r11
     sub rax, r11
     jo .binop_generic
+    extern eval_hook_mask
+    cmp qword [rel eval_hook_mask], 0
+    jne .binop_sub_int_plain
+    cmp byte [rbx + 2], OP_STORE_FAST
+    jne .binop_sub_int_plain
+    mov byte [rbx - 2], OP_BINARY_OP_SUBTRACT_INT_STORE_FAST
+    jmp .binop_sub_int_push
+.binop_sub_int_plain:
     mov byte [rbx - 2], OP_BINARY_OP_SUBTRACT_INT
+.binop_sub_int_push:
     VPUSH_INT rax, rcx
     add rbx, 2
     DISPATCH
@@ -1542,11 +1560,15 @@ DEF_FUNC_BARE op_compare_op
     V_IS_INT rsi, rax
     jb .cmp_slow_path
 
-    ; Both immediate int: specialize
+    ; Both immediate int: specialize (skip jump-fusion while hooks are active)
+    extern eval_hook_mask
+    cmp qword [rel eval_hook_mask], 0
+    jne .cmp_spec_int_plain
     cmp byte [rbx + 2], 114    ; POP_JUMP_IF_FALSE
     je .cmp_specialize_jump_false
     cmp byte [rbx + 2], 115    ; POP_JUMP_IF_TRUE
     je .cmp_specialize_jump_true
+.cmp_spec_int_plain:
     mov byte [rbx - 2], OP_COMPARE_OP_INT
     jmp .cmp_do_compare
 .cmp_specialize_jump_false:
@@ -1587,10 +1609,14 @@ DEF_FUNC_BARE op_compare_op
     V_IS_INT rsi, rax
     jb .cmp_slow_real
 .cmp_float_pair_ok:
+    extern eval_hook_mask
+    cmp qword [rel eval_hook_mask], 0
+    jne .cmp_spec_float_plain
     cmp byte [rbx + 2], 114     ; POP_JUMP_IF_FALSE
     je .cmp_spec_float_jf
     cmp byte [rbx + 2], 115     ; POP_JUMP_IF_TRUE
     je .cmp_spec_float_jt
+.cmp_spec_float_plain:
     mov byte [rbx - 2], OP_COMPARE_OP_FLOAT
     jmp .cmp_float_rerun
 .cmp_spec_float_jf:

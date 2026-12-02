@@ -403,7 +403,7 @@ struc PyCodeObject
     .co_code_len:       resd 1  ; +112: bytecode length in bytes
     .co_posonlyargcount: resd 1 ; +116: positional-only arg count
     .co_firstlineno:    resd 1  ; +120: line of the `def`/module start
-    .co_pad0:           resd 1  ; +124: (alignment)
+    .co_quickened:      resd 1  ; +124: 1 once code_quicken has run on co_code
     .co_linetable:      resq 1  ; +128: ptr to bytes (PEP 626 table) or NULL
     .co_code:                   ; +136: bytecode (variable)
 endstruc

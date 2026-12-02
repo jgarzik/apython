@@ -900,3 +900,239 @@ DEF_FUNC_BARE op_store_attr_slot
     mov byte [rbx - 2], OP_STORE_ATTR
     jmp op_store_attr
 END_FUNC op_store_attr_slot
+
+;; ============================================================================
+;; code_quicken(rdi = PyCodeObject*) -> nothing
+;;
+;; One-shot linear quickening pass called from op_resume on first execution
+;; (when rt_threaded == 0 and eval_hook_mask == 0).  Rewrites only the FIRST
+;; opcode byte of empirically hottest adjacent pairs (leaving the second
+;; instruction intact so mid-pair jump targets stay valid and
+;; code_despecialize_buf restores canonical bytecode byte-for-byte):
+;;
+;;   LOAD_FAST  + LOAD_FAST     -> OP_LOAD_FAST_LOAD_FAST (214)
+;;   STORE_FAST + LOAD_FAST     -> OP_STORE_FAST_LOAD_FAST (215)
+;;   LOAD_FAST  + LOAD_CONST    -> OP_LOAD_FAST_LOAD_CONST (216)
+;;   STORE_FAST + JUMP_BACKWARD -> OP_STORE_FAST_JUMP_BACKWARD (217)
+;;   LOAD_CONST + STORE_FAST    -> OP_LOAD_CONST_STORE_FAST (218)
+;;
+;; Never fuses across EXTENDED_ARG (144), and leaves STORE_FAST untouched when
+;; immediately preceded by FOR_ITER (93) or BINARY_OP +/- (122) so runtime
+;; specialization can form FOR_ITER_RANGE_STORE_FAST / ADD/SUB_INT_STORE_FAST.
+;; ============================================================================
+global code_quicken
+DEF_FUNC_BARE code_quicken
+    mov dword [rdi + PyCodeObject.co_quickened], 1
+    lea r8, [rdi + PyCodeObject.co_code]
+    mov r9d, [rdi + PyCodeObject.co_code_len]
+    xor ecx, ecx                    ; byte offset i
+    xor r10d, r10d                  ; prev_was_ext
+    xor r11d, r11d                  ; skip_store_fuse (prev was FOR_ITER or ADD/SUB)
+    lea rdi, [rel cq_stride]
+
+.cq_loop:
+    lea rax, [rcx + 2]
+    cmp rax, r9
+    ja .cq_done
+    movzx eax, byte [r8 + rcx]      ; op
+    movzx edx, byte [r8 + rcx + 1]  ; arg
+
+    cmp eax, OP_EXTENDED_ARG
+    je .cq_ext
+
+    test r10d, r10d
+    jnz .cq_skip_ext
+
+    lea rsi, [rcx + 4]
+    cmp rsi, r9
+    ja .cq_advance
+
+    cmp eax, OP_LOAD_FAST
+    je .cq_load_fast
+    cmp eax, OP_STORE_FAST
+    je .cq_store_fast
+    cmp eax, OP_LOAD_CONST
+    je .cq_load_const
+    jmp .cq_advance
+
+.cq_load_fast:
+    movzx esi, byte [r8 + rcx + 2]  ; next op
+    cmp esi, OP_LOAD_FAST
+    je .cq_emit_lflf
+    cmp esi, OP_LOAD_CONST
+    je .cq_emit_lflc
+    jmp .cq_advance
+.cq_emit_lflf:
+    mov byte [r8 + rcx], OP_LOAD_FAST_LOAD_FAST
+    add rcx, 4
+    xor r11d, r11d
+    jmp .cq_loop
+.cq_emit_lflc:
+    mov byte [r8 + rcx], OP_LOAD_FAST_LOAD_CONST
+    add rcx, 4
+    xor r11d, r11d
+    jmp .cq_loop
+
+.cq_store_fast:
+    test r11d, r11d
+    jnz .cq_advance                 ; leave STORE_FAST for FOR_ITER / ADD/SUB_INT fusion
+    movzx esi, byte [r8 + rcx + 2]
+    cmp esi, OP_LOAD_FAST
+    je .cq_emit_sflf
+    cmp esi, OP_JUMP_BACKWARD
+    je .cq_emit_sfjb
+    jmp .cq_advance
+.cq_emit_sflf:
+    mov byte [r8 + rcx], OP_STORE_FAST_LOAD_FAST
+    add rcx, 4
+    xor r11d, r11d
+    jmp .cq_loop
+.cq_emit_sfjb:
+    mov byte [r8 + rcx], OP_STORE_FAST_JUMP_BACKWARD
+    add rcx, 4
+    xor r11d, r11d
+    jmp .cq_loop
+
+.cq_load_const:
+    movzx esi, byte [r8 + rcx + 2]
+    cmp esi, OP_STORE_FAST
+    jne .cq_advance
+    mov byte [r8 + rcx], OP_LOAD_CONST_STORE_FAST
+    add rcx, 4
+    xor r11d, r11d
+    jmp .cq_loop
+
+.cq_ext:
+    mov r10d, 1
+    xor r11d, r11d
+    add rcx, 2
+    jmp .cq_loop
+
+.cq_skip_ext:
+    xor r10d, r10d
+.cq_advance:
+    xor r11d, r11d
+    cmp eax, OP_FOR_ITER
+    je .cq_mark_skip
+    cmp eax, OP_BINARY_OP
+    jne .cq_step
+    cmp edx, NB_ADD
+    je .cq_mark_skip
+    cmp edx, NB_SUBTRACT
+    je .cq_mark_skip
+    cmp edx, NB_INPLACE_ADD
+    je .cq_mark_skip
+    cmp edx, NB_INPLACE_SUBTRACT
+    jne .cq_step
+.cq_mark_skip:
+    mov r11d, 1
+.cq_step:
+    movzx esi, byte [rdi + rax]
+    add rcx, rsi
+    jmp .cq_loop
+
+.cq_done:
+    ret
+END_FUNC code_quicken
+
+;; ============================================================================
+;; op_load_fast_load_fast (214) -> nothing; pushes locals[ecx], locals[next_arg]
+;; ============================================================================
+DEF_FUNC_BARE op_load_fast_load_fast
+    mov rax, [r12 + PyFrame.localsplus + rcx*8]
+    movzx edx, byte [rbx + 1]
+    mov rsi, [r12 + PyFrame.localsplus + rdx*8]
+    INCREF_V_VM rax, r8
+    INCREF_V_VM rsi, r8
+    mov [r13], rax
+    mov [r13 + 8], rsi
+    add r13, 16
+    add rbx, 2
+    DISPATCH
+END_FUNC op_load_fast_load_fast
+
+;; ============================================================================
+;; op_store_fast_load_fast (215) -> nothing; stores TOS into ecx, pushes next_arg
+;; ============================================================================
+DEF_FUNC_BARE op_store_fast_load_fast
+    mov rax, [r13 - 8]
+    mov rdi, [r12 + PyFrame.localsplus + rcx*8]
+    mov [r12 + PyFrame.localsplus + rcx*8], rax
+    DECREF_V_LEAF rdi, r9
+    movzx edx, byte [rbx + 1]
+    mov rsi, [r12 + PyFrame.localsplus + rdx*8]
+    INCREF_V_VM rsi, r9
+    mov [r13 - 8], rsi
+    add rbx, 2
+    DISPATCH
+END_FUNC op_store_fast_load_fast
+
+;; ============================================================================
+;; op_load_fast_load_const (216) -> nothing; pushes locals[ecx], co_consts[next]
+;; ============================================================================
+DEF_FUNC_BARE op_load_fast_load_const
+    mov rax, [r12 + PyFrame.localsplus + rcx*8]
+    movzx edx, byte [rbx + 1]
+    mov rsi, [r15 + ThreadState.eval_co_consts]
+    mov rsi, [rsi + rdx*8]
+    INCREF_V_VM rax, r8
+    INCREF_V_VM rsi, r8
+    mov [r13], rax
+    mov [r13 + 8], rsi
+    add r13, 16
+    add rbx, 2
+    DISPATCH
+END_FUNC op_load_fast_load_const
+
+;; ============================================================================
+;; op_store_fast_jump_backward (217) -> nothing; stores TOS, jumps backward
+;; ============================================================================
+DEF_FUNC_BARE op_store_fast_jump_backward
+    VPOP rax
+    mov rdi, [r12 + PyFrame.localsplus + rcx*8]
+    mov [r12 + PyFrame.localsplus + rcx*8], rax
+    DECREF_V_LEAF rdi, r9
+    movzx ecx, byte [rbx + 1]
+    add rbx, 2
+    shl ecx, 1
+    sub rbx, rcx
+    CHECK_EVAL_SIGNALS
+    DISPATCH
+END_FUNC op_store_fast_jump_backward
+
+;; ============================================================================
+;; op_load_const_store_fast (218) -> nothing; stores co_consts[ecx] into next_arg
+;; ============================================================================
+DEF_FUNC_BARE op_load_const_store_fast
+    mov rax, [r15 + ThreadState.eval_co_consts]
+    mov rax, [rax + rcx*8]
+    INCREF_V_VM rax, r8
+    movzx edx, byte [rbx + 1]
+    mov rdi, [r12 + PyFrame.localsplus + rdx*8]
+    mov [r12 + PyFrame.localsplus + rdx*8], rax
+    add rbx, 2                      ; disp_ip = rbx - 2 = STORE_FAST's exact IP
+    DECREF_V_LEAF rdi, r9
+    DISPATCH
+END_FUNC op_load_const_store_fast
+
+section .rodata
+; Total byte stride (2 + 2*cache_entries) for opcodes 0..255 (CPython 3.12 +
+; already-specialized opcodes).  Used by code_quicken to step past CACHE words.
+cq_stride:
+    db  2,  2,  2,  2,  2,  2,  4,  4,  2,  2,  4,  2,  2,  4,  4,  2  ;   0.. 15
+    db  4,  2,  4,  2,  2,  4,  4,  8,  2,  4,  2,  2,  8,  2,  2,  2  ;  16.. 31
+    db  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2  ;  32.. 47
+    db  2,  2,  2,  2,  2,  2,  2,  2,  2,  4,  4,  2,  4,  2,  4,  2  ;  48.. 63
+    db  4,  2,  2,  2,  2,  2,  2,  2,  2, 20,  2,  2,  2, 20,  2,  2  ;  64.. 79
+    db  2, 20, 20,  2,  2,  2,  2,  2,  2,  2,  2,  2,  4,  4,  2, 10  ;  80.. 95
+    db  2,  2,  2,  2,  2,  2,  2,  2,  2,  2, 20,  4,  2,  2,  2, 10  ;  96..111
+    db 10, 10,  2,  2, 10,  2,  2,  2,  2,  2,  4,  4,  2,  2,  2,  2  ; 112..127
+    db  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  4,  2,  2  ; 128..143
+    db  2,  2,  2,  2, 10,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2  ; 144..159
+    db  4,  4,  2,  2,  2,  2,  4,  4,  2,  2,  2,  8,  2,  2,  2,  2  ; 160..175
+    db  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2  ; 176..191
+    db  2,  2,  2,  2,  2,  2,  2,  2,  4,  4,  4,  4,  4,  4,  4,  4  ; 192..207
+    db  4,  4,  4,  4,  4,  4,  2,  2,  2,  2,  2,  4,  4,  4,  2,  2  ; 208..223
+    db  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2  ; 224..239
+    db  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2  ; 240..255
+section .text

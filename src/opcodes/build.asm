@@ -875,6 +875,14 @@ DEF_FUNC_BARE op_for_iter
     jmp .fi_no_specialize
 
 .fi_specialize_range:
+    extern eval_hook_mask
+    cmp qword [rel eval_hook_mask], 0
+    jne .fi_spec_range_plain
+    cmp byte [rbx + 2], OP_STORE_FAST
+    jne .fi_spec_range_plain
+    mov byte [rbx - 2], OP_FOR_ITER_RANGE_STORE_FAST
+    jmp .fi_no_specialize
+.fi_spec_range_plain:
     mov byte [rbx - 2], OP_FOR_ITER_RANGE
     jmp .fi_no_specialize      ; continue with normal execution this time
 

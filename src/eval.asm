@@ -27,6 +27,14 @@ extern op_binary_op_remainder_int
 extern op_compare_op_float
 extern op_compare_op_float_jump_false
 extern op_compare_op_float_jump_true
+extern op_load_fast_load_fast
+extern op_store_fast_load_fast
+extern op_load_fast_load_const
+extern op_store_fast_jump_backward
+extern op_load_const_store_fast
+extern op_binary_op_add_int_store_fast
+extern op_binary_op_subtract_int_store_fast
+extern op_for_iter_range_store_fast
 extern op_load_name
 extern op_store_name
 extern op_store_global
@@ -438,6 +446,19 @@ END_FUNC eval_dispatch
 ;; ============================================================================
 DEF_FUNC_BARE eval_hook_thunk
     PUBLISH_FRAME rdx
+    ; When tracing/stepping is active, un-fuse any superinstruction (>= 210)
+    ; back to its base opcode so line events and opcode hooks see every single
+    ; instruction boundary cleanly.
+    cmp eax, 210
+    jb .eht_not_fused
+    extern cd_base_op
+    lea rdx, [rel cd_base_op]
+    movzx edx, byte [rdx + rax]
+    test edx, edx
+    jz .eht_not_fused
+    mov byte [rbx - 2], dl
+    mov eax, edx
+.eht_not_fused:
     push rax
     push rcx                    ; two pushes: rsp keeps whatever alignment it had
     test qword [rel eval_hook_mask], 12
@@ -1244,8 +1265,21 @@ op_nop:
 ; never ran a signal handler and never gave the GIL to another thread --
 ; CPython's own test for interrupt_main during exactly that hung.
 op_resume:
+    mov rax, [r12 + PyFrame.code]
+    cmp dword [rax + PyCodeObject.co_quickened], 0
+    je .resume_quicken
+.resume_done_quicken:
     CHECK_EVAL_SIGNALS
     DISPATCH
+.resume_quicken:
+    cmp byte [rel rt_threaded], 0
+    jne .resume_done_quicken
+    cmp qword [rel eval_hook_mask], 0
+    jne .resume_done_quicken
+    mov rdi, rax
+    extern code_quicken
+    call code_quicken
+    jmp .resume_done_quicken
 
 ; op_interpreter_exit - INTERPRETER_EXIT opcode (3)
 ; Pop the return value from the value stack and return from eval_frame.
@@ -1670,14 +1704,14 @@ opcode_table:
     dq op_compare_op_int_jump_true      ; 211 = COMPARE_OP_INT_JUMP_TRUE (superinstruction)
     dq op_compare_op_float_jump_false   ; 212 = COMPARE_OP_FLOAT_JUMP_FALSE (superinstruction)
     dq op_compare_op_float_jump_true    ; 213 = COMPARE_OP_FLOAT_JUMP_TRUE (superinstruction)
-    dq op_unimplemented      ; 214
-    dq op_unimplemented      ; 215
-    dq op_unimplemented      ; 216
-    dq op_unimplemented      ; 217
-    dq op_unimplemented      ; 218
-    dq op_unimplemented      ; 219
-    dq op_unimplemented      ; 220
-    dq op_unimplemented      ; 221
+    dq op_load_fast_load_fast           ; 214 = LOAD_FAST_LOAD_FAST (superinstruction)
+    dq op_store_fast_load_fast          ; 215 = STORE_FAST_LOAD_FAST (superinstruction)
+    dq op_load_fast_load_const          ; 216 = LOAD_FAST_LOAD_CONST (superinstruction)
+    dq op_store_fast_jump_backward      ; 217 = STORE_FAST_JUMP_BACKWARD (superinstruction)
+    dq op_load_const_store_fast         ; 218 = LOAD_CONST_STORE_FAST (superinstruction)
+    dq op_binary_op_add_int_store_fast  ; 219 = BINARY_OP_ADD_INT_STORE_FAST (superinstruction)
+    dq op_binary_op_subtract_int_store_fast ; 220 = BINARY_OP_SUBTRACT_INT_STORE_FAST (superinstruction)
+    dq op_for_iter_range_store_fast     ; 221 = FOR_ITER_RANGE_STORE_FAST (superinstruction)
     dq op_unimplemented      ; 222
     dq op_unimplemented      ; 223
     dq op_unimplemented      ; 224
@@ -1985,6 +2019,17 @@ opn_COMPARE_OP_INT_JUMP_FALSE: db "COMPARE_OP_INT_JUMP_FALSE", 0
 opn_COMPARE_OP_INT_JUMP_TRUE: db "COMPARE_OP_INT_JUMP_TRUE", 0
 opn_COMPARE_OP_FLOAT_JUMP_FALSE: db "COMPARE_OP_FLOAT_JUMP_FALSE", 0
 opn_COMPARE_OP_FLOAT_JUMP_TRUE: db "COMPARE_OP_FLOAT_JUMP_TRUE", 0
+opn_CALL_BUILTIN_METHOD: db "CALL_BUILTIN_METHOD", 0
+opn_LOAD_ATTR_METHOD_NO_DICT: db "LOAD_ATTR_METHOD_NO_DICT", 0
+opn_UNPACK_SEQUENCE_TWO_TUPLE: db "UNPACK_SEQUENCE_TWO_TUPLE", 0
+opn_LOAD_FAST_LOAD_FAST: db "LOAD_FAST_LOAD_FAST", 0
+opn_STORE_FAST_LOAD_FAST: db "STORE_FAST_LOAD_FAST", 0
+opn_LOAD_FAST_LOAD_CONST: db "LOAD_FAST_LOAD_CONST", 0
+opn_STORE_FAST_JUMP_BACKWARD: db "STORE_FAST_JUMP_BACKWARD", 0
+opn_LOAD_CONST_STORE_FAST: db "LOAD_CONST_STORE_FAST", 0
+opn_BINARY_OP_ADD_INT_STORE_FAST: db "BINARY_OP_ADD_INT_STORE_FAST", 0
+opn_BINARY_OP_SUBTRACT_INT_STORE_FAST: db "BINARY_OP_SUBTRACT_INT_STORE_FAST", 0
+opn_FOR_ITER_RANGE_STORE_FAST: db "FOR_ITER_RANGE_STORE_FAST", 0
 
 ;; ============================================================================
 ;; Opcode name lookup table (256 entries, in .data for relocations)
@@ -2021,7 +2066,7 @@ opcode_names:
     dq opn_BINARY_SUBSCR              ; 25
     dq opn_BINARY_SLICE               ; 26
     dq opn_STORE_SLICE                ; 27
-    dq opn_unknown                    ; 28
+    dq opn_CALL_BUILTIN_METHOD        ; 28
     dq opn_unknown                    ; 29
     dq opn_GET_LEN                    ; 30
     dq opn_MATCH_MAPPING              ; 31
@@ -2074,7 +2119,7 @@ opcode_names:
     dq opn_unknown                    ; 78
     dq opn_unknown                    ; 79
     dq opn_unknown                    ; 80
-    dq opn_unknown                    ; 81
+    dq opn_LOAD_ATTR_METHOD_NO_DICT   ; 81
     dq opn_LOAD_ATTR_METHOD_WITH_VALUES ; 82
     dq opn_RETURN_VALUE               ; 83
     dq opn_unknown                    ; 84
@@ -2160,7 +2205,7 @@ opcode_names:
     dq opn_DICT_MERGE                 ; 164
     dq opn_DICT_UPDATE                ; 165
     dq opn_UNPACK_SEQUENCE_TUPLE      ; 166
-    dq opn_unknown                    ; 167
+    dq opn_UNPACK_SEQUENCE_TWO_TUPLE  ; 167
     dq opn_unknown                    ; 168
     dq opn_unknown                    ; 169
     dq opn_unknown                    ; 170
@@ -2207,14 +2252,14 @@ opcode_names:
     dq opn_COMPARE_OP_INT_JUMP_TRUE   ; 211
     dq opn_COMPARE_OP_FLOAT_JUMP_FALSE ; 212
     dq opn_COMPARE_OP_FLOAT_JUMP_TRUE ; 213
-    dq opn_unknown                    ; 214
-    dq opn_unknown                    ; 215
-    dq opn_unknown                    ; 216
-    dq opn_unknown                    ; 217
-    dq opn_unknown                    ; 218
-    dq opn_unknown                    ; 219
-    dq opn_unknown                    ; 220
-    dq opn_unknown                    ; 221
+    dq opn_LOAD_FAST_LOAD_FAST        ; 214
+    dq opn_STORE_FAST_LOAD_FAST       ; 215
+    dq opn_LOAD_FAST_LOAD_CONST       ; 216
+    dq opn_STORE_FAST_JUMP_BACKWARD   ; 217
+    dq opn_LOAD_CONST_STORE_FAST      ; 218
+    dq opn_BINARY_OP_ADD_INT_STORE_FAST ; 219
+    dq opn_BINARY_OP_SUBTRACT_INT_STORE_FAST ; 220
+    dq opn_FOR_ITER_RANGE_STORE_FAST  ; 221
     dq opn_unknown                    ; 222
     dq opn_unknown                    ; 223
     dq opn_unknown                    ; 224

@@ -442,3 +442,55 @@ DEF_FUNC_BARE op_unpack_sequence_two_tuple
     mov byte [rbx - 2], OP_UNPACK_SEQUENCE
     jmp op_unpack_sequence
 END_FUNC op_unpack_sequence_two_tuple
+
+;; ============================================================================
+;; op_for_iter_range_store_fast (221) -> nothing; advances range_iter and
+;; stores next int directly into local (skips VPUSH/VPOP and STORE_FAST)
+;; ============================================================================
+DEF_FUNC_BARE op_for_iter_range_store_fast
+    VPEEK rdi
+    lea rax, [rel range_iter_type]
+    cmp [rdi + PyObject.ob_type], rax
+    jne .firs_deopt
+
+    mov rax, [rdi + PyRangeIterObject.it_current]
+    mov r8, [rdi + PyRangeIterObject.it_stop]
+    mov r9, [rdi + PyRangeIterObject.it_step]
+
+    test r9, r9
+    js .firs_neg_step
+    cmp rax, r8
+    jge .firs_exhausted
+    jmp .firs_has_value
+.firs_neg_step:
+    cmp rax, r8
+    jle .firs_exhausted
+
+.firs_has_value:
+    mov rdx, rax
+    add rax, r9
+    jno .firs_no_overflow
+    mov rax, r8
+.firs_no_overflow:
+    mov [rdi + PyRangeIterObject.it_current], rax
+
+    V_PACK_I64 rdx, rcx
+    movzx ecx, byte [rbx + 3]       ; STORE_FAST slot index (after 2B CACHE)
+    mov rdi, [r12 + PyFrame.localsplus + rcx*8]
+    mov [r12 + PyFrame.localsplus + rcx*8], rdx
+    add rbx, 4                      ; skip CACHE(2) + STORE_FAST(2)
+    DECREF_V_LEAF rdi, r9
+    DISPATCH
+
+.firs_exhausted:
+    lea rcx, [rcx + 1]
+    add rbx, 2                      ; skip CACHE
+    lea rbx, [rbx + rcx*2]          ; jump past loop body
+    VPOP rdi
+    DECREF_V_LEAF rdi, rsi
+    DISPATCH
+
+.firs_deopt:
+    mov byte [rbx - 2], OP_FOR_ITER
+    jmp op_for_iter
+END_FUNC op_for_iter_range_store_fast
