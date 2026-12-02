@@ -722,7 +722,7 @@ DEF_FUNC_LOCAL obj_getattr_str_opt, RAC_FRAME
     mov [rbp - RAC_STR], rax
     mov rdi, rbx
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov [rbp - RAC_VAL], rax
     mov rdi, [rbp - RAC_STR]
     call obj_decref

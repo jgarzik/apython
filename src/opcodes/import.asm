@@ -233,6 +233,7 @@ DEF_FUNC op_import_from, IF2_FRAME
     ja .if_plain_module
     extern obj_getattr_opt
     call obj_getattr_opt
+    ERR_PENDING_JUMP
     test rax, rax
     jz .if_try_submodule
     VPUSH rax
@@ -563,7 +564,7 @@ DEF_FUNC_LOCAL ife_initializing, IFI_FRAME
     mov rdi, [rbp - IFI_SPEC]
     mov rsi, rax
     extern obj_getattr_opt
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     push rax
     sub rsp, 8
     mov rdi, [rbp - IFI_SPEC]

@@ -2290,11 +2290,11 @@ DEF_FUNC str_method_format, SF_FRAME
     cmp rcx, 's'
     jne .fm_no_conv
     mov rdi, [rbp - SF_VALUE]
-    call obj_str
+    call obj_str                ; err: 0 checked at shared join label
     jmp .fm_conv_done
 .fm_conv_repr:
     mov rdi, [rbp - SF_VALUE]
-    call obj_repr
+    call obj_repr               ; err: 0 checked below
 .fm_conv_done:
     push rax
     mov rdi, [rbp - SF_VALUE]
@@ -2662,7 +2662,7 @@ DEF_FUNC_LOCAL fm_apply_suffix, FRF_FRAME
     mov rdi, rbx
     mov rsi, r12
     extern obj_getattr_opt
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: .frf_no_attr preserves non-AttributeError
     push rax
     mov rdi, r12
     call obj_decref
@@ -2744,6 +2744,8 @@ DEF_FUNC_LOCAL fm_apply_suffix, FRF_FRAME
     ret
 
 .frf_no_attr:
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .frf_fail
     SET_EXC exc_AttributeError_type, "no such attribute in a format field"
     jmp .frf_fail
 .frf_not_subscriptable:
@@ -2879,7 +2881,7 @@ DEF_FUNC_LOCAL fm_expand_spec, FES_FRAME
     ERR_NULL .fes_fail
     push rax
     mov rdi, rax
-    call obj_str
+    call obj_str                ; err: 0 checked below
     mov r12, rax
     pop rdi
     DECREF_V rdi, rcx
@@ -3214,14 +3216,14 @@ DEF_FUNC str_method_format_map, FM_FRAME
     ERR_NULL .fmap_fail_value
     push rax
     mov rdi, rax
-    call obj_str
+    call obj_str                ; err: 0 returned after cleanup
     pop rdi
     push rax                    ; the text, across a release that may dealloc:
     DECREF_V rdi, rcx           ; "{a.b}" where b is a temporary crashed here
     pop rax
     jmp .fmap_have_text
 .fmap_no_suffix:
-    call obj_str
+    call obj_str                ; err: 0 checked below
 .fmap_have_text:
     test rax, rax
     jz .fmap_fail_value         ; str() of the value raised

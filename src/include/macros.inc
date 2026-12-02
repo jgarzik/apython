@@ -741,22 +741,24 @@
 ;   MODULE_ADD_FUNC impl_symbol, name_cstr_symbol
 ;
 %macro MODULE_ADD_FUNC 2        ; %1 = implementation, %2 = NUL-terminated name
+    sub rsp, 16
     lea rdi, [rel %1]
     lea rsi, [rel %2]
     call builtin_func_new
-    push rax
+    mov [rsp + 8], rax
     lea rdi, [rel %2]
     call str_from_cstr_heap
-    push rax
+    mov [rsp], rax
     mov rdi, r12
     mov rsi, rax
     mov rdx, [rsp + 8]
     extern dict_set_str
     call dict_set_str           ; a module's own dict, before it is published
-    pop rdi
+    mov rdi, [rsp]
     call obj_decref
-    pop rdi
+    mov rdi, [rsp + 8]
     call obj_decref
+    add rsp, 16
 %endmacro
 
 ; A Python freelist hands out a previously allocated block as a new object.

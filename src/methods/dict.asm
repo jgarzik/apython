@@ -419,7 +419,7 @@ DEF_FUNC dict_method_update, DU_FRAME
     mov r13, rax
     mov rdi, [rbp - DU_OTHER]
     mov rsi, r13
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov [rbp - DU_PAIR], rax            ; the bound keys(), owned, or 0
     mov rdi, r13
     call obj_decref
@@ -858,7 +858,7 @@ DEF_FUNC dict_classmethod_fromkeys, DFK_FRAME
     ; Get next key from iterator
     mov rdi, [rbp - DFK_ITER]
     extern call_iternext
-    call call_iternext
+    call call_iternext          ; err: .dfk_done checks EXC_RAISED_SINCE
     test rax, rax
     jz .dfk_done                   ; iterator exhausted
 

@@ -1217,7 +1217,7 @@ DEF_FUNC_LOCAL gt_throw_by_name, GTBN_FRAME
     mov [rbp - GTBN_TMP], rax
     mov rdi, [rbp - GTBN_IT]
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov [rbp - GTBN_IT], rax
     mov rdi, [rbp - GTBN_TMP]
     call obj_decref
@@ -1687,7 +1687,7 @@ DEF_FUNC gen_close_iter, GCI_FRAME
     mov rdi, [rbp - GCI_IT]
     mov rsi, rax
     extern obj_getattr_opt
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov [rbp - GCI_IT], rax     ; the bound close, or 0
     mov rdi, [rbp - GCI_NAME]
     call obj_decref

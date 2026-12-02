@@ -290,7 +290,7 @@ DEF_FUNC sre_match_repr, MRP_FRAME
     mov [rbp - MRP_TEXT], rax
     mov rdi, rax
     extern obj_repr
-    call obj_repr
+    call obj_repr               ; err: 0 checked below
     test rax, rax
     jz .mrp_no_text
     mov [rbp - MRP_REPR], rax

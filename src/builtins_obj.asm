@@ -839,7 +839,7 @@ DEF_FUNC builtin_sum, SM_FRAME
 .sum_generic_add:
     mov rsi, [rbp - SM_ITEM]
     xor edx, edx                ; NB_ADD
-    call obj_binary_op
+    call obj_binary_op          ; err: 0 checked below after releasing item and acc
     ; Park the result before either DECREF: obj_dealloc clobbers every
     ; caller-saved register, this one included.
     mov [rbp - SM_NEW], rax
@@ -1213,7 +1213,7 @@ DEF_FUNC_LOCAL minmax_impl, MM_FRAME
     mov rdi, rax
     mov rsi, [rbp - MM_BESTKEY]
     mov edx, [rbp - MM_OP]
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 handled by caller
     test eax, eax
     jl .mm_fail                 ; the comparison raised
     je .mm_next                 ; the incumbent keeps
@@ -1314,7 +1314,7 @@ DEF_FUNC_LOCAL minmax_impl, MM_FRAME
     mov rdi, rax
     mov rsi, [rbp - MM_BESTKEY]
     mov edx, [rbp - MM_OP]
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 handled by caller
     test eax, eax
     jl .mm_iter_fail
     je .mm_iter_next
@@ -1904,7 +1904,7 @@ DEF_FUNC builtin_input_fn, INP_FRAME
     sub rsp, 8
     mov rdi, [rel sys_module_obj]
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov [rbp - INP_STDOUT], rax
     add rsp, 8
     pop rdi
@@ -1916,7 +1916,7 @@ DEF_FUNC builtin_input_fn, INP_FRAME
     sub rsp, 8
     mov rdi, [rel sys_module_obj]
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov [rbp - INP_STDIN], rax
     add rsp, 8
     pop rdi
@@ -1951,7 +1951,7 @@ DEF_FUNC builtin_input_fn, INP_FRAME
     sub rsp, 8
     mov rdi, [rbp - INP_STDOUT]
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov [rbp - INP_METH], rax
     add rsp, 8
     pop rdi
@@ -1989,7 +1989,7 @@ DEF_FUNC builtin_input_fn, INP_FRAME
     sub rsp, 8
     mov rdi, [rbp - INP_STDOUT]
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov [rbp - INP_METH], rax
     add rsp, 8
     pop rdi
@@ -2014,7 +2014,7 @@ DEF_FUNC builtin_input_fn, INP_FRAME
     sub rsp, 8
     mov rdi, [rbp - INP_STDIN]
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov [rbp - INP_METH], rax
     add rsp, 8
     pop rdi
@@ -2296,7 +2296,7 @@ DEF_FUNC builtin_ascii_fn, AA_FRAME
 
     ; Get repr(obj)
     mov rdi, [rdi]            ; args[0]
-    call obj_repr
+    call obj_repr               ; err: 0 checked below
     test rax, rax
     jz .aa_repr_failed        ; a raising __repr__, not a wrong arity
 
@@ -2580,7 +2580,7 @@ DEF_FUNC builtin_format_fn, FMT_FRAME
 .fmt_use_str:
     ; Just call str(value) — simple fallback
     mov rdi, [rbp - FMT_OBJ]    ; already a Value
-    call obj_str
+    call obj_str                ; err: 0 returned after cleanup
     ; If we allocated an empty spec, DECREF it
     cmp rbx, 2
     jge .fmt_done
@@ -2694,7 +2694,7 @@ DEF_FUNC builtin_vars_fn, VR_FRAME
     mov rsi, rax
     mov rdi, [rbp - VR_OBJ]
     extern obj_getattr_raw
-    call obj_getattr_raw
+    call obj_getattr_raw        ; err: .vars_ask_failed propagates non-AttributeError
     test rax, rax
     jz .vars_ask_failed
     leave

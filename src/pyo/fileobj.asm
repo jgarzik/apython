@@ -1114,7 +1114,7 @@ DEF_FUNC fileobj_writelines, FWL_FRAME
 .fwl_loop:
     mov rdi, [rbp - FWL_ITER]
     extern call_iternext
-    call call_iternext
+    call call_iternext          ; err: .fwl_done checks current_exception
     test rax, rax
     jz .fwl_done                ; exhausted, or it raised
     mov [rbp - FWL_ARGS], rax
@@ -1222,7 +1222,7 @@ DEF_FUNC fileobj_buffer, FBF_FRAME
     mov rdi, [rbp - FBF_MOD]
     mov rsi, rax
     extern obj_getattr_opt
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov rbx, rax                ; a Value: _io.FileIO, whatever it is
     mov rdi, [rbp - FBF_NAME]
     call obj_decref             ; the name, which is always a str

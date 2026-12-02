@@ -564,7 +564,7 @@ DEF_FUNC_LOCAL bs_insort_common, BIC_FRAME
     mov [rbp - BIC_STR], rax
     mov rdi, [rbp - BIC_OUT0]
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     push rax
     sub rsp, 8
     mov rdi, [rbp - BIC_STR]

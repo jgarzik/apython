@@ -169,7 +169,7 @@ DEF_FUNC_BARE op_check_exc_match
 
     ; Call exc_isinstance(exc, type)
     call exc_isinstance
-    ERR_M1_JUMP
+    ERR_M1 .cem_fail
     ; eax = 0 or 1
 
     ; DECREF the type
@@ -192,6 +192,11 @@ DEF_FUNC_BARE op_check_exc_match
     INCREF_VM rax
     VPUSH_PTR rax
     DISPATCH
+.cem_fail:
+    pop rdi
+    add rsp, 8
+    DECREF_V_VM rdi, rcx
+    jmp eval_exception_unwind
 END_FUNC op_check_exc_match
 
 ;; op_check_eg_match(stack: exc, match_type) -> DISPATCH (opcode 37, except*)

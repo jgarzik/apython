@@ -210,12 +210,16 @@ DEF_FUNC_LOCAL bc_prepare_namespace, BPN_FRAME
     mov rbx, rax
     mov rdi, [rbp - BPN_META]
     mov rsi, rbx
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: checked below after releasing name
     mov [rbp - BPN_FN], rax
     mov rdi, rbx
     call obj_decref
     cmp qword [rbp - BPN_FN], 0
-    je .none
+    jne .have_fn
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .failed
+    jmp .none
+.have_fn:
 
     mov rax, [rbp - BPN_NAME]
     mov [rbp - BPN_ARGS], rax
@@ -1143,7 +1147,7 @@ DEF_FUNC_LOCAL bc_mro_entries, 40           ; + 1 push = 48, 16-aligned
     mov rdi, rbx
     mov rsi, rax
     extern obj_getattr_opt
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     pop rdi
     push rax
     call obj_decref

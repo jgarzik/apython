@@ -169,12 +169,18 @@ DEF_FUNC instance_getattr, IGA_FRAME
     leave
     ret
 .iga_raised:
-    ; Whatever __getattribute__ raised is the answer, including a KeyError or
-    ; a TypeError.  Returning NULL bare would let raise_no_attribute replace
-    ; it with a generic AttributeError; the flag is how instance_getattr
-    ; already hands one over.
-    cmp qword [gs:ThreadState.current_exception], 0
-    je .iga_raised_bare
+    ; Only an AttributeError (or subclass) means "absent" and sets
+    ; attr_error_pending for obj_getattr_opt / raise_no_attribute.  Any other
+    ; exception (RuntimeError, KeyError, TypeError, ...) is a real failure and
+    ; must propagate through obj_getattr_raw / obj_getattr_opt un-swallowed.
+    mov rax, [gs:ThreadState.current_exception]
+    test rax, rax
+    jz .iga_raised_bare
+    mov rdi, [rax + PyObject.ob_type]
+    lea rsi, [rel exc_AttributeError_type]
+    call type_is_subtype
+    test eax, eax
+    jz .iga_raised_bare
     mov qword [gs:ThreadState.attr_error_pending], 1
 .iga_raised_bare:
     xor eax, eax

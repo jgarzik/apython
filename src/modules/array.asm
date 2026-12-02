@@ -1340,7 +1340,7 @@ DEF_FUNC array_repr, ARP_FRAME
     mov [rbp - ARP_LIST], rax
     mov rdi, rax
     extern obj_repr
-    call obj_repr
+    call obj_repr               ; err: 0 checked below
     test rax, rax
     jz .arp_drop
     mov [rbp - ARP_INNER], rax
@@ -2464,7 +2464,7 @@ DEF_FUNC array_m_fromfile, AFF_FRAME
 
     mov rdi, [rbp - AFF_FILE]
     mov rsi, [rel array_str_read]
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     test rax, rax
     jz .aff_no_read
     mov [rbp - AFF_FN], rax
@@ -2649,7 +2649,7 @@ DEF_FUNC array_m_tofile, ATF_FRAME
 
     mov rdi, rcx
     mov rsi, [rel array_str_write]
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     test rax, rax
     jz .atf_no_write
     mov [rbp - ATF_FN], rax

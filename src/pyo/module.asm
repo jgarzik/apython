@@ -796,7 +796,7 @@ DEF_FUNC_LOCAL module_repr_from, MRF_FRAME
     push rax
     sub rsp, 8
     mov rdi, rax
-    call obj_repr
+    call obj_repr               ; err: 0 returned after cleanup
     add rsp, 8
     pop rdi
     push rax
@@ -806,7 +806,7 @@ DEF_FUNC_LOCAL module_repr_from, MRF_FRAME
     pop rax
     jmp .mrf_add_name
 .mrf_named:
-    call obj_repr
+    call obj_repr               ; err: 0 checked below
 .mrf_add_name:
     mov rdi, [rbp - MRF_ACC]
     mov rsi, rax
@@ -821,7 +821,7 @@ DEF_FUNC_LOCAL module_repr_from, MRF_FRAME
     ERR_NULL .mrf_fail
     mov [rbp - MRF_ACC], rax
     mov rdi, [rbp - MRF_FILE]
-    call obj_repr
+    call obj_repr               ; err: 0 checked below
     mov rdi, [rbp - MRF_ACC]
     mov rsi, rax
     call mrf_append
@@ -1358,7 +1358,7 @@ DEF_FUNC namespace_repr, NR_FRAME
     OBJ_UNLOCK r10
     push rdi
     push rdi                        ; 16-byte align
-    call obj_repr
+    call obj_repr               ; err: 0 checked below
     pop rdi                         ; pinned value
     mov [rsp], rax                  ; preserve repr across DECREF_V
     DECREF_V rdi, rcx

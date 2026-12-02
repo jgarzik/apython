@@ -352,7 +352,7 @@ END_FUNC frozenset_hash
 ;; ============================================================================
 DEF_FUNC_LOCAL set_keys_equal
     mov edx, PY_EQ
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 checked below
     cmp eax, -1
     je .ske_error
     leave

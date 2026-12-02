@@ -583,7 +583,7 @@ DEF_FUNC range_longiter_next, RLIN_FRAME
     mov rsi, rax
     mov rdi, [rbx + PyLongRangeIterObject.it_len]
     mov edx, PY_GT
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 checked below
     test eax, eax
     jle .rlin_done              ; 0 = exhausted, -1 = a comparison raised
 
@@ -1234,7 +1234,7 @@ DEF_FUNC range_obj_hash, ROH_FRAME
     mov rdi, [rbp - ROH_LEN]
     mov rsi, rax
     mov edx, PY_EQ
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 handled by caller
     test eax, eax
     jnz .roh_wide_done          ; empty, or the comparison raised
 
@@ -1250,7 +1250,7 @@ DEF_FUNC range_obj_hash, ROH_FRAME
     mov rdi, [rbp - ROH_LEN]
     mov rsi, rax
     mov edx, PY_EQ
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 handled by caller
     test eax, eax
     jnz .roh_wide_done          ; one element: the step cannot be observed
 
@@ -1417,7 +1417,7 @@ DEF_FUNC_LOCAL range_obj_sq_contains, RSC_FRAME
     mov rdi, rax
     mov rsi, r13
     mov edx, CMP_EQ
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 checked below
     test eax, eax
     jg .rsc_walk_yes
     js .rsc_walk_raised         ; the comparison raised: -1, as sq_contains says it
@@ -1637,10 +1637,8 @@ END_FUNC range_dunder_reversed
 ;; int64s.  Neither operand is consumed.
 ;; ============================================================================
 DEF_FUNC_LOCAL range_binop, 16      ; + 0 pushes = 16, 16-aligned
-    INCREF_V rdi, rax
-    INCREF_V rsi, rax
     extern obj_binary_op
-    call obj_binary_op          ; consumes both
+    call obj_binary_op          ; err: 0 returned directly to caller (borrows both)
     leave
     ret
 END_FUNC range_binop
@@ -1726,7 +1724,7 @@ DEF_FUNC_LOCAL range_len_value, RLV_FRAME
     mov rsi, rax
     mov edx, PY_LT
     extern obj_richcompare_bool
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 checked below
     test eax, eax
     jle .rlv_done               ; -1 is an error, 0 is "not negative"
     mov rdi, [rbp - RLV_B]
@@ -1778,7 +1776,7 @@ DEF_FUNC_LOCAL range_wide_item, RWI_FRAME
     mov rdi, [rbp - RWI_I]
     mov rsi, rax
     mov edx, PY_LT
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 checked below
     test eax, eax
     js .rwi_fail
     jz .rwi_have_i
@@ -1799,14 +1797,14 @@ DEF_FUNC_LOCAL range_wide_item, RWI_FRAME
     mov rdi, [rbp - RWI_I]
     mov rsi, rax
     mov edx, PY_LT
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 checked below
     test eax, eax
     js .rwi_fail
     jnz .rwi_out_of_range
     mov rdi, [rbp - RWI_I]
     mov rsi, [rbp - RWI_LEN]
     mov edx, PY_LT
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 checked below
     test eax, eax
     js .rwi_fail
     jz .rwi_out_of_range
@@ -1899,7 +1897,7 @@ DEF_FUNC_LOCAL range_wide_index, RWX_FRAME
     mov rdi, [rbp - RWX_I]
     mov rsi, rax
     mov edx, PY_EQ
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 checked below
     push rax
     mov rdi, [rbp - RWX_I]
     mov qword [rbp - RWX_I], 0
@@ -1929,13 +1927,13 @@ DEF_FUNC_LOCAL range_wide_index, RWX_FRAME
     mov rdi, [rbp - RWX_I]
     mov rsi, rax
     mov edx, PY_LT
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 checked below
     test eax, eax
     jnz .rwx_no                 ; negative, or the comparison raised
     mov rdi, [rbp - RWX_I]
     mov rsi, [rbp - RWX_LEN]
     mov edx, PY_LT
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 checked below
     test eax, eax
     jle .rwx_no
 
@@ -1988,7 +1986,7 @@ DEF_FUNC_LOCAL range_wide_eq, RWE_FRAME
     mov rdi, [rbp - RWE_LA]
     mov rsi, [rbp - RWE_LB]
     mov edx, PY_EQ
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 checked below
     test eax, eax
     js .rwe_err
     jz .rwe_no
@@ -1998,7 +1996,7 @@ DEF_FUNC_LOCAL range_wide_eq, RWE_FRAME
     mov rdi, [rbp - RWE_LA]
     mov rsi, rax
     mov edx, PY_EQ
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 checked below
     test eax, eax
     js .rwe_err
     jnz .rwe_yes                ; both empty: equal whatever the fields say
@@ -2008,7 +2006,7 @@ DEF_FUNC_LOCAL range_wide_eq, RWE_FRAME
     mov rdi, [rax + PyRangeObject.vstart]
     mov rsi, [rcx + PyRangeObject.vstart]
     mov edx, PY_EQ
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 checked below
     test eax, eax
     js .rwe_err
     jz .rwe_no
@@ -2017,7 +2015,7 @@ DEF_FUNC_LOCAL range_wide_eq, RWE_FRAME
     mov rdi, [rbp - RWE_LA]
     mov rsi, rax
     mov edx, PY_EQ
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 checked below
     test eax, eax
     js .rwe_err
     jnz .rwe_yes                ; one element: the step cannot be observed
@@ -2027,7 +2025,7 @@ DEF_FUNC_LOCAL range_wide_eq, RWE_FRAME
     mov rdi, [rax + PyRangeObject.vstep]
     mov rsi, [rcx + PyRangeObject.vstep]
     mov edx, PY_EQ
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 checked below
     test eax, eax
     js .rwe_err
     jz .rwe_no
@@ -2075,7 +2073,7 @@ DEF_FUNC_LOCAL range_obj_bool, ROB_FRAME
     mov rdi, rax
     mov rsi, rcx
     mov edx, PY_EQ
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 checked below
     push rax
     mov rdi, [rbp - ROB_LEN]
     DECREF_V rdi, rcx
@@ -2140,7 +2138,7 @@ DEF_FUNC_LOCAL range_clamp_bound, RCB_FRAME
     mov rdi, [rbp - RCB_CUR]
     mov rsi, rax
     mov edx, PY_LT
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 checked below
     test eax, eax
     js .rcb_fail
     jz .rcb_clamp
@@ -2160,7 +2158,7 @@ DEF_FUNC_LOCAL range_clamp_bound, RCB_FRAME
     mov rdi, [rbp - RCB_CUR]
     mov rsi, [rbp - RCB_LOWER]
     mov edx, PY_LT
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 checked below
     test eax, eax
     js .rcb_fail
     jz .rcb_clamp_high
@@ -2174,7 +2172,7 @@ DEF_FUNC_LOCAL range_clamp_bound, RCB_FRAME
     mov rdi, [rbp - RCB_UPPER]
     mov rsi, [rbp - RCB_CUR]
     mov edx, PY_LT
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 checked below
     test eax, eax
     js .rcb_fail
     jz .rcb_done
@@ -2245,7 +2243,7 @@ DEF_FUNC_LOCAL range_wide_slice, RWS_FRAME
     mov rdi, rax
     mov rsi, rcx
     mov edx, PY_EQ
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 checked below
     test eax, eax
     js .rws_fail
     jnz .rws_zero_step
@@ -2257,7 +2255,7 @@ DEF_FUNC_LOCAL range_wide_slice, RWS_FRAME
     mov rsi, rax
     mov rdi, [rbp - RWS_STEP]
     mov edx, PY_LT
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 checked below
     test eax, eax
     js .rws_fail
     mov [rbp - RWS_TMP], rax    ; 1 when the step is negative
@@ -2438,13 +2436,13 @@ DEF_FUNC_LOCAL range_repr_wide, RRW_FRAME
 
     mov rdi, [rdi + PyRangeObject.vstart]
     extern obj_repr
-    call obj_repr
+    call obj_repr               ; err: 0 checked below
     test rax, rax
     jz .rrw_fail
     mov [rbp - RRW_A], rax
     mov rdi, [rbp - RRW_SELF]
     mov rdi, [rdi + PyRangeObject.vstop]
-    call obj_repr
+    call obj_repr               ; err: 0 checked below
     test rax, rax
     jz .rrw_fail
     mov [rbp - RRW_B], rax
@@ -2456,7 +2454,7 @@ DEF_FUNC_LOCAL range_repr_wide, RRW_FRAME
     cmp rax, rcx
     je .rrw_sized
     mov rdi, rax
-    call obj_repr
+    call obj_repr               ; err: 0 checked below
     test rax, rax
     jz .rrw_fail
     mov [rbp - RRW_C], rax

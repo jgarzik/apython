@@ -340,6 +340,7 @@ test_exc_state_frame
 test_exec_builtins_value
 test_exec_custom_locals
 test_extended_slice
+test_fails_contract
 test_faulthandler_native
 test_faulthandler
 test_fileio
@@ -903,6 +904,7 @@ test_thread_lock
 test_thread_parallel
 test_thread_races
 test_thread_stress
+test_thread_stw_detach
 test_thread_weakref_brc
 test_throw_handled_context
 test_time_clock_info

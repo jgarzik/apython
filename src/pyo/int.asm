@@ -1121,6 +1121,7 @@ DEF_FUNC_BARE int_neg
     push rbp
     mov rbp, rsp
     push rbx
+    sub rsp, 8                  ; keep rsp 16-byte aligned across calls
     call int_from_i64_gmp       ; rdi still has original -2^63
     ; rax = GMP PyIntObject* with value -2^63
     mov rbx, rax
@@ -1129,6 +1130,7 @@ DEF_FUNC_BARE int_neg
     mov rsi, rdi
     call __gmpz_neg wrt ..plt   ; negate in place → +2^63
     mov rax, rbx
+    add rsp, 8
     pop rbx
     pop rbp
     ret

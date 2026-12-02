@@ -989,7 +989,7 @@ DEF_FUNC import_module_level, IML_FRAME
     mov rbx, rax
     mov rdi, [rbp - IML_MOD]
     mov rsi, rbx
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov r12, rax
     mov rdi, rbx
     call obj_decref
@@ -1995,6 +1995,7 @@ DEF_FUNC import_find_and_load_asm, FL_FRAME
     call str_from_cstr_heap
     pop r13                     ; restore parent module
     pop rcx                     ; restore tp_getattr
+    sub rsp, 8                  ; keep rsp 16-aligned across tp_getattr
     push rax                    ; save "__path__" str
     mov rdi, r13                ; parent module
     mov rsi, rax                ; "__path__" key
@@ -2004,6 +2005,7 @@ DEF_FUNC import_find_and_load_asm, FL_FRAME
 .fl_path_ok:
     mov r12, rax                ; r12 = __path__ list (or NULL)
     pop rdi                     ; DECREF "__path__" str
+    add rsp, 8
     call obj_decref
     mov rdi, r13                ; DECREF owned parent module
     call obj_decref
@@ -2098,6 +2100,7 @@ DEF_FUNC import_find_and_load_asm, FL_FRAME
     jmp .fl_fail
 .fl_path_failed:
     pop rdi                     ; the "__path__" string
+    add rsp, 8
     call obj_decref
     mov rdi, r13                ; owned parent module
     call obj_decref

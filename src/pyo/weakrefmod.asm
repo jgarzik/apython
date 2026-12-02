@@ -919,7 +919,7 @@ DEF_FUNC_LOCAL ref_richcompare, RC_FRAME
     test rsi, rsi
     jz .rc_release_ident
     mov edx, CMP_EQ
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 checked below
     mov ebx, eax
     mov rdi, [rbp - RC_O1]
     call obj_decref
@@ -1541,7 +1541,7 @@ DEF_FUNC proxy_repr, 8                  ; + 1 push = 16, 16-aligned
     ERR_NULL .fail
     mov rbx, rax
     mov rdi, rax
-    call obj_repr
+    call obj_repr               ; err: 0 returned after cleanup
     push rax
     sub rsp, 8
     mov rdi, rbx

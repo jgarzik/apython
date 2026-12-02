@@ -1679,7 +1679,7 @@ DEF_FUNC_LOCAL enc_collect_dict_items, ECD_FRAME
     mov [rbp - ECD_STR], rax
     mov rdi, [rbp - ECD_DCT]
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     push rax
     sub rsp, 8
     mov rdi, [rbp - ECD_STR]
@@ -1747,7 +1747,7 @@ DEF_FUNC_LOCAL enc_collect_dict_items, ECD_FRAME
     mov [rbp - ECD_STR], rax
     mov rdi, [rbp - ECD_LIST]
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     push rax
     sub rsp, 8
     mov rdi, [rbp - ECD_STR]

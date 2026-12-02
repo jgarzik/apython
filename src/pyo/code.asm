@@ -1519,7 +1519,7 @@ DEF_FUNC_LOCAL code_richcompare, CRC_FRAME
     mov rdi, [rbx + PyCodeObject.co_name]
     mov rsi, [r12 + PyCodeObject.co_name]
     mov edx, PY_EQ
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 handled by caller
     test rax, rax
     jl .crc_err
     je .crc_notequal
@@ -1527,7 +1527,7 @@ DEF_FUNC_LOCAL code_richcompare, CRC_FRAME
     mov rdi, [rbx + PyCodeObject.co_names]
     mov rsi, [r12 + PyCodeObject.co_names]
     mov edx, PY_EQ
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 handled by caller
     test rax, rax
     jl .crc_err
     je .crc_notequal
@@ -1535,7 +1535,7 @@ DEF_FUNC_LOCAL code_richcompare, CRC_FRAME
     mov rdi, [rbx + PyCodeObject.co_localsplusnames]
     mov rsi, [r12 + PyCodeObject.co_localsplusnames]
     mov edx, PY_EQ
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 handled by caller
     test rax, rax
     jl .crc_err
     je .crc_notequal
@@ -1543,7 +1543,7 @@ DEF_FUNC_LOCAL code_richcompare, CRC_FRAME
     mov rdi, [rbx + PyCodeObject.co_localspluskinds]
     mov rsi, [r12 + PyCodeObject.co_localspluskinds]
     mov edx, PY_EQ
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 handled by caller
     test rax, rax
     jl .crc_err
     je .crc_notequal
@@ -1551,7 +1551,7 @@ DEF_FUNC_LOCAL code_richcompare, CRC_FRAME
     mov rdi, [rbx + PyCodeObject.co_consts]
     mov rsi, [r12 + PyCodeObject.co_consts]
     mov edx, PY_EQ
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 handled by caller
     test rax, rax
     jl .crc_err
     je .crc_notequal
@@ -1559,7 +1559,7 @@ DEF_FUNC_LOCAL code_richcompare, CRC_FRAME
     mov rdi, [rbx + PyCodeObject.co_linetable]
     mov rsi, [r12 + PyCodeObject.co_linetable]
     mov edx, PY_EQ
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 handled by caller
     test rax, rax
     jl .crc_err
     je .crc_notequal
@@ -1567,7 +1567,7 @@ DEF_FUNC_LOCAL code_richcompare, CRC_FRAME
     mov rdi, [rbx + PyCodeObject.co_exceptiontable]
     mov rsi, [r12 + PyCodeObject.co_exceptiontable]
     mov edx, PY_EQ
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 handled by caller
     test rax, rax
     jl .crc_err
     je .crc_notequal

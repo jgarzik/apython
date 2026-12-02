@@ -125,7 +125,7 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     mov rsi, r13
     mov edx, NB_POWER
     extern obj_binary_op
-    call obj_binary_op
+    call obj_binary_op          ; err: 0 returned directly to caller
     pop r13
     pop r12
     pop rbx

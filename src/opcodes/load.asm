@@ -540,6 +540,9 @@ DEF_FUNC op_load_attr, LA_FRAME
     mov qword [rbp - LA_FROMMETA], 0
     lea rdx, [rbp - LA_FROMMETA]
     call type_getattr_meta
+    GETATTR_HOOK_SKIP .la_tgm_ok
+    ERR_PENDING_JUMP
+.la_tgm_ok:
     test rax, rax
     jz .la_try_dict
     cmp qword [rbp - LA_FROMMETA], 0
@@ -2211,6 +2214,7 @@ END_FUNC raise_name_not_defined
 ;; from-type flag to decide the two-slot push its method form uses, which a
 ;; function returning one value cannot give it.  tests/test_getattr_descriptors.py
 ;; pins the two to agree.
+;; Fails: 0?
 ;; ============================================================================
 GA_OBJ      equ 8
 GA_NAME     equ 16
@@ -2290,7 +2294,7 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     xor ecx, ecx                ; getattr() wants the bound method itself
     call r10
     GETATTR_HOOK_SKIP .ga_where_answered
-    ERR_PENDING_JUMP
+    ERR_PENDING .ga_return_zero
 .ga_where_answered:
     test rax, rax
     jnz .ga_where_found
@@ -2310,12 +2314,20 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     mov qword [rbp - GA_FROMMETA], 0
     lea rdx, [rbp - GA_FROMMETA]
     call type_getattr_meta
+    GETATTR_HOOK_SKIP .ga_tgm_ok
+    ERR_PENDING .ga_return_zero
+.ga_tgm_ok:
     test rax, rax
     jz .ga_type_dict
     cmp qword [rbp - GA_FROMMETA], 0
     jne .ga_getattr_done
     mov qword [rbp - GA_OWNMRO], 1
     jmp .ga_getattr_done
+.ga_return_zero:
+    xor eax, eax
+    pop rbx
+    leave
+    ret
 .ga_call_getattr:
     ; A MODULE's tp_getattr reads the module's own dict, which is INSTANCE
     ; storage: CPython's module_getattro hands the value back as it stands, so
@@ -2345,7 +2357,7 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
 .ga_getattr_go:
     call rcx
     GETATTR_HOOK_SKIP .ga_ga_ok
-    ERR_PENDING_JUMP
+    ERR_PENDING .ga_return_zero
 .ga_ga_ok:
     test rax, rax
     jz .ga_type_dict
@@ -2611,11 +2623,12 @@ END_FUNC obj_getattr_raw
 ;; in the global -- which is what isinstance() asks of every object it is
 ;; handed.  So it is swallowed on both answers; rax is carried across in the
 ;; frame.
+;; Fails: 0?
 ;; ============================================================================
 GAO_VAL   equ 8
 GAO_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 DEF_FUNC obj_getattr_opt, GAO_FRAME
-    call obj_getattr_raw
+    call obj_getattr_raw        ; err: swallows attr_error_pending and forwards non-attr errors
     cmp qword [gs:ThreadState.attr_error_pending], 0
     je .gao_out
     mov [rbp - GAO_VAL], rax

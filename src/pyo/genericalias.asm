@@ -686,6 +686,8 @@ DEF_FUNC generic_alias_repr, GAR_FRAME
     mov rsi, rbx
     mov rdx, r13
     call ga_emit_name
+    test rax, rax
+    js .gar_fail
     mov r13, rax
 
 .gar_open:
@@ -728,6 +730,8 @@ DEF_FUNC generic_alias_repr, GAR_FRAME
     mov rsi, rbx
     mov rdx, r13
     call ga_emit_name
+    test rax, rax
+    js .gar_fail
     mov r13, rax
     inc r12
     jmp .gar_tuple_loop
@@ -736,6 +740,8 @@ DEF_FUNC generic_alias_repr, GAR_FRAME
     mov rsi, rbx
     mov rdx, r13
     call ga_emit_name
+    test rax, rax
+    js .gar_fail
     mov r13, rax
     jmp .gar_close
 
@@ -772,7 +778,7 @@ DEF_FUNC generic_alias_repr, GAR_FRAME
     jmp .geo_done
 
 .geo_repr:
-    call obj_repr
+    call obj_repr               ; err: 0 checked below
     test rax, rax
     jz .geo_done
     push rax
@@ -965,6 +971,15 @@ DEF_FUNC generic_alias_repr, GAR_FRAME
     pop rbx
     leave
     ret
+.gar_fail:
+    xor eax, eax
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
 END_FUNC generic_alias_repr
 
 ;; ============================================================================
@@ -1060,7 +1075,7 @@ DEF_FUNC generic_alias_getattr, GAG_FRAME
     test rdi, rdi
     jz .gag_missing
     mov rsi, [rbp - GAG_NAME]
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     test rax, rax
     jz .gag_missing
     pop rbx
@@ -1610,7 +1625,7 @@ GRN_BUF    equ 208
 GRN_FRAME  equ 208          ; + 0 pushes = 208, 16-aligned
 DEF_FUNC_LOCAL gas_set_named, GRN_FRAME
     mov [rbp - GRN_SUFFIX], rsi
-    call obj_repr
+    call obj_repr               ; err: 0 checked below
     mov [rbp - GRN_REPR], rax
     lea rdi, [rbp - GRN_BUF]
     test rax, rax
@@ -1765,7 +1780,7 @@ DEF_FUNC_LOCAL gas_call_1, GC1_FRAME
     test rax, rax
     jz .gc1_fail
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov [rbp - GC1_TMP], rax
     mov rdi, [rbp - GC1_FN]
     call obj_decref
@@ -1809,7 +1824,7 @@ DEF_FUNC_LOCAL gas_call_2, GC2_FRAME
     jz .gc2_fail
     mov rdi, [rbp - GC2_OBJ]
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov [rbp - GC2_TMP], rax
     mov rdi, [rbp - GC2_FN]
     call obj_decref
@@ -2202,7 +2217,7 @@ DEF_FUNC_LOCAL gas_getattr, GGA_FRAME
     test rax, rax
     jz .gga_no
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     push rax
     mov rdi, [rbp - GGA_NAME]
     call obj_decref
@@ -2393,7 +2408,7 @@ DEF_FUNC_LOCAL gap_has_attr, GHA_FRAME
     test rax, rax
     jz .gha_no
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     push rax
     mov rdi, [rbp - GHA_NAME]
     call obj_decref
@@ -2708,6 +2723,8 @@ DEF_FUNC ga_emit_name, 8            ; 3 pushes, so rsp is 16-aligned
     mov r13, rax
     pop rdx
     pop rcx
+    test r13, r13
+    js .gen_fail
     inc rdx
     jmp .gen_list_loop
 .gen_list_close:
@@ -2720,8 +2737,7 @@ DEF_FUNC ga_emit_name, 8            ; 3 pushes, so rsp is 16-aligned
 .gen_repr:
     mov rdi, r12
     call obj_repr
-    test rax, rax
-    jz .gen_out
+    ERR_NULL .gen_fail
     push rax
     mov r8, [rax + PyStrObject.ob_size]
     lea rsi, [rax + PyStrObject.data]
@@ -2742,6 +2758,13 @@ DEF_FUNC ga_emit_name, 8            ; 3 pushes, so rsp is 16-aligned
 
 .gen_out:
     mov rax, r13
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.gen_fail:
+    mov rax, -1
     pop r13
     pop r12
     pop rbx
@@ -2852,7 +2875,7 @@ DEF_FUNC generic_alias_richcompare, GRC_FRAME
     mov rsi, [rsi + PyGenericAliasObject.ga_origin]
     mov edx, PY_EQ
     extern obj_richcompare_bool
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 handled by caller
     test eax, eax
     jl .grc_raised
     test eax, eax
@@ -2863,7 +2886,7 @@ DEF_FUNC generic_alias_richcompare, GRC_FRAME
     mov rsi, [rbp - GRC_RIGHT]
     mov rsi, [rsi + PyGenericAliasObject.ga_args]
     mov edx, PY_EQ
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 handled by caller
     test eax, eax
     jl .grc_raised
     test eax, eax

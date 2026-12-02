@@ -2633,7 +2633,7 @@ DEF_FUNC sys_displayhook_func, SDH_FRAME
     je .sdh_none
 
     extern obj_repr
-    call obj_repr
+    call obj_repr               ; err: 0 checked below
     test rax, rax
     jz .sdh_failed
     mov [rbp - SDH_REPR], rax
@@ -2732,7 +2732,7 @@ DEF_FUNC sys_displayhook_func, SDH_FRAME
     mov [rbp - SDH_TMP], rax
     mov rdi, [rbp - SDH_REPR]
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     push rax
     sub rsp, 8
     mov rdi, [rbp - SDH_TMP]
@@ -2774,7 +2774,7 @@ DEF_FUNC sys_displayhook_func, SDH_FRAME
     sub rsp, 8
     mov rdi, [rbp - SDH_TMP]
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov rcx, rax
     add rsp, 8
     pop rdi
@@ -2961,7 +2961,7 @@ DEF_FUNC sys_unraisablehook_func, UNH_FRAME
     mov [rbp - UNH_KEY], rax
     mov rdi, [rbp - UNH_ARG]
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     push rax
     mov rdi, [rbp - UNH_KEY]
     call obj_decref
@@ -2984,7 +2984,7 @@ DEF_FUNC sys_unraisablehook_func, UNH_FRAME
     mov rdi, [rbp - UNH_EXC]
     mov rsi, rax
     extern obj_getattr_opt
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov [rbp - UNH_EXC], rax
     mov rdi, [rbp - UNH_KEY]
     call obj_decref
@@ -2998,7 +2998,7 @@ DEF_FUNC sys_unraisablehook_func, UNH_FRAME
     mov [rbp - UNH_KEY], rax
     mov rdi, [rbp - UNH_ARG]
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov [rbp - UNH_MSG], rax
     mov rdi, [rbp - UNH_KEY]
     call obj_decref

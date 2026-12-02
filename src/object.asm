@@ -261,6 +261,7 @@ END_FUNC obj_dealloc
 
 ;; ============================================================================
 ;; obj_repr(rdi=Value) -> rax = PyStrObject* (or 0 on error)
+;; Fails: 0
 ;; Dispatches: int immediate -> int_repr, float -> float_repr, pointer -> tp_repr.
 ;; ============================================================================
 DEF_FUNC obj_repr
@@ -512,6 +513,7 @@ END_FUNC obj_repr_address
 
 ;; ============================================================================
 ;; obj_str(rdi=Value) -> rax = PyStrObject* (or 0 on error)
+;; Fails: 0
 ;; Dispatches: int immediate -> int_repr, float -> float_repr, pointer -> tp_str
 ;; falling back to obj_repr.
 ;; ============================================================================
@@ -1514,7 +1516,7 @@ rvr_body:
     mov [rbp - RVR_PREFIX], rax
 
     mov rdi, [rbp - RVR_OBJ]
-    call obj_repr
+    call obj_repr               ; err: 0 checked below
     test rax, rax
     jnz .rvr_have_repr
     ; repr itself raised.  Let that exception stand rather than replacing it
@@ -1999,6 +2001,7 @@ DEF_FUNC obj_richcompare, ORC_FRAME
 END_FUNC obj_richcompare
 
 ;; obj_richcompare_bool(rdi = left Value, rsi = right Value, edx = op) -> rax = 0, 1, or -1
+;; Fails: -1
 ORB_LEFT  equ 8
 ORB_RIGHT equ 16
 ORB_OP    equ 24
@@ -2117,6 +2120,7 @@ extern dunder_call_2
 %endmacro
 
 ;; obj_binary_op(rdi=left, rsi=right, edx=op 0..12) -> rax=Value (0 on error)
+;; Fails: 0
 DEF_FUNC obj_binary_op, OBO_FRAME
     mov [rbp - OBO_LEFT], rdi
     mov [rbp - OBO_RIGHT], rsi
@@ -2765,6 +2769,7 @@ END_FUNC obj_is_true
 TR_TYPE  equ 8
 TR_LEN   equ 16
 TR_BUF   equ 272            ; 256 bytes, [rbp-272, rbp-16)
+TR_KEY   equ 280            ; temp key string across dict_get_mro
 TR_FRAME equ 288            ; + 2 pushes = 304
 DEF_FUNC type_repr, TR_FRAME
     push rbx
@@ -2798,12 +2803,16 @@ DEF_FUNC type_repr, TR_FRAME
     mov [rbp - TR_LEN], rdi         ; the type dict
     CSTRING rdi, "__module__"
     call str_from_cstr
+    mov [rbp - TR_KEY], rax
     mov rsi, rax
     mov rdi, [rbp - TR_LEN]
     call dict_get_mro
+    mov [rbp - TR_LEN], rax         ; owned __module__ ref (or 0)
+    mov rdi, [rbp - TR_KEY]
+    call obj_decref
+    mov rax, [rbp - TR_LEN]
     V_TEST_PTR rax, rdx
     ja .tr_name
-    mov [rbp - TR_LEN], rax         ; owned __module__ ref
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel str_type]
     cmp rcx, rdx
@@ -2861,10 +2870,16 @@ DEF_FUNC type_repr, TR_FRAME
     mov [rbp - TR_LEN], rdi
     CSTRING rdi, "__qualname__"
     call str_from_cstr
+    mov [rbp - TR_KEY], rax
     mov rsi, rax
     mov rdi, [rbp - TR_LEN]
     mov qword [rbp - TR_LEN], 0
     call dict_get_mro
+    mov [rbp - TR_LEN], rax         ; owned __qualname__ ref (or 0)
+    mov rdi, [rbp - TR_KEY]
+    call obj_decref
+    mov rax, [rbp - TR_LEN]
+    mov qword [rbp - TR_LEN], 0
     V_TEST_PTR rax, rdx
     ja .tr_name_from_tp
     mov [rbp - TR_LEN], rax         ; owned __qualname__ ref

@@ -896,7 +896,7 @@ DEF_FUNC dict_lookup, DL_FRAME
     OBJ_UNLOCK rcx
     mov rsi, r13
     mov edx, PY_EQ
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 checked below
     push rax
     sub rsp, 8
     mov rdi, [rbp - DL_CMPKEY]
@@ -2274,7 +2274,7 @@ DEF_FUNC_LOCAL dict_richcompare_inner, DRC_FRAME
     mov rdi, [rbp - DRC_LVAL]
     mov rsi, [rbp - DRC_RVAL]
     mov edx, 2                      ; PY_EQ
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 handled by caller
 
     ; Release the turn's references before acting on the answer.  The verdict
     ; goes in a frame slot and not a register: DECREF_V reaches obj_dealloc,

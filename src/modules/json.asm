@@ -143,7 +143,7 @@ DEF_FUNC_LOCAL js_raise_errmsg, JRE_FRAME
     mov [rbp - JRE_STR], rax
     mov rdi, [rbp - JRE_CLS]
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     push rax
     sub rsp, 8
     mov rdi, [rbp - JRE_STR]
@@ -993,7 +993,7 @@ DEF_FUNC_LOCAL js_get_req_attr, JGA_FRAME
     mov [rbp - JGA_STR], rax
     mov rdi, [rbp - JGA_OBJ]
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     push rax
     sub rsp, 8
     mov rdi, [rbp - JGA_STR]

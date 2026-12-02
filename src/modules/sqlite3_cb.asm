@@ -274,7 +274,7 @@ DEF_FUNC_LOCAL sq_cb_call_args, CCA_FRAME
     sub rsp, 8
     mov rdi, [rbp - CCA_FN]
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov [rbp - CCA_METH], rax
     add rsp, 8
     pop rdi
@@ -862,7 +862,7 @@ DEF_FUNC_LOCAL sq_cb_getattr_cstr, GAC_FRAME
     sub rsp, 8
     mov rdi, [rbp - GAC_OBJ]
     mov rsi, rax
-    call obj_getattr_raw
+    call obj_getattr_raw        ; err: checked below after releasing key
     mov [rbp - GAC_RES], rax
     add rsp, 8
     pop rdi

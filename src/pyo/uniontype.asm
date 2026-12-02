@@ -546,7 +546,7 @@ DEF_FUNC_LOCAL union_args_subset, UAS_FRAME
     mov rsi, [rax + rcx*8]
     mov edx, PY_EQ
     extern obj_richcompare_bool
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 handled by caller
     pop rcx
     ; -1 is "the comparison raised".  There is no way to report that through
     ; tp_richcompare here -- a NULL Value means NotImplemented, not failure --

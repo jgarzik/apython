@@ -21,6 +21,7 @@
 %include "src/include/object.inc"
 %include "src/include/macros.inc"
 %include "src/include/value.inc"
+%include "src/include/gil.inc"
 
 ; Local copy of posix_path_arg's kind constant and release macro.
 POSIX_PATH_KIND_PLAIN equ 0
@@ -888,7 +889,7 @@ DEF_FUNC posix_scandir, PSD_FRAME
     mov rdi, rbx
     mov esi, O_RDONLY | O_DIRECTORY | O_CLOEXEC
     xor edx, edx
-    call sys_open
+    BLOCKING_CALL sys_open
     cmp rax, -4095
     jb .psd_opened
     neg rax

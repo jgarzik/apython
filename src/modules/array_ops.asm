@@ -555,7 +555,7 @@ DEF_FUNC array_contains, ACT_FRAME
     mov rdi, rax
     mov rsi, [rbp - ACT_ITEM]
     mov edx, PY_EQ
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 checked below
     push rax
     sub rsp, 8
     mov rdi, [rbp - ACT_ELEM]
@@ -1419,7 +1419,7 @@ DEF_FUNC array_m_remove, AMR_FRAME
     mov rdi, rax
     mov rsi, [rbp - AMR_ITEM]
     mov edx, PY_EQ
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 checked below
     push rax
     sub rsp, 8
     mov rdi, [rbp - AMR_ELEM]
@@ -1552,7 +1552,7 @@ DEF_FUNC array_m_index, AMX_FRAME
     mov rdi, rax
     mov rsi, [rbp - AMX_ITEM]
     mov edx, PY_EQ
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 checked below
     push rax
     sub rsp, 8
     mov rdi, [rbp - AMX_ELEM]
@@ -1621,7 +1621,7 @@ DEF_FUNC array_m_count, AMCN_FRAME
     mov rdi, rax
     mov rsi, [rbp - AMCN_ITEM]
     mov edx, PY_EQ
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 checked below
     push rax
     sub rsp, 8
     mov rdi, [rbp - AMCN_ELEM]
@@ -2013,7 +2013,7 @@ DEF_FUNC array_richcompare_direct, ARD_FRAME
     jp .ard_diff
 .ard_cmp_eq:
     mov edx, PY_EQ
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 checked below
     test eax, eax
     js .ard_drop12_error
     jz .ard_diff
@@ -2035,7 +2035,7 @@ DEF_FUNC array_richcompare_direct, ARD_FRAME
     ; Ordering op on first differing pair
     mov rdi, [rbp - ARD_V1]
     mov rsi, [rbp - ARD_V2]
-    call obj_richcompare_bool
+    call obj_richcompare_bool   ; err: -1 handled by caller
     push rax
     sub rsp, 8
     mov rdi, [rbp - ARD_V1]

@@ -27,6 +27,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "gil.inc"
 
 ASM_INIT
 
@@ -1108,9 +1109,11 @@ DEF_FUNC lc_stream_feed, LF_FRAME
     sub rax, [rbp - LF_OUTLEN]
     mov [rbx + LHandle.ls + LzStream.avail_out], rax
 
+    ALLOW_THREADS_BEGIN
     lea rdi, [rbx + LHandle.ls]
     mov esi, [rbp - LF_ACTION]
     call lzma_code wrt ..plt
+    ALLOW_THREADS_END
     mov [rbp - LF_CODE], rax
 
     mov rax, [rbx + LHandle.ls + LzStream.next_out]

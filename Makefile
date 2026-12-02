@@ -193,6 +193,7 @@ clean:
 # Test target: compile .py to .pyc, run both python3 and apython, diff
 check: $(TARGET) lib-pyc
 	@bash tests/run_tests.sh
+	@$(PYTHON) tests/align_probe.py
 	@bash tests/pyc_probe.sh
 	@bash tests/arity_probe.sh
 	@bash tests/typefuzz_probe.sh

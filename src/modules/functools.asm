@@ -1185,7 +1185,7 @@ DEF_FUNC_LOCAL partial_repr, PR_FRAME
     push rdi
     sub rsp, 8
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov [rbp - PR_TMP2], rax
     mov rdi, [rbp - PR_TMP]
     call obj_decref

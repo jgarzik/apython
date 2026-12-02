@@ -492,7 +492,7 @@ DEF_FUNC descr_func_attr, DF_FRAME
     mov rdi, rax
     mov rsi, [rbp - DF_NAME]
     extern obj_getattr_opt
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     test rax, rax
     jz .none
     pop rbx
@@ -547,13 +547,17 @@ DEF_FUNC descr_is_abstract, DIA_FRAME
     mov rdi, rbx
     mov rsi, rax
     extern obj_getattr_opt
-    call obj_getattr_opt
+    call obj_getattr_opt                ; err: checked below after releasing name
     mov rbx, rax
     pop rdi
     pop rdi
     call obj_decref                     ; the name
     test rbx, rbx
-    jz .dia_no
+    jnz .dia_have
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .dia_err
+    jmp .dia_no
+.dia_have:
     mov rdi, rbx
     extern obj_is_true
     call obj_is_true                    ; err: its -1, with the exception, is this function's too
@@ -569,6 +573,11 @@ DEF_FUNC descr_is_abstract, DIA_FRAME
     ret
 .dia_no:
     xor eax, eax
+    pop rbx
+    leave
+    ret
+.dia_err:
+    mov rax, -1
     pop rbx
     leave
     ret

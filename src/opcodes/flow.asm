@@ -306,11 +306,11 @@ DEF_FUNC op_format_value, FV_FRAME
     cmp eax, 1
     je .fv_conv_str
     extern obj_repr
-    call obj_repr               ; !r and !a: repr, which is ASCII already
+    call obj_repr               ; err: 0 checked below (!r and !a: repr, which is ASCII already)
     jmp .fv_conv_done
 .fv_conv_str:
     extern obj_str
-    call obj_str
+    call obj_str                ; err: 0 checked below
 .fv_conv_done:
     test rax, rax
     jz .fv_have_result          ; !s/!r/!a raised: 0 is the failure Value
@@ -441,12 +441,12 @@ DEF_FUNC op_format_value, FV_FRAME
 .fv_use_str:
     ; Default: str() — conversion 0 (none) and 1 (!s) both use str()
     extern obj_str
-    call obj_str
+    call obj_str                ; err: 0 checked at shared join label
     jmp .fv_have_result
 
 .fv_repr:
     extern obj_repr
-    call obj_repr
+    call obj_repr               ; err: 0 returned after cleanup
 
 .fv_have_result:
     push rax                   ; save result Value (PyStrObject* or 0)

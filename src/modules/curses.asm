@@ -2387,7 +2387,7 @@ DEF_FUNC_LOCAL cur_getwin, CGW_FRAME
     sub rsp, 8
     mov rdi, rbx
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov rbx, rax
     add rsp, 8
     pop rdi

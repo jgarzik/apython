@@ -478,6 +478,7 @@ DEF_FUNC gc_mod_get_referrers, GGF_FRAME
     call list_new
     mov r13, rax
     mov rax, [gs:ThreadState.ts_gm_referents_out]
+    sub rsp, 8                  ; keep rsp 16-aligned across tp_traverse
     push rax
     mov [gs:ThreadState.ts_gm_referents_out], r13
     ; The visit callback goes in r14, which is what VISIT_PTR calls -- and
@@ -488,6 +489,7 @@ DEF_FUNC gc_mod_get_referrers, GGF_FRAME
     mov rax, [rax + PyTypeObject.tp_traverse]
     call rax
     pop rax
+    add rsp, 8
     mov [gs:ThreadState.ts_gm_referents_out], rax
 
     xor r14d, r14d              ; argument index

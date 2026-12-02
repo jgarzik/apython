@@ -99,8 +99,7 @@ DEF_FUNC exc_repr, ER_FRAME
     mov rax, [rax + PyTupleObject.ob_item]
     mov rdi, [rax + rcx * 8]
     call obj_repr
-    test rax, rax
-    jz .er_next
+    ERR_NULL .er_fail
     push rax
     mov r8, [rax + PyStrObject.ob_size]
     lea rsi, [rax + PyStrObject.data]
@@ -129,6 +128,13 @@ DEF_FUNC exc_repr, ER_FRAME
     inc r13
     mov rsi, r13
     call str_new_heap
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.er_fail:
+    xor eax, eax
     pop r13
     pop r12
     pop rbx
@@ -205,7 +211,7 @@ DEF_FUNC exc_syntax_str, SS_FRAME
     mov rax, [rdi + PyExceptionObject.exc_args]
     mov rax, [rax + PyTupleObject.ob_item]
     mov rdi, [rax]
-    call obj_str
+    call obj_str                ; err: 0 checked below
     test rax, rax
     jz .ss_out
     mov [rbp - SS_MSG], rax
@@ -477,7 +483,7 @@ DEF_FUNC exc_str, ES_FRAME
 
     mov rcx, [rax + PyTupleObject.ob_item]
     mov rdi, [rcx]
-    call obj_str
+    call obj_str                ; err: 0 returned directly to caller
     pop rbx
     leave
     ret
@@ -485,14 +491,14 @@ DEF_FUNC exc_str, ES_FRAME
 .es_one_repr:
     mov rcx, [rax + PyTupleObject.ob_item]
     mov rdi, [rcx]
-    call obj_repr
+    call obj_repr               ; err: 0 returned directly to caller
     pop rbx
     leave
     ret
 
 .es_tuple:
     mov rdi, rax
-    call obj_repr
+    call obj_repr               ; err: 0 returned directly to caller
     pop rbx
     leave
     ret

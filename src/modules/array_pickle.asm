@@ -583,7 +583,7 @@ DEF_FUNC array_m_reduce_ex, ARE_FRAME
     ; Fetch self.__dict__ (or None if absent)
     mov rdi, rbx
     mov rsi, [rel array_str___dict__]
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: pending exception handled below
     test rax, rax
     jnz .are_have_dict
     cmp qword [gs:ThreadState.current_exception], 0
@@ -770,7 +770,7 @@ DEF_FUNC array_register_abc, ARA_FRAME
     mov [rbp - ARA_NAME], rax
     mov rdi, [rbp - ARA_MOD]
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov [rbp - ARA_ABC], rax
     mov rdi, [rbp - ARA_NAME]
     call obj_decref
@@ -785,7 +785,7 @@ DEF_FUNC array_register_abc, ARA_FRAME
     mov [rbp - ARA_NAME], rax
     mov rdi, [rbp - ARA_ABC]
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov [rbp - ARA_REG], rax
     mov rdi, [rbp - ARA_NAME]
     call obj_decref

@@ -216,6 +216,7 @@ DEF_FUNC_BARE gil_take
     mov rax, [gs:ThreadState.ts_self]
     cmp rax, [rel tstate_main_ptr]
     je rt_reattach
+    sub rsp, 8                  ; DEF_FUNC_BARE enters at 8 mod 16; align pause@plt
 .gt_park:
     call pause
     jmp .gt_park

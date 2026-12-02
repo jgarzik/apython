@@ -179,17 +179,7 @@ of them are missing argument validation of one kind.
 
 ### Phase 9 -- Debt that blocks nothing and costs something
 
-- **Errors return, finished.** Helpers that return errors without a `Fails:`
-  line, so lint does not bind their callers (`obj_richcompare`,
-  `obj_richcompare_bool`, `obj_binary_op`, `obj_repr`, `obj_str`,
-  `obj_getattr*`, `obj_setattr`, `call_iternext`); fifteen leaking failure
-  paths in the raise probe; the handler audit (`op_build_map`,
-  `op_dict_merge`, `op_match_keys`, `op_check_exc_match`, `op_import_name`,
-  LOAD_ATTR under a raising `__getattribute__`); unwinder repairs that are now
-  dead.
-- **Stack alignment outside static lint and GMP paths** (see defects).
-- **STW detach coverage:** `fsync`, FIFO `open` and compression of a large
-  buffer do not detach for STW safepoints; helgrind/tsan has never been run.
+- **Concurrency sanitizer audit:** helgrind/tsan has never been run.
 
 ## Performance
 
@@ -209,11 +199,6 @@ rows are owed.  Ratios are apython speed over CPython's.
 
 ## Open defects
 
-- **Dynamic stack-alignment audit outside the GMP paths.**
-  `src/compiler/lint.py` enforces handler and function ABI/alignment checks
-  statically tree-wide, and `tests/gmp_align_probe.sh` samples `rsp` at
-  runtime for GMP calls, but no disassembly-level CFG walk tracks `rsp` across
-  expanded NASM macros and indirect call chains for non-GMP paths.
 - **Attribute lookup is instance-dict-first unless the MRO holds a data
   descriptor.**  Observable only when user code mutates the class during the
   lookup.
