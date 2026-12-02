@@ -27,6 +27,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "gil.inc"
 extern dict_set_str
 extern posix_path_arg
 %include "posixpath.inc"
@@ -568,7 +569,7 @@ DEF_FUNC posix_listdir, PLD_FRAME
     mov rdi, rbx
     mov esi, O_RDONLY | O_DIRECTORY | O_CLOEXEC
     xor edx, edx
-    call sys_open
+    BLOCKING_CALL sys_open
     POSIX_PATH_CHECK_RET rax, [rbp - PLD_PATH], [rbp - PLD_OWNED], .pld_fail
     mov [rbp - PLD_FD], rax
 
@@ -1238,7 +1239,7 @@ DEF_FUNC posix_open, POP_FRAME
     mov rdx, [rbp - POP_MODE]
 .pop_go:
     mov rdi, [rbp - POP_PTR]
-    call sys_open
+    BLOCKING_CALL sys_open
     POSIX_PATH_CHECK_RET rax, [rbp - POP_PATH], [rbp - POP_OWNED], .pop_fail
     mov rdi, rax
     call val_from_i64
@@ -2127,7 +2128,7 @@ DEF_FUNC %1, 16
     call posix_int_arg
     ERR_M1 %%fail
     mov rdi, rax
-    call %2
+    BLOCKING_CALL %2
     POSIX_CHECK_RET rax, 0, %%fail
     LOAD_NONE rax
     leave

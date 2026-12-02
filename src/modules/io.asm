@@ -1171,7 +1171,7 @@ DEF_FUNC fileio_init_fn, FI_FRAME
     mov rdi, rax
     mov rsi, [rbp - FI_OFLAGS]
     mov edx, 0o666
-    call sys_open
+    BLOCKING_CALL sys_open
     push rax
     sub rsp, 8
     mov rdi, [rbp - FI_PATHOBJ]

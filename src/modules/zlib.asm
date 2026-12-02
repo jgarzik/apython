@@ -19,6 +19,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "gil.inc"
 
 ASM_INIT
 
@@ -356,11 +357,14 @@ DEF_FUNC zc_crc32, ZK_FRAME
     call zc_buffer
     test rax, rax
     jz .zk_type
-    mov rsi, rax
+    mov [rbp - ZK_ARG], rax         ; raw data pointer (ZK_ARG no longer needed)
     mov [rbp - ZK_LEN], rdx
+    ALLOW_THREADS_BEGIN
     mov rdi, [rbp - ZK_SEED]
+    mov rsi, [rbp - ZK_ARG]
     mov rdx, [rbp - ZK_LEN]
     call crc32 wrt ..plt
+    ALLOW_THREADS_END
 .zk_return:
     mov rdi, rax
     mov edi, edi                    ; uLong in, an unsigned 32-bit answer out
@@ -400,11 +404,14 @@ DEF_FUNC zc_adler32, ZK_FRAME
     call zc_buffer
     test rax, rax
     jz .za_type
-    mov rsi, rax
+    mov [rbp - ZK_ARG], rax         ; raw data pointer (ZK_ARG no longer needed)
     mov [rbp - ZK_LEN], rdx
+    ALLOW_THREADS_BEGIN
     mov rdi, [rbp - ZK_SEED]
+    mov rsi, [rbp - ZK_ARG]
     mov rdx, [rbp - ZK_LEN]
     call adler32 wrt ..plt
+    ALLOW_THREADS_END
     mov rdi, rax
     mov edi, edi                    ; zero-extend: same as and 0xffffffff
     call val_from_i64
@@ -776,6 +783,7 @@ DEF_FUNC zc_stream_feed, ZF_FRAME
     sub rax, [rbp - ZF_OUTLEN]
     mov [rbx + ZHandle.zs + ZStream.avail_out], eax
 
+    ALLOW_THREADS_BEGIN
     lea rdi, [rbx + ZHandle.zs]
     mov esi, [rbp - ZF_FLUSH]
     cmp qword [rbx + ZHandle.mode], 0
@@ -785,6 +793,7 @@ DEF_FUNC zc_stream_feed, ZF_FRAME
 .zf_inflate:
     call inflate wrt ..plt
 .zf_after:
+    ALLOW_THREADS_END
     mov r9d, eax                        ; the return code
 
     ; What came out: the room that was there, less the room that is left.

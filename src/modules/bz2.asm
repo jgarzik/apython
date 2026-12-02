@@ -25,6 +25,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "gil.inc"
 
 ASM_INIT
 
@@ -629,6 +630,7 @@ DEF_FUNC bc_stream_feed, BF_FRAME
     push r8
     push r9
 
+    ALLOW_THREADS_BEGIN
     lea rdi, [rbx + BHandle.bs]
     cmp qword [rbx + BHandle.mode], BC_COMPRESS
     jne .bf_decompress
@@ -638,6 +640,7 @@ DEF_FUNC bc_stream_feed, BF_FRAME
 .bf_decompress:
     call BZ2_bzDecompress wrt ..plt
 .bf_after:
+    ALLOW_THREADS_END
     mov [rbp - BF_CODE], rax
     pop r9
     pop r8

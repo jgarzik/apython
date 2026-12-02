@@ -340,6 +340,8 @@ DEF_FUNC_LOCAL pat_open, PO_FRAME
     mov [rbp - PO_POWN], rdx
 
     ; PEP 446: always open non-inheritable (O_CLOEXEC)
+    ; Detach for STW safepoints: opening a FIFO blocks until the peer opens.
+    ALLOW_THREADS_BEGIN
     mov edi, [rbp - PO_DFD]
     mov rsi, [rbp - PO_PATH]
     mov edx, [rbp - PO_FLAGS]
@@ -347,6 +349,7 @@ DEF_FUNC_LOCAL pat_open, PO_FRAME
     mov ecx, [rbp - PO_MODE]
     xor eax, eax
     call openat
+    ALLOW_THREADS_END
     mov ebx, eax
     test ebx, ebx
     js .po_err
