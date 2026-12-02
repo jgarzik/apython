@@ -835,7 +835,7 @@ DEF_FUNC methods_init
 
     ADD_FN_N mn_join, str_method_join, 2, 2
 
-    ADD_FN_N mn_split, str_method_split, 1, 3
+    ADD_FN_NK mn_split, str_method_split, 1, 3
 
     ADD_FN_N mn_format, str_method_format, 1, -1
 
@@ -904,7 +904,7 @@ DEF_FUNC methods_init
 
     ADD_FN_N mn_rsplit, str_method_rsplit, 1, 3
 
-    ADD_FN_N mn_splitlines, str_method_splitlines, 1, 2
+    ADD_FN_NK mn_splitlines, str_method_splitlines, 1, 2
 
     ADD_FN_N mn_expandtabs, str_method_expandtabs, 1, 2
 
@@ -1377,7 +1377,7 @@ DEF_FUNC methods_init
 
     ADD_FN_N mn_reverse, list_method_reverse, 1, 1
 
-    ADD_FN_N mn_sort, list_method_sort, 1, 1
+    ADD_FN_NK mn_sort, list_method_sort, 1, 1
 
     ADD_FN_N mn_index, list_method_index, 2, -1
 
@@ -2308,7 +2308,7 @@ DEF_FUNC methods_init
 
     ADD_FN_N mn_replace, bytes_method_replace, 3, 4
 
-    ADD_FN_N mn_split, bytes_method_split, 1, 3
+    ADD_FN_NK mn_split, bytes_method_split, 1, 3
 
     extern bytes_method_rsplit
     ADD_FN_N mn_rsplit, bytes_method_rsplit, 1, 3
@@ -2369,7 +2369,7 @@ DEF_FUNC methods_init
     extern bytes_method_translate
     ADD_FN_N mn_translate, bytes_method_translate, 2, 3
     extern bytes_method_splitlines
-    ADD_FN_N mn_splitlines, bytes_method_splitlines, 1, 2
+    ADD_FN_NK mn_splitlines, bytes_method_splitlines, 1, 2
     extern bytes_method_removeprefix
     ADD_FN_N mn_removeprefix, bytes_method_removeprefix, 2, 2
     extern bytes_method_removesuffix
@@ -2455,7 +2455,7 @@ DEF_FUNC methods_init
     ADD_FN_N mn_count, ba_shared_count, 2, 4
     ADD_FN_N mn_find, ba_shared_find, 2, 4
     ADD_FN_N mn_replace, ba_shared_replace, 3, 4
-    ADD_FN_N mn_split, ba_shared_split, 1, 3
+    ADD_FN_NK mn_split, ba_shared_split, 1, 3
     extern ba_shared_rsplit
     ADD_FN_N mn_rsplit, ba_shared_rsplit, 1, 3
     extern ba_shared_rfind
@@ -2513,7 +2513,7 @@ DEF_FUNC methods_init
     extern ba_shared_translate
     ADD_FN_N mn_translate, ba_shared_translate, 2, 3
     extern ba_shared_splitlines
-    ADD_FN_N mn_splitlines, ba_shared_splitlines, 1, 2
+    ADD_FN_NK mn_splitlines, ba_shared_splitlines, 1, 2
     extern ba_shared_removeprefix
     ADD_FN_N mn_removeprefix, ba_shared_removeprefix, 2, 2
     extern ba_shared_removesuffix

@@ -66,6 +66,16 @@
     call add_method_to_dict_checked
 %endmacro
 
+%macro ADD_FN_NK 4
+    ; Same as ADD_FN_N but max_args = -2 (accepts keyword arguments)
+    mov rdi, rbx
+    lea rsi, [rel %1]
+    lea rdx, [rel %2]
+    mov rcx, %3
+    mov r8, -2
+    call add_method_to_dict_checked
+%endmacro
+
 %macro ADD_CLASSMETHOD 2
     ADD_CLASSMETHOD_N %1, %2, 0, -1
 %endmacro

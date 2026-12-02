@@ -166,7 +166,7 @@ DEF_FUNC init_num_types, 8       ; + 1 push = 16, 16-aligned
 
     ADD_FN_N mn_conjugate, int_method_conjugate, 1, 1
 
-    ADD_FN_N mn_to_bytes, int_method_to_bytes, 1, 3
+    ADD_FN_NK mn_to_bytes, int_method_to_bytes, 1, 3
 
 
     ; Add from_bytes as classmethod

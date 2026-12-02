@@ -265,6 +265,18 @@ DEF_FUNC_BARE builtin_func_call
     jz .bfc_have_npos
     sub r8, [rcx + PyTupleObject.ob_size]
 .bfc_have_npos:
+    ; Reject keyword arguments if builtin doesn't accept them
+    test rcx, rcx
+    jz .bfc_keywords_ok
+    mov rcx, [rdi + PyBuiltinObject.max_args]
+    test rcx, rcx
+    jl .bfc_keywords_ok    ; -1: accepts keywords
+    ; Keywords not accepted: raise TypeError
+    lea rdi, [rel exc_TypeError_type]
+    lea rsi, [rel kw_err_tail]
+    call set_exception
+    ret
+.bfc_keywords_ok:
     ; Check min_args (0 = no check)
     mov rcx, [rdi + PyBuiltinObject.min_args]
     test rcx, rcx
@@ -272,9 +284,11 @@ DEF_FUNC_BARE builtin_func_call
     cmp r8, rcx
     jl .bfc_too_few
 .bfc_no_min_check:
-    ; Check max_args (-1 = no check)
+    ; Check max_args (-1 = no check, -2 = accepts keywords, also no check)
     mov rcx, [rdi + PyBuiltinObject.max_args]
     cmp rcx, -1
+    je .bfc_no_max_check
+    cmp rcx, -2
     je .bfc_no_max_check
     cmp r8, rcx
     jg .bfc_too_many
@@ -337,6 +351,20 @@ DEF_FUNC_BARE builtin_func_call
     jz .bfc_bound_npos
     sub r8, [rcx + PyTupleObject.ob_size]
 .bfc_bound_npos:
+    ; Reject keyword arguments if builtin doesn't accept them
+    test rcx, rcx
+    jz .bfc_bound_keywords_ok
+    mov rcx, [rbx + PyBuiltinObject.max_args]
+    test rcx, rcx
+    jl .bfc_bound_keywords_ok    ; -1: accepts keywords
+    ; Keywords not accepted: raise TypeError
+    lea rdi, [rel exc_TypeError_type]
+    lea rsi, [rel kw_err_tail]
+    call set_exception
+    add rsp, 128
+    pop rbx
+    ret
+.bfc_bound_keywords_ok:
     mov rcx, [rbx + PyBuiltinObject.min_args]
     test rcx, rcx
     jz .bfc_bound_no_min
@@ -345,6 +373,8 @@ DEF_FUNC_BARE builtin_func_call
 .bfc_bound_no_min:
     mov rcx, [rbx + PyBuiltinObject.max_args]
     cmp rcx, -1
+    je .bfc_bound_call
+    cmp rcx, -2
     je .bfc_bound_call
     cmp r8, rcx
     jg .bfc_bound_too_many
@@ -3168,6 +3198,7 @@ bi_name_isinstance:   db "isinstance", 0
 bi_name_issubclass:   db "issubclass", 0
 bi_name_repr:         db "repr", 0
 bi_name_float:        db "float", 0
+kw_err_tail:          db "() takes no keyword arguments", 0
 bi_name_complex:      db "complex", 0
 bi_name_bool:         db "bool", 0
 bi_name_object:       db "object", 0
@@ -3313,126 +3344,4 @@ bi_name_frozenset:         db "frozenset", 0
 
 section .data
 
-global builtins_dict_global
-builtins_dict_global: dq 0
-
-global build_class_obj
-build_class_obj: dq 0
-
-builtin_func_name_str: db "builtin_function_or_method", 0
-method_descriptor_name_str: db "method_descriptor", 0
-wrapper_descriptor_name_str: db "wrapper_descriptor", 0
-
-extern builtin_func_hash
-extern builtin_func_richcompare
-extern builtin_func_traverse
-extern builtin_func_clear
-
-; Builtin function type object
-align 8
-global builtin_func_type
-builtin_func_type:
-    dq 0x00000000FFFFFFFF       ; ob_ref_local=IMMORTAL, ob_ref_shared=0
-    dq 0                        ; ob_tid=0 (immortal), ob_mutex=0
-    dq type_type                ; ob_type
-    dq builtin_func_name_str    ; tp_name
-    dq PyBuiltinObject_size     ; tp_basicsize
-    dq builtin_func_dealloc     ; tp_dealloc
-    dq builtin_func_repr        ; tp_repr
-    dq builtin_func_repr        ; tp_str
-    dq builtin_func_hash        ; tp_hash
-    dq builtin_func_call        ; tp_call
-    dq builtin_func_getattr     ; tp_getattr
-    dq 0                        ; tp_setattr
-    dq builtin_func_richcompare ; tp_richcompare
-    dq 0                        ; tp_iter
-    dq 0                        ; tp_iternext
-    dq 0                        ; tp_init
-    dq 0                        ; tp_new
-    dq 0                        ; tp_as_number
-    dq 0                        ; tp_as_sequence
-    dq 0                        ; tp_as_mapping
-    dq 0                        ; tp_base
-    dq 0                        ; tp_dict
-    dq 0                        ; tp_mro
-    dq TYPE_FLAG_BUILTIN_FUNC | TYPE_FLAG_HAVE_GC ; tp_flags
-    dq 0                        ; tp_bases
-    dq builtin_func_traverse    ; tp_traverse
-    dq builtin_func_clear       ; tp_clear
-    dq 0 ; tp_dictoffset
-    dq 0                        ; tp_tailslots
-    dq 0                        ; tp_as_buffer
-
-; Method descriptor type object (e.g. list.append, str.upper)
-align 8
-global method_descriptor_type
-method_descriptor_type:
-    dq 0x00000000FFFFFFFF       ; ob_ref_local=IMMORTAL, ob_ref_shared=0
-    dq 0                        ; ob_tid=0 (immortal), ob_mutex=0
-    dq type_type                ; ob_type
-    dq method_descriptor_name_str ; tp_name
-    dq PyBuiltinObject_size     ; tp_basicsize
-    dq builtin_func_dealloc     ; tp_dealloc
-    dq builtin_func_repr        ; tp_repr
-    dq builtin_func_repr        ; tp_str
-    dq 0                        ; tp_hash
-    dq builtin_func_call        ; tp_call
-    dq builtin_func_getattr     ; tp_getattr
-    dq 0                        ; tp_setattr
-    dq 0                        ; tp_richcompare
-    dq 0                        ; tp_iter
-    dq 0                        ; tp_iternext
-    dq 0                        ; tp_init
-    dq 0                        ; tp_new
-    dq 0                        ; tp_as_number
-    dq 0                        ; tp_as_sequence
-    dq 0                        ; tp_as_mapping
-    dq 0                        ; tp_base
-    dq 0                        ; tp_dict
-    dq 0                        ; tp_mro
-    dq TYPE_FLAG_BUILTIN_FUNC | TYPE_FLAG_HAVE_GC ; tp_flags
-    dq 0                        ; tp_bases
-    dq builtin_func_traverse    ; tp_traverse
-    dq builtin_func_clear       ; tp_clear
-    dq 0                        ; tp_dictoffset
-    dq 0                        ; tp_tailslots
-    dq 0                        ; tp_as_buffer
-
-; Wrapper descriptor type object (e.g. int.__add__, object.__init__)
-align 8
-global wrapper_descriptor_type
-wrapper_descriptor_type:
-    dq 0x00000000FFFFFFFF       ; ob_ref_local=IMMORTAL, ob_ref_shared=0
-    dq 0                        ; ob_tid=0 (immortal), ob_mutex=0
-    dq type_type                ; ob_type
-    dq wrapper_descriptor_name_str ; tp_name
-    dq PyBuiltinObject_size     ; tp_basicsize
-    dq builtin_func_dealloc     ; tp_dealloc
-    dq builtin_func_repr        ; tp_repr
-    dq builtin_func_repr        ; tp_str
-    dq 0                        ; tp_hash
-    dq builtin_func_call        ; tp_call
-    dq builtin_func_getattr     ; tp_getattr
-    dq 0                        ; tp_setattr
-    dq 0                        ; tp_richcompare
-    dq 0                        ; tp_iter
-    dq 0                        ; tp_iternext
-    dq 0                        ; tp_init
-    dq 0                        ; tp_new
-    dq 0                        ; tp_as_number
-    dq 0                        ; tp_as_sequence
-    dq 0                        ; tp_as_mapping
-    dq 0                        ; tp_base
-    dq 0                        ; tp_dict
-    dq 0                        ; tp_mro
-    dq TYPE_FLAG_BUILTIN_FUNC | TYPE_FLAG_HAVE_GC ; tp_flags
-    dq 0                        ; tp_bases
-    dq builtin_func_traverse    ; tp_traverse
-    dq builtin_func_clear       ; tp_clear
-    dq 0                        ; tp_dictoffset
-    dq 0                        ; tp_tailslots
-    dq 0                        ; tp_as_buffer
-
-section .bss
-global bfg_get_cached
-bfg_get_cached: resq 1      ; the shared `__get__` builtin, built once
+%include "src/builtins_types.inc"
