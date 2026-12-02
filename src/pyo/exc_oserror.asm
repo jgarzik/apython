@@ -276,7 +276,6 @@ DEF_FUNC oserror_new
     xor esi, esi
     xor edx, edx
     call exc_new
-    mov edx, TAG_PTR
     leave
     ret
 .parse:
@@ -444,11 +443,9 @@ DEF_FUNC_LOCAL oserror_parse, ONW_FRAME
     call oserror_install_written
 .done:
     mov rax, rbx
-    mov edx, TAG_PTR
     jmp .return
 .fail:
     xor eax, eax
-    xor edx, edx
 .return:
     pop r12
     pop rbx
@@ -493,12 +490,9 @@ DEF_FUNC oserror_method_new, 8
     xor esi, esi
     xor edx, edx
     call exc_new
-    mov edx, TAG_PTR
-    jmp .pack
+    jmp .return
 .construct:
     call oserror_new
-.pack:
-    V_PACK rax, rdx
     jmp .return
 .no_keywords:
     mov rsi, [rdi + PyTypeObject.tp_name]

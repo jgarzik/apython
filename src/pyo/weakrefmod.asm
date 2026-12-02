@@ -396,10 +396,7 @@ DEF_FUNC weakref_run_callbacks, WC_FRAME
     mov edx, 1
     call rax
     add rsp, 16
-    V_UNPACK rax, rdx
-    test edx, edx
-    jz .cb_no_result
-    DECREF_VAL rax, rdx
+    XDECREF_V rax, rdx
 .cb_no_result:
     mov rdi, rbx
     call obj_decref
@@ -805,7 +802,6 @@ DEF_FUNC_LOCAL ref_repr, RR_FRAME
     mov rdi, rbx
     mov rsi, r12
     call str_new_heap
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave

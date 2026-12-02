@@ -140,7 +140,6 @@ DEF_FUNC bytearray_type_call, BA_FRAME
     call gc_track
 .ba_no_track:
     mov rax, rbx
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -1197,7 +1196,6 @@ DEF_FUNC bytearray_method_append, BAM_FRAME
     mov rdi, [rbp - BAM_SELF]
     OBJ_UNLOCK rdi
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
     ret
 .bap_unlock_oom:
@@ -1291,7 +1289,6 @@ DEF_FUNC bytearray_method_extend, BAM_FRAME
     call bytearray_extend_from
     ERR_NULL .bex_oom
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
     ret
 .bex_oom:
@@ -1362,7 +1359,6 @@ DEF_FUNC bytearray_method_insert, BAM_FRAME
     mov rdi, [rbp - BAM_SELF]
     OBJ_UNLOCK rdi
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
     ret
 .bin_unlock_oom:
@@ -1439,7 +1435,6 @@ DEF_FUNC bytearray_method_pop, BAM_FRAME
     OBJ_UNLOCK rdi
     mov rax, [rbp - BAM_ARG]
     V_PACK_I64 rax, rcx
-    mov edx, TAG_PTR
     leave
     ret
 .bpo_unlock_exported:
@@ -1505,7 +1500,6 @@ DEF_FUNC bytearray_method_remove, BAM_FRAME
     mov rdi, [rbp - BAM_SELF]
     OBJ_UNLOCK rdi
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
     ret
 .brm_unlock_exported:
@@ -1536,7 +1530,6 @@ DEF_FUNC bytearray_method_clear, BAM_FRAME
     test eax, eax
     jz .bcl_failed
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
     ret
 .bcl_failed:
@@ -1570,7 +1563,6 @@ DEF_FUNC bytearray_method_reverse, BAM_FRAME
     mov rdi, [rbp - BAM_SELF]
     OBJ_UNLOCK rdi
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
     ret
 END_FUNC bytearray_method_reverse
@@ -1588,7 +1580,6 @@ DEF_FUNC bytearray_method_copy, BAM_FRAME
     call bytearray_new
     mov rdi, [rbp - BAM_SELF]
     OBJ_UNLOCK rdi
-    mov edx, TAG_PTR
     leave
     ret
 END_FUNC bytearray_method_copy
@@ -1657,7 +1648,6 @@ DEF_FUNC bytearray_concat, BAO_FRAME
     call ap_memcpy
 .bco_done:
     mov rax, [rbp - BAO_OUT]
-    mov edx, TAG_PTR
     leave
     ret
 .bco_unlock_fail:
@@ -1757,7 +1747,6 @@ DEF_FUNC bytearray_repeat, BAO_FRAME
     OBJ_UNLOCK rdi
 .brp_done:
     mov rax, [rbp - BAO_OUT]
-    mov edx, TAG_PTR
     leave
     ret
 .brp_unlock_toobig:
@@ -1804,7 +1793,6 @@ DEF_FUNC bytearray_inplace_concat, BAO_FRAME
     ERR_NULL .bic2_fail
     mov rax, [rbp - BAO_SELF]
     INCREF rax
-    mov edx, TAG_PTR
     leave
     ret
 .bic2_not_impl:
@@ -1888,7 +1876,6 @@ DEF_FUNC bytearray_inplace_repeat, BAO_FRAME
 .bir_done:
     mov rax, [rbp - BAO_SELF]
     INCREF rax
-    mov edx, TAG_PTR
     leave
     ret
 .bir_unlock_toobig:

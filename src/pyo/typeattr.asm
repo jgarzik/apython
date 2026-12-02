@@ -1492,7 +1492,6 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
 .tga_have_tp_dict:
     extern mappingproxy_new
     call mappingproxy_new
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -1536,7 +1535,6 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     mov rdi, rcx
     call obj_incref
     pop rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -1574,7 +1572,6 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jmp .tga_mro_incref
 .tga_mro_done:
     mov rax, r12
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -1598,7 +1595,6 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     push rax
     call obj_incref
     pop rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -1607,7 +1603,6 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
 .tga_empty_tuple:
     xor edi, edi
     call tuple_new
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -1618,7 +1613,6 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     push rax
     call obj_incref
     pop rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -1722,7 +1716,6 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .tga_annotations:
@@ -1851,7 +1844,6 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .tga_not_found:
@@ -1899,8 +1891,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jz .tga_meta_next
     mov rsi, rbx
     call dict_get_mro
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jnz .tga_meta_found
 .tga_meta_next:
     MRO_NEXT r12, [rbp - TGA_META]
@@ -1951,14 +1942,8 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     leave
     ret
 .tga_meta_found:
-    cmp edx, TAG_PTR
-    jne .tga_meta_plain
-    mov rcx, [rax + PyObject.ob_type]
-    ; rdx is the TAG, and .tga_meta_plain increfs with it.  Borrowing it as
-    ; scratch for these compares left it holding a type's ADDRESS, which is
-    ; not TAG_PTR, so INCREF_VAL did nothing and the metatype's tp_dict was
-    ; left holding a property its caller then released -- a use-after-free
-    ; that reproduces as `class Meta(type)` with a property, read twice.
+    V_TEST_PTR rax, rdx
+    ja .tga_meta_plain
     ; A builtin binds too when it is a descriptor, as it does everywhere else
     ; a method is fetched.  type.__subclasses__ is one, and this walk is the
     ; ONLY road to it for a class whose metatype is a metaclass of its own --
@@ -1966,13 +1951,13 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     ; answered "takes no arguments".  A module-level builtin stored on a
     ; metaclass is not a descriptor and is handed over as it stands.
     push rax
-    push rdx
+    sub rsp, 8
     mov rdi, rax
     xor esi, esi                   ; the receiver here is a CLASS, by design
     extern builtin_should_bind
     call builtin_should_bind     ; err: no receiver given, nothing to refuse
     mov ecx, eax
-    pop rdx
+    add rsp, 8
     pop rax
     test ecx, ecx
     jz .tga_meta_plain
@@ -1996,7 +1981,6 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .tga_really_not_found:

@@ -155,13 +155,12 @@ DEF_FUNC fileobj_write
     mov rax, rdi                ; rax = args
     mov rdi, [rax]              ; rdi = self (file obj)
     mov rsi, [rax + 8]        ; rsi = the string argument Value
-    V_UNPACK rsi, r9       ; args[1]
 
     ; The data pointer is taken below, so the argument has to be a str: an
     ; immediate's payload is not an address, and nothing else carries its
     ; text at PyStrObject.data.  write(5) read and emitted wild memory.
-    cmp r9d, TAG_PTR
-    jne .write_type_error
+    V_TEST_PTR rsi, r9
+    ja .write_type_error
     mov rcx, [rsi + PyObject.ob_type]
     lea rdx, [rel str_type]
     cmp rcx, rdx
@@ -891,12 +890,7 @@ END_FUNC fileobj_enter
 DEF_FUNC fileobj_exit
     call fileobj_close_method
     ; The result is None; __exit__ answers False so an exception propagates.
-    V_UNPACK rax, rdx
-    push rax
-    push rdx
-    mov rdi, rax
-    call obj_decref
-    add rsp, 16
+    DECREF_V rax, rdx
     extern bool_false
     RET_FALSE
     leave
@@ -999,7 +993,6 @@ DEF_FUNC fileobj_read, FR_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .fr_empty:
@@ -1008,7 +1001,6 @@ DEF_FUNC fileobj_read, FR_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .closed:                        ; the ValueError is pending
     xor eax, eax
@@ -1078,7 +1070,6 @@ DEF_FUNC fileobj_readline, FRL_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .closed:                        ; the ValueError is pending
     xor eax, eax
@@ -1118,7 +1109,6 @@ DEF_FUNC fileobj_writelines, FWL_FRAME
     ERR_PENDING .fwl_raised
     test rax, rax
     jz .fwl_not_iterable
-    V_UNPACK rax, rdx
     mov [rbp - FWL_ITER], rax
 
 .fwl_loop:
@@ -1584,7 +1574,6 @@ DEF_FUNC fileobj_getattr
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .ret_errors:
@@ -1593,7 +1582,6 @@ DEF_FUNC fileobj_getattr
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .ret_name:

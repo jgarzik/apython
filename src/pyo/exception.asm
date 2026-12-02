@@ -551,8 +551,7 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     mov rsi, r12
     call dict_get
     ERR_PENDING .eg_really_not_found
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jnz .found_in_dict
 .uni_from_args:
     ; A TRANSLATE error has four arguments, not five: there is no codec, so
@@ -578,13 +577,11 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     mov rdx, [rax + PyTupleObject.ob_item]
     mov rax, [rdx + rcx*8]
     INCREF_V rax, rdx
-    V_UNPACK rax, rdx
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .not_unicode_attr:
 
@@ -657,8 +654,7 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     mov rsi, r12
     call dict_get
     ERR_PENDING .eg_really_not_found
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jnz .found_in_dict
 .syn_from_args:
     cmp r14d, 7
@@ -695,13 +691,11 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     mov rax, [rdx + rcx*8 - 8]
 .syn_have:
     INCREF_V rax, rdx
-    V_UNPACK rax, rdx
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 .not_syntax_attr:
 
@@ -712,8 +706,7 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     mov rsi, r12
     call dict_get
     ERR_PENDING .eg_really_not_found
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jnz .found_in_dict
 .eg_type_start:
 
@@ -729,14 +722,13 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     jz .eg_type_next
     mov rsi, r12
     call dict_get_mro
-    V_UNPACK rax, rdx           ; dict_get returns a Value
-    test edx, edx
+    test rax, rax
     jz .eg_type_next
     ; Skip self-referential getset descriptors published by init_attrs.asm
     ; (whose gs_get == exc_getattr) so they fall through to .not_found
     ; defaults instead of recursing or leaking the descriptor object.
-    cmp edx, TAG_PTR
-    jne .found_in_type
+    V_TEST_PTR rax, rdx
+    ja .found_in_type
     mov rcx, [rax + PyObject.ob_type]
     extern getset_descr_type
     lea r8, [rel getset_descr_type]
@@ -759,8 +751,7 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     mov rsi, r12
     call dict_get
     ERR_PENDING .eg_really_not_found
-    V_UNPACK rax, rdx           ; dict_get returns a Value
-    test edx, edx
+    test rax, rax
     jnz .found_in_dict
 
 .not_found:
@@ -868,15 +859,14 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .found_in_type:
     ; A plain function found on the class is a method and has to be bound;
     ; returning it raw made exc.method() call it with no self.  Descriptors
     ; are returned as they are, for LOAD_ATTR to unwrap.
-    cmp edx, TAG_PTR
-    jne .fit_raw
+    V_TEST_PTR rax, rdx
+    ja .fit_raw
     mov rcx, [rax + PyObject.ob_type]
     extern func_type
     lea rdx, [rel func_type]
@@ -884,7 +874,6 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     je .fit_bind
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
     jnz .fit_bind
-    mov edx, TAG_PTR
 .fit_raw:
     ; Already owned from dict_get_mro
     pop r14
@@ -892,7 +881,6 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .fit_bind:
@@ -907,7 +895,6 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     pop rdi
     call obj_decref             ; drop owned func from dict_get_mro
     mov rax, rbx
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
@@ -947,8 +934,7 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     mov rsi, r12
     call dict_get
     ERR_PENDING .eg_really_not_found
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jnz .found_in_dict
 .code_from_args:
     mov rax, [rbx + PyExceptionObject.exc_args]
@@ -962,7 +948,6 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     mov rcx, [rax + PyTupleObject.ob_item]
     mov rax, [rcx]
     INCREF_V rax, rdx
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
@@ -1002,7 +987,6 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     lea rax, [rel bool_false]
 .suppress_ret:
     INCREF rax
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
@@ -1046,7 +1030,6 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     mov rcx, [rax + PyTupleObject.ob_item]
     mov rax, [rcx]
     INCREF_V rax, rdx
-    V_UNPACK rax, rdx
     jmp .found_in_dict
 
 .return_none:
@@ -2202,13 +2185,8 @@ DEF_FUNC exc_user_new, 8            ; 1 push, so rsp is 16-aligned
     jz .eun_none
     lea rsi, [rel exc_new_name]
     call dunder_lookup
-    V_UNPACK rax, rdx
-    test edx, edx
-    jz .eun_none
-    cmp edx, TAG_PTR
-    jne .eun_none
-    test rax, rax
-    jz .eun_none
+    V_TEST_PTR rax, rdx
+    ja .eun_none
     mov rcx, [rax + PyObject.ob_type]
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
     jnz .eun_drop_none          ; a builtin: the default, not a definition
@@ -2247,13 +2225,8 @@ DEF_FUNC exc_user_init, 8            ; 1 push, so rsp is 16-aligned
     lea rsi, [rel exc_init_name]
     extern dunder_lookup
     call dunder_lookup
-    V_UNPACK rax, rdx
-    test edx, edx
-    jz .eui_none
-    cmp edx, TAG_PTR
-    jne .eui_none
-    test rax, rax
-    jz .eui_none
+    V_TEST_PTR rax, rdx
+    ja .eui_none
     mov rcx, [rax + PyObject.ob_type]
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
     jz .eui_found
@@ -2432,7 +2405,7 @@ DEF_FUNC exc_type_call, ETC_FRAME
     jmp .default_exc_create
 .etc_have_new:
     mov rax, rcx
-    ; Delegate to the type's own constructor, which still returns a fat pair
+    ; Delegate to the type's own constructor, which returns a Value
     mov rdi, rbx
     mov rsi, [rbp - ETC_ARGS]
     mov rdx, [rbp - ETC_NARGS]
@@ -2440,7 +2413,6 @@ DEF_FUNC exc_type_call, ETC_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .default_exc_create:

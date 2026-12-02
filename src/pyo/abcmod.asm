@@ -494,19 +494,19 @@ DEF_FUNC_LOCAL abc_compute_abstracts, CA_FRAME
     mov rdi, [rbp - CA_CLS]
     mov rsi, rax
     call type_getattr
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .ca_names_drop_key
     push rax
-    push rdx
+    sub rsp, 8
     mov rdi, rax
-    V_PACK rdi, rdx
     call abc_is_abstract        ; err: tested as rcx below, once the attribute is released
     mov rcx, rax
-    pop rdx
+    add rsp, 8
     pop rdi
     push rcx
-    DECREF_VAL rdi, rdx
+    sub rsp, 8
+    DECREF_V rdi, rdx
+    add rsp, 8
     pop rcx
     cmp rcx, -1                 ; never an answer
     je .ca_fail_drop_key

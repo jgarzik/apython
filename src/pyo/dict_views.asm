@@ -231,24 +231,20 @@ DEF_FUNC dict_view_repr, DVR_FRAME
 .dvr_loop:
     mov rdi, r12
     call dict_iter_next       ; err: no Python runs between two steps, so the dict cannot change size under it
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .dvr_done
     push rax
-    push rdx
+    sub rsp, 8
     mov rdi, rbx
     mov rsi, rax
-    V_PACK rsi, rdx
     extern list_append
     call list_append          ; err: a list built here is not being sorted
-    pop rdx
-    pop rax
+    add rsp, 8
+    pop rdi
     ; dict_iter_next hands back an OWNED reference and list_append takes its
     ; own, so without this every element leaked -- and for an items view the
     ; leaked object is a freshly built tuple, so a loop grew without bound.
-    mov rdi, rax
-    mov rsi, rdx
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rsi
     jmp .dvr_loop
 .dvr_done:
     mov rdi, r12
@@ -256,7 +252,6 @@ DEF_FUNC dict_view_repr, DVR_FRAME
 
     mov rdi, rbx
     call obj_repr
-    V_UNPACK rax, rdx
     mov [rbp - DVR_TEXT], rax
     mov rdi, rbx
     call obj_decref
@@ -320,7 +315,6 @@ DEF_FUNC dict_view_repr, DVR_FRAME
     mov rdi, [rbp - DVR_TEXT]
     call obj_decref
     pop rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -342,7 +336,6 @@ DEF_FUNC dict_view_repr, DVR_FRAME
     CSTRING rdi, "..."
     extern str_from_cstr_heap
     call str_from_cstr_heap
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -469,7 +462,6 @@ DEF_FUNC_LOCAL dict_view_to_set, DVS_FRAME
     mov edx, 1
     extern set_type_call
     call set_type_call        ; err: its 0 is this function's own answer
-    V_UNPACK rax, rdx
     leave
     ret
 END_FUNC dict_view_to_set
@@ -906,14 +898,12 @@ DEF_FUNC dict_view_get_mapping
     jz .dvgm_none
     extern mappingproxy_new
     call mappingproxy_new
-    mov edx, TAG_PTR
     leave
     ret
 .dvgm_none:
     extern none_singleton
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     leave
     ret
 END_FUNC dict_view_get_mapping
@@ -998,7 +988,6 @@ DEF_FUNC dict_view_isdisjoint, DVJ_FRAME
     extern bool_true
     lea rax, [rel bool_true]
     INCREF rax
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -1009,7 +998,6 @@ DEF_FUNC dict_view_isdisjoint, DVJ_FRAME
     extern bool_false
     lea rax, [rel bool_false]
     INCREF rax
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret

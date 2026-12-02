@@ -75,7 +75,6 @@ DEF_FUNC union_type_or, UTO_FRAME
     mov rdi, rbx
     call obj_decref
     mov rax, r12
-    mov edx, TAG_PTR
     jmp .uto_return
 
 .uto_build:
@@ -110,7 +109,6 @@ DEF_FUNC union_type_or, UTO_FRAME
     mov rdi, r12
     call obj_decref             ; generic_alias_new took its own ref
     pop rax
-    mov edx, TAG_PTR
 
 .uto_return:
     pop r14
@@ -118,7 +116,6 @@ DEF_FUNC union_type_or, UTO_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .uto_notimpl:
@@ -232,7 +229,6 @@ DEF_FUNC union_getattr, 8            ; 1 pushes, so rsp is 16-aligned
     mov rdi, rax
     call obj_incref
     mov rax, [rbx + PyGenericAliasObject.ga_args]
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -245,7 +241,6 @@ DEF_FUNC union_getattr, 8            ; 1 pushes, so rsp is 16-aligned
     call generic_alias_parameters
     test rax, rax
     jz .ug_missing
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -346,7 +341,6 @@ DEF_FUNC union_repr, UR_FRAME
     mov rdi, rbx
     mov rsi, r13
     call str_new_heap
-    mov edx, TAG_PTR
     pop r15
     pop r14
     pop r13

@@ -962,7 +962,6 @@ DEF_FUNC range_obj_reversed, RREV_FRAME
     pop rcx                    ; last_element = current
     mov [rax + PyRangeIterObject.it_current], rcx
 
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -1036,7 +1035,6 @@ DEF_FUNC range_obj_reversed, RREV_FRAME
     jz .rev_wide_fail_iter
     mov [rcx + PyLongRangeIterObject.it_step], rax
     mov rax, rcx
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -1067,7 +1065,6 @@ DEF_FUNC range_obj_reversed, RREV_FRAME
     mov qword [rax + PyRangeIterObject.it_current], 0
     mov qword [rax + PyRangeIterObject.it_stop], 0
     mov qword [rax + PyRangeIterObject.it_step], 1
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -2658,7 +2655,6 @@ DEF_FUNC range_obj_repr, ROR_FRAME
     ; `print(r, ...)` printed nothing at all for r.  repr.asm has said
     ; "ap_free clobbers rdx" at each of its own exits for as long as it has
     ; existed; this file did not.
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
@@ -2671,12 +2667,7 @@ DEF_FUNC range_obj_repr, ROR_FRAME
     call range_repr_wide
     ; range_repr_wide answers 0 when obj_repr of a bound raised, and a caller
     ; that classifies the result by its TAG -- builtins_obj's ascii() does --
-    ; would then read PyStrObject.data off NULL.  The tag stays TAG_NULL for
-    ; that answer, which is what "there is no string here" means.
-    xor edx, edx
-    test rax, rax
-    jz .ror_out
-    mov edx, TAG_PTR
+    ; would then read PyStrObject.data off NULL.  NULL rax signals failure.
 .ror_out:
     pop r14
     pop r13

@@ -272,7 +272,6 @@ DEF_FUNC slice_repr, 8            ; 3 pushes, so rsp is 16-aligned
     mov rdi, rbx
     extern obj_repr
     call obj_repr
-    V_UNPACK rax, rdx
     test rax, rax
     jz .sr_fail
     mov r12, rax                    ; "(start, stop, step)"
@@ -285,7 +284,6 @@ DEF_FUNC slice_repr, 8            ; 3 pushes, so rsp is 16-aligned
     mov rsi, r12
     extern str_concat
     call str_concat           ; err: the repr of a tuple is a str
-    V_UNPACK rax, rdx
 
     push rax
     mov rdi, r13
@@ -299,7 +297,6 @@ DEF_FUNC slice_repr, 8            ; 3 pushes, so rsp is 16-aligned
     ; obj_str hands its caller (rax, rdx), and builtin_print reads that tag to
     ; decide whether there is anything to print.  The decrefs above are calls,
     ; so the tag has to be set after them, not before.
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
@@ -656,31 +653,25 @@ DEF_FUNC slice_getattr
 .sg_start:
     mov rax, [rbx + PySliceObject.start]
     INCREF_V rax, rdx
-    V_UNPACK rax, rdx
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .sg_stop:
     mov rax, [rbx + PySliceObject.stop]
     INCREF_V rax, rdx
-    V_UNPACK rax, rdx
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .sg_step:
     mov rax, [rbx + PySliceObject.step]
     INCREF_V rax, rdx
-    V_UNPACK rax, rdx
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC slice_getattr
 

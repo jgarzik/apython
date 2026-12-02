@@ -847,24 +847,23 @@ DEF_FUNC sys_module_init, 40
     mov rdi, r15
     mov rsi, rax
     call dict_get_str
-    V_UNPACK rax, rdx
     pop rdi
     push rax
-    push rdx
+    sub rsp, 8
     call obj_decref
-    pop rdx
+    add rsp, 8
     pop rax
-    test edx, edx
+    test rax, rax
     jz .no_impl_version
     push rax
-    push rdx
+    sub rsp, 8
     mov rdi, [rbp - SMI_TMP]
     lea rsi, [rel sm_version]
     mov rdx, rax
     call namespace_set
-    pop rdx
+    add rsp, 8
     pop rdi
-    DECREF_VAL rdi, rdx
+    DECREF_V rdi, rdx
 .no_impl_version:
 
     lea rdi, [rel sm_implementation]
@@ -1607,7 +1606,6 @@ DEF_FUNC sys_getsizeof_func, SGS_FRAME
     mov rax, [rdi + 8]
     INCREF_V rax, rdx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .sgs_no_default:
     SET_EXC exc_TypeError_type, "getsizeof() argument has no __sizeof__"
@@ -1631,7 +1629,6 @@ DEF_FUNC sys_clear_type_cache_func
     call type_cache_clear
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     leave
     ret
 END_FUNC sys_clear_type_cache_func
@@ -1730,7 +1727,6 @@ DEF_FUNC sys_getdefaultencoding_func
     lea rdi, [rel sm_utf8]
     call str_from_cstr_heap
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC sys_getdefaultencoding_func
 
@@ -1946,19 +1942,17 @@ DEF_FUNC sys_path_add_script_dir
     call str_from_cstr_heap
 
 .set_path:
-    ; Replace sys.path[0] with this directory
-    ; rax = payload, rdx = tag (TAG_PTR)
-    push rdx                    ; save new path tag
-    push rax                    ; save new path payload
+    ; Replace sys.path[0] with this directory (rax = Value)
+    push rax                    ; save new path Value
+    sub rsp, 8
     mov rdi, [rel sys_path_list]
     ; Set list item 0
-    mov rcx, [rdi + PyListObject.ob_item]       ; payloads
+    mov rcx, [rdi + PyListObject.ob_item]       ; Values
     ; DECREF old item[0]
     mov rdi, [rcx]
     DECREF_V rdi, rsi
-    pop rax                     ; restore new path payload
-    pop rdx                     ; restore new path tag
-    V_PACK rax, rdx
+    add rsp, 8
+    pop rax                     ; restore new path Value
     mov rdi, [rel sys_path_list]
     mov rcx, [rdi + PyListObject.ob_item]
     mov [rcx], rax
@@ -2021,7 +2015,6 @@ DEF_FUNC sys_intern_func
     call str_intern
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .si_not_str:
     mov rsi, rbx

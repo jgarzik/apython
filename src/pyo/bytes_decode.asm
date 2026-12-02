@@ -716,7 +716,6 @@ DEF_FUNC _bytes_decode_impl, BD_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .bd_utf8_strict:

@@ -1067,7 +1067,6 @@ DEF_FUNC time_tzset_func, 16          ; + 0 pushes = 16, 16-aligned
     pop r12
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     leave
     ret
 .tzs_args:

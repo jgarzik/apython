@@ -719,7 +719,6 @@ DEF_FUNC_LOCAL bytes_repr_impl, BRI_FRAME
     ; propagate straight out.  Without this the repr came back as a Value with
     ; a stale tag -- which read as an int, and only under valgrind, because
     ; without it edx happened to still hold something usable.
-    mov edx, TAG_PTR
 
     pop r15
     pop r14
@@ -962,17 +961,15 @@ END_FUNC bytes_like_ptr_len
 ;; bytes_compare(rdi=a, rsi=b, edx=op) -> rax = bool Value or 0
 DEF_FUNC bytes_compare, 8       ; + 1 push = 16, 16-aligned
     push rbx
-    V_UNPACK rdi, rcx           ; left  Value -> (payload, tag)
-    V_UNPACK rsi, r8            ; right Value -> (payload, tag)
-    ; rdi=a, rsi=b, edx=op
+    ; rdi=a (Value), rsi=b (Value), edx=op
     mov ebx, edx              ; save op in ebx
 
     ; Either side may be bytes OR bytearray -- `b"ab" == bytearray(b"ab")` is
     ; True in CPython, and this function is now both types' tp_richcompare.
     ; The two layouts differ, so each side is reduced to a (pointer, length)
     ; pair before the walk.
-    cmp r8d, TAG_PTR          ; b may be an int or float immediate, whose
-    jne .bytes_cmp_ret_ni     ; payload is not an address
+    V_TEST_PTR rsi, rcx       ; b may be an int or float immediate, whose
+    ja .bytes_cmp_ret_ni      ; payload is not an address
     ; Ordering ops on bytes only accept bytes (or bytes subclasses) on the
     ; right; returning NotImplemented lets bytearray's reflected op run while
     ; rejecting bytes < memoryview and bytes < array with TypeError.
@@ -1847,7 +1844,6 @@ DEF_FUNC bytes_concat
     mov rdx, r14
     call ap_memcpy
     mov rax, r13
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
@@ -1908,7 +1904,6 @@ DEF_FUNC bytes_repeat
     jne .brep_alloc
     mov rax, rbx
     INCREF rax
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
@@ -1945,7 +1940,6 @@ DEF_FUNC bytes_repeat
     jmp .brep_loop
 .brep_done:
     mov rax, r14
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
@@ -2417,7 +2411,6 @@ extern str_set_length
     ERR_PENDING .bls_fail
     test rax, rax
     jz .bls_bad_type
-    V_UNPACK rax, rdx
     mov rdi, rax
     call obj_decref
     extern list_type
@@ -2426,7 +2419,6 @@ extern str_set_length
     mov rsi, [rbp - BLS_ARGS]
     mov edx, 1
     call list_type_call       ; err: .bls_bad_type, below, looks for what is pending
-    V_UNPACK rax, rdx
     test rax, rax
     jz .bls_bad_type
     mov [rbp - BLS_LIST], rax
@@ -2553,9 +2545,6 @@ extern str_set_length
     extern str_method_encode
     call str_method_encode
     ERR_NULL .bls_bad_type      ; which propagates what is pending
-    V_UNPACK rax, rdx
-    test rax, rax
-    jz .bls_bad_type
     mov [rbp - BLS_LIST], rax   ; the release slot: it wants a decref too
     mov rbx, [rax + PyBytesObject.ob_size]
     lea r12, [rax + PyBytesObject.data]
@@ -2984,7 +2973,6 @@ DEF_FUNC bytes_type_call, BTC_FRAME
     cmp rdx, rcx
     jne .btc_dunder_adopt
 .btc_return_bytes:
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -3102,7 +3090,6 @@ DEF_FUNC bytes_type_call, BTC_FRAME
     call gc_track
 .btc_no_track:
     mov rax, rbx
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret

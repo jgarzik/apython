@@ -80,7 +80,6 @@ DEF_FUNC complex_from_doubles, CFD_FRAME
     ; the answer for a caller that wants a Value -- but the builtin-call path
     ; reads edx as a tag, and leaving whatever ap_malloc happened to put there
     ; made this correct only by luck.
-    mov edx, TAG_PTR
     leave
     ret
 END_FUNC complex_from_doubles

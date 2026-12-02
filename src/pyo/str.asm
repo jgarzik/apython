@@ -1046,7 +1046,6 @@ DEF_FUNC str_from_cstr_heap
     mov rdi, rax
     call str_set_length
 
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -1142,7 +1141,6 @@ DEF_FUNC str_new_heap, 8            ; 3 pushes, so rsp is 16-aligned
     call str_set_length
 
     mov rax, r13
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
@@ -1205,7 +1203,6 @@ DEF_FUNC str_new_slice, SNS_FRAME
     call str_set_length
     mov rax, [rbp - SNS_OBJ]
 .sns_done:
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -1292,7 +1289,6 @@ DEF_FUNC_BARE str_new
     jnz str_new_heap            ; a lead byte: not a whole character on its own
 .sn_have_cp:
     mov rdi, rax
-    mov edx, TAG_PTR
     jmp str_char
 .sn_two:
     ; The two-byte encodings of U+0080..U+00FF, and only those: lead bytes
@@ -1557,7 +1553,6 @@ DEF_FUNC str_repr, 8            ; 3 pushes, so rsp is 16-aligned
     mov rdi, r13
     call str_set_length
     mov rax, r13
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
@@ -1602,7 +1597,6 @@ DEF_FUNC_BARE str_str
     jne str_str_copy
     INCREF rdi
     mov rax, rdi
-    mov edx, TAG_PTR
     ret
 END_FUNC str_str
 
@@ -1793,24 +1787,17 @@ END_FUNC str_concat
 ;; ============================================================================
 DEF_FUNC str_repeat
     BINOP_REQUIRE_LEFT str_type, TYPE_FLAG_STR_SUBCLASS, 1
-    V_UNPACK rdi, rdx           ; left  Value -> (payload, tag)
-    V_UNPACK rsi, rcx           ; right Value -> (payload, tag)
     push rbx
     push r12
     push r13
     push r14
 
     mov rbx, rdi            ; str
-    mov rdi, rsi            ; int (count payload)
-    mov edx, ecx            ; count tag (right operand)
     ; A count too large for int64 truncates through __gmpz_get_si, so
     ; "a" * (2**64) quietly returned "".
     ; The count must be an index.  int_fits_i64 and int_to_i64 both read
     ; PyIntObject fields, so a str or a float count was dereferenced as one:
     ; "a" * "2" segfaulted and [1] * None reported an OverflowError.
-    mov rsi, rdi
-    mov rcx, rdx
-    V_PACK rsi, rcx
     ; Not a count at all: DECLINE rather than raise, so the protocol carries
     ; on to the right operand's __rmul__.  This raised, and `x * R()` for an R
     ; with an __rmul__ never reached it.  op_binary_op words the failure when
@@ -2099,7 +2086,6 @@ DEF_FUNC str_getitem, 8            ; 3 pushes, so rsp is 16-aligned
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .index_error:
@@ -2156,7 +2142,6 @@ DEF_FUNC str_subscript, 8
     call str_getslice           ; err: its 0 is this slot's own answer
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .ss_fail:
@@ -2179,11 +2164,10 @@ SC_ARG    equ 8             ; the operand as it arrived, for the refusal
 SC_FRAME  equ 16            ; + 0 pushes = 16, 16-aligned
 DEF_FUNC str_contains, SC_FRAME
     mov [rbp - SC_ARG], rsi
-    V_UNPACK rsi, rdx           ; decode the operand Value
 
-    ; Validate substr is a string (TAG_PTR with ob_type == str_type)
-    cmp edx, TAG_PTR
-    jne .str_contains_type_error
+    ; Validate substr is a string (pointer with ob_type == str_type)
+    V_TEST_PTR rsi, rdx
+    ja .str_contains_type_error
     mov rax, [rsi + PyObject.ob_type]
     REQUIRE_STR_TYPE rax, rcx, .str_contains_type_error
 
@@ -2357,7 +2341,6 @@ DEF_FUNC str_getslice, SGS_FRAME
 .sgs_ret:
     pop r12
     pop rbx
-    mov edx, TAG_PTR
     leave
     ret
 

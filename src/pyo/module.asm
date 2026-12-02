@@ -447,15 +447,13 @@ DEF_FUNC module_getattr, MG_FRAME
     mov rsi, r12
     call dict_get
     ERR_DICT_GET .mg_really_not_found
-    V_UNPACK rax, rdx           ; dict_get returns a Value
 
     ; dict_get already returned an owned Value
-    test edx, edx
+    test rax, rax
     jz .not_found
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .not_found:
@@ -672,9 +670,8 @@ DEF_FUNC module_repr, MR_FRAME
     ERR_PENDING .mr_fail
     test rax, rax
     jz .mr_no_file
-    V_UNPACK rax, rdx
-    cmp edx, TAG_PTR
-    jne .mr_no_file
+    V_TEST_PTR rax, rdx
+    ja .mr_no_file
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel str_type]
     cmp rcx, rdx
@@ -766,7 +763,6 @@ DEF_FUNC module_repr, MR_FRAME
     ret
 .mr_done:
     call obj_repr_buf_str
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -836,7 +832,6 @@ DEF_FUNC_LOCAL module_repr_from, MRF_FRAME
     mov rdi, [rbp - MRF_ACC]
     mov rsi, rax
     call mrf_append           ; err: its 0 is this function's own answer
-    mov edx, TAG_PTR
     leave
     ret
 .mrf_fail:
@@ -1084,7 +1079,6 @@ DEF_FUNC namespace_type_call, NTC_FRAME
 
 .ntc_done:
     mov rax, [rbp - NTC_NS]
-    mov edx, TAG_PTR
     leave
     ret
 
@@ -1180,12 +1174,10 @@ DEF_FUNC namespace_getattr, NSG_FRAME
     mov rsi, [rbp - NSG_NAME]
     call dict_get
     ERR_PENDING .nsg_none
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .nsg_none
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .nsg_none:
@@ -1309,7 +1301,6 @@ DEF_FUNC namespace_repr, NR_FRAME
     lea rdi, [rel nr_recursive_str]
     extern str_from_cstr_heap
     call str_from_cstr_heap
-    mov edx, TAG_PTR
     pop r13
     pop rbx
     leave
@@ -1374,7 +1365,6 @@ DEF_FUNC namespace_repr, NR_FRAME
     mov [rsp], rax                  ; preserve repr across DECREF_V
     DECREF_V rdi, rcx
     pop rax
-    V_UNPACK rax, rdx
     test rax, rax
     jz .nr_next
     mov r8, [rax + PyStrObject.ob_size]
@@ -1410,7 +1400,6 @@ DEF_FUNC namespace_repr, NR_FRAME
     mov rdi, rbx
     mov rsi, r13
     call str_new_heap
-    mov edx, TAG_PTR
     pop r13
     pop rbx
     leave
@@ -1436,17 +1425,13 @@ extern type_is_subtype
 extern dict_richcompare
 NRC_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 DEF_FUNC namespace_richcompare, NRC_FRAME
-    V_UNPACK rdi, rcx
-    V_UNPACK rsi, r8
     cmp edx, 2                  ; PY_EQ
     je .nrc_op_ok
     cmp edx, 3                  ; PY_NE
     jne .nrc_notimpl
 .nrc_op_ok:
-    cmp r8d, TAG_PTR
-    jne .nrc_notimpl
-    test rsi, rsi
-    jz .nrc_notimpl
+    V_TEST_PTR rsi, r8
+    ja .nrc_notimpl
 
     push rdi
     push rsi
@@ -1464,8 +1449,6 @@ DEF_FUNC namespace_richcompare, NRC_FRAME
 
     mov rdi, [rdi + PySimpleNamespaceObject.ns_dict]
     mov rsi, [rsi + PySimpleNamespaceObject.ns_dict]
-    mov ecx, TAG_PTR
-    mov r8d, TAG_PTR
     leave
     jmp dict_richcompare        ; a pointer is its own Value
 
@@ -1655,7 +1638,6 @@ DEF_FUNC module_type_new, MTN_FRAME
     MTN_SET_NONE mtn_package_key
     MTN_SET_NONE mtn_spec_key
     mov rax, [rbp - MTN_MOD]
-    mov edx, TAG_PTR
     leave
     ret
 

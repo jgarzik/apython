@@ -484,7 +484,6 @@ DEF_FUNC singleton_type_call
     test rdx, rdx
     jnz .stc_takes_none
     INCREF rax
-    mov edx, TAG_PTR
     leave
     ret
 .stc_takes_none:

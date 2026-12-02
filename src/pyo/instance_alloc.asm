@@ -169,9 +169,8 @@ DEF_FUNC str_sub_new, SSN_FRAME
     mov rdi, rsi
     mov rsi, rdx
     extern builtin_str_fn
-    call builtin_str_fn         ; err: .ssn_failed, by the tag below
-    V_UNPACK rax, rdx
-    test edx, edx
+    call builtin_str_fn         ; err: .ssn_failed, below
+    test rax, rax
     jz .ssn_failed
     mov [rbp - SSN_SRC], rax
     mov rbx, rax
@@ -667,7 +666,6 @@ DEF_FUNC_BARE object_type_call
     mov rdi, rax
     call gc_track
     pop rax
-    mov edx, TAG_PTR
     pop rbp
     ret
 

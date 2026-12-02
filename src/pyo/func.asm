@@ -401,14 +401,12 @@ DEF_FUNC func_call
     ; defaults[i - m]
     mov r8, rdi
     sub r8, rsi
-    mov r9, [rax + PyTupleObject.ob_item]       ; payloads
-    mov r9, [r9 + r8*8]                          ; payload
-    V_UNPACK r9, r10
+    mov r9, [rax + PyTupleObject.ob_item]       ; Values
+    mov r9, [r9 + r8*8]                          ; Value
     movsxd r8, edi
     mov r11, r8
     shl r8, 3                  ; localsplus 8 bytes/slot
-    INCREF_VAL r9, r10
-    V_PACK r9, r10
+    INCREF_V r9, r10
     mov [r12 + PyFrame.localsplus + r8], r9
 
 .defaults_next:
@@ -469,22 +467,19 @@ DEF_FUNC func_call
     ; dict_get(kwdefaults, param_name) -> owned Value or NULL
     mov rdi, rax            ; kwdefaults dict
     call dict_get       ; err: tested at .kw_default_miss, once the loop registers are back
-    V_UNPACK rax, rdx           ; dict_get returns a Value
 
-    mov r8, rax             ; r8 = value payload (or NULL)
-    mov r10, rdx            ; r10 = value tag from dict_get
+    mov r8, rax             ; r8 = value Value (or NULL)
     pop rsi
     pop rdx
     pop rax                 ; rax = kwdefaults dict
 
-    test r10, r10
+    test r8, r8
     jz .kw_default_miss     ; not in kwdefaults, skip (would be error)
 
     ; Assign (already owned from dict_get)
     movsxd r9, esi
     mov r11, r9
     shl r9, 3                  ; localsplus 8 bytes/slot
-    V_PACK r8, r10
     mov [r12 + PyFrame.localsplus + r9], r8
 
 .kw_defaults_next:
@@ -1475,15 +1470,13 @@ DEF_FUNC func_getattr
     mov rsi, r12
     call dict_get
     ERR_PENDING .not_found
-    V_UNPACK rax, rdx           ; dict_get returns a Value
-    test edx, edx
+    test rax, rax
     jz .not_found
 
     ; Found in dict - already owned from dict_get
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .return_name:
@@ -1616,15 +1609,13 @@ DEF_FUNC func_getattr
     lea rax, [rel none_singleton]
 .return_ptr_attr:
     INCREF rax
-    mov edx, TAG_PTR
 .return_owned_val:
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
-;; .fg_from_dict -> rax = the attribute out of func_dict, borrowed, or 0.
+;; .fg_from_dict -> rax = the attribute Value out of func_dict, owned, or 0.
 ;; rbx = the function, r12 = the name.
 .fg_from_dict:
     mov rdi, [rbx + PyFuncObject.func_dict]
@@ -1633,8 +1624,7 @@ DEF_FUNC func_getattr
     mov rsi, r12
     call dict_get
     ERR_PENDING .fgfd_raised
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .fgfd_none
     ret
 .fgfd_none:
@@ -1652,11 +1642,9 @@ DEF_FUNC func_getattr
     ; __doc__ takes any object, so the field holds a Value: f.__doc__ = 12345
     ; is legal, and an INCREF that dereferences it is a segfault.
     INCREF_V rax, rcx
-    V_UNPACK rax, rdx
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .doc_try_dict:
@@ -1666,13 +1654,11 @@ DEF_FUNC func_getattr
     mov rsi, r12
     call dict_get
     ERR_PENDING .not_found
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .doc_from_code
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .doc_from_code:
@@ -1722,14 +1708,13 @@ DEF_FUNC func_getattr
     mov rdi, [rbx + PyFuncObject.func_globals]
     mov rsi, rax
     call dict_get       ; err: tested at .fg_module_miss, once the name is released
-    V_UNPACK rax, rdx
     pop rdi
     push rax
-    push rdx
+    sub rsp, 8
     call obj_decref
-    pop rdx
+    add rsp, 8
     pop rax
-    test edx, edx
+    test rax, rax
     jz .fg_module_miss
     jmp .return_owned_val
 

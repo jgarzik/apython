@@ -1847,7 +1847,6 @@ DEF_FUNC_LOCAL code_type_new, CTN_FRAME
     mov rdi, rax
     call code_sanitize_user_code
     pop rax
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx

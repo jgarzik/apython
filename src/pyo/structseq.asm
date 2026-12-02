@@ -324,7 +324,6 @@ DEF_FUNC structseq_repr, SSR_FRAME
     CSTRING rsi, ")"
     call ssr_append_cstr
     mov [rbp - SSR_ACC], rax
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -560,14 +559,12 @@ DEF_FUNC structseq_type_new, SSC_FRAME
     test rax, rax
     jz .ssc_bad_len
     call rax
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .ssc_iter_end            ; NULL: the sequence ended, or __next__ raised
 
     mov rcx, [rbp - SSC_I]
     cmp rcx, [rbp - SSC_MAX]
     jge .ssc_too_long_item
-    V_PACK rax, rdx
     mov rdx, rax
     mov rdi, [rbp - SSC_OBJ]
     mov esi, ecx
@@ -639,13 +636,11 @@ DEF_FUNC structseq_type_new, SSC_FRAME
 
 .ssc_ret_ok:
     mov rax, [rbp - SSC_OBJ]
-    mov edx, TAG_PTR
     leave
     ret
 
 .ssc_too_long_item:
     ; The item that tripped the limit is owned and goes no further.
-    V_PACK rax, rdx
     mov rdi, rax
     DECREF_V rdi, rcx
 .ssc_too_long:
@@ -664,10 +659,8 @@ DEF_FUNC structseq_type_new, SSC_FRAME
     jz .ssc_bad_len
     call rax
     ERR_PENDING .ssc_propagate
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .ssc_bad_len
-    V_PACK rax, rdx
     mov rdi, rax
     DECREF_V rdi, rcx
     inc qword [rbp - SSC_I]

@@ -503,7 +503,6 @@ DEF_FUNC generic_alias_construct
     call generic_alias_new_for
     test rax, rax
     jz .gac_failed
-    mov edx, TAG_PTR            ; a constructor returns the (payload, tag) pair
     leave
     ret
 .gac_error:
@@ -610,7 +609,6 @@ DEF_FUNC_LOCAL gad_or_common
     ERR_PENDING .goc_fail
     test rax, rax
     jz .goc_ni
-    V_PACK rax, rdx
     leave
     ret
 .goc_fail:
@@ -775,7 +773,6 @@ DEF_FUNC generic_alias_repr, GAR_FRAME
 
 .geo_repr:
     call obj_repr
-    V_UNPACK rax, rdx
     test rax, rax
     jz .geo_done
     push rax
@@ -831,11 +828,8 @@ DEF_FUNC generic_alias_repr, GAR_FRAME
     mov rdi, rax                ; was never released: two strings per class
     call obj_decref             ; named, on every repr of an alias
     mov rax, r15
-    V_UNPACK rax, rdx
-    test edx, edx
-    jz .gq_module_from_name
-    cmp edx, TAG_PTR
-    jne .gq_module_from_name
+    V_TEST_PTR rax, rdx
+    ja .gq_module_from_name
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel str_type]
     cmp rcx, rdx
@@ -904,11 +898,8 @@ DEF_FUNC generic_alias_repr, GAR_FRAME
     mov rdi, rax                ; was never released: two strings per class
     call obj_decref             ; named, on every repr of an alias
     mov rax, r15
-    V_UNPACK rax, rdx
-    test edx, edx
-    jz .gq_from_tp_name
-    cmp edx, TAG_PTR
-    jne .gq_from_tp_name
+    V_TEST_PTR rax, rdx
+    ja .gq_from_tp_name
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel str_type]
     cmp rcx, rdx
@@ -967,7 +958,6 @@ DEF_FUNC generic_alias_repr, GAR_FRAME
     mov rdi, rbx
     mov rsi, r13
     call str_new_heap
-    mov edx, TAG_PTR
     pop r15
     pop r14
     pop r13
@@ -1133,7 +1123,6 @@ DEF_FUNC generic_alias_getattr, GAG_FRAME
     mov rdi, rax
     call obj_incref
     mov rax, [rbx + PyGenericAliasObject.ga_args]
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -1149,14 +1138,12 @@ DEF_FUNC generic_alias_getattr, GAG_FRAME
     mov rax, rcx
     INCREF_V rax, rcx
     pop rax
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
 .gag_empty_args:
     xor edi, edi
     call tuple_new
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -1173,7 +1160,6 @@ DEF_FUNC generic_alias_getattr, GAG_FRAME
     mov rdi, rax
     call obj_incref
     pop rax
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -1574,7 +1560,6 @@ DEF_FUNC generic_alias_subscript, GAS_FRAME
     call gas_release
     add rsp, 8
     pop rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -2735,7 +2720,6 @@ DEF_FUNC ga_emit_name, 8            ; 3 pushes, so rsp is 16-aligned
 .gen_repr:
     mov rdi, r12
     call obj_repr
-    V_UNPACK rax, rdx
     test rax, rax
     jz .gen_out
     push rax

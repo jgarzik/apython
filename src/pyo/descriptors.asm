@@ -79,7 +79,6 @@ DEF_FUNC staticmethod_construct, 8            ; 1 pushes, so rsp is 16-aligned
     call gc_track
     pop rax
 
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -204,7 +203,6 @@ DEF_FUNC classmethod_construct, 8            ; 1 pushes, so rsp is 16-aligned
     call gc_track
     pop rax
 
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -493,7 +491,6 @@ DEF_FUNC property_construct, PC_FRAME
     call gc_track
 
     mov rax, rbx
-    mov edx, TAG_PTR
 
     add rsp, 32                 ; the four collected arguments
     pop r14
@@ -1016,7 +1013,6 @@ DEF_FUNC mappingproxy_construct, MPC_FRAME
     mov rdi, [rdi + PyMappingProxyObject.mp_mapping]
 .mpc_wrap:
     call mappingproxy_new
-    mov edx, TAG_PTR            ; a constructor returns the (payload, tag) pair
     leave
     ret
 .mpc_error:
@@ -1243,9 +1239,8 @@ DEF_FUNC mappingproxy_getattr, MPG_FRAME
     push rdi
     mov rdi, rax
     call dict_get_mro
-    V_UNPACK rax, rdx
     pop rdi
-    test edx, edx
+    test rax, rax
     jz .mpg_none
     ; bind it to the wrapped dict, so proxy.keys() reads the dict
     extern method_new
@@ -1257,7 +1252,6 @@ DEF_FUNC mappingproxy_getattr, MPG_FRAME
     push rax
     call obj_decref
     pop rax
-    mov edx, TAG_PTR
     leave
     ret
 .mpg_none:
@@ -2488,8 +2482,7 @@ DEF_FUNC property_dunder_delete, 8            ; 1 pushes, so rsp is 16-aligned
     call obj_call_n
     add rsp, 16
     ERR_NULL .pdd_failed
-    V_UNPACK rax, rdx
-    DECREF_VAL rax, edx
+    DECREF_V rax, rdx
     lea rax, [rel none_singleton]
     INCREF rax
     pop rbx
