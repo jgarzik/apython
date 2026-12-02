@@ -981,15 +981,11 @@ DEF_FUNC sre_pattern_findall_method, FA_FRAME
     mov rsi, [rdi + SRE_State.str_start]  ; match start
     mov rdx, [rdi + SRE_State.str_pos]    ; match end
     call sre_substr_from_state
-    ; rax = str payload, edx = tag
+    ; rax = owned str Value
     mov rdi, r14
     mov rsi, rax
-    push rax
-    sub rsp, 8
-    call list_append          ; err: a list built here is not being sorted
-    add rsp, 8
-    pop rax
-    DECREF_V rax, rdx
+    extern list_append_steal
+    call list_append_steal    ; err: a list built here is not being sorted
     lea rdi, [rbp - FA_STATE]
     mov rcx, [rdi + SRE_State.str_pos]
     jmp .fa_advance
@@ -1012,15 +1008,10 @@ DEF_FUNC sre_pattern_findall_method, FA_FRAME
 .fa_og_have:
     lea rdi, [rbp - FA_STATE]
     call sre_substr_from_state_empty
-    ; rax = payload, edx = tag (str or None)
+    ; rax = owned Value (str or None)
     mov rdi, r14
     mov rsi, rax
-    push rax
-    sub rsp, 8
-    call list_append          ; err: a list built here is not being sorted
-    add rsp, 8
-    pop rax
-    DECREF_V rax, rdx
+    call list_append_steal    ; err: a list built here is not being sorted
     lea rdi, [rbp - FA_STATE]
     mov rcx, [rdi + SRE_State.str_pos]
     jmp .fa_advance
@@ -1079,12 +1070,10 @@ DEF_FUNC sre_pattern_findall_method, FA_FRAME
     jmp .fa_mg_loop
 
 .fa_mg_done:
-    ; Append tuple to list
+    ; Append tuple to list (transfer ownership)
     mov rdi, r14
     mov rsi, rbx
-    call list_append          ; err: a list built here is not being sorted
-    mov rdi, rbx
-    call obj_decref
+    call list_append_steal    ; err: a list built here is not being sorted
     lea rdi, [rbp - FA_STATE]
     mov rcx, [rdi + SRE_State.str_pos]
     jmp .fa_advance
@@ -2431,12 +2420,7 @@ DEF_FUNC sre_pattern_split_method, SP_FRAME
     call sre_substr_from_state
     mov rdi, r14
     mov rsi, rax
-    push rax
-    sub rsp, 8
-    call list_append          ; err: a list built here is not being sorted
-    add rsp, 8
-    pop rax
-    DECREF_V rax, rdx
+    call list_append_steal    ; err: a list built here is not being sorted
 
     ; Append capturing groups 1..N
     test r15d, r15d
@@ -2469,12 +2453,7 @@ DEF_FUNC sre_pattern_split_method, SP_FRAME
 .split_cap_append:
     mov rdi, r14
     mov rsi, rax
-    push rax
-    sub rsp, 8
-    call list_append          ; err: a list built here is not being sorted
-    add rsp, 8
-    pop rax
-    DECREF_V rax, rdx
+    call list_append_steal    ; err: a list built here is not being sorted
 
     pop rbx
     inc ebx
@@ -2515,12 +2494,7 @@ DEF_FUNC sre_pattern_split_method, SP_FRAME
     call sre_substr_from_state
     mov rdi, r14
     mov rsi, rax
-    push rax
-    sub rsp, 8
-    call list_append          ; err: a list built here is not being sorted
-    add rsp, 8
-    pop rax
-    DECREF_V rax, rdx
+    call list_append_steal    ; err: a list built here is not being sorted
 
     lea rdi, [rbp - SP_STATE]
     call sre_state_fini

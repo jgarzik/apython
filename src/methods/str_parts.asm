@@ -708,12 +708,10 @@ DEF_FUNC str_method_splitlines, SL_FRAME
     lea rdi, [rbx + PyStrObject.data + rcx]
     mov rsi, rdx
     call str_new_heap
-    push rax
     mov rdi, r13
     mov rsi, rax
-    call list_append          ; err: a list built here is not being sorted
-    pop rdi
-    call obj_decref
+    extern list_append_steal
+    call list_append_steal    ; err: a list built here is not being sorted
     pop r8
     pop rcx
     lea rcx, [r8 + 2]        ; skip \r\n
@@ -744,12 +742,9 @@ DEF_FUNC str_method_splitlines, SL_FRAME
     lea rdi, [rbx + PyStrObject.data + rcx]
     mov rsi, rdx
     call str_new_heap
-    push rax
     mov rdi, r13
     mov rsi, rax
-    call list_append          ; err: a list built here is not being sorted
-    pop rdi
-    call obj_decref
+    call list_append_steal    ; err: a list built here is not being sorted
     pop r8
     pop rcx
     add r8, [rbp - SL_STEP]
@@ -766,12 +761,9 @@ DEF_FUNC str_method_splitlines, SL_FRAME
     lea rdi, [rbx + PyStrObject.data + rcx]
     mov rsi, rdx
     call str_new_heap
-    push rax
     mov rdi, r13
     mov rsi, rax
-    call list_append          ; err: a list built here is not being sorted
-    pop rdi
-    call obj_decref
+    call list_append_steal    ; err: a list built here is not being sorted
 
 .sl_done:
     mov rax, r13
@@ -1188,9 +1180,7 @@ DEF_FUNC str_method_translate, TRN_FRAME
 .trn_append_r12:
     mov rdi, [rbp - TRN_LIST]
     mov rsi, r12
-    call list_append          ; err: a list built here is not being sorted
-    mov rdi, r12
-    DECREF_V rdi, rcx
+    call list_append_steal    ; err: a list built here is not being sorted
     jmp .trn_next
 
 .trn_ordinal:
@@ -1208,12 +1198,9 @@ DEF_FUNC str_method_translate, TRN_FRAME
     lea rdi, [rbp - TRN_CH]
     mov rsi, rax
     call str_new_heap
-    mov rbx, rax
     mov rdi, [rbp - TRN_LIST]
     mov rsi, rax
-    call list_append          ; err: a list built here is not being sorted
-    mov rdi, rbx
-    call obj_decref
+    call list_append_steal    ; err: a list built here is not being sorted
     mov rdi, r12
     DECREF_V rdi, rcx
     jmp .trn_next
@@ -1230,12 +1217,9 @@ DEF_FUNC str_method_translate, TRN_FRAME
     add rdi, [rbp - TRN_I]
     mov rsi, [rbp - TRN_CHLEN]
     call str_new_heap
-    mov rbx, rax
     mov rdi, [rbp - TRN_LIST]
     mov rsi, rax
-    call list_append          ; err: a list built here is not being sorted
-    mov rdi, rbx
-    call obj_decref
+    call list_append_steal    ; err: a list built here is not being sorted
 
 .trn_next:
     mov rax, [rbp - TRN_CHLEN]

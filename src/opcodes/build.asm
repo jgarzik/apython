@@ -32,6 +32,7 @@ extern list_new
 extern list_new_filled
 extern ap_memcpy
 extern list_append
+extern list_append_steal
 extern dict_new
 extern slice_new
 extern none_singleton
@@ -1007,7 +1008,7 @@ END_FUNC op_end_for
 ;; ============================================================================
 DEF_FUNC_BARE op_list_append
     PUBLISH_FRAME
-    ; TOS = value to append
+    ; TOS = owned value to append (steal-on-success; on -1 unwinder frees slot)
     VPOP rsi                   ; rsi = value Value
 
     ; list is at stack[-(ecx)] after popping (payload slots)
@@ -1015,14 +1016,8 @@ DEF_FUNC_BARE op_list_append
     shl rcx, 3                ; -ecx * 8
     mov rdi, [r13 + rcx]      ; rdi = list
 
-    push rsi                   ; save value Value
-    sub rsp, 8                 ; 16-byte align
-    call list_append
+    call list_append_steal
     ERR_M1_JUMP
-    ; list_append does INCREF, so DECREF to compensate
-    mov rdi, [rsp + 8]
-    DECREF_V_VM rdi, rsi
-    add rsp, 16
 
     DISPATCH
 END_FUNC op_list_append
@@ -1132,18 +1127,24 @@ DEF_FUNC op_list_extend, 72   ; + 0 pushes; a handler is entered ALIGNED, so thi
     test rax, rax
     jz .extend_generic_done    ; StopIteration
 
-    ; Append to list
+    ; Append to list (steal-on-success)
     push rax
     sub rsp, 8                 ; 16-byte align
     mov rdi, [rbp - LE_LIST]          ; list
     mov rsi, rax
-    call list_append
-    ERR_M1_JUMP
-    ; DECREF item (list_append INCREFs)
+    call list_append_steal
+    ERR_M1 .extend_generic_fail
+    add rsp, 16
+    jmp .extend_generic_loop
+
+.extend_generic_fail:
     mov rdi, [rsp + 8]
     DECREF_V_VM rdi, rsi
     add rsp, 16
-    jmp .extend_generic_loop
+    mov rdi, [rbp - LE_CURSOR]
+    call obj_decref
+    leave
+    jmp eval_exception_unwind
 
 .extend_generic_done:
     ; DECREF iterator

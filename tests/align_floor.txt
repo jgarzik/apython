@@ -350,7 +350,6 @@ str_method_join
 str_method_partition
 str_method_replace
 str_method_rpartition
-str_method_splitlines
 str_method_zfill
 str_mod_impl
 str_pad_build
