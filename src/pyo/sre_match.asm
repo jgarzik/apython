@@ -534,30 +534,52 @@ DEF_FUNC sre_match_resolve_group_idx
     V_IS_INT rsi, rdx
     jae .rgi_int
 
-    ; Pointer (string) → look up in pattern->groupindex
+    ; Pointer → may be a heap int (boxed/large/bool) or a string name
     V_TEST_PTR rsi, rdx
     ja .rgi_type_error
 
+    mov rax, [rsi + PyObject.ob_type]
+    extern int_type
+    lea rcx, [rel int_type]
+    cmp rax, rcx
+    je .rgi_heap_int
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_INT_SUBCLASS
+    jnz .rgi_heap_int
+
     push rdi                    ; save self
+    sub rsp, 8                  ; 16-align across dict_get / val_to_i64 / DECREF_V
     mov rdi, [rdi + SRE_MatchObject.pattern]
     mov rdi, [rdi + SRE_PatternObject.groupindex]
     test rdi, rdi
     jz .rgi_no_group_pop
 
-    ; dict_get(groupindex, key Value) -> Value or 0
+    ; dict_get(groupindex, key Value) -> owned Value or 0
     call dict_get       ; err: tested at .rgi_miss
     test rax, rax
     jz .rgi_miss
-    ; group_idx = int immediate Value
-    V_TO_I64 rax
-    mov rsi, rax
-    pop rdi                     ; restore self (discard)
+    ; group_idx = int Value (immediate or boxed heap int)
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    extern val_to_i64
+    call val_to_i64
+    mov [rsp], rax              ; save decoded group index across DECREF_V
+    mov rdi, [rsp + 8]
+    DECREF_V rdi, rcx
+    mov rsi, [rsp]
+    add rsp, 32                 ; drop saved idx, owned Value, align pad, self
 .rgi_done:
     xor eax, eax
     leave
     ret
 .rgi_int:
     V_TO_I64 rsi
+    jmp .rgi_done
+.rgi_heap_int:
+    mov rdi, rsi
+    extern int_to_i64
+    call int_to_i64
+    mov rsi, rax
     jmp .rgi_done
 
 .rgi_no_group_pop:
@@ -1010,9 +1032,10 @@ DEF_FUNC sre_match_groupdict_method, GD_FRAME
 
     mov r13, [r12 + DictEntry.key]       ; name Value
 
-    ; group_idx = entry->value, an integer Value
-    mov rsi, [r12 + DictEntry.value]
-    V_TO_I64 rsi
+    ; group_idx = entry->value, an integer Value (immediate or boxed)
+    mov rdi, [r12 + DictEntry.value]
+    call val_to_i64
+    mov rsi, rax
 
     ; sre_match_get_group_str(self, group_idx)
     mov rdi, [rbp - GD_SELF]
@@ -1175,9 +1198,16 @@ DEF_FUNC sre_match_subscript
     V_IS_INT r12, rdx
     jae .ms_int_imm
 
-    ; Pointer = named group lookup
+    ; Pointer = heap int or named group lookup
     V_TEST_PTR r12, rdx
     ja .ms_type_error
+
+    mov rax, [r12 + PyObject.ob_type]
+    lea rcx, [rel int_type]
+    cmp rax, rcx
+    je .ms_heap_int
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_INT_SUBCLASS
+    jnz .ms_heap_int
 
     ; String key: look up in pattern->groupindex
     mov rdi, [rbx + SRE_MatchObject.pattern]
@@ -1185,15 +1215,27 @@ DEF_FUNC sre_match_subscript
     test rdi, rdi
     jz .ms_no_such_group
 
-    ; dict_get(groupindex, key Value) -> Value or 0
+    ; dict_get(groupindex, key Value) -> owned Value or 0
     mov rsi, r12               ; key Value
     call dict_get       ; err: tested at .ms_group_miss
     test rax, rax
     jz .ms_group_miss
 
-    ; group_idx = int immediate Value
-    V_TO_I64 rax
+    ; group_idx = int Value (immediate or boxed)
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    call val_to_i64
     mov r12, rax               ; group index
+    add rsp, 8
+    pop rdi
+    DECREF_V rdi, rcx
+    jmp .ms_int_key
+
+.ms_heap_int:
+    mov rdi, r12
+    call int_to_i64
+    mov r12, rax
     jmp .ms_int_key
 
 .ms_int_imm:
