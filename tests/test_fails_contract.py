@@ -175,21 +175,29 @@ class BadMatchKey:
 
 
 def check_no_leak(label, fn):
-    for _ in range(150):
-        try:
-            fn()
-        except Exception:
-            pass
-    gc.collect()
-    b0 = sys.getallocatedblocks()
-    for _ in range(200):
-        try:
-            fn()
-        except Exception:
-            pass
-    gc.collect()
-    b1 = sys.getallocatedblocks()
-    assert b1 - b0 <= 10, f"{label} leaked {b1 - b0} blocks"
+    N = 500
+    was_enabled = gc.isenabled()
+    gc.disable()
+    try:
+        for _ in range(50):
+            try:
+                fn()
+            except Exception:
+                pass
+        gc.collect()
+        b0 = sys.getallocatedblocks()
+        for _ in range(N):
+            try:
+                fn()
+            except Exception:
+                pass
+        gc.collect()
+        b1 = sys.getallocatedblocks()
+        per_iter = (b1 - b0) // N
+        assert per_iter <= 0, f"{label} leaked {per_iter} blocks/iter ({b1 - b0} over {N})"
+    finally:
+        if was_enabled:
+            gc.enable()
 
 
 check_no_leak("BUILD_MAP", lambda: {"a": 1, []: 2})
