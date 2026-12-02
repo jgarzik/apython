@@ -184,6 +184,7 @@ def check_no_leak(label, fn):
                 fn()
             except Exception:
                 pass
+        sys._clear_type_cache()
         gc.collect()
         b0 = sys.getallocatedblocks()
         for _ in range(N):
@@ -191,6 +192,7 @@ def check_no_leak(label, fn):
                 fn()
             except Exception:
                 pass
+        sys._clear_type_cache()
         gc.collect()
         b1 = sys.getallocatedblocks()
         per_iter = (b1 - b0) // N
