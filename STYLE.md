@@ -607,7 +607,7 @@ See `valuebox.md` for the 64-bit NaN-boxed encoding.
 
 | Macro | Notes |
 |-------|-------|
-| `DISPATCH` | Decode and jump via `opcode_dispatch_table`; clobbers `rax`, `rcx`, `rdx`; advances `rbx` by 2; never returns |
+| `DISPATCH` / `DISPATCH_S1` | Decode and jump via `opcode_dispatch_table` (State 0) or `opcode_dispatch_table_s1` (State 1, TOS in `r14`; spills under `NO_STACK_CACHE=1`); clobbers `rax`, `rcx`, `rdx`; advances `rbx` by 2; never returns |
 | `CSTRING reg, "text"` | Inline `.rodata` string; always returns to `.text` |
 | `CSTRING_DUNDER reg, "name"` | Inline `.rodata` dunder string |
 | `LOAD_CO_NAMES reg` | Load `gs:ThreadState.eval_co_names` |

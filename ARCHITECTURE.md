@@ -21,12 +21,22 @@ dispatch loop (`src/eval.asm`):
 | `rbx` | Bytecode IP (into `co_code[]`, already advanced past the 2-byte instruction word) |
 | `r12` | Current frame (`PyFrame*`) |
 | `r13` | Value stack top (`Value[]`, one 64-bit word per slot) |
-| `r14` | Free callee-saved scratch for opcode handlers |
+| `r14` | State-1 cached TOS Value in `opcode_table_s1` (free callee-saved scratch in State-0 handlers) |
 | `r15` | Current `ThreadState*` (pinned across eval loop; enforced by `check_handler_vm_regs`) |
 | `ecx` | Opcode argument on handler entry |
 
 Key design points:
 
+- **2-state register-cached operand stack (`r14` / `opcode_table_s1`):**
+  State 0 (`opcode_table`) keeps the full stack in memory `[stack_base..r13)`;
+  State 1 (`opcode_table_s1`, `src/opcodes/stack_s1.asm`, `stack_s1_spec.asm`)
+  keeps TOS live in `r14` (`DISPATCH_S1`) across hot loads, stores, unary/binary
+  ops, compare-jumps, subscripts, and attribute ICs. Unhandled opcodes spill
+  via `eval_s1_spill_dispatch`; tracing toggles `opcode_dispatch_table_s1` to
+  `opcode_trace_table_s1` (`eval_s1_hook_thunk`); cold deallocs, calls, and
+  raises materialize `r14` with `PUBLISH_FRAME` first so GC, tracebacks, and
+  unwinding always observe canonical State 0. Disable for A/B testing with
+  `make NO_STACK_CACHE=1`.
 - **`r15`-addressed hot state:** `co_names` and `co_consts` are cached in
   `ThreadState` (`LOAD_CO_NAMES reg`, `[r15 + ThreadState.eval_co_consts]`).
   Opcode handlers use `*_VM` refcount/publish macros via `r15` instead of
@@ -41,10 +51,10 @@ Key design points:
   `check_lazy_publish` in `lint.py`). The unwinder reads `disp_ip`/`disp_sp`
   from the frame named by `ThreadState.eval_saved_r12`.
 - **Hot global cache-line layout:** Read-mostly dispatch globals
-  (`opcode_dispatch_table`, `eval_hook_mask`, `recursion_limit`,
-  `builtins_dict_global`, `rt_threaded`) are co-located on one 64-byte cache
-  line (`src/eval.asm`), while writable `eval_breaker` sits isolated on its own
-  64-byte line (`src/gil.asm`).
+  (`opcode_dispatch_table`, `opcode_dispatch_table_s1`, `eval_hook_mask`,
+  `recursion_limit`, `builtins_dict_global`, `rt_threaded`) are co-located on
+  one 64-byte cache line (`src/eval.asm`), while writable `eval_breaker` sits
+  isolated on its own 64-byte line (`src/gil.asm`).
 - **One-shot quickening & superinstructions:** On first execution of a code
   object (`op_resume`, single-threaded, no hooks), `code_quicken` fuses hot
   adjacent bytecode pairs (`214..218`, paired with runtime store fusions
@@ -239,9 +249,10 @@ only generated tables may.
 - **`src/main.asm`** — CLI parsing, startup sequence, `-t`/`--dis` modes.
 - **`src/eval.asm`** — 256-entry bytecode jump table, exception unwinder,
   `raise_exception`, `eval_hook_thunk`, `code_quicken`.
-- **`src/opcodes/*.asm`** — Opcode handlers by category (`load`, `store`,
-  `call`, `build`, `build_spec`, `unpack`, `arith`, `arith_spec`, `flow`,
-  `match`, `async`, `import`, `exc`, `raise`).
+- **`src/opcodes/*.asm`** — Opcode handlers by category (`load`, `load_ic`,
+  `store`, `call`, `call_spec`, `build`, `build_spec`, `unpack`, `arith`,
+  `arith_spec`, `flow`, `match`, `async`, `import`, `exc`, `raise`, `stack_s1`,
+  `stack_s1_spec`).
 - **`src/pyo/*.asm`** — Core object types (`int`, `str`, `str_mod`, `list`,
   `dict`, `dict_views`, `tuple`, `func`, `class`, `typeattr`, `instance_alloc`,
   `method`, `descriptors`, `descr_attr`, `iter`, `singleton`, `bytes`,

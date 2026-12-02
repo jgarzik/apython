@@ -27,8 +27,8 @@ against the full measured denominator (**91.12%**; files 28,563/31,320, packages
 The unit, CPython, source, curated CPython-source and stdlib gates pass
 (`make check`, `make check-cpython`, `make check-source`,
 `make check-cpython-source`, `make check-stdlib`, `make EXC_STRICT=1`).
-Against pinned CPython 3.12.9, the core benchmark suite measured **1.79x**
-CPython and the macro suite **1.59x**.
+Against pinned CPython 3.12.9, the core benchmark suite measured **1.82x**
+CPython and the macro suite **1.61x**.
 
 ### How to re-measure
 
