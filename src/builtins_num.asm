@@ -868,7 +868,6 @@ DEF_FUNC builtin_chr, 16
     test eax, eax
     jz .chr_too_wide
 .chr_have_value:
-    V_UNPACK rdi, rdx
     extern obj_as_index
     call obj_as_index
     ERR_M1 .chr_fail

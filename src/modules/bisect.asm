@@ -44,7 +44,6 @@ section .text
 ;; Converts an index-like object to signed 64-bit integer (Py_ssize_t).
 ;; ============================================================================
 DEF_FUNC_LOCAL bs_as_ssize
-    V_UNPACK rdi, rdx
     call obj_as_index                   ; err: checked via current_exception below
     cmp rax, -1
     jne .ok

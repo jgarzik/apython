@@ -499,7 +499,6 @@ DEF_FUNC_LOCAL tm_start
     jmp .start
 .decode:
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fail
     lea rcx, [rax - 1]
@@ -713,7 +712,6 @@ DEF_FUNC_LOCAL tm_args_key, 8
     cmp rbx, r13
     jae .ok
     mov rdi, [rbx]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fail
     mov [r12], rax

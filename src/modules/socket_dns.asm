@@ -120,7 +120,6 @@ DEF_FUNC_LOCAL sd_int_arg, 8
     test eax, eax
     jz .bad_type
     mov rdi, rbx
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fail
     push rax

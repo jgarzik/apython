@@ -86,7 +86,6 @@ section .text
     jz %%range
 %%narrow:
     mov rdi, [rbp - %1]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 %3
     test rax, rax
@@ -150,7 +149,6 @@ DEF_FUNC bytes_method_hex, BH_FRAME
     cmp rsi, 3
     jl .bh_no_sep
     mov rdi, [rdi + 16]
-    V_UNPACK rdi, rdx
     extern obj_as_index
     call obj_as_index
     ERR_M1 .bh_fail
@@ -751,7 +749,6 @@ DEF_FUNC_LOCAL bytes_method_affix, BAF_FRAME
     lea rax, [rel none_singleton]
     cmp rdi, rax
     je .baf_start_clamped
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .baf_fail
     mov r11, rax
@@ -774,7 +771,6 @@ DEF_FUNC_LOCAL bytes_method_affix, BAF_FRAME
     cmp rdi, rax
     je .baf_window
     push r11
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .baf_fail
     pop r11
@@ -1057,7 +1053,6 @@ DEF_FUNC bytes_method_count, BC_FRAME
     je .bc_start_ok
     push r8
     push r9
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .bc_fail
     pop r9
@@ -1082,7 +1077,6 @@ DEF_FUNC bytes_method_count, BC_FRAME
     push r9
     push r11
     sub rsp, 8
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .bc_fail
     add rsp, 8
@@ -1273,7 +1267,6 @@ DEF_FUNC bytes_find_impl, BF_FRAME
     lea rax, [rel none_singleton]
     cmp rdi, rax
     je .bf_start_ok
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .bf_fail
     mov r11, rax
@@ -1292,7 +1285,6 @@ DEF_FUNC bytes_find_impl, BF_FRAME
     cmp rdi, rax
     je .bf_have_range
     push r11
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .bf_fail
     pop r11
@@ -1943,7 +1935,6 @@ DEF_FUNC bytes_method_replace, BR_FRAME
     mov rdi, [rbp - BR_COUNT]
     test rdi, rdi
     jz .br_count_unlimited
-    V_UNPACK rdi, rdx           ; obj_as_index takes the pair, as str.replace
     extern obj_as_index         ; hands it
     call obj_as_index
     ERR_M1 .br_fail
@@ -2275,7 +2266,6 @@ DEF_FUNC bytes_split_impl, BSP_FRAME
     mov rdi, [rbp - BSP_MAXV]
     test rdi, rdi
     jz .bsp_have_max
-    V_UNPACK rdi, rdx
     extern obj_as_index
     call obj_as_index
     ERR_M1 .bsp_fail

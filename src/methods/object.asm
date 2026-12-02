@@ -379,7 +379,6 @@ DEF_FUNC object_method_reduce_ex, ORX_FRAME
     push rdi
     sub rsp, 8
     mov rdi, [rdi + 8]
-    V_UNPACK rdi, rdx
     extern obj_as_index
     call obj_as_index
     ERR_M1 .orx_fail

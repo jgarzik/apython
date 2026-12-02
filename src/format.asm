@@ -791,7 +791,6 @@ DEF_FUNC format_apply_spec, FS_FRAME
     cmp qword [rbp - FS_PREC], -1
     jne .fs_char_prec
     mov rdi, [rbp - FS_VALUE]
-    V_UNPACK rdi, rdx
     extern obj_as_index
     call obj_as_index
     ERR_M1 .fs_fail
@@ -1204,13 +1203,10 @@ DEF_FUNC_LOCAL format_int_body, FIB_FRAME
     ; non-decimal bases here; base 10 goes through str() instead.
     mov rdi, [r14 - FS_VALUE]
     V_UNPACK rdi, rdx
-    push rdi
-    push rdx
     call int_fits_i64
-    pop rdx
-    pop rdi
     test eax, eax
     jz .fib_wide
+    mov rdi, [r14 - FS_VALUE]
     call obj_as_index
     ERR_M1 .fib_fail
     mov r12, rax                        ; the value
@@ -2664,7 +2660,6 @@ DEF_FUNC fmt_percent_coerce, FPC_FRAME
     test eax, eax
     jz .fpc_int_bad
     mov rdi, [rbp - FPC_VAL]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fpc_fail
     mov rdi, rax

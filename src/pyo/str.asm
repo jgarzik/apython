@@ -470,7 +470,6 @@ DEF_FUNC str_search_window, SSW_FRAME
     mov rdi, [rdi + 16]             ; args[2] = start
     IS_NONE rdi, rax
     je .ssw_start_done              ; None means the default, as in CPython
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .ssw_fail
     mov rdi, [rbp - SSW_SELF]
@@ -489,7 +488,6 @@ DEF_FUNC str_search_window, SSW_FRAME
     mov rdi, [rdi + 24]             ; args[3] = end
     IS_NONE rdi, rax
     je .ssw_bounds_done
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .ssw_fail
     mov rdi, [rbp - SSW_SELF]
@@ -2145,33 +2143,31 @@ END_FUNC str_getitem
 ;; mp_subscript: index with int or slice key (for BINARY_SUBSCR)
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC str_subscript
-    V_UNPACK rsi, rdx           ; key Value -> (payload, tag)
+DEF_FUNC str_subscript, 8
     push rbx
 
     mov rbx, rdi            ; save self
 
-    ; Check if key is a SmallInt (edx = key tag from caller)
-    cmp edx, TAG_SMALLINT
-    je .ss_int               ; SmallInt -> int path
-    cmp edx, TAG_PTR            ; a float key is neither: classify
-    jne .ss_int                 ; fully before dereferencing, or raw
-                                ; f64 bits get used as an address
+    ; Fast path: immediate int key
+    V_IS_INT rsi, rdx
+    jae .ss_smallint
+    V_TEST_PTR rsi, rdx
+    ja .ss_int
     mov rax, [rsi + PyObject.ob_type]
     lea rcx, [rel slice_type]
     cmp rax, rcx
     je .ss_slice
 
 .ss_int:
-    ; obj_as_index covers int, bool, an int subclass and __index__, and
-    ; raises for anything else -- int_to_i64 would read PyIntObject.compact
-    ; off whatever it was given.
     mov rdi, rsi
     lea rsi, [rel ss_index_msg] ; ...and the refusal names the key's type
     call obj_as_index_seq
     ERR_M1 .ss_fail
     mov rsi, rax
-
+    jmp .ss_do_getitem
+.ss_smallint:
+    V_TO_I64 rsi
+.ss_do_getitem:
     ; Call str_getitem — already returns a Value
     mov rdi, rbx
     call str_getitem            ; err: its 0 is this slot's own answer

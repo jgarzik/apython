@@ -179,7 +179,6 @@ END_FUNC posix_fcntl
 ;; posix_int32_arg(rdi = a Value) -> signed C int
 ;; Fails: -1
 DEF_FUNC posix_int32_arg
-    V_UNPACK rdi, rdx
     extern obj_as_index_clamped
     call obj_as_index_clamped
     ERR_M1 .fail

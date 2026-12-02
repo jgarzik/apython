@@ -808,7 +808,6 @@ DEF_FUNC posix_scandir, PSD_FRAME
     mov [rbp - PSD_ISBYTES], rcx    ; a bytes path gets bytes names and paths
     jmp .psd_prefix
 .psd_int_fd:
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .psd_fail
     mov [rbp - PSD_DIRFD], rax

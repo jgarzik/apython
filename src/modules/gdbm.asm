@@ -1505,7 +1505,6 @@ DEF_FUNC_LOCAL gdbm_open_fn, GOP_FRAME
     test eax, eax
     jz .bad_mode_type
     mov rdi, [rbx + 16]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fail
     mov [rbp - GOP_MODE], rax

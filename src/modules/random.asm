@@ -106,7 +106,6 @@ END_FUNC rc_handle_at
 RSA_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 DEF_FUNC_LOCAL rc_state_arg, RSA_FRAME
     mov rdi, [rdi + rsi*8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .rsa_fail
     mov rdi, rax
@@ -213,7 +212,6 @@ DEF_FUNC rc_free, RF_FRAME
     cmp rsi, 1
     jne .rf_arity
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .idx_fail
     mov [rbp - RF_IDX], rax
@@ -472,7 +470,6 @@ DEF_FUNC rc_bits, RI_FRAME
     mov rdi, [rdi + 8]
     push rax
     sub rsp, 8
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .ri_fail
     add rsp, 8
@@ -544,7 +541,6 @@ DEF_FUNC rc_words, RW_FRAME
     ERR_NULL .rw_fail
     mov [rbp - RW_ST], rax
     mov rdi, [rbx + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .rw_fail
     test rax, rax
@@ -703,7 +699,6 @@ DEF_FUNC rc_seed_words, RS_FRAME
     mov rsi, [rdx + rsi*8]
     push rax
     mov rdi, rsi
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .rs_fail_pushed
     mov edx, eax

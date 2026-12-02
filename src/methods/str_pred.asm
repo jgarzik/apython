@@ -537,7 +537,6 @@ DEF_FUNC str_pad_width, SPW_FRAME
     jz .spw_overflow
 .spw_index:
     mov rdi, [rbp - SPW_ARG]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .spw_done                    ; -1 and pending: hand both on
     cmp qword [rbp - SPW_MODE], 0

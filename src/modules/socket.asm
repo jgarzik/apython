@@ -128,7 +128,6 @@ DEF_FUNC_LOCAL sk_int_arg, 8            ; 1 pushes, so rsp is 16-aligned
     jz .sia_bad
     pop rdi
     push rdi
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .sia_fail
     pop rdi

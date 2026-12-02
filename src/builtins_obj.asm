@@ -3154,7 +3154,6 @@ DEF_FUNC builtin_import_fn, BIM_FRAME
     mov rdi, [rbp - BIM_LEVEL]
     test rdi, rdi
     jz .imp_do
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .imp_fail
     mov rcx, rax

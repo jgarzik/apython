@@ -983,7 +983,6 @@ DEF_FUNC marshal_dumps_fn, MDS_FRAME
     cmp rsi, 2
     jb .mds_audit
     mov rdi, [rdi + 8]
-    V_UNPACK rdi, rdx
     extern obj_as_index
     call obj_as_index
     ERR_M1 .mds_oom
@@ -1062,7 +1061,6 @@ DEF_FUNC marshal_dump_fn, MDP_FRAME
     cmp rsi, 3
     jb .mdp_audit
     mov rdi, [rbx + 16]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .mdp_propagate
     mov rdi, rax

@@ -94,7 +94,6 @@ DEF_FUNC_LOCAL psh_int_arg, 8           ; + 1 push = 16-aligned
     jz .bad
     pop rdi
     push rdi
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fail
     pop rdi

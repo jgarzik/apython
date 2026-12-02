@@ -2892,7 +2892,6 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     mov rdi, [rbp - CO_SLOTS + 24]
     test rdi, rdi
     jz .co_have_flags
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .propagate
     mov [rbp - CO_FLAGS], rax
@@ -2902,7 +2901,6 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     mov rdi, [rbp - CO_SLOTS + 40]
     test rdi, rdi
     jz .co_opt_default
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .propagate
     cmp rax, -1

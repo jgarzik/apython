@@ -1480,7 +1480,6 @@ DEF_FUNC proxy_length, PL_FRAME
     mov rdi, [rbp - PL_RES]
     test rdi, rdi
     jz .pl_fail
-    V_UNPACK rdi, rdx
     extern obj_as_index
     call obj_as_index
     ERR_M1 .pl_drop_res

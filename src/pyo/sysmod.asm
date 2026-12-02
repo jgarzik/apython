@@ -1792,7 +1792,6 @@ DEF_FUNC sys_set_int_max_str_digits_func, SIM_FRAME
 .set_imsd_have:
     mov rdi, [rbp - SIM_ARGS]
     mov rdi, [rdi]            ; args[0]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .set_imsd_fail
     ; rax = new limit
@@ -1871,7 +1870,6 @@ DEF_FUNC sys_set_coroutine_origin_tracking_depth_func
     jne .set_codt_error
 
     mov rdi, [rdi]              ; args[0]
-    V_UNPACK rdi, rdx
     extern obj_as_index
     call obj_as_index           ; names the type for anything else
     ERR_M1 .idx_fail

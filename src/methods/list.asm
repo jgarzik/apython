@@ -99,7 +99,6 @@ DEF_FUNC list_method_pop, 8            ; 3 pushes, so rsp is 16-aligned
 
 .pop_idx:
     mov rdi, [rax + 8]    ; args[1]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pop_fail
     mov r13, rax
@@ -181,7 +180,6 @@ DEF_FUNC list_method_insert
 
     ; Get index
     mov rdi, [rax + 8]     ; args[1] payload (16B stride)
-    V_UNPACK rdi, rdx       ; args[1]
     call obj_as_index       ; an index, so __index__ counts and a str does not
     ERR_M1 .ins_fail_pop
     mov r12, rax            ; index
@@ -756,7 +754,6 @@ DEF_FUNC list_method_index, LI_FRAME
     ; Get start from args[2]
     mov rax, [rbp - LI_ARGS]
     mov rdi, [rax + 16]      ; args[2] payload
-    V_UNPACK rdi, rdx       ; args[2]
     call obj_as_slice_index
     ERR_M1 .index_error
     ; Handle negative start
@@ -775,7 +772,6 @@ DEF_FUNC list_method_index, LI_FRAME
     ; Get stop from args[3]
     mov rax, [rbp - LI_ARGS]
     mov rdi, [rax + 24]      ; args[3] payload
-    V_UNPACK rdi, rdx       ; args[3]
     call obj_as_slice_index
     ERR_M1 .index_error
     ; Handle negative stop

@@ -1432,7 +1432,6 @@ section .text
 ;; Fails: -2
 ;; ============================================================================
 DEF_FUNC_LOCAL pid_parse_uid, 16
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .ppu_fail
     cmp rax, -1
@@ -1474,7 +1473,6 @@ DEF_FUNC_LOCAL posixid_getpgid, 16
     cmp rsi, 1
     jne .gpi_argerr
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .gpi_fail
     mov edi, eax
@@ -1505,7 +1503,6 @@ DEF_FUNC_LOCAL posixid_getsid, 16
     cmp rsi, 1
     jne .gsi_argerr
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .gsi_fail
     mov edi, eax
@@ -2323,7 +2320,6 @@ DEF_FUNC_LOCAL pid_extract_sched_param, 16
     jne .pesp_type
     mov rcx, [rdi + PyTupleObject.ob_item]
     mov rdi, [rcx]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pesp_fail
     xor edx, edx
@@ -2368,7 +2364,6 @@ DEF_FUNC_LOCAL posixid_sched_get_priority_min, 16
     cmp rsi, 1
     jne .spmin_argerr
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .spmin_fail
     mov edi, eax
@@ -2399,7 +2394,6 @@ DEF_FUNC_LOCAL posixid_sched_get_priority_max, 16
     cmp rsi, 1
     jne .spmax_argerr
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .spmax_fail
     mov edi, eax
@@ -2430,7 +2424,6 @@ DEF_FUNC_LOCAL posixid_sched_getscheduler, 16
     cmp rsi, 1
     jne .sgs_argerr
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .sgs_fail
     mov edi, eax
@@ -2468,12 +2461,10 @@ DEF_FUNC_LOCAL posixid_sched_setscheduler, SSS_FRAME
     jne .sss_argerr
     mov rbx, rdi
     mov rdi, [rbx]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .sss_fail
     mov [rbp - SSS_PID], eax
     mov rdi, [rbx + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .sss_fail
     mov [rbp - SSS_POL], eax
@@ -2522,7 +2513,6 @@ DEF_FUNC_LOCAL posixid_sched_getparam, SGP_FRAME
     cmp rsi, 1
     jne .sgp_argerr
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .sgp_fail
     mov edi, eax
@@ -2575,7 +2565,6 @@ DEF_FUNC_LOCAL posixid_sched_setparam, SSP_FRAME
     jne .ssp_argerr
     mov rbx, rdi
     mov rdi, [rbx]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .ssp_fail
     mov r12d, eax
@@ -2622,7 +2611,6 @@ DEF_FUNC_LOCAL posixid_sched_rr_get_interval, SRRI_FRAME
     cmp rsi, 1
     jne .srri_argerr
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .srri_fail
     mov edi, eax
@@ -2665,7 +2653,6 @@ DEF_FUNC_LOCAL posixid_sched_setaffinity, SSA_FRAME
     jne .ssa_argerr
     mov rbx, rdi
     mov rdi, [rbx]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .ssa_fail
     mov [rbp - SSA_PID], rax
@@ -2692,7 +2679,6 @@ DEF_FUNC_LOCAL posixid_sched_setaffinity, SSA_FRAME
     test rax, rax
     jz .ssa_done_iter
     mov rbx, rax
-    V_UNPACK rax, rdx
     mov rdi, rax
     call obj_as_index           ; err: checked via ERR_M1 after decref
     push rax

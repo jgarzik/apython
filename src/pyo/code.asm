@@ -1666,44 +1666,37 @@ DEF_FUNC_LOCAL code_type_new, CTN_FRAME
 
     ; 0..5: argcount, posonlyargcount, kwonlyargcount, nlocals, stacksize, flags
     mov rdi, [rbx + 0*8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .ctn_fail_spec
     mov [r12 + CodeSpec.argcount], eax
 
     mov rdi, [rbx + 1*8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .ctn_fail_spec
     mov [r12 + CodeSpec.posonlyargcount], eax
 
     mov rdi, [rbx + 2*8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .ctn_fail_spec
     mov [r12 + CodeSpec.kwonlyargcount], eax
 
     mov rdi, [rbx + 3*8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .ctn_fail_spec
     mov [r12 + CodeSpec.nlocals], eax
 
     mov rdi, [rbx + 4*8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .ctn_fail_spec
     mov [r12 + CodeSpec.stacksize], eax
 
     mov rdi, [rbx + 5*8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .ctn_fail_spec
     mov [r12 + CodeSpec.flags], eax
 
     ; 13: firstlineno
     mov rdi, [rbx + 13*8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .ctn_fail_spec
     mov [r12 + CodeSpec.firstlineno], eax
@@ -2094,7 +2087,6 @@ DEF_FUNC code_method_replace, CR_FRAME
 
 .cr_set_int:
     mov rdi, rbx
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .cr_fail_spec
     lea r12, [rbp - CR_SPEC]
@@ -2781,7 +2773,6 @@ DEF_FUNC code_method_varname_from_oparg, 8   ; 1 push, so rsp is 16-aligned
     jne .vfo_argerr
     mov rbx, [rdi]                      ; self, always a pointer
     mov rdi, [rdi + 8]
-    V_UNPACK rdi, rdx                   ; obj_as_index takes the pair
     extern obj_as_index
     call obj_as_index                   ; names the type for a non-integer
     ERR_M1 .vfo_fail

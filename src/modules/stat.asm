@@ -57,7 +57,6 @@ section .text
 ;; Matches CPython's _PyLong_AsMode_t (uint32_t on Linux x86-64).
 ;; ============================================================================
 DEF_FUNC_LOCAL st_as_mode
-    V_UNPACK rdi, rdx
     call obj_as_index                   ; err: checked via current_exception below
     cmp rax, -1
     jne .chk_range

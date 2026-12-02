@@ -825,7 +825,6 @@ DEF_FUNC sys_getframe_func, SGF_FRAME
     test rsi, rsi
     jz .sgf_have_depth
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .sgf_null
     ; CPython treats a negative depth as zero rather than refusing it.
@@ -969,7 +968,6 @@ DEF_FUNC sys_getframemodulename_func, SGM_FRAME
     jz .sgm_have_depth
     push rcx
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .sgm_fail
     pop rcx

@@ -321,7 +321,6 @@ END_FUNC zc_handle_at
 ;; ============================================================================
 DEF_FUNC_BARE zc_arg_int
     mov rdi, [rdi + rsi*8]
-    V_UNPACK rdi, rdx
     sub rsp, 8                  ; a call, so the refusal can be seen
     call obj_as_index           ; err: its -1 and its exception are this one's
     add rsp, 8

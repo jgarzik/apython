@@ -579,8 +579,7 @@ END_FUNC list_setitem
 ;; Fails: 0
 ;; mp_subscript: index with int or slice key (for BINARY_SUBSCR)
 ;; ============================================================================
-DEF_FUNC list_subscript
-    V_UNPACK rsi, rdx           ; key Value -> (payload, tag)
+DEF_FUNC list_subscript, 8
     push rbx
 
     mov rbx, rdi               ; save list
@@ -588,12 +587,11 @@ DEF_FUNC list_subscript
     cmp qword [rbx + PyListObject.ob_item], 0
     je .ls_sorting
 
-    ; Check if key is a SmallInt (rdx = key tag from caller)
-    cmp edx, TAG_SMALLINT
-    je .ls_smallint
-    cmp edx, TAG_PTR            ; a float key is neither: classify
-    jne .ls_index                ; fully before dereferencing, or raw
-                                ; f64 bits get used as an address
+    ; Fast path: immediate int key
+    V_IS_INT rsi, rdx
+    jae .ls_smallint
+    V_TEST_PTR rsi, rdx
+    ja .ls_index
     ; Check if key is a slice
     mov rax, [rsi + PyObject.ob_type]
     lea rcx, [rel slice_type]
@@ -602,9 +600,7 @@ DEF_FUNC list_subscript
 
 .ls_index:
     ; obj_as_index_seq covers int, bool, an int subclass and __index__, and
-    ; refuses anything else in the container's own words -- one message for
-    ; a float key and a different one for None was two paths saying the same
-    ; thing differently, and neither named the type.
+    ; refuses anything else in the container's own words.
     mov rdi, rsi
     lea rsi, [rel ls_index_msg]
     call obj_as_index_seq
@@ -613,8 +609,7 @@ DEF_FUNC list_subscript
     jmp .ls_do_getitem
 
 .ls_smallint:
-    ; SmallInt: payload IS the int64 index
-    mov rsi, rsi               ; nop — rsi already = payload
+    V_TO_I64 rsi
 
 .ls_do_getitem:
 
@@ -673,8 +668,6 @@ DEF_FUNC list_ass_subscript, LAS_FRAME
     push rbx
     push r12
 
-    ; Decode into the (payload, tag) pairs the body uses
-    V_UNPACK rsi, rcx          ; key
     V_UNPACK rdx, r8           ; value (a NULL Value unpacks to tag 0)
 
     mov rbx, rdi               ; list
@@ -684,31 +677,28 @@ DEF_FUNC list_ass_subscript, LAS_FRAME
     mov r12, rdx               ; value
     mov [rbp - LAS_VTAG], r8   ; save value tag
 
-    ; Check if key is a SmallInt (ecx = key tag from caller)
-    cmp ecx, TAG_SMALLINT
-    je .las_int                ; SmallInt -> int path
-    cmp ecx, TAG_PTR           ; a float key is neither: classify fully
-    jne .las_int               ; before dereferencing, or its raw f64 bits
-                               ; get used as an address -- a[1.5] = 9 was a
-                               ; segfault, while a[1.5] already raised
+    ; Fast path: immediate int key
+    V_IS_INT rsi, rcx
+    jae .las_smallint
+    V_TEST_PTR rsi, rcx
+    ja .las_int
     mov rax, [rsi + PyObject.ob_type]
     lea rcx, [rel slice_type]
     cmp rax, rcx
     je .las_slice
-    mov ecx, TAG_PTR           ; the compare just above clobbered the tag
 
 .las_int:
-    ; obj_as_index_seq, not int_to_i64: it takes a bool, an int subclass and
-    ; anything with __index__, refuses the rest in the container's own
-    ; words, and does not truncate an int too wide for an index -- so
-    ; `x[2**70] = 1` assigned to x[0] rather than raising.
+    ; obj_as_index_seq covers int, bool, an int subclass and __index__, and
+    ; refuses the rest in the container's own words.
     mov rdi, rsi
-    mov edx, ecx              ; the key's tag
     lea rsi, [rel ls_index_msg]
     extern obj_as_index_seq
     call obj_as_index_seq
     ERR_M1 .las_fail
     mov rsi, rax
+    jmp .las_have_key
+.las_smallint:
+    V_TO_I64 rsi
 .las_have_key:
 
     ; Check if this is a delete (value_tag == TAG_NULL)

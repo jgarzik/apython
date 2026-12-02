@@ -185,19 +185,17 @@ END_FUNC bytes_getitem
 ;; Fails: 0
 ;; ============================================================================
 DEF_FUNC bytes_subscript
-    V_UNPACK rsi, rdx           ; key Value -> (payload, tag)
     push rbx
     push r12
 
     mov rbx, rdi               ; bytes obj
-    mov r12, rsi               ; key
+    mov r12, rsi               ; key Value
 
-    ; Check if key is a SmallInt (edx = key tag from caller)
-    cmp edx, TAG_SMALLINT
-    je .bs_int                 ; SmallInt → int path
-    cmp edx, TAG_PTR            ; a float key is neither: classify
-    jne .bs_int                 ; fully before dereferencing, or raw
-                                ; f64 bits get used as an address
+    ; Fast path: immediate int key
+    V_IS_INT r12, rdx
+    jae .bs_smallint
+    V_TEST_PTR r12, rdx
+    ja .bs_int
     mov rax, [r12 + PyObject.ob_type]
     lea rcx, [rel slice_type]
     cmp rax, rcx
@@ -210,9 +208,14 @@ DEF_FUNC bytes_subscript
     lea rsi, [rel bs_index_msg]
     call obj_as_index_seq
     ERR_M1 .bs_fail
+    mov rsi, rax
+    jmp .bs_do_getitem
+.bs_smallint:
+    mov rsi, r12
+    V_TO_I64 rsi
+.bs_do_getitem:
     ; Call bytes_getitem
     mov rdi, rbx
-    mov rsi, rax
     call bytes_getitem          ; already returns a Value -- err: its 0 is this slot's own
 
     pop r12
@@ -2044,7 +2047,6 @@ DEF_FUNC_LOCAL bls_item_byte, BIB_FRAME
     jz .bib_not_int
     cmp qword [rax + PyNumberMethods.nb_index], 0
     je .bib_not_int
-    mov edx, TAG_PTR
     call obj_as_index
     ERR_M1 .bib_raised
 

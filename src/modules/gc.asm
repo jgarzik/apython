@@ -67,7 +67,6 @@ DEF_FUNC gc_mod_collect, GMCF_FRAME
     test rsi, rsi
     jz .gmc_have_gen
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .idx_fail
     test rax, rax
@@ -240,7 +239,6 @@ DEF_FUNC gc_mod_set_threshold, GST_FRAME
     mov [rbp - GST_NARGS], rsi
 
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .idx_fail
     mov [rel gc_gen0_threshold], rax
@@ -249,7 +247,6 @@ DEF_FUNC gc_mod_set_threshold, GST_FRAME
     jl .gst_done
     mov rdi, [rbp - GST_ARGS]
     mov rdi, [rdi + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .idx_fail
     mov [rel gc_gen1_threshold], rax
@@ -258,7 +255,6 @@ DEF_FUNC gc_mod_set_threshold, GST_FRAME
     jl .gst_done
     mov rdi, [rbp - GST_ARGS]
     mov rdi, [rdi + 16]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .idx_fail
     mov [rel gc_gen2_threshold], rax
@@ -329,7 +325,6 @@ DEF_FUNC gc_mod_get_objects, GGO_FRAME
     LOAD_NONE rax
     cmp rdi, rax
     je .ggo_have_gen
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .ggo_fail
     cmp rax, 2
@@ -833,7 +828,6 @@ DEF_FUNC gc_mod_set_debug
     cmp rsi, 1
     jne .gsd_args
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .idx_fail
     mov [rel gc_debug], rax

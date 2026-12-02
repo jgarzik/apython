@@ -612,7 +612,6 @@ OAW_RESULT equ 24
 OAW_FRAME equ 32
 DEF_FUNC_LOCAL oserror_as_written, OAW_FRAME
     mov [rbp - OAW_ARG], rdi
-    V_UNPACK rdi, rdx
     extern obj_as_index_object
     call obj_as_index_object
     ERR_NULL .return

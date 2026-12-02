@@ -151,7 +151,6 @@ section .text
 ;; ============================================================================
 DEF_FUNC_LOCAL tc_int_arg
     mov rdi, [rdi + rsi*8]
-    V_UNPACK rdi, rdx
     call obj_as_index           ; err: its -1 and its exception are ours
     leave
     ret

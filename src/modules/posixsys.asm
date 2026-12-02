@@ -283,7 +283,6 @@ DEF_FUNC_LOCAL psys_login_tty, 16
     cmp rsi, 1
     jne .lt_argerr
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .lt_fail
     mov edi, eax
@@ -369,7 +368,6 @@ DEF_FUNC_LOCAL psys_pipe2, P2_FRAME
     cmp rsi, 1
     jne .p2_argerr
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .p2_fail
     lea rdi, [rbp - P2_FDS]
@@ -452,7 +450,6 @@ DEF_FUNC_LOCAL psys_getrandom, GR_FRAME
     mov rbx, rdi
     mov r12, rsi
     mov rdi, [rbx]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .gr_fail
     test rax, rax
@@ -461,7 +458,6 @@ DEF_FUNC_LOCAL psys_getrandom, GR_FRAME
     cmp r12, 2
     jl .gr_alloc
     mov rdi, [rbx + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .gr_fail
     mov [rbp - GR_FLAGS], rax
@@ -560,7 +556,6 @@ DEF_FUNC_LOCAL psys_eventfd, EFD_FRAME
     mov rbx, rdi
     mov r12, rsi
     mov rdi, [rbx]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .efd_fail
     test rax, rax
@@ -572,7 +567,6 @@ DEF_FUNC_LOCAL psys_eventfd, EFD_FRAME
     cmp r12, 2
     jl .efd_do
     mov rdi, [rbx + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .efd_fail
     mov [rbp - EFD_FLAGS], rax
@@ -620,7 +614,6 @@ DEF_FUNC_LOCAL psys_eventfd_read, EFR_FRAME
     cmp rsi, 1
     jne .efr_argerr
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .efr_fail
     mov r12d, eax
@@ -674,12 +667,10 @@ DEF_FUNC_LOCAL psys_eventfd_write, EFW_FRAME
     jne .efw_argerr
     mov rbx, rdi
     mov rdi, [rbx]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .efw_fail
     mov [rbp - EFW_FD], rax
     mov rdi, [rbx + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .efw_fail
     test rax, rax
@@ -756,7 +747,6 @@ DEF_FUNC_LOCAL psys_memfd_create, MFC_FRAME
     cmp r12, 2
     jl .mfc_do
     mov rdi, [rbx + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .mfc_fail_own
     mov [rbp - MFC_FLAGS], rax
@@ -817,7 +807,6 @@ DEF_FUNC_LOCAL psys_wait3, W34_FRAME
     cmp rsi, 1
     jne .w3_argerr
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .w3_fail
     mov [rbp - W34_OPT], rax
@@ -844,12 +833,10 @@ DEF_FUNC_LOCAL psys_wait4, W34_FRAME
     jne .w4_argerr
     mov rbx, rdi
     mov rdi, [rbx]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .w4_fail
     mov [rbp - W34_PID], rax
     mov rdi, [rbx + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .w4_fail
     mov [rbp - W34_OPT], rax
@@ -955,17 +942,14 @@ DEF_FUNC_LOCAL psys_waitid, WID_FRAME
     jne .wid_argerr
     mov rbx, rdi
     mov rdi, [rbx]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .wid_fail
     mov [rbp - WID_TYPE], rax
     mov rdi, [rbx + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .wid_fail
     mov [rbp - WID_ID], rax
     mov rdi, [rbx + 16]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .wid_fail
     mov [rbp - WID_OPT], rax
@@ -1097,22 +1081,18 @@ DEF_FUNC_LOCAL psys_posix_fadvise, PF_FRAME
     jne .pfa_argerr
     mov rbx, rdi
     mov rdi, [rbx]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pfa_fail
     mov [rbp - PF_FD], rax
     mov rdi, [rbx + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pfa_fail
     mov [rbp - PF_OFF], rax
     mov rdi, [rbx + 16]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pfa_fail
     mov [rbp - PF_LEN], rax
     mov rdi, [rbx + 24]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pfa_fail
     mov edi, [rbp - PF_FD]
@@ -1154,17 +1134,14 @@ DEF_FUNC_LOCAL psys_posix_fallocate, PF_FRAME
     jne .pfo_argerr
     mov rbx, rdi
     mov rdi, [rbx]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pfo_fail
     mov [rbp - PF_FD], rax
     mov rdi, [rbx + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pfo_fail
     mov [rbp - PF_OFF], rax
     mov rdi, [rbx + 16]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pfo_fail
     mov [rbp - PF_LEN], rax
@@ -1209,17 +1186,14 @@ DEF_FUNC_LOCAL psys_lockf, PF_FRAME
     jne .lf_argerr
     mov rbx, rdi
     mov rdi, [rbx]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .lf_fail
     mov [rbp - PF_FD], rax
     mov rdi, [rbx + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .lf_fail
     mov [rbp - PF_OFF], rax
     mov rdi, [rbx + 16]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .lf_fail
     mov [rbp - PF_LEN], rax
@@ -1278,14 +1252,12 @@ DEF_FUNC_LOCAL psys_makedev, 16
     jne .md_argerr
     mov rbx, rdi
     mov rdi, [rbx]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .md_fail
     test rax, rax
     jl .md_neg
     mov r12, rax                ; major
     mov rdi, [rbx + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .md_fail
     test rax, rax
@@ -1332,7 +1304,6 @@ DEF_FUNC_LOCAL psys_major, 16
     cmp rsi, 1
     jne .maj_argerr
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .maj_fail
     test rax, rax
@@ -1366,7 +1337,6 @@ DEF_FUNC_LOCAL psys_minor, 16
     cmp rsi, 1
     jne .min_argerr
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .min_fail
     test rax, rax
@@ -1446,7 +1416,6 @@ DEF_FUNC_LOCAL psys_mkfifo, MK_FRAME
     push rax
     sub rsp, 8
     mov rdi, r9
-    V_UNPACK rdi, rdx
     call obj_as_index           ; err: checked via current_exception after pop
     mov rcx, rax
     add rsp, 8
@@ -1471,7 +1440,6 @@ DEF_FUNC_LOCAL psys_mkfifo, MK_FRAME
     push rax
     sub rsp, 8
     mov rdi, r9
-    V_UNPACK rdi, rdx
     call obj_as_index           ; err: checked via current_exception after pop
     mov rcx, rax
     add rsp, 8
@@ -1523,7 +1491,6 @@ DEF_FUNC_LOCAL psys_mkfifo, MK_FRAME
     cmp qword [rbp - MK_NPOS], 2
     jl .mf_do
     mov rdi, [rbx + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .mf_fail_own
     mov [rbp - MK_MODE], rax
@@ -1616,7 +1583,6 @@ DEF_FUNC_LOCAL psys_mknod, MK_FRAME
     push rax
     sub rsp, 8
     mov rdi, r9
-    V_UNPACK rdi, rdx
     call obj_as_index           ; err: checked via current_exception after pop
     mov rcx, rax
     add rsp, 8
@@ -1641,7 +1607,6 @@ DEF_FUNC_LOCAL psys_mknod, MK_FRAME
     push rax
     sub rsp, 8
     mov rdi, r9
-    V_UNPACK rdi, rdx
     call obj_as_index           ; err: checked via current_exception after pop
     mov rcx, rax
     add rsp, 8
@@ -1666,7 +1631,6 @@ DEF_FUNC_LOCAL psys_mknod, MK_FRAME
     push rax
     sub rsp, 8
     mov rdi, r9
-    V_UNPACK rdi, rdx
     call obj_as_index           ; err: checked via current_exception after pop
     mov rcx, rax
     add rsp, 8
@@ -1718,14 +1682,12 @@ DEF_FUNC_LOCAL psys_mknod, MK_FRAME
     cmp qword [rbp - MK_NPOS], 2
     jl .mn_do
     mov rdi, [rbx + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .mn_fail_own
     mov [rbp - MK_MODE], rax
     cmp qword [rbp - MK_NPOS], 3
     jl .mn_do
     mov rdi, [rbx + 16]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .mn_fail_own
     mov [rbp - MK_DEV], rax
@@ -1785,17 +1747,14 @@ DEF_FUNC_LOCAL psys_fchown, FC_FRAME
     jne .fc_argerr
     mov rbx, rdi
     mov rdi, [rbx]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fc_fail
     mov [rbp - FC_FD], rax
     mov rdi, [rbx + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fc_fail
     mov r12, rax
     mov rdi, [rbx + 16]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fc_fail
     mov edi, [rbp - FC_FD]
@@ -1848,12 +1807,10 @@ DEF_FUNC_LOCAL psys_lchown, LC_FRAME
     mov [rbp - LC_PATH], rax
     mov [rbp - LC_OWN], rdx
     mov rdi, [rbx + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .lc_fail_own
     mov r12, rax
     mov rdi, [rbx + 16]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .lc_fail_own
     mov rdi, [rbp - LC_PATH]
@@ -1992,7 +1949,6 @@ DEF_FUNC_LOCAL psys_lookup_name, 16
     ret
 .pln_int:
     mov rdi, rbx
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pln_err
     xor edx, edx
@@ -2094,7 +2050,6 @@ DEF_FUNC_LOCAL psys_fpathconf, 16
     jne .fpc_argerr
     mov rbx, rdi
     mov rdi, [rbx]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fpc_fail
     mov r12d, eax

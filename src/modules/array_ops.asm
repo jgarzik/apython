@@ -609,7 +609,6 @@ DEF_FUNC array_subscript_full, ASF_FRAME
 
 .asf_int:
     mov rdi, rsi
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .asf_fail
     mov rdi, [rbp - ASF_SELF]
@@ -1224,7 +1223,6 @@ DEF_FUNC array_m_insert, AMIN_FRAME
     push rdx
     sub rsp, 8
     mov rdi, [rdi + 8]          ; i
-    V_UNPACK rdi, rdx
     call obj_as_index
     add rsp, 8
     pop rdx
@@ -1316,7 +1314,6 @@ DEF_FUNC array_m_pop, AMP_FRAME
     cmp rsi, 2
     jne .ampop_lock
     mov rdi, [rdi + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .ampop_fail
     mov [rbp - AMP_IDX], rax
@@ -1513,7 +1510,6 @@ DEF_FUNC array_m_index, AMX_FRAME
     jb .amidx_loop
     mov rax, [rbp - AMX_ARGS]
     mov rdi, [rax + 16]
-    V_UNPACK rdi, rdx
     call obj_as_slice_index
     ERR_M1 .amidx_fail
     test rax, rax
@@ -1529,7 +1525,6 @@ DEF_FUNC array_m_index, AMX_FRAME
     jb .amidx_loop
     mov rax, [rbp - AMX_ARGS]
     mov rdi, [rax + 24]
-    V_UNPACK rdi, rdx
     call obj_as_slice_index
     ERR_M1 .amidx_fail
     test rax, rax
@@ -1862,7 +1857,6 @@ DEF_FUNC array_float_arg, AFA_FRAME
     jz .afa_bad_type
     cmp qword [rcx + PyNumberMethods.nb_index], 0
     je .afa_bad_type
-    V_UNPACK rdi, rdx
     call obj_as_index_object
     ERR_NULL .afa_fail
     mov [rbp - AFA_TMP], rax

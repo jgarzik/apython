@@ -837,7 +837,6 @@ DEF_FUNC_LOCAL lru_cache_type_new, LCN_FRAME
     test eax, eax
     jz .bad_maxsz
     mov rdi, [rbp - LCN_KW2]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fail
     mov [rbp - LCN_MAXSZ], rax

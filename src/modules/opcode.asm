@@ -43,7 +43,6 @@ section .text
 ;; opc_as_i64(rdi = Value) -> rax = i64, edx = 1 ok / 0 error
 ;; ============================================================================
 DEF_FUNC_LOCAL opc_as_i64
-    V_UNPACK rdi, rdx
     call obj_as_index                   ; err: checked via current_exception below
     cmp rax, -1
     jne .ok

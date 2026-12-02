@@ -164,7 +164,6 @@ DEF_FUNC tuple_method_index, 16
     mov rax, [rbp - TMI_ARGS]
     push rcx
     mov rdi, [rax + 16]      ; args[2] payload
-    V_UNPACK rdi, rdx       ; args[2]
     call obj_as_slice_index
     ERR_M1 .tindex_error_pop
     pop rcx
@@ -184,7 +183,6 @@ DEF_FUNC tuple_method_index, 16
     mov rax, [rbp - TMI_ARGS]
     push rcx
     mov rdi, [rax + 24]      ; args[3] payload
-    V_UNPACK rdi, rdx       ; args[3]
     call obj_as_slice_index
     ERR_M1 .tindex_error_pop
     pop rcx

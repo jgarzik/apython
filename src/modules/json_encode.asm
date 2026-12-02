@@ -2011,7 +2011,6 @@ DEF_FUNC_LOCAL encoder_call, ECC_FRAME
     mov rdi, [rbp - ECC_KW1]
     test rdi, rdi
     jz .run
-    V_UNPACK rdi, rdx
     call obj_as_index                   ; err: checked via current_exception below
     cmp rax, -1
     jne .run

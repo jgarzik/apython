@@ -412,7 +412,7 @@ DEF_FUNC_BARE pyobj_to_i64
     ; side effect that CPython's own test_mmap builds.  obj_as_index_clamped
     ; is the single funnel for that protocol, and clamping is already what a
     ; bound wants; only the wording is this caller's own.
-    mov edx, esi
+    V_PACK rdi, rsi
     lea rsi, [rel slice_index_msg]
     sub rsp, 8                  ; a call, so the refusal can be seen
     call obj_as_index_clamped_msg   ; err: its -1 is this function's own
@@ -734,7 +734,6 @@ DEF_FUNC slice_method_indices, SMI_FRAME
     mov rax, [rdi]
     mov [rbp - SMI_SELF], rax
     mov rdi, [rdi + 8]
-    V_UNPACK rdi, rdx
     extern obj_as_index
     call obj_as_index
     ERR_M1 .smi_failed

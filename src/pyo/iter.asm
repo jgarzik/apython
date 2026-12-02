@@ -849,7 +849,6 @@ DEF_FUNC range_obj_mp_subscript, RMS_FRAME
     ; A wide range indexes over objects: there is no int64 length to check
     ; against and no int64 element to answer with.
     mov rdi, rsi
-    V_UNPACK rdi, rdx
     extern obj_as_index_object
     call obj_as_index_object
     ERR_NULL .rms_pending
@@ -868,7 +867,6 @@ DEF_FUNC range_obj_mp_subscript, RMS_FRAME
 .rms_int_narrow:
     ; obj_as_index covers int, bool, an int subclass and __index__.
     mov rdi, rsi
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .rms_pending
     mov rdi, rbx
@@ -2254,7 +2252,6 @@ DEF_FUNC_LOCAL range_wide_slice, RWS_FRAME
     mov rax, V_INT(1)
     mov rdi, rax
 .rws_step_given:
-    V_UNPACK rdi, rdx
     extern obj_as_index_object
     call obj_as_index_object
     ERR_NULL .rws_fail

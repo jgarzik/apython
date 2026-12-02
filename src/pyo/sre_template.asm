@@ -682,7 +682,6 @@ DEF_FUNC sre_template_parse, TP_FRAME
     jz .tp_name_miss
     push rax
     sub rsp, 8
-    V_UNPACK rax, rdx
     mov rdi, rax
     call obj_as_index           ; err: tested below, after releasing dict_get ref
     add rsp, 8
@@ -982,7 +981,6 @@ DEF_FUNC sre_template_expand, TE_FRAME
     jmp .te_next
 
 .te_group:
-    V_UNPACK rax, rdx
     mov rdi, rax
     call obj_as_index           ; boxed whenever INT_STRESS=1 is on
     ERR_M1 .te_fail

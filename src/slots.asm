@@ -253,26 +253,20 @@ DEF_FUNC slot_tp_hash, 8    ; + 1 push = 16, 16-aligned
 .sth_go:
     lea rsi, [rel sl_hash_name]
     call dunder_call_1          ; err: 0, absent or raised, goes to .failed
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .failed
     ; __hash__ must return an int; obj_as_index raises otherwise.
     push rax
-    push rdx
+    sub rsp, 8                  ; 16-align rsp
     mov rdi, rax
     call obj_as_index           ; err: tested below, once what __hash__ returned is released
-    pop rdx
-    pop rdi
-    cmp edx, TAG_PTR
-    jne .sth_released           ; an immediate int owns nothing
-    ; __hash__ handed over a reference, and an int too wide for an immediate
-    ; is an object: `return hash(self.name)` leaked one on every lookup.
-    push rax
-    push rax                    ; twice: the call stays 16-byte aligned
-    call obj_decref
+    push rax                    ; save hash result (rsp now 8 mod 16? No: 2 pushes + sub 8 = 24 -> 8 mod 16!)
+    mov rdi, [rsp + 16]
+    sub rsp, 8                  ; 16-align rsp for DECREF_V
+    DECREF_V rdi, rcx
+    add rsp, 8
     pop rax
-    pop rax
-.sth_released:
+    add rsp, 16
     ERR_M1 .sth_raised
     cmp rax, -1                 ; -1 is the error value, so no hash IS it:
     jne .sth_ret                ; CPython hands -2 back for a __hash__ of -1
@@ -867,15 +861,20 @@ DEF_BINARY_SLOT slot_nb_imatmul, sl_imatmul_name, nb_imatmul
 DEF_FUNC slot_length
     lea rsi, [rel sl_len_name]
     call dunder_call_1          ; err: 0, absent or raised, goes to .failed
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .failed
     push rax
-    push rdx
+    sub rsp, 8                  ; 16-align rsp
     mov rdi, rax
-    call obj_as_index
-    ERR_M1 .sl_raised
+    call obj_as_index           ; err: tested below after releasing __len__ return
+    push rax
+    mov rdi, [rsp + 16]
+    sub rsp, 8                  ; 16-align rsp for DECREF_V
+    DECREF_V rdi, rcx
+    add rsp, 8
+    pop rax
     add rsp, 16
+    ERR_M1 .sl_raised
     test rax, rax
     js .negative
     leave

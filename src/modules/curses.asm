@@ -288,7 +288,6 @@ DEF_FUNC curses_int_arg, 8
     test eax, eax
     jz .bad_type
     mov rdi, rbx
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fail
     push rax
@@ -340,7 +339,6 @@ DEF_FUNC_LOCAL curses_int_in_range, CIR_FRAME
     test eax, eax
     jz .out_of_range
     mov rdi, rbx
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fail
     cmp rax, [rbp - CIR_LO]

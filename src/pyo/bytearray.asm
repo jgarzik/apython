@@ -314,7 +314,6 @@ END_FUNC bytearray_data
 ;; __index__ and refuses anything outside a byte.
 ;; ============================================================================
 DEF_FUNC bytearray_index_arg
-    V_UNPACK rdi, rdx           ; obj_as_index takes the pair, not the Value
     call obj_as_index
     ERR_M1 .bia_fail
     test rax, rax
@@ -406,14 +405,10 @@ BSU_FRAME equ 64            ; + 0 pushes = 64
 
 DEF_FUNC bytearray_subscript, BSU_FRAME
     mov [rbp - BSU_SELF], rdi
-    ; The key arrives as a Value; obj_as_index and the slice test both want
-    ; the (payload, tag) pair, as bytes_subscript unpacks it too.
-    V_UNPACK rsi, rdx
     mov [rbp - BSU_KEY], rsi
-    mov [rbp - BSU_KEYTAG], rdx
 
-    cmp edx, TAG_PTR
-    jne .bsu_int                ; an immediate: an int index
+    V_TEST_PTR rsi, rdx
+    ja .bsu_int                 ; immediate: int index or non-pointer error
     mov rax, [rsi + PyObject.ob_type]
     lea rcx, [rel slice_type]
     cmp rax, rcx
@@ -421,7 +416,6 @@ DEF_FUNC bytearray_subscript, BSU_FRAME
 
 .bsu_int:
     mov rdi, [rbp - BSU_KEY]
-    mov rdx, [rbp - BSU_KEYTAG]
     lea rsi, [rel bsu_index_msg]
     call obj_as_index_seq
     ERR_M1 .bsu_fail
@@ -590,12 +584,10 @@ DEF_FUNC bytearray_ass_subscript, 104
     mov [rbp - BAS_VAL], rdx
     mov qword [rbp - BAS_TMP], 0
     mov qword [rbp - BAS_SRC], 0        ; both are what the error exit releases
-    V_UNPACK rsi, rcx
     mov [rbp - BAS_KEY], rsi
-    mov [rbp - BAS_KTAG], rcx
 
-    cmp ecx, TAG_PTR
-    jne .bas_int
+    V_TEST_PTR rsi, rcx
+    ja .bas_int
     mov rax, [rsi + PyObject.ob_type]
     lea rcx, [rel slice_type]
     cmp rax, rcx
@@ -604,7 +596,6 @@ DEF_FUNC bytearray_ass_subscript, 104
 ;; --- b[i] = v, and del b[i] ------------------------------------------------
 .bas_int:
     mov rdi, [rbp - BAS_KEY]
-    mov rdx, [rbp - BAS_KTAG]
     lea rsi, [rel bsu_index_msg]
     extern obj_as_index_seq
     call obj_as_index_seq
@@ -1048,7 +1039,6 @@ DEF_FUNC bytearray_contains, BCT_FRAME
     jz .bct_range
 .bct_narrow:
     mov rdi, [rbp - BCT_VAL]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .bct_fail
     mov rdi, rax
@@ -1328,7 +1318,6 @@ DEF_FUNC bytearray_method_insert, BAM_FRAME
     mov [rbp - BAM_SELF], rax
     mov [rbp - BAM_ARG], rdi
     mov rdi, [rdi + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .idx_fail
     mov [rbp - BAM_IDX], rax
@@ -1411,7 +1400,6 @@ DEF_FUNC bytearray_method_pop, BAM_FRAME
     cmp rsi, 2
     jne .bpo_lock
     mov rdi, [rdi + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .bpo_fail
     mov [rbp - BAM_IDX], rax

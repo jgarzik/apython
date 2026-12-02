@@ -418,7 +418,6 @@ END_FUNC signal_run_pending
 DEF_FUNC_LOCAL signal_arg
     ; obj_as_index takes an unpacked (payload, tag) pair rather than a Value.
     mov rax, rdi
-    V_UNPACK rax, rdx
     mov rdi, rax
     call obj_as_index
     ERR_M1 .sa_fail
@@ -813,7 +812,6 @@ DEF_FUNC signal_method_alarm, 16
     cmp rax, [rel tstate_main_ptr]
     jne .sal_thread
     mov rax, [rdi]
-    V_UNPACK rax, rdx
     mov rdi, rax
     call obj_as_index
     ERR_M1 .idx_fail
@@ -865,7 +863,6 @@ DEF_FUNC signal_method_strsignal, 16
     cmp rsi, 1
     jne .sts_argerr
     mov rax, [rdi]
-    V_UNPACK rax, rdx
     mov rdi, rax
     call obj_as_index
     ERR_M1 .idx_fail
@@ -1231,7 +1228,6 @@ DEF_FUNC signal_method_setitimer, SSI_FRAME
 
     mov rdi, [rsp]
     mov rdi, [rdi]              ; which
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .ssi_fail
     mov rdi, rax
@@ -1290,7 +1286,6 @@ DEF_FUNC signal_method_getitimer, SGI_FRAME
     cmp rsi, 1
     jne .sgi_argerr
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .idx_fail
     mov rdi, rax
@@ -1386,7 +1381,6 @@ DEF_FUNC sig_iterable_to_sigset, SITS_FRAME
     test rax, rax
     jz .sits_end
     mov rbx, rax                ; owned Value
-    V_UNPACK rax, rdx
     mov rdi, rax
     call obj_as_index           ; err: checked via ERR_M1 after decref
     push rax
@@ -1654,7 +1648,6 @@ DEF_FUNC signal_method_pthread_sigmask, PSM_FRAME
     jne .psm_argerr
     mov rbx, rdi
     mov rdi, [rbx]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .psm_fail
     mov [rbp - PSM_HOW], rax
@@ -1712,12 +1705,10 @@ DEF_FUNC signal_method_pthread_kill, PK_FRAME
     jne .pk_argerr
     mov rbx, rdi
     mov rdi, [rbx]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pk_fail
     mov [rbp - PK_TID], rax
     mov rdi, [rbx + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pk_fail
     mov rdi, [rbp - PK_TID]
@@ -2041,13 +2032,11 @@ DEF_FUNC signal_method_pidfd_send_signal, PFS_FRAME
     mov qword [rbp - PFS_FLAGS], 0
 
     mov rdi, [rbx]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pfs_fail
     mov [rbp - PFS_PIDFD], rax
 
     mov rdi, [rbx + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pfs_fail
     mov [rbp - PFS_SIG], rax
@@ -2061,7 +2050,6 @@ DEF_FUNC signal_method_pidfd_send_signal, PFS_FRAME
     cmp r12, 4
     jl .pfs_do
     mov rdi, [rbx + 24]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pfs_fail
     mov [rbp - PFS_FLAGS], rax

@@ -826,6 +826,7 @@ DEF_FUNC_LOCAL array_int_arg
     ; Use obj_as_index_object so __index__ returning a >63-bit unsigned int
     ; (e.g. Intable(2**64 - 1) for 'L'/'Q') is handled via the wide path
     ; instead of overflowing signed ssize_t in obj_as_index.
+    V_PACK rdi, rdx
     extern obj_as_index_object
     call obj_as_index_object
     ERR_NULL .aia_failed
@@ -1458,7 +1459,6 @@ DEF_FUNC array_subscript, 8   ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
     mov rdi, rsi
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .asub_fail
     mov rdi, rbx
@@ -1515,7 +1515,6 @@ DEF_FUNC array_ass_subscript_int, AAS_FRAME
     mov [rbp - AAS_ARR], rdi
     mov [rbp - AAS_VAL], rdx
     mov rdi, rsi
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .aas_fail
     mov rdi, [rbp - AAS_ARR]
@@ -2492,7 +2491,6 @@ DEF_FUNC array_m_fromfile, AFF_FRAME
 
     ; The count, before anything is read or even looked up.
     mov rdi, [rdi + 16]
-    V_UNPACK rdi, rdx
     call obj_as_index           ; an i64, or it raises and does not return
     ERR_M1 .idx_fail
     test rax, rax

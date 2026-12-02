@@ -467,7 +467,6 @@ DEF_FUNC int_method_to_bytes, ITB_FRAME
     test eax, eax
     jnz .itb_kw_not_length
     mov rdi, [rbp - ITB_KWVAL]
-    V_UNPACK rdi, rdx
     extern obj_as_index
     call obj_as_index
     ERR_M1 .itb_kw_fail
@@ -533,7 +532,6 @@ DEF_FUNC int_method_to_bytes, ITB_FRAME
     ; obj_as_index, not a TAG_SMALLINT test: a length of 9 is a heap int under
     ; INT_STRESS=1, and every int is a pointer to something there.
     mov rdi, [rbx + 8]                          ; args[1] = length
-    V_UNPACK rdi, rdx
     extern obj_as_index
     call obj_as_index
     ERR_M1 .itb_fail

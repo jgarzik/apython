@@ -646,10 +646,10 @@ END_FUNC obj_str
 ;; ============================================================================
 global obj_as_slice_index
 DEF_FUNC obj_as_slice_index, OAI_FRAME
-    cmp edx, TAG_SMALLINT
-    je .oasi_ok
-    cmp edx, TAG_PTR
-    jne .oasi_bad
+    V_IS_INT rdi, rax
+    jae .oasi_ok
+    V_TEST_PTR rdi, rax
+    ja .oasi_bad
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_as_number]
     test rax, rax
@@ -671,13 +671,13 @@ END_FUNC obj_as_slice_index
 
 
 ;; ============================================================================
-;; obj_as_index(rdi = payload, edx = tag) -> rax = int64
+;; obj_as_index(rdi = Value) -> rax = int64
 ;; Fails: -1
 ;;
 ;; Convert a Value to a C index, or raise TypeError.  Every int64 is a valid
 ;; result, so failure returns -1 with an exception pending (check with ERR_M1).
-;; The four entry points below share the body and take the same (payload, tag)
-;; convention as int_to_i64, consulting __index__ for non-int objects.
+;; The four entry points below share the body and take a native Value in rdi,
+;; consulting __index__ for non-int objects.
 ;;
 ;; obj_as_index_clamped, below, is the same body with an int too wide for an
 ;; index coming back as the nearest end rather than raising.  For a caller
@@ -700,21 +700,28 @@ DEF_FUNC obj_as_index, OAI_FRAME
     xor esi, esi
 oai_body:
     mov [rbp - OAI_MSG], rsi
-    cmp edx, TAG_SMALLINT
-    je .oai_immediate
-    cmp edx, TAG_PTR
-    jne .oai_error
+    V_IS_INT rdi, rax
+    jae .oai_immediate
+    V_TEST_PTR rdi, rax
+    ja .oai_error
     ; An int subclass wraps an int inside a PyInstanceObject layout rather than
     ; extending PyIntObject, so unwrap the underlying integer value first.
+    mov edx, TAG_PTR
     extern int_unwrap
     call int_unwrap
     cmp edx, TAG_SMALLINT
-    je .oai_immediate
+    je .oai_unwrapped_imm
     mov rax, [rdi + PyObject.ob_type]
     REQUIRE_INT_TYPE rax, rcx, .oai_try_dunder
     jmp .oai_to_i64
 
 .oai_immediate:
+    mov rax, rdi
+    V_TO_I64 rax
+    leave
+    ret
+
+.oai_unwrapped_imm:
     mov rax, rdi
     leave
     ret
@@ -732,26 +739,22 @@ oai_body:
     jz .oai_error
     call rax                    ; nb_index returns a Value
     ERR_PENDING .oai_fail       ; it raised: that exception stands
-    V_UNPACK rax, rdx
     ; __index__ must itself return an int; one level only, so a class whose
     ; __index__ returns another such class is an error rather than a loop.
-    cmp edx, TAG_SMALLINT
-    je .oai_dunder_done
-    cmp edx, TAG_PTR
-    jne .oai_bad_index
+    V_IS_INT rax, rdx
+    jae .oai_dunder_imm
+    V_TEST_PTR rax, rdx
+    ja .oai_bad_index
     mov rcx, [rax + PyObject.ob_type]
     REQUIRE_INT_TYPE rcx, rsi, .oai_bad_index
     mov rdi, rax
     mov edx, TAG_PTR
     call int_unwrap             ; __index__ may itself return an int subclass
     cmp edx, TAG_SMALLINT
-    je .oai_dunder_immediate
+    je .oai_unwrapped_imm
     jmp .oai_to_i64
-.oai_dunder_immediate:
-    mov rax, rdi
-    leave
-    ret
-.oai_dunder_done:
+.oai_dunder_imm:
+    V_TO_I64 rax
     leave
     ret
 
@@ -808,9 +811,8 @@ oai_body:
     ; Name what it did return.  CPython says "__index__ returned non-int
     ; (type str)", and the word that identifies the mistake was the one
     ; missing.
+    mov [rbp - OAI_GOT], rax
     mov rsi, rax
-    V_PACK rsi, rdx
-    mov [rbp - OAI_GOT], rsi
     lea rdi, [rel oai_bad_index_msg]
     call set_type_error_with_name
     mov rdi, [rbp - OAI_GOT]
@@ -820,10 +822,8 @@ oai_body:
 .oai_error:
     ; Name the type.  This is the single funnel for every __index__ context --
     ; subscripts, slice bounds, repetition counts, hex() -- so the one word
-    ; that identifies the mistake was missing from all of them.  The Value has
-    ; to be rebuilt from the (payload, tag) pair the caller passed.
+    ; that identifies the mistake was missing from all of them.
     mov rsi, rdi
-    V_PACK rsi, rdx
     mov rdi, [rbp - OAI_MSG]
     test rdi, rdi
     jnz .oai_refuse
@@ -837,7 +837,7 @@ oai_body:
 END_FUNC obj_as_index
 
 ;; ============================================================================
-;; obj_as_index_object(rdi = payload, edx = tag) -> rax = an int Value, owned
+;; obj_as_index_object(rdi = Value) -> rax = an int Value, owned
 ;; Fails: 0
 ;;
 ;; The same refusal as obj_as_index, answering the OBJECT rather than an
@@ -849,37 +849,32 @@ OAO_ARG   equ 8
 OAO_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 global obj_as_index_object
 DEF_FUNC obj_as_index_object, OAO_FRAME
-    ; The tag first: V_PACK below clobbers the register it is in.
-    mov ecx, edx
-    mov rax, rdi
-    V_PACK rax, rdx
-    mov [rbp - OAO_ARG], rax
-    mov edx, ecx
-    cmp edx, TAG_SMALLINT
-    je .oao_keep
-    cmp edx, TAG_PTR
-    jne .oao_refuse
+    mov [rbp - OAO_ARG], rdi
+    V_IS_INT rdi, rcx
+    jae .oao_keep
+    V_TEST_PTR rdi, rcx
+    ja .oao_refuse
+    mov edx, TAG_PTR
     extern int_unwrap
-    call int_unwrap             ; an int subclass wraps a real int, and
-                                ; answers in the same pair it was handed
+    call int_unwrap             ; an int subclass wraps a real int
     cmp edx, TAG_SMALLINT
-    je .oao_unwrapped
+    je .oao_unwrapped_imm
     mov rax, [rdi + PyObject.ob_type]
     REQUIRE_INT_TYPE rax, rcx, .oao_dunder
-.oao_unwrapped:
     mov rax, rdi
-    V_PACK rax, rdx
-    INCREF_V rax, rcx
+    INCREF rax
+    leave
+    ret
+.oao_unwrapped_imm:
+    call val_from_i64
     leave
     ret
 .oao_keep:
-    mov rax, [rbp - OAO_ARG]
+    mov rax, rdi
     leave
     ret
 .oao_dunder:
     mov rax, [rbp - OAO_ARG]
-    V_TEST_PTR rax, rcx
-    ja .oao_refuse
     mov rcx, [rax + PyObject.ob_type]
     mov rcx, [rcx + PyTypeObject.tp_as_number]
     test rcx, rcx
@@ -907,7 +902,7 @@ DEF_FUNC obj_as_index_object, OAO_FRAME
 END_FUNC obj_as_index_object
 
 ;; ============================================================================
-;; obj_as_index_seq(rdi = payload, edx = tag, rsi = the refusal's template,
+;; obj_as_index_seq(rdi = Value, rsi = the refusal's template,
 ;;                  whose \x01 stands for the key's type, or 0)
 ;;   -> rax = int64
 ;; Fails: -1
@@ -921,7 +916,7 @@ DEF_FUNC obj_as_index_seq, OAI_FRAME
 END_FUNC obj_as_index_seq
 
 ;; ============================================================================
-;; obj_as_index_clamped(rdi = payload, edx = tag) -> rax = int64
+;; obj_as_index_clamped(rdi = Value) -> rax = int64
 ;; Fails: -1
 ;; The same, clamping instead of refusing.  See obj_as_index above.
 ;; ============================================================================
@@ -933,7 +928,7 @@ DEF_FUNC obj_as_index_clamped, OAI_FRAME
 END_FUNC obj_as_index_clamped
 
 ;; ============================================================================
-;; obj_as_index_clamped_msg(rdi = payload, edx = tag, rsi = the refusal's
+;; obj_as_index_clamped_msg(rdi = Value, rsi = the refusal's
 ;;                          template, whose \x01 stands for the type, or 0)
 ;;   -> rax = int64
 ;; Fails: -1

@@ -350,7 +350,6 @@ DEF_FUNC bytesio_read_fn, BR_FRAME
     cmp rcx, rax
     je .br_have_size
     mov rdi, rcx
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .idx_fail
     mov r8, rax
@@ -409,7 +408,6 @@ DEF_FUNC bytesio_readline_fn, BR_FRAME
     cmp rcx, rax
     je .brl_have_size
     mov rdi, rcx
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fail
     mov r8, rax
@@ -632,7 +630,6 @@ DEF_FUNC bytesio_seek_fn, BS_FRAME
     push rdi
     push rsi
     mov rdi, [rdi + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fail
     mov [rbp - BS_POS], rax
@@ -642,7 +639,6 @@ DEF_FUNC bytesio_seek_fn, BS_FRAME
     cmp rsi, 3
     jl .bs_have_whence
     mov rdi, [rdi + 16]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fail
     mov r8, rax
@@ -754,7 +750,6 @@ DEF_FUNC bytesio_truncate_fn, BTR_FRAME
     cmp rcx, rax
     je .btr_have_size
     mov rdi, rcx
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .idx_fail
     test rax, rax

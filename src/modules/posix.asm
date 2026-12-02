@@ -1298,16 +1298,12 @@ DEF_FUNC posix_int_arg, 8            ; 1 pushes, so rsp is 16-aligned
     ; and posix.close() closed someone else's file; obj_as_index refuses such
     ; a value itself now, but it words the refusal for an index -- and a
     ; descriptor is a C int, which is how CPython words this one.
-    pop rdi
-    push rdi
+    mov rdi, [rsp]
     V_UNPACK rdi, rdx
-    push rdi
-    push rdx
     call int_fits_i64
-    pop rdx
-    pop rdi
     test eax, eax
     jz .pia_range
+    mov rdi, [rsp]
     call obj_as_index           ; err: its -1 and its exception are ours
     leave                       ; which also drops the parked argument
     ret

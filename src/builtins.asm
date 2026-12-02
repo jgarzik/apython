@@ -1590,7 +1590,6 @@ DEF_FUNC_LOCAL range_arg_value, RAV_FRAME
     ; to come from the type rather than from the width -- which is what
     ; nb_index answers.
     mov rdi, [rbp - RAV_ARG]
-    V_UNPACK rdi, rdx
     extern obj_as_index_object
     call obj_as_index_object    ; err: its 0 is this function's own
     leave

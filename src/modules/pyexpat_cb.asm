@@ -1124,7 +1124,6 @@ DEF_FUNC_LOCAL px_call_int, CI_FRAME
     jz .refused
     mov [rbp - CI_RESULT], rax
     mov rdi, rax
-    V_UNPACK rdi, rdx
     call obj_as_index           ; err: check after releasing the result
     mov [rbp - CI_STATUS], eax
     mov rdi, [rbp - CI_RESULT]

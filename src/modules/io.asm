@@ -1145,7 +1145,6 @@ DEF_FUNC fileio_init_fn, FI_FRAME
     jz .fi_open_path
 
     mov rdi, [rbp - FI_FILE]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fi_path_refused     ; the mode string is this frame's to drop
     test rax, rax
@@ -1381,7 +1380,6 @@ DEF_FUNC fileio_read_fn, FR_FRAME
     je .fr_have_size
     push rsi
     mov rdi, rcx
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fail
     pop rsi
@@ -1902,7 +1900,6 @@ DEF_FUNC fileio_seek_fn, FS_FRAME
     push rdi
     push rsi
     mov rdi, [rdi + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fail
     mov [rbp - FS_POS], rax
@@ -1912,7 +1909,6 @@ DEF_FUNC fileio_seek_fn, FS_FRAME
     cmp rsi, 3
     jl .fs_have_whence
     mov rdi, [rdi + 16]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fail
     mov r8, rax
@@ -2003,7 +1999,6 @@ DEF_FUNC fileio_truncate_fn, FT_FRAME
     cmp rcx, rax
     je .ftr_have_size
     mov rdi, rcx
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .idx_fail
     mov [rbp - FT_SIZE], rax

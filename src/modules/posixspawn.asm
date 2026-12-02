@@ -589,7 +589,6 @@ DEF_FUNC_LOCAL psp_parse_file_actions, PFA_FRAME
     ; Action code = tuple[0]
     mov rdx, [rax + PyTupleObject.ob_item]
     mov rdi, [rdx]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pfa_item_fail
 
@@ -607,17 +606,14 @@ DEF_FUNC_LOCAL psp_parse_file_actions, PFA_FRAME
     mov rax, [rbp - PFA_ITEM]
     mov rbx, [rax + PyTupleObject.ob_item]
     mov rdi, [rbx + 8]          ; fd
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pfa_item_fail
     mov [rbp - PFA_FD1], rax
     mov rdi, [rbx + 24]         ; oflag
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pfa_item_fail
     mov [rbp - PFA_FLAG], rax
     mov rdi, [rbx + 32]         ; mode
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pfa_item_fail
     mov [rbp - PFA_MODE], rax
@@ -651,7 +647,6 @@ DEF_FUNC_LOCAL psp_parse_file_actions, PFA_FRAME
     mov rax, [rbp - PFA_ITEM]
     mov rbx, [rax + PyTupleObject.ob_item]
     mov rdi, [rbx + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pfa_item_fail
     mov rdi, [rbp - PFA_FA]
@@ -667,12 +662,10 @@ DEF_FUNC_LOCAL psp_parse_file_actions, PFA_FRAME
     mov rax, [rbp - PFA_ITEM]
     mov rbx, [rax + PyTupleObject.ob_item]
     mov rdi, [rbx + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pfa_item_fail
     mov [rbp - PFA_FD1], rax
     mov rdi, [rbx + 16]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pfa_item_fail
     mov rdi, [rbp - PFA_FA]
@@ -965,7 +958,6 @@ DEF_FUNC_LOCAL posix_spawn_common, PSC_FRAME
     lea rax, [rel none_singleton]
     cmp rdi, rax
     je .psc_no_pg
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .psc_cleanup_fail
     lea rdi, [rbp - PSC_ATTR]
@@ -1032,7 +1024,6 @@ DEF_FUNC_LOCAL posix_spawn_common, PSC_FRAME
     jne .psc_bad_sch
     mov rcx, [rdi + PyTupleObject.ob_item]
     mov rdi, [rcx]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .psc_cleanup_fail
     mov [rbp - PSC_SPARM], eax
@@ -1047,7 +1038,6 @@ DEF_FUNC_LOCAL posix_spawn_common, PSC_FRAME
     lea rax, [rel none_singleton]
     cmp rdi, rax
     je .psc_no_sch
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .psc_cleanup_fail
     lea rdi, [rbp - PSC_ATTR]

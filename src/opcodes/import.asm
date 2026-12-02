@@ -83,7 +83,6 @@ DEF_FUNC op_import_name, OIN_FRAME
 
     ; Decode level via __index__
     mov rdi, [rbp - OIN_LEVEL]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .oin_unwind
 

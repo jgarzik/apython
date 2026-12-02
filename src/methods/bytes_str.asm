@@ -46,7 +46,6 @@ section .text
 ;; Fails: -1
 ;; ============================================================================
 DEF_FUNC_LOCAL bs_arg_i64
-    V_UNPACK rdi, rdx
     call obj_as_index           ; err: its -1 and exception are this function's own
     leave
     ret

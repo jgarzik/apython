@@ -116,7 +116,6 @@ extern daylight
     mov rax, [rbp - TRS_SEQ]
     mov rax, [rax + PyTupleObject.ob_item]
     mov rdi, [rax + %1*8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .trs_fail            ; time_read_struct's exit: its only user
     add rax, %3
@@ -439,7 +438,6 @@ DEF_FUNC_LOCAL tm_clock_id_arg, 16
     ; it only rdi and it reads whatever was in edx as the tag, which made
     ; clock_gettime("x") an EINVAL from the syscall instead of the TypeError
     ; it owes.
-    V_UNPACK rdi, rdx
     call obj_as_index           ; err: its -1 is this function's own
     leave
     ret
@@ -1623,7 +1621,6 @@ DEF_FUNC_LOCAL time_read_struct, TRS_FRAME
     mov rax, [rbp - TRS_SEQ]
     mov rax, [rax + PyTupleObject.ob_item]
     mov rdi, [rax + 6*8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .trs_fail
     inc rax
@@ -1707,7 +1704,6 @@ DEF_FUNC_LOCAL time_seconds_arg, TSA_FRAME
     leave
     ret
 .tsa_int:
-    V_UNPACK rdi, rdx
     call obj_as_index           ; err: its -1 is this function's own
     leave
     ret

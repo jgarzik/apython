@@ -291,7 +291,6 @@ DEF_FUNC asyncio_wait_fd_func, 40           ; + 1 push = 48, 16-aligned
     ; stress build starts boxing.
     mov [rbp - AWF_ARGS], rdi   ; a frame slot, not a push: everything below
     mov rdi, [rdi]              ; makes calls, and a lone push would put each
-    V_UNPACK rdi, rdx           ; of them eight bytes out of alignment
     extern obj_as_index
     call obj_as_index
     ERR_M1 .awf_fail
@@ -302,7 +301,6 @@ DEF_FUNC asyncio_wait_fd_func, 40           ; + 1 push = 48, 16-aligned
 
     mov rdi, [rbp - AWF_ARGS]
     mov rdi, [rdi + 8]          ; the poll mask
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .awf_fail
     shl rax, 32

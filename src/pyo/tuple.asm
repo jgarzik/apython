@@ -169,28 +169,30 @@ END_FUNC tuple_getitem
 ;; Returns Value in rax
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC tuple_subscript
-    V_UNPACK rsi, rdx           ; key Value -> (payload, tag)
+DEF_FUNC tuple_subscript, 8
     push rbx
     mov rbx, rdi               ; save tuple
 
-    ; Check if key is a SmallInt (edx = key tag from caller)
-    cmp edx, TAG_SMALLINT
-    je .ts_int                 ; SmallInt -> int path
-    cmp edx, TAG_PTR            ; a float key is neither: classify
-    jne .ts_int                 ; fully before dereferencing, or raw
-                                ; f64 bits get used as an address
+    ; Fast path: immediate int key
+    V_IS_INT rsi, rdx
+    jae .ts_smallint
+    V_TEST_PTR rsi, rdx
+    ja .ts_int
     mov rax, [rsi + PyObject.ob_type]
     lea rcx, [rel slice_type]
     cmp rax, rcx
     je .ts_slice
 
 .ts_int:
-    mov rdi, rsi               ; key
+    mov rdi, rsi               ; key Value
     lea rsi, [rel ts_index_msg] ; ...and the refusal names the container
     call obj_as_index_seq          ; int, bool, int subclass or __index__
     ERR_M1 .ts_fail
     mov rsi, rax               ; index
+    jmp .ts_do_getitem
+.ts_smallint:
+    V_TO_I64 rsi
+.ts_do_getitem:
     mov rdi, rbx
     call tuple_getitem         ; already returns a Value -- err: its 0 is this slot's own
     pop rbx

@@ -254,7 +254,6 @@ DEF_FUNC_LOCAL loc_setlocale_fn, LSL_FRAME
     test eax, eax
     jz .bad_cat_type
     mov rdi, [rbx]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fail
     mov [rbp - LSL_CAT], rax
@@ -1177,7 +1176,6 @@ DEF_FUNC_LOCAL loc_nl_langinfo_fn, 24   ; + 1 push = 32, 16-aligned
     test eax, eax
     jz .bad_type
     mov rdi, rbx
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fail
     mov [rbp - LNL_ITEM], rax
@@ -1373,7 +1371,6 @@ DEF_FUNC_LOCAL loc_dcgettext_fn, LDC_FRAME
     test eax, eax
     jz .bad_cat
     mov rdi, [rbx + 16]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fail
     mov edx, eax

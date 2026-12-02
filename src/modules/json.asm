@@ -776,7 +776,6 @@ DEF_FUNC_LOCAL json_scanstring_fn, SSF_FRAME
     ; Parse `end` (Py_ssize_t) BEFORE checking `string` type, matching CPython's
     ; PyArg_ParseTuple("On|i") order (test_json.test_scanstring.test_overflow).
     mov rdi, [rbp - SSF_END]
-    V_UNPACK rdi, rdx
     call obj_as_index                   ; err: checked via current_exception below
     cmp rax, -1
     jne .chk_str
@@ -834,9 +833,7 @@ DEF_FUNC_LOCAL json_scanstring_fn, SSF_FRAME
     ret
 
 .unterm_end:
-    mov rdi, [rbp - SSF_DOC]
-    mov rsi, [rbp - SSF_END]
-    V_UNPACK rsi, rdx
+    mov rdi, [rbp - SSF_END]
     call obj_as_index                   ; err: already validated as index above
     dec rax
     lea rdi, [rel js_err_unterm]
@@ -1928,7 +1925,6 @@ DEF_FUNC_LOCAL scanner_call, SC_FRAME
     jz .bad_str
 
     mov rdi, [rbp - SC_IDX]
-    V_UNPACK rdi, rdx
     call obj_as_index                   ; err: checked via current_exception below
     cmp rax, -1
     jne .chk_idx

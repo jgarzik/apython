@@ -2058,7 +2058,6 @@ DEF_FUNC memoryview_subscript, MS_FRAME
 
 .ms_int_index_heap:
     mov rdi, rsi
-    mov edx, TAG_PTR
     ; obj_as_index_seq handles int subclasses and custom __index__ objects
     ; without truncating large ints through __gmpz_get_si.
     lea rsi, [rel ms_index_msg]
@@ -2141,7 +2140,6 @@ DEF_FUNC memoryview_ass_subscript, MA_FRAME
 .ma_int_key:
     ; An item assignment: one integer, range-checked like bytearray's.
     mov rdi, [rbp - MA_KEY]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .ma_fail
     mov rsi, rax
@@ -2185,7 +2183,6 @@ DEF_FUNC memoryview_ass_subscript, MA_FRAME
     test eax, eax               ; int subclass are all integers here
     jz .ma_value_type
     mov rdi, [rbp - MA_VAL]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .ma_fail
     ; The value's __index__ ran, and may have released the view: the write
@@ -2959,7 +2956,6 @@ DEF_FUNC builtin_dunder_buffer, BDB_FRAME
     mov rax, [rdi]
     mov [rbp - BDB_SELF], rax
     mov rdi, [rdi + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .bdb_fail
     mov [rbp - BDB_FLAGS], rax

@@ -371,7 +371,6 @@ DEF_FUNC seqiter_setstate, SSS_FRAME
     jl .sss_args
     mov rbx, [rdi]              ; the iterator
     mov rdi, [rdi + 8]          ; the state
-    V_UNPACK rdi, rdx           ; obj_as_index still takes (payload, tag)
     call obj_as_index
     ERR_M1 .sss_fail
     ; obj_as_index raises for anything that is not an index, so rax is one.
@@ -1216,7 +1215,6 @@ DEF_FUNC reversed_iter_setstate, SSS_FRAME
     jl .riss_args
     mov rbx, [rdi]
     mov rdi, [rdi + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .riss_fail
     cmp qword [rbx + PyListIterObject.it_seq], 0

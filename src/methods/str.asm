@@ -994,7 +994,6 @@ DEF_FUNC str_method_replace
     jl .repl_count_done
     mov [rbp - RPL_ARGS], rdi
     mov rdi, [rdi + 24]         ; args[3]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .repl_fail
     mov rdi, [rbp - RPL_ARGS]
@@ -1695,7 +1694,6 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
     mov rdi, [rbp - SPI_MAXV]
     test rdi, rdi
     jz .spi_ready
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .spi_fail
     test rax, rax

@@ -116,7 +116,6 @@ DEF_FUNC_LOCAL pio_iov_common, IOV_FRAME
 .iov_parse_fd:
     mov rax, [rbp - IOV_ARGS]
     mov rdi, [rax]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .iov_fail
     mov [rbp - IOV_FD], rax
@@ -126,7 +125,6 @@ DEF_FUNC_LOCAL pio_iov_common, IOV_FRAME
     jz .iov_alloc
     mov rax, [rbp - IOV_ARGS]
     mov rdi, [rax + 16]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .iov_fail
     mov [rbp - IOV_OFF], rax
@@ -134,7 +132,6 @@ DEF_FUNC_LOCAL pio_iov_common, IOV_FRAME
     jl .iov_alloc
     mov rax, [rbp - IOV_ARGS]
     mov rdi, [rax + 24]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .iov_fail
     mov [rbp - IOV_FLAGS], rax
@@ -530,21 +527,18 @@ DEF_FUNC_LOCAL pio_zerocopy_common, ZC_FRAME
 .zc_convert:
     mov rax, [rbp - ZC_ARGS]
     mov rdi, [rax]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .zc_fail
     mov [rbp - ZC_SRC], rax
 
     mov rax, [rbp - ZC_ARGS]
     mov rdi, [rax + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .zc_fail
     mov [rbp - ZC_DST], rax
 
     mov rax, [rbp - ZC_ARGS]
     mov rdi, [rax + 16]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .zc_fail
     test rax, rax
@@ -557,7 +551,6 @@ DEF_FUNC_LOCAL pio_zerocopy_common, ZC_FRAME
     lea rax, [rel none_singleton]
     cmp rdi, rax
     je .zc_no_osrc
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .zc_fail
     mov [rbp - ZC_OSRC], rax
@@ -571,7 +564,6 @@ DEF_FUNC_LOCAL pio_zerocopy_common, ZC_FRAME
     lea rax, [rel none_singleton]
     cmp rdi, rax
     je .zc_no_odst
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .zc_fail
     mov [rbp - ZC_ODST], rax
@@ -582,7 +574,6 @@ DEF_FUNC_LOCAL pio_zerocopy_common, ZC_FRAME
     mov rdi, [rbp - ZC_FLG_V]
     test rdi, rdi
     jz .zc_retry
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .zc_fail
     mov [rbp - ZC_FLAGS], rax
@@ -750,7 +741,6 @@ DEF_FUNC_LOCAL pio_path_or_fd, POF_FRAME
     ret
 .pof_int:
     mov rdi, rbx
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pof_err
     mov rcx, [rbp - POF_ISFD]
@@ -971,7 +961,6 @@ DEF_FUNC_LOCAL pio_setxattr, XA_FRAME
     jl .sxa_do
     mov rax, [rbp - XA_ARGS]
     mov rdi, [rax + 24]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .sxa_fail
     mov [rbp - XA_FLAGS], rax
