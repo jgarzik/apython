@@ -2138,7 +2138,7 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     mov rdi, [rbp - LSA_SELF]
     DECREF_V_VM rdi, rsi
     mov rdi, [rbp - LSA_CLASS]
-    call obj_decref
+    DECREF_V_VM rdi, rsi
     PUBLISH_SP_VM
     leave
     jmp eval_exception_unwind

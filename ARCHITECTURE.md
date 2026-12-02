@@ -63,6 +63,13 @@ Key design points:
   The second instruction stays intact so mid-pair jump targets remain valid,
   and `eval_hook_thunk` un-fuses all fused opcodes (`>= 210`) transparently
   whenever tracing is active.
+- **PEP 669 monitoring (`src/monitoring.asm`):** `sys.monitoring` gates all
+  17 events through `eval_hook_mask` bit 4 (`EVAL_HOOK_MONITOR = 16`), keeping
+  disabled hot-path cost at zero. When enabled, `eval_hook_thunk` de-specializes
+  hot call/iteration opcodes (`CALL_PY_EXACT_ARGS`, `CALL_BUILTIN_METHOD`,
+  `FOR_ITER_*`) and dispatches step/lifecycle/jump/branch hooks, while per-code
+  local masks and lazy `DISABLE` bitmaps live in `PyCodeObject.co_monitoring`
+  (`PyCodeMonitoring`) with O(1) `restart_events()` generation invalidation.
 - **Python 3.12 inline `CACHE` words** (2 bytes each, skipped by handlers):
 
 | Opcode | CACHE entries | Skip bytes |
@@ -304,7 +311,8 @@ only generated tables may.
   `src/dunder.asm`, `src/itertools.asm`, `src/format.asm`, `src/repr.asm`,
   `src/traceback.asm`, `src/frame.asm`, `src/object.asm`, `src/objerr.asm`,
   `src/gc.asm`, `src/sync.asm`, `src/gil.asm`, `src/shutdown.asm`,
-  `src/sre*.asm`, `src/runtime.asm`** — Core VM runtime subsystems.
+  `src/systrace.asm`, `src/monitoring.asm`, `src/sre*.asm`,
+  `src/runtime.asm`** — Core VM runtime subsystems.
 - **`src/valtest.asm`, `src/alloctest.asm`, `src/synctest.asm`** — Built-in
   low-level selftests (`--selftest-value`, `--selftest-alloc`, `--selftest-sync`).
 - **`stdlib/` and `lib/`** — `stdlib/` is unmodified CPython 3.12 `Lib/`

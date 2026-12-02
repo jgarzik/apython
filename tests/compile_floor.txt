@@ -591,6 +591,7 @@ test_module_getattr
 test_module_repr_and_property_msg
 test_module_repr_long_path
 test_module_type_new
+test_monitoring
 test_mro_entries
 test_multiple_inheritance
 test_multiprocessing
