@@ -56,11 +56,13 @@ Key design points:
   one 64-byte cache line (`src/eval.asm`), while writable `eval_breaker` sits
   isolated on its own 64-byte line (`src/gil.asm`).
 - **One-shot quickening & superinstructions:** On first execution of a code
-  object (`op_resume`, single-threaded, no hooks), `code_quicken` fuses hot
-  adjacent bytecode pairs (`214..218`, paired with runtime store fusions
-  `219..221` and compare-jump fusions `210..213`). The second instruction stays
-  intact so mid-pair jump targets remain valid, and `eval_hook_thunk` un-fuses
-  all fused opcodes (`>= 210`) transparently whenever tracing is active.
+  object (`op_resume`, when `eval_hook_mask == 0`, serialized under
+  `ic_spec_lock` when `rt_threaded != 0` with `co_quickened = 1` published
+  last), `code_quicken` fuses hot adjacent bytecode pairs (`214..218`, paired
+  with runtime store fusions `219..221` and compare-jump fusions `210..213`).
+  The second instruction stays intact so mid-pair jump targets remain valid,
+  and `eval_hook_thunk` un-fuses all fused opcodes (`>= 210`) transparently
+  whenever tracing is active.
 - **Python 3.12 inline `CACHE` words** (2 bytes each, skipped by handlers):
 
 | Opcode | CACHE entries | Skip bytes |
@@ -123,6 +125,20 @@ single-threaded teardown.
   (`__eq__`, `__hash__`, `__repr__`, `__del__`, weakref callbacks), blocking
   syscalls, or any `DECREF` that may hit zero. All container, dunder, typecache,
   and weakref lookup paths return **owned** references.
+- **Free-threaded inline caches & asymmetric RCU (`src/sync.asm`, `src/opcodes/load_ic.asm`):**
+  All inline caches (`LOAD_GLOBAL_MODULE/BUILTIN` S0/S1, `LOAD_ATTR_METHOD_NO_DICT/WITH_VALUES`,
+  `LOAD_ATTR_INSTANCE_VALUE` S0/S1, `LOAD_ATTR_PROPERTY`, `STORE_ATTR_INSTANCE_VALUE`,
+  `STORE_ATTR_SLOT`) and `code_quicken` remain active when `rt_threaded != 0`
+  (disable for A/B benchmarking with `make NO_THREADED_IC=1`). Cold installs
+  serialize under `ic_spec_lock` (with pre-lookup `tp_version` verification and
+  monotonic single-shot `CACHE` publication on attr/store sites). Lock-free MT
+  readers (`LOAD_GLOBAL_*`, `LOAD_ATTR_METHOD_WITH_VALUES`, `LOAD_ATTR_PROPERTY`)
+  bracket reads with `IC_READ_LOCK_VM`/`IC_READ_UNLOCK_VM` (a single thread-local
+  store to `ThreadState.ts_ic_active` paired with Linux
+  `SYS_membarrier(MEMBARRIER_CMD_PRIVATE_EXPEDITED)` in `ic_read_quiesce()`,
+  with a 64-stripe futex fallback); rare mutators of `DICT_FLAG_IC_SHARED`
+  dicts, `type_setattr`, and `__class__` reassignment call `ic_read_quiesce()`.
+  Instance-dict ICs use leaf `OBJ_LOCK inst` -> `OBJ_LOCK plain_dict` order.
 - **Stop-The-World (STW) safepoints & 8-shard GC:** `src/gc.asm` shards
   generation lists across 8 cache-line-padded shards (shard index in the low 3
   bits of `PyGC_Head.gc_next`). `gc_collect_gen` runs 2-phase STW

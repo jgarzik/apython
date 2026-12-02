@@ -28,7 +28,9 @@ The unit, CPython, source, curated CPython-source and stdlib gates pass
 (`make check`, `make check-cpython`, `make check-source`,
 `make check-cpython-source`, `make check-stdlib`, `make EXC_STRICT=1`).
 Against pinned CPython 3.12.9, the core benchmark suite measured **1.82x**
-CPython and the macro suite **1.61x**.
+CPython and the macro suite **1.62x**, with **3.60x** mean 4-thread scaling
+(6.13x–7.43x at 8 threads) across the free-threaded benchmark suite
+(`tests/run_thread_bench.sh`).
 
 ### How to re-measure
 
