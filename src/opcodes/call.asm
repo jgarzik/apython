@@ -703,9 +703,6 @@ DEF_FUNC op_call_function_ex
     mov rsi, [rsi + PyTupleObject.ob_item]
 
 .cfex_args_ready:
-    ; Clear cfex_temp_pending BEFORE the call, so exception unwind
-    ; won't free it (we free it ourselves in the normal path below).
-    mov qword [r15 + ThreadState.cfex_temp_pending], 0
     mov rdx, [rbp - CFX_ARGS]
     mov rdx, [rdx + PyVarObject.ob_size]
     mov rdi, [rbp - CFX_FUNC]

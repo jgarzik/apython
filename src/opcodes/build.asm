@@ -648,11 +648,20 @@ DEF_FUNC op_build_map, 24   ; + 0 pushes; a handler is entered ALIGNED, so this 
     mov rsi, [r13 + rax]      ; key
     mov rdx, [r13 + rax + 8]  ; value
     call dict_set
-    ERR_M1_JUMP
+    ERR_M1 .build_map_fail
     add rsp, 8
     pop rdx
     inc rdx
     jmp .build_map_fill
+
+.build_map_fail:
+    add rsp, 8
+    pop rdx
+    mov rdi, [rbp - BM_DICT]
+    call obj_decref
+    leave
+    extern eval_exception_unwind
+    jmp eval_exception_unwind
 
 .build_map_done:
     ; dict_set does INCREF on key+value, so DECREF all stack items
@@ -2265,7 +2274,7 @@ DEF_FUNC op_dict_merge
     push rbx
     mov rdi, [rbp - DM_DICT]          ; target dict
     call dict_get
-    ERR_DICT_GET_JUMP
+    ERR_DICT_GET .dm_loop_fail
     test rax, rax               ; dict_get answers with an owned Value; 0 is the miss
     jz .dm_no_dup
     DECREF_V_VM rax, rcx
@@ -2279,7 +2288,7 @@ DEF_FUNC op_dict_merge
     push rbx
     mov rdi, [rbp - DM_DICT]
     call dict_set
-    ERR_M1_JUMP
+    ERR_M1 .dm_loop_fail
     pop rbx
     push rbx
     mov rdi, [rbp - DM_KEYV]
@@ -2358,30 +2367,48 @@ DEF_FUNC op_dict_merge
     mov rsi, rsp
     mov edx, 1
     call dict_type_call
-    ERR_NULL_JUMP
     add rsp, 16
-    test rax, rax
-    jz .dm_propagate
+    ERR_NULL .dm_propagate
     mov [rbp - DM_TEMP], rax
     mov rsi, rax
     jmp .dm_have_dict
 
+.dm_loop_fail:
+    pop rbx
+    sub rsp, 8                  ; frame is odd; align before DECREF_V_VM
+    mov rdi, [rbp - DM_KEYV]
+    DECREF_V_VM rdi, rcx
+    mov rdi, [rbp - DM_VALV]
+    DECREF_V_VM rdi, rcx
+    add rsp, 8
+.dm_fail_temp:
+    mov rdi, [rbp - DM_TEMP]
+    test rdi, rdi
+    jz .dm_propagate
+    push rdi
+    call obj_decref
+    pop rdi
 .dm_propagate:
-    PUBLISH_SP_VM
+    ; Do NOT call PUBLISH_SP_VM: DM_SOURCE was popped from the value stack and
+    ; not released, so eval_exception_unwind releases it from disp_sp.
     add rsp, 96
     pop r14
     pop rbx
     leave
-    extern eval_exception_unwind
     jmp eval_exception_unwind
 
 .dm_mutated:
-    RAISE exc_RuntimeError_type, "dict mutated during update"
+    extern set_exception
+    sub rsp, 8                  ; align before SET_EXC
+    SET_EXC exc_RuntimeError_type, "dict mutated during update"
+    add rsp, 8
+    jmp .dm_fail_temp
 
 .dm_dup_error:
     pop rbx                    ; balance push from before dict_get
     ; The value's reference goes back now; the key's is wanted one line
     ; further on, and goes back after obj_str has read it.
+    sub rsp, 8                  ; this handler carves an odd frame
     mov rdi, [rbp - DM_VALV]
     DECREF_V_VM rdi, rcx
     ; CPython names the callable and the key: "f() got multiple values for
@@ -2389,10 +2416,8 @@ DEF_FUNC op_dict_merge
     ; CPython's %S does, so a non-str key reads as itself rather than
     ; crashing the formatter.
     mov rdi, [rbp - DM_KEYV]            ; still held; the table may be gone
-    sub rsp, 8                  ; this handler carves an odd frame
     extern obj_str
     call obj_str                ; err: 0 checked below
-    add rsp, 8
     push rax
     push rax                            ; pad
     mov rdi, [rbp - DM_KEYV]
@@ -2406,10 +2431,16 @@ DEF_FUNC op_dict_merge
     lea rsi, [rax + PyStrObject.data]
     CSTRING rdx, " got multiple values for keyword argument '"
     CSTRING rcx, "'"
-    extern raise_callable_arg
-    jmp raise_callable_arg
+    extern set_callable_arg
+    call set_callable_arg
+    mov rdi, [rbp - DM_TYPE]
+    call obj_decref
+    add rsp, 8
+    jmp .dm_fail_temp
 .dm_dup_plain:
-    RAISE exc_TypeError_type, "got multiple values for keyword argument"
+    SET_EXC exc_TypeError_type, "got multiple values for keyword argument"
+    add rsp, 8
+    jmp .dm_fail_temp
 
 .dm_immediate_type:
     extern float_type

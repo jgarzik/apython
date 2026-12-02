@@ -164,6 +164,7 @@ DEF_FUNC builtin_getattr, 32
     jne .getattr_propagate
     ; Clear it before releasing, so a dealloc that re-enters cannot see a
     ; pointer that is about to go away.
+    CLEAR_ATTR_ERROR_PENDING
     mov rdi, [gs:ThreadState.current_exception]
     mov qword [gs:ThreadState.current_exception], 0
     call obj_decref
@@ -256,6 +257,7 @@ DEF_FUNC builtin_hasattr, 24
     call type_is_subtype
     test eax, eax
     jz .hasattr_propagate
+    CLEAR_ATTR_ERROR_PENDING
     mov rdi, [gs:ThreadState.current_exception]
     mov qword [gs:ThreadState.current_exception], 0
     call obj_decref

@@ -788,7 +788,6 @@ TFP_RSP   equ 40 + 88
     lea rsi, [rel user_type_metatype]
     call gc_alloc
     mov r12, rax            ; r12 = new type object (ob_ref_local=1, ob_type set)
-    mov [gs:ThreadState.build_class_pending], rax  ; register for exception cleanup
 
     ; The class holds a REFERENCE to its metatype, not a borrowed pointer.
     ;
@@ -799,10 +798,8 @@ TFP_RSP   equ 40 + 88
     ; first.  user_type_dealloc gives it back and type_traverse reports the
     ; edge, so a metaclass cycle stays collectable.
     ;
-    ; Counted here at allocation rather than after metatype resolution: the
-    ; line above registers the half-built class in build_class_pending, so any
-    ; subsequent raise (such as an inconsistent MRO) unwinds through
-    ; user_type_dealloc, which releases ob_type.
+    ; Counted here at allocation rather than after metatype resolution so any
+    ; failure through .tfp_fail_type -> user_type_dealloc releases ob_type.
     mov rdi, [rax + PyObject.ob_type]
     call obj_incref
 
@@ -1966,8 +1963,7 @@ TFP_RSP   equ 40 + 88
     test eax, eax
     jz .tfp_fail_type
 
-    ; Return the new type object - clear pending flag first
-    mov qword [gs:ThreadState.build_class_pending], 0
+    ; Return the new type object
     mov rax, r12
 
     add rsp, 88                 ; must match the sub in the prologue
@@ -2015,7 +2011,6 @@ TFP_RSP   equ 40 + 88
     ; and member descriptors all reference the class, forming cycles that only
     ; the collector can free if construction fails after this point.
     lea rsp, [rbp - TFP_RSP]
-    mov qword [gs:ThreadState.build_class_pending], 0
     mov rdi, [rbp - TFP_SLOT1]
     test rdi, rdi
     jz .tfp_fail_slot1_done

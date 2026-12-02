@@ -73,10 +73,8 @@ struc ThreadState
     .ts_self:             resq 1  ; this block's own linear address
     .eval_stack_floor:    resq 1  ; lowest safe rsp at Python frame entry
     ; ---- the rest ---------------------------------------------------------
-    .cfex_temp_pending:   resq 1  ; CALL_FUNCTION_EX temp buffer, or NULL
     .cfex_merged_pending: resq 1  ; CALL_FUNCTION_EX merged kwargs buffer
     .cfex_kwnames_pending: resq 1 ; CALL_FUNCTION_EX kw_names tuple
-    .build_class_pending: resq 1  ; class under construction by __build_class__
     .class_kwnames_pending: resq 1  ; class keywords for __init_subclass__
     .class_kwvalues_pending: resq 1
     .class_metatype_pending: resq 1 ; the metatype type.__new__ was handed

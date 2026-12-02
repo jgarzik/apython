@@ -838,7 +838,7 @@ DEF_FUNC_LOCAL sa_try_specialize, STS_FRAME
     mov rsi, r13
     xor edx, edx
     call dict_get_index
-    ERR_DICT_IDX_JUMP
+    ERR_DICT_IDX .sts_out
     test rax, rax
     js .sts_out
     cmp rax, 0xFFFF                 ; the cache field is 16 bits wide

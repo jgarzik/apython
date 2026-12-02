@@ -258,32 +258,17 @@ DEF_FUNC eval_frame
     ; frame unwinds only to that frame -- leaving the outer opcode's C frame
     ; alive, so the unwinder freed a buffer the outer opcode then freed
     ; again.  Scope them the way the other eval globals are scoped.
-    mov rax, [r15 + ThreadState.cfex_temp_pending]
-    push rax
     mov rax, [r15 + ThreadState.cfex_merged_pending]
     push rax
     mov rax, [r15 + ThreadState.cfex_kwnames_pending]
-    push rax
-    ; build_class_pending is the same kind of registration, and was the one
-    ; left unscoped.  type_from_parts records the half-built class in it so
-    ; that a raise which longjmps past its C frame can still release it --
-    ; and a raise inside a NESTED frame unwinds only to that frame, leaving
-    ; the construction's C frame alive.  Dropping a generator that never ran
-    ; to exhaustion is exactly such a raise: closing one throws GeneratorExit
-    ; in, which runs a frame of its own and unwinds out of it.  So a class
-    ; whose parent's __init_subclass__ abandoned a generator came out of
-    ; construction with a refcount one short.
-    mov rax, [r15 + ThreadState.build_class_pending]
     push rax
     ; One pad, because the push list has to stay even: everything below it
     ; would otherwise make its calls 8 bytes out of alignment.  eval_return
     ; also uses the slot, to carry an exception past the restore that has to
     ; be released after it rather than during it.
     sub rsp, 8
-    mov qword [r15 + ThreadState.cfex_temp_pending], 0
     mov qword [r15 + ThreadState.cfex_merged_pending], 0
     mov qword [r15 + ThreadState.cfex_kwnames_pending], 0
-    mov qword [r15 + ThreadState.build_class_pending], 0
 
     ; KW_NAMES is per-call-site state: it names the keywords of the ONE call
     ; that follows it, and the callee is meant to consume it.  A builtin that
@@ -610,13 +595,9 @@ DEF_FUNC_BARE eval_return
     mov [r15 + ThreadState.kw_names_pending], rcx
     pop r11                     ; the pad: an exception to release, or 0
     pop rcx
-    mov [r15 + ThreadState.build_class_pending], rcx
-    pop rcx
     mov [r15 + ThreadState.cfex_kwnames_pending], rcx
     pop rcx
     mov [r15 + ThreadState.cfex_merged_pending], rcx
-    pop rcx
-    mov [r15 + ThreadState.cfex_temp_pending], rcx
     pop rcx
     mov [r15 + ThreadState.eval_base_rsp], rcx
     pop rcx
@@ -843,18 +824,10 @@ DEF_FUNC_BARE eval_exception_unwind
     mov qword [r15 + ThreadState.gc_collect_rsp], 0
 .gc_flag_done:
 
-    ; Free stale cfex_temp_pending buffer if set
-    mov rdi, [r15 + ThreadState.cfex_temp_pending]
-    test rdi, rdi
-    jz .no_cfex_temp
-    mov qword [r15 + ThreadState.cfex_temp_pending], 0
-    extern gc_collecting
-extern ap_free
-extern exc_RecursionError_type
-    call ap_free
-.no_cfex_temp:
-
     ; Free stale cfex_merged_pending buffer if set
+    extern gc_collecting
+    extern ap_free
+    extern exc_RecursionError_type
     mov rdi, [r15 + ThreadState.cfex_merged_pending]
     test rdi, rdi
     jz .no_cfex_merged
@@ -870,14 +843,6 @@ extern exc_RecursionError_type
     extern obj_decref
     call obj_decref
 .no_cfex_kwnames:
-
-    ; DECREF stale build_class_pending type object if set
-    mov rdi, [r15 + ThreadState.build_class_pending]
-    test rdi, rdi
-    jz .no_build_class
-    mov qword [r15 + ThreadState.build_class_pending], 0
-    call obj_decref
-.no_build_class:
 
     ; Restore eval loop registers that may have been corrupted.
     ; When raise_exception is called from inside a function that saved/modified

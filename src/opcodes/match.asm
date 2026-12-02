@@ -1468,7 +1468,7 @@ DEF_FUNC op_match_keys, MK_FRAME
     ; Look up in subject
     mov rdi, [rbp - MK_SUBJ]
     call dict_get
-    ERR_DICT_GET_JUMP
+    ERR_DICT_GET .mk_error
     test rax, rax
     jz .mk_fail
 
@@ -1500,6 +1500,12 @@ DEF_FUNC op_match_keys, MK_FRAME
 .mk_done:
     leave
     DISPATCH
+.mk_error:
+    mov rdi, [rbp - MK_VALS]
+    call obj_decref
+    leave
+    extern eval_exception_unwind
+    jmp eval_exception_unwind
 END_FUNC op_match_keys
 
 ;; ============================================================================
