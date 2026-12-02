@@ -116,7 +116,6 @@ DEF_FUNC_LOCAL marshal_fail
     mov [gs:ThreadState.marshal_error], rsi
 .mf_done:
     xor eax, eax
-    xor edx, edx
     leave
     ret
 .mf_fatal:
@@ -254,14 +253,12 @@ DEF_FUNC marshal_init_refs
 END_FUNC marshal_init_refs
 
 ;; ============================================================================
-;; marshal_add_ref(rdi=payload, rsi=tag) -> nothing - Add fat value to reference list
+;; marshal_add_ref(rdi=Value) -> nothing - Add Value to reference list
 ;; ============================================================================
-DEF_FUNC marshal_add_ref
+DEF_FUNC marshal_add_ref, 8
     push rbx
-    push r12
 
-    mov rbx, rdi               ; rbx = payload
-    mov r12, rsi               ; r12 = tag
+    mov rbx, rdi               ; rbx = Value
 
     ; Check if we need to grow
     mov rax, [gs:ThreadState.marshal_ref_count]
@@ -279,16 +276,14 @@ DEF_FUNC marshal_add_ref
     mov [gs:ThreadState.marshal_refs], rax
 
 .store:
-    ; The refs array takes ownership — INCREF, then pack and store
-    INCREF_VAL rbx, r12
-    V_PACK rbx, r12
+    ; The refs array takes ownership — INCREF and store
+    INCREF_V rbx, rcx
     mov rax, [gs:ThreadState.marshal_ref_count]
     mov rcx, [gs:ThreadState.marshal_refs]
     mov [rcx + rax*8], rbx
     inc rax
     mov [gs:ThreadState.marshal_ref_count], rax
 
-    pop r12
     pop rbx
     leave
     ret
@@ -464,13 +459,12 @@ DEF_FUNC marshal_read_object
 
 ;--------------------------------------------------------------------------
 ; mfinish: common epilogue for marshal_read_object
-; rax = the result payload, rdx = tag, r12 = FLAG_REF flag
+; rax = the result Value, r12 = FLAG_REF flag
 ;--------------------------------------------------------------------------
 ; The way out for a refusal that has already been recorded: no result, and
 ; nothing of this object's to release, because nothing of it was built.
 mdo_soft_fail:
     xor eax, eax
-    xor edx, edx
     pop r12
     pop rbx
     leave
@@ -497,13 +491,12 @@ mfinish:
     ; If FLAG_REF was set, add to reference list
     test r12d, r12d
     jz .no_add_ref
-    push rdx                   ; save tag
-    push rax                   ; save payload
-    mov rdi, rax               ; payload
-    mov rsi, rdx               ; tag
+    push rax                   ; save Value
+    sub rsp, 8                 ; 16-align rsp before call
+    mov rdi, rax               ; Value
     call marshal_add_ref
+    add rsp, 8
     pop rax
-    pop rdx                    ; restore tag
 .no_add_ref:
     pop r12
     pop rbx
@@ -514,8 +507,7 @@ mfinish:
 ; TYPE_NONE handler
 ;--------------------------------------------------------------------------
 mdo_none:
-    xor eax, eax
-    RET_NONE
+    lea rax, [rel none_singleton]
     jmp mfinish
 
 ;--------------------------------------------------------------------------
@@ -525,7 +517,6 @@ mdo_ellipsis:
     extern ellipsis_singleton
     lea rax, [rel ellipsis_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     jmp mfinish
 
 ;--------------------------------------------------------------------------
@@ -533,7 +524,6 @@ mdo_ellipsis:
 ;--------------------------------------------------------------------------
 mdo_true:
     lea rax, [rel bool_true]
-    mov edx, TAG_PTR
     jmp mfinish
 
 ;--------------------------------------------------------------------------
@@ -541,14 +531,13 @@ mdo_true:
 ;--------------------------------------------------------------------------
 mdo_false:
     lea rax, [rel bool_false]
-    mov edx, TAG_PTR
     jmp mfinish
 
 ;--------------------------------------------------------------------------
 ; TYPE_NULL handler - return NULL pointer
 ;--------------------------------------------------------------------------
 mdo_null:
-    RET_NULL
+    xor eax, eax
     jmp mfinish
 
 ;--------------------------------------------------------------------------
@@ -558,6 +547,7 @@ mdo_int:
     call marshal_read_long
     movsx rdi, eax             ; sign-extend to 64-bit
     call int_from_i64
+    V_PACK rax, rdx
     jmp mfinish
 
 ;--------------------------------------------------------------------------
@@ -567,6 +557,7 @@ mdo_int64:
     call marshal_read_long64
     mov rdi, rax
     call int_from_i64
+    V_PACK rax, rdx
     jmp mfinish
 
 ;--------------------------------------------------------------------------
@@ -641,6 +632,7 @@ mdo_long:
     ; Create int object
     mov rdi, r15
     call int_from_i64
+    V_PACK rax, rdx
 
     add rsp, 24
     pop r15
@@ -746,8 +738,7 @@ mdo_long:
     ; GMP for the life of the program.
     mov rdi, r15
     extern int_shrink
-    call int_shrink             ; -> rax, a Value: the same object made
-    mov edx, TAG_PTR            ; compact, or an immediate with the object freed
+    call int_shrink             ; -> rax, a Value: compact or immediate
     add rsp, 24
     pop r15
     pop r14
@@ -756,13 +747,13 @@ mdo_long:
 
 ;--------------------------------------------------------------------------
 ; TYPE_BINARY_FLOAT handler: read 8 bytes as double
-; Stub: skip 8 bytes and return None
 ;--------------------------------------------------------------------------
 mdo_binary_float:
     call marshal_read_long64   ; rax = 8 bytes (IEEE 754 double bits)
     movq xmm0, rax            ; move int64 bits to xmm0 as double
     extern float_from_f64
     call float_from_f64
+    V_PACK rax, rdx
     jmp mfinish
 
 ;--------------------------------------------------------------------------
@@ -783,8 +774,7 @@ mdo_binary_complex:
     movq xmm0, rax
     extern complex_from_doubles
     call complex_from_doubles
-    mov edx, TAG_PTR           ; a complex is a heap object; the pointer is
-    jmp mfinish                ; its own Value
+    jmp mfinish                ; a complex is a heap object; the pointer is its own Value
 
 ;--------------------------------------------------------------------------
 ; TYPE_SHORT_ASCII / TYPE_SHORT_ASCII_INTERNED handler
@@ -911,7 +901,6 @@ mdo_bytes:
 
     pop r13
     pop r12                    ; restore FLAG_REF
-    mov edx, TAG_PTR
     jmp mfinish
 
 ;--------------------------------------------------------------------------
@@ -930,7 +919,6 @@ mdo_small_tuple:
     test r12d, r12d
     jz .stuple_no_reserve
     xor edi, edi               ; NULL placeholder
-    xor esi, esi               ; TAG_NULL
     call marshal_add_ref
     mov rax, [gs:ThreadState.marshal_ref_count]
     dec rax
@@ -957,23 +945,10 @@ mdo_small_tuple:
     jne .stuple_done
     cmp r15, r13
     jge .stuple_done
-    push r13
-    push r14
-    push r15
-    sub rsp, 8                 ; the arm's own frame is 16-aligned, so three
-                               ; pushes leave this call eight bytes out -- and
-                               ; a TYPE_LONG element reaches GMP through it
     call marshal_read_object
-    add rsp, 8
-    pop r15
-    pop r14
-    pop r13
-    ; Store element in tuple (tag in rdx from marshal_read_object)
-    mov r8, [r14 + PyTupleObject.ob_item]       ; payloads
-    mov rcx, r15
-    shl rcx, 3                 ; index * 8
-    V_PACK rax, rdx
-    mov [r8 + rcx], rax
+    ; Store Value element in tuple
+    mov r8, [r14 + PyTupleObject.ob_item]
+    mov [r8 + r15*8], rax
     inc r15
     jmp .stuple_loop
 
@@ -989,7 +964,6 @@ mdo_small_tuple:
     call obj_incref            ; refs array takes ownership of real object
 .stuple_no_fixup:
     mov rax, r14               ; return the tuple
-    mov edx, TAG_PTR
     add rsp, 16
     pop r15
     pop r14
@@ -1013,7 +987,6 @@ mdo_tuple:
     test r12d, r12d
     jz .tuple_no_reserve
     xor edi, edi               ; NULL placeholder
-    xor esi, esi               ; TAG_NULL
     call marshal_add_ref
     mov rax, [gs:ThreadState.marshal_ref_count]
     dec rax
@@ -1040,23 +1013,10 @@ mdo_tuple:
     jne .tuple_done
     cmp r15, r13
     jge .tuple_done
-    push r13
-    push r14
-    push r15
-    sub rsp, 8                 ; the arm's own frame is 16-aligned, so three
-                               ; pushes leave this call eight bytes out -- and
-                               ; a TYPE_LONG element reaches GMP through it
     call marshal_read_object
-    add rsp, 8
-    pop r15
-    pop r14
-    pop r13
-    ; Store element in tuple (tag in rdx from marshal_read_object)
-    mov r8, [r14 + PyTupleObject.ob_item]       ; payloads
-    mov rcx, r15
-    shl rcx, 3                 ; index * 8
-    V_PACK rax, rdx
-    mov [r8 + rcx], rax
+    ; Store Value element in tuple
+    mov r8, [r14 + PyTupleObject.ob_item]
+    mov [r8 + r15*8], rax
     inc r15
     jmp .tuple_loop
 
@@ -1072,7 +1032,6 @@ mdo_tuple:
     call obj_incref            ; refs array takes ownership of real object
 .tuple_no_fixup:
     mov rax, r14
-    mov edx, TAG_PTR
     add rsp, 16
     pop r15
     pop r14
@@ -1093,7 +1052,6 @@ mdo_ref:
     mov rcx, [gs:ThreadState.marshal_refs]
     mov rax, [rcx + rdi*8]
     INCREF_V rax, rdx
-    V_UNPACK rax, rdx
 .ref_done:
     jmp mfinish
 
@@ -1170,7 +1128,6 @@ mdo_code:
     test r12d, r12d
     jz .code_no_placeholder
     xor edi, edi               ; NULL placeholder
-    xor esi, esi               ; TAG_NULL
     call marshal_add_ref
     mov rax, [gs:ThreadState.marshal_ref_count]
     dec rax
@@ -1194,67 +1151,57 @@ mdo_code:
     mov [rsp + 12], eax
 
     call marshal_read_object   ; co_code
-    cmp edx, TAG_PTR
-    jne .code_bad_field         ; an immediate is not an object, and
-    mov [rsp + 16], rax         ; the slot must never hold one: the
-                                ; failure path releases what it finds
+    V_TEST_PTR rax, rcx
+    ja .code_bad_field         ; NULL or immediate is not an object
+    mov [rsp + 16], rax
 
     call marshal_read_object   ; co_consts
-    cmp edx, TAG_PTR
-    jne .code_bad_field         ; an immediate is not an object, and
-    mov [rsp + 24], rax         ; the slot must never hold one: the
-                                ; failure path releases what it finds
+    V_TEST_PTR rax, rcx
+    ja .code_bad_field
+    mov [rsp + 24], rax
 
     call marshal_read_object   ; co_names
-    cmp edx, TAG_PTR
-    jne .code_bad_field         ; an immediate is not an object, and
-    mov [rsp + 32], rax         ; the slot must never hold one: the
-                                ; failure path releases what it finds
+    V_TEST_PTR rax, rcx
+    ja .code_bad_field
+    mov [rsp + 32], rax
 
     call marshal_read_object   ; co_localsplusnames
-    cmp edx, TAG_PTR
-    jne .code_bad_field         ; an immediate is not an object, and
-    mov [rsp + 40], rax         ; the slot must never hold one: the
-                                ; failure path releases what it finds
+    V_TEST_PTR rax, rcx
+    ja .code_bad_field
+    mov [rsp + 40], rax
 
     call marshal_read_object   ; co_localspluskinds
-    cmp edx, TAG_PTR
-    jne .code_bad_field         ; an immediate is not an object, and
-    mov [rsp + 48], rax         ; the slot must never hold one: the
-                                ; failure path releases what it finds
+    V_TEST_PTR rax, rcx
+    ja .code_bad_field
+    mov [rsp + 48], rax
 
     call marshal_read_object   ; co_filename
-    cmp edx, TAG_PTR
-    jne .code_bad_field         ; an immediate is not an object, and
-    mov [rsp + 56], rax         ; the slot must never hold one: the
-                                ; failure path releases what it finds
+    V_TEST_PTR rax, rcx
+    ja .code_bad_field
+    mov [rsp + 56], rax
 
     call marshal_read_object   ; co_name
-    cmp edx, TAG_PTR
-    jne .code_bad_field         ; an immediate is not an object, and
-    mov [rsp + 64], rax         ; the slot must never hold one: the
-                                ; failure path releases what it finds
+    V_TEST_PTR rax, rcx
+    ja .code_bad_field
+    mov [rsp + 64], rax
 
     call marshal_read_object   ; co_qualname
-    cmp edx, TAG_PTR
-    jne .code_bad_field         ; an immediate is not an object, and
-    mov [rsp + 72], rax         ; the slot must never hold one: the
-                                ; failure path releases what it finds
+    V_TEST_PTR rax, rcx
+    ja .code_bad_field
+    mov [rsp + 72], rax
 
     call marshal_read_long     ; co_firstlineno
     mov [rsp + 116], eax
 
     call marshal_read_object   ; co_linetable
-    cmp edx, TAG_PTR
-    jne .code_bad_field         ; an immediate is not an object, and
-    mov [rsp + 80], rax         ; the slot must never hold one: the
-                                ; failure path releases what it finds
+    V_TEST_PTR rax, rcx
+    ja .code_bad_field
+    mov [rsp + 80], rax
 
     call marshal_read_object   ; co_exceptiontable
-    cmp edx, TAG_PTR
-    jne .code_bad_field         ; an immediate is not an object, and
-    mov [rsp + 88], rax         ; the slot must never hold one: the
-                                ; failure path releases what it finds
+    V_TEST_PTR rax, rcx
+    ja .code_bad_field
+    mov [rsp + 88], rax
 
     ; Validate each field's concrete type: .pyc files on disk are untrusted,
     ; so reject mismatched types here rather than letting eval_frame crash on
@@ -1333,7 +1280,6 @@ mdo_code:
     cmp rax, 96
     jb .code_free_loop
     xor eax, eax
-    xor edx, edx
     add rsp, 136
     pop r15
     pop r14
@@ -1486,7 +1432,6 @@ mdo_code:
 .code_no_fixup:
 
     mov rax, r13               ; return code object
-    mov edx, TAG_PTR
 
     add rsp, 136
     pop r15
@@ -1613,7 +1558,6 @@ mdo_list:
     test r12d, r12d
     jz .mlist_no_reserve
     xor edi, edi
-    xor esi, esi
     call marshal_add_ref
     mov rax, [gs:ThreadState.marshal_ref_count]
     dec rax
@@ -1656,41 +1600,21 @@ mdo_list:
     jne .mlist_done
     cmp r15, r13
     jge .mlist_done
-    push r13
-    push r14
-    push r15
-    sub rsp, 8                 ; the arm's own frame is 16-aligned, so three
-                               ; pushes leave this call eight bytes out -- and
-                               ; a TYPE_LONG element reaches GMP through it
     call marshal_read_object
-    add rsp, 8
-    pop r15
-    pop r14
-    pop r13
-    push r13
-    push r14
-    push r15
-    push rdx
     push rax
-    sub rsp, 8                 ; five pushes, so the calls below need the pad
+    sub rsp, 8                 ; 16-align rsp across list_append & DECREF_V
     mov rdi, r14
     mov rsi, rax
-    V_PACK rsi, rdx
     extern list_append
     call list_append
-    add rsp, 8
-    pop rdi
-    pop rsi
-    DECREF_VAL rdi, rsi        ; list_append took its own reference
-    pop r15
-    pop r14
-    pop r13
+    mov rdi, [rsp + 8]
+    DECREF_V rdi, rsi          ; list_append took its own reference
+    add rsp, 16
     inc r15
     jmp .mlist_loop
 
 .mlist_done:
     mov rax, r14
-    mov edx, TAG_PTR
     add rsp, 16
     pop r15
     pop r14
@@ -1712,7 +1636,6 @@ mdo_dict:
     test r12d, r12d
     jz .mdict_no_reserve
     xor edi, edi
-    xor esi, esi
     call marshal_add_ref
     mov rax, [gs:ThreadState.marshal_ref_count]
     dec rax
@@ -1762,10 +1685,8 @@ mdo_dict:
     push r13
     push r14
     call marshal_read_object
-    V_PACK rax, rdx
     mov r15, rax               ; the key
     call marshal_read_object
-    V_PACK rax, rdx
     mov r13, rax               ; the value
     mov rdi, [rsp]             ; the dict
     mov rsi, r15
@@ -1782,7 +1703,6 @@ mdo_dict:
 
 .mdict_done:
     mov rax, r14
-    mov edx, TAG_PTR
     add rsp, 16
     pop r15
     pop r14
@@ -1808,8 +1728,9 @@ mdo_set_common:
     test r12d, r12d
     jz .fset_no_reserve
     xor edi, edi               ; NULL placeholder
-    xor esi, esi               ; TAG_NULL
+    sub rsp, 8                 ; align rsp (push 0/1 left arm frame 8 mod 16)
     call marshal_add_ref
+    add rsp, 8
     mov rax, [gs:ThreadState.marshal_ref_count]
     dec rax
     mov [rsp + 8], rax         ; save ref index for fixup
@@ -1822,7 +1743,9 @@ mdo_set_common:
     mov r13, rax
 
     ; Allocate set
+    sub rsp, 8                 ; 16-align rsp
     call set_new
+    add rsp, 8
     mov r14, rax               ; r14 = set
 
     ; Read elements and add them
@@ -1834,38 +1757,18 @@ mdo_set_common:
     jne .fset_done
     cmp r15, r13
     jge .fset_done
-    push r13
-    push r14
-    push r15
-    sub rsp, 8                 ; the arm's own frame is 16-aligned, so three
-                               ; pushes leave this call eight bytes out -- and
-                               ; a TYPE_LONG element reaches GMP through it
+    sub rsp, 8                 ; 16-align rsp (arm frame is 8 mod 16)
     call marshal_read_object
     add rsp, 8
-    pop r15
-    pop r14
-    pop r13
 
     ; Add element to set (set_add does INCREF, marshal gave us owned ref)
-    push r13
-    push r14
-    push r15
-    push rdx                   ; save element tag
-    push rax                   ; save element payload
-    sub rsp, 8                 ; five pushes, so the calls below need the pad;
-                               ; set_add hashes its element, and hashing a
-                               ; big integer reaches GMP
+    push rax                   ; save element Value + 16-align rsp
     mov rdi, r14               ; set
-    mov rsi, rax               ; element
-    V_PACK rsi, rdx            ; set_add takes a key Value
+    mov rsi, rax               ; element Value
     call set_add
+    mov rdi, [rsp]             ; element Value
+    DECREF_V rdi, rsi          ; compensate for set_add's INCREF
     add rsp, 8
-    pop rdi                    ; element payload
-    pop rsi                    ; element tag
-    DECREF_VAL rdi, rsi        ; compensate for set_add's INCREF
-    pop r15
-    pop r14
-    pop r13
 
     inc r15
     jmp .fset_loop
@@ -1889,7 +1792,6 @@ mdo_set_common:
     mov [r14 + PyObject.ob_type], rax
 .fset_is_set:
     mov rax, r14               ; return the set/frozenset
-    mov edx, TAG_PTR
     add rsp, 16
     pop r15
     pop r14
@@ -2131,7 +2033,6 @@ DEF_FUNC marshal_loads_fn, MLW_FRAME
     ret
 .ml_audit_fail:
     xor eax, eax
-    xor edx, edx
     leave
     ret
 END_FUNC marshal_loads_fn
@@ -2191,8 +2092,6 @@ DEF_FUNC marshal_loads_noaudit, ML_FRAME
     call marshal_init_refs
 
     call marshal_read_object
-    ; marshal_read_object returns a (payload, tag) pair; pack into a Value.
-    V_PACK rax, rdx
     mov rbx, rax
 
     ; The refs array owns a reference to everything the stream named; give
@@ -2381,7 +2280,8 @@ DEF_FUNC marshal_module_init, 24        ; + 1 push = 32, 16-aligned
     call dict_set_str
     pop rdi
     call obj_decref
-    add rsp, 8
+    pop rdi
+    DECREF_V rdi, rcx
 
     mov rax, rbx
     pop rbx
