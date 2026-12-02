@@ -1527,6 +1527,12 @@ TYPE_FLAG_GETATTRIBUTE_OVERRIDDEN equ 0x0008
 ; one.  Maintained beside TYPE_FLAG_GETATTRIBUTE_OVERRIDDEN.
 TYPE_FLAG_MRO_HAS_DATA_DESCR equ 0x0010
 TYPE_FLAG_BUILTIN_FUNC equ 0x0020
+; Set lazily on ob_type->tp_flags when weakref_make attaches a weakref to an
+; instance of this type (and propagated across __class__ assignment).  Lets
+; obj_dealloc skip weakref_clear_for for every type that has never been
+; weak-referenced (including all non-weakrefable builtins: tuple, str, slice,
+; int, float, dict, list, bytes).
+TYPE_FLAG_WEAKREF      equ 0x0040
 TYPE_FLAG_INT_SUBCLASS equ 0x0100
 TYPE_FLAG_STR_SUBCLASS equ 0x0200
 TYPE_FLAG_LIST_SUBCLASS equ 0x0400

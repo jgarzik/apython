@@ -1395,43 +1395,91 @@ DEF_FUNC str_method_join
     mov rsi, [rbp - SJ_CPLEN]
     call str_alloc_bytes
     mov [rbp - SJ_RESULT], rax
-    lea rax, [rax + PyStrObject.data]
-    mov [rbp - SJ_BUF], rax     ; the write cursor's base
-    mov qword [rbp - SJ_POS], 0 ; write_pos = 0
+    lea r15, [rax + PyStrObject.data] ; r15 = live write cursor
 
     ; Second pass: copy data
     xor ecx, ecx
+    test r14, r14
+    jnz .join_copy_loop
+
+    ; Fast path: empty separator ("".join(seq)) — skip separator entirely
+    ; and inline 1-byte item copies without calling ap_memcpy.
+    mov r10, [r12 + PyListObject.ob_item]
+.join_empty_sep_loop:
+    cmp rcx, r13
+    jge .join_make_str
+    mov rax, [r10 + rcx * 8]
+    mov rdx, [rax + PyStrObject.ob_size]
+    cmp rdx, 1
+    jne .join_es_not1
+    mov al, [rax + PyStrObject.data]
+    mov [r15], al
+    inc r15
+    inc rcx
+    jmp .join_empty_sep_loop
+.join_es_not1:
+    test rdx, rdx
+    jz .join_es_next
+    push rcx
+    push rdx
+    mov rdi, r15
+    lea rsi, [rax + PyStrObject.data]
+    call ap_memcpy
+    pop rdx
+    pop rcx
+    add r15, rdx
+    mov r10, [r12 + PyListObject.ob_item]
+.join_es_next:
+    inc rcx
+    jmp .join_empty_sep_loop
+
 .join_copy_loop:
     cmp rcx, r13
     jge .join_make_str
-    push rcx
 
-    ; If not the first item, copy separator
+    ; If not the first item, copy non-empty separator (inline 1-byte sep)
     test rcx, rcx
     jz .join_no_sep
-
-    mov rdi, [rbp - SJ_BUF]
-    add rdi, [rbp - SJ_POS]
+    cmp r14, 1
+    jne .join_sep_memcpy
+    mov al, [rbx + PyStrObject.data]
+    mov [r15], al
+    inc r15
+    jmp .join_no_sep
+.join_sep_memcpy:
+    push rcx
+    sub rsp, 8
+    mov rdi, r15
     lea rsi, [rbx + PyStrObject.data]
     mov rdx, r14
     call ap_memcpy
-    add [rbp - SJ_POS], r14
+    add rsp, 8
+    pop rcx
+    add r15, r14
 
 .join_no_sep:
-    mov rcx, [rsp]          ; reload index
     mov rax, [r12 + PyListObject.ob_item]
     mov rax, [rax + rcx * 8]    ; item payload
-
-    ; Heap string element
     mov rdx, [rax + PyStrObject.ob_size]
-    push rdx                ; save item_len
-    mov rdi, [rbp - SJ_BUF]
-    add rdi, [rbp - SJ_POS]
+    cmp rdx, 1
+    jne .join_item_not1
+    mov al, [rax + PyStrObject.data]
+    mov [r15], al
+    inc r15
+    inc rcx
+    jmp .join_copy_loop
+.join_item_not1:
+    test rdx, rdx
+    jz .join_item_next
+    push rcx
+    push rdx
+    mov rdi, r15
     lea rsi, [rax + PyStrObject.data]
     call ap_memcpy
-    pop rdx                 ; item_len
-    add [rbp - SJ_POS], rdx
+    pop rdx
     pop rcx
+    add r15, rdx
+.join_item_next:
     inc rcx
     jmp .join_copy_loop
 

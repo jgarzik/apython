@@ -793,16 +793,24 @@ DEF_FUNC dict_lookup, DL_FRAME
     jne .dl_hash_generic
     ; The hash is cached in the string itself, so the indirect obj_hash call
     ; is pure overhead once it has been taken.  -1 is the "not yet" sentinel;
-    ; fall through to obj_hash to compute and cache it the first time.
+    ; compute/cache it via str_hash and STILL enter .dls_probe when dk_kind!=0.
     mov rax, [rsi + PyStrObject.ob_hash]
     cmp rax, -1
-    je .dl_hash_generic
+    je .dl_str_hash
+.dl_str_have_hash:
     mov [rbp - DL_HASH], rax
     OBJ_LOCK rdi
     cmp qword [rdi + PyDictObject.dk_kind], 0
     je .dl_generic_setup        ; a key of some other type is in the table
     DL_SETUP
     jmp .dls_probe
+
+.dl_str_hash:
+    extern str_hash
+    mov rdi, rsi
+    call str_hash               ; exact str: never fails, caches ob_hash
+    mov rdi, [rbp - DL_DICT]
+    jmp .dl_str_have_hash
 
 .dl_int_key:
     mov rax, rsi

@@ -47,7 +47,18 @@ DEF_FUNC_BARE op_binary_op_add_int
     add rax, rdx
     sub rax, [rel v_int_bias]
     cmp rax, [rel v_int_lo]
-    jb .add_int_deopt
+    jb .add_int_box
+    VREPLACE2 rax
+    add rbx, 2                 ; skip CACHE
+    DISPATCH
+.add_int_box:
+    ; Two SmallInts whose sum overflows 51 bits always fit signed int64; box
+    ; inline instead of deoptimizing back to BINARY_OP (122).
+    PUBLISH_FRAME
+    sub rax, [rel v_int_bias]
+    mov rdi, rax
+    extern val_from_i64
+    call val_from_i64
     VREPLACE2 rax
     add rbx, 2                 ; skip CACHE
     DISPATCH
@@ -76,8 +87,19 @@ DEF_FUNC_BARE op_binary_op_subtract_int
     sub rdx, rax
     add rdx, [rel v_int_bias]
     cmp rdx, [rel v_int_lo]
-    jb .sub_int_deopt
+    jb .sub_int_box
     VREPLACE2 rdx
+    add rbx, 2                 ; skip CACHE
+    DISPATCH
+.sub_int_box:
+    ; Two SmallInts whose difference overflows 51 bits always fit signed int64;
+    ; box inline instead of deoptimizing back to BINARY_OP (122).
+    PUBLISH_FRAME rax
+    sub rdx, [rel v_int_bias]
+    mov rdi, rdx
+    extern val_from_i64
+    call val_from_i64
+    VREPLACE2 rax
     add rbx, 2                 ; skip CACHE
     DISPATCH
 .sub_int_deopt:
@@ -186,7 +208,19 @@ DEF_FUNC_BARE op_binary_op_multiply_int
     jo .mul_int_deopt
     ; CPython needs no overflow check here at all -- 30 + 30 fits an int64.
     ; +-2^50 does not, so both the `jo` and the range test are real work.
-    V_FROM_I64 rax, rdx, .mul_int_deopt
+    ; When the product fits signed int64 but overflows 51-bit SmallInt (e.g.
+    ; LCG s * 1103515245), box inline via val_from_i64 instead of deoptimizing
+    ; back to BINARY_OP (122), which would immediately re-specialize on the
+    ; next iteration and ping-pong on every loop step.
+    V_FROM_I64 rax, rdx, .mul_int_box
+    VREPLACE2 rax
+    add rbx, 2                 ; skip CACHE
+    DISPATCH
+.mul_int_box:
+    PUBLISH_FRAME
+    mov rdi, rax
+    extern val_from_i64
+    call val_from_i64
     VREPLACE2 rax
     add rbx, 2                 ; skip CACHE
     DISPATCH

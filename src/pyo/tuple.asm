@@ -278,11 +278,7 @@ DEF_FUNC tuple_dealloc, 8            ; 3 pushes, so rsp is 16-aligned
 .try_push:
     cmp dword [rcx + TUPLE_POOL_COUNT], TUPLE_POOL_MAX
     jge .free_self
-    ; Untrack from GC before pooling
-    push rcx              ; save pool head ptr (caller-saved, clobbered by gc_untrack)
-    mov rdi, rbx
-    call gc_untrack
-    pop rcx               ; restore pool head ptr
+    ; obj_dealloc already untracked this GC object before calling tp_dealloc.
     ; Push to pool: reuse dead object header word at +0 as next-pointer
     mov rdx, [rcx + TUPLE_POOL_HEAD]
     mov [rbx], rdx

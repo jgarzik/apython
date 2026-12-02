@@ -190,29 +190,31 @@ DEF_FUNC_BARE obj_dealloc
     ; object tracked). gc_untrack is idempotent for gc_dealloc below.
     mov rax, [rbx + PyObject.ob_type]
     test rax, rax
-    jz .no_untrack
+    jz .just_free
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HAVE_GC
     jz .no_untrack
     mov rdi, rbx
     call gc_untrack
+    mov rax, [rbx + PyObject.ob_type]
 .no_untrack:
 
     ; Weak references to this object have to be emptied, and their callbacks
-    ; run, before it is freed.  The links live in a side table rather than in
-    ; the object, so the check is one compare against a counter that stays
-    ; zero in a program that makes no weak references.
+    ; run, before it is freed.  TYPE_FLAG_WEAKREF is set lazily when a weakref
+    ; is attached to an instance of this type, so non-weakrefable builtins
+    ; (tuple, str, slice, int, float, dict, list, bytes) and never-weakref'd
+    ; types skip the side-table probe entirely.
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_WEAKREF
+    jz .no_weakrefs
     extern weakref_live
     cmp qword [rel weakref_live], 0
     je .no_weakrefs
     extern weakref_clear_for
     mov rdi, rbx
     call weakref_clear_for
+    mov rax, [rbx + PyObject.ob_type]
 .no_weakrefs:
 
     ; Get type's tp_dealloc
-    mov rax, [rbx + PyObject.ob_type]
-    test rax, rax
-    jz .just_free
     mov rax, [rax + PyTypeObject.tp_dealloc]
     test rax, rax
     jz .just_free

@@ -1683,6 +1683,124 @@ END_FUNC op_build_slice
 ;; Creates a slice(start, stop), calls mp_subscript(obj, slice).
 ;; ============================================================================
 DEF_FUNC op_binary_slice, BSLC_FRAME
+    ; Fast path: exact ASCII str with SmallInt or None start/stop bounds.
+    ; Skips PySliceObject allocation, GC track/untrack, and mp_subscript.
+    mov rax, [r13 - 24]             ; obj
+    V_TEST_PTR rax, rcx
+    ja .bslc_slow
+    extern str_type
+    lea rcx, [rel str_type]
+    cmp [rax + PyObject.ob_type], rcx
+    jne .bslc_slow
+    mov r8, [rax + PyStrObject.ob_size]
+    cmp r8, [rax + PyStrObject.ob_length]
+    jne .bslc_slow                  ; non-ASCII: fall through to str_getslice
+
+    ; Decode start ([r13 - 16]) -> rdi in [0..len]
+    mov rdi, [r13 - 16]
+    V_IS_INT rdi, rcx
+    jae .bslc_start_int
+    lea rcx, [rel none_singleton]
+    cmp rdi, rcx
+    jne .bslc_slow
+    xor edi, edi
+    jmp .bslc_check_stop
+.bslc_start_int:
+    V_TO_I64 rdi
+    test rdi, rdi
+    jns .bslc_start_hi
+    add rdi, r8
+    jns .bslc_check_stop
+    xor edi, edi
+    jmp .bslc_check_stop
+.bslc_start_hi:
+    cmp rdi, r8
+    jle .bslc_check_stop
+    mov rdi, r8
+
+.bslc_check_stop:
+    ; Decode stop ([r13 - 8]) -> rsi in [0..len]
+    mov rsi, [r13 - 8]
+    V_IS_INT rsi, rcx
+    jae .bslc_stop_int
+    lea rcx, [rel none_singleton]
+    cmp rsi, rcx
+    jne .bslc_slow
+    mov rsi, r8
+    jmp .bslc_have_bounds
+.bslc_stop_int:
+    V_TO_I64 rsi
+    test rsi, rsi
+    jns .bslc_stop_hi
+    add rsi, r8
+    jns .bslc_have_bounds
+    xor esi, esi
+    jmp .bslc_have_bounds
+.bslc_stop_hi:
+    cmp rsi, r8
+    jle .bslc_have_bounds
+    mov rsi, r8
+
+.bslc_have_bounds:
+    ; rax = exact ASCII str, r8 = len, rdi = start, rsi = stop.
+    ; start and stop are SmallInt or immortal None (no DECREF required).
+    sub rsi, rdi                    ; rsi = slice_len
+    jle .bslc_str_empty
+    cmp rsi, 1
+    je .bslc_str_one
+    cmp rsi, r8
+    je .bslc_str_full
+
+    ; Substring of length >= 2: allocate via str_new_slice (no rescan).
+    PUBLISH_FRAME
+    mov [rbp - BSLC_OBJ], rax
+    mov rdx, rsi                    ; arg3 = byte length
+    mov rsi, rdi                    ; arg2 = byte start
+    mov rdi, rax                    ; arg1 = parent str
+    extern str_new_slice
+    call str_new_slice
+    sub r13, 16                     ; drop stop, start
+    mov [r13 - 8], rax              ; replace obj with result
+    mov rdi, [rbp - BSLC_OBJ]
+    DECREF_REG_VM rdi
+    leave
+    DISPATCH
+
+.bslc_str_one:
+    ; 1-byte ASCII slice: return immortal str_char_table singleton (pure leaf).
+    movzx ecx, byte [rax + PyStrObject.data + rdi]
+    shl rcx, 6                      ; * STR_CHAR_STRIDE (64)
+    extern str_char_table
+    lea rdx, [rel str_char_table]
+    add rdx, rcx
+    sub r13, 16
+    mov [r13 - 8], rdx
+    DECREF_REG_LEAF rax
+    leave
+    DISPATCH
+
+.bslc_str_full:
+    ; Full slice s[:] of exact str returns s itself (already owned on stack).
+    sub r13, 16
+    leave
+    DISPATCH
+
+.bslc_str_empty:
+    PUBLISH_FRAME
+    mov [rbp - BSLC_OBJ], rax
+    mov rdi, rax
+    xor esi, esi
+    xor edx, edx
+    extern str_new_slice
+    call str_new_slice
+    sub r13, 16
+    mov [r13 - 8], rax
+    mov rdi, [rbp - BSLC_OBJ]
+    DECREF_REG_VM rdi
+    leave
+    DISPATCH
+
+.bslc_slow:
     PUBLISH_FRAME
 
     ; Pop stop (TOS), start (TOS1), obj (TOS2)

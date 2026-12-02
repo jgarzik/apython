@@ -101,10 +101,7 @@ DEF_FUNC slice_dealloc, 8            ; 1 push, so rsp is 16-aligned
     mov rdi, [rbx + PySliceObject.step]
     DECREF_V rdi, rsi
 
-    ; Untrack from GC
-    mov rdi, rbx
-    call gc_untrack
-
+    ; obj_dealloc already untracked this GC object before calling tp_dealloc.
     ; Try to push to this thread's slice pool
     mov rdx, [gs:ThreadState.ts_self]
     cmp dword [rdx + ThreadState.ts_slice_pool_count], SLICE_POOL_MAX
