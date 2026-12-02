@@ -1045,15 +1045,14 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
     extern int_sub_new
     call int_sub_new
     push rax
-    push rdx
+    sub rsp, 8
     mov rdi, [rbp - IFB_VAL]
     DECREF_V rdi, rcx               ; int_sub_new took its own reference
-    pop rdx
+    add rsp, 8
     pop rax
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .ifb_plain:

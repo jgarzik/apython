@@ -76,7 +76,7 @@ section .text
 ;; ============================================================================
 
 ;; ============================================================================
-;; int_sub_new(rdi = type, rsi = args, rdx = nargs) -> (rax, rdx) value pair
+;; int_sub_new(rdi = type, rsi = args, rdx = nargs) -> rax = Value (or 0 on error)
 ;;
 ;; An int, or an instance of an int subclass carrying one.  It is what
 ;; `int(...)` does for such a type, reachable as a function so that
@@ -86,8 +86,7 @@ section .text
 ;; ============================================================================
 ISN_TYPE  equ 8
 ISN_VAL   equ 16
-ISN_TAG   equ 24
-ISN_FRAME equ 32          ; + 2 pushes = 48
+ISN_FRAME equ 16          ; + 2 pushes = 32, 16-aligned
 DEF_FUNC int_sub_new, ISN_FRAME
     push rbx
     push r12
@@ -95,11 +94,9 @@ DEF_FUNC int_sub_new, ISN_FRAME
     mov rdi, rsi
     mov rsi, rdx
     extern builtin_int_fn
-    call builtin_int_fn         ; err: .isn_fail, by the tag below
-    test edx, edx
-    jz .isn_fail
+    call builtin_int_fn
+    ERR_NULL .isn_fail
     mov [rbp - ISN_VAL], rax
-    mov [rbp - ISN_TAG], rdx
 
     ; int itself takes the bare value; a subclass wraps it.
     mov rbx, [rbp - ISN_TYPE]
@@ -113,15 +110,12 @@ DEF_FUNC int_sub_new, ISN_FRAME
     mov r12, rax
     mov qword [r12 + PyIntSubclassObject.inst_dict], 0
     mov rax, [rbp - ISN_VAL]
-    mov rdx, [rbp - ISN_TAG]
-    V_PACK rax, rdx
     mov [r12 + PyIntSubclassObject.int_value], rax   ; the reference transfers
     mov rdi, rbx
     INCREF rdi
     mov rdi, r12
     call gc_track
     mov rax, r12
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -129,14 +123,12 @@ DEF_FUNC int_sub_new, ISN_FRAME
 
 .isn_bare:
     mov rax, [rbp - ISN_VAL]
-    mov rdx, [rbp - ISN_TAG]
     pop r12
     pop rbx
     leave
     ret
 .isn_fail:
     xor eax, eax
-    xor edx, edx
     pop r12
     pop rbx
     leave

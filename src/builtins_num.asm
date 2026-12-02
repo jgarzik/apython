@@ -619,7 +619,7 @@ DEF_FUNC_BARE bool_type_call
     ret
 END_FUNC bool_type_call
 
-;; float_type_call(rdi = type, rsi = args, rdx = nargs) -> a fat pair
+;; float_type_call(rdi = type, rsi = args, rdx = nargs) -> rax = Value
 ;;
 ;; Preserves the type argument in rdi so `class F(float)` constructs a subclass
 ;; instance and runs its __init__.
@@ -638,28 +638,21 @@ DEF_FUNC float_type_call, FTC_FRAME
     ERR_NULL .ftc_fail
     lea rcx, [rel float_type]
     cmp [rbp - FTC_TYPE], rcx
-    je .ftc_plain               ; float() itself: unpack until tp_new uses Value
+    je .ftc_out                 ; float() itself: the immediate Value is the answer
 
     ; A subclass instance carries the double where float_to_f64 reads it,
-    ; at the base's own offset.  Returning a pointer here is what lets
-    ; type_call's two callers agree: .not_type_self packs the fat pair and
-    ; .nnf_check_base_new unpacks it as a Value, and only a pointer means
-    ; the same thing to both.
+    ; at the base's own offset.
     V_TO_F64 rax
     mov [rbp - FTC_BITS], rax
     mov rdi, [rbp - FTC_TYPE]
     call builtin_sub_alloc
     mov rcx, [rbp - FTC_BITS]
     mov [rax + PyFloatObject.value], rcx
-    mov edx, TAG_PTR
-    leave
-    ret
-.ftc_plain:
-    V_UNPACK rax, rdx
+.ftc_out:
     leave
     ret
 .ftc_fail:
-    RET_NULL
+    xor eax, eax
     leave
     ret
 END_FUNC float_type_call

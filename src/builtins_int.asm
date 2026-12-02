@@ -1317,8 +1317,9 @@ BI_BASE_ARG equ 16
     jmp .int_fail
 
 .int_ret:
-    ; Common epilogue: rax = payload, edx = tag (set by callee)
+    ; Common epilogue: pack (rax=payload, edx=tag) into a native Value.
     ; rbx was pushed after sub rsp, BI_FRAME, so it's at rbp - BI_FRAME - 8
+    V_PACK rax, rdx
     lea rsp, [rbp - BI_FRAME - 8]
     pop rbx
     leave

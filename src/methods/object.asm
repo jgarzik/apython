@@ -118,7 +118,6 @@ DEF_FUNC scalar_dunder_new
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .sdn_str:
@@ -142,26 +141,22 @@ DEF_FUNC scalar_dunder_new
     mov rdx, rsi
     mov rsi, r12
     call str_sub_new
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 ;; float and complex have constructors that already read the type they are
-;; handed, so the subclass arm is the same call as the base one.  Both return
-;; a fat pair, which the V_PACK below is exactly right for.
+;; handed, so the subclass arm is the same call as the base one.
 .sdn_float:
     extern float_type_call
     mov rdi, rbx
     mov rdx, rsi
     mov rsi, r12
-    call float_type_call        ; err: its (0, 0) is this function's own
+    call float_type_call        ; err: its 0 is this function's own
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .sdn_complex:
@@ -169,11 +164,10 @@ DEF_FUNC scalar_dunder_new
     mov rdi, rbx
     mov rdx, rsi
     mov rsi, r12
-    call complex_type_call      ; err: its (0, 0) is this function's own
+    call complex_type_call      ; err: its 0 is this function's own
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .sdn_bad:

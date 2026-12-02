@@ -1344,14 +1344,9 @@ DEF_FUNC type_call
     lea rcx, [rel type_call]
     cmp rax, rcx
     je .normal_type_call
-    ; Call the constructor: ctor(type, args, nargs).  It still returns a fat
-    ; pair, so tp_call has to pack it rather than tail-jump.
+    ; Tail-call the constructor: ctor(type, args, nargs) -> rax = Value.
     leave
-    sub rsp, 8                  ; keep the callee's rsp 16-byte aligned
-    call rax
-    add rsp, 8
-    V_PACK rax, rdx
-    ret
+    jmp rax
 
 .tc_no_constructor:
     ; A STATIC type with no tp_new and no base to inherit one from is a type
@@ -1484,7 +1479,7 @@ DEF_FUNC type_call
     mov rsi, r12
     mov rdx, r13
     call int_sub_new
-    test edx, edx
+    test rax, rax
     jz .int_sub_error
     mov r14, rax
     jmp .lookup_init
@@ -1520,8 +1515,7 @@ DEF_FUNC type_call
     mov rsi, r12
     mov rdx, r13
     call rax
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .int_sub_error
     mov r14, rax
     jmp .lookup_init
@@ -2080,7 +2074,7 @@ DEF_FUNC type_call
     mov rsi, r12
     mov rdx, r13
     call int_sub_new
-    test edx, edx
+    test rax, rax
     jz .int_sub_error
 .int_sub_epilogue:
     add rsp, 56                 ; undo the locals; must match the sub above
@@ -2090,7 +2084,6 @@ DEF_FUNC type_call
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; tp_call returns one Value
     ret
 .init_not_callable:
     ; The argument carve is on the stack and r14 is the instance: the exit a
