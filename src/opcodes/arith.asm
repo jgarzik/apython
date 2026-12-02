@@ -39,39 +39,19 @@ extern opcode_table
 extern opcode_dispatch_table
 
 ;; Stack layout constants for binary_op / compare_op generic paths.
-;; After 4 pushes: right, right_tag, left, left_tag
-;; Offsets relative to rsp immediately after the 4 pushes.
+;; After 4 pushes (32 bytes, 16-byte aligned):
 BO_RIGHT equ 0
-BO_RTAG  equ 8
-BO_LEFT  equ 16
-BO_LTAG  equ 24
-; The op index, pushed under the operands so the four offsets above are what
-; they always were.  It lived in r9d, which is caller-saved: the reflected
-; dunder call clobbers it, and that is the path every unsupported pair ends
-; up on -- so the message read binary_op_symbols[0] and every operator in the
-; interpreter reported itself as '+'.
-BO_OP    equ 40
-; The pad, put to work.  CPython's PyNumber_Add tries BOTH operands' nb_add --
-; the reflected half included -- before it falls back to the left's sq_concat,
-; and a sequence's sq_concat raises rather than declining, in this tree as in
-; CPython.  So the right operand has to be asked FIRST or it is never asked at
-; all.  This says "the right slot was tried for a concat; if it declined, the
-; left's sq_concat is still owed a turn", and .binop_try_dunder reads it.
-BO_SEQFB equ 32
-BO_SIZE  equ 48
-; op_compare_op saves the same four words in the same order and needs no op
-; index -- its own is in a register nothing calls across.  It had shared
-; BO_SIZE, so widening that one would have discarded two words it never
-; pushed.
-; ...and two words under them, so CO_SIZE is 48 rather than 32.  CO_EXC holds
-; the exception that was pending on the way IN, which is what tells a
-; comparison that DECLINED from one that RAISED: both report a NULL Value.
-; The second word is a pad.  Every `[rsp + BO_*]` in op_compare_op, and every
-; `sub rsp, 8` that aligns a call inside it, is written against a base of four
-; pushes from an aligned entry -- so anything added has to sit DEEPER than all
-; of them and has to come in pairs.
-CO_EXC   equ 32
-CO_SIZE  equ 48
+BO_LEFT  equ 8
+; The pad, put to work: "the right slot was tried for a concat; if it declined,
+; the left's sq_concat is still owed a turn" (.binop_try_dunder reads it).
+BO_SEQFB equ 16
+; The op index, pushed under the operands for the error path at the end.
+BO_OP    equ 24
+BO_SIZE  equ 32
+; op_compare_op shares BO_RIGHT (0) and BO_LEFT (8), with CO_EXC (the
+; exception pending on entry) and an alignment pad under them (32 bytes total).
+CO_EXC   equ 16
+CO_SIZE  equ 32
 
 ; Did the comparison just RAISE, or merely decline?
 ;
@@ -166,24 +146,17 @@ END_FUNC binop_is_number
 
 
 ;; ============================================================================
-;; binop_left_wrapper(rdi = left payload, rsi = left tag, edx = op index 0..25)
+;; binop_left_wrapper(rdi = left Value, edx = op index 0..25)
 ;;   -> rax = the slots.asm binary wrapper the LEFT operand's type holds for
 ;;      this op, or 0
-;;
-;; The question the slot alone can no longer answer.  Every heaptype that
-;; overrides an operator now holds the SAME function in its nb_ slot, so
-;; "which function is there" says nothing about which type defined what --
-;; only whether it is one of ours, and for which op.
 ;;
 ;; Clobbers rax, rcx and rdx only: op_binary_op keeps the slot offset in r8
 ;; and the op index in r9 across the call.
 ;; ============================================================================
 extern slot_binop_wrappers
 DEF_FUNC_BARE binop_left_wrapper
-    cmp rsi, TAG_PTR
-    jne .blw_no
-    test rdi, rdi
-    jz .blw_no
+    V_TEST_PTR rdi, rax
+    ja .blw_no
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_as_number]
     test rax, rax
@@ -204,59 +177,33 @@ DEF_FUNC_BARE binop_left_wrapper
 END_FUNC binop_left_wrapper
 
 ;; ============================================================================
-;; binop_subclass_first(rdi = left payload, rsi = left tag,
-;;                      rdx = right payload, rcx = right tag,
+;; binop_subclass_first(rdi = left Value, rsi = right Value,
 ;;                      r8 = the byte offset into PyNumberMethods,
 ;;                      r9 = the reflected dunder's C string, or 0)
 ;;   -> rax = a result VALUE with ecx = 1, ecx = 0 to carry on,
 ;;      or ecx = 2 when the reflected call raised
-;;
-;; The other half of CPython's binary_op1: when the right operand's type is a
-;; PROPER SUBCLASS of the left's and overrides the operator, the right side
-;; goes first.  1 + MyInt(2) for a MyInt defining __radd__ answered 3 here
-;; and answers 'MyInt.radd' in CPython.
-;;
-;; Only reached when the left operand is not a heaptype holding our own
-;; wrapper -- that wrapper runs the same rule itself, in
-;; slot_binop_reflect_first, because for two such types the slot functions
-;; are one object and CPython's `slotv != slotw` cannot separate them.
-;;
-;; The test here is likewise the reflected NAME rather than the slot pointer.
-;; A class defining only __radd__ inherits int's nb_add, where CPython's
-;; slot_nb_add serves both directions and so differs from long_add; and the
-;; reflected DUNDER is what has to run, not the inherited slot, which would
-;; simply add.
 ;; ============================================================================
 BSF_LEFT  equ 8
-BSF_LTAG  equ 16
-BSF_RIGHT equ 24
-BSF_RTAG  equ 32
-BSF_LTYPE equ 40
-BSF_RTYPE equ 48
-BSF_RNAME equ 56
-BSF_LMETH equ 64
-BSF_EXC   equ 72
-BSF_FRAME equ 80            ; + 0 pushes = 80
+BSF_RIGHT equ 16
+BSF_LTYPE equ 24
+BSF_RTYPE equ 32
+BSF_RNAME equ 40
+BSF_LMETH equ 48
+BSF_EXC   equ 56
+BSF_FRAME equ 64            ; + 0 pushes = 64
 extern eval_exception_unwind
 DEF_FUNC_LOCAL binop_subclass_first, BSF_FRAME
     mov [rbp - BSF_LEFT], rdi
-    mov [rbp - BSF_LTAG], rsi
-    mov [rbp - BSF_RIGHT], rdx
-    mov [rbp - BSF_RTAG], rcx
+    mov [rbp - BSF_RIGHT], rsi
     mov [rbp - BSF_RNAME], r9
     test r9, r9
     jz .bsf_no                  ; no reflected form for this operator
 
-    ; The operands arrive as (payload, tag) PAIRS, not as Values, so the tag
-    ; is what names the type -- and 1 + MyInt(2), the whole point of the
-    ; rule, has an immediate on the left with no ob_type to read.
-    mov esi, esi
     call binop_type_of
     test rax, rax
     jz .bsf_no
     mov [rbp - BSF_LTYPE], rax
     mov rdi, [rbp - BSF_RIGHT]
-    mov esi, [rbp - BSF_RTAG]
     call binop_type_of
     test rax, rax
     jz .bsf_no
@@ -303,19 +250,15 @@ DEF_FUNC_LOCAL binop_subclass_first, BSF_FRAME
     mov rdi, [rbp - BSF_RIGHT]
     mov rsi, [rbp - BSF_LEFT]
     mov rdx, [rbp - BSF_RNAME]
-    mov ecx, [rbp - BSF_LTAG]
-    V_PACK rsi, rcx
     extern dunder_call_2
     call dunder_call_2          ; err: 0, absent or raised, goes to .bsf_none_or_raised
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .bsf_none_or_raised
 
     extern notimpl_singleton
     lea rcx, [rel notimpl_singleton]
     cmp rax, rcx
     je .bsf_drop_notimpl
-    V_PACK rax, rdx
     mov ecx, 1
     leave
     ret
@@ -344,19 +287,15 @@ DEF_FUNC_LOCAL binop_subclass_first, BSF_FRAME
 END_FUNC binop_subclass_first
 
 ;; ============================================================================
-;; binop_type_of(rdi = payload, esi = tag) -> rax = the PyTypeObject*, or 0
-;; The type an operand names, immediates included.  .binop_left_type does the
-;; same thing inline; this is the callable form.
+;; binop_type_of(rdi = Value) -> rax = the PyTypeObject*, or 0
 ;; ============================================================================
 DEF_FUNC_LOCAL binop_type_of
-    cmp esi, TAG_SMALLINT
-    je .bto_int
-    cmp esi, TAG_FLOAT
-    je .bto_float
-    cmp esi, TAG_PTR
-    jne .bto_no
-    test rdi, rdi
-    jz .bto_no
+    V_IS_INT rdi, rax
+    jae .bto_int
+    V_IS_FLOAT rdi, rax
+    jb .bto_float
+    V_TEST_PTR rdi, rax
+    ja .bto_no
     mov rax, [rdi + PyObject.ob_type]
     leave
     ret
@@ -375,41 +314,29 @@ DEF_FUNC_LOCAL binop_type_of
 END_FUNC binop_type_of
 
 ;; ============================================================================
-;; cmp_subclass_first(rdi = left payload, esi = left tag,
-;;                    rdx = right payload, r8d = right tag,
+;; cmp_subclass_first(rdi = left Value, rsi = right Value,
 ;;                    r15d = the comparison op)
 ;;   -> rax = a result VALUE with edx = 1, edx = 0 to carry on,
 ;;      or edx = 2 when the reflected comparison raised
-;;
-;; CPython's do_richcompare prologue.  Unlike the arithmetic rule this one
-;; asks nothing about which method is overridden -- a proper subclass with a
-;; tp_richcompare is enough -- so it is the subtype test and the swapped op.
 ;; ============================================================================
 CSF_LEFT  equ 8
-CSF_LTAG  equ 16
-CSF_RIGHT equ 24
-CSF_RTAG  equ 32
-CSF_LTYPE equ 40
-CSF_RTYPE equ 48
-CSF_OP    equ 56
-CSF_EXC   equ 64
-CSF_FRAME equ 80            ; + 0 pushes = 80
+CSF_RIGHT equ 16
+CSF_LTYPE equ 24
+CSF_RTYPE equ 32
+CSF_OP    equ 40
+CSF_EXC   equ 48
+CSF_FRAME equ 64            ; + 0 pushes = 64
 DEF_FUNC_LOCAL cmp_subclass_first, CSF_FRAME
     mov [rbp - CSF_LEFT], rdi
-    mov [rbp - CSF_LTAG], rsi
-    mov [rbp - CSF_RIGHT], rdx
-    mov [rbp - CSF_RTAG], r8
+    mov [rbp - CSF_RIGHT], rsi
     mov [rbp - CSF_OP], r15
 
     ; A pointer on the right is the only shape that can be a subclass of
     ; anything: an immediate names a static type, and no static type here is
     ; a proper subclass of another.
-    cmp r8d, TAG_PTR
-    jne .csf_no
-    test rdx, rdx
-    jz .csf_no
+    V_TEST_PTR rsi, rax
+    ja .csf_no
 
-    mov esi, esi
     call binop_type_of
     test rax, rax
     jz .csf_no
@@ -448,48 +375,36 @@ DEF_FUNC_LOCAL cmp_subclass_first, CSF_FRAME
     jz .csf_no
     mov rdi, [rbp - CSF_RIGHT]
     mov rsi, [rbp - CSF_LEFT]
-    mov ecx, [rbp - CSF_LTAG]
-    V_PACK rsi, rcx
     extern dunder_call_2
     call dunder_call_2          ; err: 0, absent or raised, goes to .csf_none_or_raised
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .csf_none_or_raised
     extern notimpl_singleton
     lea rcx, [rel notimpl_singleton]
     cmp rax, rcx
     je .csf_drop_notimpl
-    V_PACK rax, rdx
     mov edx, 1
     mov r15, [rbp - CSF_OP]
     leave
     ret
 
 .csf_slot:
-    ; tp_richcompare(right Value, left Value, swapped_op) -- the shape
-    ; .cmp_do_call uses, with the operands the other way round.
+    ; tp_richcompare(right Value, left Value, swapped_op)
     DUNDER_EXC_SAVE [rbp - CSF_EXC]
     mov rax, [rbp - CSF_OP]
     lea rdx, [rel cmp_swap_table_shared]
-    mov r10d, [rdx + rax*4]
+    mov edx, [rdx + rax*4]
     mov rdi, [rbp - CSF_RIGHT]
-    mov rcx, [rbp - CSF_RTAG]
-    V_PACK rdi, rcx
     mov rsi, [rbp - CSF_LEFT]
-    mov rcx, [rbp - CSF_LTAG]
-    V_PACK rsi, rcx
-    mov edx, r10d
     mov rax, [rbp - CSF_RTYPE]
     mov rax, [rax + PyTypeObject.tp_richcompare]
     call rax
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .csf_none_or_raised
     extern notimpl_singleton
     lea rcx, [rel notimpl_singleton]
     cmp rax, rcx
     je .csf_drop_notimpl
-    V_PACK rax, rdx
     mov edx, 1
     mov r15, [rbp - CSF_OP]
     leave
@@ -532,9 +447,8 @@ section .text
 ;; op_binary_op(ecx=nb_op, stack: left, right) -> DISPATCH (pushes result; skips 2B cache)
 DEF_FUNC_BARE op_binary_op
     ; ecx = NB_* op code
-    ; Save the op index before pops (VPOP doesn't clobber ecx)
-    VPOP_VAL rsi, r8            ; rsi = right operand (b), r8 = right tag
-    VPOP_VAL rdi, r9            ; rdi = left operand (a), r9 = left tag
+    VPOP rsi                    ; rsi = right Value (b)
+    VPOP rdi                    ; rdi = left Value (a)
 
     ; Bools are heap singletons shaped like PyIntObject, so they arrive as
     ; TAG_PTR and the ordinary int path handles them -- no tag rewriting.
@@ -624,60 +538,72 @@ DEF_FUNC_BARE op_binary_op
 ;; case to fall out of -- unlike add, subtract and multiply.
 ;; ============================================================================
 .binop_try_smallint_and:
-    cmp r9d, TAG_SMALLINT
-    jne .binop_generic
-    cmp r8d, TAG_SMALLINT
-    jne .binop_generic
+    V_IS_INT rdi, r10
+    jb .binop_generic
+    V_IS_INT rsi, r10
+    jb .binop_generic
     mov rax, rdi
-    and rax, rsi
+    V_TO_I64 rax
+    mov r11, rsi
+    V_TO_I64 r11
+    and rax, r11
     mov byte [rbx - 2], OP_BINARY_OP_AND_INT
     VPUSH_INT rax, r15
     add rbx, 2
     DISPATCH
 
 .binop_try_smallint_or:
-    cmp r9d, TAG_SMALLINT
-    jne .binop_generic
-    cmp r8d, TAG_SMALLINT
-    jne .binop_generic
+    V_IS_INT rdi, r10
+    jb .binop_generic
+    V_IS_INT rsi, r10
+    jb .binop_generic
     mov rax, rdi
-    or rax, rsi
+    V_TO_I64 rax
+    mov r11, rsi
+    V_TO_I64 r11
+    or rax, r11
     mov byte [rbx - 2], OP_BINARY_OP_OR_INT
     VPUSH_INT rax, r15
     add rbx, 2
     DISPATCH
 
 .binop_try_smallint_xor:
-    cmp r9d, TAG_SMALLINT
-    jne .binop_generic
-    cmp r8d, TAG_SMALLINT
-    jne .binop_generic
+    V_IS_INT rdi, r10
+    jb .binop_generic
+    V_IS_INT rsi, r10
+    jb .binop_generic
     mov rax, rdi
-    xor rax, rsi
+    V_TO_I64 rax
+    mov r11, rsi
+    V_TO_I64 r11
+    xor rax, r11
     mov byte [rbx - 2], OP_BINARY_OP_XOR_INT
     VPUSH_INT rax, r15
     add rbx, 2
     DISPATCH
 
 .binop_try_smallint_mod:
-    cmp r9d, TAG_SMALLINT
-    jne .binop_generic
-    cmp r8d, TAG_SMALLINT
-    jne .binop_generic
-    test rsi, rsi
+    V_IS_INT rdi, r10
+    jb .binop_generic
+    V_IS_INT rsi, r10
+    jb .binop_generic
+    mov r11, rsi
+    V_TO_I64 r11
+    test r11, r11
     jz .binop_generic          ; zero divisor: the generic path raises
     mov rax, rdi
+    V_TO_I64 rax
     cqo
-    idiv rsi                   ; rdx = remainder, carrying the DIVIDEND's sign
+    idiv r11                   ; rdx = remainder, carrying the DIVIDEND's sign
     ; Python's % takes the sign of the DIVISOR, C's takes the dividend's, so
     ; a remainder that disagrees with the divisor gets the divisor added.  The
     ; result's magnitude is below the divisor's, so it stays an immediate.
     test rdx, rdx
     jz .binop_mod_done
-    mov rcx, rdx
-    xor rcx, rsi
+    mov r10, rdx
+    xor r10, r11
     jns .binop_mod_done        ; signs already agree
-    add rdx, rsi
+    add rdx, r11
 .binop_mod_done:
     mov rax, rdx
     mov byte [rbx - 2], OP_BINARY_OP_REMAINDER_INT
@@ -693,22 +619,26 @@ DEF_FUNC_BARE op_binary_op
 ;; instead of rewriting itself into an opcode that must immediately deopt.
 ;; ============================================================================
 .binop_try_smallint_lshift:
-    cmp r9d, TAG_SMALLINT
-    jne .binop_generic
-    cmp r8d, TAG_SMALLINT
-    jne .binop_generic
-    cmp rsi, V_INT_SHIFT + 1
+    V_IS_INT rdi, r10
+    jb .binop_generic
+    V_IS_INT rsi, r10
+    jb .binop_generic
+    mov r11, rsi
+    V_TO_I64 r11
+    cmp r11, V_INT_SHIFT + 1
     jae .binop_generic         ; unsigned: catches a negative count, which
                                ; raises, and any count that cannot fit
     mov r10, rcx               ; the op index, which cl is about to take
-    mov rcx, rsi
+    mov rcx, r11
     mov rax, rdi
+    V_TO_I64 rax
+    mov r8, rax
     shl rax, cl
     mov rdx, rax
     sar rdx, cl                ; bits that fell off the top do not come back,
                                ; and `sar` brings a negative one back too
     mov rcx, r10               ; restore before any exit
-    cmp rdx, rdi
+    cmp rdx, r8
     jne .binop_generic
     mov rdx, rax
     sar rdx, V_INT_SHIFT
@@ -721,16 +651,19 @@ DEF_FUNC_BARE op_binary_op
     DISPATCH
 
 .binop_try_smallint_rshift:
-    cmp r9d, TAG_SMALLINT
-    jne .binop_generic
-    cmp r8d, TAG_SMALLINT
-    jne .binop_generic
-    cmp rsi, 64
+    V_IS_INT rdi, r10
+    jb .binop_generic
+    V_IS_INT rsi, r10
+    jb .binop_generic
+    mov r11, rsi
+    V_TO_I64 r11
+    cmp r11, 64
     jae .binop_generic         ; a negative count raises; 64 and up answer
                                ; 0 or -1, which GMP settles rarely enough
     mov r10, rcx
-    mov rcx, rsi
+    mov rcx, r11
     mov rax, rdi
+    V_TO_I64 rax
     sar rax, cl                ; already floors, which is what Python wants
     mov rcx, r10
     ; |result| <= |left| < 2^50, so it is always an immediate.
@@ -740,20 +673,20 @@ DEF_FUNC_BARE op_binary_op
     DISPATCH
 
 .binop_try_smallint_pow:
-    cmp r9d, TAG_SMALLINT
-    jne .binop_generic
-    cmp r8d, TAG_SMALLINT
-    jne .binop_generic
-    test rsi, rsi
+    V_IS_INT rdi, r10
+    jb .binop_generic
+    V_IS_INT rsi, r10
+    jb .binop_generic
+    mov r11, rsi
+    V_TO_I64 r11
+    test r11, r11
     js .binop_generic          ; a negative exponent answers a float
-    cmp rsi, 64
+    cmp r11, 64
     jae .binop_generic         ; any base but 0 and +-1 overflows long before
-    ; Repeated squaring, checked at every step.  The base is squared only
-    ; while another exponent bit remains, so an overflow in a squaring whose
-    ; value would never be used cannot send a result that fitted to GMP.
-    mov eax, 1                      ; the running result
+    ; Repeated squaring, checked at every step.
+    mov eax, 1                 ; the running result
     mov r10, rdi               ; b, the running square
-    mov r11, rsi               ; e, the remaining exponent
+    V_TO_I64 r10
 .binop_pow_loop:
     test r11, r11
     jz .binop_pow_fits
@@ -781,15 +714,14 @@ DEF_FUNC_BARE op_binary_op
 .binop_try_smallint_truediv:
     ; Reached only from .binop_try_float_truediv, which has already
     ; established that both operands are integer immediates.
-    test rsi, rsi
+    mov r11, rsi
+    V_TO_I64 r11
+    test r11, r11
     jz .binop_generic          ; zero divisor: the generic path raises
-    ; Both immediates are inside +-2^50, so both convert to a double EXACTLY,
-    ; and IEEE division of two exact doubles is correctly rounded -- the same
-    ; answer CPython's long_true_divide works out the long way.  Neither
-    ; overflow nor a subnormal is reachable: the quotient is between 2^-50
-    ; and 2^50 in magnitude.
-    cvtsi2sd xmm0, rdi
-    cvtsi2sd xmm1, rsi
+    mov rax, rdi
+    V_TO_I64 rax
+    cvtsi2sd xmm0, rax
+    cvtsi2sd xmm1, r11
     divsd xmm0, xmm1
     movq rax, xmm0
     mov byte [rbx - 2], OP_BINARY_OP_TRUEDIV_INT
@@ -798,52 +730,33 @@ DEF_FUNC_BARE op_binary_op
     DISPATCH
 
 .binop_generic:
-    ; Save operands + tags for DECREF after call (push on machine stack)
-    ; Stack layout: [rsp+BO_RIGHT], [rsp+BO_RTAG], [rsp+BO_LEFT], [rsp+BO_LTAG]
-    push rcx                   ; the op index, for the error path at the end
-    push 0                     ; BO_SEQFB, and a pad so the push list stays even
-    push r9                    ; save left tag
-    push rdi                   ; save left
-    push r8                    ; save right tag
-    push rsi                   ; save right
+    ; Save operands (Values) for DECREF after call (32 bytes, 16-byte aligned)
+    push rcx                   ; [rsp + BO_OP] = op index
+    push 0                     ; [rsp + BO_SEQFB] = seq fallback flag
+    push rdi                   ; [rsp + BO_LEFT] = left Value
+    push rsi                   ; [rsp + BO_RIGHT] = right Value
 
     ; Look up offset in binary_op_offsets table
-    ; For inplace variants (13-25), map to same slot as non-inplace (0-12)
-    ; The table already has entries for indices 0-25
     lea rax, [rel binary_op_offsets]
     mov r8, [rax + rcx*8]      ; r8 = offset into PyNumberMethods
-    mov r9d, ecx               ; r9d = save binary op code (survives float check)
+    mov r9d, ecx               ; r9d = binary op code
 
     ; A heaptype that overrides this operator carries the slots.asm wrapper
-    ; for it, and for a LEFT operand that wrapper is the whole answer: none of
-    ; the specialisations below may run ahead of it.  `class D(int)` with an
-    ; __add__ took the float-coercion shortcut for D(1) + 2.5 and answered
-    ; 3.5, and `class L(list)` with a __mul__ took sq_repeat for L([1]) * 2
-    ; and repeated the list -- in both cases running int's or list's operator
-    ; over a method the class had written to replace it.
+    ; for it, and for a LEFT operand that wrapper is the whole answer.
     mov rdi, [rsp + BO_LEFT]
-    mov rsi, [rsp + BO_LTAG]
     mov edx, r9d
     call binop_left_wrapper
     test rax, rax
     jz .binop_check_subclass_first
-    ; .binop_do_call reads the operands out of rdi and rsi, not off the stack.
     mov rdi, [rsp + BO_LEFT]
     mov rsi, [rsp + BO_RIGHT]
     jmp .binop_have_method
 
 .binop_check_subclass_first:
-    ; The other half of CPython's binary_op1: when the right operand's type
-    ; is a proper subclass of the left's and overrides the operator, the
-    ; right side goes first.  1 + MyInt(2) for a MyInt defining __radd__
-    ; answered 3 here and answers 'MyInt.radd' in CPython.
-    ;
-    ; Only when the left is NOT a heaptype holding our wrapper: that wrapper
-    ; runs the same rule itself, in slot_binop_reflect_first.
+    ; When the right operand's type is a proper subclass of the left's and
+    ; overrides the reflected operator, the right side goes first.
     mov rdi, [rsp + BO_LEFT]
-    mov rsi, [rsp + BO_LTAG]
-    mov rdx, [rsp + BO_RIGHT]
-    mov rcx, [rsp + BO_RTAG]
+    mov rsi, [rsp + BO_RIGHT]
     mov r10, r8                 ; the slot offset; the call clobbers r8
     push r9
     push r10
@@ -857,7 +770,7 @@ DEF_FUNC_BARE op_binary_op
     mov r9, [r9 + rax*8]
     mov r8, r10
     call binop_subclass_first
-    mov r11d, ecx               ; the status; the pops clobber nothing else
+    mov r11d, ecx
     pop r10
     pop r9
     mov r8, r10
@@ -865,28 +778,18 @@ DEF_FUNC_BARE op_binary_op
     jz .binop_no_left_wrapper
     cmp r11d, 2
     je .binop_subclass_raised
-    ; rax is already a Value; .binop_have_result owes it the two DECREFs the
-    ; operands came off the stack with.
-    mov edx, TAG_PTR
     jmp .binop_have_result
 .binop_subclass_raised:
-    ; See .cmp_subclass_raised: the unwinder releases the operands.
-    add rsp, 32
+    add rsp, BO_SIZE
     jmp eval_exception_unwind
 .binop_no_left_wrapper:
 
-    ; Float coercion: if either operand is TAG_FLOAT, use float methods
-    ; This handles int+float, float+int, float+float
-    ; Skip for NB_REMAINDER (6) / NB_INPLACE_REMAINDER (19) when left is not float,
-    ; because str % value should use str_mod, not float methods.
-    ; ... but only when the *other* operand is a number too.  Coercing
-    ; unconditionally meant "a" + 1.5 evaluated to 1.5 and [1] * 1.5 to 0.0,
-    ; reading the string or the list as a double.
-    cmp qword [rsp + BO_LTAG], TAG_FLOAT
-    jne .binop_check_right_float
+    ; Float coercion: if either operand is a float immediate AND the other
+    ; operand is accepted by float arithmetic, use float_number_methods.
+    mov rdi, [rsp + BO_LEFT]
+    V_IS_FLOAT rdi, rax
+    jae .binop_check_right_float
     mov rdi, [rsp + BO_RIGHT]
-    mov rsi, [rsp + BO_RTAG]
-    V_PACK rdi, rsi
     call binop_is_number
     mov rdi, [rsp + BO_LEFT]
     mov rsi, [rsp + BO_RIGHT]
@@ -895,15 +798,10 @@ DEF_FUNC_BARE op_binary_op
     jmp .use_float_methods
 
 .binop_check_right_float:
-    cmp qword [rsp + BO_RTAG], TAG_FLOAT
-    jne .no_float_coerce
-    ; `"fmt" % 1.5` must reach str_mod rather than float division, and it does:
-    ; the binop_is_number test below says no for a str.  Excluding NB_REMAINDER
-    ; outright said no for an int as well, so `n % 2.0` went to int's
-    ; nb_remainder with a float on the right and dereferenced it as a PyInt.
+    mov rsi, [rsp + BO_RIGHT]
+    V_IS_FLOAT rsi, rax
+    jae .no_float_coerce
     mov rdi, [rsp + BO_LEFT]
-    mov rsi, [rsp + BO_LTAG]
-    V_PACK rdi, rsi
     call binop_is_number
     mov rdi, [rsp + BO_LEFT]
     mov rsi, [rsp + BO_RIGHT]
@@ -914,20 +812,8 @@ DEF_FUNC_BARE op_binary_op
 .no_float_coerce:
     ; For NB_MULTIPLY (5/18): an integer on one side and a sequence on the
     ; other means sq_repeat -- 3 * "ab", 3 * [1,2].
-    ;
-    ; "Integer" is int_is_integer, not `tag == TAG_SMALLINT`.  True and False
-    ; are heap singletons, every int is a heap object under INT_STRESS=1, and
-    ; an int subclass instance is a pointer as well; all three arrive as
-    ; TAG_PTR.  Gating on the tag sent them past this arm into int_mul, where
-    ; INT_NEED_MPZ wrote an mpz_t over the sequence's own header -- and
-    ; `True * [1,2]` is ordinary Python, not a type error.
-    ;
-    ; r15 is the handler scratch register (CLAUDE.md's register table); r9d
-    ; holds the op index and does not survive a call.
     mov r15d, r9d
     mov rdi, [rsp + BO_LEFT]
-    mov rdx, [rsp + BO_LTAG]
-    V_PACK rdi, rdx
     call int_is_integer
     mov r9d, r15d
     mov rdi, [rsp + BO_LEFT]
@@ -943,11 +829,8 @@ DEF_FUNC_BARE op_binary_op
 
 .binop_try_right_seq:
     ; Check right operand's tp_as_sequence->sq_repeat
-    cmp qword [rsp + BO_RTAG], TAG_SMALLINT
-    je .binop_left_type
-    ; Non-pointer guard: TAG_BOOL/TAG_NONE/TAG_FLOAT can't be sequences
-    test qword [rsp + BO_RTAG], TAG_RC_BIT
-    jz .binop_left_type
+    V_TEST_PTR rsi, rax
+    ja .binop_left_type
     mov rax, [rsi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_as_sequence]
     test rax, rax
@@ -955,39 +838,28 @@ DEF_FUNC_BARE op_binary_op
     mov rax, [rax + PySequenceMethods.sq_repeat]
     test rax, rax
     jz .binop_left_type
-    ; Call sq_repeat(right=sequence, left=count): swap args
+    ; Call sq_repeat(right=sequence Value, left=count Value): swap args
     xchg rdi, rsi
-    mov rdx, [rsp + BO_RTAG]    ; sequence tag (now the left argument)
-    mov rcx, [rsp + BO_LTAG]    ; count tag
-    V_PACK rdi, rdx
-    V_PACK rsi, rcx
     call rax
     ERR_PENDING_JUMP
-    V_UNPACK rax, rdx           ; sq_repeat returns a Value
-    test edx, edx               ; NotImplemented, as above
+    test rax, rax               ; NULL Value = NotImplemented
     jz .binop_try_dunder
     jmp .binop_have_result
 
 .binop_not_int_left:
-    ; A float immediate has no ob_type to read but does have slots, and
-    ; .binop_left_type names float_type for exactly that.  Anything else that
-    ; is not a pointer has neither.
-    cmp qword [rsp + BO_LTAG], TAG_FLOAT
-    je .binop_left_type
-    ; Non-pointer guard: TAG_NONE and the sentinels can't be dereferenced
-    test qword [rsp + BO_LTAG], TAG_RC_BIT
-    jz .binop_no_method
+    ; A float immediate has no ob_type to read but does have slots.
+    V_IS_FLOAT rdi, rax
+    jb .binop_left_type
+    V_TEST_PTR rdi, rax
+    ja .binop_no_method
     ; Check if left has sq_repeat and right is int (e.g. tuple*3, list*3)
     ; Only for NB_MULTIPLY, not INPLACE (imul uses nb_imul/sq_inplace_repeat)
     cmp r9d, 5              ; NB_MULTIPLY
     je .binop_try_left_seq
     jmp .binop_left_seq_done
 .binop_try_left_seq:
-    ; Same reasoning as the arm above: the count may be a bool or a heap int.
     mov r15d, r9d
     mov rdi, [rsp + BO_RIGHT]
-    mov rdx, [rsp + BO_RTAG]
-    V_PACK rdi, rdx
     call int_is_integer
     mov r9d, r15d
     mov rdi, [rsp + BO_LEFT]
@@ -1001,34 +873,23 @@ DEF_FUNC_BARE op_binary_op
     mov rax, [rax + PySequenceMethods.sq_repeat]
     test rax, rax
     jz .binop_left_seq_done
-    ; Call sq_repeat(left=sequence, right=count)
-    ; rdi already = left (sequence), rsi already = right (count)
-    mov rdx, [rsp + BO_LTAG]
-    mov rcx, [rsp + BO_RTAG]    ; count tag (right operand)
-    V_PACK rdi, rdx
-    V_PACK rsi, rcx
+    ; Call sq_repeat(left=sequence Value, right=count Value)
     call rax
     ERR_PENDING_JUMP
-    V_UNPACK rax, rdx           ; sq_repeat returns a Value
-    test edx, edx               ; NotImplemented, as above
+    test rax, rax               ; NULL Value = NotImplemented
     jz .binop_try_dunder
     jmp .binop_have_result
 .binop_left_seq_done:
     mov rax, [rdi + PyObject.ob_type]
     jmp .binop_have_type
 .binop_left_type:
-    ; Get type's tp_as_number method table from left operand
-    ; SmallInt check: use saved left tag
-    cmp qword [rsp + BO_LTAG], TAG_SMALLINT
-    je .binop_smallint_type
-    ; A float immediate has no ob_type to read, so map TAG_FLOAT directly to
-    ; float_type here.  That lets mixed-type operations like `1.5 * <other>`
-    ; resolve float's number slots and decline cleanly to the right operand.
-    cmp qword [rsp + BO_LTAG], TAG_FLOAT
-    je .binop_float_type
-    ; Non-pointer guard: TAG_NONE and the sentinels can't be dereferenced
-    test qword [rsp + BO_LTAG], TAG_RC_BIT
-    jz .binop_no_method
+    ; Get type's tp_as_number method table from left operand Value
+    V_IS_INT rdi, rax
+    jae .binop_smallint_type
+    V_IS_FLOAT rdi, rax
+    jb .binop_float_type
+    V_TEST_PTR rdi, rax
+    ja .binop_no_method
     mov rax, [rdi + PyObject.ob_type]
     jmp .binop_have_type
 .binop_smallint_type:
@@ -1045,15 +906,6 @@ DEF_FUNC_BARE op_binary_op
     pop rax                    ; restore type ptr
     jmp .binop_try_seq_fallback
 .binop_have_number:
-    ; A type can have a tp_as_number and still not have THIS slot, and then
-    ; the sequence protocol may still answer: bytearray's only numeric slot is
-    ; nb_remainder, and `ba += b"x"` is sq_inplace_concat.  Giving bytearray a
-    ; tp_as_number for % broke every one of its concatenations until this.
-    ;
-    ; Narrowly: only for + and * and their inplace forms, and only when the
-    ; type really has a tp_as_sequence.  complex has neither an nb_iadd nor a
-    ; sequence protocol, and its `z += 1.5` must still reach the inplace
-    ; remap below rather than being sent off to a fallback with nothing in it.
     mov rcx, [rax + r8]
     test rcx, rcx
     jnz .binop_number_ok
@@ -1088,24 +940,13 @@ DEF_FUNC_BARE op_binary_op
 
     ; If inplace slot was NULL, fall back to non-inplace slot
     cmp r9d, 13
-    jl .binop_try_right_slot    ; not inplace: the left type simply has no
-                                ; such slot, so the right type gets its turn
+    jl .binop_try_right_slot
 
-    ; For a HEAPTYPE that fallback goes through the dunder arm instead of
-    ; through the slots.  The two cases the slot cannot tell apart are "this
-    ; class never defined __iadd__" and "this class set __iadd__ = None to
-    ; block the inherited one" -- the slot is absent either way -- and
-    ; remapping straight to nb_add takes the class's __add__ without ever
-    ; noticing the block.  The dunder arm asks by name and sees the None.
-    ;
-    ; It costs nothing that matters: the arm it goes to does the same
-    ; __i<op>__-then-__op__ sequence, by name, which is where a heaptype's
-    ; answer comes from in the end anyway.
-    cmp qword [rsp + BO_LTAG], TAG_PTR
-    jne .binop_fb_remap
+    ; For a HEAPTYPE that fallback goes through the dunder arm so __i<op>__=None
+    ; blocks the fallback to __<op>__.
     mov rcx, [rsp + BO_LEFT]
-    test rcx, rcx
-    jz .binop_fb_remap
+    V_TEST_PTR rcx, rax
+    ja .binop_fb_remap
     mov rcx, [rcx + PyObject.ob_type]
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
     jnz .binop_try_dunder
@@ -1116,21 +957,13 @@ DEF_FUNC_BARE op_binary_op
     sub ecx, 13                 ; inplace → base op
     lea rdx, [rel binary_op_offsets]
     mov rdx, [rdx + rcx*8]     ; non-inplace offset
-    ; Float coercion, on the same terms the primary path uses at
-    ; .use_float_methods: only when the OTHER operand is something float
-    ; arithmetic can actually be coerced with.  This tested the tags alone and
-    ; took the coercion for any partner at all -- and since
-    ; complex_number_methods leaves every nb_inplace_* NULL, EVERY augmented
-    ; assignment between a complex and a float arrived here and left as
-    ; "unsupported operand type(s)", while the same operands written `z + 1.5`
-    ; worked.
-    cmp qword [rsp + BO_LTAG], TAG_FLOAT
-    jne .binop_fb_right_float
-    push rdx                    ; the slot offset, and the op index: both are
-    push r9                     ; caller-saved, and both are needed below
+    ; Float coercion, on the same terms as .use_float_methods.
+    mov rdi, [rsp + BO_LEFT]
+    V_IS_FLOAT rdi, rax
+    jae .binop_fb_right_float
+    push rdx
+    push r9
     mov rdi, [rsp + 16 + BO_RIGHT]
-    mov rsi, [rsp + 16 + BO_RTAG]
-    V_PACK rdi, rsi
     call binop_is_number
     pop r9
     pop rdx
@@ -1140,13 +973,12 @@ DEF_FUNC_BARE op_binary_op
     jnz .binop_fallback_float
     jmp .binop_fb_no_float
 .binop_fb_right_float:
-    cmp qword [rsp + BO_RTAG], TAG_FLOAT
-    jne .binop_fb_no_float
+    mov rsi, [rsp + BO_RIGHT]
+    V_IS_FLOAT rsi, rax
+    jae .binop_fb_no_float
     push rdx
     push r9
     mov rdi, [rsp + 16 + BO_LEFT]
-    mov rsi, [rsp + 16 + BO_LTAG]
-    V_PACK rdi, rsi
     call binop_is_number
     pop r9
     pop rdx
@@ -1156,17 +988,12 @@ DEF_FUNC_BARE op_binary_op
     jnz .binop_fallback_float
 .binop_fb_no_float:
     ; Reload type's tp_as_number
-    cmp qword [rsp + BO_LTAG], TAG_SMALLINT
-    je .binop_fallback_int
-    ; A float immediate whose partner float cannot coerce: float's own slot
-    ; still gets to decline, and that is what hands the pair to the right
-    ; type.  Without this arm `x = 1.5; x += 2j` went straight to the dunder
-    ; arm, which asks nothing of a static type, and was a TypeError while
-    ; `1.5 + 2j` was not.
-    cmp qword [rsp + BO_LTAG], TAG_FLOAT
-    je .binop_fallback_float_type
-    test qword [rsp + BO_LTAG], TAG_RC_BIT
-    jz .binop_try_dunder
+    V_IS_INT rdi, rax
+    jae .binop_fallback_int
+    V_IS_FLOAT rdi, rax
+    jb .binop_fallback_float_type
+    V_TEST_PTR rdi, rax
+    ja .binop_try_dunder
     mov rax, [rdi + PyObject.ob_type]
     jmp .binop_fallback_have_type
 .binop_fallback_float_type:
@@ -1189,65 +1016,45 @@ DEF_FUNC_BARE op_binary_op
     jz .binop_try_right_slot
 
 .binop_have_method:
-    ; There is deliberately no guard here on the right operand's type.
-    ; Deciding whether a slot can handle a pair is the slot's own job; each
-    ; declines with a NULL Value (NotImplemented).
-
 .binop_do_call:
     ; Call the method: rdi = left Value, rsi = right Value
-    mov rdx, [rsp + BO_LTAG]
-    mov rcx, [rsp + BO_RTAG]
-    V_PACK rdi, rdx
-    V_PACK rsi, rcx
-    ; r8 (slot offset) and r9 (op index) are caller-saved and both are needed
-    ; after the call now that it can decline.  Two pushes also keep rsp's
-    ; 16-byte alignment across the call.
     push r9
     push r8
     call rax
     ERR_PENDING_JUMP
     pop r8
     pop r9
-    V_UNPACK rax, rdx           ; the nb_ slot returns a Value
-    ; A NULL Value means NotImplemented: the slot declines this pair, so the
-    ; protocol continues to the right operand rather than pushing NULL.
-    test edx, edx
+    ; A NULL Value means NotImplemented: continue to right operand.
+    test rax, rax
     jz .binop_try_right_slot
 
 .binop_have_result:
-    ; rax = result payload, rdx = result tag
-    ; Save result, DECREF operands (tag-aware)
-    SAVE_FAT_RESULT            ; save (rax,rdx) result — shifts rsp refs by +16
+    ; rax = result Value; save it while DECREFing operands
+    push rax
+    sub rsp, 8                 ; 16-byte align (+16 shift)
     mov rdi, [rsp + 16 + BO_RIGHT]
-    mov rsi, [rsp + 16 + BO_RTAG]
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rsi
     mov rdi, [rsp + 16 + BO_LEFT]
-    mov rsi, [rsp + 16 + BO_LTAG]
-    DECREF_VAL rdi, rsi
-    RESTORE_FAT_RESULT
-    add rsp, BO_SIZE           ; discard saved operands + tags
+    DECREF_V rdi, rsi
+    add rsp, 8
+    pop rax
+    add rsp, BO_SIZE           ; discard saved operands
 
     ; Push result
-    VPUSH_VAL rax, rdx
+    VPUSH rax
 
     ; Skip 1 CACHE entry = 2 bytes
     add rbx, 2
     DISPATCH
 
 .binop_try_seq_fallback:
-    ; rax = type ptr. Check if type has tp_as_sequence for ADD/MUL ops.
-    ; Every exit from here that finds no slot goes to .binop_try_right_slot,
-    ; not to the dunder arm: the left type has nothing to offer this pair, and
-    ; that is exactly the case where CPython asks the right type.
     mov rax, [rax + PyTypeObject.tp_as_sequence]
     test rax, rax
     jz .binop_try_right_slot
-    ; NB_ADD (0) or NB_INPLACE_ADD (13) → sq_concat / sq_inplace_concat
     test r9d, r9d                   ; NB_ADD
     je .binop_seq_concat
     cmp r9d, 13             ; NB_INPLACE_ADD
     je .binop_seq_iconcat
-    ; NB_MULTIPLY (5) or NB_INPLACE_MULTIPLY (18) → sq_repeat
     cmp r9d, 5
     je .binop_seq_repeat_left
     cmp r9d, 18             ; NB_INPLACE_MULTIPLY
@@ -1255,27 +1062,19 @@ DEF_FUNC_BARE op_binary_op
     jmp .binop_try_right_slot
 
 .binop_seq_iconcat:
-    ; The right operand's own nb_add runs ahead of sq_inplace_concat; see
-    ; .binop_seq_concat.  In CPython, `a += obj` where obj defines __radd__
-    ; calls obj.__radd__(a) rather than raising "'obj' object is not iterable".
     cmp qword [rsp + BO_SEQFB], 0
     jne .binop_seq_iconcat_direct
     mov qword [rsp + BO_SEQFB], 1
     jmp .binop_try_right_slot
 .binop_seq_iconcat_direct:
     mov qword [rsp + BO_SEQFB], 0
-    mov rdi, [rsp + BO_LEFT]    ; as .binop_seq_concat_direct: both clobbered
+    mov rdi, [rsp + BO_LEFT]
     mov rsi, [rsp + BO_RIGHT]
-    mov rax, rdi
-    mov rax, [rax + PyObject.ob_type]
+    mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_as_sequence]
-    ; The comment above said sq_inplace_concat and the code read sq_concat, so
-    ; `ba += b"x"` built a NEW bytearray and rebound the name: an alias never
-    ; saw the change, and `c is d` went False across it.  bytearray's
-    ; sq_inplace_concat has existed all along and nothing reached it.
     mov rcx, [rax + PySequenceMethods.sq_inplace_concat]
     test rcx, rcx
-    jz .binop_seq_concat_direct ; the right slot has had its turn already
+    jz .binop_seq_concat_direct
     mov rax, rcx
     jmp .binop_seq_have_concat
 
@@ -1287,23 +1086,15 @@ DEF_FUNC_BARE op_binary_op
     jmp .binop_seq_have_repeat
 
 .binop_seq_concat:
-    ; CPython asks the RIGHT operand's nb_add before it falls back to the
-    ; left's sq_concat, and a sequence's sq_concat raises instead of
-    ; declining -- so asking it first meant `[1] + obj` for an obj with an
-    ; __radd__ never reached the __radd__ at all.  Go round by the right slot
-    ; once, and come back here when it declines.
     cmp qword [rsp + BO_SEQFB], 0
     jne .binop_seq_concat_direct
     mov qword [rsp + BO_SEQFB], 1
     jmp .binop_try_right_slot
 .binop_seq_concat_direct:
     mov qword [rsp + BO_SEQFB], 0
-    ; .binop_seq_have_concat takes the operands out of rdi and rsi, not off
-    ; the stack, and the trip through .binop_try_right_slot clobbers both.
     mov rdi, [rsp + BO_LEFT]
     mov rsi, [rsp + BO_RIGHT]
-    mov rax, rdi
-    mov rax, [rax + PyObject.ob_type]
+    mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_as_sequence]
     test rax, rax
     jz .binop_try_dunder
@@ -1311,19 +1102,10 @@ DEF_FUNC_BARE op_binary_op
     test rax, rax
     jz .binop_try_right_slot
 .binop_seq_have_concat:
-    ; sq_concat(left, right): rdi=left, rsi=right already set
-    mov rdx, [rsp + BO_LTAG]
-    mov rcx, [rsp + BO_RTAG]
-    V_PACK rdi, rdx
-    V_PACK rsi, rcx
+    ; sq_concat(left Value, right Value): rdi/rsi already set
     call rax
     ERR_PENDING_JUMP
-    V_UNPACK rax, rdx           ; sq_concat returns a Value
-    ; A NULL Value is NotImplemented here too, exactly as it is for the nb_
-    ; slots.  Untested, a declining sq_concat or sq_repeat pushed NULL onto
-    ; the value stack -- which is what `bytearray(b"ab") + [1, 2]` did the
-    ; moment bytearray's sq_concat learned to refuse a non-bytes-like.
-    test edx, edx
+    test rax, rax
     jz .binop_try_dunder
     jmp .binop_have_result
 
@@ -1332,44 +1114,14 @@ DEF_FUNC_BARE op_binary_op
     test rax, rax
     jz .binop_try_right_slot
 .binop_seq_have_repeat:
-    ; sq_repeat(left=sequence, right=count)
-    mov rdx, [rsp + BO_LTAG]
-    mov rcx, [rsp + BO_RTAG]
-    V_PACK rdi, rdx
-    V_PACK rsi, rcx
+    ; sq_repeat(left=sequence Value, right=count Value)
     call rax
     ERR_PENDING_JUMP
-    V_UNPACK rax, rdx           ; sq_repeat returns a Value
-    test edx, edx               ; NotImplemented, as above
+    test rax, rax
     jz .binop_try_dunder
     jmp .binop_have_result
 
 .binop_try_right_slot:
-    ; The second half of CPython's binary_op1: the LEFT type had no slot, or
-    ; had one and declined, so the RIGHT type gets its turn at the same slot,
-    ; with the operands still in their original order.
-    ;
-    ; The "had no slot" half was missing, and every path that found nothing on
-    ; the left jumped past this to the dunder arm -- which requires
-    ; TYPE_FLAG_HEAPTYPE and therefore refuses every builtin static type.  So
-    ; `None | int` was a TypeError: NoneType's nb_or is 0, type's is
-    ; union_type_or, and nothing ever asked it.
-    ;
-    ; This is what lets a type serve an operand the other side has never heard
-    ; of, and it is the only route by which a numeric type added later can
-    ; answer `1 + <that type>` -- int's slot declines, and the new type's slot
-    ; is asked next.  Without it a builtin static type on the right can never
-    ; be reached at all: the dunder arm below requires TYPE_FLAG_HEAPTYPE.
-    ;
-    ; CPython also skips this when both types resolve to the same slot
-    ; function.  Not worth a compare here: the only builtins that share one are
-    ; int and bool, whose slot declines a second time just as cheaply.
-    ;
-    ; An inplace op asks the right type for its BINARY slot, never its inplace
-    ; one -- that is what CPython's binary_iop1 does when it falls back to
-    ; binary_op1.  An nb_i* slot is written for a left operand of its own type
-    ; and does not check: `range(3) += [1]` reached list_inplace_concat with a
-    ; range as self and dereferenced it as a list.
     cmp r9d, 13
     jl .brs_have_offset
     mov ecx, r9d
@@ -1378,13 +1130,12 @@ DEF_FUNC_BARE op_binary_op
     mov r8, [rax + rcx*8]
 .brs_have_offset:
     mov rsi, [rsp + BO_RIGHT]
-    mov rcx, [rsp + BO_RTAG]
-    cmp rcx, TAG_SMALLINT
-    je .brs_int_type
-    cmp rcx, TAG_FLOAT
-    je .brs_float_type
-    test rcx, TAG_RC_BIT
-    jz .binop_try_dunder        ; not a pointer: no type to ask
+    V_IS_INT rsi, rax
+    jae .brs_int_type
+    V_IS_FLOAT rsi, rax
+    jb .brs_float_type
+    V_TEST_PTR rsi, rax
+    ja .binop_try_dunder        ; not a pointer: no type to ask
     mov rax, [rsi + PyObject.ob_type]
     jmp .brs_have_type
 .brs_int_type:
@@ -1400,23 +1151,14 @@ DEF_FUNC_BARE op_binary_op
     test rax, rax
     jz .binop_try_dunder
 
-    ; CPython's binary_op1 drops this half when both types resolve to the same
-    ; heaptype slot wrapper: calling it again would run the LEFT object's
-    ; __op__ a second time, because the wrapper dispatches on the left operand.
-    ;
-    ; Test specifically for our heaptype wrapper on both sides, not bare
-    ; pointer equality: two operands of the same builtin type share a slot
-    ; function (e.g. `s += t` for two strs whose nb_add is str_concat while
-    ; nb_iadd is absent) and must not be skipped here.
     push r9
     push rax
     mov ecx, r9d
     cmp ecx, 13
     jl .brs_have_base
-    sub ecx, 13                 ; the same remap .brs_have_offset made
+    sub ecx, 13
 .brs_have_base:
     mov rdi, [rsp + 16 + BO_LEFT]
-    mov rsi, [rsp + 16 + BO_LTAG]
     mov edx, ecx
     call binop_left_wrapper
     test rax, rax
@@ -1429,18 +1171,13 @@ DEF_FUNC_BARE op_binary_op
 
     mov rdi, [rsp + BO_LEFT]
     mov rsi, [rsp + BO_RIGHT]
-    mov rdx, [rsp + BO_LTAG]
-    mov rcx, [rsp + BO_RTAG]
-    V_PACK rdi, rdx
-    V_PACK rsi, rcx
     push r9
     push r8
     call rax
     ERR_PENDING_JUMP
     pop r8
     pop r9
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .binop_try_dunder        ; both sides declined
     jmp .binop_have_result
 
@@ -1450,8 +1187,6 @@ DEF_FUNC_BARE op_binary_op
     jmp .binop_try_dunder
 
 .binop_try_dunder:
-    ; A concat that went round by the right slot first is owed its own turn
-    ; now that the right slot has declined.
     cmp qword [rsp + BO_SEQFB], 0
     je .binop_dunder_start
     mov ecx, r9d
@@ -1460,7 +1195,6 @@ DEF_FUNC_BARE op_binary_op
     jmp .binop_seq_concat_direct
 
 .binop_dunder_start:
-    ; Try dunder method on heaptype objects
     extern binop_dunder_table
     extern binop_rdunder_table
     extern binop_inplace_dunder_table
@@ -1468,60 +1202,47 @@ DEF_FUNC_BARE op_binary_op
     extern dunder_lookup
 
     ; Check if left is heaptype
-    cmp qword [rsp + BO_LTAG], TAG_SMALLINT
-    je .binop_try_right_dunder ; SmallInt has no dunders
-    ; Non-pointer guard: TAG_BOOL/TAG_NONE/TAG_FLOAT can't have dunders
-    test qword [rsp + BO_LTAG], TAG_RC_BIT
-    jz .binop_try_right_dunder
     mov rdi, [rsp + BO_LEFT]
+    V_TEST_PTR rdi, rax
+    ja .binop_try_right_dunder
     mov rax, [rdi + PyObject.ob_type]
     mov rdx, [rax + PyTypeObject.tp_flags]
     test rdx, TYPE_FLAG_HEAPTYPE
     jz .binop_try_right_dunder
 
-    ; The nb_ slot wrapper already called this type's __op__ by name, and it
-    ; declined -- asking again here would run the user's method a SECOND time.
-    ; Invisible while the method is pure, and a real bug the moment it prints,
-    ; counts or mutates anything.
-    ;
-    ; For a binary op that settles the left side entirely.  For an in-place
-    ; one it settles only the in-place probe: the slot asked __iadd__, nobody
-    ; has asked __add__ yet, and the fallback below is the only place that
-    ; will.
     push r9
     mov rdi, [rsp + 8 + BO_LEFT]
-    mov rsi, [rsp + 8 + BO_LTAG]
     mov edx, r9d
     call binop_left_wrapper
     pop r9
     test rax, rax
     jz .binop_dunder_no_wrapper
     cmp r9d, 13
-    jl .binop_try_right_dunder  ; binary: the slot has spoken for this side
-    jmp .binop_left_dunder      ; in-place: skip the probe, keep the fallback
+    jl .binop_try_right_dunder
+    jmp .binop_left_dunder
 
 .binop_dunder_no_wrapper:
-    ; For inplace ops, try inplace dunder first
     cmp r9d, 13
     jl .binop_left_dunder
 
     ; --- Inplace dunder probe ---
-    ; Look up inplace dunder on left's type via dunder_lookup
-    push r9                    ; save op code (+8 shifts BO_ offsets)
-    mov rdi, [rsp + 8 + BO_LEFT]
+    push r9
+    sub rsp, 8                 ; 16-byte align (+16 shift)
+    mov rdi, [rsp + 16 + BO_LEFT]
     mov rdi, [rdi + PyObject.ob_type]
     mov eax, r9d
     sub eax, 13
     lea rsi, [rel binop_inplace_dunder_table]
-    mov rsi, [rsi + rax*8]    ; inplace dunder name
+    mov rsi, [rsi + rax*8]
     call dunder_lookup
+    add rsp, 8
     pop r9
     test rax, rax
-    jz .binop_left_dunder      ; not found → fall back to regular dunder
+    jz .binop_left_dunder
     V_TEST_PTR rax, rcx
-    ja .binop_no_method        ; non-pointer: cannot be called
+    ja .binop_no_method
     IS_NONE rax, rcx
-    je .binop_no_method        ; __i<op>__ = None blocks the fallback (TypeError)
+    je .binop_no_method
     push r9
     sub rsp, 8
     mov rdi, rax
@@ -1531,56 +1252,49 @@ DEF_FUNC_BARE op_binary_op
 
     ; Inplace dunder exists and is callable — call via dunder_call_2
     push r9
+    sub rsp, 8                 ; 16-byte align (+16 shift)
     mov eax, r9d
     sub eax, 13
     lea rdx, [rel binop_inplace_dunder_table]
-    mov rdx, [rdx + rax*8]    ; inplace dunder name
-    mov rdi, [rsp + 8 + BO_LEFT]
-    mov rsi, [rsp + 8 + BO_RIGHT]
-    mov rcx, [rsp + 8 + BO_RTAG]
-    V_PACK rsi, rcx
+    mov rdx, [rdx + rax*8]
+    mov rdi, [rsp + 16 + BO_LEFT]
+    mov rsi, [rsp + 16 + BO_RIGHT]
     call dunder_call_2          ; err: 0, absent or raised, goes to .binop_idunder_null
-    V_UNPACK rax, rdx           ; returns a Value
+    add rsp, 8
     pop r9
-    test edx, edx
+    test rax, rax
     jz .binop_idunder_null
     BINOP_DECLINED .binop_left_dunder
     jmp .binop_have_result
 
 .binop_left_dunder:
-    ; Map op code to regular dunder name
     mov eax, r9d
     cmp eax, 13
     jl .binop_dunder_idx
-    sub eax, 13               ; inplace → base op
+    sub eax, 13
 .binop_dunder_idx:
     lea rdx, [rel binop_dunder_table]
     mov rdx, [rdx + rax*8]
     test rdx, rdx
     jz .binop_try_right_dunder
 
-    ; dunder_call_2(left, right, name, right_tag)
-    push r9                    ; save op code (+8 shifts BO_ offsets)
-    mov rdi, [rsp + 8 + BO_LEFT]
-    mov rsi, [rsp + 8 + BO_RIGHT]
-    mov rcx, [rsp + 8 + BO_RTAG]   ; other_tag = right's tag
-    V_PACK rsi, rcx
+    push r9
+    sub rsp, 8                 ; 16-byte align (+16 shift)
+    mov rdi, [rsp + 16 + BO_LEFT]
+    mov rsi, [rsp + 16 + BO_RIGHT]
     call dunder_call_2          ; err: 0, absent or raised, goes to .binop_ldunder_null
-    V_UNPACK rax, rdx           ; returns a Value
+    add rsp, 8
     pop r9
-    test edx, edx
+    test rax, rax
     jz .binop_ldunder_null
     BINOP_DECLINED .binop_try_right_dunder
     jmp .binop_have_result
 
 .binop_try_right_dunder:
     ; Try reflected dunder on right operand
-    cmp qword [rsp + BO_RTAG], TAG_SMALLINT
-    je .binop_no_method
-    ; Non-pointer guard: TAG_BOOL/TAG_NONE/TAG_FLOAT can't have dunders
-    test qword [rsp + BO_RTAG], TAG_RC_BIT
-    jz .binop_no_method
     mov rdi, [rsp + BO_RIGHT]
+    V_TEST_PTR rdi, rax
+    ja .binop_no_method
     mov rax, [rdi + PyObject.ob_type]
     mov rdx, [rax + PyTypeObject.tp_flags]
     test rdx, TYPE_FLAG_HEAPTYPE
@@ -1596,23 +1310,14 @@ DEF_FUNC_BARE op_binary_op
     test rdx, rdx
     jz .binop_no_method
 
-    ; dunder_call_2(right, left, rname, left_tag) — right is self for reflected
     mov rdi, [rsp + BO_RIGHT]
     mov rsi, [rsp + BO_LEFT]
-    mov rcx, [rsp + BO_LTAG]       ; other_tag = left's tag
-    V_PACK rsi, rcx
     call dunder_call_2          ; err: 0, absent or raised, goes to .binop_rdunder_null
-    V_UNPACK rax, rdx           ; returns a Value
-    test edx, edx
+    test rax, rax
     jz .binop_rdunder_null
     BINOP_DECLINED .binop_no_method
     jmp .binop_have_result
 
-; A dunder that raised returns NULL just like an absent one, so check
-; current_exception before trying the next candidate to avoid masking the real
-; exception with TypeError.  Nothing is in flight when an opcode starts (the
-; handler that caught any prior exception cleared it), so a non-zero
-; current_exception here belongs to this call.
 .binop_idunder_null:
     DUNDER_NULL_RAISED
     jmp .binop_left_dunder
@@ -1623,68 +1328,48 @@ DEF_FUNC_BARE op_binary_op
     DUNDER_NULL_RAISED
     jmp .binop_no_method
 .binop_no_method:
-    ; Whatever the last call left in r9.
     mov r9d, [rsp + BO_OP]
-    ; A sequence multiplied by something that is not an index gets CPython's
-    ; own wording, which names only the offending count: "can't multiply
-    ; sequence by non-int of type 'float'".
     cmp r9d, 5                  ; NB_MULTIPLY
     je .bnm_mul
     cmp r9d, 18                 ; NB_INPLACE_MULTIPLY
     jne .bnm_generic
 .bnm_mul:
-    ; The LEFT operand is asked first, which is the order CPython's
-    ; PyNumber_Multiply asks in: whichever side has sq_repeat is the
-    ; sequence, and the OTHER one is the count the message names.  Asking the
-    ; right first names the wrong operand whenever both are sequences, and
-    ; `bytearray(b"ab") * "3"` said the bytearray was the non-int.
     mov rdi, [rsp + BO_LEFT]
-    mov rcx, [rsp + BO_LTAG]
-    cmp rcx, TAG_PTR
-    jne .bnm_mul_try_right
+    V_TEST_PTR rdi, rax
+    ja .bnm_mul_try_right
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_as_sequence]
     test rax, rax
     jz .bnm_mul_try_right
     cmp qword [rax + PySequenceMethods.sq_repeat], 0
     je .bnm_mul_try_right
-    mov rdi, [rsp + BO_RIGHT]   ; the left is the sequence, so the right is
-    mov rdx, [rsp + BO_RTAG]    ; the count that is not an index
-    VALUE_FOR_TYPE rdi, rdx
+    mov rsi, [rsp + BO_RIGHT]
     jmp .bnm_mul_msg
 .bnm_mul_try_right:
     mov rdi, [rsp + BO_RIGHT]
-    mov rcx, [rsp + BO_RTAG]
-    cmp rcx, TAG_PTR
-    jne .bnm_generic
+    V_TEST_PTR rdi, rax
+    ja .bnm_generic
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_as_sequence]
     test rax, rax
     jz .bnm_generic
     cmp qword [rax + PySequenceMethods.sq_repeat], 0
     je .bnm_generic
-    mov rdi, [rsp + BO_LEFT]
-    mov rdx, [rsp + BO_LTAG]
-    VALUE_FOR_TYPE rdi, rdx
+    mov rsi, [rsp + BO_LEFT]
 .bnm_mul_msg:
-    mov rsi, rdi
     CSTRING rdi, `can't multiply sequence by non-int of type '\x01'`
     extern raise_type_error_with_name
     call raise_type_error_with_name
     ud2
 
 .bnm_generic:
-    ; "unsupported operand type(s) for +: 'int' and 'str'", which is how
-    ; CPython words it.  The prefix and the operator go into a stack buffer,
-    ; and raise_binop_type_error_ex appends the two type names -- the helper
-    ; has been there all along with a single caller in divmod.
     mov r10d, r9d
     cmp r10d, 26
     jb .bnm_have_op
     xor r10d, r10d
 .bnm_have_op:
     lea rax, [rel binary_op_symbols]
-    mov r10, [rax + r10*8]      ; the operator, as it is written
+    mov r10, [rax + r10*8]
     sub rsp, 64
     mov rdi, rsp
     lea rsi, [rel binop_msg_prefix]
@@ -1693,34 +1378,25 @@ DEF_FUNC_BARE op_binary_op
     mov rdi, rax
     mov rsi, r10
     call rbt_append_cstr
-    ; The message needs a Value of each operand's TYPE, and the frame holds
-    ; payloads.  Packing a large int here would box it, and the raise below
-    ; abandons the stack that would have freed it -- zero has the same type
-    ; and allocates nothing.
     mov rdi, [rsp + 64 + BO_LEFT]
-    mov rdx, [rsp + 64 + BO_LTAG]
-    VALUE_FOR_TYPE rdi, rdx
     mov rsi, [rsp + 64 + BO_RIGHT]
-    mov rcx, [rsp + 64 + BO_RTAG]
-    VALUE_FOR_TYPE rsi, rcx
     mov rdx, rsp
     extern raise_binop_type_error
     call raise_binop_type_error
     ud2
 
 .binop_try_smallint_add:
-    ; Check both TAG_SMALLINT
-    cmp r9d, TAG_SMALLINT
-    jne .binop_try_float_add
-    cmp r8d, TAG_SMALLINT
-    jne .binop_try_float_add     ; an int against a float is the mixed arm's
+    V_IS_INT rdi, r10
+    jb .binop_try_float_add
+    V_IS_INT rsi, r10
+    jb .binop_try_float_add
 
-    ; Both SmallInt: decode, add, check overflow
     mov rax, rdi
-    mov rdx, rsi
-    add rax, rdx
-    jo .binop_generic          ; overflow → fall back to generic
-    ; Specialize: rewrite opcode to BINARY_OP_ADD_INT
+    V_TO_I64 rax
+    mov r11, rsi
+    V_TO_I64 r11
+    add rax, r11
+    jo .binop_generic
     mov byte [rbx - 2], OP_BINARY_OP_ADD_INT
     VPUSH_INT rax, r15
     add rbx, 2
@@ -1736,46 +1412,31 @@ DEF_FUNC_BARE op_binary_op
     DISPATCH
 
 .binop_try_str_add:
-    ; `s = s + t` and `s += t` into a local.  Every other arm here answers the
-    ; operation; this one only decides that the operands have the shape
-    ; BINARY_OP_INPLACE_ADD_UNICODE wants and lets the generic path do the
-    ; work this once, exactly as CPython's specializer does.
-    ;
-    ; The guards it can check now are checked now, including the two that
-    ; change from one execution to the next -- the refcount and the hash.  A
-    ; loop that hashes its accumulator every iteration would otherwise
-    ; specialize and deopt forever, writing an opcode byte twice a turn.
-    ; op_binary_op still works in (payload, tag) pairs, so the operands here
-    ; are NOT Values and STR_PAIR_OR_DEOPT must not be used on them: a small
-    ; int arrives as the bare number 1, which passes a pointer test and is
-    ; then dereferenced.  The tags answer the same question exactly.
-    cmp r9d, TAG_PTR
-    jne .binop_generic
-    cmp r8d, TAG_PTR
-    jne .binop_generic
+    V_TEST_PTR rdi, rax
+    ja .binop_generic
+    V_TEST_PTR rsi, rax
+    ja .binop_generic
     lea r10, [rel str_type]
     cmp [rdi + PyObject.ob_type], r10
     jne .binop_generic
     cmp [rsi + PyObject.ob_type], r10
     jne .binop_generic
-    ; A pointer is its own Value, so the target test needs no conversion.
     INPLACE_ADD_TARGET_OR_DEOPT rdi, .binop_generic
     mov byte [rbx - 2], OP_BINARY_OP_INPLACE_ADD_UNICODE
     jmp .binop_generic
 
 .binop_try_smallint_sub:
-    ; Check both TAG_SMALLINT
-    cmp r9d, TAG_SMALLINT
-    jne .binop_try_float_sub
-    cmp r8d, TAG_SMALLINT
-    jne .binop_try_float_sub     ; an int against a float is the mixed arm's
+    V_IS_INT rdi, r10
+    jb .binop_try_float_sub
+    V_IS_INT rsi, r10
+    jb .binop_try_float_sub
 
-    ; Both SmallInt: decode, subtract, check overflow
     mov rax, rdi
-    mov rdx, rsi
-    sub rax, rdx
-    jo .binop_generic          ; overflow → fall back to generic
-    ; Specialize: rewrite opcode to BINARY_OP_SUBTRACT_INT (212)
+    V_TO_I64 rax
+    mov r11, rsi
+    V_TO_I64 r11
+    sub rax, r11
+    jo .binop_generic
     mov byte [rbx - 2], OP_BINARY_OP_SUBTRACT_INT
     VPUSH_INT rax, r15
     add rbx, 2
@@ -1791,17 +1452,17 @@ DEF_FUNC_BARE op_binary_op
     DISPATCH
 
 .binop_try_smallint_mul:
-    ; Check both TAG_SMALLINT
-    cmp r9d, TAG_SMALLINT
-    jne .binop_try_float_mul
-    cmp r8d, TAG_SMALLINT
-    jne .binop_try_float_mul     ; an int against a float is the mixed arm's
+    V_IS_INT rdi, r10
+    jb .binop_try_float_mul
+    V_IS_INT rsi, r10
+    jb .binop_try_float_mul
 
-    ; Both SmallInt: multiply, check overflow
     mov rax, rdi
-    imul rsi
-    jo .binop_generic          ; overflow → fall back to generic
-    ; Specialize: rewrite opcode to BINARY_OP_MULTIPLY_INT (221)
+    V_TO_I64 rax
+    mov r11, rsi
+    V_TO_I64 r11
+    imul r11
+    jo .binop_generic
     mov byte [rbx - 2], OP_BINARY_OP_MULTIPLY_INT
     VPUSH_INT rax, r15
     add rbx, 2
@@ -1817,25 +1478,18 @@ DEF_FUNC_BARE op_binary_op
     DISPATCH
 
 .binop_try_float_truediv:
-    ; Two integers belong to the INT arm: FLOAT_PAIR_OR_DEOPT refuses that pair
-    ; on purpose -- answering it as floats would be right here and wrong for
-    ; every other operator that shares the macro -- so it has to be picked off
-    ; before the macro sees it, or `i / 7` goes to the generic path forever.
-    cmp r9d, TAG_SMALLINT
-    jne .binop_tfd_not_int_pair
-    cmp r8d, TAG_SMALLINT
-    je .binop_try_smallint_truediv
+    V_IS_INT rdi, r10
+    jb .binop_tfd_not_int_pair
+    V_IS_INT rsi, r10
+    jae .binop_try_smallint_truediv
 .binop_tfd_not_int_pair:
     FLOAT_PAIR_OR_DEOPT .binop_generic
-    ; A zero divisor has to raise on the generic path.  ucomisd sets ZF for
-    ; unordered (NaN) as well, so check parity first so a NaN divisor still
-    ; specializes to float division instead of deopting.
     xorpd xmm2, xmm2
     ucomisd xmm1, xmm2
     jp .binop_tfd_nonzero
     je .binop_generic
 .binop_tfd_nonzero:
-    mov byte [rbx - 2], OP_BINARY_OP_TRUEDIV_FLOAT   ; BINARY_OP_TRUEDIV_FLOAT
+    mov byte [rbx - 2], OP_BINARY_OP_TRUEDIV_FLOAT
     divsd xmm0, xmm1
     movq rax, xmm0
     VPUSH_FLOAT rax, r15
@@ -1843,25 +1497,28 @@ DEF_FUNC_BARE op_binary_op
     DISPATCH
 
 .binop_try_smallint_fdiv:
-    ; Check both TAG_SMALLINT
-    cmp r9d, TAG_SMALLINT
-    jne .binop_generic
-    cmp r8d, TAG_SMALLINT
-    jne .binop_generic
-    test rsi, rsi
+    V_IS_INT rdi, r10
+    jb .binop_generic
+    V_IS_INT rsi, r10
+    jb .binop_generic
+    mov r11, rsi
+    V_TO_I64 r11
+    test r11, r11
     jz .binop_generic          ; zero divisor → generic raises error
     mov rax, rdi
+    V_TO_I64 rax
+    mov r8, rax
     cqo
-    idiv rsi                    ; rax=quotient, rdx=remainder
+    idiv r11                    ; rax=quotient, rdx=remainder
     ; Floor: if remainder != 0 and signs differ, subtract 1
     test rdx, rdx
     jz .fdiv_exact
-    mov rcx, rdi
-    xor rcx, rsi
+    mov r10, r8
+    xor r10, r11
     jns .fdiv_exact             ; same sign → truncation == floor
     dec rax
 .fdiv_exact:
-    mov byte [rbx - 2], OP_BINARY_OP_FLOORDIV_INT    ; specialize to BINARY_OP_FLOORDIV_INT
+    mov byte [rbx - 2], OP_BINARY_OP_FLOORDIV_INT
     VPUSH_INT rax, r15
     add rbx, 2
     DISPATCH
@@ -1879,43 +1536,34 @@ DEF_FUNC_BARE op_compare_op
     ; ecx = arg; comparison op = arg >> 4
     shr ecx, 4                 ; ecx = PY_LT/LE/EQ/NE/GT/GE (0-5)
 
-    VPOP_VAL rsi, r8            ; rsi = right operand, r8 = right tag
-    VPOP_VAL rdi, r9            ; rdi = left operand, r9 = left tag
+    VPOP rsi                   ; rsi = right Value
+    VPOP rdi                   ; rdi = left Value
 
-    ; Fast path: both SmallInt — inline compare, no type dispatch
-    cmp r9d, TAG_SMALLINT
-    jne .cmp_slow_path
-    cmp r8d, TAG_SMALLINT
-    jne .cmp_slow_path
+    ; Fast path: both immediate int — inline compare, no type dispatch
+    V_IS_INT rdi, rax
+    jb .cmp_slow_path
+    V_IS_INT rsi, rax
+    jb .cmp_slow_path
 
-    ; Both SmallInt: specialize — check if next opcode is POP_JUMP_IF_FALSE/TRUE
-    ; rbx points past 2-byte instruction; CACHE at [rbx], next opcode at [rbx+2]
+    ; Both immediate int: specialize
     cmp byte [rbx + 2], 114    ; POP_JUMP_IF_FALSE
     je .cmp_specialize_jump_false
     cmp byte [rbx + 2], 115    ; POP_JUMP_IF_TRUE
     je .cmp_specialize_jump_true
-    mov byte [rbx - 2], OP_COMPARE_OP_INT   ; plain COMPARE_OP_INT
+    mov byte [rbx - 2], OP_COMPARE_OP_INT
     jmp .cmp_do_compare
 .cmp_specialize_jump_false:
-    mov byte [rbx - 2], OP_COMPARE_OP_INT_JUMP_FALSE   ; COMPARE_OP_INT_JUMP_FALSE
+    mov byte [rbx - 2], OP_COMPARE_OP_INT_JUMP_FALSE
     jmp .cmp_do_compare
 .cmp_specialize_jump_true:
-    mov byte [rbx - 2], OP_COMPARE_OP_INT_JUMP_TRUE   ; COMPARE_OP_INT_JUMP_TRUE
-    ; fall through
+    mov byte [rbx - 2], OP_COMPARE_OP_INT_JUMP_TRUE
 
 .cmp_do_compare:
-    ; Both SmallInt.  This reached one of six `setcc` arms through an indirect
-    ; jump on a six-entry table -- a BTB entry, a table load, and a `jmp` back
-    ; to the merge point, with a comment about the flags having to survive the
-    ; `lea` in between.  arith_spec.asm already replaced exactly that with
-    ; int_cmp_result: `2*(x>=y) + (x<=y)` is 1 for less, 2 for greater and 3
-    ; for equal, so one byte table indexed by `op*4 + that` answers all six
-    ; operators branchlessly.  Six handlers there share the 24 bytes; this is
-    ; the seventh, and it takes the `.data` section out of a `.text` file with
-    ; it.
+    ; Biased immediate ints are strictly monotonic unsigned: setae/setbe
+    ; match signed >=/<= without decoding either operand.
     cmp rdi, rsi
-    setge al                   ; a >= b
-    setle dl                   ; a <= b
+    setae al                   ; a >= b
+    setbe dl                   ; a <= b
     movzx eax, al
     movzx edx, dl
     lea eax, [rdx + rax*2]     ; 1 = less, 2 = greater, 3 = equal
@@ -1923,37 +1571,30 @@ DEF_FUNC_BARE op_compare_op
     extern int_cmp_result
     lea rdx, [rel int_cmp_result]
     movzx eax, byte [rdx + rax]
-    VPUSH_BOOL rax             ; no INCREF needed: the singletons are immortal
+    VPUSH_BOOL rax             ; immortal singletons, no INCREF
     add rbx, 2
     DISPATCH
 
 .cmp_slow_path:
-    ; Both float: specialize, the same way the SmallInt arm above does, and
-    ; fuse with the jump that follows when there is one.  This has to come
-    ; before the general protocol below, but it is safe there for the reason
-    ; the arithmetic superinstructions are: a TAG_FLOAT immediate is never a
-    ; heaptype instance, so no user __lt__ can be bypassed.
-    ; A float on one side and a SmallInt immediate on the other also takes
-    ; the float specialization, which handles mixed float/int pairs.  Two
-    ; SmallInts belong to the SmallInt arm above, which already had its chance.
-    cmp r9d, TAG_FLOAT
-    je .cmp_float_left_ok
-    cmp r9d, TAG_SMALLINT
-    jne .cmp_slow_real
-    cmp r8d, TAG_FLOAT          ; int on the left needs a float on the right
-    jne .cmp_slow_real
+    ; Float / mixed float+int immediate specialization:
+    V_IS_FLOAT rdi, rax
+    jb .cmp_float_left_ok
+    V_IS_INT rdi, rax
+    jb .cmp_slow_real
+    V_IS_FLOAT rsi, rax
+    jae .cmp_slow_real
     jmp .cmp_float_pair_ok
 .cmp_float_left_ok:
-    cmp r8d, TAG_FLOAT
-    je .cmp_float_pair_ok
-    cmp r8d, TAG_SMALLINT
-    jne .cmp_slow_real
+    V_IS_FLOAT rsi, rax
+    jb .cmp_float_pair_ok
+    V_IS_INT rsi, rax
+    jb .cmp_slow_real
 .cmp_float_pair_ok:
     cmp byte [rbx + 2], 114     ; POP_JUMP_IF_FALSE
     je .cmp_spec_float_jf
     cmp byte [rbx + 2], 115     ; POP_JUMP_IF_TRUE
     je .cmp_spec_float_jt
-    mov byte [rbx - 2], OP_COMPARE_OP_FLOAT   ; plain COMPARE_OP_FLOAT
+    mov byte [rbx - 2], OP_COMPARE_OP_FLOAT
     jmp .cmp_float_rerun
 .cmp_spec_float_jf:
     mov byte [rbx - 2], OP_COMPARE_OP_FLOAT_JUMP_FALSE
@@ -1961,60 +1602,32 @@ DEF_FUNC_BARE op_compare_op
 .cmp_spec_float_jt:
     mov byte [rbx - 2], OP_COMPARE_OP_FLOAT_JUMP_TRUE
 .cmp_float_rerun:
-    ; The operands are still on the stack -- VPOP_VAL only moved r13 -- so
-    ; putting it back and re-dispatching runs the new opcode on them.  The
-    ; argument is wide-safe here: COMPARE_OP never carries an EXTENDED_ARG.
     VUNDROP 2
     sub rbx, 2
     DISPATCH
 
 .cmp_slow_real:
-    ; Save operands + tags and comparison op
-    ; Stack layout: [rsp+BO_RIGHT], [rsp+BO_RTAG], [rsp+BO_LEFT], [rsp+BO_LTAG]
-    ;
-    ; ...and, under all four, the exception that is pending on the way in.
-    ; CMP_DECLINED_OR_RAISED reads it to tell a comparison that declined from
-    ; one that raised; see the comment on CO_EXC.
-    push rax                   ; the pad, so CO_SIZE stays a multiple of 16
-    push rax                   ; CO_EXC, written two lines below
-    push r9                    ; save left tag
-    push rdi                   ; save left
-    push r8                    ; save right tag
-    push rsi                   ; save right
+    ; Save operands (Values) and pending exception (32 bytes, 16-byte aligned)
+    push rax                   ; alignment pad
+    push rax                   ; [rsp + CO_EXC], filled below
+    push rdi                   ; [rsp + BO_LEFT] = left Value
+    push rsi                   ; [rsp + BO_RIGHT] = right Value
     mov rax, [gs:ThreadState.current_exception]
     mov [rsp + CO_EXC], rax
 
-    ; Float coercion: use float_compare when one operand is a float AND the
-    ; other is something it accepts.  Short-circuiting on the tag alone sent
-    ; float-versus-anything to float_compare, which declines; the retry then
-    ; asked the float side again rather than the OTHER operand's
-    ; tp_richcompare, so a type that knows how to compare itself to a float
-    ; never got the question and the answer came from the identity fallback.
-    cmp r9d, TAG_FLOAT
-    je .cmp_probe_right
-    cmp r8d, TAG_FLOAT
-    jne .cmp_no_float
+    ; Float coercion: use float_compare when one operand is a float immediate
+    ; AND the other is a non-heaptype accepted by float_binop_accepts.
+    V_IS_FLOAT rdi, rax
+    jb .cmp_probe_right
+    V_IS_FLOAT rsi, rax
+    jae .cmp_no_float
     mov rdi, [rsp + BO_LEFT]
-    mov esi, [rsp + BO_LTAG]
     jmp .cmp_probe
 .cmp_probe_right:
     mov rdi, [rsp + BO_RIGHT]
-    mov esi, [rsp + BO_RTAG]
 .cmp_probe:
-    ; A HEAPTYPE gets no shortcut.  float_binop_accepts says yes to a float
-    ; subclass and to an int subclass -- they ARE numbers -- so this went
-    ; straight to float_compare, which answers by value, and
-    ; `F(1.5) < 2.0` for an F defining __lt__ never called it.  The general
-    ; path below is the one that knows the order to ask in, and CPython
-    ; consults such a type's tp_richcompare first as well.
-    ;
-    ; Nothing legitimate is lost: the only heaptypes float_binop_accepts
-    ; accepts are int and float subclasses.  A plain one still compares by
-    ; value, one step further along.
-    cmp esi, TAG_PTR
-    jne .cmp_probe_not_heap
-    test rdi, rdi
-    jz .cmp_probe_not_heap
+    V_TEST_PTR rdi, rax
+    ja .cmp_probe_not_heap
     mov rax, [rdi + PyObject.ob_type]
     test rax, rax
     jz .cmp_probe_not_heap
@@ -2023,57 +1636,39 @@ DEF_FUNC_BARE op_compare_op
 .cmp_probe_not_heap:
     extern float_binop_accepts
     mov r15d, ecx               ; r15 is the handler scratch; ecx holds the op
-    V_PACK rdi, rsi
     call float_binop_accepts
     mov ecx, r15d
     mov rdi, [rsp + BO_LEFT]
     mov rsi, [rsp + BO_RIGHT]
-    mov r9d, [rsp + BO_LTAG]
-    mov r8d, [rsp + BO_RTAG]
     test eax, eax
     jnz .cmp_use_float
 
 .cmp_no_float:
     ; CPython's do_richcompare tries the RIGHT operand first when its type is
-    ; a proper subclass of the left's (matching the arithmetic subclass-priority
-    ; rule: `P() < Q()` for Q(P) defining __gt__ calls Q.__gt__).
-    mov r15d, ecx               ; r15 is the handler scratch; ecx holds the op
+    ; a proper subclass of the left's.
+    mov r15d, ecx
     mov rdi, [rsp + BO_LEFT]
-    mov esi, [rsp + BO_LTAG]
-    mov rdx, [rsp + BO_RIGHT]
-    mov r10d, [rsp + BO_RTAG]
-    mov r8d, r10d
+    mov rsi, [rsp + BO_RIGHT]
     call cmp_subclass_first     ; r15 = op, in and out
     mov ecx, r15d
     test edx, edx
     jz .cmp_no_subclass_first
     cmp edx, 2
     je .cmp_subclass_raised
-    ; Both operands came off the value stack owning a reference, so this exit
-    ; owes the same two DECREFs every other one does.  Dropping the saved
-    ; words without them leaked an object per comparison, which is invisible
-    ; until something has a __del__.
-    mov edx, TAG_PTR
     jmp .cmp_do_call_result
 .cmp_subclass_raised:
 .cmp_raised:
-    ; No DECREFs here: the unwinder cleans up from PyFrame.disp_sp, which is
-    ; where the stack was BEFORE these two came off it, so it releases them.
     add rsp, CO_SIZE
     jmp eval_exception_unwind
 .cmp_no_subclass_first:
     mov rdi, [rsp + BO_LEFT]
     mov rsi, [rsp + BO_RIGHT]
-    mov r9d, [rsp + BO_LTAG]
-    mov r8d, [rsp + BO_RTAG]
 
     ; Get type's tp_richcompare
-    cmp r9d, TAG_SMALLINT
-    je .cmp_smallint_type
-    ; A float immediate has no ob_type; name float_type for it, the same way
-    ; .binop_left_type does for arithmetic.
-    cmp r9d, TAG_FLOAT
-    je .cmp_float_type
+    V_IS_INT rdi, rax
+    jae .cmp_smallint_type
+    V_IS_FLOAT rdi, rax
+    jb .cmp_float_type
     mov rax, [rdi + PyObject.ob_type]
     jmp .cmp_have_type
 .cmp_smallint_type:
@@ -2081,13 +1676,6 @@ DEF_FUNC_BARE op_compare_op
     jmp .cmp_have_type
 .cmp_float_type:
     lea rax, [rel float_type]
-    jmp .cmp_have_type
-.cmp_bool_type:
-    lea rax, [rel bool_type]
-    jmp .cmp_have_type
-.cmp_none_type:
-    lea rax, [rel none_type]
-    jmp .cmp_have_type
 .cmp_have_type:
     mov r9, rax                 ; r9 = type (save for dunder check)
     mov rax, [rax + PyTypeObject.tp_richcompare]
@@ -2097,61 +1685,45 @@ DEF_FUNC_BARE op_compare_op
     ; No tp_richcompare — try dunder on heaptype
     mov rdx, [r9 + PyTypeObject.tp_flags]
     test rdx, TYPE_FLAG_HEAPTYPE
-    jz .cmp_left_declines       ; a static type with nothing to say
+    jz .cmp_left_declines
 
-    ; Map compare op to dunder name via lookup table
     extern cmp_dunder_table
     extern dunder_call_2
     lea rax, [rel cmp_dunder_table]
     movsxd rdx, ecx
     mov rdx, [rax + rdx*8]     ; rdx = dunder name C string
 
-    ; Save ecx (comparison op) since dunder_call_2 clobbers it
     push rcx
-    ; dunder_call_2(self=left, other=right, name, right_tag)
-    ; rdi = left (still set from above)
-    ; rsi = right (still set)
-    mov ecx, [rsp + 16]            ; right_tag from stack
-    V_PACK rsi, rcx
+    sub rsp, 8                 ; 16-byte align
     call dunder_call_2          ; err: 0, absent or raised, falls through `jnz .cmp_have_dunder_result`
-    V_UNPACK rax, rdx           ; returns a Value
+    add rsp, 8
     pop rcx
 
-    test edx, edx
-    jnz .cmp_have_dunder_result ; got result, proceed
+    test rax, rax
+    jnz .cmp_have_dunder_result
     CMP_DECLINED_OR_RAISED 0, .cmp_dunder_absent
 
 .cmp_dunder_absent:
-    ; Dunder not found. If NE, try __eq__ + negate (auto-derivation)
     cmp ecx, PY_NE
-    jne .cmp_decline_left       ; not NE → ask the other operand
+    jne .cmp_decline_left
 
-    ; Every class inherits object's comparison dunders now, and object's
-    ; answer for two different objects is NotImplemented.  That is not a
-    ; result: it means "no opinion", so the identity fallback below is what
-    ; must run, exactly as when the dunder was absent.
 .cmp_have_dunder_result:
-    cmp edx, TAG_PTR
-    jne .cmp_do_call_result
     lea r8, [rel notimpl_singleton]
     cmp rax, r8
     jne .cmp_do_call_result
     push rcx
+    sub rsp, 8
     mov rdi, rax
     extern obj_decref
     call obj_decref
+    add rsp, 8
     pop rcx
     cmp ecx, PY_NE
     je .cmp_ne_from_eq
 
 .cmp_decline_left:
-    ; NotImplemented from the left operand is a DECLINE, not an answer:
-    ; do_richcompare asks the OTHER operand before it falls back to identity.
-    ; This jumped straight to the fallback, so a reflected ordering dunder was
-    ; never reached at all -- `R() < Ord()` raised TypeError where CPython
-    ; calls Ord.__gt__, for every plain class on the left.  The
-    ; tp_richcompare path beside it has always gone on to .cmp_try_right.
     push rcx
+    sub rsp, 8
     jmp .cmp_try_right
 
 .cmp_ne_from_eq:
@@ -2159,34 +1731,29 @@ DEF_FUNC_BARE op_compare_op
     mov rdi, [rsp + BO_LEFT]
     mov rsi, [rsp + BO_RIGHT]
     lea rax, [rel cmp_dunder_table]
-    mov rdx, [rax + PY_EQ*8]   ; rdx = "__eq__" name
+    mov rdx, [rax + PY_EQ*8]
     push rcx
-    mov ecx, [rsp + 8 + BO_RTAG]  ; right_tag (+8 for push rcx)
-    V_PACK rsi, rcx
+    sub rsp, 8
     call dunder_call_2          ; err: 0, absent or raised, falls through `jnz .cmp_ne_from_eq_have`
-    V_UNPACK rax, rdx           ; returns a Value
+    add rsp, 8
     pop rcx
-    test edx, edx
+    test rax, rax
     jnz .cmp_ne_from_eq_have
     CMP_DECLINED_OR_RAISED 0, .cmp_decline_left
 .cmp_ne_from_eq_have:
-    cmp edx, TAG_PTR
-    jne .cmp_ne_negate
     extern notimpl_singleton
     lea r8, [rel notimpl_singleton]
     cmp rax, r8
     jne .cmp_ne_negate
     push rcx
+    sub rsp, 8
     mov rdi, rax
     call obj_decref
+    add rsp, 8
     pop rcx
     jmp .cmp_decline_left
 .cmp_ne_negate:
-
-    ; Negate __eq__ result: if True → False, if False → True
-    ; Check for TAG_PTR bool (bool_true/bool_false singletons)
-    cmp edx, TAG_PTR
-    jne .cmp_do_call_result     ; non-bool result, just use as-is
+    ; Negate __eq__ result if it is a bool singleton
     extern bool_true
     extern bool_false
     lea rcx, [rel bool_true]
@@ -2195,9 +1762,6 @@ DEF_FUNC_BARE op_compare_op
     lea rcx, [rel bool_false]
     cmp rax, rcx
     je .ne_return_true
-    jmp .cmp_do_call_result     ; not a bool ptr → use as-is
-.ne_negate_tag_bool:
-    xor eax, 1                  ; flip 0↔1 for TAG_BOOL
     jmp .cmp_do_call_result
 .ne_return_false:
     lea rax, [rel bool_false]
@@ -2208,94 +1772,64 @@ DEF_FUNC_BARE op_compare_op
 
 .cmp_use_float:
     extern float_compare
-    ; float_compare(left, right, op, left_tag, right_tag)
     mov edx, ecx               ; edx = comparison op
-    mov ecx, [rsp + BO_LTAG]   ; ecx = left_tag
-    mov r8d, [rsp + BO_RTAG]   ; r8d = right_tag
-    push rdx                   ; save comparison op (like .cmp_do_call does)
-    V_PACK rdi, rcx             ; left  -> Value
-    V_PACK rsi, r8              ; right -> Value
+    push rdx
+    sub rsp, 8                 ; 16-byte align (+16 shift)
     call float_compare
-    V_UNPACK rax, rdx           ; float_compare returns a Value
-    ; Check for NotImplemented (NULL return = tag 0)
-    test edx, edx
+    test rax, rax
     jnz .cmp_float_have
-    CMP_DECLINED_OR_RAISED 8, .cmp_try_right
+    CMP_DECLINED_OR_RAISED 16, .cmp_try_right
 .cmp_float_have:
-    add rsp, 8                 ; discard saved comparison op
+    add rsp, 16                ; discard saved comparison op + pad
     jmp .cmp_do_call_result
 
 .cmp_do_call:
-
-    ; Call tp_richcompare(left, right, op, left_tag, right_tag)
-    ; rdi = left, rsi = right (already set)
+    ; Call tp_richcompare(left Value, right Value, op)
     mov edx, ecx               ; edx = comparison op
-    mov rcx, [rsp + BO_LTAG]   ; rcx = left_tag
-    mov r8, [rsp + BO_RTAG]    ; r8 = right_tag
-    push rdx                   ; save comparison op before call
-    V_PACK rdi, rcx             ; left  -> Value
-    V_PACK rsi, r8              ; right -> Value
-    ; A handler is entered ALIGNED, and BO_SIZE is a multiple of 16, so the
-    ; lone push above leaves this call eight out -- and tp_richcompare for an
-    ; int is int_compare, which reaches GMP.  451 of the 1,609 misaligned GMP
-    ; calls in the tree came through here.  The pad is inside the call rather
-    ; than around the push, so every `[rsp + 8 + BO_*]` below stays right.
-    sub rsp, 8
+    push rdx
+    sub rsp, 8                 ; 16-byte align (+16 shift)
     call rax
-    add rsp, 8
-    V_UNPACK rax, rdx           ; tp_richcompare returns a Value
-    ; rax = result payload, edx = result tag
-    ; Check for NotImplemented (NULL return = tag 0)
-    test edx, edx
+    test rax, rax
     jnz .cmp_slot_have
-    CMP_DECLINED_OR_RAISED 8, .cmp_try_right
+    CMP_DECLINED_OR_RAISED 16, .cmp_try_right
 .cmp_slot_have:
-    add rsp, 8                 ; discard saved comparison op
+    add rsp, 16                ; discard saved comparison op + pad
 
 .cmp_do_call_result:
-    ; Save result, DECREF operands (tag-aware)
-    SAVE_FAT_RESULT            ; save (rax,rdx) result — shifts rsp refs by +16
+    ; Save result Value, DECREF operands
+    push rax
+    sub rsp, 8                 ; 16-byte align (+16 shift)
     mov rdi, [rsp + 16 + BO_RIGHT]
-    mov rsi, [rsp + 16 + BO_RTAG]
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rsi
     mov rdi, [rsp + 16 + BO_LEFT]
-    mov rsi, [rsp + 16 + BO_LTAG]
-    DECREF_VAL rdi, rsi
-    RESTORE_FAT_RESULT
-    add rsp, CO_SIZE           ; discard saved operands + tags
+    DECREF_V rdi, rsi
+    add rsp, 8
+    pop rax
+    add rsp, CO_SIZE
 
-    ; Push result
-    VPUSH_VAL rax, rdx
+    VPUSH rax
 
     ; Skip 1 CACHE entry = 2 bytes
     add rbx, 2
     DISPATCH
 
 .cmp_left_declines:
-    ; The left operand's type has no comparison at all.  That is a DECLINE,
-    ; not an answer: do_richcompare asks the other operand before it falls
-    ; back to identity.  Jumping straight to .cmp_identity meant
-    ; `None == S()` was False for a class defining __eq__, where CPython
-    ; calls S.__eq__.
-    ;
-    ; .cmp_try_right opens by popping the op that .cmp_do_call pushed before
-    ; calling the slot, so this path has to push it too.
     push rcx
+    sub rsp, 8
     jmp .cmp_try_right
 
 .cmp_try_right:
-    ; Left's tp_richcompare returned NotImplemented (NULL).
-    ; Try right operand's tp_richcompare with swapped args and swapped op.
-    ; Stack: [rsp]=saved_op, [rsp+8+BO_*]=operands
+    ; Left declined. Try right operand's tp_richcompare with swapped args/op.
+    ; Stack: [rsp]=pad, [rsp+8]=saved_op, [rsp+16+BO_*]=operands
+    add rsp, 8
     pop rcx                    ; ecx = original comparison op
 
     ; Resolve right operand's type
-    mov rdi, [rsp + BO_RIGHT] ; right payload (will become left arg)
-    mov r8, [rsp + BO_RTAG]   ; right tag
-    cmp r8d, TAG_SMALLINT
-    je .cmp_right_int
-    cmp r8d, TAG_FLOAT
-    je .cmp_right_float
+    mov rdi, [rsp + BO_RIGHT]
+    V_IS_INT rdi, rax
+    jae .cmp_right_int
+    V_IS_FLOAT rdi, rax
+    jb .cmp_right_float
     mov rax, [rdi + PyObject.ob_type]
     jmp .cmp_right_have_type
 .cmp_right_int:
@@ -2303,14 +1837,6 @@ DEF_FUNC_BARE op_compare_op
     jmp .cmp_right_have_type
 .cmp_right_float:
     lea rax, [rel float_type]
-    jmp .cmp_right_have_type
-.cmp_right_bool:
-    extern bool_type
-    lea rax, [rel bool_type]
-    jmp .cmp_right_have_type
-.cmp_right_none:
-    extern none_type
-    lea rax, [rel none_type]
 .cmp_right_have_type:
     mov r9, rax                ; r9 = right type
     mov rax, [rax + PyTypeObject.tp_richcompare]
@@ -2320,95 +1846,60 @@ DEF_FUNC_BARE op_compare_op
     ; No tp_richcompare — try dunder on heaptype (right side)
     mov rdx, [r9 + PyTypeObject.tp_flags]
     test rdx, TYPE_FLAG_HEAPTYPE
-    jz .cmp_identity           ; not a heaptype, no dunder → identity
+    jz .cmp_identity
 
     ; Swap comparison op: LT↔GT, LE↔GE, EQ↔EQ, NE↔NE
     lea rax, [rel .cmp_swap_table]
     movsxd rdx, ecx
-    mov edx, [rax + rdx*4]    ; edx = swapped op
+    mov edx, [rax + rdx*4]
 
-    ; Map swapped op to dunder name
     extern cmp_dunder_table
     extern dunder_call_2
     lea rax, [rel cmp_dunder_table]
     movsxd rdx, edx
-    mov rdx, [rax + rdx*8]    ; rdx = dunder name C string
+    mov rdx, [rax + rdx*8]
 
-    ; dunder_call_2(self=right, other=left, name, other_tag)
-    ; rdi = right (already set)
-    ;
-    ; The op goes on the stack first.  It is in ecx, which is BOTH the
-    ; register the other_tag argument goes in and one dunder_call_2 clobbers,
-    ; and `.cmp_identity` reads ecx to decide whether the pair is orderable
-    ; and to name the operator.  The left-hand path above has always saved it;
-    ; this one had not, so every unsupported ordering that got this far
-    ; reported itself as '<' -- and whether it raised at all depended on what
-    ; dunder_call_2 happened to leave behind.
     push rcx
-    sub rsp, 8                     ; a pad: this call is made at an EVEN depth
-                                   ; elsewhere in the function, and
-                                   ; dunder_call_2 dispatches into Python
-    mov rsi, [rsp + 16 + BO_LEFT]  ; other = left payload
-    mov ecx, [rsp + 16 + BO_LTAG]  ; other_tag = left's tag
-    V_PACK rsi, rcx
+    sub rsp, 8                 ; 16-byte align (+16 shift)
+    mov rsi, [rsp + 16 + BO_LEFT]
     call dunder_call_2          ; err: 0, absent or raised, falls through `jnz .cmp_right_dunder_have`
-    V_UNPACK rax, rdx           ; returns a Value
     add rsp, 8
     pop rcx
 
-    ; Check if dunder returned NULL
-    test edx, edx
+    test rax, rax
     jnz .cmp_right_dunder_have
     CMP_DECLINED_OR_RAISED 0, .cmp_identity
 .cmp_right_dunder_have:
-
-    ; ...and the NotImplemented SINGLETON is a decline too, not a result.
-    ; Only NULL was tested here, so a reflected __eq__ that answered
-    ; NotImplemented -- which is what object's does for two different
-    ; objects, and therefore what every plain class answers -- was pushed
-    ; onto the stack as though it were the comparison's value.  `1 == p` and
-    ; `c.m == c` both printed NotImplemented instead of False.  The left-hand
-    ; path has always tested for it; this one had not.
-    cmp edx, TAG_PTR
-    jne .cmp_do_call_result
     lea r8, [rel notimpl_singleton]
     cmp rax, r8
     jne .cmp_do_call_result
     push rcx
+    sub rsp, 8
     mov rdi, rax
     call obj_decref
+    add rsp, 8
     pop rcx
     jmp .cmp_identity
 
 .cmp_right_do_call:
     ; Swap comparison op: LT↔GT, LE↔GE, EQ↔EQ, NE↔NE
-    ; Save original op for potential identity fallback
-    push rcx                   ; [rsp] = original comparison op
+    push rcx
+    sub rsp, 8                 ; 16-byte align (+16 shift)
     lea r9, [rel .cmp_swap_table]
     movsxd rcx, ecx
-    mov ecx, [r9 + rcx*4]     ; ecx = swapped op
-
-    ; Call tp_richcompare(right, left, swapped_op, right_tag, left_tag)
-    ; rdi = right (already set above)
-    mov rsi, [rsp + 8 + BO_LEFT]  ; rsi = left (becomes right arg) (+8 for push)
-    mov edx, ecx               ; swapped op
-    mov rcx, [rsp + 8 + BO_RTAG]  ; right_tag (now left_tag arg)
-    mov r8, [rsp + 8 + BO_LTAG]   ; left_tag (now right_tag arg)
-    V_PACK rdi, rcx             ; left  -> Value
-    V_PACK rsi, r8              ; right -> Value
+    mov edx, [r9 + rcx*4]      ; swapped op
+    mov rsi, [rsp + 16 + BO_LEFT]
     call rax
-    V_UNPACK rax, rdx           ; tp_richcompare returns a Value
-    ; Check for NotImplemented again
-    test edx, edx
+    test rax, rax
     jnz .cmp_try_right_ok
-    CMP_DECLINED_OR_RAISED 8, .cmp_right_both_decline
+    CMP_DECLINED_OR_RAISED 16, .cmp_right_both_decline
 .cmp_right_both_decline:
-    ; Both sides returned NotImplemented → identity fallback
-    pop rcx                    ; restore original comparison op (ecx) for .cmp_identity
+    add rsp, 8
+    pop rcx
     jmp .cmp_identity
 .cmp_try_right_ok:
-    add rsp, 8                 ; discard saved original op
-    jmp .cmp_do_call_result    ; got a result, proceed normally
+    add rsp, 16
+    jmp .cmp_do_call_result
 
 section .data
 align 4
@@ -2422,28 +1913,11 @@ align 4
 section .text
 
 .cmp_identity:
-    ; Fallback: identity comparison (pointer equality)
-    ; For ordering ops (LT, LE, GT, GE) with non-identical objects, raise TypeError
-    ; For EQ/NE, use identity comparison
     cmp ecx, PY_EQ
     je .cmp_id_eq_ne
     cmp ecx, PY_NE
     je .cmp_id_eq_ne
 
-    ; Ordering comparison with unsupported types → raise TypeError.
-    ;
-    ; The operands are deliberately NOT DECREFed here.  eval_exception_unwind
-    ; releases the frame's value stack, and it unwinds from above the slots
-    ; these operands were VPOPped out of -- so DECREFing them first freed them
-    ; and the unwinder then decremented the refcount field of memory malloc had
-    ; already put on its tcache free list, overwriting the list's forward
-    ; pointer.  The symptom was "malloc(): unaligned tcache chunk detected" in
-    ; whatever allocated next, arbitrarily far away: `object() < object()`,
-    ; `range(1) < range(2)` and `int < str` all corrupted the heap.
-    ; op_binary_op's .binop_no_method has always left this to the unwinder too.
-    ; "'<' not supported between instances of 'int' and 'str'", which is how
-    ; CPython words it.  The operands have to be read BEFORE the frame goes,
-    ; and they are payloads, so each becomes a Value of the same type.
     mov r10d, ecx
     cmp r10d, 6
     jb .cmp_have_op
@@ -2452,11 +1926,7 @@ section .text
     lea rax, [rel compare_op_symbols]
     mov r10, [rax + r10*8]
     mov rdi, [rsp + BO_LEFT]
-    mov rdx, [rsp + BO_LTAG]
-    VALUE_FOR_TYPE rdi, rdx
     mov rsi, [rsp + BO_RIGHT]
-    mov rdx, [rsp + BO_RTAG]
-    VALUE_FOR_TYPE rsi, rdx
     add rsp, CO_SIZE
     sub rsp, 64
     mov [rsp + 48], rdi
@@ -2484,13 +1954,7 @@ section .text
     mov rsi, [rsp + BO_RIGHT]
     mov rdi, [rsp + BO_LEFT]
     cmp rdi, rsi
-    jne .cmp_id_not_equal
-    ; Payloads match — also check tags (None payload=0 vs SmallInt 0)
-    mov rdi, [rsp + BO_LTAG]
-    cmp rdi, [rsp + BO_RTAG]
     je .cmp_id_equal
-.cmp_id_not_equal:
-    ; Not equal
     cmp ecx, PY_NE
     je .cmp_id_true
     jmp .cmp_id_false
@@ -2498,13 +1962,10 @@ section .text
     cmp ecx, PY_EQ
     je .cmp_id_true
 .cmp_id_false:
-    ; DECREF both operands (tag-aware), push False
     mov rdi, [rsp + BO_LEFT]
-    mov rsi, [rsp + BO_LTAG]
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rsi
     mov rdi, [rsp + BO_RIGHT]
-    mov rsi, [rsp + BO_RTAG]
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rsi
     add rsp, CO_SIZE
     lea rax, [rel bool_false]
     INCREF rax
@@ -2512,13 +1973,10 @@ section .text
     add rbx, 2
     DISPATCH
 .cmp_id_true:
-    ; DECREF both operands (tag-aware), push True
     mov rdi, [rsp + BO_LEFT]
-    mov rsi, [rsp + BO_LTAG]
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rsi
     mov rdi, [rsp + BO_RIGHT]
-    mov rsi, [rsp + BO_RTAG]
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rsi
     add rsp, CO_SIZE
     lea rax, [rel bool_true]
     INCREF rax
@@ -2533,29 +1991,25 @@ END_FUNC op_compare_op
 ;; Calls type's nb_negative from tp_as_number.
 ;; ============================================================================
 DEF_FUNC_BARE op_unary_negative
-    VPOP_VAL rdi, r8            ; rdi = operand, r8 = operand tag
+    VPOP rdi                   ; rdi = operand Value
 
-    ; TAG_FLOAT fast path: inline sign flip, no DECREF needed
-    cmp r8d, TAG_FLOAT
-    je .neg_float
+    ; Float immediate fast path: inline sign flip, no DECREF needed
+    V_IS_FLOAT rdi, rax
+    jb .neg_float
 
-    ; Save operand + tag for DECREF after call
-    push r8
+    ; Save operand for DECREF after call (16-byte aligned)
     push rdi
+    sub rsp, 8
 
-    ; Get nb_negative: type -> tp_as_number -> nb_negative (SmallInt-aware)
-    cmp r8d, TAG_SMALLINT
-    je .neg_smallint_type
-    cmp r8d, TAG_PTR            ; a float took the fast path above; anything
-    jne .neg_type_error         ; else that is not a pointer has no type
+    V_IS_INT rdi, rax
+    jae .neg_smallint_type
+    V_TEST_PTR rdi, rax
+    ja .neg_type_error
     mov rax, [rdi + PyObject.ob_type]
     jmp .neg_have_type
 .neg_smallint_type:
     lea rax, [rel int_type]
 .neg_have_type:
-    ; Neither of these loads was guarded.  A type with no numeric protocol
-    ; -- None, str, and every user class, whose tp_as_number is zero -- read
-    ; nb_negative from address 0 and called it.
     mov rax, [rax + PyTypeObject.tp_as_number]
     test rax, rax
     jz .neg_type_error
@@ -2563,28 +2017,22 @@ DEF_FUNC_BARE op_unary_negative
     test rax, rax
     jz .neg_type_error
 
-    ; Call nb_negative(rdi = operand Value)
-    mov rdx, r8                ; tag
-    V_PACK rdi, rdx
-    call rax                   ; rax = result Value
+    ; Call nb_negative(rdi = operand Value) -> rax = result Value
+    call rax
     ERR_NULL_JUMP
 
-    ; DECREF old operand (tag-aware)
-    push rax                   ; save result Value
-    push rax                   ; keep the stack 16-byte aligned
-    mov rdi, [rsp + 16]       ; rdi = old operand
-    mov rsi, [rsp + 24]       ; rsi = operand tag
-    DECREF_VAL rdi, rsi
+    ; DECREF old operand, keeping rsp 16-byte aligned
+    mov rdi, [rsp + 8]
+    mov [rsp + 8], rax
+    DECREF_V rdi, rsi
     add rsp, 8
     pop rax
-    add rsp, 16                ; discard saved operand + tag
 
-    ; Push result
     VPUSH rax
     DISPATCH
 
 .neg_float:
-    ; Inline float negate: flip sign bit, no refcounting
+    V_TO_F64 rdi
     btc rdi, 63
     VPUSH_FLOAT rdi, r15
     DISPATCH
@@ -2599,14 +2047,14 @@ END_FUNC op_unary_negative
 ;; Calls type's nb_invert from tp_as_number.
 ;; ============================================================================
 DEF_FUNC_BARE op_unary_invert
-    VPOP_VAL rdi, r8            ; rdi = operand, r8 = operand tag
-    push r8
+    VPOP rdi                   ; rdi = operand Value
     push rdi
+    sub rsp, 8                 ; 16-byte align
 
-    cmp r8d, TAG_SMALLINT
-    je .inv_smallint_type
-    cmp r8d, TAG_PTR            ; ~ has no float case at all, so a float's
-    jne .inv_type_error         ; raw bits were used as an address
+    V_IS_INT rdi, rax
+    jae .inv_smallint_type
+    V_TEST_PTR rdi, rax
+    ja .inv_type_error
     mov rax, [rdi + PyObject.ob_type]
     jmp .inv_have_type
 .inv_smallint_type:
@@ -2619,20 +2067,14 @@ DEF_FUNC_BARE op_unary_invert
     test rax, rax
     jz .inv_type_error
 
-    ; Call nb_invert(rdi = operand Value)
-    mov rdx, r8                ; tag
-    V_PACK rdi, rdx
-    xor esi, esi
-    call rax                   ; rax = result Value
+    ; Call nb_invert(rdi = operand Value) -> rax = result Value
+    call rax
     ERR_NULL_JUMP
-    push rax
-    push rax                   ; alignment
-    mov rdi, [rsp + 16]
-    mov rsi, [rsp + 24]       ; tag
-    DECREF_VAL rdi, rsi
+    mov rdi, [rsp + 8]
+    mov [rsp + 8], rax
+    DECREF_V rdi, rsi
     add rsp, 8
     pop rax
-    add rsp, 16
     VPUSH rax
     DISPATCH
 

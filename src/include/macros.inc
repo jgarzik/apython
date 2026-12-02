@@ -1238,39 +1238,45 @@ ASM_INIT
 ;; FLOAT_PAIR_OR_DEOPT label -- xmm0 = left, xmm1 = right, or jump to `label`
 ;;
 ;; Accepts a float on both sides, or a float on one side and an INTEGER
-;; IMMEDIATE on the other.  r9d/r8d are the left/right tags and rdi/rsi the
-;; payloads, as VPOP_VAL leaves them.
-;;
-;; Handles mixed float/int-immediate pairs directly (converting the int with
-;; cvtsi2sd) instead of falling back to the generic binary-op protocol.
+;; IMMEDIATE on the other.  rdi = left Value, rsi = right Value (preserved on
+;; deopt and match).  Clobbers rax only (plus xmm0/xmm1 on match).
 ;;
 ;; TWO INTEGERS ARE REFUSED.  That pair belongs to the integer opcode, and
 ;; answering it here would produce a float where Python produces an int.
-;;
-;; Safe in a specialized handler for the same reason the both-float form is:
-;; neither a TAG_FLOAT nor a TAG_SMALLINT immediate can be a heaptype
-;; instance, so no user __add__ on a float or int subclass is bypassed.
 ;; ============================================================================
 %macro FLOAT_PAIR_OR_DEOPT 1
-    cmp r9d, TAG_FLOAT
-    je %%left_float
-    cmp r9d, TAG_SMALLINT
-    jne %1
-    cmp r8d, TAG_FLOAT
-    jne %1                      ; int against a non-float: not this opcode
-    cvtsi2sd xmm0, rdi
-    movq xmm1, rsi
+    V_IS_FLOAT rdi, rax
+    jb %%left_float
+    V_IS_INT rdi, rax
+    jb %1
+    V_IS_FLOAT rsi, rax
+    jae %1                      ; int against non-float (including int+int)
+    mov rax, rdi
+    V_TO_I64 rax
+    cvtsi2sd xmm0, rax
+    mov rax, rsi
+    V_TO_F64 rax
+    movq xmm1, rax
     jmp %%ready
 %%left_float:
-    movq xmm0, rdi
-    cmp r8d, TAG_FLOAT
-    je %%right_float
-    cmp r8d, TAG_SMALLINT
-    jne %1
-    cvtsi2sd xmm1, rsi
+    V_IS_FLOAT rsi, rax
+    jb %%right_float
+    V_IS_INT rsi, rax
+    jb %1
+    mov rax, rdi
+    V_TO_F64 rax
+    movq xmm0, rax
+    mov rax, rsi
+    V_TO_I64 rax
+    cvtsi2sd xmm1, rax
     jmp %%ready
 %%right_float:
-    movq xmm1, rsi
+    mov rax, rdi
+    V_TO_F64 rax
+    movq xmm0, rax
+    mov rax, rsi
+    V_TO_F64 rax
+    movq xmm1, rax
 %%ready:
 %endmacro
 
