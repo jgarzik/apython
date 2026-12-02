@@ -773,22 +773,41 @@ BET_LEN   equ 24
 BET_TABS  equ 32
 BET_ACC   equ 40
 BET_OBJ   equ 48
+BET_KW0   equ 56
 BET_FRAME equ 64            ; + 0 pushes = 64
 
 DEF_FUNC bytes_method_expandtabs, BET_FRAME
     cmp rsi, 1
     jl .bet_args
-    cmp rsi, 2
-    jg .bet_args
-    mov [rbp - BET_TABS], rsi   ; nargs, until the tab size displaces it
+    mov [rbp - BET_TABS], rsi   ; nargs, saved across BS_SUBJECT
     BS_SUBJECT BET_ARGS, BET_DATA, BET_LEN, .bet_type
 
-    mov rcx, [rbp - BET_TABS]
-    mov qword [rbp - BET_TABS], 8
-    cmp rcx, 2
-    jl .bet_have_tabs
+    ; Bind optional tabsize= keyword (self is args[0]).
+    mov qword [rbp - BET_KW0], 0
     mov rdi, [rbp - BET_ARGS]
-    mov rdi, [rdi + 8]
+    add rdi, 8
+    mov rsi, [rbp - BET_TABS]
+    dec rsi
+    lea rdx, [rel bs_expandtabs_kwnames]
+    lea rcx, [rbp - BET_KW0]
+    lea r8, [rel bs_fn_expandtabs]
+    extern math_bind_kw_named
+    call math_bind_kw_named
+    ERR_M1 .bet_fail
+    cmp rax, 1
+    ja .bet_args
+    test rax, rax
+    jz .bet_chk_kw
+    cmp qword [rbp - BET_KW0], 0
+    jne .bet_args
+    mov rdi, [rbp - BET_ARGS]
+    mov rax, [rdi + 8]
+    mov [rbp - BET_KW0], rax
+.bet_chk_kw:
+    mov qword [rbp - BET_TABS], 8
+    mov rdi, [rbp - BET_KW0]
+    test rdi, rdi
+    jz .bet_have_tabs
     mov esi, 1                  ; a tabsize is a C int in CPython, and it
     extern str_pad_width        ; says so when handed one that will not fit;
     call str_pad_width          ; bs_arg_i64 truncated, so 2**31 tabs became
@@ -925,7 +944,8 @@ END_FUNC bytes_method_expandtabs
 ;; ============================================================================
 BSL_KEEP  equ 8
 BSL_NEXT  equ 16
-BSL_FRAME equ 24            ; + 5 pushes = 64
+BSL_KW0   equ 24
+BSL_FRAME equ 40            ; + 5 pushes = 80, 16-aligned
 
 DEF_FUNC bytes_method_splitlines, BSL_FRAME
     push rbx
@@ -936,17 +956,33 @@ DEF_FUNC bytes_method_splitlines, BSL_FRAME
 
     cmp rsi, 1
     jl .bsl_args
-    cmp rsi, 2
-    jg .bsl_args
     mov r15, rdi                ; args
 
+    ; Bind optional keepends= keyword (self is args[0]).
+    mov qword [rbp - BSL_KW0], 0
+    lea rdi, [r15 + 8]
+    dec rsi
+    lea rdx, [rel bs_splitlines_kwnames]
+    lea rcx, [rbp - BSL_KW0]
+    lea r8, [rel bs_fn_splitlines]
+    call math_bind_kw_named
+    ERR_M1 .bsl_fail
+    cmp rax, 1
+    ja .bsl_args
+    test rax, rax
+    jz .bsl_chk_kw
+    cmp qword [rbp - BSL_KW0], 0
+    jne .bsl_args
+    mov rax, [r15 + 8]
+    mov [rbp - BSL_KW0], rax
+.bsl_chk_kw:
     ; keepends is a truth value, not an index: CPython takes anything and
     ; asks whether it is true, so splitlines("x") splits with the ends kept
     ; rather than raising about a str.
     mov qword [rbp - BSL_KEEP], 0
-    cmp rsi, 2
-    jl .bsl_have_keep
-    mov rdi, [r15 + 8]
+    mov rdi, [rbp - BSL_KW0]
+    test rdi, rdi
+    jz .bsl_have_keep
     call obj_is_true
     ERR_M1 .bsl_fail
     mov [rbp - BSL_KEEP], rax
@@ -1068,15 +1104,38 @@ BTR_TABLE equ 32
 BTR_DEL   equ 40
 BTR_DLEN  equ 48
 BTR_OBJ   equ 56
-BTR_FRAME equ 64            ; + 0 pushes = 64
+BTR_KW0   equ 64
+BTR_FRAME equ 80            ; + 0 pushes = 80, 16-aligned
 
 DEF_FUNC bytes_method_translate, BTR_FRAME
     cmp rsi, 2
     jl .btr_args
-    cmp rsi, 3
-    jg .btr_args
-    mov [rbp - BTR_DEL], rsi    ; nargs, until the delete set displaces it
+    mov [rbp - BTR_DEL], rsi    ; nargs, saved across BS_SUBJECT
     BS_SUBJECT BTR_ARGS, BTR_DATA, BTR_LEN, .btr_type
+
+    ; Bind optional delete= keyword (table is positional-only at args[1]).
+    mov qword [rbp - BTR_KW0], 0
+    mov rdi, [rbp - BTR_ARGS]
+    add rdi, 8
+    mov rsi, [rbp - BTR_DEL]
+    dec rsi
+    lea rdx, [rel bs_translate_kwnames]
+    lea rcx, [rbp - BTR_KW0]
+    lea r8, [rel bs_fn_translate]
+    call math_bind_kw_named
+    ERR_M1 .btr_fail
+    cmp rax, 1
+    jb .btr_args
+    cmp rax, 2
+    ja .btr_args
+    cmp rax, 2
+    jne .btr_kw_ready
+    cmp qword [rbp - BTR_KW0], 0
+    jne .btr_dup_del
+    mov rdi, [rbp - BTR_ARGS]
+    mov rax, [rdi + 16]
+    mov [rbp - BTR_KW0], rax
+.btr_kw_ready:
 
     ; The table: None leaves every byte alone.
     mov qword [rbp - BTR_TABLE], 0
@@ -1094,13 +1153,11 @@ DEF_FUNC bytes_method_translate, BTR_FRAME
     mov [rbp - BTR_TABLE], rax
 .btr_have_table:
 
-    mov rcx, [rbp - BTR_DEL]
     mov qword [rbp - BTR_DEL], 0
     mov qword [rbp - BTR_DLEN], 0
-    cmp rcx, 3
-    jl .btr_have_del
-    mov rdi, [rbp - BTR_ARGS]
-    mov rdi, [rdi + 16]
+    mov rdi, [rbp - BTR_KW0]
+    test rdi, rdi
+    jz .btr_have_del
     lea rcx, [rel none_singleton]
     cmp rdi, rcx
     je .btr_have_del
@@ -1190,8 +1247,14 @@ DEF_FUNC bytes_method_translate, BTR_FRAME
     xor eax, eax
     leave
     ret
+.btr_dup_del:
+    SET_EXC exc_TypeError_type, "argument for translate() given by name ('delete') and position (2)"
+    xor eax, eax
+    leave
+    ret
 .btr_args:
     SET_EXC exc_TypeError_type, "translate() takes at least 1 argument"
+.btr_fail:
     xor eax, eax
     leave
     ret
@@ -1419,3 +1482,22 @@ DEF_FUNC_BARE bytes_method_removesuffix
     mov edx, 1
     jmp bytes_affix_impl
 END_FUNC bytes_method_removesuffix
+
+section .rodata
+bs_fn_expandtabs: db "expandtabs", 0
+bs_fn_splitlines: db "splitlines", 0
+bs_fn_translate:  db "translate", 0
+bs_kw_tabsize:    db "tabsize", 0
+bs_kw_keepends:   db "keepends", 0
+bs_kw_delete:     db "delete", 0
+
+section .data
+align 8
+bs_expandtabs_kwnames:
+    dq bs_kw_tabsize, 0
+bs_splitlines_kwnames:
+    dq bs_kw_keepends, 0
+bs_translate_kwnames:
+    dq bs_kw_delete, 0
+
+section .text

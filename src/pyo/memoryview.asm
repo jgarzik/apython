@@ -1264,24 +1264,76 @@ MVM_ARG   equ 16
 MVM_TMP   equ 24
 MVM_FRAME equ 32            ; + 0 pushes = 32
 
-;; memoryview.tobytes(): (rdi = args, rsi = nargs) -> rax = a new bytes
+;; memoryview.tobytes(order='C'): (rdi = args, rsi = nargs) -> rax = a new bytes
 ;; Fails: 0
 DEF_FUNC memoryview_method_tobytes, MVM_FRAME
     test rsi, rsi
     jz .mvt_argerr
-    mov rdi, [rdi]
+    mov rax, [rdi]
+    mov [rbp - MVM_SELF], rax
+    lea rax, [rdi + 8]
+    mov [rbp - MVM_ARG], rax
+    mov qword [rbp - MVM_TMP], 0
+    mov rdi, rax
+    dec rsi
+    lea rdx, [rel mv_tobytes_kwnames]
+    lea rcx, [rbp - MVM_TMP]
+    lea r8, [rel mv_fn_tobytes]
+    extern math_bind_kw_named
+    call math_bind_kw_named
+    ERR_M1 .mvt_fail
+    cmp rax, 1
+    ja .mvt_argerr
+    test rax, rax
+    jz .mvt_chk_order
+    cmp qword [rbp - MVM_TMP], 0
+    jne .mvt_argerr
+    mov rcx, [rbp - MVM_ARG]
+    mov rax, [rcx]
+    mov [rbp - MVM_TMP], rax
+.mvt_chk_order:
+    mov rcx, [rbp - MVM_TMP]
+    test rcx, rcx
+    jz .mvt_order_ok
+    lea rdx, [rel none_singleton]
+    cmp rcx, rdx
+    je .mvt_order_ok
+    V_TEST_PTR rcx, rax
+    ja .mvt_order_type
+    mov rax, [rcx + PyObject.ob_type]
+    lea rdx, [rel str_type]
+    cmp rax, rdx
+    je .mvt_order_str
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jz .mvt_order_type
+.mvt_order_str:
+    cmp qword [rcx + PyStrObject.ob_size], 1
+    jne .mvt_order_val
+    movzx eax, byte [rcx + PyStrObject.data]
+    cmp al, 'C'
+    je .mvt_order_ok
+    cmp al, 'F'
+    je .mvt_order_ok
+    cmp al, 'A'
+    jne .mvt_order_val
+.mvt_order_ok:
+    mov rdi, [rbp - MVM_SELF]
     call memoryview_as_bytes
     ERR_NULL .mvt_fail
     mov edx, TAG_PTR
     leave
     ret
+.mvt_order_type:
+    FAIL exc_TypeError_type, "tobytes() argument 'order' must be str or None", .mvt_fail
+.mvt_order_val:
+    FAIL exc_ValueError_type, "order must be 'C', 'F' or 'A'", .mvt_fail
 .mvt_fail:
     xor eax, eax
     xor edx, edx
     leave
     ret
 .mvt_argerr:
-    FAIL exc_TypeError_type, "tobytes() takes no arguments", .mvt_fail
+    FAIL exc_TypeError_type, "tobytes() takes at most 1 argument", .mvt_fail
 END_FUNC memoryview_method_tobytes
 
 ;; ============================================================================
@@ -1450,18 +1502,49 @@ MVC_SELF  equ 8
 MVC_FMT   equ 16
 MVC_SIZE  equ 24
 MVC_STR   equ 32
-MVC_FRAME equ 48            ; + 0 pushes = 48
+MVC_ARGS  equ 40
+MVC_KW1   equ 48            ; shape  (out[1])
+MVC_KW0   equ 56            ; format (out[0], lowest addr)
+MVC_FRAME equ 64            ; + 0 pushes = 64, 16-aligned
 
-;; memoryview.cast(fmt): (rdi = args, rsi = nargs) -> rax = a new view
+;; memoryview.cast(format, shape=...): (rdi = args, rsi = nargs) -> rax = a new view
 ;; Fails: 0
 DEF_FUNC memoryview_method_cast, MVC_FRAME
-    cmp rsi, 2
-    jl .mvc_argerr
+    test rsi, rsi
+    jz .mvc_argerr
     mov rax, [rdi]
     mov [rbp - MVC_SELF], rax
-    mov rcx, [rdi + 8]
-    mov [rbp - MVC_STR], rcx
+    lea rax, [rdi + 8]
+    mov [rbp - MVC_ARGS], rax
+    mov qword [rbp - MVC_KW0], 0
+    mov qword [rbp - MVC_KW1], 0
+
     mov rdi, rax
+    dec rsi
+    lea rdx, [rel mv_cast_kwnames]
+    lea rcx, [rbp - MVC_KW0]
+    lea r8, [rel mv_fn_cast]
+    call math_bind_kw_named
+    ERR_M1 .mvc_fail
+    cmp rax, 2
+    ja .mvc_too_many
+    mov r8, [rbp - MVC_ARGS]
+    xor ecx, ecx
+.mvc_pos_fill:
+    cmp rcx, rax
+    jae .mvc_pos_done
+    cmp qword [rbp - MVC_KW0 + rcx*8], 0
+    jne .mvc_dup_kw
+    mov rdx, [r8 + rcx*8]
+    mov [rbp - MVC_KW0 + rcx*8], rdx
+    inc rcx
+    jmp .mvc_pos_fill
+.mvc_pos_done:
+    mov rcx, [rbp - MVC_KW0]
+    test rcx, rcx
+    jz .mvc_argerr
+    mov [rbp - MVC_STR], rcx
+    mov rdi, [rbp - MVC_SELF]
     MV_LIVE_OR rdi, .mvc_released
 
     ; A cast reinterprets a contiguous run of bytes, so a strided view has
@@ -1566,6 +1649,12 @@ DEF_FUNC memoryview_method_cast, MVC_FRAME
     FAIL exc_ValueError_type, "memoryview: destination format must be a native single character format prefixed with an optional '@'", .mvc_fail
 .mvc_badlen:
     FAIL exc_TypeError_type, "memoryview: length is not a multiple of itemsize", .mvc_fail
+.mvc_dup_kw:
+    SET_EXC exc_TypeError_type, "argument for cast() given by name and position"
+    jmp .mvc_fail
+.mvc_too_many:
+    SET_EXC exc_TypeError_type, "cast() takes at most 2 arguments"
+    jmp .mvc_fail
 .mvc_argerr:
     SET_EXC exc_TypeError_type, "cast() takes at least 1 argument"
     jmp .mvc_fail
@@ -2906,3 +2995,19 @@ DEF_FUNC builtin_dunder_buffer, BDB_FRAME
     leave
     ret
 END_FUNC builtin_dunder_buffer
+
+section .rodata
+mv_fn_tobytes: db "tobytes", 0
+mv_fn_cast:    db "cast", 0
+mv_kw_order:   db "order", 0
+mv_kw_format:  db "format", 0
+mv_kw_shape:   db "shape", 0
+
+section .data
+align 8
+mv_tobytes_kwnames:
+    dq mv_kw_order, 0
+mv_cast_kwnames:
+    dq mv_kw_format, mv_kw_shape, 0
+
+section .text

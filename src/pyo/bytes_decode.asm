@@ -602,49 +602,70 @@ BD_ERRID  equ 48            ; 1 = ignore, 2 = replace
 BD_READ   equ 56            ; the read cursor, while rebuilding
 BD_SPAN   equ 64            ; how many bytes the bad subpart covers
 BD_ENC    equ 72            ; the encoding argument, for the Python path
-BD_FRAME  equ 80            ; + 2 pushes = 96, 16-aligned
+BD_ARGS   equ 80            ; args + 8 (arguments after self)
+BD_KW1    equ 88            ; errors   (out[1])
+BD_KW0    equ 96            ; encoding (out[0], lowest addr)
+BD_FRAME  equ 112           ; + 2 pushes = 128, 16-aligned
 DEF_FUNC _bytes_decode_impl, BD_FRAME
     push rbx
     push r12
-    mov qword [rbp - BD_ERRORS], 0
-    cmp rsi, 3
-    jl .bd_no_errors
-    mov rax, [rdi + 16]
-    mov [rbp - BD_ERRORS], rax
-.bd_no_errors:
-    ; Validate the errors argument upfront (even on valid input that never
-    ; hits an error handler), matching CPython.
-    push rdi
-    sub rsp, 8
-    mov rdi, [rbp - BD_ERRORS]
-    call bytes_check_errors_type
-    add rsp, 8
-    pop rdi
-    ERR_M1 .bd_fail
-
     mov rbx, [rdi]
     mov [rbp - BD_SELF], rbx
+    lea rax, [rdi + 8]
+    mov [rbp - BD_ARGS], rax
+    mov qword [rbp - BD_KW0], 0
+    mov qword [rbp - BD_KW1], 0
+
+    ; Bind optional encoding= and errors= keywords (self is args[0]).
+    mov rdi, rax
+    dec rsi
+    lea rdx, [rel bd_kwnames]
+    lea rcx, [rbp - BD_KW0]
+    lea r8, [rel bd_fn_name]
+    extern math_bind_kw_named
+    call math_bind_kw_named
+    ERR_M1 .bd_fail
+    cmp rax, 2
+    ja .bd_too_many
+    mov r8, [rbp - BD_ARGS]
+    xor ecx, ecx
+.bd_pos_fill:
+    cmp rcx, rax
+    jae .bd_pos_done
+    cmp qword [rbp - BD_KW0 + rcx*8], 0
+    jne .bd_dup_kw
+    mov rdx, [r8 + rcx*8]
+    mov [rbp - BD_KW0 + rcx*8], rdx
+    inc rcx
+    jmp .bd_pos_fill
+.bd_pos_done:
+    mov rax, [rbp - BD_KW1]
+    mov [rbp - BD_ERRORS], rax
+
+    ; Validate the errors argument upfront (even on valid input that never
+    ; hits an error handler), matching CPython.
+    mov rdi, [rbp - BD_ERRORS]
+    call bytes_check_errors_type
+    ERR_M1 .bd_fail
+
+    mov rbx, [rbp - BD_SELF]
     mov r12, [rbx + PyBytesObject.ob_size]
 
     ; decode([encoding[, errors]]).  An encoding that is not a str is a
     ; TypeError in CPython, not a silent fall back to utf-8 -- and None is
     ; not a str: `b"ab".decode(None)` is refused there and was taken here as
     ; "use the default".
-    cmp rsi, 3
-    jg .bd_too_many
-    xor eax, eax
-    cmp rsi, 2
-    jl .bd_have_enc
-    mov rax, [rdi + 8]
+    mov rax, [rbp - BD_KW0]
+    test rax, rax
+    jz .bd_have_enc
     V_TEST_PTR rax, rcx
     ja .bd_bad_enc
-    test rax, rax
-    jz .bd_bad_enc
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel str_type]
     cmp rcx, rdx
-    jne .bd_bad_enc
-    jmp .bd_have_enc
+    je .bd_have_enc
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jz .bd_bad_enc
 .bd_have_enc:
     mov [rbp - BD_ENC], rax
     ; Empty input is the empty string whatever the encoding was called:
@@ -984,6 +1005,8 @@ DEF_FUNC _bytes_decode_impl, BD_FRAME
     V_PACK rax, rdx
     ret
 
+.bd_dup_kw:
+    FAIL exc_TypeError_type, "argument for decode() given by name and position", .bd_fail
 .bd_too_many:
     FAIL exc_TypeError_type, "decode() takes at most 2 arguments", .bd_fail
 
@@ -1021,6 +1044,14 @@ bd_reason_ascii:  db "ordinal not in range(128)", 0
 bd_name_int:      db "int", 0
 bd_name_float:    db "float", 0
 bd_name_none:     db "None", 0
+bd_fn_name:       db "decode", 0
+bd_kw_encoding:   db "encoding", 0
+bd_kw_errors:     db "errors", 0
+
+section .data
+align 8
+bd_kwnames:
+    dq bd_kw_encoding, bd_kw_errors, 0
 
 section .bss
 bd_msgbuf: resb 192
