@@ -127,7 +127,7 @@ Callee-saved registers hold global interpreter state:
 | `r15` | Current `ThreadState*` (pinned across eval loop; enforced by `check_handler_vm_regs`) |
 | `ecx` | Opcode arg on handler entry |
 
-`co_names` / `co_consts` are read from `ThreadState` via pinned `r15` (`LOAD_CO_NAMES reg` and `[r15 + ThreadState.eval_co_consts]`). Opcode handlers use the `*_VM` refcount/publish macro variants (`INCREF_V_VM`, `DECREF_V_VM`, `XDECREF_V_VM`, `INCREF_VM`, `DECREF_VM`, `DECREF_REG_VM`, `PUBLISH_SP_VM`, `CLEAR_ATTR_ERROR_PENDING_VM`) to read `ThreadState` via `r15` instead of half-rate `gs:` addressing; regular SysV functions keep the default `gs:` forms.
+`co_names` / `co_consts` are read from `ThreadState` via pinned `r15` (`LOAD_CO_NAMES reg` and `[r15 + ThreadState.eval_co_consts]`). Opcode handlers use the `*_VM` refcount/publish macro variants (`INCREF_V_VM`, `DECREF_V_VM`, `XDECREF_V_VM`, `INCREF_VM`, `DECREF_VM`, `DECREF_REG_VM`, `PUBLISH_SP_VM`, `CLEAR_ATTR_ERROR_PENDING_VM`) to read `ThreadState` via `r15` instead of half-rate `gs:` addressing, and pure-leaf handlers use `DECREF_V_LEAF` / `XDECREF_V_LEAF` / `DECREF_REG_LEAF` to publish `disp_ip` only on cold deallocs; regular SysV functions keep the default `gs:` forms.
 
 ## Per-thread state (gs)
 
@@ -146,13 +146,24 @@ caches (`ts_sc_free`, `ts_sc_bump`, `ts_int_freelist`, `ts_tuple_pool`,
 version clock (`ts_dict_ver`) also live in `ThreadState`.  Shared runtime state
 stays in `[rel ...]` globals protected by 32-bit futex locks (`src/sync.asm`).
 
-DISPATCH does NOT go through gs: it publishes the IP and value stack top into
-the running frame, `[r12 + PyFrame.disp_ip]` / `[r12 + PyFrame.disp_sp]`, and
-the unwinder reads them back from the frame `ThreadState.eval_saved_r12`
-names.  Code that republishes r13 for the unwinder and cannot be sure r12 is
-still the frame uses `PUBLISH_SP` (macros.inc).  A gs-relative access has about
-twice the load latency and half the store rate of a plain one on the machine
-this was measured on, so gs is for cold paths and for loading `ts_self` once.
+DISPATCH does NOT go through `gs:` and does NOT eagerly store `disp_ip`/`disp_sp`:
+pure-leaf handlers and specialized fast paths skip both stores, while
+`eval_hook_thunk`, `CHECK_EVAL_SIGNALS`, and non-leaf handlers lazily publish
+`[r12 + PyFrame.disp_ip]` / `[r12 + PyFrame.disp_sp]` via `PUBLISH_FRAME` before
+any `VPOP`, `call`, or `RAISE` (statically enforced by `check_lazy_publish` in
+`lint.py`).  The unwinder reads them back from the frame `ThreadState.eval_saved_r12`
+names; code that republishes `r13` and cannot be sure `r12` is still the frame
+uses `PUBLISH_SP` (`macros.inc`).  Hot read-mostly globals (`opcode_dispatch_table`,
+`eval_hook_mask`, `recursion_limit`, `builtins_dict_global`, `rt_threaded`) are
+co-located on one 64-byte cache line (`src/eval.asm`) with writable `eval_breaker`
+isolated on its own 64-byte line (`src/gil.asm`).  On first execution of a code
+object (`op_resume`, single-threaded, no hooks), `code_quicken` applies one-shot
+superinstruction fusion (`214..218`, paired with runtime store fusions `219..221`),
+leaving the second instruction intact so mid-pair jump targets stay valid and
+`eval_hook_thunk` un-fuses them transparently whenever tracing is enabled.  A
+`gs:`-relative access has about twice the load latency and half the store rate of
+a plain one on the machine this was measured on, so `gs:` is for cold paths and
+for loading `ts_self` once.
 
 ## Free-Threaded Runtime (No GIL)
 
@@ -628,7 +639,9 @@ f-strings, async, comprehensions, PEP 695 type parameters.
 | `fstring.asm` | f-string fields, lexed as spans of the same source |
 | `fstrscan.asm` | where a literal ends, under PEP 701 -- the one definition the lexer and both field scanners share |
 | `symtab.asm` | scopes, local/cell/free classification, name mangling |
-| `codegen.asm` | AST kind → emitter jump table; `_stmt`/`_func`/`_try`/`_comp`/`_match` for the rest.  `_try` also holds `except*`, `with` and `await`: they are one unwinder |
+| `codegen.asm` | AST kind → emitter jump table; `_stmt`/`_func`/`_try`/`_comp`/`_match` for the rest (including PEP 709 sync comprehension inlining).  `_try` also holds `except*`, `with` and `await`: they are one unwinder |
+| `opt_fold.asm` | AST constant folding (unary/binary/tuple/list/set/slice literals) |
+| `opt_ir.asm` | IR peephole, jump-threading, DCE, and `LOAD_FAST_CHECK` definite-assignment pass (`opt_locals`) |
 | `assemble.asm` | EXTENDED_ARG fixpoint, stack depth, exception table, line table |
 | `compile.asm` | pipeline driver and lifetime, and the `code_from_path` and `compile()`/`exec()`/`eval()` entry points |
 | `comperr.asm` | compile error and warning reporting: `comp_error` and siblings (recorded and raised after buffers are freed), message builder, SyntaxError location, and deferred warnings |
