@@ -41,19 +41,38 @@ section .text
     jb %1
 %endmacro
 
-; Check that left=[r13 - 8] and right=r14 are both float immediates, decoding
-; into xmm0 (left) and xmm1 (right).
+; Check that left=[r13 - 8] and right=r14 are (float,float), (SmallInt,float),
+; or (float,SmallInt), decoding into xmm0 (left) and xmm1 (right) — matching
+; FLOAT_PAIR_OR_DEOPT_M so mixed int/float sites never thrash specialize/deopt.
+; Leaves r14 untouched on deopt.
 %macro FLOAT_PAIR_S1_OR_DEOPT 1
-    mov rdx, [r13 - 8]
-    V_IS_FLOAT rdx, r8
+    mov rdi, [r13 - 8]
+    mov rsi, r14
+    V_IS_FLOAT rdi, rax
+    jb %%left_float
+    cmp rdi, [rel v_int_lo]
+    jb %1
+    V_IS_FLOAT rsi, rax
     jae %1
-    V_IS_FLOAT r14, r8
-    jae %1
-    sub rdx, [rel v_f64_off]
-    mov rax, r14
-    sub rax, [rel v_f64_off]
-    movq xmm0, rdx
-    movq xmm1, rax
+    V_TO_I64 rdi
+    cvtsi2sd xmm0, rdi
+    V_TO_F64 rsi
+    movq xmm1, rsi
+    jmp %%ready
+%%left_float:
+    V_TO_F64 rdi
+    movq xmm0, rdi
+    V_IS_FLOAT rsi, rax
+    jb %%right_float
+    cmp rsi, [rel v_int_lo]
+    jb %1
+    V_TO_I64 rsi
+    cvtsi2sd xmm1, rsi
+    jmp %%ready
+%%right_float:
+    V_TO_F64 rsi
+    movq xmm1, rsi
+%%ready:
 %endmacro
 
 ;; ============================================================================

@@ -38,21 +38,41 @@ def dict_local(n):
     return len(d)
 
 
-def list_local(n, _len=len):
+def list_local(n):
     a = []
     for i in range(n):
         a.append(i)
-        if _len(a) > 64:
+        if len(a) > 64:
             a.pop()
-    return _len(a)
+    return len(a)
 
 
-def str_work(n, _len=len):
+def str_work(n):
     s = "abcdefghijklmnopqrstuvwxyz0123456789"
     acc = 0
     for i in range(n):
-        acc += _len(s[i & 15 : 20 + (i & 15)])
+        acc += len(s[i & 15 : 20 + (i & 15)])
     return acc
+
+
+def builtin_len(n):
+    a = [1, 2, 3]
+    s = 0
+    for i in range(n):
+        s += len(a)
+    return s
+
+
+class _Box:
+    def __init__(self, x):
+        self.x = x
+
+
+def inst_attr(n):
+    b = _Box(0)
+    for i in range(n):
+        b.x = b.x + 1
+    return b.x
 
 
 def measure(fn, n, nthreads):
@@ -79,6 +99,8 @@ workloads = [
     ("dict_local 4M", dict_local, 4_000_000),
     ("list_local 2M", list_local, 2_000_000),
     ("str_work 3M", str_work, 3_000_000),
+    ("builtin_len 5M", builtin_len, 5_000_000),
+    ("inst_attr 2M", inst_attr, 2_000_000),
 ]
 
 print(f"{'workload':18s} {'1T(ms)':>8s} {'2T(x)':>8s} {'4T(x)':>8s} {'8T(x)':>8s}")

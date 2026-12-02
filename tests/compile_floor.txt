@@ -900,6 +900,7 @@ test_termios
 test_thread_basic
 test_thread_ffi_callbacks
 test_thread_gc_stw
+test_thread_ic
 test_threading_runs
 test_thread_lock
 test_thread_parallel
