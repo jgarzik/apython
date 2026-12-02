@@ -123,11 +123,11 @@ Callee-saved registers hold global interpreter state:
 | `rbx` | Bytecode IP (into co_code[]) |
 | `r12` | Current frame (PyFrame*) |
 | `r13` | Value stack top (Value[], one 64-bit word per slot) |
-| `r14` | co_consts data ptr (&tuple.ob_item[0]) |
-| `r15` | Free — scratch for handlers |
+| `r14` | Free — callee-saved scratch for handlers |
+| `r15` | Current `ThreadState*` (pinned across eval loop; enforced by `check_handler_vm_regs`) |
 | `ecx` | Opcode arg on handler entry |
 
-co_names is accessed via the `LOAD_CO_NAMES reg` macro (reads `ThreadState.eval_co_names` through gs), not a dedicated register.
+`co_names` / `co_consts` are read from `ThreadState` via pinned `r15` (`LOAD_CO_NAMES reg` and `[r15 + ThreadState.eval_co_consts]`). Opcode handlers use the `*_VM` refcount/publish macro variants (`INCREF_V_VM`, `DECREF_V_VM`, `XDECREF_V_VM`, `INCREF_VM`, `DECREF_VM`, `DECREF_REG_VM`, `PUBLISH_SP_VM`, `CLEAR_ATTR_ERROR_PENDING_VM`) to read `ThreadState` via `r15` instead of half-rate `gs:` addressing; regular SysV functions keep the default `gs:` forms.
 
 ## Per-thread state (gs)
 
@@ -843,7 +843,7 @@ Build includes DWARF symbols (`-g -F dwarf`) and ELF function metadata (STT_FUNC
 - `info functions` — lists all functions with correct boundaries
 - `disassemble func_name` — disassembly with proper function bounds
 - `step`/`next`/`finish` — source-level stepping (maps to .asm lines)
-- `info registers` — inspect VM state (rbx=bytecode IP, r12=frame, r13=stack top, r14=consts at frame entry)
+- `info registers` — inspect VM state (rbx=bytecode IP, r12=frame, r13=stack top, r14=handler scratch, r15=ThreadState*)
 
 **GDB quick start:**
 ```
@@ -864,8 +864,8 @@ continue
 | `$rbx` | Current bytecode IP |
 | `$r12` | Current PyFrame* |
 | `$r13` | Value stack top |
-| `$r14` | co_consts data ptr at frame entry; a handler may reuse it (`ThreadState.eval_co_consts` is the copy that is always right) |
-| `$r15` | scratch for handlers (co_names is `ThreadState.eval_co_names`) |
+| `$r14` | Free callee-saved scratch for handlers |
+| `$r15` | Current `ThreadState*` (`eval_co_consts`, `eval_co_names`, `ts_tid`, `current_exception`, etc.) |
 
 **Function definition macros** (src/include/macros.inc):
 - `DEF_FUNC name` — global function with RBP frame (push rbp + mov rbp,rsp)

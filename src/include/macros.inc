@@ -9,12 +9,13 @@
 ;    rbx  = bytecode instruction pointer (IP into co_code[])
 ;    r12  = current frame pointer (PyFrame*)
 ;    r13  = value stack top pointer (Value[], one 64-bit word per slot)
-;    r14  = co_consts tuple data pointer (&tuple.ob_item[0])
-;    r15  = free (callee-saved scratch)
+;    r14  = free (callee-saved scratch for handlers)
+;    r15  = current ThreadState* (pinned across eval loop; enforced by lint.py)
 ;    ecx  = opcode arg on handler entry (set by eval_dispatch)
 ;
-;    co_names / co_consts are read from ThreadState (gs-relative) via the
-;    LOAD_CO_NAMES macro.
+;    co_names / co_consts are read from ThreadState through r15 (LOAD_CO_NAMES
+;    / [r15 + ThreadState.eval_co_consts]).  Handlers use *_VM refcount macros
+;    to read ts_tid through r15; regular SysV functions keep the gs: forms.
 ;
 ; 2. OPCODE HANDLER RULE
 ;    Never hold live values in caller-saved registers (rax, rcx, rdx,
@@ -720,7 +721,7 @@
 ; VALUE STACK
 ;
 ; One u64 per slot, holding a NaN-boxed Value (see include/value.inc).
-; r13 is the top; there is no tag sidecar and r15 is free.
+; r13 is the top; there is no tag sidecar.
 ; ==========================================================================
 
 ; Push a Value.

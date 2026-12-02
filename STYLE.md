@@ -44,6 +44,7 @@ frames, clobbered callee-saved registers, or unchecked error returns.
 | Every opcode handler that `VPOP`s and `RAISE`s balances refcount cleanup against `PyFrame.disp_sp` | `check_unwind_balance` | ratchet |
 | Every function has a `;;` docblock containing a `->` signature line | `check_docblocks` | error |
 | No legacy split-value `(payload, tag)` macros (`V_PACK`, `V_UNPACK`, `*_VAL`, etc.) or `TAG_*` constants in `.asm` or `.inc` | `check_no_split_value` | error |
+| No opcode handler writes pinned `r15` (`ThreadState*`); no non-handler invokes `*_VM` / `LOAD_CO_NAMES` or reads `[r15 + ThreadState.*]` without setting `r15` | `check_handler_vm_regs` | error |
 
 Lint's reach depends on structure: `DEF_FUNC*` and `END_FUNC` must sit flush at
 column 0, and every function must have a matching `END_FUNC`.
@@ -98,10 +99,11 @@ Repeat the register convention comment block at the top of every
 ;   rbx = bytecode instruction pointer (current position in co_code[])
 ;   r12 = current frame pointer (PyFrame*)
 ;   r13 = value stack top pointer (Value[], one 64-bit word per slot)
-;   r14 = co_consts tuple data pointer (&tuple.ob_item[0])
-;   r15 = free scratch for handlers
+;   r14 = free callee-saved scratch for handlers
+;   r15 = current ThreadState* (pinned across eval loop; enforced by lint.py)
 ;
-; co_names is accessed via the LOAD_CO_NAMES macro (reads ThreadState via gs).
+; co_names / co_consts are read from ThreadState through r15 (LOAD_CO_NAMES /
+; [r15 + ThreadState.eval_co_consts]); use *_VM refcount macros in handlers.
 ; ecx = opcode argument on entry (set by eval_dispatch)
 ; rbx has already been advanced past the 2-byte instruction word.
 ```
@@ -386,9 +388,12 @@ locals or balanced `push`/`pop` pairs (keeping `rsp` 16-byte aligned).
 - Never write a callee-saved register without pushing it on entry.
 - Every `ret` path (including error exits) must pop the exact mirror of entry
   pushes.
-- In opcode handlers (`src/opcodes/*.asm`), `rbx`/`r12`/`r13`/`r14` hold VM
-  state and must be preserved; `r15` is free scratch for handlers.
-- In `src/compiler/*.asm`, `r15` is an ordinary callee-saved register.
+- In opcode handlers (`src/opcodes/*.asm`), `rbx`/`r12`/`r13`/`r15` hold VM
+  state (`r15` = `ThreadState*`, enforced by `check_handler_vm_regs`) and must
+  be preserved; `r14` is free callee-saved scratch for handlers. Use `*_VM`
+  refcount/publish macros inside handlers and default `gs:` macros in regular
+  SysV functions (including non-handler helpers inside `src/opcodes/*.asm`).
+- In `src/compiler/*.asm`, `r14` and `r15` are ordinary callee-saved registers.
 
 ## Free-Threaded Runtime and Synchronization
 
@@ -611,7 +616,8 @@ See `valuebox.md` for the 64-bit NaN-boxed encoding.
 ```nasm
 mov rdi, [r12 + rcx*8 + PyFrame.localsplus] ; local's Value
 lea rbx, [rbx + rcx*2]                      ; advance IP by arg words
-mov rax, [r14 + rcx*8]                      ; co_consts[arg] (Value — classify before deref)
+mov rax, [r15 + ThreadState.eval_co_consts]
+mov rax, [rax + rcx*8]                      ; co_consts[arg] (Value — classify before deref)
 LOAD_CO_NAMES rsi
 mov rsi, [rsi + rcx*8]                      ; co_names[arg]
 ```
@@ -627,7 +633,7 @@ mov rsi, [rsi + rcx*8]                      ; co_names[arg]
   the first diagnostic.
 - **`CompUnit.names` and `.consts` hold borrowed references** owned by the
   object arena; intern through `comp_intern_cstr` / `comp_intern_keep`.
-- **`r15` is callee-saved** here (not free scratch).
+- **`r14` and `r15` are callee-saved** here (not VM scratch / `ThreadState*`).
 - All scoped checks (`check_tailjumps`, `check_callee_saved`,
   `check_saved_writes`) apply strictly.
 

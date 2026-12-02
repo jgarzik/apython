@@ -9,10 +9,10 @@
 ;   rbx = bytecode instruction pointer (current position in co_code[])
 ;   r12 = current frame pointer (PyFrame*)
 ;   r13 = value stack top pointer (Value[], one 64-bit word per slot)
-;   r14 = co_consts tuple data pointer (&tuple.ob_item[0])
-;   r15 = free
+;   r14 = free callee-saved scratch for handlers
+;   r15 = current ThreadState* (pinned across eval loop)
 ;
-; co_names is accessed via the LOAD_CO_NAMES macro (reads a global).
+; co_names is accessed via the LOAD_CO_NAMES macro (reads via r15).
 ; ecx = opcode argument on entry (set by eval_dispatch)
 ; rbx has already been advanced past the 2-byte instruction word.
 
