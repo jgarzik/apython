@@ -78,9 +78,11 @@ alignb 64
 ; Global leaf lock serializing cold IC installs and one-shot code_quicken.
 global ic_spec_lock
 ic_spec_lock:   resd 1
+global ic_membarrier_ok
+ic_membarrier_ok: resb 1
 alignb 64
-; 64 cache-line-padded per-thread IC read locks (indexed by ts_tid & 63).
-; Readers hit private L1 lines; rare mutators quiesce via ic_read_quiesce().
+; 64 cache-line-padded per-thread IC read locks (fallback if SYS_membarrier
+; PRIVATE_EXPEDITED is unavailable).
 global ic_read_locks
 ic_read_locks:  resb (IC_READ_LOCK_CNT * IC_READ_LOCK_STRIDE)
 
@@ -94,6 +96,18 @@ section .text
 ;; ============================================================================
 global rt_enable_threading
 DEF_FUNC_BARE rt_enable_threading
+    ; Register Linux PRIVATE_EXPEDITED membarrier once before threads start
+    ; so IC_READ_LOCK_VM / IC_READ_UNLOCK_VM can use zero-atomic asymmetric RCU.
+    cmp byte [rel ic_membarrier_ok], 0
+    jne .ret_mb_done
+    mov eax, SYS_membarrier
+    mov edi, MEMBARRIER_CMD_REGISTER_PRIVATE_EXPEDITED
+    xor esi, esi
+    syscall
+    test eax, eax
+    jnz .ret_mb_done
+    mov byte [rel ic_membarrier_ok], 1
+.ret_mb_done:
     mov qword [rel gil_threaded], 1
     mov al, 1
     xchg [rel rt_threaded], al
@@ -362,6 +376,52 @@ DEF_FUNC ic_read_quiesce
     je .irq_done
     push rbx
     push r12
+    cmp byte [rel ic_membarrier_ok], 0
+    je .irq_fallback
+
+    ; Asymmetric-RCU grace period:
+    ; 1. PRIVATE_EXPEDITED membarrier issues a full barrier on every running CPU
+    ;    in this process, ordering the mutator's prior publish against every
+    ;    reader's ts_ic_active store.
+    ; 2. Wait until every other thread observes ts_ic_active == 0 (each read
+    ;    section is ~15 leaf instructions with no locks or syscalls).
+    mov eax, SYS_membarrier
+    mov edi, MEMBARRIER_CMD_PRIVATE_EXPEDITED
+    xor esi, esi
+    syscall
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_lock
+    mov r12, [gs:ThreadState.ts_self]
+    mov rbx, [rel tstate_list_head]
+.irq_ts_loop:
+    test rbx, rbx
+    jz .irq_ts_done
+    cmp rbx, r12
+    je .irq_ts_next
+    cmp dword [rbx + ThreadState.ts_ic_active], 0
+    je .irq_ts_next
+    mov ecx, 64
+.irq_spin:
+    pause
+    cmp dword [rbx + ThreadState.ts_ic_active], 0
+    je .irq_ts_next
+    dec ecx
+    jnz .irq_spin
+    mov eax, SYS_sched_yield
+    syscall
+    cmp dword [rbx + ThreadState.ts_ic_active], 0
+    je .irq_ts_next
+    mov ecx, 64
+    jmp .irq_spin
+.irq_ts_next:
+    mov rbx, [rbx + ThreadState.ts_next]
+    jmp .irq_ts_loop
+.irq_ts_done:
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_unlock
+    jmp .irq_out
+
+.irq_fallback:
     lea rbx, [rel ic_read_locks]
     xor r12d, r12d
 .irq_loop:

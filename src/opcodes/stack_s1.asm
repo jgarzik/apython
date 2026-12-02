@@ -375,7 +375,11 @@ END_FUNC op_unary_invert_s1
 DEF_FUNC_BARE op_load_global_module_s1
     extern rt_threaded
     cmp byte [rel rt_threaded], 0
-    jne .lgm_s1_deopt
+%ifdef NO_THREADED_IC
+    jne .lgm_s1_deopt_mt
+%else
+    jne .lgm_s1_mt
+%endif
     mov rdi, [r12 + PyFrame.globals]
     movzx eax, word [rbx + 2]
     cmp rax, [rdi + PyDictObject.dk_nentries]
@@ -402,7 +406,46 @@ DEF_FUNC_BARE op_load_global_module_s1
     INCREF_V_VM r14, rdx
     add rbx, 8
     DISPATCH_S1
+
+%ifndef NO_THREADED_IC
+.lgm_s1_mt:
+    IC_READ_LOCK_VM
+    mov rdi, [r12 + PyFrame.globals]
+    cmp dword [rdi + PyDictObject.dk_flags], 0
+    je .lgm_s1_mt_deopt
+    movzx eax, word [rbx + 2]
+    cmp rax, [rdi + PyDictObject.dk_nentries]
+    jae .lgm_s1_mt_deopt
+    mov rdi, [rdi + PyDictObject.entries]
+    imul rax, rax, DICT_ENTRY_SIZE
+    add rdi, rax
+    mov edx, ecx
+    shr edx, 1
+    LOAD_CO_NAMES rsi
+    mov rsi, [rsi + rdx * 8]
+    cmp [rdi + DictEntry.key], rsi
+    jne .lgm_s1_mt_deopt
+    mov rax, [rdi + DictEntry.value]
+    test rax, rax
+    jz .lgm_s1_mt_deopt
+    INCREF_V_VM rax, rdx
+    IC_READ_UNLOCK_VM
+    VPUSH r14
+    test ecx, 1
+    jz .lgm_s1_mt_no_null
+    VPUSH_NULL
+.lgm_s1_mt_no_null:
+    mov r14, rax
+    add rbx, 8
+    DISPATCH_S1
+.lgm_s1_mt_deopt:
+    IC_READ_UNLOCK_VM
+    jmp .lgm_s1_deopt_mt
+%endif
+
 .lgm_s1_deopt:
+    mov word [rbx], 0
+.lgm_s1_deopt_mt:
     VPUSH r14
     mov byte [rbx - 2], 116
     jmp op_load_global
@@ -414,10 +457,18 @@ END_FUNC op_load_global_module_s1
 DEF_FUNC_BARE op_load_global_builtin_s1
     extern rt_threaded
     cmp byte [rel rt_threaded], 0
-    jne .lgb_s1_deopt
+%ifdef NO_THREADED_IC
+    jne .lgb_s1_deopt_mt
+%else
+    jne .lgb_s1_mt
+%endif
     mov rdi, [r12 + PyFrame.globals]
     mov rax, [rdi + PyDictObject.dk_version]
     cmp eax, dword [rbx + 4]
+    jne .lgb_s1_deopt
+    shr rax, 40
+    or ax, 0x8000
+    cmp ax, word [rbx]
     jne .lgb_s1_deopt
 
     mov rdi, [r12 + PyFrame.builtins]
@@ -446,7 +497,55 @@ DEF_FUNC_BARE op_load_global_builtin_s1
     INCREF_V_VM r14, rdx
     add rbx, 8
     DISPATCH_S1
+
+%ifndef NO_THREADED_IC
+.lgb_s1_mt:
+    IC_READ_LOCK_VM
+    mov rdi, [r12 + PyFrame.globals]
+    mov rax, [rdi + PyDictObject.dk_version]
+    cmp eax, dword [rbx + 4]
+    jne .lgb_s1_mt_deopt
+    shr rax, 40
+    or ax, 0x8000
+    cmp ax, word [rbx]
+    jne .lgb_s1_mt_deopt
+
+    mov rdi, [r12 + PyFrame.builtins]
+    cmp dword [rdi + PyDictObject.dk_flags], 0
+    je .lgb_s1_mt_deopt
+    movzx eax, word [rbx + 2]
+    cmp rax, [rdi + PyDictObject.dk_nentries]
+    jae .lgb_s1_mt_deopt
+    mov rdi, [rdi + PyDictObject.entries]
+    imul rax, rax, DICT_ENTRY_SIZE
+    add rdi, rax
+    mov edx, ecx
+    shr edx, 1
+    LOAD_CO_NAMES rsi
+    mov rsi, [rsi + rdx * 8]
+    cmp [rdi + DictEntry.key], rsi
+    jne .lgb_s1_mt_deopt
+    mov rax, [rdi + DictEntry.value]
+    test rax, rax
+    jz .lgb_s1_mt_deopt
+    INCREF_V_VM rax, rdx
+    IC_READ_UNLOCK_VM
+    VPUSH r14
+    test ecx, 1
+    jz .lgb_s1_mt_no_null
+    VPUSH_NULL
+.lgb_s1_mt_no_null:
+    mov r14, rax
+    add rbx, 8
+    DISPATCH_S1
+.lgb_s1_mt_deopt:
+    IC_READ_UNLOCK_VM
+    jmp .lgb_s1_deopt_mt
+%endif
+
 .lgb_s1_deopt:
+    mov word [rbx], 0
+.lgb_s1_deopt_mt:
     VPUSH r14
     mov byte [rbx - 2], 116
     jmp op_load_global

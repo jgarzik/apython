@@ -146,8 +146,8 @@ DEF_FUNC_BARE op_load_global
     ; Found in globals.  Read the value through the FULL 64-bit index; the
     ; inline cache stores only 16 bits, so namespaces past 65,535 entries stay
     ; on this generic path.
-    mov rdi, [r12 + PyFrame.globals]
-    mov rdi, [rdi + PyDictObject.entries]
+    mov rsi, [r12 + PyFrame.globals]
+    mov rdi, [rsi + PyDictObject.entries]
     imul rdx, rax, DICT_ENTRY_SIZE
     add rdi, rdx               ; rdi = entry ptr
 
@@ -158,6 +158,8 @@ DEF_FUNC_BARE op_load_global
     mov rdx, [rsp]
     cmp [rdi + DictEntry.key], rdx
     jne .lg_mod_generic
+    or dword [rsi + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
+    mov word [rbx], 1          ; CACHE[0] = published as MODULE
     mov word [rbx + 2], ax     ; CACHE[1] = index
     mov byte [rbx - 2], OP_LOAD_GLOBAL_MODULE
 .lg_mod_generic:
@@ -166,6 +168,7 @@ DEF_FUNC_BARE op_load_global
     jmp .lg_push_result
 
 .lg_threaded:
+%ifdef NO_THREADED_IC
     mov rdi, [r12 + PyFrame.globals]
     mov rsi, [rsp]
     call dict_get
@@ -183,6 +186,85 @@ DEF_FUNC_BARE op_load_global
     VPUSH rax
     add rbx, 8
     DISPATCH
+%else
+    mov rdi, [r12 + PyFrame.globals]
+    mov rsi, [rsp]
+    extern dict_get_with_index
+    call dict_get_with_index
+    test rax, rax
+    jnz .lg_mt_mod_found
+    cmp rdx, -2
+    je .lg_threaded_exc
+    ; Miss in globals: rcx holds globals->dk_version captured under OBJ_LOCK.
+    mov [rsp + 8], rcx
+    mov rdi, [r12 + PyFrame.builtins]
+    mov rsi, [rsp]
+    call dict_get_with_index
+    test rax, rax
+    jnz .lg_mt_bi_found
+    cmp rdx, -2
+    je .lg_threaded_exc
+    jmp .not_found
+
+.lg_mt_mod_found:
+    cmp rdx, 0xFFFF
+    ja .lg_mt_push
+    cmp rcx, [rsp]
+    jne .lg_mt_push
+    mov rdi, [r12 + PyFrame.globals]
+    lock or dword [rdi + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
+    extern ic_spec_lock
+    RT_LOCK ic_spec_lock
+    cmp word [rbx], 0
+    je .lg_mt_mod_write
+    mov byte [rbx - 2], OP_LOAD_GLOBAL
+    push rax
+    push rdx
+    extern ic_read_quiesce
+    call ic_read_quiesce
+    pop rdx
+    pop rax
+.lg_mt_mod_write:
+    mov word [rbx], 1          ; CACHE[0] = published as MODULE
+    mov word [rbx + 2], dx     ; CACHE[1] = dense index
+    mov byte [rbx - 2], OP_LOAD_GLOBAL_MODULE
+    RT_UNLOCK ic_spec_lock
+    jmp .lg_mt_push
+
+.lg_mt_bi_found:
+    cmp rdx, 0xFFFF
+    ja .lg_mt_push
+    cmp rcx, [rsp]
+    jne .lg_mt_push
+    mov rdi, [r12 + PyFrame.builtins]
+    lock or dword [rdi + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
+    extern ic_spec_lock
+    RT_LOCK ic_spec_lock
+    cmp word [rbx], 0
+    je .lg_mt_bi_write
+    mov byte [rbx - 2], OP_LOAD_GLOBAL
+    push rax
+    push rdx
+    extern ic_read_quiesce
+    call ic_read_quiesce
+    pop rdx
+    pop rax
+.lg_mt_bi_write:
+    mov rsi, [rsp + 8]         ; saved globals->dk_version
+    mov dword [rbx + 4], esi   ; CACHE[2..3] = low 32 bits (seq)
+    mov word [rbx + 2], dx     ; CACHE[1] = dense index into builtins
+    shr rsi, 40
+    or si, 0x8000              ; bit 15 = published as BUILTIN + thread id
+    mov word [rbx], si         ; CACHE[0] = (tid | 0x8000)
+    mov byte [rbx - 2], OP_LOAD_GLOBAL_BUILTIN
+    RT_UNLOCK ic_spec_lock
+
+.lg_mt_push:
+    add rsp, 16
+    mov r14, rax
+    add rbx, 8
+    DISPATCH_S1
+%endif
 .lg_threaded_exc:
     add rsp, 16
     PUBLISH_SP_VM
@@ -199,24 +281,26 @@ DEF_FUNC_BARE op_load_global
     je .not_found
 
     ; Found in builtins: the value through the full index, as above.
-    mov rdi, [r12 + PyFrame.builtins]
-    mov rdi, [rdi + PyDictObject.entries]
+    mov rsi, [r12 + PyFrame.builtins]
+    mov rdi, [rsi + PyDictObject.entries]
     imul rdx, rax, DICT_ENTRY_SIZE
     add rdi, rdx               ; rdi = entry ptr
 
     ; Specialize to LOAD_GLOBAL_BUILTIN on the same two conditions.  The
-    ; cache then holds the index and 32 bits of the GLOBALS version: the
-    ; builtins entry is re-verified by its key, the globals dict only by the
-    ; fact that nothing has been written to it since.
+    ; cache holds [+0]=(tid|0x8000), [+2]=index, [+4]=globals dk_version lo32.
     cmp rax, 0xFFFF
     ja .lg_bi_generic
     mov rdx, [rsp]
     cmp [rdi + DictEntry.key], rdx
     jne .lg_bi_generic
+    or dword [rsi + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
     mov word [rbx + 2], ax     ; CACHE[1] = index
     mov rdx, [r12 + PyFrame.globals]
     mov rdx, [rdx + PyDictObject.dk_version]
-    mov dword [rbx + 4], edx   ; CACHE[2..3] = globals version
+    mov dword [rbx + 4], edx   ; CACHE[2..3] = globals version lo32
+    shr rdx, 40
+    or dx, 0x8000
+    mov word [rbx], dx         ; CACHE[0] = (tid | 0x8000)
     mov byte [rbx - 2], OP_LOAD_GLOBAL_BUILTIN
 .lg_bi_generic:
     mov rax, [rdi + DictEntry.value]

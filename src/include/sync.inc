@@ -38,10 +38,14 @@
 %define _R32_r14 r14d
 %define _R32_r15 r15d
 
-; Linux futex ABI
+; Linux futex / membarrier / sched_yield ABI
+SYS_sched_yield    equ 24
 SYS_futex          equ 202
+SYS_membarrier     equ 324
 FUTEX_WAIT_PRIVATE equ 128
 FUTEX_WAKE_PRIVATE equ 129
+MEMBARRIER_CMD_PRIVATE_EXPEDITED          equ 8
+MEMBARRIER_CMD_REGISTER_PRIVATE_EXPEDITED equ 16
 
 ; ThreadState.ts_state values
 TS_STATE_ATTACHED  equ 0
@@ -168,18 +172,33 @@ IC_READ_LOCK_STRIDE equ 64
     pop rdi
 %endmacro
 
-; Thread-indexed IC read-side stripe lock (r15 = ThreadState*, preserves ALL GPRs).
-; Used on free-threaded IC read paths (already known rt_threaded != 0) so
-; concurrent readers hit private L1 cache lines while rare mutators quiesce
-; with ic_read_quiesce().  Strictly leaf: never acquire OBJ_LOCK inside.
+; Asymmetric-RCU IC read-side guard (r15 = ThreadState*, preserves ALL GPRs).
+; On Linux 4.14+ (ic_membarrier_ok == 1): single thread-local L1 store (~0.3 ns,
+; zero lock/fence/call); rare mutators pair via SYS_membarrier PRIVATE_EXPEDITED
+; in ic_read_quiesce().  Falls back to 64-stripe futex locks if membarrier is
+; unavailable.  Strictly leaf: never acquire OBJ_LOCK or ic_spec_lock inside.
 %macro IC_READ_LOCK_VM 0
+    extern ic_membarrier_ok
+    cmp byte [rel ic_membarrier_ok], 0
+    je %%slow
+    mov dword [r15 + ThreadState.ts_ic_active], 1
+    jmp %%done
+%%slow:
     extern ic_read_lock_vm
     call ic_read_lock_vm
+%%done:
 %endmacro
 
 %macro IC_READ_UNLOCK_VM 0
+    extern ic_membarrier_ok
+    cmp byte [rel ic_membarrier_ok], 0
+    je %%slow
+    mov dword [r15 + ThreadState.ts_ic_active], 0
+    jmp %%done
+%%slow:
     extern ic_read_unlock_vm
     call ic_read_unlock_vm
+%%done:
 %endmacro
 
 %endif ; SYNC_INC

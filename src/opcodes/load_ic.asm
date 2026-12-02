@@ -61,12 +61,16 @@ section .text
 ;; The guards run BEFORE anything touches the value stack, so a deopt has
 ;; nothing to undo.
 ;;
-;; CACHE layout at rbx: [+0]=counter [+2]=index
+;; CACHE layout at rbx: [+0]=state(1=MODULE) [+2]=index
 ;; ============================================================================
 DEF_FUNC_BARE op_load_global_module
     extern rt_threaded
     cmp byte [rel rt_threaded], 0
-    jne .lgm_deopt
+%ifdef NO_THREADED_IC
+    jne .lgm_deopt_mt
+%else
+    jne .lgm_mt
+%endif
     mov rdi, [r12 + PyFrame.globals]
     movzx eax, word [rbx + 2]  ; CACHE[1] = index
     cmp rax, [rdi + PyDictObject.dk_nentries]
@@ -95,7 +99,44 @@ DEF_FUNC_BARE op_load_global_module
     add rbx, 8
     DISPATCH_S1
 
+%ifndef NO_THREADED_IC
+.lgm_mt:
+    IC_READ_LOCK_VM
+    mov rdi, [r12 + PyFrame.globals]
+    cmp dword [rdi + PyDictObject.dk_flags], 0
+    je .lgm_mt_deopt
+    movzx eax, word [rbx + 2]
+    cmp rax, [rdi + PyDictObject.dk_nentries]
+    jae .lgm_mt_deopt
+    mov rdi, [rdi + PyDictObject.entries]
+    imul rax, rax, DICT_ENTRY_SIZE
+    add rdi, rax
+    mov edx, ecx
+    shr edx, 1
+    LOAD_CO_NAMES rsi
+    mov rsi, [rsi + rdx*8]
+    cmp [rdi + DictEntry.key], rsi
+    jne .lgm_mt_deopt
+    mov rax, [rdi + DictEntry.value]
+    test rax, rax
+    jz .lgm_mt_deopt
+    INCREF_V_VM rax, rdx
+    IC_READ_UNLOCK_VM
+    test ecx, 1
+    jz .lgm_mt_no_null
+    VPUSH_NULL
+.lgm_mt_no_null:
+    mov r14, rax
+    add rbx, 8
+    DISPATCH_S1
+.lgm_mt_deopt:
+    IC_READ_UNLOCK_VM
+    jmp .lgm_deopt_mt
+%endif
+
 .lgm_deopt:
+    mov word [rbx], 0          ; ST: allow fresh re-specialization
+.lgm_deopt_mt:
     ; Deopt into the generic handler with the argument ecx already
     ; holds.  Rewinding rbx by two and re-dispatching would drop a
     ; preceding EXTENDED_ARG, and both of these carry one as soon as
@@ -110,20 +151,28 @@ END_FUNC op_load_global_module
 ;; The specialized LOAD_GLOBAL for a name that was not in the module globals
 ;; and was found in builtins.  The builtins entry is verified the way the
 ;; module one is, by bounds and key.  The globals dict has to be shown NOT to
-;; have gained the name, which only a version can say: 32 bits of
-;; dk_version, which every dict draws from one process-wide clock, so two
-;; namespaces never hold the same value.
+;; have gained the name, which only a version can say: low 32 bits (seq) +
+;; high tid bits (>> 40 | 0x8000) of dk_version, preventing cross-thread
+;; low-32-bit sequence collisions.
 ;;
-;; CACHE layout at rbx: [+0]=counter [+2]=index [+4]=globals version (32b)
+;; CACHE layout at rbx: [+0]=(tid|0x8000) [+2]=index [+4]=globals version lo32
 ;; ============================================================================
 DEF_FUNC_BARE op_load_global_builtin
     extern rt_threaded
     cmp byte [rel rt_threaded], 0
-    jne .lgb_deopt
+%ifdef NO_THREADED_IC
+    jne .lgb_deopt_mt
+%else
+    jne .lgb_mt
+%endif
     ; Guard 1: nothing has been written to the globals dict
     mov rdi, [r12 + PyFrame.globals]
     mov rax, [rdi + PyDictObject.dk_version]
     cmp eax, dword [rbx + 4]
+    jne .lgb_deopt
+    shr rax, 40
+    or ax, 0x8000
+    cmp ax, word [rbx]
     jne .lgb_deopt
 
     ; Guard 2: the builtins entry at the cached index is this name's
@@ -154,7 +203,55 @@ DEF_FUNC_BARE op_load_global_builtin
     add rbx, 8
     DISPATCH_S1
 
+%ifndef NO_THREADED_IC
+.lgb_mt:
+    ; Guard 1 + Guard 2 inside asymmetric-RCU section so CACHE[+0..+7] and
+    ; builtins->entries cannot tear or be freed during concurrent updates.
+    IC_READ_LOCK_VM
+    mov rdi, [r12 + PyFrame.globals]
+    mov rax, [rdi + PyDictObject.dk_version]
+    cmp eax, dword [rbx + 4]
+    jne .lgb_mt_deopt
+    shr rax, 40
+    or ax, 0x8000
+    cmp ax, word [rbx]
+    jne .lgb_mt_deopt
+
+    mov rdi, [r12 + PyFrame.builtins]
+    cmp dword [rdi + PyDictObject.dk_flags], 0
+    je .lgb_mt_deopt
+    movzx eax, word [rbx + 2]
+    cmp rax, [rdi + PyDictObject.dk_nentries]
+    jae .lgb_mt_deopt
+    mov rdi, [rdi + PyDictObject.entries]
+    imul rax, rax, DICT_ENTRY_SIZE
+    add rdi, rax
+    mov edx, ecx
+    shr edx, 1
+    LOAD_CO_NAMES rsi
+    mov rsi, [rsi + rdx*8]
+    cmp [rdi + DictEntry.key], rsi
+    jne .lgb_mt_deopt
+    mov rax, [rdi + DictEntry.value]
+    test rax, rax
+    jz .lgb_mt_deopt
+    INCREF_V_VM rax, rdx
+    IC_READ_UNLOCK_VM
+    test ecx, 1
+    jz .lgb_mt_no_null
+    VPUSH_NULL
+.lgb_mt_no_null:
+    mov r14, rax
+    add rbx, 8
+    DISPATCH_S1
+.lgb_mt_deopt:
+    IC_READ_UNLOCK_VM
+    jmp .lgb_deopt_mt
+%endif
+
 .lgb_deopt:
+    mov word [rbx], 0          ; ST: allow fresh re-specialization
+.lgb_deopt_mt:
     ; See .lgm_deopt.
     mov byte [rbx - 2], 116
     jmp op_load_global

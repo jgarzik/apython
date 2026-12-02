@@ -1024,6 +1024,46 @@ DEF_FUNC dict_get_index, 8      ; + 1 push = 16, 16-aligned
 END_FUNC dict_get_index
 
 ;; ============================================================================
+;; dict_get_with_index(rdi=dict, rsi=key) ->
+;;   hit:  rax = owned Value (!= 0), rdx = dense index (>= 0), rcx = stored key
+;;   miss: rax = 0, rdx = -1, rcx = dict->dk_version (captured under OBJ_LOCK)
+;;   err:  rax = 0, rdx = -2, rcx = 0 (exception pending)
+;;
+;; Atomic locked lookup returning both the owned value and the dense entry
+;; index (or the exact dk_version on miss) for free-threaded IC installation.
+;; ============================================================================
+global dict_get_with_index
+DEF_FUNC dict_get_with_index, 8      ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    call dict_lookup                 ; rax = index (locked), -1 (locked), or -2 (unlocked)
+    test rax, rax
+    js .dgwi_miss
+    mov rdx, rax                     ; rdx = dense index
+    imul rax, rax, DICT_ENTRY_SIZE
+    add rax, [rbx + PyDictObject.entries]
+    mov rcx, [rax + DictEntry.key]   ; stored key ptr (for pointer identity check)
+    mov rax, [rax + DictEntry.value] ; value
+    INCREF_V rax, r8
+    OBJ_UNLOCK rbx
+    pop rbx
+    leave
+    ret
+.dgwi_miss:
+    mov rdx, rax                     ; -1 or -2
+    xor ecx, ecx
+    cmp rax, -1
+    jne .dgwi_unlocked
+    mov rcx, [rbx + PyDictObject.dk_version]
+    OBJ_UNLOCK rbx
+.dgwi_unlocked:
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+END_FUNC dict_get_with_index
+
+;; ============================================================================
 ;; dict_find_slot(rdi=dict, rsi=key, rdx=hash, rcx=key_tag)
 ;;   -> rax = entry ptr, rdx = 1 if existing key found, 0 if empty/tombstone slot
 ;; Internal helper used by dict_set.

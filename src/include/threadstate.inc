@@ -217,7 +217,8 @@ struc ThreadState
     .throw_pending:       resb 1  ; gen_throw set current_exception
     .tb_suppress_frame:   resb 1  ; the next unwind adds no traceback entry
     .ts_gc_pending:       resb 1  ; deferred auto-GC requested by this thread
-    .pad:                 resb 5
+    .ts_ic_pad:           resb 1
+    .ts_ic_active:        resd 1  ; 1 while in asymmetric-RCU IC read section
 endstruc
 
 %endif ; THREADSTATE_INC
