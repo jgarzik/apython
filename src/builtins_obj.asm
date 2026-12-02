@@ -717,7 +717,6 @@ SM_COMP  equ 56             ; and the compensation term beside it
 SM_PHASE equ 64             ; 0 = not yet a float sum, 1 = in it, 2 = left it
 SM_FRAME equ 80             ; + 2 pushes = 96, 16-byte aligned
 
-extern value_type
 extern set_type_error_with_name
 extern obj_binary_op
 extern bytes_type

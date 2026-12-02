@@ -1179,6 +1179,12 @@ DEF_FUNC asm_assemble, AA_FRAME
     test eax, eax
     jz .bad_jump
 
+    ; --- pass 0: IR peephole, jump threading & dead-code elimination ---
+    mov rdi, rbx
+    mov rsi, r12
+    extern opt_ir
+    call opt_ir
+
     ; --- pass 1: offsets and EXTENDED_ARG prefixes ---
     mov rdi, r12
     call asm_resolve

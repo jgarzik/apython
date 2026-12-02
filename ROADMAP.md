@@ -108,10 +108,6 @@ on what is missing, so none of this shows in the headline.
 
 ### Phase 4 -- Code objects, the compiler's public face, tracing
 
-- **The optimiser.** No constant folding (`2 * 3` stays two constants), and
-  comprehensions are not inlined (PEP 709; `super()` inside one is a
-  NameError).  `test_peepholer` (39) and `test_dis` (69) assert constant
-  folding and comprehension inlining.
 - **`ast`.** `feature_version` and type comments are accepted and ignored
   (`test_ast` 44, `test_type_comments` 10); `compile()` of source with a NUL
   byte has the wrong message (`test_compile` 63).
@@ -200,12 +196,11 @@ of them are missing argument validation of one kind.
 At or above CPython in aggregate; the mission says "at or above", so these
 rows are owed.  Ratios are apython speed over CPython's.
 
-- **Text:** `m_text` 0.79x.  Non-ASCII indexing is O(n) per access
+- **Text:** Non-ASCII indexing is O(n) per access
   (`s_getitem_w` 0.33x) because nothing remembers the last code-point
   position; `split` 0.65-0.75x, `join` with a separator 0.60x, decode 0.71x.
 - **Big integers:** `i_big` 0.40x, `i_huge` 0.33x, parse 0.79x.
-- **Allocation:** `m_binary_trees` 0.95x, `c_new_plain` 0.78x, `c_new_slots`
-  0.79x.
+- **Allocation:** `c_new_plain` 0.78x, `c_new_slots` 0.79x.
 - **Lists:** `l_append` 0.54x and `c_append` 0.44x, `l_pop_front` 0.42x,
   `l_from_str` 0.40x, `l_insert_front` 0.56x.
 - **Dicts and sets:** `d_setdefault` 0.54x, `d_comp_str` 0.55x,
@@ -242,7 +237,7 @@ rows are owed.  Ratios are apython speed over CPython's.
 
 `DIVERGENCES.md` entries that this audit found costing tests are scheduled
 above: `faulthandler` (Phase 2), the narrow buffer slot (Phase 7), the REPL
-(Phase 6), and `sys.monitoring` and the un-inlined comprehension (Phase 4).
+(Phase 6), and `sys.monitoring` (Phase 1).
 Their entries stay in that file for the
 reasoning until the work lands.  What remains is layout and wording that no
 test in scope asks about; treat each as a description, not a decision, and

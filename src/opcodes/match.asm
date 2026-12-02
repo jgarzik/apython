@@ -137,6 +137,7 @@ END_FUNC ci_unsupported
 ;;   6 = INTRINSIC_LIST_TO_TUPLE
 ;; ============================================================================
 DEF_FUNC_BARE op_call_intrinsic_1
+    PUBLISH_FRAME
     cmp ecx, 1
     je .ci1_print
     cmp ecx, 2
@@ -960,6 +961,7 @@ END_FUNC intrinsic_display
 ;; ============================================================================
 
 DEF_FUNC_BARE op_get_len
+    PUBLISH_FRAME
     ; PEEK TOS (don't pop)
     mov rdi, [r13 - 8]
     V_TEST_PTR rdi, rax
@@ -1024,6 +1026,7 @@ extern dict_new
 ; epilogue is a hand-written `pop rbp` with no `leave`, so a frame would never
 ; be discarded and the eval loop's stack would sink 8 bytes per execution.
 DEF_FUNC op_setup_annotations
+    PUBLISH_FRAME
     push rbx
     push r12                    ; save eval loop r12
     push r13                    ; unused; the alignment slot
@@ -1156,6 +1159,7 @@ END_FUNC op_setup_annotations
 ;; Opcode 87: LOAD_LOCALS
 ;; ============================================================================
 DEF_FUNC_BARE op_load_locals
+    PUBLISH_FRAME
     mov rax, [r12 + PyFrame.locals]
     test rax, rax
     jz .ll_error
@@ -1175,6 +1179,7 @@ END_FUNC op_load_locals
 ;; ============================================================================
 
 DEF_FUNC_BARE op_load_from_dict_or_globals
+    PUBLISH_FRAME
     ; ecx = name index (payload array: 8-byte stride)
     shl ecx, 3
     LOAD_CO_NAMES rsi
@@ -1259,6 +1264,7 @@ LFDOD_ARG   equ 16
 LFDOD_FRAME equ 24          ; + 0 pushes = 16
 
 DEF_FUNC op_load_from_dict_or_deref, LFDOD_FRAME
+    PUBLISH_FRAME
     mov [rbp - LFDOD_ARG], ecx    ; save arg (localsplus index)
 
     ; Resolve the name from co_localsplusnames[arg] (the tuple indexed by the
@@ -1330,6 +1336,7 @@ END_FUNC op_load_from_dict_or_deref
 extern dict_type
 
 DEF_FUNC_BARE op_match_mapping
+    PUBLISH_FRAME
     mov rdi, [r13 - 8]            ; peek TOS
     V_TEST_PTR rdi, rax
     ja .mm_false                   ; an immediate is not a mapping
@@ -1428,6 +1435,7 @@ END_FUNC op_match_sequence
 ;; Otherwise push False
 ;; ============================================================================
 DEF_FUNC op_match_keys, MK_FRAME
+    PUBLISH_FRAME
 
     ; TOS = keys tuple, TOS1 = subject (8-byte Value slots)
     ; Peek at both — don't pop either! Push result on top.
@@ -1530,6 +1538,7 @@ MC_FRAME     equ MC_BUF         ; + 0 pushes = 344, which is 8 mod 16
 extern str_type
 
 DEF_FUNC op_match_class, MC_FRAME
+    PUBLISH_FRAME
 
     ; Pop all 3 inputs
     VPOP rax                        ; kw_attrs tuple (TOS)
@@ -1950,6 +1959,7 @@ END_FUNC op_match_class
 ;;   4 = INTRINSIC_SET_FUNCTION_TYPE_PARAMS
 ;; ============================================================================
 DEF_FUNC_BARE op_call_intrinsic_2
+    PUBLISH_FRAME
     cmp ecx, 1
     je .ci2_prep_reraise
 

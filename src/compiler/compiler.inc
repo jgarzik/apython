@@ -331,6 +331,9 @@ AST_FUNCTIONTYPE equ 88  ; clist=argument types, a=the return type
 
 AST_COUNT       equ 88
 
+; AstNode.flags bits (AST_CONST only; scope-creating nodes store a scope index)
+AF_FOLDED equ 0x0001
+
 ; AstNode.subkind for expression context
 CTX_LOAD  equ 0
 CTX_STORE equ 1
@@ -444,6 +447,8 @@ IF_LINE0     equ 0x20   ; the location is line ZERO, which is not the same as
                         ; no location: CPython gives a module's leading RESUME
                         ; line 0, and `co_lines()` says so.  Instr.line cannot
                         ; carry it, because 0 there means "unset"
+IF_MAYBE_NULL equ 0x40  ; STORE_FAST restoring a LOAD_FAST_AND_CLEAR slot may
+                        ; write NULL, so opt_locals treats it as unbinding
 
 ;; ===========================================================================
 ;; Opcode metadata.  One table drives four things: CACHE padding, instruction
@@ -817,6 +822,9 @@ DEF_FREE_CLASS equ 0x080
 DEF_COMP_ITER  equ 0x100
 ; Simple annotated assignment target (`x: T` or `x: T = v`, not `(x): T`).
 DEF_ANNOT      equ 0x200
+; Free variable required by a non-inlined nested block (def/lambda/genexp),
+; so an enclosing function must box it in a cell rather than keeping it fast.
+DEF_NONINLINE_FREE equ 0x400
 
 ; The resolved answer, stored in bits 12..14.
 SCOPE_SHIFT      equ 12
@@ -842,6 +850,8 @@ SCF_ASYNC_DEF equ 0x08
 ; __classdict__ free variable holding the mapping and reads through it with
 ; LOAD_FROM_DICT_OR_GLOBALS.  CPython calls the same bit ste_can_see_class_scope.
 SCF_SEES_CLASS equ 0x04
+; PEP 709: sync list/set/dict comprehension inlined into its enclosing frame.
+SCF_INLINED    equ 0x10
 
 struc Scope
     .parent:    resd 1          ; scope index, 0 = none

@@ -4,10 +4,9 @@
 %ifndef BUILTINS_TYPES_INC
 %define BUILTINS_TYPES_INC
 
-section .data
+extern builtins_dict_global
 
-global builtins_dict_global
-builtins_dict_global: dq 0
+section .data
 
 global build_class_obj
 build_class_obj: dq 0

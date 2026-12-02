@@ -29,7 +29,7 @@ CLOCK_MONOTONIC equ 1
 ;; ============================================================================
 section .bss
 
-align 8
+alignb 8
 ; Both arrays GROW.  They were fixed at 1024 fds and 256 timers, and both
 ; submit paths simply returned when full -- as though the request had been
 ; armed -- so the task waited for a wakeup that could never come.  256 timers

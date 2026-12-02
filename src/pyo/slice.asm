@@ -16,6 +16,8 @@ extern int_promote_mpz
 extern ap_malloc
 extern gc_alloc
 extern gc_track
+extern gc_track_pooled
+extern gc_dealloc
 extern gc_untrack
 extern ap_free
 extern obj_incref
@@ -56,14 +58,27 @@ DEF_FUNC slice_new, 8            ; + 3 pushes = 32, 16-aligned
     dec dword [rdx + ThreadState.ts_slice_pool_count]
     TRACE_FREELIST_REUSE GC_HEAD_SIZE, PySliceObject_size
     INIT_OBJ_RC rax  ; reinit refcount
-    jmp .fill_fields
+    mov [rbp - SN_TEMPOBJ], rax
+    INCREF_V rbx, rcx
+    INCREF_V r12, rcx
+    INCREF_V r13, rcx
+    mov [rax + PySliceObject.start], rbx
+    mov [rax + PySliceObject.stop], r12
+    mov [rax + PySliceObject.step], r13
+    mov rdi, rax
+    call gc_track_pooled
+    mov rax, [rbp - SN_TEMPOBJ]
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
 
 .alloc_fresh:
     mov edi, PySliceObject_size
     lea rsi, [rel slice_type]
     call gc_alloc
 
-.fill_fields:
     mov [rbp - SN_TEMPOBJ], rax
 
     INCREF_V rbx, rcx
@@ -101,10 +116,7 @@ DEF_FUNC slice_dealloc, 8            ; 1 push, so rsp is 16-aligned
     mov rdi, [rbx + PySliceObject.step]
     DECREF_V rdi, rsi
 
-    ; Untrack from GC
-    mov rdi, rbx
-    call gc_untrack
-
+    ; obj_dealloc already untracked this GC object before calling tp_dealloc.
     ; Try to push to this thread's slice pool
     mov rdx, [gs:ThreadState.ts_self]
     cmp dword [rdx + ThreadState.ts_slice_pool_count], SLICE_POOL_MAX
@@ -119,8 +131,8 @@ DEF_FUNC slice_dealloc, 8            ; 1 push, so rsp is 16-aligned
     ret
 
 .free_it:
-    lea rdi, [rbx - GC_HEAD_SIZE]
-    call ap_free
+    mov rdi, rbx
+    call gc_dealloc
     pop rbx
     leave
     ret
@@ -128,7 +140,7 @@ END_FUNC slice_dealloc
 
 ;; ============================================================================
 ;; slice_pool_drain() -> nothing
-;; Return all cached PySliceObject blocks on this thread's pool to ap_free.
+;; Return all cached PySliceObject blocks on this thread's pool to gc_dealloc.
 ;; ============================================================================
 global slice_pool_drain
 DEF_FUNC slice_pool_drain
@@ -141,8 +153,7 @@ DEF_FUNC slice_pool_drain
     jz .spd_done
     mov rax, [rdi]
     mov [rbx + ThreadState.ts_slice_pool_head], rax
-    sub rdi, GC_HEAD_SIZE
-    call ap_free
+    call gc_dealloc
     jmp .spd_loop
 .spd_done:
     mov dword [rbx + ThreadState.ts_slice_pool_count], 0

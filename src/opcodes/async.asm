@@ -216,6 +216,7 @@ END_FUNC async_awaitable_iter
 ;; because `await 5` has no dunder to add.
 ;; ============================================================================
 DEF_FUNC_BARE op_get_awaitable
+    PUBLISH_FRAME
     VPEEK rdi                  ; the object; not popped until it is resolved
 
     push rcx                   ; the oparg, across the call below
@@ -326,6 +327,7 @@ END_FUNC op_get_awaitable
 ;; keeps no __aiter__ in its tp_dict.
 ;; ============================================================================
 DEF_FUNC_BARE op_get_aiter
+    PUBLISH_FRAME
     ; Pop TOS = async iterable
     VPOP rdi
 
@@ -443,6 +445,7 @@ END_FUNC op_get_aiter
 ;; The result needs to be awaitable (SEND loop follows in bytecode).
 ;; ============================================================================
 DEF_FUNC_BARE op_get_anext
+    PUBLISH_FRAME
     ; Peek TOS = async iterator (don't pop — async for loop needs it)
     VPEEK rdi
 
@@ -571,6 +574,7 @@ BAW_ENTER  equ 32
 BAW_FRAME  equ 40           ; + 2 pushes; a handler is entered ALIGNED, so this is 8 mod 16
 
 DEF_FUNC op_before_async_with, BAW_FRAME
+    PUBLISH_FRAME
     push rbx
     push r12
 
@@ -718,6 +722,7 @@ END_FUNC op_before_async_with
 ;; arg = jump offset
 ;; ============================================================================
 DEF_FUNC_BARE op_end_async_for
+    PUBLISH_FRAME
     ; ecx = arg (jump offset in instructions)
 
     ; TOS = exc_val (the exception that was raised)
@@ -790,6 +795,7 @@ END_FUNC op_end_async_for
 ;; Stack after eval_exception_unwind: ... | sub_iter(depth-preserved) | exception(TOS)
 ;; ============================================================================
 DEF_FUNC_BARE op_cleanup_throw
+    PUBLISH_FRAME
     ; TOS = exception (pushed by eval_exception_unwind)
     ; Below TOS: sub-iterator (preserved to handler depth)
     ; current_exception = 0 (cleared by eval_exception_unwind)

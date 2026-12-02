@@ -639,7 +639,6 @@ DEF_FUNC_LOCAL gm_stat_put
     mov rsi, rax
     mov rdx, r12
     V_PACK_I64 rdx, rcx
-    extern dict_set
     call dict_set_str
     pop rdi
     call obj_decref

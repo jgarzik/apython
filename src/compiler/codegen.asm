@@ -3060,9 +3060,17 @@ DEF_FUNC cg_super_attr, ZS_FRAME
     cmp qword [rbp - ZS_NARGS], 2
     je .explicit
 
-    ; Zero-argument: __class__ from the cell, and the first parameter.
+    ; Zero-argument: __class__ from the cell, and the first parameter, both
+    ; resolved in the enclosing method's scope (matters inside an inlined
+    ; comprehension where Comp.cur_scope is the comprehension's own scope).
     cmp dword [r12 + CompUnit.argcount], 0
     je .bad_context
+    mov eax, [rbx + Comp.cur_scope]
+    push rax
+    push rax                            ; 16-byte aligned
+    mov eax, [r12 + CompUnit.scope]
+    mov [rbx + Comp.cur_scope], eax
+
     mov rdi, rbx
     lea rsi, [rel cg_classvar_name]
     call comp_intern_cstr
@@ -3073,14 +3081,14 @@ DEF_FUNC cg_super_attr, ZS_FRAME
     xor r8d, r8d
     call cg_nameop
     test eax, eax
-    jz .err
+    jz .err_pop_scp
 
     mov rdi, rbx
     mov esi, [r12 + CompUnit.scope]
     call sym_at
     mov rcx, [rax + Scope.varnames + Buf.len]
     test rcx, rcx
-    jz .bad_context
+    jz .bad_context_pop_scp
     mov rax, [rax + Scope.varnames + Buf.data]
     mov rdx, [rax]
     mov rdi, rbx
@@ -3088,10 +3096,24 @@ DEF_FUNC cg_super_attr, ZS_FRAME
     mov ecx, CTX_LOAD
     xor r8d, r8d
     call cg_nameop
+    pop rcx
+    pop rcx
+    mov [rbx + Comp.cur_scope], ecx
     test eax, eax
     jz .err
     mov qword [rbp - ZS_TWOARG], 0
     jmp .emit
+
+.bad_context_pop_scp:
+    pop rcx
+    pop rcx
+    mov [rbx + Comp.cur_scope], ecx
+    jmp .bad_context
+.err_pop_scp:
+    pop rcx
+    pop rcx
+    mov [rbx + Comp.cur_scope], ecx
+    jmp .err
 
 .explicit:
     mov qword [rbp - ZS_I], 0

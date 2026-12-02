@@ -47,7 +47,18 @@ DEF_FUNC_BARE op_binary_op_add_int
     add rax, rdx
     sub rax, [rel v_int_bias]
     cmp rax, [rel v_int_lo]
-    jb .add_int_deopt
+    jb .add_int_box
+    VREPLACE2 rax
+    add rbx, 2                 ; skip CACHE
+    DISPATCH
+.add_int_box:
+    ; Two SmallInts whose sum overflows 51 bits always fit signed int64; box
+    ; inline instead of deoptimizing back to BINARY_OP (122).
+    PUBLISH_FRAME
+    sub rax, [rel v_int_bias]
+    mov rdi, rax
+    extern val_from_i64
+    call val_from_i64
     VREPLACE2 rax
     add rbx, 2                 ; skip CACHE
     DISPATCH
@@ -76,8 +87,19 @@ DEF_FUNC_BARE op_binary_op_subtract_int
     sub rdx, rax
     add rdx, [rel v_int_bias]
     cmp rdx, [rel v_int_lo]
-    jb .sub_int_deopt
+    jb .sub_int_box
     VREPLACE2 rdx
+    add rbx, 2                 ; skip CACHE
+    DISPATCH
+.sub_int_box:
+    ; Two SmallInts whose difference overflows 51 bits always fit signed int64;
+    ; box inline instead of deoptimizing back to BINARY_OP (122).
+    PUBLISH_FRAME rax
+    sub rdx, [rel v_int_bias]
+    mov rdi, rdx
+    extern val_from_i64
+    call val_from_i64
+    VREPLACE2 rax
     add rbx, 2                 ; skip CACHE
     DISPATCH
 .sub_int_deopt:
@@ -186,7 +208,19 @@ DEF_FUNC_BARE op_binary_op_multiply_int
     jo .mul_int_deopt
     ; CPython needs no overflow check here at all -- 30 + 30 fits an int64.
     ; +-2^50 does not, so both the `jo` and the range test are real work.
-    V_FROM_I64 rax, rdx, .mul_int_deopt
+    ; When the product fits signed int64 but overflows 51-bit SmallInt (e.g.
+    ; LCG s * 1103515245), box inline via val_from_i64 instead of deoptimizing
+    ; back to BINARY_OP (122), which would immediately re-specialize on the
+    ; next iteration and ping-pong on every loop step.
+    V_FROM_I64 rax, rdx, .mul_int_box
+    VREPLACE2 rax
+    add rbx, 2                 ; skip CACHE
+    DISPATCH
+.mul_int_box:
+    PUBLISH_FRAME
+    mov rdi, rax
+    extern val_from_i64
+    call val_from_i64
     VREPLACE2 rax
     add rbx, 2                 ; skip CACHE
     DISPATCH
@@ -770,6 +804,7 @@ DEF_FUNC_BARE op_binary_op_inplace_add_unicode
     ; --- append in place -----------------------------------------------
     ; The right operand has to survive both calls, and r14 is the free
     ; callee-saved handler scratch register.
+    PUBLISH_FRAME r8
     mov r14, rdx
     mov rdi, rax
     mov rsi, [rax + PyStrObject.ob_size]
@@ -822,3 +857,75 @@ DEF_FUNC_BARE op_binary_op_inplace_add_unicode
     sub rbx, 2
     DISPATCH
 END_FUNC op_binary_op_inplace_add_unicode
+
+;; ============================================================================
+;; op_binary_op_add_int_store_fast (219) -> nothing; adds two SmallInts and
+;; stores directly into local (skips VPUSH/VPOP and trailing STORE_FAST)
+;; ============================================================================
+DEF_FUNC_BARE op_binary_op_add_int_store_fast
+    INT_PAIR_OR_DEOPT .aisf_deopt
+    add rax, rdx
+    sub rax, [rel v_int_bias]
+    cmp rax, [rel v_int_lo]
+    jb .aisf_box
+    sub r13, 16
+    movzx ecx, byte [rbx + 3]       ; STORE_FAST slot index (after 2B CACHE)
+    mov rdi, [r12 + PyFrame.localsplus + rcx*8]
+    mov [r12 + PyFrame.localsplus + rcx*8], rax
+    add rbx, 4                      ; skip CACHE(2) + STORE_FAST(2)
+    DECREF_V_LEAF rdi, r9
+    DISPATCH
+.aisf_box:
+    PUBLISH_FRAME
+    sub rax, [rel v_int_bias]
+    mov rdi, rax
+    extern val_from_i64
+    call val_from_i64
+    sub r13, 16
+    movzx ecx, byte [rbx + 3]
+    mov rdi, [r12 + PyFrame.localsplus + rcx*8]
+    mov [r12 + PyFrame.localsplus + rcx*8], rax
+    add rbx, 4
+    DECREF_V_LEAF rdi, r9
+    DISPATCH
+.aisf_deopt:
+    mov byte [rbx - 2], 122
+    sub rbx, 2
+    DISPATCH
+END_FUNC op_binary_op_add_int_store_fast
+
+;; ============================================================================
+;; op_binary_op_subtract_int_store_fast (220) -> nothing; subtracts two
+;; SmallInts and stores directly into local (skips VPUSH/VPOP + STORE_FAST)
+;; ============================================================================
+DEF_FUNC_BARE op_binary_op_subtract_int_store_fast
+    INT_PAIR_OR_DEOPT .sisf_deopt
+    sub rdx, rax
+    add rdx, [rel v_int_bias]
+    cmp rdx, [rel v_int_lo]
+    jb .sisf_box
+    sub r13, 16
+    movzx ecx, byte [rbx + 3]       ; STORE_FAST slot index (after 2B CACHE)
+    mov rdi, [r12 + PyFrame.localsplus + rcx*8]
+    mov [r12 + PyFrame.localsplus + rcx*8], rdx
+    add rbx, 4                      ; skip CACHE(2) + STORE_FAST(2)
+    DECREF_V_LEAF rdi, r9
+    DISPATCH
+.sisf_box:
+    PUBLISH_FRAME rax
+    sub rdx, [rel v_int_bias]
+    mov rdi, rdx
+    extern val_from_i64
+    call val_from_i64
+    sub r13, 16
+    movzx ecx, byte [rbx + 3]
+    mov rdi, [r12 + PyFrame.localsplus + rcx*8]
+    mov [r12 + PyFrame.localsplus + rcx*8], rax
+    add rbx, 4
+    DECREF_V_LEAF rdi, r9
+    DISPATCH
+.sisf_deopt:
+    mov byte [rbx - 2], 122
+    sub rbx, 2
+    DISPATCH
+END_FUNC op_binary_op_subtract_int_store_fast

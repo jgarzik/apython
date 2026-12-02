@@ -7,6 +7,7 @@ VERSION = $(VERSION_MAJOR).$(VERSION_MINOR).$(VERSION_PATCH)
 
 NASM = nasm
 NASMFLAGS = -f elf64 -I src/include/ -I src/compiler/ -g -F dwarf \
+    -w+error -w+label-redef -w-error=label-redef \
     -DVERSION_MAJOR=$(VERSION_MAJOR) -DVERSION_MINOR=$(VERSION_MINOR) \
     -DVERSION_PATCH=$(VERSION_PATCH) -DVERSION_STR=\"$(VERSION)\"
 # INT_STRESS=N boxes every |int| >= N as a heap PyIntObject, so the normal
@@ -85,7 +86,7 @@ HEADERS = $(wildcard src/include/*.inc) $(wildcard src/compiler/*.inc)
 
 # ...and on the flags they were assembled with.  Without this, `make
 # INT_STRESS=1` after an ordinary `make` finds every object up to date and
-# relinks the *unstressed* binary -- so the stress run documented in CLAUDE.md
+# relinks the *unstressed* binary -- so the stress run documented in README.md
 # silently proves nothing.
 #
 # The stamp is written while the makefile is being *parsed*, not by a rule: a

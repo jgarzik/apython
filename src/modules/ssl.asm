@@ -171,7 +171,7 @@ ssl_free_fns:
     dq 0, SSL_CTX_free, SSL_free, BIO_free, X509_free, SSL_SESSION_free
 
 section .bss
-align 64
+alignb 64
 ssl_keylog_mutex: resb 64   ; pthread_mutex_t guarding ssl_keylog* across threads
 
 section .rodata

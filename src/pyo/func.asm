@@ -2134,12 +2134,10 @@ func_type:
 
 section .text
 
-extern ap_malloc
 extern gc_alloc
 extern gc_track
 extern gc_dealloc
 extern obj_incref
-extern obj_dealloc
 extern str_from_cstr
 extern type_type
 

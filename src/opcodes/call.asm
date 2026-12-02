@@ -107,6 +107,7 @@ WES_FRAME  equ 56           ; + 0 pushes = 48
 ;; Followed by 3 CACHE entries (6 bytes) that must be skipped.
 ;; ============================================================================
 DEF_FUNC op_call, CL_FRAME
+    PUBLISH_FRAME
     ; Specialize, then run generically this time.  A plain Python function
     ; whose parameters are exactly filled is the shape almost every call has,
     ; and the specialized handler needs neither this frame nor func_call's.
@@ -135,7 +136,7 @@ DEF_FUNC op_call, CL_FRAME
     ja .cl_no_spec
     lea rax, [rel func_type]
     cmp [r9 + PyObject.ob_type], rax
-    jne .cl_no_spec
+    jne .cl_spec_try_builtin
     mov rax, [r9 + PyFuncObject.func_code]
     cmp r10d, [rax + PyCodeObject.co_argcount]
     jne .cl_no_spec
@@ -146,6 +147,50 @@ DEF_FUNC op_call, CL_FRAME
          CO_ASYNC_GENERATOR
     jnz .cl_no_spec
     mov byte [rbx - 2], OP_CALL_PY_EXACT_ARGS
+    jmp .cl_no_spec
+.cl_spec_try_builtin:
+    extern builtin_func_type
+    lea rax, [rel builtin_func_type]
+    cmp [r9 + PyObject.ob_type], rax
+    jne .cl_no_spec
+    cmp qword [r9 + PyBuiltinObject.func_self], 0
+    jne .cl_no_spec
+    cmp qword [r9 + PyBuiltinObject.func_kind], BUILTIN_KIND_PYWRAP
+    je .cl_no_spec
+    cmp qword [r15 + ThreadState.sys_profilefunc], 0
+    jne .cl_no_spec
+    mov rdx, [r9 + PyBuiltinObject.func_owner]
+    test rdx, rdx
+    jz .cl_spec_bi_arity
+    cmp qword [r9 + PyBuiltinObject.func_kind], BUILTIN_KIND_ON_TYPE
+    je .cl_spec_bi_arity
+    test r10d, r10d
+    jz .cl_no_spec
+    mov rax, r10
+    neg rax
+    mov rax, [r13 + rax*8]              ; args[0] = self
+    V_TEST_PTR rax, r11
+    ja .cl_no_spec
+    cmp [rax + PyObject.ob_type], rdx
+    jne .cl_no_spec
+.cl_spec_bi_arity:
+    mov rax, [r9 + PyBuiltinObject.min_args]
+    test rax, rax
+    jz .cl_spec_bi_min_ok
+    cmp r10, rax
+    jl .cl_no_spec
+.cl_spec_bi_min_ok:
+    mov rax, [r9 + PyBuiltinObject.max_args]
+    cmp rax, -1
+    je .cl_spec_bi_emit
+    jge .cl_spec_bi_max
+    neg rax
+    sub rax, 2
+.cl_spec_bi_max:
+    cmp r10, rax
+    jg .cl_no_spec
+.cl_spec_bi_emit:
+    mov byte [rbx - 2], OP_CALL_BUILTIN_METHOD
 .cl_no_spec:
 
 
@@ -418,6 +463,7 @@ END_FUNC op_call
 ;;   code_obj (always on top)
 ;; ============================================================================
 DEF_FUNC op_make_function, MF_FRAME
+    PUBLISH_FRAME
 
     mov [rbp - MF_FLAGS], ecx               ; save flags
     mov qword [rbp - MF_CLOSURE], 0          ; closure = NULL default
@@ -533,6 +579,7 @@ CFX_FRAME2  equ 144      ; new frame size (manual push, so offset from rbp-16)
 CFX_CARVE   equ CFX_FRAME2 - 8
 
 DEF_FUNC op_call_function_ex
+    PUBLISH_FRAME
     push rbx                        ; save (clobbered by eval convention save)
     push r12
     sub rsp, CFX_CARVE             ; allocate local frame
@@ -969,6 +1016,7 @@ extern str_from_cstr_heap
 extern method_new
 
 DEF_FUNC op_before_with
+    PUBLISH_FRAME
     push rbx
     push r12
     ; 40, not 32: a handler is entered 16-byte ALIGNED, so `push rbp` plus
@@ -1253,6 +1301,7 @@ section .text
 extern none_singleton
 
 DEF_FUNC op_with_except_start, WES_FRAME
+    PUBLISH_FRAME
 
     ; Stack layout (TOS is rightmost, payload slots):
     ; PEEK(1) = val (exception)          = [r13-8]

@@ -116,6 +116,18 @@ DEF_FUNC attr_types_init, ATI_FRAME
     jmp .ati_type_loop
 
 .ati_done:
+    ; Stamp non-zero tp_version on finalized static builtin types so both
+    ; type_lookup_cached and LOAD_ATTR_METHOD_NO_DICT hit on dict/list/str/etc.
+    lea rbx, [rel static_versioned_types]
+.ati_ver_loop:
+    mov rdi, [rbx]
+    test rdi, rdi
+    jz .ati_ver_done
+    extern type_bump_version
+    call type_bump_version
+    add rbx, 8
+    jmp .ati_ver_loop
+.ati_ver_done:
     pop rbx
     leave
     ret
@@ -655,3 +667,57 @@ attr_type_table:
     ATTR_ROW super_type,             super_getattr_value,    super_attr_names,   SUPER_ATTR_COUNT
     ATTR_ROW cell_type,              cell_getattr,           cell_attr_names,    CELL_ATTR_COUNT
 ATTR_TYPE_COUNT equ ($ - attr_type_table) / ATTR_ROW_SIZE
+
+; Static builtin types whose tp_dicts are finalized by methods_init and never
+; mutated thereafter.  Stamped with unique non-zero tp_versions at startup end.
+%macro VER_TYPE 1
+    extern %1
+    dq %1
+%endmacro
+
+align 8
+static_versioned_types:
+    VER_TYPE object_type
+    VER_TYPE type_type
+    VER_TYPE int_type
+    VER_TYPE bool_type
+    VER_TYPE float_type
+    VER_TYPE complex_type
+    VER_TYPE str_type
+    VER_TYPE bytes_type
+    VER_TYPE bytearray_type
+    VER_TYPE list_type
+    VER_TYPE tuple_type
+    VER_TYPE dict_type
+    VER_TYPE set_type
+    VER_TYPE frozenset_type
+    VER_TYPE slice_type
+    VER_TYPE range_obj_type
+    VER_TYPE memoryview_type
+    VER_TYPE func_type
+    VER_TYPE builtin_func_type
+    VER_TYPE method_type
+    VER_TYPE method_descriptor_type
+    VER_TYPE wrapper_descriptor_type
+    VER_TYPE method_wrapper_type
+    VER_TYPE code_type
+    VER_TYPE module_type
+    VER_TYPE dict_keys_view_type
+    VER_TYPE dict_values_view_type
+    VER_TYPE dict_items_view_type
+    VER_TYPE none_type
+    VER_TYPE ellipsis_type
+    VER_TYPE notimpl_type
+    VER_TYPE gen_type
+    VER_TYPE coro_type
+    VER_TYPE async_gen_type
+    VER_TYPE super_type
+    VER_TYPE property_type
+    VER_TYPE classmethod_type
+    VER_TYPE staticmethod_type
+    VER_TYPE frame_object_type
+    VER_TYPE cell_type
+    VER_TYPE traceback_type
+    VER_TYPE sre_match_type
+    VER_TYPE sre_pattern_type
+    dq 0

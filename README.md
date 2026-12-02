@@ -8,7 +8,6 @@ fast integer and floating-point performance without a JIT.
 
 - [Why apython?](#why-apython)
 - [Key Highlights](#key-highlights)
-- [AI LLM Level](#ai-llm-level)
 - [Quick Start](#quick-start)
   - [Dependencies](#dependencies)
   - [Build and Run](#build-and-run)
@@ -70,13 +69,6 @@ remaining gaps.
 - **Runtime diagnostics** — `tracemalloc` tracks allocator blocks and their
   Python source locations. `faulthandler` writes stack snapshots on fatal
   signals and watchdog timeouts, including during blocking native calls.
-
-## AI LLM Level
-
-apython is expert-guided, AI-written. An expert makes the top-level data
-structure, data flow, and code algorithm choices, not a "dumb ralph wiggum w/
-cpython oracle" approach. Basing a project entirely in x86-64 assembly would
-not have been feasible for one person without an LLM.
 
 ## Quick Start
 
@@ -190,6 +182,7 @@ in-tree compiler end to end.
 
 | Document | Contents |
 |----------|----------|
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Eval loop, free-threaded runtime, slot/dict contracts, source layout, compiler pipeline, and testing oracles |
 | [ROADMAP.md](ROADMAP.md) | Project mission, measured conformance and benchmark numbers, phased work plan, and open defects |
 | [DIVERGENCES.md](DIVERGENCES.md) | Known and intentional differences from CPython 3.12 and the rationale behind them |
 | [valuebox.md](valuebox.md) | Design of the 64-bit NaN-boxed `Value` representation and integer boxing |

@@ -7,7 +7,6 @@
 %include "opcodes.inc"
 
 ; External opcode handlers (defined in opcodes_*.asm files)
-extern eval_hook_mask
 extern op_pop_top
 extern op_push_null
 extern op_return_value
@@ -18,6 +17,7 @@ extern op_store_fast
 extern op_load_global
 extern op_load_global_module
 extern op_load_global_builtin
+extern op_load_attr_method_no_dict
 extern op_load_attr_method_with_values
 extern op_load_attr_instance_value
 extern op_binary_op_and_int
@@ -27,6 +27,14 @@ extern op_binary_op_remainder_int
 extern op_compare_op_float
 extern op_compare_op_float_jump_false
 extern op_compare_op_float_jump_true
+extern op_load_fast_load_fast
+extern op_store_fast_load_fast
+extern op_load_fast_load_const
+extern op_store_fast_jump_backward
+extern op_load_const_store_fast
+extern op_binary_op_add_int_store_fast
+extern op_binary_op_subtract_int_store_fast
+extern op_for_iter_range_store_fast
 extern op_load_name
 extern op_store_name
 extern op_store_global
@@ -113,9 +121,11 @@ extern op_import_name
 extern op_import_from
 extern op_binary_subscr_list_int
 extern op_unpack_sequence_tuple
+extern op_unpack_sequence_two_tuple
 extern op_store_attr_instance_value
 extern op_store_attr_slot
 extern op_call_py_exact_args
+extern op_call_builtin_method
 extern op_load_attr_property
 extern op_unpack_sequence_list
 extern op_binary_subscr_tuple_int
@@ -184,18 +194,7 @@ eval_no_frame_msg: db "exception raised outside the interpreter loop", 0
 ; `addr % 8 == 6`: recursion_depth's per-call `inc qword` was a misaligned
 ; read-modify-write and c_recursion_depth straddled a cache line.  Costs
 ; nothing to say so.
-align 8
-global recursion_limit
-; recursion_depth and c_recursion_depth are per thread, in ThreadState; the
-; LIMIT is the interpreter's, as CPython's is.  c_recursion_depth is the depth
-; of C-level container recursion -- comparing or hashing a structure that
-; reaches itself.  Separate from recursion_depth because a non-local exit
-; discards those C frames without unwinding them, so it is reset by
-; eval_exception_unwind rather than balanced, exactly as repr_depth is.
-; CPython's default.  apython's frames are cheaper -- about 320 machine-stack
-; bytes each against an 8 MB rlimit -- but matching CPython is what programs
-; and tests expect, and sys.setrecursionlimit() can raise it.
-recursion_limit: dq 1000
+; recursion_limit lives in the read-mostly hot-globals cache line below.
 extern op_push_exc_info
 extern op_pop_except
 extern op_check_exc_match
@@ -446,6 +445,20 @@ END_FUNC eval_dispatch
 ;; as the real handler expects them.
 ;; ============================================================================
 DEF_FUNC_BARE eval_hook_thunk
+    PUBLISH_FRAME rdx
+    ; When tracing/stepping is active, un-fuse any superinstruction (>= 210)
+    ; back to its base opcode so line events and opcode hooks see every single
+    ; instruction boundary cleanly.
+    cmp eax, 210
+    jb .eht_not_fused
+    extern cd_base_op
+    lea rdx, [rel cd_base_op]
+    movzx edx, byte [rdx + rax]
+    test edx, edx
+    jz .eht_not_fused
+    mov byte [rbx - 2], dl
+    mov eax, edx
+.eht_not_fused:
     push rax
     push rcx                    ; two pushes: rsp keeps whatever alignment it had
     test qword [rel eval_hook_mask], 12
@@ -557,7 +570,7 @@ DEF_FUNC_BARE eval_return
     mov rdi, [rsp + 8]
     test rdi, rdi
     jz .er_traced
-    DECREF_V_VM rdi, rcx
+    DECREF_V rdi, rcx
     mov qword [rsp + 8], 0
     mov qword [rsp], 0
 .er_traced:
@@ -959,7 +972,7 @@ extern exc_RecursionError_type
     jb .stack_adjusted
     push rdi                 ; save target stack ptr
     mov rdi, [r13]
-    XDECREF_V_VM rdi, rsi
+    XDECREF_V rdi, rsi
     pop rdi
     cmp r13, rdi
     ja .pop_stack
@@ -1028,7 +1041,7 @@ extern exc_RecursionError_type
     sub r13, 8
     push rdi                 ; save stack_base
     mov rdi, [r13]
-    XDECREF_V_VM rdi, rsi
+    XDECREF_V rdi, rsi
     pop rdi                  ; restore stack_base
     jmp .no_handler_cleanup
 .no_handler_done:
@@ -1166,6 +1179,7 @@ END_FUNC raise_exception_obj
 ; byte (used when code.replace(co_code=...) or CodeType() supplies an opcode
 ; that collides with one of apython's specialized opcodes in cd_base_op).
 op_unimplemented:
+    PUBLISH_FRAME
     movzx edi, byte [rbx - 2]
     cmp edi, 255
     jne .ou_fmt
@@ -1251,8 +1265,21 @@ op_nop:
 ; never ran a signal handler and never gave the GIL to another thread --
 ; CPython's own test for interrupt_main during exactly that hung.
 op_resume:
+    mov rax, [r12 + PyFrame.code]
+    cmp dword [rax + PyCodeObject.co_quickened], 0
+    je .resume_quicken
+.resume_done_quicken:
     CHECK_EVAL_SIGNALS
     DISPATCH
+.resume_quicken:
+    cmp byte [rel rt_threaded], 0
+    jne .resume_done_quicken
+    cmp qword [rel eval_hook_mask], 0
+    jne .resume_done_quicken
+    mov rdi, rax
+    extern code_quicken
+    call code_quicken
+    jmp .resume_done_quicken
 
 ; op_interpreter_exit - INTERPRETER_EXIT opcode (3)
 ; Pop the return value from the value stack and return from eval_frame.
@@ -1416,10 +1443,15 @@ op_load_assertion_error:
     DISPATCH
 
 ;; ============================================================================
-;; Opcode dispatch table (256 entries, section .data for potential patching)
+;; Read-mostly hot interpreter globals (co-located on one 64-byte cache line)
+;;
+;; Every opcode dispatch, inline cache, OBJ_LOCK fast path, and call/frame
+;; entry reads one or more of these words, and none is written during normal
+;; execution.  Packing them on one dedicated 64B line keeps all five resident
+;; in a single L1D line with zero false sharing against writable globals.
 ;; ============================================================================
 section .data
-align 8
+align 64
 
 ; What DISPATCH jumps through.  Normally the real table; `-t` and
 ; sys.settrace point it at opcode_trace_table instead, which is how a hook
@@ -1428,6 +1460,28 @@ align 8
 global opcode_dispatch_table
 opcode_dispatch_table: dq opcode_table
 
+; Bits 0 and 1 select -t and sys.settrace. Bits 2 and 3 select fault snapshots
+; for installed signal handlers and the native watchdog respectively.
+global eval_hook_mask
+eval_hook_mask:        dq 0
+
+; Default recursion limit (1000).  sys.getrecursionlimit() / setrecursionlimit()
+; read and write this.
+global recursion_limit
+recursion_limit:       dq 1000
+
+; Global builtins dict pointer (read by inline frame creation).
+global builtins_dict_global
+builtins_dict_global:  dq 0
+
+; 0 while only the main thread has ever touched Python; flipped to 1 once
+; (irreversibly for the process, reset in a forked child) before the first
+; worker thread or foreign callback closure is admitted.
+global rt_threaded
+rt_threaded:           db 0
+                       times 31 db 0   ; pad read-mostly line to 64 bytes
+
+align 64
 ; 256 identical entries: the thunk reads the opcode out of rax, so it does not
 ; need one entry per opcode to know which it is.
 global opcode_trace_table
@@ -1464,7 +1518,7 @@ opcode_table:
     dq op_binary_subscr      ; 25  = BINARY_SUBSCR
     dq op_binary_slice       ; 26  = BINARY_SLICE
     dq op_store_slice        ; 27  = STORE_SLICE
-    dq op_unimplemented      ; 28
+    dq op_call_builtin_method ; 28  = CALL_BUILTIN_METHOD (specialized)
     dq op_unimplemented      ; 29
     dq op_get_len            ; 30  = GET_LEN
     dq op_match_mapping      ; 31  = MATCH_MAPPING
@@ -1517,7 +1571,7 @@ opcode_table:
     dq op_unimplemented      ; 78
     dq op_unimplemented      ; 79
     dq op_unimplemented      ; 80
-    dq op_unimplemented      ; 81
+    dq op_load_attr_method_no_dict     ; 81 = LOAD_ATTR_METHOD_NO_DICT (specialized)
     dq op_load_attr_method_with_values ; 82 = LOAD_ATTR_METHOD_WITH_VALUES (specialized)
     dq op_return_value       ; 83  = RETURN_VALUE
     dq op_unimplemented      ; 84
@@ -1603,7 +1657,7 @@ opcode_table:
     dq op_dict_merge         ; 164 = DICT_MERGE
     dq op_dict_update        ; 165 = DICT_UPDATE
     dq op_unpack_sequence_tuple ; 166 = UNPACK_SEQUENCE_TUPLE (specialized)
-    dq op_unimplemented      ; 167
+    dq op_unpack_sequence_two_tuple ; 167 = UNPACK_SEQUENCE_TWO_TUPLE (specialized)
     dq op_unimplemented      ; 168
     dq op_unimplemented      ; 169
     dq op_unimplemented      ; 170
@@ -1650,14 +1704,14 @@ opcode_table:
     dq op_compare_op_int_jump_true      ; 211 = COMPARE_OP_INT_JUMP_TRUE (superinstruction)
     dq op_compare_op_float_jump_false   ; 212 = COMPARE_OP_FLOAT_JUMP_FALSE (superinstruction)
     dq op_compare_op_float_jump_true    ; 213 = COMPARE_OP_FLOAT_JUMP_TRUE (superinstruction)
-    dq op_unimplemented      ; 214
-    dq op_unimplemented      ; 215
-    dq op_unimplemented      ; 216
-    dq op_unimplemented      ; 217
-    dq op_unimplemented      ; 218
-    dq op_unimplemented      ; 219
-    dq op_unimplemented      ; 220
-    dq op_unimplemented      ; 221
+    dq op_load_fast_load_fast           ; 214 = LOAD_FAST_LOAD_FAST (superinstruction)
+    dq op_store_fast_load_fast          ; 215 = STORE_FAST_LOAD_FAST (superinstruction)
+    dq op_load_fast_load_const          ; 216 = LOAD_FAST_LOAD_CONST (superinstruction)
+    dq op_store_fast_jump_backward      ; 217 = STORE_FAST_JUMP_BACKWARD (superinstruction)
+    dq op_load_const_store_fast         ; 218 = LOAD_CONST_STORE_FAST (superinstruction)
+    dq op_binary_op_add_int_store_fast  ; 219 = BINARY_OP_ADD_INT_STORE_FAST (superinstruction)
+    dq op_binary_op_subtract_int_store_fast ; 220 = BINARY_OP_SUBTRACT_INT_STORE_FAST (superinstruction)
+    dq op_for_iter_range_store_fast     ; 221 = FOR_ITER_RANGE_STORE_FAST (superinstruction)
     dq op_unimplemented      ; 222
     dq op_unimplemented      ; 223
     dq op_unimplemented      ; 224
@@ -1713,7 +1767,7 @@ opcode_table:
 ;; reads, a bare `raise` re-raises and an implicit __context__ chains to.  A
 ;; generator swaps its own in and out around each resume (PyFrame.exc_state).
 section .bss
-align 64
+alignb 64
 global main_tstate
 main_tstate: resb ThreadState_size
 
@@ -1965,6 +2019,17 @@ opn_COMPARE_OP_INT_JUMP_FALSE: db "COMPARE_OP_INT_JUMP_FALSE", 0
 opn_COMPARE_OP_INT_JUMP_TRUE: db "COMPARE_OP_INT_JUMP_TRUE", 0
 opn_COMPARE_OP_FLOAT_JUMP_FALSE: db "COMPARE_OP_FLOAT_JUMP_FALSE", 0
 opn_COMPARE_OP_FLOAT_JUMP_TRUE: db "COMPARE_OP_FLOAT_JUMP_TRUE", 0
+opn_CALL_BUILTIN_METHOD: db "CALL_BUILTIN_METHOD", 0
+opn_LOAD_ATTR_METHOD_NO_DICT: db "LOAD_ATTR_METHOD_NO_DICT", 0
+opn_UNPACK_SEQUENCE_TWO_TUPLE: db "UNPACK_SEQUENCE_TWO_TUPLE", 0
+opn_LOAD_FAST_LOAD_FAST: db "LOAD_FAST_LOAD_FAST", 0
+opn_STORE_FAST_LOAD_FAST: db "STORE_FAST_LOAD_FAST", 0
+opn_LOAD_FAST_LOAD_CONST: db "LOAD_FAST_LOAD_CONST", 0
+opn_STORE_FAST_JUMP_BACKWARD: db "STORE_FAST_JUMP_BACKWARD", 0
+opn_LOAD_CONST_STORE_FAST: db "LOAD_CONST_STORE_FAST", 0
+opn_BINARY_OP_ADD_INT_STORE_FAST: db "BINARY_OP_ADD_INT_STORE_FAST", 0
+opn_BINARY_OP_SUBTRACT_INT_STORE_FAST: db "BINARY_OP_SUBTRACT_INT_STORE_FAST", 0
+opn_FOR_ITER_RANGE_STORE_FAST: db "FOR_ITER_RANGE_STORE_FAST", 0
 
 ;; ============================================================================
 ;; Opcode name lookup table (256 entries, in .data for relocations)
@@ -2001,7 +2066,7 @@ opcode_names:
     dq opn_BINARY_SUBSCR              ; 25
     dq opn_BINARY_SLICE               ; 26
     dq opn_STORE_SLICE                ; 27
-    dq opn_unknown                    ; 28
+    dq opn_CALL_BUILTIN_METHOD        ; 28
     dq opn_unknown                    ; 29
     dq opn_GET_LEN                    ; 30
     dq opn_MATCH_MAPPING              ; 31
@@ -2054,7 +2119,7 @@ opcode_names:
     dq opn_unknown                    ; 78
     dq opn_unknown                    ; 79
     dq opn_unknown                    ; 80
-    dq opn_unknown                    ; 81
+    dq opn_LOAD_ATTR_METHOD_NO_DICT   ; 81
     dq opn_LOAD_ATTR_METHOD_WITH_VALUES ; 82
     dq opn_RETURN_VALUE               ; 83
     dq opn_unknown                    ; 84
@@ -2140,7 +2205,7 @@ opcode_names:
     dq opn_DICT_MERGE                 ; 164
     dq opn_DICT_UPDATE                ; 165
     dq opn_UNPACK_SEQUENCE_TUPLE      ; 166
-    dq opn_unknown                    ; 167
+    dq opn_UNPACK_SEQUENCE_TWO_TUPLE  ; 167
     dq opn_unknown                    ; 168
     dq opn_unknown                    ; 169
     dq opn_unknown                    ; 170
@@ -2187,14 +2252,14 @@ opcode_names:
     dq opn_COMPARE_OP_INT_JUMP_TRUE   ; 211
     dq opn_COMPARE_OP_FLOAT_JUMP_FALSE ; 212
     dq opn_COMPARE_OP_FLOAT_JUMP_TRUE ; 213
-    dq opn_unknown                    ; 214
-    dq opn_unknown                    ; 215
-    dq opn_unknown                    ; 216
-    dq opn_unknown                    ; 217
-    dq opn_unknown                    ; 218
-    dq opn_unknown                    ; 219
-    dq opn_unknown                    ; 220
-    dq opn_unknown                    ; 221
+    dq opn_LOAD_FAST_LOAD_FAST        ; 214
+    dq opn_STORE_FAST_LOAD_FAST       ; 215
+    dq opn_LOAD_FAST_LOAD_CONST       ; 216
+    dq opn_STORE_FAST_JUMP_BACKWARD   ; 217
+    dq opn_LOAD_CONST_STORE_FAST      ; 218
+    dq opn_BINARY_OP_ADD_INT_STORE_FAST ; 219
+    dq opn_BINARY_OP_SUBTRACT_INT_STORE_FAST ; 220
+    dq opn_FOR_ITER_RANGE_STORE_FAST  ; 221
     dq opn_unknown                    ; 222
     dq opn_unknown                    ; 223
     dq opn_unknown                    ; 224

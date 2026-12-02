@@ -7,8 +7,7 @@ difference is, why the tree is the way it is, and what changing it would cost.
 time, kept so that revisiting it starts from the reasoning rather than from
 scratch.  `ROADMAP.md` is what decides the order of work, and several entries
 here are scheduled there because CPython's test suite asks about them:
-`faulthandler`, the buffer slot, the REPL, `sys.monitoring`, and the
-comprehension frame.
+`faulthandler`, the buffer slot, the REPL, and `sys.monitoring`.
 An entry leaves this file in the commit that closes it.
 
 ## Object layout and introspection
@@ -259,42 +258,6 @@ succeed too, so the nine names CPython publishes are forwarded through PEP
 test harness: every name in them answers a true fact about this interpreter
 or raises NotImplementedError, and nothing pretends to exercise a C API that
 is not here.
-
-## A comprehension keeps a frame of its own
-
-PEP 709 inlines a list, set or dict comprehension into the block it is
-written in.  This does not: every comprehension gets a code object, a call
-and a frame, which is what CPython did through 3.11.
-
-Inlining cannot be done correctly on a symbol table that classifies a name once
-per scope.  It needs the target to be a fast local of the enclosing scope while
-every other meaning of that name stays what it was, and CPython gets that by
-giving one name two storages at once: for
-
-    x = 5
-    y = [x for x in range(3)]
-
-its module code object carries `x` in `co_varnames` AND in `co_names`, and
-decides which at each use.  Without per-use classification, a comprehension
-target conflicts with outer locals, `global` declarations, and closure cells.
-Expressing it properly means a per-use classification in the symbol table.
-
-What it costs, and all it costs:
-
-- `sys._getframe().f_code.co_name` read from inside one answers `<listcomp>`
-  rather than the enclosing function's name, and a traceback through one has
-  an extra entry.
-- Zero-argument `super()` inside one raises NameError, because a nested
-  function has neither `__class__` as a free variable nor the method's
-  `self` as its first argument -- the first argument is the implicit `.0`.
-  CPython 3.11 raised the same error for the same reason.  `super(C, self)`
-  works.
-
-Everything else about a comprehension matches, including that the target
-does not leak, that the outermost iterable is evaluated in the enclosing
-scope, and that a generator expression keeps its own frame in both.
-`tests/test_comprehension_inline.py` pins the pair, so the day the symbol
-table can hold two storages there is something to measure against.
 
 ## `platform.python_implementation()` answers `CPython`
 

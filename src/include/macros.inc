@@ -252,19 +252,82 @@
     _DECREF_PTR_FAST %1, 0, r15 + ThreadState.ts_tid
 %endmacro
 
+; Leaf-handler form: same as DECREF_REG_VM, plus publishes disp_ip = [rbx - 2]
+; on the cold zero-refcount / nonlocal dealloc path so __del__ sees the exact
+; instruction offset under lazy publication.  Requires r12 = PyFrame*, rbx = ip+2.
+%macro DECREF_REG_LEAF 1
+%ifidni %1, rax
+    mov r11d, [rax + PyObject.ob_tid]
+    cmp r11d, [r15 + ThreadState.ts_tid]
+    jne %%nonlocal
+    dec dword [rax + PyObject.ob_ref_local]
+    jnz %%skip
+    lea r11, [rbx - 2]
+    mov [r12 + PyFrame.disp_ip], r11
+    mov rdi, rax
+    extern obj_decref_local_zero
+    call obj_decref_local_zero
+    jmp %%skip
+%%nonlocal:
+    test r11d, r11d
+    jz %%skip
+    lea r11, [rbx - 2]
+    mov [r12 + PyFrame.disp_ip], r11
+    push rdi
+    push rdi
+    mov rdi, rax
+    extern obj_decref_shared_p
+    call obj_decref_shared_p
+    pop rdi
+    pop rdi
+%%skip:
+%else
+    push rax
+    mov eax, [%1 + PyObject.ob_tid]
+    cmp eax, [r15 + ThreadState.ts_tid]
+    jne %%nonlocal
+    pop rax
+    dec dword [%1 + PyObject.ob_ref_local]
+    jnz %%skip
+    lea r11, [rbx - 2]
+    mov [r12 + PyFrame.disp_ip], r11
+%ifnidni %1, rdi
+    mov rdi, %1
+%endif
+    extern obj_decref_local_zero
+    call obj_decref_local_zero
+    jmp %%skip
+%%nonlocal:
+    test eax, eax
+    pop rax
+    jz %%skip
+    lea r11, [rbx - 2]
+    mov [r12 + PyFrame.disp_ip], r11
+    push rdi
+    push rdi
+%ifnidni %1, rdi
+    mov rdi, %1
+%endif
+    extern obj_decref_shared_p
+    call obj_decref_shared_p
+    pop rdi
+    pop rdi
+%%skip:
+%endif
+%endmacro
+
 ; Opcode dispatch - inline decode + jump (direct threading)
 ; Each DISPATCH site gets its own BTB entry for better branch prediction.
 ;
 ; The jump goes through opcode_dispatch_table (a pointer) rather than directly
-; to opcode_table so `-t` tracing can swap it for a 256-entry table targeting
-; eval_trace_thunk with no branch in the dispatch sequence.
+; to opcode_table so `-t` / sys.settrace / -X dev hooks can swap it for a
+; 256-entry table targeting eval_hook_thunk with no branch in the dispatch
+; sequence.
 ;
-; The two words it publishes go into the RUNNING FRAME (r12), not into a
-; global: the unwinder finds that frame through ThreadState.eval_saved_r12 and
-; reads them back from PyFrame.disp_ip / .disp_sp.  A frame belongs to one
-; thread, so this is per-thread state that costs nothing to reach -- where a
-; gs-relative store, measured on a Core Ultra 9 285K, issues at half the rate
-; of a plain one and cost this loop 20% on the core benchmarks.
+; Lazy state publication: DISPATCH does NOT store PyFrame.disp_ip / .disp_sp.
+; Pure leaf handlers and specialized fast paths skip both stores completely;
+; eval_hook_thunk, CHECK_EVAL_SIGNALS, and non-leaf handlers publish them via
+; PUBLISH_FRAME before any call, raise, or unwind (enforced by lint.py).
 %macro DISPATCH 0
 %ifdef EXC_STRICT
     ; `make EXC_STRICT=1`: an instruction that ends with an exception still
@@ -275,13 +338,21 @@
     ud2
 %%exc_strict_ok:
 %endif
-    mov [r12 + PyFrame.disp_ip], rbx  ; save bytecode IP for exception unwind
-    mov [r12 + PyFrame.disp_sp], r13  ; save value stack ptr for exception unwind
     movzx eax, byte [rbx]         ; load opcode
     movzx ecx, byte [rbx+1]      ; load arg into ecx
     add rbx, 2                     ; advance past instruction word
     mov rdx, [rel opcode_dispatch_table]
     jmp [rdx + rax*8]             ; dispatch to handler
+%endmacro
+
+; PUBLISH_FRAME [scratch] -- publish current instruction IP ([rbx - 2]) and
+; value stack top (r13) into the running frame (r12).  Must be executed before
+; any VPOP, call, or RAISE on non-leaf handler paths (default scratch rdx
+; preserves opcode in eax and oparg in ecx on handler entry).
+%macro PUBLISH_FRAME 0-1 rdx
+    lea %1, [rbx - 2]
+    mov [r12 + PyFrame.disp_ip], %1
+    mov [r12 + PyFrame.disp_sp], r13
 %endmacro
 
 ; PUBLISH_SP / PUBLISH_IP -- republish the value stack top (r13) or the

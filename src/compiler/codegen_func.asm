@@ -61,7 +61,8 @@ CF_CIDX   equ 64          ; co_consts index of the compiled child code object
 CF_I      equ 72
 CF_RET    equ 80          ; the return annotation node, or 0
 CF_FLAGS  equ 88
-CF_UNIT   equ 96 + CompUnit_size
+CF_OLDSCP equ 96
+CF_UNIT   equ 104 + CompUnit_size
 CF_FRAME  equ ((CF_UNIT + 15) / 16) * 16 + 8      ; + 3 pushes = 16-aligned
 
 section .text
@@ -83,9 +84,10 @@ section .text
 CN2_NAME  equ 24
 CN2_CTX   equ 32
 CN2_NULL  equ 40
-CN2_SCOPE equ 48
-CN2_SLOT  equ 56
-CN2_FRAME equ 72          ; + 3 pushes = 96
+CN2_SCOPE  equ 48
+CN2_SLOT   equ 56
+CN2_RSCOPE equ 64
+CN2_FRAME  equ 72          ; + 3 pushes = 96
 DEF_FUNC cg_nameop, CN2_FRAME
     push rbx
     push r12
@@ -100,33 +102,18 @@ DEF_FUNC cg_nameop, CN2_FRAME
     mov [rbp - CN2_SCOPE], r13
 
     mov rdi, rbx
-    mov rsi, r13
+    mov rsi, r12
     mov rdx, [rbp - CN2_NAME]
-    call sym_scope_of
-    mov r8d, eax
+    extern cg_resolve_name_scope
+    call cg_resolve_name_scope          ; eax = 0:by_name 1:global 2:fast 3:deref, edx = scope
+    mov [rbp - CN2_RSCOPE], rdx
 
-    cmp r8d, SYM_CELL
+    cmp eax, 3
     je .deref
-    cmp r8d, SYM_FREE
-    je .deref
-    cmp r8d, SYM_GLOBAL_EXPLICIT
+    cmp eax, 1
     je .global
-    cmp r8d, SYM_LOCAL
-    je .maybe_fast
-    ; SYM_GLOBAL_IMPLICIT, or a name the table never saw.
-    mov rdi, rbx
-    mov rsi, r13
-    call sym_is_function_like
-    test eax, eax
-    jnz .global
-    jmp .by_name
-
-.maybe_fast:
-    mov rdi, rbx
-    mov rsi, r13
-    call sym_is_function_like
-    test eax, eax
-    jz .by_name
+    cmp eax, 2
+    jne .by_name
 
     ; A fast local: the oparg is its localsplus slot.
     mov rdi, rbx
@@ -138,26 +125,9 @@ DEF_FUNC cg_nameop, CN2_FRAME
     mov edx, eax
     cmp qword [rbp - CN2_CTX], CTX_LOAD
     jne .fast_store
-    ; Which of the two load opcodes: LOAD_FAST hands back whatever the slot
-    ; holds, and an EMPTY slot is a NULL Value with no exception set -- which
-    ; print() silently skips, obj_repr calls "object has no repr", and
-    ; op_pop_jump_if_false dereferences.  `def f(): x; x = 1` read as nothing
-    ; and `if x:` segfaulted.
-    ;
-    ; DEF_UNBOUND alone was the test, and it only marks a name that is
-    ; DELETED somewhere or bound by an `except E as e`.  It says nothing
-    ; about a name simply read before its assignment, which is the ordinary
-    ; typo.  CPython decides this with a definite-assignment analysis over
-    ; the CFG and falls back to the checked form whenever it cannot prove
-    ; boundness; the sound approximation here is that a PARAMETER is always
-    ; bound on entry and every other local might not be.
-    ;
-    ; The check never raises where CPython's LOAD_FAST would have succeeded:
-    ; it fires only on an actually-empty slot, which is exactly the case
-    ; CPython raises for too.  It costs one test and one branch.
     mov [rbp - CN2_SLOT], rdx
     mov rdi, rbx
-    mov rsi, [rbp - CN2_SCOPE]
+    mov rsi, [rbp - CN2_RSCOPE]
     mov rdx, [rbp - CN2_NAME]
     call sym_flags_of
     mov esi, OP_LOAD_FAST_CHECK
@@ -322,7 +292,10 @@ DEF_FUNC cg_function, CF_FRAME
     mov ecx, [rax + AstNode.b]
     mov [rbp - CF_ARGS], rcx
 
-    ; Fix this scope's variable layout before anything is emitted into it.
+    ; Save enclosing cur_scope (may be an inlined comprehension's scope!) and
+    ; fix this scope's variable layout before anything is emitted into it.
+    mov eax, [rbx + Comp.cur_scope]
+    mov [rbp - CF_OLDSCP], rax
     mov rax, [rbp - CF_SCOPE]
     mov [rbx + Comp.cur_scope], eax
     mov rdi, rbx
@@ -354,9 +327,8 @@ DEF_FUNC cg_function, CF_FRAME
     call cg_const
     mov [rbp - CF_CIDX], rax
 
-    ; Restore enclosing scope for defaults/annotations/closure evaluation.
-    mov rax, [rbp - CF_PARENT]
-    mov eax, [rax + CompUnit.scope]
+    ; Restore caller's scope for defaults/annotations/closure evaluation.
+    mov eax, [rbp - CF_OLDSCP]
     mov [rbx + Comp.cur_scope], eax
 
     ; --- defaults are evaluated HERE, in the enclosing scope ---
@@ -1067,11 +1039,8 @@ CB_FRAME  equ 88          ; + 3 pushes = 112
 ;; cg_docstring(Comp *c, CompUnit *u, uint32_t body) -> rax = 1 ok, 0 error
 ;;
 ;; A module or class body whose first statement is a bare string literal binds
-;; it as __doc__.  A function needs nothing here -- func_doc reads co_consts[0],
-;; which the same statement fills -- but a module and a class have to store it
-;; by name, and without that `C.__doc__` was None for every documented class.
-;; Anything else as the first statement, including an expression that merely
-;; begins with a string, leaves __doc__ alone.
+;; it as __doc__.  A function needs nothing here -- func_doc reads co_consts[0]
+;; -- while a module or class must store __doc__ by name.
 ;; ============================================================================
 CDS_UNIT  equ 16
 CDS_LINE  equ 24
@@ -1117,6 +1086,8 @@ DEF_FUNC cg_docstring, CDS_FRAME
     movzx ecx, byte [rax + AstNode.kind]
     cmp ecx, AST_CONST
     jne .cds_none
+    test word [rax + AstNode.flags], AF_FOLDED
+    jnz .cds_none
     mov esi, [rax + AstNode.a]
     mov rdi, rbx
     call ast_obj_at
@@ -1216,6 +1187,8 @@ DEF_FUNC cg_seed_doc_const, CSD_FRAME
     movzx ecx, byte [rax + AstNode.kind]
     cmp ecx, AST_CONST
     jne .csd_none
+    test word [rax + AstNode.flags], AF_FOLDED
+    jnz .csd_none
     mov esi, [rax + AstNode.a]
     mov rdi, rbx
     call ast_obj_at
@@ -2367,6 +2340,10 @@ DEF_FUNC cg_class_value, CC4_FRAME
     mov rdi, rbx
     mov rsi, rax
     call ast_obj
+
+    ; Back in the enclosing scope for closure capture and base-class evaluation.
+    mov eax, [r12 + CompUnit.scope]
+    mov [rbx + Comp.cur_scope], eax
 
     ; A class body needs a closure like any other nested block.  Its methods'
     ; free variables resolve past the class scope to the enclosing function,
@@ -3567,6 +3544,10 @@ DEF_FUNC_LOCAL cg_typeparam, CTP_FRAME
     mov rdi, rbx
     mov rsi, rax
     call ast_obj
+
+    ; Back in the enclosing scope for closure capture and base-class evaluation.
+    mov eax, [r12 + CompUnit.scope]
+    mov [rbx + Comp.cur_scope], eax
 
     ; A bound may name a parameter declared after it, which makes that
     ; parameter a cell of the wrapper and the thunk a closure over it -- so

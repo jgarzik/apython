@@ -1,16 +1,10 @@
 ; codegen_comp.asm - Comprehensions and generator expressions
 ;
-; All four comprehension forms compile to a nested function taking the
-; outermost iterable as its single argument, called `.0` -- the pre-3.12 shape.
-; 3.12 inlines the list, set and dict forms with LOAD_FAST_AND_CLEAR, but a
-; generator expression cannot be inlined at all, so that machinery would have
-; to exist alongside this rather than instead of it.  One mechanism for all
-; four is smaller and gets the scoping right for free: the loop variable does
-; not leak because it lives in a different frame, rather than because anything
-; here arranges for it not to.
-;
-; The observable difference is a `<listcomp>` frame in a traceback where CPython
-; 3.12 has none.
+; PEP 709: sync list, set, and dict comprehensions are inlined into their
+; enclosing frame using LOAD_FAST_AND_CLEAR / STORE_FAST (with MAKE_CELL for
+; captured iteration variables and an exception-table cleanup handler to
+; restore shadowed locals on exception).  Generator expressions and async
+; comprehensions keep the nested-function form taking `.0`.
 
 %include "macros.inc"
 %include "object.inc"
@@ -32,6 +26,7 @@ extern cg_emit
 extern cg_emit_jump
 extern cg_emit_jump_back
 extern cg_expr
+extern cg_set_loc
 extern cg_label_bind
 extern cg_label_new
 extern cg_nameop
@@ -43,6 +38,14 @@ extern comp_intern_cstr
 extern obj_decref
 extern str_from_cstr_heap
 extern sym_at
+extern sym_get
+extern sym_add
+extern sym_scope_of
+extern sym_flags_of
+extern sym_is_function_like
+extern sym_add_unique
+extern sym_str_eq
+extern sym_dict_key_at
 extern sym_finalize
 extern cg_cell_prologue
 extern cg_closure_tuple
@@ -51,6 +54,7 @@ extern cg_await_value
 extern cg_push_handler
 extern cg_pop_handler
 extern none_singleton
+extern tuple_type
 
 
 ; --- Named frame-layout constants ---
@@ -58,18 +62,16 @@ CM2_LINE  equ 32
 CM2_SCOPE equ 40
 CM2_CODE  equ 48
 CM2_NAME  equ 56
-CM2_KIND  equ 64
-CM2_AITER equ 72
-CM2_UNIT2 equ 80 + CompUnit_size
-CM2_FRAME equ ((CM2_UNIT2 + 15) / 16) * 16 + 8      ; + 3 pushes = 16-aligned
+CM2_KIND   equ 64
+CM2_AITER  equ 72
+CM2_OLDSCP equ 80
+CM2_UNIT2  equ 88 + CompUnit_size
+CM2_FRAME  equ ((CM2_UNIT2 + 15) / 16) * 16 + 8     ; + 3 pushes = 16-aligned
 
 section .text
 
 ;; ============================================================================
 ;; cg_e_comprehension(Comp *c, CompUnit *u, uint32_t node) -> 1 ok, 0 error
-;;
-;;     PUSH_NULL; LOAD_CONST <code>; MAKE_FUNCTION
-;;     <outermost iterable>; GET_ITER; CALL 1
 ;; ============================================================================
 DEF_FUNC cg_e_comprehension, CM2_FRAME
     push rbx
@@ -90,6 +92,24 @@ DEF_FUNC cg_e_comprehension, CM2_FRAME
     movzx ecx, byte [rax + AstNode.kind]
     mov [rbp - CM2_KIND], rcx
 
+    ; PEP 709: sync list/set/dict comprehensions are emitted inline into the
+    ; enclosing frame (no nested code object, no <listcomp> traceback frame).
+    mov rdi, rbx
+    mov rsi, [rbp - CM2_SCOPE]
+    call sym_at
+    test dword [rax + Scope.flags], SCF_INLINED
+    jz .nested_comp
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call cg_e_comp_inlined
+    jmp .ret
+
+.nested_comp:
+    ; Save caller's cur_scope (may be an enclosing inlined comprehension).
+    mov eax, [rbx + Comp.cur_scope]
+    mov [rbp - CM2_OLDSCP], rax
+
     ; Settle the comprehension scope's layout before emitting into it.
     mov rax, [rbp - CM2_SCOPE]
     mov [rbx + Comp.cur_scope], eax
@@ -98,7 +118,7 @@ DEF_FUNC cg_e_comprehension, CM2_FRAME
     xor edx, edx
     call sym_finalize
     test eax, eax
-    jz .fail
+    jz .fail_restore
 
     mov rdi, rbx
     lea rsi, [rbp - CM2_UNIT2]
@@ -106,7 +126,7 @@ DEF_FUNC cg_e_comprehension, CM2_FRAME
     call cg_comp_body
     mov [rbp - CM2_CODE], rax
     test rax, rax
-    jz .fail
+    jz .fail_restore
     ; CompUnit.consts holds a BORROWED pointer, so the arena has to own this
     ; reference -- otherwise nothing ever releases it and every comprehension
     ; leaks its code object.
@@ -114,8 +134,8 @@ DEF_FUNC cg_e_comprehension, CM2_FRAME
     mov rsi, rax
     call ast_obj
 
-    ; Back in the enclosing scope for the iterable and the call.
-    mov eax, [r12 + CompUnit.scope]
+    ; Back in the caller's scope for the iterable and the call.
+    mov eax, [rbp - CM2_OLDSCP]
     mov [rbx + Comp.cur_scope], eax
 
     mov rdi, r12
@@ -204,6 +224,9 @@ DEF_FUNC cg_e_comprehension, CM2_FRAME
 .no_await:
     mov eax, 1
     jmp .ret
+.fail_restore:
+    mov eax, [rbp - CM2_OLDSCP]
+    mov [rbx + Comp.cur_scope], eax
 .fail:
     xor eax, eax
 .ret:
@@ -376,6 +399,7 @@ DEF_FUNC cg_comp_body, CB2_FRAME
     mov rdx, r13
     xor ecx, ecx
     xor r8d, r8d
+    xor r9d, r9d
     call cg_comp_clause
     test eax, eax
     jz .fail
@@ -427,13 +451,16 @@ END_FUNC cg_comp_body
 
 ;; ============================================================================
 ;; cg_comp_clause(Comp *c, CompUnit *u, uint32_t node, uint64_t i,
-;;                int on_stack) -> 1 ok, 0 error
+;;                int on_stack, uint64_t depth) -> 1 ok, 0 error
 ;; One `for` clause, with the remaining ones -- and finally the element --
 ;; nested inside it.
 ;;
 ;; `on_stack` says where the OUTERMOST iterator comes from: a nested
 ;; comprehension is a function and takes it as the parameter `.0`, an inlined
 ;; one has it on the stack already.  It only matters for clause 0.
+;; `depth` counts live iterators currently on the stack above the accumulator
+;; (may be less than `i` when an inner clause uses the 1-element assignment
+;; idiom `for y in [expr]`).
 ;; ============================================================================
 CC5_I     equ 32
 CC5_LINE  equ 40
@@ -446,7 +473,8 @@ CC5_KIND  equ 88
 CC5_CONT  equ 96
 CC5_ASYNC equ 104
 CC5_STACK equ 112         ; is the outermost iterator already on the stack?
-CC5_FRAME equ 120         ; + 3 pushes = 144
+CC5_DEPTH equ 120         ; live iterators on the stack above accumulator
+CC5_FRAME equ 136         ; + 3 pushes = 160
 DEF_FUNC cg_comp_clause, CC5_FRAME
     push rbx
     push r12
@@ -456,6 +484,7 @@ DEF_FUNC cg_comp_clause, CC5_FRAME
     mov r13, rdx
     mov [rbp - CC5_I], rcx
     mov [rbp - CC5_STACK], r8
+    mov [rbp - CC5_DEPTH], r9
 
     mov rdi, rbx
     mov rsi, r13
@@ -475,7 +504,7 @@ DEF_FUNC cg_comp_clause, CC5_FRAME
     mov rdi, rbx
     mov rsi, r12
     mov rdx, r13
-    mov rcx, [rbp - CC5_N]
+    mov rcx, [rbp - CC5_DEPTH]
     call cg_comp_element
     jmp .ret
 
@@ -514,6 +543,130 @@ DEF_FUNC cg_comp_clause, CC5_FRAME
     jz .fail
     jmp .loop_top
 .inner_iter:
+    ; Sync inner clause assignment idiom: `for y in [expr]` or `for y in (expr,)`
+    ; (including constant-folded 1-tuple) evaluates expr once and stores directly
+    ; into target without GET_ITER / FOR_ITER / END_FOR.
+    cmp qword [rbp - CC5_ASYNC], 0
+    jne .inner_iter_loop
+    mov rdi, rbx
+    mov rsi, [rbp - CC5_CL]
+    call ast_at
+    mov esi, [rax + AstNode.b]
+    mov rdi, rbx
+    call ast_at
+    movzx ecx, byte [rax + AstNode.kind]
+    cmp ecx, AST_LIST
+    je .check_single_seq
+    cmp ecx, AST_TUPLE
+    je .check_single_seq
+    cmp ecx, AST_CONST
+    jne .inner_iter_loop
+    mov esi, [rax + AstNode.a]
+    mov rdi, rbx
+    call ast_obj_at
+    V_TEST_PTR rax, rcx
+    ja .inner_iter_loop
+    test rax, rax
+    jz .inner_iter_loop
+    mov rcx, [rax + PyObject.ob_type]
+    lea rdx, [rel tuple_type]
+    cmp rcx, rdx
+    jne .inner_iter_loop
+    cmp qword [rax + PyTupleObject.ob_size], 1
+    jne .inner_iter_loop
+    ; 1-element constant tuple: LOAD_CONST item[0]
+    mov rax, [rax + PyTupleObject.ob_item]
+    mov rsi, [rax]
+    mov rdi, r12
+    call cg_const
+    mov rdx, rax
+    mov rdi, r12
+    mov esi, OP_LOAD_CONST
+    mov rcx, [rbp - CC5_LINE]
+    call cg_emit
+    jmp .single_assign
+
+.check_single_seq:
+    cmp dword [rax + AstNode.nchild], 1
+    jne .inner_iter_loop
+    mov rsi, rax
+    xor edx, edx
+    mov rdi, rbx
+    call ast_child
+    push rax
+    push rax                            ; 16-byte aligned
+    mov rdi, rbx
+    mov rsi, rax
+    call ast_at
+    cmp byte [rax + AstNode.kind], AST_STARRED
+    pop rdx
+    pop rdx
+    je .inner_iter_loop
+    mov rdi, rbx
+    mov rsi, r12
+    call cg_expr
+    test eax, eax
+    jz .fail
+
+.single_assign:
+    mov rdi, rbx
+    mov rsi, [rbp - CC5_CL]
+    call ast_at
+    mov edx, [rax + AstNode.a]
+    mov rdi, rbx
+    mov rsi, r12
+    call cg_store
+    test eax, eax
+    jz .fail
+
+    mov rdi, r12
+    call cg_label_new
+    mov [rbp - CC5_EXIT], rax
+
+    mov qword [rbp - CC5_J], 0
+.sa_cond:
+    mov rdi, rbx
+    mov rsi, [rbp - CC5_CL]
+    call ast_at
+    mov ecx, [rax + AstNode.nchild]
+    cmp [rbp - CC5_J], rcx
+    jae .sa_nest
+    mov rsi, rax
+    mov rdx, [rbp - CC5_J]
+    mov rdi, rbx
+    call ast_child
+    mov rdx, rax
+    mov rdi, rbx
+    mov rsi, r12
+    call cg_expr
+    test eax, eax
+    jz .fail
+    mov rdi, r12
+    mov esi, OP_POP_JUMP_IF_FALSE
+    mov rdx, [rbp - CC5_EXIT]
+    mov rcx, [rbp - CC5_LINE]
+    call cg_emit_jump
+    inc qword [rbp - CC5_J]
+    jmp .sa_cond
+
+.sa_nest:
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    mov rcx, [rbp - CC5_I]
+    inc rcx
+    mov r8, [rbp - CC5_STACK]
+    mov r9, [rbp - CC5_DEPTH]           ; no iterator pushed on stack!
+    call cg_comp_clause
+    test eax, eax
+    jz .fail
+    mov rdi, r12
+    mov rsi, [rbp - CC5_EXIT]
+    call cg_label_bind
+    mov eax, 1
+    jmp .ret
+
+.inner_iter_loop:
     mov rdi, rbx
     mov rsi, [rbp - CC5_CL]
     call ast_at
@@ -548,11 +701,24 @@ DEF_FUNC cg_comp_clause, CC5_FRAME
     call cg_label_bind
     cmp qword [rbp - CC5_ASYNC], 0
     jne .async_head
+    ; Attribute FOR_ITER to the clause's iterable span so next() tracebacks
+    ; underline the iterable rather than the whole comprehension.
+    mov rdi, rbx
+    mov rsi, [rbp - CC5_CL]
+    call ast_at
+    mov edx, [rax + AstNode.b]
+    mov rdi, rbx
+    mov rsi, r12
+    call cg_set_loc
     mov rdi, r12
     mov esi, OP_FOR_ITER
     mov rdx, [rbp - CC5_EXIT]
-    mov rcx, [rbp - CC5_LINE]
+    mov ecx, [r12 + CompUnit.curline]
     call cg_emit_jump
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call cg_set_loc
     jmp .have_item
 .async_head:
     ; `async for` leaves the loop by raising StopAsyncIteration, so the exit
@@ -632,6 +798,8 @@ DEF_FUNC cg_comp_clause, CC5_FRAME
     mov rcx, [rbp - CC5_I]
     inc rcx
     mov r8, [rbp - CC5_STACK]
+    mov r9, [rbp - CC5_DEPTH]
+    inc r9                              ; this clause has 1 live iterator on stack
     call cg_comp_clause
     test eax, eax
     jz .fail
@@ -1078,6 +1246,811 @@ cm_setcomp:  db "<setcomp>", 0
 cm_dictcomp: db "<dictcomp>", 0
 cm_genexpr:  db "<genexpr>", 0
 cm_dot_zero: db ".0", 0
+cm_super:    db "super", 0
+cm_class:    db "__class__", 0
+
+section .text
+
+;; ============================================================================
+;; cm_is_dot_zero(rdi = PyStrObject *s) -> eax = 1 if s == ".0", else 0
+;; ============================================================================
+DEF_FUNC_BARE cm_is_dot_zero
+    cmp qword [rdi + PyStrObject.ob_size], 2
+    jne .no
+    cmp byte [rdi + PyStrObject.data], '.'
+    jne .no
+    cmp byte [rdi + PyStrObject.data + 1], '0'
+    jne .no
+    mov eax, 1
+    ret
+.no:
+    xor eax, eax
+    ret
+END_FUNC cm_is_dot_zero
+
+;; ============================================================================
+;; cm_buf_has_str(rdi = Buf *b, rsi = PyStrObject *name) -> eax = 1 if present
+;; ============================================================================
+DEF_FUNC_LOCAL cm_buf_has_str, 24       ; + 3 pushes = 48
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    xor r13d, r13d
+.loop:
+    cmp r13, [rbx + Buf.len]
+    jae .no
+    mov rax, [rbx + Buf.data]
+    mov rdi, [rax + r13*8]
+    mov rsi, r12
+    call sym_str_eq
+    test eax, eax
+    jnz .yes
+    inc r13
+    jmp .loop
+.yes:
+    mov eax, 1
+    jmp .ret
+.no:
+    xor eax, eax
+.ret:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC cm_buf_has_str
+
+;; ============================================================================
+;; sym_comp_finalize_inline(rdi = Comp *c, esi = comp_scope, edx = comp_node)
+;;   -> nothing
+;;
+;; Marks sync list/set/dict comprehensions with SCF_INLINED and propagates
+;; zero-arg super() / __class__ usage up to an enclosing method inside a class.
+;; ============================================================================
+SCFI_NODE  equ 24
+SCFI_CUR   equ 32
+SCFI_FRAME equ 40                       ; + 3 pushes = 64
+global sym_comp_finalize_inline
+DEF_FUNC sym_comp_finalize_inline, SCFI_FRAME
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12d, esi
+    mov [rbp - SCFI_NODE], rdx
+
+    mov rdi, rbx
+    mov rsi, rdx
+    call ast_at
+    cmp byte [rax + AstNode.kind], AST_GENEXP
+    je .done
+
+    mov rdi, rbx
+    mov esi, r12d
+    call sym_at
+    test dword [rax + Scope.flags], SCF_COROUTINE | SCF_GENERATOR
+    jnz .done
+
+    or dword [rax + Scope.flags], SCF_INLINED
+
+    ; Check whether this inlined comprehension mentions `super` or `__class__`.
+    mov rdi, rbx
+    lea rsi, [rel cm_super]
+    call comp_intern_cstr
+    test rax, rax
+    jz .done
+    mov rdx, rax
+    mov rdi, rbx
+    mov esi, r12d
+    call sym_get
+    test eax, eax
+    jnz .prop_class
+
+    mov rdi, rbx
+    lea rsi, [rel cm_class]
+    call comp_intern_cstr
+    test rax, rax
+    jz .done
+    mov rdx, rax
+    mov rdi, rbx
+    mov esi, r12d
+    call sym_get
+    test eax, eax
+    jz .done
+
+.prop_class:
+    ; Climb through any enclosing SCF_INLINED scopes to the owning unit scope.
+    mov r13d, r12d
+.climb:
+    mov rdi, rbx
+    mov esi, r13d
+    call sym_at
+    mov ecx, [rax + Scope.parent]
+    test ecx, ecx
+    jz .done
+    mov r13d, ecx
+    mov rdi, rbx
+    mov esi, r13d
+    call sym_at
+    test dword [rax + Scope.flags], SCF_INLINED
+    jnz .climb
+
+    ; If the enclosing unit is a function/lambda directly inside a class body,
+    ; record __class__ on both the class body and the method (and this comp).
+    mov ecx, [rax + Scope.kind]
+    cmp ecx, SCOPE_FUNCTION
+    je .chk_cls
+    cmp ecx, SCOPE_LAMBDA
+    jne .done
+.chk_cls:
+    mov ecx, [rax + Scope.parent]
+    test ecx, ecx
+    jz .done
+    mov [rbp - SCFI_CUR], rcx
+    mov rdi, rbx
+    mov esi, ecx
+    call sym_at
+    cmp dword [rax + Scope.kind], SCOPE_CLASS
+    jne .done
+
+    mov rdi, rbx
+    lea rsi, [rel cm_class]
+    call comp_intern_cstr
+    test rax, rax
+    jz .done
+    mov rdx, rax
+    push rdx
+    push rdx                            ; 16-byte aligned
+    ; Class body binds __class__
+    mov rdi, rbx
+    mov rsi, [rbp - SCFI_CUR]
+    mov ecx, DEF_LOCAL
+    call sym_add
+    ; Enclosing method uses __class__
+    mov rdx, [rsp]
+    mov rdi, rbx
+    mov esi, r13d
+    mov ecx, DEF_USE
+    call sym_add
+    ; Comprehension itself uses __class__
+    pop rdx
+    pop rdx
+    mov rdi, rbx
+    mov esi, r12d
+    mov ecx, DEF_USE
+    call sym_add
+.done:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC sym_comp_finalize_inline
+
+;; ============================================================================
+;; sym_collect_inlined_vars(rdi = Comp *c, esi = uint32_t unit_scope) -> nothing
+;;
+;; Appends fast-local slots to `unit_scope.varnames` for every SYM_LOCAL or
+;; SYM_CELL variable (excluding `.0`) of every recursively nested SCF_INLINED
+;; comprehension inside `unit_scope`, unless the name already has a slot in
+;; `unit_scope.varnames`, `cellvars`, or `freevars`.
+;; ============================================================================
+SCIV_UNIT  equ 24
+SCIV_CI    equ 32
+SCIV_CN    equ 40
+SCIV_CH    equ 48
+SCIV_NI    equ 56
+SCIV_NN    equ 64
+SCIV_NAME  equ 72
+SCIV_FRAME equ 88                       ; + 3 pushes = 112
+global sym_collect_inlined_vars
+DEF_FUNC sym_collect_inlined_vars, SCIV_FRAME
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov [rbp - SCIV_UNIT], rsi
+    mov r12, rsi
+    mov rdi, rbx
+    mov rsi, r12
+    call sym_at
+    test dword [rax + Scope.flags], SCF_INLINED
+    jnz .done                           ; never run standalone on an inlined comp
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r12
+    call .walk
+.done:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+
+; Recursive worker: .walk(rdi = Comp*, rsi = unit_scope, rdx = cur_scope)
+.walk:
+    push rbp
+    mov rbp, rsp
+    sub rsp, SCIV_FRAME
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov [rbp - SCIV_UNIT], rsi
+    mov r12, rdx
+
+    mov rdi, rbx
+    mov rsi, r12
+    call sym_at
+    mov ecx, [rax + Scope.children + Buf.len]
+    mov [rbp - SCIV_CN], rcx
+    mov qword [rbp - SCIV_CI], 0
+.w_cloop:
+    mov rax, [rbp - SCIV_CI]
+    cmp rax, [rbp - SCIV_CN]
+    jae .w_done
+    mov rdi, rbx
+    mov rsi, r12
+    call sym_at
+    mov rdx, [rax + Scope.children + Buf.data]
+    mov rcx, [rbp - SCIV_CI]
+    mov eax, [rdx + rcx*4]
+    mov [rbp - SCIV_CH], rax
+    mov rdi, rbx
+    mov rsi, rax
+    call sym_at
+    test dword [rax + Scope.flags], SCF_INLINED
+    jz .w_cnext
+
+    ; Scan this inlined child's symbols.
+    mov r13, [rax + Scope.symbols]
+    mov rax, [r13 + PyDictObject.dk_nentries]
+    mov [rbp - SCIV_NN], rax
+    mov qword [rbp - SCIV_NI], 0
+.w_nloop:
+    mov rax, [rbp - SCIV_NI]
+    cmp rax, [rbp - SCIV_NN]
+    jae .w_recurse
+    mov rdi, r13
+    mov rsi, rax
+    call sym_dict_key_at
+    test rax, rax
+    jz .w_nnext
+    mov [rbp - SCIV_NAME], rax
+    mov rdi, rax
+    call cm_is_dot_zero
+    test eax, eax
+    jnz .w_nnext
+
+    mov rdi, rbx
+    mov rsi, [rbp - SCIV_CH]
+    mov rdx, [rbp - SCIV_NAME]
+    call sym_scope_of
+    cmp eax, SYM_LOCAL
+    je .w_need_slot
+    cmp eax, SYM_CELL
+    jne .w_nnext
+
+.w_need_slot:
+    ; Reuse existing slot if already in unit's varnames, cellvars, or freevars.
+    mov rdi, rbx
+    mov rsi, [rbp - SCIV_UNIT]
+    call sym_at
+    push rax
+    push rax                            ; 16-byte aligned
+    lea rdi, [rax + Scope.cellvars]
+    mov rsi, [rbp - SCIV_NAME]
+    call cm_buf_has_str
+    test eax, eax
+    jnz .w_pop_next
+    mov rax, [rsp]
+    lea rdi, [rax + Scope.freevars]
+    mov rsi, [rbp - SCIV_NAME]
+    call cm_buf_has_str
+    test eax, eax
+    jnz .w_pop_next
+    mov rax, [rsp]
+    lea rdi, [rax + Scope.varnames]
+    mov rsi, [rbp - SCIV_NAME]
+    call sym_add_unique
+.w_pop_next:
+    pop rax
+    pop rax
+
+.w_nnext:
+    inc qword [rbp - SCIV_NI]
+    jmp .w_nloop
+
+.w_recurse:
+    mov rdi, rbx
+    mov rsi, [rbp - SCIV_UNIT]
+    mov rdx, [rbp - SCIV_CH]
+    call .walk
+
+.w_cnext:
+    inc qword [rbp - SCIV_CI]
+    jmp .w_cloop
+
+.w_done:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC sym_collect_inlined_vars
+
+;; ============================================================================
+;; cg_resolve_name_scope(rdi = Comp *c, rsi = CompUnit *u, rdx = PyStrObject *name)
+;;   -> eax = action (0=by_name, 1=global, 2=fast, 3=deref), edx = resolved scope
+;;
+;; Walks from Comp.cur_scope up through enclosing SCF_INLINED scopes whenever
+;; `name` is SYM_FREE inside an inlined comprehension, stopping at the scope
+;; that actually owns the binding (or CompUnit.scope).
+;; ============================================================================
+CRN_UNIT   equ 24
+CRN_NAME   equ 32
+CRN_USCP   equ 40
+CRN_FRAME  equ 40                       ; + 3 pushes = 64
+global cg_resolve_name_scope
+DEF_FUNC cg_resolve_name_scope, CRN_FRAME
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov [rbp - CRN_UNIT], rsi
+    mov [rbp - CRN_NAME], rdx
+    mov r12d, [rsi + CompUnit.scope]    ; unit_s
+    mov [rbp - CRN_USCP], r12
+    mov r13d, [rbx + Comp.cur_scope]    ; s = cur_scope
+    ; Only an inlined comprehension runs with cur_scope != unit_scope.
+    cmp r13d, r12d
+    je .climb
+    mov rdi, rbx
+    mov esi, r13d
+    call sym_at
+    test dword [rax + Scope.flags], SCF_INLINED
+    jnz .climb
+    mov r13d, r12d
+
+.climb:
+    mov rdi, rbx
+    mov esi, r13d
+    mov rdx, [rbp - CRN_NAME]
+    call sym_scope_of
+    cmp r13d, r12d
+    je .settled
+    cmp eax, SYM_FREE
+    jne .settled
+    mov rdi, rbx
+    mov esi, r13d
+    call sym_at
+    mov r13d, [rax + Scope.parent]
+    ; If we just climbed out of an inlined comp into its enclosing SCOPE_CLASS,
+    ; check DEF_FREE_CLASS: the comp captures the enclosing function's cell
+    ; carried by the class, NOT the class attribute / global of the same name.
+    cmp r13d, r12d
+    jne .climb
+    mov rdi, rbx
+    mov esi, r12d
+    call sym_at
+    cmp dword [rax + Scope.kind], SCOPE_CLASS
+    jne .climb
+    mov rdi, rbx
+    mov esi, r12d
+    mov rdx, [rbp - CRN_NAME]
+    call sym_flags_of
+    test eax, DEF_FREE_CLASS
+    jnz .ret_deref
+    jmp .climb
+
+.settled:
+    cmp eax, SYM_CELL
+    je .ret_deref
+    cmp eax, SYM_FREE
+    je .ret_deref
+    cmp eax, SYM_GLOBAL_EXPLICIT
+    je .ret_global
+    cmp eax, SYM_LOCAL
+    je .check_local
+
+    ; SYM_GLOBAL_IMPLICIT or absent.
+    cmp r13d, r12d
+    je .imp_normal
+    ; Inside an inlined comprehension: module-level comps use LOAD_NAME (so
+    ; exec(src, g, l) sees locals), while class/function comps use LOAD_GLOBAL.
+    mov rdi, rbx
+    mov esi, r12d
+    call sym_at
+    cmp dword [rax + Scope.kind], SCOPE_MODULE
+    jne .ret_global
+    mov rdi, rbx
+    mov esi, r12d
+    mov rdx, [rbp - CRN_NAME]
+    call sym_scope_of
+    cmp eax, SYM_GLOBAL_EXPLICIT
+    je .ret_global
+    jmp .ret_byname
+
+.imp_normal:
+    mov rdi, rbx
+    mov esi, r13d
+    call sym_is_function_like
+    test eax, eax
+    jnz .ret_global
+    jmp .ret_byname
+
+.check_local:
+    mov rdi, rbx
+    mov esi, r13d
+    call sym_is_function_like
+    test eax, eax
+    jnz .ret_fast
+.ret_byname:
+    xor eax, eax
+    jmp .done
+.ret_global:
+    mov eax, 1
+    jmp .done
+.ret_fast:
+    mov eax, 2
+    jmp .done
+.ret_deref:
+    mov eax, 3
+.done:
+    mov edx, r13d
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC cg_resolve_name_scope
+
+;; ============================================================================
+;; cg_e_comp_inlined(rdi = Comp *c, rsi = CompUnit *u, rdx = uint32_t node)
+;;   -> rax = 1 ok, 0 error
+;;
+;; PEP 709 inlined sync list/set/dict comprehension:
+;;     <outermost iterable>; GET_ITER
+;;     [LOAD_FAST_AND_CLEAR slot_j; (MAKE_CELL slot_j if cell)] * K
+;;     [SWAP K+1]
+;;     --- push exc handler -> exc_lbl ---
+;;     BUILD_{LIST,SET,MAP} 0; SWAP 2
+;;     <clauses with on_stack=1, Comp.cur_scope = comp_scope>
+;;     --- pop exc handler ---
+;;     [SWAP K+1; STORE_FAST slot_{K-1}..slot_0; JUMP_FORWARD done_lbl
+;;      exc_lbl: SWAP 2; POP_TOP; SWAP K+1; STORE_FAST slot_{K-1}..slot_0; RERAISE 0
+;;      done_lbl:]
+;; ============================================================================
+CI_LINE    equ 32
+CI_SCOPE   equ 40
+CI_KIND    equ 48
+CI_OLDSCP  equ 56
+CI_EXC     equ 64
+CI_DONE    equ 72
+CI_N       equ 80
+CI_I       equ 88
+CI_NAME    equ 96
+CI_DICT    equ 104
+CI_SLOTS   equ 112 + Buf_size           ; Buf of u32: (is_cell << 31) | slot
+CI_FRAME   equ ((CI_SLOTS + 15) / 16) * 16 + 8  ; + 3 pushes = 16-aligned
+DEF_FUNC_LOCAL cg_e_comp_inlined, CI_FRAME
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+
+    mov eax, [rbx + Comp.cur_scope]
+    mov [rbp - CI_OLDSCP], rax
+
+    lea rdi, [rbp - CI_SLOTS]
+    mov esi, 4
+    call buf_init
+
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_at
+    mov ecx, [rax + AstNode.lineno]
+    mov [rbp - CI_LINE], rcx
+    movzx ecx, word [rax + AstNode.flags]
+    mov [rbp - CI_SCOPE], rcx
+    movzx ecx, byte [rax + AstNode.kind]
+    mov [rbp - CI_KIND], rcx
+
+    ; 1. Collect all SYM_LOCAL / SYM_CELL names of comp_scope (excluding `.0`)
+    ;    mapped to their slot index in CompUnit.scope.
+    mov rdi, rbx
+    mov rsi, [rbp - CI_SCOPE]
+    call sym_at
+    mov rax, [rax + Scope.symbols]
+    mov [rbp - CI_DICT], rax
+    mov rax, [rax + PyDictObject.dk_nentries]
+    mov [rbp - CI_N], rax
+    mov qword [rbp - CI_I], 0
+.collect:
+    mov rax, [rbp - CI_I]
+    cmp rax, [rbp - CI_N]
+    jae .collect_done
+    mov rdi, [rbp - CI_DICT]
+    mov rsi, rax
+    call sym_dict_key_at
+    test rax, rax
+    jz .collect_next
+    mov [rbp - CI_NAME], rax
+    mov rdi, rax
+    call cm_is_dot_zero
+    test eax, eax
+    jnz .collect_next
+
+    mov rdi, rbx
+    mov rsi, [rbp - CI_SCOPE]
+    mov rdx, [rbp - CI_NAME]
+    call sym_scope_of
+    cmp eax, SYM_LOCAL
+    je .c_local
+    cmp eax, SYM_CELL
+    jne .collect_next
+    mov ecx, 0x80000000                 ; is_cell bit
+    jmp .c_lookup
+.c_local:
+    xor ecx, ecx
+.c_lookup:
+    push rcx
+    push rcx                            ; 16-byte aligned
+    mov rdi, rbx
+    mov esi, [r12 + CompUnit.scope]
+    mov rdx, [rbp - CI_NAME]
+    call sym_lp_index
+    pop rcx
+    pop rcx
+    cmp eax, -1
+    je .fail
+    or eax, ecx
+    lea rdi, [rbp - CI_SLOTS]
+    mov esi, eax
+    call buf_push_u32
+.collect_next:
+    inc qword [rbp - CI_I]
+    jmp .collect
+.collect_done:
+
+    ; 2. Evaluate outermost iterable in the caller's scope (Comp.cur_scope is
+    ;    still the caller's scope!) and GET_ITER.
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_at
+    mov rsi, rax
+    xor edx, edx
+    mov rdi, rbx
+    call ast_child
+    mov rdi, rbx
+    mov rsi, rax
+    call ast_at
+    mov edx, [rax + AstNode.b]
+    push rdx
+    push rdx                            ; 16-byte aligned
+    mov rdi, rbx
+    mov rsi, r12
+    call cg_expr
+    pop rdx
+    pop rdx
+    test eax, eax
+    jz .fail
+    mov rdi, rbx
+    mov rsi, r12
+    call cg_set_loc
+    mov rdi, r12
+    mov esi, OP_GET_ITER
+    xor edx, edx
+    mov ecx, [r12 + CompUnit.curline]
+    call cg_emit
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call cg_set_loc
+
+    ; 3. Save & clear each comprehension variable (K = slots.len).
+    mov rax, [rbp - CI_SLOTS + Buf.len]
+    mov [rbp - CI_N], rax
+    test rax, rax
+    jz .no_save
+
+    mov qword [rbp - CI_I], 0
+.save_loop:
+    mov rax, [rbp - CI_I]
+    cmp rax, [rbp - CI_N]
+    jae .save_swap
+    mov rdx, [rbp - CI_SLOTS + Buf.data]
+    mov eax, [rdx + rax*4]
+    push rax
+    push rax                            ; 16-byte aligned
+    and eax, 0x7fffffff
+    mov edx, eax
+    mov rdi, r12
+    mov esi, OP_LOAD_FAST_AND_CLEAR
+    mov rcx, [rbp - CI_LINE]
+    call cg_emit
+    pop rax
+    pop rax
+    test eax, 0x80000000
+    jz .save_next
+    and eax, 0x7fffffff
+    mov edx, eax
+    mov rdi, r12
+    mov esi, OP_MAKE_CELL
+    mov rcx, [rbp - CI_LINE]
+    call cg_emit
+.save_next:
+    inc qword [rbp - CI_I]
+    jmp .save_loop
+
+.save_swap:
+    mov rdi, r12
+    mov esi, OP_SWAP
+    mov rdx, [rbp - CI_N]
+    inc rdx                             ; SWAP (K + 1)
+    mov rcx, [rbp - CI_LINE]
+    call cg_emit
+
+    ; Open exception cleanup handler covering BUILD_* through END_FOR.
+    mov rdi, r12
+    call cg_label_new
+    mov [rbp - CI_EXC], rax
+    mov rdi, r12
+    call cg_label_new
+    mov [rbp - CI_DONE], rax
+    mov rdi, r12
+    mov rsi, [rbp - CI_EXC]
+    xor edx, edx                        ; lasti = 0
+    call cg_push_handler
+
+.no_save:
+    ; 4. Build accumulator and SWAP 2 so stack is [..., accum, iter].
+    mov esi, OP_BUILD_LIST
+    cmp qword [rbp - CI_KIND], AST_SETCOMP
+    jne .not_set_in
+    mov esi, OP_BUILD_SET
+    jmp .emit_acc_in
+.not_set_in:
+    cmp qword [rbp - CI_KIND], AST_DICTCOMP
+    jne .emit_acc_in
+    mov esi, OP_BUILD_MAP
+.emit_acc_in:
+    mov rdi, r12
+    xor edx, edx
+    mov rcx, [rbp - CI_LINE]
+    call cg_emit
+
+    mov rdi, r12
+    mov esi, OP_SWAP
+    mov edx, 2
+    mov rcx, [rbp - CI_LINE]
+    call cg_emit
+
+    ; 5. Emit clauses with Comp.cur_scope = comp_scope and on_stack = 1.
+    mov rax, [rbp - CI_SCOPE]
+    mov [rbx + Comp.cur_scope], eax
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    xor ecx, ecx                        ; clause 0
+    mov r8d, 1                          ; on_stack = 1
+    xor r9d, r9d                        ; depth = 0
+    call cg_comp_clause
+    push rax
+    push rax                            ; 16-byte aligned
+    mov ecx, [rbp - CI_OLDSCP]
+    mov [rbx + Comp.cur_scope], ecx
+    pop rax
+    pop rax
+    test eax, eax
+    jz .fail_pop_h
+
+    ; 6. Close handler and restore saved variables (if K > 0).
+    cmp qword [rbp - CI_N], 0
+    je .ok
+
+    mov rdi, r12
+    call cg_pop_handler
+
+    ; Normal exit: SWAP (K + 1); STORE_FAST slot_{K-1}..slot_0; JUMP_FORWARD done
+    mov rdi, r12
+    mov esi, OP_SWAP
+    mov rdx, [rbp - CI_N]
+    inc rdx
+    mov rcx, [rbp - CI_LINE]
+    call cg_emit
+    call .emit_restores
+    mov rdi, r12
+    mov esi, OP_JUMP_FORWARD
+    mov rdx, [rbp - CI_DONE]
+    mov rcx, [rbp - CI_LINE]
+    call cg_emit_jump
+
+    ; Exception exit: SWAP 2; POP_TOP; SWAP (K + 1); restores; RERAISE 0
+    mov rdi, r12
+    mov rsi, [rbp - CI_EXC]
+    call cg_label_bind
+    mov rdi, r12
+    mov esi, OP_SWAP
+    mov edx, 2
+    mov rcx, [rbp - CI_LINE]
+    call cg_emit
+    mov rdi, r12
+    mov esi, OP_POP_TOP
+    xor edx, edx
+    mov rcx, [rbp - CI_LINE]
+    call cg_emit
+    mov rdi, r12
+    mov esi, OP_SWAP
+    mov rdx, [rbp - CI_N]
+    inc rdx
+    mov rcx, [rbp - CI_LINE]
+    call cg_emit
+    call .emit_restores
+    mov rdi, r12
+    mov esi, OP_RERAISE
+    xor edx, edx
+    mov rcx, [rbp - CI_LINE]
+    call cg_emit
+    or byte [rax + Instr.flags], IF_NOFALL
+
+    mov rdi, r12
+    mov rsi, [rbp - CI_DONE]
+    call cg_label_bind
+    jmp .ok
+
+; Local helper: emit STORE_FAST for slots[K-1] down to slots[0].
+.emit_restores:
+    sub rsp, 8
+    mov rax, [rbp - CI_N]
+    mov [rbp - CI_I], rax
+.er_loop:
+    mov rax, [rbp - CI_I]
+    test rax, rax
+    jz .er_done
+    dec rax
+    mov [rbp - CI_I], rax
+    mov rdx, [rbp - CI_SLOTS + Buf.data]
+    mov edx, [rdx + rax*4]
+    and edx, 0x7fffffff
+    mov rdi, r12
+    mov esi, OP_STORE_FAST
+    mov rcx, [rbp - CI_LINE]
+    call cg_emit
+    or byte [rax + Instr.flags], IF_MAYBE_NULL
+    jmp .er_loop
+.er_done:
+    add rsp, 8
+    ret
+
+.ok:
+    lea rdi, [rbp - CI_SLOTS]
+    call buf_free
+    mov eax, 1
+    jmp .ret
+
+.fail_pop_h:
+    cmp qword [rbp - CI_N], 0
+    je .fail
+    mov rdi, r12
+    call cg_pop_handler
+.fail:
+    mov ecx, [rbp - CI_OLDSCP]
+    mov [rbx + Comp.cur_scope], ecx
+    lea rdi, [rbp - CI_SLOTS]
+    call buf_free
+    xor eax, eax
+.ret:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC cg_e_comp_inlined
 
 ASM_INIT
 

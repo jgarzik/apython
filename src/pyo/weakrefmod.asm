@@ -649,6 +649,10 @@ DEF_FUNC_LOCAL weakref_make, WM_FRAME
     pop rax
     jmp .have_chain
 .mk_new_chain:
+    ; Mark referent's type so obj_dealloc knows instances may have weakrefs.
+    mov rcx, [rbp - WM_OBJ]
+    mov rcx, [rcx + PyObject.ob_type]
+    lock or qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_WEAKREF
     xor edi, edi
     extern list_new_untracked
     call list_new_untracked

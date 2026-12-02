@@ -1123,6 +1123,14 @@ DEF_FUNC compile_source_ex, CS_FRAME
     test eax, eax
     jz .failed
 
+    ; Constant folding & AST peephole rewrites run after symbol analysis and
+    ; before codegen (compile_ast_raw returns before this, keeping ast.parse
+    ; untouched).
+    mov rdi, rbx
+    mov esi, [rbp - CS_ROOT]
+    extern ast_fold
+    call ast_fold
+
     ; RESUME must be the first instruction of every code object: the frame
     ; setup, the eval breaker and the tracing hook all key off it.  A module's
     ; carries line ZERO, which is what CPython gives it -- co_lines() on
@@ -2111,7 +2119,6 @@ extern dict_type
 extern eval_frame
 extern frame_free
 extern frame_new
-extern obj_dealloc
 extern obj_decref
 extern none_singleton
 extern obj_incref

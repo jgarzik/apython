@@ -1508,8 +1508,6 @@ extern cg_pop_handler
 extern cg_push_handler
 extern cg_body
 extern cg_expr
-extern comp_error
-extern exc_SyntaxError_type
 
 global cg_except_star_clauses
 

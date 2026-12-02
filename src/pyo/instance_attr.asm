@@ -1605,10 +1605,22 @@ SA_ARG_SZ   equ 32
     ERR_M1 .sa_fail
     ; Atomically swap ob_type (INCREF new before publish, xchg, DECREF old) so
     ; concurrent threads modifying __class__ cannot double-decref the old type.
+    ; Propagate TYPE_FLAG_WEAKREF if the old type may have weakrefs in the side
+    ; table (checked both before and after xchg so a concurrent weakref_make on
+    ; the old type cannot be missed).
+    mov rax, [rbx + PyObject.ob_type]
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_WEAKREF
+    jz .sa_class_no_wr_pre
+    lock or qword [r13 + PyTypeObject.tp_flags], TYPE_FLAG_WEAKREF
+.sa_class_no_wr_pre:
     mov rdi, r13
     call obj_incref
     mov rdi, r13
     xchg [rbx + PyObject.ob_type], rdi
+    test qword [rdi + PyTypeObject.tp_flags], TYPE_FLAG_WEAKREF
+    jz .sa_class_no_wr_post
+    lock or qword [r13 + PyTypeObject.tp_flags], TYPE_FLAG_WEAKREF
+.sa_class_no_wr_post:
     call obj_decref
     jmp .sa_ok
 .sa_class_del_err:

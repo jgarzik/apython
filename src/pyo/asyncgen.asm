@@ -57,7 +57,7 @@ extern async_gen_iternext
 ; The three lazily built builtins this file's by-name methods are reached
 ; through; they came over with the methods that fill them.
 section .bss
-align 8
+alignb 8
 _agen_asend_cache: resq 1
 _agen_aclose_cache: resq 1
 _agen_athrow_cache: resq 1

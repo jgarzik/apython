@@ -112,6 +112,7 @@ END_FUNC op_load_fast
 ;; Followed by 4 CACHE entries (8 bytes) that must be skipped.
 ;; ============================================================================
 DEF_FUNC_BARE op_load_global
+    PUBLISH_FRAME
     ; ecx = arg
     ; Check bit 0: if set, push NULL first
     test ecx, 1
@@ -246,6 +247,7 @@ END_FUNC op_load_global
 ;; Similar to LOAD_GLOBAL but checks locals dict first.
 ;; ============================================================================
 DEF_FUNC_BARE op_load_name
+    PUBLISH_FRAME
     ; ecx = arg (index into co_names)
     shl ecx, 3                ; payload array: 8-byte stride
     LOAD_CO_NAMES rsi
@@ -387,6 +389,7 @@ extern module_type
 extern classmethod_type
 extern staticmethod_type
 DEF_FUNC op_load_attr, LA_FRAME
+    PUBLISH_FRAME
 
     ; Extract flag and name_index
     mov eax, ecx
@@ -1042,14 +1045,26 @@ DEF_FUNC op_load_attr, LA_FRAME
 
     ; Write CACHE: [+0]=type version(32b), [+4]=dk_version(16b), [+6]=descr(64b)
     mov rax, [rcx + PyTypeObject.tp_flags]
+    mov r8, rax
     shr rax, TYPE_VERSION_SHIFT
     test eax, eax
     jz .la_method_push             ; no version: not cacheable
     mov [rbx], eax                 ; CACHE[+0] = type version
-    mov rdx, [rdx + PyDictObject.dk_version]
-    mov word [rbx + 4], dx         ; CACHE[+4] = dk_version (low 16 bits)
     mov rax, [rbp - LA_ATTR]
     mov [rbx + 6], rax             ; CACHE[+6] = descr (8 bytes unaligned)
+    ; Dictless immutable static builtin type with no tp_getattr (dict, list,
+    ; str, set, tuple, bytes, ...): single tp_version guard suffices!
+    test r8, TYPE_FLAG_HEAPTYPE | TYPE_FLAG_METATYPE
+    jnz .la_ic_with_values
+    cmp qword [rcx + PyTypeObject.tp_dictoffset], 0
+    jne .la_ic_with_values
+    cmp qword [rcx + PyTypeObject.tp_getattr], 0
+    jne .la_ic_with_values
+    mov byte [rbx - 2], OP_LOAD_ATTR_METHOD_NO_DICT
+    jmp .la_method_push
+.la_ic_with_values:
+    mov rdx, [rdx + PyDictObject.dk_version]
+    mov word [rbx + 4], dx         ; CACHE[+4] = dk_version (low 16 bits)
     mov byte [rbx - 2], OP_LOAD_ATTR_METHOD_WITH_VALUES
 
 .la_method_push:
@@ -1414,12 +1429,7 @@ DEF_FUNC_BARE op_load_deref
 .deref_unlock_error:
     OBJ_UNLOCK rdi
 .deref_error:
-    ; An empty cell is one of CPython's two different exceptions, and which
-    ; one depends on whose cell it is: this function's own (a local that a
-    ; nested scope closes over) is an UnboundLocalError, and a FREE variable
-    ; from an enclosing scope is a NameError with its own wording.
-    ; co_localspluskinds says which -- and now says it truthfully, the
-    ; compiler having written CO_FAST_LOCAL for every slot until now.
+    PUBLISH_FRAME
     mov edi, ecx
     call unbound_local_raise    ; does not return
 END_FUNC op_load_deref
@@ -1439,6 +1449,7 @@ DEF_FUNC_BARE op_load_fast_check
     DISPATCH
 
 .lfc_error:
+    PUBLISH_FRAME
     mov edi, ecx
     call unbound_local_raise    ; does not return
 END_FUNC op_load_fast_check
@@ -1571,6 +1582,7 @@ END_FUNC op_load_fast_and_clear
 ;; result is used in the middle of an expression.
 ;; ============================================================================
 DEF_FUNC op_load_super_attr, LSA_FRAME
+    PUBLISH_FRAME
 
     ; Save method flag
     mov eax, ecx
@@ -2647,7 +2659,7 @@ section .text
 ;; ============================================================================
 DEF_FUNC_BARE op_pop_top
     VPOP rax
-    DECREF_V_VM rax, rdx
+    DECREF_V_LEAF rax, rdx
     DISPATCH
 END_FUNC op_pop_top
 

@@ -102,6 +102,7 @@ END_FUNC op_push_exc_info
 ;; TOS = the exception to restore
 ;; ============================================================================
 DEF_FUNC_BARE op_pop_except
+    PUBLISH_FRAME
     VPOP rax                 ; rax = exception to restore
     dec dword [r12 + PyFrame.exc_depth]
 
@@ -151,6 +152,7 @@ END_FUNC op_pop_except
 ;; Push True/False, don't pop the exception
 ;; ============================================================================
 DEF_FUNC_BARE op_check_exc_match
+    PUBLISH_FRAME
     VPOP rsi                 ; rsi = type to match
     VPEEK rdi                ; rdi = exception (don't pop)
 
@@ -211,6 +213,7 @@ CEM_TMP1   equ 40
 CEM_TMP2   equ 48
 CEM_FRAME  equ 56           ; handler entered 16-aligned: + push rbp = 64
 DEF_FUNC op_check_eg_match, CEM_FRAME
+    PUBLISH_FRAME
 
     VPOP rsi                 ; rsi = match_type
     VPEEK rdi                ; rdi = exc_value (don't pop yet)
@@ -640,6 +643,7 @@ END_FUNC cem_do_split
 ;; arg 2: raise TOS1 from TOS (chaining, simplified)
 ;; ============================================================================
 DEF_FUNC_BARE op_raise_varargs
+    PUBLISH_FRAME
     test ecx, ecx
     je .reraise
     cmp ecx, 1
@@ -951,6 +955,7 @@ END_FUNC raise_coerce_cause
 ;; TOS = exception to re-raise
 ;; ============================================================================
 DEF_FUNC_BARE op_reraise
+    PUBLISH_FRAME
     ; Pop the exception from value stack
     VPOP rdi
     PUBLISH_SP_VM  ; update saved stack — VPOP consumed the item

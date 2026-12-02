@@ -183,8 +183,9 @@ OP_BINARY_OP_INPLACE_ADD_UNICODE equ 10
 OP_BINARY_SUBSCR_LIST_INT    equ 21
 OP_BINARY_SUBSCR_TUPLE_INT   equ 22
 
-; CALL specialization (replace CALL, 2 bytes, 3 CACHE)
+; CALL specializations (replace CALL, 2 bytes, 3 CACHE)
 OP_CALL_PY_EXACT_ARGS        equ 23
+OP_CALL_BUILTIN_METHOD       equ 28
 
 ; COMPARE_OP specializations (replace COMPARE_OP, 2 bytes, 1 CACHE)
 OP_COMPARE_OP_FLOAT          equ 57
@@ -197,6 +198,7 @@ OP_FOR_ITER_RANGE            equ 64
 ; LOAD_ATTR specializations (replace LOAD_ATTR, 2 bytes, 9 CACHE)
 OP_LOAD_ATTR_INSTANCE_VALUE  equ 73
 OP_LOAD_ATTR_PROPERTY        equ 77
+OP_LOAD_ATTR_METHOD_NO_DICT  equ 81
 OP_LOAD_ATTR_METHOD_WITH_VALUES equ 82
 
 ; LOAD_GLOBAL specializations (replace LOAD_GLOBAL, 2 bytes, 4 CACHE)
@@ -213,6 +215,7 @@ OP_STORE_SUBSCR_LIST_INT     equ 160
 ; UNPACK_SEQUENCE specializations (replace UNPACK_SEQUENCE, 2 bytes, 1 CACHE)
 OP_UNPACK_SEQUENCE_LIST      equ 161
 OP_UNPACK_SEQUENCE_TUPLE     equ 166
+OP_UNPACK_SEQUENCE_TWO_TUPLE equ 167
 
 ; ============================================================================
 ; apython-only specialized opcodes and fused superinstructions
@@ -238,6 +241,18 @@ OP_COMPARE_OP_INT_JUMP_FALSE equ 210
 OP_COMPARE_OP_INT_JUMP_TRUE  equ 211
 OP_COMPARE_OP_FLOAT_JUMP_FALSE equ 212
 OP_COMPARE_OP_FLOAT_JUMP_TRUE equ 213
+
+; Data-driven superinstructions (slots 214..221; second instruction stays intact
+; in co_code so mid-pair jump targets remain valid and code_despecialize_buf
+; restores canonical bytecode by rewriting only the first opcode byte).
+OP_LOAD_FAST_LOAD_FAST          equ 214 ; LOAD_FAST + LOAD_FAST
+OP_STORE_FAST_LOAD_FAST         equ 215 ; STORE_FAST + LOAD_FAST
+OP_LOAD_FAST_LOAD_CONST         equ 216 ; LOAD_FAST + LOAD_CONST
+OP_STORE_FAST_JUMP_BACKWARD     equ 217 ; STORE_FAST + JUMP_BACKWARD
+OP_LOAD_CONST_STORE_FAST        equ 218 ; LOAD_CONST + STORE_FAST
+OP_BINARY_OP_ADD_INT_STORE_FAST equ 219 ; BINARY_OP_ADD_INT + STORE_FAST (2B CACHE)
+OP_BINARY_OP_SUBTRACT_INT_STORE_FAST equ 220 ; BINARY_OP_SUBTRACT_INT + STORE_FAST (2B CACHE)
+OP_FOR_ITER_RANGE_STORE_FAST    equ 221 ; FOR_ITER_RANGE + STORE_FAST (2B CACHE)
 
 ; MAKE_FUNCTION flags
 MAKE_FUNC_DEFAULTS  equ 0x01

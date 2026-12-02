@@ -80,15 +80,12 @@ extern opcode_table
 ; eval_hook_mask and the dispatch table it selects stay global: DISPATCH reads
 ; one table for every thread.
 
+extern eval_hook_mask
+
 section .data
 align 64
 systrace_lock:   dd 0
 align 8
-
-; Bits 0 and 1 select -t and sys.settrace. Bits 2 and 3 select fault snapshots
-; for installed signal handlers and the native watchdog respectively.
-global eval_hook_mask
-eval_hook_mask:  dq 0
 
 ; Number of threads with an active trace function.  Because the dispatch
 ; table is process-wide, bit 1 of eval_hook_mask stays set while any thread
@@ -214,9 +211,10 @@ SI_SAVED equ 16             ; the exception in flight, parked across the call
 SI_ARGS  equ 40             ; three Values: frame, event, arg
 SI_EVENT equ 48
 SI_KW_NAMES equ 56
-SI_PREV_EV  equ 64
-SI_PREV_FR  equ 72
-SI_FRAME equ 80
+SI_PREV_EV   equ 64
+SI_PREV_FR   equ 72
+SI_PREV_FLOC equ 80
+SI_FRAME     equ 96
 DEF_FUNC_LOCAL systrace_invoke, SI_FRAME
     mov [rbp - SI_FN], rdi
     mov [rbp - SI_ARGS], rsi
@@ -288,13 +286,40 @@ DEF_FUNC_LOCAL systrace_invoke, SI_FRAME
     mov rax, [rbp - SI_ARGS]
     mov rax, [rax + PyFrameObject.f_frame]
     mov [gs:ThreadState.ts_trace_frame], rax
+    mov rax, [gs:ThreadState.ts_trace_flocals]
+    mov [rbp - SI_PREV_FLOC], rax
+    mov qword [gs:ThreadState.ts_trace_flocals], 0
 
     inc qword [gs:ThreadState.tracing_depth]
     mov rdi, [rbp - SI_FN]
     lea rsi, [rbp - SI_ARGS]
     mov edx, 3
     call obj_call_n             ; err: 0 goes to the caller as it stands
+    ; If the trace callback touched frame.f_locals on a fast-locals frame,
+    ; sync modifications/deletions back to localsplus before leaving tracing.
+    test rax, rax
+    jz .si_no_sync
+    cmp qword [gs:ThreadState.ts_trace_flocals], 0
+    je .si_no_sync
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - SI_ARGS]
+    call systrace_locals_to_fast
+    test eax, eax
+    jnz .si_sync_ok
+    ; Warning escalated to error (e.g. -Werror): drop callback result.
+    pop rcx
+    pop rdi
+    XDECREF_V rdi, rdx
+    xor eax, eax
+    jmp .si_no_sync
+.si_sync_ok:
+    add rsp, 8
+    pop rax
+.si_no_sync:
     dec qword [gs:ThreadState.tracing_depth]
+    mov rcx, [rbp - SI_PREV_FLOC]
+    mov [gs:ThreadState.ts_trace_flocals], rcx
     mov rcx, [rbp - SI_PREV_FR]
     mov [gs:ThreadState.ts_trace_frame], rcx
     mov rcx, [rbp - SI_PREV_EV]
@@ -1675,6 +1700,17 @@ DEF_FUNC systrace_set_lineno, SSL_FSIZE
     jmp .ssl_pop_loop
 
 .ssl_commit:
+    ; 7b. CPython 3.12: jumping f_lineno in a fast-locals function may land at
+    ; an unchecked LOAD_FAST for an unbound local.  Assign None to every
+    ; currently unbound plain fast local and emit a RuntimeWarning.
+    cmp qword [r12 + PyFrame.locals], 0
+    jne .ssl_commit_ip
+    mov rdi, r12
+    call systrace_fill_unbound_locals
+    test eax, eax
+    jz .ssl_err_ret
+
+.ssl_commit_ip:
     ; 8. Commit new IP and update PyFrameObject tracking fields.
     mov r13, [rbp - SSL_CODE]
     mov rcx, [rbp - SSL_TGT]
@@ -1779,4 +1815,268 @@ DEF_FUNC systrace_set_lineno, SSL_FSIZE
     pop rbx
     leave
     ret
+.ssl_err_ret:
+    mov rax, -1
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
 END_FUNC systrace_set_lineno
+
+;; ============================================================================
+;; systrace_fill_unbound_locals(rdi = PyFrame *f) -> eax = 1 ok, 0 raised
+;;
+;; Assigns None to every currently unbound plain fast local (CO_FAST_LOCAL
+;; without CO_FAST_CELL) and emits RuntimeWarning("assigning None to N unbound
+;; local[s]") when N > 0.
+;; ============================================================================
+SFU_CNT   equ 16
+SFU_BUF   equ 112                       ; 96-byte message buffer at [rbp-112]
+SFU_FRAME equ 120                       ; + 1 push = 128, 16-aligned
+DEF_FUNC_LOCAL systrace_fill_unbound_locals, SFU_FRAME
+    push rbx
+    mov rbx, rdi
+    mov rax, [rbx + PyFrame.code]
+    test rax, rax
+    jz .sfu_ok
+    mov r8, [rax + PyCodeObject.co_localspluskinds]
+    test r8, r8
+    jz .sfu_ok
+    mov ecx, [rbx + PyFrame.nlocalsplus]
+    mov r9, [r8 + PyBytesObject.ob_size]
+    cmp rcx, r9
+    jbe .sfu_have_n
+    mov rcx, r9
+.sfu_have_n:
+    lea r8, [r8 + PyBytesObject.data]
+    xor r9d, r9d                        ; index
+    xor r10d, r10d                      ; unbound count
+    extern none_singleton
+    lea r11, [rel none_singleton]
+.sfu_loop:
+    cmp r9, rcx
+    jae .sfu_done_scan
+    movzx edx, byte [r8 + r9]
+    and edx, CO_FAST_LOCAL | CO_FAST_CELL
+    cmp edx, CO_FAST_LOCAL
+    jne .sfu_next
+    cmp qword [rbx + PyFrame.localsplus + r9*8], 0
+    jne .sfu_next
+    mov [rbx + PyFrame.localsplus + r9*8], r11
+    inc r10
+.sfu_next:
+    inc r9
+    jmp .sfu_loop
+
+.sfu_done_scan:
+    test r10, r10
+    jz .sfu_ok
+    mov [rbp - SFU_CNT], r10
+    ; Format "assigning None to <N> unbound local[s]"
+    lea rdi, [rbp - SFU_BUF]
+    CSTRING rsi, "assigning None to "
+    extern rbt_append_cstr
+    call rbt_append_cstr
+    ; Append unsigned decimal count in r10.
+    mov rdi, rax
+    mov rax, [rbp - SFU_CNT]
+    call .sfu_append_u64
+    mov rdi, rax
+    CSTRING rsi, " unbound local"
+    cmp qword [rbp - SFU_CNT], 1
+    je .sfu_sing
+    CSTRING rsi, " unbound locals"
+.sfu_sing:
+    call rbt_append_cstr
+    lea rdi, [rbp - SFU_BUF]
+    extern runtime_warn
+    call runtime_warn                   ; err: returns 1 ok / 0 raised directly
+    pop rbx
+    leave
+    ret
+.sfu_ok:
+    mov eax, 1
+    pop rbx
+    leave
+    ret
+
+; Local: append unsigned decimal rax into rdi -> rax = new end pointer.
+.sfu_append_u64:
+    mov ecx, 10
+    mov r8, rdi
+.sfu_div:
+    xor edx, edx
+    div rcx
+    add dl, '0'
+    mov [rdi], dl
+    inc rdi
+    test rax, rax
+    jnz .sfu_div
+    mov byte [rdi], 0
+    ; Reverse [r8 .. rdi-1] in place.
+    lea r9, [rdi - 1]
+.sfu_rev:
+    cmp r8, r9
+    jae .sfu_rev_done
+    mov al, [r8]
+    mov dl, [r9]
+    mov [r8], dl
+    mov [r9], al
+    inc r8
+    dec r9
+    jmp .sfu_rev
+.sfu_rev_done:
+    mov rax, rdi
+    ret
+END_FUNC systrace_fill_unbound_locals
+
+;; ============================================================================
+;; systrace_locals_to_fast(rdi = PyFrameObject *fobj) -> eax = 1 ok, 0 raised
+;;
+;; Syncs modifications/deletions made to frame.f_locals during a trace callback
+;; back into the live fast-locals array.  Deleting a bound plain fast local
+;; assigns None and emits RuntimeWarning("assigning None to unbound local '<n>'").
+;; ============================================================================
+SLF_FRAMEP equ 32
+SLF_DICT   equ 40
+SLF_NAMES  equ 48
+SLF_KINDS  equ 56
+SLF_N      equ 64
+SLF_I      equ 72
+SLF_KEY    equ 80
+SLF_BUF    equ 216                      ; 128-byte warning message buffer
+SLF_FRAME  equ 216                      ; + 3 pushes = 240, 16-aligned
+DEF_FUNC_LOCAL systrace_locals_to_fast, SLF_FRAME
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, [rbx + PyFrameObject.f_frame]
+    test r12, r12
+    jz .slf_ok
+    cmp qword [r12 + PyFrame.locals], 0
+    jne .slf_ok
+    mov r13, [rbx + PyFrameObject.f_locals]
+    test r13, r13
+    jz .slf_ok
+    cmp r13, [rbx + PyFrameObject.f_globals]
+    je .slf_ok
+    mov [rbp - SLF_FRAMEP], r12
+    mov [rbp - SLF_DICT], r13
+
+    mov rax, [r12 + PyFrame.code]
+    test rax, rax
+    jz .slf_ok
+    mov rcx, [rax + PyCodeObject.co_localsplusnames]
+    test rcx, rcx
+    jz .slf_ok
+    mov [rbp - SLF_NAMES], rcx
+    mov rdx, [rax + PyCodeObject.co_localspluskinds]
+    test rdx, rdx
+    jz .slf_ok
+    mov [rbp - SLF_KINDS], rdx
+
+    mov eax, [r12 + PyFrame.nlocalsplus]
+    cmp rax, [rcx + PyTupleObject.ob_size]
+    jbe .slf_n1
+    mov rax, [rcx + PyTupleObject.ob_size]
+.slf_n1:
+    cmp rax, [rdx + PyBytesObject.ob_size]
+    jbe .slf_n2
+    mov rax, [rdx + PyBytesObject.ob_size]
+.slf_n2:
+    mov [rbp - SLF_N], rax
+    mov qword [rbp - SLF_I], 0
+
+.slf_loop:
+    mov rax, [rbp - SLF_I]
+    cmp rax, [rbp - SLF_N]
+    jae .slf_ok
+    mov rdx, [rbp - SLF_KINDS]
+    movzx ecx, byte [rdx + PyBytesObject.data + rax]
+    and ecx, CO_FAST_LOCAL | CO_FAST_CELL
+    cmp ecx, CO_FAST_LOCAL
+    jne .slf_next
+
+    mov rcx, [rbp - SLF_NAMES]
+    mov rcx, [rcx + PyTupleObject.ob_item]
+    mov rsi, [rcx + rax*8]
+    test rsi, rsi
+    jz .slf_next
+    mov [rbp - SLF_KEY], rsi
+
+    mov rdi, [rbp - SLF_DICT]
+    extern dict_get
+    call dict_get                       ; err: checked via current_exception below
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .slf_fail
+    test rax, rax
+    jz .slf_missing
+
+    ; Present in f_locals: update localsplus[i] if changed.
+    mov rcx, [rbp - SLF_I]
+    mov rdi, [r12 + PyFrame.localsplus + rcx*8]
+    cmp rax, rdi
+    je .slf_next
+    INCREF_V rax, rdx
+    mov [r12 + PyFrame.localsplus + rcx*8], rax
+    XDECREF_V rdi, rdx
+    jmp .slf_next
+
+.slf_missing:
+    ; Absent from f_locals: if it was bound, it was deleted -> assign None + warn.
+    mov rcx, [rbp - SLF_I]
+    mov rdi, [r12 + PyFrame.localsplus + rcx*8]
+    test rdi, rdi
+    jz .slf_next
+    lea rax, [rel none_singleton]
+    mov [r12 + PyFrame.localsplus + rcx*8], rax
+    XDECREF_V rdi, rdx
+
+    ; Format "assigning None to unbound local '<name>'"
+    lea rdi, [rbp - SLF_BUF]
+    CSTRING rsi, "assigning None to unbound local '"
+    call rbt_append_cstr
+    mov rdi, rax
+    mov rsi, [rbp - SLF_KEY]
+    mov rcx, [rsi + PyStrObject.ob_size]
+    cmp rcx, 80
+    jbe .slf_cp_name
+    mov ecx, 80
+.slf_cp_name:
+    lea rsi, [rsi + PyStrObject.data]
+.slf_cp_loop:
+    test rcx, rcx
+    jz .slf_cp_done
+    mov dl, [rsi]
+    mov [rdi], dl
+    inc rsi
+    inc rdi
+    dec rcx
+    jmp .slf_cp_loop
+.slf_cp_done:
+    mov byte [rdi], "'"
+    mov byte [rdi + 1], 0
+    lea rdi, [rbp - SLF_BUF]
+    call runtime_warn                   ; err: 0 aborts loop and returns 0
+    test eax, eax
+    jz .slf_fail
+
+.slf_next:
+    inc qword [rbp - SLF_I]
+    jmp .slf_loop
+
+.slf_ok:
+    mov eax, 1
+    jmp .slf_ret
+.slf_fail:
+    xor eax, eax
+.slf_ret:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC systrace_locals_to_fast

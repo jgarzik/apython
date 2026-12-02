@@ -60,11 +60,16 @@ extern type_lock
 extern ap_exited_live
 
 section .data
-align 8
+align 64
 ; The dispatch loop's checkpoints test this one word against zero.  Bits are
-; EB_* (gil.inc): EB_SIGNAL, EB_STOP_WORLD, EB_BRC_MERGE.
+; EB_* (gil.inc): EB_SIGNAL, EB_STOP_WORLD, EB_BRC_MERGE.  Isolated on its own
+; 64-byte cache line so signal/STW/BRC writes never false-share read-mostly
+; interpreter globals or tstate_list_head.
 global eval_breaker
 eval_breaker:       dq 0
+                    times 56 db 0
+
+align 8
 
 ; Kept for sys.getswitchinterval / sys.setswitchinterval API compatibility.
 global gil_interval_ns

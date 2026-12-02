@@ -59,7 +59,7 @@ struc UnIdx
 endstruc
 
 section .bss
-align 64
+alignb 64
 unn_index_mutex: resb 64    ; pthread_mutex_t guarding lazy index build
 unn_index:   resq 1     ; UnIdx*, or 0
 unn_index_n: resq 1

@@ -106,7 +106,7 @@ DEF_FUNC_BARE op_for_iter_range
     add rbx, 2                     ; skip CACHE
     lea rbx, [rbx + rcx*2]        ; jump forward
     VPOP rdi
-    DECREF_V_VM rdi, rsi
+    DECREF_V_LEAF rdi, rsi
     DISPATCH
 
 .fir_deopt:
@@ -178,6 +178,7 @@ DEF_FUNC_BARE op_for_iter_list
 .fil_unlock_exhausted:
     OBJ_UNLOCK r11
 .fil_exhausted:
+    PUBLISH_FRAME
     push rdi                       ; save iterator ptr
     xor eax, eax
     xchg [rdi + PyListIterObject.it_seq], rax
@@ -262,7 +263,7 @@ DEF_FUNC_BARE %1
 %endif
 
     VREPLACE2 rax
-    DECREF_V_VM rdi, rdx
+    DECREF_REG_LEAF rdi
 
     add rbx, 2                      ; skip 1 CACHE entry
     DISPATCH
@@ -316,8 +317,8 @@ DEF_FUNC_BARE op_store_subscr_list_int
     sub r13, 24                     ; all three operands are consumed
 
     mov r14, rdi                    ; r14 = free callee-saved handler scratch
-    DECREF_V_VM rax, rdx            ; the value that was there
-    DECREF_V_VM r14, rdx            ; the container's stack reference
+    DECREF_V_LEAF rax, rdx            ; the value that was there
+    DECREF_V_LEAF r14, rdx            ; the container's stack reference
 
     add rbx, 2                      ; skip 1 CACHE entry
     DISPATCH
@@ -388,7 +389,7 @@ DEF_FUNC_BARE %1
 %if %4
     OBJ_UNLOCK rdi
 %endif
-    DECREF_V_VM rdi, rdx
+    DECREF_REG_LEAF rdi
     add rbx, 2                      ; skip 1 CACHE entry
     DISPATCH
 
@@ -411,3 +412,85 @@ UNPACK_SEQ_BODY op_unpack_sequence_tuple, tuple_type, PyTupleObject.ob_size, 0
 ;; op_unpack_sequence_list (239) -> nothing; replaces the list with its items
 ;; ============================================================================
 UNPACK_SEQ_BODY op_unpack_sequence_list, list_type, PyListObject.ob_size, 1
+
+;; ============================================================================
+;; op_unpack_sequence_two_tuple (167) -> nothing; unrolled 2-tuple unpack
+;; ============================================================================
+DEF_FUNC_BARE op_unpack_sequence_two_tuple
+    mov rdi, [r13 - 8]              ; the tuple Value, not yet popped
+    V_TEST_PTR rdi, rdx
+    ja .ust2_deopt
+    lea rdx, [rel tuple_type]
+    cmp [rdi + PyObject.ob_type], rdx
+    jne .ust2_deopt
+    cmp qword [rdi + PyTupleObject.ob_size], 2
+    jne .ust2_deopt
+
+    mov rsi, [rdi + PyTupleObject.ob_item]
+    mov rax, [rsi + 8]              ; item[1] (deeper on stack)
+    mov r8, [rsi]                   ; item[0] (TOS)
+    INCREF_V_VM rax, rdx
+    INCREF_V_VM r8, rdx
+    mov [r13 - 8], rax
+    mov [r13], r8
+    add r13, 8
+    DECREF_REG_LEAF rdi
+    add rbx, 2                      ; skip 1 CACHE entry
+    DISPATCH
+
+.ust2_deopt:
+    mov byte [rbx - 2], OP_UNPACK_SEQUENCE
+    jmp op_unpack_sequence
+END_FUNC op_unpack_sequence_two_tuple
+
+;; ============================================================================
+;; op_for_iter_range_store_fast (221) -> nothing; advances range_iter and
+;; stores next int directly into local (skips VPUSH/VPOP and STORE_FAST)
+;; ============================================================================
+DEF_FUNC_BARE op_for_iter_range_store_fast
+    VPEEK rdi
+    lea rax, [rel range_iter_type]
+    cmp [rdi + PyObject.ob_type], rax
+    jne .firs_deopt
+
+    mov rax, [rdi + PyRangeIterObject.it_current]
+    mov r8, [rdi + PyRangeIterObject.it_stop]
+    mov r9, [rdi + PyRangeIterObject.it_step]
+
+    test r9, r9
+    js .firs_neg_step
+    cmp rax, r8
+    jge .firs_exhausted
+    jmp .firs_has_value
+.firs_neg_step:
+    cmp rax, r8
+    jle .firs_exhausted
+
+.firs_has_value:
+    mov rdx, rax
+    add rax, r9
+    jno .firs_no_overflow
+    mov rax, r8
+.firs_no_overflow:
+    mov [rdi + PyRangeIterObject.it_current], rax
+
+    V_PACK_I64 rdx, rcx
+    movzx ecx, byte [rbx + 3]       ; STORE_FAST slot index (after 2B CACHE)
+    mov rdi, [r12 + PyFrame.localsplus + rcx*8]
+    mov [r12 + PyFrame.localsplus + rcx*8], rdx
+    add rbx, 4                      ; skip CACHE(2) + STORE_FAST(2)
+    DECREF_V_LEAF rdi, r9
+    DISPATCH
+
+.firs_exhausted:
+    lea rcx, [rcx + 1]
+    add rbx, 2                      ; skip CACHE
+    lea rbx, [rbx + rcx*2]          ; jump past loop body
+    VPOP rdi
+    DECREF_V_LEAF rdi, rsi
+    DISPATCH
+
+.firs_deopt:
+    mov byte [rbx - 2], OP_FOR_ITER
+    jmp op_for_iter
+END_FUNC op_for_iter_range_store_fast

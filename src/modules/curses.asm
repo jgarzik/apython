@@ -2514,8 +2514,7 @@ DEF_FUNC curses_make_error_type, CME_FRAME
     call obj_decref
     mov rdi, [rbp - CME_BASES]
     call obj_decref
-    mov rdi, [rbp - CME_NS]
-    call obj_decref
+    ; CME_NS ownership was consumed by type_from_parts.
     mov rax, [rbp - CME_RES]
     leave
     ret

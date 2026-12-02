@@ -435,6 +435,15 @@ DEF_FUNC frameobj_refresh_locals, FRL_FRAME
 
 .frl_asis:
     mov rbx, [rbp - FRL_SELF]
+    mov rcx, [rbx + PyFrameObject.f_frame]
+    test rcx, rcx
+    jz .frl_ret
+    cmp qword [rcx + PyFrame.locals], 0
+    jne .frl_ret
+    cmp rcx, [gs:ThreadState.ts_trace_frame]
+    jne .frl_ret
+    mov qword [gs:ThreadState.ts_trace_flocals], 1
+.frl_ret:
     mov rax, [rbx + PyFrameObject.f_locals]
     pop rbx
     leave

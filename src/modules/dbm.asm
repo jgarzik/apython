@@ -1409,8 +1409,7 @@ DEF_FUNC_LOCAL dbm_make_error_type, DME_FRAME
     call obj_decref
     mov rdi, [rbp - DME_BASES]
     call obj_decref
-    mov rdi, [rbp - DME_NS]
-    call obj_decref
+    ; DME_NS ownership was consumed by type_from_parts.
 
     mov rax, [rbp - DME_RES]
     leave

@@ -114,6 +114,7 @@ CN_SIZE  equ 32
 ;; Followed by 1 CACHE entry (2 bytes).
 ;; ============================================================================
 DEF_FUNC_BARE op_binary_subscr
+    PUBLISH_FRAME
     ; Specialize, then run generically this time.  A list or a tuple indexed
     ; by an int immediate is the overwhelming majority of subscripts, and both
     ; can be read inline; everything else keeps the protocol below.
@@ -373,6 +374,7 @@ END_FUNC op_binary_subscr
 ;; Followed by 1 CACHE entry (2 bytes).
 ;; ============================================================================
 DEF_FUNC_BARE op_store_subscr
+    PUBLISH_FRAME
     ; Specialize, then run generically this time -- as op_binary_subscr does,
     ; and for the same operand shape.  Only list is worth it: dict's
     ; mp_ass_subscript is already a two-instruction trampoline into dict_set,
@@ -532,47 +534,23 @@ END_FUNC op_store_subscr
 ;;
 ;; ecx = count (number of items to pop)
 ;; Items are on stack bottom-to-top: first item deepest.
+;; Delegates to tuple_new_from_stack to steal items directly into inline
+;; ob_item without zero-filling first and before GC tracking.
 ;; ============================================================================
-BT_COUNT    equ 8
-BT_TUPLE    equ 16
-DEF_FUNC op_build_tuple, 24   ; + 0 pushes; a handler is entered ALIGNED, so this is 8 mod 16
-    ; [rbp - BT_COUNT] = count
-
-    mov [rbp - BT_COUNT], rcx           ; save count
-
-    ; Allocate tuple
-    mov rdi, rcx
-    call tuple_new
-    mov [rbp - BT_TUPLE], rax          ; save tuple
-
-    ; Fill items: tuple[i] = stack[-(count-i)]
-    ; Items on stack: [r13 - count*8] = first, [r13 - 8] = last
-    mov rcx, [rbp - BT_COUNT]          ; count
-    mov rax, [rbp - BT_TUPLE]         ; tuple
-    xor edx, edx              ; index
-    test rcx, rcx
-    jz .build_tuple_done
-
-    ; Calculate base of items on the value stack
-    mov rdi, rcx
-    shl rdi, 3                 ; count * 8
-    sub r13, rdi               ; pop all items at once
-
-.build_tuple_fill:
-    mov rax, rdx
-    shl rax, 3                 ; index * 8
-    mov rsi, [r13 + rax]      ; item Value from stack
-    mov rax, [rbp - BT_TUPLE]
-    mov r8, [rax + PyTupleObject.ob_item]
-    mov [r8 + rdx * 8], rsi
-    inc rdx
-    cmp rdx, [rbp - BT_COUNT]
-    jb .build_tuple_fill
-
-.build_tuple_done:
-    mov rax, [rbp - BT_TUPLE]
+DEF_FUNC_BARE op_build_tuple
+    PUBLISH_FRAME
+    mov rdx, rcx
+    shl rdx, 3                  ; count * 8
+    mov rdi, r13
+    sub rdi, rdx                ; rdi = items ptr on value stack
+    mov rsi, rcx                ; rsi = count
+    push rdi                    ; [rsp + 8] = post-pop r13
+    sub rsp, 8                  ; 16-byte align
+    extern tuple_new_from_stack
+    call tuple_new_from_stack
+    add rsp, 8
+    pop r13                     ; pop all count items at once
     VPUSH_PTR rax
-    leave
     DISPATCH
 END_FUNC op_build_tuple
 
@@ -584,6 +562,7 @@ END_FUNC op_build_tuple
 BL_COUNT    equ 8
 BL_LIST     equ 16
 DEF_FUNC op_build_list, 24   ; + 0 pushes; a handler is entered ALIGNED, so this is 8 mod 16
+    PUBLISH_FRAME
 
     mov [rbp - BL_COUNT], rcx           ; save count
 
@@ -632,6 +611,7 @@ END_FUNC op_build_list
 BM_COUNT    equ 8
 BM_DICT     equ 16
 DEF_FUNC op_build_map, 24   ; + 0 pushes; a handler is entered ALIGNED, so this is 8 mod 16
+    PUBLISH_FRAME
 
     mov [rbp - BM_COUNT], rcx           ; save count
 
@@ -713,6 +693,7 @@ CKM_KEYS    equ 16
 CKM_DICT    equ 24
 CKM_I       equ 32        ; loop index (in frame so dict_set calls stay 16-aligned)
 DEF_FUNC op_build_const_key_map, 40   ; + 0 pushes; a handler is entered ALIGNED, so this is 8 mod 16
+    PUBLISH_FRAME
 
     mov [rbp - CKM_COUNT], rcx           ; count
 
@@ -794,6 +775,7 @@ END_FUNC op_build_const_key_map
 ;; Pop obj, call tp_iter, push iterator.
 ;; ============================================================================
 DEF_FUNC_BARE op_get_iter
+    PUBLISH_FRAME
     VPOP rdi                   ; rdi = iterable Value
     V_TEST_PTR rdi, rax
     ja .not_iterable
@@ -871,6 +853,7 @@ END_FUNC op_get_iter
 ;; ============================================================================
 align 16
 DEF_FUNC_BARE op_for_iter
+    PUBLISH_FRAME
     push rcx                   ; save jump offset on machine stack
     ; Snapshot what was pending before the step.  current_exception doubles
     ; as "the exception being handled", so inside an `except` block it is
@@ -892,6 +875,14 @@ DEF_FUNC_BARE op_for_iter
     jmp .fi_no_specialize
 
 .fi_specialize_range:
+    extern eval_hook_mask
+    cmp qword [rel eval_hook_mask], 0
+    jne .fi_spec_range_plain
+    cmp byte [rbx + 2], OP_STORE_FAST
+    jne .fi_spec_range_plain
+    mov byte [rbx - 2], OP_FOR_ITER_RANGE_STORE_FAST
+    jmp .fi_no_specialize
+.fi_spec_range_plain:
     mov byte [rbx - 2], OP_FOR_ITER_RANGE
     jmp .fi_no_specialize      ; continue with normal execution this time
 
@@ -991,10 +982,10 @@ END_FUNC op_for_iter
 DEF_FUNC_BARE op_end_for
     ; Pop TOS (end-of-iteration sentinel / last value)
     VPOP rdi
-    DECREF_V_VM rdi, rsi
+    DECREF_V_LEAF rdi, rsi
     ; Pop the iterator
     VPOP rdi
-    DECREF_V_VM rdi, rsi
+    DECREF_V_LEAF rdi, rsi
     DISPATCH
 END_FUNC op_end_for
 
@@ -1006,6 +997,7 @@ END_FUNC op_end_for
 ;; Pop TOS (value), append to list.
 ;; ============================================================================
 DEF_FUNC_BARE op_list_append
+    PUBLISH_FRAME
     ; TOS = value to append
     VPOP rsi                   ; rsi = value Value
 
@@ -1041,6 +1033,7 @@ LE_EXC      equ 40        ; current_exception before the iteration started
 LE_I        equ 48        ; loop index (in frame so list_append calls stay 16-aligned)
 LE_TYPE     equ 56        ; the operand's type, for the message
 DEF_FUNC op_list_extend, 72   ; + 0 pushes; a handler is entered ALIGNED, so this is 8 mod 16
+    PUBLISH_FRAME
     ; locals: [rbp - LE_LIST]=list, [rbp - LE_ITERABLE]=iterable, [rbp - LE_COUNT]=count, [rbp - LE_CURSOR]=items
 
     ; TOS = iterable
@@ -1209,10 +1202,10 @@ DEF_FUNC_BARE op_is_op
     push rdi                   ; left
     push rsi                   ; right
     mov rdi, rsi
-    DECREF_V_VM rdi, rdx
+    DECREF_V_LEAF rdi, rdx
     add rsp, 8                 ; the right operand, released
     pop rdi                    ; the left
-    DECREF_V_VM rdi, rdx
+    DECREF_V_LEAF rdi, rdx
     pop r8
     pop rax
 
@@ -1242,6 +1235,7 @@ END_FUNC op_is_op
 ;; Pop right (container), pop left (value to find).
 ;; ============================================================================
 DEF_FUNC_BARE op_contains_op
+    PUBLISH_FRAME
     ; The shape `in` almost always has: a container with an sq_contains, which
     ; is every builtin one -- set, frozenset, dict, list, tuple, str, bytes.
     ;
@@ -1617,6 +1611,7 @@ END_FUNC op_contains_op
 ;; arg = 3: pop step, pop stop, pop start
 ;; ============================================================================
 DEF_FUNC_BARE op_build_slice
+    PUBLISH_FRAME
     cmp ecx, 3
     je .bs_three
 
@@ -1671,6 +1666,125 @@ END_FUNC op_build_slice
 ;; Creates a slice(start, stop), calls mp_subscript(obj, slice).
 ;; ============================================================================
 DEF_FUNC op_binary_slice, BSLC_FRAME
+    ; Fast path: exact ASCII str with SmallInt or None start/stop bounds.
+    ; Skips PySliceObject allocation, GC track/untrack, and mp_subscript.
+    mov rax, [r13 - 24]             ; obj
+    V_TEST_PTR rax, rcx
+    ja .bslc_slow
+    extern str_type
+    lea rcx, [rel str_type]
+    cmp [rax + PyObject.ob_type], rcx
+    jne .bslc_slow
+    mov r8, [rax + PyStrObject.ob_size]
+    cmp r8, [rax + PyStrObject.ob_length]
+    jne .bslc_slow                  ; non-ASCII: fall through to str_getslice
+
+    ; Decode start ([r13 - 16]) -> rdi in [0..len]
+    mov rdi, [r13 - 16]
+    V_IS_INT rdi, rcx
+    jae .bslc_start_int
+    lea rcx, [rel none_singleton]
+    cmp rdi, rcx
+    jne .bslc_slow
+    xor edi, edi
+    jmp .bslc_check_stop
+.bslc_start_int:
+    V_TO_I64 rdi
+    test rdi, rdi
+    jns .bslc_start_hi
+    add rdi, r8
+    jns .bslc_check_stop
+    xor edi, edi
+    jmp .bslc_check_stop
+.bslc_start_hi:
+    cmp rdi, r8
+    jle .bslc_check_stop
+    mov rdi, r8
+
+.bslc_check_stop:
+    ; Decode stop ([r13 - 8]) -> rsi in [0..len]
+    mov rsi, [r13 - 8]
+    V_IS_INT rsi, rcx
+    jae .bslc_stop_int
+    lea rcx, [rel none_singleton]
+    cmp rsi, rcx
+    jne .bslc_slow
+    mov rsi, r8
+    jmp .bslc_have_bounds
+.bslc_stop_int:
+    V_TO_I64 rsi
+    test rsi, rsi
+    jns .bslc_stop_hi
+    add rsi, r8
+    jns .bslc_have_bounds
+    xor esi, esi
+    jmp .bslc_have_bounds
+.bslc_stop_hi:
+    cmp rsi, r8
+    jle .bslc_have_bounds
+    mov rsi, r8
+
+.bslc_have_bounds:
+    ; rax = exact ASCII str, r8 = len, rdi = start, rsi = stop.
+    ; start and stop are SmallInt or immortal None (no DECREF required).
+    sub rsi, rdi                    ; rsi = slice_len
+    jle .bslc_str_empty
+    cmp rsi, 1
+    je .bslc_str_one
+    cmp rsi, r8
+    je .bslc_str_full
+
+    ; Substring of length >= 2: allocate via str_new_slice (no rescan).
+    PUBLISH_FRAME
+    mov [rbp - BSLC_OBJ], rax
+    mov rdx, rsi                    ; arg3 = byte length
+    mov rsi, rdi                    ; arg2 = byte start
+    mov rdi, rax                    ; arg1 = parent str
+    extern str_new_slice
+    call str_new_slice
+    sub r13, 16                     ; drop stop, start
+    mov [r13 - 8], rax              ; replace obj with result
+    mov rdi, [rbp - BSLC_OBJ]
+    DECREF_REG_VM rdi
+    leave
+    DISPATCH
+
+.bslc_str_one:
+    ; 1-byte ASCII slice: return immortal str_char_table singleton (pure leaf).
+    movzx ecx, byte [rax + PyStrObject.data + rdi]
+    shl rcx, 6                      ; * STR_CHAR_STRIDE (64)
+    extern str_char_table
+    lea rdx, [rel str_char_table]
+    add rdx, rcx
+    sub r13, 16
+    mov [r13 - 8], rdx
+    DECREF_REG_LEAF rax
+    leave
+    DISPATCH
+
+.bslc_str_full:
+    ; Full slice s[:] of exact str returns s itself (already owned on stack).
+    sub r13, 16
+    leave
+    DISPATCH
+
+.bslc_str_empty:
+    PUBLISH_FRAME
+    mov [rbp - BSLC_OBJ], rax
+    mov rdi, rax
+    xor esi, esi
+    xor edx, edx
+    extern str_new_slice
+    call str_new_slice
+    sub r13, 16
+    mov [r13 - 8], rax
+    mov rdi, [rbp - BSLC_OBJ]
+    DECREF_REG_VM rdi
+    leave
+    DISPATCH
+
+.bslc_slow:
+    PUBLISH_FRAME
 
     ; Pop stop (TOS), start (TOS1), obj (TOS2)
     VPOP rsi                   ; stop Value
@@ -1742,6 +1856,7 @@ END_FUNC op_binary_slice
 ;; Python 3.12: pops stop, start, obj, value from stack.
 ;; ============================================================================
 DEF_FUNC op_store_slice, SSLC_FRAME
+    PUBLISH_FRAME
 
     ; Pop stop (TOS), start (TOS1), obj (TOS2), value (TOS3)
     VPOP rsi                   ; stop Value
@@ -1818,6 +1933,7 @@ END_FUNC op_store_slice
 ;; dict is at stack[-(ecx+2)] relative to current TOS (before pops)
 ;; ============================================================================
 DEF_FUNC op_map_add, 8    ; + 2 pushes at the call; a handler is entered ALIGNED,
+    PUBLISH_FRAME
                           ; so frame + pushes must be 8 mod 16
     push rcx                   ; save oparg
 
@@ -1862,6 +1978,7 @@ DU_KEYV     equ 48          ; key and value, held across dict_set: both are
 DU_VALV     equ 56          ;   borrowed from a table user code can empty
 DU_ORIGN    equ 64          ; the source's dk_nentries when the walk started
 DEF_FUNC op_dict_update
+    PUBLISH_FRAME
     push rbx
     push r14                   ; extra callee-saved
     sub rsp, 64                ; locals + alignment
@@ -2071,6 +2188,7 @@ DM_FUNC     equ 80          ; the callable, for the message
 DM_TEMP     equ 88          ; a dict built from a non-dict mapping, or 0
 DM_TYPE     equ 96          ; the source's type, for the message
 DEF_FUNC op_dict_merge
+    PUBLISH_FRAME
     push rbx
     push r14
     ; 64, not 48: the two pushes above put the first slot at [rbp - 24], so
@@ -2342,6 +2460,7 @@ BSE_COUNT   equ 8
 BSE_SET     equ 16
 BSE_I       equ 24        ; loop index (in frame so set_add/DECREF_V stay 16-aligned)
 DEF_FUNC op_build_set, 24   ; + 0 pushes; a handler is entered ALIGNED, so this is 8 mod 16
+    PUBLISH_FRAME
 
     mov [rbp - BSE_COUNT], rcx           ; save count
 
@@ -2411,6 +2530,7 @@ END_FUNC op_build_set
 ;; Pop TOS (value), add to set.
 ;; ============================================================================
 DEF_FUNC_BARE op_set_add
+    PUBLISH_FRAME
 
     ; TOS = value to add
     VPOP rsi                   ; rsi = value Value
@@ -2447,6 +2567,7 @@ SU_EXC      equ 56        ; current_exception before the iteration started
 SU_ITEM     equ 64        ; item payload held across set_add
 SU_ITAG     equ 72        ; item tag held across set_add
 DEF_FUNC op_set_update
+    PUBLISH_FRAME
     push rbx
     push r14
     sub rsp, 72                ; handler is entered 16-byte aligned; push rbp

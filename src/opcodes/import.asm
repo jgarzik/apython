@@ -46,6 +46,7 @@ OIN_ARG0     equ 72          ; args[0] = name Value (lowest addr)
 OIN_FRAME    equ 72          ; + 0 pushes, entered 16-aligned -> push rbp + 72 = 80 (16-aligned)
 
 DEF_FUNC op_import_name, OIN_FRAME
+    PUBLISH_FRAME
     ; Get module name from co_names[ecx] (payload array: 8-byte stride)
     shl ecx, 3
     LOAD_CO_NAMES rax
@@ -208,6 +209,7 @@ IF2_T2   equ 48             ; to push and pop one at a time
 IF2_FRAME equ 56            ; 40 was the aligned size; +16 keeps the parity
 
 DEF_FUNC op_import_from, IF2_FRAME
+    PUBLISH_FRAME
     ; Get attribute name from co_names[ecx] (payload array: 8-byte stride)
     shl ecx, 3
     LOAD_CO_NAMES rsi

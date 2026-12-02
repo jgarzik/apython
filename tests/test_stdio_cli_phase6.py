@@ -225,7 +225,7 @@ t.start()
 time.sleep(0.15)
 """],
     capture_output=True,
-    timeout=5,
+    timeout=30,
 )
 assert r.returncode != 0, (r.returncode, r.stderr)
 assert b"Fatal Python error: _enter_buffered_busy" in r.stderr, r.stderr

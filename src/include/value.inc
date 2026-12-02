@@ -342,4 +342,45 @@ INT_KIND_GMP  equ 2
     _DECREF_V %1, %2, r15 + ThreadState.ts_tid
 %endmacro
 
+; Leaf-handler form: same as DECREF_V_VM, plus publishes disp_ip = [rbx - 2] on
+; the cold dealloc path so any __del__ finalizer sees the exact instruction
+; offset under lazy publication.  Requires r12 = PyFrame* and rbx = ip + 2.
+%macro DECREF_V_LEAF 2          ; %1 = value, %2 = scratch (clobbered)
+    lea %2, [%1 - 1]
+    cmp %2, [rel v_ptr_max_m1]
+    ja %%skip
+    mov _R32_%+%2, [%1 + PyObject.ob_tid]
+    cmp _R32_%+%2, [r15 + ThreadState.ts_tid]
+    jne %%nonlocal
+    dec dword [%1 + PyObject.ob_ref_local]
+    jnz %%skip
+    lea %2, [rbx - 2]
+    mov [r12 + PyFrame.disp_ip], %2
+%ifnidni %1, rdi
+    mov rdi, %1
+%endif
+    extern obj_decref_local_zero
+    call obj_decref_local_zero
+    jmp %%skip
+%%nonlocal:
+    test _R32_%+%2, _R32_%+%2
+    jz %%skip
+    lea %2, [rbx - 2]
+    mov [r12 + PyFrame.disp_ip], %2
+    push rdi
+    push rdi
+%ifnidni %1, rdi
+    mov rdi, %1
+%endif
+    extern obj_decref_shared_p
+    call obj_decref_shared_p
+    pop rdi
+    pop rdi
+%%skip:
+%endmacro
+
+%macro XDECREF_V_LEAF 2
+    DECREF_V_LEAF %1, %2
+%endmacro
+
 %endif ; VALUE_INC

@@ -1,8 +1,8 @@
 # Assembly Style Guide
 
 Rules, APIs, and conventions for writing x86-64 NASM in this codebase. Read
-`CLAUDE.md` first for architecture context (register convention, free-threaded
-runtime, struct layouts, build commands).
+[ARCHITECTURE.md](ARCHITECTURE.md) first for architecture context (register
+convention, free-threaded runtime, struct layouts, runtime contracts).
 
 This guide covers all of `src/`, including `src/compiler/`. Where
 `src/compiler/` differs, the difference is called out under
@@ -10,10 +10,13 @@ This guide covers all of `src/`, including `src/compiler/`. Where
 
 ## What Is Mechanically Enforced
 
-NASM is invoked with no warning flags (`-f elf64 -I src/include/ -I src/compiler/
--g -F dwarf`). It does not catch 4-byte/8-byte field mismatches, misaligned
-frames, clobbered callee-saved registers, or unchecked error returns.
-`src/compiler/lint.py` enforces these statically and runs inside `make check`.
+NASM promotes its default warnings to hard build errors via `-w+error` (plus
+`-w+label-redef -w-error=label-redef`, keeping `label-redef` non-fatal because
+NASM 2.16.01 misfires on repeated `extern` lines inside macro expansions).
+Because NASM has no type system or ABI model, it still cannot catch 4-byte/8-byte
+field mismatches, misaligned frames, clobbered callee-saved registers, or
+unchecked error returns. `src/compiler/lint.py` enforces these statically and
+runs inside `make check`.
 
 ### Tree-Wide Checks (all hand-written `.asm` files)
 
@@ -21,6 +24,7 @@ frames, clobbered callee-saved registers, or unchecked error returns.
 |------|-------|----------|
 | A `resd 1` field is read into a **32-bit** register | `check_field_widths` | error |
 | No `DEF_FUNC*` while a data section is current | `check_section` | error |
+| Use `alignb`, never `align`, inside `section .bss` | `check_bss_align` | error |
 | Every global reference is `[rel sym]`, never a bare `[sym]` | `check_rel` | error |
 | Every `END_FUNC` has a matching `DEF_FUNC*`, and vice versa | `check_markers` | error |
 | A `global X` has a definition of `X` in the same file | `check_exports` | error |
@@ -44,7 +48,8 @@ frames, clobbered callee-saved registers, or unchecked error returns.
 | Every opcode handler that `VPOP`s and `RAISE`s balances refcount cleanup against `PyFrame.disp_sp` | `check_unwind_balance` | ratchet |
 | Every function has a `;;` docblock containing a `->` signature line | `check_docblocks` | error |
 | No legacy split-value `(payload, tag)` macros (`V_PACK`, `V_UNPACK`, `*_VAL`, etc.) or `TAG_*` constants in `.asm` or `.inc` | `check_no_split_value` | error |
-| No opcode handler writes pinned `r15` (`ThreadState*`); no non-handler invokes `*_VM` / `LOAD_CO_NAMES` or reads `[r15 + ThreadState.*]` without setting `r15` | `check_handler_vm_regs` | error |
+| No opcode handler writes pinned `r15` (`ThreadState*`); no non-handler invokes `*_VM` / `*_LEAF` / `LOAD_CO_NAMES` or reads `[r15 + ThreadState.*]` without setting `r15` | `check_handler_vm_regs` | error |
+| `DISPATCH` never writes `disp_ip`/`disp_sp`; `eval_hook_thunk` and every non-leaf handler execute `PUBLISH_FRAME` (or `CHECK_EVAL_SIGNALS`) before any `call`/`RAISE`/`ERR_*_JUMP`/`*_VM` decref | `check_lazy_publish` | error |
 
 Lint's reach depends on structure: `DEF_FUNC*` and `END_FUNC` must sit flush at
 column 0, and every function must have a matching `END_FUNC`.
@@ -477,14 +482,19 @@ explaining why the check is deferred or unnecessary.
 | `ERR_DICT_GET .fail` / `ERR_DICT_IDX .fail` | Anywhere | Check `dict_get` / `dict_get_index` failure (`rdx == -2`) without reading `gs` on misses |
 | `RAISE exc_type, "msg"` | Handlers only | Jump into `eval_exception_unwind` (never returns) |
 | `ERR_NULL_JUMP` / `ERR_PENDING_JUMP` / `ERR_M1_JUMP` / `ERR_DICT_*_JUMP` | Handlers only | Jump directly into `eval_exception_unwind` when callee failed |
+| `PUBLISH_FRAME [scratch]` | Handlers only | Publish `disp_ip = rbx - 2` and `disp_sp = r13` lazily before any `VPOP`, `call`, `RAISE`, or `*_VM` decref |
 | `PUBLISH_SP` / `PUBLISH_IP` | Handlers only | Sync `r13` / `rbx` into `PyFrame.disp_sp` / `disp_ip` before a `RAISE` |
 | `DUNDER_EXC_SAVE slot` / `DUNDER_RAISED slot, .lbl` | Anywhere | Snapshot `gs:ThreadState.current_exception` and branch if a call raised a new exception |
 
-### Handler Unwind Balance (`check_unwind_balance`)
+### Handler Unwind Balance (`check_unwind_balance`) & Lazy State Publication (`check_lazy_publish`)
 
-`DISPATCH` publishes `r13` into `PyFrame.disp_sp` before each handler runs, and
-`eval_exception_unwind` decrefs every slot up to `disp_sp`. A handler that
-`VPOP`s operands must follow one of two rules on any `RAISE` path:
+`DISPATCH` does **not** store `PyFrame.disp_ip`/`disp_sp` on every bytecode.
+Pure-leaf handlers and specialized fast paths skip both stores completely (using
+`DECREF_V_LEAF` / `XDECREF_V_LEAF` / `DECREF_REG_LEAF` so cold refcount-zero
+deallocs still publish `disp_ip = rbx - 2`). `eval_hook_thunk`, `CHECK_EVAL_SIGNALS`,
+and non-leaf handlers execute `PUBLISH_FRAME` before any `VPOP`, `call`, or `RAISE`.
+Once published, `eval_exception_unwind` decrefs every slot up to `disp_sp`, so a
+handler that `VPOP`s operands must follow one of two rules on any `RAISE` path:
 
 - **Rule A:** Do not decref the popped operand and do not republish `r13` — the
   unwinder releases it.
@@ -567,6 +577,7 @@ See `valuebox.md` for the 64-bit NaN-boxed encoding.
 | `INCREF_V value, scratch` | Any Value; no-op unless non-NULL pointer |
 | `DECREF_V value, scratch` | Any Value; NULL-safe, BRC-aware |
 | `XDECREF_V value, scratch` | Alias of `DECREF_V` for readability at nullable sites |
+| `DECREF_V_LEAF value, scratch` / `DECREF_REG_LEAF reg` | Pure-leaf opcode handlers (no prior `PUBLISH_FRAME`; `r12 == PyFrame*` and `rbx == ip + 2` intact): publishes `disp_ip` only on cold refcount-zero dealloc |
 
 - **`INCREF` does not check for NULL or immediates.** Use `INCREF_V` for
   arbitrary Values or `call obj_incref` for nullable pointers.

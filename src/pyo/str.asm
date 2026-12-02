@@ -2255,9 +2255,12 @@ DEF_FUNC str_getslice, SGS_FRAME
     mov rax, r12
     sub rax, [rbp - SGS_START]
     jle .sgs_empty
+    mov rcx, [rbp - SGS_STEP]
+    cmp rcx, 1
+    je .sgs_have_len
     dec rax
     xor edx, edx
-    div qword [rbp - SGS_STEP]
+    div rcx
     inc rax
     jmp .sgs_have_len
 .sgs_empty:
@@ -2268,6 +2271,13 @@ DEF_FUNC str_getslice, SGS_FRAME
     ; A contiguous slice is a byte range, so it can be copied whole.
     cmp qword [rbp - SGS_STEP], 1
     jne .sgs_general
+    mov rcx, [rbp - SGS_LEN]
+    test rcx, rcx
+    jz .sgs_step1_empty
+    ; ASCII fast path: codepoint offsets == byte offsets, skip str_cp_offset.
+    mov rax, [rbx + PyStrObject.ob_size]
+    cmp rax, [rbx + PyStrObject.ob_length]
+    je .sgs_step1_ascii
     mov rdi, rbx
     mov rsi, [rbp - SGS_START]
     call str_cp_offset
@@ -2277,10 +2287,34 @@ DEF_FUNC str_getslice, SGS_FRAME
     add rsi, [rbp - SGS_LEN]
     call str_cp_offset
     sub rax, r12
+    cmp qword [rbp - SGS_LEN], 1
+    je .sgs_step1_one
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, rax
+    call str_new_slice
+    jmp .sgs_ret
+.sgs_step1_ascii:
+    mov r12, [rbp - SGS_START]
+    mov rax, rcx                    ; byte length == codepoint length
+    cmp rcx, 1
+    je .sgs_step1_one
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, rax
+    call str_new_slice
+    jmp .sgs_ret
+.sgs_step1_one:
     lea rdi, [rbx + PyStrObject.data]
     add rdi, r12
     mov rsi, rax
     call str_new                ; str_new, so that s[i:i+1] is s[i]
+    jmp .sgs_ret
+.sgs_step1_empty:
+    mov rdi, rbx
+    xor esi, esi
+    xor edx, edx
+    call str_new_slice
     jmp .sgs_ret
 
 .sgs_general:
