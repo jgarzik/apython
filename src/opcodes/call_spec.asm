@@ -57,7 +57,7 @@ extern op_call
 section .text
 
 ;; ============================================================================
-;; op_call_py_exact (241) -> nothing; replaces the call sequence with its result
+;; op_call_py_exact_args (241) -> nothing; replaces the call sequence with its result
 ;;
 ;; Guards, in the order that rejects soonest:
 ;;   - no keyword names pending
@@ -79,7 +79,7 @@ section .text
 ;; No frame is allocated here: the fast path spills nothing across calls, and
 ;; the slow path's call to frame_pool_get runs with rsp already 16-byte aligned
 ;; (handlers are entered aligned via jmp, and DEF_FUNC_BARE preserves that).
-DEF_FUNC_BARE op_call_py_exact
+DEF_FUNC_BARE op_call_py_exact_args
     mov r11, [gs:ThreadState.ts_self]   ; one gs load; the rest are base+disp
     ; ecx is the oparg and must survive to .cpe_deopt, so nothing before the
     ; last guard touches rcx.
@@ -271,7 +271,7 @@ DEF_FUNC_BARE op_call_py_exact
 .cpe_deopt:
     mov byte [rbx - 2], OP_CALL
     jmp op_call
-END_FUNC op_call_py_exact
+END_FUNC op_call_py_exact_args
 
 ;; ============================================================================
 ;; eval_inline_resume(r9 = the frame just left, r11 = a deferred exception or 0,

@@ -145,7 +145,7 @@ DEF_FUNC op_call, CL_FRAME
          CO_VARARGS | CO_VARKEYWORDS | CO_GENERATOR | CO_COROUTINE | \
          CO_ASYNC_GENERATOR
     jnz .cl_no_spec
-    mov byte [rbx - 2], OP_CALL_PY_EXACT
+    mov byte [rbx - 2], OP_CALL_PY_EXACT_ARGS
 .cl_no_spec:
 
 

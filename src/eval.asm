@@ -18,12 +18,12 @@ extern op_store_fast
 extern op_load_global
 extern op_load_global_module
 extern op_load_global_builtin
-extern op_load_attr_method
-extern op_load_attr_instance
+extern op_load_attr_method_with_values
+extern op_load_attr_instance_value
 extern op_binary_op_and_int
 extern op_binary_op_or_int
 extern op_binary_op_xor_int
-extern op_binary_op_mod_int
+extern op_binary_op_remainder_int
 extern op_compare_op_float
 extern op_compare_op_float_jump_false
 extern op_compare_op_float_jump_true
@@ -113,27 +113,27 @@ extern op_import_name
 extern op_import_from
 extern op_binary_subscr_list_int
 extern op_unpack_sequence_tuple
-extern op_store_attr_instance
+extern op_store_attr_instance_value
 extern op_store_attr_slot
-extern op_call_py_exact
+extern op_call_py_exact_args
 extern op_load_attr_property
 extern op_unpack_sequence_list
 extern op_binary_subscr_tuple_int
 extern op_store_subscr_list_int
 extern op_binary_op_add_int
-extern op_binary_op_sub_int
+extern op_binary_op_subtract_int
 extern op_compare_op_int
 extern op_compare_op_int_jump_false
 extern op_compare_op_int_jump_true
 extern op_binary_op_add_float
-extern op_binary_op_sub_float
-extern op_binary_op_mul_float
+extern op_binary_op_subtract_float
+extern op_binary_op_multiply_float
 extern op_binary_op_truediv_float
-extern op_binary_op_mul_int
+extern op_binary_op_multiply_int
 extern op_binary_op_floordiv_int
 extern op_binary_op_lshift_int
 extern op_binary_op_rshift_int
-extern op_binary_op_pow_int
+extern op_binary_op_power_int
 extern op_binary_op_truediv_int
 extern op_binary_op_inplace_add_unicode
 extern op_for_iter_list
@@ -1439,25 +1439,25 @@ opcode_table:
     dq op_interpreter_exit   ; 3   = INTERPRETER_EXIT
     dq op_end_for            ; 4   = END_FOR
     dq op_end_send           ; 5   = END_SEND
-    dq op_unimplemented      ; 6
-    dq op_unimplemented      ; 7
-    dq op_unimplemented      ; 8
-    dq op_nop                ; 9   = NOP
-    dq op_unimplemented      ; 10
-    dq op_unary_negative     ; 11  = UNARY_NEGATIVE
-    dq op_unary_not          ; 12  = UNARY_NOT
-    dq op_unimplemented      ; 13
-    dq op_unimplemented      ; 14
-    dq op_unary_invert       ; 15  = UNARY_INVERT
-    dq op_unimplemented      ; 16
-    dq op_unimplemented      ; 17  = RESERVED
-    dq op_unimplemented      ; 18
-    dq op_unimplemented      ; 19
-    dq op_unimplemented      ; 20
-    dq op_unimplemented      ; 21
-    dq op_unimplemented      ; 22
-    dq op_unimplemented      ; 23
-    dq op_unimplemented      ; 24
+    dq op_binary_op_add_float      ; 6   = BINARY_OP_ADD_FLOAT (specialized)
+    dq op_binary_op_add_int        ; 7   = BINARY_OP_ADD_INT (specialized)
+    dq op_unimplemented            ; 8
+    dq op_nop                      ; 9   = NOP
+    dq op_binary_op_inplace_add_unicode ; 10 = BINARY_OP_INPLACE_ADD_UNICODE (specialized)
+    dq op_unary_negative           ; 11  = UNARY_NEGATIVE
+    dq op_unary_not                ; 12  = UNARY_NOT
+    dq op_binary_op_multiply_float ; 13  = BINARY_OP_MULTIPLY_FLOAT (specialized)
+    dq op_binary_op_multiply_int   ; 14  = BINARY_OP_MULTIPLY_INT (specialized)
+    dq op_unary_invert             ; 15  = UNARY_INVERT
+    dq op_binary_op_subtract_float ; 16  = BINARY_OP_SUBTRACT_FLOAT (specialized)
+    dq op_unimplemented            ; 17  = RESERVED
+    dq op_binary_op_subtract_int   ; 18  = BINARY_OP_SUBTRACT_INT (specialized)
+    dq op_unimplemented            ; 19
+    dq op_unimplemented            ; 20
+    dq op_binary_subscr_list_int   ; 21  = BINARY_SUBSCR_LIST_INT (specialized)
+    dq op_binary_subscr_tuple_int  ; 22  = BINARY_SUBSCR_TUPLE_INT (specialized)
+    dq op_call_py_exact_args            ; 23  = CALL_PY_EXACT_ARGS (specialized)
+    dq op_unimplemented            ; 24
     dq op_binary_subscr      ; 25  = BINARY_SUBSCR
     dq op_binary_slice       ; 26  = BINARY_SLICE
     dq op_store_slice        ; 27  = STORE_SLICE
@@ -1490,14 +1490,14 @@ opcode_table:
     dq op_end_async_for      ; 54  = END_ASYNC_FOR
     dq op_cleanup_throw      ; 55  = CLEANUP_THROW
     dq op_unimplemented      ; 56
-    dq op_unimplemented      ; 57
-    dq op_unimplemented      ; 58
+    dq op_compare_op_float   ; 57  = COMPARE_OP_FLOAT (specialized)
+    dq op_compare_op_int     ; 58  = COMPARE_OP_INT (specialized)
     dq op_unimplemented      ; 59
     dq op_store_subscr       ; 60  = STORE_SUBSCR
     dq op_delete_subscr      ; 61  = DELETE_SUBSCR
-    dq op_unimplemented      ; 62
+    dq op_for_iter_list      ; 62  = FOR_ITER_LIST (specialized)
     dq op_unimplemented      ; 63
-    dq op_unimplemented      ; 64
+    dq op_for_iter_range     ; 64  = FOR_ITER_RANGE (specialized)
     dq op_unimplemented      ; 65
     dq op_unimplemented      ; 66
     dq op_unimplemented      ; 67
@@ -1506,16 +1506,16 @@ opcode_table:
     dq op_unimplemented      ; 70
     dq op_load_build_class   ; 71  = LOAD_BUILD_CLASS
     dq op_unimplemented      ; 72
-    dq op_unimplemented      ; 73
+    dq op_load_attr_instance_value ; 73 = LOAD_ATTR_INSTANCE_VALUE (specialized)
     dq op_load_assertion_error ; 74  = LOAD_ASSERTION_ERROR
     dq op_return_generator   ; 75  = RETURN_GENERATOR
     dq op_unimplemented      ; 76
-    dq op_unimplemented      ; 77
+    dq op_load_attr_property ; 77  = LOAD_ATTR_PROPERTY (specialized)
     dq op_unimplemented      ; 78
     dq op_unimplemented      ; 79
     dq op_unimplemented      ; 80
     dq op_unimplemented      ; 81
-    dq op_unimplemented      ; 82
+    dq op_load_attr_method_with_values ; 82 = LOAD_ATTR_METHOD_WITH_VALUES (specialized)
     dq op_return_value       ; 83  = RETURN_VALUE
     dq op_unimplemented      ; 84
     dq op_setup_annotations  ; 85  = SETUP_ANNOTATIONS
@@ -1544,9 +1544,9 @@ opcode_table:
     dq op_import_name        ; 108 = IMPORT_NAME
     dq op_import_from        ; 109 = IMPORT_FROM
     dq op_jump_forward       ; 110 = JUMP_FORWARD
-    dq op_unimplemented      ; 111
-    dq op_unimplemented      ; 112
-    dq op_unimplemented      ; 113
+    dq op_load_global_builtin ; 111 = LOAD_GLOBAL_BUILTIN (specialized)
+    dq op_load_global_module  ; 112 = LOAD_GLOBAL_MODULE (specialized)
+    dq op_store_attr_instance_value ; 113 = STORE_ATTR_INSTANCE_VALUE (specialized)
     dq op_pop_jump_if_false  ; 114 = POP_JUMP_IF_FALSE
     dq op_pop_jump_if_true   ; 115 = POP_JUMP_IF_TRUE
     dq op_load_global        ; 116 = LOAD_GLOBAL
@@ -1581,7 +1581,7 @@ opcode_table:
     dq op_list_append        ; 145 = LIST_APPEND
     dq op_set_add            ; 146 = SET_ADD
     dq op_map_add            ; 147 = MAP_ADD
-    dq op_unimplemented      ; 148
+    dq op_store_attr_slot    ; 148 = STORE_ATTR_SLOT (specialized)
     dq op_copy_free_vars     ; 149 = COPY_FREE_VARS
     dq op_yield_value        ; 150 = YIELD_VALUE
     dq op_resume             ; 151 = RESUME
@@ -1593,13 +1593,13 @@ opcode_table:
     dq op_build_string       ; 157 = BUILD_STRING
     dq op_unimplemented      ; 158
     dq op_unimplemented      ; 159
-    dq op_unimplemented      ; 160
-    dq op_unimplemented      ; 161
+    dq op_store_subscr_list_int ; 160 = STORE_SUBSCR_LIST_INT (specialized)
+    dq op_unpack_sequence_list ; 161 = UNPACK_SEQUENCE_LIST (specialized)
     dq op_list_extend        ; 162 = LIST_EXTEND
     dq op_set_update         ; 163 = SET_UPDATE
     dq op_dict_merge         ; 164 = DICT_MERGE
     dq op_dict_update        ; 165 = DICT_UPDATE
-    dq op_unimplemented      ; 166
+    dq op_unpack_sequence_tuple ; 166 = UNPACK_SEQUENCE_TUPLE (specialized)
     dq op_unimplemented      ; 167
     dq op_unimplemented      ; 168
     dq op_unimplemented      ; 169
@@ -1633,50 +1633,50 @@ opcode_table:
     dq op_unimplemented      ; 197
     dq op_unimplemented      ; 198
     dq op_unimplemented      ; 199
-    dq op_load_global_module ; 200 = LOAD_GLOBAL_MODULE (IC)
-    dq op_load_global_builtin ; 201 = LOAD_GLOBAL_BUILTIN (IC)
-    dq op_unimplemented      ; 202
-    dq op_load_attr_method   ; 203 = LOAD_ATTR_METHOD (IC)
-    dq op_load_attr_instance ; 204 = LOAD_ATTR_INSTANCE (inline cache)
-    dq op_unimplemented      ; 205
-    dq op_unimplemented      ; 206
-    dq op_unimplemented      ; 207
-    dq op_unimplemented      ; 208
-    dq op_compare_op_int     ; 209 = COMPARE_OP_INT (specialized)
-    dq op_unimplemented      ; 210
-    dq op_binary_op_add_int  ; 211 = BINARY_OP_ADD_INT (specialized)
-    dq op_binary_op_sub_int  ; 212 = BINARY_OP_SUBTRACT_INT (specialized)
-    dq op_for_iter_list      ; 213 = FOR_ITER_LIST (specialized)
-    dq op_for_iter_range     ; 214 = FOR_ITER_RANGE (specialized)
-    dq op_compare_op_int_jump_false ; 215 = COMPARE_OP_INT_JUMP_FALSE (superinstruction)
-    dq op_compare_op_int_jump_true  ; 216 = COMPARE_OP_INT_JUMP_TRUE (superinstruction)
-    dq op_binary_op_add_float    ; 217 = BINARY_OP_ADD_FLOAT (specialized)
-    dq op_binary_op_sub_float    ; 218 = BINARY_OP_SUB_FLOAT (specialized)
-    dq op_binary_op_mul_float    ; 219 = BINARY_OP_MUL_FLOAT (specialized)
-    dq op_binary_op_truediv_float ; 220 = BINARY_OP_TRUEDIV_FLOAT (specialized)
-    dq op_binary_op_mul_int      ; 221 = BINARY_OP_MULTIPLY_INT (specialized)
-    dq op_binary_op_floordiv_int ; 222 = BINARY_OP_FLOORDIV_INT (specialized)
-    dq op_compare_op_float   ; 223 = COMPARE_OP_FLOAT (IC)
-    dq op_compare_op_float_jump_false ; 224 = fused with POP_JUMP_IF_FALSE
-    dq op_compare_op_float_jump_true  ; 225 = fused with POP_JUMP_IF_TRUE
-    dq op_binary_op_and_int  ; 226 = BINARY_OP_AND_INT (specialized)
-    dq op_binary_op_or_int   ; 227 = BINARY_OP_OR_INT (specialized)
-    dq op_binary_op_xor_int  ; 228 = BINARY_OP_XOR_INT (specialized)
-    dq op_binary_op_mod_int  ; 229 = BINARY_OP_REMAINDER_INT (specialized)
-    dq op_binary_op_lshift_int ; 230 = BINARY_OP_LSHIFT_INT (specialized)
-    dq op_binary_op_rshift_int ; 231 = BINARY_OP_RSHIFT_INT (specialized)
-    dq op_binary_op_pow_int  ; 232 = BINARY_OP_POWER_INT (specialized)
-    dq op_binary_op_truediv_int ; 233 = BINARY_OP_TRUEDIV_INT (specialized)
-    dq op_binary_op_inplace_add_unicode ; 234 = BINARY_OP_INPLACE_ADD_UNICODE
-    dq op_binary_subscr_list_int ; 235
-    dq op_binary_subscr_tuple_int ; 236
-    dq op_store_subscr_list_int ; 237
-    dq op_unpack_sequence_tuple ; 238
-    dq op_unpack_sequence_list ; 239
-    dq op_store_attr_instance ; 240
-    dq op_call_py_exact     ; 241
-    dq op_load_attr_property ; 242
-    dq op_store_attr_slot   ; 243
+    dq op_binary_op_truediv_float   ; 200 = BINARY_OP_TRUEDIV_FLOAT (apython-only)
+    dq op_binary_op_floordiv_int    ; 201 = BINARY_OP_FLOORDIV_INT (apython-only)
+    dq op_binary_op_and_int         ; 202 = BINARY_OP_AND_INT (apython-only)
+    dq op_binary_op_or_int          ; 203 = BINARY_OP_OR_INT (apython-only)
+    dq op_binary_op_xor_int         ; 204 = BINARY_OP_XOR_INT (apython-only)
+    dq op_binary_op_remainder_int   ; 205 = BINARY_OP_REMAINDER_INT (apython-only)
+    dq op_binary_op_lshift_int      ; 206 = BINARY_OP_LSHIFT_INT (apython-only)
+    dq op_binary_op_rshift_int      ; 207 = BINARY_OP_RSHIFT_INT (apython-only)
+    dq op_binary_op_power_int         ; 208 = BINARY_OP_POWER_INT (apython-only)
+    dq op_binary_op_truediv_int     ; 209 = BINARY_OP_TRUEDIV_INT (apython-only)
+    dq op_compare_op_int_jump_false     ; 210 = COMPARE_OP_INT_JUMP_FALSE (superinstruction)
+    dq op_compare_op_int_jump_true      ; 211 = COMPARE_OP_INT_JUMP_TRUE (superinstruction)
+    dq op_compare_op_float_jump_false   ; 212 = COMPARE_OP_FLOAT_JUMP_FALSE (superinstruction)
+    dq op_compare_op_float_jump_true    ; 213 = COMPARE_OP_FLOAT_JUMP_TRUE (superinstruction)
+    dq op_unimplemented      ; 214
+    dq op_unimplemented      ; 215
+    dq op_unimplemented      ; 216
+    dq op_unimplemented      ; 217
+    dq op_unimplemented      ; 218
+    dq op_unimplemented      ; 219
+    dq op_unimplemented      ; 220
+    dq op_unimplemented      ; 221
+    dq op_unimplemented      ; 222
+    dq op_unimplemented      ; 223
+    dq op_unimplemented      ; 224
+    dq op_unimplemented      ; 225
+    dq op_unimplemented      ; 226
+    dq op_unimplemented      ; 227
+    dq op_unimplemented      ; 228
+    dq op_unimplemented      ; 229
+    dq op_unimplemented      ; 230
+    dq op_unimplemented      ; 231
+    dq op_unimplemented      ; 232
+    dq op_unimplemented      ; 233
+    dq op_unimplemented      ; 234
+    dq op_unimplemented      ; 235
+    dq op_unimplemented      ; 236
+    dq op_unimplemented      ; 237
+    dq op_unimplemented      ; 238
+    dq op_unimplemented      ; 239
+    dq op_unimplemented      ; 240
+    dq op_unimplemented      ; 241
+    dq op_unimplemented      ; 242
+    dq op_unimplemented      ; 243
     dq op_unimplemented      ; 244
     dq op_unimplemented      ; 245
     dq op_unimplemented      ; 246

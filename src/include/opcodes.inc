@@ -158,22 +158,86 @@ CMP_NE equ 3
 CMP_GT equ 4
 CMP_GE equ 5
 
-; apython's own specialized opcodes.
+; ============================================================================
+; CPython-matching specialized opcodes (renumbered to CPython 3.12 values)
 ;
 ; The interpreter rewrites a generic opcode into one of these on first
 ; execution once it observes the site's operand types.  They occupy numbers
-; CPython 3.12 leaves unused, never appear in compiled bytecode or .pyc files,
-; and have all-zero op_meta rows, so each specialized opcode must occupy
-; EXACTLY as many bytes as the generic opcode it replaces.
-OP_BINARY_SUBSCR_LIST_INT    equ 235
-OP_BINARY_SUBSCR_TUPLE_INT   equ 236
-OP_STORE_SUBSCR_LIST_INT     equ 237
-OP_UNPACK_SEQUENCE_TUPLE     equ 238
-OP_UNPACK_SEQUENCE_LIST      equ 239
-OP_STORE_ATTR_INSTANCE       equ 240
-OP_CALL_PY_EXACT             equ 241
-OP_LOAD_ATTR_PROPERTY        equ 242
-OP_STORE_ATTR_SLOT           equ 243
+; CPython 3.12 uses for specialization, never appear in compiled bytecode or
+; .pyc files, and have all-zero op_meta rows, so each specialized opcode must
+; occupy EXACTLY as many bytes as the generic opcode it replaces.
+; ============================================================================
+
+; BINARY_OP specializations (replace BINARY_OP, 3 bytes, 1 CACHE)
+OP_BINARY_OP_ADD_FLOAT       equ 6
+OP_BINARY_OP_ADD_INT         equ 7
+OP_BINARY_OP_MULTIPLY_FLOAT  equ 13
+OP_BINARY_OP_MULTIPLY_INT    equ 14
+OP_BINARY_OP_SUBTRACT_FLOAT  equ 16
+OP_BINARY_OP_SUBTRACT_INT    equ 18
+
+; BINARY_OP INPLACE_ADD_UNICODE (replace BINARY_OP, 4 bytes, 3 CACHE)
+OP_BINARY_OP_INPLACE_ADD_UNICODE equ 10
+
+; BINARY_SUBSCR specializations (replace BINARY_SUBSCR, 3 bytes, 0 CACHE)
+OP_BINARY_SUBSCR_LIST_INT    equ 21
+OP_BINARY_SUBSCR_TUPLE_INT   equ 22
+
+; CALL specialization (replace CALL, 3 bytes, 3 CACHE)
+OP_CALL_PY_EXACT_ARGS        equ 23
+
+; COMPARE_OP specializations (replace COMPARE_OP, 3 bytes, 1 CACHE)
+OP_COMPARE_OP_FLOAT          equ 57
+OP_COMPARE_OP_INT            equ 58
+
+; FOR_ITER specializations (replace FOR_ITER, 3 bytes, 0 CACHE)
+OP_FOR_ITER_LIST             equ 62
+OP_FOR_ITER_RANGE            equ 64
+
+; LOAD_ATTR specializations (replace LOAD_ATTR, 3 bytes, 9 CACHE)
+OP_LOAD_ATTR_INSTANCE_VALUE  equ 73
+OP_LOAD_ATTR_PROPERTY        equ 77
+OP_LOAD_ATTR_METHOD_WITH_VALUES equ 82
+
+; LOAD_GLOBAL specializations (replace LOAD_GLOBAL, 3 bytes, 1 CACHE)
+OP_LOAD_GLOBAL_BUILTIN       equ 111
+OP_LOAD_GLOBAL_MODULE        equ 112
+
+; STORE_ATTR specializations (replace STORE_ATTR, 3 bytes, 4 CACHE)
+OP_STORE_ATTR_INSTANCE_VALUE equ 113
+OP_STORE_ATTR_SLOT           equ 148
+
+; STORE_SUBSCR specialization (replace STORE_SUBSCR, 3 bytes, 0 CACHE)
+OP_STORE_SUBSCR_LIST_INT     equ 160
+
+; UNPACK_SEQUENCE specializations (replace UNPACK_SEQUENCE, 3 bytes, 0 CACHE)
+OP_UNPACK_SEQUENCE_LIST      equ 161
+OP_UNPACK_SEQUENCE_TUPLE     equ 166
+
+; ============================================================================
+; apython-only specialized opcodes and fused superinstructions
+;
+; These occupy slots 200..213.  They are apython extensions that never appear
+; in CPython bytecode, and have all-zero op_meta rows.
+; ============================================================================
+
+; BINARY_OP fused superinstructions (3 bytes, 1 CACHE)
+OP_BINARY_OP_TRUEDIV_FLOAT   equ 200
+OP_BINARY_OP_FLOORDIV_INT    equ 201
+OP_BINARY_OP_AND_INT         equ 202
+OP_BINARY_OP_OR_INT          equ 203
+OP_BINARY_OP_XOR_INT         equ 204
+OP_BINARY_OP_REMAINDER_INT   equ 205
+OP_BINARY_OP_LSHIFT_INT      equ 206
+OP_BINARY_OP_RSHIFT_INT      equ 207
+OP_BINARY_OP_POWER_INT       equ 208
+OP_BINARY_OP_TRUEDIV_INT     equ 209
+
+; COMPARE_OP fused with POP_JUMP (variable size, superinstruction)
+OP_COMPARE_OP_INT_JUMP_FALSE equ 210
+OP_COMPARE_OP_INT_JUMP_TRUE  equ 211
+OP_COMPARE_OP_FLOAT_JUMP_FALSE equ 212
+OP_COMPARE_OP_FLOAT_JUMP_TRUE equ 213
 
 ; MAKE_FUNCTION flags
 MAKE_FUNC_DEFAULTS  equ 0x01

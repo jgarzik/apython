@@ -33,7 +33,7 @@ extern op_compare_op
 section .text
 
 ;; ============================================================================
-;; op_binary_op_add_int (211) -> nothing; pushes the sum and dispatches
+;; op_binary_op_add_int (7) -> nothing; pushes the sum and dispatches
 ;;
 ;; Guard: both TOS and TOS1 must be SmallInt (tag-based).
 ;; On guard failure: deopt back to BINARY_OP (122).
@@ -65,13 +65,13 @@ DEF_FUNC_BARE op_binary_op_add_int
 END_FUNC op_binary_op_add_int
 
 ;; ============================================================================
-;; op_binary_op_sub_int (212) -> nothing; pushes the difference and dispatches
+;; op_binary_op_subtract_int (18) -> nothing; pushes the difference and dispatches
 ;;
 ;; Guard: both TOS and TOS1 must be SmallInt (tag-based).
 ;; On guard failure: deopt back to BINARY_OP (122).
 ;; Followed by 1 CACHE entry (2 bytes).
 ;; ============================================================================
-DEF_FUNC_BARE op_binary_op_sub_int
+DEF_FUNC_BARE op_binary_op_subtract_int
     INT_PAIR_OR_DEOPT .sub_int_deopt
     sub rdx, rax
     add rdx, [rel v_int_bias]
@@ -84,10 +84,10 @@ DEF_FUNC_BARE op_binary_op_sub_int
     mov byte [rbx - 2], 122
     sub rbx, 2
     DISPATCH
-END_FUNC op_binary_op_sub_int
+END_FUNC op_binary_op_subtract_int
 
 ;; ============================================================================
-;; op_binary_op_add_float (217) -> nothing; pushes the sum and dispatches
+;; op_binary_op_add_float (6) -> nothing; pushes the sum and dispatches
 ;;
 ;; Guard: both TOS and TOS1 must be TAG_FLOAT.
 ;; On guard failure: deopt back to BINARY_OP (122).
@@ -109,9 +109,9 @@ DEF_FUNC_BARE op_binary_op_add_float
 END_FUNC op_binary_op_add_float
 
 ;; ============================================================================
-;; op_binary_op_sub_float (218) -> nothing; pushes the difference and dispatches
+;; op_binary_op_subtract_float (16) -> nothing; pushes the difference and dispatches
 ;; ============================================================================
-DEF_FUNC_BARE op_binary_op_sub_float
+DEF_FUNC_BARE op_binary_op_subtract_float
     FLOAT_PAIR_OR_DEOPT_M .sub_float_deopt
     subsd xmm0, xmm1
     movq rax, xmm0
@@ -124,12 +124,12 @@ DEF_FUNC_BARE op_binary_op_sub_float
     mov byte [rbx - 2], 122
     sub rbx, 2
     DISPATCH
-END_FUNC op_binary_op_sub_float
+END_FUNC op_binary_op_subtract_float
 
 ;; ============================================================================
-;; op_binary_op_mul_float (219) -> nothing; pushes the product and dispatches
+;; op_binary_op_multiply_float (13) -> nothing; pushes the product and dispatches
 ;; ============================================================================
-DEF_FUNC_BARE op_binary_op_mul_float
+DEF_FUNC_BARE op_binary_op_multiply_float
     FLOAT_PAIR_OR_DEOPT_M .mul_float_deopt
     mulsd xmm0, xmm1
     movq rax, xmm0
@@ -142,10 +142,10 @@ DEF_FUNC_BARE op_binary_op_mul_float
     mov byte [rbx - 2], 122
     sub rbx, 2
     DISPATCH
-END_FUNC op_binary_op_mul_float
+END_FUNC op_binary_op_multiply_float
 
 ;; ============================================================================
-;; op_binary_op_truediv_float (220) -> nothing; pushes the quotient and dispatches
+;; op_binary_op_truediv_float (200) -> nothing; pushes the quotient and dispatches
 ;; ============================================================================
 DEF_FUNC_BARE op_binary_op_truediv_float
     FLOAT_PAIR_OR_DEOPT_M .truediv_float_deopt
@@ -170,13 +170,13 @@ DEF_FUNC_BARE op_binary_op_truediv_float
 END_FUNC op_binary_op_truediv_float
 
 ;; ============================================================================
-;; op_binary_op_mul_int (221) -> nothing; pushes the product and dispatches
+;; op_binary_op_multiply_int (14) -> nothing; pushes the product and dispatches
 ;;
 ;; Guard: both TOS and TOS1 must be SmallInt.
 ;; On guard failure: deopt back to BINARY_OP (122).
 ;; Followed by 1 CACHE entry (2 bytes).
 ;; ============================================================================
-DEF_FUNC_BARE op_binary_op_mul_int
+DEF_FUNC_BARE op_binary_op_multiply_int
     INT_PAIR_OR_DEOPT .mul_int_deopt
     ; Multiply is the first of these that has to decode: the product of two
     ; biased Values is not the biased product.  One `sub` a side.
@@ -194,10 +194,10 @@ DEF_FUNC_BARE op_binary_op_mul_int
     mov byte [rbx - 2], 122
     sub rbx, 2
     DISPATCH
-END_FUNC op_binary_op_mul_int
+END_FUNC op_binary_op_multiply_int
 
 ;; ============================================================================
-;; op_binary_op_floordiv_int (222) -> nothing; pushes the quotient and dispatches
+;; op_binary_op_floordiv_int (201) -> nothing; pushes the quotient and dispatches
 ;;
 ;; Guard: both TOS and TOS1 must be SmallInt, right != 0.
 ;; On guard failure: deopt back to BINARY_OP (122).
@@ -232,7 +232,7 @@ DEF_FUNC_BARE op_binary_op_floordiv_int
 END_FUNC op_binary_op_floordiv_int
 
 ;; ============================================================================
-;; op_compare_op_int (209) -> nothing; pushes the bool and dispatches
+;; op_compare_op_int (58) -> nothing; pushes the bool and dispatches
 ;;
 ;; Guard: both TOS and TOS1 must be SmallInt (tag-based).
 ;; On guard failure: deopt back to COMPARE_OP (107).
@@ -277,7 +277,7 @@ int_cmp_result:
 section .text
 
 ;; ============================================================================
-;; op_compare_op_int (209) -> nothing; replaces the pair with a bool
+;; op_compare_op_int (58) -> nothing; replaces the pair with a bool
 ;;
 ;; ecx = arg (comparison op = arg >> 4).  Followed by 1 CACHE entry.
 ;; On guard failure: deopt back to COMPARE_OP (107).
@@ -307,7 +307,7 @@ DEF_FUNC_BARE op_compare_op_int
 END_FUNC op_compare_op_int
 
 ;; ============================================================================
-;; op_binary_op_and_int (226) -> nothing; pushes the result and dispatches
+;; op_binary_op_and_int (202) -> nothing; pushes the result and dispatches
 ;;
 ;; Guard: both operands TAG_SMALLINT.  There is no overflow arm -- see the
 ;; note on .binop_try_smallint_and above for why a bitwise op on two
@@ -329,7 +329,7 @@ DEF_FUNC_BARE op_binary_op_and_int
 END_FUNC op_binary_op_and_int
 
 ;; ============================================================================
-;; op_binary_op_or_int (227) -> nothing; pushes the result and dispatches
+;; op_binary_op_or_int (203) -> nothing; pushes the result and dispatches
 ;;
 ;; Guard: both operands TAG_SMALLINT.  There is no overflow arm -- see the
 ;; note on .binop_try_smallint_and above for why a bitwise op on two
@@ -351,7 +351,7 @@ DEF_FUNC_BARE op_binary_op_or_int
 END_FUNC op_binary_op_or_int
 
 ;; ============================================================================
-;; op_binary_op_xor_int (228) -> nothing; pushes the result and dispatches
+;; op_binary_op_xor_int (204) -> nothing; pushes the result and dispatches
 ;;
 ;; Guard: both operands TAG_SMALLINT.  There is no overflow arm -- see the
 ;; note on .binop_try_smallint_and above for why a bitwise op on two
@@ -373,7 +373,7 @@ DEF_FUNC_BARE op_binary_op_xor_int
 END_FUNC op_binary_op_xor_int
 
 ;; ============================================================================
-;; op_binary_op_mod_int (229) -> nothing; pushes the result and dispatches
+;; op_binary_op_remainder_int (205) -> nothing; pushes the result and dispatches
 ;;
 ;; Guards: both operands TAG_SMALLINT, and a non-zero divisor -- a zero one
 ;; deopts so the generic path raises ZeroDivisionError.
@@ -386,7 +386,7 @@ END_FUNC op_binary_op_xor_int
 ;; INT64_MIN / -1 would fault, but neither operand can be INT64_MIN: an
 ;; immediate is inside +-2^50.
 ;; ============================================================================
-DEF_FUNC_BARE op_binary_op_mod_int
+DEF_FUNC_BARE op_binary_op_remainder_int
     INT_PAIR_OR_DEOPT .mod_int_deopt
     sub rax, [rel v_int_bias]
     jz .mod_int_deopt           ; zero divisor: let the generic path raise
@@ -411,10 +411,10 @@ DEF_FUNC_BARE op_binary_op_mod_int
     mov byte [rbx - 2], 122
     sub rbx, 2
     DISPATCH
-END_FUNC op_binary_op_mod_int
+END_FUNC op_binary_op_remainder_int
 
 ;; ============================================================================
-;; op_binary_op_lshift_int (230) -> nothing; pushes the result and dispatches
+;; op_binary_op_lshift_int (206) -> nothing; pushes the result and dispatches
 ;;
 ;; Guards: both operands immediates, a shift count in [0, 51), and no bits
 ;; lost off the top.  A count of 51 or more cannot fit even a left operand of
@@ -449,7 +449,7 @@ DEF_FUNC_BARE op_binary_op_lshift_int
 END_FUNC op_binary_op_lshift_int
 
 ;; ============================================================================
-;; op_binary_op_rshift_int (231) -> nothing; pushes the result and dispatches
+;; op_binary_op_rshift_int (207) -> nothing; pushes the result and dispatches
 ;;
 ;; Guards: both operands immediates and a shift count in [0, 64).  `sar`
 ;; floors, which is what Python's `>>` does, and the result cannot leave the
@@ -474,7 +474,7 @@ DEF_FUNC_BARE op_binary_op_rshift_int
 END_FUNC op_binary_op_rshift_int
 
 ;; ============================================================================
-;; op_binary_op_pow_int (232) -> nothing; pushes the result and dispatches
+;; op_binary_op_power_int (208) -> nothing; pushes the result and dispatches
 ;;
 ;; Guards: both operands immediates, a non-negative exponent below 64, and no
 ;; overflow in the squaring.  A negative exponent answers a float and belongs
@@ -484,7 +484,7 @@ END_FUNC op_binary_op_rshift_int
 ;; in a squaring whose value would never have been used cannot send a result
 ;; that fitted to GMP.
 ;; ============================================================================
-DEF_FUNC_BARE op_binary_op_pow_int
+DEF_FUNC_BARE op_binary_op_power_int
     INT_PAIR_OR_DEOPT .pow_int_deopt
     sub rax, [rel v_int_bias]   ; the exponent
     js .pow_int_deopt
@@ -516,10 +516,10 @@ DEF_FUNC_BARE op_binary_op_pow_int
     mov byte [rbx - 2], 122
     sub rbx, 2
     DISPATCH
-END_FUNC op_binary_op_pow_int
+END_FUNC op_binary_op_power_int
 
 ;; ============================================================================
-;; op_binary_op_truediv_int (233) -> nothing; pushes the quotient, a float
+;; op_binary_op_truediv_int (209) -> nothing; pushes the quotient, a float
 ;;
 ;; Guards: both operands immediates and a non-zero divisor.  Both are inside
 ;; +-2^50, so each converts to a double exactly, and IEEE division of two
@@ -548,7 +548,7 @@ DEF_FUNC_BARE op_binary_op_truediv_int
 END_FUNC op_binary_op_truediv_int
 
 ;; ============================================================================
-;; op_compare_op_float (223) -> nothing; pushes the bool and dispatches
+;; op_compare_op_float (57) -> nothing; pushes the bool and dispatches
 ;;
 ;; The float comparison superinstructions (223, 224, 225).
 ;;
@@ -595,7 +595,7 @@ DEF_FUNC_BARE op_compare_op_float
 END_FUNC op_compare_op_float
 
 ;; ============================================================================
-;; op_compare_op_float_jump_false (224) -> nothing; branches and dispatches
+;; op_compare_op_float_jump_false (212) -> nothing; branches and dispatches
 ;;
 ;; COMPARE_OP_FLOAT fused with the POP_JUMP_IF_FALSE that follows.  No bool
 ;; object is built at all: the flags decide the branch directly.
@@ -630,7 +630,7 @@ DEF_FUNC_BARE op_compare_op_float_jump_false
 END_FUNC op_compare_op_float_jump_false
 
 ;; ============================================================================
-;; op_compare_op_float_jump_true (225) -> nothing; branches and dispatches
+;; op_compare_op_float_jump_true (213) -> nothing; branches and dispatches
 ;;
 ;; The same fused with POP_JUMP_IF_TRUE, so the branch is taken when the
 ;; comparison holds rather than when it does not.
@@ -665,7 +665,7 @@ DEF_FUNC_BARE op_compare_op_float_jump_true
 END_FUNC op_compare_op_float_jump_true
 
 ;; ============================================================================
-;; op_compare_op_int_jump_false (215) -> nothing; branches and dispatches
+;; op_compare_op_int_jump_false (210) -> nothing; branches and dispatches
 ;;
 ;; Guard: both TOS and TOS1 must be SmallInt.
 ;; On guard failure: deopt back to COMPARE_OP (107).
@@ -701,7 +701,7 @@ DEF_FUNC_BARE op_compare_op_int_jump_false
 END_FUNC op_compare_op_int_jump_false
 
 ;; ============================================================================
-;; op_compare_op_int_jump_true (216) -> nothing; branches and dispatches
+;; op_compare_op_int_jump_true (211) -> nothing; branches and dispatches
 ;;
 ;; Same as above but jumps when comparison is TRUE.
 ;; ============================================================================
@@ -733,7 +733,7 @@ DEF_FUNC_BARE op_compare_op_int_jump_true
 END_FUNC op_compare_op_int_jump_true
 
 ;; ============================================================================
-;; op_binary_op_inplace_add_unicode (234) -> nothing; appends and dispatches
+;; op_binary_op_inplace_add_unicode (10) -> nothing; appends and dispatches
 ;;
 ;; `s = s + t` and `s += t` where s is a local.  Building a new string each
 ;; time makes an accumulation loop quadratic; appending into the one the local

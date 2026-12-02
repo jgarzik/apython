@@ -161,7 +161,7 @@ DEF_FUNC_BARE op_load_global_builtin
 END_FUNC op_load_global_builtin
 
 ;; ============================================================================
-;; op_load_attr_method (203) - Specialized LOAD_ATTR for method-style loads
+;; op_load_attr_method_with_values (203) - Specialized LOAD_ATTR for method-style loads
 ;;
 ;; Fast path for flag=1 method loads from type dict (no tp_getattr path).
 ;; Guards: the type's VERSION matches, tp_dict dk_version matches, and the
@@ -176,7 +176,7 @@ END_FUNC op_load_global_builtin
 ;; Stack effect: ..., obj -> ..., obj(self), method
 ;; (obj stays as self, cached method pushed on top)
 ;; ============================================================================
-DEF_FUNC_BARE op_load_attr_method
+DEF_FUNC_BARE op_load_attr_method_with_values
     extern rt_threaded
     cmp byte [rel rt_threaded], 0
     jne .lam_deopt
@@ -312,10 +312,10 @@ DEF_FUNC_BARE op_load_attr_method
     ; a module has enough names: the arg is (name index << 1 | flag).
     mov byte [rbx - 2], 106
     jmp op_load_attr
-END_FUNC op_load_attr_method
+END_FUNC op_load_attr_method_with_values
 
 ;; ============================================================================
-;; op_load_attr_instance (204) -> nothing; replaces TOS with the attribute
+;; op_load_attr_instance_value (204) -> nothing; replaces TOS with the attribute
 ;;
 ;; The data-load counterpart of LOAD_ATTR_METHOD.  A plain `self.x` had no
 ;; inline cache at all: LOAD_ATTR's only one was for methods, so an ordinary
@@ -351,7 +351,7 @@ END_FUNC op_load_attr_method
 ;; at install time, since mutations flow through type_refresh_attr_flags and
 ;; stamp a new version down all subclasses.
 ;; ============================================================================
-DEF_FUNC_BARE op_load_attr_instance
+DEF_FUNC_BARE op_load_attr_instance_value
     extern rt_threaded
     cmp byte [rel rt_threaded], 0
     jne .lai_deopt
@@ -434,7 +434,7 @@ DEF_FUNC_BARE op_load_attr_instance
     ; has enough names.
     mov byte [rbx - 2], 106
     jmp op_load_attr
-END_FUNC op_load_attr_instance
+END_FUNC op_load_attr_instance_value
 
 
 ;; ============================================================================
@@ -450,8 +450,8 @@ END_FUNC op_load_attr_instance
 ;; that is about 33ns against CPython's 8.
 ;;
 ;; So this does what CPython's LOAD_ATTR_PROPERTY does: guard, then push the
-;; getter's frame directly, the way op_call_py_exact pushes a call's.  What is
-;; NOT taken is the same thing op_call_py_exact leaves alone -- eval_frame and
+;; getter's frame directly, the way op_call_py_exact_args pushes a call's.  What is
+;; NOT taken is the same thing op_call_py_exact_args leaves alone -- eval_frame and
 ;; the frame allocation.
 ;;
 ;; CACHE, 18 bytes:
@@ -525,7 +525,7 @@ DEF_FUNC op_load_attr_property, LAP_FRAME
     ; The cached getter is BORROWED -- pinned by the type version, which is
     ; enough right up until the getter deletes itself: `del type(self).v`
     ; inside one drops the property, which drops the function whose code this
-    ; frame is about to run.  op_call_py_exact has the callable's stack
+    ; frame is about to run.  op_call_py_exact_args has the callable's stack
     ; reference for the same window; this has none, so it takes one.
     ; CPython's _PyFrame_PushUnspecialized does the same.
     mov [rbp - LAP_FN], rsi
@@ -533,7 +533,7 @@ DEF_FUNC op_load_attr_property, LAP_FRAME
 
     ; The frame, built here rather than by frame_new -- the code object, its
     ; two size fields and the getter's globals are all in hand, and the one
-    ; argument is the object.  Same shape as op_call_py_exact's, and off the
+    ; argument is the object.  Same shape as op_call_py_exact_args's, and off the
     ; same datastack: this frame nests exactly as an inline call's does,
     ; because the guards above refuse every shape that could return with it
     ; still live, and it is released unconditionally below.
@@ -634,7 +634,7 @@ DEF_FUNC op_load_attr_property, LAP_FRAME
     DISPATCH
 
 .lap_propagate:
-    ; The getter raised.  The object goes, as op_call_py_exact releases its
+    ; The getter raised.  The object goes, as op_call_py_exact_args releases its
     ; arguments before propagating, and rbx is not advanced: the unwinder
     ; reads the current IP from PyFrame.disp_ip, which DISPATCH set.
     mov rdi, [rbp - LAP_OBJ]
@@ -668,7 +668,7 @@ DEF_FUNC op_load_attr_property, LAP_FRAME
 END_FUNC op_load_attr_property
 
 ;; ============================================================================
-;; op_store_attr_instance (240) -> nothing; stores and pops both operands
+;; op_store_attr_instance_value (240) -> nothing; stores and pops both operands
 ;;
 ;; `self.x = v` where x already exists in the instance dict.  The generic
 ;; handler builds an 88-byte frame, saves the exception state, walks the MRO
@@ -703,7 +703,7 @@ END_FUNC op_load_attr_property
 ;; in-place update of a value changes neither the layout nor the size, and
 ;; nothing guards on an instance dict's version anyway.
 ;; ============================================================================
-DEF_FUNC_BARE op_store_attr_instance
+DEF_FUNC_BARE op_store_attr_instance_value
     extern rt_threaded
     cmp byte [rel rt_threaded], 0
     jne .sai_deopt
@@ -794,7 +794,7 @@ DEF_FUNC_BARE op_store_attr_instance
     mov word [rbx + 6], 63          ; STS_BACKOFF_N, in src/opcodes/load.asm
     mov byte [rbx - 2], OP_STORE_ATTR
     jmp op_store_attr
-END_FUNC op_store_attr_instance
+END_FUNC op_store_attr_instance_value
 
 
 ;; ============================================================================

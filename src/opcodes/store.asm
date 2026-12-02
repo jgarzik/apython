@@ -898,7 +898,7 @@ DEF_FUNC_LOCAL sa_try_specialize, STS_FRAME
     mov eax, [rbp - STS_VER]
     mov dword [rcx], eax
     mov word [rcx + 4], r12w
-    mov byte [rcx - 2], OP_STORE_ATTR_INSTANCE
+    mov byte [rcx - 2], OP_STORE_ATTR_INSTANCE_VALUE
 
 .sts_out:
     pop r13

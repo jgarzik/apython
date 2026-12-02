@@ -951,11 +951,11 @@ DEF_FUNC_BARE op_for_iter
     jmp .fi_no_specialize
 
 .fi_specialize_range:
-    mov byte [rbx - 2], 214    ; rewrite to FOR_ITER_RANGE
+    mov byte [rbx - 2], OP_FOR_ITER_RANGE
     jmp .fi_no_specialize      ; continue with normal execution this time
 
 .fi_specialize_list:
-    mov byte [rbx - 2], 213    ; rewrite to FOR_ITER_LIST
+    mov byte [rbx - 2], OP_FOR_ITER_LIST
     ; fall through to normal execution
 
 .fi_no_specialize:
