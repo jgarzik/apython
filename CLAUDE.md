@@ -336,11 +336,6 @@ Classification macros (all in `src/include/value.inc`): `V_TEST_PTR`, `V_IS_INT`
 `V_FROM_F64` / `V_TO_F64`, `V_PACK_I64` / `V_TO_I64`.  Refcounting: `INCREF_V`,
 `DECREF_V`, `XDECREF_V` — one compare and one branch, NULL-safe.
 
-`V_PACK` / `V_UNPACK` convert to and from the old `(payload, tag)` pair.  They
-are migration scaffolding: the tags (`TAG_NULL`, `TAG_SMALLINT`, `TAG_FLOAT`,
-`TAG_PTR`, …) survive only inside functions that have not been converted yet,
-and at the boundaries between converted and unconverted code.
-
 ## Bugs and divergences
 
 `ROADMAP.md` is what is left and in what order: the measured gap to CPython
@@ -729,7 +724,7 @@ op_example:
     DISPATCH          ; jmp eval_dispatch
 ```
 
-Stack macros: `VPUSH reg` (an encoded Value), `VPUSH_PTR reg`, `VPUSH_INT reg, scratch`, `VPUSH_FLOAT reg, scratch`, `VPUSH_NONE`, `VPUSH_BOOL reg`, `VPUSH_NULL`, `VPOP reg`, `VPEEK reg`.  `VPUSH_VAL` / `VPOP_VAL` are the (payload, tag) shims.
+Stack macros: `VPUSH reg` (an encoded Value), `VPUSH_PTR reg`, `VPUSH_INT reg, scratch`, `VPUSH_FLOAT reg, scratch`, `VPUSH_NONE`, `VPUSH_BOOL reg`, `VPUSH_NULL`, `VPOP reg`, `VPEEK reg`.
 
 ## Named Frame-Layout Constants
 
@@ -770,7 +765,6 @@ Opcodes have trailing CACHE words that must be skipped. Key counts (each = 2 byt
 - **Double encode/decode:** a function that packs at its exit must not be reached by a tail `jmp` from another that also packs, and a call site must not decode a result its callee already handed over as a Value. Both show up as a value off by exactly 2^48 (floats) or by V_INT_BIAS (ints), not as a crash.
 - **Raw payload use after conversion:** once a slot holds a Value, reading it and using it as an int or as raw double bits needs `V_TO_I64` / `V_TO_F64` first. Pointers are the exception — a pointer is its own Value — which is why pointer-only code survived the conversion untouched and non-pointer code did not.
 - **Shadowing a builtin base's slot:** a dunder that `object` itself supplies is not a definition.  `type_install_slots` skips them (`slot_is_object_default`), or a tuple subclass would compare by identity instead of by contents.  The same technique keeps `instance_repr`/`instance_str` from picking up `object.__repr__` ahead of a builtin base's
-- **Boxing in V_PACK:** `V_PACK` on a TAG_SMALLINT outside ±2^50 allocates a heap int. That is correct but it is an allocation, and the returned reference is owned — do not pack a borrowed integer payload and drop it.
 - **Two exception globals, and they answer different questions.** `current_exception` is the one *in flight*; `handled_exception` is the one an `except` block is *handling*, which `PUSH_EXC_INFO` installs and `POP_EXCEPT` takes down. `sys.exc_info()`, a bare `raise` and an implicit `__context__` all read the second. `eval_frame`/`eval_return` swap `handled_exception` with `PyFrame.exc_state` around every frame, so a frame handling nothing shares its caller's and a suspended generator carries its own. Snapshotting `current_exception` before a call (`DUNDER_EXC_SAVE` / `DUNDER_RAISED` / `EXC_RAISED_SINCE`) is still the right way to ask "did that raise?", because `call_iternext` legitimately clears a StopIteration.
 - **Following `tp_base` to resolve an attribute or answer a subclass question.** With multiple inheritance the answer lives on the MRO: use `MRO_NEXT walker, origin` (or `type_is_subtype`), keeping the type the search *started from* as the origin. A static type has no `tp_mro`, and for it `MRO_NEXT` still yields `tp_base`, so single-inheritance code reads the same.
 - **Writing through an inherited method table.** `type_from_parts` gives a builtin subclass its base's `tp_as_number` / `tp_as_sequence` / `tp_as_mapping` *pointer*. Writing a slot through it patches the builtin's own static table for the whole process; `slot_ensure_table` copies first. The same shape applies to anything else inherited by pointer.
@@ -798,12 +792,11 @@ Opcodes have trailing CACHE words that must be skipped. Key counts (each = 2 byt
 - **An empty `bases` tuple is not the same as no bases.** `type(n, (), d)` substituted `object`; the metaclass paths did not, and those classes got an MRO of just `[C]` — not even instances of `object`. Invisible until a merge needs the `object` that anchors the end.
 - **A builtin's behaviour that lives only in a slot.** The stdlib asks questions by name: `hasattr(f, '__get__')` decides whether something is a descriptor, `member_type.__str__ is object.__str__` decides whether a type defines its own `str()`. A slot with no matching entry in `tp_dict` answers those wrong. When adding one, the thunk must call the *defining* type's slot, not the argument's, or a subclass re-dispatches into itself.
 - **A constructor in `tp_call` rather than `tp_new`.** `tp_call` on a type is what makes that type's *instances* callable; the constructor goes in `tp_new`, which `type_call` consults. `mappingproxy` had neither, so calling it fell through to the ordinary class-construction path and left its fields holding whatever was there.
-- **Reading a key's tag out of `edx` in an `mp_subscript`.** `BINARY_SUBSCR` builds the key Value with `V_PACK`, which *clobbers* the register the tag was in — the value left behind happens to equal `TAG_SMALLINT` for positive ints and not for negative ones. Classify from the Value itself with `V_TEST_PTR`.
 - **A constant that is a Value, not a pointer.** `ast_obj_at` hands back whatever the object arena holds, and `class C: 42` puts an immediate int there. Reading `ob_type` off one dereferences the number.
 - **A heaptype whose `tp_basicsize` was patched to make room for C-level
   fields.**  `instance_dealloc` and `instance_traverse` both walk every word
   from the dict slot to `tp_basicsize` and treat it as a `__slots__` Value --
-  one DECREF_VALs it, the other hands it to the collector.  A file descriptor
+  one DECREF_Vs it, the other hands it to the collector.  A file descriptor
   of 3 read as a Value is a pointer to address 3.  `_io.FileIO` and
   `_io.BytesIO` give the type its own `tp_traverse` and `tp_clear`, and their
   dealloc zeroes the raw fields before delegating.  A subclass of such a type
@@ -835,12 +828,6 @@ Opcodes have trailing CACHE words that must be skipped. Key counts (each = 2 byt
   `tp_clear` while its instances are never tracked is the other half of the
   same mistake: the collector never sees them, so a cycle through one is
   uncollectable.
-
-- **A removed load whose guard stayed.** When deleting a tag load, delete both
-  its `test`/`jz` guard and any downstream `V_PACK`/`INCREF_VAL` consumer that
-  still reads the old tag register. After converting a funnel to return a Value,
-  grep its call sites for the tag register and inspect down to the next write of
-  that register, not just to the next branch.
 
 ## Adding a New Test
 

@@ -1278,7 +1278,7 @@ DEF_FUNC set_richcompare, SRC_FRAME
     pop rsi
     pop rdi
     ; Negate: if bool_true → return bool_false, vice versa
-    test edx, edx
+    test rax, rax
     jz .src_not_impl           ; NULL result → propagate
     lea rcx, [rel bool_true]
     cmp rax, rcx

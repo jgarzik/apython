@@ -3254,11 +3254,10 @@ END_FUNC sre_scanner_iternext
 DEF_FUNC sre_scanner_search_method
     mov rdi, [rdi]             ; self = args[0] payload
     call sre_scanner_iternext
-    ERR_PENDING .ssm_done       ; (0, 0), which V_PACK hands on as 0
-    ; If NULL (tag=0), return None
-    test edx, edx
+    ERR_PENDING .ssm_done
+    ; If NULL (exhausted), return None
+    test rax, rax
     jnz .ssm_done
-    xor eax, eax
     RET_NONE
 .ssm_done:
     leave

@@ -1679,11 +1679,11 @@ DEF_FUNC complex_type_call, CTC_FRAME
     mov [rbp - CTC_TYPE], rdi
     mov rdi, rsi
     mov rsi, rdx
-    call builtin_complex        ; rax = a complex pointer, edx = TAG_PTR; err: (0, 0) is tested below
+    call builtin_complex        ; rax = complex Value; err: 0 is tested below
     lea rcx, [rel complex_type]
     cmp [rbp - CTC_TYPE], rcx
     je .ctc_out                 ; complex() itself
-    test edx, edx
+    test rax, rax
     jz .ctc_out                 ; it raised
 
     ; Re-home the two doubles into an instance of the subclass, then drop the

@@ -191,7 +191,6 @@ of them are missing argument validation of one kind.
   `op_dict_merge`, `op_match_keys`, `op_check_exc_match`, `op_import_name`,
   LOAD_ATTR under a raising `__getattribute__`); unwinder repairs that are now
   dead.
-- **`V_PACK` / `TAG_*` scaffolding** left from the NaN-box migration.
 - **Stack alignment outside static lint and GMP paths** (see defects).
 - **STW detach coverage:** `fsync`, FIFO `open` and compression of a large
   buffer do not detach for STW safepoints; helgrind/tsan has never been run.
