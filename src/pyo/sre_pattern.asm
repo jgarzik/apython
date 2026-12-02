@@ -1178,7 +1178,7 @@ SUB_LITERAL  equ 88
 SUB_NPIECES  equ 96
 SUB_BADIDX   equ 104
 SUB_STATE    equ 104 + SRE_State_size
-SUB_FRAME    equ 104 + SRE_State_size
+SUB_FRAME    equ 112 + SRE_State_size ; SRE_State_size is 8 mod 16; + 5 pushes = 16-aligned
 SUB_BASE     equ SUB_FRAME + 40       ; rsp after the prologue's five pushes
 
 DEF_FUNC sre_pattern_sub_method, SUB_FRAME
@@ -1773,7 +1773,7 @@ SN_LITERAL  equ 88
 SN_NPIECES  equ 96
 SN_BADIDX   equ 104
 SN_STATE    equ 104 + SRE_State_size
-SN_FRAME    equ 104 + SRE_State_size
+SN_FRAME    equ 112 + SRE_State_size  ; SRE_State_size is 8 mod 16; + 5 pushes = 16-aligned
 SN_BASE     equ SN_FRAME + 40         ; rsp after the prologue's five pushes
 
 DEF_FUNC sre_pattern_subn_method, SN_FRAME

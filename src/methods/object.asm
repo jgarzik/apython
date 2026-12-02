@@ -2307,10 +2307,10 @@ DEF_OBJECT_ORDERING ge
 
 ;; object_method_eq(rdi = args, rsi = nargs) -> rax = a Value
 ;; Fails: 0
-DEF_FUNC object_method_eq
+DEF_FUNC object_method_eq, 8        ; + 1 push = 16, 16-aligned
+    push rbx
     cmp rsi, 2
     jne .ome_error
-    push rbx
     mov rbx, [rdi + 8]          ; other
     mov rdi, [rdi]              ; self
     V_TEST_PTR rdi, rax
@@ -2359,14 +2359,14 @@ DEF_FUNC object_method_eq
     leave
     ret
 .ome_true_pop:
-    pop rbx
-.ome_true:
     RET_TRUE
+    pop rbx
     leave
     ret
 .ome_error:
     SET_EXC exc_TypeError_type, "__eq__() takes exactly one argument"
     xor eax, eax
+    pop rbx
     leave
     ret
 END_FUNC object_method_eq
@@ -2375,10 +2375,10 @@ END_FUNC object_method_eq
 ;; __ne__ delegates to the type's own EQ comparison and inverts it, so a class
 ;; that defines only __eq__ still gets a correct !=.
 ;; Fails: 0
-DEF_FUNC object_method_ne
+DEF_FUNC object_method_ne, 8        ; + 1 push = 16, 16-aligned
+    push rbx
     cmp rsi, 2
     jne .omn_error
-    push rbx
     mov rbx, [rdi + 8]          ; other
     mov rdi, [rdi]              ; self
     V_TEST_PTR rdi, rax
@@ -2446,6 +2446,7 @@ DEF_FUNC object_method_ne
 .omn_error:
     SET_EXC exc_TypeError_type, "__ne__() takes exactly one argument"
     xor eax, eax
+    pop rbx
     leave
     ret
 END_FUNC object_method_ne

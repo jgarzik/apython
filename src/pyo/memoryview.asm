@@ -556,6 +556,7 @@ DEF_FUNC memoryview_dealloc_proper, 8            ; 1 pushes, so rsp is 16-aligne
     mov rdi, [rdi + PyMemoryViewObject.mv_source]
     test rdi, rdi
     jz .mvd_no_source                  ; already released
+    sub rsp, 8                         ; keep rsp 16-aligned across calls
     push rdi
     call bytearray_export_released
     call io_buffer_released
@@ -570,6 +571,7 @@ DEF_FUNC memoryview_dealloc_proper, 8            ; 1 pushes, so rsp is 16-aligne
     call rcx
 .mvd_no_slot:
     pop rdi
+    add rsp, 8
     call obj_decref
 .mvd_no_source:
     pop rdi                            ; restore self

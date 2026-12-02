@@ -353,6 +353,7 @@ DEF_FUNC_BARE pyobj_to_i64
     ; GMP int: check if it fits in i64, clamp if not
     push rbp
     mov rbp, rsp
+    sub rsp, 8                   ; align rsp across __gmpz_* calls
     push rdi                     ; save obj ptr
     INT_NEED_MPZ rdi
     lea rdi, [rdi + PyIntObject.mpz]
@@ -361,6 +362,7 @@ DEF_FUNC_BARE pyobj_to_i64
     test eax, eax
     jz .gmp_clamp               ; doesn't fit → clamp
     pop rdi                      ; restore obj ptr
+    add rsp, 8
     INT_NEED_MPZ rdi
     lea rdi, [rdi + PyIntObject.mpz]
     extern __gmpz_get_si
@@ -370,6 +372,7 @@ DEF_FUNC_BARE pyobj_to_i64
 .gmp_clamp:
     ; Value too large for i64 — clamp based on sign
     pop rdi                      ; restore obj ptr
+    add rsp, 8
     INT_NEED_MPZ rdi
     lea rdi, [rdi + PyIntObject.mpz]
     extern __gmpz_cmp_si

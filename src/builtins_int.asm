@@ -338,10 +338,12 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     mov qword [rbp - BI_BASE], 10     ; base 10
     mov rcx, [rbx + PyBytesObject.ob_size]
     lea rdi, [rcx + 8]       ; size + 8-byte NUL padding
+    sub rsp, 8
     push rcx
     call ap_malloc
     pop rcx
-    push rax                  ; save buffer ptr
+    add rsp, 8
+    mov [rbp - BI_DATA], rax          ; save buffer ptr
     ; Copy bytes data
     mov rdi, rax
     lea rsi, [rbx + PyBytesObject.data]
@@ -349,8 +351,7 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     extern ap_memcpy
     call ap_memcpy
     ; Null-terminate with 8-byte zero-fill
-    pop rdi                   ; rdi = buffer
-    push rdi
+    mov rdi, [rbp - BI_DATA]          ; rdi = buffer
     mov rcx, [rbx + PyBytesObject.ob_size]
     mov qword [rdi + rcx], 0
     ; Check for embedded NUL bytes
@@ -358,12 +359,12 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     cmp rax, [rbx + PyBytesObject.ob_size]
     jne .int_bytes_nul_error  ; embedded NUL → free buf + error
     ; Parse
-    mov rdi, [rsp]            ; buffer (still on stack)
+    mov rdi, [rbp - BI_DATA]          ; buffer
     mov esi, 10
     call int_from_cstr_base
     ERR_PENDING .int_fail_buf
     mov rbx, rax              ; save result Value
-    pop rdi                   ; buffer ptr
+    mov rdi, [rbp - BI_DATA]          ; buffer ptr
     call ap_free
     mov rax, rbx
     test rax, rax
@@ -371,7 +372,7 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     jmp .int_ret_val
 
 .int_bytes_nul_error:
-    pop rdi                   ; free temp buffer
+    mov rdi, [rbp - BI_DATA]          ; free temp buffer
     call ap_free
     jmp .int_str_parse_error
 
@@ -405,27 +406,26 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     call ap_malloc
     pop rcx
     pop rsi
-    push rax
+    mov [rbp - BI_DATA], rax
     mov rdi, rax
     mov rdx, rcx
     test rdx, rdx
     jz .int_bytes_copied
     call ap_memcpy
 .int_bytes_copied:
-    pop rdi
-    push rdi
+    mov rdi, [rbp - BI_DATA]
     mov rcx, [rbp - BI_ARRLEN]
     mov qword [rdi + rcx], 0
     ; Check for embedded NUL
     call strlen wrt ..plt
     cmp rax, [rbp - BI_ARRLEN]
     jne .int_bytes_nul_error
-    mov rdi, [rsp]
+    mov rdi, [rbp - BI_DATA]
     mov esi, 10
     call int_from_cstr_base
     ERR_PENDING .int_fail_buf
     mov rbx, rax              ; save result Value
-    pop rdi                   ; buffer ptr
+    mov rdi, [rbp - BI_DATA]  ; buffer ptr
     call ap_free
     mov rax, rbx
     test rax, rax
@@ -443,28 +443,29 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     mov qword [rbp - BI_BASE], 10
     mov rcx, [rbx + PyMemoryViewObject.mv_len]
     lea rdi, [rcx + 8]
+    sub rsp, 8
     push rcx
     call ap_malloc
     pop rcx
-    push rax
+    add rsp, 8
+    mov [rbp - BI_DATA], rax
     mov rdi, rax
     mov rsi, [rbx + PyMemoryViewObject.mv_buf]
     mov rdx, rcx
     call ap_memcpy
-    pop rdi
-    push rdi
+    mov rdi, [rbp - BI_DATA]
     mov rcx, [rbx + PyMemoryViewObject.mv_len]
     mov qword [rdi + rcx], 0
     ; Check for embedded NUL
     call strlen wrt ..plt
     cmp rax, [rbx + PyMemoryViewObject.mv_len]
     jne .int_bytes_nul_error
-    mov rdi, [rsp]
+    mov rdi, [rbp - BI_DATA]
     mov esi, 10
     call int_from_cstr_base
     ERR_PENDING .int_fail_buf
     mov rbx, rax              ; save result Value
-    pop rdi                   ; buffer ptr
+    mov rdi, [rbp - BI_DATA]  ; buffer ptr
     call ap_free
     mov rax, rbx
     test rax, rax
@@ -574,8 +575,8 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     call ap_free
     jmp .int_fail
 .int_fail_buf:
-    ; The same, with the NUL-terminated copy on top of the stack.
-    pop rdi
+    ; The same, with the NUL-terminated copy in BI_DATA.
+    mov rdi, [rbp - BI_DATA]
     call ap_free
     jmp .int_fail
 
@@ -1094,24 +1095,23 @@ BI_BASE_ARG equ 16
     call ap_malloc
     pop rcx
     pop rsi
-    push rax
+    mov [rbp - BI_DATA], rax
     mov rdi, rax
     mov rdx, rcx
     call ap_memcpy
-    pop rdi
-    push rdi
+    mov rdi, [rbp - BI_DATA]
     mov rcx, [rbp - BI_LEN]
     mov qword [rdi + rcx], 0
     ; Check for embedded NUL
     call strlen wrt ..plt
     cmp rax, [rbp - BI_LEN]
     jne .int_base_bytes_nul_error
-    mov rdi, [rsp]                 ; buffer
+    mov rdi, [rbp - BI_DATA]       ; buffer
     mov rsi, [rbp - BI_NARGS]      ; base
     call int_from_cstr_base
     ERR_PENDING .int_fail_buf
     mov rbx, rax                   ; save result Value
-    pop rdi                        ; buffer ptr
+    mov rdi, [rbp - BI_DATA]       ; buffer ptr
     call ap_free
     mov rax, rbx
     test rax, rax
@@ -1119,7 +1119,7 @@ BI_BASE_ARG equ 16
     jmp .int_ret_val
 
 .int_base_bytes_nul_error:
-    pop rdi                   ; free temp buffer
+    mov rdi, [rbp - BI_DATA]       ; free temp buffer
     call ap_free
     jmp .int_base_parse_error
 

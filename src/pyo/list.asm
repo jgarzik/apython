@@ -885,17 +885,19 @@ DEF_FUNC list_ass_subscript, LAS_FRAME
     ; its SubPattern has __len__ and __getitem__ and no __iter__, and
     ; _parser.py splices with `self.data[i:i+1] = p`.
     mov rdi, r12
+    sub rsp, 8                  ; keep rsp 16-aligned across generic-iter calls
     push rcx                    ; old_len; the call below clobbers rcx
     call get_iterator_opt
     ERR_PENDING .las_slice_fail
     test rax, rax
     jz .las_type_error_pop
     push rax                    ; save iterator
+    push rax                    ; reserve slot for temp list (32 bytes = aligned)
 
     ; Create temp list
     xor edi, edi
     call list_new
-    push rax                    ; save temp list [rsp]=templist, [rsp+8]=iter, [rsp+16]=old_len
+    mov [rsp], rax              ; [rsp]=templist, [rsp+8]=iter, [rsp+16]=old_len, [rsp+24]=pad
     DUNDER_EXC_SAVE [rbp - LAS_EXC]
 
 .las_gen_loop:
@@ -927,6 +929,7 @@ DEF_FUNC list_ass_subscript, LAS_FRAME
     pop r12                     ; temp list (becomes new value)
     pop rdi                     ; iterator
     pop rcx                     ; old_len (restore)
+    add rsp, 8                  ; drop alignment pad
     push rcx                    ; save old_len (obj_decref clobbers rcx)
     push r12                    ; save temp list for DECREF later
     call obj_decref             ; DECREF iterator
@@ -958,6 +961,7 @@ DEF_FUNC list_ass_subscript, LAS_FRAME
     pop rdi                     ; iterator
     mov [rbp - LAS_EXC], rdi    ; the snapshot is finished with
     pop rcx                     ; the saved old_len, discarded
+    add rsp, 8                  ; drop alignment pad
     jmp .las_gen_release
 
 .ext_gen_raised:
@@ -982,6 +986,7 @@ DEF_FUNC list_ass_subscript, LAS_FRAME
     ; discard saved old_len and exit rather than falling into .las_have_items
     ; with r8/r9 unset.
     pop rcx                     ; discard saved old_len
+    add rsp, 8                  ; drop alignment pad
     jmp .las_type_error
 
 .las_have_items:
