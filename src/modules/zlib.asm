@@ -28,7 +28,6 @@ extern dict_set
 extern module_new
 extern str_from_cstr_heap
 extern obj_decref
-extern int_from_i64
 extern builtin_func_new
 extern bytes_new
 extern bytes_from_data
@@ -322,7 +321,6 @@ END_FUNC zc_handle_at
 ;; ============================================================================
 DEF_FUNC_BARE zc_arg_int
     mov rdi, [rdi + rsi*8]
-    V_UNPACK rdi, rdx
     sub rsp, 8                  ; a call, so the refusal can be seen
     call obj_as_index           ; err: its -1 and its exception are this one's
     add rsp, 8
@@ -366,9 +364,8 @@ DEF_FUNC zc_crc32, ZK_FRAME
 .zk_return:
     mov rdi, rax
     mov edi, edi                    ; uLong in, an unsigned 32-bit answer out
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx
     ret
 .zk_type:
     lea rdi, [rel zc_e_notbytes]
@@ -410,9 +407,8 @@ DEF_FUNC zc_adler32, ZK_FRAME
     call adler32 wrt ..plt
     mov rdi, rax
     mov edi, edi                    ; zero-extend: same as and 0xffffffff
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx
     ret
 .za_type:
     lea rdi, [rel zc_e_notbytes]
@@ -528,11 +524,10 @@ DEF_FUNC zc_stream_new, ZN_FRAME
     test rax, rax
     jl .zn_table_failed
     mov rdi, rax
-    call int_from_i64
+    call val_from_i64
     mov rsp, r12
     pop r12
     leave
-    V_PACK rax, rdx
     ret
 
 .zn_init_failed:
@@ -917,12 +912,10 @@ DEF_FUNC zc_stream_feed, ZF_FRAME
     mov [rbp - ZF_RES], rax
     call zc_release_buffers
     mov rax, [rbp - ZF_RES]
-    mov edx, TAG_PTR
     mov rsp, r12
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .zf_zerror:
@@ -1048,9 +1041,7 @@ DEF_FUNC zc_stream_state, ZS_FRAME
     call ap_free
 .zs_done:
     mov rax, [rbp - ZS_TUP]
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .zs_mem:
@@ -1103,7 +1094,6 @@ DEF_FUNC zc_stream_drop_tail, ZD_FRAME
 .zd_done:
     RET_NONE
     leave
-    V_PACK rax, rdx
     ret
 
 .zd_bad_handle:
@@ -1216,11 +1206,9 @@ DEF_FUNC zc_stream_free, ZR_FRAME
 
 .zr_none:
     LOAD_NONE rax
-    mov edx, TAG_PTR
     mov rsp, r12
     pop r12
     leave
-    V_PACK rax, rdx
     ret
 .zr_nargs:
     SET_EXC exc_TypeError_type, "_zlibcore: wrong number of arguments"
@@ -1321,12 +1309,10 @@ DEF_FUNC zc_stream_set_dict, ZSD_FRAME
 
 .zsd_ok:
     LOAD_NONE rax
-    mov edx, TAG_PTR
     mov rsp, r12
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .zsd_bad_handle:
     FAIL exc_ValueError_type, "invalid stream handle", .zsd_fail
@@ -1460,12 +1446,11 @@ DEF_FUNC zc_stream_copy, ZCP_FRAME
     test rax, rax
     jl .zcp_oom_end
     mov rdi, rax
-    call int_from_i64
+    call val_from_i64
     mov rsp, r12
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .zcp_zerr:

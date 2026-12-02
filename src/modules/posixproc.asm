@@ -22,7 +22,6 @@ extern sys_setsid
 extern sys_close_range
 extern sys_pidfd_open
 extern sys_wait4
-extern int_from_i64
 extern tuple_new
 extern bool_true
 extern bool_false
@@ -134,10 +133,9 @@ DEF_FUNC posix_fork, 24                 ; + 1 push = 32, 16-aligned
     call posix_run_fork_hooks
 
     mov rax, [rbp - PFK_PID]
-    mov edx, TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .pfk_failed:
     POSIX_CHECK_RET rax, 0, .pfk_fail
@@ -308,11 +306,9 @@ DEF_FUNC posix_register_at_fork, PRF_FRAME
 .prf_ok:
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .prf_none:
     FAIL exc_TypeError_type, "At least one argument is required.", .prf_fail
@@ -386,10 +382,8 @@ DEF_FUNC posix_kill, 8         ; lint: pushes=1 -- the `push rbx` below sits aft
     POSIX_CHECK_RET rax, 0, .pk_fail
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .pk_argerr:
     PM_MISSING "kill", "sig", 2, .pk_fail0
@@ -444,10 +438,8 @@ DEF_FUNC posix_close_range, 8         ; lint: pushes=1 -- the `push rbx` below s
 .pcr_empty:
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .pcr_argerr:
     PM_MISSING "closerange", "fd_high", 2, .pcr_fail0
@@ -467,9 +459,8 @@ END_FUNC posix_close_range
 DEF_FUNC posix_setsid
     call sys_setsid
     POSIX_CHECK_RET rax, 0, .pss_fail
-    mov edx, TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     leave
-    V_PACK rax, rdx
     ret
 .pss_fail:
     xor eax, eax
@@ -1146,20 +1137,17 @@ DEF_FUNC posix_waitpid, PWP_FRAME   ; lint: pushes=1 -- see PWP_FRAME above
     test rax, rax
     jz .pwp_fail
     mov [rbp - PWP_TUP], rax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbp - PWP_TUP]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx], rax
     mov edi, [rbp - PWP_STATUS]
     movsxd rdi, edi
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbp - PWP_TUP]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx + 8], rax
     mov rax, [rbp - PWP_TUP]
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -1204,9 +1192,7 @@ END_FUNC %1
 ; would push a second rbp that nothing ever pops.
 pw_ret_int:
     mov rdi, rax
-    call int_from_i64
-    V_PACK rax, rdx
-    mov edx, TAG_PTR
+    call val_from_i64
     leave
     ret
 
@@ -1219,7 +1205,6 @@ pw_ret_bool:
     lea rax, [rel bool_false]
 .prb_out:
     INCREF rax
-    mov edx, TAG_PTR
     leave
     ret
 
@@ -1396,17 +1381,14 @@ DEF_FUNC posix_prlimit, PRL_FRAME
     jz .prl_failed_nomem
     mov rbx, rax
     mov rdi, [rbp - PRL_OLD]
-    call int_from_i64
-    V_PACK rax, rdx                     ; a (payload, tag) pair, not a Value
+    call val_from_i64
     mov rcx, [rbx + PyTupleObject.ob_item]
     mov [rcx], rax
     mov rdi, [rbp - PRL_OLD + 8]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbx + PyTupleObject.ob_item]
     mov [rcx + 8], rax
     mov rax, rbx
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -1487,8 +1469,7 @@ DEF_FUNC posix_getrusage, GRU_FRAME
 .gru_long_loop:
     lea rcx, [rbp - GRU_BUF]
     mov rdi, [rcx + r12*8 + 16]         ; field i sits at 32 + (i-2)*8
-    call int_from_i64
-    V_PACK rax, rdx                     ; a (payload, tag) pair, not a Value
+    call val_from_i64
     mov rcx, [rbp - GRU_TUP]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx + r12*8], rax
@@ -1497,7 +1478,6 @@ DEF_FUNC posix_getrusage, GRU_FRAME
     jb .gru_long_loop
 
     mov rax, [rbp - GRU_TUP]
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -1633,8 +1613,7 @@ DEF_FUNC posix_pidfd_open, PFO_FRAME
     call sys_pidfd_open
     POSIX_CHECK_RET rax, 0, .pfo_fail
     mov rdi, rax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop r12
     pop rbx
     leave

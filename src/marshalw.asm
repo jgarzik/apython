@@ -983,14 +983,11 @@ DEF_FUNC marshal_dumps_fn, MDS_FRAME
     cmp rsi, 2
     jb .mds_audit
     mov rdi, [rdi + 8]
-    V_UNPACK rdi, rdx
     extern obj_as_index
     call obj_as_index
     ERR_M1 .mds_oom
     mov rdi, rax
-    extern int_from_i64
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - MDS_VER], rax
 .mds_audit:
     extern audit_emit_cstr2
@@ -1011,7 +1008,6 @@ DEF_FUNC marshal_dumps_fn, MDS_FRAME
     call mw_end
     test rax, rax
     jz .mds_failed
-    mov edx, TAG_PTR
     leave
     ret
 .mds_failed:
@@ -1064,12 +1060,10 @@ DEF_FUNC marshal_dump_fn, MDP_FRAME
     cmp rsi, 3
     jb .mdp_audit
     mov rdi, [rbx + 16]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .mdp_propagate
     mov rdi, rax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - MDP_VER], rax
 .mdp_audit:
     CSTRING rdi, "marshal.dumps"
@@ -1134,7 +1128,6 @@ DEF_FUNC marshal_dump_fn, MDP_FRAME
     DECREF_V rdi, rsi
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -1235,7 +1228,6 @@ DEF_FUNC marshal_load_fn, MDL_FRAME
     mov rdi, [rbp - MDL_DATA]
     DECREF_V rdi, rsi
     mov rax, [rbp - MDL_ARGS]
-    mov edx, TAG_PTR
     leave
     ret
 

@@ -340,13 +340,6 @@ DEF_FUNC builtin_str_fn, SB_FRAME
     call obj_decref
     mov rax, [rbp - SB_TMP]
 .str_ret:
-    ; str's tp_new answers the (rax, edx) pair, and obj_decref has just
-    ; used edx: a str is a pointer, and a failure is (0, 0).
-    mov edx, TAG_PTR
-    test rax, rax
-    jnz .str_out
-    xor edx, edx
-.str_out:
     leave
     ret
 END_FUNC builtin_str_fn

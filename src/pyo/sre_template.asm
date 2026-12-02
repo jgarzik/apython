@@ -184,11 +184,8 @@ DEF_FUNC_LOCAL tp_set_error, TPE_FRAME
     mov rbx, rax
     pop rdi
     call obj_decref
-    test rbx, rbx
-    jz .tpe_plain
-    V_UNPACK rbx, rdx
-    cmp edx, TAG_PTR
-    jne .tpe_plain
+    V_TEST_PTR rbx, rdx
+    ja .tpe_plain
 
     push rbx                    ; save owned `re` module
     sub rsp, 8
@@ -227,11 +224,8 @@ DEF_FUNC_LOCAL tp_set_error, TPE_FRAME
     mov rdi, rbx
     call obj_decref             ; the error class
     pop rax
-    test rax, rax
-    jz .tpe_plain
-    V_UNPACK rax, rdx
-    cmp edx, TAG_PTR
-    jne .tpe_plain
+    V_TEST_PTR rax, rdx
+    ja .tpe_plain
     push rax
     mov rdi, [rbp - TPE_MSG]
     call obj_decref
@@ -241,7 +235,6 @@ DEF_FUNC_LOCAL tp_set_error, TPE_FRAME
 .tpe_index:
     lea rdi, [rel exc_IndexError_type]
     mov rsi, [rbp - TPE_MSG]
-    mov edx, TAG_PTR
     call exc_new
     push rax
     mov rdi, [rbp - TPE_MSG]
@@ -253,7 +246,6 @@ DEF_FUNC_LOCAL tp_set_error, TPE_FRAME
     ; No `re` in sys.modules, or it has no error: the message on its own.
     lea rdi, [rel exc_ValueError_type]
     mov rsi, [rbp - TPE_MSG]
-    mov edx, TAG_PTR
     call exc_new
     push rax
     mov rdi, [rbp - TPE_MSG]
@@ -682,7 +674,6 @@ DEF_FUNC sre_template_parse, TP_FRAME
     jz .tp_name_miss
     push rax
     sub rsp, 8
-    V_UNPACK rax, rdx
     mov rdi, rax
     call obj_as_index           ; err: tested below, after releasing dict_get ref
     add rsp, 8
@@ -982,7 +973,6 @@ DEF_FUNC sre_template_expand, TE_FRAME
     jmp .te_next
 
 .te_group:
-    V_UNPACK rax, rdx
     mov rdi, rax
     call obj_as_index           ; boxed whenever INT_STRESS=1 is on
     ERR_M1 .te_fail
@@ -1039,7 +1029,6 @@ DEF_FUNC sre_template_expand, TE_FRAME
     ERR_NULL .te_fail
 .te_joined:
     add rsp, 16
-    V_UNPACK rax, rdx
     mov [rbp - TE_IDX], rax
 
     mov rdi, [rbp - TE_SEP]

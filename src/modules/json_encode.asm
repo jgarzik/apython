@@ -44,7 +44,6 @@ extern get_iterator
 extern getset_descr_new
 extern instance_getattr
 extern instance_setattr
-extern int_from_i64
 extern int_repr
 extern int_type
 extern list_append
@@ -846,7 +845,6 @@ DEF_FUNC_LOCAL encoder_type_new, ETN_FRAME
     mov rdi, rax
     call gc_track
     mov rax, rbx
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -947,12 +945,12 @@ DEF_FUNC_LOCAL enc_write_float, EWF_FRAME
 
     ; Extract raw double into xmm0
     mov rdi, rdx
-    V_UNPACK rdi, rcx
-    cmp ecx, TAG_PTR
-    jne .imm_f
+    V_TEST_PTR rdi, rcx
+    ja .imm_f
     movq xmm0, [rdi + PyFloatObject.value]
     jmp .check_special
 .imm_f:
+    V_TO_F64 rdi
     movq xmm0, rdi
 
 .check_special:
@@ -963,9 +961,8 @@ DEF_FUNC_LOCAL enc_write_float, EWF_FRAME
     ucomisd xmm0, [rel je_neg_inf]
     je .is_neginf
 
-    ; Normal finite float: float_repr(payload, tag)
+    ; Normal finite float: float_repr(Value)
     mov rdi, [rbp - EWF_VAL]
-    V_UNPACK rdi, rdx
     call float_repr
     ERR_NULL .fail
     mov [rbp - EWF_STR], rax
@@ -1039,8 +1036,7 @@ DEF_FUNC_LOCAL enc_marker_add, EMA_FRAME
 
     ; key = int_from_i64(id(obj))
     mov rdi, rsi
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - EMA_KEY], rax
 
     mov rdi, [rbp - EMA_MK]
@@ -1154,12 +1150,10 @@ DEF_FUNC_LOCAL enc_write_obj, EWO_FRAME
 
 .is_imm:
     ; Distinguish immediate float vs immediate int
-    mov rax, rdx
-    V_UNPACK rax, rcx
-    cmp ecx, TAG_SMALLINT
-    je .do_int
-    cmp ecx, TAG_FLOAT
-    je .do_float
+    V_IS_INT rdx, rcx
+    jae .do_int
+    V_IS_FLOAT rdx, rcx
+    jb .do_float
     jmp .do_default
 
 .do_null:
@@ -1193,7 +1187,6 @@ DEF_FUNC_LOCAL enc_write_obj, EWO_FRAME
 
 .do_int:
     mov rdi, [rbp - EWO_OBJ]
-    V_UNPACK rdi, rdx
     call int_repr
     ERR_NULL .fail
     mov [rbp - EWO_STR], rax
@@ -1488,12 +1481,10 @@ DEF_FUNC_LOCAL enc_write_dict_key, EWK_FRAME
     jmp .bad_key
 
 .k_imm:
-    mov rax, rdx
-    V_UNPACK rax, rcx
-    cmp ecx, TAG_SMALLINT
-    je .k_int
-    cmp ecx, TAG_FLOAT
-    je .k_float
+    V_IS_INT rdx, rcx
+    jae .k_int
+    V_IS_FLOAT rdx, rcx
+    jb .k_float
     jmp .bad_key
 
 .k_true:
@@ -1535,7 +1526,6 @@ DEF_FUNC_LOCAL enc_write_dict_key, EWK_FRAME
     test rax, rax
     js .fail
     mov rdi, [rbp - EWK_KEY]
-    V_UNPACK rdi, rdx
     call int_repr
     ERR_NULL .fail
     mov [rbp - EWK_STR], rax
@@ -1713,7 +1703,6 @@ DEF_FUNC_LOCAL enc_collect_dict_items, ECD_FRAME
     jz .fail_list
     mov [rbp - ECD_TUP], rax
     mov rdi, rax
-    V_UNPACK rdi, rsi
     call get_iterator                   ; err: checked via test rax, rax after decref
     push rax
     sub rsp, 8
@@ -2013,7 +2002,6 @@ DEF_FUNC_LOCAL encoder_call, ECC_FRAME
     mov rdi, [rbp - ECC_KW1]
     test rdi, rdi
     jz .run
-    V_UNPACK rdi, rdx
     call obj_as_index                   ; err: checked via current_exception below
     cmp rax, -1
     jne .run

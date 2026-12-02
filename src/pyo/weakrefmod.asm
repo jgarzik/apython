@@ -396,10 +396,7 @@ DEF_FUNC weakref_run_callbacks, WC_FRAME
     mov edx, 1
     call rax
     add rsp, 16
-    V_UNPACK rax, rdx
-    test edx, edx
-    jz .cb_no_result
-    DECREF_VAL rax, rdx
+    XDECREF_V rax, rdx
 .cb_no_result:
     mov rdi, rbx
     call obj_decref
@@ -725,17 +722,14 @@ DEF_FUNC ref_deref, 8               ; + 1 push = 16, 16-aligned
     jz .dead_unlock
     WR_UNLOCK
     mov rax, rbx
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .dead_unlock:
     WR_UNLOCK
     RET_NONE
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC ref_deref
 
@@ -808,7 +802,6 @@ DEF_FUNC_LOCAL ref_repr, RR_FRAME
     mov rdi, rbx
     mov rsi, r12
     call str_new_heap
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -969,11 +962,9 @@ DEF_FUNC_LOCAL ref_richcompare, RC_FRAME
     lea rax, [rel bool_false]
 .out_ptr:
     INCREF rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC ref_richcompare
 
@@ -1234,9 +1225,7 @@ DEF_FUNC ref_construct, WRC_FRAME
     mov rdx, rcx
     mov rdi, rbx
     call weakref_make
-    mov edx, TAG_PTR
     pop rbx
-    V_PACK rax, rdx
     leave
     ret
 .bad_few:
@@ -1313,7 +1302,6 @@ DEF_FUNC ref_dunder_init
     jg .rdi_error
     RET_NONE
     leave
-    V_PACK rax, rdx
     ret
 .rdi_error:
     SET_EXC exc_TypeError_type, "ref.__init__() takes 1 or 2 arguments"
@@ -1480,7 +1468,6 @@ DEF_FUNC proxy_length, PL_FRAME
     mov rdi, [rbp - PL_RES]
     test rdi, rdi
     jz .pl_fail
-    V_UNPACK rdi, rdx
     extern obj_as_index
     call obj_as_index
     ERR_M1 .pl_drop_res
@@ -1552,10 +1539,10 @@ DEF_FUNC proxy_repr, 8                  ; + 1 push = 16, 16-aligned
     mov rdi, rax
     call obj_repr
     push rax
-    push rdx
+    sub rsp, 8
     mov rdi, rbx
     call obj_decref
-    pop rdx
+    add rsp, 8
     pop rax
 .fail:
     pop rbx
@@ -1644,9 +1631,7 @@ DEF_FUNC wr_proxy_func
     mov rdx, rcx
     mov rdi, r8
     call weakref_make
-    mov edx, TAG_PTR
     pop rbx
-    V_PACK rax, rdx
     leave
     ret
 .fail:
@@ -1763,10 +1748,8 @@ DEF_FUNC wr_getweakrefs_func, WGR_FRAME
 .copied_unlock:
     WR_UNLOCK
     mov rax, [rbp - WGR_RES]
-    mov edx, TAG_PTR
     pop r12
     pop rbx
-    V_PACK rax, rdx
     leave
     ret
 .empty_pop:
@@ -1775,9 +1758,7 @@ DEF_FUNC wr_getweakrefs_func, WGR_FRAME
 .empty:
     xor edi, edi
     call list_new
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC wr_getweakrefs_func
 
@@ -1843,7 +1824,6 @@ DEF_FUNC wr_remove_dead_func, WRD_FRAME
     RET_NONE
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .wrd_not_dict:
     mov rsi, [rbx]
@@ -2196,7 +2176,6 @@ DEF_FUNC_LOCAL proxy_subscript, PSUB_FRAME
     ; Check tp_as_sequence->sq_item if available, else __getitem__ via dunder_call_2
     mov rdi, rbx
     mov rsi, [rbp - PSUB_KEY]
-    V_UNPACK rsi, rcx
     extern dunder_getitem
     lea rdx, [rel dunder_getitem]
     extern dunder_call_2
@@ -2259,7 +2238,6 @@ DEF_FUNC_LOCAL proxy_ass_subscript, PASS_FRAME
     jz .pass_del_dunder
     mov rdi, rbx
     mov rsi, [rbp - PASS_KEY]
-    V_UNPACK rdx, r8
     extern dunder_setitem
     lea rcx, [rel dunder_setitem]
     extern dunder_call_3
@@ -2277,7 +2255,6 @@ DEF_FUNC_LOCAL proxy_ass_subscript, PASS_FRAME
 .pass_del_dunder:
     mov rdi, rbx
     mov rsi, [rbp - PASS_KEY]
-    V_UNPACK rsi, rcx
     CSTRING rdx, "__delitem__"
     call dunder_call_2          ; err: tested below
     test rax, rax
@@ -2337,7 +2314,6 @@ DEF_FUNC_LOCAL proxy_contains, PCON_FRAME
 .pcon_dunder:
     mov rdi, r12
     mov rsi, rbx
-    V_UNPACK rsi, rcx
     extern dunder_contains
     lea rdx, [rel dunder_contains]
     call dunder_call_2          ; err: tested below
@@ -2603,14 +2579,12 @@ DEF_FUNC_LOCAL proxy_richcompare, PRC_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .prc_true:
     RET_TRUE
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .prc_drop_a_fail:
     cmp qword [rbp - PRC_OA], 0

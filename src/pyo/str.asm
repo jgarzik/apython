@@ -470,7 +470,6 @@ DEF_FUNC str_search_window, SSW_FRAME
     mov rdi, [rdi + 16]             ; args[2] = start
     IS_NONE rdi, rax
     je .ssw_start_done              ; None means the default, as in CPython
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .ssw_fail
     mov rdi, [rbp - SSW_SELF]
@@ -489,7 +488,6 @@ DEF_FUNC str_search_window, SSW_FRAME
     mov rdi, [rdi + 24]             ; args[3] = end
     IS_NONE rdi, rax
     je .ssw_bounds_done
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .ssw_fail
     mov rdi, [rbp - SSW_SELF]
@@ -809,11 +807,10 @@ DEF_FUNC codec_via_python, CVP_FRAME
     lea rsi, [rbp - CVP_ARGS]
     mov edx, 3
     call rcx
-    V_UNPACK rax, rdx
 
 .cvp_release:
     push rax
-    push rdx
+    sub rsp, 8                  ; 16-byte align
     mov rdi, [rbp - CVP_ENC]
     test rdi, rdi
     jz .cvp_no_enc_ref
@@ -824,7 +821,7 @@ DEF_FUNC codec_via_python, CVP_FRAME
     jz .cvp_no_err_ref
     call obj_decref
 .cvp_no_err_ref:
-    pop rdx
+    add rsp, 8
     pop rax
     pop rbx
     leave
@@ -834,7 +831,6 @@ DEF_FUNC codec_via_python, CVP_FRAME
     extern exc_TypeError_type
     SET_EXC exc_TypeError_type, "_codecs.encode is not callable"
     xor eax, eax
-    xor edx, edx
     jmp .cvp_release
 
 .cvp_missing:
@@ -1050,7 +1046,6 @@ DEF_FUNC str_from_cstr_heap
     mov rdi, rax
     call str_set_length
 
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -1146,7 +1141,6 @@ DEF_FUNC str_new_heap, 8            ; 3 pushes, so rsp is 16-aligned
     call str_set_length
 
     mov rax, r13
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
@@ -1209,7 +1203,6 @@ DEF_FUNC str_new_slice, SNS_FRAME
     call str_set_length
     mov rax, [rbp - SNS_OBJ]
 .sns_done:
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -1296,7 +1289,6 @@ DEF_FUNC_BARE str_new
     jnz str_new_heap            ; a lead byte: not a whole character on its own
 .sn_have_cp:
     mov rdi, rax
-    mov edx, TAG_PTR
     jmp str_char
 .sn_two:
     ; The two-byte encodings of U+0080..U+00FF, and only those: lead bytes
@@ -1561,7 +1553,6 @@ DEF_FUNC str_repr, 8            ; 3 pushes, so rsp is 16-aligned
     mov rdi, r13
     call str_set_length
     mov rax, r13
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
@@ -1606,7 +1597,6 @@ DEF_FUNC_BARE str_str
     jne str_str_copy
     INCREF rdi
     mov rax, rdi
-    mov edx, TAG_PTR
     ret
 END_FUNC str_str
 
@@ -1724,11 +1714,9 @@ section .text
 ;; ============================================================================
 DEF_FUNC str_concat
     BINOP_REQUIRE_LEFT str_type, TYPE_FLAG_STR_SUBCLASS, 1
-    V_UNPACK rdi, rdx           ; left  Value -> (payload, tag)
-    V_UNPACK rsi, rcx           ; right Value -> (payload, tag)
-    ; Check right tag first — non-TAG_PTR means not a heap string
-    cmp ecx, TAG_PTR
-    jne .concat_type_error
+    ; Non-pointer Value cannot be a string
+    V_TEST_PTR rsi, rcx
+    ja .concat_type_error
     ; Verify right operand is a string (ob_type == str_type)
     mov rax, [rsi + PyObject.ob_type]
     REQUIRE_STR_TYPE rax, rdx, .concat_type_error
@@ -1778,19 +1766,13 @@ DEF_FUNC str_concat
     pop rax
     mov qword [rax + PyStrObject.data + r13], 0
 
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .concat_type_error:
-    mov rdi, rsi
-    mov rsi, rcx
-    VALUE_FOR_TYPE rdi, rsi
-    mov rsi, rdi
     CSTRING rdi, `can only concatenate str (not "\x01") to str`
     extern set_type_error_with_name
     call set_type_error_with_name
@@ -1805,24 +1787,17 @@ END_FUNC str_concat
 ;; ============================================================================
 DEF_FUNC str_repeat
     BINOP_REQUIRE_LEFT str_type, TYPE_FLAG_STR_SUBCLASS, 1
-    V_UNPACK rdi, rdx           ; left  Value -> (payload, tag)
-    V_UNPACK rsi, rcx           ; right Value -> (payload, tag)
     push rbx
     push r12
     push r13
     push r14
 
     mov rbx, rdi            ; str
-    mov rdi, rsi            ; int (count payload)
-    mov edx, ecx            ; count tag (right operand)
     ; A count too large for int64 truncates through __gmpz_get_si, so
     ; "a" * (2**64) quietly returned "".
     ; The count must be an index.  int_fits_i64 and int_to_i64 both read
     ; PyIntObject fields, so a str or a float count was dereferenced as one:
     ; "a" * "2" segfaulted and [1] * None reported an OverflowError.
-    mov rsi, rdi
-    mov rcx, rdx
-    V_PACK rsi, rcx
     ; Not a count at all: DECLINE rather than raise, so the protocol carries
     ; on to the right operand's __rmul__.  This raised, and `x * R()` for an R
     ; with an __rmul__ never reached it.  op_binary_op words the failure when
@@ -1890,14 +1865,12 @@ DEF_FUNC str_repeat
     ; Zero-fill 8 bytes at NUL position for ap_strcmp
     pop rax
     mov qword [rax + PyStrObject.data + r14], 0
-    mov edx, TAG_PTR
 
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 .srep_decline:
     xor eax, eax
@@ -1927,35 +1900,21 @@ END_FUNC str_repeat
 ;; ============================================================================
 
 DEF_FUNC str_compare
-    V_UNPACK rdi, rcx           ; left  Value -> (payload, tag)
-    V_UNPACK rsi, r8            ; right Value -> (payload, tag)
     push rbx
     push r12
 
     mov ebx, edx            ; save op
 
-    ; --- Resolve right operand to a data pointer (-> rsi) ---
-    ; Non-string guard: TAG_RC_BIT (bit 8) is set only for TAG_PTR (0x105).
-    ; Non-pointer tags (0-4) and unset r8 from max/min: if TAG_RC_BIT clear
-    ; → not a string.
-    test r8d, TAG_RC_BIT
-    jz .not_string
+    ; --- Identity fast path: rdi is a str ptr Value, so only the same str matches ---
+    cmp rdi, rsi
+    je .identical
+
+    ; Non-pointer Value cannot be a string
+    V_TEST_PTR rsi, r8
+    ja .not_string
     ; Heap pointer — verify ob_type == str_type
     mov rax, [rsi + PyObject.ob_type]
     REQUIRE_STR_TYPE rax, rdx, .not_string
-
-    ; --- Identity, before either string's data is touched ---
-    ; CPython answers this in PyUnicode_RichCompare ahead of everything else.
-    ; A str is never a NaN, so one object compares equal to itself under every
-    ; op, and the common `s == s` from a dict probe costs one compare.
-    ;
-    ; AFTER the type check, and that ordering is the whole correctness of it.
-    ; V_UNPACK leaves PAYLOADS in rdi and rsi, and an int immediate's payload
-    ; is the bare number -- so `cmp rdi, rsi` above the guard was comparing a
-    ; string's ADDRESS against an integer's VALUE, and Linux heap addresses sit
-    ; well inside the +-2^50 immediate range.  `s == id(s)` answered True.
-    cmp rdi, rsi
-    je .identical
 
     ; --- Compare over the byte lengths, NOT as C strings ---
     ; These are counted strings and embedded NUL is an ordinary byte, so
@@ -2127,7 +2086,6 @@ DEF_FUNC str_getitem, 8            ; 3 pushes, so rsp is 16-aligned
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .index_error:
@@ -2145,33 +2103,31 @@ END_FUNC str_getitem
 ;; mp_subscript: index with int or slice key (for BINARY_SUBSCR)
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC str_subscript
-    V_UNPACK rsi, rdx           ; key Value -> (payload, tag)
+DEF_FUNC str_subscript, 8
     push rbx
 
     mov rbx, rdi            ; save self
 
-    ; Check if key is a SmallInt (edx = key tag from caller)
-    cmp edx, TAG_SMALLINT
-    je .ss_int               ; SmallInt -> int path
-    cmp edx, TAG_PTR            ; a float key is neither: classify
-    jne .ss_int                 ; fully before dereferencing, or raw
-                                ; f64 bits get used as an address
+    ; Fast path: immediate int key
+    V_IS_INT rsi, rdx
+    jae .ss_smallint
+    V_TEST_PTR rsi, rdx
+    ja .ss_int
     mov rax, [rsi + PyObject.ob_type]
     lea rcx, [rel slice_type]
     cmp rax, rcx
     je .ss_slice
 
 .ss_int:
-    ; obj_as_index covers int, bool, an int subclass and __index__, and
-    ; raises for anything else -- int_to_i64 would read PyIntObject.compact
-    ; off whatever it was given.
     mov rdi, rsi
     lea rsi, [rel ss_index_msg] ; ...and the refusal names the key's type
     call obj_as_index_seq
     ERR_M1 .ss_fail
     mov rsi, rax
-
+    jmp .ss_do_getitem
+.ss_smallint:
+    V_TO_I64 rsi
+.ss_do_getitem:
     ; Call str_getitem — already returns a Value
     mov rdi, rbx
     call str_getitem            ; err: its 0 is this slot's own answer
@@ -2186,7 +2142,6 @@ DEF_FUNC str_subscript
     call str_getslice           ; err: its 0 is this slot's own answer
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .ss_fail:
@@ -2209,11 +2164,10 @@ SC_ARG    equ 8             ; the operand as it arrived, for the refusal
 SC_FRAME  equ 16            ; + 0 pushes = 16, 16-aligned
 DEF_FUNC str_contains, SC_FRAME
     mov [rbp - SC_ARG], rsi
-    V_UNPACK rsi, rdx           ; decode the operand Value
 
-    ; Validate substr is a string (TAG_PTR with ob_type == str_type)
-    cmp edx, TAG_PTR
-    jne .str_contains_type_error
+    ; Validate substr is a string (pointer with ob_type == str_type)
+    V_TEST_PTR rsi, rdx
+    ja .str_contains_type_error
     mov rax, [rsi + PyObject.ob_type]
     REQUIRE_STR_TYPE rax, rcx, .str_contains_type_error
 
@@ -2387,7 +2341,6 @@ DEF_FUNC str_getslice, SGS_FRAME
 .sgs_ret:
     pop r12
     pop rbx
-    mov edx, TAG_PTR
     leave
     ret
 

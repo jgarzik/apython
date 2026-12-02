@@ -285,10 +285,8 @@ DEF_FUNC sre_match_repr, MRP_FRAME
     mov rdi, [rbp - MRP_SELF]
     xor esi, esi
     call sre_match_get_group_str    ; err: group 0 always exists
-    test edx, edx
-    jz .mrp_no_text
-    cmp edx, TAG_PTR
-    jne .mrp_no_text
+    V_TEST_PTR rax, rdx
+    ja .mrp_no_text
     mov [rbp - MRP_TEXT], rax
     mov rdi, rax
     extern obj_repr
@@ -336,7 +334,6 @@ DEF_FUNC sre_match_repr, MRP_FRAME
     call obj_decref
 .mrp_done:
     mov rax, [rbp - MRP_END]
-    mov edx, TAG_PTR
     leave
     ret
 END_FUNC sre_match_repr
@@ -497,7 +494,6 @@ DEF_FUNC sre_match_get_group_str
     mov rsi, rax
     sub rsi, r14
     call str_new_heap
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
@@ -527,41 +523,64 @@ DEF_FUNC sre_match_get_group_str
 END_FUNC sre_match_get_group_str
 
 ;; ============================================================================
-;; sre_match_resolve_group_idx(rdi=self, rsi=payload, edx=tag)
+;; sre_match_resolve_group_idx(rdi=self, rsi=group_arg Value)
 ;;   -> rsi = int_idx, rax = 0
 ;; Fails: -1
-;; Resolve a group argument: SmallInt passes through, string does dict lookup.
+;; Resolve a group argument: int immediate passes through, string does dict lookup.
 ;; No such group is IndexError.
 ;; ============================================================================
 DEF_FUNC sre_match_resolve_group_idx
-    ; SmallInt → return as-is
-    cmp edx, TAG_SMALLINT
-    je .rgi_done
+    ; Int immediate → decode and return
+    V_IS_INT rsi, rdx
+    jae .rgi_int
 
-    ; TAG_PTR (string) → look up in pattern->groupindex
-    test edx, TAG_RC_BIT
-    jz .rgi_type_error
+    ; Pointer → may be a heap int (boxed/large/bool) or a string name
+    V_TEST_PTR rsi, rdx
+    ja .rgi_type_error
+
+    mov rax, [rsi + PyObject.ob_type]
+    extern int_type
+    lea rcx, [rel int_type]
+    cmp rax, rcx
+    je .rgi_heap_int
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_INT_SUBCLASS
+    jnz .rgi_heap_int
 
     push rdi                    ; save self
+    sub rsp, 8                  ; 16-align across dict_get / val_to_i64 / DECREF_V
     mov rdi, [rdi + SRE_MatchObject.pattern]
     mov rdi, [rdi + SRE_PatternObject.groupindex]
     test rdi, rdi
     jz .rgi_no_group_pop
 
-    ; dict_get(groupindex, key, key_tag)
-    ; rsi = key (already set), edx = TAG_PTR
+    ; dict_get(groupindex, key Value) -> owned Value or 0
     call dict_get       ; err: tested at .rgi_miss
-    V_UNPACK rax, rdx           ; dict_get returns a Value
-    ; rax = val payload, edx = val tag
-    test edx, edx               ; the tag, not the payload: a hit may be int 0
+    test rax, rax
     jz .rgi_miss
-    ; group_idx = val payload (SmallInt)
-    mov rsi, rax
-    pop rdi                     ; restore self (discard)
+    ; group_idx = int Value (immediate or boxed heap int)
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    extern val_to_i64
+    call val_to_i64
+    mov [rsp], rax              ; save decoded group index across DECREF_V
+    mov rdi, [rsp + 8]
+    DECREF_V rdi, rcx
+    mov rsi, [rsp]
+    add rsp, 32                 ; drop saved idx, owned Value, align pad, self
 .rgi_done:
     xor eax, eax
     leave
     ret
+.rgi_int:
+    V_TO_I64 rsi
+    jmp .rgi_done
+.rgi_heap_int:
+    mov rdi, rsi
+    extern int_to_i64
+    call int_to_i64
+    mov rsi, rax
+    jmp .rgi_done
 
 .rgi_no_group_pop:
 .rgi_no_group_pop2:             ; self is still pushed; leave drops it
@@ -622,7 +641,6 @@ DEF_FUNC sre_match_group_method, 8            ; 3 pushes, so rsp is 16-aligned
     mov rax, rcx
     shl rax, 3                 ; one Value per slot
     mov rsi, [r12 + rax]       ; group arg Value
-    V_UNPACK rsi, rdx
     mov rdi, rbx
     call sre_match_resolve_group_idx
     ERR_M1 .group_fail_tuple
@@ -638,21 +656,18 @@ DEF_FUNC sre_match_group_method, 8            ; 3 pushes, so rsp is 16-aligned
     ; INCREF if needed
     ; No INCREF: get_group_str hands over a reference of its own, and the
     ; tuple slot takes it.  One taken on top leaked every group asked for.
-    ; Write payload and tag
-    mov rsi, [rdi + PyTupleObject.ob_item]       ; payloads
-    V_PACK rax, rdx
+    ; Write Value into tuple
+    mov rsi, [rdi + PyTupleObject.ob_item]
     mov [rsi + rcx * 8], rax
     inc rcx
     jmp .group_multi_loop
 
 .group_multi_done:
     pop rax                    ; tuple
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .group_zero:
@@ -663,23 +678,20 @@ DEF_FUNC sre_match_group_method, 8            ; 3 pushes, so rsp is 16-aligned
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .group_single:
     mov rsi, [r12]             ; group arg Value
-    V_UNPACK rsi, rdx
     mov rdi, rbx
     call sre_match_resolve_group_idx
     ERR_M1 .group_fail
     ; rsi = resolved int index
     mov rdi, rbx
-    call sre_match_get_group_str    ; err: its (0, 0) is this method's own
+    call sre_match_get_group_str    ; err: its 0 is this method's own
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .group_fail_tuple:
@@ -723,10 +735,8 @@ DEF_FUNC sre_match_groups_method, GS_FRAME
     cmp r13, 1
     jb .groups_no_default
     mov rax, [r12]             ; default Value
-    V_UNPACK rax, rdx
 .groups_no_default:
     mov [rbp - GS_DEFAULT], rax
-    mov [rbp - GS_DEFAULT_TAG], rdx
 
     ; Get number of groups
     mov rax, [rbx + SRE_MatchObject.pattern]
@@ -756,19 +766,17 @@ DEF_FUNC sre_match_groups_method, GS_FRAME
     jne .groups_use_val
     ; Use default instead of None (borrowed ref, needs INCREF for tuple)
     mov rax, [rbp - GS_DEFAULT]
-    mov edx, [rbp - GS_DEFAULT_TAG]
-    INCREF_VAL rax, rdx
+    INCREF_V rax, rdx
 .groups_use_val:
     pop rcx
     push rcx
-    ; Inline tuple_set: tuple.ob_item[group-1] = (rax, edx)
+    ; Inline tuple_set: tuple.ob_item[group-1] = rax (Value)
     ; Fresh strings from sre_match_get_group_str have refcount=1;
     ; tuple takes ownership without INCREF
     mov rdi, [rsp + 8]        ; tuple
     lea esi, [ecx - 1]        ; tuple index = group - 1
     movsx rsi, esi
-    mov r8, [rdi + PyTupleObject.ob_item]       ; payloads
-    V_PACK rax, rdx
+    mov r8, [rdi + PyTupleObject.ob_item]
     mov [r8 + rsi * 8], rax
     pop rcx
     inc ecx
@@ -776,28 +784,24 @@ DEF_FUNC sre_match_groups_method, GS_FRAME
 
 .groups_done:
     pop rax                    ; tuple
-    mov edx, TAG_PTR
     pop r15
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .groups_empty:
     ; Return empty tuple
     xor edi, edi
     call tuple_new
-    mov edx, TAG_PTR
     pop r15
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC sre_match_groups_method
 
@@ -817,7 +821,6 @@ DEF_FUNC sre_match_start_method, 8            ; 1 pushes, so rsp is 16-aligned
     test rdx, rdx
     jz .start_default
     mov rsi, [rcx]             ; group arg Value
-    V_UNPACK rsi, rdx
     mov rdi, rbx
     call sre_match_resolve_group_idx
     ERR_M1 .start_fail
@@ -835,11 +838,10 @@ DEF_FUNC sre_match_start_method, 8            ; 1 pushes, so rsp is 16-aligned
     jae .start_error
 
     mov rax, [rax + rsi*8]
-    RET_TAG_SMALLINT
 
+    V_PACK_I64 rax, rdx
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .start_error:
@@ -867,7 +869,6 @@ DEF_FUNC sre_match_end_method, 8            ; 1 pushes, so rsp is 16-aligned
     test rdx, rdx
     jz .end_default
     mov rsi, [rcx]             ; group arg Value
-    V_UNPACK rsi, rdx
     mov rdi, rbx
     call sre_match_resolve_group_idx
     ERR_M1 .end_fail
@@ -884,11 +885,10 @@ DEF_FUNC sre_match_end_method, 8            ; 1 pushes, so rsp is 16-aligned
     jae .end_error
 
     mov rax, [rax + rsi*8]
-    RET_TAG_SMALLINT
 
+    V_PACK_I64 rax, rdx
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .end_error:
@@ -916,7 +916,6 @@ DEF_FUNC sre_match_span_method
     test rdx, rdx
     jz .span_default
     mov rsi, [rcx]             ; group arg Value
-    V_UNPACK rsi, rdx
     mov rdi, rbx
     call sre_match_resolve_group_idx
     ERR_M1 .span_fail
@@ -952,12 +951,10 @@ DEF_FUNC sre_match_span_method
     mov [r10], r8
     V_PACK_I64 r9, r11
     mov [r10 + 8], r9
-    mov edx, TAG_PTR
 
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .span_error:
@@ -995,15 +992,12 @@ DEF_FUNC sre_match_groupdict_method, GD_FRAME
 
     ; default arg (default = None)
     LOAD_NONE rcx
-    mov r8d, TAG_PTR
     lea rdx, [rsi - 1]        ; user nargs
     cmp rdx, 1
     jb .gd_no_default
-    mov rcx, [rdi + 8]       ; default payload
-    V_UNPACK rcx, r8       ; args[1]
+    mov rcx, [rdi + 8]        ; default Value
 .gd_no_default:
     mov [rbp - GD_DEFAULT], rcx
-    mov [rbp - GD_DEFAULT_TAG], r8
 
     ; Create result dict
     call dict_new
@@ -1037,22 +1031,22 @@ DEF_FUNC sre_match_groupdict_method, GD_FRAME
     ENTRY_CLASSIFY r12, .gd_next, .gd_next
 
     mov r13, [r12 + DictEntry.key]       ; name Value
-    V_UNPACK r13, r14                    ; -> (payload, tag)
 
-    ; group_idx = entry->value, an integer Value
-    mov rsi, [r12 + DictEntry.value]
-    V_UNPACK rsi, rax
+    ; group_idx = entry->value, an integer Value (immediate or boxed)
+    mov rdi, [r12 + DictEntry.value]
+    call val_to_i64
+    mov rsi, rax
 
     ; sre_match_get_group_str(self, group_idx)
     mov rdi, [rbp - GD_SELF]
     call sre_match_get_group_str    ; err: groupindex names only real groups
-    ; rax = val payload, edx = val tag
+    ; rax = val Value
     ; If None, substitute default.
     ;
     ; sre_match_get_group_str hands back a fresh string the dict_set below
-    ; adopts, and the DECREF_VAL after it releases this frame's reference.  The
+    ; adopts, and the DECREF_V after it releases this frame's reference.  The
     ; default is BORROWED from the caller's argument array, so it has to be
-    ; INCREFed here or that DECREF_VAL takes the caller's reference instead:
+    ; INCREFed here or that DECREF_V takes the caller's reference instead:
     ; `d = m.groupdict('N/A')` left the dict holding a co_consts string it did
     ; not own, and the interpreter read freed memory at shutdown, when whichever
     ; of the two died first took the string with it.  groups() has always done
@@ -1060,26 +1054,20 @@ DEF_FUNC sre_match_groupdict_method, GD_FRAME
     IS_NONE rax, r8
     jne .gd_use_val
     mov rax, [rbp - GD_DEFAULT]
-    mov edx, [rbp - GD_DEFAULT_TAG]
-    INCREF_VAL rax, rdx
+    INCREF_V rax, rdx
 .gd_use_val:
 
-    ; dict_set(result, name, val, val_tag, name_tag)
+    ; dict_set(result, name Value, val Value)
     push rax
-    push rdx
+    sub rsp, 8
     mov rdi, [rbp - GD_RESULT]
-    mov rsi, r13               ; key
-    ; rdx = val (still in rax from call), edx = val_tag
-    mov rdx, [rsp + 8]        ; val payload
-    mov ecx, [rsp]            ; val tag
-    V_PACK rdx, rcx
-    mov r8, r14                ; key tag
-    V_PACK rsi, r8
+    mov rsi, r13               ; key Value
+    mov rdx, rax               ; val Value
     call dict_set
     ERR_M1 .gd_set_raised
-    pop rdx
+    add rsp, 8
     pop rax
-    DECREF_VAL rax, rdx
+    DECREF_V rax, rdx
 
 .gd_next:
     inc qword [rbp - GD_IDX]
@@ -1087,19 +1075,17 @@ DEF_FUNC sre_match_groupdict_method, GD_FRAME
 
 .gd_done:
     mov rax, [rbp - GD_RESULT]
-    mov edx, TAG_PTR
 
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .gd_set_raised:
-    pop rdx
+    add rsp, 8
     pop rax
-    DECREF_VAL rax, rdx         ; the group's value
+    DECREF_V rax, rdx           ; the group's value
     mov rdi, [rbp - GD_RESULT]
     call obj_decref
     xor eax, eax
@@ -1170,9 +1156,7 @@ DEF_FUNC sre_match_expand_method, EX_FRAME
     mov rdi, [rbp - EX_TMPL]
     call obj_decref
     mov rax, [rbp - EX_SELF]
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .ex_type:
@@ -1194,9 +1178,7 @@ DEF_FUNC sre_match_copy_method
     ; rdi = args (fat array), rsi = nargs
     mov rax, [rdi]             ; self payload
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC sre_match_copy_method
 
@@ -1205,21 +1187,27 @@ END_FUNC sre_match_copy_method
 ;; __getitem__ for match[group] indexing.
 ;; ============================================================================
 DEF_FUNC sre_match_subscript
-    V_UNPACK rsi, rdx           ; key Value -> (payload, tag)
-    ; rdi = self, rsi = key payload, rdx = key tag
+    ; rdi = self, rsi = key Value
     push rbx
     push r12
 
     mov rbx, rdi               ; self
-    mov r12, rsi               ; key payload
+    mov r12, rsi               ; key Value
 
-    ; Check tag: SmallInt = direct group index
-    cmp edx, TAG_SMALLINT
-    je .ms_int_key
+    ; Int immediate = direct group index
+    V_IS_INT r12, rdx
+    jae .ms_int_imm
 
-    ; Check tag: string = named group lookup
-    test edx, TAG_RC_BIT
-    jz .ms_type_error
+    ; Pointer = heap int or named group lookup
+    V_TEST_PTR r12, rdx
+    ja .ms_type_error
+
+    mov rax, [r12 + PyObject.ob_type]
+    lea rcx, [rel int_type]
+    cmp rax, rcx
+    je .ms_heap_int
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_INT_SUBCLASS
+    jnz .ms_heap_int
 
     ; String key: look up in pattern->groupindex
     mov rdi, [rbx + SRE_MatchObject.pattern]
@@ -1227,26 +1215,39 @@ DEF_FUNC sre_match_subscript
     test rdi, rdi
     jz .ms_no_such_group
 
-    ; dict_get(groupindex, key, key_tag)
-    mov rsi, r12               ; key
+    ; dict_get(groupindex, key Value) -> owned Value or 0
+    mov rsi, r12               ; key Value
     call dict_get       ; err: tested at .ms_group_miss
-    V_UNPACK rax, rdx           ; dict_get returns a Value
-    ; rax = val payload, edx = val tag
-    test edx, edx               ; the tag, not the payload: a hit may be int 0
+    test rax, rax
     jz .ms_group_miss
 
-    ; group_idx = val payload (SmallInt)
+    ; group_idx = int Value (immediate or boxed)
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    call val_to_i64
     mov r12, rax               ; group index
+    add rsp, 8
+    pop rdi
+    DECREF_V rdi, rcx
+    jmp .ms_int_key
 
+.ms_heap_int:
+    mov rdi, r12
+    call int_to_i64
+    mov r12, rax
+    jmp .ms_int_key
+
+.ms_int_imm:
+    V_TO_I64 r12
 .ms_int_key:
     mov rdi, rbx               ; self
     mov rsi, r12               ; group index
-    call sre_match_get_group_str    ; err: its (0, 0) is this slot's own
+    call sre_match_get_group_str    ; err: its 0 is this slot's own
 
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .ms_no_such_group:
@@ -1380,7 +1381,6 @@ DEF_FUNC sre_match_getattr
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
     ; --- Methods (create bound methods) ---
@@ -1421,61 +1421,52 @@ DEF_FUNC sre_match_getattr
     call obj_decref
     pop rax
     add rsp, 8
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
     ; --- Attributes ---
 .mga_re:
     mov rax, [rbx + SRE_MatchObject.pattern]
     INCREF rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .mga_string:
     mov rax, [rbx + SRE_MatchObject.string]
     INCREF rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .mga_pos:
     mov rax, [rbx + SRE_MatchObject.pos]
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .mga_endpos:
     mov rax, [rbx + SRE_MatchObject.endpos]
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .mga_lastindex:
     mov rax, [rbx + SRE_MatchObject.lastindex]
     cmp rax, -1
     je .mga_lastindex_none
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 .mga_lastindex_none:
     xor eax, eax
@@ -1483,7 +1474,6 @@ DEF_FUNC sre_match_getattr
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .mga_lastgroup:
@@ -1491,11 +1481,9 @@ DEF_FUNC sre_match_getattr
     test rax, rax
     jz .mga_lastgroup_none
     INCREF rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 .mga_lastgroup_none:
     xor eax, eax
@@ -1503,7 +1491,6 @@ DEF_FUNC sre_match_getattr
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .mga_regs:
@@ -1558,14 +1545,12 @@ DEF_FUNC sre_match_getattr
 
 .mga_regs_done:
     mov rax, r15
-    mov edx, TAG_PTR
     pop r15
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .mga_expand:

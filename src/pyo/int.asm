@@ -73,38 +73,6 @@ extern int_base_str       ; pyo/int_str.asm
 
 
 ;; ============================================================================
-
-;; ============================================================================
-;; int_from_i64(int64_t val) -> (rax=payload, edx=TAG_SMALLINT)
-;; All i64 values are SmallInt (payload = raw signed 64-bit).
-;; ============================================================================
-DEF_FUNC_BARE int_from_i64
-%ifdef INT_STRESS_BOX
-    ; Stress build (make INT_STRESS=1): box anything with |v| >= INT_STRESS_BOX
-    ; as a compact heap int, so the ordinary test suite exercises the heap-int
-    ; paths that the shrinking immediate range will make common.  Small-int
-    ; identity (`x is y`) differs from CPython in this mode by construction.
-    mov rax, rdi
-    mov rcx, rdi
-    sar rcx, 63
-    xor rax, rcx
-    sub rax, rcx
-    cmp rax, INT_STRESS_BOX
-    jb .inline
-    push rbp
-    mov rbp, rsp
-    call int_new_compact
-    mov edx, TAG_PTR
-    leave
-    ret
-.inline:
-%endif
-    mov rax, rdi
-    RET_TAG_SMALLINT
-    ret
-END_FUNC int_from_i64
-
-;; ============================================================================
 ;; int_promote_mpz(rdi: PyIntObject*) -> void
 ;;
 ;; Give a compact integer a real mpz_t, in place.  Idempotent in practice
@@ -232,17 +200,12 @@ DEF_FUNC int_new_compact
 END_FUNC int_new_compact
 
 ;; ============================================================================
-;; int_from_i64_gmp(int64_t val) -> (rax=PyIntObject*, edx=TAG_PTR)
+;; int_from_i64_gmp(int64_t val) -> rax = PyIntObject*
 ;; Heap integer from an int64.  Compact: the mpz is created lazily, only if
 ;; something actually needs it.  (Name kept for its many call sites.)
 ;; ============================================================================
 DEF_FUNC_BARE int_from_i64_gmp
-    push rbp
-    mov rbp, rsp
-    call int_new_compact
-    mov edx, TAG_PTR
-    leave
-    ret
+    jmp int_new_compact
 END_FUNC int_from_i64_gmp
 
 ;; ============================================================================
@@ -250,25 +213,24 @@ END_FUNC int_from_i64_gmp
 ;; Decode SmallInt and create GMP-backed int
 ;; ============================================================================
 DEF_FUNC_BARE smallint_to_pyint
-    jmp int_from_i64_gmp
+    jmp int_new_compact
 END_FUNC smallint_to_pyint
 
 ;; ============================================================================
-;; int_fits_i64(rdi = payload, edx = tag) -> eax = 1 when the value fits
+;; int_fits_i64(rdi = Value) -> eax = 1 when the value fits signed int64
 ;;
 ;; int_to_i64 truncates through __gmpz_get_si, so a count of 2**64 came back
 ;; as 0 and [0] * (2**64) quietly returned [] instead of raising.
+;; ============================================================================
 DEF_FUNC int_fits_i64
-    cmp edx, TAG_SMALLINT
-    je .ifi_yes
-    cmp edx, TAG_PTR
-    jne .ifi_yes                ; not an int at all; the caller's type check
+    V_IS_INT rdi, rax
+    jae .ifi_yes
+    V_TEST_PTR rdi, rax
+    ja .ifi_yes                 ; not an int at all; the caller's type check
                                 ; deals with that
     call int_unwrap             ; see int_to_i64
-    cmp edx, TAG_SMALLINT
-    je .ifi_yes
-    cmp qword [rdi + PyIntObject.compact], 0
-    jne .ifi_yes                ; the compact ival is live, so it fits
+    cmp edx, INT_KIND_GMP
+    jne .ifi_yes                ; INT_KIND_I64 fits; INT_KIND_NONE not an int
     lea rdi, [rdi + PyIntObject.mpz]
     call __gmpz_fits_slong_p wrt ..plt
     test eax, eax
@@ -284,31 +246,29 @@ DEF_FUNC int_fits_i64
 END_FUNC int_fits_i64
 
 ;; ============================================================================
-;; int_to_i64(PyObject *obj) -> int64_t
-;; Extract integer value as C int64. Handles SmallInt.
+;; int_to_i64(rdi = Value) -> rax = int64_t
+;; Extract integer value as C int64. Handles immediate ints, bool, compact
+;; heap ints, GMP ints, and int subclasses.
 ;; ============================================================================
 DEF_FUNC_BARE int_to_i64
-    cmp edx, TAG_SMALLINT
-    je .smallint
+    V_IS_INT rdi, rax
+    jae .imm
     ; An int SUBCLASS wraps an int rather than being one -- buildclass gives
     ; it a PyInstanceObject layout, not room on the end of a PyIntObject -- so
-    ; reading .compact here would read the wrapper's own header.  Most callers
-    ; unwrap first; the ones that only checked the type with REQUIRE_INT_TYPE
-    ; did not, and every value they read came out as 0.  int_unwrap is cheap
-    ; and idempotent: for an exact int it is one compare.
+    ; reading .compact here would read the wrapper's own header.  int_unwrap
+    ; flattens bool, compact heap int, and int subclasses to INT_KIND_I64.
     call int_unwrap
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     je .smallint
-    cmp qword [rdi + PyIntObject.compact], 0
-    jne .compact                ; heap int whose value already fits int64
     push rbp
     mov rbp, rsp
     lea rdi, [rdi + PyIntObject.mpz]
     call __gmpz_get_si wrt ..plt
     pop rbp
     ret
-.compact:
-    mov rax, [rdi + PyIntObject.ival]
+.imm:
+    mov rax, rdi
+    V_TO_I64 rax
     ret
 .smallint:
     mov rax, rdi
@@ -352,14 +312,14 @@ DEF_FUNC_BARE int_hash_i64
 END_FUNC int_hash_i64
 
 ;; ============================================================================
-;; int_hash(rdi: PyObject *self, edx: tag) -> int64
-;;
-;; NOTE: edx MUST hold the value's tag -- it is forwarded to int_unwrap.
+;; int_hash(rdi: Value) -> int64
 ;; ============================================================================
 DEF_FUNC_BARE int_hash
-    ; Unwrap int subclass instances
+    V_IS_INT rdi, rax
+    jae .smallint_val
+    ; Unwrap heap int / int subclass instances
     call int_unwrap
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     je .smallint
 
     push rbp
@@ -388,18 +348,22 @@ DEF_FUNC_BARE int_hash
     pop rbp
     ret
 
+.smallint_val:
+    V_TO_I64 rdi
 .smallint:
     jmp int_hash_i64
 END_FUNC int_hash
 
 ;; ============================================================================
-;; int_bool(PyObject *self) -> int (0 or 1)
+;; int_bool(rdi: Value) -> int (0 or 1)
 ;; SmallInt: decoded != 0. GMP: cmp_si(0) != 0.
 ;; ============================================================================
 DEF_FUNC_BARE int_bool
-    ; Unwrap int subclass instances
+    V_IS_INT rdi, rax
+    jae .smallint_val
+    ; Unwrap heap int / int subclass instances
     call int_unwrap
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     je .smallint
 
     push rbp
@@ -414,6 +378,8 @@ DEF_FUNC_BARE int_bool
     pop rbp
     ret
 
+.smallint_val:
+    V_TO_I64 rdi
 .smallint:
     test rdi, rdi
     setnz al
@@ -433,9 +399,9 @@ DEF_FUNC_BARE int_add
     ret                         ; so the caller tries the other operand's slot
 .operands_ok:
     ; Check both SmallInt
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     jne .gmp_path
-    cmp ecx, TAG_SMALLINT
+    cmp ecx, INT_KIND_I64
     jne .gmp_path
 
     ; Both SmallInt: decode and add
@@ -444,11 +410,11 @@ DEF_FUNC_BARE int_add
     ; TAG, and from the `jo` below, where `mov rcx, rsi` has just made it the
     ; right operand's PAYLOAD.  Entering with a payload made .gmp_path's
     ; `push rcx ; save right_tag` save the wrong thing, so `cmp ecx,
-    ; TAG_SMALLINT` failed, smallint_to_pyint was never called, and the raw
+    ; INT_KIND_I64` failed, smallint_to_pyint was never called, and the raw
     ; integer was dereferenced as a PyIntObject*.
     ;
     ; `s = s + 2**49` in a loop segfaulted the moment the accumulator crossed
-    ; 2**63 and took this path.  TAG_SMALLINT is 1, so an addend whose low 32
+    ; 2**63 and took this path.  INT_KIND_I64 is 1, so an addend whose low 32
     ; bits happened to equal 1 passed the broken comparison -- which is why
     ; `s += 1` was fine and every other step was not.  int_mul already does it
     ; this way; add and sub did not.
@@ -460,8 +426,7 @@ DEF_FUNC_BARE int_add
     add rsp, 8              ; discard saved right_tag
 
     ; Result fits: encode as SmallInt
-    RET_TAG_SMALLINT
-    V_PACK rax, rdx             ; return one Value
+    V_PACK_I64 rax, rdx
     ret
 
 .gmp_path_pop:
@@ -487,15 +452,15 @@ DEF_FUNC_BARE int_add
     ;
     ; Both-immediate reaches here too, from the `jo` above, and wants the
     ; general path: there is no mpz to add to.
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     je .add_small_left
-    cmp ecx, TAG_SMALLINT
+    cmp ecx, INT_KIND_I64
     jne .add_both_big
     mov r13, r12            ; right is the immediate
     mov r12, rbx            ; left is the mpz
     jmp .add_mixed
 .add_small_left:
-    cmp ecx, TAG_SMALLINT
+    cmp ecx, INT_KIND_I64
     je .add_both_big        ; both immediates: the overflow arm
     mov r13, rbx            ; left is the immediate, r12 already the mpz
 .add_mixed:
@@ -527,12 +492,10 @@ DEF_FUNC_BARE int_add
 .add_mixed_done:
     add rsp, 8
     mov rax, rbx
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     pop rbp
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .add_mixed_general:
@@ -544,7 +507,7 @@ DEF_FUNC_BARE int_add
 .add_both_big:
     ; Convert SmallInt args to GMP if needed
     push rcx                ; save right_tag across left conversion
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     jne .a_ready
     mov rdi, rbx
     call smallint_to_pyint
@@ -555,7 +518,7 @@ DEF_FUNC_BARE int_add
     xor r13d, r13d
 .check_b:
     pop rcx                 ; restore right_tag
-    cmp ecx, TAG_SMALLINT
+    cmp ecx, INT_KIND_I64
     jne .b_ready
     mov rdi, r12
     call smallint_to_pyint
@@ -593,12 +556,10 @@ DEF_FUNC_BARE int_add
     call int_dealloc
 .no_free_b:
     pop rax
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     pop rbp
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC int_add
 
@@ -613,9 +574,9 @@ DEF_FUNC_BARE int_sub
     ret                         ; so the caller tries the other operand's slot
 .operands_ok:
     ; Check both SmallInt
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     jne .gmp_path
-    cmp ecx, TAG_SMALLINT
+    cmp ecx, INT_KIND_I64
     jne .gmp_path
 
     ; The tag has to be saved BEFORE rcx is clobbered.  .gmp_path is reached
@@ -623,11 +584,11 @@ DEF_FUNC_BARE int_sub
     ; TAG, and from the `jo` below, where `mov rcx, rsi` has just made it the
     ; right operand's PAYLOAD.  Entering with a payload made .gmp_path's
     ; `push rcx ; save right_tag` save the wrong thing, so `cmp ecx,
-    ; TAG_SMALLINT` failed, smallint_to_pyint was never called, and the raw
+    ; INT_KIND_I64` failed, smallint_to_pyint was never called, and the raw
     ; integer was dereferenced as a PyIntObject*.
     ;
     ; `s = s + 2**49` in a loop segfaulted the moment the accumulator crossed
-    ; 2**63 and took this path.  TAG_SMALLINT is 1, so an addend whose low 32
+    ; 2**63 and took this path.  INT_KIND_I64 is 1, so an addend whose low 32
     ; bits happened to equal 1 passed the broken comparison -- which is why
     ; `s += 1` was fine and every other step was not.  int_mul already does it
     ; this way; add and sub did not.
@@ -636,9 +597,8 @@ DEF_FUNC_BARE int_sub
     mov rcx, rsi
     sub rax, rcx
     jo .gmp_path_pop
+    V_PACK_I64 rax, rdx
     add rsp, 8              ; discard saved right_tag
-    RET_TAG_SMALLINT
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .gmp_path_pop:
@@ -652,7 +612,7 @@ DEF_FUNC_BARE int_sub
     mov rbx, rdi
     mov r12, rsi
     push rcx                ; save right_tag
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     jne .a_ready
     mov rdi, rbx
     call smallint_to_pyint
@@ -663,7 +623,7 @@ DEF_FUNC_BARE int_sub
     xor r13d, r13d
 .check_b:
     pop rcx                 ; restore right_tag
-    cmp ecx, TAG_SMALLINT
+    cmp ecx, INT_KIND_I64
     jne .b_ready
     mov rdi, r12
     call smallint_to_pyint
@@ -698,12 +658,10 @@ DEF_FUNC_BARE int_sub
     call int_dealloc
 .no_free_b:
     pop rax
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     pop rbp
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC int_sub
 
@@ -719,9 +677,9 @@ DEF_FUNC_BARE int_mul
     ret                         ; so the caller tries the other operand's slot
 .operands_ok:
     ; Check both SmallInt
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     jne .gmp_path
-    cmp ecx, TAG_SMALLINT
+    cmp ecx, INT_KIND_I64
     jne .gmp_path
 
     mov rax, rdi
@@ -729,9 +687,8 @@ DEF_FUNC_BARE int_mul
     mov rcx, rsi
     imul rax, rcx
     jo .gmp_path_pop
+    V_PACK_I64 rax, rdx
     add rsp, 8             ; discard saved right_tag
-    RET_TAG_SMALLINT
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .gmp_path_pop:
@@ -745,7 +702,7 @@ DEF_FUNC_BARE int_mul
     mov rbx, rdi
     mov r12, rsi
     push rcx                ; save right_tag
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     jne .a_ready
     mov rdi, rbx
     call smallint_to_pyint
@@ -756,7 +713,7 @@ DEF_FUNC_BARE int_mul
     xor r13d, r13d
 .check_b:
     pop rcx                 ; restore right_tag
-    cmp ecx, TAG_SMALLINT
+    cmp ecx, INT_KIND_I64
     jne .b_ready
     mov rdi, r12
     call smallint_to_pyint
@@ -791,12 +748,10 @@ DEF_FUNC_BARE int_mul
     call int_dealloc
 .no_free_b:
     pop rax
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     pop rbp
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC int_mul
 
@@ -823,9 +778,9 @@ DEF_FUNC_BARE int_floordiv
     ret                         ; so the caller tries the other operand's slot
 .operands_ok:
     ; Check both SmallInt
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     jne .gmp_path
-    cmp ecx, TAG_SMALLINT
+    cmp ecx, INT_KIND_I64
     jne .gmp_path
 
     ; SmallInt fast path
@@ -851,8 +806,7 @@ DEF_FUNC_BARE int_floordiv
     jns .smallint_done
     dec rax
 .smallint_done:
-    RET_TAG_SMALLINT
-    V_PACK rax, rdx             ; return one Value
+    V_PACK_I64 rax, rdx
     ret
 
 .fd_neg_one:
@@ -862,8 +816,7 @@ DEF_FUNC_BARE int_floordiv
     mov rax, rdi
     neg rax
     jo .gmp_path
-    RET_TAG_SMALLINT
-    V_PACK rax, rdx             ; return one Value
+    V_PACK_I64 rax, rdx
     ret
 
 .zdiv_error:
@@ -883,7 +836,7 @@ DEF_FUNC_BARE int_floordiv
     mov rbx, rdi
     mov r12, rsi
     mov [rbp - FD_RTAG], rcx    ; save right_tag
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     jne .a_ready
     mov rdi, rbx
     call smallint_to_pyint
@@ -894,7 +847,7 @@ DEF_FUNC_BARE int_floordiv
     xor r13d, r13d
 .check_b:
     mov rcx, [rbp - FD_RTAG]    ; restore right_tag
-    cmp ecx, TAG_SMALLINT
+    cmp ecx, INT_KIND_I64
     jne .b_ready
     mov rdi, r12
     call smallint_to_pyint
@@ -937,13 +890,11 @@ DEF_FUNC_BARE int_floordiv
     call int_dealloc
 .no_free_b:
     mov rax, [rbp - FD_NEW]
-    mov edx, TAG_PTR
     add rsp, FD_LOCALS
     pop r13
     pop r12
     pop rbx
     pop rbp
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .gmp_zdiv_error:
@@ -982,9 +933,9 @@ DEF_FUNC_BARE int_mod
     ret                         ; so the caller tries the other operand's slot
 .operands_ok:
     ; Check both SmallInt
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     jne .gmp_path
-    cmp ecx, TAG_SMALLINT
+    cmp ecx, INT_KIND_I64
     jne .gmp_path
 
     test rsi, rsi
@@ -1005,14 +956,11 @@ DEF_FUNC_BARE int_mod
     jns .smallint_done
     add rax, rcx            ; remainder += divisor
 .smallint_done:
-    RET_TAG_SMALLINT
-    V_PACK rax, rdx             ; return one Value
+    V_PACK_I64 rax, rdx
     ret
 
 .mod_neg_one:
-    xor eax, eax            ; a % -1 is 0 for every a
-    RET_TAG_SMALLINT
-    V_PACK rax, rdx             ; return one Value
+    mov rax, V_INT(0)
     ret
 
 .mod_zdiv_error:
@@ -1032,7 +980,7 @@ DEF_FUNC_BARE int_mod
     mov rbx, rdi
     mov r12, rsi
     mov [rbp - MD_RTAG], rcx    ; save right_tag
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     jne .a_ready
     mov rdi, rbx
     call smallint_to_pyint
@@ -1043,7 +991,7 @@ DEF_FUNC_BARE int_mod
     xor r13d, r13d
 .check_b:
     mov rcx, [rbp - MD_RTAG]    ; restore right_tag
-    cmp ecx, TAG_SMALLINT
+    cmp ecx, INT_KIND_I64
     jne .b_ready
     mov rdi, r12
     call smallint_to_pyint
@@ -1086,13 +1034,11 @@ DEF_FUNC_BARE int_mod
     call int_dealloc
 .no_free_b:
     mov rax, [rbp - MD_NEW]
-    mov edx, TAG_PTR
     add rsp, MD_LOCALS
     pop r13
     pop r12
     pop rbx
     pop rbp
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .gmp_mod_zdiv_error:
@@ -1134,12 +1080,8 @@ END_FUNC int_pos
 ;; int_neg(PyObject *a) -> rax = Value
 ;; ============================================================================
 DEF_FUNC_BARE int_neg
-    V_UNPACK rdi, rdx           ; operand Value -> (payload, tag)
-    cmp edx, TAG_SMALLINT
-    je .smallint
-    ; Unwrap int subclass
     call int_unwrap
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     je .smallint
 
     ; GMP path
@@ -1163,19 +1105,16 @@ DEF_FUNC_BARE int_neg
     lea rsi, [rbx + PyIntObject.mpz]
     call __gmpz_neg wrt ..plt
     mov rax, r12
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     pop rbp
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .smallint:
     mov rax, rdi
     neg rax
     jo .neg_overflow            ; only -(-2^63) overflows
-    RET_TAG_SMALLINT
-    V_PACK rax, rdx             ; return one Value
+    V_PACK_I64 rax, rdx
     ret
 .neg_overflow:
     ; -(-2^63) = 2^63, doesn't fit i64. Create GMP and negate.
@@ -1190,10 +1129,8 @@ DEF_FUNC_BARE int_neg
     mov rsi, rdi
     call __gmpz_neg wrt ..plt   ; negate in place → +2^63
     mov rax, rbx
-    mov edx, TAG_PTR
     pop rbx
     pop rbp
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC int_neg
 
@@ -1202,19 +1139,17 @@ END_FUNC int_neg
 ;; If rdi is a PyIntSubclassObject, extract the int_value.
 ;; If rdi is a SmallInt or GMP int, leave unchanged.
 ;; ============================================================================
-;; int_is_integer(rdi: payload, edx: tag) -> eax: 1 if this value is an int
+;; int_is_integer(rdi: Value) -> eax: 1 if this value is an int
 ;;
-;; True for SmallInt, bool, heap PyIntObject (compact or GMP), and int
-;; subclasses; builtins should call this rather than testing TAG_SMALLINT alone
+;; True for immediate int, bool, heap PyIntObject (compact or GMP), and int
+;; subclasses; builtins should call this rather than testing V_IS_INT alone
 ;; so heap integers are accepted.
 ;; ============================================================================
 DEF_FUNC_BARE int_is_integer
-    cmp edx, TAG_SMALLINT
-    je .iii_yes
-    test edx, TAG_RC_BIT
-    jz .iii_no
-    test rdi, rdi
-    jz .iii_no
+    V_IS_INT rdi, rax
+    jae .iii_yes
+    V_TEST_PTR rdi, rax
+    ja .iii_no
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel int_type]
     cmp rax, rcx
@@ -1234,22 +1169,18 @@ DEF_FUNC_BARE int_is_integer
 END_FUNC int_is_integer
 
 ;; ============================================================================
-;; int_unwrap(rdi = payload, edx = tag) -> rdi = payload, edx = tag
-;; Unwrap bool, compact heap int, or int subclass to (int64, TAG_SMALLINT) or GMP.
+;; int_unwrap(rdi = Value) -> rdi = payload/Value, edx = INT_KIND_*
+;;   INT_KIND_NONE (0): not an integer; rdi is preserved as the original Value.
+;;   INT_KIND_I64  (1): rdi is raw signed int64 (immediate int, bool, compact
+;;                      heap int, or int subclass wrapping one).
+;;   INT_KIND_GMP  (2): rdi is a guaranteed GMP-backed PyIntObject* (compact==0).
 ;; ============================================================================
 DEF_FUNC_BARE int_unwrap
-    ; rdi = payload, edx = tag -> rdi = unwrapped payload, edx = unwrapped tag
-    ;
-    ; Also flattens a COMPACT heap int to (ival, TAG_SMALLINT).  Nearly every
-    ; int operation starts by calling this, so that one line is what lets them
-    ; all take their existing int64 fast path for compact operands instead of
-    ; forcing a GMP promotion.
 .iuw_retry:
-    cmp edx, TAG_SMALLINT
-    je .iuw_done
-    ; Only dereference if TAG_PTR (heap pointer); other tags return unchanged
-    test edx, TAG_RC_BIT
-    jz .iuw_done                 ; TAG_FLOAT, TAG_NONE, TAG_NULL → not an int
+    V_IS_INT rdi, rax
+    jae .iuw_imm
+    V_TEST_PTR rdi, rax
+    ja .iuw_none                 ; float, null, or non-ptr → not an int
     ; True and False are GMP-backed singletons, so nothing downstream could
     ; take an int64 fast path on them; round(True) reported that bool cannot
     ; be rounded.  Flatten them here, where every int operation passes.
@@ -1265,30 +1196,38 @@ DEF_FUNC_BARE int_unwrap
     je .iuw_exact                ; exact int_type: compact or GMP?
     mov rax, [rax + PyTypeObject.tp_flags]
     test rax, TYPE_FLAG_INT_SUBCLASS
-    jz .iuw_done                 ; not int subclass
+    jz .iuw_none                 ; not int subclass
     mov rdi, [rdi + PyIntSubclassObject.int_value]       ; wrapped Value
-    V_UNPACK rdi, rdx
     jmp .iuw_retry               ; the wrapped value may itself be a compact int
 .iuw_exact:
     cmp qword [rdi + PyIntObject.compact], 0
-    je .iuw_done                 ; GMP-backed, edx already TAG_PTR
+    je .iuw_gmp                  ; GMP-backed
     mov rdi, [rdi + PyIntObject.ival]
-    mov edx, TAG_SMALLINT
-.iuw_done:
+    mov edx, INT_KIND_I64
+    ret
+.iuw_imm:
+    V_TO_I64 rdi
+    mov edx, INT_KIND_I64
+    ret
+.iuw_gmp:
+    mov edx, INT_KIND_GMP
+    ret
+.iuw_none:
+    xor edx, edx                 ; INT_KIND_NONE; rdi preserved as original Value
     ret
 .iuw_true:
     mov edi, 1
-    mov edx, TAG_SMALLINT
+    mov edx, INT_KIND_I64
     ret
 .iuw_false:
     xor edi, edi
-    mov edx, TAG_SMALLINT
+    mov edx, INT_KIND_I64
     ret
 END_FUNC int_unwrap
 
 ;; ============================================================================
 ;; int_binop_unpack(rdi = left Value, rsi = right Value)
-;;   -> eax = 1, and rdi/edx = left payload+tag, rsi/ecx = right payload+tag
+;;   -> eax = 1, and rdi/edx = left payload+INT_KIND_*, rsi/ecx = right payload+INT_KIND_*
 ;;      eax = 0 when either operand is not an integer, in which case the caller
 ;;              returns a NULL Value -- this tree's NotImplemented.
 ;;
@@ -1296,7 +1235,7 @@ END_FUNC int_unwrap
 ;; int arithmetic accepts.  Every int nb_* binary slot enters through it, so
 ;; `1 + "a"` can no longer reach INT_NEED_MPZ and write an mpz_t over a foreign
 ;; object's header.  Both operands come back flattened -- an int subclass is
-;; unwrapped and a compact heap int becomes (ival, TAG_SMALLINT) -- so the
+;; unwrapped and a compact heap int becomes (ival, INT_KIND_I64) -- so the
 ;; slots below still take their int64 fast path.
 ;;
 ;; Callee-saved only; calls nothing outside this file, so the frame alignment
@@ -1306,37 +1245,21 @@ DEF_FUNC_BARE int_binop_unpack
     push rbx
     push r12
     push r13
-    push r14
-    V_UNPACK rdi, rdx           ; left  Value -> (payload, tag)
-    V_UNPACK rsi, rcx           ; right Value -> (payload, tag)
-    mov rbx, rdi                ; rbx  = left payload
-    mov r12d, edx               ; r12d = left tag
-    mov r13, rsi                ; r13  = right payload
-    mov r14d, ecx               ; r14d = right tag
-
-    call int_is_integer         ; rdi/edx already hold the left operand
-    test eax, eax
+    mov rbx, rsi                ; rbx = right Value
+    call int_unwrap             ; left Value -> (rdi, edx)
+    test edx, edx
     jz .ibu_decline
-    mov rdi, r13
-    mov edx, r14d
-    call int_is_integer
-    test eax, eax
+    mov r12, rdi                ; r12 = unwrapped left
+    mov r13d, edx               ; r13d = left INT_KIND_*
+    mov rdi, rbx
+    call int_unwrap             ; right Value -> (rdi, edx)
+    test edx, edx
     jz .ibu_decline
-
-    mov rdi, rbx                ; flatten subclasses and compact heap ints
-    mov edx, r12d
-    call int_unwrap
-    mov rbx, rdi
-    mov r12d, edx
-    mov rdi, r13
-    mov edx, r14d
-    call int_unwrap
     mov rsi, rdi                ; rsi/ecx = unwrapped right
     mov ecx, edx
-    mov rdi, rbx                ; rdi/edx = unwrapped left
-    mov edx, r12d
+    mov rdi, r12                ; rdi/edx = unwrapped left
+    mov edx, r13d
     mov eax, 1
-    pop r14
     pop r13
     pop r12
     pop rbx
@@ -1344,84 +1267,49 @@ DEF_FUNC_BARE int_binop_unpack
 
 .ibu_decline:
     xor eax, eax
-    pop r14
     pop r13
     pop r12
     pop rbx
     ret
 END_FUNC int_binop_unpack
 
-;; int_compare(PyObject *a, PyObject *b, int op) -> PyObject*
+;; int_compare(rdi = a Value, rsi = b Value, edx = op) -> rax = Value (bool or NULL)
 ;; op: PY_LT=0 PY_LE=1 PY_EQ=2 PY_NE=3 PY_GT=4 PY_GE=5
 ;; ============================================================================
 DEF_FUNC int_compare
-    V_UNPACK rdi, rcx           ; left  Value -> (payload, tag)
-    V_UNPACK rsi, r8            ; right Value -> (payload, tag)
     push rbx
     push r12
     push r13
     push r14
 
     mov ebx, edx            ; save op
-    mov r12, rdi             ; a
-    mov r13, rsi             ; b
-    mov r14d, r8d            ; r14d = b_tag (right operand tag from caller)
+    mov r13, rsi            ; save b Value
 
-    ; Unwrap int subclass instances using the operand tags passed in ecx/r14d.
-
-    ; Unwrap a
-    mov rdi, r12
-    mov edx, ecx                 ; left_tag from caller
+    ; Unwrap a (rdi is already a Value)
     call int_unwrap
-    mov r12, rdi                 ; unwrapped a
-    mov eax, edx                 ; a_tag after unwrap
+    test edx, edx
+    jz .ret_notimpl
+    mov r12, rdi            ; unwrapped a
+    mov r14d, edx           ; r14d = a kind
 
     ; Unwrap b
-    push rax                     ; save a_tag
     mov rdi, r13
-    mov edx, r14d                ; right_tag from caller
     call int_unwrap
-    mov r13, rdi                 ; unwrapped b
-    ; edx = b_tag after unwrap
-    pop rax                      ; rax = a_tag
-
-    ; Validate both operands are actually ints (TAG_SMALLINT or TAG_PTR with int_type/bool_type)
-    ; If either is not an int, return NULL (NotImplemented)
-    extern bool_type
-    cmp eax, TAG_SMALLINT
-    je .a_valid
-    cmp eax, TAG_PTR
-    jne .ret_notimpl             ; a is not int (e.g., str, float obj, etc.)
-    mov rcx, [r12 + PyObject.ob_type]
-    lea r8, [rel int_type]
-    cmp rcx, r8
-    je .a_valid
-    lea r8, [rel bool_type]
-    cmp rcx, r8
-    jne .ret_notimpl             ; a is TAG_PTR but not int_type or bool_type
-.a_valid:
-    cmp edx, TAG_SMALLINT
-    je .b_valid
-    cmp edx, TAG_PTR
-    jne .ret_notimpl             ; b is not int
-    mov rcx, [r13 + PyObject.ob_type]
-    lea r8, [rel int_type]
-    cmp rcx, r8
-    je .b_valid
-    lea r8, [rel bool_type]
-    cmp rcx, r8
-    jne .ret_notimpl             ; b is TAG_PTR but not int_type or bool_type
-.b_valid:
+    test edx, edx
+    jz .ret_notimpl
+    mov r13, rdi            ; unwrapped b
+    ; edx = b kind
+    mov eax, r14d           ; eax = a kind
 
     ; Check if both SmallInt (could happen after unwrapping int subclasses)
-    cmp eax, TAG_SMALLINT
+    cmp eax, INT_KIND_I64
     jne .a_not_smallint
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     je .both_smallint
 .a_not_smallint:
 
     ; At least one is GMP - use __gmpz_cmp_si to avoid heap allocation
-    cmp eax, TAG_SMALLINT
+    cmp eax, INT_KIND_I64
     jne .a_is_gmp
     ; a is SmallInt, b is GMP: cmp_si(b->mpz, a) then negate
     INT_NEED_MPZ r13
@@ -1432,7 +1320,7 @@ DEF_FUNC int_compare
     mov r12d, eax
     jmp .dispatch_op
 .a_is_gmp:
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     jne .both_gmp
     ; a is GMP, b is SmallInt: cmp_si(a->mpz, b)
     INT_NEED_MPZ r12
@@ -1609,16 +1497,15 @@ DEF_FUNC_BARE int_and
     ret                         ; so the caller tries the other operand's slot
 .operands_ok:
     ; Check both SmallInt
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     jne .gmp
-    cmp ecx, TAG_SMALLINT
+    cmp ecx, INT_KIND_I64
     jne .gmp
 
     ; Both SmallInt
     mov rax, rdi
     and rax, rsi           ; AND preserves tag bit, result is valid SmallInt
-    RET_TAG_SMALLINT
-    V_PACK rax, rdx             ; return one Value
+    V_PACK_I64 rax, rdx
     ret
 
 .gmp:
@@ -1630,7 +1517,7 @@ DEF_FUNC_BARE int_and
     mov rbx, rdi
     mov r12, rsi
     push rcx                ; save right_tag
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     jne .a_ok
     mov rdi, rbx
     call smallint_to_pyint
@@ -1641,7 +1528,7 @@ DEF_FUNC_BARE int_and
     xor r13d, r13d
 .chk_b:
     pop rcx                 ; restore right_tag
-    cmp ecx, TAG_SMALLINT
+    cmp ecx, INT_KIND_I64
     jne .b_ok
     mov rdi, r12
     call smallint_to_pyint
@@ -1676,12 +1563,10 @@ DEF_FUNC_BARE int_and
     call int_dealloc
 .nb:
     pop rax
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     pop rbp
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC int_and
 
@@ -1696,16 +1581,15 @@ DEF_FUNC_BARE int_or
     ret                         ; so the caller tries the other operand's slot
 .operands_ok:
     ; Check both SmallInt
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     jne .gmp
-    cmp ecx, TAG_SMALLINT
+    cmp ecx, INT_KIND_I64
     jne .gmp
 
     ; Both SmallInt
     mov rax, rdi
     or rax, rsi            ; OR preserves tag bit
-    RET_TAG_SMALLINT
-    V_PACK rax, rdx             ; return one Value
+    V_PACK_I64 rax, rdx
     ret
 
 .gmp:
@@ -1717,7 +1601,7 @@ DEF_FUNC_BARE int_or
     mov rbx, rdi
     mov r12, rsi
     push rcx                ; save right_tag
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     jne .a_ok
     mov rdi, rbx
     call smallint_to_pyint
@@ -1728,7 +1612,7 @@ DEF_FUNC_BARE int_or
     xor r13d, r13d
 .chk_b:
     pop rcx                 ; restore right_tag
-    cmp ecx, TAG_SMALLINT
+    cmp ecx, INT_KIND_I64
     jne .b_ok
     mov rdi, r12
     call smallint_to_pyint
@@ -1763,12 +1647,10 @@ DEF_FUNC_BARE int_or
     call int_dealloc
 .nb:
     pop rax
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     pop rbp
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC int_or
 
@@ -1783,17 +1665,16 @@ DEF_FUNC_BARE int_xor
     ret                         ; so the caller tries the other operand's slot
 .operands_ok:
     ; Check both SmallInt
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     jne .gmp
-    cmp ecx, TAG_SMALLINT
+    cmp ecx, INT_KIND_I64
     jne .gmp
 
     ; Both SmallInt: XOR values, must re-set tag bit
     mov rax, rdi
     mov rcx, rsi
     xor rax, rcx
-    RET_TAG_SMALLINT
-    V_PACK rax, rdx             ; return one Value
+    V_PACK_I64 rax, rdx
     ret
 
 .gmp:
@@ -1805,7 +1686,7 @@ DEF_FUNC_BARE int_xor
     mov rbx, rdi
     mov r12, rsi
     push rcx                ; save right_tag
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     jne .a_ok
     mov rdi, rbx
     call smallint_to_pyint
@@ -1816,7 +1697,7 @@ DEF_FUNC_BARE int_xor
     xor r13d, r13d
 .chk_b:
     pop rcx                 ; restore right_tag
-    cmp ecx, TAG_SMALLINT
+    cmp ecx, INT_KIND_I64
     jne .b_ok
     mov rdi, r12
     call smallint_to_pyint
@@ -1851,12 +1732,10 @@ DEF_FUNC_BARE int_xor
     call int_dealloc
 .nb:
     pop rax
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     pop rbp
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC int_xor
 
@@ -1865,10 +1744,9 @@ END_FUNC int_xor
 ;; ~x = -(x+1)
 ;; ============================================================================
 DEF_FUNC_BARE int_invert
-    V_UNPACK rdi, rdx           ; operand Value -> (payload, tag)
-    ; Unwrap int subclass instances
+    ; Unwrap immediate, bool, compact heap int, or int subclass
     call int_unwrap
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     je .smallint
 
     ; GMP path
@@ -1892,17 +1770,14 @@ DEF_FUNC_BARE int_invert
     lea rsi, [rbx + PyIntObject.mpz]
     call __gmpz_com wrt ..plt
     pop rax
-    mov edx, TAG_PTR
     pop rbx
     pop rbp
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .smallint:
     mov rax, rdi
     not rax                ; ~x = -(x+1), always fits i64
-    RET_TAG_SMALLINT
-    V_PACK rax, rdx             ; return one Value
+    V_PACK_I64 rax, rdx
     ret
 END_FUNC int_invert
 
@@ -2012,7 +1887,7 @@ DEF_FUNC int_lshift
     mov r12, rsi           ; right operand (shift amount)
 
     ; Get shift amount as int64
-    cmp ecx, TAG_SMALLINT
+    cmp ecx, INT_KIND_I64
     je .shift_smallint
     ; GMP right operand: get as int64.  __gmpz_get_si TRUNCATES, so a shift
     ; count that does not fit answered the left operand unchanged; CPython
@@ -2049,7 +1924,7 @@ DEF_FUNC int_lshift
     ; negative left operand too, which is why the shift back is `sar` and not
     ; `shr`.  A count of 64 or more cannot be reasoned about this way -- `shl`
     ; masks it to 6 bits -- so it goes to GMP.
-    cmp r14d, TAG_SMALLINT
+    cmp r14d, INT_KIND_I64
     jne .lshift_wide
     cmp r13, 63
     jae .lshift_wide
@@ -2062,19 +1937,18 @@ DEF_FUNC int_lshift
     cmp rsi, rax
     jne .lshift_wide       ; bits were lost: GMP has to do it
     mov rax, rdx
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .lshift_wide:
     ; Convert left to GMP if needed
     xor ecx, ecx           ; flag: converted
-    cmp r14d, TAG_SMALLINT
+    cmp r14d, INT_KIND_I64
     jne .a_gmp
     mov rdi, rbx
     call smallint_to_pyint
@@ -2112,13 +1986,11 @@ DEF_FUNC int_lshift
 .lsh_done:
     mov rdi, rax
     call int_shrink
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .neg_shift:
@@ -2166,7 +2038,7 @@ DEF_FUNC int_rshift, RS_FRAME
     mov r12, rsi
 
     ; Get shift amount
-    cmp ecx, TAG_SMALLINT
+    cmp ecx, INT_KIND_I64
     je .shift_smallint
     ; __gmpz_get_si TRUNCATES, so a shift count that does not fit answered
     ; the left operand unchanged.  For a RIGHT shift CPython does not
@@ -2191,7 +2063,7 @@ DEF_FUNC int_rshift, RS_FRAME
     js .neg_shift
 
     ; SmallInt fast path
-    cmp r14d, TAG_SMALLINT
+    cmp r14d, INT_KIND_I64
     jne .gmp_path
     mov rax, rbx
     ; Arithmetic right shift
@@ -2199,24 +2071,22 @@ DEF_FUNC int_rshift, RS_FRAME
     cmp rcx, 63
     jge .max_shift
     sar rax, cl
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 .max_shift:
     ; Shift >= 63: result is 0 or -1 depending on sign
     sar rax, 63
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .gmp_path:
@@ -2238,13 +2108,11 @@ DEF_FUNC int_rshift, RS_FRAME
     call __gmpz_fdiv_q_2exp wrt ..plt
     mov rdi, [rbp - RS_NEW]
     call int_shrink
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .neg_shift:
@@ -2305,7 +2173,7 @@ DEF_FUNC int_power, IPW_FRAME
     ; The exponent's SIGN first, and from the value rather than from a
     ; truncated copy of it: mpz_get_si is undefined past int64, so the sign
     ; of 10**20 read back through it is whatever the low bits say.
-    cmp ecx, TAG_SMALLINT
+    cmp ecx, INT_KIND_I64
     je .exp_smallint
     INT_NEED_MPZ r12
     lea rdi, [r12 + PyIntObject.mpz]
@@ -2334,7 +2202,7 @@ DEF_FUNC int_power, IPW_FRAME
     ; The base is squared only when another bit remains, so an overflow in the
     ; final squaring -- whose value would never have been used -- cannot send a
     ; result that fitted to GMP.
-    cmp r14d, TAG_SMALLINT
+    cmp r14d, INT_KIND_I64
     jne .pow_wide
     cmp r13, 64
     jae .pow_wide          ; any base except 0 and +-1 overflows below 64,
@@ -2356,20 +2224,19 @@ DEF_FUNC int_power, IPW_FRAME
     jo .pow_wide
     jmp .pow_loop
 .pow_fits:
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .pow_wide:
     ; Convert base to GMP if needed
     ; r14d = base_tag from int_unwrap
     xor ecx, ecx
-    cmp r14d, TAG_SMALLINT
+    cmp r14d, INT_KIND_I64
     jne .base_gmp
     mov rdi, rbx
     call smallint_to_pyint
@@ -2441,13 +2308,11 @@ DEF_FUNC int_power, IPW_FRAME
 .pow_done:
     mov rdi, rax
     call int_shrink
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .pow_too_big:
@@ -2479,15 +2344,25 @@ DEF_FUNC int_power, IPW_FRAME
     ; answered 1e-30 where CPython says 9.999999999999999e-31.  float_to_f64
     ; also handles an exponent past int64 without the magnitude and sign
     ; damage mpz_get_si would do.
+    cmp r14d, INT_KIND_I64
+    je .neg_exp_base_i64
     mov rdi, rbx
-    mov esi, r14d
     extern float_to_f64
     call float_to_f64
+    jmp .neg_exp_have_base
+.neg_exp_base_i64:
+    cvtsi2sd xmm0, rbx
+.neg_exp_have_base:
     movsd [rbp - IPW_BASED], xmm0
     ; The exponent, as the object rather than the int64 r13 holds when it fit.
+    cmp dword [rbp - IPW_ETAG], INT_KIND_I64
+    je .neg_exp_exp_i64
     mov rdi, r12
-    mov esi, dword [rbp - IPW_ETAG]
     call float_to_f64
+    jmp .neg_exp_have_exp
+.neg_exp_exp_i64:
+    cvtsi2sd xmm0, r12
+.neg_exp_have_exp:
     movq rsi, xmm0
     V_FROM_F64 rsi, rax
     mov rdi, [rbp - IPW_BASED]
@@ -2558,7 +2433,6 @@ DEF_FUNC int_getattr, IG_FRAME
 
     RET_NULL
     leave
-    V_PACK rax, rdx
     ret
 
 .ig_self_value:
@@ -2605,20 +2479,16 @@ DEF_FUNC int_get_real
     ; plain int it holds.  True.__abs__() and True.__index__() are 1 in
     ; CPython, not True; True.real goes through bool_getattr and never gets
     ; here.  int_unwrap leaves a non-int alone, so the fallthrough is safe.
-    mov edx, TAG_PTR
     call int_unwrap             ; rdi/edx = the plain int it wraps
-    cmp edx, TAG_PTR
-    jne .ig_wrapped_immediate
-    ; A pointer here is BORROWED from the wrapper, and V_PACK does nothing to
-    ; it: handing it back without a reference of its own underflows the
-    ; refcount, which shows up as a crash at teardown rather than at the read.
+    cmp edx, INT_KIND_I64
+    je .ig_wrapped_i64
+    ; A GMP pointer or non-int Value here is BORROWED: take a reference.
     mov rax, rdi
     INCREF_V rax, rcx
     leave
     ret
-.ig_wrapped_immediate:
-    V_PACK rdi, rdx             ; an immediate, or a box V_PACK now owns
-    mov rax, rdi
+.ig_wrapped_i64:
+    call val_from_i64
     leave
     ret
 .ig_self_out:
@@ -2632,8 +2502,7 @@ END_FUNC int_get_real
 ;; int_get_imag(rdi = self Value) -> rax = Value.  Always 0.
 ;; ============================================================================
 DEF_FUNC int_get_imag
-    xor eax, eax
-    V_PACK_I64 rax, rcx
+    mov rax, V_INT(0)
     leave
     ret
 END_FUNC int_get_imag
@@ -2657,9 +2526,8 @@ END_FUNC int_get_denominator
 DEF_FUNC int_abs, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi                ; the operand, as it arrived
-    V_UNPACK rdi, rdx
     call int_unwrap
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     je .iabs_small
     cmp qword [rdi + PyIntObject.compact], 0
     jne .iabs_compact
@@ -2700,7 +2568,6 @@ END_FUNC int_abs
 ;; Fails: 0
 ;; ============================================================================
 DEF_FUNC int_float
-    V_UNPACK rdi, rsi
     extern float_to_f64
     call float_to_f64
     movq rax, xmm0
@@ -2715,7 +2582,6 @@ DEF_FUNC int_float
     cmp rcx, rdx
     jae .if_overflow
     V_FROM_F64 rax, rdx
-    mov edx, TAG_FLOAT
     leave
     ret
 .if_overflow:

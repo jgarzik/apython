@@ -18,7 +18,6 @@ extern str_from_cstr
 extern bool_true
 extern bool_false
 extern none_singleton
-extern int_from_i64
 extern int_type
 extern exc_ZeroDivisionError_type
 extern exc_OverflowError_type
@@ -33,31 +32,29 @@ extern strtod
 extern __gmpz_get_d
 
 ;; ============================================================================
-;; float_from_f64(xmm0 = double) -> rax = raw double bits, edx = TAG_FLOAT
-;; Create an inline float from a double in xmm0.
+;; float_from_f64(xmm0 = double) -> rax = Value
+;; Encode a double in xmm0 as a NaN-boxed float Value.
 ;; ============================================================================
 DEF_FUNC_BARE float_from_f64
     movq rax, xmm0
-    mov edx, TAG_FLOAT
+    V_FROM_F64 rax, rdx
     ret
 END_FUNC float_from_f64
 
 ;; ============================================================================
-;; float_to_f64(rdi = payload, esi = tag) -> xmm0 = double
-;; Convert numeric value to double.
+;; float_to_f64(rdi = Value) -> xmm0 = double
+;; Convert numeric Value to double.
 ;; Clobbers: rax, rcx, rdx, rdi, rsi, r8-r11
 ;; ============================================================================
 DEF_FUNC_BARE float_to_f64
-    ; rdi = payload, esi = tag
-    cmp esi, TAG_FLOAT
-    je .from_float
+    V_IS_FLOAT rdi, rax
+    jb .from_float
 
-    cmp esi, TAG_SMALLINT
-    je .from_smallint
+    V_IS_INT rdi, rax
+    jae .from_smallint
 
-    ; TAG_PTR: check for GMP int or bool singleton
-    test rdi, rdi
-    jz .ret_zero
+    V_TEST_PTR rdi, rax
+    ja .ret_zero
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel int_type]
     cmp rax, rcx
@@ -66,6 +63,9 @@ DEF_FUNC_BARE float_to_f64
     lea rcx, [rel bool_type]
     cmp rax, rcx
     je .from_gmp_int           ; bool singletons have embedded mpz
+    lea rcx, [rel float_type]
+    cmp rax, rcx
+    je .from_float_sub
     ; An int subclass wraps its value; unwrap and retry, or 1.0 == MyInt(1)
     ; came out False.
     mov rcx, [rax + PyTypeObject.tp_flags]
@@ -75,17 +75,11 @@ DEF_FUNC_BARE float_to_f64
     jnz .from_float_sub
     test rcx, TYPE_FLAG_INT_SUBCLASS
     jz .ret_zero
-    mov edx, esi
     extern int_unwrap
     call int_unwrap
-    mov esi, edx
-    cmp esi, TAG_SMALLINT
-    je .from_smallint
-    test rdi, rdi
-    jz .ret_zero
-    mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel int_type]
-    cmp rax, rcx
+    cmp edx, INT_KIND_I64
+    je .from_raw_i64
+    cmp edx, INT_KIND_GMP
     je .from_gmp_int
 
     ; Not a number - return 0.0
@@ -94,6 +88,7 @@ DEF_FUNC_BARE float_to_f64
     ret
 
 .from_float:
+    V_TO_F64 rdi
     movq xmm0, rdi
     ret
 
@@ -102,8 +97,9 @@ DEF_FUNC_BARE float_to_f64
     ret
 
 .from_smallint:
-    mov rax, rdi
-    cvtsi2sd xmm0, rax
+    V_TO_I64 rdi
+.from_raw_i64:
+    cvtsi2sd xmm0, rdi
     ret
 
 FTF_RBX equ 8               ; where .from_gmp_int's push of rbx lands
@@ -122,8 +118,6 @@ FTF_RBX equ 8               ; where .from_gmp_int's push of rbx lands
     sub rsp, 8
     and rsp, -16
     mov rax, rdi
-    mov edx, TAG_PTR
-    V_PACK rax, rdx
     mov rdi, rax
     mov esi, 10
     xor edx, edx
@@ -228,16 +222,16 @@ DEF_FUNC_BARE fr_bump_last
 END_FUNC fr_bump_last
 
 ;; ============================================================================
-;; float_repr(rdi = raw double bits or PyFloatObject*, edx = tag) -> rax = PyStrObject*
+;; float_repr(rdi = Value: float immediate or PyFloatObject*) -> rax = PyStrObject*
 ;; Uses shortest representation that round-trips.
 ;; ============================================================================
 DEF_FUNC float_repr
-    ; A float subclass arrives as a pointer with its double inline, and only
-    ; the tag can say so: a subnormal's bit pattern is a small integer, which
-    ; is exactly what a pointer looks like.  Every caller supplies edx.
-    cmp edx, TAG_PTR
-    jne .fr_have_bits
+    V_TEST_PTR rdi, rax
+    ja .fr_imm
     mov rdi, [rdi + PyFloatObject.value]
+    jmp .fr_have_bits
+.fr_imm:
+    V_TO_F64 rdi
 .fr_have_bits:
     and rsp, -16              ; ensure 16-byte alignment for libc calls
     sub rsp, 176
@@ -529,11 +523,12 @@ DEF_FUNC float_hash, FH_FRAME
     push rbx
     push r12
     push r13
-    ; As float_repr: a subclass instance is a pointer, and the tag is the only
-    ; thing that distinguishes it from the bits of a subnormal.
-    cmp edx, TAG_PTR
-    jne .fh_have_bits
+    V_TEST_PTR rdi, rax
+    ja .fh_imm
     mov rdi, [rdi + PyFloatObject.value]
+    jmp .fh_have_bits
+.fh_imm:
+    V_TO_F64 rdi
 .fh_have_bits:
     movq xmm0, rdi
 
@@ -758,24 +753,22 @@ DEF_FUNC_BARE float_bool
     ret
 END_FUNC float_bool
 
-;; float_dealloc removed — floats are inline (TAG_FLOAT), no heap allocation
+;; float_dealloc removed — floats are inline Values, no heap allocation
 
 ;; ============================================================================
-;; float_binop_accepts(rdi = payload, esi = tag) -> eax = 1 when this operand
+;; float_binop_accepts(rdi = Value) -> eax = 1 when this operand
 ;; is one float arithmetic can consume: a float or an int in any of its shapes.
 ;;
 ;; Single definition of the operand types accepted by float arithmetic and
 ;; comparison slots.
 ;; ============================================================================
 DEF_FUNC_BARE float_binop_accepts
-    cmp esi, TAG_FLOAT
-    je .fba_yes
-    cmp esi, TAG_SMALLINT
-    je .fba_yes
-    cmp esi, TAG_PTR
-    jne .fba_no
-    test rdi, rdi
-    jz .fba_no
+    V_IS_FLOAT rdi, rax
+    jb .fba_yes
+    V_IS_INT rdi, rax
+    jae .fba_yes
+    V_TEST_PTR rdi, rax
+    ja .fba_no
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel int_type]
     cmp rax, rcx
@@ -806,7 +799,7 @@ END_FUNC float_binop_accepts
 ;; ============================================================================
 ;; Binary arithmetic: float_add, float_sub, float_mul, float_truediv,
 ;;                    float_floordiv, float_mod, float_neg
-;; All take (PyObject *a, PyObject *b) -> PyObject*
+;; All take (rdi = left Value, rsi = right Value) -> rax = float Value or 0
 ;; Convert both to double, perform operation, return new float.
 ;; ============================================================================
 
@@ -814,13 +807,11 @@ END_FUNC float_binop_accepts
 ; frame, so it is named once here rather than per function.
 FB_LEFT   equ 8             ; left operand, as a double
 FB_RIGHT  equ 16            ; right operand, as a double
-FB_RSAVE  equ 24            ; the right operand across the first conversion
-FB_RTAG   equ 32            ; and its tag
-FB_LSAVE  equ 40            ; the left operand across the acceptance checks
-FB_LTAG   equ 48            ; and its tag
-FB_FRAME  equ 48            ; + 0 pushes = 48
+FB_RSAVE  equ 24            ; the right operand Value across the first conversion
+FB_LSAVE  equ 32            ; the left operand Value across the acceptance checks
+FB_FRAME  equ 32            ; + 0 pushes = 32
 %macro FLOAT_BINOP_SETUP 0
-    ; rdi=left, rsi=right, edx=left_tag, ecx=right_tag
+    ; rdi = left Value, rsi = right Value
     ;
     ; Both operands are classified BEFORE either is converted.  float_to_f64
     ; answers 0.0 for anything it does not recognise (.ret_zero below), so a
@@ -829,15 +820,11 @@ FB_FRAME  equ 48            ; + 0 pushes = 48
     ; Declining with a NULL Value hands the pair back to the protocol, which
     ; then tries the other operand and finally raises.
     mov [rbp - FB_RSAVE], rsi
-    mov dword [rbp - FB_RTAG], ecx
     mov [rbp - FB_LSAVE], rdi
-    mov dword [rbp - FB_LTAG], edx
-    mov esi, edx                       ; esi = left_tag
     call float_binop_accepts
     test eax, eax
     jz %%decline
     mov rdi, [rbp - FB_RSAVE]
-    mov esi, dword [rbp - FB_RTAG]
     call float_binop_accepts
     test eax, eax
     jnz %%accepted
@@ -847,14 +834,12 @@ FB_FRAME  equ 48            ; + 0 pushes = 48
     ret
 %%accepted:
     mov rdi, [rbp - FB_LSAVE]
-    mov esi, dword [rbp - FB_LTAG]
-    call float_to_f64          ; rdi = left → xmm0
-    FB_INT_OVERFLOW_CHECK FB_LSAVE, FB_LTAG
+    call float_to_f64          ; rdi = left -> xmm0
+    FB_INT_OVERFLOW_CHECK FB_LSAVE
     movsd [rbp - FB_LEFT], xmm0
     mov rdi, [rbp - FB_RSAVE]
-    mov esi, dword [rbp - FB_RTAG]    ; esi = right_tag
     call float_to_f64          ; xmm0 = right as double
-    FB_INT_OVERFLOW_CHECK FB_RSAVE, FB_RTAG
+    FB_INT_OVERFLOW_CHECK FB_RSAVE
     movsd [rbp - FB_RIGHT], xmm0
 %endmacro
 
@@ -862,16 +847,16 @@ FB_FRAME  equ 48            ; + 0 pushes = 48
 ; refuses it there rather than computing with it: `10**400 * 1.0` is
 ; OverflowError, not inf -- which is also what math.sumprod's generic path
 ; has to see.  A float infinity, or a float subclass holding one, is a value.
-; %1 = the operand's save slot, %2 = its tag slot; xmm0 = the converted double.
-%macro FB_INT_OVERFLOW_CHECK 2
-    cmp dword [rbp - %2], TAG_PTR
-    jne %%ok
+; %1 = the operand's Value save slot; xmm0 = the converted double.
+%macro FB_INT_OVERFLOW_CHECK 1
+    mov rax, [rbp - %1]
+    V_TEST_PTR rax, rcx
+    ja %%ok
     movapd xmm1, xmm0
     andpd xmm1, [rel frn_absmask]
     ucomisd xmm1, [rel pos_inf]
     jp %%ok
     jne %%ok
-    mov rax, [rbp - %1]
     mov rax, [rax + PyObject.ob_type]
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_FLOAT_SUBCLASS
     jnz %%ok
@@ -885,14 +870,11 @@ FB_FRAME  equ 48            ; + 0 pushes = 48
 ;; float_add(rdi = left Value, rsi = right Value) -> rax = float Value or 0
 ;; ============================================================================
 DEF_FUNC float_add, FB_FRAME
-    V_UNPACK rdi, rdx           ; left  Value -> (payload, tag)
-    V_UNPACK rsi, rcx           ; right Value -> (payload, tag)
     FLOAT_BINOP_SETUP
     movsd xmm0, [rbp - FB_LEFT]
     addsd xmm0, [rbp - FB_RIGHT]
     call float_from_f64
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC float_add
 
@@ -900,14 +882,11 @@ END_FUNC float_add
 ;; float_sub(rdi = left Value, rsi = right Value) -> rax = float Value or 0
 ;; ============================================================================
 DEF_FUNC float_sub, FB_FRAME
-    V_UNPACK rdi, rdx           ; left  Value -> (payload, tag)
-    V_UNPACK rsi, rcx           ; right Value -> (payload, tag)
     FLOAT_BINOP_SETUP
     movsd xmm0, [rbp - FB_LEFT]
     subsd xmm0, [rbp - FB_RIGHT]
     call float_from_f64
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC float_sub
 
@@ -915,14 +894,11 @@ END_FUNC float_sub
 ;; float_mul(rdi = left Value, rsi = right Value) -> rax = float Value or 0
 ;; ============================================================================
 DEF_FUNC float_mul, FB_FRAME
-    V_UNPACK rdi, rdx           ; left  Value -> (payload, tag)
-    V_UNPACK rsi, rcx           ; right Value -> (payload, tag)
     FLOAT_BINOP_SETUP
     movsd xmm0, [rbp - FB_LEFT]
     mulsd xmm0, [rbp - FB_RIGHT]
     call float_from_f64
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC float_mul
 
@@ -930,8 +906,6 @@ END_FUNC float_mul
 ;; float_truediv(rdi = left Value, rsi = right Value) -> rax = float Value or 0
 ;; ============================================================================
 DEF_FUNC float_truediv, FB_FRAME
-    V_UNPACK rdi, rdx           ; left  Value -> (payload, tag)
-    V_UNPACK rsi, rcx           ; right Value -> (payload, tag)
     FLOAT_BINOP_SETUP
 
     ; Check for division by zero.  ucomisd sets ZF for UNORDERED too, so the
@@ -948,7 +922,6 @@ DEF_FUNC float_truediv, FB_FRAME
     divsd xmm0, xmm1
     call float_from_f64
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .div_zero:
@@ -961,8 +934,6 @@ END_FUNC float_truediv
 ;; float_floordiv(rdi = left Value, rsi = right Value) -> rax = float Value or 0
 ;; ============================================================================
 DEF_FUNC float_floordiv, FB_FRAME
-    V_UNPACK rdi, rdx           ; left  Value -> (payload, tag)
-    V_UNPACK rsi, rcx           ; right Value -> (payload, tag)
     FLOAT_BINOP_SETUP
 
     ; Check for division by zero; jp first, as in float_truediv.
@@ -979,7 +950,6 @@ DEF_FUNC float_floordiv, FB_FRAME
     roundsd xmm0, xmm0, 1     ; 1 = floor
     call float_from_f64
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .floordiv_zero:
@@ -992,8 +962,6 @@ END_FUNC float_floordiv
 ;; float_mod(rdi = left Value, rsi = right Value) -> rax = float Value or 0
 ;; ============================================================================
 DEF_FUNC float_mod, FB_FRAME
-    V_UNPACK rdi, rdx           ; left  Value -> (payload, tag)
-    V_UNPACK rsi, rcx           ; right Value -> (payload, tag)
     FLOAT_BINOP_SETUP
 
     ; Check for division by zero; jp first, as in float_truediv.
@@ -1015,7 +983,6 @@ DEF_FUNC float_mod, FB_FRAME
     movapd xmm0, xmm2
     call float_from_f64
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .mod_zero:
@@ -1041,19 +1008,17 @@ DEF_FUNC_BARE float_neg
     btc rdi, 63
     mov rax, rdi
     V_FROM_F64 rax, rdx
-    mov edx, TAG_FLOAT
     ret
 .fneg_immediate:
     V_TO_F64 rdi
     btc rdi, 63
     mov rax, rdi
     V_FROM_F64 rax, rdx
-    mov edx, TAG_FLOAT
     ret
 END_FUNC float_neg
 
 ;; ============================================================================
-;; float_abs(rdi = operand Value) -> rax = float Value, edx = TAG_FLOAT
+;; float_abs(rdi = operand Value) -> rax = float Value
 ;; ============================================================================
 DEF_FUNC_BARE float_abs
     V_TEST_PTR rdi, rax
@@ -1066,12 +1031,11 @@ DEF_FUNC_BARE float_abs
     btr rdi, 63                 ; clear the sign; abs(-0.0) is 0.0
     mov rax, rdi
     V_FROM_F64 rax, rdx
-    mov edx, TAG_FLOAT
     ret
 END_FUNC float_abs
 
 ;; ============================================================================
-;; float_pos(rdi = operand Value) -> rax = float Value, edx = TAG_FLOAT
+;; float_pos(rdi = operand Value) -> rax = float Value
 ;; Unary positive: identity for floats.
 ;; ============================================================================
 DEF_FUNC_BARE float_pos
@@ -1080,11 +1044,9 @@ DEF_FUNC_BARE float_pos
     mov rdi, [rdi + PyFloatObject.value]
     mov rax, rdi
     V_FROM_F64 rax, rdx
-    mov edx, TAG_FLOAT
     ret
 .fpos_immediate:
     mov rax, rdi                ; already a float Value
-    mov edx, TAG_FLOAT
     ret
 END_FUNC float_pos
 
@@ -1103,8 +1065,6 @@ FP_RIGHT  equ 16            ; iw
 FP_NEG    equ 24            ; negate the result?
 FP_FRAME  equ 32            ; + 0 pushes = 32
 DEF_FUNC float_pow, FB_FRAME
-    V_UNPACK rdi, rdx           ; left  Value -> (payload, tag)
-    V_UNPACK rsi, rcx           ; right Value -> (payload, tag)
     FLOAT_BINOP_SETUP
     ; [rbp - FB_LEFT] = iv, [rbp - FB_RIGHT] = iw.  FB_FRAME is 48 and the
     ; three slots below reuse the ones the setup has finished with.
@@ -1268,7 +1228,6 @@ DEF_FUNC float_pow, FB_FRAME
     movq rdi, xmm0
     call float_from_f64
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .fpow_one:
@@ -1762,9 +1721,8 @@ DEF_FUNC float_int
 
     ; Truncate to int64
     cvttsd2si rdi, xmm0
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx             ; one Value out, as the slot's callers expect
     ret
 
 .fi_big:
@@ -1783,11 +1741,9 @@ DEF_FUNC float_int
     extern __gmpz_set_d
     call __gmpz_set_d wrt ..plt
     mov rax, rbx
-    mov edx, TAG_PTR
     add rsp, 24
     pop rbx
     leave
-    V_PACK rax, rdx             ; a pointer is its own Value; symmetry with above
     ret
 
 .not_a_number:
@@ -1809,39 +1765,23 @@ END_FUNC float_int
 FC_LEFT  equ 8              ; left operand, as a double
 FC_RIGHT equ 16             ; right operand, as a double
 FC_OP    equ 24             ; the comparison opcode (4 bytes)
-FC_RTAG  equ 28             ; right operand's tag (4 bytes)
-FC_LTAG  equ 32             ; left operand's tag (4 bytes; 33..36 unused)
-FC_RSAVE equ 40             ; the right operand across the first conversion
-FC_LSAVE equ 48             ; and the left, across the two acceptance checks
+FC_RSAVE equ 32             ; the right operand Value across the first conversion
+FC_LSAVE equ 40             ; and the left, across the two acceptance checks
 FC_FRAME equ 48             ; + 0 pushes = 48
 DEF_FUNC float_compare, FC_FRAME
-    V_UNPACK rdi, rcx           ; left  Value -> (payload, tag)
-    V_UNPACK rsi, r8            ; right Value -> (payload, tag)
-    ; rdi=left, rsi=right, edx=op, ecx=left_tag, r8d=right_tag
+    ; rdi = left Value, rsi = right Value, edx = op
     ;
     ; Both operands must be numeric (shared predicate with float arithmetic).
-    ; Everything the code below still needs goes to the frame first: the calls
-    ; clobber every caller-saved register, and ecx (the left tag) and r8d (the
-    ; right tag) are both read again after this block.
     mov [rbp - FC_OP], edx
     mov [rbp - FC_LSAVE], rdi
     mov [rbp - FC_RSAVE], rsi
-    mov [rbp - FC_LTAG], ecx
-    mov [rbp - FC_RTAG], r8d
-    mov esi, ecx                    ; esi = left_tag
     call float_binop_accepts
     test eax, eax
     jz .fc_not_impl
     mov rdi, [rbp - FC_RSAVE]
-    mov esi, [rbp - FC_RTAG]
     call float_binop_accepts
     test eax, eax
     jz .fc_not_impl
-    mov rdi, [rbp - FC_LSAVE]
-    mov rsi, [rbp - FC_RSAVE]
-    mov edx, [rbp - FC_OP]
-    mov ecx, [rbp - FC_LTAG]
-    mov r8d, [rbp - FC_RTAG]
 .fc_right_ok:
     ; An int too large for a double to hold exactly cannot be compared through
     ; one: the conversion rounds, and `10**30 == 1e30` would answer True where
@@ -1849,25 +1789,18 @@ DEF_FUNC float_compare, FC_FRAME
     ; nearest now rather than truncating, which makes that visible; before, the
     ; truncation happened to fall the other way.
     mov rdi, [rbp - FC_LSAVE]
-    mov esi, [rbp - FC_LTAG]
     call fc_wide_int
     test eax, eax
     jnz .fc_exact_left
     mov rdi, [rbp - FC_RSAVE]
-    mov esi, [rbp - FC_RTAG]
     call fc_wide_int
     test eax, eax
     jnz .fc_exact_right
-    mov rdi, [rbp - FC_LSAVE]
-    mov rsi, [rbp - FC_RSAVE]
-    mov ecx, [rbp - FC_LTAG]
-    mov r8d, [rbp - FC_RTAG]
     jmp .fc_by_double
 
 .fc_exact_left:
     ; The wide int is on the left; the other side becomes the double.
     mov rdi, [rbp - FC_RSAVE]
-    mov esi, [rbp - FC_RTAG]
     call float_to_f64
     ; A NaN is unordered against everything, this int included.  The double
     ; path below reaches that conclusion from ucomisd's parity flag; this one
@@ -1877,19 +1810,16 @@ DEF_FUNC float_compare, FC_FRAME
     ucomisd xmm0, xmm0
     jp .unordered
     mov rdi, [rbp - FC_LSAVE]
-    mov esi, [rbp - FC_LTAG]
     call fc_int_vs_double
     mov r8d, eax
     jmp .float_cmp_dispatch
 
 .fc_exact_right:
     mov rdi, [rbp - FC_LSAVE]
-    mov esi, [rbp - FC_LTAG]
     call float_to_f64
     ucomisd xmm0, xmm0
     jp .unordered
     mov rdi, [rbp - FC_RSAVE]
-    mov esi, [rbp - FC_RTAG]
     call fc_int_vs_double
     neg eax                     ; the comparison was made the other way round
     mov r8d, eax
@@ -1897,14 +1827,11 @@ DEF_FUNC float_compare, FC_FRAME
 
 .fc_by_double:
     ; Convert both to doubles
-    mov [rbp - FC_RSAVE], rsi          ; save right (8 bytes)
-    mov dword [rbp - FC_RTAG], r8d    ; save right_tag (4 bytes, no overlap)
-    mov esi, ecx               ; left_tag for float_to_f64
-    call float_to_f64          ; left → xmm0
+    mov rdi, [rbp - FC_LSAVE]
+    call float_to_f64          ; left -> xmm0
     movsd [rbp - FC_LEFT], xmm0
     mov rdi, [rbp - FC_RSAVE]
-    mov esi, dword [rbp - FC_RTAG]    ; right_tag
-    call float_to_f64          ; right → xmm0
+    call float_to_f64          ; right -> xmm0
     movsd [rbp - FC_RIGHT], xmm0
 
     ; Compare
@@ -1983,14 +1910,12 @@ DEF_FUNC float_compare, FC_FRAME
 END_FUNC float_compare
 
 ;; ============================================================================
-;; fc_wide_int(rdi = payload, esi = tag) -> eax = 1 when this is an integer a
+;; fc_wide_int(rdi = Value) -> eax = 1 when this is an integer a
 ;; double cannot hold exactly, so the comparison has to be made in GMP.
 ;; ============================================================================
 DEF_FUNC_LOCAL fc_wide_int
-    cmp esi, TAG_PTR
-    jne .fcw_no                 ; an immediate int is inside +-2^50
-    test rdi, rdi
-    jz .fcw_no
+    V_TEST_PTR rdi, rax
+    ja .fcw_no                  ; an immediate int is inside +-2^50
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel int_type]
     cmp rax, rcx
@@ -2004,12 +1929,11 @@ DEF_FUNC_LOCAL fc_wide_int
     ; so `I(2**60 + 1) == float(I(2**60 + 1))` came out True where the float
     ; has rounded and CPython says False.
     extern int_unwrap
-    mov edx, esi
     call int_unwrap
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     je .fcw_flat                ; NOT necessarily inside +-2^50 -- see below
-    test rdi, rdi
-    jz .fcw_no
+    cmp edx, INT_KIND_GMP
+    jne .fcw_no
 .fcw_int:
     cmp qword [rdi + PyIntObject.compact], 0
     je .fcw_yes                 ; GMP-backed: always wider than a double
@@ -2045,7 +1969,7 @@ DEF_FUNC_LOCAL fc_wide_int
 END_FUNC fc_wide_int
 
 ;; ============================================================================
-;; fc_int_vs_double(rdi = the int's payload, esi = its tag, xmm0 = the double)
+;; fc_int_vs_double(rdi = int Value (known wide pointer), xmm0 = the double)
 ;;   -> eax = -1, 0 or 1 for int < d, int == d, int > d
 ;;
 ;; Exactly, in GMP: the double's integer part is set into an mpz -- mpz_set_d
@@ -2068,7 +1992,6 @@ FIV_FRAME equ 96            ; + 1 push = 104... one more word to land right
 DEF_FUNC_LOCAL fc_int_vs_double, 104
     push rbx
     movsd [rbp - FIV_D], xmm0
-    mov edx, esi
     call int_unwrap
     mov [rbp - FIV_TAG], rdx
     mov rbx, rdi
@@ -2092,7 +2015,7 @@ DEF_FUNC_LOCAL fc_int_vs_double, 104
     extern __gmpz_set_d
     call __gmpz_set_d wrt ..plt  ; truncates toward zero
 
-    cmp dword [rbp - FIV_TAG], TAG_SMALLINT
+    cmp dword [rbp - FIV_TAG], INT_KIND_I64
     je .fiv_int_immediate
     INT_NEED_MPZ rbx
     lea rdi, [rbx + PyIntObject.mpz]
@@ -2182,7 +2105,6 @@ DEF_FUNC float_getattr, FG_FRAME
 
     RET_NULL
     leave
-    V_PACK rax, rdx
     ret
 
 .fg_real:
@@ -2212,7 +2134,6 @@ DEF_FUNC float_get_real
     mov rax, [rax + PyFloatObject.value]
     V_FROM_F64 rax, rcx
 .fgr_out:
-    mov edx, TAG_FLOAT
     leave
     ret
 END_FUNC float_get_real
@@ -2224,7 +2145,6 @@ DEF_FUNC float_get_imag
     xorpd xmm0, xmm0
     movq rax, xmm0
     V_FROM_F64 rax, rcx
-    mov edx, TAG_FLOAT
     leave
     ret
 END_FUNC float_get_imag

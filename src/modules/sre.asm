@@ -125,24 +125,13 @@ DEF_FUNC sre_compile_func, SC_FRAME
     jge .code_done
     extern int_unwrap
     mov rdi, [r15 + rcx*8]
-    V_UNPACK rdi, rdx
     push rcx
     call int_unwrap            ; bool, a compact heap int and an int subclass
-                               ; all flatten to a value here
-    cmp edx, TAG_SMALLINT
+                               ; all flatten to INT_KIND_I64 here
+    cmp edx, INT_KIND_I64
     je .code_have_value
-    ; Still a pointer: a GMP-backed int is an integer too, and taking the tag
-    ; as the answer rejected one.
-    push rdx
-    push rdi
-    sub rsp, 8
-    extern int_is_integer
-    call int_is_integer
-    add rsp, 8
-    pop rdi
-    pop rdx
-    test eax, eax
-    jz .code_type_error_pop
+    cmp edx, INT_KIND_GMP
+    jne .code_type_error_pop
     extern int_to_i64
     call int_to_i64
     mov rdi, rax
@@ -227,7 +216,6 @@ DEF_FUNC sre_compile_func, SC_FRAME
 
     ; Return pattern object
     mov rax, rbx
-    mov edx, TAG_PTR
 
     pop r15
     pop r14
@@ -235,7 +223,6 @@ DEF_FUNC sre_compile_func, SC_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .compile_error_args:
@@ -280,13 +267,11 @@ DEF_FUNC sre_ascii_iscased_func
     xor eax, eax
     RET_BOOL_RAX
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .aic_true:
     mov eax, 1
     RET_BOOL_RAX
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .aic_error:
     SET_EXC exc_TypeError_type, "ascii_iscased() takes 1 argument"
@@ -307,9 +292,8 @@ DEF_FUNC sre_ascii_tolower_func
     ja .atl_done
     add eax, 32
 .atl_done:
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .atl_error:
     SET_EXC exc_TypeError_type, "ascii_tolower() takes 1 argument"
@@ -346,19 +330,16 @@ DEF_FUNC sre_unicode_iscased_func
     mov eax, 1
     RET_BOOL_RAX
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .uic_false:
     xor eax, eax
     RET_BOOL_RAX
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .uic_true:
     mov eax, 1
     RET_BOOL_RAX
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .uic_error:
     SET_EXC exc_TypeError_type, "unicode_iscased() takes 1 argument"
@@ -389,9 +370,8 @@ DEF_FUNC sre_unicode_tolower_func
 .utl_lower:
     add eax, 32
 .utl_done:
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .utl_error:
     SET_EXC exc_TypeError_type, "unicode_tolower() takes 1 argument"
@@ -444,9 +424,8 @@ DEF_FUNC sre_getlower_func
     ja .gl_done
     add eax, 32
 .gl_done:
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .gl_error:
     SET_EXC exc_TypeError_type, "getlower() takes 2 arguments"
@@ -464,11 +443,9 @@ DEF_FUNC sre_template_func
     cmp rsi, 2
     jb .tmpl_error
     ; Return the template argument (args[1]) with INCREF
-    mov rax, [rdi + 8]       ; template payload
-    V_UNPACK rax, rdx       ; args[1]
-    INCREF_VAL rax, rdx
+    mov rax, [rdi + 8]       ; args[1] Value
+    INCREF_V rax, rdx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .tmpl_error:
     SET_EXC exc_TypeError_type, "template() requires 2 arguments"
@@ -482,9 +459,8 @@ END_FUNC sre_template_func
 ;; ============================================================================
 DEF_FUNC sre_getcodesize_func
     mov eax, SRE_CODESIZE
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC sre_getcodesize_func
 

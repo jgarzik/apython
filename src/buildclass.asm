@@ -747,15 +747,11 @@ TFP_RSP   equ 40 + 88
     mov rsi, rax
     call dict_get
     ERR_DICT_GET .tfp_fail_ns_key
-    V_UNPACK rax, rdx
     mov r12, rax
-    mov [rbp - TFP_SLOTV], rdx
     mov rdi, rbx
     call obj_decref
-    cmp qword [rbp - TFP_SLOTV], TAG_PTR
-    jne .tfp_slots_ok
-    test r12, r12
-    jz .tfp_slots_ok
+    V_TEST_PTR r12, rdx
+    ja .tfp_slots_ok
     mov rcx, [r12 + PyObject.ob_type]
     lea rdx, [rel tuple_type]
     cmp rcx, rdx
@@ -991,7 +987,6 @@ TFP_RSP   equ 40 + 88
     mov rsi, rsp
     mov edx, 1
     call staticmethod_construct ; err: rax is tested once the old func is released
-    V_UNPACK rax, rdx
     add rsp, 16
     push rax
     sub rsp, 8
@@ -1113,19 +1108,14 @@ TFP_RSP   equ 40 + 88
     mov rsi, rax
     call dict_get
     ERR_DICT_GET .tfp_fail_type_key
-    V_UNPACK rax, rdx           ; dict_get returns an owned Value
     pop rdi                         ; __slots__ str
-    push rdx                        ; save dict_get tag
-    push rax                        ; save dict_get value
+    push rax                        ; save dict_get Value
+    sub rsp, 8                      ; 16-byte align
     call obj_decref                 ; DECREF __slots__ str
-    pop rax                         ; value
-    pop rdx                         ; tag
-    test edx, edx
-    jz .bc_no_slots
-
-    ; Must be TAG_PTR and a tuple, a list, or a single string
-    cmp edx, TAG_PTR
-    jne .bc_no_slots
+    add rsp, 8
+    pop rax                         ; Value
+    V_TEST_PTR rax, rdx
+    ja .bc_no_slots
     extern tuple_type
     extern list_type
     mov rcx, [rax + PyObject.ob_type]
@@ -1314,11 +1304,10 @@ TFP_RSP   equ 40 + 88
     push rdx                        ; save i
 
     ; Get slot name: slots_tuple[i]
-    mov rax, [rbx + PyTupleObject.ob_item]       ; payloads
-    mov rcx, [rax + rdx*8]                        ; name payload
-    V_UNPACK rcx, r8
-    cmp r8d, TAG_PTR
-    jne .bc_slot_skip               ; skip non-string slots
+    mov rax, [rbx + PyTupleObject.ob_item]
+    mov rcx, [rax + rdx*8]                        ; name Value
+    V_TEST_PTR rcx, r8
+    ja .bc_slot_skip               ; skip non-string slots
 
     ; '__dict__' is consumed by the layout above, not by a descriptor: the
     ; instance dict answers it.  Its word stays reserved and unused, which is
@@ -1415,9 +1404,12 @@ TFP_RSP   equ 40 + 88
     pop rdi
     call obj_decref
 
-    ; Store tp_init (unpacked func ptr or 0; non-owning, kept alive by class_dict)
+    ; Store tp_init (func ptr or 0; non-owning, kept alive by class_dict)
     mov rax, rbx
-    V_UNPACK rax, rdx
+    V_TEST_PTR rax, rdx
+    jbe .bc_init_ptr
+    xor eax, eax
+.bc_init_ptr:
     mov [r12 + PyTypeObject.tp_init], rax
     test rbx, rbx
     jz .bc_init_done

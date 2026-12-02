@@ -848,7 +848,6 @@ DEF_FUNC_LOCAL fh_watch, 296
     test eax, eax
     js .bad_args
     mov rdi, [rbx + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fail
     test rax, rax

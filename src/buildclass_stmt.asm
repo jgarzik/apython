@@ -720,10 +720,7 @@ BCL_RSP   equ 8 + 40 + 64
     ; eval_frame(frame)
     mov rdi, r12
     call eval_frame
-    V_UNPACK rax, rdx           ; eval_frame returns a Value
-    ; A class body that raised returns NULL with current_exception set;
-    ; propagate the exception rather than continuing class construction.
-    test edx, edx
+    test rax, rax
     jnz .bc_body_ok
     cmp qword [gs:ThreadState.current_exception], 0
     je .bc_body_ok
@@ -732,9 +729,8 @@ BCL_RSP   equ 8 + 40 + 64
     call frame_free
     jmp .bc_fail
 .bc_body_ok:
-    ; DECREF return value (should be None — TAG_NONE, not a pointer)
-    mov rsi, rdx
-    DECREF_VAL rax, rsi
+    ; DECREF return value (usually None)
+    DECREF_V rax, rsi
 
     ; Free the frame
     mov rdi, r12

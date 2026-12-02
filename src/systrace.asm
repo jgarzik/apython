@@ -1091,9 +1091,7 @@ DEF_FUNC sys_gettrace_func
     lea rax, [rel none_singleton]
 .sgt_have:
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC sys_gettrace_func
 
@@ -1129,9 +1127,7 @@ DEF_FUNC sys_getprofile_func
     lea rax, [rel none_singleton]
 .sgp_have:
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC sys_getprofile_func
 
@@ -1239,13 +1235,11 @@ DEF_FUNC systrace_set_lineno, SSL_FSIZE
 
     ; 1. Value must be an integer (int / bool / int subclass).
     mov rdi, rsi
-    V_UNPACK rdi, rdx
     extern int_is_integer
     call int_is_integer
     test eax, eax
     jz .ssl_not_int
     mov rdi, [rbp - SSL_VAL]
-    V_UNPACK rdi, rdx
     extern int_to_i64
     call int_to_i64             ; err: check pending below
     cmp qword [gs:ThreadState.current_exception], 0

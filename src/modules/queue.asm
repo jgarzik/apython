@@ -35,7 +35,6 @@ extern gc_alloc
 extern gc_dealloc
 extern gc_track
 extern gc_untrack
-extern int_from_i64
 extern math_bind_kw_named
 extern math_to_double
 extern module_new
@@ -348,7 +347,6 @@ DEF_FUNC_LOCAL sq_type_new, SQN_FRAME
     mov rdi, [rbp - SQN_OBJ]
     call gc_track
     mov rax, [rbp - SQN_OBJ]
-    mov edx, TAG_PTR
     leave
     ret
 
@@ -844,8 +842,7 @@ DEF_FUNC_LOCAL sq_m_qsize
     OBJ_LOCK rcx
     mov rdi, [rcx + PySimpleQueueObject.sq_count]
     OBJ_UNLOCK rcx
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 .fail:

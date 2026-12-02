@@ -987,7 +987,6 @@ DEF_FUNC set_contains, SCT_FRAME
     mov edx, 1
     call frozenset_type_call    ; err: tested below, after the pop
     pop rdi
-    V_UNPACK rax, rdx
     test rax, rax
     jz .sct_failed
     mov [rbp - SCT_TMP], rax
@@ -1057,10 +1056,8 @@ SRC_OP    equ 24
 ; here for the turn, the way CPython holds it.
 SRC_KEY   equ 32
 SRC_IDX   equ 40
-SRC_FRAME equ 48            ; + 3 pushes = 72... see the pad below
+SRC_FRAME equ 56            ; + 3 pushes = 80, 16-aligned
 DEF_FUNC set_richcompare, SRC_FRAME
-    V_UNPACK rdi, rcx           ; left  Value -> (payload, tag)
-    V_UNPACK rsi, r8            ; right Value -> (payload, tag)
     push rbx
     push r12
     push r13
@@ -1071,8 +1068,8 @@ DEF_FUNC set_richcompare, SRC_FRAME
 
     ; Check that other is a set, frozenset, or a subclass of either: both
     ; static types carry TYPE_FLAG_SET_SUBCLASS and subclasses inherit it.
-    test r8d, TAG_RC_BIT
-    jz .src_not_impl
+    V_TEST_PTR rsi, r8
+    ja .src_not_impl
     mov rax, [rsi + PyObject.ob_type]
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_SET_SUBCLASS
     jz .src_not_impl
@@ -1281,7 +1278,7 @@ DEF_FUNC set_richcompare, SRC_FRAME
     pop rsi
     pop rdi
     ; Negate: if bool_true → return bool_false, vice versa
-    test edx, edx
+    test rax, rax
     jz .src_not_impl           ; NULL result → propagate
     lea rcx, [rel bool_true]
     cmp rax, rcx
@@ -1291,7 +1288,6 @@ DEF_FUNC set_richcompare, SRC_FRAME
 .src_true:
     extern bool_true
     lea rax, [rel bool_true]
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
@@ -1301,7 +1297,6 @@ DEF_FUNC set_richcompare, SRC_FRAME
 .src_false:
     extern bool_false
     lea rax, [rel bool_false]
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
@@ -1371,7 +1366,6 @@ DEF_FUNC set_remove, SRM_FRAME
     mov edx, 1
     call frozenset_type_call    ; err: tested below, after pop
     pop rdi
-    V_UNPACK rax, rdx
     test rax, rax
     jz .sr_not_found
     mov [rbp - SRM_TMP], rax
@@ -1559,7 +1553,6 @@ DEF_FUNC set_type_call, STC_FRAME
     ; get_iterator_opt, not tp_iter: an object with __getitem__ and no
     ; __iter__ is iterable, and reading the slot rejects it.
     mov rdi, r12
-    mov esi, TAG_PTR
     call get_iterator_opt
     ERR_PENDING .stc_iter_raised
     test rax, rax
@@ -1573,24 +1566,17 @@ DEF_FUNC set_type_call, STC_FRAME
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_iternext]
     call rax
-    V_UNPACK rax, rdx           ; tp_iternext returns a Value
-    test edx, edx           ; check tag (NULL = exhausted)
+    test rax, rax
     jz .stc_iter_done
 
     ; Add to set (set_add INCREFs, so DECREF the iternext ref after)
     mov rdi, rbx            ; set
-    mov rsi, rax            ; key payload
-    ; edx = key tag (from tp_iternext)
-    push rax                ; save key payload
-    push rdx                ; save key tag
-    push rdx                ; alignment padding (3 pushes = odd, matches ABI)
-    V_PACK rsi, rdx         ; set_add takes a key Value
+    mov rsi, rax            ; key Value
+    push rax                ; save key Value (1 push = odd, matches ABI)
     call set_add
     ERR_M1 .stc_add_raised
-    add rsp, 8              ; drop alignment padding
-    pop rsi                 ; key tag
-    pop rdi                 ; key payload
-    DECREF_VAL rdi, rsi     ; release iternext's reference
+    pop rdi                 ; key Value
+    DECREF_V rdi, rsi       ; release iternext's reference
     jmp .stc_iter_loop
 
 .stc_iter_done:
@@ -1603,7 +1589,6 @@ DEF_FUNC set_type_call, STC_FRAME
 
 .stc_done:
     mov rax, rbx            ; return new set
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -1611,17 +1596,14 @@ DEF_FUNC set_type_call, STC_FRAME
 
 .stc_empty:
     call set_new
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
     ret
 
 .stc_add_raised:
-    add rsp, 8                  ; the pad
-    pop rsi
     pop rdi
-    DECREF_VAL rdi, rsi         ; the element
+    DECREF_V rdi, rsi           ; the element
     mov rdi, r12
     call obj_decref             ; the iterator
 .stc_iter_raised:
@@ -1846,7 +1828,6 @@ DEF_FUNC frozenset_type_call, FTC_FRAME
     jne .ftc_build
     INCREF r12
     mov rax, r12
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -1889,7 +1870,6 @@ DEF_FUNC frozenset_type_call, FTC_FRAME
     ; get_iterator_opt, not tp_iter: an object with __getitem__ and no
     ; __iter__ is iterable, and reading the slot rejects it.
     mov rdi, r12
-    mov esi, TAG_PTR
     call get_iterator_opt
     ERR_PENDING .ftc_iter_raised
     test rax, rax
@@ -1902,22 +1882,16 @@ DEF_FUNC frozenset_type_call, FTC_FRAME
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_iternext]
     call rax
-    V_UNPACK rax, rdx           ; tp_iternext returns a Value
-    test edx, edx
+    test rax, rax
     jz .ftc_iter_done
 
     mov rdi, rbx
     mov rsi, rax
     push rax
-    push rdx
-    push rdx
-    V_PACK rsi, rdx         ; set_add takes a key Value
     call set_add
     ERR_M1 .ftc_add_raised
-    add rsp, 8
-    pop rsi
     pop rdi
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rsi
     jmp .ftc_iter_loop
 
 .ftc_iter_done:
@@ -1932,7 +1906,6 @@ DEF_FUNC frozenset_type_call, FTC_FRAME
     lea rax, [rel frozenset_type]
     mov [rbx + PyObject.ob_type], rax
     mov rax, rbx
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -1942,17 +1915,14 @@ DEF_FUNC frozenset_type_call, FTC_FRAME
     call set_new
     lea rcx, [rel frozenset_type]
     mov [rax + PyObject.ob_type], rcx
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
     ret
 
 .ftc_add_raised:
-    add rsp, 8                  ; the pad
-    pop rsi
     pop rdi
-    DECREF_VAL rdi, rsi         ; the element
+    DECREF_V rdi, rsi           ; the element
     mov rdi, r12
     call obj_decref             ; the iterator
 .ftc_iter_raised:

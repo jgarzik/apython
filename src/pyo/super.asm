@@ -299,9 +299,8 @@ DEF_FUNC super_find, SF_FRAME
     push rax
     mov rsi, [rbp - SF_NAME]
     call dict_get_mro
-    V_UNPACK rax, rdx
     pop rcx
-    test edx, edx               ; the tag, not the payload: a hit may be int 0
+    test rax, rax
     jnz .sf_done
 
 .sf_next:
@@ -312,7 +311,6 @@ DEF_FUNC super_find, SF_FRAME
 
 .sf_absent:
     xor eax, eax
-    xor edx, edx
 .sf_done:
     leave
     ret
@@ -321,7 +319,7 @@ END_FUNC super_find
 ;; ============================================================================
 ;; super_lookup(rdi = __thisclass__, rsi = __self__, rdx = __self_class__,
 ;;              rcx = the name, r8 = int64_t *out_absent)
-;;   -> rax = payload, rdx = tag, OWNED
+;;   -> rax = Value, OWNED
 ;;
 ;; The attribute form: what `super(B, obj).name` evaluates to, and what
 ;; LOAD_SUPER_ATTR pushes when its low bit is clear.  Whatever the MRO walk
@@ -341,7 +339,7 @@ END_FUNC super_find
 ;;
 ;; *out_absent is 1, with no exception set, when nothing on the MRO has the
 ;; name; the caller words that failure, because the opcode and the getattr
-;; slot word it differently.  A (0, 0) result with *out_absent 0 is a getter
+;; slot word it differently.  A 0 result with *out_absent 0 is a getter
 ;; that raised.
 ;; ============================================================================
 SL_TYPE     equ 8
@@ -349,10 +347,9 @@ SL_OBJ      equ 16
 SL_OBJTYPE  equ 24
 SL_NAME     equ 32
 SL_ATTR     equ 40
-SL_TAG      equ 48
-SL_BIND     equ 56
-SL_ABSENT   equ 64
-SL_FRAME    equ 80              ; 64 used + 16 pad = 80, 16-aligned
+SL_BIND     equ 48
+SL_ABSENT   equ 56
+SL_FRAME    equ 64              ; 56 used + 8 pad = 64, 16-aligned
 global super_lookup
 DEF_FUNC super_lookup, SL_FRAME
     mov [rbp - SL_TYPE], rdi
@@ -366,14 +363,13 @@ DEF_FUNC super_lookup, SL_FRAME
     mov rsi, [rbp - SL_TYPE]
     mov rdx, rcx                ; the name
     call super_find
-    test edx, edx
+    test rax, rax
     jz .sl_absent
     mov [rbp - SL_ATTR], rax
-    mov [rbp - SL_TAG], rdx
     ; super_find already returns an owned ref (from dict_get_mro)
 
-    cmp qword [rbp - SL_TAG], TAG_PTR
-    jne .sl_plain               ; an immediate is never a descriptor
+    V_TEST_PTR rax, rdx
+    ja .sl_plain                ; an immediate is never a descriptor
 
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel staticmethod_type]
@@ -400,7 +396,6 @@ DEF_FUNC super_lookup, SL_FRAME
 
 .sl_plain:
     mov rax, [rbp - SL_ATTR]
-    mov rdx, [rbp - SL_TAG]
     leave
     ret
 
@@ -417,7 +412,6 @@ DEF_FUNC super_lookup, SL_FRAME
     mov rdi, [rbp - SL_ATTR]
     call obj_decref             ; drop the reference the walk took
     mov rax, [rbp - SL_BIND]
-    mov edx, TAG_PTR
     leave
     ret
 
@@ -430,7 +424,6 @@ DEF_FUNC super_lookup, SL_FRAME
     mov rdi, [rbp - SL_ATTR]
     call obj_decref
     mov rax, [rbp - SL_BIND]
-    mov edx, TAG_PTR
     leave
     ret
 
@@ -443,7 +436,6 @@ DEF_FUNC super_lookup, SL_FRAME
     mov rdi, [rbp - SL_ATTR]
     call obj_decref
     mov rax, [rbp - SL_BIND]
-    mov edx, TAG_PTR
     leave
     ret
 
@@ -460,7 +452,7 @@ DEF_FUNC super_lookup, SL_FRAME
     cmp rsi, [rbp - SL_OBJTYPE]
     je .sl_plain
     mov rdi, rax
-    call property_descr_get     ; -> (rax, rdx), owned  ; err: (0, 0) is the caller's, as it stands
+    call property_descr_get     ; -> rax = Value, owned  ; err: 0 is the caller's, as it stands
     jmp .sl_release_descriptor
 
 .sl_member:
@@ -478,14 +470,11 @@ DEF_FUNC super_lookup, SL_FRAME
     je .sl_plain
     mov rdi, rax
     call rcx
-    V_UNPACK rax, rdx
 .sl_release_descriptor:
     mov [rbp - SL_BIND], rax
-    mov [rbp - SL_TYPE], rdx    ; SL_TYPE is spent; reuse it for the tag
     mov rdi, [rbp - SL_ATTR]
     call obj_decref
     mov rax, [rbp - SL_BIND]
-    mov rdx, [rbp - SL_TYPE]
     leave
     ret
 
@@ -493,7 +482,6 @@ DEF_FUNC super_lookup, SL_FRAME
     mov rcx, [rbp - SL_ABSENT]
     mov qword [rcx], 1
     xor eax, eax
-    xor edx, edx
     leave
     ret
 END_FUNC super_lookup
@@ -723,7 +711,6 @@ DEF_FUNC super_construct, SN_FRAME
     call gc_track
 
     mov rax, [rbp - SN_SELF]
-    mov edx, TAG_PTR
     leave
     ret
 
@@ -892,9 +879,8 @@ DEF_FUNC super_getattr, SG_FRAME
     mov rax, [rax + PySuperObject.su_obj]
     test rax, rax
     jz .sg_none
-    ; A Value: an immediate is not a pointer to INCREF, and not a TAG_PTR.
+    ; A Value: an immediate is not a pointer to INCREF.
     INCREF_V rax, rcx
-    V_UNPACK rax, rdx
     leave
     ret
 .sg_thisclass:
@@ -911,13 +897,11 @@ DEF_FUNC super_getattr, SG_FRAME
     lea rax, [rel none_singleton]
 .sg_one:
     INCREF rax
-    mov edx, TAG_PTR
     leave
     ret
 
 .sg_absent:
     xor eax, eax
-    xor edx, edx
     leave
     ret
 END_FUNC super_getattr
@@ -925,25 +909,10 @@ END_FUNC super_getattr
 ;; ============================================================================
 ;; super_getattr_value(rdi = the super object, rsi = the name) -> rax = Value
 ;;
-;; super_getattr in the shape both tp_getattr and a getset descriptor's getter
-;; are called in: it answers a (payload, tag) pair and this packs it.  It is
-;; the tp_getattr slot as well as the getter for the three names it owns --
-;; __self__, __self_class__ and __thisclass__ -- so the pair never escapes.
-;;
-;; V_PACK runs BEFORE the leave: its cold path is a call, and after the leave
-;; that call is made at the caller's stack parity rather than this frame's.
+;; Entry point for tp_getattr and getset getters.
 ;; ============================================================================
-DEF_FUNC super_getattr_value
-    call super_getattr
-    test edx, edx
-    jz .sgv_absent
-    V_PACK rax, rdx
-    leave
-    ret
-.sgv_absent:
-    xor eax, eax
-    leave
-    ret
+DEF_FUNC_BARE super_getattr_value
+    jmp super_getattr
 END_FUNC super_getattr_value
 
 ;; ============================================================================
@@ -1010,7 +979,7 @@ DEF_FUNC super_dunder_get, SDG_FRAME
 END_FUNC super_dunder_get
 
 ;; ============================================================================
-;; super_repr(rdi = the super object) -> rax = PyStrObject*, rdx = TAG_PTR
+;; super_repr(rdi = the super object) -> rax = PyStrObject* Value
 ;;
 ;; CPython's two forms: "<super: <class 'B'>, <B object>>" when it is bound,
 ;; and "<super: <class 'B'>, NULL>" when it is not.  Both name types, and a
@@ -1065,7 +1034,6 @@ DEF_FUNC_LOCAL super_repr, SR_FRAME
     mov byte [rbx + r12], 0
     mov rdi, rbx
     call str_from_cstr_heap
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave

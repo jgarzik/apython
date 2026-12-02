@@ -244,11 +244,9 @@ DEF_FUNC eg_type_call, EGC_FRAME
     mov rcx, [r12 + PyListObject.ob_size]  ; reload loop limit (clobbered below)
     cmp rdx, rcx
     jge .list_done
-    mov rdi, [r8 + rdx*8]      ; list item payload
-    V_UNPACK rdi, r11
-    INCREF_VAL rdi, r11
-    mov r10, [r13 + PyTupleObject.ob_item]       ; tuple payloads
-    V_PACK rdi, r11
+    mov rdi, [r8 + rdx*8]      ; list item Value
+    INCREF_V rdi, r11
+    mov r10, [r13 + PyTupleObject.ob_item]       ; tuple Values
     mov [r10 + rdx * 8], rdi
     inc rdx
     jmp .copy_list
@@ -264,12 +262,10 @@ DEF_FUNC eg_type_call, EGC_FRAME
     ; CPython reports Item 0 instead.
     mov rdi, r12
     extern get_iterator_opt
-    mov esi, TAG_PTR
     call get_iterator_opt
     ERR_PENDING .egc_propagate
     test rax, rax
     jz .bad_excs
-    V_UNPACK rax, rdx
     mov rdi, rax
     call obj_decref
     mov [rbp - EGC_SEQV], r12
@@ -279,7 +275,6 @@ DEF_FUNC eg_type_call, EGC_FRAME
     mov edx, 1
     extern tuple_type_call
     call tuple_type_call      ; err: the 0 is tested just below
-    V_UNPACK rax, rdx
     test rax, rax
     jz .egc_propagate
     mov r12, rax
@@ -426,7 +421,6 @@ DEF_FUNC eg_type_call, EGC_FRAME
     pop rax
 .egc_no_args:
 
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
@@ -596,8 +590,7 @@ DEF_FUNC eg_str, EST_FRAME
     mov rdi, [rbx + PyExceptionGroupObject.exc_value]
     extern obj_str
     call obj_str
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .est_failed
     mov [rbp - EST_MSG], rax
 
@@ -657,7 +650,6 @@ DEF_FUNC eg_str, EST_FRAME
     call obj_decref
     pop rax
     pop rax
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -757,11 +749,9 @@ DEF_FUNC eg_getattr
     test rax, rax
     jz .return_none
     INCREF rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .get_exceptions:
@@ -770,21 +760,17 @@ DEF_FUNC eg_getattr
     test rax, rax
     jz .return_none
     INCREF rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .return_none:
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC eg_getattr
 
@@ -1060,10 +1046,8 @@ DEF_FUNC_LOCAL eg_half, EGH_FRAME
     push rcx
     push r8
     mov rdi, [r8 + rdx*8]
-    V_UNPACK rdi, r11
-    INCREF_VAL rdi, r11
+    INCREF_V rdi, r11
     mov r10, [rbx + PyTupleObject.ob_item]
-    V_PACK rdi, r11
     mov [r10 + rdx*8], rdi
     pop r8
     pop rcx
@@ -1265,7 +1249,6 @@ DEF_FUNC_LOCAL eg_derive, EGDV_FRAME
     mov rdi, [rbp - EGDV_NEW]
     mov rsi, rbx
     mov rdx, rax
-    mov ecx, TAG_PTR
     call exc_setattr            ; err: __notes__ is no field name
     mov rdi, [rbp - EGDV_COPY]
     call obj_decref                 ; exc_setattr took a reference of its own
@@ -1403,7 +1386,6 @@ DEF_FUNC_LOCAL eg_method_split, EMS_FRAME
     INCREF rcx
 .ems_have_rest:
     mov [r8 + 8], rcx
-    mov edx, TAG_PTR
     leave
     ret
 .ems_fail:
@@ -1464,7 +1446,6 @@ DEF_FUNC_LOCAL eg_method_subgroup, ESG_FRAME
     lea rax, [rel none_singleton]
     INCREF rax
 .esg_out:
-    mov edx, TAG_PTR
     leave
     ret
 .esg_fail:

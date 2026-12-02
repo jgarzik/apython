@@ -53,7 +53,6 @@ extern str_concat
 extern str_type
 extern type_type
 extern builtin_func_new
-extern int_from_i64
 extern obj_as_index
 extern set_exception
 extern exc_new
@@ -152,7 +151,6 @@ section .text
 ;; ============================================================================
 DEF_FUNC_LOCAL tc_int_arg
     mov rdi, [rdi + rsi*8]
-    V_UNPACK rdi, rdx
     call obj_as_index           ; err: its -1 and its exception are ours
     leave
     ret
@@ -400,8 +398,7 @@ DEF_FUNC tc_start, TS_FRAME
     jne .ts_failed
 
     mov rdi, [rbp - TS_TID]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop r12
     pop rbx
     leave
@@ -446,8 +443,7 @@ END_FUNC thread_running_reset
 DEF_FUNC tc_get_ident
     call pthread_self
     mov rdi, rax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 END_FUNC tc_get_ident
@@ -459,8 +455,7 @@ DEF_FUNC tc_get_native_id
     mov eax, SYS_gettid
     syscall
     mov rdi, rax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 END_FUNC tc_get_native_id
@@ -470,8 +465,7 @@ END_FUNC tc_get_native_id
 ;; ============================================================================
 DEF_FUNC tc_count
     mov rdi, [rel tc_running]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 END_FUNC tc_count
@@ -488,8 +482,7 @@ DEF_FUNC tc_set_stack_size, SSS_FRAME
     ERR_M1 .fail
     mov rdi, [rel tc_stack_size]
     mov [rel tc_stack_size], rax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 .fail:
@@ -529,7 +522,6 @@ DEF_FUNC tc_interrupt_main
     call signal_mark_pending
     RET_NONE
     leave
-    V_PACK rax, rdx
     ret
 .fail:
     xor eax, eax
@@ -552,8 +544,7 @@ DEF_FUNC tc_lock_new, LN_FRAME
     mov edx, 1                  ; one holder at a time
     call sem_init
     mov rdi, rbx
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop rbx
     leave
     ret
@@ -576,7 +567,6 @@ DEF_FUNC tc_lock_free, LF_FRAME
     RET_NONE
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .fail:
     xor eax, eax
@@ -602,7 +592,6 @@ DEF_FUNC tc_lock_reinit
     call sem_init
     RET_NONE
     leave
-    V_PACK rax, rdx
     ret
 .fail:
     xor eax, eax
@@ -743,7 +732,6 @@ DEF_FUNC tc_lock_release, LR_FRAME
     RET_NONE
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .lr_unlocked:
     lea rdi, [rbx + SEM_SIZE]
@@ -816,8 +804,7 @@ END_FUNC thread_info_version
 ;; ============================================================================
 DEF_FUNC tc_get_interval
     mov rdi, [rel gil_interval_ns]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 END_FUNC tc_get_interval
@@ -838,7 +825,6 @@ DEF_FUNC tc_set_interval
     mov [rel gil_interval_ns], rax
     RET_NONE
     leave
-    V_PACK rax, rdx
     ret
 .fail:
     xor eax, eax
@@ -969,7 +955,6 @@ DEF_FUNC ol_enter, OLE_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .ole_reentrant:
@@ -1045,7 +1030,6 @@ DEF_FUNC ol_exit, OLX_FRAME
     RET_NONE
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .olx_unlocked:
     lea rdi, [rbx + PyOwnedLockObject.guard]
@@ -1072,7 +1056,6 @@ DEF_FUNC ol_reinit, OLR_FRAME
     RET_NONE
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC ol_reinit
 

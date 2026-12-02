@@ -327,11 +327,11 @@ END_FUNC op_get_awaitable
 ;; ============================================================================
 DEF_FUNC_BARE op_get_aiter
     ; Pop TOS = async iterable
-    VPOP_VAL rdi, rsi
+    VPOP rdi
 
-    ; Must be TAG_PTR to dereference
-    cmp esi, TAG_PTR
-    jne .gai_error
+    ; Must be a real pointer to dereference
+    V_TEST_PTR rdi, rsi
+    ja .gai_error
 
     ; --- by name ---
     ; r15 is the eval loop's scratch and is callee-saved, so it carries the
@@ -384,19 +384,19 @@ DEF_FUNC_BARE op_get_aiter
     test rax, rax
     jz .gai_iter_error
 
-    VPUSH_PTR rax              ; tp_iter returns pointer, use TAG_PTR
+    VPUSH_PTR rax              ; tp_iter returns pointer
 
     DISPATCH
 
 .gai_by_name:
-    ; __aiter__ answered.  Its result is a new reference; the popped iterable
-    ; is still ours to release.
+    ; __aiter__ answered with a Value in rax.  Its result is a new reference;
+    ; the popped iterable in rdi is still ours to release.
     push rax
-    push rdx
+    sub rsp, 8
     call obj_decref             ; rdi is still the iterable
-    pop rdx
+    add rsp, 8
     pop rax
-    VPUSH_VAL rax, rdx
+    VPUSH rax
     DISPATCH
 
 .gai_propagate:
@@ -408,8 +408,7 @@ DEF_FUNC_BARE op_get_aiter
 
 .gai_error:
     ; Not a pointer at all, so there is no type to read and nothing to
-    ; release; V_PACK it back into a Value for the message.
-    V_PACK rdi, rsi
+    ; release; rdi is already a Value for the message.
     mov rsi, rdi
     jmp .gai_raise
 
@@ -484,14 +483,12 @@ DEF_FUNC_BARE op_get_anext
     test rax, rax
     jz .gan_error
 
-    call rax                   ; tp_iternext(aiter) -> awaitable or NULL
-    ; rax = result payload, edx = tag
-    V_UNPACK rax, rdx           ; tp_iternext returns a Value
-    test edx, edx
+    call rax                   ; tp_iternext(aiter) -> awaitable Value or 0
+    test rax, rax
     jz .gan_null
 
     ; Push result (the awaitable from __anext__)
-    VPUSH_VAL rax, rdx
+    VPUSH rax
     DISPATCH
 
 .gan_by_name:
@@ -567,7 +564,6 @@ END_FUNC op_get_anext
 ;;
 ;; Uses DEF_FUNC with rbp-relative locals (same pattern as op_before_with).
 ;; ============================================================================
-BAW_RETTAG equ 8
 BAW_MGR    equ 16
 BAW_EXIT   equ 24
 BAW_ENTER  equ 32
@@ -577,10 +573,10 @@ DEF_FUNC op_before_async_with, BAW_FRAME
     push rbx
     push r12
 
-    ; Pop mgr (must be TAG_PTR to dereference)
-    VPOP_VAL rax, rdx
-    cmp edx, TAG_PTR
-    jne .baw_not_ptr
+    ; Pop mgr (must be a real pointer to dereference)
+    VPOP rax
+    V_TEST_PTR rax, rdx
+    ja .baw_not_ptr
     mov [rbp - BAW_MGR], rax
     mov rbx, rax               ; rbx = mgr
 
@@ -619,18 +615,15 @@ DEF_FUNC op_before_async_with, BAW_FRAME
     xor edx, edx                    ; nargs = 0
     extern obj_call_n
     call obj_call_n             ; err: .baw_enter_raised, below
-    V_UNPACK rax, rdx
     push rax
-    push rdx
+    push rax
     mov rdi, [rbp - BAW_ENTER]
     call obj_decref                 ; the bound aenter
-    pop rdx
+    pop rax
     pop rax
     test rax, rax
     jz .baw_enter_raised
     mov [rbp - BAW_ENTER], rax
-    mov edx, edx               ; zero-extend 32-bit tag to 64-bit
-    mov [rbp - BAW_RETTAG], rdx
 
     ; DECREF mgr
     mov rdi, [rbp - BAW_MGR]
@@ -638,8 +631,7 @@ DEF_FUNC op_before_async_with, BAW_FRAME
 
     ; Push __aenter__ result
     mov rax, [rbp - BAW_ENTER]
-    mov rdx, [rbp - BAW_RETTAG]
-    VPUSH_VAL rax, rdx
+    VPUSH rax
 
     pop r12
     pop rbx
@@ -660,7 +652,7 @@ DEF_FUNC op_before_async_with, BAW_FRAME
     ; failing path.
     ;
     ; Nothing is released on the way out and nothing may be: this is reached
-    ; BEFORE the push, with mgr still in the value-stack slot VPOP_VAL read it
+    ; BEFORE the push, with mgr still in the value-stack slot VPOP read it
     ; from, and the unwinder gives that slot back.  A first attempt added a
     ; decref here and segfaulted for exactly that reason.
     mov rdi, [rbx + PyObject.ob_type]
@@ -684,7 +676,7 @@ DEF_FUNC op_before_async_with, BAW_FRAME
 .baw_lookup_raised:
     ; A __get__ raised.  This is reached only from .baw_exit_missing, which is
     ; BEFORE anything is pushed -- so mgr is still in the value-stack slot
-    ; VPOP_VAL read it from, and the unwinder releases that.  Releasing it
+    ; VPOP read it from, and the unwinder releases that.  Releasing it
     ; here as well took one reference per failure, and the third `async with`
     ; over the same manager segfaulted in gc_list_remove.  The synchronous
     ; twin's .bw_lookup_raised records the same rule.
@@ -692,7 +684,6 @@ DEF_FUNC op_before_async_with, BAW_FRAME
     jmp eval_exception_unwind
 
 .baw_not_ptr:
-    DECREF_VAL rax, rdx
     RAISE exc_TypeError_type, "'async with' requires a context manager object"
 .baw_enter_raised:
     ; __aenter__ itself raised.  The bound __aexit__ pushed above stands where
@@ -754,24 +745,24 @@ DEF_FUNC_BARE op_end_async_for
 
 .eaf_reraise:
     ; Not StopAsyncIteration — re-raise the original exception.
-    VPOP_VAL rdi, rsi          ; exc payload+tag
+    VPOP rdi                   ; exc Value
     ; DISPATCH published PyFrame.disp_sp at the entry depth, and
     ; eval_exception_unwind restores r13 from it -- publish the pop above so
     ; the unwinder does not double-release the exception while current_exception
     ; still points to it.
     PUBLISH_SP
-    ; raise_exception_obj takes ownership of the reference VPOP_VAL transferred
+    ; raise_exception_obj takes ownership of the reference VPOP transferred
     ; off the stack (it does not add a reference).
     call raise_exception_obj
 
 .eaf_stop:
     ; StopAsyncIteration — pop exc and aiter, jump forward
     ; Pop exc
-    VPOP_VAL rdi, rsi
+    VPOP rdi
     sub rsp, 8                 ; pad: rsp is 16-aligned on entry to a
                                ; handler, so a call needs an even push list
     push rcx                   ; save arg
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rsi
 
     ; Pop aiter
     VPOP rdi
@@ -824,26 +815,24 @@ DEF_FUNC_BARE op_cleanup_throw
     mov r8, [rdi + PyTupleObject.ob_item]
     mov r8, [r8]                                ; value Value
     INCREF_V r8, r9
-    V_UNPACK r8, r9
     jmp .ct_si_got_val
 .ct_si_none:
     lea r8, [rel none_singleton]
     INCREF r8
-    mov r9d, TAG_PTR
 .ct_si_got_val:
-    ; Save extracted value across DECREFs
+    ; Save extracted value across DECREFs (twice for 16-byte alignment)
     push r8
-    push r9
+    push r8
     ; Pop and DECREF the StopIteration exception (TOS)
     VPOP rdi
     call obj_decref
-    ; Pop and DECREF_VAL the sub-iterator
+    ; Pop and DECREF the sub-iterator
     VPOP rdi
     DECREF_V rdi, rsi
     ; Restore extracted value and push
-    pop r9
     pop r8
-    VPUSH_VAL r8, r9
+    pop r8
+    VPUSH r8
     DISPATCH
 
 .ct_no_exc:
@@ -854,7 +843,7 @@ DEF_FUNC_BARE op_cleanup_throw
     ; Not StopIteration — re-raise
     ; INCREF for current_exception (stack still owns its ref;
     ; eval_exception_unwind will restore r13 from saved value and
-    ; XDECREF_VAL items when adjusting to the next handler's depth)
+    ; XDECREF_V items when adjusting to the next handler's depth)
     INCREF rax
     mov [gs:ThreadState.current_exception], rax
     ; No traceback entry: the throw that reached this handler already

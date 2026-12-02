@@ -226,7 +226,6 @@ DEF_FUNC array__array_reconstructor, AREC_FRAME
 
     ; arg 2: mformat_code (int in 0..21; -1 / UNKNOWN_FORMAT is rejected)
     mov rdi, [rbx + 16]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .arec_fail
     cmp rax, 21
@@ -395,8 +394,7 @@ DEF_FUNC array__array_reconstructor, AREC_FRAME
     jz .arec_fc_append
     bswap rax
 .arec_fc_append:
-    mov edx, TAG_FLOAT
-    V_PACK rax, rdx
+    V_FROM_F64 rax, rdx
     mov rdi, [rbp - AREC_OUT]
     mov rsi, rax
     call array_append_value
@@ -578,7 +576,6 @@ DEF_FUNC array_m_reduce_ex, ARE_FRAME
     test eax, eax
     jz .are_bad_proto
 .are_proto_int:
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .are_fail
     mov [rbp - ARE_PROTO], rax

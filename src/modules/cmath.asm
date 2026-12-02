@@ -225,9 +225,7 @@ DEF_FUNC_LOCAL cm_ret, CMR_FRAME
     movsd xmm0, [rbp - CMR_RES]
     movsd xmm1, [rbp - CMR_RES + 8]
     call complex_from_doubles
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .cmr_error:
@@ -413,7 +411,6 @@ DEF_FUNC cmath_phase
     call atan2 wrt ..plt
     movq rdi, xmm0
     call float_from_f64
-    V_PACK rax, rdx
     leave
     ret
 .cph_fail:
@@ -439,7 +436,6 @@ DEF_FUNC cmath_polar, CMP_FRAME
     call hypot wrt ..plt
     movq rdi, xmm0
     call float_from_f64
-    V_PACK rax, rdx
     mov [rbp - CMP_TUP], rax
 
     movsd xmm0, [rbp - CMP_R + 8]
@@ -448,7 +444,6 @@ DEF_FUNC cmath_polar, CMP_FRAME
     call atan2 wrt ..plt
     movq rdi, xmm0
     call float_from_f64
-    V_PACK rax, rdx
     mov [rbp - CMP_R], rax
 
     mov edi, 2
@@ -461,9 +456,7 @@ DEF_FUNC cmath_polar, CMP_FRAME
     mov [rcx], rdx
     mov rdx, [rbp - CMP_R]
     mov [rcx + 8], rdx
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .cmp_fail:
     xor eax, eax

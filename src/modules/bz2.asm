@@ -34,7 +34,6 @@ extern dict_set
 extern module_new
 extern str_from_cstr_heap
 extern obj_decref
-extern int_from_i64
 extern builtin_func_new
 extern bytes_new
 extern bytes_from_data
@@ -157,7 +156,6 @@ END_FUNC bc_handle_at
 ;; ============================================================================
 DEF_FUNC_BARE bc_arg_int
     mov rdi, [rdi + rsi*8]
-    V_UNPACK rdi, rdx
     sub rsp, 8                  ; a call, so the refusal can be seen
     call obj_as_index           ; err: its -1 and its exception are this one's
     add rsp, 8
@@ -319,8 +317,7 @@ DEF_FUNC_LOCAL bc_slot, BS_FRAME
     mov [rdx + rcx*8], rbx
     RT_UNLOCK_GATED bc_handle_lock
     mov rdi, rcx
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop rbx
     leave
     ret
@@ -807,12 +804,10 @@ DEF_FUNC bc_stream_feed, BF_FRAME
     mov [rbp - BF_RES], rax
     call bc_release_buffers
     mov rax, [rbp - BF_RES]
-    mov edx, TAG_PTR
     mov rsp, r12
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .bf_bzerror:
@@ -942,9 +937,7 @@ DEF_FUNC bc_stream_state, BT_FRAME
     call ap_free
 .bt_done:
     mov rax, [rbp - BT_TUP]
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .bt_mem_tuple:
@@ -1036,7 +1029,6 @@ DEF_FUNC bc_stream_free, BR_FRAME
 .br_done:
     RET_NONE
     leave
-    V_PACK rax, rdx
     ret
 .br_nargs:
     SET_EXC exc_TypeError_type, "_bz2core: wrong number of arguments"

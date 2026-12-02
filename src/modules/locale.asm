@@ -32,7 +32,6 @@ extern exc_OverflowError_type
 extern exc_TypeError_type
 extern exc_ValueError_type
 extern int_fits_i64
-extern int_from_i64
 extern int_is_integer
 extern list_append
 extern list_new
@@ -194,8 +193,7 @@ DEF_FUNC_LOCAL loc_copy_grouping, LCG_FRAME
     movsx edi, byte [rbx + r12]
     push rdi
     sub rsp, 8
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - LCG_VAL], rax
     mov rdi, [rbp - LCG_LIST]
     mov rsi, rax
@@ -251,17 +249,14 @@ DEF_FUNC_LOCAL loc_setlocale_fn, LSL_FRAME
 
     ; arg 1: category (int)
     mov rdi, [rbx]
-    V_UNPACK rdi, rdx
     call int_is_integer
     test eax, eax
     jz .bad_cat_type
     mov rdi, [rbx]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fail
     mov [rbp - LSL_CAT], rax
     mov rdi, [rbx]
-    V_UNPACK rdi, rdx
     call int_fits_i64
     test eax, eax
     jz .cat_overflow
@@ -393,8 +388,7 @@ DEF_FUNC_LOCAL loc_dict_set_int_field, LDI_FRAME
     mov [rbp - LDI_DICT], rdi
     mov [rbp - LDI_KEY], rsi
     movsxd rdi, edx
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - LDI_VAL], rax
 
     mov rdi, [rbp - LDI_KEY]
@@ -960,8 +954,7 @@ DEF_FUNC_LOCAL loc_strcoll_fn, LSC2_FRAME
     call ap_free
 
     mov rdi, rbx
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop rbx
     leave
     ret
@@ -1176,17 +1169,14 @@ DEF_FUNC_LOCAL loc_nl_langinfo_fn, 24   ; + 1 push = 32, 16-aligned
     NO_KEYWORDS_RET "nl_langinfo() takes no keyword arguments", .fail
     mov rbx, [rdi]
     mov rdi, rbx
-    V_UNPACK rdi, rdx
     call int_is_integer
     test eax, eax
     jz .bad_type
     mov rdi, rbx
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fail
     mov [rbp - LNL_ITEM], rax
     mov rdi, rbx
-    V_UNPACK rdi, rdx
     call int_fits_i64
     test eax, eax
     jz .overflow
@@ -1372,12 +1362,10 @@ DEF_FUNC_LOCAL loc_dcgettext_fn, LDC_FRAME
     lea rax, [rax + PyStrObject.data]
     mov [rbp - LDC_MSG], rax
     mov rdi, [rbx + 16]
-    V_UNPACK rdi, rdx
     call int_is_integer
     test eax, eax
     jz .bad_cat
     mov rdi, [rbx + 16]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fail
     mov edx, eax

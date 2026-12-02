@@ -21,7 +21,6 @@ extern builtin_issubclass
 extern bool_true
 extern bool_false
 extern none_singleton
-extern int_from_i64
 extern str_type
 extern bool_type
 extern float_type
@@ -1108,11 +1107,9 @@ align 16
     shl rax, 3                  ; one Value per slot
     mov rdi, [rbx + rax]       ; arg Value
     call obj_str
-    ; obj_str returns (rax=payload, edx=tag)
-    mov r14, rax                ; r14 = result payload
-    mov r9, rdx                 ; r9 = result tag
+    mov r14, rax                ; r14 = result PyStrObject* (or 0 on error)
 
-    test r9d, r9d
+    test r14, r14
     jz .print_str_failed        ; obj_str raised; see below
 
     ; Heap string: get length from ob_size
@@ -1361,9 +1358,7 @@ align 16
     pop r13
     pop r12
     pop rbx
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC builtin_print
 
@@ -1485,31 +1480,29 @@ DEF_FUNC builtin_len, LEN_FRAME
     DUNDER_EXC_SAVE [rbp - LEN_EXC]
     lea rsi, [rel dunder_len]
     call dunder_call_1          ; err: 0, absent or raised, goes to .no_dunder_len
-    V_UNPACK rax, rdx           ; returns a Value
-    test edx, edx
+    test rax, rax
     jz .no_dunder_len
 
     ; __len__ returned a result — extract integer value
-    push rdx                ; save tag for SmallInt check
-    push rax                ; save result for DECREF
-    ; Check if SmallInt (tag == TAG_SMALLINT)
-    cmp qword [rsp + 8], TAG_SMALLINT
-    je .len_smallint
+    V_IS_INT rax, rdx
+    jae .len_smallint
     ; Heap int — read value (assume fits in 64 bits)
+    push rax                ; save result for DECREF
+    sub rsp, 8
     extern int_to_i64
     mov rdi, rax
     call int_to_i64
+    add rsp, 8
     pop rdi                 ; DECREF the int result
-    add rsp, 8              ; discard saved tag
     push rax                ; save extracted value
-    call obj_decref
+    sub rsp, 8
+    DECREF_V rdi, rsi
+    add rsp, 8
     pop rax
     jmp .make_int
 
 .len_smallint:
-    ; SmallInt: payload IS the int64 value, no DECREF needed
-    pop rax                 ; restore payload
-    add rsp, 8              ; discard saved tag
+    V_TO_I64 rax
     jmp .make_int
 
 .no_dunder_len:
@@ -1525,12 +1518,11 @@ DEF_FUNC builtin_len, LEN_FRAME
 .make_int:
     ; rax = length; create an int object
     mov rdi, rax
-    call int_from_i64
+    call val_from_i64
     ; int_from_i64 returns (rax=payload, edx=tag) — preserve edx
 
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .len_failed:
@@ -1592,7 +1584,6 @@ DEF_FUNC_LOCAL range_arg_value, RAV_FRAME
     ; to come from the type rather than from the width -- which is what
     ; nb_index answers.
     mov rdi, [rbp - RAV_ARG]
-    V_UNPACK rdi, rdx
     extern obj_as_index_object
     call obj_as_index_object    ; err: its 0 is this function's own
     leave
@@ -1698,9 +1689,7 @@ DEF_FUNC builtin_range, RNG_FRAME
     pop r13
     pop r12
     pop rbx
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC builtin_range
 
@@ -1716,9 +1705,7 @@ DEF_FUNC builtin_repr
 
     mov rdi, [rdi]             ; args[0]
     call obj_repr
-    ; rdx = tag from obj_repr
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .repr_error:
@@ -1808,16 +1795,13 @@ DEF_FUNC builtin_float, BF_FRAME
     jne .float_error
 
     ; float(x) - convert x
-    mov rdi, [rdi]             ; args[0]
-    V_UNPACK rdi, rsi
+    mov rdi, [rdi]             ; args[0] (Value)
+    V_IS_FLOAT rdi, rsi
+    jb .float_passthrough
 
-    ; TAG_FLOAT fast-path: already a float, return as-is
-    cmp esi, TAG_FLOAT
-    je .float_passthrough
-
-    ; TAG_PTR: check for string
-    cmp esi, TAG_PTR
-    jne .float_numeric          ; non-pointer tag → numeric conversion
+    ; Check if pointer (string/bytes/bytearray/heap object)
+    V_TEST_PTR rdi, rsi
+    ja .float_numeric          ; non-pointer immediate -> numeric conversion
 
     ; Check if it's a string
     mov rax, [rdi + PyObject.ob_type]
@@ -1847,12 +1831,8 @@ DEF_FUNC builtin_float, BF_FRAME
     call rcx                    ; nb_float returns a Value, or 0 if it raised
     test rax, rax
     jz .float_dunder_raised
-    mov rdi, rax
-    V_UNPACK rdi, rdx
-    cmp edx, TAG_FLOAT
-    jne .float_dunder_wrong     ; it answered, but not with a float
-    mov rax, rdi
-    mov edx, TAG_FLOAT
+    V_IS_FLOAT rax, rdx
+    jae .float_dunder_wrong     ; it answered, but not with a float
     leave
     ret
 
@@ -1861,7 +1841,6 @@ DEF_FUNC builtin_float, BF_FRAME
     ; the generic path -- which reads ob_type off rdi, and rdi was the NULL's
     ; own payload, so the exception became a SIGSEGV.
     xor eax, eax
-    xor edx, edx
     leave
     ret
 
@@ -1907,20 +1886,17 @@ DEF_FUNC builtin_float, BF_FRAME
     mov rax, [rdi + PyFloatObject.value]
     push rax
     push rax                    ; a pair, so the call stays 16-byte aligned
-    mov rsi, TAG_PTR
-    DECREF_VAL rdi, rsi
+    call obj_decref
     pop rax
     pop rax
-    mov edx, TAG_FLOAT
+    V_FROM_F64 rax, rdx
     leave
     ret
 
 .float_dunder_warn_raised:
     mov rdi, [rbp - BF_RET]
-    mov rsi, TAG_PTR
-    DECREF_VAL rdi, rsi
+    call obj_decref
     xor eax, eax
-    xor edx, edx
     leave
     ret
 
@@ -2000,10 +1976,10 @@ DEF_FUNC builtin_float, BF_FRAME
     ; float_to_f64 answers 0.0 for anything it does not recognise, so
     ; float(None) and float([1]) quietly produced 0.0.
     push rdi
-    push rsi
+    push rdi
     extern binop_is_number
     call binop_is_number
-    pop rsi
+    pop rdi
     pop rdi
     test eax, eax
     jz .float_bad_type
@@ -2011,13 +1987,12 @@ DEF_FUNC builtin_float, BF_FRAME
     extern float_to_f64
     call float_to_f64          ; xmm0 = double
     extern float_from_f64
-    call float_from_f64        ; rax = double bits, edx = TAG_FLOAT
+    call float_from_f64        ; rax = float Value
 
     leave
     ret
 
 .float_bad_type:
-    V_PACK rdi, rsi
     mov rsi, rdi
     CSTRING rdi, `float() argument must be a string or a real number, not '\x01'`
     call set_type_error_with_name
@@ -2025,7 +2000,6 @@ DEF_FUNC builtin_float, BF_FRAME
 
 .float_passthrough:
     mov rax, rdi
-    mov edx, TAG_FLOAT
     leave
     ret
 
@@ -2218,7 +2192,6 @@ DEF_FUNC_LOCAL add_builtin_type
     mov rdi, rsi
     call str_from_cstr_heap
     mov rcx, rax               ; key str
-    V_PACK rdx, rcx
 
     ; dict_set(dict, key, type_obj)
     mov rdi, rbx

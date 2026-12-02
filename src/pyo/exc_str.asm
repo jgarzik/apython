@@ -99,7 +99,6 @@ DEF_FUNC exc_repr, ER_FRAME
     mov rax, [rax + PyTupleObject.ob_item]
     mov rdi, [rax + rcx * 8]
     call obj_repr
-    V_UNPACK rax, rdx
     test rax, rax
     jz .er_next
     push rax
@@ -130,7 +129,6 @@ DEF_FUNC exc_repr, ER_FRAME
     inc r13
     mov rsi, r13
     call str_new_heap
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
@@ -208,7 +206,6 @@ DEF_FUNC exc_syntax_str, SS_FRAME
     mov rax, [rax + PyTupleObject.ob_item]
     mov rdi, [rax]
     call obj_str
-    V_UNPACK rax, rdx
     test rax, rax
     jz .ss_out
     mov [rbp - SS_MSG], rax
@@ -298,7 +295,6 @@ DEF_FUNC exc_syntax_str, SS_FRAME
     cmp rcx, rdx
     jne .ss_close
     mov rdi, rax
-    mov edx, TAG_PTR
     call int_to_i64
     jmp .ss_line_have
 .ss_line_imm:
@@ -355,7 +351,6 @@ DEF_FUNC exc_syntax_str, SS_FRAME
 .ss_bare:
     mov rax, [rbp - SS_MSG]
 .ss_out:
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
@@ -403,7 +398,6 @@ DEF_FUNC exc_str, ES_FRAME
     je .es_raised
     test rax, rax
     jz .es_check_syntax
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -432,7 +426,6 @@ DEF_FUNC exc_str, ES_FRAME
     call exc_syntax_str
     test rax, rax
     jz .es_not_syntax
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -455,7 +448,6 @@ DEF_FUNC exc_str, ES_FRAME
     call unicode_error_str
     test rax, rax
     jz .es_not_unicode
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -486,7 +478,6 @@ DEF_FUNC exc_str, ES_FRAME
     mov rcx, [rax + PyTupleObject.ob_item]
     mov rdi, [rcx]
     call obj_str
-    V_UNPACK rax, rdx
     pop rbx
     leave
     ret
@@ -495,7 +486,6 @@ DEF_FUNC exc_str, ES_FRAME
     mov rcx, [rax + PyTupleObject.ob_item]
     mov rdi, [rcx]
     call obj_repr
-    V_UNPACK rax, rdx
     pop rbx
     leave
     ret
@@ -503,7 +493,6 @@ DEF_FUNC exc_str, ES_FRAME
 .es_tuple:
     mov rdi, rax
     call obj_repr
-    V_UNPACK rax, rdx
     pop rbx
     leave
     ret
@@ -519,14 +508,12 @@ DEF_FUNC exc_str, ES_FRAME
     jz .es_empty_str
     CSTRING rdi, "None"
     call str_from_cstr
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
 .es_empty_str:
     CSTRING rdi, ""
     call str_from_cstr
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -821,7 +808,6 @@ DEF_FUNC exc_method_setstate, ESS_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .ess_not_dict:
     SET_EXC exc_TypeError_type, "state is not a dictionary"

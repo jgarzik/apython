@@ -568,11 +568,9 @@ DEF_FUNC type_method_subclasses, TMS_FRAME
     call list_new
 
 .tms_done:
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .tms_args:

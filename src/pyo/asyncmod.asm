@@ -86,9 +86,9 @@ DEF_FUNC asyncio_run_func, AR_FRAME
     ; Run the event loop
     mov rdi, r12
     call eventloop_run
-    ; rax = result payload, edx = tag
-    push rdx
+    ; rax = result Value
     push rax
+    sub rsp, 8
 
     ; Teardown event loop
     call eventloop_teardown
@@ -97,8 +97,8 @@ DEF_FUNC asyncio_run_func, AR_FRAME
     mov rdi, r12
     call obj_decref
 
+    add rsp, 8
     pop rax
-    pop rdx
 
     ; An exception that reached the root task is re-raised here, once the
     ; loop is down: the run() call is where the caller expects to see it.
@@ -109,7 +109,6 @@ DEF_FUNC asyncio_run_func, AR_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .ar_raise_root:
@@ -153,10 +152,9 @@ DEF_FUNC asyncio_sleep_func, 8            ; 1 pushes, so rsp is 16-aligned
 
     ; Get delay from args[0]
     mov rax, [rdi]             ; args[0]
-    V_UNPACK rax, rdx
 
     ; Normalize: int_unwrap flattens bool, compact heap ints and int
-    ; subclasses to (value, TAG_SMALLINT); floats pass through untouched.
+    ; subclasses to (value, INT_KIND_I64); floats pass through as Value.
     push rdi
     mov rdi, rax
     call int_unwrap
@@ -165,14 +163,17 @@ DEF_FUNC asyncio_sleep_func, 8            ; 1 pushes, so rsp is 16-aligned
 
     ; Convert to nanoseconds
     ; Supports: float (seconds), int (seconds)
-    cmp edx, TAG_FLOAT
-    je .as_float
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     je .as_int
+    test edx, edx
+    jnz .as_type_error
+    V_IS_FLOAT rax, rcx
+    jbe .as_float
     jmp .as_type_error
 
 .as_float:
-    ; payload = IEEE 754 double bits representing seconds
+    ; Value is an immediate float representing seconds
+    V_TO_F64 rax
     movq xmm0, rax
     ; Multiply by 1e9 to get nanoseconds
     movsd xmm1, [rel async_1e9]
@@ -200,10 +201,8 @@ DEF_FUNC asyncio_sleep_func, 8            ; 1 pushes, so rsp is 16-aligned
     call gc_track
     pop rax
 
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .as_error:
@@ -291,7 +290,6 @@ DEF_FUNC asyncio_wait_fd_func, 40           ; + 1 push = 48, 16-aligned
     ; stress build starts boxing.
     mov [rbp - AWF_ARGS], rdi   ; a frame slot, not a push: everything below
     mov rdi, [rdi]              ; makes calls, and a lone push would put each
-    V_UNPACK rdi, rdx           ; of them eight bytes out of alignment
     extern obj_as_index
     call obj_as_index
     ERR_M1 .awf_fail
@@ -302,7 +300,6 @@ DEF_FUNC asyncio_wait_fd_func, 40           ; + 1 push = 48, 16-aligned
 
     mov rdi, [rbp - AWF_ARGS]
     mov rdi, [rdi + 8]          ; the poll mask
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .awf_fail
     shl rax, 32
@@ -318,10 +315,8 @@ DEF_FUNC asyncio_wait_fd_func, 40           ; + 1 push = 48, 16-aligned
     call gc_track
     pop rax
 
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .awf_error:
@@ -401,10 +396,8 @@ DEF_FUNC asyncio_wait_for_func, WF_FRAME
     ; Convert timeout (args[1]) to nanoseconds
     pop rdi                    ; restore args
     mov rax, [rdi + 8]       ; args[1] payload
-    V_UNPACK rax, rdx       ; args[1]
-
     ; Normalize: int_unwrap flattens bool, compact heap ints and int
-    ; subclasses to (value, TAG_SMALLINT); floats pass through untouched.
+    ; subclasses to (value, INT_KIND_I64); floats pass through as Value.
     extern int_unwrap
     push rdi
     mov rdi, rax
@@ -412,13 +405,16 @@ DEF_FUNC asyncio_wait_for_func, WF_FRAME
     mov rax, rdi
     pop rdi
 
-    cmp edx, TAG_FLOAT
-    je .wf_float_timeout
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     je .wf_int_timeout
+    test edx, edx
+    jnz .wf_type_error
+    V_IS_FLOAT rax, rcx
+    jbe .wf_float_timeout
     jmp .wf_type_error
 
 .wf_float_timeout:
+    V_TO_F64 rax
     movq xmm0, rax
     movsd xmm1, [rel async_1e9]
     mulsd xmm0, xmm1
@@ -448,10 +444,8 @@ DEF_FUNC asyncio_wait_for_func, WF_FRAME
     call gc_track
     pop rax
 
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .wf_failed:
@@ -577,10 +571,9 @@ DEF_FUNC_BARE wait_for_awaitable_dealloc
 .wfad_no_inner:
     pop rdi
     push rdi
-    ; XDECREF_VAL gi_return_value
+    ; XDECREF gi_return_value
     mov rax, [rdi + WaitForAwaitable.gi_return_value]
-    V_UNPACK rax, rdx
-    XDECREF_VAL rax, rdx
+    XDECREF_V rax, rdx
     pop rdi
     jmp gc_dealloc             ; tail call
 END_FUNC wait_for_awaitable_dealloc
@@ -652,9 +645,7 @@ DEF_FUNC asyncio_create_task_func, ACT_FRAME
     call ready_enqueue
 
     mov rax, [rbp - ACT_TASK]
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .act_failed:
@@ -806,10 +797,8 @@ DEF_FUNC asyncio_gather_func, AGF_FRAME
     mov rdi, rax
     call gc_track
     pop rax
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .ag_failed:
@@ -1126,9 +1115,7 @@ DEF_FUNC asyncio_get_running_loop_func
     push rax
     call obj_incref
     pop rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .grl_error:

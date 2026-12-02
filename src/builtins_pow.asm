@@ -32,7 +32,7 @@ extern obj_decref
 section .text
 
 ;; ============================================================================
-;; pow_is_plain_int(rdi = payload, edx = tag) -> eax = 1 for an int that is
+;; pow_is_plain_int(rdi = Value) -> eax = 1 for an int that is
 ;;   int or bool EXACTLY, 0 for a subclass or anything else
 ;;
 ;; int_is_integer accepts a subclass, which is right for arithmetic and wrong
@@ -40,12 +40,10 @@ section .text
 ;; ============================================================================
 DEF_FUNC_BARE pow_is_plain_int
     mov eax, 1
-    cmp edx, TAG_SMALLINT
-    je .pipi_done
-    test edx, TAG_RC_BIT
-    jz .pipi_no
-    test rdi, rdi
-    jz .pipi_no
+    V_IS_INT rdi, rcx
+    jae .pipi_done
+    V_TEST_PTR rdi, rcx
+    ja .pipi_no
     mov rcx, [rdi + PyObject.ob_type]
     lea rdx, [rel int_type]
     cmp rcx, rdx
@@ -91,25 +89,17 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
 
 .pow_two:
     ; pow(base, exp) — extract operands and delegate to int_power/float path
-    mov rax, [rdi]          ; args[0] = base
-    V_UNPACK rax, rcx
-    mov rbx, [rdi + 8]      ; args[1] = exp
-    V_UNPACK rbx, r8
+    mov r12, [rdi]              ; args[0] = base Value
+    mov r13, [rdi + 8]          ; args[1] = exp Value
 
     ; Both integers?  Delegate to int_power, which handles SmallInt, heap
     ; ints and int subclasses (and GMP overflow) itself.
     extern int_is_integer
-    mov [rbp - POW_BTAG], rcx
-    mov [rbp - POW_ETAG], r8
-    mov r12, rax                ; base payload
-    mov r13, rbx                ; exp payload
-    mov rdi, rax
-    mov edx, ecx
+    mov rdi, r12
     call int_is_integer
     test eax, eax
     jz .pow_reload_float
     mov rdi, r13
-    mov edx, [rbp - POW_ETAG]
     call int_is_integer
     test eax, eax
     jz .pow_reload_float
@@ -119,69 +109,47 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     ; pow(2, PowRight(3)) where CPython answers PowRight.__rpow__.  A heap
     ; object whose type is neither int nor bool exactly is such a subclass.
     mov rdi, r12
-    mov edx, [rbp - POW_BTAG]
     call pow_is_plain_int
     test eax, eax
     jz .pow_reload_float
     mov rdi, r13
-    mov edx, [rbp - POW_ETAG]
     call pow_is_plain_int
     test eax, eax
     jz .pow_reload_float
-
-    mov rax, r12
-    mov rbx, r13
-    mov ecx, [rbp - POW_BTAG]
-    mov r8d, [rbp - POW_ETAG]
     jmp .pow_two_int
+
 .pow_reload_float:
     ; Not two integers: dispatch through obj_binary_op (the same protocol as
     ; `base ** exp`), covering float subclasses, complex, and user __pow__.
     mov rdi, r12
-    mov esi, [rbp - POW_BTAG]
-    V_PACK rdi, rsi
     mov rsi, r13
-    mov edx, [rbp - POW_ETAG]
-    V_PACK rsi, rdx
     mov edx, NB_POWER
     extern obj_binary_op
     call obj_binary_op
-    test rax, rax
-    jz .pow_propagate
-    V_UNPACK rax, rdx
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .pow_propagate:
     xor eax, eax                ; a NULL Value, with the exception pending
-    xor edx, edx
     pop r13
     pop r12
     pop rbx
     leave
     ret
-.pow_two_int:
 
-    ; int ** int — call int_power(base, exp, base_tag, exp_tag)
+.pow_two_int:
+    ; int ** int — call int_power(base Value, exp Value)
     extern int_power
-    mov rdi, rax            ; base payload
-    mov rsi, rbx            ; exp payload
-    mov edx, ecx            ; base tag (TAG_SMALLINT)
-    mov ecx, r8d            ; exp tag (TAG_SMALLINT)
-    V_PACK rdi, rdx
-    V_PACK rsi, rcx
+    mov rdi, r12
+    mov rsi, r13
     call int_power            ; err: the 0 is this builtin's own answer
-    V_UNPACK rax, rdx       ; int_power returns a Value
-    ; rax = result payload, edx = result tag
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .pow_three:
@@ -191,17 +159,14 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     extern int_unwrap
     mov r13, rdi                ; args array
     mov rdi, [r13]
-    V_UNPACK rdi, rdx
     call int_unwrap
     mov [rbp - POW_BASE], rdi
     mov [rbp - POW_BTAG], rdx
     mov rdi, [r13 + 8]
-    V_UNPACK rdi, rdx
     call int_unwrap
     mov [rbp - POW_EXP], rdi
     mov [rbp - POW_ETAG], rdx
     mov rdi, [r13 + 16]
-    V_UNPACK rdi, rdx
     call int_unwrap
     mov [rbp - POW_MOD], rdi
     mov [rbp - POW_MTAG], rdx
@@ -209,24 +174,15 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     ; A base that is not an int is asked for its own three-argument __pow__,
     ; which is how pow(x, y, z) works on a class that defines one.  Nothing
     ; consulted it, so every such call was "pow() arguments must be numeric".
-    mov rdi, [rbp - POW_BASE]
-    mov esi, [rbp - POW_BTAG]
-    call pow_is_int_operand
-    test eax, eax
-    jz .pow_three_dunder
+    cmp qword [rbp - POW_BTAG], INT_KIND_NONE
+    je .pow_three_dunder
 
     ; With an int base, all three have to be ints, and CPython words that
     ; refusal specifically.
-    mov rdi, [rbp - POW_EXP]
-    mov esi, [rbp - POW_ETAG]
-    call pow_is_int_operand
-    test eax, eax
-    jz .pow_not_all_ints
-    mov rdi, [rbp - POW_MOD]
-    mov esi, [rbp - POW_MTAG]
-    call pow_is_int_operand
-    test eax, eax
-    jz .pow_not_all_ints
+    cmp qword [rbp - POW_ETAG], INT_KIND_NONE
+    je .pow_not_all_ints
+    cmp qword [rbp - POW_MTAG], INT_KIND_NONE
+    je .pow_not_all_ints
 
     ; Into GMP.  The modulus is checked FIRST: pow(2, -1, 0) is about the
     ; third argument, not the second.
@@ -327,27 +283,25 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     call pow_clear_mpz
     mov rdi, rbx
     call int_shrink
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .pow_three_dunder:
     ; __pow__(self, exp, mod).  No nb_ slot can carry a third operand, so the
     ; name is looked up and called directly.
     mov rdi, [rbp - POW_BASE]
-    cmp dword [rbp - POW_BTAG], TAG_PTR
-    jne .pow_not_all_ints
+    V_TEST_PTR rdi, rax
+    ja .pow_not_all_ints
     mov rdi, [rdi + PyObject.ob_type]
 
     ; complex is decided here and not by its __pow__: CPython's answer for a
     ; modulus is ValueError "complex modulo", and complex.__pow__ is the
     ; generated three-argument wrapper, which calls this -- so looking it up
     ; would be a recursion with no floor.  A float never reaches this at all,
-    ; being TAG_FLOAT rather than a pointer.
+    ; being an immediate rather than a pointer.
     extern complex_type
     lea rcx, [rel complex_type]
     cmp rdi, rcx
@@ -363,11 +317,8 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     CSTRING rsi, "__pow__"
     extern dunder_lookup
     call dunder_lookup
-    V_UNPACK rax, rdx
-    test edx, edx
-    jz .pow_not_all_ints
-    test edx, TAG_RC_BIT
-    jz .pow_not_all_ints
+    V_TEST_PTR rax, rdx
+    ja .pow_not_all_ints
     mov r12, rax                ; the function (owned)
 
     mov rax, [r12 + PyObject.ob_type]
@@ -379,32 +330,17 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     jmp .pow_not_all_ints
 .pow_do_dunder_call:
 
-    sub rsp, 32                 ; 3 Values, padded to keep rsp 16-aligned
-    mov rdi, [rbp - POW_BASE]
-    mov esi, [rbp - POW_BTAG]
-    V_PACK rdi, rsi
-    mov [rsp], rdi
-    mov rdi, [rbp - POW_EXP]
-    mov esi, [rbp - POW_ETAG]
-    V_PACK rdi, rsi
-    mov [rsp + 8], rdi
-    mov rdi, [rbp - POW_MOD]
-    mov esi, [rbp - POW_MTAG]
-    V_PACK rdi, rsi
-    mov [rsp + 16], rdi
     mov rdi, r12
-    mov rsi, rsp
+    mov rsi, r13                ; original args[0..2] Value array
     mov edx, 3
     call rax
-    add rsp, 32
     push rax
     sub rsp, 8
     mov rdi, r12
     call obj_decref
     add rsp, 8
     pop rax
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .pow_propagate
     ; NotImplemented from a by-name call means the type declined the pair.
     extern notimpl_singleton
@@ -415,7 +351,6 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .pow_complex_modulo:
@@ -442,38 +377,13 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
 END_FUNC builtin_pow_fn
 
 ;; ============================================================================
-;; pow_is_int_operand(rdi = payload, esi = tag) -> eax = 1 when it is an int
-;;
-;; int_unwrap has already flattened bool, a compact heap int and an int
-;; subclass to TAG_SMALLINT; what is left as a pointer is either a GMP-backed
-;; int or something that is not an int at all, so the type has to be read.
-;; ============================================================================
-DEF_FUNC_LOCAL pow_is_int_operand
-    cmp esi, TAG_SMALLINT
-    je .poi_yes
-    cmp esi, TAG_PTR
-    jne .poi_no
-    lea rax, [rel int_type]
-    cmp [rdi + PyObject.ob_type], rax
-    jne .poi_no
-.poi_yes:
-    mov eax, 1
-    leave
-    ret
-.poi_no:
-    xor eax, eax
-    leave
-    ret
-END_FUNC pow_is_int_operand
-
-;; ============================================================================
-;; pow_load_mpz(rdi = an initialised mpz_t, rsi = payload, edx = tag)
+;; pow_load_mpz(rdi = an initialised mpz_t, rsi = payload, edx = INT_KIND_*)
 ;;   -> rax = 0
 ;; Fails: -1
 ;; Sets the mpz from an int in either representation.
 ;; ============================================================================
 DEF_FUNC_LOCAL pow_load_mpz
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     je .plm_small
     mov rax, rsi
     lea rcx, [rel int_type]

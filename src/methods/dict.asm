@@ -80,7 +80,6 @@ DEF_FUNC dict_method_get
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .dg_found:
@@ -110,9 +109,7 @@ DEF_FUNC dict_method_keys
     extern dict_keys_view_type
     lea rdx, [rel dict_keys_view_type]
     call dict_view_new
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC dict_method_keys
 
@@ -126,9 +123,7 @@ DEF_FUNC dict_method_values
     extern dict_values_view_type
     lea rdx, [rel dict_values_view_type]
     call dict_view_new
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC dict_method_values
 
@@ -142,9 +137,7 @@ DEF_FUNC dict_method_items
     extern dict_items_view_type
     lea rdx, [rel dict_items_view_type]
     call dict_view_new
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC dict_method_items
 
@@ -228,7 +221,6 @@ DEF_FUNC dict_method_clear
 
     RET_NONE
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC dict_method_clear
 
@@ -579,7 +571,6 @@ DEF_FUNC dict_method_update, DU_FRAME
     lea rcx, [rel list_type]
     cmp rax, rcx
     je .du_pair_direct
-    mov esi, TAG_PTR
     extern get_iterator_opt
     call get_iterator_opt
     ERR_PENDING .du_propagate   ; the pair's __iter__ raised
@@ -661,7 +652,6 @@ DEF_FUNC dict_method_update, DU_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .du_not_a_sequence:
@@ -786,9 +776,7 @@ END_FUNC dict_method_setdefault
 DEF_FUNC dict_method_copy
     mov rdi, [rdi]          ; self (dict)
     call dict_copy_shallow
-    mov edx, TAG_PTR        ; dict is heap ptr
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC dict_method_copy
 
@@ -817,22 +805,18 @@ DEF_FUNC dict_classmethod_fromkeys, DFK_FRAME
     extern none_singleton
     lea rax, [rel none_singleton]
     mov [rbp - DFK_VAL], rax
-    mov qword [rbp - DFK_VTAG], TAG_PTR
 
     ; If nargs >= 3, use args[2] as value
     cmp rsi, 3
     jl .dfk_get_iter
-    mov rax, [rdi + 16]            ; value payload
-    V_UNPACK rax, rcx       ; args[2]
+    mov rax, [rdi + 16]            ; args[2] Value
     mov [rbp - DFK_VAL], rax
-    mov [rbp - DFK_VTAG], rcx
 
 .dfk_get_iter:
     ; Get iterator from args[1] (iterable)
     ; One Value per argument slot, so args[1] is at +8 and args[2] at +16.
     mov rax, rdi                   ; save args ptr
     mov rdi, [rax + 8]            ; args[1], the iterable
-    V_UNPACK rdi, rsi             ; get_iterator takes a (payload, tag) pair
     extern get_iterator
     call get_iterator
     ERR_NULL .dfk_no_iter
@@ -875,23 +859,16 @@ DEF_FUNC dict_classmethod_fromkeys, DFK_FRAME
     mov rdi, [rbp - DFK_ITER]
     extern call_iternext
     call call_iternext
-    V_UNPACK rax, rdx           ; call_iternext returns a Value
-    test edx, edx
+    test rax, rax
     jz .dfk_done                   ; iterator exhausted
 
-    ; rax=key payload, rdx=key tag
-    ; Save key before loading value (which overwrites rdx)
-    mov rsi, rax                   ; key payload
-    mov r8, rdx                    ; key tag
-    V_PACK rsi, r8
-    mov rbx, rsi                   ; the key is OWNED: the iterator handed it
-                                   ; over, and the dict takes its own
+    ; rax = key Value (OWNED: the iterator handed it over, and the dict takes its own)
+    mov rsi, rax
+    mov rbx, rsi
 
     ; dict_set(dict, key Value, value Value)
     mov rdi, [rbp - DFK_DICT]
-    mov rdx, [rbp - DFK_VAL]       ; value payload
-    mov rcx, [rbp - DFK_VTAG]      ; value tag
-    V_PACK rdx, rcx
+    mov rdx, [rbp - DFK_VAL]
     call dict_set              ; err: tested once the key is released
     mov r12, rax
     DECREF_V rbx, rax
@@ -912,12 +889,10 @@ DEF_FUNC dict_classmethod_fromkeys, DFK_FRAME
     EXC_RAISED_SINCE [rbp - DFK_EXC], rcx, .dfk_raised
 
     mov rax, [rbp - DFK_DICT]
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .dfk_set_failed:
@@ -1028,13 +1003,11 @@ DEF_FUNC dict_method_popitem
     mov r9, [rax + PyTupleObject.ob_item]
     mov [r9], r13
     mov [r9 + 8], r14
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .dpopitem_unlock_empty:
@@ -1107,9 +1080,7 @@ DEF_FUNC dict_dunder_setitem
     ERR_M1 .dds_fail
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .dds_error:
     SET_EXC exc_TypeError_type, "object does not support item assignment"
@@ -1137,9 +1108,7 @@ DEF_FUNC dict_dunder_delitem
     ERR_M1 .ddd_fail
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .ddd_error:
     SET_EXC exc_TypeError_type, "object does not support item deletion"

@@ -21,7 +21,6 @@ extern dict_new
 extern dict_set_str
 extern exc_TypeError_type
 extern exc_ValueError_type
-extern int_from_i64
 extern math_bind_kw_named
 extern module_new
 extern none_singleton
@@ -44,7 +43,6 @@ section .text
 ;; opc_as_i64(rdi = Value) -> rax = i64, edx = 1 ok / 0 error
 ;; ============================================================================
 DEF_FUNC_LOCAL opc_as_i64
-    V_UNPACK rdi, rdx
     call obj_as_index                   ; err: checked via current_exception below
     cmp rax, -1
     jne .ok
@@ -299,8 +297,7 @@ DEF_FUNC_LOCAL opc_stack_effect_fn, OSE_FRAME
     sub rdi, rcx
 
 .ret_int:
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 

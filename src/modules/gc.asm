@@ -27,7 +27,6 @@ extern str_from_cstr_heap
 extern builtin_func_new
 extern list_new
 extern tuple_new
-extern int_from_i64
 extern obj_as_index
 extern none_singleton
 extern bool_true
@@ -68,7 +67,6 @@ DEF_FUNC gc_mod_collect, GMCF_FRAME
     test rsi, rsi
     jz .gmc_have_gen
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .idx_fail
     test rax, rax
@@ -80,9 +78,8 @@ DEF_FUNC gc_mod_collect, GMCF_FRAME
     mov edi, [rbp - GMC_GEN]
     call gc_collect_gen
     mov rdi, rax
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx
     ret
 
 .gmc_args:
@@ -106,9 +103,7 @@ END_FUNC gc_mod_collect
 DEF_FUNC gc_mod_enable
     mov qword [rel gc_enabled], 1
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC gc_mod_enable
 
@@ -116,9 +111,7 @@ END_FUNC gc_mod_enable
 DEF_FUNC gc_mod_disable
     mov qword [rel gc_enabled], 0
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC gc_mod_disable
 
@@ -128,12 +121,10 @@ DEF_FUNC gc_mod_isenabled
     je .gmi_false
     RET_TRUE
     leave
-    V_PACK rax, rdx
     ret
 .gmi_false:
     RET_FALSE
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC gc_mod_isenabled
 
@@ -159,22 +150,19 @@ DEF_FUNC_LOCAL gm_three, GM3_FRAME
     mov [rbp - GM3_TUP], rax
 
     mov rdi, [rbp - GM3_A]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbp - GM3_TUP]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx], rax
 
     mov rdi, [rbp - GM3_B]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbp - GM3_TUP]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx + 8], rax
 
     mov rdi, [rbp - GM3_C]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbp - GM3_TUP]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx + 16], rax
@@ -200,9 +188,7 @@ DEF_FUNC gc_mod_get_count
     mov rsi, [rel gc_gen1_collections]
     mov rdx, [rel gc_gen2_collections]
     call gm_three
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .gmgc_args:
     SET_EXC exc_TypeError_type, "get_count() takes no arguments"
@@ -218,9 +204,7 @@ DEF_FUNC gc_mod_get_threshold
     mov rsi, [rel gc_gen1_threshold]
     mov rdx, [rel gc_gen2_threshold]
     call gm_three
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .gmgt_args:
     SET_EXC exc_TypeError_type, "get_threshold() takes no arguments"
@@ -245,7 +229,6 @@ DEF_FUNC gc_mod_set_threshold, GST_FRAME
     mov [rbp - GST_NARGS], rsi
 
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .idx_fail
     mov [rel gc_gen0_threshold], rax
@@ -254,7 +237,6 @@ DEF_FUNC gc_mod_set_threshold, GST_FRAME
     jl .gst_done
     mov rdi, [rbp - GST_ARGS]
     mov rdi, [rdi + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .idx_fail
     mov [rel gc_gen1_threshold], rax
@@ -263,16 +245,13 @@ DEF_FUNC gc_mod_set_threshold, GST_FRAME
     jl .gst_done
     mov rdi, [rbp - GST_ARGS]
     mov rdi, [rdi + 16]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .idx_fail
     mov [rel gc_gen2_threshold], rax
 
 .gst_done:
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .gst_args:
     SET_EXC exc_TypeError_type, "set_threshold() takes 1 to 3 arguments"
@@ -334,7 +313,6 @@ DEF_FUNC gc_mod_get_objects, GGO_FRAME
     LOAD_NONE rax
     cmp rdi, rax
     je .ggo_have_gen
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .ggo_fail
     cmp rax, 2
@@ -343,9 +321,7 @@ DEF_FUNC gc_mod_get_objects, GGO_FRAME
 .ggo_have_gen:
     ; CPython 3.12 passes generation int (-1 when omitted or None) to gc.get_objects audit.
     mov rdi, [rbp - GGO_GEN]
-    extern int_from_i64
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - GGO_ARG], rax
     extern audit_emit_cstr1
     CSTRING rdi, "gc.get_objects"
@@ -382,10 +358,8 @@ DEF_FUNC gc_mod_get_objects, GGO_FRAME
 
 .ggo_out:
     mov rax, [rbp - GGO_LIST]
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .ggo_args:
@@ -547,13 +521,11 @@ DEF_FUNC gc_mod_get_referrers, GGF_FRAME
     mov rdi, [rbp - GGF_ALL]
     call obj_decref
     mov rax, [rbp - GGF_LIST]
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC gc_mod_get_referrers
 
@@ -579,7 +551,6 @@ DEF_FUNC gc_mod_freeze
     call gc_collect_gen
     RET_NONE
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC gc_mod_freeze
 
@@ -587,16 +558,13 @@ END_FUNC gc_mod_freeze
 DEF_FUNC gc_mod_unfreeze
     RET_NONE
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC gc_mod_unfreeze
 
 ;; gc_mod_get_freeze_count(rdi = args, rsi = nargs) -> rax = int Value (0)
 DEF_FUNC gc_mod_get_freeze_count
-    xor eax, eax
-    RET_TAG_SMALLINT
+    mov rax, V_INT(0)
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC gc_mod_get_freeze_count
 
@@ -652,10 +620,8 @@ DEF_FUNC gc_mod_get_stats, GGS_FRAME
     jmp .ggs_loop
 .ggs_done:
     mov rax, [rbp - GGS_LIST]
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC gc_mod_get_stats
 
@@ -705,12 +671,10 @@ DEF_FUNC gc_mod_is_tracked
     je .git_false
     RET_TRUE
     leave
-    V_PACK rax, rdx
     ret
 .git_false:
     RET_FALSE
     leave
-    V_PACK rax, rdx
     ret
 .git_args:
     SET_EXC exc_TypeError_type, "is_tracked() takes exactly one argument"
@@ -823,12 +787,10 @@ DEF_FUNC gc_mod_get_referents, GGR_FRAME
     mov rax, [rbp - GGR_SAVED]
     mov [gs:ThreadState.ts_gm_referents_out], rax
     mov rax, [rbp - GGR_LIST]
-    mov edx, TAG_PTR
     pop r14
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC gc_mod_get_referents
 
@@ -840,14 +802,11 @@ DEF_FUNC gc_mod_set_debug
     cmp rsi, 1
     jne .gsd_args
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .idx_fail
     mov [rel gc_debug], rax
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .gsd_args:
     SET_EXC exc_TypeError_type, "set_debug() takes exactly one argument"
@@ -864,9 +823,8 @@ DEF_FUNC gc_mod_get_debug
     test rsi, rsi
     jnz .ggd_args
     mov rdi, [rel gc_debug]
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx
     ret
 .ggd_args:
     SET_EXC exc_TypeError_type, "get_debug() takes no arguments"
@@ -1089,8 +1047,7 @@ DEF_FUNC_LOCAL gm_add_int, GMI_FRAME
     mov rbx, rdi
     mov r12, rsi
     mov rdi, rdx
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - GMI_VAL], rax
     mov rdi, r12
     call str_from_cstr_heap

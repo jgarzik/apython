@@ -32,7 +32,6 @@ extern str_cp_at
 extern builtin_func_new
 extern exc_TypeError_type
 extern set_exception
-extern int_from_i64
 extern udp_run_lookup
 extern ucd32_normalize
 extern ucd32_decomposition
@@ -135,8 +134,7 @@ DEF_FUNC ucd32_%1
     mov rsi, [rel %2_count]
     call udp_run_lookup
     movsxd rdi, eax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 .type:

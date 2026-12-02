@@ -159,46 +159,23 @@ END_FUNC clear_stopiteration
 ;; Clobbers caller-saved regs.
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC get_iterator
+DEF_FUNC get_iterator, 8            ; + 1 push = 16, 16-aligned
     push rbx
-    push r12
-    mov rbx, rdi                ; the payload and tag, kept for the message
-    mov r12d, esi
+    mov rbx, rdi                ; Value, kept for the error message
     call get_iterator_opt
     ERR_PENDING .gi_out         ; __iter__ raised: 0, as it stands
     test rax, rax
     jz .gi_not_iterable
 .gi_out:
-    pop r12
     pop rbx
     leave
     ret
 .gi_not_iterable:
-    ; CPython names the type: "'int' object is not iterable".  A bare
-    ; "object is not iterable" is the same sentence with the one word that
-    ; identifies the mistake taken out of it.  The type comes from the
-    ; (payload, tag) pair directly rather than from V_PACK, which would
-    ; ALLOCATE for a large int -- on the error path, and unowned.
-    cmp r12d, TAG_SMALLINT
-    je .gi_int
-    cmp r12d, TAG_FLOAT
-    je .gi_float
-    test rbx, rbx
-    jz .gi_unknown
-    mov rsi, [rbx + PyObject.ob_type]
-    jmp .gi_raise
-.gi_int:
-    lea rsi, [rel int_type]
-    jmp .gi_raise
-.gi_float:
-    lea rsi, [rel float_type]
-    jmp .gi_raise
-.gi_unknown:
-    xor esi, esi                ; no type: the helper says "object"
-.gi_raise:
+    ; CPython names the type: "'int' object is not iterable".
+    mov rsi, rbx
     lea rdi, [rel gi_not_iterable_msg]
-    extern set_type_error_with_typename
-    call set_type_error_with_typename   ; answers 0, which is the result
+    extern set_type_error_with_name
+    call set_type_error_with_name       ; answers 0, which is the result
     jmp .gi_out
 END_FUNC get_iterator
 
@@ -207,17 +184,15 @@ gi_not_iterable_msg: db "'", 1, "' object is not iterable", 0
 section .text
 
 ;; ============================================================================
-;; get_iterator_opt(rdi = obj payload, esi = obj tag) -> rax = iterator,
-;;   owned, or 0.  See get_iterator, above.
+;; get_iterator_opt(rdi = Value) -> rax = iterator, owned, or 0.
 ;; Fails: 0?
 ;; ============================================================================
 DEF_FUNC get_iterator_opt, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
-    ; rdi = obj payload, esi = obj tag
 
-    ; Non-pointer tags cannot be iterated (SmallInt, Float, None, Bool)
-    test esi, TAG_RC_BIT
-    jz .no_iter
+    ; Immediates and NULL cannot be iterated (int, float, NULL)
+    V_TEST_PTR rdi, rax
+    ja .no_iter
 
     mov rax, [rdi + PyObject.ob_type]
     test rax, rax
@@ -244,8 +219,7 @@ DEF_FUNC get_iterator_opt, 8            ; 1 pushes, so rsp is 16-aligned
     call dunder_call_1          ; err: 0, absent or raised, falls through `jnz .validate_iter`
     add rsp, 8
     pop r10
-    V_UNPACK rax, rdx           ; returns a Value
-    test edx, edx
+    test rax, rax
     jnz .validate_iter
 
     ; __iter__ returned NULL: did it raise, or is there no __iter__ at all?
@@ -305,6 +279,7 @@ DEF_FUNC get_iterator_opt, 8            ; 1 pushes, so rsp is 16-aligned
     pop rsi
     pop rsi
     CSTRING rdi, `iter() returned non-iterator of type '\x01'`
+    extern set_type_error_with_typename
     call set_type_error_with_typename
     jmp .iter_failed
 
@@ -314,6 +289,7 @@ DEF_FUNC get_iterator_opt, 8            ; 1 pushes, so rsp is 16-aligned
     call value_type             ; int or float; there is nothing to release
     mov rsi, rax
     CSTRING rdi, `iter() returned non-iterator of type '\x01'`
+    extern set_type_error_with_typename
     call set_type_error_with_typename
     jmp .iter_failed
 
@@ -395,12 +371,10 @@ DEF_FUNC builtin_enumerate, EN_FRAME
     cmp r12, 2
     jg .enum_error
 
-    ; Save iterable to local (args[0])
+    ; Save iterable Value to local (args[0])
     mov rbx, [rbp - EN_ARGS]
-    mov rax, [rbx]              ; args[0] = the iterable
-    V_UNPACK rax, rdx
+    mov rax, [rbx]              ; args[0] = the iterable Value
     mov [rbp - EN_ITER], rax
-    mov [rbp - EN_ITERTAG], rdx
 
     cmp r12, 2
     jne .enum_get_iter
@@ -408,9 +382,11 @@ DEF_FUNC builtin_enumerate, EN_FRAME
     ; start = int(args[1])  (positional)
     mov rdi, [rbx + 8]
     mov [rbp - EN_BADVAL], rdi
-    V_UNPACK rdi, rdx       ; args[1]
-    cmp edx, TAG_SMALLINT
-    jne .enum_type_error
+    extern int_is_integer
+    call int_is_integer
+    test eax, eax
+    jz .enum_type_error
+    mov rdi, [rbp - EN_BADVAL]
     call int_to_i64
     mov [rbp - EN_START], rax
     jmp .enum_get_iter
@@ -470,9 +446,10 @@ DEF_FUNC builtin_enumerate, EN_FRAME
     mov rbx, [rbp - EN_ARGS]
     mov rdi, [rbx + r11]           ; the value Value
     mov [rbp - EN_BADVAL], rdi
-    V_UNPACK rdi, rdx
-    cmp edx, TAG_SMALLINT
-    jne .enum_type_error
+    call int_is_integer
+    test eax, eax
+    jz .enum_type_error
+    mov rdi, [rbp - EN_BADVAL]
     call int_to_i64
     mov [rbp - EN_START], rax
     pop r9
@@ -508,16 +485,10 @@ DEF_FUNC builtin_enumerate, EN_FRAME
     cmp r8, 1
     jge .enum_error
 
-    ; Save iterable value to locals (do NOT overwrite args - that corrupts value stack!)
+    ; Save iterable Value to locals (do NOT overwrite args - that corrupts value stack!)
     mov rbx, [rbp - EN_ARGS]
-    push rdi
-    push rsi
-    mov rdi, [rbx + r11]           ; the iterable Value
-    V_UNPACK rdi, rsi
-    mov [rbp - EN_ITER], rdi
-    mov [rbp - EN_ITERTAG], rsi
-    pop rsi
-    pop rdi
+    mov r10, [rbx + r11]           ; the iterable Value
+    mov [rbp - EN_ITER], r10
     ; Mark that we now have 1 effective positional (but don't change r8!)
     mov qword [rbp - EN_NPOS], 1
     jmp .enum_kw_next
@@ -545,15 +516,12 @@ DEF_FUNC builtin_enumerate, EN_FRAME
     jne .enum_get_iter
     ; No iterable= kwarg — iterable is positional args[0]
     mov rbx, [rbp - EN_ARGS]
-    mov rax, [rbx]              ; args[0] = the iterable
-    V_UNPACK rax, rdx
+    mov rax, [rbx]              ; args[0] = the iterable Value
     mov [rbp - EN_ITER], rax
-    mov [rbp - EN_ITERTAG], rdx
 
 .enum_get_iter:
     ; Get iterator from saved iterable (locals, not args - args on value stack)
     mov rdi, [rbp - EN_ITER]
-    mov rsi, [rbp - EN_ITERTAG]
     call get_iterator
     ERR_NULL .enum_fail
     mov rbx, rax                  ; rbx = underlying iterator
@@ -573,7 +541,6 @@ DEF_FUNC builtin_enumerate, EN_FRAME
     mov rdi, rax
     call gc_track
     pop rax
-    mov edx, TAG_PTR
 
     pop r13
     pop r12
@@ -591,16 +558,12 @@ DEF_FUNC builtin_enumerate, EN_FRAME
     jnz .enum_te_have_iterable
     mov rax, [rbp - EN_ARGS]
     mov rdi, [rax]
-    V_UNPACK rdi, rsi
     mov [rbp - EN_ITER], rdi
-    mov [rbp - EN_ITERTAG], rsi
 .enum_te_have_iterable:
     mov rdi, [rbp - EN_ITER]
-    mov rsi, [rbp - EN_ITERTAG]
     call get_iterator                   ; 0 if it is not one
     ERR_NULL .enum_fail
     mov rdi, rax
-    V_UNPACK rdi, rdx
     call obj_decref
     mov rsi, [rbp - EN_BADVAL]
     CSTRING rdi, `'\x01' object cannot be interpreted as an integer`
@@ -984,7 +947,6 @@ DEF_FUNC builtin_zip, ZP_FRAME
     mov rax, r14
     shl rax, 3                  ; one Value per slot
     mov rdi, [rbx + rax]
-    V_UNPACK rdi, rsi
     push r13
     push r14
     call get_iterator
@@ -1012,14 +974,12 @@ DEF_FUNC builtin_zip, ZP_FRAME
     mov rdi, rax
     call gc_track
     pop rax
-    mov edx, TAG_PTR
 
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .zip_iter_failed:
@@ -1061,14 +1021,12 @@ DEF_FUNC builtin_zip, ZP_FRAME
     mov rdi, rax
     call gc_track
     pop rax
-    mov edx, TAG_PTR
 
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC builtin_zip
 
@@ -1327,7 +1285,6 @@ DEF_FUNC builtin_map
     lea rax, [rcx + 1]
     shl rax, 3                  ; one Value per slot
     mov rdi, [rbx + rax]        ; args[i+1]
-    V_UNPACK rdi, rsi
     push rcx
     call get_iterator
     ERR_NULL .map_iter_failed
@@ -1354,14 +1311,12 @@ DEF_FUNC builtin_map
     mov rdi, rax
     call gc_track
     pop rax
-    mov edx, TAG_PTR
 
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .map_iter_failed:
@@ -1457,11 +1412,10 @@ DEF_FUNC_LOCAL map_iternext, MI_FRAME
     call clear_stopiteration         ; func raised StopIteration: map ends
     xor eax, eax
 .map_called:
-    V_UNPACK rax, rdx
-    push rax                         ; save result payload
-    push rdx                         ; save result tag
+    push rax                         ; save result Value
+    sub rsp, 8                       ; keep stack aligned
 
-    ; DECREF_VAL each arg
+    ; DECREF each arg
     xor r13d, r13d
 .map_decref_loop:
     cmp r13, r14
@@ -1477,12 +1431,11 @@ DEF_FUNC_LOCAL map_iternext, MI_FRAME
     jmp .map_decref_loop
 
 .map_decref_done:
-    pop rdx                          ; restore result tag
-    pop rax                          ; restore result payload
+    add rsp, 8
+    pop rax                          ; restore result Value
 
     ; Deallocate the args array from the stack
     add rsp, [rbp - MI_ASIZE]
-    V_PACK rax, rdx
 
     pop r15
     pop r14
@@ -1601,7 +1554,6 @@ DEF_FUNC builtin_filter, 8            ; 3 pushes, so rsp is 16-aligned
 .filter_get_iter:
     ; Get iterator from args[1]
     mov rdi, [rbx + 8]
-    V_UNPACK rdi, rsi       ; args[1]
     call get_iterator
     ERR_NULL .filter_iter_failed
     mov rbx, rax             ; rbx = underlying iterator
@@ -1619,13 +1571,11 @@ DEF_FUNC builtin_filter, 8            ; 3 pushes, so rsp is 16-aligned
     mov rdi, rax
     call gc_track
     pop rax
-    mov edx, TAG_PTR
 
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .filter_error:
@@ -1664,9 +1614,7 @@ DEF_FUNC_LOCAL filter_iternext
     call rax
     test rax, rax
     jz .filter_exhausted
-    V_UNPACK rax, rdx
-    mov r13, rax             ; r13 = item payload (we own ref)
-    push rdx                 ; save item tag from iternext
+    mov r13, rax             ; r13 = item Value (we own ref)
 
     ; Check if func is NULL (identity/truthiness test)
     mov r14, [rbx + IT_FIELD1]   ; it_func
@@ -1678,10 +1626,7 @@ DEF_FUNC_LOCAL filter_iternext
     ; pointer, and a type with no tp_call called through a NULL.  CPython
     ; refuses it here, on the first next(), and names it.
     sub rsp, 16             ; one Value; 16 keeps rsp aligned
-    mov rax, [rsp + 16]     ; item tag (pushed above)
-    mov rcx, r13
-    V_PACK rcx, rax         ; args[0] = item
-    mov [rsp], rcx
+    mov [rsp], r13          ; args[0] = item Value
     mov rdi, r14             ; func, as a Value
     mov rsi, rsp             ; &args[0]
     mov edx, 1
@@ -1689,53 +1634,39 @@ DEF_FUNC_LOCAL filter_iternext
     call obj_call_n
     add rsp, 16             ; pop args
     ERR_NULL .filter_call_failed
-    V_UNPACK rax, rdx
-    mov r14, rax             ; r14 = result payload
-    mov r15, rdx             ; r15 = result tag
+    mov r14, rax             ; r14 = result Value
 
     ; Test truthiness of result
     mov rdi, r14
-    mov esi, r15d
-    V_PACK rdi, rsi
     call obj_is_true         ; err: tested below, once the result is released
-    push rax                 ; save truthiness
+    mov r15, rax             ; save truthiness
 
     ; DECREF result
-    mov rdi, r14
-    mov rsi, r15
-    DECREF_VAL rdi, rsi
+    DECREF_V r14, rsi
 
-    pop rax                  ; restore truthiness
+    mov rax, r15             ; restore truthiness
     ERR_M1 .filter_call_failed  ; __bool__ raised: as the call raising
     test eax, eax
     jnz .filter_accept
 
     ; Not truthy: DECREF item, continue
-    pop rsi                  ; item tag
-    mov rdi, r13
-    DECREF_VAL rdi, rsi
+    DECREF_V r13, rsi
     jmp .filter_loop
 
 .filter_identity:
     ; Test truthiness of item itself
     mov rdi, r13
-    mov esi, [rsp]           ; item tag (saved on stack)
-    V_PACK rdi, rsi
     call obj_is_true
     ERR_M1 .filter_call_failed
     test eax, eax
     jnz .filter_accept
 
     ; Not truthy: DECREF item, continue
-    pop rsi                  ; item tag
-    mov rdi, r13
-    DECREF_VAL rdi, rsi
+    DECREF_V r13, rsi
     jmp .filter_loop
 
 .filter_accept:
-    mov rax, r13             ; payload
-    pop rdx                  ; tag from iternext
-    V_PACK rax, rdx
+    mov rax, r13             ; item Value
     pop r15
     pop r14
     pop r13
@@ -1747,9 +1678,7 @@ DEF_FUNC_LOCAL filter_iternext
     ; The exception is recorded; release the item and hand NULL back, which
     ; is what a raising iternext looks like -- unless it is StopIteration,
     ; which ends the filter instead.
-    pop rsi                  ; the item tag
-    mov rdi, r13
-    DECREF_VAL rdi, rsi
+    DECREF_V r13, rsi
     call clear_stopiteration
     RET_NULL
     pop r15
@@ -1847,8 +1776,7 @@ DEF_FUNC builtin_reversed, 8            ; 3 pushes, so rsp is 16-aligned
     lea rsi, [rel .dunder_reversed_name]
     call dunder_call_1
     ERR_PENDING .rev_fail       ; __reversed__ raised: its exception, not ours
-    V_UNPACK rax, rdx           ; returns a Value
-    test edx, edx
+    test rax, rax
     jnz .rev_dunder_ok      ; got a result
     jmp .rev_type_error     ; no such method after all
 
@@ -1857,7 +1785,6 @@ DEF_FUNC builtin_reversed, 8            ; 3 pushes, so rsp is 16-aligned
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 section .rodata
@@ -1869,12 +1796,10 @@ section .text
     mov rdi, r12
     extern range_obj_reversed
     call range_obj_reversed
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .rev_no_dunder:
@@ -1930,8 +1855,9 @@ section .text
     lea rsi, [rel dunder_len]
     call dunder_call_1
     ERR_PENDING .rev_fail       ; __len__ raised
-    V_UNPACK rax, rdx           ; returns a Value
-    ; rax = length (SmallInt payload), edx = TAG_SMALLINT
+    mov rdi, rax
+    extern int_to_i64
+    call int_to_i64
     jmp .rev_have_len
 
 .rev_try_ob_size:
@@ -1961,13 +1887,11 @@ section .text
     mov rdi, rax
     call gc_track
     pop rax
-    mov edx, TAG_PTR
 
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .rev_error:
@@ -2020,30 +1944,26 @@ DEF_FUNC_LOCAL reversed_iternext, RI_FRAME
     test rcx, rcx
     jz .revi_try_getitem
     call rcx
-    V_UNPACK rax, rdx          ; sq_item returns a Value
-    test edx, edx
+    test rax, rax
     jz .revi_check_exc
     jmp .revi_got_item
 
 .revi_try_getitem:
     ; Heaptype: call __getitem__(seq, index)
     mov rdi, [rbx + IT_FIELD1]   ; seq
-    mov rsi, [rbx + IT_FIELD2]   ; index (raw i64 = SmallInt payload)
+    mov rsi, [rbx + IT_FIELD2]   ; index (raw i64)
+    V_PACK_I64 rsi, rcx
     extern dunder_getitem
     lea rdx, [rel dunder_getitem]
-    mov ecx, TAG_SMALLINT
     extern dunder_call_2
     call dunder_call_2          ; err: 0, absent or raised, goes to .revi_check_exc
-    V_UNPACK rax, rdx           ; returns a Value
-    test edx, edx
+    test rax, rax
     jz .revi_check_exc          ; __getitem__ failed
 
 .revi_got_item:
     ; Decrement index
     dec qword [rbx + IT_FIELD2]
 
-    ; sq_item and dunder_call_2 both still return a fat pair
-    V_PACK rax, rdx
     pop rbx
     leave
     ret
@@ -2156,7 +2076,6 @@ DEF_FUNC builtin_sorted, SO_FRAME
     ; Get iterator from args[0]
     mov rax, rdi
     mov rdi, [rax]              ; args[0]
-    V_UNPACK rdi, rsi
     call get_iterator
     ERR_NULL .sorted_fail
     mov rbx, rax               ; rbx = iterator
@@ -2171,19 +2090,17 @@ DEF_FUNC builtin_sorted, SO_FRAME
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_iternext]
     call rax
-    V_UNPACK rax, rdx           ; tp_iternext returns a Value
-    test edx, edx
+    test rax, rax
     jz .sorted_done_iter
 
-    push rdx
     push rax
+    sub rsp, 8
     mov rdi, r12
     mov rsi, rax
-    V_PACK rsi, rdx         ; list_append takes a Value
     call list_append          ; err: a list built here is not being sorted
-    pop rdi
-    pop rsi
-    DECREF_VAL rdi, rsi
+    mov rdi, [rsp + 8]
+    DECREF_V rdi, rsi
+    add rsp, 16
     jmp .sorted_loop
 
 .sorted_done_iter:
@@ -2250,13 +2167,11 @@ DEF_FUNC builtin_sorted, SO_FRAME
     DECREF_V rax, rdx
 
     mov rax, r12
-    mov edx, TAG_PTR
 
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .sorted_error:
@@ -2545,18 +2460,16 @@ DEF_FUNC_LOCAL seq_iter_iternext, SI_FRAME
     ; Call __getitem__(it_obj, it_index)
     mov rdi, [rbx + IT_FIELD1]     ; obj
     mov rsi, [rbx + IT_FIELD2]     ; index (raw i64 = SmallInt payload)
+    V_PACK_I64 rsi, rcx
     extern dunder_getitem
     lea rdx, [rel dunder_getitem]
-    mov ecx, TAG_SMALLINT          ; other_tag for index
     extern dunder_call_2
     call dunder_call_2          ; err: 0, absent or raised, goes to .si_check_exc
-    V_UNPACK rax, rdx           ; returns a Value
-    test edx, edx
+    test rax, rax
     jz .si_check_exc               ; NULL — check for IndexError
 
     ; Got a value — increment index
     inc qword [rbx + IT_FIELD2]
-    V_PACK rax, rdx
     pop rbx
     leave
     ret

@@ -31,7 +31,6 @@ extern dict_get
 extern none_singleton
 extern bool_true
 extern bool_false
-extern int_from_i64
 extern set_exception
 extern set_type_error_with_name
 extern exc_TypeError_type
@@ -64,9 +63,7 @@ DEF_FUNC str_method_upper
     xor esi, esi
     extern str_case_map
     call str_case_map           ; err: its 0 is this method's own
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC str_method_upper
 
@@ -81,9 +78,7 @@ DEF_FUNC str_method_lower
     mov esi, 1
     extern str_case_map
     call str_case_map           ; err: its 0 is this method's own
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC str_method_lower
 
@@ -450,13 +445,11 @@ DEF_FUNC_LOCAL str_strip_impl, SSI_FRAME
     sub rdx, r13
     extern str_new_slice
     call str_new_slice
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .ssi_type_error:
@@ -577,7 +570,6 @@ DEF_FUNC_LOCAL str_affix_dispatch, SAD_FRAME
     add rsp, 64
     ERR_NULL .sad_fail                  ; a candidate that is not a str
 
-    V_UNPACK rax, rdx
     lea rcx, [rel bool_true]
     cmp rax, rcx
     je .sad_true
@@ -595,13 +587,11 @@ DEF_FUNC_LOCAL str_affix_dispatch, SAD_FRAME
 .sad_true:
     RET_TRUE
     leave
-    V_PACK rax, rdx
     ret
 
 .sad_false:
     RET_FALSE
     leave
-    V_PACK rax, rdx
     ret
 .sad_fail:
     xor eax, eax
@@ -686,7 +676,6 @@ DEF_FUNC_LOCAL str_startswith_one, AFF_FRAME3
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .sw_false:
@@ -695,7 +684,6 @@ DEF_FUNC_LOCAL str_startswith_one, AFF_FRAME3
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .sw_fail_pop:
@@ -802,7 +790,6 @@ DEF_FUNC_LOCAL str_endswith_one, AFF_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .ew_false:
@@ -812,7 +799,6 @@ DEF_FUNC_LOCAL str_endswith_one, AFF_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .ew_fail_pop:
@@ -917,18 +903,16 @@ DEF_FUNC str_find_impl, FND_FRAME
     mov rsi, rax
     call str_byte_to_cp
     mov rdi, rax
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .find_not_found:
     test qword [rbp - FND_DIR], 2
     jnz .find_missing
     mov rdi, -1
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .find_missing:
@@ -997,7 +981,6 @@ DEF_FUNC str_method_replace
     jl .repl_count_done
     mov [rbp - RPL_ARGS], rdi
     mov rdi, [rdi + 24]         ; args[3]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .repl_fail
     mov rdi, [rbp - RPL_ARGS]
@@ -1140,7 +1123,6 @@ DEF_FUNC str_method_replace
     call ap_free
 
     pop rax
-    mov edx, TAG_PTR
     add rsp, RPL_LOCALS
     pop r15
     pop r14
@@ -1148,7 +1130,6 @@ DEF_FUNC str_method_replace
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .replace_interleave:
@@ -1234,7 +1215,6 @@ DEF_FUNC str_method_replace
     lea rdi, [rbx + PyStrObject.data]
     mov rsi, r14
     call str_new_heap
-    mov edx, TAG_PTR
     add rsp, RPL_LOCALS
     pop r15
     pop r14
@@ -1242,7 +1222,6 @@ DEF_FUNC str_method_replace
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .repl_type_error1:
@@ -1328,13 +1307,8 @@ DEF_FUNC str_method_join
     ; CPython says "can only join an iterable" where tuple() would say
     ; "'int' object is not iterable".
     mov rdi, [r15 + 8]
-    V_UNPACK rdi, rsi
-    push rdi
-    push rsi
     extern get_iterator_opt
-    call get_iterator_opt       ; err: 0 when there is no iterator to be had; .join_iter_miss tells that from a raise, once the argument is popped
-    pop rsi
-    pop rdi
+    call get_iterator_opt       ; err: 0 when there is no iterator to be had; .join_iter_miss tells that from a raise
     test rax, rax
     jz .join_iter_miss
     mov rdi, rax
@@ -1387,11 +1361,10 @@ DEF_FUNC str_method_join
     jge .join_len_done
     push rcx
     mov rax, [r12 + PyListObject.ob_item]
-    mov rax, [rax + rcx * 8]    ; payload
-    V_UNPACK rax, rsi
-    ; Verify element is TAG_PTR and a str
-    cmp esi, TAG_PTR
-    jne .join_type_error
+    mov rax, [rax + rcx * 8]    ; element Value
+    ; Verify element is a heap pointer and a str
+    V_TEST_PTR rax, rsi
+    ja .join_type_error
     mov rdi, [rax + PyObject.ob_type]
     REQUIRE_STR_TYPE rdi, r8, .join_type_error
     add r15, [rax + PyStrObject.ob_size]
@@ -1471,7 +1444,6 @@ DEF_FUNC str_method_join
     JOIN_RELEASE_TMP
 
     mov rax, [rbp - SJ_RESULT]
-    mov edx, TAG_PTR
     add rsp, 56
     pop r15
     pop r14
@@ -1479,7 +1451,6 @@ DEF_FUNC str_method_join
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .join_unlock_empty:
@@ -1492,7 +1463,6 @@ DEF_FUNC str_method_join
 
     lea rdi, [rel empty_str_cstr]
     call str_from_cstr_heap
-    mov edx, TAG_PTR
     add rsp, 56
     pop r15
     pop r14
@@ -1500,7 +1470,6 @@ DEF_FUNC str_method_join
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .join_materialise_failed:
@@ -1698,7 +1667,6 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
     mov rdi, [rbp - SPI_MAXV]
     test rdi, rdi
     jz .spi_ready
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .spi_fail
     test rax, rax
@@ -1928,13 +1896,11 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
 
 .spi_done:
     mov rax, [rbp - SPI_LIST]
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .spi_empty_sep:
@@ -2337,7 +2303,6 @@ DEF_FUNC str_method_format, SF_FRAME
     mov esi, 2
     extern builtin_format_fn
     call builtin_format_fn      ; err: .fm_fail, from .fm_have_text, spec released
-    V_UNPACK rax, rdx
     add rsp, 24
     mov r14, rax
     pop rdi
@@ -2353,7 +2318,6 @@ DEF_FUNC str_method_format, SF_FRAME
     mov rdi, rsp
     mov esi, 1
     call builtin_format_fn      ; err: .fm_fail, from .fm_have_text
-    V_UNPACK rax, rdx
     add rsp, 16
     mov r14, rax
 
@@ -2407,14 +2371,12 @@ DEF_FUNC str_method_format, SF_FRAME
     mov rdi, [rbp - SF_STATE]
     call ap_free
     pop rax
-    mov edx, TAG_PTR
     pop r15
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC str_method_format
 
@@ -3173,25 +3135,20 @@ DEF_FUNC str_method_format_map, FM_FRAME
     mov rdi, [rbp - FM_MAP]
     mov rsi, rax
     call fm_lookup
-    mov [rbp - FM_VALUE], rax   ; the Value, before it is taken apart
+    mov [rbp - FM_VALUE], rax
     mov [rbp - FM_OWNED], r8
-    V_UNPACK rax, rdx
-    ; A miss answers a NULL Value.  Nothing checked, and obj_str below then
-    ; dereferenced it: every missing key was a segfault rather than a KeyError.
-    test edx, edx
+    test rax, rax
     jz .fmap_lookup_failed
-    ; rax = value payload, edx = value tag
     push rax
-    push rdx
+    sub rsp, 8
 
     ; DECREF key
     mov rdi, [rsp + 16]         ; key str
     call obj_decref
 
     ; Convert value to string
-    pop rsi                     ; value tag
-    pop rdi                     ; value payload
-    V_PACK rdi, rsi
+    add rsp, 8
+    pop rdi                     ; value Value
     ; The suffixes, when the field had any.  dict_get answered a borrowed
     ; reference, so it is INCREF'd first and fm_apply_suffix owns it.
     mov rax, [rsp + 16]         ; the '}' position: key, next, '}' on the stack
@@ -3306,14 +3263,12 @@ DEF_FUNC str_method_format_map, FM_FRAME
     call ap_free
 
     pop rax
-    mov edx, TAG_PTR
     pop r15
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .fmap_error:
@@ -3390,9 +3345,7 @@ DEF_FUNC str_method_getnewargs, SGNA_FRAME
     mov rdx, [rax + PyTupleObject.ob_item]
     mov rcx, [rbp - SGNA_STR]
     mov [rdx], rcx                      ; the tuple takes the copy's reference
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx                     ; builtins return one Value
     ret
 .sgna_drop:
     mov rdi, [rbp - SGNA_STR]

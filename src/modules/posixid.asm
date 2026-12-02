@@ -26,7 +26,6 @@ extern dict_set_str
 extern posix_int_arg
 extern set_oserror
 extern posix_set_missing
-extern int_from_i64
 extern list_new
 extern list_append
 extern tuple_new
@@ -128,8 +127,7 @@ DEF_FUNC %1, 8
     mov rax, %2
     syscall
     movsxd rdi, eax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 END_FUNC %1
@@ -170,7 +168,6 @@ DEF_FUNC %1, 16
 %%ok:
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     leave
     ret
 %%argerr:
@@ -219,7 +216,6 @@ DEF_FUNC posixid_setpgid, 24
 .spg_ok:
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -297,8 +293,7 @@ DEF_FUNC posixid_getgroups, GG_FRAME
     jae .gg_done
     mov rdx, [rbp - GG_BUF]
     mov edi, [rdx + rcx*4]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdi, [rbp - GG_OUT]
     mov rsi, rax
     call list_append          ; err: a list built here is not being sorted
@@ -308,7 +303,6 @@ DEF_FUNC posixid_getgroups, GG_FRAME
     mov rdi, [rbp - GG_BUF]
     call ap_free
     mov rax, [rbp - GG_OUT]
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -385,8 +379,7 @@ DEF_FUNC posixid_sched_getaffinity, SGA_FRAME
     bt rsi, rax
     jnc .sga_next
     mov rdi, rcx
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdi, [rbp - SGA_SET]
     mov rsi, rax
     push rsi
@@ -400,7 +393,6 @@ DEF_FUNC posixid_sched_getaffinity, SGA_FRAME
     jmp .sga_loop
 .sga_done:
     mov rax, [rbp - SGA_SET]
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -450,15 +442,13 @@ DEF_FUNC posixid_cpu_count, CC_FRAME
     test rbx, rbx
     jz .cc_unknown
     mov rdi, rbx
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop rbx
     leave
     ret
 .cc_unknown:
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -523,7 +513,6 @@ DEF_FUNC posixid_times, TMS_FRAME
     mov rdx, [rdx + PyTupleObject.ob_item]
     mov [rdx + 32], rax
     mov rax, [rbp - TMS_TUPLE]
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -613,7 +602,6 @@ DEF_FUNC posixid_pread, PR_FRAME
     mov [rdi + PyBytesObject.ob_size], rax
     mov byte [rdi + PyBytesObject.data + rax], 0
     mov rax, rdi
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -679,8 +667,7 @@ DEF_FUNC posixid_pwrite, PW_FRAME
     jmp .pw_fail
 .pw_ok:
     mov rdi, rax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop rbx
     leave
     ret
@@ -787,8 +774,7 @@ DEF_FUNC posixid_sendfile, SF_FRAME
     jmp .sf_fail
 .sf_ok:
     mov rdi, rax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop rbx
     leave
     ret
@@ -846,18 +832,15 @@ DEF_FUNC posixid_get_terminal_size, GTS_FRAME
     mov rbx, rax
     lea rcx, [rbp - GTS_WS]
     movzx edi, word [rcx + 2]       ; ws_col
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbx + PyTupleObject.ob_item]
     mov [rcx], rax
     lea rcx, [rbp - GTS_WS]
     movzx edi, word [rcx]           ; ws_row
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbx + PyTupleObject.ob_item]
     mov [rcx + 8], rax
     mov rax, rbx
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -1144,8 +1127,7 @@ DEF_FUNC posixid_sysconf, 16
     mov rax, -1
 .psc_ret:
     mov rdi, rax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop r12
     pop rbx
     leave
@@ -1442,7 +1424,6 @@ section .text
 ;; Fails: -2
 ;; ============================================================================
 DEF_FUNC_LOCAL pid_parse_uid, 16
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .ppu_fail
     cmp rax, -1
@@ -1484,7 +1465,6 @@ DEF_FUNC_LOCAL posixid_getpgid, 16
     cmp rsi, 1
     jne .gpi_argerr
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .gpi_fail
     mov edi, eax
@@ -1492,8 +1472,7 @@ DEF_FUNC_LOCAL posixid_getpgid, 16
     cmp eax, -1
     je .gpi_err
     movsxd rdi, eax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 .gpi_err:
@@ -1516,7 +1495,6 @@ DEF_FUNC_LOCAL posixid_getsid, 16
     cmp rsi, 1
     jne .gsi_argerr
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .gsi_fail
     mov edi, eax
@@ -1524,8 +1502,7 @@ DEF_FUNC_LOCAL posixid_getsid, 16
     cmp eax, -1
     je .gsi_err
     movsxd rdi, eax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 .gsi_err:
@@ -1799,20 +1776,17 @@ pid_build_res_tuple:
     jz .pbrt_fail
     mov [rbp - GRU_TUP], rax
     mov edi, [rbp - GRU_R]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbp - GRU_TUP]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx], rax
     mov edi, [rbp - GRU_E]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbp - GRU_TUP]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx + 8], rax
     mov edi, [rbp - GRU_S]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbp - GRU_TUP]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx + 16], rax
@@ -1958,7 +1932,6 @@ DEF_FUNC_LOCAL posixid_setgroups, SGR_FRAME
     mov [rbp - SGR_BUF], rax
 
     mov rdi, [rbx]
-    V_UNPACK rdi, rsi
     call get_iterator
     ERR_NULL .sgr_fail_buf
     mov [rbp - SGR_ITER], rax
@@ -2192,8 +2165,7 @@ DEF_FUNC_LOCAL posixid_getgrouplist, GGL_FRAME
     jge .ggl_done
     mov rax, [rbp - GGL_BUF]
     mov edi, [rax + rbx*4]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     push rax
     push rax
     mov rdi, [rbp - GGL_LIST]
@@ -2339,7 +2311,6 @@ DEF_FUNC_LOCAL pid_extract_sched_param, 16
     jne .pesp_type
     mov rcx, [rdi + PyTupleObject.ob_item]
     mov rdi, [rcx]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pesp_fail
     xor edx, edx
@@ -2384,7 +2355,6 @@ DEF_FUNC_LOCAL posixid_sched_get_priority_min, 16
     cmp rsi, 1
     jne .spmin_argerr
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .spmin_fail
     mov edi, eax
@@ -2392,8 +2362,7 @@ DEF_FUNC_LOCAL posixid_sched_get_priority_min, 16
     cmp eax, -1
     je .spmin_err
     movsxd rdi, eax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 .spmin_err:
@@ -2416,7 +2385,6 @@ DEF_FUNC_LOCAL posixid_sched_get_priority_max, 16
     cmp rsi, 1
     jne .spmax_argerr
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .spmax_fail
     mov edi, eax
@@ -2424,8 +2392,7 @@ DEF_FUNC_LOCAL posixid_sched_get_priority_max, 16
     cmp eax, -1
     je .spmax_err
     movsxd rdi, eax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 .spmax_err:
@@ -2448,7 +2415,6 @@ DEF_FUNC_LOCAL posixid_sched_getscheduler, 16
     cmp rsi, 1
     jne .sgs_argerr
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .sgs_fail
     mov edi, eax
@@ -2456,8 +2422,7 @@ DEF_FUNC_LOCAL posixid_sched_getscheduler, 16
     cmp eax, -1
     je .sgs_err
     movsxd rdi, eax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 .sgs_err:
@@ -2487,12 +2452,10 @@ DEF_FUNC_LOCAL posixid_sched_setscheduler, SSS_FRAME
     jne .sss_argerr
     mov rbx, rdi
     mov rdi, [rbx]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .sss_fail
     mov [rbp - SSS_PID], eax
     mov rdi, [rbx + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .sss_fail
     mov [rbp - SSS_POL], eax
@@ -2541,7 +2504,6 @@ DEF_FUNC_LOCAL posixid_sched_getparam, SGP_FRAME
     cmp rsi, 1
     jne .sgp_argerr
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .sgp_fail
     mov edi, eax
@@ -2555,8 +2517,7 @@ DEF_FUNC_LOCAL posixid_sched_getparam, SGP_FRAME
     jz .sgp_fail
     mov rbx, rax
     movsxd rdi, dword [rbp - SGP_PAR]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdi, rbx
     xor esi, esi
     mov rdx, rax
@@ -2595,7 +2556,6 @@ DEF_FUNC_LOCAL posixid_sched_setparam, SSP_FRAME
     jne .ssp_argerr
     mov rbx, rdi
     mov rdi, [rbx]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .ssp_fail
     mov r12d, eax
@@ -2642,7 +2602,6 @@ DEF_FUNC_LOCAL posixid_sched_rr_get_interval, SRRI_FRAME
     cmp rsi, 1
     jne .srri_argerr
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .srri_fail
     mov edi, eax
@@ -2685,7 +2644,6 @@ DEF_FUNC_LOCAL posixid_sched_setaffinity, SSA_FRAME
     jne .ssa_argerr
     mov rbx, rdi
     mov rdi, [rbx]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .ssa_fail
     mov [rbp - SSA_PID], rax
@@ -2701,7 +2659,6 @@ DEF_FUNC_LOCAL posixid_sched_setaffinity, SSA_FRAME
     jnz .ssa_zero
 
     mov rdi, [rbx + 8]
-    V_UNPACK rdi, rsi
     call get_iterator
     ERR_NULL .ssa_fail
     mov [rbp - SSA_ITER], rax
@@ -2712,7 +2669,6 @@ DEF_FUNC_LOCAL posixid_sched_setaffinity, SSA_FRAME
     test rax, rax
     jz .ssa_done_iter
     mov rbx, rax
-    V_UNPACK rax, rdx
     mov rdi, rax
     call obj_as_index           ; err: checked via ERR_M1 after decref
     push rax

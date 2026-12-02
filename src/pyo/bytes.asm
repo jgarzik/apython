@@ -168,8 +168,7 @@ DEF_FUNC_BARE bytes_getitem
 
     ; Get byte and return as SmallInt
     movzx eax, byte [rdi + PyBytesObject.data + rsi]
-    RET_TAG_SMALLINT
-    V_PACK rax, rdx             ; return one Value
+    V_PACK_I64 rax, rdx
     ret
 
 .index_error:
@@ -185,19 +184,17 @@ END_FUNC bytes_getitem
 ;; Fails: 0
 ;; ============================================================================
 DEF_FUNC bytes_subscript
-    V_UNPACK rsi, rdx           ; key Value -> (payload, tag)
     push rbx
     push r12
 
     mov rbx, rdi               ; bytes obj
-    mov r12, rsi               ; key
+    mov r12, rsi               ; key Value
 
-    ; Check if key is a SmallInt (edx = key tag from caller)
-    cmp edx, TAG_SMALLINT
-    je .bs_int                 ; SmallInt → int path
-    cmp edx, TAG_PTR            ; a float key is neither: classify
-    jne .bs_int                 ; fully before dereferencing, or raw
-                                ; f64 bits get used as an address
+    ; Fast path: immediate int key
+    V_IS_INT r12, rdx
+    jae .bs_smallint
+    V_TEST_PTR r12, rdx
+    ja .bs_int
     mov rax, [r12 + PyObject.ob_type]
     lea rcx, [rel slice_type]
     cmp rax, rcx
@@ -210,9 +207,14 @@ DEF_FUNC bytes_subscript
     lea rsi, [rel bs_index_msg]
     call obj_as_index_seq
     ERR_M1 .bs_fail
+    mov rsi, rax
+    jmp .bs_do_getitem
+.bs_smallint:
+    mov rsi, r12
+    V_TO_I64 rsi
+.bs_do_getitem:
     ; Call bytes_getitem
     mov rdi, rbx
-    mov rsi, rax
     call bytes_getitem          ; already returns a Value -- err: its 0 is this slot's own
 
     pop r12
@@ -334,14 +336,12 @@ DEF_FUNC bytes_subscript
     call bytes_new
 
 .bs_slice_done:
-    mov edx, TAG_PTR           ; bytes_new doesn't set tag; ap_memcpy clobbers rdx
     pop r15
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 END_FUNC bytes_subscript
@@ -359,7 +359,6 @@ BCN_ARG   equ 8             ; the operand as it arrived, for the refusal
 BCN_FRAME equ 48            ; + 4 pushes = 80, 16-aligned
 DEF_FUNC bytes_contains, BCN_FRAME
     mov [rbp - BCN_ARG], rsi
-    V_UNPACK rsi, rdx           ; decode the operand Value
     push rbx
     push r12
     push r13
@@ -368,14 +367,13 @@ DEF_FUNC bytes_contains, BCN_FRAME
     mov rbx, rdi               ; bytes obj
 
     ; An int (or bool) searches for a single byte; a bytes-like object searches
-    ; for a subsequence.  Validate tag/type before converting to int64.
-    cmp edx, TAG_SMALLINT
-    je .bc_immediate
-    cmp edx, TAG_PTR
-    jne .bc_type_error
+    ; for a subsequence.  Validate type before converting to int64.
+    V_IS_INT rsi, rax
+    jae .bc_byte
+    V_TEST_PTR rsi, rax
+    ja .bc_type_error
     mov rax, [rsi + PyObject.ob_type]
     REQUIRE_INT_TYPE rax, rcx, .bc_try_bytes_like
-    mov edx, TAG_PTR            ; the macro above clobbered the tag register
     jmp .bc_byte
 .bc_try_bytes_like:
     mov rdi, rsi
@@ -385,26 +383,24 @@ DEF_FUNC bytes_contains, BCN_FRAME
     mov r14, rax                ; needle data
     mov r12, r10                ; needle length
     jmp .bc_sub_have_ptr
-.bc_immediate:
-    mov edx, TAG_SMALLINT
 .bc_byte:
-    mov rdi, rsi                ; int_to_i64 takes the payload plus the tag
-    ; ...and int_to_i64 TRUNCATES a wide one through __gmpz_get_si, so
+    mov rdi, rsi
+    ; int_to_i64 TRUNCATES a wide one through __gmpz_get_si, so
     ; `(1 << 70) in b"abc"` answered False rather than raising: a number
     ; that does not fit is certainly not a byte.
-    cmp edx, TAG_PTR
-    jne .bc_have_int
+    V_TEST_PTR rdi, rax
+    ja .bc_have_int
     push rsi
-    push rdx
+    push rsi
     extern int_fits_i64
     call int_fits_i64
-    pop rdx
+    pop rsi
     pop rsi
     test eax, eax
     jz .bc_range_error
     mov rdi, rsi
 .bc_have_int:
-    call int_to_i64             ; in edx, not a packed Value
+    call int_to_i64
     ; A byte value outside 0..255 can never be present, and CPython raises
     ; for it rather than answering False.
     cmp rax, 255
@@ -723,7 +719,6 @@ DEF_FUNC_LOCAL bytes_repr_impl, BRI_FRAME
     ; propagate straight out.  Without this the repr came back as a Value with
     ; a stale tag -- which read as an int, and only under valgrind, because
     ; without it edx happened to still hold something usable.
-    mov edx, TAG_PTR
 
     pop r15
     pop r14
@@ -755,7 +750,6 @@ DEF_FUNC bytes_getattr
     ; direct (`b.decode()`) lookups go through standard descriptor binding.
     RET_NULL
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC bytes_getattr
 
@@ -967,17 +961,15 @@ END_FUNC bytes_like_ptr_len
 ;; bytes_compare(rdi=a, rsi=b, edx=op) -> rax = bool Value or 0
 DEF_FUNC bytes_compare, 8       ; + 1 push = 16, 16-aligned
     push rbx
-    V_UNPACK rdi, rcx           ; left  Value -> (payload, tag)
-    V_UNPACK rsi, r8            ; right Value -> (payload, tag)
-    ; rdi=a, rsi=b, edx=op
+    ; rdi=a (Value), rsi=b (Value), edx=op
     mov ebx, edx              ; save op in ebx
 
     ; Either side may be bytes OR bytearray -- `b"ab" == bytearray(b"ab")` is
     ; True in CPython, and this function is now both types' tp_richcompare.
     ; The two layouts differ, so each side is reduced to a (pointer, length)
     ; pair before the walk.
-    cmp r8d, TAG_PTR          ; b may be an int or float immediate, whose
-    jne .bytes_cmp_ret_ni     ; payload is not an address
+    V_TEST_PTR rsi, rcx       ; b may be an int or float immediate, whose
+    ja .bytes_cmp_ret_ni      ; payload is not an address
     ; Ordering ops on bytes only accept bytes (or bytes subclasses) on the
     ; right; returning NotImplemented lets bytearray's reflected op run while
     ; rejecting bytes < memoryview and bytes < array with TypeError.
@@ -1617,11 +1609,9 @@ DEF_FUNC bytes_mod, BM_FRAME
     DECREF_REG rdi
 
     mov rax, rbx               ; return bytes
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .bm_failed_fmt:
@@ -1854,7 +1844,6 @@ DEF_FUNC bytes_concat
     mov rdx, r14
     call ap_memcpy
     mov rax, r13
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
@@ -1915,7 +1904,6 @@ DEF_FUNC bytes_repeat
     jne .brep_alloc
     mov rax, rbx
     INCREF rax
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
@@ -1952,7 +1940,6 @@ DEF_FUNC bytes_repeat
     jmp .brep_loop
 .brep_done:
     mov rax, r14
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
@@ -2018,13 +2005,10 @@ DEF_FUNC_LOCAL bls_item_byte, BIB_FRAME
     mov rax, [rdi + PyObject.ob_type]
     REQUIRE_INT_TYPE rax, rcx, .bib_try_index
 
-    mov edx, TAG_PTR
     call int_fits_i64
     test eax, eax
     jz .bib_range               ; wider than int64 is certainly not a byte
     mov rdi, [rbp - BIB_ITEM]
-    mov edx, TAG_PTR
-    call int_unwrap             ; an int subclass wraps its value
     call int_to_i64
     jmp .bib_check
 
@@ -2044,7 +2028,6 @@ DEF_FUNC_LOCAL bls_item_byte, BIB_FRAME
     jz .bib_not_int
     cmp qword [rax + PyNumberMethods.nb_index], 0
     je .bib_not_int
-    mov edx, TAG_PTR
     call obj_as_index
     ERR_M1 .bib_raised
 
@@ -2187,12 +2170,10 @@ DEF_FUNC byteslike_source, BLS_FRAME
 
     ; A heap int, which may be wider than an index.
     mov rdi, rax
-    mov edx, TAG_PTR
     call int_fits_i64
     test eax, eax
     jz .bls_index_overflow
     mov rdi, [rbp - BLS_IDXOBJ]
-    mov edx, TAG_PTR
     call int_to_i64
     mov rbx, rax
     mov rdi, [rbp - BLS_IDXOBJ]
@@ -2332,7 +2313,6 @@ extern str_set_length
     mov rbx, rdi
     jmp .bls_count_have
 .bls_count_obj:
-    mov edx, TAG_PTR
     ; A count that does not fit is an OverflowError, not a truncation:
     ; bytes(2**70) answered b"" and bytearray(-(2**70)) "negative count".
     push rdi
@@ -2341,7 +2321,6 @@ extern str_set_length
     pop rdi
     test eax, eax
     jz .bls_count_overflow
-    mov edx, TAG_PTR
     call int_to_i64
     mov rbx, rax
 .bls_count_have:
@@ -2428,12 +2407,10 @@ extern str_set_length
     ; A non-iterable has CPython's own wording here -- "cannot convert 'X'
     ; object to bytes" -- and list() below would report it as not iterable.
     extern get_iterator_opt
-    mov rsi, TAG_PTR
     call get_iterator_opt
     ERR_PENDING .bls_fail
     test rax, rax
     jz .bls_bad_type
-    V_UNPACK rax, rdx
     mov rdi, rax
     call obj_decref
     extern list_type
@@ -2442,7 +2419,6 @@ extern str_set_length
     mov rsi, [rbp - BLS_ARGS]
     mov edx, 1
     call list_type_call       ; err: .bls_bad_type, below, looks for what is pending
-    V_UNPACK rax, rdx
     test rax, rax
     jz .bls_bad_type
     mov [rbp - BLS_LIST], rax
@@ -2569,9 +2545,6 @@ extern str_set_length
     extern str_method_encode
     call str_method_encode
     ERR_NULL .bls_bad_type      ; which propagates what is pending
-    V_UNPACK rax, rdx
-    test rax, rax
-    jz .bls_bad_type
     mov [rbp - BLS_LIST], rax   ; the release slot: it wants a decref too
     mov rbx, [rax + PyBytesObject.ob_size]
     lea r12, [rax + PyBytesObject.data]
@@ -2890,7 +2863,6 @@ DEF_FUNC_LOCAL bytes_bad_keyword
     jz .out
     lea rdi, [rel exc_TypeError_type]
     mov rsi, r12
-    mov edx, TAG_PTR
     call exc_new
     mov rbx, rax
     mov rdi, r12
@@ -3001,7 +2973,6 @@ DEF_FUNC bytes_type_call, BTC_FRAME
     cmp rdx, rcx
     jne .btc_dunder_adopt
 .btc_return_bytes:
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -3119,7 +3090,6 @@ DEF_FUNC bytes_type_call, BTC_FRAME
     call gc_track
 .btc_no_track:
     mov rax, rbx
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret

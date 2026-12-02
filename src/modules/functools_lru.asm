@@ -38,7 +38,6 @@ extern getset_descr_new
 extern instance_getattr
 extern instance_setattr
 extern int_fits_i64
-extern int_from_i64
 extern int_is_integer
 extern int_type
 extern math_bind_kw_named
@@ -833,17 +832,14 @@ DEF_FUNC_LOCAL lru_cache_type_new, LCN_FRAME
     lea rax, [rel none_singleton]
     cmp rdi, rax
     je .maxsz_none
-    V_UNPACK rdi, rdx
     call int_is_integer
     test eax, eax
     jz .bad_maxsz
     mov rdi, [rbp - LCN_KW2]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fail
     mov [rbp - LCN_MAXSZ], rax
     mov rdi, [rbp - LCN_KW2]
-    V_UNPACK rdi, rdx
     call int_fits_i64
     test eax, eax
     jz .maxsz_overflow
@@ -894,7 +890,6 @@ DEF_FUNC_LOCAL lru_cache_type_new, LCN_FRAME
     mov rdi, rax
     call gc_track
     mov rax, rbx
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -950,20 +945,17 @@ DEF_FUNC_LOCAL lru_m_cache_info, LCI_FRAME
     OBJ_UNLOCK rbx
 
     pop rdi
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - LCI_A0], rax
 
     pop rdi
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - LCI_A1], rax
 
     pop rdi
     test rdi, rdi
     js .maxsz_is_none
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - LCI_A2], rax
     jmp .do_curr
 .maxsz_is_none:
@@ -973,8 +965,7 @@ DEF_FUNC_LOCAL lru_m_cache_info, LCI_FRAME
 
 .do_curr:
     pop rdi
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - LCI_A3], rax
 
     mov rdi, [rbx + PyLruCacheObject.lc_info_type]

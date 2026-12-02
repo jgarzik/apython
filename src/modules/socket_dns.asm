@@ -21,7 +21,6 @@ extern bytes_from_data
 extern bytes_like_ptr_len
 extern builtin_func_new
 extern obj_decref
-extern int_from_i64
 extern int_is_integer
 extern int_fits_i64
 extern obj_as_index
@@ -116,18 +115,15 @@ section .text
 DEF_FUNC_LOCAL sd_int_arg, 8
     push rbx
     mov rbx, rdi
-    V_UNPACK rdi, rdx
     call int_is_integer
     test eax, eax
     jz .bad_type
     mov rdi, rbx
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fail
     push rax
     sub rsp, 8
     mov rdi, rbx
-    V_UNPACK rdi, rdx
     call int_fits_i64
     mov ecx, eax
     add rsp, 8
@@ -297,8 +293,7 @@ DEF_FUNC_LOCAL sd_gai_err_pair, SGE_FRAME
     push rax
     sub rsp, 8
     mov rdi, [rbp - SGE_RC]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdi, rax
     add rsp, 8
     pop rsi
@@ -545,18 +540,15 @@ DEF_FUNC_LOCAL sock_getaddrinfo_fn, GAI_FRAME
     mov qword [rbx + 32], 0
 
     movsxd rdi, dword [r12 + AI_FAMILY]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbx], rax
 
     movsxd rdi, dword [r12 + AI_SOCKTYPE]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbx + 8], rax
 
     movsxd rdi, dword [r12 + AI_PROTOCOL]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbx + 16], rax
 
     mov rdi, [r12 + AI_CANONNAME]
@@ -598,8 +590,7 @@ DEF_FUNC_LOCAL sock_getaddrinfo_fn, GAI_FRAME
     mov qword [rbp - GAI_RES], 0
 .pack_ok:
     xor edi, edi
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdi, rax
     mov rsi, [rbp - GAI_LIST]
     call sd_make_pair                   ; err: returned directly
@@ -708,8 +699,7 @@ DEF_FUNC_LOCAL sock_getnameinfo_fn, GNI_FRAME
     jz .fail
     mov r12, rax
     xor edi, edi
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdi, rax
     mov rsi, r12
     call sd_make_pair                   ; err: returned directly
@@ -801,8 +791,7 @@ DEF_FUNC_LOCAL sock_gethostbyname_ex_fn, GHN_FRAME
     test r12, r12
     jz .fail
     xor edi, edi
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdi, rax
     mov rsi, r12
     call sd_make_pair                   ; err: returned directly
@@ -831,8 +820,7 @@ DEF_FUNC_LOCAL sock_gethostbyname_ex_fn, GHN_FRAME
     jz .fail
     mov r12, rax
     mov rdi, rbx
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdi, rax
     mov rsi, r12
     call sd_make_pair                   ; err: returned directly
@@ -937,8 +925,7 @@ DEF_FUNC_LOCAL sock_gethostbyaddr_fn, GHA_FRAME
     test r12, r12
     jz .fail
     xor edi, edi
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdi, rax
     mov rsi, r12
     call sd_make_pair                   ; err: returned directly
@@ -967,8 +954,7 @@ DEF_FUNC_LOCAL sock_gethostbyaddr_fn, GHA_FRAME
     jz .fail
     mov r12, rax
     mov rdi, rbx
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdi, rax
     mov rsi, r12
     call sd_make_pair                   ; err: returned directly
@@ -1031,8 +1017,7 @@ DEF_FUNC_LOCAL sock_getservbyname_fn, GSN_FRAME
     mov eax, dword [rax + SE_PORT]
     xchg al, ah                         ; ntohs(s_port)
     movzx edi, ax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop rbx
     leave
     ret
@@ -1149,8 +1134,7 @@ DEF_FUNC_LOCAL sock_getprotobyname_fn, GPB_FRAME
     test rax, rax
     jz .not_found
     movsxd rdi, dword [rax + PE_PROTO]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 .not_found:
@@ -1325,8 +1309,7 @@ DEF_FUNC_LOCAL sock_if_nameindex_fn, IFNI_FRAME
     je .done
 .add:
     mov edi, dword [rbx + IFN_INDEX]    ; unsigned 32-bit -> zero-extended to rdi
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov r12, rax
     mov rdi, [rbx + IFN_NAME]
     test rdi, rdi
@@ -1399,8 +1382,7 @@ DEF_FUNC_LOCAL sock_if_nametoindex_fn, 0
     test eax, eax
     jz .not_found
     mov edi, eax                        ; unsigned 32-bit zero-extended
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 .not_found:
@@ -1533,8 +1515,7 @@ DEF_FUNC socket_dns_register, SDR_FRAME
     jz .fail
     mov [rbp - SDR_NAME], rax
     mov rdi, [rbx + 8]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - SDR_ENT], rax
     mov rdi, [rbp - SDR_DICT]
     mov rsi, [rbp - SDR_NAME]

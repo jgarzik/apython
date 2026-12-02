@@ -61,7 +61,6 @@ extern exc_KeyError_type
 extern dict_type
 extern obj_is_true
 extern obj_getattr_opt
-extern int_from_i64
 extern str_concat
 
 ; The path search, src/import_find.asm
@@ -165,8 +164,7 @@ DEF_FUNC import_resolve_relative, IRR_FRAME
     jz .irr_fallback
     mov rbx, rax                ; owned _resolve_relative fn
     mov rdi, [rbp - IRR_LEVEL]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - IRR_ARG2], rax
     mov rcx, [rbp - IRR_GLOBS]
     mov [rbp - IRR_ARG1], rcx
@@ -1177,8 +1175,7 @@ DEF_FUNC_LOCAL import_module_asm, IF_FRAME
     mov rsi, [rbp - IF_NAME]
     call dict_get
     ERR_PENDING .fail           ; nothing is held yet
-    V_UNPACK rax, rdx           ; dict_get returns a Value
-    test edx, edx
+    test rax, rax
     jnz .found_cached
 .not_cached:
 
@@ -1523,7 +1520,6 @@ IMW_CALL_ARG equ 16
     mov rdi, [rel sys_modules_dict]
     mov rsi, rax
     call dict_get           ; err: tested below, once the prefix string is released
-    V_UNPACK rax, rdx
     mov rcx, rax
     pop rdi
     push rcx
@@ -1688,7 +1684,6 @@ DEF_FUNC import_submodule_attr, ISA_FRAME
     mov rdi, rax
     mov rsi, [rbp - ISA_T1]
     call dict_get           ; err: a 0 goes to .isa_none either way; both callers hand on what is pending
-    V_UNPACK rax, rdx
     mov [rbp - ISA_T2], rax
     mov rdi, [rbp - ISA_T1]
     call obj_decref
@@ -1703,7 +1698,6 @@ DEF_FUNC import_submodule_attr, ISA_FRAME
     mov [rbp - ISA_T1], rax
     mov rdi, [rbp - ISA_T2]
     mov rsi, rax
-    mov ecx, TAG_PTR
     call str_concat           ; err: both strs were built from C strings just above
     push rax
     sub rsp, 8
@@ -1719,7 +1713,6 @@ DEF_FUNC import_submodule_attr, ISA_FRAME
 
     mov rdi, [rbp - ISA_T2]
     mov rsi, [rbp - ISA_ATTR]
-    mov ecx, TAG_PTR
     call str_concat           ; err: its 0 is [ISA_T1], tested below once T2 is released
     mov [rbp - ISA_T1], rax
     mov rdi, [rbp - ISA_T2]
@@ -1971,20 +1964,17 @@ DEF_FUNC import_find_and_load_asm, FL_FRAME
     mov rdi, [rel sys_modules_dict]
     mov rsi, r12
     call dict_get           ; err: tested at .fl_parent_miss, once the name is released
-    V_UNPACK rax, rdx           ; dict_get returns a Value
-    mov r13, rax                ; r13 = parent module payload (or 0)
-    push rdx                    ; save dict_get tag for found check
+    mov r13, rax                ; r13 = parent module Value (or 0)
 
     ; DECREF parent name str
     mov rdi, r12
     call obj_decref
 
     ; If parent not found, fall through to sys.path search
-    pop rdx                     ; restore dict_get tag
-    test edx, edx
+    test r13, r13
     jz .fl_parent_miss
-    cmp edx, TAG_PTR
-    jne .search_sys_path
+    V_TEST_PTR r13, rdx
+    ja .search_sys_path
 
     ; Get parent's __path__ attribute (from module dict)
     ; r13 is an owned ref to parent module from dict_get
@@ -2508,18 +2498,11 @@ DEF_FUNC import_load_module, IF_FRAME
 
     mov rdi, r12
     call eval_frame
-    V_UNPACK rax, rdx           ; eval_frame returns a Value
-    ; A module body that raises returns a NULL Value with current_exception
-    ; set; propagate the exception to the importer (matching every other
-    ; eval_frame caller; see opcodes_call.asm .propagate_exc).
-    test edx, edx
+    test rax, rax
     jnz .body_returned
     DUNDER_RAISED [rbp - IF_EXC], .body_raised
 .body_returned:
-    ; XDECREF return value (tag-aware)
-    mov rdi, rax
-    mov rsi, rdx
-    DECREF_VAL rdi, rsi
+    DECREF_V rax, rsi
 .no_retval:
 
     ; Free frame

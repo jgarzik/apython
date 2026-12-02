@@ -105,11 +105,9 @@ DEF_FUNC builtin_abs
     jz .abs_type_error
     mov rdi, rbx                ; a pointer is its own Value
     call rcx
-    V_UNPACK rax, rdx
     add rsp, 8
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .abs_bool:
@@ -120,11 +118,10 @@ DEF_FUNC builtin_abs
     xor eax, eax
     cmp rbx, rcx
     sete al                    ; rax = 1 if True, 0 if False
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     add rsp, 8
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .abs_gmp_check:
@@ -137,21 +134,17 @@ DEF_FUNC builtin_abs
 
     INCREF rbx
     mov rax, rbx
-    mov edx, TAG_PTR
     add rsp, 8
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .abs_gmp_neg:
     mov rdi, rbx               ; a heap int pointer is its own Value
     call int_neg
-    V_UNPACK rax, rdx           ; int_neg returns a Value
     add rsp, 8
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .abs_smallint:
@@ -161,21 +154,19 @@ DEF_FUNC builtin_abs
     jns .abs_si_pos
     neg rax
 .abs_si_pos:
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     add rsp, 8
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .abs_bool_tag:
     ; TAG_BOOL: payload is 0 or 1, already non-negative → return as SmallInt
     mov rax, rbx
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     add rsp, 8
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .abs_inline_float:
@@ -183,11 +174,10 @@ DEF_FUNC builtin_abs
     V_TO_F64 rbx
     btr rbx, 63
     mov rax, rbx
-    mov edx, TAG_FLOAT
+    V_FROM_F64 rax, rdx
     add rsp, 8
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .abs_float:
@@ -199,7 +189,6 @@ DEF_FUNC builtin_abs
     add rsp, 8
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .abs_type_error:
@@ -239,17 +228,14 @@ DEF_FUNC builtin_divmod, DM_FRAME
     push r13
     push r14
     push r15
-    ; TAG_NULL until there is a quotient: .divmod_fail releases whatever
-    ; this names, and r15 is the caller's until then.
-    mov qword [rbp - DM_QTAG], 0
+    ; 0 until there is a quotient: .divmod_fail releases r15 if non-zero.
+    xor r15d, r15d
 
     cmp rsi, 2
     jne .divmod_error
 
-    mov rbx, [rdi]              ; args[0] = a
-    V_UNPACK rbx, r13
-    mov r12, [rdi + 8]          ; args[1] = b
-    V_UNPACK r12, r14
+    mov rbx, [rdi]              ; args[0] = a (Value)
+    mov r12, [rdi + 8]          ; args[1] = b (Value)
 
     ; nb_divmod first, where the type has one.  Building the pair out of //
     ; and % is only a stand-in for types that do not define __divmod__, and
@@ -258,7 +244,6 @@ DEF_FUNC builtin_divmod, DM_FRAME
     ; it had written for this.  No builtin here fills nb_divmod, so this arm
     ; exists for classes, which reach it through the slot wrapper.
     mov rdi, rbx
-    mov edx, r13d
     extern value_number_methods
     call value_number_methods
     test rax, rax
@@ -267,11 +252,7 @@ DEF_FUNC builtin_divmod, DM_FRAME
     test rax, rax
     jz .divmod_no_slot
     mov rdi, rbx
-    mov edx, r13d
     mov rsi, r12
-    mov ecx, r14d
-    V_PACK rdi, rdx
-    V_PACK rsi, rcx
     call rax
     ERR_PENDING .divmod_fail    ; a 0 with something pending is not a decline
     test rax, rax
@@ -290,17 +271,14 @@ DEF_FUNC builtin_divmod, DM_FRAME
     ; reaching it through nb_floor_divide reported the floor division's own
     ; message instead.
     mov rdi, r12
-    mov esi, r14d
     call divmod_is_zero
     test eax, eax
     jz .divmod_no_float_zero
     mov rdi, rbx
-    mov esi, r13d
     call divmod_is_float
     test eax, eax
     jnz .divmod_float_zero
     mov rdi, r12
-    mov esi, r14d
     call divmod_is_float
     test eax, eax
     jnz .divmod_float_zero
@@ -309,7 +287,6 @@ DEF_FUNC builtin_divmod, DM_FRAME
     ; Dispatch through the left operand's numeric protocol, the same way the //
     ; and % operators do.
     mov rdi, rbx
-    mov edx, r13d
     call value_number_methods
     test rax, rax
     jz .divmod_type_error
@@ -318,11 +295,7 @@ DEF_FUNC builtin_divmod, DM_FRAME
     jz .divmod_type_error
 
     mov rdi, rbx
-    mov edx, r13d
     mov rsi, r12
-    mov ecx, r14d
-    V_PACK rdi, rdx
-    V_PACK rsi, rcx
     call rax
     ERR_PENDING .divmod_fail
     ; A slot may decline: this branch taught int_floordiv and int_mod to
@@ -333,7 +306,6 @@ DEF_FUNC builtin_divmod, DM_FRAME
     test rax, rax
     jnz .divmod_have_quot
     mov rdi, r12
-    mov edx, r14d
     call value_number_methods   ; the RIGHT operand's, as the reflected op
     test rax, rax
     jz .divmod_type_error
@@ -341,23 +313,16 @@ DEF_FUNC builtin_divmod, DM_FRAME
     test rax, rax
     jz .divmod_type_error
     mov rdi, rbx
-    mov edx, r13d
     mov rsi, r12
-    mov ecx, r14d
-    V_PACK rdi, rdx
-    V_PACK rsi, rcx
     call rax
     ERR_PENDING .divmod_fail
     test rax, rax
     jz .divmod_type_error
 .divmod_have_quot:
-    V_UNPACK rax, rdx           ; int_floordiv returns a Value
-    mov r15, rax                ; r15 = quotient payload
-    mov [rbp - DM_QTAG], rdx   ; save quotient tag
+    mov r15, rax                ; r15 = quotient Value
 
     ; Same for the remainder.
     mov rdi, rbx
-    mov edx, r13d
     call value_number_methods
     test rax, rax
     jz .divmod_type_error
@@ -366,17 +331,12 @@ DEF_FUNC builtin_divmod, DM_FRAME
     jz .divmod_type_error
 
     mov rdi, rbx
-    mov edx, r13d
     mov rsi, r12
-    mov ecx, r14d
-    V_PACK rdi, rdx
-    V_PACK rsi, rcx
     call rax
     ERR_PENDING .divmod_fail
     test rax, rax
     jnz .divmod_have_rem
     mov rdi, r12
-    mov edx, r14d
     call value_number_methods
     test rax, rax
     jz .divmod_pop_type_error
@@ -384,31 +344,21 @@ DEF_FUNC builtin_divmod, DM_FRAME
     test rax, rax
     jz .divmod_pop_type_error
     mov rdi, rbx
-    mov edx, r13d
     mov rsi, r12
-    mov ecx, r14d
-    V_PACK rdi, rdx
-    V_PACK rsi, rcx
     call rax
     ERR_PENDING .divmod_fail
     test rax, rax
     jz .divmod_pop_type_error
 .divmod_have_rem:
-    V_UNPACK rax, rdx           ; int_mod returns a Value
-    mov r12, rax                ; r12 = remainder payload
-    mov r13, rdx                ; r13 = remainder tag
+    mov r12, rax                ; r12 = remainder Value
 
     ; Create 2-tuple (quotient, remainder)
     mov edi, 2
     extern tuple_new
     call tuple_new
     mov rbx, [rax + PyTupleObject.ob_item]
-    mov rcx, [rbp - DM_QTAG]                     ; quotient tag
-    V_PACK r15, rcx
     mov [rbx], r15
-    V_PACK r12, r13
     mov [rbx + 8], r12
-    mov edx, TAG_PTR
 
     pop r15
     pop r14
@@ -416,7 +366,6 @@ DEF_FUNC builtin_divmod, DM_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .divmod_error:
@@ -430,11 +379,7 @@ DEF_FUNC builtin_divmod, DM_FRAME
     ; Name both operands, as CPython does: with two of them, "unsupported"
     ; alone does not say which.
     mov rdi, rbx
-    mov edx, r13d
-    V_PACK rdi, rdx
     mov rsi, r12
-    mov ecx, r14d
-    V_PACK rsi, rcx
     CSTRING rdx, "unsupported operand type(s) for divmod()"
     extern set_binop_type_error
     call set_binop_type_error
@@ -444,9 +389,7 @@ DEF_FUNC builtin_divmod, DM_FRAME
     SET_EXC exc_ZeroDivisionError_type, "float divmod()"
 .divmod_fail:
     ; Release the quotient when the remainder computation fails.
-    mov rdi, r15
-    mov rsi, [rbp - DM_QTAG]
-    DECREF_VAL rdi, rsi
+    XDECREF_V r15, rsi
     xor eax, eax
     pop r15
     pop r14
@@ -458,19 +401,19 @@ DEF_FUNC builtin_divmod, DM_FRAME
 END_FUNC builtin_divmod
 
 ;; ============================================================================
-;; divmod_is_float(rdi = payload, esi = tag) -> eax = 1 for a float or a
+;; divmod_is_float(rdi = Value) -> eax = 1 for a float or a
 ;; float subclass instance
-;; divmod_is_zero(rdi = payload, esi = tag)  -> eax = 1 for a zero int or float
+;; divmod_is_zero(rdi = Value)  -> eax = 1 for a zero int or float
 ;;
 ;; divmod(1.5, 0) is "float divmod()" in CPython even though the divisor is an
 ;; int, so the two questions are asked separately: is the divisor zero, and is
 ;; either operand a float.
 ;; ============================================================================
 DEF_FUNC_LOCAL divmod_is_float
-    cmp esi, TAG_FLOAT
-    je .dif_yes
-    cmp esi, TAG_PTR
-    jne .dif_no
+    V_IS_FLOAT rdi, rax
+    jb .dif_yes
+    V_TEST_PTR rdi, rax
+    ja .dif_no
     lea rax, [rel float_type]
     cmp [rdi + PyObject.ob_type], rax
     je .dif_yes
@@ -488,15 +431,15 @@ DEF_FUNC_LOCAL divmod_is_float
 END_FUNC divmod_is_float
 
 ;; ============================================================================
-;; divmod_is_zero(rdi=payload, esi=tag) -> eax = 1 if zero, 0 otherwise
+;; divmod_is_zero(rdi = Value) -> eax = 1 if zero, 0 otherwise
 ;; ============================================================================
 DEF_FUNC_LOCAL divmod_is_zero
-    cmp esi, TAG_SMALLINT
-    je .diz_int
-    cmp esi, TAG_FLOAT
-    je .diz_raw
-    cmp esi, TAG_PTR
-    jne .diz_no
+    V_IS_INT rdi, rax
+    jae .diz_int
+    V_IS_FLOAT rdi, rax
+    jb .diz_raw
+    V_TEST_PTR rdi, rax
+    ja .diz_no
     lea rax, [rel float_type]
     cmp [rdi + PyObject.ob_type], rax
     je .diz_obj
@@ -508,6 +451,7 @@ DEF_FUNC_LOCAL divmod_is_zero
     movsd xmm0, [rdi + PyFloatObject.value]
     jmp .diz_test
 .diz_raw:
+    V_TO_F64 rdi
     movq xmm0, rdi
 .diz_test:
     xorpd xmm1, xmm1
@@ -518,6 +462,7 @@ DEF_FUNC_LOCAL divmod_is_zero
     leave
     ret
 .diz_int:
+    V_TO_I64 rdi
     test rdi, rdi
     jnz .diz_no
     mov eax, 1
@@ -620,7 +565,7 @@ DEF_FUNC_BARE bool_type_call
     ret
 END_FUNC bool_type_call
 
-;; float_type_call(rdi = type, rsi = args, rdx = nargs) -> a fat pair
+;; float_type_call(rdi = type, rsi = args, rdx = nargs) -> rax = Value
 ;;
 ;; Preserves the type argument in rdi so `class F(float)` constructs a subclass
 ;; instance and runs its __init__.
@@ -635,29 +580,25 @@ DEF_FUNC float_type_call, FTC_FRAME
     mov [rbp - FTC_TYPE], rdi
     mov rdi, rsi
     mov rsi, rdx
-    call builtin_float          ; rax = raw double bits, edx = TAG_FLOAT; err: (0, 0) is tested below
+    call builtin_float          ; rax = float Value, or 0 on error
+    ERR_NULL .ftc_fail
     lea rcx, [rel float_type]
     cmp [rbp - FTC_TYPE], rcx
-    je .ftc_out                 ; float() itself: the immediate is the answer
-    test edx, edx
-    jz .ftc_out                 ; it raised
+    je .ftc_out                 ; float() itself: the immediate Value is the answer
 
     ; A subclass instance carries the double where float_to_f64 reads it,
-    ; at the base's own offset.  Returning a pointer here is what lets
-    ; type_call's two callers agree: .not_type_self packs the fat pair and
-    ; .nnf_check_base_new unpacks it as a Value, and only a pointer means
-    ; the same thing to both.
+    ; at the base's own offset.
+    V_TO_F64 rax
     mov [rbp - FTC_BITS], rax
     mov rdi, [rbp - FTC_TYPE]
     call builtin_sub_alloc
     mov rcx, [rbp - FTC_BITS]
     mov [rax + PyFloatObject.value], rcx
-    mov edx, TAG_PTR
 .ftc_out:
     leave
     ret
 .ftc_fail:
-    RET_NULL
+    xor eax, eax
     leave
     ret
 END_FUNC float_type_call
@@ -784,9 +725,8 @@ DEF_FUNC builtin_ord, ORD_FRAME
     cmp rcx, 1
     jne .ord_len_error
 .ord_done:
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .ord_type_error:
@@ -859,14 +799,12 @@ DEF_FUNC builtin_chr, 16
     cmp rax, rcx
     jne .chr_have_value
     push rdi
-    mov edx, TAG_PTR
     extern int_fits_i64
     call int_fits_i64
     pop rdi
     test eax, eax
     jz .chr_too_wide
 .chr_have_value:
-    V_UNPACK rdi, rdx
     extern obj_as_index
     call obj_as_index
     ERR_M1 .chr_fail
@@ -892,7 +830,6 @@ DEF_FUNC builtin_chr, 16
     mov esi, 1
     call str_new
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .chr_utf8_encode:
@@ -913,7 +850,6 @@ DEF_FUNC builtin_chr, 16
     mov esi, 2
     call str_new                ; str_new, so U+0080..U+00FF share one object
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .chr_3byte:
@@ -938,7 +874,6 @@ DEF_FUNC builtin_chr, 16
     lea rdi, [rbp - BC_BUF]
     call str_from_cstr
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .chr_4byte:
@@ -965,7 +900,6 @@ DEF_FUNC builtin_chr, 16
     lea rdi, [rbp - BC_BUF]
     call str_from_cstr
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .chr_too_wide:
@@ -1003,15 +937,13 @@ DEF_FUNC builtin_hex, HEXB_FRAME
     ; honours __index__; int_base_str renders any width through GMP.
     mov rdi, [rdi]
     mov [rbp - HEXB_VAL], rdi
-    V_UNPACK rdi, rdx
     call int_is_integer
     test eax, eax
     jnz .hex_have_value
     mov rdi, [rbp - HEXB_VAL]
     call obj_as_index
     ERR_M1 .idx_fail
-    mov rdx, TAG_SMALLINT
-    V_PACK rax, rdx
+    V_PACK_I64 rax, rdx
     mov [rbp - HEXB_VAL], rax
 .hex_have_value:
     mov rdi, [rbp - HEXB_VAL]
@@ -1071,7 +1003,6 @@ DEF_FUNC builtin_hex, HEXB_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .hex_nargs_error:
@@ -1138,23 +1069,23 @@ DEF_FUNC builtin_round_fn, RND_FRAME
 
 .rnd_one_arg:
     ; round(x) -> int.  int_unwrap flattens bool, compact heap ints and int
-    ; subclasses to (value, TAG_SMALLINT); a genuinely large int stays a
-    ; pointer and is returned as itself.
+    ; subclasses to (value, INT_KIND_I64); a genuinely large int stays a
+    ; PyIntObject* (INT_KIND_GMP); anything else stays as original Value (INT_KIND_NONE).
     extern int_unwrap
     mov rdi, [rdi]              ; args[0]
-    V_UNPACK rdi, rdx
     call int_unwrap
     mov [rbp - RND_X], rdi
     mov [rbp - RND_XTAG], rdx
 
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     je .rnd_int_identity
+    cmp edx, INT_KIND_GMP
+    je .rnd_one_bigint
 
     mov rdi, [rbp - RND_X]
-    mov esi, [rbp - RND_XTAG]
     call round_self_double      ; -> xmm0, eax = 1 when it was a float
     test eax, eax
-    jz .rnd_one_not_float
+    jz .rnd_one_dunder
 
     ; Round to nearest, ties to even -- what cvtsd2si was providing -- and
     ; hand the result to float_int, which knows about NaN, the infinities and
@@ -1168,36 +1099,26 @@ DEF_FUNC builtin_round_fn, RND_FRAME
     leave
     ret
 
-.rnd_one_not_float:
+.rnd_one_bigint:
     ; A heap int is its own answer (do not truncate through int_to_i64).
     mov rdi, [rbp - RND_X]
-    cmp qword [rbp - RND_XTAG], TAG_PTR
-    jne .rnd_one_dunder
-    lea rax, [rel int_type]
-    cmp [rdi + PyObject.ob_type], rax
-    jne .rnd_one_dunder
     INCREF rdi
     mov rax, rdi
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .rnd_int_identity:
     mov rax, [rbp - RND_X]
-    mov edx, TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .rnd_one_dunder:
     ; Anything else is asked for __round__, which is how round() works on a
     ; Decimal, a Fraction or any class that defines it.
     mov rdi, [rbp - RND_X]
-    mov edx, [rbp - RND_XTAG]
-    V_PACK rdi, rdx
     CSTRING rsi, "__round__"
     extern dunder_call_1
     call dunder_call_1
@@ -1214,33 +1135,26 @@ DEF_FUNC builtin_round_fn, RND_FRAME
     extern int_unwrap
     mov rbx, rdi                ; args array
     mov rdi, [rbx]
-    V_UNPACK rdi, rdx
     call int_unwrap
     mov [rbp - RND_X], rdi
     mov [rbp - RND_XTAG], rdx
 
     mov rdi, [rbx + 8]
-    V_UNPACK rdi, rdx           ; args[1]
     call int_unwrap
     mov rbx, rdi
     mov r8d, edx
 
     ; ndigits has to be an int, and one that fits: CPython clamps a huge one
     ; to the same "past every bound" answer the small ones reach.
-    cmp r8d, TAG_SMALLINT
+    cmp r8d, INT_KIND_I64
     je .rnd_nd_small
-    cmp r8d, TAG_PTR
-    jne .rnd_type_error
-    lea rax, [rel int_type]
-    cmp [rbx + PyObject.ob_type], rax
+    cmp r8d, INT_KIND_GMP
     jne .rnd_type_error
     mov rdi, rbx
-    mov edx, TAG_PTR
     call int_fits_i64
     test eax, eax
     jz .rnd_nd_huge
     mov rdi, rbx
-    mov edx, TAG_PTR
     call int_to_i64
     mov [rbp - RND_ND], rax
     jmp .rnd_have_nd
@@ -1261,14 +1175,15 @@ DEF_FUNC builtin_round_fn, RND_FRAME
     mov [rbp - RND_ND], rbx
 
 .rnd_have_nd:
-    cmp qword [rbp - RND_XTAG], TAG_SMALLINT
+    cmp qword [rbp - RND_XTAG], INT_KIND_I64
     je .rnd_two_int
+    cmp qword [rbp - RND_XTAG], INT_KIND_GMP
+    je .rnd_two_bigint
 
     mov rdi, [rbp - RND_X]
-    mov esi, [rbp - RND_XTAG]
     call round_self_double
     test eax, eax
-    jz .rnd_two_not_float
+    jz .rnd_two_dunder
 
     ; float_round_ndigits takes the count in edi, saturated to a range where
     ; it is the sign that decides.
@@ -1290,31 +1205,22 @@ DEF_FUNC builtin_round_fn, RND_FRAME
     leave
     ret
 
-.rnd_two_not_float:
-    mov rdi, [rbp - RND_X]
-    cmp qword [rbp - RND_XTAG], TAG_PTR
-    jne .rnd_two_dunder
-    lea rax, [rel int_type]
-    cmp [rdi + PyObject.ob_type], rax
-    je .rnd_two_bigint
 .rnd_two_dunder:
     ; round(x, n) on anything else is __round__ with two arguments.  It used
     ; to be a flat TypeError, so round(Decimal(1), 2) could not work.
     mov rdi, [rbp - RND_X]
-    cmp qword [rbp - RND_XTAG], TAG_PTR
-    jne .rnd_type_error         ; an immediate has no __round__ of its own
-    mov rsi, [rbp - RND_ND]     ; dunder_call_2 takes the (payload, tag) pair
+    V_TEST_PTR rdi, rax
+    ja .rnd_type_error          ; an immediate has no __round__ of its own
+    mov rsi, [rbp - RND_ND]
+    V_PACK_I64 rsi, rcx
     CSTRING rdx, "__round__"
-    mov ecx, TAG_SMALLINT
     extern dunder_call_2
     call dunder_call_2
     ERR_PENDING .rnd_fail
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .rnd_type_error
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .rnd_two_int:
@@ -1336,10 +1242,8 @@ DEF_FUNC builtin_round_fn, RND_FRAME
     extern int_dealloc
     call int_dealloc
     mov rax, rbx
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .rnd_two_bigint:
@@ -1349,18 +1253,14 @@ DEF_FUNC builtin_round_fn, RND_FRAME
     jns .rnd_bigint_identity
     mov rsi, rax
     call int_round_to_power10
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .rnd_bigint_identity:
     INCREF rdi
     mov rax, rdi
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .rnd_error:
@@ -1376,7 +1276,7 @@ DEF_FUNC builtin_round_fn, RND_FRAME
 END_FUNC builtin_round_fn
 
 ;; ============================================================================
-;; round_self_double(rdi = payload, esi = tag)
+;; round_self_double(rdi = Value)
 ;;   -> xmm0 = the double, eax = 1 when it is one; eax = 0 otherwise
 ;;
 ;; A float arrives three ways -- as an immediate, as a PyFloatObject, and as a
@@ -1385,11 +1285,10 @@ END_FUNC builtin_round_fn
 ;; ============================================================================
 DEF_FUNC_LOCAL round_self_double
     mov rax, rdi
-    mov edx, esi
-    cmp edx, TAG_FLOAT
-    je .rsd_raw
-    cmp edx, TAG_PTR
-    jne .rsd_no
+    V_IS_FLOAT rax, rcx
+    jbe .rsd_raw
+    V_TEST_PTR rax, rcx
+    ja .rsd_no
     lea rcx, [rel float_type]
     cmp [rax + PyObject.ob_type], rcx
     je .rsd_obj
@@ -1402,6 +1301,7 @@ DEF_FUNC_LOCAL round_self_double
     leave
     ret
 .rsd_raw:
+    V_TO_F64 rax
     movq xmm0, rax
     mov eax, 1
     leave
@@ -1572,15 +1472,13 @@ DEF_FUNC builtin_bin, BINB_FRAME
     ; honours __index__; int_base_str renders any width through GMP.
     mov rdi, [rdi]
     mov [rbp - BINB_VAL], rdi
-    V_UNPACK rdi, rdx
     call int_is_integer
     test eax, eax
     jnz .bin_have_value
     mov rdi, [rbp - BINB_VAL]
     call obj_as_index
     ERR_M1 .idx_fail
-    mov rdx, TAG_SMALLINT
-    V_PACK rax, rdx
+    V_PACK_I64 rax, rdx
     mov [rbp - BINB_VAL], rax
 .bin_have_value:
     mov rdi, [rbp - BINB_VAL]
@@ -1640,7 +1538,6 @@ DEF_FUNC builtin_bin, BINB_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .bin_nargs_error:
@@ -1676,15 +1573,13 @@ DEF_FUNC builtin_oct, OCTB_FRAME
     ; honours __index__; int_base_str renders any width through GMP.
     mov rdi, [rdi]
     mov [rbp - OCTB_VAL], rdi
-    V_UNPACK rdi, rdx
     call int_is_integer
     test eax, eax
     jnz .oct_have_value
     mov rdi, [rbp - OCTB_VAL]
     call obj_as_index
     ERR_M1 .idx_fail
-    mov rdx, TAG_SMALLINT
-    V_PACK rax, rdx
+    V_PACK_I64 rax, rdx
     mov [rbp - OCTB_VAL], rax
 .oct_have_value:
     mov rdi, [rbp - OCTB_VAL]
@@ -1744,7 +1639,6 @@ DEF_FUNC builtin_oct, OCTB_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .oct_nargs_error:
@@ -1785,11 +1679,11 @@ DEF_FUNC complex_type_call, CTC_FRAME
     mov [rbp - CTC_TYPE], rdi
     mov rdi, rsi
     mov rsi, rdx
-    call builtin_complex        ; rax = a complex pointer, edx = TAG_PTR; err: (0, 0) is tested below
+    call builtin_complex        ; rax = complex Value; err: 0 is tested below
     lea rcx, [rel complex_type]
     cmp [rbp - CTC_TYPE], rcx
     je .ctc_out                 ; complex() itself
-    test edx, edx
+    test rax, rax
     jz .ctc_out                 ; it raised
 
     ; Re-home the two doubles into an instance of the subclass, then drop the
@@ -1808,7 +1702,6 @@ DEF_FUNC complex_type_call, CTC_FRAME
     mov rdi, [rbp - CTC_VAL]
     call obj_decref
     mov rax, [rbp - CTC_TYPE]
-    mov edx, TAG_PTR
 .ctc_out:
     leave
     ret
@@ -2048,7 +1941,6 @@ DEF_FUNC builtin_complex, BCX_FRAME
     push rdi
     call obj_incref
     pop rax
-    mov edx, TAG_PTR
     leave
     ret
 .bcx_one_build:

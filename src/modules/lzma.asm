@@ -37,7 +37,6 @@ extern module_new
 extern str_from_cstr_heap
 extern obj_decref
 extern obj_dealloc
-extern int_from_i64
 extern builtin_func_new
 extern bytes_new
 extern bytes_from_data
@@ -219,7 +218,6 @@ END_FUNC lc_handle_at
 ;; ============================================================================
 DEF_FUNC_BARE lc_arg_int
     mov rdi, [rdi + rsi*8]
-    V_UNPACK rdi, rdx
     sub rsp, 8                  ; a call, so the refusal can be seen
     call obj_as_index           ; err: its -1 and its exception are this one's
     add rsp, 8
@@ -243,7 +241,6 @@ DEF_FUNC_BARE lc_item_int
     mov rdi, [rdi + PyListObject.ob_item]
 .lii_have:
     mov rdi, [rdi + rsi*8]
-    V_UNPACK rdi, rdx
     sub rsp, 8                  ; a call, so the refusal can be seen
     call obj_as_index           ; err: its -1 and its exception are this one's
     add rsp, 8
@@ -430,8 +427,7 @@ DEF_FUNC_LOCAL lc_slot, LS_FRAME
     mov [rdx + rcx*8], rbx
     RT_UNLOCK_GATED lc_handle_lock
     mov rdi, rcx
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop rbx
     leave
     ret
@@ -1270,12 +1266,10 @@ DEF_FUNC lc_stream_feed, LF_FRAME
     mov [rbp - LF_RES], rax
     call lc_release_buffers
     mov rax, [rbp - LF_RES]
-    mov edx, TAG_PTR
     mov rsp, r12
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .lf_lzerror:
@@ -1398,8 +1392,7 @@ DEF_FUNC lc_stream_state, LT_FRAME
 
     mov rcx, [rbp - LT_H]
     mov rdi, [rcx + LHandle.check]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdx, [rbp - LT_TUP]
     mov rdx, [rdx + PyTupleObject.ob_item]
     mov [rdx + 24], rax
@@ -1413,9 +1406,7 @@ DEF_FUNC lc_stream_state, LT_FRAME
     call ap_free
 .lt_done:
     mov rax, [rbp - LT_TUP]
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .lt_mem_tuple:
@@ -1502,7 +1493,6 @@ DEF_FUNC lc_stream_free, LR_FRAME
 .lr_done:
     RET_NONE
     leave
-    V_PACK rax, rdx
     ret
 .lr_nargs:
     SET_EXC exc_TypeError_type, "_lzmacore: wrong number of arguments"
@@ -1531,9 +1521,7 @@ DEF_FUNC lc_check_is_supported, LK_FRAME
 .lk_have:
     mov rax, rcx
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .lk_nargs:
     SET_EXC exc_TypeError_type, "_lzmacore: wrong number of arguments"
@@ -1603,9 +1591,7 @@ DEF_FUNC lc_encode_filter_props, LP_FRAME
     call bytes_from_data
     test rax, rax
     jz .lp_mem
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .lp_failed:
@@ -1691,8 +1677,7 @@ DEF_FUNC lc_decode_filter_props, 72
     push rcx
     sub rsp, 8
     mov rdi, -1
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     add rsp, 8
     pop rcx
     pop rdx
@@ -1747,10 +1732,8 @@ DEF_FUNC lc_decode_filter_props, 72
     call free wrt ..plt
 .lq_done:
     mov rax, [rbp - LQ_TUP]
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .lq_failed:
@@ -1780,8 +1763,7 @@ DEF_FUNC lc_decode_filter_props, 72
 lq_set:
     push rsi
     sub rsp, 8
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     add rsp, 8
     pop rsi
     mov rdx, [rbp - LQ_TUP]

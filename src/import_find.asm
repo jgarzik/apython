@@ -443,12 +443,9 @@ DEF_FUNC import_search_dirs, SD_FRAME
     mov rdi, [rbp - SD_DIRS]
     mov rcx, [rdi + PyListObject.ob_item]
     mov rax, [rbp - SD_IDX]
-    mov rbx, [rcx + rax * 8]      ; rbx = dir str obj payload
-    V_UNPACK rbx, r8
-    cmp r8d, TAG_SMALLINT
-    je .sd_next                 ; skip SmallInts
-    test rbx, rbx
-    jz .sd_next
+    mov rbx, [rcx + rax * 8]      ; rbx = dir str Value
+    V_TEST_PTR rbx, r8
+    ja .sd_next                 ; skip non-pointers (immediates / NULL)
 
     ; Build path in import_path_buf_ptr
     call ts_get_path_scratch
@@ -777,12 +774,9 @@ DEF_FUNC import_search_syspath, SS_FRAME
     mov rdi, [rbp - SS_DIRS]
     mov rcx, [rdi + PyListObject.ob_item]
     mov rax, [rbp - SS_IDX]
-    mov rbx, [rcx + rax * 8]      ; rbx = dir str obj payload
-    V_UNPACK rbx, r8
-    cmp r8d, TAG_SMALLINT
-    je .ss_next                 ; skip SmallInts
-    test rbx, rbx
-    jz .ss_next
+    mov rbx, [rcx + rax * 8]      ; rbx = dir str Value
+    V_TEST_PTR rbx, r8
+    ja .ss_next                 ; skip non-pointers (immediates / NULL)
 
     call ts_get_path_scratch
     lea r12, [rax + TS_PATH_IMPORT]     ; dest buf

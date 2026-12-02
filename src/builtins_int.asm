@@ -108,23 +108,23 @@ DEF_FUNC_LOCAL int_dunder_invoke, IDI_FRAME
     call rcx
 .idi_release:
     mov rdi, rax
-    mov rsi, rdx
     pop rax                                 ; owned callable
     pop rcx
-    push rdi
-    push rsi
+    push rdi                                ; result Value
+    sub rsp, 8
     mov rdi, rax
     call obj_decref                         ; dunder_bind always returns owned
-    pop rdx
-    pop rax
-    V_UNPACK rax, rdx
+    add rsp, 8
+    pop rax                                 ; result Value
+    xor edx, edx                            ; 0 = called
     leave
     ret
 .idi_uncallable:
     mov rdi, rax
     call obj_decref
 .idi_say:
-    mov edx, 3
+    xor eax, eax
+    mov edx, 1                              ; 1 = uncallable
     leave
     ret
 END_FUNC int_dunder_invoke
@@ -253,40 +253,33 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     jmp .int_try_dunder
 
 .int_no_args:
-    xor eax, eax
-    RET_TAG_SMALLINT
+    mov rax, V_INT(0)
     jmp .int_ret
 
 .int_return_smallint:
     mov rax, rbx
-    V_TO_I64 rax
-    RET_TAG_SMALLINT
     jmp .int_ret
 
 .int_from_int:
     INCREF rbx
     mov rax, rbx
-    mov edx, TAG_PTR
     jmp .int_ret
 
 .int_from_bool_tag:
-    ; TAG_BOOL: payload 0 (False) or 1 (True) → SmallInt
     mov rax, rbx
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rcx
     jmp .int_ret
 
 .int_from_inline_float:
     ; A float immediate — delegate to float_int for the NaN/inf checks
     mov rdi, rbx
     call float_int            ; err: the 0 is this function's own answer
-    V_UNPACK rax, rdx           ; .int_ret hands back the pair, not the Value
     jmp .int_ret
 
 .int_from_float:
     ; A float subclass instance; float_int handles unboxing directly.
     mov rdi, rbx
     call float_int            ; err: the 0 is this function's own answer
-    V_UNPACK rax, rdx
     jmp .int_ret
 
 .int_from_str:
@@ -320,19 +313,17 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     mov esi, 10
     call int_from_cstr_base
     ERR_PENDING .int_fail_xlat
-    test edx, edx
+    test rax, rax
     jz .int_str_parse_error_x
-    push rax
-    push rdx
+    mov rbx, rax
     mov rdi, [rbp - BI_XLAT]
     test rdi, rdi
     jz .int_str_kept
     extern ap_free
     call ap_free
 .int_str_kept:
-    pop rdx
-    pop rax
-    jmp .int_ret
+    mov rax, rbx
+    jmp .int_ret_val
 
 .int_str_parse_error_x:
     mov rdi, [rbp - BI_XLAT]
@@ -371,16 +362,13 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     mov esi, 10
     call int_from_cstr_base
     ERR_PENDING .int_fail_buf
-    mov rbx, rax              ; save result payload
-    push rdx                  ; save result tag
-    mov rdi, [rsp + 8]       ; buffer ptr (under tag on stack)
+    mov rbx, rax              ; save result Value
+    pop rdi                   ; buffer ptr
     call ap_free
-    pop rdx                   ; restore result tag
-    add rsp, 8               ; pop buffer ptr
     mov rax, rbx
-    test edx, edx            ; check tag (not payload — SmallInt 0 is valid)
+    test rax, rax
     jz .int_str_parse_error
-    jmp .int_ret
+    jmp .int_ret_val
 
 .int_bytes_nul_error:
     pop rdi                   ; free temp buffer
@@ -436,16 +424,13 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     mov esi, 10
     call int_from_cstr_base
     ERR_PENDING .int_fail_buf
-    mov rbx, rax              ; save result payload
-    push rdx                  ; save result tag
-    mov rdi, [rsp + 8]       ; buffer ptr (under tag on stack)
+    mov rbx, rax              ; save result Value
+    pop rdi                   ; buffer ptr
     call ap_free
-    pop rdx                   ; restore result tag
-    add rsp, 8               ; pop buffer ptr
     mov rax, rbx
-    test edx, edx            ; check tag (not payload — SmallInt 0 is valid)
+    test rax, rax
     jz .int_str_parse_error
-    jmp .int_ret
+    jmp .int_ret_val
 
 .int_from_memoryview:
     ; int(memoryview) — copy the viewed bytes and parse.  A strided view has
@@ -478,27 +463,22 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     mov esi, 10
     call int_from_cstr_base
     ERR_PENDING .int_fail_buf
-    mov rbx, rax              ; save result payload
-    push rdx                  ; save result tag
-    mov rdi, [rsp + 8]       ; buffer ptr (under tag on stack)
+    mov rbx, rax              ; save result Value
+    pop rdi                   ; buffer ptr
     call ap_free
-    pop rdx                   ; restore result tag
-    add rsp, 8               ; pop buffer ptr
     mov rax, rbx
-    test edx, edx            ; check tag (not payload — SmallInt 0 is valid)
+    test rax, rax
     jz .int_str_parse_error
-    jmp .int_ret
+    jmp .int_ret_val
 
 .int_from_bool:
     lea rax, [rel bool_true]
     cmp rbx, rax
     je .int_bool_true
-    xor eax, eax
-    RET_TAG_SMALLINT
+    mov rax, V_INT(0)
     jmp .int_ret
 .int_bool_true:
-    mov eax, 1
-    RET_TAG_SMALLINT
+    mov rax, V_INT(1)
     jmp .int_ret
 
 .int_from_int_subclass:
@@ -518,16 +498,18 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     cmp edx, 2
     je .int_bind_raised
     call int_dunder_invoke
-    cmp edx, 3
-    je .int_from_int
-    ; Check for exception (NULL return)
     test edx, edx
+    jnz .int_from_int
+    ; Check for exception (NULL return)
+    test rax, rax
     jz .int_dunder_error
     ; Verify result is int-like
-    cmp edx, TAG_SMALLINT
-    je .int_ret                  ; SmallInt — OK
-    cmp edx, TAG_FLOAT
-    je .int_dunder_returned_float
+    V_IS_INT rax, rcx
+    jae .int_ret                 ; immediate int — OK
+    V_IS_FLOAT rax, rcx
+    jb .int_dunder_returned_float
+    V_TEST_PTR rax, rcx
+    ja .int_dunder_returned_float
     mov rcx, [rax + PyObject.ob_type]
     lea r8, [rel int_type]
     cmp rcx, r8
@@ -547,10 +529,7 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     ; rbx = PyIntSubclassObject with no __int__ method
     ; Extract the int_value and return it
     mov rax, [rbx + PyIntSubclassObject.int_value]
-    V_UNPACK rax, rdx
-    cmp edx, TAG_SMALLINT
-    je .int_ret                  ; SmallInt — no INCREF needed
-    INCREF rax
+    INCREF_V rax, rdx
     jmp .int_ret
 
 .int_try_dunder:
@@ -559,8 +538,7 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     mov rdi, [rbx + PyObject.ob_type]
     CSTRING rsi, "__int__"
     call dunder_lookup
-    V_UNPACK rax, rdx           ; returns a Value
-    test edx, edx
+    test rax, rax
     jz .int_try_index
     lea rcx, [rel int_dunder_int_msg]
     mov [rbp - BI_DUNDER], rcx
@@ -571,8 +549,7 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     mov rdi, [rbx + PyObject.ob_type]
     CSTRING rsi, "__index__"
     call dunder_lookup
-    V_UNPACK rax, rdx           ; returns a Value
-    test edx, edx
+    test rax, rax
     jz .int_try_trunc
     lea rcx, [rel int_dunder_index_msg]
     mov [rbp - BI_DUNDER], rcx
@@ -583,8 +560,7 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     mov rdi, [rbx + PyObject.ob_type]
     CSTRING rsi, "__trunc__"
     call dunder_lookup
-    V_UNPACK rax, rdx           ; returns a Value
-    test edx, edx
+    test rax, rax
     jnz .int_call_dunder_trunc
 
     jmp .int_type_error
@@ -635,16 +611,18 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     cmp edx, 2
     je .int_bind_raised
     call int_dunder_invoke
-    cmp edx, 3
-    je .int_type_error
-    ; Check for exception (NULL return)
     test edx, edx
+    jnz .int_type_error
+    ; Check for exception (NULL return)
+    test rax, rax
     jz .int_dunder_error
     ; Verify result is int-like
-    cmp edx, TAG_SMALLINT
-    je .int_ret                  ; SmallInt — OK
-    cmp edx, TAG_FLOAT
-    je .int_dunder_returned_float
+    V_IS_INT rax, rcx
+    jae .int_ret                 ; immediate int — OK
+    V_IS_FLOAT rax, rcx
+    jb .int_dunder_returned_float
+    V_TEST_PTR rax, rcx
+    ja .int_dunder_returned_float
     mov rcx, [rax + PyObject.ob_type]
     lea r8, [rel int_type]
     cmp rcx, r8
@@ -659,7 +637,6 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     ; tests above, and ours to release once it has been named.
     mov [rbp - BI_ARGS], rax
     mov rsi, rax
-    V_PACK rsi, rdx
     CSTRING rdi, `__int__ returned non-int (type \x01)`
     call set_type_error_with_name
     mov rdi, [rbp - BI_ARGS]
@@ -667,13 +644,7 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     jmp .int_fail
 
 .int_subclass_result:
-    ; CPython accepts a strict subclass of int here and DEPRECATES it, naming
-    ; the dunder and the type: "__index__ returned non-int (type bool).  The
-    ; ability to return an instance of a strict subclass of int is
-    ; deprecated...".  Nothing warned, so a test that turns the deprecation
-    ; into an error saw nothing to turn.
     mov [rbp - BI_ARGS], rax        ; the result, across the warning
-    mov [rbp - BI_BASE], rdx
     mov rdi, [rbp - BI_DUNDER]
     mov rsi, rcx                    ; the result's type
     extern type_name_message
@@ -683,27 +654,18 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     test eax, eax
     jz .int_sub_warn_raised
     mov rax, [rbp - BI_ARGS]
-    mov rdx, [rbp - BI_BASE]
     lea rcx, [rel bool_type]
     cmp [rax + PyObject.ob_type], rcx
     je .int_convert_bool_result
 
-    ; ...and the value comes back as an EXACT int.  CPython converts it;
-    ; handing the subclass instance straight back made int(x) answer
-    ; something whose type is not int.
+    ; ...and the value comes back as an EXACT int.
     mov rdi, rax
     mov rax, [rdi + PyIntSubclassObject.int_value]
-    V_UNPACK rax, rdx
-    cmp edx, TAG_SMALLINT
-    je .int_sub_have
-    INCREF rax
-.int_sub_have:
+    INCREF_V rax, rdx
     mov [rbp - BI_XLAT], rax        ; the extracted value, across the release
-    mov [rbp - BI_XLEN], rdx
     mov rdi, [rbp - BI_ARGS]        ; the subclass instance
     call obj_decref
     mov rax, [rbp - BI_XLAT]
-    mov rdx, [rbp - BI_XLEN]
     jmp .int_ret
 
 .int_call_dunder_trunc:
@@ -726,17 +688,16 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     cmp edx, 2
     je .int_bind_raised
     call int_dunder_invoke
-    cmp edx, 3
-    je .int_type_error
-    ; rax = result of __trunc__()
-    ; Check for exception (NULL return)
     test edx, edx
+    jnz .int_type_error
+    ; rax = result Value of __trunc__()
+    test rax, rax
     jz .int_dunder_error
     ; If it's already an int, return it
-    cmp edx, TAG_SMALLINT
-    je .int_ret                  ; SmallInt — OK
-    cmp edx, TAG_PTR
-    jne .int_trunc_nonint_error  ; non-pointer (Float/None/Bool) — not int
+    V_IS_INT rax, rcx
+    jae .int_ret                 ; immediate int — OK
+    V_TEST_PTR rax, rcx
+    ja .int_trunc_nonint_error   ; non-pointer (Float) — not int
     mov rcx, [rax + PyObject.ob_type]
     lea r8, [rel int_type]
     cmp rcx, r8
@@ -783,24 +744,23 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     mov rsi, rsp
     mov edx, 1
     call rcx
-    V_UNPACK rax, rdx           ; tp_call returns a Value
     add rsp, 24                 ; drop fat arg (16) + pad (8)
     pop rdi                     ; owned __index__ func
     push rax
-    push rdx
+    sub rsp, 8
     call obj_decref
     mov rdi, rbx
     call obj_decref              ; DECREF __trunc__ result
-    pop rdx
+    add rsp, 8
     pop rax
     ; Now check __index__ result
-    test edx, edx
+    test rax, rax
     jz .int_dunder_error
     ; Verify it's an int
-    cmp edx, TAG_SMALLINT
-    je .int_ret                  ; SmallInt — OK
-    cmp edx, TAG_PTR
-    jne .int_index_nonint_error  ; non-pointer (Float/None/Bool) — not int
+    V_IS_INT rax, rcx
+    jae .int_ret                 ; immediate int — OK
+    V_TEST_PTR rax, rcx
+    ja .int_index_nonint_error   ; non-pointer (Float) — not int
     mov rcx, [rax + PyObject.ob_type]
     lea r8, [rel int_type]
     cmp rcx, r8
@@ -849,14 +809,12 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     extern str_concat
     mov rdi, [rsp + 16]                    ; prefix str
     mov rsi, [rsp + 8]                     ; name str
-    mov ecx, TAG_PTR                       ; right_tag (heap str)
     call str_concat           ; err: both strs were built from C strings just above
     push rax                               ; save partial
 
     ; Concat: partial + suffix
     mov rdi, rax                           ; partial
     mov rsi, [rsp + 8]                     ; suffix str
-    mov ecx, TAG_PTR                       ; right_tag (heap str)
     call str_concat           ; err: both strs were built from C strings just above
     mov rbx, rax                           ; rbx = full message str
 
@@ -874,7 +832,6 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     ; Raise TypeError with the message
     lea rdi, [rel exc_TypeError_type]
     mov rsi, rbx
-    mov edx, TAG_PTR
     call exc_new
     push rax                               ; save exc
     mov rdi, rbx
@@ -899,12 +856,10 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     lea rcx, [rel bool_true]
     cmp rax, rcx
     je .int_bool_result_true
-    xor eax, eax
-    RET_TAG_SMALLINT
+    mov rax, V_INT(0)
     jmp .int_ret
 .int_bool_result_true:
-    mov eax, 1
-    RET_TAG_SMALLINT
+    mov rax, V_INT(1)
     jmp .int_ret
 
 .int_dunder_error:
@@ -927,13 +882,12 @@ DEF_FUNC builtin_int_fn, BI_FRAME
 .int_two_args:
     mov [rbp - BI_ARGS], rdi       ; save args pointer
     ; Get base from args[1]
-    mov rax, [rdi + 8]            ; args[1]
-    V_UNPACK rax, rdx
-    cmp edx, TAG_SMALLINT
-    je .int_base_smallint
+    mov rax, [rdi + 8]            ; args[1] Value
+    V_IS_INT rax, rdx
+    jae .int_base_smallint_val
     ; Reject the non-pointer immediates (float, and NULL)
-    cmp edx, TAG_PTR
-    jne .int_base_type_error
+    V_TEST_PTR rax, rdx
+    ja .int_base_type_error
     ; base is a heap object — check if it's an int or has __index__
     ; args already saved in [rbp - BI_ARGS]
     mov rcx, [rax + PyObject.ob_type]
@@ -971,39 +925,33 @@ BI_BASE_ARG equ 16
     lea rsi, [rsp + BI_BASE_ARG] ; args[0] = base_obj (fat arg on stack)
     mov edx, 1
     call rcx
-    V_UNPACK rax, rdx           ; tp_call returns a Value
     add rsp, 8                  ; drop align pad
     pop rdi                     ; owned __index__ func
     add rsp, 16                 ; drop fat arg
     push rax
-    push rdx
+    sub rsp, 8
     call obj_decref
-    pop rdx
+    add rsp, 8
     pop rax
-    ; rax = __index__ result, should be int
-    test edx, edx
+    ; rax = __index__ result Value, should be int
+    test rax, rax
     jz .int_dunder_error         ; __index__ raised exception
-    cmp edx, TAG_SMALLINT
-    je .int_base_si_from_index
+    V_IS_INT rax, rdx
+    jae .int_base_smallint_val
     ; heap int — check if it fits in i64 first
     push rax
-    sub rsp, 8                   ; the lone push flips the parity, and the
-                                 ; next call is into GMP.  tests/
-                                 ; gmp_align_probe.sh found this one; only an
-                                 ; INT_STRESS=1 build reaches it, because an
-                                 ; ordinary base is a small int.
+    sub rsp, 8
     INT_NEED_MPZ rax
     lea rdi, [rax + PyIntObject.mpz]
     call __gmpz_fits_slong_p wrt ..plt
-    add rsp, 8                   ; before the test: `add` writes ZF, and the
-                                 ; branch below reads the one `test` sets
+    add rsp, 8
     test eax, eax
     pop rdi                      ; rdi = __index__ result
     jz .int_base_range_error     ; doesn't fit → definitely out of 2-36 range
-    mov edx, TAG_PTR             ; heap int
     call int_to_i64
     jmp .int_have_base
-.int_base_si_from_index:
+.int_base_smallint_val:
+    V_TO_I64 rax
     jmp .int_have_base
 .int_base_no_index:
     add rsp, 16                  ; pop fat arg
@@ -1024,7 +972,6 @@ BI_BASE_ARG equ 16
     test eax, eax
     pop rdi                      ; rdi = heap int obj
     jz .int_base_range_error     ; doesn't fit → out of 2-36 range
-    mov edx, TAG_PTR             ; heap int
     call int_to_i64
     jmp .int_have_base
 .int_base_smallint:
@@ -1104,18 +1051,16 @@ BI_BASE_ARG equ 16
     mov rsi, [rbp - BI_NARGS]      ; base
     call int_from_cstr_base
     ERR_PENDING .int_fail_xlat
-    test edx, edx            ; check tag (not payload — SmallInt 0 is valid)
+    test rax, rax
     jz .int_base_str_parse_error_x
-    push rax
-    push rdx
+    mov rbx, rax
     mov rdi, [rbp - BI_XLAT]
     test rdi, rdi
     jz .int_base_str_kept
     call ap_free
 .int_base_str_kept:
-    pop rdx
-    pop rax
-    jmp .int_ret
+    mov rax, rbx
+    jmp .int_ret_val
 
 .int_base_str_parse_error_x:
     mov rdi, [rbp - BI_XLAT]
@@ -1165,16 +1110,13 @@ BI_BASE_ARG equ 16
     mov rsi, [rbp - BI_NARGS]      ; base
     call int_from_cstr_base
     ERR_PENDING .int_fail_buf
-    mov rbx, rax                   ; save result payload
-    push rdx                       ; save result tag
-    mov rdi, [rsp + 8]            ; buffer ptr (under tag on stack)
+    mov rbx, rax                   ; save result Value
+    pop rdi                        ; buffer ptr
     call ap_free
-    pop rdx                        ; restore result tag
-    add rsp, 8                    ; pop buffer ptr
     mov rax, rbx
-    test edx, edx                 ; check tag (not payload — SmallInt 0 is valid)
+    test rax, rax
     jz .int_base_parse_error
-    jmp .int_ret
+    jmp .int_ret_val
 
 .int_base_bytes_nul_error:
     pop rdi                   ; free temp buffer
@@ -1291,7 +1233,6 @@ BI_BASE_ARG equ 16
     ; Concat prefix_str + repr_str → full message
     mov rdi, [rsp + 48]
     mov rsi, [rsp + 56]
-    mov ecx, TAG_PTR            ; right_tag (heap str)
     call str_concat           ; err: obj_repr answered, and it answers a str
     mov [rsp + 64], rax
 
@@ -1304,7 +1245,6 @@ BI_BASE_ARG equ 16
     ; Create ValueError
     lea rdi, [rel exc_ValueError_type]
     mov rsi, [rsp + 64]
-    mov edx, TAG_PTR
     call exc_new
     mov rbx, rax                        ; rbx = exc (callee-saved)
 
@@ -1317,8 +1257,7 @@ BI_BASE_ARG equ 16
     jmp .int_fail
 
 .int_ret:
-    ; Common epilogue: rax = payload, edx = tag (set by callee)
-    ; rbx was pushed after sub rsp, BI_FRAME, so it's at rbp - BI_FRAME - 8
+.int_ret_val:
     lea rsp, [rbp - BI_FRAME - 8]
     pop rbx
     leave

@@ -136,7 +136,7 @@
 %endif
 %endmacro
 
-; Internal helper for DECREF / DECREF_REG / DECREF_VAL / XDECREF_VAL.
+; Internal helper for DECREF / DECREF_REG / DECREF_V / XDECREF_V.
 ; %1 = PyObject* reg, %2 = 1 to preserve rdi across slow-path calls (0 otherwise).
 ; Preserves ALL GPRs on the owner non-zero and immortal fast paths, and keeps
 ; rsp 16-byte aligned across slow-path calls.
@@ -421,17 +421,6 @@
 ; The macro declares no externs of its own: eval.asm *defines* raise_exception
 ; and exception.asm defines the exception types, so an extern here would
 ; collide with the definition.  Declare them per file, as before.
-; A Value with the same TYPE as a (payload, tag) pair, for a message that only
-; wants the type name.  An immediate's payload is not a Value, and packing a
-; large int would box it -- on a path that is about to raise, and so about to
-; abandon the stack that would have freed it.  Zero has the same type.
-%macro VALUE_FOR_TYPE 2         ; %1 = payload in / Value out, %2 = tag (clobbered)
-    cmp %2, TAG_PTR
-    je %%done
-    xor %1, %1
-    V_PACK %1, %2
-%%done:
-%endmacro
 
 %macro RAISE 2                  ; %1 = exception type symbol, %2 = message
     lea rdi, [rel %1]
@@ -679,32 +668,10 @@
 %endmacro
 
 ; ==========================================================================
-; SPLIT (payload, tag) ABI SUPPORT
-; ==========================================================================
-;
-; Value stores (stack, frame locals, containers, object fields) hold a single
-; NaN-boxed Value (see include/value.inc).  Some runtime functions still use
-; the split (rax=payload, edx=tag) ABI; V_PACK / V_UNPACK bridge the two.
-;
-; Tag encoding (u8):
-;   bits 0-6: type tag (TAG_SMALLINT..TAG_PTR)
-;   bit 7:    TAG_RC_BIT — payload is a refcounted heap pointer
-
-; Tag constants (u8).  There is no TAG_NONE or TAG_BOOL: None, True and
-; False are the immortal heap singletons and travel as TAG_PTR.
-TAG_NULL     equ 0           ; null/empty slot
-TAG_SMALLINT equ 1           ; payload = int64_t (full 64-bit range)
-TAG_FLOAT    equ 2           ; payload = double bits (IEEE 754)
-TAG_RC_BIT   equ 0x80        ; bit 7: refcounted flag
-TAG_PTR      equ (5 | TAG_RC_BIT)    ; heap PyObject*, refcounted
-TAG_SLEEP    equ 7           ; payload = delay_ns (uint64) — async sleep sentinel
-TAG_IO_WAIT  equ 8           ; payload = fd | (direction << 32) — async I/O sentinel
-
-; ==========================================================================
 ; VALUE STACK
 ;
-; One u64 per slot, holding a NaN-boxed Value.  r13 is the top; there is no
-; tag sidecar and r15 is free.
+; One u64 per slot, holding a NaN-boxed Value (see include/value.inc).
+; r13 is the top; there is no tag sidecar and r15 is free.
 ; ==========================================================================
 
 ; Push a Value.
@@ -722,37 +689,6 @@ TAG_IO_WAIT  equ 8           ; payload = fd | (direction << 32) — async I/O se
 ; Peek at the top Value without popping.
 %macro VPEEK 1                  ; %1 = dest
     mov %1, [r13 - 8]
-%endmacro
-
-; --- (payload, tag) stack shims -------------------------------------------
-
-; Push from a split (payload, tag) pair.  %2 must not be rax.
-%macro VPUSH_VAL 2              ; %1 = payload (clobbered), %2 = tag (clobbered)
-    V_PACK %1, %2
-    mov [r13], %1
-    add r13, 8
-%endmacro
-
-; Pop into a split (payload, tag) pair.
-%macro VPOP_VAL 2               ; %1 = payload dest, %2 = tag dest
-    sub r13, 8
-    mov %1, [r13]
-    V_UNPACK %1, %2
-%endmacro
-
-; The fully-inline spellings of the two above.  V_PACK and V_UNPACK send their
-; cold arms to a helper in src/val.asm (see the comment on V_PACK in
-; value.inc); these expand every arm at the call site for profiled hot paths.
-%macro VPUSH_VAL_INLINE 2       ; %1 = payload (clobbered), %2 = tag (clobbered)
-    V_PACK_INLINE %1, %2
-    mov [r13], %1
-    add r13, 8
-%endmacro
-
-%macro VPOP_VAL_INLINE 2        ; %1 = payload dest, %2 = tag dest
-    sub r13, 8
-    mov %1, [r13]
-    V_UNPACK_INLINE %1, %2
 %endmacro
 
 ; Push a raw int64, boxing it when it falls outside the immediate range.
@@ -821,24 +757,21 @@ TAG_IO_WAIT  equ 8           ; payload = fd | (direction << 32) — async I/O se
 ; these symbols and must not also extern them).
 ; ==========================================================================
 
-; Fat return of None (immortal).  Clobbers rax.
+; Return None (immortal).  Clobbers rax.
 %macro RET_NONE 0
     lea rax, [rel none_singleton]
-    mov edx, TAG_PTR
 %endmacro
 
-; Fat return of a constant bool (immortal).
+; Return a constant bool (immortal).
 %macro RET_TRUE 0
     lea rax, [rel bool_true]
-    mov edx, TAG_PTR
 %endmacro
 
 %macro RET_FALSE 0
     lea rax, [rel bool_false]
-    mov edx, TAG_PTR
 %endmacro
 
-; Fat return of a bool from a 0/1 value already in rax (immortal).
+; Return a bool Value from a 0/1 value already in rax (immortal).
 %macro RET_BOOL_RAX 0
     lea rdx, [rel bool_false]
     test rax, rax
@@ -846,11 +779,10 @@ TAG_IO_WAIT  equ 8           ; payload = fd | (direction << 32) — async I/O se
     lea rdx, [rel bool_true]
 %%false:
     mov rax, rdx
-    mov edx, TAG_PTR
 %endmacro
 
 ; Compare a value against the None singleton; ZF is set when it is None.
-%macro IS_NONE 2                ; %1 = payload reg/mem, %2 = scratch reg
+%macro IS_NONE 2                ; %1 = Value reg/mem, %2 = scratch reg
     lea %2, [rel none_singleton]
     cmp %1, %2
 %endmacro
@@ -860,63 +792,15 @@ TAG_IO_WAIT  equ 8           ; payload = fd | (direction << 32) — async I/O se
     lea %1, [rel none_singleton]
 %endmacro
 
-; --- (payload, tag) refcounting and return helpers ------------------------
-; INCREF a fat value — only when the tag says the payload is refcounted.
-%macro INCREF_VAL 2             ; %1 = payload, %2 = tag reg
-    test %2, TAG_RC_BIT
-    jz %%skip
-    INCREF %1
-%%skip:
-%endmacro
-
-; DECREF a fat value.  Preserves all GPRs on fast path; clobbers rdi and
-; caller-saved regs when the object is freed.
-%macro DECREF_VAL 2             ; %1 = payload, %2 = tag reg
-    test %2, TAG_RC_BIT
-    jz %%skip
-    _DECREF_PTR_FAST %1, 0
-%%skip:
-%endmacro
-
-; NULL-safe DECREF_VAL.
-%macro XDECREF_VAL 2            ; %1 = payload, %2 = tag reg
-    test %2, TAG_RC_BIT
-    jz %%skip
-    test %1, %1
-    jz %%skip
-    _DECREF_PTR_FAST %1, 0
-%%skip:
-%endmacro
-
-; Fat return of NULL/error: (rax = 0, edx = TAG_NULL = 0).
+; Return NULL/error Value (rax = 0).
 %macro RET_NULL 0
     xor eax, eax
-    xor edx, edx
-%endmacro
-
-; Fat return tag for an inline integer; the caller sets rax.
-%macro RET_TAG_SMALLINT 0
-    mov edx, TAG_SMALLINT
 %endmacro
 
 ; Push one pointer Value as a single-argument array on the machine stack.
 %macro SPUSH_PTR 1              ; %1 = PyObject*
     sub rsp, 16                 ; one Value; 16 keeps rsp 16-byte aligned
     mov [rsp], %1
-%endmacro
-
-; ===== Fat result save/restore across DECREF calls =====
-; Save a fat (rax=payload, rdx=tag) result on the machine stack.
-; IMPORTANT: All rsp-relative addresses between SAVE and RESTORE need +16 offset.
-%macro SAVE_FAT_RESULT 0
-    push rdx                   ; save result tag
-    push rax                   ; save result payload
-%endmacro
-
-; Restore a fat (rax=payload, rdx=tag) result from the machine stack.
-%macro RESTORE_FAT_RESULT 0
-    pop rax                    ; restore result payload
-    pop rdx                    ; restore result tag
 %endmacro
 
 ; ==========================================================================
@@ -1238,53 +1122,58 @@ ASM_INIT
 ;; FLOAT_PAIR_OR_DEOPT label -- xmm0 = left, xmm1 = right, or jump to `label`
 ;;
 ;; Accepts a float on both sides, or a float on one side and an INTEGER
-;; IMMEDIATE on the other.  r9d/r8d are the left/right tags and rdi/rsi the
-;; payloads, as VPOP_VAL leaves them.
-;;
-;; Handles mixed float/int-immediate pairs directly (converting the int with
-;; cvtsi2sd) instead of falling back to the generic binary-op protocol.
+;; IMMEDIATE on the other.  rdi = left Value, rsi = right Value (preserved on
+;; deopt and match).  Clobbers rax only (plus xmm0/xmm1 on match).
 ;;
 ;; TWO INTEGERS ARE REFUSED.  That pair belongs to the integer opcode, and
 ;; answering it here would produce a float where Python produces an int.
-;;
-;; Safe in a specialized handler for the same reason the both-float form is:
-;; neither a TAG_FLOAT nor a TAG_SMALLINT immediate can be a heaptype
-;; instance, so no user __add__ on a float or int subclass is bypassed.
 ;; ============================================================================
 %macro FLOAT_PAIR_OR_DEOPT 1
-    cmp r9d, TAG_FLOAT
-    je %%left_float
-    cmp r9d, TAG_SMALLINT
-    jne %1
-    cmp r8d, TAG_FLOAT
-    jne %1                      ; int against a non-float: not this opcode
-    cvtsi2sd xmm0, rdi
-    movq xmm1, rsi
+    V_IS_FLOAT rdi, rax
+    jb %%left_float
+    V_IS_INT rdi, rax
+    jb %1
+    V_IS_FLOAT rsi, rax
+    jae %1                      ; int against non-float (including int+int)
+    mov rax, rdi
+    V_TO_I64 rax
+    cvtsi2sd xmm0, rax
+    mov rax, rsi
+    V_TO_F64 rax
+    movq xmm1, rax
     jmp %%ready
 %%left_float:
-    movq xmm0, rdi
-    cmp r8d, TAG_FLOAT
-    je %%right_float
-    cmp r8d, TAG_SMALLINT
-    jne %1
-    cvtsi2sd xmm1, rsi
+    V_IS_FLOAT rsi, rax
+    jb %%right_float
+    V_IS_INT rsi, rax
+    jb %1
+    mov rax, rdi
+    V_TO_F64 rax
+    movq xmm0, rax
+    mov rax, rsi
+    V_TO_I64 rax
+    cvtsi2sd xmm1, rax
     jmp %%ready
 %%right_float:
-    movq xmm1, rsi
+    mov rax, rdi
+    V_TO_F64 rax
+    movq xmm0, rax
+    mov rax, rsi
+    V_TO_F64 rax
+    movq xmm1, rax
 %%ready:
 %endmacro
 
 ;; ============================================================================
 ;; FLOAT_PAIR_OR_DEOPT_M label -- xmm0 = left, xmm1 = right, or jump to `label`
 ;;
-;; What FLOAT_PAIR_OR_DEOPT accepts, read STRAIGHT OFF THE STACK instead of out
-;; of the (payload, tag) pairs VPOP_VAL leaves behind.  Same rules: float
-;; against float, float against an integer immediate either way round, and two
-;; integers REFUSED, because that pair belongs to the integer opcode and
-;; answering it here would produce a float where Python produces an int.
+;; What FLOAT_PAIR_OR_DEOPT accepts, read STRAIGHT OFF THE STACK without
+;; popping first.  Same rules: float against float, float against an integer
+;; immediate either way round, and two integers REFUSED, because that pair
+;; belongs to the integer opcode and answering it here would produce a float
+;; where Python produces an int.
 ;;
-;; Classifies raw Values directly with V_IS_FLOAT and v_int_lo, avoiding the
-;; tag synthesis overhead of two V_UNPACKs.
+;; Classifies raw Values directly with V_IS_FLOAT and v_int_lo.
 ;;
 ;; Nothing is popped, so a handler using this has nothing to put back on its
 ;; deopt arm: it writes the generic opcode and re-dispatches with the stack as

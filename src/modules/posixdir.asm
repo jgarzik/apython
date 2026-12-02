@@ -48,7 +48,6 @@ extern dict_set
 extern dict_new
 extern dict_add_builtin_func
 extern exc_TypeError_type
-extern int_from_i64
 extern list_append
 extern list_new
 extern method_new
@@ -219,7 +218,6 @@ DEF_FUNC direntry_repr, DER_FRAME
     ; was usable and under APYTHON_MALLOC=libc was not: repr(entry) came back
     ; as an int holding the string's ADDRESS.  bytes_repr_impl carries a
     ; comment about the identical trap.
-    mov edx, TAG_PTR
     leave
     ret
 
@@ -545,8 +543,7 @@ END_FUNC direntry_m_is_junction
 DEF_FUNC direntry_m_inode
     mov rdi, [rdi]
     mov rdi, [rdi + PyDirEntryObject.de_ino]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 END_FUNC direntry_m_inode
@@ -580,7 +577,6 @@ DEF_FUNC direntry_m_stat, DMS_FRAME
     jnz .dms_err
     lea rdi, [rbp - DMS_BUF]
     call posix_stat_result
-    V_PACK rax, rdx
     leave
     ret
 .dms_err:
@@ -810,7 +806,6 @@ DEF_FUNC posix_scandir, PSD_FRAME
     mov [rbp - PSD_ISBYTES], rcx    ; a bytes path gets bytes names and paths
     jmp .psd_prefix
 .psd_int_fd:
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .psd_fail
     mov [rbp - PSD_DIRFD], rax

@@ -23,7 +23,6 @@ extern exc_OverflowError_type
 extern exc_TypeError_type
 extern exc_ValueError_type
 extern int_fits_i64
-extern int_from_i64
 extern int_to_i64
 extern list_type
 extern math_bind_kw_named
@@ -45,7 +44,6 @@ section .text
 ;; Converts an index-like object to signed 64-bit integer (Py_ssize_t).
 ;; ============================================================================
 DEF_FUNC_LOCAL bs_as_ssize
-    V_UNPACK rdi, rdx
     call obj_as_index                   ; err: checked via current_exception below
     cmp rax, -1
     jne .ok
@@ -77,12 +75,10 @@ DEF_FUNC_LOCAL bs_get_len, BGL_FRAME
     ERR_NULL .fail
     mov [rbp - BGL_RES], rax
     mov rdi, rax
-    V_UNPACK rdi, rdx
     call int_fits_i64
     test eax, eax
     jz .ovf
     mov rdi, [rbp - BGL_RES]
-    V_UNPACK rdi, rdx
     call int_to_i64
     push rax
     sub rsp, 8
@@ -164,8 +160,7 @@ DEF_FUNC_LOCAL bs_getitem, BGI_FRAME
     push r8
     sub rsp, 8
     mov rdi, [rbp - BGI_MID]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - BGI_IDX], rax
     add rsp, 8
     pop r8
@@ -495,8 +490,7 @@ DEF_FUNC_LOCAL bs_bisect_common, BBC_FRAME
     call bs_search
     ERR_M1 .fail
     mov rdi, rax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 .fail:
@@ -582,8 +576,7 @@ DEF_FUNC_LOCAL bs_insort_common, BIC_FRAME
     mov [rbp - BIC_METH], rax
 
     mov rdi, [rbp - BIC_IDX]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - BIC_ARG0], rax
     mov rax, [rbp - BIC_OUT1]
     mov [rbp - BIC_ARG1], rax

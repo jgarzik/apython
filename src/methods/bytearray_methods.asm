@@ -408,7 +408,6 @@ DEF_FUNC bytearray_dunder_len
     mov rdi, [rdi]
     mov rax, [rdi + PyByteArrayObject.ob_size]
     V_PACK_I64 rax, rcx
-    mov edx, TAG_PTR
     leave
     ret
 .badl_bad:
@@ -429,7 +428,6 @@ DEF_FUNC bytearray_dunder_iter
     jz .badi_bad
     mov rdi, [rdi]
     call bytearray_tp_iter
-    mov edx, TAG_PTR
     leave
     ret
 .badi_bad:
@@ -451,7 +449,6 @@ DEF_FUNC bytearray_dunder_getitem
     mov rsi, [rdi + 8]
     mov rdi, [rdi]
     call bytearray_subscript  ; err: its 0 is this method's own answer
-    mov edx, TAG_PTR
     leave
     ret
 .badg_bad:
@@ -476,7 +473,6 @@ DEF_FUNC bytearray_dunder_setitem
     call bytearray_ass_subscript
     ERR_M1 .bads_fail
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
     ret
 .bads_bad:
@@ -502,7 +498,6 @@ DEF_FUNC bytearray_dunder_delitem
     call bytearray_ass_subscript
     ERR_M1 .badd_fail
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
     ret
 .badd_bad:
@@ -534,7 +529,6 @@ DEF_FUNC bytearray_dunder_contains
     lea rax, [rel bool_false]
 .badc_out:
     INCREF rax
-    mov edx, TAG_PTR
     leave
     ret
 .badc_bad:
@@ -779,10 +773,8 @@ DEF_FUNC bytearray_method_reduce, BRD_FRAME
     call ir_reduce_tuple
     test rax, rax
     jz .brd_failed
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .brd_drop_args:

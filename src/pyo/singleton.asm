@@ -228,7 +228,6 @@ DEF_FUNC bool_getattr
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .real:
@@ -241,47 +240,38 @@ DEF_FUNC bool_getattr
     lea rax, [rel bool_true]
     cmp rbx, rax
     je .real_one
-    xor eax, eax              ; False.real = 0
-    RET_TAG_SMALLINT
+    mov rax, V_INT(0)
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 .real_one:
-    mov eax, 1
-    RET_TAG_SMALLINT
+    mov rax, V_INT(1)
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 .real_tag_bool:
     mov rax, rbx               ; 0 or 1
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .imag:
     ; True.imag -> 0, False.imag -> 0 (as SmallInt)
-    xor eax, eax
-    RET_TAG_SMALLINT
+    mov rax, V_INT(0)
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .denominator:
-    mov eax, 1
-    RET_TAG_SMALLINT
+    mov rax, V_INT(1)
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC bool_getattr
 
@@ -494,7 +484,6 @@ DEF_FUNC singleton_type_call
     test rdx, rdx
     jnz .stc_takes_none
     INCREF rax
-    mov edx, TAG_PTR
     leave
     ret
 .stc_takes_none:

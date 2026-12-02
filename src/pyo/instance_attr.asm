@@ -143,11 +143,8 @@ DEF_FUNC instance_getattr, IGA_FRAME
     jz .iga_default
     lea rsi, [rel ig_getattribute_name]
     call dunder_lookup
-    V_UNPACK rax, rdx
-    test edx, edx
-    jz .iga_default
-    cmp edx, TAG_PTR
-    jne .iga_default
+    V_TEST_PTR rax, rdx
+    ja .iga_default
     mov rcx, [rax + PyObject.ob_type]
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
     jz .iga_drop_call
@@ -166,13 +163,10 @@ DEF_FUNC instance_getattr, IGA_FRAME
     mov rdi, [rbp - IGA_SELF]
     mov rsi, [rbp - IGA_NAME]
     lea rdx, [rel ig_getattribute_name]
-    mov ecx, TAG_PTR
-    call dunder_call_2          ; a (payload, tag) pair, not a Value  ; err: 0, absent or raised, is tested below
-    V_UNPACK rax, rdx
-    test edx, edx
+    call dunder_call_2          ; err: 0, absent or raised, is tested below
+    test rax, rax
     jz .iga_raised
     leave
-    V_PACK rax, rdx
     ret
 .iga_raised:
     ; Whatever __getattribute__ raised is the answer, including a KeyError or
@@ -539,11 +533,8 @@ DEF_FUNC type_refresh_attr_flags
 
     lea rsi, [rel ig_getattribute_name]
     call dunder_lookup
-    V_UNPACK rax, rdx
-    test edx, edx
-    jz .trg_clear               ; nothing in the MRO at all
-    cmp edx, TAG_PTR
-    jne .trg_clear
+    V_TEST_PTR rax, rdx
+    ja .trg_clear               ; nothing in the MRO, or not a pointer
     mov rcx, [rax + PyObject.ob_type]
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
     jz .trg_drop_set
@@ -713,8 +704,7 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     mov rsi, r12
     call dict_get
     ERR_DICT_GET .getattr_unwind
-    V_UNPACK rax, rdx           ; dict_get returns a Value
-    test edx, edx
+    test rax, rax
     jnz .found_inst
 
 .check_type_dict:
@@ -728,9 +718,10 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     mov [rbp - IG_ORIGIN], rdi
     mov rsi, r12
     extern type_lookup_cached
-    call type_lookup_cached             ; rax/edx = value, rcx = the owner
-    test edx, edx
+    call type_lookup_cached             ; rax = owned Value (or 0), rcx = the owner
+    test rax, rax
     jnz .found_type
+.ig_mro_miss:
 
     ; Nothing in the MRO.  On the descriptor-first order that leaves the
     ; instance dict still unread.
@@ -743,8 +734,7 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     mov rsi, [rbp - IG_NAME]
     call dict_get
     ERR_DICT_GET .getattr_unwind
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jnz .found_inst
     jmp .not_found
 
@@ -765,14 +755,13 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .found_type:
-    ; type_lookup_cached returns an owned reference; park TAG_PTR in IG_HELD
+    ; type_lookup_cached returns an owned Value; park pointers in IG_HELD
     ; so every exit releases it automatically via IG_RELEASE_HELD.
-    cmp rdx, TAG_PTR
-    jne .ft_check_descr
+    V_TEST_PTR rax, rdx
+    ja .ft_check_descr
     mov [rbp - IG_HELD], rax
 .ft_check_descr:
     ; On the descriptor-first order the instance dict has not been consulted
@@ -780,15 +769,13 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     cmp qword [rbp - IG_DESCR1], 0
     je .found_type_dispatch
     mov qword [rbp - IG_DESCR1], 0      ; ask once
-    ; rax/rdx are an unpacked (payload, tag) pair here, not a Value: only a
-    ; TAG_PTR payload is an address, and only an address can be a descriptor.
-    cmp rdx, TAG_PTR
-    jne .ft_beaten_by_inst
+    V_TEST_PTR rax, rdx
+    ja .ft_beaten_by_inst
     push rax
-    push rdx
+    sub rsp, 8
     mov rdi, rax
     call attr_is_data_descr
-    pop rdx
+    add rsp, 8
     pop rdi
     test eax, eax
     mov rax, rdi
@@ -797,20 +784,19 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     ; Not one.  If the instance has the name, that is the answer.
     ; IG_HELD already holds our owned ref across the instance dict lookup.
     push rax
-    push rdx
+    sub rsp, 8
     LOAD_INST_DICT rdi, rbx, .ft_no_inst
     test rdi, rdi
     jz .ft_no_inst
     mov rsi, [rbp - IG_NAME]
     call dict_get
     ERR_DICT_GET .ig_dict_raised
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .ft_no_inst
     add rsp, 16                         ; drop the saved type-dict answer
     jmp .found_inst
 .ft_no_inst:
-    pop rdx
+    add rsp, 8
     pop rax
 
 .found_type_dispatch:
@@ -819,10 +805,9 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     ; for LOAD_ATTR to unwrap, since LOAD_ATTR knows the push convention.
     ; Member descriptors (slots) read from fixed instance offset.
     ; Regular callables are bound to the instance.
-    mov r13, rax                ; r13 = attr (borrowed ref from dict_get)
-    mov r12, rdx                ; r12 = attr tag (name no longer needed)
-    cmp r12, TAG_PTR
-    jne .found_type_raw         ; non-pointer — return as-is
+    mov r13, rax                ; r13 = attr Value (borrowed via IG_HELD)
+    V_TEST_PTR r13, rdx
+    ja .found_type_raw          ; non-pointer — return as-is
 
     mov rcx, [rax + PyObject.ob_type]
 
@@ -882,13 +867,11 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     mov qword [rcx], 2          ; "a function, not bound"
     mov rax, r13
     INCREF rax
-    mov edx, TAG_PTR
     IG_RELEASE_HELD
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .bind_method_wrapped:
@@ -897,13 +880,11 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     mov rsi, rbx                ; self (instance)
     call method_new
     ; rax = bound method (method_new INCREFs func and self)
-    mov edx, TAG_PTR
     IG_RELEASE_HELD
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .found_slot:
@@ -934,13 +915,11 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     lea rax, [rel none_singleton]
 .found_slot_value:
     INCREF_V rax, rdx
-    V_UNPACK rax, rdx
     IG_RELEASE_HELD
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .found_getset:
@@ -951,15 +930,12 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     extern getset_descr_get
     call getset_descr_get       ; err: its 0, exception pending, is ours
     test rax, rax
-    jnz .getset_value
+    jnz .getset_result
     cmp qword [gs:ThreadState.attr_error_pending], 0
-    je .getset_value
+    je .getset_result
     mov rdi, rbx
     mov rsi, [rbp - IG_NAME]
     call attr_getattr_hook
-    jmp .getset_result
-.getset_value:
-    V_UNPACK rax, rdx
 .getset_result:
     mov rcx, [rbp - IG_WHERE]
     test rcx, rcx
@@ -971,20 +947,17 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .found_type_raw:
     ; Not callable, SmallInt, or descriptor — INCREF and return
-    INCREF_VAL r13, r12         ; tag-aware INCREF
+    INCREF_V r13, r12
     mov rax, r13
-    mov rdx, r12                ; restore tag from dict_get
     IG_RELEASE_HELD
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .slot_not_set:
@@ -1032,13 +1005,11 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     call obj_generic_attr
     test rax, rax
     jz .ig_ask_getattr
-    mov edx, TAG_PTR
     IG_RELEASE_HELD
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .ig_ask_getattr:
@@ -1059,18 +1030,15 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     mov rdi, rbx
     mov rsi, [rbp - IG_NAME]    ; the attribute name str
     lea rdx, [rel ig_getattr_name]
-    mov ecx, TAG_PTR
     extern dunder_call_2
     call dunder_call_2          ; err: 0, absent or raised, goes to .getattr_raised
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .getattr_raised          ; the slot is present, so NULL means it raised
     IG_RELEASE_HELD
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .getattr_raised:
@@ -1132,8 +1100,7 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     GETATTR_HOOK_SKIP .ig_base_ok
     ERR_PENDING .getattr_unwind
 .ig_base_ok:
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .no_base_getattr
     ; It hands back an *unbound* builtin -- its own instances reach it through
     ; LOAD_ATTR's method form -- so bind it here, where the caller is about to
@@ -1144,11 +1111,11 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     ; func_kind says FUNCTION and builtin_should_bind would decline it.  It is
     ; a method of that base by construction -- bytes.decode reached from a
     ; bytes subclass -- so the question does not arise.
-    cmp edx, TAG_PTR
-    jne .base_getattr_done
+    V_TEST_PTR rax, rdx
+    ja .base_getattr_done
     mov rcx, [rax + PyObject.ob_type]
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
-    jz .base_getattr_ptr
+    jz .base_getattr_done
     mov rdi, rax
     mov rsi, rbx
     push rax
@@ -1157,15 +1124,12 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     pop rdi
     call obj_decref
     mov rax, r13
-.base_getattr_ptr:
-    mov edx, TAG_PTR
 .base_getattr_done:
     IG_RELEASE_HELD
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .no_base_getattr:
@@ -1175,7 +1139,6 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 .ig_dict_raised:                ; the instance dict could not be searched
     add rsp, 16                 ; the saved type-dict answer; IG_HELD has it
@@ -1184,7 +1147,7 @@ END_FUNC instance_getattr_default
 
 ;; ============================================================================
 ;; attr_getattr_hook(rdi = the object, rsi = the name str)
-;;   -> rax = payload, edx = tag; edx == 0 means the exception is still pending
+;;   -> rax = Value; 0 means the exception is still pending
 ;;
 ;; Offer a FAILED lookup to __getattr__.  instance_getattr asks the hook at
 ;; .ig_ask_getattr when the search found nothing, but a search that found the
@@ -1252,10 +1215,8 @@ DEF_FUNC attr_getattr_hook, AGH_FRAME
     mov rdi, [rbp - AGH_OBJ]
     mov rsi, [rbp - AGH_NAME]
     lea rdx, [rel ig_getattr_name]
-    mov ecx, TAG_PTR
     call dunder_call_2          ; err: 0, absent or raised, falls through `jnz .agh_out`
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jnz .agh_out
 
     ; The hook raised in its turn.  An AttributeError from it is still the
@@ -1272,7 +1233,6 @@ DEF_FUNC attr_getattr_hook, AGH_FRAME
     mov qword [gs:ThreadState.attr_error_pending], 1
 .agh_zero:
     xor eax, eax
-    xor edx, edx
 .agh_out:
     pop rbx
     leave
@@ -1280,7 +1240,6 @@ DEF_FUNC attr_getattr_hook, AGH_FRAME
 
 .agh_no:
     xor eax, eax
-    xor edx, edx
     pop rbx
     leave
     ret
@@ -1321,15 +1280,13 @@ DEF_FUNC instance_setattr
     ; reference is borrowed the same way.
     mov rdi, rax
     mov rsi, r12                ; name
-    call type_lookup_cached     ; rax = payload (owned), edx = tag
+    call type_lookup_cached     ; rax = owned Value (or 0)
+    V_TEST_PTR rax, rdx
+    ja .sa_no_slot
     mov r9, rax
-    test edx, edx
-    jz .sa_no_slot
 
 .sa_found_type:
-    ; Check if it's a member descriptor (r9 = owned value if TAG_PTR)
-    cmp edx, TAG_PTR
-    jne .sa_no_slot
+    ; Check if it's a member descriptor (r9 = owned heap pointer)
     mov r14, r9                 ; keep owned descriptor in callee-saved r14
     extern member_descr_type
     lea rcx, [rel member_descr_type]

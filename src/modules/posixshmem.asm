@@ -23,7 +23,6 @@ extern gil_drop
 extern gil_take
 extern gil_threaded
 extern int_fits_i64
-extern int_from_i64
 extern int_is_integer
 extern math_bind_kw_named
 extern module_new
@@ -89,19 +88,16 @@ END_FUNC psh_str_arg
 ;; ============================================================================
 DEF_FUNC_LOCAL psh_int_arg, 8           ; + 1 push = 16-aligned
     push rdi
-    V_UNPACK rdi, rdx
     call int_is_integer
     test eax, eax
     jz .bad
     pop rdi
     push rdi
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fail
     pop rdi
     push rax
     sub rsp, 8
-    V_UNPACK rdi, rdx
     call int_fits_i64
     add rsp, 8
     test eax, eax
@@ -230,8 +226,7 @@ DEF_FUNC_LOCAL psh_shm_open, PSO_FRAME
 
 .open_ok:
     movsxd rdi, dword [rbp - PSO_FD]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop rbx
     leave
     ret

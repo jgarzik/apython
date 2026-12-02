@@ -65,7 +65,6 @@ extern dict_set
 extern module_new
 extern str_from_cstr_heap
 extern obj_decref
-extern int_from_i64
 extern builtin_func_new
 extern bytes_new
 extern bytes_from_data
@@ -290,7 +289,6 @@ END_FUNC ssl_handle_alloc
 ;; Fails: -1
 ;; ============================================================================
 DEF_FUNC_BARE ssl_val_int
-    V_UNPACK rdi, rdx
     sub rsp, 8                  ; a call, so the refusal can be seen
     call obj_as_index           ; err: its -1 and its exception are this one's
     add rsp, 8
@@ -678,8 +676,7 @@ DEF_FUNC_LOCAL ssl_call, SC_FRAME
 .sc_ret_l:
     mov rdi, [rbp - SC_RET]
 .sc_ret_int:
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     jmp .sc_finish
 .sc_ret_none:
     LOAD_NONE rax
@@ -759,7 +756,6 @@ DEF_FUNC_LOCAL ssl_call, SC_FRAME
     call ap_free
 .sc_done:
     mov rax, [rbp - SC_VAL]
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
@@ -828,8 +824,7 @@ END_FUNC ssl_call
 ;; ============================================================================
 DEF_FUNC ssl_errno
     mov rdi, [gs:ThreadState.ssl_last_errno]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 END_FUNC ssl_errno
@@ -1218,7 +1213,6 @@ DEF_FUNC ssl_keylog_drain, KD_FRAME
     mov rdi, [rbp - KD_BUF]
     call free wrt ..plt
     mov rax, [rbp - KD_OBJ]
-    mov edx, TAG_PTR
     leave
     ret
 .kd_unlock_empty:
@@ -1226,7 +1220,6 @@ DEF_FUNC ssl_keylog_drain, KD_FRAME
     call pthread_mutex_unlock wrt ..plt
     xor edi, edi
     call bytes_new
-    mov edx, TAG_PTR
     leave
     ret
 END_FUNC ssl_keylog_drain

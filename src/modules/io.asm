@@ -235,7 +235,6 @@ DEF_FUNC io_text_encoding_fn
     je .te_default
     mov rdi, rax
     call obj_incref
-    mov edx, TAG_PTR
     leave
     ret
 .te_default:
@@ -246,7 +245,6 @@ DEF_FUNC io_text_encoding_fn
     CSTRING rdi, "utf-8"
 .te_ret_cstr:
     call str_from_cstr_heap
-    mov edx, TAG_PTR
     leave
     ret
 .te_argerr:
@@ -1139,13 +1137,11 @@ DEF_FUNC fileio_init_fn, FI_FRAME
     ; the way CPython's does not -- CPython keeps it True and demands the
     ; caller say otherwise, so match that and only honour an explicit False.
     mov rdi, [rbp - FI_FILE]
-    V_UNPACK rdi, rdx
     call int_is_integer
     test eax, eax
     jz .fi_open_path
 
     mov rdi, [rbp - FI_FILE]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fi_path_refused     ; the mode string is this frame's to drop
     test rax, rax
@@ -1271,7 +1267,6 @@ DEF_FUNC fileio_init_fn, FI_FRAME
     mov rdi, rax
     call obj_incref
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
     ret
 
@@ -1381,7 +1376,6 @@ DEF_FUNC fileio_read_fn, FR_FRAME
     je .fr_have_size
     push rsi
     mov rdi, rcx
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fail
     pop rsi
@@ -1416,7 +1410,6 @@ DEF_FUNC fileio_read_fn, FR_FRAME
     mov rdi, [rbp - FR_BUF]
     call ap_free
     pop rax
-    mov edx, TAG_PTR
     leave
     ret
 
@@ -1424,14 +1417,12 @@ DEF_FUNC fileio_read_fn, FR_FRAME
     xor edi, edi
     xor esi, esi
     call bytes_from_data
-    mov edx, TAG_PTR
     leave
     ret
 
 .fr_readall:
     mov rdi, [rbp - FR_SELF]
     call fileio_readall_impl    ; err: its 0 is this method's own
-    mov edx, TAG_PTR
     leave
     ret
 
@@ -1462,7 +1453,6 @@ DEF_FUNC fileio_read_fn, FR_FRAME
     mov rdi, rax
     call obj_incref
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
     ret
 .fr_nomem:
@@ -1653,7 +1643,6 @@ DEF_FUNC fileio_readall_fn
     call fileio_check
     ERR_M1 .fail
     call fileio_readall_impl    ; err: its 0 is this method's own
-    mov edx, TAG_PTR
     leave
     ret
 .fral_argerr:
@@ -1732,7 +1721,6 @@ DEF_FUNC fileio_readinto_fn, FRI_FRAME
     mov rdi, rax
     call obj_incref
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
     ret
 .fri_not_readable:
@@ -1867,7 +1855,6 @@ DEF_FUNC fileio_write_fn, FW_FRAME
     mov rdi, rax
     call obj_incref
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
     ret
 .fw_not_writable:
@@ -1902,7 +1889,6 @@ DEF_FUNC fileio_seek_fn, FS_FRAME
     push rdi
     push rsi
     mov rdi, [rdi + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fail
     mov [rbp - FS_POS], rax
@@ -1912,7 +1898,6 @@ DEF_FUNC fileio_seek_fn, FS_FRAME
     cmp rsi, 3
     jl .fs_have_whence
     mov rdi, [rdi + 16]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fail
     mov r8, rax
@@ -2003,7 +1988,6 @@ DEF_FUNC fileio_truncate_fn, FT_FRAME
     cmp rcx, rax
     je .ftr_have_size
     mov rdi, rcx
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .idx_fail
     mov [rbp - FT_SIZE], rax
@@ -2099,7 +2083,6 @@ DEF_FUNC fileio_close_fn, FC_FRAME
     mov rdi, rax
     call obj_incref
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
     ret
 .fc_argerr:
@@ -2125,7 +2108,6 @@ DEF_FUNC fileio_flush_fn
     mov rdi, rax
     call obj_incref
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
     ret
 .ffl_argerr:
@@ -2147,7 +2129,6 @@ DEF_FUNC bytesio_flush_fn
     mov rdi, rax
     call obj_incref
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
     ret
 .bfl_argerr:
@@ -2200,7 +2181,6 @@ DEF_FUNC fileio_isatty_fn, FIT_FRAME
     lea rax, [rel bool_false]
 .fit_out:
     INCREF rax
-    mov edx, TAG_PTR
     leave
     ret
 .fit_argerr:
@@ -2228,7 +2208,6 @@ DEF_FUNC %1
     lea rax, [rel bool_false]
 %%out:
     INCREF rax
-    mov edx, TAG_PTR
     leave
     ret
 %%argerr:
@@ -2276,7 +2255,6 @@ DEF_FUNC fileio_seekable_fn
     lea rax, [rel bool_false]
 .fsk_out:
     INCREF rax
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -2304,7 +2282,6 @@ DEF_FUNC fileio_enter_fn
     ERR_M1 .fail
     call obj_incref
     mov rax, rdi
-    mov edx, TAG_PTR
     leave
     ret
 .fen_argerr:
@@ -2382,13 +2359,11 @@ DEF_FUNC fileio_repr_fn, FRP_FRAME
     ERR_NULL .fail
 
     mov rax, [rbp - FRP_PARTS]
-    mov edx, TAG_PTR
     leave
     ret
 .frp_closed:
     lea rdi, [rel im_repr_closed]
     call str_from_cstr_heap
-    mov edx, TAG_PTR
     leave
     ret
 .frp_argerr:
@@ -2526,7 +2501,6 @@ DEF_FUNC fileio_mode_get_fn
     jz .fmg_argerr
     mov rdi, [rdi]
     call fileio_mode_str
-    mov edx, TAG_PTR
     leave
     ret
 .fmg_argerr:
@@ -2550,7 +2524,6 @@ DEF_FUNC fileio_closed_get_fn
     lea rax, [rel bool_true]
 .fcg_out:
     INCREF rax
-    mov edx, TAG_PTR
     leave
     ret
 .fcg_argerr:
@@ -2770,7 +2743,6 @@ DEF_FUNC iobase_enter_fn, IBE_FRAME
 .ibe_ok:
     mov rax, [rbp - IBE_SELF]
     INCREF_V rax, rcx
-    mov edx, TAG_PTR
     leave
     ret
 .ibe_closed:
@@ -2828,7 +2800,6 @@ DEF_FUNC iobase_exit_fn
     DECREF_V rdi, rcx           ; whatever close() answered is discarded
 .ibx_none:
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
     ret
 .ibx_maybe_raised:
@@ -2888,7 +2859,6 @@ DEF_FUNC io_add_property, IAP_FRAME
     lea rsi, [rbp - IAP_ARG]
     mov edx, 1
     call property_construct     ; err: one positional and no keywords, which it never refuses
-    V_UNPACK rax, rdx
     mov [rbp - IAP_PROP], rax
 
     mov rdi, [rbp - IAP_ARG]

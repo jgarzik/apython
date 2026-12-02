@@ -37,7 +37,6 @@ extern builtin_func_new
 extern bytes_new
 extern bytes_type
 extern float_from_f64
-extern int_from_i64
 extern obj_as_index
 extern exc_TypeError_type
 extern exc_ValueError_type
@@ -107,7 +106,6 @@ END_FUNC rc_handle_at
 RSA_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 DEF_FUNC_LOCAL rc_state_arg, RSA_FRAME
     mov rdi, [rdi + rsi*8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .rsa_fail
     mov rdi, rax
@@ -187,8 +185,7 @@ DEF_FUNC rc_new, RN_FRAME
     mov [rdx + rcx*8], rbx
     RT_UNLOCK_GATED rc_handle_lock
     mov rdi, rcx
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop rbx
     leave
     ret
@@ -215,7 +212,6 @@ DEF_FUNC rc_free, RF_FRAME
     cmp rsi, 1
     jne .rf_arity
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .idx_fail
     mov [rbp - RF_IDX], rax
@@ -244,7 +240,6 @@ DEF_FUNC rc_free, RF_FRAME
 .rf_done:
     RET_NONE
     leave
-    V_PACK rax, rdx
     ret
 .rf_arity:
     SET_EXC exc_TypeError_type, "free() takes exactly one argument"
@@ -403,8 +398,7 @@ DEF_FUNC rc_genrand_fn
     mov rdi, rax
     call rc_genrand
     mov edi, eax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
 .rgf_fail:
     leave
     ret
@@ -445,7 +439,6 @@ DEF_FUNC rc_random, RR_FRAME
     addsd xmm0, xmm1
     mulsd xmm0, [rel rc_inv_2_53]
     call float_from_f64
-    V_PACK rax, rdx
 .rr_fail:
     pop rbx
     leave
@@ -476,7 +469,6 @@ DEF_FUNC rc_bits, RI_FRAME
     mov rdi, [rdi + 8]
     push rax
     sub rsp, 8
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .ri_fail
     add rsp, 8
@@ -497,15 +489,13 @@ DEF_FUNC rc_bits, RI_FRAME
     add ecx, 32
     shr eax, cl
     mov edi, eax
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx
     ret
 .ri_zero:
     xor edi, edi
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx
     ret
 .ri_negative:
     FAIL exc_ValueError_type, "number of bits must be non-negative", .ri_fail
@@ -550,7 +540,6 @@ DEF_FUNC rc_words, RW_FRAME
     ERR_NULL .rw_fail
     mov [rbp - RW_ST], rax
     mov rdi, [rbx + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .rw_fail
     test rax, rax
@@ -603,10 +592,8 @@ DEF_FUNC rc_words, RW_FRAME
     jmp .rw_loop
 .rw_done:
     mov rax, [rbp - RW_OUT]
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .rw_empty:
@@ -614,10 +601,8 @@ DEF_FUNC rc_words, RW_FRAME
     call bytes_new
     test rax, rax
     jz .rw_oom
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .rw_negative:
     FAIL exc_ValueError_type, "number of bits must be non-negative", .rw_fail
@@ -709,7 +694,6 @@ DEF_FUNC rc_seed_words, RS_FRAME
     mov rsi, [rdx + rsi*8]
     push rax
     mov rdi, rsi
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .rs_fail_pushed
     mov edx, eax
@@ -773,7 +757,6 @@ DEF_FUNC rc_seed_words, RS_FRAME
     RET_NONE
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .rs_type:
@@ -822,10 +805,8 @@ DEF_FUNC rc_getstate, RG_FRAME
     jnz .rgs_copy
     mov rdx, [rbx + MTState.mti]
     mov [rdi], edx
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .rgs_arity:
     FAIL exc_TypeError_type, "getstate() takes exactly one argument", .rgs_fail
@@ -886,7 +867,6 @@ DEF_FUNC rc_setstate, RT_FRAME
     RET_NONE
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .rss_value:

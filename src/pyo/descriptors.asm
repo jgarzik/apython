@@ -79,7 +79,6 @@ DEF_FUNC staticmethod_construct, 8            ; 1 pushes, so rsp is 16-aligned
     call gc_track
     pop rax
 
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -204,7 +203,6 @@ DEF_FUNC classmethod_construct, 8            ; 1 pushes, so rsp is 16-aligned
     call gc_track
     pop rax
 
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -493,7 +491,6 @@ DEF_FUNC property_construct, PC_FRAME
     call gc_track
 
     mov rax, rbx
-    mov edx, TAG_PTR
 
     add rsp, 32                 ; the four collected arguments
     pop r14
@@ -580,7 +577,6 @@ DEF_FUNC property_dunder_set_name, PSN_FRAME
     xor eax, eax
     RET_NONE
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .psn_kw_err:
     mov qword [gs:ThreadState.kw_names_pending], 0
@@ -725,10 +721,10 @@ DEF_FUNC_LOCAL property_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
 END_FUNC property_dealloc
 
 ;; ============================================================================
-;; property_descr_get(PyPropertyObject *prop, PyObject *obj) -> PyObject*
+;; property_descr_get(PyPropertyObject *prop, PyObject *obj) -> Value
 ;; Called by LOAD_ATTR when a property is found in the type dict.
-;; Invokes prop.fget(obj). Returns result (owned ref), as the (rax, edx) pair;
-;; (0, 0) with the exception pending when the getter raised or there is none.
+;; Invokes prop.fget(obj). Returns result (owned Value), or 0 with the
+;; exception pending when the getter raised or there is none.
 ;; Fails: 0
 ;; ============================================================================
 DEF_FUNC property_descr_get
@@ -752,7 +748,6 @@ DEF_FUNC property_descr_get
     mov edx, 1
     call obj_call_n             ; err: 0 goes to the caller as it stands
     add rsp, 16
-    V_UNPACK rax, rdx           ; the pair the callers of this expect
 
     pop r12
     pop rbx
@@ -764,7 +759,7 @@ DEF_FUNC property_descr_get
     mov rsi, r12
     lea rdx, [rel prop_msg_getter]
     call property_set_no_accessor
-    RET_NULL
+    xor eax, eax
     pop r12
     pop rbx
     leave
@@ -1018,7 +1013,6 @@ DEF_FUNC mappingproxy_construct, MPC_FRAME
     mov rdi, [rdi + PyMappingProxyObject.mp_mapping]
 .mpc_wrap:
     call mappingproxy_new
-    mov edx, TAG_PTR            ; a constructor returns the (payload, tag) pair
     leave
     ret
 .mpc_error:
@@ -1245,9 +1239,8 @@ DEF_FUNC mappingproxy_getattr, MPG_FRAME
     push rdi
     mov rdi, rax
     call dict_get_mro
-    V_UNPACK rax, rdx
     pop rdi
-    test edx, edx
+    test rax, rax
     jz .mpg_none
     ; bind it to the wrapped dict, so proxy.keys() reads the dict
     extern method_new
@@ -1259,7 +1252,6 @@ DEF_FUNC mappingproxy_getattr, MPG_FRAME
     push rax
     call obj_decref
     pop rax
-    mov edx, TAG_PTR
     leave
     ret
 .mpg_none:
@@ -1363,9 +1355,7 @@ DEF_FUNC_LOCAL getset_descr_getattr, GDA_FRAME
     push rax
     call obj_incref
     pop rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .gda_qualname:
@@ -1390,9 +1380,7 @@ DEF_FUNC_LOCAL getset_descr_getattr, GDA_FRAME
     call rbt_append_cstr
     TS_LEA rdi, ts_errbuf
     call str_from_cstr
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .gda_objclass:
@@ -1404,9 +1392,7 @@ DEF_FUNC_LOCAL getset_descr_getattr, GDA_FRAME
     push rax
     call obj_incref
     pop rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC getset_descr_getattr
 
@@ -1475,9 +1461,7 @@ DEF_FUNC getset_descr_dunder_get
     ret
 .gdg_self:
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .gdg_bad:
     SET_EXC exc_TypeError_type, "expected 1 or 2 arguments"
@@ -1499,9 +1483,7 @@ DEF_FUNC getset_descr_dunder_set
     extern none_singleton
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .gds_bad:
     SET_EXC exc_TypeError_type, "expected 2 arguments"
@@ -1528,9 +1510,7 @@ DEF_FUNC getset_descr_dunder_delete
     ERR_M1 .gdd_fail
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .gdd_bad:
     SET_EXC exc_TypeError_type, "expected 1 argument"
@@ -2001,9 +1981,7 @@ DEF_FUNC_LOCAL member_descr_getattr, MDA_FRAME
     push rax
     call obj_incref
     pop rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .mda_qualname:
@@ -2028,9 +2006,7 @@ DEF_FUNC_LOCAL member_descr_getattr, MDA_FRAME
     call rbt_append_cstr
     TS_LEA rdi, ts_errbuf
     call str_from_cstr
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .mda_objclass:
@@ -2042,9 +2018,7 @@ DEF_FUNC_LOCAL member_descr_getattr, MDA_FRAME
     push rax
     call obj_incref
     pop rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC member_descr_getattr
 
@@ -2074,9 +2048,7 @@ DEF_FUNC member_descr_dunder_get
     cmp rcx, 3
     jl .mdg_none_none
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .mdg_go:
     mov rdi, rax
@@ -2111,7 +2083,6 @@ DEF_FUNC member_descr_dunder_set
     ERR_M1 .mds_fail
     RET_NONE
     leave
-    V_PACK rax, rdx
     ret
 .mds_bad:
     SET_EXC exc_TypeError_type, "expected 2 arguments"
@@ -2140,7 +2111,6 @@ DEF_FUNC member_descr_dunder_delete
     ERR_M1 .mdd_fail
     RET_NONE
     leave
-    V_PACK rax, rdx
     ret
 .mdd_bad:
     SET_EXC exc_TypeError_type, "expected 1 argument"
@@ -2460,8 +2430,7 @@ DEF_FUNC property_dunder_get
     jz .pdg2_self
     mov rdi, rax
     mov rsi, rdx
-    call property_descr_get     ; err: (0, 0) packs to the 0 this __get__ answers
-    V_PACK rax, rdx
+    call property_descr_get     ; err: 0 is what this __get__ answers
     leave
     ret
 .pdg2_self:
@@ -2513,8 +2482,7 @@ DEF_FUNC property_dunder_delete, 8            ; 1 pushes, so rsp is 16-aligned
     call obj_call_n
     add rsp, 16
     ERR_NULL .pdd_failed
-    V_UNPACK rax, rdx
-    DECREF_VAL rax, edx
+    DECREF_V rax, rdx
     lea rax, [rel none_singleton]
     INCREF rax
     pop rbx

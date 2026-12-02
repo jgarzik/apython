@@ -324,7 +324,6 @@ DEF_FUNC structseq_repr, SSR_FRAME
     CSTRING rsi, ")"
     call ssr_append_cstr
     mov [rbp - SSR_ACC], rax
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -356,7 +355,6 @@ DEF_FUNC_LOCAL ssr_append_cstr
     mov r12, rax
     mov rdi, rbx
     mov rsi, r12
-    mov ecx, TAG_PTR
     call str_concat           ; err: both strs were built from C strings just above
     push rax
     push rax
@@ -378,7 +376,6 @@ DEF_FUNC_LOCAL ssr_append_obj
     push r12
     mov rbx, rdi
     mov r12, rsi
-    mov ecx, TAG_PTR
     call str_concat             ; rdi is the accumulator already -- err: obj_repr answered, and it answers a str
     push rax
     push rax
@@ -540,7 +537,6 @@ DEF_FUNC structseq_type_new, SSC_FRAME
     ; The sequence is walked with the ordinary iterator protocol, so a list, a
     ; tuple and a generator all work -- as they do in CPython.
     mov rdi, [rsi]
-    V_UNPACK rdi, rsi           ; get_iterator still takes (payload, tag), not
     call get_iterator_opt       ; a Value; passing only the payload left the
     ERR_PENDING .ssc_fail
                                 ; tag register holding whatever was in it
@@ -563,14 +559,12 @@ DEF_FUNC structseq_type_new, SSC_FRAME
     test rax, rax
     jz .ssc_bad_len
     call rax
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .ssc_iter_end            ; NULL: the sequence ended, or __next__ raised
 
     mov rcx, [rbp - SSC_I]
     cmp rcx, [rbp - SSC_MAX]
     jge .ssc_too_long_item
-    V_PACK rax, rdx
     mov rdx, rax
     mov rdi, [rbp - SSC_OBJ]
     mov esi, ecx
@@ -642,13 +636,11 @@ DEF_FUNC structseq_type_new, SSC_FRAME
 
 .ssc_ret_ok:
     mov rax, [rbp - SSC_OBJ]
-    mov edx, TAG_PTR
     leave
     ret
 
 .ssc_too_long_item:
     ; The item that tripped the limit is owned and goes no further.
-    V_PACK rax, rdx
     mov rdi, rax
     DECREF_V rdi, rcx
 .ssc_too_long:
@@ -667,10 +659,8 @@ DEF_FUNC structseq_type_new, SSC_FRAME
     jz .ssc_bad_len
     call rax
     ERR_PENDING .ssc_propagate
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .ssc_bad_len
-    V_PACK rax, rdx
     mov rdi, rax
     DECREF_V rdi, rcx
     inc qword [rbp - SSC_I]

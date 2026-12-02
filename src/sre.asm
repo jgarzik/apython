@@ -491,7 +491,6 @@ DEF_FUNC sre_new_slice
     jnz .sns_bytes
     extern str_new_heap
     call str_new_heap
-    mov edx, TAG_PTR
     leave
     ret
 .sns_bytes:
@@ -511,7 +510,6 @@ DEF_FUNC sre_new_slice
     call ap_memcpy
     add rsp, 8
     pop rax
-    mov edx, TAG_PTR
     leave
     ret
 .sns_fail:
@@ -598,7 +596,6 @@ DEF_FUNC sre_concat, SCC_FRAME
     mov rdx, [rbp - SCC_BLEN]
     call ap_memcpy
     mov rax, [rbp - SCC_OUT]
-    mov edx, TAG_PTR
     leave
     ret
 .scc_fail:
@@ -634,13 +631,11 @@ DEF_FUNC sre_empty
     CSTRING rdi, ""
     extern str_from_cstr_heap
     call str_from_cstr_heap
-    mov edx, TAG_PTR
     leave
     ret
 .se_bytes:
     xor edi, edi
     call bytes_new
-    mov edx, TAG_PTR
     leave
     ret
 END_FUNC sre_empty

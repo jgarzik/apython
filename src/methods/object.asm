@@ -28,7 +28,6 @@ extern dict_del
 extern none_singleton
 extern bool_true
 extern bool_false
-extern int_from_i64
 extern set_exception
 extern exc_TypeError_type
 extern int_type
@@ -119,7 +118,6 @@ DEF_FUNC scalar_dunder_new
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .sdn_str:
@@ -143,26 +141,22 @@ DEF_FUNC scalar_dunder_new
     mov rdx, rsi
     mov rsi, r12
     call str_sub_new
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 ;; float and complex have constructors that already read the type they are
-;; handed, so the subclass arm is the same call as the base one.  Both return
-;; a fat pair, which the V_PACK below is exactly right for.
+;; handed, so the subclass arm is the same call as the base one.
 .sdn_float:
     extern float_type_call
     mov rdi, rbx
     mov rdx, rsi
     mov rsi, r12
-    call float_type_call        ; err: its (0, 0) is this function's own
+    call float_type_call        ; err: its 0 is this function's own
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .sdn_complex:
@@ -170,11 +164,10 @@ DEF_FUNC scalar_dunder_new
     mov rdi, rbx
     mov rdx, rsi
     mov rsi, r12
-    call complex_type_call      ; err: its (0, 0) is this function's own
+    call complex_type_call      ; err: its 0 is this function's own
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .sdn_bad:
@@ -294,15 +287,13 @@ DEF_FUNC object_method_sizeof
     jne .oso_return
     add rdi, 8
 .oso_return:
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx
     ret
 .oso_zero:
     xor edi, edi
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC object_method_sizeof
 
@@ -382,7 +373,6 @@ DEF_FUNC object_method_reduce_ex, ORX_FRAME
     push rdi
     sub rsp, 8
     mov rdi, [rdi + 8]
-    V_UNPACK rdi, rdx
     extern obj_as_index
     call obj_as_index
     ERR_M1 .orx_fail
@@ -392,9 +382,7 @@ DEF_FUNC object_method_reduce_ex, ORX_FRAME
     push rax
     sub rsp, 8
     mov rdi, rax
-    extern int_from_i64
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     add rsp, 8
     add rsp, 8                  ; the pushed protocol is not needed again
     mov [rbp - ORX_ARGS + 8], rax   ; args[1] = the protocol
@@ -483,11 +471,8 @@ DEF_FUNC_LOCAL object_reduce_impl, ORI_FRAME
     mov rdi, [rbp - ORI_MOD]
     call obj_decref             ; sys.modules keeps the module alive
     pop rax
-    test rax, rax
-    jz .ori_fail
-    V_UNPACK rax, rdx
-    cmp edx, TAG_PTR
-    jne .ori_fail
+    V_TEST_PTR rax, rdx
+    ja .ori_fail
     mov [rel omr_cached], rax       ; cache owns ref from dict_get
 .ori_out:
     leave
@@ -535,7 +520,6 @@ DEF_FUNC object_method_init, OMI_FRAME
 .omi_done:
     RET_NONE
     leave
-    V_PACK rax, rdx
     ret
 
 .omi_own_init:
@@ -592,7 +576,6 @@ DEF_FUNC object_method_repr, 16
     extern instance_repr_default
     call instance_repr_default
     leave
-    V_PACK rax, rdx
     ret
 
 .omr_imm:
@@ -607,17 +590,13 @@ DEF_FUNC object_method_repr, 16
     mov rdx, [rax + PyTypeObject.tp_name]
     extern obj_default_repr_named
     call obj_default_repr_named
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .omr_plain:
     CSTRING rdi, "<object>"
     call str_from_cstr
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .omr_bad:
@@ -639,9 +618,7 @@ DEF_FUNC object_method_init_subclass
     jge .omis_bad
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .omis_bad:
     SET_EXC exc_TypeError_type, "__init_subclass__() takes no keyword arguments"
@@ -681,8 +658,6 @@ DEF_FUNC %1_dunder_%2
     mov rax, [rax + PyTypeObject.tp_%2]
     test rax, rax
     jz %%immediate
-    ; int_repr reads edx as the argument's tag, and this one is a pointer.
-    mov edx, TAG_PTR
     call rax
     leave
     ret
@@ -742,9 +717,8 @@ DEF_FUNC %1_dunder_len
 %%have:
     call rcx
     ERR_M1 %%failed
-    mov edx, TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     leave
-    V_PACK rax, rdx
     ret
 %%failed:
     xor eax, eax
@@ -867,15 +841,11 @@ DEF_FUNC %1_dunder_iter
     call rax
     test rax, rax
     jz %%failed
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 %%failed:
     xor eax, eax
-    xor edx, edx
     leave
-    V_PACK rax, rdx
     ret
 %%arity:
     dec rsi
@@ -955,11 +925,9 @@ DEF_FUNC %1_dunder_next, DN_FRAME
     test rax, rax
     jz %%bad
     call rax
-    V_UNPACK rax, rdx           ; tp_iternext answers a Value
-    test edx, edx
+    test rax, rax
     jz %%stop
     leave
-    V_PACK rax, rdx
     ret
 
 %%stop:
@@ -975,9 +943,7 @@ DEF_FUNC %1_dunder_next, DN_FRAME
 
 %%failed:
     xor eax, eax
-    xor edx, edx
     leave
-    V_PACK rax, rdx
     ret
 
 %%arity:
@@ -1384,7 +1350,6 @@ END_FUNC dunder_operand_any
 ;; dunder_operand_is_int(rdi = Value) -> eax = 1 if int or subclass, else 0
 global dunder_operand_is_int
 DEF_FUNC_BARE dunder_operand_is_int
-    V_UNPACK rdi, rdx
     jmp int_is_integer
 END_FUNC dunder_operand_is_int
 
@@ -1411,7 +1376,6 @@ DEF_FUNC dunder_operand_is_real, 8            ; 1 pushes, so rsp is 16-aligned
     jnz .doir_yes
 .doir_int:
     mov rdi, rbx
-    V_UNPACK rdi, rdx
     call int_is_integer
     pop rbx
     leave
@@ -1945,9 +1909,7 @@ DEF_FUNC object_method_getstate, OGS_FRAME
     test rax, rax
     jz .ogs_none
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .ogs_pair:
@@ -1968,16 +1930,12 @@ DEF_FUNC object_method_getstate, OGS_FRAME
     mov rcx, [rbp - OGS_SLOTS]
     mov [rdx + 8], rcx          ; the reference object_collect_slots returned
     mov rax, [rbp - OGS_TUP]
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .ogs_none:
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .ogs_bad:
     SET_EXC exc_TypeError_type, "__getstate__() takes no arguments"
@@ -2123,9 +2081,7 @@ global object_method_subclasshook
 DEF_FUNC object_method_subclasshook
     lea rax, [rel notimpl_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC object_method_subclasshook
 
@@ -2214,7 +2170,6 @@ DEF_FUNC int_dunder_bool
     cmp rsi, 1
     jne .idb_bad
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     extern int_bool
     call int_bool
     test eax, eax
@@ -2330,9 +2285,7 @@ DEF_FUNC object_method_%1
     extern notimpl_singleton
     lea rax, [rel notimpl_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 %%bad:
     ; CPython reports both counts, and counts self in neither.
@@ -2381,12 +2334,10 @@ DEF_FUNC object_method_eq
     mov edx, CMP_EQ
     call rax
     ERR_PENDING .ome_failed
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .ome_notimpl
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .ome_failed:
     xor eax, eax
@@ -2396,27 +2347,22 @@ DEF_FUNC object_method_eq
 .ome_notimpl:
     lea rax, [rel notimpl_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .ome_identity:
     cmp rdi, rbx
     je .ome_true_pop
     lea rax, [rel notimpl_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .ome_true_pop:
     pop rbx
 .ome_true:
     RET_TRUE
     leave
-    V_PACK rax, rdx
     ret
 .ome_error:
     SET_EXC exc_TypeError_type, "__eq__() takes exactly one argument"
@@ -2447,22 +2393,20 @@ DEF_FUNC object_method_ne
     mov edx, CMP_EQ
     call rax
     ERR_PENDING .omn_failed
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .omn_notimpl
     lea rcx, [rel notimpl_singleton]
     cmp rax, rcx
     je .omn_release_notimpl
     push rax
-    push rdx
+    sub rsp, 8
     mov rdi, rax
-    V_PACK rdi, rdx
     extern obj_is_true
     call obj_is_true            ; err: tested as rbx below, once the answer is released
     mov rbx, rax
-    pop rdx
-    pop rdi
-    DECREF_VAL rdi, rdx
+    mov rdi, [rsp + 8]
+    DECREF_V rdi, rdx
+    add rsp, 16
     cmp rbx, -1                 ; never an answer: __bool__ raised
     je .omn_failed
     test ebx, ebx
@@ -2491,10 +2435,8 @@ DEF_FUNC object_method_ne
     lea rax, [rel bool_false]
 .omn_out:
     INCREF rax
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .omn_failed:
     xor eax, eax
@@ -2521,14 +2463,25 @@ DEF_FUNC object_method_hash
     cmp rsi, 1
     jl .omh_error
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
+    V_IS_INT rdi, rdx
+    jae .omh_imm_int
+    V_IS_FLOAT rdi, rdx
+    jb .omh_imm_float
     extern object_hash
     call object_hash
     mov rdi, rax                ; boxed, not biased: see DEF_DUNDER_HASH
-    extern int_from_i64
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx
+    ret
+.omh_imm_int:
+    V_TO_I64 rdi
+    call val_from_i64
+    leave
+    ret
+.omh_imm_float:
+    V_TO_F64 rdi
+    call val_from_i64
+    leave
     ret
 .omh_error:
     SET_EXC exc_TypeError_type, "__hash__() takes no arguments"
@@ -2564,10 +2517,8 @@ DEF_FUNC generic_method_hash
     call obj_hash
     ERR_M1 .gmh_raised
     mov rdi, rax                ; boxed, not biased: see DEF_DUNDER_HASH
-    extern int_from_i64
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx
     ret
 .gmh_raised:
     xor eax, eax
@@ -2607,7 +2558,6 @@ DEF_FUNC %1_dunder_hash
     call dunder_require_self
     ERR_NULL require_self_refused       ; nothing is held yet
     mov rdi, rax
-    V_UNPACK rdi, rdx
     lea rax, [rel %1_type]
     mov rax, [rax + PyTypeObject.tp_hash]
     test rax, rax
@@ -2619,10 +2569,8 @@ DEF_FUNC %1_dunder_hash
     ; V_INT_BIAS to a large one lands in the float range, and
     ; str.__hash__('a') came out as -1.6e-80.
     mov rdi, rax
-    extern int_from_i64
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx
     ret
 %%failed:
     xor eax, eax
@@ -2678,8 +2626,7 @@ DEF_FUNC %1_dunder_%2, DB_FRAME
     mov edx, %3
     DUNDER_EXC_SAVE [rbp - DB_EXC]
     call rax
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jnz %%out
 
     ; A slot declines with a NULL Value; by name that has to be
@@ -2689,10 +2636,8 @@ DEF_FUNC %1_dunder_%2, DB_FRAME
     extern notimpl_singleton
     lea rax, [rel notimpl_singleton]
     INCREF rax
-    mov edx, TAG_PTR
 %%out:
     leave
-    V_PACK rax, rdx
     ret
 %%bad:
     ; CPython reports both counts, and counts self in neither.
@@ -2781,7 +2726,6 @@ DEF_FUNC generic_method_contains
     jz .gmc_false
     RET_TRUE
     leave
-    V_PACK rax, rdx
     ret
 .gmc_failed:
     xor eax, eax
@@ -2790,7 +2734,6 @@ DEF_FUNC generic_method_contains
 .gmc_false:
     RET_FALSE
     leave
-    V_PACK rax, rdx
     ret
 .gmc_error:
     SET_EXC exc_TypeError_type, "__contains__() takes exactly one argument"

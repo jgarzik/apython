@@ -378,13 +378,11 @@ DEF_FUNC_LOCAL range_bound_i64, RBI_FRAME
     V_IS_INT rdi, rax
     jae .rbi_immediate
     mov [rbp - RBI_V], rdi
-    mov edx, TAG_PTR
     extern int_fits_i64
     call int_fits_i64
     test eax, eax
     jz .rbi_wide
     mov rdi, [rbp - RBI_V]
-    mov edx, TAG_PTR
     extern int_to_i64
     call int_to_i64
     xor edx, edx
@@ -729,13 +727,11 @@ DEF_FUNC_LOCAL range_wide_length, RWL_FRAME
     V_IS_INT rax, rcx
     jae .rwl_immediate
     mov rdi, rax
-    mov edx, TAG_PTR
     call int_fits_i64
     test eax, eax
     jz .rwl_too_wide
     mov rdi, [rbp - RWL_LEN]
     push rdi
-    mov edx, TAG_PTR
     call int_to_i64
     pop rdi
     push rax
@@ -792,12 +788,11 @@ DEF_FUNC range_obj_sq_item
     mov rax, [rbx + PyRangeObject.step]
     imul rax, r12              ; index * step
     add rax, [rbx + PyRangeObject.start]  ; + start
-    RET_TAG_SMALLINT
 
+    V_PACK_I64 rax, rdx
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .index_error:
@@ -849,7 +844,6 @@ DEF_FUNC range_obj_mp_subscript, RMS_FRAME
     ; A wide range indexes over objects: there is no int64 length to check
     ; against and no int64 element to answer with.
     mov rdi, rsi
-    V_UNPACK rdi, rdx
     extern obj_as_index_object
     call obj_as_index_object
     ERR_NULL .rms_pending
@@ -868,7 +862,6 @@ DEF_FUNC range_obj_mp_subscript, RMS_FRAME
 .rms_int_narrow:
     ; obj_as_index covers int, bool, an int subclass and __index__.
     mov rdi, rsi
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .rms_pending
     mov rdi, rbx
@@ -912,10 +905,8 @@ DEF_FUNC range_obj_mp_subscript, RMS_FRAME
     mov rsi, rdx
     mov rdx, [rbp - RMS_STEP]
     call range_new
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC range_obj_mp_subscript
 
@@ -971,7 +962,6 @@ DEF_FUNC range_obj_reversed, RREV_FRAME
     pop rcx                    ; last_element = current
     mov [rax + PyRangeIterObject.it_current], rcx
 
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -1045,7 +1035,6 @@ DEF_FUNC range_obj_reversed, RREV_FRAME
     jz .rev_wide_fail_iter
     mov [rcx + PyLongRangeIterObject.it_step], rax
     mov rax, rcx
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -1076,7 +1065,6 @@ DEF_FUNC range_obj_reversed, RREV_FRAME
     mov qword [rax + PyRangeIterObject.it_current], 0
     mov qword [rax + PyRangeIterObject.it_stop], 0
     mov qword [rax + PyRangeIterObject.it_step], 1
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -1478,10 +1466,9 @@ DEF_FUNC range_method_index, RMI_FRAME
     call range_index_of
     cmp rax, -1
     je .rmi_missing
-    mov edx, TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .rmi_wide:
     ; A wide range answers with an index object, which is what CPython's
@@ -1567,10 +1554,9 @@ DEF_FUNC range_method_count, RMC_FRAME
 .rmc_zero:
     xor eax, eax
 .rmc_out:
-    mov edx, TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .rmc_wide:
     mov rsi, rdi
@@ -1580,11 +1566,9 @@ DEF_FUNC range_method_count, RMC_FRAME
     jz .rmc_zero
     mov rdi, rax
     DECREF_V rdi, rcx
-    mov eax, 1
-    mov edx, TAG_SMALLINT
+    mov rax, V_INT(1)
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .rmc_arity:
@@ -1639,9 +1623,7 @@ DEF_FUNC range_dunder_reversed
     jz .rdr_bad
     mov rdi, [rdi]
     call range_obj_reversed
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .rdr_bad:
     SET_EXC exc_TypeError_type, "__reversed__() takes no arguments"
@@ -2254,7 +2236,6 @@ DEF_FUNC_LOCAL range_wide_slice, RWS_FRAME
     mov rax, V_INT(1)
     mov rdi, rax
 .rws_step_given:
-    V_UNPACK rdi, rdx
     extern obj_as_index_object
     call obj_as_index_object
     ERR_NULL .rws_fail
@@ -2674,7 +2655,6 @@ DEF_FUNC range_obj_repr, ROR_FRAME
     ; `print(r, ...)` printed nothing at all for r.  repr.asm has said
     ; "ap_free clobbers rdx" at each of its own exits for as long as it has
     ; existed; this file did not.
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
@@ -2687,12 +2667,7 @@ DEF_FUNC range_obj_repr, ROR_FRAME
     call range_repr_wide
     ; range_repr_wide answers 0 when obj_repr of a bound raised, and a caller
     ; that classifies the result by its TAG -- builtins_obj's ascii() does --
-    ; would then read PyStrObject.data off NULL.  The tag stays TAG_NULL for
-    ; that answer, which is what "there is no string here" means.
-    xor edx, edx
-    test rax, rax
-    jz .ror_out
-    mov edx, TAG_PTR
+    ; would then read PyStrObject.data off NULL.  NULL rax signals failure.
 .ror_out:
     pop r14
     pop r13

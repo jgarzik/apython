@@ -37,7 +37,6 @@ extern builtin_func_new
 extern bytes_new
 extern bytes_type
 extern bytearray_type
-extern int_from_i64
 extern obj_as_index
 extern exc_BufferError_type
 extern exc_TypeError_type
@@ -136,7 +135,6 @@ END_FUNC mc_handle_at
 ;; ============================================================================
 DEF_FUNC_BARE mc_arg_int
     mov rdi, [rdi + rsi*8]
-    V_UNPACK rdi, rdx
     sub rsp, 8                  ; a call, so the refusal can be seen
     call obj_as_index           ; err: its -1 is handed on as it is
     add rsp, 8
@@ -248,8 +246,7 @@ DEF_FUNC_LOCAL mc_slot, MS_FRAME
     mov [rdx + rcx*8], rbx
     RT_UNLOCK_GATED mc_handle_lock
     mov rdi, rcx
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop rbx
     leave
     ret
@@ -389,7 +386,6 @@ DEF_FUNC mc_unmap, MU_FRAME
 .mu_done:
     RET_NONE
     leave
-    V_PACK rax, rdx
     ret
 .mu_nargs:
     FAIL exc_TypeError_type, "_mmapcore: wrong number of arguments", .mu_fail
@@ -410,9 +406,8 @@ DEF_FUNC mc_size, MZ_FRAME
     call mc_state_arg
     ERR_NULL .mz_fail
     mov rdi, [rax + MHandle.length]
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx
     ret
 .mz_nargs:
     FAIL exc_TypeError_type, "_mmapcore: wrong number of arguments", .mz_fail
@@ -483,10 +478,8 @@ DEF_FUNC mc_read, MR_FRAME
     call ap_memcpy
 .mr_done:
     mov rax, rbx
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .mr_range:
@@ -554,10 +547,9 @@ DEF_FUNC mc_write, MW_FRAME
     call ap_memcpy
 .mw_done:
     mov rdi, [rbp - MW_N]
-    call int_from_i64
+    call val_from_i64
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .mw_type:
@@ -681,17 +673,15 @@ DEF_FUNC mc_find, MF_FRAME
 
 .mf_hit:
     mov rdi, rcx
-    call int_from_i64
+    call val_from_i64
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .mf_miss:
     mov rdi, -1
-    call int_from_i64
+    call val_from_i64
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .mf_type:
@@ -798,10 +788,9 @@ DEF_FUNC mc_flush, MQ_FRAME
     call sys_msync
     MC_CHECK rax, .mq_fail
     xor edi, edi
-    call int_from_i64
+    call val_from_i64
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .mq_range:
@@ -864,7 +853,6 @@ DEF_FUNC mc_resize, MX_FRAME
     RET_NONE
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .mx_exported:
@@ -964,7 +952,6 @@ DEF_FUNC mc_move, MV_FRAME
     RET_NONE
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .mv_range:
@@ -1038,7 +1025,6 @@ DEF_FUNC mc_advise, MA_FRAME
     RET_NONE
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .ma_range:

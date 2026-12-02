@@ -69,7 +69,6 @@ section .text
     ; and every int subclass instance all arrive as pointers, and a tag test
     ; sends them down the bytes-like path to be read as an object header.
     mov rdi, [rbp - %1]
-    V_UNPACK rdi, rdx
     call int_is_integer
     test eax, eax
     jz %%done                   ; a bytes-like: leave it alone
@@ -77,16 +76,14 @@ section .text
     ; for a byte, and CPython says so: `b"abc".find(1 << 70)` is a
     ; ValueError there and was an OverflowError about a C type here.
     mov rdi, [rbp - %1]
-    V_UNPACK rdi, rdx
-    cmp edx, TAG_PTR
-    jne %%narrow
+    V_TEST_PTR rdi, rdx
+    ja %%narrow
     extern int_fits_i64
     call int_fits_i64
     test eax, eax
     jz %%range
 %%narrow:
     mov rdi, [rbp - %1]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 %3
     test rax, rax
@@ -150,7 +147,6 @@ DEF_FUNC bytes_method_hex, BH_FRAME
     cmp rsi, 3
     jl .bh_no_sep
     mov rdi, [rdi + 16]
-    V_UNPACK rdi, rdx
     extern obj_as_index
     call obj_as_index
     ERR_M1 .bh_fail
@@ -268,9 +264,7 @@ DEF_FUNC bytes_method_hex, BH_FRAME
     call ap_free
 
     pop rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .bh_empty:
@@ -278,9 +272,7 @@ DEF_FUNC bytes_method_hex, BH_FRAME
     lea rdi, [rel empty_str_cstr]
     xor esi, esi                ; length = 0
     call str_new_heap
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .bh_group_zero:
@@ -524,7 +516,6 @@ DEF_FUNC bytes_fromhex_impl, BFH_FRAME
     mov edx, 1
     extern type_call
     call type_call              ; err: 0 goes to the caller, once the bytes are released
-    V_UNPACK rax, rdx
     mov rcx, rax
     add rsp, 8
     pop rdi
@@ -560,9 +551,7 @@ DEF_FUNC bytes_fromhex_impl, BFH_FRAME
     ret
 
 .bfh_return:
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .bfh_odd:
@@ -751,7 +740,6 @@ DEF_FUNC_LOCAL bytes_method_affix, BAF_FRAME
     lea rax, [rel none_singleton]
     cmp rdi, rax
     je .baf_start_clamped
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .baf_fail
     mov r11, rax
@@ -774,7 +762,6 @@ DEF_FUNC_LOCAL bytes_method_affix, BAF_FRAME
     cmp rdi, rax
     je .baf_window
     push r11
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .baf_fail
     pop r11
@@ -850,13 +837,11 @@ DEF_FUNC_LOCAL bytes_method_affix, BAF_FRAME
     xor eax, eax
     RET_BOOL_RAX
     leave
-    V_PACK rax, rdx
     ret
 .baf_true:
     mov eax, 1
     RET_BOOL_RAX
     leave
-    V_PACK rax, rdx
     ret
 
 .baf_self_type:
@@ -1057,7 +1042,6 @@ DEF_FUNC bytes_method_count, BC_FRAME
     je .bc_start_ok
     push r8
     push r9
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .bc_fail
     pop r9
@@ -1082,7 +1066,6 @@ DEF_FUNC bytes_method_count, BC_FRAME
     push r9
     push r11
     sub rsp, 8
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .bc_fail
     add rsp, 8
@@ -1154,25 +1137,21 @@ DEF_FUNC bytes_method_count, BC_FRAME
 
 .bc_result:
     mov rax, r10
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .bc_empty_sub:
     mov rax, r8
     sub rax, r11
     inc rax
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .bc_zero:
-    xor eax, eax
-    RET_TAG_SMALLINT
+    mov rax, V_INT(0)
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .bc_arg_type:
@@ -1273,7 +1252,6 @@ DEF_FUNC bytes_find_impl, BF_FRAME
     lea rax, [rel none_singleton]
     cmp rdi, rax
     je .bf_start_ok
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .bf_fail
     mov r11, rax
@@ -1292,7 +1270,6 @@ DEF_FUNC bytes_find_impl, BF_FRAME
     cmp rdi, rax
     je .bf_have_range
     push r11
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .bf_fail
     pop r11
@@ -1386,25 +1363,20 @@ DEF_FUNC bytes_find_impl, BF_FRAME
 
 .bf_found:
     mov rax, r11
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .bf_found_zero:
-    xor eax, eax
-    RET_TAG_SMALLINT
+    mov rax, V_INT(0)
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .bf_not_found:
     cmp qword [rbp - BF_MISS], 0
     jne .bf_miss_error
-    mov rax, -1
-    RET_TAG_SMALLINT
+    mov rax, V_INT(-1)
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .bf_miss_error:
@@ -1413,9 +1385,8 @@ DEF_FUNC bytes_find_impl, BF_FRAME
 
 .bf_found_at_start:
     mov rax, r11
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     leave
-    V_PACK rax, rdx
     ret
 
 .bf_arg_type:
@@ -1566,9 +1537,7 @@ DEF_FUNC bytes_strip_impl, BST_FRAME
     mov rsi, r9
     sub rsi, r8
     call bytes_from_data
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .bst_arg_type:
@@ -1776,10 +1745,8 @@ DEF_FUNC bytes_partition_impl, BPT_FRAME
     mov rcx, [rbx + PyTupleObject.ob_item]
     mov [rcx + 16], rax
     mov rax, rbx
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .bpt_missing:
@@ -1816,10 +1783,8 @@ DEF_FUNC bytes_partition_impl, BPT_FRAME
     add r8, 8
     mov [rcx + r8], rax
     mov rax, rbx
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .bpt_empty_sep:
@@ -1943,7 +1908,6 @@ DEF_FUNC bytes_method_replace, BR_FRAME
     mov rdi, [rbp - BR_COUNT]
     test rdi, rdi
     jz .br_count_unlimited
-    V_UNPACK rdi, rdx           ; obj_as_index takes the pair, as str.replace
     extern obj_as_index         ; hands it
     call obj_as_index
     ERR_M1 .br_fail
@@ -2059,14 +2023,12 @@ DEF_FUNC bytes_method_replace, BR_FRAME
     call ap_free
 
     pop rax
-    mov edx, TAG_PTR
     pop r15
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .br_empty_old:
@@ -2128,14 +2090,12 @@ DEF_FUNC bytes_method_replace, BR_FRAME
     mov rdi, rbx
     mov rsi, r14
     call bytes_from_data
-    mov edx, TAG_PTR
     pop r15
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .br_old_type:
@@ -2275,7 +2235,6 @@ DEF_FUNC bytes_split_impl, BSP_FRAME
     mov rdi, [rbp - BSP_MAXV]
     test rdi, rdi
     jz .bsp_have_max
-    V_UNPACK rdi, rdx
     extern obj_as_index
     call obj_as_index
     ERR_M1 .bsp_fail
@@ -2370,14 +2329,12 @@ DEF_FUNC bytes_split_impl, BSP_FRAME
 
 .bsp_ws_done:
     mov rax, r13
-    mov edx, TAG_PTR
     pop r15
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .bsp_by_sep:
@@ -2463,14 +2420,12 @@ DEF_FUNC bytes_split_impl, BSP_FRAME
     call obj_decref
 
     mov rax, r13
-    mov edx, TAG_PTR
     pop r15
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .bsp_sepr_scan_init:
@@ -2572,14 +2527,12 @@ DEF_FUNC bytes_split_impl, BSP_FRAME
 
 .bsp_split_done:
     mov rax, r13
-    mov edx, TAG_PTR
     pop r15
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 ;; .bsp_is_space(al = a byte) -> eax = 1 when it is ASCII whitespace
@@ -2734,13 +2687,11 @@ DEF_FUNC bytes_method_join, BJ_FRAME
     ja .bj_not_iterable_pop
     test rdi, rdi
     jz .bj_not_iterable_pop
-    mov esi, TAG_PTR
     extern get_iterator_opt
     call get_iterator_opt
     ERR_PENDING .bj_fail        ; the argument's __iter__ raised
     test rax, rax
     jz .bj_not_iterable_pop
-    V_UNPACK rax, rdx
     mov rdi, rax
     call obj_decref
     pop rdi
@@ -2868,14 +2819,12 @@ DEF_FUNC bytes_method_join, BJ_FRAME
     BJ_RELEASE_TMP
 
     pop rax
-    mov edx, TAG_PTR
     pop r15
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .bj_unlock_empty:
@@ -2885,14 +2834,12 @@ DEF_FUNC bytes_method_join, BJ_FRAME
     BJ_RELEASE_TMP
     xor edi, edi
     call bytes_new
-    mov edx, TAG_PTR
     pop r15
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .bj_unlock_item_error:
@@ -3084,9 +3031,7 @@ DEF_FUNC bytes_method_getnewargs, BGNA_FRAME
     mov rdx, [rax + PyTupleObject.ob_item]
     mov rcx, [rbp - BGNA_OBJ]
     mov [rdx], rcx                      ; the tuple takes the copy's reference
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .bgna_drop:
     mov rdi, [rbp - BGNA_OBJ]

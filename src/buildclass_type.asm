@@ -338,7 +338,6 @@ DEF_FUNC type_method_init
 .tmi_ok:
     RET_NONE
     leave
-    V_PACK rax, rdx
     ret
 .tmi_error:
     SET_EXC exc_TypeError_type, "type.__init__() takes 1 or 3 arguments"
@@ -360,9 +359,7 @@ DEF_FUNC type_method_prepare
     call dict_new
     test rax, rax
     jz .tmp_fail
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .tmp_fail:
     xor eax, eax
@@ -440,13 +437,11 @@ DEF_FUNC type_method_instancecheck, TIC_FRAME
     RET_FALSE
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .tic_true:
     RET_TRUE
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .tic_error:
     SET_EXC exc_TypeError_type, "__instancecheck__() takes exactly one argument"
@@ -485,13 +480,11 @@ DEF_FUNC type_method_subclasscheck, TIC_FRAME
     RET_FALSE
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .tsc_true:
     RET_TRUE
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .tsc_not_a_class:
     SET_EXC exc_TypeError_type, "issubclass() arg 1 must be a class"

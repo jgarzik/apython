@@ -21,7 +21,6 @@ extern bool_true
 
 extern exc_ValueError_type
 
-extern int_from_i64
 
 extern int_to_i64
 
@@ -64,10 +63,8 @@ DEF_FUNC tuple_dunder_contains
 .tdc_false:
     lea rax, [rel bool_false]
 .tdc_done:
-    mov edx, TAG_PTR
     INCREF rax
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .tdc_fail:
     xor eax, eax                ; an element's __eq__ raised
@@ -80,9 +77,8 @@ DEF_FUNC tuple_dunder_len
     REQUIRE_SELF tuple_type, "__len__"
     mov rax, [rdi]          ; self
     mov rdi, [rax + PyTupleObject.ob_size]
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC tuple_dunder_len
 
@@ -166,7 +162,6 @@ DEF_FUNC tuple_method_index, 16
     mov rax, [rbp - TMI_ARGS]
     push rcx
     mov rdi, [rax + 16]      ; args[2] payload
-    V_UNPACK rdi, rdx       ; args[2]
     call obj_as_slice_index
     ERR_M1 .tindex_error_pop
     pop rcx
@@ -186,7 +181,6 @@ DEF_FUNC tuple_method_index, 16
     mov rax, [rbp - TMI_ARGS]
     push rcx
     mov rdi, [rax + 24]      ; args[3] payload
-    V_UNPACK rdi, rdx       ; args[3]
     call obj_as_slice_index
     ERR_M1 .tindex_error_pop
     pop rcx
@@ -231,13 +225,12 @@ DEF_FUNC tuple_method_index, 16
 
 .tindex_found:
     mov rdi, r14
-    call int_from_i64
+    call val_from_i64
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .tindex_not_found:
@@ -299,12 +292,11 @@ DEF_FUNC tuple_method_count, TCT_FRAME
 
 .tcount_done:
     mov rdi, [rbp - TCT_COUNT]
-    call int_from_i64
+    call val_from_i64
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .tcount_error:
@@ -366,10 +358,8 @@ DEF_FUNC tuple_method_getnewargs, TGNA_FRAME
     mov rdx, [rax + PyTupleObject.ob_item]
     mov rcx, [rbp - TGNA_INNER]
     mov [rdx], rcx                      ; the outer tuple takes that reference
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .tgna_drop:

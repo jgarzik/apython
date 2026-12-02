@@ -21,7 +21,6 @@ extern builtin_func_new
 extern obj_decref
 extern obj_as_index
 extern obj_is_true
-extern int_from_i64
 extern float_binop_accepts
 extern float_to_f64
 extern none_singleton
@@ -165,7 +164,6 @@ DEF_FUNC_LOCAL pat_dirfd_arg, 16
     lea rax, [rel none_singleton]
     cmp rdi, rax
     je .pda_none
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pda_err
     xor edx, edx
@@ -296,7 +294,6 @@ DEF_FUNC_LOCAL pat_open, PO_FRAME
     mov rax, [rcx + 16]
 .po_have_modev:
     mov rdi, rax
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .po_fail
     mov [rbp - PO_MODE], rax
@@ -316,7 +313,6 @@ DEF_FUNC_LOCAL pat_open, PO_FRAME
     mov rax, [rcx + 8]
 .po_have_flgv:
     mov rdi, rax
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .po_fail
     mov [rbp - PO_FLAGS], rax
@@ -360,8 +356,7 @@ DEF_FUNC_LOCAL pat_open, PO_FRAME
     call obj_decref
 .po_no_own:
     movsxd rdi, ebx
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop r12
     pop rbx
     leave
@@ -475,7 +470,6 @@ DEF_FUNC_LOCAL pat_stat_common, PS_FRAME
     cmp qword [rbp - PS_FLW], 0
     je .ps_fd_cant
     mov rdi, [rbp - PS_PVAL]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .ps_fail
     mov edi, eax
@@ -519,7 +513,6 @@ DEF_FUNC_LOCAL pat_stat_common, PS_FRAME
 .ps_build:
     lea rdi, [rbp - PS_ST]
     call posix_stat_result
-    V_PACK rax, rdx
     pop r12
     pop rbx
     leave
@@ -719,7 +712,6 @@ DEF_FUNC_LOCAL pat_mkdir, PM_FRAME
     mov rax, [rcx + 8]
 .pm_have_mv:
     mov rdi, rax
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pm_fail
     mov [rbp - PM_MODE], rax
@@ -1341,7 +1333,6 @@ DEF_FUNC_LOCAL pat_chmod, PCH_FRAME
     mov rax, [rcx + 8]
 .pch_have_mv:
     mov rdi, rax
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pch_fail
     mov [rbp - PCH_MODE], rax
@@ -1368,7 +1359,6 @@ DEF_FUNC_LOCAL pat_chmod, PCH_FRAME
     cmp qword [rbp - PCH_FLW], 0
     je .pch_fd_cant
     mov rdi, [rbp - PCH_PVAL]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pch_fail
     mov edi, eax
@@ -1486,7 +1476,6 @@ DEF_FUNC_LOCAL pat_chown, PCH_FRAME
     mov rax, [rcx + 8]
 .pcw_have_u:
     mov rdi, rax
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pcw_fail
     mov [rbp - PCH_UID], rax
@@ -1505,7 +1494,6 @@ DEF_FUNC_LOCAL pat_chown, PCH_FRAME
     mov rax, [rcx + 16]
 .pcw_have_g:
     mov rdi, rax
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pcw_fail
     mov [rbp - PCH_GID], rax
@@ -1533,7 +1521,6 @@ DEF_FUNC_LOCAL pat_chown, PCH_FRAME
     cmp qword [rbp - PCH_FLW], 0
     je .pcw_fd_cant
     mov rdi, [rbp - PCH_PVAL]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pcw_fail
     mov edi, eax
@@ -1681,7 +1668,6 @@ DEF_FUNC_LOCAL pat_access, PCH_FRAME
     mov rax, [rcx + 8]
 .pac_have_m:
     mov rdi, rax
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pac_fail
     mov [rbp - PCH_MODE], rax
@@ -1789,7 +1775,6 @@ DEF_FUNC_LOCAL pat_parse_ts_pair, PTP_FRAME
     je .ptp_sec
     ; Nanoseconds integer
     mov rdi, rbx
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .ptp_fail
     ; Floor divide by 1_000_000_000 so 0 <= tv_nsec < 1e9 even for negative ns
@@ -1804,11 +1789,10 @@ DEF_FUNC_LOCAL pat_parse_ts_pair, PTP_FRAME
 .ptp_sec:
     ; Seconds float or int
     mov rdi, rbx
-    V_UNPACK rdi, rsi
     push rdi
-    push rsi
+    push rdi
     call float_binop_accepts
-    pop rsi
+    pop rdi
     pop rdi
     test eax, eax
     jz .ptp_bad
@@ -1986,7 +1970,6 @@ DEF_FUNC_LOCAL pat_utime, PUT_FRAME
     cmp qword [rbp - PUT_FLW], 0
     je .put_fd_cant
     mov rdi, [rbp - PUT_PVAL]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .put_fail
     mov edi, eax
@@ -2092,7 +2075,6 @@ DEF_FUNC_LOCAL pat_listdir, PLD_FRAME
     mov rax, [rdi]
     mov [rbp - PLD_PVAL], rax
     mov rdi, rax
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pld_fail
     mov rdi, rax
@@ -2224,7 +2206,6 @@ DEF_FUNC_LOCAL pat_chdir, PCD_FRAME
     test eax, eax
     jz .pcd_path
     mov rdi, [rbp - PCD_PVAL]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pcd_fail
     mov edi, eax
@@ -2294,7 +2275,6 @@ DEF_FUNC_LOCAL pat_truncate, PTR_FRAME
     mov rax, [rbx]
     mov [rbp - PTR_PVAL], rax
     mov rdi, [rbx + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .ptr_fail
     mov [rbp - PTR_LEN], rax
@@ -2303,7 +2283,6 @@ DEF_FUNC_LOCAL pat_truncate, PTR_FRAME
     test eax, eax
     jz .ptr_path
     mov rdi, [rbp - PTR_PVAL]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .ptr_fail
     mov edi, eax

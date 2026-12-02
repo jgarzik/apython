@@ -419,29 +419,27 @@ DEF_FUNC format_apply_spec, FS_FRAME
 .fs_unwrap_int:
     lea r15, [rel int_type]
     mov rdi, [rbp - FS_VALUE]
-    mov edx, TAG_PTR
     extern int_unwrap
     call int_unwrap
-    ; V_PACK on a SmallInt outside +-2^50 ALLOCATES, and FS_VALUE is a slot
-    ; this function neither owns nor releases: one boxed int leaked per
-    ; format() of such a subclass instance.  Note whether it boxed, and give
-    ; the box back once the body has been rendered.
+    ; val_from_i64 on an int64 outside immediate range ALLOCATES, and FS_VALUE
+    ; is a slot this function neither owns nor releases: one boxed int leaked
+    ; per format() of such a subclass instance.  Note whether it boxed, and
+    ; give the box back once the body has been rendered.
     ;
-    ; "It is a pointer now" does not say it boxed.  A value past int64 comes
-    ; out of int_unwrap as the GMP int the instance WRAPS, borrowed, and
-    ; V_PACK hands a pointer straight through -- so releasing it took a
-    ; reference from the instance on every format(), and the second one
-    ; freed its value.  Only a SmallInt can have been boxed; the tag is
-    ; parked in FS_OWNED across the pack, which clobbers its register.
-    mov [rbp - FS_OWNED], rdx
-    V_PACK rdi, rdx
-    mov [rbp - FS_VALUE], rdi
-    cmp qword [rbp - FS_OWNED], TAG_SMALLINT
-    mov qword [rbp - FS_OWNED], 0       ; mov leaves the flags alone
-    jne .fs_family_done         ; the wrapped GMP int: not ours
-    V_TEST_PTR rdi, rax
+    ; A GMP value comes out of int_unwrap as the wrapped PyIntObject* (borrowed)
+    ; and must NOT be marked FS_OWNED.
+    cmp edx, INT_KIND_I64
+    jne .fs_unwrap_gmp
+    extern val_from_i64
+    call val_from_i64
+    mov [rbp - FS_VALUE], rax
+    V_TEST_PTR rax, rcx
     ja .fs_family_done          ; still an immediate: nothing was allocated
-    mov [rbp - FS_OWNED], rdi
+    mov [rbp - FS_OWNED], rax
+    jmp .fs_family_done
+.fs_unwrap_gmp:
+    mov [rbp - FS_VALUE], rdi
+    mov qword [rbp - FS_OWNED], 0
 .fs_family_done:
 
     mov rcx, [rbp - FS_TYPE]
@@ -791,7 +789,6 @@ DEF_FUNC format_apply_spec, FS_FRAME
     cmp qword [rbp - FS_PREC], -1
     jne .fs_char_prec
     mov rdi, [rbp - FS_VALUE]
-    V_UNPACK rdi, rdx
     extern obj_as_index
     call obj_as_index
     ERR_M1 .fs_fail
@@ -835,8 +832,7 @@ DEF_FUNC format_apply_spec, FS_FRAME
 .fs_body_str:
     mov rdi, [rbp - FS_VALUE]
     call obj_str
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .fs_failed
     mov [rbp - FS_BODY], rax
     ; A precision truncates a string, and it counts characters: cutting at a
@@ -1053,14 +1049,12 @@ DEF_FUNC format_apply_spec, FS_FRAME
     mov rax, [rbp - FS_BODY]
 
 .fs_return:
-    mov edx, TAG_PTR
     pop r15
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .fs_fail:
@@ -1203,14 +1197,10 @@ DEF_FUNC_LOCAL format_int_body, FIB_FRAME
     ; Value -> i64.  A value too wide for int64 is out of scope for the
     ; non-decimal bases here; base 10 goes through str() instead.
     mov rdi, [r14 - FS_VALUE]
-    V_UNPACK rdi, rdx
-    push rdi
-    push rdx
     call int_fits_i64
-    pop rdx
-    pop rdi
     test eax, eax
     jz .fib_wide
+    mov rdi, [r14 - FS_VALUE]
     call obj_as_index
     ERR_M1 .fib_fail
     mov r12, rax                        ; the value
@@ -1776,11 +1766,6 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
     ; The value has to be a float for float_format_spec; an int with a float
     ; type letter is converted first, as CPython does.
     mov rdi, [r12 - FS_VALUE]
-    V_UNPACK rdi, rdx
-    cmp edx, TAG_FLOAT
-    je .ffb_have_double
-    ; An int with a float type letter is converted first, as CPython does.
-    mov rsi, rdx                        ; the tag
     extern float_to_f64
     call float_to_f64
     movq rdi, xmm0                      ; raw double bits
@@ -1812,8 +1797,9 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
     mov rax, [r12 - FS_PREC]
     test rax, rax
     jge .ffb_empty_with_prec
+    V_FROM_F64 rdi, rdx
     extern float_repr
-    call float_repr             ; rdi = the raw bits, still
+    call float_repr             ; rdi = float Value
     ; With `#` and no precision the point is kept even when repr did not need
     ; one: format(1e20, "#6") is '1.e+20' in CPython and repr alone gives
     ; '1e+20'.  It goes BEFORE the exponent, which is why this is an insert
@@ -1921,7 +1907,6 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
     mov rsi, rbx
     mov rdx, rcx
     call float_format_spec
-    V_UNPACK rax, rdx
     pop rdi
     test rax, rax
     jz .ffb_ewp_fixed
@@ -1988,10 +1973,6 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
 .ffb_ewp_fixed:
     ; The ordinary 'g' path below, with ADD_DOT_0 still set.
     mov rdi, [r12 - FS_VALUE]
-    V_UNPACK rdi, rdx
-    cmp edx, TAG_FLOAT
-    je .ffb_build_spec
-    mov rsi, rdx
     call float_to_f64
     movq rdi, xmm0
     jmp .ffb_build_spec
@@ -2080,7 +2061,6 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
     pop rax
 .ffb_ewp_no_trim:
 .ffb_ewp_trimmed:
-    mov edx, TAG_PTR
     jmp .ffb_have_string
 
     ;; .ffb_emit_number -- append rax as decimal digits at [rbx + rcx].
@@ -2184,7 +2164,6 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
     mov rsi, rbx
     mov rdx, rcx
     call float_format_spec
-    V_UNPACK rax, rdx
 
     cmp qword [rbp - FFB_PCT], 0
     jne .ffb_add_pct
@@ -2461,7 +2440,6 @@ DEF_FUNC_LOCAL format_complex_body, FCB_FRAME
     mov rdx, [rbp - FCB_SPECLEN]
     extern float_format_spec
     call float_format_spec
-    V_UNPACK rax, rdx
     mov [rbp - FCB_RE], rax
 
     mov rax, [rbp - FCB_SELF]
@@ -2469,7 +2447,6 @@ DEF_FUNC_LOCAL format_complex_body, FCB_FRAME
     lea rsi, [rbp - FCB_SPEC]
     mov rdx, [rbp - FCB_SPECLEN]
     call float_format_spec
-    V_UNPACK rax, rdx
     mov [rbp - FCB_IM], rax
 
     ; ---- join: [sign] re [+] im 'j' ----------------------------------------
@@ -2554,7 +2531,6 @@ DEF_FUNC_LOCAL format_complex_body, FCB_FRAME
     mov rdi, [rbp - FCB_SELF]
     extern complex_repr
     call complex_repr
-    V_UNPACK rax, rdx
     mov qword [r12 - FS_SIGNCH], 0
     pop r12
     pop rbx
@@ -2572,7 +2548,6 @@ END_FUNC format_complex_body
 ;; %e/%f/%g accept floats, ints (widened), or __float__ objects.
 
 extern int_is_integer
-extern int_from_i64
 extern int_float
 extern float_int
 extern float_type
@@ -2665,12 +2640,10 @@ DEF_FUNC fmt_percent_coerce, FPC_FRAME
     test eax, eax
     jz .fpc_int_bad
     mov rdi, [rbp - FPC_VAL]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fpc_fail
     mov rdi, rax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov edx, 1
     leave
     ret
@@ -2712,7 +2685,6 @@ DEF_FUNC fmt_percent_coerce, FPC_FRAME
 .fpc_arg_is_int:
     sub rsp, 8
     mov rdi, [rbp - FPC_VAL]
-    V_UNPACK rdi, rdx
     call int_is_integer
     add rsp, 8
     ret
@@ -2803,7 +2775,7 @@ section .text
 END_FUNC fmt_percent_coerce
 
 ;; ============================================================================
-;; format_require_str(rdi = the payload __format__ answered, rsi = its tag)
+;; format_require_str(rdi = Value __format__ answered)
 ;;   -> rax = 0 when it is a str or a str subclass
 ;; Fails: -1
 ;;
@@ -2815,8 +2787,8 @@ extern set_type_error_with_name
 extern str_type
 global format_require_str
 DEF_FUNC_BARE format_require_str
-    cmp rsi, TAG_PTR
-    jne .frs_bad
+    V_TEST_PTR rdi, rcx
+    ja .frs_bad
     mov rcx, [rdi + PyObject.ob_type]
     lea rdx, [rel str_type]
     cmp rcx, rdx
@@ -2827,9 +2799,7 @@ DEF_FUNC_BARE format_require_str
     xor eax, eax
     ret
 .frs_bad:
-    mov rdx, rsi
     mov rsi, rdi
-    VALUE_FOR_TYPE rsi, rdx     ; a payload, back to something that names a type
     CSTRING rdi, `__format__ must return a str, not \x01`
     sub rsp, 8                  ; bare: realign for the call
     call set_type_error_with_name

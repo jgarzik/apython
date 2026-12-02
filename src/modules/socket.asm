@@ -32,7 +32,6 @@ extern str_from_cstr_heap
 extern str_new_heap
 extern builtin_func_new
 extern obj_decref
-extern int_from_i64
 extern int_is_integer
 extern int_fits_i64
 extern obj_as_index
@@ -123,19 +122,16 @@ section .text
 ;; ============================================================================
 DEF_FUNC_LOCAL sk_int_arg, 8            ; 1 pushes, so rsp is 16-aligned
     push rdi
-    V_UNPACK rdi, rdx
     call int_is_integer
     test eax, eax
     jz .sia_bad
     pop rdi
     push rdi
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .sia_fail
     pop rdi
     push rax
     sub rsp, 8
-    V_UNPACK rdi, rdx
     call int_fits_i64
     add rsp, 8
     test eax, eax
@@ -219,8 +215,7 @@ END_FUNC sk_wbuf_arg
 ;; sk_ret_int(rdi = int64) -> rax = that as a Value
 ;; ============================================================================
 DEF_FUNC_LOCAL sk_ret_int
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 END_FUNC sk_ret_int
@@ -577,8 +572,7 @@ DEF_FUNC sock_accept_fn, SAC_FRAME
     jz .sa_fail
     mov [rbp - SAC_TUP], rax
     mov rdi, [rbp - SAC_FD]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbp - SAC_TUP]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx], rax
@@ -1187,8 +1181,7 @@ DEF_FUNC sock_recvmsg_fn, RMG_FRAME
 
     ; v0: nbytes
     mov rdi, [rbp - RMG_RET]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - RMG_V0], rax
 
     ; v1: ctrl_bytes
@@ -1217,8 +1210,7 @@ DEF_FUNC sock_recvmsg_fn, RMG_FRAME
 
     ; v2: msg_flags (32-bit int at msghdr+48)
     movsxd rdi, dword [rbp - RMG_MSG + 48]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - RMG_V2], rax
 
     ; v3: addr_bytes
@@ -1653,15 +1645,13 @@ DEF_FUNC sock_socketpair_fn, 24
     mov [rbp - SSP_TUP], rax
     mov edi, [rbp - SSP_FDS]
     movsxd rdi, edi
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbp - SSP_TUP]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx], rax
     mov edi, [rbp - SSP_FDS + 4]
     movsxd rdi, edi
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbp - SSP_TUP]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx + 8], rax
@@ -1960,8 +1950,7 @@ DEF_FUNC sock_poll_fn, 56
     jae .spl_done
     mov rdx, [rbp - SPL_FDS]
     movzx edi, word [rdx + rcx*8 + PollFd.revents]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdi, [rbp - SPL_OUT]
     mov rsi, rax
     call list_append          ; err: a list built here is not being sorted
@@ -2012,8 +2001,7 @@ DEF_FUNC sock_epoll_create_fn, 16       ; + 0 pushes = 16, 16-aligned
     call sys_epoll_create1
     SOCK_CHECK_RET rax, .sec_fail
     mov rdi, rax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 .sec_fail:
@@ -2064,7 +2052,6 @@ DEF_FUNC sock_epoll_ctl_fn, 32
     pop rbx
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     leave
     ret
 .sctl_args:
@@ -2204,8 +2191,7 @@ DEF_FUNC sock_epoll_wait_fn, SEW_FRAME
     imul rcx, rcx, 12
     mov rdx, [rbp - SEW_EVS]
     mov rdi, [rdx + rcx + 4]            ; data.u64 -- the descriptor
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdi, [rbp - SEW_OUT]
     mov rsi, rax
     call list_append          ; err: a list built here is not being sorted
@@ -2213,8 +2199,7 @@ DEF_FUNC sock_epoll_wait_fn, SEW_FRAME
     imul rcx, rcx, 12
     mov rdx, [rbp - SEW_EVS]
     mov edi, [rdx + rcx]                ; the mask
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdi, [rbp - SEW_OUT]
     mov rsi, rax
     call list_append          ; err: a list built here is not being sorted
@@ -2224,7 +2209,6 @@ DEF_FUNC sock_epoll_wait_fn, SEW_FRAME
     mov rdi, [rbp - SEW_EVS]
     call ap_free
     mov rax, [rbp - SEW_OUT]
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -2325,8 +2309,7 @@ DEF_FUNC socket_module_create, SMC_FRAME
     jz .smc_fail
     mov [rbp - SMC_NAME], rax
     mov rdi, [rbx + 8]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - SMC_ENT], rax
     mov rdi, [rbp - SMC_DICT]
     mov rsi, [rbp - SMC_NAME]

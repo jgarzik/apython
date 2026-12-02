@@ -458,24 +458,6 @@ DEF_FUNC dict_type_call, 8            ; 5 pushes, so rsp is 16-aligned
     cmp r8, r13
     jge .dtc_return_dict
 
-    ; Calculate arg position: args[(n_pos + r8)]
-    push r8
-    push rcx
-    push rax
-    push rdx
-
-    ; Get key from kw_names
-    mov rsi, [rax + r8*8]         ; key payload (string)
-    V_UNPACK rsi, r8
-
-    ; Get value from args
-    lea r9, [rcx + r8]            ; wait, need original r8 (kw index)
-    ; Recalculate: value is at args[n_pos + kw_index]
-    pop rdx
-    pop rax
-    pop rcx
-    pop r8
-
     push r8
     push rcx
     push rax
@@ -504,7 +486,6 @@ DEF_FUNC dict_type_call, 8            ; 5 pushes, so rsp is 16-aligned
 
 .dtc_return_dict:
     mov rax, r15
-    mov edx, TAG_PTR
     pop r15
     pop r14
     pop r13
@@ -1510,7 +1491,6 @@ DEF_FUNC dict_subscript, DSUB_FRAME
 
     mov rdi, [rbp - DSUB_DICT]
     mov rsi, rbx
-    V_UNPACK rsi, rcx           ; dunder_call_2 wants (payload, tag)
     CSTRING rdx, "__missing__"
     extern dunder_call_2
     call dunder_call_2          ; err: 0, absent or raised, falls through `jnz .ds_missing_answered`
@@ -1940,8 +1920,6 @@ DEF_FUNC dict_nb_or, DNO_FRAME
     REQUIRE_DICT_TYPE rax, rcx, .nb_or_decline
     mov rax, [rsi + PyObject.ob_type]
     REQUIRE_DICT_TYPE rax, rcx, .nb_or_decline
-    V_UNPACK rdi, rdx           ; left  Value -> (payload, tag)
-    V_UNPACK rsi, rcx           ; right Value -> (payload, tag)
     mov [rbp - DNO_LEFT], rdi       ; left dict
     mov [rbp - DNO_RIGHT], rsi      ; right dict
 
@@ -2014,9 +1992,7 @@ DEF_FUNC dict_nb_or, DNO_FRAME
 
 .dno_done:
     mov rax, [rbp - DNO_NEW]
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 .dno_raised:
     ; A key's __eq__ raised while the right side was copied in.  The three
@@ -2055,8 +2031,6 @@ DEF_FUNC dict_nb_ior, DIO_FRAME
     REQUIRE_DICT_TYPE rax, rcx, .nb_ior_decline
     mov rax, [rsi + PyObject.ob_type]
     REQUIRE_DICT_TYPE rax, rcx, .nb_ior_other
-    V_UNPACK rdi, rdx           ; left  Value -> (payload, tag)
-    V_UNPACK rsi, rcx           ; right Value -> (payload, tag)
     mov [rbp - DIO_LEFT], rdi       ; left dict
     mov [rbp - DIO_RIGHT], rsi      ; right dict
 
@@ -2119,9 +2093,7 @@ DEF_FUNC dict_nb_ior, DIO_FRAME
     ; Return left dict with INCREF (caller will DECREF both operands)
     mov rax, [rbp - DIO_LEFT]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 .nb_ior_other:
     ; Anything else goes through dict.update, which already accepts a mapping,
@@ -2142,9 +2114,7 @@ DEF_FUNC dict_nb_ior, DIO_FRAME
     DECREF_V rax, rcx           ; update answers None
     mov rax, [rbp - DIO_LEFT]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .nb_ior_failed:
@@ -2201,9 +2171,7 @@ END_FUNC dict_richcompare
 ;; dict_richcompare_inner(the same arguments) -> (rax = payload, edx = tag)
 ;; The comparison itself; the wrapper above only bounds the recursion.
 DEF_FUNC_LOCAL dict_richcompare_inner, DRC_FRAME
-    V_UNPACK rdi, rcx           ; left  Value -> (payload, tag)
-    V_UNPACK rsi, r8            ; right Value -> (payload, tag)
-    ; edx = op (PY_EQ=2, PY_NE=3)
+    ; rdi = left Value, rsi = right Value, edx = op (PY_EQ=2, PY_NE=3)
     mov [rbp - DRC_LEFT], rdi
     mov [rbp - DRC_RIGHT], rsi
     mov [rbp - DRC_OP], edx
@@ -2214,8 +2182,8 @@ DEF_FUNC_LOCAL dict_richcompare_inner, DRC_FRAME
     ;
     ; Admit dict subclasses as well (matching CPython's PyDict_Check) via the
     ; inherited type flag propagated by type_from_parts.
-    cmp r8d, TAG_PTR
-    jne .drc_not_impl
+    V_TEST_PTR rsi, rcx
+    ja .drc_not_impl
     mov rax, [rsi + PyObject.ob_type]
     lea rcx, [rel dict_type]
     cmp rax, rcx
@@ -2412,10 +2380,8 @@ DEF_FUNC dict_reversed
     call gc_track
     pop rax
 
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC dict_reversed
 
@@ -2480,7 +2446,6 @@ DEF_FUNC_BARE dict_rev_iter_next
     mov r9, [rax + PyTupleObject.ob_item]
     mov [r9], rbx
     mov [r9 + 8], r12
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     ret

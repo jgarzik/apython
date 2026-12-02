@@ -1492,7 +1492,6 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
 .tga_have_tp_dict:
     extern mappingproxy_new
     call mappingproxy_new
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -1536,7 +1535,6 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     mov rdi, rcx
     call obj_incref
     pop rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -1574,7 +1572,6 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jmp .tga_mro_incref
 .tga_mro_done:
     mov rax, r12
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -1598,7 +1595,6 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     push rax
     call obj_incref
     pop rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -1607,7 +1603,6 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
 .tga_empty_tuple:
     xor edi, edi
     call tuple_new
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -1618,7 +1613,6 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     push rax
     call obj_incref
     pop rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -1653,12 +1647,10 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     xor edi, edi
 
 .tga_return_layout_int:
-    extern int_from_i64
-    call int_from_i64
+    call val_from_i64
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .tga_return_qualname:
@@ -1673,11 +1665,9 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     test rax, rax
     jz .tga_return_name
     INCREF rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .tga_return_module:
@@ -1726,7 +1716,6 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .tga_annotations:
@@ -1784,11 +1773,9 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     xor edi, edi
     extern tuple_new
     call tuple_new
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .tga_make_annotations:
@@ -1817,21 +1804,17 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     ERR_M1 .tga_ann_set_raised
     pop rax
     pop rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .tga_mod_plain:
     CSTRING rdi, "builtins"
     extern str_from_cstr_heap
     call str_from_cstr_heap
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .tga_return_name:
@@ -1861,7 +1844,6 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .tga_not_found:
@@ -1909,8 +1891,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jz .tga_meta_next
     mov rsi, rbx
     call dict_get_mro
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jnz .tga_meta_found
 .tga_meta_next:
     MRO_NEXT r12, [rbp - TGA_META]
@@ -1951,28 +1932,18 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     pop rdi
     call obj_decref             ; drop owned descriptor (method_new INCREF'd it)
     mov rax, rbx
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .tga_meta_data_plain:
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .tga_meta_found:
-    cmp edx, TAG_PTR
-    jne .tga_meta_plain
-    mov rcx, [rax + PyObject.ob_type]
-    ; rdx is the TAG, and .tga_meta_plain increfs with it.  Borrowing it as
-    ; scratch for these compares left it holding a type's ADDRESS, which is
-    ; not TAG_PTR, so INCREF_VAL did nothing and the metatype's tp_dict was
-    ; left holding a property its caller then released -- a use-after-free
-    ; that reproduces as `class Meta(type)` with a property, read twice.
+    V_TEST_PTR rax, rdx
+    ja .tga_meta_plain
     ; A builtin binds too when it is a descriptor, as it does everywhere else
     ; a method is fetched.  type.__subclasses__ is one, and this walk is the
     ; ONLY road to it for a class whose metatype is a metaclass of its own --
@@ -1980,13 +1951,13 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     ; answered "takes no arguments".  A module-level builtin stored on a
     ; metaclass is not a descriptor and is handed over as it stands.
     push rax
-    push rdx
+    sub rsp, 8
     mov rdi, rax
     xor esi, esi                   ; the receiver here is a CLASS, by design
     extern builtin_should_bind
     call builtin_should_bind     ; err: no receiver given, nothing to refuse
     mov ecx, eax
-    pop rdx
+    add rsp, 8
     pop rax
     test ecx, ecx
     jz .tga_meta_plain
@@ -2001,18 +1972,15 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     pop rdi
     call obj_decref             ; drop owned ref from dict_get_mro
     mov rax, rbx
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .tga_meta_plain:
     ; Already owned from dict_get_mro
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .tga_really_not_found:
@@ -2028,7 +1996,6 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 .tga_ann_set_raised:            ; the class's dict refused the new __annotations__
     pop rdi
@@ -2208,10 +2175,7 @@ DEF_FUNC_LOCAL ts_meta_descr_set, TSM_FRAME
 .tsm_general:
     cmp qword [rbp - TSM_VAL], 0
     je .tsm_delete
-    mov rax, [rbp - TSM_VAL]
-    V_UNPACK rax, rdx           ; dunder_call_3 takes a (payload, tag) arg2
-    mov r8d, edx
-    mov rdx, rax
+    mov rdx, [rbp - TSM_VAL]
     mov rdi, [rbp - TSM_DESC]
     mov rsi, [rbp - TSM_CLS]
     extern dunder_set
@@ -2224,7 +2188,6 @@ DEF_FUNC_LOCAL ts_meta_descr_set, TSM_FRAME
     mov rdi, [rbp - TSM_DESC]
     mov rsi, [rbp - TSM_CLS]
     CSTRING rdx, "__delete__"
-    mov ecx, TAG_PTR
     extern dunder_call_2
     call dunder_call_2
     ERR_PENDING .tsm_raised
@@ -2256,9 +2219,9 @@ TMD_DESCR equ 8
 TMD_FRAME equ 16
 DEF_FUNC type_meta_data_descr, TMD_FRAME
     extern type_lookup_cached
-    call type_lookup_cached     ; rax = payload (owned), edx = tag, rcx = the owner
-    cmp edx, TAG_PTR
-    jne .tmd_no
+    call type_lookup_cached     ; rax = owned Value (or 0), rcx = the owner
+    V_TEST_PTR rax, rdx
+    ja .tmd_no
     mov [rbp - TMD_DESCR], rax
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
     jz .tmd_drop_no

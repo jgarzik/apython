@@ -43,7 +43,6 @@ extern str_new_heap
 extern obj_decref
 extern obj_dealloc
 extern obj_incref
-extern int_from_i64
 extern builtin_func_new
 extern ap_malloc
 extern ap_free
@@ -206,8 +205,7 @@ px_e_flag:      db "_pyexpatcore: unknown flag", 0
 ; (payload, tag) pair, so it needs V_PACK before it can be a tuple item.
 ; Five identical blocks would be five chances to use the wrong slot.
 %macro PX_STORE_INT 1           ; %1 = the item index; rdi = the i64
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbp - PS_ITEMS]
     mov [rcx + %1*8], rax
 %endmacro
@@ -328,7 +326,6 @@ END_FUNC px_handle_alloc
 ;; ============================================================================
 DEF_FUNC_BARE px_arg_int
     mov rdi, [rdi + rsi*8]
-    V_UNPACK rdi, rdx
     sub rsp, 8                  ; a call, so the refusal can be seen
     call obj_as_index           ; err: its -1 and its exception are this one's
     add rsp, 8
@@ -529,11 +526,10 @@ DEF_FUNC px_parser_new, PN_FRAME
     cmp rax, -1
     je .slot_failed
     mov rdi, rax
-    call int_from_i64           ; a (payload, tag) pair, not a Value yet
+    call val_from_i64           ; a (payload, tag) pair, not a Value yet
     mov rsp, rbx
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .slot_failed:
@@ -827,8 +823,7 @@ DEF_FUNC px_parser_child, EC_FRAME
     cmp qword [rbp - EC_INDEX], PX_H_COUNT
     jb .copy_handler
     mov rdi, [rbp - EC_SLOT]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rsp, [rbp - EC_SAVED]
     leave
     ret
@@ -1445,15 +1440,14 @@ DEF_FUNC px_parse, PP_FRAME
 
 .success:
     mov edi, 1
-    call int_from_i64
+    call val_from_i64
     jmp .ret_int
 .expat_error:
     xor edi, edi
-    call int_from_i64
+    call val_from_i64
 .ret_int:
     mov rsp, [rbp - PP_SAVED]
     leave
-    V_PACK rax, rdx
     ret
 .pending:
     ; NULL, with the exception intact -- a handler's, or an argument's.  op_call's cleanup sees the 0
@@ -1666,8 +1660,7 @@ DEF_FUNC px_set_flag, SF_FRAME
     call XML_UseForeignDTD wrt ..plt
 .return_int:
     movsxd rdi, eax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rsp, [rbp - SF_SAVED]
     leave
     ret

@@ -41,7 +41,6 @@ extern get_iterator
 extern getset_descr_new
 extern instance_getattr
 extern instance_setattr
-extern int_from_i64
 extern lru_cache_type
 extern lru_init_type
 extern math_bind_kw_named
@@ -145,7 +144,6 @@ DEF_FUNC_LOCAL ft_reduce_fn, FR_FRSZ
 
     ; iter = get_iterator(iterable)
     mov rdi, [rbx + 8]
-    V_UNPACK rdi, rsi
     call get_iterator
     ERR_NULL .fail_acc
     mov [rbp - FR_ITER], rax
@@ -811,7 +809,6 @@ DEF_FUNC_LOCAL partial_type_new, PTN_FRAME
     mov rdi, rbx
     call gc_track
     mov rax, rbx
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret

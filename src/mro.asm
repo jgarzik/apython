@@ -151,11 +151,8 @@ DEF_FUNC type_custom_check, TCI_FRAME
     mov rsi, [rbp - TCI_NAME]
     extern dunder_lookup
     call dunder_lookup
-    V_UNPACK rax, rdx
-    test edx, edx
-    jz .tcc_none
-    cmp edx, TAG_PTR
-    jne .tcc_none
+    V_TEST_PTR rax, rdx
+    ja .tcc_none
 
     ; call it as method(cls, obj), releasing owned rax afterwards
     mov rbx, rax
@@ -184,20 +181,18 @@ DEF_FUNC type_custom_check, TCI_FRAME
     add rsp, 8
     pop rax
     ERR_PENDING .tcc_none
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .tcc_none
 
     push rax
-    push rdx
+    sub rsp, 8
     mov rdi, rax
-    V_PACK rdi, rdx
     extern obj_is_true
     call obj_is_true            ; err: its -1, with the exception, is this function's too
     mov rbx, rax
-    pop rdx
-    pop rdi
-    DECREF_VAL rdi, rdx
+    mov rdi, [rsp + 8]
+    DECREF_V rdi, rdx
+    add rsp, 16
     mov rax, rbx
     pop rbx
     leave

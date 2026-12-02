@@ -9,7 +9,6 @@
 ; --- objects ---
 extern obj_decref
 extern obj_dealloc
-extern int_from_i64
 extern int_to_i64
 extern int_is_integer
 extern str_from_cstr_heap
@@ -277,7 +276,6 @@ DEF_FUNC oserror_new
     xor esi, esi
     xor edx, edx
     call exc_new
-    mov edx, TAG_PTR
     leave
     ret
 .parse:
@@ -330,18 +328,15 @@ DEF_FUNC_LOCAL oserror_parse, ONW_FRAME
     jne .third
     mov r12, [rbp - ONW_ERRNO]
     mov rdi, r12
-    V_UNPACK rdi, rdx
     call int_is_integer
     test eax, eax
     jz .third
     mov rdi, r12
-    V_UNPACK rdi, rdx
     extern int_fits_i64
     call int_fits_i64
     test eax, eax
     jz .third
     mov rdi, r12
-    V_UNPACK rdi, rdx
     call int_to_i64
     lea rsi, [rel oserror_errnomap]
 .find_errno:
@@ -448,11 +443,9 @@ DEF_FUNC_LOCAL oserror_parse, ONW_FRAME
     call oserror_install_written
 .done:
     mov rax, rbx
-    mov edx, TAG_PTR
     jmp .return
 .fail:
     xor eax, eax
-    xor edx, edx
 .return:
     pop r12
     pop rbx
@@ -497,12 +490,9 @@ DEF_FUNC oserror_method_new, 8
     xor esi, esi
     xor edx, edx
     call exc_new
-    mov edx, TAG_PTR
-    jmp .pack
+    jmp .return
 .construct:
     call oserror_new
-.pack:
-    V_PACK rax, rdx
     jmp .return
 .no_keywords:
     mov rsi, [rdi + PyTypeObject.tp_name]
@@ -613,23 +603,19 @@ OAW_RESULT equ 24
 OAW_FRAME equ 32
 DEF_FUNC_LOCAL oserror_as_written, OAW_FRAME
     mov [rbp - OAW_ARG], rdi
-    V_UNPACK rdi, rdx
     extern obj_as_index_object
     call obj_as_index_object
     ERR_NULL .return
     mov [rbp - OAW_INT], rax
     mov rdi, rax
-    V_UNPACK rdi, rdx
     call int_is_integer
     test eax, eax
     jz .bad_index
     mov rdi, [rbp - OAW_INT]
-    V_UNPACK rdi, rdx
     call int_fits_i64
     test eax, eax
     jz .overflow
     mov rdi, [rbp - OAW_INT]
-    V_UNPACK rdi, rdx
     call int_to_i64
     V_PACK_I64 rax, rcx
     mov [rbp - OAW_RESULT], rax
@@ -892,8 +878,7 @@ DEF_FUNC oserror_build, RO_FRAME
     mov [rbp - RO_ARGS + 24], rdx   ; args[3] = winerror; overwritten below
     mov [rbp - RO_ARGS + 32], rdx   ; args[4] = filename2, or NULL
     push rdi
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - RO_ARGS], rax        ; args[0] = errno
     pop rdi
     extern strerror

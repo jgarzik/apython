@@ -42,14 +42,12 @@ extern opcode_dispatch_table
 ;; After 4 pushes: right, right_tag, left, left_tag
 ;; Offsets relative to rsp immediately after the 4 pushes.
 
-;; Stack layout constants for op_format_value (DEF_FUNC, 48 bytes).
+;; Stack layout constants for op_format_value (DEF_FUNC).
 FV_ARG     equ 8
 FV_HASSPEC equ 16
 FV_SPEC    equ 24
 FV_VALUE   equ 32
-FV_STAG    equ 40    ; fmt_spec tag
-FV_VTAG    equ 48    ; value tag
-FV_FRAME   equ 56           ; + 0 pushes = 48
+FV_FRAME   equ 40           ; + 0 pushes = 40 (8 mod 16: handler entered aligned)
 
 ;; Stack layout constants for op_build_string (DEF_FUNC, 16 bytes).
 BS_COUNT   equ 8
@@ -59,15 +57,13 @@ BS_BYTES   equ 32           ; their total length in bytes
 BS_CP      equ 40           ; and in code points
 BS_FRAME   equ 56           ; + 2 pushes = 64, 16-byte aligned
 
-;; Stack layout constants for op_send (DEF_FUNC, 48 bytes).
+;; Stack layout constants for op_send (DEF_FUNC).
 SND_ARG    equ 8
 SND_SENT   equ 16
 SND_RECV   equ 24
 SND_RESULT equ 32
-SND_STAG   equ 40    ; sent_value tag
-SND_RTAG   equ 48    ; result tag
-SND_EXC    equ 56    ; what was pending before the send, to tell a raise apart
-SND_FRAME  equ 72           ; + 0 pushes = 64
+SND_EXC    equ 40    ; what was pending before the send, to tell a raise apart
+SND_FRAME  equ 56           ; + 0 pushes = 56 (8 mod 16: handler entered aligned)
 
 ;; Stack layout constants for op_match_keys (DEF_FUNC, 32 bytes).
 
@@ -205,9 +201,9 @@ END_FUNC op_pop_jump_if_true
 ;; Pop TOS, jump forward by delta words if None.
 ;; ============================================================================
 DEF_FUNC_BARE op_pop_jump_if_none
-    VPOP_VAL rax, r8            ; rax = value, r8 = value tag
+    VPOP rax                    ; rax = Value
 
-    ; Check for None: TAG_NONE or (TAG_PTR with none_singleton payload)
+    ; Check for None
     lea rdx, [rel none_singleton]
     cmp rax, rdx
     jne .not_none
@@ -215,16 +211,16 @@ DEF_FUNC_BARE op_pop_jump_if_none
 .is_none:
     ; IS None: save jump offset, DECREF, jump
     push rcx                   ; save jump offset
-    mov rsi, r8
-    DECREF_VAL rax, rsi
+    push rcx                   ; keep rsp 16-byte aligned
+    DECREF_V rax, rsi
+    pop rcx
     pop rcx                    ; restore jump offset
     lea rbx, [rbx + rcx*2]
     DISPATCH
 
 .not_none:
     ; NOT None: just DECREF and continue
-    mov rsi, r8
-    DECREF_VAL rax, rsi
+    DECREF_V rax, rsi
     DISPATCH
 END_FUNC op_pop_jump_if_none
 
@@ -233,25 +229,25 @@ END_FUNC op_pop_jump_if_none
 ;; Pop TOS, jump forward by delta words if NOT None.
 ;; ============================================================================
 DEF_FUNC_BARE op_pop_jump_if_not_none
-    VPOP_VAL rax, r8            ; rax = value, r8 = value tag
+    VPOP rax                    ; rax = Value
 
-    ; Check for None: TAG_NONE or (TAG_PTR with none_singleton payload)
+    ; Check for None
     lea rdx, [rel none_singleton]
     cmp rax, rdx
     je .is_none
 
     ; NOT None: save jump offset, DECREF, jump
     push rcx                   ; save jump offset
-    mov rsi, r8
-    DECREF_VAL rax, rsi
+    push rcx                   ; keep rsp 16-byte aligned
+    DECREF_V rax, rsi
+    pop rcx
     pop rcx                    ; restore jump offset
     lea rbx, [rbx + rcx*2]
     DISPATCH
 
 .is_none:
     ; IS None: just DECREF and continue
-    mov rsi, r8
-    DECREF_VAL rax, rsi
+    DECREF_V rax, rsi
     DISPATCH
 END_FUNC op_pop_jump_if_not_none
 
@@ -301,21 +297,18 @@ DEF_FUNC op_format_value, FV_FRAME
     mov rax, rcx
     and eax, 4
     mov [rbp - FV_HASSPEC], rax ; has_fmt_spec
-    mov qword [rbp - FV_SPEC], 0 ; fmt_spec ptr (0 if absent)
-    mov qword [rbp - FV_STAG], 0 ; fmt_spec tag (0 if absent)
+    mov qword [rbp - FV_SPEC], 0 ; fmt_spec Value (0 if absent)
 
     ; If format spec present, pop it first
     ; Stack order: TOS = fmt_spec, TOS1 = value
     test qword [rbp - FV_HASSPEC], 4
     jz .fv_no_spec
-    VPOP_VAL rax, rcx           ; fmt_spec string + tag
+    VPOP rax                   ; fmt_spec Value
     mov [rbp - FV_SPEC], rax   ; save fmt_spec
-    mov [rbp - FV_STAG], rcx   ; save fmt_spec tag
 .fv_no_spec:
 
-    VPOP_VAL rdi, rax           ; value + tag
+    VPOP rdi                   ; value Value
     mov [rbp - FV_VALUE], rdi  ; save value
-    mov [rbp - FV_VTAG], rax   ; save value tag
 
     ; !s / !r / !a apply *before* the format spec when one is present (the
     ; no-spec path below handles its own conversion).
@@ -325,8 +318,6 @@ DEF_FUNC op_format_value, FV_FRAME
     test qword [rbp - FV_HASSPEC], 4
     jz .fv_converted            ; the no-spec path below already converts
     mov rdi, [rbp - FV_VALUE]
-    mov rsi, [rbp - FV_VTAG]
-    V_PACK rdi, rsi
     cmp eax, 1
     je .fv_conv_str
     extern obj_repr
@@ -336,18 +327,15 @@ DEF_FUNC op_format_value, FV_FRAME
     extern obj_str
     call obj_str
 .fv_conv_done:
-    V_UNPACK rax, rdx
-    test edx, edx
-    jz .fv_have_result          ; !s/!r/!a raised: (0,0) is the failure Value
+    test rax, rax
+    jz .fv_have_result          ; !s/!r/!a raised: 0 is the failure Value
     push rax
-    push rdx
+    push rax
     mov rdi, [rbp - FV_VALUE]
-    mov rsi, [rbp - FV_VTAG]
-    DECREF_VAL rdi, rsi
-    pop rdx
+    DECREF_V rdi, rsi
+    pop rax
     pop rax
     mov [rbp - FV_VALUE], rax
-    mov [rbp - FV_VTAG], rdx
     ; the converted string formats as a string from here on
     mov qword [rbp - FV_ARG], 4
 .fv_converted:
@@ -358,56 +346,48 @@ DEF_FUNC op_format_value, FV_FRAME
 
     ; A class defining __format__ formats itself.  Only float had a spec path
     ; here, so f"{obj:>5}" ignored both the spec and the method.
-    cmp qword [rbp - FV_VTAG], TAG_PTR
-    jne .fv_spec_not_ptr
     mov rdi, [rbp - FV_VALUE]
+    V_TEST_PTR rdi, rax
+    ja .fv_spec_not_ptr
     mov rax, [rdi + PyObject.ob_type]
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
     jz .fv_spec_not_ptr
-    mov rax, [rbp - FV_SPEC]
-    cmp qword [rbp - FV_STAG], TAG_PTR
-    jne .fv_type_error
-    mov rsi, rax
+    mov rsi, [rbp - FV_SPEC]
+    V_TEST_PTR rsi, rax
+    ja .fv_type_error
     lea rdx, [rel fv_format_name]
-    mov ecx, TAG_PTR
     extern dunder_call_2
     call dunder_call_2          ; err: 0, absent or raised, goes to .fv_spec_dunder_none
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .fv_spec_dunder_none
     ; It has to BE a str: an int answered here reached the f-string machinery,
     ; which read a string out of it.
     push rax
-    push rdx
+    push rax
     mov rdi, rax
-    mov rsi, rdx
     extern format_require_str
     call format_require_str
     ERR_M1_JUMP
-    pop rdx
+    pop rax
     pop rax
     jmp .fv_have_result         ; __format__ produced the string
 .fv_spec_dunder_none:
     ; NULL is either "no __format__" or "__format__ raised"; falling through
     ; in the second case replaced the exception with a formatting result.
     cmp qword [gs:ThreadState.current_exception], 0
-    jne .fv_have_result         ; it raised; rax:rdx is already (0,0)
+    jne .fv_have_result         ; it raised; rax is already 0
     mov rdi, [rbp - FV_VALUE]   ; no __format__: fall through as before
 
 .fv_spec_not_ptr:
     ; Everything else goes through the full spec grammar.  Only float had a
     ; path here, and it understood just a precision and a type letter, so
     ; f"{255:08b}" was "255" and f"{5:>5}" was "5".
-    mov rax, [rbp - FV_SPEC]
-    cmp qword [rbp - FV_STAG], TAG_PTR
-    jne .fv_type_error
+    mov rsi, [rbp - FV_SPEC]
+    V_TEST_PTR rsi, rax
+    ja .fv_type_error
     mov rdi, [rbp - FV_VALUE]
-    mov rsi, [rbp - FV_VTAG]
-    V_PACK rdi, rsi
-    mov rsi, rax
     extern format_apply_spec
-    call format_apply_spec      ; err: .fv_conv_failed, by the tag at .fv_push
-    V_UNPACK rax, rdx
+    call format_apply_spec      ; err: .fv_conv_failed, tested at .fv_push
     jmp .fv_have_result
 
 .fv_conv_failed:
@@ -421,8 +401,7 @@ DEF_FUNC op_format_value, FV_FRAME
 
 .fv_no_format_spec:
     ; Apply conversion based on arg & 3
-    mov rdi, [rbp - FV_VALUE]  ; reload value payload
-    mov rsi, [rbp - FV_VTAG]   ; reload value tag
+    mov rdi, [rbp - FV_VALUE]  ; reload value Value
     mov eax, [rbp - FV_ARG]
     and eax, 3
     cmp eax, 2
@@ -432,8 +411,8 @@ DEF_FUNC op_format_value, FV_FRAME
 
     ; No conversion and no spec: f"{obj}" still goes through __format__ with
     ; an empty spec in CPython, not through str().
-    cmp qword [rbp - FV_VTAG], TAG_PTR
-    jne .fv_use_str
+    V_TEST_PTR rdi, rax
+    ja .fv_use_str
     mov rax, [rdi + PyObject.ob_type]
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
     jz .fv_use_str
@@ -450,74 +429,61 @@ DEF_FUNC op_format_value, FV_FRAME
     push rsi
     push rsi
     lea rdx, [rel fv_format_name]
-    mov ecx, TAG_PTR
     call dunder_call_2          ; err: 0, absent or raised, goes to .fv_bare_dunder_none
-    V_UNPACK rax, rdx
     pop rdi
     pop rdi                    ; the empty spec, ours to release
     push rax
-    push rdx
+    push rax
     call obj_decref
-    pop rdx
     pop rax
-    test edx, edx
+    pop rax
+    test rax, rax
     jz .fv_bare_dunder_none
     push rax
-    push rdx
+    push rax
     mov rdi, rax
-    mov rsi, rdx
     call format_require_str
     ERR_M1_JUMP
-    pop rdx
+    pop rax
     pop rax
     jmp .fv_have_result
 .fv_bare_dunder_none:
     cmp qword [gs:ThreadState.current_exception], 0
-    jne .fv_have_result         ; it raised; rax:rdx is already (0,0)
+    jne .fv_have_result         ; it raised; rax is already 0
     ; No __format__: fall through to str() as before.
     mov rdi, [rbp - FV_VALUE]
-    mov rsi, [rbp - FV_VTAG]
 
 .fv_use_str:
     ; Default: str() — conversion 0 (none) and 1 (!s) both use str()
     extern obj_str
-    V_PACK rdi, rsi
     call obj_str
     jmp .fv_have_result
 
 .fv_repr:
     extern obj_repr
-    V_PACK rdi, rsi
     call obj_repr
 
 .fv_have_result:
-    push rdx                   ; save result tag
-    push rax                   ; save result payload
+    push rax                   ; save result Value (PyStrObject* or 0)
+    sub rsp, 8                 ; keep 16-byte alignment across DECREF_V
 
-    ; DECREF original value (tag-aware)
+    ; DECREF original value
     mov rdi, [rbp - FV_VALUE]
-    mov rsi, [rbp - FV_VTAG]
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rsi
 
-    ; DECREF fmt_spec if present (tag-aware)
-    cmp qword [rbp - FV_SPEC], 0
-    je .fv_push
+    ; DECREF fmt_spec if present
     mov rdi, [rbp - FV_SPEC]
-    mov rsi, [rbp - FV_STAG]
-    DECREF_VAL rdi, rsi
+    XDECREF_V rdi, rsi
 
 .fv_push:
-    pop rax                    ; result payload
-    pop rdx                    ; result tag
+    add rsp, 8
+    pop rax                    ; result PyStrObject* (or 0)
     ; A NULL result means the conversion raised, and every arm now arrives
     ; here rather than leaving early, so the value and the spec are released
-    ; exactly once either way.  Pushing NULL instead left BUILD_STRING to
-    ; report "build_string expects str" over the top of the real exception --
-    ; which 3.12 makes reachable from `%` too, since its compiler rewrites
-    ; `"lit %r" % (x,)` into FORMAT_VALUE/BUILD_STRING.
-    test edx, edx
+    ; exactly once either way.
+    test rax, rax
     jz .fv_conv_failed
-    VPUSH_VAL rax, rdx
+    VPUSH rax
     leave
     DISPATCH
 END_FUNC op_format_value
@@ -647,7 +613,7 @@ DEF_FUNC op_build_string, BS_FRAME
     extern str_from_cstr
     CSTRING rdi, ""
     call str_from_cstr
-    VPUSH_VAL rax, rdx
+    VPUSH_PTR rax
     pop r12
     pop rbx
     leave
@@ -747,13 +713,9 @@ DEF_FUNC_BARE op_copy_free_vars
     cmp r8d, ecx
     jge .cfv_done
 
-    ; Get cell from closure tuple item[i] (tuples still carry a tag sidecar)
-    mov r9, [rdi + r8*8]                               ; payload
-    V_UNPACK r9, r11
-
-    ; INCREF while the tag is still around, then pack into a Value
-    INCREF_VAL r9, r11
-    V_PACK r9, r11
+    ; Get cell Value from closure tuple item[i]
+    mov r9, [rdi + r8*8]
+    INCREF_V r9, r11
 
     ; Compute destination index: edx + r8d
     mov r10d, edx
@@ -863,14 +825,14 @@ END_FUNC op_yield_value
 ;; ============================================================================
 DEF_FUNC_BARE op_end_send
     ; TOS = value, TOS1 = receiver
-    VPOP_VAL rax, r8            ; value payload + tag
-    VPOP_VAL rdi, rsi           ; receiver payload + tag
-    push r8                    ; save value tag
-    push rax                   ; save value payload
-    DECREF_VAL rdi, rsi        ; DECREF receiver (tag-aware)
+    VPOP rax                   ; value Value
+    VPOP rdi                   ; receiver Value
+    push rax
+    push rax                   ; keep rsp 16-byte aligned
+    DECREF_V rdi, rsi          ; DECREF receiver
     pop rax
-    pop rdx
-    VPUSH_VAL rax, rdx         ; push value back with tag
+    pop rax
+    VPUSH rax                  ; push value back
     DISPATCH
 END_FUNC op_end_send
 
@@ -894,9 +856,8 @@ DEF_FUNC op_send, SND_FRAME
     ; Stack: ... | receiver | sent_value |
     mov [rbp - SND_ARG], rcx   ; save arg
 
-    VPOP_VAL rsi, rax           ; sent_value payload + tag
+    VPOP rsi                   ; sent_value Value
     mov [rbp - SND_SENT], rsi  ; save sent_value
-    mov [rbp - SND_STAG], rax  ; save sent_value tag
     VPEEK rdi                  ; rdi = receiver (TOS1, stay on stack)
     mov [rbp - SND_RECV], rdi  ; save receiver
 
@@ -909,7 +870,6 @@ DEF_FUNC op_send, SND_FRAME
     jz .send_error
 
     ; Check if sent value is None — use iternext, otherwise gen_send
-    ; Handle both inline TAG_NONE and pointer-to-none_singleton forms
     mov rsi, [rbp - SND_SENT]
     lea rcx, [rel none_singleton]
     cmp rsi, rcx
@@ -940,11 +900,9 @@ DEF_FUNC op_send, SND_FRAME
     mov rdi, [rbp - SND_RECV]
     mov rdi, [rdi + PyCoroWrapperObject.cw_coro]
     mov rsi, [rbp - SND_SENT]
-    movzx edx, byte [rbp - SND_STAG]
-    V_PACK rsi, rdx
     call gen_send
     test rax, rax
-    jnz .send_cw_got
+    jnz .send_check_result
     mov rdi, [rbp - SND_RECV]
     mov rcx, [rdi + PyCoroWrapperObject.cw_coro]
     mov rcx, [rcx + PyGenObject.gi_return_value]
@@ -953,19 +911,14 @@ DEF_FUNC op_send, SND_FRAME
     mov [rdi + PyCoroWrapperObject.gi_return_value], rcx
     XDECREF_V rdx, r8
     xor eax, eax
-.send_cw_got:
-    V_UNPACK rax, rdx
     jmp .send_check_result
 
 .send_gen_send:
-    ; gen_send(receiver, value, value_tag)
+    ; gen_send(receiver, value) -> Value or 0
     DUNDER_EXC_SAVE [rbp - SND_EXC]
     mov rdi, [rbp - SND_RECV]
     mov rsi, [rbp - SND_SENT]
-    movzx edx, byte [rbp - SND_STAG]
-    V_PACK rsi, rdx
     call gen_send
-    V_UNPACK rax, rdx         ; gen_send returns a Value
     jmp .send_check_result
 
 .send_use_iternext:
@@ -982,31 +935,25 @@ DEF_FUNC op_send, SND_FRAME
     cmp qword [rdi + PyGenObject.gi_frame], 0
     jne .send_do_iternext
     xor eax, eax
-    xor edx, edx
     jmp .send_check_result
 .send_do_iternext:
     mov rax, [rax + PyTypeObject.tp_iternext]
     call rax
-    V_UNPACK rax, rdx           ; tp_iternext returns a Value
 
 .send_check_result:
-    mov [rbp - SND_RESULT], rax ; save result payload
-    mov [rbp - SND_RTAG], rdx   ; save result tag
+    mov [rbp - SND_RESULT], rax ; save result Value (or 0)
 
-    ; DECREF sent value (tag-aware)
+    ; DECREF sent value
     mov rdi, [rbp - SND_SENT]
-    movzx esi, byte [rbp - SND_STAG]
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rsi
 
     mov rax, [rbp - SND_RESULT]
-    movzx edx, byte [rbp - SND_RTAG]
-    test edx, edx
+    test rax, rax
     jz .send_exhausted
 
     ; Yielded: push result on top (receiver stays below)
     ; Stack becomes: ... | receiver | yielded_value |
-    movzx edx, byte [rbp - SND_RTAG]
-    VPUSH_VAL rax, rdx
+    VPUSH rax
 
     ; Skip 1 CACHE entry = 2 bytes
     add rbx, 2
@@ -1024,8 +971,8 @@ DEF_FUNC op_send, SND_FRAME
     EXC_RAISED_SINCE [rbp - SND_EXC], rax, .send_propagate
 
     ; Receiver exhausted. Push return value (for yield-from protocol).
-    ; Gen/coro/task/awaitable/asend all have gi_return_value at offset +48.
-    ; Guard: only read if receiver's type has tp_basicsize > 56 (enough for +48 field).
+    ; Gen/coro/task/awaitable/asend all have gi_return_value at offset +56.
+    ; Guard: only read if receiver's type has tp_basicsize >= 64.
     ; Plain iterators (str_iter, list_iter) have smaller objects → push None.
     mov rdi, [rbp - SND_RECV]
     V_TEST_PTR rdi, rax
@@ -1036,8 +983,7 @@ DEF_FUNC op_send, SND_FRAME
     cmp qword [rax + PyTypeObject.tp_basicsize], PyGenObject.gi_return_value + 8
     jl .send_no_retval
     mov rax, [rdi + PyGenObject.gi_return_value]
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jnz .send_have_retval
 .send_no_retval:
     ; No return value — push None
@@ -1047,8 +993,8 @@ DEF_FUNC op_send, SND_FRAME
     jmp .send_exhausted_jump
 .send_have_retval:
     ; INCREF the return value (we're copying it onto the stack)
-    INCREF_VAL rax, rdx
-    VPUSH_VAL rax, rdx
+    INCREF_V rax, rdx
+    VPUSH rax
 .send_exhausted_jump:
     ; Skip 1 CACHE entry = 2 bytes, then jump forward by arg * 2 bytes
     add rbx, 2
@@ -1069,8 +1015,7 @@ DEF_FUNC op_send, SND_FRAME
 .send_error:
     ; Unsupported receiver — just push None and continue
     mov rdi, [rbp - SND_SENT]
-    mov rsi, [rbp - SND_STAG]
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rsi
     lea rax, [rel none_singleton]
     INCREF rax
     VPUSH_PTR rax
@@ -1103,38 +1048,38 @@ DEF_FUNC_BARE op_get_yield_from_iter
 
 .gyfi_call_iter:
     ; Not a generator — call tp_iter to get an iterator
-    VPOP_VAL rdi, r8            ; pop iterable + tag
+    VPOP rdi                   ; pop iterable Value
 
-    ; Must be TAG_PTR to dereference ob_type
-    cmp r8, TAG_PTR
-    jne .gyfi_error_nopush
+    ; Must be a real pointer to dereference ob_type
+    V_TEST_PTR rdi, r8
+    ja .gyfi_error_nopush
 
-    push r8                    ; save tag (deeper)
-    push rdi                   ; save payload
+    push rdi                   ; pad (keeps 16-byte alignment)
+    push rdi                   ; save iterable
 
     ; get_iterator_opt, not a tp_iter read: an object with __getitem__ and no
     ; __iter__ is iterable, and `yield from` rejected it.
-    mov esi, TAG_PTR
     call get_iterator_opt
     ERR_PENDING_JUMP
     test rax, rax
     jz .gyfi_error
     push rax                   ; save iterator
+    sub rsp, 8                 ; keep 16-byte alignment
 
-    ; DECREF original iterable (tag-aware)
-    mov rdi, [rsp + 8]        ; iterable payload
-    mov rsi, [rsp + 16]       ; iterable tag
-    DECREF_VAL rdi, rsi
+    ; DECREF original iterable
+    mov rdi, [rsp + 16]        ; iterable Value
+    DECREF_V rdi, rsi
 
+    add rsp, 8
     pop rax                    ; restore iterator
-    add rsp, 16                ; discard iterable payload + tag
+    add rsp, 16                ; discard saved iterable + pad
     VPUSH_PTR rax              ; push iterator as new TOS
 
 .gyfi_done:
     DISPATCH
 
 .gyfi_error:
-    add rsp, 16                ; discard iterable payload + tag
+    add rsp, 16                ; discard saved iterable + pad
 .gyfi_error_nopush:
     extern exc_TypeError_type
     RAISE exc_TypeError_type, "object is not iterable"

@@ -164,7 +164,6 @@ DEF_FUNC memoryview_type_call, MV_FRAME
 .mv_fb_rw:
     mov qword [rax + PyMemoryViewObject.mv_readonly], 0
 .mv_fb_ret:
-    mov edx, TAG_PTR
     leave
     ret
 
@@ -232,7 +231,6 @@ DEF_FUNC memoryview_type_call, MV_FRAME
     mov rcx, [rdi + PyMemoryViewObject.mv_stride]
     mov [rax + PyMemoryViewObject.mv_stride], rcx
     OBJ_UNLOCK rdi
-    mov edx, TAG_PTR
     leave
     ret
 .mv_view_released_free:
@@ -373,13 +371,11 @@ DEF_FUNC memoryview_type_call, MV_FRAME
 .mv_slot_writable:
     mov [rax + PyMemoryViewObject.mv_readonly], rcx
 .mv_slot_defaults:
-    mov edx, TAG_PTR
     leave
     ret
 .mv_dunder_done:
     test rax, rax
     jz .mv_dunder_raised
-    mov edx, TAG_PTR
     leave
     ret
 .mv_released:
@@ -1086,7 +1082,6 @@ DEF_FUNC memoryview_getattr, MVG_FRAME
     ; Not an attribute of ours: the methods live in tp_dict.
     RET_NULL
     leave
-    V_PACK rax, rdx
     ret
 
 .mvg_contiguous:
@@ -1097,7 +1092,6 @@ DEF_FUNC memoryview_getattr, MVG_FRAME
     je .mvg_true
     RET_FALSE
     leave
-    V_PACK rax, rdx
     ret
 
 .mvg_nbytes:
@@ -1120,7 +1114,6 @@ DEF_FUNC memoryview_getattr, MVG_FRAME
     mov eax, 1
 .mvg_int:
     V_PACK_I64 rax, rcx
-    mov edx, TAG_PTR
     leave
     ret
 
@@ -1145,7 +1138,6 @@ DEF_FUNC memoryview_getattr, MVG_FRAME
     lea rax, [rel bool_true]
 .mvg_bool_out:
     INCREF rax
-    mov edx, TAG_PTR
     leave
     ret
 
@@ -1160,14 +1152,12 @@ DEF_FUNC memoryview_getattr, MVG_FRAME
     jz .mvg_unlock_none
     INCREF rax
     OBJ_UNLOCK rdi
-    mov edx, TAG_PTR
     leave
     ret
 .mvg_unlock_none:
     OBJ_UNLOCK rdi
 .mvg_none:
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
     ret
 .mvg_unlock_released:
@@ -1192,7 +1182,6 @@ DEF_FUNC memoryview_getattr, MVG_FRAME
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx], rax
     mov rax, [rbp - MVG_NAME]
-    mov edx, TAG_PTR
     leave
     ret
 
@@ -1216,7 +1205,6 @@ DEF_FUNC memoryview_getattr, MVG_FRAME
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx], rax
     mov rax, [rbp - MVG_NAME]
-    mov edx, TAG_PTR
     leave
     ret
 
@@ -1231,7 +1219,6 @@ DEF_FUNC memoryview_getattr, MVG_FRAME
     MV_LIVE_OR rdi, .mvg_released
     xor edi, edi
     call tuple_new
-    mov edx, TAG_PTR
     leave
     ret
 END_FUNC memoryview_getattr
@@ -1320,7 +1307,6 @@ DEF_FUNC memoryview_method_tobytes, MVM_FRAME
     mov rdi, [rbp - MVM_SELF]
     call memoryview_as_bytes
     ERR_NULL .mvt_fail
-    mov edx, TAG_PTR
     leave
     ret
 .mvt_order_type:
@@ -1357,12 +1343,10 @@ DEF_FUNC memoryview_method_toreadonly, MVM_FRAME
     lea rdi, [rel memoryview_type]
     mov edx, 1                      ; nargs
     lea rsi, [rbp - MVM_SELF]
-    call memoryview_type_call   ; err: checked via test rax, rax after V_UNPACK ; err: the 0 is tested just below, after the unpack
-    V_UNPACK rax, rdx
+    call memoryview_type_call   ; err: the 0 is tested just below
     test rax, rax
     jz .mvro_fail
     mov qword [rax + PyMemoryViewObject.mv_readonly], 1
-    mov edx, TAG_PTR
     leave
     ret
 .mvro_fail:
@@ -1424,7 +1408,6 @@ DEF_FUNC memoryview_method_release, MVR_FRAME
     call obj_decref
 .mvrl_done:
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
     ret
 .mvrl_unlock_done:
@@ -1467,7 +1450,6 @@ DEF_FUNC memoryview_method_enter, MVM_FRAME
     mov rax, [rdi]
     MV_LIVE_OR rax, .mve_released
     INCREF rax
-    mov edx, TAG_PTR
     leave
     ret
 .mve_argerr:
@@ -1634,7 +1616,6 @@ DEF_FUNC memoryview_method_cast, MVC_FRAME
     mov [rax + PyMemoryViewObject.mv_format], rcx
     ; cast() is refused on a non-contiguous view below, so this is always 1.
     mov qword [rax + PyMemoryViewObject.mv_stride], 1
-    mov edx, TAG_PTR
     leave
     ret
 .mvc_released_free:
@@ -1719,7 +1700,6 @@ DEF_FUNC memoryview_method_tolist, 40
     jmp .mvtl_released
 .mvtl_done:
     mov rax, [rbp - MVL_OUT]
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -1839,7 +1819,6 @@ DEF_FUNC memoryview_method_hex_self, MVH_FRAME
     call obj_decref
     pop rax
     pop rax
-    mov edx, TAG_PTR
     leave
     ret
 .mvhs_fail:
@@ -1908,13 +1887,12 @@ DEF_FUNC memoryview_subscript, MS_FRAME
     ; item count here and the count was one divide away from being wrong.
     mov [rbp - MS_OBJ], rdi
     MV_LIVE_OR rdi, .ms_released
-    V_UNPACK rsi, rdx           ; key Value -> (payload, tag)
     mov [rbp - MS_KEY], rsi
 
-    cmp edx, TAG_SMALLINT
-    je .ms_int_index
-    cmp edx, TAG_PTR            ; a float key is neither: classify
-    jne .ms_type_error          ; fully before dereferencing, or raw
+    V_IS_INT rsi, rdx
+    jae .ms_int_imm
+    V_TEST_PTR rsi, rdx         ; a float key is neither: classify
+    ja .ms_type_error           ; fully before dereferencing, or raw
                                 ; f64 bits get used as an address
     mov rax, [rsi + PyObject.ob_type]
     lea rcx, [rel slice_type]
@@ -2008,9 +1986,7 @@ DEF_FUNC memoryview_subscript, MS_FRAME
     pop rax
 .ms_no_source:
     OBJ_UNLOCK rdi
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .ms_slice_released_free:
     OBJ_UNLOCK rdi
@@ -2024,6 +2000,8 @@ DEF_FUNC memoryview_subscript, MS_FRAME
     leave
     ret
 
+.ms_int_imm:
+    V_TO_I64 rsi
 .ms_int_index:
     ; rsi = the index, as an i64
     mov rdi, [rbp - MS_OBJ]
@@ -2045,7 +2023,6 @@ DEF_FUNC memoryview_subscript, MS_FRAME
     call memoryview_item_value
     mov rdi, [rbp - MS_OBJ]
     OBJ_UNLOCK rdi
-    mov edx, TAG_PTR
     leave
     ret
 .ms_int_unlock_released:
@@ -2058,7 +2035,6 @@ DEF_FUNC memoryview_subscript, MS_FRAME
 
 .ms_int_index_heap:
     mov rdi, rsi
-    mov edx, TAG_PTR
     ; obj_as_index_seq handles int subclasses and custom __index__ objects
     ; without truncating large ints through __gmpz_get_si.
     lea rsi, [rel ms_index_msg]
@@ -2141,7 +2117,6 @@ DEF_FUNC memoryview_ass_subscript, MA_FRAME
 .ma_int_key:
     ; An item assignment: one integer, range-checked like bytearray's.
     mov rdi, [rbp - MA_KEY]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .ma_fail
     mov rsi, rax
@@ -2180,12 +2155,10 @@ DEF_FUNC memoryview_ass_subscript, MA_FRAME
     je .ma_put_bool
 
     mov rdi, [rbp - MA_VAL]
-    V_UNPACK rdi, rdx
     call int_is_integer         ; not a tag test: a heap int, a bool and an
     test eax, eax               ; int subclass are all integers here
     jz .ma_value_type
     mov rdi, [rbp - MA_VAL]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .ma_fail
     ; The value's __index__ ran, and may have released the view: the write
@@ -2563,7 +2536,6 @@ DEF_FUNC memoryview_dunder_setitem
     call memoryview_ass_subscript
     ERR_M1 .mds_fail
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
     ret
 .mds_bad:
@@ -2633,7 +2605,6 @@ DEF_FUNC_LOCAL memoryview_sq_item, MSQ_FRAME
     call memoryview_item_value
     mov rdi, [rbp - MSQ_SELF]
     OBJ_UNLOCK rdi
-    mov edx, TAG_PTR
     leave
     ret
 .msqi_unlock_range:
@@ -2959,7 +2930,6 @@ DEF_FUNC builtin_dunder_buffer, BDB_FRAME
     mov rax, [rdi]
     mov [rbp - BDB_SELF], rax
     mov rdi, [rdi + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .bdb_fail
     mov [rbp - BDB_FLAGS], rax
@@ -2967,8 +2937,7 @@ DEF_FUNC builtin_dunder_buffer, BDB_FRAME
     lea rdi, [rel memoryview_type]
     lea rsi, [rbp - BDB_SELF]
     mov edx, 1
-    call memoryview_type_call   ; err: checked via test rax, rax after V_UNPACK
-    V_UNPACK rax, rdx
+    call memoryview_type_call   ; err: checked via test rax, rax below
     test rax, rax
     jz .bdb_fail
     ; If PyBUF_WRITABLE (bit 0) was requested and the view is read-only,
@@ -2983,9 +2952,7 @@ DEF_FUNC builtin_dunder_buffer, BDB_FRAME
     SET_EXC exc_BufferError_type, "Object is not writable."
     jmp .bdb_fail
 .bdb_ret:
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .bdb_arity:
     SET_EXC exc_TypeError_type, "__buffer__() takes exactly one argument"

@@ -12,7 +12,6 @@ extern obj_dealloc
 extern str_from_cstr
 extern str_from_cstr_heap
 extern str_type
-extern int_from_i64
 extern none_singleton
 extern bool_true
 extern bool_false
@@ -156,13 +155,12 @@ DEF_FUNC fileobj_write
     mov rax, rdi                ; rax = args
     mov rdi, [rax]              ; rdi = self (file obj)
     mov rsi, [rax + 8]        ; rsi = the string argument Value
-    V_UNPACK rsi, r9       ; args[1]
 
     ; The data pointer is taken below, so the argument has to be a str: an
     ; immediate's payload is not an address, and nothing else carries its
     ; text at PyStrObject.data.  write(5) read and emitted wild memory.
-    cmp r9d, TAG_PTR
-    jne .write_type_error
+    V_TEST_PTR rsi, r9
+    ja .write_type_error
     mov rcx, [rsi + PyObject.ob_type]
     lea rdx, [rel str_type]
     cmp rcx, rdx
@@ -181,9 +179,8 @@ DEF_FUNC fileobj_write
     js .write_failed
 
     ; Return char count as int
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .write_failed:
@@ -751,7 +748,6 @@ DEF_FUNC fileobj_flush
     js .flush_failed
     RET_NONE
     leave                       ; then read it as an int tag and biased the
-    V_PACK rax, rdx             ; singleton pointer into a large integer
     ret
 .flush_failed:
     neg eax
@@ -780,9 +776,8 @@ DEF_FUNC fileobj_fileno
     add rsp, 8
     pop rax
     mov rdi, [rax + PyFileObject.file_fd]
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .closed:                        ; the ValueError is pending
     xor eax, eax
@@ -827,12 +822,10 @@ DEF_FUNC fileobj_isatty, IAT_FRAME
     jnz .is_tty
     RET_FALSE
     leave                       ; then read it as an int tag and biased the
-    V_PACK rax, rdx             ; singleton pointer into a large integer
     ret
 .is_tty:
     RET_TRUE
     leave                       ; then read it as an int tag and biased the
-    V_PACK rax, rdx             ; singleton pointer into a large integer
     ret
 END_FUNC fileobj_isatty
 
@@ -847,12 +840,10 @@ DEF_FUNC fileobj_writable
     je .yes
     RET_FALSE
     leave                       ; then read it as an int tag and biased the
-    V_PACK rax, rdx             ; singleton pointer into a large integer
     ret
 .yes:
     RET_TRUE
     leave                       ; then read it as an int tag and biased the
-    V_PACK rax, rdx             ; singleton pointer into a large integer
     ret
 END_FUNC fileobj_writable
 
@@ -866,12 +857,10 @@ DEF_FUNC fileobj_readable
     je .yes
     RET_FALSE
     leave                       ; then read it as an int tag and biased the
-    V_PACK rax, rdx             ; singleton pointer into a large integer
     ret
 .yes:
     RET_TRUE
     leave                       ; then read it as an int tag and biased the
-    V_PACK rax, rdx             ; singleton pointer into a large integer
     ret
 END_FUNC fileobj_readable
 
@@ -881,7 +870,6 @@ END_FUNC fileobj_readable
 DEF_FUNC fileobj_seekable
     RET_FALSE
     leave                       ; then read it as an int tag and biased the
-    V_PACK rax, rdx             ; singleton pointer into a large integer
     ret
 END_FUNC fileobj_seekable
 
@@ -892,9 +880,7 @@ END_FUNC fileobj_seekable
 DEF_FUNC fileobj_enter
     mov rax, [rdi]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC fileobj_enter
 
@@ -904,16 +890,10 @@ END_FUNC fileobj_enter
 DEF_FUNC fileobj_exit
     call fileobj_close_method
     ; The result is None; __exit__ answers False so an exception propagates.
-    V_UNPACK rax, rdx
-    push rax
-    push rdx
-    mov rdi, rax
-    call obj_decref
-    add rsp, 16
+    DECREF_V rax, rdx
     extern bool_false
     RET_FALSE
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC fileobj_exit
 
@@ -962,7 +942,6 @@ DEF_FUNC fileobj_close_method, 8            ; 1 push, so rsp is 16-aligned
     pop rbx
     RET_NONE
     leave                       ; then read it as an int tag and biased the
-    V_PACK rax, rdx             ; singleton pointer into a large integer
     ret
 END_FUNC fileobj_close_method
 
@@ -1014,7 +993,6 @@ DEF_FUNC fileobj_read, FR_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .fr_empty:
@@ -1023,7 +1001,6 @@ DEF_FUNC fileobj_read, FR_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .closed:                        ; the ValueError is pending
     xor eax, eax
@@ -1093,7 +1070,6 @@ DEF_FUNC fileobj_readline, FRL_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .closed:                        ; the ValueError is pending
     xor eax, eax
@@ -1128,13 +1104,11 @@ DEF_FUNC fileobj_writelines, FWL_FRAME
     mov rdi, [rdi + 8]          ; the iterable
     ; get_iterator_opt takes an unpacked (payload, tag) pair; unpack the Value
     ; so non-pointer immediates (e.g. writelines(42)) are rejected cleanly.
-    V_UNPACK rdi, rsi
     extern get_iterator_opt
     call get_iterator_opt
     ERR_PENDING .fwl_raised
     test rax, rax
     jz .fwl_not_iterable
-    V_UNPACK rax, rdx
     mov [rbp - FWL_ITER], rax
 
 .fwl_loop:
@@ -1171,10 +1145,8 @@ DEF_FUNC fileobj_writelines, FWL_FRAME
     jne .fwl_raised
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .fwl_failed:
@@ -1480,7 +1452,6 @@ DEF_FUNC fileobj_getattr
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .ret_writelines:
@@ -1495,11 +1466,9 @@ DEF_FUNC fileobj_getattr
     call fileobj_buffer
     test rax, rax
     jz .fg_buffer_failed
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .fg_buffer_failed:
     xor eax, eax
@@ -1594,11 +1563,9 @@ DEF_FUNC fileobj_getattr
     call obj_decref
     pop rax
     add rsp, 8
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .ret_encoding:
@@ -1607,7 +1574,6 @@ DEF_FUNC fileobj_getattr
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .ret_errors:
@@ -1616,27 +1582,22 @@ DEF_FUNC fileobj_getattr
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .ret_name:
     mov rax, [rbx + PyFileObject.file_name]
     INCREF rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .ret_mode:
     mov rax, [rbx + PyFileObject.file_mode]
     INCREF rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .ret_closed:
@@ -1646,14 +1607,12 @@ DEF_FUNC fileobj_getattr
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 .ret_closed_true:
     RET_TRUE
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .ret_newlines:
@@ -1661,7 +1620,6 @@ DEF_FUNC fileobj_getattr
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .ret_line_buffering:
@@ -1669,7 +1627,6 @@ DEF_FUNC fileobj_getattr
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 END_FUNC fileobj_getattr

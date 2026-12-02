@@ -18,7 +18,6 @@ extern str_new
 extern str_type
 extern int_type
 extern bool_type
-extern int_from_i64
 extern int_to_i64
 extern none_singleton
 extern bool_true
@@ -97,24 +96,19 @@ extern set_exception
 ;; written out in longhand below.
 %macro SYS_ADD_INT 2
     mov rdi, %2
-    call int_from_i64
-    push rdx
+    call val_from_i64
     push rax
     lea rdi, [rel %1]
     call str_from_cstr_heap
     push rax
-    push rax                    ; pad: dict_set below needs an even push list
     mov rdi, r15
     mov rsi, rax
-    mov rdx, [rsp + 16]
-    mov ecx, [rsp + 24]
-    V_PACK rdx, rcx
+    mov rdx, [rsp + 8]
     call dict_set
     pop rdi
+    call obj_decref
     pop rdi
-    call obj_decref             ; the key; the value is an immediate
-    pop rax
-    pop rax
+    DECREF_V rdi, rcx
 %endmacro
 
 ;; SYS_ADD_OBJ name, obj_label -- one attribute bound to a static object.
@@ -530,22 +524,19 @@ DEF_FUNC sys_module_init, 40
 
     ; --- sys.maxsize ---
     mov rdi, 0x7fffffffffffffff
-    call int_from_i64
-    push rdx                   ; save value tag
-    push rax                   ; save value payload
+    call val_from_i64
+    push rax                   ; save value
     lea rdi, [rel sm_maxsize]
     call str_from_cstr_heap
     push rax
     mov rdi, r15
     mov rsi, rax               ; key = "maxsize" (str)
-    mov rdx, [rsp + 8]        ; value payload
-    mov ecx, [rsp + 16]       ; value tag (from int_from_i64)
-    V_PACK rdx, rcx           ; dict_set takes Values
+    mov rdx, [rsp + 8]         ; value (Value)
     call dict_set_str
     pop rdi
     call obj_decref            ; DECREF key string
-    pop rdi                    ; value payload (SmallInt, no DECREF)
-    pop rcx                    ; value tag (discard)
+    pop rdi
+    DECREF_V rdi, rcx          ; DECREF boxed PyIntObject (0x7fffffffffffffff > 2^50)
 
     ; --- sys.platform ---
     lea rdi, [rel sm_linux]
@@ -856,24 +847,23 @@ DEF_FUNC sys_module_init, 40
     mov rdi, r15
     mov rsi, rax
     call dict_get_str
-    V_UNPACK rax, rdx
     pop rdi
     push rax
-    push rdx
+    sub rsp, 8
     call obj_decref
-    pop rdx
+    add rsp, 8
     pop rax
-    test edx, edx
+    test rax, rax
     jz .no_impl_version
     push rax
-    push rdx
+    sub rsp, 8
     mov rdi, [rbp - SMI_TMP]
     lea rsi, [rel sm_version]
     mov rdx, rax
     call namespace_set
-    pop rdx
+    add rsp, 8
     pop rdi
-    DECREF_VAL rdi, rdx
+    DECREF_V rdi, rdx
 .no_impl_version:
 
     lea rdi, [rel sm_implementation]
@@ -1563,13 +1553,11 @@ DEF_FUNC sys_getsizeof_func, SGS_FRAME
     jz .sgs_ret
     push rax
     mov rdi, rax
-    V_UNPACK rdi, rdx
     extern int_to_i64
     call int_to_i64
     add rax, GC_HEAD_SIZE
     mov rdi, rax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rsp], rax
     pop rax
 .sgs_ret:
@@ -1583,9 +1571,8 @@ DEF_FUNC sys_getsizeof_func, SGS_FRAME
     test rax, rax
     jz .sgs_no_sizeof
     mov rdi, [rax + PyTypeObject.tp_basicsize]
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx
     ret
 
 .sgs_raised:
@@ -1619,7 +1606,6 @@ DEF_FUNC sys_getsizeof_func, SGS_FRAME
     mov rax, [rdi + 8]
     INCREF_V rax, rdx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .sgs_no_default:
     SET_EXC exc_TypeError_type, "getsizeof() argument has no __sizeof__"
@@ -1643,7 +1629,6 @@ DEF_FUNC sys_clear_type_cache_func
     call type_cache_clear
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     leave
     ret
 END_FUNC sys_clear_type_cache_func
@@ -1658,9 +1643,8 @@ END_FUNC sys_clear_type_cache_func
 DEF_FUNC sys_getrecursionlimit_func
     mov rax, [rel recursion_limit]
     extern recursion_limit
-    mov edx, TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC sys_getrecursionlimit_func
 
@@ -1670,12 +1654,11 @@ DEF_FUNC sys_setrecursionlimit_func
     cmp rsi, 1
     jne .srl_error
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     extern int_is_integer
     push rdi
-    push rdx
+    push rdi
     call int_is_integer
-    pop rdx
+    pop rdi
     pop rdi
     test eax, eax
     jz .srl_error
@@ -1686,7 +1669,6 @@ DEF_FUNC sys_setrecursionlimit_func
     mov [rel recursion_limit], rax
     RET_NONE
     leave
-    V_PACK rax, rdx
     ret
 .srl_error:
     SET_EXC exc_TypeError_type, "setrecursionlimit() argument must be an int"
@@ -1745,7 +1727,6 @@ DEF_FUNC sys_getdefaultencoding_func
     lea rdi, [rel sm_utf8]
     call str_from_cstr_heap
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC sys_getdefaultencoding_func
 
@@ -1758,9 +1739,8 @@ DEF_FUNC sys_get_int_max_str_digits_func
     test rsi, rsi
     jne .get_imsd_error
     mov rdi, [rel sys_int_max_str_digits]
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .get_imsd_error:
     extern exc_TypeError_type
@@ -1804,7 +1784,6 @@ DEF_FUNC sys_set_int_max_str_digits_func, SIM_FRAME
 .set_imsd_have:
     mov rdi, [rbp - SIM_ARGS]
     mov rdi, [rdi]            ; args[0]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .set_imsd_fail
     ; rax = new limit
@@ -1817,7 +1796,6 @@ DEF_FUNC sys_set_int_max_str_digits_func, SIM_FRAME
     mov [rel sys_int_max_str_digits], rax
     RET_NONE
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .set_imsd_value_error:
@@ -1857,9 +1835,8 @@ DEF_FUNC sys_get_coroutine_origin_tracking_depth_func
     test rsi, rsi
     jne .get_codt_error
     mov rdi, [gs:ThreadState.coroutine_origin_depth]
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .get_codt_error:
     extern exc_TypeError_type
@@ -1884,7 +1861,6 @@ DEF_FUNC sys_set_coroutine_origin_tracking_depth_func
     jne .set_codt_error
 
     mov rdi, [rdi]              ; args[0]
-    V_UNPACK rdi, rdx
     extern obj_as_index
     call obj_as_index           ; names the type for anything else
     ERR_M1 .idx_fail
@@ -1894,7 +1870,6 @@ DEF_FUNC sys_set_coroutine_origin_tracking_depth_func
     mov [gs:ThreadState.coroutine_origin_depth], rax
     RET_NONE
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .set_codt_value_error:
@@ -1967,19 +1942,17 @@ DEF_FUNC sys_path_add_script_dir
     call str_from_cstr_heap
 
 .set_path:
-    ; Replace sys.path[0] with this directory
-    ; rax = payload, rdx = tag (TAG_PTR)
-    push rdx                    ; save new path tag
-    push rax                    ; save new path payload
+    ; Replace sys.path[0] with this directory (rax = Value)
+    push rax                    ; save new path Value
+    sub rsp, 8
     mov rdi, [rel sys_path_list]
     ; Set list item 0
-    mov rcx, [rdi + PyListObject.ob_item]       ; payloads
+    mov rcx, [rdi + PyListObject.ob_item]       ; Values
     ; DECREF old item[0]
     mov rdi, [rcx]
     DECREF_V rdi, rsi
-    pop rax                     ; restore new path payload
-    pop rdx                     ; restore new path tag
-    V_PACK rax, rdx
+    add rsp, 8
+    pop rax                     ; restore new path Value
     mov rdi, [rel sys_path_list]
     mov rcx, [rdi + PyListObject.ob_item]
     mov [rcx], rax
@@ -2006,8 +1979,6 @@ DEF_FUNC sys_getfsencodeerrors_func
     lea rdi, [rel sm_surrogateescape]
     call str_from_cstr_heap
     leave
-    mov edx, TAG_PTR
-    V_PACK rax, rdx
     ret
 END_FUNC sys_getfsencodeerrors_func
 
@@ -2019,8 +1990,6 @@ DEF_FUNC sys_getfsencoding_func
     lea rdi, [rel sm_utf8]
     call str_from_cstr_heap
     leave
-    mov edx, TAG_PTR
-    V_PACK rax, rdx
     ret
 END_FUNC sys_getfsencoding_func
 
@@ -2046,7 +2015,6 @@ DEF_FUNC sys_intern_func
     call str_intern
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .si_not_str:
     mov rsi, rbx
@@ -2327,7 +2295,6 @@ DEF_FUNC sys_is_gil_enabled_func
     jnz .sge_args
     RET_FALSE
     leave
-    V_PACK rax, rdx
     ret
 .sge_args:
     SET_EXC exc_TypeError_type, "_is_gil_enabled() takes no arguments"
@@ -2445,10 +2412,8 @@ DEF_FUNC sys_get_asyncgen_hooks_func, GAH_FRAME
     call structseq_set
 
     mov rax, [rbp - GAH_OBJ]
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .gah_args:
     SET_EXC exc_TypeError_type, "get_asyncgen_hooks() takes no arguments"
@@ -2556,10 +2521,8 @@ DEF_FUNC sys_set_asyncgen_hooks_func, SAH_FRAME
 .sah_done:
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .sah_too_many:
@@ -2890,7 +2853,6 @@ DEF_FUNC sys_displayhook_func, SDH_FRAME
 .sdh_none:
     RET_NONE
     leave
-    V_PACK rax, rdx
     ret
 
 .sdh_fail_enc:
@@ -2939,9 +2901,7 @@ DEF_FUNC sys_excepthook_func
     extern traceback_print
     call traceback_print
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .seh_not_exc:
     ; CPython REPORTS this rather than raising it -- the hook is what runs
@@ -2957,9 +2917,7 @@ DEF_FUNC sys_excepthook_func
     lea rdi, [rel seh_not_exc_end]
     call tb_write_cstr
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .seh_bad:
     SET_EXC exc_TypeError_type, "excepthook(): Exception expected for value"
@@ -3069,9 +3027,7 @@ DEF_FUNC sys_unraisablehook_func, UNH_FRAME
     call obj_decref
 .suh_done:
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC sys_unraisablehook_func
 
@@ -3113,9 +3069,7 @@ DEF_FUNC sys_exc_info_func
 .sei_have_tb:
     INCREF rsi
     mov [rdx + 16], rsi
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .sei_failed:
     xor eax, eax
@@ -3135,9 +3089,7 @@ DEF_FUNC sys_exc_info_func
     mov [rdx + 8], rcx
     INCREF rcx
     mov [rdx + 16], rcx
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC sys_exc_info_func
 
@@ -3161,8 +3113,6 @@ DEF_FUNC sys_exception_func
     LOAD_NONE rax
 .sx_have:
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC sys_exception_func

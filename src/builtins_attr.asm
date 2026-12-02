@@ -374,18 +374,15 @@ DEF_FUNC_LOCAL setattr_impl
     add rsp, 24
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .setattr_raised:
     xor eax, eax
-    xor edx, edx
     add rsp, 24                 ; the prologue's carve, which grew with
                                 ; SETA_GENERIC; popping 8 restored rbx from
                                 ; the flag slot instead
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .setattr_no_attr:
@@ -500,16 +497,12 @@ DEF_FUNC_LOCAL delattr_impl, DA2_FRAME
     ; Return None
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .da2_raised:
     xor eax, eax
-    xor edx, edx
     leave
-    V_PACK rax, rdx
     ret
 
 .da2_no_attr:

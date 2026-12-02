@@ -101,7 +101,6 @@ DEF_FUNC gen_new
     call gc_track
 
     mov rax, r12               ; return gen object
-    mov edx, TAG_PTR             ; return tag
     pop r12
     pop rbx
     leave
@@ -156,7 +155,6 @@ DEF_FUNC coro_new
     call gc_track
 
     mov rax, r12               ; return coro object
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -209,7 +207,6 @@ DEF_FUNC async_gen_new
     call gc_track
 
     mov rax, r12
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -286,11 +283,7 @@ DEF_FUNC gen_iternext
     pop rax
 .gs_exc_settled:
     add rsp, 8
-    V_UNPACK rax, rdx           ; eval_frame returns a Value
-    ; rax = yielded/returned value payload, rdx = tag
-
-    mov r12, rax               ; save return value payload
-    push rdx                   ; save return value tag
+    mov r12, rax               ; save return value (Value)
 
     ; Mark as not running
     mov qword [rbx + PyGenObject.gi_running], 0
@@ -308,8 +301,6 @@ DEF_FUNC gen_iternext
     call frame_free
 
     ; Store return value in gi_return_value (for StopIteration.value)
-    pop rax                    ; rax = return value tag
-    V_PACK r12, rax
     mov [rbx + PyGenObject.gi_return_value], r12
 
     ; Return NULL to signal StopIteration
@@ -322,8 +313,6 @@ DEF_FUNC gen_iternext
 .yielded:
     ; Return the yielded value
     mov rax, r12
-    pop rdx                    ; restore result tag
-    V_PACK rax, rdx            ; eval_frame still returns a fat pair
     pop r12
     pop rbx
     leave
@@ -418,7 +407,6 @@ DEF_FUNC gen_pep479_check, 8            ; + 3 pushes = 32, 16-aligned
     sub rsp, 8                          ; 16-align
     lea rdi, [rel exc_RuntimeError_type]
     mov rsi, rax
-    mov edx, TAG_PTR
     call exc_new
     mov r13, rax                        ; new RuntimeError (owned)
     add rsp, 8
@@ -606,7 +594,7 @@ DEF_FUNC_LOCAL gen_dealloc_close, GDC_FRAME
     mov rdi, rbx
     lea rsi, [rel exc_GeneratorExit_type]
     call gen_throw
-    test edx, edx
+    test rax, rax
     jz .gdc_settle
 
     ; It yielded instead of finishing.  Python reports that; here it is
@@ -874,10 +862,9 @@ DEF_FUNC gen_dealloc, GD_FRAME
     call frame_free
 .no_frame:
 
-    ; XDECREF gi_return_value (tag-aware)
+    ; XDECREF gi_return_value
     mov rdi, [rbx + PyGenObject.gi_return_value]
-    V_UNPACK rdi, rsi
-    XDECREF_VAL rdi, rsi
+    XDECREF_V rdi, rsi
 
     ; DECREF code object
     mov rdi, [rbx + PyGenObject.gi_code]
@@ -1013,16 +1000,14 @@ END_FUNC async_gen_repr
 ;; rdi = generator, rsi = value to send
 ;; ============================================================================
 DEF_FUNC gen_send
-    V_UNPACK rsi, rdx           ; sent Value -> (payload, tag)
-    ; rdi = generator, rsi = value, edx = value_tag
+    ; rdi = generator, rsi = sent Value
     push rbx
     push r12
     push r13
     push r14
 
     mov rbx, rdi               ; rbx = generator
-    mov r13, rsi               ; r13 = value to send
-    mov r14d, edx              ; r14d = value tag
+    mov r13, rsi               ; r13 = value to send (Value)
 
     ; Check if generator is exhausted
     mov r12, [rbx + PyGenObject.gi_frame]
@@ -1032,8 +1017,6 @@ DEF_FUNC gen_send
     ; Sending non-None to a just-started generator or coroutine is a TypeError.
     cmp qword [rbx + PyGenObject.gi_started], 0
     jne .gs_started_ok
-    cmp r14d, TAG_PTR
-    jne .gs_just_started_err
     lea rax, [rel none_singleton]
     cmp r13, rax
     jne .gs_just_started_err
@@ -1046,9 +1029,8 @@ DEF_FUNC gen_send
     jne .gs_error
     mov qword [rbx + PyGenObject.gi_started], 1
 
-    ; INCREF the sent value while its tag is still around, then pack it
-    INCREF_VAL r13, r14
-    V_PACK r13, r14
+    ; INCREF the sent Value
+    INCREF_V r13, r14
 
     ; Push the sent Value onto the frame's value stack
     FRAME_PUSH_VALUE r12, r13, rax
@@ -1095,9 +1077,7 @@ DEF_FUNC gen_send
     pop rax
 .gsend_settled:
     add rsp, 8
-    V_UNPACK rax, rdx           ; eval_frame returns a Value
-    mov r12, rax               ; save return value payload
-    mov r13, rdx               ; save return value tag (sent value no longer needed)
+    mov r12, rax               ; save return Value
 
     ; Mark as not running
     mov qword [rbx + PyGenObject.gi_running], 0
@@ -1112,7 +1092,6 @@ DEF_FUNC gen_send
     call frame_free
 
     ; Store return value in gi_return_value (for StopIteration.value)
-    V_PACK r12, r13
     mov [rbx + PyGenObject.gi_return_value], r12
 
     ; Return NULL to signal StopIteration
@@ -1122,18 +1101,15 @@ DEF_FUNC gen_send
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .gs_yielded:
     mov rax, r12
-    mov rdx, r13               ; restore result tag
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .gs_exhausted:
@@ -1149,7 +1125,6 @@ DEF_FUNC gen_send
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .gs_just_started_err:
@@ -1168,7 +1143,6 @@ DEF_FUNC gen_send
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .gs_error:
@@ -1180,7 +1154,6 @@ DEF_FUNC gen_send
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC gen_send
 
@@ -1260,7 +1233,6 @@ DEF_FUNC_LOCAL gt_throw_by_name, GTBN_FRAME
     mov rax, [rbp - GTBN_TMP]
     test rax, rax
     jz .gtbn_raised
-    V_UNPACK rax, rdx
     xor ecx, ecx
     leave
     ret
@@ -1385,7 +1357,7 @@ DEF_FUNC gen_throw, GT_FRAME
 
 .gt_child_done:
     mov qword [rbx + PyGenObject.gi_running], 0
-    test edx, edx
+    test rax, rax
     jz .gt_child_finished
     ; The child yielded, so this generator is still suspended at the same
     ; `yield from` and that value is its answer.
@@ -1495,9 +1467,7 @@ DEF_FUNC gen_throw, GT_FRAME
     ; it must survive the resume; the caller's was put aside above and goes
     ; back below, once it is known whether the generator handled it.
     call eval_frame
-    V_UNPACK rax, rdx           ; eval_frame returns a Value
-    mov r12, rax               ; save result payload
-    mov r13, rdx               ; save result tag
+    mov r12, rax               ; save result Value
 
     ; Mark as not running
     mov qword [rbx + PyGenObject.gi_running], 0
@@ -1533,7 +1503,6 @@ DEF_FUNC gen_throw, GT_FRAME
     mov qword [rbx + PyGenObject.gi_frame], 0
     call frame_free
 .gt_no_frame_to_free:
-    V_PACK r12, r13
     mov [rbx + PyGenObject.gi_return_value], r12
 
     ; Return NULL to signal StopIteration
@@ -1560,7 +1529,6 @@ DEF_FUNC gen_throw, GT_FRAME
     mov rcx, [rbp - GT_SAVED_EXC]
     mov [gs:ThreadState.current_exception], rcx
     mov rax, r12
-    mov rdx, r13
     pop r13
     pop r12
     pop rbx
@@ -1779,7 +1747,6 @@ DEF_FUNC gen_close, GCW_FRAME
     mov rdi, rax
     call obj_incref
     lea rax, [rel none_singleton]
-    mov edx, TAG_PTR
     leave
     ret
 .gcw_propagate:
@@ -1819,7 +1786,7 @@ DEF_FUNC gen_close_impl, GC_FRAME
     mov rdi, rbx
     lea rsi, [rel exc_GeneratorExit_type]
     call gen_throw
-    test edx, edx
+    test rax, rax
     jnz .gc_ignored_exit
 
     ; The generator finished.  GeneratorExit and StopIteration coming back
@@ -1911,7 +1878,6 @@ DEF_FUNC gen_getattr
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .gga_send:
@@ -1923,11 +1889,9 @@ DEF_FUNC gen_getattr
     mov rsi, rbx
     extern method_new
     call method_new
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .gga_close:
@@ -1939,11 +1903,9 @@ DEF_FUNC gen_getattr
     mov rsi, rbx
     extern method_new
     call method_new
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .gga_throw:
@@ -1955,11 +1917,9 @@ DEF_FUNC gen_getattr
     mov rsi, rbx
     extern method_new
     call method_new
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC gen_getattr
 
@@ -2069,7 +2029,6 @@ DEF_FUNC coro_getattr
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
     ; Return bound methods carrying the coroutine receiver so storing or
@@ -2080,11 +2039,9 @@ DEF_FUNC coro_getattr
     mov rdi, rax
     mov rsi, rbx
     call method_new
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .cga_close:
@@ -2092,11 +2049,9 @@ DEF_FUNC coro_getattr
     mov rdi, rax
     mov rsi, rbx
     call method_new
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .cga_throw:
@@ -2104,11 +2059,9 @@ DEF_FUNC coro_getattr
     mov rdi, rax
     mov rsi, rbx
     call method_new
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .cga_cr_running:
@@ -2118,7 +2071,6 @@ DEF_FUNC coro_getattr
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC coro_getattr
 
@@ -2174,7 +2126,6 @@ DEF_FUNC async_gen_getattr
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .aga_aclose:
@@ -2184,11 +2135,9 @@ DEF_FUNC async_gen_getattr
     mov rdi, rax
     mov rsi, rbx
     call method_new
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .aga_athrow:
@@ -2196,11 +2145,9 @@ DEF_FUNC async_gen_getattr
     mov rdi, rax
     mov rsi, rbx
     call method_new
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .aga_asend:
@@ -2211,11 +2158,9 @@ DEF_FUNC async_gen_getattr
     mov rdi, rax
     mov rsi, rbx
     call method_new
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .aga_send:
@@ -2227,11 +2172,9 @@ DEF_FUNC async_gen_getattr
     mov rsi, rbx
     extern method_new
     call method_new
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .aga_close:
@@ -2243,11 +2186,9 @@ DEF_FUNC async_gen_getattr
     mov rsi, rbx
     extern method_new
     call method_new
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .aga_throw:
@@ -2259,11 +2200,9 @@ DEF_FUNC async_gen_getattr
     mov rsi, rbx
     extern method_new
     call method_new
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC async_gen_getattr
 
@@ -2286,13 +2225,10 @@ DEF_FUNC _gen_send_impl, 8            ; 1 pushes, so rsp is 16-aligned
 
     mov rax, rdi               ; save args ptr
     mov rbx, [rax]            ; rbx = gen (save for return value access)
-    mov rsi, [rax + 8]       ; value = args[1].payload
-    V_UNPACK rsi, rdx       ; args[1]
-    mov rdi, rbx              ; gen = args[0].payload
-    V_PACK rsi, rdx           ; gen_send takes a Value
+    mov rsi, [rax + 8]        ; value = args[1] (Value)
+    mov rdi, rbx              ; gen = args[0]
     call gen_send
-    V_UNPACK rax, rdx         ; gen_send returns a Value
-    test edx, edx             ; check tag, not payload (SmallInt-0 vs NULL)
+    test rax, rax
     jnz .gsi_ret
 
     ; A NULL result means exhaustion only when nothing is pending; the
@@ -2327,7 +2263,6 @@ DEF_FUNC _gen_send_impl, 8            ; 1 pushes, so rsp is 16-aligned
 .gsi_ret:
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .gsi_error:
@@ -2343,7 +2278,6 @@ DEF_FUNC _gen_close_impl
     mov rdi, [rdi]             ; gen = args[0]
     call gen_close              ; err: its 0 is this method's own
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC _gen_close_impl
 
@@ -2374,13 +2308,13 @@ DEF_FUNC _gen_throw_impl, GTI_FRAME
     cmp qword [rbp - GTI_OWNED], 0
     je .gti_dropped
     push rax
-    push rdx
+    sub rsp, 8
     mov rdi, [rbp - GTI_EXC]
     call obj_decref
-    pop rdx
+    add rsp, 8
     pop rax
 .gti_dropped:
-    test edx, edx
+    test rax, rax
     jnz .gti_ret
 
     ; The generator did not handle it: in Python the exception propagates
@@ -2414,7 +2348,6 @@ DEF_FUNC _gen_throw_impl, GTI_FRAME
 .gti_ret:
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .gti_propagate:
@@ -2801,9 +2734,8 @@ DEF_FUNC gen_clear, 8            ; 1 pushes, so rsp is 16-aligned
 
     ; Clear return value
     mov rdi, [rbx + PyGenObject.gi_return_value]
-    V_UNPACK rdi, rsi
     mov qword [rbx + PyGenObject.gi_return_value], 0
-    XDECREF_VAL rdi, rsi
+    XDECREF_V rdi, rsi
 
     ; Free frame if held (frame_free DECREFs localsplus)
     mov rdi, [rbx + PyGenObject.gi_frame]
@@ -2844,9 +2776,7 @@ DEF_FUNC async_gen_dunder_aiter
     mov rdi, rax
     call obj_incref
     pop rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .agda_error:
     SET_EXC exc_TypeError_type, "__aiter__() takes exactly one argument"
@@ -2866,7 +2796,6 @@ DEF_FUNC async_gen_dunder_anext
     mov rdi, [rdi]
     call async_gen_iternext
     leave
-    V_PACK rax, rdx
     ret
 .agdn_error:
     SET_EXC exc_TypeError_type, "__anext__() takes exactly one argument"

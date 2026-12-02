@@ -36,7 +36,6 @@ extern dict_set
 extern module_new
 extern str_from_cstr_heap
 extern obj_decref
-extern int_from_i64
 extern builtin_func_new
 extern bytes_from_data
 extern bytes_type
@@ -371,7 +370,6 @@ END_FUNC hc_handle_drop
 ;; ============================================================================
 DEF_FUNC_BARE hc_arg_int
     mov rdi, [rdi + rsi*8]
-    V_UNPACK rdi, rdx
     sub rsp, 8                  ; a call, so the refusal can be seen
     call obj_as_index           ; err: its -1 and its exception are this one's
     add rsp, 8
@@ -695,11 +693,10 @@ DEF_FUNC hc_new, 56
     je .oom_slot
     mov [rbp - NW_SAVE], rax
     mov rdi, rax
-    call int_from_i64           ; a (payload, tag) pair, not a Value yet
+    call val_from_i64           ; a (payload, tag) pair, not a Value yet
     mov rsp, rbx
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .init_failed:
@@ -1125,11 +1122,10 @@ DEF_FUNC hc_copy, 40
     cmp rax, -1
     je .copy_failed
     mov rdi, rax
-    call int_from_i64           ; a (payload, tag) pair, not a Value yet
+    call val_from_i64           ; a (payload, tag) pair, not a Value yet
     mov rsp, rbx
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .copy_failed:
@@ -1318,15 +1314,13 @@ DEF_FUNC_LOCAL hc_info_tuple, IT_FRAME
     mov [rcx], rax
     mov rcx, [rbp - IT_H]
     mov rdi, [rcx + HcHandle.dsize]
-    call int_from_i64
-    V_PACK rax, rdx             ; a tuple item is a Value
+    call val_from_i64
     mov rcx, [rbp - IT_TUP]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx + 8], rax
     mov rcx, [rbp - IT_H]
     mov rdi, [rcx + HcHandle.bsize]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbp - IT_TUP]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx + 16], rax
@@ -1739,11 +1733,10 @@ DEF_FUNC hc_hmac_new, 72
     cmp rax, -1
     je .init_failed
     mov rdi, rax
-    call int_from_i64           ; a (payload, tag) pair, not a Value yet
+    call val_from_i64           ; a (payload, tag) pair, not a Value yet
     mov rsp, rbx
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .init_failed:
@@ -2006,11 +1999,10 @@ DEF_FUNC hc_hmac_copy, 40
     cmp rax, -1
     je .copy_failed
     mov rdi, rax
-    call int_from_i64           ; a (payload, tag) pair, not a Value yet
+    call val_from_i64           ; a (payload, tag) pair, not a Value yet
     mov rsp, rbx
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .copy_failed:
     mov rcx, [rbp - HP_H]

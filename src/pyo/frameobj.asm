@@ -41,7 +41,6 @@ extern dict_new
 extern frame_fast_to_locals
 extern str_from_cstr_heap
 extern ap_strcmp
-extern int_from_i64
 extern none_singleton
 extern bool_true
 extern bool_false
@@ -81,9 +80,7 @@ extern str_type
 %%none:
     LOAD_NONE rax               ; which increfs; a second one here leaked it
 %%have:
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 %%next:
 %endmacro
@@ -107,9 +104,7 @@ extern str_type
     lea rax, [rel bool_false]
 %%have:
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 %%next:
 %endmacro
@@ -826,7 +821,6 @@ DEF_FUNC sys_getframe_func, SGF_FRAME
     test rsi, rsi
     jz .sgf_have_depth
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .sgf_null
     ; CPython treats a negative depth as zero rather than refusing it.
@@ -865,10 +859,8 @@ DEF_FUNC sys_getframe_func, SGF_FRAME
     jmp .sgf_null
 .sgf_ok:
     mov rax, rbx
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .sgf_null:
@@ -926,9 +918,7 @@ DEF_FUNC sys_current_frames_func, SCF_FRAME
     mov [rbp - SCF_VIEW], rax
 
     mov rdi, [rbx + ThreadState.ts_ident]
-    extern int_from_i64
-    call int_from_i64
-    V_PACK rax, rdx             ; an immediate int is its own Value
+    call val_from_i64
     mov [rbp - SCF_KEY], rax
 
     mov rdi, [rbp - SCF_DICT]
@@ -972,7 +962,6 @@ DEF_FUNC sys_getframemodulename_func, SGM_FRAME
     jz .sgm_have_depth
     push rcx
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .sgm_fail
     pop rcx
@@ -980,8 +969,7 @@ DEF_FUNC sys_getframemodulename_func, SGM_FRAME
 .sgm_have_depth:
     mov rbx, rcx
     mov rdi, rbx
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     push rax
     sub rsp, 8
     CSTRING rdi, "sys._getframemodulename"
@@ -1039,10 +1027,8 @@ DEF_FUNC sys_getframemodulename_func, SGM_FRAME
 .sgm_none:
     LOAD_NONE rax
     INCREF rax
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .sgm_fail:                      ; the depth was refused, and that is pending
     add rsp, 8                  ; the rcx pushed around obj_as_index
@@ -1148,7 +1134,6 @@ DEF_FUNC frameobj_getattr, FOG_FRAME
     ; tp_getattr here keeps.
     RET_NULL
     leave
-    V_PACK rax, rdx
     ret
 
 .fog_back:
@@ -1177,15 +1162,11 @@ DEF_FUNC frameobj_getattr, FOG_FRAME
 .fog_back_have:
     mov rax, rcx
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .fog_back_none:
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .fog_locals:
@@ -1195,16 +1176,12 @@ DEF_FUNC frameobj_getattr, FOG_FRAME
     test rax, rax
     jz .fog_locals_none
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .fog_locals_none:
     LOAD_NONE rax
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .fog_locals_raised:
     xor eax, eax
@@ -1216,18 +1193,16 @@ DEF_FUNC frameobj_getattr, FOG_FRAME
     call frameobj_refresh_pos
     mov rax, [rbp - FOG_SELF]
     mov rdi, [rax + PyFrameObject.f_lineno]
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx
     ret
 .fog_lasti:
     mov rdi, [rbp - FOG_SELF]
     call frameobj_refresh_pos
     mov rax, [rbp - FOG_SELF]
     mov rdi, [rax + PyFrameObject.f_lasti]
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC frameobj_getattr
 
@@ -1309,9 +1284,7 @@ DEF_FUNC frameobj_method_clear, FMC_FRAME
 .fmc_done:
     LOAD_NONE rax
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .fmc_executing:

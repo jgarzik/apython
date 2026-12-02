@@ -196,7 +196,6 @@ DEF_FUNC method_construct, MTN_FRAME
     je .mtn_none
 
     call method_new_exact
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -309,10 +308,9 @@ DEF_FUNC_LOCAL method_call, MC_FRAME
     mov rsi, r14
     lea rdx, [r13 + 1]
     call rax
-    V_UNPACK rax, rdx           ; tp_call returns a Value
 .mc_called:
-    push rax                    ; save result payload
-    push rdx                    ; save result tag
+    push rax                    ; save result Value
+    sub rsp, 8
 
     ; Free the temp args array, if it was not this frame's.
     mov rdi, [rbp - MC_FREE]
@@ -321,14 +319,13 @@ DEF_FUNC_LOCAL method_call, MC_FRAME
     call ap_free
 .mc_no_free:
 
-    pop rdx                     ; restore result tag
-    pop rax                     ; restore result payload
+    add rsp, 8
+    pop rax                     ; restore result Value
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; tp_call returns one Value
     ret
 
 .mc_not_callable:
@@ -586,7 +583,6 @@ DEF_FUNC method_repr, MR_FRAME
     mov [rbp - MR_LEN], r12
     extern obj_repr
     call obj_repr
-    V_UNPACK rax, rdx
     test rax, rax
     jz .mr_close
     mov r12, [rbp - MR_LEN]
@@ -616,7 +612,6 @@ DEF_FUNC method_repr, MR_FRAME
     mov rsi, r12
     extern str_new_heap
     call str_new_heap
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -801,8 +796,6 @@ MRC_RIGHT equ 16
 MRC_OP    equ 24
 MRC_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 DEF_FUNC method_richcompare, MRC_FRAME
-    V_UNPACK rdi, rcx           ; left  Value -> (payload, tag)
-    V_UNPACK rsi, r8            ; right Value -> (payload, tag)
     mov [rbp - MRC_LEFT], rdi
     mov [rbp - MRC_RIGHT], rsi
     mov [rbp - MRC_OP], rdx
@@ -816,8 +809,8 @@ DEF_FUNC method_richcompare, MRC_FRAME
 .mrc_kinds:
     ; The other side must have the exact same type (method vs method, or
     ; method-wrapper vs method-wrapper).
-    test r8d, TAG_RC_BIT
-    jz .mrc_not_impl
+    V_TEST_PTR rsi, rcx
+    ja .mrc_not_impl
     mov rax, [rsi + PyObject.ob_type]
     cmp rax, [rdi + PyObject.ob_type]
     jne .mrc_not_impl
@@ -851,17 +844,13 @@ DEF_FUNC method_richcompare, MRC_FRAME
     extern bool_true
     lea rax, [rel bool_true]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .mrc_ret_false:
     extern bool_false
     lea rax, [rel bool_false]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .mrc_not_impl:
@@ -1167,7 +1156,6 @@ DEF_FUNC method_dunder_get
     jg .mdg_arity
     mov rax, [rdi]              ; args[0] = self, the bound method
     INCREF_V rax, rcx
-    mov edx, TAG_PTR
     leave
     ret
 .mdg_arity:

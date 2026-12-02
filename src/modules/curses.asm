@@ -40,7 +40,6 @@ extern exc_ValueError_type
 extern fdopen
 extern fclose
 extern int_fits_i64
-extern int_from_i64
 extern int_is_integer
 extern math_bind_kw_named
 extern module_new
@@ -284,18 +283,15 @@ global curses_int_arg
 DEF_FUNC curses_int_arg, 8
     push rbx
     mov rbx, rdi
-    V_UNPACK rdi, rdx
     call int_is_integer
     test eax, eax
     jz .bad_type
     mov rdi, rbx
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fail
     push rax
     sub rsp, 8
     mov rdi, rbx
-    V_UNPACK rdi, rdx
     call int_fits_i64
     mov ecx, eax
     add rsp, 8
@@ -331,17 +327,14 @@ DEF_FUNC_LOCAL curses_int_in_range, CIR_FRAME
     mov [rbp - CIR_LO], rsi
     mov [rbp - CIR_HI], rdx
     mov [rbp - CIR_MSG], rcx
-    V_UNPACK rdi, rdx
     call int_is_integer
     test eax, eax
     jz .bad_type
     mov rdi, rbx
-    V_UNPACK rdi, rdx
     call int_fits_i64
     test eax, eax
     jz .out_of_range
     mov rdi, rbx
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fail
     cmp rax, [rbp - CIR_LO]
@@ -545,8 +538,7 @@ DEF_FUNC_LOCAL curses_set_dict_int, CSDI_FRAME
     mov [rbp - CSDI_KEY], rax
     add rsp, 8
     pop rdi
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - CSDI_VAL], rax
     mov rdi, [rbp - CSDI_DICT]
     mov rsi, [rbp - CSDI_KEY]
@@ -990,8 +982,7 @@ DEF_FUNC_LOCAL cur_%1, 0
 %endif
     call %2 wrt ..plt
     movsxd rdi, eax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 .fail:
@@ -1251,8 +1242,7 @@ DEF_FUNC_LOCAL cur_curs_set, 8
     cmp eax, ERR_VAL
     je .err
     movsxd rdi, eax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop rbx
     leave
     ret
@@ -1276,8 +1266,7 @@ DEF_FUNC_LOCAL cur_napms, 8
     mov edi, eax
     call napms wrt ..plt
     movsxd rdi, eax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop rbx
     leave
     ret
@@ -1497,8 +1486,7 @@ END_FUNC cur_unget_wch
 DEF_FUNC_LOCAL cur_get_escdelay, 0
     NO_KEYWORDS_RET "get_escdelay() takes no keyword arguments", .fail
     movsxd rdi, dword [rel ESCDELAY]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 .fail:
@@ -1511,8 +1499,7 @@ END_FUNC cur_get_escdelay
 DEF_FUNC_LOCAL cur_get_tabsize, 0
     NO_KEYWORDS_RET "get_tabsize() takes no keyword arguments", .fail
     movsxd rdi, dword [rel TABSIZE]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 .fail:
@@ -1547,8 +1534,7 @@ DEF_FUNC_LOCAL cur_color_pair, 8
     mov edi, eax
     call COLOR_PAIR wrt ..plt
     mov edi, eax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop rbx
     leave
     ret
@@ -1572,8 +1558,7 @@ DEF_FUNC_LOCAL cur_pair_number, 8
     mov edi, eax
     call PAIR_NUMBER wrt ..plt
     movsxd rdi, eax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop rbx
     leave
     ret
@@ -1730,16 +1715,13 @@ DEF_FUNC_LOCAL cur_color_content, CCC_FRAME
     mov [rbp - CCC_TUP], rax
     mov rbx, [rax + PyTupleObject.ob_item]
     movsxd rdi, dword [rbp - CCC_R]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbx], rax
     movsxd rdi, dword [rbp - CCC_G]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbx + 8], rax
     movsxd rdi, dword [rbp - CCC_B]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbx + 16], rax
     mov rax, [rbp - CCC_TUP]
     pop rbx
@@ -1787,12 +1769,10 @@ DEF_FUNC_LOCAL cur_pair_content, CPC_FRAME
     mov [rbp - CPC_TUP], rax
     mov rbx, [rax + PyTupleObject.ob_item]
     movsxd rdi, dword [rbp - CPC_FG]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbx], rax
     movsxd rdi, dword [rbp - CPC_BG]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbx + 8], rax
     mov rax, [rbp - CPC_TUP]
     pop rbx
@@ -1833,14 +1813,12 @@ DEF_FUNC_LOCAL cur_getsyx, 16
     push rax
     sub rsp, 8
     mov rdi, [rbp - CF_S8]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rsp + 8]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx], rax
     mov rdi, [rbp - CF_S16]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rsp + 8]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx + 8], rax
@@ -2034,8 +2012,7 @@ DEF_FUNC_LOCAL cur_tigetflag, 8
     mov rdi, rax
     call tigetflag wrt ..plt
     movsxd rdi, eax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop rbx
     leave
     ret
@@ -2059,8 +2036,7 @@ DEF_FUNC_LOCAL cur_tigetnum, 8
     mov rdi, rax
     call tigetnum wrt ..plt
     movsxd rdi, eax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop rbx
     leave
     ret
@@ -2256,13 +2232,11 @@ DEF_FUNC_LOCAL cur_mousemask, CMM_FRAME
     jz .fail
     mov rbx, rax
     mov edi, dword [rbp - CMM_AVAIL]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbx + PyTupleObject.ob_item]
     mov [rcx], rax
     mov edi, dword [rbp - CMM_OLD]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbx + PyTupleObject.ob_item]
     mov [rcx + 8], rax
     mov rax, rbx
@@ -2289,8 +2263,7 @@ DEF_FUNC_LOCAL cur_mouseinterval, 8
     mov edi, eax
     call mouseinterval wrt ..plt
     movsxd rdi, eax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop rbx
     leave
     ret
@@ -2321,24 +2294,19 @@ DEF_FUNC_LOCAL cur_getmouse, CGM_FRAME
     mov [rbp - CGM_TUP], rax
     mov rbx, [rax + PyTupleObject.ob_item]
     movsx rdi, word [rbp - CGM_EV]      ; id
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbx], rax
     movsxd rdi, dword [rbp - CGM_EV + 4] ; x
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbx + 8], rax
     movsxd rdi, dword [rbp - CGM_EV + 8] ; y
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbx + 16], rax
     movsxd rdi, dword [rbp - CGM_EV + 12] ; z
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbx + 24], rax
     mov edi, dword [rbp - CGM_EV + 16]  ; bstate (uint32)
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbx + 32], rax
     mov rax, [rbp - CGM_TUP]
     pop rbx
@@ -2639,22 +2607,19 @@ DEF_FUNC_LOCAL curses_build_ncurses_version, 40
     jz .fail
     mov [rbp - CNV_OBJ], rax
     mov rdi, [rbp - CNV_MAJ]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdi, [rbp - CNV_OBJ]
     xor esi, esi
     mov rdx, rax
     call structseq_set
     mov rdi, [rbp - CNV_MIN]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdi, [rbp - CNV_OBJ]
     mov esi, 1
     mov rdx, rax
     call structseq_set
     mov rdi, [rbp - CNV_PAT]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdi, [rbp - CNV_OBJ]
     mov esi, 2
     mov rdx, rax

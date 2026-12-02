@@ -80,7 +80,6 @@ DEF_FUNC complex_from_doubles, CFD_FRAME
     ; the answer for a caller that wants a Value -- but the builtin-call path
     ; reads edx as a tag, and leaving whatever ap_malloc happened to put there
     ; made this correct only by luck.
-    mov edx, TAG_PTR
     leave
     ret
 END_FUNC complex_from_doubles
@@ -137,20 +136,13 @@ DEF_FUNC complex_to_parts, CTP_FRAME
 .ctp_heap_number:
     ; A heap int, a bool or a heap float.  float_to_f64 knows all three, and
     ; for a GMP-backed int it is the only correct route (__gmpz_get_d).
-    mov esi, TAG_PTR
     jmp .ctp_real
 
 .ctp_immediate:
     V_IS_INT rdi, rax
-    jae .ctp_int_immediate
+    jae .ctp_real
     V_IS_FLOAT rdi, rax
     ja .ctp_no                  ; neither an int nor a float immediate
-    V_TO_F64 rdi
-    mov esi, TAG_FLOAT
-    jmp .ctp_real
-.ctp_int_immediate:
-    V_TO_I64 rdi
-    mov esi, TAG_SMALLINT
 
 .ctp_real:
     ; A real operand: the imaginary part is +0.0.
@@ -1277,7 +1269,7 @@ CRA_FRAME equ 32            ; + 0 pushes = 32
 DEF_FUNC_LOCAL complex_repr_append, CRA_FRAME
     mov [rbp - CRA_CUR], rdi
     mov rdi, rsi
-    mov edx, TAG_FLOAT          ; a raw part, not a float subclass instance
+    V_FROM_F64 rdi, rdx
     call float_repr             ; rax = PyStrObject*
     mov [rbp - CRA_STR], rax
     mov rdx, [rax + PyStrObject.ob_size]
@@ -1327,11 +1319,11 @@ DEF_FUNC complex_hash, CH_FRAME
     mov rax, [rdi + PyComplexObject.cval_imag]
     mov [rbp - CH_IMAG], rax
     mov rdi, [rdi + PyComplexObject.cval_real]
-    mov edx, TAG_FLOAT          ; raw parts, not float subclass instances
+    V_FROM_F64 rdi, rdx
     call float_hash
     mov rbx, rax
     mov rdi, [rbp - CH_IMAG]
-    mov edx, TAG_FLOAT
+    V_FROM_F64 rdi, rdx
     call float_hash
     mov ecx, 1000003
     imul rax, rcx

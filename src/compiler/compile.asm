@@ -2665,11 +2665,8 @@ DEF_FUNC_LOCAL co_ast_builder, CAB_FRAME
     mov rdi, [rbp - CAB_MOD]
     call obj_decref             ; sys.modules keeps the module alive
     pop rax
-    test rax, rax
-    jz .cab_fail
-    V_UNPACK rax, rdx
-    cmp edx, TAG_PTR
-    jne .cab_fail
+    V_TEST_PTR rax, rdx
+    ja .cab_fail
     mov [rel co_from_raw], rax      ; cache owns ref from dict_get
 .cab_out:
     leave
@@ -2892,7 +2889,6 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     mov rdi, [rbp - CO_SLOTS + 24]
     test rdi, rdi
     jz .co_have_flags
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .propagate
     mov [rbp - CO_FLAGS], rax
@@ -2902,7 +2898,6 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     mov rdi, [rbp - CO_SLOTS + 40]
     test rdi, rdi
     jz .co_opt_default
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .propagate
     cmp rax, -1

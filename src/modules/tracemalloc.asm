@@ -16,12 +16,12 @@ extern code_addr2line
 extern tuple_new, list_new, dict_new, dict_get, dict_set
 extern module_new, builtin_func_new, obj_decref
 extern str_from_cstr_heap, str_new_heap
-extern int_from_i64, obj_as_index
 extern exc_TypeError_type, exc_ValueError_type, exc_MemoryError_type
 extern exc_RuntimeError_type
 extern ap_malloc, ap_free, ap_realloc
 extern set_exception
 extern none_singleton, bool_true, bool_false
+extern obj_as_index
 
 TM_BUCKETS equ 16384
 TM_MAX_FRAMES equ 65535
@@ -463,8 +463,7 @@ DEF_FUNC_LOCAL tm_render_frames, 8
     call str_new_heap
     mov [r14], rax
     mov rdi, [r12 + TraceFrame.line]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [r14 + 8], rax
     mov rdx, [r12 + TraceFrame.length]
     lea r12, [r12 + rdx + TraceFrame_size + 7]
@@ -500,7 +499,6 @@ DEF_FUNC_LOCAL tm_start
     jmp .start
 .decode:
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fail
     lea rcx, [rax - 1]
@@ -575,8 +573,7 @@ END_FUNC tm_is_tracing
 DEF_FUNC_LOCAL tm_get_limit
     TM_ARITY 0, .fail
     mov rdi, [rel tm_limit]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 .fail:
@@ -590,8 +587,7 @@ DEF_FUNC_LOCAL tm_get_memory
     TM_ARITY 0, .fail
     mov rdi, [rel tm_memory]
     add rdi, TM_BUCKETS * 8
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 .fail:
@@ -615,13 +611,11 @@ DEF_FUNC_LOCAL tm_get_usage, 8
     call tuple_new
     mov rbx, rax
     mov rdi, r12
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbx + PyTupleObject.ob_item]
     mov [rcx], rax
     mov rdi, r13
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbx + PyTupleObject.ob_item]
     mov [rcx + 8], rax
     dec dword [gs:ThreadState.ts_tracemalloc_pause]
@@ -718,7 +712,6 @@ DEF_FUNC_LOCAL tm_args_key, 8
     cmp rbx, r13
     jae .ok
     mov rdi, [rbx]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fail
     mov [r12], rax
@@ -941,18 +934,15 @@ DEF_FUNC_LOCAL tm_snapshot_row
     mov rax, [rax + PyTupleObject.ob_item]
     mov [rax + 16], rbx
     mov rdi, [r12 + Trace.domain]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [r14 + PyTupleObject.ob_item]
     mov [rcx], rax
     mov rdi, [r12 + Trace.size]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [r14 + PyTupleObject.ob_item]
     mov [rcx + 8], rax
     mov edi, [r12 + Trace.total]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [r14 + PyTupleObject.ob_item]
     mov [rcx + 24], rax
     mov rax, r14

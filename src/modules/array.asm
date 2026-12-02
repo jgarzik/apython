@@ -38,7 +38,6 @@ extern builtin_func_new
 extern list_new
 extern list_append
 extern tuple_new
-extern int_from_i64
 extern obj_as_index
 extern obj_as_slice_index
 extern none_singleton
@@ -355,16 +354,14 @@ DEF_FUNC array_item_value, AIV_FRAME
     ; answered array('Q', [2**64-1])[0] as -1.
     call array_int_from_u64
     leave
-    V_PACK rax, rdx
     ret
 
 .aiv_int:
     ; int_from_i64 answers a (payload, tag) PAIR, not a Value.  Handing the
     ; payload straight back stored a raw 7 where a Value was wanted, and the
     ; next dict_set read it as a pointer.
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx
     ret
 
 .aiv_float:
@@ -379,7 +376,6 @@ DEF_FUNC array_item_value, AIV_FRAME
     ; answers a pair like int_from_i64.
     call float_from_f64
     leave
-    V_PACK rax, rdx
     ret
 
 .aiv_unicode:
@@ -417,7 +413,6 @@ DEF_FUNC_LOCAL array_int_from_u64, 8            ; + 1 push = 16, 16-aligned
     extern __gmpz_set_ui
     call __gmpz_set_ui wrt ..plt
     mov rax, rbx
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -458,7 +453,6 @@ DEF_FUNC array_store_item, ASI_FRAME
     ; An integer typecode takes an index-like object, and refuses a float:
     ; CPython says "'float' object cannot be interpreted as an integer".
     mov rdi, rdx
-    V_UNPACK rdi, rdx
     call array_int_arg
     test edx, edx
     jz .asi_fail
@@ -779,9 +773,10 @@ asi_msgs:
 section .text
 
 ;; ============================================================================
-;; array_int_arg(rdi = payload, edx = tag)
+;; array_int_arg(rdi = Value)
 ;;   -> edx = 1 and rax = the value as an i64
 ;;      edx = 2 and rax = a BORROWED PyIntObject* wider than an i64
+;;      edx = 3 and rax = an OWNED PyIntObject* wider than an i64
 ;;      edx = 0 with an exception pending
 ;;
 ;; obj_as_index would do all of this, except that it refuses a value outside
@@ -792,21 +787,17 @@ section .text
 ;; protocol and words the TypeError.
 ;; ============================================================================
 DEF_FUNC_LOCAL array_int_arg
-    cmp edx, TAG_SMALLINT
-    je .aia_immediate
-    cmp edx, TAG_PTR
-    jne .aia_hand_over
     extern int_unwrap
     call int_unwrap
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     je .aia_immediate
-    mov rax, [rdi + PyObject.ob_type]
-    REQUIRE_INT_TYPE rax, rcx, .aia_hand_over
+    cmp edx, INT_KIND_GMP
+    jne .aia_hand_over
     push rdi
-    push rdx
+    push rdi
     extern int_fits_i64
     call int_fits_i64
-    pop rdx
+    pop rdi
     pop rdi
     test eax, eax
     jz .aia_wide
@@ -832,9 +823,8 @@ DEF_FUNC_LOCAL array_int_arg
     extern obj_as_index_object
     call obj_as_index_object
     ERR_NULL .aia_failed
-    V_UNPACK rax, rdx
-    cmp edx, TAG_SMALLINT
-    je .aia_ho_imm
+    V_IS_INT rax, rdx
+    jae .aia_ho_imm
     push rax
     sub rsp, 8
     mov rdi, rax
@@ -862,6 +852,7 @@ DEF_FUNC_LOCAL array_int_arg
     leave
     ret
 .aia_ho_imm:
+    V_TO_I64 rax
     mov edx, 1
     leave
     ret
@@ -928,10 +919,8 @@ DEF_FUNC array_sq_item, 8
 .asq_range:
     SET_EXC exc_IndexError_type, "array index out of range"
     xor eax, eax
-    xor edx, edx
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC array_sq_item
 
@@ -1030,7 +1019,6 @@ DEF_FUNC array_extend_iterable, 40
     ; The real tag, not TAG_PTR: array('i', 5) hands an int IMMEDIATE here,
     ; and calling it a pointer dereferences the number 5.
     mov rdi, rbx
-    V_UNPACK rdi, rsi
     call get_iterator_opt
     ERR_PENDING .aei_fail
     test rax, rax
@@ -1202,9 +1190,7 @@ DEF_FUNC array_type_new, ATN_FRAME
 
 .atn_done:
     mov rax, [rbp - ATN_ARR]
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .atn_bad_str:
     SET_EXC exc_TypeError_type, \
@@ -1338,7 +1324,6 @@ DEF_FUNC array_repr, ARP_FRAME
     mov rdi, rsp
     call str_from_cstr_heap
     add rsp, 128
-    mov edx, TAG_PTR
     leave
     ret
 
@@ -1409,7 +1394,6 @@ DEF_FUNC array_repr, ARP_FRAME
     mov rdi, [rbp - ARP_LIST]
     call obj_decref
     pop rax
-    mov edx, TAG_PTR
     leave
     ret
 
@@ -1461,7 +1445,6 @@ DEF_FUNC array_subscript, 8   ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
     mov rdi, rsi
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .asub_fail
     mov rdi, rbx
@@ -1471,10 +1454,8 @@ DEF_FUNC array_subscript, 8   ; + 1 push = 16, 16-aligned
     jmp array_sq_item
 .asub_fail:
     xor eax, eax
-    xor edx, edx
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC array_subscript
 
@@ -1518,7 +1499,6 @@ DEF_FUNC array_ass_subscript_int, AAS_FRAME
     mov [rbp - AAS_ARR], rdi
     mov [rbp - AAS_VAL], rdx
     mov rdi, rsi
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .aas_fail
     mov rdi, [rbp - AAS_ARR]
@@ -1780,15 +1760,11 @@ DEF_FUNC array_m_append
     ERR_NULL .ama_fail
     LOAD_NONE rax
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .ama_fail:
     xor eax, eax
-    xor edx, edx
     leave
-    V_PACK rax, rdx
     ret
 .ama_arity:
     FAIL exc_TypeError_type, "append() takes exactly one argument", .ama_fail
@@ -1815,17 +1791,13 @@ DEF_FUNC array_m_extend
     ERR_NULL .ame_fail
     LOAD_NONE rax
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .ame_bad_kind:
     FAIL exc_TypeError_type, "can only extend with array of same kind", .ame_fail
 .ame_fail:
     xor eax, eax
-    xor edx, edx
     leave
-    V_PACK rax, rdx
     ret
 .ame_arity:
     FAIL exc_TypeError_type, "extend() takes exactly one argument", .ame_fail
@@ -1837,13 +1809,7 @@ DEF_FUNC array_m_tolist
     jne .amt_arity
     mov rdi, [rdi]
     call array_tolist           ; err: its 0 is this method's own
-    mov edx, TAG_PTR
-    test rax, rax
-    jnz .amt_ok
-    xor edx, edx
-.amt_ok:
     leave
-    V_PACK rax, rdx
     ret
 .amt_arity:
     SET_EXC exc_TypeError_type, "tolist() takes no arguments"
@@ -1920,23 +1886,15 @@ DEF_FUNC array_m_tobytes, 8
 .amb_have:
     call bytes_from_data
     OBJ_UNLOCK rbx
-    mov edx, TAG_PTR
-    test rax, rax
-    jnz .amb_ok
-    xor edx, edx
-.amb_ok:
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .amb_arity:
     FAIL exc_TypeError_type, "tobytes() takes no arguments", .amb_fail
 .amb_fail:
     xor eax, eax
-    xor edx, edx
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC array_m_tobytes
 
@@ -2495,7 +2453,6 @@ DEF_FUNC array_m_fromfile, AFF_FRAME
 
     ; The count, before anything is read or even looked up.
     mov rdi, [rdi + 16]
-    V_UNPACK rdi, rdx
     call obj_as_index           ; an i64, or it raises and does not return
     ERR_M1 .idx_fail
     test rax, rax
@@ -2513,8 +2470,7 @@ DEF_FUNC array_m_fromfile, AFF_FRAME
     mov [rbp - AFF_FN], rax
 
     mov rdi, [rbp - AFF_NBYTES]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - AFF_ARG], rax
     mov rdi, [rbp - AFF_FN]
     lea rsi, [rbp - AFF_ARG]
@@ -2862,32 +2818,26 @@ DEF_FUNC array_m_buffer_info, 24
     OBJ_UNLOCK rbx
     push rsi
     push rsi
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbp - ABI_TUP]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx], rax
     pop rdi
     pop rdi
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbp - ABI_TUP]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx + 8], rax
     mov rax, [rbp - ABI_TUP]
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .abi_arity:
     SET_EXC exc_TypeError_type, "buffer_info() takes no arguments"
 .abi_null:
     xor eax, eax
-    xor edx, edx
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC array_m_buffer_info
 
@@ -2946,11 +2896,10 @@ DEF_FUNC array_getattr, AGA_FRAME
 .aga_itemsize:
     mov rdi, [rbp - AGA_ARR]
     mov rdi, [rdi + PyArrayObject.ob_isize]
-    call int_from_i64
+    call val_from_i64
     ; The tag int_from_i64 set, not TAG_PTR: overwriting it made V_PACK read
     ; a small integer as a pointer.
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC array_getattr
 
@@ -3208,15 +3157,11 @@ DEF_FUNC array_m_setitem
     js .ams_fail
     LOAD_NONE rax
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .ams_fail:
     xor eax, eax
-    xor edx, edx
     leave
-    V_PACK rax, rdx
     ret
 .ams_arity:
     FAIL exc_TypeError_type, "__setitem__() takes exactly two arguments", .ams_fail
@@ -3230,9 +3175,8 @@ DEF_FUNC array_m_len
     jne .aml_arity
     mov rdi, [rdi]
     mov rdi, [rdi + PyArrayObject.ob_size]
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx
     ret
 .aml_arity:
     SET_EXC exc_TypeError_type, "__len__() takes no arguments"

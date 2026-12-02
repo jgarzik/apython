@@ -29,7 +29,6 @@ extern obj_decref
 extern obj_incref
 extern obj_as_index
 extern obj_as_slice_index
-extern int_from_i64
 extern obj_richcompare_bool
 extern binop_is_count
 extern seq_repeat_count
@@ -610,7 +609,6 @@ DEF_FUNC array_subscript_full, ASF_FRAME
 
 .asf_int:
     mov rdi, rsi
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .asf_fail
     mov rdi, [rbp - ASF_SELF]
@@ -1225,7 +1223,6 @@ DEF_FUNC array_m_insert, AMIN_FRAME
     push rdx
     sub rsp, 8
     mov rdi, [rdi + 8]          ; i
-    V_UNPACK rdi, rdx
     call obj_as_index
     add rsp, 8
     pop rdx
@@ -1317,7 +1314,6 @@ DEF_FUNC array_m_pop, AMP_FRAME
     cmp rsi, 2
     jne .ampop_lock
     mov rdi, [rdi + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .ampop_fail
     mov [rbp - AMP_IDX], rax
@@ -1514,7 +1510,6 @@ DEF_FUNC array_m_index, AMX_FRAME
     jb .amidx_loop
     mov rax, [rbp - AMX_ARGS]
     mov rdi, [rax + 16]
-    V_UNPACK rdi, rdx
     call obj_as_slice_index
     ERR_M1 .amidx_fail
     test rax, rax
@@ -1530,7 +1525,6 @@ DEF_FUNC array_m_index, AMX_FRAME
     jb .amidx_loop
     mov rax, [rbp - AMX_ARGS]
     mov rdi, [rax + 24]
-    V_UNPACK rdi, rdx
     call obj_as_slice_index
     ERR_M1 .amidx_fail
     test rax, rax
@@ -1573,8 +1567,7 @@ DEF_FUNC array_m_index, AMX_FRAME
 
 .amidx_found:
     mov rdi, [rbp - AMX_IDX]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop rbx
     leave
     ret
@@ -1646,8 +1639,7 @@ DEF_FUNC array_m_count, AMCN_FRAME
 .amcnt_unlock_done:
     OBJ_UNLOCK rbx
     mov rdi, [rbp - AMCN_CNT]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop rbx
     leave
     ret
@@ -1831,12 +1823,10 @@ extern obj_as_index_object
 global array_float_arg
 DEF_FUNC array_float_arg, AFA_FRAME
     mov [rbp - AFA_VAL], rdi
-    V_UNPACK rdi, rsi
     call float_binop_accepts
     test eax, eax
     jz .afa_try_dunder
     mov rdi, [rbp - AFA_VAL]
-    V_UNPACK rdi, rsi
     call float_to_f64
     cmp qword [gs:ThreadState.current_exception], 0
     jne .afa_fail
@@ -1865,12 +1855,10 @@ DEF_FUNC array_float_arg, AFA_FRAME
     jz .afa_bad_type
     cmp qword [rcx + PyNumberMethods.nb_index], 0
     je .afa_bad_type
-    V_UNPACK rdi, rdx
     call obj_as_index_object
     ERR_NULL .afa_fail
     mov [rbp - AFA_TMP], rax
     mov rdi, rax
-    V_UNPACK rdi, rsi
     call float_to_f64
     sub rsp, 16
     movsd [rsp], xmm0
@@ -1899,7 +1887,6 @@ DEF_FUNC array_float_arg, AFA_FRAME
     jz .afa_bad_dunder_ret
 .afa_conv_float:
     mov rdi, rax
-    V_UNPACK rdi, rsi
     call float_to_f64
     sub rsp, 16
     movsd [rsp], xmm0
@@ -2119,7 +2106,6 @@ DEF_FUNC array_richcompare_direct, ARD_FRAME
 .ard_ret_true:
     lea rax, [rel bool_true]
     INCREF rax
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -2131,7 +2117,6 @@ DEF_FUNC array_richcompare_direct, ARD_FRAME
 .ard_ret_false:
     lea rax, [rel bool_false]
     INCREF rax
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret

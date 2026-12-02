@@ -19,7 +19,6 @@
 extern ap_malloc
 extern ap_free
 extern str_from_cstr
-extern int_from_i64
 extern int_new_compact
 extern int_alloc_raw
 extern int_unwrap
@@ -44,11 +43,11 @@ section .text
 
 
 ;; ============================================================================
-;; int_from_cstr_base(char *str, int base) -> PyObject* or NULL
+;; int_from_cstr_base(char *str, int base) -> rax = Value (int) or NULL (0)
 ;; Parse integer from string with given base (0 = auto-detect, 2-36).
 ;; Handles leading/trailing whitespace, sign, 0b/0o/0x prefixes, underscores.
-;; NULL (rax = 0, edx = TAG_NULL) with nothing pending is "not a number", and
-;; the caller words that; NULL with a ValueError pending is the digit limit.
+;; NULL (rax = 0) with nothing pending is "not a number", and the caller words
+;; that; NULL with a ValueError pending is the digit limit.
 ;; Fails: 0?
 ;; ============================================================================
 ;; ============================================================================
@@ -283,9 +282,8 @@ DEF_FUNC int_from_cstr_base, IB_FRAME
     jnz .base0_error
     jmp .base0_return_zero
 .base0_return_zero:
-    ; Free nothing (no buffer allocated yet), return SmallInt 0
-    xor eax, eax
-    RET_TAG_SMALLINT
+    ; Free nothing (no buffer allocated yet), return immediate int 0
+    mov rax, V_INT(0)
     leave
     ret
 
@@ -359,7 +357,7 @@ DEF_FUNC int_from_cstr_base, IB_FRAME
     je .fast_positive
     neg rax
 .fast_positive:
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rcx
     leave
     ret
 .fast_decline:
@@ -715,13 +713,12 @@ DEF_FUNC int_from_cstr_base, IB_FRAME
     mov rdi, [rbp - IB_OBJ]
     call ap_free
     mov rax, [rbp - IB_SIGN]
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rcx
     leave
     ret
 
 .return_gmp:
     mov rax, [rbp - IB_OBJ]
-    mov edx, TAG_PTR
     leave
     ret
 
@@ -779,9 +776,8 @@ DEF_FUNC int_base_str, IBS_FRAME
     mov [rbp - IBS_RSP], rsp
     and rsp, -16
 
-    V_UNPACK rdi, rdx
     call int_unwrap
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     je .ibs_small
 
     mov rbx, rdi
@@ -888,8 +884,8 @@ IR_SAVED  equ 16            ; rbp less the two callee-saved pushes
 IR_BUF    equ 32            ; 24-byte digit buffer, written backwards
 IR_FRAME  equ 32            ; the frame is built by hand
 DEF_FUNC_BARE int_repr
-    cmp edx, TAG_SMALLINT
-    je .smallint
+    V_IS_INT rdi, rax
+    jae .smallint_val
     ; Check if int subclass (TYPE_FLAG_INT_SUBCLASS) — extract int_value
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel int_type]
@@ -898,15 +894,9 @@ DEF_FUNC_BARE int_repr
     mov rax, [rax + PyTypeObject.tp_flags]
     test rax, TYPE_FLAG_INT_SUBCLASS
     jz .repr_gmp                 ; not int subclass → treat as GMP
-    ; Extract int_value from PyIntSubclassObject.  It is a Value, so its own
-    ; tag has to come out of it -- edx still describes the wrapper, which is
-    ; a pointer, so a wrapped small int fell into the GMP path and had its
-    ; encoded form dereferenced.  MyInt() with no argument wraps 0 and
-    ; printing it crashed.
     mov rdi, [rdi + PyIntSubclassObject.int_value]
-    V_UNPACK rdi, rdx
-    cmp edx, TAG_SMALLINT
-    je .smallint
+    V_IS_INT rdi, rax
+    jae .smallint_val
 .repr_gmp:
     ; GMP path
     push rbp
@@ -940,13 +930,14 @@ DEF_FUNC_BARE int_repr
     mov rdi, r12
     call ap_free               ; free C buffer
     mov rax, rbx               ; return str object
-    mov edx, TAG_PTR
     lea rsp, [rbp - IR_SAVED] ; undo the alignment, back to the two pushes
     pop r12
     pop rbx
     pop rbp
     ret
 
+.smallint_val:
+    V_TO_I64 rdi
 .smallint:
     ; Direct SmallInt repr: manual int-to-string, no GMP allocation
     push rbp

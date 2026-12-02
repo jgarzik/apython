@@ -34,7 +34,6 @@ extern str_from_cstr
 extern obj_decref
 extern obj_incref
 extern obj_dealloc
-extern int_from_i64
 extern int_to_i64
 extern obj_as_index
 extern builtin_func_new
@@ -357,8 +356,7 @@ DEF_FUNC signal_run_pending, SRP_FRAME
     INCREF rax
     mov [rbp - SRP_FN], rax                 ; keep strong ref to handler
     mov rdi, rbx
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - SRP_ARGS], rax               ; args[0] = the signal number
 
     ; args[1] is the interrupted frame, and it has to be a real one: pdb's
@@ -420,7 +418,6 @@ END_FUNC signal_run_pending
 DEF_FUNC_LOCAL signal_arg
     ; obj_as_index takes an unpacked (payload, tag) pair rather than a Value.
     mov rax, rdi
-    V_UNPACK rax, rdx
     mov rdi, rax
     call obj_as_index
     ERR_M1 .sa_fail
@@ -472,8 +469,7 @@ DEF_FUNC signal_method_signal, 24           ; + 1 push = 32, 16-aligned
     ; Not ours: report SIG_DFL, which is what it will be unless someone
     ; outside this interpreter installed something.
     xor edi, edi
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     jmp .ss_old_ready
 .ss_have_old:
     INCREF_V rax, rcx
@@ -592,9 +588,8 @@ DEF_FUNC signal_method_getsignal, 16
     ret
 .sg_default:
     xor edi, edi
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx
     ret
 .sg_argerr:
     SET_EXC exc_TypeError_type, "getsignal() takes exactly 1 argument"
@@ -787,9 +782,7 @@ DEF_FUNC signal_method_raise_signal, 16
     js .sr_oserror
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .sr_oserror:
     neg rax
@@ -817,16 +810,14 @@ DEF_FUNC signal_method_alarm, 16
     cmp rax, [rel tstate_main_ptr]
     jne .sal_thread
     mov rax, [rdi]
-    V_UNPACK rax, rdx
     mov rdi, rax
     call obj_as_index
     ERR_M1 .idx_fail
     mov rdi, rax
     call sys_alarm
     mov rdi, rax
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx
     ret
 .sal_argerr:
     SET_EXC exc_TypeError_type, "alarm() takes exactly 1 argument"
@@ -855,9 +846,7 @@ DEF_FUNC signal_method_pause, 16
     BLOCKING_CALL sys_pause
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC signal_method_pause
 
@@ -870,7 +859,6 @@ DEF_FUNC signal_method_strsignal, 16
     cmp rsi, 1
     jne .sts_argerr
     mov rax, [rdi]
-    V_UNPACK rax, rdx
     mov rdi, rax
     call obj_as_index
     ERR_M1 .idx_fail
@@ -885,7 +873,6 @@ DEF_FUNC signal_method_strsignal, 16
     mov rdi, rax
     call str_from_cstr
     leave
-    V_PACK rax, rdx
     ret
 .sts_range:
     SET_EXC exc_ValueError_type, "signal number out of range"
@@ -895,9 +882,7 @@ DEF_FUNC signal_method_strsignal, 16
 .sts_none:
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .sts_argerr:
     SET_EXC exc_TypeError_type, "strsignal() takes exactly 1 argument"
@@ -1093,12 +1078,11 @@ STV_FRAME equ 32            ; + 0 pushes = 32
 DEF_FUNC_LOCAL sig_seconds_to_timeval, STV_FRAME
     mov [rbp - STV_PTR], rsi
     mov [rbp - STV_ARG], rdi
-    V_UNPACK rdi, rsi
     push rdi
-    push rsi
+    push rdi
     extern float_binop_accepts
     call float_binop_accepts
-    pop rsi
+    pop rdi
     pop rdi
     test eax, eax
     jz .stv_type
@@ -1236,7 +1220,6 @@ DEF_FUNC signal_method_setitimer, SSI_FRAME
 
     mov rdi, [rsp]
     mov rdi, [rdi]              ; which
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .ssi_fail
     mov rdi, rax
@@ -1251,9 +1234,7 @@ DEF_FUNC signal_method_setitimer, SSI_FRAME
 
     lea rdi, [rbp - SSI_OLD]
     call sig_itimerval_tuple
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .ssi_oserror:
@@ -1295,7 +1276,6 @@ DEF_FUNC signal_method_getitimer, SGI_FRAME
     cmp rsi, 1
     jne .sgi_argerr
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .idx_fail
     mov rdi, rax
@@ -1306,9 +1286,7 @@ DEF_FUNC signal_method_getitimer, SGI_FRAME
     js .sgi_oserror
     lea rdi, [rbp - SGI_CUR]
     call sig_itimerval_tuple
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .sgi_oserror:
     neg rax
@@ -1335,8 +1313,7 @@ SAN_ENT   equ 8
 SAN_NAME  equ 16
 SAN_FRAME equ 32            ; + 0 pushes = 32
 DEF_FUNC_LOCAL sm_add_int_named, SAN_FRAME
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - SAN_ENT], rax
     mov rdi, [rbx]
     call str_from_cstr_heap
@@ -1380,7 +1357,6 @@ DEF_FUNC sig_iterable_to_sigset, SITS_FRAME
     dec ecx
     jnz .sits_zero
 
-    V_UNPACK rdi, rsi
     call get_iterator
     ERR_NULL .sits_fail
     mov [rbp - SITS_ITER], rax
@@ -1392,7 +1368,6 @@ DEF_FUNC sig_iterable_to_sigset, SITS_FRAME
     test rax, rax
     jz .sits_end
     mov rbx, rax                ; owned Value
-    V_UNPACK rax, rdx
     mov rdi, rax
     call obj_as_index           ; err: checked via ERR_M1 after decref
     push rax
@@ -1460,8 +1435,7 @@ DEF_FUNC_LOCAL sig_sigset_to_set, SSTS_FRAME
     bt [rax], rcx
     jnc .ssts_next
     mov edi, ebx
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     push rax
     push rax
     mov rdi, r12
@@ -1518,8 +1492,7 @@ DEF_FUNC_LOCAL sig_build_siginfo, SBI_FRAME
 
     ; 0: si_signo (int32 at +0)
     movsxd rdi, dword [rbx + 0]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdi, r12
     xor esi, esi
     mov rdx, rax
@@ -1527,8 +1500,7 @@ DEF_FUNC_LOCAL sig_build_siginfo, SBI_FRAME
 
     ; 1: si_code (int32 at +8)
     movsxd rdi, dword [rbx + 8]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdi, r12
     mov esi, 1
     mov rdx, rax
@@ -1536,8 +1508,7 @@ DEF_FUNC_LOCAL sig_build_siginfo, SBI_FRAME
 
     ; 2: si_errno (int32 at +4)
     movsxd rdi, dword [rbx + 4]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdi, r12
     mov esi, 2
     mov rdx, rax
@@ -1545,8 +1516,7 @@ DEF_FUNC_LOCAL sig_build_siginfo, SBI_FRAME
 
     ; 3: si_pid (int32 at +16)
     movsxd rdi, dword [rbx + 16]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdi, r12
     mov esi, 3
     mov rdx, rax
@@ -1554,8 +1524,7 @@ DEF_FUNC_LOCAL sig_build_siginfo, SBI_FRAME
 
     ; 4: si_uid (uint32 at +20)
     mov edi, dword [rbx + 20]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdi, r12
     mov esi, 4
     mov rdx, rax
@@ -1563,8 +1532,7 @@ DEF_FUNC_LOCAL sig_build_siginfo, SBI_FRAME
 
     ; 5: si_status (int32 at +24)
     movsxd rdi, dword [rbx + 24]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdi, r12
     mov esi, 5
     mov rdx, rax
@@ -1572,8 +1540,7 @@ DEF_FUNC_LOCAL sig_build_siginfo, SBI_FRAME
 
     ; 6: si_band (int64 at +16)
     mov rdi, [rbx + 16]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdi, r12
     mov esi, 6
     mov rdx, rax
@@ -1603,12 +1570,11 @@ STS_FRAME equ 32            ; + 0 pushes = 32
 DEF_FUNC_LOCAL sig_seconds_to_timespec, STS_FRAME
     mov [rbp - STS_OUT], rsi
     mov [rbp - STS_ARG], rdi
-    V_UNPACK rdi, rsi
     push rdi
-    push rsi
+    push rdi
     extern float_binop_accepts
     call float_binop_accepts
-    pop rsi
+    pop rdi
     pop rdi
     test eax, eax
     jz .stts_type
@@ -1668,7 +1634,6 @@ DEF_FUNC signal_method_pthread_sigmask, PSM_FRAME
     jne .psm_argerr
     mov rbx, rdi
     mov rdi, [rbx]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .psm_fail
     mov [rbp - PSM_HOW], rax
@@ -1726,12 +1691,10 @@ DEF_FUNC signal_method_pthread_kill, PK_FRAME
     jne .pk_argerr
     mov rbx, rdi
     mov rdi, [rbx]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pk_fail
     mov [rbp - PK_TID], rax
     mov rdi, [rbx + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pk_fail
     mov rdi, [rbp - PK_TID]
@@ -1830,8 +1793,7 @@ DEF_FUNC signal_method_sigwait, SW_FRAME
     test ebx, ebx
     jnz .sw_oserr
     movsxd rdi, dword [rbp - SW_SIG]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop r12
     pop rbx
     leave
@@ -2056,13 +2018,11 @@ DEF_FUNC signal_method_pidfd_send_signal, PFS_FRAME
     mov qword [rbp - PFS_FLAGS], 0
 
     mov rdi, [rbx]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pfs_fail
     mov [rbp - PFS_PIDFD], rax
 
     mov rdi, [rbx + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pfs_fail
     mov [rbp - PFS_SIG], rax
@@ -2076,7 +2036,6 @@ DEF_FUNC signal_method_pidfd_send_signal, PFS_FRAME
     cmp r12, 4
     jl .pfs_do
     mov rdi, [rbx + 24]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pfs_fail
     mov [rbp - PFS_FLAGS], rax

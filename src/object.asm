@@ -258,18 +258,14 @@ DEF_FUNC_BARE obj_dealloc
 END_FUNC obj_dealloc
 
 ;; ============================================================================
-;; obj_repr(rdi=value) -> PyObject* (string)
-;; Decodes the Value, then dispatches: int immediate → int_repr, pointer → tp_repr.
+;; obj_repr(rdi=Value) -> rax = PyStrObject* (or 0 on error)
+;; Dispatches: int immediate -> int_repr, float -> float_repr, pointer -> tp_repr.
 ;; ============================================================================
 DEF_FUNC obj_repr
-    V_UNPACK rdi, rsi
-
-    cmp esi, TAG_SMALLINT
-    je .smallint
-    cmp esi, TAG_FLOAT
-    je .float_tag
-
-    ; TAG_PTR: use tp_repr
+    V_IS_INT rdi, rax
+    jae .smallint
+    V_IS_FLOAT rdi, rax
+    jb .float_tag
     test rdi, rdi
     jz .null_obj
 
@@ -280,43 +276,17 @@ DEF_FUNC obj_repr
     test rax, rax
     jz .no_repr
 
-    ; tail-call tp_repr(obj, tag)
-    mov edx, esi               ; pass tag for tag-aware repr (e.g., int_repr)
+    ; tail-call tp_repr(rdi=Value)
     leave
     jmp rax
 
 .smallint:
-    ; rdi = raw int value — int_repr checks edx for TAG_SMALLINT
-    RET_TAG_SMALLINT
-    call int_repr             ; err: a small int has no digit limit to exceed
     leave
-    ret
+    jmp int_repr
 
 .float_tag:
-    ; rdi = raw double bits.  float_repr reads edx to tell these from a
-    ; float subclass instance, which reaches it as a pointer.
-    mov edx, TAG_FLOAT
-    call float_repr
     leave
-    ret
-
-.none_tag:
-    call none_repr
-    leave
-    ret
-
-.bool_tag:
-    test rdi, rdi
-    jz .bool_false_repr
-    lea rdi, [rel bool_true]
-    call bool_repr
-    leave
-    ret
-.bool_false_repr:
-    lea rdi, [rel bool_false]
-    call bool_repr
-    leave
-    ret
+    jmp float_repr
 
 .no_repr:
     ; Default repr for types with no tp_repr: "<typename object at 0x...>".
@@ -326,14 +296,11 @@ DEF_FUNC obj_repr
     mov rsi, rdi
     mov rdi, rax
     call obj_default_repr
-    mov edx, TAG_PTR
     leave
     ret
 
 .null_obj:
-    ; Return a NULL *Value*, not just a zero payload: callers test the tag,
-    ; and leaving edx stale made print() dereference the NULL.
-    RET_NULL
+    xor eax, eax
     leave
     ret
 END_FUNC obj_repr
@@ -542,23 +509,15 @@ DEF_FUNC obj_repr_address
 END_FUNC obj_repr_address
 
 ;; ============================================================================
-;; obj_str(rdi=value) -> PyObject* (string)
-;; Decodes the Value, then dispatches: int immediate → int_repr, pointer → tp_str
-;; falling back to tp_repr.
+;; obj_str(rdi=Value) -> rax = PyStrObject* (or 0 on error)
+;; Dispatches: int immediate -> int_repr, float -> float_repr, pointer -> tp_str
+;; falling back to obj_repr.
 ;; ============================================================================
 DEF_FUNC obj_str
-    V_UNPACK rdi, rsi
-    push rbx
-    push r12
-    mov rbx, rdi
-    mov r12, rsi               ; save tag
-
-    cmp esi, TAG_SMALLINT
-    je .smallint
-    cmp esi, TAG_FLOAT
-    je .float_tag
-
-    ; TAG_PTR path
+    V_IS_INT rdi, rax
+    jae .smallint
+    V_IS_FLOAT rdi, rax
+    jb .float_tag
     test rdi, rdi
     jz .fallback
 
@@ -570,67 +529,20 @@ DEF_FUNC obj_str
     test rax, rax
     jz .fallback
 
-    mov rdi, rbx
-    mov edx, r12d              ; tag for tp_str (e.g., int_repr checks edx)
-    call rax
-    pop r12
-    pop rbx
     leave
-    ret
+    jmp rax
 
 .smallint:
-    ; SmallInt: delegate to int_repr
-    mov rdi, rbx
-    RET_TAG_SMALLINT
-    call int_repr             ; err: a small int has no digit limit to exceed
-    pop r12
-    pop rbx
     leave
-    ret
+    jmp int_repr
 
 .float_tag:
-    ; rbx = raw double bits; see the note in obj_repr.
-    mov rdi, rbx
-    mov edx, TAG_FLOAT
-    call float_repr
-    pop r12
-    pop rbx
     leave
-    ret
-
-.none_tag:
-    call none_repr
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.bool_tag:
-    test rbx, rbx
-    jz .bool_false_str
-    lea rdi, [rel bool_true]
-    call bool_repr                 ; bool tp_str = bool_repr
-    pop r12
-    pop rbx
-    leave
-    ret
-.bool_false_str:
-    lea rdi, [rel bool_false]
-    call bool_repr
-    pop r12
-    pop rbx
-    leave
-    ret
+    jmp float_repr
 
 .fallback:
-    mov rdi, rbx
-    mov rsi, r12
-    V_PACK rdi, rsi
-    call obj_repr
-    pop r12
-    pop rbx
     leave
-    ret
+    jmp obj_repr
 END_FUNC obj_str
 ;; ============================================================================
 ;; obj_as_slice_index(rdi = payload, edx = tag) -> rax = the i64
@@ -646,10 +558,10 @@ END_FUNC obj_str
 ;; ============================================================================
 global obj_as_slice_index
 DEF_FUNC obj_as_slice_index, OAI_FRAME
-    cmp edx, TAG_SMALLINT
-    je .oasi_ok
-    cmp edx, TAG_PTR
-    jne .oasi_bad
+    V_IS_INT rdi, rax
+    jae .oasi_ok
+    V_TEST_PTR rdi, rax
+    ja .oasi_bad
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_as_number]
     test rax, rax
@@ -671,13 +583,13 @@ END_FUNC obj_as_slice_index
 
 
 ;; ============================================================================
-;; obj_as_index(rdi = payload, edx = tag) -> rax = int64
+;; obj_as_index(rdi = Value) -> rax = int64
 ;; Fails: -1
 ;;
 ;; Convert a Value to a C index, or raise TypeError.  Every int64 is a valid
 ;; result, so failure returns -1 with an exception pending (check with ERR_M1).
-;; The four entry points below share the body and take the same (payload, tag)
-;; convention as int_to_i64, consulting __index__ for non-int objects.
+;; The four entry points below share the body and take a native Value in rdi,
+;; consulting __index__ for non-int objects.
 ;;
 ;; obj_as_index_clamped, below, is the same body with an int too wide for an
 ;; index coming back as the nearest end rather than raising.  For a caller
@@ -700,21 +612,27 @@ DEF_FUNC obj_as_index, OAI_FRAME
     xor esi, esi
 oai_body:
     mov [rbp - OAI_MSG], rsi
-    cmp edx, TAG_SMALLINT
-    je .oai_immediate
-    cmp edx, TAG_PTR
-    jne .oai_error
+    V_IS_INT rdi, rax
+    jae .oai_immediate
+    V_TEST_PTR rdi, rax
+    ja .oai_error
     ; An int subclass wraps an int inside a PyInstanceObject layout rather than
     ; extending PyIntObject, so unwrap the underlying integer value first.
     extern int_unwrap
     call int_unwrap
-    cmp edx, TAG_SMALLINT
-    je .oai_immediate
-    mov rax, [rdi + PyObject.ob_type]
-    REQUIRE_INT_TYPE rax, rcx, .oai_try_dunder
-    jmp .oai_to_i64
+    cmp edx, INT_KIND_I64
+    je .oai_unwrapped_imm
+    cmp edx, INT_KIND_GMP
+    je .oai_to_i64
+    jmp .oai_try_dunder
 
 .oai_immediate:
+    mov rax, rdi
+    V_TO_I64 rax
+    leave
+    ret
+
+.oai_unwrapped_imm:
     mov rax, rdi
     leave
     ret
@@ -732,26 +650,21 @@ oai_body:
     jz .oai_error
     call rax                    ; nb_index returns a Value
     ERR_PENDING .oai_fail       ; it raised: that exception stands
-    V_UNPACK rax, rdx
     ; __index__ must itself return an int; one level only, so a class whose
     ; __index__ returns another such class is an error rather than a loop.
-    cmp edx, TAG_SMALLINT
-    je .oai_dunder_done
-    cmp edx, TAG_PTR
-    jne .oai_bad_index
+    V_IS_INT rax, rdx
+    jae .oai_dunder_imm
+    V_TEST_PTR rax, rdx
+    ja .oai_bad_index
     mov rcx, [rax + PyObject.ob_type]
     REQUIRE_INT_TYPE rcx, rsi, .oai_bad_index
     mov rdi, rax
-    mov edx, TAG_PTR
     call int_unwrap             ; __index__ may itself return an int subclass
-    cmp edx, TAG_SMALLINT
-    je .oai_dunder_immediate
+    cmp edx, INT_KIND_I64
+    je .oai_unwrapped_imm
     jmp .oai_to_i64
-.oai_dunder_immediate:
-    mov rax, rdi
-    leave
-    ret
-.oai_dunder_done:
+.oai_dunder_imm:
+    V_TO_I64 rax
     leave
     ret
 
@@ -761,10 +674,10 @@ oai_body:
 ;; raises here; a SLICE bound is the exception, and clamps.
 .oai_to_i64:
     push rdi
-    push rdx
+    push rdi
     extern int_fits_i64
     call int_fits_i64
-    pop rdx
+    pop rdi
     pop rdi
     test eax, eax
     jz .oai_too_wide
@@ -808,9 +721,8 @@ oai_body:
     ; Name what it did return.  CPython says "__index__ returned non-int
     ; (type str)", and the word that identifies the mistake was the one
     ; missing.
+    mov [rbp - OAI_GOT], rax
     mov rsi, rax
-    V_PACK rsi, rdx
-    mov [rbp - OAI_GOT], rsi
     lea rdi, [rel oai_bad_index_msg]
     call set_type_error_with_name
     mov rdi, [rbp - OAI_GOT]
@@ -820,10 +732,8 @@ oai_body:
 .oai_error:
     ; Name the type.  This is the single funnel for every __index__ context --
     ; subscripts, slice bounds, repetition counts, hex() -- so the one word
-    ; that identifies the mistake was missing from all of them.  The Value has
-    ; to be rebuilt from the (payload, tag) pair the caller passed.
+    ; that identifies the mistake was missing from all of them.
     mov rsi, rdi
-    V_PACK rsi, rdx
     mov rdi, [rbp - OAI_MSG]
     test rdi, rdi
     jnz .oai_refuse
@@ -837,7 +747,7 @@ oai_body:
 END_FUNC obj_as_index
 
 ;; ============================================================================
-;; obj_as_index_object(rdi = payload, edx = tag) -> rax = an int Value, owned
+;; obj_as_index_object(rdi = Value) -> rax = an int Value, owned
 ;; Fails: 0
 ;;
 ;; The same refusal as obj_as_index, answering the OBJECT rather than an
@@ -849,37 +759,31 @@ OAO_ARG   equ 8
 OAO_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 global obj_as_index_object
 DEF_FUNC obj_as_index_object, OAO_FRAME
-    ; The tag first: V_PACK below clobbers the register it is in.
-    mov ecx, edx
-    mov rax, rdi
-    V_PACK rax, rdx
-    mov [rbp - OAO_ARG], rax
-    mov edx, ecx
-    cmp edx, TAG_SMALLINT
-    je .oao_keep
-    cmp edx, TAG_PTR
-    jne .oao_refuse
+    mov [rbp - OAO_ARG], rdi
+    V_IS_INT rdi, rcx
+    jae .oao_keep
+    V_TEST_PTR rdi, rcx
+    ja .oao_refuse
     extern int_unwrap
-    call int_unwrap             ; an int subclass wraps a real int, and
-                                ; answers in the same pair it was handed
-    cmp edx, TAG_SMALLINT
-    je .oao_unwrapped
-    mov rax, [rdi + PyObject.ob_type]
-    REQUIRE_INT_TYPE rax, rcx, .oao_dunder
-.oao_unwrapped:
+    call int_unwrap             ; an int subclass wraps a real int
+    cmp edx, INT_KIND_I64
+    je .oao_unwrapped_imm
+    cmp edx, INT_KIND_GMP
+    jne .oao_dunder
     mov rax, rdi
-    V_PACK rax, rdx
-    INCREF_V rax, rcx
+    INCREF rax
+    leave
+    ret
+.oao_unwrapped_imm:
+    call val_from_i64
     leave
     ret
 .oao_keep:
-    mov rax, [rbp - OAO_ARG]
+    mov rax, rdi
     leave
     ret
 .oao_dunder:
     mov rax, [rbp - OAO_ARG]
-    V_TEST_PTR rax, rcx
-    ja .oao_refuse
     mov rcx, [rax + PyObject.ob_type]
     mov rcx, [rcx + PyTypeObject.tp_as_number]
     test rcx, rcx
@@ -907,7 +811,7 @@ DEF_FUNC obj_as_index_object, OAO_FRAME
 END_FUNC obj_as_index_object
 
 ;; ============================================================================
-;; obj_as_index_seq(rdi = payload, edx = tag, rsi = the refusal's template,
+;; obj_as_index_seq(rdi = Value, rsi = the refusal's template,
 ;;                  whose \x01 stands for the key's type, or 0)
 ;;   -> rax = int64
 ;; Fails: -1
@@ -921,7 +825,7 @@ DEF_FUNC obj_as_index_seq, OAI_FRAME
 END_FUNC obj_as_index_seq
 
 ;; ============================================================================
-;; obj_as_index_clamped(rdi = payload, edx = tag) -> rax = int64
+;; obj_as_index_clamped(rdi = Value) -> rax = int64
 ;; Fails: -1
 ;; The same, clamping instead of refusing.  See obj_as_index above.
 ;; ============================================================================
@@ -933,7 +837,7 @@ DEF_FUNC obj_as_index_clamped, OAI_FRAME
 END_FUNC obj_as_index_clamped
 
 ;; ============================================================================
-;; obj_as_index_clamped_msg(rdi = payload, edx = tag, rsi = the refusal's
+;; obj_as_index_clamped_msg(rdi = Value, rsi = the refusal's
 ;;                          template, whose \x01 stands for the type, or 0)
 ;;   -> rax = int64
 ;; Fails: -1
@@ -953,7 +857,7 @@ oai_bad_index_msg: db "__index__ returned non-int (type ", 1, ")", 0
 section .text
 
 ;; ============================================================================
-;; value_number_methods(rdi = payload, edx = tag) -> rax = PyNumberMethods*, or 0
+;; value_number_methods(rdi = Value) -> rax = PyNumberMethods*, or 0
 ;;
 ;; Resolve a Value's numeric protocol table, immediates included.  Callers that
 ;; want an arithmetic slot need this rather than assuming int: builtin_divmod
@@ -961,12 +865,12 @@ section .text
 ;; 1.5 // 1.5 has always worked.
 ;; ============================================================================
 DEF_FUNC_BARE value_number_methods
-    cmp edx, TAG_SMALLINT
-    je .vnm_int
-    cmp edx, TAG_FLOAT
-    je .vnm_float
-    cmp edx, TAG_PTR
-    jne .vnm_none
+    V_IS_INT rdi, rax
+    jae .vnm_int
+    V_IS_FLOAT rdi, rax
+    jb .vnm_float
+    V_TEST_PTR rdi, rax
+    ja .vnm_none
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_as_number]
     ret
@@ -1621,7 +1525,6 @@ rvr_body:
     mov [rbp - RVR_REPR], rax
     mov rdi, [rbp - RVR_PREFIX]
     mov rsi, rax
-    mov ecx, TAG_PTR
     call str_concat           ; err: obj_repr answered, and it answers a str
     mov [rbp - RVR_FULL], rax
 
@@ -1639,7 +1542,6 @@ rvr_body:
     mov [rbp - RVR_REPR], rax
     mov rdi, [rbp - RVR_FULL]
     mov rsi, rax
-    mov ecx, TAG_PTR
     call str_concat           ; err: both strs were built from C strings just above
     push rax
     mov rdi, [rbp - RVR_FULL]
@@ -1652,7 +1554,6 @@ rvr_body:
 
     lea rdi, [rel exc_ValueError_type]
     mov rsi, [rbp - RVR_FULL]
-    mov edx, TAG_PTR
     call exc_new
     mov [rbp - RVR_PREFIX], rax     ; the exception; that slot is free now
     mov rdi, [rbp - RVR_FULL]
@@ -1797,12 +1698,11 @@ DEF_FUNC seq_repeat_count, SRC_FRAME
 
 .src_have_int:
     mov rdi, rsi
-    V_UNPACK rdi, rdx
     push rdi
-    push rdx
+    push rdi
     extern int_fits_i64
     call int_fits_i64
-    pop rdx
+    pop rdi
     pop rdi
     test eax, eax
     jz .src_overflow
@@ -2345,7 +2245,6 @@ DEF_FUNC obj_binary_op, OBO_FRAME
     test rdx, rdx
     jz .obo_rdunder
     mov rsi, [rbp - OBO_RIGHT]
-    mov ecx, TAG_PTR
     call dunder_call_2          ; err: OBO_ANSWERED tells a miss from a raise
     test rax, rax
     OBO_ANSWERED
@@ -2363,7 +2262,6 @@ DEF_FUNC obj_binary_op, OBO_FRAME
     test rdx, rdx
     jz .obo_unsupported
     mov rsi, [rbp - OBO_LEFT]   ; reflected: the right operand is self
-    mov ecx, TAG_PTR
     call dunder_call_2          ; err: OBO_ANSWERED tells a miss from a raise
     test rax, rax
     OBO_ANSWERED
@@ -2560,21 +2458,17 @@ DEF_FUNC_BARE object_hash
 END_FUNC object_hash
 
 ;; ============================================================================
-;; obj_hash(rdi=value) -> int64
-;; Decodes the Value, then dispatches: int immediate → int_hash_i64, pointer → tp_hash.
+;; obj_hash(rdi=Value) -> int64
+;; Dispatches: int immediate -> int_hash_i64, float -> float_hash, pointer -> tp_hash.
 ;; A hash is any int64, -1 included; -1 with an exception pending is a
 ;; __hash__ that raised, or an unhashable type.
 ;; Fails: -1
 ;; ============================================================================
 DEF_FUNC obj_hash
-    V_UNPACK rdi, rsi
-
-    cmp esi, TAG_SMALLINT
-    je .smallint_hash
-    cmp esi, TAG_FLOAT
-    je .float_hash
-
-    ; TAG_PTR path
+    V_IS_INT rdi, rax
+    jae .smallint_hash
+    V_IS_FLOAT rdi, rax
+    jb .float_hash
     test rdi, rdi
     jz .default_hash
 
@@ -2585,17 +2479,12 @@ DEF_FUNC obj_hash
     test rax, rax
     jz .default_hash
 
-    ; tp_hash(rdi=obj, edx=tag)
-    ; tp_hash implementations (int_hash) forward edx to int_unwrap, so the
-    ; tag MUST be supplied here -- leaving edx undefined makes int_unwrap
-    ; take a random branch and int_hash return the object address.
-    mov edx, esi
     leave
-    jmp rax                     ; the slot's contract is this function's own
+    jmp rax                     ; tp_hash(rdi=Value)
 
 .smallint_hash:
     ; Shared with int_hash / builtin_hash: sign(v) * (|v| mod 2^61-1).
-    ; All three must agree or dict and set lookups silently break.
+    V_TO_I64 rdi
     extern int_hash_i64
     leave
     jmp int_hash_i64
@@ -2603,22 +2492,8 @@ DEF_FUNC obj_hash
 .float_hash:
     ; Inline float: call float_hash for PEP-correct integer-float matching
     extern float_hash
-    mov edx, TAG_FLOAT
-    call float_hash
     leave
-    ret
-
-.bool_hash:
-    ; Hash of bool: 0 for False, 1 for True (matches Python int hash)
-    mov rax, rdi
-    leave
-    ret
-
-.none_hash:
-    ; Hash of None: constant (avoids -1 which is reserved error value)
-    mov eax, 0x48ae2ce5
-    leave
-    ret
+    jmp float_hash
 
 .default_hash:
     ; Default: hash is the object address
@@ -2677,12 +2552,6 @@ DEF_FUNC_BARE obj_is_true
     test rax, rax
     jz .check_seq_len
     mov rdi, rbx
-    ; nb_bool still takes (payload, tag): int_bool hands the pair straight to
-    ; int_unwrap, and without the tag it read whatever the caller had left in
-    ; edx.  When that happened to be TAG_SMALLINT it tested the POINTER,
-    ; which is never zero -- so bool() of a heap-boxed 0 was True, while
-    ; `not x` and `if x:` were right, because they go elsewhere.
-    mov edx, TAG_PTR
     call rax
     movsxd rax, eax             ; -1 with an exception pending goes up as it is
     add rsp, OIT_PAD
@@ -2750,16 +2619,12 @@ DEF_FUNC_BARE obj_is_true
     lea rsi, [rel dunder_bool]
     call dunder_call_1
     ERR_PENDING .fail
-    V_UNPACK rax, rdx           ; returns a Value
-    test edx, edx              ; TAG_NULL = there is no __bool__
+    test rax, rax              ; NULL = there is no __bool__
     jz .check_dunder_len
 
     ; __bool__ returned a result — must be bool
-    ; Check TAG_PTR pointing to bool_type
-    cmp edx, TAG_PTR
-    jne .dunder_bool_type_error
-    test rax, rax
-    jz .dunder_bool_type_error
+    V_TEST_PTR rax, rdx
+    ja .dunder_bool_type_error
     mov rcx, [rax + PyObject.ob_type]
     extern bool_type
     lea r8, [rel bool_type]
@@ -2788,10 +2653,7 @@ DEF_FUNC_BARE obj_is_true
 
 .dunder_bool_type_error:
     ; __bool__ didn't return bool — DECREF result and raise TypeError
-    ; rax=payload, edx=tag from dunder_call_1
-    mov rdi, rax
-    mov esi, edx
-    DECREF_VAL rdi, rsi
+    DECREF_V rax, rsi
     FAIL exc_TypeError_type, "__bool__ should return bool, returned non-bool", .fail
 
 .check_dunder_len:
@@ -2801,14 +2663,14 @@ DEF_FUNC_BARE obj_is_true
     lea rsi, [rel dunder_len]
     call dunder_call_1
     ERR_PENDING .fail
-    V_UNPACK rax, rdx           ; returns a Value
-    test edx, edx              ; TAG_NULL = not found
-    jz .true                ; no __len__ → truthy by default
+    test rax, rax              ; NULL = not found
+    jz .true                   ; no __len__ → truthy by default
 
     ; __len__ returned a result — check for negative
-    cmp edx, TAG_SMALLINT
-    jne .len_check_ptr
-    ; SmallInt: check if negative
+    V_IS_INT rax, rdx
+    jb .len_check_ptr
+    V_TO_I64 rax
+    ; Immediate int: check if negative
     test rax, rax
     js .len_negative_error
     ; Non-negative SmallInt: truthy if != 0
@@ -2822,16 +2684,14 @@ DEF_FUNC_BARE obj_is_true
 
 .len_check_ptr:
     ; Non-SmallInt result: use obj_is_true
-    push rdx                   ; save tag
-    push rax                   ; save payload
+    push rax
+    sub rsp, 8
     mov rdi, rax
-    mov rsi, rdx
-    V_PACK rdi, rsi
     call obj_is_true            ; err: the -1 is handed up as it came
     mov rbx, rax                ; the receiver is done with; DECREF clobbers rcx
-    pop rdi                    ; payload
-    pop rsi                    ; tag
-    DECREF_VAL rdi, rsi
+    mov rdi, [rsp + 8]
+    DECREF_V rdi, rsi
+    add rsp, 16
     mov rax, rbx
     add rsp, OIT_PAD
     pop rbx
@@ -2939,11 +2799,8 @@ DEF_FUNC type_repr, TR_FRAME
     mov rsi, rax
     mov rdi, [rbp - TR_LEN]
     call dict_get_mro
-    V_UNPACK rax, rdx
-    test edx, edx
-    jz .tr_name
-    cmp edx, TAG_PTR
-    jne .tr_name
+    V_TEST_PTR rax, rdx
+    ja .tr_name
     mov [rbp - TR_LEN], rax         ; owned __module__ ref
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel str_type]
@@ -3006,11 +2863,8 @@ DEF_FUNC type_repr, TR_FRAME
     mov rdi, [rbp - TR_LEN]
     mov qword [rbp - TR_LEN], 0
     call dict_get_mro
-    V_UNPACK rax, rdx
-    test edx, edx
-    jz .tr_name_from_tp
-    cmp edx, TAG_PTR
-    jne .tr_name_from_tp
+    V_TEST_PTR rax, rdx
+    ja .tr_name_from_tp
     mov [rbp - TR_LEN], rax         ; owned __qualname__ ref
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel str_type]

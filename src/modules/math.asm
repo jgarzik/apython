@@ -112,7 +112,6 @@ extern nextafter
 extern modf
 extern int_is_integer
 extern int_unwrap
-extern int_from_i64
 extern int_shrink
 extern int_promote_mpz
 extern int_dealloc
@@ -164,7 +163,6 @@ DEF_FUNC math_to_double, MTD_FRAME
     jz .mtd_slow
 
     mov rdi, [rbp - MTD_VAL]
-    V_UNPACK rdi, rsi
     call float_to_f64           ; its mpz arm rounds to nearest, as CPython's
                                 ; PyLong_AsDouble does, rather than truncating
     ; An int too large for a double came back as an infinity, and every
@@ -220,7 +218,6 @@ DEF_FUNC math_to_double, MTD_FRAME
     jz .mtd_no
 .mtd_call:
     mov rdi, [rbp - MTD_VAL]
-    mov edx, TAG_PTR
     call rcx
     test rax, rax
     jz .mtd_slot_no
@@ -230,7 +227,6 @@ DEF_FUNC math_to_double, MTD_FRAME
     test eax, eax
     jz .mtd_drop
     mov rdi, [rbp - MTD_VAL]
-    V_UNPACK rdi, rsi
     call float_to_f64
     ; A __float__ that answered a float SUBCLASS handed back a reference; an
     ; immediate owns nothing, and DECREF_V knows the difference.  The double
@@ -395,7 +391,6 @@ DEF_FUNC math_ret_1, MR1_FRAME
     movsd xmm0, [rbp - MR1_R]
     call float_from_f64
     leave
-    V_PACK rax, rdx
     ret
 
 .mr1_domain:
@@ -451,7 +446,6 @@ DEF_FUNC math_ret_2, MR2_FRAME
     movsd xmm0, [rbp - MR2_R]
     call float_from_f64
     leave
-    V_PACK rax, rdx
     ret
 
 .mr2_domain:
@@ -614,33 +608,25 @@ DEF_FUNC math_%1, MRD_FRAME
     ; to, and it has to be answered here: neither int nor float carries
     ; __floor__ in its tp_dict, so the lookup below would miss and send
     ; math.floor(10**30 + 1) through a double, losing the 1.
-    V_UNPACK rdi, rdx
-    push rdi
-    push rdx
     call int_is_integer
-    pop rdx
-    pop rdi
     test eax, eax
     jz %%try_dunder
-    ; int_unwrap rewrites the TAG as well as the payload -- it flattens a
-    ; bool and a compact heap int to TAG_SMALLINT -- so the tag it returns is
-    ; the one to use.  That is also what normalises math.floor(True) to 1 and
+    ; int_unwrap flattens bool, compact heap int and int subclass to
+    ; INT_KIND_I64 -- normalising math.floor(True) to 1 and
     ; math.floor(IntSubclass(5)) to a plain 5, as CPython does.
+    mov rdi, [rbp - MRD_VAL]
     call int_unwrap
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     je %%as_smallint
     mov rax, rdi                ; a GMP-backed int: our own reference
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 %%as_smallint:
     ; int_from_i64, not V_PACK: a flattened ival outside +-2^50 has to be
     ; boxed, and V_PACK would box it and then INCREF_V would count it twice.
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx
     ret
 
 %%try_dunder:
@@ -677,7 +663,6 @@ DEF_FUNC math_%1, MRD_FRAME
     and rsp, -16
     call %2 wrt ..plt
     call float_from_f64
-    V_PACK rax, rdx
     mov rdi, rax
     call float_int              ; == PyLong_FromDouble, wording included
     leave
@@ -716,27 +701,20 @@ DEF_FUNC math_trunc, MTR_FRAME
     V_IS_FLOAT rdi, rax
     jbe .mtr_float
 
-    V_UNPACK rdi, rdx
-    push rdi
-    push rdx
     call int_is_integer
-    pop rdx
-    pop rdi
     test eax, eax
     jz .mtr_dunder
+    mov rdi, [rbp - MTR_VAL]
     call int_unwrap
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     je .mtr_as_smallint
     mov rax, rdi
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .mtr_as_smallint:
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx
     ret
 
 .mtr_dunder:
@@ -762,7 +740,6 @@ DEF_FUNC math_trunc, MTR_FRAME
     and rsp, -16
     call trunc wrt ..plt
     call float_from_f64
-    V_PACK rax, rdx
     mov rdi, rax
     call float_int            ; err: the 0 is this function's own answer
     leave
@@ -830,20 +807,16 @@ DEF_FUNC math_modf, MMF_FRAME
     mov [rbp - MMF_TUP], rax
     movsd xmm0, [rbp - MMF_X]
     call float_from_f64
-    V_PACK rax, rdx
     mov rcx, [rbp - MMF_TUP]
     mov rdx, [rcx + PyTupleObject.ob_item]
     mov [rdx], rax
     movsd xmm0, [rbp - MMF_INT]
     call float_from_f64
-    V_PACK rax, rdx
     mov rcx, [rbp - MMF_TUP]
     mov rdx, [rcx + PyTupleObject.ob_item]
     mov [rdx + 8], rax
     mov rax, rcx
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .mmf_fail:
     xor eax, eax
@@ -892,17 +865,13 @@ DEF_FUNC_LOCAL math_index, MIX_FRAME
     ; rdi = a Value -> rax = PyIntObject* with a live mpz, ecx = 1 when the
     ; caller must int_dealloc it.  rax = 0 when it is not an integer.
     mov [rbp - MIX_VAL], rdi
-    V_UNPACK rdi, rdx
-    push rdi
-    push rdx
     call int_is_integer
-    pop rdx
-    pop rdi
     test eax, eax
     jz .mix_no
 
+    mov rdi, [rbp - MIX_VAL]
     call int_unwrap
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     je .mix_from_small
     mov rax, rdi
     INT_NEED_MPZ rax
@@ -1494,7 +1463,6 @@ DEF_FUNC math_ulp, MUL_FRAME
     subsd xmm0, [rbp - MUL_X]
     call float_from_f64
     leave
-    V_PACK rax, rdx
     ret
 .mul_top:
     movsd xmm0, [rbp - MUL_X]
@@ -1508,12 +1476,10 @@ DEF_FUNC math_ulp, MUL_FRAME
     subsd xmm0, xmm1
     call float_from_f64
     leave
-    V_PACK rax, rdx
     ret
 .mul_self:
     call float_from_f64
     leave
-    V_PACK rax, rdx
     ret
 .mul_type:
     mov rsi, [rbp - MUL_OBJ]
@@ -1692,7 +1658,6 @@ DEF_FUNC math_prod, MPR_FRAME
     mov rdi, [rbx]
     V_TEST_PTR rdi, rax
     ja .mpr_not_iterable
-    mov esi, TAG_PTR
     call get_iterator_opt       ; err: .mpr_not_iterable asks whether it raised
     test rax, rax
     jz .mpr_not_iterable
@@ -1994,7 +1959,6 @@ DEF_FUNC math_dist, MDS_FRAME
     movsd xmm0, [rbp - MDS_FRAME]
     subsd xmm0, xmm1
     call float_from_f64
-    V_PACK rax, rdx
     mov rcx, [rbp - MDS_I]
     mov rdx, [rbp - MDS_BUF]
     mov [rdx + rcx*8], rax
@@ -2020,7 +1984,6 @@ DEF_FUNC math_dist, MDS_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .mds_release:
@@ -2205,7 +2168,6 @@ DEF_FUNC_BARE math_%1_big
     sub rsp, 8
     call float_from_f64
     add rsp, 8
-    V_PACK rax, rdx
     ret
 %%fail:
     xor eax, eax
@@ -2298,7 +2260,6 @@ DEF_FUNC math_log, MLG_FRAME
     divsd xmm0, xmm1
     call float_from_f64
     leave
-    V_PACK rax, rdx
     ret
 
 .mlg_zerodiv:
@@ -2315,7 +2276,6 @@ DEF_FUNC math_log, MLG_FRAME
     jz .mlg_one_plain
     call float_from_f64
     leave
-    V_PACK rax, rdx
     ret
 .mlg_one_plain:
     mov rdi, [rbp - MLG_ARGS]
@@ -2376,16 +2336,15 @@ DEF_FUNC math_ldexp, MLD_FRAME
     movsd [rbp - MLD_X], xmm0
     pop rdi
     mov rdi, [rdi + 8]
-    V_UNPACK rdi, rdx
     push rdi
-    push rdx
+    push rdi
     call int_is_integer
-    pop rdx
+    pop rdi
     pop rdi
     test eax, eax
     jz .mld_exp_type
     call int_unwrap
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     je .mld_have_exp
     ; A heap int that int_unwrap did not flatten is GMP-backed -- which does
     ; NOT mean it is large.  int.from_bytes promotes, and every arithmetic
@@ -2474,22 +2433,18 @@ DEF_FUNC math_frexp, MFR_FRAME
     mov [rbp - MFR_TUP], rax
     movsd xmm0, [rbp - MFR_M]
     call float_from_f64
-    V_PACK rax, rdx
     mov rcx, [rbp - MFR_TUP]
     mov rdx, [rcx + PyTupleObject.ob_item]
     mov [rdx], rax
     ; A 32-bit field read into a 32-bit register, which zero-extends -- a
     ; 64-bit read here would OR in whatever sits above it.
     movsxd rdi, dword [rbp - MFR_E]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbp - MFR_TUP]
     mov rdx, [rcx + PyTupleObject.ob_item]
     mov [rdx + 8], rax
     mov rax, rcx
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .mfr_fail:
     xor eax, eax
@@ -2521,7 +2476,6 @@ DEF_FUNC math_fsum, FSM_FRAME
     cmp rsi, 1
     jne .fsm_args
     mov rdi, [rdi]
-    V_UNPACK rdi, rsi           ; get_iterator wants (payload, tag)
     call get_iterator
     ERR_NULL .fsm_propagate
     mov [rbp - FSM_ITER], rax
@@ -2659,7 +2613,6 @@ DEF_FUNC math_fsum, FSM_FRAME
     movsd xmm0, [rbp - FSM_X]
     call float_from_f64
     leave
-    V_PACK rax, rdx
     ret
 
 .fsm_intermediate:
@@ -2753,7 +2706,6 @@ DEF_FUNC math_hypot, MHY_FRAME
     call hypot wrt ..plt
     call float_from_f64
     leave
-    V_PACK rax, rdx
     ret
 
 .mhy_general:
@@ -2816,21 +2768,18 @@ DEF_FUNC math_hypot, MHY_FRAME
     mulsd xmm0, [rbp - MHY_MAX]
     call float_from_f64
     leave
-    V_PACK rax, rdx
     ret
 
 .mhy_zero:
     movsd xmm0, [rbp - MHY_MAX]
     call float_from_f64
     leave
-    V_PACK rax, rdx
     ret
 
 .mhy_infinite:
     movsd xmm0, [rel mm_inf]
     call float_from_f64
     leave
-    V_PACK rax, rdx
     ret
 
 .mhy_type_i:
@@ -2978,7 +2927,6 @@ DEF_FUNC_LOCAL msp_flt_kind, MFK_FRAME
     cmp rax, rcx
     jne .mfk_no
 .mfk_heap_int:
-    mov esi, TAG_PTR
     call float_to_f64           ; rounds to nearest, as PyLong_AsDouble does
     movapd xmm1, xmm0
     andpd xmm1, [rel mm_absmask]
@@ -3067,7 +3015,6 @@ DEF_FUNC math_sumprod, MSP_FRAME
     mov rdi, [rdi]
     V_TEST_PTR rdi, rax
     ja .msp_p_not_iter
-    mov esi, TAG_PTR
     call get_iterator_opt       ; err: .msp_p_not_iter asks whether it raised
     test rax, rax
     jz .msp_p_not_iter
@@ -3076,7 +3023,6 @@ DEF_FUNC math_sumprod, MSP_FRAME
     mov rdi, [rdi + 8]
     V_TEST_PTR rdi, rax
     ja .msp_q_not_iter
-    mov esi, TAG_PTR
     call get_iterator_opt       ; err: .msp_q_not_iter asks whether it raised
     test rax, rax
     jz .msp_q_not_iter
@@ -3329,7 +3275,6 @@ DEF_FUNC math_is%1
 %endif
     RET_BOOL_RAX
     leave
-    V_PACK rax, rdx
     ret
 %%fail:
     xor eax, eax

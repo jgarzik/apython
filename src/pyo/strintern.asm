@@ -324,7 +324,6 @@ DEF_FUNC str_intern_bytes, SIB_FRAME
     mov rax, rbx
 
 .sib_return:
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -422,7 +421,6 @@ DEF_FUNC str_intern, SINT_FRAME
     call obj_incref
     RT_UNLOCK_GATED strintern_lock
     mov rax, rbx
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -434,7 +432,6 @@ DEF_FUNC str_intern, SINT_FRAME
     mov rdi, rbx
     call obj_incref
     mov rax, rbx
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -453,7 +450,6 @@ DEF_FUNC str_intern, SINT_FRAME
     call obj_incref
     RT_UNLOCK_GATED strintern_lock
     mov rax, rbx
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -504,7 +500,6 @@ DEF_FUNC str_intern_steal, 8    ; + 1 push, so rsp is 16-aligned at the calls
     call obj_decref
     pop rax
     pop rax
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret

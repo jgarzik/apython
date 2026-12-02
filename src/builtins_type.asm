@@ -162,18 +162,15 @@ DEF_FUNC builtin_isinstance, ISI_FRAME
 
     mov rax, [rdi]
     mov [rbp - ISI_OBJ], rax   ; the object as a Value, for __instancecheck__
-    mov rax, [rdi]             ; rax = args[0] = obj
-    V_UNPACK rax, r8
-    mov rcx, [rdi + 8]         ; rcx = args[1] = type_to_check
-    V_UNPACK rcx, r9
+    mov rcx, [rdi + 8]         ; rcx = args[1] = type_to_check Value
 
-    ; Get obj's type (tag-aware for all inline types)
-    cmp r8d, TAG_SMALLINT
-    je .isinstance_smallint
-    cmp r8d, TAG_FLOAT
-    je .isinstance_float
-    cmp r8d, TAG_PTR
-    jne .isinstance_false      ; unknown non-pointer tag → False
+    ; Get obj's type (immediate-aware)
+    V_IS_INT rax, r8
+    jae .isinstance_smallint
+    V_IS_FLOAT rax, r8
+    jb .isinstance_float
+    V_TEST_PTR rax, r8
+    ja .isinstance_false       ; unknown non-pointer → False
     mov rdx, [rax + PyObject.ob_type]
     jmp .isinstance_got_type
 
@@ -193,10 +190,10 @@ DEF_FUNC builtin_isinstance, ISI_FRAME
     lea rdx, [rel bool_type]
 
 .isinstance_got_type:
-    ; rdx = obj's type, rcx = type_to_check (may be tuple)
-    ; Second arg must be TAG_PTR (type or tuple)
-    cmp r9d, TAG_PTR
-    jne .isinstance_type_error
+    ; rdx = obj's type, rcx = type_to_check Value (may be tuple)
+    ; Second arg must be a heap pointer (type or tuple)
+    V_TEST_PTR rcx, rax
+    ja .isinstance_type_error
     mov rax, [rcx + PyObject.ob_type]
     extern tuple_type
     lea r8, [rel tuple_type]
@@ -377,7 +374,6 @@ DEF_FUNC builtin_isinstance, ISI_FRAME
     test rax, rax
     jz .isinstance_tuple_fail
     add rsp, 16
-    V_UNPACK rax, rdx
     lea rcx, [rel bool_true]
     cmp rax, rcx
     pop rsi
@@ -405,9 +401,7 @@ DEF_FUNC builtin_isinstance, ISI_FRAME
     INCREF rax
     pop r12
     pop rbx
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .isinstance_true:
@@ -416,9 +410,7 @@ DEF_FUNC builtin_isinstance, ISI_FRAME
     INCREF rax
     pop r12
     pop rbx
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .isi_release_declared:
@@ -473,20 +465,13 @@ DEF_FUNC builtin_issubclass, ISC_FRAME
     cmp rsi, 2
     jne .issubclass_error
 
-    mov rdx, [rdi]             ; rdx = args[0] = cls
-    mov [rbp - ISC_CLS], rdx   ; the Value, which the payload below is not
-    V_UNPACK rdx, r8
-    mov rcx, [rdi + 8]         ; rcx = args[1] = parent
-    V_UNPACK rcx, r9
+    mov rdx, [rdi]             ; rdx = args[0] = cls Value
+    mov [rbp - ISC_CLS], rdx
+    mov rcx, [rdi + 8]         ; rcx = args[1] = parent Value
 
     ; The SECOND argument decides first:
-    ;   - tuple -> recurse over elements
-    ;   - types.UnionType -> recurse over ga_args
-    ;   - types.GenericAlias -> TypeError
-    ;   - type(arg2).__subclasscheck__ -> custom hook (handles ABCMeta,
-    ;     typing.Union, typing._GenericAlias, etc.)
-    cmp r9d, TAG_PTR
-    jne .issubclass_check_arg1
+    V_TEST_PTR rcx, rax
+    ja .issubclass_check_arg1
     mov rax, [rcx + PyObject.ob_type]
     lea r10, [rel tuple_type]
     cmp rax, r10
@@ -520,24 +505,20 @@ DEF_FUNC builtin_issubclass, ISC_FRAME
 
 .issubclass_check_arg1:
     ; Check if arg1 is a real class
-    cmp r8d, TAG_PTR
-    jne .issubclass_arg1_error
+    V_TEST_PTR rdx, rax
+    ja .issubclass_arg1_error
     push rcx
     push rdx
-    push r9
-    sub rsp, 8
     mov rdi, rdx
     call type_check_is_class
-    add rsp, 8
-    pop r9
     pop rdx
     pop rcx
     test eax, eax
     jz .issubclass_abstract_check
 
     ; arg1 is a real class; check if arg2 is a real class
-    cmp r9d, TAG_PTR
-    jne .issubclass_arg2_error
+    V_TEST_PTR rcx, rax
+    ja .issubclass_arg2_error
     push rcx
     push rdx
     mov rdi, rcx
@@ -559,12 +540,8 @@ DEF_FUNC builtin_issubclass, ISC_FRAME
     ; arg1 is not a real class: must have tuple __bases__ (duck-typed class)
     push rcx
     push rdx
-    push r9
-    sub rsp, 8
     mov rdi, [rbp - ISC_CLS]
     call abstract_get_bases             ; err: checked via ERR_PENDING after pop
-    add rsp, 8
-    pop r9
     pop rdx
     pop rcx
     ERR_PENDING .issubclass_fail
@@ -572,16 +549,12 @@ DEF_FUNC builtin_issubclass, ISC_FRAME
     jz .issubclass_arg1_error
     push rcx
     push rdx
-    push r9
-    sub rsp, 8
     mov rdi, rax
     call obj_decref
-    add rsp, 8
-    pop r9
     pop rdx
     pop rcx
-    cmp r9d, TAG_PTR
-    jne .issubclass_arg2_error
+    V_TEST_PTR rcx, rax
+    ja .issubclass_arg2_error
 
 .issubclass_abstract_arg2:
     ; Verify arg2 is a real class OR has tuple __bases__
@@ -652,7 +625,6 @@ DEF_FUNC builtin_issubclass, ISC_FRAME
     test rax, rax
     jz .issubclass_tuple_fail
     add rsp, 16
-    V_UNPACK rax, rdx
     lea rcx, [rel bool_true]
     cmp rax, rcx
     pop r8
@@ -678,9 +650,7 @@ DEF_FUNC builtin_issubclass, ISC_FRAME
     pop r13
     pop r12
     pop rbx
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .issubclass_true:
@@ -689,9 +659,7 @@ DEF_FUNC builtin_issubclass, ISC_FRAME
     pop r13
     pop r12
     pop rbx
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .issubclass_arg1_error:

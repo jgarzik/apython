@@ -140,7 +140,6 @@ DEF_FUNC bytearray_type_call, BA_FRAME
     call gc_track
 .ba_no_track:
     mov rax, rbx
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -282,8 +281,7 @@ DEF_FUNC_BARE bytearray_getitem
     jz .bag_unlock_index_error  ; empty: every index is out of range
     movzx eax, byte [rax + rsi]
     OBJ_UNLOCK rdi
-    RET_TAG_SMALLINT
-    V_PACK rax, rdx
+    V_PACK_I64 rax, rdx
     ret
 
 .bag_unlock_index_error:
@@ -314,7 +312,6 @@ END_FUNC bytearray_data
 ;; __index__ and refuses anything outside a byte.
 ;; ============================================================================
 DEF_FUNC bytearray_index_arg
-    V_UNPACK rdi, rdx           ; obj_as_index takes the pair, not the Value
     call obj_as_index
     ERR_M1 .bia_fail
     test rax, rax
@@ -406,14 +403,10 @@ BSU_FRAME equ 64            ; + 0 pushes = 64
 
 DEF_FUNC bytearray_subscript, BSU_FRAME
     mov [rbp - BSU_SELF], rdi
-    ; The key arrives as a Value; obj_as_index and the slice test both want
-    ; the (payload, tag) pair, as bytes_subscript unpacks it too.
-    V_UNPACK rsi, rdx
     mov [rbp - BSU_KEY], rsi
-    mov [rbp - BSU_KEYTAG], rdx
 
-    cmp edx, TAG_PTR
-    jne .bsu_int                ; an immediate: an int index
+    V_TEST_PTR rsi, rdx
+    ja .bsu_int                 ; immediate: int index or non-pointer error
     mov rax, [rsi + PyObject.ob_type]
     lea rcx, [rel slice_type]
     cmp rax, rcx
@@ -421,7 +414,6 @@ DEF_FUNC bytearray_subscript, BSU_FRAME
 
 .bsu_int:
     mov rdi, [rbp - BSU_KEY]
-    mov rdx, [rbp - BSU_KEYTAG]
     lea rsi, [rel bsu_index_msg]
     call obj_as_index_seq
     ERR_M1 .bsu_fail
@@ -590,12 +582,10 @@ DEF_FUNC bytearray_ass_subscript, 104
     mov [rbp - BAS_VAL], rdx
     mov qword [rbp - BAS_TMP], 0
     mov qword [rbp - BAS_SRC], 0        ; both are what the error exit releases
-    V_UNPACK rsi, rcx
     mov [rbp - BAS_KEY], rsi
-    mov [rbp - BAS_KTAG], rcx
 
-    cmp ecx, TAG_PTR
-    jne .bas_int
+    V_TEST_PTR rsi, rcx
+    ja .bas_int
     mov rax, [rsi + PyObject.ob_type]
     lea rcx, [rel slice_type]
     cmp rax, rcx
@@ -604,7 +594,6 @@ DEF_FUNC bytearray_ass_subscript, 104
 ;; --- b[i] = v, and del b[i] ------------------------------------------------
 .bas_int:
     mov rdi, [rbp - BAS_KEY]
-    mov rdx, [rbp - BAS_KTAG]
     lea rsi, [rel bsu_index_msg]
     extern obj_as_index_seq
     call obj_as_index_seq
@@ -1032,23 +1021,20 @@ DEF_FUNC bytearray_contains, BCT_FRAME
     ; not a tag test: under INT_STRESS=1 every int is a heap object, and a
     ; pointer test sent them all down the bytes-like path.
     mov rdi, rsi
-    V_UNPACK rdi, rdx
     call int_is_integer
     test eax, eax
     jz .bct_object
     ; A width obj_as_index would refuse as an index is simply out of range
     ; for a byte, and CPython says so rather than naming a C type.
     mov rdi, [rbp - BCT_VAL]
-    V_UNPACK rdi, rdx
-    cmp edx, TAG_PTR
-    jne .bct_narrow
+    V_TEST_PTR rdi, rdx
+    ja .bct_narrow
     extern int_fits_i64
     call int_fits_i64
     test eax, eax
     jz .bct_range
 .bct_narrow:
     mov rdi, [rbp - BCT_VAL]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .bct_fail
     mov rdi, rax
@@ -1210,7 +1196,6 @@ DEF_FUNC bytearray_method_append, BAM_FRAME
     mov rdi, [rbp - BAM_SELF]
     OBJ_UNLOCK rdi
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
     ret
 .bap_unlock_oom:
@@ -1304,7 +1289,6 @@ DEF_FUNC bytearray_method_extend, BAM_FRAME
     call bytearray_extend_from
     ERR_NULL .bex_oom
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
     ret
 .bex_oom:
@@ -1328,7 +1312,6 @@ DEF_FUNC bytearray_method_insert, BAM_FRAME
     mov [rbp - BAM_SELF], rax
     mov [rbp - BAM_ARG], rdi
     mov rdi, [rdi + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .idx_fail
     mov [rbp - BAM_IDX], rax
@@ -1376,7 +1359,6 @@ DEF_FUNC bytearray_method_insert, BAM_FRAME
     mov rdi, [rbp - BAM_SELF]
     OBJ_UNLOCK rdi
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
     ret
 .bin_unlock_oom:
@@ -1411,7 +1393,6 @@ DEF_FUNC bytearray_method_pop, BAM_FRAME
     cmp rsi, 2
     jne .bpo_lock
     mov rdi, [rdi + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .bpo_fail
     mov [rbp - BAM_IDX], rax
@@ -1454,7 +1435,6 @@ DEF_FUNC bytearray_method_pop, BAM_FRAME
     OBJ_UNLOCK rdi
     mov rax, [rbp - BAM_ARG]
     V_PACK_I64 rax, rcx
-    mov edx, TAG_PTR
     leave
     ret
 .bpo_unlock_exported:
@@ -1520,7 +1500,6 @@ DEF_FUNC bytearray_method_remove, BAM_FRAME
     mov rdi, [rbp - BAM_SELF]
     OBJ_UNLOCK rdi
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
     ret
 .brm_unlock_exported:
@@ -1551,7 +1530,6 @@ DEF_FUNC bytearray_method_clear, BAM_FRAME
     test eax, eax
     jz .bcl_failed
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
     ret
 .bcl_failed:
@@ -1585,7 +1563,6 @@ DEF_FUNC bytearray_method_reverse, BAM_FRAME
     mov rdi, [rbp - BAM_SELF]
     OBJ_UNLOCK rdi
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
     ret
 END_FUNC bytearray_method_reverse
@@ -1603,7 +1580,6 @@ DEF_FUNC bytearray_method_copy, BAM_FRAME
     call bytearray_new
     mov rdi, [rbp - BAM_SELF]
     OBJ_UNLOCK rdi
-    mov edx, TAG_PTR
     leave
     ret
 END_FUNC bytearray_method_copy
@@ -1672,7 +1648,6 @@ DEF_FUNC bytearray_concat, BAO_FRAME
     call ap_memcpy
 .bco_done:
     mov rax, [rbp - BAO_OUT]
-    mov edx, TAG_PTR
     leave
     ret
 .bco_unlock_fail:
@@ -1772,7 +1747,6 @@ DEF_FUNC bytearray_repeat, BAO_FRAME
     OBJ_UNLOCK rdi
 .brp_done:
     mov rax, [rbp - BAO_OUT]
-    mov edx, TAG_PTR
     leave
     ret
 .brp_unlock_toobig:
@@ -1819,7 +1793,6 @@ DEF_FUNC bytearray_inplace_concat, BAO_FRAME
     ERR_NULL .bic2_fail
     mov rax, [rbp - BAO_SELF]
     INCREF rax
-    mov edx, TAG_PTR
     leave
     ret
 .bic2_not_impl:
@@ -1903,7 +1876,6 @@ DEF_FUNC bytearray_inplace_repeat, BAO_FRAME
 .bir_done:
     mov rax, [rbp - BAO_SELF]
     INCREF rax
-    mov edx, TAG_PTR
     leave
     ret
 .bir_unlock_toobig:

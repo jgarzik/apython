@@ -18,7 +18,6 @@ extern builtin_func_new
 extern obj_decref
 extern obj_as_index
 extern obj_is_true
-extern int_from_i64
 extern none_singleton
 extern set_oserror
 extern set_exception
@@ -225,7 +224,6 @@ DEF_FUNC_LOCAL psp_build_argv, PBA_FRAME
     mov [rbp - PBA_VEC], rax
 
     mov rdi, [rbp - PBA_SRC]
-    V_UNPACK rdi, rsi
     call get_iterator
     ERR_NULL .pba_fail
     mov [rbp - PBA_ITER], rax
@@ -372,7 +370,6 @@ DEF_FUNC psp_build_env, PBE_FRAME
     jz .pbe_fail
     mov [rbp - PBE_ITEMS], rax
 
-    V_UNPACK rax, rsi
     mov rdi, rax
     call get_iterator
     ERR_NULL .pbe_fail
@@ -565,7 +562,6 @@ DEF_FUNC_LOCAL psp_parse_file_actions, PFA_FRAME
     push r12
     mov [rbp - PFA_FA], rsi
 
-    V_UNPACK rdi, rsi
     call get_iterator
     ERR_NULL .pfa_fail
     mov [rbp - PFA_ITER], rax
@@ -590,7 +586,6 @@ DEF_FUNC_LOCAL psp_parse_file_actions, PFA_FRAME
     ; Action code = tuple[0]
     mov rdx, [rax + PyTupleObject.ob_item]
     mov rdi, [rdx]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pfa_item_fail
 
@@ -608,17 +603,14 @@ DEF_FUNC_LOCAL psp_parse_file_actions, PFA_FRAME
     mov rax, [rbp - PFA_ITEM]
     mov rbx, [rax + PyTupleObject.ob_item]
     mov rdi, [rbx + 8]          ; fd
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pfa_item_fail
     mov [rbp - PFA_FD1], rax
     mov rdi, [rbx + 24]         ; oflag
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pfa_item_fail
     mov [rbp - PFA_FLAG], rax
     mov rdi, [rbx + 32]         ; mode
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pfa_item_fail
     mov [rbp - PFA_MODE], rax
@@ -652,7 +644,6 @@ DEF_FUNC_LOCAL psp_parse_file_actions, PFA_FRAME
     mov rax, [rbp - PFA_ITEM]
     mov rbx, [rax + PyTupleObject.ob_item]
     mov rdi, [rbx + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pfa_item_fail
     mov rdi, [rbp - PFA_FA]
@@ -668,12 +659,10 @@ DEF_FUNC_LOCAL psp_parse_file_actions, PFA_FRAME
     mov rax, [rbp - PFA_ITEM]
     mov rbx, [rax + PyTupleObject.ob_item]
     mov rdi, [rbx + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pfa_item_fail
     mov [rbp - PFA_FD1], rax
     mov rdi, [rbx + 16]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pfa_item_fail
     mov rdi, [rbp - PFA_FA]
@@ -966,7 +955,6 @@ DEF_FUNC_LOCAL posix_spawn_common, PSC_FRAME
     lea rax, [rel none_singleton]
     cmp rdi, rax
     je .psc_no_pg
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .psc_cleanup_fail
     lea rdi, [rbp - PSC_ATTR]
@@ -1033,7 +1021,6 @@ DEF_FUNC_LOCAL posix_spawn_common, PSC_FRAME
     jne .psc_bad_sch
     mov rcx, [rdi + PyTupleObject.ob_item]
     mov rdi, [rcx]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .psc_cleanup_fail
     mov [rbp - PSC_SPARM], eax
@@ -1048,7 +1035,6 @@ DEF_FUNC_LOCAL posix_spawn_common, PSC_FRAME
     lea rax, [rel none_singleton]
     cmp rdi, rax
     je .psc_no_sch
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .psc_cleanup_fail
     lea rdi, [rbp - PSC_ATTR]
@@ -1096,8 +1082,7 @@ DEF_FUNC_LOCAL posix_spawn_common, PSC_FRAME
     ; Success: cleanup and return pid
     call .psc_cleanup_res
     movsxd rdi, dword [rbp - PSC_PID]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop r12
     pop rbx
     leave

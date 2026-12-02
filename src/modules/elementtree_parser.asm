@@ -81,7 +81,6 @@ extern gc_untrack
 extern get_iterator
 extern instance_getattr
 extern instance_setattr
-extern int_from_i64
 extern list_append
 extern list_type
 extern list_new
@@ -1389,8 +1388,7 @@ DEF_FUNC_LOCAL xp_raise_parseerror, XPE_FRAME
 
     ; exc.code = code
     mov rdi, [rbp - XPE_CODE]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - XPE_VAL], rax
     mov rdi, [rbp - XPE_EXC]
     lea rsi, [rel etp_a_code]
@@ -1404,14 +1402,12 @@ DEF_FUNC_LOCAL xp_raise_parseerror, XPE_FRAME
     call tuple_new
     mov [rbp - XPE_POS], rax
     mov rdi, [rbp - XPE_LINE]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov r8, [rbp - XPE_POS]
     mov r8, [r8 + PyTupleObject.ob_item]
     mov [r8], rax
     mov rdi, [rbp - XPE_COL]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov r8, [rbp - XPE_POS]
     mov r8, [r8 + PyTupleObject.ob_item]
     mov [r8 + 8], rax
@@ -2995,8 +2991,7 @@ DEF_FUNC_LOCAL xp_m_parse_whole, XPW_FRAME
     mov [rbp - XPW_READ], rax
 
     mov edi, 16384
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - XPW_ARG], rax
 
 .read_loop:
@@ -3095,7 +3090,6 @@ DEF_FUNC_LOCAL xp_m_setevents, XSE_FRAME
 .parse_iter:
     mov qword [rbp - XSE_FLAGS], 0
     mov rdi, rdx
-    V_UNPACK rdi, rsi
     call get_iterator
     ERR_NULL .fail
     mov [rbp - XSE_ITER], rax

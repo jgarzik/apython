@@ -53,7 +53,7 @@ extern obj_decref
 extern obj_dealloc
 extern import_module
 extern str_from_cstr_heap
-extern int_from_i64
+extern int_type
 
 ;; ar_fieldkinds' codes, as astraw.asm defines them.
 AF_NONE equ 0
@@ -138,6 +138,27 @@ DEF_FUNC_LOCAL al_obj, ALO_FRAME
     ret
 END_FUNC al_obj
 
+;; AL_INT dest, src, fail -- decode an int Value (immediate or compact heap
+;; PyIntObject) into int64; jump to `fail` when the slot holds anything else.
+;; rdx is the scratch, so dest may be any other register.
+%macro AL_INT 3                 ; %1 = dest, %2 = source reg/m64, %3 = fail label
+    mov %1, %2
+    V_IS_INT %1, rdx
+    jae %%imm
+    V_TEST_PTR %1, rdx
+    ja %3
+    lea rdx, [rel int_type]
+    cmp [%1 + PyObject.ob_type], rdx
+    jne %3
+    cmp qword [%1 + PyIntObject.compact], 0
+    je %3
+    mov %1, [%1 + PyIntObject.ival]
+    jmp %%done
+%%imm:
+    V_TO_I64 %1
+%%done:
+%endmacro
+
 ;; ============================================================================
 ;; al_field(rdi = Comp*, rsi = a Value, edx = an AF_* code, ecx = ALO_* for an
 ;; object field) -> rax = the u32 the node stores, or -1 on failure
@@ -165,10 +186,7 @@ DEF_FUNC_LOCAL al_field
     lea rax, [rel none_singleton]
     cmp rsi, rax
     je .alf_zero
-    V_IS_INT rsi, rax
-    jb .alf_fail
-    mov rax, rsi
-    V_TO_I64 rax
+    AL_INT rax, rsi, .alf_fail
     mov eax, eax                ; the u32 the field holds
     leave
     ret
@@ -181,16 +199,6 @@ DEF_FUNC_LOCAL al_field
     leave
     ret
 END_FUNC al_field
-
-;; AL_INT dest, m64, fail -- the int immediate in a raw tuple slot, as an
-;; int64; a jump to `fail` when the slot holds anything else.  rdx is the
-;; scratch, so dest may be any other register.
-%macro AL_INT 3                 ; %1 = dest, %2 = source m64, %3 = fail label
-    mov %1, %2
-    V_IS_INT %1, rdx
-    jb %3
-    V_TO_I64 %1
-%endmacro
 
 ;; ============================================================================
 ;; al_node(rdi = Comp*, rsi = a raw node Value) -> rax = the node index, 0 for
@@ -364,10 +372,7 @@ DEF_FUNC_LOCAL al_node, ALN_FRAME
     test ecx, 1
     jnz .aln_ch_node
     ; A compare's operator: the raw int itself goes in the child list.
-    mov rax, rsi
-    V_IS_INT rax, rdx
-    jb .aln_fail
-    V_TO_I64 rax
+    AL_INT rax, rsi, .aln_fail
     jmp .aln_ch_push
 .aln_ch_obj:
     mov rdi, rbx
@@ -608,8 +613,7 @@ DEF_FUNC compile_ast_input, CAI_FRAME
     mov rax, [rbp - CAI_MODE]
     mov [rbp - CAI_ARGS + 8], rax
     mov rdi, [rbp - CAI_FLAGS]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - CAI_ARGS + 16], rax
 
     mov rdi, [rbp - CAI_FN]

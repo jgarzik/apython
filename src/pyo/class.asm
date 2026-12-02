@@ -104,11 +104,8 @@ DEF_FUNC obj_call_finalizer, OCF_FRAME
     je .async_gen
     lea rsi, [rel dunder_del]
     call dunder_call_1          ; err: a destructor reports its own error, below
-    V_UNPACK rax, rdx           ; returns a Value
     ; Ignore return value — DECREF if non-NULL
-    test edx, edx
-    jz .del_no_result
-    DECREF_VAL rax, rdx
+    XDECREF_V rax, rdx
 .del_no_result:
 
     ; A __del__ that raises must not leave the exception pending: the object is
@@ -159,9 +156,8 @@ DEF_FUNC obj_call_finalizer, OCF_FRAME
     je .report_generator
     lea rsi, [rel dunder_del]
     call dunder_lookup
-    V_UNPACK rax, rdx
-    cmp edx, TAG_PTR
-    je .del_report_have_fn
+    V_TEST_PTR rax, rdx
+    jbe .del_report_have_fn
     xor eax, eax
 .del_report_have_fn:
     push rax
@@ -206,8 +202,7 @@ DEF_FUNC instance_dealloc, ID_FRAME
     test rax, TYPE_FLAG_INT_SUBCLASS
     jz .no_int_value
     mov rdi, [rbx + PyIntSubclassObject.int_value]
-    V_UNPACK rdi, rsi
-    DECREF_VAL rdi, rsi
+    XDECREF_V rdi, rsi
 .no_int_value:
 
     ; DECREF_VAL each __slots__ slot.  Slots start after the whole instance
@@ -589,13 +584,12 @@ DEF_FUNC_LOCAL instance_repr_inner, IR_FRAME
     mov rdi, [rbx + PyObject.ob_type]
     lea rsi, [rel dunder_repr]
     call dunder_lookup
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .ir_no_dunder
     extern object_method_repr
     extern builtin_func_type
-    cmp edx, TAG_PTR
-    jne .ir_call_dunder
+    V_TEST_PTR rax, rdx
+    ja .ir_call_dunder
     mov rcx, [rax + PyObject.ob_type]
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
     jz .ir_drop_call
@@ -614,15 +608,11 @@ DEF_FUNC_LOCAL instance_repr_inner, IR_FRAME
     mov rdi, rbx
     lea rsi, [rel dunder_repr]
     call dunder_call_1          ; err: 0, absent or raised, goes to .ir_dunder_none
-    V_UNPACK rax, rdx           ; returns a Value
-    test edx, edx
+    test rax, rax
     jz .ir_dunder_none
     ; ...and it has to BE a str; see instance_str.
-    ; V_UNPACK has already run, so rax is a PAYLOAD: an int payload of 5
-    ; passes a pointer test and dereferences address 5.  The TAG is what says
-    ; whether there is an ob_type to read.
-    cmp edx, TAG_PTR
-    jne .ir_not_a_string
+    V_TEST_PTR rax, rdx
+    ja .ir_not_a_string
     mov rcx, [rax + PyObject.ob_type]
     lea r8, [rel str_type]
     cmp rcx, r8
@@ -631,7 +621,6 @@ DEF_FUNC_LOCAL instance_repr_inner, IR_FRAME
     jnz .done
 .ir_not_a_string:
     mov rsi, rax
-    VALUE_FOR_TYPE rsi, rdx     ; the payload, back to something that names a type
     ; str() with no __str__ of its own is object.__str__, which is repr -- and
     ; CPython checks the result at the str() level, so it says __str__ there.
     mov [rbp - IR_BAD], rsi
@@ -667,11 +656,7 @@ DEF_FUNC_LOCAL instance_repr_inner, IR_FRAME
     je .ir_generic
     mov rdi, rbx
     call rax
-    ; The base slot returns a str pointer.  Some of them (str_str) set only
-    ; rax, and callers still read rdx as the tag -- builtin_print treats a
-    ; zero tag as "skip this argument", which is why printing a str subclass
-    ; produced nothing.
-    mov edx, TAG_PTR
+    ; The base slot returns a str Value.
     jmp .done
 
 .ir_generic:
@@ -720,9 +705,8 @@ DEF_FUNC instance_repr_default, IRD_FRAME
     mov rdi, rbx
     mov rsi, rax
     call type_getattr
-    V_UNPACK rax, rdx
-    cmp edx, TAG_PTR
-    je .ird_have_name
+    V_TEST_PTR rax, rdx
+    jbe .ird_have_name
     xor eax, eax
 .ird_have_name:
     mov [rbp - IRD_NAME], rax
@@ -735,9 +719,8 @@ DEF_FUNC instance_repr_default, IRD_FRAME
     mov rdi, rbx
     mov rsi, rax
     call type_getattr
-    V_UNPACK rax, rdx
-    cmp edx, TAG_PTR
-    je .ird_have_mod
+    V_TEST_PTR rax, rdx
+    jbe .ird_have_mod
     xor eax, eax
 .ird_have_mod:
     mov [rbp - IRD_MOD], rax
@@ -786,7 +769,6 @@ DEF_FUNC instance_repr_default, IRD_FRAME
     call obj_decref
 .ird_no_mod_ref:
     pop rax
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -835,11 +817,10 @@ DEF_FUNC_LOCAL instance_str_inner, IS_FRAME
     mov rdi, [rbx + PyObject.ob_type]
     lea rsi, [rel dunder_str]
     call dunder_lookup
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .is_no_dunder
-    cmp edx, TAG_PTR
-    jne .is_call_dunder
+    V_TEST_PTR rax, rdx
+    ja .is_call_dunder
     mov rcx, [rax + PyObject.ob_type]
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
     jz .is_drop_call
@@ -858,18 +839,14 @@ DEF_FUNC_LOCAL instance_str_inner, IS_FRAME
     mov rdi, rbx
     lea rsi, [rel dunder_str]
     call dunder_call_1          ; err: 0, absent or raised, goes to .is_dunder_none
-    V_UNPACK rax, rdx           ; returns a Value
-    test edx, edx
+    test rax, rax
     jz .is_dunder_none
     ; It has to BE a str.  Nothing checked, so `def __str__(self): return 5`
     ; handed an int to every caller of str() -- and an f-string, a %-format
     ; and str.join all read PyStrObject.data off it, which is a segfault from
     ; four lines of ordinary Python.
-    ; V_UNPACK has already run, so rax is a PAYLOAD: an int payload of 5
-    ; passes a pointer test and dereferences address 5.  The TAG is what says
-    ; whether there is an ob_type to read.
-    cmp edx, TAG_PTR
-    jne .is_not_a_string
+    V_TEST_PTR rax, rdx
+    ja .is_not_a_string
     mov rcx, [rax + PyObject.ob_type]
     lea r8, [rel str_type]
     cmp rcx, r8
@@ -878,7 +855,6 @@ DEF_FUNC_LOCAL instance_str_inner, IS_FRAME
     jnz .done
 .is_not_a_string:
     mov rsi, rax
-    VALUE_FOR_TYPE rsi, rdx     ; the payload, back to something that names a type
     mov [rbp - IS_BAD], rsi
     CSTRING rdi, `__str__ returned non-string (type \x01)`
     call set_type_error_with_name
@@ -916,11 +892,7 @@ DEF_FUNC_LOCAL instance_str_inner, IS_FRAME
     je .is_generic
     mov rdi, rbx
     call rax
-    ; The base slot returns a str pointer.  Some of them (str_str) set only
-    ; rax, and callers still read rdx as the tag -- builtin_print treats a
-    ; zero tag as "skip this argument", which is why printing a str subclass
-    ; produced nothing.
-    mov edx, TAG_PTR
+    ; The base slot returns a str Value.
     jmp .done
 
 .is_generic:
@@ -1179,24 +1151,18 @@ DEF_FUNC type_call
     lea rax, [rel type_type]
 .type_of_have_type:
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; tp_call returns one Value
     ret
 .type_smallint:
     lea rax, [rel int_type]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; tp_call returns one Value
     ret
 .type_float:
     extern float_type
     lea rax, [rel float_type]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; tp_call returns one Value
     ret
 .type_three_arg:
     ; The class a three-argument type() builds belongs to the most derived of
@@ -1311,17 +1277,13 @@ DEF_FUNC type_call
     extern bool_type
     lea rax, [rel bool_type]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; tp_call returns one Value
     ret
 .type_none:
     extern none_type
     lea rax, [rel none_type]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; tp_call returns one Value
     ret
 
 .not_type_self:
@@ -1344,14 +1306,9 @@ DEF_FUNC type_call
     lea rcx, [rel type_call]
     cmp rax, rcx
     je .normal_type_call
-    ; Call the constructor: ctor(type, args, nargs).  It still returns a fat
-    ; pair, so tp_call has to pack it rather than tail-jump.
+    ; Tail-call the constructor: ctor(type, args, nargs) -> rax = Value.
     leave
-    sub rsp, 8                  ; keep the callee's rsp 16-byte aligned
-    call rax
-    add rsp, 8
-    V_PACK rax, rdx
-    ret
+    jmp rax
 
 .tc_no_constructor:
     ; A STATIC type with no tp_new and no base to inherit one from is a type
@@ -1390,7 +1347,6 @@ DEF_FUNC type_call
     sub rsp, 56                 ; locals + align (5 pushes + rbp = 48, +56 = 104)
     mov rax, [gs:ThreadState.kw_names_pending]
     mov [rbp - TC_KWNAMES], rax
-    mov qword [rbp - TC_NEW_TAG], TAG_PTR  ; default return tag
     mov qword [rbp - TC_PLAIN], 0
 
     mov rbx, rdi                ; rbx = type
@@ -1463,15 +1419,15 @@ DEF_FUNC type_call
     ; every time and churned the entry's owned reference on the way past.
     mov rdi, rbx
     mov rsi, r15
-    call type_lookup_cached     ; rax/edx = the value (owned), rcx = the owner
-    test edx, edx
+    call type_lookup_cached     ; rax = owned Value (or 0), rcx = the owner
+    test rax, rax
     jz .new_not_found
     ; The hand walk stopped AT object_type and the cache walks past it.
     ; object's own __new__ is instance_new's business, not a definition.
     lea rdi, [rel object_type]
     cmp rcx, rdi
     jne .new_found
-    DECREF_VAL rax, rdx
+    DECREF_V rax, rdx
     jmp .new_not_found
 
 .new_not_found:
@@ -1484,7 +1440,7 @@ DEF_FUNC type_call
     mov rsi, r12
     mov rdx, r13
     call int_sub_new
-    test edx, edx
+    test rax, rax
     jz .int_sub_error
     mov r14, rax
     jmp .lookup_init
@@ -1520,8 +1476,7 @@ DEF_FUNC type_call
     mov rsi, r12
     mov rdx, r13
     call rax
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .int_sub_error
     mov r14, rax
     jmp .lookup_init
@@ -1555,9 +1510,9 @@ DEF_FUNC type_call
     jmp .lookup_init
 
 .new_found:
-    ; rax = __new__ func ptr (owned), edx = tag
-    cmp edx, TAG_PTR
-    jne .tc_new_not_ptr
+    ; rax = __new__ Value (owned)
+    V_TEST_PTR rax, rdx
+    ja .tc_new_not_ptr
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel staticmethod_type]
     cmp rcx, rdx
@@ -1612,10 +1567,8 @@ DEF_FUNC type_call
     mov rsi, r15                ; args
     lea rdx, [r13 + 1]          ; nargs + 1
     call rax
-    V_UNPACK rax, rdx           ; tp_call returns a Value
 
-    mov r14, rax                ; r14 = instance from __new__
-    mov [rbp - TC_NEW_TAG], rdx ; save result tag
+    mov r14, rax                ; r14 = instance Value from __new__
 
     ; Restore stack from args allocation
     lea rax, [r13 + 2]          ; nargs + 1 slots...
@@ -1644,8 +1597,8 @@ DEF_FUNC type_call
     ; type_is_subtype is DEF_FUNC_BARE and clobbers rdi/rsi/r10/r11/rax; rbx,
     ; r12, r13 and r14 all survive it, and rcx is dead here.  rsp is back to
     ; the prologue's shape, the add rsp above having undone the argument carve.
-    cmp qword [rbp - TC_NEW_TAG], TAG_PTR
-    jne .no_init
+    V_TEST_PTR r14, rcx
+    ja .no_init
     mov rdi, [r14 + PyObject.ob_type]
     mov rsi, rbx
     extern type_is_subtype
@@ -1669,7 +1622,7 @@ DEF_FUNC type_call
     mov rdi, [r14 + PyObject.ob_type]
     mov rsi, r15
     call type_lookup_cached
-    test edx, edx
+    test rax, rax
     jnz .init_found
 
     ; __init__ not found anywhere
@@ -1696,7 +1649,7 @@ DEF_FUNC type_call
     lea r8, [rel object_type]
     cmp rcx, r8
     jne .init_is_defined
-    DECREF_VAL rax, rdx
+    DECREF_V rax, rdx
     TC_REFUSE_EXTRA_ARGS 0
     jmp .no_init
 .init_is_defined:
@@ -1746,10 +1699,8 @@ DEF_FUNC type_call
     mov rsi, r14                        ; arg1 = the instance
     mov rdx, [r14 + PyObject.ob_type]   ; arg2 = its type
     lea rcx, [rel dunder_get]           ; the dunder's name
-    mov r8d, TAG_PTR                    ; arg2 is always a heap pointer
     call dunder_call_3          ; err: 0, absent or raised, goes to .init_bind_raised
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .init_bind_raised
     push rax
     sub rsp, 8
@@ -1762,11 +1713,8 @@ DEF_FUNC type_call
 
 .init_bind_raised:
     TC_RELEASE_BOUND_INIT
-    mov rax, r14
-    mov rsi, [rbp - TC_NEW_TAG]
-    DECREF_VAL rax, rsi
+    XDECREF_V r14, rsi
     xor r14d, r14d
-    mov qword [rbp - TC_NEW_TAG], 0
     jmp .no_init
 
 .init_have_callable:
@@ -1836,8 +1784,7 @@ DEF_FUNC type_call
     mov rdx, r13                ; bound, or not a descriptor: as written
 .init_do_call:
     call r11
-    V_UNPACK rax, rdx           ; tp_call returns a Value
-    test edx, edx
+    test rax, rax
     jz .init_raised             ; NULL, with the exception still pending
 
     ; __init__ must return None, and CPython says so rather than dropping
@@ -1847,8 +1794,7 @@ DEF_FUNC type_call
     cmp rax, rcx
     jne .init_bad_return
 
-    mov rsi, rdx
-    DECREF_VAL rax, rsi
+    DECREF_V rax, rsi
     TC_RELEASE_BOUND_INIT
 
     ; Restore stack (undo the sub rsp from args allocation)
@@ -1859,9 +1805,7 @@ DEF_FUNC type_call
     jmp .no_init
 
 .init_bad_return:
-    ; rax/rdx still hold what __init__ answered.
-    mov rsi, rdx
-    V_PACK rax, rsi
+    ; rax still holds the Value __init__ answered.
     mov r15, rax                ; r15 is free: the args array is done with
     TC_RELEASE_BOUND_INIT
     CSTRING rdi, `__init__() should return None, not '\x01'`
@@ -1881,16 +1825,12 @@ DEF_FUNC type_call
     add rsp, rax
     TC_RELEASE_BOUND_INIT
 .tc_drop_instance:
-    mov rax, r14
-    mov rsi, [rbp - TC_NEW_TAG]
-    DECREF_VAL rax, rsi         ; the half-built instance goes no further
+    XDECREF_V r14, rsi          ; the half-built instance goes no further
     xor r14d, r14d
-    mov qword [rbp - TC_NEW_TAG], 0
 
 .no_init:
-    ; Return the instance (tag from TC_NEW_TAG; default TAG_PTR, or __new__ result tag)
+    ; Return the instance Value (or 0 on error)
     mov rax, r14
-    mov rdx, [rbp - TC_NEW_TAG]
 
     add rsp, 56                 ; undo the locals; must match the sub above
     pop r15
@@ -1899,7 +1839,6 @@ DEF_FUNC type_call
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; tp_call returns one Value
     ret
 
 .exc_subclass_call:
@@ -2051,7 +1990,6 @@ DEF_FUNC type_call
     ; type_call's rule, applied here.
 .exc_sub_no_init:
     mov rax, r14
-    mov edx, TAG_PTR
     add rsp, 56                 ; undo the locals; must match the sub above
     pop r15
     pop r14
@@ -2059,7 +1997,6 @@ DEF_FUNC type_call
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; tp_call returns one Value
     ret
 
 .exc_sub_new_failed:
@@ -2080,7 +2017,7 @@ DEF_FUNC type_call
     mov rsi, r12
     mov rdx, r13
     call int_sub_new
-    test edx, edx
+    test rax, rax
     jz .int_sub_error
 .int_sub_epilogue:
     add rsp, 56                 ; undo the locals; must match the sub above
@@ -2090,7 +2027,6 @@ DEF_FUNC type_call
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; tp_call returns one Value
     ret
 .init_not_callable:
     ; The argument carve is on the stack and r14 is the instance: the exit a

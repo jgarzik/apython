@@ -186,7 +186,7 @@ def check_callee_saved(files):
                         got.append(rm.group(1))
                     elif prev == 'leave' or re.match(
                             r'(?:mov|add|sub|xor|lea|test|cmp|movzx|movsxd|or|and|'
-                            r'V_PACK|RET_NULL|RET_NONE|INCREF)\b', prev):
+                            r'V_PACK_I64|RET_NULL|RET_NONE|INCREF)\b', prev):
                         pass                    # result setup or frame teardown
                     else:
                         break
@@ -238,15 +238,14 @@ def check_saved_writes(files):
 
 # Macros that expand to a `call`, so a function containing one is subject to
 # the alignment rule even if it has no literal `call` line.
-CALL_MACROS = ('DECREF', 'DECREF_REG', 'DECREF_V', 'DECREF_VAL', 'XDECREF_V',
-               'XDECREF_VAL', 'INT_NEED_MPZ', 'MODULE_ADD_FUNC', 'MRO_NEXT',
+CALL_MACROS = ('DECREF', 'DECREF_REG', 'DECREF_V', 'XDECREF_V',
+               'INT_NEED_MPZ', 'MODULE_ADD_FUNC', 'MRO_NEXT',
                'RAISE', 'REQUIRE_SELF', 'REQUIRE_SELF_BARE', 'SET_EXC', 'FAIL',
                'NO_KEYWORDS_RET', 'NO_KEYWORDS_TP_INIT_RET',
                'OBJ_LOCK', 'OBJ_UNLOCK', 'OBJ_LOCK2', 'OBJ_UNLOCK2',
                'RT_LOCK', 'RT_UNLOCK', 'RT_LOCK_GATED', 'RT_UNLOCK_GATED',
                'ALLOW_THREADS_BEGIN', 'ALLOW_THREADS_END', 'BLOCKING_CALL',
-               'VISIT_PTR', 'VISIT_V', 'V_PACK_I64', 'V_PACK', 'V_UNPACK',
-               'VPUSH_VAL', 'VPOP_VAL')
+               'VISIT_PTR', 'VISIT_V', 'V_PACK_I64')
 CALLS_RE = r'^\s*(?:call\s|(?:%s)\b)' % '|'.join(CALL_MACROS)
 
 
@@ -1217,6 +1216,31 @@ def check_must_check(files):
             for path, n, caller, callee in raisemap.unchecked_calls(funcs, byfile)]
 
 
+SPLIT_VALUE_BANNED = re.compile(
+    r'\b(V_PACK|V_UNPACK|V_PACK_INLINE|V_UNPACK_INLINE|V_PACK_CALL|'
+    r'V_UNPACK_CALL|V_TAG_OF|VPUSH_VAL|VPOP_VAL|VPUSH_VAL_INLINE|'
+    r'VPOP_VAL_INLINE|INCREF_VAL|DECREF_VAL|XDECREF_VAL|VALUE_FOR_TYPE|'
+    r'RET_TAG_SMALLINT|SAVE_FAT_RESULT|RESTORE_FAT_RESULT|val_pack_cold|'
+    r'val_unpack_cold|val_unpack|TAG_PTR|TAG_SMALLINT|TAG_FLOAT|TAG_NULL|'
+    r'TAG_SLEEP|TAG_IO_WAIT|TAG_RC_BIT)\b'
+)
+
+
+def check_no_split_value(files, headers):
+    """Forbid re-introducing deleted split-value (payload, tag) macros or TAG_*."""
+    bad = []
+    for path in list(files) + list(headers):
+        for n, line in enumerate(open(path), 1):
+            code = line.split(';', 1)[0]
+            m = SPLIT_VALUE_BANNED.search(code)
+            if m:
+                bad.append((path, n,
+                            "legacy split-value symbol `%s`" % m.group(1),
+                            "the split (payload, tag) ABI has been removed; "
+                            "use native 64-bit Value macros (value.inc)"))
+    return bad
+
+
 def main():
     os.chdir(ROOT)
     sys.path.insert(0, os.path.join(ROOT, 'src', 'compiler'))
@@ -1250,7 +1274,8 @@ def main():
                 + check_handler_alignment(everything)
                 + check_tailjumps(everything)
                 + check_callee_saved(everything)
-                + check_saved_writes(everything))
+                + check_saved_writes(everything)
+                + check_no_split_value(everything, headers))
     for path, n, what, detail in problems:
         where = "%s:%d" % (path, n) if n else path
         print("%s: %s\n    %s" % (where, what, detail))

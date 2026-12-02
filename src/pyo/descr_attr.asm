@@ -113,7 +113,6 @@ DEF_FUNC property_getattr
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .pga_setter:
@@ -175,11 +174,9 @@ DEF_FUNC property_getattr
     pop rax
 
 .pga_done:
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC property_getattr
 
@@ -498,7 +495,6 @@ DEF_FUNC descr_func_attr, DF_FRAME
     call obj_getattr_opt
     test rax, rax
     jz .none
-    V_UNPACK rax, rdx
     pop rbx
     leave
     ret
@@ -512,7 +508,6 @@ DEF_FUNC descr_func_attr, DF_FRAME
     ; was a no-op the wrong way round -- an immediate is already its Value.
     INCREF_V rax, rcx
     xor edx, edx
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret

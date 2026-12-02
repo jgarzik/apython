@@ -36,7 +36,6 @@ extern gc_untrack
 extern getset_descr_new
 extern instance_getattr
 extern instance_setattr
-extern int_from_i64
 extern json_encode_basestring_ascii_fn
 extern json_encode_basestring_fn
 extern json_encoder_init_type
@@ -164,8 +163,7 @@ DEF_FUNC_LOCAL js_raise_errmsg, JRE_FRAME
     mov rax, [rbp - JRE_DOC]
     mov [rbp - JRE_A1], rax
     mov rdi, [rbp - JRE_POS]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - JRE_A2], rax
 
     mov rdi, [rbp - JRE_CLS]
@@ -205,8 +203,7 @@ END_FUNC js_raise_errmsg
 JSI_VAL   equ 8
 JSI_FRAME equ 16                        ; + 0 pushes = 16, 16-aligned
 DEF_FUNC_LOCAL js_raise_stop_iter, JSI_FRAME
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - JSI_VAL], rax
     lea rdi, [rel exc_StopIteration_type]
     mov rsi, rax
@@ -779,7 +776,6 @@ DEF_FUNC_LOCAL json_scanstring_fn, SSF_FRAME
     ; Parse `end` (Py_ssize_t) BEFORE checking `string` type, matching CPython's
     ; PyArg_ParseTuple("On|i") order (test_json.test_scanstring.test_overflow).
     mov rdi, [rbp - SSF_END]
-    V_UNPACK rdi, rdx
     call obj_as_index                   ; err: checked via current_exception below
     cmp rax, -1
     jne .chk_str
@@ -825,8 +821,7 @@ DEF_FUNC_LOCAL json_scanstring_fn, SSF_FRAME
     push rax
     sub rsp, 8
     mov rdi, [rbp - SSF_NEXTCP]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, rax
     add rsp, 8
     pop rax
@@ -838,9 +833,7 @@ DEF_FUNC_LOCAL json_scanstring_fn, SSF_FRAME
     ret
 
 .unterm_end:
-    mov rdi, [rbp - SSF_DOC]
-    mov rsi, [rbp - SSF_END]
-    V_UNPACK rsi, rdx
+    mov rdi, [rbp - SSF_END]
     call obj_as_index                   ; err: already validated as index above
     dec rax
     lea rdi, [rel js_err_unterm]
@@ -1115,7 +1108,6 @@ DEF_FUNC_LOCAL scanner_type_new, STN_FRAME
     mov rdi, [rbp - STN_OBJ]
     call gc_track
     mov rax, [rbp - STN_OBJ]
-    mov edx, TAG_PTR
     leave
     ret
 
@@ -1932,7 +1924,6 @@ DEF_FUNC_LOCAL scanner_call, SC_FRAME
     jz .bad_str
 
     mov rdi, [rbp - SC_IDX]
-    V_UNPACK rdi, rdx
     call obj_as_index                   ; err: checked via current_exception below
     cmp rax, -1
     jne .chk_idx
@@ -1983,8 +1974,7 @@ DEF_FUNC_LOCAL scanner_call, SC_FRAME
     push rax
     sub rsp, 8
     mov rdi, [rbp - SC_NEXTCP]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, rax
     add rsp, 8
     pop rax

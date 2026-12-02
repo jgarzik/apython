@@ -81,7 +81,6 @@ extern XML_SetEndDoctypeDeclHandler
 extern XML_SetXmlDeclHandler
 extern XML_SetAttlistDeclHandler
 extern XML_SetSkippedEntityHandler
-extern int_from_i64
 extern list_new_filled
 
 section .text
@@ -257,8 +256,7 @@ DEF_FUNC %1, CB_FRAME
     test eax, eax
     js %%out
     movsx rdi, dword [rbp - CB_INT]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - CB_ARGS + %3 * 8], rax
     mov rdi, [rbp - CB_H]
     mov esi, %2
@@ -1126,7 +1124,6 @@ DEF_FUNC_LOCAL px_call_int, CI_FRAME
     jz .refused
     mov [rbp - CI_RESULT], rax
     mov rdi, rax
-    V_UNPACK rdi, rdx
     call obj_as_index           ; err: check after releasing the result
     mov [rbp - CI_STATUS], eax
     mov rdi, [rbp - CI_RESULT]
@@ -1246,8 +1243,7 @@ DEF_FUNC px_cb_entity_decl, CB_FRAME
     mov rax, [rbp - CB_ARGS + 8]
     mov [rbp - CB_ARGS + 24], rax
     movsxd rdi, dword [rbp - CB_INT]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - CB_ARGS + 8], rax
     mov rdi, [rbp - ED_VALUE]
     test rdi, rdi
@@ -1308,13 +1304,11 @@ DEF_FUNC_LOCAL px_content_model, CM_FRAME
     mov rax, [rax + PyTupleObject.ob_item]
     mov [rbp - CM_ITEMS], rax
     mov edi, [rbx + PxContent.type]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbp - CM_ITEMS]
     mov [rcx], rax
     mov edi, [rbx + PxContent.quant]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbp - CM_ITEMS]
     mov [rcx + 8], rax
     mov rdi, [rbx + PxContent.name]

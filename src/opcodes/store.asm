@@ -65,30 +65,26 @@ section .text
 
 ;; --- Named frame-layout constants ---
 
-; op_store_attr: rbp-frame (48 bytes)
+; op_store_attr: rbp-frame
 SA_OBJ    equ 8
 SA_VAL    equ 16
 SA_NAME   equ 24
 SA_DESC   equ 32    ; general descriptor (MRO walk)
-SA_OTAG   equ 40
-SA_VTAG   equ 48
-SA_EXC    equ 56
-SA_ORIGIN equ 64   ; the type the descriptor walk started from
-SA_FRAME  equ 88            ; + 0 pushes = 80
+SA_EXC    equ 40
+SA_ORIGIN equ 48    ; the type the descriptor walk started from
+SA_FRAME  equ 56            ; + 0 pushes = 56 (8 mod 16: handler entered aligned)
 
-; op_delete_attr: rbp-frame (16 bytes)
+; op_delete_attr: rbp-frame
 DA_NAME   equ 8
 DA_OBJ    equ 16
 DA_EXC    equ 24            ; the exception pending before the deleter ran
-DA_FRAME  equ 40            ; + 0 pushes = 32
+DA_FRAME  equ 40            ; + 0 pushes = 40 (8 mod 16)
 
-; op_delete_subscr: rbp-frame (32 bytes)
+; op_delete_subscr: rbp-frame
 DS_OBJ    equ 8
 DS_KEY    equ 16
-DS_OTAG   equ 24
-DS_KTAG   equ 32
-DS_RET    equ 40            ; what mp_ass_subscript answered, across the DECREFs
-DS_FRAME  equ 56            ; + 0 pushes = 56, which is 8 mod 16: a handler is
+DS_RET    equ 24            ; what mp_ass_subscript answered, across the DECREFs
+DS_FRAME  equ 40            ; + 0 pushes = 40, which is 8 mod 16: a handler is
                             ;   entered aligned, so its calls want the odd frame
 
 ;; ============================================================================
@@ -120,7 +116,7 @@ DEF_FUNC_BARE op_store_name
     shl ecx, 3
     LOAD_CO_NAMES r8
     mov r8, [r8 + rcx]        ; r8 = name (key) - caller-saved, safe temp
-    VPOP_VAL r9, r10           ; r9 = value payload, r10 = value tag
+    VPOP r9                   ; r9 = value Value
 
     ; Determine target dict: locals if present, else globals
     mov rdi, [r12 + PyFrame.locals]
@@ -138,20 +134,18 @@ DEF_FUNC_BARE op_store_name
     cmp rax, rcx
     jne .mapping_set
 
-    ; dict_set(dict, key, value, value_tag, key_tag)
+    ; dict_set(dict, key, value)
     ; rdi = dict (already set)
     mov rsi, r8                ; rsi = name (key)
-    mov rdx, r9                ; rdx = value payload
-    mov rcx, r10               ; rcx = value tag
-    V_PACK rdx, rcx
+    mov rdx, r9                ; rdx = value Value
     push r9
-    push r10
+    push r9                    ; keep rsp 16-byte aligned
     call dict_set
     ERR_M1_JUMP
-    pop r10
+    pop r9
     pop r9
     ; DECREF value to release the stack's reference (dict_set INCREFed it)
-    DECREF_VAL r9, r10
+    DECREF_V r9, r10
     DISPATCH
 
 .mapping_set:
@@ -162,17 +156,15 @@ DEF_FUNC_BARE op_store_name
     test rax, rax
     jz .have_dict_plain
     mov rsi, r8                ; key
-    mov rdx, r9
-    mov rcx, r10
-    V_PACK rdx, rcx            ; value Value
+    mov rdx, r9                ; value Value
     push r9
-    push r10
+    push r9                    ; keep rsp 16-byte aligned
     call rax
     movsxd rax, eax             ; the slot answers 0, or -1 with it raised
     ERR_M1_JUMP
-    pop r10
     pop r9
-    DECREF_VAL r9, r10
+    pop r9
+    DECREF_V r9, r10
     DISPATCH
 
 .have_dict_plain:
@@ -180,15 +172,13 @@ DEF_FUNC_BARE op_store_name
     ; is what it was before and is right for anything dict-shaped.
     mov rsi, r8
     mov rdx, r9
-    mov rcx, r10
-    V_PACK rdx, rcx
     push r9
-    push r10
+    push r9                    ; keep rsp 16-byte aligned
     call dict_set
     ERR_M1_JUMP
-    pop r10
     pop r9
-    DECREF_VAL r9, r10
+    pop r9
+    DECREF_V r9, r10
     DISPATCH
 END_FUNC op_store_name
 
@@ -203,22 +193,20 @@ DEF_FUNC_BARE op_store_global
     shl ecx, 3
     LOAD_CO_NAMES r8
     mov r8, [r8 + rcx]        ; r8 = name (key)
-    VPOP_VAL r9, r10           ; r9 = value payload, r10 = value tag
+    VPOP r9                   ; r9 = value Value
 
     ; Always store in globals
     mov rdi, [r12 + PyFrame.globals]
     mov rsi, r8                ; rsi = name (key)
-    mov rdx, r9                ; rdx = value payload
-    mov rcx, r10               ; rcx = value tag
-    V_PACK rdx, rcx
+    mov rdx, r9                ; rdx = value Value
     push r9
-    push r10
+    push r9                    ; keep rsp 16-byte aligned
     call dict_set
     ERR_M1_JUMP
-    pop r10
+    pop r9
     pop r9
     ; DECREF value to release the stack's reference (dict_set INCREFed it)
-    DECREF_VAL r9, r10
+    DECREF_V r9, r10
     DISPATCH
 END_FUNC op_store_global
 
@@ -244,22 +232,17 @@ DEF_FUNC op_store_attr, SA_FRAME
     mov rax, [rax + rcx]
     mov [rbp - SA_NAME], rax
 
-    ; Pop obj (TOS)
-    VPOP_VAL rdi, rax
+    ; Pop obj (TOS) and value (TOS-1)
+    VPOP rdi
     mov [rbp - SA_OBJ], rdi
-    mov [rbp - SA_OTAG], rax
+    VPOP rax
+    mov [rbp - SA_VAL], rax
 
-    ; Pop value
-    VPOP_VAL rdi, rax
-    mov [rbp - SA_VAL], rdi
-    mov [rbp - SA_VTAG], rax
-
-    ; Non-pointer obj can't have attrs set (SmallInt, Float, None, Bool)
-    cmp qword [rbp - SA_OTAG], TAG_PTR
-    jne .sa_no_setattr
+    ; Non-pointer obj can't have attrs set (SmallInt, Float)
+    V_TEST_PTR rdi, rax
+    ja .sa_no_setattr
 
     ; Check for property/descriptor in type dict (walk MRO) before regular setattr
-    mov rdi, [rbp - SA_OBJ]       ; obj
     mov rcx, [rdi + PyObject.ob_type]  ; rcx = type (walks chain)
 
     ; ...but only when there is one to find.  This walk cost a dict_get per
@@ -281,14 +264,11 @@ DEF_FUNC op_store_attr, SA_FRAME
     jz .sa_no_property
     mov rdi, rcx
     mov rsi, [rbp - SA_NAME]
-    call type_lookup_cached     ; rax = payload (owned), edx = tag
-    test edx, edx
-    jz .sa_no_property
+    call type_lookup_cached     ; rax = owned Value (or 0)
+    V_TEST_PTR rax, rdx
+    ja .sa_no_property          ; absent or immediate — not a descriptor
 
 .sa_found_in_type:
-    ; Check if it's a descriptor (only TAG_PTR can be a descriptor)
-    cmp edx, TAG_PTR
-    jne .sa_no_property           ; non-pointer — not a descriptor
     mov [rbp - SA_DESC], rax      ; owned ref from type_lookup_cached
     mov rcx, [rax + PyObject.ob_type]
 
@@ -297,12 +277,10 @@ DEF_FUNC op_store_attr, SA_FRAME
     cmp rcx, rdx
     jne .sa_check_general_set
 
-    ; Found property descriptor — call fset(obj, value, ecx=value_tag)
+    ; Found property descriptor — call fset(obj, value)
     mov rdi, rax                  ; property
     mov rsi, [rbp - SA_OBJ]      ; obj
-    mov rdx, [rbp - SA_VAL]      ; value
-    mov ecx, [rbp - SA_VTAG]     ; value tag
-    V_PACK rdx, rcx              ; property_descr_set takes a value Value
+    mov rdx, [rbp - SA_VAL]      ; value Value
     call property_descr_set     ; err: .sa_descr_cleanup asks whether anything was raised
     mov rdi, [rbp - SA_DESC]
     call obj_decref
@@ -325,15 +303,11 @@ DEF_FUNC op_store_attr, SA_FRAME
     ; Has __set__! Call descriptor.__set__(obj, value)
     mov rdi, [rbp - SA_DESC]     ; descriptor
     mov rsi, [rbp - SA_OBJ]     ; obj
-    mov rdx, [rbp - SA_VAL]     ; value
+    mov rdx, [rbp - SA_VAL]     ; value Value
     lea rcx, [rel dunder_set]
-    mov r8d, [rbp - SA_VTAG]    ; value tag
     call dunder_call_3          ; err: 0, absent or raised, goes to .sa_descr_cleanup
-    V_UNPACK rax, rdx           ; returns a Value
     ; DECREF result if non-NULL
-    test edx, edx
-    jz .sa_drop_descr_cleanup
-    DECREF_VAL rax, rdx
+    XDECREF_V rax, rdx
 .sa_drop_descr_cleanup:
     mov rdi, [rbp - SA_DESC]
     call obj_decref
@@ -346,14 +320,11 @@ DEF_FUNC op_store_attr, SA_FRAME
 
 .sa_descr_cleanup:
 
-    ; DECREF value (tag-aware)
+    ; DECREF value and obj
     mov rdi, [rbp - SA_VAL]
-    mov rsi, [rbp - SA_VTAG]
-    DECREF_VAL rdi, rsi
-    ; DECREF obj (tag-aware)
+    DECREF_V rdi, rsi
     mov rdi, [rbp - SA_OBJ]
-    mov rsi, [rbp - SA_OTAG]
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rsi
 
     ; A descriptor __set__ that raised returns normally, leaving the
     ; exception pending; without this it surfaced later at an unrelated
@@ -372,12 +343,10 @@ DEF_FUNC op_store_attr, SA_FRAME
     test rax, rax
     jz .sa_no_setattr
 
-    ; Call tp_setattr(obj, name, value, ecx=value_tag)
+    ; Call tp_setattr(obj, name, value)
     mov rdi, [rbp - SA_OBJ]
     mov rsi, [rbp - SA_NAME]
     mov rdx, [rbp - SA_VAL]
-    mov ecx, [rbp - SA_VTAG]
-    V_PACK rdx, rcx             ; tp_setattr takes a value Value
     call rax
     ERR_M1 .sa_stored           ; refused: nothing happened, so nothing to cache
 
@@ -397,14 +366,11 @@ DEF_FUNC op_store_attr, SA_FRAME
     call sa_try_specialize
 .sa_stored:
 
-    ; DECREF value (tag-aware)
+    ; DECREF value and obj
     mov rdi, [rbp - SA_VAL]
-    mov rsi, [rbp - SA_VTAG]
-    DECREF_VAL rdi, rsi
-    ; DECREF obj (tag-aware)
+    DECREF_V rdi, rsi
     mov rdi, [rbp - SA_OBJ]
-    mov rsi, [rbp - SA_OTAG]
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rsi
 
     DUNDER_RAISED [rbp - SA_EXC], .sa_propagate
     add rbx, 8                ; skip 4 CACHE entries
@@ -625,12 +591,12 @@ DEF_FUNC op_delete_attr, DA_FRAME
     mov rax, [rax + rcx]      ; name
     mov [rbp - DA_NAME], rax
 
-    VPOP_VAL rdi, rax
+    VPOP rdi
     mov [rbp - DA_OBJ], rdi
 
     ; Non-pointer obj can't have attrs deleted
-    cmp rax, TAG_PTR
-    jne .da_error
+    V_TEST_PTR rdi, rax
+    ja .da_error
 
     ; Call tp_setattr(obj, name, NULL) to delete attr
     mov rax, [rdi + PyObject.ob_type]
@@ -640,8 +606,7 @@ DEF_FUNC op_delete_attr, DA_FRAME
 
     mov rdi, [rbp - DA_OBJ]
     mov rsi, [rbp - DA_NAME]
-    xor edx, edx               ; value = NULL means delete
-    xor ecx, ecx               ; value tag = TAG_NULL
+    xor edx, edx               ; value = 0 means delete
     DUNDER_EXC_SAVE [rbp - DA_EXC]
     call rax
 
@@ -665,7 +630,7 @@ DEF_FUNC op_delete_attr, DA_FRAME
     jmp eval_exception_unwind
 
 .da_error:
-    ; Do not release the object here: VPOP_VAL only moved r13, and
+    ; Do not release the object here: VPOP only moved r13, and
     ; eval_exception_unwind restores r13 from PyFrame.disp_sp (published prior
     ; to the pop) and releases the operand on the value stack.
     RAISE exc_AttributeError_type, "cannot delete attribute"
@@ -680,16 +645,14 @@ END_FUNC op_delete_attr
 ;; ============================================================================
 DEF_FUNC op_delete_subscr, DS_FRAME
 
-    VPOP_VAL rsi, rax            ; key + tag
-    VPOP_VAL rdi, rcx            ; obj + tag
-    mov [rbp - DS_OBJ], rdi     ; save obj
-    mov [rbp - DS_KEY], rsi     ; save key
-    mov [rbp - DS_OTAG], rcx    ; save obj tag
-    mov [rbp - DS_KTAG], rax    ; save key tag
+    VPOP rsi                   ; key Value
+    VPOP rdi                   ; obj Value
+    mov [rbp - DS_OBJ], rdi    ; save obj
+    mov [rbp - DS_KEY], rsi    ; save key
 
     ; Non-pointer obj can't have items deleted
-    cmp qword [rbp - DS_OTAG], TAG_PTR
-    jne .ds_error
+    V_TEST_PTR rdi, rax
+    ja .ds_error
 
     ; Call mp_ass_subscript(obj, key Value, NULL) -- a NULL value means delete
     mov rax, [rdi + PyObject.ob_type]
@@ -700,20 +663,16 @@ DEF_FUNC op_delete_subscr, DS_FRAME
     test rax, rax
     jz .ds_error
 
-    mov rcx, [rbp - DS_KTAG]
-    V_PACK rsi, rcx            ; key Value
     xor edx, edx               ; value = 0 (delete)
     call rax
     movsxd rax, eax
-    mov [rbp - DS_RET], rax    ; DECREF_VAL below clobbers it
+    mov [rbp - DS_RET], rax    ; DECREF_V below clobbers it
 
-    ; DECREF key and obj (tag-aware)
+    ; DECREF key and obj
     mov rdi, [rbp - DS_KEY]
-    mov rsi, [rbp - DS_KTAG]
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rsi
     mov rdi, [rbp - DS_OBJ]
-    mov rsi, [rbp - DS_OTAG]
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rsi
 
     ; Check return value: mp_ass_subscript implementations such as array report
     ; failure via SET_EXC and -1 rather than jumping directly to unwind.
@@ -815,11 +774,9 @@ DEF_FUNC_LOCAL sa_try_specialize, STS_FRAME
     ; once, at install; the version guard is what keeps the answer true.
     mov rdi, rax
     mov rsi, r13
-    call type_lookup_cached         ; rax = payload (owned), edx = tag
-    test edx, edx
-    jz .sts_name_free               ; the MRO does not define it at all
-    cmp edx, TAG_PTR
-    jne .sts_name_free              ; and an immediate is never a descriptor
+    call type_lookup_cached         ; rax = owned Value (or 0)
+    V_TEST_PTR rax, rdx
+    ja .sts_name_free               ; absent or immediate (never a descriptor)
     mov rdi, rax
 
     mov rcx, [rdi + PyObject.ob_type]

@@ -3,7 +3,7 @@
 ; Reachable via `./apython --selftest-value`.  Encoding bugs in a NaN box are
 ; near-impossible to diagnose from Python-level symptoms (a mis-tagged value
 ; simply segfaults somewhere unrelated), so the boundary cases are checked
-; directly against the encoder here.
+; directly against the encoder and classification macros here.
 ;
 ; value_selftest() -> rax = 0 on success, else a nonzero case id of the form
 ;                     (group_number * 1000 + case_index + 1).
@@ -13,10 +13,13 @@
 
 extern sys_write
 extern int_to_i64
+extern int_unwrap
 extern obj_dealloc
 extern val_from_i64
 extern val_from_i64_p
-extern val_unpack
+extern val_to_i64
+extern bool_true
+extern none_singleton
 
 section .rodata
 
@@ -60,28 +63,6 @@ float_cases:
 float_cases_end:
 FLOAT_CASE_COUNT equ (float_cases_end - float_cases) / 16
 
-; --- Group 4: V_PACK / V_UNPACK round trips.
-; (payload, tag, expected payload, expected tag).  An expected tag of -1 means
-; "expect a heap-boxed integer whose value is the input payload".
-align 16
-pack_cases:
-    dq 0,                    TAG_NULL,     0,                    TAG_NULL
-    dq 5,                    TAG_SMALLINT, 5,                    TAG_SMALLINT
-    dq -5,                   TAG_SMALLINT, -5,                   TAG_SMALLINT
-    dq 0x0003ffffffffffff,   TAG_SMALLINT, 0x0003ffffffffffff,   TAG_SMALLINT
-    dq 0xfffc000000000000,   TAG_SMALLINT, 0xfffc000000000000,   TAG_SMALLINT
-    dq 0x0004000000000000,   TAG_SMALLINT, 0x0004000000000000,   -1
-    dq 0x8000000000000000,   TAG_SMALLINT, 0x8000000000000000,   -1
-    dq 0x3ff0000000000000,   TAG_FLOAT,    0x3ff0000000000000,   TAG_FLOAT
-    dq 0x8000000000000000,   TAG_FLOAT,    0x8000000000000000,   TAG_FLOAT
-    dq 0xfff0000000000000,   TAG_FLOAT,    0xfff0000000000000,   TAG_FLOAT
-    dq 0xfff8000000000000,   TAG_FLOAT,    0x7ff8000000000000,   TAG_FLOAT
-    dq 0x0000000000000001,   TAG_FLOAT,    0x0000000000000001,   TAG_FLOAT
-    dq 12345678901,          TAG_SLEEP,    12345678901,          TAG_SLEEP
-    dq 0x0000000300000007,   TAG_IO_WAIT,  0x0000000300000007,   TAG_IO_WAIT
-pack_cases_end:
-PACK_CASE_COUNT equ (pack_cases_end - pack_cases) / 32
-
 msg_ok:     db "value selftest: OK", 10
 msg_ok_len  equ $ - msg_ok
 msg_fail:   db "value selftest: FAILED case "
@@ -103,6 +84,8 @@ DEF_FUNC value_selftest, 8            ; 5 pushes, so rsp is 16-aligned
     push r15
 
     ; ---------------------------------------------------------------- group 1
+    ; Integers: val_from_i64, V_IS_INT, V_IS_FLOAT, V_TEST_PTR, V_TO_I64,
+    ; val_to_i64, int_unwrap.
     xor r12, r12                    ; case index
 .int_loop:
     cmp r12, INT_CASE_COUNT
@@ -121,35 +104,55 @@ DEF_FUNC value_selftest, 8            ; 5 pushes, so rsp is 16-aligned
     test r14, r14
     jz .int_expect_boxed
 
-    ; Expect an immediate: must land in int space and decode exactly.
-    cmp rbx, [rel v_int_lo]
+    ; Expect an immediate: V_IS_INT=true, V_IS_FLOAT=false, V_TEST_PTR=false.
+    V_IS_INT rbx, rcx
     jb .int_fail
+    V_IS_FLOAT rbx, rcx
+    jb .int_fail
+    V_TEST_PTR rbx, rcx
+    jbe .int_fail
     mov rax, rbx
     V_TO_I64 rax
     cmp rax, r13
     jne .int_fail
-    ; ...and val_unpack must agree.
+    ; val_to_i64 and int_unwrap must agree.
     mov rdi, rbx
-    call val_unpack
-    cmp edx, TAG_SMALLINT
-    jne .int_fail
+    call val_to_i64
+    test edx, edx
+    jnz .int_fail
     cmp rax, r13
+    jne .int_fail
+    mov rdi, rbx
+    call int_unwrap
+    cmp edx, INT_KIND_I64
+    jne .int_fail
+    cmp rdi, r13
     jne .int_fail
     jmp .int_next
 
 .int_expect_boxed:
-    ; Expect a heap PyIntObject: raw pointer space, non-NULL, exact value.
-    test rbx, rbx
-    jz .int_fail
-    cmp rbx, [rel v_int_lo]
+    ; Expect a heap PyIntObject: V_TEST_PTR=true, V_IS_INT=false, V_IS_FLOAT=false.
+    V_TEST_PTR rbx, rcx
+    ja .int_fail
+    V_IS_INT rbx, rcx
     jae .int_fail
-    mov rax, rbx
-    shr rax, 48
-    jnz .int_fail                   ; must be a raw pointer (high16 == 0)
+    V_IS_FLOAT rbx, rcx
+    jb .int_fail
     mov rdi, rbx
-    mov edx, TAG_PTR
     call int_to_i64
     cmp rax, r13
+    jne .int_fail
+    mov rdi, rbx
+    call val_to_i64
+    test edx, edx
+    jnz .int_fail
+    cmp rax, r13
+    jne .int_fail
+    mov rdi, rbx
+    call int_unwrap
+    cmp edx, INT_KIND_I64
+    jne .int_fail
+    cmp rdi, r13
     jne .int_fail
     mov rdi, rbx
     call obj_dealloc
@@ -160,6 +163,7 @@ DEF_FUNC value_selftest, 8            ; 5 pushes, so rsp is 16-aligned
 .int_done:
 
     ; ---------------------------------------------------------------- group 2
+    ; Floats: V_FROM_F64, V_IS_FLOAT, V_IS_INT, V_TEST_PTR, V_TO_F64, int_unwrap.
     xor r12, r12
 .flt_loop:
     cmp r12, FLOAT_CASE_COUNT
@@ -174,12 +178,13 @@ DEF_FUNC value_selftest, 8            ; 5 pushes, so rsp is 16-aligned
     mov rbx, r13
     V_FROM_F64 rbx, rcx             ; rbx = encoded Value
 
-    ; Must classify as a float: strictly between pointer space and tag space.
-    mov rax, rbx
-    shr rax, 48
-    jz .flt_fail                    ; would look like a pointer
-    cmp rax, VH_F64_MAX
-    ja .flt_fail                    ; would look like a sentinel or an int
+    ; Must classify as float and neither pointer nor int immediate.
+    V_IS_FLOAT rbx, rcx
+    jae .flt_fail
+    V_IS_INT rbx, rcx
+    jae .flt_fail
+    V_TEST_PTR rbx, rcx
+    jbe .flt_fail
 
     ; Must decode to the expected (possibly purified) bit pattern.
     mov rax, rbx
@@ -187,12 +192,12 @@ DEF_FUNC value_selftest, 8            ; 5 pushes, so rsp is 16-aligned
     cmp rax, r14
     jne .flt_fail
 
-    ; val_unpack must agree.
+    ; int_unwrap must reject floats and preserve the Value in rdi.
     mov rdi, rbx
-    call val_unpack
-    cmp edx, TAG_FLOAT
+    call int_unwrap
+    cmp edx, INT_KIND_NONE
     jne .flt_fail
-    cmp rax, r14
+    cmp rdi, rbx
     jne .flt_fail
 
     inc r12
@@ -200,24 +205,32 @@ DEF_FUNC value_selftest, 8            ; 5 pushes, so rsp is 16-aligned
 .flt_done:
 
     ; ---------------------------------------------------------------- group 3
-    ; Pointer and NULL handling.
+    ; Pointer, NULL, and refcounting handling.
     xor r12, r12
 
-    ; NULL: unpacks to TAG_NULL, and DECREF_V must not touch memory.
-    xor rdi, rdi
-    call val_unpack
-    test edx, edx
-    jnz .ptr_fail
-    test rax, rax
-    jnz .ptr_fail
+    ; NULL: V_TEST_PTR=false, V_IS_INT=false, V_IS_FLOAT=false.
+    xor eax, eax
+    V_TEST_PTR rax, rcx
+    jbe .ptr_fail
+    V_IS_INT rax, rcx
+    jae .ptr_fail
+    V_IS_FLOAT rax, rcx
+    jb .ptr_fail
     inc r12
 
     xor rax, rax
     DECREF_V rax, rcx               ; must be a no-op, not a NULL dereference
+    XDECREF_V rax, rcx              ; must be a no-op
     inc r12
 
-    ; A real object: INCREF_V / DECREF_V must move its refcount by one.
+    ; A real object: V_TEST_PTR=true, INCREF_V / DECREF_V move refcount by one.
     lea rbx, [rel probe_obj]
+    V_TEST_PTR rbx, rcx
+    ja .ptr_fail
+    V_IS_INT rbx, rcx
+    jae .ptr_fail
+    V_IS_FLOAT rbx, rcx
+    jb .ptr_fail
     mov dword [rbx + PyObject.ob_ref_local], 7
     mov dword [rbx + PyObject.ob_ref_shared], 0
     mov eax, [gs:ThreadState.ts_tid]
@@ -235,7 +248,7 @@ DEF_FUNC value_selftest, 8            ; 5 pushes, so rsp is 16-aligned
     mov edi, 12345
     call val_from_i64
     mov rbx, rax
-    cmp rbx, [rel v_int_lo]
+    V_IS_INT rbx, rcx
     jb .ptr_fail
     INCREF_V rbx, rcx               ; must be a no-op
     DECREF_V rbx, rcx               ; must be a no-op
@@ -246,267 +259,126 @@ DEF_FUNC value_selftest, 8            ; 5 pushes, so rsp is 16-aligned
     inc r12
 
     ; ---------------------------------------------------------------- group 4
-    ; V_PACK / V_UNPACK must round trip every (payload, tag) pair the VM can
-    ; hold.  These two macros carry the whole migration: a mistake here
-    ; corrupts values silently rather than crashing.
-    xor r12, r12
-.pk_loop:
-    cmp r12, PACK_CASE_COUNT
-    jae .pk_done
+    ; Native Value primitives: V_INT(n), V_PACK_I64 (immediate & boxed +
+    ; register preservation), async sentinels (VH_SLEEP / VH_IOWAIT), and
+    ; int_unwrap on bool / None singletons.
+%define VT_WITNESS 0x5AFE0F1CE5AFE001
 
-    mov rdx, r12
-    shl rdx, 5                      ; 32 bytes per case
-    lea rax, [rel pack_cases]
-    add rax, rdx
-    mov r13, [rax]                  ; payload
-    mov r14, [rax + 8]              ; tag
-    mov r15, [rax + 16]             ; expected payload
-    mov rbx, [rax + 24]             ; expected tag (-1 = expect boxed int)
-
-    push rbx
-    push r15
-    mov rdi, r13
-    mov rsi, r14
-    V_PACK rdi, rsi                 ; rdi = Value
-    V_UNPACK rdi, rsi               ; rdi = payload, rsi = tag
-    pop r15
-    pop rbx
-
-    cmp rbx, -1
-    je .pk_boxed
-
-    cmp rsi, rbx
-    jne .pk_fail
-    cmp rdi, r15
-    jne .pk_fail
-    jmp .pk_next
-
-.pk_boxed:
-    ; Expect a heap PyIntObject holding the original value.
-    cmp rsi, TAG_PTR
-    jne .pk_fail
-    mov edx, TAG_PTR
-    push rdi
-    call int_to_i64
-    cmp rax, r15
-    pop rdi
-    jne .pk_fail
-    call obj_dealloc
-
-.pk_next:
-    inc r12
-    jmp .pk_loop
-.pk_done:
-
-
-    ; ---------------------------------------------------------------- group 5
-    ; The V_PACK / V_UNPACK operand SHAPES.
-    ;
-    ; Both macros now reach a helper that speaks (rax, rdx), so an operand
-    ; pair that is anything else gets shuffled around the call.  The shuffle
-    ; is chosen at assembly time by %ifidni, and its whole job is to leave
-    ; every register that is not an operand exactly as it found it.  Group 4
-    ; exercises one shape thoroughly; this exercises all of them, and checks
-    ; the thing that would otherwise fail silently -- that rax survives a
-    ; macro whose operands are not rax, and rdx one whose operands are not
-    ; rdx.  A shape used at a single site in the tree is covered here and
-    ; nowhere else.
-    ;
-    ; rbx carries the case number; SH_WITNESS is a value no arm produces.
-%define SH_WITNESS 0x5AFE0F1CE5AFE001
-
-    ; --- V_PACK rax, rdx -- the 1062-site shape, no shuffle at all
+    ; Case 1: compile-time V_INT(42) and V_INT(-42)
     mov ebx, 1
-    mov eax, 42
-    mov edx, TAG_SMALLINT
-    V_PACK rax, rdx
-    mov r12, V_INT(42)
-    cmp rax, r12
-    jne .sh_fail
+    mov rax, V_INT(42)
+    V_IS_INT rax, rcx
+    jb .prim_fail
+    V_TO_I64 rax
+    cmp rax, 42
+    jne .prim_fail
+    mov rax, V_INT(-42)
+    V_IS_INT rax, rcx
+    jb .prim_fail
+    V_TO_I64 rax
+    cmp rax, -42
+    jne .prim_fail
 
-    ; --- V_PACK rdi, rdx -- %2 is rdx, so rax is parked in rdi by an xchg
+    ; Case 2: V_PACK_I64 in-range preserves witness registers
     mov ebx, 2
-    mov r13, SH_WITNESS
-    mov rax, r13
-    mov edi, 42
-    mov edx, TAG_SMALLINT
-    V_PACK rdi, rdx
-    cmp rdi, r12
-    jne .sh_fail
-    cmp rax, r13                    ; the parked rax must have come back
-    jne .sh_fail
-
-    ; --- V_PACK rdi, rsi -- neither operand is rax or rdx: xchg AND push
-    mov ebx, 3
-    mov rax, r13
-    mov rdx, r13
-    mov edi, 42
-    mov esi, TAG_SMALLINT
-    V_PACK rdi, rsi
-    cmp rdi, r12
-    jne .sh_fail
-    cmp rax, r13
-    jne .sh_fail
-    cmp rdx, r13
-    jne .sh_fail
-
-    ; --- V_PACK rax, rsi -- %1 is rax, %2 is not rdx
-    mov ebx, 4
-    mov rdx, r13
-    mov eax, 42
-    mov esi, TAG_SMALLINT
-    V_PACK rax, rsi
-    cmp rax, r12
-    jne .sh_fail
-    cmp rdx, r13
-    jne .sh_fail
-
-    ; --- V_PACK rdx, rsi -- %1 is rdx
-    mov ebx, 5
-    mov rax, r13
-    mov edx, 42
-    mov esi, TAG_SMALLINT
-    V_PACK rdx, rsi
-    cmp rdx, r12
-    jne .sh_fail
-    cmp rax, r13
-    jne .sh_fail
-
-    ; --- V_PACK rdx, rax -- the reversed pair: both are the helper's own
-    mov ebx, 6
-    mov edx, 42
-    mov eax, TAG_SMALLINT
-    V_PACK rdx, rax
-    cmp rdx, r12
-    jne .sh_fail
-
-    ; --- V_PACK rdi, rax -- %2 is rax, the single-site shape
-    mov ebx, 7
-    mov rdx, r13
-    mov edi, 42
-    mov eax, TAG_SMALLINT
-    V_PACK rdi, rax
-    cmp rdi, r12
-    jne .sh_fail
-    cmp rdx, r13
-    jne .sh_fail
-
-    ; --- and the same seven for V_UNPACK, from the Value back to the pair ---
-
-    mov ebx, 11
-    mov rax, r12
-    V_UNPACK rax, rdx
-    cmp rax, 42
-    jne .sh_fail
-    cmp rdx, TAG_SMALLINT
-    jne .sh_fail
-
-    mov ebx, 12
-    mov r13, SH_WITNESS
-    mov rax, r13
-    mov rdi, r12
-    V_UNPACK rdi, rdx
-    cmp rdi, 42
-    jne .sh_fail
-    cmp rdx, TAG_SMALLINT
-    jne .sh_fail
-    cmp rax, r13
-    jne .sh_fail
-
-    mov ebx, 13
-    mov rax, r13
-    mov rdx, r13
-    mov rdi, r12
-    V_UNPACK rdi, rsi
-    cmp rdi, 42
-    jne .sh_fail
-    cmp rsi, TAG_SMALLINT
-    jne .sh_fail
-    cmp rax, r13
-    jne .sh_fail
-    cmp rdx, r13
-    jne .sh_fail
-
-    mov ebx, 14
-    mov rdx, r13
-    mov rax, r12
-    V_UNPACK rax, rsi
-    cmp rax, 42
-    jne .sh_fail
-    cmp rsi, TAG_SMALLINT
-    jne .sh_fail
-    cmp rdx, r13
-    jne .sh_fail
-
-    mov ebx, 15
-    mov rax, r13
-    mov rdx, r12
-    V_UNPACK rdx, rsi
-    cmp rdx, 42
-    jne .sh_fail
-    cmp rsi, TAG_SMALLINT
-    jne .sh_fail
-    cmp rax, r13
-    jne .sh_fail
-
-    mov ebx, 16
-    mov rdx, r12
-    V_UNPACK rdx, rax
-    cmp rdx, 42
-    jne .sh_fail
-    cmp rax, TAG_SMALLINT
-    jne .sh_fail
-
-    mov ebx, 17
-    mov rdx, r13
-    mov rdi, r12
-    V_UNPACK rdi, rax
-    cmp rdi, 42
-    jne .sh_fail
-    cmp rax, TAG_SMALLINT
-    jne .sh_fail
-    cmp rdx, r13
-    jne .sh_fail
-
-    ; --- the two arms the shapes above never reach: a pointer and an empty
-    ; --- slot.  A pointer is answered inline and must not reach the helper;
-    ; --- an empty slot must come back as (0, 0) rather than as a pointer.
-    mov ebx, 21
-    lea rdi, [rel probe_obj]
-    mov r13, rdi
-    V_UNPACK rdi, rsi
-    cmp rdi, r13
-    jne .sh_fail
-    cmp rsi, TAG_PTR
-    jne .sh_fail
-
-    mov ebx, 22
-    xor edi, edi
-    V_UNPACK rdi, rsi
-    test rdi, rdi
-    jnz .sh_fail
-    test rsi, rsi
-    jnz .sh_fail
-
-    ; --- a TAG_SMALLINT payload OUTSIDE the immediate range, so V_PACK's
-    ; --- boxing arm runs.  It reaches ap_malloc and GMP through
-    ; --- val_from_i64_p; the point is that it still preserves rdi's caller.
-    mov ebx, 23
-    mov r13, SH_WITNESS
+    mov r13, VT_WITNESS
     mov rdi, r13
+    mov rsi, r13
+    lea rax, [rel int_cases]
+    mov r14, [rax + 48]             ; 2^50 - 1 (runtime load to exercise V_PACK_I64)
+    mov r15, r14
+    V_PACK_I64 r14, rcx
+    cmp rdi, r13
+    jne .prim_fail
+    cmp rsi, r13
+    jne .prim_fail
+    V_IS_INT r14, rcx
+    jb .prim_fail
+    V_TO_I64 r14
+    cmp r14, r15
+    jne .prim_fail
+
+    ; Case 3: V_PACK_I64 out-of-range boxes via val_from_i64_p and preserves
+    ; caller-saved registers (rdi, rsi, r8, r9)
+    mov ebx, 3
+    mov r13, VT_WITNESS
+    mov rdi, r13
+    mov rsi, r13
+    mov r8, r13
+    mov r9, r13
     mov r14, 1 << 55
-    mov rsi, TAG_SMALLINT
-    V_PACK r14, rsi                 ; r14 = an owned heap PyIntObject
-    cmp rdi, r13                    ; the boxing arm parks rdi in its scratch
-    jne .sh_fail
+    V_PACK_I64 r14, rcx
+    cmp rdi, r13
+    jne .prim_fail
+    cmp rsi, r13
+    jne .prim_fail
+    cmp r8, r13
+    jne .prim_fail
+    cmp r9, r13
+    jne .prim_fail
+    V_TEST_PTR r14, rcx
+    ja .prim_fail
     mov rdi, r14
-    mov edx, TAG_PTR
     call int_to_i64
     mov r15, 1 << 55
     cmp rax, r15
-    jne .sh_fail
+    jne .prim_fail
     mov rdi, r14
     call obj_dealloc
+
+    ; Case 4: async SLEEP sentinel (VH_SLEEP + v_mask48), not ptr/int/float
+    mov ebx, 4
+    mov r13, 12345678901
+    mov rax, r13
+    or rax, [rel v_sleep_lo]
+    V_TEST_PTR rax, rcx
+    jbe .prim_fail
+    V_IS_INT rax, rcx
+    jae .prim_fail
+    V_IS_FLOAT rax, rcx
+    jb .prim_fail
+    mov rdx, rax
+    shr rdx, 48
+    cmp edx, VH_SLEEP
+    jne .prim_fail
+    and rax, [rel v_mask48]
+    cmp rax, r13
+    jne .prim_fail
+
+    ; Case 5: async IO_WAIT sentinel (VH_IOWAIT + v_mask48), not ptr/int/float
+    mov ebx, 5
+    mov r13, 0x0000000300000007
+    mov rax, r13
+    or rax, [rel v_iowait_lo]
+    V_TEST_PTR rax, rcx
+    jbe .prim_fail
+    V_IS_INT rax, rcx
+    jae .prim_fail
+    V_IS_FLOAT rax, rcx
+    jb .prim_fail
+    mov rdx, rax
+    shr rdx, 48
+    cmp edx, VH_IOWAIT
+    jne .prim_fail
+    and rax, [rel v_mask48]
+    cmp rax, r13
+    jne .prim_fail
+
+    ; Case 6: int_unwrap accepts bool_true -> (1, INT_KIND_I64) and rejects None
+    mov ebx, 6
+    lea rdi, [rel bool_true]
+    call int_unwrap
+    cmp edx, INT_KIND_I64
+    jne .prim_fail
+    cmp rdi, 1
+    jne .prim_fail
+    lea rdi, [rel none_singleton]
+    mov r13, rdi
+    call int_unwrap
+    cmp edx, INT_KIND_NONE
+    jne .prim_fail
+    cmp rdi, r13
+    jne .prim_fail
 
     ; ---------------------------------------------------------------- success
     xor eax, eax
@@ -524,13 +396,9 @@ DEF_FUNC value_selftest, 8            ; 5 pushes, so rsp is 16-aligned
     lea rax, [r12 + 1]
     add rax, 3000
     jmp .done
-.pk_fail:
-    lea rax, [r12 + 1]
-    add rax, 4000
-    jmp .done
-.sh_fail:
+.prim_fail:
     mov rax, rbx
-    add rax, 5000
+    add rax, 4000
 
 .done:
     pop r15

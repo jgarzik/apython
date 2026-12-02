@@ -40,7 +40,6 @@ extern fclose
 extern fread
 extern fseek
 extern ftell
-extern int_from_i64
 extern none_singleton
 extern obj_call_n
 extern obj_decref
@@ -507,13 +506,11 @@ DEF_FUNC_LOCAL cwm_%1, 24               ; + 1 push = 32, 16-aligned
     jz .fail
     mov rbx, rax
     mov rdi, [rbp - CF_S8]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbx + PyTupleObject.ob_item]
     mov [rcx], rax
     mov rdi, [rbp - CF_S16]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbx + PyTupleObject.ob_item]
     mov [rcx + 8], rax
     mov rax, rbx
@@ -826,8 +823,7 @@ DEF_FUNC_LOCAL cwm_getbkgd, 0
     mov rdi, [rax + CURSES_WIN_PTR]
     call getbkgd wrt ..plt
     mov edi, eax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 .fail:
@@ -1791,8 +1787,7 @@ DEF_FUNC_LOCAL cwm_inch, 24             ; + 1 push = 32, 16-aligned
     call winch wrt ..plt
 .ret_ch:
     mov edi, eax                        ; unsigned uint32 chtype
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop rbx
     leave
     ret
@@ -1834,8 +1829,7 @@ DEF_FUNC_LOCAL cwm_getch, 24            ; + 1 push = 32, 16-aligned
     call wgetch wrt ..plt
 .ret_int:
     movsxd rdi, eax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop rbx
     leave
     ret
@@ -1950,8 +1944,7 @@ DEF_FUNC_LOCAL cwm_get_wch, CGWC_FRAME
     ret
 .ret_keycode:
     movsxd rdi, dword [rbp - CGWC_WCH]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop rbx
     leave
     ret

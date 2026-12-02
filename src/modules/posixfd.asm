@@ -22,7 +22,6 @@ section .text
 
 extern posix_int_arg
 extern posix_path_arg
-extern int_from_i64
 extern int_is_integer
 extern obj_decref
 extern set_oserror_owned
@@ -131,7 +130,6 @@ DEF_FUNC posix_fcntl, PFC_FRAME
     lea rdi, [rbp - PFC_BUF]
     mov rsi, [rbp - PFC_LEN]
     call bytes_from_data
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
@@ -151,11 +149,10 @@ DEF_FUNC posix_fcntl, PFC_FRAME
     call sys_fcntl
     test rax, rax
     js .pfc_failed
-    mov edx, TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .pfc_failed:
@@ -180,7 +177,6 @@ END_FUNC posix_fcntl
 ;; posix_int32_arg(rdi = a Value) -> signed C int
 ;; Fails: -1
 DEF_FUNC posix_int32_arg
-    V_UNPACK rdi, rdx
     extern obj_as_index_clamped
     call obj_as_index_clamped
     ERR_M1 .fail
@@ -307,7 +303,6 @@ DEF_FUNC posix_flock, PFL_FRAME
     js .pfl_failed
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     leave
     ret
 .pfl_failed:
@@ -327,8 +322,7 @@ END_FUNC posix_flock
 %macro STATVFS_FIELD 2                  ; %1 = field idx, %2 = struct offset
     mov rbx, [rbp - PSVR_BUF]
     mov rdi, [rbx + %2]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdx, rax
     mov rdi, [rbp - PSVR_OBJ]
     mov esi, %1
@@ -393,14 +387,6 @@ DEF_FUNC posix_statvfs, PSV_FRAME
     mov rdi, [rdi]
     mov [rbp - PSV_PATH], rdi
 
-    mov edx, TAG_PTR
-    V_TEST_PTR rdi, rax
-    jbe .psv_have_tag
-    mov edx, TAG_SMALLINT
-    V_IS_INT rdi, rax
-    jae .psv_have_tag
-    mov edx, TAG_FLOAT
-.psv_have_tag:
     call int_is_integer
     test eax, eax
     jnz .psv_fd

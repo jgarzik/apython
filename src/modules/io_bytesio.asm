@@ -35,7 +35,6 @@ extern obj_incref
 extern bytes_new
 extern bytes_type
 extern str_from_cstr_heap
-extern int_from_i64
 extern none_singleton
 extern bool_true
 extern bool_false
@@ -305,7 +304,6 @@ DEF_FUNC bytesio_init_fn, BI_FRAME
     mov rdi, rax
     call obj_incref
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
     ret
 .bi_nomem_pop:
@@ -351,7 +349,6 @@ DEF_FUNC bytesio_read_fn, BR_FRAME
     cmp rcx, rax
     je .br_have_size
     mov rdi, rcx
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .idx_fail
     mov r8, rax
@@ -378,7 +375,6 @@ DEF_FUNC bytesio_read_fn, BR_FRAME
     mov rdi, rsi
     mov rsi, rcx
     call bytes_from_data
-    mov edx, TAG_PTR
     leave
     ret
 .br_argerr:
@@ -410,7 +406,6 @@ DEF_FUNC bytesio_readline_fn, BR_FRAME
     cmp rcx, rax
     je .brl_have_size
     mov rdi, rcx
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fail
     mov r8, rax
@@ -447,7 +442,6 @@ DEF_FUNC bytesio_readline_fn, BR_FRAME
     mov rdi, rsi
     mov rsi, r9
     call bytes_from_data
-    mov edx, TAG_PTR
     leave
     ret
 .brl_argerr:
@@ -633,7 +627,6 @@ DEF_FUNC bytesio_seek_fn, BS_FRAME
     push rdi
     push rsi
     mov rdi, [rdi + 8]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fail
     mov [rbp - BS_POS], rax
@@ -643,7 +636,6 @@ DEF_FUNC bytesio_seek_fn, BS_FRAME
     cmp rsi, 3
     jl .bs_have_whence
     mov rdi, [rdi + 16]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .fail
     mov r8, rax
@@ -755,7 +747,6 @@ DEF_FUNC bytesio_truncate_fn, BTR_FRAME
     cmp rcx, rax
     je .btr_have_size
     mov rdi, rcx
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .idx_fail
     test rax, rax
@@ -825,7 +816,6 @@ DEF_FUNC bytesio_getvalue_fn
     mov rdi, [rbx + PyBytesIOObject.bio_buf]
     call bytes_from_data
     OBJ_UNLOCK rbx
-    mov edx, TAG_PTR
     add rsp, 8
     pop rbx
     leave
@@ -882,7 +872,6 @@ DEF_FUNC bytesio_getbuffer_fn
     mov qword [rax + PyMemoryViewObject.mv_readonly], 0
     inc qword [rbx + PyBytesIOObject.bio_exports]
     OBJ_UNLOCK rbx
-    mov edx, TAG_PTR
     pop rbx
     leave
     ret
@@ -936,7 +925,6 @@ DEF_FUNC bytesio_close_fn
     mov rdi, rax
     call obj_incref
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
     ret
 .bc_unlock_exported:
@@ -964,7 +952,6 @@ DEF_FUNC bytesio_closed_get_fn
     lea rax, [rel bool_true]
 .bcg_out:
     INCREF rax
-    mov edx, TAG_PTR
     leave
     ret
 .bcg_argerr:
@@ -987,7 +974,6 @@ DEF_FUNC bytesio_true_fn
     ERR_M1 .fail
     lea rax, [rel bool_true]
     INCREF rax
-    mov edx, TAG_PTR
     leave
     ret
 .btf_argerr:
@@ -1007,7 +993,6 @@ DEF_FUNC bytesio_enter_fn
     ERR_M1 .fail
     call obj_incref
     mov rax, rdi
-    mov edx, TAG_PTR
     leave
     ret
 .ben_argerr:
@@ -1047,7 +1032,6 @@ DEF_FUNC bytesio_iter_fn
     ERR_M1 .fail
     call obj_incref
     mov rax, rdi
-    mov edx, TAG_PTR
     leave
     ret
 .bit_argerr:

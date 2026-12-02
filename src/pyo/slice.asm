@@ -32,24 +32,18 @@ extern obj_as_index_clamped_msg
 extern ap_strcmp
 
 ;; ============================================================================
-;; slice_new(PyObject *start, PyObject *stop, PyObject *step) -> PySliceObject*
+;; slice_new(rdi=start Value, rsi=stop Value, rdx=step Value) -> PySliceObject*
 ;; INCREFs all three args. Caller should pass none_singleton for missing values.
 ;; ============================================================================
-SN_TEMPOBJ equ 8                 ; step tag, then the new object
-DEF_FUNC slice_new, 8            ; 5 pushes, so rsp is 16-aligned
-    ; rdi=start, rsi=stop, rdx=step, ecx=start_tag, r8d=stop_tag, r9d=step_tag
+SN_TEMPOBJ equ 8
+DEF_FUNC slice_new, 8            ; + 3 pushes = 32, 16-aligned
     push rbx
     push r12
     push r13
-    push r14
-    push r15
 
-    mov rbx, rdi           ; start
-    mov r12, rsi           ; stop
-    mov r13, rdx           ; step
-    mov r14d, ecx          ; start_tag
-    mov r15d, r8d          ; stop_tag
-    mov [rbp - SN_TEMPOBJ], r9    ; save step_tag across malloc
+    mov rbx, rdi           ; start Value
+    mov r12, rsi           ; stop Value
+    mov r13, rdx           ; step Value
 
     ; Check this thread's slice pool first
     mov rdx, [gs:ThreadState.ts_self]
@@ -70,29 +64,20 @@ DEF_FUNC slice_new, 8            ; 5 pushes, so rsp is 16-aligned
     call gc_alloc
 
 .fill_fields:
-    mov r9, [rbp - SN_TEMPOBJ]    ; step_tag
-    ; ob_ref_local=1, ob_type set by gc_alloc (or still set from pool)
     mov [rbp - SN_TEMPOBJ], rax
 
-    ; INCREF each while its tag is still around, then pack into a Value
-    INCREF_VAL rbx, r14
-    INCREF_VAL r12, r15
-    INCREF_VAL r13, r9
-    V_PACK rbx, r14
-    V_PACK r12, r15
-    V_PACK r13, r9
-    mov rax, [rbp - SN_TEMPOBJ]
+    INCREF_V rbx, rcx
+    INCREF_V r12, rcx
+    INCREF_V r13, rcx
     mov [rax + PySliceObject.start], rbx
     mov [rax + PySliceObject.stop], r12
     mov [rax + PySliceObject.step], r13
 
     ; Track in GC
-    mov rdi, [rbp - SN_TEMPOBJ]
+    mov rdi, rax
     call gc_track
     mov rax, [rbp - SN_TEMPOBJ]
 
-    pop r15
-    pop r14
     pop r13
     pop r12
     pop rbx
@@ -287,7 +272,6 @@ DEF_FUNC slice_repr, 8            ; 3 pushes, so rsp is 16-aligned
     mov rdi, rbx
     extern obj_repr
     call obj_repr
-    V_UNPACK rax, rdx
     test rax, rax
     jz .sr_fail
     mov r12, rax                    ; "(start, stop, step)"
@@ -300,7 +284,6 @@ DEF_FUNC slice_repr, 8            ; 3 pushes, so rsp is 16-aligned
     mov rsi, r12
     extern str_concat
     call str_concat           ; err: the repr of a tuple is a str
-    V_UNPACK rax, rdx
 
     push rax
     mov rdi, r13
@@ -314,7 +297,6 @@ DEF_FUNC slice_repr, 8            ; 3 pushes, so rsp is 16-aligned
     ; obj_str hands its caller (rax, rdx), and builtin_print reads that tag to
     ; decide whether there is anything to print.  The decrefs above are calls,
     ; so the tag has to be set after them, not before.
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
@@ -339,33 +321,24 @@ END_FUNC slice_repr
 ;; Fails: -1
 ;; ============================================================================
 DEF_FUNC_BARE pyobj_to_i64
-    ; rdi = payload, esi = tag
-    cmp esi, TAG_SMALLINT
-    je .smallint
-    ; Check for None: inline TAG_NONE or pointer-to-none_singleton
+    ; rdi = Value
+    V_IS_INT rdi, rax
+    jae .smallint_val
     lea rax, [rel none_singleton]
     cmp rdi, rax
     je .is_none
-    ; Everything below treats the payload as a PyIntObject, so it has to be
-    ; one: a float's payload is raw IEEE bits, and "abc"[::1.5] handed those
-    ; to INT_NEED_MPZ.
-    cmp esi, TAG_PTR
-    jne .not_an_index
-    ; An int subclass WRAPS an int rather than being one, so what follows --
-    ; INT_NEED_MPZ, which INITIALISES the mpz in place -- would write over the
-    ; wrapper's own header.  `a[N(1):]` read the bound as 0 and left the
-    ; object with a NULL type, so the next use of it crashed somewhere else.
+    V_TEST_PTR rdi, rax
+    ja .not_an_index
+    ; An int subclass WRAPS an int rather than being one, so unwrap first.
     extern int_unwrap
     push rbp
     mov rbp, rsp
-    mov edx, esi
     call int_unwrap
-    mov esi, edx
     pop rbp
-    cmp esi, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     je .smallint
-    mov rax, [rdi + PyObject.ob_type]
-    REQUIRE_INT_TYPE rax, rcx, .not_an_index
+    cmp edx, INT_KIND_GMP
+    jne .not_an_index
     ; GMP int: check if it fits in i64, clamp if not
     push rbp
     mov rbp, rsp
@@ -400,6 +373,10 @@ DEF_FUNC_BARE pyobj_to_i64
     mov rax, 0x8000000000000001  ; negative: clamp to near-minsize
     leave
     ret
+.smallint_val:
+    mov rax, rdi
+    V_TO_I64 rax
+    ret
 .smallint:
     mov rax, rdi
     ret
@@ -407,12 +384,6 @@ DEF_FUNC_BARE pyobj_to_i64
     mov rax, 0x7fffffffffffffff  ; sentinel for "not specified"
     ret
 .not_an_index:
-    ; Not an int, but __index__ makes an object usable as a slice bound --
-    ; numpy's integers, IntEnum members, and the `X` whose __index__ has a
-    ; side effect that CPython's own test_mmap builds.  obj_as_index_clamped
-    ; is the single funnel for that protocol, and clamping is already what a
-    ; bound wants; only the wording is this caller's own.
-    mov edx, esi
     lea rsi, [rel slice_index_msg]
     sub rsp, 8                  ; a call, so the refusal can be seen
     call obj_as_index_clamped_msg   ; err: its -1 is this function's own
@@ -500,7 +471,6 @@ sli_body:
     mov rdi, [rbx + PySliceObject.step]
     IS_NONE rdi, rcx
     je .step_is_none
-    V_UNPACK rdi, rsi
     call pyobj_to_i64
     ERR_M1 .sli_fail
     jmp .have_step
@@ -519,7 +489,6 @@ sli_body:
     mov rdi, [rbx + PySliceObject.start]
     IS_NONE rdi, rcx
     je .start_is_none
-    V_UNPACK rdi, rsi
     call pyobj_to_i64
     ERR_M1 .sli_fail
     mov r12, rax
@@ -534,7 +503,6 @@ sli_body:
     mov rdi, [rbx + PySliceObject.stop]
     IS_NONE rdi, rcx
     je .stop_is_none
-    V_UNPACK rdi, rsi
     call pyobj_to_i64
     ERR_M1 .sli_fail
     mov r13, rax
@@ -685,31 +653,25 @@ DEF_FUNC slice_getattr
 .sg_start:
     mov rax, [rbx + PySliceObject.start]
     INCREF_V rax, rdx
-    V_UNPACK rax, rdx
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .sg_stop:
     mov rax, [rbx + PySliceObject.stop]
     INCREF_V rax, rdx
-    V_UNPACK rax, rdx
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .sg_step:
     mov rax, [rbx + PySliceObject.step]
     INCREF_V rax, rdx
-    V_UNPACK rax, rdx
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC slice_getattr
 
@@ -734,7 +696,6 @@ DEF_FUNC slice_method_indices, SMI_FRAME
     mov rax, [rdi]
     mov [rbp - SMI_SELF], rax
     mov rdi, [rdi + 8]
-    V_UNPACK rdi, rdx
     extern obj_as_index
     call obj_as_index
     ERR_M1 .smi_failed
@@ -765,9 +726,7 @@ DEF_FUNC slice_method_indices, SMI_FRAME
     mov rdx, [rbp - SMI_STEP]
     V_PACK_I64 rdx, rsi
     mov [rcx + 16], rdx
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .smi_failed:
     xor eax, eax
@@ -827,37 +786,25 @@ DEF_FUNC slice_type_call, 8            ; 1 push, so rsp is 16-aligned
 .stc_one:
     ; slice(stop) → slice(None, stop, None)
     lea rdi, [rel none_singleton]  ; start = None
-    mov ecx, TAG_PTR               ; start_tag
-    mov rsi, [rbx]                 ; args[0] = stop
-    V_UNPACK rsi, r8
+    mov rsi, [rbx]                 ; args[0] = stop Value
     lea rdx, [rel none_singleton]  ; step = None
-    mov r9d, TAG_PTR               ; step_tag
     call slice_new
-    mov edx, TAG_PTR
     jmp .stc_done
 
 .stc_two:
     ; slice(start, stop) → slice(start, stop, None)
-    mov rdi, [rbx]             ; args[0] = start
-    V_UNPACK rdi, rcx
-    mov rsi, [rbx + 8]         ; args[1] = stop
-    V_UNPACK rsi, r8
+    mov rdi, [rbx]             ; args[0] = start Value
+    mov rsi, [rbx + 8]         ; args[1] = stop Value
     lea rdx, [rel none_singleton]  ; step = None
-    mov r9d, TAG_PTR           ; step_tag
     call slice_new
-    mov edx, TAG_PTR
     jmp .stc_done
 
 .stc_three:
     ; slice(start, stop, step)
-    mov rdi, [rbx]             ; args[0] = start
-    V_UNPACK rdi, rcx
-    mov rsi, [rbx + 8]         ; args[1] = stop
-    V_UNPACK rsi, r8
-    mov rdx, [rbx + 16]       ; step payload
-    V_UNPACK rdx, r9       ; args[2]
+    mov rdi, [rbx]             ; args[0] = start Value
+    mov rsi, [rbx + 8]         ; args[1] = stop Value
+    mov rdx, [rbx + 16]        ; args[2] = step Value
     call slice_new
-    mov edx, TAG_PTR
     jmp .stc_done
 
 .stc_done:

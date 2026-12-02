@@ -12,7 +12,6 @@
 ; External symbols used
 extern dict_get
 extern get_iterator_opt
-extern int_from_i64
 extern int_add
 extern ap_malloc
 extern ap_free
@@ -80,16 +79,14 @@ DEF_FUNC builtin_id
     mov rdi, [rdi]                     ; args[0]
     jae .id_smallint
 
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .id_smallint:
     V_TO_I64 rdi
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .id_error:
@@ -114,9 +111,8 @@ DEF_FUNC builtin_hash_fn
     call obj_hash               ; -1, pending, for an unhashable type
     ERR_M1 .hash_raised
     mov rdi, rax
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .hash_raised:
     xor eax, eax
@@ -153,13 +149,11 @@ DEF_FUNC builtin_callable
 .callable_true:
     RET_TRUE
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .callable_false:
     RET_FALSE
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .callable_error:
@@ -184,14 +178,11 @@ DEF_FUNC builtin_iter_fn
     jne .iter_error
 
     mov rdi, [rdi]                     ; args[0]
-    V_UNPACK rdi, rsi
 
     ; Use get_iterator which handles tp_iter, __iter__, __getitem__, validation
     extern get_iterator
     call get_iterator           ; err: 0 goes to the caller as it stands
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .iter_sentinel:
@@ -208,9 +199,7 @@ DEF_FUNC builtin_iter_fn
     je .iter_not_callable
     extern callable_iter_new
     call callable_iter_new
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .iter_not_callable:
@@ -275,14 +264,12 @@ DEF_FUNC builtin_next_fn, NX_FRAME
     test rax, rax
     jz .next_two_type_error
     call rax
-    V_UNPACK rax, rdx           ; tp_iternext returns a Value
-    test edx, edx
+    test rax, rax
     jz .next_two_default           ; exhausted → return default
     ; Got value — discard saved default
     add rsp, 16
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .next_two_default:
     ; Only a StopIteration means "use the default".  This cleared whatever was
@@ -307,10 +294,8 @@ DEF_FUNC builtin_next_fn, NX_FRAME
     pop rax                        ; the default Value
     add rsp, 8                     ; drop the alignment copy
     INCREF_V rax, rdx
-    V_UNPACK rax, rdx              ; next() still returns a fat pair
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .next_two_raised:
     add rsp, 16                    ; discard saved default
@@ -365,21 +350,17 @@ DEF_FUNC builtin_next_fn, NX_FRAME
     RET_NULL
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .next_have_iternext:
     mov rbx, rdi                       ; save iterator for StopIteration.value
     call rax
-    V_UNPACK rax, rdx                  ; tp_iternext returns a Value
-    test edx, edx
+    test rax, rax
     jz .next_stop
 
 .next_got_val:
-    ; tp_iternext returns the pair (rax = payload, rdx = tag)
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .next_got_value:
@@ -486,12 +467,10 @@ DEF_FUNC builtin_any, ANY_FRAME
     V_TEST_PTR_M [rdi], r11      ; args[0] a pointer?
     ja .any_type_error
     mov rdi, [rdi]
-    mov esi, TAG_PTR
     call get_iterator_opt       ; not tp_iter: the legacy __getitem__ protocol
     ERR_PENDING .any_raised
     test rax, rax               ; counts as iterable too
     jz .any_type_error
-    V_UNPACK rax, rdx           ; tp_call returns a Value
     mov rbx, rax
 
     mov rax, [rbx + PyObject.ob_type]
@@ -501,27 +480,23 @@ DEF_FUNC builtin_any, ANY_FRAME
 .any_loop:
     mov rdi, rbx
     call r12
-    V_UNPACK rax, rdx           ; tp_iternext returns a Value
-    test edx, edx             ; TAG_NULL = exhausted
+    test rax, rax               ; NULL = exhausted
     jz .any_false
 
-    mov r13, rax               ; item payload
-    mov r14, rdx               ; item tag
+    mov r13, rax               ; item Value
 
     mov rdi, r13
-    mov rsi, r14
-    V_PACK rdi, rsi
     call obj_is_true
     ERR_M1 .any_item_raised
     test eax, eax
     jnz .any_found_true
 
     ; Falsy: DECREF item and continue
-    DECREF_VAL r13, r14
+    DECREF_V r13, r14
     jmp .any_loop
 
 .any_found_true:
-    DECREF_VAL r13, r14
+    DECREF_V r13, r14
 
 .any_true:
     mov rdi, rbx
@@ -532,7 +507,6 @@ DEF_FUNC builtin_any, ANY_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .any_false:
@@ -549,11 +523,10 @@ DEF_FUNC builtin_any, ANY_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .any_item_raised:               ; __bool__ raised: the item and the iterator go
-    DECREF_VAL r13, r14
+    DECREF_V r13, r14
     mov rdi, rbx
     call obj_decref
 .any_raised:
@@ -604,7 +577,6 @@ DEF_FUNC builtin_all, ALL_FRAME
     V_TEST_PTR_M [rdi], r11      ; args[0] a pointer?
     ja .all_type_error
     mov rdi, [rdi]
-    mov esi, TAG_PTR
     call get_iterator_opt       ; not tp_iter: the legacy __getitem__ protocol
     ERR_PENDING .all_raised
     test rax, rax               ; counts as iterable too
@@ -618,27 +590,23 @@ DEF_FUNC builtin_all, ALL_FRAME
 .all_loop:
     mov rdi, rbx
     call r12
-    V_UNPACK rax, rdx           ; tp_iternext returns a Value
-    test edx, edx             ; TAG_NULL = exhausted
+    test rax, rax               ; NULL = exhausted
     jz .all_true
 
-    mov r13, rax               ; item payload
-    mov r14, rdx               ; item tag
+    mov r13, rax               ; item Value
 
     mov rdi, r13
-    mov rsi, r14
-    V_PACK rdi, rsi
     call obj_is_true
     ERR_M1 .all_item_raised
     test eax, eax
     jz .all_found_false
 
     ; Truthy: DECREF item and continue
-    DECREF_VAL r13, r14
+    DECREF_V r13, r14
     jmp .all_loop
 
 .all_found_false:
-    DECREF_VAL r13, r14
+    DECREF_V r13, r14
 
 .all_false:
     mov rdi, rbx
@@ -649,7 +617,6 @@ DEF_FUNC builtin_all, ALL_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .all_true:
@@ -666,11 +633,10 @@ DEF_FUNC builtin_all, ALL_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .all_item_raised:               ; __bool__ raised: the item and the iterator go
-    DECREF_VAL r13, r14
+    DECREF_V r13, r14
     mov rdi, rbx
     call obj_decref
 .all_raised:
@@ -803,7 +769,6 @@ DEF_FUNC builtin_sum, SM_FRAME
                                 ; the error message still has to name this
     V_TEST_PTR rdi, rax
     ja .sum_not_iterable        ; an immediate is never iterable
-    mov esi, TAG_PTR
     call get_iterator_opt
     ERR_PENDING .sum_fail_no_iter
     test rax, rax
@@ -1312,7 +1277,6 @@ DEF_FUNC_LOCAL minmax_impl, MM_FRAME
     mov rdi, [rdi]              ; args[0], the iterable
     V_TEST_PTR rdi, rax
     ja .mm_not_iterable         ; an immediate is never iterable
-    mov esi, TAG_PTR
     call get_iterator_opt       ; see the note in builtin_sum
     ERR_PENDING .mm_ret0        ; __iter__ raised; nothing is held yet
     test rax, rax
@@ -1466,9 +1430,7 @@ DEF_FUNC builtin_globals
     mov rax, [gs:ThreadState.eval_saved_r12]
     mov rax, [rax + PyFrame.globals]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .globals_error:
@@ -1501,9 +1463,7 @@ DEF_FUNC builtin_locals
     ; Has locals dict - return it
     mov rax, rcx
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .locals_use_globals:
@@ -1515,17 +1475,13 @@ DEF_FUNC builtin_locals
     call frame_fast_to_locals
     test rax, rax
     jz .locals_no_frame
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .locals_no_frame:
     mov rax, [gs:ThreadState.eval_saved_r12]
     mov rax, [rax + PyFrame.globals]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .locals_error:
@@ -1567,17 +1523,14 @@ DEF_FUNC dir_default, DD_FRAME
     mov [rbp - DD_LIST], rax
 
     mov rax, [rbp - DD_OBJ]
-    V_UNPACK rax, r12           ; r12 = obj tag
     ; An immediate has no ob_type to read, but it does have a type: naming it
     ; here is what makes dir(5) int's names rather than the empty list.
-    cmp r12d, TAG_SMALLINT
-    je .dd_int_type
-    cmp r12d, TAG_FLOAT
-    je .dd_float_type
-    test r12d, TAG_RC_BIT
-    jz .dd_done
-    test rax, rax
-    jz .dd_done
+    V_IS_INT rax, r12
+    jae .dd_int_type
+    V_IS_FLOAT rax, r12
+    jb .dd_float_type
+    V_TEST_PTR rax, r12
+    ja .dd_done
 
     mov rcx, [rax + PyObject.ob_type]
 
@@ -1664,12 +1617,10 @@ DEF_FUNC dir_default, DD_FRAME
 
 .dd_finish:
     mov rax, rbx
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; one Value out
     ret
 
 .dd_class_raised:
@@ -1836,10 +1787,8 @@ DEF_FUNC builtin_dir, BD_FRAME  ; lint: pushes=1 -- see BD_FRAME above
     DECREF_V rax, rdx
 
     mov rax, rbx
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .bd_sort_raised:
@@ -1852,7 +1801,6 @@ DEF_FUNC builtin_dir, BD_FRAME  ; lint: pushes=1 -- see BD_FRAME above
     RET_NULL
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .bd_no_args:
@@ -1861,10 +1809,8 @@ DEF_FUNC builtin_dir, BD_FRAME  ; lint: pushes=1 -- see BD_FRAME above
     xor edi, edi
     xor esi, esi
     extern builtin_locals
-    call builtin_locals         ; err: .bd_failed, by the tag below
-    V_UNPACK rax, rdx
-    test edx, edx
-    jz .bd_failed
+    call builtin_locals
+    ERR_NULL .bd_failed
     mov rbx, rax
     xor edi, edi
     call list_new
@@ -2352,7 +2298,7 @@ DEF_FUNC builtin_ascii_fn, AA_FRAME
     ; Get repr(obj)
     mov rdi, [rdi]            ; args[0]
     call obj_repr
-    test edx, edx
+    test rax, rax
     jz .aa_repr_failed        ; a raising __repr__, not a wrong arity
 
     ; Check if all chars are ASCII (fast path)
@@ -2372,9 +2318,7 @@ DEF_FUNC builtin_ascii_fn, AA_FRAME
 .aa_all_ascii:
     ; Repr is all ASCII — just return it
     mov rax, [rbp - AA_REPR]
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .aa_need_escape:
@@ -2471,7 +2415,7 @@ DEF_FUNC builtin_ascii_fn, AA_FRAME
     mov rdi, r13
     call str_from_cstr
     push rax
-    push rdx
+    sub rsp, 8
 
     ; Free buffer
     mov rdi, r13
@@ -2481,13 +2425,12 @@ DEF_FUNC builtin_ascii_fn, AA_FRAME
     mov rdi, rbx
     call obj_decref
 
-    pop rdx
+    add rsp, 8
     pop rax
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .aa_repr_failed:
@@ -2572,10 +2515,8 @@ DEF_FUNC builtin_format_fn, FMT_FRAME
     mov rsi, [rbp - FMT_SPEC]
     extern dunder_call_2
     lea rdx, [rel fmt_dunder_name]
-    mov ecx, TAG_PTR
     call dunder_call_2          ; err: 0, absent or raised, falls through `jnz .fmt_dunder_ok`
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jnz .fmt_dunder_ok
     ; NULL means either "no __format__" or "__format__ raised"; falling
     ; through in the second case replaced the real exception.
@@ -2587,31 +2528,30 @@ DEF_FUNC builtin_format_fn, FMT_FRAME
     ; return 5` handed an int to f-strings and to str.format, both of which
     ; then read a string out of it.
     push rax
-    push rdx
+    push rax
     mov rdi, rax
-    mov rsi, rdx
     extern format_require_str
     call format_require_str
     ERR_M1 .fmt_bad_result
-    pop rdx
+    pop rax
     pop rax
     ; If an empty spec was allocated here, release it.
     cmp rbx, 2
     jge .fmt_done
     push rax
-    push rdx
+    push rax
     mov rdi, [rbp - FMT_SPEC]
     call obj_decref
-    pop rdx
+    pop rax
     pop rax
     jmp .fmt_done
 
 .fmt_bad_result:
     ; __format__ answered something that is not a str: it is ours, and it is
     ; still on the stack.
-    pop rdx
     pop rdi
-    DECREF_VAL rdi, rdx
+    pop rdi
+    DECREF_V rdi, rdx
 .fmt_propagate:
     ; The exception is pending.  The empty spec made here goes back first.
     cmp rbx, 2
@@ -2619,7 +2559,7 @@ DEF_FUNC builtin_format_fn, FMT_FRAME
     mov rdi, [rbp - FMT_SPEC]
     call obj_decref
 .fmt_fail:
-    RET_NULL
+    xor eax, eax
     jmp .fmt_done
 
 .fmt_apply_spec:
@@ -2628,14 +2568,13 @@ DEF_FUNC builtin_format_fn, FMT_FRAME
     mov rdi, [rbp - FMT_OBJ]
     mov rsi, [rbp - FMT_SPEC]
     call format_apply_spec      ; err: its 0 leaves through .fmt_done, spec released
-    V_UNPACK rax, rdx
     cmp rbx, 2
     jge .fmt_done
     push rax
-    push rdx
+    push rax
     mov rdi, [rbp - FMT_SPEC]
     call obj_decref
-    pop rdx
+    pop rax
     pop rax
     jmp .fmt_done
 
@@ -2647,15 +2586,14 @@ DEF_FUNC builtin_format_fn, FMT_FRAME
     cmp rbx, 2
     jge .fmt_done
     push rax
-    push rdx
+    push rax
     mov rdi, [rbp - FMT_SPEC]
     call obj_decref
-    pop rdx
+    pop rax
     pop rax
 .fmt_done:
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .fmt_too_few:
@@ -2726,9 +2664,7 @@ DEF_FUNC builtin_vars_fn, VR_FRAME
     test rax, rax
     jz .vars_ask                ; see below
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
     ; When the instance dict slot is NULL (instance_new allocates lazily),
@@ -2859,9 +2795,7 @@ DEF_FUNC builtin_aiter_fn, AIT_FRAME
     jz .aiter_type_error
 
     call rax                   ; tp_iter returns rax=ptr only
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .aiter_type_error:
@@ -2914,14 +2848,11 @@ DEF_FUNC builtin_anext_fn, AN_FRAME
     cmp rsi, 2
     jb .an_no_default
     mov rax, [rdi + 8]
-    V_UNPACK rax, rdx
     mov [rbp - AN_DEFAULT], rax
-    mov [rbp - AN_DEFTAG], rdx
     jmp .an_call
 
 .an_no_default:
     mov qword [rbp - AN_DEFAULT], 0
-    mov qword [rbp - AN_DEFTAG], 0
 
 .an_call:
     ; Builtin async_generator uses tp_iternext (returns AsyncGenASend);
@@ -2962,8 +2893,6 @@ DEF_FUNC builtin_anext_fn, AN_FRAME
 
     mov rdi, rax
     mov rsi, [rbp - AN_DEFAULT]
-    movzx edx, byte [rbp - AN_DEFTAG]
-    V_PACK rsi, rdx
     extern anext_awaitable_new
     call anext_awaitable_new
 .an_ret_val:
@@ -3158,7 +3087,6 @@ DEF_FUNC builtin_import_fn, BIM_FRAME
     mov rdi, [rbp - BIM_LEVEL]
     test rdi, rdi
     jz .imp_do
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .imp_fail
     mov rcx, rax

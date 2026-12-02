@@ -514,12 +514,10 @@ DEF_FUNC sq_arg_int64_strict, SI64_FRAME
     jz .bad_type
 .is_int:
     mov rdi, [rbp - SI64_VAL]
-    mov edx, TAG_PTR
     call int_fits_i64
     test eax, eax
     jz .overflow
     mov rdi, [rbp - SI64_VAL]
-    mov edx, TAG_PTR
     call int_to_i64
     leave
     ret

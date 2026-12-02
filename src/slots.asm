@@ -237,42 +237,34 @@ DEF_FUNC slot_tp_hash, 8    ; + 1 push = 16, 16-aligned
     mov rdi, [rdi + PyObject.ob_type]
     lea rsi, [rel sl_hash_name]
     call dunder_lookup
-    V_UNPACK rax, rdx
     pop rdi
-    test edx, edx
+    test rax, rax
     jz .sth_go
     IS_NONE rax, rcx
     je .sth_unhashable
-    cmp edx, TAG_PTR
-    jne .sth_go
     push rdi
-    mov rdi, rax
-    call obj_decref
+    sub rsp, 8
+    DECREF_V rax, rdx
+    add rsp, 8
     pop rdi
 
 .sth_go:
     lea rsi, [rel sl_hash_name]
     call dunder_call_1          ; err: 0, absent or raised, goes to .failed
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .failed
     ; __hash__ must return an int; obj_as_index raises otherwise.
     push rax
-    push rdx
+    sub rsp, 8                  ; 16-align rsp
     mov rdi, rax
     call obj_as_index           ; err: tested below, once what __hash__ returned is released
-    pop rdx
-    pop rdi
-    cmp edx, TAG_PTR
-    jne .sth_released           ; an immediate int owns nothing
-    ; __hash__ handed over a reference, and an int too wide for an immediate
-    ; is an object: `return hash(self.name)` leaked one on every lookup.
-    push rax
-    push rax                    ; twice: the call stays 16-byte aligned
-    call obj_decref
+    push rax                    ; save hash result (rsp now 8 mod 16? No: 2 pushes + sub 8 = 24 -> 8 mod 16!)
+    mov rdi, [rsp + 16]
+    sub rsp, 8                  ; 16-align rsp for DECREF_V
+    DECREF_V rdi, rcx
+    add rsp, 8
     pop rax
-    pop rax
-.sth_released:
+    add rsp, 16
     ERR_M1 .sth_raised
     cmp rax, -1                 ; -1 is the error value, so no hash IS it:
     jne .sth_ret                ; CPython hands -2 back for a __hash__ of -1
@@ -307,10 +299,8 @@ END_FUNC slot_tp_hash
 DEF_FUNC %1
     lea rsi, [rel %2]
     call dunder_call_1
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz %%failed
-    V_PACK rax, rdx
     leave
     ret
 %%failed:
@@ -331,50 +321,37 @@ END_FUNC %1
 DEF_FUNC slot_nb_bool
     lea rsi, [rel sl_bool_name]
     call dunder_call_1          ; err: 0, absent or raised, goes to .failed
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .failed
 
     extern bool_true
     extern bool_false
-    push rax
-    push rdx
-    cmp edx, TAG_PTR
-    jne .not_bool
     lea rcx, [rel bool_true]
     cmp rax, rcx
     je .is_true
     lea rcx, [rel bool_false]
     cmp rax, rcx
     jne .not_bool
-    pop rdx
-    pop rdi
+    mov rdi, rax
     call obj_decref
     xor eax, eax
     leave
     ret
 .is_true:
-    pop rdx
-    pop rdi
+    mov rdi, rax
     call obj_decref
     mov eax, 1
     leave
     ret
 .not_bool:
-    ; CPython names what came back -- "returned int" is what tells the author
-    ; which of their returns was the wrong one.  The Value is rebuilt from the
-    ; pair because value_type classifies a Value, and an immediate has no
-    ; ob_type to read; it stays on the stack across the message and is
-    ; released after it.
-    mov rsi, [rsp + 8]
-    mov rdx, [rsp]
-    V_PACK rsi, rdx
-    mov [rsp + 8], rsi
+    push rax
+    sub rsp, 8
+    mov rsi, rax
     CSTRING rdi, `__bool__ should return bool, returned \x01`
     call set_type_error_with_name
-    pop rdx
-    pop rdi
+    mov rdi, [rsp + 8]
     DECREF_V rdi, rsi
+    add rsp, 16
     mov rax, -1
     leave
     ret
@@ -417,13 +394,11 @@ DEF_FUNC slot_tp_richcompare
     ; dunder_call_2 takes `other` as a payload plus its tag, not a Value.
     mov rdi, rbx
     mov rsi, r12
-    V_UNPACK rsi, rcx
     extern dunder_call_3
     extern obj_dealloc
     extern dunder_call_2
     call dunder_call_2          ; err: 0, absent or raised, goes to .rc_notimplemented
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .rc_notimplemented
 
     ; A dunder answering NotImplemented is reported the same way a missing
@@ -433,7 +408,6 @@ DEF_FUNC slot_tp_richcompare
     cmp rax, rcx
     je .rc_drop_notimpl
 
-    V_PACK rax, rdx
     pop r12
     pop rbx
     leave
@@ -466,29 +440,22 @@ SC_EXC   equ 8
 SC_FRAME equ 16             ; + 0 pushes = 16, 16-aligned
 DEF_FUNC slot_sq_contains, SC_FRAME
     DUNDER_EXC_SAVE [rbp - SC_EXC]
-    V_UNPACK rsi, rcx           ; dunder_call_2 wants (payload, tag)
     lea rdx, [rel sl_contains_name]
     call dunder_call_2          ; err: 0, absent or raised, goes to .sc_failed
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .sc_failed
 
     ; Any truthy answer means yes, as CPython has it -- __contains__ may
     ; return a list, and `1 in NB()` is then False rather than a TypeError.
     push rax
-    push rdx
-    V_PACK rax, rdx
+    sub rsp, 8
     mov rdi, rax
     call obj_is_true            ; err: its -1, with the exception, is this slot's too
-    mov rcx, rax
-    pop rdx
-    pop rax
-    push rcx
-    V_PACK rax, rdx
-    mov rdi, rax
+    mov rdi, [rsp + 8]
+    mov [rsp + 8], rax
     DECREF_V rdi, rsi
-    pop rcx
-    mov rax, rcx
+    add rsp, 8
+    pop rax
     leave
     ret
 
@@ -615,17 +582,14 @@ DEF_FUNC %1, SB_FRAME
     DUNDER_EXC_SAVE [rbp - SB_EXC]
     mov rdi, [rbp - SB_LEFT]
     mov rsi, [rbp - SB_RIGHT]
-    V_UNPACK rsi, rcx           ; dunder_call_2 wants (payload, tag)
     lea rdx, [rel %2]
     call dunder_call_2
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz %%none_or_raised
 
     lea rcx, [rel notimpl_singleton]
     cmp rax, rcx
     je %%drop_notimpl
-    V_PACK rax, rdx
     leave
     ret
 
@@ -646,16 +610,13 @@ DEF_FUNC %1, SB_FRAME
     DUNDER_EXC_SAVE [rbp - SB_EXC]
     mov rdi, [rbp - SB_RIGHT]
     mov rsi, [rbp - SB_LEFT]
-    V_UNPACK rsi, rcx
     lea rdx, [rel %4]
     call dunder_call_2
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz %%none_or_raised
     lea rcx, [rel notimpl_singleton]
     cmp rax, rcx
     je %%drop_other_notimpl
-    V_PACK rax, rdx
     leave
     ret
 %%drop_other_notimpl:
@@ -780,19 +741,16 @@ DEF_FUNC slot_binop_reflect_first, SBR_FRAME
     DUNDER_EXC_SAVE [rbp - SBR_EXC]
     mov rdi, [rbp - SBR_RIGHT]
     mov rsi, [rbp - SBR_LEFT]
-    V_UNPACK rsi, rcx
     mov rdx, [rbp - SBR_NAME]
     extern dunder_call_2
     call dunder_call_2          ; err: 0, absent or raised, goes to .sbr_none_or_raised
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .sbr_none_or_raised
 
     extern notimpl_singleton
     lea rcx, [rel notimpl_singleton]
     cmp rax, rcx
     je .sbr_drop_notimpl
-    V_PACK rax, rdx
     mov ecx, 1
     leave
     ret
@@ -867,15 +825,20 @@ DEF_BINARY_SLOT slot_nb_imatmul, sl_imatmul_name, nb_imatmul
 DEF_FUNC slot_length
     lea rsi, [rel sl_len_name]
     call dunder_call_1          ; err: 0, absent or raised, goes to .failed
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .failed
     push rax
-    push rdx
+    sub rsp, 8                  ; 16-align rsp
     mov rdi, rax
-    call obj_as_index
-    ERR_M1 .sl_raised
+    call obj_as_index           ; err: tested below after releasing __len__ return
+    push rax
+    mov rdi, [rsp + 16]
+    sub rsp, 8                  ; 16-align rsp for DECREF_V
+    DECREF_V rdi, rcx
+    add rsp, 8
+    pop rax
     add rsp, 16
+    ERR_M1 .sl_raised
     test rax, rax
     js .negative
     leave
@@ -926,8 +889,6 @@ DEF_FUNC slot_tp_setattr, STA_FRAME
     mov rsi, [rbp - STA_NAME]
     mov rdx, rbx
     lea rcx, [rel sl_setattr_name]
-    mov r8d, TAG_PTR
-    V_UNPACK rdx, r8
     call dunder_call_3          ; err: 0, absent or raised, goes to .sta_failed
     test rax, rax               ; dunder_call_3 answers with a Value; 0 is the miss
     jz .sta_failed
@@ -943,7 +904,6 @@ DEF_FUNC slot_tp_setattr, STA_FRAME
     mov rdi, [rbp - STA_SELF]
     mov rsi, [rbp - STA_NAME]
     lea rdx, [rel sl_delattr_name]
-    mov ecx, TAG_PTR
     call dunder_call_2          ; err: 0, absent or raised, goes to .sta_failed
     test rax, rax               ; dunder_call_2 answers with a Value; 0 is the miss
     jz .sta_failed
@@ -978,16 +938,11 @@ END_FUNC slot_tp_setattr
 ;; dict_ass_subscript uses.
 ;; ============================================================================
 DEF_FUNC slot_mp_subscript
-    mov rdx, rsi
-    V_UNPACK rdx, rcx
-    mov rsi, rdx
     lea rdx, [rel sl_getitem_name]
     call dunder_call_2          ; err: 0, absent or raised, goes to .failed
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .failed
     leave
-    V_PACK rax, rdx
     ret
 .failed:
     call slot_failed            ; answers 0, which is the result
@@ -1012,8 +967,6 @@ DEF_FUNC slot_mp_ass_subscript, SAS_FRAME
     mov rsi, [rbp - SAS_KEY]
     mov rdx, rbx
     lea rcx, [rel sl_setitem_name]
-    mov r8d, TAG_PTR                    ; dunder_call_3 packs arg2 with this
-    V_UNPACK rdx, r8
     call dunder_call_3          ; err: 0, absent or raised, goes to .failed
     test rax, rax               ; dunder_call_3 answers with a Value; 0 is the miss
     jz .failed
@@ -1027,7 +980,6 @@ DEF_FUNC slot_mp_ass_subscript, SAS_FRAME
 .delete:
     mov rdi, [rbp - SAS_SELF]
     mov rsi, [rbp - SAS_KEY]
-    V_UNPACK rsi, rcx
     lea rdx, [rel sl_delitem_name]
     call dunder_call_2          ; err: 0, absent or raised, goes to .failed
     test rax, rax               ; dunder_call_2 answers with a Value; 0 is the miss
@@ -1082,17 +1034,15 @@ DEF_FUNC slot_tp_iter, 8    ; + 1 push = 16, 16-aligned
     mov rdi, [rdi + PyObject.ob_type]
     lea rsi, [rel dunder_iter]
     call dunder_lookup
-    V_UNPACK rax, rdx
     pop rdi
-    test edx, edx
+    test rax, rax
     jz .sti_go                  ; absent: the ordinary path reports it
     IS_NONE rax, rcx
     je .sti_disabled
-    cmp edx, TAG_PTR
-    jne .sti_go
     push rdi
-    mov rdi, rax
-    call obj_decref
+    sub rsp, 8
+    DECREF_V rax, rdx
+    add rsp, 8
     pop rdi
 
 .sti_go:
@@ -1459,9 +1409,8 @@ DEF_FUNC type_install_slots, TIS_FRAME
     lea rdx, [rbp - TIS_OWNER]
     call dunder_lookup_owner    ; walks the MRO; returns an owned Value
     mov [rbp - TIS_FOUND], rax
-    V_UNPACK rax, rdx
     mov rbx, [rbp - TIS_ENTRY]
-    test edx, edx
+    test rax, rax
     jz .not_found               ; nothing in the MRO defines this dunder
 
     ; A dunder a BUILTIN base supplies is not a definition this class made,
@@ -1494,9 +1443,9 @@ DEF_FUNC type_install_slots, TIS_FRAME
     ; through the builtin into itself).  Apply this only when this type derives
     ; from the defining type; otherwise leave it to fail the receiver check.
     ; edx still carries the tag dunder_lookup_owner answered with.
-    cmp edx, TAG_PTR
-    jne .own_definition
     mov rax, [rbp - TIS_FOUND]
+    V_TEST_PTR rax, rdx
+    ja .own_definition
     mov rcx, [rax + PyObject.ob_type]
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
     jz .own_definition_drop

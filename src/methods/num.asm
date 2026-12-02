@@ -56,18 +56,11 @@ DEF_FUNC int_method_self_to_i64
     ; so int.bit_length(1.5) walked a float object and segfaulted -- the same
     ; shape float_self_bits was written to fix on the other side.
     mov rdi, [rdi]              ; args[0] = self, a Value
-    V_UNPACK rdi, rdx
     extern int_unwrap
     call int_unwrap
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     je .imsi_done
-    test edx, TAG_RC_BIT
-    jz .imsi_bad
-    test rdi, rdi
-    jz .imsi_bad
-    mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel int_type]
-    cmp rax, rcx
+    cmp edx, INT_KIND_GMP
     jne .imsi_bad
     call int_to_i64
     leave
@@ -77,7 +70,6 @@ DEF_FUNC int_method_self_to_i64
     leave
     ret
 .imsi_bad:
-    V_PACK rdi, rdx
     mov rsi, rdi
     CSTRING rdi, `descriptor for 'int' objects doesn't apply to a '\x01' object`
     extern set_type_error_with_name
@@ -105,22 +97,13 @@ DEF_FUNC num_self_to_mpz, 8            ; 1 pushes, so rsp is 16-aligned
     mov rbx, rsi                ; the destination mpz_t
 
     mov rdi, [rdi]              ; args[0] = self, a Value
-    V_UNPACK rdi, rdx
     extern int_unwrap
     call int_unwrap
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     je .nsm_from_si
-    test edx, TAG_RC_BIT
-    jz .nsm_bad
-    test rdi, rdi
-    jz .nsm_bad
-    mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel int_type]
-    cmp rax, rcx
+    cmp edx, INT_KIND_GMP
     jne .nsm_bad
-    cmp qword [rdi + PyIntObject.compact], 0
-    je .nsm_from_mpz
-    mov rdi, [rdi + PyIntObject.ival]
+    jmp .nsm_from_mpz
 .nsm_from_si:
     mov rsi, rdi
     mov rdi, rbx
@@ -142,7 +125,6 @@ DEF_FUNC num_self_to_mpz, 8            ; 1 pushes, so rsp is 16-aligned
     ret
 
 .nsm_bad:
-    V_PACK rdi, rdx
     mov rsi, rdi
     CSTRING rdi, `descriptor for 'int' objects doesn't apply to a '\x01' object`
     extern set_type_error_with_name
@@ -174,24 +156,13 @@ DEF_FUNC int_method_bit_length, IBL_FRAME
     ; subclass instance's own compact/mpz fields are not the wrapped int's,
     ; so I(2**70).bit_length() read compact off the wrapper and answered 0.
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     extern int_unwrap
     call int_unwrap
     mov rax, rdi
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     je .ibl_small
-    test edx, TAG_RC_BIT
-    jz .ibl_bad
-    test rax, rax
-    jz .ibl_bad
-    mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel int_type]
-    cmp rcx, rdx
-    jne .ibl_bad
-    cmp qword [rax + PyIntObject.compact], 0
+    cmp edx, INT_KIND_GMP
     je .ibl_use_mpz
-    mov rax, [rax + PyIntObject.ival]
-    jmp .ibl_small
 .ibl_bad:
     mov rsi, rax
     CSTRING rdi, `descriptor 'bit_length' for 'int' objects doesn't apply to a '\x01' object`
@@ -213,15 +184,12 @@ DEF_FUNC int_method_bit_length, IBL_FRAME
     mov esi, 2
     extern __gmpz_sizeinbase
     call __gmpz_sizeinbase wrt ..plt
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .ibl_mpz_zero:
-    xor eax, eax
-    RET_TAG_SMALLINT
+    mov rax, V_INT(0)
     leave
-    V_PACK rax, rdx
     ret
 
 .ibl_small:
@@ -239,16 +207,13 @@ DEF_FUNC int_method_bit_length, IBL_FRAME
     ; bsr finds highest set bit (0-indexed)
     bsr rax, rcx
     inc rax                     ; bit_length = highest_bit + 1
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .ibl_zero:
-    xor eax, eax
-    RET_TAG_SMALLINT
+    mov rax, V_INT(0)
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC int_method_bit_length
 
@@ -284,10 +249,9 @@ DEF_FUNC int_method_bit_count, IBC_FRAME
     call __gmpz_clear wrt ..plt
     mov rax, rbx
 
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .ibc_fail:
     xor eax, eax
@@ -306,26 +270,21 @@ DEF_FUNC int_method_conjugate
     ; (2**70+3).conjugate() answer 3, and an int subclass answer a plain int
     ; -- which is right -- for the wrong reason.
     mov rdi, [rdi]              ; args[0] = self, a Value
-    V_UNPACK rdi, rdx
     call int_unwrap
-    cmp edx, TAG_SMALLINT
-    je .icj_done
-    test edx, TAG_RC_BIT
-    jz .icj_bad
-    test rdi, rdi
-    jz .icj_bad
-    mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel int_type]
-    cmp rax, rcx
+    cmp edx, INT_KIND_I64
+    je .icj_i64
+    cmp edx, INT_KIND_GMP
     jne .icj_bad
     INCREF rdi
-.icj_done:
     mov rax, rdi
     leave
-    V_PACK rax, rdx             ; builtins return one Value
+    ret
+.icj_i64:
+    mov rax, rdi
+    V_PACK_I64 rax, rdx
+    leave
     ret
 .icj_bad:
-    V_PACK rdi, rdx
     mov rsi, rdi
     CSTRING rdi, `descriptor 'conjugate' for 'int' objects doesn't apply to a '\x01' object`
     call set_type_error_with_name
@@ -467,7 +426,6 @@ DEF_FUNC int_method_to_bytes, ITB_FRAME
     test eax, eax
     jnz .itb_kw_not_length
     mov rdi, [rbp - ITB_KWVAL]
-    V_UNPACK rdi, rdx
     extern obj_as_index
     call obj_as_index
     ERR_M1 .itb_kw_fail
@@ -533,7 +491,6 @@ DEF_FUNC int_method_to_bytes, ITB_FRAME
     ; obj_as_index, not a TAG_SMALLINT test: a length of 9 is a heap int under
     ; INT_STRESS=1, and every int is a pointer to something there.
     mov rdi, [rbx + 8]                          ; args[1] = length
-    V_UNPACK rdi, rdx
     extern obj_as_index
     call obj_as_index
     ERR_M1 .itb_fail
@@ -687,11 +644,9 @@ DEF_FUNC int_method_to_bytes, ITB_FRAME
     call __gmpz_clear wrt ..plt
 
     mov rax, [rbp - ITB_OUT]
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .itb_zero:
@@ -706,11 +661,9 @@ DEF_FUNC int_method_to_bytes, ITB_FRAME
     mov rdx, [rbp - ITB_LEN]
     call ap_memset
     mov rax, rbx
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .itb_overflow:
@@ -1047,25 +1000,18 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
     extern int_sub_new
     call int_sub_new
     push rax
-    push rdx
+    sub rsp, 8
     mov rdi, [rbp - IFB_VAL]
     DECREF_V rdi, rcx               ; int_sub_new took its own reference
-    pop rdx
+    add rsp, 8
     pop rax
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .ifb_plain:
     mov rax, [rbp - IFB_VAL]
-    mov edx, TAG_PTR
-    V_TEST_PTR rax, rcx
-    jbe .ifb_plain_done
-    xor edx, edx                    ; an immediate: it is its own Value
-    mov rdx, TAG_PTR
-.ifb_plain_done:
     pop r12
     pop rbx
     leave
@@ -1075,11 +1021,9 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
     add rsp, 32                 ; the four words parked across a keyword
 .ifb_failed:
     xor eax, eax
-    xor edx, edx
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .ifb_kw_error:
@@ -1131,14 +1075,12 @@ DEF_FUNC float_method_is_integer
     mov eax, 1
     RET_BOOL_RAX
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .fii_false:
     xor eax, eax
     RET_BOOL_RAX
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC float_method_is_integer
 
@@ -1183,8 +1125,7 @@ DEF_FUNC_BARE float_method_conjugate
     mov rdi, [rdi]              ; args[0] = self
     call float_self_bits        ; a subclass instance is a pointer, not an
                                 ; immediate: see float_self_bits
-    mov edx, TAG_FLOAT
-    V_PACK rax, rdx             ; builtins return one Value
+    V_FROM_F64 rax, rdx         ; builtins return one Value
     ret
 END_FUNC float_method_conjugate
 
@@ -1345,10 +1286,8 @@ DEF_FUNC float_method_as_integer_ratio, FIR_FRAME
     mov [r9], rbx
     mov rcx, V_INT(1)
     mov [r9 + 8], rcx
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .fir_neg_exp:
@@ -1367,10 +1306,8 @@ DEF_FUNC float_method_as_integer_ratio, FIR_FRAME
     V_PACK_I64 rcx, r10
     mov [r9], rcx
     mov [r9 + 8], rbx
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .fir_zero:
@@ -1387,10 +1324,8 @@ DEF_FUNC float_method_as_integer_ratio, FIR_FRAME
     mov [r9 + 8], rcx
 
     mov rax, rbx
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .fir_inf:
@@ -1577,11 +1512,9 @@ DEF_FUNC float_method_hex, FH_FRAME
     call ap_free
 
     pop rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .fh_zero:
@@ -1621,11 +1554,9 @@ DEF_FUNC float_method_hex, FH_FRAME
     call ap_free
 
     pop rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC float_method_hex
 
@@ -2009,8 +1940,7 @@ DEF_FUNC float_classmethod_fromhex, FFH_FRAME
     cmp rax, rcx
     jne .ffh_wrap
     mov rax, [rbp - FFH_RES]
-    mov edx, TAG_FLOAT
-    V_PACK rax, rdx                 ; before the leave: its cold path is a call
+    V_FROM_F64 rax, rdx
     pop r13
     pop r12
     pop rbx
@@ -2019,8 +1949,7 @@ DEF_FUNC float_classmethod_fromhex, FFH_FRAME
 
 .ffh_wrap:
     mov rax, [rbp - FFH_RES]
-    mov edx, TAG_FLOAT
-    V_PACK rax, rdx
+    V_FROM_F64 rax, rdx
     mov [rbp - FFH_RES], rax        ; the float as a Value, the one argument
     mov rdi, [rbp - FFH_CLS]
     lea rsi, [rbp - FFH_RES]
@@ -2141,7 +2070,6 @@ DEF_FUNC complex_method_complex
     extern obj_incref
     call obj_incref
     pop rax
-    mov edx, TAG_PTR
     leave
     ret
 END_FUNC complex_method_complex
@@ -2170,7 +2098,6 @@ DEF_FUNC complex_method_getnewargs, CMG_FRAME
     V_FROM_F64 rax, rsi
     mov [rdx + 8], rax
     mov rax, [rbp - CMG_TUP]
-    mov edx, TAG_PTR
     leave
     ret
 END_FUNC complex_method_getnewargs
@@ -2202,7 +2129,6 @@ DEF_FUNC int_method_is_integer, NII_FRAME
     mov eax, 1
     RET_BOOL_RAX
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC int_method_is_integer
 
@@ -2215,25 +2141,29 @@ DEF_FUNC int_method_as_integer_ratio, NIR_FRAME
     ; int_unwrap flattens bool and an int subclass, so True and I(5) answer
     ; with a plain int the way CPython's do.
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     extern int_unwrap
     call int_unwrap
-    V_PACK rdi, rdx
-    mov [rbp - NIR_SELF], rdi
+    cmp edx, INT_KIND_I64
+    je .nir_i64
+    mov rax, rdi
+    INCREF_V rax, rcx
+    jmp .nir_have
+.nir_i64:
+    extern val_from_i64
+    call val_from_i64
+.nir_have:
+    mov [rbp - NIR_SELF], rax
     mov edi, 2
     extern tuple_new
     call tuple_new
     mov [rbp - NIR_TUP], rax
     mov rdx, [rax + PyTupleObject.ob_item]
     mov rcx, [rbp - NIR_SELF]
-    INCREF_V rcx, rsi
     mov [rdx], rcx
     mov rcx, V_INT(1)
     mov [rdx + 8], rcx
     mov rax, [rbp - NIR_TUP]
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC int_method_as_integer_ratio
 
@@ -2242,11 +2172,15 @@ global int_method_identity
 NID_FRAME equ 16            ; + 0 pushes = 16
 DEF_FUNC int_method_identity, NID_FRAME
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     call int_unwrap
-    V_PACK rdi, rdx
+    cmp edx, INT_KIND_I64
+    je .nid_i64
     mov rax, rdi
     INCREF_V rax, rcx
+    leave
+    ret
+.nid_i64:
+    call val_from_i64
     leave
     ret
 END_FUNC int_method_identity
@@ -2258,21 +2192,24 @@ NGA_TUP   equ 16
 NGA_FRAME equ 32            ; + 0 pushes = 32
 DEF_FUNC int_method_getnewargs, NGA_FRAME
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     call int_unwrap
-    V_PACK rdi, rdx
-    mov [rbp - NGA_SELF], rdi
+    cmp edx, INT_KIND_I64
+    je .nga_i64
+    mov rax, rdi
+    INCREF_V rax, rcx
+    jmp .nga_have
+.nga_i64:
+    call val_from_i64
+.nga_have:
+    mov [rbp - NGA_SELF], rax
     mov edi, 1
     call tuple_new
     mov [rbp - NGA_TUP], rax
     mov rdx, [rax + PyTupleObject.ob_item]
     mov rcx, [rbp - NGA_SELF]
-    INCREF_V rcx, rsi
     mov [rdx], rcx
     mov rax, [rbp - NGA_TUP]
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC int_method_getnewargs
 
@@ -2291,9 +2228,7 @@ DEF_FUNC float_method_getnewargs, NGA_FRAME
     mov rcx, [rbp - NGA_SELF]
     mov [rdx], rcx
     mov rax, [rbp - NGA_TUP]
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC float_method_getnewargs
 

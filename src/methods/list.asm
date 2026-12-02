@@ -30,7 +30,6 @@ extern tuple_type
 extern none_singleton
 extern bool_true
 extern bool_false
-extern int_from_i64
 extern obj_richcompare_bool
 extern int_to_i64
 extern set_exception
@@ -66,7 +65,6 @@ DEF_FUNC list_method_append
 
     RET_NONE
     leave
-    V_PACK rax, rdx         ; builtins return one Value
     ret
 .lma_fail:
     xor eax, eax
@@ -100,7 +98,6 @@ DEF_FUNC list_method_pop, 8            ; 3 pushes, so rsp is 16-aligned
 
 .pop_idx:
     mov rdi, [rax + 8]    ; args[1]
-    V_UNPACK rdi, rdx
     call obj_as_index
     ERR_M1 .pop_fail
     mov r13, rax
@@ -182,14 +179,12 @@ DEF_FUNC list_method_insert
 
     ; Get index
     mov rdi, [rax + 8]     ; args[1] payload (16B stride)
-    V_UNPACK rdi, rdx       ; args[1]
     call obj_as_index       ; an index, so __index__ counts and a str does not
     ERR_M1 .ins_fail_pop
     mov r12, rax            ; index
 
     pop rax
-    mov r13, [rax + 16]     ; item = args[2] payload (16B stride)
-    V_UNPACK r13, r14       ; args[2]
+    mov r13, [rax + 16]     ; item = args[2] Value
 
     OBJ_LOCK rbx
     cmp qword [rbx + PyListObject.ob_item], 0
@@ -233,8 +228,7 @@ DEF_FUNC list_method_insert
 
 .ins_place:
     mov rax, [rbx + PyListObject.ob_item]
-    INCREF_VAL r13, r14
-    V_PACK r13, r14
+    INCREF_V r13, r14
     mov [rax + r12 * 8], r13
     inc qword [rbx + PyListObject.ob_size]
     OBJ_UNLOCK rbx
@@ -245,7 +239,6 @@ DEF_FUNC list_method_insert
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .ins_unlock_sorting:
     OBJ_UNLOCK rbx
@@ -283,7 +276,6 @@ DEF_FUNC list_method_reverse, 8         ; + 1 push = 16, 16-aligned
     RET_NONE
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .rev_sorting:
     OBJ_UNLOCK rbx
@@ -619,7 +611,6 @@ DEF_FUNC list_method_sort, LS_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .ls_mutated:
@@ -679,7 +670,6 @@ DEF_FUNC list_method_sort, LS_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .ls_error_return:
@@ -695,7 +685,6 @@ DEF_FUNC list_method_sort, LS_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .ls_kw_raised:
     add rsp, 16                 ; the args and nargs parked across the keywords
@@ -757,7 +746,6 @@ DEF_FUNC list_method_index, LI_FRAME
     ; Get start from args[2]
     mov rax, [rbp - LI_ARGS]
     mov rdi, [rax + 16]      ; args[2] payload
-    V_UNPACK rdi, rdx       ; args[2]
     call obj_as_slice_index
     ERR_M1 .index_error
     ; Handle negative start
@@ -776,7 +764,6 @@ DEF_FUNC list_method_index, LI_FRAME
     ; Get stop from args[3]
     mov rax, [rbp - LI_ARGS]
     mov rdi, [rax + 24]      ; args[3] payload
-    V_UNPACK rdi, rdx       ; args[3]
     call obj_as_slice_index
     ERR_M1 .index_error
     ; Handle negative stop
@@ -838,11 +825,10 @@ DEF_FUNC list_method_index, LI_FRAME
     OBJ_UNLOCK rbx
 .index_found:
     mov rdi, [rbp - LI_IDX]
-    call int_from_i64
+    call val_from_i64
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .index_error:
@@ -926,13 +912,12 @@ DEF_FUNC list_method_count, LC_FRAME
     OBJ_UNLOCK rbx
 .count_done:
     mov rdi, r14
-    call int_from_i64
+    call val_from_i64
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .count_error:
@@ -959,12 +944,10 @@ DEF_FUNC list_method_copy, 8            ; 3 pushes, so rsp is 16-aligned
     mov rdi, [rdi]          ; self
     extern list_copy
     call list_copy
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC list_method_copy
 
@@ -1032,7 +1015,6 @@ DEF_FUNC list_dunder_delitem
     extern none_singleton
     RET_NONE
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .lddi_fail:
     xor eax, eax
@@ -1061,10 +1043,8 @@ DEF_FUNC list_dunder_contains
     extern bool_false
     lea rax, [rel bool_false]
 .ldc_done:
-    mov edx, TAG_PTR
     INCREF rax
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .ldc_fail:
     xor eax, eax                ; an element's __eq__ raised
@@ -1080,9 +1060,8 @@ DEF_FUNC list_dunder_len
     mov rax, [rdi]          ; self
     mov rax, [rax + PyListObject.ob_size]
     mov rdi, rax
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC list_dunder_len
 
@@ -1179,12 +1158,10 @@ DEF_FUNC container_dunder_new, 8            ; 3 pushes, so rsp is 16-aligned
     pop rax
 
 .cdn_done:
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .cdn_error:
@@ -1284,7 +1261,6 @@ DEF_FUNC list_dunder_init, LDI_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .ldi_no_keywords:
     SET_EXC exc_TypeError_type, "list() takes no keyword arguments"
@@ -1318,7 +1294,6 @@ DEF_FUNC list_method_clear, 8        ; rsp 16-aligned at the call the macros bel
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .lcl_sorting:
     call set_list_sorting_error
@@ -1347,13 +1322,12 @@ DEF_FUNC list_method_extend, LE_FRAME
     ; Check if list is being sorted (ob_item == NULL)
     cmp qword [rbx + PyListObject.ob_item], 0
     je .extend_sorting
-    mov r12, [rdi + 8]      ; iterable payload
-    V_UNPACK r12, r13       ; args[1]
+    mov r12, [rdi + 8]      ; iterable Value
     mov [rbp - LE_SELF], rbx
 
     ; Check iterable type for fast paths
-    test r13d, TAG_RC_BIT
-    jz .extend_generic         ; non-pointer → must use generic iter
+    V_TEST_PTR r12, rax
+    ja .extend_type_error   ; a non-pointer is never iterable
 
     mov rax, [r12 + PyObject.ob_type]
     lea rcx, [rel list_type]
@@ -1391,10 +1365,7 @@ DEF_FUNC list_method_extend, LE_FRAME
 .extend_generic:
     ; get_iterator_opt, not a tp_iter read: an object with __getitem__
     ; and no __iter__ is iterable, and the slot read rejected it.
-    test r13d, TAG_RC_BIT
-    jz .extend_type_error       ; a non-pointer is never iterable
     mov rdi, r12
-    mov esi, TAG_PTR
     call get_iterator_opt
     ERR_PENDING .extend_iter_raised     ; __iter__ raised; nothing is held yet
     test rax, rax
@@ -1409,24 +1380,21 @@ DEF_FUNC list_method_extend, LE_FRAME
     test rax, rax
     jz .extend_iter_done
     mov rdi, [rbp - LE_ITER]
-    call rax                    ; tp_iternext(iter) → (payload, tag)
-    V_UNPACK rax, rdx           ; tp_iternext returns a Value
-    test edx, edx
+    call rax                    ; tp_iternext(iter) → Value or NULL (0)
+    test rax, rax
     jz .extend_iter_done        ; StopIteration
 
     ; Append item to list
     push rax
-    push rdx
+    sub rsp, 8                  ; 16-byte align
     mov rdi, [rbp - LE_SELF]
     mov rsi, rax
-    ; edx = tag (already set)
-    V_PACK rsi, rdx         ; list_append takes a Value
     call list_append
     ERR_M1 .extend_append_failed
     ; DECREF item (list_append INCREFs internally)
-    pop rsi                     ; tag
-    pop rdi                     ; payload
-    DECREF_VAL rdi, rsi
+    mov rdi, [rsp + 8]
+    DECREF_V rdi, rsi
+    add rsp, 16
     jmp .extend_iter_loop
 
 .extend_iter_done:
@@ -1434,23 +1402,17 @@ DEF_FUNC list_method_extend, LE_FRAME
     mov rdi, [rbp - LE_ITER]
     call obj_decref
 
-    ; NULL means exhausted or raised, and only the pending exception says
-    ; which: L.extend(G()) for a raising __getitem__ appended a short run and
-    ; answered None.
     EXC_RAISED_SINCE [rbp - LE_EXC], rcx, .extend_iter_raised
     jmp .extend_done            ; nothing pending: an ordinary exhaustion
 
 .extend_append_failed:
-    ; Another thread began sorting this list while the iterator ran.  The
-    ; item and the iterator are still ours.
-    pop rsi
-    pop rdi
-    DECREF_VAL rdi, rsi
+    mov rdi, [rsp + 8]
+    DECREF_V rdi, rsi
+    add rsp, 16
     mov rdi, [rbp - LE_ITER]
     call obj_decref
 .extend_iter_raised:
     xor eax, eax                ; a NULL Value, with the exception pending
-    xor edx, edx
     pop r13
     pop r12
     pop rbx
@@ -1463,29 +1425,13 @@ DEF_FUNC list_method_extend, LE_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .extend_type_error:
-    ; The METHOD's wording, which is not the opcode's: CPython says
-    ; "'int' object is not iterable" here and "Value after * must be an
-    ; iterable, not int" for the `*x` that LIST_EXTEND compiles from.  The
-    ; type comes from the TAG, because an int or a float has no ob_type.
-    extern int_type
-    extern float_type
-    lea rsi, [rel int_type]
-    cmp r13d, TAG_PTR
-    je .lme_ptr_type
-    cmp r13d, TAG_FLOAT
-    jne .lme_have_type
-    lea rsi, [rel float_type]
-    jmp .lme_have_type
-.lme_ptr_type:
-    mov rsi, [r12 + PyObject.ob_type]
-.lme_have_type:
+    mov rsi, r12
     CSTRING rdi, `'\x01' object is not iterable`
-    extern set_type_error_with_typename
-    call set_type_error_with_typename
+    extern set_type_error_with_name
+    call set_type_error_with_name
     jmp .extend_iter_raised
 .extend_sorting:
     call set_list_sorting_error
@@ -1583,7 +1529,6 @@ DEF_FUNC list_method_remove, 8            ; 5 pushes, so rsp is 16-aligned
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .lremove_error:
@@ -1638,10 +1583,8 @@ DEF_FUNC list_method_reversed, 8            ; 1 push, so rsp is 16-aligned
     call gc_track
     pop rax
 
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC list_method_reversed
 
