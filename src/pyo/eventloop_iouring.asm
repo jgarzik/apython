@@ -318,7 +318,7 @@ END_FUNC uring_submit_pending
 ;; uring_submit_timeout(AsyncTask *task, uint64_t delay_ns)
 ;; ============================================================================
 section .bss
-align 8
+alignb 8
 
 section .text
 ;; uring_submit_timeout(rdi=AsyncTask *task, rsi=uint64_t delay_ns) -> void

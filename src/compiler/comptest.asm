@@ -543,7 +543,7 @@ ct_msg_fail_len equ $ - ct_msg_fail
 
 section .bss
 ct_fail_buf: resb 32
-align 16
+alignb 16
 ct_comp:     resb Comp_size
 
 ASM_INIT

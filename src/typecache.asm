@@ -91,9 +91,9 @@ TC_LOCK_STRIDE equ 64
 %endmacro
 
 section .bss
-align 64
+alignb 64
 type_cache: resb TC_SLOTS * TC_ENTRY
-align 64
+alignb 64
 type_cache_locks: resb TC_LOCK_CNT * TC_LOCK_STRIDE
 
 section .text

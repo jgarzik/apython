@@ -135,6 +135,38 @@ def check_section(files):
                             "add `section .text` before it"))
     return bad
 
+def check_bss_align(files):
+    """`align` in section .bss emits `nop` padding instead of reserving space.
+
+    When `$ - $$` is not already aligned, NASM warns and ignores the padding.
+    Use `alignb` inside `section .bss`.
+    """
+    bad = []
+    for path in files:
+        section = 'text'
+        in_struc = False
+        for n, line in enumerate(open(path), 1):
+            code = line.split(';')[0].strip()
+            if not code:
+                continue
+            if re.match(r'^struc\b', code):
+                in_struc = True
+                continue
+            if re.match(r'^endstruc\b', code):
+                in_struc = False
+                continue
+            if in_struc:
+                continue
+            m = re.match(r'^section\s+\.(\w+)', code)
+            if m:
+                section = m.group(1)
+                continue
+            if section == 'bss' and re.match(r'^align\b', code):
+                bad.append((path, n,
+                            "`align` used inside section .bss",
+                            "use `alignb` instead: %s" % code))
+    return bad
+
 CALLEE_SAVED = ('rbx', 'r12', 'r13', 'r14', 'r15')
 
 def check_callee_saved(files):
@@ -1392,6 +1424,7 @@ def main():
     nfields = type_field_count(headers)
 
     problems = (check_field_widths(everything, fields) + check_section(everything)
+                + check_bss_align(everything)
                 + check_rel(everything) + check_markers(everything)
                 + check_exports(everything)
                 + check_frame_offsets(everything)

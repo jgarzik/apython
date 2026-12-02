@@ -587,7 +587,6 @@ DEF_FUNC_LOCAL instance_repr_inner, IR_FRAME
     test rax, rax
     jz .ir_no_dunder
     extern object_method_repr
-    extern builtin_func_type
     V_TEST_PTR rax, rdx
     ja .ir_call_dunder
     mov rcx, [rax + PyObject.ob_type]
@@ -2239,7 +2238,7 @@ section .rodata
 id_del_ignored_msg: db "Exception ignored in __del__", 10
 id_del_ignored_len equ $ - id_del_ignored_msg
 section .bss
-align 8
+alignb 8
 ;; The three names type_call resolves on every construction, memoised by
 ;; TC_NAME.  Immortal once set: the intern table never evicts.
 tc_abstract_name_obj: resq 1

@@ -454,7 +454,7 @@ at_bounds:
 at_bounds_n equ ($ - at_bounds) / 8
 
 section .bss
-align 8
+alignb 8
 at_state:    resq 1
 at_ptrs:     resq AT_SLOTS
 at_sizes:    resq AT_SLOTS

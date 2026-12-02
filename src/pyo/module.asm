@@ -948,8 +948,6 @@ module_type:
 
 section .text
 
-extern ap_malloc
-extern ap_free
 extern obj_incref
 extern obj_decref
 extern dict_new

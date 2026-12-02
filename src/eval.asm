@@ -1767,7 +1767,7 @@ opcode_table:
 ;; reads, a bare `raise` re-raises and an implicit __context__ chains to.  A
 ;; generator swaps its own in and out around each resume (PyFrame.exc_state).
 section .bss
-align 64
+alignb 64
 global main_tstate
 main_tstate: resb ThreadState_size
 

@@ -856,7 +856,6 @@ TSP_MOD   equ 48            ; the module, and then the function, while looked up
 TSP_KW    equ 56            ; the parked kw_names_pending
 TSP_FRAME equ 72            ; + 1 push = 80, 16-aligned
 extern import_module
-extern obj_incref
 extern obj_call_n
 DEF_FUNC time_strptime_func, TSP_FRAME
     push rbx

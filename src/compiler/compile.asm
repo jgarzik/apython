@@ -2119,7 +2119,6 @@ extern dict_type
 extern eval_frame
 extern frame_free
 extern frame_new
-extern obj_dealloc
 extern obj_decref
 extern none_singleton
 extern obj_incref

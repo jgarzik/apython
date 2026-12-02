@@ -20,12 +20,6 @@
 
 %include "macros.inc"
 %include "object.inc"
-
-struc SubList
-    .count:    resq 1
-    .capacity: resq 1
-    .items:    resq 1
-endstruc
 %include "value.inc"
 
 extern dict_get_mro

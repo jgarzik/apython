@@ -10,10 +10,13 @@ This guide covers all of `src/`, including `src/compiler/`. Where
 
 ## What Is Mechanically Enforced
 
-NASM is invoked with no warning flags (`-f elf64 -I src/include/ -I src/compiler/
--g -F dwarf`). It does not catch 4-byte/8-byte field mismatches, misaligned
-frames, clobbered callee-saved registers, or unchecked error returns.
-`src/compiler/lint.py` enforces these statically and runs inside `make check`.
+NASM promotes its default warnings to hard build errors via `-w+error` (plus
+`-w+label-redef -w-error=label-redef`, keeping `label-redef` non-fatal because
+NASM 2.16.01 misfires on repeated `extern` lines inside macro expansions).
+Because NASM has no type system or ABI model, it still cannot catch 4-byte/8-byte
+field mismatches, misaligned frames, clobbered callee-saved registers, or
+unchecked error returns. `src/compiler/lint.py` enforces these statically and
+runs inside `make check`.
 
 ### Tree-Wide Checks (all hand-written `.asm` files)
 
@@ -21,6 +24,7 @@ frames, clobbered callee-saved registers, or unchecked error returns.
 |------|-------|----------|
 | A `resd 1` field is read into a **32-bit** register | `check_field_widths` | error |
 | No `DEF_FUNC*` while a data section is current | `check_section` | error |
+| Use `alignb`, never `align`, inside `section .bss` | `check_bss_align` | error |
 | Every global reference is `[rel sym]`, never a bare `[sym]` | `check_rel` | error |
 | Every `END_FUNC` has a matching `DEF_FUNC*`, and vice versa | `check_markers` | error |
 | A `global X` has a definition of `X` in the same file | `check_exports` | error |
