@@ -18,7 +18,6 @@ extern builtin_func_new
 extern obj_decref
 extern obj_as_index
 extern obj_is_true
-extern int_from_i64
 extern none_singleton
 extern set_oserror
 extern set_exception
@@ -1096,8 +1095,7 @@ DEF_FUNC_LOCAL posix_spawn_common, PSC_FRAME
     ; Success: cleanup and return pid
     call .psc_cleanup_res
     movsxd rdi, dword [rbp - PSC_PID]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop r12
     pop rbx
     leave

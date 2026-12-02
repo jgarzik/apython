@@ -73,38 +73,6 @@ extern int_base_str       ; pyo/int_str.asm
 
 
 ;; ============================================================================
-
-;; ============================================================================
-;; int_from_i64(int64_t val) -> (rax=payload, edx=TAG_SMALLINT)
-;; All i64 values are SmallInt (payload = raw signed 64-bit).
-;; ============================================================================
-DEF_FUNC_BARE int_from_i64
-%ifdef INT_STRESS_BOX
-    ; Stress build (make INT_STRESS=1): box anything with |v| >= INT_STRESS_BOX
-    ; as a compact heap int, so the ordinary test suite exercises the heap-int
-    ; paths that the shrinking immediate range will make common.  Small-int
-    ; identity (`x is y`) differs from CPython in this mode by construction.
-    mov rax, rdi
-    mov rcx, rdi
-    sar rcx, 63
-    xor rax, rcx
-    sub rax, rcx
-    cmp rax, INT_STRESS_BOX
-    jb .inline
-    push rbp
-    mov rbp, rsp
-    call int_new_compact
-    mov edx, TAG_PTR
-    leave
-    ret
-.inline:
-%endif
-    mov rax, rdi
-    RET_TAG_SMALLINT
-    ret
-END_FUNC int_from_i64
-
-;; ============================================================================
 ;; int_promote_mpz(rdi: PyIntObject*) -> void
 ;;
 ;; Give a compact integer a real mpz_t, in place.  Idempotent in practice

@@ -61,7 +61,6 @@ extern exc_KeyError_type
 extern dict_type
 extern obj_is_true
 extern obj_getattr_opt
-extern int_from_i64
 extern str_concat
 
 ; The path search, src/import_find.asm
@@ -165,8 +164,7 @@ DEF_FUNC import_resolve_relative, IRR_FRAME
     jz .irr_fallback
     mov rbx, rax                ; owned _resolve_relative fn
     mov rdi, [rbp - IRR_LEVEL]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - IRR_ARG2], rax
     mov rcx, [rbp - IRR_GLOBS]
     mov [rbp - IRR_ARG1], rcx

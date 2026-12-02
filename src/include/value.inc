@@ -77,6 +77,7 @@ extern v_int_bias
 extern v_mask48
 extern v_sleep_lo
 extern v_iowait_lo
+extern val_from_i64
 extern val_from_i64_p
 extern val_pack_cold
 extern val_unpack_cold

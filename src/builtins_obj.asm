@@ -12,7 +12,6 @@
 ; External symbols used
 extern dict_get
 extern get_iterator_opt
-extern int_from_i64
 extern int_add
 extern ap_malloc
 extern ap_free
@@ -80,16 +79,14 @@ DEF_FUNC builtin_id
     mov rdi, [rdi]                     ; args[0]
     jae .id_smallint
 
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .id_smallint:
     V_TO_I64 rdi
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .id_error:
@@ -114,9 +111,8 @@ DEF_FUNC builtin_hash_fn
     call obj_hash               ; -1, pending, for an unhashable type
     ERR_M1 .hash_raised
     mov rdi, rax
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .hash_raised:
     xor eax, eax

@@ -27,7 +27,6 @@ extern str_type
 extern tuple_new
 extern dict_new
 extern dict_set_str
-extern int_from_i64
 extern set_new_of_type
 extern set_reserve
 extern set_add
@@ -999,8 +998,7 @@ DEF_FUNC sys_current_exceptions_fn, SCE_FRAME
     add rax, [rbp - SCE_BUF]
     mov r12, rax                ; entry ptr
     mov rdi, [r12]              ; ts_ident
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - SCE_KEY], rax
     mov rdi, [rbp - SCE_DICT]
     mov rsi, [rbp - SCE_KEY]

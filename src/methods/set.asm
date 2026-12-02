@@ -21,7 +21,6 @@ extern exc_TypeError_type
 extern exc_KeyError_type
 extern set_type
 extern frozenset_hash
-extern int_from_i64
 extern tuple_type_call
 extern obj_dealloc
 
@@ -1865,9 +1864,8 @@ DEF_FUNC frozenset_dunder_hash
     ; adding v_int_bias to one lands in the float range.  int_from_i64 boxes
     ; it when it has to, which is what builtin_hash_fn does.
     mov rdi, rax
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx
     ret
 .fdh_error:
     SET_EXC exc_TypeError_type, "__hash__() takes no arguments"

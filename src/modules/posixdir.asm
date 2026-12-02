@@ -48,7 +48,6 @@ extern dict_set
 extern dict_new
 extern dict_add_builtin_func
 extern exc_TypeError_type
-extern int_from_i64
 extern list_append
 extern list_new
 extern method_new
@@ -545,8 +544,7 @@ END_FUNC direntry_m_is_junction
 DEF_FUNC direntry_m_inode
     mov rdi, [rdi]
     mov rdi, [rdi + PyDirEntryObject.de_ino]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 END_FUNC direntry_m_inode

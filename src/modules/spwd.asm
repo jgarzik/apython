@@ -19,7 +19,6 @@ extern dict_set_str
 extern exc_KeyError_type
 extern exc_TypeError_type
 extern exc_ValueError_type
-extern int_from_i64
 extern list_append
 extern list_new
 extern module_new
@@ -107,56 +106,49 @@ DEF_FUNC_LOCAL spwd_mkspent, MKS_FRAME
 
     ; fields 2..8: sp_lstchg, sp_min, sp_max, sp_warn, sp_inact, sp_expire, sp_flag
     mov rdi, [r12 + SPWD_LSTCHG]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdi, rbx
     mov esi, 2
     mov rdx, rax
     call structseq_set
 
     mov rdi, [r12 + SPWD_MIN]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdi, rbx
     mov esi, 3
     mov rdx, rax
     call structseq_set
 
     mov rdi, [r12 + SPWD_MAX]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdi, rbx
     mov esi, 4
     mov rdx, rax
     call structseq_set
 
     mov rdi, [r12 + SPWD_WARN]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdi, rbx
     mov esi, 5
     mov rdx, rax
     call structseq_set
 
     mov rdi, [r12 + SPWD_INACT]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdi, rbx
     mov esi, 6
     mov rdx, rax
     call structseq_set
 
     mov rdi, [r12 + SPWD_EXPIRE]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdi, rbx
     mov esi, 7
     mov rdx, rax
     call structseq_set
 
     mov rdi, [r12 + SPWD_FLAG]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdi, rbx
     mov esi, 8
     mov rdx, rax

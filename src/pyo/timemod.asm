@@ -28,7 +28,6 @@ extern structseq_repr
 extern structseq_getattr
 extern str_type
 extern structseq_init_type
-extern int_from_i64
 extern str_new_heap
 extern tuple_type
 extern obj_as_index
@@ -55,9 +54,7 @@ TAI_FRAME equ 32            ; + 0 pushes = 32
 DEF_FUNC_LOCAL tm_add_int, TAI_FRAME
     mov [rbp - TAI_VAL], rdi
     mov [rbp - TAI_NAME], rsi
-    extern int_from_i64
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - TAI_OBJ], rax
     mov rdi, [rbp - TAI_NAME]
     call str_from_cstr_heap
@@ -107,8 +104,7 @@ extern daylight
     mov eax, [rdi + %2]
     add eax, %3
     movsxd rdi, eax
-    call int_from_i64
-    V_PACK rax, rdx             ; it hands back a (payload, tag) pair
+    call val_from_i64
     mov rdx, rax
     mov rdi, [rbp - TFS_OBJ]
     mov esi, %1
@@ -172,7 +168,6 @@ DEF_FUNC time_process_time_func, 16
 
     call float_from_f64
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .pt_error:
@@ -203,7 +198,6 @@ DEF_FUNC time_monotonic_func, 16
 
     call float_from_f64
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .mono_error:
@@ -238,7 +232,6 @@ DEF_FUNC time_perf_counter_func, 16
 
     call float_from_f64
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .perf_error:
@@ -274,9 +267,8 @@ DEF_FUNC %1, 16
     imul rax, rcx
     add rax, [rbp - TS_NSEC]
     mov rdi, rax
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx         ; builtins return one Value
     ret
 
 %%bad:
@@ -308,7 +300,6 @@ DEF_CLOCK_NS time_process_time_ns_func, CLOCK_PROCESS_CPUTIME_ID, "process_time_
 ;; ============================================================================
 TCG_TS    equ 16            ; struct timespec: tv_sec, tv_nsec
 TCG_FRAME equ 24            ; + 1 push = 32, 16-aligned
-extern int_from_i64
 DEF_FUNC time_clock_gettime_func, TCG_FRAME
     push rbx
     test rsi, rsi
@@ -372,8 +363,7 @@ DEF_FUNC time_clock_gettime_ns_func, TCG_FRAME
     imul rax, rcx
     add rax, [rbp - TCG_TS + 8]
     mov rdi, rax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop rbx
     leave
     ret
@@ -624,7 +614,6 @@ DEF_FUNC time_get_clock_info_func, TCI_FRAME
     ; and not the representation is what a reader should have to follow.
     movsd xmm0, [rel tci_resolution]
     call float_from_f64
-    V_PACK rax, rdx
     mov [rbp - TCI_TMP], rax
     mov rdi, r12
     lea rsi, [rel tci_f_res]
@@ -699,7 +688,6 @@ DEF_FUNC time_time_func, 16
 
     call float_from_f64
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .time_error:
@@ -1514,8 +1502,7 @@ DEF_FUNC_LOCAL time_fill_struct, TFS_FRAME
     mov eax, [rdi + TM_YEAR]
     add eax, 1900
     movsxd rdi, eax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdx, rax
     mov rdi, [rbp - TFS_OBJ]
     xor esi, esi
@@ -1535,8 +1522,7 @@ DEF_FUNC_LOCAL time_fill_struct, TFS_FRAME
     mov ecx, 7
     idiv ecx
     movsxd rdi, edx
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdx, rax
     mov rdi, [rbp - TFS_OBJ]
     mov esi, 6
@@ -1564,8 +1550,7 @@ DEF_FUNC_LOCAL time_fill_struct, TFS_FRAME
 
     mov rdi, [rbp - TFS_TM]
     mov rdi, [rdi + TM_GMTOFF]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdx, rax
     mov rdi, [rbp - TFS_OBJ]
     mov esi, 10
@@ -1761,7 +1746,6 @@ DEF_FUNC time_mktime_func, TMK_FRAME
     cvtsi2sd xmm0, rax
     call float_from_f64
     leave
-    V_PACK rax, rdx
     ret
 .tmk_range:
     FAIL exc_OverflowError_type, "mktime argument out of range", .tmk_failed

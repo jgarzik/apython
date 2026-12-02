@@ -28,7 +28,6 @@ extern dict_set
 extern module_new
 extern str_from_cstr_heap
 extern obj_decref
-extern int_from_i64
 extern builtin_func_new
 extern bytes_new
 extern bytes_from_data
@@ -366,9 +365,8 @@ DEF_FUNC zc_crc32, ZK_FRAME
 .zk_return:
     mov rdi, rax
     mov edi, edi                    ; uLong in, an unsigned 32-bit answer out
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx
     ret
 .zk_type:
     lea rdi, [rel zc_e_notbytes]
@@ -410,9 +408,8 @@ DEF_FUNC zc_adler32, ZK_FRAME
     call adler32 wrt ..plt
     mov rdi, rax
     mov edi, edi                    ; zero-extend: same as and 0xffffffff
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx
     ret
 .za_type:
     lea rdi, [rel zc_e_notbytes]
@@ -528,11 +525,10 @@ DEF_FUNC zc_stream_new, ZN_FRAME
     test rax, rax
     jl .zn_table_failed
     mov rdi, rax
-    call int_from_i64
+    call val_from_i64
     mov rsp, r12
     pop r12
     leave
-    V_PACK rax, rdx
     ret
 
 .zn_init_failed:
@@ -1460,12 +1456,11 @@ DEF_FUNC zc_stream_copy, ZCP_FRAME
     test rax, rax
     jl .zcp_oom_end
     mov rdi, rax
-    call int_from_i64
+    call val_from_i64
     mov rsp, r12
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .zcp_zerr:

@@ -44,7 +44,6 @@ extern tuple_new
 extern list_new
 extern list_append
 extern obj_decref
-extern int_from_i64
 extern none_singleton
 extern obj_dealloc
 
@@ -67,8 +66,7 @@ section .text
 ;; ar_int(rdi = value) -> rax = the Value for it
 ;; ============================================================================
 DEF_FUNC_LOCAL ar_int
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 END_FUNC ar_int
@@ -602,9 +600,7 @@ DEF_FUNC ar_typeignores, ATI2_FRAME
     push rax
     push rcx
     mov rdi, rdx
-    extern int_from_i64
-    call int_from_i64
-    V_PACK rax, rdx             ; a tuple slot holds a Value, not a payload
+    call val_from_i64
     pop rcx
     pop rdx
     mov rdx, [r12 + PyTupleObject.ob_item]

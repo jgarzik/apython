@@ -9,7 +9,6 @@
 ; --- objects ---
 extern obj_decref
 extern obj_dealloc
-extern int_from_i64
 extern int_to_i64
 extern int_is_integer
 extern str_from_cstr_heap
@@ -892,8 +891,7 @@ DEF_FUNC oserror_build, RO_FRAME
     mov [rbp - RO_ARGS + 24], rdx   ; args[3] = winerror; overwritten below
     mov [rbp - RO_ARGS + 32], rdx   ; args[4] = filename2, or NULL
     push rdi
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - RO_ARGS], rax        ; args[0] = errno
     pop rdi
     extern strerror

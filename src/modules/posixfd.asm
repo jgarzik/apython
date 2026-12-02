@@ -22,7 +22,6 @@ section .text
 
 extern posix_int_arg
 extern posix_path_arg
-extern int_from_i64
 extern int_is_integer
 extern obj_decref
 extern set_oserror_owned
@@ -327,8 +326,7 @@ END_FUNC posix_flock
 %macro STATVFS_FIELD 2                  ; %1 = field idx, %2 = struct offset
     mov rbx, [rbp - PSVR_BUF]
     mov rdi, [rbx + %2]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdx, rax
     mov rdi, [rbp - PSVR_OBJ]
     mov esi, %1

@@ -45,7 +45,6 @@ extern gil_drop
 extern gil_take
 extern gil_threaded
 extern int_fits_i64
-extern int_from_i64
 extern int_is_integer
 extern list_append
 extern list_new
@@ -198,8 +197,7 @@ DEF_FUNC_LOCAL dbm_set_from_errno, DSE_FRAME
     mov qword [rbp - DSE_NARGS], 3
 .no_fn:
     movsxd rdi, dword [rbp - DSE_ERRNO]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - DSE_A0], rax
 
     mov edi, dword [rbp - DSE_ERRNO]
@@ -1055,8 +1053,7 @@ DEF_FUNC_LOCAL dbm_m_len
     call dbm_length
     ERR_M1 .fail
     mov rdi, rax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 .fail:

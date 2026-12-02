@@ -112,7 +112,6 @@ extern nextafter
 extern modf
 extern int_is_integer
 extern int_unwrap
-extern int_from_i64
 extern int_shrink
 extern int_promote_mpz
 extern int_dealloc
@@ -395,7 +394,6 @@ DEF_FUNC math_ret_1, MR1_FRAME
     movsd xmm0, [rbp - MR1_R]
     call float_from_f64
     leave
-    V_PACK rax, rdx
     ret
 
 .mr1_domain:
@@ -451,7 +449,6 @@ DEF_FUNC math_ret_2, MR2_FRAME
     movsd xmm0, [rbp - MR2_R]
     call float_from_f64
     leave
-    V_PACK rax, rdx
     ret
 
 .mr2_domain:
@@ -638,9 +635,8 @@ DEF_FUNC math_%1, MRD_FRAME
 %%as_smallint:
     ; int_from_i64, not V_PACK: a flattened ival outside +-2^50 has to be
     ; boxed, and V_PACK would box it and then INCREF_V would count it twice.
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx
     ret
 
 %%try_dunder:
@@ -677,7 +673,6 @@ DEF_FUNC math_%1, MRD_FRAME
     and rsp, -16
     call %2 wrt ..plt
     call float_from_f64
-    V_PACK rax, rdx
     mov rdi, rax
     call float_int              ; == PyLong_FromDouble, wording included
     leave
@@ -734,9 +729,8 @@ DEF_FUNC math_trunc, MTR_FRAME
     V_PACK rax, rdx
     ret
 .mtr_as_smallint:
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx
     ret
 
 .mtr_dunder:
@@ -762,7 +756,6 @@ DEF_FUNC math_trunc, MTR_FRAME
     and rsp, -16
     call trunc wrt ..plt
     call float_from_f64
-    V_PACK rax, rdx
     mov rdi, rax
     call float_int            ; err: the 0 is this function's own answer
     leave
@@ -830,13 +823,11 @@ DEF_FUNC math_modf, MMF_FRAME
     mov [rbp - MMF_TUP], rax
     movsd xmm0, [rbp - MMF_X]
     call float_from_f64
-    V_PACK rax, rdx
     mov rcx, [rbp - MMF_TUP]
     mov rdx, [rcx + PyTupleObject.ob_item]
     mov [rdx], rax
     movsd xmm0, [rbp - MMF_INT]
     call float_from_f64
-    V_PACK rax, rdx
     mov rcx, [rbp - MMF_TUP]
     mov rdx, [rcx + PyTupleObject.ob_item]
     mov [rdx + 8], rax
@@ -1494,7 +1485,6 @@ DEF_FUNC math_ulp, MUL_FRAME
     subsd xmm0, [rbp - MUL_X]
     call float_from_f64
     leave
-    V_PACK rax, rdx
     ret
 .mul_top:
     movsd xmm0, [rbp - MUL_X]
@@ -1508,12 +1498,10 @@ DEF_FUNC math_ulp, MUL_FRAME
     subsd xmm0, xmm1
     call float_from_f64
     leave
-    V_PACK rax, rdx
     ret
 .mul_self:
     call float_from_f64
     leave
-    V_PACK rax, rdx
     ret
 .mul_type:
     mov rsi, [rbp - MUL_OBJ]
@@ -1994,7 +1982,6 @@ DEF_FUNC math_dist, MDS_FRAME
     movsd xmm0, [rbp - MDS_FRAME]
     subsd xmm0, xmm1
     call float_from_f64
-    V_PACK rax, rdx
     mov rcx, [rbp - MDS_I]
     mov rdx, [rbp - MDS_BUF]
     mov [rdx + rcx*8], rax
@@ -2020,7 +2007,6 @@ DEF_FUNC math_dist, MDS_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .mds_release:
@@ -2205,7 +2191,6 @@ DEF_FUNC_BARE math_%1_big
     sub rsp, 8
     call float_from_f64
     add rsp, 8
-    V_PACK rax, rdx
     ret
 %%fail:
     xor eax, eax
@@ -2298,7 +2283,6 @@ DEF_FUNC math_log, MLG_FRAME
     divsd xmm0, xmm1
     call float_from_f64
     leave
-    V_PACK rax, rdx
     ret
 
 .mlg_zerodiv:
@@ -2315,7 +2299,6 @@ DEF_FUNC math_log, MLG_FRAME
     jz .mlg_one_plain
     call float_from_f64
     leave
-    V_PACK rax, rdx
     ret
 .mlg_one_plain:
     mov rdi, [rbp - MLG_ARGS]
@@ -2474,15 +2457,13 @@ DEF_FUNC math_frexp, MFR_FRAME
     mov [rbp - MFR_TUP], rax
     movsd xmm0, [rbp - MFR_M]
     call float_from_f64
-    V_PACK rax, rdx
     mov rcx, [rbp - MFR_TUP]
     mov rdx, [rcx + PyTupleObject.ob_item]
     mov [rdx], rax
     ; A 32-bit field read into a 32-bit register, which zero-extends -- a
     ; 64-bit read here would OR in whatever sits above it.
     movsxd rdi, dword [rbp - MFR_E]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbp - MFR_TUP]
     mov rdx, [rcx + PyTupleObject.ob_item]
     mov [rdx + 8], rax
@@ -2659,7 +2640,6 @@ DEF_FUNC math_fsum, FSM_FRAME
     movsd xmm0, [rbp - FSM_X]
     call float_from_f64
     leave
-    V_PACK rax, rdx
     ret
 
 .fsm_intermediate:
@@ -2753,7 +2733,6 @@ DEF_FUNC math_hypot, MHY_FRAME
     call hypot wrt ..plt
     call float_from_f64
     leave
-    V_PACK rax, rdx
     ret
 
 .mhy_general:
@@ -2816,21 +2795,18 @@ DEF_FUNC math_hypot, MHY_FRAME
     mulsd xmm0, [rbp - MHY_MAX]
     call float_from_f64
     leave
-    V_PACK rax, rdx
     ret
 
 .mhy_zero:
     movsd xmm0, [rbp - MHY_MAX]
     call float_from_f64
     leave
-    V_PACK rax, rdx
     ret
 
 .mhy_infinite:
     movsd xmm0, [rel mm_inf]
     call float_from_f64
     leave
-    V_PACK rax, rdx
     ret
 
 .mhy_type_i:

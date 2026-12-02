@@ -35,7 +35,6 @@ extern obj_incref
 extern bytes_new
 extern bytes_type
 extern str_from_cstr_heap
-extern int_from_i64
 extern none_singleton
 extern bool_true
 extern bool_false

@@ -38,7 +38,6 @@ extern getset_descr_new
 extern instance_getattr
 extern instance_setattr
 extern int_fits_i64
-extern int_from_i64
 extern int_is_integer
 extern int_type
 extern math_bind_kw_named
@@ -950,20 +949,17 @@ DEF_FUNC_LOCAL lru_m_cache_info, LCI_FRAME
     OBJ_UNLOCK rbx
 
     pop rdi
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - LCI_A0], rax
 
     pop rdi
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - LCI_A1], rax
 
     pop rdi
     test rdi, rdi
     js .maxsz_is_none
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - LCI_A2], rax
     jmp .do_curr
 .maxsz_is_none:
@@ -973,8 +969,7 @@ DEF_FUNC_LOCAL lru_m_cache_info, LCI_FRAME
 
 .do_curr:
     pop rdi
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - LCI_A3], rax
 
     mov rdi, [rbx + PyLruCacheObject.lc_info_type]

@@ -196,7 +196,6 @@ DEF_FUNC_LOCAL stat_normal_inv_cdf_fn, NIC_FRAME
     addsd xmm0, [rbp - NIC_MU]
 .ret_nan:
     call float_from_f64
-    V_PACK rax, rdx
     leave
     ret
 

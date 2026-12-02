@@ -23,7 +23,6 @@ extern exc_OverflowError_type
 extern exc_TypeError_type
 extern exc_ValueError_type
 extern int_fits_i64
-extern int_from_i64
 extern int_to_i64
 extern list_type
 extern math_bind_kw_named
@@ -164,8 +163,7 @@ DEF_FUNC_LOCAL bs_getitem, BGI_FRAME
     push r8
     sub rsp, 8
     mov rdi, [rbp - BGI_MID]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - BGI_IDX], rax
     add rsp, 8
     pop r8
@@ -495,8 +493,7 @@ DEF_FUNC_LOCAL bs_bisect_common, BBC_FRAME
     call bs_search
     ERR_M1 .fail
     mov rdi, rax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 .fail:
@@ -582,8 +579,7 @@ DEF_FUNC_LOCAL bs_insort_common, BIC_FRAME
     mov [rbp - BIC_METH], rax
 
     mov rdi, [rbp - BIC_IDX]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - BIC_ARG0], rax
     mov rax, [rbp - BIC_OUT1]
     mov [rbp - BIC_ARG1], rax

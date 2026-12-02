@@ -37,7 +37,6 @@ extern builtin_func_new
 extern bytes_new
 extern bytes_type
 extern float_from_f64
-extern int_from_i64
 extern obj_as_index
 extern exc_TypeError_type
 extern exc_ValueError_type
@@ -187,8 +186,7 @@ DEF_FUNC rc_new, RN_FRAME
     mov [rdx + rcx*8], rbx
     RT_UNLOCK_GATED rc_handle_lock
     mov rdi, rcx
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop rbx
     leave
     ret
@@ -403,8 +401,7 @@ DEF_FUNC rc_genrand_fn
     mov rdi, rax
     call rc_genrand
     mov edi, eax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
 .rgf_fail:
     leave
     ret
@@ -445,7 +442,6 @@ DEF_FUNC rc_random, RR_FRAME
     addsd xmm0, xmm1
     mulsd xmm0, [rel rc_inv_2_53]
     call float_from_f64
-    V_PACK rax, rdx
 .rr_fail:
     pop rbx
     leave
@@ -497,15 +493,13 @@ DEF_FUNC rc_bits, RI_FRAME
     add ecx, 32
     shr eax, cl
     mov edi, eax
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx
     ret
 .ri_zero:
     xor edi, edi
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx
     ret
 .ri_negative:
     FAIL exc_ValueError_type, "number of bits must be non-negative", .ri_fail

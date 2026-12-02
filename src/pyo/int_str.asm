@@ -19,7 +19,6 @@
 extern ap_malloc
 extern ap_free
 extern str_from_cstr
-extern int_from_i64
 extern int_new_compact
 extern int_alloc_raw
 extern int_unwrap

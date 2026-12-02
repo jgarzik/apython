@@ -45,7 +45,6 @@ extern exc_TypeError_type
 extern exc_ValueError_type
 extern exc_KeyError_type
 extern set_exception
-extern int_from_i64
 extern obj_incref
 extern float_from_f64
 extern udp_category_starts
@@ -297,8 +296,7 @@ DEF_FUNC unicodedata_decimal, UDD_FRAME
     cmp eax, -1
     je .udd_none
     movsxd rdi, eax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 
@@ -450,8 +448,7 @@ DEF_FUNC unicodedata_%1
     mov rsi, [rel %2_count]
     call udp_run_lookup
     movsxd rdi, eax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 .udip_type:
@@ -502,8 +499,7 @@ DEF_FUNC unicodedata_digit, UDG_FRAME
     test rax, rax
     jz .udg_none
     movsxd rdi, dword [rax + 4]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 .udg_none:
@@ -564,7 +560,6 @@ DEF_FUNC unicodedata_numeric, UDNM_FRAME
     cvtsi2sd xmm1, qword [rax + 16]
     divsd xmm0, xmm1
     call float_from_f64         ; the double is in xmm0, and it answers a PAIR
-    V_PACK rax, rdx             ; without which the bits come back as a Value
     leave                       ; 2**48 out -- the shape CLAUDE.md names
     ret
 .udnm_none:

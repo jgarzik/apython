@@ -53,7 +53,6 @@ extern str_concat
 extern str_type
 extern type_type
 extern builtin_func_new
-extern int_from_i64
 extern obj_as_index
 extern set_exception
 extern exc_new
@@ -400,8 +399,7 @@ DEF_FUNC tc_start, TS_FRAME
     jne .ts_failed
 
     mov rdi, [rbp - TS_TID]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop r12
     pop rbx
     leave
@@ -446,8 +444,7 @@ END_FUNC thread_running_reset
 DEF_FUNC tc_get_ident
     call pthread_self
     mov rdi, rax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 END_FUNC tc_get_ident
@@ -459,8 +456,7 @@ DEF_FUNC tc_get_native_id
     mov eax, SYS_gettid
     syscall
     mov rdi, rax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 END_FUNC tc_get_native_id
@@ -470,8 +466,7 @@ END_FUNC tc_get_native_id
 ;; ============================================================================
 DEF_FUNC tc_count
     mov rdi, [rel tc_running]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 END_FUNC tc_count
@@ -488,8 +483,7 @@ DEF_FUNC tc_set_stack_size, SSS_FRAME
     ERR_M1 .fail
     mov rdi, [rel tc_stack_size]
     mov [rel tc_stack_size], rax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 .fail:
@@ -552,8 +546,7 @@ DEF_FUNC tc_lock_new, LN_FRAME
     mov edx, 1                  ; one holder at a time
     call sem_init
     mov rdi, rbx
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop rbx
     leave
     ret
@@ -816,8 +809,7 @@ END_FUNC thread_info_version
 ;; ============================================================================
 DEF_FUNC tc_get_interval
     mov rdi, [rel gil_interval_ns]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 END_FUNC tc_get_interval

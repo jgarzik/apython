@@ -22,7 +22,6 @@ extern sys_setsid
 extern sys_close_range
 extern sys_pidfd_open
 extern sys_wait4
-extern int_from_i64
 extern tuple_new
 extern bool_true
 extern bool_false
@@ -1146,15 +1145,13 @@ DEF_FUNC posix_waitpid, PWP_FRAME   ; lint: pushes=1 -- see PWP_FRAME above
     test rax, rax
     jz .pwp_fail
     mov [rbp - PWP_TUP], rax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbp - PWP_TUP]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx], rax
     mov edi, [rbp - PWP_STATUS]
     movsxd rdi, edi
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbp - PWP_TUP]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx + 8], rax
@@ -1204,8 +1201,7 @@ END_FUNC %1
 ; would push a second rbp that nothing ever pops.
 pw_ret_int:
     mov rdi, rax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov edx, TAG_PTR
     leave
     ret
@@ -1396,13 +1392,11 @@ DEF_FUNC posix_prlimit, PRL_FRAME
     jz .prl_failed_nomem
     mov rbx, rax
     mov rdi, [rbp - PRL_OLD]
-    call int_from_i64
-    V_PACK rax, rdx                     ; a (payload, tag) pair, not a Value
+    call val_from_i64
     mov rcx, [rbx + PyTupleObject.ob_item]
     mov [rcx], rax
     mov rdi, [rbp - PRL_OLD + 8]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbx + PyTupleObject.ob_item]
     mov [rcx + 8], rax
     mov rax, rbx
@@ -1487,8 +1481,7 @@ DEF_FUNC posix_getrusage, GRU_FRAME
 .gru_long_loop:
     lea rcx, [rbp - GRU_BUF]
     mov rdi, [rcx + r12*8 + 16]         ; field i sits at 32 + (i-2)*8
-    call int_from_i64
-    V_PACK rax, rdx                     ; a (payload, tag) pair, not a Value
+    call val_from_i64
     mov rcx, [rbp - GRU_TUP]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx + r12*8], rax
@@ -1633,8 +1626,7 @@ DEF_FUNC posix_pidfd_open, PFO_FRAME
     call sys_pidfd_open
     POSIX_CHECK_RET rax, 0, .pfo_fail
     mov rdi, rax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop r12
     pop rbx
     leave

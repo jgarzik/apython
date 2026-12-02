@@ -41,7 +41,6 @@ extern dict_new
 extern frame_fast_to_locals
 extern str_from_cstr_heap
 extern ap_strcmp
-extern int_from_i64
 extern none_singleton
 extern bool_true
 extern bool_false
@@ -926,9 +925,7 @@ DEF_FUNC sys_current_frames_func, SCF_FRAME
     mov [rbp - SCF_VIEW], rax
 
     mov rdi, [rbx + ThreadState.ts_ident]
-    extern int_from_i64
-    call int_from_i64
-    V_PACK rax, rdx             ; an immediate int is its own Value
+    call val_from_i64
     mov [rbp - SCF_KEY], rax
 
     mov rdi, [rbp - SCF_DICT]
@@ -980,8 +977,7 @@ DEF_FUNC sys_getframemodulename_func, SGM_FRAME
 .sgm_have_depth:
     mov rbx, rcx
     mov rdi, rbx
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     push rax
     sub rsp, 8
     CSTRING rdi, "sys._getframemodulename"
@@ -1216,18 +1212,16 @@ DEF_FUNC frameobj_getattr, FOG_FRAME
     call frameobj_refresh_pos
     mov rax, [rbp - FOG_SELF]
     mov rdi, [rax + PyFrameObject.f_lineno]
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx
     ret
 .fog_lasti:
     mov rdi, [rbp - FOG_SELF]
     call frameobj_refresh_pos
     mov rax, [rbp - FOG_SELF]
     mov rdi, [rax + PyFrameObject.f_lasti]
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC frameobj_getattr
 

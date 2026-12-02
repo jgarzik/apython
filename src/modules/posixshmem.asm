@@ -23,7 +23,6 @@ extern gil_drop
 extern gil_take
 extern gil_threaded
 extern int_fits_i64
-extern int_from_i64
 extern int_is_integer
 extern math_bind_kw_named
 extern module_new
@@ -230,8 +229,7 @@ DEF_FUNC_LOCAL psh_shm_open, PSO_FRAME
 
 .open_ok:
     movsxd rdi, dword [rbp - PSO_FD]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop rbx
     leave
     ret

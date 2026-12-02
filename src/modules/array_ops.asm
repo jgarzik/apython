@@ -29,7 +29,6 @@ extern obj_decref
 extern obj_incref
 extern obj_as_index
 extern obj_as_slice_index
-extern int_from_i64
 extern obj_richcompare_bool
 extern binop_is_count
 extern seq_repeat_count
@@ -1573,8 +1572,7 @@ DEF_FUNC array_m_index, AMX_FRAME
 
 .amidx_found:
     mov rdi, [rbp - AMX_IDX]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop rbx
     leave
     ret
@@ -1646,8 +1644,7 @@ DEF_FUNC array_m_count, AMCN_FRAME
 .amcnt_unlock_done:
     OBJ_UNLOCK rbx
     mov rdi, [rbp - AMCN_CNT]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop rbx
     leave
     ret

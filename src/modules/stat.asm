@@ -19,7 +19,6 @@ extern dict_set_str
 extern exc_OverflowError_type
 extern exc_TypeError_type
 extern int_fits_i64
-extern int_from_i64
 extern int_to_i64
 extern module_new
 extern obj_as_index
@@ -197,8 +196,7 @@ DEF_FUNC_LOCAL st_s_imode
     jz .fail
     and eax, S_IMODE_MSK
     mov rdi, rax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 .fail:
@@ -216,8 +214,7 @@ DEF_FUNC_LOCAL st_s_ifmt
     jz .fail
     and eax, S_IFMT_MASK
     mov rdi, rax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 .fail:
@@ -412,8 +409,7 @@ DEF_FUNC stat_module_create, SMC_FRAME
     call str_from_cstr_heap
     mov [rbp - SMC_KEY], rax
     mov rdi, [rbx + 8]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - SMC_VAL], rax
     mov rdi, r12
     mov rsi, [rbp - SMC_KEY]

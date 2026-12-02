@@ -21,7 +21,6 @@ extern bool_true
 
 extern exc_ValueError_type
 
-extern int_from_i64
 
 extern int_to_i64
 
@@ -80,9 +79,8 @@ DEF_FUNC tuple_dunder_len
     REQUIRE_SELF tuple_type, "__len__"
     mov rax, [rdi]          ; self
     mov rdi, [rax + PyTupleObject.ob_size]
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC tuple_dunder_len
 
@@ -231,13 +229,12 @@ DEF_FUNC tuple_method_index, 16
 
 .tindex_found:
     mov rdi, r14
-    call int_from_i64
+    call val_from_i64
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .tindex_not_found:
@@ -299,12 +296,11 @@ DEF_FUNC tuple_method_count, TCT_FRAME
 
 .tcount_done:
     mov rdi, [rbp - TCT_COUNT]
-    call int_from_i64
+    call val_from_i64
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .tcount_error:

@@ -27,7 +27,6 @@ extern exc_TypeError_type
 extern exc_ValueError_type
 extern get_iterator
 extern import_module
-extern int_from_i64
 extern list_append
 extern list_method_insert
 extern list_new
@@ -1051,8 +1050,7 @@ DEF_FUNC_LOCAL et_m_deepcopy, EDC_FRAME
     mov [rbp - EDC_NEW], rax
 
     mov rdi, [rbp - EDC_SELF]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - EDC_KEY], rax
     mov rdi, [rbp - EDC_MEMO]
     mov rsi, rax
@@ -1591,8 +1589,7 @@ DEF_FUNC_LOCAL et_m_sizeof
     mov rdx, [rax + PyListObject.allocated]
     lea rdi, [rdi + rdx*8 + PyListObject_size]
 .ret:
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 .fail:

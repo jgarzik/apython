@@ -35,7 +35,6 @@
 %include "value.inc"
 
 extern dict_get
-extern int_from_i64
 extern tuple_new
 extern list_new
 extern str_new_heap
@@ -983,7 +982,6 @@ DEF_FUNC dictiter_length_hint, DLH_FRAME
     mov r8d, DictEntry_size
     xor r9d, r9d                        ; forward
     call dlh_count
-    V_PACK rax, rdx
     leave
     ret
 .dlh_args:
@@ -1003,7 +1001,6 @@ DEF_FUNC setiter_length_hint, DLH_FRAME
     mov r8d, SET_ENTRY_SIZE
     xor r9d, r9d
     call dlh_count
-    V_PACK rax, rdx
     leave
     ret
 .slhx_args:
@@ -1023,7 +1020,6 @@ DEF_FUNC dictrev_length_hint, DLH_FRAME
     mov r8d, DictEntry_size
     mov r9d, 1                          ; backward
     call dlh_count
-    V_PACK rax, rdx
     leave
     ret
 .drlh_args:
@@ -1084,12 +1080,12 @@ DEF_FUNC_LOCAL dlh_count, 16
 
 .dlc_done:
     mov rdi, r10
-    call int_from_i64
+    call val_from_i64
     leave
     ret
 .dlc_zero:
     xor edi, edi
-    call int_from_i64
+    call val_from_i64
     leave
     ret
 END_FUNC dlh_count
@@ -1164,8 +1160,7 @@ DEF_FUNC reversed_iter_reduce, REVR_FRAME
 
     mov rdi, [rbp - REVR_SELF]
     mov rdi, [rdi + PyListIterObject.it_index]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - REVR_STATE], rax
 
     mov rdi, rbx
@@ -1267,8 +1262,7 @@ DEF_FUNC reversed_length_hint, RLH_FRAME
     xor eax, eax
 .rlh_have:
     mov rdi, rax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 .rlh_args:
@@ -1303,8 +1297,7 @@ DEF_FUNC enumerate_iter_reduce, EIR_FRAME
     INCREF rdx
     mov [r11], rdx
     mov rdi, [rcx + PyObject_size + 8]      ; it_count (raw i64)
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbp - EIR_TUP]
     mov r11, [rcx + PyTupleObject.ob_item]
     mov [r11 + 8], rax

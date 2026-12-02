@@ -37,7 +37,6 @@ extern dict_new
 extern none_singleton
 extern bool_true
 extern bool_false
-extern int_from_i64
 extern int_to_i64
 extern set_exception
 extern rbt_append_cstr

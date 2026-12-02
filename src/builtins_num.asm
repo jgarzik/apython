@@ -199,7 +199,6 @@ DEF_FUNC builtin_abs
     add rsp, 8
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .abs_type_error:
@@ -635,25 +634,28 @@ DEF_FUNC float_type_call, FTC_FRAME
     mov [rbp - FTC_TYPE], rdi
     mov rdi, rsi
     mov rsi, rdx
-    call builtin_float          ; rax = raw double bits, edx = TAG_FLOAT; err: (0, 0) is tested below
+    call builtin_float          ; rax = float Value, or 0 on error
+    ERR_NULL .ftc_fail
     lea rcx, [rel float_type]
     cmp [rbp - FTC_TYPE], rcx
-    je .ftc_out                 ; float() itself: the immediate is the answer
-    test edx, edx
-    jz .ftc_out                 ; it raised
+    je .ftc_plain               ; float() itself: unpack until tp_new uses Value
 
     ; A subclass instance carries the double where float_to_f64 reads it,
     ; at the base's own offset.  Returning a pointer here is what lets
     ; type_call's two callers agree: .not_type_self packs the fat pair and
     ; .nnf_check_base_new unpacks it as a Value, and only a pointer means
     ; the same thing to both.
+    V_TO_F64 rax
     mov [rbp - FTC_BITS], rax
     mov rdi, [rbp - FTC_TYPE]
     call builtin_sub_alloc
     mov rcx, [rbp - FTC_BITS]
     mov [rax + PyFloatObject.value], rcx
     mov edx, TAG_PTR
-.ftc_out:
+    leave
+    ret
+.ftc_plain:
+    V_UNPACK rax, rdx
     leave
     ret
 .ftc_fail:

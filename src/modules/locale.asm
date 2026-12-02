@@ -32,7 +32,6 @@ extern exc_OverflowError_type
 extern exc_TypeError_type
 extern exc_ValueError_type
 extern int_fits_i64
-extern int_from_i64
 extern int_is_integer
 extern list_append
 extern list_new
@@ -194,8 +193,7 @@ DEF_FUNC_LOCAL loc_copy_grouping, LCG_FRAME
     movsx edi, byte [rbx + r12]
     push rdi
     sub rsp, 8
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - LCG_VAL], rax
     mov rdi, [rbp - LCG_LIST]
     mov rsi, rax
@@ -393,8 +391,7 @@ DEF_FUNC_LOCAL loc_dict_set_int_field, LDI_FRAME
     mov [rbp - LDI_DICT], rdi
     mov [rbp - LDI_KEY], rsi
     movsxd rdi, edx
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - LDI_VAL], rax
 
     mov rdi, [rbp - LDI_KEY]
@@ -960,8 +957,7 @@ DEF_FUNC_LOCAL loc_strcoll_fn, LSC2_FRAME
     call ap_free
 
     mov rdi, rbx
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop rbx
     leave
     ret

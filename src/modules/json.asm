@@ -36,7 +36,6 @@ extern gc_untrack
 extern getset_descr_new
 extern instance_getattr
 extern instance_setattr
-extern int_from_i64
 extern json_encode_basestring_ascii_fn
 extern json_encode_basestring_fn
 extern json_encoder_init_type
@@ -164,8 +163,7 @@ DEF_FUNC_LOCAL js_raise_errmsg, JRE_FRAME
     mov rax, [rbp - JRE_DOC]
     mov [rbp - JRE_A1], rax
     mov rdi, [rbp - JRE_POS]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - JRE_A2], rax
 
     mov rdi, [rbp - JRE_CLS]
@@ -205,8 +203,7 @@ END_FUNC js_raise_errmsg
 JSI_VAL   equ 8
 JSI_FRAME equ 16                        ; + 0 pushes = 16, 16-aligned
 DEF_FUNC_LOCAL js_raise_stop_iter, JSI_FRAME
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - JSI_VAL], rax
     lea rdi, [rel exc_StopIteration_type]
     mov rsi, rax
@@ -825,8 +822,7 @@ DEF_FUNC_LOCAL json_scanstring_fn, SSF_FRAME
     push rax
     sub rsp, 8
     mov rdi, [rbp - SSF_NEXTCP]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, rax
     add rsp, 8
     pop rax
@@ -1983,8 +1979,7 @@ DEF_FUNC_LOCAL scanner_call, SC_FRAME
     push rax
     sub rsp, 8
     mov rdi, [rbp - SC_NEXTCP]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, rax
     add rsp, 8
     pop rax

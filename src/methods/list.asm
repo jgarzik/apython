@@ -30,7 +30,6 @@ extern tuple_type
 extern none_singleton
 extern bool_true
 extern bool_false
-extern int_from_i64
 extern obj_richcompare_bool
 extern int_to_i64
 extern set_exception
@@ -838,11 +837,10 @@ DEF_FUNC list_method_index, LI_FRAME
     OBJ_UNLOCK rbx
 .index_found:
     mov rdi, [rbp - LI_IDX]
-    call int_from_i64
+    call val_from_i64
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .index_error:
@@ -926,13 +924,12 @@ DEF_FUNC list_method_count, LC_FRAME
     OBJ_UNLOCK rbx
 .count_done:
     mov rdi, r14
-    call int_from_i64
+    call val_from_i64
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .count_error:
@@ -1080,9 +1077,8 @@ DEF_FUNC list_dunder_len
     mov rax, [rdi]          ; self
     mov rax, [rax + PyListObject.ob_size]
     mov rdi, rax
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC list_dunder_len
 

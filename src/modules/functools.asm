@@ -41,7 +41,6 @@ extern get_iterator
 extern getset_descr_new
 extern instance_getattr
 extern instance_setattr
-extern int_from_i64
 extern lru_cache_type
 extern lru_init_type
 extern math_bind_kw_named

@@ -988,9 +988,7 @@ DEF_FUNC marshal_dumps_fn, MDS_FRAME
     call obj_as_index
     ERR_M1 .mds_oom
     mov rdi, rax
-    extern int_from_i64
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - MDS_VER], rax
 .mds_audit:
     extern audit_emit_cstr2
@@ -1068,8 +1066,7 @@ DEF_FUNC marshal_dump_fn, MDP_FRAME
     call obj_as_index
     ERR_M1 .mdp_propagate
     mov rdi, rax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - MDP_VER], rax
 .mdp_audit:
     CSTRING rdi, "marshal.dumps"

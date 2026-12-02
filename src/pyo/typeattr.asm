@@ -1653,12 +1653,10 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     xor edi, edi
 
 .tga_return_layout_int:
-    extern int_from_i64
-    call int_from_i64
+    call val_from_i64
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .tga_return_qualname:

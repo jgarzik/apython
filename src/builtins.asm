@@ -21,7 +21,6 @@ extern builtin_issubclass
 extern bool_true
 extern bool_false
 extern none_singleton
-extern int_from_i64
 extern str_type
 extern bool_type
 extern float_type
@@ -1525,12 +1524,11 @@ DEF_FUNC builtin_len, LEN_FRAME
 .make_int:
     ; rax = length; create an int object
     mov rdi, rax
-    call int_from_i64
+    call val_from_i64
     ; int_from_i64 returns (rax=payload, edx=tag) — preserve edx
 
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .len_failed:
@@ -1808,12 +1806,10 @@ DEF_FUNC builtin_float, BF_FRAME
     jne .float_error
 
     ; float(x) - convert x
-    mov rdi, [rdi]             ; args[0]
+    mov rdi, [rdi]             ; args[0] (Value)
+    V_IS_FLOAT rdi, rsi
+    jb .float_passthrough
     V_UNPACK rdi, rsi
-
-    ; TAG_FLOAT fast-path: already a float, return as-is
-    cmp esi, TAG_FLOAT
-    je .float_passthrough
 
     ; TAG_PTR: check for string
     cmp esi, TAG_PTR
@@ -1847,12 +1843,8 @@ DEF_FUNC builtin_float, BF_FRAME
     call rcx                    ; nb_float returns a Value, or 0 if it raised
     test rax, rax
     jz .float_dunder_raised
-    mov rdi, rax
-    V_UNPACK rdi, rdx
-    cmp edx, TAG_FLOAT
-    jne .float_dunder_wrong     ; it answered, but not with a float
-    mov rax, rdi
-    mov edx, TAG_FLOAT
+    V_IS_FLOAT rax, rdx
+    jae .float_dunder_wrong     ; it answered, but not with a float
     leave
     ret
 
@@ -1861,7 +1853,6 @@ DEF_FUNC builtin_float, BF_FRAME
     ; the generic path -- which reads ob_type off rdi, and rdi was the NULL's
     ; own payload, so the exception became a SIGSEGV.
     xor eax, eax
-    xor edx, edx
     leave
     ret
 
@@ -1907,20 +1898,17 @@ DEF_FUNC builtin_float, BF_FRAME
     mov rax, [rdi + PyFloatObject.value]
     push rax
     push rax                    ; a pair, so the call stays 16-byte aligned
-    mov rsi, TAG_PTR
-    DECREF_VAL rdi, rsi
+    call obj_decref
     pop rax
     pop rax
-    mov edx, TAG_FLOAT
+    V_FROM_F64 rax, rdx
     leave
     ret
 
 .float_dunder_warn_raised:
     mov rdi, [rbp - BF_RET]
-    mov rsi, TAG_PTR
-    DECREF_VAL rdi, rsi
+    call obj_decref
     xor eax, eax
-    xor edx, edx
     leave
     ret
 
@@ -2025,7 +2013,6 @@ DEF_FUNC builtin_float, BF_FRAME
 
 .float_passthrough:
     mov rax, rdi
-    mov edx, TAG_FLOAT
     leave
     ret
 

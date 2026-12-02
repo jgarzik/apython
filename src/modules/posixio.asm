@@ -19,7 +19,6 @@ extern builtin_func_new
 extern obj_decref
 extern obj_as_index
 extern obj_is_true
-extern int_from_i64
 extern none_singleton
 extern set_oserror
 extern set_exception
@@ -314,8 +313,7 @@ DEF_FUNC_LOCAL pio_iov_common, IOV_FRAME
 .iov_ok:
     call .iov_cleanup
     mov rdi, r12
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop r12
     pop rbx
     leave
@@ -625,8 +623,7 @@ DEF_FUNC_LOCAL pio_zerocopy_common, ZC_FRAME
 
 .zc_ok:
     mov rdi, r12
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop r12
     pop rbx
     leave

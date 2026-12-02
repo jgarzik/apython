@@ -21,7 +21,6 @@ extern builtin_func_new
 extern obj_decref
 extern obj_as_index
 extern obj_is_true
-extern int_from_i64
 extern float_binop_accepts
 extern float_to_f64
 extern none_singleton
@@ -360,8 +359,7 @@ DEF_FUNC_LOCAL pat_open, PO_FRAME
     call obj_decref
 .po_no_own:
     movsxd rdi, ebx
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop r12
     pop rbx
     leave

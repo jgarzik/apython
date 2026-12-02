@@ -54,7 +54,6 @@ extern str_type
 extern bytes_from_data
 extern bytes_type
 extern bytearray_type
-extern int_from_i64
 extern float_from_f64
 extern val_to_i64
 extern int_is_integer
@@ -254,8 +253,7 @@ PSR_FRAME equ 32            ; + 1 push = 40... see below
     imul rax, rcx
     add rax, %3
     mov rdi, rax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdx, rax
     mov rdi, [rbp - PSR_OBJ]
     mov esi, %1
@@ -272,7 +270,6 @@ PSR_FRAME equ 32            ; + 1 push = 40... see below
     divsd xmm1, [rel psr_1e9]
     addsd xmm0, xmm1
     call float_from_f64
-    V_PACK rax, rdx
     mov rdx, rax
     mov rdi, [rbp - PSR_OBJ]
     mov esi, %1
@@ -281,8 +278,7 @@ PSR_FRAME equ 32            ; + 1 push = 40... see below
 
 %macro STAT_FIELD_I 2           ; %1 = field index, %2 = the i64 to store
     mov rdi, %2
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdx, rax
     mov rdi, [rbp - PSR_OBJ]
     mov esi, %1
@@ -1263,8 +1259,7 @@ DEF_FUNC posix_open, POP_FRAME
     call sys_open
     POSIX_PATH_CHECK_RET rax, [rbp - POP_PATH], [rbp - POP_OWNED], .pop_fail
     mov rdi, rax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov edx, TAG_PTR
     pop r12
     pop rbx
@@ -1568,8 +1563,7 @@ DEF_FUNC posix_write, 24
     je .pwr_handler_raised
     POSIX_CHECK_RET rax, 0, .pwr_fail
     mov rdi, rax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov edx, TAG_PTR
     pop rbx
     leave
@@ -1618,8 +1612,7 @@ DEF_FUNC posix_lseek, 16
     call sys_lseek
     POSIX_CHECK_RET rax, 0, .pls_fail
     mov rdi, rax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov edx, TAG_PTR
     pop r12
     pop rbx
@@ -1650,8 +1643,7 @@ DEF_FUNC posix_dup, 16
     call sys_dup
     POSIX_CHECK_RET rax, 0, .pdp_fail
     mov rdi, rax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov edx, TAG_PTR
     leave
     ret
@@ -1735,15 +1727,13 @@ DEF_FUNC posix_pipe, PPI_FRAME
     mov [rbp - PPI_TUP], rax
     mov edi, [rbp - PPI_FDS]
     movsxd rdi, edi
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbp - PPI_TUP]
     mov rcx, [rcx + PyTupleObject.ob_item]      ; reload: the call moved it
     mov [rcx], rax
     mov edi, [rbp - PPI_FDS + 4]
     movsxd rdi, edi
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbp - PPI_TUP]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx + 8], rax
@@ -1762,8 +1752,7 @@ END_FUNC posix_pipe
 DEF_FUNC posix_getpid, 16
     call sys_getpid
     mov rdi, rax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov edx, TAG_PTR
     leave
     ret
@@ -1780,8 +1769,7 @@ DEF_FUNC posix_umask, 16
     call sys_umask
     POSIX_CHECK_RET rax, 0, .pum_fail
     mov rdi, rax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov edx, TAG_PTR
     leave
     ret

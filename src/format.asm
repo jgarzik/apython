@@ -2572,7 +2572,6 @@ END_FUNC format_complex_body
 ;; %e/%f/%g accept floats, ints (widened), or __float__ objects.
 
 extern int_is_integer
-extern int_from_i64
 extern int_float
 extern float_int
 extern float_type
@@ -2669,8 +2668,7 @@ DEF_FUNC fmt_percent_coerce, FPC_FRAME
     call obj_as_index
     ERR_M1 .fpc_fail
     mov rdi, rax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov edx, 1
     leave
     ret

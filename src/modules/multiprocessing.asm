@@ -40,7 +40,6 @@ extern gil_drop
 extern gil_take
 extern gil_threaded
 extern int_fits_i64
-extern int_from_i64
 extern int_is_integer
 extern math_bind_kw_named
 extern math_to_double
@@ -1051,8 +1050,7 @@ DEF_FUNC_LOCAL semlock_m_count, 16
     call mp_check_self
     ERR_NULL .fail
     mov rdi, [rax + PySemLockObject.sl_count]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 .arity:
@@ -1122,8 +1120,7 @@ DEF_FUNC_LOCAL semlock_m_get_value, SGV_FRAME
     xor eax, eax
     test rdi, rdi
     cmovs rdi, rax                      ; negative sval -> 0
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 .oserr:
@@ -1207,8 +1204,7 @@ END_FUNC semlock_m_after_fork
 ;; semlock_get_handle(rdi = PySemLockObject*) -> rax = int Value
 DEF_FUNC_LOCAL semlock_get_handle, 16
     mov rdi, [rdi + PySemLockObject.sl_handle]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 END_FUNC semlock_get_handle
@@ -1216,8 +1212,7 @@ END_FUNC semlock_get_handle
 ;; semlock_get_kind(rdi = PySemLockObject*) -> rax = int Value
 DEF_FUNC_LOCAL semlock_get_kind, 16
     mov rdi, [rdi + PySemLockObject.sl_kind]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 END_FUNC semlock_get_kind
@@ -1225,8 +1220,7 @@ END_FUNC semlock_get_kind
 ;; semlock_get_maxvalue(rdi = PySemLockObject*) -> rax = int Value
 DEF_FUNC_LOCAL semlock_get_maxvalue, 16
     mov rdi, [rdi + PySemLockObject.sl_maxvalue]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 END_FUNC semlock_get_maxvalue
@@ -1389,8 +1383,7 @@ DEF_FUNC multiprocessing_module_create, MPM_FRAME
     call str_from_cstr_heap
     mov [rbp - MPM_KEY], rax
     mov rdi, SEM_VALUE_MAX
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - MPM_VAL], rax
     mov rdi, rbx
     mov rsi, [rbp - MPM_KEY]
@@ -1455,8 +1448,7 @@ DEF_FUNC multiprocessing_module_create, MPM_FRAME
     call str_from_cstr_heap
     mov [rbp - MPM_KEY], rax
     mov edi, 1
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - MPM_VAL], rax
     mov rdi, [rbp - MPM_FLAGS]
     mov rsi, [rbp - MPM_KEY]
@@ -1471,8 +1463,7 @@ DEF_FUNC multiprocessing_module_create, MPM_FRAME
     call str_from_cstr_heap
     mov [rbp - MPM_KEY], rax
     mov edi, 1
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - MPM_VAL], rax
     mov rdi, [rbp - MPM_FLAGS]
     mov rsi, [rbp - MPM_KEY]

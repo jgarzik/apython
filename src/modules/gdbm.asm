@@ -49,7 +49,6 @@ extern gil_drop
 extern gil_take
 extern gil_threaded
 extern int_fits_i64
-extern int_from_i64
 extern int_is_integer
 extern list_append
 extern list_new
@@ -260,8 +259,7 @@ DEF_FUNC_LOCAL gdbm_set_from_errno, GSE_FRAME
     mov qword [rbp - GSE_NARGS], 3
 .no_fn:
     movsxd rdi, dword [rbp - GSE_ERRNO]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - GSE_A0], rax
 
     mov edi, dword [rbp - GSE_ERRNO]
@@ -1269,8 +1267,7 @@ DEF_FUNC_LOCAL gdbm_m_len
     call gdbm_length
     ERR_M1 .fail
     mov rdi, rax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 .fail:
@@ -1884,22 +1881,19 @@ DEF_FUNC gdbm_module_create, GMC_FRAME
     mov [rbp - GMC_VER], rax
     lea rbx, [rel gdbm_version_number]
     movsxd rdi, dword [rbx]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbp - GMC_VER]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx], rax
 
     movsxd rdi, dword [rbx + 4]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbp - GMC_VER]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx + 8], rax
 
     movsxd rdi, dword [rbx + 8]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbp - GMC_VER]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx + 16], rax

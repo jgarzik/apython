@@ -37,7 +37,6 @@ extern builtin_func_new
 extern bytes_new
 extern bytes_type
 extern bytearray_type
-extern int_from_i64
 extern obj_as_index
 extern exc_BufferError_type
 extern exc_TypeError_type
@@ -248,8 +247,7 @@ DEF_FUNC_LOCAL mc_slot, MS_FRAME
     mov [rdx + rcx*8], rbx
     RT_UNLOCK_GATED mc_handle_lock
     mov rdi, rcx
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop rbx
     leave
     ret
@@ -410,9 +408,8 @@ DEF_FUNC mc_size, MZ_FRAME
     call mc_state_arg
     ERR_NULL .mz_fail
     mov rdi, [rax + MHandle.length]
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx
     ret
 .mz_nargs:
     FAIL exc_TypeError_type, "_mmapcore: wrong number of arguments", .mz_fail
@@ -554,10 +551,9 @@ DEF_FUNC mc_write, MW_FRAME
     call ap_memcpy
 .mw_done:
     mov rdi, [rbp - MW_N]
-    call int_from_i64
+    call val_from_i64
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .mw_type:
@@ -681,17 +677,15 @@ DEF_FUNC mc_find, MF_FRAME
 
 .mf_hit:
     mov rdi, rcx
-    call int_from_i64
+    call val_from_i64
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .mf_miss:
     mov rdi, -1
-    call int_from_i64
+    call val_from_i64
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .mf_type:
@@ -798,10 +792,9 @@ DEF_FUNC mc_flush, MQ_FRAME
     call sys_msync
     MC_CHECK rax, .mq_fail
     xor edi, edi
-    call int_from_i64
+    call val_from_i64
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .mq_range:

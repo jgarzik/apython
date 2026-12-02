@@ -53,7 +53,6 @@ extern obj_decref
 extern obj_dealloc
 extern import_module
 extern str_from_cstr_heap
-extern int_from_i64
 
 ;; ar_fieldkinds' codes, as astraw.asm defines them.
 AF_NONE equ 0
@@ -608,8 +607,7 @@ DEF_FUNC compile_ast_input, CAI_FRAME
     mov rax, [rbp - CAI_MODE]
     mov [rbp - CAI_ARGS + 8], rax
     mov rdi, [rbp - CAI_FLAGS]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - CAI_ARGS + 16], rax
 
     mov rdi, [rbp - CAI_FN]

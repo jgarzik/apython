@@ -34,7 +34,6 @@ extern dict_set
 extern module_new
 extern str_from_cstr_heap
 extern obj_decref
-extern int_from_i64
 extern builtin_func_new
 extern bytes_new
 extern bytes_from_data
@@ -319,8 +318,7 @@ DEF_FUNC_LOCAL bc_slot, BS_FRAME
     mov [rdx + rcx*8], rbx
     RT_UNLOCK_GATED bc_handle_lock
     mov rdi, rcx
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop rbx
     leave
     ret

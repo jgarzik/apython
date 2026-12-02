@@ -65,7 +65,6 @@ extern dict_set
 extern module_new
 extern str_from_cstr_heap
 extern obj_decref
-extern int_from_i64
 extern builtin_func_new
 extern bytes_new
 extern bytes_from_data
@@ -678,8 +677,7 @@ DEF_FUNC_LOCAL ssl_call, SC_FRAME
 .sc_ret_l:
     mov rdi, [rbp - SC_RET]
 .sc_ret_int:
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     jmp .sc_finish
 .sc_ret_none:
     LOAD_NONE rax
@@ -828,8 +826,7 @@ END_FUNC ssl_call
 ;; ============================================================================
 DEF_FUNC ssl_errno
     mov rdi, [gs:ThreadState.ssl_last_errno]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 END_FUNC ssl_errno

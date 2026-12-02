@@ -31,7 +31,6 @@ extern dict_get
 extern none_singleton
 extern bool_true
 extern bool_false
-extern int_from_i64
 extern set_exception
 extern set_type_error_with_name
 extern exc_TypeError_type
@@ -917,18 +916,16 @@ DEF_FUNC str_find_impl, FND_FRAME
     mov rsi, rax
     call str_byte_to_cp
     mov rdi, rax
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .find_not_found:
     test qword [rbp - FND_DIR], 2
     jnz .find_missing
     mov rdi, -1
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .find_missing:

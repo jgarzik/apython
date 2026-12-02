@@ -12,6 +12,7 @@ extern none_singleton
 extern bool_true
 extern bool_false
 extern obj_incref
+extern int_new_compact
 extern int_from_i64_gmp
 
 ;; ============================================================================
@@ -55,15 +56,23 @@ section .text
 ;; macro with an overflow branch) because immediate ints cover [-2^50, 2^50),
 ;; not the full int64 range.
 ;; ============================================================================
-DEF_FUNC val_from_i64
+DEF_FUNC_BARE val_from_i64
+%ifdef INT_STRESS_BOX
+    ; Stress build (make INT_STRESS=1): box anything with |v| >= INT_STRESS_BOX
+    ; as a compact heap int so the test suite exercises heap-int paths.
     mov rax, rdi
-    V_FROM_I64 rax, rcx, .box
-    leave
+    mov rdx, rdi
+    sar rdx, 63
+    xor rax, rdx
+    sub rax, rdx
+    cmp rax, INT_STRESS_BOX
+    jae .box
+%endif
+    mov rax, rdi
+    V_FROM_I64 rax, rdx, .box
     ret
 .box:
-    call int_from_i64_gmp       ; rdi already holds the value; returns rax = ptr
-    leave
-    ret
+    jmp int_new_compact         ; rdi holds the int64; returns rax = PyIntObject* (Value)
 END_FUNC val_from_i64
 
 ;; ============================================================================

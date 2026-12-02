@@ -28,7 +28,6 @@ extern dict_del
 extern none_singleton
 extern bool_true
 extern bool_false
-extern int_from_i64
 extern set_exception
 extern exc_TypeError_type
 extern int_type
@@ -294,15 +293,13 @@ DEF_FUNC object_method_sizeof
     jne .oso_return
     add rdi, 8
 .oso_return:
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx
     ret
 .oso_zero:
     xor edi, edi
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC object_method_sizeof
 
@@ -392,9 +389,7 @@ DEF_FUNC object_method_reduce_ex, ORX_FRAME
     push rax
     sub rsp, 8
     mov rdi, rax
-    extern int_from_i64
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     add rsp, 8
     add rsp, 8                  ; the pushed protocol is not needed again
     mov [rbp - ORX_ARGS + 8], rax   ; args[1] = the protocol
@@ -2525,10 +2520,8 @@ DEF_FUNC object_method_hash
     extern object_hash
     call object_hash
     mov rdi, rax                ; boxed, not biased: see DEF_DUNDER_HASH
-    extern int_from_i64
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx
     ret
 .omh_error:
     SET_EXC exc_TypeError_type, "__hash__() takes no arguments"
@@ -2564,10 +2557,8 @@ DEF_FUNC generic_method_hash
     call obj_hash
     ERR_M1 .gmh_raised
     mov rdi, rax                ; boxed, not biased: see DEF_DUNDER_HASH
-    extern int_from_i64
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx
     ret
 .gmh_raised:
     xor eax, eax
@@ -2619,10 +2610,8 @@ DEF_FUNC %1_dunder_hash
     ; V_INT_BIAS to a large one lands in the float range, and
     ; str.__hash__('a') came out as -1.6e-80.
     mov rdi, rax
-    extern int_from_i64
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx
     ret
 %%failed:
     xor eax, eax

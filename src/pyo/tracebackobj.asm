@@ -15,7 +15,6 @@ extern ap_malloc
 extern ap_free
 extern obj_decref
 extern obj_incref
-extern int_from_i64
 extern str_from_cstr
 extern ap_strcmp
 extern str_type

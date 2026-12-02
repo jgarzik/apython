@@ -21,7 +21,6 @@ extern exc_TypeError_type
 extern gil_drop
 extern gil_take
 extern gil_threaded
-extern int_from_i64
 extern module_new
 extern obj_dealloc
 extern obj_decref
@@ -59,8 +58,7 @@ DEF_FUNC_LOCAL uuid_generate_time_safe_fn, UGT_FRAME
     mov [rbp - UGT_BYTES], rax
 
     movsxd rdi, dword [rbp - UGT_RES]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - UGT_INT], rax
 
     mov edi, 2
@@ -118,8 +116,7 @@ DEF_FUNC uuid_module_create, UMC_FRAME
     call str_from_cstr_heap
     mov [rbp - UMC_KEY], rax
     mov edi, 1
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - UMC_VAL], rax
     mov rdi, r12
     mov rsi, [rbp - UMC_KEY]

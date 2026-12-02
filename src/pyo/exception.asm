@@ -47,7 +47,6 @@ extern type_repr
 extern type_type
 extern str_new_heap
 extern none_singleton
-extern int_from_i64
 extern int_is_integer
 extern int_to_i64
 extern int_type

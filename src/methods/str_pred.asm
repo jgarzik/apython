@@ -25,7 +25,6 @@ extern ap_memset
 extern str_new_heap
 extern bool_true
 extern bool_false
-extern int_from_i64
 extern int_to_i64
 extern set_exception
 extern exc_TypeError_type
@@ -150,11 +149,10 @@ DEF_FUNC str_method_count, CNT_FRAME
 
 .count_done:
     mov rdi, [rbp - CNT_N]
-    call int_from_i64
+    call val_from_i64
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .count_type_error:

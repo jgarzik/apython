@@ -38,7 +38,6 @@ extern exc_ValueError_type
 extern gc_alloc
 extern gc_dealloc
 extern gc_track
-extern int_from_i64
 extern lex_run
 extern list_append
 extern list_new
@@ -284,8 +283,7 @@ DEF_FUNC_LOCAL ste_getattr, STG_FRAME
 .get_id:
     mov rax, [rbp - STG_SELF]
     mov rdi, [rax + STE_ID]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 .get_name:
@@ -315,22 +313,19 @@ DEF_FUNC_LOCAL ste_getattr, STG_FRAME
 .get_type:
     mov rax, [rbp - STG_SELF]
     mov rdi, [rax + STE_TYPE]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 .get_lineno:
     mov rax, [rbp - STG_SELF]
     mov rdi, [rax + STE_LINENO]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 .get_nested:
     mov rax, [rbp - STG_SELF]
     mov rdi, [rax + STE_NESTED]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 END_FUNC ste_getattr
@@ -612,8 +607,7 @@ DEF_FUNC_LOCAL ste_build_tree, SBT_FRAME
     mov edi, eax
     call ste_translate_flags
     mov edi, eax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     push rax
     sub rsp, 8
     mov rcx, [rbp - SBT_IDX]
@@ -1248,8 +1242,7 @@ DEF_FUNC symtable_module_create, STMC_FRAME
     call str_from_cstr_heap
     mov [rbp - STMC_KEY], rax
     mov rdi, [rbx + 8]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - STMC_VAL], rax
     mov rdi, r12
     mov rsi, [rbp - STMC_KEY]

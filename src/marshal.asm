@@ -57,7 +57,6 @@ extern int_promote_mpz
 extern none_singleton
 extern bool_true
 extern bool_false
-extern int_from_i64
 extern str_new_heap
 extern tuple_new
 extern bytes_from_data
@@ -546,8 +545,7 @@ mdo_null:
 mdo_int:
     call marshal_read_long
     movsx rdi, eax             ; sign-extend to 64-bit
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     jmp mfinish
 
 ;--------------------------------------------------------------------------
@@ -556,8 +554,7 @@ mdo_int:
 mdo_int64:
     call marshal_read_long64
     mov rdi, rax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     jmp mfinish
 
 ;--------------------------------------------------------------------------
@@ -631,8 +628,7 @@ mdo_long:
 
     ; Create int object
     mov rdi, r15
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
 
     add rsp, 24
     pop r15
@@ -753,7 +749,6 @@ mdo_binary_float:
     movq xmm0, rax            ; move int64 bits to xmm0 as double
     extern float_from_f64
     call float_from_f64
-    V_PACK rax, rdx
     jmp mfinish
 
 ;--------------------------------------------------------------------------
@@ -2267,9 +2262,7 @@ DEF_FUNC marshal_module_init, 24        ; + 1 push = 32, 16-aligned
 
     ; CPython's `version` is 4, and importlib compares against it.
     mov edi, 4
-    extern int_from_i64
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     push rax
     CSTRING rdi, "version"
     call str_from_cstr_heap

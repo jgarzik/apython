@@ -18,7 +18,6 @@ extern str_from_cstr
 extern bool_true
 extern bool_false
 extern none_singleton
-extern int_from_i64
 extern int_type
 extern exc_ZeroDivisionError_type
 extern exc_OverflowError_type
@@ -33,12 +32,12 @@ extern strtod
 extern __gmpz_get_d
 
 ;; ============================================================================
-;; float_from_f64(xmm0 = double) -> rax = raw double bits, edx = TAG_FLOAT
-;; Create an inline float from a double in xmm0.
+;; float_from_f64(xmm0 = double) -> rax = Value
+;; Encode a double in xmm0 as a NaN-boxed float Value.
 ;; ============================================================================
 DEF_FUNC_BARE float_from_f64
     movq rax, xmm0
-    mov edx, TAG_FLOAT
+    V_FROM_F64 rax, rdx
     ret
 END_FUNC float_from_f64
 
@@ -892,7 +891,6 @@ DEF_FUNC float_add, FB_FRAME
     addsd xmm0, [rbp - FB_RIGHT]
     call float_from_f64
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC float_add
 
@@ -907,7 +905,6 @@ DEF_FUNC float_sub, FB_FRAME
     subsd xmm0, [rbp - FB_RIGHT]
     call float_from_f64
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC float_sub
 
@@ -922,7 +919,6 @@ DEF_FUNC float_mul, FB_FRAME
     mulsd xmm0, [rbp - FB_RIGHT]
     call float_from_f64
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC float_mul
 
@@ -948,7 +944,6 @@ DEF_FUNC float_truediv, FB_FRAME
     divsd xmm0, xmm1
     call float_from_f64
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .div_zero:
@@ -979,7 +974,6 @@ DEF_FUNC float_floordiv, FB_FRAME
     roundsd xmm0, xmm0, 1     ; 1 = floor
     call float_from_f64
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .floordiv_zero:
@@ -1015,7 +1009,6 @@ DEF_FUNC float_mod, FB_FRAME
     movapd xmm0, xmm2
     call float_from_f64
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .mod_zero:
@@ -1268,7 +1261,6 @@ DEF_FUNC float_pow, FB_FRAME
     movq rdi, xmm0
     call float_from_f64
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .fpow_one:
@@ -1762,9 +1754,8 @@ DEF_FUNC float_int
 
     ; Truncate to int64
     cvttsd2si rdi, xmm0
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx             ; one Value out, as the slot's callers expect
     ret
 
 .fi_big:

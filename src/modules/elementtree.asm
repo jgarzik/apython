@@ -48,7 +48,6 @@ extern get_iterator
 extern getset_descr_new
 extern instance_getattr
 extern instance_setattr
-extern int_from_i64
 extern list_append
 extern list_ass_subscript
 extern list_new
@@ -1134,8 +1133,7 @@ DEF_FUNC_LOCAL et_m_len
     mov rdi, [rdi]
     call et_elem_length
     mov rdi, rax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 .fail:
@@ -1209,8 +1207,7 @@ DEF_FUNC et_iter_new, EIN_FRAME
     je .mk_obj
     ; Mode 1 (itertext): push kind = 0 (root element: do not emit root.tail)
     xor edi, edi
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdi, [rbp - EIN_STK]
     mov rsi, rax
     call list_append
@@ -1431,8 +1428,7 @@ DEF_FUNC_LOCAL et_iter_next, EITN_FRAME
     call list_append
     ERR_M1 .fail_item
     mov edi, 2
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdi, [rbp - EITN_SELF]
     mov rdi, [rdi + PyElementIterObject.ei_stack]
     mov rsi, rax
@@ -1476,8 +1472,7 @@ DEF_FUNC_LOCAL et_iter_next, EITN_FRAME
     call list_append
     ERR_M1 .fail_item
     mov edi, 1
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdi, [rbp - EITN_SELF]
     mov rdi, [rdi + PyElementIterObject.ei_stack]
     mov rsi, rax

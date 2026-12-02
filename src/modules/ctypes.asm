@@ -44,7 +44,6 @@ extern module_new
 extern str_from_cstr_heap
 extern obj_decref
 extern obj_dealloc
-extern int_from_i64
 extern builtin_func_new
 extern dict_set
 extern bytes_from_data
@@ -145,8 +144,7 @@ END_FUNC cx_buffer
 ;; Called as a function's last act; the caller's own `leave; ret` follows.
 ;; ============================================================================
 DEF_FUNC cx_ret_int
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 END_FUNC cx_ret_int
@@ -630,12 +628,10 @@ DEF_FUNC cx_tramp, CT_FRAME
     call rt_foreign_enter
     mov [rbp - CT_FLAG], eax
     mov rdi, [rbp - CT_RET]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - CT_V0], rax
     mov rdi, [rbp - CT_ARGS]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - CT_V1], rax
 
     mov qword [gs:ThreadState.kw_names_pending], 0

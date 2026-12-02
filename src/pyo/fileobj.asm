@@ -12,7 +12,6 @@ extern obj_dealloc
 extern str_from_cstr
 extern str_from_cstr_heap
 extern str_type
-extern int_from_i64
 extern none_singleton
 extern bool_true
 extern bool_false
@@ -181,9 +180,8 @@ DEF_FUNC fileobj_write
     js .write_failed
 
     ; Return char count as int
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .write_failed:
@@ -780,9 +778,8 @@ DEF_FUNC fileobj_fileno
     add rsp, 8
     pop rax
     mov rdi, [rax + PyFileObject.file_fd]
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .closed:                        ; the ValueError is pending
     xor eax, eax

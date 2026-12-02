@@ -44,7 +44,6 @@ extern get_iterator
 extern getset_descr_new
 extern instance_getattr
 extern instance_setattr
-extern int_from_i64
 extern int_repr
 extern int_type
 extern list_append
@@ -1039,8 +1038,7 @@ DEF_FUNC_LOCAL enc_marker_add, EMA_FRAME
 
     ; key = int_from_i64(id(obj))
     mov rdi, rsi
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - EMA_KEY], rax
 
     mov rdi, [rbp - EMA_MK]

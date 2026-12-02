@@ -38,7 +38,6 @@ extern builtin_func_new
 extern list_new
 extern list_append
 extern tuple_new
-extern int_from_i64
 extern obj_as_index
 extern obj_as_slice_index
 extern none_singleton
@@ -362,9 +361,8 @@ DEF_FUNC array_item_value, AIV_FRAME
     ; int_from_i64 answers a (payload, tag) PAIR, not a Value.  Handing the
     ; payload straight back stored a raw 7 where a Value was wanted, and the
     ; next dict_set read it as a pointer.
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx
     ret
 
 .aiv_float:
@@ -379,7 +377,6 @@ DEF_FUNC array_item_value, AIV_FRAME
     ; answers a pair like int_from_i64.
     call float_from_f64
     leave
-    V_PACK rax, rdx
     ret
 
 .aiv_unicode:
@@ -2513,8 +2510,7 @@ DEF_FUNC array_m_fromfile, AFF_FRAME
     mov [rbp - AFF_FN], rax
 
     mov rdi, [rbp - AFF_NBYTES]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - AFF_ARG], rax
     mov rdi, [rbp - AFF_FN]
     lea rsi, [rbp - AFF_ARG]
@@ -2862,15 +2858,13 @@ DEF_FUNC array_m_buffer_info, 24
     OBJ_UNLOCK rbx
     push rsi
     push rsi
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbp - ABI_TUP]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx], rax
     pop rdi
     pop rdi
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbp - ABI_TUP]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx + 8], rax
@@ -2946,11 +2940,10 @@ DEF_FUNC array_getattr, AGA_FRAME
 .aga_itemsize:
     mov rdi, [rbp - AGA_ARR]
     mov rdi, [rdi + PyArrayObject.ob_isize]
-    call int_from_i64
+    call val_from_i64
     ; The tag int_from_i64 set, not TAG_PTR: overwriting it made V_PACK read
     ; a small integer as a pointer.
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC array_getattr
 
@@ -3230,9 +3223,8 @@ DEF_FUNC array_m_len
     jne .aml_arity
     mov rdi, [rdi]
     mov rdi, [rdi + PyArrayObject.ob_size]
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx
     ret
 .aml_arity:
     SET_EXC exc_TypeError_type, "__len__() takes no arguments"

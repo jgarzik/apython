@@ -37,7 +37,6 @@ extern module_new
 extern str_from_cstr_heap
 extern obj_decref
 extern obj_dealloc
-extern int_from_i64
 extern builtin_func_new
 extern bytes_new
 extern bytes_from_data
@@ -430,8 +429,7 @@ DEF_FUNC_LOCAL lc_slot, LS_FRAME
     mov [rdx + rcx*8], rbx
     RT_UNLOCK_GATED lc_handle_lock
     mov rdi, rcx
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop rbx
     leave
     ret
@@ -1398,8 +1396,7 @@ DEF_FUNC lc_stream_state, LT_FRAME
 
     mov rcx, [rbp - LT_H]
     mov rdi, [rcx + LHandle.check]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdx, [rbp - LT_TUP]
     mov rdx, [rdx + PyTupleObject.ob_item]
     mov [rdx + 24], rax
@@ -1691,8 +1688,7 @@ DEF_FUNC lc_decode_filter_props, 72
     push rcx
     sub rsp, 8
     mov rdi, -1
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     add rsp, 8
     pop rcx
     pop rdx
@@ -1780,8 +1776,7 @@ DEF_FUNC lc_decode_filter_props, 72
 lq_set:
     push rsi
     sub rsp, 8
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     add rsp, 8
     pop rsi
     mov rdx, [rbp - LQ_TUP]

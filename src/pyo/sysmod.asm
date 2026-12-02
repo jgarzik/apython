@@ -18,7 +18,6 @@ extern str_new
 extern str_type
 extern int_type
 extern bool_type
-extern int_from_i64
 extern int_to_i64
 extern none_singleton
 extern bool_true
@@ -97,24 +96,19 @@ extern set_exception
 ;; written out in longhand below.
 %macro SYS_ADD_INT 2
     mov rdi, %2
-    call int_from_i64
-    push rdx
+    call val_from_i64
     push rax
     lea rdi, [rel %1]
     call str_from_cstr_heap
     push rax
-    push rax                    ; pad: dict_set below needs an even push list
     mov rdi, r15
     mov rsi, rax
-    mov rdx, [rsp + 16]
-    mov ecx, [rsp + 24]
-    V_PACK rdx, rcx
+    mov rdx, [rsp + 8]
     call dict_set
     pop rdi
+    call obj_decref
     pop rdi
-    call obj_decref             ; the key; the value is an immediate
-    pop rax
-    pop rax
+    DECREF_V rdi, rcx
 %endmacro
 
 ;; SYS_ADD_OBJ name, obj_label -- one attribute bound to a static object.
@@ -530,22 +524,19 @@ DEF_FUNC sys_module_init, 40
 
     ; --- sys.maxsize ---
     mov rdi, 0x7fffffffffffffff
-    call int_from_i64
-    push rdx                   ; save value tag
-    push rax                   ; save value payload
+    call val_from_i64
+    push rax                   ; save value
     lea rdi, [rel sm_maxsize]
     call str_from_cstr_heap
     push rax
     mov rdi, r15
     mov rsi, rax               ; key = "maxsize" (str)
-    mov rdx, [rsp + 8]        ; value payload
-    mov ecx, [rsp + 16]       ; value tag (from int_from_i64)
-    V_PACK rdx, rcx           ; dict_set takes Values
+    mov rdx, [rsp + 8]         ; value (Value)
     call dict_set_str
     pop rdi
     call obj_decref            ; DECREF key string
-    pop rdi                    ; value payload (SmallInt, no DECREF)
-    pop rcx                    ; value tag (discard)
+    pop rdi
+    DECREF_V rdi, rcx          ; DECREF boxed PyIntObject (0x7fffffffffffffff > 2^50)
 
     ; --- sys.platform ---
     lea rdi, [rel sm_linux]
@@ -1568,8 +1559,7 @@ DEF_FUNC sys_getsizeof_func, SGS_FRAME
     call int_to_i64
     add rax, GC_HEAD_SIZE
     mov rdi, rax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rsp], rax
     pop rax
 .sgs_ret:
@@ -1583,9 +1573,8 @@ DEF_FUNC sys_getsizeof_func, SGS_FRAME
     test rax, rax
     jz .sgs_no_sizeof
     mov rdi, [rax + PyTypeObject.tp_basicsize]
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx
     ret
 
 .sgs_raised:
@@ -1758,9 +1747,8 @@ DEF_FUNC sys_get_int_max_str_digits_func
     test rsi, rsi
     jne .get_imsd_error
     mov rdi, [rel sys_int_max_str_digits]
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .get_imsd_error:
     extern exc_TypeError_type
@@ -1857,9 +1845,8 @@ DEF_FUNC sys_get_coroutine_origin_tracking_depth_func
     test rsi, rsi
     jne .get_codt_error
     mov rdi, [gs:ThreadState.coroutine_origin_depth]
-    call int_from_i64
+    call val_from_i64
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .get_codt_error:
     extern exc_TypeError_type

@@ -21,7 +21,6 @@ extern dict_new
 extern dict_set_str
 extern exc_TypeError_type
 extern exc_ValueError_type
-extern int_from_i64
 extern math_bind_kw_named
 extern module_new
 extern none_singleton
@@ -299,8 +298,7 @@ DEF_FUNC_LOCAL opc_stack_effect_fn, OSE_FRAME
     sub rdi, rcx
 
 .ret_int:
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 

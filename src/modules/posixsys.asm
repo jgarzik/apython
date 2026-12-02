@@ -17,7 +17,6 @@ extern bytes_new
 extern builtin_func_new
 extern obj_decref
 extern obj_as_index
-extern int_from_i64
 extern none_singleton
 extern set_oserror
 extern set_exception
@@ -136,8 +135,7 @@ DEF_FUNC_LOCAL psys_rusage_tuple, PRU_FRAME
     cmp r12d, 16
     jge .pru_done
     mov rdi, [rbx + r12*8 + 16]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdx, [rbp - PRU_TUP]
     mov rdx, [rdx + PyTupleObject.ob_item]
     mov [rdx + r12*8], rax
@@ -191,14 +189,12 @@ DEF_FUNC_LOCAL psys_openpty, OPT_FRAME
     jz .opt_fail
     mov [rbp - OPT_TUP], rax
     movsxd rdi, dword [rbp - OPT_M]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbp - OPT_TUP]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx], rax
     movsxd rdi, dword [rbp - OPT_S]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbp - OPT_TUP]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx + 8], rax
@@ -255,14 +251,12 @@ DEF_FUNC_LOCAL psys_forkpty, FPT_FRAME
     jz .fpt_fail
     mov [rbp - FPT_TUP], rax
     movsxd rdi, dword [rbp - FPT_PID]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbp - FPT_TUP]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx], rax
     movsxd rdi, dword [rbp - FPT_M]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbp - FPT_TUP]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx + 8], rax
@@ -347,8 +341,7 @@ DEF_FUNC_LOCAL psys_system, SYS_FRAME
     call obj_decref
 .sy_no_own:
     movsxd rdi, ebx
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop r12
     pop rbx
     leave
@@ -390,14 +383,12 @@ DEF_FUNC_LOCAL psys_pipe2, P2_FRAME
     jz .p2_fail
     mov [rbp - P2_TUP], rax
     movsxd rdi, dword [rbp - P2_FDS]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbp - P2_TUP]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx], rax
     movsxd rdi, dword [rbp - P2_FDS + 4]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbp - P2_TUP]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx + 8], rax
@@ -592,8 +583,7 @@ DEF_FUNC_LOCAL psys_eventfd, EFD_FRAME
     test eax, eax
     js .efd_err
     movsxd rdi, eax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop r12
     pop rbx
     leave
@@ -655,8 +645,7 @@ DEF_FUNC_LOCAL psys_eventfd_read, EFR_FRAME
     jmp .efr_fail
 .efr_ok:
     mov rdi, [rbp - EFR_VAL]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop r12
     pop rbx
     leave
@@ -784,8 +773,7 @@ DEF_FUNC_LOCAL psys_memfd_create, MFC_FRAME
     test ebx, ebx
     js .mfc_err
     movsxd rdi, ebx
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop r12
     pop rbx
     leave
@@ -914,14 +902,12 @@ psys_wait34_common:
     jz .w34_fail
     mov [rbp - W34_TUP], rax
     movsxd rdi, dword [rbp - W34_RES]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbp - W34_TUP]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx], rax
     movsxd rdi, dword [rbp - W34_ST]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rcx, [rbp - W34_TUP]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx + 8], rax
@@ -1032,40 +1018,35 @@ DEF_FUNC_LOCAL psys_waitid, WID_FRAME
     mov r12, rax
     ; 0: si_pid (+16, int32)
     movsxd rdi, dword [rbp - WID_INFO + 16]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdi, r12
     xor esi, esi
     mov rdx, rax
     call structseq_set
     ; 1: si_uid (+20, uint32)
     mov edi, dword [rbp - WID_INFO + 20]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdi, r12
     mov esi, 1
     mov rdx, rax
     call structseq_set
     ; 2: si_signo (+0, int32)
     movsxd rdi, dword [rbp - WID_INFO + 0]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdi, r12
     mov esi, 2
     mov rdx, rax
     call structseq_set
     ; 3: si_status (+24, int32)
     movsxd rdi, dword [rbp - WID_INFO + 24]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdi, r12
     mov esi, 3
     mov rdx, rax
     call structseq_set
     ; 4: si_code (+8, int32)
     movsxd rdi, dword [rbp - WID_INFO + 8]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov rdi, r12
     mov esi, 4
     mov rdx, rax
@@ -1325,8 +1306,7 @@ DEF_FUNC_LOCAL psys_makedev, 16
     shl rdx, 32
     or rcx, rdx
     mov rdi, rcx
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop r12
     pop rbx
     leave
@@ -1364,8 +1344,7 @@ DEF_FUNC_LOCAL psys_major, 16
     and rax, ~0xFFF
     or rcx, rax
     mov rdi, rcx
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 .maj_neg:
@@ -1398,8 +1377,7 @@ DEF_FUNC_LOCAL psys_minor, 16
     and rax, ~0xFF
     or rcx, rax
     mov rdi, rcx
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     leave
     ret
 .min_neg:
@@ -2140,8 +2118,7 @@ DEF_FUNC_LOCAL psys_fpathconf, 16
     mov rax, -1
 .fpc_ok:
     mov rdi, rax
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     pop r12
     pop rbx
     leave

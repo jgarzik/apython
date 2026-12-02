@@ -16,7 +16,6 @@ extern module_new
 extern str_from_cstr_heap
 extern obj_decref
 extern obj_dealloc
-extern int_from_i64
 
 section .text
 
@@ -50,8 +49,7 @@ DEF_FUNC errno_module_create, EM_FRAME
     call str_from_cstr_heap
     mov r12, rax                    ; the name str
     mov rdi, [rbx + 8]
-    call int_from_i64               ; a fat pair, not a Value
-    V_PACK rax, rdx
+    call val_from_i64               ; a fat pair, not a Value
     mov [rbp - EM_ENT], rax         ; the call below clobbers rdx and rcx
     mov rdi, [rbp - EM_DICT]
     mov rsi, r12
@@ -77,8 +75,7 @@ DEF_FUNC errno_module_create, EM_FRAME
     call str_from_cstr_heap
     mov r12, rax
     mov rdi, [rbx + 8]
-    call int_from_i64
-    V_PACK rax, rdx
+    call val_from_i64
     mov [rbp - EM_ENT], rax
     mov rdi, [rbp - EM_CODES]
     mov rsi, rax                    ; the number is the key here
