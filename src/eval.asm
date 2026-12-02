@@ -182,6 +182,36 @@ extern op_unary_not_s1
 extern op_unary_invert_s1
 extern op_load_global_module_s1
 extern op_load_global_builtin_s1
+; Specialized State-1 handlers (src/opcodes/stack_s1_spec.asm)
+extern op_binary_op_add_float_s1
+extern op_binary_op_add_int_s1
+extern op_binary_op_multiply_float_s1
+extern op_binary_op_multiply_int_s1
+extern op_binary_op_subtract_float_s1
+extern op_binary_op_subtract_int_s1
+extern op_binary_subscr_list_int_s1
+extern op_binary_subscr_tuple_int_s1
+extern op_compare_op_float_s1
+extern op_compare_op_int_s1
+extern op_load_attr_instance_value_s1
+extern op_load_attr_method_no_dict_s1
+extern op_is_op_s1
+extern op_store_subscr_list_int_s1
+extern op_binary_op_truediv_float_s1
+extern op_binary_op_floordiv_int_s1
+extern op_binary_op_and_int_s1
+extern op_binary_op_or_int_s1
+extern op_binary_op_xor_int_s1
+extern op_binary_op_remainder_int_s1
+extern op_binary_op_lshift_int_s1
+extern op_binary_op_rshift_int_s1
+extern op_binary_op_truediv_int_s1
+extern op_compare_op_int_jump_false_s1
+extern op_compare_op_int_jump_true_s1
+extern op_compare_op_float_jump_false_s1
+extern op_compare_op_float_jump_true_s1
+extern op_binary_op_add_int_store_fast_s1
+extern op_binary_op_subtract_int_store_fast_s1
 
 ; External error handler
 extern error_unimplemented_opcode
@@ -1791,14 +1821,31 @@ global opcode_table_s1
 opcode_table_s1:
     dq op_cache_s1               ; 0   = CACHE
     dq op_pop_top_s1             ; 1   = POP_TOP
-    times 7 dq eval_s1_spill_dispatch     ; 2..8
+    times 4 dq eval_s1_spill_dispatch     ; 2..5
+    dq op_binary_op_add_float_s1 ; 6   = BINARY_OP_ADD_FLOAT
+    dq op_binary_op_add_int_s1   ; 7   = BINARY_OP_ADD_INT
+    dq eval_s1_spill_dispatch    ; 8
     dq op_nop_s1                 ; 9   = NOP
     dq eval_s1_spill_dispatch    ; 10
     dq op_unary_negative_s1      ; 11  = UNARY_NEGATIVE
     dq op_unary_not_s1           ; 12  = UNARY_NOT
-    times 2 dq eval_s1_spill_dispatch     ; 13..14
+    dq op_binary_op_multiply_float_s1 ; 13 = BINARY_OP_MULTIPLY_FLOAT
+    dq op_binary_op_multiply_int_s1   ; 14 = BINARY_OP_MULTIPLY_INT
     dq op_unary_invert_s1        ; 15  = UNARY_INVERT
-    times 67 dq eval_s1_spill_dispatch    ; 16..82
+    dq op_binary_op_subtract_float_s1 ; 16 = BINARY_OP_SUBTRACT_FLOAT
+    dq eval_s1_spill_dispatch    ; 17
+    dq op_binary_op_subtract_int_s1   ; 18 = BINARY_OP_SUBTRACT_INT
+    times 2 dq eval_s1_spill_dispatch     ; 19..20
+    dq op_binary_subscr_list_int_s1   ; 21 = BINARY_SUBSCR_LIST_INT
+    dq op_binary_subscr_tuple_int_s1  ; 22 = BINARY_SUBSCR_TUPLE_INT
+    times 34 dq eval_s1_spill_dispatch    ; 23..56
+    dq op_compare_op_float_s1    ; 57  = COMPARE_OP_FLOAT
+    dq op_compare_op_int_s1      ; 58  = COMPARE_OP_INT
+    times 14 dq eval_s1_spill_dispatch    ; 59..72
+    dq op_load_attr_instance_value_s1 ; 73 = LOAD_ATTR_INSTANCE_VALUE
+    times 7 dq eval_s1_spill_dispatch     ; 74..80
+    dq op_load_attr_method_no_dict_s1 ; 81 = LOAD_ATTR_METHOD_NO_DICT
+    dq eval_s1_spill_dispatch    ; 82
     dq op_return_value_s1        ; 83  = RETURN_VALUE
     times 15 dq eval_s1_spill_dispatch    ; 84..98
     dq op_swap_s1                ; 99  = SWAP
@@ -1810,7 +1857,9 @@ opcode_table_s1:
     dq eval_s1_spill_dispatch    ; 113
     dq op_pop_jump_if_false_s1   ; 114 = POP_JUMP_IF_FALSE
     dq op_pop_jump_if_true_s1    ; 115 = POP_JUMP_IF_TRUE
-    times 4 dq eval_s1_spill_dispatch     ; 116..119
+    dq eval_s1_spill_dispatch    ; 116
+    dq op_is_op_s1               ; 117 = IS_OP
+    times 2 dq eval_s1_spill_dispatch     ; 118..119
     dq op_copy_s1                ; 120 = COPY
     times 3 dq eval_s1_spill_dispatch     ; 121..123
     dq op_load_fast_s1           ; 124 = LOAD_FAST
@@ -1821,12 +1870,31 @@ opcode_table_s1:
     dq op_pop_jump_if_none_s1    ; 129 = POP_JUMP_IF_NONE
     times 14 dq eval_s1_spill_dispatch    ; 130..143
     dq op_extended_arg_s1        ; 144 = EXTENDED_ARG
-    times 69 dq eval_s1_spill_dispatch    ; 145..213
-    dq op_load_fast_load_fast_s1 ; 214 = LOAD_FAST_LOAD_FAST
-    dq op_store_fast_load_fast_s1 ; 215 = STORE_FAST_LOAD_FAST
-    dq op_load_fast_load_const_s1 ; 216 = LOAD_FAST_LOAD_CONST
-    dq op_store_fast_jump_backward_s1 ; 217 = STORE_FAST_JUMP_BACKWARD
-    times 38 dq eval_s1_spill_dispatch    ; 218..255
+    times 15 dq eval_s1_spill_dispatch    ; 145..159
+    dq op_store_subscr_list_int_s1    ; 160 = STORE_SUBSCR_LIST_INT
+    times 39 dq eval_s1_spill_dispatch    ; 161..199
+    dq op_binary_op_truediv_float_s1  ; 200 = BINARY_OP_TRUEDIV_FLOAT
+    dq op_binary_op_floordiv_int_s1   ; 201 = BINARY_OP_FLOORDIV_INT
+    dq op_binary_op_and_int_s1        ; 202 = BINARY_OP_AND_INT
+    dq op_binary_op_or_int_s1         ; 203 = BINARY_OP_OR_INT
+    dq op_binary_op_xor_int_s1        ; 204 = BINARY_OP_XOR_INT
+    dq op_binary_op_remainder_int_s1  ; 205 = BINARY_OP_REMAINDER_INT
+    dq op_binary_op_lshift_int_s1     ; 206 = BINARY_OP_LSHIFT_INT
+    dq op_binary_op_rshift_int_s1     ; 207 = BINARY_OP_RSHIFT_INT
+    dq eval_s1_spill_dispatch         ; 208
+    dq op_binary_op_truediv_int_s1    ; 209 = BINARY_OP_TRUEDIV_INT
+    dq op_compare_op_int_jump_false_s1   ; 210 = COMPARE_OP_INT_JUMP_FALSE
+    dq op_compare_op_int_jump_true_s1    ; 211 = COMPARE_OP_INT_JUMP_TRUE
+    dq op_compare_op_float_jump_false_s1 ; 212 = COMPARE_OP_FLOAT_JUMP_FALSE
+    dq op_compare_op_float_jump_true_s1  ; 213 = COMPARE_OP_FLOAT_JUMP_TRUE
+    dq op_load_fast_load_fast_s1         ; 214 = LOAD_FAST_LOAD_FAST
+    dq op_store_fast_load_fast_s1        ; 215 = STORE_FAST_LOAD_FAST
+    dq op_load_fast_load_const_s1        ; 216 = LOAD_FAST_LOAD_CONST
+    dq op_store_fast_jump_backward_s1    ; 217 = STORE_FAST_JUMP_BACKWARD
+    dq eval_s1_spill_dispatch            ; 218
+    dq op_binary_op_add_int_store_fast_s1      ; 219 = BINARY_OP_ADD_INT_STORE_FAST
+    dq op_binary_op_subtract_int_store_fast_s1 ; 220 = BINARY_OP_SUBTRACT_INT_STORE_FAST
+    times 35 dq eval_s1_spill_dispatch         ; 221..255
 %if ($ - opcode_table_s1) != 256 * 8
     %error "opcode_table_s1 must contain exactly 256 entries"
 %endif
