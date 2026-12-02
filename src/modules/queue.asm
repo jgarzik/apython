@@ -911,8 +911,7 @@ DEF_FUNC_LOCAL queue_make_empty_type, QME_FRAME
     call obj_decref
     mov rdi, [rbp - QME_BASES]
     call obj_decref
-    mov rdi, [rbp - QME_NS]
-    call obj_decref
+    ; QME_NS ownership was consumed by type_from_parts.
     add rsp, 8
     pop rax
     leave

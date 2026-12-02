@@ -215,6 +215,7 @@ OP_STORE_SUBSCR_LIST_INT     equ 160
 ; UNPACK_SEQUENCE specializations (replace UNPACK_SEQUENCE, 2 bytes, 1 CACHE)
 OP_UNPACK_SEQUENCE_LIST      equ 161
 OP_UNPACK_SEQUENCE_TUPLE     equ 166
+OP_UNPACK_SEQUENCE_TWO_TUPLE equ 167
 
 ; ============================================================================
 ; apython-only specialized opcodes and fused superinstructions

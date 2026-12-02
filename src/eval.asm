@@ -113,6 +113,7 @@ extern op_import_name
 extern op_import_from
 extern op_binary_subscr_list_int
 extern op_unpack_sequence_tuple
+extern op_unpack_sequence_two_tuple
 extern op_store_attr_instance_value
 extern op_store_attr_slot
 extern op_call_py_exact_args
@@ -1622,7 +1623,7 @@ opcode_table:
     dq op_dict_merge         ; 164 = DICT_MERGE
     dq op_dict_update        ; 165 = DICT_UPDATE
     dq op_unpack_sequence_tuple ; 166 = UNPACK_SEQUENCE_TUPLE (specialized)
-    dq op_unimplemented      ; 167
+    dq op_unpack_sequence_two_tuple ; 167 = UNPACK_SEQUENCE_TWO_TUPLE (specialized)
     dq op_unimplemented      ; 168
     dq op_unimplemented      ; 169
     dq op_unimplemented      ; 170

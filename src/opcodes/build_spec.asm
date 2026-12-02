@@ -412,3 +412,33 @@ UNPACK_SEQ_BODY op_unpack_sequence_tuple, tuple_type, PyTupleObject.ob_size, 0
 ;; op_unpack_sequence_list (239) -> nothing; replaces the list with its items
 ;; ============================================================================
 UNPACK_SEQ_BODY op_unpack_sequence_list, list_type, PyListObject.ob_size, 1
+
+;; ============================================================================
+;; op_unpack_sequence_two_tuple (167) -> nothing; unrolled 2-tuple unpack
+;; ============================================================================
+DEF_FUNC_BARE op_unpack_sequence_two_tuple
+    mov rdi, [r13 - 8]              ; the tuple Value, not yet popped
+    V_TEST_PTR rdi, rdx
+    ja .ust2_deopt
+    lea rdx, [rel tuple_type]
+    cmp [rdi + PyObject.ob_type], rdx
+    jne .ust2_deopt
+    cmp qword [rdi + PyTupleObject.ob_size], 2
+    jne .ust2_deopt
+
+    mov rsi, [rdi + PyTupleObject.ob_item]
+    mov rax, [rsi + 8]              ; item[1] (deeper on stack)
+    mov r8, [rsi]                   ; item[0] (TOS)
+    INCREF_V_VM rax, rdx
+    INCREF_V_VM r8, rdx
+    mov [r13 - 8], rax
+    mov [r13], r8
+    add r13, 8
+    DECREF_REG_LEAF rdi
+    add rbx, 2                      ; skip 1 CACHE entry
+    DISPATCH
+
+.ust2_deopt:
+    mov byte [rbx - 2], OP_UNPACK_SEQUENCE
+    jmp op_unpack_sequence
+END_FUNC op_unpack_sequence_two_tuple

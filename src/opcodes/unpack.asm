@@ -68,7 +68,12 @@ DEF_FUNC_BARE op_unpack_sequence
     mov byte [rbx - 2], OP_UNPACK_SEQUENCE_LIST
     jmp .us_no_spec
 .us_spec_tuple:
+    cmp ecx, 2
+    je .us_spec_two_tuple
     mov byte [rbx - 2], OP_UNPACK_SEQUENCE_TUPLE
+    jmp .us_no_spec
+.us_spec_two_tuple:
+    mov byte [rbx - 2], OP_UNPACK_SEQUENCE_TWO_TUPLE
 .us_no_spec:
 
     VPOP rdi                   ; rdi = sequence Value

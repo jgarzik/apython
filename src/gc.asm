@@ -428,6 +428,81 @@ DEF_FUNC_BARE gc_track
 END_FUNC gc_track
 
 ;; ============================================================================
+;; gc_track_pooled(rdi=obj) -> nothing
+;; Link a freelist-reused GC object (tuple/slice pool hit) back into current
+;; thread's shard gen0 list WITHOUT incrementing GCS_COUNT or triggering GC
+;; (matching CPython's freelist _PyObject_GC_TRACK semantics).
+;; ============================================================================
+global gc_track_pooled
+DEF_FUNC_BARE gc_track_pooled
+    lea rax, [rdi - GC_HEAD_SIZE]
+    cmp byte [rel rt_threaded], 0
+    jne .gtp_threaded
+
+    cmp qword [rax + PyGC_Head.gc_next], 0
+    jne .gtp_fast_ret
+
+    mov ecx, [gs:ThreadState.ts_tid]
+    and ecx, GC_SHARD_MASK
+    mov edx, ecx
+    shl edx, 6
+    lea rsi, [rel gc_shards]
+    add rsi, rdx                        ; rsi = &gc_shards[s] (gen0 sentinel)
+
+    mov r8, rsi
+    or r8, rcx
+    mov [rax + PyGC_Head.gc_next], r8
+    mov r9, [rsi + PyGC_Head.gc_prev]
+    and r9, GC_PREV_MASK
+    mov [rax + PyGC_Head.gc_prev], r9
+    mov r8, rax
+    or r8, rcx
+    mov [r9 + PyGC_Head.gc_next], r8
+    mov [rsi + PyGC_Head.gc_prev], rax
+.gtp_fast_ret:
+    xor edx, edx
+    ret
+
+.gtp_threaded:
+    push rbp
+    mov rbp, rsp
+    sub rsp, 8                          ; + 3 pushes = 32, 16-aligned
+    push rbx
+    push r12
+    push r13
+
+    mov rbx, rax
+    mov r13d, [gs:ThreadState.ts_tid]
+    and r13d, GC_SHARD_MASK
+    mov eax, r13d
+    shl eax, 6
+    lea r12, [rel gc_shards]
+    add r12, rax
+
+    lea rdi, [r12 + GCS_LOCK]
+    call rt_mutex_lock
+
+    cmp qword [rbx + PyGC_Head.gc_next], 0
+    jne .gtp_unlock
+
+    mov rdi, rbx
+    lea rsi, [r12 + GCS_GEN0]
+    mov rdx, r13
+    call gc_list_append_shard
+
+.gtp_unlock:
+    lea rdi, [r12 + GCS_LOCK]
+    call rt_mutex_unlock
+
+    xor edx, edx
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC gc_track_pooled
+
+;; ============================================================================
 ;; gc_untrack(rdi=obj) -> nothing
 ;; Remove object from its GC tracking shard list.
 ;; Fast bare leaf path when rt_threaded == 0 (no frame, no pushes, no calls).
@@ -453,14 +528,6 @@ DEF_FUNC_BARE gc_untrack
     mov [r8 + PyGC_Head.gc_prev], rax
     mov qword [rdi + PyGC_Head.gc_next], 0
     and qword [rdi + PyGC_Head.gc_prev], GC_PREV_MASK_FINALIZED
-
-    and ecx, GC_SHARD_MASK
-    shl ecx, 6
-    lea rdx, [rel gc_shards]
-    add rdx, rcx
-    dec qword [rdx + GCS_COUNT]
-    jns .gu_fast_ret
-    mov qword [rdx + GCS_COUNT], 0
 .gu_fast_ret:
     ret
 
@@ -501,10 +568,6 @@ DEF_FUNC_BARE gc_untrack
     call gc_list_remove
     mov qword [rbx + PyGC_Head.gc_next], 0
     and qword [rbx + PyGC_Head.gc_prev], GC_PREV_MASK_FINALIZED
-
-    dec qword [r12 + GCS_COUNT]
-    jns .gu_unlock_done
-    mov qword [r12 + GCS_COUNT], 0
 
 .gu_unlock_done:
     lea rdi, [r12 + GCS_LOCK]
@@ -547,6 +610,37 @@ DEF_FUNC gc_dealloc, 8            ; + 1 push = 16, 16-aligned
     call gc_untrack
 
 .gc_free:
+    ; Decrement gen0 allocation counter on actual GC object deallocation
+    ; (matching CPython's PyObject_GC_Del semantics, not pooled gc_untrack).
+    mov ecx, [gs:ThreadState.ts_tid]
+    and ecx, GC_SHARD_MASK
+    shl ecx, 6
+    lea rdx, [rel gc_shards]
+    add rdx, rcx
+    cmp byte [rel rt_threaded], 0
+    jne .gd_dec_threaded
+    mov rax, [rdx + GCS_COUNT]
+    test rax, rax
+    jz .gd_do_free
+    dec rax
+    mov [rdx + GCS_COUNT], rax
+    jmp .gd_do_free
+.gd_dec_threaded:
+    push rdx
+    sub rsp, 8
+    lea rdi, [rdx + GCS_LOCK]
+    call rt_mutex_lock
+    mov rdx, [rsp + 8]
+    mov rax, [rdx + GCS_COUNT]
+    test rax, rax
+    jz .gd_unlock
+    dec rax
+    mov [rdx + GCS_COUNT], rax
+.gd_unlock:
+    lea rdi, [rdx + GCS_LOCK]
+    call rt_mutex_unlock
+    add rsp, 16
+.gd_do_free:
     lea rdi, [rbx - GC_HEAD_SIZE]
     call ap_free
     jmp .done
@@ -1128,6 +1222,55 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     mov rbx, [rbx + PyGC_Head.gc_next]
     jmp .phase4_loop
 .phase4_done:
+
+    ; Untrack plain tuples in GCG_YOUNG whose elements are all non-GC or
+    ; already-untracked plain tuples (CPython's untrack_tuples /
+    ; _PyTuple_MaybeUntrack).  Walking forward in allocation order untracks
+    ; nested tuple trees (e.g. binary trees) bottom-up in a single pass.
+    extern tuple_type
+    lea r8, [rel tuple_type]
+    mov rbx, [r12 + PyGC_Head.gc_next]
+.ut_loop:
+    cmp rbx, r12
+    je .ut_done
+    mov r13, [rbx + PyGC_Head.gc_next]  ; save next before possible unlink
+    lea rdi, [rbx + GC_HEAD_SIZE]
+    cmp [rdi + PyObject.ob_type], r8
+    jne .ut_next
+    mov rcx, [rdi + PyTupleObject.ob_size]
+    test rcx, rcx
+    jz .ut_unlink
+    mov rsi, [rdi + PyTupleObject.ob_item]
+.ut_elem:
+    dec rcx
+    js .ut_unlink                       ; every element is atomic or untracked
+    mov rax, [rsi + rcx * 8]
+    test rax, rax
+    jz .ut_next                         ; NULL = half-built tuple: keep tracked!
+    V_TEST_PTR rax, rdx
+    ja .ut_elem                         ; SmallInt / float immediate
+    mov rdx, [rax + PyObject.ob_type]
+    test qword [rdx + PyTypeObject.tp_flags], TYPE_FLAG_HAVE_GC | TYPE_FLAG_METATYPE
+    jz .ut_elem                         ; atomic non-GC, non-type object
+    cmp rdx, r8                         ; only trust untracked exact tuple_type
+    jne .ut_next
+    cmp qword [rax - GC_HEAD_SIZE + PyGC_Head.gc_next], 0
+    je .ut_elem
+    jmp .ut_next
+.ut_unlink:
+    mov rax, [rbx + PyGC_Head.gc_prev]
+    and rax, GC_PREV_MASK
+    mov [rax + PyGC_Head.gc_next], r13
+    mov rdx, [r13 + PyGC_Head.gc_prev]
+    and rdx, ~GC_PREV_MASK
+    or rax, rdx
+    mov [r13 + PyGC_Head.gc_prev], rax
+    mov qword [rbx + PyGC_Head.gc_next], 0
+    and qword [rbx + PyGC_Head.gc_prev], GC_PREV_MASK_FINALIZED
+.ut_next:
+    mov rbx, r13
+    jmp .ut_loop
+.ut_done:
 
     ; Promote reachable GCG_YOUNG immediately into shard 0's target generation
     mov eax, [rbp - GCG_TGEN]

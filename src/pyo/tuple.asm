@@ -10,6 +10,7 @@ extern bool_false
 extern ap_malloc
 extern gc_alloc
 extern gc_track
+extern gc_track_pooled
 extern gc_dealloc
 extern ap_free
 extern obj_decref
@@ -40,7 +41,10 @@ extern none_type
 
 ;; ============================================================================
 ;; tuple_new(int64_t size) -> PyTupleObject*
-;; Allocate a tuple with room for 'size' 8-byte Value items, zero-filled
+;; Allocate a tuple with room for 'size' 8-byte Value items, zero-filled.
+;; Uses a single gc_alloc(PyTupleObject_size + size * 8) with ob_item pointing
+;; directly at &tup[PyTupleObject_size] so header and items live inline in one
+;; allocation while preserving PyTupleObject.ob_item compatibility.
 ;; ============================================================================
 DEF_FUNC tuple_new
     push rbx
@@ -73,38 +77,42 @@ DEF_FUNC tuple_new
     jz .alloc_fresh
     mov rdx, [rax]                      ; next link in dead header
     mov [rcx + TUPLE_POOL_HEAD], rdx
-    dec dword [rcx + 8]         ; count--
+    dec dword [rcx + TUPLE_POOL_COUNT]
     TRACE_FREELIST_REUSE GC_HEAD_SIZE, PyTupleObject_size
     INIT_OBJ_RC rax
     mov rbx, rax
     mov [rbx + PyTupleObject.ob_size], r12
     mov qword [rbx + PyTupleObject.ob_hash], -1
-    jmp .zero_fill              ; zero items, skip gc_alloc+gc_track
+    ; Zero inline items (size 1..3) and link into gen0 without GCS_COUNT++
+    lea rdi, [rbx + PyTupleObject_size]
+    xor eax, eax
+    mov rcx, r12
+.pool_zero_loop:
+    mov [rdi], rax
+    add rdi, 8
+    dec rcx
+    jnz .pool_zero_loop
+    mov rdi, rbx
+    call gc_track_pooled
+    mov rax, rbx
+    pop r12
+    pop rbx
+    leave
+    ret
 
 .alloc_fresh:
-    ; Allocate tuple header (GC-tracked)
-    mov edi, PyTupleObject_size
+    ; Single allocation for header + inline item array
+    lea rdi, [r12 * 8 + PyTupleObject_size]
     lea rsi, [rel tuple_type]
     call gc_alloc
     mov rbx, rax                ; rbx = new tuple (ob_ref_local=1, ob_type set)
     mov [rbx + PyTupleObject.ob_size], r12
     mov qword [rbx + PyTupleObject.ob_hash], -1  ; not computed
 
-    ; Allocate the item array (if size > 0)
     test r12, r12
-    jnz .alloc_arrays
-    mov qword [rbx + PyTupleObject.ob_item], 0
-    jmp .zero_fill
-.alloc_arrays:
-    mov rdi, r12
-    shl rdi, 3                  ; size * 8
-    call ap_malloc
-    mov [rbx + PyTupleObject.ob_item], rax
-
-.zero_fill:
-    test r12, r12
-    jz .done_pool
-    mov rdi, [rbx + PyTupleObject.ob_item]
+    jz .tn_empty
+    lea rdi, [rbx + PyTupleObject_size]
+    mov [rbx + PyTupleObject.ob_item], rdi
     xor eax, eax
     mov rcx, r12
 .zero_payload_loop:
@@ -113,28 +121,130 @@ DEF_FUNC tuple_new
     dec rcx
     jnz .zero_payload_loop
 
-.done_pool:
-    ; Only gc_track if freshly allocated (pooled tuples are already tracked)
-    ; Check: if tuple came from pool, ob_type is already set from previous use
-    ; For fresh alloc, gc_alloc sets ob_type. We can skip gc_track for pooled.
-    ; Pooled tuples were gc_untracked in dealloc, so we must gc_track them again.
-    ;
-    ; ...except an EMPTY one, which holds nothing and so can be part of no
-    ; cycle.  CPython does not track it either: `gc.is_tracked(())` is False
-    ; there and was True here, and walking every empty tuple in the heap on
-    ; every collection buys nothing.
-    test r12, r12
-    jz .tn_untracked
     mov rdi, rbx
     call gc_track
-.tn_untracked:
+    mov rax, rbx
+    pop r12
+    pop rbx
+    leave
+    ret
 
+.tn_empty:
+    ; Empty tuple holds nothing and cannot form a cycle: leave untracked.
+    mov qword [rbx + PyTupleObject.ob_item], 0
     mov rax, rbx
     pop r12
     pop rbx
     leave
     ret
 END_FUNC tuple_new
+
+;; ============================================================================
+;; tuple_new_from_stack(rdi = Value *items, rsi = int64_t count) -> PyTupleObject*
+;; Allocate a tuple and steal 'count' Values from items[0..count-1] without
+;; zero-filling first, tracking it in GC only after all slots are initialized.
+;; ============================================================================
+global tuple_new_from_stack
+DEF_FUNC tuple_new_from_stack, 8        ; + 3 pushes = 32, 16-aligned
+    push rbx
+    push r12
+    push r13
+
+    mov r13, rdi                        ; r13 = items ptr
+    mov r12, rsi                        ; r12 = count
+
+    cmp r12, 2
+    je .tfs_pool_2
+    cmp r12, 1
+    je .tfs_pool_1
+    cmp r12, 3
+    je .tfs_pool_3
+    jmp .tfs_fresh
+.tfs_pool_1:
+    mov rcx, [gs:ThreadState.ts_self]
+    lea rcx, [rcx + ThreadState.ts_tuple_pool + 0]
+    jmp .tfs_try_pool
+.tfs_pool_2:
+    mov rcx, [gs:ThreadState.ts_self]
+    lea rcx, [rcx + ThreadState.ts_tuple_pool + 16]
+    jmp .tfs_try_pool
+.tfs_pool_3:
+    mov rcx, [gs:ThreadState.ts_self]
+    lea rcx, [rcx + ThreadState.ts_tuple_pool + 32]
+.tfs_try_pool:
+    mov rax, [rcx + TUPLE_POOL_HEAD]
+    test rax, rax
+    jz .tfs_fresh
+    mov rdx, [rax]
+    mov [rcx + TUPLE_POOL_HEAD], rdx
+    dec dword [rcx + TUPLE_POOL_COUNT]
+    TRACE_FREELIST_REUSE GC_HEAD_SIZE, PyTupleObject_size
+    INIT_OBJ_RC rax
+    mov rbx, rax
+    mov [rbx + PyTupleObject.ob_size], r12
+    mov qword [rbx + PyTupleObject.ob_hash], -1
+    ; Copy 1..3 items directly into inline ob_item
+    cmp r12, 2
+    jne .tfs_pool_copy_gen
+    mov rax, [r13]
+    mov rdx, [r13 + 8]
+    mov [rbx + PyTupleObject_size], rax
+    mov [rbx + PyTupleObject_size + 8], rdx
+    jmp .tfs_pool_track
+.tfs_pool_copy_gen:
+    xor ecx, ecx
+.tfs_pool_copy_loop:
+    mov rax, [r13 + rcx * 8]
+    mov [rbx + PyTupleObject_size + rcx * 8], rax
+    inc rcx
+    cmp rcx, r12
+    jb .tfs_pool_copy_loop
+.tfs_pool_track:
+    mov rdi, rbx
+    call gc_track_pooled
+    mov rax, rbx
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.tfs_fresh:
+    lea rdi, [r12 * 8 + PyTupleObject_size]
+    lea rsi, [rel tuple_type]
+    call gc_alloc
+    mov rbx, rax
+    mov [rbx + PyTupleObject.ob_size], r12
+    mov qword [rbx + PyTupleObject.ob_hash], -1
+    test r12, r12
+    jz .tfs_empty
+    lea rdi, [rbx + PyTupleObject_size]
+    mov [rbx + PyTupleObject.ob_item], rdi
+    xor ecx, ecx
+.tfs_fresh_copy:
+    mov rax, [r13 + rcx * 8]
+    mov [rdi + rcx * 8], rax
+    inc rcx
+    cmp rcx, r12
+    jb .tfs_fresh_copy
+    mov rdi, rbx
+    call gc_track
+    mov rax, rbx
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.tfs_empty:
+    mov qword [rbx + PyTupleObject.ob_item], 0
+    mov rax, rbx
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC tuple_new_from_stack
 
 ;; ============================================================================
 ;; tuple_getitem(PyTupleObject *tuple, int64_t index) -> (rax=payload, rdx=tag)
@@ -230,7 +340,7 @@ END_FUNC tuple_len
 
 ;; tuple_dealloc(rdi = PyObject *self) -> void
 ;; DECREF_V each item, then free self or return to pool
-TUPLE_POOL_MAX equ 16
+TUPLE_POOL_MAX equ 2000
 
 ; Same (head, count) record shape as the frame pools, and the same reason to
 ; name the offset rather than write [rcx + 8].
@@ -256,11 +366,18 @@ DEF_FUNC tuple_dealloc, 8            ; 3 pushes, so rsp is 16-aligned
     jmp .decref_loop
 
 .try_pool:
+    ; Only pool exact tuple_type with inline ob_item (never subclasses)
+    lea rax, [rel tuple_type]
+    cmp [rbx + PyObject.ob_type], rax
+    jne .free_self
+    lea rax, [rbx + PyTupleObject_size]
+    cmp [rbx + PyTupleObject.ob_item], rax
+    jne .free_self
     ; Try to pool small tuples (size 1-3)
-    cmp r12, 1
-    je .pool_1
     cmp r12, 2
     je .pool_2
+    cmp r12, 1
+    je .pool_1
     cmp r12, 3
     je .pool_3
     jmp .free_self
@@ -283,7 +400,7 @@ DEF_FUNC tuple_dealloc, 8            ; 3 pushes, so rsp is 16-aligned
     mov rdx, [rcx + TUPLE_POOL_HEAD]
     mov [rbx], rdx
     mov [rcx + TUPLE_POOL_HEAD], rbx
-    inc dword [rcx + 8]         ; count++
+    inc dword [rcx + TUPLE_POOL_COUNT]
     pop r13
     pop r12
     pop rbx
@@ -294,6 +411,9 @@ DEF_FUNC tuple_dealloc, 8            ; 3 pushes, so rsp is 16-aligned
     mov rdi, [rbx + PyTupleObject.ob_item]
     test rdi, rdi
     jz .free_header
+    lea rax, [rbx + PyTupleObject_size]
+    cmp rdi, rax
+    je .free_header             ; inline ob_item: freed with header
     call ap_free
 .free_header:
     mov rdi, rbx
@@ -1173,9 +1293,12 @@ DEF_FUNC tuple_pool_drain
     mov [rbx + TUPLE_POOL_HEAD], rax
     push rdi
     push rdi
+    lea rax, [rdi + PyTupleObject_size]
     mov rdi, [rdi + PyTupleObject.ob_item]
     test rdi, rdi
     jz .tpd_no_items
+    cmp rdi, rax
+    je .tpd_no_items
     call ap_free
 .tpd_no_items:
     pop rdi

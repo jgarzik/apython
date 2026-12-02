@@ -1667,8 +1667,7 @@ DEF_FUNC_LOCAL gdbm_make_error_type, GME_FRAME
     call obj_decref
     mov rdi, [rbp - GME_BASES]
     call obj_decref
-    mov rdi, [rbp - GME_NS]
-    call obj_decref
+    ; GME_NS ownership was consumed by type_from_parts.
 
     mov rax, [rbp - GME_RES]
     leave

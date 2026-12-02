@@ -534,48 +534,23 @@ END_FUNC op_store_subscr
 ;;
 ;; ecx = count (number of items to pop)
 ;; Items are on stack bottom-to-top: first item deepest.
+;; Delegates to tuple_new_from_stack to steal items directly into inline
+;; ob_item without zero-filling first and before GC tracking.
 ;; ============================================================================
-BT_COUNT    equ 8
-BT_TUPLE    equ 16
-DEF_FUNC op_build_tuple, 24   ; + 0 pushes; a handler is entered ALIGNED, so this is 8 mod 16
+DEF_FUNC_BARE op_build_tuple
     PUBLISH_FRAME
-    ; [rbp - BT_COUNT] = count
-
-    mov [rbp - BT_COUNT], rcx           ; save count
-
-    ; Allocate tuple
-    mov rdi, rcx
-    call tuple_new
-    mov [rbp - BT_TUPLE], rax          ; save tuple
-
-    ; Fill items: tuple[i] = stack[-(count-i)]
-    ; Items on stack: [r13 - count*8] = first, [r13 - 8] = last
-    mov rcx, [rbp - BT_COUNT]          ; count
-    mov rax, [rbp - BT_TUPLE]         ; tuple
-    xor edx, edx              ; index
-    test rcx, rcx
-    jz .build_tuple_done
-
-    ; Calculate base of items on the value stack
-    mov rdi, rcx
-    shl rdi, 3                 ; count * 8
-    sub r13, rdi               ; pop all items at once
-
-.build_tuple_fill:
-    mov rax, rdx
-    shl rax, 3                 ; index * 8
-    mov rsi, [r13 + rax]      ; item Value from stack
-    mov rax, [rbp - BT_TUPLE]
-    mov r8, [rax + PyTupleObject.ob_item]
-    mov [r8 + rdx * 8], rsi
-    inc rdx
-    cmp rdx, [rbp - BT_COUNT]
-    jb .build_tuple_fill
-
-.build_tuple_done:
-    mov rax, [rbp - BT_TUPLE]
+    mov rdx, rcx
+    shl rdx, 3                  ; count * 8
+    mov rdi, r13
+    sub rdi, rdx                ; rdi = items ptr on value stack
+    mov rsi, rcx                ; rsi = count
+    push rdi                    ; [rsp + 8] = post-pop r13
+    sub rsp, 8                  ; 16-byte align
+    extern tuple_new_from_stack
+    call tuple_new_from_stack
+    add rsp, 8
+    pop r13                     ; pop all count items at once
     VPUSH_PTR rax
-    leave
     DISPATCH
 END_FUNC op_build_tuple
 

@@ -650,8 +650,7 @@ DEF_FUNC_LOCAL loc_make_error_type, LME_FRAME
     call obj_decref
     mov rdi, [rbp - LME_BASES]
     call obj_decref
-    mov rdi, [rbp - LME_NS]
-    call obj_decref
+    ; LME_NS ownership was consumed by type_from_parts.
 
     mov rax, [rbp - LME_RES]
     leave

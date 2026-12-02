@@ -1819,8 +1819,7 @@ DEF_FUNC_LOCAL et_make_parseerror_type, MPE_FRAME
     call obj_decref
     mov rdi, [rbp - MPE_BASES]
     call obj_decref
-    mov rdi, [rbp - MPE_NS]
-    call obj_decref
+    ; MPE_NS ownership was consumed by type_from_parts.
     add rsp, 8
     pop rax
     leave
