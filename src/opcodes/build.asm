@@ -255,7 +255,7 @@ DEF_FUNC_BARE op_binary_subscr
     jne .cgi_not_classmethod
 
     mov r8, [rax + PyClassMethodObject.cm_callable]
-    INCREF_V r8, rcx
+    INCREF_V_VM r8, rcx
     push r8
     sub rsp, 8
     mov rdi, rax
@@ -331,9 +331,9 @@ DEF_FUNC_BARE op_binary_subscr
     push rax                   ; save result Value (+16 with pad)
     sub rsp, 8
     mov rdi, [rsp + 16 + BSUB_KEY]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     mov rdi, [rsp + 16 + BSUB_OBJ]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     add rsp, 8
     pop rax
     add rsp, BSUB_SIZE
@@ -355,7 +355,7 @@ DEF_FUNC_BARE op_binary_subscr
     ; sequence iterator has to be able to CATCH the IndexError it raises and
     ; read it as exhaustion, which a tail-jump takes straight past.
     add rsp, BSUB_SIZE
-    cmp qword [gs:ThreadState.current_exception], 0
+    cmp qword [r15 + ThreadState.current_exception], 0
     je .bs_no_exception
     ; No `leave`: this handler is DEF_FUNC_BARE and carves its own space,
     ; which the add above has already given back.
@@ -492,7 +492,7 @@ DEF_FUNC_BARE op_store_subscr
     add rsp, 8
     pop rax
     ERR_NULL_JUMP
-    DECREF_V rax, rcx         ; discard __setitem__ return value
+    DECREF_V_VM rax, rcx         ; discard __setitem__ return value
     xor eax, eax
     jmp .store_done
 
@@ -506,11 +506,11 @@ DEF_FUNC_BARE op_store_subscr
     test eax, eax
     js .ss_slot_failed
     mov rdi, [rsp + SSUB_VAL]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     mov rdi, [rsp + SSUB_KEY]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     mov rdi, [rsp + SSUB_OBJ]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     add rsp, SSUB_SIZE
 
     ; Skip 1 CACHE entry = 2 bytes
@@ -519,7 +519,7 @@ DEF_FUNC_BARE op_store_subscr
 
 .ss_slot_failed:
     add rsp, SSUB_SIZE
-    cmp qword [gs:ThreadState.current_exception], 0
+    cmp qword [r15 + ThreadState.current_exception], 0
     je .ss_no_exception
     jmp eval_exception_unwind
 .ss_no_exception:
@@ -689,7 +689,7 @@ DEF_FUNC op_build_map, 24   ; + 0 pushes; a handler is entered ALIGNED, so this 
     mov rdi, [r13 + rax]
     push rdx
     push rcx
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     pop rcx
     pop rdx
     inc rdx
@@ -769,7 +769,7 @@ DEF_FUNC op_build_const_key_map, 40   ; + 0 pushes; a handler is entered ALIGNED
     mov rdi, [r13 + rax]
     push rdx
     push rcx
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     pop rcx
     pop rdx
     inc rdx
@@ -876,7 +876,7 @@ DEF_FUNC_BARE op_for_iter
     ; as "the exception being handled", so inside an `except` block it is
     ; non-NULL for reasons that have nothing to do with this iterator; only
     ; a *change* across the call means the iterator raised.
-    push qword [gs:ThreadState.current_exception]
+    push qword [r15 + ThreadState.current_exception]
 
     ; Peek at iterator (don't pop yet)
     VPEEK rdi
@@ -930,7 +930,7 @@ DEF_FUNC_BARE op_for_iter
 .next_null:
     ; A NULL result means exhaustion unless the step left a new exception
     ; pending (covering both __next__ and generators with tp_iternext).
-    mov rax, [gs:ThreadState.current_exception]
+    mov rax, [r15 + ThreadState.current_exception]
     cmp rax, [rsp]             ; unchanged from before the step?
     je .exhausted
     test rax, rax
@@ -947,12 +947,12 @@ DEF_FUNC_BARE op_for_iter
     mov rdi, rax
     call obj_decref
     mov rax, [rsp]
-    mov [gs:ThreadState.current_exception], rax
+    mov [r15 + ThreadState.current_exception], rax
     jmp .exhausted
 
 .next_propagate:
     add rsp, 16                ; discard the saved exception and jump offset
-    PUBLISH_SP
+    PUBLISH_SP_VM
     extern eval_exception_unwind
     jmp eval_exception_unwind
 
@@ -977,7 +977,7 @@ DEF_FUNC_BARE op_for_iter
 
     ; Now pop and DECREF the iterator (safe: rbx/r13 are callee-saved)
     VPOP rdi
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
 
     DISPATCH
 END_FUNC op_for_iter
@@ -991,10 +991,10 @@ END_FUNC op_for_iter
 DEF_FUNC_BARE op_end_for
     ; Pop TOS (end-of-iteration sentinel / last value)
     VPOP rdi
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     ; Pop the iterator
     VPOP rdi
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     DISPATCH
 END_FUNC op_end_for
 
@@ -1020,7 +1020,7 @@ DEF_FUNC_BARE op_list_append
     ERR_M1_JUMP
     ; list_append does INCREF, so DECREF to compensate
     mov rdi, [rsp + 8]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     add rsp, 16
 
     DISPATCH
@@ -1139,7 +1139,7 @@ DEF_FUNC op_list_extend, 72   ; + 0 pushes; a handler is entered ALIGNED, so thi
     ERR_M1_JUMP
     ; DECREF item (list_append INCREFs)
     mov rdi, [rsp + 8]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     add rsp, 16
     jmp .extend_generic_loop
 
@@ -1209,10 +1209,10 @@ DEF_FUNC_BARE op_is_op
     push rdi                   ; left
     push rsi                   ; right
     mov rdi, rsi
-    DECREF_V rdi, rdx
+    DECREF_V_VM rdi, rdx
     add rsp, 8                 ; the right operand, released
     pop rdi                    ; the left
-    DECREF_V rdi, rdx
+    DECREF_V_VM rdi, rdx
     pop r8
     pop rax
 
@@ -1229,7 +1229,7 @@ DEF_FUNC_BARE op_is_op
 .is_false:
     lea rax, [rel bool_false]
 .is_push:
-    INCREF rax
+    INCREF_VM rax
     VPUSH_PTR rax
     DISPATCH
 END_FUNC op_is_op
@@ -1262,27 +1262,26 @@ DEF_FUNC_BARE op_contains_op
 
     mov rdi, rsi                    ; the container
     mov rsi, [r13 - 16]             ; the value to find
-    push rcx                        ; the invert flag
+    push rcx                        ; the invert flag (reused for result below)
     sub rsp, 8                      ; one push is odd; rsp must be 16-aligned
     call rax
     movsxd rax, eax
     ERR_M1_JUMP
-    add rsp, 8
-    pop rcx
-    ; r15 is free by the register convention and callee-saved, so it carries
-    ; the answer across the two releases below -- either can call obj_dealloc,
-    ; and that clobbers every caller-saved register.
-    mov r15d, eax
-    xor r15d, ecx                   ; `not in` inverts
+    ; Carry (result ^ invert) in the saved stack slot across the two releases
+    ; below -- either can call obj_dealloc, clobbering every caller-saved reg.
+    xor eax, [rsp + 8]
+    mov [rsp + 8], eax
 
     mov rdi, [r13 - 8]
-    DECREF_V rdi, rdx
+    DECREF_V_VM rdi, rdx
     mov rdi, [r13 - 16]
-    DECREF_V rdi, rdx
+    DECREF_V_VM rdi, rdx
     sub r13, 16
 
+    add rsp, 8
+    pop rcx                         ; result ^ invert
     lea rax, [rel bool_false]
-    test r15d, r15d
+    test ecx, ecx
     jz .contains_push
     lea rax, [rel bool_true]
     jmp .contains_push
@@ -1321,9 +1320,9 @@ DEF_FUNC_BARE op_contains_op
 
     ; DECREF both
     mov rdi, [rsp + 16 + CN_RIGHT]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     mov rdi, [rsp + 16 + CN_LEFT]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     add rsp, 8
     pop rax                    ; result
     mov rcx, [rsp + CN_INV]    ; invert
@@ -1340,7 +1339,7 @@ DEF_FUNC_BARE op_contains_op
 .contains_false:
     lea rax, [rel bool_false]
 .contains_push:
-    INCREF rax
+    INCREF_VM rax
     VPUSH_PTR rax
     DISPATCH
 
@@ -1371,7 +1370,7 @@ DEF_FUNC_BARE op_contains_op
     ERR_M1_JUMP                 ; __bool__ or __len__ raised
     mov [rsp], rax             ; save truthiness in pad slot across DECREF_V
     mov rdi, [rsp + 8]         ; result Value
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     pop rax                    ; truthiness
     add rsp, 8                 ; discard saved result
 
@@ -1379,9 +1378,9 @@ DEF_FUNC_BARE op_contains_op
     push rax                   ; +16 with pad
     sub rsp, 8
     mov rdi, [rsp + 16 + CN_RIGHT]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     mov rdi, [rsp + 16 + CN_LEFT]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     add rsp, 8
     pop rax
     mov rcx, [rsp + CN_INV]
@@ -1405,7 +1404,7 @@ DEF_FUNC_BARE op_contains_op
     jz .contains_iter_fallback  ; genuinely not defined
     IS_NONE rax, rcx
     je .contains_type_error
-    DECREF_V rax, rcx
+    DECREF_V_VM rax, rcx
 
 .contains_iter_fallback:
     ; Fallback: iterate container via tp_iter, compare each element
@@ -1418,7 +1417,7 @@ DEF_FUNC_BARE op_contains_op
     ERR_PENDING_JUMP
     test rax, rax
     jz .contains_getitem_fallback
-    mov rcx, [gs:ThreadState.current_exception]
+    mov rcx, [r15 + ThreadState.current_exception]
     push rcx                     ; what was in flight before the loop
     push rax                     ; save iterator (+16 shift, still 16-aligned)
 
@@ -1448,13 +1447,13 @@ DEF_FUNC_BARE op_contains_op
     jl .contains_iter_eq_raised
     test eax, eax
     jnz .contains_iter_found_decref_rdi
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     jmp .contains_iter_loop
 
 .contains_iter_eq_raised:
     ; __eq__ raised.  Drop the element and the iterator and let the pending
     ; exception through rather than answering False.
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     pop rdi                      ; iterator
     call obj_decref
     extern eval_exception_unwind
@@ -1466,7 +1465,7 @@ DEF_FUNC_BARE op_contains_op
 .contains_iter_found_decref:
     mov rdi, rax
 .contains_iter_found_decref_rdi:
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
 
 .contains_iter_found:
     ; DECREF iterator
@@ -1480,7 +1479,7 @@ DEF_FUNC_BARE op_contains_op
     ; DECREF iterator
     pop rdi                      ; iterator
     call obj_decref
-    mov rcx, [gs:ThreadState.current_exception]
+    mov rcx, [r15 + ThreadState.current_exception]
     test rcx, rcx
     jz .contains_iter_nf_done
     cmp rcx, [rsp]
@@ -1494,9 +1493,9 @@ DEF_FUNC_BARE op_contains_op
     push rax                     ; +16 with pad
     sub rsp, 8
     mov rdi, [rsp + 16 + CN_RIGHT]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     mov rdi, [rsp + 16 + CN_LEFT]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     add rsp, 8
     pop rax
     mov rcx, [rsp + CN_INV]
@@ -1514,10 +1513,11 @@ DEF_FUNC_BARE op_contains_op
     mov rdx, [rax + PyTypeObject.tp_flags]
     test rdx, TYPE_FLAG_HEAPTYPE
     jz .contains_type_error
-    DUNDER_EXC_SAVE r15
-    ; Probe __getitem__ exists by trying index 0
+    ; Probe __getitem__ exists by trying index 0.  [rsp + 8] = index counter,
+    ; [rsp] = DUNDER_EXC_SAVE snapshot (reuses the alignment slot).
     push qword 0                 ; index counter at [rsp + 8]
-    sub rsp, 8                   ; 16-byte align (+16 shift total)
+    DUNDER_EXC_SAVE rax
+    push rax                     ; exc snapshot at [rsp] (+16 shift total)
 
 .contains_gi_loop:
     mov rdi, [rsp + 16 + CN_RIGHT]  ; container
@@ -1529,11 +1529,11 @@ DEF_FUNC_BARE op_contains_op
     test rax, rax
     jz .contains_gi_null_result
     ; Check for exception (IndexError = stop)
-    EXC_RAISED_SINCE r15, rcx, .contains_gi_check_exc
+    EXC_RAISED_SINCE [rsp], rcx, .contains_gi_check_exc
     jmp .contains_gi_got_elem
 
 .contains_gi_null_result:
-    EXC_RAISED_SINCE r15, rcx, .contains_gi_check_exc
+    EXC_RAISED_SINCE [rsp], rcx, .contains_gi_check_exc
     ; First call with index 0: if no exception and NULL, dunder not found
     cmp qword [rsp + 8], 0
     je .contains_gi_no_dunder
@@ -1559,12 +1559,12 @@ DEF_FUNC_BARE op_contains_op
     jl .contains_gi_eq_raised
     test eax, eax
     jnz .contains_gi_found_decref_rdi
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     inc qword [rsp + 8]          ; index++
     jmp .contains_gi_loop
 
 .contains_gi_eq_raised:
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     add rsp, 16
     extern eval_exception_unwind
     jmp eval_exception_unwind
@@ -1572,7 +1572,7 @@ DEF_FUNC_BARE op_contains_op
 .contains_gi_found_decref_rax:
     mov rdi, rax
 .contains_gi_found_decref_rdi:
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     add rsp, 16                  ; pop index counter + pad
     mov eax, 1
     jmp .contains_iter_result
@@ -1580,14 +1580,14 @@ DEF_FUNC_BARE op_contains_op
 .contains_gi_check_exc:
     ; Exception raised. If IndexError → not found. Otherwise re-raise.
     extern exc_IndexError_type
-    mov rax, [gs:ThreadState.current_exception]
+    mov rax, [r15 + ThreadState.current_exception]
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel exc_IndexError_type]
     cmp rcx, rdx
     jne .contains_gi_reraise
     ; IndexError: clear exception and return not found
     mov rdi, rax
-    mov qword [gs:ThreadState.current_exception], 0
+    mov qword [r15 + ThreadState.current_exception], 0
     call obj_decref
     add rsp, 16                  ; pop index counter + pad
     xor eax, eax
@@ -1630,9 +1630,9 @@ DEF_FUNC_BARE op_build_slice
     push rax
     sub rsp, 8                 ; 16-align across DECREF_V
     mov rdi, [rsp + 16]        ; stop
-    DECREF_V rdi, rcx
+    DECREF_V_VM rdi, rcx
     mov rdi, [rsp + 24]        ; start
-    DECREF_V rdi, rcx
+    DECREF_V_VM rdi, rcx
     add rsp, 8
     pop rax
     add rsp, 16
@@ -1652,11 +1652,11 @@ DEF_FUNC_BARE op_build_slice
     push rax
     sub rsp, 8                 ; 16-align across DECREF_V
     mov rdi, [rsp + 16]        ; step
-    DECREF_V rdi, rcx
+    DECREF_V_VM rdi, rcx
     mov rdi, [rsp + 24]        ; stop
-    DECREF_V rdi, rcx
+    DECREF_V_VM rdi, rcx
     mov rdi, [rsp + 32]        ; start
-    DECREF_V rdi, rcx
+    DECREF_V_VM rdi, rcx
     add rsp, 8
     pop rax
     add rsp, 32
@@ -1705,13 +1705,13 @@ DEF_FUNC op_binary_slice, BSLC_FRAME
     sub rsp, 8                 ; 16-align across DECREF_V
 
     mov rdi, [rbp - BSLC_SLICE]
-    DECREF_REG rdi
+    DECREF_REG_VM rdi
     mov rdi, [rbp - BSLC_START]
-    DECREF_V rdi, rcx
+    DECREF_V_VM rdi, rcx
     mov rdi, [rbp - BSLC_STOP]
-    DECREF_V rdi, rcx
+    DECREF_V_VM rdi, rcx
     mov rdi, [rbp - BSLC_OBJ]
-    DECREF_V rdi, rcx
+    DECREF_V_VM rdi, rcx
 
     add rsp, 8
     pop rax
@@ -1778,15 +1778,15 @@ DEF_FUNC op_store_slice, SSLC_FRAME
 .sslc_stored:
 
     mov rdi, [rbp - SSLC_SLICE]
-    DECREF_REG rdi
+    DECREF_REG_VM rdi
     mov rdi, [rbp - SSLC_START]
-    DECREF_V rdi, rcx
+    DECREF_V_VM rdi, rcx
     mov rdi, [rbp - SSLC_STOP]
-    DECREF_V rdi, rcx
+    DECREF_V_VM rdi, rcx
     mov rdi, [rbp - SSLC_OBJ]
-    DECREF_V rdi, rcx
+    DECREF_V_VM rdi, rcx
     mov rdi, [rbp - SSLC_VAL]
-    DECREF_V rdi, rcx
+    DECREF_V_VM rdi, rcx
 
     leave
     DISPATCH
@@ -1837,9 +1837,9 @@ DEF_FUNC op_map_add, 8    ; + 2 pushes at the call; a handler is entered ALIGNED
 
     ; DECREF key and value (dict_set INCREF'd them); keep rsp 16-aligned
     mov rdi, [rsp + MA_VAL]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     mov rdi, [rsp + MA_KEY]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     add rsp, MA_SIZE
 
     leave
@@ -1915,8 +1915,8 @@ DEF_FUNC op_dict_update
 
     mov [rbp - DU_KEYV], rsi
     mov [rbp - DU_VALV], rdx
-    INCREF_V rsi, rcx
-    INCREF_V rdx, rcx
+    INCREF_V_VM rsi, rcx
+    INCREF_V_VM rdx, rcx
     OBJ_UNLOCK r10
 
     ; dict_set(target, key, value)
@@ -1927,9 +1927,9 @@ DEF_FUNC op_dict_update
     pop rbx
     push rbx
     mov rdi, [rbp - DU_KEYV]
-    DECREF_V rdi, rcx
+    DECREF_V_VM rdi, rcx
     mov rdi, [rbp - DU_VALV]
-    DECREF_V rdi, rcx
+    DECREF_V_VM rdi, rcx
     pop rbx
 
     ; And say so.  CPython's dict_merge compares the source's dk_nentries
@@ -1988,7 +1988,7 @@ DEF_FUNC op_dict_update
     jz .du_keys_missing
     ; A Value, so DECREF_V: obj_decref writes through what it is handed, and
     ; `class M: keys = 1` then `{**M()}` decremented address 1.
-    DECREF_V r14, rcx           ; the bound keys, wanted only as a test
+    DECREF_V_VM r14, rcx           ; the bound keys, wanted only as a test
 
     ; dict_method_update(args, nargs) with args = [target, source].  It owns
     ; how a mapping is read -- keys() and indexing -- so that is not repeated.
@@ -2000,23 +2000,23 @@ DEF_FUNC op_dict_update
     ; kw_names_pending belongs to whatever CALL is in flight; dict.update
     ; consumes it, so park it across the call rather than letting the callee
     ; eat a keyword tuple that is not its own.
-    mov rbx, [gs:ThreadState.kw_names_pending]
-    mov qword [gs:ThreadState.kw_names_pending], 0
+    mov rbx, [r15 + ThreadState.kw_names_pending]
+    mov qword [r15 + ThreadState.kw_names_pending], 0
     mov rdi, rsp
     mov esi, 2
     extern dict_method_update
     call dict_method_update
-    mov [gs:ThreadState.kw_names_pending], rbx
+    mov [r15 + ThreadState.kw_names_pending], rbx
     add rsp, 16
     ERR_NULL .du_propagate
-    DECREF_V rax, rcx           ; update() answers None
+    DECREF_V_VM rax, rcx           ; update() answers None
     ; And the SOURCE, whose reference came off the stack with the pop.  The
     ; dense walk above releases it at .du_done and this arm did not, so every
     ; `{**m}` over anything but a dict pinned the mapping: five of them took a
     ; refcount from 2 to 7.  Only this exit needs it -- an unwind releases what
     ; the frame was holding, which is why the refusal below does not.
     mov rdi, [rbp - DU_SOURCE]
-    DECREF_V rdi, rcx
+    DECREF_V_VM rdi, rcx
     add rsp, 72                 ; 64 + the alignment pad taken at .du_mapping
     pop r14
     pop rbx
@@ -2027,7 +2027,7 @@ DEF_FUNC op_dict_update
     ; obj_getattr_opt answers 0 both for "there is no keys" and for "looking
     ; for it raised", so the two have to be told apart here: a `keys` property
     ; that raises is not a report that the object is not a mapping.
-    cmp qword [gs:ThreadState.current_exception], 0
+    cmp qword [r15 + ThreadState.current_exception], 0
     jne .du_propagate
     jmp .du_not_mapping
 
@@ -2139,8 +2139,8 @@ DEF_FUNC op_dict_merge
     mov rdx, [rax + DictEntry.value]
     mov [rbp - DM_KEYV], rsi
     mov [rbp - DM_VALV], rdx
-    INCREF_V rsi, rcx
-    INCREF_V rdx, rcx
+    INCREF_V_VM rsi, rcx
+    INCREF_V_VM rdx, rcx
     OBJ_UNLOCK r10
 
     ; Check for duplicate: dict_get(target, key)
@@ -2150,7 +2150,7 @@ DEF_FUNC op_dict_merge
     ERR_DICT_GET_JUMP
     test rax, rax               ; dict_get answers with an owned Value; 0 is the miss
     jz .dm_no_dup
-    DECREF_V rax, rcx
+    DECREF_V_VM rax, rcx
     jmp .dm_dup_error           ; key already exists in target
 .dm_no_dup:
 
@@ -2165,9 +2165,9 @@ DEF_FUNC op_dict_merge
     pop rbx
     push rbx
     mov rdi, [rbp - DM_KEYV]
-    DECREF_V rdi, rcx
+    DECREF_V_VM rdi, rcx
     mov rdi, [rbp - DM_VALV]
-    DECREF_V rdi, rcx
+    DECREF_V_VM rdi, rcx
     pop rbx
 
     mov rax, [rbp - DM_SRC]
@@ -2223,7 +2223,7 @@ DEF_FUNC op_dict_merge
     test rbx, rbx
     jz .dm_type_error
     mov rdi, rbx
-    DECREF_V rdi, rcx                   ; the bound method; dict() calls it again
+    DECREF_V_VM rdi, rcx                   ; the bound method; dict() calls it again
 
     ; dict(source) -- which honours keys() and __getitem__, and raises with
     ; its own wording if the mapping misbehaves halfway.
@@ -2245,7 +2245,7 @@ DEF_FUNC op_dict_merge
     jmp .dm_have_dict
 
 .dm_propagate:
-    PUBLISH_SP
+    PUBLISH_SP_VM
     add rsp, 96
     pop r14
     pop rbx
@@ -2261,7 +2261,7 @@ DEF_FUNC op_dict_merge
     ; The value's reference goes back now; the key's is wanted one line
     ; further on, and goes back after obj_str has read it.
     mov rdi, [rbp - DM_VALV]
-    DECREF_V rdi, rcx
+    DECREF_V_VM rdi, rcx
     ; CPython names the callable and the key: "f() got multiple values for
     ; keyword argument 'a'".  The key goes through str(), which is what
     ; CPython's %S does, so a non-str key reads as itself rather than
@@ -2274,7 +2274,7 @@ DEF_FUNC op_dict_merge
     push rax
     push rax                            ; pad
     mov rdi, [rbp - DM_KEYV]
-    DECREF_V rdi, rcx
+    DECREF_V_VM rdi, rcx
     pop rax
     pop rax
     test rax, rax
@@ -2320,9 +2320,9 @@ END_FUNC op_dict_merge
 
 DEF_FUNC_BARE op_kw_names
     ; ecx = arg (index into co_consts)
-    mov rax, [gs:ThreadState.eval_co_consts]
+    mov rax, [r15 + ThreadState.eval_co_consts]
     mov rax, [rax + rcx * 8]   ; payload (tuple ptr for kw_names)
-    mov [gs:ThreadState.kw_names_pending], rax
+    mov [r15 + ThreadState.kw_names_pending], rax
     DISPATCH
 END_FUNC op_kw_names
 
@@ -2392,7 +2392,7 @@ DEF_FUNC op_build_set, 24   ; + 0 pushes; a handler is entered ALIGNED, so this 
     mov rax, rdx
     shl rax, 3                ; index * 8
     mov rdi, [r13 + rax]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     inc qword [rbp - BSE_I]
     jmp .build_set_fixref
 
@@ -2426,7 +2426,7 @@ DEF_FUNC_BARE op_set_add
     ERR_M1_JUMP
     ; set_add does INCREF, so DECREF to compensate
     mov rdi, [rsp + 8]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     add rsp, 16
 
     DISPATCH
@@ -2528,7 +2528,7 @@ DEF_FUNC op_set_update
     call set_add                        ; set_add does INCREF
     ERR_M1_JUMP
     mov rdi, [rbp - SU_ITEM]
-    DECREF_V rdi, rsi                   ; DECREF to compensate (set_add INCREF'd)
+    DECREF_V_VM rdi, rsi                   ; DECREF to compensate (set_add INCREF'd)
     jmp .su_iter_loop
 
 .su_iter_done:
@@ -2542,7 +2542,7 @@ DEF_FUNC op_set_update
 
     ; DECREF iterable
     mov rdi, [rbp - SU_SET]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
 
     add rsp, 72
     pop r14
@@ -2587,7 +2587,7 @@ DEF_FUNC op_set_update
     test rsi, rsi
     jz .su_set_unlock_next
     dec r14
-    INCREF_V rsi, rcx
+    INCREF_V_VM rsi, rcx
     OBJ_UNLOCK r10
 
     push rsi
@@ -2596,7 +2596,7 @@ DEF_FUNC op_set_update
     call set_add                    ; err: checked below after dropping pinned key
     pop rdi                         ; pinned key
     mov [rsp], rax                  ; preserve set_add result across DECREF_V
-    DECREF_V rdi, rcx
+    DECREF_V_VM rdi, rcx
     pop rax
     cmp rax, -1
     je .su_set_add_err
@@ -2617,7 +2617,7 @@ DEF_FUNC op_set_update
 .su_set_done:
     ; DECREF iterable
     mov rdi, [rbp - SU_SET]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
 
     add rsp, 72
     pop r14

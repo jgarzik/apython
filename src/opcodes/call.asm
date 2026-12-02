@@ -114,7 +114,7 @@ DEF_FUNC op_call, CL_FRAME
     ; Checked here rather than in the specialized handler alone so that a site
     ; which will never qualify -- a builtin, a class, a callable instance --
     ; is not rewritten and immediately deopted on every execution.
-    cmp qword [gs:ThreadState.kw_names_pending], 0
+    cmp qword [r15 + ThreadState.kw_names_pending], 0
     jne .cl_no_spec
     mov r8d, ecx
     add r8d, 2
@@ -279,7 +279,7 @@ DEF_FUNC op_call, CL_FRAME
     ; profile.py charges every builtin's time to its caller.  systrace_c_callable
     ; answers 0 for everything that is not a C function, which includes every
     ; Python call, so the second branch is free too.
-    cmp qword [gs:ThreadState.sys_profilefunc], 0
+    cmp qword [r15 + ThreadState.sys_profilefunc], 0
     jne .call_profiled
 .call_unprofiled:
     mov rdi, [rbp - CL_CALLABLE]           ; callable
@@ -332,7 +332,7 @@ DEF_FUNC op_call, CL_FRAME
     ; Clear kw_names_pending: func_call clears it for Python functions,
     ; but builtins and other callables don't. Ensure it's always clean
     ; after a call so it can't contaminate the next func_call.
-    mov qword [gs:ThreadState.kw_names_pending], 0
+    mov qword [r15 + ThreadState.kw_names_pending], 0
 
     ; Pop nargs args and DECREF each (tag-aware for SmallInts)
     mov rcx, [rbp - CL_NARGS]
@@ -341,7 +341,7 @@ DEF_FUNC op_call, CL_FRAME
 .decref_args:
     VPOP rdi
     mov [rbp - CL_NARGS], rcx     ; save loop counter (DECREF_V may call obj_dealloc)
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     mov rcx, [rbp - CL_NARGS]     ; restore loop counter
     dec rcx
     jnz .decref_args
@@ -349,18 +349,18 @@ DEF_FUNC op_call, CL_FRAME
 
     ; Pop shallower slot (self for method, callable for function) and DECREF
     VPOP rdi
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
 
     ; Pop deeper slot (callable for method, NULL for function) and DECREF
     VPOP rdi
-    XDECREF_V rdi, rsi
+    XDECREF_V_VM rdi, rsi
     ; Check for exception (NULL return with current_exception set).  In the
     ; Value encoding, None is a heap pointer and SmallInt(0) is V_INT_BIAS, so
     ; 0 uniquely represents NULL.
     mov rax, [rbp - CL_RETVAL]
     test rax, rax
     jnz .push_result
-    mov rcx, [gs:ThreadState.current_exception]
+    mov rcx, [r15 + ThreadState.current_exception]
     test rcx, rcx
     jnz .propagate_exc
     ; NULL, and nothing pending: the callee failed without saying how.  That
@@ -390,7 +390,7 @@ DEF_FUNC op_call, CL_FRAME
     ; Exception pending from callee — propagate to caller's handler
     extern eval_exception_unwind
     leave
-    PUBLISH_SP  ; update — cleanup already popped/DECREF'd args
+    PUBLISH_SP_VM  ; update — cleanup already popped/DECREF'd args
     jmp eval_exception_unwind
 
 .not_callable:
@@ -489,7 +489,7 @@ DEF_FUNC op_make_function, MF_FRAME
     push rax
     push rax                    ; keep rsp 16-byte aligned
     mov rdi, [rbp - MF_CODE]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     pop rax
     pop rax
 
@@ -658,7 +658,7 @@ DEF_FUNC op_call_function_ex
 .cfex_args_ready:
     ; Clear cfex_temp_pending BEFORE the call, so exception unwind
     ; won't free it (we free it ourselves in the normal path below).
-    mov qword [gs:ThreadState.cfex_temp_pending], 0
+    mov qword [r15 + ThreadState.cfex_temp_pending], 0
     mov rdx, [rbp - CFX_ARGS]
     mov rdx, [rdx + PyVarObject.ob_size]
     mov rdi, [rbp - CFX_FUNC]
@@ -730,7 +730,7 @@ DEF_FUNC op_call_function_ex
 .cfex_alloc_merged:
     call ap_malloc
     mov [rbp - CFX_MERGED], rax
-    mov [gs:ThreadState.cfex_merged_pending], rax  ; register for exception cleanup
+    mov [r15 + ThreadState.cfex_merged_pending], rax  ; register for exception cleanup
 
     ; Copy positional args from tuple to merged buffer
     mov rsi, [rbp - CFX_ARGS]
@@ -760,7 +760,7 @@ DEF_FUNC op_call_function_ex
     mov rdi, [rbp - CFX_NKW]
     call tuple_new
     mov [rbp - CFX_KWNAMES], rax
-    mov [gs:ThreadState.cfex_kwnames_pending], rax  ; register for exception cleanup
+    mov [r15 + ThreadState.cfex_kwnames_pending], rax  ; register for exception cleanup
 
     ; Iterate kwargs dict entries, copy values to merged buffer and keys to kw_names
     mov r12, [rbp - CFX_KWARGS]
@@ -792,7 +792,7 @@ DEF_FUNC op_call_function_ex
     mov rax, [rbp - CFX_KWNAMES]
     mov r8, [rax + PyTupleObject.ob_item]       ; payloads
     mov [r8 + rdx * 8], rsi
-    INCREF rsi                   ; tuple owns a ref
+    INCREF_VM rsi                   ; tuple owns a ref
     pop rdx
     pop rcx
     inc edx                      ; next kw slot
@@ -805,7 +805,7 @@ DEF_FUNC op_call_function_ex
     OBJ_UNLOCK r12
     ; Set kw_names_pending for the callee
     mov rax, [rbp - CFX_KWNAMES]
-    mov [gs:ThreadState.kw_names_pending], rax
+    mov [r15 + ThreadState.kw_names_pending], rax
 
     ; Call tp_call(func, merged_args, n_pos + n_kw)
     mov rdi, [rbp - CFX_FUNC]
@@ -817,15 +817,15 @@ DEF_FUNC op_call_function_ex
     mov [rbp - CFX_RESULT], rax
 
     ; Clear kw_names_pending
-    mov qword [gs:ThreadState.kw_names_pending], 0
+    mov qword [r15 + ThreadState.kw_names_pending], 0
 
     ; Free merged buffer and clear pending
-    mov qword [gs:ThreadState.cfex_merged_pending], 0
+    mov qword [r15 + ThreadState.cfex_merged_pending], 0
     mov rdi, [rbp - CFX_MERGED]
     call ap_free
 
     ; DECREF kw_names tuple and clear pending
-    mov qword [gs:ThreadState.cfex_kwnames_pending], 0
+    mov qword [r15 + ThreadState.cfex_kwnames_pending], 0
     mov rdi, [rbp - CFX_KWNAMES]
     call obj_decref
 
@@ -886,18 +886,18 @@ DEF_FUNC op_call_function_ex
 .cfex_ar_no_kwargs:
     ; A 0 with nothing pending is the allocator failing rather than user code
     ; raising, and the caller still needs to be told something.
-    cmp qword [gs:ThreadState.current_exception], 0
+    cmp qword [r15 + ThreadState.current_exception], 0
     je .cfex_args_not_iterable
     add rsp, CFX_CARVE
     pop r12
     pop rbx
     pop rbp
-    PUBLISH_SP
+    PUBLISH_SP_VM
     jmp eval_exception_unwind
 
 .cfex_cleanup:
     ; Clear kw_names_pending (safety)
-    mov qword [gs:ThreadState.kw_names_pending], 0
+    mov qword [r15 + ThreadState.kw_names_pending], 0
 
 .cfex_cleanup_shared:
     ; DECREF args tuple
@@ -919,7 +919,7 @@ DEF_FUNC op_call_function_ex
     mov rax, [rbp - CFX_RESULT]
     test rax, rax
     jnz .cfex_push_result
-    mov rcx, [gs:ThreadState.current_exception]
+    mov rcx, [r15 + ThreadState.current_exception]
     test rcx, rcx
     jnz .cfex_propagate_exc
     ; As in op_call: a NULL with nothing pending is not a result.
@@ -943,7 +943,7 @@ DEF_FUNC op_call_function_ex
     pop r12
     pop rbx
     pop rbp
-    PUBLISH_SP
+    PUBLISH_SP_VM
     jmp eval_exception_unwind
 
 .cfex_not_callable:
@@ -999,7 +999,7 @@ DEF_FUNC op_before_with
     call dunder_lookup_special
     test rax, rax
     jnz .bw_exit_bound
-    cmp qword [gs:ThreadState.current_exception], 0
+    cmp qword [r15 + ThreadState.current_exception], 0
     jne .bw_lookup_raised
 
     ; Some types serve their attributes from tp_getattr rather than a type
@@ -1045,7 +1045,7 @@ DEF_FUNC op_before_with
     call dunder_lookup_special
     test rax, rax
     jnz .bw_enter_bound
-    cmp qword [gs:ThreadState.current_exception], 0
+    cmp qword [r15 + ThreadState.current_exception], 0
     jne .bw_lookup_raised_after_exit
 
     lea rdi, [rel bw_str_enter]
@@ -1132,11 +1132,11 @@ DEF_FUNC op_before_with
     ; entered by nobody.  Pushing the NULL instead let the exception escape the
     ; enclosing `try` altogether: `try: with E(): pass / except ValueError` did
     ; not catch an __enter__ that raised ValueError.
-    mov rax, [gs:ThreadState.current_exception]
+    mov rax, [r15 + ThreadState.current_exception]
     test rax, rax
     jz .bw_enter_null_no_exc
     VPOP rdi                        ; the bound __exit__ pushed above
-    XDECREF_V rdi, rsi
+    XDECREF_V_VM rdi, rsi
     mov rdi, [rbp - BW_MGR]         ; and the reference VPOP took
     call obj_decref
     add rsp, 40
@@ -1146,7 +1146,7 @@ DEF_FUNC op_before_with
     ; r13 is now one slot BELOW what DISPATCH published -- mgr was popped and
     ; the __exit__ that replaced it has been popped too -- so the unwinder
     ; must be told, or its pop loop reads the dead mgr slot as a live Value.
-    PUBLISH_SP
+    PUBLISH_SP_VM
     jmp eval_exception_unwind
 
 .bw_enter_null_no_exc:
@@ -1326,7 +1326,7 @@ DEF_FUNC op_with_except_start, WES_FRAME
     ; DISPATCH published -- which is what the exception table wants.  CPython
     ; leaves all four inputs in place here too and lets the handler's own
     ; depth pop them.
-    mov rax, [gs:ThreadState.current_exception]
+    mov rax, [r15 + ThreadState.current_exception]
     test rax, rax
     jz .wes_null_no_exc
     leave

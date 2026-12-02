@@ -80,10 +80,9 @@ section .text
 ;; the slow path's call to frame_pool_get runs with rsp already 16-byte aligned
 ;; (handlers are entered aligned via jmp, and DEF_FUNC_BARE preserves that).
 DEF_FUNC_BARE op_call_py_exact_args
-    mov r11, [gs:ThreadState.ts_self]   ; one gs load; the rest are base+disp
     ; ecx is the oparg and must survive to .cpe_deopt, so nothing before the
     ; last guard touches rcx.
-    cmp qword [r11 + ThreadState.kw_names_pending], 0
+    cmp qword [r15 + ThreadState.kw_names_pending], 0
     jne .cpe_deopt
 
     mov r8d, ecx
@@ -140,41 +139,41 @@ DEF_FUNC_BARE op_call_py_exact_args
     ; Before the first inline call top and end are both zero, so the compare
     ; fails and the region gets made below; after it, this is the whole
     ; allocation.
-    mov r15, [r11 + ThreadState.frame_datastack_top]
-    lea rdx, [r15 + r9]
-    cmp rdx, [r11 + ThreadState.frame_datastack_end]
+    mov r11, [r15 + ThreadState.frame_datastack_top]
+    lea rdx, [r11 + r9]
+    cmp rdx, [r15 + ThreadState.frame_datastack_end]
     ja .cpe_frame_slow
-    mov [r11 + ThreadState.frame_datastack_top], rdx
+    mov [r15 + ThreadState.frame_datastack_top], rdx
 
 .cpe_frame_ready:
     ; frame_new's header, minus what this path already knows.  prev_frame is
     ; not zeroed: eval_frame overwrites it from eval_saved_r12 a few
     ; instructions later, and nothing runs in between.
-    mov [r15 + PyFrame.code], rax
+    mov [r11 + PyFrame.code], rax
     mov rdx, [rdi + PyFuncObject.func_globals]
-    mov [r15 + PyFrame.globals], rdx
+    mov [r11 + PyFrame.globals], rdx
     mov rdx, [rel builtins_dict_global]
-    mov [r15 + PyFrame.builtins], rdx
-    mov [r15 + PyFrame.func_obj], rdi
-    mov qword [r15 + PyFrame.locals], 0     ; a function call has fast locals
-    mov qword [r15 + PyFrame.instr_ptr], 0  ; not a resume, and not suspended
-    mov qword [r15 + PyFrame.stack_ptr], 0
-    mov qword [r15 + PyFrame.disp_ip], 0
-    mov qword [r15 + PyFrame.exc_state], 0
-    mov qword [r15 + PyFrame.frame_obj], 0
-    mov qword [r15 + PyFrame.gen_owner], 0
-    mov dword [r15 + PyFrame.exc_depth], 0
-    mov [r15 + PyFrame.nlocalsplus], r8d
+    mov [r11 + PyFrame.builtins], rdx
+    mov [r11 + PyFrame.func_obj], rdi
+    mov qword [r11 + PyFrame.locals], 0     ; a function call has fast locals
+    mov qword [r11 + PyFrame.instr_ptr], 0  ; not a resume, and not suspended
+    mov qword [r11 + PyFrame.stack_ptr], 0
+    mov qword [r11 + PyFrame.disp_ip], 0
+    mov qword [r11 + PyFrame.exc_state], 0
+    mov qword [r11 + PyFrame.frame_obj], 0
+    mov qword [r11 + PyFrame.gen_owner], 0
+    mov dword [r11 + PyFrame.exc_depth], 0
+    mov [r11 + PyFrame.nlocalsplus], r8d
 
     ; How the frame is entered, and what the resume has to undo: N+2 slots go,
     ; whichever of the two call shapes this was.
-    mov dword [r15 + PyFrame.entry_kind], FRAME_ENTRY_INLINE
+    mov dword [r11 + PyFrame.entry_kind], FRAME_ENTRY_INLINE
     lea edx, [rcx + 2]
-    mov [r15 + PyFrame.entry_slots], edx
+    mov [r11 + PyFrame.entry_slots], edx
 
-    lea rdx, [r15 + PyFrame.localsplus]
+    lea rdx, [r11 + PyFrame.localsplus]
     lea rsi, [rdx + r8*8]
-    mov [r15 + PyFrame.stack_base], rsi
+    mov [r11 + PyFrame.stack_base], rsi
 
     ; Every parameter has an argument, so the bind is a copy.  Defaults need no
     ; test: a default could not apply to a parameter that already has one.
@@ -206,7 +205,7 @@ DEF_FUNC_BARE op_call_py_exact_args
     lea r9, [r13 + r9*8]                ; the first argument on the value stack
 .cpe_bind:
     mov rsi, [r9 + rdx*8]
-    mov [r15 + PyFrame.localsplus + rdx*8], rsi
+    mov [r11 + PyFrame.localsplus + rdx*8], rsi
     inc edx
     cmp edx, r10d
     jb .cpe_bind
@@ -214,7 +213,7 @@ DEF_FUNC_BARE op_call_py_exact_args
     cmp edx, r8d
     jae .cpe_run
 .cpe_zero:
-    mov qword [r15 + PyFrame.localsplus + rdx*8], 0
+    mov qword [r11 + PyFrame.localsplus + rdx*8], 0
     inc edx
     cmp edx, r8d
     jb .cpe_zero
@@ -229,7 +228,7 @@ DEF_FUNC_BARE op_call_py_exact_args
     ; eval_inline_resume instead of returning.  entry_slots is what the resume
     ; cannot work out for itself once the frame is gone: how many value-stack
     ; slots this call consumed.
-    mov rdi, r15
+    mov rdi, r11
     ; The word where a return address would be.  It is a real address, not
     ; padding: if entry_kind is ever wrong, a `ret` lands on a named
     ; fatal_error rather than in the middle of the value stack.  It also
@@ -257,7 +256,7 @@ DEF_FUNC_BARE op_call_py_exact_args
     push rax
     mov rdi, r9
     call frame_alloc_inline
-    mov r15, rax
+    mov r11, rax
     pop rax
     pop rdi
     pop r10
@@ -300,9 +299,9 @@ DEF_FUNC_BARE eval_inline_resume  ; lint: callee-saved (eval loop VM regs)
     shl r10, 3
     sub r13, r10                        ; N+2 slots go, whichever shape it was
 
-    ; Only rax holds the returned Value (rdx is unused).  Carry rax across the
-    ; two calls below in r15 (callee-saved handler scratch) instead of spilling.
-    mov r15, rax
+    ; Only rax holds the returned Value.  Carry it across the calls below in
+    ; r14 (free callee-saved handler scratch) instead of spilling to the stack.
+    mov r14, rax
 
     ; The exception eval_return deferred, released before the frame is freed,
     ; which is the order it had: eval_return did this last and the caller did
@@ -332,9 +331,9 @@ DEF_FUNC_BARE eval_inline_resume  ; lint: callee-saved (eval loop VM regs)
     jnz .eir_have_callable
     mov rdi, [r13 + 8]
 .eir_have_callable:
-    DECREF_V rdi, rcx
+    DECREF_V_VM rdi, rcx
 
-    mov rax, r15
+    mov rax, r14
     test rax, rax
     jz .eir_propagate
     VPUSH rax
@@ -347,6 +346,6 @@ DEF_FUNC_BARE eval_inline_resume  ; lint: callee-saved (eval loop VM regs)
 .eir_propagate:
     ; The callee raised and found no handler.  rbx is still the CALL's own
     ; address, which is what the unwinder reads out of PyFrame.disp_ip.
-    PUBLISH_SP
+    PUBLISH_SP_VM
     jmp eval_exception_unwind
 END_FUNC eval_inline_resume

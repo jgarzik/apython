@@ -200,7 +200,7 @@ DEF_FUNC_BARE op_unpack_sequence
     js .unpack_list_done
     mov eax, edx
     mov rax, [rsi + rax * 8]  ; items[edx] is already a Value
-    INCREF_V rax, r9
+    INCREF_V_VM rax, r9
     mov [r13 + r10*8], rax
     inc r10
     dec edx
@@ -227,7 +227,7 @@ DEF_FUNC_BARE op_unpack_sequence
     js .unpack_done
     mov eax, edx
     mov rax, [rsi + rax * 8]  ; items[edx] is already a Value
-    INCREF_V rax, r9
+    INCREF_V_VM rax, r9
     mov [r13 + r10*8], rax
     inc r10
     dec edx
@@ -243,7 +243,7 @@ DEF_FUNC_BARE op_unpack_sequence
 .unpack_done_seq:
     pop rdi                    ; sequence Value
     pop rsi                    ; discard pad
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
 
     ; Skip 1 CACHE entry = 2 bytes
     add rbx, 2
@@ -571,7 +571,7 @@ DEF_FUNC op_unpack_ex
     mov rdi, [rbp - UEX_IPAY]
     mov rsi, [rbp - UEX_I]
     call .ue_getitem           ; rax = Value (borrowed)
-    INCREF_V rax, rdx
+    INCREF_V_VM rax, rdx
     VPUSH rax
 
     dec qword [rbp - UEX_I]
@@ -616,7 +616,7 @@ DEF_FUNC op_unpack_ex
     mov rdi, [rbp - UEX_IPAY]
     mov rsi, [rbp - UEX_I]
     call .ue_getitem           ; rax = Value (borrowed)
-    INCREF_V rax, rdx
+    INCREF_V_VM rax, rdx
     VPUSH rax
 
     cmp qword [rbp - UEX_I], 0
@@ -627,7 +627,7 @@ DEF_FUNC op_unpack_ex
 .ue_no_before:
     ; DECREF iterable
     mov rdi, [rbp - UEX_IPAY]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
 
     add rsp, 120
     pop r14
@@ -670,7 +670,7 @@ DEF_FUNC op_unpack_ex
     mov rsi, rax
     call list_append          ; err: a list built here is not being sorted
     mov rdi, [rbp - UEX_I]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     jmp .ue_gen_loop
 
 .ue_gen_done:
@@ -685,7 +685,7 @@ DEF_FUNC op_unpack_ex
 
     ; DECREF original iterable
     mov rdi, [rbp - UEX_IPAY]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
 
     ; Replace iterable with temp list
     mov rax, [rbp - UEX_TMPL]
@@ -714,7 +714,7 @@ DEF_FUNC op_unpack_ex
     mov rdi, rcx
     mov rsi, rax
     mov edx, 1                  ; the target list has a star in it
-    PUBLISH_SP
+    PUBLISH_SP_VM
     extern raise_unpack_count
     call raise_unpack_count
     ud2

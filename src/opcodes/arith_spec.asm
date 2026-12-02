@@ -315,10 +315,11 @@ END_FUNC op_compare_op_int
 ;; ============================================================================
 DEF_FUNC_BARE op_binary_op_and_int
     INT_PAIR_OR_DEOPT .and_int_deopt
-    sub rax, [rel v_int_bias]
-    sub rdx, [rel v_int_bias]
+    mov rcx, [rel v_int_bias]
+    sub rax, rcx
+    sub rdx, rcx
     and rax, rdx
-    add rax, [rel v_int_bias]
+    add rax, rcx
     VREPLACE2 rax
     add rbx, 2                 ; skip CACHE
     DISPATCH
@@ -331,16 +332,17 @@ END_FUNC op_binary_op_and_int
 ;; ============================================================================
 ;; op_binary_op_or_int (203) -> nothing; pushes the result and dispatches
 ;;
-;; Guard: both operands TAG_SMALLINT.  There is no overflow arm -- see the
+;; Guard: both operands int immediates.  There is no overflow arm -- see the
 ;; note on .binop_try_smallint_and above for why a bitwise op on two
 ;; immediates is always an immediate.
 ;; ============================================================================
 DEF_FUNC_BARE op_binary_op_or_int
     INT_PAIR_OR_DEOPT .or_int_deopt
-    sub rax, [rel v_int_bias]
-    sub rdx, [rel v_int_bias]
+    mov rcx, [rel v_int_bias]
+    sub rax, rcx
+    sub rdx, rcx
     or rax, rdx
-    add rax, [rel v_int_bias]
+    add rax, rcx
     VREPLACE2 rax
     add rbx, 2                 ; skip CACHE
     DISPATCH
@@ -353,16 +355,14 @@ END_FUNC op_binary_op_or_int
 ;; ============================================================================
 ;; op_binary_op_xor_int (204) -> nothing; pushes the result and dispatches
 ;;
-;; Guard: both operands TAG_SMALLINT.  There is no overflow arm -- see the
-;; note on .binop_try_smallint_and above for why a bitwise op on two
-;; immediates is always an immediate.
+;; Guard: both operands int immediates.  For any immediate v(i) = i + V_INT_BIAS,
+;; bits 63..51 are 1, bit 50 is ~sign(i), and bits 49..0 are i[49:0], so
+;; v(i) ^ v(j) ^ V_INT_BIAS == v(i ^ j) directly without decoding.
 ;; ============================================================================
 DEF_FUNC_BARE op_binary_op_xor_int
     INT_PAIR_OR_DEOPT .xor_int_deopt
-    sub rax, [rel v_int_bias]
-    sub rdx, [rel v_int_bias]
     xor rax, rdx
-    add rax, [rel v_int_bias]
+    xor rax, [rel v_int_bias]
     VREPLACE2 rax
     add rbx, 2                 ; skip CACHE
     DISPATCH
@@ -768,9 +768,9 @@ DEF_FUNC_BARE op_binary_op_inplace_add_unicode
     INPLACE_ADD_TARGET_OR_DEOPT rax, .biau_deopt
 
     ; --- append in place -----------------------------------------------
-    ; The right operand has to survive both calls, and r15 is the handler
-    ; scratch register that does.
-    mov r15, rdx
+    ; The right operand has to survive both calls, and r14 is the free
+    ; callee-saved handler scratch register.
+    mov r14, rdx
     mov rdi, rax
     mov rsi, [rax + PyStrObject.ob_size]
     add rsi, [rdx + PyStrObject.ob_size]
@@ -783,17 +783,17 @@ DEF_FUNC_BARE op_binary_op_inplace_add_unicode
     push rax                            ; two slots: rsp stays 16-aligned
     mov rcx, [rax + PyStrObject.ob_size]
     lea rdi, [rax + PyStrObject.data + rcx]
-    lea rsi, [r15 + PyStrObject.data]
-    mov rdx, [r15 + PyStrObject.ob_size]
+    lea rsi, [r14 + PyStrObject.data]
+    mov rdx, [r14 + PyStrObject.ob_size]
     call ap_memcpy
     pop rax
     pop rax
 
     ; Both lengths are additions.  Concatenating whole strings concatenates
     ; their code points, so nothing is rescanned.
-    mov rcx, [r15 + PyStrObject.ob_size]
+    mov rcx, [r14 + PyStrObject.ob_size]
     add [rax + PyStrObject.ob_size], rcx
-    mov rcx, [r15 + PyStrObject.ob_length]
+    mov rcx, [r14 + PyStrObject.ob_length]
     add [rax + PyStrObject.ob_length], rcx
     mov rcx, [rax + PyStrObject.ob_size]
     mov qword [rax + PyStrObject.data + rcx], 0
@@ -809,7 +809,7 @@ DEF_FUNC_BARE op_binary_op_inplace_add_unicode
     dec dword [rax + PyObject.ob_ref_local]
 
     sub r13, 16                 ; both operands leave the stack
-    DECREF_V r15, rcx
+    DECREF_V_VM r14, rcx
     add rbx, 4                  ; the CACHE, and the STORE_FAST just performed
     DISPATCH
 

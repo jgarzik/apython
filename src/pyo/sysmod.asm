@@ -993,7 +993,7 @@ DEF_FUNC sys_module_init, 40
     je .flags_bool
     lea rax, [rel main_sysflags]
     movzx edx, byte [rax + r12]
-    V_PACK_I64 rdx, rax
+    V_PACK_I64 rdx, rcx
     mov rdi, rbx
     mov esi, r12d
     call structseq_set
@@ -1014,7 +1014,7 @@ DEF_FUNC sys_module_init, 40
     cmp r12d, SYSFLAGS_COUNT
     jb .flags_field
     mov rdx, [rel sys_int_max_str_digits]
-    V_PACK_I64 rdx, rax
+    V_PACK_I64 rdx, rcx
     mov rdi, rbx
     mov esi, 17
     call structseq_set

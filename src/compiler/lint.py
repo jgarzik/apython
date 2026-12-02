@@ -239,6 +239,7 @@ def check_saved_writes(files):
 # Macros that expand to a `call`, so a function containing one is subject to
 # the alignment rule even if it has no literal `call` line.
 CALL_MACROS = ('DECREF', 'DECREF_REG', 'DECREF_V', 'XDECREF_V',
+               'DECREF_VM', 'DECREF_REG_VM', 'DECREF_V_VM', 'XDECREF_V_VM',
                'INT_NEED_MPZ', 'MODULE_ADD_FUNC', 'MRO_NEXT',
                'RAISE', 'REQUIRE_SELF', 'REQUIRE_SELF_BARE', 'SET_EXC', 'FAIL',
                'NO_KEYWORDS_RET', 'NO_KEYWORDS_TP_INIT_RET',
@@ -899,9 +900,9 @@ UNWIND_FLOOR = os.path.join(ROOT, 'tests', 'unwind_floor.txt')
 # these reaches the RAISE only by a jump, so it is a different path.
 UNWIND_STOP = re.compile(r'^\s*(?:DISPATCH\b|ret\b|jmp\b|leave\b'
                          r'|RAISE\b|SET_EXC\b|END_FUNC\b)')
-UNWIND_DECREF = re.compile(r'^\s*(?:call\s+obj_decref\b|X?DECREF_V(?:AL)?\b'
-                           r'|DECREF_REG\b)')
-UNWIND_PUBLISH = re.compile(r'\[r12\s*\+\s*PyFrame\.disp_sp\]\s*,\s*r13|^\s*PUBLISH_SP\b')
+UNWIND_DECREF = re.compile(r'^\s*(?:call\s+obj_decref\b|X?DECREF_V(?:_VM|AL)?\b'
+                           r'|DECREF_REG(?:_VM)?\b)')
+UNWIND_PUBLISH = re.compile(r'\[r12\s*\+\s*PyFrame\.disp_sp\]\s*,\s*r13|^\s*PUBLISH_SP(?:_VM)?\b')
 
 
 def check_unwind_balance(files):
@@ -1118,7 +1119,7 @@ COMPILER_SETTERS = frozenset(('SET_EXC', 'FAIL', 'set_exception',
                               'exc_install', 'NO_KEYWORDS_RET',
                               'NO_KEYWORDS_TP_INIT_RET'))
 WALL_TOKEN = re.compile(r'[A-Za-z_][\w]*')
-WALL_PUBLISH = frozenset(('PUBLISH_SP', 'PUBLISH_IP'))
+WALL_PUBLISH = frozenset(('PUBLISH_SP', 'PUBLISH_IP', 'PUBLISH_SP_VM', 'PUBLISH_IP_VM'))
 
 
 def check_raise_wall(files):
@@ -1241,6 +1242,80 @@ def check_no_split_value(files, headers):
     return bad
 
 
+VM_TS_MACROS = re.compile(
+    r'\b(INCREF_V_VM|DECREF_V_VM|XDECREF_V_VM|INCREF_OBJ_VM|INCREF_VM|'
+    r'DECREF_VM|DECREF_REG_VM|CLEAR_ATTR_ERROR_PENDING_VM|'
+    r'PUBLISH_SP_VM|PUBLISH_IP_VM|LOAD_CO_NAMES)\b'
+)
+
+R15_WRITE = re.compile(
+    r'^\s*(?:(?:mov|lea|add|sub|xor|or|and|inc|dec|movzx|movsxd|imul|'
+    r'shl|shr|sar|pop|not|neg|xchg|cmov\w+|VPOP|VPEEK|DUNDER_EXC_SAVE)\s+'
+    r'r15[dwb]?\b|'
+    r'(?:VPUSH_INT|VPUSH_FLOAT|INCREF_V(?:_VM)?|DECREF_V(?:_VM)?|'
+    r'XDECREF_V(?:_VM)?|INCREF_OBJ(?:_VM)?|V_IS_INT|V_IS_FLOAT|'
+    r'V_TEST_PTR|V_FROM_F64|V_FROM_I64|V_PACK_I64)\s+[^,\n]+,\s*r15[dwb]?\b)'
+)
+
+
+def check_handler_vm_regs(files):
+    """Enforce the pinned r15 = ThreadState* VM register invariant.
+
+    1. No opcode handler (nor eval_inline_resume / eval_hook_thunk) may write
+       r15, which holds ThreadState* across the entire eval loop.
+    2. No non-VM function may invoke handler-only *_VM / LOAD_CO_NAMES macros
+       or dereference [r15 + ThreadState.*] unless it loaded r15 from
+       [gs:ThreadState.ts_self] itself.
+    """
+    ev = open('src/eval.asm').read()
+    handlers = set(re.findall(r'^\s*dq\s+(op_\w+)', ev, re.M))
+    vm_handlers = handlers | {'eval_inline_resume', 'eval_hook_thunk'}
+    vm_all = vm_handlers | {'eval_frame', 'eval_dispatch', 'eval_return',
+                            'eval_exception_unwind'}
+    bad = []
+    for path in files:
+        src = open(path).read()
+        for m in re.finditer(
+                r'^(DEF_FUNC(?:_LOCAL|_BARE)?)\s+(\w+)([^\n]*)$(?:(.*?)^END_FUNC)',
+                src, re.M | re.S):
+            name, body = m.group(2), m.group(4)
+            start_line = src[:m.start()].count('\n') + 1
+            body_lines = body.splitlines()
+            if name in vm_handlers:
+                for idx, raw in enumerate(body_lines):
+                    code = raw.split(';', 1)[0]
+                    if R15_WRITE.match(code):
+                        bad.append((path, start_line + idx,
+                                    "handler %s clobbers pinned r15 (ThreadState*)" % name,
+                                    code.strip()))
+                        break
+            if name not in vm_all:
+                stripped = "\n".join(l.split(';', 1)[0] for l in body_lines)
+                loads_ts = bool(re.search(
+                    r'^\s*mov\s+r15\s*,\s*\[gs:ThreadState\.ts_self\]',
+                    stripped, re.M))
+                sets_r15 = bool(re.search(
+                    r'^\s*(?:mov|lea)\s+r15\s*,', stripped, re.M))
+                for idx, raw in enumerate(body_lines):
+                    code = raw.split(';', 1)[0]
+                    mm = VM_TS_MACROS.search(code)
+                    if mm and not loads_ts:
+                        bad.append((path, start_line + idx,
+                                    "non-handler %s uses VM-only macro `%s`"
+                                    % (name, mm.group(1)),
+                                    "r15 is only guaranteed to hold ThreadState* "
+                                    "inside opcode handlers and eval loop routines"))
+                        break
+                    if (not sets_r15 and
+                            re.search(r'\[r15\s*\+\s*ThreadState\.', code)):
+                        bad.append((path, start_line + idx,
+                                    "non-handler %s reads [r15 + ThreadState.*] "
+                                    "without setting r15" % name,
+                                    code.strip()))
+                        break
+    return bad
+
+
 def main():
     os.chdir(ROOT)
     sys.path.insert(0, os.path.join(ROOT, 'src', 'compiler'))
@@ -1275,7 +1350,8 @@ def main():
                 + check_tailjumps(everything)
                 + check_callee_saved(everything)
                 + check_saved_writes(everything)
-                + check_no_split_value(everything, headers))
+                + check_no_split_value(everything, headers)
+                + check_handler_vm_regs(everything))
     for path, n, what, detail in problems:
         where = "%s:%d" % (path, n) if n else path
         print("%s: %s\n    %s" % (where, what, detail))

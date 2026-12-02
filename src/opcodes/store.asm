@@ -12,10 +12,10 @@
 ;   rbx = bytecode instruction pointer (current position in co_code[])
 ;   r12 = current frame pointer (PyFrame*)
 ;   r13 = value stack payload top pointer
-;   r14 = co_consts tuple data pointer (&tuple.ob_item[0])
-;   r15 = free
+;   r14 = free callee-saved scratch for handlers
+;   r15 = current ThreadState* (pinned across eval loop)
 ;
-; co_names is accessed via the LOAD_CO_NAMES macro (reads a global).
+; co_names is accessed via the LOAD_CO_NAMES macro (reads via r15).
 ; ecx = opcode argument on entry (set by eval_dispatch)
 ; rbx has already been advanced past the 2-byte instruction word.
 
@@ -99,7 +99,7 @@ DEF_FUNC_BARE op_store_fast
     VPOP rax                                          ; new value
     mov rdi, [r12 + PyFrame.localsplus + rcx*8]       ; old value
     mov [r12 + PyFrame.localsplus + rcx*8], rax
-    XDECREF_V rdi, r9
+    XDECREF_V_VM rdi, r9
     DISPATCH
 END_FUNC op_store_fast
 
@@ -145,7 +145,7 @@ DEF_FUNC_BARE op_store_name
     pop r9
     pop r9
     ; DECREF value to release the stack's reference (dict_set INCREFed it)
-    DECREF_V r9, r10
+    DECREF_V_VM r9, r10
     DISPATCH
 
 .mapping_set:
@@ -164,7 +164,7 @@ DEF_FUNC_BARE op_store_name
     ERR_M1_JUMP
     pop r9
     pop r9
-    DECREF_V r9, r10
+    DECREF_V_VM r9, r10
     DISPATCH
 
 .have_dict_plain:
@@ -178,7 +178,7 @@ DEF_FUNC_BARE op_store_name
     ERR_M1_JUMP
     pop r9
     pop r9
-    DECREF_V r9, r10
+    DECREF_V_VM r9, r10
     DISPATCH
 END_FUNC op_store_name
 
@@ -206,7 +206,7 @@ DEF_FUNC_BARE op_store_global
     pop r9
     pop r9
     ; DECREF value to release the stack's reference (dict_set INCREFed it)
-    DECREF_V r9, r10
+    DECREF_V_VM r9, r10
     DISPATCH
 END_FUNC op_store_global
 
@@ -307,7 +307,7 @@ DEF_FUNC op_store_attr, SA_FRAME
     lea rcx, [rel dunder_set]
     call dunder_call_3          ; err: 0, absent or raised, goes to .sa_descr_cleanup
     ; DECREF result if non-NULL
-    XDECREF_V rax, rdx
+    XDECREF_V_VM rax, rdx
 .sa_drop_descr_cleanup:
     mov rdi, [rbp - SA_DESC]
     call obj_decref
@@ -322,9 +322,9 @@ DEF_FUNC op_store_attr, SA_FRAME
 
     ; DECREF value and obj
     mov rdi, [rbp - SA_VAL]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     mov rdi, [rbp - SA_OBJ]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
 
     ; A descriptor __set__ that raised returns normally, leaving the
     ; exception pending; without this it surfaced later at an unrelated
@@ -368,9 +368,9 @@ DEF_FUNC op_store_attr, SA_FRAME
 
     ; DECREF value and obj
     mov rdi, [rbp - SA_VAL]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     mov rdi, [rbp - SA_OBJ]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
 
     DUNDER_RAISED [rbp - SA_EXC], .sa_propagate
     add rbx, 8                ; skip 4 CACHE entries
@@ -381,7 +381,7 @@ DEF_FUNC op_store_attr, SA_FRAME
     ; Same shape as op_call's .propagate_exc: the unwinder reads the current
     ; IP from PyFrame.disp_ip, which DISPATCH set, so rbx is not advanced.
     leave
-    PUBLISH_SP
+    PUBLISH_SP_VM
     jmp eval_exception_unwind
 
 .sa_no_setattr:
@@ -405,7 +405,7 @@ DEF_FUNC_BARE op_store_deref
     mov rdi, [rdx + PyCellObject.ob_ref]        ; old Value
     mov [rdx + PyCellObject.ob_ref], rax
     OBJ_UNLOCK rdx
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     DISPATCH
 END_FUNC op_store_deref
 
@@ -421,7 +421,7 @@ DEF_FUNC_BARE op_delete_deref
     mov rdi, [rax + PyCellObject.ob_ref]
     mov qword [rax + PyCellObject.ob_ref], 0
     OBJ_UNLOCK rax
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     DISPATCH
 END_FUNC op_delete_deref
 
@@ -437,7 +437,7 @@ DEF_FUNC_BARE op_delete_fast
     test rdi, rdi
     jz .dfa_unbound
     mov qword [r12 + PyFrame.localsplus + rcx*8], 0
-    XDECREF_V rdi, rsi
+    XDECREF_V_VM rdi, rsi
     DISPATCH
 .dfa_unbound:
     mov edi, ecx
@@ -626,7 +626,7 @@ DEF_FUNC op_delete_attr, DA_FRAME
     ; Same shape as .sa_propagate: the unwinder reads the current IP from
     ; PyFrame.disp_ip, which DISPATCH set, so rbx is not advanced.
     leave
-    PUBLISH_SP
+    PUBLISH_SP_VM
     jmp eval_exception_unwind
 
 .da_error:
@@ -670,9 +670,9 @@ DEF_FUNC op_delete_subscr, DS_FRAME
 
     ; DECREF key and obj
     mov rdi, [rbp - DS_KEY]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     mov rdi, [rbp - DS_OBJ]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
 
     ; Check return value: mp_ass_subscript implementations such as array report
     ; failure via SET_EXC and -1 rather than jumping directly to unwind.
@@ -689,7 +689,7 @@ DEF_FUNC op_delete_subscr, DS_FRAME
     ; refused `del a[99]` on an array freed the array's own header and printed
     ; `array('[', [1675724320, 32139, 3])`.
     leave
-    PUBLISH_SP
+    PUBLISH_SP_VM
     jmp eval_exception_unwind
 
 .ds_error:

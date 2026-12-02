@@ -9,10 +9,10 @@
 ;   rbx = bytecode instruction pointer (current position in co_code[])
 ;   r12 = current frame pointer (PyFrame*)
 ;   r13 = value stack top pointer (Value[], one 64-bit word per slot)
-;   r14 = co_consts tuple data pointer (&tuple.ob_item[0])
-;   r15 = free
+;   r14 = free callee-saved scratch for handlers
+;   r15 = current ThreadState* (pinned across eval loop)
 ;
-; co_names is accessed via the LOAD_CO_NAMES macro (reads a global).
+; co_names is accessed via the LOAD_CO_NAMES macro (reads via r15).
 ; ecx = opcode argument on entry (set by eval_dispatch)
 ; rbx has already been advanced past the 2-byte instruction word.
 
@@ -80,18 +80,18 @@ DEF_FUNC_BARE op_push_exc_info
     inc dword [r12 + PyFrame.exc_depth]
 
     ; Push the previous handled_exception (or None if NULL)
-    mov rdx, [gs:ThreadState.handled_exception]
+    mov rdx, [r15 + ThreadState.handled_exception]
     test rdx, rdx
     jnz .have_prev
     lea rdx, [rel none_singleton]
-    INCREF rdx
+    INCREF_VM rdx
 .have_prev:
     VPUSH_PTR rdx            ; push prev_exc
 
     ; Set new exception as handled and push it too
     ; INCREF for the value stack copy
-    INCREF rax
-    mov [gs:ThreadState.handled_exception], rax
+    INCREF_VM rax
+    mov [r15 + ThreadState.handled_exception], rax
     VPUSH_PTR rax            ; push new exc
 
     DISPATCH
@@ -115,17 +115,17 @@ DEF_FUNC_BARE op_pop_except
     ; been freed and reused underneath it.  `AttributeError.obj` is what made
     ; it reachable -- it is the first thing to put an arbitrary object, and so
     ; an arbitrary __del__, inside an exception.
-    mov rcx, [gs:ThreadState.handled_exception]    ; the one being taken down
+    mov rcx, [r15 + ThreadState.handled_exception]    ; the one being taken down
     lea rdx, [rel none_singleton]
     cmp rax, rdx
     je .pe_none
-    mov [gs:ThreadState.handled_exception], rax    ; the stack's reference moves into it
+    mov [r15 + ThreadState.handled_exception], rax    ; the stack's reference moves into it
     xor eax, eax                        ; and nothing is left over to release
     jmp .pe_release
 .pe_none:
     ; None on the stack means there was nothing being handled; the None is
     ; still this handler's to release.
-    mov qword [gs:ThreadState.handled_exception], 0
+    mov qword [r15 + ThreadState.handled_exception], 0
 
 .pe_release:
     sub rsp, 8                 ; pad: rsp is 16-aligned on entry to a
@@ -158,7 +158,7 @@ DEF_FUNC_BARE op_check_exc_match
     ; still believe it is live: exc_isinstance raises for `except (1,)`, and
     ; its pop loop would DECREF the same reference a second time.  Every
     ; handler that pops and releases owes this store; this one did not make it.
-    PUBLISH_SP
+    PUBLISH_SP_VM
 
     ; Save type for DECREF
     sub rsp, 8                 ; pad: rsp is 16-aligned on entry to a
@@ -187,7 +187,7 @@ DEF_FUNC_BARE op_check_exc_match
     extern bool_false
     lea rax, [rel bool_false]
 .push_result:
-    INCREF rax
+    INCREF_VM rax
     VPUSH_PTR rax
     DISPATCH
 END_FUNC op_check_exc_match
@@ -250,7 +250,7 @@ DEF_FUNC op_check_eg_match, CEM_FRAME
     call tuple_new
     mov [rbp - CEM_TMP1], rax ; TMP1 = tuple
     mov rcx, [rbp - CEM_EXC]
-    INCREF rcx
+    INCREF_VM rcx
     mov rdx, [rax + PyTupleObject.ob_item]
     mov [rdx], rcx
 
@@ -279,7 +279,7 @@ DEF_FUNC op_check_eg_match, CEM_FRAME
     call obj_decref
 
     lea rax, [rel none_singleton]
-    INCREF rax
+    INCREF_VM rax
     VPUSH_PTR rax            ; push rest = None
 
     mov rax, [rbp - CEM_MATCH]
@@ -315,7 +315,7 @@ DEF_FUNC op_check_eg_match, CEM_FRAME
     test rax, rax
     jnz .cem_push_rest
     lea rax, [rel none_singleton]
-    INCREF rax
+    INCREF_VM rax
 .cem_push_rest:
     VPUSH_PTR rax
 
@@ -329,7 +329,7 @@ DEF_FUNC op_check_eg_match, CEM_FRAME
     jmp .cem_push_match
 .cem_push_none_match:
     lea rax, [rel none_singleton]
-    INCREF rax
+    INCREF_VM rax
 .cem_push_match:
     VPUSH_PTR rax
 
@@ -370,7 +370,7 @@ DEF_FUNC op_check_eg_match, CEM_FRAME
     test rax, rax
     jnz .cem_split_push_rest
     lea rax, [rel none_singleton]
-    INCREF rax
+    INCREF_VM rax
 .cem_split_push_rest:
     VPUSH_PTR rax
 
@@ -399,7 +399,7 @@ DEF_FUNC op_check_eg_match, CEM_FRAME
 .cem_no_match:
     ; No match — keep exc_value on stack, push None
     lea rax, [rel none_singleton]
-    INCREF rax
+    INCREF_VM rax
     VPUSH_PTR rax
 
     ; DECREF match_type
@@ -658,7 +658,7 @@ DEF_FUNC_BARE op_raise_varargs
     ; block's exception.  Reading current_exception instead made it a
     ; RuntimeError everywhere the handler had suspended and come back --
     ; across an `await`, most visibly.
-    mov rax, [gs:ThreadState.handled_exception]
+    mov rax, [r15 + ThreadState.handled_exception]
     test rax, rax
     jnz .do_reraise
     ; Nothing is being handled - raise RuntimeError
@@ -673,28 +673,29 @@ DEF_FUNC_BARE op_raise_varargs
     ; RAISE_VARARGS 0 goes straight to the unwind rather than through the
     ; label that records one.  Without this every re-raise added a second
     ; entry for the same frame, pointing at the `raise` line.
-    INCREF rax
-    mov rdi, [gs:ThreadState.current_exception]
-    mov [gs:ThreadState.current_exception], rax
+    INCREF_VM rax
+    mov rdi, [r15 + ThreadState.current_exception]
+    mov [r15 + ThreadState.current_exception], rax
     test rdi, rdi
     jz .do_reraise_go
     call obj_decref
 .do_reraise_go:
-    mov byte [gs:ThreadState.tb_suppress_frame], 1
+    mov byte [r15 + ThreadState.tb_suppress_frame], 1
     jmp eval_exception_unwind
 
 .raise_exc:
-    ; TOS is the exception to raise
-    xor r15d, r15d                 ; no `from` clause
+    ; TOS is the exception to raise; push 0 (no `from` clause) + align pad.
+    push qword 0
+    sub rsp, 8
     VPOP rdi
-    PUBLISH_SP  ; update saved stack — VPOP consumed the item
+    PUBLISH_SP_VM  ; update saved stack — VPOP consumed the item
 
 .raise_normalize:
-    ; rdi = the exception Value, r15 = the raw `from` operand as a Value
-    ; (0 when there is no `from`).  Both forms of the opcode arrive here, and
-    ; the exception is normalised BEFORE the cause is looked at -- which is
-    ; the order CPython reports the two errors in, so `raise 5 from 5`
-    ; complains about the exception rather than about the cause.
+    ; rdi = the exception Value, [rsp + 8] = raw `from` operand as a Value
+    ; (0 when there is no `from`), rsp 16-byte aligned.  Both forms of the
+    ; opcode arrive here, and the exception is normalised BEFORE the cause is
+    ; looked at -- which is the order CPython reports the two errors in, so
+    ; `raise 5 from 5` complains about the exception rather than about the cause.
 
     ; Check if it's already an exception object or a type
     ; If it's a type, create an instance with no args
@@ -762,7 +763,7 @@ DEF_FUNC_BARE op_raise_varargs
     ; that raises comes BACK here with the object built and its own exception
     ; pending, so rax alone does not say whether the construction succeeded.
     push rdi
-    mov rax, [gs:ThreadState.current_exception]
+    mov rax, [r15 + ThreadState.current_exception]
     push rax
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_call]
@@ -773,7 +774,7 @@ DEF_FUNC_BARE op_raise_varargs
     pop rdi                   ; discard type (immortal, no DECREF needed)
     test rax, rax
     jz .raise_propagate
-    cmp rcx, [gs:ThreadState.current_exception]
+    cmp rcx, [r15 + ThreadState.current_exception]
     jne .raise_ctor_raised    ; __new__ or __init__ raised; THAT is the
                               ; exception now, and it is already pending
     mov rdi, rax
@@ -807,13 +808,14 @@ DEF_FUNC_BARE op_raise_varargs
     mov rdi, rax
     call obj_decref
 .raise_propagate:
-    PUBLISH_SP
+    PUBLISH_SP_VM
     jmp eval_exception_unwind
 
 .raise_exc_obj:
     ; rdi = exception object, owned -- the value stack's reference, which
     ; exc_install takes over along with the __context__ rule.
-    test r15, r15
+    mov rax, [rsp + 8]
+    test rax, rax
     jz .raise_install              ; plain `raise X`
 
     ; `raise X from Y`.  The cause is applied HERE, and not where it was
@@ -823,7 +825,7 @@ DEF_FUNC_BARE op_raise_varargs
     ; slot and the next attribute access on that class called address 1.
     push rdi
     push rdi                      ; and a pad: this handler carves no frame
-    mov rdi, r15
+    mov rdi, rax
     call raise_coerce_cause
     pop rdi
     pop rdi
@@ -847,15 +849,17 @@ DEF_FUNC_BARE op_raise_varargs
     ; DECREF the bad value (pointer guaranteed here) and raise TypeError
     call obj_decref
 .raise_bad_no_decref:
-    XDECREF_V r15, rax            ; a `from` operand this raise never reached
+    mov rdi, [rsp + 8]
+    XDECREF_V_VM rdi, rax            ; a `from` operand this raise never reached
     RAISE exc_TypeError_type, "exceptions must derive from BaseException"
 
 .raise_from:
-    ; TOS = cause, TOS1 = exception.  The cause is carried in r15 (callee-saved,
-    ; so it survives the normaliser's calls) and applied at .raise_exc_obj.
-    VPOP r15                  ; cause, as an encoded Value; never 0 here
-    VPOP rdi                  ; exception Value
-    PUBLISH_SP  ; update saved stack — VPOPs consumed both
+    ; TOS = cause, TOS1 = exception.  Carry cause at [rsp + 8] (16-byte aligned).
+    VPOP rax                      ; cause, as an encoded Value; never 0 here
+    push rax
+    sub rsp, 8
+    VPOP rdi                      ; exception Value
+    PUBLISH_SP_VM  ; update saved stack — VPOPs consumed both
     jmp .raise_normalize
 END_FUNC op_raise_varargs
 
@@ -949,11 +953,11 @@ END_FUNC raise_coerce_cause
 DEF_FUNC_BARE op_reraise
     ; Pop the exception from value stack
     VPOP rdi
-    PUBLISH_SP  ; update saved stack — VPOP consumed the item
+    PUBLISH_SP_VM  ; update saved stack — VPOP consumed the item
 
     ; Store it as current exception
     push rdi
-    mov rax, [gs:ThreadState.current_exception]
+    mov rax, [r15 + ThreadState.current_exception]
     test rax, rax
     jz .no_prev_rr
     push rdi
@@ -962,12 +966,12 @@ DEF_FUNC_BARE op_reraise
     pop rdi
 .no_prev_rr:
     pop rdi
-    mov [gs:ThreadState.current_exception], rdi
+    mov [r15 + ThreadState.current_exception], rdi
     ; RERAISE must not add a traceback entry: CPython records one at its
     ; `error:` label, which RERAISE skips by jumping straight to the unwind.
     ; Without this the implicit cleanup handler at the end of every `except`
     ; block added a second entry for the same frame, pointing at the
     ; `except` line.
-    mov byte [gs:ThreadState.tb_suppress_frame], 1
+    mov byte [r15 + ThreadState.tb_suppress_frame], 1
     jmp eval_exception_unwind
 END_FUNC op_reraise

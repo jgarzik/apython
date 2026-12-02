@@ -83,9 +83,9 @@ LSA_FRAME    equ 88      ; + 0 pushes; a handler is entered by jmp, so
 ;; ============================================================================
 DEF_FUNC_BARE op_load_const
     ; ecx = arg (index into co_consts)
-    mov rax, [gs:ThreadState.eval_co_consts]
+    mov rax, [r15 + ThreadState.eval_co_consts]
     mov rax, [rax + rcx * 8]
-    INCREF_V rax, rdx
+    INCREF_V_VM rax, rdx
     VPUSH rax
     DISPATCH
 END_FUNC op_load_const
@@ -96,7 +96,7 @@ END_FUNC op_load_const
 DEF_FUNC_BARE op_load_fast
     ; ecx = arg (slot index in localsplus)
     mov rax, [r12 + PyFrame.localsplus + rcx*8]
-    INCREF_V rax, rdx
+    INCREF_V_VM rax, rdx
     VPUSH rax
     DISPATCH
 END_FUNC op_load_fast
@@ -186,7 +186,7 @@ DEF_FUNC_BARE op_load_global
     DISPATCH
 .lg_threaded_exc:
     add rsp, 16
-    PUBLISH_SP
+    PUBLISH_SP_VM
     jmp eval_exception_unwind
 
 .try_builtins:
@@ -232,7 +232,7 @@ DEF_FUNC_BARE op_load_global
 
 .lg_push_result:
     ; rax is the Value straight out of the dict entry; bump refcount and push.
-    INCREF_V rax, rdx
+    INCREF_V_VM rax, rdx
     VPUSH rax
     ; Skip 4 CACHE entries = 8 bytes
     add rbx, 8
@@ -297,7 +297,7 @@ DEF_FUNC_BARE op_load_name
     ; TypeError a str or a list namespace answers a name with arrives here
     ; too, and clearing it left the class body running in something that is
     ; not a mapping at all.
-    mov rdi, [gs:ThreadState.current_exception]
+    mov rdi, [r15 + ThreadState.current_exception]
     test rdi, rdi
     jz .try_globals
     extern exc_isinstance
@@ -306,8 +306,8 @@ DEF_FUNC_BARE op_load_name
     call exc_isinstance     ; err: a static type is never refused
     test eax, eax
     jz .locals_mapping_raised
-    mov rdi, [gs:ThreadState.current_exception]
-    mov qword [gs:ThreadState.current_exception], 0
+    mov rdi, [r15 + ThreadState.current_exception]
+    mov qword [r15 + ThreadState.current_exception], 0
     call obj_decref
 
 .try_globals:
@@ -362,7 +362,7 @@ extern build_class_obj
 
 DEF_FUNC_BARE op_load_build_class
     mov rax, [rel build_class_obj]
-    INCREF rax
+    INCREF_VM rax
     VPUSH_PTR rax
     DISPATCH
 END_FUNC op_load_build_class
@@ -594,9 +594,9 @@ DEF_FUNC op_load_attr, LA_FRAME
     ; and asking again finds the slot's member descriptor and hands THAT back.
     test rax, rax
     jnz .la_gdv_found
-    cmp qword [gs:ThreadState.attr_error_pending], 0
+    cmp qword [r15 + ThreadState.attr_error_pending], 0
     je .la_try_dict
-    cmp qword [gs:ThreadState.current_exception], 0
+    cmp qword [r15 + ThreadState.current_exception], 0
     je .la_try_dict
     jmp .la_no_such_attr
 .la_gdv_found:
@@ -745,7 +745,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     call obj_decref
     ; DECREF obj
     mov rdi, [rbp - LA_OBJ]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
 
     mov rax, [rbp - LA_SAVE]
     ; As above: a user __get__ that raised returns 0, and pushing it lost
@@ -779,7 +779,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     mov rdi, [rbp - LA_ATTR]
     call obj_decref             ; the descriptor, INCREF'd by the dict walk
     mov rdi, [rbp - LA_OBJ]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     mov rax, [rbp - LA_SAVE]
     cmp qword [rbp - LA_FLAG], 0
     jne .la_getset_flag1
@@ -819,7 +819,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     call obj_decref
     ; DECREF obj (method_new INCREFed it)
     mov rdi, [rbp - LA_OBJ]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     jmp .la_done
 
 .la_try_ic_instance:
@@ -917,7 +917,7 @@ DEF_FUNC op_load_attr, LA_FRAME
 
     ; DECREF obj
     mov rdi, [rbp - LA_OBJ]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
 
     jmp .la_done
 
@@ -1067,7 +1067,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     ; Unwrap: push im_func (deeper), im_self (TOS).
     ; DECREF obj (not used — method has its own self ref).
     mov rdi, [rbp - LA_OBJ]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
 
     mov rax, [rbp - LA_ATTR]    ; bound method
     ; INCREF im_func and im_self (we're creating new refs on the value stack)
@@ -1098,7 +1098,7 @@ DEF_FUNC op_load_attr, LA_FRAME
 .la_not_method:
     ; Non-function attr with flag=1: push NULL then attr
     mov rdi, [rbp - LA_OBJ]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     VPUSH_NULL              ; push NULL
     mov rax, [rbp - LA_ATTR]
     VPUSH rax               ; push attr
@@ -1122,7 +1122,7 @@ DEF_FUNC op_load_attr, LA_FRAME
 
     ; DECREF obj (not binding it as self)
     mov rdi, [rbp - LA_OBJ]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
 
     cmp qword [rbp - LA_FLAG], 0
     jne .la_sm_flag1
@@ -1150,7 +1150,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     cmp qword [rbp - LA_OWNMRO], 0
     je .la_property_run
     mov rdi, [rbp - LA_OBJ]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     mov rax, [rbp - LA_ATTR]
     cmp qword [rbp - LA_FLAG], 0
     jne .la_prop_self_flag1
@@ -1273,7 +1273,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     call obj_decref
     ; DECREF obj
     mov rdi, [rbp - LA_OBJ]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
 
     mov rax, [rbp - LA_SAVE]
     ; A getter that raised hands back 0.
@@ -1338,7 +1338,7 @@ DEF_FUNC op_load_attr, LA_FRAME
 .la_cm_have_class:
     ; DECREF obj
     mov rdi, [rbp - LA_OBJ]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
 
     cmp qword [rbp - LA_FLAG], 0
     jne .la_cm_flag1
@@ -1369,7 +1369,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     ; The exception is already pending; hand it to the frame's own handler.
     extern eval_exception_unwind
     leave
-    PUBLISH_SP
+    PUBLISH_SP_VM
     jmp eval_exception_unwind
 
 .la_done:
@@ -1387,7 +1387,7 @@ END_FUNC op_load_attr
 ;; ============================================================================
 DEF_FUNC_BARE op_load_closure
     mov rax, [r12 + PyFrame.localsplus + rcx*8]
-    INCREF_V rax, rdx
+    INCREF_V_VM rax, rdx
     VPUSH rax
     DISPATCH
 END_FUNC op_load_closure
@@ -1406,7 +1406,7 @@ DEF_FUNC_BARE op_load_deref
     mov rax, [rdi + PyCellObject.ob_ref]         ; rax = contained Value
     test rax, rax                                ; 0 means an empty cell
     jz .deref_unlock_error
-    INCREF_V rax, rdx
+    INCREF_V_VM rax, rdx
     OBJ_UNLOCK rdi
     VPUSH rax
     DISPATCH
@@ -1434,7 +1434,7 @@ DEF_FUNC_BARE op_load_fast_check
     mov rax, [r12 + PyFrame.localsplus + rcx*8]
     test rax, rax           ; an empty slot is 0
     jz .lfc_error
-    INCREF_V rax, rdx
+    INCREF_V_VM rax, rdx
     VPUSH rax
     DISPATCH
 
@@ -1591,7 +1591,7 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     VPOP rdi                       ; class
     mov [rbp - LSA_CLASS], rdi
     VPOP rax                       ; global_super -- DECREF and discard
-    DECREF_V rax, rsi
+    DECREF_V_VM rax, rsi
 
     ; Argument 1 has to be a type: every walk below is over its MRO, and
     ; `super(1, self)` read a tp_mro off the number.  CPython checks this one
@@ -1712,7 +1712,7 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     mov rdi, [rbp - LSA_CLASS]
     call obj_decref
     mov rdi, [rbp - LSA_SELF]
-    DECREF_V rdi, rax
+    DECREF_V_VM rdi, rax
     mov rax, [rbp - LSA_ATTR]
     test rax, rax
     jz .lsa_attr_failed
@@ -1808,7 +1808,7 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     mov rdi, [rbp - LSA_CLASS]
     call obj_decref
     mov rdi, [rbp - LSA_SELF]
-    DECREF_V rdi, rax
+    DECREF_V_VM rdi, rax
     cmp qword [rbp - LSA_FLAG], 0
     je .lsa_via_one
     VPUSH_NULL                      ; a value, not a method: NULL beneath it
@@ -1825,7 +1825,7 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     mov rdi, [rbp - LSA_CLASS]
     call obj_decref
     mov rdi, [rbp - LSA_SELF]
-    DECREF_V rdi, rax
+    DECREF_V_VM rdi, rax
     cmp qword [rbp - LSA_FLAG], 0
     je .lsa_own_one
     VPUSH_NULL
@@ -1845,11 +1845,11 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     call type_name_message
     mov [rbp - LSA_ORIGIN], rax     ; the composed text, across the releases
     mov rdi, [rbp - LSA_SELF]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     mov rdi, [rbp - LSA_CLASS]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     ; DISPATCH saved the stack top from before the three operands were popped.
-    PUBLISH_SP
+    PUBLISH_SP_VM
     lea rdi, [rel exc_TypeError_type]
     mov rsi, [rbp - LSA_ORIGIN]
     extern raise_exception
@@ -1859,11 +1859,11 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
 .lsa_bad_self:
     ; Release what was popped and say what CPython says.
     mov rdi, [rbp - LSA_SELF]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     mov rdi, [rbp - LSA_CLASS]
     call obj_decref
     ; DISPATCH saved the stack top from before the three operands were popped.
-    PUBLISH_SP
+    PUBLISH_SP_VM
     RAISE exc_TypeError_type, "super(type, obj): obj must be an instance or subtype of type"
 
 .lsa_declared_raised:
@@ -1873,10 +1873,10 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     ; released all three again: three `super(C, proxy).x` with such a proxy
     ; freed super_type.  Release the two still held and say where the stack is.
     mov rdi, [rbp - LSA_SELF]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     mov rdi, [rbp - LSA_CLASS]
     call obj_decref
-    PUBLISH_SP
+    PUBLISH_SP_VM
     leave
     jmp eval_exception_unwind
 
@@ -1885,7 +1885,7 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     mov rdi, [rbp - LSA_CLASS]
     call obj_decref
     mov rdi, [rbp - LSA_SELF]
-    DECREF_V rdi, rax
+    DECREF_V_VM rdi, rax
 .lsa_absent:
     ; CPython's wording names the attribute; ours said only "super: attribute
     ; not found", which is the same information minus the one part a reader
@@ -1897,7 +1897,7 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     ; DISPATCH saved PyFrame.disp_sp prior to popping the three operands, and
     ; the unwinder cleans up from there -- republish r13 so they are not
     ; released a second time.
-    PUBLISH_SP
+    PUBLISH_SP_VM
     leave
     jmp eval_exception_unwind
 
@@ -1957,7 +1957,7 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
 .lsa_method_unbound:
     ; NULL then the attribute, which is what a call with no receiver expects.
     mov rdi, [rbp - LSA_SELF]
-    DECREF_V rdi, rcx              ; self is not going on the stack
+    DECREF_V_VM rdi, rcx              ; self is not going on the stack
     VPUSH_NULL
     mov rax, [rbp - LSA_ATTR]
     VPUSH rax
@@ -1995,7 +1995,7 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     mov rdi, [rbp - LSA_ATTR]
     call obj_decref                ; release our ref on the function
     mov rdi, [rbp - LSA_SELF]
-    DECREF_V rdi, rax              ; and on self
+    DECREF_V_VM rdi, rax              ; and on self
     mov rax, [rbp - LSA_BIND]
     VPUSH_PTR rax
     jmp .lsa_done
@@ -2013,7 +2013,7 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
 .lsa_attr_value:
     mov [rbp - LSA_ATTR], rax
     mov rdi, [rbp - LSA_SELF]
-    DECREF_V rdi, rax
+    DECREF_V_VM rdi, rax
     mov rax, [rbp - LSA_ATTR]
     VPUSH rax                      ; push attr
     jmp .lsa_done
@@ -2027,7 +2027,7 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     mov rdi, [rbp - LSA_ATTR]
     call obj_decref
     mov rdi, [rbp - LSA_SELF]
-    DECREF_V rdi, rax
+    DECREF_V_VM rdi, rax
     mov rax, [rbp - LSA_BIND]
     test rax, rax
     jz .lsa_propagate              ; the getter raised
@@ -2041,7 +2041,7 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
 .lsa_propagate:
     ; As at .lsa_not_found: the unwinder starts from PyFrame.disp_sp, which is
     ; where the stack was before the three operands came off it.
-    PUBLISH_SP
+    PUBLISH_SP_VM
     leave
     extern eval_exception_unwind
     jmp eval_exception_unwind
@@ -2057,7 +2057,7 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     pop rdi                        ; the wrapper
     call obj_decref
     mov rdi, [rbp - LSA_SELF]
-    DECREF_V rdi, rax              ; not binding self
+    DECREF_V_VM rdi, rax              ; not binding self
     cmp qword [rbp - LSA_FLAG], 0
     je .lsa_sm_one
     VPUSH_NULL
@@ -2094,7 +2094,7 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     call obj_incref
 .lsa_cm_have_class:
     mov rdi, [rbp - LSA_SELF]
-    DECREF_V rdi, rax              ; the class stands in for self
+    DECREF_V_VM rdi, rax              ; the class stands in for self
 
     cmp qword [rbp - LSA_FLAG], 0
     jne .lsa_cm_flag1
@@ -2647,7 +2647,7 @@ section .text
 ;; ============================================================================
 DEF_FUNC_BARE op_pop_top
     VPOP rax
-    DECREF_V rax, rdx
+    DECREF_V_VM rax, rdx
     DISPATCH
 END_FUNC op_pop_top
 
@@ -2676,7 +2676,7 @@ DEF_FUNC_BARE op_copy
     shl rax, 3
     sub rdx, rax               ; slot i
     mov rax, [rdx]             ; peek the Value at position i
-    INCREF_V rax, rsi
+    INCREF_V_VM rax, rsi
     mov [r13], rax
     add r13, 8
     DISPATCH

@@ -60,7 +60,7 @@ DEF_FUNC op_import_name, OIN_FRAME
     mov qword [rbp - OIN_FUNC], 0
 
     ; Both operands are owned by this frame now.
-    PUBLISH_SP
+    PUBLISH_SP_VM
 
     ; Look up __import__ in frame.builtins (CPython import_name).
     mov rdi, [r12 + PyFrame.builtins]
@@ -79,7 +79,7 @@ DEF_FUNC op_import_name, OIN_FRAME
 
     ; Release owned lookup ref (immortal, no-op)
     mov qword [rbp - OIN_FUNC], 0
-    DECREF_V rax, rcx
+    DECREF_V_VM rax, rcx
 
     ; Decode level via __index__
     mov rdi, [rbp - OIN_LEVEL]
@@ -126,11 +126,11 @@ DEF_FUNC op_import_name, OIN_FRAME
     push rax
     sub rsp, 8
     mov rdi, [rbp - OIN_FUNC]
-    DECREF_V rdi, rcx
+    DECREF_V_VM rdi, rcx
     mov rdi, [rbp - OIN_FROMLIST]
-    DECREF_V rdi, rcx
+    DECREF_V_VM rdi, rcx
     mov rdi, [rbp - OIN_LEVEL]
-    DECREF_V rdi, rcx
+    DECREF_V_VM rdi, rcx
     add rsp, 8
     pop rax
     VPUSH rax
@@ -141,11 +141,11 @@ DEF_FUNC op_import_name, OIN_FRAME
     SET_EXC exc_ImportError_type, "__import__ not found"
 .oin_unwind:
     mov rdi, [rbp - OIN_FUNC]
-    DECREF_V rdi, rcx
+    DECREF_V_VM rdi, rcx
     mov rdi, [rbp - OIN_FROMLIST]
-    DECREF_V rdi, rcx
+    DECREF_V_VM rdi, rcx
     mov rdi, [rbp - OIN_LEVEL]
-    DECREF_V rdi, rcx
+    DECREF_V_VM rdi, rcx
     leave
     jmp eval_exception_unwind
 END_FUNC op_import_name
@@ -326,16 +326,16 @@ DEF_FUNC op_import_from, IF2_FRAME
 .if_error:
     ; A submodule whose body raised leaves its exception pending; reporting
     ; "cannot import name" over it would hide the real cause.
-    cmp qword [gs:ThreadState.current_exception], 0
+    cmp qword [r15 + ThreadState.current_exception], 0
     jne .propagate_from_exc
-    PUBLISH_SP
+    PUBLISH_SP_VM
     mov rdi, [rbp - IF2_MOD]
     mov rsi, [rbp - IF_ATTR]
     call import_from_error
     ud2
 
 .propagate_from_exc:
-    PUBLISH_SP
+    PUBLISH_SP_VM
     leave
     jmp eval_exception_unwind
 END_FUNC op_import_from

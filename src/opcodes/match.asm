@@ -8,9 +8,10 @@
 ;   rbx = bytecode instruction pointer (current position in co_code[])
 ;   r12 = current frame pointer (PyFrame*)
 ;   r13 = value stack top pointer (Value[], one 64-bit word per slot)
-;   r14 = co_consts tuple data pointer (&tuple.ob_item[0])
+;   r14 = free callee-saved scratch for handlers
+;   r15 = current ThreadState* (pinned across eval loop)
 ;
-; co_names is accessed via the LOAD_CO_NAMES macro (reads a global).
+; co_names is accessed via the LOAD_CO_NAMES macro (reads via r15).
 ; ecx = opcode argument on entry (set by eval_dispatch)
 ; rbx has already been advanced past the 2-byte instruction word.
 
@@ -218,13 +219,13 @@ DEF_FUNC_BARE op_call_intrinsic_1
     jz .ci1_typing_failed
     push rax
     push rax
-    DECREF_V rdi, rcx
+    DECREF_V_VM rdi, rcx
     pop rax
     pop rax
     VPUSH rax
     DISPATCH
 .ci1_typing_failed:
-    DECREF_V rdi, rcx
+    DECREF_V_VM rdi, rcx
     jmp eval_exception_unwind
 
 
@@ -466,7 +467,7 @@ extern obj_decref
     pop rdi
     push rax
     sub rsp, 8
-    DECREF_V rdi, rcx
+    DECREF_V_VM rdi, rcx
     add rsp, 8
     pop rax
     ERR_M1_JUMP
@@ -524,11 +525,11 @@ extern obj_decref
     ; Raising from this hand-rolled frame is safe: eval_exception_unwind
     ; reloads rbx, r12, r13 and rsp from the eval_saved_* globals, and
     ; op_import_from already raises from the same subsystem the same way.
-    cmp qword [gs:ThreadState.current_exception], 0
+    cmp qword [r15 + ThreadState.current_exception], 0
     jne .is_all_propagate
     call .is_all_name
     mov rdi, [rbp - IS_MOD]
-    PUBLISH_SP
+    PUBLISH_SP_VM
     xor edx, edx                      ; a get, not a set
     extern raise_no_attribute
     call raise_no_attribute
@@ -538,7 +539,7 @@ extern obj_decref
     mov rdi, rbx
     call obj_decref                 ; drop owned __all__ from dict_get
     IS_DROP_OWNDICT
-    PUBLISH_SP
+    PUBLISH_SP_VM
     leave
     jmp eval_exception_unwind
 
@@ -556,7 +557,7 @@ extern obj_decref
     mov [rbp - IS_SUBNAME], rsi
     IS_DROP_OWNDICT
     mov rsi, [rbp - IS_SUBNAME]
-    PUBLISH_SP
+    PUBLISH_SP_VM
     CSTRING rdi, `'\x01' object does not support indexing`
     extern raise_type_error_with_name
     jmp raise_type_error_with_name
@@ -590,10 +591,10 @@ extern obj_decref
 .is_dict_pin:
     ; Pin key (and value if taking from entry) under OBJ_LOCK before unlocking
     mov [rbp - IS_SUBNAME], rsi
-    INCREF_V rsi, rax
+    INCREF_V_VM rsi, rax
     cmp qword [rbp - IS_OWNDICT], 0
     jne .is_dict_pin_own
-    INCREF_V rdx, rax
+    INCREF_V_VM rdx, rax
     OBJ_UNLOCK r10
     mov rbx, rdx                      ; save owned value in callee-saved rbx
     mov rdi, [rbp - IS_LOCALS]
@@ -601,8 +602,8 @@ extern obj_decref
     push rax                          ; preserve dict_set rc across DECREF_V
     sub rsp, 8
     mov rdi, [rbp - IS_SUBNAME]
-    DECREF_V rdi, rcx
-    DECREF_V rbx, rcx
+    DECREF_V_VM rdi, rcx
+    DECREF_V_VM rbx, rcx
     add rsp, 8
     pop rax
     ERR_M1_JUMP
@@ -623,8 +624,8 @@ extern obj_decref
     push rax                          ; preserve dict_set rc across DECREF_V
     sub rsp, 8
     mov rdi, [rbp - IS_SUBNAME]
-    DECREF_V rdi, rcx
-    DECREF_V rbx, rcx
+    DECREF_V_VM rdi, rcx
+    DECREF_V_VM rbx, rcx
     add rsp, 8
     pop rax
     ERR_M1_JUMP
@@ -643,7 +644,7 @@ extern obj_decref
 .is_dict_no_attr:
     ; IS_SUBNAME is already owned (pinned above); drop owndict and raise.
     IS_DROP_OWNDICT
-    PUBLISH_SP
+    PUBLISH_SP_VM
     mov rdi, [rbp - IS_MOD]
     mov rsi, [rbp - IS_SUBNAME]
     xor edx, edx                      ; a get, not a set
@@ -735,7 +736,7 @@ extern obj_decref
 .ci1_si_wrap:
     ; Pop orig exc from TOS (owned) and wrap in RuntimeError(r9) with __cause__
     VPOP rdi                      ; orig exc (owned)
-    PUBLISH_SP
+    PUBLISH_SP_VM
     push rdi                      ; save orig exc
     push r9                       ; save msg cstr (16-aligned: 2 pushes)
     mov rdi, r9
@@ -769,14 +770,14 @@ extern obj_decref
 
 .ci1_si_bare:
     VPOP rdi
-    PUBLISH_SP
+    PUBLISH_SP_VM
     RAISE exc_RuntimeError_type, "generator raised StopIteration"
 .ci1_si_reraise:
     ; Not StopIteration — pop from TOS, set as current_exception, re-raise
     VPOP rax                       ; exception (ref transferred from stack)
-    PUBLISH_SP  ; update — popped and transferred
-    mov rcx, [gs:ThreadState.current_exception]
-    mov [gs:ThreadState.current_exception], rax
+    PUBLISH_SP_VM  ; update — popped and transferred
+    mov rcx, [r15 + ThreadState.current_exception]
+    mov [r15 + ThreadState.current_exception], rax
     cmp rcx, rax
     je .ci1_si_go
     test rcx, rcx
@@ -791,7 +792,7 @@ extern obj_decref
 .ci1_si_go:
     ; This is a re-raise, so it adds no traceback entry -- the frame already
     ; recorded one where the exception was first raised.
-    mov byte [gs:ThreadState.tb_suppress_frame], 1
+    mov byte [r15 + ThreadState.tb_suppress_frame], 1
     jmp eval_exception_unwind
 
 .ci1_unary_positive:
@@ -817,7 +818,7 @@ extern obj_decref
     mov [r13 - 8], rax          ; raw 0 on the value stack for later to find
     pop rdi
     pop rdi                     ; rdi = the operand, still owned
-    DECREF_V rdi, rcx
+    DECREF_V_VM rdi, rcx
 
 .ci1_pos_done:
     DISPATCH
@@ -864,7 +865,7 @@ extern obj_decref
     mov rax, [rsp + 24]             ; tuple from stack
     mov r8, [rax + PyTupleObject.ob_item]
     mov [r8 + rdx * 8], rdi
-    INCREF_V rdi, r9
+    INCREF_V_VM rdi, r9
 
     pop rsi
     pop rdx
@@ -878,7 +879,7 @@ extern obj_decref
 
     ; DECREF list
     pop rdi
-    DECREF_REG rdi
+    DECREF_REG_VM rdi
 
     DISPATCH
 
@@ -1000,7 +1001,7 @@ DEF_FUNC_BARE op_get_len
 .gl_got_len:
     pop rdi                     ; discard saved obj
     ; Convert length (in rax) to SmallInt and push
-    VPUSH_INT rax, r15
+    VPUSH_INT rax, rdx
     DISPATCH
 
 .gl_error:
@@ -1061,7 +1062,7 @@ DEF_FUNC op_setup_annotations
     ERR_DICT_GET_JUMP
     test rax, rax
     jz .sa_make_ann
-    DECREF_V rax, rcx
+    DECREF_V_VM rax, rcx
     jmp .sa_have
 .sa_make_ann:
 
@@ -1088,7 +1089,7 @@ DEF_FUNC op_setup_annotations
     test rax, rax
     jz .sa_map_missing
     mov rdi, rax
-    DECREF_V rdi, rsi           ; it exists; only its presence mattered
+    DECREF_V_VM rdi, rsi           ; it exists; only its presence mattered
     jmp .sa_have
 
 .sa_map_missing:
@@ -1099,7 +1100,7 @@ DEF_FUNC op_setup_annotations
     ;
     ; Only a KeyError, now that a builtin __getitem__ returns its refusal: the
     ; TypeError a str or a list answers a name with is not a miss.
-    mov rdi, [gs:ThreadState.current_exception]
+    mov rdi, [r15 + ThreadState.current_exception]
     test rdi, rdi
     jz .sa_map_make
     extern exc_isinstance
@@ -1108,8 +1109,8 @@ DEF_FUNC op_setup_annotations
     call exc_isinstance     ; err: a static type is never refused
     test eax, eax
     jz .sa_map_raised
-    mov rdi, [gs:ThreadState.current_exception]
-    mov qword [gs:ThreadState.current_exception], 0
+    mov rdi, [r15 + ThreadState.current_exception]
+    mov qword [r15 + ThreadState.current_exception], 0
     call obj_decref
 .sa_map_make:
     call dict_new
@@ -1158,7 +1159,7 @@ DEF_FUNC_BARE op_load_locals
     mov rax, [r12 + PyFrame.locals]
     test rax, rax
     jz .ll_error
-    INCREF rax
+    INCREF_VM rax
     VPUSH_PTR rax
     DISPATCH
 .ll_error:
@@ -1203,7 +1204,7 @@ DEF_FUNC_BARE op_load_from_dict_or_globals
 
     ; DECREF dict (owned ref from TOS) before builtins lookup
     pop rdi                     ; saved dict
-    DECREF rdi
+    DECREF_VM rdi
     pop rsi                     ; name
 
     ; Try builtins
@@ -1223,7 +1224,7 @@ DEF_FUNC_BARE op_load_from_dict_or_globals
     push rax
     push rax                    ; twice: rsp keeps its alignment
     mov rdi, [rsp + 16]        ; saved dict (shifted by 2 pushes)
-    DECREF rdi
+    DECREF_VM rdi
     pop rax
     pop rax
     add rsp, 16                 ; pop saved dict + name
@@ -1302,13 +1303,13 @@ DEF_FUNC op_load_from_dict_or_deref, LFDOD_FRAME
 
 .lfdod_found:
     ; INCREF result (borrowed ref from cell) before DECREF dict
-    INCREF_V rax, rdx
+    INCREF_V_VM rax, rdx
 .lfdod_found_owned:
     ; Save result across DECREF of owned dict ref
     push rax
     push rax
     mov rdi, [rbp - LFDOD_DICT]
-    DECREF rdi
+    DECREF_VM rdi
     pop rax
     pop rax
     VPUSH rax
@@ -1355,12 +1356,12 @@ DEF_FUNC_BARE op_match_mapping
     jz .mm_false
 .mm_true:
     lea rax, [rel bool_true]
-    INCREF rax
+    INCREF_VM rax
     VPUSH_PTR rax
     DISPATCH
 .mm_false:
     lea rax, [rel bool_false]
-    INCREF rax
+    INCREF_VM rax
     VPUSH_PTR rax
     DISPATCH
 END_FUNC op_match_mapping
@@ -1407,12 +1408,12 @@ DEF_FUNC_BARE op_match_sequence
     jz .ms_false
 .ms_true:
     lea rax, [rel bool_true]
-    INCREF rax
+    INCREF_VM rax
     VPUSH_PTR rax
     DISPATCH
 .ms_false:
     lea rax, [rel bool_false]
-    INCREF rax
+    INCREF_VM rax
     VPUSH_PTR rax
     DISPATCH
 END_FUNC op_match_sequence
@@ -1485,7 +1486,7 @@ DEF_FUNC op_match_keys, MK_FRAME
     call obj_decref
     ; Push None on top to indicate failure (stack: subject, keys, None)
     lea rax, [rel none_singleton]
-    INCREF rax
+    INCREF_VM rax
     VPUSH_PTR rax
 
 .mk_done:
@@ -1734,13 +1735,13 @@ DEF_FUNC op_match_class, MC_FRAME
 .mc_success_decref_inputs:
     ; DECREF subject
     mov rdi, [rbp - MC_SUBJ]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     ; DECREF class
     mov rdi, [rbp - MC_CLASS]
-    DECREF_REG rdi
+    DECREF_REG_VM rdi
     ; DECREF kw_attrs tuple
     mov rdi, [rbp - MC_KWATTRS]
-    DECREF_REG rdi
+    DECREF_REG_VM rdi
 
     pop rax
     pop rax                         ; restore result tuple
@@ -1771,17 +1772,17 @@ DEF_FUNC op_match_class, MC_FRAME
 .mc_fail_decref_inputs:
     ; DECREF subject
     mov rdi, [rbp - MC_SUBJ]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     ; DECREF class
     mov rdi, [rbp - MC_CLASS]
-    DECREF_REG rdi
+    DECREF_REG_VM rdi
     ; DECREF kw_attrs tuple
     mov rdi, [rbp - MC_KWATTRS]
-    DECREF_REG rdi
+    DECREF_REG_VM rdi
 
     ; Push None
     lea rax, [rel none_singleton]
-    INCREF rax
+    INCREF_VM rax
     VPUSH_PTR rax
     leave
     DISPATCH
@@ -1795,7 +1796,7 @@ DEF_FUNC op_match_class, MC_FRAME
     call value_type
     mov [rbp - MC_BADTYPE], rax
     mov rdi, [rbp - MC_BADVAL]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     call .mc_class_prefix
     mov rdi, rax
     CSTRING rsi, `.__match_args__ must be a tuple (got \x01)`
@@ -1908,7 +1909,7 @@ DEF_FUNC op_match_class, MC_FRAME
     ; The unwinder cleans the value stack down from PyFrame.disp_sp (saved by
     ; DISPATCH prior to popping this handler's three inputs); republish r13 so
     ; those inputs are not double-freed during unwind.
-    PUBLISH_SP
+    PUBLISH_SP_VM
     mov rdi, [rbp - MC_RESULT]
     test rdi, rdi
     jz .mra_no_result
@@ -1922,11 +1923,11 @@ DEF_FUNC op_match_class, MC_FRAME
     call obj_decref
 .mra_no_args:
     mov rdi, [rbp - MC_SUBJ]
-    DECREF_V rdi, rsi
+    DECREF_V_VM rdi, rsi
     mov rdi, [rbp - MC_CLASS]
-    DECREF_REG rdi
+    DECREF_REG_VM rdi
     mov rdi, [rbp - MC_KWATTRS]
-    DECREF_REG rdi
+    DECREF_REG_VM rdi
     ret
 
 section .rodata
@@ -1985,20 +1986,20 @@ DEF_FUNC_BARE op_call_intrinsic_2
     jz .ci2_typing_failed
     push rax
     mov rdi, rsi
-    DECREF_V rdi, rcx
+    DECREF_V_VM rdi, rcx
     mov rdi, [rsp]
     pop rax
     push rax
     mov rdi, rdx
-    DECREF_V rdi, rcx
+    DECREF_V_VM rdi, rcx
     pop rax
     VPUSH rax
     DISPATCH
 .ci2_typing_failed:
     mov rdi, rsi
-    DECREF_V rdi, rcx
+    DECREF_V_VM rdi, rcx
     mov rdi, rdx
-    DECREF_V rdi, rcx
+    DECREF_V_VM rdi, rcx
     jmp eval_exception_unwind
 
 .ci2_prep_reraise:
@@ -2006,7 +2007,7 @@ DEF_FUNC_BARE op_call_intrinsic_2
     ; Delegate to prep_reraise_star(orig, excs_list)
     VPOP rsi                       ; rsi = exc_list
     VPOP rdi                       ; rdi = orig_exc
-    PUBLISH_SP
+    PUBLISH_SP_VM
     call prep_reraise_star
     ERR_NULL eval_exception_unwind
     VPUSH_PTR rax

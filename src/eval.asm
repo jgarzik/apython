@@ -421,7 +421,7 @@ DEF_FUNC eval_frame
 END_FUNC eval_frame
 
 ;; ============================================================================
-;; eval_dispatch(rbx=ip, r12=frame, r13=sp, r14=consts) -> noreturn
+;; eval_dispatch(rbx=ip, r12=frame, r13=sp, r15=tstate) -> noreturn
 ;; Reads the next opcode and arg, advances rbx, and jumps to the handler.
 ;; ============================================================================
 align 16
@@ -450,7 +450,6 @@ DEF_FUNC_BARE eval_hook_thunk
     push rcx                    ; two pushes: rsp keeps whatever alignment it had
     test qword [rel eval_hook_mask], 12
     jz .eht_no_snapshot
-    mov rdi, [gs:ThreadState.ts_self]
     ; A native call can block or fault before the next dispatch. Publish
     ; its exact call site. Sample other bytecode so -X dev does not spend
     ; most execution time formatting Python stacks.
@@ -458,21 +457,22 @@ DEF_FUNC_BARE eval_hook_thunk
     je .eht_check_snapshot
     cmp eax, OP_CALL_FUNCTION_EX
     je .eht_check_snapshot
-    dec dword [rdi + ThreadState.ts_fault_budget]
+    dec dword [r15 + ThreadState.ts_fault_budget]
     jg .eht_no_snapshot
 .eht_check_snapshot:
-    mov dword [rdi + ThreadState.ts_fault_budget], 64
-    cmp [rdi + ThreadState.ts_fault_frame], r12
+    mov dword [r15 + ThreadState.ts_fault_budget], 64
+    cmp [r15 + ThreadState.ts_fault_frame], r12
     jne .eht_snapshot
     mov rdx, [r12 + PyFrame.code]
-    cmp [rdi + ThreadState.ts_fault_code], rdx
+    cmp [r15 + ThreadState.ts_fault_code], rdx
     jne .eht_snapshot
     lea rdx, [rbx - 2]
-    cmp rdx, [rdi + ThreadState.ts_fault_ip_start]
+    cmp rdx, [r15 + ThreadState.ts_fault_ip_start]
     jb .eht_snapshot
-    cmp rdx, [rdi + ThreadState.ts_fault_ip_end]
+    cmp rdx, [r15 + ThreadState.ts_fault_ip_end]
     jb .eht_no_snapshot
 .eht_snapshot:
+    mov rdi, r15
     mov rsi, r12
     extern faultdump_publish
     call faultdump_publish
@@ -498,16 +498,16 @@ DEF_FUNC_BARE eval_hook_thunk
     js eval_exception_unwind
     ; If the trace function jumped THIS frame via frame.f_lineno = new_line,
     ; ts_jump_pending holds r12 and disp_ip/disp_sp/handled_exception were updated.
-    cmp [gs:ThreadState.ts_jump_pending], r12
+    cmp [r15 + ThreadState.ts_jump_pending], r12
     jne .eht_done
-    mov qword [gs:ThreadState.ts_jump_pending], 0
-    cmp qword [gs:ThreadState.ts_jump_exc_dirty], 0
+    mov qword [r15 + ThreadState.ts_jump_pending], 0
+    cmp qword [r15 + ThreadState.ts_jump_exc_dirty], 0
     je .eht_jump_go
-    mov qword [gs:ThreadState.ts_jump_exc_dirty], 0
-    mov rax, [gs:ThreadState.ts_jump_new_exc]
-    mov qword [gs:ThreadState.ts_jump_new_exc], 0
-    mov rdi, [gs:ThreadState.handled_exception]
-    mov [gs:ThreadState.handled_exception], rax
+    mov qword [r15 + ThreadState.ts_jump_exc_dirty], 0
+    mov rax, [r15 + ThreadState.ts_jump_new_exc]
+    mov qword [r15 + ThreadState.ts_jump_new_exc], 0
+    mov rdi, [r15 + ThreadState.handled_exception]
+    mov [r15 + ThreadState.handled_exception], rax
     test rdi, rdi
     jz .eht_jump_go
     call obj_decref
@@ -525,11 +525,10 @@ DEF_FUNC_BARE eval_hook_thunk
 END_FUNC eval_hook_thunk
 
 ;; ============================================================================
-;; eval_return(rax=Value, rdx=tag, r12=frame) -> rax=Value, rdx=tag
+;; eval_return(rax=Value, r12=frame, r15=ThreadState*) -> rax=Value
 ;; rax contains the return value. Restores callee-saved regs and returns.
 ;; ============================================================================
 DEF_FUNC_BARE eval_return
-    mov r15, [gs:ThreadState.ts_self]   ; one gs load; the rest are base+disp
     dec qword [r15 + ThreadState.recursion_depth]
 
     ; The 'return' event.  This is the single exit -- op_return_value,
@@ -558,7 +557,7 @@ DEF_FUNC_BARE eval_return
     mov rdi, [rsp + 8]
     test rdi, rdi
     jz .er_traced
-    DECREF_V rdi, rcx
+    DECREF_V_VM rdi, rcx
     mov qword [rsp + 8], 0
     mov qword [rsp], 0
 .er_traced:
@@ -769,19 +768,23 @@ END_FUNC trace_print_opcode
 ;; it returns NULL from eval_frame to propagate to the caller.
 ;; ============================================================================
 DEF_FUNC_BARE eval_exception_unwind
+    ; Restore r15 = ThreadState* first: raise_exception can longjmp here out
+    ; of a SysV C-ABI function that used r15 as a callee-saved scratch reg.
+    mov r15, [gs:ThreadState.ts_self]
+
     ; eval_base_rsp lives in .bss, so it is 0 before the first eval_frame and
     ; again after the last one -- during startup, and during the shutdown
     ; DECREF cascade, which runs __del__.  Unwinding to it would be
     ; `mov rsp, 0`; there is genuinely nowhere to unwind to, so say so.
-    cmp qword [gs:ThreadState.eval_base_rsp], 0
+    cmp qword [r15 + ThreadState.eval_base_rsp], 0
     je .no_interpreter_frame
 
     ; Restore machine stack to eval frame level (discard intermediate frames)
-    mov rsp, [gs:ThreadState.eval_base_rsp]
+    mov rsp, [r15 + ThreadState.eval_base_rsp]
 
     ; Clear stale kw_names_pending — the non-local jump from raise_exception
     ; bypasses CALL opcode cleanup, leaving kw_names_pending set.
-    mov qword [gs:ThreadState.kw_names_pending], 0
+    mov qword [r15 + ThreadState.kw_names_pending], 0
 
     ; repr_depth is bracketed by repr_push/repr_pop around a container repr,
     ; and the pop is skipped by any raise from inside a nested __repr__.
@@ -789,10 +792,10 @@ DEF_FUNC_BARE eval_exception_unwind
     ; discarded by this unwind) and keep outer entries intact so a nested
     ; __repr__ that catches an error preserves recursion detection for
     ; enclosing containers.
-    mov rcx, [gs:ThreadState.repr_depth]
+    mov rcx, [r15 + ThreadState.repr_depth]
     test rcx, rcx
     jz .repr_trimmed
-    mov rdx, [gs:ThreadState.repr_stack]
+    mov rdx, [r15 + ThreadState.repr_stack]
 .repr_trim:
     mov rax, rcx
     dec rax
@@ -803,9 +806,9 @@ DEF_FUNC_BARE eval_exception_unwind
     dec rcx
     jnz .repr_trim
 .repr_trim_done:
-    mov [gs:ThreadState.repr_depth], rcx
+    mov [r15 + ThreadState.repr_depth], rcx
 .repr_trimmed:
-    mov qword [gs:ThreadState.c_recursion_depth], 0
+    mov qword [r15 + ThreadState.c_recursion_depth], 0
 
     ; gc_collecting is set for the duration of a collection and cleared at
     ; the end.  A raise that escapes the collector -- one with no Python frame
@@ -818,20 +821,20 @@ DEF_FUNC_BARE eval_exception_unwind
     ; (higher rsp on this downward-growing stack).  When a raising __del__
     ; unwinds into its own frame below gc_collect_rsp, the collector is still
     ; active on the stack and the reentrancy guard must stay set.
-    mov rax, [gs:ThreadState.gc_collect_rsp]
+    mov rax, [r15 + ThreadState.gc_collect_rsp]
     test rax, rax
     jz .gc_flag_done            ; no collection running; nothing to decide
-    cmp rax, [gs:ThreadState.eval_base_rsp]
+    cmp rax, [r15 + ThreadState.eval_base_rsp]
     ja .gc_flag_done            ; landing deeper: the collector is still there
     mov qword [rel gc_collecting], 0
-    mov qword [gs:ThreadState.gc_collect_rsp], 0
+    mov qword [r15 + ThreadState.gc_collect_rsp], 0
 .gc_flag_done:
 
     ; Free stale cfex_temp_pending buffer if set
-    mov rdi, [gs:ThreadState.cfex_temp_pending]
+    mov rdi, [r15 + ThreadState.cfex_temp_pending]
     test rdi, rdi
     jz .no_cfex_temp
-    mov qword [gs:ThreadState.cfex_temp_pending], 0
+    mov qword [r15 + ThreadState.cfex_temp_pending], 0
     extern gc_collecting
 extern ap_free
 extern exc_RecursionError_type
@@ -839,27 +842,27 @@ extern exc_RecursionError_type
 .no_cfex_temp:
 
     ; Free stale cfex_merged_pending buffer if set
-    mov rdi, [gs:ThreadState.cfex_merged_pending]
+    mov rdi, [r15 + ThreadState.cfex_merged_pending]
     test rdi, rdi
     jz .no_cfex_merged
-    mov qword [gs:ThreadState.cfex_merged_pending], 0
+    mov qword [r15 + ThreadState.cfex_merged_pending], 0
     call ap_free
 .no_cfex_merged:
 
     ; DECREF stale cfex_kwnames_pending tuple if set
-    mov rdi, [gs:ThreadState.cfex_kwnames_pending]
+    mov rdi, [r15 + ThreadState.cfex_kwnames_pending]
     test rdi, rdi
     jz .no_cfex_kwnames
-    mov qword [gs:ThreadState.cfex_kwnames_pending], 0
+    mov qword [r15 + ThreadState.cfex_kwnames_pending], 0
     extern obj_decref
     call obj_decref
 .no_cfex_kwnames:
 
     ; DECREF stale build_class_pending type object if set
-    mov rdi, [gs:ThreadState.build_class_pending]
+    mov rdi, [r15 + ThreadState.build_class_pending]
     test rdi, rdi
     jz .no_build_class
-    mov qword [gs:ThreadState.build_class_pending], 0
+    mov qword [r15 + ThreadState.build_class_pending], 0
     call obj_decref
 .no_build_class:
 
@@ -869,7 +872,7 @@ extern exc_RecursionError_type
     ; non-local jump to here bypasses the restore, leaving regs corrupted.
     ; rbx: use saved copy from eval_dispatch (pre-advance, points to instruction)
     ; r12: reload from frame pointer (saved in eval_frame_r12)
-    mov r12, [gs:ThreadState.eval_saved_r12]   ; restore frame pointer
+    mov r12, [r15 + ThreadState.eval_saved_r12]   ; restore frame pointer
     mov rbx, [r12 + PyFrame.disp_ip]           ; restore bytecode IP (pre-advance copy)
     mov r13, [r12 + PyFrame.disp_sp]           ; restore value stack pointer
 
@@ -878,12 +881,12 @@ extern exc_RecursionError_type
     ; Suppressed unwinds (RERAISE, bare raise, CLEANUP_THROW, recursion limit)
     ; jump directly to unwind in CPython without recording a duplicate
     ; traceback entry or firing another 'exception' trace event.
-    cmp byte [gs:ThreadState.tb_suppress_frame], 0
+    cmp byte [r15 + ThreadState.tb_suppress_frame], 0
     je .tb_record
-    mov byte [gs:ThreadState.tb_suppress_frame], 0
+    mov byte [r15 + ThreadState.tb_suppress_frame], 0
     jmp .no_trace_exc
 .tb_record:
-    mov rax, [gs:ThreadState.current_exception]
+    mov rax, [r15 + ThreadState.current_exception]
     test rax, rax
     jz .skip_tb
     mov rsi, [r12 + PyFrame.code]
@@ -902,7 +905,7 @@ extern exc_RecursionError_type
     ; The 'exception' event.  The unwinder is entered once per frame as an
     ; exception travels outward, which is where CPython raises it too, and by
     ; here rbx, r12 and r13 are the frame's own again.
-    cmp qword [gs:ThreadState.systrace_any], 0
+    cmp qword [r15 + ThreadState.systrace_any], 0
     je .no_trace_exc
     extern systrace_exception
     call systrace_exception
@@ -912,10 +915,10 @@ extern exc_RecursionError_type
     mov rax, [r12 + PyFrame.code]
     mov rcx, [rax + PyCodeObject.co_consts]
     mov rcx, [rcx + PyTupleObject.ob_item]          ; consts payload array
-    mov [gs:ThreadState.eval_co_consts], rcx
+    mov [r15 + ThreadState.eval_co_consts], rcx
     mov rcx, [rax + PyCodeObject.co_names]
     mov rcx, [rcx + PyTupleObject.ob_item]
-    mov [gs:ThreadState.eval_co_names], rcx
+    mov [r15 + ThreadState.eval_co_names], rcx
 
     ; Compute bytecode offset in instruction units (halfwords)
     ; PyFrame.disp_ip points to the instruction word (before add rbx, 2)
@@ -956,7 +959,7 @@ extern exc_RecursionError_type
     jb .stack_adjusted
     push rdi                 ; save target stack ptr
     mov rdi, [r13]
-    XDECREF_V rdi, rsi
+    XDECREF_V_VM rdi, rsi
     pop rdi
     cmp r13, rdi
     ja .pop_stack
@@ -976,8 +979,8 @@ extern exc_RecursionError_type
 .no_lasti:
 
     ; Push the exception onto the value stack (transfer ownership)
-    mov rdx, [gs:ThreadState.current_exception]
-    mov qword [gs:ThreadState.current_exception], 0   ; clear: ownership moves to value stack
+    mov rdx, [r15 + ThreadState.current_exception]
+    mov qword [r15 + ThreadState.current_exception], 0   ; clear: ownership moves to value stack
     VPUSH_PTR rdx
 
     ; Set rbx to handler target
@@ -1025,7 +1028,7 @@ extern exc_RecursionError_type
     sub r13, 8
     push rdi                 ; save stack_base
     mov rdi, [r13]
-    XDECREF_V rdi, rsi
+    XDECREF_V_VM rdi, rsi
     pop rdi                  ; restore stack_base
     jmp .no_handler_cleanup
 .no_handler_done:
@@ -1255,7 +1258,7 @@ op_resume:
 ; Pop the return value from the value stack and return from eval_frame.
 op_interpreter_exit:
     ; Check for unhandled exception
-    mov rax, [gs:ThreadState.current_exception]
+    mov rax, [r15 + ThreadState.current_exception]
     test rax, rax
     jnz .unhandled_exception
     VPOP rax                  ; the return Value
@@ -1327,7 +1330,7 @@ op_interpreter_exit:
 
 .no_filename:
     ; Print exception: "TypeName: message\n"
-    mov rdi, [gs:ThreadState.current_exception]
+    mov rdi, [r15 + ThreadState.current_exception]
     test rdi, rdi
     jz .exit_now
 
@@ -1408,7 +1411,7 @@ op_extended_arg:
 extern exc_AssertionError_type
 op_load_assertion_error:
     lea rax, [rel exc_AssertionError_type]
-    INCREF rax
+    INCREF_VM rax
     VPUSH_PTR rax
     DISPATCH
 
