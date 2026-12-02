@@ -1671,11 +1671,9 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     test rax, rax
     jz .tga_return_name
     INCREF rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .tga_return_module:
@@ -1782,11 +1780,9 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     xor edi, edi
     extern tuple_new
     call tuple_new
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .tga_make_annotations:
@@ -1815,21 +1811,17 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     ERR_M1 .tga_ann_set_raised
     pop rax
     pop rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .tga_mod_plain:
     CSTRING rdi, "builtins"
     extern str_from_cstr_heap
     call str_from_cstr_heap
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .tga_return_name:
@@ -1949,18 +1941,14 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     pop rdi
     call obj_decref             ; drop owned descriptor (method_new INCREF'd it)
     mov rax, rbx
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .tga_meta_data_plain:
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .tga_meta_found:
     cmp edx, TAG_PTR
@@ -1999,11 +1987,9 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     pop rdi
     call obj_decref             ; drop owned ref from dict_get_mro
     mov rax, rbx
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .tga_meta_plain:
     ; Already owned from dict_get_mro
@@ -2026,7 +2012,6 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 .tga_ann_set_raised:            ; the class's dict refused the new __annotations__
     pop rdi

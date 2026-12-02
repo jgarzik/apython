@@ -65,7 +65,6 @@ DEF_FUNC list_method_append
 
     RET_NONE
     leave
-    V_PACK rax, rdx         ; builtins return one Value
     ret
 .lma_fail:
     xor eax, eax
@@ -242,7 +241,6 @@ DEF_FUNC list_method_insert
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .ins_unlock_sorting:
     OBJ_UNLOCK rbx
@@ -280,7 +278,6 @@ DEF_FUNC list_method_reverse, 8         ; + 1 push = 16, 16-aligned
     RET_NONE
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .rev_sorting:
     OBJ_UNLOCK rbx
@@ -616,7 +613,6 @@ DEF_FUNC list_method_sort, LS_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .ls_mutated:
@@ -676,7 +672,6 @@ DEF_FUNC list_method_sort, LS_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .ls_error_return:
@@ -692,7 +687,6 @@ DEF_FUNC list_method_sort, LS_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .ls_kw_raised:
     add rsp, 16                 ; the args and nargs parked across the keywords
@@ -952,12 +946,10 @@ DEF_FUNC list_method_copy, 8            ; 3 pushes, so rsp is 16-aligned
     mov rdi, [rdi]          ; self
     extern list_copy
     call list_copy
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC list_method_copy
 
@@ -1025,7 +1017,6 @@ DEF_FUNC list_dunder_delitem
     extern none_singleton
     RET_NONE
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .lddi_fail:
     xor eax, eax
@@ -1171,12 +1162,10 @@ DEF_FUNC container_dunder_new, 8            ; 3 pushes, so rsp is 16-aligned
     pop rax
 
 .cdn_done:
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .cdn_error:
@@ -1276,7 +1265,6 @@ DEF_FUNC list_dunder_init, LDI_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .ldi_no_keywords:
     SET_EXC exc_TypeError_type, "list() takes no keyword arguments"
@@ -1310,7 +1298,6 @@ DEF_FUNC list_method_clear, 8        ; rsp 16-aligned at the call the macros bel
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .lcl_sorting:
     call set_list_sorting_error
@@ -1455,7 +1442,6 @@ DEF_FUNC list_method_extend, LE_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .extend_type_error:
@@ -1575,7 +1561,6 @@ DEF_FUNC list_method_remove, 8            ; 5 pushes, so rsp is 16-aligned
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .lremove_error:
@@ -1630,10 +1615,8 @@ DEF_FUNC list_method_reversed, 8            ; 1 push, so rsp is 16-aligned
     call gc_track
     pop rax
 
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC list_method_reversed
 

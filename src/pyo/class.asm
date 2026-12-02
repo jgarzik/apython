@@ -1179,24 +1179,18 @@ DEF_FUNC type_call
     lea rax, [rel type_type]
 .type_of_have_type:
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; tp_call returns one Value
     ret
 .type_smallint:
     lea rax, [rel int_type]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; tp_call returns one Value
     ret
 .type_float:
     extern float_type
     lea rax, [rel float_type]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; tp_call returns one Value
     ret
 .type_three_arg:
     ; The class a three-argument type() builds belongs to the most derived of
@@ -1311,17 +1305,13 @@ DEF_FUNC type_call
     extern bool_type
     lea rax, [rel bool_type]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; tp_call returns one Value
     ret
 .type_none:
     extern none_type
     lea rax, [rel none_type]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; tp_call returns one Value
     ret
 
 .not_type_self:
@@ -2045,7 +2035,6 @@ DEF_FUNC type_call
     ; type_call's rule, applied here.
 .exc_sub_no_init:
     mov rax, r14
-    mov edx, TAG_PTR
     add rsp, 56                 ; undo the locals; must match the sub above
     pop r15
     pop r14
@@ -2053,7 +2042,6 @@ DEF_FUNC type_call
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; tp_call returns one Value
     ret
 
 .exc_sub_new_failed:

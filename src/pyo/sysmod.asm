@@ -1647,9 +1647,8 @@ END_FUNC sys_clear_type_cache_func
 DEF_FUNC sys_getrecursionlimit_func
     mov rax, [rel recursion_limit]
     extern recursion_limit
-    mov edx, TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC sys_getrecursionlimit_func
 
@@ -1675,7 +1674,6 @@ DEF_FUNC sys_setrecursionlimit_func
     mov [rel recursion_limit], rax
     RET_NONE
     leave
-    V_PACK rax, rdx
     ret
 .srl_error:
     SET_EXC exc_TypeError_type, "setrecursionlimit() argument must be an int"
@@ -1804,7 +1802,6 @@ DEF_FUNC sys_set_int_max_str_digits_func, SIM_FRAME
     mov [rel sys_int_max_str_digits], rax
     RET_NONE
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .set_imsd_value_error:
@@ -1879,7 +1876,6 @@ DEF_FUNC sys_set_coroutine_origin_tracking_depth_func
     mov [gs:ThreadState.coroutine_origin_depth], rax
     RET_NONE
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .set_codt_value_error:
@@ -1991,8 +1987,6 @@ DEF_FUNC sys_getfsencodeerrors_func
     lea rdi, [rel sm_surrogateescape]
     call str_from_cstr_heap
     leave
-    mov edx, TAG_PTR
-    V_PACK rax, rdx
     ret
 END_FUNC sys_getfsencodeerrors_func
 
@@ -2004,8 +1998,6 @@ DEF_FUNC sys_getfsencoding_func
     lea rdi, [rel sm_utf8]
     call str_from_cstr_heap
     leave
-    mov edx, TAG_PTR
-    V_PACK rax, rdx
     ret
 END_FUNC sys_getfsencoding_func
 
@@ -2312,7 +2304,6 @@ DEF_FUNC sys_is_gil_enabled_func
     jnz .sge_args
     RET_FALSE
     leave
-    V_PACK rax, rdx
     ret
 .sge_args:
     SET_EXC exc_TypeError_type, "_is_gil_enabled() takes no arguments"
@@ -2430,10 +2421,8 @@ DEF_FUNC sys_get_asyncgen_hooks_func, GAH_FRAME
     call structseq_set
 
     mov rax, [rbp - GAH_OBJ]
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .gah_args:
     SET_EXC exc_TypeError_type, "get_asyncgen_hooks() takes no arguments"
@@ -2541,10 +2530,8 @@ DEF_FUNC sys_set_asyncgen_hooks_func, SAH_FRAME
 .sah_done:
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .sah_too_many:
@@ -2875,7 +2862,6 @@ DEF_FUNC sys_displayhook_func, SDH_FRAME
 .sdh_none:
     RET_NONE
     leave
-    V_PACK rax, rdx
     ret
 
 .sdh_fail_enc:
@@ -2924,9 +2910,7 @@ DEF_FUNC sys_excepthook_func
     extern traceback_print
     call traceback_print
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .seh_not_exc:
     ; CPython REPORTS this rather than raising it -- the hook is what runs
@@ -2942,9 +2926,7 @@ DEF_FUNC sys_excepthook_func
     lea rdi, [rel seh_not_exc_end]
     call tb_write_cstr
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .seh_bad:
     SET_EXC exc_TypeError_type, "excepthook(): Exception expected for value"
@@ -3054,9 +3036,7 @@ DEF_FUNC sys_unraisablehook_func, UNH_FRAME
     call obj_decref
 .suh_done:
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC sys_unraisablehook_func
 
@@ -3098,9 +3078,7 @@ DEF_FUNC sys_exc_info_func
 .sei_have_tb:
     INCREF rsi
     mov [rdx + 16], rsi
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .sei_failed:
     xor eax, eax
@@ -3120,9 +3098,7 @@ DEF_FUNC sys_exc_info_func
     mov [rdx + 8], rcx
     INCREF rcx
     mov [rdx + 16], rcx
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC sys_exc_info_func
 
@@ -3146,8 +3122,6 @@ DEF_FUNC sys_exception_func
     LOAD_NONE rax
 .sx_have:
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC sys_exception_func

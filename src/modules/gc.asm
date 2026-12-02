@@ -103,9 +103,7 @@ END_FUNC gc_mod_collect
 DEF_FUNC gc_mod_enable
     mov qword [rel gc_enabled], 1
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC gc_mod_enable
 
@@ -113,9 +111,7 @@ END_FUNC gc_mod_enable
 DEF_FUNC gc_mod_disable
     mov qword [rel gc_enabled], 0
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC gc_mod_disable
 
@@ -125,12 +121,10 @@ DEF_FUNC gc_mod_isenabled
     je .gmi_false
     RET_TRUE
     leave
-    V_PACK rax, rdx
     ret
 .gmi_false:
     RET_FALSE
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC gc_mod_isenabled
 
@@ -194,9 +188,7 @@ DEF_FUNC gc_mod_get_count
     mov rsi, [rel gc_gen1_collections]
     mov rdx, [rel gc_gen2_collections]
     call gm_three
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .gmgc_args:
     SET_EXC exc_TypeError_type, "get_count() takes no arguments"
@@ -212,9 +204,7 @@ DEF_FUNC gc_mod_get_threshold
     mov rsi, [rel gc_gen1_threshold]
     mov rdx, [rel gc_gen2_threshold]
     call gm_three
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .gmgt_args:
     SET_EXC exc_TypeError_type, "get_threshold() takes no arguments"
@@ -261,9 +251,7 @@ DEF_FUNC gc_mod_set_threshold, GST_FRAME
 
 .gst_done:
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .gst_args:
     SET_EXC exc_TypeError_type, "set_threshold() takes 1 to 3 arguments"
@@ -370,10 +358,8 @@ DEF_FUNC gc_mod_get_objects, GGO_FRAME
 
 .ggo_out:
     mov rax, [rbp - GGO_LIST]
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .ggo_args:
@@ -535,13 +521,11 @@ DEF_FUNC gc_mod_get_referrers, GGF_FRAME
     mov rdi, [rbp - GGF_ALL]
     call obj_decref
     mov rax, [rbp - GGF_LIST]
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC gc_mod_get_referrers
 
@@ -567,7 +551,6 @@ DEF_FUNC gc_mod_freeze
     call gc_collect_gen
     RET_NONE
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC gc_mod_freeze
 
@@ -575,16 +558,13 @@ END_FUNC gc_mod_freeze
 DEF_FUNC gc_mod_unfreeze
     RET_NONE
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC gc_mod_unfreeze
 
 ;; gc_mod_get_freeze_count(rdi = args, rsi = nargs) -> rax = int Value (0)
 DEF_FUNC gc_mod_get_freeze_count
-    xor eax, eax
-    RET_TAG_SMALLINT
+    mov rax, V_INT(0)
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC gc_mod_get_freeze_count
 
@@ -640,10 +620,8 @@ DEF_FUNC gc_mod_get_stats, GGS_FRAME
     jmp .ggs_loop
 .ggs_done:
     mov rax, [rbp - GGS_LIST]
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC gc_mod_get_stats
 
@@ -693,12 +671,10 @@ DEF_FUNC gc_mod_is_tracked
     je .git_false
     RET_TRUE
     leave
-    V_PACK rax, rdx
     ret
 .git_false:
     RET_FALSE
     leave
-    V_PACK rax, rdx
     ret
 .git_args:
     SET_EXC exc_TypeError_type, "is_tracked() takes exactly one argument"
@@ -811,12 +787,10 @@ DEF_FUNC gc_mod_get_referents, GGR_FRAME
     mov rax, [rbp - GGR_SAVED]
     mov [gs:ThreadState.ts_gm_referents_out], rax
     mov rax, [rbp - GGR_LIST]
-    mov edx, TAG_PTR
     pop r14
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC gc_mod_get_referents
 
@@ -832,9 +806,7 @@ DEF_FUNC gc_mod_set_debug
     ERR_M1 .idx_fail
     mov [rel gc_debug], rax
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .gsd_args:
     SET_EXC exc_TypeError_type, "set_debug() takes exactly one argument"

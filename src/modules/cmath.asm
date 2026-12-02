@@ -225,9 +225,7 @@ DEF_FUNC_LOCAL cm_ret, CMR_FRAME
     movsd xmm0, [rbp - CMR_RES]
     movsd xmm1, [rbp - CMR_RES + 8]
     call complex_from_doubles
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .cmr_error:
@@ -458,9 +456,7 @@ DEF_FUNC cmath_polar, CMP_FRAME
     mov [rcx], rdx
     mov rdx, [rbp - CMP_R]
     mov [rcx + 8], rdx
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .cmp_fail:
     xor eax, eax

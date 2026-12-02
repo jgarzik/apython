@@ -171,9 +171,7 @@ DEF_FUNC bytes_case_impl, BCS_FRAME
 
 .bcs_done:
     lea rax, [r8 - PyBytesObject.data]
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .bcs_type:
@@ -393,12 +391,10 @@ DEF_FUNC bytes_pred_impl, BPR_FRAME
 .bpr_true:
     RET_TRUE
     leave
-    V_PACK rax, rdx
     ret
 .bpr_false:
     RET_FALSE
     leave
-    V_PACK rax, rdx
     ret
 .bpr_type:
     SET_EXC exc_TypeError_type, "a bytes-like object is required"
@@ -554,9 +550,7 @@ DEF_FUNC bytes_just_impl, BJU_FRAME
     call ap_memcpy
 
     mov rax, [rbp - BJU_OBJ]
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .bju_copy:
@@ -565,9 +559,7 @@ DEF_FUNC bytes_just_impl, BJU_FRAME
     call bytes_from_data
     test rax, rax
     jz .bju_oom
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .bju_type:
@@ -731,9 +723,7 @@ DEF_FUNC bytes_method_zfill, BZF_FRAME
     mov byte [rax + PyBytesObject.data + r9], '0'
 
 .bzf_out:
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .bzf_type:
@@ -906,9 +896,7 @@ DEF_FUNC bytes_method_expandtabs, BET_FRAME
     jmp .bet_fill_loop
 .bet_filled:
     mov rax, [rbp - BET_OBJ]
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .bet_type:
@@ -1053,14 +1041,12 @@ DEF_FUNC bytes_method_splitlines, BSL_FRAME
 
 .bsl_done:
     mov rax, r14
-    mov edx, TAG_PTR
     pop r15
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .bsl_type:
@@ -1217,9 +1203,7 @@ DEF_FUNC bytes_method_translate, BTR_FRAME
     mov [rdx + PyBytesObject.ob_size], rax
     mov byte [rdx + PyBytesObject.data + rax], 0
     mov rax, rdx
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .btr_type:
@@ -1334,9 +1318,7 @@ DEF_FUNC bytes_staticmethod_maketrans, BMT_FRAME
 
 .bmt_done:
     mov rax, [rbp - BMT_OBJ]
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .bmt_type:
@@ -1429,9 +1411,7 @@ DEF_FUNC bytes_affix_impl, BRA_FRAME
     call bytes_from_data
     test rax, rax
     jz .bra_oom
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .bra_whole:
@@ -1440,9 +1420,7 @@ DEF_FUNC bytes_affix_impl, BRA_FRAME
     call bytes_from_data
     test rax, rax
     jz .bra_oom
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .bra_type:

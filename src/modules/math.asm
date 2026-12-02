@@ -628,9 +628,7 @@ DEF_FUNC math_%1, MRD_FRAME
     je %%as_smallint
     mov rax, rdi                ; a GMP-backed int: our own reference
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 %%as_smallint:
     ; int_from_i64, not V_PACK: a flattened ival outside +-2^50 has to be
@@ -724,9 +722,7 @@ DEF_FUNC math_trunc, MTR_FRAME
     je .mtr_as_smallint
     mov rax, rdi
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .mtr_as_smallint:
     call val_from_i64
@@ -832,9 +828,7 @@ DEF_FUNC math_modf, MMF_FRAME
     mov rdx, [rcx + PyTupleObject.ob_item]
     mov [rdx + 8], rax
     mov rax, rcx
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .mmf_fail:
     xor eax, eax
@@ -2468,9 +2462,7 @@ DEF_FUNC math_frexp, MFR_FRAME
     mov rdx, [rcx + PyTupleObject.ob_item]
     mov [rdx + 8], rax
     mov rax, rcx
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .mfr_fail:
     xor eax, eax
@@ -3305,7 +3297,6 @@ DEF_FUNC math_is%1
 %endif
     RET_BOOL_RAX
     leave
-    V_PACK rax, rdx
     ret
 %%fail:
     xor eax, eax

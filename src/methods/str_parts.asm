@@ -73,7 +73,6 @@ DEF_FUNC str_method_istitle
     call str_pred_impl
     RET_BOOL_RAX
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC str_method_istitle
 
@@ -190,12 +189,10 @@ DEF_FUNC str_method_partition, PT_FRAME
     mov [r9 + 16], r13
 
     mov rax, rbx
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .part_not_found:
@@ -229,12 +226,10 @@ DEF_FUNC str_method_partition, PT_FRAME
     mov [r9 + 16], r13
 
     mov rax, rbx
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .part_empty_sep:
     extern exc_ValueError_type
@@ -331,12 +326,10 @@ DEF_FUNC str_method_rpartition, PT_FRAME
     mov [r9 + 16], r13
 
     mov rax, rbx
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .rpart_not_found:
@@ -369,12 +362,10 @@ DEF_FUNC str_method_rpartition, PT_FRAME
     mov [r9 + 16], r13
 
     mov rax, rbx
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .rpart_empty_sep:
     SET_EXC exc_ValueError_type, "empty separator"
@@ -551,13 +542,11 @@ DEF_FUNC str_method_expandtabs, ET_FRAME
     call ap_free
 
     mov rax, [rbp - ET_RES]
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .et_too_many:
     SET_EXC exc_TypeError_type, "expandtabs() takes at most 1 argument"
@@ -789,13 +778,11 @@ DEF_FUNC str_method_splitlines, SL_FRAME
 
 .sl_done:
     mov rax, r13
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .sl_too_many:
     SET_EXC exc_TypeError_type, "splitlines() takes at most 1 argument"
@@ -1464,12 +1451,10 @@ DEF_FUNC str_staticmethod_maketrans, SMT_FRAME
 
 .smt_finish:
     mov rax, rbx
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 ;; ============================================================================
@@ -1592,12 +1577,10 @@ DEF_FUNC str_staticmethod_maketrans, SMT_FRAME
     OBJ_UNLOCK rbx
 .smt_dict_done:
     mov rax, r12
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .smt_key_bad:
@@ -1772,25 +1755,21 @@ DEF_FUNC str_method_removeprefix
     mov rsi, r13
     sub rsi, r14
     call str_new_heap
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .rmpfx_return_self:
     mov rax, rbx
     INCREF rax
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .rp_type_error:
@@ -1859,25 +1838,21 @@ DEF_FUNC str_method_removesuffix
     mov rsi, r13
     sub rsi, r14
     call str_new_heap
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .rmsfx_return_self:
     mov rax, rbx
     INCREF rax
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .rs_type_error:
@@ -2057,11 +2032,9 @@ DEF_FUNC str_method_encode, SE_FRAME
     extern ap_memcpy
     call ap_memcpy
     pop rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .se_ascii:
@@ -2148,11 +2121,9 @@ DEF_FUNC str_method_encode, SE_FRAME
     mov rcx, [rbp - SE_POS]
     mov [rax + PyBytesObject.ob_size], rcx
     mov byte [rax + PyBytesObject.data + rcx], 0
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .se_surrogate:
@@ -2280,11 +2251,9 @@ DEF_FUNC str_method_encode, SE_FRAME
     mov [rax + PyBytesObject.ob_size], rcx
     ; The trailing NUL the ascii arm writes and this one did not.
     mov byte [rax + PyBytesObject.data + rcx], 0
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .se_bad_enc:

@@ -648,13 +648,11 @@ DEF_FUNC tuple_concat
 
 .concat_done:
     pop rax
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 .tc_type_error_ptr:
     mov ecx, TAG_PTR            ; REQUIRE_TUPLE_TYPE used rcx as its scratch
@@ -775,13 +773,11 @@ DEF_FUNC tuple_repeat
 
 .rep_done:
     pop rax
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 .trep_toobig:
     ; Too large to allocate is a MemoryError in CPython; only a count that
@@ -1037,13 +1033,11 @@ DEF_FUNC tuple_type_call, TTC_FRAME
     jne .ttc_build
     INCREF rcx
     mov rax, rcx
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .ttc_build:

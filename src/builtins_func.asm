@@ -1054,9 +1054,7 @@ DEF_FUNC builtin_func_dunder_get
     ret
 .bfg_self:
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .bfg_bad:
     SET_EXC exc_TypeError_type, "expected 1 or 2 arguments"

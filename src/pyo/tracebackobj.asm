@@ -249,16 +249,14 @@ DEF_FUNC traceback_getattr
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .tb_get_lineno:
     mov rax, [rbx + PyTracebackObject.tb_lineno]
-    mov edx, TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .tb_get_next:
@@ -266,11 +264,9 @@ DEF_FUNC traceback_getattr
     test rax, rax
     jz .tb_return_none
     INCREF rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .tb_get_frame:
@@ -284,11 +280,9 @@ DEF_FUNC traceback_getattr
     call frameobj_from_code
     test rax, rax
     jz .tb_return_none
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .tb_get_lasti:
@@ -298,21 +292,18 @@ DEF_FUNC traceback_getattr
     ; that way.
     mov rax, [rbx + PyTracebackObject.tb_lasti]
     add rax, rax
-    mov edx, TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .tb_return_none:
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC traceback_getattr
 

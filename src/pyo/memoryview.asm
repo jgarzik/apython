@@ -1086,7 +1086,6 @@ DEF_FUNC memoryview_getattr, MVG_FRAME
     ; Not an attribute of ours: the methods live in tp_dict.
     RET_NULL
     leave
-    V_PACK rax, rdx
     ret
 
 .mvg_contiguous:
@@ -1097,7 +1096,6 @@ DEF_FUNC memoryview_getattr, MVG_FRAME
     je .mvg_true
     RET_FALSE
     leave
-    V_PACK rax, rdx
     ret
 
 .mvg_nbytes:
@@ -2008,9 +2006,7 @@ DEF_FUNC memoryview_subscript, MS_FRAME
     pop rax
 .ms_no_source:
     OBJ_UNLOCK rdi
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .ms_slice_released_free:
     OBJ_UNLOCK rdi
@@ -2979,9 +2975,7 @@ DEF_FUNC builtin_dunder_buffer, BDB_FRAME
     SET_EXC exc_BufferError_type, "Object is not writable."
     jmp .bdb_fail
 .bdb_ret:
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .bdb_arity:
     SET_EXC exc_TypeError_type, "__buffer__() takes exactly one argument"

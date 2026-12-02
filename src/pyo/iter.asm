@@ -792,12 +792,11 @@ DEF_FUNC range_obj_sq_item
     mov rax, [rbx + PyRangeObject.step]
     imul rax, r12              ; index * step
     add rax, [rbx + PyRangeObject.start]  ; + start
-    RET_TAG_SMALLINT
 
+    V_PACK_I64 rax, rdx
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .index_error:
@@ -910,10 +909,8 @@ DEF_FUNC range_obj_mp_subscript, RMS_FRAME
     mov rsi, rdx
     mov rdx, [rbp - RMS_STEP]
     call range_new
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC range_obj_mp_subscript
 
@@ -1476,10 +1473,9 @@ DEF_FUNC range_method_index, RMI_FRAME
     call range_index_of
     cmp rax, -1
     je .rmi_missing
-    mov edx, TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .rmi_wide:
     ; A wide range answers with an index object, which is what CPython's
@@ -1565,10 +1561,9 @@ DEF_FUNC range_method_count, RMC_FRAME
 .rmc_zero:
     xor eax, eax
 .rmc_out:
-    mov edx, TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .rmc_wide:
     mov rsi, rdi
@@ -1578,11 +1573,9 @@ DEF_FUNC range_method_count, RMC_FRAME
     jz .rmc_zero
     mov rdi, rax
     DECREF_V rdi, rcx
-    mov eax, 1
-    mov edx, TAG_SMALLINT
+    mov rax, V_INT(1)
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .rmc_arity:
@@ -1637,9 +1630,7 @@ DEF_FUNC range_dunder_reversed
     jz .rdr_bad
     mov rdi, [rdi]
     call range_obj_reversed
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .rdr_bad:
     SET_EXC exc_TypeError_type, "__reversed__() takes no arguments"

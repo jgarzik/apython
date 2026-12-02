@@ -59,7 +59,6 @@ DEF_FUNC set_method_add
 
     RET_NONE
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .sma_fail:
@@ -93,7 +92,6 @@ DEF_FUNC set_method_remove
 
     RET_NONE
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .smr_keyerr:
@@ -132,7 +130,6 @@ DEF_FUNC set_method_discard
 
     RET_NONE
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .smd_fail:
@@ -254,7 +251,6 @@ DEF_FUNC set_method_clear, SMCL_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .smc_error:
@@ -291,13 +287,11 @@ DEF_FUNC set_method_copy
     jne .smcp_build
     INCREF r14
     mov rax, r14
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .smcp_build:
@@ -317,13 +311,11 @@ DEF_FUNC set_method_copy
 
 .smcp_done:
     mov rax, rbx
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .smcp_error:
@@ -436,14 +428,12 @@ DEF_FUNC_LOCAL set_binop_union, SMU_FRAME
     mov rdi, r15
     call obj_decref     ; the coerced operand
     mov rax, rbx
-    mov edx, TAG_PTR
     pop r15
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .smu_fail_key:
@@ -464,7 +454,6 @@ DEF_FUNC_LOCAL set_binop_union, SMU_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .smu_error:
@@ -620,7 +609,6 @@ DEF_FUNC_LOCAL set_update_one, SU_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .supd_fail_seq:
@@ -749,14 +737,12 @@ DEF_FUNC_LOCAL set_binop_intersection, SMI_FRAME
     mov rdi, r15
     call obj_decref     ; the coerced operand
     mov rax, rbx
-    mov edx, TAG_PTR
     pop r15
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .smi_fail_key:
@@ -777,7 +763,6 @@ DEF_FUNC_LOCAL set_binop_intersection, SMI_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .smi_error:
@@ -881,14 +866,12 @@ DEF_FUNC_LOCAL set_binop_difference, SMDF_FRAME
     mov rdi, r15
     call obj_decref     ; the coerced operand
     mov rax, rbx
-    mov edx, TAG_PTR
     pop r15
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .smdf_fail_key:
@@ -909,7 +892,6 @@ DEF_FUNC_LOCAL set_binop_difference, SMDF_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .smdf_error:
@@ -1105,7 +1087,6 @@ DEF_FUNC set_method_update, SUV_FRAME
 .suv_done:
     RET_NONE
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .suv_fail:
     xor eax, eax                ; a NULL Value, with the exception pending
@@ -1192,7 +1173,6 @@ DEF_FUNC set_method_%1, SUI_FRAME
     RET_NONE
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 %%fail:
     xor eax, eax                ; a NULL Value, with the exception pending
@@ -1403,14 +1383,12 @@ DEF_FUNC set_method_symmetric_difference, SMSD_FRAME
     mov rdi, r15
     call obj_decref     ; the coerced operand
     mov rax, rbx
-    mov edx, TAG_PTR
     pop r15
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .smsd_fail_key:
@@ -1431,7 +1409,6 @@ DEF_FUNC set_method_symmetric_difference, SMSD_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .smsd_error:
@@ -1528,7 +1505,6 @@ DEF_FUNC set_method_issubset, SMSS_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .smss_false:
@@ -1541,7 +1517,6 @@ DEF_FUNC set_method_issubset, SMSS_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .smss_fail_key:
@@ -1654,7 +1629,6 @@ DEF_FUNC set_method_issuperset, SMIS_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .smis_false:
@@ -1667,7 +1641,6 @@ DEF_FUNC set_method_issuperset, SMIS_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .smis_fail_key:
@@ -1792,7 +1765,6 @@ DEF_FUNC set_method_isdisjoint, SMDJ_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .smdj_false:
@@ -1805,7 +1777,6 @@ DEF_FUNC set_method_isdisjoint, SMDJ_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .smdj_fail_key:
@@ -1976,9 +1947,7 @@ DEF_FUNC set_method_reduce, SRD_FRAME
     pop rax
     test rax, rax
     jz .srd_failed
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx                     ; builtins return one Value
     ret
 
 .srd_drop_list:

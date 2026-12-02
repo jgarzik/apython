@@ -213,15 +213,12 @@ DEF_FUNC int_method_bit_length, IBL_FRAME
     mov esi, 2
     extern __gmpz_sizeinbase
     call __gmpz_sizeinbase wrt ..plt
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .ibl_mpz_zero:
-    xor eax, eax
-    RET_TAG_SMALLINT
+    mov rax, V_INT(0)
     leave
-    V_PACK rax, rdx
     ret
 
 .ibl_small:
@@ -239,16 +236,13 @@ DEF_FUNC int_method_bit_length, IBL_FRAME
     ; bsr finds highest set bit (0-indexed)
     bsr rax, rcx
     inc rax                     ; bit_length = highest_bit + 1
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .ibl_zero:
-    xor eax, eax
-    RET_TAG_SMALLINT
+    mov rax, V_INT(0)
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC int_method_bit_length
 
@@ -284,10 +278,9 @@ DEF_FUNC int_method_bit_count, IBC_FRAME
     call __gmpz_clear wrt ..plt
     mov rax, rbx
 
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .ibc_fail:
     xor eax, eax
@@ -685,11 +678,9 @@ DEF_FUNC int_method_to_bytes, ITB_FRAME
     call __gmpz_clear wrt ..plt
 
     mov rax, [rbp - ITB_OUT]
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .itb_zero:
@@ -704,11 +695,9 @@ DEF_FUNC int_method_to_bytes, ITB_FRAME
     mov rdx, [rbp - ITB_LEN]
     call ap_memset
     mov rax, rbx
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .itb_overflow:
@@ -1072,11 +1061,9 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
     add rsp, 32                 ; the four words parked across a keyword
 .ifb_failed:
     xor eax, eax
-    xor edx, edx
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .ifb_kw_error:
@@ -1128,14 +1115,12 @@ DEF_FUNC float_method_is_integer
     mov eax, 1
     RET_BOOL_RAX
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .fii_false:
     xor eax, eax
     RET_BOOL_RAX
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC float_method_is_integer
 
@@ -1342,10 +1327,8 @@ DEF_FUNC float_method_as_integer_ratio, FIR_FRAME
     mov [r9], rbx
     mov rcx, V_INT(1)
     mov [r9 + 8], rcx
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .fir_neg_exp:
@@ -1364,10 +1347,8 @@ DEF_FUNC float_method_as_integer_ratio, FIR_FRAME
     V_PACK_I64 rcx, r10
     mov [r9], rcx
     mov [r9 + 8], rbx
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .fir_zero:
@@ -1384,10 +1365,8 @@ DEF_FUNC float_method_as_integer_ratio, FIR_FRAME
     mov [r9 + 8], rcx
 
     mov rax, rbx
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .fir_inf:
@@ -1574,11 +1553,9 @@ DEF_FUNC float_method_hex, FH_FRAME
     call ap_free
 
     pop rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .fh_zero:
@@ -1618,11 +1595,9 @@ DEF_FUNC float_method_hex, FH_FRAME
     call ap_free
 
     pop rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC float_method_hex
 
@@ -2199,7 +2174,6 @@ DEF_FUNC int_method_is_integer, NII_FRAME
     mov eax, 1
     RET_BOOL_RAX
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC int_method_is_integer
 
@@ -2228,9 +2202,7 @@ DEF_FUNC int_method_as_integer_ratio, NIR_FRAME
     mov rcx, V_INT(1)
     mov [rdx + 8], rcx
     mov rax, [rbp - NIR_TUP]
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC int_method_as_integer_ratio
 
@@ -2267,9 +2239,7 @@ DEF_FUNC int_method_getnewargs, NGA_FRAME
     INCREF_V rcx, rsi
     mov [rdx], rcx
     mov rax, [rbp - NGA_TUP]
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC int_method_getnewargs
 
@@ -2288,9 +2258,7 @@ DEF_FUNC float_method_getnewargs, NGA_FRAME
     mov rcx, [rbp - NGA_SELF]
     mov [rdx], rcx
     mov rax, [rbp - NGA_TUP]
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC float_method_getnewargs
 

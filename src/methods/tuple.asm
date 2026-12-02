@@ -360,10 +360,8 @@ DEF_FUNC tuple_method_getnewargs, TGNA_FRAME
     mov rdx, [rax + PyTupleObject.ob_item]
     mov rcx, [rbp - TGNA_INNER]
     mov [rdx], rcx                      ; the outer tuple takes that reference
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .tgna_drop:

@@ -584,28 +584,23 @@ DEF_FUNC code_getattr
     test rax, rax
     jz .cg_none
     INCREF rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .cg_none:
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .cg_int_field:
     movsxd rax, dword [rbx + rcx]
-    mov edx, TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .cg_not_found:
@@ -614,7 +609,6 @@ DEF_FUNC code_getattr
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .return_replace:
@@ -623,21 +617,17 @@ DEF_FUNC code_getattr
     mov rdi, rax
     mov rsi, rbx
     call method_new
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .return_lnotab:
     mov rdi, rbx
     call code_build_lnotab
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .return_code:
@@ -650,11 +640,9 @@ DEF_FUNC code_getattr
     mov rsi, [rax + PyBytesObject.ob_size]
     call code_despecialize_buf
     pop rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .return_lines:
@@ -662,11 +650,9 @@ DEF_FUNC code_getattr
     mov rdi, rax
     mov rsi, rbx
     call method_new
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .return_varname:
@@ -674,11 +660,9 @@ DEF_FUNC code_getattr
     mov rdi, rax
     mov rsi, rbx
     call method_new
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .return_positions:
@@ -689,29 +673,25 @@ DEF_FUNC code_getattr
     mov rsi, rbx
     extern method_new
     call method_new
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .return_kwonlyargcount:
     movsxd rax, dword [rbx + PyCodeObject.co_kwonlyargcount]
-    mov edx, TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .return_argcount:
     movsxd rax, dword [rbx + PyCodeObject.co_argcount]
-    mov edx, TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .return_varnames:
@@ -727,11 +707,9 @@ DEF_FUNC code_getattr
     call code_names_of_kind
     test rax, rax
     jz .return_none
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .return_none:
@@ -740,7 +718,6 @@ DEF_FUNC code_getattr
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC code_getattr
 
@@ -2281,12 +2258,10 @@ DEF_FUNC code_method_replace, CR_FRAME
     call code_sanitize_user_code
     pop rax
 .cr_ret:
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .cr_bad_type:
@@ -2509,9 +2484,7 @@ DEF_FUNC_LOCAL code_lines_list, COL_FRAME
     call col_emit
 .col_done:
     mov rax, [rbp - COL_LIST]
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .col_failed:

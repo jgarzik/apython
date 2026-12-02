@@ -1012,14 +1012,12 @@ DEF_FUNC builtin_zip, ZP_FRAME
     mov rdi, rax
     call gc_track
     pop rax
-    mov edx, TAG_PTR
 
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .zip_iter_failed:
@@ -1061,14 +1059,12 @@ DEF_FUNC builtin_zip, ZP_FRAME
     mov rdi, rax
     call gc_track
     pop rax
-    mov edx, TAG_PTR
 
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC builtin_zip
 
@@ -1354,14 +1350,12 @@ DEF_FUNC builtin_map
     mov rdi, rax
     call gc_track
     pop rax
-    mov edx, TAG_PTR
 
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .map_iter_failed:
@@ -1619,13 +1613,11 @@ DEF_FUNC builtin_filter, 8            ; 3 pushes, so rsp is 16-aligned
     mov rdi, rax
     call gc_track
     pop rax
-    mov edx, TAG_PTR
 
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .filter_error:
@@ -1869,12 +1861,10 @@ section .text
     mov rdi, r12
     extern range_obj_reversed
     call range_obj_reversed
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .rev_no_dunder:
@@ -1961,13 +1951,11 @@ section .text
     mov rdi, rax
     call gc_track
     pop rax
-    mov edx, TAG_PTR
 
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .rev_error:
@@ -2250,13 +2238,11 @@ DEF_FUNC builtin_sorted, SO_FRAME
     DECREF_V rax, rdx
 
     mov rax, r12
-    mov edx, TAG_PTR
 
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .sorted_error:

@@ -200,10 +200,8 @@ DEF_FUNC asyncio_sleep_func, 8            ; 1 pushes, so rsp is 16-aligned
     call gc_track
     pop rax
 
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .as_error:
@@ -316,10 +314,8 @@ DEF_FUNC asyncio_wait_fd_func, 40           ; + 1 push = 48, 16-aligned
     call gc_track
     pop rax
 
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .awf_error:
@@ -446,10 +442,8 @@ DEF_FUNC asyncio_wait_for_func, WF_FRAME
     call gc_track
     pop rax
 
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .wf_failed:
@@ -650,9 +644,7 @@ DEF_FUNC asyncio_create_task_func, ACT_FRAME
     call ready_enqueue
 
     mov rax, [rbp - ACT_TASK]
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .act_failed:
@@ -804,10 +796,8 @@ DEF_FUNC asyncio_gather_func, AGF_FRAME
     mov rdi, rax
     call gc_track
     pop rax
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .ag_failed:
@@ -1124,9 +1114,7 @@ DEF_FUNC asyncio_get_running_loop_func
     push rax
     call obj_incref
     pop rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .grl_error:

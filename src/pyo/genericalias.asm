@@ -329,10 +329,8 @@ DEF_FUNC_LOCAL ga_iter_iternext, 8
     jz .fail
     mov qword [rbx + PyGenericAliasObject.ga_starred], 1
     mov rax, rbx
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .exhausted:
     xor eax, eax
@@ -549,9 +547,7 @@ DEF_FUNC generic_alias_class_getitem
     mov rdi, [rdi]
     mov rsi, rax
     call generic_alias_new
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .gacg_bad:
     SET_EXC exc_TypeError_type, "__class_getitem__() takes exactly one argument"
@@ -1093,10 +1089,8 @@ DEF_FUNC generic_alias_getattr, GAG_FRAME
     extern none_singleton
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .gag_unpacked:
@@ -1108,10 +1102,8 @@ DEF_FUNC generic_alias_getattr, GAG_FRAME
     lea rax, [rel bool_false]
 .gag_bool:
     INCREF rax
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .gag_parameters:
@@ -1123,10 +1115,8 @@ DEF_FUNC generic_alias_getattr, GAG_FRAME
     call generic_alias_parameters
     test rax, rax
     jz .gag_missing
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .gag_args:
@@ -2912,9 +2902,7 @@ DEF_FUNC generic_alias_richcompare, GRC_FRAME
     lea rax, [rel bool_false]
 .grc_emit_done:
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .grc_decline:
     xor eax, eax                ; a NULL Value: NotImplemented

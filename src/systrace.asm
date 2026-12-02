@@ -1091,9 +1091,7 @@ DEF_FUNC sys_gettrace_func
     lea rax, [rel none_singleton]
 .sgt_have:
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC sys_gettrace_func
 
@@ -1129,9 +1127,7 @@ DEF_FUNC sys_getprofile_func
     lea rax, [rel none_singleton]
 .sgp_have:
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC sys_getprofile_func
 

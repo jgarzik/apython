@@ -266,9 +266,7 @@ DEF_FUNC bytes_method_hex, BH_FRAME
     call ap_free
 
     pop rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .bh_empty:
@@ -276,9 +274,7 @@ DEF_FUNC bytes_method_hex, BH_FRAME
     lea rdi, [rel empty_str_cstr]
     xor esi, esi                ; length = 0
     call str_new_heap
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .bh_group_zero:
@@ -558,9 +554,7 @@ DEF_FUNC bytes_fromhex_impl, BFH_FRAME
     ret
 
 .bfh_return:
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .bfh_odd:
@@ -846,13 +840,11 @@ DEF_FUNC_LOCAL bytes_method_affix, BAF_FRAME
     xor eax, eax
     RET_BOOL_RAX
     leave
-    V_PACK rax, rdx
     ret
 .baf_true:
     mov eax, 1
     RET_BOOL_RAX
     leave
-    V_PACK rax, rdx
     ret
 
 .baf_self_type:
@@ -1148,25 +1140,21 @@ DEF_FUNC bytes_method_count, BC_FRAME
 
 .bc_result:
     mov rax, r10
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .bc_empty_sub:
     mov rax, r8
     sub rax, r11
     inc rax
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .bc_zero:
-    xor eax, eax
-    RET_TAG_SMALLINT
+    mov rax, V_INT(0)
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .bc_arg_type:
@@ -1378,25 +1366,20 @@ DEF_FUNC bytes_find_impl, BF_FRAME
 
 .bf_found:
     mov rax, r11
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .bf_found_zero:
-    xor eax, eax
-    RET_TAG_SMALLINT
+    mov rax, V_INT(0)
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .bf_not_found:
     cmp qword [rbp - BF_MISS], 0
     jne .bf_miss_error
-    mov rax, -1
-    RET_TAG_SMALLINT
+    mov rax, V_INT(-1)
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .bf_miss_error:
@@ -1405,9 +1388,8 @@ DEF_FUNC bytes_find_impl, BF_FRAME
 
 .bf_found_at_start:
     mov rax, r11
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     leave
-    V_PACK rax, rdx
     ret
 
 .bf_arg_type:
@@ -1558,9 +1540,7 @@ DEF_FUNC bytes_strip_impl, BST_FRAME
     mov rsi, r9
     sub rsi, r8
     call bytes_from_data
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .bst_arg_type:
@@ -1768,10 +1748,8 @@ DEF_FUNC bytes_partition_impl, BPT_FRAME
     mov rcx, [rbx + PyTupleObject.ob_item]
     mov [rcx + 16], rax
     mov rax, rbx
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .bpt_missing:
@@ -1808,10 +1786,8 @@ DEF_FUNC bytes_partition_impl, BPT_FRAME
     add r8, 8
     mov [rcx + r8], rax
     mov rax, rbx
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .bpt_empty_sep:
@@ -2050,14 +2026,12 @@ DEF_FUNC bytes_method_replace, BR_FRAME
     call ap_free
 
     pop rax
-    mov edx, TAG_PTR
     pop r15
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .br_empty_old:
@@ -2119,14 +2093,12 @@ DEF_FUNC bytes_method_replace, BR_FRAME
     mov rdi, rbx
     mov rsi, r14
     call bytes_from_data
-    mov edx, TAG_PTR
     pop r15
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .br_old_type:
@@ -2360,14 +2332,12 @@ DEF_FUNC bytes_split_impl, BSP_FRAME
 
 .bsp_ws_done:
     mov rax, r13
-    mov edx, TAG_PTR
     pop r15
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .bsp_by_sep:
@@ -2453,14 +2423,12 @@ DEF_FUNC bytes_split_impl, BSP_FRAME
     call obj_decref
 
     mov rax, r13
-    mov edx, TAG_PTR
     pop r15
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .bsp_sepr_scan_init:
@@ -2562,14 +2530,12 @@ DEF_FUNC bytes_split_impl, BSP_FRAME
 
 .bsp_split_done:
     mov rax, r13
-    mov edx, TAG_PTR
     pop r15
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 ;; .bsp_is_space(al = a byte) -> eax = 1 when it is ASCII whitespace
@@ -2858,14 +2824,12 @@ DEF_FUNC bytes_method_join, BJ_FRAME
     BJ_RELEASE_TMP
 
     pop rax
-    mov edx, TAG_PTR
     pop r15
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .bj_unlock_empty:
@@ -2875,14 +2839,12 @@ DEF_FUNC bytes_method_join, BJ_FRAME
     BJ_RELEASE_TMP
     xor edi, edi
     call bytes_new
-    mov edx, TAG_PTR
     pop r15
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .bj_unlock_item_error:
@@ -3074,9 +3036,7 @@ DEF_FUNC bytes_method_getnewargs, BGNA_FRAME
     mov rdx, [rax + PyTupleObject.ob_item]
     mov rcx, [rbp - BGNA_OBJ]
     mov [rdx], rcx                      ; the tuple takes the copy's reference
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .bgna_drop:
     mov rdi, [rbp - BGNA_OBJ]

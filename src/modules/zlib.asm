@@ -912,12 +912,10 @@ DEF_FUNC zc_stream_feed, ZF_FRAME
     mov [rbp - ZF_RES], rax
     call zc_release_buffers
     mov rax, [rbp - ZF_RES]
-    mov edx, TAG_PTR
     mov rsp, r12
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .zf_zerror:
@@ -1043,9 +1041,7 @@ DEF_FUNC zc_stream_state, ZS_FRAME
     call ap_free
 .zs_done:
     mov rax, [rbp - ZS_TUP]
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .zs_mem:
@@ -1098,7 +1094,6 @@ DEF_FUNC zc_stream_drop_tail, ZD_FRAME
 .zd_done:
     RET_NONE
     leave
-    V_PACK rax, rdx
     ret
 
 .zd_bad_handle:
@@ -1211,11 +1206,9 @@ DEF_FUNC zc_stream_free, ZR_FRAME
 
 .zr_none:
     LOAD_NONE rax
-    mov edx, TAG_PTR
     mov rsp, r12
     pop r12
     leave
-    V_PACK rax, rdx
     ret
 .zr_nargs:
     SET_EXC exc_TypeError_type, "_zlibcore: wrong number of arguments"
@@ -1316,12 +1309,10 @@ DEF_FUNC zc_stream_set_dict, ZSD_FRAME
 
 .zsd_ok:
     LOAD_NONE rax
-    mov edx, TAG_PTR
     mov rsp, r12
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .zsd_bad_handle:
     FAIL exc_ValueError_type, "invalid stream handle", .zsd_fail

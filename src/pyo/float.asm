@@ -121,8 +121,6 @@ FTF_RBX equ 8               ; where .from_gmp_int's push of rbx lands
     sub rsp, 8
     and rsp, -16
     mov rax, rdi
-    mov edx, TAG_PTR
-    V_PACK rax, rdx
     mov rdi, rax
     mov esi, 10
     xor edx, edx
@@ -1775,11 +1773,9 @@ DEF_FUNC float_int
     extern __gmpz_set_d
     call __gmpz_set_d wrt ..plt
     mov rax, rbx
-    mov edx, TAG_PTR
     add rsp, 24
     pop rbx
     leave
-    V_PACK rax, rdx             ; a pointer is its own Value; symmetry with above
     ret
 
 .not_a_number:
@@ -2174,7 +2170,6 @@ DEF_FUNC float_getattr, FG_FRAME
 
     RET_NULL
     leave
-    V_PACK rax, rdx
     ret
 
 .fg_real:

@@ -1496,11 +1496,9 @@ DEF_FUNC func_getattr
     jnz .return_owned_val
     mov rax, [rbx + PyFuncObject.func_name]
     INCREF rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .return_qualname:
@@ -1519,11 +1517,9 @@ DEF_FUNC func_getattr
     test rax, rax
     jz .return_name          ; fall back to __name__ if no qualname
     INCREF rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .return_annotations:
@@ -1596,11 +1592,9 @@ DEF_FUNC func_getattr
     mov [rbx + PyFuncObject.func_dict], rax
 .return_dict_obj:
     INCREF rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .return_defaults:
@@ -1742,11 +1736,9 @@ DEF_FUNC func_getattr
 .return_code:
     mov rax, [rbx + PyFuncObject.func_code]
     INCREF rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .return_kwdefaults:
@@ -1759,15 +1751,12 @@ DEF_FUNC func_getattr
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 .return_kwdefaults_obj:
     INCREF rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .return_builtins:
@@ -1842,7 +1831,6 @@ DEF_FUNC func_getattr
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 .fgfd_raised:                   ; inside .fg_from_dict: drop its return address
     add rsp, 8

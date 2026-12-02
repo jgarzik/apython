@@ -926,10 +926,8 @@ DEF_FUNC array_sq_item, 8
 .asq_range:
     SET_EXC exc_IndexError_type, "array index out of range"
     xor eax, eax
-    xor edx, edx
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC array_sq_item
 
@@ -1200,9 +1198,7 @@ DEF_FUNC array_type_new, ATN_FRAME
 
 .atn_done:
     mov rax, [rbp - ATN_ARR]
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .atn_bad_str:
     SET_EXC exc_TypeError_type, \
@@ -1468,10 +1464,8 @@ DEF_FUNC array_subscript, 8   ; + 1 push = 16, 16-aligned
     jmp array_sq_item
 .asub_fail:
     xor eax, eax
-    xor edx, edx
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC array_subscript
 
@@ -1776,15 +1770,11 @@ DEF_FUNC array_m_append
     ERR_NULL .ama_fail
     LOAD_NONE rax
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .ama_fail:
     xor eax, eax
-    xor edx, edx
     leave
-    V_PACK rax, rdx
     ret
 .ama_arity:
     FAIL exc_TypeError_type, "append() takes exactly one argument", .ama_fail
@@ -1811,17 +1801,13 @@ DEF_FUNC array_m_extend
     ERR_NULL .ame_fail
     LOAD_NONE rax
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .ame_bad_kind:
     FAIL exc_TypeError_type, "can only extend with array of same kind", .ame_fail
 .ame_fail:
     xor eax, eax
-    xor edx, edx
     leave
-    V_PACK rax, rdx
     ret
 .ame_arity:
     FAIL exc_TypeError_type, "extend() takes exactly one argument", .ame_fail
@@ -1929,10 +1915,8 @@ DEF_FUNC array_m_tobytes, 8
     FAIL exc_TypeError_type, "tobytes() takes no arguments", .amb_fail
 .amb_fail:
     xor eax, eax
-    xor edx, edx
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC array_m_tobytes
 
@@ -2867,19 +2851,15 @@ DEF_FUNC array_m_buffer_info, 24
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [rcx + 8], rax
     mov rax, [rbp - ABI_TUP]
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .abi_arity:
     SET_EXC exc_TypeError_type, "buffer_info() takes no arguments"
 .abi_null:
     xor eax, eax
-    xor edx, edx
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC array_m_buffer_info
 
@@ -3199,15 +3179,11 @@ DEF_FUNC array_m_setitem
     js .ams_fail
     LOAD_NONE rax
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .ams_fail:
     xor eax, eax
-    xor edx, edx
     leave
-    V_PACK rax, rdx
     ret
 .ams_arity:
     FAIL exc_TypeError_type, "__setitem__() takes exactly two arguments", .ams_fail

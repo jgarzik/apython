@@ -448,7 +448,6 @@ DEF_FUNC sys_audit_fn, SAF_FRAME
 .saf_ret_none:
     RET_NONE
     leave
-    V_PACK rax, rdx
     ret
 .saf_arity:
     SET_EXC exc_TypeError_type, "audit() missing required argument 'event' (pos 1)"
@@ -533,7 +532,6 @@ DEF_FUNC sys_addaudithook_fn, SAA_FRAME
 .saa_ret_none:
     RET_NONE
     leave
-    V_PACK rax, rdx
     ret
 .saa_arity:
     SET_EXC exc_TypeError_type, "addaudithook() takes exactly one argument"
@@ -858,7 +856,6 @@ DEF_FUNC sys_breakpointhook_v2, SBH_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .sbh_prop_err:
     mov rdi, [rbp - SBH_COPY]

@@ -793,9 +793,7 @@ DEF_FUNC time_sleep_func, TSL_FRAME
     extern none_singleton
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .sleep_handler_raised:
@@ -1669,9 +1667,7 @@ DEF_FUNC time_%1_func, TLT_FRAME
     call time_fill_struct
     test rax, rax
     jz %%failed
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 %%failed:
     SET_EXC exc_OverflowError_type, "timestamp out of range for platform time_t"
@@ -1820,9 +1816,7 @@ DEF_FUNC time_strftime_func, TSF_FRAME
     call ap_free
     add rsp, 8
     pop rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .tsf_badfmt:
@@ -1894,9 +1888,7 @@ DEF_FUNC time_asctime_func, TAC_FRAME
     call ap_free
     add rsp, 8
     pop rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .tac_failed:
     xor eax, eax
@@ -1936,9 +1928,7 @@ DEF_FUNC time_ctime_func, TAC_FRAME
     call ap_free
     add rsp, 8
     pop rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .tct_failed:
     xor eax, eax

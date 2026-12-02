@@ -1776,12 +1776,10 @@ DEF_FUNC str_concat
     pop rax
     mov qword [rax + PyStrObject.data + r13], 0
 
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .concat_type_error:
@@ -1888,14 +1886,12 @@ DEF_FUNC str_repeat
     ; Zero-fill 8 bytes at NUL position for ap_strcmp
     pop rax
     mov qword [rax + PyStrObject.data + r14], 0
-    mov edx, TAG_PTR
 
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 .srep_decline:
     xor eax, eax

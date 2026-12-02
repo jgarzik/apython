@@ -80,7 +80,6 @@ DEF_FUNC dict_method_get
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .dg_found:
@@ -110,9 +109,7 @@ DEF_FUNC dict_method_keys
     extern dict_keys_view_type
     lea rdx, [rel dict_keys_view_type]
     call dict_view_new
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC dict_method_keys
 
@@ -126,9 +123,7 @@ DEF_FUNC dict_method_values
     extern dict_values_view_type
     lea rdx, [rel dict_values_view_type]
     call dict_view_new
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC dict_method_values
 
@@ -142,9 +137,7 @@ DEF_FUNC dict_method_items
     extern dict_items_view_type
     lea rdx, [rel dict_items_view_type]
     call dict_view_new
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC dict_method_items
 
@@ -228,7 +221,6 @@ DEF_FUNC dict_method_clear
 
     RET_NONE
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC dict_method_clear
 
@@ -661,7 +653,6 @@ DEF_FUNC dict_method_update, DU_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .du_not_a_sequence:
@@ -786,9 +777,7 @@ END_FUNC dict_method_setdefault
 DEF_FUNC dict_method_copy
     mov rdi, [rdi]          ; self (dict)
     call dict_copy_shallow
-    mov edx, TAG_PTR        ; dict is heap ptr
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC dict_method_copy
 
@@ -912,12 +901,10 @@ DEF_FUNC dict_classmethod_fromkeys, DFK_FRAME
     EXC_RAISED_SINCE [rbp - DFK_EXC], rcx, .dfk_raised
 
     mov rax, [rbp - DFK_DICT]
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .dfk_set_failed:
@@ -1028,13 +1015,11 @@ DEF_FUNC dict_method_popitem
     mov r9, [rax + PyTupleObject.ob_item]
     mov [r9], r13
     mov [r9 + 8], r14
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .dpopitem_unlock_empty:
@@ -1107,9 +1092,7 @@ DEF_FUNC dict_dunder_setitem
     ERR_M1 .dds_fail
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .dds_error:
     SET_EXC exc_TypeError_type, "object does not support item assignment"
@@ -1137,9 +1120,7 @@ DEF_FUNC dict_dunder_delitem
     ERR_M1 .ddd_fail
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .ddd_error:
     SET_EXC exc_TypeError_type, "object does not support item deletion"

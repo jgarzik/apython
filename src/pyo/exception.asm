@@ -854,7 +854,6 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .found_in_dict:
@@ -922,25 +921,21 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     test rax, rax
     jz .return_empty_tuple
     INCREF rax
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .return_empty_tuple:
     xor edi, edi
     call tuple_new
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .get_code:
@@ -977,13 +972,11 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     ret
 .code_tuple:
     INCREF rax
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .get_context:
@@ -991,13 +984,11 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     test rax, rax
     jz .return_none
     INCREF rax
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .get_suppress:
@@ -1025,13 +1016,11 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     test rax, rax
     jz .return_none
     INCREF rax
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .get_tb:
@@ -1039,13 +1028,11 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     test rax, rax
     jz .return_none
     INCREF rax
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .get_value:
@@ -1067,13 +1054,11 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     extern none_singleton
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC exc_getattr_where
 
@@ -1624,10 +1609,8 @@ DEF_FUNC exc_method_init, EMI_FRAME
 
 .emi_none:
     LOAD_NONE rax
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .emi_keywords:
     mov rax, [rax + PyObject.ob_type]
@@ -1690,9 +1673,7 @@ DEF_FUNC exc_method_with_traceback, EWT_FRAME
     pop rax
 .ewt_ret:
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx                 ; builtins return one Value
     ret
 .ewt_bad:
     SET_EXC exc_TypeError_type, "__traceback__ must be a traceback or None"
@@ -1811,17 +1792,13 @@ DEF_FUNC exc_method_new, EMN_FRAME
     mov [rdi + PyExceptionObject.exc_args], rax
 .emn_done:
     mov rax, [rbp - EMN_EXC]
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .emn_fail:
     xor eax, eax
-    xor edx, edx
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .emn_no_type:
     FAIL exc_TypeError_type, \
@@ -2127,9 +2104,7 @@ DEF_FUNC_LOCAL exc_method_reduce, ERD_FRAME
     call ir_reduce_tuple
     test rax, rax
     jz .erd_failed
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx                     ; builtins return one Value
     ret
 
 .erd_failed:
@@ -2535,11 +2510,9 @@ DEF_FUNC exc_type_call, ETC_FRAME
     call exc_store_named
 .etc_finish:
     mov rax, [rbp - ETC_EXC]
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; tp_call returns one Value
     ret
 END_FUNC exc_type_call
 

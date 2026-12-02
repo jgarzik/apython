@@ -63,9 +63,7 @@ DEF_FUNC str_method_upper
     xor esi, esi
     extern str_case_map
     call str_case_map           ; err: its 0 is this method's own
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC str_method_upper
 
@@ -80,9 +78,7 @@ DEF_FUNC str_method_lower
     mov esi, 1
     extern str_case_map
     call str_case_map           ; err: its 0 is this method's own
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC str_method_lower
 
@@ -449,13 +445,11 @@ DEF_FUNC_LOCAL str_strip_impl, SSI_FRAME
     sub rdx, r13
     extern str_new_slice
     call str_new_slice
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .ssi_type_error:
@@ -594,13 +588,11 @@ DEF_FUNC_LOCAL str_affix_dispatch, SAD_FRAME
 .sad_true:
     RET_TRUE
     leave
-    V_PACK rax, rdx
     ret
 
 .sad_false:
     RET_FALSE
     leave
-    V_PACK rax, rdx
     ret
 .sad_fail:
     xor eax, eax
@@ -685,7 +677,6 @@ DEF_FUNC_LOCAL str_startswith_one, AFF_FRAME3
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .sw_false:
@@ -694,7 +685,6 @@ DEF_FUNC_LOCAL str_startswith_one, AFF_FRAME3
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .sw_fail_pop:
@@ -801,7 +791,6 @@ DEF_FUNC_LOCAL str_endswith_one, AFF_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .ew_false:
@@ -811,7 +800,6 @@ DEF_FUNC_LOCAL str_endswith_one, AFF_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .ew_fail_pop:
@@ -1136,7 +1124,6 @@ DEF_FUNC str_method_replace
     call ap_free
 
     pop rax
-    mov edx, TAG_PTR
     add rsp, RPL_LOCALS
     pop r15
     pop r14
@@ -1144,7 +1131,6 @@ DEF_FUNC str_method_replace
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .replace_interleave:
@@ -1230,7 +1216,6 @@ DEF_FUNC str_method_replace
     lea rdi, [rbx + PyStrObject.data]
     mov rsi, r14
     call str_new_heap
-    mov edx, TAG_PTR
     add rsp, RPL_LOCALS
     pop r15
     pop r14
@@ -1238,7 +1223,6 @@ DEF_FUNC str_method_replace
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .repl_type_error1:
@@ -1467,7 +1451,6 @@ DEF_FUNC str_method_join
     JOIN_RELEASE_TMP
 
     mov rax, [rbp - SJ_RESULT]
-    mov edx, TAG_PTR
     add rsp, 56
     pop r15
     pop r14
@@ -1475,7 +1458,6 @@ DEF_FUNC str_method_join
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .join_unlock_empty:
@@ -1488,7 +1470,6 @@ DEF_FUNC str_method_join
 
     lea rdi, [rel empty_str_cstr]
     call str_from_cstr_heap
-    mov edx, TAG_PTR
     add rsp, 56
     pop r15
     pop r14
@@ -1496,7 +1477,6 @@ DEF_FUNC str_method_join
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .join_materialise_failed:
@@ -1923,13 +1903,11 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
 
 .spi_done:
     mov rax, [rbp - SPI_LIST]
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .spi_empty_sep:
@@ -2402,14 +2380,12 @@ DEF_FUNC str_method_format, SF_FRAME
     mov rdi, [rbp - SF_STATE]
     call ap_free
     pop rax
-    mov edx, TAG_PTR
     pop r15
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC str_method_format
 
@@ -3301,14 +3277,12 @@ DEF_FUNC str_method_format_map, FM_FRAME
     call ap_free
 
     pop rax
-    mov edx, TAG_PTR
     pop r15
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .fmap_error:
@@ -3385,9 +3359,7 @@ DEF_FUNC str_method_getnewargs, SGNA_FRAME
     mov rdx, [rax + PyTupleObject.ob_item]
     mov rcx, [rbp - SGNA_STR]
     mov [rdx], rcx                      ; the tuple takes the copy's reference
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx                     ; builtins return one Value
     ret
 .sgna_drop:
     mov rdi, [rbp - SGNA_STR]

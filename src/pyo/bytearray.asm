@@ -282,8 +282,7 @@ DEF_FUNC_BARE bytearray_getitem
     jz .bag_unlock_index_error  ; empty: every index is out of range
     movzx eax, byte [rax + rsi]
     OBJ_UNLOCK rdi
-    RET_TAG_SMALLINT
-    V_PACK rax, rdx
+    V_PACK_I64 rax, rdx
     ret
 
 .bag_unlock_index_error:

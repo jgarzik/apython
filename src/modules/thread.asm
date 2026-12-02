@@ -522,7 +522,6 @@ DEF_FUNC tc_interrupt_main
     call signal_mark_pending
     RET_NONE
     leave
-    V_PACK rax, rdx
     ret
 .fail:
     xor eax, eax
@@ -568,7 +567,6 @@ DEF_FUNC tc_lock_free, LF_FRAME
     RET_NONE
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .fail:
     xor eax, eax
@@ -594,7 +592,6 @@ DEF_FUNC tc_lock_reinit
     call sem_init
     RET_NONE
     leave
-    V_PACK rax, rdx
     ret
 .fail:
     xor eax, eax
@@ -735,7 +732,6 @@ DEF_FUNC tc_lock_release, LR_FRAME
     RET_NONE
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .lr_unlocked:
     lea rdi, [rbx + SEM_SIZE]
@@ -829,7 +825,6 @@ DEF_FUNC tc_set_interval
     mov [rel gil_interval_ns], rax
     RET_NONE
     leave
-    V_PACK rax, rdx
     ret
 .fail:
     xor eax, eax
@@ -960,7 +955,6 @@ DEF_FUNC ol_enter, OLE_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .ole_reentrant:
@@ -1036,7 +1030,6 @@ DEF_FUNC ol_exit, OLX_FRAME
     RET_NONE
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .olx_unlocked:
     lea rdi, [rbx + PyOwnedLockObject.guard]
@@ -1063,7 +1056,6 @@ DEF_FUNC ol_reinit, OLR_FRAME
     RET_NONE
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC ol_reinit
 

@@ -764,9 +764,7 @@ DEF_FUNC slice_method_indices, SMI_FRAME
     mov rdx, [rbp - SMI_STEP]
     V_PACK_I64 rdx, rsi
     mov [rcx + 16], rdx
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .smi_failed:
     xor eax, eax

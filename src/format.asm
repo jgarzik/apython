@@ -1052,14 +1052,12 @@ DEF_FUNC format_apply_spec, FS_FRAME
     mov rax, [rbp - FS_BODY]
 
 .fs_return:
-    mov edx, TAG_PTR
     pop r15
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .fs_fail:

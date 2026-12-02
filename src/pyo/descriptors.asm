@@ -580,7 +580,6 @@ DEF_FUNC property_dunder_set_name, PSN_FRAME
     xor eax, eax
     RET_NONE
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .psn_kw_err:
     mov qword [gs:ThreadState.kw_names_pending], 0
@@ -1363,9 +1362,7 @@ DEF_FUNC_LOCAL getset_descr_getattr, GDA_FRAME
     push rax
     call obj_incref
     pop rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .gda_qualname:
@@ -1390,9 +1387,7 @@ DEF_FUNC_LOCAL getset_descr_getattr, GDA_FRAME
     call rbt_append_cstr
     TS_LEA rdi, ts_errbuf
     call str_from_cstr
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .gda_objclass:
@@ -1404,9 +1399,7 @@ DEF_FUNC_LOCAL getset_descr_getattr, GDA_FRAME
     push rax
     call obj_incref
     pop rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC getset_descr_getattr
 
@@ -1475,9 +1468,7 @@ DEF_FUNC getset_descr_dunder_get
     ret
 .gdg_self:
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .gdg_bad:
     SET_EXC exc_TypeError_type, "expected 1 or 2 arguments"
@@ -1499,9 +1490,7 @@ DEF_FUNC getset_descr_dunder_set
     extern none_singleton
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .gds_bad:
     SET_EXC exc_TypeError_type, "expected 2 arguments"
@@ -1528,9 +1517,7 @@ DEF_FUNC getset_descr_dunder_delete
     ERR_M1 .gdd_fail
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .gdd_bad:
     SET_EXC exc_TypeError_type, "expected 1 argument"
@@ -2001,9 +1988,7 @@ DEF_FUNC_LOCAL member_descr_getattr, MDA_FRAME
     push rax
     call obj_incref
     pop rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .mda_qualname:
@@ -2028,9 +2013,7 @@ DEF_FUNC_LOCAL member_descr_getattr, MDA_FRAME
     call rbt_append_cstr
     TS_LEA rdi, ts_errbuf
     call str_from_cstr
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .mda_objclass:
@@ -2042,9 +2025,7 @@ DEF_FUNC_LOCAL member_descr_getattr, MDA_FRAME
     push rax
     call obj_incref
     pop rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC member_descr_getattr
 
@@ -2074,9 +2055,7 @@ DEF_FUNC member_descr_dunder_get
     cmp rcx, 3
     jl .mdg_none_none
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .mdg_go:
     mov rdi, rax
@@ -2111,7 +2090,6 @@ DEF_FUNC member_descr_dunder_set
     ERR_M1 .mds_fail
     RET_NONE
     leave
-    V_PACK rax, rdx
     ret
 .mds_bad:
     SET_EXC exc_TypeError_type, "expected 2 arguments"
@@ -2140,7 +2118,6 @@ DEF_FUNC member_descr_dunder_delete
     ERR_M1 .mdd_fail
     RET_NONE
     leave
-    V_PACK rax, rdx
     ret
 .mdd_bad:
     SET_EXC exc_TypeError_type, "expected 1 argument"

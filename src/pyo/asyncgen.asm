@@ -1275,7 +1275,6 @@ DEF_FUNC _ags_close_impl
     mov dword [rax + AsyncGenASend.ags_state], 2
     RET_NONE
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .agsc_receiver:
     SET_EXC exc_TypeError_type, "close() requires an async_generator_asend"

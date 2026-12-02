@@ -1335,8 +1335,6 @@ DEF_FUNC str_mod_impl, SM_FRAME
     call obj_repr
     test rax, rax
     jz .sm_conv_failed
-    V_UNPACK rax, rdx
-    V_PACK rax, rdx
     mov [rbp-SM_VALUE], rax
     mov qword [rbp-SM_OWNVAL], 1
     jmp .sm_sc_format

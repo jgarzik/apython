@@ -1877,11 +1877,10 @@ DEF_FUNC posix_ioctl, PIO_FRAME
     call sys_ioctl
     test rax, rax
     js .pio_failed
-    mov edx, TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .pio_failed:
@@ -2243,10 +2242,9 @@ DEF_FUNC posix_dup2, 8         ; lint: pushes=1 -- the `push rbx` below sits aft
     pop rdi
     call sys_dup2
     POSIX_CHECK_RET rax, 0, .pd2_fail
-    mov edx, TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .pd2_argerr:
     PM_MISSING "dup2", "fd2", 2, .pd2_fail0

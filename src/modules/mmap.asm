@@ -386,7 +386,6 @@ DEF_FUNC mc_unmap, MU_FRAME
 .mu_done:
     RET_NONE
     leave
-    V_PACK rax, rdx
     ret
 .mu_nargs:
     FAIL exc_TypeError_type, "_mmapcore: wrong number of arguments", .mu_fail
@@ -479,10 +478,8 @@ DEF_FUNC mc_read, MR_FRAME
     call ap_memcpy
 .mr_done:
     mov rax, rbx
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .mr_range:
@@ -856,7 +853,6 @@ DEF_FUNC mc_resize, MX_FRAME
     RET_NONE
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .mx_exported:
@@ -956,7 +952,6 @@ DEF_FUNC mc_move, MV_FRAME
     RET_NONE
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .mv_range:
@@ -1030,7 +1025,6 @@ DEF_FUNC mc_advise, MA_FRAME
     RET_NONE
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .ma_range:

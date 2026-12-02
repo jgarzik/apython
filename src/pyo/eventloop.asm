@@ -1078,51 +1078,42 @@ DEF_FUNC task_getattr
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .ta_done_method:
     call _get_task_done_builtin
     mov rdi, rax
     call obj_incref
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .ta_result_method:
     call _get_task_result_builtin
     mov rdi, rax
     call obj_incref
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .ta_cancel_method:
     call _get_task_cancel_builtin
     mov rdi, rax
     call obj_incref
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .ta_cancelled_method:
     call _get_task_cancelled_builtin
     mov rdi, rax
     call obj_incref
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC task_getattr
 
@@ -1199,7 +1190,6 @@ DEF_FUNC _task_done_impl
     mov eax, [rax + AsyncTask.done]
     RET_BOOL_RAX
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC _task_done_impl
 
@@ -1242,7 +1232,6 @@ DEF_FUNC _task_cancel_impl
     mov eax, 1
     RET_BOOL_RAX
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC _task_cancel_impl
 
@@ -1252,7 +1241,6 @@ DEF_FUNC _task_cancelled_impl
     mov eax, [rax + AsyncTask.cancelling]
     RET_BOOL_RAX
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC _task_cancelled_impl
 

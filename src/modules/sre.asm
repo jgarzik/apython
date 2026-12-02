@@ -227,7 +227,6 @@ DEF_FUNC sre_compile_func, SC_FRAME
 
     ; Return pattern object
     mov rax, rbx
-    mov edx, TAG_PTR
 
     pop r15
     pop r14
@@ -235,7 +234,6 @@ DEF_FUNC sre_compile_func, SC_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .compile_error_args:
@@ -280,13 +278,11 @@ DEF_FUNC sre_ascii_iscased_func
     xor eax, eax
     RET_BOOL_RAX
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .aic_true:
     mov eax, 1
     RET_BOOL_RAX
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .aic_error:
     SET_EXC exc_TypeError_type, "ascii_iscased() takes 1 argument"
@@ -307,9 +303,8 @@ DEF_FUNC sre_ascii_tolower_func
     ja .atl_done
     add eax, 32
 .atl_done:
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .atl_error:
     SET_EXC exc_TypeError_type, "ascii_tolower() takes 1 argument"
@@ -346,19 +341,16 @@ DEF_FUNC sre_unicode_iscased_func
     mov eax, 1
     RET_BOOL_RAX
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .uic_false:
     xor eax, eax
     RET_BOOL_RAX
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .uic_true:
     mov eax, 1
     RET_BOOL_RAX
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .uic_error:
     SET_EXC exc_TypeError_type, "unicode_iscased() takes 1 argument"
@@ -389,9 +381,8 @@ DEF_FUNC sre_unicode_tolower_func
 .utl_lower:
     add eax, 32
 .utl_done:
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .utl_error:
     SET_EXC exc_TypeError_type, "unicode_tolower() takes 1 argument"
@@ -444,9 +435,8 @@ DEF_FUNC sre_getlower_func
     ja .gl_done
     add eax, 32
 .gl_done:
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .gl_error:
     SET_EXC exc_TypeError_type, "getlower() takes 2 arguments"
@@ -482,9 +472,8 @@ END_FUNC sre_template_func
 ;; ============================================================================
 DEF_FUNC sre_getcodesize_func
     mov eax, SRE_CODESIZE
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC sre_getcodesize_func
 

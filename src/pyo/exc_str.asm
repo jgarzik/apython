@@ -821,7 +821,6 @@ DEF_FUNC exc_method_setstate, ESS_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .ess_not_dict:
     SET_EXC exc_TypeError_type, "state is not a dictionary"

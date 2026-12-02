@@ -434,11 +434,9 @@ DEF_FUNC module_getattr, MG_FRAME
     test rax, rax
     jz .not_found
     INCREF rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .normal_lookup:
@@ -563,7 +561,6 @@ DEF_FUNC module_getattr, MG_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .mg_hook_unwind:
@@ -579,7 +576,6 @@ DEF_FUNC module_getattr, MG_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC module_getattr
 
@@ -1176,10 +1172,8 @@ DEF_FUNC namespace_getattr, NSG_FRAME
     jnz .nsg_lookup
     mov rax, [rbx + PySimpleNamespaceObject.ns_dict]
     INCREF rax
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .nsg_lookup:
@@ -1199,10 +1193,8 @@ DEF_FUNC namespace_getattr, NSG_FRAME
     ; Not here: LOAD_ATTR's shared tail still gets a chance at __class__,
     ; so returning NULL is the right answer.
     xor eax, eax
-    xor edx, edx
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC namespace_getattr
 
@@ -1778,9 +1770,7 @@ DEF_FUNC module_method_new, MMN_FRAME
     push rax
     call obj_decref             ; the module holds the name now
     pop rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .mmn_no_args:
@@ -1872,9 +1862,7 @@ DEF_FUNC module_method_init, MMI_FRAME
 
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .mmi_bad_self:

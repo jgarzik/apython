@@ -120,11 +120,10 @@ DEF_FUNC builtin_abs
     xor eax, eax
     cmp rbx, rcx
     sete al                    ; rax = 1 if True, 0 if False
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     add rsp, 8
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .abs_gmp_check:
@@ -137,11 +136,9 @@ DEF_FUNC builtin_abs
 
     INCREF rbx
     mov rax, rbx
-    mov edx, TAG_PTR
     add rsp, 8
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .abs_gmp_neg:
@@ -161,21 +158,19 @@ DEF_FUNC builtin_abs
     jns .abs_si_pos
     neg rax
 .abs_si_pos:
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     add rsp, 8
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .abs_bool_tag:
     ; TAG_BOOL: payload is 0 or 1, already non-negative → return as SmallInt
     mov rax, rbx
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     add rsp, 8
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .abs_inline_float:
@@ -407,7 +402,6 @@ DEF_FUNC builtin_divmod, DM_FRAME
     mov [rbx], r15
     V_PACK r12, r13
     mov [rbx + 8], r12
-    mov edx, TAG_PTR
 
     pop r15
     pop r14
@@ -415,7 +409,6 @@ DEF_FUNC builtin_divmod, DM_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .divmod_error:
@@ -779,9 +772,8 @@ DEF_FUNC builtin_ord, ORD_FRAME
     cmp rcx, 1
     jne .ord_len_error
 .ord_done:
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .ord_type_error:
@@ -1004,8 +996,7 @@ DEF_FUNC builtin_hex, HEXB_FRAME
     mov rdi, [rbp - HEXB_VAL]
     call obj_as_index
     ERR_M1 .idx_fail
-    mov rdx, TAG_SMALLINT
-    V_PACK rax, rdx
+    V_PACK_I64 rax, rdx
     mov [rbp - HEXB_VAL], rax
 .hex_have_value:
     mov rdi, [rbp - HEXB_VAL]
@@ -1172,18 +1163,15 @@ DEF_FUNC builtin_round_fn, RND_FRAME
     jne .rnd_one_dunder
     INCREF rdi
     mov rax, rdi
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .rnd_int_identity:
     mov rax, [rbp - RND_X]
-    mov edx, TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .rnd_one_dunder:
@@ -1330,10 +1318,8 @@ DEF_FUNC builtin_round_fn, RND_FRAME
     extern int_dealloc
     call int_dealloc
     mov rax, rbx
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .rnd_two_bigint:
@@ -1343,18 +1329,14 @@ DEF_FUNC builtin_round_fn, RND_FRAME
     jns .rnd_bigint_identity
     mov rsi, rax
     call int_round_to_power10
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .rnd_bigint_identity:
     INCREF rdi
     mov rax, rdi
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .rnd_error:
@@ -1573,8 +1555,7 @@ DEF_FUNC builtin_bin, BINB_FRAME
     mov rdi, [rbp - BINB_VAL]
     call obj_as_index
     ERR_M1 .idx_fail
-    mov rdx, TAG_SMALLINT
-    V_PACK rax, rdx
+    V_PACK_I64 rax, rdx
     mov [rbp - BINB_VAL], rax
 .bin_have_value:
     mov rdi, [rbp - BINB_VAL]
@@ -1677,8 +1658,7 @@ DEF_FUNC builtin_oct, OCTB_FRAME
     mov rdi, [rbp - OCTB_VAL]
     call obj_as_index
     ERR_M1 .idx_fail
-    mov rdx, TAG_SMALLINT
-    V_PACK rax, rdx
+    V_PACK_I64 rax, rdx
     mov [rbp - OCTB_VAL], rax
 .oct_have_value:
     mov rdi, [rbp - OCTB_VAL]

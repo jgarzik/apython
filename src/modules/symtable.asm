@@ -211,9 +211,7 @@ DEF_FUNC_LOCAL ste_repr, STR_FRAME
     call snprintf wrt ..plt
     lea rdi, [rbp - STR_BUF]
     call str_from_cstr_heap
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC ste_repr
 

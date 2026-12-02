@@ -168,8 +168,7 @@ DEF_FUNC_BARE bytes_getitem
 
     ; Get byte and return as SmallInt
     movzx eax, byte [rdi + PyBytesObject.data + rsi]
-    RET_TAG_SMALLINT
-    V_PACK rax, rdx             ; return one Value
+    V_PACK_I64 rax, rdx
     ret
 
 .index_error:
@@ -337,14 +336,12 @@ DEF_FUNC bytes_subscript
     call bytes_new
 
 .bs_slice_done:
-    mov edx, TAG_PTR           ; bytes_new doesn't set tag; ap_memcpy clobbers rdx
     pop r15
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 END_FUNC bytes_subscript
@@ -758,7 +755,6 @@ DEF_FUNC bytes_getattr
     ; direct (`b.decode()`) lookups go through standard descriptor binding.
     RET_NULL
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC bytes_getattr
 
@@ -1620,11 +1616,9 @@ DEF_FUNC bytes_mod, BM_FRAME
     DECREF_REG rdi
 
     mov rax, rbx               ; return bytes
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .bm_failed_fmt:

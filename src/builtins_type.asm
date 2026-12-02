@@ -405,9 +405,7 @@ DEF_FUNC builtin_isinstance, ISI_FRAME
     INCREF rax
     pop r12
     pop rbx
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .isinstance_true:
@@ -416,9 +414,7 @@ DEF_FUNC builtin_isinstance, ISI_FRAME
     INCREF rax
     pop r12
     pop rbx
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .isi_release_declared:
@@ -678,9 +674,7 @@ DEF_FUNC builtin_issubclass, ISC_FRAME
     pop r13
     pop r12
     pop rbx
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .issubclass_true:
@@ -689,9 +683,7 @@ DEF_FUNC builtin_issubclass, ISC_FRAME
     pop r13
     pop r12
     pop rbx
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .issubclass_arg1_error:

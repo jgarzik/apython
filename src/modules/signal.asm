@@ -782,9 +782,7 @@ DEF_FUNC signal_method_raise_signal, 16
     js .sr_oserror
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .sr_oserror:
     neg rax
@@ -848,9 +846,7 @@ DEF_FUNC signal_method_pause, 16
     BLOCKING_CALL sys_pause
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC signal_method_pause
 
@@ -887,9 +883,7 @@ DEF_FUNC signal_method_strsignal, 16
 .sts_none:
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .sts_argerr:
     SET_EXC exc_TypeError_type, "strsignal() takes exactly 1 argument"
@@ -1242,9 +1236,7 @@ DEF_FUNC signal_method_setitimer, SSI_FRAME
 
     lea rdi, [rbp - SSI_OLD]
     call sig_itimerval_tuple
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .ssi_oserror:
@@ -1296,9 +1288,7 @@ DEF_FUNC signal_method_getitimer, SGI_FRAME
     js .sgi_oserror
     lea rdi, [rbp - SGI_CUR]
     call sig_itimerval_tuple
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .sgi_oserror:
     neg rax

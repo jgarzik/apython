@@ -80,9 +80,7 @@ extern str_type
 %%none:
     LOAD_NONE rax               ; which increfs; a second one here leaked it
 %%have:
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 %%next:
 %endmacro
@@ -106,9 +104,7 @@ extern str_type
     lea rax, [rel bool_false]
 %%have:
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 %%next:
 %endmacro
@@ -863,10 +859,8 @@ DEF_FUNC sys_getframe_func, SGF_FRAME
     jmp .sgf_null
 .sgf_ok:
     mov rax, rbx
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .sgf_null:
@@ -1033,10 +1027,8 @@ DEF_FUNC sys_getframemodulename_func, SGM_FRAME
 .sgm_none:
     LOAD_NONE rax
     INCREF rax
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .sgm_fail:                      ; the depth was refused, and that is pending
     add rsp, 8                  ; the rcx pushed around obj_as_index
@@ -1142,7 +1134,6 @@ DEF_FUNC frameobj_getattr, FOG_FRAME
     ; tp_getattr here keeps.
     RET_NULL
     leave
-    V_PACK rax, rdx
     ret
 
 .fog_back:
@@ -1171,15 +1162,11 @@ DEF_FUNC frameobj_getattr, FOG_FRAME
 .fog_back_have:
     mov rax, rcx
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .fog_back_none:
     LOAD_NONE rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .fog_locals:
@@ -1189,16 +1176,12 @@ DEF_FUNC frameobj_getattr, FOG_FRAME
     test rax, rax
     jz .fog_locals_none
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .fog_locals_none:
     LOAD_NONE rax
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .fog_locals_raised:
     xor eax, eax
@@ -1301,9 +1284,7 @@ DEF_FUNC frameobj_method_clear, FMC_FRAME
 .fmc_done:
     LOAD_NONE rax
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .fmc_executing:

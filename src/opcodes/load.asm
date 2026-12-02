@@ -2622,10 +2622,8 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     cmp qword [rbp - GA_OWNMRO], 0
     je .ga_property_run
     mov rax, [rbp - GA_ATTR]
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .ga_property_run:
     mov rdi, [rbp - GA_ATTR]

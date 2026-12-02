@@ -1358,9 +1358,7 @@ align 16
     pop r13
     pop r12
     pop rbx
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC builtin_print
 
@@ -1693,9 +1691,7 @@ DEF_FUNC builtin_range, RNG_FRAME
     pop r13
     pop r12
     pop rbx
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC builtin_range
 

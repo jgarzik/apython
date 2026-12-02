@@ -327,12 +327,10 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     call pow_clear_mpz
     mov rdi, rbx
     call int_shrink
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .pow_three_dunder:

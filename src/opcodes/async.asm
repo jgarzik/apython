@@ -389,14 +389,14 @@ DEF_FUNC_BARE op_get_aiter
     DISPATCH
 
 .gai_by_name:
-    ; __aiter__ answered.  Its result is a new reference; the popped iterable
-    ; is still ours to release.
+    ; __aiter__ answered with a Value in rax.  Its result is a new reference;
+    ; the popped iterable in rdi is still ours to release.
     push rax
-    push rdx
+    sub rsp, 8
     call obj_decref             ; rdi is still the iterable
-    pop rdx
+    add rsp, 8
     pop rax
-    VPUSH_VAL rax, rdx
+    VPUSH rax
     DISPATCH
 
 .gai_propagate:

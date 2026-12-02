@@ -150,11 +150,10 @@ DEF_FUNC posix_fcntl, PFC_FRAME
     call sys_fcntl
     test rax, rax
     js .pfc_failed
-    mov edx, TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .pfc_failed:

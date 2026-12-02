@@ -879,10 +879,8 @@ DEF_FUNC dict_view_reversed, DVREV_FRAME
     pop rax
     pop rax
 
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .dvr_args:
     extern exc_TypeError_type

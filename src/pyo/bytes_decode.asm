@@ -805,11 +805,9 @@ DEF_FUNC _bytes_decode_impl, BD_FRAME
     mov rdi, rax
     call str_set_length
     mov rax, [rbp - BD_OUT]
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .bd_nomem:
@@ -921,11 +919,9 @@ DEF_FUNC _bytes_decode_impl, BD_FRAME
     extern str_set_length
     call str_set_length
     mov rax, [rbp - BD_OUT]
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .bd_latin1:
@@ -971,11 +967,9 @@ DEF_FUNC _bytes_decode_impl, BD_FRAME
     mov rcx, [rbp - BD_POS]
     mov [rax + PyStrObject.ob_size], rcx
     mov qword [rax + PyStrObject.data + rcx], 0
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .bd_bad_enc:
@@ -998,11 +992,9 @@ DEF_FUNC _bytes_decode_impl, BD_FRAME
     xor esi, esi
     extern str_new_heap
     call str_new_heap
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .bd_dup_kw:

@@ -779,10 +779,8 @@ DEF_FUNC bytearray_method_reduce, BRD_FRAME
     call ir_reduce_tuple
     test rax, rax
     jz .brd_failed
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .brd_drop_args:

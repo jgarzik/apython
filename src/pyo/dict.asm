@@ -2014,9 +2014,7 @@ DEF_FUNC dict_nb_or, DNO_FRAME
 
 .dno_done:
     mov rax, [rbp - DNO_NEW]
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 .dno_raised:
     ; A key's __eq__ raised while the right side was copied in.  The three
@@ -2119,9 +2117,7 @@ DEF_FUNC dict_nb_ior, DIO_FRAME
     ; Return left dict with INCREF (caller will DECREF both operands)
     mov rax, [rbp - DIO_LEFT]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 .nb_ior_other:
     ; Anything else goes through dict.update, which already accepts a mapping,
@@ -2142,9 +2138,7 @@ DEF_FUNC dict_nb_ior, DIO_FRAME
     DECREF_V rax, rcx           ; update answers None
     mov rax, [rbp - DIO_LEFT]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .nb_ior_failed:
@@ -2412,10 +2406,8 @@ DEF_FUNC dict_reversed
     call gc_track
     pop rax
 
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC dict_reversed
 

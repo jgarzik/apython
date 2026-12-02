@@ -851,17 +851,13 @@ DEF_FUNC method_richcompare, MRC_FRAME
     extern bool_true
     lea rax, [rel bool_true]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .mrc_ret_false:
     extern bool_false
     lea rax, [rel bool_false]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .mrc_not_impl:

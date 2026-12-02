@@ -647,12 +647,10 @@ DEF_FUNC sre_match_group_method, 8            ; 3 pushes, so rsp is 16-aligned
 
 .group_multi_done:
     pop rax                    ; tuple
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .group_zero:
@@ -776,28 +774,24 @@ DEF_FUNC sre_match_groups_method, GS_FRAME
 
 .groups_done:
     pop rax                    ; tuple
-    mov edx, TAG_PTR
     pop r15
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .groups_empty:
     ; Return empty tuple
     xor edi, edi
     call tuple_new
-    mov edx, TAG_PTR
     pop r15
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC sre_match_groups_method
 
@@ -835,11 +829,10 @@ DEF_FUNC sre_match_start_method, 8            ; 1 pushes, so rsp is 16-aligned
     jae .start_error
 
     mov rax, [rax + rsi*8]
-    RET_TAG_SMALLINT
 
+    V_PACK_I64 rax, rdx
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .start_error:
@@ -884,11 +877,10 @@ DEF_FUNC sre_match_end_method, 8            ; 1 pushes, so rsp is 16-aligned
     jae .end_error
 
     mov rax, [rax + rsi*8]
-    RET_TAG_SMALLINT
 
+    V_PACK_I64 rax, rdx
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .end_error:
@@ -952,12 +944,10 @@ DEF_FUNC sre_match_span_method
     mov [r10], r8
     V_PACK_I64 r9, r11
     mov [r10 + 8], r9
-    mov edx, TAG_PTR
 
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .span_error:
@@ -1087,14 +1077,12 @@ DEF_FUNC sre_match_groupdict_method, GD_FRAME
 
 .gd_done:
     mov rax, [rbp - GD_RESULT]
-    mov edx, TAG_PTR
 
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .gd_set_raised:
     pop rdx
@@ -1170,9 +1158,7 @@ DEF_FUNC sre_match_expand_method, EX_FRAME
     mov rdi, [rbp - EX_TMPL]
     call obj_decref
     mov rax, [rbp - EX_SELF]
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .ex_type:
@@ -1194,9 +1180,7 @@ DEF_FUNC sre_match_copy_method
     ; rdi = args (fat array), rsi = nargs
     mov rax, [rdi]             ; self payload
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC sre_match_copy_method
 
@@ -1421,61 +1405,52 @@ DEF_FUNC sre_match_getattr
     call obj_decref
     pop rax
     add rsp, 8
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
     ; --- Attributes ---
 .mga_re:
     mov rax, [rbx + SRE_MatchObject.pattern]
     INCREF rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .mga_string:
     mov rax, [rbx + SRE_MatchObject.string]
     INCREF rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .mga_pos:
     mov rax, [rbx + SRE_MatchObject.pos]
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .mga_endpos:
     mov rax, [rbx + SRE_MatchObject.endpos]
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .mga_lastindex:
     mov rax, [rbx + SRE_MatchObject.lastindex]
     cmp rax, -1
     je .mga_lastindex_none
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 .mga_lastindex_none:
     xor eax, eax
@@ -1483,7 +1458,6 @@ DEF_FUNC sre_match_getattr
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .mga_lastgroup:
@@ -1491,11 +1465,9 @@ DEF_FUNC sre_match_getattr
     test rax, rax
     jz .mga_lastgroup_none
     INCREF rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 .mga_lastgroup_none:
     xor eax, eax
@@ -1503,7 +1475,6 @@ DEF_FUNC sre_match_getattr
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .mga_regs:
@@ -1558,14 +1529,12 @@ DEF_FUNC sre_match_getattr
 
 .mga_regs_done:
     mov rax, r15
-    mov edx, TAG_PTR
     pop r15
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .mga_expand:

@@ -436,8 +436,7 @@ DEF_FUNC_BARE int_add
     add rsp, 8              ; discard saved right_tag
 
     ; Result fits: encode as SmallInt
-    RET_TAG_SMALLINT
-    V_PACK rax, rdx             ; return one Value
+    V_PACK_I64 rax, rdx
     ret
 
 .gmp_path_pop:
@@ -503,12 +502,10 @@ DEF_FUNC_BARE int_add
 .add_mixed_done:
     add rsp, 8
     mov rax, rbx
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     pop rbp
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .add_mixed_general:
@@ -569,12 +566,10 @@ DEF_FUNC_BARE int_add
     call int_dealloc
 .no_free_b:
     pop rax
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     pop rbp
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC int_add
 
@@ -612,9 +607,8 @@ DEF_FUNC_BARE int_sub
     mov rcx, rsi
     sub rax, rcx
     jo .gmp_path_pop
+    V_PACK_I64 rax, rdx
     add rsp, 8              ; discard saved right_tag
-    RET_TAG_SMALLINT
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .gmp_path_pop:
@@ -674,12 +668,10 @@ DEF_FUNC_BARE int_sub
     call int_dealloc
 .no_free_b:
     pop rax
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     pop rbp
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC int_sub
 
@@ -705,9 +697,8 @@ DEF_FUNC_BARE int_mul
     mov rcx, rsi
     imul rax, rcx
     jo .gmp_path_pop
+    V_PACK_I64 rax, rdx
     add rsp, 8             ; discard saved right_tag
-    RET_TAG_SMALLINT
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .gmp_path_pop:
@@ -767,12 +758,10 @@ DEF_FUNC_BARE int_mul
     call int_dealloc
 .no_free_b:
     pop rax
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     pop rbp
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC int_mul
 
@@ -827,8 +816,7 @@ DEF_FUNC_BARE int_floordiv
     jns .smallint_done
     dec rax
 .smallint_done:
-    RET_TAG_SMALLINT
-    V_PACK rax, rdx             ; return one Value
+    V_PACK_I64 rax, rdx
     ret
 
 .fd_neg_one:
@@ -838,8 +826,7 @@ DEF_FUNC_BARE int_floordiv
     mov rax, rdi
     neg rax
     jo .gmp_path
-    RET_TAG_SMALLINT
-    V_PACK rax, rdx             ; return one Value
+    V_PACK_I64 rax, rdx
     ret
 
 .zdiv_error:
@@ -913,13 +900,11 @@ DEF_FUNC_BARE int_floordiv
     call int_dealloc
 .no_free_b:
     mov rax, [rbp - FD_NEW]
-    mov edx, TAG_PTR
     add rsp, FD_LOCALS
     pop r13
     pop r12
     pop rbx
     pop rbp
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .gmp_zdiv_error:
@@ -981,14 +966,11 @@ DEF_FUNC_BARE int_mod
     jns .smallint_done
     add rax, rcx            ; remainder += divisor
 .smallint_done:
-    RET_TAG_SMALLINT
-    V_PACK rax, rdx             ; return one Value
+    V_PACK_I64 rax, rdx
     ret
 
 .mod_neg_one:
-    xor eax, eax            ; a % -1 is 0 for every a
-    RET_TAG_SMALLINT
-    V_PACK rax, rdx             ; return one Value
+    mov rax, V_INT(0)
     ret
 
 .mod_zdiv_error:
@@ -1062,13 +1044,11 @@ DEF_FUNC_BARE int_mod
     call int_dealloc
 .no_free_b:
     mov rax, [rbp - MD_NEW]
-    mov edx, TAG_PTR
     add rsp, MD_LOCALS
     pop r13
     pop r12
     pop rbx
     pop rbp
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .gmp_mod_zdiv_error:
@@ -1139,19 +1119,16 @@ DEF_FUNC_BARE int_neg
     lea rsi, [rbx + PyIntObject.mpz]
     call __gmpz_neg wrt ..plt
     mov rax, r12
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     pop rbp
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .smallint:
     mov rax, rdi
     neg rax
     jo .neg_overflow            ; only -(-2^63) overflows
-    RET_TAG_SMALLINT
-    V_PACK rax, rdx             ; return one Value
+    V_PACK_I64 rax, rdx
     ret
 .neg_overflow:
     ; -(-2^63) = 2^63, doesn't fit i64. Create GMP and negate.
@@ -1166,10 +1143,8 @@ DEF_FUNC_BARE int_neg
     mov rsi, rdi
     call __gmpz_neg wrt ..plt   ; negate in place → +2^63
     mov rax, rbx
-    mov edx, TAG_PTR
     pop rbx
     pop rbp
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC int_neg
 
@@ -1593,8 +1568,7 @@ DEF_FUNC_BARE int_and
     ; Both SmallInt
     mov rax, rdi
     and rax, rsi           ; AND preserves tag bit, result is valid SmallInt
-    RET_TAG_SMALLINT
-    V_PACK rax, rdx             ; return one Value
+    V_PACK_I64 rax, rdx
     ret
 
 .gmp:
@@ -1652,12 +1626,10 @@ DEF_FUNC_BARE int_and
     call int_dealloc
 .nb:
     pop rax
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     pop rbp
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC int_and
 
@@ -1680,8 +1652,7 @@ DEF_FUNC_BARE int_or
     ; Both SmallInt
     mov rax, rdi
     or rax, rsi            ; OR preserves tag bit
-    RET_TAG_SMALLINT
-    V_PACK rax, rdx             ; return one Value
+    V_PACK_I64 rax, rdx
     ret
 
 .gmp:
@@ -1739,12 +1710,10 @@ DEF_FUNC_BARE int_or
     call int_dealloc
 .nb:
     pop rax
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     pop rbp
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC int_or
 
@@ -1768,8 +1737,7 @@ DEF_FUNC_BARE int_xor
     mov rax, rdi
     mov rcx, rsi
     xor rax, rcx
-    RET_TAG_SMALLINT
-    V_PACK rax, rdx             ; return one Value
+    V_PACK_I64 rax, rdx
     ret
 
 .gmp:
@@ -1827,12 +1795,10 @@ DEF_FUNC_BARE int_xor
     call int_dealloc
 .nb:
     pop rax
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     pop rbp
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC int_xor
 
@@ -1868,17 +1834,14 @@ DEF_FUNC_BARE int_invert
     lea rsi, [rbx + PyIntObject.mpz]
     call __gmpz_com wrt ..plt
     pop rax
-    mov edx, TAG_PTR
     pop rbx
     pop rbp
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .smallint:
     mov rax, rdi
     not rax                ; ~x = -(x+1), always fits i64
-    RET_TAG_SMALLINT
-    V_PACK rax, rdx             ; return one Value
+    V_PACK_I64 rax, rdx
     ret
 END_FUNC int_invert
 
@@ -2038,13 +2001,12 @@ DEF_FUNC int_lshift
     cmp rsi, rax
     jne .lshift_wide       ; bits were lost: GMP has to do it
     mov rax, rdx
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .lshift_wide:
@@ -2088,13 +2050,11 @@ DEF_FUNC int_lshift
 .lsh_done:
     mov rdi, rax
     call int_shrink
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .neg_shift:
@@ -2175,24 +2135,22 @@ DEF_FUNC int_rshift, RS_FRAME
     cmp rcx, 63
     jge .max_shift
     sar rax, cl
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 .max_shift:
     ; Shift >= 63: result is 0 or -1 depending on sign
     sar rax, 63
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .gmp_path:
@@ -2214,13 +2172,11 @@ DEF_FUNC int_rshift, RS_FRAME
     call __gmpz_fdiv_q_2exp wrt ..plt
     mov rdi, [rbp - RS_NEW]
     call int_shrink
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .neg_shift:
@@ -2332,13 +2288,12 @@ DEF_FUNC int_power, IPW_FRAME
     jo .pow_wide
     jmp .pow_loop
 .pow_fits:
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .pow_wide:
@@ -2417,13 +2372,11 @@ DEF_FUNC int_power, IPW_FRAME
 .pow_done:
     mov rdi, rax
     call int_shrink
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .pow_too_big:
@@ -2534,7 +2487,6 @@ DEF_FUNC int_getattr, IG_FRAME
 
     RET_NULL
     leave
-    V_PACK rax, rdx
     ret
 
 .ig_self_value:

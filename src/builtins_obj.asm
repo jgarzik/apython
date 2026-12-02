@@ -149,13 +149,11 @@ DEF_FUNC builtin_callable
 .callable_true:
     RET_TRUE
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .callable_false:
     RET_FALSE
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .callable_error:
@@ -185,9 +183,7 @@ DEF_FUNC builtin_iter_fn
     ; Use get_iterator which handles tp_iter, __iter__, __getitem__, validation
     extern get_iterator
     call get_iterator           ; err: 0 goes to the caller as it stands
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .iter_sentinel:
@@ -204,9 +200,7 @@ DEF_FUNC builtin_iter_fn
     je .iter_not_callable
     extern callable_iter_new
     call callable_iter_new
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .iter_not_callable:
@@ -361,7 +355,6 @@ DEF_FUNC builtin_next_fn, NX_FRAME
     RET_NULL
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .next_have_iternext:
@@ -528,7 +521,6 @@ DEF_FUNC builtin_any, ANY_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .any_false:
@@ -545,7 +537,6 @@ DEF_FUNC builtin_any, ANY_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .any_item_raised:               ; __bool__ raised: the item and the iterator go
@@ -645,7 +636,6 @@ DEF_FUNC builtin_all, ALL_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .all_true:
@@ -662,7 +652,6 @@ DEF_FUNC builtin_all, ALL_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .all_item_raised:               ; __bool__ raised: the item and the iterator go
@@ -1462,9 +1451,7 @@ DEF_FUNC builtin_globals
     mov rax, [gs:ThreadState.eval_saved_r12]
     mov rax, [rax + PyFrame.globals]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .globals_error:
@@ -1497,9 +1484,7 @@ DEF_FUNC builtin_locals
     ; Has locals dict - return it
     mov rax, rcx
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .locals_use_globals:
@@ -1511,17 +1496,13 @@ DEF_FUNC builtin_locals
     call frame_fast_to_locals
     test rax, rax
     jz .locals_no_frame
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .locals_no_frame:
     mov rax, [gs:ThreadState.eval_saved_r12]
     mov rax, [rax + PyFrame.globals]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .locals_error:
@@ -1660,12 +1641,10 @@ DEF_FUNC dir_default, DD_FRAME
 
 .dd_finish:
     mov rax, rbx
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; one Value out
     ret
 
 .dd_class_raised:
@@ -1832,10 +1811,8 @@ DEF_FUNC builtin_dir, BD_FRAME  ; lint: pushes=1 -- see BD_FRAME above
     DECREF_V rax, rdx
 
     mov rax, rbx
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .bd_sort_raised:
@@ -1848,7 +1825,6 @@ DEF_FUNC builtin_dir, BD_FRAME  ; lint: pushes=1 -- see BD_FRAME above
     RET_NULL
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .bd_no_args:
@@ -2368,9 +2344,7 @@ DEF_FUNC builtin_ascii_fn, AA_FRAME
 .aa_all_ascii:
     ; Repr is all ASCII — just return it
     mov rax, [rbp - AA_REPR]
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .aa_need_escape:
@@ -2722,9 +2696,7 @@ DEF_FUNC builtin_vars_fn, VR_FRAME
     test rax, rax
     jz .vars_ask                ; see below
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
     ; When the instance dict slot is NULL (instance_new allocates lazily),
@@ -2855,9 +2827,7 @@ DEF_FUNC builtin_aiter_fn, AIT_FRAME
     jz .aiter_type_error
 
     call rax                   ; tp_iter returns rax=ptr only
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .aiter_type_error:

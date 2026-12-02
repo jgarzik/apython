@@ -757,11 +757,9 @@ DEF_FUNC eg_getattr
     test rax, rax
     jz .return_none
     INCREF rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .get_exceptions:
@@ -770,21 +768,17 @@ DEF_FUNC eg_getattr
     test rax, rax
     jz .return_none
     INCREF rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .return_none:
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC eg_getattr
 

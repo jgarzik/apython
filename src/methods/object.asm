@@ -523,7 +523,6 @@ DEF_FUNC object_method_init, OMI_FRAME
 .omi_done:
     RET_NONE
     leave
-    V_PACK rax, rdx
     ret
 
 .omi_own_init:
@@ -595,17 +594,13 @@ DEF_FUNC object_method_repr, 16
     mov rdx, [rax + PyTypeObject.tp_name]
     extern obj_default_repr_named
     call obj_default_repr_named
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .omr_plain:
     CSTRING rdi, "<object>"
     call str_from_cstr
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .omr_bad:
@@ -627,9 +622,7 @@ DEF_FUNC object_method_init_subclass
     jge .omis_bad
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .omis_bad:
     SET_EXC exc_TypeError_type, "__init_subclass__() takes no keyword arguments"
@@ -728,9 +721,8 @@ DEF_FUNC %1_dunder_len
 %%have:
     call rcx
     ERR_M1 %%failed
-    mov edx, TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     leave
-    V_PACK rax, rdx
     ret
 %%failed:
     xor eax, eax
@@ -853,15 +845,11 @@ DEF_FUNC %1_dunder_iter
     call rax
     test rax, rax
     jz %%failed
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 %%failed:
     xor eax, eax
-    xor edx, edx
     leave
-    V_PACK rax, rdx
     ret
 %%arity:
     dec rsi
@@ -961,9 +949,7 @@ DEF_FUNC %1_dunder_next, DN_FRAME
 
 %%failed:
     xor eax, eax
-    xor edx, edx
     leave
-    V_PACK rax, rdx
     ret
 
 %%arity:
@@ -1931,9 +1917,7 @@ DEF_FUNC object_method_getstate, OGS_FRAME
     test rax, rax
     jz .ogs_none
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .ogs_pair:
@@ -1954,16 +1938,12 @@ DEF_FUNC object_method_getstate, OGS_FRAME
     mov rcx, [rbp - OGS_SLOTS]
     mov [rdx + 8], rcx          ; the reference object_collect_slots returned
     mov rax, [rbp - OGS_TUP]
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .ogs_none:
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .ogs_bad:
     SET_EXC exc_TypeError_type, "__getstate__() takes no arguments"
@@ -2109,9 +2089,7 @@ global object_method_subclasshook
 DEF_FUNC object_method_subclasshook
     lea rax, [rel notimpl_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC object_method_subclasshook
 
@@ -2315,9 +2293,7 @@ DEF_FUNC object_method_%1
     extern notimpl_singleton
     lea rax, [rel notimpl_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 %%bad:
     ; CPython reports both counts, and counts self in neither.
@@ -2381,27 +2357,22 @@ DEF_FUNC object_method_eq
 .ome_notimpl:
     lea rax, [rel notimpl_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .ome_identity:
     cmp rdi, rbx
     je .ome_true_pop
     lea rax, [rel notimpl_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .ome_true_pop:
     pop rbx
 .ome_true:
     RET_TRUE
     leave
-    V_PACK rax, rdx
     ret
 .ome_error:
     SET_EXC exc_TypeError_type, "__eq__() takes exactly one argument"
@@ -2476,10 +2447,8 @@ DEF_FUNC object_method_ne
     lea rax, [rel bool_false]
 .omn_out:
     INCREF rax
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .omn_failed:
     xor eax, eax
@@ -2759,7 +2728,6 @@ DEF_FUNC generic_method_contains
     jz .gmc_false
     RET_TRUE
     leave
-    V_PACK rax, rdx
     ret
 .gmc_failed:
     xor eax, eax
@@ -2768,7 +2736,6 @@ DEF_FUNC generic_method_contains
 .gmc_false:
     RET_FALSE
     leave
-    V_PACK rax, rdx
     ret
 .gmc_error:
     SET_EXC exc_TypeError_type, "__contains__() takes exactly one argument"

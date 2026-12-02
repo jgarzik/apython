@@ -1144,7 +1144,6 @@ DEF_FUNC sre_pattern_findall_method, FA_FRAME
     call sre_state_fini
 
     mov rax, r14
-    mov edx, TAG_PTR
 
     pop r15
     pop r14
@@ -1152,7 +1151,6 @@ DEF_FUNC sre_pattern_findall_method, FA_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .fa_fail:
@@ -1675,7 +1673,6 @@ DEF_FUNC sre_pattern_sub_method, SUB_FRAME
     call sre_state_fini
 
     mov rax, [rbp - SUB_RESULT]
-    mov edx, TAG_PTR
 
     pop r15
     pop r14
@@ -1683,7 +1680,6 @@ DEF_FUNC sre_pattern_sub_method, SUB_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 
@@ -2279,7 +2275,6 @@ DEF_FUNC sre_pattern_subn_method, SN_FRAME
     call obj_decref
 
     mov rax, rbx
-    mov edx, TAG_PTR
 
     pop r15
     pop r14
@@ -2287,7 +2282,6 @@ DEF_FUNC sre_pattern_subn_method, SN_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 
@@ -2580,7 +2574,6 @@ DEF_FUNC sre_pattern_split_method, SP_FRAME
     call sre_state_fini
 
     mov rax, r14
-    mov edx, TAG_PTR
 
     pop r15
     pop r14
@@ -2588,7 +2581,6 @@ DEF_FUNC sre_pattern_split_method, SP_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .split_fail:
@@ -2784,41 +2776,35 @@ DEF_FUNC sre_pattern_getattr
     call obj_decref
     pop rax
     add rsp, 8
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .ga_pattern_attr:
     ; Return pattern.pattern (the regex string)
     mov rax, [rbx + SRE_PatternObject.pattern]
     INCREF rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .ga_flags:
     mov eax, [rbx + SRE_PatternObject.flags]     ; resd 1: 32-bit, zero-extends
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .ga_groups:
     mov eax, [rbx + SRE_PatternObject.groups]
     movsx rax, eax
-    RET_TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .ga_groupindex:
@@ -2826,19 +2812,15 @@ DEF_FUNC sre_pattern_getattr
     test rax, rax
     jz .ga_empty_dict
     INCREF rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 .ga_empty_dict:
     call dict_new
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC sre_pattern_getattr
 
@@ -2876,9 +2858,7 @@ global sre_pattern_copy_method
 DEF_FUNC sre_pattern_copy_method
     mov rax, [rdi]             ; self payload
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC sre_pattern_copy_method
 
@@ -3078,13 +3058,11 @@ DEF_FUNC sre_pattern_finditer_method, 8            ; 3 pushes, so rsp is 16-alig
     ; rcx = endpos
     call sre_scanner_new
 
-    mov edx, TAG_PTR
 
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .fi_error:
@@ -3419,13 +3397,11 @@ DEF_FUNC sre_scanner_match_method, SM2_FRAME
     mov [rbx + SRE_ScannerObject.pos], rax
 
     pop rax
-    mov edx, TAG_PTR
 
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .sm2_no_match:
@@ -3443,7 +3419,6 @@ DEF_FUNC sre_scanner_match_method, SM2_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .sm2_raised:
@@ -3514,21 +3489,17 @@ DEF_FUNC sre_scanner_getattr
     call obj_decref
     pop rax
     add rsp, 8
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .sga_pattern:
     mov rax, [rbx + SRE_ScannerObject.pattern]
     INCREF rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC sre_scanner_getattr
 

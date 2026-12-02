@@ -240,7 +240,6 @@ DEF_FUNC rc_free, RF_FRAME
 .rf_done:
     RET_NONE
     leave
-    V_PACK rax, rdx
     ret
 .rf_arity:
     SET_EXC exc_TypeError_type, "free() takes exactly one argument"
@@ -593,10 +592,8 @@ DEF_FUNC rc_words, RW_FRAME
     jmp .rw_loop
 .rw_done:
     mov rax, [rbp - RW_OUT]
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .rw_empty:
@@ -604,10 +601,8 @@ DEF_FUNC rc_words, RW_FRAME
     call bytes_new
     test rax, rax
     jz .rw_oom
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .rw_negative:
     FAIL exc_ValueError_type, "number of bits must be non-negative", .rw_fail
@@ -762,7 +757,6 @@ DEF_FUNC rc_seed_words, RS_FRAME
     RET_NONE
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .rs_type:
@@ -811,10 +805,8 @@ DEF_FUNC rc_getstate, RG_FRAME
     jnz .rgs_copy
     mov rdx, [rbx + MTState.mti]
     mov [rdi], edx
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .rgs_arity:
     FAIL exc_TypeError_type, "getstate() takes exactly one argument", .rgs_fail
@@ -875,7 +867,6 @@ DEF_FUNC rc_setstate, RT_FRAME
     RET_NONE
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .rss_value:

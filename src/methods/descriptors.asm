@@ -119,7 +119,6 @@ DEF_FUNC staticmethod_method_init
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .smi_bad:
     SET_EXC exc_TypeError_type, "staticmethod expected 1 argument"
@@ -150,7 +149,6 @@ DEF_FUNC classmethod_method_init
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .cmi_bad:
     SET_EXC exc_TypeError_type, "classmethod expected 1 argument"
@@ -266,7 +264,6 @@ DEF_FUNC property_method_init, PMI_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .pmi_store_failed:                          ; a subclass's __setattr__ raised
     mov rdi, r12                            ; the throwaway goes all the same

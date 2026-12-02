@@ -725,17 +725,14 @@ DEF_FUNC ref_deref, 8               ; + 1 push = 16, 16-aligned
     jz .dead_unlock
     WR_UNLOCK
     mov rax, rbx
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .dead_unlock:
     WR_UNLOCK
     RET_NONE
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC ref_deref
 
@@ -969,11 +966,9 @@ DEF_FUNC_LOCAL ref_richcompare, RC_FRAME
     lea rax, [rel bool_false]
 .out_ptr:
     INCREF rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC ref_richcompare
 
@@ -1234,9 +1229,7 @@ DEF_FUNC ref_construct, WRC_FRAME
     mov rdx, rcx
     mov rdi, rbx
     call weakref_make
-    mov edx, TAG_PTR
     pop rbx
-    V_PACK rax, rdx
     leave
     ret
 .bad_few:
@@ -1313,7 +1306,6 @@ DEF_FUNC ref_dunder_init
     jg .rdi_error
     RET_NONE
     leave
-    V_PACK rax, rdx
     ret
 .rdi_error:
     SET_EXC exc_TypeError_type, "ref.__init__() takes 1 or 2 arguments"
@@ -1643,9 +1635,7 @@ DEF_FUNC wr_proxy_func
     mov rdx, rcx
     mov rdi, r8
     call weakref_make
-    mov edx, TAG_PTR
     pop rbx
-    V_PACK rax, rdx
     leave
     ret
 .fail:
@@ -1762,10 +1752,8 @@ DEF_FUNC wr_getweakrefs_func, WGR_FRAME
 .copied_unlock:
     WR_UNLOCK
     mov rax, [rbp - WGR_RES]
-    mov edx, TAG_PTR
     pop r12
     pop rbx
-    V_PACK rax, rdx
     leave
     ret
 .empty_pop:
@@ -1774,9 +1762,7 @@ DEF_FUNC wr_getweakrefs_func, WGR_FRAME
 .empty:
     xor edi, edi
     call list_new
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 END_FUNC wr_getweakrefs_func
 
@@ -1842,7 +1828,6 @@ DEF_FUNC wr_remove_dead_func, WRD_FRAME
     RET_NONE
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .wrd_not_dict:
     mov rsi, [rbx]
@@ -2602,14 +2587,12 @@ DEF_FUNC_LOCAL proxy_richcompare, PRC_FRAME
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .prc_true:
     RET_TRUE
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .prc_drop_a_fail:
     cmp qword [rbp - PRC_OA], 0

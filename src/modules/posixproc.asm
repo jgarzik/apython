@@ -133,10 +133,9 @@ DEF_FUNC posix_fork, 24                 ; + 1 push = 32, 16-aligned
     call posix_run_fork_hooks
 
     mov rax, [rbp - PFK_PID]
-    mov edx, TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .pfk_failed:
     POSIX_CHECK_RET rax, 0, .pfk_fail
@@ -307,11 +306,9 @@ DEF_FUNC posix_register_at_fork, PRF_FRAME
 .prf_ok:
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .prf_none:
     FAIL exc_TypeError_type, "At least one argument is required.", .prf_fail
@@ -385,10 +382,8 @@ DEF_FUNC posix_kill, 8         ; lint: pushes=1 -- the `push rbx` below sits aft
     POSIX_CHECK_RET rax, 0, .pk_fail
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .pk_argerr:
     PM_MISSING "kill", "sig", 2, .pk_fail0
@@ -443,10 +438,8 @@ DEF_FUNC posix_close_range, 8         ; lint: pushes=1 -- the `push rbx` below s
 .pcr_empty:
     lea rax, [rel none_singleton]
     INCREF rax
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 .pcr_argerr:
     PM_MISSING "closerange", "fd_high", 2, .pcr_fail0
@@ -466,9 +459,8 @@ END_FUNC posix_close_range
 DEF_FUNC posix_setsid
     call sys_setsid
     POSIX_CHECK_RET rax, 0, .pss_fail
-    mov edx, TAG_SMALLINT
+    V_PACK_I64 rax, rdx
     leave
-    V_PACK rax, rdx
     ret
 .pss_fail:
     xor eax, eax

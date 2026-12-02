@@ -203,7 +203,6 @@ DEF_FUNC str_method_isdigit
     call str_pred_impl
     RET_BOOL_RAX
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC str_method_isdigit
 
@@ -226,7 +225,6 @@ DEF_FUNC str_method_isidentifier
     call str_pred_impl
     RET_BOOL_RAX
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC str_method_isidentifier
 
@@ -241,7 +239,6 @@ DEF_FUNC str_method_isprintable
     call str_pred_impl
     RET_BOOL_RAX
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC str_method_isprintable
 
@@ -255,7 +252,6 @@ DEF_FUNC str_method_isascii
     call str_pred_impl
     RET_BOOL_RAX
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC str_method_isascii
 
@@ -271,7 +267,6 @@ DEF_FUNC str_method_isdecimal
     call str_pred_impl
     RET_BOOL_RAX
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC str_method_isdecimal
 
@@ -285,7 +280,6 @@ DEF_FUNC str_method_isnumeric
     call str_pred_impl
     RET_BOOL_RAX
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC str_method_isnumeric
 
@@ -303,7 +297,6 @@ DEF_FUNC str_method_isalpha
     call str_pred_impl
     RET_BOOL_RAX
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC str_method_isalpha
 
@@ -321,7 +314,6 @@ DEF_FUNC str_method_isalnum
     call str_pred_impl
     RET_BOOL_RAX
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC str_method_isalnum
 
@@ -339,7 +331,6 @@ DEF_FUNC str_method_isspace
     call str_pred_impl
     RET_BOOL_RAX
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC str_method_isspace
 
@@ -357,7 +348,6 @@ DEF_FUNC str_method_isupper
     call str_pred_impl
     RET_BOOL_RAX
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC str_method_isupper
 
@@ -375,7 +365,6 @@ DEF_FUNC str_method_islower
     call str_pred_impl
     RET_BOOL_RAX
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC str_method_islower
 
@@ -391,9 +380,7 @@ DEF_FUNC str_method_title
     mov esi, 2
     extern str_case_map
     call str_case_map           ; err: its 0 is this method's own
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC str_method_title
 
@@ -409,9 +396,7 @@ DEF_FUNC str_method_capitalize
     mov esi, 3
     extern str_case_map
     call str_case_map           ; err: its 0 is this method's own
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC str_method_capitalize
 
@@ -427,9 +412,7 @@ DEF_FUNC str_method_swapcase
     mov esi, 4
     extern str_case_map
     call str_case_map           ; err: its 0 is this method's own
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC str_method_swapcase
 
@@ -445,9 +428,7 @@ DEF_FUNC str_method_casefold
     mov esi, 5
     extern str_case_map
     call str_case_map           ; err: its 0 is this method's own
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 END_FUNC str_method_casefold
 
@@ -731,12 +712,10 @@ DEF_FUNC str_method_center, PA_FRAME
     lea rdi, [rbx + PyStrObject.data]
     mov rsi, [rbx + PyStrObject.ob_size]
     call str_new_heap
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .center_fail:
     xor eax, eax
@@ -805,12 +784,10 @@ DEF_FUNC str_method_ljust, PA_FRAME
     lea rdi, [rbx + PyStrObject.data]
     mov rsi, [rbx + PyStrObject.ob_size]
     call str_new_heap
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .ljust_fail:
     xor eax, eax
@@ -878,12 +855,10 @@ DEF_FUNC str_method_rjust, PA_FRAME
     lea rdi, [rbx + PyStrObject.data]
     mov rsi, [rbx + PyStrObject.ob_size]
     call str_new_heap
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .rjust_fail:
     xor eax, eax
@@ -968,24 +943,20 @@ DEF_FUNC str_method_zfill, PA_FRAME
     call ap_memcpy
 .zfill_done:
     mov rax, r13
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .zfill_return_self:
     lea rdi, [rbx + PyStrObject.data]
     mov rsi, r12
     call str_new_heap
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 .zfill_fail:
     xor eax, eax

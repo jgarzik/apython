@@ -905,9 +905,7 @@ DEF_FUNC object_new_fn, ONF_FRAME
 .onf_build:
     mov rdi, [rbp - ONF_TYPE]
     call instance_new
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .onf_no_type:

@@ -1266,12 +1266,10 @@ DEF_FUNC lc_stream_feed, LF_FRAME
     mov [rbp - LF_RES], rax
     call lc_release_buffers
     mov rax, [rbp - LF_RES]
-    mov edx, TAG_PTR
     mov rsp, r12
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .lf_lzerror:
@@ -1408,9 +1406,7 @@ DEF_FUNC lc_stream_state, LT_FRAME
     call ap_free
 .lt_done:
     mov rax, [rbp - LT_TUP]
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .lt_mem_tuple:
@@ -1497,7 +1493,6 @@ DEF_FUNC lc_stream_free, LR_FRAME
 .lr_done:
     RET_NONE
     leave
-    V_PACK rax, rdx
     ret
 .lr_nargs:
     SET_EXC exc_TypeError_type, "_lzmacore: wrong number of arguments"
@@ -1526,9 +1521,7 @@ DEF_FUNC lc_check_is_supported, LK_FRAME
 .lk_have:
     mov rax, rcx
     INCREF rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .lk_nargs:
     SET_EXC exc_TypeError_type, "_lzmacore: wrong number of arguments"
@@ -1598,9 +1591,7 @@ DEF_FUNC lc_encode_filter_props, LP_FRAME
     call bytes_from_data
     test rax, rax
     jz .lp_mem
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 
 .lp_failed:
@@ -1741,10 +1732,8 @@ DEF_FUNC lc_decode_filter_props, 72
     call free wrt ..plt
 .lq_done:
     mov rax, [rbp - LQ_TUP]
-    mov edx, TAG_PTR
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .lq_failed:

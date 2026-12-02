@@ -2037,13 +2037,11 @@ DEF_FUNC list_concat, LCC_FRAME
     call gc_track
 
     mov rax, [rbp - LCC_NEW]
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 .lc_type_error_ptr:
     mov ecx, TAG_PTR            ; REQUIRE_LIST_TYPE used rcx as its scratch
@@ -2171,13 +2169,11 @@ DEF_FUNC list_repeat, LRP_FRAME
     mov rdi, [rbp - LRP_NEW]
     call gc_track
     mov rax, [rbp - LRP_NEW]
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .rep_unlock_toobig:
@@ -2320,12 +2316,10 @@ DEF_FUNC list_inplace_concat, LIC_FRAME
     ; Return (self, TAG_PTR) — INCREF self
     INCREF rbx
     mov rax, rbx
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .lic_append_failed:
@@ -2487,12 +2481,10 @@ DEF_FUNC list_inplace_repeat, LIR_FRAME
 .lir_done:
     INCREF rbx
     mov rax, rbx
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 .lir_toobig:
     extern exc_MemoryError_type

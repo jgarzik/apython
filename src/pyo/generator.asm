@@ -1122,7 +1122,6 @@ DEF_FUNC gen_send
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .gs_yielded:
@@ -1149,7 +1148,6 @@ DEF_FUNC gen_send
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .gs_just_started_err:
@@ -1168,7 +1166,6 @@ DEF_FUNC gen_send
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .gs_error:
@@ -1180,7 +1177,6 @@ DEF_FUNC gen_send
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC gen_send
 
@@ -1911,7 +1907,6 @@ DEF_FUNC gen_getattr
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .gga_send:
@@ -1923,11 +1918,9 @@ DEF_FUNC gen_getattr
     mov rsi, rbx
     extern method_new
     call method_new
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .gga_close:
@@ -1939,11 +1932,9 @@ DEF_FUNC gen_getattr
     mov rsi, rbx
     extern method_new
     call method_new
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .gga_throw:
@@ -1955,11 +1946,9 @@ DEF_FUNC gen_getattr
     mov rsi, rbx
     extern method_new
     call method_new
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC gen_getattr
 
@@ -2069,7 +2058,6 @@ DEF_FUNC coro_getattr
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
     ; Return bound methods carrying the coroutine receiver so storing or
@@ -2080,11 +2068,9 @@ DEF_FUNC coro_getattr
     mov rdi, rax
     mov rsi, rbx
     call method_new
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .cga_close:
@@ -2092,11 +2078,9 @@ DEF_FUNC coro_getattr
     mov rdi, rax
     mov rsi, rbx
     call method_new
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .cga_throw:
@@ -2104,11 +2088,9 @@ DEF_FUNC coro_getattr
     mov rdi, rax
     mov rsi, rbx
     call method_new
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .cga_cr_running:
@@ -2118,7 +2100,6 @@ DEF_FUNC coro_getattr
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC coro_getattr
 
@@ -2174,7 +2155,6 @@ DEF_FUNC async_gen_getattr
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .aga_aclose:
@@ -2184,11 +2164,9 @@ DEF_FUNC async_gen_getattr
     mov rdi, rax
     mov rsi, rbx
     call method_new
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .aga_athrow:
@@ -2196,11 +2174,9 @@ DEF_FUNC async_gen_getattr
     mov rdi, rax
     mov rsi, rbx
     call method_new
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .aga_asend:
@@ -2211,11 +2187,9 @@ DEF_FUNC async_gen_getattr
     mov rdi, rax
     mov rsi, rbx
     call method_new
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .aga_send:
@@ -2227,11 +2201,9 @@ DEF_FUNC async_gen_getattr
     mov rsi, rbx
     extern method_new
     call method_new
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .aga_close:
@@ -2243,11 +2215,9 @@ DEF_FUNC async_gen_getattr
     mov rsi, rbx
     extern method_new
     call method_new
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .aga_throw:
@@ -2259,11 +2229,9 @@ DEF_FUNC async_gen_getattr
     mov rsi, rbx
     extern method_new
     call method_new
-    mov edx, TAG_PTR
     pop r12
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 END_FUNC async_gen_getattr
 
@@ -2844,9 +2812,7 @@ DEF_FUNC async_gen_dunder_aiter
     mov rdi, rax
     call obj_incref
     pop rax
-    mov edx, TAG_PTR
     leave
-    V_PACK rax, rdx
     ret
 .agda_error:
     SET_EXC exc_TypeError_type, "__aiter__() takes exactly one argument"
