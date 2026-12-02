@@ -416,6 +416,14 @@ DEF_FUNC eval_frame
 
 .throw_resume:
     mov byte [r15 + ThreadState.throw_pending], 0
+    extern mon_exc_active
+    cmp qword [rel mon_exc_active], 0
+    je .throw_resume_unwind
+    mov rdi, r12
+    mov rsi, rbx
+    extern mon_on_throw
+    call mon_on_throw
+.throw_resume_unwind:
     jmp eval_exception_unwind
 
 .eval_recursion_error:
@@ -993,6 +1001,17 @@ DEF_FUNC_BARE eval_exception_unwind
     extern systrace_exception
     call systrace_exception
 .no_trace_exc:
+    ; PEP 669 RAISE / RERAISE event (protected: preserves current_exception)
+    mov r8, [r15 + ThreadState.mon_is_reraise]
+    mov qword [r15 + ThreadState.mon_is_reraise], 0
+    cmp qword [rel mon_exc_active], 0
+    je .no_mon_raise
+    mov rdi, r12
+    mov rsi, rbx
+    mov edx, r8d
+    extern mon_on_exc_raise
+    call mon_on_exc_raise
+.no_mon_raise:
 
     ; Re-derive the co_consts / co_names globals from the code object
     mov rax, [r12 + PyFrame.code]
@@ -1060,6 +1079,18 @@ DEF_FUNC_BARE eval_exception_unwind
     xor edx, edx
     VPUSH_INT rdx, rsi
 .no_lasti:
+    ; PEP 669 EXCEPTION_HANDLED event at handler target byte offset
+    cmp qword [rel mon_exc_active], 0
+    je .no_mon_handled
+    push rax
+    push rax                    ; keep 16-byte alignment across call
+    mov rdi, r12
+    lea esi, [eax * 2]
+    extern mon_on_exc_handled
+    call mon_on_exc_handled
+    pop rax
+    add rsp, 8
+.no_mon_handled:
 
     ; Push the exception onto the value stack (transfer ownership)
     mov rdx, [r15 + ThreadState.current_exception]
@@ -1115,6 +1146,14 @@ DEF_FUNC_BARE eval_exception_unwind
     pop rdi                  ; restore stack_base
     jmp .no_handler_cleanup
 .no_handler_done:
+    ; PEP 669 PY_UNWIND event while frame is still active on the call stack
+    cmp qword [rel mon_exc_active], 0
+    je .no_mon_unwind
+    mov rdi, r12
+    mov rsi, rbx
+    extern mon_on_exc_unwind
+    call mon_on_exc_unwind
+.no_mon_unwind:
     ; Clear instr_ptr so gen_throw/gen_send detect exhaustion
     mov qword [r12 + PyFrame.instr_ptr], 0
     xor eax, eax

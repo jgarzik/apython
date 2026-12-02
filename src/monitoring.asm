@@ -425,6 +425,7 @@ MDT_ARGS  equ 32
 MDT_NARGS equ 40
 MDT_TOOLS equ 48
 MDT_CB    equ 56
+MDT_KW    equ 64
 MDT_FRAME equ 64                ; + 2 pushes = 80 (16-aligned)
 DEF_FUNC_LOCAL mon_dispatch_tools, MDT_FRAME
     push rbx
@@ -462,12 +463,21 @@ DEF_FUNC_LOCAL mon_dispatch_tools, MDT_FRAME
     INCREF_V r12, rdx
     RT_UNLOCK mon_lock
 
+    ; Save/clear kw_names_pending so a preceding KW_NAMES opcode does not leak
+    ; keyword names into the monitoring callback invocation.
+    mov rax, [gs:ThreadState.kw_names_pending]
+    mov [rbp - MDT_KW], rax
+    mov qword [gs:ThreadState.kw_names_pending], 0
+
     inc qword [gs:ThreadState.tracing_depth]
     mov rdi, r12
     mov rsi, [rbp - MDT_ARGS]
     mov rdx, [rbp - MDT_NARGS]
     call obj_call_n             ; err: 0 checked below after tracing_depth dec
     dec qword [gs:ThreadState.tracing_depth]
+
+    mov rcx, [rbp - MDT_KW]
+    mov [gs:ThreadState.kw_names_pending], rcx
 
     mov [rbp - MDT_CB], rax     ; result (or 0 on raise)
     mov rdi, r12
@@ -996,22 +1006,61 @@ END_FUNC mon_eval_branch
 
 ;; ============================================================================
 ;; mon_on_call(rdi = PyFrame*, rsi = post_ip, rdx = callable, rcx = arg0)
-;;   -> eax = 0 or -1
+;;   -> eax = 1 (CALL was active), 0 (CALL was not active), or -1 (error)
 ;; Fails: -1
-;; Fires PEP 669 CALL(code, byte_offset, callable, arg0).
+;; Fires PEP 669 CALL(code, byte_offset, callable, arg0). Returns 1 only when
+;; CALL was active at this site before the call, so C_RETURN/C_RAISE does not
+;; fire for a call to set_events() that turned CALL on mid-call.
 ;; ============================================================================
+MOC_CODE  equ 8
+MOC_BOFF  equ 16
+MOC_FN    equ 24
+MOC_ARG0  equ 32
+MOC_FSIZE equ 32                ; + 2 pushes = 48 (16-aligned)
 global mon_on_call
-DEF_FUNC mon_on_call
-    mov r8, rcx                 ; arg0
-    mov rcx, rdx                ; callable
-    mov rdi, [rdi + PyFrame.code]
-    lea rdx, [rdi + PyCodeObject.co_code]
+DEF_FUNC mon_on_call, MOC_FSIZE
+    push rbx
+    push r12
+    mov rbx, [rdi + PyFrame.code]
+    lea rax, [rbx + PyCodeObject.co_code]
     sub rsi, 2
-    sub rsi, rdx                ; byte_offset
+    sub rsi, rax                ; byte_offset
+    mov [rbp - MOC_CODE], rbx
+    mov [rbp - MOC_BOFF], rsi
+    mov [rbp - MOC_FN], rdx
+    mov [rbp - MOC_ARG0], rcx
+
+    mov rdi, rbx
     mov edx, esi
+    shr edx, 1
     mov esi, MON_EV_CALL
+    call mon_get_active_tools
+    test eax, eax
+    jz .moc_inactive
+
+    mov rdi, [rbp - MOC_CODE]
+    mov esi, MON_EV_CALL
+    mov edx, [rbp - MOC_BOFF]
+    mov rcx, [rbp - MOC_FN]
+    mov r8, [rbp - MOC_ARG0]
     mov r9d, 2
-    call mon_fire_event         ; err: propagated directly to caller
+    call mon_fire_event
+    ERR_M1 .moc_fail
+    mov eax, 1
+    pop r12
+    pop rbx
+    leave
+    ret
+.moc_inactive:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+.moc_fail:
+    mov eax, -1
+    pop r12
+    pop rbx
     leave
     ret
 END_FUNC mon_on_call
@@ -1187,6 +1236,7 @@ DEF_FUNC mon_load_super_obj, MLSO_FSIZE
     mov rcx, rax
     call mon_on_call
     ERR_M1 .mlso_fail
+    mov r12d, eax               ; 1 if CALL was active before super()
 
     mov rdi, [rbp - MLSO_SUPER]
     lea rax, [rel super_type]
@@ -1202,12 +1252,18 @@ DEF_FUNC mon_load_super_obj, MLSO_FSIZE
     call obj_call_n             ; err: 0 handled via mon_on_call_done below
 .mlso_after:
     mov [rbp - MLSO_OBJ], rax
+    test r12d, r12d
+    jz .mlso_skip_done
     mov rdi, [rbp - MLSO_FRAME]
     mov rsi, [rbp - MLSO_IP]
     mov rdx, [rbp - MLSO_SUPER]
     mov rcx, [rbp - MLSO_ARG0]
     mov r8, rax
     call mon_on_call_done       ; err: -1 checked below
+    jmp .mlso_check_res
+.mlso_skip_done:
+    xor eax, eax
+.mlso_check_res:
     mov rbx, [rbp - MLSO_OBJ]
     test rbx, rbx
     jz .mlso_fail
@@ -1228,6 +1284,97 @@ DEF_FUNC mon_load_super_obj, MLSO_FSIZE
     leave
     ret
 END_FUNC mon_load_super_obj
+
+;; ============================================================================
+;; mon_on_throw(rdi = PyFrame*, rsi = disp_ip) -> void
+;; Fires protected PY_THROW(code, byte_offset, exc) on gen.throw resume.
+;; ============================================================================
+global mon_on_throw
+DEF_FUNC mon_on_throw
+    mov rcx, [gs:ThreadState.current_exception]
+    test rcx, rcx
+    jz .mot_done
+    mov rdi, [rdi + PyFrame.code]
+    lea rdx, [rdi + PyCodeObject.co_code]
+    sub rsi, rdx                ; byte_offset (disp_ip already pre-advance)
+    mov edx, esi
+    mov esi, MON_EV_PY_THROW
+    xor r8d, r8d
+    mov r9d, 1
+    call mon_fire_exc_event
+.mot_done:
+    leave
+    ret
+END_FUNC mon_on_throw
+
+;; ============================================================================
+;; mon_on_exc_raise(rdi = PyFrame*, rsi = disp_ip, edx = is_reraise) -> void
+;; Fires protected RAISE or RERAISE(code, byte_offset, exc) in eval_exception_unwind.
+;; ============================================================================
+global mon_on_exc_raise
+DEF_FUNC mon_on_exc_raise
+    mov rcx, [gs:ThreadState.current_exception]
+    test rcx, rcx
+    jz .moer_done
+    mov rdi, [rdi + PyFrame.code]
+    lea r8, [rdi + PyCodeObject.co_code]
+    sub rsi, r8                 ; byte_offset
+    mov r8d, edx                ; is_reraise
+    mov edx, esi                ; byte_offset
+    mov esi, MON_EV_RAISE
+    test r8d, r8d
+    jz .moer_fire
+    mov esi, MON_EV_RERAISE
+.moer_fire:
+    xor r8d, r8d
+    mov r9d, 1
+    call mon_fire_exc_event
+.moer_done:
+    leave
+    ret
+END_FUNC mon_on_exc_raise
+
+;; ============================================================================
+;; mon_on_exc_handled(rdi = PyFrame*, esi = target_byte_off) -> void
+;; Fires protected EXCEPTION_HANDLED(code, target_byte_off, exc).
+;; ============================================================================
+global mon_on_exc_handled
+DEF_FUNC mon_on_exc_handled
+    mov rcx, [gs:ThreadState.current_exception]
+    test rcx, rcx
+    jz .moeh_done
+    mov rdi, [rdi + PyFrame.code]
+    mov edx, esi                ; target_byte_off
+    mov esi, MON_EV_EXCEPTION_HANDLED
+    xor r8d, r8d
+    mov r9d, 1
+    call mon_fire_exc_event
+.moeh_done:
+    leave
+    ret
+END_FUNC mon_on_exc_handled
+
+;; ============================================================================
+;; mon_on_exc_unwind(rdi = PyFrame*, rsi = disp_ip) -> void
+;; Fires protected PY_UNWIND(code, byte_offset, exc) on unhandled frame exit.
+;; ============================================================================
+global mon_on_exc_unwind
+DEF_FUNC mon_on_exc_unwind
+    mov rcx, [gs:ThreadState.current_exception]
+    test rcx, rcx
+    jz .moeu_done
+    mov rdi, [rdi + PyFrame.code]
+    lea rdx, [rdi + PyCodeObject.co_code]
+    sub rsi, rdx                ; byte_offset
+    mov edx, esi
+    mov esi, MON_EV_PY_UNWIND
+    xor r8d, r8d
+    mov r9d, 1
+    call mon_fire_exc_event
+.moeu_done:
+    leave
+    ret
+END_FUNC mon_on_exc_unwind
 
 ;; ============================================================================
 ;; monitoring_code_dealloc(rdi = PyCodeObject*) -> void

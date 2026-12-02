@@ -794,6 +794,7 @@ extern obj_decref
     ; This is a re-raise, so it adds no traceback entry -- the frame already
     ; recorded one where the exception was first raised.
     mov byte [r15 + ThreadState.tb_suppress_frame], 1
+    mov qword [r15 + ThreadState.mon_is_reraise], 1
     jmp eval_exception_unwind
 
 .ci1_unary_positive:

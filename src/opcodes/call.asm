@@ -268,6 +268,9 @@ DEF_FUNC op_call, CL_FRAME
     extern mon_on_call
     call mon_on_call
     ERR_M1_JUMP
+    test eax, eax
+    jnz .cl_no_mon_pre
+    mov qword [rbp - CL_MON_FN], 0
 .cl_no_mon_pre:
     ; Get tp_call from the callable's type
     mov rdi, [rbp - CL_CALLABLE]              ; callable
@@ -752,7 +755,11 @@ DEF_FUNC op_call_function_ex
     mov rdx, [rbp - CFX_FUNC]
     call mon_on_call            ; err: -1 checked below -> cleanup & unwind
     test eax, eax
-    jns .cfex_no_mon_pre
+    js .cfex_mon_err
+    jnz .cfex_no_mon_pre
+    mov qword [rbp - CFX_MON_ARG], 0
+    jmp .cfex_no_mon_pre
+.cfex_mon_err:
     mov qword [rbp - CFX_RESULT], 0
     mov qword [rbp - CFX_MON_ARG], 0
     jmp .cfex_cleanup

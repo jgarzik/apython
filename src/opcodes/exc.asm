@@ -690,6 +690,7 @@ DEF_FUNC_BARE op_raise_varargs
     call obj_decref
 .do_reraise_go:
     mov byte [r15 + ThreadState.tb_suppress_frame], 1
+    mov qword [r15 + ThreadState.mon_is_reraise], 1
     jmp eval_exception_unwind
 
 .raise_exc:
@@ -983,5 +984,6 @@ DEF_FUNC_BARE op_reraise
     ; block added a second entry for the same frame, pointing at the
     ; `except` line.
     mov byte [r15 + ThreadState.tb_suppress_frame], 1
+    mov qword [r15 + ThreadState.mon_is_reraise], 1
     jmp eval_exception_unwind
 END_FUNC op_reraise
