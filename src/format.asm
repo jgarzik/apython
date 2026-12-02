@@ -419,29 +419,27 @@ DEF_FUNC format_apply_spec, FS_FRAME
 .fs_unwrap_int:
     lea r15, [rel int_type]
     mov rdi, [rbp - FS_VALUE]
-    mov edx, TAG_PTR
     extern int_unwrap
     call int_unwrap
-    ; V_PACK on a SmallInt outside +-2^50 ALLOCATES, and FS_VALUE is a slot
-    ; this function neither owns nor releases: one boxed int leaked per
-    ; format() of such a subclass instance.  Note whether it boxed, and give
-    ; the box back once the body has been rendered.
+    ; val_from_i64 on an int64 outside immediate range ALLOCATES, and FS_VALUE
+    ; is a slot this function neither owns nor releases: one boxed int leaked
+    ; per format() of such a subclass instance.  Note whether it boxed, and
+    ; give the box back once the body has been rendered.
     ;
-    ; "It is a pointer now" does not say it boxed.  A value past int64 comes
-    ; out of int_unwrap as the GMP int the instance WRAPS, borrowed, and
-    ; V_PACK hands a pointer straight through -- so releasing it took a
-    ; reference from the instance on every format(), and the second one
-    ; freed its value.  Only a SmallInt can have been boxed; the tag is
-    ; parked in FS_OWNED across the pack, which clobbers its register.
-    mov [rbp - FS_OWNED], rdx
-    V_PACK rdi, rdx
-    mov [rbp - FS_VALUE], rdi
-    cmp qword [rbp - FS_OWNED], TAG_SMALLINT
-    mov qword [rbp - FS_OWNED], 0       ; mov leaves the flags alone
-    jne .fs_family_done         ; the wrapped GMP int: not ours
-    V_TEST_PTR rdi, rax
+    ; A GMP value comes out of int_unwrap as the wrapped PyIntObject* (borrowed)
+    ; and must NOT be marked FS_OWNED.
+    cmp edx, INT_KIND_I64
+    jne .fs_unwrap_gmp
+    extern val_from_i64
+    call val_from_i64
+    mov [rbp - FS_VALUE], rax
+    V_TEST_PTR rax, rcx
     ja .fs_family_done          ; still an immediate: nothing was allocated
-    mov [rbp - FS_OWNED], rdi
+    mov [rbp - FS_OWNED], rax
+    jmp .fs_family_done
+.fs_unwrap_gmp:
+    mov [rbp - FS_VALUE], rdi
+    mov qword [rbp - FS_OWNED], 0
 .fs_family_done:
 
     mov rcx, [rbp - FS_TYPE]

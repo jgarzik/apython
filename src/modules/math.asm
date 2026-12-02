@@ -612,14 +612,12 @@ DEF_FUNC math_%1, MRD_FRAME
     call int_is_integer
     test eax, eax
     jz %%try_dunder
-    ; int_unwrap rewrites the TAG as well as the payload -- it flattens a
-    ; bool and a compact heap int to TAG_SMALLINT -- so the tag it returns is
-    ; the one to use.  That is also what normalises math.floor(True) to 1 and
+    ; int_unwrap flattens bool, compact heap int and int subclass to
+    ; INT_KIND_I64 -- normalising math.floor(True) to 1 and
     ; math.floor(IntSubclass(5)) to a plain 5, as CPython does.
     mov rdi, [rbp - MRD_VAL]
-    V_UNPACK rdi, rdx
     call int_unwrap
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     je %%as_smallint
     mov rax, rdi                ; a GMP-backed int: our own reference
     INCREF rax
@@ -708,9 +706,8 @@ DEF_FUNC math_trunc, MTR_FRAME
     test eax, eax
     jz .mtr_dunder
     mov rdi, [rbp - MTR_VAL]
-    V_UNPACK rdi, rdx
     call int_unwrap
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     je .mtr_as_smallint
     mov rax, rdi
     INCREF rax
@@ -874,9 +871,8 @@ DEF_FUNC_LOCAL math_index, MIX_FRAME
     jz .mix_no
 
     mov rdi, [rbp - MIX_VAL]
-    V_UNPACK rdi, rdx
     call int_unwrap
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     je .mix_from_small
     mov rax, rdi
     INT_NEED_MPZ rax
@@ -2348,9 +2344,8 @@ DEF_FUNC math_ldexp, MLD_FRAME
     pop rdi
     test eax, eax
     jz .mld_exp_type
-    V_UNPACK rdi, rdx
     call int_unwrap
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     je .mld_have_exp
     ; A heap int that int_unwrap did not flatten is GMP-backed -- which does
     ; NOT mean it is large.  int.from_bytes promotes, and every arithmetic

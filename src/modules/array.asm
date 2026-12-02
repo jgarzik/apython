@@ -455,7 +455,6 @@ DEF_FUNC array_store_item, ASI_FRAME
     ; An integer typecode takes an index-like object, and refuses a float:
     ; CPython says "'float' object cannot be interpreted as an integer".
     mov rdi, rdx
-    V_UNPACK rdi, rdx
     call array_int_arg
     test edx, edx
     jz .asi_fail
@@ -776,9 +775,10 @@ asi_msgs:
 section .text
 
 ;; ============================================================================
-;; array_int_arg(rdi = payload, edx = tag)
+;; array_int_arg(rdi = Value)
 ;;   -> edx = 1 and rax = the value as an i64
 ;;      edx = 2 and rax = a BORROWED PyIntObject* wider than an i64
+;;      edx = 3 and rax = an OWNED PyIntObject* wider than an i64
 ;;      edx = 0 with an exception pending
 ;;
 ;; obj_as_index would do all of this, except that it refuses a value outside
@@ -789,16 +789,12 @@ section .text
 ;; protocol and words the TypeError.
 ;; ============================================================================
 DEF_FUNC_LOCAL array_int_arg
-    cmp edx, TAG_SMALLINT
-    je .aia_immediate
-    cmp edx, TAG_PTR
-    jne .aia_hand_over
     extern int_unwrap
     call int_unwrap
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     je .aia_immediate
-    mov rax, [rdi + PyObject.ob_type]
-    REQUIRE_INT_TYPE rax, rcx, .aia_hand_over
+    cmp edx, INT_KIND_GMP
+    jne .aia_hand_over
     push rdi
     push rdi
     extern int_fits_i64
@@ -826,13 +822,11 @@ DEF_FUNC_LOCAL array_int_arg
     ; Use obj_as_index_object so __index__ returning a >63-bit unsigned int
     ; (e.g. Intable(2**64 - 1) for 'L'/'Q') is handled via the wide path
     ; instead of overflowing signed ssize_t in obj_as_index.
-    V_PACK rdi, rdx
     extern obj_as_index_object
     call obj_as_index_object
     ERR_NULL .aia_failed
-    V_UNPACK rax, rdx
-    cmp edx, TAG_SMALLINT
-    je .aia_ho_imm
+    V_IS_INT rax, rdx
+    jae .aia_ho_imm
     push rax
     sub rsp, 8
     mov rdi, rax
@@ -860,6 +854,7 @@ DEF_FUNC_LOCAL array_int_arg
     leave
     ret
 .aia_ho_imm:
+    V_TO_I64 rax
     mov edx, 1
     leave
     ret

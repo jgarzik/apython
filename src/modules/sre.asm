@@ -125,22 +125,13 @@ DEF_FUNC sre_compile_func, SC_FRAME
     jge .code_done
     extern int_unwrap
     mov rdi, [r15 + rcx*8]
-    V_UNPACK rdi, rdx
     push rcx
     call int_unwrap            ; bool, a compact heap int and an int subclass
-                               ; all flatten to a value here
-    cmp edx, TAG_SMALLINT
+                               ; all flatten to INT_KIND_I64 here
+    cmp edx, INT_KIND_I64
     je .code_have_value
-    cmp edx, TAG_PTR
+    cmp edx, INT_KIND_GMP
     jne .code_type_error_pop
-    ; Still a pointer: a GMP-backed int is an integer too, and taking the tag
-    ; as the answer rejected one.
-    push rdi
-    extern int_is_integer
-    call int_is_integer
-    pop rdi
-    test eax, eax
-    jz .code_type_error_pop
     extern int_to_i64
     call int_to_i64
     mov rdi, rax

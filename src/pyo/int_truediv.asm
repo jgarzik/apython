@@ -85,7 +85,7 @@ DEF_FUNC int_true_divide, ITD_FRAME
     lea rdi, [rbp - ITD_R]
     call __gmpz_init wrt ..plt
 
-    cmp qword [rbp - ITD_LTAG], TAG_SMALLINT
+    cmp qword [rbp - ITD_LTAG], INT_KIND_I64
     jne .itd_a_heap
     lea rdi, [rbp - ITD_A]
     mov rsi, rbx
@@ -97,7 +97,7 @@ DEF_FUNC int_true_divide, ITD_FRAME
     lea rsi, [rbx + PyIntObject.mpz]
     call __gmpz_set wrt ..plt
 .itd_have_a:
-    cmp r13d, TAG_SMALLINT
+    cmp r13d, INT_KIND_I64
     jne .itd_b_heap
     lea rdi, [rbp - ITD_B]
     mov rsi, r12

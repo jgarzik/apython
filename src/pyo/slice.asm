@@ -336,13 +336,12 @@ DEF_FUNC_BARE pyobj_to_i64
     extern int_unwrap
     push rbp
     mov rbp, rsp
-    mov edx, TAG_PTR
     call int_unwrap
     pop rbp
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     je .smallint
-    mov rax, [rdi + PyObject.ob_type]
-    REQUIRE_INT_TYPE rax, rcx, .not_an_index
+    cmp edx, INT_KIND_GMP
+    jne .not_an_index
     ; GMP int: check if it fits in i64, clamp if not
     push rbp
     mov rbp, rsp

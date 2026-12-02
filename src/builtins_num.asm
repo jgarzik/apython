@@ -1079,23 +1079,23 @@ DEF_FUNC builtin_round_fn, RND_FRAME
 
 .rnd_one_arg:
     ; round(x) -> int.  int_unwrap flattens bool, compact heap ints and int
-    ; subclasses to (value, TAG_SMALLINT); a genuinely large int stays a
-    ; pointer and is returned as itself.
+    ; subclasses to (value, INT_KIND_I64); a genuinely large int stays a
+    ; PyIntObject* (INT_KIND_GMP); anything else stays as original Value (INT_KIND_NONE).
     extern int_unwrap
     mov rdi, [rdi]              ; args[0]
-    V_UNPACK rdi, rdx
     call int_unwrap
     mov [rbp - RND_X], rdi
     mov [rbp - RND_XTAG], rdx
 
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     je .rnd_int_identity
+    cmp edx, INT_KIND_GMP
+    je .rnd_one_bigint
 
     mov rdi, [rbp - RND_X]
-    mov esi, [rbp - RND_XTAG]
     call round_self_double      ; -> xmm0, eax = 1 when it was a float
     test eax, eax
-    jz .rnd_one_not_float
+    jz .rnd_one_dunder
 
     ; Round to nearest, ties to even -- what cvtsd2si was providing -- and
     ; hand the result to float_int, which knows about NaN, the infinities and
@@ -1109,14 +1109,9 @@ DEF_FUNC builtin_round_fn, RND_FRAME
     leave
     ret
 
-.rnd_one_not_float:
+.rnd_one_bigint:
     ; A heap int is its own answer (do not truncate through int_to_i64).
     mov rdi, [rbp - RND_X]
-    cmp qword [rbp - RND_XTAG], TAG_PTR
-    jne .rnd_one_dunder
-    lea rax, [rel int_type]
-    cmp [rdi + PyObject.ob_type], rax
-    jne .rnd_one_dunder
     INCREF rdi
     mov rax, rdi
     pop rbx
@@ -1134,8 +1129,6 @@ DEF_FUNC builtin_round_fn, RND_FRAME
     ; Anything else is asked for __round__, which is how round() works on a
     ; Decimal, a Fraction or any class that defines it.
     mov rdi, [rbp - RND_X]
-    mov edx, [rbp - RND_XTAG]
-    V_PACK rdi, rdx
     CSTRING rsi, "__round__"
     extern dunder_call_1
     call dunder_call_1
@@ -1152,25 +1145,20 @@ DEF_FUNC builtin_round_fn, RND_FRAME
     extern int_unwrap
     mov rbx, rdi                ; args array
     mov rdi, [rbx]
-    V_UNPACK rdi, rdx
     call int_unwrap
     mov [rbp - RND_X], rdi
     mov [rbp - RND_XTAG], rdx
 
     mov rdi, [rbx + 8]
-    V_UNPACK rdi, rdx           ; args[1]
     call int_unwrap
     mov rbx, rdi
     mov r8d, edx
 
     ; ndigits has to be an int, and one that fits: CPython clamps a huge one
     ; to the same "past every bound" answer the small ones reach.
-    cmp r8d, TAG_SMALLINT
+    cmp r8d, INT_KIND_I64
     je .rnd_nd_small
-    cmp r8d, TAG_PTR
-    jne .rnd_type_error
-    lea rax, [rel int_type]
-    cmp [rbx + PyObject.ob_type], rax
+    cmp r8d, INT_KIND_GMP
     jne .rnd_type_error
     mov rdi, rbx
     call int_fits_i64
@@ -1197,14 +1185,15 @@ DEF_FUNC builtin_round_fn, RND_FRAME
     mov [rbp - RND_ND], rbx
 
 .rnd_have_nd:
-    cmp qword [rbp - RND_XTAG], TAG_SMALLINT
+    cmp qword [rbp - RND_XTAG], INT_KIND_I64
     je .rnd_two_int
+    cmp qword [rbp - RND_XTAG], INT_KIND_GMP
+    je .rnd_two_bigint
 
     mov rdi, [rbp - RND_X]
-    mov esi, [rbp - RND_XTAG]
     call round_self_double
     test eax, eax
-    jz .rnd_two_not_float
+    jz .rnd_two_dunder
 
     ; float_round_ndigits takes the count in edi, saturated to a range where
     ; it is the sign that decides.
@@ -1226,31 +1215,22 @@ DEF_FUNC builtin_round_fn, RND_FRAME
     leave
     ret
 
-.rnd_two_not_float:
-    mov rdi, [rbp - RND_X]
-    cmp qword [rbp - RND_XTAG], TAG_PTR
-    jne .rnd_two_dunder
-    lea rax, [rel int_type]
-    cmp [rdi + PyObject.ob_type], rax
-    je .rnd_two_bigint
 .rnd_two_dunder:
     ; round(x, n) on anything else is __round__ with two arguments.  It used
     ; to be a flat TypeError, so round(Decimal(1), 2) could not work.
     mov rdi, [rbp - RND_X]
-    cmp qword [rbp - RND_XTAG], TAG_PTR
-    jne .rnd_type_error         ; an immediate has no __round__ of its own
+    V_TEST_PTR rdi, rax
+    ja .rnd_type_error          ; an immediate has no __round__ of its own
     mov rsi, [rbp - RND_ND]
     V_PACK_I64 rsi, rcx
     CSTRING rdx, "__round__"
     extern dunder_call_2
     call dunder_call_2
     ERR_PENDING .rnd_fail
-    V_UNPACK rax, rdx
-    test edx, edx
+    test rax, rax
     jz .rnd_type_error
     pop rbx
     leave
-    V_PACK rax, rdx
     ret
 
 .rnd_two_int:
@@ -1306,7 +1286,7 @@ DEF_FUNC builtin_round_fn, RND_FRAME
 END_FUNC builtin_round_fn
 
 ;; ============================================================================
-;; round_self_double(rdi = payload, esi = tag)
+;; round_self_double(rdi = Value)
 ;;   -> xmm0 = the double, eax = 1 when it is one; eax = 0 otherwise
 ;;
 ;; A float arrives three ways -- as an immediate, as a PyFloatObject, and as a
@@ -1315,11 +1295,10 @@ END_FUNC builtin_round_fn
 ;; ============================================================================
 DEF_FUNC_LOCAL round_self_double
     mov rax, rdi
-    mov edx, esi
-    cmp edx, TAG_FLOAT
-    je .rsd_raw
-    cmp edx, TAG_PTR
-    jne .rsd_no
+    V_IS_FLOAT rax, rcx
+    jbe .rsd_raw
+    V_TEST_PTR rax, rcx
+    ja .rsd_no
     lea rcx, [rel float_type]
     cmp [rax + PyObject.ob_type], rcx
     je .rsd_obj
@@ -1332,6 +1311,7 @@ DEF_FUNC_LOCAL round_self_double
     leave
     ret
 .rsd_raw:
+    V_TO_F64 rax
     movq xmm0, rax
     mov eax, 1
     leave

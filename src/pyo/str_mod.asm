@@ -427,16 +427,11 @@ DEF_FUNC str_mod_impl, SM_FRAME
 .sm_star_to_i64:
     push rcx
     mov rdi, rax
-    push rdi
-    push rdx
     V_PACK rdi, rdx
-    call int_is_integer
-    pop rdx
-    pop rdi
-    test eax, eax
+    call int_unwrap             ; rdi, edx: INT_KIND_I64 / INT_KIND_GMP / INT_KIND_NONE
+    test edx, edx
     jz .sm_star_bad
-    call int_unwrap             ; rdi, edx: a compact int flattens to a smallint
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     jne .sm_star_big
     mov rax, rdi
     pop rcx

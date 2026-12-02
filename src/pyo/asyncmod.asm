@@ -153,10 +153,9 @@ DEF_FUNC asyncio_sleep_func, 8            ; 1 pushes, so rsp is 16-aligned
 
     ; Get delay from args[0]
     mov rax, [rdi]             ; args[0]
-    V_UNPACK rax, rdx
 
     ; Normalize: int_unwrap flattens bool, compact heap ints and int
-    ; subclasses to (value, TAG_SMALLINT); floats pass through untouched.
+    ; subclasses to (value, INT_KIND_I64); floats pass through as Value.
     push rdi
     mov rdi, rax
     call int_unwrap
@@ -165,14 +164,17 @@ DEF_FUNC asyncio_sleep_func, 8            ; 1 pushes, so rsp is 16-aligned
 
     ; Convert to nanoseconds
     ; Supports: float (seconds), int (seconds)
-    cmp edx, TAG_FLOAT
-    je .as_float
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     je .as_int
+    test edx, edx
+    jnz .as_type_error
+    V_IS_FLOAT rax, rcx
+    jbe .as_float
     jmp .as_type_error
 
 .as_float:
-    ; payload = IEEE 754 double bits representing seconds
+    ; Value is an immediate float representing seconds
+    V_TO_F64 rax
     movq xmm0, rax
     ; Multiply by 1e9 to get nanoseconds
     movsd xmm1, [rel async_1e9]
@@ -395,10 +397,8 @@ DEF_FUNC asyncio_wait_for_func, WF_FRAME
     ; Convert timeout (args[1]) to nanoseconds
     pop rdi                    ; restore args
     mov rax, [rdi + 8]       ; args[1] payload
-    V_UNPACK rax, rdx       ; args[1]
-
     ; Normalize: int_unwrap flattens bool, compact heap ints and int
-    ; subclasses to (value, TAG_SMALLINT); floats pass through untouched.
+    ; subclasses to (value, INT_KIND_I64); floats pass through as Value.
     extern int_unwrap
     push rdi
     mov rdi, rax
@@ -406,13 +406,16 @@ DEF_FUNC asyncio_wait_for_func, WF_FRAME
     mov rax, rdi
     pop rdi
 
-    cmp edx, TAG_FLOAT
-    je .wf_float_timeout
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     je .wf_int_timeout
+    test edx, edx
+    jnz .wf_type_error
+    V_IS_FLOAT rax, rcx
+    jbe .wf_float_timeout
     jmp .wf_type_error
 
 .wf_float_timeout:
+    V_TO_F64 rax
     movq xmm0, rax
     movsd xmm1, [rel async_1e9]
     mulsd xmm0, xmm1

@@ -320,19 +320,17 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     mov esi, 10
     call int_from_cstr_base
     ERR_PENDING .int_fail_xlat
-    test edx, edx
+    test rax, rax
     jz .int_str_parse_error_x
-    push rax
-    push rdx
+    mov rbx, rax
     mov rdi, [rbp - BI_XLAT]
     test rdi, rdi
     jz .int_str_kept
     extern ap_free
     call ap_free
 .int_str_kept:
-    pop rdx
-    pop rax
-    jmp .int_ret
+    mov rax, rbx
+    jmp .int_ret_val
 
 .int_str_parse_error_x:
     mov rdi, [rbp - BI_XLAT]
@@ -371,16 +369,13 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     mov esi, 10
     call int_from_cstr_base
     ERR_PENDING .int_fail_buf
-    mov rbx, rax              ; save result payload
-    push rdx                  ; save result tag
-    mov rdi, [rsp + 8]       ; buffer ptr (under tag on stack)
+    mov rbx, rax              ; save result Value
+    pop rdi                   ; buffer ptr
     call ap_free
-    pop rdx                   ; restore result tag
-    add rsp, 8               ; pop buffer ptr
     mov rax, rbx
-    test edx, edx            ; check tag (not payload — SmallInt 0 is valid)
+    test rax, rax
     jz .int_str_parse_error
-    jmp .int_ret
+    jmp .int_ret_val
 
 .int_bytes_nul_error:
     pop rdi                   ; free temp buffer
@@ -436,16 +431,13 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     mov esi, 10
     call int_from_cstr_base
     ERR_PENDING .int_fail_buf
-    mov rbx, rax              ; save result payload
-    push rdx                  ; save result tag
-    mov rdi, [rsp + 8]       ; buffer ptr (under tag on stack)
+    mov rbx, rax              ; save result Value
+    pop rdi                   ; buffer ptr
     call ap_free
-    pop rdx                   ; restore result tag
-    add rsp, 8               ; pop buffer ptr
     mov rax, rbx
-    test edx, edx            ; check tag (not payload — SmallInt 0 is valid)
+    test rax, rax
     jz .int_str_parse_error
-    jmp .int_ret
+    jmp .int_ret_val
 
 .int_from_memoryview:
     ; int(memoryview) — copy the viewed bytes and parse.  A strided view has
@@ -478,16 +470,13 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     mov esi, 10
     call int_from_cstr_base
     ERR_PENDING .int_fail_buf
-    mov rbx, rax              ; save result payload
-    push rdx                  ; save result tag
-    mov rdi, [rsp + 8]       ; buffer ptr (under tag on stack)
+    mov rbx, rax              ; save result Value
+    pop rdi                   ; buffer ptr
     call ap_free
-    pop rdx                   ; restore result tag
-    add rsp, 8               ; pop buffer ptr
     mov rax, rbx
-    test edx, edx            ; check tag (not payload — SmallInt 0 is valid)
+    test rax, rax
     jz .int_str_parse_error
-    jmp .int_ret
+    jmp .int_ret_val
 
 .int_from_bool:
     lea rax, [rel bool_true]
@@ -1099,18 +1088,16 @@ BI_BASE_ARG equ 16
     mov rsi, [rbp - BI_NARGS]      ; base
     call int_from_cstr_base
     ERR_PENDING .int_fail_xlat
-    test edx, edx            ; check tag (not payload — SmallInt 0 is valid)
+    test rax, rax
     jz .int_base_str_parse_error_x
-    push rax
-    push rdx
+    mov rbx, rax
     mov rdi, [rbp - BI_XLAT]
     test rdi, rdi
     jz .int_base_str_kept
     call ap_free
 .int_base_str_kept:
-    pop rdx
-    pop rax
-    jmp .int_ret
+    mov rax, rbx
+    jmp .int_ret_val
 
 .int_base_str_parse_error_x:
     mov rdi, [rbp - BI_XLAT]
@@ -1160,16 +1147,13 @@ BI_BASE_ARG equ 16
     mov rsi, [rbp - BI_NARGS]      ; base
     call int_from_cstr_base
     ERR_PENDING .int_fail_buf
-    mov rbx, rax                   ; save result payload
-    push rdx                       ; save result tag
-    mov rdi, [rsp + 8]            ; buffer ptr (under tag on stack)
+    mov rbx, rax                   ; save result Value
+    pop rdi                        ; buffer ptr
     call ap_free
-    pop rdx                        ; restore result tag
-    add rsp, 8                    ; pop buffer ptr
     mov rax, rbx
-    test edx, edx                 ; check tag (not payload — SmallInt 0 is valid)
+    test rax, rax
     jz .int_base_parse_error
-    jmp .int_ret
+    jmp .int_ret_val
 
 .int_base_bytes_nul_error:
     pop rdi                   ; free temp buffer
@@ -1313,6 +1297,7 @@ BI_BASE_ARG equ 16
     ; Common epilogue: pack (rax=payload, edx=tag) into a native Value.
     ; rbx was pushed after sub rsp, BI_FRAME, so it's at rbp - BI_FRAME - 8
     V_PACK rax, rdx
+.int_ret_val:
     lea rsp, [rbp - BI_FRAME - 8]
     pop rbx
     leave

@@ -75,16 +75,11 @@ DEF_FUNC_BARE float_to_f64
     jnz .from_float_sub
     test rcx, TYPE_FLAG_INT_SUBCLASS
     jz .ret_zero
-    mov edx, TAG_PTR
     extern int_unwrap
     call int_unwrap
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     je .from_raw_i64
-    test rdi, rdi
-    jz .ret_zero
-    mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel int_type]
-    cmp rax, rcx
+    cmp edx, INT_KIND_GMP
     je .from_gmp_int
 
     ; Not a number - return 0.0
@@ -1934,12 +1929,11 @@ DEF_FUNC_LOCAL fc_wide_int
     ; so `I(2**60 + 1) == float(I(2**60 + 1))` came out True where the float
     ; has rounded and CPython says False.
     extern int_unwrap
-    mov edx, TAG_PTR
     call int_unwrap
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     je .fcw_flat                ; NOT necessarily inside +-2^50 -- see below
-    test rdi, rdi
-    jz .fcw_no
+    cmp edx, INT_KIND_GMP
+    jne .fcw_no
 .fcw_int:
     cmp qword [rdi + PyIntObject.compact], 0
     je .fcw_yes                 ; GMP-backed: always wider than a double
@@ -1998,7 +1992,6 @@ FIV_FRAME equ 96            ; + 1 push = 104... one more word to land right
 DEF_FUNC_LOCAL fc_int_vs_double, 104
     push rbx
     movsd [rbp - FIV_D], xmm0
-    mov edx, TAG_PTR
     call int_unwrap
     mov [rbp - FIV_TAG], rdx
     mov rbx, rdi
@@ -2022,7 +2015,7 @@ DEF_FUNC_LOCAL fc_int_vs_double, 104
     extern __gmpz_set_d
     call __gmpz_set_d wrt ..plt  ; truncates toward zero
 
-    cmp dword [rbp - FIV_TAG], TAG_SMALLINT
+    cmp dword [rbp - FIV_TAG], INT_KIND_I64
     je .fiv_int_immediate
     INT_NEED_MPZ rbx
     lea rdi, [rbx + PyIntObject.mpz]

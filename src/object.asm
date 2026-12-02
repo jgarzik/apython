@@ -618,14 +618,13 @@ oai_body:
     ja .oai_error
     ; An int subclass wraps an int inside a PyInstanceObject layout rather than
     ; extending PyIntObject, so unwrap the underlying integer value first.
-    mov edx, TAG_PTR
     extern int_unwrap
     call int_unwrap
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     je .oai_unwrapped_imm
-    mov rax, [rdi + PyObject.ob_type]
-    REQUIRE_INT_TYPE rax, rcx, .oai_try_dunder
-    jmp .oai_to_i64
+    cmp edx, INT_KIND_GMP
+    je .oai_to_i64
+    jmp .oai_try_dunder
 
 .oai_immediate:
     mov rax, rdi
@@ -660,9 +659,8 @@ oai_body:
     mov rcx, [rax + PyObject.ob_type]
     REQUIRE_INT_TYPE rcx, rsi, .oai_bad_index
     mov rdi, rax
-    mov edx, TAG_PTR
     call int_unwrap             ; __index__ may itself return an int subclass
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     je .oai_unwrapped_imm
     jmp .oai_to_i64
 .oai_dunder_imm:
@@ -766,13 +764,12 @@ DEF_FUNC obj_as_index_object, OAO_FRAME
     jae .oao_keep
     V_TEST_PTR rdi, rcx
     ja .oao_refuse
-    mov edx, TAG_PTR
     extern int_unwrap
     call int_unwrap             ; an int subclass wraps a real int
-    cmp edx, TAG_SMALLINT
+    cmp edx, INT_KIND_I64
     je .oao_unwrapped_imm
-    mov rax, [rdi + PyObject.ob_type]
-    REQUIRE_INT_TYPE rax, rcx, .oao_dunder
+    cmp edx, INT_KIND_GMP
+    jne .oao_dunder
     mov rax, rdi
     INCREF rax
     leave

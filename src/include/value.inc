@@ -83,6 +83,15 @@ extern val_pack_cold
 extern val_unpack_cold
 %endif
 
+; Return-kind constants for int_unwrap(rdi = Value) -> (rdi, edx):
+;   INT_KIND_NONE (0): not an integer; rdi is preserved as the original Value.
+;   INT_KIND_I64  (1): flattened int64_t in rdi (immediate, bool, compact heap int,
+;                      or int subclass wrapping one).
+;   INT_KIND_GMP  (2): GMP-backed PyIntObject* in rdi (compact == 0).
+INT_KIND_NONE equ 0
+INT_KIND_I64  equ 1
+INT_KIND_GMP  equ 2
+
 ; ==========================================================================
 ; CLASSIFICATION
 ; Each macro takes (value_reg, scratch_reg) and leaves flags set for the
