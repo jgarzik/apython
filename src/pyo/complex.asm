@@ -1277,7 +1277,7 @@ CRA_FRAME equ 32            ; + 0 pushes = 32
 DEF_FUNC_LOCAL complex_repr_append, CRA_FRAME
     mov [rbp - CRA_CUR], rdi
     mov rdi, rsi
-    mov edx, TAG_FLOAT          ; a raw part, not a float subclass instance
+    V_FROM_F64 rdi, rdx
     call float_repr             ; rax = PyStrObject*
     mov [rbp - CRA_STR], rax
     mov rdx, [rax + PyStrObject.ob_size]
@@ -1327,11 +1327,11 @@ DEF_FUNC complex_hash, CH_FRAME
     mov rax, [rdi + PyComplexObject.cval_imag]
     mov [rbp - CH_IMAG], rax
     mov rdi, [rdi + PyComplexObject.cval_real]
-    mov edx, TAG_FLOAT          ; raw parts, not float subclass instances
+    V_FROM_F64 rdi, rdx
     call float_hash
     mov rbx, rax
     mov rdi, [rbp - CH_IMAG]
-    mov edx, TAG_FLOAT
+    V_FROM_F64 rdi, rdx
     call float_hash
     mov ecx, 1000003
     imul rax, rcx

@@ -258,18 +258,14 @@ DEF_FUNC_BARE obj_dealloc
 END_FUNC obj_dealloc
 
 ;; ============================================================================
-;; obj_repr(rdi=value) -> PyObject* (string)
-;; Decodes the Value, then dispatches: int immediate → int_repr, pointer → tp_repr.
+;; obj_repr(rdi=Value) -> rax = PyStrObject* (or 0 on error)
+;; Dispatches: int immediate -> int_repr, float -> float_repr, pointer -> tp_repr.
 ;; ============================================================================
 DEF_FUNC obj_repr
-    V_UNPACK rdi, rsi
-
-    cmp esi, TAG_SMALLINT
-    je .smallint
-    cmp esi, TAG_FLOAT
-    je .float_tag
-
-    ; TAG_PTR: use tp_repr
+    V_IS_INT rdi, rax
+    jae .smallint
+    V_IS_FLOAT rdi, rax
+    jb .float_tag
     test rdi, rdi
     jz .null_obj
 
@@ -280,43 +276,17 @@ DEF_FUNC obj_repr
     test rax, rax
     jz .no_repr
 
-    ; tail-call tp_repr(obj, tag)
-    mov edx, esi               ; pass tag for tag-aware repr (e.g., int_repr)
+    ; tail-call tp_repr(rdi=Value)
     leave
     jmp rax
 
 .smallint:
-    ; rdi = raw int value — int_repr checks edx for TAG_SMALLINT
-    RET_TAG_SMALLINT
-    call int_repr             ; err: a small int has no digit limit to exceed
     leave
-    ret
+    jmp int_repr
 
 .float_tag:
-    ; rdi = raw double bits.  float_repr reads edx to tell these from a
-    ; float subclass instance, which reaches it as a pointer.
-    mov edx, TAG_FLOAT
-    call float_repr
     leave
-    ret
-
-.none_tag:
-    call none_repr
-    leave
-    ret
-
-.bool_tag:
-    test rdi, rdi
-    jz .bool_false_repr
-    lea rdi, [rel bool_true]
-    call bool_repr
-    leave
-    ret
-.bool_false_repr:
-    lea rdi, [rel bool_false]
-    call bool_repr
-    leave
-    ret
+    jmp float_repr
 
 .no_repr:
     ; Default repr for types with no tp_repr: "<typename object at 0x...>".
@@ -326,14 +296,11 @@ DEF_FUNC obj_repr
     mov rsi, rdi
     mov rdi, rax
     call obj_default_repr
-    mov edx, TAG_PTR
     leave
     ret
 
 .null_obj:
-    ; Return a NULL *Value*, not just a zero payload: callers test the tag,
-    ; and leaving edx stale made print() dereference the NULL.
-    RET_NULL
+    xor eax, eax
     leave
     ret
 END_FUNC obj_repr
@@ -542,23 +509,15 @@ DEF_FUNC obj_repr_address
 END_FUNC obj_repr_address
 
 ;; ============================================================================
-;; obj_str(rdi=value) -> PyObject* (string)
-;; Decodes the Value, then dispatches: int immediate → int_repr, pointer → tp_str
-;; falling back to tp_repr.
+;; obj_str(rdi=Value) -> rax = PyStrObject* (or 0 on error)
+;; Dispatches: int immediate -> int_repr, float -> float_repr, pointer -> tp_str
+;; falling back to obj_repr.
 ;; ============================================================================
 DEF_FUNC obj_str
-    V_UNPACK rdi, rsi
-    push rbx
-    push r12
-    mov rbx, rdi
-    mov r12, rsi               ; save tag
-
-    cmp esi, TAG_SMALLINT
-    je .smallint
-    cmp esi, TAG_FLOAT
-    je .float_tag
-
-    ; TAG_PTR path
+    V_IS_INT rdi, rax
+    jae .smallint
+    V_IS_FLOAT rdi, rax
+    jb .float_tag
     test rdi, rdi
     jz .fallback
 
@@ -570,67 +529,20 @@ DEF_FUNC obj_str
     test rax, rax
     jz .fallback
 
-    mov rdi, rbx
-    mov edx, r12d              ; tag for tp_str (e.g., int_repr checks edx)
-    call rax
-    pop r12
-    pop rbx
     leave
-    ret
+    jmp rax
 
 .smallint:
-    ; SmallInt: delegate to int_repr
-    mov rdi, rbx
-    RET_TAG_SMALLINT
-    call int_repr             ; err: a small int has no digit limit to exceed
-    pop r12
-    pop rbx
     leave
-    ret
+    jmp int_repr
 
 .float_tag:
-    ; rbx = raw double bits; see the note in obj_repr.
-    mov rdi, rbx
-    mov edx, TAG_FLOAT
-    call float_repr
-    pop r12
-    pop rbx
     leave
-    ret
-
-.none_tag:
-    call none_repr
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.bool_tag:
-    test rbx, rbx
-    jz .bool_false_str
-    lea rdi, [rel bool_true]
-    call bool_repr                 ; bool tp_str = bool_repr
-    pop r12
-    pop rbx
-    leave
-    ret
-.bool_false_str:
-    lea rdi, [rel bool_false]
-    call bool_repr
-    pop r12
-    pop rbx
-    leave
-    ret
+    jmp float_repr
 
 .fallback:
-    mov rdi, rbx
-    mov rsi, r12
-    V_PACK rdi, rsi
-    call obj_repr
-    pop r12
-    pop rbx
     leave
-    ret
+    jmp obj_repr
 END_FUNC obj_str
 ;; ============================================================================
 ;; obj_as_slice_index(rdi = payload, edx = tag) -> rax = the i64
@@ -2555,21 +2467,17 @@ DEF_FUNC_BARE object_hash
 END_FUNC object_hash
 
 ;; ============================================================================
-;; obj_hash(rdi=value) -> int64
-;; Decodes the Value, then dispatches: int immediate → int_hash_i64, pointer → tp_hash.
+;; obj_hash(rdi=Value) -> int64
+;; Dispatches: int immediate -> int_hash_i64, float -> float_hash, pointer -> tp_hash.
 ;; A hash is any int64, -1 included; -1 with an exception pending is a
 ;; __hash__ that raised, or an unhashable type.
 ;; Fails: -1
 ;; ============================================================================
 DEF_FUNC obj_hash
-    V_UNPACK rdi, rsi
-
-    cmp esi, TAG_SMALLINT
-    je .smallint_hash
-    cmp esi, TAG_FLOAT
-    je .float_hash
-
-    ; TAG_PTR path
+    V_IS_INT rdi, rax
+    jae .smallint_hash
+    V_IS_FLOAT rdi, rax
+    jb .float_hash
     test rdi, rdi
     jz .default_hash
 
@@ -2580,17 +2488,12 @@ DEF_FUNC obj_hash
     test rax, rax
     jz .default_hash
 
-    ; tp_hash(rdi=obj, edx=tag)
-    ; tp_hash implementations (int_hash) forward edx to int_unwrap, so the
-    ; tag MUST be supplied here -- leaving edx undefined makes int_unwrap
-    ; take a random branch and int_hash return the object address.
-    mov edx, esi
     leave
-    jmp rax                     ; the slot's contract is this function's own
+    jmp rax                     ; tp_hash(rdi=Value)
 
 .smallint_hash:
     ; Shared with int_hash / builtin_hash: sign(v) * (|v| mod 2^61-1).
-    ; All three must agree or dict and set lookups silently break.
+    V_TO_I64 rdi
     extern int_hash_i64
     leave
     jmp int_hash_i64
@@ -2598,22 +2501,8 @@ DEF_FUNC obj_hash
 .float_hash:
     ; Inline float: call float_hash for PEP-correct integer-float matching
     extern float_hash
-    mov edx, TAG_FLOAT
-    call float_hash
     leave
-    ret
-
-.bool_hash:
-    ; Hash of bool: 0 for False, 1 for True (matches Python int hash)
-    mov rax, rdi
-    leave
-    ret
-
-.none_hash:
-    ; Hash of None: constant (avoids -1 which is reserved error value)
-    mov eax, 0x48ae2ce5
-    leave
-    ret
+    jmp float_hash
 
 .default_hash:
     ; Default: hash is the object address
@@ -2672,12 +2561,6 @@ DEF_FUNC_BARE obj_is_true
     test rax, rax
     jz .check_seq_len
     mov rdi, rbx
-    ; nb_bool still takes (payload, tag): int_bool hands the pair straight to
-    ; int_unwrap, and without the tag it read whatever the caller had left in
-    ; edx.  When that happened to be TAG_SMALLINT it tested the POINTER,
-    ; which is never zero -- so bool() of a heap-boxed 0 was True, while
-    ; `not x` and `if x:` were right, because they go elsewhere.
-    mov edx, TAG_PTR
     call rax
     movsxd rax, eax             ; -1 with an exception pending goes up as it is
     add rsp, OIT_PAD

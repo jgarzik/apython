@@ -1858,7 +1858,6 @@ DEF_FUNC frozenset_dunder_hash
     cmp rsi, 1
     jne .fdh_error
     mov rdi, [rdi]
-    mov edx, TAG_PTR            ; tp_hash forwards edx to int_unwrap
     call frozenset_hash
     ; A hash does not fit an int immediate -- it is a full 64 bits, and
     ; adding v_int_bias to one lands in the float range.  int_from_i64 boxes

@@ -1107,11 +1107,9 @@ align 16
     shl rax, 3                  ; one Value per slot
     mov rdi, [rbx + rax]       ; arg Value
     call obj_str
-    ; obj_str returns (rax=payload, edx=tag)
-    mov r14, rax                ; r14 = result payload
-    mov r9, rdx                 ; r9 = result tag
+    mov r14, rax                ; r14 = result PyStrObject* (or 0 on error)
 
-    test r9d, r9d
+    test r14, r14
     jz .print_str_failed        ; obj_str raised; see below
 
     ; Heap string: get length from ob_size
@@ -1713,9 +1711,7 @@ DEF_FUNC builtin_repr
 
     mov rdi, [rdi]             ; args[0]
     call obj_repr
-    ; rdx = tag from obj_repr
     leave
-    V_PACK rax, rdx             ; builtins return one Value
     ret
 
 .repr_error:

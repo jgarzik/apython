@@ -202,6 +202,7 @@ DEF_FUNC builtin_str_fn, SB_FRAME
     mov rdi, [rbp - SB_OBJ]
 .str_call_obj_str:
     call obj_str
+    mov edx, TAG_PTR            ; temporary until type_call drops V_PACK
     leave
     ret
 

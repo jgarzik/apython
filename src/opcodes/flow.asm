@@ -406,8 +406,7 @@ DEF_FUNC op_format_value, FV_FRAME
     V_PACK rdi, rsi
     mov rsi, rax
     extern format_apply_spec
-    call format_apply_spec      ; err: .fv_conv_failed, by the tag at .fv_push
-    V_UNPACK rax, rdx
+    call format_apply_spec      ; err: .fv_conv_failed, tested at .fv_push
     jmp .fv_have_result
 
 .fv_conv_failed:
@@ -491,8 +490,8 @@ DEF_FUNC op_format_value, FV_FRAME
     call obj_repr
 
 .fv_have_result:
-    push rdx                   ; save result tag
-    push rax                   ; save result payload
+    push rax                   ; save result Value (PyStrObject* or 0)
+    sub rsp, 8                 ; keep 16-byte alignment across DECREF_VAL
 
     ; DECREF original value (tag-aware)
     mov rdi, [rbp - FV_VALUE]
@@ -507,17 +506,14 @@ DEF_FUNC op_format_value, FV_FRAME
     DECREF_VAL rdi, rsi
 
 .fv_push:
-    pop rax                    ; result payload
-    pop rdx                    ; result tag
+    add rsp, 8
+    pop rax                    ; result PyStrObject* (or 0)
     ; A NULL result means the conversion raised, and every arm now arrives
     ; here rather than leaving early, so the value and the spec are released
-    ; exactly once either way.  Pushing NULL instead left BUILD_STRING to
-    ; report "build_string expects str" over the top of the real exception --
-    ; which 3.12 makes reachable from `%` too, since its compiler rewrites
-    ; `"lit %r" % (x,)` into FORMAT_VALUE/BUILD_STRING.
-    test edx, edx
+    ; exactly once either way.
+    test rax, rax
     jz .fv_conv_failed
-    VPUSH_VAL rax, rdx
+    VPUSH rax
     leave
     DISPATCH
 END_FUNC op_format_value

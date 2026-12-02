@@ -227,16 +227,16 @@ DEF_FUNC_BARE fr_bump_last
 END_FUNC fr_bump_last
 
 ;; ============================================================================
-;; float_repr(rdi = raw double bits or PyFloatObject*, edx = tag) -> rax = PyStrObject*
+;; float_repr(rdi = Value: float immediate or PyFloatObject*) -> rax = PyStrObject*
 ;; Uses shortest representation that round-trips.
 ;; ============================================================================
 DEF_FUNC float_repr
-    ; A float subclass arrives as a pointer with its double inline, and only
-    ; the tag can say so: a subnormal's bit pattern is a small integer, which
-    ; is exactly what a pointer looks like.  Every caller supplies edx.
-    cmp edx, TAG_PTR
-    jne .fr_have_bits
+    V_TEST_PTR rdi, rax
+    ja .fr_imm
     mov rdi, [rdi + PyFloatObject.value]
+    jmp .fr_have_bits
+.fr_imm:
+    V_TO_F64 rdi
 .fr_have_bits:
     and rsp, -16              ; ensure 16-byte alignment for libc calls
     sub rsp, 176
@@ -528,11 +528,12 @@ DEF_FUNC float_hash, FH_FRAME
     push rbx
     push r12
     push r13
-    ; As float_repr: a subclass instance is a pointer, and the tag is the only
-    ; thing that distinguishes it from the bits of a subnormal.
-    cmp edx, TAG_PTR
-    jne .fh_have_bits
+    V_TEST_PTR rdi, rax
+    ja .fh_imm
     mov rdi, [rdi + PyFloatObject.value]
+    jmp .fh_have_bits
+.fh_imm:
+    V_TO_F64 rdi
 .fh_have_bits:
     movq xmm0, rdi
 

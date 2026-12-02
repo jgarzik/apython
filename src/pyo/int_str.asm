@@ -887,8 +887,8 @@ IR_SAVED  equ 16            ; rbp less the two callee-saved pushes
 IR_BUF    equ 32            ; 24-byte digit buffer, written backwards
 IR_FRAME  equ 32            ; the frame is built by hand
 DEF_FUNC_BARE int_repr
-    cmp edx, TAG_SMALLINT
-    je .smallint
+    V_IS_INT rdi, rax
+    jae .smallint_val
     ; Check if int subclass (TYPE_FLAG_INT_SUBCLASS) — extract int_value
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel int_type]
@@ -897,15 +897,9 @@ DEF_FUNC_BARE int_repr
     mov rax, [rax + PyTypeObject.tp_flags]
     test rax, TYPE_FLAG_INT_SUBCLASS
     jz .repr_gmp                 ; not int subclass → treat as GMP
-    ; Extract int_value from PyIntSubclassObject.  It is a Value, so its own
-    ; tag has to come out of it -- edx still describes the wrapper, which is
-    ; a pointer, so a wrapped small int fell into the GMP path and had its
-    ; encoded form dereferenced.  MyInt() with no argument wraps 0 and
-    ; printing it crashed.
     mov rdi, [rdi + PyIntSubclassObject.int_value]
-    V_UNPACK rdi, rdx
-    cmp edx, TAG_SMALLINT
-    je .smallint
+    V_IS_INT rdi, rax
+    jae .smallint_val
 .repr_gmp:
     ; GMP path
     push rbp
@@ -939,13 +933,14 @@ DEF_FUNC_BARE int_repr
     mov rdi, r12
     call ap_free               ; free C buffer
     mov rax, rbx               ; return str object
-    mov edx, TAG_PTR
     lea rsp, [rbp - IR_SAVED] ; undo the alignment, back to the two pushes
     pop r12
     pop rbx
     pop rbp
     ret
 
+.smallint_val:
+    V_TO_I64 rdi
 .smallint:
     ; Direct SmallInt repr: manual int-to-string, no GMP allocation
     push rbp

@@ -2348,7 +2348,7 @@ DEF_FUNC builtin_ascii_fn, AA_FRAME
     ; Get repr(obj)
     mov rdi, [rdi]            ; args[0]
     call obj_repr
-    test edx, edx
+    test rax, rax
     jz .aa_repr_failed        ; a raising __repr__, not a wrong arity
 
     ; Check if all chars are ASCII (fast path)

@@ -320,12 +320,13 @@ DEF_FUNC_BARE int_hash_i64
 END_FUNC int_hash_i64
 
 ;; ============================================================================
-;; int_hash(rdi: PyObject *self, edx: tag) -> int64
-;;
-;; NOTE: edx MUST hold the value's tag -- it is forwarded to int_unwrap.
+;; int_hash(rdi: Value) -> int64
 ;; ============================================================================
 DEF_FUNC_BARE int_hash
-    ; Unwrap int subclass instances
+    V_IS_INT rdi, rax
+    jae .smallint_val
+    ; Unwrap heap int / int subclass instances
+    mov edx, TAG_PTR
     call int_unwrap
     cmp edx, TAG_SMALLINT
     je .smallint
@@ -356,16 +357,21 @@ DEF_FUNC_BARE int_hash
     pop rbp
     ret
 
+.smallint_val:
+    V_TO_I64 rdi
 .smallint:
     jmp int_hash_i64
 END_FUNC int_hash
 
 ;; ============================================================================
-;; int_bool(PyObject *self) -> int (0 or 1)
+;; int_bool(rdi: Value) -> int (0 or 1)
 ;; SmallInt: decoded != 0. GMP: cmp_si(0) != 0.
 ;; ============================================================================
 DEF_FUNC_BARE int_bool
-    ; Unwrap int subclass instances
+    V_IS_INT rdi, rax
+    jae .smallint_val
+    ; Unwrap heap int / int subclass instances
+    mov edx, TAG_PTR
     call int_unwrap
     cmp edx, TAG_SMALLINT
     je .smallint
@@ -382,6 +388,8 @@ DEF_FUNC_BARE int_bool
     pop rbp
     ret
 
+.smallint_val:
+    V_TO_I64 rdi
 .smallint:
     test rdi, rdi
     setnz al

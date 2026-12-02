@@ -675,8 +675,6 @@ DEF_FUNC %1_dunder_%2
     mov rax, [rax + PyTypeObject.tp_%2]
     test rax, rax
     jz %%immediate
-    ; int_repr reads edx as the argument's tag, and this one is a pointer.
-    mov edx, TAG_PTR
     call rax
     leave
     ret
@@ -2208,7 +2206,6 @@ DEF_FUNC int_dunder_bool
     cmp rsi, 1
     jne .idb_bad
     mov rdi, [rdi]
-    V_UNPACK rdi, rdx
     extern int_bool
     call int_bool
     test eax, eax
@@ -2597,7 +2594,6 @@ DEF_FUNC %1_dunder_hash
     call dunder_require_self
     ERR_NULL require_self_refused       ; nothing is held yet
     mov rdi, rax
-    V_UNPACK rdi, rdx
     lea rax, [rel %1_type]
     mov rax, [rax + PyTypeObject.tp_hash]
     test rax, rax

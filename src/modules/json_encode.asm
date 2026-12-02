@@ -962,9 +962,8 @@ DEF_FUNC_LOCAL enc_write_float, EWF_FRAME
     ucomisd xmm0, [rel je_neg_inf]
     je .is_neginf
 
-    ; Normal finite float: float_repr(payload, tag)
+    ; Normal finite float: float_repr(Value)
     mov rdi, [rbp - EWF_VAL]
-    V_UNPACK rdi, rdx
     call float_repr
     ERR_NULL .fail
     mov [rbp - EWF_STR], rax
@@ -1191,7 +1190,6 @@ DEF_FUNC_LOCAL enc_write_obj, EWO_FRAME
 
 .do_int:
     mov rdi, [rbp - EWO_OBJ]
-    V_UNPACK rdi, rdx
     call int_repr
     ERR_NULL .fail
     mov [rbp - EWO_STR], rax
@@ -1533,7 +1531,6 @@ DEF_FUNC_LOCAL enc_write_dict_key, EWK_FRAME
     test rax, rax
     js .fail
     mov rdi, [rbp - EWK_KEY]
-    V_UNPACK rdi, rdx
     call int_repr
     ERR_NULL .fail
     mov [rbp - EWK_STR], rax

@@ -1808,8 +1808,9 @@ DEF_FUNC_LOCAL format_float_body, FFB_FRAME
     mov rax, [r12 - FS_PREC]
     test rax, rax
     jge .ffb_empty_with_prec
+    V_FROM_F64 rdi, rdx
     extern float_repr
-    call float_repr             ; rdi = the raw bits, still
+    call float_repr             ; rdi = float Value
     ; With `#` and no precision the point is kept even when repr did not need
     ; one: format(1e20, "#6") is '1.e+20' in CPython and repr alone gives
     ; '1e+20'.  It goes BEFORE the exponent, which is why this is an insert

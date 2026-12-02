@@ -1551,10 +1551,10 @@ DEF_FUNC proxy_repr, 8                  ; + 1 push = 16, 16-aligned
     mov rdi, rax
     call obj_repr
     push rax
-    push rdx
+    sub rsp, 8
     mov rdi, rbx
     call obj_decref
-    pop rdx
+    add rsp, 8
     pop rax
 .fail:
     pop rbx
