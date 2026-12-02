@@ -902,9 +902,9 @@ DEF_FUNC methods_init
 
     ADD_FN_N mn_rpartition, str_method_rpartition, 2, 2
 
-    ADD_FN_N mn_rsplit, str_method_rsplit, 1, 3
+    ADD_FN_NK mn_rsplit, str_method_rsplit, 1, 3
 
-    ADD_FN_NK mn_splitlines, str_method_splitlines, 1, 2
+    ADD_FN_N mn_splitlines, str_method_splitlines, 1, 2
 
     ADD_FN_N mn_expandtabs, str_method_expandtabs, 1, 2
 
@@ -1465,7 +1465,7 @@ DEF_FUNC methods_init
 
     ADD_FN_N mn_clear, dict_method_clear, 1, 1
 
-    ADD_FN_N mn_update, dict_method_update, 1, 2
+    ADD_FN_NK mn_update, dict_method_update, 1, 2
 
     ; dict() has no __init__ either; update() is the same operation.
     ADD_FN_N mn___init__, dict_method_update, 1, -1
@@ -1757,7 +1757,7 @@ DEF_FUNC methods_init
     lea rsi, [rel ref_dunder_new]
     call add_new_staticmethod
     extern ref_dunder_init
-    ADD_FN_N mn___init__, ref_dunder_init, 1, 3
+    ADD_FN_NK mn___init__, ref_dunder_init, 1, 3
     extern ref_dunder_call
     ADD_FN_N mn___call__, ref_dunder_call, 1, 1
     mov rdi, rbx
@@ -2311,7 +2311,7 @@ DEF_FUNC methods_init
     ADD_FN_NK mn_split, bytes_method_split, 1, 3
 
     extern bytes_method_rsplit
-    ADD_FN_N mn_rsplit, bytes_method_rsplit, 1, 3
+    ADD_FN_NK mn_rsplit, bytes_method_rsplit, 1, 3
 
     extern bytes_method_rfind
     ADD_FN_N mn_rfind, bytes_method_rfind, 2, 4
@@ -2369,7 +2369,7 @@ DEF_FUNC methods_init
     extern bytes_method_translate
     ADD_FN_N mn_translate, bytes_method_translate, 2, 3
     extern bytes_method_splitlines
-    ADD_FN_NK mn_splitlines, bytes_method_splitlines, 1, 2
+    ADD_FN_N mn_splitlines, bytes_method_splitlines, 1, 2
     extern bytes_method_removeprefix
     ADD_FN_N mn_removeprefix, bytes_method_removeprefix, 2, 2
     extern bytes_method_removesuffix
@@ -2457,7 +2457,7 @@ DEF_FUNC methods_init
     ADD_FN_N mn_replace, ba_shared_replace, 3, 4
     ADD_FN_NK mn_split, ba_shared_split, 1, 3
     extern ba_shared_rsplit
-    ADD_FN_N mn_rsplit, ba_shared_rsplit, 1, 3
+    ADD_FN_NK mn_rsplit, ba_shared_rsplit, 1, 3
     extern ba_shared_rfind
     ADD_FN_N mn_rfind, ba_shared_rfind, 2, 4
     extern ba_shared_index
@@ -2513,7 +2513,7 @@ DEF_FUNC methods_init
     extern ba_shared_translate
     ADD_FN_N mn_translate, ba_shared_translate, 2, 3
     extern ba_shared_splitlines
-    ADD_FN_NK mn_splitlines, ba_shared_splitlines, 1, 2
+    ADD_FN_N mn_splitlines, ba_shared_splitlines, 1, 2
     extern ba_shared_removeprefix
     ADD_FN_N mn_removeprefix, ba_shared_removeprefix, 2, 2
     extern ba_shared_removesuffix

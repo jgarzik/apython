@@ -477,9 +477,16 @@ DEF_FUNC set_builtin_arity, RBA_FRAME
     mov rdi, rax
 
     ; A fixed arity names the number; a range says "at most".
+    ; Decode negative max_args <= -2 as (-raw) - 2 (kwargs-enabled bounded max).
     mov rcx, [rbp - RBA_DESC]
     mov rax, [rcx + PyBuiltinObject.min_args]
-    cmp rax, [rcx + PyBuiltinObject.max_args]
+    mov rdx, [rcx + PyBuiltinObject.max_args]
+    cmp rdx, -2
+    jg .rba_max_raw
+    neg rdx
+    sub rdx, 2
+.rba_max_raw:
+    cmp rax, rdx
     jne .rba_range
     cmp qword [rbp - RBA_WANT], 0
     je .rba_none

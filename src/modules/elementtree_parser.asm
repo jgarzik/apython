@@ -3317,7 +3317,7 @@ DEF_FUNC et_init_parser_types, 8        ; + 1 push = 16, 16-aligned
     lea rsi, [rel etp_n_init]
     lea rdx, [rel tb_m_init]
     mov ecx, 1
-    mov r8d, -1
+    mov r8, -1
     call add_method_to_dict_checked
 
     mov rdi, rbx
@@ -3379,7 +3379,7 @@ DEF_FUNC et_init_parser_types, 8        ; + 1 push = 16, 16-aligned
     lea rsi, [rel etp_n_init]
     lea rdx, [rel xp_m_init]
     mov ecx, 1
-    mov r8d, -1
+    mov r8, -1
     call add_method_to_dict_checked
 
     mov rdi, rbx

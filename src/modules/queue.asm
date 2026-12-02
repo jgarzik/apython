@@ -940,21 +940,21 @@ DEF_FUNC queue_module_create, QMC_FRAME
     lea rsi, [rel sq_n_put]
     lea rdx, [rel sq_m_put]
     mov ecx, 1
-    mov r8d, 4
+    mov r8, -6                  ; max_args=4, accepts keywords (-(4+2))
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel sq_n_put_nowait]
     lea rdx, [rel sq_m_put_nowait]
     mov ecx, 1
-    mov r8d, 2
+    mov r8, -4                  ; max_args=2, accepts keywords (-(2+2))
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel sq_n_get]
     lea rdx, [rel sq_m_get]
     mov ecx, 1
-    mov r8d, 3
+    mov r8, -5                  ; max_args=3, accepts keywords (-(3+2))
     call add_method_to_dict_checked
 
     mov rdi, rbx

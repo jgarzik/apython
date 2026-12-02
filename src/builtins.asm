@@ -284,12 +284,17 @@ DEF_FUNC_BARE builtin_func_call
     cmp r8, rcx
     jl .bfc_too_few
 .bfc_no_min_check:
-    ; Check max_args (-1 = no check, -2 = accepts keywords, also no check)
+    ; Check max_args:
+    ;   >= 0 : positional max (rejects keywords)
+    ;   -1   : unlimited (accepts keywords)
+    ;   <= -2: positional max = (-max_args) - 2 (accepts keywords)
     mov rcx, [rdi + PyBuiltinObject.max_args]
     cmp rcx, -1
     je .bfc_no_max_check
-    cmp rcx, -2
-    je .bfc_no_max_check
+    jge .bfc_have_max
+    neg rcx
+    sub rcx, 2
+.bfc_have_max:
     cmp r8, rcx
     jg .bfc_too_many
 .bfc_no_max_check:
@@ -371,8 +376,10 @@ DEF_FUNC_BARE builtin_func_call
     mov rcx, [rbx + PyBuiltinObject.max_args]
     cmp rcx, -1
     je .bfc_bound_call
-    cmp rcx, -2
-    je .bfc_bound_call
+    jge .bfc_bound_have_max
+    neg rcx
+    sub rcx, 2
+.bfc_bound_have_max:
     cmp r8, rcx
     jg .bfc_bound_too_many
 .bfc_bound_call:
@@ -391,9 +398,9 @@ DEF_FUNC_BARE builtin_func_call
     xor eax, eax
     jmp .bfc_bound_cleanup
 .bfc_bound_too_many:
+    ; rcx already holds the decoded positional max_args from .bfc_bound_have_max.
     mov r12, rax
     mov rdi, rbx
-    mov rcx, [rbx + PyBuiltinObject.max_args]
     mov r9d, 1
     call .bfc_arity_helper
     xor eax, eax
@@ -447,7 +454,7 @@ DEF_FUNC_BARE builtin_func_call
     xor r9d, r9d                ; too few
     jmp .bfc_arity
 .bfc_too_many:
-    mov rcx, [rdi + PyBuiltinObject.max_args]
+    ; rcx already holds the decoded positional max_args from .bfc_have_max.
     mov r9d, 1
 .bfc_arity:
     mov qword [gs:ThreadState.kw_names_pending], 0
