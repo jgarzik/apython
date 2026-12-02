@@ -95,7 +95,7 @@ DEF_FUNC_BARE op_for_iter_range
 .fir_no_overflow:
     mov [rdi + PyRangeIterObject.it_current], rax
 
-    VPUSH_INT rdx, rax                  ; push value
+    VPUSH_INT rdx, rcx                  ; push value
     add rbx, 2                     ; skip CACHE
     DISPATCH
 

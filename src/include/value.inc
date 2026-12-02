@@ -173,8 +173,14 @@ INT_KIND_GMP  equ 2
 ; and call out only for out-of-range integers.
 ; ==========================================================================
 
-; int64 -> Value, boxing on overflow.  %2 must not be rax.
+; int64 -> Value, boxing on overflow.  %2 must not be rax or rdi.
 %macro V_PACK_I64 2             ; %1 = i64 in / Value out, %2 = scratch
+%ifidni %2, rax
+    %error "V_PACK_I64 scratch (%2) must not be rax"
+%endif
+%ifidni %2, rdi
+    %error "V_PACK_I64 scratch (%2) must not be rdi"
+%endif
     mov %2, %1
     sar %2, V_INT_SHIFT
     inc %2
