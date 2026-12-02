@@ -96,6 +96,7 @@ struc ThreadState
     .ts_jump_exc_dirty:   resq 1  ; non-zero if f_lineno unwound an except block
     .ts_jump_new_exc:     resq 1  ; new handled_exception (owned or 0) to install in eval_hook_thunk
     .ts_jump_pending:     resq 1  ; non-zero if f_lineno updated disp_ip for eval_hook_thunk
+    .mon_is_reraise:      resq 1  ; non-zero when eval_exception_unwind came from RERAISE/bare raise
     .coroutine_origin_depth: resq 1
     .asyncgen_firstiter_hook: resq 1
     .asyncgen_finalizer_hook: resq 1

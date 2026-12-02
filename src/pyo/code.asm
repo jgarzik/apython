@@ -146,6 +146,7 @@ DEF_FUNC code_new, CN_FRAME
     mov eax, [rbx + CodeSpec.firstlineno]
     mov [r12 + PyCodeObject.co_firstlineno], eax
     mov dword [r12 + PyCodeObject.co_quickened], 0
+    mov qword [r12 + PyCodeObject.co_monitoring], 0
 
     ; co_nlocals is DERIVED from the kinds, not taken from the spec: it is the
     ; number of CO_FAST_LOCAL slots, which is exactly len(co_varnames), and
@@ -333,6 +334,14 @@ DEF_FUNC code_dealloc, 8            ; 3 pushes, so rsp is 16-aligned
     jz .skip_exc
     call obj_decref
 .skip_exc:
+
+    ; Free PEP 669 per-code monitoring state if attached
+    cmp qword [rbx + PyCodeObject.co_monitoring], 0
+    je .skip_monitoring
+    mov rdi, rbx
+    extern monitoring_code_dealloc
+    call monitoring_code_dealloc
+.skip_monitoring:
 
     ; Free the code object itself
     mov rdi, rbx

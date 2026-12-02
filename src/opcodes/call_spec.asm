@@ -164,6 +164,8 @@ DEF_FUNC_BARE op_call_py_exact_args
     mov qword [r11 + PyFrame.gen_owner], 0
     mov dword [r11 + PyFrame.exc_depth], 0
     mov [r11 + PyFrame.nlocalsplus], r8d
+    mov dword [r11 + PyFrame.mon_last_line], -1
+    mov dword [r11 + PyFrame.mon_last_off], -1
 
     ; How the frame is entered, and what the resume has to undo: N+2 slots go,
     ; whichever of the two call shapes this was.

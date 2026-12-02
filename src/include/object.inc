@@ -408,7 +408,44 @@ struc PyCodeObject
     .co_firstlineno:    resd 1  ; +120: line of the `def`/module start
     .co_quickened:      resd 1  ; +124: 1 once code_quicken has run on co_code
     .co_linetable:      resq 1  ; +128: ptr to bytes (PEP 626 table) or NULL
-    .co_code:                   ; +136: bytecode (variable)
+    .co_monitoring:     resq 1  ; +136: PyCodeMonitoring* or NULL (PEP 669)
+    .co_code:                   ; +144: bytecode (variable)
+endstruc
+
+; PEP 669 per-code monitoring state (attached lazily to PyCodeObject.co_monitoring)
+MON_NUM_TOOLS            equ 6
+MON_NUM_LOCAL_EVENTS     equ 10
+MON_NUM_UNGROUPED_EVENTS equ 15
+MON_NUM_EVENTS           equ 17
+EVAL_HOOK_MONITOR_BIT    equ 4
+EVAL_HOOK_MONITOR        equ 16
+
+MON_EV_PY_START          equ 0
+MON_EV_PY_RESUME         equ 1
+MON_EV_PY_RETURN         equ 2
+MON_EV_PY_YIELD          equ 3
+MON_EV_CALL              equ 4
+MON_EV_LINE              equ 5
+MON_EV_INSTRUCTION       equ 6
+MON_EV_JUMP              equ 7
+MON_EV_BRANCH            equ 8
+MON_EV_STOP_ITERATION    equ 9
+MON_EV_RAISE             equ 10
+MON_EV_EXCEPTION_HANDLED equ 11
+MON_EV_PY_UNWIND         equ 12
+MON_EV_PY_THROW          equ 13
+MON_EV_RERAISE           equ 14
+MON_EV_C_RETURN          equ 15
+MON_EV_C_RAISE           equ 16
+
+struc PyCodeMonitoring
+    .local_tools:   resb 16     ; +0:  local_tools[0..9] = uint8 tool bitmask per local event
+    .restart_gen:   resq 1      ; +16: matches global mon_restart_gen
+    .dis_len:       resd 1      ; +24: instruction count (co_code_len >> 1)
+    .local_active:  resd 1      ; +28: 1 if counted in mon_local_active_count
+    .dis_line:      resq 1      ; +32: uint8[dis_len] or NULL (LINE disabled mask)
+    .dis_instr:     resq 1      ; +40: uint8[dis_len] or NULL (INSTRUCTION disabled mask)
+    .dis_other:     resq 1      ; +48: uint8[dis_len] or NULL (other local event disabled mask)
 endstruc
 
 ; The compiler self-modifies nothing, but the *interpreter* does: op_load_global
@@ -1726,7 +1763,9 @@ struc PyFrame
                             ;      with .disp_ip -- what the unwinder restores
                             ;      r13 from.  Written before it is read: the
                             ;      frame's first eval_frame entry stores it.
-    .localsplus:            ; +128: Value array (variable size)
+    .mon_last_line: resd 1  ; +128: PEP 669 last reported LINE (-1 = none/after RESUME)
+    .mon_last_off:  resd 1  ; +132: PEP 669 last byte offset (-1 = none)
+    .localsplus:            ; +136: Value array (variable size)
 endstruc
 
 FRAME_ENTRY_CALL   equ 0    ; entered by `call eval_frame`; left by `ret`

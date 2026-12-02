@@ -298,6 +298,8 @@ DEF_FUNC frame_new, 8            ; 5 pushes, so rsp is 16-aligned
     ; Set nlocalsplus and func_obj
     mov [r11 + PyFrame.nlocalsplus], r8d
     mov qword [r11 + PyFrame.func_obj], 0
+    mov dword [r11 + PyFrame.mon_last_line], -1
+    mov dword [r11 + PyFrame.mon_last_off], -1
 
     ; stack_base = &localsplus[nlocalsplus] (8 bytes/slot)
     lea rdi, [r11 + PyFrame.localsplus]
