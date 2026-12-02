@@ -314,7 +314,11 @@ END_FUNC op_load_attr_method_no_dict
 DEF_FUNC_BARE op_load_attr_method_with_values
     extern rt_threaded
     cmp byte [rel rt_threaded], 0
-    jne .lam_deopt
+%ifdef NO_THREADED_IC
+    jne .lam_deopt_mt
+%else
+    jne .lam_mt
+%endif
     ; ecx = arg (name_index << 1 | flag=1)
     ; VPEEK obj (don't pop -- stays as self if guards pass, or for deopt)
     VPEEK rdi
@@ -431,7 +435,104 @@ DEF_FUNC_BARE op_load_attr_method_with_values
     add rbx, 18
     DISPATCH
 
+%ifndef NO_THREADED_IC
+.lam_mt:
+    VPEEK rdi
+    V_TEST_PTR rdi, rax
+    ja .lam_deopt_mt
+
+    ; Step 1: check instance dict cannot shadow name under OBJ_LOCK inst (+ plain dict).
+    OBJ_LOCK rdi
+    mov rax, [rdi + PyObject.ob_type]
+    mov rax, [rax + PyTypeObject.tp_dictoffset]
+    test rax, rax
+    jz .lam_mt_unlock_inst
+    cmp rax, TP_DICT_AT_TAIL
+    je .lam_mt_unlock_inst_deopt
+    mov rax, [rdi + rax]
+    test rax, rax
+    jz .lam_mt_unlock_inst
+    extern dict_type
+    lea rdx, [rel dict_type]
+    cmp [rax + PyObject.ob_type], rdx
+    jne .lam_mt_unlock_inst_deopt
+    OBJ_LOCK rax
+    cmp qword [rax + PyDictObject.ob_size], 0
+    je .lam_mt_unlock_both
+
+    LOAD_CO_NAMES rdx
+    mov esi, ecx
+    shr esi, 1
+    mov rdx, [rdx + rsi*8]
+    mov r8, [rdx + PyStrObject.ob_hash]
+    cmp r8, -1
+    je .lam_mt_unlock_both_deopt
+    mov r11, [rax + PyDictObject.dk_indices]
+    test r11, r11
+    jz .lam_mt_unlock_both_deopt
+    mov r9, [rax + PyDictObject.capacity]
+    test r9, r9
+    jz .lam_mt_unlock_both_deopt
+    dec r9
+    mov rdx, r8
+    mov r10, r8
+    and r10, r9
+    mov r14d, 4
+.lam_mt_probe:
+    mov rsi, [r11 + r10*8]
+    cmp rsi, DICT_IX_EMPTY
+    je .lam_mt_unlock_both
+    cmp rsi, DICT_IX_DUMMY
+    je .lam_mt_probe_next
+    imul rsi, rsi, DICT_ENTRY_SIZE
+    add rsi, [rax + PyDictObject.entries]
+    cmp r8, [rsi + DictEntry.hash]
+    je .lam_mt_unlock_both_deopt
+.lam_mt_probe_next:
+    dec r14d
+    jz .lam_mt_unlock_both_deopt
+    DICT_PROBE_NEXT r10, rdx, r9
+    jmp .lam_mt_probe
+
+.lam_mt_unlock_both:
+    OBJ_UNLOCK rax
+.lam_mt_unlock_inst:
+    OBJ_UNLOCK rdi
+
+    ; Step 2: asymmetric-RCU guard + INCREF cached method (zero OBJ_LOCK held).
+    IC_READ_LOCK_VM
+    mov rax, [rdi + PyObject.ob_type]
+    mov rdx, [rax + PyTypeObject.tp_flags]
+    shr rdx, TYPE_VERSION_SHIFT
+    cmp edx, [rbx]
+    jne .lam_mt_rcu_deopt
+    mov rax, [rax + PyTypeObject.tp_dict]
+    mov rax, [rax + PyDictObject.dk_version]
+    cmp ax, word [rbx + 4]
+    jne .lam_mt_rcu_deopt
+    mov rax, [rbx + 6]
+    INCREF_OBJ_VM rax, rdx
+    IC_READ_UNLOCK_VM
+
+    mov rcx, [r13 - 8]
+    mov [r13 - 8], rax
+    VPUSH_PTR rcx
+    add rbx, 18
+    DISPATCH
+
+.lam_mt_rcu_deopt:
+    IC_READ_UNLOCK_VM
+    jmp .lam_deopt_mt
+.lam_mt_unlock_both_deopt:
+    OBJ_UNLOCK rax
+.lam_mt_unlock_inst_deopt:
+    OBJ_UNLOCK rdi
+    jmp .lam_deopt_mt
+%endif
+
 .lam_deopt:
+    mov dword [rbx], 0
+.lam_deopt_mt:
     ; Deopt into the generic handler with the argument ecx already
     ; holds.  Rewinding rbx by two and re-dispatching would drop a
     ; preceding EXTENDED_ARG, and both of these carry one as soon as
@@ -480,7 +581,11 @@ END_FUNC op_load_attr_method_with_values
 DEF_FUNC_BARE op_load_attr_instance_value
     extern rt_threaded
     cmp byte [rel rt_threaded], 0
-    jne .lai_deopt
+%ifdef NO_THREADED_IC
+    jne .lai_deopt_mt
+%else
+    jne .lai_mt
+%endif
     ; ecx is the oparg and MUST survive to .lai_deopt, which hands it to
     ; op_load_attr -- so nothing below touches rcx.  Getting that wrong is not
     ; a wrong answer, it is op_load_attr reading co_names out of bounds with a
@@ -553,7 +658,67 @@ DEF_FUNC_BARE op_load_attr_instance_value
     add rbx, 18                    ; skip 9 CACHE entries
     DISPATCH
 
+%ifndef NO_THREADED_IC
+.lai_mt:
+    VPEEK rdi
+    V_TEST_PTR rdi, rax
+    ja .lai_deopt_mt
+
+    ; OBJ_LOCK inst pins ob_type and inst_dict against concurrent __class__/__dict__ swaps.
+    OBJ_LOCK rdi
+    mov rax, [rdi + PyObject.ob_type]
+    mov rdx, [rax + PyTypeObject.tp_flags]
+    shr rdx, TYPE_VERSION_SHIFT
+    cmp edx, dword [rbx]
+    jne .lai_mt_unlock_inst_deopt
+
+    LOAD_INST_DICT rsi, rdi, .lai_mt_unlock_inst_deopt
+    test rsi, rsi
+    jz .lai_mt_unlock_inst_deopt
+    extern dict_type
+    lea rax, [rel dict_type]
+    cmp [rsi + PyObject.ob_type], rax
+    jne .lai_mt_unlock_inst_deopt
+
+    ; Lock order: non-dict instance -> plain dict (strictly leaf, deadlock-free).
+    OBJ_LOCK rsi
+    movzx r8d, word [rbx + 4]
+    cmp r8, [rsi + PyDictObject.dk_nentries]
+    jae .lai_mt_unlock_both_deopt
+    mov rdx, [rsi + PyDictObject.entries]
+    imul r8, r8, DICT_ENTRY_SIZE
+    add rdx, r8
+    mov r9d, ecx
+    shr r9d, 1
+    shl r9d, 3
+    LOAD_CO_NAMES r10
+    mov r9, [r10 + r9]
+    cmp r9, [rdx + DictEntry.key]
+    jne .lai_mt_unlock_both_deopt
+    mov rax, [rdx + DictEntry.value]
+    test rax, rax
+    jz .lai_mt_unlock_both_deopt
+
+    INCREF_V_VM rax, rdx
+    OBJ_UNLOCK rsi
+    OBJ_UNLOCK rdi
+
+    CLEAR_ATTR_ERROR_PENDING_VM
+    mov [r13 - 8], rax
+    DECREF_V_LEAF rdi, rdx
+    add rbx, 18
+    DISPATCH
+
+.lai_mt_unlock_both_deopt:
+    OBJ_UNLOCK rsi
+.lai_mt_unlock_inst_deopt:
+    OBJ_UNLOCK rdi
+    jmp .lai_deopt_mt
+%endif
+
 .lai_deopt:
+    mov dword [rbx], 0
+.lai_deopt_mt:
     ; Deopt into the generic handler with the argument ecx still holds.
     ; Rewinding rbx cannot be done here: LOAD_ATTR's arg is
     ; (name index << 1 | flag) and carries an EXTENDED_ARG as soon as a module
@@ -609,7 +774,11 @@ LAP_FRAME  equ 56               ; a handler is entered with rsp 16-aligned, so
 DEF_FUNC op_load_attr_property, LAP_FRAME
     extern rt_threaded
     cmp byte [rel rt_threaded], 0
-    jne .lap_deopt
+%ifdef NO_THREADED_IC
+    jne .lap_deopt_mt
+%else
+    jne .lap_mt
+%endif
     ; ecx is the oparg and must survive to .lap_deopt, which hands it to
     ; op_load_attr, so nothing before the last guard touches rcx.
     VPEEK rdi                       ; the object; not popped until it is a hit
@@ -659,6 +828,7 @@ DEF_FUNC op_load_attr_property, LAP_FRAME
     mov [rbp - LAP_FN], rsi
     INCREF_OBJ_VM rsi, rdx
 
+.lap_after_incref:
     ; The frame, built here rather than by frame_new -- the code object, its
     ; two size fields and the getter's globals are all in hand, and the one
     ; argument is the object.  Same shape as op_call_py_exact_args's, and off the
@@ -786,7 +956,49 @@ DEF_FUNC op_load_attr_property, LAP_FRAME
     mov r8d, [rax + PyCodeObject.co_nlocalsplus]    ; caller-saved
     jmp .lap_frame_ready
 
+%ifndef NO_THREADED_IC
+.lap_mt:
+    VPEEK rdi
+    V_TEST_PTR rdi, rax
+    ja .lap_deopt_mt
+
+    IC_READ_LOCK_VM
+    mov rax, [rdi + PyObject.ob_type]
+    mov rdx, [rax + PyTypeObject.tp_flags]
+    shr rdx, TYPE_VERSION_SHIFT
+    cmp edx, dword [rbx]
+    jne .lap_mt_rcu_deopt
+
+    mov rsi, [rbx + 4]
+    lea rax, [rel func_type]
+    cmp [rsi + PyObject.ob_type], rax
+    jne .lap_mt_rcu_deopt
+    mov rax, [rsi + PyFuncObject.func_code]
+    cmp dword [rax + PyCodeObject.co_argcount], 1
+    jne .lap_mt_rcu_deopt
+    cmp dword [rax + PyCodeObject.co_kwonlyargcount], 0
+    jne .lap_mt_rcu_deopt
+    test dword [rax + PyCodeObject.co_flags], \
+         CO_VARARGS | CO_VARKEYWORDS | CO_GENERATOR | CO_COROUTINE | \
+         CO_ASYNC_GENERATOR
+    jnz .lap_mt_rcu_deopt
+    INCREF_OBJ_VM rsi, rdx
+    IC_READ_UNLOCK_VM
+
+    PUBLISH_FRAME
+    mov [rbp - LAP_OBJ], rdi
+    mov [rbp - LAP_ARG], rcx
+    mov [rbp - LAP_FN], rsi
+    jmp .lap_after_incref
+
+.lap_mt_rcu_deopt:
+    IC_READ_UNLOCK_VM
+    jmp .lap_deopt_mt
+%endif
+
 .lap_deopt:
+    mov dword [rbx], 0
+.lap_deopt_mt:
     ; LOAD_ATTR's arg is (name index << 1 | flag) and carries an EXTENDED_ARG
     ; as soon as a module has enough names, so this jumps with ecx rather than
     ; rewinding rbx.  Nothing has been popped.
@@ -834,7 +1046,11 @@ END_FUNC op_load_attr_property
 DEF_FUNC_BARE op_store_attr_instance_value
     extern rt_threaded
     cmp byte [rel rt_threaded], 0
-    jne .sai_deopt
+%ifdef NO_THREADED_IC
+    jne .sai_deopt_mt
+%else
+    jne .sai_mt
+%endif
     ; ecx is the oparg and must survive to .sai_deopt, so nothing before it
     ; touches rcx.  Stack: ... value, obj -- obj on top.
     mov rdi, [r13 - 8]              ; the object
@@ -910,7 +1126,87 @@ DEF_FUNC_BARE op_store_attr_instance_value
     add rbx, 8                      ; skip 4 CACHE entries
     DISPATCH
 
+%ifndef NO_THREADED_IC
+.sai_mt:
+    mov rdi, [r13 - 8]
+    V_TEST_PTR rdi, rax
+    ja .sai_deopt_mt
+
+    OBJ_LOCK rdi
+    mov rax, [rdi + PyObject.ob_type]
+    mov rdx, [rax + PyTypeObject.tp_flags]
+    shr rdx, TYPE_VERSION_SHIFT
+    cmp edx, dword [rbx]
+    jne .sai_mt_unlock_inst_deopt
+
+    LOAD_INST_DICT rsi, rdi, .sai_mt_unlock_inst_deopt
+    test rsi, rsi
+    jz .sai_mt_unlock_inst_deopt
+    extern dict_type
+    lea rax, [rel dict_type]
+    cmp [rsi + PyObject.ob_type], rax
+    jne .sai_mt_unlock_inst_deopt
+
+    OBJ_LOCK rsi
+    movzx r8d, word [rbx + 4]
+    cmp r8, [rsi + PyDictObject.dk_nentries]
+    jae .sai_mt_unlock_both_deopt
+    mov rdx, [rsi + PyDictObject.entries]
+    imul r8, r8, DICT_ENTRY_SIZE
+    add rdx, r8
+    mov r9d, ecx
+    shl r9d, 3
+    LOAD_CO_NAMES r10
+    mov r9, [r10 + r9]
+    cmp r9, [rdx + DictEntry.key]
+    jne .sai_mt_unlock_both_deopt
+    cmp qword [rdx + DictEntry.value], 0
+    je .sai_mt_unlock_both_deopt
+
+    cmp qword [rsi - GC_HEAD_SIZE + PyGC_Head.gc_next], 0
+    jne .sai_mt_tracked
+    mov rax, [r13 - 16]
+    V_TEST_PTR rax, r9
+    jbe .sai_mt_unlock_both_deopt
+.sai_mt_tracked:
+    mov r8, [r13 - 16]
+    mov rax, [rdx + DictEntry.value]
+    mov [rdx + DictEntry.value], r8
+    mov r10d, [rsi + PyDictObject.dk_flags]
+    OBJ_UNLOCK rsi
+    OBJ_UNLOCK rdi
+
+    sub r13, 16
+    test r10d, r10d
+    jnz .sai_mt_quiesce
+.sai_mt_decref:
+    mov r14, rdi
+    DECREF_V_LEAF rax, rcx
+    DECREF_V_LEAF r14, rcx
+    add rbx, 8
+    DISPATCH
+
+.sai_mt_quiesce:
+    ; Rare: instance __dict__ was also used as an IC-shared globals dict.
+    PUBLISH_FRAME
+    push rax
+    push rdi                        ; 2 pushes = 16-aligned
+    extern ic_read_quiesce
+    call ic_read_quiesce
+    pop rdi
+    pop rax
+    jmp .sai_mt_decref
+
+.sai_mt_unlock_both_deopt:
+    OBJ_UNLOCK rsi
+.sai_mt_unlock_inst_deopt:
+    OBJ_UNLOCK rdi
+    jmp .sai_deopt_mt
+%endif
+
 .sai_deopt:
+    mov dword [rbx], 0
+.sai_deopt_mt:
     ; STORE_ATTR's arg is a name index and carries an EXTENDED_ARG as soon as a
     ; module has enough names, so the deopt jumps with ecx rather than
     ; rewinding rbx.  Nothing has been popped.
@@ -954,7 +1250,11 @@ END_FUNC op_store_attr_instance_value
 DEF_FUNC_BARE op_store_attr_slot
     extern rt_threaded
     cmp byte [rel rt_threaded], 0
-    jne .sas_deopt
+%ifdef NO_THREADED_IC
+    jne .sas_deopt_mt
+%else
+    jne .sas_mt
+%endif
     ; ecx is the oparg and must survive to .sas_deopt, which hands it to
     ; op_store_attr -- so nothing below touches rcx until the last guard has
     ; passed.  Stack: ... value, obj -- obj on top.
@@ -985,7 +1285,41 @@ DEF_FUNC_BARE op_store_attr_slot
     add rbx, 8                      ; skip 4 CACHE entries
     DISPATCH
 
+%ifndef NO_THREADED_IC
+.sas_mt:
+    mov rdi, [r13 - 8]
+    V_TEST_PTR rdi, rax
+    ja .sas_deopt_mt
+
+    OBJ_LOCK rdi
+    mov rax, [rdi + PyObject.ob_type]
+    mov rdx, [rax + PyTypeObject.tp_flags]
+    shr rdx, TYPE_VERSION_SHIFT
+    cmp edx, dword [rbx]
+    jne .sas_mt_unlock_deopt
+
+    movsx rdx, word [rbx + 4]
+    SLOT_ADDR rsi, rdi, rdx
+    mov r8, [r13 - 16]
+    mov rax, [rsi]
+    mov [rsi], r8
+    OBJ_UNLOCK rdi
+
+    sub r13, 16
+    mov r14, rdi
+    DECREF_V_LEAF rax, rcx
+    DECREF_V_LEAF r14, rcx
+    add rbx, 8
+    DISPATCH
+
+.sas_mt_unlock_deopt:
+    OBJ_UNLOCK rdi
+    jmp .sas_deopt_mt
+%endif
+
 .sas_deopt:
+    mov dword [rbx], 0
+.sas_deopt_mt:
     ; As 240's: STORE_ATTR's arg carries an EXTENDED_ARG as soon as a module
     ; has enough names, so the deopt jumps with ecx rather than rewinding rbx.
     ; Nothing has been popped.

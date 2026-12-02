@@ -780,7 +780,11 @@ END_FUNC op_store_subscr_list_int_s1
 DEF_FUNC_BARE op_load_attr_instance_value_s1
     extern rt_threaded
     cmp byte [rel rt_threaded], 0
-    jne .lai_s1_deopt
+%ifdef NO_THREADED_IC
+    jne .lai_s1_deopt_mt
+%else
+    jne .lai_s1_mt
+%endif
     mov rdi, r14
     V_TEST_PTR rdi, rax
     ja .lai_s1_deopt
@@ -815,6 +819,7 @@ DEF_FUNC_BARE op_load_attr_instance_value_s1
 
     CLEAR_ATTR_ERROR_PENDING_VM
     INCREF_V_VM rax, rdx
+.lai_s1_finish:
     mov r14, rax                    ; attr -> cached TOS
     mov edx, [rdi + PyObject.ob_tid]
     cmp edx, [r15 + ThreadState.ts_tid]
@@ -823,6 +828,58 @@ DEF_FUNC_BARE op_load_attr_instance_value_s1
     jz .lai_s1_zero
     add rbx, 18
     DISPATCH_S1
+
+%ifndef NO_THREADED_IC
+.lai_s1_mt:
+    mov rdi, r14
+    V_TEST_PTR rdi, rax
+    ja .lai_s1_deopt_mt
+
+    OBJ_LOCK rdi
+    mov rax, [rdi + PyObject.ob_type]
+    mov rdx, [rax + PyTypeObject.tp_flags]
+    shr rdx, TYPE_VERSION_SHIFT
+    cmp edx, dword [rbx]
+    jne .lai_s1_mt_unlock_inst_deopt
+
+    LOAD_INST_DICT rsi, rdi, .lai_s1_mt_unlock_inst_deopt
+    test rsi, rsi
+    jz .lai_s1_mt_unlock_inst_deopt
+    extern dict_type
+    lea rax, [rel dict_type]
+    cmp [rsi + PyObject.ob_type], rax
+    jne .lai_s1_mt_unlock_inst_deopt
+
+    OBJ_LOCK rsi
+    movzx r8d, word [rbx + 4]
+    cmp r8, [rsi + PyDictObject.dk_nentries]
+    jae .lai_s1_mt_unlock_both_deopt
+    mov rdx, [rsi + PyDictObject.entries]
+    imul r8, r8, DICT_ENTRY_SIZE
+    add rdx, r8
+    mov r9d, ecx
+    shr r9d, 1
+    shl r9d, 3
+    LOAD_CO_NAMES r10
+    mov r9, [r10 + r9]
+    cmp r9, [rdx + DictEntry.key]
+    jne .lai_s1_mt_unlock_both_deopt
+    mov rax, [rdx + DictEntry.value]
+    test rax, rax
+    jz .lai_s1_mt_unlock_both_deopt
+
+    INCREF_V_VM rax, rdx
+    OBJ_UNLOCK rsi
+    OBJ_UNLOCK rdi
+    CLEAR_ATTR_ERROR_PENDING_VM
+    jmp .lai_s1_finish
+
+.lai_s1_mt_unlock_both_deopt:
+    OBJ_UNLOCK rsi
+.lai_s1_mt_unlock_inst_deopt:
+    OBJ_UNLOCK rdi
+    jmp .lai_s1_deopt_mt
+%endif
 
 .lai_s1_zero:
     VPUSH r14
@@ -847,6 +904,8 @@ DEF_FUNC_BARE op_load_attr_instance_value_s1
     DISPATCH_S1
 
 .lai_s1_deopt:
+    mov dword [rbx], 0
+.lai_s1_deopt_mt:
     VPUSH r14
     mov byte [rbx - 2], 106
     jmp op_load_attr

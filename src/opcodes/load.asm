@@ -63,7 +63,8 @@ LA_OWNMRO    equ 72   ; the attribute came from the CLASS's own MRO
 LA_FROMMETA  equ 80   ; type_getattr_meta's out-parameter
 LA_FROMINST  equ 88   ; instance_getattr_where's: the INSTANCE dict answered
 LA_SAVE      equ 96   ; scratch Value across DECREF calls
-LA_FRAME     equ 104  ; + 0 pushes (8 mod 16: handler entered aligned)
+LA_PRE_VER   equ 104  ; tp_version snapshot captured before lookup (MT IC install)
+LA_FRAME     equ 120  ; + 0 pushes (8 mod 16: handler entered aligned)
 
 ; op_load_super_attr frame layout (DEF_FUNC op_load_super_attr, LSA_FRAME)
 LSA_SELF     equ 8
@@ -571,9 +572,12 @@ DEF_FUNC op_load_attr, LA_FRAME
     jmp .la_got_attr
 
 .la_is_ptr:
-    ; Look up attribute
-    ; Check if obj's type has tp_getattr
+    ; Look up attribute; snapshot pre-lookup tp_version so MT IC installs can
+    ; verify no type_setattr occurred between lookup and CACHE publication.
     mov rax, [rdi + PyObject.ob_type]
+    mov rdx, [rax + PyTypeObject.tp_flags]
+    shr rdx, TYPE_VERSION_SHIFT
+    mov [rbp - LA_PRE_VER], rdx
     mov rax, [rax + PyTypeObject.tp_getattr]
     test rax, rax
     jz .la_try_dict
@@ -965,7 +969,11 @@ DEF_FUNC op_load_attr, LA_FRAME
 .la_ic_name_free:
     extern rt_threaded
     cmp byte [rel rt_threaded], 0
+%ifdef NO_THREADED_IC
     jne .la_simple_push
+%else
+    jne .la_ic_inst_mt
+%endif
 
     mov rdi, [rbp - LA_OBJ]
     LOAD_INST_DICT rsi, rdi, .la_simple_push
@@ -997,7 +1005,85 @@ DEF_FUNC op_load_attr, LA_FRAME
     shr rcx, TYPE_VERSION_SHIFT
     mov dword [rbx], ecx           ; CACHE[+0] = the type's version
     mov byte [rbx - 2], OP_LOAD_ATTR_INSTANCE_VALUE
-    ; fall through
+    jmp .la_simple_push
+
+%ifndef NO_THREADED_IC
+.la_ic_inst_mt:
+    ; Pin plain instance dict under OBJ_LOCK inst, then look up index+key
+    ; atomically via dict_get_with_index.
+    mov rdi, [rbp - LA_OBJ]
+    OBJ_LOCK rdi
+    LOAD_INST_DICT rsi, rdi, .la_ic_inst_mt_unlock
+    test rsi, rsi
+    jz .la_ic_inst_mt_unlock
+    extern dict_type
+    lea rax, [rel dict_type]
+    cmp [rsi + PyObject.ob_type], rax
+    jne .la_ic_inst_mt_unlock
+    INCREF_OBJ_VM rsi, rdx
+    OBJ_UNLOCK rdi
+
+    ; rsi = pinned plain dict; save it in LA_SAVE across dict_get_with_index.
+    mov [rbp - LA_SAVE], rsi
+    mov rdi, rsi
+    mov rsi, [rbp - LA_NAME]
+    extern dict_get_with_index
+    call dict_get_with_index       ; rax=val(owned), rdx=idx, rcx=stored key
+    test rax, rax
+    jz .la_ic_inst_mt_miss
+    ; Check index <= 0xFFFF and key pointer identity; release lookup value.
+    xor r8d, r8d                   ; r8d = 1 if cacheable
+    cmp rdx, 0xFFFF
+    ja .la_ic_inst_mt_drop_val
+    cmp rcx, [rbp - LA_NAME]
+    jne .la_ic_inst_mt_drop_val
+    mov r8d, 1
+.la_ic_inst_mt_drop_val:
+    push rdx                       ; save dense index
+    push r8                        ; save cacheable flag (2 pushes = 16-aligned)
+    mov rdi, rax
+    DECREF_V_VM rdi, rcx
+    mov rdi, [rbp - LA_SAVE]
+    call obj_decref
+    pop r8
+    pop rdx
+    test r8d, r8d
+    jz .la_simple_push
+
+    ; Verify tp_version is unchanged since pre-lookup snapshot.
+    mov rcx, [rbp - LA_TAGTYPE]
+    mov rcx, [rcx + PyTypeObject.tp_flags]
+    shr rcx, TYPE_VERSION_SHIFT
+    test ecx, ecx
+    jz .la_simple_push
+    cmp rcx, [rbp - LA_PRE_VER]
+    jne .la_simple_push
+
+    extern ic_spec_lock
+    RT_LOCK ic_spec_lock
+    cmp dword [rbx], 0
+    jne .la_ic_inst_mt_spec_unlock ; already published in MT: keep immutable
+    mov word [rbx + 4], dx         ; CACHE[+4] = dense index
+    mov dword [rbx], ecx           ; CACHE[+0] = type version
+    mov byte [rbx - 2], OP_LOAD_ATTR_INSTANCE_VALUE
+.la_ic_inst_mt_spec_unlock:
+    RT_UNLOCK ic_spec_lock
+    jmp .la_simple_push
+
+.la_ic_inst_mt_miss:
+    cmp rdx, -2
+    je .la_ic_inst_mt_err
+    mov rdi, [rbp - LA_SAVE]
+    call obj_decref
+    jmp .la_simple_push
+.la_ic_inst_mt_err:
+    mov rdi, [rbp - LA_SAVE]
+    call obj_decref
+    jmp .la_propagate
+.la_ic_inst_mt_unlock:
+    OBJ_UNLOCK rdi
+    jmp .la_simple_push
+%endif
 
 .la_simple_push:
     mov rax, [rbp - LA_ATTR]
@@ -1162,15 +1248,32 @@ DEF_FUNC op_load_attr, LA_FRAME
     RT_UNLOCK_GATED ic_spec_lock
     jmp .la_method_push
 .la_ic_with_values:
+%ifdef NO_THREADED_IC
     extern rt_threaded
     cmp byte [rel rt_threaded], 0
     jne .la_method_push
+%else
+    ; Verify tp_version is unchanged since pre-lookup snapshot so a concurrent
+    ; type_setattr cannot pair a new version with a displaced descriptor.
+    cmp rax, [rbp - LA_PRE_VER]
+    jne .la_method_push
+%endif
+    extern ic_spec_lock
+    RT_LOCK_GATED ic_spec_lock
+    extern rt_threaded
+    cmp byte [rel rt_threaded], 0
+    je .la_ic_wv_write
+    cmp dword [rbx], 0
+    jne .la_ic_wv_unlock           ; already published in MT: keep immutable
+.la_ic_wv_write:
     mov [rbx], eax                 ; CACHE[+0] = type version
     mov rax, [rbp - LA_ATTR]
     mov [rbx + 6], rax             ; CACHE[+6] = descr (8 bytes unaligned)
     mov rdx, [rdx + PyDictObject.dk_version]
     mov word [rbx + 4], dx         ; CACHE[+4] = dk_version (low 16 bits)
     mov byte [rbx - 2], OP_LOAD_ATTR_METHOD_WITH_VALUES
+.la_ic_wv_unlock:
+    RT_UNLOCK_GATED ic_spec_lock
 
 .la_method_push:
     ; It's a function -> method call pattern
@@ -1282,9 +1385,11 @@ DEF_FUNC op_load_attr, LA_FRAME
     jmp .la_done
 
 .la_property_run:
+%ifdef NO_THREADED_IC
     extern rt_threaded
     cmp byte [rel rt_threaded], 0
     jne .la_prop_call
+%endif
     ; === IC: try to specialize as LOAD_ATTR_PROPERTY (242) ===
     ;
     ; This is where a @property is actually run, and until now it was the only
@@ -1364,12 +1469,26 @@ DEF_FUNC op_load_attr, LA_FRAME
     ; Install BEFORE the getter runs: the getter is arbitrary Python and may
     ; rewrite the very class this cached, and a version stamped after it would
     ; be the new one against a getter read before it.
-    mov [rbx + 4], rax             ; CACHE[+4] = the getter
     mov rcx, [rbp - LA_TAGTYPE]
     mov rcx, [rcx + PyTypeObject.tp_flags]
     shr rcx, TYPE_VERSION_SHIFT
+    test ecx, ecx
+    jz .la_prop_call
+    cmp rcx, [rbp - LA_PRE_VER]
+    jne .la_prop_call
+    extern ic_spec_lock
+    RT_LOCK_GATED ic_spec_lock
+    extern rt_threaded
+    cmp byte [rel rt_threaded], 0
+    je .la_prop_ic_write
+    cmp dword [rbx], 0
+    jne .la_prop_ic_unlock         ; already published in MT: keep immutable
+.la_prop_ic_write:
+    mov [rbx + 4], rax             ; CACHE[+4] = the getter
     mov dword [rbx], ecx           ; CACHE[+0] = the type's version
     mov byte [rbx - 2], OP_LOAD_ATTR_PROPERTY
+.la_prop_ic_unlock:
+    RT_UNLOCK_GATED ic_spec_lock
 
 .la_prop_call:
     ; Call property_descr_get(property, obj)
