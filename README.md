@@ -30,11 +30,12 @@ system, cycle-collecting garbage collector, regex engine, and `io_uring`/epoll
 async event loop, the interpreter is built directly in assembly to eliminate
 interpreter overhead and keep hot paths tight on x86-64 hardware.
 
-On current measurements (2026-11-30, `1f1dbe35`), apython runs roughly
-**1.3x–1.5x faster than CPython 3.12.9** on macro (**1.30x**) and core
-(**1.54x**) benchmarks (up to **~2.1x** on numeric and indexing suites) and
-passes **93.2%** of CPython 3.12.9's mission-scope matched test suite
-(**39,482 / 42,362**; **91.1%** of the full denominator, **39,531 / 43,385**).
+On current measurements (2026-12-02), apython runs roughly
+**1.6x–1.8x faster than CPython 3.12.9** on macro (**1.59x**) and core
+(**1.79x**) benchmarks (up to **~2.4x–5x** on numeric, indexing, and loop
+suites) and passes **93.2%** of CPython 3.12.9's mission-scope matched test
+suite (**39,482 / 42,362**; **91.1%** of the full denominator,
+**39,531 / 43,385**).
 See [ROADMAP.md](ROADMAP.md) for live numbers, per-suite breakdowns, and
 remaining gaps.
 

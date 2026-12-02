@@ -27,8 +27,8 @@ against the full measured denominator (**91.12%**; files 28,563/31,320, packages
 The unit, CPython, source, curated CPython-source and stdlib gates pass
 (`make check`, `make check-cpython`, `make check-source`,
 `make check-cpython-source`, `make check-stdlib`, `make EXC_STRICT=1`).
-Against pinned CPython 3.12.9, the core benchmark suite measured **1.54x**
-CPython and the macro suite **1.30x**.
+Against pinned CPython 3.12.9, the core benchmark suite measured **1.79x**
+CPython and the macro suite **1.59x**.
 
 ### How to re-measure
 
@@ -190,11 +190,10 @@ rows are owed.  Ratios are apython speed over CPython's.
   (`s_getitem_w` 0.33x) because nothing remembers the last code-point
   position; `split` 0.65-0.75x, `join` with a separator 0.60x, decode 0.71x.
 - **Big integers:** `i_big` 0.40x, `i_huge` 0.33x, parse 0.79x.
-- **Allocation:** `c_new_plain` 0.78x, `c_new_slots` 0.79x.
-- **Lists:** `l_append` 0.54x and `c_append` 0.44x, `l_pop_front` 0.42x,
-  `l_from_str` 0.40x, `l_insert_front` 0.56x.
-- **Dicts and sets:** `d_setdefault` 0.54x, `d_comp_str` 0.55x,
-  `st_from_str` 0.56x, construction from another container 0.65-0.75x.
+- **Lists:** `l_append` 0.85x and `c_append` 0.75x, `l_pop_front` 0.53x,
+  `l_from_str` 0.56x, `l_insert_front` 0.64x.
+- **Dicts and sets:** `d_setdefault` 0.73x, `d_update` 0.33x,
+  `st_from_str` 0.42x, `st_update` 0.43x.
 - **Float parse** 0.56x; `rfind`/`rindex` are still O(n*m).
 
 ## Open defects

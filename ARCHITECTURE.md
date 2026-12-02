@@ -151,7 +151,13 @@ for `Fails:` docblocks, `ERR_*` macros, and `check_raise_wall`).
 `tests/raise_leak_floor.txt`, and `tests/align_probe.py` walks the
 disassembled CFG of every `STT_FUNC` symbol to verify SysV 16-byte `rsp`
 alignment (`0` misaligned `@plt`/indirect calls allowed; internal calls
-ratcheted in `tests/align_floor.txt`).
+ratcheted in `tests/align_floor.txt`, with `;; ABI: preserve` helpers
+auto-discovered from `src/`). Internal frameless (`;; ABI: leaf`) and
+register-preserving (`;; ABI: preserve`) calling conventions are verified
+statically by `check_abi_contracts` in `src/compiler/lint.py`. Hot container
+mutators expose steal-on-success entry points (`list_append_steal`,
+`dict_set_steal_v`, `dict_set_steal_kv`, `set_add_steal`) that consume owned
+stack/iterator references on `0` and leave ownership with the caller on `-1`.
 
 ### Type Slot Failure Contracts
 

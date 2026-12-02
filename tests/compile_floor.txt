@@ -631,6 +631,7 @@ test_oserror_layout
 test_oserror
 test_oserror_subclass_errno
 test_os_write_buffer
+test_ownership_steal
 test_path_arg_refusals
 test_pending_exception
 test_pep646
