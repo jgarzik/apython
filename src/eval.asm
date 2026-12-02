@@ -7,7 +7,6 @@
 %include "opcodes.inc"
 
 ; External opcode handlers (defined in opcodes_*.asm files)
-extern eval_hook_mask
 extern op_pop_top
 extern op_push_null
 extern op_return_value
@@ -184,18 +183,7 @@ eval_no_frame_msg: db "exception raised outside the interpreter loop", 0
 ; `addr % 8 == 6`: recursion_depth's per-call `inc qword` was a misaligned
 ; read-modify-write and c_recursion_depth straddled a cache line.  Costs
 ; nothing to say so.
-align 8
-global recursion_limit
-; recursion_depth and c_recursion_depth are per thread, in ThreadState; the
-; LIMIT is the interpreter's, as CPython's is.  c_recursion_depth is the depth
-; of C-level container recursion -- comparing or hashing a structure that
-; reaches itself.  Separate from recursion_depth because a non-local exit
-; discards those C frames without unwinding them, so it is reset by
-; eval_exception_unwind rather than balanced, exactly as repr_depth is.
-; CPython's default.  apython's frames are cheaper -- about 320 machine-stack
-; bytes each against an 8 MB rlimit -- but matching CPython is what programs
-; and tests expect, and sys.setrecursionlimit() can raise it.
-recursion_limit: dq 1000
+; recursion_limit lives in the read-mostly hot-globals cache line below.
 extern op_push_exc_info
 extern op_pop_except
 extern op_check_exc_match
@@ -1416,10 +1404,15 @@ op_load_assertion_error:
     DISPATCH
 
 ;; ============================================================================
-;; Opcode dispatch table (256 entries, section .data for potential patching)
+;; Read-mostly hot interpreter globals (co-located on one 64-byte cache line)
+;;
+;; Every opcode dispatch, inline cache, OBJ_LOCK fast path, and call/frame
+;; entry reads one or more of these words, and none is written during normal
+;; execution.  Packing them on one dedicated 64B line keeps all five resident
+;; in a single L1D line with zero false sharing against writable globals.
 ;; ============================================================================
 section .data
-align 8
+align 64
 
 ; What DISPATCH jumps through.  Normally the real table; `-t` and
 ; sys.settrace point it at opcode_trace_table instead, which is how a hook
@@ -1428,6 +1421,28 @@ align 8
 global opcode_dispatch_table
 opcode_dispatch_table: dq opcode_table
 
+; Bits 0 and 1 select -t and sys.settrace. Bits 2 and 3 select fault snapshots
+; for installed signal handlers and the native watchdog respectively.
+global eval_hook_mask
+eval_hook_mask:        dq 0
+
+; Default recursion limit (1000).  sys.getrecursionlimit() / setrecursionlimit()
+; read and write this.
+global recursion_limit
+recursion_limit:       dq 1000
+
+; Global builtins dict pointer (read by inline frame creation).
+global builtins_dict_global
+builtins_dict_global:  dq 0
+
+; 0 while only the main thread has ever touched Python; flipped to 1 once
+; (irreversibly for the process, reset in a forked child) before the first
+; worker thread or foreign callback closure is admitted.
+global rt_threaded
+rt_threaded:           db 0
+                       times 31 db 0   ; pad read-mostly line to 64 bytes
+
+align 64
 ; 256 identical entries: the thunk reads the opcode out of rax, so it does not
 ; need one entry per opcode to know which it is.
 global opcode_trace_table

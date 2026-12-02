@@ -40,15 +40,10 @@ ARCH_GET_GS     equ 0x1004
 SYS_gettid_sync equ 186
 TSTATE_ALLOC_SZ equ (ThreadState_size + 63) & ~63
 
+extern rt_threaded
+
 section .data
 align 64
-; 0 while only the main thread has ever touched Python; flipped to 1 once
-; (irreversibly for the process, reset in a forked child) before the first
-; worker thread or foreign callback closure is admitted.
-global rt_threaded
-rt_threaded:    db 0
-                times 63 db 0
-
 ; Monotonic compact owner thread ID allocator.  Main thread starts at 1;
 ; 0 is reserved for immortal objects and 0xFFFFFFFF for merged objects.
 global rt_next_tid

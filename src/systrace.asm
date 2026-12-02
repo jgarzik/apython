@@ -80,15 +80,12 @@ extern opcode_table
 ; eval_hook_mask and the dispatch table it selects stay global: DISPATCH reads
 ; one table for every thread.
 
+extern eval_hook_mask
+
 section .data
 align 64
 systrace_lock:   dd 0
 align 8
-
-; Bits 0 and 1 select -t and sys.settrace. Bits 2 and 3 select fault snapshots
-; for installed signal handlers and the native watchdog respectively.
-global eval_hook_mask
-eval_hook_mask:  dq 0
 
 ; Number of threads with an active trace function.  Because the dispatch
 ; table is process-wide, bit 1 of eval_hook_mask stays set while any thread
