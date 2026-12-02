@@ -106,11 +106,9 @@ DEF_FUNC str_mod_impl, SM_FRAME
     mov [rbp-SM_ISBYTES], rdx
     mov [rbp-SM_NORAISE], rcx
     BINOP_REQUIRE_LEFT str_type, TYPE_FLAG_STR_SUBCLASS, 1
-    V_UNPACK rdi, rdx           ; left  Value -> (payload, tag)
-    V_UNPACK rsi, rcx           ; right Value -> (payload, tag)
     ; Stack layout:
     ; [rbp-SM_FMT]     = fmt string
-    ; [rbp-SM_ARGS]    = args (single value or tuple)
+    ; [rbp-SM_ARGS]    = args (single Value or tuple)
     ; [rbp-SM_BUF]     = heap buffer ptr
     ; [rbp-SM_CAP]     = buffer capacity
     ; [rbp-SM_ISTUPLE] = is_tuple (bool)
@@ -126,16 +124,14 @@ DEF_FUNC str_mod_impl, SM_FRAME
     mov qword [rbp-SM_SPECOBJ], 0   ; what the error exit gives back, when
     mov qword [rbp-SM_OWNVAL], 0    ; a directive was part way through
     mov [rbp-SM_FMT], rdi      ; fmt
-    mov [rbp-SM_ARGS], rsi     ; args
-    mov [rbp-SM_ATAG], rcx     ; args tag
+    mov [rbp-SM_ARGS], rsi     ; args (Value)
 
     ; Determine if args is a tuple
-    ; rcx = right_tag (args tag) from op_binary_op caller
     mov qword [rbp-SM_ISTUPLE], 0  ; is_tuple = false
     mov qword [rbp-SM_ISMAP], 0
     mov qword [rbp-SM_NARGS], 1   ; nargs = 1 (single value)
-    cmp ecx, TAG_PTR
-    jne .sm_not_tuple           ; non-heap → single value (SmallInt/Float/Bool/None)
+    V_TEST_PTR rsi, rcx
+    ja .sm_not_tuple            ; non-heap → single value (SmallInt/Float/Bool/None)
     ; A mapping is addressed by key, so it has no argument count to check.
     ; CPython's test is PyMapping_Check -- anything with an mp_subscript --
     ; and not just a dict, which is why `"ab" % [1, 2]` is 'ab' there and was
@@ -427,7 +423,6 @@ DEF_FUNC str_mod_impl, SM_FRAME
 .sm_star_to_i64:
     push rcx
     mov rdi, rax
-    V_PACK rdi, rdx
     call int_unwrap             ; rdi, edx: INT_KIND_I64 / INT_KIND_GMP / INT_KIND_NONE
     test edx, edx
     jz .sm_star_bad
@@ -552,13 +547,11 @@ DEF_FUNC str_mod_impl, SM_FRAME
     mov rax, [rbp-SM_SPECST]
     cmp rax, rcx
     jne .sm_spec_general        ; flags, a width or a precision: not bare
-    call .sm_get_arg            ; rax/edx = the argument, r15 advanced
-    cmp edx, TAG_SMALLINT
-    je .sm_bare_d_ok
-    cmp edx, TAG_PTR
-    jne .sm_bare_d_decline
-    test rax, rax
-    jz .sm_bare_d_decline
+    call .sm_get_arg            ; rax = Value, r15 advanced
+    V_IS_INT rax, rdx
+    jae .sm_bare_d_ok
+    V_TEST_PTR rax, rdx
+    ja .sm_bare_d_decline
     mov rcx, [rax + PyObject.ob_type]
     lea r8, [rel int_type]
     cmp rcx, r8
@@ -568,8 +561,6 @@ DEF_FUNC str_mod_impl, SM_FRAME
     inc rcx                     ; past the conversion character
     push rcx                    ; .sm_copy_str pops the input position
     mov rdi, rax
-    mov rsi, rdx
-    V_PACK rdi, rsi
     call obj_str                ; int.__str__ = int_repr
     jmp .sm_copy_str
 .sm_bare_d_decline:
@@ -606,10 +597,7 @@ DEF_FUNC str_mod_impl, SM_FRAME
     ; Get next arg
     push rcx
     call .sm_get_arg
-    ; rax = arg payload, rdx = arg tag
     mov rdi, rax
-    mov rsi, rdx               ; tag for obj_str
-    V_PACK rdi, rsi
     call obj_str
     ; rax = str result
     jmp .sm_copy_str
@@ -617,12 +605,9 @@ DEF_FUNC str_mod_impl, SM_FRAME
 .sm_int:
     push rcx
     call .sm_get_arg
-    ; If TAG_BOOL, convert to TAG_SMALLINT so we get "0"/"1" not "False"/"True"
-    ; If TAG_PTR pointing to bool_type, extract 0/1 as SmallInt
-    cmp edx, TAG_PTR
-    jne .sm_int_go
-    test rax, rax
-    jz .sm_int_go
+    ; If bool singleton, convert to int immediate 0/1 so we get "0"/"1" not "False"/"True"
+    V_TEST_PTR rax, rdx
+    ja .sm_int_go
     mov rcx, [rax + PyObject.ob_type]
     extern bool_type
     lea r8, [rel bool_type]
@@ -633,20 +618,11 @@ DEF_FUNC str_mod_impl, SM_FRAME
     lea rcx, [rel bool_true]
     xor edi, edi
     cmp rax, rcx
-    setne dil                  ; wait, True=1 so sete
-    xor edi, edi
-    cmp rax, rcx
     sete dil                   ; rdi = 1 if True, 0 if False
     mov rax, rdi
-    mov edx, TAG_SMALLINT
-    jmp .sm_int_go
-.sm_int_from_bool:
-    ; TAG_BOOL payload is 0 or 1
-    mov edx, TAG_SMALLINT
+    V_PACK_I64 rax, rdx
 .sm_int_go:
     mov rdi, rax
-    mov rsi, rdx               ; tag for obj_str (64-bit)
-    V_PACK rdi, rsi
     call obj_str               ; int.__str__ = int_repr
     jmp .sm_copy_str
 
@@ -654,8 +630,6 @@ DEF_FUNC str_mod_impl, SM_FRAME
     push rcx
     call .sm_get_arg
     mov rdi, rax
-    mov rsi, rdx               ; tag for obj_repr (64-bit)
-    V_PACK rdi, rsi
     call obj_repr
     jmp .sm_copy_str
 
@@ -663,12 +637,9 @@ DEF_FUNC str_mod_impl, SM_FRAME
     ; %x: format integer as lowercase hex
     push rcx
     call .sm_get_arg
-    ; Convert TAG_BOOL to TAG_SMALLINT
-    ; Handle TAG_PTR bool singletons
-    cmp edx, TAG_PTR
-    jne .sm_hex_go
-    test rax, rax
-    jz .sm_hex_go
+    ; Handle bool singletons
+    V_TEST_PTR rax, rdx
+    ja .sm_hex_go
     mov rcx, [rax + PyObject.ob_type]
     lea r8, [rel bool_type]
     cmp rcx, r8
@@ -678,14 +649,12 @@ DEF_FUNC str_mod_impl, SM_FRAME
     cmp rax, rcx
     sete dil
     mov rax, rdi
-    mov edx, TAG_SMALLINT
-    jmp .sm_hex_go
-.sm_hex_from_bool:
-    mov edx, TAG_SMALLINT
+    V_PACK_I64 rax, rdx
 .sm_hex_go:
-    ; Only handle SmallInt for now
-    cmp edx, TAG_SMALLINT
-    jne .sm_hex_zero
+    ; Only handle immediate ints for now
+    V_IS_INT rax, rdx
+    jb .sm_hex_zero
+    V_TO_I64 rax
     mov rdi, rax               ; value
     ; Format into stack buffer (max 16 hex digits + null)
     sub rsp, 24                ; temp buffer
@@ -803,11 +772,10 @@ DEF_FUNC str_mod_impl, SM_FRAME
 
 .sm_get_arg:
     ; Get arg at index r15, increment r15
-    ; Returns arg payload in rax, tag in rdx (borrowed ref)
+    ; Returns arg Value in rax (borrowed ref)
     cmp qword [rbp-SM_HASKEY], 1
     jne .sm_arg_positional
     mov rax, [rbp-SM_KEYVAL]
-    V_UNPACK rax, rdx
     mov qword [rbp-SM_HASKEY], 0
     ; CPython makes the keyed value the argument source and lets it be taken
     ; once: "%(a)*d" % {"a": 1} uses the 1 as the WIDTH and then has nothing
@@ -828,7 +796,6 @@ DEF_FUNC str_mod_impl, SM_FRAME
     jnz .sm_arg_none
 .sm_arg_single:
     mov rax, [rbp-SM_ARGS]
-    mov rdx, [rbp-SM_ATAG]
     inc r15
     ret
 .sm_arg_tuple:
@@ -836,9 +803,8 @@ DEF_FUNC str_mod_impl, SM_FRAME
     mov rdx, r15
     cmp rdx, [rax + PyTupleObject.ob_size]
     jge .sm_arg_none
-    mov rcx, [rax + PyTupleObject.ob_item]       ; payloads
-    mov rax, [rcx + rdx*8]                       ; arg payload
-    V_UNPACK rax, rdx
+    mov rcx, [rax + PyTupleObject.ob_item]       ; Values
+    mov rax, [rcx + rdx*8]                       ; arg Value
     inc r15
     ret
 .sm_arg_none:
@@ -921,7 +887,6 @@ DEF_FUNC str_mod_impl, SM_FRAME
     pop r13
     pop r12
     pop rbx
-    mov edx, TAG_PTR
     leave
     ret
 .sm_too_many:
@@ -1295,7 +1260,6 @@ DEF_FUNC str_mod_impl, SM_FRAME
     mov [rbp-SM_SPECOBJ], rax
 
     call .sm_get_arg
-    V_PACK rax, rdx
     mov [rbp-SM_VALUE], rax
     mov qword [rbp-SM_OWNVAL], 0
     ; The three conversions a BYTES format spells differently come first: they
@@ -1396,7 +1360,6 @@ DEF_FUNC str_mod_impl, SM_FRAME
     extern builtin_chr
     call builtin_chr            ; err: the range was checked above; it cannot refuse
     add rsp, 16
-    V_PACK rax, rdx
     mov [rbp-SM_VALUE], rax
     mov qword [rbp-SM_OWNVAL], 1
     jmp .sm_sc_format
@@ -1491,7 +1454,6 @@ DEF_FUNC str_mod_impl, SM_FRAME
     ; means for an integer conversion, and this is the printf side.
     extern format_apply_spec_printf
     call format_apply_spec_printf   ; err: .sm_conv_failed, once the spec is released
-    V_UNPACK rax, rdx
     mov [rbp-SM_PIECE], rax
 
     mov rdi, [rbp-SM_SPECOBJ]

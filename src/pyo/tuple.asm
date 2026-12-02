@@ -211,7 +211,6 @@ DEF_FUNC tuple_subscript, 8
     call tuple_getslice         ; err: its 0 is this slot's own answer
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 END_FUNC tuple_subscript
@@ -341,19 +340,18 @@ DEF_FUNC tuple_hash
     jge .finalize
     mov rax, [rbx + PyTupleObject.ob_item]
     mov rdi, [rax + r13 * 8]
-    V_UNPACK rdi, rsi
-    ; Check tag
-    cmp esi, TAG_SMALLINT
-    je .hash_smallint
-    cmp esi, TAG_NULL
-    je .skip_null
-    ; TAG_PTR or other: call obj_hash on payload
-    V_PACK rdi, rsi
+    ; Check for NULL or int immediate
+    test rdi, rdi
+    jz .skip_null
+    V_IS_INT rdi, rsi
+    jae .hash_smallint
+    ; Pointer or float: call obj_hash on Value
     call obj_hash               ; rax = hash of item
     ERR_M1 .cached              ; an unhashable item: -1 goes out, and is not cached
     jmp .hash_combine
 .hash_smallint:
-    mov rax, rdi                ; hash = payload value
+    V_TO_I64 rdi
+    mov rax, rdi                ; hash = int value
 .hash_combine:
     ; Combine: hash = hash * 1000003 ^ item_hash
     imul r14, r14, 1000003
@@ -505,7 +503,6 @@ DEF_FUNC tuple_getslice
     pop r13
     pop r12
     pop rbx
-    mov edx, TAG_PTR
     leave
     ret
 
@@ -591,23 +588,21 @@ END_FUNC tuple_contains
 ;; Fails: 0
 ;; ============================================================================
 DEF_FUNC tuple_concat
-    V_UNPACK rdi, rdx           ; left  Value -> (payload, tag)
-    V_UNPACK rsi, rcx           ; right Value -> (payload, tag)
     push rbx
     push r12
     push r13
     push r14
 
     mov rbx, rdi            ; rbx = tuple a
-    mov r12, rsi            ; r12 = tuple b
+    mov r12, rsi            ; r12 = tuple b (Value)
 
     ; b is read as a tuple below.  An immediate's payload is not an address,
     ; and this worked on a list only by layout accident -- PyListObject
     ; happens to carry ob_size and ob_item at the same offsets.
-    cmp ecx, TAG_PTR
-    jne .tc_type_error
+    V_TEST_PTR r12, rcx
+    ja .tc_type_error
     mov rax, [r12 + PyObject.ob_type]
-    REQUIRE_TUPLE_TYPE rax, rcx, .tc_type_error_ptr
+    REQUIRE_TUPLE_TYPE rax, rcx, .tc_type_error
 
     mov r13, [rbx + PyTupleObject.ob_size]   ; r13 = len(a)
     mov r14, [r12 + PyTupleObject.ob_size]   ; r14 = len(b)
@@ -654,16 +649,8 @@ DEF_FUNC tuple_concat
     pop rbx
     leave
     ret
-.tc_type_error_ptr:
-    mov ecx, TAG_PTR            ; REQUIRE_TUPLE_TYPE used rcx as its scratch
 .tc_type_error:
-    ; The right operand's payload survives in r12; its tag does not always --
-    ; REQUIRE_*_TYPE uses rcx as scratch -- so the pointer case is recovered
-    ; from the payload itself, which is its own Value.
-    mov rdi, r12
-    mov rsi, rcx
-    VALUE_FOR_TYPE rdi, rsi
-    mov rsi, rdi
+    mov rsi, r12
     CSTRING rdi, `can only concatenate tuple (not "\x01") to tuple`
     extern set_type_error_with_name
     call set_type_error_with_name
@@ -682,22 +669,12 @@ END_FUNC tuple_concat
 ;; Fails: 0?
 ;; ============================================================================
 DEF_FUNC tuple_repeat
-    V_UNPACK rdi, rdx           ; left  Value -> (payload, tag)
-    V_UNPACK rsi, rcx           ; right Value -> (payload, tag)
     push rbx
     push r12
     push r13
     push r14
 
     mov rbx, rdi            ; rbx = tuple
-    mov rdi, rsi            ; count (int payload)
-    mov edx, ecx            ; count tag (right operand)
-    ; Validate the count as an index before int_fits_i64/int_to_i64 (which
-    ; expect a PyIntObject) and reject counts outside int64 with OverflowError
-    ; rather than truncating via __gmpz_get_si.
-    mov rsi, rdi
-    mov rcx, rdx
-    V_PACK rsi, rcx
     ; Non-count right operand: decline rather than raise so op_binary_op can
     ; try the right operand's __rmul__ before reporting a TypeError.
     mov rdi, rsi
@@ -830,14 +807,12 @@ END_FUNC tuple_richcompare
 
 ;; tuple_richcompare_inner(rdi = left, rsi = right, edx = op) -> rax = bool Value or 0
 DEF_FUNC_LOCAL tuple_richcompare_inner, TRC_FRAME
-    V_UNPACK rdi, rcx           ; left  Value -> (payload, tag)
-    V_UNPACK rsi, r8            ; right Value -> (payload, tag)
-    ; Verify right is TAG_PTR and a tuple.  A subclass counts: this asked for
+    ; Verify right is a pointer and a tuple.  A subclass counts: this asked for
     ; the exact type, so T([1,2]) == T([1,2]) was False and sorted() over a
     ; mixed list raised -- both sides declined and the protocol ran out.  It
     ; is the one comparison in the family that was not using the macro.
-    cmp r8d, TAG_PTR
-    jne .trc_not_impl
+    V_TEST_PTR rsi, r8
+    ja .trc_not_impl
     mov rax, [rsi + PyObject.ob_type]
     REQUIRE_TUPLE_TYPE rax, r9, .trc_not_impl
 
@@ -1060,21 +1035,18 @@ DEF_FUNC tuple_type_call, TTC_FRAME
     mov rdi, [rbp - TTC_ITER]
     extern call_iternext
     call call_iternext
-    V_UNPACK rax, rdx           ; call_iternext returns a Value
-    test edx, edx
+    test rax, rax
     jz .ttc_done
 
-    push rax                ; save item payload
-    push rdx                ; save item tag
+    push rax                ; save item Value
+    sub rsp, 8
     mov rdi, rbx
     mov rsi, rax
-    ; edx = tag
     extern list_append
-    V_PACK rsi, rdx         ; list_append takes a Value
     call list_append          ; err: a list built here is not being sorted
-    pop rsi                 ; item tag
-    pop rdi                 ; item payload
-    DECREF_VAL rdi, rsi
+    add rsp, 8
+    pop rdi                 ; item Value
+    DECREF_V rdi, rsi
     jmp .ttc_loop
 
 .ttc_done:
@@ -1133,7 +1105,6 @@ DEF_FUNC tuple_type_call, TTC_FRAME
     call obj_decref
 
     mov rax, r12
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12
@@ -1158,7 +1129,6 @@ DEF_FUNC tuple_type_call, TTC_FRAME
     xor edi, edi
     extern tuple_new
     call tuple_new
-    mov edx, TAG_PTR
     pop r14
     pop r13
     pop r12

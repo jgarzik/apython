@@ -628,7 +628,6 @@ DEF_FUNC list_subscript, 8
     call list_getslice        ; err: its 0 is this function's own answer
     pop rbx
     leave
-    V_PACK rax, rdx             ; return one Value
     ret
 
 .ls_sorting:
@@ -668,14 +667,11 @@ DEF_FUNC list_ass_subscript, LAS_FRAME
     push rbx
     push r12
 
-    V_UNPACK rdx, r8           ; value (a NULL Value unpacks to tag 0)
-
     mov rbx, rdi               ; list
     ; Check if list is being sorted (ob_item == NULL)
     cmp qword [rbx + PyListObject.ob_item], 0
     je .las_sorting
-    mov r12, rdx               ; value
-    mov [rbp - LAS_VTAG], r8   ; save value tag
+    mov r12, rdx               ; value (Value, or 0 for delete)
 
     ; Fast path: immediate int key
     V_IS_INT rsi, rcx
@@ -701,15 +697,13 @@ DEF_FUNC list_ass_subscript, LAS_FRAME
     V_TO_I64 rsi
 .las_have_key:
 
-    ; Check if this is a delete (value_tag == TAG_NULL)
-    cmp qword [rbp - LAS_VTAG], TAG_NULL
-    je .las_int_delete
+    ; Check if this is a delete (value == NULL)
+    test r12, r12
+    jz .las_int_delete
 
     ; Call list_setitem — it takes the value as a Value
     mov rdi, rbx
     mov rdx, r12
-    mov rcx, [rbp - LAS_VTAG]  ; value tag from caller
-    V_PACK rdx, rcx
     call list_setitem         ; err: its answer is this function's own
 
     pop r12
@@ -842,15 +836,14 @@ DEF_FUNC list_ass_subscript, LAS_FRAME
     mov rcx, r14
     sub rcx, r13           ; rcx = old_len
 
-    ; Check if this is a deletion (value_tag == TAG_NULL means del)
-    cmp qword [rbp - LAS_VTAG], TAG_NULL
-    je .las_delete_slice
+    ; Check if this is a deletion (value == NULL means del)
+    test r12, r12
+    jz .las_delete_slice
 
-    ; Get new items from value (must be a list)
-    ; r12 = value (the new items list/iterable)
-    ; For simplicity, require value to be a list
-    cmp qword [rbp - LAS_VTAG], TAG_PTR
-    jne .las_type_error        ; non-heap value (SmallInt etc.) → type error
+    ; Get new items from value (must be a pointer/iterable)
+    ; r12 = value (the new items list/iterable Value)
+    V_TEST_PTR r12, rcx
+    ja .las_type_error         ; non-heap value (SmallInt etc.) → type error
     mov rax, [r12 + PyObject.ob_type]
     lea rdx, [rel list_type]
     cmp rax, rdx
@@ -913,18 +906,16 @@ DEF_FUNC list_ass_subscript, LAS_FRAME
     jz .las_gen_done
     mov rdi, [rsp + 8]
     call rax
-    V_UNPACK rax, rdx           ; tp_iternext returns a Value
-    test edx, edx
+    test rax, rax
     jz .las_gen_done
     push rax
-    push rdx
-    mov rdi, [rsp + 16]       ; temp list (2 pushes deeper)
+    sub rsp, 8
+    mov rdi, [rsp + 16]       ; temp list (2 qwords deeper)
     mov rsi, rax
-    V_PACK rsi, rdx         ; list_append takes a Value
     call list_append          ; err: the temp list was built just above
-    pop rsi
+    add rsp, 8
     pop rdi
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rsi
     jmp .las_gen_loop
 
 .las_gen_done:
@@ -1223,12 +1214,12 @@ DEF_FUNC list_ass_subscript, LAS_FRAME
     mov r14, rax           ; r14 = slicelength (repurpose, stop no longer needed)
 
     ; Check for deletion (del a[::step])
-    cmp qword [rbp - LAS_VTAG], TAG_NULL
-    je .ext_delete
+    test r12, r12
+    jz .ext_delete
 
-    ; Get replacement items from r12 (value)
-    cmp qword [rbp - LAS_VTAG], TAG_PTR
-    jne .las_type_error
+    ; Get replacement items from r12 (value Value)
+    V_TEST_PTR r12, rcx
+    ja .las_type_error
 
     mov rax, [r12 + PyObject.ob_type]
     lea rcx, [rel list_type]
@@ -1845,7 +1836,6 @@ DEF_FUNC list_getslice
     pop r13
     pop r12
     pop rbx
-    mov edx, TAG_PTR
     leave
     ret
 
@@ -1977,23 +1967,21 @@ LCC_NEW   equ 8                 ; the new list, across the two memcpys
 LCC_FRAME equ 16                ; + 4 pushes = 48, 16-aligned
 DEF_FUNC list_concat, LCC_FRAME
     BINOP_REQUIRE_LEFT list_type, TYPE_FLAG_LIST_SUBCLASS, 1
-    V_UNPACK rdi, rdx           ; left  Value -> (payload, tag)
-    V_UNPACK rsi, rcx           ; right Value -> (payload, tag)
     push rbx
     push r12
     push r13
     push r14
 
     mov rbx, rdi            ; rbx = list a
-    mov r12, rsi            ; r12 = list b
+    mov r12, rsi            ; r12 = list b (Value)
 
     ; b is read as a list below.  An immediate's payload is not an address,
     ; and this worked on a tuple only by layout accident -- PyTupleObject
     ; happens to carry ob_size and ob_item at the same offsets.
-    cmp ecx, TAG_PTR
-    jne .lc_type_error
+    V_TEST_PTR r12, rcx
+    ja .lc_type_error
     mov rax, [r12 + PyObject.ob_type]
-    REQUIRE_LIST_TYPE rax, rcx, .lc_type_error_ptr
+    REQUIRE_LIST_TYPE rax, rcx, .lc_type_error
 
     ; Get sizes & copy under OBJ_LOCK2 (handles a == b safely)
     OBJ_LOCK2 rbx, r12
@@ -2041,16 +2029,8 @@ DEF_FUNC list_concat, LCC_FRAME
     pop rbx
     leave
     ret
-.lc_type_error_ptr:
-    mov ecx, TAG_PTR            ; REQUIRE_LIST_TYPE used rcx as its scratch
 .lc_type_error:
-    ; The right operand's payload survives in r12; its tag does not always --
-    ; REQUIRE_*_TYPE uses rcx as scratch -- so the pointer case is recovered
-    ; from the payload itself, which is its own Value.
-    mov rdi, r12
-    mov rsi, rcx
-    VALUE_FOR_TYPE rdi, rsi
-    mov rsi, rdi
+    mov rsi, r12
     CSTRING rdi, `can only concatenate list (not "\x01") to list`
     extern set_type_error_with_name
     call set_type_error_with_name
@@ -2073,24 +2053,12 @@ LRP_DONE  equ 16                ; how much of it is written
 LRP_FRAME equ 16                ; + 4 pushes = 48, 16-aligned
 DEF_FUNC list_repeat, LRP_FRAME
     BINOP_REQUIRE_LEFT list_type, TYPE_FLAG_LIST_SUBCLASS, 1
-    V_UNPACK rdi, rdx           ; left  Value -> (payload, tag)
-    V_UNPACK rsi, rcx           ; right Value -> (payload, tag)
     push rbx
     push r12
     push r13
     push r14
 
     mov rbx, rdi            ; rbx = list
-    mov rdi, rsi            ; count (int payload)
-    mov edx, ecx            ; count tag (right operand)
-    ; A count too large for int64 truncates through __gmpz_get_si, so
-    ; [0] * (2**64) quietly returned [].
-    ; The count must be an index.  int_fits_i64 and int_to_i64 both read
-    ; PyIntObject fields, so a str or a float count was dereferenced as one:
-    ; "a" * "2" segfaulted and [1] * None reported an OverflowError.
-    mov rsi, rdi
-    mov rcx, rdx
-    V_PACK rsi, rcx
     ; Not a count at all: DECLINE rather than raise, so the protocol carries
     ; on to the right operand's __rmul__.  This raised, and `[1] * R()` for an
     ; R with an __rmul__ never reached it.  op_binary_op words the failure
@@ -2213,26 +2181,23 @@ LIC_EXC    equ 24           ; current_exception before the iteration started
 ; (payload, tag) pair it was unpacked into does not survive the fast paths:
 ; .lic_list reuses r13 for a length, so the tag read there was a size.
 LIC_RIGHT  equ 32
-LIC_FRAME  equ 48            ; + 0 pushes = 48, 16-aligned
+LIC_FRAME  equ 56            ; + 3 pushes = 80, 16-aligned
 DEF_FUNC list_inplace_concat, LIC_FRAME
-    mov [rbp - LIC_RIGHT], rsi
-    V_UNPACK rdi, rdx           ; left  Value -> (payload, tag)
-    V_UNPACK rsi, rcx           ; right Value -> (payload, tag)
     push rbx
     push r12
     push r13
 
+    mov [rbp - LIC_RIGHT], rsi
     mov rbx, rdi              ; left = self (list)
     ; Check if list is being sorted (ob_item == NULL)
     cmp qword [rbx + PyListObject.ob_item], 0
     je .lic_sorting
-    mov r12, rsi              ; right (iterable payload)
-    mov r13, rcx              ; right_tag
+    mov r12, rsi              ; right (iterable Value)
     mov [rbp - LIC_SELF], rdi
 
     ; Check right type for fast paths
-    test r13d, TAG_RC_BIT
-    jz .lic_type_error         ; non-pointer → error
+    V_TEST_PTR r12, rcx
+    ja .lic_type_error         ; non-pointer → error
 
     mov rax, [r12 + PyObject.ob_type]
     lea rcx, [rel list_type]
@@ -2285,20 +2250,18 @@ DEF_FUNC list_inplace_concat, LIC_FRAME
     jz .lic_gen_done
     mov rdi, [rbp - LIC_ITER]
     call rax
-    V_UNPACK rax, rdx           ; tp_iternext returns a Value
-    test edx, edx
+    test rax, rax
     jz .lic_gen_done
 
     push rax
-    push rdx
+    sub rsp, 8
     mov rdi, rbx
     mov rsi, rax
-    V_PACK rsi, rdx         ; list_append takes a Value
     call list_append
     ERR_M1 .lic_append_failed
-    pop rsi
+    add rsp, 8
     pop rdi
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rsi
     jmp .lic_gen_loop
 
 .lic_gen_done:
@@ -2322,9 +2285,9 @@ DEF_FUNC list_inplace_concat, LIC_FRAME
 .lic_append_failed:
     ; Another thread began sorting this list while the iterator ran.  The
     ; item and the iterator are still ours.
-    pop rsi
+    add rsp, 8
     pop rdi
-    DECREF_VAL rdi, rsi
+    DECREF_V rdi, rsi
     mov rdi, [rbp - LIC_ITER]
     call obj_decref
     jmp .lic_fail
@@ -2382,7 +2345,6 @@ DEF_FUNC list_inplace_repeat, LIR_FRAME
     test eax, eax
     jz .lir_decline
 .lir_have_count:
-    V_UNPACK rdi, rdx           ; left  Value -> (payload, tag)
     push rbx
     push r12
     push r13
@@ -2558,7 +2520,6 @@ DEF_FUNC list_type_call, LTC_FRAME
     jmp .ltc_from_array
 .ltc_from_list:
     call list_copy
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
@@ -2574,7 +2535,6 @@ DEF_FUNC list_type_call, LTC_FRAME
     mov rbx, [rbp - LTC_LIST]
     call list_extend_from_array   ; err: the list was built just above
     mov rax, rbx
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
@@ -2625,22 +2585,19 @@ DEF_FUNC list_type_call, LTC_FRAME
     mov rdi, [rbp - LTC_ITER]
     extern call_iternext
     call call_iternext
-    V_UNPACK rax, rdx           ; call_iternext returns a Value
-    test edx, edx
+    test rax, rax
     jz .ltc_done            ; StopIteration
 
-    ; Append item to list (preserve actual tag from iternext)
-    push rax                ; save item payload
-    push rdx                ; save item tag
+    ; Append item to list
+    push rax                ; save item Value
+    sub rsp, 8
     mov rdi, rbx
     mov rsi, rax
-    ; edx = tag from tp_iternext (already set)
-    V_PACK rsi, rdx         ; list_append takes a Value
     call list_append          ; err: the list was built just above
-    ; DECREF item (list_append INCREFs internally, tag-aware)
-    pop rsi                 ; item tag
-    pop rdi                 ; item payload
-    DECREF_VAL rdi, rsi
+    ; DECREF item (list_append INCREFs internally)
+    add rsp, 8
+    pop rdi                 ; item Value
+    DECREF_V rdi, rsi
     jmp .ltc_loop
 
 .ltc_done:
@@ -2655,7 +2612,6 @@ DEF_FUNC list_type_call, LTC_FRAME
     EXC_RAISED_SINCE [rbp - LTC_EXC], rax, .ltc_exc_cleanup
 
     mov rax, rbx            ; return the list
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
@@ -2676,7 +2632,6 @@ DEF_FUNC list_type_call, LTC_FRAME
 .ltc_empty:
     xor edi, edi
     call list_new
-    mov edx, TAG_PTR
     pop r13
     pop r12
     pop rbx
