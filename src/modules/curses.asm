@@ -2762,8 +2762,8 @@ DEF_FUNC curses_module_create, CMO_FRAME
     test rsi, rsi
     jz .fn_done
     mov rdi, [rbx + 8]
-    mov edx, dword [rbx + 16]
-    mov ecx, dword [rbx + 24]
+    mov rdx, [rbx + 16]
+    mov rcx, [rbx + 24]
     call builtin_func_new_checked
     mov [rbp - CMO_VAL], rax
     mov rdi, [rbx]
@@ -2922,7 +2922,7 @@ nv_desc:
 align 8
 cur_func_table:
     CUR_FN initscr,                     cur_initscr,                     0, 0
-    CUR_FN setupterm,                   cur_setupterm,                   0, 2
+    CUR_FN setupterm,                   cur_setupterm,                   0, -4
     CUR_FN update_lines_cols,           cur_update_lines_cols,           0, 0
     CUR_FN newwin,                      cur_newwin,                      2, 4
     CUR_FN newpad,                      cur_newpad,                      2, 2

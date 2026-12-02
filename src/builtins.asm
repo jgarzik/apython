@@ -225,46 +225,58 @@ DEF_FUNC_BARE builtin_func_call
     ; class methods, which are wrapped in their own descriptor objects and so
     ; are never stamped -- exactly the ones whose first argument is a class
     ; rather than an instance.
+    ; Compute positional count r8 = nargs - nkw before the receiver check so
+    ; `str.upper(foo=1)` (0 positional args) takes .bfc_no_receiver instead of
+    ; reading a keyword value as self.
+    mov r8, rdx
+    mov r9, [gs:ThreadState.kw_names_pending]
+    test r9, r9
+    jz .bfc_have_npos
+    sub r8, [r9 + PyTupleObject.ob_size]
+.bfc_have_npos:
     mov rcx, [rdi + PyBuiltinObject.func_owner]
     test rcx, rcx
     jz .bfc_receiver_ok
     cmp qword [rdi + PyBuiltinObject.func_kind], BUILTIN_KIND_ON_TYPE
     je .bfc_receiver_ok         ; its receiver is a class, not an instance
-    test rdx, rdx
-    jz .bfc_no_receiver         ; no arguments at all, so no receiver either
+    test r8, r8
+    jz .bfc_no_receiver         ; no positional arguments, so no receiver either
+    ; 3 pushes from DEF_FUNC_BARE entry (rsp % 16 == 8) leave rsp 16-aligned.
     push rdi
     push rsi
     push rdx
-    sub rsp, 8
     mov rdi, [rsi]              ; args[0], the receiver
     extern value_type
     call value_type
     test rax, rax
     jz .bfc_wrong_receiver
     mov rdi, rax
-    mov rsi, [rsp + 24]
+    mov rsi, [rsp + 16]
     mov rsi, [rsi + PyBuiltinObject.func_owner]
     extern type_is_subtype
     call type_is_subtype
     test eax, eax
     jz .bfc_wrong_receiver
-    add rsp, 8
     pop rdx
     pop rsi
     pop rdi
+    ; Recompute r8 and r9 after value_type/type_is_subtype clobbered them.
+    mov r8, rdx
+    mov r9, [gs:ThreadState.kw_names_pending]
+    test r9, r9
+    jz .bfc_receiver_ok
+    sub r8, [r9 + PyTupleObject.ob_size]
 
 .bfc_receiver_ok:
-    ; The bounds are positional counts, and a keyword argument arrives in the
-    ; same array with its name in kw_names_pending -- so `(-2).to_bytes(2,
-    ; "big", signed=True)` is three by nargs and two by the signature.  Only
-    ; the positional ones are counted; a method that takes no keywords at all
-    ; still says so itself, as it did before any of this.
-    mov r8, rdx
-    mov rcx, [gs:ThreadState.kw_names_pending]
+    ; Reject keyword arguments if builtin doesn't accept them (max_args >= 0).
+    test r9, r9
+    jz .bfc_keywords_ok
+    mov rcx, [rdi + PyBuiltinObject.max_args]
     test rcx, rcx
-    jz .bfc_have_npos
-    sub r8, [rcx + PyTupleObject.ob_size]
-.bfc_have_npos:
+    jl .bfc_keywords_ok    ; < 0: accepts keywords
+    extern set_builtin_no_kwargs
+    jmp set_builtin_no_kwargs   ; tail-jump keeps rsp aligned; clears kw_names_pending
+.bfc_keywords_ok:
     ; Check min_args (0 = no check)
     mov rcx, [rdi + PyBuiltinObject.min_args]
     test rcx, rcx
@@ -272,10 +284,17 @@ DEF_FUNC_BARE builtin_func_call
     cmp r8, rcx
     jl .bfc_too_few
 .bfc_no_min_check:
-    ; Check max_args (-1 = no check)
+    ; Check max_args:
+    ;   >= 0 : positional max (rejects keywords)
+    ;   -1   : unlimited (accepts keywords)
+    ;   <= -2: positional max = (-max_args) - 2 (accepts keywords)
     mov rcx, [rdi + PyBuiltinObject.max_args]
     cmp rcx, -1
     je .bfc_no_max_check
+    jge .bfc_have_max
+    neg rcx
+    sub rcx, 2
+.bfc_have_max:
     cmp r8, rcx
     jg .bfc_too_many
 .bfc_no_max_check:
@@ -337,6 +356,17 @@ DEF_FUNC_BARE builtin_func_call
     jz .bfc_bound_npos
     sub r8, [rcx + PyTupleObject.ob_size]
 .bfc_bound_npos:
+    ; Reject keyword arguments if builtin doesn't accept them (max_args >= 0).
+    test rcx, rcx
+    jz .bfc_bound_keywords_ok
+    mov rcx, [rbx + PyBuiltinObject.max_args]
+    test rcx, rcx
+    jl .bfc_bound_keywords_ok    ; < 0: accepts keywords
+    mov r12, rax                 ; remember new_args buffer for .bfc_bound_cleanup
+    mov rdi, rbx
+    call set_builtin_no_kwargs   ; clears kw_names_pending, sets TypeError, rax = 0
+    jmp .bfc_bound_cleanup
+.bfc_bound_keywords_ok:
     mov rcx, [rbx + PyBuiltinObject.min_args]
     test rcx, rcx
     jz .bfc_bound_no_min
@@ -346,6 +376,10 @@ DEF_FUNC_BARE builtin_func_call
     mov rcx, [rbx + PyBuiltinObject.max_args]
     cmp rcx, -1
     je .bfc_bound_call
+    jge .bfc_bound_have_max
+    neg rcx
+    sub rcx, 2
+.bfc_bound_have_max:
     cmp r8, rcx
     jg .bfc_bound_too_many
 .bfc_bound_call:
@@ -364,9 +398,9 @@ DEF_FUNC_BARE builtin_func_call
     xor eax, eax
     jmp .bfc_bound_cleanup
 .bfc_bound_too_many:
+    ; rcx already holds the decoded positional max_args from .bfc_bound_have_max.
     mov r12, rax
     mov rdi, rbx
-    mov rcx, [rbx + PyBuiltinObject.max_args]
     mov r9d, 1
     call .bfc_arity_helper
     xor eax, eax
@@ -398,26 +432,13 @@ DEF_FUNC_BARE builtin_func_call
     jmp .bfc_arity
 
 .bfc_no_receiver:
-    ; A method descriptor reached unbound with NO arguments at all.  This used
-    ; to fall through to the arity check with the comment "the arity check
-    ; ruled" -- and that was the bug, because min_args is 0 for everything
-    ; registered with ADD_FN rather than ADD_FN_N, and 0 means "no check".  So
-    ; the body was entered with a NULL args array and dereferenced args[0].
-    ;
-    ;     def g(): yield 1
-    ;     type(g()).close(*())
-    ;
-    ; is five lines and a SIGSEGV, and seven more methods had the same hole:
-    ; coroutine.close, BaseException/OSError/StopIteration.__reduce__, and
-    ; __get__ on property, classmethod and staticmethod.  Checking it here
-    ; rather than in each of them is what makes the next one impossible --
-    ; every builtin method funnels through this function, which is why the
-    ; receiver TYPE check above lives here too.
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    ; A method descriptor reached unbound with NO positional arguments at all.
     extern set_missing_receiver
     jmp set_missing_receiver        ; rdi = the descriptor; its 0 is ours
 
 .bfc_wrong_receiver:
-    add rsp, 8
+    mov qword [gs:ThreadState.kw_names_pending], 0
     pop rdx
     pop rsi
     pop rdi
@@ -433,9 +454,10 @@ DEF_FUNC_BARE builtin_func_call
     xor r9d, r9d                ; too few
     jmp .bfc_arity
 .bfc_too_many:
-    mov rcx, [rdi + PyBuiltinObject.max_args]
+    ; rcx already holds the decoded positional max_args from .bfc_have_max.
     mov r9d, 1
 .bfc_arity:
+    mov qword [gs:ThreadState.kw_names_pending], 0
     mov rdx, r8                 ; the positional count, which is what is wrong
     dec rcx                     ; self counts in neither number
     dec rdx
@@ -3313,126 +3335,4 @@ bi_name_frozenset:         db "frozenset", 0
 
 section .data
 
-global builtins_dict_global
-builtins_dict_global: dq 0
-
-global build_class_obj
-build_class_obj: dq 0
-
-builtin_func_name_str: db "builtin_function_or_method", 0
-method_descriptor_name_str: db "method_descriptor", 0
-wrapper_descriptor_name_str: db "wrapper_descriptor", 0
-
-extern builtin_func_hash
-extern builtin_func_richcompare
-extern builtin_func_traverse
-extern builtin_func_clear
-
-; Builtin function type object
-align 8
-global builtin_func_type
-builtin_func_type:
-    dq 0x00000000FFFFFFFF       ; ob_ref_local=IMMORTAL, ob_ref_shared=0
-    dq 0                        ; ob_tid=0 (immortal), ob_mutex=0
-    dq type_type                ; ob_type
-    dq builtin_func_name_str    ; tp_name
-    dq PyBuiltinObject_size     ; tp_basicsize
-    dq builtin_func_dealloc     ; tp_dealloc
-    dq builtin_func_repr        ; tp_repr
-    dq builtin_func_repr        ; tp_str
-    dq builtin_func_hash        ; tp_hash
-    dq builtin_func_call        ; tp_call
-    dq builtin_func_getattr     ; tp_getattr
-    dq 0                        ; tp_setattr
-    dq builtin_func_richcompare ; tp_richcompare
-    dq 0                        ; tp_iter
-    dq 0                        ; tp_iternext
-    dq 0                        ; tp_init
-    dq 0                        ; tp_new
-    dq 0                        ; tp_as_number
-    dq 0                        ; tp_as_sequence
-    dq 0                        ; tp_as_mapping
-    dq 0                        ; tp_base
-    dq 0                        ; tp_dict
-    dq 0                        ; tp_mro
-    dq TYPE_FLAG_BUILTIN_FUNC | TYPE_FLAG_HAVE_GC ; tp_flags
-    dq 0                        ; tp_bases
-    dq builtin_func_traverse    ; tp_traverse
-    dq builtin_func_clear       ; tp_clear
-    dq 0 ; tp_dictoffset
-    dq 0                        ; tp_tailslots
-    dq 0                        ; tp_as_buffer
-
-; Method descriptor type object (e.g. list.append, str.upper)
-align 8
-global method_descriptor_type
-method_descriptor_type:
-    dq 0x00000000FFFFFFFF       ; ob_ref_local=IMMORTAL, ob_ref_shared=0
-    dq 0                        ; ob_tid=0 (immortal), ob_mutex=0
-    dq type_type                ; ob_type
-    dq method_descriptor_name_str ; tp_name
-    dq PyBuiltinObject_size     ; tp_basicsize
-    dq builtin_func_dealloc     ; tp_dealloc
-    dq builtin_func_repr        ; tp_repr
-    dq builtin_func_repr        ; tp_str
-    dq 0                        ; tp_hash
-    dq builtin_func_call        ; tp_call
-    dq builtin_func_getattr     ; tp_getattr
-    dq 0                        ; tp_setattr
-    dq 0                        ; tp_richcompare
-    dq 0                        ; tp_iter
-    dq 0                        ; tp_iternext
-    dq 0                        ; tp_init
-    dq 0                        ; tp_new
-    dq 0                        ; tp_as_number
-    dq 0                        ; tp_as_sequence
-    dq 0                        ; tp_as_mapping
-    dq 0                        ; tp_base
-    dq 0                        ; tp_dict
-    dq 0                        ; tp_mro
-    dq TYPE_FLAG_BUILTIN_FUNC | TYPE_FLAG_HAVE_GC ; tp_flags
-    dq 0                        ; tp_bases
-    dq builtin_func_traverse    ; tp_traverse
-    dq builtin_func_clear       ; tp_clear
-    dq 0                        ; tp_dictoffset
-    dq 0                        ; tp_tailslots
-    dq 0                        ; tp_as_buffer
-
-; Wrapper descriptor type object (e.g. int.__add__, object.__init__)
-align 8
-global wrapper_descriptor_type
-wrapper_descriptor_type:
-    dq 0x00000000FFFFFFFF       ; ob_ref_local=IMMORTAL, ob_ref_shared=0
-    dq 0                        ; ob_tid=0 (immortal), ob_mutex=0
-    dq type_type                ; ob_type
-    dq wrapper_descriptor_name_str ; tp_name
-    dq PyBuiltinObject_size     ; tp_basicsize
-    dq builtin_func_dealloc     ; tp_dealloc
-    dq builtin_func_repr        ; tp_repr
-    dq builtin_func_repr        ; tp_str
-    dq 0                        ; tp_hash
-    dq builtin_func_call        ; tp_call
-    dq builtin_func_getattr     ; tp_getattr
-    dq 0                        ; tp_setattr
-    dq 0                        ; tp_richcompare
-    dq 0                        ; tp_iter
-    dq 0                        ; tp_iternext
-    dq 0                        ; tp_init
-    dq 0                        ; tp_new
-    dq 0                        ; tp_as_number
-    dq 0                        ; tp_as_sequence
-    dq 0                        ; tp_as_mapping
-    dq 0                        ; tp_base
-    dq 0                        ; tp_dict
-    dq 0                        ; tp_mro
-    dq TYPE_FLAG_BUILTIN_FUNC | TYPE_FLAG_HAVE_GC ; tp_flags
-    dq 0                        ; tp_bases
-    dq builtin_func_traverse    ; tp_traverse
-    dq builtin_func_clear       ; tp_clear
-    dq 0                        ; tp_dictoffset
-    dq 0                        ; tp_tailslots
-    dq 0                        ; tp_as_buffer
-
-section .bss
-global bfg_get_cached
-bfg_get_cached: resq 1      ; the shared `__get__` builtin, built once
+%include "builtins_types.inc"

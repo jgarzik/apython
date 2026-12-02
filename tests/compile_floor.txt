@@ -80,11 +80,13 @@ test_builtin_errors
 test_builtin_func_attrs
 test_builtin_hostile
 test_builtin_kwargs
+test_builtin_kwargs_reject
 test_builtin_not_descriptor
 test_builtins_extra
 test_builtins
 test_builtin_subclass
 test_bytearray_error_exits
+test_bytearray_extend
 test_bytearray
 test_bytearray_repeat
 test_bytes_affix_range
@@ -338,8 +340,8 @@ test_exc_state_frame
 test_exec_builtins_value
 test_exec_custom_locals
 test_extended_slice
-test_faulthandler
 test_faulthandler_native
+test_faulthandler
 test_fileio
 test_final_types
 test_float_as_integer_ratio
@@ -567,6 +569,7 @@ test_method_attr_call
 test_method_descriptor
 test_method_equality
 test_method_hostile
+test_method_kwargs
 test_method_load_unbound
 test_method_repr_callables
 test_methods
@@ -612,6 +615,7 @@ test_object_model_errors
 test_object_new_gate
 test_object_ordering
 test_oop
+test_opcode_despecialize
 test_open_and_closed_files
 test_open_errors
 test_open_pathlike

@@ -835,7 +835,7 @@ DEF_FUNC methods_init
 
     ADD_FN_N mn_join, str_method_join, 2, 2
 
-    ADD_FN_N mn_split, str_method_split, 1, 3
+    ADD_FN_NK mn_split, str_method_split, 1, 3
 
     ADD_FN_N mn_format, str_method_format, 1, -1
 
@@ -868,7 +868,7 @@ DEF_FUNC methods_init
 
     ADD_FN_N mn_removesuffix, str_method_removesuffix, 2, 2
 
-    ADD_FN_N mn_encode, str_method_encode, 1, 3
+    ADD_FN_NK mn_encode, str_method_encode, 1, 3
 
     ADD_FN_N mn_isalnum, str_method_isalnum, 1, 1
 
@@ -902,11 +902,11 @@ DEF_FUNC methods_init
 
     ADD_FN_N mn_rpartition, str_method_rpartition, 2, 2
 
-    ADD_FN_N mn_rsplit, str_method_rsplit, 1, 3
+    ADD_FN_NK mn_rsplit, str_method_rsplit, 1, 3
 
-    ADD_FN_N mn_splitlines, str_method_splitlines, 1, 2
+    ADD_FN_NK mn_splitlines, str_method_splitlines, 1, 2
 
-    ADD_FN_N mn_expandtabs, str_method_expandtabs, 1, 2
+    ADD_FN_NK mn_expandtabs, str_method_expandtabs, 1, 2
 
     ADD_FN_N mn_translate, str_method_translate, 2, 2
 
@@ -1377,7 +1377,7 @@ DEF_FUNC methods_init
 
     ADD_FN_N mn_reverse, list_method_reverse, 1, 1
 
-    ADD_FN_N mn_sort, list_method_sort, 1, 1
+    ADD_FN_NK mn_sort, list_method_sort, 1, 1
 
     ADD_FN_N mn_index, list_method_index, 2, -1
 
@@ -1465,7 +1465,7 @@ DEF_FUNC methods_init
 
     ADD_FN_N mn_clear, dict_method_clear, 1, 1
 
-    ADD_FN_N mn_update, dict_method_update, 1, 2
+    ADD_FN_NK mn_update, dict_method_update, 1, 2
 
     ; dict() has no __init__ either; update() is the same operation.
     ADD_FN_N mn___init__, dict_method_update, 1, -1
@@ -1757,7 +1757,7 @@ DEF_FUNC methods_init
     lea rsi, [rel ref_dunder_new]
     call add_new_staticmethod
     extern ref_dunder_init
-    ADD_FN_N mn___init__, ref_dunder_init, 1, 3
+    ADD_FN_NK mn___init__, ref_dunder_init, 1, 3
     extern ref_dunder_call
     ADD_FN_N mn___call__, ref_dunder_call, 1, 1
     mov rdi, rbx
@@ -2291,7 +2291,7 @@ DEF_FUNC methods_init
     ; whatever args[0] happened to be as the bytes object.  Registered like
     ; every other method, it binds.
     extern _bytes_decode_impl
-    ADD_FN_N mn_decode, _bytes_decode_impl, 1, 3
+    ADD_FN_NK mn_decode, _bytes_decode_impl, 1, 3
 
     ; And its inverse, which binascii.unhexlify needs -- and binascii is what
     ; base64, quopri, uu and plistlib come in behind.
@@ -2308,10 +2308,10 @@ DEF_FUNC methods_init
 
     ADD_FN_N mn_replace, bytes_method_replace, 3, 4
 
-    ADD_FN_N mn_split, bytes_method_split, 1, 3
+    ADD_FN_NK mn_split, bytes_method_split, 1, 3
 
     extern bytes_method_rsplit
-    ADD_FN_N mn_rsplit, bytes_method_rsplit, 1, 3
+    ADD_FN_NK mn_rsplit, bytes_method_rsplit, 1, 3
 
     extern bytes_method_rfind
     ADD_FN_N mn_rfind, bytes_method_rfind, 2, 4
@@ -2365,11 +2365,11 @@ DEF_FUNC methods_init
     extern bytes_method_zfill
     ADD_FN_N mn_zfill, bytes_method_zfill, 2, 2
     extern bytes_method_expandtabs
-    ADD_FN_N mn_expandtabs, bytes_method_expandtabs, 1, 2
+    ADD_FN_NK mn_expandtabs, bytes_method_expandtabs, 1, 2
     extern bytes_method_translate
-    ADD_FN_N mn_translate, bytes_method_translate, 2, 3
+    ADD_FN_NK mn_translate, bytes_method_translate, 2, 3
     extern bytes_method_splitlines
-    ADD_FN_N mn_splitlines, bytes_method_splitlines, 1, 2
+    ADD_FN_NK mn_splitlines, bytes_method_splitlines, 1, 2
     extern bytes_method_removeprefix
     ADD_FN_N mn_removeprefix, bytes_method_removeprefix, 2, 2
     extern bytes_method_removesuffix
@@ -2455,9 +2455,9 @@ DEF_FUNC methods_init
     ADD_FN_N mn_count, ba_shared_count, 2, 4
     ADD_FN_N mn_find, ba_shared_find, 2, 4
     ADD_FN_N mn_replace, ba_shared_replace, 3, 4
-    ADD_FN_N mn_split, ba_shared_split, 1, 3
+    ADD_FN_NK mn_split, ba_shared_split, 1, 3
     extern ba_shared_rsplit
-    ADD_FN_N mn_rsplit, ba_shared_rsplit, 1, 3
+    ADD_FN_NK mn_rsplit, ba_shared_rsplit, 1, 3
     extern ba_shared_rfind
     ADD_FN_N mn_rfind, ba_shared_rfind, 2, 4
     extern ba_shared_index
@@ -2509,17 +2509,17 @@ DEF_FUNC methods_init
     extern ba_shared_zfill
     ADD_FN_N mn_zfill, ba_shared_zfill, 2, 2
     extern ba_shared_expandtabs
-    ADD_FN_N mn_expandtabs, ba_shared_expandtabs, 1, 2
+    ADD_FN_NK mn_expandtabs, ba_shared_expandtabs, 1, 2
     extern ba_shared_translate
-    ADD_FN_N mn_translate, ba_shared_translate, 2, 3
+    ADD_FN_NK mn_translate, ba_shared_translate, 2, 3
     extern ba_shared_splitlines
-    ADD_FN_N mn_splitlines, ba_shared_splitlines, 1, 2
+    ADD_FN_NK mn_splitlines, ba_shared_splitlines, 1, 2
     extern ba_shared_removeprefix
     ADD_FN_N mn_removeprefix, ba_shared_removeprefix, 2, 2
     extern ba_shared_removesuffix
     ADD_FN_N mn_removesuffix, ba_shared_removesuffix, 2, 2
     ADD_FN_N mn_join, ba_shared_join, 2, 2
-    ADD_FN_N mn_decode, ba_shared_decode, 1, 3
+    ADD_FN_NK mn_decode, ba_shared_decode, 1, 3
     ADD_FN_N mn___len__, bytearray_dunder_len, 1, 1
     ADD_FN_N mn___iter__, bytearray_dunder_iter, 1, 1
     ADD_FN_N mn___setitem__, bytearray_dunder_setitem, 3, 3
@@ -2573,10 +2573,10 @@ DEF_FUNC methods_init
     ;; tobytes and cast, and wraps every readinto in `with memoryview(b)`.
     call dict_new
     mov rbx, rax
-    ADD_FN_N mn_tobytes, memoryview_method_tobytes, 1, 2
+    ADD_FN_NK mn_tobytes, memoryview_method_tobytes, 1, 2
     ADD_FN_N mn_tolist, memoryview_method_tolist, 1, 1
     ADD_FN_N mn_toreadonly, memoryview_method_toreadonly, 1, 1
-    ADD_FN_N mn_cast, memoryview_method_cast, 1, 3
+    ADD_FN_NK mn_cast, memoryview_method_cast, 1, 3
     ADD_FN_N mn_release, memoryview_method_release, 1, 1
     ADD_FN_N mn___enter__, memoryview_method_enter, 1, 1
     ADD_FN_N mn___exit__, memoryview_method_exit, 1, -1

@@ -719,15 +719,27 @@ DEF_FUNC bytearray_ass_subscript, 104
     mov rdi, rax
 
 .bas_src_from_value:
-    ; byteslike_source normalises bytes, bytearray, memoryview and any
-    ; iterable of ints into a buffer it owns.
+    ; Slice assignment accepts bytes, buffers, or iterables of ints (never
+    ; int/bool/__index__ counts).  CPython also rejects objects with __index__
+    ; even if they define __iter__.
     mov [rbp - BAS_VAL], rdi
+    V_TEST_PTR rdi, rax
+    ja .bas_call_bls
+    test rdi, rdi
+    jz .bas_call_bls
+    mov rax, [rdi + PyObject.ob_type]
+    mov rcx, [rax + PyTypeObject.tp_as_number]
+    test rcx, rcx
+    jz .bas_call_bls
+    cmp qword [rcx + PyNumberMethods.nb_index], 0
+    jne .bas_slice_bad_type
+.bas_call_bls:
     lea rdi, [rbp - BAS_VAL]
-    mov esi, 1
+    mov rsi, -1                 ; iterable/buffer-only mode
     lea rdx, [rel bytearray_range_msg]
     lea rcx, [rel bytearray_enc_msg]
     lea r8, [rel bytearray_arity_msg]
-    lea r9, [rel bytearray_conv_msg]
+    lea r9, [rel bytearray_slice_conv_msg]
     call byteslike_source
     ERR_PENDING .bas_fail
     mov [rbp - BAS_SRC], rax
@@ -963,6 +975,12 @@ DEF_FUNC bytearray_ass_subscript, 104
 
 .bas_range:
     FAIL exc_IndexError_type, "bytearray index out of range", .bas_fail
+
+.bas_slice_bad_type:
+    lea rdi, [rel exc_TypeError_type]
+    lea rsi, [rel bytearray_slice_conv_msg]
+    call set_exception
+    jmp .bas_fail
 
 .bas_span_exported:
     FAIL exc_BufferError_type, "Existing exports of data: object cannot be re-sized", .bas_fail
@@ -1217,13 +1235,15 @@ END_FUNC bytearray_method_append
 DEF_FUNC bytearray_extend_from, BAM_FRAME
     mov [rbp - BAM_SELF], rdi
     mov [rbp - BAM_ARG], rsi
-    ; byteslike_source takes an args array, so hand it the one slot.
+    ; byteslike_source with rsi = -1 accepts bytes-like buffers and iterables
+    ; of ints only (rejecting SmallInt, heap int, bool, int subclasses, and
+    ; __index__-only objects).
     lea rdi, [rbp - BAM_ARG]
-    mov esi, 1
+    mov rsi, -1
     lea rdx, [rel bytearray_range_msg]
     lea rcx, [rel bytearray_enc_msg]
     lea r8, [rel bytearray_arity_msg]
-    lea r9, [rel bytearray_conv_msg]
+    lea r9, [rel bytearray_extend_conv_msg]
     call byteslike_source
     ERR_PENDING .bef_fail_out
     mov [rbp - BAM_SRC], rax
@@ -2243,3 +2263,5 @@ bas_msg_to:   db " to extended slice of size ", 0
 bytearray_enc_msg: db `bytearray() argument 'encoding' must be str, not \x01`, 0
 bytearray_arity_msg: db "bytearray() takes at most 3 arguments (", 0
 bytearray_conv_msg: db `cannot convert '\x01' object to bytearray`, 0
+bytearray_extend_conv_msg: db `can't extend bytearray with \x01`, 0
+bytearray_slice_conv_msg: db "can assign only bytes, buffers, or iterables of ints in range(0, 256)", 0

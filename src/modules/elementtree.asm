@@ -1895,7 +1895,7 @@ DEF_FUNC elementtree_module_create, EMC_FRAME
     lea rsi, [rel et_n_init]
     lea rdx, [rel et_element_m_init]
     mov ecx, 2
-    mov r8d, -1
+    mov r8, -1
     call add_method_to_dict_checked
 
     ; Dunder methods (needed for subclass slot inheritance, e.g. sequence iter)

@@ -1547,15 +1547,13 @@ DEF_FUNC systrace_set_lineno, SSL_FSIZE
     inc r14
     jmp .ssl_for_loop
 .ssl_for_not_ext:
-    ; Map specialized opcodes 200..243 back to their generic base opcode so we
-    ; both recognize FOR_ITER_* and skip the exact inline cache count.
-    cmp eax, 200
-    jb .ssl_for_base_ok
-    cmp eax, 244
-    jae .ssl_for_base_ok
+    ; Map specialized opcodes back to their generic base opcode so we both
+    ; recognize FOR_ITER_* and skip the exact inline cache count.
     extern cd_base_op
     lea r10, [rel cd_base_op]
-    movzx eax, byte [r10 + rax - 200]
+    movzx r11d, byte [r10 + rax]
+    test r11d, r11d
+    cmovnz eax, r11d
 .ssl_for_base_ok:
     extern op_meta
     lea r10, [rel op_meta]

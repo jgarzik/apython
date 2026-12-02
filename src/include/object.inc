@@ -1886,7 +1886,7 @@ struc PyBuiltinObject
     .func_name:   resq 1  ; +32: ptr to name string
     .func_ptr:    resq 1  ; +40: ptr to C implementation
     .min_args:    resq 1  ; +48: minimum nargs (including self), 0 = no check
-    .max_args:    resq 1  ; +56: maximum nargs, -1 = no max check
+    .max_args:    resq 1  ; +56: >=0 max (no kwargs), -1 unlimited (kwargs ok), <=-2 max=(-v)-2 (kwargs ok)
     ; The two below are what a repr needs and nothing else reads.  CPython
     ; has three distinct types here -- builtin_function_or_method,
     ; method_descriptor and wrapper_descriptor -- reprd three ways; this tree

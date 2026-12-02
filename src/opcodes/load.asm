@@ -166,7 +166,7 @@ DEF_FUNC_BARE op_load_global
     cmp [rdi + DictEntry.key], rdx
     jne .lg_mod_generic
     mov word [rbx + 2], ax     ; CACHE[1] = index
-    mov byte [rbx - 2], 200    ; rewrite opcode to LOAD_GLOBAL_MODULE
+    mov byte [rbx - 2], OP_LOAD_GLOBAL_MODULE
 .lg_mod_generic:
     mov rax, [rdi + DictEntry.value]
     add rsp, 16                ; discard the saved name and its pad
@@ -225,7 +225,7 @@ DEF_FUNC_BARE op_load_global
     mov rdx, [r12 + PyFrame.globals]
     mov rdx, [rdx + PyDictObject.dk_version]
     mov dword [rbx + 4], edx   ; CACHE[2..3] = globals version
-    mov byte [rbx - 2], 201    ; rewrite opcode to LOAD_GLOBAL_BUILTIN
+    mov byte [rbx - 2], OP_LOAD_GLOBAL_BUILTIN
 .lg_bi_generic:
     mov rax, [rdi + DictEntry.value]
     add rsp, 16                ; discard the saved name and its pad
@@ -957,7 +957,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     mov rcx, [rcx + PyTypeObject.tp_flags]
     shr rcx, TYPE_VERSION_SHIFT
     mov dword [rbx], ecx           ; CACHE[+0] = the type's version
-    mov byte [rbx - 2], 204        ; rewrite to LOAD_ATTR_INSTANCE
+    mov byte [rbx - 2], OP_LOAD_ATTR_INSTANCE_VALUE
     ; fall through
 
 .la_simple_push:
@@ -1103,7 +1103,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     mov word [rbx + 4], dx         ; CACHE[+4] = dk_version (low 16 bits)
     mov rax, [rbp - LA_ATTR]
     mov [rbx + 6], rax             ; CACHE[+6] = descr (8 bytes unaligned)
-    mov byte [rbx - 2], 203       ; rewrite opcode to LOAD_ATTR_METHOD
+    mov byte [rbx - 2], OP_LOAD_ATTR_METHOD_WITH_VALUES
 
 .la_method_push:
     ; It's a function -> method call pattern

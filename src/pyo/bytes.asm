@@ -2077,6 +2077,9 @@ END_FUNC bls_item_byte
 ;; Fails: 0?
 ;; (0, 0) alone is "empty"; with an exception pending it is a refusal, and the
 ;; temporary list and the buffer have already gone back.
+;; Passing rsi = -1 selects iterable/buffer-only mode for a single Value at
+;; [rdi] (used by bytearray.extend and bytearray slice assignment), skipping
+;; the constructor's int/bool/__index__ count and str-encoding branches.
 ;; ============================================================================
 BLS_ARGS  equ 8
 BLS_RANGEMSG equ 16
@@ -2110,12 +2113,15 @@ DEF_FUNC byteslike_source, BLS_FRAME
     test rsi, rsi
     jz .bls_empty
     cmp rsi, 1
-    jb .bls_empty
-    ja .bls_with_encoding
+    jg .bls_with_encoding
 
     mov rdi, [rdi]              ; the one argument, as a Value
     V_IS_INT rdi, rax
-    jae .bls_count
+    jb .bls_not_smallint
+    cmp qword [rbp - BLS_NARGS], 0
+    jl .bls_bad_type            ; iterable-only mode rejects SmallInt counts
+    jmp .bls_count
+.bls_not_smallint:
     V_TEST_PTR rdi, rax
     ja .bls_bad_type
     test rdi, rdi
@@ -2131,6 +2137,8 @@ DEF_FUNC byteslike_source, BLS_FRAME
     lea rcx, [rel memoryview_type]
     cmp rax, rcx
     je .bls_copy_view
+    cmp qword [rbp - BLS_NARGS], 0
+    jl .bls_try_buffer          ; iterable-only mode skips int/bool/__index__/str
     extern int_type
     lea rcx, [rel int_type]
     cmp rax, rcx
@@ -2239,6 +2247,7 @@ extern str_set_length
     cmp rax, rcx
     je .bls_need_encoding
 
+.bls_try_buffer:
     ; A buffer EXPORTER is copied as bytes, not iterated as a sequence of
     ; ints.  CPython's bytes() asks for the buffer first, so
     ; bytes(array('i', [1, 2])) is the array's eight raw bytes -- here it fell

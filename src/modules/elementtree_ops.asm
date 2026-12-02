@@ -1621,7 +1621,7 @@ DEF_FUNC et_init_element_methods, 8     ; + 1 push = 16, 16-aligned
     lea rsi, [rel et_n_get]
     lea rdx, [rel et_m_get]
     mov ecx, 1
-    mov r8d, 3
+    mov r8, -5                  ; max_args=3, accepts keywords (-(3+2))
     call add_method_to_dict_checked
 
     mov rdi, rbx
@@ -1684,7 +1684,7 @@ DEF_FUNC et_init_element_methods, 8     ; + 1 push = 16, 16-aligned
     lea rsi, [rel et_n_iter]
     lea rdx, [rel et_m_iter]
     mov ecx, 1
-    mov r8d, 2
+    mov r8, -4                  ; max_args=2, accepts keywords (-(2+2))
     call add_method_to_dict_checked
 
     mov rdi, rbx
@@ -1698,28 +1698,28 @@ DEF_FUNC et_init_element_methods, 8     ; + 1 push = 16, 16-aligned
     lea rsi, [rel et_n_find]
     lea rdx, [rel et_m_find]
     mov ecx, 1
-    mov r8d, -1
+    mov r8, -1
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel et_n_findtext]
     lea rdx, [rel et_m_findtext]
     mov ecx, 1
-    mov r8d, -1
+    mov r8, -1
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel et_n_findall]
     lea rdx, [rel et_m_findall]
     mov ecx, 1
-    mov r8d, -1
+    mov r8, -1
     call add_method_to_dict_checked
 
     mov rdi, rbx
     lea rsi, [rel et_n_iterfind]
     lea rdx, [rel et_m_iterfind]
     mov ecx, 1
-    mov r8d, -1
+    mov r8, -1
     call add_method_to_dict_checked
 
     mov rdi, rbx

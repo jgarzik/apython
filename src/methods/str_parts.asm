@@ -396,7 +396,9 @@ END_FUNC str_method_rpartition
 ET_TAB    equ 8
 ET_BUF    equ 16
 ET_RES    equ 24
-ET_FRAME  equ 32            ; + 4 pushes = 64
+ET_KW0    equ 32
+ET_ARGS   equ 40
+ET_FRAME  equ 48            ; + 4 pushes = 80, 16-aligned
 DEF_FUNC str_method_expandtabs, ET_FRAME
     push rbx
     push r12
@@ -406,12 +408,33 @@ DEF_FUNC str_method_expandtabs, ET_FRAME
     mov rbx, [rdi]           ; self
     mov r12, [rbx + PyStrObject.ob_size]
 
+    ; Bind optional tabsize= keyword (self is args[0]).
+    lea rax, [rdi + 8]
+    mov [rbp - ET_ARGS], rax
+    mov qword [rbp - ET_KW0], 0
+    mov rdi, rax
+    dec rsi
+    lea rdx, [rel sp_expandtabs_kwnames]
+    lea rcx, [rbp - ET_KW0]
+    lea r8, [rel sp_fn_expandtabs]
+    extern math_bind_kw_named
+    call math_bind_kw_named
+    ERR_M1 .et_fail
+    cmp rax, 1
+    ja .et_too_many
+    test rax, rax
+    jz .et_chk_kw
+    cmp qword [rbp - ET_KW0], 0
+    jne .et_too_many
+    mov rcx, [rbp - ET_ARGS]
+    mov rax, [rcx]
+    mov [rbp - ET_KW0], rax
+.et_chk_kw:
     ; Get tabsize (default 8)
     mov r13d, 8
-    cmp rsi, 2
-    jl .et_have_tab
-    mov rax, rdi
-    mov rdi, [rax + 8]      ; args[1]
+    mov rdi, [rbp - ET_KW0]
+    test rdi, rdi
+    jz .et_have_tab
     mov esi, 1              ; a tabsize is a C int in CPython, and it says so
     extern str_pad_width    ; when handed one that will not fit; obj_as_index
     call str_pad_width      ; alone truncated, so 2**70 tabs became none
@@ -537,6 +560,8 @@ DEF_FUNC str_method_expandtabs, ET_FRAME
     leave
     V_PACK rax, rdx             ; builtins return one Value
     ret
+.et_too_many:
+    SET_EXC exc_TypeError_type, "expandtabs() takes at most 1 argument"
 .et_fail:
     xor eax, eax
     pop r14
@@ -550,10 +575,13 @@ END_FUNC str_method_expandtabs
 ;; ============================================================================
 ;; str_method_splitlines(args, nargs) -> list of lines
 ;; args[0]=self, args[1]=keepends (optional bool, default False)
+;; Fails: 0
 ;; ============================================================================
 SL_STEP  equ 8           ; how far past the break the next line starts
 SL_WIDTH equ 16          ; the break's own width, for the multi-byte ones
-SL_FRAME equ 32             ; + 4 pushes = 64, 16-aligned
+SL_KW0   equ 24          ; keepends (out[0])
+SL_ARGS  equ 32          ; args + 8
+SL_FRAME equ 32          ; + 4 pushes = 64, 16-aligned
 DEF_FUNC str_method_splitlines, SL_FRAME
     push rbx
     push r12
@@ -564,14 +592,36 @@ DEF_FUNC str_method_splitlines, SL_FRAME
     mov rbx, [rdi]           ; self
     mov r12, [rbx + PyStrObject.ob_size]
 
-    ; Get keepends flag
-    xor r14d, r14d           ; default: don't keep
-    cmp rsi, 2
-    jl .sl_have_keep
-    ; Check args[1] - bool_true means keep
-    lea rax, [rel bool_true]
-    cmp qword [rdi + 8], rax
-    sete r14b
+    ; Bind optional keepends= keyword (self is args[0]).
+    lea rax, [rdi + 8]
+    mov [rbp - SL_ARGS], rax
+    mov qword [rbp - SL_KW0], 0
+    mov rdi, rax
+    dec rsi
+    lea rdx, [rel sp_splitlines_kwnames]
+    lea rcx, [rbp - SL_KW0]
+    lea r8, [rel sp_fn_splitlines]
+    call math_bind_kw_named
+    ERR_M1 .sl_fail
+    cmp rax, 1
+    ja .sl_too_many
+    test rax, rax
+    jz .sl_chk_kw
+    cmp qword [rbp - SL_KW0], 0
+    jne .sl_too_many
+    mov rcx, [rbp - SL_ARGS]
+    mov rax, [rcx]
+    mov [rbp - SL_KW0], rax
+.sl_chk_kw:
+    ; Get keepends truth value (default False)
+    xor r14d, r14d
+    mov rdi, [rbp - SL_KW0]
+    test rdi, rdi
+    jz .sl_have_keep
+    extern obj_is_true
+    call obj_is_true
+    ERR_M1 .sl_fail
+    mov r14, rax
 .sl_have_keep:
 
     ; Create result list
@@ -747,6 +797,16 @@ DEF_FUNC str_method_splitlines, SL_FRAME
     pop rbx
     leave
     V_PACK rax, rdx             ; builtins return one Value
+    ret
+.sl_too_many:
+    SET_EXC exc_TypeError_type, "splitlines() takes at most 1 argument"
+.sl_fail:
+    xor eax, eax
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
     ret
 END_FUNC str_method_splitlines
 
@@ -1853,33 +1913,53 @@ SE_NARGS equ 64
 SE_CURSOR equ 72            ; the source cursor, across codec_error_id
 SE_ENC   equ 80             ; the encoding argument, for the Python path
 SE_SCAN  equ 88             ; the surrogate scan cursor, across ap_memchr
-SE_FRAME equ 96             ; + 2 pushes = 112
+SE_KW1   equ 96             ; errors   (out[1])
+SE_KW0   equ 104            ; encoding (out[0], lowest addr)
+SE_FRAME equ 112            ; + 2 pushes = 128, 16-aligned
 DEF_FUNC str_method_encode, SE_FRAME
     push rbx
     push r12
-    ; args[0] = self, args[1] = encoding, args[2] = errors
-    mov [rbp - SE_ARGS], rdi
-    mov [rbp - SE_NARGS], rsi
+    ; args[0] = self, optional encoding= and errors=
+    lea rax, [rdi + 8]
+    mov [rbp - SE_ARGS], rax
     mov rbx, [rdi]
     mov [rbp - SE_SELF], rbx
     mov r12, [rbx + PyStrObject.ob_size]
     mov [rbp - SE_LEN], r12
-    mov qword [rbp - SE_ERRS], 0
+    mov qword [rbp - SE_KW0], 0
+    mov qword [rbp - SE_KW1], 0
+
+    mov rdi, rax
+    dec rsi
+    lea rdx, [rel sp_encode_kwnames]
+    lea rcx, [rbp - SE_KW0]
+    lea r8, [rel sp_fn_encode]
+    call math_bind_kw_named
+    ERR_M1 .se_fail
+    cmp rax, 2
+    ja .se_too_many
+    mov r8, [rbp - SE_ARGS]
+    xor ecx, ecx
+.se_pos_fill:
+    cmp rcx, rax
+    jae .se_pos_done
+    cmp qword [rbp - SE_KW0 + rcx*8], 0
+    jne .se_dup_kw
+    mov rdx, [r8 + rcx*8]
+    mov [rbp - SE_KW0 + rcx*8], rdx
+    inc rcx
+    jmp .se_pos_fill
+.se_pos_done:
+    mov rcx, [rbp - SE_KW1]
+    mov [rbp - SE_ERRS], rcx
 
     ; encode([encoding[, errors]]).  An encoding that is not a str is a
     ; TypeError in CPython, not a silent fall back to utf-8.
-    cmp rsi, 3
-    jg .se_too_many
-    xor eax, eax
-    cmp rsi, 2
-    jl .se_have_enc
-    ; None is not a str either: `"a".encode(None)` is refused in CPython and
-    ; was taken here as "use the default".
-    mov rax, [rdi + 8]
+    mov rax, [rbp - SE_KW0]
+    test rax, rax
+    jz .se_have_enc
     V_TEST_PTR rax, rcx
     ja .se_bad_enc
-    test rax, rax
-    jz .se_bad_enc
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel str_type]
     cmp rcx, rdx
@@ -1887,14 +1967,6 @@ DEF_FUNC str_method_encode, SE_FRAME
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jz .se_bad_enc
 .se_have_enc:
-    ; args[2] = errors.  It was never read at all: SE_ERRS stayed 0, so every
-    ; failure was strict whatever was asked for.
-    cmp qword [rbp - SE_NARGS], 3
-    jl .se_no_errors
-    mov rcx, [rbp - SE_ARGS]
-    mov rcx, [rcx + 16]
-    mov [rbp - SE_ERRS], rcx
-.se_no_errors:
     ; Check errors= type upfront (matching CPython and bytes.decode) so a clean
     ; string still rejects non-str errors= (e.g. "abc".encode("utf-8", 5)
     ; raises TypeError).
@@ -2231,6 +2303,9 @@ DEF_FUNC str_method_encode, SE_FRAME
 .se_bad_enc_none:
     SET_EXC exc_TypeError_type, \
           "encode() argument 'encoding' must be str, not None"
+    jmp .se_fail
+.se_dup_kw:
+    SET_EXC exc_TypeError_type, "argument for encode() given by name and position"
     jmp .se_fail
 .se_too_many:
     SET_EXC exc_TypeError_type, "encode() takes at most 2 arguments"
@@ -2601,6 +2676,21 @@ see_ordinal:   db ": ordinal not in range(", 0
 see_close:     db ")", 0
 see_latin1_name: db "latin-1", 0
 see_ascii_name:  db "ascii", 0
+sp_fn_encode:     db "encode", 0
+sp_fn_splitlines: db "splitlines", 0
+sp_fn_expandtabs: db "expandtabs", 0
+sp_kw_encoding:   db "encoding", 0
+sp_kw_errors:     db "errors", 0
+sp_kw_keepends:   db "keepends", 0
+sp_kw_tabsize:    db "tabsize", 0
+section .data
+align 8
+sp_encode_kwnames:
+    dq sp_kw_encoding, sp_kw_errors, 0
+sp_splitlines_kwnames:
+    dq sp_kw_keepends, 0
+sp_expandtabs_kwnames:
+    dq sp_kw_tabsize, 0
 section .bss
 se_msgbuf: resb 160
 section .text

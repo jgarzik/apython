@@ -158,7 +158,7 @@ on what is missing, so none of this shows in the headline.
   `shape`/`strides`, nested `tolist()`, tuple indexing); remaining gaps in
   `test_buffer` (84), `test_array` (41), `test_picklebuffer`, and out-of-band
   pickle.
-- **Arithmetic.** `2**(2**70)` answers 1; `bytearray.extend(5)` is accepted.
+- **Arithmetic.** `2**(2**70)` answers 1.
 
 ### Phase 8 -- The long tail
 

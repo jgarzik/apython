@@ -1358,23 +1358,24 @@ END_FUNC code_validate_spec
 
 ;; ============================================================================
 ;; code_sanitize_user_code(rdi = PyCodeObject*) -> void
-;; Rewrite opcodes 200..243 in user-supplied bytecode to sentinel 254 so
-;; execution raises SystemError("unknown opcode <n>").
+;; Rewrite any specialized opcode (cd_base_op[op] != 0) in user-supplied
+;; bytecode to sentinel 255 (carrying the original opcode in its oparg) so
+;; execution raises SystemError("unknown opcode <n>") instead of entering an
+;; inline-cache handler with attacker-controlled CACHE bytes.
 ;; ============================================================================
 DEF_FUNC_LOCAL code_sanitize_user_code
     mov esi, [rdi + PyCodeObject.co_code_len]
     lea rdi, [rdi + PyCodeObject.co_code]
+    lea r9, [rel cd_base_op]
     xor ecx, ecx
 .csu_loop:
     lea rdx, [rcx + 2]
     cmp rdx, rsi
     ja .csu_done
     movzx r8d, byte [rdi + rcx]
-    cmp r8d, 200
-    jb .csu_next
-    cmp r8d, 243
-    ja .csu_next
-    mov byte [rdi + rcx], 254
+    cmp byte [r9 + r8], 0
+    je .csu_next
+    mov byte [rdi + rcx], 255
     mov byte [rdi + rcx + 1], r8b
 .csu_next:
     add rcx, 2
@@ -1422,14 +1423,9 @@ DEF_FUNC_LOCAL code_hash, CH_FRAME
     cmp rdx, r10
     ja .ch_code_done
     movzx edx, byte [rcx + PyCodeObject.co_code + rsi]
-    cmp edx, 200
-    jb .ch_op_ok
-    cmp edx, 244
-    jae .ch_op_ok
-    movzx r11d, byte [r8 + rdx - 200]
+    movzx r11d, byte [r8 + rdx]
     test r11d, r11d
     cmovnz edx, r11d
-.ch_op_ok:
     imul rax, rax, 1000003
     xor rax, rdx
     movzx r11d, byte [rcx + PyCodeObject.co_code + rsi + 1]
@@ -1522,23 +1518,13 @@ DEF_FUNC_LOCAL code_richcompare, CRC_FRAME
     cmp rax, r10
     ja .crc_code_eq
     movzx eax, byte [rbx + PyCodeObject.co_code + rcx]
-    cmp eax, 200
-    jb .crc_l_ok
-    cmp eax, 244
-    jae .crc_l_ok
-    movzx r11d, byte [r8 + rax - 200]
+    movzx r11d, byte [r8 + rax]
     test r11d, r11d
     cmovnz eax, r11d
-.crc_l_ok:
     movzx edx, byte [r12 + PyCodeObject.co_code + rcx]
-    cmp edx, 200
-    jb .crc_r_ok
-    cmp edx, 244
-    jae .crc_r_ok
-    movzx r11d, byte [r8 + rdx - 200]
+    movzx r11d, byte [r8 + rdx]
     test r11d, r11d
     cmovnz edx, r11d
-.crc_r_ok:
     cmp eax, edx
     jne .crc_notequal
     movzx r11d, byte [rbx + PyCodeObject.co_code + rcx + 1]
@@ -2347,7 +2333,8 @@ END_FUNC code_method_replace
 ;; ============================================================================
 ;; code_despecialize_buf(rdi = buf, rsi = byte_len) -> nothing
 ;;
-;; Reverse in-place bytecode specialization (opcodes 200..243) and zero any
+;; Reverse in-place bytecode specialization (all 38 specialized opcodes across
+;; CPython slots 6..166 and apython-only slots 200..213) and zero any
 ;; inline-cache payload words written into trailing CACHE entries.
 ;; ============================================================================
 DEF_FUNC_LOCAL code_despecialize_buf
@@ -2361,9 +2348,6 @@ DEF_FUNC_LOCAL code_despecialize_buf
     movzx eax, byte [rdi + rcx]
     cmp eax, 95                         ; STORE_ATTR backoff counter in CACHE
     je .cdb_zero8
-    sub eax, 200
-    cmp eax, 44
-    jae .cdb_next
     movzx r10d, byte [r8 + rax]
     test r10d, r10d
     jz .cdb_next
@@ -2396,21 +2380,43 @@ DEF_FUNC_LOCAL code_despecialize_buf
 END_FUNC code_despecialize_buf
 
 section .rodata
-; Generic Python 3.12 opcode for each specialized opcode 200..243 (0 = unused).
+; Generic Python 3.12 opcode for each specialized opcode 0..255 (0 = non-specialized).
 global cd_base_op
 cd_base_op:
-    db 116, 116,   0, 106, 106,   0,   0,   0,   0, 107  ; 200..209
-    db   0, 122, 122,  93,  93, 107, 107, 122, 122, 122  ; 210..219
-    db 122, 122, 122, 107, 107, 107, 122, 122, 122, 122  ; 220..229
-    db 122, 122, 122, 122, 122,  25,  25,  60,  92,  92  ; 230..239
-    db  95, 171, 106,  95                                ; 240..243
-; Trailing CACHE byte count to zero for specialized opcodes 200..243.
+    db   0,   0,   0,   0,   0,   0, 122, 122,   0,   0, 122,   0,   0, 122, 122,   0  ;   0.. 15
+    db 122,   0, 122,   0,   0,  25,  25, 171,   0,   0,   0,   0,   0,   0,   0,   0  ;  16.. 31
+    db   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ;  32.. 47
+    db   0,   0,   0,   0,   0,   0,   0,   0,   0, 107, 107,   0,   0,   0,  93,   0  ;  48.. 63
+    db  93,   0,   0,   0,   0,   0,   0,   0,   0, 106,   0,   0,   0, 106,   0,   0  ;  64.. 79
+    db   0,   0, 106,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ;  80.. 95
+    db   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0, 116  ;  96..111
+    db 116,  95,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ; 112..127
+    db   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ; 128..143
+    db   0,   0,   0,   0,  95,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ; 144..159
+    db  60,  92,   0,   0,   0,   0,  92,   0,   0,   0,   0,   0,   0,   0,   0,   0  ; 160..175
+    db   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ; 176..191
+    db   0,   0,   0,   0,   0,   0,   0,   0, 122, 122, 122, 122, 122, 122, 122, 122  ; 192..207
+    db 122, 122, 107, 107, 107, 107,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ; 208..223
+    db   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ; 224..239
+    db   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ; 240..255
+; Trailing CACHE byte count to zero for specialized opcodes 0..255.
 cd_cache_bytes:
-    db   8,   8,   0,  18,  18,   0,   0,   0,   0,   0  ; 200..209
-    db   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ; 210..219
-    db   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ; 220..229
-    db   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ; 230..239
-    db   8,   0,  18,   8                                ; 240..243
+    db   0,   0,   0,   0,   0,   0,   2,   2,   0,   0,   2,   0,   0,   2,   2,   0  ;   0.. 15
+    db   2,   0,   2,   0,   0,   2,   2,   6,   0,   0,   0,   0,   0,   0,   0,   0  ;  16.. 31
+    db   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ;  32.. 47
+    db   0,   0,   0,   0,   0,   0,   0,   0,   0,   2,   2,   0,   0,   0,   2,   0  ;  48.. 63
+    db   2,   0,   0,   0,   0,   0,   0,   0,   0,  18,   0,   0,   0,  18,   0,   0  ;  64.. 79
+    db   0,   0,  18,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ;  80.. 95
+    db   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   8  ;  96..111
+    db   8,   8,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ; 112..127
+    db   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ; 128..143
+    db   0,   0,   0,   0,   8,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ; 144..159
+    db   2,   2,   0,   0,   0,   0,   2,   0,   0,   0,   0,   0,   0,   0,   0,   0  ; 160..175
+    db   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ; 176..191
+    db   0,   0,   0,   0,   0,   0,   0,   0,   2,   2,   2,   2,   2,   2,   2,   2  ; 192..207
+    db   2,   2,   2,   2,   2,   2,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ; 208..223
+    db   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ; 224..239
+    db   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0  ; 240..255
 section .text
 
 ;; ============================================================================

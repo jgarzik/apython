@@ -656,7 +656,7 @@ DEF_FUNC_BARE op_binary_op
     jne .binop_generic
     mov rax, rdi
     and rax, rsi
-    mov byte [rbx - 2], 226
+    mov byte [rbx - 2], OP_BINARY_OP_AND_INT
     VPUSH_INT rax, r15
     add rbx, 2
     DISPATCH
@@ -668,7 +668,7 @@ DEF_FUNC_BARE op_binary_op
     jne .binop_generic
     mov rax, rdi
     or rax, rsi
-    mov byte [rbx - 2], 227
+    mov byte [rbx - 2], OP_BINARY_OP_OR_INT
     VPUSH_INT rax, r15
     add rbx, 2
     DISPATCH
@@ -680,7 +680,7 @@ DEF_FUNC_BARE op_binary_op
     jne .binop_generic
     mov rax, rdi
     xor rax, rsi
-    mov byte [rbx - 2], 228
+    mov byte [rbx - 2], OP_BINARY_OP_XOR_INT
     VPUSH_INT rax, r15
     add rbx, 2
     DISPATCH
@@ -706,7 +706,7 @@ DEF_FUNC_BARE op_binary_op
     add rdx, rsi
 .binop_mod_done:
     mov rax, rdx
-    mov byte [rbx - 2], 229
+    mov byte [rbx - 2], OP_BINARY_OP_REMAINDER_INT
     VPUSH_INT rax, r15
     add rbx, 2
     DISPATCH
@@ -741,7 +741,7 @@ DEF_FUNC_BARE op_binary_op
     inc rdx
     cmp rdx, 2
     jae .binop_generic         ; fits an int64 but not an immediate
-    mov byte [rbx - 2], 230
+    mov byte [rbx - 2], OP_BINARY_OP_LSHIFT_INT
     VPUSH_INT rax, r15
     add rbx, 2
     DISPATCH
@@ -760,7 +760,7 @@ DEF_FUNC_BARE op_binary_op
     sar rax, cl                ; already floors, which is what Python wants
     mov rcx, r10
     ; |result| <= |left| < 2^50, so it is always an immediate.
-    mov byte [rbx - 2], 231
+    mov byte [rbx - 2], OP_BINARY_OP_RSHIFT_INT
     VPUSH_INT rax, r15
     add rbx, 2
     DISPATCH
@@ -799,7 +799,7 @@ DEF_FUNC_BARE op_binary_op
     inc rdx
     cmp rdx, 2
     jae .binop_generic
-    mov byte [rbx - 2], 232
+    mov byte [rbx - 2], OP_BINARY_OP_POWER_INT
     VPUSH_INT rax, r15
     add rbx, 2
     DISPATCH
@@ -818,7 +818,7 @@ DEF_FUNC_BARE op_binary_op
     cvtsi2sd xmm1, rsi
     divsd xmm0, xmm1
     movq rax, xmm0
-    mov byte [rbx - 2], 233
+    mov byte [rbx - 2], OP_BINARY_OP_TRUEDIV_INT
     VPUSH_FLOAT rax, r15
     add rbx, 2
     DISPATCH
@@ -1737,15 +1737,15 @@ DEF_FUNC_BARE op_binary_op
     mov rdx, rsi
     add rax, rdx
     jo .binop_generic          ; overflow → fall back to generic
-    ; Specialize: rewrite opcode to BINARY_OP_ADD_INT (211)
-    mov byte [rbx - 2], 211
+    ; Specialize: rewrite opcode to BINARY_OP_ADD_INT
+    mov byte [rbx - 2], OP_BINARY_OP_ADD_INT
     VPUSH_INT rax, r15
     add rbx, 2
     DISPATCH
 
 .binop_try_float_add:
     FLOAT_PAIR_OR_DEOPT .binop_try_str_add
-    mov byte [rbx - 2], 217
+    mov byte [rbx - 2], OP_BINARY_OP_ADD_FLOAT
     addsd xmm0, xmm1
     movq rax, xmm0
     VPUSH_FLOAT rax, r15
@@ -1777,7 +1777,7 @@ DEF_FUNC_BARE op_binary_op
     jne .binop_generic
     ; A pointer is its own Value, so the target test needs no conversion.
     INPLACE_ADD_TARGET_OR_DEOPT rdi, .binop_generic
-    mov byte [rbx - 2], 234
+    mov byte [rbx - 2], OP_BINARY_OP_INPLACE_ADD_UNICODE
     jmp .binop_generic
 
 .binop_try_smallint_sub:
@@ -1793,14 +1793,14 @@ DEF_FUNC_BARE op_binary_op
     sub rax, rdx
     jo .binop_generic          ; overflow → fall back to generic
     ; Specialize: rewrite opcode to BINARY_OP_SUBTRACT_INT (212)
-    mov byte [rbx - 2], 212
+    mov byte [rbx - 2], OP_BINARY_OP_SUBTRACT_INT
     VPUSH_INT rax, r15
     add rbx, 2
     DISPATCH
 
 .binop_try_float_sub:
     FLOAT_PAIR_OR_DEOPT .binop_generic
-    mov byte [rbx - 2], 218
+    mov byte [rbx - 2], OP_BINARY_OP_SUBTRACT_FLOAT
     subsd xmm0, xmm1
     movq rax, xmm0
     VPUSH_FLOAT rax, r15
@@ -1819,14 +1819,14 @@ DEF_FUNC_BARE op_binary_op
     imul rsi
     jo .binop_generic          ; overflow → fall back to generic
     ; Specialize: rewrite opcode to BINARY_OP_MULTIPLY_INT (221)
-    mov byte [rbx - 2], 221
+    mov byte [rbx - 2], OP_BINARY_OP_MULTIPLY_INT
     VPUSH_INT rax, r15
     add rbx, 2
     DISPATCH
 
 .binop_try_float_mul:
     FLOAT_PAIR_OR_DEOPT .binop_generic
-    mov byte [rbx - 2], 219
+    mov byte [rbx - 2], OP_BINARY_OP_MULTIPLY_FLOAT
     mulsd xmm0, xmm1
     movq rax, xmm0
     VPUSH_FLOAT rax, r15
@@ -1852,7 +1852,7 @@ DEF_FUNC_BARE op_binary_op
     jp .binop_tfd_nonzero
     je .binop_generic
 .binop_tfd_nonzero:
-    mov byte [rbx - 2], 220   ; BINARY_OP_TRUEDIV_FLOAT
+    mov byte [rbx - 2], OP_BINARY_OP_TRUEDIV_FLOAT   ; BINARY_OP_TRUEDIV_FLOAT
     divsd xmm0, xmm1
     movq rax, xmm0
     VPUSH_FLOAT rax, r15
@@ -1878,7 +1878,7 @@ DEF_FUNC_BARE op_binary_op
     jns .fdiv_exact             ; same sign → truncation == floor
     dec rax
 .fdiv_exact:
-    mov byte [rbx - 2], 222    ; specialize to BINARY_OP_FLOORDIV_INT
+    mov byte [rbx - 2], OP_BINARY_OP_FLOORDIV_INT    ; specialize to BINARY_OP_FLOORDIV_INT
     VPUSH_INT rax, r15
     add rbx, 2
     DISPATCH
@@ -1911,13 +1911,13 @@ DEF_FUNC_BARE op_compare_op
     je .cmp_specialize_jump_false
     cmp byte [rbx + 2], 115    ; POP_JUMP_IF_TRUE
     je .cmp_specialize_jump_true
-    mov byte [rbx - 2], 209   ; plain COMPARE_OP_INT
+    mov byte [rbx - 2], OP_COMPARE_OP_INT   ; plain COMPARE_OP_INT
     jmp .cmp_do_compare
 .cmp_specialize_jump_false:
-    mov byte [rbx - 2], 215   ; COMPARE_OP_INT_JUMP_FALSE
+    mov byte [rbx - 2], OP_COMPARE_OP_INT_JUMP_FALSE   ; COMPARE_OP_INT_JUMP_FALSE
     jmp .cmp_do_compare
 .cmp_specialize_jump_true:
-    mov byte [rbx - 2], 216   ; COMPARE_OP_INT_JUMP_TRUE
+    mov byte [rbx - 2], OP_COMPARE_OP_INT_JUMP_TRUE   ; COMPARE_OP_INT_JUMP_TRUE
     ; fall through
 
 .cmp_do_compare:
@@ -1970,13 +1970,13 @@ DEF_FUNC_BARE op_compare_op
     je .cmp_spec_float_jf
     cmp byte [rbx + 2], 115     ; POP_JUMP_IF_TRUE
     je .cmp_spec_float_jt
-    mov byte [rbx - 2], 223
+    mov byte [rbx - 2], OP_COMPARE_OP_FLOAT   ; plain COMPARE_OP_FLOAT
     jmp .cmp_float_rerun
 .cmp_spec_float_jf:
-    mov byte [rbx - 2], 224
+    mov byte [rbx - 2], OP_COMPARE_OP_FLOAT_JUMP_FALSE
     jmp .cmp_float_rerun
 .cmp_spec_float_jt:
-    mov byte [rbx - 2], 225
+    mov byte [rbx - 2], OP_COMPARE_OP_FLOAT_JUMP_TRUE
 .cmp_float_rerun:
     ; The operands are still on the stack -- VPOP_VAL only moved r13 -- so
     ; putting it back and re-dispatching runs the new opcode on them.  The

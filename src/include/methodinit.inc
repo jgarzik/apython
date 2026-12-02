@@ -66,6 +66,22 @@
     call add_method_to_dict_checked
 %endmacro
 
+; Encode a bounded max_args that also accepts keyword arguments:
+;   raw = -(max_args + 2)  (decoded in builtin_func_call as (-raw) - 2).
+; -1 remains unlimited + accepts keywords; >= 0 is bounded + rejects keywords.
+%define BUILTIN_MAX_KW(n) (-((n) + 2))
+
+%macro ADD_FN_NK 4
+    ; Same as ADD_FN_N but encodes max_args as -(max + 2) so keywords are
+    ; accepted while the upper positional bound %4 is still enforced.
+    mov rdi, rbx
+    lea rsi, [rel %1]
+    lea rdx, [rel %2]
+    mov rcx, %3
+    mov r8, BUILTIN_MAX_KW(%4)
+    call add_method_to_dict_checked
+%endmacro
+
 %macro ADD_CLASSMETHOD 2
     ADD_CLASSMETHOD_N %1, %2, 0, -1
 %endmacro
