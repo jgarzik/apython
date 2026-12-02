@@ -95,7 +95,7 @@ DEF_FUNC_BARE op_for_iter_range
 .fir_no_overflow:
     mov [rdi + PyRangeIterObject.it_current], rax
 
-    VPUSH_INT rdx, r15                  ; push value
+    VPUSH_INT rdx, rax                  ; push value
     add rbx, 2                     ; skip CACHE
     DISPATCH
 
@@ -261,9 +261,8 @@ DEF_FUNC_BARE %1
     OBJ_UNLOCK rdi
 %endif
 
-    mov r15, rax
+    VREPLACE2 rax
     DECREF_V rdi, rdx
-    VREPLACE2 r15
 
     add rbx, 2                      ; skip 1 CACHE entry
     DISPATCH
@@ -316,9 +315,12 @@ DEF_FUNC_BARE op_store_subscr_list_int
 
     sub r13, 24                     ; all three operands are consumed
 
-    mov r15, rdi
+    push rdi
+    push rdi                        ; 16-byte aligned across DECREF_V slow path
     DECREF_V rax, rdx               ; the value that was there
-    DECREF_V r15, rdx               ; the container's stack reference
+    pop rdi
+    pop rdi
+    DECREF_V rdi, rdx               ; the container's stack reference
 
     add rbx, 2                      ; skip 1 CACHE entry
     DISPATCH

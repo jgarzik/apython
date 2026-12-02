@@ -472,12 +472,13 @@ END_FUNC op_load_attr_instance_value
 ;; Any getter that is not a plain one-parameter Python function (e.g. defaults,
 ;; a builtin, or a generator) deopts to the generic LOAD_ATTR path.
 ;; ============================================================================
-LAP_OBJ   equ 8
-LAP_RET   equ 16
-LAP_ARG   equ 24                ; the oparg, which frame_new's rcx destroys
-LAP_FN    equ 32                ; the getter, held across its own frame
-LAP_FRAME equ 40                ; a handler is entered with rsp 16-aligned, so
-                                ; push rbp + 40 brings it back to aligned
+LAP_OBJ    equ 8
+LAP_RET    equ 16
+LAP_ARG    equ 24               ; the oparg, which frame_new's rcx destroys
+LAP_FN     equ 32               ; the getter, held across its own frame
+LAP_FRMPTR equ 40               ; the getter's PyFrame*, freed after eval_frame
+LAP_FRAME  equ 56               ; a handler is entered with rsp 16-aligned, so
+                                ; push rbp + 56 brings it back to aligned
 
 DEF_FUNC op_load_attr_property, LAP_FRAME
     extern rt_threaded
@@ -547,8 +548,8 @@ DEF_FUNC op_load_attr_property, LAP_FRAME
     shl r9, 3
     add r9, FRAME_HEADER_SIZE
 
-    mov r15, [gs:ThreadState.frame_datastack_top]
-    lea rdx, [r15 + r9]
+    mov r11, [gs:ThreadState.frame_datastack_top]
+    lea rdx, [r11 + r9]
     cmp rdx, [gs:ThreadState.frame_datastack_end]
     ja .lap_frame_slow
     mov [gs:ThreadState.frame_datastack_top], rdx
@@ -558,45 +559,46 @@ DEF_FUNC op_load_attr_property, LAP_FRAME
     ; eval_saved_r12 a few instructions later, and nothing runs in between.
     ; entry_slots is not written: nothing reads it while entry_kind is
     ; FRAME_ENTRY_CALL.
-    mov [r15 + PyFrame.code], rax
+    mov [r11 + PyFrame.code], rax
     mov rdx, [rsi + PyFuncObject.func_globals]
-    mov [r15 + PyFrame.globals], rdx
+    mov [r11 + PyFrame.globals], rdx
     mov rdx, [rel builtins_dict_global]
-    mov [r15 + PyFrame.builtins], rdx
-    mov [r15 + PyFrame.func_obj], rsi
-    mov qword [r15 + PyFrame.locals], 0
-    mov qword [r15 + PyFrame.instr_ptr], 0
-    mov qword [r15 + PyFrame.stack_ptr], 0
-    mov qword [r15 + PyFrame.disp_ip], 0
-    mov qword [r15 + PyFrame.exc_state], 0
-    mov qword [r15 + PyFrame.frame_obj], 0
-    mov qword [r15 + PyFrame.gen_owner], 0
-    mov dword [r15 + PyFrame.exc_depth], 0
-    mov dword [r15 + PyFrame.entry_kind], FRAME_ENTRY_CALL
-    mov [r15 + PyFrame.nlocalsplus], r8d
-    lea rdx, [r15 + PyFrame.localsplus]
+    mov [r11 + PyFrame.builtins], rdx
+    mov [r11 + PyFrame.func_obj], rsi
+    mov qword [r11 + PyFrame.locals], 0
+    mov qword [r11 + PyFrame.instr_ptr], 0
+    mov qword [r11 + PyFrame.stack_ptr], 0
+    mov qword [r11 + PyFrame.disp_ip], 0
+    mov qword [r11 + PyFrame.exc_state], 0
+    mov qword [r11 + PyFrame.frame_obj], 0
+    mov qword [r11 + PyFrame.gen_owner], 0
+    mov dword [r11 + PyFrame.exc_depth], 0
+    mov dword [r11 + PyFrame.entry_kind], FRAME_ENTRY_CALL
+    mov [r11 + PyFrame.nlocalsplus], r8d
+    lea rdx, [r11 + PyFrame.localsplus]
     lea rcx, [rdx + r8*8]
-    mov [r15 + PyFrame.stack_base], rcx
+    mov [r11 + PyFrame.stack_base], rcx
 
     ; The getter's one parameter is the object, and that store is also this
     ; slot's initialisation -- only the slots beyond it need zeroing.
     mov rdx, [rbp - LAP_OBJ]
     INCREF_V rdx, rcx
-    mov [r15 + PyFrame.localsplus], rdx
+    mov [r11 + PyFrame.localsplus], rdx
     mov edx, 1
     cmp edx, r8d
     jae .lap_run
 .lap_zero:
-    mov qword [r15 + PyFrame.localsplus + rdx*8], 0
+    mov qword [r11 + PyFrame.localsplus + rdx*8], 0
     inc edx
     cmp edx, r8d
     jb .lap_zero
 
 .lap_run:
-    mov rdi, r15
+    mov [rbp - LAP_FRMPTR], r11
+    mov rdi, r11
     call eval_frame
     mov [rbp - LAP_RET], rax
-    mov rdi, r15
+    mov rdi, [rbp - LAP_FRMPTR]
     call frame_free
     mov rdi, [rbp - LAP_FN]
     call obj_decref
@@ -650,7 +652,7 @@ DEF_FUNC op_load_attr_property, LAP_FRAME
     push rax
     mov rdi, r9
     call frame_alloc_inline
-    mov r15, rax
+    mov r11, rax
     pop rax
     pop rax
     mov rsi, [rbp - LAP_FN]         ; the getter, and r8 with it: both are
@@ -773,11 +775,13 @@ DEF_FUNC_BARE op_store_attr_instance_value
     mov [rdx + DictEntry.value], rsi ; the dict takes the stack's reference
     sub r13, 16                     ; both operands are consumed
 
-    ; The object is parked in a callee-saved register: releasing the previous
-    ; value can call obj_dealloc, and that clobbers every caller-saved one.
-    mov r15, rdi
+    ; Preserve the object across DECREF_V (slow path clobbers caller-saved regs).
+    push rdi
+    push rdi
     DECREF_V rax, rcx               ; the value that was there
-    DECREF_V r15, rcx               ; the object's stack reference
+    pop rdi
+    pop rdi
+    DECREF_V rdi, rcx               ; the object's stack reference
 
     add rbx, 8                      ; skip 4 CACHE entries
     DISPATCH
@@ -849,11 +853,13 @@ DEF_FUNC_BARE op_store_attr_slot
     mov [rsi], r8                   ; the slot takes the stack's reference
     sub r13, 16                     ; both operands are consumed
 
-    ; The object goes in a callee-saved register: releasing the previous value
-    ; can call obj_dealloc, and that clobbers every caller-saved one.
-    mov r15, rdi
+    ; Preserve the object across XDECREF_V (slow path clobbers caller-saved regs).
+    push rdi
+    push rdi
     XDECREF_V rax, rcx              ; NULL-safe: the slot may never have been set
-    DECREF_V r15, rcx               ; the object's stack reference
+    pop rdi
+    pop rdi
+    DECREF_V rdi, rcx               ; the object's stack reference
 
     add rbx, 8                      ; skip 4 CACHE entries
     DISPATCH

@@ -1000,7 +1000,7 @@ DEF_FUNC_BARE op_get_len
 .gl_got_len:
     pop rdi                     ; discard saved obj
     ; Convert length (in rax) to SmallInt and push
-    VPUSH_INT rax, r15
+    VPUSH_INT rax, rdx
     DISPATCH
 
 .gl_error:

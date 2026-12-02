@@ -334,20 +334,19 @@ DEF_FUNC_BARE op_get_aiter
     ja .gai_error
 
     ; --- by name ---
-    ; r15 is the eval loop's scratch and is callee-saved, so it carries the
-    ; snapshot across the call.  A NULL result is "no such dunder" or "it
-    ; raised", and those are not the same answer.
-    sub rsp, 8                 ; pad: rsp is 16-aligned on entry to a
-                               ; handler, so a call needs an even push list
+    ; Snapshot pending exception in the second stack slot (paired with rdi so
+    ; rsp stays 16-aligned).  A NULL result is "no such dunder" or "it raised",
+    ; and those are not the same answer.
+    DUNDER_EXC_SAVE rax
+    push rax
     push rdi
-    DUNDER_EXC_SAVE r15
     lea rsi, [rel dunder_aiter]
     call dunder_call_1          ; err: 0, absent or raised, falls through `jnz .gai_by_name`
     pop rdi
-    add rsp, 8
+    pop rdx                     ; exception snapshot
     test rax, rax               ; dunder_call_1 answers with a Value; 0 is the miss
     jnz .gai_by_name
-    EXC_RAISED_SINCE r15, rcx, .gai_propagate
+    EXC_RAISED_SINCE rdx, rcx, .gai_propagate
 
     ; --- the slot, for the builtin async generator only ---
     ; Its tp_iter returns self and it keeps no __aiter__ in its tp_dict, so it
@@ -453,9 +452,7 @@ DEF_FUNC_BARE op_get_anext
 
     ; A NULL from either road below means one of two things, and they are not
     ; the same: the iterator is exhausted, or it RAISED.  Snapshot the pending
-    ; exception so the two can be told apart.  r15 is the eval loop's scratch
-    ; register and is callee-saved, so it survives both calls.
-    DUNDER_EXC_SAVE r15
+    ; exception in the paired stack slot across each call.
 
     ; --- by name ---
     ; __anext__ first, for the same reason GET_AITER looks up __aiter__ that
@@ -463,16 +460,16 @@ DEF_FUNC_BARE op_get_anext
     ; reading the slot alone refused it.  What comes back is an AWAITABLE --
     ; normally the coroutine an `async def __anext__` returns -- and raising
     ; StopAsyncIteration is that coroutine's business, not this handler's.
-    sub rsp, 8                 ; pad: rsp is 16-aligned on entry to a
-                               ; handler, so a call needs an even push list
+    DUNDER_EXC_SAVE rax
+    push rax
     push rdi
     lea rsi, [rel dunder_anext]
     call dunder_call_1          ; err: 0, absent or raised, falls through `jnz .gan_by_name`
     pop rdi
-    add rsp, 8
+    pop rdx                     ; exception snapshot
     test rax, rax               ; dunder_call_1 answers with a Value; 0 is the miss
     jnz .gan_by_name
-    EXC_RAISED_SINCE r15, rcx, .gan_propagate
+    EXC_RAISED_SINCE rdx, rcx, .gan_propagate
 
     ; --- the slot, again for the builtin async generator only ---
     mov rax, [rdi + PyObject.ob_type]
@@ -483,7 +480,11 @@ DEF_FUNC_BARE op_get_anext
     test rax, rax
     jz .gan_error
 
-    call rax                   ; tp_iternext(aiter) -> awaitable Value or 0
+    push rdx                    ; carry exception snapshot across tp_iternext
+    push rdx                    ; 16-byte aligned
+    call rax                    ; tp_iternext(aiter) -> awaitable Value or 0
+    pop rdx
+    pop rdx
     test rax, rax
     jz .gan_null
 
@@ -533,7 +534,7 @@ DEF_FUNC_BARE op_get_anext
     ; loop cleanly and DISCARD the exception -- not caught, not reported, the
     ; program simply carried on past a `raise`.  A real exception is already
     ; pending and already owns its reference: leave it alone and unwind.
-    EXC_RAISED_SINCE r15, rcx, .gan_propagate
+    EXC_RAISED_SINCE rdx, rcx, .gan_propagate
 .gan_stop:
     ; Genuinely exhausted.  Raise StopAsyncIteration, which END_ASYNC_FOR
     ; reads as the end of the loop.

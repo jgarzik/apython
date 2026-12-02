@@ -49,8 +49,9 @@ BO_SEQFB equ 16
 BO_OP    equ 24
 BO_SIZE  equ 32
 ; op_compare_op shares BO_RIGHT (0) and BO_LEFT (8), with CO_EXC (the
-; exception pending on entry) and an alignment pad under them (32 bytes total).
+; exception pending on entry) and CO_OP (comparison op 0..5) under them (32 bytes total).
 CO_EXC   equ 16
+CO_OP    equ 24
 CO_SIZE  equ 32
 
 ; Did the comparison just RAISE, or merely decline?
@@ -315,7 +316,7 @@ END_FUNC binop_type_of
 
 ;; ============================================================================
 ;; cmp_subclass_first(rdi = left Value, rsi = right Value,
-;;                    r15d = the comparison op)
+;;                    edx = the comparison op)
 ;;   -> rax = a result VALUE with edx = 1, edx = 0 to carry on,
 ;;      or edx = 2 when the reflected comparison raised
 ;; ============================================================================
@@ -329,7 +330,7 @@ CSF_FRAME equ 64            ; + 0 pushes = 64
 DEF_FUNC_LOCAL cmp_subclass_first, CSF_FRAME
     mov [rbp - CSF_LEFT], rdi
     mov [rbp - CSF_RIGHT], rsi
-    mov [rbp - CSF_OP], r15
+    mov [rbp - CSF_OP], rdx
 
     ; A pointer on the right is the only shape that can be a subclass of
     ; anything: an immediate names a static type, and no static type here is
@@ -384,7 +385,6 @@ DEF_FUNC_LOCAL cmp_subclass_first, CSF_FRAME
     cmp rax, rcx
     je .csf_drop_notimpl
     mov edx, 1
-    mov r15, [rbp - CSF_OP]
     leave
     ret
 
@@ -406,7 +406,6 @@ DEF_FUNC_LOCAL cmp_subclass_first, CSF_FRAME
     cmp rax, rcx
     je .csf_drop_notimpl
     mov edx, 1
-    mov r15, [rbp - CSF_OP]
     leave
     ret
 
@@ -417,7 +416,6 @@ DEF_FUNC_LOCAL cmp_subclass_first, CSF_FRAME
 .csf_no:
     xor eax, eax
     xor edx, edx
-    mov r15, [rbp - CSF_OP]
     leave
     ret
 
@@ -425,13 +423,11 @@ DEF_FUNC_LOCAL cmp_subclass_first, CSF_FRAME
     EXC_RAISED_SINCE [rbp - CSF_EXC], rcx, .csf_raised
     xor eax, eax
     xor edx, edx
-    mov r15, [rbp - CSF_OP]
     leave
     ret
 .csf_raised:
     xor eax, eax
     mov edx, 2
-    mov r15, [rbp - CSF_OP]
     leave
     ret
 END_FUNC cmp_subclass_first
@@ -548,7 +544,7 @@ DEF_FUNC_BARE op_binary_op
     V_TO_I64 r11
     and rax, r11
     mov byte [rbx - 2], OP_BINARY_OP_AND_INT
-    VPUSH_INT rax, r15
+    VPUSH_INT rax, rcx
     add rbx, 2
     DISPATCH
 
@@ -563,7 +559,7 @@ DEF_FUNC_BARE op_binary_op
     V_TO_I64 r11
     or rax, r11
     mov byte [rbx - 2], OP_BINARY_OP_OR_INT
-    VPUSH_INT rax, r15
+    VPUSH_INT rax, rcx
     add rbx, 2
     DISPATCH
 
@@ -578,7 +574,7 @@ DEF_FUNC_BARE op_binary_op
     V_TO_I64 r11
     xor rax, r11
     mov byte [rbx - 2], OP_BINARY_OP_XOR_INT
-    VPUSH_INT rax, r15
+    VPUSH_INT rax, rcx
     add rbx, 2
     DISPATCH
 
@@ -607,7 +603,7 @@ DEF_FUNC_BARE op_binary_op
 .binop_mod_done:
     mov rax, rdx
     mov byte [rbx - 2], OP_BINARY_OP_REMAINDER_INT
-    VPUSH_INT rax, r15
+    VPUSH_INT rax, rcx
     add rbx, 2
     DISPATCH
 
@@ -646,7 +642,7 @@ DEF_FUNC_BARE op_binary_op
     cmp rdx, 2
     jae .binop_generic         ; fits an int64 but not an immediate
     mov byte [rbx - 2], OP_BINARY_OP_LSHIFT_INT
-    VPUSH_INT rax, r15
+    VPUSH_INT rax, rcx
     add rbx, 2
     DISPATCH
 
@@ -668,7 +664,7 @@ DEF_FUNC_BARE op_binary_op
     mov rcx, r10
     ; |result| <= |left| < 2^50, so it is always an immediate.
     mov byte [rbx - 2], OP_BINARY_OP_RSHIFT_INT
-    VPUSH_INT rax, r15
+    VPUSH_INT rax, rcx
     add rbx, 2
     DISPATCH
 
@@ -707,7 +703,7 @@ DEF_FUNC_BARE op_binary_op
     cmp rdx, 2
     jae .binop_generic
     mov byte [rbx - 2], OP_BINARY_OP_POWER_INT
-    VPUSH_INT rax, r15
+    VPUSH_INT rax, rcx
     add rbx, 2
     DISPATCH
 
@@ -725,7 +721,7 @@ DEF_FUNC_BARE op_binary_op
     divsd xmm0, xmm1
     movq rax, xmm0
     mov byte [rbx - 2], OP_BINARY_OP_TRUEDIV_INT
-    VPUSH_FLOAT rax, r15
+    VPUSH_FLOAT rax, rcx
     add rbx, 2
     DISPATCH
 
@@ -812,10 +808,9 @@ DEF_FUNC_BARE op_binary_op
 .no_float_coerce:
     ; For NB_MULTIPLY (5/18): an integer on one side and a sequence on the
     ; other means sq_repeat -- 3 * "ab", 3 * [1,2].
-    mov r15d, r9d
     mov rdi, [rsp + BO_LEFT]
     call int_is_integer
-    mov r9d, r15d
+    mov r9d, [rsp + BO_OP]
     mov rdi, [rsp + BO_LEFT]
     mov rsi, [rsp + BO_RIGHT]
     test eax, eax
@@ -858,10 +853,9 @@ DEF_FUNC_BARE op_binary_op
     je .binop_try_left_seq
     jmp .binop_left_seq_done
 .binop_try_left_seq:
-    mov r15d, r9d
     mov rdi, [rsp + BO_RIGHT]
     call int_is_integer
-    mov r9d, r15d
+    mov r9d, [rsp + BO_OP]
     mov rdi, [rsp + BO_LEFT]
     mov rsi, [rsp + BO_RIGHT]
     test eax, eax
@@ -1398,7 +1392,7 @@ DEF_FUNC_BARE op_binary_op
     add rax, r11
     jo .binop_generic
     mov byte [rbx - 2], OP_BINARY_OP_ADD_INT
-    VPUSH_INT rax, r15
+    VPUSH_INT rax, rcx
     add rbx, 2
     DISPATCH
 
@@ -1407,7 +1401,7 @@ DEF_FUNC_BARE op_binary_op
     mov byte [rbx - 2], OP_BINARY_OP_ADD_FLOAT
     addsd xmm0, xmm1
     movq rax, xmm0
-    VPUSH_FLOAT rax, r15
+    VPUSH_FLOAT rax, rcx
     add rbx, 2
     DISPATCH
 
@@ -1438,7 +1432,7 @@ DEF_FUNC_BARE op_binary_op
     sub rax, r11
     jo .binop_generic
     mov byte [rbx - 2], OP_BINARY_OP_SUBTRACT_INT
-    VPUSH_INT rax, r15
+    VPUSH_INT rax, rcx
     add rbx, 2
     DISPATCH
 
@@ -1447,7 +1441,7 @@ DEF_FUNC_BARE op_binary_op
     mov byte [rbx - 2], OP_BINARY_OP_SUBTRACT_FLOAT
     subsd xmm0, xmm1
     movq rax, xmm0
-    VPUSH_FLOAT rax, r15
+    VPUSH_FLOAT rax, rcx
     add rbx, 2
     DISPATCH
 
@@ -1464,7 +1458,7 @@ DEF_FUNC_BARE op_binary_op
     imul r11
     jo .binop_generic
     mov byte [rbx - 2], OP_BINARY_OP_MULTIPLY_INT
-    VPUSH_INT rax, r15
+    VPUSH_INT rax, rcx
     add rbx, 2
     DISPATCH
 
@@ -1473,7 +1467,7 @@ DEF_FUNC_BARE op_binary_op
     mov byte [rbx - 2], OP_BINARY_OP_MULTIPLY_FLOAT
     mulsd xmm0, xmm1
     movq rax, xmm0
-    VPUSH_FLOAT rax, r15
+    VPUSH_FLOAT rax, rcx
     add rbx, 2
     DISPATCH
 
@@ -1492,7 +1486,7 @@ DEF_FUNC_BARE op_binary_op
     mov byte [rbx - 2], OP_BINARY_OP_TRUEDIV_FLOAT
     divsd xmm0, xmm1
     movq rax, xmm0
-    VPUSH_FLOAT rax, r15
+    VPUSH_FLOAT rax, rcx
     add rbx, 2
     DISPATCH
 
@@ -1519,7 +1513,7 @@ DEF_FUNC_BARE op_binary_op
     dec rax
 .fdiv_exact:
     mov byte [rbx - 2], OP_BINARY_OP_FLOORDIV_INT
-    VPUSH_INT rax, r15
+    VPUSH_INT rax, rcx
     add rbx, 2
     DISPATCH
 END_FUNC op_binary_op
@@ -1607,8 +1601,8 @@ DEF_FUNC_BARE op_compare_op
     DISPATCH
 
 .cmp_slow_real:
-    ; Save operands (Values) and pending exception (32 bytes, 16-byte aligned)
-    push rax                   ; alignment pad
+    ; Save op, pending exception, and operands (32 bytes, 16-byte aligned)
+    push rcx                   ; [rsp + CO_OP] = comparison op (0..5)
     push rax                   ; [rsp + CO_EXC], filled below
     push rdi                   ; [rsp + BO_LEFT] = left Value
     push rsi                   ; [rsp + BO_RIGHT] = right Value
@@ -1635,9 +1629,8 @@ DEF_FUNC_BARE op_compare_op
     jnz .cmp_no_float
 .cmp_probe_not_heap:
     extern float_binop_accepts
-    mov r15d, ecx               ; r15 is the handler scratch; ecx holds the op
     call float_binop_accepts
-    mov ecx, r15d
+    mov ecx, [rsp + CO_OP]
     mov rdi, [rsp + BO_LEFT]
     mov rsi, [rsp + BO_RIGHT]
     test eax, eax
@@ -1646,11 +1639,11 @@ DEF_FUNC_BARE op_compare_op
 .cmp_no_float:
     ; CPython's do_richcompare tries the RIGHT operand first when its type is
     ; a proper subclass of the left's.
-    mov r15d, ecx
     mov rdi, [rsp + BO_LEFT]
     mov rsi, [rsp + BO_RIGHT]
-    call cmp_subclass_first     ; r15 = op, in and out
-    mov ecx, r15d
+    mov edx, [rsp + CO_OP]
+    call cmp_subclass_first
+    mov ecx, [rsp + CO_OP]
     test edx, edx
     jz .cmp_no_subclass_first
     cmp edx, 2

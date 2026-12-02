@@ -684,17 +684,18 @@ DEF_FUNC_BARE op_raise_varargs
     jmp eval_exception_unwind
 
 .raise_exc:
-    ; TOS is the exception to raise
-    xor r15d, r15d                 ; no `from` clause
+    ; TOS is the exception to raise; push 0 (no `from` clause) + align pad.
+    push qword 0
+    sub rsp, 8
     VPOP rdi
     PUBLISH_SP  ; update saved stack — VPOP consumed the item
 
 .raise_normalize:
-    ; rdi = the exception Value, r15 = the raw `from` operand as a Value
-    ; (0 when there is no `from`).  Both forms of the opcode arrive here, and
-    ; the exception is normalised BEFORE the cause is looked at -- which is
-    ; the order CPython reports the two errors in, so `raise 5 from 5`
-    ; complains about the exception rather than about the cause.
+    ; rdi = the exception Value, [rsp + 8] = raw `from` operand as a Value
+    ; (0 when there is no `from`), rsp 16-byte aligned.  Both forms of the
+    ; opcode arrive here, and the exception is normalised BEFORE the cause is
+    ; looked at -- which is the order CPython reports the two errors in, so
+    ; `raise 5 from 5` complains about the exception rather than about the cause.
 
     ; Check if it's already an exception object or a type
     ; If it's a type, create an instance with no args
@@ -813,7 +814,8 @@ DEF_FUNC_BARE op_raise_varargs
 .raise_exc_obj:
     ; rdi = exception object, owned -- the value stack's reference, which
     ; exc_install takes over along with the __context__ rule.
-    test r15, r15
+    mov rax, [rsp + 8]
+    test rax, rax
     jz .raise_install              ; plain `raise X`
 
     ; `raise X from Y`.  The cause is applied HERE, and not where it was
@@ -823,7 +825,7 @@ DEF_FUNC_BARE op_raise_varargs
     ; slot and the next attribute access on that class called address 1.
     push rdi
     push rdi                      ; and a pad: this handler carves no frame
-    mov rdi, r15
+    mov rdi, rax
     call raise_coerce_cause
     pop rdi
     pop rdi
@@ -847,14 +849,16 @@ DEF_FUNC_BARE op_raise_varargs
     ; DECREF the bad value (pointer guaranteed here) and raise TypeError
     call obj_decref
 .raise_bad_no_decref:
-    XDECREF_V r15, rax            ; a `from` operand this raise never reached
+    mov rdi, [rsp + 8]
+    XDECREF_V rdi, rax            ; a `from` operand this raise never reached
     RAISE exc_TypeError_type, "exceptions must derive from BaseException"
 
 .raise_from:
-    ; TOS = cause, TOS1 = exception.  The cause is carried in r15 (callee-saved,
-    ; so it survives the normaliser's calls) and applied at .raise_exc_obj.
-    VPOP r15                  ; cause, as an encoded Value; never 0 here
-    VPOP rdi                  ; exception Value
+    ; TOS = cause, TOS1 = exception.  Carry cause at [rsp + 8] (16-byte aligned).
+    VPOP rax                      ; cause, as an encoded Value; never 0 here
+    push rax
+    sub rsp, 8
+    VPOP rdi                      ; exception Value
     PUBLISH_SP  ; update saved stack — VPOPs consumed both
     jmp .raise_normalize
 END_FUNC op_raise_varargs

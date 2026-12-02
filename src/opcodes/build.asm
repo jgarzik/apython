@@ -1262,18 +1262,15 @@ DEF_FUNC_BARE op_contains_op
 
     mov rdi, rsi                    ; the container
     mov rsi, [r13 - 16]             ; the value to find
-    push rcx                        ; the invert flag
+    push rcx                        ; the invert flag (reused for result below)
     sub rsp, 8                      ; one push is odd; rsp must be 16-aligned
     call rax
     movsxd rax, eax
     ERR_M1_JUMP
-    add rsp, 8
-    pop rcx
-    ; r15 is free by the register convention and callee-saved, so it carries
-    ; the answer across the two releases below -- either can call obj_dealloc,
-    ; and that clobbers every caller-saved register.
-    mov r15d, eax
-    xor r15d, ecx                   ; `not in` inverts
+    ; Carry (result ^ invert) in the saved stack slot across the two releases
+    ; below -- either can call obj_dealloc, clobbering every caller-saved reg.
+    xor eax, [rsp + 8]
+    mov [rsp + 8], eax
 
     mov rdi, [r13 - 8]
     DECREF_V rdi, rdx
@@ -1281,8 +1278,10 @@ DEF_FUNC_BARE op_contains_op
     DECREF_V rdi, rdx
     sub r13, 16
 
+    add rsp, 8
+    pop rcx                         ; result ^ invert
     lea rax, [rel bool_false]
-    test r15d, r15d
+    test ecx, ecx
     jz .contains_push
     lea rax, [rel bool_true]
     jmp .contains_push
@@ -1514,10 +1513,11 @@ DEF_FUNC_BARE op_contains_op
     mov rdx, [rax + PyTypeObject.tp_flags]
     test rdx, TYPE_FLAG_HEAPTYPE
     jz .contains_type_error
-    DUNDER_EXC_SAVE r15
-    ; Probe __getitem__ exists by trying index 0
+    ; Probe __getitem__ exists by trying index 0.  [rsp + 8] = index counter,
+    ; [rsp] = DUNDER_EXC_SAVE snapshot (reuses the alignment slot).
     push qword 0                 ; index counter at [rsp + 8]
-    sub rsp, 8                   ; 16-byte align (+16 shift total)
+    DUNDER_EXC_SAVE rax
+    push rax                     ; exc snapshot at [rsp] (+16 shift total)
 
 .contains_gi_loop:
     mov rdi, [rsp + 16 + CN_RIGHT]  ; container
@@ -1529,11 +1529,11 @@ DEF_FUNC_BARE op_contains_op
     test rax, rax
     jz .contains_gi_null_result
     ; Check for exception (IndexError = stop)
-    EXC_RAISED_SINCE r15, rcx, .contains_gi_check_exc
+    EXC_RAISED_SINCE [rsp], rcx, .contains_gi_check_exc
     jmp .contains_gi_got_elem
 
 .contains_gi_null_result:
-    EXC_RAISED_SINCE r15, rcx, .contains_gi_check_exc
+    EXC_RAISED_SINCE [rsp], rcx, .contains_gi_check_exc
     ; First call with index 0: if no exception and NULL, dunder not found
     cmp qword [rsp + 8], 0
     je .contains_gi_no_dunder
