@@ -48,6 +48,7 @@ extern float_type
 extern str_new
 extern str_type
 DEF_FUNC_BARE op_unpack_sequence
+    PUBLISH_FRAME
     ; Specialize, then run generically this time.  A tuple or a list is the
     ; shape the compiler emits this opcode for almost every time -- every
     ; `a, b = ...` over a literal, a return of several values, a dict item.
@@ -463,6 +464,7 @@ UEX_N       equ 88        ; how many are left
 UEX_ITER    equ 96        ; the iterator the generic path walks
 UEX_TMPL    equ 104       ; and the list it builds from it
 DEF_FUNC op_unpack_ex
+    PUBLISH_FRAME
     push rbx
     push r14
     ; NOTE: do NOT push/pop r13 — the VPUSH macros advance it

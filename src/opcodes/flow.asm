@@ -108,13 +108,7 @@ END_FUNC op_return_const
 ;; (2-byte units from start of co_code).
 ;; ============================================================================
 DEF_FUNC_BARE op_pop_jump_if_false
-    VPOP rdi                    ; the Value
-    ; True and False are the overwhelming majority of what a conditional
-    ; tests, and both are IMMORTAL: their refcount starts at 2^63-1 and cannot
-    ; reach zero, so the release is a bare `dec` with no zero check and no
-    ; call.  A fast path here was advertised by a comment and a
-    ; .pjif_bool_fast label that nothing ever jumped to; this is that label,
-    ; reached.
+    mov rdi, [r13 - 8]          ; peek TOS so disp_sp stays at entry depth if slow path runs
     lea rax, [rel bool_false]
     cmp rdi, rax
     je .pjif_bool_jump
@@ -122,11 +116,9 @@ DEF_FUNC_BARE op_pop_jump_if_false
     cmp rdi, rax
     je .pjif_bool_stay
 
+    PUBLISH_FRAME
+    sub r13, 8
     ; Anything else.  obj_is_true takes a Value directly (already in rdi).
-    ; A handler is reached by `jmp`, so rsp is 16-byte aligned on entry and a
-    ; call inside one needs an EVEN number of pushed slots.  Two here, and the
-    ; answer is parked in the value's own slot rather than pushed, so both
-    ; calls are made at the same aligned depth.
     push rcx                    ; the jump target
     push rdi                    ; the value, for the release below
     call obj_is_true
@@ -141,10 +133,10 @@ DEF_FUNC_BARE op_pop_jump_if_false
     DISPATCH
 
 .pjif_bool_stay:
-    ; bool_true / bool_false are immortal: no refcount update needed.
+    sub r13, 8
     DISPATCH
 .pjif_bool_jump:
-    ; bool_true / bool_false are immortal: no refcount update needed.
+    sub r13, 8
 .pjif_jump:
     lea rbx, [rbx + rcx*2]
     DISPATCH
@@ -155,13 +147,7 @@ END_FUNC op_pop_jump_if_false
 ;; Pop TOS, jump forward by delta words if truthy.
 ;; ============================================================================
 DEF_FUNC_BARE op_pop_jump_if_true
-    VPOP rdi                    ; the Value
-    ; True and False are the overwhelming majority of what a conditional
-    ; tests, and both are IMMORTAL: their refcount starts at 2^63-1 and cannot
-    ; reach zero, so the release is a bare `dec` with no zero check and no
-    ; call.  A fast path here was advertised by a comment and a
-    ; .pjit_bool_fast label that nothing ever jumped to; this is that label,
-    ; reached.
+    mov rdi, [r13 - 8]          ; peek TOS so disp_sp stays at entry depth if slow path runs
     lea rax, [rel bool_true]
     cmp rdi, rax
     je .pjit_bool_jump
@@ -169,11 +155,8 @@ DEF_FUNC_BARE op_pop_jump_if_true
     cmp rdi, rax
     je .pjit_bool_stay
 
-    ; Anything else.  obj_is_true takes a Value directly (already in rdi).
-    ; A handler is reached by `jmp`, so rsp is 16-byte aligned on entry and a
-    ; call inside one needs an EVEN number of pushed slots.  Two here, and the
-    ; answer is parked in the value's own slot rather than pushed, so both
-    ; calls are made at the same aligned depth.
+    PUBLISH_FRAME
+    sub r13, 8
     push rcx                    ; the jump target
     push rdi                    ; the value, for the release below
     call obj_is_true
@@ -188,10 +171,10 @@ DEF_FUNC_BARE op_pop_jump_if_true
     DISPATCH
 
 .pjit_bool_stay:
-    ; bool_true / bool_false are immortal: no refcount update needed.
+    sub r13, 8
     DISPATCH
 .pjit_bool_jump:
-    ; bool_true / bool_false are immortal: no refcount update needed.
+    sub r13, 8
 .pjit_jump:
     lea rbx, [rbx + rcx*2]
     DISPATCH
@@ -213,7 +196,7 @@ DEF_FUNC_BARE op_pop_jump_if_none
     ; IS None: save jump offset, DECREF, jump
     push rcx                   ; save jump offset
     push rcx                   ; keep rsp 16-byte aligned
-    DECREF_V_VM rax, rsi
+    DECREF_V_LEAF rax, rsi
     pop rcx
     pop rcx                    ; restore jump offset
     lea rbx, [rbx + rcx*2]
@@ -221,7 +204,7 @@ DEF_FUNC_BARE op_pop_jump_if_none
 
 .not_none:
     ; NOT None: just DECREF and continue
-    DECREF_V_VM rax, rsi
+    DECREF_V_LEAF rax, rsi
     DISPATCH
 END_FUNC op_pop_jump_if_none
 
@@ -240,7 +223,7 @@ DEF_FUNC_BARE op_pop_jump_if_not_none
     ; NOT None: save jump offset, DECREF, jump
     push rcx                   ; save jump offset
     push rcx                   ; keep rsp 16-byte aligned
-    DECREF_V_VM rax, rsi
+    DECREF_V_LEAF rax, rsi
     pop rcx
     pop rcx                    ; restore jump offset
     lea rbx, [rbx + rcx*2]
@@ -248,7 +231,7 @@ DEF_FUNC_BARE op_pop_jump_if_not_none
 
 .is_none:
     ; IS None: just DECREF and continue
-    DECREF_V_VM rax, rsi
+    DECREF_V_LEAF rax, rsi
     DISPATCH
 END_FUNC op_pop_jump_if_not_none
 
@@ -293,6 +276,7 @@ END_FUNC op_jump_backward
 ;; Pops value (and optional fmt_spec), pushes formatted string.
 ;; ============================================================================
 DEF_FUNC op_format_value, FV_FRAME
+    PUBLISH_FRAME
 
     mov [rbp - FV_ARG], rcx    ; save arg
     mov rax, rcx
@@ -501,6 +485,7 @@ END_FUNC op_format_value
 ;; what str_set_length would otherwise have to recount.
 ;; ============================================================================
 DEF_FUNC op_build_string, BS_FRAME
+    PUBLISH_FRAME
     push rbx
     push r12
 
@@ -640,6 +625,7 @@ END_FUNC op_build_string
 ;; If localsplus[arg] is NULL, create an empty cell.
 ;; ============================================================================
 DEF_FUNC_BARE op_make_cell
+    PUBLISH_FRAME
     lea rdx, [rcx*8]              ; slot * 8
 
     ; Current Value in the slot
@@ -739,6 +725,7 @@ END_FUNC op_copy_free_vars
 ;; The frame is NOT freed by func_call (instr_ptr != 0 signals this).
 ;; ============================================================================
 DEF_FUNC_BARE op_return_generator
+    PUBLISH_FRAME
     ; Save current execution state in frame for later resumption
     mov [r12 + PyFrame.instr_ptr], rbx
     mov [r12 + PyFrame.stack_ptr], r13
@@ -785,6 +772,7 @@ END_FUNC op_return_generator
 ;; return value from eval_frame. The generator is suspended.
 ;; ============================================================================
 DEF_FUNC_BARE op_yield_value
+    PUBLISH_FRAME
     ; Pop the Value to yield
     VPOP rax
 
@@ -830,7 +818,7 @@ DEF_FUNC_BARE op_end_send
     VPOP rdi                   ; receiver Value
     push rax
     push rax                   ; keep rsp 16-byte aligned
-    DECREF_V_VM rdi, rsi          ; DECREF receiver
+    DECREF_V_LEAF rdi, rsi          ; DECREF receiver
     pop rax
     pop rax
     VPUSH rax                  ; push value back
@@ -853,6 +841,7 @@ extern coro_type
 extern async_gen_type
 
 DEF_FUNC op_send, SND_FRAME
+    PUBLISH_FRAME
     ; ecx = arg (jump offset in instructions for StopIteration)
     ; Stack: ... | receiver | sent_value |
     mov [rbp - SND_ARG], rcx   ; save arg
@@ -1033,6 +1022,7 @@ END_FUNC op_send
 ;; If TOS is already a generator, leave it. Otherwise call iter().
 ;; ============================================================================
 DEF_FUNC_BARE op_get_yield_from_iter
+    PUBLISH_FRAME
     ; TOS = iterable
     VPEEK rdi                  ; rdi = TOS (don't pop)
 

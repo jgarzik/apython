@@ -770,6 +770,7 @@ DEF_FUNC_BARE op_binary_op_inplace_add_unicode
     ; --- append in place -----------------------------------------------
     ; The right operand has to survive both calls, and r14 is the free
     ; callee-saved handler scratch register.
+    PUBLISH_FRAME r8
     mov r14, rdx
     mov rdi, rax
     mov rsi, [rax + PyStrObject.ob_size]

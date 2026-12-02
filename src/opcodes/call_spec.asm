@@ -117,9 +117,9 @@ DEF_FUNC_BARE op_call_py_exact_args
          CO_ASYNC_GENERATOR
     jnz .cpe_deopt
 
-    ; Past the last guard.  rdi = the function, rax = its code object,
-    ; ecx = the oparg, r10d = the arguments the callee receives -- and none of
-    ; those is written to memory, because the fast path below calls nothing.
+    ; Past the last guard.  Publish caller disp_ip/disp_sp before entering the
+    ; callee frame so tracebacks and sys._getframe(1) see this CALL site.
+    PUBLISH_FRAME
 
     ; The frame's size, in 64 bits.  co_nlocalsplus and co_stacksize are 32-bit
     ; fields out of a .pyc, and adding them in 32 would let a crafted pair near

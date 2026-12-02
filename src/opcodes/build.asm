@@ -114,6 +114,7 @@ CN_SIZE  equ 32
 ;; Followed by 1 CACHE entry (2 bytes).
 ;; ============================================================================
 DEF_FUNC_BARE op_binary_subscr
+    PUBLISH_FRAME
     ; Specialize, then run generically this time.  A list or a tuple indexed
     ; by an int immediate is the overwhelming majority of subscripts, and both
     ; can be read inline; everything else keeps the protocol below.
@@ -373,6 +374,7 @@ END_FUNC op_binary_subscr
 ;; Followed by 1 CACHE entry (2 bytes).
 ;; ============================================================================
 DEF_FUNC_BARE op_store_subscr
+    PUBLISH_FRAME
     ; Specialize, then run generically this time -- as op_binary_subscr does,
     ; and for the same operand shape.  Only list is worth it: dict's
     ; mp_ass_subscript is already a two-instruction trampoline into dict_set,
@@ -536,6 +538,7 @@ END_FUNC op_store_subscr
 BT_COUNT    equ 8
 BT_TUPLE    equ 16
 DEF_FUNC op_build_tuple, 24   ; + 0 pushes; a handler is entered ALIGNED, so this is 8 mod 16
+    PUBLISH_FRAME
     ; [rbp - BT_COUNT] = count
 
     mov [rbp - BT_COUNT], rcx           ; save count
@@ -584,6 +587,7 @@ END_FUNC op_build_tuple
 BL_COUNT    equ 8
 BL_LIST     equ 16
 DEF_FUNC op_build_list, 24   ; + 0 pushes; a handler is entered ALIGNED, so this is 8 mod 16
+    PUBLISH_FRAME
 
     mov [rbp - BL_COUNT], rcx           ; save count
 
@@ -632,6 +636,7 @@ END_FUNC op_build_list
 BM_COUNT    equ 8
 BM_DICT     equ 16
 DEF_FUNC op_build_map, 24   ; + 0 pushes; a handler is entered ALIGNED, so this is 8 mod 16
+    PUBLISH_FRAME
 
     mov [rbp - BM_COUNT], rcx           ; save count
 
@@ -713,6 +718,7 @@ CKM_KEYS    equ 16
 CKM_DICT    equ 24
 CKM_I       equ 32        ; loop index (in frame so dict_set calls stay 16-aligned)
 DEF_FUNC op_build_const_key_map, 40   ; + 0 pushes; a handler is entered ALIGNED, so this is 8 mod 16
+    PUBLISH_FRAME
 
     mov [rbp - CKM_COUNT], rcx           ; count
 
@@ -794,6 +800,7 @@ END_FUNC op_build_const_key_map
 ;; Pop obj, call tp_iter, push iterator.
 ;; ============================================================================
 DEF_FUNC_BARE op_get_iter
+    PUBLISH_FRAME
     VPOP rdi                   ; rdi = iterable Value
     V_TEST_PTR rdi, rax
     ja .not_iterable
@@ -871,6 +878,7 @@ END_FUNC op_get_iter
 ;; ============================================================================
 align 16
 DEF_FUNC_BARE op_for_iter
+    PUBLISH_FRAME
     push rcx                   ; save jump offset on machine stack
     ; Snapshot what was pending before the step.  current_exception doubles
     ; as "the exception being handled", so inside an `except` block it is
@@ -991,10 +999,10 @@ END_FUNC op_for_iter
 DEF_FUNC_BARE op_end_for
     ; Pop TOS (end-of-iteration sentinel / last value)
     VPOP rdi
-    DECREF_V_VM rdi, rsi
+    DECREF_V_LEAF rdi, rsi
     ; Pop the iterator
     VPOP rdi
-    DECREF_V_VM rdi, rsi
+    DECREF_V_LEAF rdi, rsi
     DISPATCH
 END_FUNC op_end_for
 
@@ -1006,6 +1014,7 @@ END_FUNC op_end_for
 ;; Pop TOS (value), append to list.
 ;; ============================================================================
 DEF_FUNC_BARE op_list_append
+    PUBLISH_FRAME
     ; TOS = value to append
     VPOP rsi                   ; rsi = value Value
 
@@ -1041,6 +1050,7 @@ LE_EXC      equ 40        ; current_exception before the iteration started
 LE_I        equ 48        ; loop index (in frame so list_append calls stay 16-aligned)
 LE_TYPE     equ 56        ; the operand's type, for the message
 DEF_FUNC op_list_extend, 72   ; + 0 pushes; a handler is entered ALIGNED, so this is 8 mod 16
+    PUBLISH_FRAME
     ; locals: [rbp - LE_LIST]=list, [rbp - LE_ITERABLE]=iterable, [rbp - LE_COUNT]=count, [rbp - LE_CURSOR]=items
 
     ; TOS = iterable
@@ -1209,10 +1219,10 @@ DEF_FUNC_BARE op_is_op
     push rdi                   ; left
     push rsi                   ; right
     mov rdi, rsi
-    DECREF_V_VM rdi, rdx
+    DECREF_V_LEAF rdi, rdx
     add rsp, 8                 ; the right operand, released
     pop rdi                    ; the left
-    DECREF_V_VM rdi, rdx
+    DECREF_V_LEAF rdi, rdx
     pop r8
     pop rax
 
@@ -1242,6 +1252,7 @@ END_FUNC op_is_op
 ;; Pop right (container), pop left (value to find).
 ;; ============================================================================
 DEF_FUNC_BARE op_contains_op
+    PUBLISH_FRAME
     ; The shape `in` almost always has: a container with an sq_contains, which
     ; is every builtin one -- set, frozenset, dict, list, tuple, str, bytes.
     ;
@@ -1617,6 +1628,7 @@ END_FUNC op_contains_op
 ;; arg = 3: pop step, pop stop, pop start
 ;; ============================================================================
 DEF_FUNC_BARE op_build_slice
+    PUBLISH_FRAME
     cmp ecx, 3
     je .bs_three
 
@@ -1671,6 +1683,7 @@ END_FUNC op_build_slice
 ;; Creates a slice(start, stop), calls mp_subscript(obj, slice).
 ;; ============================================================================
 DEF_FUNC op_binary_slice, BSLC_FRAME
+    PUBLISH_FRAME
 
     ; Pop stop (TOS), start (TOS1), obj (TOS2)
     VPOP rsi                   ; stop Value
@@ -1742,6 +1755,7 @@ END_FUNC op_binary_slice
 ;; Python 3.12: pops stop, start, obj, value from stack.
 ;; ============================================================================
 DEF_FUNC op_store_slice, SSLC_FRAME
+    PUBLISH_FRAME
 
     ; Pop stop (TOS), start (TOS1), obj (TOS2), value (TOS3)
     VPOP rsi                   ; stop Value
@@ -1818,6 +1832,7 @@ END_FUNC op_store_slice
 ;; dict is at stack[-(ecx+2)] relative to current TOS (before pops)
 ;; ============================================================================
 DEF_FUNC op_map_add, 8    ; + 2 pushes at the call; a handler is entered ALIGNED,
+    PUBLISH_FRAME
                           ; so frame + pushes must be 8 mod 16
     push rcx                   ; save oparg
 
@@ -1862,6 +1877,7 @@ DU_KEYV     equ 48          ; key and value, held across dict_set: both are
 DU_VALV     equ 56          ;   borrowed from a table user code can empty
 DU_ORIGN    equ 64          ; the source's dk_nentries when the walk started
 DEF_FUNC op_dict_update
+    PUBLISH_FRAME
     push rbx
     push r14                   ; extra callee-saved
     sub rsp, 64                ; locals + alignment
@@ -2071,6 +2087,7 @@ DM_FUNC     equ 80          ; the callable, for the message
 DM_TEMP     equ 88          ; a dict built from a non-dict mapping, or 0
 DM_TYPE     equ 96          ; the source's type, for the message
 DEF_FUNC op_dict_merge
+    PUBLISH_FRAME
     push rbx
     push r14
     ; 64, not 48: the two pushes above put the first slot at [rbp - 24], so
@@ -2342,6 +2359,7 @@ BSE_COUNT   equ 8
 BSE_SET     equ 16
 BSE_I       equ 24        ; loop index (in frame so set_add/DECREF_V stay 16-aligned)
 DEF_FUNC op_build_set, 24   ; + 0 pushes; a handler is entered ALIGNED, so this is 8 mod 16
+    PUBLISH_FRAME
 
     mov [rbp - BSE_COUNT], rcx           ; save count
 
@@ -2411,6 +2429,7 @@ END_FUNC op_build_set
 ;; Pop TOS (value), add to set.
 ;; ============================================================================
 DEF_FUNC_BARE op_set_add
+    PUBLISH_FRAME
 
     ; TOS = value to add
     VPOP rsi                   ; rsi = value Value
@@ -2447,6 +2466,7 @@ SU_EXC      equ 56        ; current_exception before the iteration started
 SU_ITEM     equ 64        ; item payload held across set_add
 SU_ITAG     equ 72        ; item tag held across set_add
 DEF_FUNC op_set_update
+    PUBLISH_FRAME
     push rbx
     push r14
     sub rsp, 72                ; handler is entered 16-byte aligned; push rbp

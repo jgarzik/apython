@@ -422,7 +422,7 @@ DEF_FUNC_BARE op_load_attr_instance_value
     ; the only reference to the dict the attribute lives in.
     INCREF_V_VM rax, rdx
     mov [r13 - 8], rax             ; the attribute replaces the object
-    DECREF_V_VM rdi, rdx              ; rdi is still the object
+    DECREF_V_LEAF rdi, rdx              ; rdi is still the object
 
     add rbx, 18                    ; skip 9 CACHE entries
     DISPATCH
@@ -518,8 +518,9 @@ DEF_FUNC op_load_attr_property, LAP_FRAME
          CO_ASYNC_GENERATOR
     jnz .lap_deopt
 
-    ; Past the last guard, so rcx is free -- but the name is still wanted on
-    ; the error path below, and by then frame_new will have had rcx.
+    ; Past the last guard, so rcx is free -- publish frame state before
+    ; allocating and entering the getter frame.
+    PUBLISH_FRAME
     mov [rbp - LAP_OBJ], rdi
     mov [rbp - LAP_ARG], rcx
 
@@ -775,10 +776,10 @@ DEF_FUNC_BARE op_store_attr_instance_value
     mov [rdx + DictEntry.value], rsi ; the dict takes the stack's reference
     sub r13, 16                     ; both operands are consumed
 
-    ; Carry the object across DECREF_V_VM in r14 (free callee-saved scratch).
+    ; Carry the object across DECREF_V_LEAF in r14 (free callee-saved scratch).
     mov r14, rdi
-    DECREF_V_VM rax, rcx            ; the value that was there
-    DECREF_V_VM r14, rcx            ; the object's stack reference
+    DECREF_V_LEAF rax, rcx            ; the value that was there
+    DECREF_V_LEAF r14, rcx            ; the object's stack reference
 
     add rbx, 8                      ; skip 4 CACHE entries
     DISPATCH
@@ -850,10 +851,10 @@ DEF_FUNC_BARE op_store_attr_slot
     mov [rsi], r8                   ; the slot takes the stack's reference
     sub r13, 16                     ; both operands are consumed
 
-    ; Carry the object across XDECREF_V_VM in r14 (free callee-saved scratch).
+    ; Carry the object across DECREF_V_LEAF in r14 (free callee-saved scratch).
     mov r14, rdi
-    XDECREF_V_VM rax, rcx           ; NULL-safe: the slot may never have been set
-    DECREF_V_VM r14, rcx            ; the object's stack reference
+    DECREF_V_LEAF rax, rcx           ; NULL-safe: the slot may never have been set
+    DECREF_V_LEAF r14, rcx            ; the object's stack reference
 
     add rbx, 8                      ; skip 4 CACHE entries
     DISPATCH

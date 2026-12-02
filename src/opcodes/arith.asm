@@ -443,6 +443,7 @@ section .text
 
 ;; op_binary_op(ecx=nb_op, stack: left, right) -> DISPATCH (pushes result; skips 2B cache)
 DEF_FUNC_BARE op_binary_op
+    PUBLISH_FRAME
     ; ecx = NB_* op code
     VPOP rsi                    ; rsi = right Value (b)
     VPOP rdi                    ; rdi = left Value (a)
@@ -1528,6 +1529,7 @@ END_FUNC op_binary_op
 ;; Followed by 1 CACHE entry (2 bytes) that must be skipped.
 ;; ============================================================================
 DEF_FUNC_BARE op_compare_op
+    PUBLISH_FRAME
     ; ecx = arg; comparison op = arg >> 4
     shr ecx, 4                 ; ecx = PY_LT/LE/EQ/NE/GT/GE (0-5)
 
@@ -1985,7 +1987,7 @@ END_FUNC op_compare_op
 ;; Calls type's nb_negative from tp_as_number.
 ;; ============================================================================
 DEF_FUNC_BARE op_unary_negative
-    VPOP rdi                   ; rdi = operand Value
+    mov rdi, [r13 - 8]          ; peek operand so disp_sp stays entry depth on slow path
 
     ; Int immediate fast path: v(-i) = 2*V_INT_BIAS - v(i) = V_INT_LO - v(i)
     ; mod 2^64.  Strict `ja` excludes V_INT_LO (-2^50), whose negation +2^50
@@ -1997,6 +1999,8 @@ DEF_FUNC_BARE op_unary_negative
     V_IS_FLOAT rdi, rax
     jb .neg_float
 
+    PUBLISH_FRAME
+    sub r13, 8
     ; Save operand for DECREF after call (16-byte aligned)
     push rdi
     sub rsp, 8
@@ -2034,13 +2038,14 @@ DEF_FUNC_BARE op_unary_negative
 .neg_smallint:
     mov rax, [rel v_int_lo]
     sub rax, rdi
-    VPUSH rax
+    mov [r13 - 8], rax
     DISPATCH
 
 .neg_float:
     V_TO_F64 rdi
     btc rdi, 63
-    VPUSH_FLOAT rdi, rax
+    V_FROM_F64 rdi, rax
+    mov [r13 - 8], rdi
     DISPATCH
 
 .neg_type_error:
@@ -2053,13 +2058,15 @@ END_FUNC op_unary_negative
 ;; Calls type's nb_invert from tp_as_number.
 ;; ============================================================================
 DEF_FUNC_BARE op_unary_invert
-    VPOP rdi                   ; rdi = operand Value
+    mov rdi, [r13 - 8]          ; peek operand so disp_sp stays entry depth on slow path
 
     ; Int immediate fast path: flipping bits 50..0 gives v(~i) directly and
     ; never overflows the immediate range [-2^50, 2^50).
     cmp rdi, [rel v_int_lo]
     jae .inv_smallint
 
+    PUBLISH_FRAME
+    sub r13, 8
     push rdi
     sub rsp, 8                 ; 16-byte align
 
@@ -2092,7 +2099,7 @@ DEF_FUNC_BARE op_unary_invert
 
 .inv_smallint:
     xor rdi, [rel v_int_invert_mask]
-    VPUSH rdi
+    mov [r13 - 8], rdi
     DISPATCH
 
 .inv_type_error:
@@ -2105,12 +2112,8 @@ END_FUNC op_unary_invert
 ;; Calls obj_is_true, then pushes the inverted boolean.
 ;; ============================================================================
 DEF_FUNC_BARE op_unary_not
-    VPOP rdi                    ; the Value
+    mov rdi, [r13 - 8]          ; peek operand so disp_sp stays entry depth on slow path
 
-    ; The two bool singletons invert with no call.  Both are immortal -- their
-    ; refcount starts at 2^63-1 and cannot reach zero -- so releasing the
-    ; operand is a bare `dec` with no zero check.  It is a DIFFERENT object
-    ; from the one being pushed, so it does need releasing.
     lea rax, [rel bool_true]
     cmp rdi, rax
     je .not_of_true
@@ -2118,10 +2121,8 @@ DEF_FUNC_BARE op_unary_not
     cmp rdi, rax
     je .not_of_false
 
-    ; Anything else.  obj_is_true takes a Value directly (already in rdi).
-    ; rsp is 16-byte aligned on entry to a handler -- they are reached by
-    ; `jmp`, not `call` -- so a call inside one needs an EVEN number of pushed
-    ; slots.  Two, with the answer parked in the operand's slot.
+    PUBLISH_FRAME
+    sub r13, 8
     sub rsp, 8                  ; the second of the two
     push rdi                    ; the operand, for the release below
     call obj_is_true
@@ -2132,25 +2133,24 @@ DEF_FUNC_BARE op_unary_not
     pop rax
     add rsp, 8
 
-    ; NOT inverts: truthy pushes False, falsy pushes True.  The explicit jump
-    ; is load-bearing -- the two bool arms below release their operand, and
-    ; falling into one of them from here would `dec` through the truthiness
-    ; result, which for a falsy value is 0.
     test eax, eax
     jnz .push_false
     jmp .push_true
 .not_of_false:
-    ; bool_false is immortal: no refcount update needed.
+    lea rax, [rel bool_true]
+    mov [r13 - 8], rax
+    DISPATCH
+.not_of_true:
+    lea rax, [rel bool_false]
+    mov [r13 - 8], rax
+    DISPATCH
 .push_true:
     lea rax, [rel bool_true]
-    jmp .push_bool
-.not_of_true:
-    ; bool_true is immortal: no refcount update needed.
+    VPUSH rax
+    DISPATCH
 .push_false:
     lea rax, [rel bool_false]
-.push_bool:
-    INCREF_VM rax
-    VPUSH_PTR rax
+    VPUSH rax
     DISPATCH
 END_FUNC op_unary_not
 section .data

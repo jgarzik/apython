@@ -1119,7 +1119,7 @@ COMPILER_SETTERS = frozenset(('SET_EXC', 'FAIL', 'set_exception',
                               'exc_install', 'NO_KEYWORDS_RET',
                               'NO_KEYWORDS_TP_INIT_RET'))
 WALL_TOKEN = re.compile(r'[A-Za-z_][\w]*')
-WALL_PUBLISH = frozenset(('PUBLISH_SP', 'PUBLISH_IP', 'PUBLISH_SP_VM', 'PUBLISH_IP_VM'))
+WALL_PUBLISH = frozenset(('PUBLISH_SP', 'PUBLISH_IP', 'PUBLISH_SP_VM', 'PUBLISH_IP_VM', 'PUBLISH_FRAME'))
 
 
 def check_raise_wall(files):
@@ -1243,17 +1243,17 @@ def check_no_split_value(files, headers):
 
 
 VM_TS_MACROS = re.compile(
-    r'\b(INCREF_V_VM|DECREF_V_VM|XDECREF_V_VM|INCREF_OBJ_VM|INCREF_VM|'
-    r'DECREF_VM|DECREF_REG_VM|CLEAR_ATTR_ERROR_PENDING_VM|'
-    r'PUBLISH_SP_VM|PUBLISH_IP_VM|LOAD_CO_NAMES)\b'
+    r'\b(INCREF_V_VM|DECREF_V_VM|XDECREF_V_VM|DECREF_V_LEAF|XDECREF_V_LEAF|'
+    r'INCREF_OBJ_VM|INCREF_VM|DECREF_VM|DECREF_REG_VM|DECREF_REG_LEAF|'
+    r'CLEAR_ATTR_ERROR_PENDING_VM|PUBLISH_SP_VM|PUBLISH_IP_VM|LOAD_CO_NAMES)\b'
 )
 
 R15_WRITE = re.compile(
     r'^\s*(?:(?:mov|lea|add|sub|xor|or|and|inc|dec|movzx|movsxd|imul|'
     r'shl|shr|sar|pop|not|neg|xchg|cmov\w+|VPOP|VPEEK|DUNDER_EXC_SAVE)\s+'
     r'r15[dwb]?\b|'
-    r'(?:VPUSH_INT|VPUSH_FLOAT|INCREF_V(?:_VM)?|DECREF_V(?:_VM)?|'
-    r'XDECREF_V(?:_VM)?|INCREF_OBJ(?:_VM)?|V_IS_INT|V_IS_FLOAT|'
+    r'(?:VPUSH_INT|VPUSH_FLOAT|INCREF_V(?:_VM)?|DECREF_V(?:_VM|_LEAF)?|'
+    r'XDECREF_V(?:_VM|_LEAF)?|INCREF_OBJ(?:_VM)?|V_IS_INT|V_IS_FLOAT|'
     r'V_TEST_PTR|V_FROM_F64|V_FROM_I64|V_PACK_I64)\s+[^,\n]+,\s*r15[dwb]?\b)'
 )
 
@@ -1316,6 +1316,66 @@ def check_handler_vm_regs(files):
     return bad
 
 
+LAZY_NEEDS_PUB = re.compile(
+    r'\b(?:call|RAISE|raise_exception|eval_exception_unwind|'
+    r'ERR_NULL_JUMP|ERR_M1_JUMP|ERR_PENDING_JUMP|'
+    r'DECREF_V_VM|XDECREF_V_VM|DECREF_REG_VM|DECREF_VM)\b'
+)
+LAZY_PUB = re.compile(r'\b(?:PUBLISH_FRAME|CHECK_EVAL_SIGNALS)\b')
+LAZY_LEAF_OK = frozenset(('op_interpreter_exit',))
+
+
+def check_lazy_publish(files):
+    """Enforce lazy frame state publication (#5).
+
+    1. DISPATCH in src/include/macros.inc must not write PyFrame.disp_ip/disp_sp.
+    2. eval_hook_thunk and every opcode_table handler that invokes a call,
+       RAISE, ERR_*_JUMP, or eval_exception_unwind must publish frame state
+       (PUBLISH_FRAME or CHECK_EVAL_SIGNALS) before doing so.
+    """
+    bad = []
+    # 1. Verify DISPATCH stays free of disp_ip/disp_sp stores.
+    macros_src = open('src/include/macros.inc').read()
+    md = re.search(r'^%macro\s+DISPATCH\s+0\b(.*?)^%endmacro',
+                   macros_src, re.M | re.S)
+    if md:
+        for idx, raw in enumerate(md.group(1).splitlines(), 1):
+            code = raw.split(';', 1)[0]
+            if 'PyFrame.disp_ip' in code or 'PyFrame.disp_sp' in code:
+                bad.append(('src/include/macros.inc', 0,
+                            "DISPATCH writes PyFrame.disp_ip/disp_sp",
+                            "lazy publication (#5): remove eager frame stores "
+                            "from DISPATCH and use PUBLISH_FRAME on non-leaf paths"))
+                break
+
+    # 2. Verify eval_hook_thunk and every non-leaf opcode_table handler publish.
+    ev = open('src/eval.asm').read()
+    tm = re.search(r'opcode_table:(.*?)(?:\n\S|\Z)', ev, re.S)
+    handlers = set(re.findall(r'dq\s+(op_\w+)', tm.group(1))) | {'eval_hook_thunk'}
+    for path in files:
+        src = open(path).read()
+        for m in re.finditer(
+                r'^(DEF_FUNC(?:_LOCAL|_BARE)?)\s+(\w+)([^\n]*)$(?:(.*?)^END_FUNC)',
+                src, re.M | re.S):
+            name, body = m.group(2), m.group(4)
+            if name not in handlers or name in LAZY_LEAF_OK:
+                continue
+            start_line = src[:m.start()].count('\n') + 1
+            seen_pub = False
+            for idx, raw in enumerate(body.splitlines()):
+                code = raw.split(';', 1)[0]
+                if LAZY_PUB.search(code):
+                    seen_pub = True
+                    break
+                if LAZY_NEEDS_PUB.search(code):
+                    bad.append((path, start_line + idx,
+                                "handler %s calls/raises without prior PUBLISH_FRAME" % name,
+                                "add PUBLISH_FRAME at handler entry or on the slow path "
+                                "before any VPOP/call/RAISE: %s" % code.strip()))
+                    break
+    return bad
+
+
 def main():
     os.chdir(ROOT)
     sys.path.insert(0, os.path.join(ROOT, 'src', 'compiler'))
@@ -1351,7 +1411,8 @@ def main():
                 + check_callee_saved(everything)
                 + check_saved_writes(everything)
                 + check_no_split_value(everything, headers)
-                + check_handler_vm_regs(everything))
+                + check_handler_vm_regs(everything)
+                + check_lazy_publish(everything))
     for path, n, what, detail in problems:
         where = "%s:%d" % (path, n) if n else path
         print("%s: %s\n    %s" % (where, what, detail))

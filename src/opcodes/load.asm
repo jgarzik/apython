@@ -112,6 +112,7 @@ END_FUNC op_load_fast
 ;; Followed by 4 CACHE entries (8 bytes) that must be skipped.
 ;; ============================================================================
 DEF_FUNC_BARE op_load_global
+    PUBLISH_FRAME
     ; ecx = arg
     ; Check bit 0: if set, push NULL first
     test ecx, 1
@@ -246,6 +247,7 @@ END_FUNC op_load_global
 ;; Similar to LOAD_GLOBAL but checks locals dict first.
 ;; ============================================================================
 DEF_FUNC_BARE op_load_name
+    PUBLISH_FRAME
     ; ecx = arg (index into co_names)
     shl ecx, 3                ; payload array: 8-byte stride
     LOAD_CO_NAMES rsi
@@ -387,6 +389,7 @@ extern module_type
 extern classmethod_type
 extern staticmethod_type
 DEF_FUNC op_load_attr, LA_FRAME
+    PUBLISH_FRAME
 
     ; Extract flag and name_index
     mov eax, ecx
@@ -1414,12 +1417,7 @@ DEF_FUNC_BARE op_load_deref
 .deref_unlock_error:
     OBJ_UNLOCK rdi
 .deref_error:
-    ; An empty cell is one of CPython's two different exceptions, and which
-    ; one depends on whose cell it is: this function's own (a local that a
-    ; nested scope closes over) is an UnboundLocalError, and a FREE variable
-    ; from an enclosing scope is a NameError with its own wording.
-    ; co_localspluskinds says which -- and now says it truthfully, the
-    ; compiler having written CO_FAST_LOCAL for every slot until now.
+    PUBLISH_FRAME
     mov edi, ecx
     call unbound_local_raise    ; does not return
 END_FUNC op_load_deref
@@ -1439,6 +1437,7 @@ DEF_FUNC_BARE op_load_fast_check
     DISPATCH
 
 .lfc_error:
+    PUBLISH_FRAME
     mov edi, ecx
     call unbound_local_raise    ; does not return
 END_FUNC op_load_fast_check
@@ -1571,6 +1570,7 @@ END_FUNC op_load_fast_and_clear
 ;; result is used in the middle of an expression.
 ;; ============================================================================
 DEF_FUNC op_load_super_attr, LSA_FRAME
+    PUBLISH_FRAME
 
     ; Save method flag
     mov eax, ecx
@@ -2647,7 +2647,7 @@ section .text
 ;; ============================================================================
 DEF_FUNC_BARE op_pop_top
     VPOP rax
-    DECREF_V_VM rax, rdx
+    DECREF_V_LEAF rax, rdx
     DISPATCH
 END_FUNC op_pop_top
 

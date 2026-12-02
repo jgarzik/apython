@@ -107,6 +107,7 @@ WES_FRAME  equ 56           ; + 0 pushes = 48
 ;; Followed by 3 CACHE entries (6 bytes) that must be skipped.
 ;; ============================================================================
 DEF_FUNC op_call, CL_FRAME
+    PUBLISH_FRAME
     ; Specialize, then run generically this time.  A plain Python function
     ; whose parameters are exactly filled is the shape almost every call has,
     ; and the specialized handler needs neither this frame nor func_call's.
@@ -418,6 +419,7 @@ END_FUNC op_call
 ;;   code_obj (always on top)
 ;; ============================================================================
 DEF_FUNC op_make_function, MF_FRAME
+    PUBLISH_FRAME
 
     mov [rbp - MF_FLAGS], ecx               ; save flags
     mov qword [rbp - MF_CLOSURE], 0          ; closure = NULL default
@@ -533,6 +535,7 @@ CFX_FRAME2  equ 144      ; new frame size (manual push, so offset from rbp-16)
 CFX_CARVE   equ CFX_FRAME2 - 8
 
 DEF_FUNC op_call_function_ex
+    PUBLISH_FRAME
     push rbx                        ; save (clobbered by eval convention save)
     push r12
     sub rsp, CFX_CARVE             ; allocate local frame
@@ -969,6 +972,7 @@ extern str_from_cstr_heap
 extern method_new
 
 DEF_FUNC op_before_with
+    PUBLISH_FRAME
     push rbx
     push r12
     ; 40, not 32: a handler is entered 16-byte ALIGNED, so `push rbp` plus
@@ -1253,6 +1257,7 @@ section .text
 extern none_singleton
 
 DEF_FUNC op_with_except_start, WES_FRAME
+    PUBLISH_FRAME
 
     ; Stack layout (TOS is rightmost, payload slots):
     ; PEEK(1) = val (exception)          = [r13-8]

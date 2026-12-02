@@ -99,7 +99,7 @@ DEF_FUNC_BARE op_store_fast
     VPOP rax                                          ; new value
     mov rdi, [r12 + PyFrame.localsplus + rcx*8]       ; old value
     mov [r12 + PyFrame.localsplus + rcx*8], rax
-    XDECREF_V_VM rdi, r9
+    DECREF_V_LEAF rdi, r9
     DISPATCH
 END_FUNC op_store_fast
 
@@ -111,6 +111,7 @@ END_FUNC op_store_fast
 ;; dict_set signature: dict_set(PyDictObject *dict, PyObject *key, PyObject *value)
 ;; ============================================================================
 DEF_FUNC_BARE op_store_name
+    PUBLISH_FRAME
     ; ecx = arg (index into co_names)
     ; Get name string before popping (payload array: 8-byte stride)
     shl ecx, 3
@@ -189,6 +190,7 @@ END_FUNC op_store_name
 ;; Same as store_name but always uses globals.
 ;; ============================================================================
 DEF_FUNC_BARE op_store_global
+    PUBLISH_FRAME
     ; ecx = arg (index into co_names, payload array: 8-byte stride)
     shl ecx, 3
     LOAD_CO_NAMES r8
@@ -223,6 +225,7 @@ END_FUNC op_store_global
 ;; Followed by 4 CACHE entries (8 bytes) that must be skipped.
 ;; ============================================================================
 DEF_FUNC op_store_attr, SA_FRAME
+    PUBLISH_FRAME
     mov qword [rbp - SA_ORIGIN], 0
     DUNDER_EXC_SAVE [rbp - SA_EXC]
 
@@ -405,7 +408,7 @@ DEF_FUNC_BARE op_store_deref
     mov rdi, [rdx + PyCellObject.ob_ref]        ; old Value
     mov [rdx + PyCellObject.ob_ref], rax
     OBJ_UNLOCK rdx
-    DECREF_V_VM rdi, rsi
+    DECREF_V_LEAF rdi, rsi
     DISPATCH
 END_FUNC op_store_deref
 
@@ -421,7 +424,7 @@ DEF_FUNC_BARE op_delete_deref
     mov rdi, [rax + PyCellObject.ob_ref]
     mov qword [rax + PyCellObject.ob_ref], 0
     OBJ_UNLOCK rax
-    DECREF_V_VM rdi, rsi
+    DECREF_V_LEAF rdi, rsi
     DISPATCH
 END_FUNC op_delete_deref
 
@@ -437,9 +440,10 @@ DEF_FUNC_BARE op_delete_fast
     test rdi, rdi
     jz .dfa_unbound
     mov qword [r12 + PyFrame.localsplus + rcx*8], 0
-    XDECREF_V_VM rdi, rsi
+    DECREF_V_LEAF rdi, rsi
     DISPATCH
 .dfa_unbound:
+    PUBLISH_FRAME
     mov edi, ecx
     call unbound_local_raise    ; does not return
 END_FUNC op_delete_fast
@@ -449,6 +453,7 @@ END_FUNC op_delete_fast
 ;; Delete name from locals or globals dict.
 ;; ============================================================================
 DEF_FUNC_BARE op_delete_name
+    PUBLISH_FRAME
     shl ecx, 3                ; payload array: 8-byte stride
     LOAD_CO_NAMES rsi
     mov rsi, [rsi + rcx]      ; name
@@ -521,6 +526,7 @@ END_FUNC op_delete_name
 ;; Delete name from globals dict.
 ;; ============================================================================
 DEF_FUNC_BARE op_delete_global
+    PUBLISH_FRAME
     shl ecx, 3                ; payload array: 8-byte stride
     LOAD_CO_NAMES rsi
     mov rsi, [rsi + rcx]      ; name
@@ -585,6 +591,7 @@ section .text
 ;; Followed by 4 CACHE entries (8 bytes) - WAIT, DELETE_ATTR has no CACHE in 3.12.
 ;; ============================================================================
 DEF_FUNC op_delete_attr, DA_FRAME
+    PUBLISH_FRAME
 
     shl ecx, 3                ; payload array: 8-byte stride
     LOAD_CO_NAMES rax
@@ -644,6 +651,7 @@ END_FUNC op_delete_attr
 ;; Calls mp_ass_subscript(obj, key, NULL) to delete.
 ;; ============================================================================
 DEF_FUNC op_delete_subscr, DS_FRAME
+    PUBLISH_FRAME
 
     VPOP rsi                   ; key Value
     VPOP rdi                   ; obj Value

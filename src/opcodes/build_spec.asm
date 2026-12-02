@@ -106,7 +106,7 @@ DEF_FUNC_BARE op_for_iter_range
     add rbx, 2                     ; skip CACHE
     lea rbx, [rbx + rcx*2]        ; jump forward
     VPOP rdi
-    DECREF_V_VM rdi, rsi
+    DECREF_V_LEAF rdi, rsi
     DISPATCH
 
 .fir_deopt:
@@ -178,6 +178,7 @@ DEF_FUNC_BARE op_for_iter_list
 .fil_unlock_exhausted:
     OBJ_UNLOCK r11
 .fil_exhausted:
+    PUBLISH_FRAME
     push rdi                       ; save iterator ptr
     xor eax, eax
     xchg [rdi + PyListIterObject.it_seq], rax
@@ -262,7 +263,7 @@ DEF_FUNC_BARE %1
 %endif
 
     VREPLACE2 rax
-    DECREF_V_VM rdi, rdx
+    DECREF_REG_LEAF rdi
 
     add rbx, 2                      ; skip 1 CACHE entry
     DISPATCH
@@ -316,8 +317,8 @@ DEF_FUNC_BARE op_store_subscr_list_int
     sub r13, 24                     ; all three operands are consumed
 
     mov r14, rdi                    ; r14 = free callee-saved handler scratch
-    DECREF_V_VM rax, rdx            ; the value that was there
-    DECREF_V_VM r14, rdx            ; the container's stack reference
+    DECREF_V_LEAF rax, rdx            ; the value that was there
+    DECREF_V_LEAF r14, rdx            ; the container's stack reference
 
     add rbx, 2                      ; skip 1 CACHE entry
     DISPATCH
@@ -388,7 +389,7 @@ DEF_FUNC_BARE %1
 %if %4
     OBJ_UNLOCK rdi
 %endif
-    DECREF_V_VM rdi, rdx
+    DECREF_REG_LEAF rdi
     add rbx, 2                      ; skip 1 CACHE entry
     DISPATCH
 

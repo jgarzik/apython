@@ -434,6 +434,7 @@ END_FUNC eval_dispatch
 ;; as the real handler expects them.
 ;; ============================================================================
 DEF_FUNC_BARE eval_hook_thunk
+    PUBLISH_FRAME rdx
     push rax
     push rcx                    ; two pushes: rsp keeps whatever alignment it had
     test qword [rel eval_hook_mask], 12
@@ -545,7 +546,7 @@ DEF_FUNC_BARE eval_return
     mov rdi, [rsp + 8]
     test rdi, rdi
     jz .er_traced
-    DECREF_V_VM rdi, rcx
+    DECREF_V rdi, rcx
     mov qword [rsp + 8], 0
     mov qword [rsp], 0
 .er_traced:
@@ -947,7 +948,7 @@ extern exc_RecursionError_type
     jb .stack_adjusted
     push rdi                 ; save target stack ptr
     mov rdi, [r13]
-    XDECREF_V_VM rdi, rsi
+    XDECREF_V rdi, rsi
     pop rdi
     cmp r13, rdi
     ja .pop_stack
@@ -1016,7 +1017,7 @@ extern exc_RecursionError_type
     sub r13, 8
     push rdi                 ; save stack_base
     mov rdi, [r13]
-    XDECREF_V_VM rdi, rsi
+    XDECREF_V rdi, rsi
     pop rdi                  ; restore stack_base
     jmp .no_handler_cleanup
 .no_handler_done:
@@ -1154,6 +1155,7 @@ END_FUNC raise_exception_obj
 ; byte (used when code.replace(co_code=...) or CodeType() supplies an opcode
 ; that collides with one of apython's specialized opcodes in cd_base_op).
 op_unimplemented:
+    PUBLISH_FRAME
     movzx edi, byte [rbx - 2]
     cmp edi, 255
     jne .ou_fmt
