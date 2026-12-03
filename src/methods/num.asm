@@ -848,6 +848,8 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
     je .ifb_error                   ; the value itself has to come from
                                     ; somewhere: bytes= or args[1]
 .ifb_no_kw:
+    cmp rsi, 3
+    jg .ifb_too_many
 
     ; args[1] is any iterable of ints, not only a bytes: ipaddress passes a
     ; map object.  Anything that is not already a bytes goes through bytes()
@@ -1028,6 +1030,14 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
 
 .ifb_kw_error:
     SET_EXC exc_TypeError_type, "from_bytes() got an unexpected keyword argument"
+    jmp .ifb_failed
+
+.ifb_too_many:
+    dec rsi
+    CSTRING rdi, "from_bytes() takes at most 2 positional arguments ("
+    CSTRING rdx, " given)"
+    extern set_type_error_counted
+    call set_type_error_counted
     jmp .ifb_failed
 
 .ifb_error:

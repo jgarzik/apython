@@ -1379,7 +1379,7 @@ DEF_FUNC methods_init
 
     ADD_FN_NK mn_sort, list_method_sort, 1, 1
 
-    ADD_FN_N mn_index, list_method_index, 2, -1
+    ADD_FN_N mn_index, list_method_index, 2, 4
 
     ADD_FN_N mn_count, list_method_count, 2, 2
 
@@ -1453,7 +1453,7 @@ DEF_FUNC methods_init
     call dict_new
     mov rbx, rax
 
-    ADD_FN_N mn_get, dict_method_get, 2, 3
+    ADD_FN_N mn_get, dict_method_get, 0, -1
 
     ADD_FN_N mn_keys, dict_method_keys, 1, 1
 

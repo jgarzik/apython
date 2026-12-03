@@ -1122,6 +1122,9 @@ product((0,1), (0,1), (0,1)) --> (0,0,0) (0,0,1) (0,1,0) (0,1,1) (1,0,0) ..."""
     def __new__(cls, *args, **kw):
         repeat = 1
         if kw:
+            if len(kw) > 1:
+                raise TypeError(
+                    f"product() takes at most 1 keyword argument ({len(kw)} given)")
             for k in kw:
                 if k != 'repeat':
                     raise TypeError(

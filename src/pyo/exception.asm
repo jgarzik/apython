@@ -2307,7 +2307,18 @@ DEF_FUNC exc_type_call, ETC_FRAME
     sub [rbp - ETC_NARGS], rcx              ; .args gets the positionals only
     cmp qword [rbp - ETC_KWFAM], 0
     je .etc_no_keywords
+    cmp qword [rbp - ETC_KWFAM], 2
+    jne .etc_kw_loop_start
+    cmp rcx, 3
+    jle .etc_kw_loop_start
+    mov rsi, rcx
+    CSTRING rdi, "ImportError() takes at most 3 keyword arguments ("
+    CSTRING rdx, " given)"
+    extern set_type_error_counted
+    call set_type_error_counted
+    jmp .etc_fail
 
+.etc_kw_loop_start:
     xor edx, edx                            ; the keyword index
 .etc_kw_loop:
     cmp rdx, [r12 + PyTupleObject.ob_size]

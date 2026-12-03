@@ -302,10 +302,17 @@ class deque:
                 raise RuntimeError("deque mutated during iteration")
             i += 1
 
-    def index(self, x, start=0, stop=None):
-        start = _index(start)
-        if stop is not None:
-            stop = _index(stop)
+    def index(self, *args, **kwargs):
+        if kwargs:
+            raise TypeError("deque.index() takes no keyword arguments")
+        nargs = len(args)
+        if nargs < 1:
+            raise TypeError("deque.index() takes at least 1 argument (0 given)")
+        if nargs > 3:
+            raise TypeError("deque.index() takes at most 3 arguments (%d given)" % nargs)
+        x = args[0]
+        start = _index(args[1]) if nargs >= 2 else 0
+        stop = _index(args[2]) if nargs >= 3 else None
         with self._lock:
             state = self._state
             n = self._tail - self._head

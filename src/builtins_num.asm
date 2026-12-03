@@ -1057,15 +1057,131 @@ RND_X      equ 8              ; x payload
 RND_XTAG   equ 16             ; x tag
 RND_ND     equ 24             ; ndigits as int64
 RND_SAVE   equ 32             ; scratch across a call
+RND_KWARG0 equ 48             ; synthesized [number, ndigits] when kwargs used
+RND_KWARG1 equ 40
 RND_FRAME  equ 56            ; + 1 push = 64, 16-aligned
 DEF_FUNC builtin_round_fn, RND_FRAME
     push rbx
 
+    mov rax, [gs:ThreadState.kw_names_pending]
+    test rax, rax
+    jnz .rnd_kwargs
+.rnd_dispatch:
     cmp rsi, 1
     je .rnd_one_arg
     cmp rsi, 2
     je .rnd_two_arg
     jmp .rnd_error
+
+.rnd_kwargs:
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    mov rcx, [rax + PyTupleObject.ob_size]
+    cmp rcx, 2
+    jg .rnd_too_many_kw
+    mov r8, rsi
+    sub r8, rcx                 ; r8 = n_pos
+    cmp r8, 2
+    jg .rnd_error
+    mov qword [rbp - RND_KWARG0], 0
+    mov qword [rbp - RND_KWARG1], 0
+    test r8, r8
+    jz .rnd_kw_scan_init
+    mov r9, [rdi]
+    mov [rbp - RND_KWARG0], r9
+    cmp r8, 2
+    jl .rnd_kw_scan_init
+    mov r9, [rdi + 8]
+    mov [rbp - RND_KWARG1], r9
+.rnd_kw_scan_init:
+    mov r10, [rax + PyTupleObject.ob_item]
+    xor r9d, r9d                ; kw idx
+    xor ebx, ebx                ; bit 0 = got number, bit 1 = got ndigits
+    cmp r8, 1
+    jl .rnd_kw_loop
+    or ebx, 1
+    cmp r8, 2
+    jl .rnd_kw_loop
+    or ebx, 2
+.rnd_kw_loop:
+    cmp r9, rcx
+    jge .rnd_kw_ready
+    mov r11, [r10 + r9*8]       ; kw name PyStrObject*
+    push rdi
+    push rcx
+    push r8
+    push r9
+    push r10
+    push r11
+    lea rdi, [r11 + PyStrObject.data]
+    CSTRING rsi, "number"
+    extern ap_strcmp
+    call ap_strcmp
+    mov edx, eax
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rcx
+    pop rdi
+    test edx, edx
+    jnz .rnd_kw_try_ndigits
+    test ebx, 1
+    jnz .rnd_kw_dup
+    or ebx, 1
+    mov rax, r8
+    add rax, r9
+    mov rax, [rdi + rax*8]
+    mov [rbp - RND_KWARG0], rax
+    inc r9
+    jmp .rnd_kw_loop
+.rnd_kw_try_ndigits:
+    push rdi
+    push rcx
+    push r8
+    push r9
+    push r10
+    push r11
+    lea rdi, [r11 + PyStrObject.data]
+    CSTRING rsi, "ndigits"
+    call ap_strcmp
+    mov edx, eax
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rcx
+    pop rdi
+    test edx, edx
+    jnz .rnd_kw_invalid
+    test ebx, 2
+    jnz .rnd_kw_dup
+    or ebx, 2
+    mov rax, r8
+    add rax, r9
+    mov rax, [rdi + rax*8]
+    mov [rbp - RND_KWARG1], rax
+    inc r9
+    jmp .rnd_kw_loop
+.rnd_kw_ready:
+    test ebx, 1
+    jz .rnd_error
+    lea rdi, [rbp - RND_KWARG0]
+    mov esi, 1
+    test ebx, 2
+    jz .rnd_dispatch
+    mov esi, 2
+    jmp .rnd_dispatch
+.rnd_too_many_kw:
+    mov rsi, rcx
+    CSTRING rdi, "round() takes at most 2 keyword arguments ("
+    CSTRING rdx, " given)"
+    extern set_type_error_counted
+    call set_type_error_counted
+    jmp .rnd_fail
+.rnd_kw_dup:
+    FAIL exc_TypeError_type, "argument for round() given by name and position", .rnd_fail
+.rnd_kw_invalid:
+    FAIL exc_TypeError_type, "invalid keyword argument for round()", .rnd_fail
 
 .rnd_one_arg:
     ; round(x) -> int.  int_unwrap flattens bool, compact heap ints and int
@@ -1132,6 +1248,10 @@ DEF_FUNC builtin_round_fn, RND_FRAME
     ret
 
 .rnd_two_arg:
+    extern none_singleton
+    lea rax, [rel none_singleton]
+    cmp [rdi + 8], rax
+    je .rnd_one_arg
     extern int_unwrap
     mov rbx, rdi                ; args array
     mov rdi, [rbx]

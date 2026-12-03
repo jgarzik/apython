@@ -59,6 +59,7 @@ DEF_FUNC staticmethod_construct, 8            ; 1 pushes, so rsp is 16-aligned
     mov rbx, [rsi]
     jmp .sm_have
 .sm_exact:
+    NO_KEYWORDS_RET "staticmethod() takes no keyword arguments", .sm_kw_fail
     cmp rdx, 1
     jne .sm_error
     mov rbx, [rsi]              ; rbx = func (args[0])
@@ -89,6 +90,7 @@ DEF_FUNC staticmethod_construct, 8            ; 1 pushes, so rsp is 16-aligned
     xor edx, edx
     extern set_type_error_counted
     call set_type_error_counted
+.sm_kw_fail:
     RET_NULL
     pop rbx
     leave
@@ -182,6 +184,7 @@ DEF_FUNC classmethod_construct, 8            ; 1 pushes, so rsp is 16-aligned
     mov rbx, [rsi]
     jmp .cm_have
 .cm_exact:
+    NO_KEYWORDS_RET "classmethod() takes no keyword arguments", .cm_kw_fail
     cmp rdx, 1
     jne .cm_error
     mov rbx, [rsi]              ; rbx = func (args[0])
@@ -212,6 +215,7 @@ DEF_FUNC classmethod_construct, 8            ; 1 pushes, so rsp is 16-aligned
     CSTRING rdi, "classmethod expected 1 argument, got "
     xor edx, edx
     call set_type_error_counted
+.cm_kw_fail:
     RET_NULL
     pop rbx
     leave

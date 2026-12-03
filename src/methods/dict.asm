@@ -51,6 +51,12 @@ DEF_FUNC dict_method_get
     push rbx
     push r12
 
+    NO_KEYWORDS_RET "dict.get() takes no keyword arguments", .dg_fail_bare
+    cmp rsi, 2
+    jl .dg_too_few
+    cmp rsi, 3
+    jg .dg_too_many
+
     mov rax, rdi            ; args
     mov rbx, [rax]          ; self (dict)
     mov r12, rsi            ; nargs
@@ -89,8 +95,22 @@ DEF_FUNC dict_method_get
     leave
     ret
 
+.dg_too_few:
+    dec rsi
+    CSTRING rdi, "get expected at least 1 argument, got "
+    xor edx, edx
+    extern set_type_error_counted
+    call set_type_error_counted
+    jmp .dg_fail_bare
+.dg_too_many:
+    dec rsi
+    CSTRING rdi, "get expected at most 2 arguments, got "
+    xor edx, edx
+    call set_type_error_counted
+    jmp .dg_fail_bare
 .dg_fail:                   ; the key could not be hashed, or an __eq__ raised
     add rsp, 8              ; discard saved args
+.dg_fail_bare:
     xor eax, eax
     pop r12
     pop rbx
