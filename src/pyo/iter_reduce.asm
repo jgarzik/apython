@@ -32,6 +32,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "opcodes.inc"
 %include "value.inc"
 
 extern dict_get
@@ -946,6 +947,332 @@ DEF_FUNC range_iter_length_hint
     leave
     ret
 END_FUNC range_iter_length_hint
+
+;; ============================================================================
+;; range_iter_setstate(rdi = args Value[], rsi = nargs) -> None
+;; Fails: 0
+;; Advances a narrow range_iterator by state (clamped to [0, remaining]).
+;; ============================================================================
+RIS_SELF  equ 8
+RIS_REM   equ 16
+RIS_FRAME equ 24            ; + 3 pushes = 48, 16-aligned
+DEF_FUNC range_iter_setstate, RIS_FRAME
+    push rbx
+    push r12
+    push r13
+    cmp rsi, 2
+    jne .ris_args
+    mov rbx, [rdi]
+    mov [rbp - RIS_SELF], rbx
+
+    mov rdi, [rdi + 8]
+    extern obj_as_index_object
+    call obj_as_index_object
+    ERR_NULL .ris_fail
+    mov r12, rax                ; owned exact int Value
+
+    ; Compute remaining count (int64 >= 0)
+    mov rax, [rbx + PyRangeIterObject.it_stop]
+    sub rax, [rbx + PyRangeIterObject.it_current]
+    mov rcx, [rbx + PyRangeIterObject.it_step]
+    test rcx, rcx
+    js .ris_neg_step
+    add rax, rcx
+    dec rax
+    cqo
+    idiv rcx
+    jmp .ris_rem_clamp
+.ris_neg_step:
+    add rax, rcx
+    inc rax
+    cqo
+    idiv rcx
+.ris_rem_clamp:
+    test rax, rax
+    jns .ris_rem_ok
+    xor eax, eax
+.ris_rem_ok:
+    mov r13, rax                ; r13 = remaining >= 0
+
+    ; If index <= 0: no-op
+    xor eax, eax
+    V_PACK_I64 rax, rcx
+    mov rdi, r12
+    mov rsi, rax
+    mov edx, PY_LE
+    extern obj_richcompare_bool
+    call obj_richcompare_bool
+    ERR_M1 .ris_fail_idx
+    test eax, eax
+    jnz .ris_done
+
+    ; If index >= remaining: exhaust (it_current = it_stop)
+    mov rax, r13
+    V_PACK_I64 rax, rcx
+    mov rdi, r12
+    mov rsi, rax
+    mov edx, PY_GE
+    call obj_richcompare_bool
+    ERR_M1 .ris_fail_idx
+    test eax, eax
+    jz .ris_advance
+    mov rax, [rbx + PyRangeIterObject.it_stop]
+    mov [rbx + PyRangeIterObject.it_current], rax
+    jmp .ris_done
+
+.ris_advance:
+    ; 0 < index < remaining < 2^61, so index fits in int64
+    V_IS_INT r12, rcx
+    jae .ris_advance_small
+    mov rdi, r12
+    extern int_to_i64
+    call int_to_i64
+    jmp .ris_advance_apply
+.ris_advance_small:
+    mov rax, r12
+    V_TO_I64 rax
+.ris_advance_apply:
+    imul rax, [rbx + PyRangeIterObject.it_step]
+    add [rbx + PyRangeIterObject.it_current], rax
+
+.ris_done:
+    mov rdi, r12
+    DECREF_V rdi, rcx
+    RET_NONE
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.ris_fail_idx:
+    mov rdi, r12
+    DECREF_V rdi, rcx
+    jmp .ris_fail
+.ris_args:
+    SET_EXC exc_TypeError_type, "__setstate__() takes exactly one argument"
+.ris_fail:
+    xor eax, eax
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC range_iter_setstate
+
+;; ============================================================================
+;; longrange_iter_reduce(rdi = args Value[], rsi = nargs)
+;;   -> (iter, (range(cur, cur + len*step, step),), None)
+;; Fails: 0
+;; ============================================================================
+LRIR_ITER  equ 8
+LRIR_STOP  equ 16
+LRIR_FRAME equ 24           ; + 3 pushes = 48, 16-aligned
+DEF_FUNC longrange_iter_reduce, LRIR_FRAME
+    push rbx
+    push r12
+    push r13
+    test rsi, rsi
+    jz .lrir_args
+    mov rbx, [rdi]
+
+    call ir_iter_builtin
+    test rax, rax
+    jz .lrir_fail
+    mov [rbp - LRIR_ITER], rax
+
+    ; prod = it_len * it_step
+    mov rdi, [rbx + PyLongRangeIterObject.it_len]
+    mov rsi, [rbx + PyLongRangeIterObject.it_step]
+    mov edx, NB_MULTIPLY
+    extern obj_binary_op
+    call obj_binary_op
+    ERR_NULL .lrir_fail
+    mov r12, rax
+
+    ; stop = it_current + prod
+    mov rdi, [rbx + PyLongRangeIterObject.it_current]
+    mov rsi, r12
+    mov edx, NB_ADD
+    call obj_binary_op          ; err: tested via r13 after DECREF(prod)
+    mov r13, rax
+    mov rdi, r12
+    DECREF_V rdi, rcx
+    test r13, r13
+    jz .lrir_fail
+    mov [rbp - LRIR_STOP], r13
+
+    ; range_new_v takes ownership of (start, stop, step): INCREF it_current and
+    ; it_step, and transfer our owned ref to stop (r13).
+    mov rdi, [rbx + PyLongRangeIterObject.it_current]
+    INCREF_V rdi, rcx
+    mov rsi, r13
+    mov rdx, [rbx + PyLongRangeIterObject.it_step]
+    INCREF_V rdx, rcx
+    call range_new_v
+    mov r12, rax
+    test r12, r12
+    jz .lrir_fail
+
+    mov rdi, r12
+    call ir_one_tuple
+    test rax, rax
+    jz .lrir_fail_range
+
+    mov rdi, [rbp - LRIR_ITER]
+    mov rsi, rax
+    lea rdx, [rel none_singleton]
+    mov ecx, 1
+    call ir_reduce_tuple
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.lrir_fail_range:
+    mov rdi, r12
+    call obj_decref
+    jmp .lrir_fail
+.lrir_args:
+    SET_EXC exc_TypeError_type, "__reduce__() takes exactly one argument"
+.lrir_fail:
+    xor eax, eax
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC longrange_iter_reduce
+
+;; ============================================================================
+;; longrange_iter_setstate(rdi = args Value[], rsi = nargs) -> None
+;; Fails: 0
+;; Advances a wide longrange_iterator by arbitrary-precision index clamped to
+;; [0, it_len].
+;; ============================================================================
+LRIS_NLEN  equ 8
+LRIS_DELTA equ 16
+LRIS_FRAME equ 24           ; + 3 pushes = 48, 16-aligned
+DEF_FUNC longrange_iter_setstate, LRIS_FRAME
+    push rbx
+    push r12
+    push r13
+    cmp rsi, 2
+    jne .lris_args
+    mov rbx, [rdi]
+
+    mov rdi, [rdi + 8]
+    call obj_as_index_object
+    ERR_NULL .lris_fail
+    mov r12, rax                ; owned exact int index
+
+    ; If index <= 0: no-op
+    xor eax, eax
+    V_PACK_I64 rax, rcx
+    mov rdi, r12
+    mov rsi, rax
+    mov edx, PY_LE
+    call obj_richcompare_bool
+    ERR_M1 .lris_fail_idx
+    test eax, eax
+    jnz .lris_done
+
+    ; If index > it_len: clamp index = it_len
+    mov rdi, r12
+    mov rsi, [rbx + PyLongRangeIterObject.it_len]
+    mov edx, PY_GT
+    call obj_richcompare_bool
+    ERR_M1 .lris_fail_idx
+    test eax, eax
+    jz .lris_apply
+    mov rdi, r12
+    DECREF_V rdi, rcx
+    mov r12, [rbx + PyLongRangeIterObject.it_len]
+    INCREF_V r12, rcx
+
+.lris_apply:
+    ; new_len = it_len - index
+    mov rdi, [rbx + PyLongRangeIterObject.it_len]
+    mov rsi, r12
+    mov edx, NB_SUBTRACT
+    call obj_binary_op
+    ERR_NULL .lris_fail_idx
+    mov [rbp - LRIS_NLEN], rax
+
+    ; delta = index * it_step
+    mov rdi, r12
+    mov rsi, [rbx + PyLongRangeIterObject.it_step]
+    mov edx, NB_MULTIPLY
+    call obj_binary_op
+    ERR_NULL .lris_fail_nlen
+    mov [rbp - LRIS_DELTA], rax
+
+    ; new_cur = it_current + delta
+    mov rdi, [rbx + PyLongRangeIterObject.it_current]
+    mov rsi, rax
+    mov edx, NB_ADD
+    call obj_binary_op          ; err: tested via r13 after DECREF(delta)
+    mov r13, rax
+    mov rdi, [rbp - LRIS_DELTA]
+    DECREF_V rdi, rcx
+    test r13, r13
+    jz .lris_fail_nlen
+
+    ; Commit new_cur and new_len
+    mov rdi, [rbx + PyLongRangeIterObject.it_current]
+    mov [rbx + PyLongRangeIterObject.it_current], r13
+    DECREF_V rdi, rcx
+    mov rdi, [rbx + PyLongRangeIterObject.it_len]
+    mov rax, [rbp - LRIS_NLEN]
+    mov [rbx + PyLongRangeIterObject.it_len], rax
+    DECREF_V rdi, rcx
+
+.lris_done:
+    mov rdi, r12
+    DECREF_V rdi, rcx
+    RET_NONE
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.lris_fail_nlen:
+    mov rdi, [rbp - LRIS_NLEN]
+    DECREF_V rdi, rcx
+.lris_fail_idx:
+    mov rdi, r12
+    DECREF_V rdi, rcx
+    jmp .lris_fail
+.lris_args:
+    SET_EXC exc_TypeError_type, "__setstate__() takes exactly one argument"
+.lris_fail:
+    xor eax, eax
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC longrange_iter_setstate
+
+;; ============================================================================
+;; longrange_iter_length_hint(rdi = args Value[], rsi = nargs) -> int
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC longrange_iter_length_hint
+    test rsi, rsi
+    jz .lrlh_args
+    mov rdi, [rdi]
+    mov rax, [rdi + PyLongRangeIterObject.it_len]
+    INCREF_V rax, rcx
+    leave
+    ret
+.lrlh_args:
+    SET_EXC exc_TypeError_type, "__length_hint__() takes exactly one argument"
+    leave
+    ret
+END_FUNC longrange_iter_length_hint
 
 section .bss
 ir_iter_cached: resq 1

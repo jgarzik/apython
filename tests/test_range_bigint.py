@@ -81,4 +81,38 @@ assert AlwaysEq() in r_wide
 assert r_wide.count(AlwaysEq()) == 3
 assert r_wide.index(AlwaysEq()) == 0
 
+# 7. range_iterator and longrange_iterator __reduce__, __setstate__, __length_hint__
+import pickle
+
+it = iter(range(10, 20, 2))
+it.__setstate__(2)
+assert list(it) == [14, 16, 18]
+
+it = reversed(range(10, 20, 2))
+it.__setstate__(3)
+assert list(it) == [12, 10]
+
+it = iter(range(2**32 + 2))
+it.__setstate__(2**32 + 1)
+it2 = pickle.loads(pickle.dumps(it))
+assert next(it2) == 2**32 + 1
+
+it = iter(range(-2**65, 20, 2))
+it.__setstate__(2**64 + 7)
+assert list(it) == [14, 16, 18]
+
+it = reversed(range(10, 2**65, 2))
+it.__setstate__(2**64 - 7)
+assert list(it) == [12, 10]
+
+r_ex = range(2**65, 2**65 + 2)
+it = iter(r_ex)
+assert next(it) == 2**65
+assert it.__length_hint__() == 1
+it2 = pickle.loads(pickle.dumps(it))
+assert list(it2) == [2**65 + 1]
+assert next(it) == 2**65 + 1
+it3 = pickle.loads(pickle.dumps(it))
+assert list(it3) == []
+
 print("RANGE_BIGINT_OK")
