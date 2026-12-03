@@ -256,11 +256,22 @@ DEF_FUNC str_mod_impl, SM_FRAME
     jne .sm_mark_spec
     inc rcx
     mov r8, rcx                     ; start of the key
+    mov r9d, 1                      ; nested parenthesis depth
 .sm_key_scan:
     cmp rcx, r12
     jge .sm_key_unterminated
-    cmp byte [rbx + rcx], ')'
-    je .sm_key_end
+    movzx eax, byte [rbx + rcx]
+    cmp al, '('
+    jne .sm_key_chk_close
+    inc r9d
+    inc rcx
+    jmp .sm_key_scan
+.sm_key_chk_close:
+    cmp al, ')'
+    jne .sm_key_next
+    dec r9d
+    jz .sm_key_end
+.sm_key_next:
     inc rcx
     jmp .sm_key_scan
 .sm_key_end:

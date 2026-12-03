@@ -1143,9 +1143,6 @@ DEF_FUNC bytes_method_translate, BTR_FRAME
     mov rdi, [rbp - BTR_KW0]
     test rdi, rdi
     jz .btr_have_del
-    lea rcx, [rel none_singleton]
-    cmp rdi, rcx
-    je .btr_have_del
     call bytes_like_ptr_len
     test ecx, ecx
     jz .btr_del_type

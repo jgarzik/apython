@@ -691,3 +691,28 @@ class _Hamt:
 
 def hamt():
     return _Hamt()
+
+
+# ---------------------------------------------------------------------------
+# Sequence protocol helpers (PySequence_GetItem / SetItem / DelItem).
+# ---------------------------------------------------------------------------
+def _seq_index(obj, i):
+    import operator
+    idx = operator.index(i)
+    if idx < 0:
+        idx += len(obj)
+        if idx < 0:
+            raise IndexError("sequence index out of range")
+    return idx
+
+
+def sequence_getitem(obj, i):
+    return obj[_seq_index(obj, i)]
+
+
+def sequence_setitem(obj, i, value):
+    obj[_seq_index(obj, i)] = value
+
+
+def sequence_delitem(obj, i):
+    del obj[_seq_index(obj, i)]

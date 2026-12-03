@@ -17,6 +17,7 @@ extern bytearray_type
 extern bytes_like_ptr_len
 extern int_is_integer
 extern obj_as_index
+extern obj_as_index_clamped
 extern bytearray_data
 extern bytearray_new
 extern bytearray_tp_iter
@@ -338,6 +339,8 @@ DEF_FUNC_LOCAL bh_sep_char, BHS_FRAME
     cmp rcx, 1
     jne .bsc_bad_len
     movzx eax, byte [rdi + PyBytesObject.data]
+    cmp al, 0x7f
+    ja .bsc_not_ascii
     leave
     ret
 .bsc_str:
@@ -740,7 +743,7 @@ DEF_FUNC_LOCAL bytes_method_affix, BAF_FRAME
     lea rax, [rel none_singleton]
     cmp rdi, rax
     je .baf_start_clamped
-    call obj_as_index
+    call obj_as_index_clamped
     ERR_M1 .baf_fail
     mov r11, rax
     mov r8, [rbp - BAF_SLEN]
@@ -762,7 +765,7 @@ DEF_FUNC_LOCAL bytes_method_affix, BAF_FRAME
     cmp rdi, rax
     je .baf_window
     push r11
-    call obj_as_index
+    call obj_as_index_clamped
     ERR_M1 .baf_fail
     pop r11
     mov rcx, [rbp - BAF_SLEN]
@@ -1042,7 +1045,7 @@ DEF_FUNC bytes_method_count, BC_FRAME
     je .bc_start_ok
     push r8
     push r9
-    call obj_as_index
+    call obj_as_index_clamped
     ERR_M1 .bc_fail
     pop r9
     pop r8
@@ -1066,7 +1069,7 @@ DEF_FUNC bytes_method_count, BC_FRAME
     push r9
     push r11
     sub rsp, 8
-    call obj_as_index
+    call obj_as_index_clamped
     ERR_M1 .bc_fail
     add rsp, 8
     pop r11
@@ -1252,7 +1255,7 @@ DEF_FUNC bytes_find_impl, BF_FRAME
     lea rax, [rel none_singleton]
     cmp rdi, rax
     je .bf_start_ok
-    call obj_as_index
+    call obj_as_index_clamped
     ERR_M1 .bf_fail
     mov r11, rax
     mov r8, [rbp - BF_SLEN]
@@ -1270,7 +1273,7 @@ DEF_FUNC bytes_find_impl, BF_FRAME
     cmp rdi, rax
     je .bf_have_range
     push r11
-    call obj_as_index
+    call obj_as_index_clamped
     ERR_M1 .bf_fail
     pop r11
     mov rcx, [rbp - BF_SLEN]

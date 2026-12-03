@@ -106,6 +106,7 @@ test_bytes
 test_bytes_replace_center
 test_bytes_repr_long
 test_bytes_rsplit
+test_bytes_slice_parity
 test_bytes_strmethods
 test_bytes_str_text
 test_bytes_subclass_dict

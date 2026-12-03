@@ -1049,6 +1049,8 @@ DEF_FUNC methods_init
     extern slice_type
     ; slice keeps its constructor in tp_new; without an entry here
     ; `slice.__new__` resolved to object.__new__ and was refused.
+    extern slice_dunder_hash
+    ADD_FN_N mn___hash__, slice_dunder_hash, 1, 1
     extern slice_dunder_new
     mov rdi, rbx
     lea rsi, [rel slice_dunder_new]
@@ -2550,6 +2552,14 @@ DEF_FUNC methods_init
     ; owner and the receiver check refuses the other type, as CPython does.
     extern bytearray_method_reduce
     ADD_FN_N mn___reduce__, bytearray_method_reduce, 1, 1
+    extern bytearray_method_alloc
+    ADD_FN_N mn___alloc__, bytearray_method_alloc, 1, 1
+    extern bytearray_dunder_init
+    ADD_FN_NK mn___init__, bytearray_dunder_init, 1, -1
+    extern bytearray_dunder_new
+    mov rdi, rbx
+    lea rsi, [rel bytearray_dunder_new]
+    call add_new_staticmethod
 
     lea rax, [rel bytearray_type]
     mov [rax + PyTypeObject.tp_dict], rbx
@@ -2809,6 +2819,7 @@ mn___await__:   db "__await__", 0
 mn___dir__:     db "__dir__", 0
 global mn___reduce__
 mn___reduce__:  db "__reduce__", 0
+mn___alloc__:   db "__alloc__", 0
 mn___copy__:    db "__copy__", 0
 mn___deepcopy__: db "__deepcopy__", 0
 global mn___setstate__
