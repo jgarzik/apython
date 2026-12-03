@@ -193,8 +193,6 @@ rows are owed.  Ratios are apython speed over CPython's.
 - **Attribute lookup is instance-dict-first unless the MRO holds a data
   descriptor.**  Observable only when user code mutates the class during the
   lookup.
-- **Source that is not valid UTF-8** is refused with our own wording, one
-  column off for a bad four-byte lead.
 - **`cmath`** fails two of CPython's `test_specific_values` checks (a signed
   zero and a nan); it is libm's, not CPython's own.
 

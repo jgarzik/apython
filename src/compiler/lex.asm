@@ -1106,21 +1106,16 @@ DEF_FUNC lex_run, LR_FRAME
     jmp .scan
 
 .ident_bad_utf8:
-    ; Not valid UTF-8 at all: eax is the offending byte.  CPython refuses the
-    ; whole file for this, as a codec error with a position of its own --
-    ; "(unicode error) 'utf-8' codec can't decode byte 0xe9 in position 3" --
-    ; and ROADMAP.md records the wording difference.  Refusing the byte here
-    ; prevents invalid Latin-1 source from silently becoming part of a name.
-    mov [rbp - LR_CP], rax
-    call comp_msg_start
-    mov [rbp - LR_FLAGS], rax
-    mov rdi, rax
-    CSTRING rsi, "invalid non-UTF-8 byte 0x"
-    call comp_msg_cstr
-    mov rdi, rax
-    mov esi, [rbp - LR_CP]
-    call comp_msg_hex2
-    jmp .ibc_raise
+    mov r9, r12
+    sub r9, [r14 + Lexer.line_start]
+    mov rdi, rbx
+    mov rsi, r15
+    mov rdx, r12
+    mov rcx, r13
+    mov r8d, [r14 + Lexer.lineno]
+    extern comp_error_bad_utf8
+    call comp_error_bad_utf8
+    jmp .fail
 
 .ident_bad_char:
     ; eax = the character's flags, [rbp - LR_CP] its code point.  CPython
