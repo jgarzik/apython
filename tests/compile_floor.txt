@@ -320,6 +320,7 @@ test_exc_buffer_slot
 test_exc_catchable
 test_exc_context
 test_excepthook
+test_excepthook_report
 test_exception_args_assign
 test_exception_class_lifetime
 test_exception_context

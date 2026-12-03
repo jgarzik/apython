@@ -357,7 +357,6 @@ sym_finalize
 sym_free_all
 sym_visit
 sym_visit_defaults
-sys_excepthook_func
 sys_getframemodulename_func
 sys_getsizeof_func
 sys_intern_func

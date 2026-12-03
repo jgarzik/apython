@@ -2882,42 +2882,43 @@ END_FUNC sys_displayhook_func
 
 ;; sys_excepthook_func(rdi = args, rsi = nargs) -> rax = a Value
 ;; Fails: 0
-SEH_EXC   equ 8
-SEH_PRIOR equ 16
-SEH_SINK  equ 24
-SEH_NAME  equ 32
-SEH_FRAME equ 32
+SEH_EXC    equ 8
+SEH_TB     equ 16
+SEH_PRIOR  equ 24
+SEH_SINK   equ 32
+SEH_NAME   equ 40
+SEH_FRAME  equ 48               ; + 0 pushes = 48, 16-aligned
 DEF_FUNC sys_excepthook_func, SEH_FRAME
     cmp rsi, 3
     jl .seh_args
-    mov rdi, [rdi + 8]          ; args[1], the exception
+    mov rax, [rdi + 8]          ; args[1], the exception
+    mov [rbp - SEH_EXC], rax
+    mov rax, [rdi + 16]         ; args[2], the traceback
+    mov [rbp - SEH_TB], rax
+
     ; "is a pointer" is not "is an exception": None is a pointer too, and
     ; `sys.excepthook(*sys.exc_info())` outside an except block passes three
     ; of them.  traceback_print read the exception's own fields off it.
-    mov [rbp - SEH_EXC], rdi
+    mov rdi, [rbp - SEH_EXC]
     extern value_type
     call value_type             ; a Value, which may be an immediate
     test rax, rax
     jz .seh_bad
-    push rax
-    push rax                    ; 16-aligned across type_is_subtype
+    mov [rbp - SEH_NAME], rax   ; save type for .seh_not_exc
     mov rdi, rax
     extern exc_BaseException_type
     lea rsi, [rel exc_BaseException_type]
     extern type_is_subtype
     call type_is_subtype
-    pop rsi                     ; the type
-    pop rsi
     test eax, eax
     jz .seh_not_exc
 
-    ; Redirect traceback_print through sys.stderr (CPython's PyErr_Display
-    ; writes to sys.stderr so redirect_stderr / captured_output captures it).
-    mov rax, [gs:ThreadState.tb_output_sink]
-    mov [rbp - SEH_PRIOR], rax
+    ; The report goes through sys.stderr, so redirect_stderr and
+    ; captured_output see it.  sys.stderr = None prints nothing, as in
+    ; CPython's PyErr_Display; an absent or failing lookup falls back to fd 2.
     mov qword [rbp - SEH_SINK], 0
     cmp qword [rel sys_module_obj], 0
-    je .seh_print
+    je .seh_native
     CSTRING rdi, "stderr"
     call str_from_cstr_heap
     mov [rbp - SEH_NAME], rax
@@ -2926,10 +2927,43 @@ DEF_FUNC sys_excepthook_func, SEH_FRAME
     extern obj_getattr_opt
     call obj_getattr_opt        ; err: 0 checked below; absent/error falls back to fd 2
     mov [rbp - SEH_SINK], rax
-    mov [gs:ThreadState.tb_output_sink], rax
     mov rdi, [rbp - SEH_NAME]
     call obj_decref
-.seh_print:
+    mov rax, [rbp - SEH_SINK]
+    test rax, rax
+    jz .seh_clear_sink_err
+    lea rcx, [rel none_singleton]
+    cmp rax, rcx
+    je .seh_stderr_none
+
+    ; A traceback passed in is put on an exception that has none, or it
+    ; would not be displayed (CPython _PyErr_Display, bpo-18776).
+    mov rax, [rbp - SEH_EXC]
+    cmp qword [rax + PyExceptionObject.exc_tb], 0
+    jne .seh_tb_done
+    mov rcx, [rbp - SEH_TB]
+    V_TEST_PTR rcx, rdx
+    ja .seh_tb_done
+    extern traceback_type
+    lea rdx, [rel traceback_type]
+    cmp [rcx + PyObject.ob_type], rdx
+    jne .seh_tb_done
+    INCREF rcx
+    mov [rax + PyExceptionObject.exc_tb], rcx
+.seh_tb_done:
+    jmp .seh_native
+
+.seh_clear_sink_err:
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .seh_native
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+.seh_native:
+    mov rax, [gs:ThreadState.tb_output_sink]
+    mov [rbp - SEH_PRIOR], rax
+    mov rax, [rbp - SEH_SINK]
+    mov [gs:ThreadState.tb_output_sink], rax
     mov rdi, [rbp - SEH_EXC]
     extern traceback_print
     call traceback_print
@@ -2940,15 +2974,22 @@ DEF_FUNC sys_excepthook_func, SEH_FRAME
     LOAD_NONE rax
     leave
     ret
+
+.seh_stderr_none:
+    mov rdi, [rbp - SEH_SINK]
+    call obj_decref
+    LOAD_NONE rax
+    leave
+    ret
+
 .seh_not_exc:
     ; CPython REPORTS this rather than raising it -- the hook is what runs
     ; when there is nothing left to catch anything, so it prints the TypeError
-    ; on stderr and returns.  Same text, same place.  rsi = the type.
-    push rsi
+    ; on stderr and returns.  Same text, same place.
     extern tb_write_cstr
     lea rdi, [rel seh_not_exc_msg]
     call tb_write_cstr
-    pop rdi
+    mov rdi, [rbp - SEH_NAME]
     mov rdi, [rdi + PyTypeObject.tp_name]
     call tb_write_cstr
     lea rdi, [rel seh_not_exc_end]
