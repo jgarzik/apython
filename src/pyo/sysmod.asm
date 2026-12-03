@@ -1468,6 +1468,14 @@ DEF_FUNC sys_module_init, 40
     mov rdx, r15
     call sm_add_owned
 
+    ; --- sys.monitoring (PEP 669) ---
+    extern monitoring_module_init
+    call monitoring_module_init
+    mov rsi, rax
+    CSTRING rdi, "monitoring"
+    mov rdx, r15
+    call sm_add_owned
+
     ; --- Create the sys module object ---
     lea rdi, [rel sm_sys]
     call str_from_cstr_heap

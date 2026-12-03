@@ -416,6 +416,14 @@ DEF_FUNC eval_frame
 
 .throw_resume:
     mov byte [r15 + ThreadState.throw_pending], 0
+    extern mon_exc_active
+    cmp qword [rel mon_exc_active], 0
+    je .throw_resume_unwind
+    mov rdi, r12
+    mov rsi, rbx
+    extern mon_on_throw
+    call mon_on_throw
+.throw_resume_unwind:
     jmp eval_exception_unwind
 
 .eval_recursion_error:
@@ -491,7 +499,8 @@ DEF_FUNC_BARE eval_hook_thunk
     ; back to its base opcode so line events and opcode hooks see every single
     ; instruction boundary cleanly.
     cmp eax, 210
-    jb .eht_not_fused
+    jb .eht_check_mon_despec
+.eht_despec_now:
     extern cd_base_op
     lea rdx, [rel cd_base_op]
     movzx edx, byte [rdx + rax]
@@ -499,6 +508,18 @@ DEF_FUNC_BARE eval_hook_thunk
     jz .eht_not_fused
     mov byte [rbx - 2], dl
     mov eax, edx
+    jmp .eht_not_fused
+.eht_check_mon_despec:
+    test qword [rel eval_hook_mask], EVAL_HOOK_MONITOR
+    jz .eht_not_fused
+    cmp eax, OP_CALL_PY_EXACT_ARGS
+    je .eht_despec_now
+    cmp eax, OP_CALL_BUILTIN_METHOD
+    je .eht_despec_now
+    cmp eax, OP_FOR_ITER_LIST
+    je .eht_despec_now
+    cmp eax, OP_FOR_ITER_RANGE
+    je .eht_despec_now
 .eht_not_fused:
     push rax
     push rcx                    ; two pushes: rsp keeps whatever alignment it had
@@ -540,7 +561,7 @@ DEF_FUNC_BARE eval_hook_thunk
     call trace_print_opcode
 .eht_no_print:
     test qword [rel eval_hook_mask], 2
-    jz .eht_done
+    jz .eht_check_mon
     ; rbx already points PAST the instruction word; systrace_line backs up.
     mov rdi, rbx
     extern systrace_line
@@ -549,11 +570,28 @@ DEF_FUNC_BARE eval_hook_thunk
     ; instruction it was told about (whose IP and stack top DISPATCH has just
     ; published); unwind on negative return.
     test eax, eax
-    js eval_exception_unwind
+    js .eht_raised
     ; If the trace function jumped THIS frame via frame.f_lineno = new_line,
     ; ts_jump_pending holds r12 and disp_ip/disp_sp/handled_exception were updated.
     cmp [r15 + ThreadState.ts_jump_pending], r12
+    je .eht_apply_jump
+.eht_check_mon:
+    test qword [rel eval_hook_mask], EVAL_HOOK_MONITOR
+    jz .eht_done
+    mov rdi, [rsp + 8]          ; opcode
+    mov rsi, [rsp]              ; arg
+    mov rdx, rbx                ; post-advance IP
+    mov rcx, r12                ; PyFrame*
+    mov r8, r13                 ; value stack pointer
+    extern mon_on_pre_opcode
+    call mon_on_pre_opcode      ; err: negative checked below -> .eht_raised
+    test eax, eax
+    js .eht_raised
+    cmp eax, 1
+    je .eht_mon_branch
+    cmp [r15 + ThreadState.ts_jump_pending], r12
     jne .eht_done
+.eht_apply_jump:
     mov qword [r15 + ThreadState.ts_jump_pending], 0
     cmp qword [r15 + ThreadState.ts_jump_exc_dirty], 0
     je .eht_jump_go
@@ -571,6 +609,25 @@ DEF_FUNC_BARE eval_hook_thunk
     mov rbx, [r12 + PyFrame.disp_ip]
     mov r13, [r12 + PyFrame.disp_sp]
     jmp eval_dispatch
+.eht_mon_branch:
+    mov rdi, [rsp + 8]          ; opcode
+    mov rsi, [rsp]              ; arg
+    mov rdx, rbx                ; post-advance IP
+    mov rcx, r12                ; PyFrame*
+    mov r8, r13                 ; sp
+    extern mon_eval_branch
+    call mon_eval_branch        ; err: 0 checked below -> .eht_raised
+    test rax, rax
+    jz .eht_raised
+    mov rbx, rax
+    mov r13, rdx
+    cmp [r15 + ThreadState.ts_jump_pending], r12
+    je .eht_apply_jump
+    add rsp, 16
+    jmp eval_dispatch
+.eht_raised:
+    add rsp, 16
+    jmp eval_exception_unwind
 .eht_done:
     pop rcx
     pop rax
@@ -944,6 +1001,17 @@ DEF_FUNC_BARE eval_exception_unwind
     extern systrace_exception
     call systrace_exception
 .no_trace_exc:
+    ; PEP 669 RAISE / RERAISE event (protected: preserves current_exception)
+    mov r8, [r15 + ThreadState.mon_is_reraise]
+    mov qword [r15 + ThreadState.mon_is_reraise], 0
+    cmp qword [rel mon_exc_active], 0
+    je .no_mon_raise
+    mov rdi, r12
+    mov rsi, rbx
+    mov edx, r8d
+    extern mon_on_exc_raise
+    call mon_on_exc_raise
+.no_mon_raise:
 
     ; Re-derive the co_consts / co_names globals from the code object
     mov rax, [r12 + PyFrame.code]
@@ -1011,6 +1079,18 @@ DEF_FUNC_BARE eval_exception_unwind
     xor edx, edx
     VPUSH_INT rdx, rsi
 .no_lasti:
+    ; PEP 669 EXCEPTION_HANDLED event at handler target byte offset
+    cmp qword [rel mon_exc_active], 0
+    je .no_mon_handled
+    push rax
+    push rax                    ; keep 16-byte alignment across call
+    mov rdi, r12
+    lea esi, [eax * 2]
+    extern mon_on_exc_handled
+    call mon_on_exc_handled
+    pop rax
+    add rsp, 8
+.no_mon_handled:
 
     ; Push the exception onto the value stack (transfer ownership)
     mov rdx, [r15 + ThreadState.current_exception]
@@ -1066,6 +1146,14 @@ DEF_FUNC_BARE eval_exception_unwind
     pop rdi                  ; restore stack_base
     jmp .no_handler_cleanup
 .no_handler_done:
+    ; PEP 669 PY_UNWIND event while frame is still active on the call stack
+    cmp qword [rel mon_exc_active], 0
+    je .no_mon_unwind
+    mov rdi, r12
+    mov rsi, rbx
+    extern mon_on_exc_unwind
+    call mon_on_exc_unwind
+.no_mon_unwind:
     ; Clear instr_ptr so gen_throw/gen_send detect exhaustion
     mov qword [r12 + PyFrame.instr_ptr], 0
     xor eax, eax

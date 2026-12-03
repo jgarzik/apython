@@ -20,6 +20,10 @@ exclude test.test_gdb.* Requires a CPython source build and its GDB helpers.
 exclude test.test_perf_profiler.* Requires CPython's perf trampoline and build configuration.
 exclude test.test_perfmaps.* Requires CPython's perf map support.
 exclude test.test_asdl_parser.* Tests the ASDL parser used to build CPython.
+exclude test.test_monitoring.TestLineAndInstructionEvents.test_try_except Asserts exact CPython compiler bytecode offsets.
+exclude test.test_monitoring.TestInstallIncrementally.test_call_then_instruction Asserts exact CPython compiler bytecode offsets.
+exclude test.test_monitoring.TestInstallIncrementally.test_instruction_then_call Asserts exact CPython compiler bytecode offsets.
+exclude test.test_monitoring.TestBranchAndJumpEvents.test_except_star Asserts exact CPython compiler bytecode offsets.
 
 retest test.test_call.CFunctionCallsErrorMessages Checks Python-visible error messages for builtins.
 retest test.test_call.TestErrorMessagesUseQualifiedName Checks Python-visible argument errors.

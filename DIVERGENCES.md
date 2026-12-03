@@ -7,7 +7,7 @@ difference is, why the tree is the way it is, and what changing it would cost.
 time, kept so that revisiting it starts from the reasoning rather than from
 scratch.  `ROADMAP.md` is what decides the order of work, and several entries
 here are scheduled there because CPython's test suite asks about them:
-`faulthandler`, the buffer slot, the REPL, and `sys.monitoring`.
+`faulthandler`, the buffer slot, and the REPL.
 An entry leaves this file in the commit that closes it.
 
 ## Object layout and introspection
@@ -204,14 +204,6 @@ The multibyte codec modules use Python state machines and lazy maps generated
 from CPython 3.12.9. The standard-library encoding wrappers use their existing
 codec, incremental and stream interfaces. The CPython internals that pass
 mapping and codec capsules between C extensions are specific to that ABI.
-
-## sys.monitoring is absent
-
-PEP 669's monitoring API has no implementation here.  `sys.settrace` and
-`sys.setprofile` are, which is what `pdb`, `trace` and every coverage tool
-older than 3.12 use; `sys.monitoring` is the newer interface over the same
-events and needs per-code-object instrumentation that this interpreter's
-dispatch does not have a place for yet.
 
 ## Interactive console
 

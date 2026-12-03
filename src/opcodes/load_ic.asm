@@ -872,6 +872,8 @@ DEF_FUNC op_load_attr_property, LAP_FRAME
     mov dword [r11 + PyFrame.exc_depth], 0
     mov dword [r11 + PyFrame.entry_kind], FRAME_ENTRY_CALL
     mov [r11 + PyFrame.nlocalsplus], r8d
+    mov dword [r11 + PyFrame.mon_last_line], -1
+    mov dword [r11 + PyFrame.mon_last_off], -1
     lea rdx, [r11 + PyFrame.localsplus]
     lea rcx, [rdx + r8*8]
     mov [r11 + PyFrame.stack_base], rcx

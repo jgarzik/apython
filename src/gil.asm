@@ -400,6 +400,8 @@ DEF_FUNC gil_fork, GF_FRAME
     call alloc_reset_after_fork
     call thread_running_reset
     call systrace_after_fork_child
+    extern monitoring_after_fork_child
+    call monitoring_after_fork_child
     mov rdi, [gs:ThreadState.ts_self]
     call brc_reset_after_fork
     call weakref_reset_after_fork

@@ -858,6 +858,7 @@ DEF_FUNC_BARE op_cleanup_throw
     ; exception_unwind rather than through the label that records one.
     ; Without this every frame delegating a throw appeared twice.
     mov byte [r15 + ThreadState.tb_suppress_frame], 1
+    mov qword [r15 + ThreadState.mon_is_reraise], 1
     jmp eval_exception_unwind
 END_FUNC op_cleanup_throw
 

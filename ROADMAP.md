@@ -78,14 +78,6 @@ Ordered by tests unlocked per unit of work.  Counts are strict (failures plus
 excess skips) and overlap a little between rows.  Each phase ends with the
 full gate set, both sweeps and the benchmarks.
 
-### Phase 1 -- Whole modules behind one missing piece
-
-Each item is a single absent name or module with tests behind it.
-
-| Item | Tests | Work |
-|---|---|---|
-| `sys.monitoring` | 66 | PEP 669 per-code-object instrumentation and event dispatch |
-
 ### Phase 2 -- The platform surface
 
 `posix` and `_socket` are subsets, and the test suite skips rather than fails
@@ -130,7 +122,7 @@ on what is missing, so none of this shows in the headline.
   `PYTHONSTARTUP`, and `readline`.
   See `test_repl`, `test_code_module`, and `test_readline`.
 - **Remaining startup environment variable.** `PYTHONVERBOSE`.
-- **`sys`.** `monitoring`, `getdlopenflags`; `sys.hash_info.algorithm` and the
+- **`sys`.** `getdlopenflags`; `sys.hash_info.algorithm` and the
   hash values for str and tuple differ (`test_hash`, `test_tuple`).
 - Remaining yield: `test_cmd_line` (11), `test_cmd_line_script` (6),
   `test_site`.
@@ -222,8 +214,8 @@ rows are owed.  Ratios are apython speed over CPython's.
 ## Divergences to revisit
 
 `DIVERGENCES.md` entries that this audit found costing tests are scheduled
-above: `faulthandler` (Phase 2), the narrow buffer slot (Phase 7), the REPL
-(Phase 6), and `sys.monitoring` (Phase 1).
+above: `faulthandler` (Phase 2), the narrow buffer slot (Phase 7), and the
+REPL (Phase 6).
 Their entries stay in that file for the
 reasoning until the work lands.  What remains is layout and wording that no
 test in scope asks about; treat each as a description, not a decision, and
