@@ -1027,6 +1027,25 @@ DEF_FUNC_LOCAL tb_write_carets, TC_FRAME
     je .tc_out
 
 .tc_emit:
+    ; Every offset becomes a display column: an East Asian wide or fullwidth
+    ; character takes two (_PyPegen_calculate_display_width).  The elision
+    ; test above is in characters, as CPython's is; the indentation is ASCII,
+    ; so the counter's start is the same in either.
+    mov rdx, [rbp - TC_START]
+    call tc_display
+    mov [rbp - TC_START], rax
+    mov rdx, [rbp - TC_END]
+    call tc_display
+    mov [rbp - TC_END], rax
+    mov rdx, [rbp - TC_LEFT]
+    test rdx, rdx
+    js .tc_dp_done
+    call tc_display
+    mov [rbp - TC_LEFT], rax
+    mov rdx, [rbp - TC_RIGHT]
+    call tc_display
+    mov [rbp - TC_RIGHT], rax
+.tc_dp_done:
     ; offset = i - 4, then one character per ++offset up to end.
     mov rbx, [rbp - TC_I]
     sub rbx, 4                  ; the counter, signed
@@ -1055,11 +1074,15 @@ DEF_FUNC_LOCAL tb_write_carets, TC_FRAME
     jmp .tc_loop
 
 .tc_flush:
+    ; The row is written even when no column falls in it -- an indented
+    ; frame's first line has a zero-width location -- as an empty line, the
+    ; way print_error_location_carets ends every row it starts.
     test r12, r12
-    jz .tc_out
+    jz .tc_row_end
     lea rdi, [rbp - TC_BUF]
     mov rsi, r12
     call tb_write
+.tc_row_end:
     CSTRING rdi, `\n`
     call tb_write_cstr
 .tc_out:
@@ -1067,7 +1090,106 @@ DEF_FUNC_LOCAL tb_write_carets, TC_FRAME
     pop rbx
     leave
     ret
+
+;; tc_display(rdx = a character offset into [rbp - TC_LINE]) -> rax = its
+;; display column.  A local subroutine on tb_write_carets's frame.
+tc_display:
+    sub rsp, 8
+    mov rdi, [rbp - TC_LINE]
+    mov rsi, [rbp - TC_LEN]
+    call tb_display_width
+    add rsp, 8
+    ret
 END_FUNC tb_write_carets
+
+;; ============================================================================
+;; tb_display_width(rdi = a UTF-8 line, rsi = its length in bytes, rdx = a
+;; character offset) -> rax = the terminal columns those characters take
+;;
+;; _PyPegen_calculate_display_width: ASCII counts one, and any other
+;; character two when unicodedata.east_asian_width calls it W or F, else one.
+;; A malformed byte counts as one narrow character, and the walk never reads
+;; past the line.
+;; ============================================================================
+TDW_FRAME equ 8             ; + 5 pushes = 48, 16-aligned
+extern ud_eaw_wide
+DEF_FUNC tb_display_width, TDW_FRAME
+    push rbx                    ; byte index
+    push r12                    ; the line
+    push r13                    ; its length
+    push r14                    ; characters still to measure
+    push r15                    ; columns so far
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, rdx
+    xor ebx, ebx
+    xor r15d, r15d
+.tdw_loop:
+    test r14, r14
+    jle .tdw_done
+    cmp rbx, r13
+    jae .tdw_done
+    dec r14
+    movzx eax, byte [r12 + rbx]
+    cmp eax, 0x80
+    jb .tdw_narrow
+    cmp eax, 0xC0
+    jb .tdw_narrow              ; a stray continuation byte
+    cmp eax, 0xE0
+    jb .tdw_two
+    cmp eax, 0xF0
+    jb .tdw_three
+    cmp eax, 0xF8
+    jae .tdw_narrow
+    lea rcx, [rbx + 4]
+    cmp rcx, r13
+    ja .tdw_narrow
+    and eax, 0x07
+    mov ecx, 3
+    jmp .tdw_cont
+.tdw_three:
+    lea rcx, [rbx + 3]
+    cmp rcx, r13
+    ja .tdw_narrow
+    and eax, 0x0F
+    mov ecx, 2
+    jmp .tdw_cont
+.tdw_two:
+    lea rcx, [rbx + 2]
+    cmp rcx, r13
+    ja .tdw_narrow
+    and eax, 0x1F
+    mov ecx, 1
+.tdw_cont:
+    ; Fold in ecx continuation bytes.
+    inc rbx
+.tdw_cont_loop:
+    movzx edx, byte [r12 + rbx]
+    and edx, 0x3F
+    shl eax, 6
+    or eax, edx
+    inc rbx
+    dec ecx
+    jnz .tdw_cont_loop
+    mov edi, eax
+    call ud_eaw_wide
+    inc r15
+    add r15, rax
+    jmp .tdw_loop
+.tdw_narrow:
+    inc rbx
+    inc r15
+    jmp .tdw_loop
+.tdw_done:
+    mov rax, r15
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC tb_display_width
 
 ;; tb_byte_to_char(rdi = buffer, rsi = a byte offset) -> rax = the character
 ;; offset, counting UTF-8 lead bytes.  An ASCII line, which is nearly every

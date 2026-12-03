@@ -143,3 +143,80 @@ class SubSyntax(SyntaxError):
 
 
 show("a subclass", SubSyntax("sub", ("f.py", 2, 1, "y\n")))
+
+
+# Caret rows are measured in display columns: an East Asian wide or
+# fullwidth character takes two (tb_displayline converts every offset with
+# _PyPegen_calculate_display_width, which asks unicodedata.east_asian_width).
+def caught(fn, *args):
+    try:
+        fn(*args)
+    except BaseException as e:
+        return e
+    raise AssertionError("no exception")
+
+
+def wide_call():
+    return "✨🐍" + func_说明说明("📗🚛",
+        "📗🚛") + "🐍"
+
+
+def wide_subscript(my_dct):
+    return my_dct["✨🚛✨"]["说明"]["🐍"]["说明"]["🐍🐍"]
+
+
+def wide_binop():
+    return "ｗｗｗ" + ｂａｄ * 2
+
+
+def wide_multiline():
+    print(1, ｗｗｗ(
+        2, 3))
+
+
+def wide_left_of_operator(ä, b):
+    return ä / b
+
+
+def narrow_accent(é):
+    return é["x"]
+
+
+show("wide call", caught(wide_call))
+show("wide subscript", caught(wide_subscript,
+                              {"✨🚛✨": {"说明": {"🐍": {"说明": {"🐍": 1}}}}}))
+show("wide binop", caught(wide_binop))
+show("wide multiline", caught(wide_multiline))
+show("non-ASCII left operand", caught(wide_left_of_operator, 1, 0))
+show("narrow accented name", caught(narrow_accent, {}))
+
+# A traceback whose instruction is the frame's first (lasti 0, the RESUME
+# on the def line) has a location with zero-width columns: CPython prints
+# an empty caret row rather than none (GH-93249).
+import types
+
+
+def first_line():
+    return sys._getframe()
+
+
+frame = first_line()
+tb = types.TracebackType(None, frame, 0, first_line.__code__.co_firstlineno)
+ki = KeyboardInterrupt()
+ki.__traceback__ = tb
+show("first line of a frame", ki)
+
+
+# The same from an indented def, where the row has no columns to pad: the
+# row is still written, empty.
+class Holder:
+    def first_line(self):
+        return sys._getframe()
+
+
+frame = Holder().first_line()
+tb = types.TracebackType(None, frame, 0,
+                         Holder.first_line.__code__.co_firstlineno)
+ki = KeyboardInterrupt()
+ki.__traceback__ = tb
+show("first line of an indented frame", ki)
