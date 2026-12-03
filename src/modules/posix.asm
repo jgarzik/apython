@@ -2562,7 +2562,7 @@ DEF_FUNC posix_urandom, PUR_FRAME
     mov rsi, [rbp - PUR_N]
     sub rsi, rcx
     xor edx, edx
-    call sys_getrandom
+    BLOCKING_CALL sys_getrandom
     pop rcx
     pop rcx
     cmp rax, -4095

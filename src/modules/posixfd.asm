@@ -124,7 +124,7 @@ DEF_FUNC posix_fcntl, PFC_FRAME
     mov rdi, [rbp - PFC_FD]
     mov rsi, r11
     lea rdx, [rbp - PFC_BUF]
-    call sys_fcntl
+    BLOCKING_CALL sys_fcntl
     test rax, rax
     js .pfc_failed
     lea rdi, [rbp - PFC_BUF]
@@ -146,7 +146,7 @@ DEF_FUNC posix_fcntl, PFC_FRAME
 .pfc_call:
     mov rdi, [rbp - PFC_FD]
     mov rsi, r11
-    call sys_fcntl
+    BLOCKING_CALL sys_fcntl
     test rax, rax
     js .pfc_failed
     V_PACK_I64 rax, rdx

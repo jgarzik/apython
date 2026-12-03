@@ -21,6 +21,7 @@
 %include "src/include/object.inc"
 %include "src/include/macros.inc"
 %include "src/include/value.inc"
+%include "src/include/gil.inc"
 
 extern dict_set_str
 extern posix_int_arg
@@ -551,7 +552,9 @@ extern bytes_type
 extern bytearray_type
 PR_BUF    equ 8
 PR_LEN    equ 16
-PR_FRAME  equ 24            ; + 1 push = 32, 16-aligned
+PR_OFF    equ 24
+PR_FD     equ 32
+PR_FRAME  equ 40            ; + 1 push = 48, 16-aligned
 DEF_FUNC posixid_pread, PR_FRAME
     push rbx
     cmp rsi, 3
@@ -571,18 +574,20 @@ DEF_FUNC posixid_pread, PR_FRAME
     mov rdi, [rbx + 16]
     call posix_int_arg
     ERR_M1 .pr_fail_buf
-    push rax
+    mov [rbp - PR_OFF], rax
     mov rdi, [rbx]
     call posix_int_arg
-    ERR_M1 .pr_fail_pop
-    pop rcx                         ; the offset
-    mov rdi, rax
+    ERR_M1 .pr_fail_buf
+    mov [rbp - PR_FD], rax
+    ALLOW_THREADS_BEGIN
+    mov rdi, [rbp - PR_FD]
     mov rsi, [rbp - PR_BUF]
     add rsi, PyBytesObject.data
     mov rdx, [rbp - PR_LEN]
-    mov r10, rcx
-    mov rax, SYS_pread64
+    mov r10, [rbp - PR_OFF]
+    mov eax, SYS_pread64
     syscall
+    ALLOW_THREADS_END
     cmp rax, -4095
     jb .pr_read
     push rax
@@ -619,8 +624,6 @@ DEF_FUNC posixid_pread, PR_FRAME
     ret
 .pr_args:
     FAIL exc_TypeError_type, "pread expected 3 arguments", .pr_fail
-.pr_fail_pop:
-    pop rcx                         ; the offset parked across the conversion
 .pr_fail_buf:
     mov rdi, [rbp - PR_BUF]
     call obj_decref
@@ -633,7 +636,9 @@ END_FUNC posixid_pread
 ;; ============================================================================
 PW_DATA  equ 8              ; the bytes to write
 PW_LEN   equ 16             ; and how many
-PW_FRAME equ 24             ; + 1 push = 32, 16-aligned
+PW_OFF   equ 24
+PW_FD    equ 32
+PW_FRAME equ 40             ; + 1 push = 48, 16-aligned
 DEF_FUNC posixid_pwrite, PW_FRAME
     push rbx
     cmp rsi, 3
@@ -647,17 +652,19 @@ DEF_FUNC posixid_pwrite, PW_FRAME
     mov rdi, [rbx + 16]
     call posix_int_arg
     ERR_M1 .pw_fail
-    push rax
+    mov [rbp - PW_OFF], rax
     mov rdi, [rbx]
     call posix_int_arg
-    ERR_M1 .pw_fail_pop
-    pop rcx
-    mov rdi, rax
+    ERR_M1 .pw_fail
+    mov [rbp - PW_FD], rax
+    ALLOW_THREADS_BEGIN
+    mov rdi, [rbp - PW_FD]
     mov rsi, [rbp - PW_DATA]
     mov rdx, [rbp - PW_LEN]
-    mov r10, rcx
-    mov rax, SYS_pwrite64
+    mov r10, [rbp - PW_OFF]
+    mov eax, SYS_pwrite64
     syscall
+    ALLOW_THREADS_END
     cmp rax, -4095
     jb .pw_ok
     mov rdi, rax
@@ -673,8 +680,6 @@ DEF_FUNC posixid_pwrite, PW_FRAME
     ret
 .pw_args:
     FAIL exc_TypeError_type, "pwrite expected 3 arguments", .pw_fail
-.pw_fail_pop:
-    pop rcx                         ; the offset parked across the conversion
 .pw_fail:
     xor eax, eax
     pop rbx
@@ -729,7 +734,9 @@ POSIXID_INT1 posixid_fchdir, SYS_fchdir, "fchdir"
 SF_COUNT equ 8
 SF_OFFV  equ 16             ; the offset itself, which the kernel updates
 SF_OFFP  equ 24             ; a pointer to it, or 0 for "the file position"
-SF_FRAME equ 40             ; + 1 push = 48, 16-aligned
+SF_IN    equ 32
+SF_OUT   equ 40
+SF_FRAME equ 56             ; + 1 push = 64, 16-aligned
 DEF_FUNC posixid_sendfile, SF_FRAME
     push rbx
     cmp rsi, 4
@@ -755,16 +762,19 @@ DEF_FUNC posixid_sendfile, SF_FRAME
     mov rdi, [rbx + 8]
     call posix_int_arg
     ERR_M1 .sf_fail
-    push rax
+    mov [rbp - SF_IN], rax
     mov rdi, [rbx]
     call posix_int_arg
-    ERR_M1 .sf_fail_pop
-    pop rsi                         ; in_fd
-    mov rdi, rax                    ; out_fd
+    ERR_M1 .sf_fail
+    mov [rbp - SF_OUT], rax
+    ALLOW_THREADS_BEGIN
+    mov rdi, [rbp - SF_OUT]         ; out_fd
+    mov rsi, [rbp - SF_IN]          ; in_fd
     mov rdx, [rbp - SF_OFFP]
     mov r10, [rbp - SF_COUNT]
-    mov rax, SYS_sendfile
+    mov eax, SYS_sendfile
     syscall
+    ALLOW_THREADS_END
     cmp rax, -4095
     jb .sf_ok
     mov rdi, rax
@@ -780,8 +790,6 @@ DEF_FUNC posixid_sendfile, SF_FRAME
     ret
 .sf_args:
     FAIL exc_TypeError_type, "sendfile expected 4 arguments", .sf_fail
-.sf_fail_pop:
-    pop rcx                         ; in_fd parked across the conversion
 .sf_fail:
     xor eax, eax
     pop rbx
