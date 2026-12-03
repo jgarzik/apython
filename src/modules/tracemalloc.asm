@@ -75,6 +75,7 @@ tm_track_name: db "track", 0
 tm_untrack_name: db "untrack", 0
 tm_get_traceback_name: db "get_traceback", 0
 tm_alloc0_name: db "check_alloc0", 0
+tm_dict_ver_name: db "_dict_get_version", 0
 align 8
 tm_unknown_frame:
     dq 9, 0
@@ -1078,6 +1079,42 @@ DEF_FUNC tracemalloc_module_create, 8
     ret
 END_FUNC tracemalloc_module_create
 
+;; ============================================================================
+;; tm_dict_get_version(rdi = args, rsi = nargs) -> Value (int)
+;; Fails: 0
+;; Return PyDictObject.dk_version for a dict (or dict subclass), exposed as
+;; _testcapi.dict_get_version (PEP 509).
+;; ============================================================================
+DEF_FUNC_LOCAL tm_dict_get_version
+    cmp rsi, 1
+    jne .dgv_arity
+    mov rdi, [rdi]
+    V_TEST_PTR rdi, rax
+    ja .dgv_type
+    test rdi, rdi
+    jz .dgv_type
+    mov rax, [rdi + PyObject.ob_type]
+    extern dict_type
+    lea rcx, [rel dict_type]
+    cmp rax, rcx
+    je .dgv_ok
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_DICT_SUBCLASS
+    jz .dgv_type
+.dgv_ok:
+    mov rdi, [rdi + PyDictObject.dk_version]
+    call val_from_i64
+    leave
+    ret
+.dgv_arity:
+    SET_EXC exc_TypeError_type, "dict_get_version() takes exactly one argument"
+    leave
+    ret
+.dgv_type:
+    SET_EXC exc_TypeError_type, "dict_get_version() argument must be dict"
+    leave
+    ret
+END_FUNC tm_dict_get_version
+
 ;; testtracemalloc_module_create() -> the _testtracemalloc module
 ;;
 ;; PyTraceMalloc_Track's side of the table, which CPython reaches only from C
@@ -1093,6 +1130,7 @@ DEF_FUNC testtracemalloc_module_create, 8
     MODULE_ADD_FUNC tm_untrack, tm_untrack_name
     MODULE_ADD_FUNC tm_get_traceback, tm_get_traceback_name
     MODULE_ADD_FUNC tm_check_alloc0, tm_alloc0_name
+    MODULE_ADD_FUNC tm_dict_get_version, tm_dict_ver_name
     lea rdi, [rel tm_test_module]
     mov rsi, r12
     call tm_module_from

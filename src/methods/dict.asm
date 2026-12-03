@@ -929,18 +929,9 @@ DEF_FUNC dict_method_popitem
     mov qword [r10 + rcx*8], DICT_IX_DUMMY
     dec qword [rbx + PyDictObject.ob_size]
     inc qword [rbx + PyDictObject.dk_tombstones]
-    extern dict_version_clock
-    cmp byte [rel rt_threaded], 0
-    jne .dpopitem_ver_atomic
-    mov rax, [rel dict_version_clock]
+    mov rax, [gs:ThreadState.ts_dict_ver]
     inc rax
-    mov [rel dict_version_clock], rax
-    jmp .dpopitem_ver_store
-.dpopitem_ver_atomic:
-    mov eax, 1
-    lock xadd [rel dict_version_clock], rax
-    inc rax
-.dpopitem_ver_store:
+    mov [gs:ThreadState.ts_dict_ver], rax
     mov [rbx + PyDictObject.dk_version], rax
     OBJ_UNLOCK rbx
     cmp dword [rbx + PyDictObject.dk_flags], 0

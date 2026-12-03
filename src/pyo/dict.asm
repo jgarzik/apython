@@ -280,10 +280,13 @@ DEF_FUNC dict_clear_all, DCA_FRAME
     mov dword [rbx + PyDictObject.dk_kind], 1   ; no keys left to disprove it
 
 .dca_reset:
+    cmp qword [rbx + PyDictObject.ob_size], 0
+    je .dca_unlock_no_stamp
     mov qword [rbx + PyDictObject.ob_size], 0
     mov qword [rbx + PyDictObject.dk_nentries], 0
     mov qword [rbx + PyDictObject.dk_tombstones], 0
     DICT_STAMP_VERSION rbx, rax
+.dca_unlock_no_stamp:
     OBJ_UNLOCK rbx
 
 .dca_loop:
@@ -1406,6 +1409,8 @@ DEF_FUNC_LOCAL dict_set_impl, DS_FRAME
     add rcx, rax
     mov r12, [rcx + DictEntry.value]    ; old value, released after OBJ_UNLOCK
     mov rsi, [rbp - DS_VAL]
+    cmp r12, rsi
+    je .ds_same_val
     mov [rcx + DictEntry.value], rsi
     test byte [rbp - DS_STEAL], 1
     jnz .ds_upd_val_owned
@@ -1423,6 +1428,20 @@ DEF_FUNC_LOCAL dict_set_impl, DS_FRAME
     jz .ds_done
     mov rdi, [rbp - DS_KEY]
     DECREF_V rdi, rax                   ; release duplicate stolen key outside lock
+    jmp .ds_done
+
+.ds_same_val:
+    ; PEP 509: setting a key to the identical object (same pointer/immediate)
+    ; must not bump dk_version. Release any stolen duplicate refs outside lock.
+    OBJ_UNLOCK rbx
+    test byte [rbp - DS_STEAL], 1
+    jz .ds_same_key
+    DECREF_V r12, rax
+.ds_same_key:
+    test byte [rbp - DS_STEAL], 2
+    jz .ds_done
+    mov rdi, [rbp - DS_KEY]
+    DECREF_V rdi, rax
     jmp .ds_done
 
 .ds_insert:

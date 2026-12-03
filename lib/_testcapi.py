@@ -291,7 +291,8 @@ def get_feature_macros():
 from _testtracemalloc import (track as tracemalloc_track,
                               untrack as tracemalloc_untrack,
                               get_traceback as tracemalloc_get_traceback,
-                              check_alloc0 as test_pymem_alloc0)
+                              check_alloc0 as test_pymem_alloc0,
+                              _dict_get_version as dict_get_version)
 
 
 def tracemalloc_track_race():
