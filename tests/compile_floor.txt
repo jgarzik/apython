@@ -325,6 +325,7 @@ test_exception_args_assign
 test_exception_class_lifetime
 test_exception_context
 test_exception_dunder_str
+test_exception_getattr_hook
 test_exception_group_class_getitem
 test_exception_group_deep
 test_exception_group_new

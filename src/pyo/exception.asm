@@ -879,6 +879,16 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     call obj_generic_attr
     test rax, rax
     jnz .found_in_dict
+    ; Nothing anywhere: a class's __getattr__ is asked last, as on any
+    ; other class.  Its answer is used as it is, never bound.
+    mov rdi, rbx
+    mov rsi, r12
+    extern attr_ask_getattr
+    call attr_ask_getattr       ; err: 0 with the hook's exception pending, returned as is
+    test rax, rax
+    jnz .found_in_dict
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .eg_really_not_found
     mov rcx, [rbp - EGW_ORIGIN]
     test rcx, rcx
     jz .eg_really_not_found
