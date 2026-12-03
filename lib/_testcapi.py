@@ -315,3 +315,23 @@ def tracemalloc_track_race():
     tracemalloc.stop()
     for t in threads:
         t.join()
+
+
+# ---------------------------------------------------------------------------
+# Native exception / traceback printing.
+#
+# sys.__excepthook__ dispatches directly to src/traceback.asm's native
+# exception printer (writing through sys.stderr), so exception_print tests
+# this interpreter's own C-level/assembly exception formatter honestly.
+# ---------------------------------------------------------------------------
+def exception_print(exc, legacy=0):
+    import sys
+    if not isinstance(exc, BaseException):
+        raise TypeError("exception_print() expects a BaseException instance")
+    sys.__excepthook__(type(exc), exc, exc.__traceback__)
+
+
+def traceback_print(tb, file):
+    import traceback
+    file.write("Traceback (most recent call last):\n")
+    traceback.print_tb(tb, file=file)

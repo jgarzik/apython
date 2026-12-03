@@ -31,3 +31,10 @@ exclude test.test_monitoring.TestBranchAndJumpEvents.test_except_star Asserts ex
 retest test.test_call.CFunctionCallsErrorMessages Checks Python-visible error messages for builtins.
 retest test.test_call.TestErrorMessagesUseQualifiedName Checks Python-visible argument errors.
 retest test.test_sys_settrace.TraceOpcodesTestCase Checks Python-visible opcode trace events.
+retest test.test_traceback.CPythonTracebackErrorCaretTests Exercises native traceback caret printer via _testcapi.exception_print.
+retest test.test_traceback.CPythonTracebackLegacyErrorCaretTests Exercises native traceback caret printer via _testcapi.exception_print.
+retest test.test_traceback.CExcReportingTests.get_report Exercises native exception reporting via _testcapi.exception_print.
+retest test.test_traceback.CPythonSuggestionFormattingTests Exercises native traceback suggestion printing via _testcapi.exception_print.
+retest test.test_traceback.TracebackFormatTests.check_traceback_format Exercises traceback formatting via _testcapi.traceback_print.
+retest test.test_traceback.TracebackFormatTests.test_recursive_traceback_cpython_internal Exercises native recursive traceback cutoff via _testcapi.exception_print.
+retest test.test_traceback.TracebackFormatTests.test_unhashable Exercises native chained unhashable exception printing via _testcapi.exception_print.

@@ -84,4 +84,14 @@ b.__traceback__ = tb
 say(b.__traceback__ is tb)
 b.__traceback__ = None
 say(b.__traceback__)
+
+import io
+buf = io.StringIO()
+old_stderr = sys.stderr
+sys.stderr = buf
+try:
+    sys.__excepthook__(ValueError, ValueError("captured"), None)
+finally:
+    sys.stderr = old_stderr
+say("captured:", repr(buf.getvalue()))
 say("done for real")
