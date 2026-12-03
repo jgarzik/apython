@@ -2807,9 +2807,39 @@ DEF_FUNC new_check_class, NCC_FRAME
     mov rdi, [rax]
     test qword [rdi + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
     jz .ncc_static                      ; cls is static: its own slot answers
+    ; Walk cls's MRO to find its solid base (first static base other than
+    ; object_type, else object_type). Matches CPython's solid_base() check so
+    ; mixin subclasses like `class Color(MixIn, int, Enum)` see `int` instead
+    ; of MixIn's `object` tp_base.
+    mov rcx, [rdi + PyTypeObject.tp_mro]
+    test rcx, rcx
+    jz .ncc_walk_base
+    mov r8, [rcx + PyTupleObject.ob_size]
+    mov r9, [rcx + PyTupleObject.ob_item]
+    extern object_type
+    lea r10, [rel object_type]
+    xor r11d, r11d
+.ncc_mro_loop:
+    cmp r11, r8
+    jge .ncc_mro_object
+    mov rdx, [r9 + r11*8]
+    test qword [rdx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jnz .ncc_mro_next
+    cmp rdx, r10
+    je .ncc_mro_next
+    mov rax, [rdx + PyTypeObject.tp_new]
+    jmp .ncc_check_new
+.ncc_mro_next:
+    inc r11
+    jmp .ncc_mro_loop
+.ncc_mro_object:
+    mov rax, [r10 + PyTypeObject.tp_new]
+    jmp .ncc_check_new
+.ncc_walk_base:
     extern base_slot
     mov rsi, PyTypeObject.tp_new
-    call base_slot                      ; the first STATIC base's constructor
+    call base_slot                      ; fallback when tp_mro is absent
+.ncc_check_new:
     test rax, rax
     jz .ncc_ok                          ; no static base with one at all
     cmp rax, [rbx + PyTypeObject.tp_new]

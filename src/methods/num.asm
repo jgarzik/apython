@@ -983,8 +983,8 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
     mov qword [rbp - IFB_OWNED], 0
     call obj_decref
 .ifb_no_owned:
-    ; A classmethod builds an instance of the class it was reached through:
-    ; `I.from_bytes(b)` is an I, not an int.
+    ; A classmethod delegates to cls(val) when cls is not exact int, so
+    ; IntEnum/IntFlag subclasses resolve enum members and custom __new__ runs.
     mov rax, [rbp - IFB_CLS]
     V_TEST_PTR rax, rcx
     ja .ifb_plain
@@ -993,18 +993,15 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
     lea rcx, [rel int_type]
     cmp rax, rcx
     je .ifb_plain
-    mov rcx, [rax + PyTypeObject.tp_flags]
-    test rcx, TYPE_FLAG_INT_SUBCLASS
-    jz .ifb_plain
-    mov rdi, [rbp - IFB_CLS]
+    mov rdi, rax
     lea rsi, [rbp - IFB_VAL]
     mov edx, 1
-    extern int_sub_new
-    call int_sub_new
+    extern obj_call_n
+    call obj_call_n             ; err: 0 propagated directly to caller after DECREF
     push rax
     sub rsp, 8
     mov rdi, [rbp - IFB_VAL]
-    DECREF_V rdi, rcx               ; int_sub_new took its own reference
+    DECREF_V rdi, rcx
     add rsp, 8
     pop rax
     pop r12

@@ -371,6 +371,13 @@ DEF_FUNC format_apply_spec, FS_FRAME
     je .fs_family_done
     extern bool_type
     mov rdx, [r15 + PyTypeObject.tp_flags]
+    ; For any non-exact builtin subclass (bool, int/float/str/complex subclass,
+    ; or plain object), an empty format_spec delegates to str(self) in Python 3.12.
+    cmp qword [rbp - FS_PRINTF], 0
+    jne .fs_sub_nonempty
+    cmp qword [rbp - FS_SPECLEN], 0
+    je .fs_body_str
+.fs_sub_nonempty:
     lea rax, [rel bool_type]
     cmp r15, rax
     je .fs_bool
@@ -937,6 +944,8 @@ DEF_FUNC format_apply_spec, FS_FRAME
     lea rdx, [rel str_type]
     cmp rax, rdx
     je .fs_have_align_lt
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jnz .fs_have_align_lt
     mov rcx, '>'
     jmp .fs_have_align
 .fs_align_by_value_str:
