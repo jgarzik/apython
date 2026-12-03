@@ -1982,9 +1982,8 @@ DEF_FUNC cg_send_loop, SL_FRAME
     mov rdi, rbx
     mov esi, OP_RESUME
     mov rdx, [rbp - SL_RESUME]
-    xor ecx, ecx
+    mov rcx, [rbp - SL_LINE]
     call cg_emit
-    or byte [rax + Instr.flags], IF_NOLINE
     mov rdi, rbx
     mov esi, OP_JUMP_BACKWARD_NO_INTERRUPT
     mov rdx, [rbp - SL_TOP]

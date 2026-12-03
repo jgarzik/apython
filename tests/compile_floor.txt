@@ -941,6 +941,7 @@ test_time_ns
 test_tokenize_edges
 test_tokenize_fstring
 test_traceback_carets
+test_traceback_frame
 test_traceback
 test_traceback_tb_next
 test_tracemalloc_domains

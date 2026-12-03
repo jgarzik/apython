@@ -27,6 +27,7 @@
 %include "macros.inc"
 %include "object.inc"
 %include "threadstate.inc"
+%include "opcodes.inc"
 
 ASM_INIT
 extern dict_get
@@ -254,10 +255,52 @@ DEF_FUNC frameobj_refresh_pos, 8            ; 1 push, so rsp is 16-aligned
     ; is indexed in code units, so the two are kept apart here.
     mov [rbx + PyFrameObject.f_lasti], rsi
     shr rsi, 1                  ; code units are two bytes
+    push rsi
+    sub rsp, 8
     extern code_addr2line_strict
+    call code_addr2line_strict
+    add rsp, 8
+    pop rsi
+    cmp eax, -1
+    jne .frp_store_ln
+    ; Function/generator/closure entry fires 'call' before prologue opcodes
+    ; (MAKE_CELL, COPY_FREE_VARS, RETURN_GENERATOR, POP_TOP) reach RESUME 0.
+    ; Scan forward across prologue opcodes to RESUME so 'call' sees RESUME's
+    ; line (co_firstlineno) while genuine NO_LOCATION instructions still yield None.
+    mov rdi, [rbx + PyFrameObject.f_code]
+    mov edx, [rdi + PyCodeObject.co_code_len]
+    shr edx, 1                  ; code units
+.frp_prolog_scan:
+    cmp rsi, rdx
+    jae .frp_noline
+    movzx eax, byte [rdi + PyCodeObject.co_code + rsi*2]
+    cmp eax, OP_RESUME
+    je .frp_prolog_resume
+    cmp eax, OP_MAKE_CELL
+    je .frp_prolog_next
+    cmp eax, OP_COPY_FREE_VARS
+    je .frp_prolog_next
+    cmp eax, OP_RETURN_GENERATOR
+    je .frp_prolog_next
+    cmp eax, OP_POP_TOP
+    je .frp_prolog_next
+    jmp .frp_noline
+.frp_prolog_next:
+    inc rsi
+    jmp .frp_prolog_scan
+.frp_prolog_resume:
     call code_addr2line_strict
     cmp eax, -1
     jne .frp_store_ln
+.frp_noline:
+    ; An explicit NO_LOCATION entry: preserve an already-known dynamic line
+    ; (e.g. a joined implicit RETURN_CONST whose predecessors had distinct
+    ; lines), and report None (-1) when the frame has never had a line at all
+    ; (matching PEP 626 test_missing_lineno_shows_as_none).
+    cmp qword [rbx + PyFrameObject.f_lineno], 0
+    jg .frp_done
+    mov qword [rbx + PyFrameObject.f_lineno], -1
+    jmp .frp_done
 .frp_no_ip:
     cmp qword [rbx + PyFrameObject.f_lineno], 0
     jne .frp_done
@@ -315,13 +358,25 @@ END_FUNC frameobj_for
 ;; The object may well outlive this: a traceback holds one, and so does a
 ;; debugger that kept a reference.
 ;; ============================================================================
+FDT_EXC   equ 8
+FDT_FRAME equ 24            ; + 1 push = 32, 16-aligned
 global frameobj_detach
-DEF_FUNC frameobj_detach, 8            ; 1 push, so rsp is 16-aligned
+DEF_FUNC frameobj_detach, FDT_FRAME
     push rbx
     mov rbx, [rdi + PyFrame.frame_obj]
     test rbx, rbx
     jz .fdt_done
     mov qword [rdi + PyFrame.frame_obj], 0
+
+    ; Protect any in-flight exception during unwinding: frameobj_for and
+    ; frameobj_refresh_locals allocate GC-tracked objects and may trigger a
+    ; collection whose finalizers execute Python.
+    mov rax, [gs:ThreadState.current_exception]
+    mov [rbp - FDT_EXC], rax
+    test rax, rax
+    jz .fdt_exc_saved
+    mov qword [gs:ThreadState.current_exception], 0
+.fdt_exc_saved:
 
     ; The position, while the IP is still meaningful.
     mov rdi, rbx
@@ -358,6 +413,15 @@ DEF_FUNC frameobj_detach, 8            ; 1 push, so rsp is 16-aligned
     ; holding one keeps a working snapshot; nothing else holding one frees it
     ; here, which is where a view nobody kept should go.
     mov rdi, rbx
+    call obj_decref
+
+    mov rax, [rbp - FDT_EXC]
+    test rax, rax
+    jz .fdt_done
+    mov rdi, [gs:ThreadState.current_exception]
+    mov [gs:ThreadState.current_exception], rax
+    test rdi, rdi
+    jz .fdt_done
     call obj_decref
 .fdt_done:
     pop rbx
@@ -779,10 +843,8 @@ DEF_FUNC frameobj_from_code, FFC_FRAME
 .ffc_no_code:
     mov rcx, [rbp - FFC_LINE]
     mov [rax + PyFrameObject.f_lineno], rcx
-    ; The caller passes code units, as the traceback stores them; the
-    ; attribute is a byte offset, as CPython's is.
+    ; The caller passes tb_lasti in bytes, matching f_lasti directly.
     mov rcx, [rbp - FFC_LASTI]
-    add rcx, rcx
     mov [rax + PyFrameObject.f_lasti], rcx
 
     call dict_new
@@ -792,7 +854,12 @@ DEF_FUNC frameobj_from_code, FFC_FRAME
     mov [rcx + PyFrameObject.f_globals], rax
     INCREF rax
     mov [rcx + PyFrameObject.f_locals], rax
+    extern builtins_dict_global
+    mov rax, [rel builtins_dict_global]
+    test rax, rax
+    jnz .ffc_have_builtins
     LOAD_NONE rax
+.ffc_have_builtins:
     INCREF rax
     mov [rcx + PyFrameObject.f_builtins], rax
     ; Tracked once every field it traverses is filled.  A traceback's frame
@@ -1222,7 +1289,13 @@ DEF_FUNC frameobj_getattr, FOG_FRAME
     call frameobj_refresh_pos
     mov rax, [rbp - FOG_SELF]
     mov rdi, [rax + PyFrameObject.f_lineno]
+    test rdi, rdi
+    js .fog_lineno_none
     call val_from_i64
+    leave
+    ret
+.fog_lineno_none:
+    LOAD_NONE rax
     leave
     ret
 .fog_lasti:

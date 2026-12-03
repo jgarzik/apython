@@ -1914,7 +1914,8 @@ struc PyTracebackObject
     .tb_next:   resq 1  ; +24: ptr to next traceback or NULL
     .tb_lineno: resq 1  ; +32: line number (i64), 0 when unknown
     .tb_code:   resq 1  ; +40: owned ref to the PyCodeObject, or NULL
-    .tb_lasti:  resq 1  ; +48: instruction offset in code units
+    .tb_lasti:  resq 1  ; +48: instruction byte offset into co_code (-1 if before start)
+    .tb_frame:  resq 1  ; +56: owned ref to PyFrameObject, or NULL
 endstruc
 
 ; Fatal error codes (non-Python, internal)

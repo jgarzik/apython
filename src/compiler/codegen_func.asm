@@ -1321,9 +1321,13 @@ DEF_FUNC cg_compile_body, CB_FRAME
     mov rdi, r12
     mov esi, OP_RETURN_GENERATOR
     xor edx, edx
-    xor ecx, ecx
+    mov ecx, [r12 + CompUnit.curline]
     call cg_emit
+    mov ecx, [rax + Instr.line]
+    test ecx, ecx
+    jnz .rg_has_line
     or byte [rax + Instr.flags], IF_NOLINE
+.rg_has_line:
     mov rdi, r12
     mov esi, OP_POP_TOP
     xor edx, edx

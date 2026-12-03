@@ -46,6 +46,9 @@ extern none_singleton
 extern obj_dealloc
 extern traceback_type
 extern ap_malloc
+extern gc_alloc
+extern gc_track
+extern frameobj_for
 
 TB_CHUNK equ 4096
 TB_LINE  equ 1024
@@ -636,25 +639,34 @@ DEF_FUNC code_addr2location_at, A2C_FRAME
 END_FUNC code_addr2location_at
 
 ;; ============================================================================
-;; traceback_here(rdi = exception, rsi = code object, rdx = lasti in code units) -> nothing
+;; traceback_here(rdi = exception, rsi = code object, rdx = lasti in bytes,
+;;                rcx = live PyFrame* or 0) -> nothing
 ;; Prepends a frame to the exception's traceback, as PyTraceBack_Here does.
 ;; ============================================================================
-TH_EXC   equ 8
-TH_CODE  equ 16
-TH_LASTI equ 24
-TH_TB    equ 32
-TH_FRAME equ 32             ; + 0 pushes = 32
+TH_EXC    equ 8
+TH_CODE   equ 16
+TH_LASTI  equ 24
+TH_FRM    equ 32
+TH_TB     equ 40
+TH_OLDEXC equ 48
+TH_FRAME  equ 48             ; + 0 pushes = 48, 16-aligned
 DEF_FUNC traceback_here, TH_FRAME
     mov [rbp - TH_EXC], rdi
     mov [rbp - TH_CODE], rsi
     mov [rbp - TH_LASTI], rdx
+    mov [rbp - TH_FRM], rcx
+
+    ; Protect the in-flight exception across gc_alloc / frameobj_for / gc_track
+    ; so a triggered GC collection running finalizers cannot collide with it.
+    mov rax, [gs:ThreadState.current_exception]
+    mov [rbp - TH_OLDEXC], rax
+    mov qword [gs:ThreadState.current_exception], 0
 
     mov edi, PyTracebackObject_size
-    call ap_malloc
-    INIT_OBJ_RC rax
-    lea rcx, [rel traceback_type]
-    mov [rax + PyObject.ob_type], rcx
+    lea rsi, [rel traceback_type]
+    call gc_alloc
     mov qword [rax + PyTracebackObject.tb_lineno], 0
+    mov qword [rax + PyTracebackObject.tb_frame], 0
 
     mov rcx, [rbp - TH_EXC]
     mov rdx, [rcx + PyExceptionObject.exc_tb]
@@ -668,14 +680,35 @@ DEF_FUNC traceback_here, TH_FRAME
 
     mov rdi, [rbp - TH_CODE]
     test rdi, rdi
-    jz .th_done
+    jz .th_no_code
     ; The code object must outlive the frame it came from.
     INCREF rdi
     mov rsi, [rbp - TH_LASTI]
+    test rsi, rsi
+    js .th_no_code
+    sar rsi, 1                      ; byte offset -> code units
     call code_addr2line
     movsx rax, eax
     mov rcx, [rbp - TH_TB]
     mov [rcx + PyTracebackObject.tb_lineno], rax
+.th_no_code:
+    mov rdi, [rbp - TH_FRM]
+    test rdi, rdi
+    jz .th_track
+    call frameobj_for
+    mov rcx, [rbp - TH_TB]
+    mov [rcx + PyTracebackObject.tb_frame], rax     ; takes over owned ref
+.th_track:
+    mov rdi, [rbp - TH_TB]
+    call gc_track
+
+    ; Restore the in-flight exception (discarding any transient error).
+    mov rax, [rbp - TH_OLDEXC]
+    mov rdi, [gs:ThreadState.current_exception]
+    mov [gs:ThreadState.current_exception], rax
+    test rdi, rdi
+    jz .th_done
+    call obj_decref
 .th_done:
     leave
     ret
@@ -1766,6 +1799,8 @@ DEF_FUNC tb_write_source, TS_FRAME
     ; The caret line under it, when there is a location to draw from.
     cmp qword [rbp - TS_CODE], 0
     je .ts_close
+    cmp qword [rbp - TS_LASTI], 0
+    jl .ts_close
     push rcx
     mov rdi, [rbp - TS_CODE]
     mov rsi, [rbp - TS_LASTI]
@@ -2465,6 +2500,10 @@ DEF_FUNC tb_print_one, TP_FRAME
     mov rsi, [rbx + PyTracebackObject.tb_lineno]
     mov rdx, rax
     mov rcx, [rbx + PyTracebackObject.tb_lasti]
+    test rcx, rcx
+    js .tp_neg_lasti
+    sar rcx, 1                      ; byte offset -> code units
+.tp_neg_lasti:
     push rbx
     call tb_write_source
     pop rbx
