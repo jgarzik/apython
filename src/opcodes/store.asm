@@ -536,15 +536,16 @@ END_FUNC op_delete_global
 ;; "name 'g' is not defined", which is CPython's wording and names the name.
 ;; ============================================================================
 NER_BUF   equ 264
+NER_NAME  equ 272
 NER_FRAME equ 272           ; + 0 pushes = 272
 DEF_FUNC_LOCAL name_error_raise, NER_FRAME
+    mov [rbp - NER_NAME], rsi
     mov r8, rsi
-    lea rdi, [rel ner_buf_open]
-    mov rsi, r8
     lea rdi, [rbp - NER_BUF]
     lea rsi, [rel ner_buf_open]
     call rbt_append_cstr
     mov rdi, rax
+    mov r8, [rbp - NER_NAME]
     test r8, r8
     jz .ner_no_name
     lea rsi, [r8 + PyStrObject.data]
@@ -558,7 +559,9 @@ DEF_FUNC_LOCAL name_error_raise, NER_FRAME
     call rbt_append_cstr
     lea rdi, [rel exc_NameError_type]
     lea rsi, [rbp - NER_BUF]
-    call raise_exception
+    mov rdx, [rbp - NER_NAME]
+    extern exc_raise_name_error
+    call exc_raise_name_error
     ud2
 END_FUNC name_error_raise
 

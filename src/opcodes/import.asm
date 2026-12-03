@@ -451,8 +451,10 @@ DEF_FUNC_LOCAL import_from_error, IFE_FRAME
     lea rsi, [rbp - IFE_BUF]
     mov rdx, [rbp - IFE_NAME]
     mov rcx, [rbp - IFE_PATH]
-    mov r8d, 1                      ; both owned from ife_str_field / dict_get
-    call exc_raise_import
+    mov r8, [rbp - IFE_ATTR]        ; name_from (borrowed from co_names)
+    mov r9d, 1                      ; own name & path from ife_str_field
+    extern exc_raise_import_from
+    call exc_raise_import_from
     ud2
 END_FUNC import_from_error
 

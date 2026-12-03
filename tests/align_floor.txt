@@ -357,7 +357,6 @@ sym_finalize
 sym_free_all
 sym_visit
 sym_visit_defaults
-sys_excepthook_func
 sys_getframemodulename_func
 sys_getsizeof_func
 sys_intern_func
@@ -371,9 +370,7 @@ task_dealloc
 task_iternext
 task_wake_waiters
 tb_anchors
-tb_print_one
 tb_read_svarint
-tb_syntax_header
 tb_write_source
 time_module_create
 traceback_print_unraisable_msg

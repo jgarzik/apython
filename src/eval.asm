@@ -416,6 +416,27 @@ DEF_FUNC eval_frame
 
 .throw_resume:
     mov byte [r15 + ThreadState.throw_pending], 0
+    ; A throw into a suspended frame is PY_THROW, which sys.settrace and
+    ; sys.setprofile report as 'call' (monitor_throw, legacy_tracing.c) --
+    ; close() and a dropped generator included.  The thrown exception is
+    ; held aside while the tracer runs; one the tracer raises replaces it.
+    cmp qword [r15 + ThreadState.systrace_any], 0
+    je .throw_mon
+    mov rax, [r15 + ThreadState.current_exception]
+    mov qword [r15 + ThreadState.current_exception], 0
+    push rax
+    sub rsp, 8
+    call systrace_call
+    add rsp, 8
+    pop rdi
+    test eax, eax
+    js .throw_trace_raised
+    mov [r15 + ThreadState.current_exception], rdi
+    jmp .throw_mon
+.throw_trace_raised:
+    call obj_decref                 ; the thrown exception, superseded
+    jmp .throw_resume_unwind
+.throw_mon:
     extern mon_exc_active
     cmp qword [rel mon_exc_active], 0
     je .throw_resume_unwind
@@ -986,9 +1007,9 @@ DEF_FUNC_BARE eval_exception_unwind
     mov rdi, rax
     lea rdx, [rsi + PyCodeObject.co_code]
     mov rcx, rbx                     ; pre-advance IP
-    sub rcx, rdx
-    sar rcx, 1                       ; code units
+    sub rcx, rdx                     ; byte offset into co_code
     mov rdx, rcx
+    mov rcx, r12                     ; live PyFrame*
     extern traceback_here
     call traceback_here
 .skip_tb:
@@ -1022,11 +1043,20 @@ DEF_FUNC_BARE eval_exception_unwind
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov [r15 + ThreadState.eval_co_names], rcx
 
-    ; Compute bytecode offset in instruction units (halfwords)
-    ; PyFrame.disp_ip points to the instruction word (before add rbx, 2)
+    ; Compute bytecode offset in instruction units (halfwords).
+    ; Normally rbx (= PyFrame.disp_ip) is the faulting instruction; when
+    ; RERAISE oparg!=0 restored disp_ip to an earlier lasti, tb_unwind_ip
+    ; holds the RERAISE instruction's own IP for the exception table lookup.
     lea rcx, [rax + PyCodeObject.co_code]
     mov rdi, rax             ; rdi = code object for exc_table_find_handler
+    mov rsi, [r15 + ThreadState.tb_unwind_ip]
+    test rsi, rsi
+    jz .use_disp_ip
+    mov qword [r15 + ThreadState.tb_unwind_ip], 0
+    jmp .have_unwind_ip
+.use_disp_ip:
     mov rsi, rbx             ; rbx = saved pre-advance bytecode IP
+.have_unwind_ip:
     sub rsi, rcx             ; rsi = byte offset from co_code start
     shr esi, 1               ; rsi = offset in instruction units (halfwords)
 
@@ -1072,12 +1102,16 @@ DEF_FUNC_BARE eval_exception_unwind
     pop rcx                  ; restore push_lasti
     pop rax                  ; restore target
 
-    ; If push_lasti, push the instruction offset (as SmallInt)
+    ; If push_lasti, push the frame's current instruction offset in code units
+    ; (matching CPython's _PyInterpreterFrame_LASTI / RERAISE oparg).
     test ecx, ecx
     jz .no_lasti
-    ; Push a dummy lasti value (we don't use it for now)
-    xor edx, edx
-    VPUSH_INT rdx, rsi
+    mov rdx, [r12 + PyFrame.code]
+    lea rdx, [rdx + PyCodeObject.co_code]
+    mov rcx, rbx
+    sub rcx, rdx
+    sar rcx, 1               ; code units
+    VPUSH_INT rcx, rsi
 .no_lasti:
     ; PEP 669 EXCEPTION_HANDLED event at handler target byte offset
     cmp qword [rel mon_exc_active], 0

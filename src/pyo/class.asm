@@ -502,7 +502,8 @@ IR_EXC   equ 8
 IR_ASSTR equ 16            ; 1 when str() sent us here, so a non-str answer is
                            ; reported as __str__ and not as __repr__
 IR_BAD   equ 24            ; what __repr__ answered instead of a str, owned
-IR_FRAME equ 24            ; + 1 push = 32, 16-aligned
+IR_OWNER equ 32            ; the type whose dict held __repr__
+IR_FRAME equ 40            ; + 1 push = 48, 16-aligned
 
 ;; ============================================================================
 ;; instance_repr(rdi = an instance) -> (rax = a str, edx = TAG_PTR), or (0, 0)
@@ -575,15 +576,19 @@ DEF_FUNC_LOCAL instance_repr_inner, IR_FRAME
     DUNDER_EXC_SAVE [rbp - IR_EXC]
 
     ; Try __repr__ dunder.  object.__repr__ lives in object_type's dict now,
-    ; so the MRO search finds it for *every* class -- but it is the default,
-    ; not an override, and taking it would print "<L object>" for a list
-    ; subclass instead of the list.  Skip it and let the base slot answer.
+    ; so the MRO search finds it for *every* class -- but found THERE it is
+    ; the default, not an override, and taking it would print "<L object>"
+    ; for a list subclass instead of the list.  Skip it and let the base slot
+    ; answer.  Found in a class's own dict, `__repr__ = object.__repr__` is
+    ; an override like any other, and is called.
     extern dunder_repr
     extern dunder_call_1
-    extern dunder_lookup
+    extern dunder_lookup_owner
+    mov qword [rbp - IR_OWNER], 0
     mov rdi, [rbx + PyObject.ob_type]
     lea rsi, [rel dunder_repr]
-    call dunder_lookup
+    lea rdx, [rbp - IR_OWNER]
+    call dunder_lookup_owner
     test rax, rax
     jz .ir_no_dunder
     extern object_method_repr
@@ -595,6 +600,9 @@ DEF_FUNC_LOCAL instance_repr_inner, IR_FRAME
     mov rcx, [rax + PyBuiltinObject.func_ptr]
     lea r8, [rel object_method_repr]
     cmp rcx, r8
+    jne .ir_drop_call
+    lea r8, [rel object_type]
+    cmp [rbp - IR_OWNER], r8
     jne .ir_drop_call
     mov rdi, rax
     call obj_decref
@@ -780,7 +788,8 @@ END_FUNC instance_repr_default
 ;; ============================================================================
 IS_EXC   equ 8
 IS_BAD   equ 16            ; what __str__ answered instead of a str, owned
-IS_FRAME equ 24            ; + 1 push = 32, 16-aligned
+IS_OWNER equ 24            ; the type whose dict held __str__
+IS_FRAME equ 40            ; + 1 push = 48, 16-aligned
 
 ;; instance_str(rdi=self) -> rax = PyStrObject* or 0
 ;; The same guard instance_repr carries, and for the same loop: the two reach
@@ -813,9 +822,13 @@ DEF_FUNC_LOCAL instance_str_inner, IS_FRAME
     ; subclass as its repr instead of its text.
     extern dunder_str
     extern object_method_str
+    ; Only object's own: `__str__ = object.__str__` in a class body is an
+    ; override, and str() is then repr() (xmlrpc.client.Error).
+    mov qword [rbp - IS_OWNER], 0
     mov rdi, [rbx + PyObject.ob_type]
     lea rsi, [rel dunder_str]
-    call dunder_lookup
+    lea rdx, [rbp - IS_OWNER]
+    call dunder_lookup_owner
     test rax, rax
     jz .is_no_dunder
     V_TEST_PTR rax, rdx
@@ -826,6 +839,9 @@ DEF_FUNC_LOCAL instance_str_inner, IS_FRAME
     mov rcx, [rax + PyBuiltinObject.func_ptr]
     lea r8, [rel object_method_str]
     cmp rcx, r8
+    jne .is_drop_call
+    lea r8, [rel object_type]
+    cmp [rbp - IS_OWNER], r8
     jne .is_drop_call
     mov rdi, rax
     call obj_decref

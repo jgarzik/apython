@@ -394,6 +394,34 @@ DEF_FUNC_BARE udp_sparse_lookup
 END_FUNC udp_sparse_lookup
 
 ;; ============================================================================
+;; ud_eaw_wide(edi = a code point) -> eax = 1 when its East Asian Width is W
+;; (wide) or F (fullwidth), the two that take two terminal columns.  What the
+;; traceback printer measures a caret row with, as CPython's
+;; _PyPegen_calculate_display_width asks unicodedata.east_asian_width.
+;; ============================================================================
+global ud_eaw_wide
+DEF_FUNC ud_eaw_wide
+    mov edx, edi
+    lea rdi, [rel udp_eaw_starts]
+    mov rsi, [rel udp_eaw_count]
+    call udp_run_lookup
+    lea rcx, [rel udp_eaw_strings]
+    mov rcx, [rcx + rax * 8]
+    xor eax, eax
+    cmp byte [rcx + 1], 0
+    jne .uew_out
+    cmp byte [rcx], 'W'
+    je .uew_yes
+    cmp byte [rcx], 'F'
+    jne .uew_out
+.uew_yes:
+    mov eax, 1
+.uew_out:
+    leave
+    ret
+END_FUNC ud_eaw_wide
+
+;; ============================================================================
 ;; The three string-valued properties.  Each is the same shape: one code
 ;; point in, a run lookup, and the pooled string its index names.
 ;; ============================================================================

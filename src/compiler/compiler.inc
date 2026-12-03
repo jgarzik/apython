@@ -670,6 +670,12 @@ struc Comp
     ; struct is a run of resd and an odd count shifts everything after it.
     .future_barry: resd 1          ; CO_FUTURE_BARRY_AS_BDFL or zero
     .future_pad4: resd 1
+    ; A decorated def or class starts at its first decorator's line
+    ; (compiler_function, compiler_class): cg_s_decorated names the node and
+    ; the line, and the unit built for THAT node takes the line as its own.
+    ; Keyed by node so a def nested in the body is not affected.
+    .deco_node: resd 1              ; node + 1, or 0 for none
+    .deco_line: resd 1
     .err:       resb CompErr_size
     .warn_n:    resd 1              ; how many of .warns are filled
     .warn_pad:  resd 1

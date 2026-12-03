@@ -40,13 +40,18 @@ extern ap_malloc
 extern ap_memcpy
 
 extern exc_SyntaxError_type
+extern cg_set_loc
 
-; The finally stack holds AST node indices; this sentinel stands for "a with
-; statement is open here", whose unwind action is a call to __exit__.
-CG_WITH_MARK equ 0x7fffffff
-; The same sentinel for an `async with`: its __exit__ call has to be awaited,
-; and the unwinder has no other way to tell the two apart.
-CG_AWITH_MARK equ 0x7ffffffe
+; The finally stack holds AST node indices.  A `with` statement that is open
+; is its node tagged CG_WITH_TAG -- or CG_AWITH_TAG for an `async with`, whose
+; __exit__ call has to be awaited.  The unwind action is the call to __exit__,
+; made at the statement's location as compiler_unwind_fblock makes it, so the
+; node goes with the tag.  The fixed marks below all have both tag bits set
+; and are tested first.
+CG_WITH_TAG       equ 0x40000000
+CG_AWITH_TAG      equ 0x60000000
+CG_WITH_KIND_MASK equ 0x60000000
+CG_WITH_NODE_MASK equ 0x1fffffff
 ; An `except*` clause body.  Nothing may leave one early: the unwinding would
 ; have to reconstruct a partly-matched exception group, and Python does not
 ; define what that means, so CPython rejects the attempt outright.
@@ -182,7 +187,9 @@ UF_KEEP  equ 96           ; the slice of the block stack a finally body may
 UF_NSAVE equ 104          ; overwrite, and its size in bytes
 UF_BLK   equ 112          ; the finally block's node, across the save
 UF_RES   equ 120          ; cg_block's result, across the restore
-UF_FRAME equ 136          ; + 3 pushes = 160
+UF_WNODE equ 128          ; a with statement's node, then its line
+UF_WLOC  equ 144          ; 16 bytes: the location to put back after it
+UF_FRAME equ 152          ; + 3 pushes = 176, 16-aligned
 DEF_FUNC cg_unwind_finallys, UF_FRAME
     push rbx
     push r12
@@ -269,11 +276,13 @@ DEF_FUNC cg_unwind_finallys, UF_FRAME
     je .a_finally_end
     cmp edx, CG_POPVAL_MARK
     je .a_pop_value
+    mov eax, edx
+    and eax, CG_WITH_KIND_MASK
     xor r8d, r8d
-    cmp edx, CG_WITH_MARK
+    cmp eax, CG_WITH_TAG
     je .a_with
     mov r8d, 1
-    cmp edx, CG_AWITH_MARK
+    cmp eax, CG_AWITH_TAG
     je .a_with
     ; An except clause registers its own handler node.  Leaving one early has
     ; to pop the exception state and unbind the name, or the exception stays
@@ -290,6 +299,26 @@ DEF_FUNC cg_unwind_finallys, UF_FRAME
     jmp .a_finally
 .a_with:
     mov [rbp - UF_ASYNC], r8
+    and edx, CG_WITH_NODE_MASK
+    mov [rbp - UF_WNODE], rdx
+    ; Everything this emits is at the with statement's location, which is
+    ; the line a trace reports for leaving the block.
+    mov eax, [r12 + CompUnit.curline]
+    mov [rbp - UF_WLOC], eax
+    mov eax, [r12 + CompUnit.curend]
+    mov [rbp - UF_WLOC + 4], eax
+    mov eax, [r12 + CompUnit.curcol]
+    mov [rbp - UF_WLOC + 8], eax
+    mov eax, [r12 + CompUnit.curendcol]
+    mov [rbp - UF_WLOC + 12], eax
+    mov rdi, rbx
+    mov rsi, r12
+    call cg_set_loc
+    mov rdi, rbx
+    mov rsi, [rbp - UF_WNODE]
+    call ast_at
+    mov eax, [rax + AstNode.lineno]
+    mov [rbp - UF_WNODE], rax           ; the line, from here on
     ; With a return value above the __exit__ function, lift the function back
     ; to the top so the call can reach it, and the value lands beneath the
     ; result that POP_TOP then discards.
@@ -298,14 +327,22 @@ DEF_FUNC cg_unwind_finallys, UF_FRAME
     mov rdi, r12
     mov esi, OP_SWAP
     mov edx, 2
-    xor ecx, ecx
+    mov rcx, [rbp - UF_WNODE]
     call cg_emit
 .no_swap:
     mov rdi, rbx
     mov rsi, r12
-    xor edx, edx
+    mov rdx, [rbp - UF_WNODE]
     mov rcx, [rbp - UF_ASYNC]
     call cg_call_exit_none
+    mov ecx, [rbp - UF_WLOC]
+    mov [r12 + CompUnit.curline], ecx
+    mov ecx, [rbp - UF_WLOC + 4]
+    mov [r12 + CompUnit.curend], ecx
+    mov ecx, [rbp - UF_WLOC + 8]
+    mov [r12 + CompUnit.curcol], ecx
+    mov ecx, [rbp - UF_WLOC + 12]
+    mov [r12 + CompUnit.curendcol], ecx
     test eax, eax
     jz .fail
     jmp .loop
@@ -1273,11 +1310,12 @@ DEF_FUNC cg_with_item, WI_FRAME
     mov rdx, [r12 + CompUnit.handlers + Buf.data]
     imul rax, rax, Handler_size
     mov dword [rdx + rax + Handler.bias], 1
-    mov esi, CG_WITH_MARK
+    mov esi, CG_WITH_TAG
     cmp qword [rbp - WI_ASYNC], 0
     je .mark_sync
-    mov esi, CG_AWITH_MARK
+    mov esi, CG_AWITH_TAG
 .mark_sync:
+    or esi, r13d                        ; the statement, for its location
     mov rdi, r12
     call cg_finally_push
 
@@ -1982,9 +2020,8 @@ DEF_FUNC cg_send_loop, SL_FRAME
     mov rdi, rbx
     mov esi, OP_RESUME
     mov rdx, [rbp - SL_RESUME]
-    xor ecx, ecx
+    mov rcx, [rbp - SL_LINE]
     call cg_emit
-    or byte [rax + Instr.flags], IF_NOLINE
     mov rdi, rbx
     mov esi, OP_JUMP_BACKWARD_NO_INTERRUPT
     mov rdx, [rbp - SL_TOP]

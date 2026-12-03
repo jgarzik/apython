@@ -320,16 +320,20 @@ test_exc_buffer_slot
 test_exc_catchable
 test_exc_context
 test_excepthook
+test_excepthook_report
+test_excepthook_rich
 test_exception_args_assign
 test_exception_class_lifetime
 test_exception_context
 test_exception_dunder_str
+test_exception_getattr_hook
 test_exception_group_class_getitem
 test_exception_group_deep
 test_exception_group_new
 test_exception_group_notes
 test_exception_group_parity
 test_exception_group_setattr
+test_exception_mixin_dict
 test_exceptiongroup_split
 test_exception_group_subclass
 test_exception_init
@@ -345,9 +349,11 @@ test_exception_traceback_api
 test_except_star_edges
 test_except_star_nested
 test_except_star
+test_exc_name_attrs
 test_exc_named_attrs_refcount
 test_exc_state_frame
 test_exec_builtins_value
+test_exec_closure_kw
 test_exec_custom_locals
 test_extended_slice
 test_fails_contract
@@ -628,6 +634,7 @@ test_numeric_dunders
 test_numeric_hash
 test_numeric_subclasses
 test_object_doc
+test_object_dunder_default
 test_object_dunder_inherit
 test_object_eq_recursion
 test_object_model_errors
@@ -782,6 +789,7 @@ test_set_subclass_clear_dealloc
 test_set_subclass_compare
 test_set_subclass_protocol
 test_set_tombstone_reuse
+test_settrace_decorators_with_throw
 test_settrace_events
 test_set_value_probe
 test_set_variadic
@@ -940,6 +948,7 @@ test_time_ns
 test_tokenize_edges
 test_tokenize_fstring
 test_traceback_carets
+test_traceback_frame
 test_traceback
 test_traceback_tb_next
 test_tracemalloc_domains

@@ -238,6 +238,10 @@ bytearray.__add__/0
 bytearray.__add__/1
 bytearray.__add__/2
 bytearray.__add__/3
+bytearray.__alloc__/0
+bytearray.__alloc__/1
+bytearray.__alloc__/2
+bytearray.__alloc__/3
 bytearray.__buffer__/0
 bytearray.__buffer__/1
 bytearray.__buffer__/2

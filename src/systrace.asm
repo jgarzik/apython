@@ -615,7 +615,7 @@ DEF_FUNC systrace_call, 32
     jz .stc_seeded
     mov rcx, [rax + PyFrameObject.f_lineno]
     test rcx, rcx
-    jz .stc_seeded
+    jle .stc_seeded
     mov [rax + PyFrameObject.ft_line], rcx
 .stc_seeded:
 

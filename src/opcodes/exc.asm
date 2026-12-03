@@ -961,10 +961,31 @@ END_FUNC raise_coerce_cause
 ;; TOS = exception to re-raise
 ;; ============================================================================
 DEF_FUNC_BARE op_reraise
+    mov esi, ecx                ; preserve oparg before PUBLISH_FRAME/VPOP
     PUBLISH_FRAME
     ; Pop the exception from value stack
     VPOP rdi
     PUBLISH_SP_VM  ; update saved stack — VPOP consumed the item
+
+    ; PEP 626 / CPython 3.12: RERAISE with oparg > 0 restores the frame's
+    ; prev_instr (disp_ip) from the lasti int pushed by the exception table
+    ; at stack[-oparg], while keeping RERAISE's own IP in tb_unwind_ip for
+    ; exc_table_find_handler.
+    test esi, esi
+    jz .rr_no_lasti
+    mov eax, esi
+    neg rax
+    mov rax, [r13 + rax*8]
+    V_IS_INT rax, rcx
+    jb .rr_no_lasti
+    V_TO_I64 rax
+    mov rcx, [r12 + PyFrame.disp_ip]
+    mov [r15 + ThreadState.tb_unwind_ip], rcx
+    mov rcx, [r12 + PyFrame.code]
+    lea rcx, [rcx + PyCodeObject.co_code]
+    lea rcx, [rcx + rax*2]
+    mov [r12 + PyFrame.disp_ip], rcx
+.rr_no_lasti:
 
     ; Store it as current exception
     push rdi

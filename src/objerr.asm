@@ -1787,3 +1787,285 @@ DEF_FUNC set_multiple_values, RUK_FRAME
     leave
     ret
 END_FUNC set_multiple_values
+
+;; ============================================================================
+;; exc_kw_family(rdi = exception type) -> rax = 0 none, 1 AttributeError,
+;;                                              2 ImportError, 3 NameError
+;; ============================================================================
+global exc_kw_family
+DEF_FUNC exc_kw_family, 8            ; 1 push, so rsp is 16-aligned
+    push rbx
+    mov rbx, rdi
+    lea rsi, [rel exc_AttributeError_type]
+    extern type_is_subtype
+    call type_is_subtype
+    test eax, eax
+    jnz .ekf_attr
+    mov rdi, rbx
+    extern exc_ImportError_type
+    lea rsi, [rel exc_ImportError_type]
+    call type_is_subtype
+    test eax, eax
+    jnz .ekf_import
+    mov rdi, rbx
+    extern exc_NameError_type
+    lea rsi, [rel exc_NameError_type]
+    call type_is_subtype
+    test eax, eax
+    jnz .ekf_name
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+.ekf_attr:
+    mov eax, 1
+    pop rbx
+    leave
+    ret
+.ekf_import:
+    mov eax, 2
+    pop rbx
+    leave
+    ret
+.ekf_name:
+    mov eax, 3
+    pop rbx
+    leave
+    ret
+END_FUNC exc_kw_family
+
+;; ============================================================================
+;; exc_set_bad_keyword(rdi = keyword C str or 0, rsi = type name C str) -> 0
+;; ============================================================================
+ERB_NAME  equ 8
+ERB_TYPE  equ 16
+ERB_BUF   equ 192
+ERB_FRAME equ 192           ; + 0 pushes = 192, 16-aligned
+global exc_set_bad_keyword
+DEF_FUNC exc_set_bad_keyword, ERB_FRAME
+    mov [rbp - ERB_NAME], rdi
+    mov [rbp - ERB_TYPE], rsi
+    lea rdi, [rbp - ERB_BUF]
+    cmp qword [rbp - ERB_NAME], 0
+    je .erb_none_taken
+    CSTRING rsi, "'"
+    call rbt_append_cstr
+    mov rdi, rax
+    mov rsi, [rbp - ERB_NAME]
+    call rbt_append_cstr
+    mov rdi, rax
+    CSTRING rsi, "' is an invalid keyword argument for "
+    call rbt_append_cstr
+    mov rdi, rax
+    mov rsi, [rbp - ERB_TYPE]
+    call rbt_append_cstr
+    mov rdi, rax
+    CSTRING rsi, "()"
+    call rbt_append_cstr
+    jmp .erb_raise
+.erb_none_taken:
+    mov rsi, [rbp - ERB_TYPE]
+    call rbt_append_cstr
+    mov rdi, rax
+    CSTRING rsi, "() takes no keyword arguments"
+    call rbt_append_cstr
+.erb_raise:
+    lea rdi, [rel exc_TypeError_type]
+    lea rsi, [rbp - ERB_BUF]
+    call set_exception
+    leave
+    ret
+END_FUNC exc_set_bad_keyword
+
+;; ============================================================================
+;; exc_store_named(rdi = exc, rsi = family (1=Attr, 2=Import, 3=Name),
+;;                 rdx = v1 ('name') or 0, rcx = v2 ('obj'/'path') or 0,
+;;                 r8 = v3 ('name_from') or 0) -> void
+;; ============================================================================
+ESN_EXC   equ 8
+ESN_FAM   equ 16
+ESN_V1    equ 24
+ESN_V2    equ 32
+ESN_V3    equ 40
+ESN_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
+global exc_store_named
+DEF_FUNC exc_store_named, ESN_FRAME
+    mov [rbp - ESN_EXC], rdi
+    mov [rbp - ESN_FAM], rsi
+    mov [rbp - ESN_V1], rdx
+    mov [rbp - ESN_V2], rcx
+    mov [rbp - ESN_V3], r8
+
+    ; Family 1, 2, 3 all carry .name
+    CSTRING rdi, "name"
+    extern str_from_cstr_heap
+    call str_from_cstr_heap
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - ESN_EXC]
+    mov rsi, [rsp + 8]
+    mov rdx, [rbp - ESN_V1]
+    test rdx, rdx
+    jnz .esn_have1
+    lea rdx, [rel none_singleton]
+.esn_have1:
+    xor ecx, ecx
+    extern exc_setattr
+    call exc_setattr            ; err: `name` is no field name
+    add rsp, 8
+    pop rdi
+    call obj_decref
+
+    ; Family 3 (NameError) carries only .name
+    cmp qword [rbp - ESN_FAM], 3
+    je .esn_done
+
+    cmp qword [rbp - ESN_FAM], 1
+    je .esn_second_obj
+    CSTRING rdi, "path"
+    jmp .esn_second
+.esn_second_obj:
+    CSTRING rdi, "obj"
+.esn_second:
+    call str_from_cstr_heap
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - ESN_EXC]
+    mov rsi, [rsp + 8]
+    mov rdx, [rbp - ESN_V2]
+    test rdx, rdx
+    jnz .esn_have2
+    lea rdx, [rel none_singleton]
+.esn_have2:
+    xor ecx, ecx
+    call exc_setattr            ; err: nor is `path` or `obj`
+    add rsp, 8
+    pop rdi
+    call obj_decref
+
+    ; Family 2 (ImportError) also carries .name_from
+    cmp qword [rbp - ESN_FAM], 2
+    jne .esn_done
+    CSTRING rdi, "name_from"
+    call str_from_cstr_heap
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - ESN_EXC]
+    mov rsi, [rsp + 8]
+    mov rdx, [rbp - ESN_V3]
+    test rdx, rdx
+    jnz .esn_have3
+    lea rdx, [rel none_singleton]
+.esn_have3:
+    xor ecx, ecx
+    call exc_setattr            ; err: nor is `name_from`
+    add rsp, 8
+    pop rdi
+    call obj_decref
+.esn_done:
+    leave
+    ret
+END_FUNC exc_store_named
+
+;; ============================================================================
+;; exc_set_import(rdi = type, rsi = msg C str, rdx = name or 0,
+;;                rcx = path or 0, r8 = own_name_path) -> 0
+;; ============================================================================
+global exc_set_import
+DEF_FUNC exc_set_import
+    mov r9, r8                  ; own_name_path
+    xor r8d, r8d                ; name_from = 0 (None)
+    leave
+    jmp exc_set_import_from
+END_FUNC exc_set_import
+
+;; ============================================================================
+;; exc_set_import_from(rdi = type, rsi = msg C str, rdx = name or 0,
+;;                     rcx = path or 0, r8 = name_from or 0,
+;;                     r9 = own_name_path) -> 0
+;; ============================================================================
+ERI_NAME  equ 8
+ERI_PATH  equ 16
+ERI_FROM  equ 24
+ERI_OWN   equ 32
+ERI_FRAME equ 48                ; + 0 pushes = 48, 16-aligned
+global exc_set_import_from
+DEF_FUNC exc_set_import_from, ERI_FRAME
+    mov [rbp - ERI_NAME], rdx
+    mov [rbp - ERI_PATH], rcx
+    mov [rbp - ERI_FROM], r8
+    mov [rbp - ERI_OWN], r9
+    extern exc_from_cstr
+    call exc_from_cstr
+    test rax, rax
+    jz .eri_oom
+    mov rdi, rax
+    push rax
+    sub rsp, 8
+    mov esi, 2                  ; ImportError family: name, path, name_from
+    mov rdx, [rbp - ERI_NAME]
+    mov rcx, [rbp - ERI_PATH]
+    mov r8, [rbp - ERI_FROM]
+    call exc_store_named
+    add rsp, 8
+    pop rdi
+    cmp qword [rbp - ERI_OWN], 0
+    je .eri_raise
+    push rdi
+    sub rsp, 8
+    mov rdi, [rbp - ERI_NAME]
+    test rdi, rdi
+    jz .eri_drop_path
+    call obj_decref
+.eri_drop_path:
+    mov rdi, [rbp - ERI_PATH]
+    test rdi, rdi
+    jz .eri_dropped
+    call obj_decref
+.eri_dropped:
+    add rsp, 8
+    pop rdi
+.eri_raise:
+    extern exc_install
+    call exc_install
+    xor eax, eax
+    leave
+    ret
+.eri_oom:
+    xor edi, edi
+    jmp .eri_raise
+END_FUNC exc_set_import_from
+
+;; ============================================================================
+;; exc_set_name_error(rdi = type, rsi = msg C str, rdx = name str or 0) -> 0
+;; Creates a NameError/UnboundLocalError and stores .name (borrowed, or None).
+;; ============================================================================
+ENE_NAME  equ 8
+ENE_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
+global exc_set_name_error
+DEF_FUNC exc_set_name_error, ENE_FRAME
+    mov [rbp - ENE_NAME], rdx
+    call exc_from_cstr
+    test rax, rax
+    jz .ene_oom
+    mov rdi, rax
+    push rax
+    sub rsp, 8
+    mov esi, 3                  ; NameError family: name
+    mov rdx, [rbp - ENE_NAME]
+    xor ecx, ecx
+    xor r8d, r8d
+    call exc_store_named
+    add rsp, 8
+    pop rdi
+    call exc_install
+    xor eax, eax
+    leave
+    ret
+.ene_oom:
+    xor edi, edi
+    call exc_install
+    xor eax, eax
+    leave
+    ret
+END_FUNC exc_set_name_error

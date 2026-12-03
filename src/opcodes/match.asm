@@ -1211,18 +1211,28 @@ DEF_FUNC_BARE op_load_from_dict_or_globals
     ; DECREF dict (owned ref from TOS) before builtins lookup
     pop rdi                     ; saved dict
     DECREF_VM rdi
+    ; The dict's slot is gone now, and the stack published on entry still
+    ; counts it: a raise from here on -- the builtins lookup, or the
+    ; NameError below -- would have the unwinder release the dict a second
+    ; time.  Every metaclass namespace came out of such a miss one
+    ; reference short.
+    PUBLISH_SP_VM
     pop rsi                     ; name
+    push rsi
+    push rsi                    ; keep name across builtins lookup (16-aligned)
 
     ; Try builtins
     mov rdi, [r12 + PyFrame.builtins]
     call dict_get
     ERR_DICT_GET_JUMP
+    pop rdi                     ; name
+    pop rsi
     test rax, rax               ; dict_get answers with a Value; 0 is the miss
     jnz .lfdg_found_no_pop
 
-    ; Not found
-    extern exc_NameError_type
-    RAISE exc_NameError_type, "name not found"
+    ; Not found: raise NameError with .name set
+    extern raise_name_not_defined
+    call raise_name_not_defined
 
 .lfdg_found:
     ; dict_get already returns an owned Value.
@@ -1324,7 +1334,13 @@ DEF_FUNC op_load_from_dict_or_deref, LFDOD_FRAME
     DISPATCH
 
 .lfdod_error:
-    RAISE exc_NameError_type, "free variable referenced before assignment"
+    mov rdi, [rbp - LFDOD_DICT]
+    XDECREF_V_VM rdi, rcx
+    PUBLISH_SP_VM
+    mov edi, [rbp - LFDOD_ARG]
+    leave
+    extern unbound_local_raise
+    jmp unbound_local_raise
 END_FUNC op_load_from_dict_or_deref
 
 ;; ============================================================================

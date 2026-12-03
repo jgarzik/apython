@@ -355,9 +355,13 @@ DEF_FUNC cg_comp_body, CB2_FRAME
     mov rdi, r12
     mov esi, OP_RETURN_GENERATOR
     xor edx, edx
-    xor ecx, ecx
+    mov ecx, [r12 + CompUnit.curline]
     call cg_emit
+    mov ecx, [rax + Instr.line]
+    test ecx, ecx
+    jnz .rg_has_line
     or byte [rax + Instr.flags], IF_NOLINE
+.rg_has_line:
     mov rdi, r12
     mov esi, OP_POP_TOP
     xor edx, edx
@@ -921,9 +925,8 @@ DEF_FUNC cg_comp_element, CE4_FRAME
     mov rdi, r12
     mov esi, OP_RESUME
     mov edx, 1
-    xor ecx, ecx
+    mov rcx, [rbp - CE4_LINE]
     call cg_emit
-    or byte [rax + Instr.flags], IF_NOLINE
     mov rdi, r12
     mov esi, OP_POP_TOP
     xor edx, edx
@@ -1019,9 +1022,8 @@ DEF_FUNC cg_e_yield, CY_FRAME
     mov rdi, r12
     mov esi, OP_RESUME
     mov edx, 1
-    xor ecx, ecx
+    mov rcx, [rbp - CY_LINE]
     call cg_emit
-    or byte [rax + Instr.flags], IF_NOLINE
     mov eax, 1
 .fail:
     pop r13
@@ -1101,9 +1103,8 @@ DEF_FUNC cg_e_yieldfrom, CY_FRAME
     mov rdi, r12
     mov esi, OP_RESUME
     mov edx, 2
-    xor ecx, ecx
+    mov rcx, [rbp - CY_LINE]
     call cg_emit
-    or byte [rax + Instr.flags], IF_NOLINE
     mov rdi, r12
     mov esi, OP_JUMP_BACKWARD_NO_INTERRUPT
     mov rdx, r13

@@ -1197,6 +1197,54 @@ DEF_FUNC instance_getattr_default, IG_FRAME
 END_FUNC instance_getattr_default
 
 ;; ============================================================================
+;; attr_ask_getattr(rdi = object, rsi = name str) -> rax = the hook's answer,
+;;   a Value and a new reference; or 0 with nothing pending when the type has
+;;   no __getattr__; or 0 with an AttributeError pending and
+;;   attr_error_pending set, the hook saying "absent"; or 0 with any other
+;;   exception pending, a real failure
+;;
+;; The last step of a lookup that has found nothing, for a type whose own
+;; tp_getattr does the search (exceptions): CPython's slot_tp_getattr_hook
+;; calls __getattr__ once __getattribute__ fails, whatever the type.
+;; instance_getattr asks it inline at .ig_ask_getattr, with the same
+;; contract.  A __getattr__ set to None is present, and calling it fails.
+;; Fails: 0?
+;; ============================================================================
+AAG_OBJ   equ 8
+AAG_NAME  equ 16
+AAG_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
+global attr_ask_getattr
+DEF_FUNC attr_ask_getattr, AAG_FRAME
+    mov [rbp - AAG_OBJ], rdi
+    mov [rbp - AAG_NAME], rsi
+    mov rdi, [rdi + PyObject.ob_type]
+    lea rsi, [rel ig_getattr_name]
+    call dunder_exists
+    test eax, eax
+    jz .aag_none
+    mov rdi, [rbp - AAG_OBJ]
+    mov rsi, [rbp - AAG_NAME]
+    lea rdx, [rel ig_getattr_name]
+    call dunder_call_2          ; err: 0 means it raised; sorted below
+    test rax, rax
+    jnz .aag_out
+    mov rax, [gs:ThreadState.current_exception]
+    test rax, rax
+    jz .aag_none
+    mov rdi, [rax + PyObject.ob_type]
+    lea rsi, [rel exc_AttributeError_type]
+    call type_is_subtype
+    test eax, eax
+    jz .aag_none
+    mov qword [gs:ThreadState.attr_error_pending], 1
+.aag_none:
+    xor eax, eax
+.aag_out:
+    leave
+    ret
+END_FUNC attr_ask_getattr
+
+;; ============================================================================
 ;; attr_getattr_hook(rdi = the object, rsi = the name str)
 ;;   -> rax = Value; 0 means the exception is still pending
 ;;
