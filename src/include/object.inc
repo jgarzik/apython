@@ -781,6 +781,7 @@ struc PyStaticMethodObject
     .ob_mutex:      resd 1
     .ob_type:       resq 1
     .sm_callable: resq 1  ; +24: wrapped function
+    .sm_dict:     resq 1  ; +32: optional instance __dict__ (lazy)
 endstruc
 
 ; ClassMethod wrapper (descriptor)
@@ -791,6 +792,7 @@ struc PyClassMethodObject
     .ob_mutex:      resd 1
     .ob_type:       resq 1
     .cm_callable: resq 1  ; +24: wrapped function
+    .cm_dict:     resq 1  ; +32: optional instance __dict__ (lazy)
 endstruc
 
 ; Property descriptor

@@ -3454,7 +3454,7 @@ sre_scanner_type:
     dq 0                       ; tp_base
     dq 0                       ; tp_dict
     dq 0                       ; tp_mro
-    dq 0                       ; tp_flags
+    dq TYPE_FLAG_FINAL         ; tp_flags
     dq 0                       ; tp_bases
     dq 0                        ; tp_traverse
     dq 0                        ; tp_clear
@@ -3490,7 +3490,7 @@ sre_pattern_type:
     dq 0                       ; tp_base
     dq 0                       ; tp_dict
     dq 0                       ; tp_mro
-    dq 0                       ; tp_flags
+    dq TYPE_FLAG_FINAL         ; tp_flags
     dq 0                       ; tp_bases
     dq 0                        ; tp_traverse
     dq 0                        ; tp_clear

@@ -2912,41 +2912,23 @@ DEF_FUNC type_repr, TR_FRAME
 .tr_name:
     ; CPython's repr uses __qualname__, not __name__: a nested class prints
     ; "<class 'M.Inner'>", and a class RENAMED through __name__ keeps the
-    ; qualname it was built with.  Only a heaptype records one; a static type
-    ; falls through to tp_name, which is the same string.
+    ; qualname it was built with.  Heaptypes store it in ht_qualname (pulled
+    ; out of tp_dict by bc_take_qualname); static types fall through to tp_name.
     mov qword [rbp - TR_LEN], 0
     mov rax, [rbp - TR_TYPE]
-    mov rdi, [rax + PyTypeObject.tp_dict]
-    test rdi, rdi
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
     jz .tr_name_from_tp
-    mov [rbp - TR_LEN], rdi
-    CSTRING rdi, "__qualname__"
-    call str_from_cstr
-    mov [rbp - TR_KEY], rax
-    mov rsi, rax
-    mov rdi, [rbp - TR_LEN]
-    mov qword [rbp - TR_LEN], 0
-    call dict_get_mro
-    mov [rbp - TR_LEN], rax         ; owned __qualname__ ref (or 0)
-    mov rdi, [rbp - TR_KEY]
-    call obj_decref
-    mov rax, [rbp - TR_LEN]
-    mov qword [rbp - TR_LEN], 0
-    V_TEST_PTR rax, rdx
-    ja .tr_name_from_tp
-    mov [rbp - TR_LEN], rax         ; owned __qualname__ ref
-    mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel str_type]
-    cmp rcx, rdx
-    jne .tr_qual_drop_tp
-    cmp qword [rax + PyStrObject.ob_size], 0
-    je .tr_qual_drop_tp
-    lea rsi, [rax + PyStrObject.data]
+    mov rcx, [rax + HT_QUALNAME]
+    test rcx, rcx
+    jz .tr_name_from_tp
+    mov rdx, [rcx + PyObject.ob_type]
+    lea rdi, [rel str_type]
+    cmp rdx, rdi
+    jne .tr_name_from_tp
+    cmp qword [rcx + PyStrObject.ob_size], 0
+    je .tr_name_from_tp
+    lea rsi, [rcx + PyStrObject.data]
     jmp .tr_name_loop
-.tr_qual_drop_tp:
-    mov rdi, [rbp - TR_LEN]
-    mov qword [rbp - TR_LEN], 0
-    call obj_decref
 .tr_name_from_tp:
     mov rax, [rbp - TR_TYPE]
     mov rsi, [rax + PyTypeObject.tp_name]

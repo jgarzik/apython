@@ -588,6 +588,7 @@ DEF_FUNC_LOCAL add_staticmethod, ASM_FRAME
     call gc_alloc
     mov rcx, [rbp - ASM_FUNC]
     mov [rax + PyStaticMethodObject.sm_callable], rcx
+    mov qword [rax + PyStaticMethodObject.sm_dict], 0
     mov [rbp - ASM_SM], rax
     mov rdi, rax
     call gc_track
@@ -686,6 +687,7 @@ DEF_FUNC add_class_getitem
     call gc_alloc
     pop rcx
     mov [rax + PyClassMethodObject.cm_callable], rcx
+    mov qword [rax + PyClassMethodObject.cm_dict], 0
     mov r12, rax
     mov rdi, rax
     call gc_track
@@ -1786,6 +1788,7 @@ DEF_FUNC methods_init
     call gc_alloc
     pop rcx                     ; builtin_func
     mov [rax + PyStaticMethodObject.sm_callable], rcx
+    mov qword [rax + PyStaticMethodObject.sm_dict], 0
     push rax                    ; save staticmethod wrapper
     mov rdi, rax
     call gc_track
@@ -1847,6 +1850,7 @@ DEF_FUNC methods_init
     call gc_alloc
     pop rcx
     mov [rax + PyClassMethodObject.cm_callable], rcx
+    mov qword [rax + PyClassMethodObject.cm_dict], 0
     mov r12, rax
     mov rdi, rax
     call gc_track
@@ -1902,6 +1906,7 @@ DEF_FUNC methods_init
     call gc_alloc
     pop rcx
     mov [rax + PyClassMethodObject.cm_callable], rcx
+    mov qword [rax + PyClassMethodObject.cm_dict], 0
     mov r12, rax
     mov rdi, rax
     call gc_track
@@ -1938,6 +1943,7 @@ DEF_FUNC methods_init
     call gc_alloc
     pop rcx
     mov [rax + PyStaticMethodObject.sm_callable], rcx
+    mov qword [rax + PyStaticMethodObject.sm_dict], 0
     mov r12, rax
     mov rdi, rax
     call gc_track

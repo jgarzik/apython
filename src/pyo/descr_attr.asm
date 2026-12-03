@@ -27,6 +27,7 @@ extern builtin_func_new
 extern prop_new_of
 extern bool_true
 extern bool_false
+extern set_exception
 
 section .data
 align 8
@@ -42,6 +43,7 @@ descr_fwd_name:     db "__name__", 0
 descr_fwd_qualname: db "__qualname__", 0
 descr_fwd_doc:      db "__doc__", 0
 descr_fwd_module:   db "__module__", 0
+descr_dict_name:    db "__dict__", 0
 
 section .text
 
@@ -455,6 +457,26 @@ DEF_FUNC descr_func_attr, DF_FRAME
     test eax, eax
     je .have
 
+    ; __dict__ (lazy dict on classmethod / staticmethod, CPython 3.10+)
+    mov rsi, [rbp - DF_NAME]
+    lea rdi, [rsi + PyStrObject.data]
+    lea rsi, [rel descr_dict_name]
+    call ap_strcmp
+    test eax, eax
+    je .get_dict
+
+    ; Check instance __dict__ first (e.g. @typing.final sets __final__ = True).
+    mov rdi, [rbx + PyClassMethodObject.cm_dict]
+    test rdi, rdi
+    jz .check_fwd
+    mov rsi, [rbp - DF_NAME]
+    extern dict_get
+    call dict_get               ; err: 0 on miss or pending error
+    test rax, rax
+    jnz .ret_owned
+    ERR_PENDING .none
+
+.check_fwd:
     ; Anything else the wrapped callable answers for itself.  Only the four
     ; CPython forwards, so a name the function happens to carry does not leak
     ; through the wrapper.
@@ -495,6 +517,22 @@ DEF_FUNC descr_func_attr, DF_FRAME
     call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     test rax, rax
     jz .none
+.ret_owned:
+    pop rbx
+    leave
+    ret
+
+.get_dict:
+    mov rax, [rbx + PyClassMethodObject.cm_dict]
+    test rax, rax
+    jnz .dict_inc
+    extern dict_new
+    call dict_new
+    test rax, rax
+    jz .none
+    mov [rbx + PyClassMethodObject.cm_dict], rax
+.dict_inc:
+    INCREF rax
     pop rbx
     leave
     ret
@@ -518,6 +556,120 @@ DEF_FUNC descr_func_attr, DF_FRAME
     leave
     ret
 END_FUNC descr_func_attr
+
+;; ============================================================================
+;; descr_func_setattr(rdi = wrapper, rsi = name str, rdx = value or 0 to del)
+;;   -> 0 on success, -1 on error
+;; Supports arbitrary attribute storage in cm_dict / sm_dict (CPython 3.10+),
+;; rejecting writes to readonly __func__ / __wrapped__.
+;; Fails: -1
+;; ============================================================================
+DFS_NAME  equ 8
+DFS_VAL   equ 16
+DFS_FRAME equ 24            ; + 1 push = 32, 16-aligned
+global descr_func_setattr
+DEF_FUNC descr_func_setattr, DFS_FRAME
+    push rbx
+    mov rbx, rdi
+    mov [rbp - DFS_NAME], rsi
+    mov [rbp - DFS_VAL], rdx
+
+    ; Reject __func__ and __wrapped__ (readonly attributes)
+    lea rdi, [rsi + PyStrObject.data]
+    lea rsi, [rel descr_func_name]
+    call ap_strcmp
+    test eax, eax
+    je .dfs_readonly
+    mov rsi, [rbp - DFS_NAME]
+    lea rdi, [rsi + PyStrObject.data]
+    lea rsi, [rel descr_wrapped_name]
+    call ap_strcmp
+    test eax, eax
+    je .dfs_readonly
+
+    ; Handle __dict__ assignment / deletion
+    mov rsi, [rbp - DFS_NAME]
+    lea rdi, [rsi + PyStrObject.data]
+    lea rsi, [rel descr_dict_name]
+    call ap_strcmp
+    test eax, eax
+    je .dfs_set_dict
+
+    ; Delete or set attribute in cm_dict
+    mov rdx, [rbp - DFS_VAL]
+    test rdx, rdx
+    jz .dfs_del
+
+    mov rdi, [rbx + PyClassMethodObject.cm_dict]
+    test rdi, rdi
+    jnz .dfs_have_dict
+    call dict_new
+    test rax, rax
+    jz .dfs_fail
+    mov [rbx + PyClassMethodObject.cm_dict], rax
+    mov rdi, rax
+.dfs_have_dict:
+    mov rsi, [rbp - DFS_NAME]
+    mov rdx, [rbp - DFS_VAL]
+    extern dict_set
+    call dict_set
+    ERR_M1 .dfs_fail
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+
+.dfs_del:
+    mov rdi, [rbx + PyClassMethodObject.cm_dict]
+    test rdi, rdi
+    jz .dfs_no_attr
+    mov rsi, [rbp - DFS_NAME]
+    extern dict_del
+    call dict_del
+    ERR_M1 .dfs_no_attr
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+
+.dfs_set_dict:
+    mov rdx, [rbp - DFS_VAL]
+    test rdx, rdx
+    jz .dfs_no_del_dict
+    V_TEST_PTR rdx, rax
+    ja .dfs_bad_dict
+    extern dict_type
+    lea rcx, [rel dict_type]
+    cmp [rdx + PyObject.ob_type], rcx
+    jne .dfs_bad_dict
+    INCREF rdx
+    mov rdi, [rbx + PyClassMethodObject.cm_dict]
+    mov [rbx + PyClassMethodObject.cm_dict], rdx
+    XDECREF_V rdi, rax
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+
+.dfs_readonly:
+    extern exc_AttributeError_type
+    SET_EXC exc_AttributeError_type, "readonly attribute"
+    jmp .dfs_fail
+.dfs_no_attr:
+    SET_EXC exc_AttributeError_type, "object has no such attribute"
+    jmp .dfs_fail
+.dfs_no_del_dict:
+    extern exc_TypeError_type
+    SET_EXC exc_TypeError_type, "cannot delete __dict__"
+    jmp .dfs_fail
+.dfs_bad_dict:
+    SET_EXC exc_TypeError_type, "__dict__ must be set to a dictionary"
+.dfs_fail:
+    mov rax, -1
+    pop rbx
+    leave
+    ret
+END_FUNC descr_func_setattr
 
 ;; ============================================================================
 ;; descr_is_abstract(rdi = a callable Value, or 0) -> rax = 1 when it carries a

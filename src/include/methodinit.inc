@@ -98,6 +98,7 @@
     call gc_alloc
     pop rcx
     mov [rax + PyClassMethodObject.cm_callable], rcx
+    mov qword [rax + PyClassMethodObject.cm_dict], 0
     push rax
     mov rdi, rax
     call gc_track

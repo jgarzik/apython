@@ -111,4 +111,5 @@ repr_type_table:
     REPR_ROW dict_keys_view
     REPR_ROW dict_values_view
     REPR_ROW dict_items_view
+    REPR_ROW generic_alias
 REPR_TYPE_COUNT equ ($ - repr_type_table) / REPR_ROW_SIZE

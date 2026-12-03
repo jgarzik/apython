@@ -983,26 +983,135 @@ DEF_FUNC generic_alias_repr, GAR_FRAME
 END_FUNC generic_alias_repr
 
 ;; ============================================================================
-;; generic_alias_call(rdi = the alias, rsi = args, rdx = nargs) -> Value
-;;
-;; Calling an alias constructs the origin: list[int]() is a list.  Tail-jumps
-;; into the origin's own tp_call, so the alias costs nothing at the call.
+;; generic_alias_dunder_repr(rdi = args, rsi = nargs) -> str Value or 0
+;; Registered in generic_alias_type.tp_dict so subclasses (such as
+;; collections.abc._CallableGenericAlias) reach GenericAlias.__repr__ via
+;; super().__repr__() instead of falling through to object.__repr__.
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC_BARE generic_alias_call
+global generic_alias_dunder_repr
+DEF_FUNC generic_alias_dunder_repr
+    NO_KEYWORDS_RET "__repr__() takes no keyword arguments", .gadr_fail
+    cmp rsi, 1
+    jne .gadr_arity
+    mov rdi, [rdi]
+    V_TEST_PTR rdi, rax
+    ja .gadr_type
+    mov rcx, [rdi + PyObject.ob_type]
+    lea rdx, [rel generic_alias_type]
+    cmp rcx, rdx
+    je .gadr_go
+    push rdi
+    sub rsp, 8
+    mov rdi, rcx
+    mov rsi, rdx
+    call type_is_subtype
+    mov ecx, eax
+    add rsp, 8
+    pop rdi
+    test ecx, ecx
+    jz .gadr_type
+.gadr_go:
+    call generic_alias_repr
+    leave
+    ret
+.gadr_arity:
+    FAIL exc_TypeError_type, "__repr__() takes no arguments", .gadr_fail
+.gadr_type:
+    FAIL exc_TypeError_type, "descriptor '__repr__' for 'types.GenericAlias' objects doesn't apply to this object", .gadr_fail
+.gadr_fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC generic_alias_dunder_repr
+
+;; ============================================================================
+;; generic_alias_call(rdi = the alias, rsi = args, rdx = nargs) -> Value
+;;
+;; Calling an alias constructs the origin: list[int]() is a list, and sets
+;; `result.__orig_class__ = self` (ignoring AttributeError / TypeError),
+;; matching CPython's ga_call in Objects/genericaliasobject.c.
+;; Fails: 0
+;; ============================================================================
+GAC_SELF  equ 8
+GAC_RES   equ 16
+GAC_NAME  equ 24
+GAC_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
+DEF_FUNC generic_alias_call, GAC_FRAME
+    mov [rbp - GAC_SELF], rdi
     mov rax, [rdi + PyGenericAliasObject.ga_origin]
     mov rdi, rax
     mov rcx, [rax + PyObject.ob_type]
     mov rcx, [rcx + PyTypeObject.tp_call]
     test rcx, rcx
     jz .gac_bad
-    jmp rcx
+    call rcx                    ; err: 0 propagated directly
+    test rax, rax
+    jz .gac_fail
+    mov [rbp - GAC_RES], rax
+    V_TEST_PTR rax, rcx
+    ja .gac_done
+    mov rcx, [rax + PyObject.ob_type]
+    mov rcx, [rcx + PyTypeObject.tp_setattr]
+    test rcx, rcx
+    jz .gac_done
+    CSTRING rdi, "__orig_class__"
+    call str_from_cstr_heap
+    test rax, rax
+    jz .gac_done
+    mov [rbp - GAC_NAME], rax
+    mov rdi, [rbp - GAC_RES]
+    mov rcx, [rdi + PyObject.ob_type]
+    mov rcx, [rcx + PyTypeObject.tp_setattr]
+    mov rsi, rax
+    mov rdx, [rbp - GAC_SELF]
+    call rcx                    ; err: -1 handled below
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - GAC_NAME]
+    call obj_decref
+    add rsp, 8
+    pop rax
+    test eax, eax
+    jz .gac_done
+    ; Ignore AttributeError and TypeError (CPython ga_call semantics);
+    ; propagate any other exception.
+    mov rax, [gs:ThreadState.current_exception]
+    test rax, rax
+    jz .gac_done
+    mov rdi, [rax + PyObject.ob_type]
+    extern exc_AttributeError_type
+    lea rsi, [rel exc_AttributeError_type]
+    call type_is_subtype
+    test eax, eax
+    jnz .gac_clear_exc
+    mov rax, [gs:ThreadState.current_exception]
+    mov rdi, [rax + PyObject.ob_type]
+    lea rsi, [rel exc_TypeError_type]
+    call type_is_subtype
+    test eax, eax
+    jnz .gac_clear_exc
+    mov rdi, [rbp - GAC_RES]
+    call obj_decref
+    xor eax, eax
+    leave
+    ret
+.gac_clear_exc:
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+.gac_done:
+    mov rax, [rbp - GAC_RES]
+    leave
+    ret
 .gac_bad:
-    ; No frame here, so the refusal is a tail jump too: set_exception's 0 is
-    ; this call's answer.
     lea rdi, [rel exc_TypeError_type]
     CSTRING rsi, "generic alias is not callable"
-    jmp set_exception
+    call set_exception
+.gac_fail:
+    xor eax, eax
+    leave
+    ret
 END_FUNC generic_alias_call
 
 ;; ============================================================================
@@ -1440,9 +1549,12 @@ DEF_FUNC generic_alias_subscript, GAS_FRAME
     mov rbx, [rax + rcx*8]              ; the argument, a Value
     mov qword [rbp - GAS_UNPACK], 0
 
-    ; Non-pointer Values are kept as-is.
+    ; Non-pointer Values and class objects (type instances) are kept as-is.
     V_TEST_PTR rbx, rcx
     ja .gas_keep
+    mov rax, [rbx + PyObject.ob_type]
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
+    jnz .gas_keep
 
     ; Check _is_unpacked_typevartuple(arg) before substitution so a tuple
     ; returned by Unpack[Ts][...] is spliced into GAS_NEW.
@@ -1593,18 +1705,25 @@ DEF_FUNC generic_alias_subscript, GAS_FRAME
 .gas_no_params:
     mov rdi, [rbp - GAS_SELF]
     CSTRING rsi, " is not a generic class"
+    xor edx, edx
     jmp .gas_raise
 .gas_too_few:
     mov rdi, [rbp - GAS_SELF]
-    CSTRING rsi, ": too few arguments"
+    CSTRING rsi, "Too few arguments for "
+    mov edx, 1
     jmp .gas_raise
 .gas_too_many:
     mov rdi, [rbp - GAS_SELF]
-    CSTRING rsi, ": too many arguments"
+    CSTRING rsi, "Too many arguments for "
+    mov edx, 1
 .gas_raise:
     push rdi
     push rsi
+    push rdx
+    sub rsp, 8
     call gas_release
+    add rsp, 8
+    pop rdx
     pop rsi
     pop rdi
     call gas_set_named
@@ -1612,22 +1731,27 @@ DEF_FUNC generic_alias_subscript, GAS_FRAME
 END_FUNC generic_alias_subscript
 
 ;; ============================================================================
-;; gas_set_named(rdi = the alias, rsi = the rest of the sentence, a cstr)
+;; gas_set_named(rdi = the alias, rsi = message text cstr, edx = 0 suffix / 1 prefix)
 ;;   -> rax = 0, always, with a TypeError naming the alias pending
 ;;
-;; CPython words all three refusals around the alias's own repr -- "list[int]
-;; is not a generic class" -- and test_typing matches that phrase, so the
-;; repr has to be in the message rather than a generic stand-in for it.
+;; CPython words all three refusals around the alias's own repr:
+;;   "<repr> is not a generic class"
+;;   "Too few arguments for <repr>"
+;;   "Too many arguments for <repr>"
 ;; ============================================================================
-GRN_SUFFIX equ 8
+GRN_TEXT   equ 8
 GRN_REPR   equ 16
-GRN_BUF    equ 208
-GRN_FRAME  equ 208          ; + 0 pushes = 208, 16-aligned
+GRN_PREFIX equ 24
+GRN_BUF    equ 216
+GRN_FRAME  equ 224          ; + 0 pushes = 224, 16-aligned
 DEF_FUNC_LOCAL gas_set_named, GRN_FRAME
-    mov [rbp - GRN_SUFFIX], rsi
+    mov [rbp - GRN_TEXT], rsi
+    mov [rbp - GRN_PREFIX], rdx
     call obj_repr               ; err: 0 checked below
     mov [rbp - GRN_REPR], rax
     lea rdi, [rbp - GRN_BUF]
+    cmp qword [rbp - GRN_PREFIX], 0
+    jne .grn_prefix_mode
     test rax, rax
     jz .grn_noname
     lea rsi, [rax + PyStrObject.data]
@@ -1638,8 +1762,23 @@ DEF_FUNC_LOCAL gas_set_named, GRN_FRAME
     call rbt_append_cstr
 .grn_suffix:
     mov rdi, rax
-    mov rsi, [rbp - GRN_SUFFIX]
+    mov rsi, [rbp - GRN_TEXT]
     call rbt_append_cstr
+    jmp .grn_drop
+.grn_prefix_mode:
+    mov rsi, [rbp - GRN_TEXT]
+    call rbt_append_cstr
+    mov rdi, rax
+    mov rax, [rbp - GRN_REPR]
+    test rax, rax
+    jz .grn_pref_noname
+    lea rsi, [rax + PyStrObject.data]
+    call rbt_append_cstr
+    jmp .grn_drop
+.grn_pref_noname:
+    CSTRING rsi, "the alias"
+    call rbt_append_cstr
+.grn_drop:
     mov rdi, [rbp - GRN_REPR]
     test rdi, rdi
     jz .grn_go
@@ -2292,6 +2431,12 @@ DEF_FUNC_BARE gap_collect
     ja .gapc_next
     test rbx, rbx
     jz .gapc_next
+
+    ; Classes (type instances) are never TypeVars or generic aliases
+    ; (matches CPython's _make_parameters checking `!PyType_Check(arg)`).
+    mov rax, [rbx + PyObject.ob_type]
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
+    jnz .gapc_next
 
     ; Any object carrying __parameters__ (GenericAlias, subclasses, UnionType,
     ; typing._GenericAlias, typing._UnpackGenericAlias) contributes its
