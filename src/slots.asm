@@ -254,35 +254,85 @@ DEF_FUNC slot_tp_hash, 8    ; + 1 push = 16, 16-aligned
     test rax, rax
     jz .failed
     ; __hash__ must return an int (exact int, bool, or int subclass -- NOT an
-    ; arbitrary __index__ object). Hash via int_hash to match CPython's
-    ; 2^61-1 Mersenne modulus for big ints and -1 -> -2 mapping.
+    ; arbitrary __index__ object). Matching CPython's slot_tp_hash: if the int
+    ; fits in signed int64, return it directly (preserving 64-bit hashes like
+    ; hash(str)); only fall back to int_hash() when it overflows int64.
     V_IS_INT rax, rcx
-    jae .sth_do_hash
+    jae .sth_smallint
     V_TEST_PTR rax, rcx
     ja .sth_not_int
     mov rcx, [rax + PyObject.ob_type]
     extern int_type, bool_type
-    lea rdx, [rel int_type]
-    cmp rcx, rdx
-    je .sth_do_hash
     lea rdx, [rel bool_type]
     cmp rcx, rdx
-    je .sth_do_hash
+    je .sth_bool
+    lea rdx, [rel int_type]
+    cmp rcx, rdx
+    je .sth_heap_int
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_INT_SUBCLASS
     jz .sth_not_int
-.sth_do_hash:
+.sth_heap_int:
     push rax
     sub rsp, 8                  ; 16-align rsp
     mov rdi, rax
+    extern int_unwrap
+    call int_unwrap             ; rdi = i64 or PyIntObject*, edx = INT_KIND_*
+    cmp edx, INT_KIND_I64
+    je .sth_hi_i64
+    extern int_promote_mpz
+    INT_NEED_MPZ rdi
+    push rdi
+    sub rsp, 8
+    lea rdi, [rdi + PyIntObject.mpz]
+    extern __gmpz_fits_slong_p
+    call __gmpz_fits_slong_p wrt ..plt
+    add rsp, 8
+    pop rdi
+    test eax, eax
+    jz .sth_hi_overflow
+    lea rdi, [rdi + PyIntObject.mpz]
+    extern __gmpz_get_si
+    call __gmpz_get_si wrt ..plt
+    jmp .sth_hi_have
+.sth_hi_overflow:
+    mov rdi, [rsp + 8]
     extern int_hash
     call int_hash
-    push rax                    ; save hash result
-    mov rdi, [rsp + 16]
-    sub rsp, 8                  ; 16-align rsp for DECREF_V
-    DECREF_V rdi, rcx
+    jmp .sth_hi_have
+.sth_hi_i64:
+    mov rax, rdi
+.sth_hi_have:
+    cmp rax, -1
+    jne .sth_hi_drop
+    mov rax, -2
+.sth_hi_drop:
+    mov rdi, [rsp + 8]
+    mov [rsp + 8], rax
+    call obj_decref
+    mov rax, [rsp + 8]
+    add rsp, 16
+    leave
+    ret
+.sth_bool:
+    extern bool_true
+    lea rcx, [rel bool_true]
+    xor edx, edx
+    cmp rax, rcx
+    sete dl
+    push rdx
+    sub rsp, 8
+    mov rdi, rax
+    call obj_decref
     add rsp, 8
     pop rax
-    add rsp, 16
+    leave
+    ret
+.sth_smallint:
+    V_TO_I64 rax
+    cmp rax, -1
+    jne .sth_ret
+    mov rax, -2
+.sth_ret:
     leave
     ret
 .sth_not_int:

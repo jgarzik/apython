@@ -58,11 +58,30 @@ try:
 except TypeError as e:
     print("HashIdx", str(e))
 
-# __hash__ returning huge int, negative int, -1, and bool
-for val in (0, 1, -1, True, False, 2**65, -(2**65), 10**100):
+# __hash__ returning int64 values directly (preserving 64-bit hashes like hash(str))
+# and falling back to int_hash only on int64 overflow
+for val in (0, 1, -1, True, False, 2**61, 2**62, 2**63 - 1, -(2**63)):
+    class H:
+        def __hash__(self, v=val):
+            return v
+    expected = -2 if val == -1 else int(val)
+    assert hash(H()) == expected, (val, hash(H()), expected)
+
+for val in (2**63, -(2**63) - 1, 2**65, -(2**65), 10**100):
     class H:
         def __hash__(self, v=val):
             return v
     assert hash(H()) == hash(val), (val, hash(H()), hash(val))
+
+class StrHashProxy:
+    def __init__(self, s):
+        self.s = s
+    def __hash__(self):
+        return hash(self.s)
+    def __eq__(self, other):
+        return self.s == other
+
+assert hash(StrHashProxy("hello")) == hash("hello")
+assert {StrHashProxy("hello"): 42}["hello"] == 42
 
 print("OK")
