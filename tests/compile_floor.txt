@@ -638,6 +638,7 @@ test_operator_index
 test_operator_messages
 test_opt_settrace_lines
 test_ordereddict
+test_ordered_dict_parity
 test_ordering_typeerror
 test_oserror_constructor
 test_oserror_layout
