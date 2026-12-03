@@ -625,6 +625,7 @@ test_open
 test_operand_types
 test_operator_index
 test_operator_messages
+test_opt_settrace_lines
 test_ordereddict
 test_ordering_typeerror
 test_oserror_constructor
