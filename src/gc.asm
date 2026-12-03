@@ -371,11 +371,17 @@ DEF_FUNC_BARE gc_track
     lea rdi, [r12 + GCS_LOCK]
     call rt_mutex_lock
 
-    cmp qword [rbx + PyGC_Head.gc_next], 0
-    jne .gt_unlock_already
+    ; Atomically claim gc_next from 0 -> (sentinel | shard) across all shards
+    ; so concurrent lazy gc_track() calls (e.g. dict_maybe_track on a shared
+    ; empty dict) on different shards cannot double-link the same object.
+    lea rsi, [r12 + GCS_GEN0]
+    mov r8, rsi
+    or r8, r13
+    xor eax, eax
+    lock cmpxchg [rbx + PyGC_Head.gc_next], r8
+    jnz .gt_unlock_already
 
     mov rdi, rbx
-    lea rsi, [r12 + GCS_GEN0]
     mov rdx, r13
     call gc_list_append_shard
 
