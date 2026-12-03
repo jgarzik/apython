@@ -1180,6 +1180,26 @@ DEF_FUNC frameobj_getattr, FOG_FRAME
 
 .fog_locals:
     mov rdi, [rbp - FOG_SELF]
+    mov rax, [rdi + PyFrameObject.f_frame]
+    test rax, rax
+    jz .fog_locals_refresh
+    cmp qword [rax + PyFrame.locals], 0
+    je .fog_locals_refresh
+    mov rdi, rax
+    extern frame_has_bound_fast
+    call frame_has_bound_fast
+    test eax, eax
+    jz .fog_locals_refresh
+    mov rdi, [rbp - FOG_SELF]
+    mov rdi, [rdi + PyFrameObject.f_frame]
+    call frame_fast_to_locals
+    ERR_PENDING .fog_locals_raised
+    test rax, rax
+    jz .fog_locals_none
+    leave
+    ret
+.fog_locals_refresh:
+    mov rdi, [rbp - FOG_SELF]
     call frameobj_refresh_locals
     ERR_PENDING .fog_locals_raised
     test rax, rax

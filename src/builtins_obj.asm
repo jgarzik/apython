@@ -1459,8 +1459,16 @@ DEF_FUNC builtin_locals
     mov rcx, [rax + PyFrame.locals]
     test rcx, rcx
     jz .locals_use_globals
-    ; Has locals dict - return it
-    mov rax, rcx
+    ; In a module/class frame running an inlined PEP 709 comprehension, bound
+    ; fastlocals must be overlaid on a copy of PyFrame.locals.
+    mov rdi, rax
+    extern frame_has_bound_fast
+    call frame_has_bound_fast
+    test eax, eax
+    mov rax, [gs:ThreadState.eval_saved_r12]
+    jnz .locals_use_globals
+    ; Has locals dict with no active fastlocals - return it directly
+    mov rax, [rax + PyFrame.locals]
     INCREF rax
     leave
     ret

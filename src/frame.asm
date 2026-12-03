@@ -549,6 +549,49 @@ section .text
 ;; snapshot -- writing to it does not write back, which is also what CPython
 ;; does outside a tracing hook.
 ;; ============================================================================
+;; ============================================================================
+;; frame_has_bound_fast(rdi = PyFrame *f) -> eax = 1 if any fastlocal/cell is
+;;   currently bound, else 0.
+;; Used to detect PEP 709 inlined comprehensions running inside module/class
+;; frames (which have both PyFrame.locals != NULL and bound localsplus slots).
+;; ============================================================================
+DEF_FUNC_BARE frame_has_bound_fast
+    test rdi, rdi
+    jz .fhbf_no
+    mov ecx, [rdi + PyFrame.nlocalsplus]
+    test ecx, ecx
+    jz .fhbf_no
+    xor eax, eax
+    lea r8, [rel cell_type]
+.fhbf_loop:
+    cmp eax, ecx
+    jae .fhbf_no
+    mov rdx, [rdi + PyFrame.localsplus + rax*8]
+    test rdx, rdx
+    jz .fhbf_next
+    V_TEST_PTR rdx, r9
+    ja .fhbf_yes
+    cmp [rdx + PyObject.ob_type], r8
+    jne .fhbf_yes
+    cmp qword [rdx + PyCellObject.ob_ref], 0
+    jnz .fhbf_yes
+.fhbf_next:
+    inc eax
+    jmp .fhbf_loop
+.fhbf_yes:
+    mov eax, 1
+    ret
+.fhbf_no:
+    xor eax, eax
+    ret
+END_FUNC frame_has_bound_fast
+
+;; ============================================================================
+;; frame_fast_to_locals(PyFrame *f) -> PyDictObject*, owned, or NULL
+;;
+;; Materialise localsplus (overlaid on a shallow copy of PyFrame.locals when
+;; present, e.g. PEP 709 inlined comprehensions in module/class scope).
+;; ============================================================================
 FTL_FRAME_P equ 8
 FTL_DICT    equ 16
 FTL_NAMES   equ 24
@@ -557,13 +600,34 @@ FTL_N       equ 40
 FTL_FRAME   equ 56        ; + 1 push = 64
 global frame_fast_to_locals
 extern dict_new
+extern dict_copy_shallow
+extern dict_type
 extern cell_type
 DEF_FUNC frame_fast_to_locals, FTL_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - FTL_FRAME_P], rdi
 
+    ; If this frame also has a locals mapping (module/class scope executing an
+    ; inlined PEP 709 comprehension), seed the snapshot with a shallow copy of
+    ; it so outer names remain visible without mutating the real mapping.
+    mov rdi, [rbx + PyFrame.locals]
+    test rdi, rdi
+    jz .ftl_new_empty
+    V_TEST_PTR rdi, rcx
+    ja .ftl_new_empty
+    mov rax, [rdi + PyObject.ob_type]
+    lea rcx, [rel dict_type]
+    cmp rax, rcx
+    je .ftl_copy_dict
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_DICT_SUBCLASS
+    jz .ftl_new_empty
+.ftl_copy_dict:
+    call dict_copy_shallow
+    jmp .ftl_have_dict
+.ftl_new_empty:
     call dict_new
+.ftl_have_dict:
     test rax, rax
     jz .ftl_fail
     mov [rbp - FTL_DICT], rax
