@@ -36,13 +36,14 @@ extern sys_open
 extern sys_read
 extern sys_close
 extern obj_str
-extern exc_is_syntax
 extern str_type
 extern ap_strcmp
 extern tuple_type
 extern obj_decref
 extern str_type
 extern none_singleton
+extern exc_SyntaxError_type
+extern exc_isinstance
 extern obj_dealloc
 extern traceback_type
 extern ap_malloc
@@ -2351,6 +2352,7 @@ TP_TMP   equ 24
 TP_LASTC equ 32          ; code object of the previous entry
 TP_LASTL equ 40          ; line number of the previous entry
 TP_CNT   equ 48          ; length of the current run of identical entries
+TP_MSG   equ 56          ; a syntax error's msg, printed in place of str(exc)
 TP_FRAME equ 72            ; + 1 push = 80, 16-aligned
 TB_RECURSIVE_CUTOFF equ 3
 ;; traceback_print(rdi = exception) -> nothing
@@ -2548,14 +2550,26 @@ DEF_FUNC tb_print_one, TP_FRAME
     ; under the column.  Its args carry (msg, (filename, lineno, offset, text)).
     mov rdi, [rbp - TP_EXC]
     call tb_syntax_header
+    mov [rbp - TP_MSG], rax     ; msg in place of str(exc), owned, or 0
 
     ; "TypeName: str(exc)", with the colon omitted when str(exc) is empty.
     mov rdi, [rbp - TP_EXC]
     mov rdi, [rdi + PyObject.ob_type]
     call tb_write_exc_typename
 
+    mov rdi, [rbp - TP_MSG]
+    test rdi, rdi
+    jz .tp_str_exc
+    ; A message of None prints nothing after the type (print_exception_message).
+    lea rcx, [rel none_singleton]
+    cmp rdi, rcx
+    je .tp_msg_done
+    call obj_str                ; err: 0 checked below
+    jmp .tp_have_str
+.tp_str_exc:
     mov rdi, [rbp - TP_EXC]
     call obj_str                ; err: 0 checked below
+.tp_have_str:
     test rax, rax
     jz .tp_str_failed
     mov [rbp - TP_TMP], rax
@@ -2580,8 +2594,12 @@ DEF_FUNC tb_print_one, TP_FRAME
     call tb_drop_pending
     CSTRING rdi, ": <exception str() failed>"
     call tb_write_cstr
+    jmp .tp_msg_done
 
+.tp_msg_done:
 .tp_newline:
+    mov rdi, [rbp - TP_MSG]
+    XDECREF_V rdi, rcx
     CSTRING rdi, `\n`
     call tb_write_cstr
     mov rdi, [rbp - TP_EXC]
@@ -2707,193 +2725,389 @@ twn_get_str:
 END_FUNC tb_write_exc_typename
 
 ;; ============================================================================
-;; tb_syntax_header(rdi = PyObject *exc) -> nothing
-;; The File/line/source/caret block a syntax error is printed with.  Does
-;; nothing for anything else, or for a syntax error with no location.
+;; tb_syntax_header(rdi = PyObject *exc) -> rax = the message to print in place
+;; of str(exc), owned, or 0 to print the exception as any other
+;;
+;; CPython's print_exception_file_and_line.  A syntax error's location is read
+;; from its attributes (parse_syntax_error): msg, filename (None is
+;; "<string>"), lineno and offset, which must be ints (offset may be None),
+;; end_lineno and end_offset, which may also be missing, and text.  If any of
+;; that fails -- lineno None is the usual case -- nothing is printed here and
+;; the exception reports as any other, str() and all.  Otherwise this prints
+;; the File line and the text with its carets, and the caller prints msg on
+;; the message line instead of str(exc).
+;;
+;; print_error_text works on the UTF-8 bytes of the text, as CPython's does:
+;; the offset is 1-based; leading spaces, tabs and form feeds come off the
+;; text and the offset with them; the offset is clipped to the length; a text
+;; with embedded newlines is printed from the line the offset falls on; and a
+;; caret left of the text is not printed.  end_offset sets how many carets.
 ;; ============================================================================
-SH_INNER equ 16
-SH_TEXT  equ 24
-SH_COL   equ 32
-SH_I     equ 40
-SH_LEN   equ 48           ; bytes of source text actually written
-SH_HASCOL equ 56          ; whether args[1][2] gave us a usable column
-SH_FRAME equ 72           ; + 1 push = 80
+SH_EXC    equ 8
+SH_MSG    equ 16            ; msg, owned
+SH_FILE   equ 24            ; filename, owned (0 for None: "<string>")
+SH_TEXT   equ 32            ; text, owned, or 0
+SH_LINENO equ 40
+SH_OFF    equ 48
+SH_ENDL   equ 56
+SH_ENDO   equ 64
+SH_REP    equ 72            ; caret repetitions
+SH_P      equ 80            ; the text being printed, a byte pointer
+SH_LEN    equ 88
+SH_TMP    equ 96
+SH_FRAME  equ 96            ; + 0 pushes = 96, 16-aligned
 DEF_FUNC tb_syntax_header, SH_FRAME
-    push rbx
-    mov rbx, rdi
-    call exc_is_syntax
+    mov [rbp - SH_EXC], rdi
+    mov qword [rbp - SH_MSG], 0
+    mov qword [rbp - SH_FILE], 0
+    mov qword [rbp - SH_TEXT], 0
+    lea rsi, [rel exc_SyntaxError_type]
+    call exc_isinstance         ; err: a static type is never refused
     test eax, eax
-    jz .done
+    jz .sh_none
 
-    ; args is whatever the raise supplied, so every step has to be checked:
-    ; `raise SyntaxError("m", (1, 2, 3, 4))` is legal Python and would
-    ; otherwise print the integer 1 as if it were a filename string.
-    mov rax, [rbx + PyExceptionObject.exc_args]
-    V_TEST_PTR rax, rcx
-    ja .done
+    CSTRING rsi, "msg"
+    call sh_attr
     test rax, rax
-    jz .done
-    mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel tuple_type]
-    cmp rcx, rdx
-    jne .done
-    cmp qword [rax + PyTupleObject.ob_size], 2
-    jl .done
-    mov rax, [rax + PyTupleObject.ob_item]
-    mov rax, [rax + 8]
-    V_TEST_PTR rax, rcx
-    ja .done
+    jz .sh_fail
+    mov [rbp - SH_MSG], rax
+
+    CSTRING rsi, "filename"
+    call sh_attr
     test rax, rax
-    jz .done
-    mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel tuple_type]
-    cmp rcx, rdx
-    jne .done
-    cmp qword [rax + PyTupleObject.ob_size], 4
-    jl .done
-    mov [rbp - SH_INNER], rax
-    mov rax, [rax + PyTupleObject.ob_item]
+    jz .sh_fail
+    lea rcx, [rel none_singleton]
+    cmp rax, rcx
+    jne .sh_have_file
+    mov rdi, rax
+    call obj_decref
+    xor eax, eax
+.sh_have_file:
+    mov [rbp - SH_FILE], rax
 
-    ; The filename must be a str and the line number an int.
-    mov rcx, [rax]
-    V_TEST_PTR rcx, rdx
-    ja .done
-    test rcx, rcx
-    jz .done
-    mov rdx, [rcx + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rdx, rcx
-    jne .done
-    mov rcx, [rax + 8]
-    V_IS_INT rcx, rdx
-    jb .done
+    CSTRING rsi, "lineno"
+    xor edx, edx                ; None is not a line
+    call sh_attr_int
+    test edx, edx
+    jz .sh_fail
+    mov [rbp - SH_LINENO], rax
 
-    push rax
+    CSTRING rsi, "offset"
+    mov edx, 1                  ; None is -1
+    call sh_attr_int
+    test edx, edx
+    jz .sh_fail
+    mov [rbp - SH_OFF], rax
+
+    CSTRING rsi, "end_lineno"
+    mov edx, 2                  ; missing or None is lineno
+    call sh_attr_int
+    test edx, edx
+    jz .sh_fail
+    cmp edx, 2
+    jne .sh_endl
+    mov rax, [rbp - SH_LINENO]
+.sh_endl:
+    mov [rbp - SH_ENDL], rax
+
+    CSTRING rsi, "end_offset"
+    mov edx, 3                  ; missing or None is -1
+    call sh_attr_int
+    test edx, edx
+    jz .sh_fail
+    mov [rbp - SH_ENDO], rax
+
+    CSTRING rsi, "text"
+    call sh_attr
+    test rax, rax
+    jz .sh_fail
+    lea rcx, [rel none_singleton]
+    cmp rax, rcx
+    jne .sh_have_text
+    mov rdi, rax
+    call obj_decref
+    xor eax, eax
+.sh_have_text:
+    mov [rbp - SH_TEXT], rax
+
+    ; "  File "<filename>", line <lineno>"
     CSTRING rdi, `  File "`
     call tb_write_cstr
-    pop rax
-    push rax
-    mov rdi, [rax]
-    call tb_write_str
-    pop rax
-    push rax
+    mov rdi, [rbp - SH_FILE]
+    test rdi, rdi
+    jnz .sh_file_obj
+    CSTRING rdi, "<string>"
+    call tb_write_cstr
+    jmp .sh_file_done
+.sh_file_obj:
+    call tb_write_obj_str
+.sh_file_done:
     CSTRING rdi, `", line `
     call tb_write_cstr
-    pop rax
-    push rax
-    mov rdi, [rax + 8]
-    V_TO_I64 rdi
+    mov rdi, [rbp - SH_LINENO]
     call tb_write_dec
-    pop rax
-    push rax
     CSTRING rdi, `\n`
     call tb_write_cstr
-    pop rax
 
-    ; The source line, indented four spaces and stripped of leading blanks the
-    ; way CPython prints it, then a caret under the offending column.
-    mov rcx, [rax + 24]
-    mov [rbp - SH_TEXT], rcx
-    ; The offset is checked like the line number is.  It is legally None --
-    ; that is what CPython puts there when the column is unknown -- and None is
-    ; a heap pointer, so subtracting the int bias from it gave about 2^50 and
-    ; the caret loop below wrote that many spaces, one write() each.
-    mov rcx, [rax + 16]
-    mov qword [rbp - SH_HASCOL], 1
-    V_IS_INT rcx, rdx
-    jae .have_col
-    ; No usable column: CPython prints the source line and no caret at all.
-    mov qword [rbp - SH_HASCOL], 0
-    xor ecx, ecx
-    jmp .stash_col
-.have_col:
-    V_TO_I64 rcx
-.stash_col:
-    mov [rbp - SH_COL], rcx
+    ; The text, when it is a str.
     mov rax, [rbp - SH_TEXT]
-    V_TEST_PTR rax, rcx
-    ja .done
     test rax, rax
-    jz .done
+    jz .sh_done
+    V_TEST_PTR rax, rcx
+    ja .sh_done
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel str_type]
     cmp rcx, rdx
-    jne .done
+    jne .sh_done
+    mov rcx, [rax + PyStrObject.ob_size]          ; line_size, in bytes
+    ; An error that ends on a later line is highlighted to the end of this
+    ; one; and no more carets than the text has room for.
+    mov rdx, [rbp - SH_ENDL]
+    cmp rdx, [rbp - SH_LINENO]
+    jle .sh_endo_same
+    mov [rbp - SH_ENDO], rcx
+.sh_endo_same:
+    lea rdx, [rcx + 1]
+    cmp [rbp - SH_ENDO], rdx
+    jle .sh_endo_ok
+    mov [rbp - SH_ENDO], rdx
+.sh_endo_ok:
 
-    ; Skip the leading whitespace, and take the caret's column with it.
-    xor ecx, ecx
-.skip:
-    cmp rcx, [rax + PyStrObject.ob_size]
-    jae .have_skip
-    mov dl, [rax + PyStrObject.data + rcx]
+    ; print_error_text.  The repetitions come from the offsets as given.
+    mov qword [rbp - SH_REP], 1
+    mov rdx, [rbp - SH_ENDO]
+    test rdx, rdx
+    jle .sh_rep_done
+    cmp rdx, [rbp - SH_OFF]
+    jle .sh_rep_done
+    sub rdx, [rbp - SH_OFF]
+    mov [rbp - SH_REP], rdx
+.sh_rep_done:
+    lea rsi, [rax + PyStrObject.data]
+    dec qword [rbp - SH_OFF]                     ; 1-based to 0-based
+.sh_strip:
+    mov dl, [rsi]
     cmp dl, ' '
-    je .skip_next
+    je .sh_strip_one
     cmp dl, 9
-    jne .have_skip
-.skip_next:
+    je .sh_strip_one
+    cmp dl, 12
+    jne .sh_stripped
+.sh_strip_one:
+    inc rsi
+    dec qword [rbp - SH_OFF]
+    jmp .sh_strip
+.sh_stripped:
+    ; strlen, then without a trailing newline.
+    xor ecx, ecx
+.sh_strlen:
+    cmp byte [rsi + rcx], 0
+    je .sh_strlen_done
     inc rcx
-    jmp .skip
-.have_skip:
-    mov [rbp - SH_I], rcx
-
-    push rax
+    jmp .sh_strlen
+.sh_strlen_done:
+    test rcx, rcx
+    jz .sh_len_ok
+    cmp byte [rsi + rcx - 1], 10
+    jne .sh_len_ok
+    dec rcx
+.sh_len_ok:
+    mov [rbp - SH_LEN], rcx
+    cmp [rbp - SH_OFF], rcx
+    jle .sh_clip_ok
+    mov [rbp - SH_OFF], rcx
+.sh_clip_ok:
+    ; Skip past newlines embedded before the offset.
+.sh_nl:
+    xor ecx, ecx
+.sh_nl_find:
+    mov dl, [rsi + rcx]
+    test dl, dl
+    jz .sh_nl_done
+    cmp dl, 10
+    je .sh_nl_found
+    inc rcx
+    jmp .sh_nl_find
+.sh_nl_found:
+    cmp rcx, [rbp - SH_OFF]
+    jge .sh_nl_done
+    inc rcx
+    add rsi, rcx
+    sub [rbp - SH_LEN], rcx
+    sub [rbp - SH_OFF], rcx
+    jmp .sh_nl
+.sh_nl_done:
+    mov [rbp - SH_P], rsi
     CSTRING rdi, "    "
     call tb_write_cstr
-    pop rax
-    mov rdi, rax
-    add rdi, PyStrObject.data
-    add rdi, [rbp - SH_I]
-    mov rsi, [rax + PyStrObject.ob_size]
-    sub rsi, [rbp - SH_I]
-    mov qword [rbp - SH_LEN], 0
-    ; Trim the trailing newline; the caret line supplies its own.
-    test rsi, rsi
-    jle .no_text
-    cmp byte [rdi + rsi - 1], 10
-    jne .write_text
-    dec rsi
-.write_text:
-    mov [rbp - SH_LEN], rsi
-    call tb_write
+    mov rdi, [rbp - SH_P]
+    call tb_write_cstr
+    mov rax, [rbp - SH_P]
+    add rax, [rbp - SH_LEN]
+    cmp byte [rax], 10
+    je .sh_text_nl
     CSTRING rdi, `\n`
     call tb_write_cstr
-.no_text:
-
-    ; The caret, under the column.  The offset is one-based and the leading
-    ; whitespace has already been dropped, so both come off it.
-    cmp qword [rbp - SH_HASCOL], 0
-    je .done
+.sh_text_nl:
+    cmp qword [rbp - SH_OFF], 0
+    jl .sh_done
     CSTRING rdi, "    "
     call tb_write_cstr
-    mov rcx, [rbp - SH_COL]
-    dec rcx
-    sub rcx, [rbp - SH_I]
-    jns .pad
-    xor ecx, ecx
-.pad:
-    ; A caret past the end of the line is not a caret.  args[1][2] is whatever
-    ; the raiser put there -- a Python program may raise SyntaxError with any
-    ; offset it likes -- and the loop below writes one space per column.
-    cmp rcx, [rbp - SH_LEN]
-    jbe .pad_ok
-    mov rcx, [rbp - SH_LEN]
-.pad_ok:
-    mov [rbp - SH_I], rcx
-.pad_loop:
-    cmp qword [rbp - SH_I], 0
-    jle .caret
+.sh_pad:
+    dec qword [rbp - SH_OFF]
+    js .sh_carets
     CSTRING rdi, " "
     call tb_write_cstr
-    dec qword [rbp - SH_I]
-    jmp .pad_loop
-.caret:
-    CSTRING rdi, `^\n`
+    jmp .sh_pad
+.sh_carets:
+    cmp qword [rbp - SH_REP], 0
+    jle .sh_caret_end
+    CSTRING rdi, "^"
     call tb_write_cstr
-.done:
-    pop rbx
+    dec qword [rbp - SH_REP]
+    jmp .sh_carets
+.sh_caret_end:
+    CSTRING rdi, `\n`
+    call tb_write_cstr
+
+.sh_done:
+    ; The message line shows msg rather than str(exc).
+    mov rax, [rbp - SH_MSG]
+    mov qword [rbp - SH_MSG], 0
+    jmp .sh_out
+.sh_fail:
+.sh_none:
+    xor eax, eax
+.sh_out:
+    mov [rbp - SH_TMP], rax
+    mov rdi, [rbp - SH_MSG]
+    XDECREF_V rdi, rcx
+    mov rdi, [rbp - SH_FILE]
+    XDECREF_V rdi, rcx
+    mov rdi, [rbp - SH_TEXT]
+    XDECREF_V rdi, rcx
+    mov rax, [rbp - SH_TMP]
     leave
     ret
+
+;; sh_attr(rsi = attribute name C string) -> rax = that attribute of
+;; [rbp - SH_EXC], owned, or 0 with nothing pending.  A local subroutine on
+;; tb_syntax_header's frame, reached by `call` from it.
+sh_attr:
+    sub rsp, 8
+    mov rdi, rsi
+    call str_from_cstr_heap
+    mov [rbp - SH_TMP], rax
+    mov rdi, [rbp - SH_EXC]
+    mov rsi, rax
+    call obj_getattr_opt        ; err: dropped below
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - SH_TMP]
+    call obj_decref
+    add rsp, 8
+    pop rax
+    test rax, rax
+    jnz .sha_out
+    call tb_drop_pending
+    xor eax, eax
+.sha_out:
+    add rsp, 8
+    ret
+
+;; sh_attr_int(rsi = attribute name C string, edx = what a missing or None
+;; attribute means: 0 = failure, 1 = None is -1 and missing fails, 2 = both
+;; mean "use lineno", 3 = both are -1) -> rax = the value, edx = 0 on
+;; failure, else edx = 1 (or 2 for "use lineno").  An int the size of a C
+;; ssize_t; anything else fails, as PyLong_AsSsize_t does.
+sh_attr_int:
+    push rdx
+    call sh_attr
+    pop rdx
+    test rax, rax
+    jz .shi_missing
+    lea rcx, [rel none_singleton]
+    cmp rax, rcx
+    je .shi_none
+    V_IS_INT rax, rcx
+    jae .shi_imm
+    push rdx
+    push rax
+    mov rdi, rax
+    extern int_fits_i64
+    call int_fits_i64
+    pop rdi
+    pop rdx
+    test eax, eax
+    jz .shi_bad_obj
+    push rdi
+    sub rsp, 8
+    extern int_to_i64
+    call int_to_i64
+    add rsp, 8
+    pop rdi
+    push rax
+    sub rsp, 8
+    DECREF_V rdi, rcx
+    add rsp, 8
+    pop rax
+    mov edx, 1
+    ret
+.shi_imm:
+    V_TO_I64 rax
+    mov edx, 1
+    ret
+.shi_bad_obj:
+    sub rsp, 8
+    DECREF_V rdi, rcx
+    add rsp, 8
+    xor edx, edx
+    ret
+.shi_none:
+    ; None is a singleton: dropping the reference cannot free it.
+    DECREF_V rax, rcx
+    jmp .shi_absent
+.shi_missing:
+    cmp edx, 1
+    je .shi_fail
+.shi_absent:
+    test edx, edx
+    jz .shi_fail
+    cmp edx, 2
+    je .shi_lineno
+    mov rax, -1
+    mov edx, 1
+    ret
+.shi_lineno:
+    mov edx, 2
+    ret
+.shi_fail:
+    xor edx, edx
+    ret
 END_FUNC tb_syntax_header
+
+;; ============================================================================
+;; tb_write_obj_str(rdi = any object) -> nothing; writes str(it), or nothing
+;; if str() raises (the error is dropped).
+;; ============================================================================
+TWO_TMP   equ 8
+TWO_FRAME equ 16
+DEF_FUNC tb_write_obj_str, TWO_FRAME
+    call obj_str                ; err: dropped below
+    test rax, rax
+    jz .two_fail
+    mov [rbp - TWO_TMP], rax
+    mov rdi, rax
+    call tb_write_str
+    mov rdi, [rbp - TWO_TMP]
+    call obj_decref
+    leave
+    ret
+.two_fail:
+    call tb_drop_pending
+    leave
+    ret
+END_FUNC tb_write_obj_str
 
 
 ;; ============================================================================

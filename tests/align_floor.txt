@@ -372,7 +372,6 @@ task_wake_waiters
 tb_anchors
 tb_print_one
 tb_read_svarint
-tb_syntax_header
 tb_write_source
 time_module_create
 traceback_print_unraisable_msg

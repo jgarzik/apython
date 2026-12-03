@@ -99,3 +99,47 @@ class Plain(Exception):
 
 Plain.__module__ = "some.where"
 show("dotted __module__", Plain("x"))
+
+
+# A syntax error's header is read from its attributes (parse_syntax_error).
+# When lineno is not an int that parse fails and the error prints as any
+# other exception, str() and all; when it succeeds the message line is the
+# bare msg.  A filename of None is "<string>".
+e = SyntaxError("bad syntax")
+show("no lineno, no filename", e)
+e.lineno = 100
+show("lineno, no filename", e)
+e = SyntaxError("bad syntax")
+e.filename = "myfile.py"
+show("filename, no lineno", e)
+e.lineno = 100
+show("filename and lineno", e)
+e.msg = None
+show("msg is None", e)
+
+# print_error_text: the offset is 1-based, leading blanks come off the text
+# and the offset with them, a caret left of the text is not printed, and one
+# past the end is clipped to it.
+for offset in range(-5, 10):
+    for add in (0, 2):
+        text = " " * add + "text%d" % offset
+        show("offset %d, indent %d" % (offset, add),
+             SyntaxError("msg", ("file.py", 1, offset + add, text)))
+
+# end_offset sets how many carets, and an end on a later line runs the
+# carets to the end of this one.
+show("end_offset", SyntaxError("m", ("f.py", 3, 2, "abcdefgh\n", 3, 6)))
+show("end on a later line", SyntaxError("m", ("f.py", 3, 2, "abcdefgh\n", 4, 2)))
+show("end past the text", SyntaxError("m", ("f.py", 3, 2, "abc", 3, 40)))
+# A text with embedded newlines prints from the line the offset is on.
+show("embedded newlines", SyntaxError("m", ("f.py", 1, 7, "ab\ncd\nef\n")))
+show("tabs and form feeds", SyntaxError("m", ("f.py", 1, 4, "\t\f x = 1")))
+show("no text", SyntaxError("m", ("f.py", 1, 4, None)))
+show("offset None", SyntaxError("m", ("f.py", 1, None, "x = 1")))
+
+
+class SubSyntax(SyntaxError):
+    pass
+
+
+show("a subclass", SubSyntax("sub", ("f.py", 2, 1, "y\n")))

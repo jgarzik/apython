@@ -143,117 +143,82 @@ DEF_FUNC exc_repr, ER_FRAME
 END_FUNC exc_repr
 
 ;; ============================================================================
-;; exc_is_syntax(PyObject *exc) -> eax = 1 when it is a SyntaxError carrying a
-;; location: args == (msg, (filename, lineno, offset, text)).
-;; ============================================================================
-global exc_is_syntax
-DEF_FUNC exc_is_syntax, 8            ; 1 pushes, so rsp is 16-aligned
-    push rbx
-    mov rbx, rdi
-    lea rsi, [rel exc_SyntaxError_type]
-    call exc_isinstance     ; err: a static type is never refused
-    test eax, eax
-    jz .no
-    mov rax, [rbx + PyExceptionObject.exc_args]
-    test rax, rax
-    jz .no
-    cmp qword [rax + PyTupleObject.ob_size], 2
-    jne .no
-    mov rax, [rax + PyTupleObject.ob_item]
-    mov rax, [rax + 8]
-    V_TEST_PTR rax, rcx
-    ja .no
-    test rax, rax
-    jz .no
-    mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel tuple_type]
-    cmp rcx, rdx
-    jne .no
-    ; Four fields, or CPython's six with end_lineno and end_offset.
-    cmp qword [rax + PyTupleObject.ob_size], 4
-    jl .no
-    mov eax, 1
-    pop rbx
-    leave
-    ret
-.no:
-    xor eax, eax
-    pop rbx
-    leave
-    ret
-END_FUNC exc_is_syntax
-
-;; ============================================================================
-;; exc_syntax_str(PyObject *exc) -> PyStrObject*
+;; exc_syntax_str(PyObject *exc) -> PyStrObject* (owned), or 0 with an
+;; exception pending
+;; Fails: 0
 ;;
-;; "invalid syntax (f.py, line 1)" -- CPython's SyntaxError_str, which appends
-;; the basename of the filename and the line number to the message.  Each half
-;; is dropped when its field is not there, so `SyntaxError('m', (None, 1, 1,
-;; 't'))` renders as "m (line 1)" and one with neither is the bare message.
-;;
-;; This was the bare message, which is the form every tool that prints a caught
-;; SyntaxError itself shows.  The traceback block carries the location
-;; separately, so the difference was invisible in tracebacks and present
-;; everywhere else.
+;; CPython's SyntaxError_str: the message, then " (basename, line N)", each
+;; half present only when its field is.  The fields are the exception's
+;; ATTRIBUTES -- an assigned `e.filename = "f.py"` counts -- which exc_getattr
+;; answers from the instance dict first and the args tuple after.  The
+;; filename counts only when it is a str and is cut to its basename (possibly
+;; empty: "/" gives "m ()"); the line counts only when it is exactly an int,
+;; not a bool, and one too wide for a C long prints as -1 the way
+;; PyLong_AsLongAndOverflow leaves it.  With neither, it is str(msg), and a
+;; missing msg is None.
 ;; ============================================================================
-SS_MSG   equ 8              ; the str() of args[0], owned
-SS_LOC   equ 16             ; the location tuple, borrowed
-SS_DIG   equ 56             ; 32 bytes: the line number's digits, backwards
-SS_BUF   equ 584            ; 512 bytes of assembly space, at the bottom
-SS_FRAME equ 584            ; + 3 pushes = 608
+SS_EXC   equ 8
+SS_MSG   equ 16             ; str(msg), owned
+SS_FILE  equ 24             ; the filename attribute, owned, or 0
+SS_LINE  equ 32             ; the lineno attribute, owned, or 0
+SS_LNUM  equ 40             ; the line number, when SS_HAVEL
+SS_HAVEL equ 48
+SS_BASE  equ 56             ; the basename's first byte, or 0 for no filename
+SS_BLEN  equ 64
+SS_BUF   equ 72             ; the assembly buffer, ap_malloc'd
+SS_FRAME equ 80             ; + 0 pushes = 80, 16-aligned
+extern obj_getattr_opt
+extern ap_malloc
+extern ap_free
+extern none_singleton
 global exc_syntax_str
 DEF_FUNC exc_syntax_str, SS_FRAME
-    push rbx
-    push r12
-    push r13
-    mov rbx, rdi
+    mov [rbp - SS_EXC], rdi
+    mov qword [rbp - SS_MSG], 0
+    mov qword [rbp - SS_FILE], 0
+    mov qword [rbp - SS_LINE], 0
+    mov qword [rbp - SS_HAVEL], 0
+    mov qword [rbp - SS_BASE], 0
+    mov qword [rbp - SS_BLEN], 0
 
-    mov rax, [rdi + PyExceptionObject.exc_args]
-    mov rax, [rax + PyTupleObject.ob_item]
-    mov rdi, [rax]
-    call obj_str                ; err: 0 checked below
+    CSTRING rsi, "msg"
+    call ss_attr
     test rax, rax
-    jz .ss_out
+    jnz .ss_have_msg
+    lea rax, [rel none_singleton]   ; borrowed; str(None) is "None"
+    mov rdi, rax
+    call obj_str                ; err: 0 propagates
+    jmp .ss_msg_str
+.ss_have_msg:
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    call obj_str                ; err: 0 propagates once msg is released
+    add rsp, 8
+    pop rdi
+    push rax
+    sub rsp, 8
+    DECREF_V rdi, rcx
+    add rsp, 8
+    pop rax
+.ss_msg_str:
+    test rax, rax
+    jz .ss_fail
     mov [rbp - SS_MSG], rax
 
-    ; Only a located SyntaxError gets a suffix.
-    mov rdi, rbx
-    call exc_is_syntax
-    test eax, eax
-    jz .ss_bare
-    mov rax, [rbx + PyExceptionObject.exc_args]
-    mov rax, [rax + PyTupleObject.ob_item]
-    mov rax, [rax + 8]
-    mov [rbp - SS_LOC], rax
-
-    ; The message first, truncated to leave room for the suffix.
-    mov r13, [rbp - SS_MSG]
-    mov rdx, [r13 + PyStrObject.ob_size]
-    cmp rdx, 400
-    jle .ss_msg_len
-    mov edx, 400
-.ss_msg_len:
-    lea rdi, [rbp - SS_BUF]
-    lea rsi, [r13 + PyStrObject.data]
-    mov r12, rdi
-    add r12, rdx                        ; where the suffix will start
-    call ap_memcpy
-
-    ; " (basename", if there is a filename.  CPython prints the basename only.
-    mov rax, [rbp - SS_LOC]
-    mov rax, [rax + PyTupleObject.ob_item]
-    mov rax, [rax]
-    V_TEST_PTR rax, rcx
-    ja .ss_no_file
+    ; The basename: what follows the last '/' (CPython's my_basename).
+    mov rdi, [rbp - SS_EXC]
+    CSTRING rsi, "filename"
+    call ss_attr
+    mov [rbp - SS_FILE], rax
     test rax, rax
-    jz .ss_no_file
+    jz .ss_line
+    V_TEST_PTR rax, rcx
+    ja .ss_line
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel str_type]
     cmp rcx, rdx
-    jne .ss_no_file
-
-    mov word [r12], ' ('                ; ' ' then '(' -- NASM is little-endian
-    add r12, 2
+    jne .ss_line
     lea rsi, [rax + PyStrObject.data]
     mov rcx, [rax + PyStrObject.ob_size]
     add rcx, rsi                        ; one past the end
@@ -268,99 +233,159 @@ DEF_FUNC exc_syntax_str, SS_FRAME
     inc r8
     jmp .ss_base
 .ss_base_done:
-    sub rcx, rsi                        ; what is left of it is the basename
-    cmp rcx, 100
-    jle .ss_base_len
-    mov ecx, 100
-.ss_base_len:
-    mov rdx, rcx
-    mov rdi, r12
-    add r12, rdx
-    call ap_memcpy
-    mov r13d, 1                         ; the parenthesis is open
-    jmp .ss_line
+    mov [rbp - SS_BASE], rsi
+    sub rcx, rsi
+    mov [rbp - SS_BLEN], rcx
 
-.ss_no_file:
-    xor r13d, r13d
 .ss_line:
-    ; ", line N", or " (line N" when there was no filename to open with.
-    mov rax, [rbp - SS_LOC]
-    mov rax, [rax + PyTupleObject.ob_item]
-    mov rax, [rax + 8]
-    ; The line may be an immediate or a heap int: the exception's args are
-    ; whatever the caller put there, and past +-2^50 -- or under INT_STRESS,
-    ; past 8 -- an ordinary line number is boxed.
+    mov rdi, [rbp - SS_EXC]
+    CSTRING rsi, "lineno"
+    call ss_attr
+    mov [rbp - SS_LINE], rax
+    test rax, rax
+    jz .ss_assemble
     V_IS_INT rax, rcx
     jae .ss_line_imm
     V_TEST_PTR rax, rcx
-    ja .ss_close
-    test rax, rax
-    jz .ss_close
+    ja .ss_assemble
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel int_type]
-    cmp rcx, rdx
-    jne .ss_close
+    cmp rcx, rdx                        ; exactly int: a bool is not a line
+    jne .ss_assemble
     mov rdi, rax
+    extern int_fits_i64
+    call int_fits_i64
+    mov qword [rbp - SS_LNUM], -1
+    test eax, eax
+    jz .ss_line_have
+    mov rdi, [rbp - SS_LINE]
     call int_to_i64
+    mov [rbp - SS_LNUM], rax
     jmp .ss_line_have
 .ss_line_imm:
     V_TO_I64 rax
+    mov [rbp - SS_LNUM], rax
 .ss_line_have:
-    test r13d, r13d
-    jnz .ss_line_sep
-    mov word [r12], ' ('
-    add r12, 2
-    mov r13d, 1
-    jmp .ss_line_word
-.ss_line_sep:
-    mov word [r12], ', '                ; ',' then ' '
-    add r12, 2
-.ss_line_word:
-    mov dword [r12], 'line'
-    mov byte [r12 + 4], ' '
-    add r12, 5
+    mov qword [rbp - SS_HAVEL], 1
 
-    ; The digits, least significant first into a scratch and then reversed.
-    xor r8d, r8d
-.ss_digit:
-    xor edx, edx
-    mov ecx, 10
-    div rcx                             ; rax = rax/10, rdx = the digit
-    add dl, '0'
-    mov [rbp - SS_DIG + r8], dl
-    inc r8
+.ss_assemble:
+    cmp qword [rbp - SS_BASE], 0
+    jne .ss_suffix
+    cmp qword [rbp - SS_HAVEL], 0
+    je .ss_bare
+.ss_suffix:
+    ; msg, " (" + basename, ", line " or " (line " + digits, ")".
+    mov rax, [rbp - SS_MSG]
+    mov rdi, [rax + PyStrObject.ob_size]
+    add rdi, [rbp - SS_BLEN]
+    add rdi, 48
+    call ap_malloc
     test rax, rax
-    jnz .ss_digit
-.ss_emit:
-    dec r8
-    mov dl, [rbp - SS_DIG + r8]
-    mov [r12], dl
-    inc r12
-    test r8, r8
-    jnz .ss_emit
-
+    jz .ss_bare                         ; no room: the bare message
+    mov [rbp - SS_BUF], rax
+    mov rcx, [rbp - SS_MSG]
+    mov rdi, rax
+    lea rsi, [rcx + PyStrObject.data]
+    mov rdx, [rcx + PyStrObject.ob_size]
+    push rdi
+    push rdx
+    call ap_memcpy
+    pop rdx
+    pop rdi
+    add rdi, rdx                        ; where the suffix starts
+    mov word [rdi], ' ('                ; ' ' then '(' -- little-endian
+    add rdi, 2
+    cmp qword [rbp - SS_BASE], 0
+    je .ss_only_line
+    mov rsi, [rbp - SS_BASE]
+    mov rdx, [rbp - SS_BLEN]
+    push rdi
+    push rdx
+    call ap_memcpy
+    pop rdx
+    pop rdi
+    add rdi, rdx
+    cmp qword [rbp - SS_HAVEL], 0
+    je .ss_close
+    mov word [rdi], ', '
+    add rdi, 2
+.ss_only_line:
+    mov dword [rdi], 'line'
+    mov byte [rdi + 4], ' '
+    add rdi, 5
+    mov byte [rdi], 0
+    mov rsi, [rbp - SS_LNUM]
+    extern msg_append_i64
+    call msg_append_i64                 ; -> rax = the NUL it wrote
+    mov rdi, rax
 .ss_close:
-    test r13d, r13d
-    jz .ss_finish
-    mov byte [r12], ')'
-    inc r12
-.ss_finish:
-    lea rdi, [rbp - SS_BUF]
-    mov rsi, r12
+    mov byte [rdi], ')'
+    inc rdi
+    mov rsi, rdi
+    mov rdi, [rbp - SS_BUF]
     sub rsi, rdi                        ; the length written
     call str_new_heap
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - SS_BUF]
+    call ap_free
+    add rsp, 8
+    pop rax
     test rax, rax
-    jz .ss_bare
+    jz .ss_fail
     mov rdi, [rbp - SS_MSG]
     mov [rbp - SS_MSG], rax
     call obj_decref
 .ss_bare:
     mov rax, [rbp - SS_MSG]
+    mov qword [rbp - SS_MSG], 0
+    jmp .ss_out
+.ss_fail:
+    xor eax, eax
 .ss_out:
-    pop r13
-    pop r12
-    pop rbx
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - SS_MSG]
+    test rdi, rdi
+    jz .ss_no_msg
+    call obj_decref
+.ss_no_msg:
+    mov rdi, [rbp - SS_FILE]
+    XDECREF_V rdi, rcx
+    mov rdi, [rbp - SS_LINE]
+    XDECREF_V rdi, rcx
+    add rsp, 8
+    pop rax
     leave
+    ret
+
+;; ss_attr(rdi = the exception, rsi = attribute name C string) -> rax = the
+;; attribute, owned, or 0 when it is absent or reading it raised (the error
+;; is dropped: a field that cannot be read is a field that is not there).
+;; A local subroutine reached by `call` from exc_syntax_str's frame.
+ss_attr:
+    push rdi
+    mov rdi, rsi
+    call str_from_cstr
+    pop rdi
+    push rax                            ; the name, owned
+    mov rsi, rax
+    call obj_getattr_opt        ; err: dropped below
+    pop rdi
+    push rax
+    call obj_decref
+    pop rax
+    test rax, rax
+    jnz .sa_out
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .sa_out
+    mov qword [gs:ThreadState.current_exception], 0
+    sub rsp, 8
+    call obj_decref
+    add rsp, 8
+    xor eax, eax
+.sa_out:
     ret
 END_FUNC exc_syntax_str
 
@@ -419,26 +444,24 @@ DEF_FUNC exc_str, ES_FRAME
     mov rax, [rbx + PyExceptionObject.exc_args]
     mov rcx, [rax + PyTupleObject.ob_size]
 
-    ; A syntax error's args are (msg, (filename, lineno, offset, text)), and
-    ; str() renders the pair the way CPython does rather than showing the
-    ; tuple: "msg (filename, line N)".
-    cmp rcx, 2
-    jne .es_not_syntax
+    ; A SyntaxError has its own str(): the msg attribute plus the filename
+    ; and line attributes, whatever its args were (SyntaxError_str).
     mov rdi, rbx
-    call exc_is_syntax
+    lea rsi, [rel exc_SyntaxError_type]
+    call exc_isinstance         ; err: a static type is never refused
     test eax, eax
     jz .es_not_syntax
     mov rdi, rbx
-    call exc_syntax_str
+    call exc_syntax_str          ; err: 0 with the error pending, to .es_raised
     test rax, rax
-    jz .es_not_syntax
+    jz .es_raised
     pop rbx
     leave
     ret
 .es_not_syntax:
-    ; exc_is_syntax is a call, so the args pointer and the count it left in rax
-    ; and rcx are gone; both have to come back before the ordinary paths use
-    ; them.
+    ; exc_isinstance is a call, so the args pointer and the count it left in
+    ; rax and rcx are gone; both have to come back before the ordinary paths
+    ; use them.
     mov rax, [rbx + PyExceptionObject.exc_args]
     mov rcx, [rax + PyTupleObject.ob_size]
 
