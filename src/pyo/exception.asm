@@ -921,10 +921,18 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
 .found_in_type:
     ; A plain function found on the class is a method and has to be bound;
     ; returning it raw made exc.method() call it with no self.  Descriptors
-    ; are returned as they are, for LOAD_ATTR to unwrap.
+    ; are returned as they are, for LOAD_ATTR to unwrap -- except a getset
+    ; descriptor, which nothing downstream calls: a Python mixin base hands
+    ; its __dict__ and __weakref__ getsets down to the exception class, and
+    ; `self.__dict__` came back as the descriptor object.  (The exception
+    ; types' own getsets, whose getter is exc_getattr, were skipped by the
+    ; walk above and never get here.)
     V_TEST_PTR rax, rdx
     ja .fit_raw
     mov rcx, [rax + PyObject.ob_type]
+    lea rdx, [rel getset_descr_type]
+    cmp rcx, rdx
+    je .fit_getset
     extern func_type
     lea rdx, [rel func_type]
     cmp rcx, rdx
@@ -933,6 +941,25 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     jnz .fit_bind
 .fit_raw:
     ; Already owned from dict_get_mro
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.fit_getset:
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    mov rsi, rbx
+    extern getset_descr_get
+    call getset_descr_get       ; err: 0 with the exception pending, passed on
+    mov rbx, rax
+    add rsp, 8
+    pop rdi
+    call obj_decref             ; drop owned descriptor from dict_get_mro
+    mov rax, rbx
     pop r14
     pop r13
     pop r12

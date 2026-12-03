@@ -333,6 +333,7 @@ test_exception_group_new
 test_exception_group_notes
 test_exception_group_parity
 test_exception_group_setattr
+test_exception_mixin_dict
 test_exceptiongroup_split
 test_exception_group_subclass
 test_exception_init
