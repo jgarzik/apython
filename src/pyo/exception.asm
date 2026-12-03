@@ -407,6 +407,10 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     push r14
 
     mov [rbp - EGW_ORIGIN], rdx ; save origin-out ptr for .found_in_dict
+    test rdx, rdx
+    jz .egw_no_origin
+    mov qword [rdx], 0
+.egw_no_origin:
     mov rbx, rdi            ; exc
     mov r12, rsi            ; name str
     mov rax, [rbx + PyObject.ob_type]
@@ -698,20 +702,9 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     leave
     ret
 .not_syntax_attr:
-
-    ; Instance dict takes precedence over class attributes.
-    mov rdi, [rbx + PyExceptionObject.exc_dict]
-    test rdi, rdi
-    jz .eg_type_start
-    mov rsi, r12
-    call dict_get
-    ERR_PENDING .eg_really_not_found
-    test rax, rax
-    jnz .found_in_dict
-.eg_type_start:
-
-    ; Then walk the full MRO so methods/attributes on base exception classes
-    ; are found as well.
+    ; Walk the full MRO first (matching PyObject_GenericGetAttr): data
+    ; descriptors win immediately; non-data class attrs yield to exc_dict;
+    ; class mutations during an exc_dict probe cannot alter what MRO saw.
     mov r13, [rbx + PyObject.ob_type]   ; origin
     mov r14, r13                        ; walker
 .eg_type_walk:
@@ -728,20 +721,59 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     ; (whose gs_get == exc_getattr) so they fall through to .not_found
     ; defaults instead of recursing or leaking the descriptor object.
     V_TEST_PTR rax, rdx
-    ja .found_in_type
+    ja .eg_type_found
     mov rcx, [rax + PyObject.ob_type]
     extern getset_descr_type
     lea r8, [rel getset_descr_type]
     cmp rcx, r8
-    jne .found_in_type
+    jne .eg_type_found
     lea r8, [rel exc_getattr]
     cmp [rax + PyGetSetDescrObject.gs_get], r8
-    jne .found_in_type
+    jne .eg_type_found
     mov rdi, rax
     call obj_decref
 .eg_type_next:
     MRO_NEXT r14, r13
     jmp .eg_type_walk
+
+.eg_type_found:
+    mov r13, rax
+    V_TEST_PTR r13, rdx
+    ja .eg_try_dict_over_type
+    ; exc_setattr stores __slots__ names in exc_dict, so a member_descr_type
+    ; must consult exc_dict rather than returning the raw descriptor object.
+    mov rcx, [r13 + PyObject.ob_type]
+    extern member_descr_type
+    lea r8, [rel member_descr_type]
+    cmp rcx, r8
+    je .eg_try_dict_over_type
+    mov rdi, r13
+    extern attr_is_data_descr
+    call attr_is_data_descr
+    test eax, eax
+    mov rax, r13
+    jnz .found_in_type
+.eg_try_dict_over_type:
+    mov rdi, [rbx + PyExceptionObject.exc_dict]
+    test rdi, rdi
+    jz .eg_use_type
+    mov rsi, r12
+    call dict_get
+    ERR_PENDING .eg_drop_r13_miss
+    test rax, rax
+    jz .eg_use_type
+    mov r14, rax
+    mov rdi, r13
+    DECREF_V rdi, rcx
+    mov rax, r14
+    jmp .found_in_dict
+.eg_drop_r13_miss:
+    mov rdi, r13
+    DECREF_V rdi, rcx
+    jmp .eg_really_not_found
+.eg_use_type:
+    mov rax, r13
+    jmp .found_in_type
 
 .check_exc_dict:
     ; Check exc_dict for custom instance attributes
@@ -784,7 +816,7 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     call ap_strcmp
     test eax, eax
     jz .eg_import_msg
-    jmp .eg_really_not_found
+    jmp .eg_miss
 
 .eg_import_msg:
     ; ImportError.msg, a C member in CPython: args[0] when there is exactly
@@ -794,7 +826,7 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     lea rsi, [rel exc_ImportError_type]
     call exc_isinstance         ; err: a static type is never refused
     test eax, eax
-    jz .eg_really_not_found
+    jz .eg_miss
     mov rax, [rbx + PyExceptionObject.exc_args]
     test rax, rax
     jz .return_none
@@ -828,7 +860,7 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     call exc_isinstance         ; err: a static type is never refused
     test eax, eax
     jnz .return_none
-    jmp .eg_really_not_found
+    jmp .eg_miss
 
 .eg_attr_default:
     mov rdi, rbx
@@ -836,6 +868,18 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     call exc_isinstance         ; err: a static type is never refused
     test eax, eax
     jnz .return_none
+
+.eg_miss:
+    mov rdi, rbx
+    mov rsi, r12
+    extern obj_generic_attr
+    call obj_generic_attr
+    test rax, rax
+    jnz .found_in_dict
+    mov rcx, [rbp - EGW_ORIGIN]
+    test rcx, rcx
+    jz .eg_really_not_found
+    mov qword [rcx], -1         ; exhaustive miss: do not re-walk MRO
 
 .eg_really_not_found:
     RET_NULL

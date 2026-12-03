@@ -79,7 +79,9 @@ IGA_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
 ;; instance_getattr_where(rdi = self, rsi = name, rdx = int64_t *from_inst_dict,
 ;;                        ecx = 1 to accept a method UNBOUND)
 ;;   -> rax = Value, and *rdx = 1 when the answer came out of the INSTANCE
-;;      dict, or 2 when it is a function the caller asked for unbound
+;;      dict, 2 when it is a function the caller asked for unbound, or -1 on
+;;      an exhaustive miss (MRO, inst_dict, generic, __getattr__, base slot all
+;;      consulted) so callers must not re-walk the MRO.
 ;;
 ;; The unbound form exists so that `c.m()` does not build a bound method for
 ;; op_load_attr to take apart two instructions later: method_new is a gc_alloc,
@@ -706,11 +708,11 @@ END_FUNC inst_dict_get
 ;;                          int64_t *from_inst_dict_or_null,
 ;;                          ecx = 1 to accept a method UNBOUND) -> Value
 ;; Look up an attribute on an instance, without the __getattribute__ hook.
-;; 1. Check self->inst_dict — return raw value
-;; 2. If not found, check type->tp_dict (walk tp_base chain)
+;; 1. Check type->tp_dict (walk MRO via type_lookup_cached)
+;; 2. If data descriptor, use it; else check self->inst_dict
 ;; 3. If found in type dict and callable, create bound method
 ;; 4. If found, INCREF and return
-;; 5. If not found, __getattr__, then AttributeError
+;; 5. If not found, generic attrs, __getattr__, base tp_getattr, then miss (-1)
 ;;
 ;; rdi = instance, rsi = name (PyStrObject*)
 ;; Returns: owned reference to attribute value, or NULL.  NULL with nothing
@@ -749,24 +751,11 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     mov qword [rdx], 0
 .ig_no_where:
 
-    ; A DATA descriptor outranks the instance dict and a non-data one does
-    ; not, so the correct order is MRO first -- and the fast order is instance
-    ; dict first, which is what an ordinary `self.x` wants.  The flag says
-    ; which classes actually need the slow order.  Almost none do.
-    mov rax, [rbx + PyObject.ob_type]
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_MRO_HAS_DATA_DESCR
-    jz .inst_dict_first
+    ; Always consult the MRO before the instance dict, matching CPython's
+    ; PyObject_GenericGetAttr: data descriptors win immediately, non-data
+    ; descriptors / class attributes yield to the instance dict, and class
+    ; mutations during an instance-dict probe cannot change what MRO saw.
     mov qword [rbp - IG_DESCR1], 1
-    jmp .check_type_dict
-.inst_dict_first:
-
-    ; Check self's instance dict first; a type may have none at all.
-    mov rdi, rbx
-    mov rsi, r12
-    call inst_dict_get
-    ERR_DICT_GET .getattr_unwind
-    test rax, rax
-    jnz .found_inst
 
 .check_type_dict:
 
@@ -1190,6 +1179,11 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     ret
 
 .no_base_getattr:
+    mov rcx, [rbp - IG_WHERE]
+    test rcx, rcx
+    jz .no_base_nowhere
+    mov qword [rcx], -1         ; exhaustive miss: do not re-walk MRO
+.no_base_nowhere:
     RET_NULL
     IG_RELEASE_HELD
     pop r13

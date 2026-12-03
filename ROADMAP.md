@@ -190,9 +190,6 @@ rows are owed.  Ratios are apython speed over CPython's.
 
 ## Open defects
 
-- **Attribute lookup is instance-dict-first unless the MRO holds a data
-  descriptor.**  Observable only when user code mutates the class during the
-  lookup.
 - **`cmath`** fails two of CPython's `test_specific_values` checks (a signed
   zero and a nan); it is libm's, not CPython's own.
 

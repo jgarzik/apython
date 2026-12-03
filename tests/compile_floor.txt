@@ -52,6 +52,7 @@ test_async_with_inherited
 test_async_with_lookup_raises
 test_async_with
 test_attr_cache_type_reuse
+test_attr_mro_first
 test_attr_value_immediates
 test_audioop
 test_awaitable
