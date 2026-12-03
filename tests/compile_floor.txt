@@ -345,6 +345,7 @@ test_exception_traceback_api
 test_except_star_edges
 test_except_star_nested
 test_except_star
+test_exc_name_attrs
 test_exc_named_attrs_refcount
 test_exc_state_frame
 test_exec_builtins_value

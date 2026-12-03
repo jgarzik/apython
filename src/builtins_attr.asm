@@ -161,10 +161,13 @@ DEF_FUNC builtin_getattr, 32
     call type_is_subtype           ; a subclass of AttributeError counts too
     test eax, eax
     jz .getattr_propagate
-    ; With no default to fall back on, CPython re-raises what was raised --
-    ; __getattr__'s own message, not a manufactured one -- so leave it pending.
+    ; With no default to fall back on, keep __getattr__'s own AttributeError
+    ; and stamp .name/.obj onto it via set_attribute_error when unset.
     cmp r12, 3
-    jne .getattr_propagate
+    je .getattr_swallow_default
+    mov qword [gs:ThreadState.attr_error_pending], 1
+    jmp .getattr_raise
+.getattr_swallow_default:
     ; Clear it before releasing, so a dealloc that re-enters cannot see a
     ; pointer that is about to go away.
     CLEAR_ATTR_ERROR_PENDING

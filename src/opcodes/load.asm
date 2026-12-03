@@ -1690,10 +1690,12 @@ END_FUNC op_load_fast_check
 ULR_BUF   equ 264
 ULR_FREE  equ 272           ; is this slot a free variable?
 ULR_SLOT  equ 280
+ULR_NAME  equ 288           ; PyStrObject* name (for NameError.name), or 0
 ULR_FRAME equ 288           ; + 0 pushes = 288
 DEF_FUNC unbound_local_raise, ULR_FRAME
     mov [rbp - ULR_SLOT], rdi
     mov qword [rbp - ULR_FREE], 0
+    mov qword [rbp - ULR_NAME], 0
 
     ; CO_FAST_FREE in co_localspluskinds is what separates the two forms.
     mov rax, [r12 + PyFrame.code]
@@ -1738,6 +1740,7 @@ DEF_FUNC unbound_local_raise, ULR_FRAME
     ja .ulr_no_name
     test rax, rax
     jz .ulr_no_name
+    mov [rbp - ULR_NAME], rax
     lea rsi, [rax + PyStrObject.data]
     jmp .ulr_have_name
 .ulr_no_name:
@@ -1755,13 +1758,15 @@ DEF_FUNC unbound_local_raise, ULR_FRAME
     extern exc_UnboundLocalError_type
     extern exc_NameError_type
     lea rdi, [rel exc_UnboundLocalError_type]
+    xor edx, edx
     cmp qword [rbp - ULR_FREE], 0
     je .ulr_raise
     lea rdi, [rel exc_NameError_type]
+    mov rdx, [rbp - ULR_NAME]
 .ulr_raise:
     lea rsi, [rbp - ULR_BUF]
-    extern raise_exception
-    call raise_exception
+    extern exc_raise_name_error
+    call exc_raise_name_error
     ud2
 END_FUNC unbound_local_raise
 
@@ -2396,20 +2401,13 @@ END_FUNC op_load_super_attr
 ;; rdi = name string object
 ;; Does not return.
 ;; ============================================================================
-; The copy below is BOUNDED, and was not: a name long enough to fill the
-; buffer wrote straight past the frame.  `if True: ` + `a` * 256 is a valid
-; statement and its NameError carries a 256-character name, which overflowed a
-; 256-byte buffer by the prefix, the suffix and the NUL -- and the crash landed
-; in eval_return's DECREF of a frame field holding the bytes "efined".
-; test_traceback's test_traceback_very_long_line is where it showed.
-; 200 is CPython's own bound, not a buffer size: NAME_ERROR_MSG is
-; "name '%.200s' is not defined", so a longer name is truncated there too and
-; the messages match exactly.
+; Bounded copy (200 chars, matching CPython's NAME_ERROR_MSG "%.200s").
 RNND_BUF     equ 512
+RNND_NAME    equ 520
 RNND_MAXNAME equ 200
-RNND_FRAME   equ RNND_BUF
+RNND_FRAME   equ 528
 DEF_FUNC raise_name_not_defined, RNND_FRAME
-    ; Build "name 'X' is not defined" in stack buffer
+    mov [rbp - RNND_NAME], rdi
     lea rcx, [rbp - RNND_BUF]
     lea rsi, [rdi + PyStrObject.data]   ; name C-string
 
@@ -2444,7 +2442,8 @@ DEF_FUNC raise_name_not_defined, RNND_FRAME
     extern exc_NameError_type
     lea rdi, [rel exc_NameError_type]
     lea rsi, [rbp - RNND_BUF]
-    call raise_exception
+    mov rdx, [rbp - RNND_NAME]
+    call exc_raise_name_error
 END_FUNC raise_name_not_defined
 
 ;; ============================================================================

@@ -22,6 +22,9 @@
 extern dict_get_mro
 extern dict_get
 extern dict_set
+extern set_exception
+extern type_is_subtype
+extern rbt_append_cstr
 extern exc_repr
 extern exc_str
 extern traceback_type
@@ -1568,10 +1571,11 @@ END_FUNC type_is_exc_subclass
 ETC_EXC   equ 8
 ETC_ARGS  equ 16
 ETC_NARGS equ 24
-ETC_KWFAM equ 32            ; 0 none, 1 AttributeError, 2 ImportError
+ETC_KWFAM equ 32            ; 0 none, 1 AttributeError, 2 ImportError, 3 NameError
 ETC_KW1   equ 40            ; the 'name' keyword's value, or 0
 ETC_KW2   equ 48            ; 'obj' for AttributeError, 'path' for ImportError
-ETC_FRAME equ 48            ; + 2 pushes = 64, 16-byte aligned
+ETC_KW3   equ 56            ; 'name_from' for ImportError
+ETC_FRAME equ 64            ; + 2 pushes = 80, 16-byte aligned
 ;; ============================================================================
 ;; exc_method_init(args, nargs) -> None -- BaseException.__init__
 ;;
@@ -2303,6 +2307,7 @@ DEF_FUNC exc_type_call, ETC_FRAME
     mov [rbp - ETC_NARGS], rdx
     mov qword [rbp - ETC_KW1], 0
     mov qword [rbp - ETC_KW2], 0
+    mov qword [rbp - ETC_KW3], 0
     ; The family is read again at .done, and the user-__init__ path below
     ; reaches it without going through exc_kw_family.
     mov qword [rbp - ETC_KWFAM], 0
@@ -2340,6 +2345,7 @@ DEF_FUNC exc_type_call, ETC_FRAME
 .etc_no_user_init:
 
     mov rdi, rbx
+    extern exc_kw_family
     call exc_kw_family
     mov [rbp - ETC_KWFAM], rax
 
@@ -2385,22 +2391,34 @@ DEF_FUNC exc_type_call, ETC_FRAME
     jz .etc_kw_name
     mov r8, [rsp + 16]
     lea rdi, [r8 + PyStrObject.data]
+    cmp qword [rbp - ETC_KWFAM], 3
+    je .etc_kw_bad              ; NameError accepts only 'name'
     cmp qword [rbp - ETC_KWFAM], 1
     je .etc_kw_cmp_obj
     CSTRING rsi, "path"
-    jmp .etc_kw_cmp2
-.etc_kw_cmp_obj:
-    CSTRING rsi, "obj"
-.etc_kw_cmp2:
     call ap_strcmp
     test eax, eax
     jz .etc_kw_second
+    mov r8, [rsp + 16]
+    lea rdi, [r8 + PyStrObject.data]
+    CSTRING rsi, "name_from"
+    call ap_strcmp
+    test eax, eax
+    jz .etc_kw_third
+    jmp .etc_kw_bad
+.etc_kw_cmp_obj:
+    CSTRING rsi, "obj"
+    call ap_strcmp
+    test eax, eax
+    jz .etc_kw_second
+.etc_kw_bad:
     add rsp, 8
     pop r9
     pop r8
     pop rdx
     lea rdi, [r8 + PyStrObject.data]
     mov rsi, [rbx + PyTypeObject.tp_name]
+    extern exc_set_bad_keyword
     call exc_set_bad_keyword
     jmp .etc_fail
 .etc_kw_name:
@@ -2416,6 +2434,13 @@ DEF_FUNC exc_type_call, ETC_FRAME
     pop r8
     pop rdx
     mov [rbp - ETC_KW2], r9
+    jmp .etc_kw_next
+.etc_kw_third:
+    add rsp, 8
+    pop r9
+    pop r8
+    pop rdx
+    mov [rbp - ETC_KW3], r9
 .etc_kw_next:
     inc rdx
     jmp .etc_kw_loop
@@ -2525,14 +2550,14 @@ DEF_FUNC exc_type_call, ETC_FRAME
     mov [rdi + PyExceptionObject.exc_args], r12
 
 .done:
-    ; The two named attributes, defaulting to None -- CPython reports None
-    ; there, not AttributeError, when they were not given.
     cmp qword [rbp - ETC_KWFAM], 0
     je .etc_finish
     mov rdi, [rbp - ETC_EXC]
     mov rsi, [rbp - ETC_KWFAM]
     mov rdx, [rbp - ETC_KW1]
     mov rcx, [rbp - ETC_KW2]
+    mov r8, [rbp - ETC_KW3]
+    extern exc_store_named
     call exc_store_named
 .etc_finish:
     mov rax, [rbp - ETC_EXC]
@@ -2541,218 +2566,6 @@ DEF_FUNC exc_type_call, ETC_FRAME
     leave
     ret
 END_FUNC exc_type_call
-
-;; exc_kw_family(rdi = the type) -> rax = 0 none, 1 AttributeError,
-;;                                       2 ImportError
-DEF_FUNC_LOCAL exc_kw_family, 8            ; 1 pushes, so rsp is 16-aligned
-    push rbx
-    mov rbx, rdi
-    lea rsi, [rel exc_AttributeError_type]
-    extern type_is_subtype
-    call type_is_subtype
-    test eax, eax
-    jnz .ekf_attr
-    mov rdi, rbx
-    lea rsi, [rel exc_ImportError_type]
-    call type_is_subtype
-    test eax, eax
-    jnz .ekf_import
-    xor eax, eax
-    pop rbx
-    leave
-    ret
-.ekf_attr:
-    mov eax, 1
-    pop rbx
-    leave
-    ret
-.ekf_import:
-    mov eax, 2
-    pop rbx
-    leave
-    ret
-END_FUNC exc_kw_family
-
-;; exc_set_bad_keyword(rdi = the keyword's name as a C string, or 0 when the
-;;                      type takes none at all; rsi = the type's name)
-;;   -> rax = 0, always, with the TypeError pending
-;; CPython's two wordings:
-;;   'foo' is an invalid keyword argument for AttributeError()
-;;   ValueError() takes no keyword arguments
-ERB_NAME  equ 8
-ERB_TYPE  equ 16
-ERB_BUF   equ 192
-ERB_FRAME equ 192           ; + 0 pushes = 192, 16-aligned
-DEF_FUNC exc_set_bad_keyword, ERB_FRAME
-    mov [rbp - ERB_NAME], rdi
-    mov [rbp - ERB_TYPE], rsi
-    lea rdi, [rbp - ERB_BUF]
-    cmp qword [rbp - ERB_NAME], 0
-    je .erb_none_taken
-    CSTRING rsi, "'"
-    extern rbt_append_cstr
-    call rbt_append_cstr
-    mov rdi, rax
-    mov rsi, [rbp - ERB_NAME]
-    call rbt_append_cstr
-    mov rdi, rax
-    CSTRING rsi, "' is an invalid keyword argument for "
-    call rbt_append_cstr
-    mov rdi, rax
-    mov rsi, [rbp - ERB_TYPE]
-    call rbt_append_cstr
-    mov rdi, rax
-    CSTRING rsi, "()"
-    call rbt_append_cstr
-    jmp .erb_raise
-.erb_none_taken:
-    mov rsi, [rbp - ERB_TYPE]
-    extern rbt_append_cstr
-    call rbt_append_cstr
-    mov rdi, rax
-    CSTRING rsi, "() takes no keyword arguments"
-    call rbt_append_cstr
-.erb_raise:
-    lea rdi, [rel exc_TypeError_type]
-    lea rsi, [rbp - ERB_BUF]
-    extern set_exception
-    call set_exception
-    leave
-    ret
-END_FUNC exc_set_bad_keyword
-
-;; exc_store_named(rdi = the exception, rsi = the family,
-;;                 rdx = the 'name' Value or 0, rcx = the second one or 0) -> void
-ESN_EXC   equ 8
-ESN_FAM   equ 16
-ESN_V1    equ 24
-ESN_V2    equ 32
-ESN_FRAME equ 48            ; + 0 pushes = 48
-DEF_FUNC_LOCAL exc_store_named, ESN_FRAME
-    mov [rbp - ESN_EXC], rdi
-    mov [rbp - ESN_FAM], rsi
-    mov [rbp - ESN_V1], rdx
-    mov [rbp - ESN_V2], rcx
-
-    CSTRING rdi, "name"
-    call str_from_cstr_heap
-    push rax
-    sub rsp, 8
-    mov rdi, [rbp - ESN_EXC]
-    mov rsi, [rsp + 8]
-    mov rdx, [rbp - ESN_V1]
-    test rdx, rdx
-    jnz .esn_have1
-    lea rdx, [rel none_singleton]
-.esn_have1:
-    ; No INCREF here.  exc_setattr's generic path is dict_set, which takes its
-    ; own reference -- so an INCREF on top of it left the value with one
-    ; reference too many, and every ImportError(name=n, path=p) and
-    ; AttributeError(name=n, obj=o) leaked both values.  Invisible for years
-    ; because almost every call passes string CONSTANTS out of co_consts,
-    ; which outlive the exception anyway, and because the defaults are the
-    ; None singleton.
-    xor ecx, ecx
-    call exc_setattr            ; err: `name` is no field name
-    add rsp, 8
-    pop rdi
-    call obj_decref
-
-    cmp qword [rbp - ESN_FAM], 1
-    je .esn_second_obj
-    CSTRING rdi, "path"
-    jmp .esn_second
-.esn_second_obj:
-    CSTRING rdi, "obj"
-.esn_second:
-    call str_from_cstr_heap
-    push rax
-    sub rsp, 8
-    mov rdi, [rbp - ESN_EXC]
-    mov rsi, [rsp + 8]
-    mov rdx, [rbp - ESN_V2]
-    test rdx, rdx
-    jnz .esn_have2
-    lea rdx, [rel none_singleton]
-.esn_have2:
-    xor ecx, ecx                ; borrowed, as above
-    call exc_setattr            ; err: nor is `path` or `obj`
-    add rsp, 8
-    pop rdi
-    call obj_decref
-    leave
-    ret
-END_FUNC exc_store_named
-
-;; ============================================================================
-;; exc_set_import(rdi = the type, rsi = message C string,
-;;                rdx = the `name` Value or 0, rcx = the `path` Value or 0,
-;;                r8 = 1 to release rdx and rcx afterwards, 0 to borrow them)
-;;     -> rax = 0, always, with the exception pending
-;; exc_raise_import, below, is the same and then unwinds: for a handler.
-;;
-;; The import machinery's own ImportErrors, with the two named attributes
-;; CPython's carry.  exc_from_cstr cannot do this for the family in general:
-;; it is on the path of every internally raised exception, StopIteration from
-;; call_iternext included, and a type_is_subtype plus two dict_sets there
-;; would be paid by every `for` loop that ends.  So the import sites ask for
-;; it and nothing else does.
-;;
-;; exc_store_named substitutes None for a 0 and hands the value to
-;; exc_setattr, whose generic path is dict_set -- and dict_set takes its own
-;; reference.  So the two values arrive here BORROWED: storing one does not
-;; consume the caller's reference.
-;;
-;; r8 = 1 releases them after they have been stored, which is what a caller
-;; that built the name string only for this needs -- it cannot release it
-;; itself, because this does not return.
-;; ============================================================================
-ERI_NAME  equ 8
-ERI_PATH  equ 16
-ERI_OWN   equ 24
-ERI_FRAME equ 32                ; + 0 pushes = 32, 16-aligned
-DEF_FUNC exc_set_import, ERI_FRAME
-    mov [rbp - ERI_NAME], rdx
-    mov [rbp - ERI_PATH], rcx
-    mov [rbp - ERI_OWN], r8
-    call exc_from_cstr
-    test rax, rax
-    jz .eri_oom
-    mov rdi, rax
-    push rax
-    sub rsp, 8
-    mov esi, 2                  ; the ImportError family: name and path
-    mov rdx, [rbp - ERI_NAME]
-    mov rcx, [rbp - ERI_PATH]
-    call exc_store_named
-    add rsp, 8
-    pop rdi
-    cmp qword [rbp - ERI_OWN], 0
-    je .eri_raise
-    push rdi
-    sub rsp, 8
-    mov rdi, [rbp - ERI_NAME]
-    test rdi, rdi
-    jz .eri_drop_path
-    call obj_decref
-.eri_drop_path:
-    mov rdi, [rbp - ERI_PATH]
-    test rdi, rdi
-    jz .eri_dropped
-    call obj_decref
-.eri_dropped:
-    add rsp, 8
-    pop rdi
-.eri_raise:
-    extern exc_install
-    call exc_install
-    xor eax, eax
-    leave
-    ret
-.eri_oom:
-    xor edi, edi                ; exc_from_cstr answered 0
-    jmp .eri_raise
-END_FUNC exc_set_import
 
 ;; ============================================================================
 ;; Data section - Exception type objects and name strings

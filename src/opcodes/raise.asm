@@ -113,3 +113,25 @@ DEF_FUNC exc_raise_import
     leave
     jmp eval_exception_unwind
 END_FUNC exc_raise_import
+
+;; ============================================================================
+;; exc_raise_import_from(exc_set_import_from's arguments) -> does not return
+;; ============================================================================
+global exc_raise_import_from
+extern exc_set_import_from
+DEF_FUNC exc_raise_import_from
+    call exc_set_import_from
+    leave
+    jmp eval_exception_unwind
+END_FUNC exc_raise_import_from
+
+;; ============================================================================
+;; exc_raise_name_error(exc_set_name_error's arguments) -> does not return
+;; ============================================================================
+global exc_raise_name_error
+extern exc_set_name_error
+DEF_FUNC exc_raise_name_error
+    call exc_set_name_error
+    leave
+    jmp eval_exception_unwind
+END_FUNC exc_raise_name_error
