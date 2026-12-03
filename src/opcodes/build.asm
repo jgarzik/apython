@@ -788,6 +788,7 @@ END_FUNC op_build_const_key_map
 DEF_FUNC_BARE op_get_iter
     PUBLISH_FRAME
     VPOP rdi                   ; rdi = iterable Value
+    PUBLISH_SP_VM              ; handler owns rdi now; prevent unwind double-DECREF
     V_TEST_PTR rdi, rax
     ja .use_get_iterator
 

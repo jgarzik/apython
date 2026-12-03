@@ -49,3 +49,16 @@ try:
     assert False
 except TypeError as e:
     print("int:", type(e).__name__, str(e))
+
+# Refcount must not drop when GET_ITER raises on an existing object
+import sys
+for obj in (NeitherIterNorGetItem(), BadIterObj(), RaisingIterWithGetItem()):
+    rc0 = sys.getrefcount(obj)
+    for _ in range(5):
+        try:
+            for _ in obj:
+                pass
+        except (TypeError, ZeroDivisionError):
+            pass
+    assert sys.getrefcount(obj) == rc0, (type(obj).__name__, rc0, sys.getrefcount(obj))
+print("refcount ok")
