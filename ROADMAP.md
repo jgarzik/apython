@@ -205,8 +205,6 @@ rows are owed.  Ratios are apython speed over CPython's.
   mapping pattern's non-literal key; five column differences.
 - **`super(...).attr` at module level compiles to LOAD_SUPER_ATTR**, which
   CPython emits only inside a function.
-- **`marshal.load()` reads the whole stream**, so a file of two objects fails
-  on the second.
 - **`cmath`** fails two of CPython's `test_specific_values` checks (a signed
   zero and a nan); it is libm's, not CPython's own.
 

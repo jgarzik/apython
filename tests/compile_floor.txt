@@ -549,6 +549,7 @@ test_marshal_dumps_interned
 test_marshal_hostile
 test_marshal_interned
 test_marshal_module
+test_marshal_parity
 test_marshal_write
 test_match_args_errors
 test_match_class

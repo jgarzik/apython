@@ -49,6 +49,7 @@ MARSHAL_TYPE_INTERNED         equ 0x74
 MARSHAL_TYPE_ASCII_INTERNED   equ 0x41
 MARSHAL_TYPE_SHORT_ASCII_INTERNED equ 0x5a
 MARSHAL_FLAG_REF              equ 0x80
+MAX_MARSHAL_STACK_DEPTH       equ 2000
 ; A set's entries are sixteen bytes and a dict's twenty-four; the two share a
 ; header and nothing else.
 MW_SET_ENTRY_KEY              equ 8
@@ -348,6 +349,8 @@ MWF_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 DEF_FUNC_LOCAL mw_ref, MWF_FRAME
     mov [rbp - MWF_OBJ], rdi
     mov [rbp - MWF_TYPE], rsi
+    cmp qword [gs:ThreadState.ts_mw_version], 3
+    jl .mwf_noref
     call mw_memo_find
     test rax, rax
     jz .mwf_first
@@ -368,6 +371,12 @@ DEF_FUNC_LOCAL mw_ref, MWF_FRAME
     call mw_byte
     mov rdi, [rbp - MWF_OBJ]
     call mw_memo_add
+    xor eax, eax
+    leave
+    ret
+.mwf_noref:
+    mov rdi, [rbp - MWF_TYPE]
+    call mw_byte
     xor eax, eax
     leave
     ret
@@ -396,7 +405,12 @@ DEF_FUNC mw_object, MWO_FRAME
     push rbx
     mov [rbp - MWO_VAL], rdi
     cmp qword [gs:ThreadState.ts_mw_error], 0
-    jne .mwo_out
+    jne .mwo_ret_now
+    mov rax, [gs:ThreadState.ts_mw_depth]
+    inc rax
+    mov [gs:ThreadState.ts_mw_depth], rax
+    cmp rax, MAX_MARSHAL_STACK_DEPTH
+    ja .mwo_too_deep
 
     ; An immediate: an int in +-2^50, or a float.
     V_TEST_PTR rdi, rcx
@@ -475,6 +489,16 @@ DEF_FUNC mw_object, MWO_FRAME
     lea rcx, [rel code_type]
     cmp rax, rcx
     je .mwo_code
+    ; Buffer-protocol objects (memoryview, bytearray, array.array, mmap, ...).
+    extern memoryview_type
+    lea rcx, [rel memoryview_type]
+    cmp rax, rcx
+    je .mwo_memoryview
+    mov rdi, rbx
+    extern bytes_like_ptr_len
+    call bytes_like_ptr_len
+    test ecx, ecx
+    jnz .mwo_buffer
     jmp .mwo_unmarshallable
 
 .mwo_null:
@@ -621,16 +645,20 @@ DEF_FUNC mw_object, MWO_FRAME
     jmp .mwo_long_digit
 
 .mwo_str:
-    ; CPython's choice, in its order: interned or not, then ASCII or not,
-    ; then for ASCII whether the length fits the SHORT form's one byte.  The
-    ; INTERNED codes are what make the reader intern it again -- without them
-    ; a .pyc we write ourselves hands back identifiers that are not `is` the
-    ; same literal elsewhere.  ob_size is the BYTE length and ob_length the
-    ; code points; equal means ASCII.
+    ; Version < 3: always non-interned TYPE_UNICODE ('u') with 4-byte length.
+    ; Version 3: TYPE_UNICODE or TYPE_INTERNED with 4-byte length.
+    ; Version >= 4: SHORT_ASCII / ASCII / UNICODE (and _INTERNED variants).
+    mov qword [rbp - MWO_N], 0          ; 1 = the SHORT form's one-byte length
+    cmp qword [gs:ThreadState.ts_mw_version], 3
+    jge .mwo_str_v3plus
+    mov esi, MARSHAL_TYPE_UNICODE
+    jmp .mwo_str_ref
+.mwo_str_v3plus:
     mov rdi, rbx
     call str_is_interned
     mov [rbp - MWO_I], rax              ; 1 = interned
-    mov qword [rbp - MWO_N], 0          ; 1 = the SHORT form's one-byte length
+    cmp qword [gs:ThreadState.ts_mw_version], 4
+    jl .mwo_str_unicode
     mov rax, [rbx + PyStrObject.ob_size]
     cmp rax, [rbx + PyStrObject.ob_length]
     jne .mwo_str_unicode
@@ -783,6 +811,8 @@ DEF_FUNC mw_object, MWO_FRAME
     jnz .mwo_out
     mov rdi, [rbx + PyDictObject.ob_size]
     call mw_long
+    cmp qword [rbx + PyDictObject.ob_size], 1
+    ja .mwo_set_sorted
     mov qword [rbp - MWO_I], 0
 .mwo_set_loop:
     OBJ_LOCK rbx
@@ -811,6 +841,50 @@ DEF_FUNC mw_object, MWO_FRAME
 .mwo_set_unlock_out:
     OBJ_UNLOCK rbx
     jmp .mwo_out
+.mwo_set_sorted:
+    mov rdi, rbx
+    call mw_write_set_sorted
+    jmp .mwo_out
+
+.mwo_memoryview:
+    mov rdi, rbx
+    extern memoryview_as_bytes
+    call memoryview_as_bytes    ; err: 0 on released memoryview, recorded below
+    test rax, rax
+    jz .mwo_exc_pending
+    mov [rbp - MWO_OBJ], rax    ; temp PyBytesObject* (ours)
+    mov rdi, rbx
+    mov esi, MARSHAL_TYPE_STRING
+    call mw_ref
+    test eax, eax
+    jnz .mwo_mv_drop
+    mov rax, [rbp - MWO_OBJ]
+    mov rdi, [rax + PyBytesObject.ob_size]
+    call mw_long
+    mov rax, [rbp - MWO_OBJ]
+    lea rdi, [rax + PyBytesObject.data]
+    mov rsi, [rax + PyBytesObject.ob_size]
+    call mw_bytes
+.mwo_mv_drop:
+    mov rdi, [rbp - MWO_OBJ]
+    call obj_decref
+    jmp .mwo_out
+
+.mwo_buffer:
+    ; rax = data ptr, r10 = length (from bytes_like_ptr_len)
+    mov [rbp - MWO_OBJ], rax
+    mov [rbp - MWO_N], r10
+    mov rdi, rbx
+    mov esi, MARSHAL_TYPE_STRING
+    call mw_ref
+    test eax, eax
+    jnz .mwo_out
+    mov rdi, [rbp - MWO_N]
+    call mw_long
+    mov rdi, [rbp - MWO_OBJ]
+    mov rsi, [rbp - MWO_N]
+    call mw_bytes
+    jmp .mwo_out
 
 .mwo_code:
     mov rdi, rbx
@@ -822,16 +896,251 @@ DEF_FUNC mw_object, MWO_FRAME
     jmp .mwo_out
 
 .mwo_out:
+    dec qword [gs:ThreadState.ts_mw_depth]
+.mwo_ret_now:
     pop rbx
     leave
     ret
 
+.mwo_too_deep:
+    mov qword [gs:ThreadState.ts_mw_error], 3
+    jmp .mwo_out
+.mwo_exc_pending:
+    mov qword [gs:ThreadState.ts_mw_error], 4
+    jmp .mwo_out
 .mwo_unmarshallable:
     mov qword [gs:ThreadState.ts_mw_error], 2
+    jmp .mwo_out
+END_FUNC mw_object
+
+;; ============================================================================
+;; mw_set_pair_cmp(rdi = const Pair *a, rsi = const Pair *b) -> eax
+;; Pair = { PyBytesObject *key_bytes, Value elem }
+;; Lexicographic comparison of key_bytes for qsort (bpo-37596).
+;; ============================================================================
+DEF_FUNC_LOCAL mw_set_pair_cmp
+    push rbx
+    push r12
+    mov rax, [rdi]              ; a->key_bytes
+    mov rcx, [rsi]              ; b->key_bytes
+    mov rbx, [rax + PyBytesObject.ob_size]
+    mov r12, [rcx + PyBytesObject.ob_size]
+    mov rdx, rbx
+    cmp rdx, r12
+    jbe .mspc_min_ok
+    mov rdx, r12
+.mspc_min_ok:
+    lea rdi, [rax + PyBytesObject.data]
+    lea rsi, [rcx + PyBytesObject.data]
+    extern ap_memcmp
+    call ap_memcmp
+    test eax, eax
+    jnz .mspc_done
+    cmp rbx, r12
+    jb .mspc_lt
+    ja .mspc_gt
+    xor eax, eax
+    jmp .mspc_done
+.mspc_lt:
+    mov eax, -1
+    jmp .mspc_done
+.mspc_gt:
+    mov eax, 1
+.mspc_done:
+    pop r12
     pop rbx
     leave
     ret
-END_FUNC mw_object
+END_FUNC mw_set_pair_cmp
+
+;; ============================================================================
+;; mw_write_set_sorted(rdi = PySetObject *) -> nothing
+;; Writes elements of a set/frozenset in deterministic lexicographic order of
+;; their independently marshalled bytes (CPython bpo-37596), so output is
+;; identical across PYTHONHASHSEED values even with backreferences.
+;; ============================================================================
+MWS_SET   equ 8
+MWS_ITEMS equ 16            ; Pair* { key_bytes, elem }
+MWS_COUNT equ 24
+MWS_I     equ 32
+MWS_ERR   equ 40
+MWS_SAVE  equ 120           ; 9 saved writer globals [rbp-120 .. rbp-56]
+MWS_FRAME equ 120           ; + 2 pushes = 136... wait: 120 + 16 = 136 -> make 128!
+DEF_FUNC_LOCAL mw_write_set_sorted, 128
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov [rbp - MWS_SET], rdi
+    mov qword [rbp - MWS_ITEMS], 0
+    mov qword [rbp - MWS_COUNT], 0
+    mov qword [rbp - MWS_ERR], 0
+
+    ; Snapshot all live elements under OBJ_LOCK (INCREF'd).
+    OBJ_LOCK rbx
+    mov r12, [rbx + PyDictObject.ob_size]
+    test r12, r12
+    jz .mws_unlock_empty
+    mov rdi, r12
+    shl rdi, 4                  ; n * 16 bytes
+    call ap_malloc
+    mov [rbp - MWS_ITEMS], rax
+    xor ecx, ecx                ; slot index
+    xor edx, edx                ; output count
+    mov rsi, [rbx + PyDictObject.capacity]
+    mov r8, [rbx + PyDictObject.entries]
+.mws_snap:
+    cmp rcx, rsi
+    jae .mws_snap_done
+    cmp rdx, r12
+    jae .mws_snap_done
+    mov r9, rcx
+    shl r9, 4
+    mov r10, [r8 + r9 + MW_SET_ENTRY_KEY]
+    test r10, r10
+    jz .mws_snap_next
+    INCREF_V r10, r11
+    mov r9, rdx
+    shl r9, 4
+    mov qword [rax + r9], 0     ; key_bytes = NULL
+    mov [rax + r9 + 8], r10     ; elem
+    inc rdx
+.mws_snap_next:
+    inc rcx
+    jmp .mws_snap
+.mws_snap_done:
+    mov [rbp - MWS_COUNT], rdx
+    OBJ_UNLOCK rbx
+
+    ; Save parent writer state on stack.
+    mov rax, [gs:ThreadState.ts_mw_buf]
+    mov [rbp - MWS_SAVE], rax
+    mov rax, [gs:ThreadState.ts_mw_len]
+    mov [rbp - MWS_SAVE + 8], rax
+    mov rax, [gs:ThreadState.ts_mw_cap]
+    mov [rbp - MWS_SAVE + 16], rax
+    mov rax, [gs:ThreadState.ts_mw_error]
+    mov [rbp - MWS_SAVE + 24], rax
+    mov rax, [gs:ThreadState.ts_mw_memo]
+    mov [rbp - MWS_SAVE + 32], rax
+    mov rax, [gs:ThreadState.ts_mw_memo_len]
+    mov [rbp - MWS_SAVE + 40], rax
+    mov rax, [gs:ThreadState.ts_mw_memo_cap]
+    mov [rbp - MWS_SAVE + 48], rax
+    mov rax, [gs:ThreadState.ts_mw_version]
+    mov [rbp - MWS_SAVE + 56], rax
+    mov rax, [gs:ThreadState.ts_mw_depth]
+    mov [rbp - MWS_SAVE + 64], rax
+
+    ; Dump each element independently to obtain its sort key.
+    mov qword [rbp - MWS_I], 0
+.mws_key_loop:
+    mov rcx, [rbp - MWS_I]
+    cmp rcx, [rbp - MWS_COUNT]
+    jae .mws_keys_done
+    call mw_begin
+    mov rax, [rbp - MWS_SAVE + 56]
+    mov [gs:ThreadState.ts_mw_version], rax
+    mov rax, [rbp - MWS_SAVE + 64]
+    mov [gs:ThreadState.ts_mw_depth], rax
+    mov rax, [rbp - MWS_ITEMS]
+    mov rcx, [rbp - MWS_I]
+    shl rcx, 4
+    mov rdi, [rax + rcx + 8]
+    call mw_object
+    mov rax, [gs:ThreadState.ts_mw_error]
+    mov [rbp - MWS_ERR], rax
+    call mw_end
+    test rax, rax
+    jz .mws_keys_done
+    mov rdx, [rbp - MWS_ITEMS]
+    mov rcx, [rbp - MWS_I]
+    shl rcx, 4
+    mov [rdx + rcx], rax
+    inc qword [rbp - MWS_I]
+    jmp .mws_key_loop
+
+.mws_keys_done:
+    ; Restore parent writer state.
+    mov rax, [rbp - MWS_SAVE]
+    mov [gs:ThreadState.ts_mw_buf], rax
+    mov rax, [rbp - MWS_SAVE + 8]
+    mov [gs:ThreadState.ts_mw_len], rax
+    mov rax, [rbp - MWS_SAVE + 16]
+    mov [gs:ThreadState.ts_mw_cap], rax
+    mov rax, [rbp - MWS_SAVE + 24]
+    mov [gs:ThreadState.ts_mw_error], rax
+    mov rax, [rbp - MWS_SAVE + 32]
+    mov [gs:ThreadState.ts_mw_memo], rax
+    mov rax, [rbp - MWS_SAVE + 40]
+    mov [gs:ThreadState.ts_mw_memo_len], rax
+    mov rax, [rbp - MWS_SAVE + 48]
+    mov [gs:ThreadState.ts_mw_memo_cap], rax
+    mov rax, [rbp - MWS_SAVE + 56]
+    mov [gs:ThreadState.ts_mw_version], rax
+    mov rax, [rbp - MWS_SAVE + 64]
+    mov [gs:ThreadState.ts_mw_depth], rax
+
+    mov rax, [rbp - MWS_ERR]
+    test rax, rax
+    jz .mws_sort
+    mov [gs:ThreadState.ts_mw_error], rax
+    jmp .mws_cleanup
+
+.mws_sort:
+    mov rdi, [rbp - MWS_ITEMS]
+    mov rsi, [rbp - MWS_COUNT]
+    mov edx, 16
+    lea rcx, [rel mw_set_pair_cmp]
+    extern qsort
+    call qsort wrt ..plt
+
+    ; Write elements in deterministic sorted order into parent stream.
+    mov qword [rbp - MWS_I], 0
+.mws_write_loop:
+    mov rcx, [rbp - MWS_I]
+    cmp rcx, [rbp - MWS_COUNT]
+    jae .mws_cleanup
+    mov rax, [rbp - MWS_ITEMS]
+    shl rcx, 4
+    mov rdi, [rax + rcx + 8]
+    call mw_object
+    inc qword [rbp - MWS_I]
+    jmp .mws_write_loop
+
+.mws_cleanup:
+    mov qword [rbp - MWS_I], 0
+.mws_free_loop:
+    mov rcx, [rbp - MWS_I]
+    cmp rcx, [rbp - MWS_COUNT]
+    jae .mws_free_arr
+    mov rax, [rbp - MWS_ITEMS]
+    shl rcx, 4
+    mov rdi, [rax + rcx]
+    test rdi, rdi
+    jz .mws_no_key
+    call obj_decref
+.mws_no_key:
+    mov rax, [rbp - MWS_ITEMS]
+    mov rcx, [rbp - MWS_I]
+    shl rcx, 4
+    mov rdi, [rax + rcx + 8]
+    DECREF_V rdi, rdx
+    inc qword [rbp - MWS_I]
+    jmp .mws_free_loop
+.mws_free_arr:
+    mov rdi, [rbp - MWS_ITEMS]
+    test rdi, rdi
+    jz .mws_done
+    call ap_free
+    jmp .mws_done
+.mws_unlock_empty:
+    OBJ_UNLOCK rbx
+.mws_done:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC mw_write_set_sorted
 
 ;; ============================================================================
 ;; mw_code_fields(rbx = the code object) -> nothing
@@ -921,6 +1230,8 @@ DEF_FUNC_LOCAL mw_begin, 16
     mov qword [gs:ThreadState.ts_mw_memo], 0
     mov qword [gs:ThreadState.ts_mw_memo_len], 0
     mov qword [gs:ThreadState.ts_mw_memo_cap], 0
+    mov qword [gs:ThreadState.ts_mw_version], 4
+    mov qword [gs:ThreadState.ts_mw_depth], 0
     leave
     ret
 END_FUNC mw_begin
@@ -969,7 +1280,8 @@ END_FUNC mw_end
 ;; ============================================================================
 MDS_VAL   equ 8             ; the object, across mw_begin
 MDS_VER   equ 16            ; version Value (owned if heap int, or immediate)
-MDS_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+MDS_VI64  equ 24            ; parsed integer version
+MDS_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 global marshal_dumps_fn
 DEF_FUNC marshal_dumps_fn, MDS_FRAME
     test rsi, rsi
@@ -980,12 +1292,14 @@ DEF_FUNC marshal_dumps_fn, MDS_FRAME
     mov [rbp - MDS_VAL], rax
     mov rax, V_INT(4)
     mov [rbp - MDS_VER], rax
+    mov qword [rbp - MDS_VI64], 4
     cmp rsi, 2
     jb .mds_audit
     mov rdi, [rdi + 8]
     extern obj_as_index
     call obj_as_index
     ERR_M1 .mds_oom
+    mov [rbp - MDS_VI64], rax
     mov rdi, rax
     call val_from_i64
     mov [rbp - MDS_VER], rax
@@ -1003,6 +1317,8 @@ DEF_FUNC marshal_dumps_fn, MDS_FRAME
     pop rax
     ERR_M1 .mds_oom
     call mw_begin
+    mov rax, [rbp - MDS_VI64]
+    mov [gs:ThreadState.ts_mw_version], rax
     mov rdi, [rbp - MDS_VAL]
     call mw_object
     call mw_end
@@ -1011,11 +1327,17 @@ DEF_FUNC marshal_dumps_fn, MDS_FRAME
     leave
     ret
 .mds_failed:
-    ; mw_error 2 is "this object has no marshal form"; anything else is the
-    ; allocator.  CPython words the first "unmarshallable object".
+    ; mw_error 2 = unmarshallable, 3 = recursion limit, 4 = exc pending, 1 = oom
     cmp qword [gs:ThreadState.ts_mw_error], 2
-    jne .mds_oom
+    je .mds_unmarsh
+    cmp qword [gs:ThreadState.ts_mw_error], 3
+    je .mds_too_deep
+    jmp .mds_oom
+.mds_unmarsh:
     SET_EXC exc_ValueError_type, "unmarshallable object"
+    jmp .mds_oom
+.mds_too_deep:
+    SET_EXC exc_ValueError_type, "too deeply nested"
 .mds_oom:
     xor eax, eax
     xor edx, edx
@@ -1044,6 +1366,7 @@ MDP_FILE  equ 32
 MDP_BYTES equ 40
 MDP_NAME  equ 48
 MDP_VER   equ 56
+MDP_VI64  equ 64
 MDP_FRAME equ 72            ; + 1 push = 80, 16-aligned
 global marshal_dump_fn
 DEF_FUNC marshal_dump_fn, MDP_FRAME
@@ -1057,11 +1380,13 @@ DEF_FUNC marshal_dump_fn, MDP_FRAME
     mov [rbp - MDP_FILE], rax
     mov rax, V_INT(4)
     mov [rbp - MDP_VER], rax
+    mov qword [rbp - MDP_VI64], 4
     cmp rsi, 3
     jb .mdp_audit
     mov rdi, [rbx + 16]
     call obj_as_index
     ERR_M1 .mdp_propagate
+    mov [rbp - MDP_VI64], rax
     mov rdi, rax
     call val_from_i64
     mov [rbp - MDP_VER], rax
@@ -1079,6 +1404,8 @@ DEF_FUNC marshal_dump_fn, MDP_FRAME
     ERR_M1 .mdp_propagate
 
     call mw_begin
+    mov rax, [rbp - MDP_VI64]
+    mov [gs:ThreadState.ts_mw_version], rax
     mov rdi, [rbx]
     call mw_object
     call mw_end
@@ -1154,8 +1481,14 @@ DEF_FUNC marshal_dump_fn, MDP_FRAME
     ret
 .mdp_failed:
     cmp qword [gs:ThreadState.ts_mw_error], 2
-    jne .mdp_propagate
+    je .mdp_unmarsh
+    cmp qword [gs:ThreadState.ts_mw_error], 3
+    je .mdp_too_deep
+    jmp .mdp_propagate
+.mdp_unmarsh:
     FAIL exc_ValueError_type, "unmarshallable object", .mdp_propagate
+.mdp_too_deep:
+    FAIL exc_ValueError_type, "too deeply nested", .mdp_propagate
 .mdp_args:
     FAIL exc_TypeError_type, "dump() takes 2 or 3 arguments", .mdp_propagate
 END_FUNC marshal_dump_fn
@@ -1164,20 +1497,23 @@ END_FUNC marshal_dump_fn
 ;; marshal_load_fn(rdi = the argument array, rsi = how many)
 ;;   -> rax = the object the stream named, as a Value
 ;;
-;; marshal.load(file).  CPython's reads the stream incrementally, so a file
-;; holding two marshalled objects can be walked with two calls; this one
-;; reads it whole and hands the bytes to the same reader `loads` uses, which
-;; is right for the one caller anybody has -- a .pyc, or a file holding one
-;; object -- and wrong for the other.  DIVERGENCES.md carries it.
+;; marshal.load(file).  Reads incrementally through file.readinto (preferred,
+;; matching CPython's r_string) or file.read(n), leaving the stream positioned
+;; immediately after the loaded object so consecutive objects and interleaved
+;; data work.
 ;; ============================================================================
-extern marshal_loads_noaudit
-MDL_ARGS  equ 24            ; the one Value handed on to loads
-MDL_DATA  equ 32
-MDL_FILE  equ 40
-MDL_NAME  equ 48
+extern marshal_load_stream
+MDL_ARG0  equ 8
+MDL_READ  equ 16
+MDL_RI    equ 24
+MDL_FILE  equ 32
+MDL_NAME  equ 40
+MDL_RES   equ 48
 MDL_FRAME equ 64            ; + 0 pushes = 64, 16-aligned
 global marshal_load_fn
 DEF_FUNC marshal_load_fn, MDL_FRAME
+    mov qword [rbp - MDL_READ], 0
+    mov qword [rbp - MDL_RI], 0
     test rsi, rsi
     jz .mdl_args
     cmp rsi, 2
@@ -1189,6 +1525,8 @@ DEF_FUNC marshal_load_fn, MDL_FRAME
     CSTRING rdi, "marshal.load"
     call audit_emit_cstr0
     ERR_M1 .mdl_fail
+
+    ; Resolve file.read (required).
     CSTRING rdi, "read"
     call str_intern_cstr
     test rax, rax
@@ -1200,42 +1538,88 @@ DEF_FUNC marshal_load_fn, MDL_FRAME
     push rax
     push rax
     mov rdi, [rbp - MDL_NAME]
-    call obj_decref                     ; ours; the intern table keeps one
+    call obj_decref
     pop rax
     pop rcx
     test rax, rax
     jz .mdl_no_read
+    mov [rbp - MDL_READ], rax
 
-    mov rdi, rax
-    xor esi, esi
-    xor edx, edx
-    push rdi
-    push rdi
-    call obj_call_n             ; err: .mdl_fail, below
-    pop rdi
+    ; Validate file.read(0) returns a bytes-like object (matching CPython).
+    xor edi, edi
+    extern val_from_i64
+    call val_from_i64
+    mov [rbp - MDL_ARG0], rax
+    mov rdi, [rbp - MDL_READ]
+    lea rsi, [rbp - MDL_ARG0]
+    mov edx, 1
+    call obj_call_n             ; err: 0 checked below after releasing arg0
+    mov [rbp - MDL_RES], rax
+    mov rdi, [rbp - MDL_ARG0]
+    DECREF_V rdi, rcx
+    mov rdi, [rbp - MDL_RES]
+    test rdi, rdi
+    jz .mdl_cleanup_fail
+    call bytes_like_ptr_len
+    push rcx
+    sub rsp, 8
+    mov rdi, [rbp - MDL_RES]
+    DECREF_V rdi, rax
+    add rsp, 8
     pop rcx
-    mov [rbp - MDL_DATA], rax
-    DECREF_V rdi, rcx                   ; the bound method, or whatever `read` is
-    mov rax, [rbp - MDL_DATA]
-    test rax, rax
-    jz .mdl_fail
+    test ecx, ecx
+    jz .mdl_bad_read_type
 
-    mov [rbp - MDL_ARGS], rax
-    lea rdi, [rbp - MDL_ARGS]
-    mov esi, 1
-    call marshal_loads_noaudit  ; err: its 0 is this function's, once the data is released
-    mov [rbp - MDL_ARGS], rax
-    mov rdi, [rbp - MDL_DATA]
-    DECREF_V rdi, rsi
-    mov rax, [rbp - MDL_ARGS]
+    ; Resolve optional file.readinto.
+    CSTRING rdi, "readinto"
+    call str_intern_cstr
+    test rax, rax
+    jz .mdl_cleanup_fail
+    mov [rbp - MDL_NAME], rax
+    mov rdi, [rbp - MDL_FILE]
+    mov rsi, rax
+    call obj_getattr_opt        ; err: checked below for pending exception
+    push rax
+    push rax
+    mov rdi, [rbp - MDL_NAME]
+    call obj_decref
+    pop rax
+    pop rcx
+    mov [rbp - MDL_RI], rax
+    test rax, rax
+    jnz .mdl_stream
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .mdl_cleanup_fail
+
+.mdl_stream:
+    mov rdi, [rbp - MDL_READ]
+    mov rsi, [rbp - MDL_RI]
+    call marshal_load_stream    ; err: 0 propagates after releasing methods
+    mov [rbp - MDL_RES], rax
+    mov rdi, [rbp - MDL_READ]
+    XDECREF_V rdi, rcx
+    mov rdi, [rbp - MDL_RI]
+    XDECREF_V rdi, rcx
+    mov rax, [rbp - MDL_RES]
     leave
     ret
 
+.mdl_bad_read_type:
+    SET_EXC exc_TypeError_type, "file.read() returned non-bytes"
+    jmp .mdl_cleanup_fail
 .mdl_no_read:
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .mdl_fail
     mov rdi, [rbp - MDL_FILE]
     mov rsi, [rbp - MDL_NAME]
     xor edx, edx
     call set_no_attribute
+    jmp .mdl_fail
+.mdl_cleanup_fail:
+    mov rdi, [rbp - MDL_READ]
+    XDECREF_V rdi, rcx
+    mov rdi, [rbp - MDL_RI]
+    XDECREF_V rdi, rcx
 .mdl_fail:
     xor eax, eax
     xor edx, edx
