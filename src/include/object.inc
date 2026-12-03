@@ -1904,6 +1904,10 @@ struc PyExceptionGroupObject
     .eg_exceptions: resq 1  ; +88: tuple of sub-exceptions
 endstruc
 
+; Identical traceback entries printed before "[Previous line repeated N more
+; times]" -- TB_RECURSIVE_CUTOFF in CPython's traceback.c and traceback.py.
+TB_RECURSIVE_CUTOFF equ 3
+
 ; Traceback object
 struc PyTracebackObject
     .ob_ref_local:  resd 1

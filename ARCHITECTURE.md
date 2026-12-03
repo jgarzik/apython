@@ -309,7 +309,7 @@ only generated tables may.
   `importlib._bootstrap` via `lib/_importlib_bootstrap.py`.
 - **`src/builtins*.asm`, `src/buildclass*.asm`, `src/slots.asm`, `src/mro.asm`,
   `src/dunder.asm`, `src/itertools.asm`, `src/format.asm`, `src/repr.asm`,
-  `src/traceback.asm`, `src/frame.asm`, `src/object.asm`, `src/objerr.asm`,
+  `src/traceback.asm`, `src/excprint.asm`, `src/frame.asm`, `src/object.asm`, `src/objerr.asm`,
   `src/gc.asm`, `src/sync.asm`, `src/gil.asm`, `src/shutdown.asm`,
   `src/systrace.asm`, `src/monitoring.asm`, `src/sre*.asm`,
   `src/runtime.asm`** — Core VM runtime subsystems.
