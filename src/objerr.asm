@@ -960,7 +960,8 @@ DEF_FUNC set_missing_arguments, RMA_FRAME
 .rma_have_qualname:
     lea rsi, [rdi + PyStrObject.data]
     lea rdi, [rbp - RMA_BUF]
-    call rbt_append_cstr
+    mov edx, 220
+    call append_cstr_lim
     mov rdi, rax
     CSTRING rsi, "() missing "
     call rbt_append_cstr
@@ -1526,31 +1527,57 @@ DEF_FUNC method_one_arg_check, MOA_FRAME
 END_FUNC method_one_arg_check
 
 ;; ============================================================================
+;; append_cstr_lim(rdi = dst, rsi = src, edx = max_bytes) -> rax = new dst
+;; Copies at most edx non-NUL bytes from src to dst and NUL-terminates.
+;; ============================================================================
+DEF_FUNC_LOCAL append_cstr_lim
+    xor ecx, ecx
+.acl_loop:
+    cmp ecx, edx
+    jge .acl_done
+    movzx eax, byte [rsi + rcx]
+    test al, al
+    jz .acl_done
+    mov [rdi + rcx], al
+    inc ecx
+    jmp .acl_loop
+.acl_done:
+    mov byte [rdi + rcx], 0
+    lea rax, [rdi + rcx]
+    leave
+    ret
+END_FUNC append_cstr_lim
+
+;; ============================================================================
 ;; set_unexpected_keyword(rdi = the function, rsi = its frame,
-;;                          rdx = the keyword's name, a str)
-;;   -> rax = 0, always, with the exception pending:
-;;      "h() got an unexpected keyword argument 'nosuch'"
+;;                        rdx = the keyword's name, rcx = kw_names tuple or 0)
+;;   -> rax = 0, always, with the TypeError pending:
+;;      "h() got some positional-only arguments passed as keyword arguments: 'a, b'"
+;;      or "h() got an unexpected keyword argument 'nosuch'"
 ;;
-;; CPython names the function by its __qualname__ and quotes the keyword; the
-;; bare "got an unexpected keyword argument" said neither.  The frame is freed
-;; here, as set_missing_arguments frees it: the caller was part-way through
-;; filling it and never gets control back.
+;; Positional-only keyword errors take precedence over unknown keywords and
+;; report matched positional-only parameters in declaration order, matching
+;; CPython. Frees the half-filled frame.
 ;; ============================================================================
 RUK_FUNC    equ 8
 RUK_FRAME_P equ 16
 RUK_NAME    equ 24
-RUK_SLOTS   equ 32
-; Each append is bounded at 80 bytes by rbt_append_cstr, so two names, the
-; fixed text and the quotes fit with room to spare.
-RUK_BUFLEN  equ 256
+RUK_KWNAMES equ 32
+RUK_SLOTS   equ 40
+RUK_BUFLEN  equ 512
 RUK_BUF     equ RUK_SLOTS + RUK_BUFLEN
-RUK_FRAME   equ RUK_BUF                 ; 288, 16-aligned with no pushes
+RUK_FRAME   equ RUK_BUF + 8             ; 560 + 4 pushes (32) = 592, 16-aligned
 
 global set_unexpected_keyword
 DEF_FUNC set_unexpected_keyword, RUK_FRAME
+    push rbx
+    push r12
+    push r13
+    push r14
     mov [rbp - RUK_FUNC], rdi
     mov [rbp - RUK_FRAME_P], rsi
     mov [rbp - RUK_NAME], rdx
+    mov [rbp - RUK_KWNAMES], rcx
 
     lea rdi, [rbp - RUK_BUF]
     mov byte [rdi], 0
@@ -1564,13 +1591,181 @@ DEF_FUNC set_unexpected_keyword, RUK_FRAME
     jz .ruk_no_name
 .ruk_have_qualname:
     lea rsi, [rsi + PyStrObject.data]
-    call rbt_append_cstr
+    mov edx, 220
+    call append_cstr_lim
     mov rdi, rax
     CSTRING rsi, "() "
     call rbt_append_cstr
     mov rdi, rax
 .ruk_no_name:
+    mov rbx, rdi                        ; rbx = current write cursor
+
+    ; Check if any passed keyword matches a positional-only parameter
+    mov r12, [rbp - RUK_KWNAMES]
+    test r12, r12
+    jz .ruk_plain_unexpected
+    mov rax, [rbp - RUK_FUNC]
+    mov rax, [rax + PyFuncObject.func_code]
+    mov r13d, [rax + PyCodeObject.co_posonlyargcount]
+    test r13d, r13d
+    jz .ruk_plain_unexpected
+
+    ; Scan co_localsplusnames[0 .. co_posonlyargcount) in declaration order
+    mov r14, [rax + PyCodeObject.co_localsplusnames]
+    mov r14, [r14 + PyTupleObject.ob_item]
+    xor ecx, ecx                        ; param idx
+    xor edx, edx                        ; matched count
+.ruk_pos_loop:
+    cmp ecx, r13d
+    jge .ruk_pos_done
+    mov rax, [r14 + rcx*8]              ; param name PyStrObject*
+    ; Search kw_names tuple for a matching string
+    push rcx
+    push rdx
+    mov r8, [r12 + PyTupleObject.ob_size]
+    mov r9, [r12 + PyTupleObject.ob_item]
+    xor r10d, r10d
+.ruk_kw_scan:
+    cmp r10, r8
+    jge .ruk_kw_not_matched
+    push rax
+    push r8
+    push r9
+    push r10
+    lea rdi, [rax + PyStrObject.data]
+    mov rsi, [r9 + r10*8]
+    lea rsi, [rsi + PyStrObject.data]
+    extern ap_strcmp
+    call ap_strcmp
+    mov r11d, eax
+    pop r10
+    pop r9
+    pop r8
+    pop rax
+    test r11d, r11d
+    jz .ruk_kw_matched
+    inc r10
+    jmp .ruk_kw_scan
+.ruk_kw_matched:
+    pop rdx
+    pop rcx
+    push rcx
+    push rdx
+    test edx, edx
+    jnz .ruk_pos_sep
+    mov rdi, rbx
+    CSTRING rsi, "got some positional-only arguments passed as keyword arguments: '"
+    call rbt_append_cstr
+    mov rbx, rax
+    jmp .ruk_pos_write
+.ruk_pos_sep:
+    mov rdi, rbx
+    CSTRING rsi, ", "
+    call rbt_append_cstr
+    mov rbx, rax
+.ruk_pos_write:
+    pop rdx
+    pop rcx
+    inc edx
+    push rcx
+    push rdx
+    mov rax, [r14 + rcx*8]
+    mov rdi, rbx
+    lea rsi, [rax + PyStrObject.data]
+    ; Cap total output well inside RUK_BUFLEN (512)
+    lea r8, [rbp - RUK_SLOTS - 8]
+    sub r8, rbx
+    cmp r8, 1
+    jle .ruk_pos_skip_write
+    cmp r8, 80
+    jle .ruk_pos_lim_ok
+    mov r8d, 80
+.ruk_pos_lim_ok:
+    mov edx, r8d
+    call append_cstr_lim
+    mov rbx, rax
+.ruk_pos_skip_write:
+    pop rdx
+    pop rcx
+    inc ecx
+    jmp .ruk_pos_loop
+.ruk_kw_not_matched:
+    pop rdx
+    pop rcx
+    inc ecx
+    jmp .ruk_pos_loop
+
+.ruk_pos_done:
+    test edx, edx
+    jz .ruk_plain_unexpected
+    mov rdi, rbx
+    CSTRING rsi, "'"
+    call rbt_append_cstr
+    jmp .ruk_raise
+
+.ruk_plain_unexpected:
+    mov rdi, rbx
     CSTRING rsi, "got an unexpected keyword argument '"
+    call rbt_append_cstr
+    mov rdi, rax
+    mov rsi, [rbp - RUK_NAME]
+    lea rsi, [rsi + PyStrObject.data]
+    call rbt_append_cstr
+    mov rdi, rax
+    CSTRING rsi, "'"
+    call rbt_append_cstr
+
+.ruk_raise:
+    mov rdi, [rbp - RUK_FRAME_P]
+    call frame_free
+    lea rdi, [rel exc_TypeError_type]
+    lea rsi, [rbp - RUK_BUF]
+    call set_exception
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC set_unexpected_keyword
+
+;; ============================================================================
+;; set_multiple_values(rdi = the function, rsi = its frame,
+;;                     rdx = the parameter's name, a str)
+;;   -> rax = 0, always, with TypeError pending:
+;;      "h() got multiple values for argument 'x'"
+;; Frees the half-filled frame.
+;; ============================================================================
+global set_multiple_values
+DEF_FUNC set_multiple_values, RUK_FRAME
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov [rbp - RUK_FUNC], rdi
+    mov [rbp - RUK_FRAME_P], rsi
+    mov [rbp - RUK_NAME], rdx
+
+    lea rdi, [rbp - RUK_BUF]
+    mov byte [rdi], 0
+    mov rax, [rbp - RUK_FUNC]
+    mov rcx, [rax + PyFuncObject.func_code]
+    mov rsi, [rcx + PyCodeObject.co_qualname]
+    test rsi, rsi
+    jnz .rmv_have_qualname
+    mov rsi, [rax + PyFuncObject.func_name]
+    test rsi, rsi
+    jz .rmv_no_name
+.rmv_have_qualname:
+    lea rsi, [rsi + PyStrObject.data]
+    mov edx, 220
+    call append_cstr_lim
+    mov rdi, rax
+    CSTRING rsi, "() "
+    call rbt_append_cstr
+    mov rdi, rax
+.rmv_no_name:
+    CSTRING rsi, "got multiple values for argument '"
     call rbt_append_cstr
     mov rdi, rax
     mov rsi, [rbp - RUK_NAME]
@@ -1585,6 +1780,10 @@ DEF_FUNC set_unexpected_keyword, RUK_FRAME
     lea rdi, [rel exc_TypeError_type]
     lea rsi, [rbp - RUK_BUF]
     call set_exception
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
     leave
     ret
-END_FUNC set_unexpected_keyword
+END_FUNC set_multiple_values

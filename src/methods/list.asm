@@ -369,15 +369,19 @@ DEF_FUNC list_method_sort, LS_FRAME
     ; block's handled exception is not mistaken for a sort failure.
     DUNDER_EXC_SAVE [rbp - LS_EXC]
 
+    ; Consume kw_names_pending immediately so obj_is_true(reverse=) or an
+    ; early error cannot leak it to nested calls.
+    mov r13, [gs:ThreadState.kw_names_pending]
+    mov qword [gs:ThreadState.kw_names_pending], 0
+
     ; sort() takes no positional argument beyond self; only the keywords key
     ; and reverse.  Check here rather than in add_method_to_dict_checked, which
     ; counts keyword values in nargs and
     ; would therefore reject l.sort(key=f).
     mov rax, rsi                ; nargs, self included
-    mov rcx, [gs:ThreadState.kw_names_pending]
-    test rcx, rcx
+    test r13, r13
     jz .ls_have_npos
-    sub rax, [rcx + PyTupleObject.ob_size]
+    sub rax, [r13 + PyTupleObject.ob_size]
 .ls_have_npos:
     cmp rax, 1
     jg .ls_too_many
@@ -394,7 +398,7 @@ DEF_FUNC list_method_sort, LS_FRAME
 
     ; --- Parse keyword arguments ---
     extern ap_strcmp
-    mov rax, [gs:ThreadState.kw_names_pending]
+    mov rax, r13
     test rax, rax
     jz .ls_no_kw
 
@@ -485,7 +489,7 @@ DEF_FUNC list_method_sort, LS_FRAME
     pop rcx
     pop rax
     test r10d, r10d
-    jnz .ls_kw_next                ; not "key" either, skip
+    jnz .ls_kw_bad                 ; neither "reverse" nor "key"
 
     ; Extract key function value
     mov r10, [rdi + r11]           ; the key Value (a callable, so a pointer)
@@ -502,7 +506,6 @@ DEF_FUNC list_method_sort, LS_FRAME
 .ls_kw_done:
     pop rsi
     pop rdi
-    mov qword [gs:ThreadState.kw_names_pending], 0
     mov rbx, [rbp - LS_LIST]       ; reload list (clobbered by kw parsing)
 
 .ls_no_kw:
@@ -714,14 +717,59 @@ DEF_FUNC list_method_sort, LS_FRAME
     pop rbx
     leave
     ret
+.ls_kw_bad:
+    mov rbx, [rax + PyTupleObject.ob_item]
+    mov rdi, [rbx + r9 * 8]
+    add rsp, 16                 ; drop parked args and nargs (keeps 16-alignment)
+    call ls_bad_keyword
+    jmp .ls_error_have
 .ls_kw_raised:
     add rsp, 16                 ; the args and nargs parked across the keywords
-    mov qword [gs:ThreadState.kw_names_pending], 0
     jmp .ls_error_have
 .ls_too_many:
     SET_EXC exc_TypeError_type, "sort() takes no positional arguments"
     jmp .ls_error_have
 END_FUNC list_method_sort
+
+;; ============================================================================
+;; ls_bad_keyword(rdi = name Value) -> void with TypeError pending
+;; "'<name>' is an invalid keyword argument for sort()".
+;; ============================================================================
+DEF_FUNC_LOCAL ls_bad_keyword
+    push rbx
+    push r12
+    mov r12, rdi
+    CSTRING rdi, "'%s' is an invalid keyword argument for sort()"
+    extern str_from_cstr_heap
+    call str_from_cstr_heap
+    mov rbx, rax
+    mov rdi, rax
+    mov rsi, r12
+    xor edx, edx
+    mov ecx, 1
+    extern str_mod_impl
+    call str_mod_impl           ; err: release the format before checking
+    mov r12, rax
+    mov rdi, rbx
+    call obj_decref
+    test r12, r12
+    jz .out
+    lea rdi, [rel exc_TypeError_type]
+    mov rsi, r12
+    extern exc_new
+    call exc_new
+    mov rbx, rax
+    mov rdi, r12
+    call obj_decref
+    mov rdi, rbx
+    extern exc_install
+    call exc_install
+.out:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC ls_bad_keyword
 
 ;; ============================================================================
 ;; ls_reverse_array(rdi = Value[], rsi = n) -> void

@@ -21,6 +21,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "gil.inc"
 
 ASM_INIT
 extern none_singleton
@@ -785,7 +786,7 @@ DEF_FUNC mc_flush, MQ_FRAME
     add rdi, [rbp - MQ_OFF]
     mov rsi, [rbp - MQ_SIZE]
     mov edx, MS_SYNC
-    call sys_msync
+    BLOCKING_CALL sys_msync
     MC_CHECK rax, .mq_fail
     xor edi, edi
     call val_from_i64

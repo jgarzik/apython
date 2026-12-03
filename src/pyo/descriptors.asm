@@ -59,6 +59,7 @@ DEF_FUNC staticmethod_construct, 8            ; 1 pushes, so rsp is 16-aligned
     mov rbx, [rsi]
     jmp .sm_have
 .sm_exact:
+    NO_KEYWORDS_RET "staticmethod() takes no keyword arguments", .sm_kw_fail
     cmp rdx, 1
     jne .sm_error
     mov rbx, [rsi]              ; rbx = func (args[0])
@@ -70,6 +71,7 @@ DEF_FUNC staticmethod_construct, 8            ; 1 pushes, so rsp is 16-aligned
     call descr_alloc
     ; ob_ref_local=1, ob_tid and ob_type set
     mov [rax + PyStaticMethodObject.sm_callable], rbx
+    mov qword [rax + PyStaticMethodObject.sm_dict], 0
 
     ; A VALUE, as classmethod's is: `staticmethod(0)` is an ordinary call.
     push rax
@@ -89,6 +91,7 @@ DEF_FUNC staticmethod_construct, 8            ; 1 pushes, so rsp is 16-aligned
     xor edx, edx
     extern set_type_error_counted
     call set_type_error_counted
+.sm_kw_fail:
     RET_NULL
     pop rbx
     leave
@@ -103,6 +106,8 @@ DEF_FUNC_LOCAL staticmethod_dealloc, 8            ; 1 pushes, so rsp is 16-align
     mov rbx, rdi
 
     mov rdi, [rbx + PyStaticMethodObject.sm_callable]
+    XDECREF_V rdi, rax
+    mov rdi, [rbx + PyStaticMethodObject.sm_dict]
     XDECREF_V rdi, rax
 
     mov rdi, rbx
@@ -182,6 +187,7 @@ DEF_FUNC classmethod_construct, 8            ; 1 pushes, so rsp is 16-aligned
     mov rbx, [rsi]
     jmp .cm_have
 .cm_exact:
+    NO_KEYWORDS_RET "classmethod() takes no keyword arguments", .cm_kw_fail
     cmp rdx, 1
     jne .cm_error
     mov rbx, [rsi]              ; rbx = func (args[0])
@@ -193,6 +199,7 @@ DEF_FUNC classmethod_construct, 8            ; 1 pushes, so rsp is 16-aligned
     call descr_alloc
     ; ob_ref_local=1, ob_tid and ob_type set
     mov [rax + PyClassMethodObject.cm_callable], rbx
+    mov qword [rax + PyClassMethodObject.cm_dict], 0
 
     ; A VALUE, not a pointer: `classmethod(0)` is an ordinary call and
     ; obj_incref on a small integer's Value writes through the number.
@@ -212,6 +219,7 @@ DEF_FUNC classmethod_construct, 8            ; 1 pushes, so rsp is 16-aligned
     CSTRING rdi, "classmethod expected 1 argument, got "
     xor edx, edx
     call set_type_error_counted
+.cm_kw_fail:
     RET_NULL
     pop rbx
     leave
@@ -226,6 +234,8 @@ DEF_FUNC_LOCAL classmethod_dealloc, 8            ; 1 pushes, so rsp is 16-aligne
     mov rbx, rdi
 
     mov rdi, [rbx + PyClassMethodObject.cm_callable]
+    XDECREF_V rdi, rax
+    mov rdi, [rbx + PyClassMethodObject.cm_dict]
     XDECREF_V rdi, rax
 
     mov rdi, rbx
@@ -2574,7 +2584,8 @@ staticmethod_type:
     dq 0                        ; tp_hash
     dq staticmethod_call        ; tp_call (callable since 3.10)
     dq descr_func_attr          ; tp_getattr
-    dq 0                        ; tp_setattr
+    extern descr_func_setattr
+    dq descr_func_setattr       ; tp_setattr
     dq 0                        ; tp_richcompare
     dq 0                        ; tp_iter
     dq 0                        ; tp_iternext
@@ -2590,7 +2601,7 @@ staticmethod_type:
     dq 0                        ; tp_bases
     dq staticmethod_traverse                        ; tp_traverse
     dq staticmethod_clear                        ; tp_clear
-    dq 0               ; tp_dictoffset
+    dq PyStaticMethodObject.sm_dict ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
 
@@ -2609,7 +2620,7 @@ classmethod_type:
     dq 0                        ; tp_hash
     dq 0                ; tp_call  (instances are not callable)
     dq descr_func_attr          ; tp_getattr
-    dq 0                        ; tp_setattr
+    dq descr_func_setattr       ; tp_setattr
     dq 0                        ; tp_richcompare
     dq 0                        ; tp_iter
     dq 0                        ; tp_iternext
@@ -2625,7 +2636,7 @@ classmethod_type:
     dq 0                        ; tp_bases
     dq classmethod_traverse                        ; tp_traverse
     dq classmethod_clear                        ; tp_clear
-    dq 0              ; tp_dictoffset
+    dq PyClassMethodObject.cm_dict ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
 
@@ -2895,12 +2906,17 @@ section .text
 ;; ============================================================================
 ;; staticmethod_traverse(rdi=PyStaticMethodObject *self) -> void
 ;; ============================================================================
-DEF_FUNC staticmethod_traverse
-    mov rdi, [rdi + PyStaticMethodObject.sm_callable]
+DEF_FUNC staticmethod_traverse, 8
+    push rbx
+    mov rbx, rdi
+    mov rdi, [rbx + PyStaticMethodObject.sm_callable]
     V_TEST_PTR rdi, rax         ; a Value: only a pointer is the collector's
-    ja .smt_done
+    ja .smt_dict
     VISIT_PTR rdi
-.smt_done:
+.smt_dict:
+    mov rdi, [rbx + PyStaticMethodObject.sm_dict]
+    VISIT_PTR rdi
+    pop rbx
     leave
     ret
 END_FUNC staticmethod_traverse
@@ -2914,6 +2930,9 @@ DEF_FUNC staticmethod_clear, 8            ; 1 pushes, so rsp is 16-aligned
     ; DECREF_V: the slot is a Value, and the dealloc beside this one already
     ; knows it.  An immediate here released a number as a pointer.
     DECREF_V rdi, rax
+    mov rdi, [rbx + PyStaticMethodObject.sm_dict]
+    mov qword [rbx + PyStaticMethodObject.sm_dict], 0
+    XDECREF_V rdi, rax
 .done:
     pop rbx
     leave
@@ -2921,12 +2940,17 @@ DEF_FUNC staticmethod_clear, 8            ; 1 pushes, so rsp is 16-aligned
 END_FUNC staticmethod_clear
 
 ;; classmethod_traverse(rdi=PyClassMethodObject *self) -> void
-DEF_FUNC classmethod_traverse
-    mov rdi, [rdi + PyClassMethodObject.cm_callable]
+DEF_FUNC classmethod_traverse, 8
+    push rbx
+    mov rbx, rdi
+    mov rdi, [rbx + PyClassMethodObject.cm_callable]
     V_TEST_PTR rdi, rax         ; a Value: only a pointer is the collector's
-    ja .cmt_done
+    ja .cmt_dict
     VISIT_PTR rdi
-.cmt_done:
+.cmt_dict:
+    mov rdi, [rbx + PyClassMethodObject.cm_dict]
+    VISIT_PTR rdi
+    pop rbx
     leave
     ret
 END_FUNC classmethod_traverse
@@ -2940,6 +2964,9 @@ DEF_FUNC classmethod_clear, 8            ; 1 pushes, so rsp is 16-aligned
     ; DECREF_V: the slot is a Value, and the dealloc beside this one already
     ; knows it.  An immediate here released a number as a pointer.
     DECREF_V rdi, rax
+    mov rdi, [rbx + PyClassMethodObject.cm_dict]
+    mov qword [rbx + PyClassMethodObject.cm_dict], 0
+    XDECREF_V rdi, rax
 .done:
     pop rbx
     leave

@@ -701,19 +701,45 @@ BA_SHARED removeprefix, bytes_method_removeprefix, 1
 BA_SHARED removesuffix, bytes_method_removesuffix, 1
 
 ;; ============================================================================
-;; bytearray.__reduce__(self) -> (type(self), (str, 'latin-1'), None)
+;; bytearray.__alloc__(self) -> int
+;; Returns the number of bytes actually allocated (0 if no buffer, else ob_cap + 1
+;; including the trailing NUL byte).
+;; Fails: 0
+;; ============================================================================
+global bytearray_method_alloc
+DEF_FUNC bytearray_method_alloc
+    mov rdi, [rdi]
+    OBJ_LOCK rdi
+    xor eax, eax
+    cmp qword [rdi + PyByteArrayObject.ob_bytes], 0
+    je .bma_done
+    mov rax, [rdi + PyByteArrayObject.ob_cap]
+    inc rax
+.bma_done:
+    OBJ_UNLOCK rdi
+    mov rdi, rax
+    extern val_from_i64
+    call val_from_i64
+    leave
+    ret
+END_FUNC bytearray_method_alloc
+
+;; ============================================================================
+;; bytearray.__reduce__(self) -> (type(self), (str, 'latin-1'), state)
 ;;
 ;; CPython's shape exactly, including that an EMPTY bytearray answers with no
 ;; constructor arguments at all rather than with ('', 'latin-1').  The data is
 ;; carried as a str decoded latin-1 -- one code point per byte, so the round
 ;; trip is exact -- because that is what bytearray(str, encoding) takes back.
 ;;
-;; type(self), so a subclass rebuilds as itself.
+;; type(self), so a subclass rebuilds as itself, and object_method_getstate
+;; preserves __dict__ and __slots__ state on subclasses.
 ;; ============================================================================
 global bytearray_method_reduce
 BRD_SELF  equ 8
 BRD_STR   equ 16
 BRD_ARGS  equ 24
+BRD_STATE equ 32
 BRD_FRAME equ 40            ; + 1 push = 48, 16-aligned
 DEF_FUNC bytearray_method_reduce, BRD_FRAME
     push rbx
@@ -763,14 +789,26 @@ DEF_FUNC bytearray_method_reduce, BRD_FRAME
     mov [rbp - BRD_ARGS], rax
 
 .brd_wrap:
+    lea rdi, [rbp - BRD_SELF]
+    mov esi, 1
+    extern object_method_getstate
+    call object_method_getstate
+    ERR_NULL .brd_drop_args
+    mov [rbp - BRD_STATE], rax
+
     mov rsi, [rbp - BRD_ARGS]           ; its reference is taken
     mov rdi, [rbp - BRD_SELF]
     mov rdi, [rdi + PyObject.ob_type]
-    extern none_singleton
-    lea rdx, [rel none_singleton]
+    mov rdx, rax                        ; state Value, borrowed; incref'd inside
     mov ecx, 1
     extern ir_reduce_tuple
     call ir_reduce_tuple
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - BRD_STATE]
+    DECREF_V rdi, rcx
+    add rsp, 8
+    pop rax
     test rax, rax
     jz .brd_failed
     pop rbx

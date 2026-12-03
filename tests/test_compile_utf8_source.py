@@ -31,10 +31,7 @@ for src in bad:
         compile(src, "<t>", "exec")
         print("ACCEPTED", src)
     except SyntaxError as e:
-        # The line, not the column: CPython's offset for a bad FOUR-byte
-        # lead is one further along than ours, and its message is a codec
-        # error of its own.  ROADMAP.md records both.
-        print("reject", src, "|", e.lineno)
+        print("reject", src, "|", e.msg, e.lineno, e.offset, e.end_lineno, e.end_offset)
 
 good = [
     b"\xc3\xa9 = 1\nprint(\xc3\xa9)\n",       # e-acute

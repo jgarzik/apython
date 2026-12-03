@@ -681,13 +681,13 @@ DEF_FUNC op_load_attr, LA_FRAME
     jmp .la_getattr_done
 
 .la_getattr_done_v:
-    ; instance_getattr_where hands back a Value, and a NULL one means it found
-    ; nothing -- 0 is the only NULL encoding.  Unless attr_error_pending says
-    ; it installed an AttributeError on the way: an unassigned __slots__ slot,
-    ; or a __getattr__ that said "absent".  The class dict was already asked,
-    ; and asking again finds the slot's member descriptor and hands THAT back.
+    ; NULL means miss.  LA_FROMINST == -1 is an exhaustive miss from
+    ; instance_getattr_where (MRO already checked); attr_error_pending is an
+    ; unassigned slot or __getattr__ AttributeError.  Neither re-walks MRO.
     test rax, rax
     jnz .la_gdv_found
+    cmp qword [rbp - LA_FROMINST], -1
+    je .la_no_such_attr
     cmp qword [r15 + ThreadState.attr_error_pending], 0
     je .la_try_dict
     cmp qword [r15 + ThreadState.current_exception], 0
@@ -2546,16 +2546,14 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
 .ga_where_answered:
     test rax, rax
     jnz .ga_where_found
-    ; As op_load_attr: an AttributeError installed on the way is the answer.
-    ; getattr() and hasattr() see it pending and decide what it means.
+    ; Exhaustive miss (-1) or pending AttributeError: do not re-walk MRO.
+    cmp qword [rbp - GA_FROMINST], -1
+    je .ga_return_zero
     cmp qword [gs:ThreadState.attr_error_pending], 0
     je .ga_type_dict
     cmp qword [gs:ThreadState.current_exception], 0
     je .ga_type_dict
-    xor eax, eax
-    pop rbx
-    leave
-    ret
+    jmp .ga_return_zero
 .ga_where_found:
     jmp .ga_getattr_done
 .ga_call_type_getattr:

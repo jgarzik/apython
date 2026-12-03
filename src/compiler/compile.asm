@@ -2206,7 +2206,15 @@ DEF_FUNC ev_resolve_ns, NS_FRAME
     jne .have_globals
     mov rdx, [rax + PyFrame.locals]
     test rdx, rdx
-    jnz .use_frame_locals
+    jz .need_ftl
+    mov rdi, rax
+    extern frame_has_bound_fast
+    call frame_has_bound_fast
+    test eax, eax
+    mov rax, [gs:ThreadState.eval_saved_r12]
+    mov rdx, [rax + PyFrame.locals]
+    jz .use_frame_locals
+.need_ftl:
     ; A function frame keeps its locals in the localsplus array rather than in
     ; a mapping, and substituting globals here is why eval("lv + 1") inside a
     ; function raised NameError for a name two words away, and why

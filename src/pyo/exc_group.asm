@@ -255,19 +255,27 @@ DEF_FUNC eg_type_call, EGC_FRAME
     jmp .check_nonempty
 
 .other_sequence:
-    ; CPython builds the tuple with PySequence_Tuple, so a str, a range or a
-    ; generator is a sequence of members and is judged one member at a time.
-    ; Refusing everything but tuple and list here made
-    ; `BaseExceptionGroup("m", "x")` a TypeError about the sequence, where
-    ; CPython reports Item 0 instead.
-    mov rdi, r12
-    extern get_iterator_opt
-    call get_iterator_opt
-    ERR_PENDING .egc_propagate
-    test rax, rax
+    ; CPython checks PySequence_Check (not a dict, and has sq_item or a
+    ; heaptype __getitem__) before building the tuple with PySequence_Tuple,
+    ; so sets/dicts/generators are rejected as non-sequences while str/range/
+    ; custom Sequence subclasses are accepted and checked element-by-element.
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_DICT_SUBCLASS
+    jnz .bad_excs
+    mov rcx, [rax + PyTypeObject.tp_as_sequence]
+    test rcx, rcx
+    jz .egc_check_heap_seq
+    cmp qword [rcx + PySequenceMethods.sq_item], 0
+    jne .egc_seq_ok
+.egc_check_heap_seq:
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
     jz .bad_excs
     mov rdi, rax
-    call obj_decref
+    CSTRING rsi, "__getitem__"
+    extern dunder_exists
+    call dunder_exists
+    test eax, eax
+    jz .bad_excs
+.egc_seq_ok:
     mov [rbp - EGC_SEQV], r12
     lea rsi, [rbp - EGC_SEQV]
     extern tuple_type
@@ -366,23 +374,36 @@ DEF_FUNC eg_type_call, EGC_FRAME
 
 .egc_members_ok:
     mov rdi, [rbp - EGC_TYPE]
-    lea rax, [rel exc_ExceptionGroup_type]
-    cmp rdi, rax
-    jne .egc_not_eg
-    test r8d, r8d
-    jnz .egc_have_type
-    ; ExceptionGroup will not hold one.
-    mov rdi, r12
-    call obj_decref
-    FAIL exc_TypeError_type, \
-          "Cannot nest BaseExceptions in an ExceptionGroup", .egc_propagate
-.egc_not_eg:
     lea rax, [rel exc_BaseExceptionGroup_type]
     cmp rdi, rax
-    jne .egc_have_type
+    jne .egc_check_exc_sub
     test r8d, r8d
     jz .egc_have_type
     lea rdi, [rel exc_ExceptionGroup_type]   ; all Exceptions: narrow to it
+    jmp .egc_have_type
+.egc_check_exc_sub:
+    ; Any Exception subclass (ExceptionGroup, MyEG(ExceptionGroup), or
+    ; MyEG(BaseExceptionGroup, ValueError)) refuses bare BaseExceptions.
+    test r8d, r8d
+    jnz .egc_have_type
+    lea rsi, [rel exc_Exception_type]
+    call type_is_subtype
+    test eax, eax
+    mov rdi, [rbp - EGC_TYPE]
+    jz .egc_have_type
+    mov rdi, r12
+    call obj_decref
+    mov rsi, [rbp - EGC_TYPE]
+    lea rax, [rel exc_ExceptionGroup_type]
+    cmp rsi, rax
+    je .egc_cannot_nest_eg
+    CSTRING rdi, `Cannot nest BaseExceptions in '\x01'`
+    extern set_type_error_with_typename
+    call set_type_error_with_typename
+    jmp .egc_propagate
+.egc_cannot_nest_eg:
+    FAIL exc_TypeError_type, \
+          "Cannot nest BaseExceptions in an ExceptionGroup", .egc_propagate
 .egc_have_type:
     mov [rbp - EGC_TYPE], rdi
 
@@ -775,23 +796,213 @@ DEF_FUNC eg_getattr
 END_FUNC eg_getattr
 
 ;; ============================================================================
-;; eg_split(PyExceptionGroupObject *eg, PyTypeObject *match_type)
+;; eg_is_exc_type(rdi = Value) -> eax = 1 if BaseException subclass, 0 else
+;; ============================================================================
+DEF_FUNC_LOCAL eg_is_exc_type
+    V_TEST_PTR rdi, rax
+    ja .eiet_no
+    test rdi, rdi
+    jz .eiet_no
+    mov rax, [rdi + PyObject.ob_type]
+    extern exc_metatype
+    lea rcx, [rel exc_metatype]
+    cmp rax, rcx
+    je .eiet_cls
+    extern type_type
+    lea rcx, [rel type_type]
+    cmp rax, rcx
+    je .eiet_cls
+    extern user_type_metatype
+    lea rcx, [rel user_type_metatype]
+    cmp rax, rcx
+    je .eiet_cls
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
+    jz .eiet_no
+.eiet_cls:
+    lea rsi, [rel exc_BaseException_type]
+    call type_is_subtype
+    leave
+    ret
+.eiet_no:
+    xor eax, eax
+    leave
+    ret
+END_FUNC eg_is_exc_type
+
+;; ============================================================================
+;; eg_check_condition(rdi = Value) -> eax = 0 (type/tuple), 1 (callable), -1 (err)
+;; Fails: -1
+;; Validates BaseExceptionGroup.split()/subgroup() condition argument:
+;; a BaseException subclass, a tuple of BaseException subclasses, or a callable.
+;; ============================================================================
+DEF_FUNC_LOCAL eg_check_condition, 8
+    push rbx
+    push r12
+    push r13
+    V_TEST_PTR rdi, rax
+    ja .ecc_bad
+    test rdi, rdi
+    jz .ecc_bad
+    mov rbx, rdi
+    mov rax, [rbx + PyObject.ob_type]
+    ; 1. Tuple (or tuple subclass): every element must be a BaseException type.
+    lea rcx, [rel tuple_type]
+    cmp rax, rcx
+    je .ecc_tuple
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_TUPLE_SUBCLASS
+    jnz .ecc_tuple
+    ; 2. Type object: must be a BaseException subclass (never treated as callable).
+    lea rcx, [rel exc_metatype]
+    cmp rax, rcx
+    je .ecc_type
+    lea rcx, [rel type_type]
+    cmp rax, rcx
+    je .ecc_type
+    lea rcx, [rel user_type_metatype]
+    cmp rax, rcx
+    je .ecc_type
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
+    jnz .ecc_type
+    ; 3. Any other callable: predicate function.
+    cmp qword [rax + PyTypeObject.tp_call], 0
+    jne .ecc_pred
+    jmp .ecc_bad
+.ecc_type:
+    mov rdi, rbx
+    lea rsi, [rel exc_BaseException_type]
+    call type_is_subtype
+    test eax, eax
+    jz .ecc_bad
+    xor eax, eax
+    jmp .ecc_out
+.ecc_tuple:
+    mov r12, [rbx + PyTupleObject.ob_item]
+    mov r13, [rbx + PyTupleObject.ob_size]
+    xor ebx, ebx
+.ecc_tloop:
+    cmp rbx, r13
+    jge .ecc_type_ok
+    mov rdi, [r12 + rbx*8]
+    call eg_is_exc_type
+    test eax, eax
+    jz .ecc_bad
+    inc rbx
+    jmp .ecc_tloop
+.ecc_type_ok:
+    xor eax, eax
+    jmp .ecc_out
+.ecc_pred:
+    mov eax, 1
+    jmp .ecc_out
+.ecc_bad:
+    SET_EXC exc_TypeError_type, \
+        "expected a function, exception type or tuple of exception types"
+    mov rax, -1
+.ecc_out:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC eg_check_condition
+
+;; ============================================================================
+;; eg_match_one(rdi = exc, rsi = cond, edx = is_pred) -> eax = 0/1, or -1 on err
+;; Fails: -1
+;; ============================================================================
+EMO_ARG   equ 8
+EMO_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL eg_match_one, EMO_FRAME
+    test edx, edx
+    jnz .emo_pred
+    leave
+    jmp exc_isinstance
+.emo_pred:
+    mov [rbp - EMO_ARG], rdi
+    mov rdi, rsi
+    lea rsi, [rbp - EMO_ARG]
+    mov edx, 1
+    call obj_call_n             ; err: 0 checked below
+    test rax, rax
+    jz .emo_err
+    push rax
+    push rax
+    mov rdi, rax
+    extern obj_is_true
+    call obj_is_true            ; err: -1 forwarded below
+    pop rdi
+    pop rcx
+    push rax
+    push rax
+    DECREF_V rdi, rcx
+    pop rax
+    pop rcx
+    leave
+    ret
+.emo_err:
+    mov rax, -1
+    leave
+    ret
+END_FUNC eg_match_one
+
+;; ============================================================================
+;; eg_split(PyExceptionGroupObject *eg, PyObject *condition)
 ;;   -> rax = match_eg (or NULL if none matched)
 ;;   -> rdx = rest_eg  (or NULL if all matched)
 ;; Fails: 0?
-;; A failure -- a condition that is not a class, a derive() that raised -- is
-;; BOTH halves 0 with the exception pending; neither is handed over.
-;;
-;; CPython's BaseExceptionGroup.split, which RECURSES: a sub-exception that is
-;; itself a group is split in turn and each half kept in the matching side, so
-;; the nesting survives in both.  This walked one level, so
-;; `except* KeyError` over
-;; ExceptionGroup("outer", [ExceptionGroup("inner", [KeyError()]), OSError()])
-;; matched only the OSError and left the outer group unhandled -- the nested
-;; group went whole into `rest` because nothing asked whether it was a group.
-;;
-;; A sub-group that contributes to neither side appears in neither, which falls
-;; out of the empty-list test: eg_half answers NULL for an empty half.
+;; Validates condition (BaseException type, tuple of them, or callable predicate)
+;; and delegates to eg_split_rec.
+;; ============================================================================
+DEF_FUNC eg_split, 16           ; + 2 pushes = 32, 16-aligned
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov r12, rsi
+    mov rdi, rsi
+    call eg_check_condition
+    ERR_M1 .egs_bad_cond
+    mov rdi, rbx
+    mov rsi, r12
+    mov edx, eax                ; is_pred (0 or 1)
+    call eg_split_rec           ; err: forwarded to caller
+    pop r12
+    pop rbx
+    leave
+    ret
+.egs_bad_cond:
+    xor eax, eax
+    xor edx, edx
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC eg_split
+
+;; ============================================================================
+;; eg_split_rec(rdi = eg, rsi = cond, edx = is_pred) -> rax = match, rdx = rest
+;; Fails: 0?
+;; Bounds C recursion depth before entering eg_split_inner.
+;; ============================================================================
+extern recursion_limit
+extern exc_RecursionError_type
+DEF_FUNC_LOCAL eg_split_rec
+    C_RECURSION_ENTER .egsr_too_deep
+    call eg_split_inner         ; err: forwarded to caller
+    C_RECURSION_LEAVE
+    leave
+    ret
+.egsr_too_deep:
+    C_RECURSION_LEAVE
+    SET_EXC exc_RecursionError_type, "maximum recursion depth exceeded"
+    xor eax, eax
+    xor edx, edx
+    leave
+    ret
+END_FUNC eg_split_rec
+
+;; ============================================================================
+;; eg_split_inner(rdi = eg, rsi = cond, edx = is_pred) -> rax = match, rdx = rest
+;; Fails: 0?
 ;; ============================================================================
 EGS_EG       equ 8
 EGS_MTYPE    equ 16
@@ -801,19 +1012,35 @@ EGS_IDX      equ 40
 EGS_COUNT    equ 48
 EGS_SUBM     equ 56            ; a recursive call's two halves, held across the
 EGS_SUBR     equ 64            ; appends that take them
-; 72 and not 80: with three pushes the frame has to be 8 mod 16, as the 56 it
-; replaced was.  An even multiple puts every call in here 8 out, and the first
-; thing that notices is the allocator.
-EGS_FRAME    equ 72            ; + 3 pushes = 96, 16-aligned
-DEF_FUNC eg_split, EGS_FRAME
+EGS_ISPRED   equ 72            ; 0 = type/tuple, 1 = callable predicate
+EGS_FRAME    equ 88            ; + 3 pushes = 112, 16-aligned
+DEF_FUNC_LOCAL eg_split_inner, EGS_FRAME
     push rbx
     push r12
     push r13
 
     mov [rbp - EGS_EG], rdi
     mov [rbp - EGS_MTYPE], rsi
+    mov [rbp - EGS_ISPRED], rdx
 
+    ; Check the group itself first (PEP 654): if it matches, return (self, None)
+    ; without recursing into its sub-exceptions or calling derive().
+    call eg_match_one
+    ERR_M1 .split_nomem_out
+    test eax, eax
+    jz .split_check_children
+    mov rax, [rbp - EGS_EG]
+    INCREF rax
+    xor edx, edx
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.split_check_children:
     ; Get exceptions tuple
+    mov rdi, [rbp - EGS_EG]
     mov rax, [rdi + PyExceptionGroupObject.eg_exceptions]
     test rax, rax
     jz .split_no_excs
@@ -849,8 +1076,8 @@ DEF_FUNC eg_split, EGS_FRAME
     mov r8, [rax + PyTupleObject.ob_item]
     mov rdi, [r8 + rcx*8]
 
-    ; A sub-exception that is itself a GROUP is split in turn, whether or not
-    ; the group as a whole isinstance-matches: CPython asks the leaves.
+    ; A sub-exception that is itself a GROUP is split in turn (which checks
+    ; the sub-group itself before its children).
     call eg_is_base_exception_group
     test eax, eax
     jnz .split_nested
@@ -861,9 +1088,10 @@ DEF_FUNC eg_split, EGS_FRAME
     mov r8, [rax + PyTupleObject.ob_item]
     mov rdi, [r8 + rcx*8]
 
-    ; exc_isinstance(exc, match_type)
+    ; eg_match_one(exc, cond, is_pred)
     mov rsi, [rbp - EGS_MTYPE]
-    call exc_isinstance
+    mov rdx, [rbp - EGS_ISPRED]
+    call eg_match_one
     ERR_M1 .split_fail
     test eax, eax
     jz .split_rest
@@ -893,17 +1121,14 @@ DEF_FUNC eg_split, EGS_FRAME
     ; Recurse.  Each half that came back is a NEW group this frame owns, where
     ; the flat path above appends a borrowed element -- so each append is
     ; followed by a release of our own reference.
-    ;
-    ; rdi is re-read: eg_is_base_exception_group walks an MRO and uses rdi as
-    ; the scratch for type_mro_next, so the sub-exception is not still in it.
-    ; Recursing on whatever was left ran until the allocator gave up.
     mov rcx, [rbp - EGS_IDX]
     mov rax, [rbp - EGS_EG]
     mov rax, [rax + PyExceptionGroupObject.eg_exceptions]
     mov r8, [rax + PyTupleObject.ob_item]
     mov rdi, [r8 + rcx*8]
     mov rsi, [rbp - EGS_MTYPE]
-    call eg_split
+    mov rdx, [rbp - EGS_ISPRED]
+    call eg_split_rec           ; err: forwarded to caller
     ERR_PENDING .split_fail
     mov [rbp - EGS_SUBM], rax
     mov [rbp - EGS_SUBR], rdx
@@ -976,13 +1201,6 @@ DEF_FUNC eg_split, EGS_FRAME
     call obj_decref
     jmp .split_nomem_out
 .split_nomem:
-    ; list_new failed.  Unreachable while ap_malloc's contract holds -- out of
-    ; memory is fatal_error there, not a NULL -- but the arm exists, so it has
-    ; to be right: on the SECOND failure the first list is already owned.
-    ;
-    ; Only MLIST.  EGS_RLIST is not merely NULL on the first failure, it is
-    ; uninitialised frame memory, so releasing it unguarded would decref
-    ; whatever was there; and on the second failure it holds the 0 just stored.
     mov rdi, [rbp - EGS_MLIST]
     test rdi, rdi
     jz .split_nomem_out
@@ -995,7 +1213,7 @@ DEF_FUNC eg_split, EGS_FRAME
     pop rbx
     leave
     ret
-END_FUNC eg_split
+END_FUNC eg_split_inner
 
 ;; ============================================================================
 ;; eg_half(rdi = the group being split, rsi = a LIST of exceptions)

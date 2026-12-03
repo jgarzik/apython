@@ -666,9 +666,9 @@ DEF_FUNC func_bind_kwargs
 .kw_found:
     ; ecx = j (param index in localsplus)
     movsxd rdx, ecx
-    ; Check if slot already filled (would be "multiple values" error)
+    ; Check if slot already filled ("multiple values for argument")
     cmp qword [r12 + PyFrame.localsplus + rdx*8], 0
-    jne .kw_next            ; skip silently (TODO: error)
+    jne .kw_multiple
 
     ; Assign: localsplus[j] = args[value_index], INCREF
     mov rax, [rsp+24]
@@ -693,13 +693,25 @@ DEF_FUNC func_bind_kwargs
     ERR_M1 .kw_set_raised
     jmp .kw_next
 
-.kw_unexpected:
-    ; "h() got an unexpected keyword argument 'nosuch'"; frees the frame
+.kw_multiple:
+    ; "h() got multiple values for argument 'x'"; frees the frame
     mov rax, [rsp+16]
     mov rdx, [r14 + PyTupleObject.ob_item]
     mov rdx, [rdx + rax*8]         ; the keyword's name
     mov rdi, rbx
     mov rsi, r12
+    extern set_multiple_values
+    call set_multiple_values       ; rax = 0
+    jmp .kw_out
+
+.kw_unexpected:
+    ; "h() got some positional-only..." or "got an unexpected keyword..."; frees frame
+    mov rax, [rsp+16]
+    mov rdx, [r14 + PyTupleObject.ob_item]
+    mov rdx, [rdx + rax*8]         ; the keyword's name
+    mov rdi, rbx
+    mov rsi, r12
+    mov rcx, r14                   ; kw_names tuple for posonly check
     extern set_unexpected_keyword
     call set_unexpected_keyword     ; rax = 0
     jmp .kw_out

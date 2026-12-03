@@ -239,6 +239,7 @@ NX_FRAME equ 24            ; + 1 push = 32, 16-aligned
 
 DEF_FUNC builtin_next_fn, NX_FRAME
     push rbx
+    NO_KEYWORDS_RET "next() takes no keyword arguments", .next_got_val_null
     DUNDER_EXC_SAVE [rbp - NX_EXC]
 
     cmp rsi, 1
@@ -1110,6 +1111,8 @@ DEF_FUNC_LOCAL minmax_impl, MM_FRAME
     jz .mm_no_kw
     mov qword [gs:ThreadState.kw_names_pending], 0
     mov rcx, [rax + PyTupleObject.ob_size]
+    cmp rcx, 2
+    jg .mm_too_many_kw
     mov rdx, [rbp - MM_NPOS]
     sub rdx, rcx
     mov [rbp - MM_NPOS], rdx
@@ -1156,7 +1159,7 @@ DEF_FUNC_LOCAL minmax_impl, MM_FRAME
     pop r8
     pop rcx
     test r11d, r11d
-    jnz .mm_kw_next
+    jnz .mm_bad_kw
     mov r10, [rbp - MM_NPOS]
     add r10, r8
     mov r10, [rdi + r10*8]
@@ -1165,6 +1168,24 @@ DEF_FUNC_LOCAL minmax_impl, MM_FRAME
 .mm_kw_next:
     inc r8
     jmp .mm_kw_loop
+.mm_too_many_kw:
+    mov rsi, rcx
+    cmp dword [rbp - MM_OP], PY_GT
+    je .mm_too_many_kw_max
+    CSTRING rdi, "min() takes at most 2 keyword arguments ("
+    jmp .mm_too_many_kw_raise
+.mm_too_many_kw_max:
+    CSTRING rdi, "max() takes at most 2 keyword arguments ("
+.mm_too_many_kw_raise:
+    CSTRING rdx, " given)"
+    call set_type_error_counted
+    jmp .mm_fail
+.mm_bad_kw:
+    cmp dword [rbp - MM_OP], PY_GT
+    je .mm_bad_kw_max
+    FAIL exc_TypeError_type, "invalid keyword argument for min()", .mm_fail
+.mm_bad_kw_max:
+    FAIL exc_TypeError_type, "invalid keyword argument for max()", .mm_fail
 .mm_no_kw:
 
     ; The key is checked here, before anything is allocated: mm_key_of raises
@@ -1459,8 +1480,16 @@ DEF_FUNC builtin_locals
     mov rcx, [rax + PyFrame.locals]
     test rcx, rcx
     jz .locals_use_globals
-    ; Has locals dict - return it
-    mov rax, rcx
+    ; In a module/class frame running an inlined PEP 709 comprehension, bound
+    ; fastlocals must be overlaid on a copy of PyFrame.locals.
+    mov rdi, rax
+    extern frame_has_bound_fast
+    call frame_has_bound_fast
+    test eax, eax
+    mov rax, [gs:ThreadState.eval_saved_r12]
+    jnz .locals_use_globals
+    ; Has locals dict with no active fastlocals - return it directly
+    mov rax, [rax + PyFrame.locals]
     INCREF rax
     leave
     ret
@@ -1881,6 +1910,7 @@ INP_METH    equ 48
 INP_LINE    equ 56
 INP_FRAME   equ 64              ; + 0 pushes = 64, 16-aligned
 DEF_FUNC builtin_input_fn, INP_FRAME
+    NO_KEYWORDS_RET "input() takes no keyword arguments", .inp_fail_bare
     mov [rbp - INP_ARGS], rdi
     mov [rbp - INP_NARGS], rsi
     mov qword [rbp - INP_STDOUT], 0
@@ -2108,9 +2138,13 @@ DEF_FUNC builtin_input_fn, INP_FRAME
     SET_EXC exc_RuntimeError_type, "input(): lost sys.stdin"
     jmp .inp_fail
 .inp_error:
-    SET_EXC exc_TypeError_type, "input() takes at most 1 argument"
+    mov rsi, [rbp - INP_NARGS]
+    CSTRING rdi, "input expected at most 1 argument, got "
+    xor edx, edx
+    call set_type_error_counted
 .inp_fail:
     call .inp_cleanup
+.inp_fail_bare:
     xor eax, eax
     leave
     ret

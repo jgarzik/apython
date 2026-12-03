@@ -626,12 +626,28 @@ DEF_FUNC lex_run, LR_FRAME
     call lex_emit
     jmp .do_dedent
 .dedent_bad:
+    ; CPython blames the end of the unindented line (len + 1) with end_offset -1.
+    mov rax, r12
+.dedent_eol:
+    cmp rax, r13
+    jae .dedent_eol_done
+    cmp byte [rax], 10
+    je .dedent_eol_done
+    cmp byte [rax], 13
+    je .dedent_eol_done
+    inc rax
+    jmp .dedent_eol
+.dedent_eol_done:
+    sub rax, [r14 + Lexer.line_start]
+    mov r8d, eax
+    mov ecx, [r14 + Lexer.lineno]
+    mov r9d, ecx
+    mov r10d, -2                        ; end_offset = -1
     mov rdi, rbx
     lea rsi, [rel exc_IndentationError_type]
     CSTRING rdx, "unindent does not match any outer indentation level"
-    mov ecx, [r14 + Lexer.lineno]
-    mov r8d, r15d
-    call comp_error
+    extern comp_error_span
+    call comp_error_span
     jmp .fail
 
 .do_indent:
@@ -913,12 +929,17 @@ DEF_FUNC lex_run, LR_FRAME
     mov [r14 + Lexer.line_start], r12
     jmp .scan
 .cont_bad:
+    ; CPython points at the character after '\' (r12 - line_start + 1) with end_offset 0.
+    mov rax, r12
+    sub rax, [r14 + Lexer.line_start]
+    mov r8d, eax
+    mov ecx, [r14 + Lexer.lineno]
+    mov r9d, ecx
+    mov r10d, -1                        ; end_offset = 0
     mov rdi, rbx
     lea rsi, [rel exc_SyntaxError_type]
     CSTRING rdx, "unexpected character after line continuation character"
-    mov ecx, [r14 + Lexer.lineno]
-    xor r8d, r8d
-    call comp_error
+    call comp_error_span
     jmp .fail
 
 .newline:
@@ -1085,21 +1106,16 @@ DEF_FUNC lex_run, LR_FRAME
     jmp .scan
 
 .ident_bad_utf8:
-    ; Not valid UTF-8 at all: eax is the offending byte.  CPython refuses the
-    ; whole file for this, as a codec error with a position of its own --
-    ; "(unicode error) 'utf-8' codec can't decode byte 0xe9 in position 3" --
-    ; and ROADMAP.md records the wording difference.  Refusing the byte here
-    ; prevents invalid Latin-1 source from silently becoming part of a name.
-    mov [rbp - LR_CP], rax
-    call comp_msg_start
-    mov [rbp - LR_FLAGS], rax
-    mov rdi, rax
-    CSTRING rsi, "invalid non-UTF-8 byte 0x"
-    call comp_msg_cstr
-    mov rdi, rax
-    mov esi, [rbp - LR_CP]
-    call comp_msg_hex2
-    jmp .ibc_raise
+    mov r9, r12
+    sub r9, [r14 + Lexer.line_start]
+    mov rdi, rbx
+    mov rsi, r15
+    mov rdx, r12
+    mov rcx, r13
+    mov r8d, [r14 + Lexer.lineno]
+    extern comp_error_bad_utf8
+    call comp_error_bad_utf8
+    jmp .fail
 
 .ident_bad_char:
     ; eax = the character's flags, [rbp - LR_CP] its code point.  CPython
@@ -1696,9 +1712,12 @@ DEF_FUNC lex_run, LR_FRAME
     ; caret pads to it one space at a time.  So .sub_string counts the lines
     ; here and they are applied below, after the token is stamped.
     mov qword [rbp - LR_STRNL], 0
+    mov qword [rbp - LR_SKIP + FsSkip.err], FSE_OK
     call .sub_string                    ; advances r12 past the closing quote
     test eax, eax
     jnz .string_ok
+    cmp qword [rbp - LR_SKIP + FsSkip.err], FSE_TOO_NESTED
+    je .str_too_nested
     mov r8, r15
     sub r8, [r14 + Lexer.line_start]    ; the column, before rdx is claimed
     push r8
@@ -1709,12 +1728,22 @@ DEF_FUNC lex_run, LR_FRAME
     call comp_msg_start
     push rax                    ; the buffer, which is the message
     mov rdi, rax
+    test qword [rbp - LR_FLAGS], TF_STR_FMT
+    jnz .str_unterm_fstring
     cmp r15d, 3
     je .str_unterm_triple
     CSTRING rsi, "unterminated string literal (detected at line "
     jmp .str_unterm_prefix
 .str_unterm_triple:
     CSTRING rsi, "unterminated triple-quoted string literal (detected at line "
+    jmp .str_unterm_prefix
+.str_unterm_fstring:
+    cmp r15d, 3
+    je .str_unterm_ftriple
+    CSTRING rsi, "unterminated f-string literal (detected at line "
+    jmp .str_unterm_prefix
+.str_unterm_ftriple:
+    CSTRING rsi, "unterminated triple-quoted f-string literal (detected at line "
 .str_unterm_prefix:
     call comp_msg_cstr
     mov rdi, rax
@@ -1732,6 +1761,17 @@ DEF_FUNC lex_run, LR_FRAME
     mov ecx, [r14 + Lexer.lineno]
     mov r9d, ecx
     mov r10d, r8d               ; end_offset == offset, as CPython's is
+    call comp_error_span
+    jmp .fail
+.str_too_nested:
+    mov r8, r15
+    sub r8, [r14 + Lexer.line_start]
+    mov rdi, rbx
+    lea rsi, [rel exc_SyntaxError_type]
+    CSTRING rdx, "too many nested f-strings"
+    mov ecx, [r14 + Lexer.lineno]
+    mov r9d, ecx
+    mov r10d, r8d
     call comp_error_span
     jmp .fail
 .string_ok:
@@ -1928,7 +1968,11 @@ DEF_FUNC lex_run, LR_FRAME
     call fs_skip_literal
     add rsp, 8
     test rax, rax
-    jz .ss_plain
+    jnz .ss_fs_ok
+    cmp qword [rbp - LR_SKIP + FsSkip.err], FSE_TOO_NESTED
+    je .ss_unterminated
+    jmp .ss_plain
+.ss_fs_ok:
     ; Only on success.  A failure leaves the counters alone because .ss_plain
     ; is about to count from the opening quote again.
     mov rcx, [rbp - LR_SKIP + FsSkip.nl]

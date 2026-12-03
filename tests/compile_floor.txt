@@ -52,11 +52,13 @@ test_async_with_inherited
 test_async_with_lookup_raises
 test_async_with
 test_attr_cache_type_reuse
+test_attr_mro_first
 test_attr_value_immediates
 test_audioop
 test_awaitable
 test_await_raises
 test_bad_arguments
+test_bases_best_base
 test_batch2_buffer_pickle
 test_batch2_obj_compiler
 test_batch2_review_fixes
@@ -106,6 +108,7 @@ test_bytes
 test_bytes_replace_center
 test_bytes_repr_long
 test_bytes_rsplit
+test_bytes_slice_parity
 test_bytes_strmethods
 test_bytes_str_text
 test_bytes_subclass_dict
@@ -113,6 +116,7 @@ test_bz2
 test_c_accelerators
 test_call_arg_order
 test_call_arg_ownership
+test_call_arity_errors
 test_call_ex
 test_call_ex_unwind
 test_call_instance
@@ -216,6 +220,7 @@ test_compile_utf8_source
 test_compile_walrus_comp
 test_compile_warnings
 test_compile_with_as_unpack
+test_comp_inline_locals
 test_complex_constructor
 test_complex_format
 test_complex_literals
@@ -253,6 +258,7 @@ test_delete_subscr_refused
 test_del
 test_del_resurrect
 test_deopt_extended_arg
+test_deque_edge_cases
 test_deque_ops
 test_deque
 test_descr_freed_by_lookup
@@ -298,10 +304,13 @@ test_dunder_descriptor
 test_dunder_not_callable
 test_dunder_protocols
 test_dunder_receiver
+test_dunder_return_types
 test_dunder_returns_str
 test_dunders
 test_empty_bases
 test_encodings
+test_enumerate_parity
+test_enum_subclasses
 test_errno
 test_error_boundaries
 test_error_context
@@ -319,6 +328,7 @@ test_exception_group_class_getitem
 test_exception_group_deep
 test_exception_group_new
 test_exception_group_notes
+test_exception_group_parity
 test_exception_group_setattr
 test_exceptiongroup_split
 test_exception_group_subclass
@@ -349,6 +359,7 @@ test_float_as_integer_ratio
 test_float_big_int
 test_float_compare_spec
 test_float_complex_subclass
+test_float_conversions
 test_float_format_diff
 test_float_fromhex_grammar
 test_float_fromhex
@@ -360,6 +371,7 @@ test_float_repr
 test_float_repr_ties
 test_fmtspec
 test_for_iter_list_reuse
+test_for_iter_protocol
 test_for_loops
 test_format_fields
 test_format_field_temp
@@ -382,10 +394,12 @@ test_frozenset_hash
 test_frozenset
 test_fstring_build
 test_fstring_pep701
+test_fstring_parity
 test_fstrings
 test_func_attrs
 test_func_defaults_write
 test_func_dunder_get
+test_func_kwarg_errors
 test_function_attrs
 test_function_constructor
 test_function_module_assign
@@ -532,6 +546,7 @@ test_load_attr_per_name
 test_load_attr_property_ic
 test_load_from_dict_or_globals
 test_long_name_error
+test_lru_cache_threaded
 test_lzma
 test_maketrans
 test_map_multi
@@ -541,6 +556,7 @@ test_marshal_dumps_interned
 test_marshal_hostile
 test_marshal_interned
 test_marshal_module
+test_marshal_parity
 test_marshal_write
 test_match_args_errors
 test_match_class
@@ -580,6 +596,7 @@ test_mmap
 test_module_attr_call
 test_module_attr_not_descriptor
 test_module_cache_lifetime
+test_module_co_varnames
 test_module_delattr
 test_module_doc_and_repr_depth
 test_module_errors_codecs
@@ -625,7 +642,9 @@ test_open
 test_operand_types
 test_operator_index
 test_operator_messages
+test_opt_settrace_lines
 test_ordereddict
+test_ordered_dict_parity
 test_ordering_typeerror
 test_oserror_constructor
 test_oserror_layout
@@ -701,6 +720,7 @@ test_raise_class_init
 test_raise_from
 test_random_bisect
 test_random
+test_range_bigint
 test_range_iter_overflow
 test_range_overflow
 test_range_protocol
@@ -755,6 +775,7 @@ test_set_mutating_operand
 test_set_name_metatype
 test_set_name
 test_set_ops
+test_set_parity
 test_set_probe_sequence
 test_sets
 test_set_subclass_clear_dealloc
@@ -807,6 +828,7 @@ test_smallstr
 test_socket_dns_ipv6
 test_socket_module
 test_socket
+test_sorted_kwargs
 test_sort_str
 test_sort_timsort
 test_source_encoding_pep263
@@ -884,6 +906,7 @@ test_super_class_bound
 test_super_classmethod_refcount
 test_super_descriptors
 test_super_immediate
+test_super_module_bytecode
 test_super_object
 test_super_proxy
 test_syntax_error_args
@@ -940,6 +963,7 @@ test_type_metatype
 test_type_qualname
 test_type_repr
 test_type_three_arg
+test_typing_parity
 test_unary
 test_unbound_local
 test_unbound_zero_args
@@ -962,6 +986,7 @@ test_unlock2_bugs
 test_unpack_dict
 test_unpack_refcount
 test_unpack_spec
+test_unpack_unicode
 test_unraisable
 test_utf16_utf32
 test_utf8_validate_boundaries

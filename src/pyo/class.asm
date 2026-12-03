@@ -2513,6 +2513,20 @@ DEF_FUNC instance_traverse
     dec r13
     jnz .it_tail_loop
 .it_tail_done:
+    ; Chain to the concrete static base's tp_traverse (e.g. dict_traverse,
+    ; list_traverse, set_traverse, tuple_traverse) so cycles through builtin
+    ; container subclasses (such as OrderedDict) are discovered by GC.
+    mov rdi, [rbx + PyObject.ob_type]
+    mov rsi, PyTypeObject.tp_traverse
+    call base_slot
+    test rax, rax
+    jz .it_base_done
+    lea rcx, [rel instance_traverse]
+    cmp rax, rcx
+    je .it_base_done
+    mov rdi, rbx
+    call rax
+.it_base_done:
     pop r15
     pop r13
     pop r12
@@ -2522,20 +2536,101 @@ DEF_FUNC instance_traverse
 END_FUNC instance_traverse
 
 ;; instance_clear(rdi=self) -> void
-DEF_FUNC instance_clear, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC instance_clear, 8            ; + 3 pushes = 32, 16-aligned
     push rbx
+    push r12
+    push r13
     mov rbx, rdi
 
     ; XDECREF + NULL the instance dict, wherever this family keeps it
-    LOAD_INST_DICT rdi, rbx, .done
+    LOAD_INST_DICT rdi, rbx, .ic_slots
     test rdi, rdi
-    jz .done
+    jz .ic_slots
     xor eax, eax
     STORE_INST_DICT rbx, rax, rcx, .ic_decref
 .ic_decref:
     call obj_decref
 
+.ic_slots:
+    ; Clear __slots__ values (zero before DECREF for reentrancy safety)
+    mov rax, [rbx + PyObject.ob_type]
+    mov rcx, [rax + PyTypeObject.tp_dictoffset]
+    test rcx, rcx
+    jz .ic_no_dict_hdr
+    cmp rcx, TP_DICT_AT_TAIL
+    je .ic_no_dict_hdr
+    add rcx, 8
+    push rax
+    push rcx
+    mov rdi, rax
+    call instance_slot_floor
+    mov rdx, rax
+    pop rcx
+    pop rax
+    test rdx, rdx
+    jz .ic_have_hdr
+    cmp rdx, rcx
+    jae .ic_have_hdr
+    mov rcx, rdx
+    jmp .ic_have_hdr
+.ic_no_dict_hdr:
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    call instance_slot_floor
+    mov rcx, rax
+    add rsp, 8
+    pop rax
+    test rcx, rcx
+    jnz .ic_have_hdr
+    mov rcx, OBJ_HEADER_SIZE
+.ic_have_hdr:
+    mov r12, [rax + PyTypeObject.tp_dictoffset]
+    cmp r12, TP_DICT_AT_TAIL
+    jne .ic_dict_off_ok
+    xor r12d, r12d
+.ic_dict_off_ok:
+    add r12, rbx                ; dict word address (already cleared)
+    mov rax, [rax + PyTypeObject.tp_basicsize]
+    sub rax, rcx
+    jle .ic_base_clear
+    shr rax, 3
+    mov r13, rax                ; nslots
+    lea rcx, [rbx + rcx]        ; cursor
+.ic_slot_loop:
+    cmp rcx, r12
+    je .ic_slot_skip
+    mov rdi, [rcx]
+    test rdi, rdi
+    jz .ic_slot_skip
+    mov qword [rcx], 0
+    push rcx
+    sub rsp, 8
+    DECREF_V rdi, rax
+    add rsp, 8
+    pop rcx
+.ic_slot_skip:
+    add rcx, 8
+    dec r13
+    jnz .ic_slot_loop
+
+.ic_base_clear:
+    ; Chain to the concrete static base's tp_clear (dict_clear_gc,
+    ; list_clear, set_clear_gc, etc.) to break container subclass cycles.
+    mov rdi, [rbx + PyObject.ob_type]
+    mov rsi, PyTypeObject.tp_clear
+    call base_slot
+    test rax, rax
+    jz .done
+    lea rcx, [rel instance_clear]
+    cmp rax, rcx
+    je .done
+    mov rdi, rbx
+    call rax
+
 .done:
+    pop r13
+    pop r12
     pop rbx
     leave
     ret

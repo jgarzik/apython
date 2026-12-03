@@ -36,7 +36,6 @@ builtin_ascii_fn
 builtin_chr
 builtin_compile_fn
 builtin_dir
-builtin_enumerate
 builtin_filter
 builtin_float
 builtin_import_fn
@@ -248,7 +247,6 @@ op_set_update
 oserror_build
 par_bad_target
 par_cmpop
-par_escape_one
 par_expr_stmt
 par_exprlist
 par_name_obj
@@ -276,10 +274,7 @@ posixid_getgid
 posixid_getpgrp
 posixid_getppid
 posixid_getuid
-posixid_pread
-posixid_pwrite
 posixid_sched_getaffinity
-posixid_sendfile
 posixid_setpgid
 prep_reraise_star
 ps_with
@@ -307,7 +302,6 @@ signal_module_create
 signal_run_pending
 slice_hash
 slice_repr
-slot_tp_hash
 slot_tp_iter
 sock_epoll_ctl_fn
 sock_listen_fn

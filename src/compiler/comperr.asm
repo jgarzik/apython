@@ -1220,3 +1220,442 @@ DEF_FUNC comp_decode_bytes_source, CDS_FRAME
     leave
     ret
 END_FUNC comp_decode_bytes_source
+
+;; ============================================================================
+;; find_nonlocal_stmt(rdi = Comp *c, esi = uint32_t node_idx, rdx = PyStrObject *name)
+;;   -> eax = AST_NONLOCAL node index in this scope declaring `name`, or 0
+;; Recurses into compound statements and blocks within the same scope without
+;; descending into nested function/class/lambda scopes.
+;; ============================================================================
+FNS_NODE  equ 8
+FNS_NAME  equ 16
+FNS_I     equ 24
+FNS_N     equ 32
+FNS_FRAME equ 40            ; + 1 push = 48, 16-aligned
+DEF_FUNC_LOCAL find_nonlocal_stmt, FNS_FRAME
+    push rbx
+    test esi, esi
+    jz .fns_none
+    mov rbx, rdi
+    mov [rbp - FNS_NODE], rsi
+    mov [rbp - FNS_NAME], rdx
+    call ast_at
+    movzx ecx, byte [rax + AstNode.kind]
+    cmp ecx, AST_NONLOCAL
+    je .fns_check_nl
+    cmp ecx, AST_BLOCK
+    je .fns_clist
+    cmp ecx, AST_HANDLER
+    je .fns_clist
+    cmp ecx, AST_CASE
+    je .fns_clist
+    cmp ecx, AST_MATCH
+    je .fns_clist
+    cmp ecx, AST_IF
+    je .fns_bc
+    cmp ecx, AST_WHILE
+    je .fns_bc
+    cmp ecx, AST_FOR
+    je .fns_for
+    cmp ecx, AST_WITH
+    je .fns_bc_clist
+    cmp ecx, AST_TRY
+    je .fns_try
+.fns_none:
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+
+.fns_check_nl:
+    mov ecx, [rax + AstNode.nchild]
+    mov [rbp - FNS_N], rcx
+    mov qword [rbp - FNS_I], 0
+.fns_nl_loop:
+    mov rcx, [rbp - FNS_I]
+    cmp rcx, [rbp - FNS_N]
+    jae .fns_none
+    mov rdi, rbx
+    mov rsi, [rbp - FNS_NODE]
+    call ast_at
+    mov rdi, rbx
+    mov rsi, rax
+    mov rdx, [rbp - FNS_I]
+    extern ast_child
+    call ast_child
+    mov rdi, rbx
+    mov esi, eax
+    extern ast_obj_at
+    call ast_obj_at
+    mov rdi, rax
+    mov rsi, [rbp - FNS_NAME]
+    extern sym_str_eq
+    call sym_str_eq
+    test eax, eax
+    jnz .fns_found_self
+    inc qword [rbp - FNS_I]
+    jmp .fns_nl_loop
+.fns_found_self:
+    mov eax, [rbp - FNS_NODE]
+    pop rbx
+    leave
+    ret
+
+.fns_try:
+    mov esi, [rax + AstNode.a]
+    mov rdi, rbx
+    mov rdx, [rbp - FNS_NAME]
+    call find_nonlocal_stmt
+    test eax, eax
+    jnz .fns_ret
+    mov rdi, rbx
+    mov rsi, [rbp - FNS_NODE]
+    call ast_at
+.fns_bc_clist:
+    mov esi, [rax + AstNode.b]
+    mov rdi, rbx
+    mov rdx, [rbp - FNS_NAME]
+    call find_nonlocal_stmt
+    test eax, eax
+    jnz .fns_ret
+    mov rdi, rbx
+    mov rsi, [rbp - FNS_NODE]
+    call ast_at
+    mov esi, [rax + AstNode.c]
+    mov rdi, rbx
+    mov rdx, [rbp - FNS_NAME]
+    call find_nonlocal_stmt
+    test eax, eax
+    jnz .fns_ret
+    mov rdi, rbx
+    mov rsi, [rbp - FNS_NODE]
+    call ast_at
+    jmp .fns_clist
+
+.fns_for:
+    mov esi, [rax + AstNode.c]
+    mov rdi, rbx
+    mov rdx, [rbp - FNS_NAME]
+    call find_nonlocal_stmt
+    test eax, eax
+    jnz .fns_ret
+    mov rdi, rbx
+    mov rsi, [rbp - FNS_NODE]
+    call ast_at
+    jmp .fns_clist
+
+.fns_bc:
+    mov esi, [rax + AstNode.b]
+    mov rdi, rbx
+    mov rdx, [rbp - FNS_NAME]
+    call find_nonlocal_stmt
+    test eax, eax
+    jnz .fns_ret
+    mov rdi, rbx
+    mov rsi, [rbp - FNS_NODE]
+    call ast_at
+    mov esi, [rax + AstNode.c]
+    mov rdi, rbx
+    mov rdx, [rbp - FNS_NAME]
+    call find_nonlocal_stmt
+    jmp .fns_ret
+
+.fns_clist:
+    mov ecx, [rax + AstNode.nchild]
+    mov [rbp - FNS_N], rcx
+    mov qword [rbp - FNS_I], 0
+.fns_cl_loop:
+    mov rcx, [rbp - FNS_I]
+    cmp rcx, [rbp - FNS_N]
+    jae .fns_none
+    mov rdi, rbx
+    mov rsi, [rbp - FNS_NODE]
+    call ast_at
+    mov rdi, rbx
+    mov rsi, rax
+    mov rdx, [rbp - FNS_I]
+    call ast_child
+    mov esi, eax
+    mov rdi, rbx
+    mov rdx, [rbp - FNS_NAME]
+    call find_nonlocal_stmt
+    test eax, eax
+    jnz .fns_ret
+    inc qword [rbp - FNS_I]
+    jmp .fns_cl_loop
+
+.fns_ret:
+    pop rbx
+    leave
+    ret
+END_FUNC find_nonlocal_stmt
+
+;; ============================================================================
+;; comp_error_sym_nonlocal(rdi = Comp *c, rsi = uint32_t scope_idx,
+;;                         rdx = PyStrObject *name, rcx = const char *msg)
+;;   -> nothing (records SyntaxError spanning the nonlocal statement)
+;; ============================================================================
+CSN_NAME  equ 8
+CSN_MSG   equ 16
+CSN_NODE  equ 24
+CSN_I     equ 32
+CSN_N     equ 40
+CSN_FRAME equ 56            ; + 1 push = 64, 16-aligned
+global comp_error_sym_nonlocal
+DEF_FUNC comp_error_sym_nonlocal, CSN_FRAME
+    push rbx
+    mov rbx, rdi
+    mov [rbp - CSN_NAME], rdx
+    mov [rbp - CSN_MSG], rcx
+
+    extern sym_at
+    call sym_at
+    mov esi, [rax + Scope.node]
+    mov [rbp - CSN_NODE], rsi
+    test esi, esi
+    jz .csn_fallback
+    mov rdi, rbx
+    call ast_at
+    mov ecx, [rax + AstNode.nchild]
+    mov [rbp - CSN_N], rcx
+    mov qword [rbp - CSN_I], 0
+.csn_loop:
+    mov rcx, [rbp - CSN_I]
+    cmp rcx, [rbp - CSN_N]
+    jae .csn_fallback
+    mov rdi, rbx
+    mov rsi, [rbp - CSN_NODE]
+    call ast_at
+    mov rdi, rbx
+    mov rsi, rax
+    mov rdx, [rbp - CSN_I]
+    call ast_child
+    mov esi, eax
+    mov rdi, rbx
+    mov rdx, [rbp - CSN_NAME]
+    call find_nonlocal_stmt
+    test eax, eax
+    jnz .csn_have_node
+    inc qword [rbp - CSN_I]
+    jmp .csn_loop
+
+.csn_have_node:
+    mov esi, eax
+    mov rdi, rbx
+    mov rdx, [rbp - CSN_MSG]
+    call comp_error_node
+    pop rbx
+    leave
+    ret
+
+.csn_fallback:
+    mov rdi, rbx
+    lea rsi, [rel exc_SyntaxError_type]
+    mov rdx, [rbp - CSN_MSG]
+    xor ecx, ecx
+    xor r8d, r8d
+    call comp_error
+    pop rbx
+    leave
+    ret
+END_FUNC comp_error_sym_nonlocal
+
+;; ============================================================================
+;; comp_error_bad_utf8(rdi = Comp *c, rsi = const char *ident_start,
+;;                     rdx = const char *bad_ptr, rcx = const char *src_end,
+;;                     r8d = lineno, r9d = col) -> nothing
+;; Records CPython-exact "(unicode error) 'utf-8' codec can't decode ..."
+;; SyntaxError with end_offset = -1 and 4-byte-lead column parity.
+;; ============================================================================
+CBU_COMP   equ 8
+CBU_POS    equ 16
+CBU_BAD    equ 24
+CBU_REM    equ 32
+CBU_LINE   equ 40
+CBU_COL    equ 48
+CBU_B0     equ 56
+CBU_REASON equ 64
+CBU_PLURAL equ 72
+CBU_MSG    equ 80
+CBU_FRAME  equ 88           ; + 1 push = 96, 16-aligned
+global comp_error_bad_utf8
+DEF_FUNC comp_error_bad_utf8, CBU_FRAME
+    push rbx
+    mov [rbp - CBU_COMP], rdi
+    mov [rbp - CBU_BAD], rdx
+    mov [rbp - CBU_LINE], r8d
+    mov [rbp - CBU_COL], r9d
+    mov rax, rdx
+    sub rax, rsi
+    mov [rbp - CBU_POS], rax
+
+    ; Measure remaining bytes of this identifier token (matching tokenizer.c)
+    mov rax, rdx
+    extern cc_table
+    lea r10, [rel cc_table]
+.cbu_scan:
+    cmp rax, rcx
+    jae .cbu_scan_done
+    movzx r11d, byte [rax]
+    test byte [r10 + r11], CC_IDCONT
+    jz .cbu_scan_done
+    inc rax
+    jmp .cbu_scan
+.cbu_scan_done:
+    sub rax, rdx
+    mov [rbp - CBU_REM], rax
+
+    movzx ebx, byte [rdx]
+    mov [rbp - CBU_B0], rbx
+    mov qword [rbp - CBU_PLURAL], 0
+
+    ; CPython's tokenizer advances col by +1 for a 4-byte lead (0xF0..0xF7)
+    ; with at least 4 bytes remaining in the token.
+    mov r10d, ebx
+    and r10d, 0xf8
+    cmp r10d, 0xf0
+    jne .cbu_classify
+    cmp rax, 4
+    jb .cbu_classify
+    inc dword [rbp - CBU_COL]
+
+.cbu_classify:
+    cmp ebx, 0xc2
+    jb .cbu_invalid_start
+    cmp ebx, 0xf5
+    jae .cbu_invalid_start
+    cmp ebx, 0xe0
+    jb .cbu_len2
+    cmp ebx, 0xf0
+    jb .cbu_len3
+
+    ; 4-byte lead (0xF0..0xF4)
+    cmp rax, 2
+    jb .cbu_eod_1
+    movzx r10d, byte [rdx + 1]
+    mov r11d, r10d
+    and r11d, 0xc0
+    cmp r11d, 0x80
+    jne .cbu_invalid_cont
+    cmp ebx, 0xf0
+    jne .cbu_4_chk_f4
+    cmp r10d, 0x90
+    jb .cbu_invalid_cont
+    jmp .cbu_4_b2
+.cbu_4_chk_f4:
+    cmp ebx, 0xf4
+    jne .cbu_4_b2
+    cmp r10d, 0x90
+    jae .cbu_invalid_cont
+.cbu_4_b2:
+    cmp rax, 3
+    jb .cbu_eod_2
+    movzx r10d, byte [rdx + 2]
+    and r10d, 0xc0
+    cmp r10d, 0x80
+    jne .cbu_invalid_cont
+    cmp rax, 4
+    jb .cbu_eod_3
+    jmp .cbu_invalid_cont
+
+.cbu_len3:
+    ; 3-byte lead (0xE0..0xEF)
+    cmp rax, 2
+    jb .cbu_eod_1
+    movzx r10d, byte [rdx + 1]
+    mov r11d, r10d
+    and r11d, 0xc0
+    cmp r11d, 0x80
+    jne .cbu_invalid_cont
+    cmp ebx, 0xe0
+    jne .cbu_3_chk_ed
+    cmp r10d, 0xa0
+    jb .cbu_invalid_cont
+    jmp .cbu_3_b2
+.cbu_3_chk_ed:
+    cmp ebx, 0xed
+    jne .cbu_3_b2
+    cmp r10d, 0xa0
+    jae .cbu_invalid_cont
+.cbu_3_b2:
+    cmp rax, 3
+    jb .cbu_eod_2
+    jmp .cbu_invalid_cont
+
+.cbu_len2:
+    ; 2-byte lead (0xC2..0xDF)
+    cmp rax, 2
+    jb .cbu_eod_1
+    jmp .cbu_invalid_cont
+
+.cbu_invalid_start:
+    CSTRING r10, "invalid start byte"
+    jmp .cbu_have_reason
+.cbu_invalid_cont:
+    CSTRING r10, "invalid continuation byte"
+    jmp .cbu_have_reason
+.cbu_eod_3:
+    mov qword [rbp - CBU_PLURAL], 2
+    jmp .cbu_eod_msg
+.cbu_eod_2:
+    mov qword [rbp - CBU_PLURAL], 1
+    jmp .cbu_eod_msg
+.cbu_eod_1:
+.cbu_eod_msg:
+    CSTRING r10, "unexpected end of data"
+
+.cbu_have_reason:
+    mov [rbp - CBU_REASON], r10
+    call comp_msg_start
+    mov [rbp - CBU_MSG], rax
+    mov rdi, rax
+    cmp qword [rbp - CBU_PLURAL], 0
+    jne .cbu_fmt_plural
+
+    CSTRING rsi, "(unicode error) 'utf-8' codec can't decode byte 0x"
+    call comp_msg_cstr
+    mov rdi, rax
+    mov esi, [rbp - CBU_B0]
+    call comp_msg_hex2
+    mov rdi, rax
+    CSTRING rsi, " in position "
+    call comp_msg_cstr
+    mov rdi, rax
+    mov rsi, [rbp - CBU_POS]
+    call comp_msg_i64
+    jmp .cbu_fmt_tail
+
+.cbu_fmt_plural:
+    CSTRING rsi, "(unicode error) 'utf-8' codec can't decode bytes in position "
+    call comp_msg_cstr
+    mov rdi, rax
+    mov rsi, [rbp - CBU_POS]
+    call comp_msg_i64
+    mov rdi, rax
+    CSTRING rsi, "-"
+    call comp_msg_cstr
+    mov rdi, rax
+    mov rsi, [rbp - CBU_POS]
+    add rsi, [rbp - CBU_PLURAL]
+    call comp_msg_i64
+
+.cbu_fmt_tail:
+    mov rdi, rax
+    CSTRING rsi, ": "
+    call comp_msg_cstr
+    mov rdi, rax
+    mov rsi, [rbp - CBU_REASON]
+    call comp_msg_cstr
+
+    mov rdi, [rbp - CBU_COMP]
+    lea rsi, [rel exc_SyntaxError_type]
+    mov rdx, [rbp - CBU_MSG]
+    mov ecx, [rbp - CBU_LINE]
+    mov r8d, [rbp - CBU_COL]
+    mov r9d, ecx
+    mov r10d, -2                        ; end_offset = -1
+    call comp_error_span
+    pop rbx
+    leave
+    ret
+END_FUNC comp_error_bad_utf8

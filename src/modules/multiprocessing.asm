@@ -1359,6 +1359,7 @@ DEF_FUNC multiprocessing_module_create, MPM_FRAME
     call gc_alloc
     mov rcx, [rbp - MPM_VAL]
     mov [rax + PyClassMethodObject.cm_callable], rcx
+    mov qword [rax + PyClassMethodObject.cm_dict], 0
     mov [rbp - MPM_VAL], rax
     mov rdi, rax
     call gc_track

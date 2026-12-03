@@ -102,6 +102,9 @@ END_FUNC attr_found_swallow
 DEF_FUNC builtin_getattr, 32
     push rbx
     push r12
+    extern exc_TypeError_type
+    extern set_exception
+    NO_KEYWORDS_RET "getattr() takes no keyword arguments", .getattr_propagate
     mov rbx, rdi
     mov r12, rsi
 
@@ -213,6 +216,7 @@ END_FUNC builtin_getattr
 HA_EXC    equ 8              ; current_exception before the lookup
 DEF_FUNC builtin_hasattr, 24
     push rbx
+    NO_KEYWORDS_RET "hasattr() takes no keyword arguments", .hasattr_propagate
     mov rbx, rdi
     cmp rsi, 2
     jne .hasattr_error

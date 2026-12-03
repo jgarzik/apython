@@ -113,6 +113,19 @@ DEF_FUNC_BARE opt_make_nop
 END_FUNC opt_make_nop
 
 ;; ============================================================================
+;; opt_make_line_nop(rdi = Instr *ins) -> nothing
+;; Turn an instruction into an OP_NOP while preserving its source line/col
+;; metadata and handler stamp, so sys.settrace keeps its line event unless a
+;; neighbouring instruction on the same line makes the NOP redundant.
+;; ============================================================================
+DEF_FUNC_BARE opt_make_line_nop
+    mov byte [rdi + Instr.opcode], OP_NOP
+    and byte [rdi + Instr.flags], ~(IF_LABELARG | IF_JREL_FWD | IF_JREL_BACK | IF_NOFALL)
+    mov dword [rdi + Instr.oparg], 0
+    ret
+END_FUNC opt_make_line_nop
+
+;; ============================================================================
 ;; opt_insert_jump_back(rdi = CompUnit *u, rsi = uint64_t pos, edx = uint32_t target_label)
 ;;   -> nothing
 ;;
@@ -593,12 +606,32 @@ DEF_FUNC_LOCAL opt_peephole_pass, OPP_FRAME
     mov rdx, [rbp - OPP_J]
     shl rdx, INSTR_SHIFT
     lea r9, [r13 + rdx]
+    ; Preserve r8's source line onto r9 if r9 lacks one (e.g. constant test).
+    cmp dword [r9 + Instr.line], 0
+    je .lcp_copy_line
+    test byte [r9 + Instr.flags], IF_NOLINE
+    jz .lcp_line_ok
+.lcp_copy_line:
+    cmp dword [r8 + Instr.line], 0
+    je .lcp_line_ok
+    test byte [r8 + Instr.flags], IF_NOLINE
+    jnz .lcp_line_ok
+    mov edx, [r8 + Instr.line]
+    mov [r9 + Instr.line], edx
+    mov edx, [r8 + Instr.end_line]
+    mov [r9 + Instr.end_line], edx
+    mov edx, [r8 + Instr.col]
+    mov [r9 + Instr.col], edx
+    mov edx, [r8 + Instr.end_col]
+    mov [r9 + Instr.end_col], edx
+    and byte [r9 + Instr.flags], ~(IF_NOLINE | IF_LINE0)
+.lcp_line_ok:
     mov rdi, r8
     call opt_make_nop
     test eax, eax
     jnz .lcp_taken
     mov rdi, r9
-    call opt_make_nop
+    call opt_make_line_nop
     mov qword [rbp - OPP_CHG], 1
     jmp .next
 .lcp_taken:
@@ -837,10 +870,23 @@ DEF_FUNC_LOCAL opt_jump_pass, OJP_FRAME
     call opt_is_uncond_jump
     test eax, eax
     jz .followed
-    ; Hop through this unconditional jump.
+    ; Hop through this unconditional jump only when it has no line number or
+    ; carries the same source line as instr[i] (CPython flowgraph.c jump_thread).
     mov rax, [rbp - OJP_TGT]
     mov rcx, rax
     shl rcx, INSTR_SHIFT
+    test byte [r13 + rcx + Instr.flags], IF_NOLINE
+    jnz .hop_line_ok
+    mov edx, [r13 + rcx + Instr.line]
+    test edx, edx
+    jz .hop_line_ok
+    mov r9, [rbp - OJP_I]
+    shl r9, INSTR_SHIFT
+    test byte [r13 + r9 + Instr.flags], IF_NOLINE
+    jnz .followed
+    cmp edx, [r13 + r9 + Instr.line]
+    jne .followed
+.hop_line_ok:
     cmp byte [r13 + rcx + Instr.opcode], OP_JUMP_BACKWARD_NO_INTERRUPT
     je .hop_noint_ok
     mov qword [rbp - OJP_NOINT], 0
@@ -896,6 +942,38 @@ DEF_FUNC_LOCAL opt_jump_pass, OJP_FRAME
     cmp ecx, OP_RETURN_CONST
     jne .hu_fallthrough
 .hu_ret:
+    ; Only inline RETURN_* when the jump and target will not lose a distinct
+    ; source line event: either the jump has no line (adopt target's line),
+    ; the target has no line, or both share the same line.
+    xor r9d, r9d
+    test byte [r8 + Instr.flags], IF_NOLINE
+    jnz .hu_ret_have_srcline
+    mov r9d, [r8 + Instr.line]
+.hu_ret_have_srcline:
+    xor r10d, r10d
+    test byte [r13 + rdx + Instr.flags], IF_NOLINE
+    jnz .hu_ret_have_tgtline
+    mov r10d, [r13 + rdx + Instr.line]
+.hu_ret_have_tgtline:
+    test r9d, r9d
+    jz .hu_ret_adopt_line
+    test r10d, r10d
+    jz .hu_ret_do
+    cmp r9d, r10d
+    jne .hu_fallthrough
+    jmp .hu_ret_do
+.hu_ret_adopt_line:
+    test r10d, r10d
+    jz .hu_ret_do
+    mov [r8 + Instr.line], r10d
+    mov eax, [r13 + rdx + Instr.end_line]
+    mov [r8 + Instr.end_line], eax
+    mov eax, [r13 + rdx + Instr.col]
+    mov [r8 + Instr.col], eax
+    mov eax, [r13 + rdx + Instr.end_col]
+    mov [r8 + Instr.end_col], eax
+    and byte [r8 + Instr.flags], ~(IF_NOLINE | IF_LINE0)
+.hu_ret_do:
     mov [r8 + Instr.opcode], cl
     mov eax, [r13 + rdx + Instr.oparg]
     mov [r8 + Instr.oparg], eax
@@ -905,7 +983,7 @@ DEF_FUNC_LOCAL opt_jump_pass, OJP_FRAME
     jmp .next
 
 .hu_fallthrough:
-    ; 2) JUMP_FORWARD targeting next non-NOP -> NOP.
+    ; 2) JUMP_FORWARD targeting next non-NOP -> line-preserving NOP.
     cmp byte [r8 + Instr.opcode], OP_JUMP_FORWARD
     jne .hu_retarget
     mov rdi, r13
@@ -916,7 +994,7 @@ DEF_FUNC_LOCAL opt_jump_pass, OJP_FRAME
     cmp rax, [rbp - OJP_TGT]
     jne .hu_retarget
     mov rdi, r8
-    call opt_make_nop
+    call opt_make_line_nop
     mov qword [rbp - OJP_CHG], 1
     jmp .next
 
@@ -1367,6 +1445,9 @@ DEF_FUNC opt_ir, OIR_FRAME
 
 .locals:
     mov rdi, rbx
+    call opt_strip_redundant_nops
+
+    mov rdi, rbx
     call opt_locals
 
 .done:
@@ -1376,6 +1457,94 @@ DEF_FUNC opt_ir, OIR_FRAME
     leave
     ret
 END_FUNC opt_ir
+
+;; ============================================================================
+;; opt_strip_redundant_nops(rdi = CompUnit *u) -> nothing
+;; Remove line-preserving OP_NOPs whose line is already emitted by an adjacent
+;; instruction (prev in same fallthrough run, or next in same handler), matching
+;; CPython flowgraph.c:remove_redundant_nops.
+;; ============================================================================
+OSN_TGT   equ 32
+OSN_CHG   equ 40
+OSN_FRAME equ 48                        ; + 3 pushes = 72 -> use 56 (+24=80)
+DEF_FUNC_LOCAL opt_strip_redundant_nops, 56
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, [rbx + CompUnit.instrs + Buf.len]
+    test r12, r12
+    jz .done
+    lea rdi, [r12 + 1]
+    call ap_malloc
+    mov [rbp - OSN_TGT], rax
+    mov rdi, rbx
+    mov rsi, rax
+    mov rdx, r12
+    call opt_build_targets
+
+    mov r13, [rbx + CompUnit.instrs + Buf.data]
+    mov r9, [rbp - OSN_TGT]
+    mov qword [rbp - OSN_CHG], 0
+    xor ecx, ecx
+.loop:
+    cmp rcx, r12
+    jae .finish
+    mov rax, rcx
+    shl rax, INSTR_SHIFT
+    lea r8, [r13 + rax]
+    cmp byte [r8 + Instr.opcode], OP_NOP
+    jne .next
+    test byte [r8 + Instr.flags], IF_NOLINE
+    jnz .next
+    mov edx, [r8 + Instr.line]
+    test edx, edx
+    jz .next
+    ; Check previous instruction if this NOP is not a jump/handler target.
+    test rcx, rcx
+    jz .check_next
+    cmp byte [r9 + rcx], 0
+    jne .check_next
+    lea r10, [r8 - Instr_size]
+    test byte [r10 + Instr.flags], IF_NOFALL
+    jnz .check_next
+    test byte [r10 + Instr.flags], IF_NOLINE
+    jnz .check_next
+    cmp [r10 + Instr.line], edx
+    je .drop
+.check_next:
+    lea rax, [rcx + 1]
+    cmp rax, r12
+    jae .next
+    lea r10, [r8 + Instr_size]
+    mov r11w, [r8 + Instr.handler]
+    cmp [r10 + Instr.handler], r11w
+    jne .next
+    test byte [r10 + Instr.flags], IF_NOLINE
+    jnz .next
+    cmp [r10 + Instr.line], edx
+    jne .next
+.drop:
+    mov rdi, r8
+    call opt_make_nop
+    mov qword [rbp - OSN_CHG], 1
+.next:
+    inc rcx
+    jmp .loop
+.finish:
+    mov rdi, [rbp - OSN_TGT]
+    call ap_free
+    cmp qword [rbp - OSN_CHG], 0
+    je .done
+    mov rdi, rbx
+    call opt_dce_compact
+.done:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC opt_strip_redundant_nops
 
 ;; ============================================================================
 ;; opt_locals(rdi = CompUnit *u) -> nothing

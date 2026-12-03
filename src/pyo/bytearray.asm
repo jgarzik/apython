@@ -49,20 +49,273 @@ extern v_int_bias
 section .text
 
 ;; ============================================================================
-;; bytearray_type_call(type, args, nargs) -> (rax, edx) = a bytearray, TAG_PTR
-;; Fails: 0
-;; Constructor: bytearray(bytes_obj)
+;; bytearray_alloc_empty(rdi = type) -> rax = empty PyByteArrayObject*
+;; Allocates an empty bytearray (or subclass) with ob_size=0, ob_cap=0,
+;; ob_bytes=0, ob_exports=0 and any subclass tail zeroed.
 ;; ============================================================================
-global bytearray_type_call
-BA_TYPE  equ 8
-BA_BUF   equ 16
-BA_LEN   equ 24
-BA_SIZE  equ 32
-BA_FRAME equ 56            ; + 1 push = 64, 16-aligned
-DEF_FUNC bytearray_type_call, BA_FRAME
-    ; rdi=type, rsi=args, rdx=nargs
+BAE_TYPE  equ 8
+BAE_SIZE  equ 16
+BAE_FRAME equ 24            ; + 1 push = 32, 16-aligned
+DEF_FUNC_LOCAL bytearray_alloc_empty, BAE_FRAME
     push rbx
-    mov [rbp - BA_TYPE], rdi           ; save type
+    mov [rbp - BAE_TYPE], rdi
+    mov rdx, rdi
+    mov rdi, [rdx + PyTypeObject.tp_basicsize]
+    cmp rdi, PyByteArrayObject_size
+    jge .bae_size_ok
+    mov edi, PyByteArrayObject_size
+.bae_size_ok:
+    mov [rbp - BAE_SIZE], rdi
+    test qword [rdx + PyTypeObject.tp_flags], TYPE_FLAG_HAVE_GC
+    jz .bae_plain_alloc
+    mov rsi, rdx
+    call gc_alloc
+    jmp .bae_alloc_done
+.bae_plain_alloc:
+    call ap_malloc
+    INIT_OBJ_RC rax
+    mov rdx, [rbp - BAE_TYPE]
+    mov [rax + PyByteArrayObject.ob_type], rdx
+.bae_alloc_done:
+    mov rbx, rax
+    mov qword [rbx + PyByteArrayObject.ob_size], 0
+    mov qword [rbx + PyByteArrayObject.ob_cap], 0
+    mov qword [rbx + PyByteArrayObject.ob_bytes], 0
+    mov qword [rbx + PyByteArrayObject.ob_exports], 0
+    mov rcx, [rbp - BAE_SIZE]
+    sub rcx, PyByteArrayObject_size
+    jle .bae_no_tail
+    lea rdi, [rbx + PyByteArrayObject_size]
+    shr rcx, 3
+    xor eax, eax
+    rep stosq
+.bae_no_tail:
+    mov rdx, [rbp - BAE_TYPE]
+    INCREF rdx
+    test qword [rdx + PyTypeObject.tp_flags], TYPE_FLAG_HAVE_GC
+    jz .bae_no_track
+    mov rdi, rbx
+    call gc_track
+.bae_no_track:
+    mov rax, rbx
+    pop rbx
+    leave
+    ret
+END_FUNC bytearray_alloc_empty
+
+;; ============================================================================
+;; bytearray_dunder_new(rdi = args including cls, rsi = total count) -> Value
+;; Fails: 0
+;; bytearray.__new__(cls, *args, **kwargs) ignores constructor args and returns
+;; an empty instance; bytearray.__init__ populates it.
+;; ============================================================================
+global bytearray_dunder_new
+DEF_FUNC bytearray_dunder_new
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov r12, rsi
+    mov rdx, rsi
+    mov rax, [gs:ThreadState.kw_names_pending]
+    test rax, rax
+    jz .bdn_validate
+    sub rdx, [rax + PyTupleObject.ob_size]
+.bdn_validate:
+    extern new_check_class
+    lea rdi, [rel bytearray_type]
+    mov rsi, rbx
+    call new_check_class
+    ERR_NULL .bdn_fail
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    mov rdi, rax
+    call bytearray_alloc_empty
+    jmp .bdn_out
+.bdn_fail:
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    xor eax, eax
+.bdn_out:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC bytearray_dunder_new
+
+;; ============================================================================
+;; bytearray_init_from_args(rdi = self, rsi = args, rdx = nargs)
+;;   -> eax = 1 on success, 0 on error
+;; Fails: 0
+;; Shared body for bytearray(...) and bytearray.__init__(self, ...).
+;; ============================================================================
+BIA_SELF  equ 8
+BIA_BUF   equ 16
+BIA_LEN   equ 24
+BIA_BOUND equ 48            ; 3 Values: source, encoding, errors
+BIA_ITER  equ 56
+BIA_ITEM  equ 64
+BIA_FRAME equ 72            ; + 1 push = 80, 16-aligned
+DEF_FUNC_LOCAL bytearray_init_from_args, BIA_FRAME
+    push rbx
+    mov rbx, rdi
+    mov [rbp - BIA_SELF], rdi
+    mov qword [rbp - BIA_ITER], 0
+
+    ; Bind optional keyword arguments (source, encoding, errors).
+    cmp rdx, 2
+    jae .bia_bind
+    cmp qword [gs:ThreadState.kw_names_pending], 0
+    je .bia_bound
+.bia_bind:
+    mov rdi, rsi
+    mov rsi, rdx
+    lea rdx, [rbp - BIA_BOUND]
+    mov ecx, 1                  ; is_bytearray = 1
+    extern bytes_bind_args
+    call bytes_bind_args
+    ERR_M1 .bia_fail
+    mov rdx, rax
+    lea rsi, [rbp - BIA_BOUND]
+.bia_bound:
+    ; Clear existing contents first (matches CPython: b.__init__(b) -> b'',
+    ; and refuses if exported and non-empty).
+    cmp qword [rbx + PyByteArrayObject.ob_size], 0
+    je .bia_cleared
+    push rsi
+    push rdx
+    mov rdi, rbx
+    xor esi, esi
+    call bytearray_resize
+    pop rdx
+    pop rsi
+    test eax, eax
+    jz .bia_fail
+.bia_cleared:
+    test rdx, rdx
+    jz .bia_ok
+
+    ; When initialized from a single general iterable (not int/index/str/bytes/
+    ; bytearray/memoryview/buffer), append directly into self so a generator
+    ; inspecting self (test_init_alloc) sees live growth and __alloc__() > len().
+    cmp rdx, 1
+    jne .bia_via_source
+    mov rdi, [rsi]
+    V_TEST_PTR rdi, rax
+    ja .bia_via_source
+    test rdi, rdi
+    jz .bia_via_source
+    mov rax, [rdi + PyObject.ob_type]
+    test qword [rax + PyTypeObject.tp_flags], \
+        TYPE_FLAG_INT_SUBCLASS | TYPE_FLAG_STR_SUBCLASS | \
+        TYPE_FLAG_BYTES_SUBCLASS | TYPE_FLAG_BYTEARRAY_SUBCLASS
+    jnz .bia_via_source
+    extern bool_type, memoryview_type
+    lea rcx, [rel bool_type]
+    cmp rax, rcx
+    je .bia_via_source
+    lea rcx, [rel memoryview_type]
+    cmp rax, rcx
+    je .bia_via_source
+    mov rcx, [rax + PyTypeObject.tp_as_number]
+    test rcx, rcx
+    jz .bia_chk_buf
+    cmp qword [rcx + PyNumberMethods.nb_index], 0
+    jne .bia_via_source
+.bia_chk_buf:
+    cmp qword [rax + PyTypeObject.tp_as_buffer], 0
+    jne .bia_via_source
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jnz .bia_via_source         ; may define __buffer__ or custom __index__
+
+    ; Direct streaming iteration into self.
+    push rsi
+    sub rsp, 8
+    extern get_iterator_opt
+    call get_iterator_opt
+    add rsp, 8
+    pop rsi
+    ERR_PENDING .bia_fail
+    test rax, rax
+    jz .bia_not_iter
+    mov [rbp - BIA_ITER], rax
+.bia_iter_loop:
+    mov rdi, [rbp - BIA_ITER]
+    mov rax, [rdi + PyObject.ob_type]
+    mov rax, [rax + PyTypeObject.tp_iternext]
+    call rax
+    test rax, rax
+    jz .bia_iter_eof
+    mov [rbp - BIA_ITEM], rax
+    mov rdi, rax
+    extern bls_item_byte
+    call bls_item_byte
+    test eax, eax
+    js .bia_iter_reject
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - BIA_ITEM]
+    DECREF_V rdi, rcx
+    mov rdi, rbx
+    mov rsi, [rbx + PyByteArrayObject.ob_size]
+    inc rsi
+    call bytearray_resize
+    test eax, eax
+    jz .bia_iter_resize_fail
+    add rsp, 8
+    pop rax
+    mov rcx, [rbx + PyByteArrayObject.ob_size]
+    dec rcx
+    mov rdx, [rbx + PyByteArrayObject.ob_bytes]
+    mov [rdx + rcx], al
+    jmp .bia_iter_loop
+
+.bia_iter_resize_fail:
+    add rsp, 16
+    jmp .bia_iter_cleanup_fail
+.bia_iter_eof:
+    mov rdi, [rbp - BIA_ITER]
+    mov qword [rbp - BIA_ITER], 0
+    call obj_decref
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .bia_fail
+    jmp .bia_ok
+
+.bia_iter_reject:
+    cmp eax, -1
+    je .bia_iter_bad_type
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - BIA_ITEM]
+    DECREF_V rdi, rcx
+    add rsp, 8
+    pop rax
+    cmp eax, -3
+    je .bia_iter_cleanup_fail
+    lea rdi, [rel exc_ValueError_type]
+    lea rsi, [rel bytearray_range_msg]
+    call set_exception
+    jmp .bia_iter_cleanup_fail
+.bia_iter_bad_type:
+    CSTRING rdi, `'\x01' object cannot be interpreted as an integer`
+    mov rsi, [rbp - BIA_ITEM]
+    extern set_type_error_with_name
+    call set_type_error_with_name
+    mov rdi, [rbp - BIA_ITEM]
+    DECREF_V rdi, rcx
+.bia_iter_cleanup_fail:
+    mov rdi, [rbp - BIA_ITER]
+    test rdi, rdi
+    jz .bia_fail
+    mov qword [rbp - BIA_ITER], 0
+    call obj_decref
+    jmp .bia_fail
+
+.bia_not_iter:
+    mov rsi, [rsi]
+    lea rdi, [rel bytearray_conv_msg]
+    extern set_type_error_with_name
+    call set_type_error_with_name
+    jmp .bia_fail
+
+.bia_via_source:
     mov rdi, rsi
     mov rsi, rdx
     lea rdx, [rel bytearray_range_msg]
@@ -70,83 +323,110 @@ DEF_FUNC bytearray_type_call, BA_FRAME
     lea r8, [rel bytearray_arity_msg]
     lea r9, [rel bytearray_conv_msg]
     call byteslike_source
-    ERR_PENDING .ba_fail
-    mov [rbp - BA_BUF], rax
-    mov [rbp - BA_LEN], rdx
-
-    ; The object is a fixed size now; the bytes live in their own allocation.
-    ; The SIZE comes from the type, not from the struct: a subclass carries a
-    ; dict word and its __slots__ past this layout, and allocating the base's
-    ; size meant the first attribute write landed past the end of the block.
-    mov rdx, [rbp - BA_TYPE]
-    mov rdi, [rdx + PyTypeObject.tp_basicsize]
-    cmp rdi, PyByteArrayObject_size
-    jge .ba_size_ok
-    mov edi, PyByteArrayObject_size
-.ba_size_ok:
-    mov [rbp - BA_SIZE], rdi
-    test qword [rdx + PyTypeObject.tp_flags], TYPE_FLAG_HAVE_GC
-    jz .ba_plain_alloc
-    mov rsi, rdx
-    call gc_alloc
-    jmp .ba_alloc_done
-.ba_plain_alloc:
-    call ap_malloc
-    INIT_OBJ_RC rax
-    mov rdx, [rbp - BA_TYPE]
-    mov [rax + PyByteArrayObject.ob_type], rdx
-.ba_alloc_done:
-    mov rbx, rax
-    mov qword [rbx + PyByteArrayObject.ob_size], 0
-    mov qword [rbx + PyByteArrayObject.ob_cap], 0
-    mov qword [rbx + PyByteArrayObject.ob_bytes], 0
-    mov qword [rbx + PyByteArrayObject.ob_exports], 0
-    ; Zero whatever the subclass added: a dict slot and any __slots__ values
-    ; are read as Values by instance_dealloc and by the collector.
-    mov rcx, [rbp - BA_SIZE]
-    sub rcx, PyByteArrayObject_size
-    jle .ba_no_tail
-    lea rdi, [rbx + PyByteArrayObject_size]
-    shr rcx, 3
-    xor eax, eax
-    rep stosq
-.ba_no_tail:
-    mov rdx, [rbp - BA_TYPE]
-    INCREF rdx
+    ERR_PENDING .bia_fail
+    mov [rbp - BIA_BUF], rax
+    mov [rbp - BIA_LEN], rdx
 
     mov rdi, rbx
-    mov rsi, [rbp - BA_LEN]
-    ; Allocates and NUL-terminates.  It cannot refuse: a new object has no
-    ; exports, and allocation does not answer failure.
+    mov rsi, rdx
     call bytearray_resize
-    mov rcx, [rbp - BA_LEN]
+    test eax, eax
+    jz .bia_free_fail
+    mov rcx, [rbp - BIA_LEN]
     test rcx, rcx
-    jz .ba_no_copy
+    jz .bia_no_copy
     mov rdi, [rbx + PyByteArrayObject.ob_bytes]
-    mov rsi, [rbp - BA_BUF]
+    mov rsi, [rbp - BIA_BUF]
     mov rdx, rcx
     call ap_memcpy
-.ba_no_copy:
-    mov rdi, [rbp - BA_BUF]
+.bia_no_copy:
+    mov rdi, [rbp - BIA_BUF]
     test rdi, rdi
-    jz .ba_no_free
+    jz .bia_ok
     call ap_free
-.ba_no_free:
-
-    mov rdx, [rbp - BA_TYPE]
-    test qword [rdx + PyTypeObject.tp_flags], TYPE_FLAG_HAVE_GC
-    jz .ba_no_track
-    mov rdi, rbx
-    call gc_track
-.ba_no_track:
-    mov rax, rbx
+.bia_ok:
+    mov eax, 1
     pop rbx
     leave
     ret
 
-.ba_fail:
-    RET_NULL                    ; the source was refused; nothing is built yet
+.bia_free_fail:
+    mov rdi, [rbp - BIA_BUF]
+    test rdi, rdi
+    jz .bia_fail
+    call ap_free
+.bia_fail:
+    xor eax, eax
     pop rbx
+    leave
+    ret
+END_FUNC bytearray_init_from_args
+
+;; ============================================================================
+;; bytearray_dunder_init(args, nargs) -> None
+;; Fails: 0
+;; bytearray.__init__(self, *args, **kwargs)
+;; ============================================================================
+global bytearray_dunder_init
+DEF_FUNC bytearray_dunder_init
+    test rsi, rsi
+    jz .bdi_type
+    mov rax, [rdi]
+    V_TEST_PTR rax, rcx
+    ja .bdi_type
+    mov rcx, [rax + PyObject.ob_type]
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BYTEARRAY_SUBCLASS
+    jz .bdi_type
+    mov rdx, rsi
+    dec rdx
+    lea rsi, [rdi + 8]
+    mov rdi, rax
+    call bytearray_init_from_args       ; err: returns 0 on error, checked below
+    test eax, eax
+    jz .bdi_fail
+    extern none_singleton
+    lea rax, [rel none_singleton]
+    INCREF rax
+    leave
+    ret
+.bdi_type:
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    SET_EXC exc_TypeError_type, "descriptor '__init__' requires a 'bytearray' object"
+.bdi_fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC bytearray_dunder_init
+
+;; ============================================================================
+;; bytearray_type_call(type, args, nargs) -> (rax, edx) = a bytearray, TAG_PTR
+;; Fails: 0
+;; Constructor: bytearray(...)
+;; ============================================================================
+global bytearray_type_call
+BA_ARGS  equ 8
+BA_NARGS equ 16
+BA_OBJ   equ 24
+BA_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
+DEF_FUNC bytearray_type_call, BA_FRAME
+    ; rdi=type, rsi=args, rdx=nargs
+    mov [rbp - BA_ARGS], rsi
+    mov [rbp - BA_NARGS], rdx
+    call bytearray_alloc_empty
+    mov [rbp - BA_OBJ], rax
+    mov rdi, rax
+    mov rsi, [rbp - BA_ARGS]
+    mov rdx, [rbp - BA_NARGS]
+    call bytearray_init_from_args       ; err: returns 0 on error, checked below
+    test eax, eax
+    jz .ba_fail
+    mov rax, [rbp - BA_OBJ]
+    leave
+    ret
+.ba_fail:
+    mov rdi, [rbp - BA_OBJ]
+    call obj_decref
+    RET_NULL
     leave
     ret
 END_FUNC bytearray_type_call

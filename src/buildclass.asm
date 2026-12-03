@@ -1128,7 +1128,7 @@ TFP_RSP   equ 40 + 88
     ; from the slot code passes through.
     lea rdx, [rel str_type]
     cmp rcx, rdx
-    jne .bc_slots_drop_none
+    jne .bc_slots_from_iter
     push rax
     mov edi, 1
     call tuple_new
@@ -1139,12 +1139,29 @@ TFP_RSP   equ 40 + 88
     mov rdx, [rax + PyTupleObject.ob_item]
     mov [rdx], rcx                  ; transfer owned ref into tuple
     jmp .bc_slots_tuple
-.bc_slots_drop_rcx:
+.bc_slots_from_iter:
+    ; Any other iterable (e.g. dict {'banana': 'doc'}, set, generator)
+    ; converts to a tuple via tuple(slots), matching CPython's type_new.
+    sub rsp, 16
+    mov [rsp], rax                  ; owned original __slots__ value & arg[0]
+    lea rdi, [rel tuple_type]
+    mov rsi, rsp
+    mov edx, 1
+    extern tuple_type_call
+    call tuple_type_call            ; err: checked after releasing original
+    mov rcx, [rsp]
+    add rsp, 16
+    push rax
+    sub rsp, 8
     mov rdi, rcx
     call obj_decref
-    jmp .bc_no_slots
-.bc_slots_drop_none:
-    mov rdi, rax
+    add rsp, 8
+    pop rax
+    ERR_NULL .tfp_fail_type
+    mov [rbp - TFP_SLOT1], rax
+    jmp .bc_slots_tuple
+.bc_slots_drop_rcx:
+    mov rdi, rcx
     call obj_decref
     jmp .bc_no_slots
 .bc_slots_own_seq:

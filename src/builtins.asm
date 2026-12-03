@@ -1611,7 +1611,16 @@ DEF_FUNC builtin_range, RNG_FRAME
     cmp r12, 3
     je .range_3
 
-    FAIL exc_TypeError_type, "range expected 1 to 3 arguments", .range_fail
+    test r12, r12
+    jz .range_0
+    mov rsi, r12
+    CSTRING rdi, "range expected at most 3 arguments, got "
+    CSTRING rdx, ""
+    extern set_type_error_counted
+    call set_type_error_counted
+    jmp .range_fail
+.range_0:
+    FAIL exc_TypeError_type, "range expected at least 1 argument, got 0", .range_fail
 
 .range_1:
     ; range(stop): start=0, stop=args[0], step=1
@@ -1803,30 +1812,15 @@ DEF_FUNC builtin_float, BF_FRAME
     V_TEST_PTR rdi, rsi
     ja .float_numeric          ; non-pointer immediate -> numeric conversion
 
-    ; Check if it's a string
+    ; Check nb_float first (e.g. int, float, or any class/subclass defining
+    ; __float__ — including str/bytes subclasses that override __float__).
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
-    je .float_from_str
-    ; bytes and bytearray parse as numeric strings in CPython, and were
-    ; refused outright here: float(b"1.5") was a TypeError.
-    extern bytes_type
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
-    je .float_from_bytes
-    extern bytearray_type
-    lea rcx, [rel bytearray_type]
-    cmp rax, rcx
-    je .float_from_bytearray
-
-    ; A class defining __float__ now carries nb_float; float_to_f64 below
-    ; knows nothing about it and returned 0.0 for such an object.
     mov rcx, [rax + PyTypeObject.tp_as_number]
     test rcx, rcx
-    jz .float_numeric
+    jz .float_check_text
     mov rcx, [rcx + PyNumberMethods.nb_float]
     test rcx, rcx
-    jz .float_numeric
+    jz .float_check_text
     mov [rbp - BF_ARG], rdi     ; the call clobbers rdi, and both exits want it
     call rcx                    ; nb_float returns a Value, or 0 if it raised
     test rax, rax
@@ -1835,6 +1829,49 @@ DEF_FUNC builtin_float, BF_FRAME
     jae .float_dunder_wrong     ; it answered, but not with a float
     leave
     ret
+
+.float_check_text:
+    ; str / bytes / bytearray (and subclasses), plus contiguous buffers
+    ; (memoryview, array.array) parse as numeric strings.
+    lea rcx, [rel str_type]
+    cmp rax, rcx
+    je .float_from_str
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jnz .float_from_str
+    extern bytes_type
+    lea rcx, [rel bytes_type]
+    cmp rax, rcx
+    je .float_from_bytes
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
+    jnz .float_from_bytes
+    extern bytearray_type
+    lea rcx, [rel bytearray_type]
+    cmp rax, rcx
+    je .float_from_bytearray
+    extern memoryview_type
+    lea rcx, [rel memoryview_type]
+    cmp rax, rcx
+    je .float_from_memoryview
+    extern array_type
+    lea rcx, [rel array_type]
+    cmp rax, rcx
+    je .float_from_array
+    ; Check bytearray / array subclasses via type_is_subtype
+    mov [rbp - BF_ARG], rdi
+    mov rdi, rax
+    lea rsi, [rel bytearray_type]
+    extern type_is_subtype
+    call type_is_subtype
+    test eax, eax
+    mov rdi, [rbp - BF_ARG]
+    jnz .float_from_bytearray
+    mov rdi, [rdi + PyObject.ob_type]
+    lea rsi, [rel array_type]
+    call type_is_subtype
+    test eax, eax
+    mov rdi, [rbp - BF_ARG]
+    jnz .float_from_array
+    jmp .float_numeric
 
 .float_dunder_raised:
     ; A NULL is "it raised" and nothing else.  Untested, it fell through to
@@ -1982,13 +2019,41 @@ DEF_FUNC builtin_float, BF_FRAME
     pop rdi
     pop rdi
     test eax, eax
-    jz .float_bad_type
+    jz .float_try_index
 
     extern float_to_f64
     call float_to_f64          ; xmm0 = double
     extern float_from_f64
     call float_from_f64        ; rax = float Value
 
+    leave
+    ret
+
+.float_try_index:
+    ; PEP 357 / PyNumber_Float fallback: try __index__ (nb_index) on objects
+    ; without __float__ (e.g. float(MyIndex(42)) -> 42.0).
+    V_TEST_PTR rdi, rax
+    ja .float_bad_type
+    mov rax, [rdi + PyObject.ob_type]
+    mov rcx, [rax + PyTypeObject.tp_as_number]
+    test rcx, rcx
+    jz .float_bad_type
+    mov rcx, [rcx + PyNumberMethods.nb_index]
+    test rcx, rcx
+    jz .float_bad_type
+    call rcx                    ; returns int Value, or 0 on error
+    test rax, rax
+    jz .float_dunder_raised
+    mov [rbp - BF_RET], rax
+    lea rdi, [rbp - BF_RET]
+    mov esi, 1
+    call builtin_float          ; err: forwarded to caller (OverflowError on huge GMP)
+    push rax
+    push rax
+    mov rdi, [rbp - BF_RET]
+    DECREF_V rdi, rcx
+    pop rax
+    pop rcx
     leave
     ret
 
@@ -2017,6 +2082,43 @@ DEF_FUNC builtin_float, BF_FRAME
     mov rax, [rdi + PyByteArrayObject.ob_size]
     mov [rbp - BF_XLEN], rax
     mov rdi, [rdi + PyByteArrayObject.ob_bytes]
+    jmp .float_str_have_data
+
+.float_from_memoryview:
+    cmp qword [rdi + PyMemoryViewObject.mv_stride], 1
+    jne .float_bad_type
+    mov [rbp - BF_OBJ], rdi
+    mov rax, [rdi + PyMemoryViewObject.mv_len]
+    mov rsi, [rdi + PyMemoryViewObject.mv_buf]
+    jmp .float_from_rawbuf
+
+.float_from_array:
+    mov [rbp - BF_OBJ], rdi
+    mov rax, [rdi + PyArrayObject.ob_size]
+    imul rax, [rdi + PyArrayObject.ob_isize]
+    mov rsi, [rdi + PyArrayObject.ob_data]
+
+.float_from_rawbuf:
+    ; Copy raw buffer bytes into a NUL-terminated heap buffer owned by BF_XLAT.
+    mov [rbp - BF_XLEN], rax
+    push rsi
+    push rax
+    lea rdi, [rax + 1]
+    extern ap_malloc
+    call ap_malloc
+    pop rdx
+    pop rsi
+    mov [rbp - BF_XLAT], rax
+    mov rdi, rax
+    mov byte [rdi + rdx], 0
+    test rdx, rdx
+    jz .float_str_have_data
+    push rdi
+    push rdi
+    extern ap_memcpy
+    call ap_memcpy
+    pop rdi
+    pop rcx
     jmp .float_str_have_data
 
 .float_from_str:

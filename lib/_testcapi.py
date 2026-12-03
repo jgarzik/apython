@@ -120,19 +120,35 @@ class MethInstance:
     One convention here; see the module comment.
     """
 
-    def meth_varargs(self, *args):
+    def meth_varargs(self, *args, **kwargs):
+        if kwargs:
+            raise TypeError("meth_varargs() takes no keyword arguments")
         return (self, args)
 
     def meth_varargs_keywords(self, *args, **kwargs):
         return (self, args, kwargs)
 
-    def meth_o(self, arg):
-        return (self, arg)
+    def meth_o(self, *args, **kwargs):
+        if kwargs:
+            raise TypeError("meth_o() takes no keyword arguments")
+        if len(args) != 1:
+            raise TypeError(
+                f"meth_o() takes exactly one argument ({len(args)} given)"
+            )
+        return (self, args[0])
 
-    def meth_noargs(self):
+    def meth_noargs(self, *args, **kwargs):
+        if kwargs:
+            raise TypeError("meth_noargs() takes no keyword arguments")
+        if args:
+            raise TypeError(
+                f"meth_noargs() takes no arguments ({len(args)} given)"
+            )
         return self
 
-    def meth_fastcall(self, *args):
+    def meth_fastcall(self, *args, **kwargs):
+        if kwargs:
+            raise TypeError("meth_fastcall() takes no keyword arguments")
         return (self, args)
 
     def meth_fastcall_keywords(self, *args, **kwargs):
@@ -143,7 +159,9 @@ class MethClass:
     """The same six as class methods, so `self` is the class either way."""
 
     @classmethod
-    def meth_varargs(cls, *args):
+    def meth_varargs(cls, *args, **kwargs):
+        if kwargs:
+            raise TypeError("meth_varargs() takes no keyword arguments")
         return (cls, args)
 
     @classmethod
@@ -151,15 +169,29 @@ class MethClass:
         return (cls, args, kwargs)
 
     @classmethod
-    def meth_o(cls, arg):
-        return (cls, arg)
+    def meth_o(cls, *args, **kwargs):
+        if kwargs:
+            raise TypeError("meth_o() takes no keyword arguments")
+        if len(args) != 1:
+            raise TypeError(
+                f"meth_o() takes exactly one argument ({len(args)} given)"
+            )
+        return (cls, args[0])
 
     @classmethod
-    def meth_noargs(cls):
+    def meth_noargs(cls, *args, **kwargs):
+        if kwargs:
+            raise TypeError("meth_noargs() takes no keyword arguments")
+        if args:
+            raise TypeError(
+                f"meth_noargs() takes no arguments ({len(args)} given)"
+            )
         return cls
 
     @classmethod
-    def meth_fastcall(cls, *args):
+    def meth_fastcall(cls, *args, **kwargs):
+        if kwargs:
+            raise TypeError("meth_fastcall() takes no keyword arguments")
         return (cls, args)
 
     @classmethod
@@ -171,7 +203,9 @@ class MethStatic:
     """The same six as static methods, so there is no receiver to report."""
 
     @staticmethod
-    def meth_varargs(*args):
+    def meth_varargs(*args, **kwargs):
+        if kwargs:
+            raise TypeError("meth_varargs() takes no keyword arguments")
         return (None, args)
 
     @staticmethod
@@ -179,15 +213,29 @@ class MethStatic:
         return (None, args, kwargs)
 
     @staticmethod
-    def meth_o(arg):
-        return (None, arg)
+    def meth_o(*args, **kwargs):
+        if kwargs:
+            raise TypeError("meth_o() takes no keyword arguments")
+        if len(args) != 1:
+            raise TypeError(
+                f"meth_o() takes exactly one argument ({len(args)} given)"
+            )
+        return (None, args[0])
 
     @staticmethod
-    def meth_noargs():
+    def meth_noargs(*args, **kwargs):
+        if kwargs:
+            raise TypeError("meth_noargs() takes no keyword arguments")
+        if args:
+            raise TypeError(
+                f"meth_noargs() takes no arguments ({len(args)} given)"
+            )
         return None
 
     @staticmethod
-    def meth_fastcall(*args):
+    def meth_fastcall(*args, **kwargs):
+        if kwargs:
+            raise TypeError("meth_fastcall() takes no keyword arguments")
         return (None, args)
 
     @staticmethod
@@ -202,7 +250,9 @@ def _self():
     return sys.modules[__name__]
 
 
-def meth_varargs(*args):
+def meth_varargs(*args, **kwargs):
+    if kwargs:
+        raise TypeError("meth_varargs() takes no keyword arguments")
     return (_self(), args)
 
 
@@ -210,20 +260,61 @@ def meth_varargs_keywords(*args, **kwargs):
     return (_self(), args, kwargs)
 
 
-def meth_o(arg):
-    return (_self(), arg)
+def meth_o(*args, **kwargs):
+    if kwargs:
+        raise TypeError("meth_o() takes no keyword arguments")
+    if len(args) != 1:
+        raise TypeError(
+            f"meth_o() takes exactly one argument ({len(args)} given)"
+        )
+    return (_self(), args[0])
 
 
-def meth_noargs():
+def meth_noargs(*args, **kwargs):
+    if kwargs:
+        raise TypeError("meth_noargs() takes no keyword arguments")
+    if args:
+        raise TypeError(
+            f"meth_noargs() takes no arguments ({len(args)} given)"
+        )
     return _self()
 
 
-def meth_fastcall(*args):
+def meth_fastcall(*args, **kwargs):
+    if kwargs:
+        raise TypeError("meth_fastcall() takes no keyword arguments")
     return (_self(), args)
 
 
 def meth_fastcall_keywords(*args, **kwargs):
     return (_self(), args, kwargs)
+
+
+def pyobject_fastcall(func, args):
+    if args is None:
+        return func()
+    return func(*args)
+
+
+def pyobject_fastcalldict(func, args, kwargs):
+    pos = () if args is None else args
+    if kwargs is None:
+        return func(*pos)
+    return func(*pos, **kwargs)
+
+
+def pyobject_vectorcall(func, args, kwnames):
+    if args is None:
+        args = ()
+    if not kwnames:
+        return func(*args)
+    nkw = len(kwnames)
+    pos = args[:-nkw]
+    kw = {}
+    vals = args[-nkw:]
+    for i in range(nkw):
+        kw[kwnames[i]] = vals[i]
+    return func(*pos, **kw)
 
 
 # ---------------------------------------------------------------------------
@@ -291,7 +382,8 @@ def get_feature_macros():
 from _testtracemalloc import (track as tracemalloc_track,
                               untrack as tracemalloc_untrack,
                               get_traceback as tracemalloc_get_traceback,
-                              check_alloc0 as test_pymem_alloc0)
+                              check_alloc0 as test_pymem_alloc0,
+                              _dict_get_version as dict_get_version)
 
 
 def tracemalloc_track_race():
@@ -315,3 +407,312 @@ def tracemalloc_track_race():
     tracemalloc.stop()
     for t in threads:
         t.join()
+
+
+# ---------------------------------------------------------------------------
+# Native exception / traceback printing.
+#
+# sys.__excepthook__ dispatches directly to src/traceback.asm's native
+# exception printer (writing through sys.stderr), so exception_print tests
+# this interpreter's own C-level/assembly exception formatter honestly.
+# ---------------------------------------------------------------------------
+def exception_print(exc, legacy=0):
+    import sys
+    if not isinstance(exc, BaseException):
+        raise TypeError("exception_print() expects a BaseException instance")
+    sys.__excepthook__(type(exc), exc, exc.__traceback__)
+
+
+def traceback_print(tb, file):
+    import traceback
+    file.write("Traceback (most recent call last):\n")
+    traceback.print_tb(tb, file=file)
+
+
+# ---------------------------------------------------------------------------
+# Pure-Python persistent 32-way HAMT matching _testcapi.hamt() semantics
+# (immutable mapping with set/delete/get/len/iter/keys/values/items/eq/gc).
+# ---------------------------------------------------------------------------
+_HAMT_MISSING = object()
+
+
+class _HamtCollision:
+    __slots__ = ("h", "entries")
+
+    def __init__(self, h, entries):
+        self.h = h
+        self.entries = entries  # tuple of (key, val)
+
+    def get(self, shift, h, key):
+        if h != self.h:
+            return _HAMT_MISSING
+        for k, v in self.entries:
+            if k is key or k == key:
+                return v
+        return _HAMT_MISSING
+
+    def set(self, shift, h, key, val):
+        if h == self.h:
+            ents = self.entries
+            for i, (k, v) in enumerate(ents):
+                if k is key or k == key:
+                    if v is val:
+                        return self, False, False
+                    return _HamtCollision(h, ents[:i] + ((key, val),) + ents[i + 1:]), True, False
+            return _HamtCollision(h, ents + ((key, val),)), True, True
+        # Split into a bitmap node at `shift`.
+        b = _HamtBitmap((((self.h >> shift) & 31, self),))
+        return b.set(shift, h, key, val)
+
+    def delete(self, shift, h, key):
+        if h != self.h:
+            return self, False
+        ents = self.entries
+        for i, (k, v) in enumerate(ents):
+            if k is key or k == key:
+                new_ents = ents[:i] + ents[i + 1:]
+                if len(new_ents) == 1:
+                    k0, v0 = new_ents[0]
+                    return _HamtLeaf(self.h, k0, v0), True
+                return _HamtCollision(self.h, new_ents), True
+        return self, False
+
+    def iter_items(self):
+        return iter(self.entries)
+
+
+class _HamtLeaf:
+    __slots__ = ("h", "k", "v")
+
+    def __init__(self, h, k, v):
+        self.h = h
+        self.k = k
+        self.v = v
+
+    def get(self, shift, h, key):
+        if h == self.h and (self.k is key or self.k == key):
+            return self.v
+        return _HAMT_MISSING
+
+    def set(self, shift, h, key, val):
+        if h == self.h:
+            if self.k is key or self.k == key:
+                if self.v is val:
+                    return self, False, False
+                return _HamtLeaf(h, key, val), True, False
+            return _HamtCollision(h, ((self.k, self.v), (key, val))), True, True
+        return _HamtBitmap.from_two(shift, self.h, self, h, _HamtLeaf(h, key, val)), True, True
+
+    def delete(self, shift, h, key):
+        if h == self.h and (self.k is key or self.k == key):
+            return None, True
+        return self, False
+
+    def iter_items(self):
+        yield (self.k, self.v)
+
+
+class _HamtBitmap:
+    __slots__ = ("slots",)
+
+    def __init__(self, pairs):
+        # pairs: sorted/unsorted dict-like mapping of 5-bit chunk -> child node
+        self.slots = dict(pairs)
+
+    @classmethod
+    def from_two(cls, shift, h1, n1, h2, n2):
+        idx1 = (h1 >> shift) & 31
+        idx2 = (h2 >> shift) & 31
+        if idx1 != idx2:
+            return cls(((idx1, n1), (idx2, n2)))
+        child = cls.from_two(shift + 5, h1, n1, h2, n2)
+        return cls(((idx1, child),))
+
+    def get(self, shift, h, key):
+        child = self.slots.get((h >> shift) & 31)
+        if child is None:
+            return _HAMT_MISSING
+        return child.get(shift + 5, h, key)
+
+    def set(self, shift, h, key, val):
+        idx = (h >> shift) & 31
+        child = self.slots.get(idx)
+        if child is None:
+            new_slots = self.slots.copy()
+            new_slots[idx] = _HamtLeaf(h, key, val)
+            node = _HamtBitmap.__new__(_HamtBitmap)
+            node.slots = new_slots
+            return node, True, True
+        new_child, changed, added = child.set(shift + 5, h, key, val)
+        if not changed:
+            return self, False, False
+        new_slots = self.slots.copy()
+        new_slots[idx] = new_child
+        node = _HamtBitmap.__new__(_HamtBitmap)
+        node.slots = new_slots
+        return node, True, added
+
+    def delete(self, shift, h, key):
+        idx = (h >> shift) & 31
+        child = self.slots.get(idx)
+        if child is None:
+            return self, False
+        new_child, deleted = child.delete(shift + 5, h, key)
+        if not deleted:
+            return self, False
+        if new_child is None:
+            if len(self.slots) == 1:
+                return None, True
+            new_slots = self.slots.copy()
+            del new_slots[idx]
+            if len(new_slots) == 1:
+                only = next(iter(new_slots.values()))
+                if isinstance(only, (_HamtLeaf, _HamtCollision)):
+                    return only, True
+            node = _HamtBitmap.__new__(_HamtBitmap)
+            node.slots = new_slots
+            return node, True
+        new_slots = self.slots.copy()
+        new_slots[idx] = new_child
+        node = _HamtBitmap.__new__(_HamtBitmap)
+        node.slots = new_slots
+        return node, True
+
+    def iter_items(self):
+        for child in self.slots.values():
+            yield from child.iter_items()
+
+
+class _HamtIter:
+    __slots__ = ("_gen", "_len")
+
+    def __init__(self, gen, length):
+        self._gen = gen
+        self._len = length
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        return next(self._gen)
+
+    def __len__(self):
+        return self._len
+
+
+class _Hamt:
+    __slots__ = ("_root", "_len", "__weakref__")
+
+    def __init__(self, root=None, length=0):
+        self._root = root
+        self._len = length
+
+    def set(self, key, val):
+        h = hash(key) & 0xFFFFFFFFFFFFFFFF
+        if self._root is None:
+            return _Hamt(_HamtLeaf(h, key, val), 1)
+        new_root, changed, added = self._root.set(0, h, key, val)
+        if not changed:
+            return self
+        return _Hamt(new_root, self._len + (1 if added else 0))
+
+    def delete(self, key):
+        h = hash(key) & 0xFFFFFFFFFFFFFFFF
+        if self._root is None:
+            return self
+        new_root, deleted = self._root.delete(0, h, key)
+        if not deleted:
+            return self
+        return _Hamt(new_root, self._len - 1)
+
+    def get(self, key, default=None):
+        h = hash(key) & 0xFFFFFFFFFFFFFFFF
+        if self._root is None:
+            return default
+        res = self._root.get(0, h, key)
+        return default if res is _HAMT_MISSING else res
+
+    def __getitem__(self, key):
+        h = hash(key) & 0xFFFFFFFFFFFFFFFF
+        if self._root is None:
+            raise KeyError(key)
+        res = self._root.get(0, h, key)
+        if res is _HAMT_MISSING:
+            raise KeyError(key)
+        return res
+
+    def __contains__(self, key):
+        h = hash(key) & 0xFFFFFFFFFFFFFFFF
+        if self._root is None:
+            return False
+        return self._root.get(0, h, key) is not _HAMT_MISSING
+
+    def __len__(self):
+        return self._len
+
+    def _raw_items(self):
+        if self._root is not None:
+            yield from self._root.iter_items()
+
+    def items(self):
+        return _HamtIter(self._raw_items(), self._len)
+
+    def keys(self):
+        return _HamtIter((k for k, _ in self._raw_items()), self._len)
+
+    def values(self):
+        return _HamtIter((v for _, v in self._raw_items()), self._len)
+
+    def __iter__(self):
+        return self.keys()
+
+    def __eq__(self, other):
+        if not isinstance(other, _Hamt):
+            return NotImplemented
+        if self is other:
+            return True
+        if self._len != other._len:
+            return False
+        for k, v in self._raw_items():
+            h = hash(k) & 0xFFFFFFFFFFFFFFFF
+            v2 = other._root.get(0, h, k)
+            if v2 is _HAMT_MISSING:
+                return False
+            if v is not v2 and v != v2:
+                return False
+        return True
+
+    def __ne__(self, other):
+        res = self.__eq__(other)
+        if res is NotImplemented:
+            return NotImplemented
+        return not res
+
+
+def hamt():
+    return _Hamt()
+
+
+# ---------------------------------------------------------------------------
+# Sequence protocol helpers (PySequence_GetItem / SetItem / DelItem).
+# ---------------------------------------------------------------------------
+def _seq_index(obj, i):
+    import operator
+    idx = operator.index(i)
+    if idx < 0:
+        idx += len(obj)
+        if idx < 0:
+            raise IndexError("sequence index out of range")
+    return idx
+
+
+def sequence_getitem(obj, i):
+    return obj[_seq_index(obj, i)]
+
+
+def sequence_setitem(obj, i, value):
+    obj[_seq_index(obj, i)] = value
+
+
+def sequence_delitem(obj, i):
+    del obj[_seq_index(obj, i)]

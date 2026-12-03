@@ -23,19 +23,32 @@ import sys
 
 def _caller(depth=2):
     try:
-        return sys._getframe(depth).f_globals.get("__name__", "__main__")
+        return sys._getframe(depth).f_globals.get("__name__")
     except (AttributeError, ValueError):
         return None
 
 
-def _idfunc(x):
-    """-> its argument, unchanged.
+class _IdFunc:
+    """Non-descriptor callable stand-in for CPython's C _typing._idfunc.
 
-    typing.py assigns it as `_SpecialForm.__call__`, so that `Any(x)` is x.
-    CPython's is a C function taking exactly one argument, and the message a
-    program sees when it is called wrong is that arity's.
+    typing.py assigns `NewType.__call__ = _idfunc`. A Python function would
+    act as a descriptor and bind `self` as a second argument on call; an
+    instance with `__call__` does not bind and matches CPython's arity.
     """
-    return x
+
+    __slots__ = ()
+    __module__ = "_typing"
+    __name__ = "_idfunc"
+    __qualname__ = "_idfunc"
+
+    def __call__(self, x, /):
+        return x
+
+    def __repr__(self):
+        return "<built-in function _idfunc>"
+
+
+_idfunc = _IdFunc()
 
 
 class TypeVar:
@@ -53,16 +66,31 @@ class TypeVar:
     # __default__ and has_default on them, and a slots-only instance refused.
     __slots__ = ("_name", "_bound", "_constraints", "_evaluate_bound",
                  "_evaluate_constraints", "_covariant", "_contravariant",
-                 "_infer_variance", "__dict__")
+                 "_infer_variance", "__dict__", "__weakref__")
+
+    def __init_subclass__(cls, **kwargs):
+        raise TypeError("type 'typing.TypeVar' is not an acceptable base type")
+
+    def __mro_entries__(self, bases):
+        raise TypeError("Cannot subclass an instance of TypeVar")
 
     def __init__(self, name, *constraints, bound=None, covariant=False,
                  contravariant=False, infer_variance=False):
         if covariant and contravariant:
             raise ValueError("Bivariant type variables are not supported.")
+        if infer_variance and (covariant or contravariant):
+            raise ValueError("Variance cannot be specified with infer_variance.")
         if constraints and bound is not None:
             raise TypeError("Constraints cannot be combined with bound=...")
         if len(constraints) == 1:
             raise TypeError("A single constraint is not allowed")
+        _tc = _typing_hook("_type_check")
+        if _tc is not None:
+            if bound is not None:
+                bound = _tc(bound, "Bound must be a type.")
+            if constraints:
+                msg = "TypeVar(name, constraint, ...): constraints must be types."
+                constraints = tuple(_tc(t, msg) for t in constraints)
         self._name = name
         self._bound = bound
         self._constraints = tuple(constraints)
@@ -142,7 +170,10 @@ class TypeVar:
 
 class ParamSpecArgs:
     __module__ = "typing"
-    __slots__ = ("__origin__",)
+    __slots__ = ("__origin__", "__weakref__")
+
+    def __init_subclass__(cls, **kwargs):
+        raise TypeError("type 'typing.ParamSpecArgs' is not an acceptable base type")
 
     def __init__(self, origin):
         self.__origin__ = origin
@@ -158,7 +189,10 @@ class ParamSpecArgs:
 
 class ParamSpecKwargs:
     __module__ = "typing"
-    __slots__ = ("__origin__",)
+    __slots__ = ("__origin__", "__weakref__")
+
+    def __init_subclass__(cls, **kwargs):
+        raise TypeError("type 'typing.ParamSpecKwargs' is not an acceptable base type")
 
     def __init__(self, origin):
         self.__origin__ = origin
@@ -177,12 +211,24 @@ class ParamSpec:
 
     __module__ = "typing"
     __slots__ = ("_name", "_bound", "_evaluate_bound", "_covariant",
-                 "_contravariant", "_infer_variance", "__dict__")
+                 "_contravariant", "_infer_variance", "__dict__", "__weakref__")
+
+    def __init_subclass__(cls, **kwargs):
+        raise TypeError("type 'typing.ParamSpec' is not an acceptable base type")
+
+    def __mro_entries__(self, bases):
+        raise TypeError("Cannot subclass an instance of ParamSpec")
 
     def __init__(self, name, *, bound=None, covariant=False,
                  contravariant=False, infer_variance=False):
         if covariant and contravariant:
             raise ValueError("Bivariant type variables are not supported.")
+        if infer_variance and (covariant or contravariant):
+            raise ValueError("Variance cannot be specified with infer_variance.")
+        if bound is not None:
+            _tc = _typing_hook("_type_check")
+            if _tc is not None:
+                bound = _tc(bound, "Bound must be a type.")
         self._name = name
         self._bound = bound
         self._evaluate_bound = None
@@ -263,7 +309,13 @@ class TypeVarTuple:
     """`*Ts` in `def f[*Ts]()`: any number of types as one variable."""
 
     __module__ = "typing"
-    __slots__ = ("_name", "__dict__")
+    __slots__ = ("_name", "__dict__", "__weakref__")
+
+    def __init_subclass__(cls, **kwargs):
+        raise TypeError("type 'typing.TypeVarTuple' is not an acceptable base type")
+
+    def __mro_entries__(self, bases):
+        raise TypeError("Cannot subclass an instance of TypeVarTuple")
 
     def __init__(self, name):
         self._name = name
@@ -354,6 +406,9 @@ class TypeAliasType:
     __module__ = "typing"
     __slots__ = ("_name", "_value", "_evaluate_value", "_type_params",
                  "_module")
+
+    def __init_subclass__(cls, **kwargs):
+        raise TypeError("type 'typing.TypeAliasType' is not an acceptable base type")
 
     def __init__(self, name, value, *, type_params=()):
         self._name = name
@@ -475,6 +530,7 @@ class Generic:
     that has no typing yet -- a `class C[T]` compiled during bootstrap.
     """
 
+    __module__ = "typing"
     __slots__ = ()
 
     # CPython's Generic is C and delegates BOTH of these to typing --

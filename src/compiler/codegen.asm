@@ -2997,6 +2997,13 @@ DEF_FUNC cg_super_attr, ZS_FRAME
     mov [rbp - ZS_ATTR], rdx
     mov [rbp - ZS_METH], rcx
 
+    ; CPython never emits LOAD_SUPER_ATTR at module scope; fall through to
+    ; ordinary CALL + LOAD_ATTR.
+    mov esi, [r12 + CompUnit.scope]
+    call sym_at
+    cmp dword [rax + Scope.kind], SCOPE_MODULE
+    je .no
+
     ; The attribute's value has to be a call to the name `super`.
     mov rdi, rbx
     mov rsi, rdx
@@ -3041,10 +3048,16 @@ DEF_FUNC cg_super_attr, ZS_FRAME
     test eax, eax
     jz .no
 
+    ; Zero-arg super() requires a first parameter (method self/cls); otherwise
+    ; fall through to a normal call so runtime raises RuntimeError.
+    cmp qword [rbp - ZS_NARGS], 0
+    jne .emit_super_load
+    cmp dword [r12 + CompUnit.argcount], 0
+    je .no
+.emit_super_load:
     ; LOAD_SUPER_ATTR wants the super builtin, the class and the instance, in
-    ; that order.  apython has no callable super type -- this opcode is the
-    ; only way it is reachable -- so the zero-argument form is expanded here
-    ; into the class cell and the method's first parameter.
+    ; that order; the zero-argument form expands into the class cell and the
+    ; method's first parameter.
     mov rdi, rbx
     lea rsi, [rel cg_super_name]
     call comp_intern_cstr

@@ -111,6 +111,10 @@ struc ThreadState
     .marshal_soft:        resq 1  ; refuse softly rather than fatally
     .marshal_error:       resq 1  ; MARSHAL_ERR_*, the first refusal recorded
     .marshal_rsp_floor:   resq 1  ; how far down the machine stack it may nest
+    .marshal_read:        resq 1  ; bound file.read for incremental marshal.load
+    .marshal_readinto:    resq 1  ; bound file.readinto for incremental marshal.load
+    .marshal_tmpbuf:      resq 1  ; scratch buffer for streaming marshal_read_bytes
+    .marshal_tmpcap:      resq 1  ; capacity of marshal_tmpbuf
     .ts_next:             resq 1  ; the list of every thread's state, which
     .ts_prev:             resq 1  ;   tstate_list_head anchors (src/gil.asm)
     .ts_ident:            resq 1  ; pthread_self(), what get_ident() answers
@@ -183,6 +187,8 @@ struc ThreadState
     .ts_mw_memo:          resq 1
     .ts_mw_memo_len:      resq 1
     .ts_mw_memo_cap:      resq 1
+    .ts_mw_version:       resq 1  ; marshal writer format version (0..4)
+    .ts_mw_depth:         resq 1  ; marshal writer recursion depth
     .ts_fs_printf_pending: resq 1 ; format.asm % vs format() channel
     .ts_io_readinto_msg:  resq 1  ; io.asm readinto vs readinto1 error msg
     .ts_io_badmode_char:  resq 1  ; io.asm invalid mode char

@@ -1995,7 +1995,8 @@ global bytes_type_call
 ;; ============================================================================
 BIB_ITEM  equ 8
 BIB_FRAME equ 16            ; + 0 pushes = 16
-DEF_FUNC_LOCAL bls_item_byte, BIB_FRAME
+global bls_item_byte
+DEF_FUNC bls_item_byte, BIB_FRAME
     mov [rbp - BIB_ITEM], rdi
     V_IS_INT rdi, rdx
     jae .bib_immediate
@@ -2159,7 +2160,26 @@ DEF_FUNC byteslike_source, BLS_FRAME
     jz .bls_not_index
     call rcx                    ; nb_index answers an owned Value
     test rax, rax
-    jz .bls_propagate           ; __index__ itself raised
+    jnz .bls_index_got
+    ; CPython clears TypeError from __index__ and falls through to buffer/iterable
+    ; (issues #29159 and #34974).
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .bls_propagate
+    mov rdi, [rdi + PyObject.ob_type]
+    lea rsi, [rel exc_TypeError_type]
+    extern type_is_subtype
+    call type_is_subtype
+    test eax, eax
+    jz .bls_propagate
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+    mov rdi, [rbp - BLS_ARGS]
+    mov rdi, [rdi]
+    mov rax, [rdi + PyObject.ob_type]
+    jmp .bls_not_index
+.bls_index_got:
     mov [rbp - BLS_IDXOBJ], rax
     V_IS_INT rax, rcx
     jae .bls_index_immediate
@@ -2400,78 +2420,92 @@ extern str_set_length
     call obj_decref
     jmp .bls_empty
 
-    ; Any other iterable: materialise it as a list, then take one byte per
-    ; item.  Going through list() rather than the iterator protocol directly
-    ; keeps __iter__/__next__ on heap types working for free.
+    ; Any other iterable: consume directly via tp_iternext into a growing
+    ; buffer so mutating lists during __index__ observe live mutations (issue #34973).
 .bls_iterable:
-    ; A non-iterable has CPython's own wording here -- "cannot convert 'X'
-    ; object to bytes" -- and list() below would report it as not iterable.
     extern get_iterator_opt
     call get_iterator_opt
     ERR_PENDING .bls_fail
     test rax, rax
     jz .bls_bad_type
-    mov rdi, rax
-    call obj_decref
-    extern list_type
-    extern list_type_call
-    lea rdi, [rel list_type]
-    mov rsi, [rbp - BLS_ARGS]
-    mov edx, 1
-    call list_type_call       ; err: .bls_bad_type, below, looks for what is pending
-    test rax, rax
-    jz .bls_bad_type
-    mov [rbp - BLS_LIST], rax
-    mov rbx, [rax + PyListObject.ob_size]
-    test rbx, rbx
-    jz .bls_iter_empty
-    lea rdi, [rbx + 8]
-    call ap_malloc
-    mov [rbp - BLS_BUF], rax
-    mov r12, rax
-    mov rax, [rbp - BLS_LIST]
-    mov rax, [rax + PyListObject.ob_item]
-    xor ecx, ecx
+    mov [rbp - BLS_LIST], rax   ; iterator, released by .bls_release on error
+    xor ebx, ebx                ; length
+    xor r12d, r12d              ; capacity
 .bls_iter_loop:
-    cmp rcx, rbx
-    jge .bls_iter_done
-    mov rdi, [rax + rcx*8]
-    push rax                    ; bls_item_byte clobbers the caller-saved regs
-    push rcx                    ; two pushes, so rsp stays 16-byte aligned
+    mov rdi, [rbp - BLS_LIST]
+    mov rax, [rdi + PyObject.ob_type]
+    mov rax, [rax + PyTypeObject.tp_iternext]
+    call rax
+    test rax, rax
+    jz .bls_iter_eof
+    mov [rbp - BLS_BADITEM], rax
+    mov rdi, rax
     call bls_item_byte
-    mov edx, eax                ; the result, before `pop rax` overwrites it
-    pop rcx
-    pop rax
-    test edx, edx
+    test eax, eax
     js .bls_iter_reject
-    mov [r12 + rcx], dl
-    inc rcx
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - BLS_BADITEM]
+    DECREF_V rdi, rcx
+    cmp rbx, r12
+    jb .bls_iter_store
+    lea rcx, [r12 + r12]
+    cmp rcx, 64
+    jae .bls_iter_cap_ok
+    mov ecx, 64
+.bls_iter_cap_ok:
+    mov r12, rcx
+    mov rdi, [rbp - BLS_BUF]
+    lea rsi, [r12 + 8]
+    extern ap_realloc
+    call ap_realloc
+    mov [rbp - BLS_BUF], rax
+.bls_iter_store:
+    add rsp, 8
+    pop rax
+    mov rdx, [rbp - BLS_BUF]
+    mov [rdx + rbx], al
+    inc rbx
     jmp .bls_iter_loop
 
-.bls_iter_reject:
-    ; -1 = not an integer at all, -2 = an integer outside range(0, 256),
-    ; -3 = its __index__ raised, and that is already the pending exception.
-    cmp edx, -3
-    je .bls_fail
-    mov rdi, [rax + rcx*8]      ; the offending item, for the message
-    cmp edx, -2
-    je .bls_iter_range
-    jmp .bls_iter_bad
-.bls_iter_done:
-    mov qword [r12 + rbx], 0
+.bls_iter_eof:
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .bls_fail
     mov rdi, [rbp - BLS_LIST]
+    mov qword [rbp - BLS_LIST], 0
     call obj_decref
-    mov rax, r12
+    test rbx, rbx
+    jz .bls_empty
+    mov rax, [rbp - BLS_BUF]
+    mov qword [rax + rbx], 0
+    mov qword [rbp - BLS_BUF], 0
     mov rdx, rbx
     pop r12
     pop rbx
     leave
     ret
-.bls_iter_empty:
-    mov rdi, [rbp - BLS_LIST]
-    call obj_decref
-    jmp .bls_empty
-    ; The list and the buffer, whichever are live: every refusal gives them
+
+.bls_iter_reject:
+    ; -1 = not an integer at all, -2 = an integer outside range(0, 256),
+    ; -3 = its __index__ raised, and that is already the pending exception.
+    mov r12d, eax
+    cmp r12d, -1
+    je .bls_iter_bad_item
+    mov rdi, [rbp - BLS_BADITEM]
+    DECREF_V rdi, rcx
+    cmp r12d, -3
+    je .bls_fail
+    jmp .bls_iter_range
+.bls_iter_bad_item:
+    call .bls_release
+    extern set_type_error_with_name
+    CSTRING rdi, `'\x01' object cannot be interpreted as an integer`
+    mov rsi, [rbp - BLS_BADITEM]
+    call set_type_error_with_name
+    mov rdi, [rbp - BLS_BADITEM]
+    DECREF_V rdi, rcx
+    jmp .bls_fail
+    ; The iterator and the buffer, whichever are live: every refusal gives them
     ; back before it returns.
 .bls_release:
     mov rdi, [rbp - BLS_LIST]
@@ -2488,16 +2522,6 @@ extern str_set_length
 .bls_released:
     ret
 
-.bls_iter_bad:
-    ; A non-integer item is a TypeError, as it is in CPython; only an integer
-    ; that will not fit in a byte is a ValueError.
-    mov [rbp - BLS_BADITEM], rdi
-    call .bls_release
-    extern set_type_error_with_name
-    CSTRING rdi, `'\x01' object cannot be interpreted as an integer`
-    mov rsi, [rbp - BLS_BADITEM]
-    call set_type_error_with_name
-    jmp .bls_fail
 .bls_iter_range:
     call .bls_release
     lea rdi, [rel exc_ValueError_type]
@@ -2615,7 +2639,8 @@ extern str_set_length
     ret
 END_FUNC byteslike_source
 
-;; bytes_bind_args(rdi = input Values, rsi = total count, rdx = 3 output slots)
+;; bytes_bind_args(rdi = input Values, rsi = total count, rdx = 3 output slots,
+;;                 rcx = is_bytearray (0 = bytes, 1 = bytearray))
 ;;   -> rax = positional count after binding, or -1 with an exception pending
 ;; Values are borrowed. Zero marks an omitted argument, distinct from None.
 BBA_TOTAL equ 8
@@ -2623,8 +2648,10 @@ BBA_NKW   equ 16
 BBA_SLOT  equ 24
 BBA_BAD   equ 32
 BBA_DUP   equ 40
+BBA_ISBA  equ 48
 BBA_FRAME equ 56
-DEF_FUNC_LOCAL bytes_bind_args, BBA_FRAME
+global bytes_bind_args
+DEF_FUNC bytes_bind_args, BBA_FRAME
     push rbx
     push r12
     push r13
@@ -2632,6 +2659,7 @@ DEF_FUNC_LOCAL bytes_bind_args, BBA_FRAME
     push r15
     mov r12, rdi
     mov [rbp - BBA_TOTAL], rsi
+    mov [rbp - BBA_ISBA], rcx
     mov rbx, rdx
     mov r14, rsi
     mov rax, [gs:ThreadState.kw_names_pending]
@@ -2712,10 +2740,18 @@ DEF_FUNC_LOCAL bytes_bind_args, BBA_FRAME
     jnz .bad_keyword
     mov rdi, [rbx + 8]
     CSTRING rsi, `bytes() argument 'encoding' must be str, not \x02`
+    cmp qword [rbp - BBA_ISBA], 0
+    je .chk_enc_msg
+    CSTRING rsi, `bytearray() argument 'encoding' must be str, not \x02`
+.chk_enc_msg:
     call bytes_check_codec_name
     ERR_M1 .failed
     mov rdi, [rbx + 16]
     CSTRING rsi, `bytes() argument 'errors' must be str, not \x02`
+    cmp qword [rbp - BBA_ISBA], 0
+    je .chk_err_msg
+    CSTRING rsi, `bytearray() argument 'errors' must be str, not \x02`
+.chk_err_msg:
     call bytes_check_codec_name
     ERR_M1 .failed
 
@@ -2750,21 +2786,34 @@ DEF_FUNC_LOCAL bytes_bind_args, BBA_FRAME
     FAIL exc_TypeError_type, "encoding without a string argument", .failed
 .too_many:
     mov rsi, [rbp - BBA_TOTAL]
+    cmp qword [rbp - BBA_ISBA], 0
+    jne .too_many_ba
     CSTRING rdi, "bytes() takes at most 3 arguments ("
     test r14, r14
     jnz .arity
     CSTRING rdi, "bytes() takes at most 3 keyword arguments ("
+    jmp .arity
+.too_many_ba:
+    CSTRING rdi, "bytearray() takes at most 3 arguments ("
+    test r14, r14
+    jnz .arity
+    CSTRING rdi, "bytearray() takes at most 3 keyword arguments ("
 .arity:
     CSTRING rdx, " given)"
     call set_type_error_counted
     jmp .failed
 .duplicate_error:
     lea rax, [rel bytes_duplicate_keywords]
+    cmp qword [rbp - BBA_ISBA], 0
+    je .dup_sel
+    lea rax, [rel ba_duplicate_keywords]
+.dup_sel:
     mov rsi, [rax + rcx*8]
     lea rdi, [rel exc_TypeError_type]
     call set_exception
     jmp .failed
 .bad_keyword:
+    mov rsi, [rbp - BBA_ISBA]
     call bytes_bad_keyword
 .failed:
     mov rax, -1
@@ -2841,13 +2890,17 @@ DEF_FUNC_LOCAL bytes_check_codec_name, BCK_FRAME
     ret
 END_FUNC bytes_check_codec_name
 
-;; bytes_bad_keyword(rdi = name Value) -> void with an exception pending
+;; bytes_bad_keyword(rdi = name Value, rsi = is_bytearray) -> void with an exception pending
 ;; Format as a Python string so long names and embedded NULs fit.
 DEF_FUNC_LOCAL bytes_bad_keyword
     push rbx
     push r12
     mov r12, rdi
     CSTRING rdi, "'%s' is an invalid keyword argument for bytes()"
+    test rsi, rsi
+    jz .bbk_fmt
+    CSTRING rdi, "'%s' is an invalid keyword argument for bytearray()"
+.bbk_fmt:
     call str_from_cstr_heap
     mov rbx, rax
     mov rdi, rax
@@ -2892,6 +2945,12 @@ bytes_duplicate_keywords:
 bytes_duplicate_source: db "argument for bytes() given by name ('source') and position (1)", 0
 bytes_duplicate_encoding: db "argument for bytes() given by name ('encoding') and position (2)", 0
 bytes_duplicate_errors: db "argument for bytes() given by name ('errors') and position (3)", 0
+align 8
+ba_duplicate_keywords:
+    dq ba_duplicate_source, ba_duplicate_encoding, ba_duplicate_errors
+ba_duplicate_source: db "argument for bytearray() given by name ('source') and position (1)", 0
+ba_duplicate_encoding: db "argument for bytearray() given by name ('encoding') and position (2)", 0
+ba_duplicate_errors: db "argument for bytearray() given by name ('errors') and position (3)", 0
 section .text
 
 ;; ============================================================================
@@ -2917,6 +2976,7 @@ DEF_FUNC bytes_type_call, BTC_FRAME
     mov rdi, rsi
     mov rsi, rdx
     lea rdx, [rbp - BTC_BOUND]
+    xor ecx, ecx
     call bytes_bind_args
     ERR_M1 .btc_propagate
     mov rdx, rax

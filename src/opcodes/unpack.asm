@@ -281,9 +281,12 @@ DEF_FUNC_BARE op_unpack_sequence
     call raise_unpack_count
 
 .unpack_str:
-    ; String unpacking: a, b, c = "xyz"
-    ; Validate length matches count
+    ; String unpacking: fast path is ASCII only (ob_size == ob_length).
+    ; Non-ASCII strings delegate to .unpack_generic so each element is a
+    ; Unicode code point rather than an individual UTF-8 byte.
     mov r8, [rdi + PyStrObject.ob_size]
+    cmp r8, [rdi + PyStrObject.ob_length]
+    jne .unpack_generic
     cmp rcx, r8
     jne .unpack_count_error
 

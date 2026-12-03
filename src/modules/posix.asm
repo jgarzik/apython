@@ -1763,7 +1763,8 @@ END_FUNC posix_umask
 PIO_BUF   equ 264           ; the 256-byte buffer, ending here
 PIO_FD    equ 272           ; below it, so neither can grow into the other
 PIO_LEN   equ 280
-PIO_FRAME equ 288           ; + 2 pushes = 304, 16-aligned
+PIO_REQ   equ 288
+PIO_FRAME equ 304           ; + 2 pushes = 320, 16-aligned
 PIO_MAX   equ 256
 
 DEF_FUNC posix_ioctl, PIO_FRAME
@@ -1783,7 +1784,7 @@ DEF_FUNC posix_ioctl, PIO_FRAME
     mov rdi, [rbx + 8]
     call posix_int_arg
     ERR_M1 .pio_fail
-    mov r11, rax                    ; the request
+    mov [rbp - PIO_REQ], rax        ; the request (preserved across calls)
 
     cmp r12, 3
     jb .pio_int_arg
@@ -1810,16 +1811,12 @@ DEF_FUNC posix_ioctl, PIO_FRAME
     cmp rdx, PIO_MAX
     ja .pio_too_big
     mov [rbp - PIO_LEN], rdx
-    push r11
-    push r11                        ; two pushes: rsp keeps its alignment
     lea rdi, [rbp - PIO_BUF]
     extern ap_memcpy
     call ap_memcpy
-    pop r11
-    pop r11
 
     mov rdi, [rbp - PIO_FD]
-    mov rsi, r11
+    mov rsi, [rbp - PIO_REQ]
     lea rdx, [rbp - PIO_BUF]
     call sys_ioctl
     test rax, rax
@@ -1843,7 +1840,7 @@ DEF_FUNC posix_ioctl, PIO_FRAME
     mov rdx, rax
 .pio_call:
     mov rdi, [rbp - PIO_FD]
-    mov rsi, r11
+    mov rsi, [rbp - PIO_REQ]
     call sys_ioctl
     test rax, rax
     js .pio_failed
@@ -2562,7 +2559,7 @@ DEF_FUNC posix_urandom, PUR_FRAME
     mov rsi, [rbp - PUR_N]
     sub rsi, rcx
     xor edx, edx
-    call sys_getrandom
+    BLOCKING_CALL sys_getrandom
     pop rcx
     pop rcx
     cmp rax, -4095

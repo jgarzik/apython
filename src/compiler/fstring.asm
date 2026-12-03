@@ -218,6 +218,36 @@ DEF_FUNC par_fstring_pieces, FS2_FRAME
 .escape:
     cmp qword [rbp - FS2_RAW], 0
     jne .raw_backslash
+    ; Backslash before '{' or '}' is NOT a valid escape: keep the backslash
+    ; (emitting SyntaxWarning once) and leave the brace for .scan to handle.
+    lea rax, [r12 + 1]
+    cmp rax, [rbp - FS2_END]
+    jae .escape_ordinary
+    movzx edx, byte [rax]
+    cmp dl, '{'
+    je .escape_brace_warn
+    cmp dl, '}'
+    jne .escape_ordinary
+.escape_brace_warn:
+    push rdx
+    sub rsp, 8
+    mov rdi, [rbp - FS2_LINE]
+    mov rsi, r12
+    mov rdx, [rbp - FS2_LBASE]
+    call fs_pos
+    mov edx, eax                        ; lineno
+    add rsp, 8
+    pop rax                             ; '{' or '}'
+    CSTRING rsi, "invalid escape sequence '\{'"
+    cmp al, '{'
+    je .ebw_emit
+    CSTRING rsi, "invalid escape sequence '\}'"
+.ebw_emit:
+    mov rdi, rbx
+    extern comp_warn
+    call comp_warn
+    jmp .raw_backslash
+.escape_ordinary:
     ; The literal parts of an f-string take the ordinary escapes -- all of
     ; them.  A private decoder here knew only \n, \t and \r, so f"\x41"
     ; came out as "x41" while "\x41" came out as "A".
@@ -231,7 +261,7 @@ DEF_FUNC par_fstring_pieces, FS2_FRAME
     extern par_escape_one
     call par_escape_one
     test rax, rax
-    jz .bad
+    jz .fail                            ; par_escape_one already recorded the error
     mov [rbp - FS2_P], rax
     jmp .scan
 .raw_backslash:
@@ -419,10 +449,10 @@ FF_LBASE equ 128         ; where the line the f-string starts on begins
 FF_FSTART equ 136        ; the field's own '{'
 FF_FEND  equ 144         ; just past its '}'
 FF_NODE  equ 152
-FF_SKIP  equ 208          ; an FsSkip, at [rbp-208, rbp-168): derived from the
-                          ; slot above it rather than hand-picked, so that
-                          ; growing the struct cannot land it on FF_NODE
-FF_FRAME equ 216          ; + 3 pushes = 240
+FF_DELIM equ 160         ; delimiter char ending the expression ('}', '!', ':', '=')
+FF_START_TOK equ 168     ; saved token index of expression start
+FF_SKIP  equ 216          ; an FsSkip, at [rbp-216, rbp-176)
+FF_FRAME equ 232          ; + 3 pushes = 256, 16-aligned
 DEF_FUNC par_fstring_field, FF_FRAME
     push rbx
     push r12
@@ -440,6 +470,10 @@ DEF_FUNC par_fstring_field, FF_FRAME
     mov qword [rbp - FF_SPEC], 0
     mov qword [rbp - FF_SSTART], 0
     mov qword [rbp - FF_DEBUG], 0
+    mov qword [rbp - FF_DELIM], '}'
+
+    cmp dword [rbx + Comp.fspec_depth], 2
+    ja .too_deep
 
     mov rdx, [rbp - FF_P]
     mov r12, [rdx]
@@ -549,8 +583,19 @@ DEF_FUNC par_fstring_field, FF_FRAME
     inc ecx
     jmp .advance
 .shallower:
+    test ecx, ecx
+    jz .unmatched_close
     dec ecx
     jmp .advance
+.unmatched_close:
+    mov rdi, rbx
+    CSTRING rsi, "f-string: unmatched ')'"
+    cmp al, ')'
+    je .uc_emit
+    CSTRING rsi, "f-string: unmatched ']'"
+.uc_emit:
+    call par_syntax_error
+    jmp .fail
 .maybe_close:
     test ecx, ecx
     jz .close
@@ -564,19 +609,58 @@ DEF_FUNC par_fstring_field, FF_FRAME
     ; `!=` is a comparison, not a conversion.
     lea rax, [r12 + 1]
     cmp rax, r13
-    jae .advance
+    jae .conv_at_end
     cmp byte [rax], '='
     je .advance
+.conv_at_end:
     ; After a `=` the expression's end is already recorded; overwriting it
     ; here made `f"{x = !s}"` print "x = =5".
     cmp qword [rbp - FF_DEBUG], 0
     jne .conv_keep_end
     mov [rbp - FF_EEND], r12
+    mov qword [rbp - FF_DELIM], '!'
 .conv_keep_end:
+    ; Check empty expression before reporting conversion/eof errors (f'{!}', f'{!').
+    mov rdi, [rbp - FF_ESTART]
+    mov rsi, [rbp - FF_EEND]
+    call fs_span_is_empty
+    test eax, eax
+    jnz .empty_expr
+
+    inc r12                             ; past '!'
+    cmp r12, r13
+    jae .unterminated
+    movzx eax, byte [r12]
+    cmp al, '}'
+    je .missing_conv
+    cmp al, ':'
+    je .missing_conv
+    cmp al, ' '
+    je .conv_leading_ws
+    cmp al, 9
+    je .conv_leading_ws
+    cmp al, 10
+    je .conv_leading_ws
+    ; Check identifier start (A-Z, a-z, _, or non-ASCII >= 0x80)
+    call fs_is_ident_start
+    test eax, eax
+    jz .conv_non_ident
+
+    mov rdx, r12                        ; rdx = start of conversion identifier
+.conv_ident_loop:
     inc r12
     cmp r12, r13
     jae .unterminated
     movzx eax, byte [r12]
+    call fs_is_ident_cont
+    test eax, eax
+    jnz .conv_ident_loop
+
+    mov rcx, r12
+    sub rcx, rdx                        ; rcx = identifier length
+    cmp rcx, 1
+    jne .bad_conv_ident
+    movzx eax, byte [rdx]
     mov edx, 1
     cmp al, 's'
     je .have_conv
@@ -586,54 +670,125 @@ DEF_FUNC par_fstring_field, FF_FRAME
     mov edx, 3
     cmp al, 'a'
     je .have_conv
-    jmp .bad_conv
+    mov rdx, r12
+    dec rdx
+    jmp .bad_conv_ident
+
 .have_conv:
     mov [rbp - FF_CONV], rdx
-    inc r12
 .conv_ws:
-    ; Whitespace is allowed between the conversion and what follows it, as it
-    ; is everywhere else in a field: `f"{ v!r }"` is ordinary Python and this
-    ; read the space as a second conversion character and refused it.  The
-    ; spaces are not part of anything -- unlike the ones around a `=`, which
-    ; the debug text keeps.
     cmp r12, r13
     jae .unterminated
     movzx eax, byte [r12]
     cmp al, ' '
     je .conv_ws_step
     cmp al, 9
-    jne .conv_ws_done
-.conv_ws_step:
-    inc r12
-    jmp .conv_ws
-.conv_ws_done:
+    je .conv_ws_step
+    cmp al, 10
+    je .conv_ws_step
+    cmp al, '#'
+    je .conv_comment
     cmp al, ':'
     je .spec_after_conv
     cmp al, '}'
     je .close_with_end
-    cmp al, '#'
-    je .conv_comment
-    cmp al, 10
-    je .conv_skip_one
-    jmp .bad_conv
+    jmp .expect_colon_or_rbrace
+.conv_ws_step:
+    inc r12
+    jmp .conv_ws
 .conv_comment:
     inc r12
     cmp r12, r13
     jae .unterminated
     cmp byte [r12], 10
     jne .conv_comment
-.conv_skip_one:
     inc r12
     jmp .conv_ws
+
+.conv_leading_ws:
+    ; Whitespace immediately after '!': if only ws before '}'/':' -> missing;
+    ; if EOF -> unterminated; else CPython's "exclamanation mark" message.
+    inc r12
+    cmp r12, r13
+    jae .unterminated
+    movzx eax, byte [r12]
+    cmp al, ' '
+    je .conv_leading_ws
+    cmp al, 9
+    je .conv_leading_ws
+    cmp al, 10
+    je .conv_leading_ws
+    cmp al, '}'
+    je .missing_conv
+    cmp al, ':'
+    je .missing_conv
+    mov rdi, rbx
+    CSTRING rsi, "f-string: conversion type must come right after the exclamanation mark"
+    call par_syntax_error
+    jmp .fail
+
+.conv_non_ident:
+    lea rax, [r12 + 1]
+    cmp rax, r13
+    jae .unterminated
+    mov rdi, rbx
+    CSTRING rsi, "f-string: invalid conversion character"
+    call par_syntax_error
+    jmp .fail
+
+.bad_conv_ident:
+    ; rdx = ident start, rcx = ident length.
+    push rdx
+    push rcx
+    extern comp_msg_start, comp_msg_cstr
+    call comp_msg_start
+    pop rcx
+    pop rsi
+    push rax                            ; save message start
+    sub rsp, 8                          ; keep 16-byte alignment across calls
+    push rsi                            ; save ident start
+    push rcx                            ; save ident length
+    mov rdi, rax
+    CSTRING rsi, "f-string: invalid conversion character '"
+    call comp_msg_cstr
+    pop rcx
+    pop rsi
+    cmp rcx, 64
+    jbe .bci_len_ok
+    mov ecx, 64
+.bci_len_ok:
+    mov rdi, rax
+    rep movsb
+    mov byte [rdi], 0
+    CSTRING rsi, "': expected 's', 'r', or 'a'"
+    call comp_msg_cstr
+    add rsp, 8
+    pop rsi                             ; message start
+    mov rdi, rbx
+    call par_syntax_error
+    jmp .fail
+
+.missing_conv:
+    mov rdi, rbx
+    CSTRING rsi, "f-string: missing conversion character"
+    call par_syntax_error
+    jmp .fail
+
+.expect_colon_or_rbrace:
+    mov rdi, rbx
+    CSTRING rsi, "f-string: expecting ':' or '}'"
+    call par_syntax_error
+    jmp .fail
 
 .maybe_debug:
     ; `{x=}` prints the expression text as well as its value; `==`, `<=`,
     ; `>=` and `!=` are comparisons and must not be mistaken for it.
     lea rax, [r12 + 1]
     cmp rax, r13
-    jae .advance
+    jae .debug_chk_prev
     cmp byte [rax], '='
     je .skip_two
+.debug_chk_prev:
     mov rax, r12
     cmp rax, [rbp - FF_ESTART]
     jbe .debug_here
@@ -648,45 +803,36 @@ DEF_FUNC par_fstring_field, FF_FRAME
     je .advance
 .debug_here:
     mov qword [rbp - FF_DEBUG], 1
+    mov qword [rbp - FF_DELIM], '='
     mov [rbp - FF_EEND], r12
+    mov rdi, [rbp - FF_ESTART]
+    mov rsi, r12
+    call fs_span_is_empty
+    test eax, eax
+    jnz .empty_expr
     inc r12
-    ; The spaces on either side of the `=` are part of the literal text
-    ; CPython emits, so `f"{x = }"` is "x = 5".  Refusing to look past one
-    ; made the space a conversion character and reported an invalid one.
-    mov [rbp - FF_WSEND], r12
-.debug_ws:
-    cmp r12, r13
-    jae .unterminated
-    movzx eax, byte [r12]
-    cmp al, ' '
-    je .debug_ws_step
-    cmp al, 9
-    jne .debug_ws_done
-.debug_ws_step:
-    inc r12
-    jmp .debug_ws
-.debug_ws_done:
-    ; The spaces stop the debug text; a comment and the newline after it are
-    ; not part of it but do not end the field either.  CPython's own
-    ; test_fstring has `f"{1+2 = # my comment\n}"`, whose text is "1+2 = ".
-    mov [rbp - FF_WSEND], r12
+    ; Advance across spaces, tabs, newlines, and comments up to '}' / ':' / '!';
+    ; par_fstring_debug_text strips comment bodies (#...\n) while keeping
+    ; surrounding whitespace and newlines (matching CPython's f"{1+2 = # c\n  }").
 .debug_after_ws:
     cmp r12, r13
     jae .unterminated
     movzx eax, byte [r12]
     cmp al, '}'
-    je .close_with_end
+    je .debug_close
     cmp al, ':'
-    je .spec_after_conv
+    je .debug_spec
     cmp al, '!'
-    je .maybe_conv
+    je .debug_conv
     cmp al, '#'
     je .debug_comment
-    cmp al, 10
-    je .debug_skip_one
     cmp al, ' '
     je .debug_skip_one
     cmp al, 9
+    je .debug_skip_one
+    cmp al, 10
+    je .debug_skip_one
+    cmp al, 13
     je .debug_skip_one
     jmp .bad_conv
 .debug_comment:
@@ -698,12 +844,27 @@ DEF_FUNC par_fstring_field, FF_FRAME
 .debug_skip_one:
     inc r12
     jmp .debug_after_ws
+.debug_close:
+    mov [rbp - FF_WSEND], r12
+    jmp .close_with_end
+.debug_spec:
+    mov [rbp - FF_WSEND], r12
+    jmp .spec_after_conv
+.debug_conv:
+    mov [rbp - FF_WSEND], r12
+    jmp .maybe_conv
 .skip_two:
     add r12, 2
     jmp .scan
 
 .spec_start:
     mov [rbp - FF_EEND], r12
+    mov qword [rbp - FF_DELIM], ':'
+    mov rdi, [rbp - FF_ESTART]
+    mov rsi, r12
+    call fs_span_is_empty
+    test eax, eax
+    jnz .empty_expr
 .spec_after_conv:
     inc r12
     mov [rbp - FF_SSTART], r12
@@ -753,11 +914,18 @@ DEF_FUNC par_fstring_field, FF_FRAME
     mov [rbp - FF_FEND], r12
 
     ; --- the expression ---
+    ; Compute exact line number & line start at FF_ESTART so multiline
+    ; f-strings stamp AST nodes with the expression's own line, not the
+    ; f-string opening quote's line.
+    mov rsi, [rbp - FF_ESTART]
+    mov rdx, [rbp - FF_LBASE]
+    call fs_walk                        ; rsi = line delta, rdx = expr line start
+    mov ecx, [rbp - FF_LINE]
+    add ecx, esi                        ; exact line number at FF_ESTART
+    mov r8, rdx                         ; exact line start at FF_ESTART
     mov rdi, rbx
     mov rsi, [rbp - FF_ESTART]
     mov rdx, [rbp - FF_EEND]
-    mov rcx, [rbp - FF_LINE]
-    mov r8, [rbp - FF_LBASE]
     call comp_lex_span
     cmp rax, -1
     je .fail
@@ -766,14 +934,139 @@ DEF_FUNC par_fstring_field, FF_FRAME
     mov eax, [rbx + Comp.tok_idx]
     mov [rbp - FF_SAVE], rax
     mov [rbx + Comp.tok_idx], r12d
+    mov [rbp - FF_START_TOK], r12
+
+    extern par_kind, par_advance
+.expr_skip_nl0:
+    mov rdi, rbx
+    call par_kind
+    cmp eax, TOK_NEWLINE
+    jne .expr_chk_empty
+    mov rdi, rbx
+    call par_advance
+    jmp .expr_skip_nl0
+.expr_chk_empty:
+    cmp eax, TOK_ENDMARKER
+    je .expr_empty_restore
+    cmp eax, TOK_DOUBLESTAR
+    je .expr_doublestar_err
+
     mov rdi, rbx
     mov esi, BP_NONE
     call par_expr
+    test rax, rax
+    jz .expr_failed
     mov [rbp - FF_EXPR], rax
+
+    ; Support unparenthesized tuple expressions like f"{3,}" and f"{1, 2}".
+    mov rdi, rbx
+    call par_kind
+    cmp eax, TOK_COMMA
+    jne .expr_check_end
+    mov rdi, rbx
+    call ast_mark
+    mov r12, rax                        ; pending list mark
+    mov rdi, rbx
+    mov rsi, [rbp - FF_EXPR]
+    call ast_push
+.expr_tuple_loop:
+    mov rdi, rbx
+    call par_advance                    ; consume ','
+.expr_tuple_nl:
+    mov rdi, rbx
+    call par_kind
+    cmp eax, TOK_NEWLINE
+    jne .expr_tuple_chk
+    mov rdi, rbx
+    call par_advance
+    jmp .expr_tuple_nl
+.expr_tuple_chk:
+    cmp eax, TOK_ENDMARKER
+    je .expr_tuple_finish
+    mov rdi, rbx
+    mov esi, BP_NONE
+    call par_expr
+    test rax, rax
+    jz .expr_failed
+    mov rdi, rbx
+    mov rsi, rax
+    call ast_push
+    mov rdi, rbx
+    call par_kind
+    cmp eax, TOK_COMMA
+    je .expr_tuple_loop
+.expr_tuple_finish:
+    mov rdi, [rbp - FF_LINE]
+    mov rsi, [rbp - FF_ESTART]
+    mov rdx, [rbp - FF_LBASE]
+    call fs_pos
+    mov rdi, rbx
+    mov esi, AST_TUPLE
+    mov rdx, rax
+    mov rcx, r12
+    call par_finish_list
+    test rax, rax
+    jz .expr_restore_fail
+    mov [rbp - FF_EXPR], rax
+
+.expr_check_end:
+    mov rdi, rbx
+    call par_kind
+    cmp eax, TOK_NEWLINE
+    jne .expr_check_eof
+    mov rdi, rbx
+    call par_advance
+    jmp .expr_check_end
+.expr_check_eof:
+    cmp eax, TOK_ENDMARKER
+    je .expr_ok
+    mov rdi, rbx
+    CSTRING rsi, "invalid syntax"
+    call par_syntax_error
+    jmp .expr_restore_fail
+
+.expr_doublestar_err:
+    mov rdi, rbx
+    CSTRING rsi, "f-string: expecting a valid expression after '{'"
+    call par_syntax_error
+    jmp .expr_restore_fail
+
+.expr_empty_restore:
     mov rdx, [rbp - FF_SAVE]
     mov [rbx + Comp.tok_idx], edx
-    cmp qword [rbp - FF_EXPR], 0
-    je .fail
+    jmp .empty_expr
+
+.expr_failed:
+    ; If parsing failed on "this expression is not supported yet" (e.g. f'{**a}')
+    ; or generic "invalid syntax" at the start of the field expression (e.g.
+    ; f'{.}', f'{,}', f'{4:{/5}}'), upgrade to CPython's message.
+    mov rdi, [rbx + Comp.err + CompErr.msg]
+    test rdi, rdi
+    jz .expr_restore_fail
+    extern ap_strcmp
+    CSTRING rsi, "this expression is not supported yet"
+    call ap_strcmp
+    test eax, eax
+    jz .expr_upgrade_msg
+    mov eax, [rbx + Comp.tok_idx]
+    cmp rax, [rbp - FF_START_TOK]
+    jne .expr_restore_fail
+    mov rdi, [rbx + Comp.err + CompErr.msg]
+    CSTRING rsi, "invalid syntax"
+    call ap_strcmp
+    test eax, eax
+    jnz .expr_restore_fail
+.expr_upgrade_msg:
+    CSTRING rax, "f-string: expecting a valid expression after '{'"
+    mov [rbx + Comp.err + CompErr.msg], rax
+.expr_restore_fail:
+    mov rdx, [rbp - FF_SAVE]
+    mov [rbx + Comp.tok_idx], edx
+    jmp .fail
+
+.expr_ok:
+    mov rdx, [rbp - FF_SAVE]
+    mov [rbx + Comp.tok_idx], edx
 
     ; --- `{x=}` prefixes the source text of the expression ---
     cmp qword [rbp - FF_DEBUG], 0
@@ -858,6 +1151,27 @@ DEF_FUNC par_fstring_field, FF_FRAME
     mov rax, [rbp - FF_NODE]
     jmp .ret
 
+.too_deep:
+    mov rdi, rbx
+    CSTRING rsi, "f-string: expressions nested too deeply"
+    call par_syntax_error
+    jmp .fail
+.empty_expr:
+    call comp_msg_start
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    CSTRING rsi, "f-string: valid expression required before '"
+    call comp_msg_cstr
+    mov rcx, [rbp - FF_DELIM]
+    mov byte [rax], cl
+    mov byte [rax + 1], 0x27            ; closing single quote
+    mov byte [rax + 2], 0
+    add rsp, 8
+    pop rsi
+    mov rdi, rbx
+    call par_syntax_error
+    jmp .fail
 .unterminated:
     mov rdi, rbx
     CSTRING rsi, "f-string: expecting '}'"
@@ -865,7 +1179,7 @@ DEF_FUNC par_fstring_field, FF_FRAME
     jmp .fail
 .bad_conv:
     mov rdi, rbx
-    CSTRING rsi, "f-string: invalid conversion, expected 's', 'r' or 'a'"
+    CSTRING rsi, "f-string: invalid conversion character"
     call par_syntax_error
 .fail:
     xor eax, eax
@@ -876,6 +1190,70 @@ DEF_FUNC par_fstring_field, FF_FRAME
     leave
     ret
 END_FUNC par_fstring_field
+
+;; Helper: fs_is_ident_start(eax = byte) -> eax = 1/0
+DEF_FUNC_BARE fs_is_ident_start
+    cmp al, 0x80
+    jae .yes
+    cmp al, '_'
+    je .yes
+    or al, 0x20
+    cmp al, 'a'
+    jb .no
+    cmp al, 'z'
+    ja .no
+.yes:
+    mov eax, 1
+    ret
+.no:
+    xor eax, eax
+    ret
+END_FUNC fs_is_ident_start
+
+;; Helper: fs_is_ident_cont(eax = byte) -> eax = 1/0
+DEF_FUNC_BARE fs_is_ident_cont
+    cmp al, '0'
+    jb .chk_start
+    cmp al, '9'
+    jbe .yes
+.chk_start:
+    jmp fs_is_ident_start
+.yes:
+    mov eax, 1
+    ret
+END_FUNC fs_is_ident_cont
+
+;; Helper: fs_span_is_empty(rdi = start, rsi = end) -> eax = 1 if only ws/comments
+DEF_FUNC_BARE fs_span_is_empty
+.loop:
+    cmp rdi, rsi
+    jae .yes
+    movzx eax, byte [rdi]
+    cmp al, ' '
+    je .next
+    cmp al, 9
+    je .next
+    cmp al, 10
+    je .next
+    cmp al, 13
+    je .next
+    cmp al, '#'
+    je .comment
+    xor eax, eax
+    ret
+.comment:
+    inc rdi
+    cmp rdi, rsi
+    jae .yes
+    cmp byte [rdi], 10
+    jne .comment
+.next:
+    inc rdi
+    jmp .loop
+.yes:
+    mov eax, 1
+    ret
+END_FUNC fs_span_is_empty
 
 ;; ============================================================================
 ;; par_fstring_spec(Comp *c, const char *start, const char *end, int line,
@@ -920,16 +1298,47 @@ DEF_FUNC par_fstring_spec, FSP_FRAME
     movzx eax, byte [r12]
     cmp al, '{'
     je .field
+    cmp al, 92
+    je .spec_escape
     lea rdi, [rbp - FSP_BUF]
     mov esi, eax
     call buf_push_u8
     inc qword [rbp - FSP_P]
+    jmp .scan
+.spec_escape:
+    lea rax, [r12 + 1]
+    cmp rax, [rbp - FSP_END]
+    jae .spec_esc_one
+    movzx edx, byte [rax]
+    cmp dl, '{'
+    je .spec_esc_lit_bs
+    cmp dl, '}'
+    jne .spec_esc_one
+.spec_esc_lit_bs:
+    lea rdi, [rbp - FSP_BUF]
+    mov esi, 92
+    call buf_push_u8
+    inc qword [rbp - FSP_P]
+    jmp .scan
+.spec_esc_one:
+    mov rdi, rbx
+    lea rsi, [rbp - FSP_BUF]
+    mov rdx, r12
+    inc rdx
+    mov rcx, [rbp - FSP_END]
+    xor r8d, r8d
+    mov r9, [rbp - FSP_PSTART]
+    call par_escape_one
+    test rax, rax
+    jz .fail
+    mov [rbp - FSP_P], rax
     jmp .scan
 .field:
     call .flush
     test eax, eax
     jz .fail
     inc qword [rbp - FSP_P]
+    inc dword [rbx + Comp.fspec_depth]
     mov rdi, rbx
     xor esi, esi
     lea rdx, [rbp - FSP_P]
@@ -937,6 +1346,7 @@ DEF_FUNC par_fstring_spec, FSP_FRAME
     mov r8, [rbp - FSP_LINE]
     mov r9, [rbp - FSP_LBASE]
     call par_fstring_field
+    dec dword [rbx + Comp.fspec_depth]
     test rax, rax
     jz .fail
     mov rdi, rbx
@@ -1054,16 +1464,25 @@ DEF_FUNC par_fstring_debug_text, 128    ; the Buf at FD_BUF is 32 of it
     lea rdi, [rbp - FD_BUF]
     mov esi, '='
     call buf_push_u8
-    ; ...and the spaces that followed it.
+    ; ...and the whitespace/newlines that followed it, skipping #...\n comments.
     mov r12, [rbp - FD_END]
     inc r12
 .copy_ws:
     cmp r12, [rbp - FD_WSEND]
     jae .ws_done
     movzx esi, byte [r12]
+    cmp sil, '#'
+    je .skip_ws_comment
     lea rdi, [rbp - FD_BUF]
     call buf_push_u8
     inc r12
+    jmp .copy_ws
+.skip_ws_comment:
+    inc r12
+    cmp r12, [rbp - FD_WSEND]
+    jae .ws_done
+    cmp byte [r12], 10
+    jne .skip_ws_comment
     jmp .copy_ws
 .ws_done:
     mov rdi, [rbp - FD_BUF + Buf.data]

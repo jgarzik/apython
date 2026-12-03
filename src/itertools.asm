@@ -335,16 +335,98 @@ END_FUNC get_iterator_opt
 ;; ENUMERATE
 ;; ============================================================================
 
+;; ============================================================================
+;; enum_parse_start(rdi = Value) -> rax = owned exact int Value, or 0
+;; Fails: 0?
+;; If 0 with current_exception == 0, the value is not an integer (caller checks
+;; iterable first and raises TypeError).  If 0 with current_exception != 0,
+;; __index__ itself raised and the caller propagates it.
+;; ============================================================================
+DEF_FUNC_LOCAL enum_parse_start, 8      ; + 1 push = 16, 16-aligned
+    push rbx
+    V_IS_INT rdi, rax
+    jae .eps_smallint
+    V_TEST_PTR rdi, rax
+    ja .eps_not_int
+    test rdi, rdi
+    jz .eps_not_int
+    mov rbx, rdi
+    mov rax, [rbx + PyObject.ob_type]
+    lea rcx, [rel int_type]
+    cmp rax, rcx
+    je .eps_exact_int
+    extern bool_type
+    lea rcx, [rel bool_type]
+    cmp rax, rcx
+    je .eps_bool
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_INT_SUBCLASS
+    jnz .eps_int_sub
+    mov rcx, [rax + PyTypeObject.tp_as_number]
+    test rcx, rcx
+    jz .eps_not_int
+    mov rcx, [rcx + PyNumberMethods.nb_index]
+    test rcx, rcx
+    jz .eps_not_int
+    mov rdi, rbx
+    call rcx                    ; returns owned int (or subclass) Value, or 0
+    test rax, rax
+    jz .eps_not_int             ; exception pending if __index__ raised
+    V_IS_INT rax, rdx
+    jae .eps_done
+    mov rcx, [rax + PyObject.ob_type]
+    lea rdx, [rel int_type]
+    cmp rcx, rdx
+    je .eps_done
+    ; Normalize int subclass / bool returned by __index__ to exact int.
+    mov rbx, rax
+    mov rdi, rbx
+    mov rsi, V_INT(0)
+    extern int_add
+    call int_add
+    push rax
+    push rax
+    mov rdi, rbx
+    DECREF_V rdi, rcx
+    pop rax
+    pop rcx
+    jmp .eps_done
+.eps_int_sub:
+    mov rdi, rbx
+    mov rsi, V_INT(0)
+    call int_add
+    jmp .eps_done
+.eps_bool:
+    mov rax, V_INT(0)
+    lea rcx, [rel bool_true]
+    cmp rbx, rcx
+    jne .eps_done
+    mov rax, V_INT(1)
+    jmp .eps_done
+.eps_exact_int:
+    INCREF rbx
+    mov rax, rbx
+    jmp .eps_done
+.eps_smallint:
+    mov rax, rdi
+    jmp .eps_done
+.eps_not_int:
+    xor eax, eax
+.eps_done:
+    pop rbx
+    leave
+    ret
+END_FUNC enum_parse_start
+
 ;; builtin_enumerate(args, nargs) -> EnumerateIterObject*
 ;; Fails: 0
 ;; nargs=1: enumerate(iterable), start=0
 ;; nargs=2: enumerate(iterable, start)
-;; Supports start= keyword arg
+;; Supports start= keyword arg and subclasses via builtin_enumerate_for_type.
 EN_ARGS    equ 8
 EN_NPOS    equ 16
-EN_START   equ 24
+EN_START   equ 24     ; owned exact int Value (SmallInt or PyIntObject*)
 EN_ITER    equ 32     ; local: iterable pointer
-EN_ITERTAG equ 40     ; local: iterable tag
+EN_TYPE    equ 40     ; class to instantiate (enumerate_iter_type or subclass)
 ; The start= argument as it arrived, for the message when it is not an
 ; integer: the refusal named no type at all, and carried a literal %s.
 EN_BADVAL  equ 48
@@ -353,11 +435,22 @@ DEF_FUNC builtin_enumerate, EN_FRAME
     push rbx
     push r12
     push r13
+    lea rdx, [rel enumerate_iter_type]
+    jmp builtin_enumerate_for_type.en_body
+END_FUNC builtin_enumerate
 
+;; builtin_enumerate_for_type(rdi = args, rsi = nargs, rdx = cls) -> obj or 0
+;; Fails: 0
+DEF_FUNC_LOCAL builtin_enumerate_for_type, EN_FRAME
+    push rbx
+    push r12
+    push r13
+.en_body:
     mov [rbp - EN_ARGS], rdi    ; save args
+    mov [rbp - EN_TYPE], rdx    ; save target class
     mov r12, rsi                ; nargs (total including kwargs)
-    xor r13d, r13d              ; default start = 0
-    mov [rbp - EN_START], r13
+    mov rax, V_INT(0)           ; default start = 0 (SmallInt Value)
+    mov [rbp - EN_START], rax
     mov qword [rbp - EN_ITER], 0       ; init iterable ptr to 0 (used to detect kwarg case)
 
     ; Check for kwargs
@@ -380,15 +473,13 @@ DEF_FUNC builtin_enumerate, EN_FRAME
     cmp r12, 2
     jne .enum_get_iter
 
-    ; start = int(args[1])  (positional)
+    ; start = index(args[1]) (positional, arbitrary-precision int Value)
     mov rdi, [rbx + 8]
     mov [rbp - EN_BADVAL], rdi
-    extern int_is_integer
-    call int_is_integer
-    test eax, eax
+    call enum_parse_start
+    ERR_PENDING .enum_fail
+    test rax, rax
     jz .enum_type_error
-    mov rdi, [rbp - EN_BADVAL]
-    call int_to_i64
     mov [rbp - EN_START], rax
     jmp .enum_get_iter
 
@@ -439,7 +530,7 @@ DEF_FUNC builtin_enumerate, EN_FRAME
     test r10d, r10d
     jnz .enum_kw_try_iterable
 
-    ; Found "start" — extract value
+    ; Found "start" — extract owned exact int Value
     push rax
     push rcx
     push r8
@@ -447,11 +538,16 @@ DEF_FUNC builtin_enumerate, EN_FRAME
     mov rbx, [rbp - EN_ARGS]
     mov rdi, [rbx + r11]           ; the value Value
     mov [rbp - EN_BADVAL], rdi
-    call int_is_integer
-    test eax, eax
+    call enum_parse_start
+    ERR_PENDING .enum_fail
+    test rax, rax
     jz .enum_type_error
-    mov rdi, [rbp - EN_BADVAL]
-    call int_to_i64
+    push rax
+    push rax
+    mov rdi, [rbp - EN_START]
+    XDECREF_V rdi, rcx
+    pop rax
+    pop rcx
     mov [rbp - EN_START], rax
     pop r9
     pop r8
@@ -527,22 +623,29 @@ DEF_FUNC builtin_enumerate, EN_FRAME
     ERR_NULL .enum_fail
     mov rbx, rax                  ; rbx = underlying iterator
 
-    ; Allocate EnumerateIterObject
-    mov edi, ITER_OBJ_SIZE
+    ; Allocate EnumerateIterObject (exact or subclass via descr_alloc)
+    mov rdi, [rbp - EN_TYPE]
     lea rsi, [rel enumerate_iter_type]
-    call gc_alloc
+    mov edx, ITER_OBJ_SIZE
+    extern descr_alloc
+    call descr_alloc
 
-    ; Fill fields
+    ; Fill fields (transfers ownership of rbx and EN_START)
     mov [rax + IT_FIELD1], rbx       ; it_iter
     mov r13, [rbp - EN_START]
-    mov [rax + IT_FIELD2], r13       ; it_count (raw i64, not SmallInt)
-    ; gc_track only after every field is set: it can trigger a
-    ; collection, and the traverse would walk uninitialised words.
+    mov [rax + IT_FIELD2], r13       ; it_count (owned exact int Value)
+    mov qword [rbp - EN_START], 0
+
+    ; Exact enumerate_iter_type needs gc_track here; builtin_sub_alloc
+    ; already tracked subclass instances.
+    lea rcx, [rel enumerate_iter_type]
+    cmp [rbp - EN_TYPE], rcx
+    jne .enum_tracked
     push rax
     mov rdi, rax
     call gc_track
     pop rax
-
+.enum_tracked:
     pop r13
     pop r12
     pop rbx
@@ -577,9 +680,10 @@ DEF_FUNC builtin_enumerate, EN_FRAME
     SET_EXC exc_TypeError_type, "enumerate() requires 1 or 2 arguments"
 .enum_fail:
     ; Reached from inside the keyword loop too, with its pushes outstanding:
-    ; rsp goes back to the three saved registers.  Nothing is owned -- the
-    ; iterable is the caller's.
+    ; rsp goes back to the three saved registers.
     lea rsp, [rbp - EN_FRAME - 24]
+    mov rdi, [rbp - EN_START]
+    XDECREF_V rdi, rcx
     xor eax, eax
     xor edx, edx
     pop r13
@@ -587,7 +691,7 @@ DEF_FUNC builtin_enumerate, EN_FRAME
     pop rbx
     leave
     ret
-END_FUNC builtin_enumerate
+END_FUNC builtin_enumerate_for_type
 
 ;; enumerate_iternext(self) -> PyObject* (2-tuple) or NULL
 DEF_FUNC_LOCAL enumerate_iternext, 8            ; 3 pushes, so rsp is 16-aligned
@@ -604,16 +708,29 @@ DEF_FUNC_LOCAL enumerate_iternext, 8            ; 3 pushes, so rsp is 16-aligned
     jz .enum_exhausted
     mov r12, rax             ; r12 = value Value from iternext
 
-    mov r13, [rbx + IT_FIELD2]       ; r13 = count
-    inc qword [rbx + IT_FIELD2]      ; increment for next time
-    V_PACK_I64 r13, rcx              ; the count as a Value
+    ; Current count Value (ownership transfers to tuple[0]); compute next count.
+    mov r13, [rbx + IT_FIELD2]       ; r13 = owned count Value
+    V_IS_INT r13, rcx
+    jb .enum_inc_gmp
+    mov rdi, r13
+    V_TO_I64 rdi
+    inc rdi
+    extern val_from_i64
+    call val_from_i64
+    jmp .enum_have_next
+.enum_inc_gmp:
+    mov rdi, r13
+    mov rsi, V_INT(1)
+    call int_add
+.enum_have_next:
+    mov [rbx + IT_FIELD2], rax       ; store next owned count Value
 
     ; Create 2-tuple
     mov edi, 2
     call tuple_new
     ; Fill: tuple[0] = count, tuple[1] = value
     mov r8, [rax + PyTupleObject.ob_item]
-    mov [r8], r13            ; slot 0
+    mov [r8], r13            ; slot 0 (owned count Value)
     mov [r8 + 8], r12        ; slot 1
 
     pop r13
@@ -820,14 +937,33 @@ DEF_FUNC_LOCAL map_clear, 8            ; 3 pushes, so rsp is 16-aligned
     ret
 END_FUNC map_clear
 
+;; enumerate_clear(rdi = self) -> nothing
+;; Releases both IT_FIELD1 (iterator) and IT_FIELD2 (owned int Value).
+;; Also called by descr_sub_dealloc for Python subclasses of enumerate.
+DEF_FUNC_LOCAL enumerate_clear, 8       ; 1 push, so rsp is 16-aligned
+    push rbx
+    mov rbx, rdi
+    mov rdi, [rbx + IT_FIELD1]
+    mov qword [rbx + IT_FIELD1], 0
+    test rdi, rdi
+    jz .ec_count
+    call obj_decref
+.ec_count:
+    mov rdi, [rbx + IT_FIELD2]
+    mov qword [rbx + IT_FIELD2], 0
+    XDECREF_V rdi, rcx
+    pop rbx
+    leave
+    ret
+END_FUNC enumerate_clear
+
 ;; enumerate_dealloc(rdi = self) -> nothing
 DEF_FUNC_LOCAL enumerate_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
 
-    ; DECREF the underlying iterator
-    mov rdi, [rbx + IT_FIELD1]
-    call obj_decref
+    ; Release iterator and owned count Value
+    call enumerate_clear
 
     ; Free self
     mov rdi, rbx
@@ -2042,11 +2178,13 @@ END_FUNC reversed_dealloc
 ;; Fails: 0
 ;; nargs=1: sorted(iterable) -> new sorted list
 ; sorted() frame layout: fixed-size args buffer for list_method_sort
-; Max 3 args (list + key + reverse) = 48 bytes
+; Up to 7 slots (list + 6 kwargs) = 56 bytes (-72..-24); >6 kwargs heap-allocated.
 SO_ARGS       equ 8
 SO_NARGS      equ 16
-SO_SORT_BUF   equ 72     ; END of sort args buffer (grows down from here)
+SO_SORT_BUF   equ 72     ; base of sort args buffer (slots at -72, -64, ..., -24)
 SO_EXC        equ 80     ; the exception pending before iteration began
+SO_KW         equ 88     ; consumed kw_names_pending tuple (borrowed from CALL)
+SO_ALLOC_BUF  equ 96     ; heap buffer if n_kw > 6, else 0
 SO_FRAME      equ 104       ; + 3 pushes = 128, 16-aligned.  It said "+ 0
                             ; pushes" and there are three below, so every call
                             ; in this body was eight bytes out -- including
@@ -2060,11 +2198,16 @@ DEF_FUNC builtin_sorted, SO_FRAME
 
     mov [rbp - SO_ARGS], rdi    ; save original args
     mov [rbp - SO_NARGS], rsi   ; save original nargs
+    mov qword [rbp - SO_ALLOC_BUF], 0
 
+    ; Consume kw_names_pending immediately so iterating args[0] (e.g. map(),
+    ; generators, or __iter__) cannot observe sorted()'s pending kwargs.
     ; key= and reverse= are keyword-only, so exactly one POSITIONAL argument
     ; is allowed -- the keyword values arrive in the same array and have to
     ; be discounted.  `sorted([], 1)` sorted the [] and dropped the 1.
     mov rax, [gs:ThreadState.kw_names_pending]
+    mov [rbp - SO_KW], rax
+    mov qword [gs:ThreadState.kw_names_pending], 0
     test rax, rax
     jz .sorted_npos_is_nargs
     mov rax, [rax + PyTupleObject.ob_size]
@@ -2118,19 +2261,25 @@ DEF_FUNC builtin_sorted, SO_FRAME
     ; test made sorted() re-raise it.
     EXC_RAISED_SINCE [rbp - SO_EXC], rax, .sorted_propagate
 
-    ; Build args for list_method_sort in the fixed frame buffer
-    ; args[0] = list (a pointer is its own Value)
-    mov [rbp - SO_SORT_BUF], r12
-
-    mov rax, [gs:ThreadState.kw_names_pending]
+    ; Build args for list_method_sort
+    mov rax, [rbp - SO_KW]
     test rax, rax
     jz .sorted_no_kw
 
-    ; Copy kwarg values into sort args buffer
     mov rcx, [rax + PyTupleObject.ob_size]  ; n_kw
     mov r13, rcx
+    lea rbx, [rbp - SO_SORT_BUF]
+    cmp r13, 6
+    jbe .sorted_have_buf
+    lea rdi, [r13 + 1]
+    shl rdi, 3
+    call ap_malloc
+    mov rbx, rax
+    mov [rbp - SO_ALLOC_BUF], rax
+.sorted_have_buf:
+    mov [rbx], r12            ; args[0] = list
     mov rsi, [rbp - SO_NARGS]
-    sub rsi, rcx              ; n_pos
+    sub rsi, r13              ; n_pos
 
     xor r9d, r9d
 .sorted_kw_copy:
@@ -2143,16 +2292,25 @@ DEF_FUNC builtin_sorted, SO_FRAME
     lea r8, [r9 + 1]
     shl r8, 3
     mov r11, [rax + r10]
-    mov [rbp - SO_SORT_BUF + r8], r11
+    mov [rbx + r8], r11
     inc r9
     jmp .sorted_kw_copy
 .sorted_kw_copy_done:
-    lea rdi, [rbp - SO_SORT_BUF]
+    mov rax, [rbp - SO_KW]
+    mov [gs:ThreadState.kw_names_pending], rax
+    mov rdi, rbx
     lea rsi, [r13 + 1]        ; nargs = 1 + n_kw
     call list_method_sort       ; err: tested at .sorted_return
+    mov rdi, [rbp - SO_ALLOC_BUF]
+    test rdi, rdi
+    jz .sorted_return
+    mov rbx, rax
+    call ap_free
+    mov rax, rbx
     jmp .sorted_return
 
 .sorted_no_kw:
+    mov [rbp - SO_SORT_BUF], r12
     lea rdi, [rbp - SO_SORT_BUF]
     mov esi, 1
     call list_method_sort       ; err: tested at .sorted_return
@@ -2200,9 +2358,11 @@ END_FUNC builtin_sorted
 ;; Type call wrappers: tp_call(callable, args, nargs) -> builtin_*(args, nargs)
 ;; ============================================================================
 DEF_FUNC_BARE enumerate_type_call
-    mov rdi, rsi
-    mov rsi, rdx
-    jmp builtin_enumerate
+    mov rax, rdi                ; cls
+    mov rdi, rsi                ; args
+    mov rsi, rdx                ; nargs
+    mov rdx, rax                ; cls
+    jmp builtin_enumerate_for_type
 END_FUNC enumerate_type_call
 
 ; range, zip, map, filter and reversed are types in CPython, not functions:
@@ -2593,7 +2753,7 @@ enumerate_iter_type:
     dq TYPE_FLAG_HAVE_GC        ; tp_flags
     dq 0                        ; tp_bases
     dq iter_traverse_one                        ; tp_traverse
-    dq iter_clear_one                        ; tp_clear
+    dq enumerate_clear                          ; tp_clear
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
@@ -2768,7 +2928,7 @@ seq_iter_type:
     dq TYPE_FLAG_HAVE_GC                        ; tp_flags
     dq 0                        ; tp_bases
     dq iter_traverse_one                        ; tp_traverse
-    dq iter_clear_one                        ; tp_clear
+    dq iter_clear_one                           ; tp_clear
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
@@ -2803,7 +2963,7 @@ reversed_iter_type:
     dq TYPE_FLAG_HAVE_GC        ; tp_flags
     dq 0                        ; tp_bases
     dq iter_traverse_one                        ; tp_traverse
-    dq iter_clear_one                        ; tp_clear
+    dq iter_clear_one                           ; tp_clear
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer

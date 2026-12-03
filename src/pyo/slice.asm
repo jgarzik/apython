@@ -690,41 +690,273 @@ DEF_FUNC slice_getattr
 END_FUNC slice_getattr
 
 ;; ============================================================================
+;; smi_cmp_zero(rdi = int Value) -> eax = <0, 0, or >0
+;; ============================================================================
+DEF_FUNC_LOCAL smi_cmp_zero
+    extern int_unwrap
+    call int_unwrap
+    cmp edx, INT_KIND_GMP
+    je .scz_gmp
+    test rdi, rdi
+    js .scz_neg
+    jz .scz_zero
+    mov eax, 1
+    leave
+    ret
+.scz_neg:
+    mov eax, -1
+    leave
+    ret
+.scz_zero:
+    xor eax, eax
+    leave
+    ret
+.scz_gmp:
+    INT_NEED_MPZ rdi
+    lea rdi, [rdi + PyIntObject.mpz]
+    extern __gmpz_cmp_si
+    xor esi, esi
+    call __gmpz_cmp_si wrt ..plt
+    leave
+    ret
+END_FUNC smi_cmp_zero
+
+;; ============================================================================
+;; smi_clamp_bound(rdi = val [owned], rsi = length, rdx = lower, rcx = upper)
+;;   -> rax = clamped int Value [owned]
+;; Consumes rdi; borrows rsi, rdx, rcx.
+;; ============================================================================
+SMCB_VAL   equ 8
+SMCB_LEN   equ 16
+SMCB_LOW   equ 24
+SMCB_HIGH  equ 32
+SMCB_FRAME equ 32           ; + 0 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL smi_clamp_bound, SMCB_FRAME
+    mov [rbp - SMCB_VAL], rdi
+    mov [rbp - SMCB_LEN], rsi
+    mov [rbp - SMCB_LOW], rdx
+    mov [rbp - SMCB_HIGH], rcx
+    call smi_cmp_zero
+    test eax, eax
+    jns .smcb_nonneg
+    ; val < 0: val += length; if val < lower: val = lower
+    mov rdi, [rbp - SMCB_VAL]
+    mov rsi, [rbp - SMCB_LEN]
+    extern int_add
+    call int_add
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - SMCB_VAL]
+    DECREF_V rdi, rcx
+    add rsp, 8
+    pop rax
+    mov [rbp - SMCB_VAL], rax
+    mov rdi, rax
+    mov rsi, [rbp - SMCB_LOW]
+    xor edx, edx                ; PY_LT = 0
+    extern int_compare
+    call int_compare
+    extern bool_true
+    lea rcx, [rel bool_true]
+    cmp rax, rcx
+    jne .smcb_done
+    mov rdi, [rbp - SMCB_VAL]
+    DECREF_V rdi, rcx
+    mov rax, [rbp - SMCB_LOW]
+    INCREF_V rax, rcx
+    leave
+    ret
+.smcb_nonneg:
+    ; val >= 0: if val > upper: val = upper
+    mov rdi, [rbp - SMCB_VAL]
+    mov rsi, [rbp - SMCB_HIGH]
+    mov edx, 4                  ; PY_GT = 4
+    call int_compare
+    lea rcx, [rel bool_true]
+    cmp rax, rcx
+    jne .smcb_done
+    mov rdi, [rbp - SMCB_VAL]
+    DECREF_V rdi, rcx
+    mov rax, [rbp - SMCB_HIGH]
+    INCREF_V rax, rcx
+    leave
+    ret
+.smcb_done:
+    mov rax, [rbp - SMCB_VAL]
+    leave
+    ret
+END_FUNC smi_clamp_bound
+
+;; ============================================================================
+;; smi_bound_index(rdi = slice bound Value, not None) -> rax = owned int Value
+;; Fails: 0
+;; Like obj_as_index_object, but uses CPython's slice-bound TypeError wording
+;; when the object is neither an int nor provides __index__.
+;; ============================================================================
+DEF_FUNC_LOCAL smi_bound_index
+    V_IS_INT rdi, rcx
+    jae .sbi_ok
+    V_TEST_PTR rdi, rcx
+    ja .sbi_bad
+    mov rax, [rdi + PyObject.ob_type]
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_INT_SUBCLASS
+    jnz .sbi_ok
+    lea rcx, [rel bool_type]
+    cmp rax, rcx
+    je .sbi_ok
+    mov rcx, [rax + PyTypeObject.tp_as_number]
+    test rcx, rcx
+    jz .sbi_bad
+    cmp qword [rcx + PyNumberMethods.nb_index], 0
+    jz .sbi_bad
+.sbi_ok:
+    call obj_as_index_object    ; err: 0 propagates to caller
+    leave
+    ret
+.sbi_bad:
+    lea rdi, [rel exc_TypeError_type]
+    lea rsi, [rel slice_index_msg]
+    call set_exception
+    xor eax, eax
+    leave
+    ret
+END_FUNC smi_bound_index
+
+;; ============================================================================
 ;; slice.indices(length) -> (start, stop, step)
 ;;
-;; The method did not exist -- only the internal slice_indices behind the
-;; subscript operators did -- so `slice(1, 10, 2).indices(20)` was an
-;; AttributeError.  It is how anything implementing __getitem__ for slices in
-;; Python resolves one, and _pyio and the ABCs both do that.
+;; Supports arbitrary-precision start, stop, step, and length (CPython issue
+;; #14794) using obj_as_index_object + int_add/int_sub/int_compare.
 ;; Fails: 0
 ;; ============================================================================
-SMI_SELF  equ 8
-SMI_START equ 16
-SMI_STOP  equ 24
-SMI_STEP  equ 32
-SMI_FRAME equ 48            ; + 0 pushes = 48
+SMI_SELF    equ 8
+SMI_LEN     equ 16
+SMI_STEP    equ 24
+SMI_START   equ 32
+SMI_STOP    equ 40
+SMI_LOWER   equ 48
+SMI_UPPER   equ 56
+SMI_STEPNEG equ 64
+SMI_FRAME   equ 64          ; + 0 pushes = 64, 16-aligned
 
 DEF_FUNC slice_method_indices, SMI_FRAME
     cmp rsi, 2
     jne .smi_arity
     mov rax, [rdi]
     mov [rbp - SMI_SELF], rax
-    mov rdi, [rdi + 8]
-    extern obj_as_index
-    call obj_as_index
-    ERR_M1 .smi_failed
-    ; obj_as_index reports a non-integer by raising, and comes back 0 on the
-    ; paths that do not.  A negative length is CPython's own check.
-    test rax, rax
-    js .smi_negative
-    mov rsi, rax
-    mov rdi, [rbp - SMI_SELF]
-    call slice_indices          ; -> rax = start, rdx = stop, rcx = step
-    ERR_M1 .smi_failed
-    mov [rbp - SMI_START], rax
-    mov [rbp - SMI_STOP], rdx
-    mov [rbp - SMI_STEP], rcx
+    mov qword [rbp - SMI_LEN], 0
+    mov qword [rbp - SMI_STEP], 0
+    mov qword [rbp - SMI_START], 0
+    mov qword [rbp - SMI_STOP], 0
+    mov qword [rbp - SMI_LOWER], 0
+    mov qword [rbp - SMI_UPPER], 0
+    mov qword [rbp - SMI_STEPNEG], 0
 
+    mov rdi, [rdi + 8]
+    extern obj_as_index_object
+    call obj_as_index_object
+    ERR_NULL .smi_failed
+    mov [rbp - SMI_LEN], rax
+    mov rdi, rax
+    call smi_cmp_zero
+    test eax, eax
+    js .smi_negative
+
+    ; step (default 1)
+    mov rcx, [rbp - SMI_SELF]
+    mov rdi, [rcx + PySliceObject.step]
+    IS_NONE rdi, rax
+    je .smi_step_none
+    call smi_bound_index
+    ERR_NULL .smi_failed
+    mov [rbp - SMI_STEP], rax
+    jmp .smi_have_step
+.smi_step_none:
+    mov edi, 1
+    call val_from_i64
+    mov [rbp - SMI_STEP], rax
+.smi_have_step:
+    mov rdi, [rbp - SMI_STEP]
+    call smi_cmp_zero
+    test eax, eax
+    jz .smi_zero_step
+    js .smi_neg_step
+
+    ; positive step: lower = 0, upper = length
+    xor edi, edi
+    call val_from_i64
+    mov [rbp - SMI_LOWER], rax
+    mov rax, [rbp - SMI_LEN]
+    INCREF_V rax, rcx
+    mov [rbp - SMI_UPPER], rax
+    jmp .smi_do_start
+
+.smi_neg_step:
+    ; negative step: lower = -1, upper = length - 1
+    mov qword [rbp - SMI_STEPNEG], 1
+    mov rdi, -1
+    call val_from_i64
+    mov [rbp - SMI_LOWER], rax
+    mov edi, 1
+    call val_from_i64
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - SMI_LEN]
+    mov rsi, rax
+    extern int_sub
+    call int_sub
+    mov [rbp - SMI_UPPER], rax
+    add rsp, 8
+    pop rdi
+    DECREF_V rdi, rcx
+
+.smi_do_start:
+    mov rcx, [rbp - SMI_SELF]
+    mov rdi, [rcx + PySliceObject.start]
+    IS_NONE rdi, rax
+    je .smi_start_none
+    call smi_bound_index
+    ERR_NULL .smi_failed
+    mov rdi, rax
+    mov rsi, [rbp - SMI_LEN]
+    mov rdx, [rbp - SMI_LOWER]
+    mov rcx, [rbp - SMI_UPPER]
+    call smi_clamp_bound
+    mov [rbp - SMI_START], rax
+    jmp .smi_do_stop
+.smi_start_none:
+    mov rax, [rbp - SMI_LOWER]
+    cmp qword [rbp - SMI_STEPNEG], 0
+    je .smi_start_set
+    mov rax, [rbp - SMI_UPPER]
+.smi_start_set:
+    INCREF_V rax, rcx
+    mov [rbp - SMI_START], rax
+
+.smi_do_stop:
+    mov rcx, [rbp - SMI_SELF]
+    mov rdi, [rcx + PySliceObject.stop]
+    IS_NONE rdi, rax
+    je .smi_stop_none
+    call smi_bound_index
+    ERR_NULL .smi_failed
+    mov rdi, rax
+    mov rsi, [rbp - SMI_LEN]
+    mov rdx, [rbp - SMI_LOWER]
+    mov rcx, [rbp - SMI_UPPER]
+    call smi_clamp_bound
+    mov [rbp - SMI_STOP], rax
+    jmp .smi_build_tuple
+.smi_stop_none:
+    mov rax, [rbp - SMI_UPPER]
+    cmp qword [rbp - SMI_STEPNEG], 0
+    je .smi_stop_set
+    mov rax, [rbp - SMI_LOWER]
+.smi_stop_set:
+    INCREF_V rax, rcx
+    mov [rbp - SMI_STOP], rax
+
+.smi_build_tuple:
     mov edi, 3
     extern tuple_new
     call tuple_new
@@ -732,20 +964,29 @@ DEF_FUNC slice_method_indices, SMI_FRAME
     jz .smi_failed
     mov rcx, [rax + PyTupleObject.ob_item]
     mov rdx, [rbp - SMI_START]
-    V_PACK_I64 rdx, rsi
     mov [rcx], rdx
+    mov qword [rbp - SMI_START], 0
     mov rdx, [rbp - SMI_STOP]
-    V_PACK_I64 rdx, rsi
     mov [rcx + 8], rdx
+    mov qword [rbp - SMI_STOP], 0
     mov rdx, [rbp - SMI_STEP]
-    V_PACK_I64 rdx, rsi
     mov [rcx + 16], rdx
+    mov qword [rbp - SMI_STEP], 0
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - SMI_LEN]
+    XDECREF_V rdi, rcx
+    mov rdi, [rbp - SMI_LOWER]
+    XDECREF_V rdi, rcx
+    mov rdi, [rbp - SMI_UPPER]
+    XDECREF_V rdi, rcx
+    add rsp, 8
+    pop rax
     leave
     ret
-.smi_failed:
-    xor eax, eax
-    leave
-    ret
+
+.smi_zero_step:
+    FAIL exc_ValueError_type, "slice step cannot be zero", .smi_failed
 .smi_negative:
     FAIL exc_ValueError_type, "length should not be negative", .smi_failed
 .smi_arity:
@@ -754,7 +995,25 @@ DEF_FUNC slice_method_indices, SMI_FRAME
     CSTRING rdx, " given)"
     extern set_type_error_counted
     call set_type_error_counted
-    jmp .smi_failed
+    xor eax, eax
+    leave
+    ret
+.smi_failed:
+    mov rdi, [rbp - SMI_LEN]
+    XDECREF_V rdi, rcx
+    mov rdi, [rbp - SMI_STEP]
+    XDECREF_V rdi, rcx
+    mov rdi, [rbp - SMI_START]
+    XDECREF_V rdi, rcx
+    mov rdi, [rbp - SMI_STOP]
+    XDECREF_V rdi, rcx
+    mov rdi, [rbp - SMI_LOWER]
+    XDECREF_V rdi, rcx
+    mov rdi, [rbp - SMI_UPPER]
+    XDECREF_V rdi, rcx
+    xor eax, eax
+    leave
+    ret
 
 section .rodata
 smi_arity_msg: db "slice.indices() takes exactly one argument (", 0

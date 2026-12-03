@@ -51,6 +51,12 @@ DEF_FUNC dict_method_get
     push rbx
     push r12
 
+    NO_KEYWORDS_RET "dict.get() takes no keyword arguments", .dg_fail_bare
+    cmp rsi, 2
+    jl .dg_too_few
+    cmp rsi, 3
+    jg .dg_too_many
+
     mov rax, rdi            ; args
     mov rbx, [rax]          ; self (dict)
     mov r12, rsi            ; nargs
@@ -89,8 +95,22 @@ DEF_FUNC dict_method_get
     leave
     ret
 
+.dg_too_few:
+    dec rsi
+    CSTRING rdi, "get expected at least 1 argument, got "
+    xor edx, edx
+    extern set_type_error_counted
+    call set_type_error_counted
+    jmp .dg_fail_bare
+.dg_too_many:
+    dec rsi
+    CSTRING rdi, "get expected at most 2 arguments, got "
+    xor edx, edx
+    call set_type_error_counted
+    jmp .dg_fail_bare
 .dg_fail:                   ; the key could not be hashed, or an __eq__ raised
     add rsp, 8              ; discard saved args
+.dg_fail_bare:
     xor eax, eax
     pop r12
     pop rbx
@@ -755,9 +775,52 @@ DEF_FUNC dict_classmethod_fromkeys, DFK_FRAME
 
     ; If nargs >= 3, use args[2] as value
     cmp rsi, 3
-    jl .dfk_get_iter
+    jl .dfk_check_fast
     mov rax, [rdi + 16]            ; args[2] Value
     mov [rbp - DFK_VAL], rax
+
+.dfk_check_fast:
+    ; Fast path: dict.fromkeys(source, val) on exact dict/set/frozenset reuses
+    ; each entry's cached hash without invoking __hash__ again.
+    mov rax, [rbp - DFK_CLS]
+    lea rcx, [rel dict_type]
+    cmp rax, rcx
+    jne .dfk_get_iter
+    mov rbx, [rdi + 8]             ; args[1] = iterable
+    V_TEST_PTR rbx, rax
+    ja .dfk_get_iter
+    mov rax, [rbx + PyObject.ob_type]
+    lea rcx, [rel dict_type]
+    cmp rax, rcx
+    je .dfk_fast_dict
+    extern set_type
+    lea rcx, [rel set_type]
+    cmp rax, rcx
+    je .dfk_fast_set
+    extern frozenset_type
+    lea rcx, [rel frozenset_type]
+    cmp rax, rcx
+    jne .dfk_get_iter
+.dfk_fast_set:
+    mov rdi, rbx
+    mov rsi, [rbp - DFK_VAL]
+    mov edx, 1                     ; source is set/frozenset (16-byte entries)
+    call dict_fromkeys_table
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.dfk_fast_dict:
+    mov rdi, rbx
+    mov rsi, [rbp - DFK_VAL]
+    xor edx, edx                   ; source is dict (24-byte entries)
+    call dict_fromkeys_table
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
 
 .dfk_get_iter:
     ; Get iterator from args[1] (iterable)
@@ -880,6 +943,172 @@ DEF_FUNC dict_classmethod_fromkeys, DFK_FRAME
 END_FUNC dict_classmethod_fromkeys
 
 ;; ============================================================================
+;; dict_fromkeys_table(rdi = exact dict/set/frozenset, rsi = val Value,
+;;                     edx = 0 if dict else 1 if set/frozenset) -> new dict
+;;
+;; Reuses cached key hashes from an exact dict/set/frozenset so __hash__ is
+;; never called again. Keys in the source table are already unique.
+;; ============================================================================
+DFKT_DICT equ 8
+DFKT_VAL  equ 16
+DFKT_BUF  equ 24
+DFKT_CNT  equ 32
+DFKT_FRAME equ 48           ; + 4 pushes = 80, 16-aligned
+DEF_FUNC_LOCAL dict_fromkeys_table, DFKT_FRAME
+    push rbx
+    push r12
+    push r13
+    push r14
+
+    mov rbx, rdi                   ; source container
+    mov [rbp - DFKT_VAL], rsi
+    mov r14d, edx                  ; is_set flag
+    mov qword [rbp - DFKT_BUF], 0
+    mov qword [rbp - DFKT_CNT], 0
+
+    call dict_new
+    mov [rbp - DFKT_DICT], rax
+
+    ; Snapshot (hash, key) pairs under source OBJ_LOCK
+    OBJ_LOCK rbx
+    test r14d, r14d
+    jnz .dfkt_src_set
+    mov r12, [rbx + PyDictObject.dk_nentries]
+    mov r13, [rbx + PyDictObject.entries]
+    mov r14d, DICT_ENTRY_SIZE
+    jmp .dfkt_src_ready
+.dfkt_src_set:
+    mov r12, [rbx + PyDictObject.capacity]
+    mov r13, [rbx + PyDictObject.entries]
+    mov r14d, 16                   ; SET_ENTRY_SIZE
+.dfkt_src_ready:
+    test r12, r12
+    jz .dfkt_unlock_empty
+    mov rdi, r12
+    shl rdi, 4
+    extern ap_malloc
+    call ap_malloc
+    mov [rbp - DFKT_BUF], rax
+    mov r9, rax                    ; write cursor
+    xor ecx, ecx                   ; live count
+    xor r8d, r8d                   ; index
+.dfkt_snap:
+    cmp r8, r12
+    jge .dfkt_snap_done
+    mov rax, r8
+    imul rax, r14
+    mov r10, [r13 + rax + 8]       ; key Value (offset +8 in both DictEntry and SetEntry)
+    test r10, r10
+    jz .dfkt_snap_next
+    mov r11, [r13 + rax]           ; cached hash (offset +0 in both)
+    INCREF_V r10, rdx
+    mov [r9], r11
+    mov [r9 + 8], r10
+    add r9, 16
+    inc rcx
+.dfkt_snap_next:
+    inc r8
+    jmp .dfkt_snap
+.dfkt_snap_done:
+    mov [rbp - DFKT_CNT], rcx
+    OBJ_UNLOCK rbx
+
+    test rcx, rcx
+    jz .dfkt_free_buf
+
+    mov rbx, [rbp - DFKT_DICT]
+    mov rdi, rbx
+    mov rsi, rcx
+    extern dict_reserve
+    call dict_reserve
+
+    ; Insert each unique (hash, key) directly into the fresh dict
+    mov r12, [rbp - DFKT_BUF]
+    mov r13, [rbp - DFKT_CNT]
+    xor r14d, r14d
+.dfkt_ins_loop:
+    cmp r14, r13
+    jge .dfkt_ins_done
+    mov rax, r14
+    shl rax, 4
+    mov r8, [r12 + rax]            ; hash
+    mov rsi, [r12 + rax + 8]       ; owned key Value (stolen into dict)
+
+    ; Track dict with GC if key or val is trackable
+    cmp qword [rbx - GC_HEAD_SIZE + PyGC_Head.gc_next], 0
+    jne .dfkt_tracked
+    push r8
+    push rsi
+    mov rdi, rbx
+    mov rdx, [rbp - DFKT_VAL]
+    extern dict_maybe_track
+    call dict_maybe_track
+    pop rsi
+    pop r8
+.dfkt_tracked:
+
+    ; Update dk_kind if key is not exact str
+    cmp dword [rbx + PyDictObject.dk_kind], 0
+    je .dfkt_kind_ok
+    V_TEST_PTR rsi, rax
+    ja .dfkt_clear_kind
+    mov rax, [rsi + PyObject.ob_type]
+    extern str_type
+    lea rcx, [rel str_type]
+    cmp rax, rcx
+    je .dfkt_kind_ok
+.dfkt_clear_kind:
+    mov dword [rbx + PyDictObject.dk_kind], 0
+.dfkt_kind_ok:
+
+    ; Probe dk_indices (guaranteed no duplicates and no tombstones)
+    mov r9, [rbx + PyDictObject.dk_indices]
+    mov r10, [rbx + PyDictObject.capacity]
+    dec r10                        ; mask
+    mov r11, r8                    ; perturb = hash
+    mov rcx, r8
+    and rcx, r10                   ; slot = hash & mask
+.dfkt_probe:
+    cmp qword [r9 + rcx*8], -1
+    je .dfkt_place
+    DICT_PROBE_NEXT rcx, r11, r10
+    jmp .dfkt_probe
+.dfkt_place:
+    mov rax, [rbx + PyDictObject.dk_nentries]
+    mov [r9 + rcx*8], rax          ; dk_indices[slot] = idx
+    inc qword [rbx + PyDictObject.dk_nentries]
+    inc qword [rbx + PyDictObject.ob_size]
+    imul rax, rax, DICT_ENTRY_SIZE
+    add rax, [rbx + PyDictObject.entries]
+    mov [rax + DictEntry.hash], r8
+    mov [rax + DictEntry.key], rsi ; steal owned ref from snapshot
+    mov rdx, [rbp - DFKT_VAL]
+    INCREF_V rdx, rcx
+    mov [rax + DictEntry.value], rdx
+    inc r14
+    jmp .dfkt_ins_loop
+
+.dfkt_ins_done:
+.dfkt_free_buf:
+    mov rdi, [rbp - DFKT_BUF]
+    test rdi, rdi
+    jz .dfkt_ret
+    extern ap_free
+    call ap_free
+.dfkt_ret:
+    mov rax, [rbp - DFKT_DICT]
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.dfkt_unlock_empty:
+    OBJ_UNLOCK rbx
+    jmp .dfkt_ret
+END_FUNC dict_fromkeys_table
+
+;; ============================================================================
 ;; dict_method_popitem(args, nargs) -> (key, value) tuple
 ;; Fails: 0
 ;; args[0]=self. Removes and returns last inserted item.
@@ -929,18 +1158,9 @@ DEF_FUNC dict_method_popitem
     mov qword [r10 + rcx*8], DICT_IX_DUMMY
     dec qword [rbx + PyDictObject.ob_size]
     inc qword [rbx + PyDictObject.dk_tombstones]
-    extern dict_version_clock
-    cmp byte [rel rt_threaded], 0
-    jne .dpopitem_ver_atomic
-    mov rax, [rel dict_version_clock]
+    mov rax, [gs:ThreadState.ts_dict_ver]
     inc rax
-    mov [rel dict_version_clock], rax
-    jmp .dpopitem_ver_store
-.dpopitem_ver_atomic:
-    mov eax, 1
-    lock xadd [rel dict_version_clock], rax
-    inc rax
-.dpopitem_ver_store:
+    mov [gs:ThreadState.ts_dict_ver], rax
     mov [rbx + PyDictObject.dk_version], rax
     OBJ_UNLOCK rbx
     cmp dword [rbx + PyDictObject.dk_flags], 0

@@ -102,6 +102,32 @@ if ptmx >= 0:
         # A full round trip leaves the attributes as they were.
         termios.tcsetattr(ptmx, termios.TCSANOW, current)
         print("round trip:", termios.tcgetattr(ptmx) == current)
+
+        # File-like objects with fileno(), negative fd validation, overflow,
+        # tcflow() integer ioctl arg, and tcsetwinsize() shape checks.
+        master, slave = os.openpty()
+        try:
+            with open(slave, "wb", buffering=0) as stream:
+                print("stream tcgetattr:", termios.tcgetattr(stream) == termios.tcgetattr(slave))
+                termios.tcflow(slave, termios.TCOOFF)
+                termios.tcflow(slave, termios.TCOON)
+                print("tcflow ok: True")
+                for label, fn, args in (
+                    ("neg fd", termios.tcgetattr, (-1,)),
+                    ("big fd", termios.tcgetattr, (2**1000,)),
+                    ("bad flag overflow", termios.tcsetattr,
+                     (slave, termios.TCSANOW, [2**1000, 0, 0, 0, 0, 0, current[6]])),
+                    ("bad cc len", termios.tcsetattr,
+                     (slave, termios.TCSANOW, [0, 0, 0, 0, 0, 0, [b""] + current[6][1:]])),
+                    ("bad winsz len", termios.tcsetwinsize, (slave, (24,))),
+                ):
+                    try:
+                        fn(*args)
+                        print(label, "-> no error")
+                    except Exception as exc:
+                        print(label, "->", type(exc).__name__)
+        finally:
+            os.close(master)
     finally:
         os.close(ptmx)
 else:
@@ -117,3 +143,10 @@ else:
     print("str flag -> TypeError: 'str' object cannot be interpreted as an integer")
     print("float flag -> TypeError: 'float' object cannot be interpreted as an integer")
     print("round trip: True")
+    print("stream tcgetattr: True")
+    print("tcflow ok: True")
+    print("neg fd -> ValueError")
+    print("big fd -> OverflowError")
+    print("bad flag overflow -> OverflowError")
+    print("bad cc len -> TypeError")
+    print("bad winsz len -> TypeError")

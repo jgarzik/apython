@@ -630,7 +630,7 @@ struc Comp
     .scopes:    resb Buf_size       ; Scope[]; index 0 reserved
     .cur_unit:  resq 1              ; the CompUnit being emitted into
     .cur_scope: resd 1
-    .pad1:      resd 1
+    .fspec_depth: resd 1            ; nested format-spec field depth (max 2)
     .private:   resq 1              ; the enclosing class's name, for private
                                     ; name mangling; 0 outside a class body
     .want_tc:   resd 1              ; PyCF_TYPE_COMMENTS: collect `# type:`

@@ -879,13 +879,54 @@ DEF_FUNC_BARE set_add_steal
 END_FUNC set_add_steal
 
 ;; ============================================================================
+;; set_add_prehashed(rdi=set, rsi=key Value, rdx=hash) -> rax = 0
+;; Fails: -1
+;; Insert a key whose hash is already known (e.g. from dict entries) without
+;; invoking __hash__ again.
+;; ============================================================================
+global set_add_prehashed
+DEF_FUNC_BARE set_add_prehashed
+    xor ecx, ecx                ; steal = 0
+    jmp set_add_core
+END_FUNC set_add_prehashed
+
+;; ============================================================================
 ;; set_add_impl(rdi=set, rsi=key Value, edx=steal) -> rax = 0
 ;; Fails: -1
 ;; Shared core for set_add (0) and set_add_steal (1).
 ;; ============================================================================
+DEF_FUNC_LOCAL set_add_impl, 8      ; + 3 pushes = 32, 16-aligned
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13d, edx               ; steal
+    SET_HASH_VALUE r12, rdx, .sai_fail      ; rdx = hash
+    mov rdi, rbx
+    mov rsi, r12
+    mov ecx, r13d               ; steal
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    jmp set_add_core
+.sai_fail:
+    mov rax, -1
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC set_add_impl
+
+;; ============================================================================
+;; set_add_core(rdi=set, rsi=key Value, rdx=hash, ecx=steal) -> rax = 0
+;; Fails: -1
+;; ============================================================================
 SAD_STEAL equ 8
 SAD_FRAME equ 16            ; + 4 pushes = 48, 16-aligned
-DEF_FUNC_LOCAL set_add_impl, SAD_FRAME
+DEF_FUNC_LOCAL set_add_core, SAD_FRAME
     push rbx
     push r12
     push r13
@@ -893,9 +934,8 @@ DEF_FUNC_LOCAL set_add_impl, SAD_FRAME
 
     mov rbx, rdi                ; set
     mov r12, rsi                ; the key, a Value
-    mov [rbp - SAD_STEAL], rdx
-
-    SET_HASH_VALUE r12, r13, .sad_fail      ; r13 = hash
+    mov r13, rdx                ; hash
+    mov [rbp - SAD_STEAL], rcx
 
     ; Find slot (acquires OBJ_LOCK rbx; returns HELD on non-NULL, UNLOCKED on NULL)
     mov rdi, rbx                ; set
@@ -974,7 +1014,144 @@ DEF_FUNC_LOCAL set_add_impl, SAD_FRAME
 .sad_fail:
     mov rax, -1                 ; unhashable, or __eq__ raised; nothing was stored
     jmp .sad_out
-END_FUNC set_add_impl
+END_FUNC set_add_core
+
+;; ============================================================================
+;; set_update_from_dict(rdi=dst_set, rsi=exact dict) -> rax = 0 on ok, -1 on err
+;; Fails: -1
+;; Copies keys from an exact dict reusing each entry's cached me_hash so
+;; __hash__ is never called a second time. Snapshots (hash, key) under the
+;; dict's OBJ_LOCK first so neither lock-ordering nor __eq__ reentrancy hazards
+;; can occur.
+;; ============================================================================
+SUD_SET   equ 8
+SUD_BUF   equ 16
+SUD_CNT   equ 24
+SUD_ERR   equ 32
+SUD_FRAME equ 48            ; + 4 pushes = 80, 16-aligned
+global set_update_from_dict
+DEF_FUNC set_update_from_dict, SUD_FRAME
+    push rbx
+    push r12
+    push r13
+    push r14
+
+    mov [rbp - SUD_SET], rdi
+    mov rbx, rsi                ; src dict
+    mov qword [rbp - SUD_BUF], 0
+    mov qword [rbp - SUD_CNT], 0
+    mov qword [rbp - SUD_ERR], 0
+
+    OBJ_LOCK rbx
+    mov r12, [rbx + PyDictObject.dk_nentries]
+    mov r13, [rbx + PyDictObject.entries]
+    test r12, r12
+    jz .sud_unlock_empty
+    mov rdi, r12
+    shl rdi, 4                  ; nentries * 16 bytes (hash + key)
+    call ap_malloc
+    mov [rbp - SUD_BUF], rax
+    mov r14, rax                ; write cursor
+    xor ecx, ecx                ; live count
+    xor r8d, r8d                ; index
+.sud_snap:
+    cmp r8, r12
+    jge .sud_snap_done
+    imul r9, r8, DICT_ENTRY_SIZE
+    mov r10, [r13 + r9 + DictEntry.key]
+    test r10, r10
+    jz .sud_snap_next
+    mov r11, [r13 + r9 + DictEntry.hash]
+    INCREF_V r10, rdx
+    mov [r14], r11
+    mov [r14 + 8], r10
+    add r14, 16
+    inc rcx
+.sud_snap_next:
+    inc r8
+    jmp .sud_snap
+.sud_snap_done:
+    mov [rbp - SUD_CNT], rcx
+    OBJ_UNLOCK rbx
+
+    test rcx, rcx
+    jz .sud_cleanup
+    mov rdi, [rbp - SUD_SET]
+    mov rsi, rcx
+    call set_reserve
+
+    mov r12, [rbp - SUD_BUF]
+    mov r13, [rbp - SUD_CNT]
+    xor r14d, r14d
+.sud_add_loop:
+    cmp r14, r13
+    jge .sud_cleanup
+    mov rax, r14
+    shl rax, 4
+    mov rdi, [rbp - SUD_SET]
+    mov rsi, [r12 + rax + 8]    ; key
+    mov rdx, [r12 + rax]        ; cached hash
+    call set_add_prehashed
+    ERR_M1 .sud_add_err
+    inc r14
+    jmp .sud_add_loop
+
+.sud_add_err:
+    mov qword [rbp - SUD_ERR], -1
+.sud_cleanup:
+    mov r12, [rbp - SUD_BUF]
+    test r12, r12
+    jz .sud_ret
+    mov r13, [rbp - SUD_CNT]
+    xor r14d, r14d
+.sud_decref_loop:
+    cmp r14, r13
+    jge .sud_free_buf
+    mov rax, r14
+    shl rax, 4
+    mov rdi, [r12 + rax + 8]
+    DECREF_V rdi, rsi
+    inc r14
+    jmp .sud_decref_loop
+.sud_free_buf:
+    mov rdi, r12
+    call ap_free
+.sud_ret:
+    mov rax, [rbp - SUD_ERR]
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.sud_unlock_empty:
+    OBJ_UNLOCK rbx
+    xor eax, eax
+    jmp .sud_ret
+END_FUNC set_update_from_dict
+
+;; ============================================================================
+;; set_contains_prehashed(rdi = set, rsi = key Value, rdx = hash) -> eax = 0/1
+;; Fails: -1
+;; Like set_contains, but reuses a cached hash (e.g. from another set's entry).
+;; ============================================================================
+global set_contains_prehashed
+DEF_FUNC set_contains_prehashed, 8      ; + 1 push = 16-aligned
+    push rbx
+    mov rbx, rdi
+    call set_find_slot
+    ERR_NULL .scp_fail
+    OBJ_UNLOCK rbx
+    mov eax, edx
+    pop rbx
+    leave
+    ret
+.scp_fail:
+    mov rax, -1
+    pop rbx
+    leave
+    ret
+END_FUNC set_contains_prehashed
 
 ;; ============================================================================
 ;; set_contains(rdi = the set, rsi = the key Value) -> eax = 0 or 1
@@ -1557,6 +1734,10 @@ DEF_FUNC set_type_call, STC_FRAME
     ; of them to the table.
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_SET_SUBCLASS
     jnz .stc_clone
+    extern dict_type
+    lea rcx, [rel dict_type]
+    cmp rax, rcx
+    je .stc_from_dict
     lea rcx, [rel list_type]
     cmp rax, rcx
     je .stc_reserve
@@ -1568,6 +1749,12 @@ DEF_FUNC set_type_call, STC_FRAME
     mov rsi, [r12 + PyListObject.ob_size]
     call set_reserve
     jmp .stc_sized_done
+.stc_from_dict:
+    mov rdi, rbx
+    mov rsi, r12
+    call set_update_from_dict
+    ERR_M1 .stc_iter_raised
+    jmp .stc_done
 .stc_clone:
     ; Straight to the return, NOT to the exception check below.  That check
     ; reads a snapshot DUNDER_EXC_SAVE takes further down, on the iterator
@@ -1701,9 +1888,9 @@ DEF_FUNC set_tp_iter, 8            ; 1 push, so rsp is 16-aligned
 
     mov rbx, rdi               ; save set
 
-    ; Reuse PyDictIterObject layout (same structure: refcnt, type, source, index)
+    ; Reuse PyDictIterObject layout (GC-tracked so cycles through set_iterator collect)
     mov edi, PyDictIterObject_size
-    call ap_malloc
+    call gc_alloc
 
     INIT_OBJ_RC rax
     lea rcx, [rel set_iter_type]
@@ -1720,10 +1907,14 @@ DEF_FUNC set_tp_iter, 8            ; 1 push, so rsp is 16-aligned
     OBJ_UNLOCK rbx
     mov [rax + PyDictIterObject.it_version], rcx
 
-    ; INCREF the set
+    ; INCREF the set and track iterator with cyclic GC
+    push rax
     push rax
     mov rdi, rbx
     call obj_incref
+    mov rdi, [rsp]
+    call gc_track
+    pop rax
     pop rax
 
     pop rbx
@@ -1805,18 +1996,53 @@ DEF_FUNC_LOCAL set_iter_dealloc, 8            ; 1 push, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
 
-    ; DECREF the set
-    mov rdi, [rbx + PyDictIterObject.it_dict]
-    call obj_decref
+    extern gc_untrack
+    call gc_untrack
 
-    ; Free self
+    ; DECREF the set (may be NULL after exhaustion or tp_clear)
+    xor eax, eax
+    xchg [rbx + PyDictIterObject.it_dict], rax
+    test rax, rax
+    jz .sid_free
+    mov rdi, rax
+    call obj_decref
+.sid_free:
+    ; Free self (GC-aware)
     mov rdi, rbx
-    call ap_free
+    call gc_dealloc
 
     pop rbx
     leave
     ret
 END_FUNC set_iter_dealloc
+
+;; ============================================================================
+;; set_iter_traverse(rdi = set_iter, r14 = visit) -> void
+;; ============================================================================
+DEF_FUNC_LOCAL set_iter_traverse
+    mov rdi, [rdi + PyDictIterObject.it_dict]
+    test rdi, rdi
+    jz .sit_done
+    VISIT_V rdi, rsi
+.sit_done:
+    leave
+    ret
+END_FUNC set_iter_traverse
+
+;; ============================================================================
+;; set_iter_clear(rdi = set_iter) -> void
+;; ============================================================================
+DEF_FUNC_LOCAL set_iter_clear
+    xor eax, eax
+    xchg [rdi + PyDictIterObject.it_dict], rax
+    test rax, rax
+    jz .sic_done
+    mov rdi, rax
+    call obj_decref
+.sic_done:
+    leave
+    ret
+END_FUNC set_iter_clear
 
 ;; ============================================================================
 ;; set_iter_self(PyObject *self) -> self with INCREF
@@ -1881,6 +2107,9 @@ DEF_FUNC frozenset_type_call, FTC_FRAME
     ; of them to the table.
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_SET_SUBCLASS
     jnz .ftc_clone
+    lea rcx, [rel dict_type]
+    cmp rax, rcx
+    je .ftc_from_dict
     lea rcx, [rel list_type]
     cmp rax, rcx
     je .ftc_reserve
@@ -1892,6 +2121,12 @@ DEF_FUNC frozenset_type_call, FTC_FRAME
     mov rsi, [r12 + PyListObject.ob_size]
     call set_reserve
     jmp .ftc_sized_done
+.ftc_from_dict:
+    mov rdi, rbx
+    mov rsi, r12
+    call set_update_from_dict
+    ERR_M1 .ftc_iter_raised
+    jmp .ftc_done
 .ftc_clone:
     mov rdi, rbx
     mov rsi, r12
@@ -2361,10 +2596,10 @@ set_iter_type:
     dq 0                        ; tp_base
     dq 0                        ; tp_dict
     dq 0                        ; tp_mro
-    dq 0                        ; tp_flags
+    dq TYPE_FLAG_HAVE_GC        ; tp_flags
     dq 0                        ; tp_bases
-    dq 0                        ; tp_traverse
-    dq 0                        ; tp_clear
+    dq set_iter_traverse        ; tp_traverse
+    dq set_iter_clear           ; tp_clear
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer

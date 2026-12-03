@@ -181,6 +181,7 @@ DEF_FUNC init_num_types, 8       ; + 1 push = 16, 16-aligned
     call gc_alloc
     pop rcx                     ; builtin_func
     mov [rax + PyClassMethodObject.cm_callable], rcx
+    mov qword [rax + PyClassMethodObject.cm_dict], 0
     push rax                    ; save classmethod wrapper
     mov rdi, rax
     call gc_track

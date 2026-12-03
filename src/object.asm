@@ -762,7 +762,9 @@ END_FUNC obj_as_index
 ;; `range(1 << 1000)` had nowhere to put its stop.
 ;; ============================================================================
 OAO_ARG   equ 8
-OAO_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+OAO_GOT   equ 16
+OAO_RES   equ 24
+OAO_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 global obj_as_index_object
 DEF_FUNC obj_as_index_object, OAO_FRAME
     mov [rbp - OAO_ARG], rdi
@@ -801,6 +803,54 @@ DEF_FUNC obj_as_index_object, OAO_FRAME
     call rcx                    ; nb_index returns an owned Value
     test rax, rax
     jz .oao_zero
+    ; Validate that __index__ returned an int (or int subclass), and unwrap
+    ; int subclasses to exact int so callers always receive an exact int Value.
+    V_IS_INT rax, rcx
+    jae .oao_done
+    V_TEST_PTR rax, rcx
+    ja .oao_bad_nonptr
+    mov rcx, [rax + PyObject.ob_type]
+    lea rdx, [rel int_type]
+    cmp rcx, rdx
+    je .oao_done
+    mov [rbp - OAO_GOT], rax
+    mov rdi, rax
+    call int_unwrap
+    cmp edx, INT_KIND_I64
+    je .oao_dunder_i64
+    cmp edx, INT_KIND_GMP
+    jne .oao_bad_ptr
+    INCREF rdi
+    mov [rbp - OAO_RES], rdi
+    mov rdi, [rbp - OAO_GOT]
+    call obj_decref
+    mov rax, [rbp - OAO_RES]
+    leave
+    ret
+.oao_dunder_i64:
+    call val_from_i64
+    mov [rbp - OAO_RES], rax
+    mov rdi, [rbp - OAO_GOT]
+    call obj_decref
+    mov rax, [rbp - OAO_RES]
+    leave
+    ret
+.oao_bad_ptr:
+    mov rsi, [rbp - OAO_GOT]
+    lea rdi, [rel oai_bad_index_msg]
+    call set_type_error_with_name
+    mov rdi, [rbp - OAO_GOT]
+    call obj_decref
+    xor eax, eax
+    leave
+    ret
+.oao_bad_nonptr:
+    mov rsi, rax
+    lea rdi, [rel oai_bad_index_msg]
+    call set_type_error_with_name       ; rax = 0
+    leave
+    ret
+.oao_done:
     leave
     ret
 .oao_zero:
@@ -2862,41 +2912,23 @@ DEF_FUNC type_repr, TR_FRAME
 .tr_name:
     ; CPython's repr uses __qualname__, not __name__: a nested class prints
     ; "<class 'M.Inner'>", and a class RENAMED through __name__ keeps the
-    ; qualname it was built with.  Only a heaptype records one; a static type
-    ; falls through to tp_name, which is the same string.
+    ; qualname it was built with.  Heaptypes store it in ht_qualname (pulled
+    ; out of tp_dict by bc_take_qualname); static types fall through to tp_name.
     mov qword [rbp - TR_LEN], 0
     mov rax, [rbp - TR_TYPE]
-    mov rdi, [rax + PyTypeObject.tp_dict]
-    test rdi, rdi
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
     jz .tr_name_from_tp
-    mov [rbp - TR_LEN], rdi
-    CSTRING rdi, "__qualname__"
-    call str_from_cstr
-    mov [rbp - TR_KEY], rax
-    mov rsi, rax
-    mov rdi, [rbp - TR_LEN]
-    mov qword [rbp - TR_LEN], 0
-    call dict_get_mro
-    mov [rbp - TR_LEN], rax         ; owned __qualname__ ref (or 0)
-    mov rdi, [rbp - TR_KEY]
-    call obj_decref
-    mov rax, [rbp - TR_LEN]
-    mov qword [rbp - TR_LEN], 0
-    V_TEST_PTR rax, rdx
-    ja .tr_name_from_tp
-    mov [rbp - TR_LEN], rax         ; owned __qualname__ ref
-    mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel str_type]
-    cmp rcx, rdx
-    jne .tr_qual_drop_tp
-    cmp qword [rax + PyStrObject.ob_size], 0
-    je .tr_qual_drop_tp
-    lea rsi, [rax + PyStrObject.data]
+    mov rcx, [rax + HT_QUALNAME]
+    test rcx, rcx
+    jz .tr_name_from_tp
+    mov rdx, [rcx + PyObject.ob_type]
+    lea rdi, [rel str_type]
+    cmp rdx, rdi
+    jne .tr_name_from_tp
+    cmp qword [rcx + PyStrObject.ob_size], 0
+    je .tr_name_from_tp
+    lea rsi, [rcx + PyStrObject.data]
     jmp .tr_name_loop
-.tr_qual_drop_tp:
-    mov rdi, [rbp - TR_LEN]
-    mov qword [rbp - TR_LEN], 0
-    call obj_decref
 .tr_name_from_tp:
     mov rax, [rbp - TR_TYPE]
     mov rsi, [rax + PyTypeObject.tp_name]

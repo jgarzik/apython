@@ -228,51 +228,119 @@ END_FUNC slot_current
 ;; slot_tp_hash(rdi = self, edx = tag) -> rax = i64 hash
 ;; Fails: -1
 ;; ============================================================================
-DEF_FUNC slot_tp_hash, 8    ; + 1 push = 16, 16-aligned
+STH_SELF  equ 8
+STH_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+DEF_FUNC slot_tp_hash, STH_FRAME
     ; `__hash__ = None` makes the type unhashable -- the one None case
     ; update_one_slot special-cases, where it installs
     ; PyObject_HashNotImplemented.  Asked here for the same reason
     ; slot_tp_iter asks: dunder_call_1 would otherwise report a NoneType.
-    push rdi
+    mov [rbp - STH_SELF], rdi
     mov rdi, [rdi + PyObject.ob_type]
     lea rsi, [rel sl_hash_name]
     call dunder_lookup
-    pop rdi
+    mov rdi, [rbp - STH_SELF]
     test rax, rax
     jz .sth_go
     IS_NONE rax, rcx
     je .sth_unhashable
-    push rdi
-    sub rsp, 8
     DECREF_V rax, rdx
-    add rsp, 8
-    pop rdi
+    mov rdi, [rbp - STH_SELF]
 
 .sth_go:
     lea rsi, [rel sl_hash_name]
     call dunder_call_1          ; err: 0, absent or raised, goes to .failed
     test rax, rax
     jz .failed
-    ; __hash__ must return an int; obj_as_index raises otherwise.
+    ; __hash__ must return an int (exact int, bool, or int subclass -- NOT an
+    ; arbitrary __index__ object). Matching CPython's slot_tp_hash: if the int
+    ; fits in signed int64, return it directly (preserving 64-bit hashes like
+    ; hash(str)); only fall back to int_hash() when it overflows int64.
+    V_IS_INT rax, rcx
+    jae .sth_smallint
+    V_TEST_PTR rax, rcx
+    ja .sth_not_int
+    mov rcx, [rax + PyObject.ob_type]
+    extern int_type, bool_type
+    lea rdx, [rel bool_type]
+    cmp rcx, rdx
+    je .sth_bool
+    lea rdx, [rel int_type]
+    cmp rcx, rdx
+    je .sth_heap_int
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_INT_SUBCLASS
+    jz .sth_not_int
+.sth_heap_int:
     push rax
     sub rsp, 8                  ; 16-align rsp
     mov rdi, rax
-    call obj_as_index           ; err: tested below, once what __hash__ returned is released
-    push rax                    ; save hash result (rsp now 8 mod 16? No: 2 pushes + sub 8 = 24 -> 8 mod 16!)
-    mov rdi, [rsp + 16]
-    sub rsp, 8                  ; 16-align rsp for DECREF_V
-    DECREF_V rdi, rcx
+    extern int_unwrap
+    call int_unwrap             ; rdi = i64 or PyIntObject*, edx = INT_KIND_*
+    cmp edx, INT_KIND_I64
+    je .sth_hi_i64
+    extern int_promote_mpz
+    INT_NEED_MPZ rdi
+    push rdi
+    sub rsp, 8
+    lea rdi, [rdi + PyIntObject.mpz]
+    extern __gmpz_fits_slong_p
+    call __gmpz_fits_slong_p wrt ..plt
+    add rsp, 8
+    pop rdi
+    test eax, eax
+    jz .sth_hi_overflow
+    lea rdi, [rdi + PyIntObject.mpz]
+    extern __gmpz_get_si
+    call __gmpz_get_si wrt ..plt
+    jmp .sth_hi_have
+.sth_hi_overflow:
+    mov rdi, [rsp + 8]
+    extern int_hash
+    call int_hash
+    jmp .sth_hi_have
+.sth_hi_i64:
+    mov rax, rdi
+.sth_hi_have:
+    cmp rax, -1
+    jne .sth_hi_drop
+    mov rax, -2
+.sth_hi_drop:
+    mov rdi, [rsp + 8]
+    mov [rsp + 8], rax
+    call obj_decref
+    mov rax, [rsp + 8]
+    add rsp, 16
+    leave
+    ret
+.sth_bool:
+    extern bool_true
+    lea rcx, [rel bool_true]
+    xor edx, edx
+    cmp rax, rcx
+    sete dl
+    push rdx
+    sub rsp, 8
+    mov rdi, rax
+    call obj_decref
     add rsp, 8
     pop rax
-    add rsp, 16
-    ERR_M1 .sth_raised
-    cmp rax, -1                 ; -1 is the error value, so no hash IS it:
-    jne .sth_ret                ; CPython hands -2 back for a __hash__ of -1
+    leave
+    ret
+.sth_smallint:
+    V_TO_I64 rax
+    cmp rax, -1
+    jne .sth_ret
     mov rax, -2
 .sth_ret:
     leave
     ret
-.sth_raised:                    ; not an integer
+.sth_not_int:
+    push rax
+    sub rsp, 8
+    SET_EXC exc_TypeError_type, "__hash__ method should return an integer"
+    mov rdi, [rsp + 8]
+    DECREF_V rdi, rcx
+    add rsp, 16
     mov rax, -1
     leave
     ret
@@ -363,11 +431,154 @@ DEF_FUNC slot_nb_bool
 END_FUNC slot_nb_bool
 
 ;; ============================================================================
-;; slot_nb_index / slot_nb_int / slot_nb_float -- conversion protocols.
+;; slot_nb_index(rdi=self) -> int Value or 0
 ;; ============================================================================
-DEF_UNARY_SLOT slot_nb_index, sl_index_name
-DEF_UNARY_SLOT slot_nb_int,   sl_int_name
-DEF_UNARY_SLOT slot_nb_float, sl_float_name
+DEF_FUNC slot_nb_index
+    lea rsi, [rel sl_index_name]
+    call dunder_call_1          ; err: 0 checked below
+    test rax, rax
+    jz .sni_failed
+    V_IS_INT rax, rcx
+    jae .sni_ok
+    V_TEST_PTR rax, rcx
+    ja .sni_bad
+    mov rcx, [rax + PyObject.ob_type]
+    lea rdx, [rel int_type]
+    cmp rcx, rdx
+    je .sni_ok
+    lea rdx, [rel bool_type]
+    cmp rcx, rdx
+    je .sni_ok
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_INT_SUBCLASS
+    jnz .sni_ok
+.sni_bad:
+    push rax
+    sub rsp, 8
+    mov rsi, rax
+    CSTRING rdi, `__index__ returned non-int (type \x01)`
+    call set_type_error_with_name
+    mov rdi, [rsp + 8]
+    DECREF_V rdi, rcx
+    add rsp, 16
+    xor eax, eax
+    leave
+    ret
+.sni_ok:
+    leave
+    ret
+.sni_failed:
+    call slot_failed
+    xor eax, eax
+    leave
+    ret
+END_FUNC slot_nb_index
+
+;; ============================================================================
+;; slot_nb_int(rdi=self) -> int Value or 0
+;; ============================================================================
+DEF_FUNC slot_nb_int
+    lea rsi, [rel sl_int_name]
+    call dunder_call_1          ; err: 0 checked below
+    test rax, rax
+    jz .snin_failed
+    V_IS_INT rax, rcx
+    jae .snin_ok
+    V_TEST_PTR rax, rcx
+    ja .snin_bad
+    mov rcx, [rax + PyObject.ob_type]
+    lea rdx, [rel int_type]
+    cmp rcx, rdx
+    je .snin_ok
+    lea rdx, [rel bool_type]
+    cmp rcx, rdx
+    je .snin_ok
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_INT_SUBCLASS
+    jnz .snin_ok
+.snin_bad:
+    push rax
+    sub rsp, 8
+    mov rsi, rax
+    CSTRING rdi, `__int__ returned non-int (type \x01)`
+    call set_type_error_with_name
+    mov rdi, [rsp + 8]
+    DECREF_V rdi, rcx
+    add rsp, 16
+    xor eax, eax
+    leave
+    ret
+.snin_ok:
+    leave
+    ret
+.snin_failed:
+    call slot_failed
+    xor eax, eax
+    leave
+    ret
+END_FUNC slot_nb_int
+
+;; ============================================================================
+;; slot_nb_float(rdi=self) -> float Value or 0
+;; ============================================================================
+SNF_SELF  equ 8
+SNF_RET   equ 16
+SNF_BUF   equ 208
+SNF_FRAME equ 208           ; + 0 pushes = 208, 16-aligned
+DEF_FUNC slot_nb_float, SNF_FRAME
+    mov [rbp - SNF_SELF], rdi
+    lea rsi, [rel sl_float_name]
+    call dunder_call_1          ; err: 0 checked below
+    test rax, rax
+    jz .snf_failed
+    V_IS_FLOAT rax, rcx
+    jb .snf_ok
+    V_TEST_PTR rax, rcx
+    ja .snf_bad
+    mov rcx, [rax + PyObject.ob_type]
+    extern float_type
+    lea rdx, [rel float_type]
+    cmp rcx, rdx
+    je .snf_ok
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_FLOAT_SUBCLASS
+    jnz .snf_ok
+.snf_bad:
+    mov [rbp - SNF_RET], rax
+    lea rdi, [rbp - SNF_BUF]
+    mov byte [rdi], 0
+    mov rcx, [rbp - SNF_SELF]
+    V_TEST_PTR rcx, rdx
+    ja .snf_no_cls
+    mov rcx, [rcx + PyObject.ob_type]
+    test rcx, rcx
+    jz .snf_no_cls
+    mov rsi, [rcx + PyTypeObject.tp_name]
+    test rsi, rsi
+    jz .snf_no_cls
+    extern rbt_append_cstr
+    call rbt_append_cstr
+    mov byte [rax], '.'
+    inc rax
+    mov byte [rax], 0
+    mov rdi, rax
+.snf_no_cls:
+    CSTRING rsi, `__float__ returned non-float (type \x01)`
+    call rbt_append_cstr
+    lea rdi, [rbp - SNF_BUF]
+    mov rsi, [rbp - SNF_RET]
+    call set_type_error_with_name
+    mov rdi, [rbp - SNF_RET]
+    DECREF_V rdi, rcx
+    xor eax, eax
+    leave
+    ret
+.snf_ok:
+    leave
+    ret
+.snf_failed:
+    call slot_failed
+    xor eax, eax
+    leave
+    ret
+END_FUNC slot_nb_float
 
 ;; ============================================================================
 ;; slot_tp_richcompare(rdi = left Value, rsi = right Value, edx = op) -> Value

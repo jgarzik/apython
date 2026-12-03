@@ -146,6 +146,11 @@ ITER_ROW_SIZE     equ 48
 extern list_iter_reduce
 extern tuple_iter_reduce
 extern range_iter_reduce
+extern range_iter_setstate
+extern range_iter_length_hint
+extern longrange_iter_reduce
+extern longrange_iter_setstate
+extern longrange_iter_length_hint
 extern str_iter_reduce
 extern bytes_iter_reduce
 extern bytearray_iter_reduce
@@ -173,8 +178,8 @@ align 8
 iter_type_table:
     ITER_ROW_PICKLE list_iter, list_iter_reduce, seqiter_setstate, seqiter_length_hint
     ITER_ROW_PICKLE tuple_iter, tuple_iter_reduce, seqiter_setstate, seqiter_length_hint
-    ITER_ROW_PICKLE range_iter, range_iter_reduce, 0, range_iter_length_hint
-    ITER_ROW longrange_iter
+    ITER_ROW_PICKLE range_iter, range_iter_reduce, range_iter_setstate, range_iter_length_hint
+    ITER_ROW_PICKLE longrange_iter, longrange_iter_reduce, longrange_iter_setstate, longrange_iter_length_hint
     ITER_ROW_PICKLE str_iter, str_iter_reduce, seqiter_setstate, seqiter_length_hint
     ITER_ROW_PICKLE bytes_iter, bytes_iter_reduce, seqiter_setstate, seqiter_length_hint
     ITER_ROW_PICKLE bytearray_iter, bytearray_iter_reduce, seqiter_setstate, seqiter_length_hint

@@ -588,6 +588,7 @@ DEF_FUNC_LOCAL add_staticmethod, ASM_FRAME
     call gc_alloc
     mov rcx, [rbp - ASM_FUNC]
     mov [rax + PyStaticMethodObject.sm_callable], rcx
+    mov qword [rax + PyStaticMethodObject.sm_dict], 0
     mov [rbp - ASM_SM], rax
     mov rdi, rax
     call gc_track
@@ -686,6 +687,7 @@ DEF_FUNC add_class_getitem
     call gc_alloc
     pop rcx
     mov [rax + PyClassMethodObject.cm_callable], rcx
+    mov qword [rax + PyClassMethodObject.cm_dict], 0
     mov r12, rax
     mov rdi, rax
     call gc_track
@@ -1049,6 +1051,8 @@ DEF_FUNC methods_init
     extern slice_type
     ; slice keeps its constructor in tp_new; without an entry here
     ; `slice.__new__` resolved to object.__new__ and was refused.
+    extern slice_dunder_hash
+    ADD_FN_N mn___hash__, slice_dunder_hash, 1, 1
     extern slice_dunder_new
     mov rdi, rbx
     lea rsi, [rel slice_dunder_new]
@@ -1379,7 +1383,7 @@ DEF_FUNC methods_init
 
     ADD_FN_NK mn_sort, list_method_sort, 1, 1
 
-    ADD_FN_N mn_index, list_method_index, 2, -1
+    ADD_FN_N mn_index, list_method_index, 2, 4
 
     ADD_FN_N mn_count, list_method_count, 2, 2
 
@@ -1453,7 +1457,7 @@ DEF_FUNC methods_init
     call dict_new
     mov rbx, rax
 
-    ADD_FN_N mn_get, dict_method_get, 2, 3
+    ADD_FN_N mn_get, dict_method_get, 0, -1
 
     ADD_FN_N mn_keys, dict_method_keys, 1, 1
 
@@ -1784,6 +1788,7 @@ DEF_FUNC methods_init
     call gc_alloc
     pop rcx                     ; builtin_func
     mov [rax + PyStaticMethodObject.sm_callable], rcx
+    mov qword [rax + PyStaticMethodObject.sm_dict], 0
     push rax                    ; save staticmethod wrapper
     mov rdi, rax
     call gc_track
@@ -1845,6 +1850,7 @@ DEF_FUNC methods_init
     call gc_alloc
     pop rcx
     mov [rax + PyClassMethodObject.cm_callable], rcx
+    mov qword [rax + PyClassMethodObject.cm_dict], 0
     mov r12, rax
     mov rdi, rax
     call gc_track
@@ -1900,6 +1906,7 @@ DEF_FUNC methods_init
     call gc_alloc
     pop rcx
     mov [rax + PyClassMethodObject.cm_callable], rcx
+    mov qword [rax + PyClassMethodObject.cm_dict], 0
     mov r12, rax
     mov rdi, rax
     call gc_track
@@ -1936,6 +1943,7 @@ DEF_FUNC methods_init
     call gc_alloc
     pop rcx
     mov [rax + PyStaticMethodObject.sm_callable], rcx
+    mov qword [rax + PyStaticMethodObject.sm_dict], 0
     mov r12, rax
     mov rdi, rax
     call gc_track
@@ -2550,6 +2558,14 @@ DEF_FUNC methods_init
     ; owner and the receiver check refuses the other type, as CPython does.
     extern bytearray_method_reduce
     ADD_FN_N mn___reduce__, bytearray_method_reduce, 1, 1
+    extern bytearray_method_alloc
+    ADD_FN_N mn___alloc__, bytearray_method_alloc, 1, 1
+    extern bytearray_dunder_init
+    ADD_FN_NK mn___init__, bytearray_dunder_init, 1, -1
+    extern bytearray_dunder_new
+    mov rdi, rbx
+    lea rsi, [rel bytearray_dunder_new]
+    call add_new_staticmethod
 
     lea rax, [rel bytearray_type]
     mov [rax + PyTypeObject.tp_dict], rbx
@@ -2809,6 +2825,7 @@ mn___await__:   db "__await__", 0
 mn___dir__:     db "__dir__", 0
 global mn___reduce__
 mn___reduce__:  db "__reduce__", 0
+mn___alloc__:   db "__alloc__", 0
 mn___copy__:    db "__copy__", 0
 mn___deepcopy__: db "__deepcopy__", 0
 global mn___setstate__

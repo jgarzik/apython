@@ -201,12 +201,36 @@ DEF_FUNC par_escape_one, PSE_FRAME
     cmp al, 'N'
     je .e_named
 .e_unknown:
-    ; An unrecognised escape keeps the backslash, as Python does (with a
-    ; SyntaxWarning it does not raise on).
+    ; An unrecognised escape keeps the backslash and records a SyntaxWarning.
     push rax
+    sub rsp, 8
+    ; Format "invalid escape sequence '\X'" into comp_msg_start buffer.
+    extern comp_msg_start, comp_msg_cstr, comp_warn
+    push rax
+    sub rsp, 8
+    call comp_msg_start
+    mov rdi, rax
+    push rax
+    sub rsp, 8
+    CSTRING rsi, "invalid escape sequence '\\"
+    call comp_msg_cstr
+    mov rcx, [rsp + 24]                 ; the escaped byte
+    mov byte [rax], cl
+    mov byte [rax + 1], 0x27            ; closing quote
+    mov byte [rax + 2], 0
+    add rsp, 8
+    pop rsi                             ; message start
+    add rsp, 16
+    mov eax, [rbx + Comp.tok_idx]
+    mov rdx, [rbx + Comp.tokens + Buf.data]
+    imul rax, rax, Token_size
+    mov edx, [rdx + rax + Token.lineno]
+    mov rdi, rbx
+    call comp_warn
     mov rdi, [rbp - PSE_OUT]
     mov esi, 92
     call buf_push_u8
+    add rsp, 8
     pop rax
 .e_literal:
     mov rdi, [rbp - PSE_OUT]
@@ -269,14 +293,14 @@ DEF_FUNC par_escape_one, PSE_FRAME
     jne .e_unknown
     mov r12, [rbp - PSE_P]
     cmp r12, [rbp - PSE_END]
-    jae .pe_bad
+    jae .named_malformed
     cmp byte [r12], '{'
-    jne .pe_bad
+    jne .named_malformed
     inc r12
     mov r13, r12                        ; where the name starts
 .named_scan:
     cmp r12, [rbp - PSE_END]
-    jae .pe_bad
+    jae .named_malformed
     cmp byte [r12], '}'
     je .named_close
     inc r12
@@ -304,6 +328,21 @@ DEF_FUNC par_escape_one, PSE_FRAME
     mov rcx, r12
     sub rcx, rdx                        ; the escape's length
     CSTRING r8, "unknown Unicode character name"
+    mov r9, [rbp - PSE_BYTES]
+    call par_escape_error
+    xor eax, eax
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.named_malformed:
+    mov rdi, rbx
+    mov rsi, [rbp - PSE_CONT]
+    mov rdx, [rbp - PSE_ESC]
+    mov rcx, r12
+    sub rcx, rdx
+    CSTRING r8, "malformed \N character escape"
     mov r9, [rbp - PSE_BYTES]
     call par_escape_error
     xor eax, eax
@@ -624,7 +663,7 @@ DEF_FUNC pf_string, PS2_FRAME
 
 .mixed:
     mov rdi, rbx
-    CSTRING rsi, "cannot mix bytes and str literals"
+    CSTRING rsi, "cannot mix bytes and nonbytes literals"
     call par_syntax_error
 .fail:
     lea rdi, [rbp - PS2_BUF]
@@ -778,7 +817,7 @@ DEF_FUNC par_fstring_piece_any, PFA_FRAME
     ; into .fail -- buf_free on an uninitialised stack word freed whatever
     ; address happened to be there.
     mov rdi, rbx
-    CSTRING rsi, "cannot mix bytes and f-string literals"
+    CSTRING rsi, "cannot mix bytes and nonbytes literals"
     call par_syntax_error
     xor eax, eax
     pop rbx

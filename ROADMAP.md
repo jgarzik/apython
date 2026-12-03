@@ -12,17 +12,17 @@ is the record of completed work.  `DIVERGENCES.md` records where the tree
 answers differently from CPython and why; nothing in it is a ruling, and the
 entries that cost tests are scheduled here like any other gap.
 
-Every number below was measured on 2026-11-30 at `1f1dbe35`, against a CPython
+Every number below was measured on 2026-12-03 at `e0c997fb`, against a CPython
 3.12.9 built from `~/tmp/repo/cpython`.  They are a snapshot for ranking, not a
 ledger: re-measure at each phase gate.
 
 ## Where we are
 
 The latest matched CPython 3.12.9 run (`make conformance`) reports
-**39,482 of 42,362** passing test IDs in mission scope (**93.20%**; files
-28,514/30,998 = 91.99%, packages 10,968/11,364 = 96.52%) and **39,531 of 43,385**
-against the full measured denominator (**91.12%**; files 28,563/31,320, packages
-10,968/12,065), with **zero crashes, hangs, or timeouts** across all suites.
+**40,267 of 42,279** passing test IDs in mission scope (**95.24%**; files
+29,247/30,995 = 94.36%, packages 11,020/11,284 = 97.66%) and **40,363 of 43,386**
+against the full measured denominator (**93.03%**; files 29,343/31,322, packages
+11,020/12,064), with **zero crashes, hangs, or timeouts** across all suites.
 
 The unit, CPython, source, curated CPython-source and stdlib gates pass
 (`make check`, `make check-cpython`, `make check-source`,
@@ -57,7 +57,7 @@ than Python.  Whether they count decides how far 95% is.
 | Group | Tests | What they need |
 |---|---|---|
 | `@cpython_only`, skipped because `sys.implementation.name` is `apython` | ~510 | Mixed.  `test_traceback` (122), `test_sys_settrace` (74), `test_call` (47), `test_sys` (21) are mostly ordinary behaviour behind the decorator; the rest assert refcounts and C layout |
-| The C API: `test_capi`, `_testcapi` users (`test_call`, `test_dict_version`, `test_embed`, `test_fileutils`), `_testclinic`, `_testbuffer`'s `ndarray`, `test_cext`, `test_cppext` | ~1,400 | A C extension ABI.  Out of scope for the chosen endpoint |
+| The C API & dynamic loading: `test_capi`, `_testcapi` users (`test_call`, `test_dict_version`, `test_embed`, `test_fileutils`), `_testclinic`, `_testbuffer`'s `ndarray`, `test_cext`, `test_cppext`, `test_importlib.extension`, `test_peg_generator.test_c_parser` | ~1,480 | A C extension ABI / `.so` dynamic loader.  Out of scope for the chosen endpoint |
 | Subinterpreters: `test_interpreters`, `test__xxsubinterpreters`, `test__xxinterpchannels` | ~210 | A second interpreter state in one process |
 | `test_gdb`, `test_perf_profiler`, `test_asdl_parser` | ~70 | A CPython source build |
 
@@ -69,8 +69,8 @@ behavioural definitions guarded by `cpython_only` into the matched run.
 Measured, by running those tests with the implementation name patched to
 `cpython`: 114 of the `test_traceback` failures want `_testcapi.exception_print`,
 and un-skipping `test_call` exposes a segfault in `test_super_deep` (deep
-recursion overruns the C stack).  At 93.20% mission conformance, 95% is **762
-tests away**.
+recursion overruns the C stack).  Mission conformance has crossed the 95%
+target (**95.24%**).
 
 ## The sequence
 
@@ -95,26 +95,26 @@ on what is missing, so none of this shows in the headline.
 
 ### Phase 3 -- Remaining introspection & Argument Clinic
 
-- Remaining `test_inspect` (41), `test_pydoc`, `test_clinic` (56), and
-  `test_funcattrs` edge cases beyond builtin callable types,
+- Remaining `test_inspect` (37), `test_pydoc` (16), `test_clinic` (56), and
+  `test_funcattrs` (10) edge cases beyond builtin callable types,
   `__text_signature__`/`__doc__`, structseq descriptors, and slot-only
   attributes.
 
 ### Phase 4 -- Code objects, the compiler's public face, tracing
 
 - **`ast`.** `feature_version` and type comments are accepted and ignored
-  (`test_ast` 44, `test_type_comments` 10); `compile()` of source with a NUL
-  byte has the wrong message (`test_compile` 63).
-- **Tracing.** Remaining trace event edge cases in `test_sys_settrace` (77),
-  `test_pdb` (10), `test_bdb` (4), and `test_cprofile`.
+  (`test_ast` 40, `test_type_comments` 10); `compile()` of source with a NUL
+  byte has the wrong message (`test_compile` 58).
+- **Tracing.** Remaining trace event edge cases in `test_sys_settrace` (58),
+  `test_pdb` (10), `test_bdb` (4), and `test_cprofile` (10).
 - **`tokenize`, 3.** Two variants of the basic tokenizer test expect a
   different indentation error offset. The third checks the compiler's
   diagnostic for invalid source bytes inside an f-string.
 
 ### Phase 5 -- Remaining typing edge cases
 
-- Remaining `test_typing` (35), `test_type_params` (27), and `test_types`
-  edge cases, plus shares of `test_dataclasses` and `test_functools`.
+- Remaining `test_typing` (9), `test_type_params` (26), and `test_types` (14)
+  edge cases, plus shares of `test_dataclasses` (12) and `test_functools` (13).
 
 ### Phase 6 -- The command line and start-up
 
@@ -124,52 +124,48 @@ on what is missing, so none of this shows in the headline.
 - **Remaining startup environment variable.** `PYTHONVERBOSE`.
 - **`sys`.** `getdlopenflags`; `sys.hash_info.algorithm` and the
   hash values for str and tuple differ (`test_hash`, `test_tuple`).
-- Remaining yield: `test_cmd_line` (11), `test_cmd_line_script` (6),
+- Remaining yield: `test_cmd_line` (8), `test_cmd_line_script` (6),
   `test_site`.
 
 ### Phase 7 -- Language semantics and diagnostics
 
 - **Finalisation warnings.** No `ResourceWarning` for an unclosed file or
-  socket (`test_io` 81, `test_fileio`, `test_socket` 23, `test_logging`).
-- **Errors the compiler does not raise.** `test_named_expressions`,
-  `test_exceptions` (38), `test_syntax`, `test_grammar`,
-  `test_positional_only_arg`, `test_scope`, `test_global`,
-  `test_string_literals`, `test_eof`, `test_future_stmt`.
+  socket (`test_io` 77, `test_fileio` 9, `test_socket` 22, `test_logging`).
+- **Errors the compiler does not raise.** `test_named_expressions` (15),
+  `test_exceptions` (35), `test_syntax` (17), `test_grammar` (13),
+  `test_scope`, `test_global`, `test_string_literals` (7), `test_eof`,
+  `test_future_stmt` (9).
   f-string field errors have fewer distinct messages than CPython, reported
-  at the token rather than in the field (`test_fstring` 31).
+  at the token rather than in the field (`test_fstring` 11).
 - **Object model.** A dict subclass used as `exec()` locals does not have
   `__getitem__` consulted; exceptions and `__notes__`; `RecursionError` in
-  `isinstance` chains; remaining gaps in `test_descr` (48), `test_builtin`
-  (37), `test_class`, `test_super`, `test_property`, `test_weakref`, `test_gc`
-  (22), `test_finalization`.
-- **Tracebacks.** `test_traceback` 151 remaining (including 122 behind
-  `cpython_only` / `_testcapi.exception_print`).
+  `isinstance` chains; remaining gaps in `test_descr` (46), `test_builtin`
+  (31), `test_class`, `test_super` (10), `test_property`, `test_weakref` (17),
+  `test_gc` (22), `test_finalization`.
+- **Tracebacks.** `test_traceback` 80 remaining in mission scope.
 - **Buffer protocol.** No shaped / multi-dimensional `cast` (`ndim > 1`,
   `shape`/`strides`, nested `tolist()`, tuple indexing); remaining gaps in
-  `test_buffer` (84), `test_array` (41), `test_picklebuffer`, and out-of-band
+  `test_buffer` (84), `test_array` (39), `test_picklebuffer`, and out-of-band
   pickle.
-- **Arithmetic.** `2**(2**70)` answers 1.
 
 ### Phase 8 -- The long tail
 
-Everything left is a module a handful of tests short.  230 suites have a
-mission gap; 152 of them are within ten tests and sum to 531.  The larger ones:
+Everything left is a module a handful of tests short.  210 suites have a
+mission gap; 159 of them are within ten tests and sum to 588.  The larger ones:
 
-`test_re` 37, `test_pickle` 36, `test_bytes` 34, `test_decimal` 34,
-`test_datetime` 30, `test_marshal` 28, `test_context` 28, `test_os` 26,
-`test_ordered_dict` 26, `test_time` 25, `test_peg_generator` 25,
-`test_unicode` 24, `test_enumerate` 23, `test_dict_version` 22, `test_codecs`
-21, `test_code` 21, `test_threading` 20, `test_set` 20, `test_memoryio` 16,
-`test_math` 16 (`gamma`, `lgamma`, n-ary `hypot` round differently),
-`test_asyncgen` 17, `test_enum` 14.
+`test_decimal` 34, `test_pickle` 30, `test_datetime` 30, `test_re` 28,
+`test_time` 25, `test_os` 24, `test_codecs` 21, `test_code` 19,
+`test_unicode` 18, `test_threading` 18, `test_coroutines` 18,
+`test_asyncgen` 17, `test_memoryio` 15, `test_math` 13 (`gamma`, `lgamma`,
+n-ary `hypot` round differently), `test_long` 13, `test_itertools` 12,
+`test_posix` 11, `test_codeccallbacks` 11.
 
-And in the packages: `test_importlib` 84, `test_import` 33, `test_warnings` 21,
-`test_zoneinfo` 13, `test_unittest` 12, `test_dataclasses` 12, `test_module` 13,
-`test_ctypes` 14.
+And in the packages: `test_importlib` 30, `test_import` 25, `test_warnings` 20,
+`test_ctypes` 15, `test_module` 13, `test_dataclasses` 12, `test_unittest` 9.
 
 Work these by clustering failure messages across modules rather than module
-by module: "TypeError not raised" alone is 124 tests in 31 modules, and most
-of them are missing argument validation of one kind.
+by module: "TypeError not raised" and "AssertionError: ... != ..." span dozens
+of modules and mostly reflect small argument-validation or formatting edges.
 
 ### Phase 9 -- Debt that blocks nothing and costs something
 
@@ -192,22 +188,6 @@ rows are owed.  Ratios are apython speed over CPython's.
 
 ## Open defects
 
-- **Attribute lookup is instance-dict-first unless the MRO holds a data
-  descriptor.**  Observable only when user code mutates the class during the
-  lookup.
-- **A dunder's result is type-checked for `__str__`, `__repr__` and
-  `__format__` only**; `__hash__`, `__int__`, `__index__` and `__float__`
-  results differ from CPython in wording.
-- **Source that is not valid UTF-8** is refused with our own wording, one
-  column off for a bad four-byte lead.
-- **`co_varnames` of a module code object lists its globals.**
-- **Seven syntax errors differ in position**, held in
-  `tests/syntax_floor.txt`: `nonlocal` with no binding reports line 0; a
-  mapping pattern's non-literal key; five column differences.
-- **`super(...).attr` at module level compiles to LOAD_SUPER_ATTR**, which
-  CPython emits only inside a function.
-- **`marshal.load()` reads the whole stream**, so a file of two objects fails
-  on the second.
 - **`cmath`** fails two of CPython's `test_specific_values` checks (a signed
   zero and a nan); it is libm's, not CPython's own.
 

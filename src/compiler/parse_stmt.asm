@@ -114,6 +114,10 @@ DEF_FUNC par_module, PM_FRAME
     call par_peek
     mov ecx, [rax + Token.lineno]
     mov r8d, [rax + Token.col]
+    test r8d, r8d
+    jz .bad_indent_col
+    dec r8d                             ; CPython offset == indent width
+.bad_indent_col:
     mov r9d, ecx
     mov r10d, -2                        ; CPython's end_offset here is -1
     mov rdi, rbx
@@ -1797,11 +1801,32 @@ DEF_FUNC_LOCAL psu_no_block, PNB_FRAME
     push rdx
     call par_peek
     pop rdx
+    ; At EOF right after the header's newline (`class C(): \n`), CPython
+    ; blames the end of the header line with end_offset = -1.
+    cmp word [rax + Token.kind], TOK_ENDMARKER
+    jne .pnb_tok
+    mov rdi, [rbp - PNB_COMP]
+    mov ecx, [rdi + Comp.tok_idx]
+    test ecx, ecx
+    jz .pnb_tok
+    dec ecx
+    shl rcx, TOKEN_SHIFT
+    add rcx, [rdi + Comp.tokens + Buf.data]
+    cmp word [rcx + Token.kind], TOK_NEWLINE
+    jne .pnb_tok
+    mov rax, rcx
+    mov ecx, [rax + Token.lineno]
+    mov r8d, [rax + Token.col]
+    mov r9d, ecx
+    mov r10d, -2                        ; end_offset = -1
+    jmp .pnb_report
+.pnb_tok:
     mov ecx, [rax + Token.lineno]
     mov r8d, [rax + Token.col]
     mov r9d, ecx
     mov r10d, [rax + Token.len]
     add r10d, r8d               ; the end of the token, not the next column
+.pnb_report:
     mov rdi, [rbp - PNB_COMP]
     lea rsi, [rel exc_SyntaxError_type]
     call comp_error_span
@@ -2358,9 +2383,10 @@ PP_STAR   equ 64
 PP_VARARG equ 72
 PP_VARKW  equ 80
 PP_NODE   equ 88
-PP_DEFLT  equ 96          ; have we passed a parameter with a default?
-PP_BAD    equ 104         ; the parameter an error is about
-PP_FRAME  equ 120         ; + 1 push = 128, 16-aligned
+PP_DEFLT    equ 96        ; have we passed a parameter with a default?
+PP_BAD      equ 104       ; the parameter an error is about
+PP_STAR_POS equ 112       ; packed TOK_POS of bare '*' for error span
+PP_FRAME    equ 120       ; + 1 push = 128, 16-aligned
 DEF_FUNC par_params, PP_FRAME
     push rbx
     mov rbx, rdi
@@ -2487,6 +2513,10 @@ DEF_FUNC par_params, PP_FRAME
 
 .star_marker:
     mov rdi, rbx
+    call par_peek
+    TOK_POS rax
+    mov [rbp - PP_STAR_POS], rcx
+    mov rdi, rbx
     call par_advance
     mov qword [rbp - PP_STAR], 1
     ; A bare `*` only separates; `*args` also collects.
@@ -2575,7 +2605,18 @@ DEF_FUNC par_params, PP_FRAME
     cmp qword [rbp - PP_NKW], 0
     jne .build_ok
     CSTRING rdx, "named arguments must follow bare *"
-    jmp .param_error
+    cmp qword [rbp - PP_CLOSE], TOK_COLON
+    je .param_error
+    mov rax, [rbp - PP_STAR_POS]
+    mov ecx, eax
+    shr rax, 32
+    mov r8d, eax
+    mov r9d, ecx
+    lea r10d, [r8d + 1]
+    mov rdi, rbx
+    lea rsi, [rel exc_SyntaxError_type]
+    call comp_error_span
+    jmp .fail
 .build_ok:
     mov rdi, rbx
     mov esi, AST_ARGUMENTS

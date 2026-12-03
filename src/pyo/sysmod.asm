@@ -2882,32 +2882,61 @@ END_FUNC sys_displayhook_func
 
 ;; sys_excepthook_func(rdi = args, rsi = nargs) -> rax = a Value
 ;; Fails: 0
-DEF_FUNC sys_excepthook_func
+SEH_EXC   equ 8
+SEH_PRIOR equ 16
+SEH_SINK  equ 24
+SEH_NAME  equ 32
+SEH_FRAME equ 32
+DEF_FUNC sys_excepthook_func, SEH_FRAME
     cmp rsi, 3
     jl .seh_args
     mov rdi, [rdi + 8]          ; args[1], the exception
     ; "is a pointer" is not "is an exception": None is a pointer too, and
     ; `sys.excepthook(*sys.exc_info())` outside an except block passes three
     ; of them.  traceback_print read the exception's own fields off it.
-    push rdi
+    mov [rbp - SEH_EXC], rdi
     extern value_type
     call value_type             ; a Value, which may be an immediate
-    pop rdi
     test rax, rax
     jz .seh_bad
-    push rdi
     push rax
+    push rax                    ; 16-aligned across type_is_subtype
     mov rdi, rax
     extern exc_BaseException_type
     lea rsi, [rel exc_BaseException_type]
     extern type_is_subtype
     call type_is_subtype
     pop rsi                     ; the type
-    pop rdi                     ; the value
+    pop rsi
     test eax, eax
     jz .seh_not_exc
+
+    ; Redirect traceback_print through sys.stderr (CPython's PyErr_Display
+    ; writes to sys.stderr so redirect_stderr / captured_output captures it).
+    mov rax, [gs:ThreadState.tb_output_sink]
+    mov [rbp - SEH_PRIOR], rax
+    mov qword [rbp - SEH_SINK], 0
+    cmp qword [rel sys_module_obj], 0
+    je .seh_print
+    CSTRING rdi, "stderr"
+    call str_from_cstr_heap
+    mov [rbp - SEH_NAME], rax
+    mov rdi, [rel sys_module_obj]
+    mov rsi, rax
+    extern obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below; absent/error falls back to fd 2
+    mov [rbp - SEH_SINK], rax
+    mov [gs:ThreadState.tb_output_sink], rax
+    mov rdi, [rbp - SEH_NAME]
+    call obj_decref
+.seh_print:
+    mov rdi, [rbp - SEH_EXC]
     extern traceback_print
     call traceback_print
+    mov rax, [rbp - SEH_PRIOR]
+    mov [gs:ThreadState.tb_output_sink], rax
+    mov rdi, [rbp - SEH_SINK]
+    XDECREF_V rdi, rcx
     LOAD_NONE rax
     leave
     ret

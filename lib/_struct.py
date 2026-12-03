@@ -309,7 +309,9 @@ class Struct:
     def __init__(self, format):
         self.format, self._order, self._items, self.size = _parse(format)
 
-    def pack(self, *args):
+    def pack(self, *args, **kwargs):
+        if kwargs:
+            raise TypeError("Struct.pack() takes no keyword arguments")
         out = []
         i = 0
         for code, count, size, align, kind in self._items:
@@ -465,12 +467,20 @@ def calcsize(fmt):
     return _compile(fmt).size
 
 
-def pack(fmt, *args):
-    return _compile(fmt).pack(*args)
+def pack(*args, **kwargs):
+    if kwargs:
+        raise TypeError("_struct.pack() takes no keyword arguments")
+    if not args:
+        raise TypeError("pack expected at least 1 argument, got 0")
+    return _compile(args[0]).pack(*args[1:])
 
 
-def pack_into(fmt, buffer, offset, *args):
-    return _compile(fmt).pack_into(buffer, offset, *args)
+def pack_into(*args, **kwargs):
+    if kwargs:
+        raise TypeError("_struct.pack_into() takes no keyword arguments")
+    if len(args) < 3:
+        raise TypeError("pack_into expected at least 3 arguments, got %d" % len(args))
+    return _compile(args[0]).pack_into(args[1], args[2], *args[3:])
 
 
 def unpack(fmt, buffer):

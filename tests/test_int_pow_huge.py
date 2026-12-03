@@ -20,6 +20,10 @@ HUGE = [
     "2 ** (2**40)",
     "(10**30) ** (10**10)",
     "(-7) ** (2**35)",
+    "2 ** (2**63)",
+    "2 ** (2**64)",
+    "2 ** (2**70)",
+    "(-2) ** (2**70 + 1)",
 ]
 
 # Only this interpreter is asked to evaluate them; see the module docstring.
@@ -42,12 +46,13 @@ def main():
 
     # A magnitude of one answers in one bit however large the exponent is, so
     # these are not refusals -- the size guard has to let them past.
-    print("1 **:", 1 ** (10**19), 1 ** (2**40))
-    print("0 **:", 0 ** (10**19))
-    print("-1 **:", (-1) ** (10**19), (-1) ** (10**19 + 1))
+    print("1 **:", 1 ** (10**19), 1 ** (2**40), 1 ** (2**70))
+    print("0 **:", 0 ** (10**19), 0 ** (2**70))
+    print("-1 **:", (-1) ** (10**19), (-1) ** (10**19 + 1),
+          (-1) ** (2**70), (-1) ** (2**70 + 1))
 
     # A negative exponent goes to float and never reaches the guard.
-    print("negative exponent:", 2 ** -3, 10 ** -30)
+    print("negative exponent:", 2 ** -3, 10 ** -30, 2 ** -(2**70))
 
     for expr in HUGE:
         if REFUSES:
