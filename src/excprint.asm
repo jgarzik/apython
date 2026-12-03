@@ -405,6 +405,7 @@ extern exc_BaseExceptionGroup_type
 extern tb_write
 extern tb_write_indent
 extern tb_write_margin
+extern tb_write_suggestion
 
 ;; ============================================================================
 ;; traceback_print(rdi = exception) -> nothing
@@ -1176,6 +1177,8 @@ DEF_FUNC_LOCAL tb_print_exc, TP_FRAME
 .tp_newline:
     mov rdi, [rbp - TP_MSG]
     XDECREF_V rdi, rcx
+    mov rdi, [rbp - TP_EXC]
+    call tb_write_suggestion        ; "Did you mean", on the same line
     CSTRING rdi, `\n`
     call tb_write_cstr
     mov rdi, [rbp - TP_EXC]

@@ -391,3 +391,130 @@ e = BrokenException(123)
 show("notes lookup works", e)
 e.broken = True
 show("notes lookup raises", e)
+
+
+# "Did you mean" (Python/suggestions.c): only an exception of exactly
+# AttributeError, NameError or ImportError, the candidate closest by
+# Levenshtein distance with case flips costing half a move, none past a
+# third of the characters, none from 750 candidates or more, and names over
+# 40 bytes never matched.  The suggestion is appended to the message line.
+class Thing:
+    blech = 1
+    Spam = 2
+
+    def __init__(self):
+        self.inst_attr = 3
+
+
+def attr_miss(obj, name):
+    return caught(getattr, obj, name)
+
+
+show("attribute, one edit", attr_miss(Thing(), "blich"))
+show("attribute, case flip", attr_miss(Thing(), "spam"))
+show("attribute, instance", attr_miss(Thing(), "inst_atr"))
+show("attribute, nothing close", attr_miss(Thing(), "zzzzzzzz"))
+show("attribute on a module", attr_miss(sys, "versio"))
+show("attribute on an int", attr_miss(1, "rael"))
+show("attribute set by hand, no obj", AttributeError("x", name="blich"))
+show("attribute set by hand", AttributeError("x", name="blich", obj=Thing()))
+show("attribute name not a str", AttributeError("x", name=42, obj=Thing()))
+
+
+class Many:
+    pass
+
+
+for i in range(800):
+    setattr(Many, "attr%d" % i, i)
+show("750 candidates or more", attr_miss(Many(), "attr1x"))
+long_name = "a" * 41
+setattr(Thing, long_name, 1)
+show("over 40 bytes", attr_miss(Thing(), long_name + "b"))
+show("over 40, common prefix trims", attr_miss(Thing(), "a" * 40 + "b"))
+
+
+class SubAttr(AttributeError):
+    pass
+
+
+show("an AttributeError subclass", SubAttr("x", name="blich", obj=Thing()))
+
+blech_global = 1
+
+
+def name_local():
+    blech_local = 1  # noqa
+    return blech_locl  # noqa
+
+
+def name_global():
+    return blech_globl  # noqa
+
+
+def name_builtin():
+    return lenn  # noqa
+
+
+def name_stdlib():
+    return math  # noqa
+
+
+def name_stdlib_and_close():
+    maths = 1  # noqa
+    return math  # noqa
+
+
+class WithSelf:
+    def __init__(self):
+        self.blech = 1
+
+    def method(self):
+        return blech  # noqa
+
+
+def unbound():
+    blech_local = blech_local + 1  # noqa
+
+
+show("name, local", caught(name_local))
+show("name, global", caught(name_global))
+show("name, builtin", caught(name_builtin))
+show("name, stdlib module", caught(name_stdlib))
+show("name, stdlib module and a local", caught(name_stdlib_and_close))
+show("name, self attribute", caught(WithSelf().method))
+show("name, UnboundLocalError", caught(unbound))
+show("name, no traceback", NameError("x", name="blech_globl"))
+
+
+# A module of the test's own, so neither interpreter's path is printed.
+fake_mod = types.ModuleType("fake_sugg_mod")
+fake_mod.alpha_beta = 1
+fake_mod.gamma = 2
+sys.modules["fake_sugg_mod"] = fake_mod
+
+
+def import_close():
+    from fake_sugg_mod import alpha_bta  # noqa
+
+
+def import_far():
+    from fake_sugg_mod import zzzzzzzzzzz  # noqa
+
+
+show("import, close", caught(import_close))
+show("import, nothing close", caught(import_far))
+show("import set by hand, module not loaded",
+     ImportError("x", name="no_such_mod_xyz", name_from="foo"))
+show("import set by hand", ImportError("x", name="fake_sugg_mod", name_from="gama"))
+
+
+def non_str_global():
+    globals()[1] = 2
+    try:
+        return caught(name_global)
+    finally:
+        del globals()[1]
+
+
+show("a non-str key in globals", non_str_global())
