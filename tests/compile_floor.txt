@@ -57,6 +57,7 @@ test_audioop
 test_awaitable
 test_await_raises
 test_bad_arguments
+test_bases_best_base
 test_batch2_buffer_pickle
 test_batch2_obj_compiler
 test_batch2_review_fixes

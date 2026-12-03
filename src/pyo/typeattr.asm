@@ -499,14 +499,15 @@ DEF_FUNC_LOCAL tya_set_bases, TSB_FRAME
     ; Layout compatibility: solid_base(cls) must be a subtype of solid_base(base)
     mov rdi, rbx
     call tya_solid_base
-    mov rbx, rax                ; sb = solid_base(base)
-    cmp rbx, [rbp - TSB_SOLID]
+    cmp rax, [rbp - TSB_SOLID]
     jne .tsb_chk_sub_solid
-    mov qword [rbp - TSB_EXACT], 1
+    cmp qword [rbp - TSB_EXACT], 0
+    jne .tsb_chk_next
+    mov [rbp - TSB_EXACT], rbx      ; first base matching solid_base (best_base)
     jmp .tsb_chk_next
 .tsb_chk_sub_solid:
     mov rdi, [rbp - TSB_SOLID]
-    mov rsi, rbx
+    mov rsi, rax
     call type_is_subtype
     test eax, eax
     jz .tsb_layout_err
@@ -636,13 +637,20 @@ DEF_FUNC_LOCAL tya_set_bases, TSB_FRAME
     mov r12, [rbx + PyTypeObject.tp_bases]  ; old_bases (owned ref)
     mov rax, [rbp - TSB_NEW]
     mov [rbx + PyTypeObject.tp_bases], rax
-    mov rcx, [rax + PyTupleObject.ob_item]
-    mov rcx, [rcx]
-    mov [rbx + PyTypeObject.tp_base], rcx
 
+    ; Preserve the solid best_base in tp_base with balanced refcounting.
+    mov rdi, [rbp - TSB_EXACT]
+    call obj_incref
+    mov rdi, [rbx + PyTypeObject.tp_base]
+    mov rcx, [rbp - TSB_EXACT]
+    mov [rbx + PyTypeObject.tp_base], rcx
+    test rdi, rdi
+    jz .tsb_rebind
+    call obj_decref
+.tsb_rebind:
     mov rdi, rbx
     mov rsi, r12
-    mov rdx, rax
+    mov rdx, [rbp - TSB_NEW]
     extern subclass_rebind_bases
     call subclass_rebind_bases
 
