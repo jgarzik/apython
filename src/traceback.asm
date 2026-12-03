@@ -44,6 +44,7 @@ extern str_type
 extern none_singleton
 extern exc_SyntaxError_type
 extern exc_isinstance
+extern ap_memcpy
 extern obj_dealloc
 extern traceback_type
 extern ap_malloc
@@ -1760,6 +1761,7 @@ DEF_FUNC_LOCAL tb_anchor_keyword
 END_FUNC tb_anchor_keyword
 
 section .rodata
+tsr_utf8: db "utf-8"
 tb_kw_if:     db "if", 0
 tb_kw_else:   db "else", 0
 tb_kw_or:     db "or", 0
@@ -1884,6 +1886,15 @@ DEF_FUNC tb_write_source, TS_FRAME
     mov rax, [rbp - TS_CUR]
     cmp rax, [rbp - TS_TGT]
     jne .ts_close
+    cmp qword [rbp - TS_LEN], 0
+    je .ts_close
+    ; A file with a coding cookie is decoded with it, and the line goes on
+    ; as UTF-8 -- the encoding the location table's columns count in.
+    mov rdi, [rbp - TS_FD]
+    lea rsi, [rbp - TS_LBUF]
+    lea rdx, [rbp - TS_LEN]
+    lea rcx, [rbp - TS_CBUF]
+    call tb_source_recode
     mov rdx, [rbp - TS_LEN]
     test rdx, rdx
     jz .ts_close
@@ -1968,6 +1979,282 @@ DEF_FUNC tb_write_source, TS_FRAME
     leave
     ret
 END_FUNC tb_write_source
+
+;; ============================================================================
+;; tb_source_recode(rdi = the source file's fd, rsi = the line's bytes, a
+;;                  TB_LINE buffer, rdx = pointer to their count, rcx = a
+;;                  TB_CHUNK scratch buffer) -> nothing; the line is rewritten
+;;                  in UTF-8, or its count set to 0 if it cannot be decoded
+;;
+;; CPython reads the line through a TextIOWrapper opened with the encoding
+;; the tokenizer finds (_PyTokenizer_FindEncodingFilename): a "coding[:=]name"
+;; in a comment that is the whole of line 1, or of line 2 when line 1 is
+;; nothing but a comment or blanks (get_coding_spec, check_coding_spec).  No
+;; cookie, or one that names UTF-8, leaves the line as it is.  Any other is
+;; decoded with bytes.decode, so every codec the interpreter has is honoured;
+;; a line that does not decode is not printed, as CPython prints none when
+;; its read fails.
+;; ============================================================================
+TSR_FD    equ 8
+TSR_LINE  equ 16
+TSR_LENP  equ 24
+TSR_BUF   equ 32
+TSR_N     equ 40            ; bytes of the file's head in the scratch
+TSR_ENC   equ 48            ; the encoding name, a pointer into the scratch
+TSR_ELEN  equ 56
+TSR_ARGS  equ 72            ; two Values: the line as bytes, the encoding
+TSR_FRAME equ 80            ; + 0 pushes = 80, 16-aligned
+extern sys_lseek
+extern bytes_from_data
+extern str_new_heap
+extern _bytes_decode_impl
+DEF_FUNC tb_source_recode, TSR_FRAME
+    mov [rbp - TSR_FD], rdi
+    mov [rbp - TSR_LINE], rsi
+    mov [rbp - TSR_LENP], rdx
+    mov [rbp - TSR_BUF], rcx
+    xor esi, esi
+    xor edx, edx                ; SEEK_SET
+    call sys_lseek
+    test rax, rax
+    js .tsr_out
+    mov rdi, [rbp - TSR_FD]
+    mov rsi, [rbp - TSR_BUF]
+    mov edx, TB_CHUNK - 1
+    call sys_read
+    test rax, rax
+    jle .tsr_out
+    mov [rbp - TSR_N], rax
+    mov rcx, [rbp - TSR_BUF]
+    mov byte [rcx + rax], 0
+
+    ; Line 1.
+    mov rdi, [rbp - TSR_BUF]
+    mov rsi, [rbp - TSR_N]
+    call tsr_line_len
+    mov r8, rax                 ; its length, newline included
+    push r8
+    sub rsp, 8
+    mov rdi, [rbp - TSR_BUF]
+    mov rsi, r8
+    call tsr_spec
+    add rsp, 8
+    pop r8
+    test rax, rax
+    jnz .tsr_have
+    test ecx, ecx
+    jnz .tsr_out                ; line 1 had code: no cookie on line 2
+    ; Line 2.
+    mov rdi, [rbp - TSR_BUF]
+    add rdi, r8
+    mov rsi, [rbp - TSR_N]
+    sub rsi, r8
+    jle .tsr_out
+    push rdi
+    sub rsp, 8
+    call tsr_line_len
+    add rsp, 8
+    pop rdi
+    mov rsi, rax
+    call tsr_spec
+    test rax, rax
+    jz .tsr_out
+.tsr_have:
+    mov [rbp - TSR_ENC], rax
+    mov [rbp - TSR_ELEN], rdx
+
+    ; "utf-8" and "utf-8-anything", any case, '_' for '-': nothing to do
+    ; (get_normal_name's spelling of UTF-8).
+    cmp rdx, 5
+    jb .tsr_decode
+    xor ecx, ecx
+.tsr_norm:
+    cmp ecx, 5
+    je .tsr_norm_tail
+    movzx r8d, byte [rax + rcx]
+    cmp r8b, 'A'
+    jb .tsr_norm_case
+    cmp r8b, 'Z'
+    ja .tsr_norm_case
+    or r8b, 0x20
+.tsr_norm_case:
+    cmp r8b, '_'
+    jne .tsr_norm_cmp
+    mov r8b, '-'
+.tsr_norm_cmp:
+    lea r9, [rel tsr_utf8]
+    cmp r8b, [r9 + rcx]
+    jne .tsr_decode
+    inc ecx
+    jmp .tsr_norm
+.tsr_norm_tail:
+    cmp rdx, 5
+    je .tsr_out
+    movzx r8d, byte [rax + 5]
+    cmp r8b, '-'
+    je .tsr_out
+    cmp r8b, '_'
+    je .tsr_out
+
+.tsr_decode:
+    mov rdi, [rbp - TSR_LINE]
+    mov rax, [rbp - TSR_LENP]
+    mov rsi, [rax]
+    call bytes_from_data
+    test rax, rax
+    jz .tsr_fail
+    mov [rbp - TSR_ARGS], rax
+    mov rdi, [rbp - TSR_ENC]
+    mov rsi, [rbp - TSR_ELEN]
+    call str_new_heap
+    test rax, rax
+    jz .tsr_fail_bytes
+    mov [rbp - TSR_ARGS + 8], rax
+    lea rdi, [rbp - TSR_ARGS]
+    mov esi, 2
+    call _bytes_decode_impl     ; err: 0 means the line is not printed
+    mov [rbp - TSR_ENC], rax    ; the decoded line, or 0
+    mov rdi, [rbp - TSR_ARGS + 8]
+    call obj_decref
+    mov rdi, [rbp - TSR_ARGS]
+    call obj_decref
+    mov rax, [rbp - TSR_ENC]
+    test rax, rax
+    jz .tsr_fail
+    ; Copy its UTF-8 back over the line, as much as the buffer holds.
+    mov rdx, [rax + PyStrObject.ob_size]
+    cmp rdx, TB_LINE - 1
+    jbe .tsr_fits
+    mov edx, TB_LINE - 1
+.tsr_fits:
+    mov rcx, [rbp - TSR_LENP]
+    mov [rcx], rdx
+    mov rdi, [rbp - TSR_LINE]
+    lea rsi, [rax + PyStrObject.data]
+    call ap_memcpy
+    mov rdi, [rbp - TSR_ENC]
+    call obj_decref
+    jmp .tsr_out
+.tsr_fail_bytes:
+    mov rdi, [rbp - TSR_ARGS]
+    call obj_decref
+.tsr_fail:
+    call tb_drop_pending
+    mov rcx, [rbp - TSR_LENP]
+    mov qword [rcx], 0
+.tsr_out:
+    leave
+    ret
+
+;; tsr_line_len(rdi = text, rsi = bytes available) -> rax = the first line's
+;; length, its newline included.  A leaf.
+tsr_line_len:
+    xor eax, eax
+.tll_loop:
+    cmp rax, rsi
+    jae .tll_out
+    cmp byte [rdi + rax], 10
+    je .tll_nl
+    inc rax
+    jmp .tll_loop
+.tll_nl:
+    inc rax
+.tll_out:
+    ret
+
+;; tsr_spec(rdi = a line, rsi = its length, newline included) -> rax = the
+;; encoding name's first byte, or 0; rdx = its length; ecx = 1 when the line
+;; holds something other than a comment and blanks (which ends the search).
+;; get_coding_spec and check_coding_spec, byte for byte.  A leaf.
+tsr_spec:
+    ; Before the '#' only blanks are allowed; anything else is code.
+    xor eax, eax
+    xor ecx, ecx
+    xor r8d, r8d
+.ts1_lead:
+    cmp r8, rsi
+    jae .ts1_none
+    movzx edx, byte [rdi + r8]
+    cmp dl, '#'
+    je .ts1_hash
+    cmp dl, 10
+    je .ts1_none
+    cmp dl, 13
+    je .ts1_none
+    cmp dl, ' '
+    je .ts1_next
+    cmp dl, 9
+    je .ts1_next
+    cmp dl, 12
+    je .ts1_next
+    mov ecx, 1                  ; code on this line
+    jmp .ts1_none
+.ts1_next:
+    inc r8
+    jmp .ts1_lead
+.ts1_hash:
+    ; "coding" then ':' or '=', at an index below size - 6.
+    lea r9, [rsi - 6]
+.ts1_scan:
+    cmp r8, r9
+    jge .ts1_none
+    cmp dword [rdi + r8], 'codi'
+    jne .ts1_scan_next
+    cmp word [rdi + r8 + 4], 'ng'
+    jne .ts1_scan_next
+    movzx edx, byte [rdi + r8 + 6]
+    cmp dl, ':'
+    je .ts1_found
+    cmp dl, '='
+    je .ts1_found
+.ts1_scan_next:
+    inc r8
+    jmp .ts1_scan
+.ts1_found:
+    lea r10, [r8 + 7]
+.ts1_skip:
+    movzx edx, byte [rdi + r10]
+    cmp dl, ' '
+    je .ts1_skip_one
+    cmp dl, 9
+    jne .ts1_name
+.ts1_skip_one:
+    inc r10
+    jmp .ts1_skip
+.ts1_name:
+    mov r11, r10
+.ts1_name_loop:
+    movzx edx, byte [rdi + r11]
+    cmp dl, '-'
+    je .ts1_name_ok
+    cmp dl, '_'
+    je .ts1_name_ok
+    cmp dl, '.'
+    je .ts1_name_ok
+    cmp dl, '0'
+    jb .ts1_name_end
+    cmp dl, '9'
+    jbe .ts1_name_ok
+    or dl, 0x20
+    cmp dl, 'a'
+    jb .ts1_name_end
+    cmp dl, 'z'
+    ja .ts1_name_end
+.ts1_name_ok:
+    inc r11
+    jmp .ts1_name_loop
+.ts1_name_end:
+    cmp r11, r10
+    je .ts1_scan_next           ; "coding:" with no name: keep looking
+    lea rax, [rdi + r10]
+    mov rdx, r11
+    sub rdx, r10
+    ret
+.ts1_none:
+    xor eax, eax
+    xor edx, edx
+    ret
+END_FUNC tb_source_recode
 
 ;; ============================================================================
 ;; tb_print_repeated(rdi = run length) -> nothing -- the elision line CPython prints

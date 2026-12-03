@@ -220,3 +220,43 @@ tb = types.TracebackType(None, frame, 0,
 ki = KeyboardInterrupt()
 ki.__traceback__ = tb
 show("first line of an indented frame", ki)
+
+
+# The source line is decoded with the file's PEP 263 coding cookie, which
+# is a "coding[:=]name" in a comment on line 1, or on line 2 when line 1 is
+# only a comment or blank (Issue3975, Issue18960).
+import os
+import tempfile
+
+
+def encoded_case(title, header, text, charset):
+    d = tempfile.mkdtemp()
+    path = os.path.join(d, "enc.py")
+    src = header + "def boom():\n    raise RuntimeError('" + text + "')\n"
+    with open(path, "w", encoding=charset) as f:
+        f.write(src)
+    try:
+        with open(path, "rb") as f:
+            code = compile(f.read(), path, "exec")
+        ns = {}
+        exec(code, ns)
+        _, text_out = report(caught(ns["boom"]))
+    finally:
+        os.unlink(path)
+        os.rmdir(d)
+    print(f"=== {title} ===")
+    print(text_out.replace(path, "ENC").replace(HERE, "HERE"), end="")
+
+
+for charset, text in (("ascii", "foo"), ("iso-8859-1", "h\xe9 ho"),
+                      ("utf-8", "h\xe9 ho"), ("GBK", "丂儀")):
+    encoded_case(charset + " on line 1", "# coding: %s\n" % charset,
+                 text, charset)
+    encoded_case(charset + " after a shebang",
+                 "#!shebang\n# coding: %s\n" % charset, text, charset)
+    encoded_case(charset + " after a blank line",
+                 " \t\f\n# coding: %s\n" % charset, text, charset)
+encoded_case("cookie after code is ignored", "x=0\n# coding: GBK\n",
+             "h\xe9 ho", "utf-8")
+encoded_case("latin-1 spelled with underscores", "# -*- coding: latin_1 -*-\n",
+             "caf\xe9", "latin-1")
