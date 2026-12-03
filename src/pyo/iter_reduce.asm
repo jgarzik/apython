@@ -1570,19 +1570,47 @@ END_FUNC reversed_iter_setstate
 ;; reversed_length_hint(rdi = args Value[], rsi = nargs) -> rax = an int Value
 ;; Fails: 0
 ;;
-;; A reversed iterator counts DOWN, so what is left is the index plus one --
-;; and an index of -1 (or a dropped seq) is exhaustion, which answers 0.
+;; Matches CPython's reversed_len: calls len(seq) dynamically (propagating any
+;; exception from __len__), and answers index + 1 when 0 <= index < len, else 0.
 ;; ============================================================================
-RLH_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+RLH_SELF  equ 8
+RLH_SEQ   equ 16
+RLH_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 DEF_FUNC reversed_length_hint, RLH_FRAME
     test rsi, rsi
     jz .rlh_args
-    mov rdi, [rdi]
-    cmp qword [rdi + PyDictIterObject.it_dict], 0
-    je .rlh_zero
+    mov rax, [rdi]
+    mov [rbp - RLH_SELF], rax
+    mov rcx, [rax + PyDictIterObject.it_dict]
+    test rcx, rcx
+    jz .rlh_zero
+    mov [rbp - RLH_SEQ], rcx
+    lea rdi, [rbp - RLH_SEQ]
+    mov esi, 1
+    extern builtin_len
+    call builtin_len            ; err: 0 propagates __len__ exceptions
+    test rax, rax
+    jz .rlh_fail
+    push rax
+    push rax
+    mov rdi, rax
+    extern int_to_i64
+    call int_to_i64
+    pop rdi
+    pop rcx
+    push rax
+    push rax
+    DECREF_V rdi, rcx
+    pop rdx                     ; rdx = len(seq)
+    pop rcx
+    mov rdi, [rbp - RLH_SELF]
     mov rax, [rdi + PyDictIterObject.it_index]
+    test rax, rax
+    js .rlh_zero
+    cmp rax, rdx
+    jge .rlh_zero
     inc rax
-    jns .rlh_have
+    jmp .rlh_have
 .rlh_zero:
     xor eax, eax
 .rlh_have:
@@ -1592,6 +1620,8 @@ DEF_FUNC reversed_length_hint, RLH_FRAME
     ret
 .rlh_args:
     SET_EXC exc_TypeError_type, "__length_hint__() takes exactly one argument"
+.rlh_fail:
+    xor eax, eax
     leave
     ret
 END_FUNC reversed_length_hint
@@ -1621,10 +1651,12 @@ DEF_FUNC enumerate_iter_reduce, EIR_FRAME
 .eir_have_it:
     INCREF rdx
     mov [r11], rdx
-    mov rdi, [rcx + PyObject_size + 8]      ; it_count (raw i64)
-    call val_from_i64
-    mov rcx, [rbp - EIR_TUP]
-    mov r11, [rcx + PyTupleObject.ob_item]
+    mov rax, [rcx + PyObject_size + 8]      ; it_count (owned int Value)
+    test rax, rax
+    jnz .eir_have_cnt
+    mov rax, V_INT(0)
+.eir_have_cnt:
+    INCREF_V rax, rdx
     mov [r11 + 8], rax
     mov edi, 2
     call tuple_new

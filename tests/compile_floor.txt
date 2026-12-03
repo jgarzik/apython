@@ -309,6 +309,7 @@ test_dunder_returns_str
 test_dunders
 test_empty_bases
 test_encodings
+test_enumerate_parity
 test_enum_subclasses
 test_errno
 test_error_boundaries
