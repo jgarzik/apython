@@ -41,7 +41,9 @@ extern __gmpz_tdiv_qr
 extern __gmpz_init_set_si
 extern __gmpz_clear
 extern __gmpz_get_si
+extern __gmpz_get_ui
 extern __gmpz_fits_slong_p
+extern __gmpz_fits_ulong_p
 extern __gmpz_tdiv_ui
 extern __gmpz_get_str
 extern __gmpz_add
@@ -2188,17 +2190,53 @@ DEF_FUNC int_power, IPW_FRAME
     call __gmpz_cmp_si wrt ..plt
     test eax, eax
     js .neg_exp
+    ; Exponent is >= 0. Check if it fits in unsigned 64-bit for __gmpz_pow_ui;
+    ; if >= 2**64, only bases 0, 1, -1 have representable answers.
     lea rdi, [r12 + PyIntObject.mpz]
-    call __gmpz_get_si wrt ..plt
+    call __gmpz_fits_ulong_p wrt ..plt
+    test eax, eax
+    jz .exp_huge
+    lea rdi, [r12 + PyIntObject.mpz]
+    call __gmpz_get_ui wrt ..plt
     mov r13, rax
-    jmp .have_exp
+    jmp .pow_pos_exp
+.exp_huge:
+    ; Positive exponent >= 2**64: 0**e -> 0, 1**e -> 1, (-1)**e -> +-1 by parity,
+    ; and any |base| >= 2 exceeds IPW_MAX_BITS -> MemoryError.
+    cmp r14d, INT_KIND_I64
+    je .exp_huge_i64
+    INT_NEED_MPZ rbx
+    lea rdi, [rbx + PyIntObject.mpz]
+    mov esi, 2
+    call __gmpz_sizeinbase wrt ..plt
+    cmp rax, 1
+    ja .ptb_raise
+    lea rdi, [rbx + PyIntObject.mpz]
+    call __gmpz_get_si wrt ..plt
+    mov rbx, rax
+.exp_huge_i64:
+    test rbx, rbx
+    jz .exp_huge_ret_base       ; 0 ** (positive) == 0
+    cmp rbx, 1
+    je .exp_huge_ret_base       ; 1 ** (positive) == 1
+    cmp rbx, -1
+    jne .ptb_raise              ; |base| >= 2 -> MemoryError
+    lea rdi, [r12 + PyIntObject.mpz]
+    xor esi, esi
+    call __gmpz_tstbit wrt ..plt
+    test eax, eax
+    jnz .exp_huge_ret_base      ; odd exponent -> -1
+    mov ebx, 1                  ; even exponent -> 1
+.exp_huge_ret_base:
+    mov rax, rbx
+    jmp .pow_fits
 .exp_smallint:
     mov r13, r12
-
-.have_exp:
     ; Negative exponent: return float (int ** -n = 1/int**n)
     test r13, r13
     js .neg_exp
+
+.pow_pos_exp:
 
     ; Repeated squaring in int64, while it fits.  Without this `i ** 2` cost
     ; two ap_mallocs, two __gmpz_inits, a __gmpz_pow_ui and an int_shrink --
