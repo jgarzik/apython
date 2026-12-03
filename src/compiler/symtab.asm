@@ -2008,10 +2008,6 @@ DEF_FUNC sym_classify, SCL_FRAME
     CSTRING rax, "no binding for nonlocal '"
     CSTRING rcx, "' found"
 .name_error:
-    ; CPython names the name in both: "no binding for nonlocal 'x' found".
-    ; The position is the scope's, not the declaration's -- by the time a
-    ; scope is classified its statements are long parsed, and CPython's
-    ; symtable keeps a per-name one this does not.
     push rcx                            ; [rsp + 16] once the buffer is pushed
     push rax                            ; [rsp + 8]
     call comp_msg_start
@@ -2029,10 +2025,11 @@ DEF_FUNC sym_classify, SCL_FRAME
     pop rdx                             ; the message
     add rsp, 16                         ; the two halves
     mov rdi, rbx
-    lea rsi, [rel exc_SyntaxError_type]
-    xor ecx, ecx
-    xor r8d, r8d
-    call comp_error
+    mov rsi, [rbp - SCL_SCOPE]
+    mov rcx, rdx
+    mov rdx, [rbp - SCL_NAME]
+    extern comp_error_sym_nonlocal
+    call comp_error_sym_nonlocal
     xor eax, eax
     pop rbx
     leave

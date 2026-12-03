@@ -1220,3 +1220,242 @@ DEF_FUNC comp_decode_bytes_source, CDS_FRAME
     leave
     ret
 END_FUNC comp_decode_bytes_source
+
+;; ============================================================================
+;; find_nonlocal_stmt(rdi = Comp *c, esi = uint32_t node_idx, rdx = PyStrObject *name)
+;;   -> eax = AST_NONLOCAL node index in this scope declaring `name`, or 0
+;; Recurses into compound statements and blocks within the same scope without
+;; descending into nested function/class/lambda scopes.
+;; ============================================================================
+FNS_NODE  equ 8
+FNS_NAME  equ 16
+FNS_I     equ 24
+FNS_N     equ 32
+FNS_FRAME equ 40            ; + 1 push = 48, 16-aligned
+DEF_FUNC_LOCAL find_nonlocal_stmt, FNS_FRAME
+    push rbx
+    test esi, esi
+    jz .fns_none
+    mov rbx, rdi
+    mov [rbp - FNS_NODE], rsi
+    mov [rbp - FNS_NAME], rdx
+    call ast_at
+    movzx ecx, byte [rax + AstNode.kind]
+    cmp ecx, AST_NONLOCAL
+    je .fns_check_nl
+    cmp ecx, AST_BLOCK
+    je .fns_clist
+    cmp ecx, AST_HANDLER
+    je .fns_clist
+    cmp ecx, AST_CASE
+    je .fns_clist
+    cmp ecx, AST_MATCH
+    je .fns_clist
+    cmp ecx, AST_IF
+    je .fns_bc
+    cmp ecx, AST_WHILE
+    je .fns_bc
+    cmp ecx, AST_FOR
+    je .fns_for
+    cmp ecx, AST_WITH
+    je .fns_bc_clist
+    cmp ecx, AST_TRY
+    je .fns_try
+.fns_none:
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+
+.fns_check_nl:
+    mov ecx, [rax + AstNode.nchild]
+    mov [rbp - FNS_N], rcx
+    mov qword [rbp - FNS_I], 0
+.fns_nl_loop:
+    mov rcx, [rbp - FNS_I]
+    cmp rcx, [rbp - FNS_N]
+    jae .fns_none
+    mov rdi, rbx
+    mov rsi, [rbp - FNS_NODE]
+    call ast_at
+    mov rdi, rbx
+    mov rsi, rax
+    mov rdx, [rbp - FNS_I]
+    extern ast_child
+    call ast_child
+    mov rdi, rbx
+    mov esi, eax
+    extern ast_obj_at
+    call ast_obj_at
+    mov rdi, rax
+    mov rsi, [rbp - FNS_NAME]
+    extern sym_str_eq
+    call sym_str_eq
+    test eax, eax
+    jnz .fns_found_self
+    inc qword [rbp - FNS_I]
+    jmp .fns_nl_loop
+.fns_found_self:
+    mov eax, [rbp - FNS_NODE]
+    pop rbx
+    leave
+    ret
+
+.fns_try:
+    mov esi, [rax + AstNode.a]
+    mov rdi, rbx
+    mov rdx, [rbp - FNS_NAME]
+    call find_nonlocal_stmt
+    test eax, eax
+    jnz .fns_ret
+    mov rdi, rbx
+    mov rsi, [rbp - FNS_NODE]
+    call ast_at
+.fns_bc_clist:
+    mov esi, [rax + AstNode.b]
+    mov rdi, rbx
+    mov rdx, [rbp - FNS_NAME]
+    call find_nonlocal_stmt
+    test eax, eax
+    jnz .fns_ret
+    mov rdi, rbx
+    mov rsi, [rbp - FNS_NODE]
+    call ast_at
+    mov esi, [rax + AstNode.c]
+    mov rdi, rbx
+    mov rdx, [rbp - FNS_NAME]
+    call find_nonlocal_stmt
+    test eax, eax
+    jnz .fns_ret
+    mov rdi, rbx
+    mov rsi, [rbp - FNS_NODE]
+    call ast_at
+    jmp .fns_clist
+
+.fns_for:
+    mov esi, [rax + AstNode.c]
+    mov rdi, rbx
+    mov rdx, [rbp - FNS_NAME]
+    call find_nonlocal_stmt
+    test eax, eax
+    jnz .fns_ret
+    mov rdi, rbx
+    mov rsi, [rbp - FNS_NODE]
+    call ast_at
+    jmp .fns_clist
+
+.fns_bc:
+    mov esi, [rax + AstNode.b]
+    mov rdi, rbx
+    mov rdx, [rbp - FNS_NAME]
+    call find_nonlocal_stmt
+    test eax, eax
+    jnz .fns_ret
+    mov rdi, rbx
+    mov rsi, [rbp - FNS_NODE]
+    call ast_at
+    mov esi, [rax + AstNode.c]
+    mov rdi, rbx
+    mov rdx, [rbp - FNS_NAME]
+    call find_nonlocal_stmt
+    jmp .fns_ret
+
+.fns_clist:
+    mov ecx, [rax + AstNode.nchild]
+    mov [rbp - FNS_N], rcx
+    mov qword [rbp - FNS_I], 0
+.fns_cl_loop:
+    mov rcx, [rbp - FNS_I]
+    cmp rcx, [rbp - FNS_N]
+    jae .fns_none
+    mov rdi, rbx
+    mov rsi, [rbp - FNS_NODE]
+    call ast_at
+    mov rdi, rbx
+    mov rsi, rax
+    mov rdx, [rbp - FNS_I]
+    call ast_child
+    mov esi, eax
+    mov rdi, rbx
+    mov rdx, [rbp - FNS_NAME]
+    call find_nonlocal_stmt
+    test eax, eax
+    jnz .fns_ret
+    inc qword [rbp - FNS_I]
+    jmp .fns_cl_loop
+
+.fns_ret:
+    pop rbx
+    leave
+    ret
+END_FUNC find_nonlocal_stmt
+
+;; ============================================================================
+;; comp_error_sym_nonlocal(rdi = Comp *c, rsi = uint32_t scope_idx,
+;;                         rdx = PyStrObject *name, rcx = const char *msg)
+;;   -> nothing (records SyntaxError spanning the nonlocal statement)
+;; ============================================================================
+CSN_NAME  equ 8
+CSN_MSG   equ 16
+CSN_NODE  equ 24
+CSN_I     equ 32
+CSN_N     equ 40
+CSN_FRAME equ 56            ; + 1 push = 64, 16-aligned
+global comp_error_sym_nonlocal
+DEF_FUNC comp_error_sym_nonlocal, CSN_FRAME
+    push rbx
+    mov rbx, rdi
+    mov [rbp - CSN_NAME], rdx
+    mov [rbp - CSN_MSG], rcx
+
+    extern sym_at
+    call sym_at
+    mov esi, [rax + Scope.node]
+    mov [rbp - CSN_NODE], rsi
+    test esi, esi
+    jz .csn_fallback
+    mov rdi, rbx
+    call ast_at
+    mov ecx, [rax + AstNode.nchild]
+    mov [rbp - CSN_N], rcx
+    mov qword [rbp - CSN_I], 0
+.csn_loop:
+    mov rcx, [rbp - CSN_I]
+    cmp rcx, [rbp - CSN_N]
+    jae .csn_fallback
+    mov rdi, rbx
+    mov rsi, [rbp - CSN_NODE]
+    call ast_at
+    mov rdi, rbx
+    mov rsi, rax
+    mov rdx, [rbp - CSN_I]
+    call ast_child
+    mov esi, eax
+    mov rdi, rbx
+    mov rdx, [rbp - CSN_NAME]
+    call find_nonlocal_stmt
+    test eax, eax
+    jnz .csn_have_node
+    inc qword [rbp - CSN_I]
+    jmp .csn_loop
+
+.csn_have_node:
+    mov esi, eax
+    mov rdi, rbx
+    mov rdx, [rbp - CSN_MSG]
+    call comp_error_node
+    pop rbx
+    leave
+    ret
+
+.csn_fallback:
+    mov rdi, rbx
+    lea rsi, [rel exc_SyntaxError_type]
+    mov rdx, [rbp - CSN_MSG]
+    xor ecx, ecx
+    xor r8d, r8d
+    call comp_error
+    pop rbx
+    leave
+    ret
+END_FUNC comp_error_sym_nonlocal

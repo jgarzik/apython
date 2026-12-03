@@ -626,12 +626,28 @@ DEF_FUNC lex_run, LR_FRAME
     call lex_emit
     jmp .do_dedent
 .dedent_bad:
+    ; CPython blames the end of the unindented line (len + 1) with end_offset -1.
+    mov rax, r12
+.dedent_eol:
+    cmp rax, r13
+    jae .dedent_eol_done
+    cmp byte [rax], 10
+    je .dedent_eol_done
+    cmp byte [rax], 13
+    je .dedent_eol_done
+    inc rax
+    jmp .dedent_eol
+.dedent_eol_done:
+    sub rax, [r14 + Lexer.line_start]
+    mov r8d, eax
+    mov ecx, [r14 + Lexer.lineno]
+    mov r9d, ecx
+    mov r10d, -2                        ; end_offset = -1
     mov rdi, rbx
     lea rsi, [rel exc_IndentationError_type]
     CSTRING rdx, "unindent does not match any outer indentation level"
-    mov ecx, [r14 + Lexer.lineno]
-    mov r8d, r15d
-    call comp_error
+    extern comp_error_span
+    call comp_error_span
     jmp .fail
 
 .do_indent:
@@ -913,12 +929,17 @@ DEF_FUNC lex_run, LR_FRAME
     mov [r14 + Lexer.line_start], r12
     jmp .scan
 .cont_bad:
+    ; CPython points at the character after '\' (r12 - line_start + 1) with end_offset 0.
+    mov rax, r12
+    sub rax, [r14 + Lexer.line_start]
+    mov r8d, eax
+    mov ecx, [r14 + Lexer.lineno]
+    mov r9d, ecx
+    mov r10d, -1                        ; end_offset = 0
     mov rdi, rbx
     lea rsi, [rel exc_SyntaxError_type]
     CSTRING rdx, "unexpected character after line continuation character"
-    mov ecx, [r14 + Lexer.lineno]
-    xor r8d, r8d
-    call comp_error
+    call comp_error_span
     jmp .fail
 
 .newline:

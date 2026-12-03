@@ -996,7 +996,7 @@ DEF_FUNC_LOCAL pat_mapping_key_ok, PMK_FRAME
     jmp .pmk_walk
 .pmk_bad:
     mov rdi, rbx
-    CSTRING rsi, "mapping pattern keys may only match literals and attribute lookups"
+    CSTRING rsi, "invalid syntax"
     call par_syntax_error
     xor eax, eax
     pop rbx
