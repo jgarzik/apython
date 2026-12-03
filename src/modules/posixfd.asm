@@ -67,7 +67,8 @@ extern bool_true
 PFC_BUF   equ 1032          ; the 1024-byte buffer, ending here
 PFC_FD    equ 1040          ; below it, so neither can grow into the other
 PFC_LEN   equ 1048
-PFC_FRAME equ 1056          ; + 2 pushes = 1072, 16-aligned
+PFC_CMD   equ 1056
+PFC_FRAME equ 1072          ; + 2 pushes = 1088, 16-aligned
 PFC_MAX   equ 1024
 
 global posix_fcntl
@@ -88,7 +89,7 @@ DEF_FUNC posix_fcntl, PFC_FRAME
     mov rdi, [rbx + 8]
     call posix_int_arg
     ERR_M1 .pfc_fail
-    mov r11, rax                    ; the command
+    mov [rbp - PFC_CMD], rax        ; the command (preserved across calls)
 
     cmp r12, 3
     jb .pfc_int_arg
@@ -114,15 +115,11 @@ DEF_FUNC posix_fcntl, PFC_FRAME
     cmp rdx, PFC_MAX
     ja .pfc_too_big
     mov [rbp - PFC_LEN], rdx
-    push r11
-    push r11                        ; two pushes: rsp keeps its alignment
     lea rdi, [rbp - PFC_BUF]
     call ap_memcpy
-    pop r11
-    pop r11
 
     mov rdi, [rbp - PFC_FD]
-    mov rsi, r11
+    mov rsi, [rbp - PFC_CMD]
     lea rdx, [rbp - PFC_BUF]
     BLOCKING_CALL sys_fcntl
     test rax, rax
@@ -145,7 +142,7 @@ DEF_FUNC posix_fcntl, PFC_FRAME
     mov rdx, rax
 .pfc_call:
     mov rdi, [rbp - PFC_FD]
-    mov rsi, r11
+    mov rsi, [rbp - PFC_CMD]
     BLOCKING_CALL sys_fcntl
     test rax, rax
     js .pfc_failed

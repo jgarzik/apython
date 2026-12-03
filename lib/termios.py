@@ -16,6 +16,22 @@ class error(Exception):
     """
 
 
+def _fd(fd):
+    """PyObject_AsFileDescriptor: int or object with fileno(), non-negative C int."""
+    if not isinstance(fd, int):
+        fileno = getattr(fd, "fileno", None)
+        if fileno is None:
+            raise TypeError("argument must be an int, or have a fileno() method.")
+        fd = fileno()
+        if not isinstance(fd, int):
+            raise TypeError("fileno() returned a non-integer")
+    if fd < -2147483648 or fd > 2147483647:
+        raise OverflowError("Python int too large to convert to C int")
+    if fd < 0:
+        raise ValueError("file descriptor cannot be a negative integer (%d)" % fd)
+    return fd
+
+
 def _ioctl(fd, request, arg):
     try:
         return posix.ioctl(fd, request, arg)
@@ -28,7 +44,7 @@ _SIZE = 60          # 4*4 + 1 + 32 + 3 pad + 4 + 4
 _TCGETS = 0x5401
 _TCSETS = (0x5402, 0x5403, 0x5404)      # TCSANOW, TCSADRAIN, TCSAFLUSH
 _TCSBRK = 0x5409
-_TCXONC = 0x5408
+_TCXONC = 0x540A
 _TCFLSH = 0x540B
 
 # The constants, taken from the platform's own header through CPython.
@@ -274,13 +290,28 @@ def _flagint(v):
     something with __index__.  A str or a float is a TypeError there, and
     silently accepting one here would write a garbage flag word.  The wording
     is PyNumber_Index's, which is what the caller sees from CPython."""
-    if isinstance(v, int):
-        return v
-    idx = getattr(type(v), "__index__", None)
-    if idx is None:
-        raise TypeError("%r object cannot be interpreted as an integer"
-                        % type(v).__name__)
-    return idx(v)
+    if not isinstance(v, int):
+        idx = getattr(type(v), "__index__", None)
+        if idx is None:
+            raise TypeError("%r object cannot be interpreted as an integer"
+                            % type(v).__name__)
+        v = idx(v)
+    if v < -9223372036854775808 or v > 18446744073709551615:
+        raise OverflowError("Python int too large to convert to C long")
+    return v
+
+
+def _cint(v):
+    """C int argument (as parsed by PyArg_ParseTuple 'i')."""
+    if not isinstance(v, int):
+        idx = getattr(type(v), "__index__", None)
+        if idx is None:
+            raise TypeError("%r object cannot be interpreted as an integer"
+                            % type(v).__name__)
+        v = idx(v)
+    if v < -2147483648 or v > 2147483647:
+        raise OverflowError("Python int too large to convert to C int")
+    return v
 
 
 def _p32(v):
@@ -290,6 +321,7 @@ def _p32(v):
 
 def tcgetattr(fd):
     """[iflag, oflag, cflag, lflag, ispeed, ospeed, cc]."""
+    fd = _fd(fd)
     raw = _ioctl(fd, _TCGETS, bytes(_SIZE))
     iflag = _u32(raw, 0)
     oflag = _u32(raw, 4)
@@ -310,20 +342,8 @@ def tcgetattr(fd):
 
 
 def tcsetattr(fd, when, attributes):
-    # The order of these checks is observable, so it is CPython's
-    # (Modules/termios.c, termios_tcsetattr_impl) rather than the one that
-    # reads most naturally:
-    #
-    #   1. the attributes list, 2. tcgetattr on the fd, 3. the six flag
-    #   fields, 4. the cc list, 5. the ioctl, which is what rejects `when`.
-    #
-    # Two of the steps only differ because of an earlier one.  `tcsetattr` on
-    # a CLOSED fd with a bad `when` reports EBADF from step 2, not a complaint
-    # about `when`; and a short cc list is a TypeError only on a real
-    # terminal, because on anything else step 2 has already failed with
-    # ENOTTY.  Both are in tests/test_termios.py, and the second is only
-    # reachable when the suite runs with a tty on fd 0 -- which is why this
-    # went unnoticed: piped, step 2 masks it.
+    fd = _fd(fd)
+    when = _cint(when)
     if not isinstance(attributes, list) or len(attributes) != 7:
         raise TypeError("tcsetattr, arg 3: must be 7 element list")
 
@@ -343,10 +363,18 @@ def tcsetattr(fd, when, attributes):
             "tcsetattr: attributes[6] must be %d element list" % NCCS)
     for i in range(NCCS):
         v = cc[i]
-        if isinstance(v, int):
+        if isinstance(v, bytes):
+            if len(v) != 1:
+                raise TypeError(
+                    "tcsetattr: elements of attributes must be characters or integers")
+            out[17 + i] = v[0]
+        elif isinstance(v, int):
+            if v < -9223372036854775808 or v > 9223372036854775807:
+                raise OverflowError("Python int too large to convert to C long")
             out[17 + i] = v & 0xFF
         else:
-            out[17 + i] = v[0] if len(v) else 0
+            raise TypeError(
+                "tcsetattr: elements of attributes must be characters or integers")
     out[52:56] = _p32(_flagint(ispeed))
     out[56:60] = _p32(_flagint(ospeed))
     # CPython lets tcsetattr(3) reject a bad `when`; the errno it returns is
@@ -357,31 +385,42 @@ def tcsetattr(fd, when, attributes):
 
 
 def tcsendbreak(fd, duration):
+    fd = _fd(fd)
+    duration = _cint(duration)
     _ioctl(fd, _TCSBRK, duration)
 
 
 def tcdrain(fd):
+    fd = _fd(fd)
     _ioctl(fd, _TCSBRK, 1)
 
 
 def tcflush(fd, queue):
+    fd = _fd(fd)
+    queue = _cint(queue)
     _ioctl(fd, _TCFLSH, queue)
 
 
 def tcflow(fd, action):
-    # valgrind reports this one as passing an unaddressable pointer: its
-    # ioctl table does not know TCXONC takes an integer.  A C program doing
-    # the same call is reported identically.
+    fd = _fd(fd)
+    action = _cint(action)
     _ioctl(fd, _TCXONC, action)
 
 
 def tcgetwinsize(fd):
+    fd = _fd(fd)
     raw = _ioctl(fd, TIOCGWINSZ, bytes(8))
     return (raw[0] | (raw[1] << 8), raw[2] | (raw[3] << 8))
 
 
 def tcsetwinsize(fd, winsz):
-    rows, cols = winsz
+    fd = _fd(fd)
+    if not isinstance(winsz, (tuple, list)) or len(winsz) != 2:
+        raise TypeError("tcsetwinsize, arg 2: must be a 2-tuple of integers")
+    rows = _cint(winsz[0])
+    cols = _cint(winsz[1])
+    if rows < 0 or rows > 65535 or cols < 0 or cols > 65535:
+        raise OverflowError("unsigned short is greater than maximum")
     out = bytearray(8)
     out[0] = rows & 0xFF
     out[1] = (rows >> 8) & 0xFF
