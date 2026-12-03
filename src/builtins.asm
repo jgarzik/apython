@@ -1611,7 +1611,16 @@ DEF_FUNC builtin_range, RNG_FRAME
     cmp r12, 3
     je .range_3
 
-    FAIL exc_TypeError_type, "range expected 1 to 3 arguments", .range_fail
+    test r12, r12
+    jz .range_0
+    mov rsi, r12
+    CSTRING rdi, "range expected at most 3 arguments, got "
+    CSTRING rdx, ""
+    extern set_type_error_counted
+    call set_type_error_counted
+    jmp .range_fail
+.range_0:
+    FAIL exc_TypeError_type, "range expected at least 1 argument, got 0", .range_fail
 
 .range_1:
     ; range(stop): start=0, stop=args[0], step=1

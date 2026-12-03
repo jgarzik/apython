@@ -260,11 +260,16 @@ DEF_FUNC_BARE int_to_i64
     call int_unwrap
     cmp edx, INT_KIND_I64
     je .smallint
+    cmp edx, INT_KIND_GMP
+    jne .not_int
     push rbp
     mov rbp, rsp
     lea rdi, [rdi + PyIntObject.mpz]
     call __gmpz_get_si wrt ..plt
     pop rbp
+    ret
+.not_int:
+    xor eax, eax
     ret
 .imm:
     mov rax, rdi

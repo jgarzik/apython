@@ -303,14 +303,41 @@ DEF_FUNC range_new, RN_FRAME
 
     mov rax, [rbp - RN_START]
     mov [rbx + PyRangeObject.start], rax
+    mov rdx, rax
+    sar rdx, 60
+    inc rdx
+    cmp rdx, 1
+    ja .rn_mark_wide_start
+    jmp .rn_pack_start
+.rn_mark_wide_start:
+    mov qword [rbx + PyRangeObject.wide], 1
+.rn_pack_start:
     V_PACK_I64 rax, rcx
     mov [rbx + PyRangeObject.vstart], rax
     mov rax, [rbp - RN_STOP]
     mov [rbx + PyRangeObject.stop], rax
+    mov rdx, rax
+    sar rdx, 60
+    inc rdx
+    cmp rdx, 1
+    ja .rn_mark_wide_stop
+    jmp .rn_pack_stop
+.rn_mark_wide_stop:
+    mov qword [rbx + PyRangeObject.wide], 1
+.rn_pack_stop:
     V_PACK_I64 rax, rcx
     mov [rbx + PyRangeObject.vstop], rax
     mov rax, [rbp - RN_STEP]
     mov [rbx + PyRangeObject.step], rax
+    mov rdx, rax
+    sar rdx, 60
+    inc rdx
+    cmp rdx, 1
+    ja .rn_mark_wide_step
+    jmp .rn_pack_step
+.rn_mark_wide_step:
+    mov qword [rbx + PyRangeObject.wide], 1
+.rn_pack_step:
     V_PACK_I64 rax, rcx
     mov [rbx + PyRangeObject.vstep], rax
 
@@ -385,9 +412,22 @@ DEF_FUNC_LOCAL range_bound_i64, RBI_FRAME
     mov rdi, [rbp - RBI_V]
     extern int_to_i64
     call int_to_i64
+    ; Require |bound| < 2^60 for narrow int64 arithmetic so stop - start,
+    ; start - step, -step, and (stop - start - 1) can never overflow int64.
+    mov rcx, rax
+    sar rcx, 60
+    inc rcx
+    cmp rcx, 1
+    ja .rbi_wide_i64
     xor edx, edx
     leave
     ret
+.rbi_wide_i64:
+    test rax, rax
+    mov rax, 0x7FFFFFFFFFFFFFFF
+    jns .rbi_saturated
+    mov rax, 0x8000000000000000
+    jmp .rbi_saturated
 .rbi_wide:
     ; Saturate at the end the sign points to; nothing reads this field on a
     ; wide range, and a saturated value is at least ordered correctly.
@@ -1139,6 +1179,7 @@ DEF_FUNC range_obj_richcompare, 8            ; 3 pushes, so rsp is 16-aligned
     mov rax, [rbx + PyRangeObject.step]
     cmp rax, [r12 + PyRangeObject.step]
     jne .rrc_false
+    jmp .rrc_true
 
 .rrc_wide:
     mov rdi, rbx
@@ -1308,8 +1349,33 @@ DEF_FUNC_BARE range_index_of
     ret
 END_FUNC range_index_of
 
-;; range_arg_i64(rdi = a Value, rsi = out) -> eax = 1 and [rsi] = the number,
-;; or eax = 0 when the value is not an integer at all.
+;; range_is_exact_int_or_bool(rdi = Value) -> eax = 1 if exact int or bool, else 0
+DEF_FUNC_BARE range_is_exact_int_or_bool
+    V_IS_INT rdi, rax
+    jae .rie_yes
+    V_TEST_PTR rdi, rax
+    ja .rie_no
+    test rdi, rdi
+    jz .rie_no
+    mov rax, [rdi + PyObject.ob_type]
+    lea rcx, [rel int_type]
+    cmp rax, rcx
+    je .rie_yes
+    lea rcx, [rel bool_type]
+    cmp rax, rcx
+    je .rie_yes
+.rie_no:
+    xor eax, eax
+    ret
+.rie_yes:
+    mov eax, 1
+    ret
+END_FUNC range_is_exact_int_or_bool
+
+;; range_arg_i64(rdi = a Value, rsi = out) ->
+;;   eax = 1 and [rsi] = int64 when Value is exact int or bool fitting in int64,
+;;   eax = -1 when Value is exact int too wide for int64 (never in a narrow range),
+;;   eax = 0 when Value is not exact int/bool (must walk with ==).
 DEF_FUNC range_arg_i64, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rsi
@@ -1329,17 +1395,28 @@ DEF_FUNC range_arg_i64, 8            ; 1 pushes, so rsp is 16-aligned
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel int_type]
     cmp rax, rcx
-    je .rai_heap_int
+    je .rai_exact_int
     lea rcx, [rel bool_type]
     cmp rax, rcx
-    je .rai_heap_int
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_INT_SUBCLASS
-    jz .rai_no
-.rai_heap_int:
+    jne .rai_no
+.rai_exact_int:
+    push rdi
+    push rdi                        ; 16-aligned across int_fits_i64
+    extern int_fits_i64
+    call int_fits_i64
+    pop rdi
+    pop rdi
+    test eax, eax
+    jz .rai_wide_int
     extern int_to_i64
     call int_to_i64
     mov [rbx], rax
     mov eax, 1
+    pop rbx
+    leave
+    ret
+.rai_wide_int:
+    mov eax, -1
     pop rbx
     leave
     ret
@@ -1349,15 +1426,101 @@ DEF_FUNC range_arg_i64, 8            ; 1 pushes, so rsp is 16-aligned
     leave
     ret
 END_FUNC range_arg_i64
+
+;; ============================================================================
+;; range_iter_search(rdi = range, rsi = target Value, edx = mode) -> rax
+;;   mode 0 (contains): 1 if found, 0 if not, -1 on error
+;;   mode 1 (index):    index >= 0 if found, -1 on not found (ValueError set) or error
+;;   mode 2 (count):    count >= 0, -1 on error
+;; Fails: -1
+;; ============================================================================
+RIS_ITER  equ 8
+RIS_ITEM  equ 16
+RIS_CNT   equ 24
+RIS_FRAME equ 32            ; + 3 pushes = 56? Wait: 32 + 24 = 56 -> use 40!
+DEF_FUNC_LOCAL range_iter_search, 40 ; + 3 pushes = 64, 16-aligned
+    push rbx
+    push r12
+    push r13
+    mov r12, rsi                    ; target Value
+    mov r13d, edx                   ; mode
+    mov qword [rbp - RIS_CNT], 0
+    call range_obj_tp_iter
+    test rax, rax
+    jz .ris_err_noiter
+    mov [rbp - RIS_ITER], rax
+    xor ebx, ebx                    ; current index (or count)
+.ris_loop:
+    mov rdi, [rbp - RIS_ITER]
+    extern call_iternext
+    call call_iternext              ; err: NULL checked for pending exception
+    test rax, rax
+    jz .ris_end
+    mov [rbp - RIS_ITEM], rax
+    mov rdi, rax
+    mov rsi, r12
+    mov edx, CMP_EQ
+    call obj_richcompare_bool       ; err: -1 checked below
+    push rax
+    push rax                        ; 16-aligned across DECREF_V
+    mov rdi, [rbp - RIS_ITEM]
+    DECREF_V rdi, rcx
+    pop rax
+    pop rax
+    test eax, eax
+    js .ris_err
+    jz .ris_next
+    ; Match!
+    test r13d, r13d
+    jz .ris_found_contains
+    cmp r13d, 1
+    je .ris_found_index
+    inc qword [rbp - RIS_CNT]
+.ris_next:
+    inc rbx
+    jmp .ris_loop
+.ris_found_contains:
+    mov rdi, [rbp - RIS_ITER]
+    call obj_decref
+    mov eax, 1
+    jmp .ris_done
+.ris_found_index:
+    mov rdi, [rbp - RIS_ITER]
+    call obj_decref
+    mov rax, rbx
+    jmp .ris_done
+.ris_end:
+    mov rdi, [rbp - RIS_ITER]
+    call obj_decref
+    ERR_PENDING .ris_err_noiter
+    cmp r13d, 2
+    je .ris_ret_cnt
+    cmp r13d, 1
+    je .ris_not_found
+    xor eax, eax
+    jmp .ris_done
+.ris_ret_cnt:
+    mov rax, [rbp - RIS_CNT]
+    jmp .ris_done
+.ris_not_found:
+    SET_EXC exc_ValueError_type, "sequence.index(x): x not in sequence"
+    mov rax, -1
+    jmp .ris_done
+.ris_err:
+    mov rdi, [rbp - RIS_ITER]
+    call obj_decref
+.ris_err_noiter:
+    mov rax, -1
+.ris_done:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC range_iter_search
+
 ;; ============================================================================
 ;; range_obj_sq_contains(rdi = the range, rsi = a Value) -> eax = 0 or 1
-;;
-;; `x in range(n)` is arithmetic, not a walk: range_index_of already answers
-;; where a value would sit, and -1 for one that is not a member.  Without the
-;; slot, `x in r` fell through to CONTAINS_OP's iterating fallback -- correct
-;; but O(n) -- and `r.__contains__(x)` raised, because generic_method_contains
-;; has nothing to call.  Anything that is not an integer is compared the slow
-;; way, as CPython does, so `1.0 in range(3)` is still True.
 ;; Fails: -1
 ;; ============================================================================
 RSC_VAL   equ 8
@@ -1374,6 +1537,7 @@ DEF_FUNC_LOCAL range_obj_sq_contains, RSC_FRAME
     call range_arg_i64
     test eax, eax
     jz .rsc_walk
+    js .rsc_no                      ; wide exact int cannot be in narrow range
     mov rdi, [rbp - RSC_SELF]
     mov rsi, [rbp - RSC_VAL]
     call range_index_of
@@ -1384,57 +1548,33 @@ DEF_FUNC_LOCAL range_obj_sq_contains, RSC_FRAME
     ret
 
 .rsc_wide:
-    ; A wide range answers by arithmetic over objects; a member of one does
-    ; not fit an int64 either.
+    mov rdi, rsi
+    call range_is_exact_int_or_bool
+    test eax, eax
+    jz .rsc_walk
+    mov rdi, [rbp - RSC_SELF]
+    mov rsi, [rbp - RSC_ARG]
     call range_wide_index
     test rax, rax
-    jz .rsc_no
+    jz .rsc_wide_check_err
     mov rdi, rax
     DECREF_V rdi, rcx
     mov eax, 1
     leave
     ret
+.rsc_wide_check_err:
+    ERR_PENDING .rsc_err
+    jmp .rsc_no
+.rsc_err:
+    mov rax, -1
+    leave
+    ret
 
 .rsc_walk:
-    ; Not an integer.  A float or a bool can still equal a member, and
-    ; CPython answers by walking.
-    push rbx
-    push r12
-    push r13
-    sub rsp, 8                  ; 3 pushes + this = 32, so rsp stays aligned
-    mov r13, [rbp - RSC_ARG]    ; range_arg_i64 clobbered rsi
-    mov rbx, [rbp - RSC_SELF]
-    mov rdi, rbx
-    call range_obj_sq_length  ; err: a narrow range, whose length is arithmetic
-    mov r12, rax                ; the count
-.rsc_loop:
-    test r12, r12
-    jle .rsc_walk_no
-    dec r12
-    mov rdi, rbx
-    mov rsi, r12
-    call range_obj_sq_item      ; returns a Value -- err: the index is below the length
-    mov rdi, rax
-    mov rsi, r13
-    mov edx, CMP_EQ
-    call obj_richcompare_bool   ; err: -1 checked below
-    test eax, eax
-    jg .rsc_walk_yes
-    js .rsc_walk_raised         ; the comparison raised: -1, as sq_contains says it
-    jmp .rsc_loop
-.rsc_walk_yes:
-    mov eax, 1
-    jmp .rsc_walk_done
-.rsc_walk_raised:
-    mov rax, -1
-    jmp .rsc_walk_done
-.rsc_walk_no:
-    xor eax, eax
-.rsc_walk_done:
-    add rsp, 8
-    pop r13
-    pop r12
-    pop rbx
+    mov rdi, [rbp - RSC_SELF]
+    mov rsi, [rbp - RSC_ARG]
+    xor edx, edx                    ; mode 0 = contains
+    call range_iter_search          ; err: -1 returned directly to caller
     leave
     ret
 
@@ -1448,6 +1588,7 @@ END_FUNC range_obj_sq_contains
 ;; range_method_index(args, nargs) -> the index of the value
 ;; Fails: 0
 RMI_VAL   equ 8
+RMI_ARG   equ 16
 RMI_FRAME equ 24            ; + 1 push = 32, 16-aligned
 DEF_FUNC range_method_index, RMI_FRAME
     push rbx
@@ -1455,12 +1596,14 @@ DEF_FUNC range_method_index, RMI_FRAME
     jne .rmi_arity
     mov rbx, [rdi]              ; self
     mov rdi, [rdi + 8]
+    mov [rbp - RMI_ARG], rdi
     cmp qword [rbx + PyRangeObject.wide], 0
     jne .rmi_wide
     lea rsi, [rbp - RMI_VAL]
     call range_arg_i64
     test eax, eax
-    jz .rmi_not_integer         ; a non-integer could never be a member
+    jz .rmi_walk
+    js .rmi_not_integer         ; wide exact int not in narrow range
     mov rdi, rbx
     mov rsi, [rbp - RMI_VAL]
     call range_index_of
@@ -1471,10 +1614,10 @@ DEF_FUNC range_method_index, RMI_FRAME
     leave
     ret
 .rmi_wide:
-    ; A wide range answers with an index object, which is what CPython's
-    ; range_index does over a long: `range(1 << 71).index(1 << 70)` is not an
-    ; int64 either.
-    mov rsi, rdi
+    call range_is_exact_int_or_bool
+    test eax, eax
+    jz .rmi_walk
+    mov rsi, [rbp - RMI_ARG]
     mov rdi, rbx
     call range_wide_index
     test rax, rax
@@ -1482,7 +1625,19 @@ DEF_FUNC range_method_index, RMI_FRAME
     pop rbx
     leave
     ret
+.rmi_walk:
+    mov rdi, rbx
+    mov rsi, [rbp - RMI_ARG]
+    mov edx, 1                  ; mode 1 = index
+    call range_iter_search
+    ERR_M1 .rmi_fail
+    mov rdi, rax
+    call val_from_i64
+    pop rbx
+    leave
+    ret
 .rmi_wide_missing:
+    ERR_PENDING .rmi_fail
 .rmi_not_integer:
     SET_EXC exc_ValueError_type, "sequence.index(x): x not in sequence"
     jmp .rmi_fail
@@ -1528,9 +1683,10 @@ DEF_FUNC_LOCAL range_set_not_in, RRN_FRAME
     ret                         ; rax = 0, with it pending
 END_FUNC range_set_not_in
 
-;; range_method_count(args, nargs) -> 1 when the value is in the range, else 0
+;; range_method_count(args, nargs) -> count of value in the range
 ;; Fails: 0
 RMC_VAL   equ 8
+RMC_ARG   equ 16
 RMC_FRAME equ 24            ; + 1 push = 32, 16-aligned
 DEF_FUNC range_method_count, RMC_FRAME
     push rbx
@@ -1538,12 +1694,14 @@ DEF_FUNC range_method_count, RMC_FRAME
     jne .rmc_arity
     mov rbx, [rdi]
     mov rdi, [rdi + 8]
+    mov [rbp - RMC_ARG], rdi
     cmp qword [rbx + PyRangeObject.wide], 0
     jne .rmc_wide
     lea rsi, [rbp - RMC_VAL]
     call range_arg_i64
     test eax, eax
-    jz .rmc_zero
+    jz .rmc_walk
+    js .rmc_zero
     mov rdi, rbx
     mov rsi, [rbp - RMC_VAL]
     call range_index_of
@@ -1559,20 +1717,39 @@ DEF_FUNC range_method_count, RMC_FRAME
     leave
     ret
 .rmc_wide:
-    mov rsi, rdi
+    call range_is_exact_int_or_bool
+    test eax, eax
+    jz .rmc_walk
+    mov rsi, [rbp - RMC_ARG]
     mov rdi, rbx
     call range_wide_index
     test rax, rax
-    jz .rmc_zero
+    jz .rmc_wide_zero
     mov rdi, rax
     DECREF_V rdi, rcx
     mov rax, V_INT(1)
     pop rbx
     leave
     ret
+.rmc_wide_zero:
+    ERR_PENDING .rmc_fail
+    jmp .rmc_zero
+.rmc_walk:
+    mov rdi, rbx
+    mov rsi, [rbp - RMC_ARG]
+    mov edx, 2                  ; mode 2 = count
+    call range_iter_search
+    ERR_M1 .rmc_fail
+    mov rdi, rax
+    call val_from_i64
+    pop rbx
+    leave
+    ret
 
 .rmc_arity:
     SET_EXC exc_TypeError_type, "count() takes exactly one argument"
+.rmc_fail:
+    xor eax, eax
     pop rbx
     leave
     ret
