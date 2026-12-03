@@ -789,68 +789,42 @@ DEF_FUNC_BARE op_get_iter
     PUBLISH_FRAME
     VPOP rdi                   ; rdi = iterable Value
     V_TEST_PTR rdi, rax
-    ja .not_iterable
+    ja .use_get_iterator
 
-    push rdi                   ; save iterable ([rsp + 8])
-    sub rsp, 8                 ; 16-byte align
-
-    ; Get tp_iter from type
-    mov rax, [rdi + PyObject.ob_type]
-    mov rcx, rax               ; save type
-    mov rax, [rax + PyTypeObject.tp_iter]
-    test rax, rax
-    jnz .have_iter
-
-    ; tp_iter NULL — try __iter__ on heaptype
-    mov rdx, [rcx + PyTypeObject.tp_flags]
-    test rdx, TYPE_FLAG_HEAPTYPE
-    jz .not_iterable
-    extern dunder_iter
-    lea rsi, [rel dunder_iter]
-    extern dunder_call_1
-    call dunder_call_1          ; err: 0, absent or raised, falls through `jnz .have_iter_result`
-    test rax, rax
-    jnz .have_iter_result
-    ; __iter__ not found — try __getitem__ sequence protocol
-    mov rdi, [rsp + 8]         ; restore obj
-    jmp .try_getitem
-
-.have_iter:
-    ; Call tp_iter(obj) -> iterator
-    call rax
-    ERR_NULL_JUMP
-.have_iter_result:
-    push rax                   ; save iterator on machine stack
-    sub rsp, 8                 ; 16-byte align
-
-    ; DECREF the original iterable (guaranteed heap ptr)
-    mov rdi, [rsp + 24]
-    call obj_decref
-    add rsp, 8
-    pop rax                    ; restore iterator
-    add rsp, 16                ; discard saved iterable + pad
-
-    VPUSH_PTR rax
-    DISPATCH
-
-.try_getitem:
-    ; rdi = original obj. Check if heaptype has __getitem__
+    ; Fast path for static (non-heaptype) types with tp_iter.
     mov rcx, [rdi + PyObject.ob_type]
     mov rdx, [rcx + PyTypeObject.tp_flags]
     test rdx, TYPE_FLAG_HEAPTYPE
-    jz .not_iterable
-    ; A frame of its own for the call, and an odd one: a handler is entered
-    ; 16-aligned, so `push rbp` alone leaves rsp 8 out.
-    push rbp
-    mov rbp, rsp
-    sub rsp, 8
-    extern seq_iter_new
-    call seq_iter_new          ; creates seq_iter wrapping obj
-    leave
-    jmp .have_iter_result
+    jnz .use_get_iterator
+    mov rax, [rcx + PyTypeObject.tp_iter]
+    test rax, rax
+    jz .use_get_iterator
 
-.not_iterable:
-    RAISE exc_TypeError_type, "object is not iterable"
+    push rdi                   ; save iterable ([rsp + 8])
+    sub rsp, 8                 ; 16-byte align
+    call rax                   ; tp_iter(obj) -> iterator or 0
+    mov rdi, [rsp + 8]
+    mov [rsp + 8], rax
+    call obj_decref            ; guaranteed heap ptr on fast path
+    mov rax, [rsp + 8]
+    add rsp, 16
+    ERR_NULL_JUMP
+    VPUSH_PTR rax
+    DISPATCH
+
+.use_get_iterator:
+    push rdi                   ; save iterable Value ([rsp + 8])
+    sub rsp, 8                 ; 16-byte align
+    extern get_iterator
+    call get_iterator          ; err: 0 checked after releasing iterable
+    mov rdi, [rsp + 8]
+    mov [rsp + 8], rax
+    DECREF_V rdi, rcx
+    mov rax, [rsp + 8]
+    add rsp, 16
+    ERR_NULL_JUMP
+    VPUSH_PTR rax
+    DISPATCH
 END_FUNC op_get_iter
 
 ;; ============================================================================
