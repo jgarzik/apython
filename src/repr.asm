@@ -883,8 +883,42 @@ DEF_FUNC set_repr, RB_FRAME
     ret
 
 .sr_recursive:
-    CSTRING rdi, "{...}"
+    ; CPython formats recursive sets as "<type_name>(...)" (e.g. "set(...)",
+    ; "frozenset(...)", "SetSubclass(...)"), NOT "{...}".
+    mov rax, [rbx + PyObject.ob_type]
+    mov r12, [rax + PyTypeObject.tp_name]
+    xor ecx, ecx
+.sr_rec_len:
+    cmp byte [r12 + rcx], 0
+    je .sr_rec_alloc
+    inc rcx
+    jmp .sr_rec_len
+.sr_rec_alloc:
+    mov r13, rcx
+    lea rdi, [rcx + 6]              ; name + "(...)" + NUL
+    call ap_malloc
+    mov r14, rax
+    xor ecx, ecx
+.sr_rec_copy:
+    cmp rcx, r13
+    jge .sr_rec_suffix
+    movzx edx, byte [r12 + rcx]
+    mov [r14 + rcx], dl
+    inc rcx
+    jmp .sr_rec_copy
+.sr_rec_suffix:
+    mov byte [r14 + rcx], '('
+    mov byte [r14 + rcx + 1], '.'
+    mov byte [r14 + rcx + 2], '.'
+    mov byte [r14 + rcx + 3], '.'
+    mov byte [r14 + rcx + 4], ')'
+    mov byte [r14 + rcx + 5], 0
+    mov rdi, r14
     call str_from_cstr_heap
+    mov r12, rax
+    mov rdi, r14
+    call ap_free
+    mov rax, r12
     pop r14
     pop r13
     pop r12

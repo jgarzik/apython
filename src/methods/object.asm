@@ -2942,6 +2942,14 @@ DEF_FUNC %1                     ; 2 pushes + frame 0 = 16, 16-aligned
     ERR_NULL %%fail
 %if %0 >= 4
     NO_KEYWORDS_TP_INIT_RET %2, %4, %%fail
+    ; Any remaining keywords passed NO_KEYWORDS_TP_INIT_RET because a subclass
+    ; overrides __init__: strip them from nargs so immutable __new__ bodies
+    ; (tuple/frozenset/float) see only positional arguments.
+    mov rax, [gs:ThreadState.kw_names_pending]
+    test rax, rax
+    jz %%kw_stripped
+    sub r12, [rax + PyTupleObject.ob_size]
+%%kw_stripped:
 %endif
     ; __new__ CONSUMES the keywords, which is the contract type_call states --
     ; it hands them back to __init__ from its own saved copy.  Leaving them set

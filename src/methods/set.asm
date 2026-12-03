@@ -78,36 +78,44 @@ END_FUNC set_method_add
 ;; args[0]=self, args[1]=elem
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC set_method_remove
+DEF_FUNC set_method_remove, 8           ; + 1 push = 16-aligned
+    push rbx
     cmp rsi, 2
     jne .smr_error
 
     mov rax, rdi
     mov rdi, [rax]          ; self
-    mov rsi, [rax + 8]     ; elem payload
+    mov rsi, [rax + 8]      ; elem Value
+    mov rbx, rsi            ; keep elem for KeyError(elem) if absent
     call set_remove
     ERR_M1 .smr_fail
     test eax, eax
     jnz .smr_keyerr
 
     RET_NONE
+    pop rbx
     leave
     ret
 
 .smr_keyerr:
-    SET_EXC exc_KeyError_type, "element not in set"
+    mov rdi, rbx
+    extern set_key_error
+    call set_key_error
     xor eax, eax
+    pop rbx
     leave
     ret
 
 .smr_fail:
     xor eax, eax                ; hashing or comparing the element raised
+    pop rbx
     leave
     ret
 
 .smr_error:
     SET_EXC exc_TypeError_type, "remove() takes exactly one argument"
     xor eax, eax
+    pop rbx
     leave
     ret
 END_FUNC set_method_remove
@@ -506,6 +514,16 @@ DEF_FUNC_LOCAL set_update_one, SU_FRAME
     extern frozenset_type
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_SET_SUBCLASS
     jnz .supd_from_set
+    extern dict_type
+    lea rcx, [rel dict_type]
+    cmp rax, rcx
+    jne .supd_materialise
+    mov rdi, rbx
+    mov rsi, r12
+    extern set_update_from_dict
+    call set_update_from_dict
+    ERR_M1 .supd_fail
+    jmp .supd_done
 
 .supd_materialise:
     ; Any other iterable: materialise it and add the elements one by one.
@@ -831,13 +849,16 @@ DEF_FUNC_LOCAL set_binop_difference, SMDF_FRAME
     mov rsi, [rdx + rax*8 + SET_ENTRY_KEY]
     test rsi, rsi                        ; occupied?
     jz .smdf_unlock_next
+    mov r13, [rdx + rax*8 + SET_ENTRY_HASH]
     dec r12
 
     INCREF_V rsi, rax
     OBJ_UNLOCK r14
     mov [rbp - SMDF_KEY], rsi
     mov rdi, r15
-    call set_contains
+    mov rdx, r13
+    extern set_contains_prehashed
+    call set_contains_prehashed
     ERR_M1 .smdf_fail_key
     mov rsi, [rbp - SMDF_KEY]
     test eax, eax
@@ -845,7 +866,9 @@ DEF_FUNC_LOCAL set_binop_difference, SMDF_FRAME
 
     ; NOT in other — add to result
     mov rdi, rbx
-    call set_add
+    mov rdx, r13
+    extern set_add_prehashed
+    call set_add_prehashed
     ERR_M1 .smdf_fail_key
 
 .smdf_drop:
@@ -941,11 +964,11 @@ DEF_FUNC_LOCAL set_fold, SF_FRAME
     mov [rbp - SF_N], rsi
     mov [rbp - SF_BODY], rdx
 
-    ; Seed the fold with a copy of self, which is also the whole answer for
-    ; the no-argument form.  A set is a pointer, and a pointer is its own
-    ; Value, so nothing here needs unpacking.
-    mov esi, 1
-    call set_method_copy
+    ; Seed the fold with a fresh copy of self (always distinct from self even
+    ; for exact frozenset, matching CPython's frozenset.intersection() / union()
+    ; / difference() with 0 args).
+    mov rdi, [rdi]
+    call set_copy_fresh
     ERR_NULL .sf_fail
     mov [rbp - SF_ACC], rax
     mov qword [rbp - SF_IDX], 1
@@ -997,6 +1020,29 @@ DEF_FUNC_LOCAL set_fold, SF_FRAME
     leave
     ret
 END_FUNC set_fold
+
+;; ============================================================================
+;; set_copy_fresh(rdi = set or frozenset) -> rax = new set/frozenset clone
+;; Fails: 0
+;; Always allocates a distinct copy (never returns self for exact frozenset).
+;; ============================================================================
+DEF_FUNC_LOCAL set_copy_fresh, 8        ; + 1 push = 16-aligned
+    push rbx
+    mov rbx, rdi
+    call set_result_type
+    mov rdi, rax
+    call set_new_of_type
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    mov rsi, rbx
+    call set_clone_into
+    add rsp, 8
+    pop rax
+    pop rbx
+    leave
+    ret
+END_FUNC set_copy_fresh
 
 ;; set_method_union(rdi = args, rsi = nargs) -> rax = a Value
 ;; The three variadic entry points.  The operators reach the bodies through
@@ -1097,22 +1143,39 @@ END_FUNC set_method_update
 ;; ============================================================================
 ;; set_dunder_init(args, nargs) -> None    -- set.__init__
 ;;
-;; set_method_update under set's own name.  CPython's set_init refuses
-;; keywords outright -- there is no __new__ carve-out, because a subclass that
-;; wants them overrides __init__ and this never runs -- and the message names
-;; the TYPE, not the method the body happens to be shared with.
+;; Clears self first (matching CPython's set_init), enforces 0 or 1 iterable
+;; argument, and refuses keywords outright.
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC_BARE set_dunder_init
-    cmp qword [gs:ThreadState.kw_names_pending], 0
-    jne .kw
-    jmp set_method_update
-.kw:
-    sub rsp, 8                  ; a bare function: align the call
-    NO_KEYWORDS_RET "set() takes no keyword arguments", .fail
-.fail:
-    add rsp, 8
+SDI_ARGS  equ 8
+SDI_NARGS equ 16
+SDI_FRAME equ 16            ; + 0 pushes = 16-aligned
+DEF_FUNC set_dunder_init, SDI_FRAME
+    NO_KEYWORDS_RET "set() takes no keyword arguments", .sdi_fail
+    cmp rsi, 1
+    jl .sdi_arity
+    cmp rsi, 2
+    jg .sdi_arity
+    mov [rbp - SDI_ARGS], rdi
+    mov [rbp - SDI_NARGS], rsi
+    mov rdi, [rdi]              ; self
+    call set_clear_gc
+    cmp qword [rbp - SDI_NARGS], 2
+    jne .sdi_done
+    mov rdi, [rbp - SDI_ARGS]
+    mov esi, 2
+    call set_update_one
+    test rax, rax
+    jz .sdi_fail
+.sdi_done:
+    RET_NONE
+    leave
+    ret
+.sdi_arity:
+    SET_EXC exc_TypeError_type, "set expected at most 1 argument"
+.sdi_fail:
     xor eax, eax
+    leave
     ret
 END_FUNC set_dunder_init
 
@@ -1302,20 +1365,23 @@ DEF_FUNC set_method_symmetric_difference, SMSD_FRAME
     mov rsi, [rdx + rax*8 + SET_ENTRY_KEY]
     test rsi, rsi                        ; occupied?
     jz .smsd_self_unlock_next
+    mov r13, [rdx + rax*8 + SET_ENTRY_HASH]
     dec r12
 
     INCREF_V rsi, rax
     OBJ_UNLOCK r14
     mov [rbp - SMSD_KEY], rsi
     mov rdi, r15
-    call set_contains
+    mov rdx, r13
+    call set_contains_prehashed
     ERR_M1 .smsd_fail_key
     mov rsi, [rbp - SMSD_KEY]
     test eax, eax
     jnz .smsd_self_drop
 
     mov rdi, rbx
-    call set_add
+    mov rdx, r13
+    call set_add_prehashed
     ERR_M1 .smsd_fail_key
 
 .smsd_self_drop:
@@ -1349,20 +1415,23 @@ DEF_FUNC set_method_symmetric_difference, SMSD_FRAME
     mov rsi, [rdx + rax*8 + SET_ENTRY_KEY]
     test rsi, rsi                        ; occupied?
     jz .smsd_other_unlock_next
+    mov r13, [rdx + rax*8 + SET_ENTRY_HASH]
     dec r12
 
     INCREF_V rsi, rax
     OBJ_UNLOCK r15
     mov [rbp - SMSD_KEY], rsi
     mov rdi, r14
-    call set_contains
+    mov rdx, r13
+    call set_contains_prehashed
     ERR_M1 .smsd_fail_key
     mov rsi, [rbp - SMSD_KEY]
     test eax, eax
     jnz .smsd_other_drop
 
     mov rdi, rbx
-    call set_add
+    mov rdx, r13
+    call set_add_prehashed
     ERR_M1 .smsd_fail_key
 
 .smsd_other_drop:
@@ -1862,6 +1931,8 @@ global set_sub_fill
 DEF_FUNC set_sub_fill, SSF_FRAME
     test rdx, rdx
     jz .ssf_done                ; frozenset() -- nothing to fill from
+    cmp rdx, 1
+    ja .ssf_arity
 
     mov [rbp - SSF_ARGS], rdi
     mov rax, [rsi]
@@ -1877,6 +1948,8 @@ DEF_FUNC set_sub_fill, SSF_FRAME
     xor eax, eax
     leave
     ret
+.ssf_arity:
+    SET_EXC exc_TypeError_type, "frozenset expected at most 1 argument"
 .ssf_fail:
     mov rax, -1                 ; not iterable, or iterating it raised
     leave
