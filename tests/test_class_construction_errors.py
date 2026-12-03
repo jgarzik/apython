@@ -7,6 +7,7 @@ import sys, gc
 
 
 def flat(fn):
+    gc.collect()
     for _ in range(300):
         fn()
     gc.collect()
