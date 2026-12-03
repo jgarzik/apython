@@ -228,25 +228,24 @@ END_FUNC slot_current
 ;; slot_tp_hash(rdi = self, edx = tag) -> rax = i64 hash
 ;; Fails: -1
 ;; ============================================================================
-DEF_FUNC slot_tp_hash, 8    ; + 1 push = 16, 16-aligned
+STH_SELF  equ 8
+STH_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+DEF_FUNC slot_tp_hash, STH_FRAME
     ; `__hash__ = None` makes the type unhashable -- the one None case
     ; update_one_slot special-cases, where it installs
     ; PyObject_HashNotImplemented.  Asked here for the same reason
     ; slot_tp_iter asks: dunder_call_1 would otherwise report a NoneType.
-    push rdi
+    mov [rbp - STH_SELF], rdi
     mov rdi, [rdi + PyObject.ob_type]
     lea rsi, [rel sl_hash_name]
     call dunder_lookup
-    pop rdi
+    mov rdi, [rbp - STH_SELF]
     test rax, rax
     jz .sth_go
     IS_NONE rax, rcx
     je .sth_unhashable
-    push rdi
-    sub rsp, 8
     DECREF_V rax, rdx
-    add rsp, 8
-    pop rdi
+    mov rdi, [rbp - STH_SELF]
 
 .sth_go:
     lea rsi, [rel sl_hash_name]

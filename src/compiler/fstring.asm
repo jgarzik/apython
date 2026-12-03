@@ -745,13 +745,12 @@ DEF_FUNC par_fstring_field, FF_FRAME
     pop rcx
     pop rsi
     push rax                            ; save message start
+    sub rsp, 8                          ; keep 16-byte alignment across calls
     push rsi                            ; save ident start
     push rcx                            ; save ident length
-    sub rsp, 8
     mov rdi, rax
     CSTRING rsi, "f-string: invalid conversion character '"
     call comp_msg_cstr
-    add rsp, 8
     pop rcx
     pop rsi
     cmp rcx, 64
@@ -763,6 +762,7 @@ DEF_FUNC par_fstring_field, FF_FRAME
     mov byte [rdi], 0
     CSTRING rsi, "': expected 's', 'r', or 'a'"
     call comp_msg_cstr
+    add rsp, 8
     pop rsi                             ; message start
     mov rdi, rbx
     call par_syntax_error

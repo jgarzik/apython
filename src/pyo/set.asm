@@ -1909,10 +1909,12 @@ DEF_FUNC set_tp_iter, 8            ; 1 push, so rsp is 16-aligned
 
     ; INCREF the set and track iterator with cyclic GC
     push rax
+    push rax
     mov rdi, rbx
     call obj_incref
     mov rdi, [rsp]
     call gc_track
+    pop rax
     pop rax
 
     pop rbx
