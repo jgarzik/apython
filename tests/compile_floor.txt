@@ -901,6 +901,7 @@ test_super_class_bound
 test_super_classmethod_refcount
 test_super_descriptors
 test_super_immediate
+test_super_module_bytecode
 test_super_object
 test_super_proxy
 test_syntax_error_args

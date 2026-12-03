@@ -201,8 +201,6 @@ rows are owed.  Ratios are apython speed over CPython's.
 - **Seven syntax errors differ in position**, held in
   `tests/syntax_floor.txt`: `nonlocal` with no binding reports line 0; a
   mapping pattern's non-literal key; five column differences.
-- **`super(...).attr` at module level compiles to LOAD_SUPER_ATTR**, which
-  CPython emits only inside a function.
 - **`cmath`** fails two of CPython's `test_specific_values` checks (a signed
   zero and a nan); it is libm's, not CPython's own.
 
