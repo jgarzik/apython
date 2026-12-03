@@ -193,9 +193,6 @@ rows are owed.  Ratios are apython speed over CPython's.
 - **Attribute lookup is instance-dict-first unless the MRO holds a data
   descriptor.**  Observable only when user code mutates the class during the
   lookup.
-- **A dunder's result is type-checked for `__str__`, `__repr__` and
-  `__format__` only**; `__hash__`, `__int__`, `__index__` and `__float__`
-  results differ from CPython in wording.
 - **Source that is not valid UTF-8** is refused with our own wording, one
   column off for a bad four-byte lead.
 - **Seven syntax errors differ in position**, held in

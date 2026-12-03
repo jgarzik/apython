@@ -303,6 +303,7 @@ test_dunder_descriptor
 test_dunder_not_callable
 test_dunder_protocols
 test_dunder_receiver
+test_dunder_return_types
 test_dunder_returns_str
 test_dunders
 test_empty_bases
