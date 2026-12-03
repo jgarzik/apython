@@ -57,7 +57,7 @@ than Python.  Whether they count decides how far 95% is.
 | Group | Tests | What they need |
 |---|---|---|
 | `@cpython_only`, skipped because `sys.implementation.name` is `apython` | ~510 | Mixed.  `test_traceback` (122), `test_sys_settrace` (74), `test_call` (47), `test_sys` (21) are mostly ordinary behaviour behind the decorator; the rest assert refcounts and C layout |
-| The C API: `test_capi`, `_testcapi` users (`test_call`, `test_dict_version`, `test_embed`, `test_fileutils`), `_testclinic`, `_testbuffer`'s `ndarray`, `test_cext`, `test_cppext` | ~1,400 | A C extension ABI.  Out of scope for the chosen endpoint |
+| The C API & dynamic loading: `test_capi`, `_testcapi` users (`test_call`, `test_dict_version`, `test_embed`, `test_fileutils`), `_testclinic`, `_testbuffer`'s `ndarray`, `test_cext`, `test_cppext`, `test_importlib.extension`, `test_peg_generator.test_c_parser` | ~1,480 | A C extension ABI / `.so` dynamic loader.  Out of scope for the chosen endpoint |
 | Subinterpreters: `test_interpreters`, `test__xxsubinterpreters`, `test__xxinterpchannels` | ~210 | A second interpreter state in one process |
 | `test_gdb`, `test_perf_profiler`, `test_asdl_parser` | ~70 | A CPython source build |
 
@@ -156,8 +156,7 @@ Everything left is a module a handful of tests short.  230 suites have a
 mission gap; 152 of them are within ten tests and sum to 531.  The larger ones:
 
 `test_re` 37, `test_pickle` 36, `test_bytes` 34, `test_decimal` 34,
-`test_datetime` 30, `test_marshal` 28, `test_context` 28, `test_os` 26,
-`test_ordered_dict` 26, `test_time` 25, `test_peg_generator` 25,
+`test_datetime` 30, `test_marshal` 28, `test_context` 28, `test_ordered_dict` 26, `test_time` 25, `test_os` 26,
 `test_unicode` 24, `test_enumerate` 23, `test_dict_version` 22, `test_codecs`
 21, `test_code` 21, `test_threading` 20, `test_set` 20, `test_memoryio` 16,
 `test_math` 16 (`gamma`, `lgamma`, n-ary `hypot` round differently),

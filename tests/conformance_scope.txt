@@ -20,6 +20,9 @@ exclude test.test_gdb.* Requires a CPython source build and its GDB helpers.
 exclude test.test_perf_profiler.* Requires CPython's perf trampoline and build configuration.
 exclude test.test_perfmaps.* Requires CPython's perf map support.
 exclude test.test_asdl_parser.* Tests the ASDL parser used to build CPython.
+exclude test.test_fileutils.* Tests CPython's internal Python/fileutils.c _Py_normpath helper via _testinternalcapi.
+exclude test.test_importlib.extension.* Exercises dynamic loading of CPython C extension modules (.so).
+exclude test.test_peg_generator.test_c_parser.* Compiles and dynamically loads a CPython C extension parser.
 exclude test.test_monitoring.TestLineAndInstructionEvents.test_try_except Asserts exact CPython compiler bytecode offsets.
 exclude test.test_monitoring.TestInstallIncrementally.test_call_then_instruction Asserts exact CPython compiler bytecode offsets.
 exclude test.test_monitoring.TestInstallIncrementally.test_instruction_then_call Asserts exact CPython compiler bytecode offsets.
