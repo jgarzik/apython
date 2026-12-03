@@ -30,6 +30,7 @@ extern cg_expr
 extern cg_function
 extern cg_name
 extern cg_nameop
+extern cg_set_loc
 extern cg_unit_free
 extern cg_unit_init
 extern cg_unwind_finallys
@@ -304,6 +305,11 @@ DEF_FUNC_LOCAL cg_generic_body, CGB_FRAME
     mov rsi, r13
     call ast_at
     mov ecx, [rax + AstNode.lineno]
+    lea edx, [r13 + 1]
+    cmp edx, [rbx + Comp.deco_node]
+    jne .cgb_own_line
+    mov ecx, [rbx + Comp.deco_line]     ; a decorated def starts at @
+.cgb_own_line:
     mov [rbp - CGB_LINE], rcx
 
     mov rdi, rbx

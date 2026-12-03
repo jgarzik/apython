@@ -22,6 +22,7 @@ extern ast_at
 extern cg_generic_wrap
 extern comp_keep
 extern ast_child
+extern cg_set_loc
 extern ast_obj_at
 extern ast_obj
 extern asm_assemble
@@ -1232,6 +1233,11 @@ DEF_FUNC cg_compile_body, CB_FRAME
     movzx ecx, word [rax + AstNode.flags]
     mov [rbp - CB_SCOPE], rcx
     mov ecx, [rax + AstNode.lineno]
+    lea edx, [r13 + 1]
+    cmp edx, [rbx + Comp.deco_node]
+    jne .cb_own_line
+    mov ecx, [rbx + Comp.deco_line]     ; a decorated def starts at @
+.cb_own_line:
     mov [rbp - CB_LINE], rcx
     mov ecx, [rax + AstNode.b]
     mov [rbp - CB_ARGS], rcx
@@ -2522,7 +2528,9 @@ CD3_I     equ 40
 CD3_N     equ 48
 CD3_TGT   equ 56
 CD3_NAME  equ 64
-CD3_FRAME equ 72          ; + 3 pushes = 96
+CD3_DECO  equ 72
+CD3_SAVE  equ 88          ; 16 bytes: curline/curend, curcol/curendcol
+CD3_FRAME equ 88          ; + 3 pushes = 112, 16-aligned
 DEF_FUNC cg_s_decorated, CD3_FRAME
     push rbx
     push r12
@@ -2541,17 +2549,14 @@ DEF_FUNC cg_s_decorated, CD3_FRAME
     mov ecx, [rax + AstNode.a]
     mov [rbp - CD3_TGT], rcx
 
-    ; Push each decorator, in source order, with its NULL self slot.
+    ; Push each decorator, in source order.  No NULL goes under it: CALL 0
+    ; then finds [decorator, target] and calls the one with the other as
+    ; its only argument, as compiler_decorators arranges it.
     mov qword [rbp - CD3_I], 0
 .push_loop:
     mov rax, [rbp - CD3_I]
     cmp rax, [rbp - CD3_N]
     jae .make
-    mov rdi, r12
-    mov esi, OP_PUSH_NULL
-    xor edx, edx
-    mov rcx, [rbp - CD3_LINE]
-    call cg_emit
     mov rdi, rbx
     mov rsi, r13
     call ast_at
@@ -2569,6 +2574,23 @@ DEF_FUNC cg_s_decorated, CD3_FRAME
     jmp .push_loop
 
 .make:
+    ; The unit about to be built starts at the first decorator's line.
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_at
+    mov rsi, rax
+    xor edx, edx
+    mov rdi, rbx
+    call ast_child
+    mov rdi, rbx
+    mov rsi, rax
+    call ast_at
+    mov ecx, [rax + AstNode.lineno]
+    mov [rbx + Comp.deco_line], ecx
+    mov ecx, [rbp - CD3_TGT]
+    inc ecx
+    mov [rbx + Comp.deco_node], ecx
+
     ; Build the function or class itself, WITHOUT binding its name: the
     ; decorators run first and the result of the last one is what gets bound.
     mov rdi, rbx
@@ -2644,27 +2666,77 @@ DEF_FUNC cg_s_decorated, CD3_FRAME
     mov [rbp - CD3_NAME], rax
 
 .apply:
-    ; One CALL per decorator, innermost first.
+    mov dword [rbx + Comp.deco_node], 0
+    ; One CALL per decorator, innermost first, each at its decorator's
+    ; location (compiler_apply_decorators) -- which is the line a trace
+    ; reports and the span a traceback underlines.
+    mov eax, [r12 + CompUnit.curline]
+    mov [rbp - CD3_SAVE], eax
+    mov eax, [r12 + CompUnit.curend]
+    mov [rbp - CD3_SAVE + 4], eax
+    mov eax, [r12 + CompUnit.curcol]
+    mov [rbp - CD3_SAVE + 8], eax
+    mov eax, [r12 + CompUnit.curendcol]
+    mov [rbp - CD3_SAVE + 12], eax
     mov rax, [rbp - CD3_N]
     mov [rbp - CD3_I], rax
 .apply_loop:
     cmp qword [rbp - CD3_I], 0
-    je .bind
+    je .applied
+    dec qword [rbp - CD3_I]
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_at
+    mov rsi, rax
+    mov rdx, [rbp - CD3_I]
+    mov rdi, rbx
+    call ast_child
+    mov [rbp - CD3_DECO], rax
+    mov rdi, rbx
+    mov rsi, r12
+    mov edx, eax
+    call cg_set_loc
+    mov rdi, rbx
+    mov rsi, [rbp - CD3_DECO]
+    call ast_at
+    mov ecx, [rax + AstNode.lineno]
     mov rdi, r12
     mov esi, OP_CALL
-    mov edx, 1
-    mov rcx, [rbp - CD3_LINE]
+    xor edx, edx
     call cg_emit
-    dec qword [rbp - CD3_I]
     jmp .apply_loop
+.applied:
+    mov eax, [rbp - CD3_SAVE]
+    mov [r12 + CompUnit.curline], eax
+    mov eax, [rbp - CD3_SAVE + 4]
+    mov [r12 + CompUnit.curend], eax
+    mov eax, [rbp - CD3_SAVE + 8]
+    mov [r12 + CompUnit.curcol], eax
+    mov eax, [rbp - CD3_SAVE + 12]
+    mov [r12 + CompUnit.curendcol], eax
 
 .bind:
+    ; The name is bound at the def or class statement itself, as CPython's
+    ; compiler_nameop(LOC(s)) binds it -- the line a trace comes back to
+    ; once the decorators have run.
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, [rbp - CD3_TGT]
+    call cg_set_loc
     mov rdx, [rbp - CD3_NAME]
     mov rdi, rbx
     mov rsi, r12
     mov ecx, CTX_STORE
     xor r8d, r8d
     call cg_nameop
+    mov ecx, [rbp - CD3_SAVE]
+    mov [r12 + CompUnit.curline], ecx
+    mov ecx, [rbp - CD3_SAVE + 4]
+    mov [r12 + CompUnit.curend], ecx
+    mov ecx, [rbp - CD3_SAVE + 8]
+    mov [r12 + CompUnit.curcol], ecx
+    mov ecx, [rbp - CD3_SAVE + 12]
+    mov [r12 + CompUnit.curendcol], ecx
     jmp .ret
 .fail:
     xor eax, eax
