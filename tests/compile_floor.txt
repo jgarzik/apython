@@ -389,6 +389,7 @@ test_fstrings
 test_func_attrs
 test_func_defaults_write
 test_func_dunder_get
+test_func_kwarg_errors
 test_function_attrs
 test_function_constructor
 test_function_module_assign
