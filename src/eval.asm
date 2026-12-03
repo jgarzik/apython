@@ -416,6 +416,27 @@ DEF_FUNC eval_frame
 
 .throw_resume:
     mov byte [r15 + ThreadState.throw_pending], 0
+    ; A throw into a suspended frame is PY_THROW, which sys.settrace and
+    ; sys.setprofile report as 'call' (monitor_throw, legacy_tracing.c) --
+    ; close() and a dropped generator included.  The thrown exception is
+    ; held aside while the tracer runs; one the tracer raises replaces it.
+    cmp qword [r15 + ThreadState.systrace_any], 0
+    je .throw_mon
+    mov rax, [r15 + ThreadState.current_exception]
+    mov qword [r15 + ThreadState.current_exception], 0
+    push rax
+    sub rsp, 8
+    call systrace_call
+    add rsp, 8
+    pop rdi
+    test eax, eax
+    js .throw_trace_raised
+    mov [r15 + ThreadState.current_exception], rdi
+    jmp .throw_mon
+.throw_trace_raised:
+    call obj_decref                 ; the thrown exception, superseded
+    jmp .throw_resume_unwind
+.throw_mon:
     extern mon_exc_active
     cmp qword [rel mon_exc_active], 0
     je .throw_resume_unwind

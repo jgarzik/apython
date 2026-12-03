@@ -787,6 +787,7 @@ test_set_subclass_clear_dealloc
 test_set_subclass_compare
 test_set_subclass_protocol
 test_set_tombstone_reuse
+test_settrace_decorators_with_throw
 test_settrace_events
 test_set_value_probe
 test_set_variadic
