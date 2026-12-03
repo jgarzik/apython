@@ -1211,6 +1211,12 @@ DEF_FUNC_BARE op_load_from_dict_or_globals
     ; DECREF dict (owned ref from TOS) before builtins lookup
     pop rdi                     ; saved dict
     DECREF_VM rdi
+    ; The dict's slot is gone now, and the stack published on entry still
+    ; counts it: a raise from here on -- the builtins lookup, or the
+    ; NameError below -- would have the unwinder release the dict a second
+    ; time.  Every metaclass namespace came out of such a miss one
+    ; reference short.
+    PUBLISH_SP_VM
     pop rsi                     ; name
     push rsi
     push rsi                    ; keep name across builtins lookup (16-aligned)

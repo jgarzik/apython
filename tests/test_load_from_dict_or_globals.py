@@ -32,3 +32,51 @@ def a_class_body_reads_an_enclosing_name():
 
 
 print(a_class_body_reads_an_enclosing_name())
+
+
+# The MISS: a name in neither the class dict, the globals nor the builtins.
+# The handler released the class dict it had popped and then raised with the
+# value stack still published from before the pop, so the unwinder released
+# the dict a second time.  The namespace a metaclass's __prepare__ returned
+# came out of every such NameError one reference short; clearing the frames
+# of the traceback (as unittest's assertRaises does) then freed it while it
+# was still referenced -- test_type_params' test_broken_class_namespace, a
+# segfault under valgrind.
+import gc
+import sys
+import traceback
+
+NS = []
+
+
+class Keep(type):
+    def __prepare__(name, bases):
+        d = {}
+        NS.append(d)
+        return d
+
+
+def miss_in_generic_bases():
+    class Bad(metaclass=Keep):
+        class Inner[U](undefined_base):
+            pass
+
+
+def miss_in_generic_annotation():
+    class Bad(metaclass=Keep):
+        def f[T](x: undefined_annotation):
+            pass
+
+
+for fn in (miss_in_generic_bases, miss_in_generic_annotation):
+    for _ in range(20):
+        try:
+            fn()
+        except NameError as e:
+            print_once = str(e)
+            traceback.clear_frames(e.__traceback__)
+        gc.collect()
+    ns = NS[-1]
+    NS.clear()
+    print(fn.__name__, print_once, "| namespace alive:",
+          sys.getrefcount(ns) >= 2, sorted(k for k in ns if not k.startswith("__")))
