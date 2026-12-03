@@ -79,4 +79,20 @@ except AttributeError as exc:
     txt = "".join(traceback.format_exception(exc))
     assert "Did you mean: 'blech'?" in txt, txt
 
+# 5. getattr() preserves nested AttributeError from __getattribute__
+class Inner:
+    bluch = 1
+
+class Outer:
+    def __getattribute__(self, attr):
+        return Inner().blich
+
+try:
+    getattr(Outer(), "something")
+except AttributeError as exc:
+    assert exc.name == "blich", repr(exc.name)
+    assert isinstance(exc.obj, Inner), repr(exc.obj)
+    txt = "".join(traceback.format_exception(exc))
+    assert "Did you mean: 'bluch'?" in txt, txt
+
 print("OK")

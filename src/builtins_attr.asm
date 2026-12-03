@@ -191,8 +191,8 @@ DEF_FUNC builtin_getattr, 32
     mov rdi, [rbx]
     mov rsi, [rbx + 8]
     xor edx, edx                ; a get, so .name and .obj are filled in
-    extern set_no_attribute
-    call set_no_attribute
+    extern set_attribute_error
+    call set_attribute_error
     jmp .getattr_propagate
 
 .getattr_too_few:
