@@ -115,6 +115,63 @@ DEF_FUNC_LOCAL lru_elem_dealloc, LED_FRAME
 END_FUNC lru_elem_dealloc
 
 ;; ============================================================================
+;; lru_detach_ring_locked(rdi = PyLruCacheObject*) -> rax = detached head or 0
+;; Detaches all ring nodes while caller holds OBJ_LOCK (or in tp_clear/dealloc).
+;; Clears le_prev = 0 on every node and terminates the le_next chain with 0 so
+;; the caller can release the ring's owned refs outside OBJ_LOCK.
+;; ============================================================================
+DEF_FUNC_BARE lru_detach_ring_locked
+    mov rax, [rdi + PyLruCacheObject.lc_root_next]
+    test rax, rax
+    jz .empty
+    cmp rax, rdi
+    je .empty
+    mov rcx, rax
+.walk:
+    mov qword [rcx + PyLruElemObject.le_prev], 0
+    mov rdx, [rcx + PyLruElemObject.le_next]
+    cmp rdx, rdi
+    je .term
+    test rdx, rdx
+    jz .done_walk
+    mov rcx, rdx
+    jmp .walk
+.term:
+    mov qword [rcx + PyLruElemObject.le_next], 0
+.done_walk:
+    mov [rdi + PyLruCacheObject.lc_root_prev], rdi
+    mov [rdi + PyLruCacheObject.lc_root_next], rdi
+    ret
+.empty:
+    mov [rdi + PyLruCacheObject.lc_root_prev], rdi
+    mov [rdi + PyLruCacheObject.lc_root_next], rdi
+    xor eax, eax
+    ret
+END_FUNC lru_detach_ring_locked
+
+;; ============================================================================
+;; lru_free_detached_ring(rdi = PyLruElemObject* head or 0) -> void
+;; Releases the ring's owned ref for every node in a detached le_next chain.
+;; Must be called outside OBJ_LOCK.
+;; ============================================================================
+DEF_FUNC_LOCAL lru_free_detached_ring, 8    ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+.loop:
+    test rbx, rbx
+    jz .done
+    mov rdi, rbx
+    mov rbx, [rbx + PyLruElemObject.le_next]
+    mov qword [rdi + PyLruElemObject.le_next], 0
+    call obj_decref
+    jmp .loop
+.done:
+    pop rbx
+    leave
+    ret
+END_FUNC lru_free_detached_ring
+
+;; ============================================================================
 ;; lru_cache_clear_fields(rdi = PyLruCacheObject*) -> void
 ;; Releases all owned Python references inside a PyLruCacheObject.
 ;; ============================================================================
@@ -122,9 +179,11 @@ LCC_SELF  equ 8
 LCC_FRAME equ 16                        ; + 0 pushes = 16, 16-aligned
 DEF_FUNC_LOCAL lru_cache_clear_fields, LCC_FRAME
     mov [rbp - LCC_SELF], rdi
-    ; Reset ring links before clearing dict so no dangling borrowed pointers exist
-    mov [rdi + PyLruCacheObject.lc_root_prev], rdi
-    mov [rdi + PyLruCacheObject.lc_root_next], rdi
+    ; Detach ring nodes and release the ring's owned references first.
+    call lru_detach_ring_locked
+    mov rdi, rax
+    call lru_free_detached_ring
+    mov rdi, [rbp - LCC_SELF]
 
     mov rax, [rdi + PyLruCacheObject.lc_cache]
     mov qword [rdi + PyLruCacheObject.lc_cache], 0
@@ -427,8 +486,8 @@ LCALL_NPOS  equ 40
 LCALL_KEY   equ 48
 LCALL_RES   equ 56
 LCALL_LINK  equ 64
-LCALL_OKEY  equ 72
-LCALL_ORES  equ 80
+LCALL_CACHE equ 72
+LCALL_OLD   equ 80
 LCALL_FRAME equ 88                      ; + 1 push = 96, 16-aligned
 DEF_FUNC_LOCAL lru_cache_call, LCALL_FRAME
     push rbx
@@ -436,6 +495,8 @@ DEF_FUNC_LOCAL lru_cache_call, LCALL_FRAME
     mov [rbp - LCALL_SELF], rdi
     mov [rbp - LCALL_ARGS], rsi
     mov [rbp - LCALL_NARGS], rdx
+    mov qword [rbp - LCALL_CACHE], 0
+    mov qword [rbp - LCALL_OLD], 0
 
     ; Capture and clear kw_names_pending immediately
     mov rax, [gs:ThreadState.kw_names_pending]
@@ -468,26 +529,34 @@ DEF_FUNC_LOCAL lru_cache_call, LCALL_FRAME
     call obj_hash
     ERR_M1 .fail_key
 
+    ; Snapshot an owned reference to lc_cache under OBJ_LOCK so a concurrent
+    ; cache_clear() cannot free the dict during dict_get.
+    OBJ_LOCK rbx
+    mov rax, [rbx + PyLruCacheObject.lc_cache]
+    INCREF rax
+    mov [rbp - LCALL_CACHE], rax
+    OBJ_UNLOCK rbx
+
     ; Case 2: infinite (maxsize < 0)
     cmp qword [rbx + PyLruCacheObject.lc_maxsize], 0
     jl .infinite
 
     ; Case 3: bounded (maxsize > 0)
-    mov rdi, [rbx + PyLruCacheObject.lc_cache]
+    mov rdi, [rbp - LCALL_CACHE]
     mov rsi, [rbp - LCALL_KEY]
     call dict_get                       ; owned PyLruElemObject* or 0
-    ERR_DICT_GET .fail_key
+    ERR_DICT_GET .fail_key_cache
     test rax, rax
     jz .bounded_miss
 
-    ; Hit! Move link to MRU end under OBJ_LOCK
+    ; Hit! Move link to MRU end under OBJ_LOCK (le_result is immutable)
     mov [rbp - LCALL_LINK], rax
     OBJ_LOCK rbx
-    ; Verify link is still in ring (prev != 0 && next != 0)
+    ; Verify link is still in ring (le_prev != 0; cleared under OBJ_LOCK on evict/clear)
     mov rcx, [rax + PyLruElemObject.le_prev]
-    mov rdx, [rax + PyLruElemObject.le_next]
     test rcx, rcx
     jz .b_hit_res
+    mov rdx, [rax + PyLruElemObject.le_next]
     test rdx, rdx
     jz .b_hit_res
     ; Extract link: prev->next = next; next->prev = prev
@@ -508,6 +577,8 @@ DEF_FUNC_LOCAL lru_cache_call, LCALL_FRAME
 
     mov rdi, [rbp - LCALL_LINK]
     call obj_decref
+    mov rdi, [rbp - LCALL_CACHE]
+    call obj_decref
     mov rax, [rbp - LCALL_KEY]
     DECREF_V rax, rcx
     mov rax, [rbp - LCALL_RES]
@@ -516,6 +587,11 @@ DEF_FUNC_LOCAL lru_cache_call, LCALL_FRAME
     ret
 
 .bounded_miss:
+    ; Release initial cache snapshot before running arbitrary user code
+    mov rdi, [rbp - LCALL_CACHE]
+    mov qword [rbp - LCALL_CACHE], 0
+    call obj_decref
+
     ; Call user function unlocked
     mov rax, [rbp - LCALL_KW]
     mov [gs:ThreadState.kw_names_pending], rax
@@ -528,11 +604,18 @@ DEF_FUNC_LOCAL lru_cache_call, LCALL_FRAME
     jz .fail_key
     mov [rbp - LCALL_RES], rax
 
+    ; Grab current lc_cache snapshot under OBJ_LOCK
+    OBJ_LOCK rbx
+    mov rax, [rbx + PyLruCacheObject.lc_cache]
+    INCREF rax
+    mov [rbp - LCALL_CACHE], rax
+    OBJ_UNLOCK rbx
+
     ; Re-check if key was inserted reentrantly during func call
-    mov rdi, [rbx + PyLruCacheObject.lc_cache]
+    mov rdi, [rbp - LCALL_CACHE]
     mov rsi, [rbp - LCALL_KEY]
     call dict_get
-    ERR_DICT_GET .fail_key_res
+    ERR_DICT_GET .fail_key_res_cache
     test rax, rax
     jz .bounded_store
     ; Already inserted reentrantly: just release temp ref and count miss
@@ -541,6 +624,8 @@ DEF_FUNC_LOCAL lru_cache_call, LCALL_FRAME
     OBJ_LOCK rbx
     inc qword [rbx + PyLruCacheObject.lc_misses]
     OBJ_UNLOCK rbx
+    mov rdi, [rbp - LCALL_CACHE]
+    call obj_decref
     mov rax, [rbp - LCALL_KEY]
     DECREF_V rax, rcx
     mov rax, [rbp - LCALL_RES]
@@ -549,94 +634,8 @@ DEF_FUNC_LOCAL lru_cache_call, LCALL_FRAME
     ret
 
 .bounded_store:
-    ; Check if cache is full (dict.ob_size >= maxsize)
-    OBJ_LOCK rbx
-    inc qword [rbx + PyLruCacheObject.lc_misses]
-    mov rax, [rbx + PyLruCacheObject.lc_cache]
-    mov rcx, [rax + PyDictObject.ob_size]
-    cmp rcx, [rbx + PyLruCacheObject.lc_maxsize]
-    jl .bounded_alloc_new
-    ; Evict oldest = root->next (if ring non-empty)
-    mov rdx, [rbx + PyLruCacheObject.lc_root_next]
-    cmp rdx, rbx
-    je .bounded_alloc_new
-    ; Unlink oldest from ring and take an extra ref before unlocking
-    mov r8, [rdx + PyLruElemObject.le_next]
-    mov [rbx + PyLruCacheObject.lc_root_next], r8
-    mov [r8 + PyLruElemObject.le_prev], rbx
-    mov qword [rdx + PyLruElemObject.le_prev], 0
-    mov qword [rdx + PyLruElemObject.le_next], 0
-    INCREF rdx
-    mov [rbp - LCALL_LINK], rdx
-    mov rax, [rdx + PyLruElemObject.le_key]
-    INCREF_V rax, rcx
-    mov [rbp - LCALL_OKEY], rax
-    mov rax, [rdx + PyLruElemObject.le_result]
-    INCREF_V rax, rcx
-    mov [rbp - LCALL_ORES], rax
-    OBJ_UNLOCK rbx
-
-    ; Delete old key from cache dict outside OBJ_LOCK
-    mov rdi, [rbx + PyLruCacheObject.lc_cache]
-    mov rsi, [rbp - LCALL_OKEY]
-    call dict_del_opt                   ; err: -1 with no exc means already deleted; check pending
-    ERR_PENDING .b_evict_err
-
-    ; Reuse link node with new key and result
-    mov rdx, [rbp - LCALL_LINK]
-    mov r8, [rdx + PyLruElemObject.le_key]
-    mov r9, [rdx + PyLruElemObject.le_result]
-    mov rax, [rbp - LCALL_KEY]
-    INCREF_V rax, rcx
-    mov [rdx + PyLruElemObject.le_key], rax
-    mov rax, [rbp - LCALL_RES]
-    INCREF_V rax, rcx
-    mov [rdx + PyLruElemObject.le_result], rax
-    ; Release link's old refs (OKEY/ORES still hold refs so DECREF won't run __del__ early)
-    XDECREF_V r8, rcx
-    XDECREF_V r9, rcx
-
-    ; Insert reused link into cache dict
-    mov rdi, [rbx + PyLruCacheObject.lc_cache]
-    mov rsi, [rbp - LCALL_KEY]
-    mov rdx, [rbp - LCALL_LINK]
-    call dict_set
-    ERR_M1 .b_evict_err
-
-    ; Append reused link to MRU end under OBJ_LOCK
-    OBJ_LOCK rbx
-    mov rax, [rbp - LCALL_LINK]
-    mov rcx, [rbx + PyLruCacheObject.lc_root_prev]
-    mov [rcx + PyLruElemObject.le_next], rax
-    mov [rbx + PyLruCacheObject.lc_root_prev], rax
-    mov [rax + PyLruElemObject.le_prev], rcx
-    mov [rax + PyLruElemObject.le_next], rbx
-    OBJ_UNLOCK rbx
-
-    mov rdi, [rbp - LCALL_LINK]
-    call obj_decref
-    mov rax, [rbp - LCALL_OKEY]
-    DECREF_V rax, rcx
-    mov rax, [rbp - LCALL_ORES]
-    DECREF_V rax, rcx
-    mov rax, [rbp - LCALL_KEY]
-    DECREF_V rax, rcx
-    mov rax, [rbp - LCALL_RES]
-    pop rbx
-    leave
-    ret
-
-.b_evict_err:
-    mov rdi, [rbp - LCALL_LINK]
-    call obj_decref
-    mov rax, [rbp - LCALL_OKEY]
-    DECREF_V rax, rcx
-    mov rax, [rbp - LCALL_ORES]
-    DECREF_V rax, rcx
-    jmp .fail_key_res
-
-.bounded_alloc_new:
-    OBJ_UNLOCK rbx
+    ; Always allocate a fresh immutable PyLruElemObject (never reuse evicted
+    ; nodes in place, so concurrent hit threads reading le_result are race-free).
     mov edi, PyLruElemObject_size
     call ap_malloc
     INIT_OBJ_RC rax
@@ -652,24 +651,64 @@ DEF_FUNC_LOCAL lru_cache_call, LCALL_FRAME
     mov [rax + PyLruElemObject.le_result], rdx
     mov [rbp - LCALL_LINK], rax
 
-    mov rdi, [rbx + PyLruCacheObject.lc_cache]
+    mov rdi, [rbp - LCALL_CACHE]
     mov rsi, [rbp - LCALL_KEY]
     mov rdx, rax
     call dict_set
     ERR_M1 .b_new_err
 
-    ; Append link to MRU end under OBJ_LOCK
+    ; Link into MRU end and optionally evict LRU oldest under OBJ_LOCK.
+    ; The ring holds its own owned ref on every linked node.
+    mov qword [rbp - LCALL_OLD], 0
     OBJ_LOCK rbx
+    inc qword [rbx + PyLruCacheObject.lc_misses]
+    mov rax, [rbp - LCALL_CACHE]
+    cmp rax, [rbx + PyLruCacheObject.lc_cache]
+    jne .b_store_unlock                 ; cache_clear() ran concurrently; do not link stale node
     mov rax, [rbp - LCALL_LINK]
+    INCREF rax                          ; ring's owned reference
     mov rcx, [rbx + PyLruCacheObject.lc_root_prev]
     mov [rcx + PyLruElemObject.le_next], rax
     mov [rbx + PyLruCacheObject.lc_root_prev], rax
     mov [rax + PyLruElemObject.le_prev], rcx
     mov [rax + PyLruElemObject.le_next], rbx
+
+    ; Evict oldest if dict size exceeds maxsize
+    mov rcx, [rbp - LCALL_CACHE]
+    mov rcx, [rcx + PyDictObject.ob_size]
+    cmp rcx, [rbx + PyLruCacheObject.lc_maxsize]
+    jle .b_store_unlock
+    mov rdx, [rbx + PyLruCacheObject.lc_root_next]
+    cmp rdx, rbx
+    je .b_store_unlock
+    cmp rdx, rax
+    je .b_store_unlock
+    ; Unlink oldest; ring's owned ref transfers to [rbp - LCALL_OLD]
+    mov r8, [rdx + PyLruElemObject.le_next]
+    mov [rbx + PyLruCacheObject.lc_root_next], r8
+    mov [r8 + PyLruElemObject.le_prev], rbx
+    mov qword [rdx + PyLruElemObject.le_prev], 0
+    mov qword [rdx + PyLruElemObject.le_next], 0
+    mov [rbp - LCALL_OLD], rdx
+.b_store_unlock:
     OBJ_UNLOCK rbx
 
+    ; Delete evicted key from cache dict outside OBJ_LOCK, then drop ring ref
+    mov rdx, [rbp - LCALL_OLD]
+    test rdx, rdx
+    jz .b_store_done
+    mov rdi, [rbp - LCALL_CACHE]
+    mov rsi, [rdx + PyLruElemObject.le_key]
+    call dict_del_opt                   ; err: -1 without exc means already removed
+    mov rdi, [rbp - LCALL_OLD]
+    call obj_decref
+    ERR_PENDING .b_new_err
+
+.b_store_done:
     mov rdi, [rbp - LCALL_LINK]
-    call obj_decref                     ; dict holds its own ref
+    call obj_decref                     ; dict + ring hold their own refs
+    mov rdi, [rbp - LCALL_CACHE]
+    call obj_decref
     mov rax, [rbp - LCALL_KEY]
     DECREF_V rax, rcx
     mov rax, [rbp - LCALL_RES]
@@ -680,19 +719,21 @@ DEF_FUNC_LOCAL lru_cache_call, LCALL_FRAME
 .b_new_err:
     mov rdi, [rbp - LCALL_LINK]
     call obj_decref
-    jmp .fail_key_res
+    jmp .fail_key_res_cache
 
 .infinite:
-    mov rdi, [rbx + PyLruCacheObject.lc_cache]
+    mov rdi, [rbp - LCALL_CACHE]
     mov rsi, [rbp - LCALL_KEY]
     call dict_get
-    ERR_DICT_GET .fail_key
+    ERR_DICT_GET .fail_key_cache
     test rax, rax
     jz .inf_miss
     mov [rbp - LCALL_RES], rax
     OBJ_LOCK rbx
     inc qword [rbx + PyLruCacheObject.lc_hits]
     OBJ_UNLOCK rbx
+    mov rdi, [rbp - LCALL_CACHE]
+    call obj_decref
     mov rax, [rbp - LCALL_KEY]
     DECREF_V rax, rcx
     mov rax, [rbp - LCALL_RES]
@@ -701,6 +742,10 @@ DEF_FUNC_LOCAL lru_cache_call, LCALL_FRAME
     ret
 
 .inf_miss:
+    mov rdi, [rbp - LCALL_CACHE]
+    mov qword [rbp - LCALL_CACHE], 0
+    call obj_decref
+
     mov rax, [rbp - LCALL_KW]
     mov [gs:ThreadState.kw_names_pending], rax
     mov rdi, [rbx + PyLruCacheObject.lc_func]
@@ -712,15 +757,23 @@ DEF_FUNC_LOCAL lru_cache_call, LCALL_FRAME
     jz .fail_key
     mov [rbp - LCALL_RES], rax
 
-    mov rdi, [rbx + PyLruCacheObject.lc_cache]
+    OBJ_LOCK rbx
+    mov rax, [rbx + PyLruCacheObject.lc_cache]
+    INCREF rax
+    mov [rbp - LCALL_CACHE], rax
+    OBJ_UNLOCK rbx
+
+    mov rdi, [rbp - LCALL_CACHE]
     mov rsi, [rbp - LCALL_KEY]
-    mov rdx, rax
+    mov rdx, [rbp - LCALL_RES]
     call dict_set
-    ERR_M1 .fail_key_res
+    ERR_M1 .fail_key_res_cache
 
     OBJ_LOCK rbx
     inc qword [rbx + PyLruCacheObject.lc_misses]
     OBJ_UNLOCK rbx
+    mov rdi, [rbp - LCALL_CACHE]
+    call obj_decref
     mov rax, [rbp - LCALL_KEY]
     DECREF_V rax, rcx
     mov rax, [rbp - LCALL_RES]
@@ -743,9 +796,20 @@ DEF_FUNC_LOCAL lru_cache_call, LCALL_FRAME
     leave
     ret
 
+.fail_key_res_cache:
+    mov rdi, [rbp - LCALL_CACHE]
+    test rdi, rdi
+    jz .fail_key_res
+    call obj_decref
 .fail_key_res:
     mov rax, [rbp - LCALL_RES]
     DECREF_V rax, rcx
+    jmp .fail_key
+.fail_key_cache:
+    mov rdi, [rbp - LCALL_CACHE]
+    test rdi, rdi
+    jz .fail_key
+    call obj_decref
 .fail_key:
     mov rax, [rbp - LCALL_KEY]
     DECREF_V rax, rcx
@@ -997,25 +1061,31 @@ END_FUNC lru_m_cache_info
 ;; ============================================================================
 ;; lru_m_cache_clear(rdi = args, rsi = nargs) -> None
 ;; ============================================================================
-DEF_FUNC_LOCAL lru_m_cache_clear, 8     ; + 1 push = 16, 16-aligned
+LMC_OLD   equ 8
+LMC_RING  equ 16
+LMC_FRAME equ 24                        ; + 1 push = 32, 16-aligned
+DEF_FUNC_LOCAL lru_m_cache_clear, LMC_FRAME
     push rbx
     NO_KEYWORDS_RET "cache_clear() takes no keyword arguments", .fail
     mov rbx, [rdi]
     call dict_new
     test rax, rax
     jz .fail
+    mov [rbp - LMC_OLD], rax            ; temporarily hold new_dict across detach
     OBJ_LOCK rbx
-    mov [rbx + PyLruCacheObject.lc_root_prev], rbx
-    mov [rbx + PyLruCacheObject.lc_root_next], rbx
+    mov rdi, rbx
+    call lru_detach_ring_locked
+    mov [rbp - LMC_RING], rax
     mov qword [rbx + PyLruCacheObject.lc_hits], 0
     mov qword [rbx + PyLruCacheObject.lc_misses], 0
+    mov rax, [rbp - LMC_OLD]            ; new_dict
     mov rdi, [rbx + PyLruCacheObject.lc_cache]
     mov [rbx + PyLruCacheObject.lc_cache], rax
-    push rdi
-    sub rsp, 8
+    mov [rbp - LMC_OLD], rdi            ; old_dict
     OBJ_UNLOCK rbx
-    add rsp, 8
-    pop rdi
+    mov rdi, [rbp - LMC_RING]
+    call lru_free_detached_ring
+    mov rdi, [rbp - LMC_OLD]
     test rdi, rdi
     jz .done
     call obj_decref

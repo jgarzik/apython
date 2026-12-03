@@ -533,6 +533,7 @@ test_load_attr_per_name
 test_load_attr_property_ic
 test_load_from_dict_or_globals
 test_long_name_error
+test_lru_cache_threaded
 test_lzma
 test_maketrans
 test_map_multi
