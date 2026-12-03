@@ -801,6 +801,24 @@ DEF_FUNC tb_write_str
 END_FUNC tb_write_str
 
 ;; ============================================================================
+;; tb_drop_pending() -> nothing
+;; Releases whatever became pending while a report was being written.  The
+;; report runs Python (a __str__, a file's write, a getattr) with the
+;; exception being reported already taken out of the global, and a failure
+;; in one step must not be left pending for the next.
+;; ============================================================================
+DEF_FUNC tb_drop_pending
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .tdp_out
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+.tdp_out:
+    leave
+    ret
+END_FUNC tb_drop_pending
+
+;; ============================================================================
 ;; tb_write_dec(rdi = signed value) -> nothing
 ;; ============================================================================
 TD_BUF   equ 32
@@ -2539,7 +2557,7 @@ DEF_FUNC tb_print_one, TP_FRAME
     mov rdi, [rbp - TP_EXC]
     call obj_str                ; err: 0 checked below
     test rax, rax
-    jz .tp_newline
+    jz .tp_str_failed
     mov [rbp - TP_TMP], rax
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel str_type]
@@ -2554,6 +2572,14 @@ DEF_FUNC tb_print_one, TP_FRAME
 .tp_release:
     mov rdi, [rbp - TP_TMP]
     call obj_decref
+    jmp .tp_newline
+
+.tp_str_failed:
+    ; A __str__ that raises is reported in place of the text, and the error
+    ; it raised is dropped (print_exception_message).
+    call tb_drop_pending
+    CSTRING rdi, ": <exception str() failed>"
+    call tb_write_cstr
 
 .tp_newline:
     CSTRING rdi, `\n`
@@ -2575,11 +2601,12 @@ END_FUNC tb_print_one
 ;; ============================================================================
 ;; tb_write_exc_typename(rdi = an exception's type) -> nothing; written
 ;;
-;; What traceback.py's TracebackException.format_exception_only writes: the
-;; class's __qualname__, preceded by its __module__ and a dot unless that is
-;; "__main__" or "builtins" -- "subprocess.CalledProcessError",
-;; "json.decoder.JSONDecodeError", plain "ValueError".  Either attribute not
-;; being a str falls back to the bare tp_name, as the plain name was before.
+;; CPython's print_exception_message: the class's __module__ and a dot unless
+;; that is "__main__" or "builtins", then its __qualname__ --
+;; "subprocess.CalledProcessError", "json.decoder.JSONDecodeError", plain
+;; "ValueError".  A __module__ that is missing or not a str is written as
+;; "<unknown>.", as CPython does.  A __qualname__ that cannot be read falls
+;; back to tp_name (CPython reads ht_qualname directly, which cannot fail).
 ;; ============================================================================
 TWN_TYPE  equ 8
 TWN_KEY   equ 16
@@ -2590,16 +2617,15 @@ DEF_FUNC_LOCAL tb_write_exc_typename, TWN_FRAME
     mov [rbp - TWN_TYPE], rdi
     mov qword [rbp - TWN_MOD], 0
     mov qword [rbp - TWN_QUAL], 0
-    CSTRING rdi, "__qualname__"
-    call twn_get_str
-    mov [rbp - TWN_QUAL], rax
-    test rax, rax
-    jz .twn_plain
     CSTRING rdi, "__module__"
     call twn_get_str
     mov [rbp - TWN_MOD], rax
     test rax, rax
-    jz .twn_qual
+    jnz .twn_have_mod
+    CSTRING rdi, "<unknown>."
+    call tb_write_cstr
+    jmp .twn_qual
+.twn_have_mod:
     lea rdi, [rax + PyStrObject.data]
     CSTRING rsi, "__main__"
     call ap_strcmp
@@ -2616,7 +2642,12 @@ DEF_FUNC_LOCAL tb_write_exc_typename, TWN_FRAME
     CSTRING rdi, "."
     call tb_write_cstr
 .twn_qual:
-    mov rdi, [rbp - TWN_QUAL]
+    CSTRING rdi, "__qualname__"
+    call twn_get_str
+    mov [rbp - TWN_QUAL], rax
+    test rax, rax
+    jz .twn_plain
+    mov rdi, rax
     call tb_write_str
     jmp .twn_release
 .twn_plain:
@@ -2655,7 +2686,7 @@ twn_get_str:
     add rsp, 8
     pop rax
     test rax, rax
-    jz .tgs_out
+    jz .tgs_miss
     V_TEST_PTR rax, rcx
     ja .tgs_drop
     mov rcx, [rax + PyObject.ob_type]
@@ -2665,6 +2696,10 @@ twn_get_str:
 .tgs_drop:
     mov rdi, rax
     DECREF_V rdi, rcx
+    xor eax, eax
+    jmp .tgs_out
+.tgs_miss:
+    call tb_drop_pending        ; a lookup that raised is a miss, not an error
     xor eax, eax
 .tgs_out:
     add rsp, 8

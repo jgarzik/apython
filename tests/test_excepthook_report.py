@@ -60,3 +60,42 @@ try:
         ValueError, ValueError("ignored"), None))
 finally:
     sys.stderr = old
+
+
+# The message line: module.qualname, then ": str(exc)" unless that is empty.
+# A __module__ that is not a str is "<unknown>." (print_exception_message),
+# and a __str__ that raises is reported in place of the text.
+class NotUnicode(Exception):
+    def __str__(self):
+        return "I am X"
+
+
+NotUnicode.__module__ = 42
+show("__module__ is not a str", NotUnicode())
+NotUnicode.__module__ = None
+show("__module__ is None", NotUnicode())
+
+
+class BadStr(Exception):
+    def __str__(self):
+        1 / 0
+
+
+show("__str__ raises", BadStr())
+print("still nothing pending:", sys.exc_info())
+
+
+class EmptyStr(Exception):
+    def __str__(self):
+        return ""
+
+
+show("__str__ is empty", EmptyStr())
+
+
+class Plain(Exception):
+    pass
+
+
+Plain.__module__ = "some.where"
+show("dotted __module__", Plain("x"))
