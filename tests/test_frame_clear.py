@@ -119,3 +119,56 @@ ft.clear()
 print("trace after clear:", ft.f_trace)
 
 print("done")
+
+
+print("--- clearing an eval/exec frame leaves the caller's dicts alone ---")
+# A frame running module-level code -- exec(), eval(), a module body -- uses
+# the caller's own mapping as its locals, and its globals too when none are
+# given.  clear() drops the frame's hold on that mapping; it must not empty
+# it.  unittest's assertRaises clears every frame of the traceback it
+# caught, so emptying it in place wiped the module globals of any test that
+# let an eval raise -- test_typing lost 450 tests to `get_type_hints` and
+# every other imported name disappearing after one such test.
+import traceback
+
+G = {"x": 1, "y": 2}
+try:
+    eval("undefined_name", G)
+except NameError as e:
+    traceback.clear_frames(e.__traceback__)
+print("eval globals:", sorted(k for k in G if k != "__builtins__"))
+
+G = {"x": 1}
+L = {"loc": 1}
+try:
+    eval("undefined_name", G, L)
+except NameError as e:
+    traceback.clear_frames(e.__traceback__)
+print("eval locals:", L, sorted(k for k in G if k != "__builtins__"))
+
+G = {"a": 1}
+try:
+    exec("b = 2\nraise KeyError('k')", G)
+except KeyError as e:
+    tb = e.__traceback__
+    while tb.tb_next:
+        tb = tb.tb_next
+    frame = tb.tb_frame
+    whole = e.__traceback__
+traceback.clear_frames(whole)
+print("exec globals:", sorted(k for k in G if k != "__builtins__"))
+print("exec frame code survives:", frame.f_code.co_name)
+
+# And this module's own globals, as unittest's assertRaises reaches them.
+import unittest
+
+
+class T(unittest.TestCase):
+    def test(self):
+        with self.assertRaises(NameError):
+            eval("undefined_name", globals())
+
+
+unittest.TextTestRunner(stream=open("/dev/null", "w")).run(
+    unittest.defaultTestLoader.loadTestsFromTestCase(T))
+print("module globals survive:", "traceback" in globals(), "T" in globals())

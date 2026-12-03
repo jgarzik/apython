@@ -1361,21 +1361,22 @@ DEF_FUNC frameobj_method_clear, FMC_FRAME
     mov qword [rax + PyFrameObject.f_frame], 0
 .fmc_detached:
 
-    mov rdi, [rax + PyFrameObject.f_locals]
-    test rdi, rdi
-    jz .fmc_no_locals
-    ; CPython leaves f_locals an EMPTY DICT, not None: what clear() drops is
-    ; the fast locals, and the mapping over them survives.  Emptying it in
-    ; place releases exactly the references the cycle runs through, and keeps
-    ; the object for anything already holding it -- releasing the dict instead
-    ; made `frame.f_locals` read None afterwards, where CPython reads {}.
-    sub rsp, 16
-    mov [rsp], rdi
-    mov rdi, rsp
-    mov esi, 1
-    extern dict_method_clear
-    call dict_method_clear
-    add rsp, 16
+    cmp qword [rax + PyFrameObject.f_locals], 0
+    je .fmc_no_locals
+    ; The frame's hold on its locals mapping is dropped, and a fresh empty
+    ; dict takes its place: CPython's f_locals reads {} after clear(), not
+    ; None.  The old mapping is RELEASED, never emptied in place -- for a
+    ; frame running module-level code (exec, eval, a module body) it is the
+    ; caller's own dict, often the module's globals, and unittest's
+    ; assertRaises clears every frame of the traceback it catches.
+    extern dict_new
+    call dict_new
+    test rax, rax
+    jz .fmc_failed              ; out of memory, already recorded
+    mov rcx, [rbp - FMC_SELF]
+    mov rdi, [rcx + PyFrameObject.f_locals]
+    mov [rcx + PyFrameObject.f_locals], rax
+    call obj_decref             ; may run user code: nothing live is held
 .fmc_no_locals:
     mov rax, [rbp - FMC_SELF]
     mov rdi, [rax + PyFrameObject.f_trace]
