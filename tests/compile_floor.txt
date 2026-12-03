@@ -632,6 +632,7 @@ test_numeric_dunders
 test_numeric_hash
 test_numeric_subclasses
 test_object_doc
+test_object_dunder_default
 test_object_dunder_inherit
 test_object_eq_recursion
 test_object_model_errors
