@@ -260,3 +260,134 @@ encoded_case("cookie after code is ignored", "x=0\n# coding: GBK\n",
              "h\xe9 ho", "utf-8")
 encoded_case("latin-1 spelled with underscores", "# -*- coding: latin_1 -*-\n",
              "caf\xe9", "latin-1")
+
+
+# Exception groups (print_exception_group): each nesting level indents two
+# columns and draws a "| " margin before every line it owns, numbered
+# separators open each sub-exception, at most 15 are shown and 10 levels
+# deep, and the last one closes the frame.
+def raise_eg(msg, excs):
+    raise ExceptionGroup(msg, excs)
+
+
+def eg_basic():
+    raise_eg("eg", [ValueError(1), TypeError(2)])
+
+
+def eg_nested():
+    try:
+        raise_eg("inner", [KeyError("k"), ValueError("v")])
+    except ExceptionGroup as inner:
+        raise_eg("outer", [inner, OSError("o")])
+
+
+def eg_cause():
+    try:
+        raise_eg("cause", [ValueError(1)])
+    except ExceptionGroup as c:
+        raise ExceptionGroup("eg", [TypeError(2)]) from c
+
+
+def eg_context():
+    try:
+        raise_eg("ctx", [ValueError(1)])
+    except ExceptionGroup:
+        raise ExceptionGroup("eg", [TypeError(2)])
+
+
+def eg_chained_member():
+    try:
+        1 / 0
+    except ZeroDivisionError as z:
+        try:
+            raise ValueError("member") from z
+        except ValueError as v:
+            raise_eg("chained", [v])
+
+
+def eg_wide():
+    raise_eg("wide", [ValueError(i) for i in range(1000)])
+
+
+def eg_sixteen():
+    raise_eg("sixteen", [ValueError(i) for i in range(16)])
+
+
+def eg_deep():
+    e = TypeError("bottom")
+    for i in range(14):
+        e = ExceptionGroup("level %d" % i, [e, ValueError(i)])
+    raise e
+
+
+def eg_notes():
+    excs = []
+    for i in range(3):
+        e = ValueError(i)
+        e.add_note("note %d" % i)
+        e.add_note("second line\nof note %d" % i)
+        excs.append(e)
+    eg = ExceptionGroup("noted", excs)
+    eg.add_note("group note")
+    raise eg
+
+
+show("group", caught(eg_basic))
+show("nested group", caught(eg_nested))
+show("group with a cause", caught(eg_cause))
+show("group with a context", caught(eg_context))
+show("member with its own chain", caught(eg_chained_member))
+show("1000 members", caught(eg_wide))
+show("16 members", caught(eg_sixteen))
+show("14 levels", caught(eg_deep))
+show("notes in a group", caught(eg_notes))
+bare = BaseExceptionGroup("no traceback", [ValueError("a"), BaseExceptionGroup(
+    "inner base", [KeyboardInterrupt()])])
+show("group with no traceback", bare)
+same = ValueError("twice")
+show("one member twice", ExceptionGroup("dup", [same, same]))
+
+# __notes__ as print_exception_notes reads it: a real attribute lookup, a
+# non-sequence printed by repr, a str() or repr() that raises reported in
+# place, every line of a note under the margin, and an error from looking
+# them up reported as a note.
+class BadThing:
+    def __str__(self):
+        return "bad str"
+
+    def __repr__(self):
+        return "bad repr"
+
+
+class Unprintable:
+    def __repr__(self):
+        raise ValueError("bad value")
+
+    def __str__(self):
+        raise ValueError("bad value")
+
+
+for notes in (BadThing(), Unprintable(), [BadThing(), "Final Note"],
+              [Unprintable(), "Final Note"], "do not explode",
+              b"not numbers", ("tuple", "notes"), ["a\nb", "c\r\nd", ""],
+              None, ["ends with newline\n"]):
+    e = ValueError(123)
+    e.__notes__ = notes
+    show("notes " + type(notes).__name__, e)
+    nested = ExceptionGroup("g", [e])
+    show("notes in a group, " + type(notes).__name__, nested)
+
+
+class BrokenException(Exception):
+    broken = False
+
+    def __getattr__(self, name):
+        if self.broken:
+            raise ValueError(f"no {name}")
+        raise AttributeError(name)
+
+
+e = BrokenException(123)
+show("notes lookup works", e)
+e.broken = True
+show("notes lookup raises", e)

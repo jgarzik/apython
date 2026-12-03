@@ -221,6 +221,8 @@ struc ThreadState
     .ts_slice_pool_pad:   resd 1
     .ts_tuple_pool:       resq 6  ; 3 x (head:8, count:4, pad:4) for 1/2/3-tuples
     .tb_unwind_ip:        resq 1  ; RERAISE oparg!=0: real IP for exception table lookup
+    .tb_eg_depth:         resq 1  ; exception-group nesting of the report being printed
+    .tb_eg_close:         resq 1  ; the group being printed still owes its closing rule
     ; ---- byte flags, last -------------------------------------------------
     .throw_pending:       resb 1  ; gen_throw set current_exception
     .tb_suppress_frame:   resb 1  ; the next unwind adds no traceback entry

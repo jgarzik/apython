@@ -821,6 +821,61 @@ DEF_FUNC tb_drop_pending
 END_FUNC tb_drop_pending
 
 ;; ============================================================================
+;; tb_write_indent(rdi = a column count) -> nothing; writes that many spaces
+;; (CPython's _Py_WriteIndent)
+;; ============================================================================
+TWI_BUF   equ 32
+TWI_FRAME equ 48            ; + 2 pushes = 64, 16-aligned
+DEF_FUNC tb_write_indent, TWI_FRAME
+    push rbx
+    push r12
+    mov rbx, rdi
+.twi_loop:
+    test rbx, rbx
+    jle .twi_out
+    mov r12, rbx
+    cmp r12, 32
+    jbe .twi_chunk
+    mov r12d, 32
+.twi_chunk:
+    lea rdi, [rbp - TWI_BUF - 16]
+    mov al, ' '
+    mov rcx, r12
+    rep stosb
+    lea rdi, [rbp - TWI_BUF - 16]
+    mov rsi, r12
+    call tb_write
+    sub rbx, r12
+    jmp .twi_loop
+.twi_out:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC tb_write_indent
+
+;; ============================================================================
+;; tb_write_margin() -> nothing; the margin of a line inside an exception
+;; group: two columns per level, then "| " at any depth
+;;
+;; CPython's write_indented_margin with EXC_INDENT and EXC_MARGIN of the
+;; report's exception_group_depth.  Outside a group the depth is 0 and
+;; nothing is written, so every line of an ordinary report is unchanged.
+;; ============================================================================
+DEF_FUNC tb_write_margin
+    mov rdi, [gs:ThreadState.tb_eg_depth]
+    test rdi, rdi
+    jz .twm_out
+    add rdi, rdi
+    call tb_write_indent
+    CSTRING rdi, "| "
+    call tb_write_cstr
+.twm_out:
+    leave
+    ret
+END_FUNC tb_write_margin
+
+;; ============================================================================
 ;; tb_write_dec(rdi = signed value) -> nothing
 ;; ============================================================================
 TD_BUF   equ 32
@@ -1028,6 +1083,7 @@ DEF_FUNC_LOCAL tb_write_carets, TC_FRAME
     je .tc_out
 
 .tc_emit:
+    call tb_write_margin
     ; Every offset becomes a display column: an East Asian wide or fullwidth
     ; character takes two (_PyPegen_calculate_display_width).  The elision
     ; test above is in characters, as CPython's is; the indentation is ASCII,
@@ -1934,6 +1990,7 @@ DEF_FUNC tb_write_source, TS_FRAME
 .ts_emit:
     push rcx
     push rdx
+    call tb_write_margin
     CSTRING rdi, "    "
     call tb_write_cstr
     pop rdx

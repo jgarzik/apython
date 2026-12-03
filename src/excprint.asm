@@ -392,64 +392,409 @@ DEF_FUNC traceback_print_unraisable_msg, TPH_FRAME
 END_FUNC traceback_print_unraisable_msg
 
 ;; ============================================================================
-;; traceback_print(rdi = exception)
-;; Prints the CPython-shaped report for an uncaught exception, on stderr.
+;; The report's layout, per thread (CPython's exception_print_context): how
+;; many exception groups deep it is -- EXC_INDENT is twice that, and any
+;; depth draws the "| " margin -- and whether the group being drawn still
+;; owes its closing rule.  The "seen" set that stops a cycle in the
+;; __cause__ / __context__ chain is ThreadState.tb_seen.
 ;; ============================================================================
+EG_MAX_WIDTH equ 15         ; PyErr_MAX_GROUP_WIDTH
+EG_MAX_DEPTH equ 10         ; PyErr_MAX_GROUP_DEPTH
+
+extern exc_BaseExceptionGroup_type
+extern tb_write
+extern tb_write_indent
+extern tb_write_margin
+
+;; ============================================================================
+;; traceback_print(rdi = exception) -> nothing
+;;
+;; The report for an uncaught exception, through the current sink: CPython's
+;; _PyErr_Display with a fresh context.  It runs Python -- the exception's own
+;; __str__, a file's write -- and what is being reported is usually still the
+;; exception in flight, so that is taken out of the global for the duration,
+;; as everything that runs Python under a pending exception does (exc_fetch,
+;; src/eval.asm).  A report can begin inside another (a __str__ that prints
+;; one); the outer one's layout is put back afterwards.
+;; ============================================================================
+TPR_EXC   equ 8
+TPR_SAVED equ 16
+TPR_DEPTH equ 24
+TPR_CLOSE equ 32
+TPR_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
+DEF_FUNC traceback_print, TPR_FRAME
+    mov [rbp - TPR_EXC], rdi
+    call exc_fetch
+    mov [rbp - TPR_SAVED], rax
+    mov rax, [gs:ThreadState.tb_eg_depth]
+    mov [rbp - TPR_DEPTH], rax
+    mov rax, [gs:ThreadState.tb_eg_close]
+    mov [rbp - TPR_CLOSE], rax
+    mov qword [gs:ThreadState.tb_eg_depth], 0
+    mov qword [gs:ThreadState.tb_eg_close], 0
+    mov qword [gs:ThreadState.tb_seen_n], 0
+    mov rsi, [rbp - TPR_EXC]
+    call tb_print_one
+    mov rax, [rbp - TPR_DEPTH]
+    mov [gs:ThreadState.tb_eg_depth], rax
+    mov rax, [rbp - TPR_CLOSE]
+    mov [gs:ThreadState.tb_eg_close], rax
+    mov rdi, [rbp - TPR_SAVED]
+    call exc_restore
+    leave
+    ret
+END_FUNC traceback_print
+
+;; ============================================================================
+;; tb_print_one(rsi = exception) -> nothing
+;;
+;; print_exception_recursive: the exception joins the seen set; its __cause__,
+;; or failing that its __context__ unless suppressed, is reported first when
+;; it has not been seen already -- which is what stops `raise e from e` and
+;; longer cycles -- followed by the sentence linking the two; then the
+;; exception itself, as a group or as one exception.  The unraisable hook
+;; reports one exception and no chain (tb_chain_suppress).
+;; ============================================================================
+TPO_EXC   equ 8
+TPO_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+DEF_FUNC tb_print_one, TPO_FRAME
+    test rsi, rsi
+    jz .tpo_out
+    mov [rbp - TPO_EXC], rsi
+    cmp qword [gs:ThreadState.tb_chain_suppress], 0
+    jne .tpo_single
+
+    mov rdi, rsi
+    call tb_seen_add
+    mov rax, [rbp - TPO_EXC]
+    mov rdi, [rax + PyExceptionObject.exc_cause]
+    test rdi, rdi
+    jz .tpo_no_cause
+    call tb_seen_has
+    test eax, eax
+    jnz .tpo_body               ; a cause already reported ends the chain here
+    mov rax, [rbp - TPO_EXC]
+    mov rdi, [rax + PyExceptionObject.exc_cause]
+    lea rsi, [rel tpo_cause_msg]
+    call tb_print_chained
+    jmp .tpo_body
+.tpo_no_cause:
+    cmp qword [rax + PyExceptionObject.exc_suppress], 0
+    jne .tpo_body               ; `raise X from ...` suppresses the context
+    mov rdi, [rax + PyExceptionObject.exc_context]
+    test rdi, rdi
+    jz .tpo_body
+    call tb_seen_has
+    test eax, eax
+    jnz .tpo_body
+    mov rax, [rbp - TPO_EXC]
+    mov rdi, [rax + PyExceptionObject.exc_context]
+    lea rsi, [rel tpo_context_msg]
+    call tb_print_chained
+
+.tpo_body:
+    mov rdi, [rbp - TPO_EXC]
+    lea rsi, [rel exc_BaseExceptionGroup_type]
+    call exc_isinstance         ; err: a static type is never refused
+    test eax, eax
+    jz .tpo_single
+    mov rdi, [rbp - TPO_EXC]
+    call tb_print_group
+    jmp .tpo_out
+.tpo_single:
+    mov rdi, [rbp - TPO_EXC]
+    call tb_print_exc
+.tpo_out:
+    leave
+    ret
+END_FUNC tb_print_one
+
+;; tb_seen_add(rdi = exception) -> nothing; it joins the report's seen set.
+;; The set is a short array: once it is full nothing more is added, which can
+;; only make the report longer, never wrong about what it prints.
+DEF_FUNC_BARE tb_seen_add
+    mov rcx, [gs:ThreadState.tb_seen_n]
+    cmp rcx, TB_SEEN_MAX
+    jae .tsa_out
+    mov [gs:ThreadState.tb_seen + rcx*8], rdi
+    inc rcx
+    mov [gs:ThreadState.tb_seen_n], rcx
+.tsa_out:
+    ret
+END_FUNC tb_seen_add
+
+;; tb_seen_has(rdi = exception) -> eax = 1 when it is in the seen set
+DEF_FUNC_BARE tb_seen_has
+    mov rcx, [gs:ThreadState.tb_seen_n]
+    xor edx, edx
+.tsh_scan:
+    cmp rdx, rcx
+    jge .tsh_no
+    cmp [gs:ThreadState.tb_seen + rdx*8], rdi
+    je .tsh_yes
+    inc rdx
+    jmp .tsh_scan
+.tsh_yes:
+    mov eax, 1
+    ret
+.tsh_no:
+    xor eax, eax
+    ret
+END_FUNC tb_seen_has
+
+;; ============================================================================
+;; tb_print_chained(rdi = the cause or context, rsi = the linking sentence)
+;;   -> nothing
+;;
+;; print_chained: the linked exception's whole report, then the sentence
+;; between two blank lines, each under the margin.  Reporting it may draw
+;; and close groups of its own, so whether the group around it still owes
+;; its closing rule is put back afterwards.
+;; ============================================================================
+TPC_MSG   equ 8
+TPC_CLOSE equ 16
+TPC_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+DEF_FUNC tb_print_chained, TPC_FRAME
+    mov [rbp - TPC_MSG], rsi
+    mov rax, [gs:ThreadState.tb_eg_close]
+    mov [rbp - TPC_CLOSE], rax
+    mov rsi, rdi
+    call tb_print_one
+    mov rax, [rbp - TPC_CLOSE]
+    mov [gs:ThreadState.tb_eg_close], rax
+    call tb_write_margin
+    CSTRING rdi, `\n`
+    call tb_write_cstr
+    call tb_write_margin
+    mov rdi, [rbp - TPC_MSG]
+    call tb_write_cstr
+    call tb_write_margin
+    CSTRING rdi, `\n`
+    call tb_write_cstr
+    leave
+    ret
+END_FUNC tb_print_chained
+
+;; ============================================================================
+;; tb_print_group(rdi = an exception group) -> nothing
+;;
+;; print_exception_group.  Past EG_MAX_DEPTH levels it prints one elision
+;; line.  Otherwise the group itself (its traceback headed "Exception Group
+;; Traceback", marked "+ " at the top level), then each member under a
+;; numbered separator one level deeper -- the first separator also opens the
+;; frame with "+-" -- and past EG_MAX_WIDTH members a "..." separator and a
+;; count of the rest.  The last member closes the frame, unless a group
+;; nested at its end already did.
+;; ============================================================================
+TPG_EXC   equ 8
+TPG_NUM   equ 16            ; members in the tuple
+TPG_N     equ 24            ; separators to draw
+TPG_I     equ 32
+TPG_LAST  equ 40
+TPG_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
+DEF_FUNC tb_print_group, TPG_FRAME
+    mov [rbp - TPG_EXC], rdi
+    cmp qword [gs:ThreadState.tb_eg_depth], EG_MAX_DEPTH
+    jle .tpg_draw
+    call tb_write_margin
+    CSTRING rdi, `... (max_group_depth is 10)\n`
+    call tb_write_cstr
+    jmp .tpg_out
+
+.tpg_draw:
+    cmp qword [gs:ThreadState.tb_eg_depth], 0
+    jne .tpg_self
+    mov qword [gs:ThreadState.tb_eg_depth], 1
+.tpg_self:
+    mov rdi, [rbp - TPG_EXC]
+    call tb_print_exc
+
+    mov rax, [rbp - TPG_EXC]
+    mov rax, [rax + PyExceptionGroupObject.eg_exceptions]
+    xor ecx, ecx
+    test rax, rax
+    jz .tpg_have_num
+    mov rdx, [rax + PyObject.ob_type]
+    lea r8, [rel tuple_type]
+    cmp rdx, r8
+    jne .tpg_have_num
+    mov rcx, [rax + PyTupleObject.ob_size]
+.tpg_have_num:
+    mov [rbp - TPG_NUM], rcx
+    cmp rcx, EG_MAX_WIDTH
+    jle .tpg_have_n
+    mov ecx, EG_MAX_WIDTH + 1
+.tpg_have_n:
+    mov [rbp - TPG_N], rcx
+    mov qword [gs:ThreadState.tb_eg_close], 0
+    mov qword [rbp - TPG_I], 0
+
+.tpg_loop:
+    mov rcx, [rbp - TPG_I]
+    cmp rcx, [rbp - TPG_N]
+    jge .tpg_done
+    xor eax, eax
+    lea rdx, [rcx + 1]
+    cmp rdx, [rbp - TPG_N]
+    jne .tpg_not_last
+    mov eax, 1
+    mov qword [gs:ThreadState.tb_eg_close], 1   ; may be closed by a nested call
+.tpg_not_last:
+    mov [rbp - TPG_LAST], rax
+
+    ; "+-+---------------- 1 ----------------", or "  +----..." after the first.
+    mov rdi, [gs:ThreadState.tb_eg_depth]
+    add rdi, rdi
+    call tb_write_indent
+    cmp qword [rbp - TPG_I], 0
+    jne .tpg_sep_cont
+    CSTRING rdi, "+-"
+    jmp .tpg_sep_lead
+.tpg_sep_cont:
+    CSTRING rdi, "  "
+.tpg_sep_lead:
+    call tb_write_cstr
+    cmp qword [rbp - TPG_I], EG_MAX_WIDTH
+    jge .tpg_sep_more
+    CSTRING rdi, "+---------------- "
+    call tb_write_cstr
+    mov rdi, [rbp - TPG_I]
+    inc rdi
+    call tb_write_dec
+    CSTRING rdi, ` ----------------\n`
+    call tb_write_cstr
+    jmp .tpg_member
+.tpg_sep_more:
+    CSTRING rdi, `+---------------- ... ----------------\n`
+    call tb_write_cstr
+
+.tpg_member:
+    inc qword [gs:ThreadState.tb_eg_depth]
+    cmp qword [rbp - TPG_I], EG_MAX_WIDTH
+    jge .tpg_rest
+    mov rax, [rbp - TPG_EXC]
+    mov rax, [rax + PyExceptionGroupObject.eg_exceptions]
+    mov rax, [rax + PyTupleObject.ob_item]
+    mov rcx, [rbp - TPG_I]
+    mov rsi, [rax + rcx*8]
+    V_TEST_PTR rsi, rcx
+    ja .tpg_after
+    call tb_print_one
+    jmp .tpg_after
+.tpg_rest:
+    ; "and 985 more exceptions"
+    call tb_write_margin
+    CSTRING rdi, "and "
+    call tb_write_cstr
+    mov rdi, [rbp - TPG_NUM]
+    sub rdi, EG_MAX_WIDTH
+    call tb_write_dec
+    CSTRING rdi, " more exception"
+    call tb_write_cstr
+    mov rax, [rbp - TPG_NUM]
+    sub rax, EG_MAX_WIDTH
+    cmp rax, 1
+    jle .tpg_rest_nl
+    CSTRING rdi, "s"
+    call tb_write_cstr
+.tpg_rest_nl:
+    CSTRING rdi, `\n`
+    call tb_write_cstr
+
+.tpg_after:
+    cmp qword [rbp - TPG_LAST], 0
+    je .tpg_next
+    cmp qword [gs:ThreadState.tb_eg_close], 0
+    je .tpg_next
+    mov rdi, [gs:ThreadState.tb_eg_depth]
+    add rdi, rdi
+    call tb_write_indent
+    CSTRING rdi, `+------------------------------------\n`
+    call tb_write_cstr
+    mov qword [gs:ThreadState.tb_eg_close], 0
+.tpg_next:
+    dec qword [gs:ThreadState.tb_eg_depth]
+    inc qword [rbp - TPG_I]
+    jmp .tpg_loop
+
+.tpg_done:
+    cmp qword [gs:ThreadState.tb_eg_depth], 1
+    jne .tpg_out
+    mov qword [gs:ThreadState.tb_eg_depth], 0
+.tpg_out:
+    leave
+    ret
+END_FUNC tb_print_group
 
 ;; ============================================================================
 ;; tb_print_notes(rdi = the exception) -> nothing
 ;;
-;; PEP 678's notes, one per line, immediately after the exception line -- which
-;; is where CPython's print_exception_notes puts them.  tb_print_one recurses
-;; for the cause and context chain, so a note on a chained exception prints at
-;; its own level with nothing further to do.
+;; print_exception_notes, after the exception line.  __notes__ is a real
+;; attribute lookup, as CPython's is; one that raises anything but
+;; AttributeError is reported as a note, "Ignored error getting __notes__:
+;; <repr of the error>".  A list or tuple is iterated: each note's str() is
+;; printed a line at a time under the margin (splitlines with ends kept) and
+;; followed by a newline, and a str() that raises prints "<note str() failed>".
+;; Anything else -- a str, bytes, None, an object -- is printed by its repr,
+;; or "<__notes__ repr() failed>".  CPython iterates any sequence; a sequence
+;; other than a list or a tuple takes the repr path here, because calling a
+;; Python __getitem__ from inside a report is the one thing this avoids.
 ;;
-;; __notes__ is read straight out of the instance dict rather than through
-;; exc_getattr.  This runs while an exception is being REPORTED: a getattr walk
-;; could reach a class attribute that is not this exception's, and could run
-;; Python and raise a second one underneath the first.  For the same reason
-;; current_exception is put back exactly as it was -- a note whose str() raises
-;; is skipped, not allowed to derail the report it is part of.
-;;
-;; A list or a tuple is iterated; anything else is printed as its repr, which
-;; is what CPython's _safe_string arrives at for the same case.  list and tuple
-;; share ob_size at +24 and ob_item at +40, so one loop serves both.
+;; Each item is held while its str() runs: a __str__ may empty the list.
 ;; ============================================================================
-TPN_NOTES equ 8
-TPN_IDX   equ 16
-TPN_N     equ 24
-TPN_TMP   equ 32
-TPN_EXC   equ 40            ; current_exception on entry, put back on the way out
+TPN_EXC   equ 8
+TPN_NOTES equ 16            ; owned
+TPN_IDX   equ 24
+TPN_TMP   equ 32            ; owned: the name, a str, a repr
+TPN_ITEM  equ 40            ; owned while its str() runs
 TPN_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
 
 extern list_type
 extern obj_repr
 extern type_is_subtype
 
-DEF_FUNC_LOCAL tb_print_notes, TPN_FRAME
-    mov rax, [gs:ThreadState.current_exception]
-    mov [rbp - TPN_EXC], rax
+DEF_FUNC tb_print_notes, TPN_FRAME
+    mov [rbp - TPN_EXC], rdi
     mov qword [rbp - TPN_NOTES], 0
-
-    mov rax, [rdi + PyExceptionObject.exc_dict]
-    test rax, rax
-    jz .tpn_out
-    mov [rbp - TPN_TMP], rax
     CSTRING rdi, "__notes__"
     call str_from_cstr_heap
     test rax, rax
-    jz .tpn_out
-    mov [rbp - TPN_IDX], rax                ; the name, owned, briefly
-    mov rdi, [rbp - TPN_TMP]
+    jz .tpn_drop
+    mov [rbp - TPN_TMP], rax
+    mov rdi, [rbp - TPN_EXC]
     mov rsi, rax
-    call dict_get           ; err: a failure is dropped at .tpn_miss, once the name is released
+    call obj_getattr_opt        ; err: absent is 0; an error is reported below
     mov [rbp - TPN_NOTES], rax
-    mov rdi, [rbp - TPN_IDX]
+    mov rdi, [rbp - TPN_TMP]
     call obj_decref
+    cmp qword [rbp - TPN_NOTES], 0
+    jne .tpn_have
 
+    ; Absent, or the lookup raised: the error is the note.
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .tpn_out
+    mov qword [gs:ThreadState.current_exception], 0
+    mov [rbp - TPN_ITEM], rdi
+    call obj_repr               ; err: dropped below
+    mov [rbp - TPN_TMP], rax
+    mov rdi, [rbp - TPN_ITEM]
+    call obj_decref
+    cmp qword [rbp - TPN_TMP], 0
+    je .tpn_drop
+    call tb_write_margin
+    CSTRING rdi, "Ignored error getting __notes__: "
+    call tb_write_cstr
+    mov rdi, [rbp - TPN_TMP]
+    call tb_write_str
+    mov rdi, [rbp - TPN_TMP]
+    call obj_decref
+    CSTRING rdi, `\n`
+    call tb_write_cstr
+    jmp .tpn_out
+
+.tpn_have:
     mov rax, [rbp - TPN_NOTES]
-    test rax, rax
-    jz .tpn_miss
     V_TEST_PTR rax, rcx
     ja .tpn_repr
     mov rdi, [rax + PyObject.ob_type]
@@ -465,69 +810,173 @@ DEF_FUNC_LOCAL tb_print_notes, TPN_FRAME
     jz .tpn_repr
 
 .tpn_seq:
-    ; A SUBCLASS of either is one, and keeps both offsets -- type_from_parts
-    ; puts a subclass's own fields after tp_basicsize.  CPython iterates any
-    ; sequence that is not a str or bytes; anything more exotic than these two
-    ; takes the repr path here, because asking a Python __getitem__ from
-    ; inside an exception report is the one thing this must not do.
-    mov rax, [rbp - TPN_NOTES]
-    mov rcx, [rax + PyListObject.ob_size]
-    mov [rbp - TPN_N], rcx
+    ; list and tuple share ob_size at +24 and ob_item at +40, and a subclass
+    ; keeps both.  The size is read again each time round: a note's __str__
+    ; can shrink the list.
     mov qword [rbp - TPN_IDX], 0
 .tpn_loop:
-    mov rcx, [rbp - TPN_IDX]
-    cmp rcx, [rbp - TPN_N]
-    jge .tpn_out
     mov rax, [rbp - TPN_NOTES]
+    mov rcx, [rbp - TPN_IDX]
+    cmp rcx, [rax + PyListObject.ob_size]
+    jge .tpn_out
     mov rax, [rax + PyListObject.ob_item]
     mov rdi, [rax + rcx*8]
-    call obj_str                ; err: 0 checked below
-    test rax, rax
-    jz .tpn_next                            ; str() raised; skip this note
+    mov [rbp - TPN_ITEM], rdi
+    INCREF_V rdi, rcx
+    mov rdi, [rbp - TPN_ITEM]
+    call obj_str                ; err: reported below
     mov [rbp - TPN_TMP], rax
-    mov rdi, rax
-    call tb_write_str
+    mov rdi, [rbp - TPN_ITEM]
+    DECREF_V rdi, rcx
+    cmp qword [rbp - TPN_TMP], 0
+    jne .tpn_lines
+    call tb_drop_pending
+    CSTRING rdi, "<note str() failed>"
+    call tb_write_cstr
+    jmp .tpn_note_end
+.tpn_lines:
+    mov rdi, [rbp - TPN_TMP]
+    call tb_write_lines
     mov rdi, [rbp - TPN_TMP]
     call obj_decref
+.tpn_note_end:
     CSTRING rdi, `\n`
     call tb_write_cstr
-.tpn_next:
     inc qword [rbp - TPN_IDX]
     jmp .tpn_loop
 
 .tpn_repr:
+    call tb_write_margin
     mov rdi, [rbp - TPN_NOTES]
-    call obj_repr               ; err: 0 checked below
+    call obj_repr               ; err: reported below
     test rax, rax
-    jz .tpn_out
+    jz .tpn_repr_failed
     mov [rbp - TPN_TMP], rax
     mov rdi, rax
     call tb_write_str
     mov rdi, [rbp - TPN_TMP]
     call obj_decref
+    jmp .tpn_repr_nl
+.tpn_repr_failed:
+    call tb_drop_pending
+    CSTRING rdi, "<__notes__ repr() failed>"
+    call tb_write_cstr
+.tpn_repr_nl:
     CSTRING rdi, `\n`
     call tb_write_cstr
+    jmp .tpn_out
 
-.tpn_miss:
-    ; No notes -- or the exception's dict could not be searched, and a report
-    ; prints what it can.  The exception being reported is still the pending
-    ; one here, so only something NEW is dropped: .tpn_out is about to write
-    ; the old one back over it.
-    mov rdi, [gs:ThreadState.current_exception]
-    cmp rdi, [rbp - TPN_EXC]
-    je .tpn_out
-    test rdi, rdi
-    jz .tpn_out
-    call obj_decref
+.tpn_drop:
+    call tb_drop_pending
 .tpn_out:
     mov rdi, [rbp - TPN_NOTES]
     XDECREF_V rdi, rcx
-    mov rax, [rbp - TPN_EXC]
-    mov [gs:ThreadState.current_exception], rax
     leave
     ret
 END_FUNC tb_print_notes
 
+;; ============================================================================
+;; tb_write_lines(rdi = a str) -> nothing
+;;
+;; The str a line at a time, each under the margin, line ends kept --
+;; str.splitlines(True) as print_exception_notes uses it: \n, \r, \r\n, \v,
+;; \f, \x1c-\x1e, and U+0085, U+2028 and U+2029 in their UTF-8 forms.
+;; ============================================================================
+TWL_FRAME equ 8             ; + 3 pushes = 32, 16-aligned
+DEF_FUNC tb_write_lines, TWL_FRAME
+    push rbx                    ; the line's start
+    push r12                    ; the cursor
+    push r13                    ; one past the end
+    lea rbx, [rdi + PyStrObject.data]
+    mov r13, [rdi + PyStrObject.ob_size]
+    add r13, rbx
+    mov r12, rbx
+.twl_scan:
+    cmp r12, r13
+    jae .twl_tail
+    movzx eax, byte [r12]
+    cmp al, 13
+    je .twl_cr
+    cmp al, 10
+    je .twl_end1
+    cmp al, 11
+    je .twl_end1
+    cmp al, 12
+    je .twl_end1
+    cmp al, 0x1c
+    jb .twl_next
+    cmp al, 0x1e
+    jbe .twl_end1
+    cmp al, 0xC2
+    je .twl_c2
+    cmp al, 0xE2
+    je .twl_e2
+.twl_next:
+    inc r12
+    jmp .twl_scan
+.twl_cr:
+    lea rax, [r12 + 1]
+    cmp rax, r13
+    jae .twl_end1
+    cmp byte [rax], 10
+    jne .twl_end1
+    add r12, 2                  ; \r\n is one line end
+    jmp .twl_emit
+.twl_c2:
+    lea rax, [r12 + 1]
+    cmp rax, r13
+    jae .twl_next
+    cmp byte [rax], 0x85
+    jne .twl_next
+    add r12, 2
+    jmp .twl_emit
+.twl_e2:
+    lea rax, [r12 + 2]
+    cmp rax, r13
+    jae .twl_next
+    cmp byte [r12 + 1], 0x80
+    jne .twl_next
+    movzx eax, byte [r12 + 2]
+    cmp al, 0xA8
+    jb .twl_next
+    cmp al, 0xA9
+    ja .twl_next
+    add r12, 3
+    jmp .twl_emit
+.twl_end1:
+    inc r12
+.twl_emit:
+    call tb_write_margin
+    mov rdi, rbx
+    mov rsi, r12
+    sub rsi, rbx
+    call tb_write
+    mov rbx, r12
+    jmp .twl_scan
+.twl_tail:
+    cmp rbx, r13
+    jae .twl_out
+    call tb_write_margin
+    mov rdi, rbx
+    mov rsi, r13
+    sub rsi, rbx
+    call tb_write
+.twl_out:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC tb_write_lines
+
+;; ============================================================================
+;; tb_print_exc(rdi = exception) -> nothing
+;;
+;; print_exception: the traceback (headed "Exception Group Traceback" for a
+;; group, the header marked "+ " at the group's top level, every entry under
+;; the margin), then a syntax error's location block, the message line, and
+;; the notes.
+;; ============================================================================
 TP_EXC   equ 8
 TP_TB    equ 16
 TP_TMP   equ 24
@@ -535,90 +984,14 @@ TP_LASTC equ 32          ; code object of the previous entry
 TP_LASTL equ 40          ; line number of the previous entry
 TP_CNT   equ 48          ; length of the current run of identical entries
 TP_MSG   equ 56          ; a syntax error's msg, printed in place of str(exc)
+TP_EG    equ 64          ; the exception is a group
 TP_FRAME equ 72            ; + 1 push = 80, 16-aligned
-;; traceback_print(rdi = exception) -> nothing
-TPR_EXC   equ 8
-TPR_SAVED equ 16
-DEF_FUNC traceback_print, 16
-    ; The report runs Python -- the exception's own __str__, a file's write --
-    ; and what is being reported is usually still the exception in flight.
-    ; It is taken out of the global for the duration, as everything that runs
-    ; Python under a pending exception does (exc_fetch, src/eval.asm); callers
-    ; that go on to release current_exception find it where they left it.
-    mov [rbp - TPR_EXC], rdi
-    extern exc_fetch
-    extern exc_restore
-    call exc_fetch
-    mov [rbp - TPR_SAVED], rax
-    mov qword [gs:ThreadState.tb_seen_n], 0
-    mov rsi, [rbp - TPR_EXC]
-    xor edi, edi
-    call tb_print_one
-    mov rdi, [rbp - TPR_SAVED]
-    call exc_restore
-    leave
-    ret
-END_FUNC traceback_print
-
-;; ============================================================================
-;; tb_print_one(rsi = exception) -> eax = 1 if printed, 0 if NULL or cycle
-;; The body of traceback_print; tb_seen guards against a cycle in the
-;; __cause__ / __context__ chain, which `raise e from e` otherwise turns
-;; into unbounded recursion.
-;; ============================================================================
-DEF_FUNC tb_print_one, TP_FRAME
+DEF_FUNC_LOCAL tb_print_exc, TP_FRAME
     push rbx
-    mov rdi, rsi
-    test rdi, rdi
-    jz .tp_out
     mov [rbp - TP_EXC], rdi
-
-    ; Already reported? then this is a cycle; stop here.
-    mov rcx, [gs:ThreadState.tb_seen_n]
-    xor edx, edx
-.tp_seen_scan:
-    cmp rdx, rcx
-    jge .tp_seen_add
-    cmp [gs:ThreadState.tb_seen + rdx*8], rdi
-    je .tp_skip
-    inc rdx
-    jmp .tp_seen_scan
-.tp_seen_add:
-    cmp rcx, TB_SEEN_MAX
-    jae .tp_seen_done
-    mov [gs:ThreadState.tb_seen + rcx*8], rdi
-    inc rcx
-    mov [gs:ThreadState.tb_seen_n], rcx
-.tp_seen_done:
-
-    ; The unraisable hook reports one exception, not a chain -- see the flag.
-    cmp qword [gs:ThreadState.tb_chain_suppress], 0
-    jne .tp_header
-
-    ; A __cause__ or __context__ is reported first, then the linking sentence.
-    mov rax, [rdi + PyExceptionObject.exc_cause]
-    test rax, rax
-    jnz .tp_cause
-    ; `raise X from ...` suppresses the implicit context.
-    cmp qword [rdi + PyExceptionObject.exc_suppress], 0
-    jne .tp_header
-    mov rax, [rdi + PyExceptionObject.exc_context]
-    test rax, rax
-    jz .tp_header
-    mov rsi, rax
-    call tb_print_one
-    test eax, eax
-    jz .tp_header
-    CSTRING rdi, `\nDuring handling of the above exception, another exception occurred:\n\n`
-    call tb_write_cstr
-    jmp .tp_header
-.tp_cause:
-    mov rsi, rax
-    call tb_print_one
-    test eax, eax
-    jz .tp_header
-    CSTRING rdi, `\nThe above exception was the direct cause of the following exception:\n\n`
-    call tb_write_cstr
+    lea rsi, [rel exc_BaseExceptionGroup_type]
+    call exc_isinstance         ; err: a static type is never refused
+    mov [rbp - TP_EG], rax
 
 .tp_header:
     mov rdi, [rbp - TP_EXC]
@@ -629,7 +1002,27 @@ DEF_FUNC tb_print_one, TP_FRAME
     mov qword [rbp - TP_LASTC], 0
     mov qword [rbp - TP_LASTL], -1
     mov qword [rbp - TP_CNT], 0
+    ; The header's margin is "+ " for a group at the top level, where it
+    ; opens the frame the members hang from; elsewhere the ordinary margin.
+    cmp qword [rbp - TP_EG], 0
+    je .tp_hdr_plain
+    cmp qword [gs:ThreadState.tb_eg_depth], 1
+    jne .tp_hdr_plain
+    mov edi, 2
+    call tb_write_indent
+    CSTRING rdi, "+ "
+    call tb_write_cstr
+    jmp .tp_hdr_text
+.tp_hdr_plain:
+    call tb_write_margin
+.tp_hdr_text:
+    cmp qword [rbp - TP_EG], 0
+    je .tp_hdr_tb
+    CSTRING rdi, `Exception Group Traceback (most recent call last):\n`
+    jmp .tp_hdr_write
+.tp_hdr_tb:
     CSTRING rdi, `Traceback (most recent call last):\n`
+.tp_hdr_write:
     call tb_write_cstr
 
 .tp_frame:
@@ -665,6 +1058,7 @@ DEF_FUNC tb_print_one, TP_FRAME
     jg .tp_next
 
     push rbx
+    call tb_write_margin
     CSTRING rdi, `  File "`
     call tb_write_cstr
     pop rbx
@@ -734,6 +1128,7 @@ DEF_FUNC tb_print_one, TP_FRAME
     mov [rbp - TP_MSG], rax     ; msg in place of str(exc), owned, or 0
 
     ; "TypeName: str(exc)", with the colon omitted when str(exc) is empty.
+    call tb_write_margin
     mov rdi, [rbp - TP_EXC]
     mov rdi, [rdi + PyObject.ob_type]
     call tb_write_exc_typename
@@ -785,17 +1180,16 @@ DEF_FUNC tb_print_one, TP_FRAME
     call tb_write_cstr
     mov rdi, [rbp - TP_EXC]
     call tb_print_notes
-    mov eax, 1                      ; something was printed
     pop rbx
     leave
     ret
-.tp_skip:
-.tp_out:
-    xor eax, eax                    ; nothing printed: NULL, or a cycle
-    pop rbx
-    leave
-    ret
-END_FUNC tb_print_one
+END_FUNC tb_print_exc
+
+section .rodata
+tpo_cause_msg:   db "The above exception was the direct cause of the following exception:", 10, 0
+tpo_context_msg: db "During handling of the above exception, another exception occurred:", 10, 0
+section .text
+
 
 ;; ============================================================================
 ;; tb_write_exc_typename(rdi = an exception's type) -> nothing; written
@@ -1011,7 +1405,9 @@ DEF_FUNC tb_syntax_header, SH_FRAME
 .sh_have_text:
     mov [rbp - SH_TEXT], rax
 
-    ; "  File "<filename>", line <lineno>"
+    ; "  File "<filename>", line <lineno>", under the margin; the text and
+    ; its carets have none (print_error_text).
+    call tb_write_margin
     CSTRING rdi, `  File "`
     call tb_write_cstr
     mov rdi, [rbp - SH_FILE]

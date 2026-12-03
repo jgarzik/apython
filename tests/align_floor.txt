@@ -370,7 +370,6 @@ task_dealloc
 task_iternext
 task_wake_waiters
 tb_anchors
-tb_print_one
 tb_read_svarint
 tb_write_source
 time_module_create
