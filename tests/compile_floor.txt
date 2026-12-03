@@ -591,6 +591,7 @@ test_mmap
 test_module_attr_call
 test_module_attr_not_descriptor
 test_module_cache_lifetime
+test_module_co_varnames
 test_module_delattr
 test_module_doc_and_repr_depth
 test_module_errors_codecs

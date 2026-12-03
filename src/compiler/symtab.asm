@@ -2474,13 +2474,16 @@ DEF_FUNC sym_finalize, SF_FRAME
     jz .fail
 
 .other_locals:
-    ; --- every other local, in the order the block first mentioned it ---
     mov rdi, rbx
     mov rsi, r12
     call sym_at
     mov r13, [rax + Scope.symbols]
-    mov rax, [r13 + PyDictObject.dk_nentries]
-    mov [rbp - SF_N], rax
+    mov rcx, [r13 + PyDictObject.dk_nentries]
+    mov [rbp - SF_N], rcx
+    ; Module/class bindings use STORE_NAME/GLOBAL, not fast locals.
+    mov ecx, [rax + Scope.kind]
+    cmp ecx, SCOPE_CLASS
+    jbe .cells
     mov qword [rbp - SF_I], 0
 .local_loop:
     mov rax, [rbp - SF_I]

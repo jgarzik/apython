@@ -198,7 +198,6 @@ rows are owed.  Ratios are apython speed over CPython's.
   results differ from CPython in wording.
 - **Source that is not valid UTF-8** is refused with our own wording, one
   column off for a bad four-byte lead.
-- **`co_varnames` of a module code object lists its globals.**
 - **Seven syntax errors differ in position**, held in
   `tests/syntax_floor.txt`: `nonlocal` with no binding reports line 0; a
   mapping pattern's non-literal key; five column differences.
