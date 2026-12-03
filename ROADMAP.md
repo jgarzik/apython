@@ -12,17 +12,19 @@ is the record of completed work.  `DIVERGENCES.md` records where the tree
 answers differently from CPython and why; nothing in it is a ruling, and the
 entries that cost tests are scheduled here like any other gap.
 
-Every number below was measured on 2026-12-03 at `e0c997fb`, against a CPython
-3.12.9 built from `~/tmp/repo/cpython`.  They are a snapshot for ranking, not a
+Every number below was measured on 2026-12-03 against a CPython 3.12.9 built
+from `~/tmp/repo/cpython`: conformance at `53601f02`, benchmarks at
+`e0c997fb`.  They are a snapshot for ranking, not a
 ledger: re-measure at each phase gate.
 
 ## Where we are
 
 The latest matched CPython 3.12.9 run (`make conformance`) reports
-**40,267 of 42,279** passing test IDs in mission scope (**95.24%**; files
-29,247/30,995 = 94.36%, packages 11,020/11,284 = 97.66%) and **40,363 of 43,386**
-against the full measured denominator (**93.03%**; files 29,343/31,322, packages
-11,020/12,064), with **zero crashes, hangs, or timeouts** across all suites.
+**40,385 of 42,283** passing test IDs in mission scope (**95.51%**; files
+29,362/30,998 = 94.72%, packages 11,023/11,285 = 97.68%) and **40,481 of 43,390**
+against the full measured denominator (**93.30%**; files 29,458/31,325, packages
+11,023/12,065), with **zero crashes, hangs, or timeouts** across all suites
+(but see the intermittent `test_concurrent_futures` hang under Open defects).
 
 The unit, CPython, source, curated CPython-source and stdlib gates pass
 (`make check`, `make check-cpython`, `make check-source`,
@@ -67,10 +69,9 @@ it. `tests/conformance_scope.txt` records the current audit and opts individual
 behavioural definitions guarded by `cpython_only` into the matched run.
 
 Measured, by running those tests with the implementation name patched to
-`cpython`: 114 of the `test_traceback` failures want `_testcapi.exception_print`,
-and un-skipping `test_call` exposes a segfault in `test_super_deep` (deep
-recursion overruns the C stack).  Mission conformance has crossed the 95%
-target (**95.24%**).
+`cpython`: un-skipping `test_call` exposes a segfault in `test_super_deep`
+(deep recursion overruns the C stack).  Mission conformance has crossed the
+95% target (**95.51%**); the next target is 96.2%.
 
 ## The sequence
 
@@ -105,8 +106,14 @@ on what is missing, so none of this shows in the headline.
 - **`ast`.** `feature_version` and type comments are accepted and ignored
   (`test_ast` 40, `test_type_comments` 10); `compile()` of source with a NUL
   byte has the wrong message (`test_compile` 58).
-- **Tracing.** Remaining trace event edge cases in `test_sys_settrace` (58),
-  `test_pdb` (10), `test_bdb` (4), and `test_cprofile` (10).
+- **Tracing.** `test_sys_settrace` (43): `JumpTestCase` (`f_lineno`
+  assignment), and the 'exception' event legacy tracing reports for the
+  StopIteration that `INSTRUMENTED_END_SEND` / `END_FOR` raise when an
+  `async for` or a `for` exhausts a generator, which our VM does not emit.
+  Also `test_pdb` (10), `test_bdb` (4), and `test_cprofile` (10).
+- **`co_freevars` order.** Our compiler orders free variables by first use;
+  CPython sorts them by name.  Anything that builds a closure by position
+  sees the difference (`test_builtin`'s `test_exec_closure`).
 - **`tokenize`, 3.** Two variants of the basic tokenizer test expect a
   different indentation error offset. The third checks the compiler's
   diagnostic for invalid source bytes inside an f-string.
@@ -142,7 +149,7 @@ on what is missing, so none of this shows in the headline.
   `isinstance` chains; remaining gaps in `test_descr` (46), `test_builtin`
   (31), `test_class`, `test_super` (10), `test_property`, `test_weakref` (17),
   `test_gc` (22), `test_finalization`.
-- **Tracebacks.** `test_traceback` 80 remaining in mission scope.
+- **Tracebacks.** `test_traceback` 25 remaining in mission scope.
 - **Buffer protocol.** No shaped / multi-dimensional `cast` (`ndim > 1`,
   `shape`/`strides`, nested `tolist()`, tuple indexing); remaining gaps in
   `test_buffer` (84), `test_array` (39), `test_picklebuffer`, and out-of-band
@@ -187,6 +194,19 @@ rows are owed.  Ratios are apython speed over CPython's.
 - **Float parse** 0.56x; `rfind`/`rindex` are still O(n*m).
 
 ## Open defects
+
+- **Uncollectable cycle through a traceback's frames.** Since tracebacks hold
+  real frame objects, an asyncio Task whose exception is never retrieved is
+  not freed, and `gc.collect()` does not free it either: the cycle runs
+  task -> exception -> traceback -> frame `f_back` chain -> the `f_locals`
+  snapshot of `lib/_contextvars.py`'s `Context.run` (`callable`, the bound
+  `__step`) -> task.  The "exception was never retrieved" handler never runs,
+  and the `*_refcycles` tests find the exception still referenced
+  (six or seven `test_asyncio` tests).  Simple cycles of the same shape are collected, so one
+  link is not traversed or is counted twice; not yet found.
+- **`test_concurrent_futures`** hangs intermittently in
+  `test_deadlock.ProcessPoolForkExecutorDeadlockTest` under a loaded sweep.
+  PR #69's binary hangs there too, more often.
 
 - **`cmath`** fails two of CPython's `test_specific_values` checks (a signed
   zero and a nan); it is libm's, not CPython's own.
