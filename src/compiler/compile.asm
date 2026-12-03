@@ -2139,7 +2139,8 @@ EV_LOC   equ 40
 EV_BLT   equ 48
 EV_OWNLOC equ 56         ; a locals dict we materialised, ours to release
 EV_DEC   equ 64          ; decoded PyStrObject* for PEP 263 bytes source, or 0
-EV_FRAME equ 72          ; + 3 pushes = 96
+EV_CLOS  equ 72          ; exec's closure= tuple (borrowed), or 0
+EV_FRAME equ 88          ; + 3 pushes = 112
 
 section .bss
 ; Set by ev_resolve_ns when it had to build the locals mapping itself; the
@@ -2352,34 +2353,61 @@ DEF_FUNC ev_inject_builtins, 16 ; + 2 pushes = 32
 END_FUNC ev_inject_builtins
 
 ;; ============================================================================
-;; ev_run_code(PyCodeObject *code, globals, locals, builtins) -> Value
+;; ev_run_code(rdi = code, rsi = globals, rdx = builtins, rcx = locals,
+;;   r8 = closure tuple or 0) -> Value
 ;; The module-body pattern from src/import.asm: build a frame, run it, free it.
+;; A closure (exec's closure=, already checked) rides on a function made for
+;; the run: COPY_FREE_VARS reads the cells from the frame's func_obj, which is
+;; borrowed, so the function is released only after the frame is freed.
 ;; ============================================================================
 RC_CODE  equ 8
 RC_FRAME_P equ 16
 RC_RET   equ 24
-RC_FRAME equ 24          ; + 1 push = 32
+RC_FUNC  equ 32
+RC_FRAME equ 40          ; + 1 push = 48
 DEF_FUNC ev_run_code, RC_FRAME
     push rbx
     mov [rbp - RC_CODE], rdi
+    mov qword [rbp - RC_FUNC], 0
     push rsi
     push rdx
     push rcx
-    sub rsp, 8
+    push r8
     extern audit_emit_cstr1
     mov rsi, rdi
     CSTRING rdi, "exec"
     call audit_emit_cstr1       ; err: tested below after pops
-    add rsp, 8
+    pop r8
     pop rcx
     pop rdx
     pop rsi
     test rax, rax
     js .rc_audit_fail
+    test r8, r8
+    jz .rc_no_closure
+    push rsi
+    push rdx
+    push rcx
+    push r8
+    mov rdi, [rbp - RC_CODE]
+    extern func_new
+    call func_new                       ; (code, globals)
+    pop r8
+    pop rcx
+    pop rdx
+    pop rsi
+    test rax, rax
+    jz .rc_audit_fail
+    mov [rbp - RC_FUNC], rax
+    mov [rax + PyFuncObject.func_closure], r8
+    INCREF r8
+.rc_no_closure:
     mov rdi, [rbp - RC_CODE]
     call frame_new                      ; (code, globals, builtins, locals)
     mov [rbp - RC_FRAME_P], rax
     mov rbx, rax
+    mov rcx, [rbp - RC_FUNC]
+    mov [rbx + PyFrame.func_obj], rcx
 
     mov rdi, rbx
     call eval_frame
@@ -2388,6 +2416,11 @@ DEF_FUNC ev_run_code, RC_FRAME
     mov rdi, rbx
     call frame_free
 
+    mov rdi, [rbp - RC_FUNC]
+    test rdi, rdi
+    jz .rc_no_func
+    call obj_decref
+.rc_no_func:
     mov rax, [rbp - RC_RET]
     pop rbx
     leave
@@ -2448,6 +2481,7 @@ DEF_FUNC builtin_eval_fn, EV_FRAME
     push rbx
     push r12
     push r13
+    NO_KEYWORDS_RET "eval() takes no keyword arguments", .ev_own_prop_0
     mov [rbp - EV_ARGS], rdi
     mov [rbp - EV_NARGS], rsi
 
@@ -2580,6 +2614,7 @@ DEF_FUNC builtin_eval_fn, EV_FRAME
     mov rsi, [rbp - EV_GLOB]
     mov rdx, [rbp - EV_BLT]
     mov rcx, [rbp - EV_LOC]
+    xor r8d, r8d
     call ev_run_code
     mov rbx, rax
     mov rdi, [rbp - EV_CODE]
@@ -3207,7 +3242,14 @@ DEF_FUNC builtin_exec_fn, EV_FRAME
     push r12
     push r13
     mov [rbp - EV_ARGS], rdi
-    mov [rbp - EV_NARGS], rsi
+    extern exec_take_closure
+    call exec_take_closure      ; err: nothing is held yet
+    test rax, rax
+    js .ev_own_prop_2
+    mov [rbp - EV_CLOS], rdx
+    mov [rbp - EV_NARGS], rax
+    mov rdi, [rbp - EV_ARGS]
+    mov rsi, rax
 
     test rsi, rsi
     jz .bad_nargs
@@ -3316,6 +3358,7 @@ DEF_FUNC builtin_exec_fn, EV_FRAME
     mov rsi, [rbp - EV_GLOB]
     mov rdx, [rbp - EV_BLT]
     mov rcx, [rbp - EV_LOC]
+    mov r8, [rbp - EV_CLOS]
     call ev_run_code
     mov rbx, rax
     mov rdi, [rbp - EV_CODE]

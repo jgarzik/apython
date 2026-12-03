@@ -352,6 +352,7 @@ test_exc_name_attrs
 test_exc_named_attrs_refcount
 test_exc_state_frame
 test_exec_builtins_value
+test_exec_closure_kw
 test_exec_custom_locals
 test_extended_slice
 test_fails_contract
