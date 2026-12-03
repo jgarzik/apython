@@ -24,6 +24,8 @@ from _operator import index as _index
 import _thread
 from types import GenericAlias as _GenericAlias
 
+_repr_running = set()
+
 # OrderedDict is deliberately NOT here.  CPython's collections/__init__.py
 # defines the complete pure-Python class and only *then* tries to override it
 # from _collections -- so exporting an `OrderedDict = dict` alias from here
@@ -65,10 +67,15 @@ class defaultdict(dict):
         return value
 
     def __repr__(self):
-        # dict.__repr__ carries the recursion guard, so a dict that contains
-        # itself prints {...} rather than running out of stack.
-        return "%s(%r, %s)" % (type(self).__name__, self.default_factory,
-                               dict.__repr__(self))
+        key = (id(self), _thread.get_ident())
+        if key in _repr_running:
+            return "%s(..., %s)" % (type(self).__name__, "{...}" if self else "{}")
+        _repr_running.add(key)
+        try:
+            return "%s(%r, %s)" % (type(self).__name__, self.default_factory,
+                                   dict.__repr__(self))
+        finally:
+            _repr_running.discard(key)
 
     def copy(self):
         return type(self)(self.default_factory, self)
@@ -122,7 +129,8 @@ class deque:
     "__dict__ slot disallowed: we already got one".
     """
 
-    __slots__ = ("_items", "_head", "_tail", "_maxlen", "_lock")
+    __slots__ = ("_items", "_head", "_tail", "_maxlen", "_lock", "_state",
+                 "__weakref__")
 
     # CPython's C deque has tp_name "collections.deque" even though the type
     # lives in _collections, and repr(), __class_getitem__ and pickle all
@@ -141,6 +149,7 @@ class deque:
         self._head = 0
         self._tail = 0
         self._maxlen = None
+        self._state = 0
         return self
 
     def __init__(self, iterable=(), maxlen=None):
@@ -153,6 +162,7 @@ class deque:
             self._items = []
             self._head = 0
             self._tail = 0
+            self._state += 1
         self.extend(iterable)
 
     # --- the window (caller holds self._lock) --------------------------
@@ -191,6 +201,7 @@ class deque:
     # --- adding --------------------------------------------------------
     def append(self, x):
         with self._lock:
+            self._state += 1
             if self._maxlen == 0:
                 return
             if self._tail == len(self._items):
@@ -203,6 +214,7 @@ class deque:
 
     def appendleft(self, x):
         with self._lock:
+            self._state += 1
             if self._maxlen == 0:
                 return
             if self._head == 0:
@@ -239,18 +251,21 @@ class deque:
             self._compact()
             self._items.insert(i, x)
             self._tail += 1
+            self._state += 1
 
     # --- removing ------------------------------------------------------
     def pop(self):
         with self._lock:
             if self._head == self._tail:
                 raise IndexError("pop from an empty deque")
+            self._state += 1
             return self._pop_locked()
 
     def popleft(self):
         with self._lock:
             if self._head == self._tail:
                 raise IndexError("pop from an empty deque")
+            self._state += 1
             return self._popleft_locked()
 
     def clear(self):
@@ -258,6 +273,7 @@ class deque:
             self._items = []
             self._head = 0
             self._tail = 0
+            self._state += 1
 
     def remove(self, x):
         snap = self._as_list()
@@ -269,18 +285,30 @@ class deque:
 
     # --- reading -------------------------------------------------------
     def count(self, x):
+        state = self._state
         c = 0
-        for item in self._as_list():
-            if item == x:
+        i = 0
+        while True:
+            with self._lock:
+                if self._state != state:
+                    raise RuntimeError("deque mutated during iteration")
+                n = self._tail - self._head
+                if i >= n:
+                    return c
+                item = self._items[self._head + i]
+            if item is x or item == x:
                 c += 1
-        return c
+            if self._state != state:
+                raise RuntimeError("deque mutated during iteration")
+            i += 1
 
     def index(self, x, start=0, stop=None):
         start = _index(start)
         if stop is not None:
             stop = _index(stop)
-        snap = self._as_list()
-        n = len(snap)
+        with self._lock:
+            state = self._state
+            n = self._tail - self._head
         if start < 0:
             start = max(0, start + n)
         if stop is None:
@@ -290,8 +318,14 @@ class deque:
         if stop > n:
             stop = n
         for i in range(start, stop):
-            if snap[i] == x:
+            with self._lock:
+                if self._state != state:
+                    raise RuntimeError("deque mutated during iteration")
+                item = self._items[self._head + i]
+            if item is x or item == x:
                 return i
+            if self._state != state:
+                raise RuntimeError("deque mutated during iteration")
         raise ValueError(repr(x) + " is not in deque")
 
     def reverse(self):
@@ -302,6 +336,7 @@ class deque:
                 items[i], items[j] = items[j], items[i]
                 i += 1
                 j -= 1
+            self._state += 1
 
     def rotate(self, n=1):
         n = _index(n)
@@ -314,6 +349,7 @@ class deque:
                 return
             self._compact()
             self._items = self._items[-n:] + self._items[:-n]
+            self._state += 1
 
     def copy(self):
         return type(self)(self._as_list(), self._maxlen)
@@ -321,9 +357,34 @@ class deque:
     __copy__ = copy
 
     def __reduce__(self):
-        if self._maxlen is None:
-            return (type(self), (self._as_list(),))
-        return (type(self), (self._as_list(), self._maxlen))
+        cls = type(self)
+        if cls is deque:
+            state = None
+        else:
+            d = getattr(self, "__dict__", None)
+            d = d.copy() if d else None
+            slotstate = {}
+            for base in cls.__mro__:
+                if base is deque:
+                    break
+                slots = base.__dict__.get("__slots__", ())
+                if isinstance(slots, str):
+                    slots = (slots,)
+                for name in slots:
+                    if name in ("__dict__", "__weakref__"):
+                        continue
+                    if name.startswith("__") and not name.endswith("__"):
+                        name = "_" + base.__name__.lstrip("_") + name
+                    try:
+                        slotstate[name] = getattr(self, name)
+                    except AttributeError:
+                        pass
+            if slotstate:
+                state = (d, slotstate)
+            else:
+                state = d
+        args = () if self._maxlen is None else ((), self._maxlen)
+        return (cls, args, state, iter(self))
 
     def __class_getitem__(cls, item):
         return _GenericAlias(cls, item)
@@ -341,12 +402,10 @@ class deque:
             return self._tail - self._head
 
     def __iter__(self):
-        # A copy of the window, so mutating the deque while iterating cannot
-        # walk off the end -- and not list(self), which would call this.
-        return iter(self._as_list())
+        return _deque_iterator(self)
 
     def __reversed__(self):
-        return iter(self._as_list()[::-1])
+        return _deque_reverse_iterator(self)
 
     def __getitem__(self, i):
         i = _index(i)
@@ -365,12 +424,24 @@ class deque:
             self._compact()
             del self._items[idx]
             self._tail -= 1
+            self._state += 1
 
     def __contains__(self, x):
-        for item in self._as_list():
-            if item == x:
+        state = self._state
+        i = 0
+        while True:
+            with self._lock:
+                if self._state != state:
+                    raise RuntimeError("deque mutated during iteration")
+                n = self._tail - self._head
+                if i >= n:
+                    return False
+                item = self._items[self._head + i]
+            if item is x or item == x:
                 return True
-        return False
+            if self._state != state:
+                raise RuntimeError("deque mutated during iteration")
+            i += 1
 
     def __bool__(self):
         with self._lock:
@@ -442,8 +513,111 @@ class deque:
         return self
 
     def __repr__(self):
-        body = repr(self._as_list())
-        if self._maxlen is None:
-            return type(self).__name__ + "(" + body + ")"
-        return (type(self).__name__ + "(" + body + ", maxlen="
-                + repr(self._maxlen) + ")")
+        key = (id(self), _thread.get_ident())
+        if key in _repr_running:
+            return "[...]"
+        _repr_running.add(key)
+        try:
+            body = repr(self._as_list())
+            if self._maxlen is None:
+                return type(self).__name__ + "(" + body + ")"
+            return (type(self).__name__ + "(" + body + ", maxlen="
+                    + repr(self._maxlen) + ")")
+        finally:
+            _repr_running.discard(key)
+
+
+class _deque_iterator:
+    __module__ = "collections"
+    __slots__ = ("_deque", "_index", "_state", "_exhausted")
+
+    def __init__(self, d, index=0):
+        if not isinstance(d, deque):
+            raise TypeError(
+                "deque_iterator() argument 1 must be collections.deque, not %s"
+                % type(d).__name__)
+        index = _index(index)
+        if index < 0:
+            index = 0
+        self._deque = d
+        self._index = index
+        self._state = d._state
+        self._exhausted = False
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        if self._exhausted:
+            raise StopIteration
+        d = self._deque
+        with d._lock:
+            if d._state != self._state:
+                self._exhausted = True
+                raise RuntimeError("deque mutated during iteration")
+            n = d._tail - d._head
+            if self._index >= n:
+                self._exhausted = True
+                raise StopIteration
+            item = d._items[d._head + self._index]
+            self._index += 1
+            return item
+
+    def __length_hint__(self):
+        if self._exhausted:
+            return 0
+        rem = len(self._deque) - self._index
+        return rem if rem > 0 else 0
+
+    def __reduce__(self):
+        d = self._deque
+        idx = len(d) if self._exhausted else self._index
+        return (type(self), (d, idx))
+
+
+class _deque_reverse_iterator:
+    __module__ = "collections"
+    __slots__ = ("_deque", "_index", "_state", "_exhausted")
+
+    def __init__(self, d, index=0):
+        if not isinstance(d, deque):
+            raise TypeError(
+                "deque_reverse_iterator() argument 1 must be collections.deque, not %s"
+                % type(d).__name__)
+        index = _index(index)
+        if index < 0:
+            index = 0
+        self._deque = d
+        self._index = index
+        self._state = d._state
+        self._exhausted = False
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        if self._exhausted:
+            raise StopIteration
+        d = self._deque
+        with d._lock:
+            if d._state != self._state:
+                self._exhausted = True
+                raise RuntimeError("deque mutated during iteration")
+            n = d._tail - d._head
+            if self._index >= n:
+                self._exhausted = True
+                raise StopIteration
+            item = d._items[d._tail - 1 - self._index]
+            self._index += 1
+            return item
+
+    def __length_hint__(self):
+        if self._exhausted:
+            return 0
+        rem = len(self._deque) - self._index
+        return rem if rem > 0 else 0
+
+    def __reduce__(self):
+        d = self._deque
+        idx = len(d) if self._exhausted else self._index
+        return (type(self), (d, idx))

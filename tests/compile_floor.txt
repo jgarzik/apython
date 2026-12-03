@@ -254,6 +254,7 @@ test_delete_subscr_refused
 test_del
 test_del_resurrect
 test_deopt_extended_arg
+test_deque_edge_cases
 test_deque_ops
 test_deque
 test_descr_freed_by_lookup

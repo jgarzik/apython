@@ -44,7 +44,7 @@ class PickleBuffer:
     construction -- both CPython's choices, and both what test_pickle asks.
     """
 
-    __slots__ = ("_view",)
+    __slots__ = ("_view", "__weakref__")
 
     def __init__(self, buffer):
         self._view = memoryview(buffer)
