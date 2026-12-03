@@ -1696,9 +1696,12 @@ DEF_FUNC lex_run, LR_FRAME
     ; caret pads to it one space at a time.  So .sub_string counts the lines
     ; here and they are applied below, after the token is stamped.
     mov qword [rbp - LR_STRNL], 0
+    mov qword [rbp - LR_SKIP + FsSkip.err], FSE_OK
     call .sub_string                    ; advances r12 past the closing quote
     test eax, eax
     jnz .string_ok
+    cmp qword [rbp - LR_SKIP + FsSkip.err], FSE_TOO_NESTED
+    je .str_too_nested
     mov r8, r15
     sub r8, [r14 + Lexer.line_start]    ; the column, before rdx is claimed
     push r8
@@ -1709,12 +1712,22 @@ DEF_FUNC lex_run, LR_FRAME
     call comp_msg_start
     push rax                    ; the buffer, which is the message
     mov rdi, rax
+    test qword [rbp - LR_FLAGS], TF_STR_FMT
+    jnz .str_unterm_fstring
     cmp r15d, 3
     je .str_unterm_triple
     CSTRING rsi, "unterminated string literal (detected at line "
     jmp .str_unterm_prefix
 .str_unterm_triple:
     CSTRING rsi, "unterminated triple-quoted string literal (detected at line "
+    jmp .str_unterm_prefix
+.str_unterm_fstring:
+    cmp r15d, 3
+    je .str_unterm_ftriple
+    CSTRING rsi, "unterminated f-string literal (detected at line "
+    jmp .str_unterm_prefix
+.str_unterm_ftriple:
+    CSTRING rsi, "unterminated triple-quoted f-string literal (detected at line "
 .str_unterm_prefix:
     call comp_msg_cstr
     mov rdi, rax
@@ -1732,6 +1745,17 @@ DEF_FUNC lex_run, LR_FRAME
     mov ecx, [r14 + Lexer.lineno]
     mov r9d, ecx
     mov r10d, r8d               ; end_offset == offset, as CPython's is
+    call comp_error_span
+    jmp .fail
+.str_too_nested:
+    mov r8, r15
+    sub r8, [r14 + Lexer.line_start]
+    mov rdi, rbx
+    lea rsi, [rel exc_SyntaxError_type]
+    CSTRING rdx, "too many nested f-strings"
+    mov ecx, [r14 + Lexer.lineno]
+    mov r9d, ecx
+    mov r10d, r8d
     call comp_error_span
     jmp .fail
 .string_ok:
@@ -1928,7 +1952,11 @@ DEF_FUNC lex_run, LR_FRAME
     call fs_skip_literal
     add rsp, 8
     test rax, rax
-    jz .ss_plain
+    jnz .ss_fs_ok
+    cmp qword [rbp - LR_SKIP + FsSkip.err], FSE_TOO_NESTED
+    je .ss_unterminated
+    jmp .ss_plain
+.ss_fs_ok:
     ; Only on success.  A failure leaves the counters alone because .ss_plain
     ; is about to count from the opening quote again.
     mov rcx, [rbp - LR_SKIP + FsSkip.nl]

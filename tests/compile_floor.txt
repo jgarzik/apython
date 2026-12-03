@@ -388,6 +388,7 @@ test_frozenset_hash
 test_frozenset
 test_fstring_build
 test_fstring_pep701
+test_fstring_parity
 test_fstrings
 test_func_attrs
 test_func_defaults_write

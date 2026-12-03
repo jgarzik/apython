@@ -225,12 +225,17 @@ DEF_FUNC fs_skip_literal, LSL_FRAME
     mov [r13 + FsSkip.lstart], rax
     jmp .lsl_advance
 .lsl_escape_not_nl:
+    ; In an f-string, \{ and \} are invalid escapes: the backslash stays
+    ; literal and the following brace STILL starts a field or {{ / }}.
+    test qword [rbp - LSL_FLAGS], FS_LIT_FMT
+    jz .lsl_advance
+    cmp al, '{'
+    je .lsl_loop
+    cmp al, '}'
+    je .lsl_loop
     cmp al, 'N'
     jne .lsl_advance
-    mov rax, [rbp - LSL_FLAGS]
-    test rax, FS_LIT_FMT
-    jz .lsl_advance
-    test rax, FS_LIT_RAW
+    test qword [rbp - LSL_FLAGS], FS_LIT_RAW
     jnz .lsl_advance
     lea rax, [rbx + 1]
     cmp rax, r12
@@ -501,8 +506,24 @@ DEF_FUNC fs_scan_field, FSF_FRAME
     je .fsf_spec_nested
     cmp al, '}'
     je .fsf_spec_close
+    cmp al, 92
+    je .fsf_spec_escape
     cmp eax, r14d
     je .fsf_spec_quote
+    inc rbx
+    jmp .fsf_loop
+
+.fsf_spec_escape:
+    inc rbx
+    cmp rbx, r12
+    jae .fsf_ran_out
+    movzx eax, byte [rbx]
+    cmp al, '{'
+    je .fsf_loop
+    cmp al, '}'
+    je .fsf_loop
+    cmp al, 10
+    je .fsf_loop
     inc rbx
     jmp .fsf_loop
 

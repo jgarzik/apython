@@ -286,6 +286,23 @@ DEF_FUNC format_apply_spec, FS_FRAME
 .fs_take_group:
     mov [rbp - FS_GROUP], rcx
     inc r14
+    cmp r14, r12
+    jge .fs_after_group
+    movzx edx, byte [r13 + r14]
+    cmp dl, ','
+    je .fs_dup_group
+    cmp dl, '_'
+    jne .fs_after_group
+.fs_dup_group:
+    cmp cl, dl
+    jne .fs_group_both
+    cmp cl, ','
+    je .fs_group_cc
+    FAIL exc_ValueError_type, "Cannot specify '_' with '_'.", .fs_fail
+.fs_group_cc:
+    FAIL exc_ValueError_type, "Cannot specify ',' with ','.", .fs_fail
+.fs_group_both:
+    FAIL exc_ValueError_type, "Cannot specify both ',' and '_'.", .fs_fail
 
 .fs_after_group:
     ; ---- [.precision] ------------------------------------------------------
