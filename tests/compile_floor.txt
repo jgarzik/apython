@@ -811,6 +811,7 @@ test_smallstr
 test_socket_dns_ipv6
 test_socket_module
 test_socket
+test_sorted_kwargs
 test_sort_str
 test_sort_timsort
 test_source_encoding_pep263

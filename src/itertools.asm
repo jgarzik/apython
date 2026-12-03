@@ -2042,11 +2042,13 @@ END_FUNC reversed_dealloc
 ;; Fails: 0
 ;; nargs=1: sorted(iterable) -> new sorted list
 ; sorted() frame layout: fixed-size args buffer for list_method_sort
-; Max 3 args (list + key + reverse) = 48 bytes
+; Up to 7 slots (list + 6 kwargs) = 56 bytes (-72..-24); >6 kwargs heap-allocated.
 SO_ARGS       equ 8
 SO_NARGS      equ 16
-SO_SORT_BUF   equ 72     ; END of sort args buffer (grows down from here)
+SO_SORT_BUF   equ 72     ; base of sort args buffer (slots at -72, -64, ..., -24)
 SO_EXC        equ 80     ; the exception pending before iteration began
+SO_KW         equ 88     ; consumed kw_names_pending tuple (borrowed from CALL)
+SO_ALLOC_BUF  equ 96     ; heap buffer if n_kw > 6, else 0
 SO_FRAME      equ 104       ; + 3 pushes = 128, 16-aligned.  It said "+ 0
                             ; pushes" and there are three below, so every call
                             ; in this body was eight bytes out -- including
@@ -2060,11 +2062,16 @@ DEF_FUNC builtin_sorted, SO_FRAME
 
     mov [rbp - SO_ARGS], rdi    ; save original args
     mov [rbp - SO_NARGS], rsi   ; save original nargs
+    mov qword [rbp - SO_ALLOC_BUF], 0
 
+    ; Consume kw_names_pending immediately so iterating args[0] (e.g. map(),
+    ; generators, or __iter__) cannot observe sorted()'s pending kwargs.
     ; key= and reverse= are keyword-only, so exactly one POSITIONAL argument
     ; is allowed -- the keyword values arrive in the same array and have to
     ; be discounted.  `sorted([], 1)` sorted the [] and dropped the 1.
     mov rax, [gs:ThreadState.kw_names_pending]
+    mov [rbp - SO_KW], rax
+    mov qword [gs:ThreadState.kw_names_pending], 0
     test rax, rax
     jz .sorted_npos_is_nargs
     mov rax, [rax + PyTupleObject.ob_size]
@@ -2118,19 +2125,25 @@ DEF_FUNC builtin_sorted, SO_FRAME
     ; test made sorted() re-raise it.
     EXC_RAISED_SINCE [rbp - SO_EXC], rax, .sorted_propagate
 
-    ; Build args for list_method_sort in the fixed frame buffer
-    ; args[0] = list (a pointer is its own Value)
-    mov [rbp - SO_SORT_BUF], r12
-
-    mov rax, [gs:ThreadState.kw_names_pending]
+    ; Build args for list_method_sort
+    mov rax, [rbp - SO_KW]
     test rax, rax
     jz .sorted_no_kw
 
-    ; Copy kwarg values into sort args buffer
     mov rcx, [rax + PyTupleObject.ob_size]  ; n_kw
     mov r13, rcx
+    lea rbx, [rbp - SO_SORT_BUF]
+    cmp r13, 6
+    jbe .sorted_have_buf
+    lea rdi, [r13 + 1]
+    shl rdi, 3
+    call ap_malloc
+    mov rbx, rax
+    mov [rbp - SO_ALLOC_BUF], rax
+.sorted_have_buf:
+    mov [rbx], r12            ; args[0] = list
     mov rsi, [rbp - SO_NARGS]
-    sub rsi, rcx              ; n_pos
+    sub rsi, r13              ; n_pos
 
     xor r9d, r9d
 .sorted_kw_copy:
@@ -2143,16 +2156,25 @@ DEF_FUNC builtin_sorted, SO_FRAME
     lea r8, [r9 + 1]
     shl r8, 3
     mov r11, [rax + r10]
-    mov [rbp - SO_SORT_BUF + r8], r11
+    mov [rbx + r8], r11
     inc r9
     jmp .sorted_kw_copy
 .sorted_kw_copy_done:
-    lea rdi, [rbp - SO_SORT_BUF]
+    mov rax, [rbp - SO_KW]
+    mov [gs:ThreadState.kw_names_pending], rax
+    mov rdi, rbx
     lea rsi, [r13 + 1]        ; nargs = 1 + n_kw
     call list_method_sort       ; err: tested at .sorted_return
+    mov rdi, [rbp - SO_ALLOC_BUF]
+    test rdi, rdi
+    jz .sorted_return
+    mov rbx, rax
+    call ap_free
+    mov rax, rbx
     jmp .sorted_return
 
 .sorted_no_kw:
+    mov [rbp - SO_SORT_BUF], r12
     lea rdi, [rbp - SO_SORT_BUF]
     mov esi, 1
     call list_method_sort       ; err: tested at .sorted_return
