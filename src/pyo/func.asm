@@ -928,6 +928,34 @@ DEF_FUNC func_setattr, SC_FRAME
     test eax, eax
     jz .set_code
 
+    ; __dict__ replaces func_dict (must be a dict or dict subclass; cannot be deleted).
+    CSTRING rdi, "__dict__"
+    lea rsi, [r12 + PyStrObject.data]
+    call ap_strcmp
+    test eax, eax
+    jz .set_dict
+
+    ; Read-only function attributes (cannot be set or deleted).
+    CSTRING rdi, "__builtins__"
+    lea rsi, [r12 + PyStrObject.data]
+    call ap_strcmp
+    test eax, eax
+    jz .fsa_readonly
+    CSTRING rdi, "__closure__"
+    lea rsi, [r12 + PyStrObject.data]
+    call ap_strcmp
+    test eax, eax
+    jz .fsa_readonly
+    CSTRING rdi, "__globals__"
+    lea rsi, [r12 + PyStrObject.data]
+    call ap_strcmp
+    test eax, eax
+    jz .fsa_readonly
+
+    ; Deleting an arbitrary attribute (r13 == 0): remove from func_dict or raise AttributeError.
+    test r13, r13
+    jz .del_attr
+
     ; Check if func_dict exists; publish lazily via CAS to avoid double alloc.
     mov rdi, [rbx + PyFuncObject.func_dict]
     test rdi, rdi
@@ -962,11 +990,73 @@ DEF_FUNC func_setattr, SC_FRAME
     leave
     ret
 
-.set_qualname:
-    ; A string, as CPython requires -- and it may be deleted, which restores
-    ; the code object's own.
+.set_dict:
     test r13, r13
-    jz .sq_store
+    jz .sdict_del_err
+    V_TEST_PTR r13, rax
+    ja .sdict_bad_type
+    mov rax, [r13 + PyObject.ob_type]
+    extern dict_type
+    lea rcx, [rel dict_type]
+    cmp rax, rcx
+    je .sdict_ok
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_DICT_SUBCLASS
+    jz .sdict_bad_type
+.sdict_ok:
+    mov rdi, r13
+    call obj_incref
+    OBJ_LOCK rbx
+    mov rax, [rbx + PyFuncObject.func_dict]
+    mov [rbx + PyFuncObject.func_dict], r13
+    OBJ_UNLOCK rbx
+    test rax, rax
+    jz .sdict_done
+    mov rdi, rax
+    call obj_decref
+.sdict_done:
+    xor eax, eax
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.sdict_del_err:
+    FAIL exc_TypeError_type, "function's dictionary may not be deleted", .fsa_fail
+.sdict_bad_type:
+    FAIL exc_TypeError_type, "__dict__ must be set to a dictionary", .fsa_fail
+
+.fsa_readonly:
+    extern exc_AttributeError_type
+    FAIL exc_AttributeError_type, "readonly attribute", .fsa_fail
+
+.del_attr:
+    mov rdi, [rbx + PyFuncObject.func_dict]
+    test rdi, rdi
+    jz .del_missing
+    mov rsi, r12
+    extern dict_del_opt
+    call dict_del_opt           ; err: key is an attribute name str; -1 means absent
+    test eax, eax
+    jnz .del_missing
+    xor eax, eax
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.del_missing:
+    mov rdi, rbx
+    mov rsi, r12
+    extern set_no_attribute_store
+    call set_no_attribute_store
+    jmp .fsa_fail
+
+.set_qualname:
+    ; A string, as CPython requires; cannot be deleted.
+    test r13, r13
+    jz .sq_type
     mov rdi, r13
     V_TEST_PTR rdi, rax
     ja .sq_type
@@ -2132,7 +2222,7 @@ func_type:
     dq 0                    ; tp_base
     dq 0                    ; tp_dict
     dq 0                    ; tp_mro
-    dq TYPE_FLAG_HAVE_GC                    ; tp_flags
+    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_FINAL  ; tp_flags
     dq 0                    ; tp_bases
     dq func_traverse                        ; tp_traverse
     dq func_clear                        ; tp_clear
@@ -2507,6 +2597,110 @@ DEF_FUNC cell_setattr, CSA_FRAME
     ret
 END_FUNC cell_setattr
 
+;; ============================================================================
+;; cell_richcompare(rdi = a, rsi = b, edx = op) -> rax = bool Value or 0
+;;
+;; Compares two cell objects by their contents; an empty cell orders below any
+;; non-empty cell (matching CPython's Objects/cellobject.c:cell_richcompare).
+;; Returns 0 (NotImplemented) if either operand is not a cell.
+;; Fails: 0?
+;; ============================================================================
+CRC_OP    equ 8
+CRC_A     equ 16
+CRC_B     equ 24
+CRC_FRAME equ 32                ; + 0 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL cell_richcompare, CRC_FRAME
+    mov [rbp - CRC_OP], rdx
+    V_TEST_PTR rdi, rax
+    ja .crc_notimpl
+    V_TEST_PTR rsi, rax
+    ja .crc_notimpl
+    lea rcx, [rel cell_type]
+    cmp [rdi + PyObject.ob_type], rcx
+    jne .crc_notimpl
+    cmp [rsi + PyObject.ob_type], rcx
+    jne .crc_notimpl
+
+    ; Read both contents under lock (or direct read, pinning owned refs).
+    mov rax, [rdi + PyCellObject.ob_ref]
+    mov rcx, [rsi + PyCellObject.ob_ref]
+    test rax, rax
+    jz .crc_a_empty
+    test rcx, rcx
+    jz .crc_b_empty
+
+    ; Both non-empty: pin refs across obj_richcompare.
+    mov [rbp - CRC_A], rax
+    mov [rbp - CRC_B], rcx
+    INCREF_V rax, r8
+    mov rdi, rcx
+    INCREF_V rdi, r8
+    mov rdi, [rbp - CRC_A]
+    mov rsi, [rbp - CRC_B]
+    mov edx, [rbp - CRC_OP]
+    extern obj_richcompare
+    call obj_richcompare        ; err: 0 returned after decrefs
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - CRC_A]
+    DECREF_V rdi, r8
+    mov rdi, [rbp - CRC_B]
+    DECREF_V rdi, r8
+    add rsp, 8
+    pop rax
+    leave
+    ret
+
+.crc_a_empty:
+    test rcx, rcx
+    jz .crc_both_empty
+    ; empty < non-empty: True for LT(0), LE(1), NE(3); False for EQ(2), GT(4), GE(5)
+    mov eax, [rbp - CRC_OP]
+    cmp eax, PY_LT
+    je .crc_true
+    cmp eax, PY_LE
+    je .crc_true
+    cmp eax, PY_NE
+    je .crc_true
+    jmp .crc_false
+
+.crc_b_empty:
+    ; non-empty > empty: True for NE(3), GT(4), GE(5); False for LT(0), LE(1), EQ(2)
+    mov eax, [rbp - CRC_OP]
+    cmp eax, PY_NE
+    je .crc_true
+    cmp eax, PY_GT
+    je .crc_true
+    cmp eax, PY_GE
+    je .crc_true
+    jmp .crc_false
+
+.crc_both_empty:
+    ; empty == empty: True for LE(1), EQ(2), GE(5); False for LT(0), NE(3), GT(4)
+    mov eax, [rbp - CRC_OP]
+    cmp eax, PY_LE
+    je .crc_true
+    cmp eax, PY_EQ
+    je .crc_true
+    cmp eax, PY_GE
+    je .crc_true
+.crc_false:
+    extern bool_false, bool_true
+    lea rax, [rel bool_false]
+    INCREF rax
+    leave
+    ret
+.crc_true:
+    lea rax, [rel bool_true]
+    INCREF rax
+    leave
+    ret
+.crc_notimpl:
+    xor eax, eax
+    leave
+    ret
+END_FUNC cell_richcompare
+
 section .rodata
 cell_contents_cstr: db "cell_contents", 0
 section .data
@@ -2526,7 +2720,7 @@ cell_type:
     dq 0                      ; tp_call
     dq cell_getattr           ; tp_getattr
     dq cell_setattr           ; tp_setattr
-    dq 0                      ; tp_richcompare
+    dq cell_richcompare       ; tp_richcompare
     dq 0                      ; tp_iter
     dq 0                      ; tp_iternext
     dq 0                      ; tp_init
@@ -2537,7 +2731,7 @@ cell_type:
     dq 0                      ; tp_base
     dq 0                      ; tp_dict
     dq 0                      ; tp_mro
-    dq TYPE_FLAG_HAVE_GC                      ; tp_flags
+    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_FINAL  ; tp_flags
     dq 0                      ; tp_bases
     dq cell_traverse                        ; tp_traverse
     dq cell_clear                        ; tp_clear
@@ -2623,7 +2817,15 @@ DEF_FUNC func_clear, 8            ; 1 pushes, so rsp is 16-aligned
     call obj_decref
 .no_fdict:
     mov rdi, [rbx + PyFuncObject.func_qualname]
-    mov qword [rbx + PyFuncObject.func_qualname], 0
+    ; Replace with an empty string (matching CPython's func_clear) so repr()
+    ; on a cleared function renders "<function  at 0x...>" safely.
+    push rdi
+    sub rsp, 8
+    CSTRING rdi, ""
+    call str_from_cstr
+    mov [rbx + PyFuncObject.func_qualname], rax
+    add rsp, 8
+    pop rdi
     test rdi, rdi
     jz .no_fqual
     DECREF_V rdi, rcx

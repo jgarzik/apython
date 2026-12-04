@@ -360,18 +360,55 @@ DEF_FUNC init_num_types, 8       ; + 1 push = 16, 16-aligned
 
     ADD_FN_N mn___format__, builtin_method_format, 2, 2
 
+    ; complex.real and complex.imag are read-only double member_descriptors
+    ; (matching CPython's PyMemberDef T_DOUBLE | READONLY).
+    extern member_descr_new
+    lea rdi, [rel gs_real]
+    extern str_intern_cstr
+    call str_intern_cstr
+    push rax
+    sub rsp, 8
+    mov edi, PyComplexObject.cval_real
+    mov rsi, rax
+    lea rdx, [rel complex_type]
+    call member_descr_new
+    mov qword [rax + PyMemberDescrObject.md_nullable], 2
+    CSTRING rcx, "the real part of a complex number"
+    mov [rax + PyMemberDescrObject.md_doc], rcx
+    mov rdx, rax
+    mov rsi, [rsp + 8]
     mov rdi, rbx
-    lea rsi, [rel gs_real]
-    extern complex_get_real
-    lea rdx, [rel complex_get_real]
-    xor ecx, ecx
-    call dict_add_getset
+    push rdx
+    sub rsp, 8
+    extern dict_set_str
+    call dict_set_str
+    add rsp, 8
+    pop rdi
+    extern obj_decref
+    call obj_decref
+    add rsp, 16
+
+    lea rdi, [rel gs_imag]
+    call str_intern_cstr
+    push rax
+    sub rsp, 8
+    mov edi, PyComplexObject.cval_imag
+    mov rsi, rax
+    lea rdx, [rel complex_type]
+    call member_descr_new
+    mov qword [rax + PyMemberDescrObject.md_nullable], 2
+    CSTRING rcx, "the imaginary part of a complex number"
+    mov [rax + PyMemberDescrObject.md_doc], rcx
+    mov rdx, rax
+    mov rsi, [rsp + 8]
     mov rdi, rbx
-    lea rsi, [rel gs_imag]
-    extern complex_get_imag
-    lea rdx, [rel complex_get_imag]
-    xor ecx, ecx
-    call dict_add_getset
+    push rdx
+    sub rsp, 8
+    call dict_set_str
+    add rsp, 8
+    pop rdi
+    call obj_decref
+    add rsp, 16
 
     extern complex_dunder_hash
     ADD_FN_N mn___hash__, complex_dunder_hash, 1, 1

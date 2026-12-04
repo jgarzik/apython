@@ -265,6 +265,8 @@ DEF_FUNC type_lookup_cached, TLC_FRAME
 
 .tlc_miss_unlock:
     TC_UNLOCK_SLOT r8
+    mov rdi, [rbp - TLC_TYPE]
+    mov rsi, [rbp - TLC_NAME]
     call tc_walk                        ; rax = owned Value (or 0), rcx = owner
     mov [rbp - TLC_RESVAL], rax
     mov [rbp - TLC_RESOWN], rcx
@@ -303,6 +305,8 @@ DEF_FUNC type_lookup_cached, TLC_FRAME
     jmp .tlc_out
 
 .tlc_walk_only:
+    mov rdi, [rbp - TLC_TYPE]
+    mov rsi, [rbp - TLC_NAME]
     call tc_walk
 
 .tlc_out:
@@ -314,21 +318,70 @@ DEF_FUNC type_lookup_cached, TLC_FRAME
 END_FUNC type_lookup_cached
 
 ;; ============================================================================
-;; tc_walk() -> rax = owned Value (or 0), rcx = the owner
+;; tc_walk(rdi = type, rsi = name) -> rax = owned Value (or 0), rcx = the owner
 ;;
-;; The MRO walk itself, over the type and name type_lookup_cached parked in
-;; its frame.  Only callable from there.
+;; Pins an owned reference to tp_mro when present so __bases__ mutation during
+;; a dict key's __eq__ cannot switch or free the MRO mid-walk.
 ;; ============================================================================
-DEF_FUNC_BARE tc_walk
+TCW_ORIGIN equ 8
+TCW_NAME   equ 16
+TCW_MRO    equ 24
+TCW_IDX    equ 32
+TCW_FRAME  equ 48                       ; + 2 pushes = 64, 16-aligned
+DEF_FUNC_LOCAL tc_walk, TCW_FRAME
     push rbx
     push r12
-    push r14                            ; three, so rsp is 16-aligned at the
-                                        ; calls below
-    mov rbx, [rbp - TLC_TYPE]           ; the walker
-    mov r14, rbx                        ; the origin the MRO is read from
-    mov r12, [rbp - TLC_NAME]
+    mov [rbp - TCW_ORIGIN], rdi
+    mov [rbp - TCW_NAME], rsi
+    mov r12, rsi
+    mov rbx, rdi
 
-.tcw_loop:
+    mov rdi, [rbx + PyTypeObject.tp_mro]
+    test rdi, rdi
+    jz .tcw_chain_loop
+    mov [rbp - TCW_MRO], rdi
+    extern obj_incref
+    call obj_incref
+    mov qword [rbp - TCW_IDX], 0
+.tcw_mro_loop:
+    mov rax, [rbp - TCW_MRO]
+    mov rcx, [rbp - TCW_IDX]
+    cmp rcx, [rax + PyTupleObject.ob_size]
+    jge .tcw_mro_miss
+    inc qword [rbp - TCW_IDX]
+    mov rdx, [rax + PyTupleObject.ob_item]
+    mov rbx, [rdx + rcx*8]
+    mov rdi, [rbx + PyTypeObject.tp_dict]
+    test rdi, rdi
+    jz .tcw_mro_loop
+    mov rsi, r12
+    test qword [rbx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jnz .tcw_mro_locked
+    extern dict_get_mro_nolock
+    call dict_get_mro_nolock
+    jmp .tcw_mro_check
+.tcw_mro_locked:
+    call dict_get_mro
+.tcw_mro_check:
+    test rax, rax
+    jz .tcw_mro_loop
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - TCW_MRO]
+    call obj_decref
+    add rsp, 8
+    pop rax
+    mov rcx, rbx
+    pop r12
+    pop rbx
+    leave
+    ret
+.tcw_mro_miss:
+    mov rdi, [rbp - TCW_MRO]
+    call obj_decref
+    jmp .tcw_not_found
+
+.tcw_chain_loop:
     test rbx, rbx
     jz .tcw_not_found
     mov rdi, [rbx + PyTypeObject.tp_dict]
@@ -337,7 +390,6 @@ DEF_FUNC_BARE tc_walk
     mov rsi, r12
     test qword [rbx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
     jnz .tcw_locked
-    extern dict_get_mro_nolock
     call dict_get_mro_nolock
     jmp .tcw_check
 .tcw_locked:
@@ -346,24 +398,24 @@ DEF_FUNC_BARE tc_walk
     test rax, rax
     jnz .tcw_found
 .tcw_next:
-    mov rdi, r14
+    mov rdi, [rbp - TCW_ORIGIN]
     mov rsi, rbx
     call type_mro_next
     mov rbx, rax
-    jmp .tcw_loop
+    jmp .tcw_chain_loop
 
 .tcw_found:
     mov rcx, rbx                        ; the dict that answered
-    pop r14
     pop r12
     pop rbx
+    leave
     ret
 
 .tcw_not_found:
     xor eax, eax
     xor ecx, ecx
-    pop r14
     pop r12
     pop rbx
+    leave
     ret
 END_FUNC tc_walk

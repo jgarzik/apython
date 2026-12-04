@@ -393,6 +393,33 @@ DEF_FUNC super_lookup, SL_FRAME
     je .sl_bind_obj
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
     jnz .sl_bind_obj
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jz .sl_plain
+
+    ; Custom descriptor or subclass of classmethod/staticmethod/property:
+    ; call __get__(obj_or_None, obj_type) via dunder_call_3.
+    mov rsi, [rbp - SL_OBJ]
+    test rsi, rsi
+    jz .sl_descr_none
+    cmp rsi, [rbp - SL_OBJTYPE]
+    jne .sl_descr_call
+.sl_descr_none:
+    lea rsi, [rel none_singleton]
+.sl_descr_call:
+    mov rdi, rax
+    mov rdx, [rbp - SL_OBJTYPE]
+    test rdx, rdx
+    jnz .sl_descr_have_ot
+    lea rdx, [rel none_singleton]
+.sl_descr_have_ot:
+    extern dunder_get
+    lea rcx, [rel dunder_get]
+    extern dunder_call_3
+    call dunder_call_3          ; err: 0 (absent or raised) checked below
+    test rax, rax
+    jnz .sl_release_descriptor
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .sl_release_descriptor
 
 .sl_plain:
     mov rax, [rbp - SL_ATTR]
@@ -517,6 +544,10 @@ DEF_FUNC_LOCAL super_frame_class, SFC_FRAME
     mov [rbp - SFC_CODE], rcx
     cmp dword [rcx + PyCodeObject.co_argcount], 0
     je .sfc_no_args
+    ; CPython checks arg[0] deleted BEFORE searching for __class__ cell.
+    mov rdx, [rax + PyFrame.localsplus]
+    test rdx, rdx
+    jz .sfc_arg_deleted
 
     ; Find __class__ among the free variables.
     mov rsi, [rcx + PyCodeObject.co_localsplusnames]
@@ -563,8 +594,6 @@ DEF_FUNC_LOCAL super_frame_class, SFC_FRAME
     test rcx, rcx
     jz .sfc_empty_cell
     mov rdx, [rax + PyFrame.localsplus]     ; the first positional argument
-    test rdx, rdx
-    jz .sfc_arg_deleted
     mov rax, rcx
     pop r12
     pop rbx
@@ -601,12 +630,23 @@ SN_OBJ    equ 16
 SN_OBJTY  equ 24
 SN_SELF   equ 32
 SN_OBJTY_OWNED equ 40           ; super_check's third arm hands the class over
-SN_FRAME  equ 48                ; 40 used + 8 pad = 48, 16-aligned
+SN_CLS    equ 48                ; the class being instantiated (super or subclass)
+SN_FRAME  equ 64                ; 48 used + 16 pad = 64, 16-aligned
 global super_construct
 DEF_FUNC super_construct, SN_FRAME
+    mov [rbp - SN_CLS], rdi
+    mov qword [rbp - SN_TYPE], 0
     mov qword [rbp - SN_OBJ], 0
     mov qword [rbp - SN_OBJTY], 0
     mov qword [rbp - SN_OBJTY_OWNED], 0
+
+    ; For a strict subclass of super (e.g. `class mysuper(super)`), allocate an
+    ; uninitialized instance of that subclass and let super.__init__ parse args
+    ; (matching CPython's super_new / super_init split and descriptors.asm).
+    lea rax, [rel super_type]
+    cmp rdi, rax
+    jne .sn_alloc_sub
+
     test rdx, rdx
     je .sn_zero_arg
     cmp rdx, 1
@@ -681,11 +721,29 @@ DEF_FUNC super_construct, SN_FRAME
 .sn_none_obj:
     ; CPython treats super(B, None) as the unbound form.
     mov qword [rbp - SN_OBJ], 0
+    jmp .sn_alloc
+
+.sn_alloc_sub:
+    mov rdi, [rbp - SN_CLS]
+    lea rsi, [rel super_type]
+    mov edx, PySuperObject_size
+    extern descr_alloc
+    call descr_alloc
+    mov [rbp - SN_SELF], rax
+    mov qword [rax + PySuperObject.su_type], 0
+    mov qword [rax + PySuperObject.su_obj], 0
+    mov qword [rax + PySuperObject.su_obj_type], 0
+    mov rdi, rax
+    call gc_track
+    mov rax, [rbp - SN_SELF]
+    leave
+    ret
 
 .sn_alloc:
-    mov edi, PySuperObject_size
+    mov rdi, [rbp - SN_CLS]
     lea rsi, [rel super_type]
-    call gc_alloc               ; ob_ref_local = 1, ob_type set
+    mov edx, PySuperObject_size
+    call descr_alloc            ; ob_ref_local = 1, ob_type set
     mov [rbp - SN_SELF], rax
     mov rcx, [rbp - SN_TYPE]
     mov [rax + PySuperObject.su_type], rcx
@@ -734,6 +792,156 @@ DEF_FUNC super_construct, SN_FRAME
     leave
     ret
 END_FUNC super_construct
+
+;; ============================================================================
+;; super_method_init(rdi = args, rsi = nargs) -> rax = None Value, or 0
+;;
+;; super.__init__(self[, type[, object-or-type]]): initializes or reinitializes
+;; a super (or super subclass) instance, releasing any previous references.
+;; Fails: 0
+;; ============================================================================
+SMI_SELF  equ 8
+SMI_TYPE  equ 16
+SMI_OBJ   equ 24
+SMI_OBJTY equ 32
+SMI_OWNED equ 40
+SMI_FRAME equ 48                ; + 0 pushes = 48, 16-aligned
+global super_method_init
+DEF_FUNC super_method_init, SMI_FRAME
+    cmp rsi, 1
+    jb .smi_bad_nargs
+    mov rax, [rdi]              ; self
+    mov [rbp - SMI_SELF], rax
+    mov qword [rbp - SMI_TYPE], 0
+    mov qword [rbp - SMI_OBJ], 0
+    mov qword [rbp - SMI_OBJTY], 0
+    mov qword [rbp - SMI_OWNED], 0
+
+    ; Reject keyword arguments
+    cmp qword [gs:ThreadState.kw_names_pending], 0
+    jne .smi_kw_err
+
+    dec rsi                     ; nargs excluding self
+    add rdi, 8
+    test rsi, rsi
+    je .smi_zero_arg
+    cmp rsi, 1
+    je .smi_one_arg
+    cmp rsi, 2
+    je .smi_two_arg
+.smi_bad_nargs:
+    SET_EXC exc_TypeError_type, "super() expected at most 2 arguments"
+    jmp .smi_fail
+.smi_kw_err:
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    SET_EXC exc_TypeError_type, "super() takes no keyword arguments"
+    jmp .smi_fail
+
+.smi_one_arg:
+    mov rax, [rdi]
+    mov [rbp - SMI_TYPE], rax
+    jmp .smi_check_type
+.smi_two_arg:
+    mov rax, [rdi]
+    mov [rbp - SMI_TYPE], rax
+    mov rax, [rdi + 8]
+    mov [rbp - SMI_OBJ], rax
+    jmp .smi_check_type
+.smi_zero_arg:
+    call super_frame_class
+    test rax, rax
+    jz .smi_fail
+    mov [rbp - SMI_TYPE], rax
+    mov [rbp - SMI_OBJ], rdx
+
+.smi_check_type:
+    mov rax, [rbp - SMI_TYPE]
+    V_TEST_PTR rax, rcx
+    ja .smi_bad_type
+    mov rcx, [rax + PyObject.ob_type]
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
+    jz .smi_bad_type
+
+    mov rax, [rbp - SMI_OBJ]
+    test rax, rax
+    jz .smi_install
+    lea rcx, [rel none_singleton]
+    cmp rax, rcx
+    je .smi_none_obj
+    mov rdi, [rbp - SMI_TYPE]
+    mov rsi, rax
+    call super_check
+    test rax, rax
+    jz .smi_fail
+    mov [rbp - SMI_OBJTY], rax
+    mov [rbp - SMI_OWNED], rdx
+    jmp .smi_install
+.smi_none_obj:
+    mov qword [rbp - SMI_OBJ], 0
+
+.smi_install:
+    ; INCREF new fields before DECREFing old fields (safe on self-reinit).
+    mov rdi, [rbp - SMI_TYPE]
+    call obj_incref
+    mov rdi, [rbp - SMI_OBJ]
+    INCREF_V rdi, rcx
+    mov rdi, [rbp - SMI_OBJTY]
+    test rdi, rdi
+    jz .smi_swap
+    cmp qword [rbp - SMI_OWNED], 0
+    jne .smi_swap
+    call obj_incref
+
+.smi_swap:
+    mov r8, [rbp - SMI_SELF]
+    mov r9, [r8 + PySuperObject.su_type]
+    mov r10, [r8 + PySuperObject.su_obj]
+    mov r11, [r8 + PySuperObject.su_obj_type]
+
+    mov rax, [rbp - SMI_TYPE]
+    mov [r8 + PySuperObject.su_type], rax
+    mov rax, [rbp - SMI_OBJ]
+    mov [r8 + PySuperObject.su_obj], rax
+    mov rax, [rbp - SMI_OBJTY]
+    mov [r8 + PySuperObject.su_obj_type], rax
+
+    push r10
+    push r11
+    mov rdi, r9
+    test rdi, rdi
+    jz .smi_drop_obj
+    call obj_decref
+.smi_drop_obj:
+    mov rdi, [rsp + 8]
+    XDECREF_V rdi, rcx
+    pop rdi
+    add rsp, 8
+    test rdi, rdi
+    jz .smi_done
+    call obj_decref
+.smi_done:
+    RET_NONE
+    leave
+    ret
+
+.smi_bad_type:
+    mov rdi, [rbp - SMI_TYPE]
+    call value_type
+    test rax, rax
+    jz .smi_bad_type_bare
+    mov rdx, [rax + PyTypeObject.tp_name]
+    jmp .smi_bad_type_msg
+.smi_bad_type_bare:
+    xor edx, edx
+.smi_bad_type_msg:
+    lea rdi, [rel exc_TypeError_type]
+    lea rsi, [rel sup_msg_argtype]
+    call sup_error
+.smi_fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC super_method_init
 
 ;; ============================================================================
 ;; super_own_attr(rdi = the name, rsi = __thisclass__, rdx = __self__ as a
@@ -965,10 +1173,21 @@ DEF_FUNC super_dunder_get, SDG_FRAME
     mov rdx, [rax + PySuperObject.su_type]
     mov [rbp - SDG_ARGS], rdx
     mov [rbp - SDG_ARGS + 8], rcx
-    lea rdi, [rel super_type]
+    mov rdi, [rax + PyObject.ob_type]
+    lea r8, [rel super_type]
+    cmp rdi, r8
+    jne .sdg_subclass
     lea rsi, [rbp - SDG_ARGS]
     mov edx, 2
     call super_construct        ; answers a Value, and does the supercheck
+    leave
+    ret
+.sdg_subclass:
+    ; For a subclass of super (e.g. mysuper), construct via type(self)(__thisclass__, obj).
+    lea rsi, [rbp - SDG_ARGS]
+    mov edx, 2
+    extern obj_call_n
+    call obj_call_n             ; err: 0 returned directly to caller
     leave
     ret
 
@@ -977,6 +1196,71 @@ DEF_FUNC super_dunder_get, SDG_FRAME
     leave
     ret
 END_FUNC super_dunder_get
+
+;; ============================================================================
+;; super_shadowed_attr(rdi = global_super, rsi = class, rdx = self,
+;;                     rcx = name str, r8 = has2) -> rax = attr Value, or 0
+;;
+;; Slow path for LOAD_SUPER_ATTR when `super` is shadowed (not &super_type):
+;; calls global_super() (has2==0) or global_super(class, self) (has2!=0), then
+;; performs getattr(result, name).  Does not consume its input operands.
+;; Fails: 0
+;; ============================================================================
+SSA_NAME  equ 8
+SSA_RES   equ 16
+SSA_EXC   equ 24
+SSA_ARGS  equ 40                ; 2 Values [class, self] at -40..-32
+SSA_FRAME equ 48                ; + 0 pushes = 48, 16-aligned
+global super_shadowed_attr
+DEF_FUNC super_shadowed_attr, SSA_FRAME
+    mov [rbp - SSA_NAME], rcx
+    mov [rbp - SSA_ARGS], rsi
+    mov [rbp - SSA_ARGS + 8], rdx
+
+    test r8, r8
+    jz .ssa_call0
+    lea rsi, [rbp - SSA_ARGS]
+    mov edx, 2
+    jmp .ssa_docall
+.ssa_call0:
+    xor esi, esi
+    xor edx, edx
+.ssa_docall:
+    call obj_call_n             ; err: 0 returned directly to caller
+    test rax, rax
+    jz .ssa_fail
+    mov [rbp - SSA_RES], rax
+
+    DUNDER_EXC_SAVE [rbp - SSA_EXC]
+    mov rdi, rax
+    mov rsi, [rbp - SSA_NAME]
+    extern obj_getattr_raw
+    call obj_getattr_raw        ; err: 0 checked below
+    test rax, rax
+    jz .ssa_miss
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - SSA_RES]
+    DECREF_V rdi, rcx
+    add rsp, 8
+    pop rax
+    leave
+    ret
+
+.ssa_miss:
+    EXC_RAISED_SINCE [rbp - SSA_EXC], rcx, .ssa_drop_fail
+    mov rdi, [rbp - SSA_RES]
+    mov rsi, [rbp - SSA_NAME]
+    extern set_attribute_error
+    call set_attribute_error
+.ssa_drop_fail:
+    mov rdi, [rbp - SSA_RES]
+    DECREF_V rdi, rcx
+.ssa_fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC super_shadowed_attr
 
 ;; ============================================================================
 ;; super_repr(rdi = the super object) -> rax = PyStrObject* Value

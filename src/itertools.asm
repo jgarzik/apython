@@ -1167,8 +1167,11 @@ DEF_FUNC builtin_zip, ZP_FRAME
     ret
 END_FUNC builtin_zip
 
+ZN_SAVED_EXC equ 8
+ZN_FRAME     equ 8
+
 ;; zip_iternext(self) -> PyObject* (tuple) or NULL
-DEF_FUNC_LOCAL zip_iternext, 8            ; 5 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL zip_iternext, ZN_FRAME     ; 5 pushes, so rsp is 16-aligned
     push rbx
     push r12
     push r13
@@ -1176,6 +1179,8 @@ DEF_FUNC_LOCAL zip_iternext, 8            ; 5 pushes, so rsp is 16-aligned
     push r15
 
     mov rbx, rdi            ; self
+    mov rax, [gs:ThreadState.current_exception]
+    mov [rbp - ZN_SAVED_EXC], rax ; saved exception for distinguishing StopIteration from errors
     mov r12, [rbx + IT_FIELD2]   ; it_count
     mov r13, [rbx + IT_FIELD1]   ; it_iters array
 
@@ -1226,6 +1231,12 @@ DEF_FUNC_LOCAL zip_iternext, 8            ; 5 pushes, so rsp is 16-aligned
     mov rdi, r14
     call obj_decref
 
+    ; If the iterator raised a real exception (not StopIteration), propagate it
+    ; immediately instead of turning it into a strict-mode length ValueError.
+    mov rax, [rbp - ZN_SAVED_EXC]
+    cmp rax, [gs:ThreadState.current_exception]
+    jne .zip_exhausted
+
     ; Check strict flag — if set, verify all iterators exhausted
     cmp qword [rbx + ZIP_STRICT], 0
     jz .zip_exhausted
@@ -1248,6 +1259,9 @@ DEF_FUNC_LOCAL zip_iternext, 8            ; 5 pushes, so rsp is 16-aligned
     call rax
     test rax, rax
     jnz .zip_strict_decref_err  ; non-NULL = this one is longer
+    mov rax, [rbp - ZN_SAVED_EXC]
+    cmp rax, [gs:ThreadState.current_exception]
+    jne .zip_exhausted
 
     inc r14
     jmp .zip_strict_check

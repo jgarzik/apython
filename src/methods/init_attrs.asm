@@ -116,6 +116,17 @@ DEF_FUNC attr_types_init, ATI_FRAME
     jmp .ati_type_loop
 
 .ati_done:
+    ; traceback.__dir__ returns only the 4 tb_* attributes (matching CPython).
+    extern traceback_type
+    extern traceback_method_dir
+    lea rbx, [rel traceback_type]
+    mov rdi, [rbx + PyTypeObject.tp_dict]
+    CSTRING rsi, "__dir__"
+    lea rdx, [rel traceback_method_dir]
+    call dict_add_builtin_func
+    mov rdi, rbx
+    call type_stamp_methods
+
     ; Stamp non-zero tp_version on finalized static builtin types so both
     ; type_lookup_cached and LOAD_ATTR_METHOD_NO_DICT hit on dict/list/str/etc.
     lea rbx, [rel static_versioned_types]
@@ -663,7 +674,6 @@ attr_type_table:
     ATTR_ROW property_type,          property_getattr,       prop_attr_names,    PROP_ATTR_COUNT
     ATTR_ROW classmethod_type,       descr_func_attr,        cm_sm_attr_names,   CM_SM_ATTR_COUNT
     ATTR_ROW staticmethod_type,      descr_func_attr,        cm_sm_attr_names,   CM_SM_ATTR_COUNT
-    ATTR_ROW complex_type,           complex_getattr,        complex_attr_names, COMPLEX_ATTR_COUNT
     ATTR_ROW super_type,             super_getattr_value,    super_attr_names,   SUPER_ATTR_COUNT
     ATTR_ROW cell_type,              cell_getattr,           cell_attr_names,    CELL_ATTR_COUNT
 ATTR_TYPE_COUNT equ ($ - attr_type_table) / ATTR_ROW_SIZE

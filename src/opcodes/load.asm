@@ -132,6 +132,19 @@ DEF_FUNC_BARE op_load_global
     push rdi
     push rdi
 
+    ; Non-exact dict globals or builtins (dict subclasses, MappingProxyType,
+    ; or non-mappings) bypass raw dict reads and IC specialization.
+    extern dict_type
+    lea rax, [rel dict_type]
+    mov rcx, [r12 + PyFrame.globals]
+    cmp [rcx + PyObject.ob_type], rax
+    jne .lg_custom_ns
+    mov rcx, [r12 + PyFrame.builtins]
+    V_TEST_PTR rcx, rdx
+    ja .lg_custom_ns
+    cmp [rcx + PyObject.ob_type], rax
+    jne .lg_custom_ns
+
     ; In free-threaded mode, use dict_get directly (returns owned ref under
     ; OBJ_LOCK) instead of reading entries[idx] unlocked or installing ICs.
     extern rt_threaded
@@ -273,6 +286,22 @@ DEF_FUNC_BARE op_load_global
     PUBLISH_SP_VM
     jmp eval_exception_unwind
 
+.lg_custom_ns:
+    mov rdi, r12
+    mov rsi, [rsp]
+    extern ns_load_global_fallback
+    call ns_load_global_fallback ; err: 0 checked against current_exception below
+    test rax, rax
+    jnz .lg_custom_found
+    cmp qword [r15 + ThreadState.current_exception], 0
+    jne .lg_threaded_exc
+    jmp .not_found
+.lg_custom_found:
+    add rsp, 16
+    VPUSH rax
+    add rbx, 8
+    DISPATCH
+
 .try_builtins:
     ; Try builtins: dict_get_index(builtins, name) -> slot or -1
     mov rdi, [r12 + PyFrame.builtins]
@@ -346,20 +375,9 @@ DEF_FUNC_BARE op_load_name
     test rdi, rdi
     jz .try_globals
 
-    ; ...and it need not BE a dict: exec() takes any mapping, and a class body
-    ; runs in whatever __prepare__ returned.  Handing one of those to dict_get
-    ; probed the object's header as a hash table.
-    ;
-    ; A dict SUBCLASS keeps the direct read, where CPython's PyDict_CheckExact
-    ; sends it through PyObject_GetItem.  It cannot go the other way here: a
-    ; builtin __getitem__ reports a miss by RAISING, which in this tree is a
-    ; non-local jump into the unwinder, so the KeyError could not be absorbed
-    ; -- `class Enum(metaclass=EnumType)` died on `__name__`.  The cost is
-    ; that a dict subclass overriding __getitem__ is not consulted; ROADMAP.md
-    ; carries it.
-    extern dict_type
-    mov rax, [rdi + PyObject.ob_type]
-    REQUIRE_DICT_TYPE rax, rdx, .locals_mapping
+    lea rdx, [rel dict_type]
+    cmp [rdi + PyObject.ob_type], rdx
+    jne .locals_mapping
 
     ; Try locals first: dict_get(locals, name)
     mov rsi, [rsp]             ; rsi = name
@@ -371,49 +389,31 @@ DEF_FUNC_BARE op_load_name
 
 .locals_mapping:
     mov rsi, [rsp]             ; rsi = name
-    extern mapping_getitem_opt
-    call mapping_getitem_opt    ; err: 0, absent or raised, falls through `jnz .found_owned`
+    extern ns_mapping_get
+    call ns_mapping_get        ; err: 0 with optional non-KeyError checked below
     test rax, rax
     jnz .found_owned
-    ; A miss RAISES for a mapping of its own, where a dict answers NULL.
-    ; CPython clears a KeyError and lets anything else through; clearing
-    ; whatever it was keeps the mapping's exception out of a name lookup that
-    ; then succeeds in globals or in builtins.
-    ;
-    ; Only a KeyError, now: a builtin __getitem__ RETURNS its refusal, so the
-    ; TypeError a str or a list namespace answers a name with arrives here
-    ; too, and clearing it left the class body running in something that is
-    ; not a mapping at all.
-    mov rdi, [r15 + ThreadState.current_exception]
-    test rdi, rdi
-    jz .try_globals
-    extern exc_isinstance
-    extern exc_KeyError_type
-    lea rsi, [rel exc_KeyError_type]
-    call exc_isinstance     ; err: a static type is never refused
-    test eax, eax
-    jz .locals_mapping_raised
-    mov rdi, [r15 + ThreadState.current_exception]
-    mov qword [r15 + ThreadState.current_exception], 0
-    call obj_decref
+    cmp qword [r15 + ThreadState.current_exception], 0
+    jne .locals_mapping_raised
 
 .try_globals:
-    ; Try globals: dict_get(globals, name)
+    ; Try globals: exact dict fast path, else ns_mapping_get
     mov rdi, [r12 + PyFrame.globals]
     mov rsi, [rsp]             ; rsi = name
-    call dict_get
-    ERR_DICT_GET_JUMP
-    test rax, rax               ; dict_get returns a Value, and 0 on a miss
-    jnz .found
+    call ns_mapping_get        ; err: 0 with optional non-KeyError checked below
+    test rax, rax
+    jnz .found_owned
+    cmp qword [r15 + ThreadState.current_exception], 0
+    jne .locals_mapping_raised
 
-    ; Try builtins: dict_get(builtins, name)
+    ; Try builtins: exact dict fast path, else ns_mapping_get
     mov rdi, [r12 + PyFrame.builtins]
-    pop rsi                    ; rsi = name
-    push rsi                   ; save for error message
-    call dict_get
-    ERR_DICT_GET_JUMP
-    test rax, rax               ; dict_get returns a Value, and 0 on a miss
-    jnz .found
+    mov rsi, [rsp]             ; rsi = name
+    call ns_mapping_get        ; err: 0 with optional non-KeyError checked below
+    test rax, rax
+    jnz .found_owned
+    cmp qword [r15 + ThreadState.current_exception], 0
+    jne .locals_mapping_raised
 
     ; Not found in any dict - raise NameError with name
     pop rdi                    ; name (PyStrObject*)
@@ -448,9 +448,12 @@ END_FUNC op_load_name
 extern build_class_obj
 
 DEF_FUNC_BARE op_load_build_class
-    mov rax, [rel build_class_obj]
-    INCREF_OBJ_VM rax, rdx
-    VPUSH_PTR rax
+    PUBLISH_FRAME
+    mov rdi, [r12 + PyFrame.builtins]
+    extern load_build_class_lookup
+    call load_build_class_lookup
+    ERR_NULL eval_exception_unwind
+    VPUSH rax
     DISPATCH
 END_FUNC op_load_build_class
 
@@ -1584,26 +1587,54 @@ DEF_FUNC op_load_attr, LA_FRAME
     cmp qword [rbp - LA_FLAG], 0
     jne .la_cm_flag1
 
-    ; flag=0: create bound method(func, class) and push
-    mov rdi, [rbp - LA_ATTR]   ; func
+    ; flag=0: invoke classmethod descriptor chaining (e.g. @classmethod @property)
+    ; or bind method(func, class) and push.
+    mov rdi, [rbp - LA_ATTR]   ; func/descriptor
     mov rsi, [rbp - LA_CLASS]  ; class (as self)
-    call method_new            ; INCREFs both func and class
-    ; DECREF our refs to func and class
-    push rax                   ; save method
+    extern classmethod_bind
+    call classmethod_bind      ; err: 0 checked below after decrefs
+    push rax
     mov rdi, [rbp - LA_ATTR]
-    call obj_decref
+    DECREF_V_VM rdi, rcx
     mov rdi, [rbp - LA_CLASS]
     call obj_decref
     pop rax
-    VPUSH_PTR rax
+    test rax, rax
+    jz .la_propagate
+    VPUSH rax
     jmp .la_done
 
 .la_cm_flag1:
-    ; flag=1: CPython order: push func (deeper), then class (TOS as self)
-    mov rax, [rbp - LA_ATTR]   ; func
+    ; flag=1: fast path for plain function/builtin pushes (func, class);
+    ; descriptors (e.g. @classmethod @property) bind first and push (NULL, val).
+    mov rax, [rbp - LA_ATTR]
+    V_TEST_PTR rax, rcx
+    ja .la_cm_flag1_bind
+    mov rcx, [rax + PyObject.ob_type]
+    lea rdx, [rel func_type]
+    cmp rcx, rdx
+    je .la_cm_flag1_fast
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
+    jz .la_cm_flag1_bind
+.la_cm_flag1_fast:
     VPUSH_PTR rax
     mov rax, [rbp - LA_CLASS]  ; class
     VPUSH_PTR rax
+    jmp .la_done
+.la_cm_flag1_bind:
+    mov rdi, rax
+    mov rsi, [rbp - LA_CLASS]
+    call classmethod_bind      ; err: 0 checked below after decrefs
+    push rax
+    mov rdi, [rbp - LA_ATTR]
+    DECREF_V_VM rdi, rcx
+    mov rdi, [rbp - LA_CLASS]
+    call obj_decref
+    pop rax
+    test rax, rax
+    jz .la_propagate
+    VPUSH_NULL
+    VPUSH rax
     jmp .la_done
 
 .la_propagate:
@@ -1837,6 +1868,10 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     VPOP rdi                       ; class
     mov [rbp - LSA_CLASS], rdi
     VPOP rax                       ; global_super
+    extern super_type
+    lea rcx, [rel super_type]
+    cmp rax, rcx
+    jne .lsa_shadowed
     extern eval_hook_mask
     test qword [rel eval_hook_mask], EVAL_HOOK_MONITOR
     jnz .lsa_monitored
@@ -2038,6 +2073,32 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     jz .lsa_propagate
     mov [rbp - LSA_BIND], rax       ; the super object, owned
     jmp .lsa_via_getattr
+
+.lsa_shadowed:
+    mov [rbp - LSA_SUPER], rax
+    mov rdi, rax
+    mov rsi, [rbp - LSA_CLASS]
+    mov rdx, [rbp - LSA_SELF]
+    mov rcx, [rbp - LSA_NAME]
+    mov r8, [rbp - LSA_HAS2]
+    extern super_shadowed_attr
+    call super_shadowed_attr    ; err: 0 checked below after operand releases
+    mov [rbp - LSA_ATTR], rax
+    mov rdi, [rbp - LSA_SUPER]
+    DECREF_V_VM rdi, rcx
+    mov rdi, [rbp - LSA_CLASS]
+    DECREF_V_VM rdi, rcx
+    mov rdi, [rbp - LSA_SELF]
+    DECREF_V_VM rdi, rcx
+    mov rax, [rbp - LSA_ATTR]
+    test rax, rax
+    jz .lsa_propagate
+    cmp qword [rbp - LSA_FLAG], 0
+    je .lsa_sh_push1
+    VPUSH_NULL
+.lsa_sh_push1:
+    VPUSH rax
+    jmp .lsa_done
 
 .lsa_monitored:
     mov [rbp - LSA_SUPER], rax
@@ -2767,7 +2828,7 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     mov [rbp - GA_CLASS], rdi
     mov rdi, rbx
     mov rsi, [rbp - GA_CLASS]
-    call method_new
+    call classmethod_bind       ; err: 0 returned after decref
     mov [rbp - GA_SAVE], rax
     mov rdi, [rbp - GA_ATTR]
     call obj_decref
@@ -2905,71 +2966,3 @@ DEF_FUNC attr_miss_swallow
     leave
     ret
 END_FUNC attr_miss_swallow
-
-;; ============================================================================
-;; The pure stack shuffles.  Nothing below reads a name or touches a dict.
-;; ============================================================================
-
-section .text
-
-;; ============================================================================
-;; op_pop_top(stack: val ->) -> DISPATCH - Pop, discard, DECREF TOS
-;; ============================================================================
-DEF_FUNC_BARE op_pop_top
-    VPOP rax
-    DECREF_V_LEAF rax, rdx
-    DISPATCH
-END_FUNC op_pop_top
-
-;; ============================================================================
-;; op_push_null(stack: -> NULL) -> DISPATCH - Push NULL (0) sentinel
-;;
-;; Used before LOAD_GLOBAL/LOAD_ATTR to mark callable slots.
-;; ============================================================================
-DEF_FUNC_BARE op_push_null
-    VPUSH_NULL
-    DISPATCH
-END_FUNC op_push_null
-
-;; ============================================================================
-;; op_copy(ecx = pos, stack: -> copy of TOS[pos-1]) -> DISPATCH
-;;
-;; ecx = arg = position (1 = top of stack)
-;; Stack layout: ... [r13 - N*8] ... [r13 - 8] [r13]
-;;                                                ^ TOS (position 1)
-;; ============================================================================
-DEF_FUNC_BARE op_copy
-    ; ecx = position (1-indexed from top)
-    ; Compute address: r13 - ecx*8 (8 bytes/slot)
-    mov rax, rcx
-    mov rdx, r13
-    shl rax, 3
-    sub rdx, rax               ; slot i
-    mov rax, [rdx]             ; peek the Value at position i
-    INCREF_V_VM rax, rsi
-    mov [r13], rax
-    add r13, 8
-    DISPATCH
-END_FUNC op_copy
-
-;; ============================================================================
-;; op_swap(ecx = pos, stack: swap TOS and TOS[pos-1]) -> DISPATCH
-;;
-;; ecx = arg = position (1 = top, so swap(1) is a no-op, swap(2) swaps
-;;   top two items, etc.)
-;; TOS is at [r13-8], i-th item is at [r13 - i*8]
-;; No reference count changes needed (just moving pointers).
-;; ============================================================================
-DEF_FUNC_BARE op_swap
-    ; ecx = position (1-indexed from top)
-    ; Swap TOS with the i-th item -- one word each now
-    mov rax, rcx
-    mov rdx, r13
-    shl rax, 3
-    sub rdx, rax               ; slot i
-    mov r9, [rdx]
-    mov r10, [r13 - 8]
-    mov [rdx], r10
-    mov [r13 - 8], r9
-    DISPATCH
-END_FUNC op_swap

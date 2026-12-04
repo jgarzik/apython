@@ -53,7 +53,7 @@ extern gen_type
 extern coro_type
 extern gen_gc_finalize
 extern weakref_live
-extern weakref_detach_for
+extern weakref_detach_for_gc
 extern weakref_run_callbacks
 extern rt_threaded
 extern rt_mutex_lock
@@ -139,6 +139,14 @@ gc_pending_threads: dd 0
                 dd 0
 
 gc_reachable_sentinel: dq 0 ; set by gc_collect_gen before phase 4 / res4
+
+; Permanent generation list (gc.freeze() / gc.unfreeze() / gc.get_freeze_count()).
+; Tag 0, owned by gc_shards[0].GCS_LOCK so gc_untrack() on a frozen object
+; unlinks it under shard 0's lock automatically.
+align 16
+gc_permanent_head:
+    dq gc_permanent_head
+    dq gc_permanent_head
 
 section .text
 
@@ -1417,30 +1425,20 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     jz .stw_a_oom
     mov [rbp - GCG_UNR_BUF], rax
 
-    xor r14d, r14d                      ; index
-    mov rbx, [r15 + PyGC_Head.gc_next]
-.snap_loop:
-    cmp rbx, r15
-    je .snap_done
-    mov r13, [rbx + PyGC_Head.gc_next]
-
-    ; Unlink node while preserving GC_PREV_MASK_FINALIZED for obj_dealloc
-    mov qword [rbx + PyGC_Head.gc_next], 0
-    and qword [rbx + PyGC_Head.gc_prev], GC_PREV_MASK_FINALIZED
-
-    lea rdi, [rbx + GC_HEAD_SIZE]       ; obj
-    INCREF rdi
-    mov rax, [rbp - GCG_UNR_BUF]
-    mov [rax + r14 * 8], rdi
-    inc r14
-
+    ; Detach weakrefs for unreachable objects BEFORE unlinking clears
+    ; GC_PREV_MASK_COLLECTING, so weakref_detach_for_gc can skip callbacks
+    ; for weakrefs that are themselves part of the unreachable cycle.
     cmp qword [rel weakref_live], 0
-    je .snap_next
-    call weakref_detach_for
+    je .snap_wr_done
+    mov rbx, [r15 + PyGC_Head.gc_next]
+.snap_wr_loop:
+    cmp rbx, r15
+    je .snap_wr_done
+    mov r13, [rbx + PyGC_Head.gc_next]
+    lea rdi, [rbx + GC_HEAD_SIZE]
+    call weakref_detach_for_gc
     test rax, rax
-    jz .snap_next
-
-    ; Append non-NULL WC_LIST to GCG_WR_BUF
+    jz .snap_wr_next
     mov rcx, [rbp - GCG_WR_LEN]
     cmp rcx, [rbp - GCG_WR_CAP]
     jb .wr_push
@@ -1469,8 +1467,28 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     mov rdx, [rbp - GCG_WR_BUF]
     mov [rdx + rcx * 8], rax
     inc qword [rbp - GCG_WR_LEN]
+.snap_wr_next:
+    mov rbx, r13
+    jmp .snap_wr_loop
+.snap_wr_done:
 
-.snap_next:
+    xor r14d, r14d                      ; index
+    mov rbx, [r15 + PyGC_Head.gc_next]
+.snap_loop:
+    cmp rbx, r15
+    je .snap_done
+    mov r13, [rbx + PyGC_Head.gc_next]
+
+    ; Unlink node while preserving GC_PREV_MASK_FINALIZED for obj_dealloc
+    mov qword [rbx + PyGC_Head.gc_next], 0
+    and qword [rbx + PyGC_Head.gc_prev], GC_PREV_MASK_FINALIZED
+
+    lea rdi, [rbx + GC_HEAD_SIZE]       ; obj
+    INCREF rdi
+    mov rax, [rbp - GCG_UNR_BUF]
+    mov [rax + r14 * 8], rdi
+    inc r14
+
     mov rbx, r13
     jmp .snap_loop
 .snap_done:
@@ -1907,15 +1925,35 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     call rax
     jmp .p5_clear_loop
 
-    ; Pass 5b: re-track any object that still has refs beyond our temp +1,
-    ; then drop our temp +1 ref (freeing normal cleared objects).
+    ; Pass 5b: drop temp +1 refs on objects with no remaining peer refs first
+    ; (so non-clearable containers like tuple subclasses free their refs while
+    ; peer objects such as functions still retain their temp +1 ref), then
+    ; re-track any genuine survivors and drop the remaining temp +1 refs.
 .p5_drop_init:
+    xor r14d, r14d
+.p5_drop_leaf_loop:
+    cmp r14, r13
+    jae .p5_drop_rem_init
+    mov rbx, [r12 + r14 * 8]
+    mov rdi, rbx
+    call obj_get_refcount
+    cmp rax, 1
+    jg .p5_drop_leaf_next
+    mov qword [r12 + r14 * 8], 0
+    mov rdi, rbx
+    call obj_decref
+.p5_drop_leaf_next:
+    inc r14
+    jmp .p5_drop_leaf_loop
+.p5_drop_rem_init:
     xor r14d, r14d
 .p5_drop_loop:
     cmp r14, r13
     jae .phase5_done
     mov rbx, [r12 + r14 * 8]
     inc r14
+    test rbx, rbx
+    jz .p5_drop_loop
     mov rdi, rbx
     call obj_get_refcount
     cmp rax, 1
@@ -2289,3 +2327,157 @@ DEF_FUNC gc_visit_reachable, GVR_FRAME
     leave
     ret
 END_FUNC gc_visit_reachable
+
+;; ============================================================================
+;; gc_freeze() -> nothing
+;; Move all tracked objects from gen 0..2 across all 8 shards into the
+;; permanent generation (gc_permanent_head, tag 0) so gc.collect() skips them.
+;; ============================================================================
+global gc_freeze
+DEF_FUNC gc_freeze, 8                   ; + 3 pushes = 32, 16-aligned
+    push rbx
+    push r12
+    push r13
+
+    ; Serialize against any concurrent collection before stopping the world.
+.gf_try_lock:
+    xor eax, eax
+    mov ecx, 1
+    lock cmpxchg [rel gc_collecting], rcx
+    jnz .gf_done
+
+    call stw_stop_world
+
+    lea r12, [rel gc_permanent_head]
+    xor r13d, r13d                      ; g = 0..2
+.gf_gen_loop:
+    cmp r13d, 2
+    jg .gf_strip_tags
+    mov eax, r13d
+    shl eax, 4                          ; g * 16
+    push rax
+    sub rsp, 8
+    xor ebx, ebx                        ; shard s = 0..7
+.gf_shard_loop:
+    mov eax, ebx
+    shl eax, 6
+    lea rdi, [rel gc_shards]
+    add rdi, rax
+    test r13d, r13d
+    jnz .gf_no_zero_cnt
+    mov qword [rdi + GCS_COUNT], 0
+.gf_no_zero_cnt:
+    add rdi, [rsp + 8]                  ; &gc_shards[s].gen[g]
+    mov rsi, r12                        ; &gc_permanent_head
+    mov rdx, rbx                        ; shard tag s
+    call gc_list_merge_from_shard
+    inc ebx
+    cmp ebx, GC_NSHARDS
+    jb .gf_shard_loop
+    add rsp, 16
+    inc r13d
+    jmp .gf_gen_loop
+
+.gf_strip_tags:
+    ; Normalize every frozen node's gc_next to tag 0 so gc_untrack() uses
+    ; gc_shards[0].GCS_LOCK when a frozen object is later deallocated.
+    mov rbx, [r12 + PyGC_Head.gc_next]
+    and rbx, GC_NEXT_MASK
+    mov [r12 + PyGC_Head.gc_next], rbx
+.gf_strip_loop:
+    cmp rbx, r12
+    je .gf_strip_done
+    mov rax, [rbx + PyGC_Head.gc_next]
+    and rax, GC_NEXT_MASK
+    mov [rbx + PyGC_Head.gc_next], rax
+    mov rbx, rax
+    jmp .gf_strip_loop
+.gf_strip_done:
+
+    call stw_start_world
+    mov qword [rel gc_collecting], 0
+
+.gf_done:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC gc_freeze
+
+;; ============================================================================
+;; gc_unfreeze() -> nothing
+;; Move all objects in gc_permanent_head back into shard 0's gen 2.
+;; ============================================================================
+global gc_unfreeze
+DEF_FUNC gc_unfreeze
+    xor eax, eax
+    mov ecx, 1
+    lock cmpxchg [rel gc_collecting], rcx
+    jnz .guf_done
+
+    call stw_stop_world
+    lea rdi, [rel gc_permanent_head]
+    lea rsi, [rel gc_shards + GCS_GEN2]
+    xor edx, edx
+    call gc_list_merge_from_shard
+    call stw_start_world
+
+    mov qword [rel gc_collecting], 0
+.guf_done:
+    leave
+    ret
+END_FUNC gc_unfreeze
+
+;; ============================================================================
+;; gc_get_freeze_count() -> rax = count of objects in gc_permanent_head
+;; ============================================================================
+global gc_get_freeze_count
+DEF_FUNC gc_get_freeze_count, 8         ; + 1 push = 16, 16-aligned
+    push rbx
+    cmp byte [rel rt_threaded], 0
+    je .gfc_count
+    lea rdi, [rel gc_shards + GCS_LOCK]
+    call rt_mutex_lock
+.gfc_count:
+    lea rdx, [rel gc_permanent_head]
+    mov rbx, [rdx + PyGC_Head.gc_next]
+    and rbx, GC_NEXT_MASK
+    xor eax, eax
+.gfc_loop:
+    cmp rbx, rdx
+    je .gfc_done
+    inc rax
+    mov rbx, [rbx + PyGC_Head.gc_next]
+    and rbx, GC_NEXT_MASK
+    jmp .gfc_loop
+.gfc_done:
+    cmp byte [rel rt_threaded], 0
+    je .gfc_ret
+    push rax
+    sub rsp, 8
+    lea rdi, [rel gc_shards + GCS_LOCK]
+    call rt_mutex_unlock
+    add rsp, 8
+    pop rax
+.gfc_ret:
+    pop rbx
+    leave
+    ret
+END_FUNC gc_get_freeze_count
+
+;; ============================================================================
+;; dict_materialize_private(rdi = PyDictObject*) -> nothing
+;; Clear DICT_FLAG_INST_PRIVATE and GC-track the dict once exposed to Python
+;; (via __dict__, vars(), or __getstate__).
+;; ============================================================================
+global dict_materialize_private
+DEF_FUNC dict_materialize_private
+    test dword [rdi + PyDictObject.dk_flags], DICT_FLAG_INST_PRIVATE
+    jz .dmp_done
+    lock and dword [rdi + PyDictObject.dk_flags], ~DICT_FLAG_INST_PRIVATE
+    call gc_track
+.dmp_done:
+    leave
+    ret
+END_FUNC dict_materialize_private

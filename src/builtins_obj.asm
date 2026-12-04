@@ -1575,15 +1575,84 @@ DEF_FUNC dir_default, DD_FRAME
     jnz .dd_from_type
 
     ; An ordinary instance: walk its own __dict__ first, then its type's MRO.
+    ; Functions keep their attribute dict in func_dict, and bound methods
+    ; expose their underlying function's func_dict.
     mov r12, rcx                ; the type, for the walk below
+    extern func_type, method_type
+    lea rdx, [rel func_type]
+    cmp rcx, rdx
+    je .dd_func_dict
+    lea rdx, [rel method_type]
+    cmp rcx, rdx
+    je .dd_method_dict
     LOAD_INST_DICT rdx, rax, .dd_have_type
     test rdx, rdx
     jz .dd_have_type
     mov rdi, rdx
     call .dd_add_keys
+    jmp .dd_have_type
+.dd_method_dict:
+    mov rax, [rax + PyMethodObject.im_func]
+    V_TEST_PTR rax, rdx
+    ja .dd_have_type
+    test rax, rax
+    jz .dd_have_type
+    lea rdx, [rel func_type]
+    cmp [rax + PyObject.ob_type], rdx
+    jne .dd_have_type
+.dd_func_dict:
+    mov rdi, [rax + PyFuncObject.func_dict]
+    test rdi, rdi
+    jz .dd_have_type
+    call .dd_add_keys
 .dd_have_type:
+    ; CPython's object.__dir__ walks getattr(obj, '__class__', None) rather
+    ; than obj->ob_type directly: if __class__ is an unset __slots__ attribute
+    ; (or non-type), only instance dict attributes are returned.
+    lea rdi, [rel dd_class_name]
+    call str_from_cstr
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - DD_OBJ]
+    mov rsi, rax
+    extern obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 on absent/error checked below
+    mov r13, rax
+    add rsp, 8
+    pop rdi
+    call obj_decref
+    test r13, r13
+    jz .dd_no_class_attr
+    V_TEST_PTR r13, rcx
+    ja .dd_finish               ; non-type __class__: skip MRO walk
+    mov rcx, [r13 + PyObject.ob_type]
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
+    jz .dd_drop_nontype_class
+    mov r12, r13
     mov [rbp - DD_ORIGIN], r12
-    jmp .dd_walk_chain
+    ; Walk r12's MRO, then release our owned ref on r13 (in DD_ORIGIN).
+.dd_inst_walk:
+    test r12, r12
+    jz .dd_inst_walk_done
+    mov rdi, [r12 + PyTypeObject.tp_dict]
+    test rdi, rdi
+    jz .dd_inst_next
+    call .dd_add_keys
+.dd_inst_next:
+    MRO_NEXT r12, [rbp - DD_ORIGIN]
+    jmp .dd_inst_walk
+.dd_inst_walk_done:
+    mov rdi, [rbp - DD_ORIGIN]
+    call obj_decref
+    jmp .dd_done
+.dd_drop_nontype_class:
+    mov rdi, r13
+    call obj_decref
+    jmp .dd_finish
+.dd_no_class_attr:
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .dd_fail
+    jmp .dd_finish
 
 .dd_int_type:
     extern int_type
@@ -1832,14 +1901,61 @@ DEF_FUNC builtin_dir, BD_FRAME  ; lint: pushes=1 -- see BD_FRAME above
     ret
 
 .bd_no_args:
-    ; locals() answers the mapping; dir() is its keys, sorted, which is the
-    ; same list-and-sort tail the __dir__ path takes.
+    ; locals() answers the mapping; dir() is its keys, sorted (matching
+    ; CPython's PyMapping_Keys(locals), so custom mappings with .keys() work).
     xor edi, edi
     xor esi, esi
     extern builtin_locals
     call builtin_locals
     ERR_NULL .bd_failed
     mov rbx, rax
+    V_TEST_PTR rbx, rcx
+    ja .bd_no_args_extend
+    extern dict_type
+    lea rcx, [rel dict_type]
+    cmp [rbx + PyObject.ob_type], rcx
+    je .bd_no_args_extend
+    ; Non-exact dict locals: call locals.keys()
+    CSTRING rdi, "keys"
+    call str_from_cstr
+    push rax
+    sub rsp, 8
+    mov rdi, rbx
+    mov rsi, rax
+    call obj_getattr_opt        ; err: tested after releasing name & locals
+    mov [rsp], rax
+    mov rdi, [rsp + 8]
+    call obj_decref
+    pop rax
+    add rsp, 8
+    test rax, rax
+    jz .bd_no_args_keys_miss
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    xor esi, esi
+    xor edx, edx
+    extern obj_call_n
+    call obj_call_n             ; err: tested after releasing bound keys method
+    mov [rsp], rax
+    mov rdi, [rsp + 8]
+    DECREF_V rdi, rcx
+    pop rax
+    add rsp, 8
+    push rax
+    sub rsp, 8
+    DECREF_V rbx, rcx
+    pop rbx
+    add rsp, 8
+    test rbx, rbx
+    jz .bd_propagate
+    jmp .bd_no_args_extend
+.bd_no_args_keys_miss:
+    cmp qword [gs:ThreadState.current_exception], 0
+    je .bd_no_args_extend
+    DECREF_V rbx, rcx
+    jmp .bd_propagate
+.bd_no_args_extend:
     xor edi, edi
     call list_new
     mov [rbp - BD_SORT], rax
@@ -1848,7 +1964,7 @@ DEF_FUNC builtin_dir, BD_FRAME  ; lint: pushes=1 -- see BD_FRAME above
     mov esi, 2
     call list_method_extend     ; err: tested below, once the argument is released
     push rax
-    DECREF_V rbx, rcx           ; the mapping locals() handed us
+    DECREF_V rbx, rcx           ; the mapping/keys handed us
     pop rax
     mov rbx, [rbp - BD_SORT]
     test rax, rax
@@ -1958,6 +2074,12 @@ DEF_FUNC builtin_input_fn, INP_FRAME
     lea rcx, [rel none_singleton]
     cmp rax, rcx
     je .inp_lost_stdin
+
+    mov rax, [rbp - INP_STDOUT]
+    test rax, rax
+    jz .inp_lost_stdout
+    cmp rax, rcx
+    je .inp_lost_stdout
 
     ; Write str(prompt) to sys.stdout if provided.
     cmp qword [rbp - INP_NARGS], 0
@@ -2136,6 +2258,9 @@ DEF_FUNC builtin_input_fn, INP_FRAME
     jmp .inp_fail
 .inp_lost_stdin:
     SET_EXC exc_RuntimeError_type, "input(): lost sys.stdin"
+    jmp .inp_fail
+.inp_lost_stdout:
+    SET_EXC exc_RuntimeError_type, "input(): lost sys.stdout"
     jmp .inp_fail
 .inp_error:
     mov rsi, [rbp - INP_NARGS]
@@ -2696,6 +2821,13 @@ DEF_FUNC builtin_vars_fn, VR_FRAME
     LOAD_INST_DICT rax, rdi, .vars_ask
     test rax, rax
     jz .vars_ask                ; see below
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    extern dict_materialize_private
+    call dict_materialize_private
+    add rsp, 8
+    pop rax
     INCREF rax
     leave
     ret
@@ -3095,20 +3227,32 @@ DEF_FUNC builtin_import_fn, BIM_FRAME
     jg .imp_too_many
     test rsi, rsi
     jz .imp_check_name
+    cmp qword [rbp - BIM_NAME], 0
+    jne .imp_dup_kw
     mov rax, [rdi]
     mov [rbp - BIM_NAME], rax
     cmp rsi, 2
     jl .imp_check_name
+    cmp qword [rbp - BIM_GLOBALS], 0
+    jne .imp_dup_kw
     mov rax, [rdi + 8]
     mov [rbp - BIM_GLOBALS], rax
     cmp rsi, 4
     jl .imp_check_name
+    cmp qword [rbp - BIM_FROMLIST], 0
+    jne .imp_dup_kw
     mov rax, [rdi + 24]
     mov [rbp - BIM_FROMLIST], rax
     cmp rsi, 5
     jl .imp_check_name
+    cmp qword [rbp - BIM_LEVEL], 0
+    jne .imp_dup_kw
     mov rax, [rdi + 32]
     mov [rbp - BIM_LEVEL], rax
+    jmp .imp_check_name
+.imp_dup_kw:
+    SET_EXC exc_TypeError_type, "__import__() got multiple values for argument"
+    jmp .imp_fail
 
 .imp_check_name:
     mov rdi, [rbp - BIM_NAME]

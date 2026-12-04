@@ -35,8 +35,6 @@ extern none_singleton
 extern op_load_fast_check
 extern op_pop_jump_if_false
 extern op_pop_jump_if_true
-extern op_copy
-extern op_swap
 extern op_unary_negative
 extern op_unary_not
 extern op_unary_invert
@@ -381,6 +379,10 @@ DEF_FUNC_BARE op_load_global_module_s1
     jne .lgm_s1_mt
 %endif
     mov rdi, [r12 + PyFrame.globals]
+    extern dict_type
+    lea rsi, [rel dict_type]
+    cmp [rdi + PyObject.ob_type], rsi
+    jne .lgm_s1_deopt
     movzx eax, word [rbx + 2]
     cmp rax, [rdi + PyDictObject.dk_nentries]
     jae .lgm_s1_deopt
@@ -411,7 +413,10 @@ DEF_FUNC_BARE op_load_global_module_s1
 .lgm_s1_mt:
     IC_READ_LOCK_VM
     mov rdi, [r12 + PyFrame.globals]
-    cmp dword [rdi + PyDictObject.dk_flags], 0
+    lea rsi, [rel dict_type]
+    cmp [rdi + PyObject.ob_type], rsi
+    jne .lgm_s1_mt_deopt
+    test dword [rdi + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
     je .lgm_s1_mt_deopt
     movzx eax, word [rbx + 2]
     cmp rax, [rdi + PyDictObject.dk_nentries]
@@ -463,6 +468,9 @@ DEF_FUNC_BARE op_load_global_builtin_s1
     jne .lgb_s1_mt
 %endif
     mov rdi, [r12 + PyFrame.globals]
+    lea rsi, [rel dict_type]
+    cmp [rdi + PyObject.ob_type], rsi
+    jne .lgb_s1_deopt
     mov rax, [rdi + PyDictObject.dk_version]
     cmp eax, dword [rbx + 4]
     jne .lgb_s1_deopt
@@ -472,6 +480,10 @@ DEF_FUNC_BARE op_load_global_builtin_s1
     jne .lgb_s1_deopt
 
     mov rdi, [r12 + PyFrame.builtins]
+    V_TEST_PTR rdi, rax
+    ja .lgb_s1_deopt
+    cmp [rdi + PyObject.ob_type], rsi
+    jne .lgb_s1_deopt
     movzx eax, word [rbx + 2]
     cmp rax, [rdi + PyDictObject.dk_nentries]
     jae .lgb_s1_deopt
@@ -502,6 +514,9 @@ DEF_FUNC_BARE op_load_global_builtin_s1
 .lgb_s1_mt:
     IC_READ_LOCK_VM
     mov rdi, [r12 + PyFrame.globals]
+    lea rsi, [rel dict_type]
+    cmp [rdi + PyObject.ob_type], rsi
+    jne .lgb_s1_mt_deopt
     mov rax, [rdi + PyDictObject.dk_version]
     cmp eax, dword [rbx + 4]
     jne .lgb_s1_mt_deopt
@@ -511,7 +526,11 @@ DEF_FUNC_BARE op_load_global_builtin_s1
     jne .lgb_s1_mt_deopt
 
     mov rdi, [r12 + PyFrame.builtins]
-    cmp dword [rdi + PyDictObject.dk_flags], 0
+    V_TEST_PTR rdi, rax
+    ja .lgb_s1_mt_deopt
+    cmp [rdi + PyObject.ob_type], rsi
+    jne .lgb_s1_mt_deopt
+    test dword [rdi + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
     je .lgb_s1_mt_deopt
     movzx eax, word [rbx + 2]
     cmp rax, [rdi + PyDictObject.dk_nentries]
@@ -550,3 +569,46 @@ DEF_FUNC_BARE op_load_global_builtin_s1
     mov byte [rbx - 2], 116
     jmp op_load_global
 END_FUNC op_load_global_builtin_s1
+
+;; ============================================================================
+;; Pure stack shuffle opcodes (moved from load.asm along existing seam).
+;; ============================================================================
+
+;; op_pop_top(stack: val ->) -> DISPATCH - Pop, discard, DECREF TOS
+DEF_FUNC_BARE op_pop_top
+    VPOP rax
+    DECREF_V_LEAF rax, rdx
+    DISPATCH
+END_FUNC op_pop_top
+
+;; op_push_null(stack: -> NULL) -> DISPATCH - Push NULL (0) sentinel
+DEF_FUNC_BARE op_push_null
+    VPUSH_NULL
+    DISPATCH
+END_FUNC op_push_null
+
+;; op_copy(ecx = pos, stack: -> copy of TOS[pos-1]) -> DISPATCH
+DEF_FUNC_BARE op_copy
+    mov rax, rcx
+    mov rdx, r13
+    shl rax, 3
+    sub rdx, rax               ; slot i
+    mov rax, [rdx]             ; peek the Value at position i
+    INCREF_V_VM rax, rsi
+    mov [r13], rax
+    add r13, 8
+    DISPATCH
+END_FUNC op_copy
+
+;; op_swap(ecx = pos, stack: swap TOS and TOS[pos-1]) -> DISPATCH
+DEF_FUNC_BARE op_swap
+    mov rax, rcx
+    mov rdx, r13
+    shl rax, 3
+    sub rdx, rax               ; slot i
+    mov r9, [rdx]
+    mov r10, [r13 - 8]
+    mov [rdx], r10
+    mov [r13 - 8], r9
+    DISPATCH
+END_FUNC op_swap

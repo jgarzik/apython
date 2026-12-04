@@ -189,6 +189,46 @@ TYA_GET tya_get_doc,           14
 TYA_GET tya_get_type_params,   15
 
 ;; ============================================================================
+;; tya_store(rdi = self, rsi = name str, rdx = val Value or 0) -> rax = 0 or -1
+;; Fails: -1
+;; Setter counterpart to tya_fetch: validates self is a type and delegates to
+;; type_setattr.
+;; ============================================================================
+DEF_FUNC_BARE tya_store
+    V_TEST_PTR rdi, rax
+    ja .tys_not_a_type
+    mov rax, [rdi + PyObject.ob_type]
+    test rax, rax
+    jz .tys_not_a_type
+    test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
+    jz .tys_not_a_type
+    jmp type_setattr
+.tys_not_a_type:
+    sub rsp, 8
+    SET_EXC exc_TypeError_type, "descriptor requires a type object"
+    add rsp, 8
+    mov rax, -1
+    ret
+END_FUNC tya_store
+
+;; TYA_SET name, slot -- setter thunk forwarding (self, val) -> type_setattr.
+%macro TYA_SET 2
+DEF_FUNC_BARE %1
+    mov rdx, rsi
+    mov rsi, [rel tya_names + 8 * %2]
+    jmp tya_store
+END_FUNC %1
+%endmacro
+
+TYA_SET tya_set_name,          3
+TYA_SET tya_set_qualname,      4
+TYA_SET tya_set_module,        5
+TYA_SET tya_set_annotations,   11
+TYA_SET tya_set_abstractmethods, 12
+TYA_SET tya_set_doc,           14
+TYA_SET tya_set_type_params,   15
+
+;; ============================================================================
 ;; tya_get_flags(rdi = the class) -> rax = its Py_TPFLAGS_* word, as an int
 ;;
 ;; tp_flags cannot be reported raw: the low 32 bits are this tree's own layout
@@ -314,6 +354,7 @@ END_FUNC type_cpython_flags
 ;; Walks tp_base until hitting a non-heaptype or a type that adds instance
 ;; storage beyond __dict__ (matches CPython's solid_base / extra_ivars).
 ;; ============================================================================
+global tya_solid_base
 DEF_FUNC_BARE tya_solid_base
     mov rax, rdi
 .tsol_loop:
@@ -426,16 +467,19 @@ END_FUNC tya_collect_postorder
 ;; rebinds subclass registrations, refreshes slots, and bumps cache versions.
 ;; Fails: -1
 ;; ============================================================================
-TSB_CLS   equ 8
-TSB_NEW   equ 16
-TSB_SOLID equ 24
-TSB_EXACT equ 32
-TSB_WORK  equ 40
-TSB_N     equ 48
-TSB_OLDM  equ 56
-TSB_NEWM  equ 64
-TSB_DONE  equ 72
-TSB_FRAME equ 80            ; + 2 pushes = 96, 16-aligned
+TSB_CLS     equ 8
+TSB_NEW     equ 16
+TSB_SOLID   equ 24
+TSB_EXACT   equ 32
+TSB_WORK    equ 40
+TSB_N       equ 48
+TSB_OLDM    equ 56
+TSB_NEWM    equ 64
+TSB_DONE    equ 72
+TSB_OLDB    equ 80
+TSB_OLDBASE equ 88
+TSB_ERR     equ 96
+TSB_FRAME   equ 112         ; + 2 pushes = 128, 16-aligned
 DEF_FUNC_LOCAL tya_set_bases, TSB_FRAME
     push rbx
     push r12
@@ -490,10 +534,13 @@ DEF_FUNC_LOCAL tya_set_bases, TSB_FRAME
     mov rdx, [rbx + PyObject.ob_type]
     test dword [rdx + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
     jz .tsb_item_err
-    ; Reject direct or indirect inheritance cycles: issubclass(base, cls)
+    test qword [rbx + PyTypeObject.tp_flags], TYPE_FLAG_FINAL
+    jnz .tsb_final_err
+    ; Reject direct or indirect inheritance cycles through tp_mro OR tp_base/tp_bases
     mov rdi, rbx
     mov rsi, [rbp - TSB_CLS]
-    call type_is_subtype
+    extern type_has_base_cycle
+    call type_has_base_cycle
     test eax, eax
     jnz .tsb_cycle_err
     ; Layout compatibility: solid_base(cls) must be a subtype of solid_base(base)
@@ -560,23 +607,57 @@ DEF_FUNC_LOCAL tya_set_bases, TSB_FRAME
     call ap_malloc
     mov [rbp - TSB_NEWM], rax
 
-    ; Snapshot old_mro[i] for every class in worklist.
+    ; Snapshot owned old_mro[i] for every class in worklist (so reentrant
+    ; mutation cannot free an MRO we may need to restore).
     mov rax, [rbp - TSB_WORK]
     mov rdx, [rax + PyListObject.ob_item]
     mov r8, [rbp - TSB_OLDM]
-    xor ecx, ecx
+    xor r12d, r12d
 .tsb_save_mro:
-    cmp rcx, [rbp - TSB_N]
-    jge .tsb_stage
-    mov rbx, [rdx + rcx*8]
-    mov rax, [rbx + PyTypeObject.tp_mro]
-    mov [r8 + rcx*8], rax
-    inc rcx
+    cmp r12, [rbp - TSB_N]
+    jge .tsb_install_bases
+    mov rax, [rbp - TSB_WORK]
+    mov rdx, [rax + PyListObject.ob_item]
+    mov rbx, [rdx + r12*8]
+    mov rdi, [rbx + PyTypeObject.tp_mro]
+    mov r8, [rbp - TSB_OLDM]
+    mov [r8 + r12*8], rdi
+    test rdi, rdi
+    jz .tsb_save_next
+    call obj_incref
+.tsb_save_next:
+    inc r12
     jmp .tsb_save_mro
 
-.tsb_stage:
-    ; Compute and tentatively install new MROs in topological order.
+.tsb_install_bases:
+    ; Install new tp_bases / tp_base and rebind subclass registrations BEFORE
+    ; invoking custom mro() hooks, matching CPython's type_set_bases.  This
+    ; lets custom mro() see the new __bases__, catches reentrant tp_base cycles,
+    ; and lets us detect reentrant cls.__bases__ mutation afterwards.
+    mov rbx, [rbp - TSB_CLS]
+    mov rdi, [rbp - TSB_NEW]
+    call obj_incref
+    mov rax, [rbx + PyTypeObject.tp_bases]
+    mov [rbp - TSB_OLDB], rax
+    mov rcx, [rbp - TSB_NEW]
+    mov [rbx + PyTypeObject.tp_bases], rcx
+
+    mov rdi, [rbp - TSB_EXACT]
+    call obj_incref
+    mov rax, [rbx + PyTypeObject.tp_base]
+    mov [rbp - TSB_OLDBASE], rax
+    mov rcx, [rbp - TSB_EXACT]
+    mov [rbx + PyTypeObject.tp_base], rcx
+
+    mov rdi, rbx
+    mov rsi, [rbp - TSB_OLDB]
+    mov rdx, [rbp - TSB_NEW]
+    extern subclass_rebind_bases
+    call subclass_rebind_bases
+
+    ; Compute and install new MROs in topological order via mro_internal.
     mov qword [rbp - TSB_DONE], 0
+    mov qword [rbp - TSB_ERR], 0
 .tsb_mro_loop:
     mov r12, [rbp - TSB_DONE]
     cmp r12, [rbp - TSB_N]
@@ -585,42 +666,125 @@ DEF_FUNC_LOCAL tya_set_bases, TSB_FRAME
     mov rax, [rax + PyListObject.ob_item]
     mov rbx, [rax + r12*8]      ; target class
     mov rdi, rbx
-    test r12, r12
-    jnz .tsb_sub_bases
-    mov rsi, [rbp - TSB_NEW]
-    jmp .tsb_do_mro
-.tsb_sub_bases:
     mov rsi, [rbx + PyTypeObject.tp_bases]
-.tsb_do_mro:
-    extern mro_compute
-    call mro_compute
-    ERR_NULL .tsb_rollback
+    extern mro_internal
+    call mro_internal           ; err: checked below after reentrancy check
+    ; Check reentrancy FIRST: if a custom mro() reassigned cls.__bases__, the
+    ; inner assignment already updated cls's bases, subclasses, and MROs.
+    mov rcx, [rbp - TSB_CLS]
+    mov rdx, [rbp - TSB_NEW]
+    cmp [rcx + PyTypeObject.tp_bases], rdx
+    jne .tsb_reentered_after_mro
+    test rax, rax
+    jz .tsb_rollback
     mov rcx, [rbp - TSB_NEWM]
     mov [rcx + r12*8], rax
-    mov [rbx + PyTypeObject.tp_mro], rax
+    xchg [rbx + PyTypeObject.tp_mro], rax
+    test rax, rax
+    jz .tsb_mro_next
+    mov rdi, rax
+    call obj_decref             ; drop tp_mro's previous ref (old_mro[] still owns one)
+.tsb_mro_next:
     inc qword [rbp - TSB_DONE]
     jmp .tsb_mro_loop
 
+.tsb_reentered_after_mro:
+    ; If mro_internal returned a tuple, drop it; if it raised, preserve the error.
+    test rax, rax
+    jz .tsb_reent_err
+    mov rdi, rax
+    call obj_decref
+    jmp .tsb_reent_cleanup
+.tsb_reent_err:
+    mov qword [rbp - TSB_ERR], -1
+.tsb_reent_cleanup:
+    ; Do NOT touch cls->tp_bases / tp_base / tp_subclasses / tp_mro: the
+    ; reentrant assignment already committed a consistent state.
+    mov rdi, [rbp - TSB_OLDB]
+    test rdi, rdi
+    jz .tsb_rc_base
+    call obj_decref
+.tsb_rc_base:
+    mov rdi, [rbp - TSB_OLDBASE]
+    test rdi, rdi
+    jz .tsb_rc_mros
+    call obj_decref
+.tsb_rc_mros:
+    xor r12d, r12d
+.tsb_rc_mro_loop:
+    cmp r12, [rbp - TSB_N]
+    jge .tsb_rc_free
+    mov rcx, [rbp - TSB_OLDM]
+    mov rdi, [rcx + r12*8]
+    test rdi, rdi
+    jz .tsb_rc_mro_next
+    call obj_decref
+.tsb_rc_mro_next:
+    inc r12
+    jmp .tsb_rc_mro_loop
+.tsb_rc_free:
+    mov rdi, [rbp - TSB_OLDM]
+    extern ap_free
+    call ap_free
+    mov rdi, [rbp - TSB_NEWM]
+    call ap_free
+    mov rdi, [rbp - TSB_WORK]
+    call obj_decref
+    mov rax, [rbp - TSB_ERR]
+    pop r12
+    pop rbx
+    leave
+    ret
+
 .tsb_rollback:
-    ; Restore every tentatively replaced tp_mro and free staged MRO tuples.
-    mov r12, [rbp - TSB_DONE]
+    ; Restore cls->tp_bases, tp_base, and subclass registrations.
+    mov rbx, [rbp - TSB_CLS]
+    mov rdi, rbx
+    mov rsi, [rbp - TSB_NEW]
+    mov rdx, [rbp - TSB_OLDB]
+    call subclass_rebind_bases
+    mov rax, [rbp - TSB_OLDB]
+    mov rdi, [rbx + PyTypeObject.tp_bases]
+    mov [rbx + PyTypeObject.tp_bases], rax  ; transfer TSB_OLDB ref back
+    test rdi, rdi
+    jz .tsb_rb_base
+    call obj_decref                         ; drop TSB_NEW ref
+.tsb_rb_base:
+    mov rax, [rbp - TSB_OLDBASE]
+    mov rdi, [rbx + PyTypeObject.tp_base]
+    mov [rbx + PyTypeObject.tp_base], rax   ; transfer TSB_OLDBASE ref back
+    test rdi, rdi
+    jz .tsb_rb_mros
+    call obj_decref                         ; drop TSB_EXACT ref
+.tsb_rb_mros:
+    ; Restore every tentatively replaced tp_mro (transferring old_mro[] ref
+    ; back to tp_mro and releasing the displaced new MRO), and drop unused
+    ; old_mro[] snapshots for indices >= TSB_DONE.
+    xor r12d, r12d
 .tsb_rb_loop:
-    test r12, r12
-    jz .tsb_rb_free
-    dec r12
+    cmp r12, [rbp - TSB_N]
+    jge .tsb_rb_free
+    mov rcx, [rbp - TSB_OLDM]
+    mov rdi, [rcx + r12*8]
+    cmp r12, [rbp - TSB_DONE]
+    jge .tsb_rb_drop_unused
     mov rax, [rbp - TSB_WORK]
     mov rax, [rax + PyListObject.ob_item]
     mov rbx, [rax + r12*8]
-    mov rcx, [rbp - TSB_OLDM]
-    mov rax, [rcx + r12*8]
-    mov [rbx + PyTypeObject.tp_mro], rax
-    mov rcx, [rbp - TSB_NEWM]
-    mov rdi, [rcx + r12*8]
+    xchg [rbx + PyTypeObject.tp_mro], rdi   ; restore old_mro, rdi = displaced new_mro
+    test rdi, rdi
+    jz .tsb_rb_next
     call obj_decref
+    jmp .tsb_rb_next
+.tsb_rb_drop_unused:
+    test rdi, rdi
+    jz .tsb_rb_next
+    call obj_decref
+.tsb_rb_next:
+    inc r12
     jmp .tsb_rb_loop
 .tsb_rb_free:
     mov rdi, [rbp - TSB_OLDM]
-    extern ap_free
     call ap_free
     mov rdi, [rbp - TSB_NEWM]
     call ap_free
@@ -629,34 +793,16 @@ DEF_FUNC_LOCAL tya_set_bases, TSB_FRAME
     jmp .tsb_fail
 
 .tsb_commit:
-    ; All MROs succeeded! Swap cls->tp_bases/tp_base, rebind subclass lists,
-    ; release old MROs/bases, refresh inherited slots, and bump cache versions.
-    mov rbx, [rbp - TSB_CLS]
-    mov rdi, [rbp - TSB_NEW]
-    call obj_incref
-    mov r12, [rbx + PyTypeObject.tp_bases]  ; old_bases (owned ref)
-    mov rax, [rbp - TSB_NEW]
-    mov [rbx + PyTypeObject.tp_bases], rax
-
-    ; Preserve the solid best_base in tp_base with balanced refcounting.
-    mov rdi, [rbp - TSB_EXACT]
-    call obj_incref
-    mov rdi, [rbx + PyTypeObject.tp_base]
-    mov rcx, [rbp - TSB_EXACT]
-    mov [rbx + PyTypeObject.tp_base], rcx
+    ; All MROs succeeded without reentrant override! Release old bases, old
+    ; base, and snapshot MRO refs, then refresh slots, attr flags, and caches.
+    mov rdi, [rbp - TSB_OLDB]
     test rdi, rdi
-    jz .tsb_rebind
+    jz .tsb_drop_oldbase
     call obj_decref
-.tsb_rebind:
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, [rbp - TSB_NEW]
-    extern subclass_rebind_bases
-    call subclass_rebind_bases
-
-    test r12, r12
+.tsb_drop_oldbase:
+    mov rdi, [rbp - TSB_OLDBASE]
+    test rdi, rdi
     jz .tsb_drop_old_mros
-    mov rdi, r12
     call obj_decref
 
 .tsb_drop_old_mros:
@@ -681,10 +827,13 @@ DEF_FUNC_LOCAL tya_set_bases, TSB_FRAME
     mov rdi, [rbp - TSB_WORK]
     call obj_decref
 
-    ; Recompute inherited protocol slots and invalidate caches for cls + tree.
+    ; Recompute inherited protocol slots, attr flags (e.g. __getattribute__),
+    ; and invalidate caches for cls + subclass tree.
     mov rdi, [rbp - TSB_CLS]
     extern type_install_slots_tree
     call type_install_slots_tree
+    mov rdi, [rbp - TSB_CLS]
+    call type_refresh_attr_flags
     mov rdi, [rbp - TSB_CLS]
     call type_bump_version_tree
 
@@ -711,6 +860,11 @@ DEF_FUNC_LOCAL tya_set_bases, TSB_FRAME
 .tsb_cycle_err:
     SET_EXC exc_TypeError_type, "a __bases__ item causes an inheritance cycle"
     jmp .tsb_fail
+.tsb_final_err:
+    mov rdi, [rbx + PyTypeObject.tp_name]
+    extern set_final_base
+    call set_final_base
+    jmp .tsb_fail
 .tsb_layout_err:
     SET_EXC exc_TypeError_type, "__bases__ assignment: object layout differs"
 .tsb_fail:
@@ -729,6 +883,13 @@ tya_getters:
     dq tya_get_dictoffset, tya_get_weakrefoffset, tya_get_flags
     dq tya_get_annotations, tya_get_abstractmethods, tya_get_text_signature
     dq tya_get_doc, tya_get_type_params
+align 8
+tya_setters:
+    dq 0, tya_set_bases, 0, tya_set_name
+    dq tya_set_qualname, tya_set_module, 0, 0
+    dq 0, 0, 0
+    dq tya_set_annotations, tya_set_abstractmethods, 0
+    dq tya_set_doc, tya_set_type_params
 section .text
 
 ;; ============================================================================
@@ -763,11 +924,8 @@ DEF_FUNC type_dict_add_attrs, TDA_FRAME
     mov [rcx + rbx*8], rax
     lea rcx, [rel tya_getters]
     mov rdi, [rcx + rbx*8]
-    xor esi, esi                ; read-only by default
-    cmp rbx, 1                  ; slot 1 is __bases__
-    jne .tda_mk_gs
-    lea rsi, [rel tya_set_bases]
-.tda_mk_gs:
+    lea rcx, [rel tya_setters]
+    mov rsi, [rcx + rbx*8]
     mov rdx, rax
     call getset_descr_new
     test rax, rax
@@ -819,6 +977,17 @@ DEF_FUNC type_method_mro, TMM_FRAME
     test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
     jz .tmm_not_a_type
 
+    ; Recompute C3 linearization for heaptypes (so type.mro(cls) works inside
+    ; custom metaclass mro() hooks during class creation or __bases__ update).
+    mov rsi, [rdi + PyTypeObject.tp_bases]
+    test rsi, rsi
+    jz .tmm_static
+    extern mro_compute
+    call mro_compute
+    ERR_NULL .tmm_failed
+    mov [rbp - TMM_TUPLE], rax
+    jmp .tmm_to_list
+.tmm_static:
     lea rax, [rel tya_names]
     mov rsi, [rax]              ; slot 0 is "__mro__"
     test rsi, rsi
@@ -827,6 +996,7 @@ DEF_FUNC type_method_mro, TMM_FRAME
     test rax, rax
     jz .tmm_failed
     mov [rbp - TMM_TUPLE], rax
+.tmm_to_list:
 
     mov rdi, [rax + PyTupleObject.ob_size]
     call list_new
@@ -951,7 +1121,7 @@ DEF_FUNC type_setattr
     pop rdx
     pop rsi
     test eax, eax
-    jnz .ts_not_name
+    jnz .ts_chk_dict_tp
     mov rdi, rbx
     mov rsi, rdx
     call tya_set_bases          ; err: status returned directly
@@ -959,6 +1129,38 @@ DEF_FUNC type_setattr
     pop rbx
     leave
     ret
+.ts_chk_dict_tp:
+    ; __dict__ is read-only on type objects (exposed as mappingproxy).
+    lea rdi, [rsi + PyStrObject.data]
+    push rsi
+    push rdx
+    CSTRING rsi, "__dict__"
+    call ap_strcmp
+    pop rdx
+    pop rsi
+    test eax, eax
+    jz .ts_dict_readonly
+    ; __type_params__ and __doc__ cannot be deleted (raise TypeError).
+    test rdx, rdx
+    jnz .ts_not_name
+    lea rdi, [rsi + PyStrObject.data]
+    push rsi
+    push rdx
+    CSTRING rsi, "__type_params__"
+    call ap_strcmp
+    pop rdx
+    pop rsi
+    test eax, eax
+    jz .ts_del_type_params
+    lea rdi, [rsi + PyStrObject.data]
+    push rsi
+    push rdx
+    CSTRING rsi, "__doc__"
+    call ap_strcmp
+    pop rdx
+    pop rsi
+    test eax, eax
+    jz .ts_del_doc
 .ts_not_name:
     mov rdi, rbx
     mov rdi, [rbx + PyTypeObject.tp_dict]
@@ -1098,12 +1300,22 @@ DEF_FUNC type_setattr
     V_TEST_PTR rax, rcx
     ja .ts_rename_bad
     mov rcx, [rax + PyObject.ob_type]
-    lea rdi, [rel str_type]
-    cmp rcx, rdi
-    jne .ts_rename_bad
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jz .ts_rename_bad
     mov rcx, [rbx + PyTypeObject.tp_flags]
     test rcx, TYPE_FLAG_HEAPTYPE
     jz .ts_rename_static
+    push rax
+    push rsi
+    mov rdi, rax
+    mov esi, 1
+    extern type_check_str_utf8
+    call type_check_str_utf8    ; err: checked below after pops
+    pop rsi
+    pop r8
+    test rax, rax
+    js .ts_fail
+    mov rax, r8
     push rax
     push rsi
     CSTRING rdi, "object.__setattr__"
@@ -1243,6 +1455,36 @@ DEF_FUNC type_setattr
     call set_exception
     jmp .ts_fail
 
+.ts_dict_readonly:
+    FAIL exc_AttributeError_type, "attribute '__dict__' of 'type' objects is not writable", .ts_fail
+.ts_del_type_params:
+    TS_LEA r8, ts_errbuf
+    xor ecx, ecx
+    CSTRING r9, "cannot delete '__type_params__' attribute of immutable type '"
+    call ts_imm_append
+    mov r9, [rbx + PyTypeObject.tp_name]
+    call ts_imm_append
+    CSTRING r9, "'"
+    call ts_imm_append
+    mov byte [r8 + rcx], 0
+    lea rdi, [rel exc_TypeError_type]
+    TS_LEA rsi, ts_errbuf
+    call set_exception
+    jmp .ts_fail
+.ts_del_doc:
+    TS_LEA r8, ts_errbuf
+    xor ecx, ecx
+    CSTRING r9, "cannot delete '__doc__' attribute of immutable type '"
+    call ts_imm_append
+    mov r9, [rbx + PyTypeObject.tp_name]
+    call ts_imm_append
+    CSTRING r9, "'"
+    call ts_imm_append
+    mov byte [r8 + rcx], 0
+    lea rdi, [rel exc_TypeError_type]
+    TS_LEA rsi, ts_errbuf
+    call set_exception
+    jmp .ts_fail
 .ts_rename_static:
     FAIL exc_TypeError_type, "cannot set __name__ of a built-in type", .ts_fail
 .ts_rename_bad:
@@ -1288,13 +1530,13 @@ END_FUNC ts_imm_append
 ;; Returns: owned reference to attribute value, or NULL
 ;; ============================================================================
 extern tuple_new
-TGA_ORIGIN equ 8            ; the type the MRO walk started from
-TGA_META   equ 16           ; its metatype, for the second walk
+TGA_ORIGIN   equ 8          ; the type the MRO walk started from
+TGA_META     equ 16         ; its metatype, for the second walk
 TGA_FROMMETA equ 24         ; where to report which walk answered, or 0
-TGA_FALLBACK equ 32         ; what a total miss means: 0 = no attribute,
-                            ; 1 = an empty __annotations__ to create and keep,
-                            ; 2 = an empty __type_params__ tuple
-TGA_FRAME  equ 48           ; + 2 pushes = 64
+TGA_FALLBACK equ 32         ; 0 = none, 1 = empty __annotations__, 2 = empty __type_params__
+TGA_MRO      equ 40         ; pinned owned tp_mro tuple during walk (or 0)
+TGA_MRO_I    equ 48         ; current index in pinned tp_mro
+TGA_FRAME    equ 64         ; + 2 pushes = 80, 16-aligned
 DEF_FUNC_BARE type_getattr
     xor edx, edx                ; no caller wants to know where it came from
     jmp type_getattr_meta
@@ -1469,8 +1711,44 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     test eax, eax
     jz .tga_doc
 
-    ; Check type->tp_dict, then walk tp_base chain
+    ; Pin an owned reference to tp_mro if present so __bases__ mutation during
+    ; a custom key's __eq__ cannot switch or free the MRO mid-lookup.
 .tga_walk:
+    mov rax, [rbp - TGA_ORIGIN]
+    mov rdi, [rax + PyTypeObject.tp_mro]
+    test rdi, rdi
+    jz .tga_walk_chain
+    mov [rbp - TGA_MRO], rdi
+    call obj_incref
+    mov qword [rbp - TGA_MRO_I], 0
+.tga_mro_loop:
+    mov rax, [rbp - TGA_MRO]
+    mov rcx, [rbp - TGA_MRO_I]
+    cmp rcx, [rax + PyTupleObject.ob_size]
+    jge .tga_mro_miss
+    inc qword [rbp - TGA_MRO_I]
+    mov rdx, [rax + PyTupleObject.ob_item]
+    mov r12, [rdx + rcx*8]
+    mov rdi, [r12 + PyTypeObject.tp_dict]
+    test rdi, rdi
+    jz .tga_mro_loop
+    mov rsi, rbx
+    call dict_get_mro
+    test rax, rax
+    jz .tga_mro_loop
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - TGA_MRO]
+    call obj_decref
+    add rsp, 8
+    pop rax
+    jmp .tga_found
+.tga_mro_miss:
+    mov rdi, [rbp - TGA_MRO]
+    call obj_decref
+    jmp .tga_not_found
+
+.tga_walk_chain:
     mov rdi, [r12 + PyTypeObject.tp_dict]
     test rdi, rdi
     jz .tga_next_base
@@ -1483,7 +1761,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
 .tga_next_base:
     MRO_NEXT r12, [rbp - TGA_ORIGIN]
     test r12, r12
-    jnz .tga_walk
+    jnz .tga_walk_chain
     jmp .tga_not_found
 
 .tga_return_dict:
@@ -1508,11 +1786,15 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     ret
 
 .tga_return_mro:
-    mov rax, [rbp - TGA_ORIGIN]
-    mov rax, [rax + PyTypeObject.tp_mro]
+    mov rcx, [rbp - TGA_ORIGIN]
+    mov rax, [rcx + PyTypeObject.tp_mro]
     test rax, rax
-    jz .tga_synth_mro
-    jmp .tga_return_tuple
+    jnz .tga_return_tuple
+    ; A heaptype with tp_mro == 0 is mid-construction (inside custom mro()),
+    ; where CPython reports cls.__mro__ as None.
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jnz .tga_ret_none
+    jmp .tga_synth_mro
 .tga_return_bases:
     mov rax, [rbp - TGA_ORIGIN]
     mov rax, [rax + PyTypeObject.tp_bases]
@@ -1915,6 +2197,23 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     call type_meta_data_descr   ; OWNED descriptor, or 0
     test rax, rax
     jz .tga_ladder
+    ; Only a data descriptor that also defines __get__ shadows the class's own
+    ; dict on read; a set-only / delete-only descriptor falls through to the
+    ; class MRO first (and is still found on the metatype if absent there).
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    extern attr_is_get_data_descr
+    call attr_is_get_data_descr
+    mov ecx, eax
+    add rsp, 8
+    pop rax
+    test ecx, ecx
+    jnz .tga_meta_data_wins
+    mov rdi, rax
+    call obj_decref
+    jmp .tga_ladder
+.tga_meta_data_wins:
     mov rcx, [rbp - TGA_FROMMETA]
     test rcx, rcx
     jz .tga_meta_data_found
@@ -2149,6 +2448,93 @@ DEF_FUNC type_dunder_ror
     leave
     ret
 END_FUNC type_dunder_ror
+
+;; ============================================================================
+;; type_dunder_setattr(rdi = Value *args, rsi = nargs) -> rax = None or 0
+;; type.__setattr__(self, name, value)
+;; Fails: 0
+;; ============================================================================
+global type_dunder_setattr
+DEF_FUNC type_dunder_setattr
+    cmp rsi, 3
+    jne .tds_arity
+    mov rax, [rdi]
+    V_TEST_PTR rax, rcx
+    ja .tds_not_type
+    mov rcx, [rax + PyObject.ob_type]
+    test dword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
+    jz .tds_not_type
+    mov rsi, [rdi + 8]
+    V_TEST_PTR rsi, rcx
+    ja .tds_not_str
+    mov rcx, [rsi + PyObject.ob_type]
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jz .tds_not_str
+    mov rdx, [rdi + 16]
+    mov rdi, rax
+    call type_setattr
+    ERR_M1 .tds_fail
+    extern none_singleton
+    lea rax, [rel none_singleton]
+    INCREF rax
+    leave
+    ret
+.tds_arity:
+    SET_EXC exc_TypeError_type, "type.__setattr__() takes 3 arguments"
+    jmp .tds_fail
+.tds_not_type:
+    SET_EXC exc_TypeError_type, "descriptor '__setattr__' for 'type' objects doesn't apply to this object"
+    jmp .tds_fail
+.tds_not_str:
+    SET_EXC exc_TypeError_type, "attribute name must be string"
+.tds_fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC type_dunder_setattr
+
+;; ============================================================================
+;; type_dunder_delattr(rdi = Value *args, rsi = nargs) -> rax = None or 0
+;; type.__delattr__(self, name)
+;; Fails: 0
+;; ============================================================================
+global type_dunder_delattr
+DEF_FUNC type_dunder_delattr
+    cmp rsi, 2
+    jne .tdd_arity
+    mov rax, [rdi]
+    V_TEST_PTR rax, rcx
+    ja .tdd_not_type
+    mov rcx, [rax + PyObject.ob_type]
+    test dword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
+    jz .tdd_not_type
+    mov rsi, [rdi + 8]
+    V_TEST_PTR rsi, rcx
+    ja .tdd_not_str
+    mov rcx, [rsi + PyObject.ob_type]
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jz .tdd_not_str
+    xor edx, edx
+    mov rdi, rax
+    call type_setattr
+    ERR_M1 .tdd_fail
+    lea rax, [rel none_singleton]
+    INCREF rax
+    leave
+    ret
+.tdd_arity:
+    SET_EXC exc_TypeError_type, "type.__delattr__() takes 2 arguments"
+    jmp .tdd_fail
+.tdd_not_type:
+    SET_EXC exc_TypeError_type, "descriptor '__delattr__' for 'type' objects doesn't apply to this object"
+    jmp .tdd_fail
+.tdd_not_str:
+    SET_EXC exc_TypeError_type, "attribute name must be string"
+.tdd_fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC type_dunder_delattr
 
 ;; ============================================================================
 ;; ts_meta_descr_set(rdi = a class, rsi = the name, rdx = the value Value, or

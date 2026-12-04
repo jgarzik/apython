@@ -237,26 +237,59 @@ DEF_FUNC builtin_divmod, DM_FRAME
     mov rbx, [rdi]              ; args[0] = a (Value)
     mov r12, [rdi + 8]          ; args[1] = b (Value)
 
-    ; nb_divmod first, where the type has one.  Building the pair out of //
-    ; and % is only a stand-in for types that do not define __divmod__, and
-    ; it answered ('floordiv', 'mod') for a class that did -- calling two
-    ; methods the program had written for other operators and never the one
-    ; it had written for this.  No builtin here fills nb_divmod, so this arm
-    ; exists for classes, which reach it through the slot wrapper.
+    ; nb_divmod first (with CPython's reflected-first rule for proper
+    ; subclasses, then left's nb_divmod, then right's nb_divmod for __rdivmod__)
+    ; before falling back to // and %.
+    mov rdi, rbx
+    mov rsi, r12
+    CSTRING rdx, "__rdivmod__"
+    extern slot_binop_reflect_first
+    call slot_binop_reflect_first
+    cmp ecx, 2
+    je .divmod_fail
+    cmp ecx, 1
+    je .divmod_ret_val
+
     mov rdi, rbx
     extern value_number_methods
     call value_number_methods
     test rax, rax
-    jz .divmod_type_error
+    jz .divmod_try_right_slot
+    mov rax, [rax + PyNumberMethods.nb_divmod]
+    test rax, rax
+    jz .divmod_try_right_slot
+    mov rdi, rbx
+    mov rsi, r12
+    call rax
+    ERR_PENDING .divmod_fail    ; a 0 with something pending is not a decline
+    test rax, rax
+    jnz .divmod_ret_val
+
+.divmod_try_right_slot:
+    ; Try right operand's nb_divmod (handles __rdivmod__ on heaptypes, e.g.
+    ; divmod(1, testme)).  Skip when both operands have the exact same type.
+    mov rdi, rbx
+    extern value_type
+    call value_type
+    mov r13, rax
+    mov rdi, r12
+    call value_type
+    cmp rax, r13
+    je .divmod_no_slot
+    mov rdi, r12
+    call value_number_methods
+    test rax, rax
+    jz .divmod_no_slot
     mov rax, [rax + PyNumberMethods.nb_divmod]
     test rax, rax
     jz .divmod_no_slot
     mov rdi, rbx
     mov rsi, r12
     call rax
-    ERR_PENDING .divmod_fail    ; a 0 with something pending is not a decline
+    ERR_PENDING .divmod_fail
     test rax, rax
-    jz .divmod_no_slot          ; declined: fall back to // and %
+    jz .divmod_no_slot
+.divmod_ret_val:
     pop r15
     pop r14
     pop r13
@@ -1793,10 +1826,112 @@ CTC_TYPE  equ 8
 CTC_VAL   equ 16
 CTC_FRAME equ 16            ; + 0 pushes = 16
 
-DEF_FUNC complex_type_call, CTC_FRAME
-    cmp qword [gs:ThreadState.kw_names_pending], 0
-    jne .ctc_kwargs
+CTC_KWV   equ 40                ; 2 Values [real, imag] at -40..-32
+CTC_KWN   equ 48                ; saved kw_names tuple
+CTC_ARGS  equ 56
+CTC_NPOS  equ 64
+CTC_FRAME_KW equ 80             ; + 2 pushes = 96, 16-aligned
+DEF_FUNC complex_type_call, CTC_FRAME_KW
+    push rbx
+    push r12
     mov [rbp - CTC_TYPE], rdi
+    mov rax, [gs:ThreadState.kw_names_pending]
+    test rax, rax
+    jz .ctc_call_direct
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    mov [rbp - CTC_KWN], rax
+    mov [rbp - CTC_ARGS], rsi
+    mov r12, [rax + PyTupleObject.ob_size] ; n_kw
+    mov rbx, rdx
+    sub rbx, r12                ; n_pos
+    mov [rbp - CTC_NPOS], rbx
+    cmp rbx, 2
+    ja .ctc_too_many
+    mov qword [rbp - CTC_KWV], 0
+    mov qword [rbp - CTC_KWV + 8], 0
+    xor ecx, ecx
+.ctc_pos_loop:
+    cmp rcx, rbx
+    jge .ctc_pos_done
+    mov r8, [rsi + rcx*8]
+    mov [rbp - CTC_KWV + rcx*8], r8
+    inc rcx
+    jmp .ctc_pos_loop
+.ctc_pos_done:
+    xor ecx, ecx
+.ctc_kw_loop:
+    cmp rcx, r12
+    jge .ctc_kw_done
+    mov rax, [rbp - CTC_KWN]
+    mov rdx, [rax + PyTupleObject.ob_item]
+    mov rdx, [rdx + rcx*8]
+    mov r8, [rbp - CTC_NPOS]
+    add r8, rcx
+    mov r9, [rbp - CTC_ARGS]
+    mov r9, [r9 + r8*8]
+    push rcx
+    push r9
+    lea rdi, [rdx + PyStrObject.data]
+    CSTRING rsi, "real"
+    extern ap_strcmp
+    call ap_strcmp
+    test eax, eax
+    jz .ctc_kw_real
+    mov rcx, [rsp + 8]
+    mov rax, [rbp - CTC_KWN]
+    mov rdx, [rax + PyTupleObject.ob_item]
+    mov rdx, [rdx + rcx*8]
+    lea rdi, [rdx + PyStrObject.data]
+    CSTRING rsi, "imag"
+    call ap_strcmp
+    test eax, eax
+    jnz .ctc_kw_bad
+    mov edx, 1
+    jmp .ctc_kw_store
+.ctc_kw_real:
+    xor edx, edx
+.ctc_kw_store:
+    pop r9
+    pop rcx
+    cmp qword [rbp - CTC_KWV + rdx*8], 0
+    jne .ctc_kw_dup
+    mov [rbp - CTC_KWV + rdx*8], r9
+    inc rcx
+    jmp .ctc_kw_loop
+.ctc_kw_bad:
+    add rsp, 16
+    SET_EXC exc_TypeError_type, "complex() got an unexpected keyword argument"
+    jmp .ctc_kw_err
+.ctc_kw_dup:
+    SET_EXC exc_TypeError_type, "argument for complex() given by name and position"
+    jmp .ctc_kw_err
+.ctc_too_many:
+    SET_EXC exc_TypeError_type, "complex() takes at most 2 arguments"
+.ctc_kw_err:
+    RET_NULL
+    pop r12
+    pop rbx
+    leave
+    ret
+.ctc_kw_done:
+    lea rsi, [rbp - CTC_KWV]
+    cmp qword [rbp - CTC_KWV + 8], 0
+    je .ctc_kw_no_imag
+    ; imag was supplied; default missing real to SmallInt(0)
+    cmp qword [rbp - CTC_KWV], 0
+    jne .ctc_kw_two
+    xor eax, eax
+    V_PACK_I64 rax, rcx
+    mov [rbp - CTC_KWV], rax
+.ctc_kw_two:
+    mov edx, 2
+    jmp .ctc_call_direct
+.ctc_kw_no_imag:
+    xor edx, edx
+    cmp qword [rbp - CTC_KWV], 0
+    je .ctc_call_direct
+    mov edx, 1
+.ctc_call_direct:
     mov rdi, rsi
     mov rsi, rdx
     call builtin_complex        ; rax = complex Value; err: 0 is tested below
@@ -1807,9 +1942,7 @@ DEF_FUNC complex_type_call, CTC_FRAME
     jz .ctc_out                 ; it raised
 
     ; Re-home the two doubles into an instance of the subclass, then drop the
-    ; exact complex builtin_complex built.  Copying is cheaper than teaching
-    ; builtin_complex a type argument it would have to thread through six
-    ; return paths.
+    ; exact complex builtin_complex built.
     mov [rbp - CTC_VAL], rax
     mov rdi, [rbp - CTC_TYPE]
     call builtin_sub_alloc
@@ -1823,12 +1956,8 @@ DEF_FUNC complex_type_call, CTC_FRAME
     call obj_decref
     mov rax, [rbp - CTC_TYPE]
 .ctc_out:
-    leave
-    ret
-.ctc_kwargs:
-    mov qword [gs:ThreadState.kw_names_pending], 0
-    SET_EXC exc_TypeError_type, "complex() takes no keyword arguments"
-    RET_NULL
+    pop r12
+    pop rbx
     leave
     ret
 END_FUNC complex_type_call

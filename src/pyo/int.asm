@@ -1069,17 +1069,47 @@ DEF_FUNC_BARE int_mod
 END_FUNC int_mod
 
 ;; ============================================================================
-;; int_pos(rdi = operand Value) -> the operand, unchanged
-;; Unary positive: identity for ints.  The slot existed as a zero, which is
-;; indistinguishable from "this type has no unary +" -- so +x could not be
-;; type-checked without rejecting a heap int too.
+;; int_pos(rdi = operand Value) -> exact int Value
+;; Unary positive: returns exact int unchanged, and converts bool / int
+;; subclasses to a fresh exact int (matching CPython's long_long).
 ;; ============================================================================
 DEF_FUNC_BARE int_pos
     mov rax, rdi
     V_TEST_PTR rax, rcx
     ja .ip_immediate
+    lea rcx, [rel int_type]
+    cmp [rax + PyObject.ob_type], rcx
+    jne .ip_subclass
     INCREF rax
 .ip_immediate:
+    ret
+.ip_subclass:
+    push rbp
+    mov rbp, rsp
+    push rbx
+    sub rsp, 8
+    call int_unwrap
+    cmp edx, INT_KIND_I64
+    je .ip_sub_i64
+    mov rbx, rdi
+    call int_alloc_raw
+    mov rdi, rax
+    push rax
+    sub rsp, 8
+    add rdi, PyIntObject.mpz
+    mov rsi, rbx
+    call __gmpz_set
+    add rsp, 8
+    pop rax
+    add rsp, 8
+    pop rbx
+    pop rbp
+    ret
+.ip_sub_i64:
+    call val_from_i64
+    add rsp, 8
+    pop rbx
+    pop rbp
     ret
 END_FUNC int_pos
 

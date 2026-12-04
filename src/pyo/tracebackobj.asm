@@ -590,6 +590,64 @@ DEF_FUNC traceback_tp_new, TBN_FRAME
     ret
 END_FUNC traceback_tp_new
 
+;; ============================================================================
+;; traceback_method_dir(rdi = args, rsi = nargs) -> list of 4 attribute names
+;; Fails: 0
+;; ============================================================================
+TBD_FRAME equ 16                ; + 2 pushes = 32, 16-aligned
+global traceback_method_dir
+DEF_FUNC traceback_method_dir, TBD_FRAME
+    push rbx
+    push r12
+    cmp rsi, 1
+    jne .tbd_nargs
+    extern list_new
+    extern list_append
+    extern str_from_cstr
+    mov edi, 4
+    call list_new
+    mov rbx, rax
+    lea r12, [rel tb_dir_names]
+.tbd_loop:
+    mov rdi, [r12]
+    test rdi, rdi
+    jz .tbd_done
+    call str_from_cstr
+    push rax
+    sub rsp, 8
+    mov rdi, rbx
+    mov rsi, rax
+    call list_append            ; err: fresh 4-slot list cannot fail
+    mov rdi, [rsp + 8]
+    call obj_decref
+    add rsp, 16
+    add r12, 8
+    jmp .tbd_loop
+.tbd_done:
+    mov rax, rbx
+    pop r12
+    pop rbx
+    leave
+    ret
+.tbd_nargs:
+    SET_EXC exc_TypeError_type, "traceback.__dir__() takes no arguments"
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC traceback_method_dir
+
+section .rodata
+tb_dir_s0: db "tb_frame", 0
+tb_dir_s1: db "tb_next", 0
+tb_dir_s2: db "tb_lasti", 0
+tb_dir_s3: db "tb_lineno", 0
+align 8
+tb_dir_names:
+    dq tb_dir_s0, tb_dir_s1, tb_dir_s2, tb_dir_s3, 0
+section .text
+
 section .data
 ; Traceback type object (immortal)
 align 8
@@ -618,7 +676,7 @@ traceback_type:
     dq 0                    ; tp_base
     dq 0                    ; tp_dict
     dq 0                    ; tp_mro
-    dq TYPE_FLAG_HAVE_GC    ; tp_flags
+    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_FINAL ; tp_flags
     dq 0                    ; tp_bases
     dq traceback_traverse   ; tp_traverse
     dq traceback_clear      ; tp_clear

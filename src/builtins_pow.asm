@@ -75,17 +75,129 @@ POW_MB   equ 80             ; four mpz_t, 16 bytes each
 POW_MEXP equ 96
 POW_MMOD equ 112
 POW_MRES equ 128
-POW_FRAME equ 136           ; + 3 pushes = 8 + 136 + 24 = 168, 16-aligned
+POW_KWV  equ 160            ; 3 Values [base, exp, mod] at -160..-144
+POW_FRAME equ 168           ; + 3 pushes = 8 + 168 + 24 = 200 (wait: 168+24=192, 16-aligned)
 DEF_FUNC builtin_pow_fn, POW_FRAME
     push rbx
     push r12
     push r13
 
+    ; Parse optional keyword arguments: pow(base, exp, mod=None).
+    mov rax, [gs:ThreadState.kw_names_pending]
+    test rax, rax
+    jz .pow_no_kw
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    mov rbx, rdi                ; args
+    mov r12, rsi                ; total nargs
+    mov r13, [rax + PyTupleObject.ob_size] ; n_kw
+    mov r8, r12
+    sub r8, r13                 ; n_pos
+    cmp r8, 3
+    ja .pow_error
+    mov qword [rbp - POW_KWV], 0
+    mov qword [rbp - POW_KWV + 8], 0
+    mov qword [rbp - POW_KWV + 16], 0
+
+    ; Fill positionals first
+    xor ecx, ecx
+.pow_kw_pos:
+    cmp rcx, r8
+    jge .pow_kw_pos_done
+    mov rdx, [rbx + rcx*8]
+    mov [rbp - POW_KWV + rcx*8], rdx
+    inc rcx
+    jmp .pow_kw_pos
+.pow_kw_pos_done:
+
+    ; Fill keywords
+    xor ecx, ecx
+.pow_kw_loop:
+    cmp rcx, r13
+    jge .pow_kw_done
+    mov rdx, [rax + PyTupleObject.ob_item]
+    mov rdx, [rdx + rcx*8]      ; kw name str
+    mov r9, r8
+    add r9, rcx
+    mov r9, [rbx + r9*8]        ; kw value
+    push rax
+    push rcx
+    push r8
+    push r9
+    lea rdi, [rdx + PyStrObject.data]
+    CSTRING rsi, "base"
+    extern ap_strcmp
+    call ap_strcmp
+    test eax, eax
+    jz .pow_kw_s0
+    mov rax, [rsp + 24]
+    mov rcx, [rsp + 16]
+    mov rdx, [rax + PyTupleObject.ob_item]
+    mov rdx, [rdx + rcx*8]
+    lea rdi, [rdx + PyStrObject.data]
+    CSTRING rsi, "exp"
+    call ap_strcmp
+    test eax, eax
+    jz .pow_kw_s1
+    mov rax, [rsp + 24]
+    mov rcx, [rsp + 16]
+    mov rdx, [rax + PyTupleObject.ob_item]
+    mov rdx, [rdx + rcx*8]
+    lea rdi, [rdx + PyStrObject.data]
+    CSTRING rsi, "mod"
+    call ap_strcmp
+    test eax, eax
+    jnz .pow_kw_bad
+    mov edx, 2
+    jmp .pow_kw_store
+.pow_kw_s0:
+    xor edx, edx
+    jmp .pow_kw_store
+.pow_kw_s1:
+    mov edx, 1
+.pow_kw_store:
+    pop r9
+    pop r8
+    pop rcx
+    pop rax
+    cmp qword [rbp - POW_KWV + rdx*8], 0
+    jne .pow_kw_dup
+    mov [rbp - POW_KWV + rdx*8], r9
+    inc rcx
+    jmp .pow_kw_loop
+.pow_kw_bad:
+    add rsp, 32
+    SET_EXC exc_TypeError_type, "pow() got an unexpected keyword argument"
+    jmp .pow_propagate
+.pow_kw_dup:
+    SET_EXC exc_TypeError_type, "argument for pow() given by name and position"
+    jmp .pow_propagate
+.pow_kw_done:
+    cmp qword [rbp - POW_KWV], 0
+    je .pow_missing_req
+    cmp qword [rbp - POW_KWV + 8], 0
+    je .pow_missing_req
+    lea rdi, [rbp - POW_KWV]
+    mov esi, 2
+    cmp qword [rbp - POW_KWV + 16], 0
+    je .pow_no_kw
+    mov esi, 3
+    jmp .pow_no_kw
+.pow_missing_req:
+    SET_EXC exc_TypeError_type, "pow() missing required argument"
+    jmp .pow_propagate
+
+.pow_no_kw:
     cmp rsi, 2
     je .pow_two
     cmp rsi, 3
-    je .pow_three
-    jmp .pow_error
+    jne .pow_error
+    ; pow(base, exp, None) is equivalent to 2-argument pow(base, exp).
+    mov rax, [rdi + 16]
+    extern none_singleton
+    lea rcx, [rel none_singleton]
+    cmp rax, rcx
+    je .pow_two
+    jmp .pow_three
 
 .pow_two:
     ; pow(base, exp) — extract operands and delegate to int_power/float path
@@ -171,14 +283,20 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     mov [rbp - POW_MOD], rdi
     mov [rbp - POW_MTAG], rdx
 
-    ; A base that is not an int is asked for its own three-argument __pow__,
-    ; which is how pow(x, y, z) works on a class that defines one.  Nothing
-    ; consulted it, so every such call was "pow() arguments must be numeric".
+    ; A base that is not a plain int/bool (either non-int or an int subclass
+    ; that may override __pow__) is asked for its own three-argument __pow__.
     cmp qword [rbp - POW_BTAG], INT_KIND_NONE
     je .pow_three_dunder
+    mov rdi, [r13]
+    call pow_is_plain_int
+    test eax, eax
+    jz .pow_three_dunder
 
+.pow_three_gmp:
     ; With an int base, all three have to be ints, and CPython words that
     ; refusal specifically.
+    cmp qword [rbp - POW_BTAG], INT_KIND_NONE
+    je .pow_not_all_ints
     cmp qword [rbp - POW_ETAG], INT_KIND_NONE
     je .pow_not_all_ints
     cmp qword [rbp - POW_MTAG], INT_KIND_NONE
@@ -292,7 +410,7 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
 .pow_three_dunder:
     ; __pow__(self, exp, mod).  No nb_ slot can carry a third operand, so the
     ; name is looked up and called directly.
-    mov rdi, [rbp - POW_BASE]
+    mov rdi, [r13]
     V_TEST_PTR rdi, rax
     ja .pow_not_all_ints
     mov rdi, [rdi + PyObject.ob_type]
@@ -300,8 +418,7 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     ; complex is decided here and not by its __pow__: CPython's answer for a
     ; modulus is ValueError "complex modulo", and complex.__pow__ is the
     ; generated three-argument wrapper, which calls this -- so looking it up
-    ; would be a recursion with no floor.  A float never reaches this at all,
-    ; being an immediate rather than a pointer.
+    ; would be a recursion with no floor.
     extern complex_type
     lea rcx, [rel complex_type]
     cmp rdi, rcx
@@ -318,7 +435,24 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     extern dunder_lookup
     call dunder_lookup
     V_TEST_PTR rax, rdx
-    ja .pow_not_all_ints
+    ja .pow_three_gmp
+    ; If __pow__ is int's own builtin wrapper (inherited by an int subclass
+    ; without overriding __pow__), fall straight through to GMP modular pow to
+    ; avoid infinite recursion.
+    mov rcx, [rax + PyObject.ob_type]
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
+    jz .pow_three_not_int_bi
+    extern method_wrapper_type
+    lea rdx, [rel method_wrapper_type]
+    cmp rcx, rdx
+    je .pow_three_not_int_bi
+    lea rdx, [rel int_type]
+    cmp [rax + PyBuiltinObject.func_owner], rdx
+    jne .pow_three_not_int_bi
+    mov rdi, rax
+    call obj_decref
+    jmp .pow_three_gmp
+.pow_three_not_int_bi:
     mov r12, rax                ; the function (owned)
 
     mov rax, [r12 + PyObject.ob_type]
@@ -342,16 +476,21 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     pop rax
     test rax, rax
     jz .pow_propagate
-    ; NotImplemented from a by-name call means the type declined the pair.
+    ; NotImplemented from a by-name call means the type declined; if all three
+    ; operands are integers, fall back to GMP modular pow.
     extern notimpl_singleton
     lea rcx, [rel notimpl_singleton]
     cmp rax, rcx
-    je .pow_not_all_ints
+    je .pow_three_declined
     pop r13
     pop r12
     pop rbx
     leave
     ret
+.pow_three_declined:
+    mov rdi, rax
+    call obj_decref
+    jmp .pow_three_gmp
 
 .pow_complex_modulo:
     extern exc_ValueError_type
@@ -386,9 +525,13 @@ DEF_FUNC_LOCAL pow_load_mpz
     cmp edx, INT_KIND_I64
     je .plm_small
     mov rax, rsi
+    mov rdx, [rax + PyObject.ob_type]
     lea rcx, [rel int_type]
-    cmp [rax + PyObject.ob_type], rcx
-    jne .plm_bad
+    cmp rdx, rcx
+    je .plm_is_int
+    test qword [rdx + PyTypeObject.tp_flags], TYPE_FLAG_INT_SUBCLASS
+    jz .plm_bad
+.plm_is_int:
     push rdi
     sub rsp, 8
     INT_NEED_MPZ rax

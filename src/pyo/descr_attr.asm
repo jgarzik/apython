@@ -43,6 +43,7 @@ descr_fwd_name:     db "__name__", 0
 descr_fwd_qualname: db "__qualname__", 0
 descr_fwd_doc:      db "__doc__", 0
 descr_fwd_module:   db "__module__", 0
+descr_fwd_ann:      db "__annotations__", 0
 descr_dict_name:    db "__dict__", 0
 
 section .text
@@ -639,9 +640,13 @@ DEF_FUNC descr_func_setattr, DFS_FRAME
     V_TEST_PTR rdx, rax
     ja .dfs_bad_dict
     extern dict_type
+    mov rax, [rdx + PyObject.ob_type]
     lea rcx, [rel dict_type]
-    cmp [rdx + PyObject.ob_type], rcx
-    jne .dfs_bad_dict
+    cmp rax, rcx
+    je .dfs_dict_ok
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_DICT_SUBCLASS
+    jz .dfs_bad_dict
+.dfs_dict_ok:
     INCREF rdx
     mov rdi, [rbx + PyClassMethodObject.cm_dict]
     mov [rbx + PyClassMethodObject.cm_dict], rdx
@@ -807,3 +812,205 @@ DEF_FUNC property_isabstract, PIA_FRAME
     leave
     ret
 END_FUNC property_isabstract
+
+section .rodata
+align 8
+dwc_attr_table:
+    dq descr_fwd_module
+    dq descr_fwd_name
+    dq descr_fwd_qualname
+    dq descr_fwd_doc
+    dq descr_fwd_ann
+    dq 0
+
+section .text
+;; ============================================================================
+;; descr_wraps_copy(rdi = PyStaticMethodObject/PyClassMethodObject *wrapper,
+;;                  rsi = wrapped Value) -> eax = 0 on ok, -1 on error
+;;
+;; Matches CPython's functools_wraps() called by cm_init / sm_init: copies
+;; __module__, __name__, __qualname__, __doc__, and __annotations__ from
+;; `wrapped` into wrapper->cm_dict (same offset as sm_dict), swallowing
+;; AttributeError and propagating any other exception.
+;; Fails: -1
+;; ============================================================================
+DWC_WRAP    equ 8
+DWC_WRAPPED equ 16
+DWC_IDX     equ 24
+DWC_KEY     equ 32
+DWC_FRAME   equ 48              ; + 2 pushes = 64, 16-aligned
+global descr_wraps_copy
+DEF_FUNC descr_wraps_copy, DWC_FRAME
+    push rbx
+    push r12
+    mov [rbp - DWC_WRAP], rdi
+    mov [rbp - DWC_WRAPPED], rsi
+    mov qword [rbp - DWC_IDX], 0
+    test rsi, rsi
+    jz .dwc_ok
+
+.dwc_loop:
+    mov rcx, [rbp - DWC_IDX]
+    lea rax, [rel dwc_attr_table]
+    mov rdi, [rax + rcx*8]
+    test rdi, rdi
+    jz .dwc_ok
+    inc qword [rbp - DWC_IDX]
+
+    extern str_intern_cstr
+    call str_intern_cstr
+    test rax, rax
+    jz .dwc_fail
+    mov [rbp - DWC_KEY], rax
+
+    mov rdi, [rbp - DWC_WRAPPED]
+    mov rsi, rax
+    call obj_getattr_opt        ; err: 0 checked below; attr_error_pending already swallowed
+    test rax, rax
+    jz .dwc_check_err
+    mov rbx, rax                ; owned attr value
+
+    ; Ensure wrapper->cm_dict exists.
+    mov r12, [rbp - DWC_WRAP]
+    mov rdi, [r12 + PyClassMethodObject.cm_dict]
+    test rdi, rdi
+    jnz .dwc_have_dict
+    call dict_new
+    test rax, rax
+    jz .dwc_fail_val
+    mov [r12 + PyClassMethodObject.cm_dict], rax
+    mov rdi, rax
+.dwc_have_dict:
+    mov rsi, [rbp - DWC_KEY]
+    mov rdx, rbx
+    extern dict_set
+    call dict_set               ; err: -1 checked after releasing val+key
+    push rax
+    sub rsp, 8
+    mov rdi, rbx
+    DECREF_V rdi, rcx
+    mov rdi, [rbp - DWC_KEY]
+    call obj_decref
+    add rsp, 8
+    pop rax
+    test rax, rax
+    js .dwc_fail
+    jmp .dwc_loop
+
+.dwc_check_err:
+    mov rdi, [rbp - DWC_KEY]
+    call obj_decref
+    mov rax, [gs:ThreadState.current_exception]
+    test rax, rax
+    jz .dwc_loop
+    ; Swallow AttributeError (matching CPython's functools_copy_attr);
+    ; propagate any other exception.
+    mov rdi, [rax + PyObject.ob_type]
+    extern exc_AttributeError_type
+    lea rsi, [rel exc_AttributeError_type]
+    extern type_is_subtype
+    call type_is_subtype
+    test eax, eax
+    jz .dwc_fail
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    mov qword [gs:ThreadState.attr_error_pending], 0
+    call obj_decref
+    jmp .dwc_loop
+
+.dwc_fail_val:
+    mov rdi, rbx
+    DECREF_V rdi, rcx
+    mov rdi, [rbp - DWC_KEY]
+    call obj_decref
+.dwc_fail:
+    mov rax, -1
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.dwc_ok:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC descr_wraps_copy
+
+;; ============================================================================
+;; classmethod_bind(rdi = cm_callable Value, rsi = cls) -> rax = Value, or 0
+;;
+;; Matches CPython 3.12's cm_descr_get: if cm_callable is itself a descriptor
+;; (e.g. `@classmethod @property`), invoke its __get__(cls, type(cls));
+;; otherwise return a bound method_new(cm_callable, cls).
+;; Fails: 0
+;; ============================================================================
+CMB_CALL  equ 8
+CMB_CLS   equ 16
+CMB_FRAME equ 32                ; + 0 pushes = 32, 16-aligned
+global classmethod_bind
+DEF_FUNC classmethod_bind, CMB_FRAME
+    mov [rbp - CMB_CALL], rdi
+    mov [rbp - CMB_CLS], rsi
+    V_TEST_PTR rdi, rax
+    ja .cmb_method
+    test rdi, rdi
+    jz .cmb_method
+    mov rcx, [rdi + PyObject.ob_type]
+    extern property_type
+    lea rdx, [rel property_type]
+    cmp rcx, rdx
+    je .cmb_property
+    extern getset_descr_type
+    lea rdx, [rel getset_descr_type]
+    cmp rcx, rdx
+    je .cmb_getset
+    extern member_descr_type
+    lea rdx, [rel member_descr_type]
+    cmp rcx, rdx
+    je .cmb_member
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE | TYPE_FLAG_DESCRIPTOR
+    jz .cmb_method
+    push rcx
+    sub rsp, 8
+    mov rdi, rcx
+    CSTRING rsi, "__get__"
+    extern dunder_exists
+    call dunder_exists
+    add rsp, 8
+    pop rcx
+    test eax, eax
+    jz .cmb_method
+    mov rdi, [rbp - CMB_CALL]
+    mov rsi, [rbp - CMB_CLS]
+    mov rdx, [rsi + PyObject.ob_type]
+    CSTRING rcx, "__get__"
+    extern dunder_call_3
+    call dunder_call_3          ; err: 0 returned directly to caller
+    leave
+    ret
+
+.cmb_property:
+    extern property_descr_get
+    call property_descr_get     ; err: 0 returned directly to caller
+    leave
+    ret
+.cmb_getset:
+    extern getset_descr_get
+    call getset_descr_get       ; err: 0 returned directly to caller
+    leave
+    ret
+.cmb_member:
+    extern member_descr_get
+    call member_descr_get       ; err: 0 returned directly to caller
+    leave
+    ret
+
+.cmb_method:
+    mov rdi, [rbp - CMB_CALL]
+    mov rsi, [rbp - CMB_CLS]
+    call method_new
+    leave
+    ret
+END_FUNC classmethod_bind

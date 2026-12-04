@@ -171,10 +171,11 @@ DEF_FUNC instance_getattr, IGA_FRAME
     leave
     ret
 .iga_raised:
-    ; Only an AttributeError (or subclass) means "absent" and sets
-    ; attr_error_pending for obj_getattr_opt / raise_no_attribute.  Any other
-    ; exception (RuntimeError, KeyError, TypeError, ...) is a real failure and
-    ; must propagate through obj_getattr_raw / obj_getattr_opt un-swallowed.
+    ; Only an AttributeError (or subclass) means "absent": first fall back to
+    ; __getattr__ if defined on self's type (live lookup so deleting __getattr__
+    ; inside __getattribute__ is respected), otherwise leave attr_error_pending
+    ; set for obj_getattr_opt / raise_no_attribute.  Any other exception
+    ; propagates un-swallowed.
     mov rax, [gs:ThreadState.current_exception]
     test rax, rax
     jz .iga_raised_bare
@@ -183,6 +184,40 @@ DEF_FUNC instance_getattr, IGA_FRAME
     call type_is_subtype
     test eax, eax
     jz .iga_raised_bare
+
+    mov rax, [rbp - IGA_SELF]
+    mov rdi, [rax + PyObject.ob_type]
+    lea rsi, [rel ig_getattr_name]
+    call dunder_exists
+    test eax, eax
+    jz .iga_raised_attr
+
+    ; Clear __getattribute__'s AttributeError and invoke __getattr__(self, name).
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    mov qword [gs:ThreadState.attr_error_pending], 0
+    test rdi, rdi
+    jz .iga_call_getattr
+    call obj_decref
+.iga_call_getattr:
+    mov rdi, [rbp - IGA_SELF]
+    mov rsi, [rbp - IGA_NAME]
+    lea rdx, [rel ig_getattr_name]
+    call dunder_call_2          ; err: 0, absent or raised, is tested below
+    test rax, rax
+    jz .iga_getattr_raised
+    leave
+    ret
+.iga_getattr_raised:
+    mov rax, [gs:ThreadState.current_exception]
+    test rax, rax
+    jz .iga_raised_bare
+    mov rdi, [rax + PyObject.ob_type]
+    lea rsi, [rel exc_AttributeError_type]
+    call type_is_subtype
+    test eax, eax
+    jz .iga_raised_bare
+.iga_raised_attr:
     mov qword [gs:ThreadState.attr_error_pending], 1
 .iga_raised_bare:
     xor eax, eax
@@ -259,6 +294,54 @@ DEF_FUNC attr_is_data_descr, 8   ; 1 push below, so rsp stays 16-aligned
     leave
     ret
 END_FUNC attr_is_data_descr
+
+;; ============================================================================
+;; attr_is_get_data_descr(rdi = a Value) -> eax = 1 if it is a data descriptor
+;; that ALSO defines __get__ (so it shadows instance/class dicts on READ).
+;; A set-only / delete-only data descriptor does NOT shadow the dict on read.
+;; ============================================================================
+global attr_is_get_data_descr
+DEF_FUNC attr_is_get_data_descr, 8      ; 1 push = 16, 16-aligned
+    push rbx
+    V_TEST_PTR rdi, rax
+    ja .aigdd_no
+    test rdi, rdi
+    jz .aigdd_no
+    mov rbx, [rdi + PyObject.ob_type]
+    test rbx, rbx
+    jz .aigdd_no
+
+    lea rax, [rel member_descr_type]
+    cmp rbx, rax
+    je .aigdd_yes
+    lea rax, [rel getset_descr_type]
+    cmp rbx, rax
+    je .aigdd_yes
+    lea rax, [rel property_type]
+    cmp rbx, rax
+    je .aigdd_yes
+
+    test qword [rbx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jz .aigdd_no
+    call attr_is_data_descr
+    test eax, eax
+    jz .aigdd_no
+    mov rdi, rbx
+    CSTRING rsi, "__get__"
+    call dunder_exists
+    test eax, eax
+    jnz .aigdd_yes
+.aigdd_no:
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+.aigdd_yes:
+    mov eax, 1
+    pop rbx
+    leave
+    ret
+END_FUNC attr_is_get_data_descr
 
 ;; ============================================================================
 ;; attr_may_be_data_descr(rdi = a Value) -> eax = 1 if it could EVER be one
@@ -822,12 +905,12 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     push rax
     sub rsp, 8
     mov rdi, rax
-    call attr_is_data_descr
+    call attr_is_get_data_descr
     add rsp, 8
     pop rdi
     test eax, eax
     mov rax, rdi
-    jnz .found_type_dispatch            ; data descriptor: it wins
+    jnz .found_type_dispatch            ; data descriptor with __get__: it wins
 .ft_beaten_by_inst:
     ; Not one.  If the instance has the name, that is the answer.
     ; IG_HELD already holds our owned ref across the instance dict lookup.
@@ -952,6 +1035,8 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     call member_check_receiver  ; refuses when the layouts do not match
     ERR_NULL .getattr_unwind
     mov rcx, [r13 + PyMemberDescrObject.md_offset]
+    cmp qword [r13 + PyMemberDescrObject.md_nullable], 2
+    je .found_slot_double
     SLOT_ADDR rdx, rbx, rcx
     mov rax, [rdx]             ; slot Value
     test rax, rax
@@ -961,12 +1046,17 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     lea rax, [rel none_singleton]
 .found_slot_value:
     INCREF_V rax, rdx
+.found_slot_ret:
     IG_RELEASE_HELD
     pop r13
     pop r12
     pop rbx
     leave
     ret
+.found_slot_double:
+    mov rax, [rbx + rcx]
+    V_FROM_F64 rax, rdx
+    jmp .found_slot_ret
 
 .found_getset:
     ; getset_descr_get answers a Value, or 0 with the exception pending --
@@ -1568,12 +1658,13 @@ SA_ARG_SZ   equ 32
     test rax, TYPE_FLAG_HAS_SLOTS
     jnz .sa_no_dict_error
 
-    ; Regular class without __slots__ — create dict on the fly (locked publish)
+    ; Regular class without __slots__ — create private dict on the fly (locked publish)
     push r12
     push r13
     push r14
     call dict_new
     mov r14, rax
+    or dword [r14 + PyDictObject.dk_flags], DICT_FLAG_INST_PRIVATE
     OBJ_LOCK rbx
     LOAD_INST_DICT rdi, rbx, .sa_unlock_no_dict
     test rdi, rdi
@@ -1672,6 +1763,14 @@ SA_ARG_SZ   equ 32
     jmp .sa_fail
 
 .sa_layout_dict:
+    ; ModuleType (and its subclasses) have a read-only __dict__ member.
+    mov rdi, [rbx + PyObject.ob_type]
+    extern module_type
+    lea rsi, [rel module_type]
+    extern type_is_subtype
+    call type_is_subtype
+    test eax, eax
+    jnz .sa_layout_dict_readonly
     ; Replace the instance dict outright.  CPython's subtype_setdict: only a
     ; dict (or a subclass of one) is accepted, and a DELETE clears the slot --
     ; after which the next read builds a fresh empty one, which is why
@@ -1709,6 +1808,9 @@ SA_ARG_SZ   equ 32
     call obj_decref
     jmp .sa_no_dict_slot
 
+.sa_layout_dict_readonly:
+    SET_EXC exc_AttributeError_type, "readonly attribute"
+    jmp .sa_fail
 .sa_layout_dict_bad:
     ; "not a 'int'" -- the quotes are CPython's, and so is naming the type of
     ; the value rather than the attribute.
@@ -1726,79 +1828,12 @@ SA_ARG_SZ   equ 32
     jmp .sa_fail
 
 .sa_set_class:
-    ; __class__ assignment: must be a heaptype with matching object layout.
-    test r13, r13
-    jz .sa_class_del_err
-    V_TEST_PTR r13, rax
-    ja .sa_class_type_err
-    mov rax, [r13 + PyObject.ob_type]
-    test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
-    jz .sa_class_type_err
-    ; Both old and new types must be mutable heaptypes with matching basicsize
-    ; and dictoffset.
-    mov rcx, [rbx + PyObject.ob_type]
-    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
-    jz .sa_class_layout_err
-    test qword [r13 + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
-    jz .sa_class_layout_err
-    mov rax, [rcx + PyTypeObject.tp_basicsize]
-    cmp rax, [r13 + PyTypeObject.tp_basicsize]
-    jne .sa_class_diff_err
-    mov rax, [rcx + PyTypeObject.tp_dictoffset]
-    cmp rax, [r13 + PyTypeObject.tp_dictoffset]
-    jne .sa_class_diff_err
-    ; Audit object.__setattr__(self, '__class__', new_cls)
-    extern audit_emit_cstr3
-    CSTRING rdi, "object.__setattr__"
-    mov rsi, rbx
-    mov rdx, r12
-    mov rcx, r13
-    call audit_emit_cstr3
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call instance_set_class
     ERR_M1 .sa_fail
-    ; Atomically swap ob_type (INCREF new before publish, xchg, DECREF old) so
-    ; concurrent threads modifying __class__ cannot double-decref the old type.
-    ; Propagate TYPE_FLAG_WEAKREF if the old type may have weakrefs in the side
-    ; table (checked both before and after xchg so a concurrent weakref_make on
-    ; the old type cannot be missed).
-    mov rax, [rbx + PyObject.ob_type]
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_WEAKREF
-    jz .sa_class_no_wr_pre
-    lock or qword [r13 + PyTypeObject.tp_flags], TYPE_FLAG_WEAKREF
-.sa_class_no_wr_pre:
-    mov rdi, r13
-    call obj_incref
-    OBJ_LOCK rbx
-    mov rdi, r13
-    xchg [rbx + PyObject.ob_type], rdi
-    OBJ_UNLOCK rbx
-    test qword [rdi + PyTypeObject.tp_flags], TYPE_FLAG_WEAKREF
-    jz .sa_class_no_wr_post
-    lock or qword [r13 + PyTypeObject.tp_flags], TYPE_FLAG_WEAKREF
-.sa_class_no_wr_post:
-    extern rt_threaded
-    cmp byte [rel rt_threaded], 0
-    je .sa_class_decref_old
-    push rdi
-    push rdi
-    extern ic_read_quiesce
-    call ic_read_quiesce
-    pop rdi
-    pop rax
-.sa_class_decref_old:
-    call obj_decref
     jmp .sa_ok
-.sa_class_del_err:
-    SET_EXC exc_TypeError_type, "can't delete __class__ attribute"
-    jmp .sa_fail
-.sa_class_type_err:
-    SET_EXC exc_TypeError_type, "__class__ must be set to a class"
-    jmp .sa_fail
-.sa_class_layout_err:
-    SET_EXC exc_TypeError_type, "__class__ assignment only supported for mutable types or ModuleType subclasses"
-    jmp .sa_fail
-.sa_class_diff_err:
-    SET_EXC exc_TypeError_type, "__class__ assignment: object layout differs"
-    jmp .sa_fail
 
 .sa_layout_weakref:
     ; CPython's __weakref__ getset has no setter at all, so both a store and a
@@ -1821,9 +1856,43 @@ SA_ARG_SZ   equ 32
 .sa_no_dict_error:
 .sa_no_dict_slot:
     ; This type's instances have no dict slot -- a str subclass, or a class
-    ; with __slots__ -- so there is nowhere to put the attribute.  The message
-    ; names both the type and the attribute, as every other one here does; a
-    ; bare "object has no attribute" said neither.
+    ; with __slots__.  If the attribute exists on the type MRO (e.g. a class
+    ; attribute or method), CPython reports "'<cls>' object attribute '<name>'
+    ; is read-only"; otherwise "'<cls>' object has no attribute '<name>'".
+    mov rdi, [rbx + PyObject.ob_type]
+    mov rsi, r12
+    call type_lookup_cached
+    test rax, rax
+    jz .sa_no_dict_missing
+    DECREF_V rax, rcx
+    ; Compose "'<cls>' object attribute '<name>' is read-only" in a stack buffer.
+    sub rsp, 256
+    mov rdi, rsp
+    mov byte [rdi], "'"
+    inc rdi
+    mov rax, [rbx + PyObject.ob_type]
+    mov rsi, [rax + PyTypeObject.tp_name]
+    test rsi, rsi
+    jnz .sa_ro_have_cls
+    CSTRING rsi, "object"
+.sa_ro_have_cls:
+    extern rbt_append_cstr
+    call rbt_append_cstr
+    mov rdi, rax
+    CSTRING rsi, "' object attribute '"
+    call rbt_append_cstr
+    mov rdi, rax
+    lea rsi, [r12 + PyStrObject.data]
+    call rbt_append_cstr
+    mov rdi, rax
+    CSTRING rsi, "' is read-only"
+    call rbt_append_cstr
+    lea rdi, [rel exc_AttributeError_type]
+    mov rsi, rsp
+    call set_exception
+    add rsp, 256
+    jmp .sa_fail
+.sa_no_dict_missing:
     mov rdi, rbx
     mov rsi, r12
     call set_no_attribute_store ; only a store or a delete lands here
@@ -1836,6 +1905,450 @@ SA_ARG_SZ   equ 32
     leave
     ret
 END_FUNC instance_setattr
+
+;; ============================================================================
+;; isc_count_slots(rdi = PyTypeObject*, rsi = other PyTypeObject* or 0) -> rax
+;; Counts member_descriptor entries in rdi->tp_dict.  When rsi != 0, verifies
+;; every such slot name also maps to a member_descriptor in rsi->tp_dict,
+;; returning -1 on mismatch.
+;; ============================================================================
+ICS_DICT  equ 8
+ICS_OTHER equ 16
+ICS_IDX   equ 24
+ICS_CNT   equ 32
+ICS_FRAME equ 48                ; + 2 pushes = 64, 16-aligned
+DEF_FUNC_LOCAL isc_count_slots, ICS_FRAME
+    push rbx
+    push r12
+    mov rax, [rdi + PyTypeObject.tp_dict]
+    mov [rbp - ICS_DICT], rax
+    mov [rbp - ICS_OTHER], rsi
+    mov qword [rbp - ICS_IDX], 0
+    mov qword [rbp - ICS_CNT], 0
+    test rax, rax
+    jz .ics_done
+.ics_loop:
+    mov rbx, [rbp - ICS_DICT]
+    mov rcx, [rbp - ICS_IDX]
+    cmp rcx, [rbx + PyDictObject.dk_nentries]
+    jge .ics_done
+    inc qword [rbp - ICS_IDX]
+    mov rax, [rbx + PyDictObject.entries]
+    imul rdx, rcx, DICT_ENTRY_SIZE
+    mov r12, [rax + rdx + DictEntry.key]
+    test r12, r12
+    jz .ics_loop
+    mov rax, [rax + rdx + DictEntry.value]
+    V_TEST_PTR rax, rcx
+    ja .ics_loop
+    test rax, rax
+    jz .ics_loop
+    lea rcx, [rel member_descr_type]
+    cmp [rax + PyObject.ob_type], rcx
+    jne .ics_loop
+    inc qword [rbp - ICS_CNT]
+    mov rdx, [rbp - ICS_OTHER]
+    test rdx, rdx
+    jz .ics_loop
+    mov rdi, [rdx + PyTypeObject.tp_dict]
+    test rdi, rdi
+    jz .ics_mismatch
+    mov rsi, r12
+    extern dict_get_mro
+    call dict_get_mro
+    V_TEST_PTR rax, rcx
+    ja .ics_mismatch
+    test rax, rax
+    jz .ics_mismatch
+    lea rcx, [rel member_descr_type]
+    cmp [rax + PyObject.ob_type], rcx
+    sete bl
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    call obj_decref
+    add rsp, 8
+    pop rax
+    test bl, bl
+    jz .ics_mismatch
+    jmp .ics_loop
+.ics_done:
+    mov rax, [rbp - ICS_CNT]
+    pop r12
+    pop rbx
+    leave
+    ret
+.ics_mismatch:
+    mov rax, -1
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC isc_count_slots
+
+;; ============================================================================
+;; instance_set_class(rdi = obj, rsi = name str, rdx = new_cls or 0) -> 0 / -1
+;; Fails: -1
+;; Shared __class__ assignment for heaptypes and ModuleType / ModuleType
+;; subclasses.  Enforces CPython's compatible_for_assignment checks: mutable or
+;; ModuleType, matching basicsize/dictoffset/tailslots/weakref support, and
+;; identical solid-base slot layout.
+;; ============================================================================
+ISC_OBJ   equ 8
+ISC_NAME  equ 16
+ISC_NEW   equ 24
+ISC_OLD   equ 32
+ISC_SOLD  equ 40
+ISC_SNEW  equ 48
+ISC_FRAME equ 64                ; + 2 pushes = 80, 16-aligned
+global instance_set_class
+DEF_FUNC instance_set_class, ISC_FRAME
+    push rbx
+    push r12
+    mov [rbp - ISC_OBJ], rdi
+    mov [rbp - ISC_NAME], rsi
+    mov [rbp - ISC_NEW], rdx
+
+    test rdx, rdx
+    jz .isc_del_err
+    V_TEST_PTR rdx, rax
+    ja .isc_type_err
+    mov rax, [rdx + PyObject.ob_type]
+    test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
+    jz .isc_type_err
+
+    mov rbx, [rdi + PyObject.ob_type]   ; old type
+    mov r12, rdx                        ; new type
+    mov [rbp - ISC_OLD], rbx
+
+    ; Both old and new must be heaptypes or ModuleType.
+    lea rcx, [rel module_type]
+    test qword [rbx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jnz .isc_old_ok
+    cmp rbx, rcx
+    jne .isc_layout_err
+.isc_old_ok:
+    test qword [r12 + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jnz .isc_new_ok
+    cmp r12, rcx
+    jne .isc_layout_err
+.isc_new_ok:
+    ; Check basicsize, dictoffset, tailslots.
+    mov rax, [rbx + PyTypeObject.tp_basicsize]
+    cmp rax, [r12 + PyTypeObject.tp_basicsize]
+    jne .isc_diff_err
+    mov rax, [rbx + PyTypeObject.tp_dictoffset]
+    cmp rax, [r12 + PyTypeObject.tp_dictoffset]
+    jne .isc_diff_err
+    mov rax, [rbx + PyTypeObject.tp_tailslots]
+    cmp rax, [r12 + PyTypeObject.tp_tailslots]
+    jne .isc_diff_err
+
+    ; Check weakref-referenceability parity.
+    mov rdi, rbx
+    call weakref_referenceable
+    push rax
+    sub rsp, 8
+    mov rdi, r12
+    call weakref_referenceable
+    add rsp, 8
+    pop rcx
+    cmp eax, ecx
+    jne .isc_diff_err
+
+    ; Check solid_base compatibility (same solid_base, or both heaptypes with
+    ; identical tp_base and identical member-descriptor slot name sets).
+    mov rdi, rbx
+    extern tya_solid_base
+    call tya_solid_base
+    mov [rbp - ISC_SOLD], rax
+    mov rdi, r12
+    call tya_solid_base
+    mov [rbp - ISC_SNEW], rax
+    cmp rax, [rbp - ISC_SOLD]
+    je .isc_compat_ok
+
+    mov rdi, [rbp - ISC_SOLD]
+    mov rsi, rax
+    test qword [rdi + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jz .isc_diff_err
+    test qword [rsi + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jz .isc_diff_err
+    mov rcx, [rdi + PyTypeObject.tp_base]
+    cmp rcx, [rsi + PyTypeObject.tp_base]
+    jne .isc_diff_err
+    call isc_count_slots        ; count & verify all of s_old's slots are in s_new
+    test rax, rax
+    js .isc_diff_err
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - ISC_SNEW]
+    xor esi, esi
+    call isc_count_slots        ; count s_new's slots
+    add rsp, 8
+    pop rcx
+    cmp rax, rcx
+    jne .isc_diff_err
+
+.isc_compat_ok:
+    ; Audit object.__setattr__(self, '__class__', new_cls)
+    extern audit_emit_cstr3
+    CSTRING rdi, "object.__setattr__"
+    mov rsi, [rbp - ISC_OBJ]
+    mov rdx, [rbp - ISC_NAME]
+    mov rcx, r12
+    call audit_emit_cstr3
+    ERR_M1 .isc_fail
+
+    ; Atomically swap ob_type with weakref-flag propagation and RCU quiesce.
+    mov rbx, [rbp - ISC_OBJ]
+    mov rax, [rbx + PyObject.ob_type]
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_WEAKREF
+    jz .isc_no_wr_pre
+    lock or qword [r12 + PyTypeObject.tp_flags], TYPE_FLAG_WEAKREF
+.isc_no_wr_pre:
+    mov rdi, r12
+    call obj_incref
+    OBJ_LOCK rbx
+    mov rdi, r12
+    xchg [rbx + PyObject.ob_type], rdi
+    OBJ_UNLOCK rbx
+    test qword [rdi + PyTypeObject.tp_flags], TYPE_FLAG_WEAKREF
+    jz .isc_no_wr_post
+    lock or qword [r12 + PyTypeObject.tp_flags], TYPE_FLAG_WEAKREF
+.isc_no_wr_post:
+    cmp byte [rel rt_threaded], 0
+    je .isc_decref_old
+    push rdi
+    push rdi
+    extern ic_read_quiesce
+    call ic_read_quiesce
+    pop rdi
+    pop rax
+.isc_decref_old:
+    call obj_decref
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.isc_del_err:
+    SET_EXC exc_TypeError_type, "can't delete __class__ attribute"
+    jmp .isc_fail
+.isc_type_err:
+    SET_EXC exc_TypeError_type, "__class__ must be set to a class"
+    jmp .isc_fail
+.isc_layout_err:
+    SET_EXC exc_TypeError_type, "__class__ assignment only supported for mutable types or ModuleType subclasses"
+    jmp .isc_fail
+.isc_diff_err:
+    SET_EXC exc_TypeError_type, "__class__ assignment: object layout differs"
+.isc_fail:
+    mov rax, -1
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC instance_set_class
+
+;; ============================================================================
+;; object_collect_slotnames(rdi = instance) -> rax = dict / 0 / -1, edx = handled
+;;
+;; Checks cls->tp_dict["__slotnames__"] (matching CPython's _PyType_GetSlotNames
+;; fast path).  Returns:
+;;   edx = 0, rax = 0   -> no __slotnames__ on cls (caller should fall back)
+;;   edx = 1, rax = 0   -> __slotnames__ is None or yielded no attributes
+;;   edx = 1, rax = ptr -> owned dict of {name: getattr(self, name)}
+;;   rax = -1           -> error pending (TypeError, RuntimeError, or from getattr)
+;; Fails: -1
+;; ============================================================================
+OCSN_SELF  equ 8
+OCSN_LIST  equ 16
+OCSN_DICT  equ 24
+OCSN_SIZE  equ 32
+OCSN_IDX   equ 40
+OCSN_NAME  equ 48
+OCSN_FRAME equ 64               ; + 2 pushes = 80, 16-aligned
+global object_collect_slotnames
+DEF_FUNC object_collect_slotnames, OCSN_FRAME
+    push rbx
+    push r12
+    mov [rbp - OCSN_SELF], rdi
+    mov qword [rbp - OCSN_DICT], 0
+    mov rax, [rdi + PyObject.ob_type]
+    mov rdi, [rax + PyTypeObject.tp_dict]
+    test rdi, rdi
+    jz .ocsn_not_handled
+
+    CSTRING rdi, "__slotnames__"
+    extern str_intern_cstr
+    call str_intern_cstr
+    test rax, rax
+    jz .ocsn_err
+    mov rbx, rax
+    mov rax, [rbp - OCSN_SELF]
+    mov rax, [rax + PyObject.ob_type]
+    mov rdi, [rax + PyTypeObject.tp_dict]
+    mov rsi, rbx
+    call dict_get_mro           ; owned Value, or 0
+    push rax
+    sub rsp, 8
+    mov rdi, rbx
+    call obj_decref
+    add rsp, 8
+    pop rax
+    test rax, rax
+    jz .ocsn_not_handled
+
+    ; None -> explicitly no slots
+    extern none_singleton
+    lea rcx, [rel none_singleton]
+    cmp rax, rcx
+    je .ocsn_none
+
+    ; Must be a list (or list subclass)
+    mov [rbp - OCSN_LIST], rax
+    V_TEST_PTR rax, rcx
+    ja .ocsn_bad_type
+    mov rcx, [rax + PyObject.ob_type]
+    extern list_type
+    lea rdx, [rel list_type]
+    cmp rcx, rdx
+    je .ocsn_is_list
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_LIST_SUBCLASS
+    jz .ocsn_bad_type
+
+.ocsn_is_list:
+    mov rax, [rbp - OCSN_LIST]
+    mov rcx, [rax + PyListObject.ob_size]
+    mov [rbp - OCSN_SIZE], rcx
+    mov qword [rbp - OCSN_IDX], 0
+    test rcx, rcx
+    jz .ocsn_done
+
+.ocsn_loop:
+    mov rcx, [rbp - OCSN_IDX]
+    cmp rcx, [rbp - OCSN_SIZE]
+    jge .ocsn_done
+    inc qword [rbp - OCSN_IDX]
+
+    ; Pin item before getattr (getattr may mutate __slotnames__[:]).
+    mov rax, [rbp - OCSN_LIST]
+    mov rdx, [rax + PyListObject.ob_item]
+    mov r12, [rdx + rcx*8]
+    INCREF_V r12, r8
+    mov [rbp - OCSN_NAME], r12
+
+    mov rdi, [rbp - OCSN_SELF]
+    mov rsi, r12
+    extern obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below; attr_error_pending swallowed
+    test rax, rax
+    jz .ocsn_attr_miss
+
+    mov rbx, rax                ; owned value
+    mov rdi, [rbp - OCSN_DICT]
+    test rdi, rdi
+    jnz .ocsn_have_dict
+    call dict_new
+    test rax, rax
+    jz .ocsn_err_val
+    mov [rbp - OCSN_DICT], rax
+    mov rdi, rax
+.ocsn_have_dict:
+    mov rsi, [rbp - OCSN_NAME]
+    mov rdx, rbx
+    call dict_set               ; err: -1 checked after releasing val
+    push rax
+    sub rsp, 8
+    mov rdi, rbx
+    DECREF_V rdi, rcx
+    add rsp, 8
+    pop rax
+    test rax, rax
+    js .ocsn_err_name
+    jmp .ocsn_next
+
+.ocsn_attr_miss:
+    mov rax, [gs:ThreadState.current_exception]
+    test rax, rax
+    jz .ocsn_next
+    mov rdi, [rax + PyObject.ob_type]
+    lea rsi, [rel exc_AttributeError_type]
+    call type_is_subtype
+    test eax, eax
+    jz .ocsn_err_name
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    mov qword [gs:ThreadState.attr_error_pending], 0
+    call obj_decref
+
+.ocsn_next:
+    mov rdi, [rbp - OCSN_NAME]
+    DECREF_V rdi, rcx
+    mov rax, [rbp - OCSN_LIST]
+    mov rcx, [rax + PyListObject.ob_size]
+    cmp rcx, [rbp - OCSN_SIZE]
+    jne .ocsn_changed
+    jmp .ocsn_loop
+
+.ocsn_done:
+    mov rdi, [rbp - OCSN_LIST]
+    call obj_decref
+    mov rax, [rbp - OCSN_DICT]
+    mov edx, 1
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.ocsn_none:
+    mov rdi, rax
+    call obj_decref
+    xor eax, eax
+    mov edx, 1
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.ocsn_not_handled:
+    xor eax, eax
+    xor edx, edx
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.ocsn_changed:
+    extern exc_RuntimeError_type
+    SET_EXC exc_RuntimeError_type, "__slotnames__ changed size during iteration"
+    jmp .ocsn_err_list
+.ocsn_bad_type:
+    SET_EXC exc_TypeError_type, "__slotnames__ should be a list or None"
+    jmp .ocsn_err_list
+.ocsn_err_val:
+    mov rdi, rbx
+    DECREF_V rdi, rcx
+.ocsn_err_name:
+    mov rdi, [rbp - OCSN_NAME]
+    DECREF_V rdi, rcx
+.ocsn_err_list:
+    mov rdi, [rbp - OCSN_LIST]
+    DECREF_V rdi, rcx
+    mov rdi, [rbp - OCSN_DICT]
+    test rdi, rdi
+    jz .ocsn_err
+    call obj_decref
+.ocsn_err:
+    mov rax, -1
+    xor edx, edx
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC object_collect_slotnames
 
 section .rodata
 ig_getattr_name: db "__getattr__", 0

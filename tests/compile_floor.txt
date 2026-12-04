@@ -83,6 +83,7 @@ test_builtin_func_attrs
 test_builtin_hostile
 test_builtin_kwargs
 test_builtin_kwargs_reject
+test_builtin_mappings_await
 test_builtin_not_descriptor
 test_builtins_extra
 test_builtins
@@ -424,6 +425,7 @@ test_gc_dealloc_untrack
 test_gc_del_raises
 test_gc_finalizer_order
 test_gc_finalizer_shard_race
+test_gc_freeze_and_weakref
 test_gc_generations
 test_gc_instance_type
 test_gc_module
@@ -650,6 +652,7 @@ test_object_doc
 test_object_dunder_default
 test_object_dunder_inherit
 test_object_eq_recursion
+test_object_model_descriptors
 test_object_model_errors
 test_object_new_gate
 test_object_ordering

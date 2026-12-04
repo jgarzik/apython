@@ -13,17 +13,17 @@ answers differently from CPython and why; nothing in it is a ruling, and the
 entries that cost tests are scheduled here like any other gap.
 
 Every number below was measured against a CPython 3.12.9 built from
-`~/tmp/repo/cpython`: conformance on 2026-12-04 at `6a937367`, benchmarks on
+`~/tmp/repo/cpython`: conformance on 2026-12-04 at `6ec5bdb2`, benchmarks on
 2026-12-03 at `e0c997fb`.  They are a snapshot for ranking, not a
 ledger: re-measure at each phase gate.
 
 ## Where we are
 
 The latest matched CPython 3.12.9 run (`make conformance`) reports
-**40,540 of 42,279** passing test IDs in mission scope (**95.89%**; files
-29,498/30,995 = 95.17%, packages 11,042/11,284 = 97.86%) and **40,636 of 43,386**
-against the full measured denominator (**93.66%**; files 29,594/31,322, packages
-11,042/12,064), with **zero crashes** across all suites
+**40,682 of 42,279** passing test IDs in mission scope (**96.22%**; files
+29,626/30,995 = 95.58%, packages 11,056/11,284 = 97.98%) and **40,778 of 43,386**
+against the full measured denominator (**93.99%**; files 29,722/31,322, packages
+11,056/12,064), with **zero crashes** across all suites
 (but see the intermittent loaded-sweep fork hangs under Open defects).
 
 The unit, CPython, source, curated CPython-source and stdlib gates pass
@@ -71,7 +71,7 @@ behavioural definitions guarded by `cpython_only` into the matched run.
 Measured, by running those tests with the implementation name patched to
 `cpython`: un-skipping `test_call` exposes a segfault in `test_super_deep`
 (deep recursion overruns the C stack).  Mission conformance has crossed the
-95% target (**95.89%**); the next target is 96.5%.
+95% target (**96.22%**); the next target is 96.5%.
 
 ## The sequence
 
@@ -96,26 +96,25 @@ on what is missing, so none of this shows in the headline.
 
 ### Phase 3 -- Remaining introspection & Argument Clinic
 
-- Remaining `test_inspect` (33), `test_pydoc` (15), `test_clinic` (56), and
-  `test_funcattrs` (10) edge cases beyond builtin callable types,
-  `__text_signature__`/`__doc__`, structseq descriptors, and slot-only
-  attributes.
+- Remaining `test_inspect` (32), `test_pydoc` (15), and `test_clinic` (56)
+  edge cases beyond builtin callable types, `__text_signature__`/`__doc__`,
+  structseq descriptors, and slot-only attributes.
 
 ### Phase 4 -- Code objects, the compiler's public face, tracing
 
 - **`ast` and `compile`.** `feature_version`, AST node validation, and type
   comments (`test_ast` 38, `test_type_comments` 10); bytecode source
-  positions and expression stack-size optimization (`test_compile` 51).
+  positions and expression stack-size optimization (`test_compile` 50).
 - **Tracing.** `test_sys_settrace` (43): `JumpTestCase` (`f_lineno`
   assignment), and the 'exception' event legacy tracing reports for the
   StopIteration that `INSTRUMENTED_END_SEND` / `END_FOR` raise when an
   `async for` or a `for` exhausts a generator, which our VM does not emit.
-  Also `test_pdb` (10), `test_bdb` (4), and `test_cprofile` (10).
+  Also `test_pdb` (9), `test_bdb` (4), and `test_cprofile` (9).
 
 ### Phase 5 -- Remaining typing edge cases
 
 - Remaining `test_typing` (8), `test_type_params` (26), and `test_types` (14)
-  edge cases, plus shares of `test_dataclasses` (12) and `test_functools` (13).
+  edge cases, plus shares of `test_dataclasses` (8) and `test_functools` (9).
 
 ### Phase 6 -- The command line and start-up
 
@@ -136,11 +135,8 @@ on what is missing, so none of this shows in the headline.
   `test_grammar` (2: `method-wrapper.__call__`), `test_future_stmt` (2:
   PEP 563 AST unparsing), `test_fstring` (1: streaming 200-deep nested
   syntax error), `test_string_literals` (1: warning on syntax-error line).
-- **Object model.** A dict subclass used as `exec()` locals does not have
-  `__getitem__` consulted; exceptions and `__notes__`; `RecursionError` in
-  `isinstance` chains; remaining gaps in `test_descr` (46), `test_builtin`
-  (30), `test_class`, `test_super` (10), `test_property`, `test_weakref` (17),
-  `test_gc` (14).
+- **Object model.** Exceptions and `__notes__`; `RecursionError` in
+  `isinstance` chains.
 - **Tracebacks.** `test_traceback` 21 remaining in mission scope.
 - **Buffer protocol.** No shaped / multi-dimensional `cast` (`ndim > 1`,
   `shape`/`strides`, nested `tolist()`, tuple indexing); remaining gaps in
@@ -149,18 +145,18 @@ on what is missing, so none of this shows in the headline.
 
 ### Phase 8 -- The long tail
 
-Everything left is a module a handful of tests short.  196 suites have a
-mission gap; 151 of them are within ten tests and sum to 546.  The larger ones:
+Everything left is a module a handful of tests short.  190 suites have a
+mission gap; 151 of them are within ten tests and sum to 545.  The larger ones:
 
-`test_io` 55, `test_decimal` 34, `test_pickle` 30, `test_datetime` 30,
-`test_re` 28, `test_time` 25, `test_os` 24, `test_codecs` 21,
-`test_socket` 21, `test_code` 19, `test_unicode` 18, `test_threading` 16,
-`test_coroutines` 18, `test_asyncgen` 17, `test_memoryio` 15, `test_math` 13
+`test_io` 55, `test_decimal` 34, `test_datetime` 30, `test_re` 28,
+`test_pickle` 28, `test_time` 25, `test_os` 24, `test_codecs` 21,
+`test_socket` 20, `test_code` 19, `test_unicode` 18, `test_coroutines` 18,
+`test_asyncgen` 17, `test_threading` 16, `test_memoryio` 15, `test_math` 13
 (`gamma`, `lgamma`, n-ary `hypot` round differently), `test_long` 13,
 `test_itertools` 12, `test_posix` 11, `test_codeccallbacks` 11.
 
-And in the packages: `test_importlib` 30, `test_import` 25, `test_warnings` 19,
-`test_ctypes` 15, `test_module` 13, `test_dataclasses` 12, `test_unittest` 9.
+And in the packages: `test_import` 25, `test_importlib` 24, `test_warnings` 19,
+`test_ctypes` 16, `test_module` 11, `test_dataclasses` 8.
 
 Work these by clustering failure messages across modules rather than module
 by module: "TypeError not raised" and "AssertionError: ... != ..." span dozens

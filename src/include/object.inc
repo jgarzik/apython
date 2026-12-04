@@ -258,7 +258,8 @@ struc PyDictObject
     .dk_flags: resd 1     ; +84: DICT_FLAG_* (shared IC reader quiescence)
 endstruc
 
-DICT_FLAG_IC_SHARED equ 1 ; dict has lock-free IC readers; mutators quiesce
+DICT_FLAG_IC_SHARED     equ 1 ; dict has lock-free IC readers; mutators quiesce
+DICT_FLAG_INST_PRIVATE  equ 2 ; private instance __dict__, traversed inline by owner
 
 ; The dict is CPython's compact layout: a sparse index array over a *dense*
 ; entry array appended in insertion order.  Iteration walks the dense array,
@@ -586,7 +587,8 @@ struc PyMemberDescrObject
     ; The class it was built for, borrowed -- the type owns the dict that
     ; owns this.  Only the repr reads it: "<member 'x' of 'S' objects>".
     .md_owner:  resq 1  ; +40
-    .md_nullable: resq 1 ; unset reads as None for a T_OBJECT member
+    .md_nullable: resq 1 ; 0 = T_OBJECT_EX, 1 = nullable T_OBJECT, 2 = readonly T_DOUBLE
+    .md_doc:    resq 1  ; +56: optional C string docstring ptr, or 0
 endstruc
 
 ; Class instance object

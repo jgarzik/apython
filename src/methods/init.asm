@@ -1736,6 +1736,8 @@ DEF_FUNC methods_init
     mov rdi, rbx
     lea rsi, [rel super_dunder_new]
     call add_new_staticmethod
+    extern super_method_init
+    ADD_FN mn___init__, super_method_init
     ;; An unbound super is a descriptor: it binds itself to the instance the
     ;; class attribute was read from.  The name has to be in the dict as well
     ;; as reachable from the flag, because the stdlib asks by name --
@@ -2004,8 +2006,12 @@ DEF_FUNC methods_init
     ADD_FN mn___call__, type_dunder_call
     extern type_dunder_or
     extern type_dunder_ror
+    extern type_dunder_setattr
+    extern type_dunder_delattr
     ADD_FN_N mn___or__, type_dunder_or, 2, 2
     ADD_FN_N mn___ror__, type_dunder_ror, 2, 2
+    ADD_FN_N mn___setattr__, type_dunder_setattr, 3, 3
+    ADD_FN_N mn___delattr__, type_dunder_delattr, 2, 2
 
     lea rax, [rel type_type]
     mov [rax + PyTypeObject.tp_dict], rbx

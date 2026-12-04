@@ -121,9 +121,7 @@ DEF_FUNC code_new, CN_FRAME
     ; ap_malloc(sizeof(header) + code_len + CODE_TAIL_PAD)
     mov rdi, [rbx + CodeSpec.code_len]
     add rdi, PyCodeObject.co_code + CODE_TAIL_PAD
-    lea rsi, [rel code_type]
-    extern gc_alloc
-    call gc_alloc                           ; fatal on OOM, never returns NULL
+    call ap_malloc                          ; fatal on OOM, never returns NULL
     mov r12, rax
     mov [rbp - CN_CODE], rax
 
@@ -217,12 +215,6 @@ DEF_FUNC code_new, CN_FRAME
     xor esi, esi
     mov edx, CODE_TAIL_PAD
     call ap_memset
-
-    ; gc_track only now: it can trigger a collection, and the traverse would
-    ; walk fields that were not yet written.
-    mov rdi, r12
-    extern gc_track
-    call gc_track
 
     mov rax, r12
     pop r12
@@ -345,8 +337,7 @@ DEF_FUNC code_dealloc, 8            ; 3 pushes, so rsp is 16-aligned
 
     ; Free the code object itself
     mov rdi, rbx
-    extern gc_dealloc
-    call gc_dealloc
+    call ap_free
 
     pop r13
     pop r12
@@ -961,10 +952,10 @@ code_type:
     dq 0                ; tp_base
     dq 0                ; tp_dict
     dq 0                ; tp_mro
-    dq TYPE_FLAG_HAVE_GC ; tp_flags
+    dq TYPE_FLAG_FINAL ; tp_flags
     dq 0                ; tp_bases
-    dq code_traverse    ; tp_traverse
-    dq 0                ; tp_clear -- see code_traverse
+    dq 0                ; tp_traverse
+    dq 0                ; tp_clear
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer

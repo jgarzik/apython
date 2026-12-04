@@ -195,7 +195,7 @@ DEF_FUNC_LOCAL frameobj_new, FON_FRAME
     LOAD_NONE rax
 .fon_have_builtins:
     mov [rbx + PyFrameObject.f_builtins], rax
-    INCREF rax
+    INCREF_V rax, rcx
 
     mov rdi, rbx
     call frameobj_refresh_pos
@@ -1439,7 +1439,12 @@ DEF_FUNC frameobj_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     FRAMEOBJ_DROP f_code
     FRAMEOBJ_DROP f_globals
     FRAMEOBJ_DROP f_locals
-    FRAMEOBJ_DROP f_builtins
+    mov rdi, [rbx + PyFrameObject.f_builtins]
+    test rdi, rdi
+    jz .fod_no_blt
+    mov qword [rbx + PyFrameObject.f_builtins], 0
+    DECREF_V rdi, rcx
+.fod_no_blt:
     FRAMEOBJ_DROP f_trace
     mov rdi, rbx
     call frameobj_drop_fast
@@ -1475,7 +1480,24 @@ DEF_FUNC frameobj_getattr, FOG_FRAME
 
     FRAMEOBJ_ATTR "f_code",     f_code
     FRAMEOBJ_ATTR "f_globals",  f_globals
-    FRAMEOBJ_ATTR "f_builtins", f_builtins
+    mov rdi, [rbp - FOG_NAME]
+    lea rdi, [rdi + PyStrObject.data]
+    CSTRING rsi, "f_builtins"
+    call ap_strcmp
+    test eax, eax
+    jnz .fog_not_blt
+    mov rax, [rbp - FOG_SELF]
+    mov rax, [rax + PyFrameObject.f_builtins]
+    test rax, rax
+    jz .fog_blt_none
+    INCREF_V rax, rcx
+    leave
+    ret
+.fog_blt_none:
+    LOAD_NONE rax
+    leave
+    ret
+.fog_not_blt:
     FRAMEOBJ_ATTR "f_trace",    f_trace
 
     FRAMEOBJ_FLAG "f_trace_lines",   f_trace_lines
@@ -1748,7 +1770,7 @@ frame_object_type:
     dq 0                        ; tp_base
     dq 0                        ; tp_dict
     dq 0                        ; tp_mro
-    dq TYPE_FLAG_HAVE_GC        ; tp_flags
+    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_FINAL ; tp_flags
     dq 0                        ; tp_bases
     dq frameobj_traverse        ; tp_traverse
     dq frameobj_clear           ; tp_clear

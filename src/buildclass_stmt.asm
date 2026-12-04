@@ -427,6 +427,7 @@ BCL_OKWV  equ 72
 ; a lower number because the five pushes above occupy [rbp-16, rbp-48]: the
 ; carved space starts below them.
 BCL_ORIG  equ 96
+BCL_CELL  equ 112       ; __class__ cell returned by class body eval_frame, or 0
 ; Where rsp sits once the prologue is done: the frame word, five pushes and
 ; the 64 bytes.
 BCL_RSP   equ 8 + 40 + 64
@@ -437,6 +438,7 @@ BCL_RSP   equ 8 + 40 + 64
     mov qword [rbp - BCL_BASES], 0
     mov qword [rbp - BCL_META], 0
     mov qword [rbp - BCL_ORIG], 0
+    mov qword [rbp - BCL_CELL], 0
     mov [rbp - BCL_NPOS], rsi
     mov qword [rbp - BCL_OKWN], 0
     mov qword [rbp - BCL_OKWV], 0
@@ -616,10 +618,28 @@ BCL_RSP   equ 8 + 40 + 64
     jge .bc_meta_scan_done
     mov rdi, [r10 + r11*8]
     V_TEST_PTR rdi, rax
-    ja .bc_meta_scan_next
+    ja .bc_meta_scan_imm
     test rdi, rdi
     jz .bc_meta_scan_next
     mov rdi, [rdi + PyObject.ob_type]       ; the base's metatype
+    jmp .bc_meta_scan_have
+.bc_meta_scan_imm:
+    ; Immediate non-pointer base (e.g. `class X(C, int()): pass`): its type
+    ; (int/float) still participates in metaclass conflict checking.
+    push r8
+    push r9
+    push r10
+    push r11
+    extern value_type
+    call value_type
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    test rax, rax
+    jz .bc_meta_scan_next
+    mov rdi, rax
+.bc_meta_scan_have:
     call bc_normalize_metatype
     cmp rdi, r8
     je .bc_meta_scan_next
@@ -733,8 +753,10 @@ BCL_RSP   equ 8 + 40 + 64
     call frame_free
     jmp .bc_fail
 .bc_body_ok:
-    ; DECREF return value (usually None)
-    DECREF_V rax, rsi
+    ; Keep the class body return value (the __class__ cell when the body uses
+    ; super() / __class__, else None) so we can validate that the metaclass
+    ; populated it with the returned class object (CPython builtin___build_class__).
+    mov [rbp - BCL_CELL], rax
 
     ; Free the frame
     mov rdi, r12
@@ -820,7 +842,43 @@ BCL_RSP   equ 8 + 40 + 64
     ; increfs before type_from_parts consumes it -- so ours is not the
     ; class's, and the exit releases it with the bases.
     add rsp, 32
+    test rax, rax
+    jz .bc_out
+    ; Validate __classcell__ when the class body returned a PyCellObject.
+    mov rcx, [rbp - BCL_CELL]
+    V_TEST_PTR rcx, rdx
+    ja .bc_out
+    test rcx, rcx
+    jz .bc_out
+    extern cell_type
+    lea rdx, [rel cell_type]
+    cmp [rcx + PyObject.ob_type], rdx
+    jne .bc_out
+    mov rdx, [rcx + PyCellObject.ob_ref]
+    test rdx, rdx
+    jz .bc_cell_missing
+    cmp rdx, rax
+    jne .bc_cell_wrong
     jmp .bc_out
+
+.bc_cell_missing:
+    ; Only raise RuntimeError if the metaclass returned a type (matching
+    ; CPython's `if (PyType_Check(cls))` in builtin___build_class__): a
+    ; metaclass returning None / delaying class creation is allowed.
+    V_TEST_PTR rax, rcx
+    ja .bc_out
+    mov rcx, [rax + PyObject.ob_type]
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
+    jz .bc_out
+    mov rdi, rax
+    DECREF_V rdi, rcx
+    extern exc_RuntimeError_type
+    FAIL exc_RuntimeError_type, "__class__ not set defining class. Was __classcell__ propagated to type.__new__?", .bc_fail
+
+.bc_cell_wrong:
+    mov rdi, rax
+    DECREF_V rdi, rcx
+    FAIL exc_TypeError_type, "__class__ set to wrong class defining class", .bc_fail
 
 .bc_no_metaclass:
     ; Build the heaptype from (name, bases, namespace); the three-argument
@@ -882,6 +940,8 @@ BCL_RSP   equ 8 + 40 + 64
     jz .bc_out_orig
     call obj_decref
 .bc_out_orig:
+    mov rdi, [rbp - BCL_CELL]
+    XDECREF_V rdi, rcx
     test r15, r15
     jz .bc_out_ns
     mov rdi, r15
@@ -1046,9 +1106,7 @@ DEF_FUNC_LOCAL bc_resolve_bases, BRB_FRAME
     jge .brb_entry_done
     mov rax, [rdi + PyTupleObject.ob_item]
     mov rdi, [rax + rbx*8]
-    push rdi
-    call obj_incref
-    pop rdi
+    INCREF_V rdi, rcx
     mov rax, [rbp - BRB_OUT]
     mov rax, [rax + PyTupleObject.ob_item]
     mov rcx, [rsp]              ; the output index
@@ -1134,7 +1192,7 @@ DEF_FUNC_LOCAL bc_mro_entries, 40           ; + 1 push = 48, 16-aligned
     mov [rbp - BME_BASES], rsi
 
     V_TEST_PTR rbx, rax
-    ja .bme_no
+    ja .bme_keep                ; non-pointer immediate has no __mro_entries__: keep as-is
     test rbx, rbx
     jz .bme_no
 
@@ -1213,7 +1271,7 @@ DEF_FUNC_LOCAL bc_mro_entries, 40           ; + 1 push = 48, 16-aligned
     call tuple_new
     test rax, rax
     jz .bme_no
-    INCREF rbx
+    INCREF_V rbx, rcx
     mov rcx, [rax + PyTupleObject.ob_item]
     mov [rcx], rbx
     xor edx, edx                ; kept as written

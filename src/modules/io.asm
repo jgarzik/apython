@@ -3384,6 +3384,31 @@ DEF_FUNC_LOCAL io_make_fileio, MFI_FRAME
 
     IO_PROPERTY im_a_mode,    fileio_mode_get_fn
     IO_PROPERTY im_a_closed,  fileio_closed_get_fn
+    ; Attach FileIO.closed.__doc__ to match CPython's getset docstring.
+    lea rdi, [rel im_a_closed]
+    call str_from_cstr_heap
+    push rax
+    sub rsp, 8
+    mov rdi, rbx
+    mov rsi, rax
+    extern dict_get
+    call dict_get               ; err: key was just inserted by IO_PROPERTY
+    test rax, rax
+    jz .mfi_closed_doc_done
+    push rax
+    sub rsp, 8
+    CSTRING rdi, "True if the file is closed"
+    call str_from_cstr_heap
+    mov rcx, [rsp + 8]
+    mov [rcx + PyPropertyObject.prop_doc], rax
+    mov qword [rcx + PyPropertyObject.prop_getter_doc], 0
+    mov rdi, rcx
+    call obj_decref
+    add rsp, 16
+.mfi_closed_doc_done:
+    add rsp, 8
+    pop rdi
+    call obj_decref
     IO_PROPERTY im_a_closefd, fileio_closefd_get_fn
     IO_PROPERTY im_a_blksize, fileio_blksize_get_fn
 

@@ -56,13 +56,30 @@ _UNPICKLABLE_TYPES = frozenset(_unpicklable)
 del _unpicklable
 
 
+_MISSING = object()
+
+
+def _lookup_special(obj, name):
+    """Look up a special method on type(obj) without triggering __getattr__."""
+    cls = type(obj)
+    for base in cls.__mro__:
+        d = base.__dict__
+        if name in d:
+            attr = d[name]
+            descr_get = getattr(type(attr), "__get__", None)
+            if descr_get is not None:
+                return descr_get(attr, obj, cls)
+            return attr
+    return None
+
+
 def _reduce_newobj(obj):
     """CPython's reduce_newobj: the protocol-2-and-later reduction."""
     cls = obj.__class__
 
     args = None
     kwargs = None
-    getnewargs_ex = getattr(obj, "__getnewargs_ex__", None)
+    getnewargs_ex = _lookup_special(obj, "__getnewargs_ex__")
     if getnewargs_ex is not None:
         args, kwargs = getnewargs_ex()
         if not isinstance(args, tuple):
@@ -72,7 +89,7 @@ def _reduce_newobj(obj):
             raise TypeError("second item of the tuple returned by "
                             "__getnewargs_ex__ must be a dict")
     else:
-        getnewargs = getattr(obj, "__getnewargs__", None)
+        getnewargs = _lookup_special(obj, "__getnewargs__")
         if getnewargs is not None:
             args = getnewargs()
             if not isinstance(args, tuple):
@@ -88,7 +105,7 @@ def _reduce_newobj(obj):
         callable = copyreg.__newobj__
         newargs = (cls,)
 
-    getstate = getattr(obj, "__getstate__", None)
+    getstate = _lookup_special(obj, "__getstate__")
     state = getstate() if getstate is not None else None
 
     # A list or a dict subclass is rebuilt by appending and by assigning:
@@ -113,10 +130,14 @@ def object_reduce_ex(obj, protocol):
     if protocol is None:
         protocol = 0
     else:
-        reduce = getattr(obj, "__reduce__", None)
-        if reduce is not None:
-            cls_reduce = getattr(type(obj), "__reduce__", None)
-            if cls_reduce is not None and cls_reduce is not _OBJECT_REDUCE:
+        cls_reduce = None
+        for base in type(obj).__mro__:
+            if "__reduce__" in base.__dict__:
+                cls_reduce = base.__dict__["__reduce__"]
+                break
+        if cls_reduce is not None and cls_reduce is not _OBJECT_REDUCE:
+            reduce = _lookup_special(obj, "__reduce__")
+            if reduce is not None:
                 return reduce()
     if type(obj) in _UNPICKLABLE_TYPES:
         raise TypeError("cannot pickle '%s' object" % (type(obj).__name__,))

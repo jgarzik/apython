@@ -3005,7 +3005,16 @@ DEF_FUNC bytes_type_call, BTC_FRAME
     jmp .btc_return_bytes
 .btc_heap_dunder:
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
-    jz .btc_no_dunder
+    jnz .btc_call_dunder
+    extern proxy_type
+    lea rdi, [rel proxy_type]
+    cmp rcx, rdi
+    je .btc_call_dunder
+    extern callableproxy_type
+    lea rdi, [rel callableproxy_type]
+    cmp rcx, rdi
+    jne .btc_no_dunder
+.btc_call_dunder:
     mov [rbp - BTC_BUF], rsi            ; args, across the call
     mov [rbp - BTC_LEN], rdx            ; nargs
     mov rdi, rax

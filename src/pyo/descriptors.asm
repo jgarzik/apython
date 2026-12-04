@@ -79,11 +79,27 @@ DEF_FUNC staticmethod_construct, 8            ; 1 pushes, so rsp is 16-aligned
     INCREF_V rax, rcx
     mov rdi, [rsp]
     call gc_track
+    ; Copy wrapper metadata (__module__, __name__, __qualname__, __doc__,
+    ; __annotations__) into sm_dict on exact staticmethod() construction
+    ; (subclasses populate it via staticmethod.__init__).
+    mov rdi, [rsp]
+    lea rax, [rel staticmethod_type]
+    cmp [rdi + PyObject.ob_type], rax
+    jne .sm_ret_ok
+    mov rsi, rbx
+    extern descr_wraps_copy
+    call descr_wraps_copy
+    ERR_M1 .sm_wraps_fail
+.sm_ret_ok:
     pop rax
 
     pop rbx
     leave
     ret
+.sm_wraps_fail:
+    pop rdi
+    call obj_decref
+    jmp .sm_kw_fail
 
 .sm_error:
     mov rsi, rdx
@@ -208,11 +224,25 @@ DEF_FUNC classmethod_construct, 8            ; 1 pushes, so rsp is 16-aligned
     INCREF_V rax, rcx
     mov rdi, [rsp]
     call gc_track
+    ; Copy wrapper metadata on exact classmethod() construction
+    ; (subclasses populate it via classmethod.__init__).
+    mov rdi, [rsp]
+    lea rax, [rel classmethod_type]
+    cmp [rdi + PyObject.ob_type], rax
+    jne .cm_ret_ok
+    mov rsi, rbx
+    call descr_wraps_copy
+    ERR_M1 .cm_wraps_fail
+.cm_ret_ok:
     pop rax
 
     pop rbx
     leave
     ret
+.cm_wraps_fail:
+    pop rdi
+    call obj_decref
+    jmp .cm_kw_fail
 
 .cm_error:
     mov rsi, rdx
@@ -488,8 +518,23 @@ DEF_FUNC property_construct, PC_FRAME
     call obj_decref
     jmp .pc_doc_done
 .pc_doc_check_exc:
-    cmp qword [gs:ThreadState.current_exception], 0
-    je .pc_doc_done
+    mov rax, [gs:ThreadState.current_exception]
+    test rax, rax
+    jz .pc_doc_done
+    ; Swallow AttributeError from fget.__doc__ (e.g. a getter whose __doc__
+    ; property raises AttributeError); propagate any other exception.
+    mov rdi, [rax + PyObject.ob_type]
+    lea rsi, [rel exc_AttributeError_type]
+    extern type_is_subtype
+    call type_is_subtype
+    test eax, eax
+    jz .pc_doc_exc_prop
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    mov qword [gs:ThreadState.attr_error_pending], 0
+    call obj_decref
+    jmp .pc_doc_done
+.pc_doc_exc_prop:
     mov rdi, rbx
     call gc_track
     mov rdi, rbx
@@ -595,7 +640,10 @@ DEF_FUNC property_dunder_set_name, PSN_FRAME
     leave
     ret
 .psn_arity_err:
-    SET_EXC exc_TypeError_type, "__set_name__() takes 2 positional arguments"
+    dec rsi
+    CSTRING rdi, "__set_name__() takes 2 positional arguments but "
+    CSTRING rdx, " were given"
+    call set_type_error_counted
     xor eax, eax
     leave
     ret
@@ -891,6 +939,7 @@ DEF_FUNC member_descr_new, 8            ; 3 pushes, so rsp is 16-aligned
     mov [rax + PyMemberDescrObject.md_name], r12
     mov [rax + PyMemberDescrObject.md_owner], r13
     mov qword [rax + PyMemberDescrObject.md_nullable], 0
+    mov qword [rax + PyMemberDescrObject.md_doc], 0
 
     pop r13
     pop r12
@@ -1840,6 +1889,8 @@ DEF_FUNC member_descr_get, MDG_FRAME
     mov rdi, [rbp - MDG_SELF]
     mov rsi, [rbp - MDG_RECV]
     mov rcx, [rdi + PyMemberDescrObject.md_offset]
+    cmp qword [rdi + PyMemberDescrObject.md_nullable], 2
+    je .mdg_double
     OBJ_LOCK rsi
     SLOT_ADDR rdx, rsi, rcx
     mov rax, [rdx]
@@ -1847,6 +1898,11 @@ DEF_FUNC member_descr_get, MDG_FRAME
     jz .mdg_unlock_unset
     INCREF_V rax, rdx
     OBJ_UNLOCK rsi
+    leave
+    ret
+.mdg_double:
+    mov rax, [rsi + rcx]
+    V_FROM_F64 rax, rdx
     leave
     ret
 .mdg_unlock_unset:
@@ -1894,6 +1950,8 @@ DEF_FUNC member_descr_set, MDS_FRAME
     ERR_NULL .mds_fail
 
     mov rdi, [rbp - MDS_SELF]
+    cmp qword [rdi + PyMemberDescrObject.md_nullable], 2
+    je .mds_readonly
     mov rsi, [rbp - MDS_RECV]
     mov rcx, [rdi + PyMemberDescrObject.md_offset]
     OBJ_LOCK rsi
@@ -1917,6 +1975,12 @@ DEF_FUNC member_descr_set, MDS_FRAME
     OBJ_UNLOCK rsi
     XDECREF_V rax, rcx
     xor eax, eax
+    leave
+    ret
+
+.mds_readonly:
+    SET_EXC exc_AttributeError_type, "readonly attribute"
+    mov rax, -1
     leave
     ret
 
@@ -1972,10 +2036,18 @@ DEF_FUNC_LOCAL member_descr_getattr, MDA_FRAME
     jz .mda_qualname
 
     lea rdi, [rsi + PyStrObject.data]
+    push rsi
     CSTRING rsi, "__objclass__"
     call ap_strcmp
+    pop rsi
     test eax, eax
     jz .mda_objclass
+
+    lea rdi, [rsi + PyStrObject.data]
+    CSTRING rsi, "__doc__"
+    call ap_strcmp
+    test eax, eax
+    jz .mda_doc
 .mda_miss:
     xor eax, eax
     xor edx, edx
@@ -1991,6 +2063,20 @@ DEF_FUNC_LOCAL member_descr_getattr, MDA_FRAME
     push rax
     call obj_incref
     pop rax
+    leave
+    ret
+
+.mda_doc:
+    mov rax, [rbp - MDA_SELF]
+    mov rdi, [rax + PyMemberDescrObject.md_doc]
+    test rdi, rdi
+    jz .mda_doc_none
+    extern str_from_cstr_heap
+    call str_from_cstr_heap
+    leave
+    ret
+.mda_doc_none:
+    LOAD_NONE rax
     leave
     ret
 
@@ -2399,7 +2485,8 @@ DEF_FUNC classmethod_dunder_get, 8            ; 1 pushes, so rsp is 16-aligned
     ja .cmg_plain
     mov rdi, rbx
     mov rsi, rdx
-    call method_new
+    extern classmethod_bind
+    call classmethod_bind       ; err: 0 returned directly to caller
     pop rbx
     leave
     ret
@@ -2703,7 +2790,7 @@ member_descr_type:
     dq 0                            ; tp_base
     dq 0                            ; tp_dict
     dq 0                            ; tp_mro
-    dq 0                            ; tp_flags
+    dq TYPE_FLAG_FINAL              ; tp_flags
     dq 0                            ; tp_bases
     dq 0                        ; tp_traverse
     dq 0                        ; tp_clear
@@ -2740,7 +2827,7 @@ union_type:
     dq 0                            ; tp_base
     dq 0                            ; tp_dict
     dq 0                            ; tp_mro
-    dq 0                            ; tp_flags
+    dq TYPE_FLAG_FINAL              ; tp_flags
     dq 0                            ; tp_bases
     dq 0                            ; tp_traverse
     dq 0                            ; tp_clear
@@ -2815,7 +2902,7 @@ getset_descr_type:
     dq 0                            ; tp_base
     dq 0                            ; tp_dict
     dq 0                            ; tp_mro
-    dq 0                            ; tp_flags
+    dq TYPE_FLAG_FINAL              ; tp_flags
     dq 0                            ; tp_bases
     dq 0                            ; tp_traverse
     dq 0                            ; tp_clear
@@ -2852,7 +2939,7 @@ mappingproxy_type:
     dq 0                            ; tp_base
     dq 0                            ; tp_dict
     dq 0                            ; tp_mro
-    dq 0                            ; tp_flags
+    dq TYPE_FLAG_FINAL              ; tp_flags
     dq 0                            ; tp_bases
     dq 0                            ; tp_traverse
     dq 0                            ; tp_clear
@@ -2961,9 +3048,7 @@ DEF_FUNC classmethod_clear, 8            ; 1 pushes, so rsp is 16-aligned
     mov rbx, rdi
     mov rdi, [rbx + PyClassMethodObject.cm_callable]
     mov qword [rbx + PyClassMethodObject.cm_callable], 0
-    ; DECREF_V: the slot is a Value, and the dealloc beside this one already
-    ; knows it.  An immediate here released a number as a pointer.
-    DECREF_V rdi, rax
+    XDECREF_V rdi, rax
     mov rdi, [rbx + PyClassMethodObject.cm_dict]
     mov qword [rbx + PyClassMethodObject.cm_dict], 0
     XDECREF_V rdi, rax

@@ -62,14 +62,6 @@ An entry leaves this file in the commit that closes it.
   an allocation per call -- worth threading a (pointer, length) pair through
   the bodies if bytearray ever becomes hot.
 
-- **`gc.freeze()` moves nothing.**  CPython's permanent generation exists so
-  that a program can freeze everything alive after startup and stop the
-  collector dirtying those pages -- which matters to a forking server and to
-  nothing else.  There is no permanent generation here; `freeze()` runs a
-  full collection, `get_freeze_count()` stays at zero, and `unfreeze()` has
-  nothing to undo, which is exactly what a program calling the pair in
-  sequence would see either way.
-
 ## `pwd` and `grp` read the files, where CPython's go through NSS
 
 CPython's are C modules over `getpwnam(3)` and `getgrnam(3)`, which consult

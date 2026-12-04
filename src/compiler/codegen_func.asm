@@ -149,12 +149,30 @@ DEF_FUNC cg_nameop, CN2_FRAME
     jmp .emit
 
 .deref:
+    ; If the symbol is SYM_FREE, look up its slot in the freevars tail so a
+    ; class body referencing an enclosing __class__ gets the free slot rather
+    ; than its own synthetic __class__ cell slot.
+    mov rdi, rbx
+    mov rsi, [rbp - CN2_SCOPE]
+    mov rdx, [rbp - CN2_NAME]
+    call sym_scope_of
+    cmp eax, SYM_FREE
+    jne .deref_lp_cell
+    mov rdi, rbx
+    mov rsi, [rbp - CN2_SCOPE]
+    mov rdx, [rbp - CN2_NAME]
+    extern sym_lp_free_index
+    call sym_lp_free_index
+    cmp eax, -1
+    jne .deref_have_slot
+.deref_lp_cell:
     mov rdi, rbx
     mov rsi, [rbp - CN2_SCOPE]
     mov rdx, [rbp - CN2_NAME]
     call sym_lp_index
     cmp eax, -1
     je .missing
+.deref_have_slot:
     mov [rbp - CN2_SLOT], rax
     cmp qword [rbp - CN2_CTX], CTX_LOAD
     jne .deref_not_load
@@ -3046,17 +3064,16 @@ DEF_FUNC cg_classcell_epilogue, CE3_FRAME
     mov [rbp - CE3_LINE], rcx
 
     mov rdi, rbx
+    mov rsi, [rbp - CE3_SCOPE]
+    call sym_at
+    test dword [rax + Scope.flags], SCF_NEEDS_CLASS_CLOSURE
+    jz .none
+    mov rdi, rbx
     lea rsi, [rel cg_class_dunder]
     call comp_intern_cstr
     test rax, rax
     jz .none
     mov r13, rax
-    mov rdi, rbx
-    mov rsi, [rbp - CE3_SCOPE]
-    mov rdx, r13
-    call sym_scope_of
-    cmp eax, SYM_CELL
-    jne .none
 
     mov rdi, rbx
     mov rsi, [rbp - CE3_SCOPE]

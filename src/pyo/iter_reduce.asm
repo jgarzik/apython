@@ -73,6 +73,42 @@ IIB_DICT  equ 8
 IIB_NAME  equ 16
 IIB_FRAME equ 16            ; 0 pushes, 16-aligned
 DEF_FUNC ir_iter_builtin, IIB_FRAME
+    ; Check if the current frame runs with a custom builtins mapping
+    ; (e.g. exec/eval with a restricted __builtins__).
+    mov rax, [gs:ThreadState.eval_saved_r12]
+    test rax, rax
+    jz .iib_default
+    mov rdi, [rax + PyFrame.builtins]
+    test rdi, rdi
+    jz .iib_default
+    cmp rdi, [rel builtins_dict_global]
+    je .iib_default
+    mov [rbp - IIB_DICT], rdi
+    CSTRING rdi, "iter"
+    call str_from_cstr_heap
+    mov [rbp - IIB_NAME], rax
+    mov rdi, [rbp - IIB_DICT]
+    mov rsi, rax
+    extern ns_mapping_get
+    call ns_mapping_get         ; err: 0 checked below
+    mov [rbp - IIB_DICT], rax
+    mov rdi, [rbp - IIB_NAME]
+    call obj_decref
+    mov rax, [rbp - IIB_DICT]
+    test rax, rax
+    jnz .iib_custom_found
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .iib_none
+    extern exc_AttributeError_type
+    SET_EXC exc_AttributeError_type, "iter"
+    jmp .iib_none
+.iib_custom_found:
+    ; Drop ns_mapping_get's extra ref; the builtins mapping owns the entry.
+    mov rdi, rax
+    DECREF_V rdi, rcx
+    mov rax, [rbp - IIB_DICT]
+    jmp .iib_done
+.iib_default:
     mov rax, [rel ir_iter_cached]
     test rax, rax
     jnz .iib_done

@@ -1133,13 +1133,25 @@ DEF_FUNC type_call
     lea rax, [rel type_type]
     cmp rdi, rax
     jne .not_type_self
-    cmp edx, 3
-    jge .type_three_arg         ; the extra arguments are class keywords
-    cmp edx, 1
+    ; Count positional arguments separately from keyword arguments so
+    ; type('A', (), {}, ()) is rejected and type(1, x=2) refuses keywords.
+    mov rcx, rdx
+    mov rax, [gs:ThreadState.kw_names_pending]
+    test rax, rax
+    jz .type_pos_counted
+    sub rcx, [rax + PyTupleObject.ob_size]
+.type_pos_counted:
+    cmp rcx, 3
+    je .type_three_arg          ; extra arguments are class keywords
+    cmp rcx, 1
+    jne .type_bad_argc
+    cmp rdx, 1
     je .type_one_arg
-    ; type() and type(a, b) are neither form.  Falling through to tp_new
-    ; reported it as `type.__new__() takes at least 3 arguments`, which
-    ; names a method the caller did not write.
+    SET_EXC exc_TypeError_type, "type() takes no keyword arguments"
+    leave
+    ret
+.type_bad_argc:
+    ; type(), type(a, b), type(a, b, c, d) are none of the accepted forms.
     SET_EXC exc_TypeError_type, "type() takes 1 or 3 arguments"
     leave
     ret
@@ -1215,9 +1227,8 @@ DEF_FUNC type_call
     V_TEST_PTR rdi, rax
     ja .type_three_bad_name
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
-    jne .type_three_bad_name
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jz .type_three_bad_name
 
     ; bases: the tuple goes through as it is; an empty one means object.
     mov rsi, [rbx + 8]
@@ -1250,9 +1261,8 @@ DEF_FUNC type_call
     V_TEST_PTR rdx, rax
     ja .type_three_bad_ns
     mov rax, [rdx + PyObject.ob_type]
-    lea rcx, [rel dict_type]
-    cmp rax, rcx
-    jne .type_three_bad_ns
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_DICT_SUBCLASS
+    jz .type_three_bad_ns
 
     ; The rest is type.__new__'s as well: the class keywords, which follow
     ; the three in the array, and the call of type_from_parts.  A class is a
@@ -1531,7 +1541,37 @@ DEF_FUNC type_call
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel staticmethod_type]
     cmp rcx, rdx
+    je .tc_new_staticmethod
+    extern classmethod_type
+    lea rdx, [rel classmethod_type]
+    cmp rcx, rdx
     jne .tc_new_unwrapped
+    ; Bind classmethod to cls (rbx) so `@classmethod def __new__(*args)`
+    ; receives (cls, cls, *args).
+    mov rdi, [rax + PyClassMethodObject.cm_callable]
+    V_TEST_PTR rdi, r8
+    ja .tc_new_cm_imm
+    test rdi, rdi
+    jz .tc_new_cm_imm
+    push rax
+    sub rsp, 8
+    mov rsi, rbx
+    extern method_new
+    call method_new
+    mov rcx, rax
+    add rsp, 8
+    pop rdi
+    push rcx
+    sub rsp, 8
+    call obj_decref
+    add rsp, 8
+    pop rax
+    jmp .tc_new_unwrapped
+.tc_new_cm_imm:
+    mov rdi, rax
+    call obj_decref
+    jmp .tc_new_not_ptr
+.tc_new_staticmethod:
     mov rcx, [rax + PyStaticMethodObject.sm_callable]
     INCREF_V rcx, r8
     push rcx
@@ -2414,12 +2454,19 @@ DEF_FUNC instance_traverse
 
     mov rbx, rdi
 
-    ; Visit the instance dict, wherever this family keeps it
-    ; No NULL test, and that is VISIT_PTR's doing rather than an omission: it
-    ; is NULL-safe.  An instance carries no dict until something puts one
-    ; there, so this is the ordinary case and not a rare one.  Swapping this
-    ; for VISIT_V would break it silently.
+    ; Visit the instance dict, wherever this family keeps it.
+    ; A private (unmaterialized) instance dict is not GC-tracked separately:
+    ; traverse its entries inline on behalf of the owning instance (matching
+    ; CPython 3.12 inline instance values).
     LOAD_INST_DICT rdi, rbx, .no_inst_dict
+    test rdi, rdi
+    jz .no_inst_dict
+    test dword [rdi + PyDictObject.dk_flags], DICT_FLAG_INST_PRIVATE
+    jz .it_visit_dict_obj
+    extern dict_traverse
+    call dict_traverse
+    jmp .no_inst_dict
+.it_visit_dict_obj:
     VISIT_PTR rdi
 .no_inst_dict:
 

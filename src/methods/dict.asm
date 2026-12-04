@@ -358,7 +358,9 @@ DEF_FUNC dict_method_update, DU_FRAME
     ja .du_from_pairs               ; an immediate is not a mapping; let the
                                     ; iterator protocol produce the TypeError
     mov rax, [r12 + PyObject.ob_type]
-    REQUIRE_DICT_TYPE rax, rcx, .du_from_pairs
+    lea rcx, [rel dict_type]
+    cmp rax, rcx
+    jne .du_from_pairs
 
     ; ---- other is a dict: walk its DENSE array ----------------------------
     ; Room for the whole of it first, so a hundred-key update does not
@@ -1163,7 +1165,7 @@ DEF_FUNC dict_method_popitem
     mov [gs:ThreadState.ts_dict_ver], rax
     mov [rbx + PyDictObject.dk_version], rax
     OBJ_UNLOCK rbx
-    cmp dword [rbx + PyDictObject.dk_flags], 0
+    test dword [rbx + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
     je .dpopitem_no_quiesce
     extern ic_read_quiesce
     call ic_read_quiesce

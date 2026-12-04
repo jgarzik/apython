@@ -335,62 +335,146 @@ END_FUNC mg_dir_name
 ;; ============================================================================
 MDD_HOOK  equ 8              ; the module's own __dir__, owned across the call
 MDD_RES   equ 16             ; its result, parked across the release
-MDD_FRAME equ 24             ; + 1 push = 40; DEF_FUNC's push rbp makes it 16-aligned
+MDD_DICT  equ 24             ; self.__dict__ (owned)
+MDD_IDX   equ 32             ; entry scan index
+MDD_LIST  equ 40             ; result list
+MDD_FRAME equ 48             ; + 2 pushes = 64, 16-aligned
 DEF_FUNC_LOCAL module_dunder_dir, MDD_FRAME
     push rbx
+    push r12
     mov rbx, [rdi]              ; args[0] = self
 
-    ; Not a module -- a SimpleNamespace shares this file but not this dict --
-    ; so fall through to the ordinary answer rather than reading mod_dict off
-    ; whatever it is.
     V_TEST_PTR rbx, rax
     ja .mdd_default
-    mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel module_type]
-    cmp rax, rcx
-    jne .mdd_default
-
-    mov rdi, [rbx + PyModuleObject.mod_dict]
-    test rdi, rdi
+    mov rdi, [rbx + PyObject.ob_type]
+    lea rsi, [rel module_type]
+    call type_is_subtype
+    test eax, eax
     jz .mdd_default
+
+    ; CPython module___dir___impl: look up self.__dict__ via attribute access
+    ; (so a ModuleType subclass overriding __dict__ with a property is honored)
+    ; and require it to be a dict (or dict subclass).
+    CSTRING rdi, "__dict__"
+    extern str_intern_cstr
+    call str_intern_cstr
+    test rax, rax
+    jz .mdd_fail
+    mov r12, rax
+    mov rdi, rbx
+    mov rsi, r12
+    extern obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below
+    push rax
+    sub rsp, 8
+    mov rdi, r12
+    call obj_decref
+    add rsp, 8
+    pop rax
+    test rax, rax
+    jz .mdd_no_dict
+    mov [rbp - MDD_DICT], rax
+
+    V_TEST_PTR rax, rcx
+    ja .mdd_not_dict
+    mov rcx, [rax + PyObject.ob_type]
+    extern dict_type
+    lea rdx, [rel dict_type]
+    cmp rcx, rdx
+    je .mdd_dict_ok
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_DICT_SUBCLASS
+    jz .mdd_not_dict
+
+.mdd_dict_ok:
     call mg_dir_name
     test rax, rax
-    jz .mdd_default
-    mov rdi, [rbx + PyModuleObject.mod_dict]
+    jz .mdd_keys
+    mov rdi, [rbp - MDD_DICT]
     mov rsi, rax
-    call dict_get               ; a Value; 0 is the miss, and it never raises
-    ERR_PENDING .mdd_fail
+    call dict_get
+    ERR_PENDING .mdd_fail_dict
     test rax, rax
-    jz .mdd_default
+    jz .mdd_keys
 
-    ; The module's own __dir__, called with no arguments.  obj_call_n refuses a
-    ; non-callable with a TypeError, which is what CPython answers too.
-    ;
-    ; dict_get already returned an owned reference; hold it across the call.
+    ; The module's own __dir__, called with no arguments.
     mov [rbp - MDD_HOOK], rax
     mov rdi, rax
     xor esi, esi
     xor edx, edx
-    call obj_call_n             ; err: 0 goes to the caller as it stands
-    ; Release it before returning.  The result -- or the 0 that says the hook
-    ; raised -- goes to a frame slot across the DECREF, because obj_dealloc
-    ; clobbers every caller-saved register, rax included.
+    call obj_call_n             ; err: 0 returned after decrefs
     mov [rbp - MDD_RES], rax
     mov rdi, [rbp - MDD_HOOK]
     DECREF_V rdi, rcx
+    mov rdi, [rbp - MDD_DICT]
+    call obj_decref
     mov rax, [rbp - MDD_RES]
+    pop r12
     pop rbx
     leave
     ret
 
-.mdd_default:
-    mov rdi, rbx
-    call dir_default          ; err: its 0 is this method's own answer
+.mdd_keys:
+    ; Return list(d.keys()) directly (not dir_default, which includes class attrs).
+    xor edi, edi
+    extern list_new
+    call list_new
+    test rax, rax
+    jz .mdd_fail_dict
+    mov [rbp - MDD_LIST], rax
+    mov qword [rbp - MDD_IDX], 0
+.mdd_key_loop:
+    mov r12, [rbp - MDD_DICT]
+    mov rcx, [rbp - MDD_IDX]
+    cmp rcx, [r12 + PyDictObject.dk_nentries]
+    jge .mdd_key_done
+    inc qword [rbp - MDD_IDX]
+    mov rax, [r12 + PyDictObject.entries]
+    imul rdx, rcx, DICT_ENTRY_SIZE
+    mov rsi, [rax + rdx + DictEntry.key]
+    test rsi, rsi
+    jz .mdd_key_loop
+    mov rdi, [rbp - MDD_LIST]
+    extern list_append
+    call list_append
+    ERR_M1 .mdd_fail_list
+    jmp .mdd_key_loop
+.mdd_key_done:
+    mov rdi, [rbp - MDD_DICT]
+    call obj_decref
+    mov rax, [rbp - MDD_LIST]
+    pop r12
     pop rbx
     leave
     ret
-.mdd_fail:                      ; the module's dict could not be searched
+
+.mdd_no_dict:
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .mdd_fail
+    jmp .mdd_not_dict_err
+.mdd_not_dict:
+    mov rdi, [rbp - MDD_DICT]
+    DECREF_V rdi, rcx
+.mdd_not_dict_err:
+    SET_EXC exc_TypeError_type, "module.__dict__ is not a dictionary"
+    jmp .mdd_fail
+.mdd_fail_list:
+    mov rdi, [rbp - MDD_LIST]
+    call obj_decref
+.mdd_fail_dict:
+    mov rdi, [rbp - MDD_DICT]
+    call obj_decref
+    jmp .mdd_fail
+
+.mdd_default:
+    mov rdi, rbx
+    call dir_default          ; err: its 0 is this method's own answer
+    pop r12
+    pop rbx
+    leave
+    ret
+.mdd_fail:
     xor eax, eax
+    pop r12
     pop rbx
     leave
     ret
@@ -632,12 +716,50 @@ DEF_FUNC module_setattr
     ; not an error anything notices -- it propagates until something
     ; dereferences it.
     mov rax, rdi                ; self
+    ; __dict__ is read-only; __class__ supports assignment to ModuleType subclasses.
+    push rax
+    push rsi
+    push rdx
+    sub rsp, 8
+    lea rdi, [rsi + PyStrObject.data]
+    CSTRING rsi, "__dict__"
+    call ap_strcmp
+    test eax, eax
+    jz .ms_dict_readonly_pop
+    mov rax, [rsp + 16]         ; saved rsi (name)
+    lea rdi, [rax + PyStrObject.data]
+    CSTRING rsi, "__class__"
+    call ap_strcmp
+    add rsp, 8
+    pop rdx
+    pop rsi
+    pop rdi
+    test eax, eax
+    jnz .ms_normal_attr
+    extern instance_set_class
+    call instance_set_class     ; err: status returned directly
+    leave
+    ret
+.ms_normal_attr:
+    mov rax, rdi
     test rdx, rdx
     jz .ms_delete
     mov rdi, [rax + PyModuleObject.mod_dict]
     ; rsi = name_str and rdx = value are both already Values
     call dict_set       ; err: returned to the caller as is
     leave                       ; rax is dict_set's own 0 or -1
+    ret
+
+.ms_dict_readonly_pop:
+    add rsp, 8
+    pop rdx
+    pop rsi
+    pop rdi
+.ms_dict_readonly:
+    extern exc_AttributeError_type
+    SET_EXC exc_AttributeError_type, "readonly attribute"
+    mov rax, -1
+    leave
     ret
 
 .ms_delete:

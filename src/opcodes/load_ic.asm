@@ -72,6 +72,10 @@ DEF_FUNC_BARE op_load_global_module
     jne .lgm_mt
 %endif
     mov rdi, [r12 + PyFrame.globals]
+    extern dict_type
+    lea rsi, [rel dict_type]
+    cmp [rdi + PyObject.ob_type], rsi
+    jne .lgm_deopt
     movzx eax, word [rbx + 2]  ; CACHE[1] = index
     cmp rax, [rdi + PyDictObject.dk_nentries]
     jae .lgm_deopt
@@ -103,7 +107,10 @@ DEF_FUNC_BARE op_load_global_module
 .lgm_mt:
     IC_READ_LOCK_VM
     mov rdi, [r12 + PyFrame.globals]
-    cmp dword [rdi + PyDictObject.dk_flags], 0
+    lea rsi, [rel dict_type]
+    cmp [rdi + PyObject.ob_type], rsi
+    jne .lgm_mt_deopt
+    test dword [rdi + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
     je .lgm_mt_deopt
     movzx eax, word [rbx + 2]
     cmp rax, [rdi + PyDictObject.dk_nentries]
@@ -167,6 +174,9 @@ DEF_FUNC_BARE op_load_global_builtin
 %endif
     ; Guard 1: nothing has been written to the globals dict
     mov rdi, [r12 + PyFrame.globals]
+    lea rsi, [rel dict_type]
+    cmp [rdi + PyObject.ob_type], rsi
+    jne .lgb_deopt
     mov rax, [rdi + PyDictObject.dk_version]
     cmp eax, dword [rbx + 4]
     jne .lgb_deopt
@@ -177,6 +187,10 @@ DEF_FUNC_BARE op_load_global_builtin
 
     ; Guard 2: the builtins entry at the cached index is this name's
     mov rdi, [r12 + PyFrame.builtins]
+    V_TEST_PTR rdi, rax
+    ja .lgb_deopt
+    cmp [rdi + PyObject.ob_type], rsi
+    jne .lgb_deopt
     movzx eax, word [rbx + 2]  ; CACHE[1] = index
     cmp rax, [rdi + PyDictObject.dk_nentries]
     jae .lgb_deopt
@@ -209,6 +223,9 @@ DEF_FUNC_BARE op_load_global_builtin
     ; builtins->entries cannot tear or be freed during concurrent updates.
     IC_READ_LOCK_VM
     mov rdi, [r12 + PyFrame.globals]
+    lea rsi, [rel dict_type]
+    cmp [rdi + PyObject.ob_type], rsi
+    jne .lgb_mt_deopt
     mov rax, [rdi + PyDictObject.dk_version]
     cmp eax, dword [rbx + 4]
     jne .lgb_mt_deopt
@@ -218,7 +235,11 @@ DEF_FUNC_BARE op_load_global_builtin
     jne .lgb_mt_deopt
 
     mov rdi, [r12 + PyFrame.builtins]
-    cmp dword [rdi + PyDictObject.dk_flags], 0
+    V_TEST_PTR rdi, rax
+    ja .lgb_mt_deopt
+    cmp [rdi + PyObject.ob_type], rsi
+    jne .lgb_mt_deopt
+    test dword [rdi + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
     je .lgb_mt_deopt
     movzx eax, word [rbx + 2]
     cmp rax, [rdi + PyDictObject.dk_nentries]
@@ -1108,6 +1129,8 @@ DEF_FUNC_BARE op_store_attr_instance_value
     ; tracks the dict, so the site is back on the fast path next time.
     cmp qword [rsi - GC_HEAD_SIZE + PyGC_Head.gc_next], 0
     jne .sai_tracked
+    test dword [rsi + PyDictObject.dk_flags], DICT_FLAG_INST_PRIVATE
+    jnz .sai_tracked
     mov rax, [r13 - 16]
     V_TEST_PTR rax, r9              ; r9, not rcx: this branch can deopt, and
                                     ; the deopt hands ecx to op_store_attr
@@ -1167,6 +1190,8 @@ DEF_FUNC_BARE op_store_attr_instance_value
 
     cmp qword [rsi - GC_HEAD_SIZE + PyGC_Head.gc_next], 0
     jne .sai_mt_tracked
+    test dword [rsi + PyDictObject.dk_flags], DICT_FLAG_INST_PRIVATE
+    jnz .sai_mt_tracked
     mov rax, [r13 - 16]
     V_TEST_PTR rax, r9
     jbe .sai_mt_unlock_both_deopt
@@ -1179,7 +1204,7 @@ DEF_FUNC_BARE op_store_attr_instance_value
     OBJ_UNLOCK rdi
 
     sub r13, 16
-    test r10d, r10d
+    test r10d, DICT_FLAG_IC_SHARED
     jnz .sai_mt_quiesce
 .sai_mt_decref:
     mov r14, rdi

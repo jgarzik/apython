@@ -115,6 +115,11 @@ DEF_FUNC staticmethod_method_init
     mov [rbx + PyStaticMethodObject.sm_callable], r12
     INCREF_V r12, rax
     XDECREF_V rdi, rax
+    mov rdi, rbx
+    mov rsi, r12
+    extern descr_wraps_copy
+    call descr_wraps_copy
+    ERR_M1 .smi_fail
     RET_NONE
     pop r12
     pop rbx
@@ -122,6 +127,8 @@ DEF_FUNC staticmethod_method_init
     ret
 .smi_bad:
     SET_EXC exc_TypeError_type, "staticmethod expected 1 argument"
+.smi_fail:
+    xor eax, eax
     pop r12
     pop rbx
     leave
@@ -145,6 +152,10 @@ DEF_FUNC classmethod_method_init
     mov [rbx + PyClassMethodObject.cm_callable], r12
     INCREF_V r12, rax
     XDECREF_V rdi, rax
+    mov rdi, rbx
+    mov rsi, r12
+    call descr_wraps_copy
+    ERR_M1 .cmi_fail
     RET_NONE
     pop r12
     pop rbx
@@ -152,6 +163,8 @@ DEF_FUNC classmethod_method_init
     ret
 .cmi_bad:
     SET_EXC exc_TypeError_type, "classmethod expected 1 argument"
+.cmi_fail:
+    xor eax, eax
     pop r12
     pop rbx
     leave

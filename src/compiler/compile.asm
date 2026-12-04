@@ -1146,6 +1146,29 @@ DEF_FUNC compile_source_ex, CS_FRAME
     extern ast_fold
     call ast_fold
 
+    ; Top-level await (PyCF_ALLOW_TOP_LEVEL_AWAIT): mark the module code object
+    ; as CO_COROUTINE and emit RETURN_GENERATOR + POP_TOP before RESUME.
+    mov rdi, rbx
+    mov esi, [rbx + Comp.cur_scope]
+    extern sym_at
+    call sym_at
+    test dword [rax + Scope.flags], SCF_COROUTINE
+    jz .cs_not_coro
+    or dword [r12 + CompUnit.flags], CO_COROUTINE
+    mov rdi, r12
+    mov esi, OP_RETURN_GENERATOR
+    xor edx, edx
+    xor ecx, ecx
+    call cg_emit
+    or byte [rax + Instr.flags], IF_NOLINE
+    mov rdi, r12
+    mov esi, OP_POP_TOP
+    xor edx, edx
+    xor ecx, ecx
+    call cg_emit
+    or byte [rax + Instr.flags], IF_NOLINE
+.cs_not_coro:
+
     ; RESUME must be the first instruction of every code object: the frame
     ; setup, the eval breaker and the tracing hook all key off it.  A module's
     ; carries line ZERO, which is what CPython gives it -- co_lines() on
@@ -2347,17 +2370,26 @@ DEF_FUNC ev_inject_builtins, 16 ; + 2 pushes = 32
     call obj_decref
     mov rax, rbx
 
-    ; The frame's builtins slot has to be a dict; anything else falls back to
-    ; the interpreter's own.  It holds whatever the caller put there, which
-    ; may be an immediate -- reading ob_type off one dereferences the number.
+    ; Match CPython's _PyEval_BuiltinsFromGlobals: if __builtins__ is a module,
+    ; extract its mod_dict; otherwise pass whatever object the caller provided
+    ; straight through (dict subclass, MappingProxyType, or even a non-mapping).
     test rax, rax
     jz .fallback
     V_TEST_PTR rax, rdx
-    ja .fallback
-    mov rdx, [rax + PyObject.ob_type]
-    lea rcx, [rel dict_type]
-    cmp rdx, rcx
-    je .done
+    ja .done
+    mov rbx, rax
+    mov rdi, [rax + PyObject.ob_type]
+    extern module_type
+    lea rsi, [rel module_type]
+    call type_is_subtype
+    test eax, eax
+    jz .keep_as_is
+    mov rax, [rbx + PyModuleObject.mod_dict]
+    test rax, rax
+    jnz .done
+.keep_as_is:
+    mov rax, rbx
+    jmp .done
 .fallback:
     mov rax, [rel builtins_dict_global]
 .done:
@@ -2436,8 +2468,13 @@ DEF_FUNC ev_run_code, RC_FRAME
     call eval_frame
     mov [rbp - RC_RET], rax
 
+    ; If RETURN_GENERATOR suspended this frame (e.g. top-level await), the
+    ; coroutine now owns the frame; do not free it here.
+    cmp qword [rbx + PyFrame.instr_ptr], 0
+    jne .rc_skip_free
     mov rdi, rbx
     call frame_free
+.rc_skip_free:
 
     mov rdi, [rbp - RC_FUNC]
     test rdi, rdi
@@ -2489,11 +2526,14 @@ END_FUNC comp_note_caller_future
 DEF_FUNC_BARE comp_take_future
     mov rax, [gs:ThreadState.comp_inherit_future]
     mov qword [gs:ThreadState.comp_inherit_future], 0
+    mov ecx, eax
     mov edx, eax
     and eax, CO_FUTURE_ANNOTATIONS
     and edx, CO_FUTURE_BARRY_AS_BDFL
+    and ecx, PYCF_ALLOW_TOP_LEVEL_AWAIT
     mov [rdi + Comp.future_anno], eax
     mov [rdi + Comp.future_barry], edx
+    mov [rdi + Comp.allow_top_level_await], ecx
     ret
 END_FUNC comp_take_future
 
@@ -2709,6 +2749,7 @@ co_ast_mod:  db "_ast", 0
 co_ast_attr: db "_from_raw", 0
 PYCF_ONLY_AST equ 0x400
 PYCF_TYPE_COMMENTS equ 0x1000
+PYCF_ALLOW_TOP_LEVEL_AWAIT equ 0x2000
 section .text
 
 ;; ============================================================================
@@ -2954,11 +2995,13 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     jb .co_kw_name
     jmp .co_kw_next                     ; not compile()'s: ignored
 .co_kw_match:
+    mov rcx, [rbp - CO_KWJ]
+    cmp qword [rbp - CO_SLOTS + rcx*8], 0
+    jne .bad_dup_arg
     mov rax, [rbp - CO_NPOS]
     add rax, [rbp - CO_KWI]
     mov rdx, [rbp - CO_ARGS]
     mov rax, [rdx + rax*8]
-    mov rcx, [rbp - CO_KWJ]
     mov [rbp - CO_SLOTS + rcx*8], rax
 .co_kw_next:
     inc qword [rbp - CO_KWI]
@@ -2981,6 +3024,9 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     jz .co_have_flags
     call obj_as_index
     ERR_M1 .propagate
+    mov rcx, ~0x1FE7610
+    test rax, rcx
+    jnz .bad_flags
     mov [rbp - CO_FLAGS], rax
 .co_have_flags:
     ; optimize (slot 5): default -1 (use interpreter's -O), or 0/1/2.
@@ -3104,7 +3150,7 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     mov qword [gs:ThreadState.comp_inherit_future], 0
 .co_future_flags:
     mov rax, [rbp - CO_FLAGS]
-    and eax, CO_FUTURE_ANNOTATIONS | CO_FUTURE_BARRY_AS_BDFL
+    and eax, CO_FUTURE_ANNOTATIONS | CO_FUTURE_BARRY_AS_BDFL | PYCF_ALLOW_TOP_LEVEL_AWAIT
     or [gs:ThreadState.comp_inherit_future], rax
     mov rax, [rbp - CO_NEWOPT]
     mov [gs:ThreadState.comp_optimize_override], rax
@@ -3243,6 +3289,10 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     FAIL exc_ValueError_type, "compile() mode must be 'exec', 'eval' or 'single'", .propagate
 .bad_optimize:
     FAIL exc_ValueError_type, "compile(): invalid optimize value", .propagate
+.bad_flags:
+    FAIL exc_ValueError_type, "compile(): unrecognised flags", .propagate
+.bad_dup_arg:
+    FAIL exc_TypeError_type, "argument for compile() given by name and position", .propagate
 END_FUNC builtin_compile_fn
 
 ;; ============================================================================

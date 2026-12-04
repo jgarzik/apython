@@ -586,34 +586,88 @@ END_FUNC slot_nb_float
 ;; NULL means NotImplemented, which is what every caller of tp_richcompare
 ;; already expects.  Installed when the class defines any of the six
 ;; comparison dunders, so dict and set key lookup -- which consult
-;; tp_richcompare -- start seeing a user class's __eq__.  A dunder that raised
-;; answers NULL as well, with its exception pending.
+;; tp_richcompare -- start seeing a user class's __eq__.
+;;
+;; Matches CPython's slot_tp_richcompare: an exception raised while binding
+;; the dunder descriptor (__get__, e.g. a raising property on __eq__) is
+;; cleared and treated as NotImplemented, while an exception raised inside
+;; the comparison method itself propagates.
 ;; Fails: 0?
 ;; ============================================================================
-DEF_FUNC slot_tp_richcompare
+STRC_BOUND equ 8
+STRC_FUNC  equ 16
+STRC_ARGS  equ 32
+STRC_FRAME equ 48           ; + 2 pushes = 64, 16-aligned
+DEF_FUNC slot_tp_richcompare, STRC_FRAME
     push rbx
     push r12
     mov rbx, rdi
     mov r12, rsi
 
     ; op -> dunder name
+    extern dunder_call_3
+    extern dunder_call_2
+    extern obj_dealloc
     extern cmp_dunder_table
     lea rax, [rel cmp_dunder_table]
     movsxd rcx, edx
-    mov rdx, [rax + rcx*8]      ; the dunder name
+    mov rsi, [rax + rcx*8]      ; the dunder name C string
 
-    ; dunder_call_2 takes `other` as a payload plus its tag, not a Value.
-    mov rdi, rbx
-    mov rsi, r12
-    extern dunder_call_3
-    extern obj_dealloc
-    extern dunder_call_2
-    call dunder_call_2          ; err: 0, absent or raised, goes to .rc_notimplemented
+    mov rdi, [rbx + PyObject.ob_type]
+    extern dunder_lookup
+    call dunder_lookup
+    test rax, rax
+    jz .rc_notimplemented
+    V_TEST_PTR rax, r9
+    ja .rc_notimpl_raw
+    IS_NONE rax, r9
+    je .rc_notimpl_raw
+
+    ; Bind descriptor (e.g. function, property, custom __get__).
+    mov rdi, rax
+    mov rsi, rbx
+    extern dunder_bind
+    call dunder_bind            ; err: edx = 2 means __get__ raised
+    cmp edx, 2
+    je .rc_clear_notimpl
+    mov [rbp - STRC_FUNC], rax
+    mov [rbp - STRC_BOUND], rdx
+
+    V_TEST_PTR rax, r9
+    ja .rc_uncallable
+    mov rcx, [rax + PyObject.ob_type]
+    mov rcx, [rcx + PyTypeObject.tp_call]
+    test rcx, rcx
+    jz .rc_uncallable
+
+    mov [rbp - STRC_ARGS], rbx
+    mov [rbp - STRC_ARGS + 8], r12
+    mov rdi, rax
+    lea rsi, [rbp - STRC_ARGS]
+    mov edx, 2
+    cmp qword [rbp - STRC_BOUND], 0
+    je .rc_do_call
+    lea rsi, [rbp - STRC_ARGS + 8]
+    mov edx, 1
+.rc_do_call:
+    push r15
+    push r15
+    mov r15, [gs:ThreadState.kw_names_pending]
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    call rcx
+    mov [gs:ThreadState.kw_names_pending], r15
+    pop r15
+    pop r15
+
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - STRC_FUNC]
+    DECREF_V rdi, rcx
+    add rsp, 8
+    pop rax
     test rax, rax
     jz .rc_notimplemented
 
-    ; A dunder answering NotImplemented is reported the same way a missing
-    ; one is: NULL, so the caller tries the reflected operand.
     extern notimpl_singleton
     lea rcx, [rel notimpl_singleton]
     cmp rax, rcx
@@ -623,6 +677,42 @@ DEF_FUNC slot_tp_richcompare
     pop rbx
     leave
     ret
+
+.rc_clear_notimpl:
+    ; Descriptor __get__ raised: clear exception and return NotImplemented.
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    mov qword [gs:ThreadState.attr_error_pending], 0
+    test rdi, rdi
+    jz .rc_notimplemented
+    call obj_decref
+    jmp .rc_notimplemented
+
+.rc_uncallable:
+    mov rdi, [rbp - STRC_FUNC]
+    extern value_type
+    call value_type
+    test rax, rax
+    jz .rc_uncallable_plain
+    mov rsi, rax
+    CSTRING rdi, `'\x01' object is not callable`
+    extern type_name_message
+    call type_name_message
+    mov rsi, rax
+    lea rdi, [rel exc_TypeError_type]
+    extern set_exception
+    call set_exception
+    jmp .rc_uncallable_drop
+.rc_uncallable_plain:
+    SET_EXC exc_TypeError_type, "object is not callable"
+.rc_uncallable_drop:
+    mov rdi, [rbp - STRC_FUNC]
+    DECREF_V rdi, rcx
+    jmp .rc_notimplemented
+
+.rc_notimpl_raw:
+    mov [rbp - STRC_FUNC], rax
+    jmp .rc_uncallable
 
 .rc_drop_notimpl:
     mov rdi, rax
@@ -1042,6 +1132,7 @@ DEF_FUNC slot_length
     sub rsp, 8                  ; 16-align rsp
     mov rdi, rax
     call obj_as_index           ; err: tested below after releasing __len__ return
+    ERR_M1 .sl_check_neg_overflow
     push rax
     mov rdi, [rsp + 16]
     sub rsp, 8                  ; 16-align rsp for DECREF_V
@@ -1049,11 +1140,40 @@ DEF_FUNC slot_length
     add rsp, 8
     pop rax
     add rsp, 16
-    ERR_M1 .sl_raised
     test rax, rax
     js .negative
     leave
     ret
+.sl_check_neg_overflow:
+    ; If __len__ returned a huge negative integer (e.g. -(1 << 100)),
+    ; obj_as_index raised OverflowError, whereas CPython checks sign first and
+    ; raises ValueError("__len__() should return >= 0").
+    mov rdi, [rsp + 8]
+    extern int_is_integer
+    call int_is_integer
+    test eax, eax
+    jz .sl_drop_raised
+    mov rdi, [rsp + 8]
+    extern int_unwrap
+    call int_unwrap
+    cmp edx, INT_KIND_GMP
+    jne .sl_drop_raised
+    ; GMP mpz_t._mp_size is int32 at offset +4 inside PyIntObject.mpz; negative means < 0.
+    cmp dword [rdi + PyIntObject.mpz + 4], 0
+    jge .sl_drop_raised
+    mov rdi, [rsp + 8]
+    DECREF_V rdi, rcx
+    add rsp, 16
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    test rdi, rdi
+    jz .negative
+    call obj_decref
+    jmp .negative
+.sl_drop_raised:
+    mov rdi, [rsp + 8]
+    DECREF_V rdi, rcx
+    add rsp, 16
 .sl_raised:                     ; not an integer; `leave` drops the parked pair
     mov rax, -1
     leave
@@ -1660,6 +1780,25 @@ DEF_FUNC type_install_slots, TIS_FRAME
     mov rcx, [rax + PyObject.ob_type]
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
     jz .own_definition_drop
+    extern method_wrapper_type
+    lea rdx, [rel method_wrapper_type]
+    cmp rcx, rdx
+    je .own_definition_drop     ; bound method-wrapper is a PyMethodObject, not PyBuiltinObject
+    ; Check that the builtin method's own name matches this slot's dunder name:
+    ; assigning an unrelated builtin (e.g. `__setattr__ = dict.__setitem__` or
+    ; `__neg__ = dict.copy`) must install the generic wrapper instead of copying
+    ; the base type's slot for this dunder.
+    mov rdi, [rax + PyBuiltinObject.func_name]
+    test rdi, rdi
+    jz .own_definition_drop
+    lea rdi, [rdi + PyStrObject.data]
+    mov rbx, [rbp - TIS_ENTRY]
+    mov rsi, [rbx + SlotEntry.name]
+    extern ap_strcmp
+    call ap_strcmp
+    test eax, eax
+    mov rax, [rbp - TIS_FOUND]
+    jnz .own_definition_drop
     mov rcx, [rax + PyBuiltinObject.func_owner]
     test rcx, rcx
     jz .own_definition_drop

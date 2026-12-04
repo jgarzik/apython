@@ -267,7 +267,7 @@ DEF_FUNC dict_clear_all, DCA_FRAME
 
 .dca_detach:
     mov qword [rbx + PyDictObject.dk_nentries], 0
-    cmp dword [rbx + PyDictObject.dk_flags], 0
+    test dword [rbx + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
     je .dca_no_quiesce
     extern ic_read_quiesce
     call ic_read_quiesce
@@ -927,22 +927,28 @@ DEF_FUNC dict_lookup, DL_FRAME
     jne .dl_restart
     cmp rbx, [rcx + PyDictObject.dk_indices]
     jne .dl_restart
+    mov rdx, [rbp - DL_IX]
+    cmp rdx, [rbx + r14*8]
+    jne .dl_restart
+    DL_ENTRY r8, rdx
+    mov rdx, [rbp - DL_CMPKEY]
+    cmp rdx, [r8 + DictEntry.key]
+    jne .dl_restart
+
+    ; On a True match whose slot and key are intact, return immediately even
+    ; if __eq__ deleted/inserted a different key (changing ob_size/dk_nentries).
+    test eax, eax
+    jz .dl_check_probe_struct
+    mov rax, [rbp - DL_IX]
+    jmp .dl_out_found
+.dl_check_probe_struct:
     mov rdx, [rbp - DL_NENT]
     cmp rdx, [rcx + PyDictObject.dk_nentries]
     jne .dl_restart
     mov rdx, [rbp - DL_SIZE]
     cmp rdx, [rcx + PyDictObject.ob_size]
     jne .dl_restart
-    mov rdx, [rbp - DL_IX]
-    DL_ENTRY r8, rdx
-    mov rdx, [rbp - DL_CMPKEY]
-    cmp rdx, [r8 + DictEntry.key]
-    jne .dl_restart
-
-    test eax, eax
-    jz .dlg_next
-    mov rax, [rbp - DL_IX]
-    jmp .dl_out_found
+    jmp .dlg_next
 
 .dl_restart:
     mov rdi, [rbp - DL_DICT]
@@ -1098,7 +1104,7 @@ DEF_FUNC dict_resize_to, DR_FRAME
     ; via dk_nentries = 0 and quiesce all reader stripes before swapping/freeing
     ; tables; keep dk_nentries == 0 until the new dense array is fully copied.
     mov qword [rbx + PyDictObject.dk_nentries], 0
-    cmp dword [rbx + PyDictObject.dk_flags], 0
+    test dword [rbx + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
     je .dr_no_quiesce
     extern ic_read_quiesce
     call ic_read_quiesce
@@ -1269,6 +1275,8 @@ DEF_FUNC dict_maybe_track, 8            ; 1 pushes, so rsp is 16-aligned
     mov rbx, rdi
     cmp qword [rbx - GC_HEAD_SIZE + PyGC_Head.gc_next], 0
     jne .dmt_done               ; already in a generation
+    test dword [rbx + PyDictObject.dk_flags], DICT_FLAG_INST_PRIVATE
+    jnz .dmt_done               ; private instance __dict__: owner traverses inline
     push rdx                    ; the value, across the key's test
     mov rdi, rsi
     call dict_value_trackable
@@ -1418,7 +1426,7 @@ DEF_FUNC_LOCAL dict_set_impl, DS_FRAME
 .ds_upd_val_owned:
     DICT_STAMP_VERSION rbx, rax
     OBJ_UNLOCK rbx
-    cmp dword [rbx + PyDictObject.dk_flags], 0
+    test dword [rbx + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
     je .ds_upd_no_quiesce
     extern ic_read_quiesce
     call ic_read_quiesce
@@ -1891,7 +1899,7 @@ DEF_FUNC dict_del, DD_FRAME
     inc qword [rbx + PyDictObject.dk_tombstones]
     DICT_STAMP_VERSION rbx, rax
     OBJ_UNLOCK rbx
-    cmp dword [rbx + PyDictObject.dk_flags], 0
+    test dword [rbx + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
     je .dd_release
     mov r12, rdi
     extern ic_read_quiesce
@@ -2165,7 +2173,7 @@ DEF_FUNC dict_pop_key, DPK_FRAME
     inc qword [rbx + PyDictObject.dk_tombstones]
     DICT_STAMP_VERSION rbx, rax
     OBJ_UNLOCK rbx
-    cmp dword [rbx + PyDictObject.dk_flags], 0
+    test dword [rbx + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
     je .dpk_no_quiesce
     extern ic_read_quiesce
     call ic_read_quiesce
