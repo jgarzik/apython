@@ -19,9 +19,15 @@
 ASM_INIT
 
 extern dict_get
+extern dict_del_opt
 extern sys_modules_dict
 extern module_type
+extern str_type
 extern str_from_cstr_heap
+extern ap_strcmp
+extern list_new
+extern list_append
+extern gc_collect_gen
 extern obj_decref
 extern obj_dealloc
 extern obj_call_n
@@ -145,8 +151,172 @@ DEF_FUNC interp_shutdown
     ret
 END_FUNC interp_shutdown
 
+;; ============================================================================
+;; sd_keep_module(rdi = key Value) -> eax = 1 if key is "sys", "builtins", or
+;;   "__builtins__", 0 otherwise
+;; ============================================================================
+DEF_FUNC_LOCAL sd_keep_module, 8        ; + 1 push = 16, 16-aligned
+    push rbx
+    V_TEST_PTR rdi, rax
+    ja .skm_no
+    mov rax, [rdi + PyObject.ob_type]
+    lea rcx, [rel str_type]
+    cmp rax, rcx
+    jne .skm_no
+    lea rbx, [rdi + PyStrObject.data]
+    mov rdi, rbx
+    lea rsi, [rel sd_sys]
+    call ap_strcmp
+    test eax, eax
+    jz .skm_yes
+    mov rdi, rbx
+    lea rsi, [rel sd_builtins]
+    call ap_strcmp
+    test eax, eax
+    jz .skm_yes
+    mov rdi, rbx
+    lea rsi, [rel sd_dunder_builtins]
+    call ap_strcmp
+    test eax, eax
+    jz .skm_yes
+.skm_no:
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+.skm_yes:
+    mov eax, 1
+    pop rbx
+    leave
+    ret
+END_FUNC sd_keep_module
+
+;; ============================================================================
+;; interp_finalize_modules(rdi = main globals dict or 0) -> nothing
+;;
+;; Tear down __main__ first and run a full GC while all other modules
+;; (logging, io, codecs, sys, builtins) are still intact, then drop all
+;; remaining non-core modules from sys.modules and run a second full GC while
+;; sys and builtins remain intact.  Matches CPython's two-stage module
+;; finalization so __del__ on module globals (including cyclic graphs and
+;; SystemExit exits) runs cleanly.
+;; ============================================================================
+IFM_GLOB  equ 8
+IFM_LIST  equ 16
+IFM_I     equ 24
+IFM_N     equ 32
+IFM_FRAME equ 40            ; + 1 push = 48, 16-aligned
+global interp_finalize_modules
+DEF_FUNC interp_finalize_modules, IFM_FRAME
+    push rbx
+    mov [rbp - IFM_GLOB], rdi
+
+    ; Stage 1: remove "__main__" from sys.modules, drop main's globals dict,
+    ; and collect so __main__ finalizers still see every imported module.
+    mov rbx, [rel sys_modules_dict]
+    test rbx, rbx
+    jz .ifm_drop_glob
+    lea rdi, [rel sd_main]
+    call str_from_cstr_heap
+    test rax, rax
+    jz .ifm_drop_glob
+    push rax
+    sub rsp, 8
+    mov rdi, rbx
+    mov rsi, rax
+    call dict_del_opt           ; err: absent key returns -1 quietly
+    add rsp, 8
+    pop rdi
+    call obj_decref
+.ifm_drop_glob:
+    mov rdi, [rbp - IFM_GLOB]
+    test rdi, rdi
+    jz .ifm_gc1
+    mov qword [rbp - IFM_GLOB], 0
+    call obj_decref
+.ifm_gc1:
+    mov edi, 2
+    call gc_collect_gen
+
+    ; Stage 2: remove every remaining non-core module from sys.modules
+    ; (keeping sys and builtins alive) and collect again so cyclic imported
+    ; modules run their __del__ finalizers while print/sys still work.
+    mov rbx, [rel sys_modules_dict]
+    test rbx, rbx
+    jz .ifm_done
+    xor edi, edi
+    call list_new
+    test rax, rax
+    jz .ifm_gc2
+    mov [rbp - IFM_LIST], rax
+
+    mov rax, [rbx + PyDictObject.dk_nentries]
+    mov [rbp - IFM_N], rax
+    mov qword [rbp - IFM_I], 0
+.ifm_scan:
+    mov rcx, [rbp - IFM_I]
+    cmp rcx, [rbp - IFM_N]
+    jae .ifm_del_init
+    imul rax, rcx, DICT_ENTRY_SIZE
+    add rax, [rbx + PyDictObject.entries]
+    mov rdi, [rax + DictEntry.key]
+    test rdi, rdi
+    jz .ifm_scan_next
+    push rdi
+    sub rsp, 8
+    call sd_keep_module
+    mov ecx, eax
+    add rsp, 8
+    pop rsi
+    test ecx, ecx
+    jnz .ifm_scan_next
+    mov rdi, [rbp - IFM_LIST]
+    call list_append            ; err: OOM during shutdown skips remaining keys cleanly
+.ifm_scan_next:
+    inc qword [rbp - IFM_I]
+    jmp .ifm_scan
+
+.ifm_del_init:
+    mov rax, [rbp - IFM_LIST]
+    mov rcx, [rax + PyListObject.ob_size]
+    mov [rbp - IFM_N], rcx
+    mov qword [rbp - IFM_I], 0
+.ifm_del_loop:
+    mov rcx, [rbp - IFM_I]
+    cmp rcx, [rbp - IFM_N]
+    jae .ifm_del_done
+    mov rax, [rbp - IFM_LIST]
+    mov rax, [rax + PyListObject.ob_item]
+    mov rsi, [rax + rcx * 8]
+    mov rdi, [rel sys_modules_dict]
+    call dict_del_opt           ; err: cleared below if key __eq__ raised
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .ifm_del_next
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+.ifm_del_next:
+    inc qword [rbp - IFM_I]
+    jmp .ifm_del_loop
+
+.ifm_del_done:
+    mov rdi, [rbp - IFM_LIST]
+    call obj_decref
+.ifm_gc2:
+    mov edi, 2
+    call gc_collect_gen
+.ifm_done:
+    pop rbx
+    leave
+    ret
+END_FUNC interp_finalize_modules
+
 section .rodata
-sd_threading:     db "threading", 0
-sd_shutdown:      db "_shutdown", 0
-sd_atexit:        db "atexit", 0
-sd_run_exitfuncs: db "_run_exitfuncs", 0
+sd_threading:       db "threading", 0
+sd_shutdown:        db "_shutdown", 0
+sd_atexit:          db "atexit", 0
+sd_run_exitfuncs:   db "_run_exitfuncs", 0
+sd_main:            db "__main__", 0
+sd_sys:             db "sys", 0
+sd_builtins:        db "builtins", 0
+sd_dunder_builtins: db "__builtins__", 0

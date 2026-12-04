@@ -1132,22 +1132,13 @@ DEF_FUNC main, 8
     extern fileobj_flush_std
     call fileobj_flush_std
 
-    ; Finalize cyclic garbage while the interpreter is still whole.  CPython
-    ; runs a full collection at shutdown, which is what makes a __del__ on an
-    ; object in a cycle run at all; without one, every such cycle was simply
-    ; abandoned.  It goes before the sys.modules cascade rather than after:
-    ; module dicts are what most cycles hang off, and a collection run after
-    ; they are torn down finds nothing to do.
-    ;
-    ; And BEFORE the sys cycle is broken, which is the whole interpreter this
-    ; runs in: those finalizers are ordinary Python, and the first thing one
-    ; does is `sys.stderr` or `sys.is_finalizing`.  With sys's dict already
-    ; NULLed, module_getattr read a dict pointer of zero -- so any __del__ in
-    ; a cycle that touched sys segfaulted the process at exit, after every
-    ; line of output had been produced.
-    extern gc_collect_gen
-    mov edi, 2
-    call gc_collect_gen
+    ; Tear down __main__ and imported modules with full GC while sys and
+    ; builtins are still alive (so __del__ finalizers on module globals and
+    ; cyclic module graphs can still print, log, and inspect sys.is_finalizing).
+    mov rdi, r14
+    xor r14d, r14d
+    extern interp_finalize_modules
+    call interp_finalize_modules
 
     ; ...and flush again.  Those finalizers are the last Python that runs,
     ; and `print` from one of them lands in the buffer the flush above just
@@ -1247,8 +1238,11 @@ DEF_FUNC main, 8
     mov rdi, [rel sys_modules_dict]
     call obj_decref
 
-    mov rdi, r14            ; globals dict
+    test r14, r14
+    jz .no_main_globals
+    mov rdi, r14            ; globals dict (normally released by interp_finalize_modules)
     call obj_decref
+.no_main_globals:
     mov rdi, r12            ; code object
     call obj_decref
 
