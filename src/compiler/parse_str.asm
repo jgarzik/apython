@@ -212,7 +212,7 @@ DEF_FUNC par_escape_one, PSE_FRAME
     mov rdi, rax
     push rax
     sub rsp, 8
-    CSTRING rsi, "invalid escape sequence '\\"
+    CSTRING rsi, "invalid escape sequence '\"
     call comp_msg_cstr
     mov rcx, [rsp + 24]                 ; the escaped byte
     mov byte [rax], cl
@@ -275,6 +275,38 @@ DEF_FUNC par_escape_one, PSE_FRAME
     dec ecx
     jnz .oct_loop
 .oct_done:
+    ; Octal escape > 0o377 (255) emits a SyntaxWarning in Python 3.12.
+    cmp qword [rbp - PSE_ACC], 255
+    jbe .oct_emit
+    extern comp_msg_start, comp_msg_cstr, comp_warn
+    call comp_msg_start
+    push rax
+    push rax                            ; 16-byte aligned
+    mov rdi, rax
+    CSTRING rsi, "invalid octal escape sequence '\"
+    call comp_msg_cstr
+    mov r12, [rbp - PSE_ESC]
+    inc r12                             ; first octal digit
+.oct_wcopy:
+    cmp r12, [rbp - PSE_P]
+    jae .oct_wend
+    mov cl, [r12]
+    mov [rax], cl
+    inc rax
+    inc r12
+    jmp .oct_wcopy
+.oct_wend:
+    mov byte [rax], 0x27                ; closing quote
+    mov byte [rax + 1], 0
+    pop rsi
+    pop rdx
+    mov eax, [rbx + Comp.tok_idx]
+    mov rdx, [rbx + Comp.tokens + Buf.data]
+    imul rax, rax, Token_size
+    mov edx, [rdx + rax + Token.lineno]
+    mov rdi, rbx
+    call comp_warn
+.oct_emit:
     mov rdi, [rbp - PSE_OUT]
     mov rsi, [rbp - PSE_ACC]
     cmp qword [rbp - PSE_BYTES], 0
@@ -356,18 +388,22 @@ DEF_FUNC par_escape_one, PSE_FRAME
     mov r13d, 2
     jmp .hex_common
 .e_hex4:
+    cmp qword [rbp - PSE_BYTES], 0
+    je .e_hex4_str
+    mov eax, 'u'
+    jmp .e_unknown
+.e_hex4_str:
     mov r13d, 4
     jmp .hex_common
 .e_hex8:
+    cmp qword [rbp - PSE_BYTES], 0
+    je .e_hex8_str
+    mov eax, 'U'
+    jmp .e_unknown
+.e_hex8_str:
     mov r13d, 8
 .hex_common:
     mov [rbp - PSE_WANT], r13
-    ; \u and \U have no meaning in a bytes literal; only \x does.
-    cmp r13d, 2
-    je .hex_go
-    cmp qword [rbp - PSE_BYTES], 0
-    jne .pe_bad
-.hex_go:
     mov qword [rbp - PSE_ACC], 0
 .hex_loop:
     test r13d, r13d
@@ -511,6 +547,11 @@ DEF_FUNC par_string_body, PB_FRAME
     cmp r12, [rbp - PB_END]
     jae .ok
     movzx eax, byte [r12]
+    cmp qword [rbp - PB_BYTES], 0
+    je .not_nonascii
+    test al, 0x80
+    jnz .non_ascii_bytes
+.not_nonascii:
     cmp al, 92                          ; backslash
     je .escape
     mov rdi, [rbp - PB_OUT]
@@ -530,6 +571,16 @@ DEF_FUNC par_string_body, PB_FRAME
     jmp .loop
 
 .real_escape:
+    ; In a bytes literal, a backslash cannot escape a raw non-ASCII byte either.
+    cmp qword [rbp - PB_BYTES], 0
+    je .real_escape_go
+    mov rax, [rbp - PB_P]
+    inc rax
+    cmp rax, [rbp - PB_END]
+    jae .real_escape_go
+    test byte [rax], 0x80
+    jnz .non_ascii_bytes
+.real_escape_go:
     ; The escape decoder is shared with the literal parts of f-strings.
     mov rdi, rbx
     mov rsi, [rbp - PB_OUT]
@@ -558,6 +609,11 @@ DEF_FUNC par_string_body, PB_FRAME
     pop rbx
     leave
     ret
+.non_ascii_bytes:
+    mov rdi, rbx
+    CSTRING rsi, "bytes can only contain ASCII literal characters"
+    call par_syntax_error
+    jmp .failed
 .fstring_unsupported:
     mov rdi, rbx
     CSTRING rsi, "f-strings are not supported yet"

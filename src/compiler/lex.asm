@@ -597,6 +597,56 @@ DEF_FUNC lex_run, LR_FRAME
     je .blank_line
     cmp al, 13
     je .blank_line
+    ; A line continuation (`\` + newline) after leading whitespace joins the
+    ; next physical line before committing indentation: `    \\\n\npass` is a
+    ; blank line (no INDENT), while `    \\\n'''doc'''` keeps indent column r15d.
+    cmp al, 92
+    jne .bol_commit
+.bol_cont:
+    inc r12
+    cmp r12, r13
+    jae .cont_eof
+    movzx eax, byte [r12]
+    cmp al, 13
+    jne .bol_cont_lf
+    inc r12
+    cmp r12, r13
+    jae .bol_cont_adv
+    cmp byte [r12], 10
+    jne .bol_cont_adv
+.bol_cont_lf:
+    cmp byte [r12], 10
+    jne .cont_bad
+    inc r12
+.bol_cont_adv:
+    cmp r12, r13
+    jae .cont_eof_nl
+    inc dword [r14 + Lexer.lineno]
+    mov [r14 + Lexer.line_start], r12
+    ; Skip horizontal whitespace on the continued line without altering r15d.
+.bol_cont_ws:
+    cmp r12, r13
+    jae .cont_eof
+    movzx eax, byte [r12]
+    cmp al, ' '
+    je .bol_cont_ws1
+    cmp al, 9
+    je .bol_cont_ws1
+    cmp al, 12
+    je .bol_cont_ws1
+    cmp al, '#'
+    je .blank_line
+    cmp al, 10
+    je .blank_line
+    cmp al, 13
+    je .blank_line
+    cmp al, 92
+    je .bol_cont
+    jmp .bol_commit
+.bol_cont_ws1:
+    inc r12
+    jmp .bol_cont_ws
+.bol_commit:
 
     ; Compare against the top of the indent stack.
     mov ecx, [r14 + Lexer.indent_top]
@@ -908,10 +958,11 @@ DEF_FUNC lex_run, LR_FRAME
 
 .continuation:
     ; A backslash joins this line to the next.  It must be the last thing on
-    ; the line; anything else is an error.
+    ; the line; anything else is an error, and EOF after '\' (or after '\'+NL)
+    ; is "unexpected EOF while parsing".
     inc r12
     cmp r12, r13
-    jae .cont_bad
+    jae .cont_eof
     movzx eax, byte [r12]
     cmp al, 13
     jne .cont_nl
@@ -925,9 +976,27 @@ DEF_FUNC lex_run, LR_FRAME
     jne .cont_bad
     inc r12
 .cont_advance:
+    cmp r12, r13
+    jae .cont_eof_nl
     inc dword [r14 + Lexer.lineno]
     mov [r14 + Lexer.line_start], r12
     jmp .scan
+.cont_eof_nl:
+    ; EOF right after `\` + newline: blame the line with the backslash, at the
+    ; character just past `\` (matching CPython's tok_nextc).
+    dec r12
+.cont_eof:
+    mov rax, r12
+    sub rax, [r14 + Lexer.line_start]
+    mov r8d, eax
+    mov ecx, [r14 + Lexer.lineno]
+    mov r9d, ecx
+    mov r10d, -1                        ; end_offset = 0
+    mov rdi, rbx
+    lea rsi, [rel exc_SyntaxError_type]
+    CSTRING rdx, "unexpected EOF while parsing"
+    call comp_error_span
+    jmp .fail
 .cont_bad:
     ; CPython points at the character after '\' (r12 - line_start + 1) with end_offset 0.
     mov rax, r12
@@ -983,14 +1052,23 @@ DEF_FUNC lex_run, LR_FRAME
     jmp .number
 
 .bad_char:
+    movzx eax, byte [r12]
+    cmp al, 0x20
+    jb .bad_nonprint
+    cmp al, 0x7f
+    je .bad_nonprint
     mov r8, r12
     sub r8, [r14 + Lexer.line_start]        ; column, before rdx is claimed
     mov rdi, rbx
     lea rsi, [rel exc_SyntaxError_type]
     mov ecx, [r14 + Lexer.lineno]
-    CSTRING rdx, "invalid character in source"
+    CSTRING rdx, "invalid syntax"
     call comp_error
     jmp .fail
+.bad_nonprint:
+    mov [rbp - LR_CP], rax
+    xor eax, eax                            ; UF_PRINTABLE = 0
+    jmp .ident_bad_char
 
 ;; --- identifiers, keywords, and prefixed string literals -------------------
 ;;
@@ -1395,6 +1473,14 @@ DEF_FUNC lex_run, LR_FRAME
     jae .snc_no_trailing
     cmp byte [rcx], '_'
     jne .snc_us_next
+    ; An underscore may not immediately follow a decimal point (`1._4`).
+    cmp rcx, r15
+    jbe .snc_us_after
+    cmp byte [rcx - 1], '.'
+    jne .snc_us_after
+    dec rcx
+    jmp .snc_us_bad
+.snc_us_after:
     lea rax, [rcx + 1]
     cmp rax, r12
     jae .snc_us_bad             ; nothing after it at all
@@ -1451,6 +1537,22 @@ DEF_FUNC lex_run, LR_FRAME
     jae .snc_leading_zero
     lea rcx, [rel cc_table]
     movzx eax, byte [r12]
+    test al, 0x80
+    jz .snc_trail_ascii
+    ; Non-ASCII byte: only treat as an identifier continuation if it actually
+    ; has UF_XID_CONT; otherwise end the number here so the invalid Unicode
+    ; character (e.g. U+2044) is reported by .ident_bad_char.
+    mov rdi, r12
+    mov rsi, r13
+    call lex_cp_at
+    test edx, edx
+    jz .snc_leading_zero
+    mov edi, eax
+    call uflags_of
+    test eax, UF_XID_CONT
+    jz .snc_leading_zero
+    jmp .snc_kw_no
+.snc_trail_ascii:
     test byte [rcx + rax], CC_IDCONT
     jz .snc_leading_zero
 

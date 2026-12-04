@@ -89,27 +89,16 @@ DEF_FUNC comp_attach_location, AL_FRAME
     mov ecx, [rbx + Comp.err + CompErr.lineno]
     V_PACK_I64 rcx, rdx
     mov [rsi + 8], rcx
-    ; CPython's offset is one-based; the column recorded here is not -- and it
-    ; is a signed int32, so it has to be sign-extended.  Zero-extending a
-    ; negative one made the offset 4294967285, and the caret loop that renders
-    ; it writes one space per column.
-    movsxd rcx, dword [rbx + Comp.err + CompErr.col]
-    test rcx, rcx
-    jns .col_ok
-    xor ecx, ecx
-.col_ok:
-    inc rcx
-    V_PACK_I64 rcx, rdx
-    mov [rsi + 16], rcx
 
+    ; Fetch the line text first so byte columns can be converted to 1-based
+    ; Unicode character offsets for UTF-8 lines.
     mov rdi, rbx
     mov esi, [rbx + Comp.err + CompErr.lineno]
     call comp_line_text
+    mov r13, rax                        ; PyStrObject* or 0
     test rax, rax
     jnz .have_text
-    ; A slot in a tuple must hold a real Value: None, not NULL.  A NULL there
-    ; is not an empty string, it is a hole that anything reading the tuple
-    ; walks straight into.
+    ; A slot in a tuple must hold a real Value: None, not NULL.
     lea rax, [rel none_singleton]
     INCREF rax
 .have_text:
@@ -117,21 +106,44 @@ DEF_FUNC comp_attach_location, AL_FRAME
     mov rdx, [rdx + PyTupleObject.ob_item]
     mov [rdx + 24], rax
 
+    ; CPython's offset is 1-based in code points; CompErr.col is 0-based bytes.
+    movsxd rcx, dword [rbx + Comp.err + CompErr.col]
+    test rcx, rcx
+    jns .col_ok
+    xor ecx, ecx
+.col_ok:
+    mov rdi, r13
+    mov rsi, rcx
+    call comp_byte_to_char_col
+    inc rax
+    V_PACK_I64 rax, rdx
+    mov rsi, [rbp - AL_INNER]
+    mov rsi, [rsi + PyTupleObject.ob_item]
+    mov [rsi + 16], rax
+
     ; CPython's tuple has six fields; the last two are the end of the span,
     ; and its offset is one-based like the first one.
+    mov rdx, [rbp - AL_INNER]
+    mov rdx, [rdx + PyTupleObject.ob_item]
     mov ecx, [rbx + Comp.err + CompErr.end_lineno]
     V_PACK_I64 rcx, rsi
     mov [rdx + 32], rcx
-    ; end_col is NOT clamped the way col is.  CPython's own end_offset is 0
-    ; for every "was never closed" and -1 for "expected 'except' or 'finally'
-    ; block", and a program that reads e.end_offset should see what CPython's
-    ; would give it.  Nothing draws a caret from this one -- tb_write_carets
-    ; and the syntax-error header both work from the offset -- so a negative
-    ; here cannot become four billion spaces the way a negative col could.
-    movsxd rcx, dword [rbx + Comp.err + CompErr.end_col]
-    inc rcx
-    V_PACK_I64 rcx, rsi
-    mov [rdx + 40], rcx
+    ; end_col is NOT clamped the way col is (negative sentinels encode 0 / -1).
+    movsxd rax, dword [rbx + Comp.err + CompErr.end_col]
+    test rax, rax
+    js .end_col_ready
+    mov ecx, [rbx + Comp.err + CompErr.end_lineno]
+    cmp ecx, [rbx + Comp.err + CompErr.lineno]
+    jne .end_col_ready
+    mov rdi, r13
+    mov rsi, rax
+    call comp_byte_to_char_col
+.end_col_ready:
+    inc rax
+    V_PACK_I64 rax, rsi
+    mov rdx, [rbp - AL_INNER]
+    mov rdx, [rdx + PyTupleObject.ob_item]
+    mov [rdx + 40], rax
 
     mov edi, 2
     call tuple_new
@@ -175,6 +187,44 @@ DEF_FUNC comp_attach_location, AL_FRAME
     leave
     ret
 END_FUNC comp_attach_location
+
+;; ============================================================================
+;; comp_byte_to_char_col(rdi = PyStrObject *line_str or 0, rsi = byte_col >= 0)
+;;   -> rax = 0-based Unicode code-point column
+;; Counts UTF-8 non-continuation bytes in line_str[0 .. min(byte_col, ob_size)).
+;; ============================================================================
+DEF_FUNC_BARE comp_byte_to_char_col
+    test rdi, rdi
+    jz .cbtc_raw
+    mov rcx, [rdi + PyStrObject.ob_size]
+    mov rdx, rsi
+    cmp rdx, rcx
+    jbe .cbtc_bound
+    mov rdx, rcx
+.cbtc_bound:
+    lea r8, [rdi + PyStrObject.data]
+    xor eax, eax
+    xor ecx, ecx
+.cbtc_loop:
+    cmp rcx, rdx
+    jae .cbtc_tail
+    movzx r9d, byte [r8 + rcx]
+    and r9d, 0xC0
+    cmp r9d, 0x80
+    je .cbtc_next
+    inc rax
+.cbtc_next:
+    inc rcx
+    jmp .cbtc_loop
+.cbtc_tail:
+    ; Preserve any offset past end-of-line (e.g. byte_col == ob_size + 1).
+    sub rsi, rdx
+    add rax, rsi
+    ret
+.cbtc_raw:
+    mov rax, rsi
+    ret
+END_FUNC comp_byte_to_char_col
 
 ;; ============================================================================
 ;; comp_line_text(Comp *c, int lineno) -> PyStrObject*, or 0
