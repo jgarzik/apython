@@ -877,11 +877,7 @@ DEF_FUNC sym_finalize, SF_FRAME
     mov rdx, rax
     call sym_scope_of
     cmp eax, SYM_LOCAL
-    je .maybe_local
-    cmp eax, SYM_CELL
     jne .local_next
-    jmp .add_local
-.maybe_local:
     ; A class-body local that a nested block captured belongs among the free
     ; variables instead, and in exactly ONE localsplus slot: COPY_FREE_VARS
     ; fills the last nfree slots, and the LOAD_CLOSURE emitted inside the class
@@ -956,6 +952,23 @@ DEF_FUNC sym_finalize, SF_FRAME
     jmp .cell_loop
 
 .build_lp:
+    ; CPython sorts co_cellvars (non-parameter) and co_freevars by name.
+    ; Sorting Scope.cellvars and Scope.freevars here leaves parameter cells
+    ; in their signature-ordered varnames slots while ordering non-parameter
+    ; cells and all freevars alphabetically in localsplus / co_freevars.
+    mov rdi, rbx
+    mov rsi, r12
+    call sym_at
+    push rax
+    push rax                            ; 16-byte aligned
+    lea rdi, [rax + Scope.cellvars]
+    call sym_sort_names
+    mov rax, [rsp]
+    lea rdi, [rax + Scope.freevars]
+    call sym_sort_names
+    pop rax
+    pop rax
+
     ; PEP 709: reserve fast slots in this unit for any inlined comprehension
     ; locals/cells that are not already in varnames/cellvars/freevars.
     mov rdi, rbx
@@ -1063,6 +1076,108 @@ DEF_FUNC sym_add_unique, 8
     leave
     ret
 END_FUNC sym_add_unique
+
+;; ============================================================================
+;; sym_str_cmp(rdi = PyStrObject *a, rsi = PyStrObject *b) -> eax < 0 / 0 / > 0
+;; UTF-8 bytewise lexicographic comparison (identical to Unicode code-point
+;; order for valid UTF-8 strings).
+;; ============================================================================
+DEF_FUNC_LOCAL sym_str_cmp, 8
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, [rbx + PyStrObject.ob_size]
+    mov rdx, [r12 + PyStrObject.ob_size]
+    cmp r13, rdx
+    jb .ssc_min_a
+    mov r13, rdx
+.ssc_min_a:
+    test r13, r13
+    jz .ssc_len
+    lea rdi, [rbx + PyStrObject.data]
+    lea rsi, [r12 + PyStrObject.data]
+    mov rdx, r13
+    extern ap_memcmp
+    call ap_memcmp
+    test eax, eax
+    jnz .ssc_ret
+.ssc_len:
+    mov rax, [rbx + PyStrObject.ob_size]
+    mov rcx, [r12 + PyStrObject.ob_size]
+    cmp rax, rcx
+    jb .ssc_lt
+    ja .ssc_gt
+    xor eax, eax
+    jmp .ssc_ret
+.ssc_lt:
+    mov eax, -1
+    jmp .ssc_ret
+.ssc_gt:
+    mov eax, 1
+.ssc_ret:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC sym_str_cmp
+
+;; ============================================================================
+;; sym_sort_names(rdi = Buf *b) -> nothing
+;; In-place insertion sort of a Buf of PyStrObject* pointers by name.
+;; ============================================================================
+SSN_BUF   equ 8
+SSN_KEY   equ 16
+SSN_FRAME equ 24          ; + 3 pushes = 48, 16-aligned
+DEF_FUNC_LOCAL sym_sort_names, SSN_FRAME
+    push rbx
+    push r12
+    push r13
+    mov [rbp - SSN_BUF], rdi
+    mov rbx, [rdi + Buf.len]
+    cmp rbx, 2
+    jb .ssn_done
+    mov r12d, 1                         ; i = 1
+.ssn_outer:
+    cmp r12, rbx
+    jae .ssn_done
+    mov rax, [rbp - SSN_BUF]
+    mov rcx, [rax + Buf.data]
+    mov rax, [rcx + r12*8]
+    mov [rbp - SSN_KEY], rax
+    mov r13, r12                        ; j = i
+.ssn_inner:
+    test r13, r13
+    jz .ssn_place
+    mov rax, [rbp - SSN_BUF]
+    mov rcx, [rax + Buf.data]
+    mov rdi, [rcx + r13*8 - 8]
+    mov rsi, [rbp - SSN_KEY]
+    call sym_str_cmp
+    test eax, eax
+    jle .ssn_place
+    mov rax, [rbp - SSN_BUF]
+    mov rcx, [rax + Buf.data]
+    mov rdx, [rcx + r13*8 - 8]
+    mov [rcx + r13*8], rdx
+    dec r13
+    jmp .ssn_inner
+.ssn_place:
+    mov rax, [rbp - SSN_BUF]
+    mov rcx, [rax + Buf.data]
+    mov rdx, [rbp - SSN_KEY]
+    mov [rcx + r13*8], rdx
+    inc r12
+    jmp .ssn_outer
+.ssn_done:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC sym_sort_names
 
 ;; ============================================================================
 ;; sym_str_eq(PyStrObject *a, PyStrObject *b) -> rax = 1 or 0

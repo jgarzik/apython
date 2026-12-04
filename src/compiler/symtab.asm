@@ -470,11 +470,40 @@ DEF_FUNC sym_visit, SV_FRAME
     mov esi, [rax + AstNode.a]
     mov rdi, rbx
     call ast_obj_at
+    ; In a non-module scope, a simple annotation (`x: T`) conflicts with a
+    ; prior `global x` or `nonlocal x` declaration.
+    test r8d, DEF_ANNOT
+    jz .ann_do_add
+    cmp r12, 1
+    je .ann_do_add
+    push rax
+    push r8
+    mov rdx, rax
+    mov rdi, rbx
+    mov rsi, r12
+    call sym_get
+    pop r8
+    pop rdx
+    test eax, DEF_GLOBAL
+    jnz .ann_global_err
+    test eax, DEF_NONLOCAL
+    jnz .ann_nonlocal_err
+    mov rax, rdx
+.ann_do_add:
     mov rdi, rbx
     mov rsi, r12
     mov rdx, rax
     mov ecx, r8d
     call sym_add
+    jmp .ann_rest
+.ann_global_err:
+    CSTRING rax, "annotated name '"
+    CSTRING rcx, "' can't be global"
+    jmp .decl_fmt_err
+.ann_nonlocal_err:
+    CSTRING rax, "annotated name '"
+    CSTRING rcx, "' can't be nonlocal"
+    jmp .decl_fmt_err
 .ann_rest:
     mov rax, [rbp - SV_NPTR]
     mov edx, [rax + AstNode.b]
@@ -532,24 +561,90 @@ DEF_FUNC sym_visit, SV_FRAME
     mov rdi, rbx
     call ast_obj_at
     push rax
+    push rax                            ; 16-byte aligned
     mov rdx, rax
     mov rdi, rbx
     mov rsi, r12
     call sym_get
     pop rdx
+    pop rdx
     test eax, DEF_PARAM
     jnz .param_decl_err
+    test eax, DEF_ANNOT
+    jnz .annot_decl_err
+    test eax, DEF_LOCAL | DEF_IMPORT
+    jnz .assigned_decl_err
+    test eax, DEF_USE
+    jnz .used_decl_err
+    push rdx
+    push rdx                            ; 16-byte aligned
     mov rdi, rbx
     mov rsi, r12
     mov rcx, [rbp - SV_KIND]
     call sym_add
+    pop rdx
+    pop rdx
+    ; A `global` declaration in a nested block also marks the name global in
+    ; the module scope (CPython's st->st_global), so module-level assignments
+    ; under exec(src, globals, locals) compile to STORE_GLOBAL.
+    cmp qword [rbp - SV_KIND], DEF_GLOBAL
+    jne .decl_next
+    cmp r12, 1
+    je .decl_next
+    mov rdi, rbx
+    mov esi, 1
+    mov ecx, DEF_GLOBAL
+    call sym_add
+.decl_next:
     inc qword [rbp - SV_I]
     jmp .decl_loop
 .param_decl_err:
-    CSTRING rdx, "name is parameter and global"
+    CSTRING rax, "name '"
+    CSTRING rcx, "' is parameter and global"
     cmp qword [rbp - SV_KIND], DEF_GLOBAL
-    je .out_of_scope
-    CSTRING rdx, "name is parameter and nonlocal"
+    je .decl_fmt_err
+    CSTRING rcx, "' is parameter and nonlocal"
+    jmp .decl_fmt_err
+.annot_decl_err:
+    CSTRING rax, "annotated name '"
+    CSTRING rcx, "' can't be global"
+    cmp qword [rbp - SV_KIND], DEF_GLOBAL
+    je .decl_fmt_err
+    CSTRING rcx, "' can't be nonlocal"
+    jmp .decl_fmt_err
+.assigned_decl_err:
+    CSTRING rax, "name '"
+    CSTRING rcx, "' is assigned to before global declaration"
+    cmp qword [rbp - SV_KIND], DEF_GLOBAL
+    je .decl_fmt_err
+    CSTRING rcx, "' is assigned to before nonlocal declaration"
+    jmp .decl_fmt_err
+.used_decl_err:
+    CSTRING rax, "name '"
+    CSTRING rcx, "' is used prior to global declaration"
+    cmp qword [rbp - SV_KIND], DEF_GLOBAL
+    je .decl_fmt_err
+    CSTRING rcx, "' is used prior to nonlocal declaration"
+.decl_fmt_err:
+    ; rax = prefix, rdx = PyStrObject *name, rcx = suffix, r13 = node.
+    push rcx                            ; [rsp + 24]
+    push rdx                            ; [rsp + 16]
+    push rax                            ; [rsp + 8]
+    push rax                            ; [rsp + 0] alignment
+    call comp_msg_start
+    mov [rsp], rax
+    mov rdi, rax
+    mov rsi, [rsp + 8]
+    call comp_msg_cstr
+    mov rdi, rax
+    mov rsi, [rsp + 16]
+    add rsi, PyStrObject.data
+    call comp_msg_cstr
+    mov rdi, rax
+    mov rsi, [rsp + 24]
+    call comp_msg_cstr
+    pop rdx                             ; formatted message
+    add rsp, 24
     jmp .out_of_scope
 
 ;; `import a` and `from m import a as b` bind a name in this block.
@@ -561,7 +656,15 @@ DEF_FUNC sym_visit, SV_FRAME
     mov rax, [rbp - SV_NPTR]
     mov ecx, [rax + AstNode.c]
     test ecx, ecx
-    jz .ok                              ; `import *` binds nothing statically
+    jnz .alias_name
+    ; `from m import *` is only allowed at module level.
+    mov rdi, rbx
+    mov rsi, r12
+    call sym_at
+    cmp dword [rax + Scope.kind], SCOPE_MODULE
+    je .ok
+    CSTRING rdx, "import * only allowed at module level"
+    jmp .out_of_scope
 .alias_name:
     mov esi, ecx
     mov rdi, rbx

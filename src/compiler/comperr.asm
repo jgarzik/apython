@@ -1243,6 +1243,8 @@ DEF_FUNC_LOCAL find_nonlocal_stmt, FNS_FRAME
     movzx ecx, byte [rax + AstNode.kind]
     cmp ecx, AST_NONLOCAL
     je .fns_check_nl
+    cmp ecx, AST_GLOBAL
+    je .fns_check_nl
     cmp ecx, AST_BLOCK
     je .fns_clist
     cmp ecx, AST_HANDLER
