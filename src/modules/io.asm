@@ -317,6 +317,10 @@ DEF_FUNC io_module_create, IMC_FRAME
     lea rsi, [rel im_n_exit]
     lea rdx, [rel iobase_exit_fn]
     call io_add_method
+    mov rdi, [rbx + PyTypeObject.tp_dict]
+    lea rsi, [rel im_n_del]
+    lea rdx, [rel iobase_del_fn]
+    call io_add_method
     ; Stamp the owner and the kind on everything the dict holds, as every type
     ; built in src/methods/init.asm is stamped.  Without it a method here is
     ; indistinguishable from a module-level function: same type, same
@@ -327,6 +331,11 @@ DEF_FUNC io_module_create, IMC_FRAME
     mov rdi, rbx
     extern type_stamp_methods
     call type_stamp_methods
+    ; Propagate TYPE_FLAG_HAS_DEL before any subclass (_RawIOBase, FileIO,
+    ; _BufferedIOBase, _TextIOBase, io.IOBase) is constructed.
+    mov rdi, rbx
+    extern type_refresh_attr_flags
+    call type_refresh_attr_flags
     mov rdi, rbx
     call obj_incref
     IO_ADD_OBJ im_n_IOBase, rbx
@@ -499,6 +508,8 @@ global im_n_enter
 im_n_enter:      db "__enter__", 0
 global im_n_exit
 im_n_exit:       db "__exit__", 0
+im_n_del:        db "__del__", 0
+im_n_dealloc_warn: db "_dealloc_warn", 0
 global im_n_read
 im_n_read:       db "read", 0
 im_n_readall:    db "readall", 0
@@ -526,7 +537,9 @@ im_a_name:       db "name", 0
 im_a_mode:       db "mode", 0
 global im_a_closed
 im_a_closed:     db "closed", 0
+im_a_closefd:    db "closefd", 0
 im_a_blksize:    db "_blksize", 0
+im_rw_prefix:    db "unclosed file ", 0
 im_repr_open:    db "<_io.FileIO name=", 0
 im_repr_mid:     db " mode='", 0
 im_repr_end:     db "' closefd=True>", 0
@@ -2055,33 +2068,284 @@ DEF_FUNC fileio_truncate_fn, FT_FRAME
 END_FUNC fileio_truncate_fn
 
 ;; ============================================================================
-;; FileIO.close(), and the predicates
-;; fileio_close_fn(rdi = args, rsi = nargs) -> rax = None (rdx = TAG_PTR) or 0
+;; fileio_dealloc_warn_impl(rdi = PyFileIOObject*, rsi = source PyObject*) -> void
 ;;
-;; close() is idempotent, which the buffered layer relies on: it closes the
-;; raw file in its own close() and again in __del__.
+;; Emit ResourceWarning("unclosed file <repr(source)>", source=source) when
+;; this FileIO still owns an open descriptor (FIO_OPEN | FIO_CLOSEFD).
+;; Matches CPython's fileio_dealloc_warn: preserves any outer pending
+;; exception, forwards Warning subclasses (e.g. -Werror::ResourceWarning) to
+;; sys.unraisablehook, and silences spurious shutdown errors.
+;; ============================================================================
+FDW_SELF   equ 8
+FDW_SRC    equ 16
+FDW_EXC    equ 24
+FDW_REPR   equ 32
+FDW_PREF   equ 40
+FDW_MSG    equ 48
+FDW_FRAME  equ 48           ; + 0 pushes = 48, 16-aligned
+DEF_FUNC_LOCAL fileio_dealloc_warn_impl, FDW_FRAME
+    mov rax, [rdi + PyFileIOObject.fio_flags]
+    test rax, FIO_OPEN
+    jz .fdw_done
+    test rax, FIO_CLOSEFD
+    jz .fdw_done
+
+    mov [rbp - FDW_SELF], rdi
+    mov [rbp - FDW_SRC], rsi
+
+    ; Save any outer pending exception.
+    mov rax, [gs:ThreadState.current_exception]
+    mov [rbp - FDW_EXC], rax
+    test rax, rax
+    jz .fdw_no_saved
+    mov qword [gs:ThreadState.current_exception], 0
+.fdw_no_saved:
+
+    ; Build "unclosed file " + repr(source).
+    mov rdi, [rbp - FDW_SRC]
+    extern obj_repr
+    call obj_repr               ; err: 0 goes to .fdw_clear_and_restore
+    test rax, rax
+    jz .fdw_clear_and_restore
+    mov [rbp - FDW_REPR], rax
+
+    lea rdi, [rel im_rw_prefix]
+    call str_from_cstr_heap
+    mov [rbp - FDW_PREF], rax
+
+    mov rdi, rax
+    mov rsi, [rbp - FDW_REPR]
+    extern str_concat
+    call str_concat             ; err: tested below after releasing pieces
+    mov [rbp - FDW_MSG], rax
+    mov rdi, [rbp - FDW_PREF]
+    call obj_decref
+    mov rdi, [rbp - FDW_REPR]
+    call obj_decref
+    mov rdi, [rbp - FDW_MSG]
+    test rdi, rdi
+    jz .fdw_clear_and_restore
+
+    mov rsi, [rbp - FDW_SRC]
+    extern resource_warn_source
+    call resource_warn_source
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - FDW_MSG]
+    call obj_decref
+    add rsp, 8
+    pop rax
+    test eax, eax
+    jnz .fdw_restore
+
+    ; warn() raised: if it is a Warning subclass (e.g. filter == "error"),
+    ; report it via sys.unraisablehook; otherwise drop spurious shutdown errors.
+    mov rax, [gs:ThreadState.current_exception]
+    test rax, rax
+    jz .fdw_restore
+    mov qword [gs:ThreadState.current_exception], 0
+    mov [rbp - FDW_MSG], rax
+    mov rdi, [rax + PyObject.ob_type]
+    extern exc_Warning_type
+    lea rsi, [rel exc_Warning_type]
+    extern type_is_subtype
+    call type_is_subtype
+    test eax, eax
+    jz .fdw_drop_err
+    mov rdi, [rbp - FDW_MSG]
+    mov rsi, [rbp - FDW_SELF]
+    extern traceback_print_unraisable
+    call traceback_print_unraisable
+.fdw_drop_err:
+    mov rdi, [rbp - FDW_MSG]
+    call obj_decref
+    jmp .fdw_restore
+
+.fdw_clear_and_restore:
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .fdw_restore
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+
+.fdw_restore:
+    mov rax, [rbp - FDW_EXC]
+    test rax, rax
+    jz .fdw_done
+    mov [gs:ThreadState.current_exception], rax
+.fdw_done:
+    leave
+    ret
+END_FUNC fileio_dealloc_warn_impl
+
+;; ============================================================================
+;; fileio_dealloc_warn_fn(rdi = args, rsi = nargs) -> rax = None or 0
+;; FileIO._dealloc_warn(self, source) -> None
+;; ============================================================================
+DEF_FUNC fileio_dealloc_warn_fn
+    cmp rsi, 2
+    jne .fdwf_argerr
+    mov rcx, [rdi]
+    mov rsi, [rdi + 8]
+    mov rdi, rcx
+    call fileio_dealloc_warn_impl
+    LOAD_NONE rax
+    leave
+    ret
+.fdwf_argerr:
+    SET_EXC exc_TypeError_type, "_dealloc_warn() takes exactly one argument"
+    xor eax, eax
+    leave
+    ret
+END_FUNC fileio_dealloc_warn_fn
+
+;; ============================================================================
+;; FileIO.close(), and the predicates
+;; fileio_close_fn(rdi = args, rsi = nargs) -> rax = None or 0
+;;
+;; close() is idempotent, flushes via self.flush() first (preserving any flush
+;; exception while still closing the descriptor and chaining close errors onto
+;; it), emits ResourceWarning via _dealloc_warn when called during
+;; finalization (_finalizing is true), and raises OSError if sys_close fails.
 ;; ============================================================================
 FC_SELF   equ 8
-FC_FRAME  equ 16            ; + 0 pushes = 16
+FC_EXC    equ 16
+FC_NEWEXC equ 24
+FC_FRAME  equ 32            ; + 0 pushes = 32, 16-aligned
 
 DEF_FUNC fileio_close_fn, FC_FRAME
-    test rsi, rsi
-    jz .fc_argerr
+    cmp rsi, 1
+    jne .fc_argerr
     mov rdi, [rdi]
     mov [rbp - FC_SELF], rdi
+    mov qword [rbp - FC_EXC], 0
     test qword [rdi + PyFileIOObject.fio_flags], FIO_OPEN
     jz .fc_done
+
+    ; Call self.flush() via attribute lookup so both instance attributes
+    ; (f.flush = ...) and subclass overrides run (test_flush_error_on_close,
+    ; test_destructor).
+    call iob_flush_name
+    test rax, rax
+    jz .fc_after_flush
+    mov rdi, [rbp - FC_SELF]
+    mov rsi, rax
+    extern obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 with pending exc parked in FC_EXC below
+    test rax, rax
+    jz .fc_flush_maybe_exc
+    mov rdi, rax
+    push rdi
+    sub rsp, 8
+    xor esi, esi
+    xor edx, edx
+    extern obj_call_n
+    call obj_call_n             ; err: 0 parked in FC_EXC below
+    mov rdx, rax
+    add rsp, 8
+    pop rdi
+    push rdx
+    sub rsp, 8
+    DECREF_V rdi, rcx
+    add rsp, 8
+    pop rax
+    test rax, rax
+    jz .fc_flush_maybe_exc
+    DECREF_V rax, rcx
+    jmp .fc_after_flush
+.fc_flush_maybe_exc:
+    mov rax, [gs:ThreadState.current_exception]
+    test rax, rax
+    jz .fc_after_flush
+    mov qword [gs:ThreadState.current_exception], 0
+    mov [rbp - FC_EXC], rax
+
+.fc_after_flush:
+    ; If closing during finalization (_finalizing is truthy) and still open,
+    ; emit the unclosed-file ResourceWarning before closing the fd.
+    mov rdi, [rbp - FC_SELF]
+    test qword [rdi + PyFileIOObject.fio_flags], FIO_OPEN
+    jz .fc_finish_exc
+    call iob_finalizing_name
+    test rax, rax
+    jz .fc_do_close
+    mov rdi, [rbp - FC_SELF]
+    mov rsi, rax
+    extern obj_getattr_opt
+    call obj_getattr_opt        ; err: cleared below if absent or raised
+    test rax, rax
+    jz .fc_clear_fin_err
+    mov rdi, rax
+    push rdi
+    sub rsp, 8
+    call obj_is_true            ; err: <= 0 treated as false, cleared below
+    mov rdx, rax
+    add rsp, 8
+    pop rdi
+    push rdx
+    sub rsp, 8
+    DECREF_V rdi, rcx
+    add rsp, 8
+    pop rdx
+    cmp rdx, 1
+    jne .fc_clear_fin_err
+    mov rdi, [rbp - FC_SELF]
+    mov rsi, rdi
+    call fileio_dealloc_warn_impl
+    jmp .fc_do_close
+.fc_clear_fin_err:
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .fc_do_close
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+
+.fc_do_close:
+    mov rdi, [rbp - FC_SELF]
+    test qword [rdi + PyFileIOObject.fio_flags], FIO_OPEN
+    jz .fc_finish_exc
     mov rax, [rdi + PyFileIOObject.fio_flags]
     and rax, ~FIO_OPEN
     mov [rdi + PyFileIOObject.fio_flags], rax
     test rax, FIO_CLOSEFD
-    jz .fc_done
+    jz .fc_finish_exc
     mov rdi, [rdi + PyFileIOObject.fio_fd]
     call sys_close
-.fc_done:
-    LOAD_NONE rax
+    test rax, rax
+    jns .fc_finish_exc
+
+    ; sys_close failed: build OSError(-rax) and chain any saved flush error.
+    neg rax
     mov rdi, rax
-    call obj_incref
+    xor esi, esi
+    xor edx, edx
+    extern oserror_build
+    call oserror_build          ; err: NULL falls back to FC_EXC / fail
+    test rax, rax
+    jz .fc_finish_exc
+    mov [rbp - FC_NEWEXC], rax
+    mov rsi, [rbp - FC_EXC]
+    test rsi, rsi
+    jz .fc_set_close_exc
+    mov rdi, rax
+    extern exc_set_context
+    call exc_set_context
+    mov rdi, [rbp - FC_EXC]
+    mov qword [rbp - FC_EXC], 0
+    call obj_decref
+.fc_set_close_exc:
+    mov rax, [rbp - FC_NEWEXC]
+    mov [gs:ThreadState.current_exception], rax
+    jmp .fail
+
+.fc_finish_exc:
+    mov rax, [rbp - FC_EXC]
+    test rax, rax
+    jz .fc_done
+    mov [gs:ThreadState.current_exception], rax
+    jmp .fail
+
+.fc_done:
     LOAD_NONE rax
     leave
     ret
@@ -2534,6 +2798,28 @@ DEF_FUNC fileio_closed_get_fn
     ret
 END_FUNC fileio_closed_get_fn
 
+;; fileio_closefd_get_fn(rdi = args, rsi = nargs) -> rax = bool or 0
+DEF_FUNC fileio_closefd_get_fn
+    test rsi, rsi
+    jz .fcf_argerr
+    mov rdi, [rdi]
+    test qword [rdi + PyFileIOObject.fio_flags], FIO_CLOSEFD
+    jz .fcf_false
+    lea rax, [rel bool_true]
+    jmp .fcf_out
+.fcf_false:
+    lea rax, [rel bool_false]
+.fcf_out:
+    INCREF rax
+    leave
+    ret
+.fcf_argerr:
+    SET_EXC exc_TypeError_type, "closefd getter takes no arguments"
+    xor eax, eax
+    leave
+    ret
+END_FUNC fileio_closefd_get_fn
+
 ;; fileio_blksize_get_fn(rdi = args, rsi = nargs) -> rax = int Value or 0
 DEF_FUNC fileio_blksize_get_fn
     test rsi, rsi
@@ -2777,8 +3063,162 @@ DEF_FUNC_LOCAL iob_closed_name
 END_FUNC iob_closed_name
 
 section .bss
-iob_closed_cached: resq 1
+iob_closed_cached:     resq 1
+iob_finalizing_cached: resq 1
+iob_flush_cached:      resq 1
+iob_close_cached:      resq 1
 section .text
+
+;; ============================================================================
+;; iob_flush_name() -> rax = the str "flush", borrowed, or 0
+;; ============================================================================
+DEF_FUNC_LOCAL iob_flush_name
+    mov rax, [rel iob_flush_cached]
+    test rax, rax
+    jnz .ifln_done
+    CSTRING rdi, "flush"
+    call str_from_cstr_heap
+    test rax, rax
+    jz .ifln_done
+    mov [rel iob_flush_cached], rax
+.ifln_done:
+    leave
+    ret
+END_FUNC iob_flush_name
+
+;; ============================================================================
+;; iob_close_name() -> rax = the str "close", borrowed, or 0
+;; ============================================================================
+DEF_FUNC_LOCAL iob_close_name
+    mov rax, [rel iob_close_cached]
+    test rax, rax
+    jnz .icln_done
+    CSTRING rdi, "close"
+    call str_from_cstr_heap
+    test rax, rax
+    jz .icln_done
+    mov [rel iob_close_cached], rax
+.icln_done:
+    leave
+    ret
+END_FUNC iob_close_name
+
+;; ============================================================================
+;; iob_finalizing_name() -> rax = the str "_finalizing", borrowed, or 0
+;; ============================================================================
+DEF_FUNC_LOCAL iob_finalizing_name
+    mov rax, [rel iob_finalizing_cached]
+    test rax, rax
+    jnz .ifn_done
+    CSTRING rdi, "_finalizing"
+    call str_from_cstr_heap
+    test rax, rax
+    jz .ifn_done
+    mov [rel iob_finalizing_cached], rax
+.ifn_done:
+    leave
+    ret
+END_FUNC iob_finalizing_name
+
+;; ============================================================================
+;; iobase_del_fn(rdi = args, rsi = nargs) -> rax = None
+;;
+;; _IOBase.__del__, matching CPython's iobase_finalize:
+;; If self.closed is false, sets self._finalizing = True (ignoring attribute
+;; errors on slotted subclasses) and calls self.close(), silencing I/O errors
+;; during finalization.
+;; ============================================================================
+IBD_SELF  equ 8
+IBD_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+DEF_FUNC iobase_del_fn, IBD_FRAME
+    test rsi, rsi
+    jz .ibd_done
+    mov rax, [rdi]
+    mov [rbp - IBD_SELF], rax
+    V_TEST_PTR rax, rcx
+    ja .ibd_done
+
+    call iob_closed_name
+    test rax, rax
+    jz .ibd_clear_done
+    mov rdi, [rbp - IBD_SELF]
+    mov rsi, rax
+    call obj_getattr_opt        ; err: cleared below (detached/half-built stream)
+    test rax, rax
+    jz .ibd_clear_done
+    mov rdi, rax
+    push rdi
+    sub rsp, 8
+    call obj_is_true            ; err: -1 or 1 both skip close
+    mov rdx, rax
+    add rsp, 8
+    pop rdi
+    push rdx
+    sub rsp, 8
+    DECREF_V rdi, rcx
+    add rsp, 8
+    pop rdx
+    test rdx, rdx
+    jnz .ibd_clear_done         ; closed (1) or __bool__ raised (-1)
+
+    ; Signal close() that it was called from finalization.
+    call iob_finalizing_name
+    test rax, rax
+    jz .ibd_call_close
+    mov rdi, [rbp - IBD_SELF]
+    mov rcx, [rdi + PyObject.ob_type]
+    mov rcx, [rcx + PyTypeObject.tp_setattr]
+    test rcx, rcx
+    jz .ibd_call_close
+    mov rsi, rax
+    lea rdx, [rel bool_true]
+    call rcx                    ; err: cleared below (e.g. __slots__ subclass)
+    test rax, rax
+    jz .ibd_call_close
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .ibd_call_close
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+
+.ibd_call_close:
+    call iob_close_name
+    test rax, rax
+    jz .ibd_clear_done
+    mov rdi, [rbp - IBD_SELF]
+    mov rsi, rax
+    call obj_getattr_opt        ; err: cleared below
+    test rax, rax
+    jz .ibd_clear_done
+    mov rdi, rax
+    push rdi
+    sub rsp, 8
+    xor esi, esi
+    xor edx, edx
+    call obj_call_n             ; err: 0 or exception silenced below
+    mov rdx, rax
+    add rsp, 8
+    pop rdi
+    push rdx
+    sub rsp, 8
+    DECREF_V rdi, rcx
+    add rsp, 8
+    pop rax
+    test rax, rax
+    jz .ibd_clear_done
+    DECREF_V rax, rcx
+
+.ibd_clear_done:
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .ibd_done
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+.ibd_done:
+    LOAD_NONE rax
+    leave
+    ret
+END_FUNC iobase_del_fn
 
 ;; ============================================================================
 ;; iobase_exit_fn(rdi = args, rsi = nargs) -> rax = None, or 0 with the
@@ -2912,12 +3352,14 @@ DEF_FUNC_LOCAL io_make_fileio, MFI_FRAME
     IO_METHOD im_n_readable, fileio_readable_fn
     IO_METHOD im_n_writable, fileio_writable_fn
     IO_METHOD im_n_seekable, fileio_seekable_fn
-    IO_METHOD im_n_enter,    fileio_enter_fn
-    IO_METHOD im_n_exit,     fileio_exit_fn
-    IO_METHOD im_n_repr,     fileio_repr_fn
+    IO_METHOD im_n_enter,        fileio_enter_fn
+    IO_METHOD im_n_exit,         fileio_exit_fn
+    IO_METHOD im_n_repr,         fileio_repr_fn
+    IO_METHOD im_n_dealloc_warn, fileio_dealloc_warn_fn
 
-    IO_PROPERTY im_a_mode,   fileio_mode_get_fn
-    IO_PROPERTY im_a_closed, fileio_closed_get_fn
+    IO_PROPERTY im_a_mode,    fileio_mode_get_fn
+    IO_PROPERTY im_a_closed,  fileio_closed_get_fn
+    IO_PROPERTY im_a_closefd, fileio_closefd_get_fn
     IO_PROPERTY im_a_blksize, fileio_blksize_get_fn
 
     ; __module__ so the repr reads _io.FileIO, as CPython's does.

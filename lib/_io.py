@@ -310,20 +310,6 @@ class IOBase(_iocore._IOBase, metaclass=abc.ABCMeta):
             finally:
                 self.__closed = True
 
-    def __del__(self):
-        try:
-            closed = self.closed
-        except Exception:
-            # A detached stream raises ValueError here, and a half-built one
-            # AttributeError.  Neither is worth reporting from a finaliser.
-            return
-        if closed:
-            return
-        try:
-            self.close()
-        except Exception:
-            pass
-
     def seekable(self):
         return False
 
@@ -562,8 +548,19 @@ class _BufferedIOMixin(BufferedIOBase):
             raise ValueError("flush of closed file")
         raw.flush()
 
+    def _dealloc_warn(self, source):
+        if self._raw is not None:
+            warn = getattr(self._raw, "_dealloc_warn", None)
+            if warn is not None:
+                try:
+                    warn(source)
+                except Exception:
+                    pass
+
     def close(self):
         if self.raw is not None and not self.closed:
+            if getattr(self, "_finalizing", False):
+                self._dealloc_warn(self)
             try:
                 self.flush()
             finally:
@@ -873,15 +870,19 @@ class BufferedWriter(_BufferedIOMixin):
             return _BufferedIOMixin.seek(self, pos, whence)
 
     def close(self):
-        if self.raw is None or self.closed:
-            return
         with self._write_lock:
             if self.raw is None or self.closed:
                 return
-            try:
-                self._flush_unlocked()
-            finally:
-                self.raw.close()
+            if getattr(self, "_finalizing", False):
+                self._dealloc_warn(self)
+        # Drop _write_lock across self.flush() so subclass overrides and
+        # BufferedWriter.flush() can acquire it, then re-acquire for raw.close().
+        try:
+            self.flush()
+        finally:
+            with self._write_lock:
+                if self.raw is not None:
+                    self.raw.close()
 
 
 class BufferedRandom(BufferedWriter, BufferedReader):
@@ -1001,7 +1002,19 @@ class BufferedRWPair(BufferedIOBase):
     def flush(self):
         return self.writer.flush()
 
+    def _dealloc_warn(self, source):
+        for stream in (self.reader, self.writer):
+            if stream is not None:
+                warn = getattr(stream, "_dealloc_warn", None)
+                if warn is not None:
+                    try:
+                        warn(source)
+                    except Exception:
+                        pass
+
     def close(self):
+        if getattr(self, "_finalizing", False):
+            self._dealloc_warn(self)
         try:
             self.writer.close()
         finally:
@@ -1245,8 +1258,19 @@ class TextIOWrapper(TextIOBase):
         self.buffer.flush()
         self._telling = self._seekable
 
+    def _dealloc_warn(self, source):
+        if self._buffer is not None:
+            warn = getattr(self._buffer, "_dealloc_warn", None)
+            if warn is not None:
+                try:
+                    warn(source)
+                except Exception:
+                    pass
+
     def close(self):
         if self.buffer is not None and not self.closed:
+            if getattr(self, "_finalizing", False):
+                self._dealloc_warn(self)
             try:
                 self.flush()
             finally:
