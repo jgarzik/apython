@@ -1859,6 +1859,15 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     inc qword [rdx + rcx]
     add [rdx + rcx + 8], rax
 
+    cmp qword [rel gc_callbacks_list], 0
+    je .no_cb_stop
+    lea rdi, [rel gc_cb_stop]
+    mov esi, [rbp - GCG_GEN]
+    mov rdx, [rbp - GCG_FOUND]
+    xor ecx, ecx
+    call gc_invoke_callbacks
+.no_cb_stop:
+
     lea rcx, [rel gc_shards]
     xor edx, edx
 .gc_zero_cnts:
@@ -1871,20 +1880,13 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     mov qword [gs:ThreadState.gc_collect_rsp], 0
     mov qword [rel gc_collecting], 0
 
-    cmp qword [rel gc_callbacks_list], 0
-    je .no_cb_stop
-    lea rdi, [rel gc_cb_stop]
-    mov esi, [rbp - GCG_GEN]
-    mov rdx, [rbp - GCG_FOUND]
-    xor ecx, ecx
-    call gc_invoke_callbacks
-.no_cb_stop:
-
     mov eax, [rbp - GCG_GEN]
     test eax, eax
     jz .check_gen1
+    mov qword [rel gc_gen1_collections], 0
     cmp eax, 1
     je .inc_gen2_colls
+    mov qword [rel gc_gen2_collections], 0
     jmp .collect_done
 
 .check_gen1:

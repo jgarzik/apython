@@ -56,6 +56,22 @@ def test_callbacks():
         gc.callbacks.remove(cb2)
     print("callbacks", events)
 
+    # Allocating > gen0 threshold inside a "stop" callback must not re-enter
+    # collection recursively (as in test_generators.test_handle_frame_object_in_creation).
+    calls = []
+
+    def alloc_cb(phase, info):
+        calls.append(phase)
+        _ = [[i] for i in range(1200)]
+
+    gc.collect()
+    gc.callbacks.append(alloc_cb)
+    try:
+        gc.collect(0)
+    finally:
+        gc.callbacks.remove(alloc_cb)
+    print("callback_reentry", calls)
+
 
 def test_get_referents_immediates():
     print("ref_list", sorted(gc.get_referents([1, 3, 5])))
