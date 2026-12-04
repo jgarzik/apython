@@ -284,7 +284,7 @@ DEF_FUNC_BARE lex_str_prefix
     cmp al, 'f'
     je .ret_fmt
     cmp al, 'u'
-    je .ret_none                        ; u'' is a plain str; the u means nothing
+    je .ret_unicode                     ; u'' records Constant.kind = 'u'
     mov rax, -1
     ret
 
@@ -332,8 +332,8 @@ DEF_FUNC_BARE lex_str_prefix
 .ret_fmt:
     mov eax, TF_STR_FMT
     ret
-.ret_none:
-    xor eax, eax
+.ret_unicode:
+    mov eax, TF_STR_UNICODE
     ret
 END_FUNC lex_str_prefix
 
@@ -751,6 +751,13 @@ DEF_FUNC lex_run, LR_FRAME
     mov eax, [rbp - LR_ALTCOL]
     cmp eax, [r14 + rcx*4 + Lexer.alt_indents]
     jbe .tab_error
+    ; In eval mode an initial indent can never be valid; report it before
+    ; scanning later lines whose errors CPython's pull tokenizer never reaches.
+    cmp dword [rbx + Comp.mode], CMODE_EVAL
+    jne .do_indent_push
+    cmp qword [rbx + Comp.tokens + Buf.len], 0
+    je .eval_bad_indent
+.do_indent_push:
     cmp ecx, LEX_MAX_INDENT - 1
     jae .indent_deep
     inc ecx
@@ -764,6 +771,22 @@ DEF_FUNC lex_run, LR_FRAME
     xor r8d, r8d
     call lex_emit
     jmp .clear_bol
+.eval_bad_indent:
+    mov rax, r12
+    sub rax, [r14 + Lexer.line_start]
+    mov r8d, eax
+    test r8d, r8d
+    jz .eval_bad_indent_col
+    dec r8d
+.eval_bad_indent_col:
+    mov ecx, [r14 + Lexer.lineno]
+    mov r9d, ecx
+    mov r10d, -2
+    mov rdi, rbx
+    lea rsi, [rel exc_IndentationError_type]
+    CSTRING rdx, "unexpected indent"
+    call comp_error_span
+    jmp .fail
 .indent_deep:
     mov rdi, rbx
     lea rsi, [rel exc_IndentationError_type]

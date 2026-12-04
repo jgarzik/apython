@@ -514,7 +514,9 @@ END_FUNC comp_name_obj
 ;; current_exception directly leaves the caller free to clean up and return
 ;; a failure the ordinary way.
 ;; ============================================================================
-DEF_FUNC comp_set_pending, 8
+CSP_EXC   equ 16
+CSP_FRAME equ 24
+DEF_FUNC comp_set_pending, CSP_FRAME
     push rbx
     mov rbx, rdi
     cmp dword [rbx + Comp.err + CompErr.set], 0
@@ -523,28 +525,35 @@ DEF_FUNC comp_set_pending, 8
     mov rdi, [rbx + Comp.err + CompErr.type]
     mov rsi, [rbx + Comp.err + CompErr.msg]
     call exc_from_cstr
+    mov [rbp - CSP_EXC], rax
 
     ; A syntax error carries where it happened, in CPython's shape:
     ; args = (msg, (filename, lineno, offset, text)).  The traceback printer
     ; reads that tuple to produce the File/line/caret block, and str() reads it
     ; for the "(file, line N)" suffix; without it a syntax error is a bare
     ; message with nothing to locate it by.
-    push rax
     mov rdi, rbx
     mov rsi, rax
     call comp_attach_location
-    pop rax
 
-    ; Chain onto whatever was already being handled, as a raise would.
+    ; Chain onto an active exception (pending or currently handled), as a raise would.
+    mov rax, [rbp - CSP_EXC]
     mov rsi, [gs:ThreadState.current_exception]
     test rsi, rsi
-    jz .no_prev
-    push rax
+    jz .check_handled
     mov rdi, rax
     call exc_set_context
     mov rdi, [gs:ThreadState.current_exception]
     call obj_decref
-    pop rax
+    mov rax, [rbp - CSP_EXC]
+    jmp .no_prev
+.check_handled:
+    mov rsi, [gs:ThreadState.handled_exception]
+    test rsi, rsi
+    jz .no_prev
+    mov rdi, rax
+    call exc_set_context
+    mov rax, [rbp - CSP_EXC]
 .no_prev:
     mov [gs:ThreadState.current_exception], rax
 .none:
@@ -692,6 +701,10 @@ DEF_FUNC par_eval_root, PER_FRAME
 
 .at_end:
     mov rdi, rbx
+    call par_kind
+    cmp eax, TOK_INDENT
+    je .bad_indent
+    mov rdi, rbx
     mov esi, TOK_ENDMARKER
     CSTRING rdx, "invalid syntax"
     call par_expect
@@ -702,6 +715,23 @@ DEF_FUNC par_eval_root, PER_FRAME
     pop rbx
     leave
     ret
+.bad_indent:
+    mov rdi, rbx
+    call par_peek
+    mov ecx, [rax + Token.lineno]
+    mov r8d, [rax + Token.col]
+    test r8d, r8d
+    jz .bad_indent_col
+    dec r8d
+.bad_indent_col:
+    mov r9d, ecx
+    mov r10d, -2
+    mov rdi, rbx
+    lea rsi, [rel exc_IndentationError_type]
+    CSTRING rdx, "unexpected indent"
+    extern comp_error_span
+    extern exc_IndentationError_type
+    call comp_error_span
 .fail:
     xor eax, eax
     pop r12

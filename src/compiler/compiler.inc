@@ -145,6 +145,7 @@ TF_STR_BYTES    equ 0x0020   ; string prefix b
 TF_STR_FMT      equ 0x0040   ; string prefix f
 TF_NUM_FLOAT    equ 0x0080   ; NUMBER has a fractional part or exponent
 TF_NUM_IMAG     equ 0x0100   ; NUMBER has a j suffix
+TF_STR_UNICODE  equ 0x0200   ; string prefix u
 
 struc Token
     .kind:   resw 1  ; +0

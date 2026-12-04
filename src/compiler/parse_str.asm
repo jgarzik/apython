@@ -742,8 +742,9 @@ END_FUNC par_string_body
 ;; ============================================================================
 PS2_LINE  equ 16
 PS2_BYTES equ 24
-PS2_BUF   equ 64         ; a Buf lives here
-PS2_FRAME equ 72         ; + 1 push = 80
+PS2_UNI   equ 32
+PS2_BUF   equ 72         ; a Buf lives here
+PS2_FRAME equ 88         ; + 1 push = 96, 16-aligned
 global pf_string
 DEF_FUNC pf_string, PS2_FRAME
     push rbx
@@ -752,9 +753,14 @@ DEF_FUNC pf_string, PS2_FRAME
     call par_peek
     TOK_POS rax
     mov [rbp - PS2_LINE], rcx
-    movzx ecx, word [rax + Token.flags]
+    movzx edx, word [rax + Token.flags]
+    mov ecx, edx
     and ecx, TF_STR_BYTES
     mov [rbp - PS2_BYTES], rcx
+    xor ecx, ecx
+    test edx, TF_STR_UNICODE
+    setnz cl
+    mov [rbp - PS2_UNI], rcx
 
     ; Adjacent literals concatenate even when only some of them are f-strings,
     ; so the whole run is checked before deciding which shape to build.
@@ -816,7 +822,7 @@ DEF_FUNC pf_string, PS2_FRAME
 
     mov rdi, rbx
     mov esi, AST_CONST
-    xor edx, edx
+    mov rdx, [rbp - PS2_UNI]
     mov rcx, [rbp - PS2_LINE]
     xor r9d, r9d
     call ast_make
@@ -940,10 +946,13 @@ DEF_FUNC par_fstring_piece_any, PFA_FRAME
     call ast_obj
     mov r8, rax
     mov rcx, [rbp - PFA_TOK]
+    movzx edx, word [rcx + Token.flags]
+    test edx, TF_STR_UNICODE
+    setnz dl
+    movzx edx, dl
     TOK_POS rcx
     mov rdi, rbx
     mov esi, AST_CONST
-    xor edx, edx
     xor r9d, r9d
     call ast_make
     ; The piece ends at its OWN token, and the cursor is still on it -- this
