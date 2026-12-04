@@ -258,7 +258,8 @@ struc PyDictObject
     .dk_flags: resd 1     ; +84: DICT_FLAG_* (shared IC reader quiescence)
 endstruc
 
-DICT_FLAG_IC_SHARED equ 1 ; dict has lock-free IC readers; mutators quiesce
+DICT_FLAG_IC_SHARED     equ 1 ; dict has lock-free IC readers; mutators quiesce
+DICT_FLAG_INST_PRIVATE  equ 2 ; private instance __dict__, traversed inline by owner
 
 ; The dict is CPython's compact layout: a sparse index array over a *dense*
 ; entry array appended in insertion order.  Iteration walks the dense array,

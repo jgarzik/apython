@@ -2821,6 +2821,13 @@ DEF_FUNC builtin_vars_fn, VR_FRAME
     LOAD_INST_DICT rax, rdi, .vars_ask
     test rax, rax
     jz .vars_ask                ; see below
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    extern dict_materialize_private
+    call dict_materialize_private
+    add rsp, 8
+    pop rax
     INCREF rax
     leave
     ret

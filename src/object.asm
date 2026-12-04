@@ -1878,13 +1878,21 @@ DEF_FUNC obj_generic_attr, OGA_FRAME
     jnz .oga_none
     LOAD_INST_DICT rbx, rdi, .oga_none
     test rbx, rbx
-    jnz .oga_dict_have
+    jnz .oga_dict_materialize
     ; Not created yet: an instance gets its dict on first use, so asking for
     ; it has to create one or the attribute would come and go.
     call dict_new
     mov rbx, rax
+    mov rdi, rbx
+    extern gc_track
+    call gc_track
     mov rdi, [rbp - OGA_OBJ]
     STORE_INST_DICT rdi, rbx, rcx, .oga_dict_have
+    jmp .oga_dict_have
+.oga_dict_materialize:
+    mov rdi, rbx
+    extern dict_materialize_private
+    call dict_materialize_private
 .oga_dict_have:
     mov rdi, rbx
     call obj_incref

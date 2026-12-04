@@ -1897,6 +1897,9 @@ DEF_FUNC object_method_getstate, OGS_FRAME
     cmp qword [rax + PyDictObject.ob_size], 0
     je .ogs_no_dict
     mov [rbp - OGS_DICT], rax
+    mov rdi, rax
+    extern dict_materialize_private
+    call dict_materialize_private
 .ogs_no_dict:
 
     ; The slots: honor cls.__slotnames__ if present, else walk MRO slots.

@@ -544,38 +544,48 @@ END_FUNC gc_mod_get_referrers
 ;; ============================================================================
 ;; gc_mod_freeze(rdi = args, rsi = nargs) -> rax = None Value
 ;; freeze() / unfreeze() / get_freeze_count()
-;;
-;; CPython's permanent generation: freeze() moves everything tracked into a
-;; list the collector never walks, which is what a program does after startup
-;; so that a fork's copy-on-write pages are not dirtied by refcount writes on
-;; objects that will never be collected anyway.  There is no permanent
-;; generation here, and adding one is a collector change rather than a module
-;; one -- but the three functions exist and are honest: freeze() moves nothing
-;; and says so by leaving the count at zero, which is exactly what a program
-;; that calls unfreeze() straight after would see.
 ;; ============================================================================
 DEF_FUNC gc_mod_freeze
-    ; A full collection first, which is what CPython's freeze() effectively
-    ; leaves behind: everything unreachable is gone, and what is left would
-    ; have been the permanent generation's contents.
-    mov edi, 2
-    extern gc_collect_gen
-    call gc_collect_gen
+    test rsi, rsi
+    jnz .gmf_args
+    extern gc_freeze
+    call gc_freeze
     RET_NONE
+    leave
+    ret
+.gmf_args:
+    SET_EXC exc_TypeError_type, "freeze() takes no arguments"
     leave
     ret
 END_FUNC gc_mod_freeze
 
 ;; gc_mod_unfreeze(rdi = args, rsi = nargs) -> rax = None Value
 DEF_FUNC gc_mod_unfreeze
+    test rsi, rsi
+    jnz .gmu_args
+    extern gc_unfreeze
+    call gc_unfreeze
     RET_NONE
+    leave
+    ret
+.gmu_args:
+    SET_EXC exc_TypeError_type, "unfreeze() takes no arguments"
     leave
     ret
 END_FUNC gc_mod_unfreeze
 
-;; gc_mod_get_freeze_count(rdi = args, rsi = nargs) -> rax = int Value (0)
+;; gc_mod_get_freeze_count(rdi = args, rsi = nargs) -> rax = int Value
 DEF_FUNC gc_mod_get_freeze_count
-    mov rax, V_INT(0)
+    test rsi, rsi
+    jnz .gmfc_args
+    extern gc_get_freeze_count
+    call gc_get_freeze_count
+    mov rdi, rax
+    call val_from_i64
+    leave
+    ret
+.gmfc_args:
+    SET_EXC exc_TypeError_type, "get_freeze_count() takes no arguments"
     leave
     ret
 END_FUNC gc_mod_get_freeze_count

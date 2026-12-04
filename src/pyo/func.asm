@@ -2817,7 +2817,15 @@ DEF_FUNC func_clear, 8            ; 1 pushes, so rsp is 16-aligned
     call obj_decref
 .no_fdict:
     mov rdi, [rbx + PyFuncObject.func_qualname]
-    mov qword [rbx + PyFuncObject.func_qualname], 0
+    ; Replace with an empty string (matching CPython's func_clear) so repr()
+    ; on a cleared function renders "<function  at 0x...>" safely.
+    push rdi
+    sub rsp, 8
+    CSTRING rdi, ""
+    call str_from_cstr
+    mov [rbx + PyFuncObject.func_qualname], rax
+    add rsp, 8
+    pop rdi
     test rdi, rdi
     jz .no_fqual
     DECREF_V rdi, rcx

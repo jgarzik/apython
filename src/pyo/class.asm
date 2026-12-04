@@ -2454,12 +2454,19 @@ DEF_FUNC instance_traverse
 
     mov rbx, rdi
 
-    ; Visit the instance dict, wherever this family keeps it
-    ; No NULL test, and that is VISIT_PTR's doing rather than an omission: it
-    ; is NULL-safe.  An instance carries no dict until something puts one
-    ; there, so this is the ordinary case and not a rare one.  Swapping this
-    ; for VISIT_V would break it silently.
+    ; Visit the instance dict, wherever this family keeps it.
+    ; A private (unmaterialized) instance dict is not GC-tracked separately:
+    ; traverse its entries inline on behalf of the owning instance (matching
+    ; CPython 3.12 inline instance values).
     LOAD_INST_DICT rdi, rbx, .no_inst_dict
+    test rdi, rdi
+    jz .no_inst_dict
+    test dword [rdi + PyDictObject.dk_flags], DICT_FLAG_INST_PRIVATE
+    jz .it_visit_dict_obj
+    extern dict_traverse
+    call dict_traverse
+    jmp .no_inst_dict
+.it_visit_dict_obj:
     VISIT_PTR rdi
 .no_inst_dict:
 

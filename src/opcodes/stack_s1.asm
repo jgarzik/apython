@@ -416,7 +416,7 @@ DEF_FUNC_BARE op_load_global_module_s1
     lea rsi, [rel dict_type]
     cmp [rdi + PyObject.ob_type], rsi
     jne .lgm_s1_mt_deopt
-    cmp dword [rdi + PyDictObject.dk_flags], 0
+    test dword [rdi + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
     je .lgm_s1_mt_deopt
     movzx eax, word [rbx + 2]
     cmp rax, [rdi + PyDictObject.dk_nentries]
@@ -530,7 +530,7 @@ DEF_FUNC_BARE op_load_global_builtin_s1
     ja .lgb_s1_mt_deopt
     cmp [rdi + PyObject.ob_type], rsi
     jne .lgb_s1_mt_deopt
-    cmp dword [rdi + PyDictObject.dk_flags], 0
+    test dword [rdi + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
     je .lgb_s1_mt_deopt
     movzx eax, word [rbx + 2]
     cmp rax, [rdi + PyDictObject.dk_nentries]

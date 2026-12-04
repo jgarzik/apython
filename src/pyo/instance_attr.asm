@@ -1658,12 +1658,13 @@ SA_ARG_SZ   equ 32
     test rax, TYPE_FLAG_HAS_SLOTS
     jnz .sa_no_dict_error
 
-    ; Regular class without __slots__ — create dict on the fly (locked publish)
+    ; Regular class without __slots__ — create private dict on the fly (locked publish)
     push r12
     push r13
     push r14
     call dict_new
     mov r14, rax
+    or dword [r14 + PyDictObject.dk_flags], DICT_FLAG_INST_PRIVATE
     OBJ_LOCK rbx
     LOAD_INST_DICT rdi, rbx, .sa_unlock_no_dict
     test rdi, rdi

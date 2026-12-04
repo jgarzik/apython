@@ -1165,7 +1165,7 @@ DEF_FUNC dict_method_popitem
     mov [gs:ThreadState.ts_dict_ver], rax
     mov [rbx + PyDictObject.dk_version], rax
     OBJ_UNLOCK rbx
-    cmp dword [rbx + PyDictObject.dk_flags], 0
+    test dword [rbx + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
     je .dpopitem_no_quiesce
     extern ic_read_quiesce
     call ic_read_quiesce
