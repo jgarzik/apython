@@ -16,6 +16,7 @@ extern dict_set_str
 extern ast_at
 extern ast_child
 extern ast_obj_at
+extern ast_rawname_at
 extern buf_free
 extern buf_init
 extern buf_push_ptr
@@ -445,12 +446,43 @@ DEF_FUNC sym_visit, SV_FRAME
     cmp dword [rbx + Comp.in_comp_iter], 0
     je .name_store_done
     or r8d, DEF_COMP_ITER
+    ; PEP 572: a later `for` clause inside a comprehension cannot rebind a name
+    ; already targeted by a walrus expression in an earlier clause/filter.
+    push rdx
+    push r8
+    mov rdi, rbx
+    mov rsi, r12
+    call sym_get
+    pop r8
+    pop rdx
+    test eax, DEF_COMP_WALRUS
+    jnz .comp_inner_rebind
 .name_store_done:
     mov rdi, rbx
     mov rsi, r12
     mov rcx, r8
     call sym_add
     jmp .ok
+.comp_inner_rebind:
+    ; Use the unmangled name if private-name mangling rewrote it.
+    mov rax, [rbp - SV_NPTR]
+    mov esi, [rax + AstNode.a]
+    mov rdi, rbx
+    push rdx
+    push rdx                            ; 16-byte aligned
+    call ast_rawname_at
+    pop rdx
+    pop rdx
+    test eax, eax
+    jz .cir_have_name
+    mov esi, eax
+    mov rdi, rbx
+    call ast_obj_at
+    mov rdx, rax
+.cir_have_name:
+    CSTRING rax, "comprehension inner loop cannot rebind assignment expression target '"
+    CSTRING rcx, "'"
+    jmp .decl_fmt_err
 
 .annassign:
     mov rax, [rbp - SV_NPTR]
@@ -784,14 +816,32 @@ DEF_FUNC sym_visit, SV_FRAME
     mov [rbp - SV_N], rcx
     jmp .ne_iter_climb
 .ne_rebind:
+    ; Report the unmangled source name when private-name mangling rewrote it.
+    mov rdi, rbx
+    mov rsi, [rbp - SV_TARGET]
+    call ast_at
+    mov esi, [rax + AstNode.a]
+    mov rdi, rbx
+    call ast_rawname_at
+    mov rdx, [rbp - SV_NAME]
+    test eax, eax
+    jz .ne_rebind_name
+    mov esi, eax
+    mov rdi, rbx
+    call ast_obj_at
+    mov rdx, rax
+.ne_rebind_name:
+    push rdx
+    push rdx                            ; 16-byte aligned
     call comp_msg_start
     mov [rbp - SV_MSG], rax
     mov rdi, rax
     CSTRING rsi, "assignment expression cannot rebind comprehension iteration variable '"
     call comp_msg_cstr
-    mov rdi, rax
-    mov rsi, [rbp - SV_NAME]
+    pop rsi
+    pop rsi
     add rsi, PyStrObject.data
+    mov rdi, rax
     call comp_msg_cstr
     mov rdi, rax
     CSTRING rsi, "'"
@@ -849,7 +899,10 @@ DEF_FUNC sym_visit, SV_FRAME
     call sym_at
     xor r13d, r13d
     cmp dword [rax + Scope.kind], SCOPE_FUNCTION
+    je .ne_func_enclosing
+    cmp dword [rax + Scope.kind], SCOPE_LAMBDA
     jne .ne_is_global                   ; module or class: a global
+.ne_func_enclosing:
     ; ...and a function that declared the name `global` makes the target one
     ; too.  Taking the scope's kind as the whole answer declared it NONLOCAL,
     ; and sym_classify then walked out looking for a binding it had itself
@@ -878,10 +931,10 @@ DEF_FUNC sym_visit, SV_FRAME
 .ne_decl:
     cmp r13, [rbp - SV_N]
     je .ok
-    mov ecx, DEF_NONLOCAL
+    mov ecx, DEF_NONLOCAL | DEF_COMP_WALRUS
     cmp qword [rbp - SV_I], 0
     je .ne_decl_kind
-    mov ecx, DEF_GLOBAL
+    mov ecx, DEF_GLOBAL | DEF_COMP_WALRUS
 .ne_decl_kind:
     push rcx
     mov rdi, rbx

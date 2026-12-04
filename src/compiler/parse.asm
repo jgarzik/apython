@@ -1748,6 +1748,10 @@ DEF_FUNC pf_list, PG_FRAME
     call par_kind
     cmp eax, TOK_COMMA
     je .comma_ok
+    cmp eax, TOK_FOR
+    je .forgot_comp_parens
+    cmp eax, TOK_ASYNC
+    je .maybe_forgot_comp_parens
     mov rdi, rbx
     call par_last_pushed
     mov rsi, rax
@@ -1756,6 +1760,16 @@ DEF_FUNC pf_list, PG_FRAME
     test eax, eax
     jnz .fail
     jmp .close
+.maybe_forgot_comp_parens:
+    mov rdi, rbx
+    call par_peek_next
+    cmp word [rax + Token.kind], TOK_FOR
+    jne .close
+.forgot_comp_parens:
+    mov rdi, rbx
+    CSTRING rsi, "did you forget parentheses around the comprehension target?"
+    call par_syntax_error
+    jmp .fail
 .comma_ok:
     mov rdi, rbx
     call par_advance
@@ -1938,6 +1952,10 @@ DEF_FUNC pf_dictset, PD_FRAME
     call par_kind
     cmp eax, TOK_COMMA
     je .comma_ok
+    cmp eax, TOK_FOR
+    je .forgot_comp_parens
+    cmp eax, TOK_ASYNC
+    je .maybe_forgot_comp_parens
     mov rdi, rbx
     call par_last_pushed
     mov rsi, rax
@@ -1946,6 +1964,16 @@ DEF_FUNC pf_dictset, PD_FRAME
     test eax, eax
     jnz .fail
     jmp .close
+.maybe_forgot_comp_parens:
+    mov rdi, rbx
+    call par_peek_next
+    cmp word [rax + Token.kind], TOK_FOR
+    jne .close
+.forgot_comp_parens:
+    mov rdi, rbx
+    CSTRING rsi, "did you forget parentheses around the comprehension target?"
+    call par_syntax_error
+    jmp .fail
 .comma_ok:
     mov rdi, rbx
     call par_advance
@@ -2519,7 +2547,7 @@ DEF_FUNC in_call, ICL_FRAME
     mov rdi, rbx
     call par_advance                    ; the '='
     mov rdi, rbx
-    mov esi, BP_NONE
+    mov esi, BP_WALRUS
     call par_expr
     test rax, rax
     jz .fail
@@ -3306,7 +3334,7 @@ DEF_FUNC in_walrus, IW_FRAME
     mov rdi, rbx
     call par_advance                    ; `:=`
     mov rdi, rbx
-    mov esi, BP_LAMBDA
+    mov esi, BP_WALRUS
     call par_expr
     test rax, rax
     jz .fail
@@ -3336,7 +3364,12 @@ DEF_FUNC in_walrus, IW_FRAME
     je .bt_lambda
     cmp ecx, AST_CONST
     je .bt_literal
+    cmp ecx, AST_NAMEDEXPR
+    je .bt_invalid
     CSTRING rsi, "cannot use assignment expressions with expression"
+    jmp .bt_report
+.bt_invalid:
+    CSTRING rsi, "invalid syntax"
     jmp .bt_report
 .bt_tuple:
     CSTRING rsi, "cannot use assignment expressions with tuple"

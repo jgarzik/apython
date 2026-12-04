@@ -556,7 +556,7 @@ DEF_FUNC par_one_param, POP_FRAME
     mov r13d, 1
 .ann_expr:
     mov rdi, rbx
-    mov esi, BP_NONE
+    mov esi, BP_WALRUS
     call par_expr
     test rax, rax
     jz .fail
@@ -586,7 +586,7 @@ DEF_FUNC par_one_param, POP_FRAME
     mov rdi, rbx
     call par_advance
     mov rdi, rbx
-    mov esi, BP_NONE
+    mov esi, BP_WALRUS
     call par_expr
     test rax, rax
     jz .fail
@@ -683,7 +683,7 @@ DEF_FUNC ps_def, PDF_FRAME
     mov [rbp - PDF_ARGS], rax
     mov rdi, rbx
     mov esi, TOK_RPAR
-    CSTRING rdx, "'(' was never closed"
+    CSTRING rdx, "invalid syntax"
     call par_expect
     test eax, eax
     jz .fail

@@ -721,21 +721,42 @@ END_FUNC par_expr_stmt
 ;; ============================================================================
 ;; par_exprlist_stmt(Comp *c) -> node
 ;; An expression, or a bare comma-separated tuple: `a, b` and `x = 1, 2` both
-;; need one, and neither has brackets to delimit it.
+;; need one, and neither has brackets to delimit it.  Unparenthesised `:=` is
+;; forbidden here (Python's `star_expressions` grammar rule).
+;; ============================================================================
+DEF_FUNC_BARE par_exprlist_stmt
+    mov esi, BP_WALRUS
+    jmp par_exprlist_stmt_bp
+END_FUNC par_exprlist_stmt
+
+;; ============================================================================
+;; par_exprlist_named(Comp *c) -> node
+;; Like par_exprlist_stmt, but allows unparenthesised `:=` (for `match` subject).
+;; ============================================================================
+DEF_FUNC_BARE par_exprlist_named
+    xor esi, esi                        ; BP_NONE
+    jmp par_exprlist_stmt_bp
+END_FUNC par_exprlist_named
+
+;; ============================================================================
+;; par_exprlist_stmt_bp(Comp *c, int min_bp) -> node
+;; Shared core for par_exprlist_stmt and par_exprlist_named.
 ;; ============================================================================
 PX2_FIRST equ 16
 PX2_LINE  equ 24
 PX2_MARK  equ 32
+PX2_BP    equ 40
 PX2_FRAME equ 40         ; + 1 push = 48
-DEF_FUNC par_exprlist_stmt, PX2_FRAME
+DEF_FUNC_LOCAL par_exprlist_stmt_bp, PX2_FRAME
     push rbx
     mov rbx, rdi
+    mov [rbp - PX2_BP], rsi
     call par_peek
     TOK_POS rax
     mov [rbp - PX2_LINE], rcx
 
     mov rdi, rbx
-    mov esi, BP_NONE
+    mov rsi, [rbp - PX2_BP]
     call par_expr
     test rax, rax
     jz .fail
@@ -771,7 +792,7 @@ DEF_FUNC par_exprlist_stmt, PX2_FRAME
     cmp eax, TOK_RPAR
     je .tuple_done
     mov rdi, rbx
-    mov esi, BP_NONE
+    mov rsi, [rbp - PX2_BP]
     call par_expr
     test rax, rax
     jz .fail
@@ -802,7 +823,7 @@ DEF_FUNC par_exprlist_stmt, PX2_FRAME
     pop rbx
     leave
     ret
-END_FUNC par_exprlist_stmt
+END_FUNC par_exprlist_stmt_bp
 
 ;; ============================================================================
 ;; par_augop(Comp *c) -> eax = the NB_INPLACE_* code, or -1
@@ -1045,7 +1066,7 @@ DEF_FUNC_LOCAL ps_assert, PK_FRAME
     mov rdi, rbx
     call par_advance
     mov rdi, rbx
-    mov esi, BP_NONE
+    mov esi, BP_WALRUS
     call par_expr
     test rax, rax
     jz .fail
@@ -1059,7 +1080,7 @@ DEF_FUNC_LOCAL ps_assert, PK_FRAME
     mov rdi, rbx
     call par_advance
     mov rdi, rbx
-    mov esi, BP_NONE
+    mov esi, BP_WALRUS
     call par_expr
     test rax, rax
     jz .fail

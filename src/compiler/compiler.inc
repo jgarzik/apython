@@ -831,6 +831,9 @@ DEF_ANNOT      equ 0x200
 ; Free variable required by a non-inlined nested block (def/lambda/genexp),
 ; so an enclosing function must box it in a cell rather than keeping it fast.
 DEF_NONINLINE_FREE equ 0x400
+; Target of an assignment expression (`:=`) inside a comprehension, tracked in
+; every enclosing comprehension scope so a later `for` clause cannot rebind it.
+DEF_COMP_WALRUS    equ 0x800
 
 ; The resolved answer, stored in bits 12..14.
 SCOPE_SHIFT      equ 12

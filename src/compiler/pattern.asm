@@ -36,7 +36,7 @@ extern ast_obj_at
 extern ap_memcmp
 extern par_name_obj
 extern par_label_obj
-extern par_exprlist_stmt
+extern par_exprlist_named
 
 global ps_match
 global par_looks_like_match
@@ -173,9 +173,10 @@ DEF_FUNC ps_match, PM_FRAME
     mov rdi, rbx
     call par_advance                    ; the soft keyword `match`
 
-    ; The subject is an expression list: `match a, b:` matches the tuple.
+    ; The subject is an expression list: `match a, b:` matches the tuple, and
+    ; `match x := 1:` allows a top-level named expression.
     mov rdi, rbx
-    call par_exprlist_stmt
+    call par_exprlist_named
     test rax, rax
     jz .fail
     mov [rbp - PM_SUBJ], rax
