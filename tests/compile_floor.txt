@@ -231,6 +231,7 @@ test_container_operator_names
 test_container_repr_dunder
 test_contains_fallback
 test_context_chain_cycle
+test_contextvars_run_refcycles
 test_control_flow
 test_converter_dunders
 test_copyreg
@@ -304,8 +305,8 @@ test_dunder_descriptor
 test_dunder_not_callable
 test_dunder_protocols
 test_dunder_receiver
-test_dunder_return_types
 test_dunder_returns_str
+test_dunder_return_types
 test_dunders
 test_empty_bases
 test_encodings
@@ -333,13 +334,13 @@ test_exception_group_new
 test_exception_group_notes
 test_exception_group_parity
 test_exception_group_setattr
-test_exception_mixin_dict
 test_exceptiongroup_split
 test_exception_group_subclass
 test_exception_init
 test_exception_instance_dict
 test_exception_kwargs
 test_exception_metatype
+test_exception_mixin_dict
 test_exception_new
 test_exception_notes
 test_exceptions
@@ -388,6 +389,7 @@ test_format_map
 test_format
 test_format_spec_families
 test_format_spec
+test_frame_cell_detach
 test_frame_clear_generator
 test_frame_clear
 test_frame_lineno
@@ -399,8 +401,8 @@ test_frozenset_descriptors
 test_frozenset_hash
 test_frozenset
 test_fstring_build
-test_fstring_pep701
 test_fstring_parity
+test_fstring_pep701
 test_fstrings
 test_func_attrs
 test_func_defaults_write
@@ -412,6 +414,7 @@ test_function_module_assign
 test_functions
 test_future_annotations
 test_future_import
+test_gc_api_and_callbacks
 test_gc_dealloc_untrack
 test_gc_del_raises
 test_gc_finalizer_order
@@ -513,6 +516,7 @@ test_io_module
 test_io_prereqs
 test_io
 test_io_reentrant_lock
+test_io_resource_warning
 test_io_size_args
 test_io_subclass
 test_io_tail
@@ -650,8 +654,8 @@ test_operand_types
 test_operator_index
 test_operator_messages
 test_opt_settrace_lines
-test_ordereddict
 test_ordered_dict_parity
+test_ordereddict
 test_ordering_typeerror
 test_oserror_constructor
 test_oserror_layout
@@ -795,6 +799,7 @@ test_set_value_probe
 test_set_variadic
 test_shim_modules
 test_shutdown_finalizer
+test_shutdown_gc_modules
 test_signal_delivery
 test_signal_eintr
 test_signal_fsize
@@ -836,6 +841,7 @@ test_smallstr
 test_socket_dns_ipv6
 test_socket_module
 test_socket
+test_socket_resource_warning
 test_sorted_kwargs
 test_sort_str
 test_sort_timsort
