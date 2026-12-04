@@ -146,3 +146,41 @@ except TypeError as e:
 # 7. complex.real / complex.imag member descriptors + pow/complex kwargs.
 print("complex_descr", type(complex.real).__name__, (3 + 4j).real, (3 + 4j).imag)
 print("complex_kw", complex(real=2, imag=5), pow(base=2, exp=5, mod=7), pow(2, 3, None))
+
+
+# 8. Metaclass inheriting from (type, ABC) and super() on descriptor subclasses.
+import abc
+
+
+class MetaBase(metaclass=abc.ABCMeta):
+    @abc.abstractmethod
+    def x(self):
+        pass
+
+
+class MetaSub(type, MetaBase):
+    def x(self):
+        return 1
+
+
+class UsingMeta(metaclass=MetaSub):
+    pass
+
+
+class SubProp(property):
+    pass
+
+
+class PBase:
+    @SubProp
+    def val(self):
+        return 99
+
+
+class PSub(PBase):
+    @property
+    def val(self):
+        return super().val + 1
+
+
+print("meta_abc_and_super_subdescr", UsingMeta.__class__ is MetaSub, PSub().val)

@@ -468,6 +468,18 @@ DEF_FUNC_LOCAL abc_compute_abstracts, CA_FRAME
     jz .ca_base_loop
     V_TEST_PTR r12, rax
     ja .ca_base_loop
+    ; Only walk set/frozenset entries: type.__dict__['__abstractmethods__'] is
+    ; the getset descriptor itself, not a set of abstract method names.
+    mov rax, [r12 + PyObject.ob_type]
+    extern set_type
+    lea rcx, [rel set_type]
+    cmp rax, rcx
+    je .ca_is_set
+    extern frozenset_type
+    lea rcx, [rel frozenset_type]
+    cmp rax, rcx
+    jne .ca_base_drop
+.ca_is_set:
     mov qword [rbp - CA_IDX], 0
 .ca_names_loop:
     OBJ_LOCK r12

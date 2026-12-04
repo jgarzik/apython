@@ -393,6 +393,33 @@ DEF_FUNC super_lookup, SL_FRAME
     je .sl_bind_obj
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
     jnz .sl_bind_obj
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jz .sl_plain
+
+    ; Custom descriptor or subclass of classmethod/staticmethod/property:
+    ; call __get__(obj_or_None, obj_type) via dunder_call_3.
+    mov rsi, [rbp - SL_OBJ]
+    test rsi, rsi
+    jz .sl_descr_none
+    cmp rsi, [rbp - SL_OBJTYPE]
+    jne .sl_descr_call
+.sl_descr_none:
+    lea rsi, [rel none_singleton]
+.sl_descr_call:
+    mov rdi, rax
+    mov rdx, [rbp - SL_OBJTYPE]
+    test rdx, rdx
+    jnz .sl_descr_have_ot
+    lea rdx, [rel none_singleton]
+.sl_descr_have_ot:
+    extern dunder_get
+    lea rcx, [rel dunder_get]
+    extern dunder_call_3
+    call dunder_call_3          ; err: 0 (absent or raised) checked below
+    test rax, rax
+    jnz .sl_release_descriptor
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .sl_release_descriptor
 
 .sl_plain:
     mov rax, [rbp - SL_ATTR]
