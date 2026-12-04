@@ -148,9 +148,20 @@ DEF_FUNC ps_try, PT2_FRAME
     je .set_star
     cmp rax, rcx
     je .not_star
+    ; Span covers 'except' (6 bytes) or 'except*' (7 bytes).
+    lea r10d, [rcx + 6]                 ; 6 if except, 7 if except*
+    mov rax, [rbp - PT2_HLINE]
+    mov ecx, eax                        ; lineno
+    shr rax, 32
+    mov r8d, eax                        ; col
+    mov r9d, ecx                        ; end_lineno
+    add r10d, r8d                       ; end_col
     mov rdi, rbx
-    CSTRING rsi, "cannot have both 'except' and 'except*' on the same 'try'"
-    call par_syntax_error
+    extern exc_SyntaxError_type
+    lea rsi, [rel exc_SyntaxError_type]
+    CSTRING rdx, "cannot have both 'except' and 'except*' on the same 'try'"
+    extern comp_error_span
+    call comp_error_span
     jmp .fail
 .set_star:
     mov [rbp - PT2_STAR], rcx

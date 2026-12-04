@@ -1349,6 +1349,13 @@ DEF_FUNC_LOCAL par_class_pattern, KP_FRAME
     jmp .loop
 
 .pos_after_kw:
+    cmp dword [rbx + Comp.lex + Lexer.paren_depth], 0
+    je .pos_after_kw_err
+    mov rdi, rbx
+    extern par_unclosed
+    call par_unclosed
+    jmp .fail
+.pos_after_kw_err:
     mov rdi, rbx
     CSTRING rsi, "positional patterns follow keyword patterns"
     call par_syntax_error

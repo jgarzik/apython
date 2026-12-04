@@ -1045,6 +1045,18 @@ DEF_FUNC par_fstring_field, FF_FRAME
 .expr_check_eof:
     cmp eax, TOK_ENDMARKER
     je .expr_eof_ok
+    ; If the unexpected token can start an expression (e.g. f'{6 0}'), CPython
+    ; reports the missing-comma hint rather than the f-string delimiter hint.
+    extern prule_table
+    lea rcx, [rel prule_table]
+    imul rax, rax, PRule_size
+    cmp qword [rcx + rax + PRule.prefix], 0
+    je .expr_eof_delim
+    mov rdi, rbx
+    CSTRING rsi, "invalid syntax. Perhaps you forgot a comma?"
+    call par_syntax_error
+    jmp .expr_restore_fail
+.expr_eof_delim:
     mov rdi, rbx
     CSTRING rsi, "f-string: expecting '=', or '!', or ':', or '}'"
     call par_syntax_error

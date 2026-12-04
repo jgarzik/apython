@@ -1781,22 +1781,42 @@ DEF_FUNC_LOCAL cg_warn_bad_subscript, CWB_FRAME
     je .cwbs_not_subscr
     cmp edx, 1
     jne .cwbs_done
-    push rax
-    push rax                            ; 16-byte aligned
+    ; Sequence literal (list/tuple/str/bytes) indexed by a non-int/non-bool
+    ; literal expression -> missed-comma SyntaxWarning.
+    push rax                            ; seq type name
+    sub rsp, 8
     mov rdi, [rbp - CWB_COMP]
     mov esi, ebx
-    call ast_at
-    mov rcx, rax
-    pop rsi
-    pop rdx
-    test rcx, rcx
+    call cg_literal_type_name
+    add rsp, 8
+    pop rsi                             ; seq type name
+    test rax, rax
     jz .cwbs_done
-    cmp byte [rcx + AstNode.kind], AST_TUPLE
-    jne .cwbs_done
+    cmp byte [rax], 'i'                 ; "int"
+    je .cwbs_done
+    cmp word [rax], 'bo'                ; "bool"
+    je .cwbs_done
+    push rsi                            ; seq type name
+    push rax                            ; idx type name
+    call comp_msg_start
+    mov rbx, rax
+    mov rdi, rbx
+    mov rsi, [rsp + 8]
+    call comp_msg_cstr
+    mov rdi, rax
+    CSTRING rsi, " indices must be integers or slices, not "
+    call comp_msg_cstr
+    mov rdi, rax
+    mov rsi, [rsp]
+    call comp_msg_cstr
+    mov rdi, rax
+    CSTRING rsi, "; perhaps you missed a comma?"
+    call comp_msg_cstr
+    add rsp, 16
     mov rdi, [rbp - CWB_COMP]
-    CSTRING rdx, " indices must be integers or slices, not tuple; perhaps you missed a comma?"
-    mov ecx, [rbp - CWB_LINE]
-    call cg_emit_missed_comma
+    mov rsi, rbx
+    mov edx, [rbp - CWB_LINE]
+    call comp_warn
     jmp .cwbs_done
 .cwbs_not_subscr:
     mov rdi, [rbp - CWB_COMP]

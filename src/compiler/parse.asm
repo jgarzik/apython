@@ -1680,9 +1680,24 @@ DEF_FUNC pf_group, PG_FRAME
     dec rcx
     mov eax, [rax + rcx*4]
     mov [rbx + Comp.pending + Buf.len], rcx
+    push rax
+    push rax                            ; 16-byte aligned
+    mov rdi, rbx
+    mov esi, eax
+    call ast_at
+    cmp byte [rax + AstNode.kind], AST_STARRED
+    pop rax
+    pop rcx
+    je .bad_starred
     pop rbx
     leave
     ret
+.bad_starred:
+    mov rdi, rbx
+    mov esi, eax
+    CSTRING rdx, "cannot use starred expression here"
+    call comp_error_node
+    jmp .fail
 
 .make_tuple:
     mov rdi, rbx
@@ -1871,6 +1886,8 @@ DEF_FUNC pf_dictset, PD_FRAME
     call par_kind
     cmp eax, TOK_COLON
     je .dict_first
+    cmp eax, TOK_EQUAL
+    je .dict_eq_err
     cmp eax, TOK_FOR
     je .setcomp
     cmp eax, TOK_ASYNC
@@ -1892,6 +1909,22 @@ DEF_FUNC pf_dictset, PD_FRAME
     pop rbx
     leave
     ret
+.dict_eq_err:
+    push r8
+    push r8
+    mov rdi, rbx
+    mov esi, r8d
+    call ast_at
+    cmp byte [rax + AstNode.kind], AST_CONST
+    pop r8
+    pop rsi
+    CSTRING rdx, "cannot assign to expression here. Maybe you meant '==' instead of '='?"
+    jne .dict_eq_emit
+    CSTRING rdx, "cannot assign to literal here. Maybe you meant '==' instead of '='?"
+.dict_eq_emit:
+    mov rdi, rbx
+    call comp_error_node
+    jmp .fail
 .dict_first:
     mov [rbp - PD_KEY], r8
     mov rdi, rbx
@@ -2571,6 +2604,8 @@ DEF_FUNC in_call, ICL_FRAME
     je .star_arg
     cmp eax, TOK_DOUBLESTAR
     je .star_arg
+    cmp eax, TOK_YIELD
+    je .yield_arg_err
     mov rdi, rbx
     mov esi, BP_NONE
     call par_expr
@@ -2602,24 +2637,30 @@ DEF_FUNC in_call, ICL_FRAME
     ; `f(a + b = 1)` or `f(1 = 2)`: non-name target followed by `=`.
     mov rdi, rbx
     mov esi, eax
-    call ast_at
-    cmp byte [rax + AstNode.kind], AST_CONST
-    je .expr_assign_const
-    mov rdi, rbx
-    CSTRING rsi, 'expression cannot contain assignment, perhaps you meant "=="?'
-    call par_syntax_error
+    CSTRING rdx, 'expression cannot contain assignment, perhaps you meant "=="?'
+    call comp_error_node
     jmp .fail
-.expr_assign_const:
+.yield_arg_err:
     mov rdi, rbx
-    CSTRING rsi, 'expression cannot contain assignment, perhaps you meant "=="?'
+    CSTRING rsi, "invalid syntax"
     call par_syntax_error
     jmp .fail
 .genexp_arg:
+    push rax
+    push rax                            ; 16-byte aligned
+    mov rdi, rbx
+    mov esi, eax
+    call ast_at
+    mov ecx, [rax + AstNode.col]
+    shl rcx, 32
+    mov edx, [rax + AstNode.lineno]
+    or rcx, rdx                         ; element's own (lineno, col)
+    pop rdx                             ; elt node
+    pop rax
+    mov r8, rcx
     mov rdi, rbx
     mov esi, AST_GENEXP
-    mov rdx, rax
     xor ecx, ecx
-    mov r8, [rbp - ICL_LINE]
     xor r9d, r9d                        ; the caller consumes the ')'
     call par_comprehension
     test rax, rax
@@ -3540,6 +3581,20 @@ DEF_FUNC par_forgot_comma, PFC_FRAME
     mov r9d, [rax + Token.lineno]
     mov r10d, [rax + Token.col]
     add r10d, [rax + Token.len]
+    ; If a bracket was never closed and the following token is on a later line
+    ; (e.g. `a = ( 1, 2, 3\nb=3` or `[interesting\nfoo()\n`), report the
+    ; unclosed bracket rather than guessing a missing comma.
+    cmp dword [rbx + Comp.lex + Lexer.paren_depth], 0
+    je .pfc_emit
+    cmp r9d, [rbp - PFC_LINE]
+    je .pfc_emit
+    mov rdi, rbx
+    call par_unclosed
+    mov eax, 1
+    pop rbx
+    leave
+    ret
+.pfc_emit:
     mov ecx, [rbp - PFC_LINE]
     mov r8d, [rbp - PFC_COL]
     mov rdi, rbx

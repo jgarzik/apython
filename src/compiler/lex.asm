@@ -46,6 +46,7 @@ extern op_masks
 extern op_table
 
 extern exc_IndentationError_type
+extern exc_TabError_type
 extern exc_SyntaxError_type
 
 ; --- Named frame-layout constants ---
@@ -64,11 +65,12 @@ LR_KIND  equ 24          ; its token kind
 LR_FLAGS equ 32          ; its TF_* flags
 LR_STRNL equ 40          ; lines a string literal spanned, not applied yet
 LR_STRLS equ 48          ; where the last of those lines starts
-LR_SKIP  equ 96          ; an FsSkip, at [rbp-96, rbp-56): the f-string
+LR_SKIP   equ 96         ; an FsSkip, at [rbp-96, rbp-56): the f-string
                          ; scanner's state, derived rather than hand-picked so
                          ; that growing the struct cannot land it on the slots
                          ; above it
-LR_FRAME equ 104         ; + 5 pushes = 144
+LR_ALTCOL equ 104        ; alternate indentation column (tab=1) for TabError
+LR_FRAME  equ 120        ; + 5 pushes = 160, 16-aligned
 section .bss
 ;; Set around .sub_type_comment: was the `#` the first thing on its line?
 lex_tc_own_line: resb 1
@@ -528,6 +530,7 @@ DEF_FUNC lex_run, LR_FRAME
     mov dword [r14 + Lexer.paren_depth], 0
     mov dword [r14 + Lexer.indent_top], 0
     mov dword [r14 + Lexer.indents], 0
+    mov dword [r14 + Lexer.alt_indents], 0
     ; A span is a fragment in the middle of a line -- an f-string's replacement
     ; field -- so it does not begin a logical line.  Starting it at one would
     ; read `f'{ x }'`'s leading space as an indent.
@@ -543,6 +546,7 @@ DEF_FUNC lex_run, LR_FRAME
     ; .op_close already refuses to go below zero, so an unbalanced `)` inside
     ; the span cannot re-enable it.
     mov dword [r14 + Lexer.paren_depth], 1
+    mov byte [r14 + Lexer.open_ch], 0
 .whole_file:
 
 .top:
@@ -554,7 +558,8 @@ DEF_FUNC lex_run, LR_FRAME
     ;; --- measure the indentation of a new logical line --------------------
     ; Columns follow CPython: a space advances one, a tab advances to the next
     ; multiple of LEX_TABSIZE, a formfeed resets to zero.
-    xor r15d, r15d                      ; r15d = column
+    xor r15d, r15d                      ; r15d = column (tab=8)
+    mov qword [rbp - LR_ALTCOL], 0      ; alt column (tab=1) for TabError
 .ind_loop:
     cmp r12, r13
     jae .ind_done
@@ -568,6 +573,7 @@ DEF_FUNC lex_run, LR_FRAME
     jmp .ind_done
 .ind_space:
     inc r15d
+    inc qword [rbp - LR_ALTCOL]
     inc r12
     jmp .ind_loop
 .ind_tab:
@@ -578,10 +584,12 @@ DEF_FUNC lex_run, LR_FRAME
     inc eax
     imul eax, ecx
     mov r15d, eax
+    inc qword [rbp - LR_ALTCOL]
     inc r12
     jmp .ind_loop
 .ind_ff:
     xor r15d, r15d
+    mov qword [rbp - LR_ALTCOL], 0
     inc r12
     jmp .ind_loop
 .ind_done:
@@ -648,12 +656,16 @@ DEF_FUNC lex_run, LR_FRAME
     jmp .bol_cont_ws
 .bol_commit:
 
-    ; Compare against the top of the indent stack.
+    ; Compare against the top of the indent stack (and alt_indents for TabError).
     mov ecx, [r14 + Lexer.indent_top]
     mov edx, [r14 + rcx*4 + Lexer.indents]
     cmp r15d, edx
-    je .clear_bol
     ja .do_indent
+    jb .do_dedent
+    mov eax, [rbp - LR_ALTCOL]
+    cmp eax, [r14 + rcx*4 + Lexer.alt_indents]
+    jne .tab_error
+    jmp .clear_bol
 
 .do_dedent:
     ; Pop while the new column is below the top of the stack, then require an
@@ -662,7 +674,7 @@ DEF_FUNC lex_run, LR_FRAME
     mov ecx, [r14 + Lexer.indent_top]
     mov edx, [r14 + rcx*4 + Lexer.indents]
     cmp r15d, edx
-    je .clear_bol                       ; back to a level we know
+    je .dedent_chk_alt                  ; back to a level we know
     ja .dedent_bad                      ; between two levels
     test ecx, ecx
     jz .dedent_bad                      ; below column zero is not reachable
@@ -675,6 +687,22 @@ DEF_FUNC lex_run, LR_FRAME
     xor r8d, r8d
     call lex_emit
     jmp .do_dedent
+.dedent_chk_alt:
+    mov eax, [rbp - LR_ALTCOL]
+    cmp eax, [r14 + rcx*4 + Lexer.alt_indents]
+    jne .tab_error
+    jmp .clear_bol
+.tab_error:
+    mov r8, r12
+    sub r8, [r14 + Lexer.line_start]
+    mov ecx, [r14 + Lexer.lineno]
+    mov r9d, ecx
+    mov r10d, -1
+    mov rdi, rbx
+    lea rsi, [rel exc_TabError_type]
+    CSTRING rdx, "inconsistent use of tabs and spaces in indentation"
+    call comp_error_span
+    jmp .fail
 .dedent_bad:
     ; CPython blames the end of the unindented line (len + 1) with end_offset -1.
     mov rax, r12
@@ -702,11 +730,15 @@ DEF_FUNC lex_run, LR_FRAME
 
 .do_indent:
     mov ecx, [r14 + Lexer.indent_top]
+    mov eax, [rbp - LR_ALTCOL]
+    cmp eax, [r14 + rcx*4 + Lexer.alt_indents]
+    jbe .tab_error
     cmp ecx, LEX_MAX_INDENT - 1
     jae .indent_deep
     inc ecx
     mov [r14 + Lexer.indent_top], ecx
     mov [r14 + rcx*4 + Lexer.indents], r15d
+    mov [r14 + rcx*4 + Lexer.alt_indents], eax
     mov rdi, rbx
     mov esi, TOK_INDENT
     mov rdx, r12
@@ -1450,6 +1482,7 @@ DEF_FUNC lex_run, LR_FRAME
 .snc_empty_radix:
     movzx eax, byte [r15 + 1]
     or eax, 0x20
+    inc r15                             ; point at 'b'/'o'/'x' (CPython offset)
     cmp al, 'b'
     je .snc_bad_binary
     cmp al, 'o'
@@ -1688,6 +1721,23 @@ DEF_FUNC lex_run, LR_FRAME
     CSTRING rax, "invalid imaginary literal"
     jmp .snc_at_r15
 .snc_decimal_junk:
+    ; `32e-+4`: an 'e'/'E' followed by '+'/'-' (without exponent digits) points
+    ; at the sign character, matching CPython's tokenizer offset.
+    lea rax, [r12 + 1]
+    cmp rax, r13
+    jae .snc_dec_plain
+    movzx eax, byte [r12]
+    or eax, 0x20
+    cmp al, 'e'
+    jne .snc_dec_plain
+    movzx eax, byte [r12 + 1]
+    cmp al, '+'
+    je .snc_dec_expsign
+    cmp al, '-'
+    jne .snc_dec_plain
+.snc_dec_expsign:
+    lea r15, [r12 + 1]
+.snc_dec_plain:
     ; `1e`, `1if`, `2and`: CPython spans the literal itself, from its start.
     CSTRING rax, "invalid decimal literal"
     jmp .snc_at_r15
@@ -2070,9 +2120,87 @@ DEF_FUNC lex_run, LR_FRAME
     inc dword [r14 + Lexer.paren_depth]
     jmp .op_emit
 .op_close:
-    cmp dword [r14 + Lexer.paren_depth], 0
-    je .op_emit                         ; unbalanced; the parser reports it
-    dec dword [r14 + Lexer.paren_depth]
+    mov ecx, [r14 + Lexer.paren_depth]
+    test ecx, ecx
+    jz .op_unmatched
+    dec ecx
+    cmp ecx, LEX_MAX_BRACKET
+    jae .op_close_dec
+    movzx edx, byte [r14 + Lexer.open_ch + rcx]
+    test dl, dl
+    jz .op_unmatched                    ; synthetic depth=1 from f-string span
+    movzx eax, byte [r15]
+    cmp al, ')'
+    jne .op_chk_rsqb
+    cmp dl, '('
+    jne .op_mismatch
+    jmp .op_close_dec
+.op_chk_rsqb:
+    cmp al, ']'
+    jne .op_chk_rbrace
+    cmp dl, '['
+    jne .op_mismatch
+    jmp .op_close_dec
+.op_chk_rbrace:
+    cmp dl, '{'
+    jne .op_mismatch
+.op_close_dec:
+    mov [r14 + Lexer.paren_depth], ecx
+    jmp .op_emit
+.op_unmatched:
+    call comp_msg_start
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    CSTRING rsi, "unmatched '"
+    call comp_msg_cstr
+    movzx ecx, byte [r15]
+    mov [rax], cl
+    mov byte [rax + 1], 0x27
+    mov byte [rax + 2], 0
+    add rsp, 8
+    pop rdx
+    mov r8, r15
+    sub r8, [r14 + Lexer.line_start]
+    mov ecx, [r14 + Lexer.lineno]
+    mov r9d, ecx
+    lea r10d, [r8d + 1]
+    mov rdi, rbx
+    lea rsi, [rel exc_SyntaxError_type]
+    call comp_error_span
+    jmp .fail
+.op_mismatch:
+    ; eax = closing bracket, edx = opening bracket.
+    push rax
+    push rdx
+    call comp_msg_start
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    CSTRING rsi, "closing parenthesis '"
+    call comp_msg_cstr
+    mov rcx, [rsp + 24]
+    mov [rax], cl
+    mov byte [rax + 1], 0
+    lea rdi, [rax + 1]
+    CSTRING rsi, "' does not match opening parenthesis '"
+    call comp_msg_cstr
+    mov rcx, [rsp + 16]
+    mov [rax], cl
+    mov byte [rax + 1], 0x27
+    mov byte [rax + 2], 0
+    add rsp, 8
+    pop rdx
+    add rsp, 16
+    mov r8, r15
+    sub r8, [r14 + Lexer.line_start]
+    mov ecx, [r14 + Lexer.lineno]
+    mov r9d, ecx
+    lea r10d, [r8d + 1]
+    mov rdi, rbx
+    lea rsi, [rel exc_SyntaxError_type]
+    call comp_error_span
+    jmp .fail
 .op_emit:
     mov rdi, rbx
     mov rsi, [rbp - LR_KIND]

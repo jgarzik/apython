@@ -867,6 +867,8 @@ DEF_FUNC_LOCAL par_exprlist_stmt_bp, PX2_FRAME
     je .tuple_done
     cmp eax, TOK_RPAR
     je .tuple_done
+    cmp eax, TOK_YIELD
+    je .yield_after_comma
     mov rdi, rbx
     mov rsi, [rbp - PX2_BP]
     call par_expr
@@ -894,6 +896,10 @@ DEF_FUNC_LOCAL par_exprlist_stmt_bp, PX2_FRAME
     pop rbx
     leave
     ret
+.yield_after_comma:
+    mov rdi, rbx
+    CSTRING rsi, "invalid syntax"
+    call par_syntax_error
 .fail:
     xor eax, eax
     pop rbx
@@ -1090,13 +1096,51 @@ DEF_FUNC_LOCAL ps_del, PK_FRAME
     je .bt_call
     cmp ecx, AST_NAMEDEXPR
     je .bt_named
+    cmp ecx, AST_STARRED
+    je .bt_starred
+    cmp ecx, AST_IFEXP
+    je .bt_ifexp
     CSTRING rsi, "cannot delete expression"
+    jmp .bt_report
+.bt_starred:
+    CSTRING rsi, "cannot delete starred"
+    jmp .bt_report
+.bt_ifexp:
+    CSTRING rsi, "cannot delete conditional expression"
     jmp .bt_report
 .bt_named:
     CSTRING rsi, "cannot delete named expression"
     jmp .bt_report
 .bt_literal:
+    mov esi, [rax + AstNode.a]
+    mov rdi, rbx
+    extern ast_obj_at, none_singleton, bool_true, bool_false, ellipsis_singleton
+    call ast_obj_at
+    lea rcx, [rel none_singleton]
+    cmp rax, rcx
+    je .bt_none
+    lea rcx, [rel bool_true]
+    cmp rax, rcx
+    je .bt_true
+    lea rcx, [rel bool_false]
+    cmp rax, rcx
+    je .bt_false
+    lea rcx, [rel ellipsis_singleton]
+    cmp rax, rcx
+    je .bt_ellipsis
     CSTRING rsi, "cannot delete literal"
+    jmp .bt_report
+.bt_none:
+    CSTRING rsi, "cannot delete None"
+    jmp .bt_report
+.bt_true:
+    CSTRING rsi, "cannot delete True"
+    jmp .bt_report
+.bt_false:
+    CSTRING rsi, "cannot delete False"
+    jmp .bt_report
+.bt_ellipsis:
+    CSTRING rsi, "cannot delete ellipsis"
     jmp .bt_report
 .bt_call:
     CSTRING rsi, "cannot delete function call"
@@ -2509,8 +2553,10 @@ DEF_FUNC par_for_target, PFT_FRAME
     ret
 .bad:
     mov rdi, rbx
-    CSTRING rsi, "cannot assign to that loop target"
-    call par_syntax_error
+    mov esi, [rbp - PFT_FIRST]
+    CSTRING rdx, "cannot assign to that loop target"
+    extern comp_error_node
+    call comp_error_node
 .fail:
     xor eax, eax
     pop rbx

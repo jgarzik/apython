@@ -580,6 +580,7 @@ struc Lexer
     .open_line:    resd LEX_MAX_BRACKET
     .open_col:     resd LEX_MAX_BRACKET
     .indents:      resd LEX_MAX_INDENT  ; column stack, .indents[0] == 0
+    .alt_indents:  resd LEX_MAX_INDENT  ; alt column stack (tab=1), for TabError
 endstruc
 
 ;; ===========================================================================

@@ -1478,7 +1478,7 @@ def _decode_source(data, filename="<string>"):
         norm = _normal_name(cookie)
         if has_bom and norm != "utf-8":
             raise SyntaxError(
-                "encoding problem: %s with BOM" % norm, (filename, 0, 0, "")
+                "encoding problem: %s with BOM" % norm, (filename, 0, -1, None)
             )
         try:
             ci = lookup(norm)
@@ -1502,10 +1502,19 @@ def _decode_source(data, filename="<string>"):
             )
         return out
 
-    # BOM with no coding cookie -> decode as UTF-8
+    # No coding cookie -> decode as UTF-8
     try:
         return b.decode("utf-8", "strict")
     except UnicodeDecodeError as exc:
+        if not has_bom and isinstance(filename, str) and not filename.startswith("<"):
+            bad_byte = b[exc.start]
+            lineno = b[:exc.start].count(b"\n") + 1
+            raise SyntaxError(
+                "Non-UTF-8 code starting with '\\x%02x' in file %s on line %d, "
+                "but no encoding declared; see https://peps.python.org/pep-0263/ for details"
+                % (bad_byte, filename, lineno),
+                (filename, lineno, 0, None),
+            ) from None
         raise SyntaxError(
             "(unicode error) %s" % exc, (filename, 1, 0, "")
         ) from None
