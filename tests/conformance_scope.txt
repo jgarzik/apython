@@ -46,7 +46,9 @@ retest test.pickletester.AbstractUnpickleTests.test_bad_ext_inverted_registry Be
 retest test.test_array.MiscTest.test_disallow_instantiation Behavioural Python test guarded by cpython_only.
 retest test.test_array.MiscTest.test_immutable Behavioural Python test guarded by cpython_only.
 retest test.test_ast.test_ast.ConstantTests.test_load_const Behavioural Python test guarded by cpython_only.
-retest test.test_ast.test_ast.ModuleStateTests Behavioural Python test guarded by cpython_only.
+retest test.test_ast.test_ast.ModuleStateTests.test_reload_module Behavioural Python test guarded by cpython_only.
+retest test.test_ast.test_ast.ModuleStateTests.test_sys_modules Behavioural Python test guarded by cpython_only.
+exclude test.test_ast.test_ast.ModuleStateTests.test_subinterpreter Exercises CPython subinterpreters (_xxsubinterpreters).
 retest test.test_asyncio.test_tasks.GenericTaskTests.test_asyncio_module_compiled Behavioural Python test guarded by cpython_only.
 retest test.test_builtin.BuiltinTest.test_sum_accuracy Behavioural Python test guarded by cpython_only.
 retest test.test_builtin.BuiltinTest.test_zip_result_gc Behavioural Python test guarded by cpython_only.

@@ -20,12 +20,14 @@ extern sym_lp_index
 extern asm_assemble
 extern ast_at
 extern ast_child
+extern ast_span_at
 extern cg_const
 extern ast_obj
 extern cg_emit
 extern cg_emit_jump
 extern cg_emit_jump_back
 extern cg_expr
+extern cg_jump_if
 extern cg_set_loc
 extern cg_label_bind
 extern cg_label_new
@@ -422,10 +424,19 @@ DEF_FUNC cg_comp_body, CB2_FRAME
     mov rdi, r12
     call cg_const
     mov rdx, rax
+    mov ecx, [r12 + CompUnit.lastline]
+    mov [r12 + CompUnit.curline], ecx
+    mov eax, [r12 + CompUnit.lastend]
+    mov [r12 + CompUnit.curend], eax
+    mov eax, [r12 + CompUnit.lastcol]
+    mov [r12 + CompUnit.curcol], eax
+    mov eax, [r12 + CompUnit.lastendcol]
+    mov [r12 + CompUnit.curendcol], eax
     mov rdi, r12
     mov esi, OP_RETURN_CONST
-    xor ecx, ecx
     call cg_emit
+    cmp dword [rax + Instr.line], 0
+    jnz .assemble
     or byte [rax + Instr.flags], IF_NOLINE
 
 .assemble:
@@ -778,20 +789,14 @@ DEF_FUNC cg_comp_clause, CC5_FRAME
     mov rdx, [rbp - CC5_J]
     mov rdi, rbx
     call ast_child
-    mov rdx, rax
+    mov edx, eax
     mov rdi, rbx
     mov rsi, r12
-    call cg_expr
+    mov rcx, [rbp - CC5_CONT]
+    xor r8d, r8d                        ; jump to loop tail if false
+    call cg_jump_if
     test eax, eax
     jz .fail
-    ; A failed condition jumps FORWARD to the loop's tail, which then jumps
-    ; back: POP_JUMP_IF_FALSE only ever adds its delta, so it cannot target
-    ; something already emitted.
-    mov rdi, r12
-    mov esi, OP_POP_JUMP_IF_FALSE
-    mov rdx, [rbp - CC5_CONT]
-    mov rcx, [rbp - CC5_LINE]
-    call cg_emit_jump
     inc qword [rbp - CC5_J]
     jmp .cond_loop
 
@@ -811,22 +816,37 @@ DEF_FUNC cg_comp_clause, CC5_FRAME
     mov rdi, r12
     mov rsi, [rbp - CC5_CONT]
     call cg_label_bind
+    ; Keep the element span set by cg_comp_element for JUMP_BACKWARD.
     mov rdi, r12
     mov esi, OP_JUMP_BACKWARD
     mov rdx, [rbp - CC5_TOP]
-    mov rcx, [rbp - CC5_LINE]
+    mov ecx, [r12 + CompUnit.curline]
     call cg_emit_jump_back
     mov rdi, r12
     mov rsi, [rbp - CC5_EXIT]
     call cg_label_bind
-    mov esi, OP_END_FOR
     cmp qword [rbp - CC5_ASYNC], 0
-    je .sync_end
+    jne .async_end
+    ; Sync END_FOR takes the clause's iterable span (matches CPython).
+    mov rdi, rbx
+    mov rsi, [rbp - CC5_CL]
+    call ast_at
+    mov edx, [rax + AstNode.b]
+    mov rdi, rbx
+    mov rsi, r12
+    call cg_set_loc
+    mov esi, OP_END_FOR
+    jmp .sync_end
+.async_end:
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call cg_set_loc
     mov esi, OP_END_ASYNC_FOR
 .sync_end:
     mov rdi, r12
     xor edx, edx
-    mov rcx, [rbp - CC5_LINE]
+    mov ecx, [r12 + CompUnit.curline]
     call cg_emit
     mov eax, 1
     jmp .ret
@@ -887,11 +907,36 @@ DEF_FUNC cg_comp_element, CE4_FRAME
     call cg_expr
     test eax, eax
     jz .fail
+    ; Span for MAP_ADD and JUMP_BACKWARD: key start -> value end.
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_at
+    mov edx, [rax + AstNode.a]
+    mov rdi, rbx
+    mov rsi, r12
+    call cg_set_loc
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_at
+    mov esi, [rax + AstNode.b]
+    mov rdi, rbx
+    call ast_span_at
+    test rax, rax
+    jz .dc_emit
+    mov ecx, [rax + AstSpan.end_lineno]
+    mov edx, [rax + AstSpan.end_col]
+    test ecx, ecx
+    jl .dc_emit
+    test edx, edx
+    jl .dc_emit
+    mov [r12 + CompUnit.curend], ecx
+    mov [r12 + CompUnit.curendcol], edx
+.dc_emit:
     mov rdi, r12
     mov esi, OP_MAP_ADD
     mov rdx, [rbp - CE4_DEPTH]
     inc rdx
-    mov rcx, [rbp - CE4_LINE]
+    mov ecx, [r12 + CompUnit.curline]
     call cg_emit
     jmp .ok
 
@@ -900,11 +945,19 @@ DEF_FUNC cg_comp_element, CE4_FRAME
     mov rsi, r13
     call ast_at
     mov edx, [rax + AstNode.a]
+    push rdx
+    push rdx                            ; 16-byte aligned
     mov rdi, rbx
     mov rsi, r12
     call cg_expr
+    pop rdx
+    pop rdx
     test eax, eax
     jz .fail
+    ; Attribute YIELD_VALUE / LIST_APPEND / SET_ADD (and JUMP_BACKWARD) to elt.
+    mov rdi, rbx
+    mov rsi, r12
+    call cg_set_loc
 
     cmp qword [rbp - CE4_KIND], AST_GENEXP
     jne .accumulate
@@ -914,23 +967,23 @@ DEF_FUNC cg_comp_element, CE4_FRAME
     mov rdi, r12
     mov esi, OP_CALL_INTRINSIC_1
     mov edx, INTRINSIC_ASYNC_GEN_WRAP
-    mov rcx, [rbp - CE4_LINE]
+    mov ecx, [r12 + CompUnit.curline]
     call cg_emit
 .plain_yield:
     mov rdi, r12
     mov esi, OP_YIELD_VALUE
     xor edx, edx
-    mov rcx, [rbp - CE4_LINE]
+    mov ecx, [r12 + CompUnit.curline]
     call cg_emit
     mov rdi, r12
     mov esi, OP_RESUME
     mov edx, 1
-    mov rcx, [rbp - CE4_LINE]
+    mov ecx, [r12 + CompUnit.curline]
     call cg_emit
     mov rdi, r12
     mov esi, OP_POP_TOP
     xor edx, edx
-    mov rcx, [rbp - CE4_LINE]
+    mov ecx, [r12 + CompUnit.curline]
     call cg_emit
     jmp .ok
 
@@ -943,7 +996,7 @@ DEF_FUNC cg_comp_element, CE4_FRAME
     mov rdi, r12
     mov rdx, [rbp - CE4_DEPTH]
     inc rdx
-    mov rcx, [rbp - CE4_LINE]
+    mov ecx, [r12 + CompUnit.curline]
     call cg_emit
 .ok:
     mov eax, 1
@@ -1331,9 +1384,34 @@ DEF_FUNC sym_comp_finalize_inline, SCFI_FRAME
     mov rdi, rbx
     mov esi, r12d
     call sym_at
-    test dword [rax + Scope.flags], SCF_COROUTINE | SCF_GENERATOR
+    test dword [rax + Scope.flags], SCF_GENERATOR
     jnz .done
-
+    ; Async list/set/dict comprehensions inline into an enclosing async def
+    ; (or top-level await module), matching PEP 709.
+    test dword [rax + Scope.flags], SCF_COROUTINE
+    jz .can_inline
+    mov ecx, [rax + Scope.parent]
+.chk_async_parent:
+    test ecx, ecx
+    jz .done
+    mov rdi, rbx
+    mov esi, ecx
+    call sym_at
+    test dword [rax + Scope.flags], SCF_INLINED
+    jz .chk_async_owner
+    mov ecx, [rax + Scope.parent]
+    jmp .chk_async_parent
+.chk_async_owner:
+    test dword [rax + Scope.flags], SCF_ASYNC_DEF | SCF_COROUTINE
+    jnz .can_inline
+    cmp dword [rax + Scope.kind], SCOPE_MODULE
+    jne .done
+    cmp dword [rbx + Comp.allow_top_level_await], 0
+    je .done
+.can_inline:
+    mov rdi, rbx
+    mov esi, r12d
+    call sym_at
     or dword [rax + Scope.flags], SCF_INLINED
 
     ; Check whether this inlined comprehension mentions `super` or `__class__`.
@@ -1831,20 +1909,29 @@ DEF_FUNC_LOCAL cg_e_comp_inlined, CI_FRAME
     mov rsi, rax
     call ast_at
     mov edx, [rax + AstNode.b]
-    push rdx
+    movzx ecx, byte [rax + AstNode.subkind] ; is_async
+    push rcx
     push rdx                            ; 16-byte aligned
     mov rdi, rbx
     mov rsi, r12
     call cg_expr
     pop rdx
-    pop rdx
+    pop rcx
     test eax, eax
     jz .fail
+    push rcx
+    push rcx                            ; 16-byte aligned
     mov rdi, rbx
     mov rsi, r12
     call cg_set_loc
-    mov rdi, r12
+    pop rcx
+    pop rcx
     mov esi, OP_GET_ITER
+    test ecx, ecx
+    jz .ci_emit_iter
+    mov esi, OP_GET_AITER
+.ci_emit_iter:
+    mov rdi, r12
     xor edx, edx
     mov ecx, [r12 + CompUnit.curline]
     call cg_emit

@@ -16,6 +16,7 @@ test_array_file
 test_array_parity
 test_array
 test_asend_methods
+test_ast_feature_validation
 test_ast_mangling
 test_ast
 test_ast_type_comments
@@ -208,6 +209,7 @@ test_compile_nfkc_names
 test_compile_numbers
 test_compile_operators
 test_compile_pep695
+test_compile_positions_stacksize
 test_compile_precedence
 test_compile_qualname
 test_compile_scope_rules

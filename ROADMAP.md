@@ -13,17 +13,17 @@ answers differently from CPython and why; nothing in it is a ruling, and the
 entries that cost tests are scheduled here like any other gap.
 
 Every number below was measured against a CPython 3.12.9 built from
-`~/tmp/repo/cpython`: conformance on 2026-12-04 at `6ec5bdb2`, benchmarks on
+`~/tmp/repo/cpython`: conformance on 2026-12-04 at `6983795e`, benchmarks on
 2026-12-03 at `e0c997fb`.  They are a snapshot for ranking, not a
 ledger: re-measure at each phase gate.
 
 ## Where we are
 
 The latest matched CPython 3.12.9 run (`make conformance`) reports
-**40,682 of 42,279** passing test IDs in mission scope (**96.22%**; files
-29,626/30,995 = 95.58%, packages 11,056/11,284 = 97.98%) and **40,778 of 43,386**
-against the full measured denominator (**93.99%**; files 29,722/31,322, packages
-11,056/12,064), with **zero crashes** across all suites
+**40,782 of 42,278** passing test IDs in mission scope (**96.46%**; files
+29,693/30,995 = 95.80%, packages 11,089/11,283 = 98.28%) and **40,878 of 43,386**
+against the full measured denominator (**94.22%**; files 29,789/31,322, packages
+11,089/12,064), with **zero crashes** across all suites
 (but see the intermittent loaded-sweep fork hangs under Open defects).
 
 The unit, CPython, source, curated CPython-source and stdlib gates pass
@@ -71,7 +71,7 @@ behavioural definitions guarded by `cpython_only` into the matched run.
 Measured, by running those tests with the implementation name patched to
 `cpython`: un-skipping `test_call` exposes a segfault in `test_super_deep`
 (deep recursion overruns the C stack).  Mission conformance has crossed the
-95% target (**96.22%**); the next target is 96.5%.
+95% target (**96.46%**); the next target is 97%.
 
 ## The sequence
 
@@ -100,12 +100,9 @@ on what is missing, so none of this shows in the headline.
   edge cases beyond builtin callable types, `__text_signature__`/`__doc__`,
   structseq descriptors, and slot-only attributes.
 
-### Phase 4 -- Code objects, the compiler's public face, tracing
+### Phase 4 -- Tracing and profiling
 
-- **`ast` and `compile`.** `feature_version`, AST node validation, and type
-  comments (`test_ast` 38, `test_type_comments` 10); bytecode source
-  positions and expression stack-size optimization (`test_compile` 50).
-- **Tracing.** `test_sys_settrace` (43): `JumpTestCase` (`f_lineno`
+- **Tracing.** `test_sys_settrace` (42): `JumpTestCase` (`f_lineno`
   assignment), and the 'exception' event legacy tracing reports for the
   StopIteration that `INSTRUMENTED_END_SEND` / `END_FOR` raise when an
   `async for` or a `for` exhausts a generator, which our VM does not emit.
@@ -183,9 +180,10 @@ rows are owed.  Ratios are apython speed over CPython's.
 
 ## Open defects
 
-- **`test_concurrent_futures`** (and occasionally `test_multiprocessing_fork`)
-  hangs intermittently under a heavily loaded parallel sweep (`--jobs 12`);
-  both complete cleanly when run isolated (`241/246` and `347/350`).
+- **`test_concurrent_futures`** (and occasionally `test_multiprocessing_fork`
+  or `test_regrtest`) hangs intermittently under a heavily loaded parallel
+  sweep (`--jobs 12`); all three complete cleanly when run isolated
+  (`240/246`, `347/350`, and `102/106`).
 
 - **`cmath`** fails two of CPython's `test_specific_values` checks (a signed
   zero and a nan); it is libm's, not CPython's own.

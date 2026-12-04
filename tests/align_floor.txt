@@ -94,7 +94,6 @@ comp_emit_warnings
 comp_error
 comp_flush_warnings
 comp_lex_span
-comp_set_pending
 compile_ast_raw
 compile_source_ex
 complex_dunder_pow

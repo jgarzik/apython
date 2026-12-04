@@ -43,6 +43,7 @@ extern cg_const
 extern cg_emit
 extern cg_emit_jump
 extern cg_expr
+extern cg_set_loc
 extern cg_cmpop
 extern cg_label_bind
 extern cg_label_new
@@ -217,7 +218,11 @@ CP3_KIND  equ 48
 CP3_A     equ 56
 CP3_L1    equ 64
 CP3_L2    equ 72
-CP3_FRAME equ 88          ; + 3 pushes = 112
+CP3_SLINE equ 80
+CP3_SEND  equ 84
+CP3_SCOL  equ 88
+CP3_SECOL equ 92
+CP3_FRAME equ 104         ; + 3 pushes = 128, 16-aligned
 DEF_FUNC cg_pattern, CP3_FRAME
     push rbx
     push r12
@@ -226,6 +231,15 @@ DEF_FUNC cg_pattern, CP3_FRAME
     mov r12, rsi
     mov r13, rdx
     mov [rbp - CP3_FAIL], rcx
+
+    mov eax, [r12 + CompUnit.curline]
+    mov [rbp - CP3_SLINE], eax
+    mov eax, [r12 + CompUnit.curend]
+    mov [rbp - CP3_SEND], eax
+    mov eax, [r12 + CompUnit.curcol]
+    mov [rbp - CP3_SCOL], eax
+    mov eax, [r12 + CompUnit.curendcol]
+    mov [rbp - CP3_SECOL], eax
 
     mov rdi, rbx
     mov rsi, r13
@@ -236,6 +250,19 @@ DEF_FUNC cg_pattern, CP3_FRAME
     mov [rbp - CP3_KIND], rcx
     mov ecx, [rax + AstNode.a]
     mov [rbp - CP3_A], rcx
+
+    ; Capture leaves inside a compound pattern inherit the enclosing pattern's
+    ; span so STORE_NAME carries the sequence/mapping/class pattern's location.
+    cmp qword [rbp - CP3_KIND], AST_PAT_CAPTURE
+    jne .pat_set_loc
+    cmp dword [rbp - CP3_SCOL], 0
+    jge .pat_loc_done
+.pat_set_loc:
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call cg_set_loc
+.pat_loc_done:
 
     mov rax, [rbp - CP3_KIND]
     cmp eax, AST_PAT_CAPTURE
@@ -416,6 +443,14 @@ DEF_FUNC cg_pattern, CP3_FRAME
 .fail:
     xor eax, eax
 .ret:
+    mov ecx, [rbp - CP3_SLINE]
+    mov [r12 + CompUnit.curline], ecx
+    mov ecx, [rbp - CP3_SEND]
+    mov [r12 + CompUnit.curend], ecx
+    mov ecx, [rbp - CP3_SCOL]
+    mov [r12 + CompUnit.curcol], ecx
+    mov ecx, [rbp - CP3_SECOL]
+    mov [r12 + CompUnit.curendcol], ecx
     pop r13
     pop r12
     pop rbx

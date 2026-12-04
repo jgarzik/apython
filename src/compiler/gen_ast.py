@@ -39,7 +39,7 @@ def visit(cls):
         return
     seen.add(cls)
     classes.append(cls)
-    for sub in sorted(cls.__subclasses__(), key=lambda c: c.__name__):
+    for sub in cls.__subclasses__():
         visit(sub)
 
 
@@ -79,30 +79,35 @@ w("")
 
 # The base is written out rather than generated: its __init__ is the whole of
 # the model's behaviour, and there is nothing to introspect about it.
-w('class AST:')
-w('    """The base of every node.')
-w("")
-w("    CPython's constructor assigns positional arguments against _fields and")
-w("    then keyword arguments by name, accepting names that are in neither --")
-w("    the position attributes among them.  A field that was never assigned is")
-w("    an AttributeError on access rather than None, which is what")
-w("    ast.iter_fields and ast.dump both read it as.")
-w('    """')
-w("")
+w("class AST:")
 w('    __module__ = "ast"')
 w("")
 w("    _fields = ()")
 w("    __match_args__ = ()")
 w("    _attributes = ()")
 w("")
+w("    def __new__(cls, *args, **kwargs):")
+w("        return object.__new__(cls)")
+w("")
 w("    def __init__(self, *args, **kwargs):")
-w("        fields = self._fields")
+w("        cls = type(self)")
+w("        try:")
+w("            fields = cls._fields")
+w("        except AttributeError:")
+w("            raise AttributeError(")
+w('                "type object \'%s.%s\' has no attribute \'_fields\'"')
+w("                % (cls.__module__, cls.__name__)")
+w("            ) from None")
 w("        if len(args) > len(fields):")
 w("            raise TypeError(")
 w('                "%s constructor takes at most %d positional argument%s"')
-w('                % (type(self).__name__, len(fields),')
+w("                % (cls.__name__, len(fields),")
 w('                   "" if len(fields) == 1 else "s"))')
 w("        for name, value in zip(fields, args):")
+w("            if name in kwargs:")
+w("                raise TypeError(")
+w('                    "%s got multiple values for argument %r"')
+w("                    % (cls.__name__, name))")
 w("            setattr(self, name, value)")
 w("        for name, value in kwargs.items():")
 w("            setattr(self, name, value)")
@@ -121,19 +126,22 @@ for cls in classes:
     # <ast.Assign object at ...>.  A class defined here would otherwise say
     # _ast, which is where the module really is and not what anything
     # comparing output expects.
-    body = ['    __module__ = "ast"']
+    body = []
+    if cls.__doc__ is not None:
+        body.append("    %r" % (cls.__doc__,))
+    body.append('    __module__ = "ast"')
     if cls._fields != base._fields:
         body.append("    _fields = %r" % (cls._fields,))
         body.append("    __match_args__ = _fields")
     attrs = getattr(cls, "_attributes", ())
     if attrs != getattr(base, "_attributes", ()):
         body.append("    _attributes = %r" % (attrs,))
-    # A field with a class-level default of None is one ast.dump leaves out
-    # when it is None on the instance too -- Constant(value=1), not
-    # Constant(value=1, kind=None).  There is no way to tell that from the
-    # instance, so the defaults have to be here.
-    for name in cls._fields:
-        if getattr(cls, name, _MISSING) is None:
+    # A field or attribute with a class-level default of None is one ast.dump
+    # leaves out when it is None on the instance too, and ast.copy_location /
+    # ast.increment_lineno rely on end_lineno / end_col_offset defaulting to None.
+    for name in cls._fields + attrs:
+        if (getattr(cls, name, _MISSING) is None
+                and getattr(base, name, _MISSING) is not None):
             body.append("    %s = None" % name)
     out.extend(body)
     w("")

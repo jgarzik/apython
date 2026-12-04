@@ -649,6 +649,7 @@ DEF_FUNC compile_ast_input, CAI_FRAME
     xor esi, esi
     mov rdx, [rbp - CAI_FILE]
     mov rcx, [rbp - CAI_CMODE]
+    xor r9d, r9d
     call compile_source_ex
     mov [rbp - CAI_FN], rax     ; the code object; the cache keeps the function
     mov rdi, [rbp - CAI_RES]

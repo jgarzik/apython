@@ -246,7 +246,10 @@ DEF_FUNC_BARE opt_int_within_cap
     lea rcx, [rel int_type]
     cmp rax, rcx
     jne .ok
-    ; Heap PyIntObject: check mpz _mp_size (number of 64-bit limbs, signed)
+    ; Heap PyIntObject: compact ints fit in 64 bits (always within 128-bit cap).
+    cmp qword [rdi + PyIntObject.compact], 0
+    jne .ok
+    ; GMP-backed: check mpz _mp_size (number of 64-bit limbs, signed)
     mov eax, [rdi + PyIntObject.mpz + 4]
     test eax, eax
     jns .pos
@@ -327,8 +330,15 @@ DEF_FUNC_BARE opt_const_truthy
     movzx eax, al
     ret
 .heap_int:
+    cmp qword [rdi + PyIntObject.compact], 0
+    jne .heap_int_compact
     mov eax, [rdi + PyIntObject.mpz + 4]
     test eax, eax
+    setnz al
+    movzx eax, al
+    ret
+.heap_int_compact:
+    cmp qword [rdi + PyIntObject.ival], 0
     setnz al
     movzx eax, al
     ret

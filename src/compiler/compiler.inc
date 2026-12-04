@@ -145,6 +145,7 @@ TF_STR_BYTES    equ 0x0020   ; string prefix b
 TF_STR_FMT      equ 0x0040   ; string prefix f
 TF_NUM_FLOAT    equ 0x0080   ; NUMBER has a fractional part or exponent
 TF_NUM_IMAG     equ 0x0100   ; NUMBER has a j suffix
+TF_STR_UNICODE  equ 0x0200   ; string prefix u
 
 struc Token
     .kind:   resw 1  ; +0
@@ -581,6 +582,8 @@ struc Lexer
     .open_col:     resd LEX_MAX_BRACKET
     .indents:      resd LEX_MAX_INDENT  ; column stack, .indents[0] == 0
     .alt_indents:  resd LEX_MAX_INDENT  ; alt column stack (tab=1), for TabError
+    .async_depth:  resd 1   ; Python 3.5-3.6: indent_top of enclosing async def, or -1
+    .lex_pad:      resd 1
 endstruc
 
 ;; ===========================================================================
@@ -678,7 +681,9 @@ struc Comp
     .deco_node: resd 1              ; node + 1, or 0 for none
     .deco_line: resd 1
     .allow_top_level_await: resd 1  ; PyCF_ALLOW_TOP_LEVEL_AWAIT (0x2000)
-    .tla_pad:   resd 1
+    .feature_ver: resd 1            ; Python 3.x minor version (default 12)
+    .allow_suite_tc: resd 1         ; 0=none, 1=for/with, 2=def
+    .stc_pad:   resd 1
     .err:       resb CompErr_size
     .warn_n:    resd 1              ; how many of .warns are filled
     .warn_pad:  resd 1
@@ -770,14 +775,6 @@ struc CompUnit
     .scope:     resd 1          ; this unit's Scope index
     .pad3:      resd 1
 endstruc
-
-; co_stacksize is emitted with this much slack.  frame_free recomputes a
-; frame's size from co_nlocalsplus + co_stacksize and hands it back to the
-; frame pool, so an over-estimate costs a few bytes per frame while an
-; under-estimate corrupts the pool's free list and crashes somewhere unrelated.
-; The margin makes a single-slot modelling error in a rarely-exercised opcode
-; harmless rather than fatal; it comes out once the depth pass is trusted.
-COMP_STACK_SLACK equ 4
 
 ;; ===========================================================================
 ;; Symbol table.

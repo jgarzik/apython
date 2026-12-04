@@ -34,9 +34,9 @@ On current measurements (2026-12-04), apython runs roughly
 **1.6x–1.8x faster than CPython 3.12.9** on macro (**1.62x**) and core
 (**1.82x**) benchmarks (up to **~2.5x–6x** on numeric, indexing, and loop
 suites; **3.60x** 4-thread / **6.1x–7.4x** 8-thread free-threaded scaling)
-and passes **96.2%** of CPython 3.12.9's mission-scope matched test
-suite (**40,682 / 42,279**; **94.0%** of the full denominator,
-**40,778 / 43,386**).
+and passes **96.5%** of CPython 3.12.9's mission-scope matched test
+suite (**40,782 / 42,278**; **94.2%** of the full denominator,
+**40,878 / 43,386**).
 See [ROADMAP.md](ROADMAP.md) for live numbers, per-suite breakdowns, and
 remaining gaps.
 

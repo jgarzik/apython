@@ -529,6 +529,40 @@ DEF_FUNC ast_take_typeignore, ATI_FRAME
 END_FUNC ast_take_typeignore
 
 ;; ============================================================================
+;; ast_record_typeignore(rdi = Comp *c, esi = lineno, rdx = ptr, rcx = len)
+;;   -> nothing; appends (lineno, tag_str_idx) directly to Comp.typeignores
+;; ============================================================================
+ARTI_LINE  equ 8
+ARTI_FRAME equ 24           ; + 1 push = 32, 16-aligned
+global ast_record_typeignore
+DEF_FUNC ast_record_typeignore, ARTI_FRAME
+    push rbx
+    mov rbx, rdi
+    mov [rbp - ARTI_LINE], rsi
+    mov rdi, rdx
+    mov rsi, rcx
+    call str_new_heap
+    test rax, rax
+    jz .arti_done
+    mov rdi, rbx
+    mov rsi, rax
+    call ast_obj
+    push rax
+    push rax                            ; 16-byte aligned
+    lea rdi, [rbx + Comp.typeignores]
+    mov esi, [rbp - ARTI_LINE]
+    call buf_push_u32
+    pop rsi
+    pop rcx
+    lea rdi, [rbx + Comp.typeignores]
+    call buf_push_u32
+.arti_done:
+    pop rbx
+    leave
+    ret
+END_FUNC ast_record_typeignore
+
+;; ============================================================================
 ;; ast_park_typecomment(Comp *c) -> nothing; the comment, if there was one, is
 ;; held on the Comp until a statement claims it
 ;;

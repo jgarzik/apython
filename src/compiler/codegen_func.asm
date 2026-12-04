@@ -27,6 +27,7 @@ extern ast_obj_at
 extern ast_obj
 extern asm_assemble
 extern cg_body
+extern cg_body_from
 extern cg_const
 extern cg_emit
 extern cg_expr
@@ -1081,8 +1082,9 @@ CB_UNIT   equ 16
 CB_LAMBDA equ 32
 CB_SCOPE  equ 40
 CB_LINE   equ 48
-CB_I      equ 56
-CB_NAME   equ 72
+CB_I       equ 56
+CB_SKIPDOC equ 64
+CB_NAME    equ 72
 CB_ARGS   equ 80
 CB_FRAME  equ 88          ; + 3 pushes = 112
 ;; ============================================================================
@@ -1251,7 +1253,12 @@ DEF_FUNC cg_seed_doc_const, CSD_FRAME
     cmp rcx, rdx
     jne .csd_none
     mov rsi, rax
-    jmp .csd_emit
+    mov rdi, [rbp - CSD_UNIT]
+    call cg_const
+    mov eax, 2                          ; docstring seeded: skip stmt 0
+    pop rbx
+    leave
+    ret
 
 .csd_none:
     extern none_singleton
@@ -1422,6 +1429,7 @@ DEF_FUNC cg_compile_body, CB_FRAME
     ; `lambda: "s"`.  A lambda has no docstring, so it always seeds None; a
     ; class stores __doc__ by name below rather than out of the tuple, and
     ; wants no reserved slot at all.
+    mov qword [rbp - CB_SKIPDOC], 0
     cmp qword [rbp - CB_LAMBDA], 2
     je .no_doc_slot
     mov rdi, rbx
@@ -1430,6 +1438,9 @@ DEF_FUNC cg_compile_body, CB_FRAME
     call cg_seed_doc_const
     test eax, eax
     jz .fail
+    cmp eax, 2
+    jne .no_doc_slot
+    mov qword [rbp - CB_SKIPDOC], 1
 .no_doc_slot:
 
     ; A class body opens by recording where it came from, which is what makes
@@ -1481,7 +1492,8 @@ DEF_FUNC cg_compile_body, CB_FRAME
     mov rdi, rbx
     mov rsi, r12
     mov rdx, r13
-    call cg_body
+    mov rcx, [rbp - CB_SKIPDOC]
+    call cg_body_from
     test eax, eax
     jz .fail
     ; A class body whose methods needed the class returns the cell holding it,
@@ -1520,15 +1532,22 @@ DEF_FUNC cg_compile_body, CB_FRAME
     mov rsi, r13
     call ast_at
     mov edx, [rax + AstNode.c]
+    push rdx
+    push rdx                            ; 16-byte aligned
     mov rdi, rbx
     mov rsi, r12
     call cg_expr
+    pop rdx
+    pop rdx
     test eax, eax
     jz .fail
+    mov rdi, rbx
+    mov rsi, r12
+    call cg_set_loc
     mov rdi, r12
     mov esi, OP_RETURN_VALUE
     xor edx, edx
-    mov rcx, [rbp - CB_LINE]
+    mov ecx, [r12 + CompUnit.curline]
     call cg_emit
 
 .assemble:
@@ -1728,6 +1747,15 @@ DEF_FUNC cg_return_none, 16
     ; .curline has been restored to the enclosing statement's by now, so the
     ; line has to come from what was last EMITTED.
     mov ecx, [rbx + CompUnit.lastline]
+    test ecx, ecx
+    jnz .crn_have_last
+    ; Empty body (e.g. docstring-only or annotation-only function): keep
+    ; co_firstlineno so co_lines() spans the entire function on one line.
+    mov ecx, [rbx + CompUnit.firstline]
+    mov [rbx + CompUnit.curline], ecx
+    mov dword [rbx + CompUnit.curcol], -1
+    jmp .crn_emit_linear
+.crn_have_last:
     mov [rbx + CompUnit.curline], ecx
     mov r8d, [rbx + CompUnit.lastend]
     mov [rbx + CompUnit.curend], r8d
@@ -1735,6 +1763,7 @@ DEF_FUNC cg_return_none, 16
     mov [rbx + CompUnit.curcol], r8d
     mov r8d, [rbx + CompUnit.lastendcol]
     mov [rbx + CompUnit.curendcol], r8d
+.crn_emit_linear:
     call cg_emit
     cmp dword [rax + Instr.line], 0     ; cg_emit clobbered rcx
     jnz .crn_done
@@ -1892,7 +1921,15 @@ DEF_FUNC cg_s_return, CSF_FRAME
     mov rax, [r12 + CompUnit.instrs + Buf.len]
     cmp rax, [rbp - CSF_BEFORE]
     je .ret_val_line
-    xor ecx, ecx                        ; finally/cleanup ran: NO_LINE
+    ; Inherit the last cleanup instruction's span (e.g. `with` context expr).
+    mov ecx, [r12 + CompUnit.lastline]
+    mov [r12 + CompUnit.curline], ecx
+    mov eax, [r12 + CompUnit.lastend]
+    mov [r12 + CompUnit.curend], eax
+    mov eax, [r12 + CompUnit.lastcol]
+    mov [r12 + CompUnit.curcol], eax
+    mov eax, [r12 + CompUnit.lastendcol]
+    mov [r12 + CompUnit.curendcol], eax
 .ret_val_line:
     mov rdi, r12
     mov esi, OP_RETURN_VALUE
@@ -1934,7 +1971,14 @@ DEF_FUNC cg_s_return, CSF_FRAME
     mov rax, [r12 + CompUnit.instrs + Buf.len]
     cmp rax, [rbp - CSF_BEFORE]
     je .bare_emit
-    xor ecx, ecx                        ; finally/cleanup ran: NO_LINE
+    mov ecx, [r12 + CompUnit.lastline]
+    mov [r12 + CompUnit.curline], ecx
+    mov eax, [r12 + CompUnit.lastend]
+    mov [r12 + CompUnit.curend], eax
+    mov eax, [r12 + CompUnit.lastcol]
+    mov [r12 + CompUnit.curcol], eax
+    mov eax, [r12 + CompUnit.lastendcol]
+    mov [r12 + CompUnit.curendcol], eax
 .bare_emit:
     mov rdi, r12
     mov esi, OP_RETURN_CONST

@@ -1202,7 +1202,8 @@ WI_SUPP  equ 72
 WI_N     equ 80
 WI_ASYNC equ 88
 WI_TGT   equ 96           ; the `as` target, across the region open
-WI_FRAME equ 104          ; + 3 pushes = 128
+WI_CTX   equ 104          ; context_expr node (single-line span for __exit__)
+WI_FRAME equ 120          ; + 3 pushes = 144, 16-aligned
 DEF_FUNC cg_with_item, WI_FRAME
     push rbx
     push r12
@@ -1250,11 +1251,19 @@ DEF_FUNC cg_with_item, WI_FRAME
     mov rsi, rax
     call ast_at
     mov edx, [rax + AstNode.a]          ; the manager expression
+    mov [rbp - WI_CTX], rdx
     mov rdi, rbx
     mov rsi, r12
     call cg_expr
     test eax, eax
     jz .fail
+
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, [rbp - WI_CTX]
+    call cg_set_loc
+    mov ecx, [r12 + CompUnit.curline]
+    mov [rbp - WI_LINE], rcx
 
     ; `async with` differs only in the two awaits it threads through: one on
     ; what __aenter__ returns, one on what each __aexit__ returns.  The block
@@ -1315,7 +1324,7 @@ DEF_FUNC cg_with_item, WI_FRAME
     je .mark_sync
     mov esi, CG_AWITH_TAG
 .mark_sync:
-    or esi, r13d                        ; the statement, for its location
+    or esi, [rbp - WI_CTX]              ; context_expr node for __exit__ span
     mov rdi, r12
     call cg_finally_push
 
@@ -1351,6 +1360,10 @@ DEF_FUNC cg_with_item, WI_FRAME
     call cg_pop_handler
 
     ; The normal exit: __exit__(None, None, None), result discarded.
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, [rbp - WI_CTX]
+    call cg_set_loc
     mov rdi, rbx
     mov rsi, r12
     mov rdx, [rbp - WI_LINE]

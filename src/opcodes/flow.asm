@@ -80,6 +80,7 @@ section .text
 ;; Pop return value and jump to eval_return.
 ;; ============================================================================
 DEF_FUNC_BARE op_return_value
+    PUBLISH_FRAME
     VPOP rax                     ; rax = the return Value
     mov qword [r12 + PyFrame.instr_ptr], 0  ; mark frame as "returned" (not yielded)
     jmp eval_return
@@ -93,6 +94,7 @@ END_FUNC op_return_value
 ;; ============================================================================
 DEF_FUNC_BARE op_return_const
     ; ecx = arg (index into co_consts)
+    PUBLISH_FRAME
     mov rax, [r15 + ThreadState.eval_co_consts]
     mov rax, [rax + rcx * 8]
     INCREF_V_VM rax, rdx

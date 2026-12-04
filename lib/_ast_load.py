@@ -100,15 +100,20 @@ def _mangle(priv, name):
     return "_" + p + name
 
 
-def _const_ok(value):
+def _const_bad(value):
+    """Return the first invalid object inside a Constant, or None if valid."""
     if value is None or value is Ellipsis:
-        return True
+        return None
     t = type(value)
     if t in (int, float, complex, bool, str, bytes):
-        return True
+        return None
     if t is tuple or t is frozenset:
-        return all(_const_ok(v) for v in value)
-    return False
+        for v in value:
+            bad = _const_bad(v)
+            if bad is not None:
+                return bad
+        return None
+    return value
 
 
 class _Loader:
@@ -117,11 +122,14 @@ class _Loader:
         self.future = False         # PEP 563 in force: annotations are text
 
     # --- field access, with obj2ast's errors -------------------------------
-    def field(self, node, name):
+    def field(self, node, name, allow_none=False):
         value = getattr(node, name, _MISSING)
         if value is _MISSING:
             raise TypeError('required field "%s" missing from %s'
                             % (name, type(node).__name__))
+        if value is None and not allow_none:
+            raise ValueError("field '%s' is required for %s"
+                             % (name, type(node).__name__))
         return value
 
     def opt(self, node, name):
@@ -157,38 +165,53 @@ class _Loader:
 
     def intval(self, node, name, default=_MISSING):
         value = getattr(node, name, _MISSING)
-        if value is _MISSING or value is None:
+        if value is _MISSING:
             if default is not _MISSING:
                 return default
             raise TypeError('required field "%s" missing from %s'
                             % (name, type(node).__name__))
+        if value is None:
+            if default is not _MISSING:
+                return default
+            raise ValueError("invalid integer value: None")
         if not isinstance(value, int):
             raise TypeError('field "%s" must be an int' % name)
         return int(value)
 
     def pos(self, node, category):
         line = getattr(node, "lineno", _MISSING)
-        if line is _MISSING or line is None:
+        if line is _MISSING:
             raise TypeError('required field "lineno" missing from %s'
                             % category)
+        if line is None:
+            raise ValueError("invalid integer value: None")
         col = getattr(node, "col_offset", _MISSING)
-        if col is _MISSING or col is None:
+        if col is _MISSING:
             raise TypeError('required field "col_offset" missing from %s'
                             % category)
+        if col is None:
+            raise ValueError("invalid integer value: None")
         eline = getattr(node, "end_lineno", None)
         ecol = getattr(node, "end_col_offset", None)
-        return (self._posint(line), self._posint(col),
-                -1 if eline is None else self._posint(eline),
-                -1 if ecol is None else self._posint(ecol))
+        li = self._posint(line, "lineno")
+        co = self._posint(col, "col_offset")
+        eli = -1 if eline is None else self._posint(eline, "end_lineno")
+        eco = -1 if ecol is None else self._posint(ecol, "end_col_offset")
+        if eli != -1 and eli < li:
+            raise ValueError("AST node line range (%d, %d) is not valid"
+                             % (li, eli))
+        if eco != -1 and (eli == li or eli == -1) and eco < co:
+            raise ValueError("AST node column range (%d, %d) is not valid"
+                             % (co, eco))
+        return (li, co, eli, eco)
 
     @staticmethod
-    def _posint(v):
+    def _posint(v, name):
         if not isinstance(v, int):
-            raise TypeError("position must be an int, not %s"
-                            % type(v).__name__)
+            raise ValueError("invalid integer value: %r" % (v,))
         v = int(v)
-        if v < -1:
-            return -1
+        if v < 0:
+            raise ValueError("AST node %s cannot be negative: %d" % (name, v))
         if v > 0x7FFFFFFF:
             return 0x7FFFFFFF
         return v
@@ -206,7 +229,12 @@ class _Loader:
         items = self.seq(node, name)
         if not items and not allow_empty:
             raise ValueError("empty %s on %s" % (name, owner))
-        return [self.stmt(s) for s in items]
+        out = []
+        for s in items:
+            if s is None:
+                raise ValueError("None disallowed in statement list")
+            out.append(self.stmt(s))
+        return out
 
     def block(self, stmts, fallback):
         """A statement list as the BLOCK node an else/finally tail is."""
@@ -225,7 +253,7 @@ class _Loader:
 
     def s_functiondef(self, n, p, is_async=0):
         name = self.name(self.field(n, "name"))
-        decorators = [self.expr(d) for d in self.seq(n, "decorator_list")]
+        decorators = self.exprs(self.seq(n, "decorator_list"))
         tp = self.type_params(n)
         args = self.arguments(self.field(n, "args"), p)
         returns = self.opt(n, "returns")
@@ -250,9 +278,9 @@ class _Loader:
 
     def s_classdef(self, n, p):
         name = self.name(self.field(n, "name"))
-        decorators = [self.expr(d) for d in self.seq(n, "decorator_list")]
+        decorators = self.exprs(self.seq(n, "decorator_list"))
         tp = self.type_params(n)
-        bases = [self.expr(b) for b in self.seq(n, "bases")]
+        bases = self.exprs(self.seq(n, "bases"))
         keywords = [self.keyword(k) for k in self.seq(n, "keywords")]
         call = None
         if bases or keywords:
@@ -276,7 +304,7 @@ class _Loader:
         targets = self.seq(n, "targets")
         if not targets:
             raise ValueError("empty targets on Delete")
-        return _raw(DELETE, 0, p, ch=[self.expr(t, DEL) for t in targets])
+        return _raw(DELETE, 0, p, ch=self.exprs(targets, DEL))
 
     def s_assign(self, n, p):
         targets = self.seq(n, "targets")
@@ -284,7 +312,7 @@ class _Loader:
             raise ValueError("empty targets on Assign")
         value = self.expr(self.field(n, "value"))
         return _raw(ASSIGN, 0, p, None, value,
-                    ch=[self.expr(t, STORE) for t in targets])
+                    ch=self.exprs(targets, STORE))
 
     def s_typealias(self, n, p):
         target = self.field(n, "name")
@@ -500,23 +528,35 @@ class _Loader:
         kw_defaults = self.seq(a, "kw_defaults")
         defaults = self.seq(a, "defaults")
         positional = posonly + args
+        # Validate all arg nodes (and annotations) before checking default
+        # counts so invalid argument annotations report their context error
+        # even when defaults lists are omitted/short.
+        pos_raw = [self.arg(x, None) for x in positional]
+        kw_raw = [self.arg(x, None) for x in kwonly]
+        va = self.opt(a, "vararg")
+        ka = self.opt(a, "kwarg")
+        vararg = self.arg(va, None) if va is not None else None
+        kwarg = self.arg(ka, None) if ka is not None else None
         if len(defaults) > len(positional):
             raise ValueError("more positional defaults than args on "
                              "arguments")
         if len(kw_defaults) != len(kwonly):
             raise ValueError("length of kwonlyargs is not the same as "
                              "kw_defaults on arguments")
+        def_raw = self.exprs(defaults)
+        kwdef_raw = [self.expr(d) if d is not None else None
+                     for d in kw_defaults]
         first_default = len(positional) - len(defaults)
         items = []
-        for i, x in enumerate(positional):
-            d = defaults[i - first_default] if i >= first_default else None
-            items.append(self.arg(x, d))
-        for x, d in zip(kwonly, kw_defaults):
-            items.append(self.arg(x, d))
-        va = self.opt(a, "vararg")
-        ka = self.opt(a, "kwarg")
-        vararg = self.arg(va, None) if va is not None else None
-        kwarg = self.arg(ka, None) if ka is not None else None
+        for i, r in enumerate(pos_raw):
+            if i >= first_default:
+                d = def_raw[i - first_default]
+                r = r[:8] + (d,) + r[9:]
+            items.append(r)
+        for r, d in zip(kw_raw, kwdef_raw):
+            if d is not None:
+                r = r[:8] + (d,) + r[9:]
+            items.append(r)
         every = items + [x for x in (vararg, kwarg) if x is not None]
         if every:
             lo = min(every, key=lambda r: (r[2], r[3]))
@@ -592,8 +632,13 @@ class _Loader:
                              "instead" % (CTX_NAMES[want], CTX_NAMES[have]))
         return have
 
-    def exprs(self, items):
-        return [self.expr(x) for x in items]
+    def exprs(self, items, ctx=LOAD):
+        out = []
+        for x in items:
+            if x is None:
+                raise ValueError("None disallowed in expression list")
+            out.append(self.expr(x, ctx))
+        return out
 
     def e_boolop(self, n, p, ctx):
         op = self.kind_of(self.field(n, "op"), BOOL_OF, "boolop")
@@ -639,6 +684,8 @@ class _Loader:
                              "values")
         ch = []
         for k, v in zip(keys, values):
+            if v is None:
+                raise ValueError("None disallowed in expression list")
             rv = self.expr(v)
             if k is None:
                 ch.append(_raw(DOUBLESTARRED, 0, rv[2:6], rv))
@@ -671,8 +718,9 @@ class _Loader:
         return out
 
     def e_listcomp(self, n, p, ctx, kind=LISTCOMP):
+        gens = self.generators(n, "ListComp", p)
         elt = self.expr(self.field(n, "elt"))
-        return _raw(kind, 0, p, elt, ch=self.generators(n, "ListComp", p))
+        return _raw(kind, 0, p, elt, ch=gens)
 
     def e_setcomp(self, n, p, ctx):
         return self.e_listcomp(n, p, ctx, SETCOMP)
@@ -681,10 +729,10 @@ class _Loader:
         return self.e_listcomp(n, p, ctx, GENEXP)
 
     def e_dictcomp(self, n, p, ctx):
+        gens = self.generators(n, "DictComp", p)
         key = self.expr(self.field(n, "key"))
         value = self.expr(self.field(n, "value"))
-        return _raw(DICTCOMP, 0, p, key, value,
-                    ch=self.generators(n, "DictComp", p))
+        return _raw(DICTCOMP, 0, p, key, value, ch=gens)
 
     def e_await(self, n, p, ctx):
         return _raw(AWAIT, 0, p, self.expr(self.field(n, "value")))
@@ -742,10 +790,11 @@ class _Loader:
         return _raw(JOINEDSTR, 0, p, ch=self.exprs(self.seq(n, "values")))
 
     def e_constant(self, n, p, ctx):
-        value = self.field(n, "value")
-        if not _const_ok(value):
+        value = self.field(n, "value", allow_none=True)
+        bad = _const_bad(value)
+        if bad is not None:
             raise TypeError("got an invalid type in Constant: %s"
-                            % type(value).__name__)
+                            % type(bad).__name__)
         return _raw(CONST, 0, p, value)
 
     def e_attribute(self, n, p, ctx):
@@ -768,8 +817,7 @@ class _Loader:
 
     def e_list(self, n, p, ctx, kind=LIST):
         c = self.ctx(n, ctx)
-        return _raw(kind, c, p,
-                    ch=[self.expr(x, ctx) for x in self.seq(n, "elts")])
+        return _raw(kind, c, p, ch=self.exprs(self.seq(n, "elts"), ctx))
 
     def e_tuple(self, n, p, ctx):
         return self.e_list(n, p, ctx, TUPLE)
@@ -797,19 +845,78 @@ class _Loader:
             raise ValueError("can't capture name '_' in patterns")
         return None if name is None else _mangle(self.priv, name)
 
-    def p_matchvalue(self, n, p):
-        v = self.field(n, "value")
-        if not isinstance(v, (_ast.Constant, _ast.Attribute, _ast.UnaryOp,
-                              _ast.BinOp)):
+    def _check_dotted_name(self, node, allow_bare_name=False):
+        if isinstance(node, _ast.Name):
+            if not allow_bare_name:
+                raise ValueError("patterns may only match literals and "
+                                 "attribute lookups")
+            return
+        if not isinstance(node, _ast.Attribute):
             raise ValueError("patterns may only match literals and attribute "
                              "lookups")
-        if isinstance(v, _ast.Constant) and (
-                v.value is None or v.value is True or v.value is False):
-            raise ValueError("MatchValue cannot match None, True or False")
+        cur = node
+        while isinstance(cur, _ast.Attribute):
+            cur = self.field(cur, "value")
+        if not isinstance(cur, _ast.Name):
+            raise ValueError("patterns may only match literals and attribute "
+                             "lookups")
+
+    def _check_match_literal(self, v, allow_singleton=False):
+        if isinstance(v, _ast.Constant):
+            val = self.field(v, "value", allow_none=True)
+            if val is None or val is True or val is False:
+                if not allow_singleton:
+                    raise ValueError("MatchValue cannot match None, True or "
+                                     "False")
+                return
+            if type(val) not in (int, float, complex, str, bytes):
+                raise ValueError("MatchValue cannot match %s"
+                                 % type(val).__name__)
+            return
+        if isinstance(v, _ast.Attribute):
+            self._check_dotted_name(v, allow_bare_name=False)
+            return
+        if isinstance(v, _ast.UnaryOp):
+            if not isinstance(self.field(v, "op"), _ast.USub):
+                raise ValueError("patterns may only match literals and "
+                                 "attribute lookups")
+            opnd = self.field(v, "operand")
+            if (not isinstance(opnd, _ast.Constant)
+                    or type(self.field(opnd, "value", allow_none=True))
+                    not in (int, float, complex)):
+                raise ValueError("patterns may only match literals and "
+                                 "attribute lookups")
+            return
+        if isinstance(v, _ast.BinOp):
+            if not isinstance(self.field(v, "op"), (_ast.Add, _ast.Sub)):
+                raise ValueError("patterns may only match literals and "
+                                 "attribute lookups")
+            left = self.field(v, "left")
+            if isinstance(left, _ast.UnaryOp):
+                if not isinstance(self.field(left, "op"), _ast.USub):
+                    raise ValueError("patterns may only match literals and "
+                                     "attribute lookups")
+                left = self.field(left, "operand")
+            right = self.field(v, "right")
+            if (not isinstance(left, _ast.Constant)
+                    or type(self.field(left, "value", allow_none=True))
+                    not in (int, float)
+                    or not isinstance(right, _ast.Constant)
+                    or type(self.field(right, "value", allow_none=True))
+                    is not complex):
+                raise ValueError("patterns may only match literals and "
+                                 "attribute lookups")
+            return
+        raise ValueError("patterns may only match literals and attribute "
+                         "lookups")
+
+    def p_matchvalue(self, n, p):
+        v = self.field(n, "value")
+        self._check_match_literal(v, allow_singleton=False)
         return _raw(PAT_VALUE, 0, p, self.expr(v))
 
     def p_matchsingleton(self, n, p):
-        v = self.field(n, "value")
+        v = self.field(n, "value", allow_none=True)
         if not (v is None or v is True or v is False):
             raise ValueError("MatchSingleton can only contain True, False "
                              "and None")
@@ -840,12 +947,15 @@ class _Loader:
         rest = self.capture_name(self.opt(n, "rest"))
         ch = []
         for k, v in zip(keys, pats):
+            self._check_match_literal(k, allow_singleton=True)
             ch.append(self.expr(k))
             ch.append(self.pattern(v))
         return _raw(PAT_MAPPING, 0, p, None, rest, ch=ch)
 
     def p_matchclass(self, n, p):
-        cls = self.expr(self.field(n, "cls"))
+        cls_node = self.field(n, "cls")
+        self._check_dotted_name(cls_node, allow_bare_name=True)
+        cls = self.expr(cls_node)
         pats = [self.pattern(x) for x in self.seq(n, "patterns")]
         names = self.seq(n, "kwd_attrs")
         kpats = self.seq(n, "kwd_patterns")
@@ -882,7 +992,11 @@ class _Loader:
     def module(self, node):
         body = self.seq(node, "body")
         self.future = self.future or _has_future_annotations(body)
-        stmts = [self.stmt(s) for s in body]
+        stmts = []
+        for s in body:
+            if s is None:
+                raise ValueError("None disallowed in statement list")
+            stmts.append(self.stmt(s))
         if stmts:
             pos = (1, 0, stmts[-1][4], stmts[-1][5])
         else:

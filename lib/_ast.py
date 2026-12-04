@@ -15,262 +15,481 @@ PyCF_ALLOW_TOP_LEVEL_AWAIT = 0x2000
 
 
 class AST:
-    """The base of every node.
-
-    CPython's constructor assigns positional arguments against _fields and
-    then keyword arguments by name, accepting names that are in neither --
-    the position attributes among them.  A field that was never assigned is
-    an AttributeError on access rather than None, which is what
-    ast.iter_fields and ast.dump both read it as.
-    """
-
     __module__ = "ast"
 
     _fields = ()
     __match_args__ = ()
     _attributes = ()
 
+    def __new__(cls, *args, **kwargs):
+        return object.__new__(cls)
+
     def __init__(self, *args, **kwargs):
-        fields = self._fields
+        cls = type(self)
+        try:
+            fields = cls._fields
+        except AttributeError:
+            raise AttributeError(
+                "type object '%s.%s' has no attribute '_fields'"
+                % (cls.__module__, cls.__name__)
+            ) from None
         if len(args) > len(fields):
             raise TypeError(
                 "%s constructor takes at most %d positional argument%s"
-                % (type(self).__name__, len(fields),
+                % (cls.__name__, len(fields),
                    "" if len(fields) == 1 else "s"))
         for name, value in zip(fields, args):
+            if name in kwargs:
+                raise TypeError(
+                    "%s got multiple values for argument %r"
+                    % (cls.__name__, name))
             setattr(self, name, value)
         for name, value in kwargs.items():
             setattr(self, name, value)
 
 
-class alias(AST):
+class mod(AST):
+    'mod = Module(stmt* body, type_ignore* type_ignores)\n    | Interactive(stmt* body)\n    | Expression(expr body)\n    | FunctionType(expr* argtypes, expr returns)'
     __module__ = "ast"
-    _fields = ('name', 'asname')
-    __match_args__ = _fields
-    _attributes = ('lineno', 'col_offset', 'end_lineno', 'end_col_offset')
-    asname = None
 
 
-class arg(AST):
+class Module(mod):
+    'Module(stmt* body, type_ignore* type_ignores)'
     __module__ = "ast"
-    _fields = ('arg', 'annotation', 'type_comment')
+    _fields = ('body', 'type_ignores')
     __match_args__ = _fields
+
+
+class Interactive(mod):
+    'Interactive(stmt* body)'
+    __module__ = "ast"
+    _fields = ('body',)
+    __match_args__ = _fields
+
+
+class Expression(mod):
+    'Expression(expr body)'
+    __module__ = "ast"
+    _fields = ('body',)
+    __match_args__ = _fields
+
+
+class FunctionType(mod):
+    'FunctionType(expr* argtypes, expr returns)'
+    __module__ = "ast"
+    _fields = ('argtypes', 'returns')
+    __match_args__ = _fields
+
+
+class stmt(AST):
+    'stmt = FunctionDef(identifier name, arguments args, stmt* body, expr* decorator_list, expr? returns, string? type_comment, type_param* type_params)\n     | AsyncFunctionDef(identifier name, arguments args, stmt* body, expr* decorator_list, expr? returns, string? type_comment, type_param* type_params)\n     | ClassDef(identifier name, expr* bases, keyword* keywords, stmt* body, expr* decorator_list, type_param* type_params)\n     | Return(expr? value)\n     | Delete(expr* targets)\n     | Assign(expr* targets, expr value, string? type_comment)\n     | TypeAlias(expr name, type_param* type_params, expr value)\n     | AugAssign(expr target, operator op, expr value)\n     | AnnAssign(expr target, expr annotation, expr? value, int simple)\n     | For(expr target, expr iter, stmt* body, stmt* orelse, string? type_comment)\n     | AsyncFor(expr target, expr iter, stmt* body, stmt* orelse, string? type_comment)\n     | While(expr test, stmt* body, stmt* orelse)\n     | If(expr test, stmt* body, stmt* orelse)\n     | With(withitem* items, stmt* body, string? type_comment)\n     | AsyncWith(withitem* items, stmt* body, string? type_comment)\n     | Match(expr subject, match_case* cases)\n     | Raise(expr? exc, expr? cause)\n     | Try(stmt* body, excepthandler* handlers, stmt* orelse, stmt* finalbody)\n     | TryStar(stmt* body, excepthandler* handlers, stmt* orelse, stmt* finalbody)\n     | Assert(expr test, expr? msg)\n     | Import(alias* names)\n     | ImportFrom(identifier? module, alias* names, int? level)\n     | Global(identifier* names)\n     | Nonlocal(identifier* names)\n     | Expr(expr value)\n     | Pass\n     | Break\n     | Continue'
+    __module__ = "ast"
     _attributes = ('lineno', 'col_offset', 'end_lineno', 'end_col_offset')
-    annotation = None
+    end_lineno = None
+    end_col_offset = None
+
+
+class FunctionDef(stmt):
+    'FunctionDef(identifier name, arguments args, stmt* body, expr* decorator_list, expr? returns, string? type_comment, type_param* type_params)'
+    __module__ = "ast"
+    _fields = ('name', 'args', 'body', 'decorator_list', 'returns', 'type_comment', 'type_params')
+    __match_args__ = _fields
+    returns = None
     type_comment = None
 
 
-class arguments(AST):
+class AsyncFunctionDef(stmt):
+    'AsyncFunctionDef(identifier name, arguments args, stmt* body, expr* decorator_list, expr? returns, string? type_comment, type_param* type_params)'
     __module__ = "ast"
-    _fields = ('posonlyargs', 'args', 'vararg', 'kwonlyargs', 'kw_defaults', 'kwarg', 'defaults')
+    _fields = ('name', 'args', 'body', 'decorator_list', 'returns', 'type_comment', 'type_params')
     __match_args__ = _fields
-    vararg = None
-    kwarg = None
+    returns = None
+    type_comment = None
 
 
-class boolop(AST):
+class ClassDef(stmt):
+    'ClassDef(identifier name, expr* bases, keyword* keywords, stmt* body, expr* decorator_list, type_param* type_params)'
     __module__ = "ast"
-
-
-class And(boolop):
-    __module__ = "ast"
-
-
-class Or(boolop):
-    __module__ = "ast"
-
-
-class cmpop(AST):
-    __module__ = "ast"
-
-
-class Eq(cmpop):
-    __module__ = "ast"
-
-
-class Gt(cmpop):
-    __module__ = "ast"
-
-
-class GtE(cmpop):
-    __module__ = "ast"
-
-
-class In(cmpop):
-    __module__ = "ast"
-
-
-class Is(cmpop):
-    __module__ = "ast"
-
-
-class IsNot(cmpop):
-    __module__ = "ast"
-
-
-class Lt(cmpop):
-    __module__ = "ast"
-
-
-class LtE(cmpop):
-    __module__ = "ast"
-
-
-class NotEq(cmpop):
-    __module__ = "ast"
-
-
-class NotIn(cmpop):
-    __module__ = "ast"
-
-
-class comprehension(AST):
-    __module__ = "ast"
-    _fields = ('target', 'iter', 'ifs', 'is_async')
+    _fields = ('name', 'bases', 'keywords', 'body', 'decorator_list', 'type_params')
     __match_args__ = _fields
 
 
-class excepthandler(AST):
+class Return(stmt):
+    'Return(expr? value)'
     __module__ = "ast"
-    _attributes = ('lineno', 'col_offset', 'end_lineno', 'end_col_offset')
-
-
-class ExceptHandler(excepthandler):
-    __module__ = "ast"
-    _fields = ('type', 'name', 'body')
+    _fields = ('value',)
     __match_args__ = _fields
-    type = None
-    name = None
+    value = None
 
 
-class expr(AST):
+class Delete(stmt):
+    'Delete(expr* targets)'
     __module__ = "ast"
-    _attributes = ('lineno', 'col_offset', 'end_lineno', 'end_col_offset')
-
-
-class Attribute(expr):
-    __module__ = "ast"
-    _fields = ('value', 'attr', 'ctx')
+    _fields = ('targets',)
     __match_args__ = _fields
 
 
-class Await(expr):
+class Assign(stmt):
+    'Assign(expr* targets, expr value, string? type_comment)'
+    __module__ = "ast"
+    _fields = ('targets', 'value', 'type_comment')
+    __match_args__ = _fields
+    type_comment = None
+
+
+class TypeAlias(stmt):
+    'TypeAlias(expr name, type_param* type_params, expr value)'
+    __module__ = "ast"
+    _fields = ('name', 'type_params', 'value')
+    __match_args__ = _fields
+
+
+class AugAssign(stmt):
+    'AugAssign(expr target, operator op, expr value)'
+    __module__ = "ast"
+    _fields = ('target', 'op', 'value')
+    __match_args__ = _fields
+
+
+class AnnAssign(stmt):
+    'AnnAssign(expr target, expr annotation, expr? value, int simple)'
+    __module__ = "ast"
+    _fields = ('target', 'annotation', 'value', 'simple')
+    __match_args__ = _fields
+    value = None
+
+
+class For(stmt):
+    'For(expr target, expr iter, stmt* body, stmt* orelse, string? type_comment)'
+    __module__ = "ast"
+    _fields = ('target', 'iter', 'body', 'orelse', 'type_comment')
+    __match_args__ = _fields
+    type_comment = None
+
+
+class AsyncFor(stmt):
+    'AsyncFor(expr target, expr iter, stmt* body, stmt* orelse, string? type_comment)'
+    __module__ = "ast"
+    _fields = ('target', 'iter', 'body', 'orelse', 'type_comment')
+    __match_args__ = _fields
+    type_comment = None
+
+
+class While(stmt):
+    'While(expr test, stmt* body, stmt* orelse)'
+    __module__ = "ast"
+    _fields = ('test', 'body', 'orelse')
+    __match_args__ = _fields
+
+
+class If(stmt):
+    'If(expr test, stmt* body, stmt* orelse)'
+    __module__ = "ast"
+    _fields = ('test', 'body', 'orelse')
+    __match_args__ = _fields
+
+
+class With(stmt):
+    'With(withitem* items, stmt* body, string? type_comment)'
+    __module__ = "ast"
+    _fields = ('items', 'body', 'type_comment')
+    __match_args__ = _fields
+    type_comment = None
+
+
+class AsyncWith(stmt):
+    'AsyncWith(withitem* items, stmt* body, string? type_comment)'
+    __module__ = "ast"
+    _fields = ('items', 'body', 'type_comment')
+    __match_args__ = _fields
+    type_comment = None
+
+
+class Match(stmt):
+    'Match(expr subject, match_case* cases)'
+    __module__ = "ast"
+    _fields = ('subject', 'cases')
+    __match_args__ = _fields
+
+
+class Raise(stmt):
+    'Raise(expr? exc, expr? cause)'
+    __module__ = "ast"
+    _fields = ('exc', 'cause')
+    __match_args__ = _fields
+    exc = None
+    cause = None
+
+
+class Try(stmt):
+    'Try(stmt* body, excepthandler* handlers, stmt* orelse, stmt* finalbody)'
+    __module__ = "ast"
+    _fields = ('body', 'handlers', 'orelse', 'finalbody')
+    __match_args__ = _fields
+
+
+class TryStar(stmt):
+    'TryStar(stmt* body, excepthandler* handlers, stmt* orelse, stmt* finalbody)'
+    __module__ = "ast"
+    _fields = ('body', 'handlers', 'orelse', 'finalbody')
+    __match_args__ = _fields
+
+
+class Assert(stmt):
+    'Assert(expr test, expr? msg)'
+    __module__ = "ast"
+    _fields = ('test', 'msg')
+    __match_args__ = _fields
+    msg = None
+
+
+class Import(stmt):
+    'Import(alias* names)'
+    __module__ = "ast"
+    _fields = ('names',)
+    __match_args__ = _fields
+
+
+class ImportFrom(stmt):
+    'ImportFrom(identifier? module, alias* names, int? level)'
+    __module__ = "ast"
+    _fields = ('module', 'names', 'level')
+    __match_args__ = _fields
+    module = None
+    level = None
+
+
+class Global(stmt):
+    'Global(identifier* names)'
+    __module__ = "ast"
+    _fields = ('names',)
+    __match_args__ = _fields
+
+
+class Nonlocal(stmt):
+    'Nonlocal(identifier* names)'
+    __module__ = "ast"
+    _fields = ('names',)
+    __match_args__ = _fields
+
+
+class Expr(stmt):
+    'Expr(expr value)'
     __module__ = "ast"
     _fields = ('value',)
     __match_args__ = _fields
 
 
-class BinOp(expr):
+class Pass(stmt):
+    'Pass'
     __module__ = "ast"
-    _fields = ('left', 'op', 'right')
-    __match_args__ = _fields
+
+
+class Break(stmt):
+    'Break'
+    __module__ = "ast"
+
+
+class Continue(stmt):
+    'Continue'
+    __module__ = "ast"
+
+
+class expr(AST):
+    'expr = BoolOp(boolop op, expr* values)\n     | NamedExpr(expr target, expr value)\n     | BinOp(expr left, operator op, expr right)\n     | UnaryOp(unaryop op, expr operand)\n     | Lambda(arguments args, expr body)\n     | IfExp(expr test, expr body, expr orelse)\n     | Dict(expr* keys, expr* values)\n     | Set(expr* elts)\n     | ListComp(expr elt, comprehension* generators)\n     | SetComp(expr elt, comprehension* generators)\n     | DictComp(expr key, expr value, comprehension* generators)\n     | GeneratorExp(expr elt, comprehension* generators)\n     | Await(expr value)\n     | Yield(expr? value)\n     | YieldFrom(expr value)\n     | Compare(expr left, cmpop* ops, expr* comparators)\n     | Call(expr func, expr* args, keyword* keywords)\n     | FormattedValue(expr value, int conversion, expr? format_spec)\n     | JoinedStr(expr* values)\n     | Constant(constant value, string? kind)\n     | Attribute(expr value, identifier attr, expr_context ctx)\n     | Subscript(expr value, expr slice, expr_context ctx)\n     | Starred(expr value, expr_context ctx)\n     | Name(identifier id, expr_context ctx)\n     | List(expr* elts, expr_context ctx)\n     | Tuple(expr* elts, expr_context ctx)\n     | Slice(expr? lower, expr? upper, expr? step)'
+    __module__ = "ast"
+    _attributes = ('lineno', 'col_offset', 'end_lineno', 'end_col_offset')
+    end_lineno = None
+    end_col_offset = None
 
 
 class BoolOp(expr):
+    'BoolOp(boolop op, expr* values)'
     __module__ = "ast"
     _fields = ('op', 'values')
     __match_args__ = _fields
 
 
-class Call(expr):
+class NamedExpr(expr):
+    'NamedExpr(expr target, expr value)'
     __module__ = "ast"
-    _fields = ('func', 'args', 'keywords')
+    _fields = ('target', 'value')
     __match_args__ = _fields
 
 
-class Compare(expr):
+class BinOp(expr):
+    'BinOp(expr left, operator op, expr right)'
     __module__ = "ast"
-    _fields = ('left', 'ops', 'comparators')
+    _fields = ('left', 'op', 'right')
     __match_args__ = _fields
 
 
-class Constant(expr):
+class UnaryOp(expr):
+    'UnaryOp(unaryop op, expr operand)'
     __module__ = "ast"
-    _fields = ('value', 'kind')
+    _fields = ('op', 'operand')
     __match_args__ = _fields
-    kind = None
+
+
+class Lambda(expr):
+    'Lambda(arguments args, expr body)'
+    __module__ = "ast"
+    _fields = ('args', 'body')
+    __match_args__ = _fields
+
+
+class IfExp(expr):
+    'IfExp(expr test, expr body, expr orelse)'
+    __module__ = "ast"
+    _fields = ('test', 'body', 'orelse')
+    __match_args__ = _fields
 
 
 class Dict(expr):
+    'Dict(expr* keys, expr* values)'
     __module__ = "ast"
     _fields = ('keys', 'values')
     __match_args__ = _fields
 
 
+class Set(expr):
+    'Set(expr* elts)'
+    __module__ = "ast"
+    _fields = ('elts',)
+    __match_args__ = _fields
+
+
+class ListComp(expr):
+    'ListComp(expr elt, comprehension* generators)'
+    __module__ = "ast"
+    _fields = ('elt', 'generators')
+    __match_args__ = _fields
+
+
+class SetComp(expr):
+    'SetComp(expr elt, comprehension* generators)'
+    __module__ = "ast"
+    _fields = ('elt', 'generators')
+    __match_args__ = _fields
+
+
 class DictComp(expr):
+    'DictComp(expr key, expr value, comprehension* generators)'
     __module__ = "ast"
     _fields = ('key', 'value', 'generators')
     __match_args__ = _fields
 
 
+class GeneratorExp(expr):
+    'GeneratorExp(expr elt, comprehension* generators)'
+    __module__ = "ast"
+    _fields = ('elt', 'generators')
+    __match_args__ = _fields
+
+
+class Await(expr):
+    'Await(expr value)'
+    __module__ = "ast"
+    _fields = ('value',)
+    __match_args__ = _fields
+
+
+class Yield(expr):
+    'Yield(expr? value)'
+    __module__ = "ast"
+    _fields = ('value',)
+    __match_args__ = _fields
+    value = None
+
+
+class YieldFrom(expr):
+    'YieldFrom(expr value)'
+    __module__ = "ast"
+    _fields = ('value',)
+    __match_args__ = _fields
+
+
+class Compare(expr):
+    'Compare(expr left, cmpop* ops, expr* comparators)'
+    __module__ = "ast"
+    _fields = ('left', 'ops', 'comparators')
+    __match_args__ = _fields
+
+
+class Call(expr):
+    'Call(expr func, expr* args, keyword* keywords)'
+    __module__ = "ast"
+    _fields = ('func', 'args', 'keywords')
+    __match_args__ = _fields
+
+
 class FormattedValue(expr):
+    'FormattedValue(expr value, int conversion, expr? format_spec)'
     __module__ = "ast"
     _fields = ('value', 'conversion', 'format_spec')
     __match_args__ = _fields
     format_spec = None
 
 
-class GeneratorExp(expr):
-    __module__ = "ast"
-    _fields = ('elt', 'generators')
-    __match_args__ = _fields
-
-
-class IfExp(expr):
-    __module__ = "ast"
-    _fields = ('test', 'body', 'orelse')
-    __match_args__ = _fields
-
-
 class JoinedStr(expr):
+    'JoinedStr(expr* values)'
     __module__ = "ast"
     _fields = ('values',)
     __match_args__ = _fields
 
 
-class Lambda(expr):
+class Constant(expr):
+    'Constant(constant value, string? kind)'
     __module__ = "ast"
-    _fields = ('args', 'body')
+    _fields = ('value', 'kind')
+    __match_args__ = _fields
+    kind = None
+
+
+class Attribute(expr):
+    'Attribute(expr value, identifier attr, expr_context ctx)'
+    __module__ = "ast"
+    _fields = ('value', 'attr', 'ctx')
     __match_args__ = _fields
 
 
-class List(expr):
+class Subscript(expr):
+    'Subscript(expr value, expr slice, expr_context ctx)'
     __module__ = "ast"
-    _fields = ('elts', 'ctx')
+    _fields = ('value', 'slice', 'ctx')
     __match_args__ = _fields
 
 
-class ListComp(expr):
+class Starred(expr):
+    'Starred(expr value, expr_context ctx)'
     __module__ = "ast"
-    _fields = ('elt', 'generators')
+    _fields = ('value', 'ctx')
     __match_args__ = _fields
 
 
 class Name(expr):
+    'Name(identifier id, expr_context ctx)'
     __module__ = "ast"
     _fields = ('id', 'ctx')
     __match_args__ = _fields
 
 
-class NamedExpr(expr):
+class List(expr):
+    'List(expr* elts, expr_context ctx)'
     __module__ = "ast"
-    _fields = ('target', 'value')
+    _fields = ('elts', 'ctx')
     __match_args__ = _fields
 
 
-class Set(expr):
+class Tuple(expr):
+    'Tuple(expr* elts, expr_context ctx)'
     __module__ = "ast"
-    _fields = ('elts',)
-    __match_args__ = _fields
-
-
-class SetComp(expr):
-    __module__ = "ast"
-    _fields = ('elt', 'generators')
+    _fields = ('elts', 'ctx')
     __match_args__ = _fields
 
 
 class Slice(expr):
+    'Slice(expr? lower, expr? upper, expr? step)'
     __module__ = "ast"
     _fields = ('lower', 'upper', 'step')
     __match_args__ = _fields
@@ -279,164 +498,326 @@ class Slice(expr):
     step = None
 
 
-class Starred(expr):
-    __module__ = "ast"
-    _fields = ('value', 'ctx')
-    __match_args__ = _fields
-
-
-class Subscript(expr):
-    __module__ = "ast"
-    _fields = ('value', 'slice', 'ctx')
-    __match_args__ = _fields
-
-
-class Tuple(expr):
-    __module__ = "ast"
-    _fields = ('elts', 'ctx')
-    __match_args__ = _fields
-
-
-class UnaryOp(expr):
-    __module__ = "ast"
-    _fields = ('op', 'operand')
-    __match_args__ = _fields
-
-
-class Yield(expr):
-    __module__ = "ast"
-    _fields = ('value',)
-    __match_args__ = _fields
-    value = None
-
-
-class YieldFrom(expr):
-    __module__ = "ast"
-    _fields = ('value',)
-    __match_args__ = _fields
-
-
 class expr_context(AST):
-    __module__ = "ast"
-
-
-class Del(expr_context):
+    'expr_context = Load | Store | Del'
     __module__ = "ast"
 
 
 class Load(expr_context):
+    'Load'
     __module__ = "ast"
 
 
 class Store(expr_context):
+    'Store'
     __module__ = "ast"
 
 
+class Del(expr_context):
+    'Del'
+    __module__ = "ast"
+
+
+class boolop(AST):
+    'boolop = And | Or'
+    __module__ = "ast"
+
+
+class And(boolop):
+    'And'
+    __module__ = "ast"
+
+
+class Or(boolop):
+    'Or'
+    __module__ = "ast"
+
+
+class operator(AST):
+    'operator = Add | Sub | Mult | MatMult | Div | Mod | Pow | LShift | RShift | BitOr | BitXor | BitAnd | FloorDiv'
+    __module__ = "ast"
+
+
+class Add(operator):
+    'Add'
+    __module__ = "ast"
+
+
+class Sub(operator):
+    'Sub'
+    __module__ = "ast"
+
+
+class Mult(operator):
+    'Mult'
+    __module__ = "ast"
+
+
+class MatMult(operator):
+    'MatMult'
+    __module__ = "ast"
+
+
+class Div(operator):
+    'Div'
+    __module__ = "ast"
+
+
+class Mod(operator):
+    'Mod'
+    __module__ = "ast"
+
+
+class Pow(operator):
+    'Pow'
+    __module__ = "ast"
+
+
+class LShift(operator):
+    'LShift'
+    __module__ = "ast"
+
+
+class RShift(operator):
+    'RShift'
+    __module__ = "ast"
+
+
+class BitOr(operator):
+    'BitOr'
+    __module__ = "ast"
+
+
+class BitXor(operator):
+    'BitXor'
+    __module__ = "ast"
+
+
+class BitAnd(operator):
+    'BitAnd'
+    __module__ = "ast"
+
+
+class FloorDiv(operator):
+    'FloorDiv'
+    __module__ = "ast"
+
+
+class unaryop(AST):
+    'unaryop = Invert | Not | UAdd | USub'
+    __module__ = "ast"
+
+
+class Invert(unaryop):
+    'Invert'
+    __module__ = "ast"
+
+
+class Not(unaryop):
+    'Not'
+    __module__ = "ast"
+
+
+class UAdd(unaryop):
+    'UAdd'
+    __module__ = "ast"
+
+
+class USub(unaryop):
+    'USub'
+    __module__ = "ast"
+
+
+class cmpop(AST):
+    'cmpop = Eq | NotEq | Lt | LtE | Gt | GtE | Is | IsNot | In | NotIn'
+    __module__ = "ast"
+
+
+class Eq(cmpop):
+    'Eq'
+    __module__ = "ast"
+
+
+class NotEq(cmpop):
+    'NotEq'
+    __module__ = "ast"
+
+
+class Lt(cmpop):
+    'Lt'
+    __module__ = "ast"
+
+
+class LtE(cmpop):
+    'LtE'
+    __module__ = "ast"
+
+
+class Gt(cmpop):
+    'Gt'
+    __module__ = "ast"
+
+
+class GtE(cmpop):
+    'GtE'
+    __module__ = "ast"
+
+
+class Is(cmpop):
+    'Is'
+    __module__ = "ast"
+
+
+class IsNot(cmpop):
+    'IsNot'
+    __module__ = "ast"
+
+
+class In(cmpop):
+    'In'
+    __module__ = "ast"
+
+
+class NotIn(cmpop):
+    'NotIn'
+    __module__ = "ast"
+
+
+class comprehension(AST):
+    'comprehension(expr target, expr iter, expr* ifs, int is_async)'
+    __module__ = "ast"
+    _fields = ('target', 'iter', 'ifs', 'is_async')
+    __match_args__ = _fields
+
+
+class excepthandler(AST):
+    'excepthandler = ExceptHandler(expr? type, identifier? name, stmt* body)'
+    __module__ = "ast"
+    _attributes = ('lineno', 'col_offset', 'end_lineno', 'end_col_offset')
+    end_lineno = None
+    end_col_offset = None
+
+
+class ExceptHandler(excepthandler):
+    'ExceptHandler(expr? type, identifier? name, stmt* body)'
+    __module__ = "ast"
+    _fields = ('type', 'name', 'body')
+    __match_args__ = _fields
+    type = None
+    name = None
+
+
+class arguments(AST):
+    'arguments(arg* posonlyargs, arg* args, arg? vararg, arg* kwonlyargs, expr* kw_defaults, arg? kwarg, expr* defaults)'
+    __module__ = "ast"
+    _fields = ('posonlyargs', 'args', 'vararg', 'kwonlyargs', 'kw_defaults', 'kwarg', 'defaults')
+    __match_args__ = _fields
+    vararg = None
+    kwarg = None
+
+
+class arg(AST):
+    'arg(identifier arg, expr? annotation, string? type_comment)'
+    __module__ = "ast"
+    _fields = ('arg', 'annotation', 'type_comment')
+    __match_args__ = _fields
+    _attributes = ('lineno', 'col_offset', 'end_lineno', 'end_col_offset')
+    annotation = None
+    type_comment = None
+    end_lineno = None
+    end_col_offset = None
+
+
 class keyword(AST):
+    'keyword(identifier? arg, expr value)'
     __module__ = "ast"
     _fields = ('arg', 'value')
     __match_args__ = _fields
     _attributes = ('lineno', 'col_offset', 'end_lineno', 'end_col_offset')
     arg = None
+    end_lineno = None
+    end_col_offset = None
+
+
+class alias(AST):
+    'alias(identifier name, identifier? asname)'
+    __module__ = "ast"
+    _fields = ('name', 'asname')
+    __match_args__ = _fields
+    _attributes = ('lineno', 'col_offset', 'end_lineno', 'end_col_offset')
+    asname = None
+    end_lineno = None
+    end_col_offset = None
+
+
+class withitem(AST):
+    'withitem(expr context_expr, expr? optional_vars)'
+    __module__ = "ast"
+    _fields = ('context_expr', 'optional_vars')
+    __match_args__ = _fields
+    optional_vars = None
 
 
 class match_case(AST):
+    'match_case(pattern pattern, expr? guard, stmt* body)'
     __module__ = "ast"
     _fields = ('pattern', 'guard', 'body')
     __match_args__ = _fields
     guard = None
 
 
-class mod(AST):
-    __module__ = "ast"
-
-
-class Expression(mod):
-    __module__ = "ast"
-    _fields = ('body',)
-    __match_args__ = _fields
-
-
-class FunctionType(mod):
-    __module__ = "ast"
-    _fields = ('argtypes', 'returns')
-    __match_args__ = _fields
-
-
-class Interactive(mod):
-    __module__ = "ast"
-    _fields = ('body',)
-    __match_args__ = _fields
-
-
-class Module(mod):
-    __module__ = "ast"
-    _fields = ('body', 'type_ignores')
-    __match_args__ = _fields
-
-
-class operator(AST):
-    __module__ = "ast"
-
-
-class Add(operator):
-    __module__ = "ast"
-
-
-class BitAnd(operator):
-    __module__ = "ast"
-
-
-class BitOr(operator):
-    __module__ = "ast"
-
-
-class BitXor(operator):
-    __module__ = "ast"
-
-
-class Div(operator):
-    __module__ = "ast"
-
-
-class FloorDiv(operator):
-    __module__ = "ast"
-
-
-class LShift(operator):
-    __module__ = "ast"
-
-
-class MatMult(operator):
-    __module__ = "ast"
-
-
-class Mod(operator):
-    __module__ = "ast"
-
-
-class Mult(operator):
-    __module__ = "ast"
-
-
-class Pow(operator):
-    __module__ = "ast"
-
-
-class RShift(operator):
-    __module__ = "ast"
-
-
-class Sub(operator):
-    __module__ = "ast"
-
-
 class pattern(AST):
+    'pattern = MatchValue(expr value)\n        | MatchSingleton(constant value)\n        | MatchSequence(pattern* patterns)\n        | MatchMapping(expr* keys, pattern* patterns, identifier? rest)\n        | MatchClass(expr cls, pattern* patterns, identifier* kwd_attrs, pattern* kwd_patterns)\n        | MatchStar(identifier? name)\n        | MatchAs(pattern? pattern, identifier? name)\n        | MatchOr(pattern* patterns)'
     __module__ = "ast"
     _attributes = ('lineno', 'col_offset', 'end_lineno', 'end_col_offset')
 
 
+class MatchValue(pattern):
+    'MatchValue(expr value)'
+    __module__ = "ast"
+    _fields = ('value',)
+    __match_args__ = _fields
+
+
+class MatchSingleton(pattern):
+    'MatchSingleton(constant value)'
+    __module__ = "ast"
+    _fields = ('value',)
+    __match_args__ = _fields
+
+
+class MatchSequence(pattern):
+    'MatchSequence(pattern* patterns)'
+    __module__ = "ast"
+    _fields = ('patterns',)
+    __match_args__ = _fields
+
+
+class MatchMapping(pattern):
+    'MatchMapping(expr* keys, pattern* patterns, identifier? rest)'
+    __module__ = "ast"
+    _fields = ('keys', 'patterns', 'rest')
+    __match_args__ = _fields
+    rest = None
+
+
+class MatchClass(pattern):
+    'MatchClass(expr cls, pattern* patterns, identifier* kwd_attrs, pattern* kwd_patterns)'
+    __module__ = "ast"
+    _fields = ('cls', 'patterns', 'kwd_attrs', 'kwd_patterns')
+    __match_args__ = _fields
+
+
+class MatchStar(pattern):
+    'MatchStar(identifier? name)'
+    __module__ = "ast"
+    _fields = ('name',)
+    __match_args__ = _fields
+    name = None
+
+
 class MatchAs(pattern):
+    'MatchAs(pattern? pattern, identifier? name)'
     __module__ = "ast"
     _fields = ('pattern', 'name')
     __match_args__ = _fields
@@ -444,292 +825,51 @@ class MatchAs(pattern):
     name = None
 
 
-class MatchClass(pattern):
-    __module__ = "ast"
-    _fields = ('cls', 'patterns', 'kwd_attrs', 'kwd_patterns')
-    __match_args__ = _fields
-
-
-class MatchMapping(pattern):
-    __module__ = "ast"
-    _fields = ('keys', 'patterns', 'rest')
-    __match_args__ = _fields
-    rest = None
-
-
 class MatchOr(pattern):
+    'MatchOr(pattern* patterns)'
     __module__ = "ast"
     _fields = ('patterns',)
     __match_args__ = _fields
-
-
-class MatchSequence(pattern):
-    __module__ = "ast"
-    _fields = ('patterns',)
-    __match_args__ = _fields
-
-
-class MatchSingleton(pattern):
-    __module__ = "ast"
-    _fields = ('value',)
-    __match_args__ = _fields
-
-
-class MatchStar(pattern):
-    __module__ = "ast"
-    _fields = ('name',)
-    __match_args__ = _fields
-    name = None
-
-
-class MatchValue(pattern):
-    __module__ = "ast"
-    _fields = ('value',)
-    __match_args__ = _fields
-
-
-class stmt(AST):
-    __module__ = "ast"
-    _attributes = ('lineno', 'col_offset', 'end_lineno', 'end_col_offset')
-
-
-class AnnAssign(stmt):
-    __module__ = "ast"
-    _fields = ('target', 'annotation', 'value', 'simple')
-    __match_args__ = _fields
-    value = None
-
-
-class Assert(stmt):
-    __module__ = "ast"
-    _fields = ('test', 'msg')
-    __match_args__ = _fields
-    msg = None
-
-
-class Assign(stmt):
-    __module__ = "ast"
-    _fields = ('targets', 'value', 'type_comment')
-    __match_args__ = _fields
-    type_comment = None
-
-
-class AsyncFor(stmt):
-    __module__ = "ast"
-    _fields = ('target', 'iter', 'body', 'orelse', 'type_comment')
-    __match_args__ = _fields
-    type_comment = None
-
-
-class AsyncFunctionDef(stmt):
-    __module__ = "ast"
-    _fields = ('name', 'args', 'body', 'decorator_list', 'returns', 'type_comment', 'type_params')
-    __match_args__ = _fields
-    returns = None
-    type_comment = None
-
-
-class AsyncWith(stmt):
-    __module__ = "ast"
-    _fields = ('items', 'body', 'type_comment')
-    __match_args__ = _fields
-    type_comment = None
-
-
-class AugAssign(stmt):
-    __module__ = "ast"
-    _fields = ('target', 'op', 'value')
-    __match_args__ = _fields
-
-
-class Break(stmt):
-    __module__ = "ast"
-
-
-class ClassDef(stmt):
-    __module__ = "ast"
-    _fields = ('name', 'bases', 'keywords', 'body', 'decorator_list', 'type_params')
-    __match_args__ = _fields
-
-
-class Continue(stmt):
-    __module__ = "ast"
-
-
-class Delete(stmt):
-    __module__ = "ast"
-    _fields = ('targets',)
-    __match_args__ = _fields
-
-
-class Expr(stmt):
-    __module__ = "ast"
-    _fields = ('value',)
-    __match_args__ = _fields
-
-
-class For(stmt):
-    __module__ = "ast"
-    _fields = ('target', 'iter', 'body', 'orelse', 'type_comment')
-    __match_args__ = _fields
-    type_comment = None
-
-
-class FunctionDef(stmt):
-    __module__ = "ast"
-    _fields = ('name', 'args', 'body', 'decorator_list', 'returns', 'type_comment', 'type_params')
-    __match_args__ = _fields
-    returns = None
-    type_comment = None
-
-
-class Global(stmt):
-    __module__ = "ast"
-    _fields = ('names',)
-    __match_args__ = _fields
-
-
-class If(stmt):
-    __module__ = "ast"
-    _fields = ('test', 'body', 'orelse')
-    __match_args__ = _fields
-
-
-class Import(stmt):
-    __module__ = "ast"
-    _fields = ('names',)
-    __match_args__ = _fields
-
-
-class ImportFrom(stmt):
-    __module__ = "ast"
-    _fields = ('module', 'names', 'level')
-    __match_args__ = _fields
-    module = None
-    level = None
-
-
-class Match(stmt):
-    __module__ = "ast"
-    _fields = ('subject', 'cases')
-    __match_args__ = _fields
-
-
-class Nonlocal(stmt):
-    __module__ = "ast"
-    _fields = ('names',)
-    __match_args__ = _fields
-
-
-class Pass(stmt):
-    __module__ = "ast"
-
-
-class Raise(stmt):
-    __module__ = "ast"
-    _fields = ('exc', 'cause')
-    __match_args__ = _fields
-    exc = None
-    cause = None
-
-
-class Return(stmt):
-    __module__ = "ast"
-    _fields = ('value',)
-    __match_args__ = _fields
-    value = None
-
-
-class Try(stmt):
-    __module__ = "ast"
-    _fields = ('body', 'handlers', 'orelse', 'finalbody')
-    __match_args__ = _fields
-
-
-class TryStar(stmt):
-    __module__ = "ast"
-    _fields = ('body', 'handlers', 'orelse', 'finalbody')
-    __match_args__ = _fields
-
-
-class TypeAlias(stmt):
-    __module__ = "ast"
-    _fields = ('name', 'type_params', 'value')
-    __match_args__ = _fields
-
-
-class While(stmt):
-    __module__ = "ast"
-    _fields = ('test', 'body', 'orelse')
-    __match_args__ = _fields
-
-
-class With(stmt):
-    __module__ = "ast"
-    _fields = ('items', 'body', 'type_comment')
-    __match_args__ = _fields
-    type_comment = None
 
 
 class type_ignore(AST):
+    'type_ignore = TypeIgnore(int lineno, string tag)'
     __module__ = "ast"
 
 
 class TypeIgnore(type_ignore):
+    'TypeIgnore(int lineno, string tag)'
     __module__ = "ast"
     _fields = ('lineno', 'tag')
     __match_args__ = _fields
 
 
 class type_param(AST):
+    'type_param = TypeVar(identifier name, expr? bound)\n           | ParamSpec(identifier name)\n           | TypeVarTuple(identifier name)'
     __module__ = "ast"
     _attributes = ('lineno', 'col_offset', 'end_lineno', 'end_col_offset')
 
 
-class ParamSpec(type_param):
-    __module__ = "ast"
-    _fields = ('name',)
-    __match_args__ = _fields
-
-
 class TypeVar(type_param):
+    'TypeVar(identifier name, expr? bound)'
     __module__ = "ast"
     _fields = ('name', 'bound')
     __match_args__ = _fields
     bound = None
 
 
-class TypeVarTuple(type_param):
+class ParamSpec(type_param):
+    'ParamSpec(identifier name)'
     __module__ = "ast"
     _fields = ('name',)
     __match_args__ = _fields
 
 
-class unaryop(AST):
+class TypeVarTuple(type_param):
+    'TypeVarTuple(identifier name)'
     __module__ = "ast"
-
-
-class Invert(unaryop):
-    __module__ = "ast"
-
-
-class Not(unaryop):
-    __module__ = "ast"
-
-
-class UAdd(unaryop):
-    __module__ = "ast"
-
-
-class USub(unaryop):
-    __module__ = "ast"
-
-
-class withitem(AST):
-    __module__ = "ast"
-    _fields = ('context_expr', 'optional_vars')
+    _fields = ('name',)
     __match_args__ = _fields
-    optional_vars = None
 
 
 # The bridge to apython's parser: compile(..., PyCF_ONLY_AST) calls

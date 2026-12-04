@@ -81,8 +81,7 @@ BINOPS = (_ast.Add(), _ast.BitAnd(), _ast.FloorDiv(), _ast.LShift(),
 # them is.  What is left here are the STATEMENT forms, built by a parser that
 # has only the statement's own keyword position to hand.
 LEFT_START = {
-    AUGASSIGN: A, WITHITEM: A,
-    ASSIGN: CH,                 # starts with its first target
+    WITHITEM: A,
 }
 
 
@@ -134,7 +133,7 @@ def _opt(raw):
 # Each takes the raw tuple and the position kwargs and returns a node.
 
 def _b_const(r, p):
-    return _ast.Constant(r[A], None, **p)
+    return _ast.Constant(r[A], "u" if r[SUB] == 1 else None, **p)
 
 
 def _b_name(r, p):

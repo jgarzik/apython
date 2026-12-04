@@ -471,7 +471,9 @@ DEF_FUNC par_statement, 8
     ret
 .maybe_alias:
     ; `type` is a soft keyword as well as a builtin, so only the statement
-    ; shape -- `type X =` or `type X[` -- is taken as one.
+    ; shape -- `type X =` or `type X[` -- is taken as one (Python 3.12+).
+    cmp dword [rbx + Comp.feature_ver], 12
+    jb .as_expr
     mov rdi, rbx
     lea rsi, [rel ps_type_kw]
     mov edx, 4
@@ -942,6 +944,11 @@ DEF_FUNC par_augop, 8
     push rbx
     mov rbx, rdi
     call par_kind
+    cmp eax, TOK_ATEQUAL
+    jne .scan_start
+    cmp dword [rbx + Comp.feature_ver], 5
+    jb .none
+.scan_start:
     lea rcx, [rel augop_table]
     xor edx, edx
 .scan:
@@ -2079,10 +2086,14 @@ END_FUNC psu_no_block
 PSU_MARK  equ 16
 PSU_LINE  equ 24
 PSU_HARD  equ 32          ; the caller is at a grammar cut
-PSU_FRAME equ 40          ; + 1 push = 48
+PSU_TC    equ 40          ; allow_suite_tc saved and cleared on entry
+PSU_FRAME equ 56          ; + 1 push = 64, 16-aligned
 DEF_FUNC par_suite, PSU_FRAME
     push rbx
     mov rbx, rdi
+    mov eax, [rbx + Comp.allow_suite_tc]
+    mov [rbp - PSU_TC], rax
+    mov dword [rbx + Comp.allow_suite_tc], 0
     call par_peek
     TOK_POS rax
     mov [rbp - PSU_LINE], rcx
@@ -2108,10 +2119,12 @@ DEF_FUNC par_suite, PSU_FRAME
     call par_expect
     test eax, eax
     jz .fail
-    ; `for x in y:  # type: int` -- the comment belongs to the statement, and
-    ; the statement's node does not exist yet.
+    ; `for x in y:  # type: int` -- only for/with suites accept a type comment.
+    cmp qword [rbp - PSU_TC], 0
+    je .psu_no_tc
     mov rdi, rbx
     call ast_park_typecomment
+.psu_no_tc:
 
     mov rdi, rbx
     call ast_mark
@@ -2132,12 +2145,6 @@ DEF_FUNC par_suite, PSU_FRAME
 .block:
     mov rdi, rbx
     call par_advance                    ; the NEWLINE
-    ; A `# type:` comment on its own line sits between the NEWLINE and the
-    ; INDENT, and belongs to the statement whose suite this is.  Only the
-    ; first is taken, so an inline one on the header wins -- as CPython's
-    ; grammar makes it.
-    mov rdi, rbx
-    call ast_park_typecomment
     mov rdi, rbx
     call par_kind
     cmp eax, TOK_INDENT
@@ -2458,6 +2465,7 @@ DEF_FUNC ps_for, PIF_FRAME
     mov [rbp - PIF_NODE], rax           ; the iterable
 
     SUITE_FOR "'for' statement", dword [rbp - PIF_LINE]
+    mov dword [rbx + Comp.allow_suite_tc], 1
     mov rdi, rbx
     xor esi, esi
     call par_suite

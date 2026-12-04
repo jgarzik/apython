@@ -330,14 +330,16 @@ OPP_I     equ 48
 OPP_J     equ 56
 OPP_K     equ 64
 OPP_CHG   equ 72
-OPP_WIN   equ 208                       ; 16 qwords (128B) at [rbp-208 .. rbp-80]
-OPP_FRAME equ 216                       ; + 3 pushes = 240 (16-aligned)
+OPP_WIN      equ 208                    ; 16 qwords (128B) at [rbp-208 .. rbp-80]
+OPP_ALLOW_RC equ 216
+OPP_FRAME    equ 232                    ; + 3 pushes = 256 (16-aligned)
 DEF_FUNC_LOCAL opt_peephole_pass, OPP_FRAME
     push rbx
     push r12
     push r13
     mov rbx, rdi
     mov [rbp - OPP_TGT], rsi
+    mov [rbp - OPP_ALLOW_RC], rdx
     mov r12, [rbx + CompUnit.instrs + Buf.len]
     mov [rbp - OPP_N], r12
     mov qword [rbp - OPP_CHG], 0
@@ -423,9 +425,13 @@ DEF_FUNC_LOCAL opt_peephole_pass, OPP_FRAME
     jne .next
 
     movzx eax, byte [r9 + Instr.opcode]
-    ; Rule 3: LOAD_CONST k + RETURN_VALUE -> RETURN_CONST k
+    ; Rule 3: LOAD_CONST k + RETURN_VALUE -> RETURN_CONST k (round 0 only,
+    ; matching CPython's optimize_basic_block before CFG block merging)
     cmp eax, OP_RETURN_VALUE
-    je .lc_return
+    jne .not_lc_ret
+    cmp qword [rbp - OPP_ALLOW_RC], 0
+    jne .lc_return
+.not_lc_ret:
 
     ; Rule 2a: LOAD_CONST k + POP_JUMP_IF_*
     mov edi, eax
@@ -1424,6 +1430,9 @@ DEF_FUNC opt_ir, OIR_FRAME
 
     mov rdi, rbx
     mov rsi, [rbp - OIR_TGT]
+    xor edx, edx
+    cmp qword [rbp - OIR_ROUNDS], 6
+    sete dl
     call opt_peephole_pass
     or [rbp - OIR_CHG], rax
 
@@ -1521,17 +1530,100 @@ DEF_FUNC_LOCAL opt_strip_redundant_nops, 56
     cmp [r10 + Instr.handler], r11w
     jne .next
     test byte [r10 + Instr.flags], IF_NOLINE
-    jnz .next
+    jnz .transfer_noline
+    cmp dword [r10 + Instr.line], 0
+    je .transfer_noline
     cmp [r10 + Instr.line], edx
     jne .next
 .drop:
     mov rdi, r8
     call opt_make_nop
     mov qword [rbp - OSN_CHG], 1
+    jmp .next
+.transfer_noline:
+    ; Transfer NOP's line onto a following no-line instruction (such as
+    ; JUMP_BACKWARD or RETURN_CONST). If the next instruction is a jump target
+    ; and is RETURN_CONST, duplicate RETURN_CONST into the NOP slot so each
+    ; incoming branch preserves its own line (test_lineno_after_implicit_return).
+    cmp byte [r9 + rax], 0
+    jne .dup_ret_const
+    mov [r10 + Instr.line], edx
+    mov eax, [r8 + Instr.end_line]
+    mov [r10 + Instr.end_line], eax
+    mov eax, [r8 + Instr.col]
+    mov [r10 + Instr.col], eax
+    mov eax, [r8 + Instr.end_col]
+    mov [r10 + Instr.end_col], eax
+    and byte [r10 + Instr.flags], ~(IF_NOLINE | IF_LINE0)
+    jmp .drop
+.dup_ret_const:
+    cmp byte [r10 + Instr.opcode], OP_RETURN_CONST
+    jne .next
+    mov byte [r8 + Instr.opcode], OP_RETURN_CONST
+    mov eax, [r10 + Instr.oparg]
+    mov [r8 + Instr.oparg], eax
+    or byte [r8 + Instr.flags], IF_NOFALL
+    mov qword [rbp - OSN_CHG], 1
 .next:
     inc rcx
     jmp .loop
 .finish:
+    ; Propagate incoming jump line onto any remaining IF_NOLINE RETURN_CONST
+    ; when all jumps targeting it agree on one non-zero line (matches CPython's
+    ; resolve_line_numbers for skipped `if` falling into implicit return).
+    xor ecx, ecx
+.rc_scan:
+    cmp rcx, r12
+    jae .rc_done
+    mov rax, rcx
+    shl rax, INSTR_SHIFT
+    lea r8, [r13 + rax]
+    cmp byte [r8 + Instr.opcode], OP_RETURN_CONST
+    jne .rc_next
+    test byte [r8 + Instr.flags], IF_NOLINE
+    jz .rc_next
+    ; Scan all jumps targeting rcx; record common line in r10d (0=none, -1=conflict)
+    xor r10d, r10d
+    xor r11d, r11d
+.rc_jloop:
+    cmp r11, r12
+    jae .rc_jdone
+    mov rax, r11
+    shl rax, INSTR_SHIFT
+    lea rdx, [r13 + rax]
+    test byte [rdx + Instr.flags], IF_LABELARG
+    jz .rc_jnext
+    mov eax, [rdx + Instr.oparg]
+    mov rsi, [rbx + CompUnit.labels + Buf.data]
+    mov eax, [rsi + rax*4]
+    cmp rax, rcx
+    jne .rc_jnext
+    test byte [rdx + Instr.flags], IF_NOLINE
+    jnz .rc_conflict
+    mov eax, [rdx + Instr.line]
+    test eax, eax
+    jz .rc_conflict
+    test r10d, r10d
+    jz .rc_set_l
+    cmp r10d, eax
+    je .rc_jnext
+.rc_conflict:
+    mov r10d, -1
+    jmp .rc_jdone
+.rc_set_l:
+    mov r10d, eax
+.rc_jnext:
+    inc r11
+    jmp .rc_jloop
+.rc_jdone:
+    test r10d, r10d
+    jle .rc_next
+    mov [r8 + Instr.line], r10d
+    and byte [r8 + Instr.flags], ~(IF_NOLINE | IF_LINE0)
+.rc_next:
+    inc rcx
+    jmp .rc_scan
+.rc_done:
     mov rdi, [rbp - OSN_TGT]
     call ap_free
     cmp qword [rbp - OSN_CHG], 0

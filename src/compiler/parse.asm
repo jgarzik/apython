@@ -824,6 +824,18 @@ DEF_FUNC in_binop, IB_FRAME
     TOK_POS rax
     mov [rbp - IB_LINE], rcx
     movzx eax, word [rax + Token.kind]
+    cmp eax, TOK_AT
+    jne .ib_ver_ok
+    cmp dword [rbx + Comp.feature_ver], 5
+    jae .ib_ver_ok
+    mov rdi, rbx
+    CSTRING rsi, "The '@' operator is only supported in Python 3.5 and greater"
+    call par_syntax_error
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+.ib_ver_ok:
     lea rcx, [rel prule_table]
     imul rax, rax, PRule_size
     movzx edx, byte [rcx + rax + PRule.aux]
@@ -2214,7 +2226,8 @@ END_FUNC pf_starred_bp
 ;; ============================================================================
 IA_VAL   equ 16
 IA_LINE  equ 24
-IA_FRAME equ 24          ; + 1 push = 32
+IA_ACOL  equ 32
+IA_FRAME equ 40          ; + 1 push = 48, 16-aligned
 global in_attr
 DEF_FUNC in_attr, IA_FRAME
     push rbx
@@ -2232,6 +2245,9 @@ DEF_FUNC in_attr, IA_FRAME
     jne .need_name
     mov rdi, rbx
     call par_peek
+    mov ecx, [rax + Token.col]
+    inc ecx                             ; +1 so 0 means unset (hand-built AST)
+    mov [rbp - IA_ACOL], rcx
     mov rdi, rbx
     mov rsi, [rax + Token.start]
     mov edx, [rax + Token.len]
@@ -2248,6 +2264,15 @@ DEF_FUNC in_attr, IA_FRAME
     mov rcx, [rbp - IA_LINE]
     mov r8, [rbp - IA_VAL]
     call ast_make
+    push rax
+    push rax                            ; 16-byte aligned
+    mov rdi, rbx
+    mov rsi, rax
+    call ast_at
+    mov ecx, [rbp - IA_ACOL]
+    mov [rax + AstNode.c], ecx
+    pop rax
+    pop rax
     pop rbx
     leave
     ret
@@ -2990,6 +3015,13 @@ DEF_FUNC par_comprehension, PCM_FRAME
     call par_kind
     cmp eax, TOK_ASYNC
     jne .not_async
+    cmp dword [rbx + Comp.feature_ver], 6
+    jae .pcm_async_ok
+    mov rdi, rbx
+    CSTRING rsi, "Asynchronous comprehensions are only supported in Python 3.6 and greater"
+    call par_syntax_error
+    jmp .fail
+.pcm_async_ok:
     mov qword [rbp - PCM_ASYNC], 1
     mov rdi, rbx
     call par_advance
@@ -3415,6 +3447,13 @@ DEF_FUNC in_walrus, IW_FRAME
     call par_peek
     TOK_POS rax
     mov [rbp - IW_LINE], rcx
+    cmp dword [rbx + Comp.feature_ver], 8
+    jae .iw_ver_ok
+    mov rdi, rbx
+    CSTRING rsi, "The ':=' operator is only supported in Python 3.8 and greater"
+    call par_syntax_error
+    jmp .fail
+.iw_ver_ok:
 
     mov rdi, rbx
     mov rsi, [rbp - IW_LEFT]
