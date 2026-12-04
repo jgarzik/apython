@@ -180,6 +180,24 @@ def warn(message, category=None, stacklevel=1, source=None, *,
                   source=source)
 
 
+_io_prefix_cache = None
+
+
+def _warn_resource(message, source):
+    """Emit ResourceWarning for native _io finalization, skipping lib/_io.py."""
+    global _io_prefix_cache
+    if _io_prefix_cache is None:
+        import sys
+        io_mod = sys.modules.get("_io")
+        io_file = getattr(io_mod, "__file__", None) if io_mod is not None else None
+        if isinstance(io_file, str):
+            _io_prefix_cache = (io_file,)
+        elif isinstance(__file__, str) and __file__.endswith("_warnings.py"):
+            _io_prefix_cache = (__file__[:-len("_warnings.py")] + "_io.py",)
+    return warn(message, ResourceWarning, stacklevel=2, source=source,
+                skip_file_prefixes=_io_prefix_cache or ())
+
+
 def _already_warned(registry, key, should_set=False):
     """-> True when this warning has been shown under the CURRENT filters.
 

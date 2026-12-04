@@ -4,6 +4,7 @@
 # detached sockets must not warn.
 
 import gc
+import inspect
 import os
 import socket
 import warnings
@@ -15,11 +16,22 @@ def main():
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         r = repr(s)
         sid = id(s)
+        drop_line = inspect.currentframe().f_lineno + 1
         s = None
         gc.collect()
     msgs = [str(w.message) for w in rec if issubclass(w.category, ResourceWarning)]
+    has_loc = len(rec) == 1 and rec[0].filename == __file__ and rec[0].lineno == drop_line
     print("unclosed", len(msgs), len(msgs) == 1 and r in msgs[0],
-          len(rec) == 1 and id(rec[0].source) == sid)
+          len(rec) == 1 and id(rec[0].source) == sid, has_loc)
+
+    # Module-scoped filter must match user module, not _socket
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("ignore")
+        warnings.filterwarnings("always", category=ResourceWarning, module=__name__)
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s = None
+        gc.collect()
+    print("mod_filter", len([w for w in rec if issubclass(w.category, ResourceWarning)]))
 
     # Properly closed socket must not warn
     with warnings.catch_warnings(record=True) as rec:

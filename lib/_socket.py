@@ -643,7 +643,7 @@ class socket:
             try:
                 import warnings
                 warnings.warn("unclosed %r" % (self,), ResourceWarning,
-                              stacklevel=1, source=self)
+                              stacklevel=2, source=self)
             except Warning:
                 raise
             except Exception:

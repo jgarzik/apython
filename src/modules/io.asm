@@ -2111,6 +2111,8 @@ DEF_FUNC_LOCAL fileio_dealloc_warn_impl, FDW_FRAME
 
     lea rdi, [rel im_rw_prefix]
     call str_from_cstr_heap
+    test rax, rax
+    jz .fdw_drop_repr_clear
     mov [rbp - FDW_PREF], rax
 
     mov rdi, rax
@@ -2161,6 +2163,9 @@ DEF_FUNC_LOCAL fileio_dealloc_warn_impl, FDW_FRAME
     call obj_decref
     jmp .fdw_restore
 
+.fdw_drop_repr_clear:
+    mov rdi, [rbp - FDW_REPR]
+    call obj_decref
 .fdw_clear_and_restore:
     mov rdi, [gs:ThreadState.current_exception]
     test rdi, rdi
@@ -2320,9 +2325,9 @@ DEF_FUNC fileio_close_fn, FC_FRAME
     xor esi, esi
     xor edx, edx
     extern oserror_build
-    call oserror_build          ; err: NULL falls back to FC_EXC / fail
+    call oserror_build          ; err: NULL leaves pending OOM/error -> .fc_build_fail
     test rax, rax
-    jz .fc_finish_exc
+    jz .fc_build_fail
     mov [rbp - FC_NEWEXC], rax
     mov rsi, [rbp - FC_EXC]
     test rsi, rsi
@@ -2336,6 +2341,28 @@ DEF_FUNC fileio_close_fn, FC_FRAME
 .fc_set_close_exc:
     mov rax, [rbp - FC_NEWEXC]
     mov [gs:ThreadState.current_exception], rax
+    jmp .fail
+.fc_build_fail:
+    mov rdi, [rbp - FC_EXC]
+    test rdi, rdi
+    jz .fc_build_fail_ret
+    mov qword [rbp - FC_EXC], 0
+    mov rax, [gs:ThreadState.current_exception]
+    test rax, rax
+    jz .fc_restore_flush_exc
+    push rdi
+    sub rsp, 8
+    mov rsi, rdi
+    mov rdi, rax
+    extern exc_set_context
+    call exc_set_context
+    add rsp, 8
+    pop rdi
+    call obj_decref
+    jmp .fail
+.fc_restore_flush_exc:
+    mov [gs:ThreadState.current_exception], rdi
+.fc_build_fail_ret:
     jmp .fail
 
 .fc_finish_exc:
@@ -3172,9 +3199,7 @@ DEF_FUNC iobase_del_fn, IBD_FRAME
     jz .ibd_call_close
     mov rsi, rax
     lea rdx, [rel bool_true]
-    call rcx                    ; err: cleared below (e.g. __slots__ subclass)
-    test rax, rax
-    jz .ibd_call_close
+    call rcx                    ; err: tp_setattr signals via current_exception, not rax
     mov rdi, [gs:ThreadState.current_exception]
     test rdi, rdi
     jz .ibd_call_close

@@ -2159,10 +2159,12 @@ END_FUNC builtin_complex
 section .data
 align 8
 dw_warn_impl: dq 0
+dw_resource_warn_impl: dq 0
 
 section .rodata
 dw_mod_name:  db "_warnings", 0
 dw_attr_name: db "warn", 0
+dw_res_attr_name: db "_warn_resource", 0
 
 section .text
 ;; ============================================================================
@@ -2232,6 +2234,34 @@ DEF_FUNC_LOCAL dw_ensure_warn, DWE_FRAME
     jz .dwe_fail
     mov [rel dw_warn_impl], rax ; cache owns ref from dict_get
 
+    ; Also cache _warnings._warn_resource (skips lib/_io.py frames for
+    ; buffered/text ResourceWarnings) while we have _warnings's dict.
+    lea rdi, [rel dw_res_attr_name]
+    call str_from_cstr_heap
+    test rax, rax
+    jz .dwe_done_cache
+    mov [rbp - DWE_TMP], rax
+    mov rdi, [rbp - DWE_MOD]
+    mov rdi, [rdi + PyModuleObject.mod_dict]
+    mov rsi, rax
+    call dict_get               ; err: cleared below if absent
+    mov [rbp - DWE_FN], rax
+    mov rdi, [rbp - DWE_TMP]
+    call obj_decref
+    mov rax, [rbp - DWE_FN]
+    test rax, rax
+    jz .dwe_clear_res_err
+    mov [rel dw_resource_warn_impl], rax
+    jmp .dwe_done_cache
+.dwe_clear_res_err:
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .dwe_done_cache
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+.dwe_done_cache:
+    mov rax, [rel dw_warn_impl]
+
     mov rcx, [rbp - DWE_KW]
     mov [gs:ThreadState.kw_names_pending], rcx
 .dwe_ok:
@@ -2273,8 +2303,9 @@ END_FUNC runtime_warn
 
 ;; resource_warn_source(rdi = message PyStrObject*, rsi = source PyObject*)
 ;;   -> eax = 1 ok, 0 raised (exception left pending)
-;; Emit ResourceWarning(message, stacklevel=1, source=source) via _warnings.warn.
-RWS_ARGS  equ 32            ; 4 Values: msg, category, stacklevel, source
+;; Emit ResourceWarning(message, source=source) via _warnings._warn_resource
+;; so internal lib/_io.py frames are skipped and warnings point to user code.
+RWS_ARGS  equ 32            ; up to 4 Values
 RWS_KW    equ 40            ; parked kw_names_pending
 RWS_MSG   equ 48
 RWS_SRC   equ 56
@@ -2292,6 +2323,19 @@ DEF_FUNC resource_warn_source, RWS_FRAME
     mov [rbp - RWS_KW], rcx
     mov qword [gs:ThreadState.kw_names_pending], 0
 
+    mov rdi, [rel dw_resource_warn_impl]
+    test rdi, rdi
+    jz .rws_fallback
+    mov rcx, [rbp - RWS_MSG]
+    mov [rbp - RWS_ARGS], rcx
+    mov rcx, [rbp - RWS_SRC]
+    mov [rbp - RWS_ARGS + 8], rcx
+    lea rsi, [rbp - RWS_ARGS]
+    mov edx, 2
+    call obj_call_n             ; err: tested below after restoring kw_names_pending
+    jmp .rws_after_call
+
+.rws_fallback:
     mov rcx, [rbp - RWS_MSG]
     mov [rbp - RWS_ARGS], rcx
     lea rcx, [rel exc_ResourceWarning_type]
@@ -2306,6 +2350,7 @@ DEF_FUNC resource_warn_source, RWS_FRAME
     mov edx, 4
     call obj_call_n             ; err: tested below after restoring kw_names_pending
 
+.rws_after_call:
     mov rcx, [rbp - RWS_KW]
     mov [gs:ThreadState.kw_names_pending], rcx
 
