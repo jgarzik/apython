@@ -18,13 +18,15 @@ def check_unclosed(path, mode, **kwargs):
         f = open(path, mode, **kwargs)
         r = repr(f)
         f_id = id(f)
-        drop_line = inspect.currentframe().f_lineno + 1
+        cur = inspect.currentframe()
+        drop_file = cur.f_code.co_filename
+        drop_line = cur.f_lineno + 1
         f = None
         gc.collect()
     msgs = [str(w.message) for w in rec if issubclass(w.category, ResourceWarning)]
     has_repr = len(msgs) == 1 and r in msgs[0]
     has_src = len(rec) == 1 and id(rec[0].source) == f_id
-    has_loc = len(rec) == 1 and rec[0].filename == __file__ and rec[0].lineno == drop_line
+    has_loc = len(rec) == 1 and rec[0].filename == drop_file and rec[0].lineno == drop_line
     return len(msgs), has_repr, has_src, has_loc
 
 

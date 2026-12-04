@@ -16,11 +16,13 @@ def main():
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         r = repr(s)
         sid = id(s)
-        drop_line = inspect.currentframe().f_lineno + 1
+        cur = inspect.currentframe()
+        drop_file = cur.f_code.co_filename
+        drop_line = cur.f_lineno + 1
         s = None
         gc.collect()
     msgs = [str(w.message) for w in rec if issubclass(w.category, ResourceWarning)]
-    has_loc = len(rec) == 1 and rec[0].filename == __file__ and rec[0].lineno == drop_line
+    has_loc = len(rec) == 1 and rec[0].filename == drop_file and rec[0].lineno == drop_line
     print("unclosed", len(msgs), len(msgs) == 1 and r in msgs[0],
           len(rec) == 1 and id(rec[0].source) == sid, has_loc)
 
