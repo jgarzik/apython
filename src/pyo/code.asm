@@ -29,6 +29,10 @@ extern bytes_type
 extern bytes_new
 extern tuple_type
 extern tuple_new
+extern int_type
+extern float_type
+extern complex_type
+extern frozenset_type
 extern str_type
 extern str_hash
 ; code objects are not GC-tracked (allocated by marshal via ap_malloc)
@@ -1423,6 +1427,195 @@ DEF_FUNC_LOCAL code_hash, CH_FRAME
 END_FUNC code_hash
 
 ;; ============================================================================
+;; code_const_equal(rdi = a, rsi = b) -> rax = 1 eq, 0 ne, -1 err
+;; Fails: -1
+;; Type-strict constant equality for code_richcompare (matching CPython's
+;; _PyCode_ConstantKey: distinguishes 0/0.0, +0.0/-0.0, 0j/-0j, str/bytes,
+;; and recurses into tuples and frozensets).
+;; ============================================================================
+CCE_A     equ 8
+CCE_B     equ 16
+CCE_I     equ 24
+CCE_N     equ 32
+CCE_J     equ 40
+CCE_M     equ 48
+CCE_HASH  equ 56
+CCE_FRAME equ 64                ; + 2 pushes = 80, 16-aligned
+DEF_FUNC_LOCAL code_const_equal, CCE_FRAME
+    push rbx
+    push r12
+    mov [rbp - CCE_A], rdi
+    mov [rbp - CCE_B], rsi
+
+    ; Exact type of a -> rax
+    V_TEST_PTR rdi, rcx
+    jbe .a_ptr
+    V_IS_INT rdi, rcx
+    jae .a_int
+    lea rax, [rel float_type]
+    jmp .a_done
+.a_int:
+    lea rax, [rel int_type]
+    jmp .a_done
+.a_ptr:
+    mov rax, [rdi + PyObject.ob_type]
+.a_done:
+
+    ; Exact type of b -> rdx
+    V_TEST_PTR rsi, rcx
+    jbe .b_ptr
+    V_IS_INT rsi, rcx
+    jae .b_int
+    lea rdx, [rel float_type]
+    jmp .b_done
+.b_int:
+    lea rdx, [rel int_type]
+    jmp .b_done
+.b_ptr:
+    mov rdx, [rsi + PyObject.ob_type]
+.b_done:
+
+    cmp rax, rdx
+    jne .ne
+
+    lea rcx, [rel float_type]
+    cmp rax, rcx
+    jne .not_float
+    cmp rdi, rsi
+    jne .ne
+    mov rax, rdi
+    V_TO_F64 rax
+    movq xmm0, rax
+    ucomisd xmm0, xmm0
+    jp .ne
+    jmp .eq
+
+.not_float:
+    lea rcx, [rel complex_type]
+    cmp rax, rcx
+    jne .not_complex
+    mov rax, [rdi + PyComplexObject.cval_real]
+    cmp rax, [rsi + PyComplexObject.cval_real]
+    jne .ne
+    movq xmm0, rax
+    ucomisd xmm0, xmm0
+    jp .ne
+    mov rax, [rdi + PyComplexObject.cval_imag]
+    cmp rax, [rsi + PyComplexObject.cval_imag]
+    jne .ne
+    movq xmm0, rax
+    ucomisd xmm0, xmm0
+    jp .ne
+    jmp .eq
+
+.not_complex:
+    cmp rdi, rsi
+    je .eq
+
+    lea rcx, [rel tuple_type]
+    cmp rax, rcx
+    jne .not_tuple
+    mov rcx, [rdi + PyTupleObject.ob_size]
+    cmp rcx, [rsi + PyTupleObject.ob_size]
+    jne .ne
+    mov [rbp - CCE_N], rcx
+    xor ebx, ebx
+.tup_loop:
+    cmp rbx, [rbp - CCE_N]
+    jae .eq
+    mov rax, [rbp - CCE_A]
+    mov rax, [rax + PyTupleObject.ob_item]
+    mov rdi, [rax + rbx*8]
+    mov rax, [rbp - CCE_B]
+    mov rax, [rax + PyTupleObject.ob_item]
+    mov rsi, [rax + rbx*8]
+    call code_const_equal       ; err: -1 handled below
+    test rax, rax
+    jl .err
+    je .ne
+    inc rbx
+    jmp .tup_loop
+
+.not_tuple:
+    lea rcx, [rel frozenset_type]
+    cmp rax, rcx
+    jne .generic
+    mov rcx, [rdi + PyDictObject.ob_size]
+    cmp rcx, [rsi + PyDictObject.ob_size]
+    jne .ne
+    mov rax, [rdi + PyDictObject.capacity]
+    mov [rbp - CCE_N], rax
+    mov rax, [rsi + PyDictObject.capacity]
+    mov [rbp - CCE_M], rax
+    xor ebx, ebx
+.fs_outer:
+    cmp rbx, [rbp - CCE_N]
+    jae .eq
+    mov rax, [rbp - CCE_A]
+    mov rax, [rax + PyDictObject.entries]
+    mov rcx, rbx
+    shl rcx, 4
+    add rax, rcx
+    mov rdx, [rax + SET_ENTRY_KEY]
+    test rdx, rdx
+    jz .fs_outer_next
+    mov rcx, [rax + SET_ENTRY_HASH]
+    mov [rbp - CCE_HASH], rcx
+    mov [rbp - CCE_I], rdx
+    xor r12d, r12d
+.fs_inner:
+    cmp r12, [rbp - CCE_M]
+    jae .ne
+    mov rax, [rbp - CCE_B]
+    mov rax, [rax + PyDictObject.entries]
+    mov rcx, r12
+    shl rcx, 4
+    add rax, rcx
+    mov rsi, [rax + SET_ENTRY_KEY]
+    test rsi, rsi
+    jz .fs_inner_next
+    mov rcx, [rax + SET_ENTRY_HASH]
+    cmp rcx, [rbp - CCE_HASH]
+    jne .fs_inner_next
+    mov rdi, [rbp - CCE_I]
+    call code_const_equal       ; err: -1 handled below
+    test rax, rax
+    jl .err
+    jnz .fs_outer_next
+.fs_inner_next:
+    inc r12
+    jmp .fs_inner
+.fs_outer_next:
+    inc rbx
+    jmp .fs_outer
+
+.generic:
+    mov edx, PY_EQ
+    call obj_richcompare_bool   ; err: -1 handled below
+    test rax, rax
+    jl .err
+    jz .ne
+.eq:
+    mov eax, 1
+    pop r12
+    pop rbx
+    leave
+    ret
+.ne:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+.err:
+    mov rax, -1
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC code_const_equal
+
+;; ============================================================================
 ;; code_richcompare(rdi = left, rsi = right, edx = op) -> rax = Value or 0
 ;; Fails: 0?
 ;; Structural equality for code objects (despecializing bytecode opcodes).
@@ -1550,8 +1743,7 @@ DEF_FUNC_LOCAL code_richcompare, CRC_FRAME
 
     mov rdi, [rbx + PyCodeObject.co_consts]
     mov rsi, [r12 + PyCodeObject.co_consts]
-    mov edx, PY_EQ
-    call obj_richcompare_bool   ; err: -1 handled by caller
+    call code_const_equal       ; err: -1 handled below
     test rax, rax
     jl .crc_err
     je .crc_notequal

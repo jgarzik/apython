@@ -771,14 +771,6 @@ struc CompUnit
     .pad3:      resd 1
 endstruc
 
-; co_stacksize is emitted with this much slack.  frame_free recomputes a
-; frame's size from co_nlocalsplus + co_stacksize and hands it back to the
-; frame pool, so an over-estimate costs a few bytes per frame while an
-; under-estimate corrupts the pool's free list and crashes somewhere unrelated.
-; The margin makes a single-slot modelling error in a rarely-exercised opcode
-; harmless rather than fatal; it comes out once the depth pass is trusted.
-COMP_STACK_SLACK equ 4
-
 ;; ===========================================================================
 ;; Symbol table.
 ;;

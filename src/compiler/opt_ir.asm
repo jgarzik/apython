@@ -330,14 +330,16 @@ OPP_I     equ 48
 OPP_J     equ 56
 OPP_K     equ 64
 OPP_CHG   equ 72
-OPP_WIN   equ 208                       ; 16 qwords (128B) at [rbp-208 .. rbp-80]
-OPP_FRAME equ 216                       ; + 3 pushes = 240 (16-aligned)
+OPP_WIN      equ 208                    ; 16 qwords (128B) at [rbp-208 .. rbp-80]
+OPP_ALLOW_RC equ 216
+OPP_FRAME    equ 232                    ; + 3 pushes = 256 (16-aligned)
 DEF_FUNC_LOCAL opt_peephole_pass, OPP_FRAME
     push rbx
     push r12
     push r13
     mov rbx, rdi
     mov [rbp - OPP_TGT], rsi
+    mov [rbp - OPP_ALLOW_RC], rdx
     mov r12, [rbx + CompUnit.instrs + Buf.len]
     mov [rbp - OPP_N], r12
     mov qword [rbp - OPP_CHG], 0
@@ -423,9 +425,13 @@ DEF_FUNC_LOCAL opt_peephole_pass, OPP_FRAME
     jne .next
 
     movzx eax, byte [r9 + Instr.opcode]
-    ; Rule 3: LOAD_CONST k + RETURN_VALUE -> RETURN_CONST k
+    ; Rule 3: LOAD_CONST k + RETURN_VALUE -> RETURN_CONST k (round 0 only,
+    ; matching CPython's optimize_basic_block before CFG block merging)
     cmp eax, OP_RETURN_VALUE
-    je .lc_return
+    jne .not_lc_ret
+    cmp qword [rbp - OPP_ALLOW_RC], 0
+    jne .lc_return
+.not_lc_ret:
 
     ; Rule 2a: LOAD_CONST k + POP_JUMP_IF_*
     mov edi, eax
@@ -1424,6 +1430,9 @@ DEF_FUNC opt_ir, OIR_FRAME
 
     mov rdi, rbx
     mov rsi, [rbp - OIR_TGT]
+    xor edx, edx
+    cmp qword [rbp - OIR_ROUNDS], 6
+    sete dl
     call opt_peephole_pass
     or [rbp - OIR_CHG], rax
 

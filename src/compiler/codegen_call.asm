@@ -93,6 +93,13 @@ DEF_FUNC cg_e_call, CC2_FRAME
     mov edx, AST_DOUBLESTARRED
     call cg_has_star
     mov [rbp - CC2_EX], rax
+    test eax, eax
+    jnz .ex_known
+    ; Large calls build args/kwargs incrementally via CALL_FUNCTION_EX so
+    ; co_stacksize stays O(1).
+    cmp qword [rbp - CC2_N], 32
+    jbe .ex_known
+    mov qword [rbp - CC2_EX], 1
 .ex_known:
 
     ; --- the callable, with the method-call shortcut where it applies ---

@@ -463,7 +463,7 @@ END_FUNC asm_effect
 ;; The result must be an upper bound.  frame_free recomputes a frame's size
 ;; from co_nlocalsplus + co_stacksize and returns it to the frame pool, so an
 ;; under-estimate corrupts the pool's free list and crashes somewhere else
-;; entirely.  COMP_STACK_SLACK buys margin against exactly that.
+;; entirely.
 ;; ============================================================================
 AS_N     equ 16
 AS_DEPTH equ 24          ; int32 depths[]
@@ -512,7 +512,7 @@ DEF_FUNC_LOCAL asm_work_grow, 40          ; + 3 pushes = 64
     ret
 END_FUNC asm_work_grow
 
-;; asm_stackdepth(rdi = CompUnit *u) -> rax = max depth + slack, -1 underflow/OOM, -2 conflict
+;; asm_stackdepth(rdi = CompUnit *u) -> rax = max depth, -1 underflow/OOM, -2 conflict
 DEF_FUNC asm_stackdepth, AS_FRAME
     push rbx
     push r12
@@ -545,7 +545,8 @@ DEF_FUNC asm_stackdepth, AS_FRAME
     ; instruction count.  This starts at one entry per instruction plus room
     ; for the handler targets, and grows.  Writing past it was silent memory
     ; corruption.
-    lea rax, [r14 + 64]
+    mov rax, [rbx + CompUnit.handlers + Buf.len]
+    lea rax, [r14 + rax + 64]
     mov [rbp - AS_CAP], rax
     lea rdi, [rax*8]
     call ap_malloc
@@ -616,6 +617,10 @@ DEF_FUNC asm_stackdepth, AS_FRAME
     ; .walk reads an index past the end and silently drops the successor --
     ; co_stacksize then comes from an incomplete graph.
     js .underflow
+    cmp rax, [rbp - AS_MAX]
+    jbe .no_jump_max
+    mov [rbp - AS_MAX], rax
+.no_jump_max:
     ; Push (target index, that depth).
     mov rdx, [rbx + CompUnit.instrs + Buf.data]
     mov rcx, [rbp - AS_I]
@@ -663,6 +668,10 @@ DEF_FUNC asm_stackdepth, AS_FRAME
     call asm_effect
     add rax, [rbp - AS_D]
     js .underflow
+    cmp rax, [rbp - AS_MAX]
+    jbe .no_fall_max
+    mov [rbp - AS_MAX], rax
+.no_fall_max:
     mov [rbp - AS_D], rax
     mov rcx, [rbp - AS_I]
     inc rcx
@@ -700,7 +709,6 @@ DEF_FUNC asm_stackdepth, AS_FRAME
     mov rdi, [rbp - AS_DEPTH]
     call ap_free
     mov rax, [rbp - AS_MAX]
-    add rax, COMP_STACK_SLACK
     jmp .ret
 
 .as_grow_failed:
@@ -730,7 +738,7 @@ DEF_FUNC asm_stackdepth, AS_FRAME
     jmp .ret
 
 .empty:
-    mov eax, COMP_STACK_SLACK
+    xor eax, eax
 .ret:
     pop r15
     pop r14

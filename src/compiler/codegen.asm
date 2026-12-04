@@ -2331,6 +2331,9 @@ DEF_FUNC_LOCAL cg_e_seq, CS_FRAME
     call cg_has_star
     test eax, eax
     jnz .unpacked
+    ; Large literals build incrementally so co_stacksize stays O(1).
+    cmp qword [rbp - CS_N], 32
+    ja .unpacked
 
     ; The simple shape: every element, then one BUILD_*.
     mov rdi, rbx
@@ -2474,6 +2477,9 @@ DEF_FUNC_LOCAL cg_e_dict, CD_FRAME
     mov [rbp - CD_ANY], rax
     test rax, rax
     jnz .with_unpack
+    ; Large dicts build incrementally with MAP_ADD so co_stacksize stays O(1).
+    cmp qword [rbp - CD_N], 16
+    ja .with_unpack
 
     ; No ** at all: keys and values in order, then one BUILD_MAP.
     mov rdi, rbx
@@ -2497,12 +2503,11 @@ DEF_FUNC_LOCAL cg_e_dict, CD_FRAME
     mov rcx, [rbp - CD_LINE]
     call cg_emit
     mov qword [rbp - CD_I], 0
-    mov qword [rbp - CD_RUN], 0
 
 .loop:
     mov rax, [rbp - CD_I]
     cmp rax, [rbp - CD_N]
-    jae .flush_last
+    jae .dict_done
 
     mov rdi, rbx
     mov rsi, r13
@@ -2520,7 +2525,7 @@ DEF_FUNC_LOCAL cg_e_dict, CD_FRAME
     cmp eax, AST_DOUBLESTARRED
     je .unpack_entry
 
-    ; A literal pair: emit key and value, and count it into the pending run.
+    ; A literal pair: emit key and value, then insert via MAP_ADD 1.
     mov rdi, rbx
     mov rsi, r12
     mov rdx, [rbp - CD_ELT]
@@ -2542,12 +2547,15 @@ DEF_FUNC_LOCAL cg_e_dict, CD_FRAME
     call cg_expr
     test eax, eax
     jz .fail
-    inc qword [rbp - CD_RUN]
+    mov rdi, r12
+    mov esi, OP_MAP_ADD
+    mov edx, 1
+    mov rcx, [rbp - CD_LINE]
+    call cg_emit
     inc qword [rbp - CD_I]
     jmp .loop
 
 .unpack_entry:
-    call .flush_run
     mov rdi, rbx
     mov rsi, [rbp - CD_ELT]
     call ast_at
@@ -2565,32 +2573,9 @@ DEF_FUNC_LOCAL cg_e_dict, CD_FRAME
     inc qword [rbp - CD_I]
     jmp .loop
 
-.flush_last:
-    call .flush_run
+.dict_done:
     mov eax, 1
     jmp .ret
-
-; Local: turn any pending literal pairs into a map and merge it in.
-; `call .flush_run` pushes a return address, so rsp is 8 out for the calls
-; below; correct it rather than leave libc a misaligned stack.
-.flush_run:
-    sub rsp, 8
-    cmp qword [rbp - CD_RUN], 0
-    je .flush_none
-    mov rdi, r12
-    mov esi, OP_BUILD_MAP
-    mov rdx, [rbp - CD_RUN]
-    mov rcx, [rbp - CD_LINE]
-    call cg_emit
-    mov rdi, r12
-    mov esi, OP_DICT_UPDATE
-    mov edx, 1
-    mov rcx, [rbp - CD_LINE]
-    call cg_emit
-    mov qword [rbp - CD_RUN], 0
-.flush_none:
-    add rsp, 8
-    ret
 
 .fail:
     xor eax, eax
