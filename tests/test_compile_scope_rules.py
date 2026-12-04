@@ -67,3 +67,12 @@ for label, src in cases:
         print(label, "OK")
     except SyntaxError as e:
         print(label, e.msg, e.lineno, e.offset)
+
+# 4. Source-order symtab traversal for try/finally and with.
+compile("def f():\n    try:\n        global X\n        X = 1\n    finally:\n        X = None\n", "<test>", "exec")
+print("try_global_finally_ok")
+try:
+    compile("def f(cm):\n    with cm as x:\n        global x\n", "<test>", "exec")
+    print("with_global_unexpected")
+except SyntaxError as e:
+    print("with_global_err", e.msg)

@@ -1489,6 +1489,17 @@ DEF_FUNC sym_visit, SV_FRAME
 
 ;; Everything else: visit whatever it points at.
 .children:
+    ; AST_TRY (clist=body, a=handlers, b=orelse, c=finalbody), AST_WITH
+    ; (clist=items, a=body), and AST_DECORATED (clist=decorators, a=target)
+    ; store their leading clauses in clist, so visit clist BEFORE a/b/c to
+    ; preserve source order for global/nonlocal declaration checks.
+    mov rax, [rbp - SV_KIND]
+    cmp eax, AST_TRY
+    je .clist_first
+    cmp eax, AST_WITH
+    je .clist_first
+    cmp eax, AST_DECORATED
+    je .clist_first
     mov rax, [rbp - SV_NPTR]
     mov edx, [rax + AstNode.a]
     call .visit_field
@@ -1562,6 +1573,51 @@ DEF_FUNC sym_visit, SV_FRAME
     jz .fail
     inc qword [rbp - SV_I]
     jmp .child_loop
+
+.clist_first:
+    mov rax, [rbp - SV_NPTR]
+    mov ecx, [rax + AstNode.nchild]
+    mov [rbp - SV_N], rcx
+    mov qword [rbp - SV_I], 0
+.cf_loop:
+    mov rax, [rbp - SV_I]
+    cmp rax, [rbp - SV_N]
+    jae .cf_fields
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_at
+    mov rsi, rax
+    mov rdx, [rbp - SV_I]
+    mov rdi, rbx
+    call ast_child
+    mov rdx, rax
+    mov rdi, rbx
+    mov rsi, r12
+    call sym_visit
+    test eax, eax
+    jz .fail
+    inc qword [rbp - SV_I]
+    jmp .cf_loop
+.cf_fields:
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_at
+    mov [rbp - SV_NPTR], rax
+    mov edx, [rax + AstNode.a]
+    call .visit_field
+    test eax, eax
+    jz .fail
+    mov rax, [rbp - SV_NPTR]
+    mov edx, [rax + AstNode.b]
+    call .visit_field
+    test eax, eax
+    jz .fail
+    mov rax, [rbp - SV_NPTR]
+    mov edx, [rax + AstNode.c]
+    call .visit_field
+    test eax, eax
+    jz .fail
+    jmp .ok
 
 .ok:
     mov eax, 1
