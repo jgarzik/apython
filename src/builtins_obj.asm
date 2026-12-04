@@ -1901,14 +1901,61 @@ DEF_FUNC builtin_dir, BD_FRAME  ; lint: pushes=1 -- see BD_FRAME above
     ret
 
 .bd_no_args:
-    ; locals() answers the mapping; dir() is its keys, sorted, which is the
-    ; same list-and-sort tail the __dir__ path takes.
+    ; locals() answers the mapping; dir() is its keys, sorted (matching
+    ; CPython's PyMapping_Keys(locals), so custom mappings with .keys() work).
     xor edi, edi
     xor esi, esi
     extern builtin_locals
     call builtin_locals
     ERR_NULL .bd_failed
     mov rbx, rax
+    V_TEST_PTR rbx, rcx
+    ja .bd_no_args_extend
+    extern dict_type
+    lea rcx, [rel dict_type]
+    cmp [rbx + PyObject.ob_type], rcx
+    je .bd_no_args_extend
+    ; Non-exact dict locals: call locals.keys()
+    CSTRING rdi, "keys"
+    call str_from_cstr
+    push rax
+    sub rsp, 8
+    mov rdi, rbx
+    mov rsi, rax
+    call obj_getattr_opt        ; err: tested after releasing name & locals
+    mov [rsp], rax
+    mov rdi, [rsp + 8]
+    call obj_decref
+    pop rax
+    add rsp, 8
+    test rax, rax
+    jz .bd_no_args_keys_miss
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    xor esi, esi
+    xor edx, edx
+    extern obj_call_n
+    call obj_call_n             ; err: tested after releasing bound keys method
+    mov [rsp], rax
+    mov rdi, [rsp + 8]
+    DECREF_V rdi, rcx
+    pop rax
+    add rsp, 8
+    push rax
+    sub rsp, 8
+    DECREF_V rbx, rcx
+    pop rbx
+    add rsp, 8
+    test rbx, rbx
+    jz .bd_propagate
+    jmp .bd_no_args_extend
+.bd_no_args_keys_miss:
+    cmp qword [gs:ThreadState.current_exception], 0
+    je .bd_no_args_extend
+    DECREF_V rbx, rcx
+    jmp .bd_propagate
+.bd_no_args_extend:
     xor edi, edi
     call list_new
     mov [rbp - BD_SORT], rax
@@ -1917,7 +1964,7 @@ DEF_FUNC builtin_dir, BD_FRAME  ; lint: pushes=1 -- see BD_FRAME above
     mov esi, 2
     call list_method_extend     ; err: tested below, once the argument is released
     push rax
-    DECREF_V rbx, rcx           ; the mapping locals() handed us
+    DECREF_V rbx, rcx           ; the mapping/keys handed us
     pop rax
     mov rbx, [rbp - BD_SORT]
     test rax, rax

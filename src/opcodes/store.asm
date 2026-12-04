@@ -188,10 +188,38 @@ DEF_FUNC_BARE op_store_global
     mov r8, [r8 + rcx]        ; r8 = name (key)
     VPOP r9                   ; r9 = value Value
 
-    ; Always store in globals (steal-on-success)
+    ; Always store in globals (exact dict fast path, else mp_ass_subscript)
     mov rdi, [r12 + PyFrame.globals]
+    mov rax, [rdi + PyObject.ob_type]
+    lea rcx, [rel dict_type]
+    cmp rax, rcx
+    jne .osg_mapping_set
     mov rsi, r8                ; rsi = name (key)
     mov rdx, r9                ; rdx = value Value (owned)
+    call dict_set_steal_v
+    ERR_M1_JUMP
+    DISPATCH
+.osg_mapping_set:
+    mov rax, [rax + PyTypeObject.tp_as_mapping]
+    test rax, rax
+    jz .osg_plain
+    mov rax, [rax + PyMappingMethods.mp_ass_subscript]
+    test rax, rax
+    jz .osg_plain
+    mov rsi, r8
+    mov rdx, r9
+    push r9
+    push r9
+    call rax
+    movsxd rax, eax
+    ERR_M1_JUMP
+    pop r9
+    pop r9
+    DECREF_V_VM r9, r10
+    DISPATCH
+.osg_plain:
+    mov rsi, r8
+    mov rdx, r9
     call dict_set_steal_v
     ERR_M1_JUMP
     DISPATCH

@@ -68,7 +68,8 @@ DEF_FUNC op_import_name, OIN_FRAME
     test rdi, rdi
     jz .oin_no_import
     mov rsi, [rel builtin_import_key]
-    call dict_get
+    extern ns_mapping_get
+    call ns_mapping_get         ; err: checked via ERR_PENDING and test rax
     ERR_PENDING .oin_unwind
     test rax, rax
     jz .oin_no_import

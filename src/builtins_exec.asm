@@ -16,9 +16,17 @@
 %include "opcodes.inc"
 
 extern set_exception
+extern set_type_error_with_name
 extern rbt_append_cstr
 extern ap_strcmp
 extern exc_TypeError_type
+extern exc_KeyError_type
+extern exc_NameError_type
+extern exc_isinstance
+extern dict_type
+extern dict_get
+extern obj_decref
+extern str_from_cstr_heap
 extern code_type
 extern tuple_type
 extern cell_type
@@ -213,5 +221,128 @@ DEF_FUNC exec_take_closure, XC_FRAME
     leave
     ret
 END_FUNC exec_take_closure
+
+;; ============================================================================
+;; ns_mapping_get(rdi = mapping Value, rsi = name PyStrObject*)
+;;   -> rax = owned Value, or 0 (KeyError absorbed; other exceptions pending)
+;; Fails: 0?
+;; ============================================================================
+NMG_MAP   equ 8
+NMG_KEY   equ 16
+NMG_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
+global ns_mapping_get
+DEF_FUNC ns_mapping_get, NMG_FRAME
+    test rdi, rdi
+    jz .nmg_miss
+    V_TEST_PTR rdi, rax
+    ja .nmg_not_sub
+    mov rax, [rdi + PyObject.ob_type]
+    lea rcx, [rel dict_type]
+    cmp rax, rcx
+    je .nmg_exact_dict
+    mov rcx, [rax + PyTypeObject.tp_as_mapping]
+    test rcx, rcx
+    jz .nmg_not_sub
+    mov rcx, [rcx + PyMappingMethods.mp_subscript]
+    test rcx, rcx
+    jz .nmg_not_sub
+    call rcx                    ; mp_subscript(mapping, key) -> owned Value or 0
+    test rax, rax
+    jnz .nmg_ret
+    ; Absorb KeyError; propagate any other exception.
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .nmg_miss
+    lea rsi, [rel exc_KeyError_type]
+    call exc_isinstance         ; err: static exception type
+    test eax, eax
+    jz .nmg_miss
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+.nmg_miss:
+    xor eax, eax
+.nmg_ret:
+    leave
+    ret
+.nmg_exact_dict:
+    call dict_get               ; err: 0 with optional pending exception propagated
+    leave
+    ret
+.nmg_not_sub:
+    mov rsi, rdi
+    CSTRING rdi, `'\x01' object is not subscriptable`
+    call set_type_error_with_name
+    xor eax, eax
+    leave
+    ret
+END_FUNC ns_mapping_get
+
+;; ============================================================================
+;; ns_load_global_fallback(rdi = PyFrame*, rsi = name PyStrObject*)
+;;   -> rax = owned Value, or 0 (exception pending, or NameError not yet raised)
+;; Fails: 0?
+;; ============================================================================
+NLGF_FRAME_P equ 8
+NLGF_NAME    equ 16
+NLGF_FRAME   equ 16             ; + 0 pushes = 16, 16-aligned
+global ns_load_global_fallback
+DEF_FUNC ns_load_global_fallback, NLGF_FRAME
+    mov [rbp - NLGF_FRAME_P], rdi
+    mov [rbp - NLGF_NAME], rsi
+    mov rdi, [rdi + PyFrame.globals]
+    call ns_mapping_get         ; err: tested below
+    test rax, rax
+    jnz .nlgf_ret
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .nlgf_fail
+    mov rdi, [rbp - NLGF_FRAME_P]
+    mov rdi, [rdi + PyFrame.builtins]
+    mov rsi, [rbp - NLGF_NAME]
+    call ns_mapping_get         ; err: 0 or pending exception returned to caller
+    leave
+    ret
+.nlgf_fail:
+    xor eax, eax
+.nlgf_ret:
+    leave
+    ret
+END_FUNC ns_load_global_fallback
+
+section .data
+lbc_key_cache: dq 0
+section .text
+
+;; ============================================================================
+;; load_build_class_lookup(rdi = builtins Value) -> rax = owned Value or 0
+;; Looks up "__build_class__" in frame->builtins, raising NameError if absent.
+;; Fails: 0
+;; ============================================================================
+LBC_BLT   equ 8
+LBC_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
+global load_build_class_lookup
+DEF_FUNC load_build_class_lookup, LBC_FRAME
+    mov [rbp - LBC_BLT], rdi
+    mov rsi, [rel lbc_key_cache]
+    test rsi, rsi
+    jnz .lbc_have_key
+    CSTRING rdi, "__build_class__"
+    call str_from_cstr_heap
+    mov [rel lbc_key_cache], rax
+    mov rsi, rax
+.lbc_have_key:
+    mov rdi, [rbp - LBC_BLT]
+    call ns_mapping_get         ; err: tested below
+    test rax, rax
+    jnz .lbc_ret
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .lbc_fail
+    SET_EXC exc_NameError_type, "__build_class__ not found"
+.lbc_fail:
+    xor eax, eax
+.lbc_ret:
+    leave
+    ret
+END_FUNC load_build_class_lookup
 
 ASM_INIT

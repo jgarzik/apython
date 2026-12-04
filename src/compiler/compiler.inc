@@ -677,6 +677,8 @@ struc Comp
     ; Keyed by node so a def nested in the body is not affected.
     .deco_node: resd 1              ; node + 1, or 0 for none
     .deco_line: resd 1
+    .allow_top_level_await: resd 1  ; PyCF_ALLOW_TOP_LEVEL_AWAIT (0x2000)
+    .tla_pad:   resd 1
     .err:       resb CompErr_size
     .warn_n:    resd 1              ; how many of .warns are filled
     .warn_pad:  resd 1

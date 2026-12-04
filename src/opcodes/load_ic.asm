@@ -72,6 +72,10 @@ DEF_FUNC_BARE op_load_global_module
     jne .lgm_mt
 %endif
     mov rdi, [r12 + PyFrame.globals]
+    extern dict_type
+    lea rsi, [rel dict_type]
+    cmp [rdi + PyObject.ob_type], rsi
+    jne .lgm_deopt
     movzx eax, word [rbx + 2]  ; CACHE[1] = index
     cmp rax, [rdi + PyDictObject.dk_nentries]
     jae .lgm_deopt
@@ -103,6 +107,9 @@ DEF_FUNC_BARE op_load_global_module
 .lgm_mt:
     IC_READ_LOCK_VM
     mov rdi, [r12 + PyFrame.globals]
+    lea rsi, [rel dict_type]
+    cmp [rdi + PyObject.ob_type], rsi
+    jne .lgm_mt_deopt
     cmp dword [rdi + PyDictObject.dk_flags], 0
     je .lgm_mt_deopt
     movzx eax, word [rbx + 2]
@@ -167,6 +174,9 @@ DEF_FUNC_BARE op_load_global_builtin
 %endif
     ; Guard 1: nothing has been written to the globals dict
     mov rdi, [r12 + PyFrame.globals]
+    lea rsi, [rel dict_type]
+    cmp [rdi + PyObject.ob_type], rsi
+    jne .lgb_deopt
     mov rax, [rdi + PyDictObject.dk_version]
     cmp eax, dword [rbx + 4]
     jne .lgb_deopt
@@ -177,6 +187,10 @@ DEF_FUNC_BARE op_load_global_builtin
 
     ; Guard 2: the builtins entry at the cached index is this name's
     mov rdi, [r12 + PyFrame.builtins]
+    V_TEST_PTR rdi, rax
+    ja .lgb_deopt
+    cmp [rdi + PyObject.ob_type], rsi
+    jne .lgb_deopt
     movzx eax, word [rbx + 2]  ; CACHE[1] = index
     cmp rax, [rdi + PyDictObject.dk_nentries]
     jae .lgb_deopt
@@ -209,6 +223,9 @@ DEF_FUNC_BARE op_load_global_builtin
     ; builtins->entries cannot tear or be freed during concurrent updates.
     IC_READ_LOCK_VM
     mov rdi, [r12 + PyFrame.globals]
+    lea rsi, [rel dict_type]
+    cmp [rdi + PyObject.ob_type], rsi
+    jne .lgb_mt_deopt
     mov rax, [rdi + PyDictObject.dk_version]
     cmp eax, dword [rbx + 4]
     jne .lgb_mt_deopt
@@ -218,6 +235,10 @@ DEF_FUNC_BARE op_load_global_builtin
     jne .lgb_mt_deopt
 
     mov rdi, [r12 + PyFrame.builtins]
+    V_TEST_PTR rdi, rax
+    ja .lgb_mt_deopt
+    cmp [rdi + PyObject.ob_type], rsi
+    jne .lgb_mt_deopt
     cmp dword [rdi + PyDictObject.dk_flags], 0
     je .lgb_mt_deopt
     movzx eax, word [rbx + 2]

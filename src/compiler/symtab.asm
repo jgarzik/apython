@@ -1492,6 +1492,11 @@ DEF_FUNC sym_visit, SV_FRAME
     je .mc_in_func
     cmp ecx, SCOPE_LAMBDA
     je .mc_in_func
+    cmp ecx, SCOPE_MODULE
+    jne .mc_not_mod
+    cmp dword [rbx + Comp.allow_top_level_await], 0
+    jne .mc_ok
+.mc_not_mod:
     ; A module or a class body.  `await` there is "outside function"; an
     ; `async for` or `async with` keeps the async wording, as CPython's does.
     mov rax, [rbp - SV_NPTR]
@@ -2824,11 +2829,19 @@ DEF_FUNC sym_enter_comp, SEC_FRAME
     mov rdi, rbx
     mov rsi, [rbp - SEC_P]
     call sym_at
+    or dword [rax + Scope.flags], SCF_COROUTINE
     mov ecx, [rax + Scope.node]
     mov [rbp - SEC_OUT], rcx
     mov ecx, [rax + Scope.parent]
     jmp .comp_climb
 .comp_have:
+    cmp ecx, SCOPE_MODULE
+    jne .comp_not_mod
+    cmp dword [rbx + Comp.allow_top_level_await], 0
+    je .comp_bad
+    or dword [rax + Scope.flags], SCF_COROUTINE
+    jmp .comp_ok
+.comp_not_mod:
     cmp ecx, SCOPE_FUNCTION
     je .comp_want_async
     cmp ecx, SCOPE_LAMBDA

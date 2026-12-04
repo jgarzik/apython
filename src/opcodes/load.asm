@@ -132,6 +132,19 @@ DEF_FUNC_BARE op_load_global
     push rdi
     push rdi
 
+    ; Non-exact dict globals or builtins (dict subclasses, MappingProxyType,
+    ; or non-mappings) bypass raw dict reads and IC specialization.
+    extern dict_type
+    lea rax, [rel dict_type]
+    mov rcx, [r12 + PyFrame.globals]
+    cmp [rcx + PyObject.ob_type], rax
+    jne .lg_custom_ns
+    mov rcx, [r12 + PyFrame.builtins]
+    V_TEST_PTR rcx, rdx
+    ja .lg_custom_ns
+    cmp [rcx + PyObject.ob_type], rax
+    jne .lg_custom_ns
+
     ; In free-threaded mode, use dict_get directly (returns owned ref under
     ; OBJ_LOCK) instead of reading entries[idx] unlocked or installing ICs.
     extern rt_threaded
@@ -273,6 +286,22 @@ DEF_FUNC_BARE op_load_global
     PUBLISH_SP_VM
     jmp eval_exception_unwind
 
+.lg_custom_ns:
+    mov rdi, r12
+    mov rsi, [rsp]
+    extern ns_load_global_fallback
+    call ns_load_global_fallback ; err: 0 checked against current_exception below
+    test rax, rax
+    jnz .lg_custom_found
+    cmp qword [r15 + ThreadState.current_exception], 0
+    jne .lg_threaded_exc
+    jmp .not_found
+.lg_custom_found:
+    add rsp, 16
+    VPUSH rax
+    add rbx, 8
+    DISPATCH
+
 .try_builtins:
     ; Try builtins: dict_get_index(builtins, name) -> slot or -1
     mov rdi, [r12 + PyFrame.builtins]
@@ -346,20 +375,9 @@ DEF_FUNC_BARE op_load_name
     test rdi, rdi
     jz .try_globals
 
-    ; ...and it need not BE a dict: exec() takes any mapping, and a class body
-    ; runs in whatever __prepare__ returned.  Handing one of those to dict_get
-    ; probed the object's header as a hash table.
-    ;
-    ; A dict SUBCLASS keeps the direct read, where CPython's PyDict_CheckExact
-    ; sends it through PyObject_GetItem.  It cannot go the other way here: a
-    ; builtin __getitem__ reports a miss by RAISING, which in this tree is a
-    ; non-local jump into the unwinder, so the KeyError could not be absorbed
-    ; -- `class Enum(metaclass=EnumType)` died on `__name__`.  The cost is
-    ; that a dict subclass overriding __getitem__ is not consulted; ROADMAP.md
-    ; carries it.
-    extern dict_type
-    mov rax, [rdi + PyObject.ob_type]
-    REQUIRE_DICT_TYPE rax, rdx, .locals_mapping
+    lea rdx, [rel dict_type]
+    cmp [rdi + PyObject.ob_type], rdx
+    jne .locals_mapping
 
     ; Try locals first: dict_get(locals, name)
     mov rsi, [rsp]             ; rsi = name
@@ -371,49 +389,31 @@ DEF_FUNC_BARE op_load_name
 
 .locals_mapping:
     mov rsi, [rsp]             ; rsi = name
-    extern mapping_getitem_opt
-    call mapping_getitem_opt    ; err: 0, absent or raised, falls through `jnz .found_owned`
+    extern ns_mapping_get
+    call ns_mapping_get        ; err: 0 with optional non-KeyError checked below
     test rax, rax
     jnz .found_owned
-    ; A miss RAISES for a mapping of its own, where a dict answers NULL.
-    ; CPython clears a KeyError and lets anything else through; clearing
-    ; whatever it was keeps the mapping's exception out of a name lookup that
-    ; then succeeds in globals or in builtins.
-    ;
-    ; Only a KeyError, now: a builtin __getitem__ RETURNS its refusal, so the
-    ; TypeError a str or a list namespace answers a name with arrives here
-    ; too, and clearing it left the class body running in something that is
-    ; not a mapping at all.
-    mov rdi, [r15 + ThreadState.current_exception]
-    test rdi, rdi
-    jz .try_globals
-    extern exc_isinstance
-    extern exc_KeyError_type
-    lea rsi, [rel exc_KeyError_type]
-    call exc_isinstance     ; err: a static type is never refused
-    test eax, eax
-    jz .locals_mapping_raised
-    mov rdi, [r15 + ThreadState.current_exception]
-    mov qword [r15 + ThreadState.current_exception], 0
-    call obj_decref
+    cmp qword [r15 + ThreadState.current_exception], 0
+    jne .locals_mapping_raised
 
 .try_globals:
-    ; Try globals: dict_get(globals, name)
+    ; Try globals: exact dict fast path, else ns_mapping_get
     mov rdi, [r12 + PyFrame.globals]
     mov rsi, [rsp]             ; rsi = name
-    call dict_get
-    ERR_DICT_GET_JUMP
-    test rax, rax               ; dict_get returns a Value, and 0 on a miss
-    jnz .found
+    call ns_mapping_get        ; err: 0 with optional non-KeyError checked below
+    test rax, rax
+    jnz .found_owned
+    cmp qword [r15 + ThreadState.current_exception], 0
+    jne .locals_mapping_raised
 
-    ; Try builtins: dict_get(builtins, name)
+    ; Try builtins: exact dict fast path, else ns_mapping_get
     mov rdi, [r12 + PyFrame.builtins]
-    pop rsi                    ; rsi = name
-    push rsi                   ; save for error message
-    call dict_get
-    ERR_DICT_GET_JUMP
-    test rax, rax               ; dict_get returns a Value, and 0 on a miss
-    jnz .found
+    mov rsi, [rsp]             ; rsi = name
+    call ns_mapping_get        ; err: 0 with optional non-KeyError checked below
+    test rax, rax
+    jnz .found_owned
+    cmp qword [r15 + ThreadState.current_exception], 0
+    jne .locals_mapping_raised
 
     ; Not found in any dict - raise NameError with name
     pop rdi                    ; name (PyStrObject*)
@@ -448,9 +448,12 @@ END_FUNC op_load_name
 extern build_class_obj
 
 DEF_FUNC_BARE op_load_build_class
-    mov rax, [rel build_class_obj]
-    INCREF_OBJ_VM rax, rdx
-    VPUSH_PTR rax
+    PUBLISH_FRAME
+    mov rdi, [r12 + PyFrame.builtins]
+    extern load_build_class_lookup
+    call load_build_class_lookup
+    ERR_NULL eval_exception_unwind
+    VPUSH rax
     DISPATCH
 END_FUNC op_load_build_class
 
