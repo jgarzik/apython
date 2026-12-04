@@ -1136,6 +1136,28 @@ DEF_FUNC comp_decode_bytes_source, CDS_FRAME
     mov [rbp - CDS_LEN], rsi
     mov [rbp - CDS_FILE], rdx
 
+    ; Raw source bytes may not contain NUL bytes (matches CPython's
+    ; Parser/tokenizer.c, even when non-UTF-8 bytes also appear).
+    xor ecx, ecx
+.cds_nul_scan:
+    cmp rcx, rsi
+    jae .cds_nul_ok
+    cmp byte [rdi + rcx], 0
+    je .cds_has_nul
+    inc rcx
+    jmp .cds_nul_scan
+.cds_has_nul:
+    extern set_exception
+    lea rdi, [rel exc_SyntaxError_type]
+    CSTRING rsi, "source code cannot contain null bytes"
+    call set_exception
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+.cds_nul_ok:
+
     ; Check UTF-8 BOM (EF BB BF)
     cmp rsi, 3
     jb .cds_scan_lines
@@ -1187,6 +1209,94 @@ DEF_FUNC comp_decode_bytes_source, CDS_FRAME
     jmp .cds_scan
 
 .cds_passthrough:
+    ; No BOM and no coding cookie: source defaults to UTF-8.  Fast-scan for
+    ; any invalid UTF-8 sequence and delegate to _codecs._decode_source if
+    ; found so a proper SyntaxError is raised.
+    mov rdi, [rbp - CDS_SRC]
+    mov rsi, [rbp - CDS_LEN]
+    xor ecx, ecx
+.cds_utf8_loop:
+    cmp rcx, rsi
+    jae .cds_utf8_ok
+    movzx eax, byte [rdi + rcx]
+    test al, 0x80
+    jz .cds_utf8_1
+    cmp al, 0xC2
+    jb .cds_slow
+    cmp al, 0xE0
+    jb .cds_utf8_2
+    cmp al, 0xF0
+    jb .cds_utf8_3
+    cmp al, 0xF5
+    jae .cds_slow
+    ; 4-byte UTF-8
+    lea r8, [rcx + 4]
+    cmp r8, rsi
+    ja .cds_slow
+    movzx edx, byte [rdi + rcx + 1]
+    mov r9d, edx
+    and r9d, 0xC0
+    cmp r9d, 0x80
+    jne .cds_slow
+    cmp al, 0xF0
+    jne .cds_u4_hi
+    cmp dl, 0x90
+    jb .cds_slow
+.cds_u4_hi:
+    cmp al, 0xF4
+    jne .cds_u4_tail
+    cmp dl, 0x90
+    jae .cds_slow
+.cds_u4_tail:
+    movzx edx, byte [rdi + rcx + 2]
+    and edx, 0xC0
+    cmp edx, 0x80
+    jne .cds_slow
+    movzx edx, byte [rdi + rcx + 3]
+    and edx, 0xC0
+    cmp edx, 0x80
+    jne .cds_slow
+    add rcx, 4
+    jmp .cds_utf8_loop
+.cds_utf8_3:
+    lea r8, [rcx + 3]
+    cmp r8, rsi
+    ja .cds_slow
+    movzx edx, byte [rdi + rcx + 1]
+    mov r9d, edx
+    and r9d, 0xC0
+    cmp r9d, 0x80
+    jne .cds_slow
+    cmp al, 0xE0
+    jne .cds_u3_sur
+    cmp dl, 0xA0
+    jb .cds_slow
+.cds_u3_sur:
+    cmp al, 0xED
+    jne .cds_u3_tail
+    cmp dl, 0xA0
+    jae .cds_slow
+.cds_u3_tail:
+    movzx edx, byte [rdi + rcx + 2]
+    and edx, 0xC0
+    cmp edx, 0x80
+    jne .cds_slow
+    add rcx, 3
+    jmp .cds_utf8_loop
+.cds_utf8_2:
+    lea r8, [rcx + 2]
+    cmp r8, rsi
+    ja .cds_slow
+    movzx edx, byte [rdi + rcx + 1]
+    and edx, 0xC0
+    cmp edx, 0x80
+    jne .cds_slow
+    add rcx, 2
+    jmp .cds_utf8_loop
+.cds_utf8_1:
+    inc rcx
+    jmp .cds_utf8_loop
+.cds_utf8_ok:
     mov eax, 1
     pop r12
     pop rbx
@@ -1270,6 +1380,237 @@ DEF_FUNC comp_decode_bytes_source, CDS_FRAME
     leave
     ret
 END_FUNC comp_decode_bytes_source
+
+;; ============================================================================
+;; comp_check_nul_str(rdi = const char *src, rsi = int64_t len) -> eax = 1 ok,
+;;   0 with SyntaxError pending
+;; Rejects embedded NUL bytes in source strings.
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC comp_check_nul_str, 8
+    push rbx
+    xor ecx, ecx
+.cns_loop:
+    cmp rcx, rsi
+    jae .cns_ok
+    cmp byte [rdi + rcx], 0
+    je .cns_bad
+    inc rcx
+    jmp .cns_loop
+.cns_ok:
+    mov eax, 1
+    pop rbx
+    leave
+    ret
+.cns_bad:
+    lea rdi, [rel exc_SyntaxError_type]
+    CSTRING rsi, "source code string cannot contain null bytes"
+    call set_exception
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+END_FUNC comp_check_nul_str
+
+;; ============================================================================
+;; comp_decode_filename(rdi = Value fn) -> rax = owned PyStrObject*, or 0
+;; Accepts str (or str subclass), exact bytes (decoded as UTF-8), or an
+;; os.PathLike whose __fspath__() returns str or bytes.
+;; Fails: 0
+;; ============================================================================
+CDF_OWN   equ 8
+CDF_FRAME equ 24            ; + 1 push = 32, 16-aligned
+global comp_decode_filename
+DEF_FUNC comp_decode_filename, CDF_FRAME
+    push rbx
+    mov rbx, rdi
+    mov qword [rbp - CDF_OWN], 0
+
+    V_TEST_PTR rbx, rax
+    ja .cdf_bad_type
+    extern str_type, bytes_type, dunder_call_1
+    mov rax, [rbx + PyObject.ob_type]
+    lea rcx, [rel str_type]
+    cmp rax, rcx
+    je .cdf_ret_str
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jnz .cdf_ret_str
+    lea rcx, [rel bytes_type]
+    cmp rax, rcx
+    je .cdf_from_bytes
+
+    ; Try os.PathLike (__fspath__) once.
+    mov rdi, rbx
+    CSTRING rsi, "__fspath__"
+    call dunder_call_1          ; err: checked via current_exception below
+    test rax, rax
+    jz .cdf_no_fspath
+    mov [rbp - CDF_OWN], rax
+    mov rbx, rax
+    V_TEST_PTR rbx, rax
+    ja .cdf_bad_type
+    mov rax, [rbx + PyObject.ob_type]
+    lea rcx, [rel str_type]
+    cmp rax, rcx
+    je .cdf_ret_owned_str
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jnz .cdf_ret_owned_str
+    lea rcx, [rel bytes_type]
+    cmp rax, rcx
+    je .cdf_from_bytes
+    jmp .cdf_bad_type
+
+.cdf_no_fspath:
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .cdf_fail
+    jmp .cdf_bad_type
+
+.cdf_ret_str:
+    INCREF rbx
+    mov rax, rbx
+    pop rbx
+    leave
+    ret
+.cdf_ret_owned_str:
+    mov rax, rbx
+    pop rbx
+    leave
+    ret
+.cdf_from_bytes:
+    lea rdi, [rbx + PyBytesObject.data]
+    mov rsi, [rbx + PyBytesObject.ob_size]
+    call str_new_heap
+    mov rbx, rax
+    mov rdi, [rbp - CDF_OWN]
+    test rdi, rdi
+    jz .cdf_fb_done
+    call obj_decref
+.cdf_fb_done:
+    mov rax, rbx
+    pop rbx
+    leave
+    ret
+.cdf_bad_type:
+    mov rdi, [rbp - CDF_OWN]
+    test rdi, rdi
+    jz .cdf_bt_exc
+    call obj_decref
+.cdf_bt_exc:
+    extern exc_TypeError_type
+    lea rdi, [rel exc_TypeError_type]
+    CSTRING rsi, "compile() arg 2 must be a string, bytes or os.PathLike object"
+    call set_exception
+.cdf_fail:
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+END_FUNC comp_decode_filename
+
+;; ============================================================================
+;; comp_extract_source_buf(rdi = Value src, rsi = int64_t *out_len)
+;;   -> rax = const char *ptr (non-NULL), rdx = 0 (str) or 1 (bytes-like)
+;;   -> rax = 0, rdx = 0 if not str/bytes-like (no exception set)
+;;   -> rax = 0, rdx = -1 if exception is already pending (e.g. released mv)
+;; Accepts str/bytes/bytearray (and subclasses) and C-contiguous memoryview.
+;; Fails: 0
+;; ============================================================================
+CESB_LEN   equ 8
+CESB_FRAME equ 24           ; + 1 push = 32, 16-aligned
+global comp_extract_source_buf
+DEF_FUNC comp_extract_source_buf, CESB_FRAME
+    push rbx
+    mov rbx, rdi
+    mov [rbp - CESB_LEN], rsi
+
+    V_TEST_PTR rbx, rax
+    ja .cesb_not_text
+    extern bytearray_type, memoryview_type, exc_ValueError_type
+    mov rax, [rbx + PyObject.ob_type]
+    lea rcx, [rel str_type]
+    cmp rax, rcx
+    je .cesb_str
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jnz .cesb_str
+    lea rcx, [rel bytes_type]
+    cmp rax, rcx
+    je .cesb_bytes
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
+    jnz .cesb_bytes
+    lea rcx, [rel bytearray_type]
+    cmp rax, rcx
+    je .cesb_ba
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTEARRAY_SUBCLASS
+    jnz .cesb_ba
+    lea rcx, [rel memoryview_type]
+    cmp rax, rcx
+    je .cesb_mv
+
+.cesb_not_text:
+    xor eax, eax
+    xor edx, edx
+    pop rbx
+    leave
+    ret
+
+.cesb_str:
+    mov rcx, [rbx + PyStrObject.ob_size]
+    mov rdx, [rbp - CESB_LEN]
+    mov [rdx], rcx
+    lea rax, [rbx + PyStrObject.data]
+    xor edx, edx
+    pop rbx
+    leave
+    ret
+
+.cesb_bytes:
+    mov rcx, [rbx + PyBytesObject.ob_size]
+    mov rdx, [rbp - CESB_LEN]
+    mov [rdx], rcx
+    lea rax, [rbx + PyBytesObject.data]
+    mov edx, 1
+    pop rbx
+    leave
+    ret
+
+.cesb_ba:
+    mov rcx, [rbx + PyByteArrayObject.ob_size]
+    mov rdx, [rbp - CESB_LEN]
+    mov [rdx], rcx
+    mov rax, [rbx + PyByteArrayObject.ob_bytes]
+    test rax, rax
+    jnz .cesb_ba_ok
+    CSTRING rax, ""
+.cesb_ba_ok:
+    mov edx, 1
+    pop rbx
+    leave
+    ret
+
+.cesb_mv:
+    cmp qword [rbx + PyMemoryViewObject.mv_source], 0
+    je .cesb_not_text
+    mov rcx, [rbx + PyMemoryViewObject.mv_len]
+    test rcx, rcx
+    jz .cesb_mv_empty
+    cmp qword [rbx + PyMemoryViewObject.mv_stride], 1
+    jne .cesb_not_text
+    mov rdx, [rbp - CESB_LEN]
+    mov [rdx], rcx
+    mov rax, [rbx + PyMemoryViewObject.mv_buf]
+    mov edx, 1
+    pop rbx
+    leave
+    ret
+.cesb_mv_empty:
+    mov rdx, [rbp - CESB_LEN]
+    mov qword [rdx], 0
+    CSTRING rax, ""
+    mov edx, 1
+    pop rbx
+    leave
+    ret
+END_FUNC comp_extract_source_buf
 
 ;; ============================================================================
 ;; find_nonlocal_stmt(rdi = Comp *c, esi = uint32_t node_idx, rdx = PyStrObject *name)

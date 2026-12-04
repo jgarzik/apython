@@ -663,7 +663,7 @@ DEF_FUNC par_number, PN_FRAME
     je .len_ok
 .too_many_digits:
     mov rdi, rbx
-    CSTRING rsi, "Exceeds the limit for integer string conversion"
+    CSTRING rsi, "Exceeds the limit (4300 digits) for integer string conversion - Consider hexadecimal for huge integer literals to avoid decimal conversion limits."
     call par_syntax_error
     xor eax, eax
     jmp .cleanup
