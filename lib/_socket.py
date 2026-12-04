@@ -640,7 +640,16 @@ class socket:
 
     def __del__(self):
         if getattr(self, "_fd", -1) != -1:
-            self.close()
+            try:
+                import warnings
+                warnings.warn("unclosed %r" % (self,), ResourceWarning,
+                              stacklevel=1, source=self)
+            except Warning:
+                raise
+            except Exception:
+                pass
+            finally:
+                self.close()
 
     def __repr__(self):
         return ("<socket object, fd=%d, family=%d, type=%d, proto=%d>"
