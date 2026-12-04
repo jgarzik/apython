@@ -422,7 +422,9 @@ DEF_FUNC module_getattr, MG_FRAME
     mov rbx, rdi                ; self
     mov r12, rsi                ; save name_str
 
-    ; Check for __dict__ special attribute
+    ; Check for __dict__ special attribute (guard ob_size against embedded NUL)
+    cmp qword [r12 + PyStrObject.ob_size], 8
+    jne .normal_lookup
     lea rdi, [r12 + PyStrObject.data]
     lea rsi, [rel ma_dunder_dict]
     call ap_strcmp
@@ -464,6 +466,8 @@ DEF_FUNC module_getattr, MG_FRAME
 
     ; Lazy __annotations__ on modules (CPython 3.10+): create and store {} when
     ; accessed on a module that did not define any module-level annotations.
+    cmp qword [r12 + PyStrObject.ob_size], 15
+    jne .mg_chk_getattr
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__annotations__"
     call ap_strcmp
@@ -493,11 +497,14 @@ DEF_FUNC module_getattr, MG_FRAME
 .mg_chk_getattr:
     ; Never on the hook's own name: looking __getattr__ up in the dict and
     ; missing must not ask the hook for itself.
+    cmp qword [r12 + PyStrObject.ob_size], 11
+    jne .mg_load_getattr
     lea rdi, [r12 + PyStrObject.data]
     lea rsi, [rel mg_dunder_getattr]
     call ap_strcmp
     test eax, eax
     jz .mg_really_not_found
+.mg_load_getattr:
 
     call mg_getattr_name
     test rax, rax
