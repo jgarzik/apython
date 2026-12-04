@@ -594,8 +594,15 @@ DEF_FUNC instance_new
     ; nearly 300 bytes -- for every instance, including every one that never
     ; gets an attribute.
 .in_no_dict:
+    ; Bare `object()` instances have no __dict__, no __slots__, and an
+    ; immortal static ob_type, so they can never close a reference cycle and
+    ; report gc.is_tracked(object()) == False as in CPython.
+    lea rax, [rel object_type]
+    cmp rbx, rax
+    je .in_skip_track
     mov rdi, r12
     call gc_track
+.in_skip_track:
 
     mov rax, r12                ; return instance
     pop r12
@@ -661,11 +668,9 @@ DEF_FUNC_BARE object_type_call
     call obj_incref
     pop rax
 
-    ; Track in GC
-    push rax
-    mov rdi, rax
-    call gc_track
-    pop rax
+    ; Bare `object()` instances have no __dict__, no __slots__, and an
+    ; immortal static ob_type, so they cannot close a cycle and must not be
+    ; tracked (gc.is_tracked(object()) == False in CPython).
     pop rbp
     ret
 

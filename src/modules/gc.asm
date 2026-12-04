@@ -41,6 +41,12 @@ extern gc_stat_counters
 extern gc_enabled
 extern gc_debug
 extern gc_garbage_list
+extern gc_callbacks_list
+extern list_type
+extern tuple_type
+extern dict_type
+extern set_type
+extern frozenset_type
 extern list_append
 extern obj_incref
 extern obj_dealloc
@@ -315,9 +321,11 @@ DEF_FUNC gc_mod_get_objects, GGO_FRAME
     je .ggo_have_gen
     call obj_as_index
     ERR_M1 .ggo_fail
+    cmp rax, -1
+    jl .ggo_neg
     cmp rax, 2
     jg .ggo_range
-    mov [rbp - GGO_GEN], rax    ; negative means all of them, as CPython has it
+    mov [rbp - GGO_GEN], rax    ; -1 means all of them, as CPython has it
 .ggo_have_gen:
     ; CPython 3.12 passes generation int (-1 when omitted or None) to gc.get_objects audit.
     mov rdi, [rbp - GGO_GEN]
@@ -364,6 +372,8 @@ DEF_FUNC gc_mod_get_objects, GGO_FRAME
 
 .ggo_args:
     FAIL exc_TypeError_type, "get_objects() takes at most 1 argument", .ggo_fail
+.ggo_neg:
+    FAIL exc_ValueError_type, "generation parameter cannot be negative", .ggo_fail
 .ggo_range:
     FAIL exc_ValueError_type, "generation parameter must be less than the number of available generations (3)", .ggo_fail
 .ggo_fail:
@@ -684,6 +694,39 @@ DEF_FUNC gc_mod_is_tracked
 END_FUNC gc_mod_is_tracked
 
 ;; ============================================================================
+;; gc_mod_is_finalized(rdi = args, rsi = nargs) -> rax = bool Value
+;; is_finalized(obj)
+;;
+;; Returns True if obj is GC-tracked (has a PyGC_Head) and has already been
+;; finalized (GC_PREV_MASK_FINALIZED set in PyGC_Head.gc_prev).
+;; ============================================================================
+DEF_FUNC gc_mod_is_finalized
+    cmp rsi, 1
+    jne .gif_args
+    mov rdi, [rdi]
+    V_TEST_PTR rdi, rax
+    ja .gif_false
+    mov rax, [rdi + PyObject.ob_type]
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HAVE_GC
+    jz .gif_false
+    GC_SKIP_STATIC_TYPE rdi, rax, .gif_false
+    test qword [rdi - GC_HEAD_SIZE + PyGC_Head.gc_prev], GC_PREV_MASK_FINALIZED
+    jz .gif_false
+    RET_TRUE
+    leave
+    ret
+.gif_false:
+    RET_FALSE
+    leave
+    ret
+.gif_args:
+    SET_EXC exc_TypeError_type, "is_finalized() takes exactly one argument"
+    xor eax, eax
+    leave
+    ret
+END_FUNC gc_mod_is_finalized
+
+;; ============================================================================
 ;; get_referents(*objs) -> everything the arguments refer to
 ;;
 ;; tp_traverse is what the collector itself walks with, so this is the same
@@ -775,12 +818,83 @@ DEF_FUNC gc_mod_get_referents, GGR_FRAME
     V_TEST_PTR r12, rax
     ja .ggr_next
     mov rax, [r12 + PyObject.ob_type]
+    ; Built-in containers can hold NaN-boxed immediate Values (ints, floats,
+    ; bools, None) that tp_traverse skips via VISIT_V.  Walk their entries
+    ; directly so gc.get_referents([1, 3, 5]) reports all elements like CPython.
+    lea rcx, [rel list_type]
+    cmp rax, rcx
+    je .ggr_seq
+    lea rcx, [rel tuple_type]
+    cmp rax, rcx
+    je .ggr_seq
+    lea rcx, [rel dict_type]
+    cmp rax, rcx
+    je .ggr_dict
+    lea rcx, [rel set_type]
+    cmp rax, rcx
+    je .ggr_set
+    lea rcx, [rel frozenset_type]
+    cmp rax, rcx
+    je .ggr_set
     mov rax, [rax + PyTypeObject.tp_traverse]
     test rax, rax
     jz .ggr_next
     mov rdi, r12
     lea r14, [rel gm_visit_append]
     call rax
+    jmp .ggr_next
+
+.ggr_seq:
+    ; PyListObject and PyTupleObject share ob_size (+24) and ob_item (+32).
+    xor r14d, r14d
+.ggr_seq_loop:
+    cmp r14, [r12 + PyListObject.ob_size]
+    jge .ggr_next
+    mov rax, [r12 + PyListObject.ob_item]
+    mov rsi, [rax + r14 * 8]
+    mov rdi, [rbp - GGR_LIST]
+    call list_append            ; err: caller-owned result list
+    inc r14
+    jmp .ggr_seq_loop
+
+.ggr_dict:
+    xor r14d, r14d
+.ggr_dict_loop:
+    cmp r14, [r12 + PyDictObject.dk_nentries]
+    jge .ggr_next
+    imul rax, r14, DICT_ENTRY_SIZE
+    add rax, [r12 + PyDictObject.entries]
+    mov rsi, [rax + DictEntry.key]
+    test rsi, rsi
+    jz .ggr_dict_next
+    mov rdi, [rbp - GGR_LIST]
+    call list_append            ; err: caller-owned result list
+    imul rax, r14, DICT_ENTRY_SIZE
+    add rax, [r12 + PyDictObject.entries]
+    mov rsi, [rax + DictEntry.value]
+    mov rdi, [rbp - GGR_LIST]
+    call list_append            ; err: caller-owned result list
+.ggr_dict_next:
+    inc r14
+    jmp .ggr_dict_loop
+
+.ggr_set:
+    xor r14d, r14d
+.ggr_set_loop:
+    cmp r14, [r12 + PyDictObject.capacity]
+    jge .ggr_next
+    mov rax, r14
+    shl rax, 4                  ; SET_ENTRY_SIZE == 16
+    add rax, [r12 + PyDictObject.entries]
+    mov rsi, [rax + 8]          ; SET_ENTRY_KEY == 8
+    test rsi, rsi
+    jz .ggr_set_next
+    mov rdi, [rbp - GGR_LIST]
+    call list_append            ; err: caller-owned result list
+.ggr_set_next:
+    inc r14
+    jmp .ggr_set_loop
+
 .ggr_next:
     inc rbx
     jmp .ggr_loop
@@ -919,6 +1033,10 @@ DEF_FUNC gc_module_create, GMC_FRAME
     lea rdx, [rel gc_mod_is_tracked]
     call gm_add
     mov rdi, [rbp - GMC_DICT]
+    lea rsi, [rel gm_n_is_finalized]
+    lea rdx, [rel gc_mod_is_finalized]
+    call gm_add
+    mov rdi, [rbp - GMC_DICT]
     lea rsi, [rel gm_n_get_referents]
     lea rdx, [rel gc_mod_get_referents]
     call gm_add
@@ -987,6 +1105,7 @@ DEF_FUNC gc_module_create, GMC_FRAME
     mov rdi, [rbp - GMC_DICT]
     lea rsi, [rel gm_n_callbacks]
     call gm_add_empty_list
+    mov [rel gc_callbacks_list], rax
 
     ; And the module object around it, as every builtin module does.
     lea rdi, [rel gm_n_gc]
@@ -1079,6 +1198,7 @@ gm_n_garbage:       db "garbage", 0
 gm_n_callbacks:     db "callbacks", 0
 gm_n_get_objects:   db "get_objects", 0
 gm_n_is_tracked:    db "is_tracked", 0
+gm_n_is_finalized:  db "is_finalized", 0
 gm_n_get_referents: db "get_referents", 0
 gm_n_get_referrers: db "get_referrers", 0
 gm_n_freeze:        db "freeze", 0

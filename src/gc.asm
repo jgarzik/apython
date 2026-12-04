@@ -41,6 +41,12 @@ extern obj_get_refcount
 extern obj_call_finalizer
 extern sys_write
 extern list_append
+extern dict_new
+extern dict_set_str
+extern str_from_cstr_heap
+extern val_from_i64
+extern obj_call_n
+extern traceback_print_unraisable
 extern exc_fetch
 extern async_gen_type
 extern gen_type
@@ -119,6 +125,8 @@ global gc_debug
 gc_debug:       dq 0
 global gc_garbage_list
 gc_garbage_list: dq 0
+global gc_callbacks_list
+gc_callbacks_list: dq 0
 ; Three counters per generation -- collections, collected, uncollectable --
 ; which is what gc.get_stats() answers with.
 global gc_stat_counters
@@ -1065,6 +1073,14 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     lea rdi, [rel gcd_s_dots]
     call gcd_puts
 .no_stats_start:
+    cmp qword [rel gc_callbacks_list], 0
+    je .no_cb_start
+    lea rdi, [rel gc_cb_start]
+    mov esi, [rbp - GCG_GEN]
+    xor edx, edx
+    xor ecx, ecx
+    call gc_invoke_callbacks
+.no_cb_start:
 
     ;; ========================================================================
     ;; STW PHASE A: exact reachability, promote survivors, snapshot unreachable
@@ -1855,6 +1871,15 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     mov qword [gs:ThreadState.gc_collect_rsp], 0
     mov qword [rel gc_collecting], 0
 
+    cmp qword [rel gc_callbacks_list], 0
+    je .no_cb_stop
+    lea rdi, [rel gc_cb_stop]
+    mov esi, [rbp - GCG_GEN]
+    mov rdx, [rbp - GCG_FOUND]
+    xor ecx, ecx
+    call gc_invoke_callbacks
+.no_cb_stop:
+
     mov eax, [rbp - GCG_GEN]
     test eax, eax
     jz .check_gen1
@@ -1907,6 +1932,185 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     CSTRING rdi, "out of memory in gc_collect_gen"
     call fatal_error
 END_FUNC gc_collect_gen
+
+;; ============================================================================
+;; gc_invoke_callbacks(rdi = phase cstr, esi = generation, rdx = collected,
+;;                     rcx = uncollectable) -> void
+;;
+;; Invoke every callable currently registered in gc.callbacks with
+;; (phase, {"generation": gen, "collected": n, "uncollectable": u}).
+;; Saves/restores any outer pending exception and kw_names_pending; errors
+;; raised by callbacks are written via traceback_print_unraisable.
+;; ============================================================================
+GIC_PHASE_S equ 8
+GIC_GEN     equ 16
+GIC_COLL    equ 24
+GIC_UNCOLL  equ 32
+GIC_EXC     equ 40
+GIC_KW      equ 48
+GIC_ARGS    equ 64          ; 2 Values: phase str, info dict
+GIC_I       equ 72
+GIC_CB      equ 80
+GIC_FRAME   equ 80          ; + 2 pushes = 96, 16-aligned
+DEF_FUNC_LOCAL gc_invoke_callbacks, GIC_FRAME
+    push rbx
+    push r12
+
+    mov rbx, [rel gc_callbacks_list]
+    test rbx, rbx
+    jz .gic_ret
+    cmp qword [rbx + PyListObject.ob_size], 0
+    jle .gic_ret
+
+    mov [rbp - GIC_PHASE_S], rdi
+    movsxd rax, esi
+    mov [rbp - GIC_GEN], rax
+    mov [rbp - GIC_COLL], rdx
+    mov [rbp - GIC_UNCOLL], rcx
+
+    ; Protect any in-flight exception and pending kwarg names.
+    mov rax, [gs:ThreadState.current_exception]
+    mov [rbp - GIC_EXC], rax
+    mov qword [gs:ThreadState.current_exception], 0
+    mov rax, [gs:ThreadState.kw_names_pending]
+    mov [rbp - GIC_KW], rax
+    mov qword [gs:ThreadState.kw_names_pending], 0
+
+    ; Build phase str and info dict.
+    mov rdi, [rbp - GIC_PHASE_S]
+    call str_from_cstr_heap
+    test rax, rax
+    jz .gic_restore
+    mov [rbp - GIC_ARGS], rax
+
+    call dict_new
+    test rax, rax
+    jz .gic_drop_phase
+    mov [rbp - GIC_ARGS + 8], rax
+    mov r12, rax
+
+    ; info["generation"] = gen
+    mov rdi, [rbp - GIC_GEN]
+    call val_from_i64
+    push rax
+    sub rsp, 8
+    lea rdi, [rel gc_cb_k_gen]
+    call str_from_cstr_heap
+    mov rdx, [rsp + 8]
+    mov rdi, r12
+    mov rsi, rax
+    push rax
+    sub rsp, 8
+    call dict_set_str
+    add rsp, 8
+    pop rdi
+    call obj_decref
+    add rsp, 8
+    pop rax
+    DECREF_V rax, rcx
+
+    ; info["collected"] = collected
+    mov rdi, [rbp - GIC_COLL]
+    call val_from_i64
+    push rax
+    sub rsp, 8
+    lea rdi, [rel gc_cb_k_coll]
+    call str_from_cstr_heap
+    mov rdx, [rsp + 8]
+    mov rdi, r12
+    mov rsi, rax
+    push rax
+    sub rsp, 8
+    call dict_set_str
+    add rsp, 8
+    pop rdi
+    call obj_decref
+    add rsp, 8
+    pop rax
+    DECREF_V rax, rcx
+
+    ; info["uncollectable"] = uncollectable
+    mov rdi, [rbp - GIC_UNCOLL]
+    call val_from_i64
+    push rax
+    sub rsp, 8
+    lea rdi, [rel gc_cb_k_uncoll]
+    call str_from_cstr_heap
+    mov rdx, [rsp + 8]
+    mov rdi, r12
+    mov rsi, rax
+    push rax
+    sub rsp, 8
+    call dict_set_str
+    add rsp, 8
+    pop rdi
+    call obj_decref
+    add rsp, 8
+    pop rax
+    DECREF_V rax, rcx
+
+    mov qword [rbp - GIC_I], 0
+.gic_loop:
+    mov rbx, [rel gc_callbacks_list]
+    test rbx, rbx
+    jz .gic_drop_info
+    mov rax, [rbp - GIC_I]
+    cmp rax, [rbx + PyListObject.ob_size]
+    jge .gic_drop_info
+    mov rcx, [rbx + PyListObject.ob_item]
+    mov rdi, [rcx + rax * 8]
+    mov [rbp - GIC_CB], rdi
+    INCREF_V rdi, rdx
+    lea rsi, [rbp - GIC_ARGS]
+    mov edx, 2
+    call obj_call_n             ; err: 0 reported via traceback_print_unraisable
+    test rax, rax
+    jz .gic_cb_err
+    DECREF_V rax, rcx
+    jmp .gic_cb_next
+.gic_cb_err:
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .gic_cb_next
+    mov qword [gs:ThreadState.current_exception], 0
+    push rdi
+    sub rsp, 8
+    mov rsi, [rbp - GIC_CB]
+    call traceback_print_unraisable
+    add rsp, 8
+    pop rdi
+    call obj_decref
+.gic_cb_next:
+    mov rax, [rbp - GIC_CB]
+    DECREF_V rax, rcx
+    inc qword [rbp - GIC_I]
+    jmp .gic_loop
+
+.gic_drop_info:
+    mov rdi, [rbp - GIC_ARGS + 8]
+    call obj_decref
+.gic_drop_phase:
+    mov rdi, [rbp - GIC_ARGS]
+    call obj_decref
+.gic_restore:
+    mov rax, [rbp - GIC_KW]
+    mov [gs:ThreadState.kw_names_pending], rax
+    mov rax, [rbp - GIC_EXC]
+    mov [gs:ThreadState.current_exception], rax
+.gic_ret:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC gc_invoke_callbacks
+
+section .rodata
+gc_cb_start:    db "start", 0
+gc_cb_stop:     db "stop", 0
+gc_cb_k_gen:    db "generation", 0
+gc_cb_k_coll:   db "collected", 0
+gc_cb_k_uncoll: db "uncollectable", 0
+section .text
 
 ;; ============================================================================
 ;; gc_visit_decref(rdi=obj) -> nothing
