@@ -915,6 +915,11 @@ FSE_UNTERM        equ 1   ; a literal ran off the end
 FSE_EXPECT_RBRACE equ 2   ; a replacement field ran off the end
 FSE_UNMATCHED     equ 3   ; a closing bracket with nothing open
 FSE_TOO_NESTED    equ 4   ; more than FS_MAXFSTRING f-strings deep
+FSE_UNCLOSED_BRACE equ 5  ; '#' comment inside a field swallowed the closing '}'
+FSE_BAD_CONT      equ 6   ; '\' not followed by newline inside a field expression
+FSE_MISMATCH      equ 7   ; mismatched closer (bits 8..15 = open, 16..23 = close)
+FSE_NESTED_UNTERM equ 8   ; unterminated nested string literal inside a field
+FSE_EMPTY_COLON   equ 9   ; ':' in a field with no preceding expression
 
 ;; What fs_skip_literal needs to know about the literal it is starting on.
 ;; They are the TF_STR_* bits under another name, so a caller that already has

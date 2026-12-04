@@ -107,7 +107,13 @@ DEF_FUNC comp_attach_location, AL_FRAME
     mov [rdx + 24], rax
 
     ; CPython's offset is 1-based in code points; CompErr.col is 0-based bytes.
+    ; Sentinel -2 emits offset 0 (no caret), matching CPython's lone `\` EOF.
     movsxd rcx, dword [rbx + Comp.err + CompErr.col]
+    cmp rcx, -2
+    jne .col_normal
+    xor eax, eax
+    jmp .col_pack
+.col_normal:
     test rcx, rcx
     jns .col_ok
     xor ecx, ecx
@@ -116,6 +122,7 @@ DEF_FUNC comp_attach_location, AL_FRAME
     mov rsi, rcx
     call comp_byte_to_char_col
     inc rax
+.col_pack:
     V_PACK_I64 rax, rdx
     mov rsi, [rbp - AL_INNER]
     mov rsi, [rsi + PyTupleObject.ob_item]
@@ -271,6 +278,66 @@ DEF_FUNC comp_line_text, LT_FRAME
     sub rdx, [rbp - LT_START]
     jz .none
     add rax, [rbp - LT_START]
+    ; Unterminated string/f-string errors carry no trailing '\n' in CPython;
+    ; unexpected EOF on line continuation always ends with '\n'.
+    mov rcx, [rbx + Comp.err + CompErr.msg]
+    test rcx, rcx
+    jz .lt_make
+    cmp dword [rcx], 'unte'
+    jne .lt_chk_eof
+    cmp dword [rcx + 4], 'rmin'
+    jne .lt_make
+    cmp byte [rax + rdx - 1], 10
+    jne .lt_make
+    dec rdx
+    jz .none
+    jmp .lt_make
+.lt_chk_eof:
+    cmp dword [rcx], 'unex'
+    jne .lt_make
+    cmp byte [rax + rdx - 1], 10
+    je .lt_make
+    push rax
+    push rdx
+    mov rdi, rcx
+    CSTRING rsi, "unexpected EOF while parsing"
+    extern ap_strcmp
+    call ap_strcmp
+    pop rdx
+    pop rcx                             ; rcx = line start ptr
+    test eax, eax
+    jnz .lt_make_rcx
+    push rcx
+    push rdx
+    lea rdi, [rdx + 1]
+    extern ap_malloc, ap_free
+    call ap_malloc
+    pop rdx
+    pop rsi                             ; line start ptr
+    push rax                            ; tmp buf
+    push rdx                            ; original len
+    mov rdi, rax
+    call ap_memcpy
+    pop rdx
+    pop rdi                             ; tmp buf
+    mov byte [rdi + rdx], 10
+    lea rsi, [rdx + 1]
+    push rdi
+    sub rsp, 8
+    call str_new_heap
+    add rsp, 8
+    pop rdi
+    push rax
+    sub rsp, 8
+    call ap_free
+    add rsp, 8
+    pop rax
+    pop rbx
+    leave
+    ret
+.lt_make_rcx:
+    mov rax, rcx
+.lt_make:
     mov rdi, rax
     mov rsi, rdx
     call str_new_heap

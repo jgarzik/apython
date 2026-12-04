@@ -605,7 +605,7 @@ DEF_FUNC lex_run, LR_FRAME
 .bol_cont:
     inc r12
     cmp r12, r13
-    jae .cont_eof
+    jae .cont_eof_bare
     movzx eax, byte [r12]
     cmp al, 13
     jne .bol_cont_lf
@@ -962,7 +962,7 @@ DEF_FUNC lex_run, LR_FRAME
     ; is "unexpected EOF while parsing".
     inc r12
     cmp r12, r13
-    jae .cont_eof
+    jae .cont_eof_bare
     movzx eax, byte [r12]
     cmp al, 13
     jne .cont_nl
@@ -981,6 +981,10 @@ DEF_FUNC lex_run, LR_FRAME
     inc dword [r14 + Lexer.lineno]
     mov [r14 + Lexer.line_start], r12
     jmp .scan
+.cont_eof_bare:
+    cmp dword [rbx + Comp.mode], CMODE_EVAL
+    je .cont_bad
+    jmp .cont_eof
 .cont_eof_nl:
     ; EOF right after `\` + newline: blame the line with the backslash, at the
     ; character just past `\` (matching CPython's tok_nextc).
@@ -989,6 +993,10 @@ DEF_FUNC lex_run, LR_FRAME
     mov rax, r12
     sub rax, [r14 + Lexer.line_start]
     mov r8d, eax
+    cmp rax, 1
+    jne .cont_eof_col_ok
+    mov r8d, -2                         ; lone '\' on line -> offset 0 (no caret)
+.cont_eof_col_ok:
     mov ecx, [r14 + Lexer.lineno]
     mov r9d, ecx
     mov r10d, -1                        ; end_offset = 0
@@ -1818,8 +1826,19 @@ DEF_FUNC lex_run, LR_FRAME
     call .sub_string                    ; advances r12 past the closing quote
     test eax, eax
     jnz .string_ok
-    cmp qword [rbp - LR_SKIP + FsSkip.err], FSE_TOO_NESTED
+    movzx eax, byte [rbp - LR_SKIP + FsSkip.err]
+    cmp al, FSE_TOO_NESTED
     je .str_too_nested
+    cmp al, FSE_UNCLOSED_BRACE
+    je .str_unclosed_brace
+    cmp al, FSE_BAD_CONT
+    je .str_bad_cont
+    cmp al, FSE_MISMATCH
+    je .str_mismatch
+    cmp al, FSE_NESTED_UNTERM
+    je .str_nested_unterm
+    cmp al, FSE_EMPTY_COLON
+    je .str_empty_colon
     mov r8, r15
     sub r8, [r14 + Lexer.line_start]    ; the column, before rdx is claimed
     push r8
@@ -1874,6 +1893,99 @@ DEF_FUNC lex_run, LR_FRAME
     mov ecx, [r14 + Lexer.lineno]
     mov r9d, ecx
     mov r10d, r8d
+    call comp_error_span
+    jmp .fail
+.str_unclosed_brace:
+    mov r8, [rbp - LR_SKIP + FsSkip.badp]
+    sub r8, [rbp - LR_SKIP + FsSkip.lstart]
+    mov ecx, [r14 + Lexer.lineno]
+    add ecx, [rbp - LR_SKIP + FsSkip.nl]
+    mov r9d, ecx
+    mov r10d, -1
+    mov rdi, rbx
+    lea rsi, [rel exc_SyntaxError_type]
+    CSTRING rdx, "'{' was never closed"
+    call comp_error_span
+    jmp .fail
+.str_bad_cont:
+    mov r8, [rbp - LR_SKIP + FsSkip.badp]
+    sub r8, [rbp - LR_SKIP + FsSkip.lstart]
+    mov ecx, [r14 + Lexer.lineno]
+    add ecx, [rbp - LR_SKIP + FsSkip.nl]
+    mov r9d, ecx
+    mov r10d, -1
+    mov rdi, rbx
+    lea rsi, [rel exc_SyntaxError_type]
+    CSTRING rdx, "unexpected character after line continuation character"
+    call comp_error_span
+    jmp .fail
+.str_mismatch:
+    call comp_msg_start
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    CSTRING rsi, "closing parenthesis '"
+    call comp_msg_cstr
+    mov rcx, [rbp - LR_SKIP + FsSkip.err]
+    shr rcx, 16
+    mov byte [rax], cl
+    mov byte [rax + 1], 0
+    lea rdi, [rax + 1]
+    CSTRING rsi, "' does not match opening parenthesis '"
+    call comp_msg_cstr
+    mov rcx, [rbp - LR_SKIP + FsSkip.err]
+    shr rcx, 8
+    mov byte [rax], cl
+    mov byte [rax + 1], 0x27
+    mov byte [rax + 2], 0
+    add rsp, 8
+    pop rdx
+    mov r8, [rbp - LR_SKIP + FsSkip.badp]
+    sub r8, [rbp - LR_SKIP + FsSkip.lstart]
+    mov ecx, [r14 + Lexer.lineno]
+    add ecx, [rbp - LR_SKIP + FsSkip.nl]
+    mov r9d, ecx
+    lea r10d, [r8d + 1]
+    mov rdi, rbx
+    lea rsi, [rel exc_SyntaxError_type]
+    call comp_error_span
+    jmp .fail
+.str_nested_unterm:
+    call comp_msg_start
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    CSTRING rsi, "unterminated string literal (detected at line "
+    call comp_msg_cstr
+    mov rdi, rax
+    mov esi, [r14 + Lexer.lineno]
+    add rsi, [rbp - LR_SKIP + FsSkip.nl]
+    call comp_msg_i64
+    mov rdi, rax
+    CSTRING rsi, ")"
+    call comp_msg_cstr
+    add rsp, 8
+    pop rdx
+    mov r8, [rbp - LR_SKIP + FsSkip.badp]
+    sub r8, [rbp - LR_SKIP + FsSkip.lstart]
+    mov ecx, [r14 + Lexer.lineno]
+    add ecx, [rbp - LR_SKIP + FsSkip.nl]
+    mov r9d, ecx
+    mov r10d, r8d
+    mov rdi, rbx
+    lea rsi, [rel exc_SyntaxError_type]
+    call comp_error_span
+    jmp .fail
+.str_empty_colon:
+    mov r8, [rbp - LR_SKIP + FsSkip.badp]
+    sub r8, [rbp - LR_SKIP + FsSkip.lstart]
+    mov ecx, [r14 + Lexer.lineno]
+    add ecx, [rbp - LR_SKIP + FsSkip.nl]
+    mov r9d, ecx
+    lea r10d, [r8d + 1]
+    mov rdi, rbx
+    lea rsi, [rel exc_SyntaxError_type]
+    CSTRING rdx, "f-string: valid expression required before ':'"
     call comp_error_span
     jmp .fail
 .string_ok:
@@ -2071,8 +2183,9 @@ DEF_FUNC lex_run, LR_FRAME
     add rsp, 8
     test rax, rax
     jnz .ss_fs_ok
-    cmp qword [rbp - LR_SKIP + FsSkip.err], FSE_TOO_NESTED
-    je .ss_unterminated
+    movzx eax, byte [rbp - LR_SKIP + FsSkip.err]
+    cmp al, FSE_TOO_NESTED
+    jae .ss_unterminated
     jmp .ss_plain
 .ss_fs_ok:
     ; Only on success.  A failure leaves the counters alone because .ss_plain
