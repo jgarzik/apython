@@ -367,6 +367,8 @@ DEF_FUNC sym_visit, SV_FRAME
 
     cmp eax, AST_NAME
     je .name
+    cmp eax, AST_ATTRIBUTE
+    je .attribute
     cmp eax, AST_GLOBAL
     je .global_decl
     cmp eax, AST_NONLOCAL
@@ -439,6 +441,22 @@ DEF_FUNC sym_visit, SV_FRAME
     jne .name_flags
     or r8d, DEF_UNBOUND
 .name_flags:
+    ; Assigning to or deleting __debug__ is always a SyntaxError.
+    test r8d, DEF_LOCAL
+    jz .name_store_done
+    push rdx
+    push r8
+    mov rdi, rbx
+    mov rsi, rdx
+    mov edx, r13d
+    xor ecx, ecx
+    test r8d, DEF_UNBOUND
+    setnz cl
+    call sym_check_debug
+    pop r8
+    pop rdx
+    test eax, eax
+    jz .fail
     ; A store reached while visiting a comprehension clause's TARGET is an
     ; iteration variable, and PEP 572 forbids a walrus from rebinding one.
     test r8d, DEF_LOCAL
@@ -484,24 +502,77 @@ DEF_FUNC sym_visit, SV_FRAME
     CSTRING rcx, "'"
     jmp .decl_fmt_err
 
+.attribute:
+    ; Assigning to an attribute named __debug__ (`obj.__debug__ = 1` or
+    ; `obj.__debug__: int`) is a SyntaxError; deleting it is allowed.
+    mov rax, [rbp - SV_NPTR]
+    cmp byte [rax + AstNode.subkind], CTX_STORE
+    jne .children
+    mov esi, [rax + AstNode.b]
+    mov rdi, rbx
+    call ast_obj_at
+    mov rdi, rbx
+    mov rsi, rax
+    mov edx, r13d
+    xor ecx, ecx
+    call sym_check_debug
+    test eax, eax
+    jz .fail
+    jmp .children
+
 .annassign:
     mov rax, [rbp - SV_NPTR]
     mov esi, [rax + AstNode.a]
     mov rdi, rbx
     call ast_at
     cmp byte [rax + AstNode.kind], AST_NAME
-    jne .children
+    je .ann_is_name
+    ; Non-name target (e.g. `obj.attr: T`, `obj[i]: T`): visit target only,
+    ; then fall through to .ann_rest so PEP 563 future annotations are handled.
+    mov rax, [rbp - SV_NPTR]
+    mov edx, [rax + AstNode.a]
+    mov rdi, rbx
+    mov rsi, r12
+    call sym_visit
+    test eax, eax
+    jz .fail
+    jmp .ann_rest
+.ann_is_name:
     mov rcx, [rbp - SV_NPTR]
     mov r8d, DEF_LOCAL | DEF_ANNOT
     cmp byte [rcx + AstNode.subkind], 0
     je .ann_add
     cmp dword [rcx + AstNode.c], 0
-    je .ann_rest
+    je .ann_check_dbg_only
     mov r8d, DEF_LOCAL
+    jmp .ann_add
+.ann_check_dbg_only:
+    mov esi, [rax + AstNode.a]
+    mov rdi, rbx
+    call ast_obj_at
+    mov rdi, rbx
+    mov rsi, rax
+    mov edx, r13d
+    xor ecx, ecx
+    call sym_check_debug
+    test eax, eax
+    jz .fail
+    jmp .ann_rest
 .ann_add:
     mov esi, [rax + AstNode.a]
     mov rdi, rbx
     call ast_obj_at
+    push rax
+    push r8
+    mov rdi, rbx
+    mov rsi, rax
+    mov edx, r13d
+    xor ecx, ecx
+    call sym_check_debug
+    pop r8
+    pop rax
+    test eax, eax
+    jz .fail
     ; In a non-module scope, a simple annotation (`x: T`) conflicts with a
     ; prior `global x` or `nonlocal x` declaration.
     test r8d, DEF_ANNOT
@@ -539,9 +610,17 @@ DEF_FUNC sym_visit, SV_FRAME
 .ann_rest:
     mov rax, [rbp - SV_NPTR]
     mov edx, [rax + AstNode.b]
+    cmp dword [rbx + Comp.future_anno], 0
+    jne .ann_future_annot
     mov rdi, rbx
     mov rsi, r12
     call sym_visit
+    jmp .ann_after_b
+.ann_future_annot:
+    mov rdi, rbx
+    mov esi, edx
+    call sym_visit_future_annot
+.ann_after_b:
     test eax, eax
     jz .fail
     mov rax, [rbp - SV_NPTR]
@@ -701,7 +780,17 @@ DEF_FUNC sym_visit, SV_FRAME
     mov esi, ecx
     mov rdi, rbx
     call ast_obj_at
-    mov rdx, rax
+    push rax
+    push rax                            ; 16-byte aligned
+    mov rdi, rbx
+    mov rsi, rax
+    mov edx, r13d
+    xor ecx, ecx
+    call sym_check_debug
+    pop rdx
+    pop rdx
+    test eax, eax
+    jz .fail
     mov rdi, rbx
     mov rsi, r12
     mov ecx, DEF_IMPORT | DEF_LOCAL
@@ -715,7 +804,17 @@ DEF_FUNC sym_visit, SV_FRAME
     mov esi, [rax + AstNode.a]
     mov rdi, rbx
     call ast_obj_at
-    mov rdx, rax
+    push rax
+    push rax                            ; 16-byte aligned
+    mov rdi, rbx
+    mov rsi, rax
+    mov edx, r13d
+    xor ecx, ecx
+    call sym_check_debug
+    pop rdx
+    pop rdx
+    test eax, eax
+    jz .fail
     mov rdi, rbx
     mov rsi, r12
     mov ecx, DEF_PARAM | DEF_LOCAL
@@ -733,7 +832,17 @@ DEF_FUNC sym_visit, SV_FRAME
     mov esi, ecx
     mov rdi, rbx
     call ast_obj_at
-    mov rdx, rax
+    push rax
+    push rax                            ; 16-byte aligned
+    mov rdi, rbx
+    mov rsi, rax
+    mov edx, r13d
+    xor ecx, ecx
+    call sym_check_debug
+    pop rdx
+    pop rdx
+    test eax, eax
+    jz .fail
     mov rdi, rbx
     mov rsi, r12
     mov ecx, DEF_LOCAL | DEF_UNBOUND
@@ -792,6 +901,13 @@ DEF_FUNC sym_visit, SV_FRAME
     mov rdi, rbx
     call ast_obj_at
     mov [rbp - SV_NAME], rax
+    mov rdi, rbx
+    mov rsi, rax
+    mov edx, [rbp - SV_TARGET]
+    xor ecx, ecx
+    call sym_check_debug
+    test eax, eax
+    jz .fail
 
     ; A walrus may not rebind an ITERATION VARIABLE of a comprehension it is
     ; written in, nor of one it escapes on the way out.
@@ -893,6 +1009,13 @@ DEF_FUNC sym_visit, SV_FRAME
     mov rdi, rbx
     call ast_obj_at
     mov [rbp - SV_NAME], rax
+    mov rdi, rbx
+    mov rsi, rax
+    mov edx, [rbp - SV_TARGET]
+    xor ecx, ecx
+    call sym_check_debug
+    test eax, eax
+    jz .fail
 
     mov rdi, rbx
     mov rsi, [rbp - SV_N]
@@ -1004,7 +1127,17 @@ DEF_FUNC sym_visit, SV_FRAME
     mov esi, ecx
     mov rdi, rbx
     call ast_obj_at
-    mov rdx, rax
+    push rax
+    push rax                            ; 16-byte aligned
+    mov rdi, rbx
+    mov rsi, rax
+    mov edx, r13d
+    xor ecx, ecx
+    call sym_check_debug
+    pop rdx
+    pop rdx
+    test eax, eax
+    jz .fail
     mov rdi, rbx
     mov rsi, r12
     mov ecx, DEF_LOCAL
@@ -1017,7 +1150,17 @@ DEF_FUNC sym_visit, SV_FRAME
     mov esi, [rax + AstNode.a]
     mov rdi, rbx
     call ast_obj_at
-    mov rdx, rax
+    push rax
+    push rax                            ; 16-byte aligned
+    mov rdi, rbx
+    mov rsi, rax
+    mov edx, r13d
+    xor ecx, ecx
+    call sym_check_debug
+    pop rdx
+    pop rdx
+    test eax, eax
+    jz .fail
     mov rdi, rbx
     mov rsi, r12
     mov ecx, DEF_LOCAL
@@ -1118,7 +1261,17 @@ DEF_FUNC sym_visit, SV_FRAME
     mov esi, [rax + AstNode.a]
     mov rdi, rbx
     call ast_obj_at
-    mov rdx, rax
+    push rax
+    push rax                            ; 16-byte aligned
+    mov rdi, rbx
+    mov rsi, rax
+    mov edx, r13d
+    xor ecx, ecx
+    call sym_check_debug
+    pop rdx
+    pop rdx
+    test eax, eax
+    jz .fail
     mov rdi, rbx
     mov rsi, r12
     mov ecx, DEF_LOCAL
@@ -1559,9 +1712,17 @@ DEF_FUNC sym_visit_defaults, SD_FRAME
     mov edx, [rax + AstNode.b]
     test edx, edx
     jz .next
+    cmp dword [rbx + Comp.future_anno], 0
+    jne .sd_param_future
     mov rdi, rbx
     mov rsi, r12
     call sym_visit
+    jmp .sd_param_after
+.sd_param_future:
+    mov rdi, rbx
+    mov esi, edx
+    call sym_visit_future_annot
+.sd_param_after:
     test eax, eax
     jz .fail
 .next:
@@ -1599,9 +1760,17 @@ DEF_FUNC sym_visit_defaults, SD_FRAME
     mov edx, [rax + AstNode.c]
     test edx, edx
     jz .ok
+    cmp dword [rbx + Comp.future_anno], 0
+    jne .sd_ret_future
     mov rdi, rbx
     mov rsi, r12
     call sym_visit
+    jmp .sd_ret_after
+.sd_ret_future:
+    mov rdi, rbx
+    mov esi, edx
+    call sym_visit_future_annot
+.sd_ret_after:
     test eax, eax
     jz .fail
 .ok:
@@ -1619,9 +1788,17 @@ DEF_FUNC sym_visit_defaults, SD_FRAME
     mov edx, [rax + AstNode.b]
     test edx, edx
     jz .sa_ok
+    cmp dword [rbx + Comp.future_anno], 0
+    jne .sa_future
     mov rdi, rbx
     mov rsi, r12
     call sym_visit
+    add rsp, 8
+    ret
+.sa_future:
+    mov rdi, rbx
+    mov esi, edx
+    call sym_visit_future_annot
     add rsp, 8
     ret
 .sa_ok:
@@ -2574,7 +2751,208 @@ DEF_FUNC sym_visit_children, SVC_FRAME
     ret
 END_FUNC sym_visit_children
 
+;; ============================================================================
+;; sym_check_debug(rdi = Comp *c, rsi = PyStrObject *name, edx = uint32_t node,
+;;                 ecx = int is_del) -> eax = 1 ok, 0 SyntaxError recorded
+;; Assigning to or deleting `__debug__` is a compile-time SyntaxError.
+;; ============================================================================
+SCD_COMP  equ 8
+SCD_NODE  equ 16
+SCD_DEL   equ 24
+SCD_FRAME equ 40            ; + 1 push = 48, 16-aligned
+DEF_FUNC_LOCAL sym_check_debug, SCD_FRAME
+    push rbx
+    test rsi, rsi
+    jz .scd_ok
+    cmp qword [rsi + PyStrObject.ob_size], 9
+    jne .scd_ok
+    mov [rbp - SCD_COMP], rdi
+    mov [rbp - SCD_NODE], rdx
+    mov [rbp - SCD_DEL], rcx
+    lea rdi, [rsi + PyStrObject.data]
+    lea rsi, [rel sym_debug_name]
+    extern ap_strcmp
+    call ap_strcmp
+    test eax, eax
+    jnz .scd_ok
+    mov rdi, [rbp - SCD_COMP]
+    mov esi, [rbp - SCD_NODE]
+    CSTRING rdx, "cannot assign to __debug__"
+    cmp qword [rbp - SCD_DEL], 0
+    je .scd_err
+    CSTRING rdx, "cannot delete __debug__"
+.scd_err:
+    call comp_error_node
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+.scd_ok:
+    mov eax, 1
+    pop rbx
+    leave
+    ret
+END_FUNC sym_check_debug
+
+;; ============================================================================
+;; sym_visit_future_annot(rdi = Comp *c, esi = uint32_t node) -> eax = 1 ok, 0 err
+;; PEP 563: when `from __future__ import annotations` is active, annotations
+;; are stringified rather than evaluated, so they do not add symbols to any
+;; scope -- but yield, yield from, await, and named expressions inside them
+;; are still SyntaxErrors.
+;; ============================================================================
+SFA_NODE  equ 24
+SFA_KIND  equ 32
+SFA_I     equ 40
+SFA_N     equ 48
+SFA_STEP  equ 56
+SFA_FRAME equ 72            ; + 3 pushes = 96, 16-aligned
+DEF_FUNC_LOCAL sym_visit_future_annot, SFA_FRAME
+    push rbx
+    push r12
+    push r13
+    test esi, esi
+    jz .sfa_ok
+    mov rbx, rdi
+    mov r12d, esi
+    mov [rbp - SFA_NODE], r12
+
+    mov rdi, rbx
+    mov esi, r12d
+    call ast_at
+    test rax, rax
+    jz .sfa_ok
+    mov r13, rax
+    movzx eax, byte [r13 + AstNode.kind]
+    mov [rbp - SFA_KIND], rax
+
+    cmp eax, AST_YIELD
+    je .sfa_yield
+    cmp eax, AST_YIELDFROM
+    je .sfa_yield
+    cmp eax, AST_AWAIT
+    je .sfa_await
+    cmp eax, AST_NAMEDEXPR
+    je .sfa_walrus
+    cmp eax, AST_CONST
+    je .sfa_ok
+    cmp eax, AST_NAME
+    je .sfa_ok
+    cmp eax, AST_EXTRA
+    je .sfa_ok
+    cmp eax, AST_ATTRIBUTE
+    je .sfa_only_a
+    cmp eax, AST_KEYWORD
+    je .sfa_only_b
+    cmp eax, AST_ARG
+    je .sfa_bc_only
+
+    ; Walk a, b, c (re-fetching node pointer around recursive calls).
+    mov esi, [r13 + AstNode.a]
+    test esi, esi
+    jz .sfa_b
+    mov rdi, rbx
+    call sym_visit_future_annot
+    test eax, eax
+    jz .sfa_fail
+.sfa_b:
+    mov rdi, rbx
+    mov esi, r12d
+    call ast_at
+    mov esi, [rax + AstNode.b]
+    test esi, esi
+    jz .sfa_c
+    mov rdi, rbx
+    call sym_visit_future_annot
+    test eax, eax
+    jz .sfa_fail
+.sfa_c:
+    mov rdi, rbx
+    mov esi, r12d
+    call ast_at
+    mov esi, [rax + AstNode.c]
+    test esi, esi
+    jz .sfa_children
+    mov rdi, rbx
+    call sym_visit_future_annot
+    test eax, eax
+    jz .sfa_fail
+
+.sfa_children:
+    mov rdi, rbx
+    mov esi, r12d
+    call ast_at
+    mov ecx, [rax + AstNode.nchild]
+    mov [rbp - SFA_N], rcx
+    mov qword [rbp - SFA_I], 0
+    mov qword [rbp - SFA_STEP], 1
+    cmp qword [rbp - SFA_KIND], AST_COMPARE
+    jne .sfa_cloop
+    ; AST_COMPARE stores (op, node) pairs; nchild is pair count, so walk 1, 3, ...
+    shl rcx, 1
+    mov [rbp - SFA_N], rcx
+    mov qword [rbp - SFA_I], 1
+    mov qword [rbp - SFA_STEP], 2
+.sfa_cloop:
+    mov rax, [rbp - SFA_I]
+    cmp rax, [rbp - SFA_N]
+    jae .sfa_ok
+    mov rdi, rbx
+    mov esi, r12d
+    call ast_at
+    mov rdi, rbx
+    mov rsi, rax
+    mov rdx, [rbp - SFA_I]
+    call ast_child
+    mov esi, eax
+    mov rdi, rbx
+    call sym_visit_future_annot
+    test eax, eax
+    jz .sfa_fail
+    mov rax, [rbp - SFA_STEP]
+    add [rbp - SFA_I], rax
+    jmp .sfa_cloop
+
+.sfa_only_a:
+    mov esi, [r13 + AstNode.a]
+    mov rdi, rbx
+    call sym_visit_future_annot
+    jmp .sfa_ret
+.sfa_only_b:
+    mov esi, [r13 + AstNode.b]
+    mov rdi, rbx
+    call sym_visit_future_annot
+    jmp .sfa_ret
+.sfa_bc_only:
+    jmp .sfa_b
+
+.sfa_yield:
+    CSTRING rdx, "yield expression cannot be used within an annotation"
+    jmp .sfa_err
+.sfa_await:
+    CSTRING rdx, "await expression cannot be used within an annotation"
+    jmp .sfa_err
+.sfa_walrus:
+    CSTRING rdx, "named expression cannot be used within an annotation"
+.sfa_err:
+    mov rdi, rbx
+    mov esi, r12d
+    call comp_error_node
+.sfa_fail:
+    xor eax, eax
+    jmp .sfa_ret
+.sfa_ok:
+    mov eax, 1
+.sfa_ret:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC sym_visit_future_annot
+
 section .rodata
+sym_debug_name: db "__debug__", 0
 sym_dot_zero: db ".0", 0
 sym_lambda_name: db "<lambda>", 0
 

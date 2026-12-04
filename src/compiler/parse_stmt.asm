@@ -642,13 +642,41 @@ DEF_FUNC par_expr_stmt, PE2_FRAME
     call par_advance                    ; consume ':'
     mov rdi, rbx
     mov rsi, [rbp - PE2_FIRST]
+    call ast_at
+    movzx eax, byte [rax + AstNode.kind]
+    cmp eax, AST_NAME
+    je .ann_target_ok
+    cmp eax, AST_ATTRIBUTE
+    je .ann_target_ok
+    cmp eax, AST_SUBSCRIPT
+    je .ann_target_ok
+    cmp eax, AST_TUPLE
+    je .ann_bad_tuple
+    cmp eax, AST_LIST
+    je .ann_bad_list
+    jmp .ann_target_ok
+.ann_bad_tuple:
+    mov rdi, rbx
+    mov esi, [rbp - PE2_FIRST]
+    CSTRING rdx, "only single target (not tuple) can be annotated"
+    call comp_error_node
+    jmp .fail
+.ann_bad_list:
+    mov rdi, rbx
+    mov esi, [rbp - PE2_FIRST]
+    CSTRING rdx, "only single target (not list) can be annotated"
+    call comp_error_node
+    jmp .fail
+.ann_target_ok:
+    mov rdi, rbx
+    mov rsi, [rbp - PE2_FIRST]
     mov [rbp - PE2_BAD], rsi
     mov edx, CTX_STORE
     call ast_set_ctx
     test eax, eax
     jz .bad_target
     mov rdi, rbx
-    mov esi, BP_NONE
+    mov esi, BP_WALRUS
     call par_expr                       ; the annotation
     test rax, rax
     jz .fail
@@ -1549,12 +1577,13 @@ END_FUNC ps_from
 ;; relative import of a module that happens to be called that, and CPython
 ;; treats it as an ordinary one.
 ;; ============================================================================
-PNF_COMP equ 8
-PNF_NODE equ 16
-PNF_I    equ 24
-PNF_N    equ 32
-PNF_NAME equ 40             ; the feature name being checked
-PNF_FRAME equ 40            ; + 1 push = 48, 16-aligned
+PNF_COMP  equ 8
+PNF_NODE  equ 16
+PNF_I     equ 24
+PNF_N     equ 32
+PNF_NAME  equ 40            ; the feature name being checked
+PNF_ALIAS equ 48            ; the AST_ALIAS node currently being checked
+PNF_FRAME equ 56            ; + 1 push = 64, 16-aligned
 DEF_FUNC_LOCAL ps_note_future, PNF_FRAME
     push rbx
     mov rbx, rdi
@@ -1602,6 +1631,7 @@ DEF_FUNC_LOCAL ps_note_future, PNF_FRAME
     mov rdx, [rbp - PNF_I]
     mov rdi, rbx
     call ast_child
+    mov [rbp - PNF_ALIAS], rax
     mov rdi, rbx
     mov rsi, rax
     call ast_at
@@ -1667,7 +1697,7 @@ DEF_FUNC_LOCAL ps_note_future, PNF_FRAME
 
 .pnf_star:
     mov rdi, rbx
-    mov esi, [rbp - PNF_NODE]
+    mov esi, [rbp - PNF_ALIAS]
     CSTRING rdx, "future feature * is not defined"
     call comp_error_node
     pop rbx
@@ -1677,7 +1707,7 @@ DEF_FUNC_LOCAL ps_note_future, PNF_FRAME
 .pnf_braces:
     ; CPython's own wording, and it has never been anything else.
     mov rdi, rbx
-    mov esi, [rbp - PNF_NODE]
+    mov esi, [rbp - PNF_ALIAS]
     CSTRING rdx, "not a chance"
     call comp_error_node
     pop rbx
@@ -1700,7 +1730,7 @@ DEF_FUNC_LOCAL ps_note_future, PNF_FRAME
     CSTRING rsi, " is not defined"
     call pnf_append
     mov rdi, rbx
-    mov esi, [rbp - PNF_NODE]
+    mov esi, [rbp - PNF_ALIAS]
     TS_LEA rdx, ts_errbuf
     call comp_error_node
     pop rbx

@@ -1092,6 +1092,50 @@ DEF_FUNC_LOCAL cg_e_name, CE_FRAME
     mov esi, [rax + AstNode.a]
     mov rdi, rbx
     call ast_obj_at
+    ; `__debug__` is a compile-time constant (True when optimize == 0, False
+    ; otherwise), never a runtime global lookup.
+    cmp qword [rax + PyStrObject.ob_size], 9
+    jne .not_debug
+    push rax
+    push rax                            ; 16-byte aligned
+    lea rdi, [rax + PyStrObject.data]
+    CSTRING rsi, "__debug__"
+    extern ap_strcmp
+    call ap_strcmp
+    test eax, eax
+    pop rax
+    pop rdx
+    jnz .not_debug
+    extern main_sysflags
+    extern bool_true
+    extern bool_false
+    mov rax, [gs:ThreadState.comp_optimize_override]
+    test rax, rax
+    jnz .dbg_opt_ov
+    movzx eax, byte [rel main_sysflags + SF_OPTIMIZE]
+    jmp .dbg_opt_val
+.dbg_opt_ov:
+    dec rax
+.dbg_opt_val:
+    lea rsi, [rel bool_true]
+    test eax, eax
+    jz .dbg_emit_const
+    lea rsi, [rel bool_false]
+.dbg_emit_const:
+    mov rdi, r12
+    call cg_const
+    mov rdx, rax
+    mov rdi, r12
+    mov esi, OP_LOAD_CONST
+    mov ecx, [r12 + CompUnit.curline]
+    call cg_emit
+    mov eax, 1
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.not_debug:
     mov rdx, rax
     mov rdi, rbx
     mov rsi, r12

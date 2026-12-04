@@ -509,6 +509,7 @@ POP_ANN   equ 32
 POP_DEF   equ 40
 POP_NODE  equ 48
 POP_END   equ 56          ; the token cursor where the parameter itself ends
+POP_STAR  equ 64          ; packed TOK_POS of `*` in `*args: *Ts`
 POP_FRAME equ 72          ; + 3 pushes = 96, 16-aligned
 DEF_FUNC par_one_param, POP_FRAME
     push rbx
@@ -552,6 +553,10 @@ DEF_FUNC par_one_param, POP_FRAME
     cmp eax, TOK_STAR
     jne .ann_expr
     mov rdi, rbx
+    call par_peek
+    TOK_POS rax
+    mov [rbp - POP_STAR], rcx
+    mov rdi, rbx
     call par_advance
     mov r13d, 1
 .ann_expr:
@@ -566,11 +571,18 @@ DEF_FUNC par_one_param, POP_FRAME
     mov rdi, rbx
     mov esi, AST_STARRED
     xor edx, edx
-    mov rcx, [rbp - POP_LINE]
+    mov rcx, [rbp - POP_STAR]
     xor r9d, r9d
     call ast_make
     test rax, rax
     jz .fail
+    push rax
+    push rax                            ; 16-byte aligned
+    mov rdi, rbx
+    mov rsi, rax
+    call ast_end_here
+    pop rax
+    pop rax
 .ann_plain:
     mov [rbp - POP_ANN], rax
 .no_ann:
