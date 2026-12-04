@@ -426,12 +426,10 @@ DEF_FUNC interp_finalize_modules, IFM_FRAME
     mov rbx, [rax + PyModuleObject.mod_dict]
     test rbx, rbx
     jz .ifm_wipe_done
-    mov rax, [rbx + PyDictObject.dk_nentries]
-    mov [rbp - IFM_N], rax
     mov qword [rbp - IFM_I], 0
 .ifm_wipe_main:
     mov rcx, [rbp - IFM_I]
-    cmp rcx, [rbp - IFM_N]
+    cmp rcx, [rbx + PyDictObject.dk_nentries]
     jae .ifm_wipe_done
     inc qword [rbp - IFM_I]
     imul rax, rcx, DICT_ENTRY_SIZE

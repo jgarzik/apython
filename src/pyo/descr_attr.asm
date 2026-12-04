@@ -640,9 +640,13 @@ DEF_FUNC descr_func_setattr, DFS_FRAME
     V_TEST_PTR rdx, rax
     ja .dfs_bad_dict
     extern dict_type
+    mov rax, [rdx + PyObject.ob_type]
     lea rcx, [rel dict_type]
-    cmp [rdx + PyObject.ob_type], rcx
-    jne .dfs_bad_dict
+    cmp rax, rcx
+    je .dfs_dict_ok
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_DICT_SUBCLASS
+    jz .dfs_bad_dict
+.dfs_dict_ok:
     INCREF rdx
     mov rdi, [rbx + PyClassMethodObject.cm_dict]
     mov [rbx + PyClassMethodObject.cm_dict], rdx

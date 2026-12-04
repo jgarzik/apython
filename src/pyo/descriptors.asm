@@ -3048,9 +3048,7 @@ DEF_FUNC classmethod_clear, 8            ; 1 pushes, so rsp is 16-aligned
     mov rbx, rdi
     mov rdi, [rbx + PyClassMethodObject.cm_callable]
     mov qword [rbx + PyClassMethodObject.cm_callable], 0
-    ; DECREF_V: the slot is a Value, and the dealloc beside this one already
-    ; knows it.  An immediate here released a number as a pointer.
-    DECREF_V rdi, rax
+    XDECREF_V rdi, rax
     mov rdi, [rbx + PyClassMethodObject.cm_dict]
     mov qword [rbx + PyClassMethodObject.cm_dict], 0
     XDECREF_V rdi, rax
