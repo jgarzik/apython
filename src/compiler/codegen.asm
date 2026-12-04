@@ -902,6 +902,12 @@ DEF_FUNC cg_set_attr_loc, SAL_FRAME
     call ast_at
     test rax, rax
     jz .sal_fallback
+    ; CPython 3.12 narrows attribute/method spans to the attribute identifier
+    ; only when the attribute expression spans multiple lines; single-line
+    ; `o.a` / `o.m(...)` keeps the full expression span for traceback carets.
+    mov ecx, [rax + AstNode.lineno]
+    cmp ecx, [rbp - SAL_ELINE]
+    je .sal_fallback
     mov ecx, [rax + AstNode.c]
     test ecx, ecx
     jnz .sal_have_col

@@ -414,6 +414,8 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     mov eax, [r13 + PyStrObject.data]
     cmp eax, 'func'
     jne .unsupported_mode
+    cmp byte [r13 + PyStrObject.data + 4], '_'
+    jne .unsupported_mode
     mov eax, [r13 + PyStrObject.data + 5]
     cmp eax, 'type'
     jne .unsupported_mode
@@ -501,7 +503,7 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     test qword [rbp - CO_FLAGS], PYCF_ONLY_AST
     jnz .co_only_ast
     cmp qword [rbp - CO_MODE], CMODE_FUNC_TYPE
-    je .unsupported_mode
+    je .func_type_needs_ast
     xor r8d, r8d
     mov r9, [rbp - CO_FV]
     call compile_source_ex
@@ -602,6 +604,8 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     FAIL exc_TypeError_type, "compile() arg 3 must be a string", .propagate
 .unsupported_mode:
     FAIL exc_ValueError_type, "compile() mode must be 'exec', 'eval' or 'single'", .propagate
+.func_type_needs_ast:
+    FAIL exc_ValueError_type, "compile() mode 'func_type' requires flag PyCF_ONLY_AST", .propagate
 .bad_optimize:
     FAIL exc_ValueError_type, "compile(): invalid optimize value", .propagate
 .bad_flags:
