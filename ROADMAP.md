@@ -12,19 +12,19 @@ is the record of completed work.  `DIVERGENCES.md` records where the tree
 answers differently from CPython and why; nothing in it is a ruling, and the
 entries that cost tests are scheduled here like any other gap.
 
-Every number below was measured on 2026-12-03 against a CPython 3.12.9 built
-from `~/tmp/repo/cpython`: conformance at `53601f02`, benchmarks at
-`e0c997fb`.  They are a snapshot for ranking, not a
+Every number below was measured against a CPython 3.12.9 built from
+`~/tmp/repo/cpython`: conformance on 2026-12-04 at `06233d29`, benchmarks on
+2026-12-03 at `e0c997fb`.  They are a snapshot for ranking, not a
 ledger: re-measure at each phase gate.
 
 ## Where we are
 
 The latest matched CPython 3.12.9 run (`make conformance`) reports
-**40,385 of 42,283** passing test IDs in mission scope (**95.51%**; files
-29,362/30,998 = 94.72%, packages 11,023/11,285 = 97.68%) and **40,481 of 43,390**
-against the full measured denominator (**93.30%**; files 29,458/31,325, packages
-11,023/12,065), with **zero crashes, hangs, or timeouts** across all suites
-(but see the intermittent `test_concurrent_futures` hang under Open defects).
+**40,428 of 42,280** passing test IDs in mission scope (**95.62%**; files
+29,396/30,995 = 94.84%, packages 11,032/11,285 = 97.76%) and **40,524 of 43,387**
+against the full measured denominator (**93.40%**; files 29,492/31,322, packages
+11,032/12,065), with **zero crashes** across all suites
+(but see the intermittent loaded-sweep fork hangs under Open defects).
 
 The unit, CPython, source, curated CPython-source and stdlib gates pass
 (`make check`, `make check-cpython`, `make check-source`,
@@ -71,7 +71,7 @@ behavioural definitions guarded by `cpython_only` into the matched run.
 Measured, by running those tests with the implementation name patched to
 `cpython`: un-skipping `test_call` exposes a segfault in `test_super_deep`
 (deep recursion overruns the C stack).  Mission conformance has crossed the
-95% target (**95.51%**); the next target is 96.2%.
+95% target (**95.62%**); the next target is 96.2%.
 
 ## The sequence
 
@@ -136,8 +136,6 @@ on what is missing, so none of this shows in the headline.
 
 ### Phase 7 -- Language semantics and diagnostics
 
-- **Finalisation warnings.** No `ResourceWarning` for an unclosed file or
-  socket (`test_io` 77, `test_fileio` 9, `test_socket` 22, `test_logging`).
 - **Errors the compiler does not raise.** `test_named_expressions` (15),
   `test_exceptions` (35), `test_syntax` (17), `test_grammar` (13),
   `test_scope`, `test_global`, `test_string_literals` (7), `test_eof`,
@@ -148,8 +146,8 @@ on what is missing, so none of this shows in the headline.
   `__getitem__` consulted; exceptions and `__notes__`; `RecursionError` in
   `isinstance` chains; remaining gaps in `test_descr` (46), `test_builtin`
   (31), `test_class`, `test_super` (10), `test_property`, `test_weakref` (17),
-  `test_gc` (22), `test_finalization`.
-- **Tracebacks.** `test_traceback` 25 remaining in mission scope.
+  `test_gc` (14).
+- **Tracebacks.** `test_traceback` 24 remaining in mission scope.
 - **Buffer protocol.** No shaped / multi-dimensional `cast` (`ndim > 1`,
   `shape`/`strides`, nested `tolist()`, tuple indexing); remaining gaps in
   `test_buffer` (84), `test_array` (39), `test_picklebuffer`, and out-of-band
@@ -157,17 +155,17 @@ on what is missing, so none of this shows in the headline.
 
 ### Phase 8 -- The long tail
 
-Everything left is a module a handful of tests short.  210 suites have a
-mission gap; 159 of them are within ten tests and sum to 588.  The larger ones:
+Everything left is a module a handful of tests short.  205 suites have a
+mission gap; 155 of them are within ten tests and sum to 568.  The larger ones:
 
-`test_decimal` 34, `test_pickle` 30, `test_datetime` 30, `test_re` 28,
-`test_time` 25, `test_os` 24, `test_codecs` 21, `test_code` 19,
-`test_unicode` 18, `test_threading` 18, `test_coroutines` 18,
-`test_asyncgen` 17, `test_memoryio` 15, `test_math` 13 (`gamma`, `lgamma`,
-n-ary `hypot` round differently), `test_long` 13, `test_itertools` 12,
-`test_posix` 11, `test_codeccallbacks` 11.
+`test_io` 55, `test_decimal` 34, `test_pickle` 30, `test_datetime` 30,
+`test_re` 28, `test_time` 25, `test_os` 24, `test_codecs` 21,
+`test_socket` 21, `test_code` 19, `test_unicode` 18, `test_threading` 16,
+`test_coroutines` 18, `test_asyncgen` 17, `test_memoryio` 15, `test_math` 13
+(`gamma`, `lgamma`, n-ary `hypot` round differently), `test_long` 13,
+`test_itertools` 12, `test_posix` 11, `test_codeccallbacks` 11.
 
-And in the packages: `test_importlib` 30, `test_import` 25, `test_warnings` 20,
+And in the packages: `test_importlib` 30, `test_import` 25, `test_warnings` 19,
 `test_ctypes` 15, `test_module` 13, `test_dataclasses` 12, `test_unittest` 9.
 
 Work these by clustering failure messages across modules rather than module
@@ -195,18 +193,9 @@ rows are owed.  Ratios are apython speed over CPython's.
 
 ## Open defects
 
-- **Uncollectable cycle through a traceback's frames.** Since tracebacks hold
-  real frame objects, an asyncio Task whose exception is never retrieved is
-  not freed, and `gc.collect()` does not free it either: the cycle runs
-  task -> exception -> traceback -> frame `f_back` chain -> the `f_locals`
-  snapshot of `lib/_contextvars.py`'s `Context.run` (`callable`, the bound
-  `__step`) -> task.  The "exception was never retrieved" handler never runs,
-  and the `*_refcycles` tests find the exception still referenced
-  (six or seven `test_asyncio` tests).  Simple cycles of the same shape are collected, so one
-  link is not traversed or is counted twice; not yet found.
-- **`test_concurrent_futures`** hangs intermittently in
-  `test_deadlock.ProcessPoolForkExecutorDeadlockTest` under a loaded sweep.
-  PR #69's binary hangs there too, more often.
+- **`test_concurrent_futures`** (and occasionally `test_multiprocessing_fork`)
+  hangs intermittently under a heavily loaded parallel sweep (`--jobs 12`);
+  both complete cleanly when run isolated (`241/246` and `347/350`).
 
 - **`cmath`** fails two of CPython's `test_specific_values` checks (a signed
   zero and a nan); it is libm's, not CPython's own.

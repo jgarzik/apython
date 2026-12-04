@@ -180,6 +180,24 @@ def warn(message, category=None, stacklevel=1, source=None, *,
                   source=source)
 
 
+_io_prefix_cache = None
+
+
+def _warn_resource(message, source):
+    """Emit ResourceWarning for native _io finalization, skipping lib/_io.py."""
+    global _io_prefix_cache
+    if _io_prefix_cache is None:
+        import sys
+        io_mod = sys.modules.get("_io")
+        io_file = getattr(io_mod, "__file__", None) if io_mod is not None else None
+        if isinstance(io_file, str):
+            _io_prefix_cache = (io_file,)
+        elif isinstance(__file__, str) and __file__.endswith("_warnings.py"):
+            _io_prefix_cache = (__file__[:-len("_warnings.py")] + "_io.py",)
+    return warn(message, ResourceWarning, stacklevel=2, source=source,
+                skip_file_prefixes=_io_prefix_cache or ())
+
+
 def _already_warned(registry, key, should_set=False):
     """-> True when this warning has been shown under the CURRENT filters.
 
@@ -262,8 +280,14 @@ def warn_explicit(message, category, filename, lineno, module=None,
                                % (action,))
     if rc:
         return
-    line = _source_line(filename, lineno)
     mod = sys.modules.get("warnings")
+    showmsg = getattr(mod, "_showwarnmsg", None) if mod is not None else None
+    wmsg_cls = getattr(mod, "WarningMessage", None) if mod is not None else None
+    if showmsg is not None and wmsg_cls is not None:
+        showmsg(wmsg_cls(message, category, filename, lineno, None, None,
+                         source))
+        return
+    line = _source_line(filename, lineno)
     show = getattr(mod, "showwarning", None) if mod is not None else None
     if show is not None:
         try:

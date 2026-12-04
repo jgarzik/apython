@@ -128,6 +128,10 @@ class Context:
         finally:
             store[_KEY] = saved
             self._entered = False
+            # Break reference cycles when an exception unwinds through this
+            # Python frame: CPython's Context.run is C and leaves no frame
+            # locals on the traceback's f_back chain.
+            self = callable = args = kwargs = store = saved = None
 
     def copy(self):
         new = Context()

@@ -1822,6 +1822,8 @@ struc PyFrameObject
                           ;       what "changes" is measured against, and both
                           ;       reset at frame entry and at generator resume
     .ft_prev:     resq 1  ; +120: the offset last executed, in code units
+    .f_fast:      resq 1  ; +128: detached localsplus Value[] array, or 0
+    .f_nfast:     resq 1  ; +136: entry count of f_fast
 endstruc
 
 ;; ============================================================================

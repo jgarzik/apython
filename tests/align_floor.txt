@@ -233,7 +233,6 @@ namespace_repr
 namespace_set
 obj_declared_class
 obj_repr_named_at
-object_type_call
 op_binary_op
 op_build_string
 op_call_intrinsic_2

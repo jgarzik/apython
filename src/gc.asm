@@ -41,6 +41,12 @@ extern obj_get_refcount
 extern obj_call_finalizer
 extern sys_write
 extern list_append
+extern dict_new
+extern dict_set_str
+extern str_from_cstr_heap
+extern val_from_i64
+extern obj_call_n
+extern traceback_print_unraisable
 extern exc_fetch
 extern async_gen_type
 extern gen_type
@@ -119,6 +125,8 @@ global gc_debug
 gc_debug:       dq 0
 global gc_garbage_list
 gc_garbage_list: dq 0
+global gc_callbacks_list
+gc_callbacks_list: dq 0
 ; Three counters per generation -- collections, collected, uncollectable --
 ; which is what gc.get_stats() answers with.
 global gc_stat_counters
@@ -594,6 +602,99 @@ DEF_FUNC_BARE gc_untrack
 END_FUNC gc_untrack
 
 ;; ============================================================================
+;; gc_mark_finalized(rdi = obj) -> eax (0 = newly marked, 1 = already finalized)
+;;
+;; Test and set GC_PREV_MASK_FINALIZED in PyGC_Head.gc_prev.  When threaded and
+;; the object is currently linked into a GC shard (gc_next != 0), acquires that
+;; shard's GCS_LOCK (re-verifying the shard tag against concurrent STW moves)
+;; so the read-modify-write on gc_prev cannot race with a peer thread unlinking
+;; our predecessor in gc_list_remove.
+;; ============================================================================
+global gc_mark_finalized
+DEF_FUNC_BARE gc_mark_finalized
+    lea rdi, [rdi - GC_HEAD_SIZE]
+    cmp byte [rel rt_threaded], 0
+    jne .gmf_threaded
+
+    test qword [rdi + PyGC_Head.gc_prev], GC_PREV_MASK_FINALIZED
+    jnz .gmf_fast_already
+    or qword [rdi + PyGC_Head.gc_prev], GC_PREV_MASK_FINALIZED
+    xor eax, eax
+    ret
+.gmf_fast_already:
+    mov eax, 1
+    ret
+
+.gmf_threaded:
+    push rbp
+    mov rbp, rsp
+    sub rsp, 8                          ; + 3 pushes = 32, 16-aligned
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+
+.gmf_retry:
+    mov rax, [rbx + PyGC_Head.gc_next]
+    test rax, rax
+    jz .gmf_untracked
+
+    mov r13d, eax
+    and r13d, GC_SHARD_MASK
+    mov eax, r13d
+    shl eax, 6
+    lea r12, [rel gc_shards]
+    add r12, rax
+
+    lea rdi, [r12 + GCS_LOCK]
+    call rt_mutex_lock
+
+    ; Re-verify node is still tracked in this same shard
+    mov rax, [rbx + PyGC_Head.gc_next]
+    test rax, rax
+    jz .gmf_unlock_untracked
+    mov ecx, eax
+    and ecx, GC_SHARD_MASK
+    cmp ecx, r13d
+    jne .gmf_unlock_retry
+
+    mov r13d, 1
+    test qword [rbx + PyGC_Head.gc_prev], GC_PREV_MASK_FINALIZED
+    jnz .gmf_unlock_done
+    or qword [rbx + PyGC_Head.gc_prev], GC_PREV_MASK_FINALIZED
+    xor r13d, r13d
+
+.gmf_unlock_done:
+    lea rdi, [r12 + GCS_LOCK]
+    call rt_mutex_unlock
+    mov eax, r13d
+    jmp .gmf_done
+
+.gmf_unlock_retry:
+    lea rdi, [r12 + GCS_LOCK]
+    call rt_mutex_unlock
+    jmp .gmf_retry
+
+.gmf_unlock_untracked:
+    lea rdi, [r12 + GCS_LOCK]
+    call rt_mutex_unlock
+
+.gmf_untracked:
+    mov eax, 1
+    test qword [rbx + PyGC_Head.gc_prev], GC_PREV_MASK_FINALIZED
+    jnz .gmf_done
+    or qword [rbx + PyGC_Head.gc_prev], GC_PREV_MASK_FINALIZED
+    xor eax, eax
+
+.gmf_done:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC gc_mark_finalized
+
+;; ============================================================================
 ;; gc_dealloc(rdi=obj) -> nothing
 ;; Untrack and free a potentially GC-tracked object.
 ;; ============================================================================
@@ -1065,6 +1166,14 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     lea rdi, [rel gcd_s_dots]
     call gcd_puts
 .no_stats_start:
+    cmp qword [rel gc_callbacks_list], 0
+    je .no_cb_start
+    lea rdi, [rel gc_cb_start]
+    mov esi, [rbp - GCG_GEN]
+    xor edx, edx
+    xor ecx, ecx
+    call gc_invoke_callbacks
+.no_cb_start:
 
     ;; ========================================================================
     ;; STW PHASE A: exact reachability, promote survivors, snapshot unreachable
@@ -1435,7 +1544,10 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     je .fin_loop
 
 .fin_call:
-    or qword [rbx - GC_HEAD_SIZE + PyGC_Head.gc_prev], GC_PREV_MASK_FINALIZED
+    mov rdi, rbx
+    call gc_mark_finalized
+    test eax, eax
+    jnz .fin_loop
     mov qword [rbp - GCG_RANFIN], 1
     mov rdi, rbx
     call obj_call_finalizer
@@ -1477,7 +1589,10 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     cmp qword [rdx + PyFrame.instr_ptr], 0
     je .fin_gen_loop
 .fin_call_gen:
-    or qword [rbx - GC_HEAD_SIZE + PyGC_Head.gc_prev], GC_PREV_MASK_FINALIZED
+    mov rdi, rbx
+    call gc_mark_finalized
+    test eax, eax
+    jnz .fin_gen_loop
     mov qword [rbp - GCG_RANFIN], 1
     mov rdi, rbx
     call gen_gc_finalize
@@ -1843,6 +1958,17 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     inc qword [rdx + rcx]
     add [rdx + rcx + 8], rax
 
+    cmp qword [rel gc_callbacks_list], 0
+    je .no_cb_stop
+    lea rdi, [rel gc_cb_stop]
+    mov esi, [rbp - GCG_GEN]
+    mov rdx, [rbp - GCG_FOUND]
+    ; PEP 442 has no legacy tp_del uncollectables (matching gc_stat_counters
+    ; and CPython 3.12, which also reports uncollectable=0 under DEBUG_SAVEALL).
+    xor ecx, ecx
+    call gc_invoke_callbacks
+.no_cb_stop:
+
     lea rcx, [rel gc_shards]
     xor edx, edx
 .gc_zero_cnts:
@@ -1858,8 +1984,10 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     mov eax, [rbp - GCG_GEN]
     test eax, eax
     jz .check_gen1
+    mov qword [rel gc_gen1_collections], 0
     cmp eax, 1
     je .inc_gen2_colls
+    mov qword [rel gc_gen2_collections], 0
     jmp .collect_done
 
 .check_gen1:
@@ -1907,6 +2035,192 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     CSTRING rdi, "out of memory in gc_collect_gen"
     call fatal_error
 END_FUNC gc_collect_gen
+
+;; ============================================================================
+;; gc_invoke_callbacks(rdi = phase cstr, esi = generation, rdx = collected,
+;;                     rcx = uncollectable) -> void
+;;
+;; Invoke every callable currently registered in gc.callbacks with
+;; (phase, {"generation": gen, "collected": n, "uncollectable": u}).
+;; Saves/restores any outer pending exception and kw_names_pending; errors
+;; raised by callbacks are written via traceback_print_unraisable.
+;; ============================================================================
+GIC_PHASE_S equ 8
+GIC_GEN     equ 16
+GIC_COLL    equ 24
+GIC_UNCOLL  equ 32
+GIC_EXC     equ 40
+GIC_KW      equ 48
+GIC_ARGS    equ 64          ; 2 Values: phase str, info dict
+GIC_I       equ 72
+GIC_CB      equ 80
+GIC_FRAME   equ 80          ; + 2 pushes = 96, 16-aligned
+DEF_FUNC_LOCAL gc_invoke_callbacks, GIC_FRAME
+    push rbx
+    push r12
+
+    mov rbx, [rel gc_callbacks_list]
+    test rbx, rbx
+    jz .gic_ret
+    cmp qword [rbx + PyListObject.ob_size], 0
+    jle .gic_ret
+
+    mov [rbp - GIC_PHASE_S], rdi
+    movsxd rax, esi
+    mov [rbp - GIC_GEN], rax
+    mov [rbp - GIC_COLL], rdx
+    mov [rbp - GIC_UNCOLL], rcx
+
+    ; Protect any in-flight exception and pending kwarg names.
+    mov rax, [gs:ThreadState.current_exception]
+    mov [rbp - GIC_EXC], rax
+    mov qword [gs:ThreadState.current_exception], 0
+    mov rax, [gs:ThreadState.kw_names_pending]
+    mov [rbp - GIC_KW], rax
+    mov qword [gs:ThreadState.kw_names_pending], 0
+
+    ; Build phase str and info dict.
+    mov rdi, [rbp - GIC_PHASE_S]
+    call str_from_cstr_heap
+    test rax, rax
+    jz .gic_restore
+    mov [rbp - GIC_ARGS], rax
+
+    call dict_new
+    test rax, rax
+    jz .gic_drop_phase
+    mov [rbp - GIC_ARGS + 8], rax
+    mov r12, rax
+
+    ; info["generation"] = gen
+    mov rdi, [rbp - GIC_GEN]
+    call val_from_i64
+    push rax
+    sub rsp, 8
+    lea rdi, [rel gc_cb_k_gen]
+    call str_from_cstr_heap
+    mov rdx, [rsp + 8]
+    mov rdi, r12
+    mov rsi, rax
+    push rax
+    sub rsp, 8
+    call dict_set_str
+    add rsp, 8
+    pop rdi
+    call obj_decref
+    add rsp, 8
+    pop rax
+    DECREF_V rax, rcx
+
+    ; info["collected"] = collected
+    mov rdi, [rbp - GIC_COLL]
+    call val_from_i64
+    push rax
+    sub rsp, 8
+    lea rdi, [rel gc_cb_k_coll]
+    call str_from_cstr_heap
+    mov rdx, [rsp + 8]
+    mov rdi, r12
+    mov rsi, rax
+    push rax
+    sub rsp, 8
+    call dict_set_str
+    add rsp, 8
+    pop rdi
+    call obj_decref
+    add rsp, 8
+    pop rax
+    DECREF_V rax, rcx
+
+    ; info["uncollectable"] = uncollectable
+    mov rdi, [rbp - GIC_UNCOLL]
+    call val_from_i64
+    push rax
+    sub rsp, 8
+    lea rdi, [rel gc_cb_k_uncoll]
+    call str_from_cstr_heap
+    mov rdx, [rsp + 8]
+    mov rdi, r12
+    mov rsi, rax
+    push rax
+    sub rsp, 8
+    call dict_set_str
+    add rsp, 8
+    pop rdi
+    call obj_decref
+    add rsp, 8
+    pop rax
+    DECREF_V rax, rcx
+
+    mov qword [rbp - GIC_I], 0
+.gic_loop:
+    mov rbx, [rel gc_callbacks_list]
+    test rbx, rbx
+    jz .gic_drop_info
+    OBJ_LOCK rbx
+    mov rax, [rbp - GIC_I]
+    cmp rax, [rbx + PyListObject.ob_size]
+    jge .gic_unlock_drop
+    mov rcx, [rbx + PyListObject.ob_item]
+    test rcx, rcx
+    jz .gic_unlock_drop
+    mov rdi, [rcx + rax * 8]
+    mov [rbp - GIC_CB], rdi
+    INCREF_V rdi, rdx
+    OBJ_UNLOCK rbx
+    lea rsi, [rbp - GIC_ARGS]
+    mov edx, 2
+    call obj_call_n             ; err: 0 reported via traceback_print_unraisable
+    test rax, rax
+    jz .gic_cb_err
+    DECREF_V rax, rcx
+    jmp .gic_cb_next
+.gic_unlock_drop:
+    OBJ_UNLOCK rbx
+    jmp .gic_drop_info
+.gic_cb_err:
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .gic_cb_next
+    mov qword [gs:ThreadState.current_exception], 0
+    push rdi
+    sub rsp, 8
+    mov rsi, [rbp - GIC_CB]
+    call traceback_print_unraisable
+    add rsp, 8
+    pop rdi
+    call obj_decref
+.gic_cb_next:
+    mov rax, [rbp - GIC_CB]
+    DECREF_V rax, rcx
+    inc qword [rbp - GIC_I]
+    jmp .gic_loop
+
+.gic_drop_info:
+    mov rdi, [rbp - GIC_ARGS + 8]
+    call obj_decref
+.gic_drop_phase:
+    mov rdi, [rbp - GIC_ARGS]
+    call obj_decref
+.gic_restore:
+    mov rax, [rbp - GIC_KW]
+    mov [gs:ThreadState.kw_names_pending], rax
+    mov rax, [rbp - GIC_EXC]
+    mov [gs:ThreadState.current_exception], rax
+.gic_ret:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC gc_invoke_callbacks
+
+section .rodata
+gc_cb_start:    db "start", 0
+gc_cb_stop:     db "stop", 0
+gc_cb_k_gen:    db "generation", 0
+gc_cb_k_coll:   db "collected", 0
+gc_cb_k_uncoll: db "uncollectable", 0
+section .text
 
 ;; ============================================================================
 ;; gc_visit_decref(rdi=obj) -> nothing

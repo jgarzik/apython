@@ -2159,10 +2159,12 @@ END_FUNC builtin_complex
 section .data
 align 8
 dw_warn_impl: dq 0
+dw_resource_warn_impl: dq 0
 
 section .rodata
 dw_mod_name:  db "_warnings", 0
 dw_attr_name: db "warn", 0
+dw_res_attr_name: db "_warn_resource", 0
 
 section .text
 ;; ============================================================================
@@ -2186,6 +2188,98 @@ extern import_module
 extern obj_call_n
 extern exc_DeprecationWarning_type
 extern exc_RuntimeWarning_type
+extern exc_ResourceWarning_type
+
+;; dw_ensure_warn() -> rax = _warnings.warn callable (borrowed) or 0 on error
+DWE_KW    equ 8
+DWE_TMP   equ 16
+DWE_MOD   equ 24
+DWE_FN    equ 32
+DWE_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL dw_ensure_warn, DWE_FRAME
+    mov rax, [rel dw_warn_impl]
+    test rax, rax
+    jnz .dwe_ok
+
+    ; Park pending keyword names before running _warnings's module body.
+    mov rax, [gs:ThreadState.kw_names_pending]
+    mov [rbp - DWE_KW], rax
+    mov qword [gs:ThreadState.kw_names_pending], 0
+
+    lea rdi, [rel dw_mod_name]
+    call str_from_cstr_heap
+    mov [rbp - DWE_TMP], rax
+    mov rdi, rax
+    xor esi, esi
+    xor edx, edx
+    call import_module          ; err: tested below once name is released
+    mov [rbp - DWE_MOD], rax
+    mov rdi, [rbp - DWE_TMP]
+    call obj_decref
+    cmp qword [rbp - DWE_MOD], 0
+    je .dwe_fail
+
+    lea rdi, [rel dw_attr_name]
+    call str_from_cstr_heap
+    mov [rbp - DWE_TMP], rax
+    mov rdi, [rbp - DWE_MOD]
+    mov rdi, [rdi + PyModuleObject.mod_dict]
+    mov rsi, rax
+    call dict_get               ; err: 0 goes to .dwe_fail
+    mov [rbp - DWE_FN], rax
+    mov rdi, [rbp - DWE_TMP]
+    call obj_decref
+    mov rax, [rbp - DWE_FN]
+    test rax, rax
+    jz .dwe_fail
+    mov [rel dw_warn_impl], rax ; cache owns ref from dict_get
+
+    ; Also cache _warnings._warn_resource (skips lib/_io.py frames for
+    ; buffered/text ResourceWarnings) while we have _warnings's dict.
+    lea rdi, [rel dw_res_attr_name]
+    call str_from_cstr_heap
+    test rax, rax
+    jz .dwe_done_cache
+    mov [rbp - DWE_TMP], rax
+    mov rdi, [rbp - DWE_MOD]
+    mov rdi, [rdi + PyModuleObject.mod_dict]
+    mov rsi, rax
+    call dict_get               ; err: cleared below if absent
+    mov [rbp - DWE_FN], rax
+    mov rdi, [rbp - DWE_TMP]
+    call obj_decref
+    mov rax, [rbp - DWE_FN]
+    test rax, rax
+    jz .dwe_clear_res_err
+    mov [rel dw_resource_warn_impl], rax
+    jmp .dwe_done_cache
+.dwe_clear_res_err:
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .dwe_done_cache
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+.dwe_done_cache:
+    mov rax, [rel dw_warn_impl]
+
+    mov rcx, [rbp - DWE_KW]
+    mov [gs:ThreadState.kw_names_pending], rcx
+.dwe_ok:
+    leave
+    ret
+.dwe_fail:
+    mov rcx, [rbp - DWE_KW]
+    mov [gs:ThreadState.kw_names_pending], rcx
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .dwe_fail_ret
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+.dwe_fail_ret:
+    xor eax, eax
+    leave
+    ret
+END_FUNC dw_ensure_warn
 
 DW_ARGS  equ 24             ; two Values: the message and the category
 DW_MSG   equ 32
@@ -2193,6 +2287,7 @@ DW_KW    equ 40             ; the parked kw_names_pending
 DW_TMP   equ 48             ; whatever is being held across a call
 DW_CAT   equ 56             ; warning category type*
 DW_FRAME equ 56             ; + 1 push = 64, 16-aligned
+;; deprecation_warn(rdi = message C string) -> eax = 1 ok, 0 raised
 global deprecation_warn
 DEF_FUNC_BARE deprecation_warn
     lea rsi, [rel exc_DeprecationWarning_type]
@@ -2206,55 +2301,82 @@ DEF_FUNC_BARE runtime_warn
     jmp warn_with_category
 END_FUNC runtime_warn
 
+;; resource_warn_source(rdi = message PyStrObject*, rsi = source PyObject*)
+;;   -> eax = 1 ok, 0 raised (exception left pending)
+;; Emit ResourceWarning(message, source=source) via _warnings._warn_resource
+;; so internal lib/_io.py frames are skipped and warnings point to user code.
+RWS_ARGS  equ 32            ; up to 4 Values
+RWS_KW    equ 40            ; parked kw_names_pending
+RWS_MSG   equ 48
+RWS_SRC   equ 56
+RWS_FRAME equ 64            ; + 0 pushes = 64, 16-aligned
+global resource_warn_source
+DEF_FUNC resource_warn_source, RWS_FRAME
+    mov [rbp - RWS_MSG], rdi
+    mov [rbp - RWS_SRC], rsi
+
+    call dw_ensure_warn
+    test rax, rax
+    jz .rws_no_module
+
+    mov rcx, [gs:ThreadState.kw_names_pending]
+    mov [rbp - RWS_KW], rcx
+    mov qword [gs:ThreadState.kw_names_pending], 0
+
+    mov rdi, [rel dw_resource_warn_impl]
+    test rdi, rdi
+    jz .rws_fallback
+    mov rcx, [rbp - RWS_MSG]
+    mov [rbp - RWS_ARGS], rcx
+    mov rcx, [rbp - RWS_SRC]
+    mov [rbp - RWS_ARGS + 8], rcx
+    lea rsi, [rbp - RWS_ARGS]
+    mov edx, 2
+    call obj_call_n             ; err: tested below after restoring kw_names_pending
+    jmp .rws_after_call
+
+.rws_fallback:
+    mov rcx, [rbp - RWS_MSG]
+    mov [rbp - RWS_ARGS], rcx
+    lea rcx, [rel exc_ResourceWarning_type]
+    mov [rbp - RWS_ARGS + 8], rcx
+    mov rcx, V_INT(1)
+    mov [rbp - RWS_ARGS + 16], rcx
+    mov rcx, [rbp - RWS_SRC]
+    mov [rbp - RWS_ARGS + 24], rcx
+
+    mov rdi, rax
+    lea rsi, [rbp - RWS_ARGS]
+    mov edx, 4
+    call obj_call_n             ; err: tested below after restoring kw_names_pending
+
+.rws_after_call:
+    mov rcx, [rbp - RWS_KW]
+    mov [gs:ThreadState.kw_names_pending], rcx
+
+    test rax, rax
+    jz .rws_raised
+    XDECREF_V rax, rcx
+.rws_no_module:
+    mov eax, 1
+    leave
+    ret
+.rws_raised:
+    xor eax, eax
+    leave
+    ret
+END_FUNC resource_warn_source
+
 ;; warn_with_category(rdi = message C string, rsi = warning type*) -> eax = 1 ok, 0 raised
 DEF_FUNC_LOCAL warn_with_category, DW_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - DW_CAT], rsi
 
-    cmp qword [rel dw_warn_impl], 0
-    jne .dw_have
-
-    ; The pending keyword names belong to whatever call is in flight, not to
-    ; the import that is about to run a module body.  A frame slot, not a
-    ; push: everything below makes calls, and a lone push would put every one
-    ; of them eight bytes out of alignment.
-    mov rax, [gs:ThreadState.kw_names_pending]
-    mov [rbp - DW_KW], rax
-    mov qword [gs:ThreadState.kw_names_pending], 0
-
-    lea rdi, [rel dw_mod_name]
-    call str_from_cstr_heap
-    mov [rbp - DW_TMP], rax
-    mov rdi, rax
-    xor esi, esi
-    xor edx, edx
-    call import_module          ; err: its 0 is tested below, once the name is released
-    mov [rbp - DW_ARGS], rax        ; the module, across the release
-    mov rdi, [rbp - DW_TMP]
-    call obj_decref
-    cmp qword [rbp - DW_ARGS], 0
-    je .dw_no_module
-
-    lea rdi, [rel dw_attr_name]
-    call str_from_cstr_heap
-    mov [rbp - DW_TMP], rax
-    mov rdi, [rbp - DW_ARGS]
-    mov rdi, [rdi + PyModuleObject.mod_dict]
-    mov rsi, rax
-    call dict_get               ; err: a 0 goes to .dw_no_module, which clears what is pending
-    mov [rbp - DW_MSG], rax         ; the function, across the release
-    mov rdi, [rbp - DW_TMP]
-    call obj_decref
-    mov rax, [rbp - DW_MSG]
+    call dw_ensure_warn
     test rax, rax
     jz .dw_no_module
-    mov [rel dw_warn_impl], rax     ; cache owns ref from dict_get
 
-    mov rax, [rbp - DW_KW]
-    mov [gs:ThreadState.kw_names_pending], rax
-
-.dw_have:
     mov rdi, rbx
     call str_from_cstr_heap
     mov [rbp - DW_MSG], rax
@@ -2262,11 +2384,18 @@ DEF_FUNC_LOCAL warn_with_category, DW_FRAME
     mov rax, [rbp - DW_CAT]
     mov [rbp - DW_ARGS + 8], rax
 
+    mov rcx, [gs:ThreadState.kw_names_pending]
+    mov [rbp - DW_KW], rcx
+    mov qword [gs:ThreadState.kw_names_pending], 0
+
     mov rdi, [rel dw_warn_impl]
     lea rsi, [rbp - DW_ARGS]
     mov edx, 2
     call obj_call_n             ; err: .dw_raised, below
     mov [rbp - DW_TMP], rax
+
+    mov rcx, [rbp - DW_KW]
+    mov [gs:ThreadState.kw_names_pending], rcx
 
     mov rdi, [rbp - DW_MSG]
     call obj_decref
@@ -2280,24 +2409,12 @@ DEF_FUNC_LOCAL warn_with_category, DW_FRAME
     ret
 
 .dw_raised:
-    ; warn() raised -- a filter set to "error" does exactly that -- and the
-    ; exception is the caller's to propagate.
     xor eax, eax
     pop rbx
     leave
     ret
 
 .dw_no_module:
-    ; No _warnings, or no warn in it: say nothing rather than fail.  An
-    ; import that raised has to be cleared, or the next opcode would find it.
-    mov rax, [rbp - DW_KW]
-    mov [gs:ThreadState.kw_names_pending], rax
-    mov rdi, [gs:ThreadState.current_exception]
-    test rdi, rdi
-    jz .dw_no_module_done
-    mov qword [gs:ThreadState.current_exception], 0
-    call obj_decref
-.dw_no_module_done:
     mov eax, 1
     pop rbx
     leave
