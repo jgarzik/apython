@@ -38,6 +38,8 @@ extern cg_loop_pop
 extern cg_loop_push
 extern cg_loop_top
 extern cg_expr
+extern cg_jump_if
+extern cg_set_attr_loc
 extern cg_set_loc
 extern cg_label_bind
 extern cg_label_new
@@ -156,19 +158,27 @@ END_FUNC cg_stmt
 ;; cg_body(Comp *c, CompUnit *u, uint32_t node) -> rax = 1 ok, 0 error
 ;; Emit every statement in a node's child list.
 ;; ============================================================================
-DEF_FUNC cg_body, CST_FRAME
+;; cg_body(Comp *c, CompUnit *u, uint32_t node) -> eax = 1 ok, 0 error
+DEF_FUNC_BARE cg_body
+    xor ecx, ecx
+    jmp cg_body_from
+END_FUNC cg_body
+
+;; cg_body_from(Comp *c, CompUnit *u, uint32_t node, uint64_t start) -> eax = 1 ok, 0 error
+global cg_body_from
+DEF_FUNC cg_body_from, CST_FRAME
     push rbx
     push r12
     push r13
     mov rbx, rdi
     mov r12, rsi
     mov r13, rdx
+    mov [rbp - CST_I], rcx
     mov rdi, rbx
     mov rsi, r13
     call ast_at
     mov ecx, [rax + AstNode.nchild]
     mov [rbp - CST_N], rcx
-    mov qword [rbp - CST_I], 0
 .loop:
     mov rax, [rbp - CST_I]
     cmp rax, [rbp - CST_N]
@@ -196,7 +206,7 @@ DEF_FUNC cg_body, CST_FRAME
     pop rbx
     leave
     ret
-END_FUNC cg_body
+END_FUNC cg_body_from
 
 ;; ============================================================================
 ;; cg_store(Comp *c, CompUnit *u, uint32_t target) -> rax = 1 ok, 0 error
@@ -284,12 +294,12 @@ DEF_FUNC cg_store, CSV_FRAME
     mov rdi, rbx
     mov rsi, r12
     mov rdx, r13
-    call cg_set_loc
+    call cg_set_attr_loc
     pop rdx
     pop rdx
     mov rdi, r12
     mov esi, OP_STORE_ATTR
-    mov rcx, [rbp - CSV_LINE]
+    mov ecx, [r12 + CompUnit.curline]
     call cg_emit
     jmp .ok
 
@@ -452,14 +462,21 @@ DEF_FUNC_LOCAL cg_s_expr, CST_FRAME
     mov rdi, rbx
     mov rsi, r13
     call ast_at
-    mov ecx, [rax + AstNode.lineno]
-    mov [rbp - CST_LINE], rcx
     mov edx, [rax + AstNode.a]
+    push rdx
+    push rdx                            ; 16-byte aligned
     mov rdi, rbx
     mov rsi, r12
     call cg_expr
+    pop rdx
+    pop rdx
     test eax, eax
     jz .fail
+    mov rdi, rbx
+    mov rsi, r12
+    call cg_set_loc
+    mov ecx, [r12 + CompUnit.curline]
+    mov [rbp - CST_LINE], rcx
 
     ; In "single" mode a bare expression at MODULE level is displayed rather
     ; than discarded -- that is what makes a REPL echo, and what doctest reads
@@ -1036,10 +1053,14 @@ DEF_FUNC_LOCAL cg_s_augassign, CST_FRAME
     call cg_expr
     test eax, eax
     jz .fail
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, [rbp - CST_TMP2]
+    call cg_set_attr_loc
     mov rdi, r12
     mov esi, OP_COPY
     mov edx, 1
-    mov rcx, [rbp - CST_LINE]
+    mov ecx, [r12 + CompUnit.curline]
     call cg_emit
 
     call .aug_attr_name
@@ -1047,9 +1068,13 @@ DEF_FUNC_LOCAL cg_s_augassign, CST_FRAME
     add rdx, rdx                        ; index << 1: not the method form
     mov rdi, r12
     mov esi, OP_LOAD_ATTR
-    mov rcx, [rbp - CST_LINE]
+    mov ecx, [r12 + CompUnit.curline]
     call cg_emit
 
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call cg_set_loc
     call .aug_rhs_and_op
     test eax, eax
     jz .fail
@@ -1059,11 +1084,15 @@ DEF_FUNC_LOCAL cg_s_augassign, CST_FRAME
     mov edx, 2
     mov rcx, [rbp - CST_LINE]
     call cg_emit
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, [rbp - CST_TMP2]
+    call cg_set_attr_loc
     call .aug_attr_name
     mov rdx, rax
     mov rdi, r12
     mov esi, OP_STORE_ATTR
-    mov rcx, [rbp - CST_LINE]
+    mov ecx, [r12 + CompUnit.curline]
     call cg_emit
     mov eax, 1
     jmp .ret
@@ -1638,6 +1667,10 @@ DEF_FUNC cg_delete_target, CST_FRAME
     test eax, eax
     jz .fail
     mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call cg_set_attr_loc
+    mov rdi, rbx
     mov rsi, r13
     call ast_at
     mov esi, [rax + AstNode.b]
@@ -1649,7 +1682,7 @@ DEF_FUNC cg_delete_target, CST_FRAME
     mov rdx, rax
     mov rdi, r12
     mov esi, OP_DELETE_ATTR
-    mov rcx, [rbp - CST_LINE]
+    mov ecx, [r12 + CompUnit.curline]
     call cg_emit
     jmp .ok
 .subscript:
@@ -1825,10 +1858,17 @@ DEF_FUNC_LOCAL cg_s_assert, CST_FRAME
     mov rcx, [rbp - CST_LINE]
     call cg_emit
 .no_msg:
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_at
+    mov edx, [rax + AstNode.a]          ; test expression span for RAISE_VARARGS
+    mov rdi, rbx
+    mov rsi, r12
+    call cg_set_loc
     mov rdi, r12
     mov esi, OP_RAISE_VARARGS
     mov edx, 1
-    mov rcx, [rbp - CST_LINE]
+    mov ecx, [r12 + CompUnit.curline]
     call cg_emit
 
     mov rdi, r12
@@ -2563,14 +2603,11 @@ DEF_FUNC_LOCAL cg_s_if, CST_FRAME
     mov edx, [rax + AstNode.a]
     mov rdi, rbx
     mov rsi, r12
-    call cg_expr
+    mov rcx, [rbp - CST_TMP]
+    xor r8d, r8d                        ; jump if false
+    call cg_jump_if
     test eax, eax
     jz .fail
-    mov rdi, r12
-    mov esi, OP_POP_JUMP_IF_FALSE
-    mov rdx, [rbp - CST_TMP]
-    mov rcx, [rbp - CST_LINE]
-    call cg_emit_jump
 
     mov rdi, rbx
     mov rsi, r13
@@ -2668,14 +2705,11 @@ DEF_FUNC_LOCAL cg_s_while, CST_FRAME
     mov edx, [rax + AstNode.a]
     mov rdi, rbx
     mov rsi, r12
-    call cg_expr
+    mov rcx, [rbp - CST_TMP]
+    xor r8d, r8d                        ; jump if false
+    call cg_jump_if
     test eax, eax
     jz .fail
-    mov rdi, r12
-    mov esi, OP_POP_JUMP_IF_FALSE
-    mov rdx, [rbp - CST_TMP]
-    mov rcx, [rbp - CST_LINE]
-    call cg_emit_jump
 
     mov rdi, r12
     mov rsi, [rbp - CST_TMP2]           ; break

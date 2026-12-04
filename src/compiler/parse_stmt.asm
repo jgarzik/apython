@@ -553,11 +553,15 @@ DEF_FUNC par_expr_stmt, PE2_FRAME
     cmp eax, -1
     jne .augassign
 
-    ; A bare expression statement.
+    ; A bare expression statement inherits the expression's line (so a
+    ; parenthesized call like `(\n print()\n)` starts on print's line).
+    mov rdi, rbx
+    mov rsi, [rbp - PE2_FIRST]
+    call ast_at
+    mov ecx, [rax + AstNode.lineno]
     mov rdi, rbx
     mov esi, AST_EXPR_STMT
     xor edx, edx
-    mov rcx, [rbp - PE2_LINE]
     mov r8, [rbp - PE2_FIRST]
     xor r9d, r9d
     call ast_make

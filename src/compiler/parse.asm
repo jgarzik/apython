@@ -2214,7 +2214,8 @@ END_FUNC pf_starred_bp
 ;; ============================================================================
 IA_VAL   equ 16
 IA_LINE  equ 24
-IA_FRAME equ 24          ; + 1 push = 32
+IA_ACOL  equ 32
+IA_FRAME equ 40          ; + 1 push = 48, 16-aligned
 global in_attr
 DEF_FUNC in_attr, IA_FRAME
     push rbx
@@ -2232,6 +2233,9 @@ DEF_FUNC in_attr, IA_FRAME
     jne .need_name
     mov rdi, rbx
     call par_peek
+    mov ecx, [rax + Token.col]
+    inc ecx                             ; +1 so 0 means unset (hand-built AST)
+    mov [rbp - IA_ACOL], rcx
     mov rdi, rbx
     mov rsi, [rax + Token.start]
     mov edx, [rax + Token.len]
@@ -2248,6 +2252,15 @@ DEF_FUNC in_attr, IA_FRAME
     mov rcx, [rbp - IA_LINE]
     mov r8, [rbp - IA_VAL]
     call ast_make
+    push rax
+    push rax                            ; 16-byte aligned
+    mov rdi, rbx
+    mov rsi, rax
+    call ast_at
+    mov ecx, [rbp - IA_ACOL]
+    mov [rax + AstNode.c], ecx
+    pop rax
+    pop rax
     pop rbx
     leave
     ret

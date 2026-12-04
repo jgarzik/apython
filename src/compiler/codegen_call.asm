@@ -20,7 +20,9 @@ extern cg_expr
 extern cg_has_star
 extern cg_name
 extern cg_nameop
+extern cg_set_attr_loc
 extern cg_set_loc
+extern cg_set_method_call_loc
 extern cg_warn_bad_call
 extern comp_intern_cstr
 extern comp_keep
@@ -168,12 +170,11 @@ DEF_FUNC cg_e_call, CC2_FRAME
     call cg_expr
     test eax, eax
     jz .fail
-    ; The load belongs to the ATTRIBUTE, not to the call around it: CPython
-    ; underlines `v.upper().nope` and not `v.upper().nope()` when it raises.
+    ; The load belongs to the ATTRIBUTE name, not to the call around it.
     mov rdi, rbx
     mov rsi, r12
     mov rdx, [rbp - CC2_CHILD]
-    call cg_set_loc
+    call cg_set_attr_loc
     mov rdi, rbx
     mov rsi, [rbp - CC2_CHILD]
     call ast_at
@@ -190,7 +191,7 @@ DEF_FUNC cg_e_call, CC2_FRAME
 .attr_oparg_ready:
     mov rdi, r12
     mov esi, OP_LOAD_ATTR
-    mov rcx, [rbp - CC2_LINE]
+    mov ecx, [r12 + CompUnit.curline]
     call cg_emit
     mov rdi, rbx
     mov rsi, r12
@@ -269,11 +270,31 @@ DEF_FUNC cg_e_call, CC2_FRAME
     mov rcx, [rbp - CC2_LINE]
     call cg_emit
 .plain_call:
+    ; Method calls span from the attribute name to the closing ')'.
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_at
+    mov edx, [rax + AstNode.a]
+    push rdx
+    push rdx                            ; 16-byte aligned
+    mov rdi, rbx
+    mov rsi, rdx
+    call ast_at
+    movzx eax, byte [rax + AstNode.kind]
+    pop rdx
+    pop rdx
+    cmp eax, AST_ATTRIBUTE
+    jne .plain_call_loc_ok
+    mov rdi, rbx
+    mov rsi, r12
+    mov rcx, r13
+    call cg_set_method_call_loc
+.plain_call_loc_ok:
     mov rdi, r12
     mov esi, OP_CALL
     mov rdx, [rbp - CC2_NPOS]
     add rdx, [rbp - CC2_NKW]
-    mov rcx, [rbp - CC2_LINE]
+    mov ecx, [r12 + CompUnit.curline]
     call cg_emit
     mov eax, 1
     jmp .ret
@@ -594,12 +615,14 @@ DEF_FUNC cg_super_attr, ZS_FRAME
     cmp rcx, 1
     je .no
     mov edx, [rax + AstNode.a]
+    push rdx
+    push rdx                            ; 16-byte aligned
     mov rdi, rbx
     mov rsi, rdx
     call ast_at
     movzx ecx, byte [rax + AstNode.kind]
     cmp ecx, AST_NAME
-    jne .no
+    jne .no_pop_sname
     mov esi, [rax + AstNode.a]
     mov rdi, rbx
     call ast_obj_at
@@ -608,20 +631,25 @@ DEF_FUNC cg_super_attr, ZS_FRAME
     lea rsi, [rel cg_super_name]
     call comp_intern_cstr
     test rax, rax
-    jz .no
+    jz .no_pop_sname
     mov rdi, r13
     mov rsi, rax
     call sym_str_eq
     test eax, eax
-    jz .no
+    jz .no_pop_sname
 
     ; Zero-arg super() requires a first parameter (method self/cls); otherwise
     ; fall through to a normal call so runtime raises RuntimeError.
     cmp qword [rbp - ZS_NARGS], 0
     jne .emit_super_load
     cmp dword [r12 + CompUnit.argcount], 0
-    je .no
+    je .no_pop_sname
 .emit_super_load:
+    pop rdx
+    pop rdx
+    mov rdi, rbx
+    mov rsi, r12
+    call cg_set_loc
     ; LOAD_SUPER_ATTR wants the super builtin, the class and the instance, in
     ; that order; the zero-argument form expands into the class cell and the
     ; method's first parameter.
@@ -636,6 +664,16 @@ DEF_FUNC cg_super_attr, ZS_FRAME
     call cg_nameop
     test eax, eax
     jz .err
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, [rbp - ZS_ATTR]
+    call cg_set_loc
+    jmp .super_args
+.no_pop_sname:
+    pop rdx
+    pop rdx
+    jmp .no
+.super_args:
 
     cmp qword [rbp - ZS_NARGS], 2
     je .explicit

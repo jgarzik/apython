@@ -865,6 +865,304 @@ DEF_FUNC cg_set_loc, SLOC_FRAME
 END_FUNC cg_set_loc
 
 ;; ============================================================================
+;; cg_set_attr_loc(rdi = Comp*, rsi = CompUnit*, edx = attr_node) -> nothing
+;;
+;; Set CompUnit.cur* to the span of the attribute identifier itself (not the
+;; full `value.attr` expression), matching CPython's set_attribute_location.
+;; ============================================================================
+SAL_NODE  equ 8
+SAL_ACOL  equ 16
+SAL_ELINE equ 24
+SAL_ECOL  equ 32
+SAL_FRAME equ 48            ; + 2 pushes = 64, 16-aligned
+global cg_set_attr_loc
+DEF_FUNC cg_set_attr_loc, SAL_FRAME
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov r12, rsi
+    mov [rbp - SAL_NODE], rdx
+
+    mov rdi, rbx
+    mov rsi, rdx
+    call ast_span_at
+    test rax, rax
+    jz .sal_fallback
+    mov ecx, [rax + AstSpan.end_lineno]
+    mov edx, [rax + AstSpan.end_col]
+    test ecx, ecx
+    jl .sal_fallback
+    test edx, edx
+    jl .sal_fallback
+    mov [rbp - SAL_ELINE], rcx
+    mov [rbp - SAL_ECOL], rdx
+
+    mov rdi, rbx
+    mov rsi, [rbp - SAL_NODE]
+    call ast_at
+    test rax, rax
+    jz .sal_fallback
+    mov ecx, [rax + AstNode.c]
+    test ecx, ecx
+    jnz .sal_have_col
+    ; Hand-built AST (no parser col): derive from end_col - attr UTF-8 length.
+    mov esi, [rax + AstNode.b]
+    mov rdi, rbx
+    call ast_obj_at
+    mov rcx, [rbp - SAL_ECOL]
+    test rax, rax
+    jz .sal_col_ready
+    mov rdx, [rax + PyStrObject.ob_size]
+    sub rcx, rdx
+    jns .sal_col_ready
+    xor ecx, ecx
+    jmp .sal_col_ready
+.sal_have_col:
+    dec ecx
+.sal_col_ready:
+    mov eax, [rbp - SAL_ELINE]
+    mov [r12 + CompUnit.curline], eax
+    mov [r12 + CompUnit.curend], eax
+    mov [r12 + CompUnit.curcol], ecx
+    mov eax, [rbp - SAL_ECOL]
+    mov [r12 + CompUnit.curendcol], eax
+    pop r12
+    pop rbx
+    leave
+    ret
+.sal_fallback:
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, [rbp - SAL_NODE]
+    call cg_set_loc
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC cg_set_attr_loc
+
+;; ============================================================================
+;; cg_set_method_call_loc(rdi = Comp*, rsi = CompUnit*, edx = attr_node,
+;;                        ecx = call_node) -> nothing
+;;
+;; Set CompUnit.cur* for a method CALL: starts at the attribute identifier and
+;; ends at the closing parenthesis of the call.
+;; ============================================================================
+SML_CALL  equ 8
+SML_FRAME equ 16            ; + 2 pushes = 32, 16-aligned
+global cg_set_method_call_loc
+DEF_FUNC cg_set_method_call_loc, SML_FRAME
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov r12, rsi
+    mov [rbp - SML_CALL], rcx
+
+    call cg_set_attr_loc
+    cmp dword [r12 + CompUnit.curcol], 0
+    jl .sml_fallback
+    mov rdi, rbx
+    mov rsi, [rbp - SML_CALL]
+    call ast_span_at
+    test rax, rax
+    jz .sml_fallback
+    mov ecx, [rax + AstSpan.end_lineno]
+    mov edx, [rax + AstSpan.end_col]
+    test ecx, ecx
+    jl .sml_fallback
+    test edx, edx
+    jl .sml_fallback
+    mov [r12 + CompUnit.curend], ecx
+    mov [r12 + CompUnit.curendcol], edx
+    pop r12
+    pop rbx
+    leave
+    ret
+.sml_fallback:
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, [rbp - SML_CALL]
+    call cg_set_loc
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC cg_set_method_call_loc
+
+;; ============================================================================
+;; cg_jump_if(rdi = Comp*, rsi = CompUnit*, edx = expr_node,
+;;            rcx = target_label, r8d = jump_if_true) -> eax = 1 ok, 0 error
+;;
+;; Short-circuit boolean condition emitter (matching CPython's compiler_jump_if):
+;; eliminates redundant COPY/POP_TOP/UNARY_NOT for `and`, `or`, `not` and
+;; stamps each conditional jump with its exact operand source span.
+;; ============================================================================
+CJI_TGT   equ 32
+CJI_TRUE  equ 40
+CJI_I     equ 48
+CJI_N     equ 56
+CJI_FALL  equ 64
+CJI_CHILD equ 72
+CJI_FRAME equ 88            ; + 3 pushes = 112, 16-aligned
+global cg_jump_if
+DEF_FUNC cg_jump_if, CJI_FRAME
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov [rbp - CJI_TGT], rcx
+    mov [rbp - CJI_TRUE], r8
+
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_at
+    movzx ecx, byte [rax + AstNode.kind]
+    cmp ecx, AST_UNARYOP
+    je .cji_unary
+    cmp ecx, AST_BOOLOP
+    je .cji_boolop
+
+.cji_plain:
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call cg_expr
+    test eax, eax
+    jz .cji_fail
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call cg_set_loc
+    mov esi, OP_POP_JUMP_IF_FALSE
+    cmp qword [rbp - CJI_TRUE], 0
+    je .cji_emit_jmp
+    mov esi, OP_POP_JUMP_IF_TRUE
+.cji_emit_jmp:
+    mov rdi, r12
+    mov rdx, [rbp - CJI_TGT]
+    mov ecx, [r12 + CompUnit.curline]
+    call cg_emit_jump
+    mov eax, 1
+    jmp .cji_ret
+
+.cji_unary:
+    cmp byte [rax + AstNode.subkind], UOP_NOT
+    jne .cji_plain
+    mov edx, [rax + AstNode.a]
+    mov rdi, rbx
+    mov rsi, r12
+    mov rcx, [rbp - CJI_TGT]
+    mov r8, [rbp - CJI_TRUE]
+    xor r8d, 1
+    call cg_jump_if
+    jmp .cji_ret
+
+.cji_boolop:
+    mov ecx, [rax + AstNode.nchild]
+    mov [rbp - CJI_N], rcx
+    test rcx, rcx
+    jz .cji_plain
+    movzx eax, byte [rax + AstNode.subkind]
+    ; Same sense: (BOOL_AND && !jump_if_true) or (BOOL_OR && jump_if_true)
+    ; Every operand jumps straight to CJI_TGT.
+    xor edx, edx
+    cmp eax, BOOL_OR
+    sete dl
+    cmp rdx, [rbp - CJI_TRUE]
+    je .cji_same
+
+    ; Opposite sense: intermediate operands jump to a local fallthrough label
+    ; with inverted sense; final operand jumps to CJI_TGT with original sense.
+    mov rdi, r12
+    call cg_label_new
+    mov [rbp - CJI_FALL], rax
+    mov qword [rbp - CJI_I], 0
+.cji_opp_loop:
+    mov rax, [rbp - CJI_I]
+    mov rcx, [rbp - CJI_N]
+    dec rcx
+    cmp rax, rcx
+    jae .cji_opp_last
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_at
+    mov rsi, rax
+    mov rdx, [rbp - CJI_I]
+    mov rdi, rbx
+    call ast_child
+    mov edx, eax
+    mov rdi, rbx
+    mov rsi, r12
+    mov rcx, [rbp - CJI_FALL]
+    mov r8, [rbp - CJI_TRUE]
+    xor r8d, 1
+    call cg_jump_if
+    test eax, eax
+    jz .cji_fail
+    inc qword [rbp - CJI_I]
+    jmp .cji_opp_loop
+.cji_opp_last:
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_at
+    mov rsi, rax
+    mov rdx, [rbp - CJI_I]
+    mov rdi, rbx
+    call ast_child
+    mov edx, eax
+    mov rdi, rbx
+    mov rsi, r12
+    mov rcx, [rbp - CJI_TGT]
+    mov r8, [rbp - CJI_TRUE]
+    call cg_jump_if
+    test eax, eax
+    jz .cji_fail
+    mov rdi, r12
+    mov rsi, [rbp - CJI_FALL]
+    call cg_label_bind
+    mov eax, 1
+    jmp .cji_ret
+
+.cji_same:
+    mov qword [rbp - CJI_I], 0
+.cji_same_loop:
+    mov rax, [rbp - CJI_I]
+    cmp rax, [rbp - CJI_N]
+    jae .cji_ok
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_at
+    mov rsi, rax
+    mov rdx, [rbp - CJI_I]
+    mov rdi, rbx
+    call ast_child
+    mov edx, eax
+    mov rdi, rbx
+    mov rsi, r12
+    mov rcx, [rbp - CJI_TGT]
+    mov r8, [rbp - CJI_TRUE]
+    call cg_jump_if
+    test eax, eax
+    jz .cji_fail
+    inc qword [rbp - CJI_I]
+    jmp .cji_same_loop
+
+.cji_ok:
+    mov eax, 1
+    jmp .cji_ret
+.cji_fail:
+    xor eax, eax
+.cji_ret:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC cg_jump_if
+
+;; ============================================================================
 ;; cg_error(Comp *c, const char *msg) -> rax = 0
 ;;
 ;; A codegen-time SyntaxError, at the location the emitters are generating
@@ -1315,10 +1613,14 @@ DEF_FUNC_LOCAL cg_e_boolop, CB_FRAME
     mov rdx, [rbp - CB_I]
     mov rdi, rbx
     call ast_child
+    push rax
+    push rax                            ; 16-byte aligned
     mov rdx, rax
     mov rdi, rbx
     mov rsi, r12
     call cg_expr
+    pop rdx
+    pop rdx
     test eax, eax
     jz .fail
 
@@ -1328,20 +1630,23 @@ DEF_FUNC_LOCAL cg_e_boolop, CB_FRAME
     cmp rax, [rbp - CB_N]
     jae .finish                         ; the last operand needs no test
 
+    mov rdi, rbx
+    mov rsi, r12
+    call cg_set_loc
     mov rdi, r12
     mov esi, OP_COPY
     mov edx, 1
-    mov rcx, [rbp - CB_LINE]
+    mov ecx, [r12 + CompUnit.curline]
     call cg_emit
     mov rdi, r12
     mov rsi, [rbp - CB_OP]
     mov rdx, [rbp - CB_END]
-    mov rcx, [rbp - CB_LINE]
+    mov ecx, [r12 + CompUnit.curline]
     call cg_emit_jump
     mov rdi, r12
     mov esi, OP_POP_TOP
     xor edx, edx
-    mov rcx, [rbp - CB_LINE]
+    mov ecx, [r12 + CompUnit.curline]
     call cg_emit
     jmp .loop
 
@@ -2619,9 +2924,12 @@ DEF_FUNC_LOCAL cg_e_attribute, CE_FRAME
     test eax, eax
     jz .fail
     mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call cg_set_attr_loc
+    mov rdi, rbx
     mov rsi, r13
     call ast_at
-    mov [rbp - CE_NPTR], rax
     mov esi, [rax + AstNode.b]
     mov rdi, rbx
     call ast_obj_at
@@ -2629,8 +2937,7 @@ DEF_FUNC_LOCAL cg_e_attribute, CE_FRAME
     mov rsi, rax
     call cg_name
     lea rdx, [rax + rax]                ; index << 1; bit 0 stays clear
-    mov rax, [rbp - CE_NPTR]
-    mov ecx, [rax + AstNode.lineno]
+    mov ecx, [r12 + CompUnit.curline]
     mov rdi, r12
     mov esi, OP_LOAD_ATTR
     call cg_emit
