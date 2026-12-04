@@ -13,17 +13,17 @@ answers differently from CPython and why; nothing in it is a ruling, and the
 entries that cost tests are scheduled here like any other gap.
 
 Every number below was measured against a CPython 3.12.9 built from
-`~/tmp/repo/cpython`: conformance on 2026-12-04 at `06233d29`, benchmarks on
+`~/tmp/repo/cpython`: conformance on 2026-12-04 at `6a937367`, benchmarks on
 2026-12-03 at `e0c997fb`.  They are a snapshot for ranking, not a
 ledger: re-measure at each phase gate.
 
 ## Where we are
 
 The latest matched CPython 3.12.9 run (`make conformance`) reports
-**40,428 of 42,280** passing test IDs in mission scope (**95.62%**; files
-29,396/30,995 = 94.84%, packages 11,032/11,285 = 97.76%) and **40,524 of 43,387**
-against the full measured denominator (**93.40%**; files 29,492/31,322, packages
-11,032/12,065), with **zero crashes** across all suites
+**40,540 of 42,279** passing test IDs in mission scope (**95.89%**; files
+29,498/30,995 = 95.17%, packages 11,042/11,284 = 97.86%) and **40,636 of 43,386**
+against the full measured denominator (**93.66%**; files 29,594/31,322, packages
+11,042/12,064), with **zero crashes** across all suites
 (but see the intermittent loaded-sweep fork hangs under Open defects).
 
 The unit, CPython, source, curated CPython-source and stdlib gates pass
@@ -71,7 +71,7 @@ behavioural definitions guarded by `cpython_only` into the matched run.
 Measured, by running those tests with the implementation name patched to
 `cpython`: un-skipping `test_call` exposes a segfault in `test_super_deep`
 (deep recursion overruns the C stack).  Mission conformance has crossed the
-95% target (**95.62%**); the next target is 96.2%.
+95% target (**95.89%**); the next target is 96.5%.
 
 ## The sequence
 
@@ -96,31 +96,25 @@ on what is missing, so none of this shows in the headline.
 
 ### Phase 3 -- Remaining introspection & Argument Clinic
 
-- Remaining `test_inspect` (37), `test_pydoc` (16), `test_clinic` (56), and
+- Remaining `test_inspect` (33), `test_pydoc` (15), `test_clinic` (56), and
   `test_funcattrs` (10) edge cases beyond builtin callable types,
   `__text_signature__`/`__doc__`, structseq descriptors, and slot-only
   attributes.
 
 ### Phase 4 -- Code objects, the compiler's public face, tracing
 
-- **`ast`.** `feature_version` and type comments are accepted and ignored
-  (`test_ast` 40, `test_type_comments` 10); `compile()` of source with a NUL
-  byte has the wrong message (`test_compile` 58).
+- **`ast` and `compile`.** `feature_version`, AST node validation, and type
+  comments (`test_ast` 38, `test_type_comments` 10); bytecode source
+  positions and expression stack-size optimization (`test_compile` 51).
 - **Tracing.** `test_sys_settrace` (43): `JumpTestCase` (`f_lineno`
   assignment), and the 'exception' event legacy tracing reports for the
   StopIteration that `INSTRUMENTED_END_SEND` / `END_FOR` raise when an
   `async for` or a `for` exhausts a generator, which our VM does not emit.
   Also `test_pdb` (10), `test_bdb` (4), and `test_cprofile` (10).
-- **`co_freevars` order.** Our compiler orders free variables by first use;
-  CPython sorts them by name.  Anything that builds a closure by position
-  sees the difference (`test_builtin`'s `test_exec_closure`).
-- **`tokenize`, 3.** Two variants of the basic tokenizer test expect a
-  different indentation error offset. The third checks the compiler's
-  diagnostic for invalid source bytes inside an f-string.
 
 ### Phase 5 -- Remaining typing edge cases
 
-- Remaining `test_typing` (9), `test_type_params` (26), and `test_types` (14)
+- Remaining `test_typing` (8), `test_type_params` (26), and `test_types` (14)
   edge cases, plus shares of `test_dataclasses` (12) and `test_functools` (13).
 
 ### Phase 6 -- The command line and start-up
@@ -131,23 +125,23 @@ on what is missing, so none of this shows in the headline.
 - **Remaining startup environment variable.** `PYTHONVERBOSE`.
 - **`sys`.** `getdlopenflags`; `sys.hash_info.algorithm` and the
   hash values for str and tuple differ (`test_hash`, `test_tuple`).
-- Remaining yield: `test_cmd_line` (8), `test_cmd_line_script` (6),
+- Remaining yield: `test_cmd_line` (8), `test_cmd_line_script` (4),
   `test_site`.
 
 ### Phase 7 -- Language semantics and diagnostics
 
-- **Errors the compiler does not raise.** `test_named_expressions` (15),
-  `test_exceptions` (35), `test_syntax` (17), `test_grammar` (13),
-  `test_scope`, `test_global`, `test_string_literals` (7), `test_eof`,
-  `test_future_stmt` (9).
-  f-string field errors have fewer distinct messages than CPython, reported
-  at the token rather than in the field (`test_fstring` 11).
+- **Remaining compiler/syntax edge cases.** `test_exceptions` (20: mostly
+  `AssertionError` carets, PEP 626 trace lines, and `@cpython_only` skips),
+  `test_syntax` (6: doctest wording and `@cpython_only` skips),
+  `test_grammar` (2: `method-wrapper.__call__`), `test_future_stmt` (2:
+  PEP 563 AST unparsing), `test_fstring` (1: streaming 200-deep nested
+  syntax error), `test_string_literals` (1: warning on syntax-error line).
 - **Object model.** A dict subclass used as `exec()` locals does not have
   `__getitem__` consulted; exceptions and `__notes__`; `RecursionError` in
   `isinstance` chains; remaining gaps in `test_descr` (46), `test_builtin`
-  (31), `test_class`, `test_super` (10), `test_property`, `test_weakref` (17),
+  (30), `test_class`, `test_super` (10), `test_property`, `test_weakref` (17),
   `test_gc` (14).
-- **Tracebacks.** `test_traceback` 24 remaining in mission scope.
+- **Tracebacks.** `test_traceback` 21 remaining in mission scope.
 - **Buffer protocol.** No shaped / multi-dimensional `cast` (`ndim > 1`,
   `shape`/`strides`, nested `tolist()`, tuple indexing); remaining gaps in
   `test_buffer` (84), `test_array` (39), `test_picklebuffer`, and out-of-band
@@ -155,8 +149,8 @@ on what is missing, so none of this shows in the headline.
 
 ### Phase 8 -- The long tail
 
-Everything left is a module a handful of tests short.  205 suites have a
-mission gap; 155 of them are within ten tests and sum to 568.  The larger ones:
+Everything left is a module a handful of tests short.  196 suites have a
+mission gap; 151 of them are within ten tests and sum to 546.  The larger ones:
 
 `test_io` 55, `test_decimal` 34, `test_pickle` 30, `test_datetime` 30,
 `test_re` 28, `test_time` 25, `test_os` 24, `test_codecs` 21,
