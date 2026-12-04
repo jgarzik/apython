@@ -632,7 +632,7 @@ DEF_FUNC module_setattr
     ; not an error anything notices -- it propagates until something
     ; dereferences it.
     mov rax, rdi                ; self
-    ; __dict__ is a read-only member on module objects.
+    ; __dict__ is read-only; __class__ supports assignment to ModuleType subclasses.
     push rax
     push rsi
     push rdx
@@ -640,12 +640,23 @@ DEF_FUNC module_setattr
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "__dict__"
     call ap_strcmp
+    test eax, eax
+    jz .ms_dict_readonly_pop
+    mov rax, [rsp + 16]         ; saved rsi (name)
+    lea rdi, [rax + PyStrObject.data]
+    CSTRING rsi, "__class__"
+    call ap_strcmp
     add rsp, 8
     pop rdx
     pop rsi
     pop rdi
     test eax, eax
-    jz .ms_dict_readonly
+    jnz .ms_normal_attr
+    extern instance_set_class
+    call instance_set_class     ; err: status returned directly
+    leave
+    ret
+.ms_normal_attr:
     mov rax, rdi
     test rdx, rdx
     jz .ms_delete
@@ -655,6 +666,11 @@ DEF_FUNC module_setattr
     leave                       ; rax is dict_set's own 0 or -1
     ret
 
+.ms_dict_readonly_pop:
+    add rsp, 8
+    pop rdx
+    pop rsi
+    pop rdi
 .ms_dict_readonly:
     extern exc_AttributeError_type
     SET_EXC exc_AttributeError_type, "readonly attribute"

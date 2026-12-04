@@ -2004,8 +2004,12 @@ DEF_FUNC methods_init
     ADD_FN mn___call__, type_dunder_call
     extern type_dunder_or
     extern type_dunder_ror
+    extern type_dunder_setattr
+    extern type_dunder_delattr
     ADD_FN_N mn___or__, type_dunder_or, 2, 2
     ADD_FN_N mn___ror__, type_dunder_ror, 2, 2
+    ADD_FN_N mn___setattr__, type_dunder_setattr, 3, 3
+    ADD_FN_N mn___delattr__, type_dunder_delattr, 2, 2
 
     lea rax, [rel type_type]
     mov [rax + PyTypeObject.tp_dict], rbx

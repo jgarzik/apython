@@ -373,7 +373,16 @@ DEF_FUNC op_store_attr, SA_FRAME
     jmp eval_exception_unwind
 
 .sa_no_setattr:
+    mov rax, [rbp - SA_NAME]
+    lea rdi, [rax + PyStrObject.data]
+    CSTRING rsi, "__class__"
+    extern ap_strcmp
+    call ap_strcmp
+    test eax, eax
+    jz .sa_class_err
     RAISE exc_AttributeError_type, "cannot set attribute"
+.sa_class_err:
+    RAISE exc_TypeError_type, "__class__ assignment only supported for mutable types or ModuleType subclasses"
 END_FUNC op_store_attr
 
 ;; ============================================================================
@@ -628,7 +637,15 @@ DEF_FUNC op_delete_attr, DA_FRAME
     ; Do not release the object here: VPOP only moved r13, and
     ; eval_exception_unwind restores r13 from PyFrame.disp_sp (published prior
     ; to the pop) and releases the operand on the value stack.
+    mov rax, [rbp - DA_NAME]
+    lea rdi, [rax + PyStrObject.data]
+    CSTRING rsi, "__class__"
+    call ap_strcmp
+    test eax, eax
+    jz .da_class_err
     RAISE exc_AttributeError_type, "cannot delete attribute"
+.da_class_err:
+    RAISE exc_TypeError_type, "can't delete __class__ attribute"
 END_FUNC op_delete_attr
 
 ;; ============================================================================

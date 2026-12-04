@@ -689,3 +689,109 @@ DEF_FUNC type_slots_conflict, TSC_FRAME
     leave
     ret
 END_FUNC type_slots_conflict
+
+;; ============================================================================
+;; type_sort_slots(rdi = slots seq, rsi = nslots, rdx = class name str,
+;;                 rcx = count excluding __dict__/__weakref__)
+;;   -> rax = owned PyTupleObject* of mangled slot name strs sorted by name
+;;
+;; Matches CPython's type_new slot sorting so classes declaring the same slot
+;; names in different orders get identical member offsets (required for
+;; __class__ assignment compatibility, e.g. ['a','b'] vs ['b','a']).
+;; ============================================================================
+TSS_SEQ   equ 8
+TSS_N     equ 16
+TSS_CLS   equ 24
+TSS_TUP   equ 32
+TSS_I     equ 40
+TSS_OUT   equ 48
+TSS_KEY   equ 56
+TSS_J     equ 64
+TSS_FRAME equ 80                ; + 2 pushes = 96, 16-aligned
+global type_sort_slots
+DEF_FUNC type_sort_slots, TSS_FRAME
+    push rbx
+    push r12
+    mov [rbp - TSS_SEQ], rdi
+    mov [rbp - TSS_N], rsi
+    mov [rbp - TSS_CLS], rdx
+
+    mov rdi, rcx
+    extern tuple_new
+    call tuple_new
+    mov [rbp - TSS_TUP], rax
+    mov qword [rbp - TSS_I], 0
+    mov qword [rbp - TSS_OUT], 0
+.tss_collect:
+    mov rcx, [rbp - TSS_I]
+    cmp rcx, [rbp - TSS_N]
+    jge .tss_sort
+    inc qword [rbp - TSS_I]
+    mov rax, [rbp - TSS_SEQ]
+    mov rax, [rax + PyTupleObject.ob_item]
+    mov rbx, [rax + rcx*8]
+    V_TEST_PTR rbx, rdx
+    ja .tss_collect
+    lea rdi, [rbx + PyStrObject.data]
+    CSTRING rsi, "__dict__"
+    call ap_strcmp
+    test eax, eax
+    jz .tss_collect
+    lea rdi, [rbx + PyStrObject.data]
+    CSTRING rsi, "__weakref__"
+    call ap_strcmp
+    test eax, eax
+    jz .tss_collect
+    mov rdi, rbx
+    mov rsi, [rbp - TSS_CLS]
+    call type_mangle_name       ; rax = owned mangled str
+    mov rdx, [rbp - TSS_TUP]
+    mov rdx, [rdx + PyTupleObject.ob_item]
+    mov rcx, [rbp - TSS_OUT]
+    mov [rdx + rcx*8], rax      ; tuple takes ownership
+    inc qword [rbp - TSS_OUT]
+    jmp .tss_collect
+
+.tss_sort:
+    ; Insertion sort over tuple[0..out-1] by ap_strcmp(a->data, b->data).
+    mov rbx, [rbp - TSS_TUP]
+    mov r12, [rbx + PyTupleObject.ob_item]
+    mov qword [rbp - TSS_I], 1
+.tss_outer:
+    mov rcx, [rbp - TSS_I]
+    cmp rcx, [rbp - TSS_OUT]
+    jge .tss_done
+    mov rax, [r12 + rcx*8]
+    mov [rbp - TSS_KEY], rax
+    dec rcx
+    mov [rbp - TSS_J], rcx
+.tss_inner:
+    mov rcx, [rbp - TSS_J]
+    test rcx, rcx
+    js .tss_place
+    mov rdi, [r12 + rcx*8]
+    lea rdi, [rdi + PyStrObject.data]
+    mov rsi, [rbp - TSS_KEY]
+    lea rsi, [rsi + PyStrObject.data]
+    call ap_strcmp
+    test eax, eax
+    jle .tss_place
+    mov rcx, [rbp - TSS_J]
+    mov rax, [r12 + rcx*8]
+    mov [r12 + rcx*8 + 8], rax
+    dec qword [rbp - TSS_J]
+    jmp .tss_inner
+.tss_place:
+    mov rcx, [rbp - TSS_J]
+    mov rax, [rbp - TSS_KEY]
+    mov [r12 + rcx*8 + 8], rax
+    inc qword [rbp - TSS_I]
+    jmp .tss_outer
+
+.tss_done:
+    mov rax, [rbp - TSS_TUP]
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC type_sort_slots

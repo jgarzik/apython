@@ -347,22 +347,13 @@ DEF_FUNC_LOCAL setattr_impl
     jmp .setattr_have_store
 .setattr_generic:
     ; The generic store for the object at hand.  A class is not an ordinary
-    ; instance: writing to one goes through type_setattr, which renames the
-    ; type on __name__, reinstalls its slots and refreshes its version.
-    ;
-    ; This stands in for a `type.__setattr__` entry, which this tree does not
-    ; have -- so `super().__delattr__(name)` from a metaclass resolves past
-    ; type to object's, and object's has to be the one that knows.  enum.py's
-    ; EnumType.__delattr__ does exactly that, and reached instance_setattr on a
-    ; class, which deleted nothing and raised.
+    ; object.__setattr__ cannot be applied to type objects (matching CPython's
+    ; object_set_attribute / test_carloverre_multi_inherit_invalid); types use
+    ; type.__setattr__ instead.
     extern instance_setattr
-    extern type_setattr
     mov rcx, [rdi + PyObject.ob_type]
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
-    jz .setattr_generic_instance
-    lea rax, [rel type_setattr]
-    jmp .setattr_have_store
-.setattr_generic_instance:
+    jnz .setattr_type_obj_err
     lea rax, [rel instance_setattr]
 .setattr_have_store:
 
@@ -394,7 +385,20 @@ DEF_FUNC_LOCAL setattr_impl
     leave
     ret
 
+.setattr_type_obj_err:
+    SET_EXC exc_TypeError_type, "can't apply this __setattr__ to type object"
+    jmp .setattr_raised
 .setattr_no_attr:
+    mov rax, [rbx + 8]
+    lea rdi, [rax + PyStrObject.data]
+    CSTRING rsi, "__class__"
+    extern ap_strcmp
+    call ap_strcmp
+    test eax, eax
+    jnz .setattr_no_attr_msg
+    SET_EXC exc_TypeError_type, "__class__ assignment only supported for mutable types or ModuleType subclasses"
+    jmp .setattr_raised
+.setattr_no_attr_msg:
     ; CPython reports the missing attribute, not a generic "unsupported":
     ; setattr(5, "x", 1) is AttributeError: 'int' object has no attribute 'x'.
     mov rdi, [rbx]
@@ -481,13 +485,11 @@ DEF_FUNC_LOCAL delattr_impl, DA2_FRAME
     jz .da2_no_attr
     jmp .da2_have_store
 .da2_generic:
-    ; As object_generic_setattr above: a class deletes through type_setattr.
+    ; object.__delattr__ cannot be applied to type objects; types use
+    ; type.__delattr__ instead.
     mov rcx, [rdi + PyObject.ob_type]
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
-    jz .da2_generic_instance
-    lea rax, [rel type_setattr]
-    jmp .da2_have_store
-.da2_generic_instance:
+    jnz .da2_type_obj_err
     lea rax, [rel instance_setattr]
 .da2_have_store:
 
@@ -514,7 +516,20 @@ DEF_FUNC_LOCAL delattr_impl, DA2_FRAME
     leave
     ret
 
+.da2_type_obj_err:
+    SET_EXC exc_TypeError_type, "can't apply this __delattr__ to type object"
+    jmp .da2_raised
+
 .da2_no_attr:
+    mov rax, [rbp - DA2_NAME]
+    lea rdi, [rax + PyStrObject.data]
+    CSTRING rsi, "__class__"
+    call ap_strcmp
+    test eax, eax
+    jnz .da2_no_attr_msg
+    SET_EXC exc_TypeError_type, "can't delete __class__ attribute"
+    jmp .da2_raised
+.da2_no_attr_msg:
     mov rdi, [rbp - DA2_OBJ]
     mov rsi, [rbp - DA2_NAME]
     call set_no_attribute_store

@@ -355,6 +355,13 @@ DEF_FUNC mro_compute, MC_FRAME
     mov rax, [rbp - MC_BASES]
     mov rax, [rax + PyTupleObject.ob_item]
     mov rdi, [rax + rbx*8]
+    ; A heaptype whose tp_mro is still NULL is mid-construction (e.g. a
+    ; custom mro() attempting to subclass cls before its MRO exists).
+    test qword [rdi + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jz .mc_base_ok
+    cmp qword [rdi + PyTypeObject.tp_mro], 0
+    je .mc_incomplete
+.mc_base_ok:
     call type_mro_len
     add r15, rax
     inc rbx
@@ -538,6 +545,16 @@ DEF_FUNC mro_compute, MC_FRAME
     leave
     ret
 
+.mc_incomplete:
+    SET_EXC exc_TypeError_type, "Cannot extend an incomplete type"
+    xor eax, eax
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
 .mc_inconsistent:
     mov rdi, [rbp - MC_SEQS]
     call ap_free
@@ -555,3 +572,248 @@ DEF_FUNC mro_compute, MC_FRAME
     leave
     ret
 END_FUNC mro_compute
+
+;; ============================================================================
+;; mro_internal(rdi = PyTypeObject *cls, rsi = bases tuple or NULL)
+;;   -> rax = new MRO tuple (owned), or 0 with exception pending
+;; Fails: 0
+;;
+;; Dispatches to a custom metaclass's mro() when overridden, converts its
+;; return value to a tuple, and validates every entry's type and solid-base
+;; layout (matching CPython's mro_internal / mro_check).  Falls back directly
+;; to C3 mro_compute when using the default type.mro.
+;; ============================================================================
+MI_CLS    equ 8
+MI_BASES  equ 16
+MI_FN     equ 24
+MI_RES    equ 32
+MI_TUP    equ 40
+MI_SOLID  equ 48
+MI_FRAME  equ 64                ; + 2 pushes = 80, 16-aligned
+global mro_internal
+DEF_FUNC mro_internal, MI_FRAME
+    push rbx
+    push r12
+    mov [rbp - MI_CLS], rdi
+    mov [rbp - MI_BASES], rsi
+
+    mov rax, [rdi + PyObject.ob_type]
+    lea rcx, [rel type_type]
+    cmp rax, rcx
+    je .mi_default
+    lea rcx, [rel user_type_metatype]
+    cmp rax, rcx
+    je .mi_default
+    lea rcx, [rel exc_metatype]
+    cmp rax, rcx
+    je .mi_default
+
+    ; Look up "mro" on the metaclass MRO.  If owned by type_type (not
+    ; overridden), take the fast C3 path directly.
+    mov rdi, rax
+    push rdi
+    sub rsp, 8
+    CSTRING rdi, "mro"
+    extern str_intern_cstr
+    call str_intern_cstr
+    mov rsi, rax
+    add rsp, 8
+    pop rdi
+    extern type_lookup_cached
+    call type_lookup_cached     ; rax = owned Value or 0, rcx = owner
+    test rax, rax
+    jz .mi_default
+    lea rdx, [rel type_type]
+    cmp rcx, rdx
+    jne .mi_custom
+    DECREF_V rax, rdx
+.mi_default:
+    mov rdi, [rbp - MI_CLS]
+    mov rsi, [rbp - MI_BASES]
+    call mro_compute            ; err: 0 returned directly to caller
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.mi_custom:
+    mov [rbp - MI_FN], rax
+    ; Invoke mro_fn(cls) with 1 arg (clearing kw_names_pending across call).
+    mov rcx, [gs:ThreadState.kw_names_pending]
+    push rcx
+    sub rsp, 8
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    mov rdi, rax
+    lea rsi, [rbp - MI_CLS]
+    mov edx, 1
+    extern obj_call_n
+    call obj_call_n             ; err: checked below after restoring kw_names & releasing fn
+    mov [rbp - MI_RES], rax
+    add rsp, 8
+    pop rcx
+    mov [gs:ThreadState.kw_names_pending], rcx
+    mov rdi, [rbp - MI_FN]
+    DECREF_V rdi, rdx
+    cmp qword [rbp - MI_RES], 0
+    je .mi_fail
+
+    ; Convert custom mro() result to a tuple.
+    lea rdi, [rel tuple_type]
+    lea rsi, [rbp - MI_RES]
+    mov edx, 1
+    extern tuple_type
+    extern tuple_type_call
+    call tuple_type_call        ; err: checked below after releasing MI_RES
+    mov [rbp - MI_TUP], rax
+    mov rdi, [rbp - MI_RES]
+    DECREF_V rdi, rdx
+    mov rax, [rbp - MI_TUP]
+    test rax, rax
+    jz .mi_fail
+
+    ; Validate mro_tuple (CPython's mro_check):
+    ; every element must be a type whose solid_base is a base of solid_base(cls).
+    mov rdi, [rbp - MI_CLS]
+    extern tya_solid_base
+    call tya_solid_base
+    mov [rbp - MI_SOLID], rax
+
+    mov rbx, [rbp - MI_TUP]
+    mov r12, [rbx + PyTupleObject.ob_size]
+    xor ecx, ecx
+.mi_chk_loop:
+    cmp rcx, r12
+    jge .mi_ok
+    push rcx
+    sub rsp, 8
+    mov rax, [rbx + PyTupleObject.ob_item]
+    mov rdi, [rax + rcx*8]
+    V_TEST_PTR rdi, rdx
+    ja .mi_non_class
+    test rdi, rdi
+    jz .mi_non_class
+    mov rax, [rdi + PyObject.ob_type]
+    test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
+    jz .mi_non_class
+    call tya_solid_base
+    mov rsi, rax
+    mov rdi, [rbp - MI_SOLID]
+    call type_is_subtype
+    test eax, eax
+    jz .mi_bad_layout
+    add rsp, 8
+    pop rcx
+    inc rcx
+    jmp .mi_chk_loop
+
+.mi_ok:
+    mov rax, [rbp - MI_TUP]
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.mi_non_class:
+    add rsp, 8
+    pop rcx
+    mov rdi, [rbp - MI_TUP]
+    call obj_decref
+    SET_EXC exc_TypeError_type, "mro() returned a non-class"
+    jmp .mi_fail
+.mi_bad_layout:
+    add rsp, 8
+    pop rcx
+    mov rdi, [rbp - MI_TUP]
+    call obj_decref
+    SET_EXC exc_TypeError_type, "mro() returned base with unsuitable layout"
+.mi_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC mro_internal
+
+;; ============================================================================
+;; type_has_base_cycle(rdi = candidate base, rsi = target cls) -> eax = 0/1
+;; Checks if candidate reaches target through tp_mro OR through tp_bases/tp_base
+;; (catching cycles created reentrantly before tp_mro is updated).
+;; ============================================================================
+THBC_CLS   equ 8
+THBC_DEPTH equ 16
+THBC_BASES equ 24
+THBC_IDX   equ 32
+THBC_FRAME equ 48               ; + 2 pushes = 64, 16-aligned
+global type_has_base_cycle
+DEF_FUNC type_has_base_cycle, THBC_FRAME
+    push rbx
+    push r12
+    mov edx, 128                ; depth guard
+    call thbc_walk
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC type_has_base_cycle
+
+;; thbc_walk(rdi = cur, rsi = target, edx = depth_left) -> eax = 0/1
+DEF_FUNC_LOCAL thbc_walk, THBC_FRAME
+    push rbx
+    push r12
+    test rdi, rdi
+    jz .tw_no
+    cmp rdi, rsi
+    je .tw_yes
+    test edx, edx
+    jz .tw_no
+    mov [rbp - THBC_CLS], rsi
+    dec edx
+    mov [rbp - THBC_DEPTH], rdx
+    mov rbx, rdi
+
+    ; Check tp_mro via type_is_subtype
+    call type_is_subtype
+    test eax, eax
+    jnz .tw_yes
+
+    ; Check tp_base directly
+    mov rdi, [rbx + PyTypeObject.tp_base]
+    mov rsi, [rbp - THBC_CLS]
+    mov rdx, [rbp - THBC_DEPTH]
+    call thbc_walk
+    test eax, eax
+    jnz .tw_yes
+
+    ; Walk tp_bases tuple if present
+    mov rax, [rbx + PyTypeObject.tp_bases]
+    test rax, rax
+    jz .tw_no
+    mov [rbp - THBC_BASES], rax
+    mov qword [rbp - THBC_IDX], 0
+.tw_loop:
+    mov rax, [rbp - THBC_BASES]
+    mov rcx, [rbp - THBC_IDX]
+    cmp rcx, [rax + PyTupleObject.ob_size]
+    jge .tw_no
+    inc qword [rbp - THBC_IDX]
+    mov rdx, [rax + PyTupleObject.ob_item]
+    mov rdi, [rdx + rcx*8]
+    mov rsi, [rbp - THBC_CLS]
+    mov rdx, [rbp - THBC_DEPTH]
+    call thbc_walk
+    test eax, eax
+    jnz .tw_yes
+    jmp .tw_loop
+.tw_yes:
+    mov eax, 1
+    pop r12
+    pop rbx
+    leave
+    ret
+.tw_no:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC thbc_walk

@@ -1428,96 +1428,72 @@ TFP_RSP   equ 40 + 88
     add rax, rdi                    ; + base_basicsize
     mov [r12 + PyTypeObject.tp_basicsize], rax
 .bc_have_basic:
-
-    ; Create member descriptors for each real slot (skipping __dict__ and __weakref__).
-    ; rbx = slots tuple, r13 = nslots, rdi = base_basicsize
-    mov qword [rbp - TFP_SLOTIDX], 0
+    ; Sort mangled slot names alphabetically (excluding __dict__ and __weakref__)
+    ; so classes with the same slots in different orders get identical offsets.
     push rdi                        ; save base_basicsize
+    sub rsp, 8
+    mov rdi, rbx
+    mov rsi, r13
+    mov rdx, r14
+    mov rcx, [rbp - TFP_SLOTIDX]
+    extern type_sort_slots
+    call type_sort_slots
+    mov rbx, rax                    ; owned sorted tuple
+    mov r13, [rbx + PyTupleObject.ob_size]
+    ; Replace TFP_SLOT1 with the sorted tuple (dropping previous wrapper).
+    mov rdi, [rbp - TFP_SLOT1]
+    mov [rbp - TFP_SLOT1], rbx
+    test rdi, rdi
+    jz .bc_slot_sorted_ready
+    call obj_decref
+.bc_slot_sorted_ready:
+    add rsp, 8
     xor edx, edx                    ; i = 0
 
 .bc_slot_loop:
-    cmp rdx, r13                    ; i < nslots?
+    cmp rdx, r13                    ; i < real_nslots?
     jge .bc_slots_done
 
     push rdx                        ; save i
 
     mov rax, [rbx + PyTupleObject.ob_item]
-    mov rcx, [rax + rdx*8]                        ; name Value
-    V_TEST_PTR rcx, r8
-    ja .bc_slot_skip
+    mov rcx, [rax + rdx*8]          ; mangled slot name str (owned by rbx)
 
-    push rcx
-    push rdx
-    mov rdi, rcx
-    call bc_slot_is_dict_name
-    test eax, eax
-    jnz .bc_slot_skip_special
-    mov rdi, [rsp + 8]
-    call bc_slot_is_weakref_name
-    test eax, eax
-    jnz .bc_slot_skip_special
-    pop rdx
-    pop rcx
-
-    mov rax, [rbp - TFP_SLOTIDX]
-    inc qword [rbp - TFP_SLOTIDX]
     cmp qword [rbp - TFP_TAIL], 0
     jne .bc_slot_tail_off
-    mov rdi, [rsp + 8]             ; base_basicsize
-    lea rdi, [rdi + rax*8]         ; offset
+    mov rdi, [rsp + 8]              ; base_basicsize
+    lea rdi, [rdi + rdx*8]          ; offset
     jmp .bc_slot_have_off
 .bc_slot_tail_off:
-    mov rdi, [rsp + 8]             ; -(1 + inherited tail slots)
-    sub rdi, rax                   ; ... one lower per real slot
+    mov rdi, [rsp + 8]              ; -(1 + inherited tail slots)
+    sub rdi, rdx                    ; ... one lower per real slot
 .bc_slot_have_off:
 
-    ; A private slot name is mangled, exactly as a private name written in the
-    ; class body is.  CPython's type_new does it here, leaving __slots__
-    ; itself as the tuple the class wrote; skipping it meant the descriptor
-    ; was `__x` where every use of it compiles to `_C__x`, so
-    ; `__slots__ = ('__x',)` and `self.__x = 5` never met.  The dict key is
-    ; the load-bearing half -- attribute lookup finds a descriptor by key --
-    ; and md_name is mangled with it so __set_name__ and the repr agree.
-    push rdi                       ; the offset, across the call
-    mov rdi, rcx                   ; the name as written
-    mov rsi, r14                   ; the class name
-    call type_mangle_name          ; -> rax, owned
-    mov rcx, rax
-    pop rdi                        ; the offset
-
     ; Create descriptor: member_descr_new(offset, name_str, owner)
-    mov rsi, rcx                   ; name string
-    push rcx                       ; the name: the dict key, then ours to drop
-    INCREF rsi                     ; descriptor takes ownership
-    mov rdx, r12                   ; the class, for the repr
+    mov rsi, rcx                    ; name string
+    push rcx                        ; save name for dict_set
+    INCREF rsi                      ; descriptor takes ownership
+    mov rdx, r12                    ; the class, for the repr
     extern member_descr_new
-    call member_descr_new          ; rax = new descriptor
+    call member_descr_new           ; rax = new descriptor
 
-    ; Add to class_dict: dict_set(dict, name, descriptor, TAG_PTR, TAG_PTR)
-    mov rdi, r15                   ; class_dict
-    mov rsi, [rsp]                 ; name (key)
-    mov rdx, rax                   ; descriptor (value)
-    push rax                       ; save descriptor for DECREF
+    ; Add to class_dict: dict_set(dict, name, descriptor)
+    mov rdi, r15                    ; class_dict
+    mov rsi, [rsp]                  ; name (key)
+    mov rdx, rax                    ; descriptor (value)
+    push rax                        ; save descriptor for DECREF
     call dict_set
-    ERR_M1 .tfp_fail_type_key2  ; the descriptor, then the name
+    ERR_M1 .tfp_fail_type_key       ; descriptor on stack (name borrowed from rbx)
 
-    ; DECREF our ref on descriptor (dict now owns one via INCREF in dict_set)
     pop rdi
-    call obj_decref
-    pop rdi                        ; and on the name, which dict_set copied
-    call obj_decref
-    jmp .bc_slot_skip
-
-.bc_slot_skip_special:
-    pop rdx
-    pop rcx
-.bc_slot_skip:
-    pop rdx                        ; restore i
+    call obj_decref                 ; drop our ref on descriptor
+    pop rcx                         ; discard borrowed name
+    pop rdx                         ; restore i
     inc rdx
     jmp .bc_slot_loop
 
 .bc_slots_done:
-    pop rdi                        ; clean base_basicsize
+    pop rdi                         ; clean base_basicsize
 
 .bc_no_slots:
     ; The wrapper built for a single-string __slots__, if there was one.  The
@@ -1598,10 +1574,26 @@ TFP_RSP   equ 40 + 88
 .bc_bases_ready:
     mov rax, [rbp - TFP_BASES]
     mov [r12 + PyTypeObject.tp_bases], rax
+
+    ; Stamp the explicit metatype BEFORE mro_internal so custom metaclass mro()
+    ; hooks run during class creation (matching CPython's PyType_Ready).
+    ; Clear class_metatype_pending immediately so nested classes inside mro()
+    ; do not inherit the outer class's metaclass.
+    mov rax, [gs:ThreadState.class_metatype_pending]
+    test rax, rax
+    jz .tfp_default_metatype
+    mov [r12 + PyObject.ob_type], rax
+    mov qword [gs:ThreadState.class_metatype_pending], 0
+    mov rdi, rax
+    call obj_incref
+    lea rdi, [rel user_type_metatype]
+    call obj_decref
+.tfp_default_metatype:
+
     mov rdi, r12
-    mov rsi, rax
-    extern mro_compute
-    call mro_compute
+    mov rsi, [rbp - TFP_BASES]
+    extern mro_internal
+    call mro_internal
     ERR_NULL .tfp_fail_type
     mov [r12 + PyTypeObject.tp_mro], rax
 
@@ -1923,24 +1915,6 @@ TFP_RSP   equ 40 + 88
     call type_wrap_implicit_classmethods
     ERR_M1 .tfp_fail_type
 
-    ; Stamp the explicit metatype from type.__new__ BEFORE any user code runs
-    ; (__init_subclass__ and __set_name__), so hooks see the real metaclass.
-    ; Clear class_metatype_pending immediately so any nested class built inside
-    ; a hook does not inherit the outer class's metaclass.
-    mov rax, [gs:ThreadState.class_metatype_pending]
-    test rax, rax
-    jz .tfp_default_metatype
-    ; Swap the reference the allocation took: the explicit metatype gains one
-    ; and user_type_metatype, which gc_alloc installed and which is what
-    ; ob_type still holds here, gives its up.
-    mov [r12 + PyObject.ob_type], rax
-    mov qword [gs:ThreadState.class_metatype_pending], 0
-    mov rdi, rax
-    call obj_incref
-    lea rdi, [rel user_type_metatype]
-    call obj_decref
-.tfp_default_metatype:
-
     ; Record it against each of its bases, so type.__subclasses__ can answer.
     ; Borrowed, and dropped again by user_type_dealloc, so the list only ever
     ; holds live classes -- which is what CPython's weak-referenced
@@ -2015,9 +1989,25 @@ TFP_RSP   equ 40 + 88
     mov rdi, r12
     call type_refresh_attr_flags
 
-    ; Call __init_subclass__, resolved as `super(cls, cls).__init_subclass__`
-    ; over the new class's MRO with its own entry skipped (not just TFP_BASE,
-    ; so mixin hooks run and a class never calls its own hook on itself).
+    ; Call __init_subclass__, resolved as `super(cls, cls).__init_subclass__`.
+    ; Verify cls itself is present in cls.__mro__ (matching super(cls, cls)'s
+    ; supercheck when a custom mro() omits cls).
+    mov rax, [r12 + PyTypeObject.tp_mro]
+    test rax, rax
+    jz .bc_bad_mro_self
+    mov rcx, [rax + PyTupleObject.ob_size]
+    mov rdx, [rax + PyTupleObject.ob_item]
+    xor r8d, r8d
+.bc_chk_self_mro:
+    cmp r8, rcx
+    jge .bc_bad_mro_self
+    cmp [rdx + r8*8], r12
+    je .bc_self_in_mro
+    inc r8
+    jmp .bc_chk_self_mro
+.bc_bad_mro_self:
+    FAIL exc_TypeError_type, "super(type, obj): obj must be an instance or subtype of type", .tfp_fail_type
+.bc_self_in_mro:
     extern dunder_lookup_after
     mov rdi, r12               ; the class being built
     CSTRING rsi, "__init_subclass__"
