@@ -1300,7 +1300,7 @@ DEF_FUNC exc_setattr, ESA_FRAME
     test eax, eax
     jnz .esa_delete_dict
 .esa_del_slot:
-    FAIL exc_TypeError_type, "cannot delete attribute", .esa_fail
+    FAIL exc_TypeError_type, "attribute may not be deleted", .esa_fail
 .esa_del_args:
     FAIL exc_TypeError_type, "args may not be deleted", .esa_fail
 .esa_delete_dict:
@@ -1527,39 +1527,40 @@ DEF_FUNC_BARE exc_isinstance
     ret
 
 .tuple_match:
-    ; rsi = tuple of types. Check each element.
+    ; rsi = tuple of types. Validate ALL elements (matching CPython's
+    ; `except (ValueError, 42):` raising TypeError even when ValueError matched).
     push rbx
     push r12
     push r13
+    push r14
     mov rbx, rdi               ; save exc
     mov r12, [rsi + PyTupleObject.ob_item]       ; type payloads
     mov r13, [rsi + PyTupleObject.ob_size]        ; count
+    xor r14d, r14d             ; matched flag
     xor ecx, ecx
 .tuple_loop:
     cmp rcx, r13
-    jge .tuple_no_match
+    jge .tuple_done
     push rcx
+    sub rsp, 8                 ; 16-byte aligned across call
     mov rdi, rbx               ; exc
-    mov rsi, [r12 + rcx*8]    ; type element
-    ; Recursive call for nested tuples
-    call exc_isinstance         ; err: .tuple_found hands a -1 on as it is
+    mov rsi, [r12 + rcx*8]     ; type element
+    call exc_isinstance        ; err: -1 aborts loop and returns -1 below
+    add rsp, 8
     pop rcx
+    cmp eax, -1
+    je .tuple_raised
     test eax, eax
-    jnz .tuple_found
+    jz .tuple_next
+    mov r14d, 1
+.tuple_next:
     inc rcx
     jmp .tuple_loop
-.tuple_found:
-    cmp eax, -1
-    je .tuple_raised            ; an element that is not a class
-    mov eax, 1
+.tuple_done:
+    mov eax, r14d
 .tuple_raised:
     movsx rax, eax
-    pop r13
-    pop r12
-    pop rbx
-    ret
-.tuple_no_match:
-    xor eax, eax
+    pop r14
     pop r13
     pop r12
     pop rbx
@@ -1670,9 +1671,22 @@ DEF_FUNC exc_method_init, EMI_FRAME
     mov rsi, [rdi + PyExceptionObject.exc_args]
     mov [rdi + PyExceptionObject.exc_args], rcx
     test rsi, rsi
-    jz .emi_none
+    jz .emi_reset_named
     mov rdi, rsi
     call obj_decref
+.emi_reset_named:
+    ; Re-calling ImportError.__init__() resets name/path/name_from to None.
+    mov rax, [rbp - EMI_SELF]
+    mov rdi, [rax + PyObject.ob_type]
+    call exc_kw_family
+    test eax, eax
+    jz .emi_none
+    mov rdi, [rbp - EMI_SELF]
+    mov esi, eax
+    xor edx, edx
+    xor ecx, ecx
+    xor r8d, r8d
+    call exc_store_named
 
 .emi_none:
     LOAD_NONE rax
@@ -2533,7 +2547,20 @@ DEF_FUNC exc_type_call, ETC_FRAME
     ret
 
 .default_exc_create:
+    ; Validate SyntaxError(msg, info) tuple length and normalize
+    ; UnicodeDecodeError(enc, bytearray, ...) object to bytes.
+    mov rdi, rbx
+    mov rsi, [rbp - ETC_ARGS]
+    mov rdx, [rbp - ETC_NARGS]
+    extern exc_validate_ctor_args
+    call exc_validate_ctor_args
+    ERR_M1 .etc_fail
+    push rax                            ; optional owned replacement for args[1]
+    sub rsp, 8
+
     ; Get message from args[0] if nargs >= 1
+    mov rdx, [rbp - ETC_NARGS]
+    mov rsi, [rbp - ETC_ARGS]
     test edx, edx
     jz .no_args
     mov rsi, [rsi]           ; args[0] is already the message Value
@@ -2551,7 +2578,7 @@ DEF_FUNC exc_type_call, ETC_FRAME
     ; exc_new already created a 0-or-1 element args tuple, replace if nargs > 1
     mov rcx, [rbp - ETC_NARGS]
     cmp rcx, 2
-    jl .done
+    jl .drop_repl
 
     ; Need to build a proper args tuple with all nargs items
     mov rdi, rcx
@@ -2579,12 +2606,34 @@ DEF_FUNC exc_type_call, ETC_FRAME
     test rax, rax
     jz .set_new_args
     push r12
+    sub rsp, 8
     mov rdi, rax
     call obj_decref
+    add rsp, 8
     pop r12
 .set_new_args:
     mov rdi, [rbp - ETC_EXC]
     mov [rdi + PyExceptionObject.exc_args], r12
+.drop_repl:
+    add rsp, 8
+    pop rdi
+    test rdi, rdi
+    jz .done
+    ; Store converted bytes as .object while preserving original .args[1].
+    push rdi
+    sub rsp, 8
+    CSTRING rdi, "object"
+    call str_from_cstr_heap
+    mov [rsp], rax
+    mov rdi, [rbp - ETC_EXC]
+    mov rsi, rax
+    mov rdx, [rsp + 8]
+    xor ecx, ecx
+    call exc_setattr            ; err: storing 'object' on UnicodeDecodeError
+    pop rdi
+    call obj_decref
+    pop rdi
+    call obj_decref
 
 .done:
     cmp qword [rbp - ETC_KWFAM], 0

@@ -852,6 +852,115 @@ DEF_FUNC exc_method_setstate, ESS_FRAME
     ret
 END_FUNC exc_method_setstate
 
+;; ============================================================================
+;; exc_validate_ctor_args(rdi = PyTypeObject*, rsi = args, rdx = nargs)
+;;   -> rax = 0 (ok), -1 (TypeError pending), or owned PyBytesObject* to replace
+;;      args[1] for UnicodeDecodeError(encoding, bytearray, ...)
+;; Fails: -1
+;; ============================================================================
+EVCA_TYPE  equ 8
+EVCA_ARGS  equ 16
+EVCA_NARGS equ 24
+EVCA_FRAME equ 40           ; + 1 push = 48, 16-aligned
+global exc_validate_ctor_args
+DEF_FUNC exc_validate_ctor_args, EVCA_FRAME
+    push rbx
+    mov [rbp - EVCA_TYPE], rdi
+    mov [rbp - EVCA_ARGS], rsi
+    mov [rbp - EVCA_NARGS], rdx
+
+    cmp rdx, 2
+    jne .evca_chk_ude
+    lea rsi, [rel exc_SyntaxError_type]
+    extern type_is_subtype
+    call type_is_subtype
+    test eax, eax
+    jz .evca_ok
+    mov rax, [rbp - EVCA_ARGS]
+    mov rbx, [rax + 8]                  ; args[1] = info sequence
+    V_TEST_PTR rbx, rcx
+    ja .evca_ok
+    mov rax, [rbx + PyObject.ob_type]
+    lea rcx, [rel tuple_type]
+    cmp rax, rcx
+    je .evca_chk_len
+    extern list_type
+    lea rcx, [rel list_type]
+    cmp rax, rcx
+    je .evca_chk_len
+    lea rcx, [rel str_type]
+    cmp rax, rcx
+    jne .evca_ok
+.evca_chk_len:
+    ; PyTupleObject, PyListObject, PyStrObject all have ob_size at +24.
+    mov rcx, [rbx + PyTupleObject.ob_size]
+    cmp rcx, 4
+    je .evca_ok
+    cmp rcx, 6
+    je .evca_ok
+    cmp rcx, 5
+    je .evca_need_end_off
+    cmp rcx, 4
+    jl .evca_too_few
+    SET_EXC exc_TypeError_type, "function takes at most 6 arguments"
+    jmp .evca_err
+.evca_too_few:
+    SET_EXC exc_TypeError_type, "function takes at least 4 arguments"
+    jmp .evca_err
+.evca_need_end_off:
+    SET_EXC exc_TypeError_type, "end_offset must be provided when end_lineno is provided"
+.evca_err:
+    mov rax, -1
+    pop rbx
+    leave
+    ret
+
+.evca_chk_ude:
+    cmp rdx, 5
+    jne .evca_ok
+    lea rsi, [rel exc_UnicodeDecodeError_type]
+    call type_is_subtype
+    test eax, eax
+    jz .evca_ok
+    mov rax, [rbp - EVCA_ARGS]
+    mov rbx, [rax + 8]                  ; args[1] = object
+    V_TEST_PTR rbx, rcx
+    ja .evca_ok
+    mov rax, [rbx + PyObject.ob_type]
+    extern bytearray_type, memoryview_type, bytes_from_data
+    lea rcx, [rel bytearray_type]
+    cmp rax, rcx
+    je .evca_ba
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTEARRAY_SUBCLASS
+    jnz .evca_ba
+    lea rcx, [rel memoryview_type]
+    cmp rax, rcx
+    jne .evca_ok
+    cmp qword [rbx + PyMemoryViewObject.mv_source], 0
+    je .evca_ok
+    cmp qword [rbx + PyMemoryViewObject.mv_stride], 1
+    jne .evca_ok
+    mov rdi, [rbx + PyMemoryViewObject.mv_buf]
+    mov rsi, [rbx + PyMemoryViewObject.mv_len]
+    call bytes_from_data
+    pop rbx
+    leave
+    ret
+.evca_ba:
+    mov rdi, [rbx + PyByteArrayObject.ob_bytes]
+    mov rsi, [rbx + PyByteArrayObject.ob_size]
+    call bytes_from_data
+    pop rbx
+    leave
+    ret
+
+.evca_ok:
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+END_FUNC exc_validate_ctor_args
+
 
 
 section .rodata
