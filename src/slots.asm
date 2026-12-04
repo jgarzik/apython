@@ -31,6 +31,7 @@ SLOT_DIRECT   equ 0
 SLOT_NUMBER   equ 1
 SLOT_SEQUENCE equ 2
 SLOT_MAPPING  equ 3
+SLOT_BUFFER   equ 4
 
 ; One row of the dunder-to-slot table.
 struc SlotEntry
@@ -53,6 +54,8 @@ extern obj_decref
 extern obj_as_index
 extern ap_malloc
 extern exc_TypeError_type
+extern slot_bf_getbuffer
+extern slot_bf_releasebuffer
 
 section .text
 
@@ -77,9 +80,16 @@ DEF_FUNC_LOCAL slot_ensure_table, SET_FRAME
     je .set_number
     cmp esi, SLOT_SEQUENCE
     je .set_sequence
+    cmp esi, SLOT_BUFFER
+    je .set_buffer
     mov r13, PyTypeObject.tp_as_mapping
     mov r14, PyMappingMethods_size
     mov qword [rbp - SET_OWNS], TYPE_FLAG_OWNS_MAPPING
+    jmp .go
+.set_buffer:
+    mov r13, PyTypeObject.tp_as_buffer
+    mov r14, PyBufferProcs_size
+    mov qword [rbp - SET_OWNS], TYPE_FLAG_OWNS_BUFFER
     jmp .go
 .set_number:
     mov r13, PyTypeObject.tp_as_number
@@ -182,7 +192,12 @@ DEF_FUNC_BARE slot_table_offset
     je .sto_number
     cmp esi, SLOT_SEQUENCE
     je .sto_sequence
+    cmp esi, SLOT_BUFFER
+    je .sto_buffer
     mov rax, PyTypeObject.tp_as_mapping
+    ret
+.sto_buffer:
+    mov rax, PyTypeObject.tp_as_buffer
     ret
 .sto_number:
     mov rax, PyTypeObject.tp_as_number
@@ -2149,6 +2164,8 @@ sl_setitem_name: db "__setitem__", 0
 sl_delitem_name: db "__delitem__", 0
 sl_setattr_name: db "__setattr__", 0
 sl_delattr_name: db "__delattr__", 0
+sl_buffer_name: db "__buffer__", 0
+sl_release_buffer_name: db "__release_buffer__", 0
 
 align 8
 ;; ============================================================================
@@ -2255,6 +2272,8 @@ slot_table:
     dq sl_ifloordiv_name, SLOT_NUMBER, PyNumberMethods.nb_ifloor_divide, slot_nb_ifloordiv
     dq sl_itruediv_name, SLOT_NUMBER, PyNumberMethods.nb_itrue_divide, slot_nb_itruediv
     dq sl_imatmul_name, SLOT_NUMBER, PyNumberMethods.nb_imatmul, slot_nb_imatmul
+    dq sl_buffer_name, SLOT_BUFFER, PyBufferProcs.bf_getbuffer, slot_bf_getbuffer
+    dq sl_release_buffer_name, SLOT_BUFFER, PyBufferProcs.bf_releasebuffer, slot_bf_releasebuffer
 
     dq 0, 0, 0, 0
 

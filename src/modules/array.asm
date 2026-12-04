@@ -1596,70 +1596,109 @@ global array_type
 section .text
 
 ;; ============================================================================
-;; array_getbuffer(rdi = an array, esi = BUF_GET / BUF_ACQUIRE / BUF_RELEASE)
-;;   -> for BUF_GET: rax = data, rdx = length in BYTES, ecx = 1 always
-;;
-;; The tp_as_buffer slot.  An array is a flat run of fixed-size scalars, which
-;; is exactly what a buffer consumer wants; `memoryview(array('i', [1, 2]))`
-;; was "a bytes-like object is required" before there was a slot to ask.
-;;
-;; ob_size counts ITEMS and every consumer counts bytes, so the length is
-;; ob_size * ob_isize.  An empty array has no buffer at all, and answers a
-;; length of zero over a pointer nothing will read.
-;;
-;; The other two modes are the accounting a LASTING view needs.  A view keeps
-;; the pointer and an array's buffer MOVES when it grows -- array_reserve
-;; reallocs -- so `m = memoryview(a)` then `a.append(x)` left the view aimed at
-;; freed memory, and reading it printed whatever the allocator had put there.
+;; array_bf_getbuffer(rdi = PyArrayObject*, rsi = Py_buffer*, edx = flags)
+;;   -> eax = 0 ok, -1 err
+;; Fails: -1
 ;; ============================================================================
-DEF_FUNC_BARE array_getbuffer
-    cmp esi, BUF_GETINFO
-    je .agb_info
-    cmp esi, BUF_GET
-    jne .agb_count
-    mov rax, [rdi + PyArrayObject.ob_data]
-    mov rdx, [rdi + PyArrayObject.ob_size]
-    imul rdx, [rdi + PyArrayObject.ob_isize]
-    test rax, rax
-    jnz .agb_yes
-    xor edx, edx                ; no buffer: nothing to read, and no length
-    lea rax, [rel array_empty_data]
-.agb_yes:
-    mov ecx, 1
-    ret
-.agb_info:
-    ; What a memoryview needs and a byte reader does not: the item size, the
-    ; struct format, and whether it may be written through.  Without this the
-    ; view was built with the slot's defaults -- one-byte items, format "B",
-    ; read-only -- so memoryview(array("i", [1, 2, 3])) had length 12 and
-    ; tolist() answered the twelve bytes.
-    ;
-    ; Writable, because an array's storage moving is what ob_exports is for:
-    ; array_reserve refuses to grow while a view is out, so the pointer the
-    ; view holds cannot go stale under it.
-    mov rdx, [rdi + PyArrayObject.ob_isize]
-    mov rax, [rdi + PyArrayObject.ob_code]
+AGB_ARR   equ 8
+AGB_VIEW  equ 16
+AGB_FLAGS equ 24
+AGB_FRAME equ 24                ; + 1 push (rbx) = 32, 16-aligned
+global array_bf_getbuffer
+DEF_FUNC array_bf_getbuffer, AGB_FRAME
+    push rbx
+    mov rbx, rdi
+    mov [rbp - AGB_ARR], rdi
+    mov [rbp - AGB_VIEW], rsi
+    mov [rbp - AGB_FLAGS], edx
+
+    OBJ_LOCK rbx
+    mov rdx, [rbx + PyArrayObject.ob_data]
+    mov rcx, [rbx + PyArrayObject.ob_size]
+    mov r8, [rbx + PyArrayObject.ob_isize]
+    imul rcx, r8                ; byte length
+    test rdx, rdx
+    jnz .agb_have_ptr
+    xor ecx, ecx
+    lea rdx, [rel array_empty_data]
+.agb_have_ptr:
+    mov r9, [rbx + PyArrayObject.ob_size] ; item count
+    inc qword [rbx + PyArrayObject.ob_exports]
+    OBJ_UNLOCK rbx
+
+    mov rdi, [rbp - AGB_VIEW]
+    mov [rdi + Py_buffer.buf], rdx
+    mov [rdi + Py_buffer.obj], rbx
+    mov [rdi + Py_buffer.len], rcx
+    mov [rdi + Py_buffer.itemsize], r8
+    mov dword [rdi + Py_buffer.readonly], 0
+    mov dword [rdi + Py_buffer.ndim], 1
+    mov qword [rdi + Py_buffer.suboffsets], 0
+    mov qword [rdi + Py_buffer.internal], 0
+    mov [rdi + Py_buffer.small_shape], r9
+    mov [rdi + Py_buffer.small_stride], r8
+
+    mov edx, [rbp - AGB_FLAGS]
+    ; format
+    xor eax, eax
+    test edx, PyBUF_FORMAT
+    jz .agb_store_fmt
+    mov rax, [rbx + PyArrayObject.ob_code]
     and eax, 0x7f
     shl eax, 1
     lea rcx, [rel array_format_strs]
     add rax, rcx
-    mov ecx, 1
+.agb_store_fmt:
+    mov [rdi + Py_buffer.format], rax
+
+    ; shape
+    xor eax, eax
+    test edx, PyBUF_ND
+    jz .agb_store_shape
+    lea rax, [rdi + Py_buffer.small_shape]
+.agb_store_shape:
+    mov [rdi + Py_buffer.shape], rax
+
+    ; strides
+    xor eax, eax
+    mov ecx, edx
+    and ecx, PyBUF_STRIDES
+    cmp ecx, PyBUF_STRIDES
+    jne .agb_store_strides
+    lea rax, [rdi + Py_buffer.small_stride]
+.agb_store_strides:
+    mov [rdi + Py_buffer.strides], rax
+
+    INCREF rbx
+    xor eax, eax
+    pop rbx
+    leave
     ret
-.agb_count:
-    OBJ_LOCK rdi
-    cmp esi, BUF_ACQUIRE
-    jne .agb_release
-    inc qword [rdi + PyArrayObject.ob_exports]
-    OBJ_UNLOCK rdi
+END_FUNC array_bf_getbuffer
+
+;; ============================================================================
+;; array_bf_releasebuffer(rdi = PyArrayObject*, rsi = Py_buffer*) -> void
+;; ============================================================================
+global array_bf_releasebuffer
+DEF_FUNC array_bf_releasebuffer, 8 ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    OBJ_LOCK rbx
+    cmp qword [rbx + PyArrayObject.ob_exports], 0
+    jle .abr_done
+    dec qword [rbx + PyArrayObject.ob_exports]
+.abr_done:
+    OBJ_UNLOCK rbx
+    pop rbx
+    leave
     ret
-.agb_release:
-    cmp qword [rdi + PyArrayObject.ob_exports], 0
-    jle .agb_done
-    dec qword [rdi + PyArrayObject.ob_exports]
-.agb_done:
-    OBJ_UNLOCK rdi
-    ret
-END_FUNC array_getbuffer
+END_FUNC array_bf_releasebuffer
+
+section .rodata
+align 8
+array_as_buffer:
+    dq array_bf_getbuffer
+    dq array_bf_releasebuffer
 
 section .rodata
 align 2
@@ -1742,7 +1781,7 @@ array_type:
     dq 0                        ; tp_clear
     dq 0                        ; tp_dictoffset
     dq 0                        ; tp_tailslots
-    dq array_getbuffer          ; tp_as_buffer -- a flat run of scalars
+    dq array_as_buffer          ; tp_as_buffer
 section .text
 
 ;; ============================================================================
@@ -1903,53 +1942,37 @@ END_FUNC array_m_tobytes
 ;; Fails: 0
 ;; ============================================================================
 AFB_ARR   equ 8
-AFB_SRC   equ 16            ; the incoming data pointer, whatever held it
-AFB_LEN   equ 24            ; and its length in bytes
-AFB_CNT   equ 32            ; item count coming in
-AFB_FRAME equ 40            ; + 1 push (rbx) = 48, 16-aligned
+AFB_CNT   equ 16            ; item count coming in
+AFB_VIEW  equ 112           ; Py_buffer (96 bytes) at [rbp-112..rbp-16]
+AFB_FRAME equ 120           ; + 1 push (rbx) = 128, 16-aligned
 global array_frombytes_raw
 DEF_FUNC array_frombytes_raw, AFB_FRAME
     push rbx
     mov [rbp - AFB_ARR], rdi
     mov rbx, rsi
 
-    ; As in array_append_value: the length is about to change.
-    call array_no_exports
-    ERR_NULL .afb_fail
-
-    ; Anything bytes-LIKE, which is what CPython takes: bytes, bytearray, or
-    ; memoryview (including bytes/bytearray subclasses).
-    V_TEST_PTR rbx, rax
-    ja .afb_need_bytes
-    mov rax, [rbx + PyObject.ob_type]
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
-    je .afb_kind_ok
-    test qword [rax + PyTypeObject.tp_flags], \
-         TYPE_FLAG_BYTES_SUBCLASS | TYPE_FLAG_BYTEARRAY_SUBCLASS
-    jnz .afb_kind_ok
-    extern memoryview_type
-    lea rcx, [rel memoryview_type]
-    cmp rax, rcx
-    jne .afb_need_bytes
-.afb_kind_ok:
+    ; Acquire any PyBUF_SIMPLE buffer exporter (bytes, bytearray, memoryview,
+    ; array, mmap, ctypes, PickleBuffer, PEP 688).
     mov rdi, rbx
-    extern bytes_like_ptr_len
-    call bytes_like_ptr_len
-    test ecx, ecx
-    jz .afb_need_bytes
-    mov [rbp - AFB_SRC], rax    ; where the incoming bytes are
-    mov [rbp - AFB_LEN], r10    ; and how many there are
+    lea rsi, [rbp - AFB_VIEW]
+    xor edx, edx                ; PyBUF_SIMPLE
+    extern PyObject_GetBuffer
+    call PyObject_GetBuffer
+    ERR_M1 .afb_fail
+
+    cmp qword [rbp - AFB_VIEW + Py_buffer.itemsize], 1
+    jne .afb_need_bytes
+
     mov rdi, [rbp - AFB_ARR]
-    mov rax, r10
+    mov rax, [rbp - AFB_VIEW + Py_buffer.len]
     xor edx, edx
     mov rcx, [rdi + PyArrayObject.ob_isize]
     div rcx
     test rdx, rdx
     jnz .afb_not_multiple
-    mov [rbp - AFB_CNT], rax    ; the item count coming in
+    mov [rbp - AFB_CNT], rax
     test rax, rax
-    jz .afb_done
+    jz .afb_rel_done
     mov rdi, [rbp - AFB_ARR]
     OBJ_LOCK rdi
     call array_no_exports
@@ -1965,34 +1988,38 @@ DEF_FUNC array_frombytes_raw, AFB_FRAME
     imul rax, [rdi + PyArrayObject.ob_isize]
     add rax, [rdi + PyArrayObject.ob_data]
     mov rdi, rax
-    mov rsi, [rbp - AFB_SRC]
-    mov rdx, [rbp - AFB_LEN]
+    mov rsi, [rbp - AFB_VIEW + Py_buffer.buf]
+    mov rdx, [rbp - AFB_VIEW + Py_buffer.len]
     call ap_memcpy
     mov rsi, [rbp - AFB_CNT]
     mov rdi, [rbp - AFB_ARR]
     add [rdi + PyArrayObject.ob_size], rsi
     OBJ_UNLOCK rdi
-    jmp .afb_done
-.afb_unlock_fail:
-    mov rdi, [rbp - AFB_ARR]
-    OBJ_UNLOCK rdi
-    jmp .afb_fail
-
-.afb_done:
+.afb_rel_done:
+    lea rdi, [rbp - AFB_VIEW]
+    extern PyBuffer_Release
+    call PyBuffer_Release
     mov eax, 1
     pop rbx
     leave
     ret
+.afb_unlock_fail:
+    mov rdi, [rbp - AFB_ARR]
+    OBJ_UNLOCK rdi
+.afb_rel_fail:
+    lea rdi, [rbp - AFB_VIEW]
+    call PyBuffer_Release
 .afb_fail:
     xor eax, eax
     pop rbx
     leave
     ret
 .afb_need_bytes:
-    FAIL exc_TypeError_type, "a bytes-like object is required", .afb_fail
+    SET_EXC exc_TypeError_type, "a bytes-like object is required"
+    jmp .afb_rel_fail
 .afb_not_multiple:
-    FAIL exc_ValueError_type, \
-          "bytes length not a multiple of item size", .afb_fail
+    SET_EXC exc_ValueError_type, "bytes length not a multiple of item size"
+    jmp .afb_rel_fail
 END_FUNC array_frombytes_raw
 
 ;; array_m_frombytes(args, nargs) -> None
@@ -2972,8 +2999,10 @@ DEF_FUNC array_module_create, AMC_FRAME
     AM_ADD_METHOD array_m_setitem,     "__setitem__"
     AM_ADD_METHOD array_m_delitem,     "__delitem__"
     AM_ADD_METHOD array_m_len,         "__len__"
-    extern builtin_dunder_buffer
-    AM_ADD_METHOD builtin_dunder_buffer, "__buffer__"
+    extern array_dunder_buffer
+    extern wrap_releasebuffer
+    AM_ADD_METHOD array_dunder_buffer, "__buffer__"
+    AM_ADD_METHOD wrap_releasebuffer,  "__release_buffer__"
     AM_ADD_METHOD array_m_iter,        "__iter__"
     AM_ADD_METHOD array_m_contains,    "__contains__"
     AM_ADD_METHOD array_m_add,         "__add__"

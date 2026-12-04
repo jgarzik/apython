@@ -142,7 +142,7 @@ DEF_FUNC_LOCAL pio_iov_common, IOV_FRAME
     test rax, rax
     jz .iov_fail
     mov [rbp - IOV_ARR], rax
-    mov edi, 16 * 8
+    mov edi, 16 * Py_buffer_size
     call ap_malloc
     test rax, rax
     jz .iov_fail
@@ -196,13 +196,14 @@ DEF_FUNC_LOCAL pio_iov_common, IOV_FRAME
     mov [rbp - IOV_ARR], rax
 
     mov rdi, [rsp + 8]          ; new cap
-    shl rdi, 3
+    imul rdi, Py_buffer_size
     call ap_malloc
     test rax, rax
     jz .iov_grow_fail1
     mov rdi, rax
     mov rsi, [rbp - IOV_REFS]
     mov rcx, [rbp - IOV_CNT]
+    imul rcx, Py_buffer_size / 8
     rep movsq
     push rax
     sub rsp, 8
@@ -216,30 +217,39 @@ DEF_FUNC_LOCAL pio_iov_common, IOV_FRAME
     mov [rbp - IOV_CAP], rax
 
 .iov_extract:
-    ; Extract (ptr, len): writable for readv/preadv (mode&1==0), readable for writev/pwritev (mode&1==1)
+    ; Compute &bufs[cnt] in rsi
+    mov rcx, [rbp - IOV_CNT]
+    imul rcx, Py_buffer_size
+    mov rsi, [rbp - IOV_REFS]
+    add rsi, rcx
+    ; Acquire Py_buffer: writable for readv/preadv, PyBUF_SIMPLE for writev/pwritev
     test qword [rbp - IOV_MODE], 1
     jnz .iov_readable
     mov rdi, rbx
-    call fileio_writable_buffer ; err: pending exc checked below
-    cmp qword [gs:ThreadState.current_exception], 0
-    jne .iov_item_fail
+    call fileio_writable_buffer
+    ERR_M1 .iov_item_fail
     jmp .iov_store
 .iov_readable:
     mov rdi, rbx
-    call bytes_like_ptr_len
-    test ecx, ecx
-    jz .iov_not_bytes
+    xor edx, edx                ; PyBUF_SIMPLE
+    extern PyObject_GetBuffer
+    call PyObject_GetBuffer
+    ERR_M1 .iov_item_fail
 .iov_store:
-    ; rax = data ptr, r10 = len
     mov rcx, [rbp - IOV_CNT]
-    mov rdx, [rbp - IOV_ARR]
+    mov r8, rcx
+    imul r8, Py_buffer_size
+    add r8, [rbp - IOV_REFS]
+    mov rax, [r8 + Py_buffer.buf]
+    mov r10, [r8 + Py_buffer.len]
     shl rcx, 4
+    mov rdx, [rbp - IOV_ARR]
     mov [rdx + rcx], rax
     mov [rdx + rcx + 8], r10
-    mov rcx, [rbp - IOV_CNT]
-    mov rdx, [rbp - IOV_REFS]
-    mov [rdx + rcx*8], rbx
     inc qword [rbp - IOV_CNT]
+    ; Py_buffer now owns a ref to the exporter; drop the iterator's ref
+    mov rdi, rbx
+    DECREF_V rdi, rcx
     jmp .iov_loop
 
 .iov_grow_fail1:
@@ -351,8 +361,11 @@ DEF_FUNC_LOCAL pio_iov_common, IOV_FRAME
 .ic_ref_loop:
     cmp r12, [rbp - IOV_CNT]
     jge .ic_free_refs
-    mov rdi, [rbx + r12*8]
-    DECREF_V rdi, rcx
+    mov rdi, r12
+    imul rdi, Py_buffer_size
+    add rdi, rbx
+    extern PyBuffer_Release
+    call PyBuffer_Release
     inc r12
     jmp .ic_ref_loop
 .ic_free_refs:

@@ -167,49 +167,51 @@ DEF_FUNC_LOCAL sk_bytes_arg
     ret
 END_FUNC sk_bytes_arg
 
-;; sk_wbuf_arg(rdi=Value) -> rax=writable data ptr, r10=length
-;; Fails: 0?
-DEF_FUNC_LOCAL sk_wbuf_arg, 8            ; 1 pushes, so rsp is 16-aligned
+;; sk_wbuf_acquire(rdi = obj Value, rsi = Py_buffer*) -> eax = 0 ok, -1 err
+;; Fails: -1
+DEF_FUNC_LOCAL sk_wbuf_acquire, 8       ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
-    V_TEST_PTR rdi, rax
-    ja .swb_bad
+    mov edx, PyBUF_WRITABLE
+    extern PyObject_GetBuffer
+    call PyObject_GetBuffer     ; err: checked via test eax, eax below
+    test eax, eax
+    jns .swa_ok
+    ; Normalize TypeError / read-only BufferError to socket's message
+    mov rdi, [gs:ThreadState.current_exception]
     test rdi, rdi
-    jz .swb_bad
+    jz .swa_bad
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel bytearray_type]
+    lea rcx, [rel exc_TypeError_type]
     cmp rax, rcx
-    je .swb_ok
+    je .swa_replace
+    extern exc_BufferError_type
+    lea rcx, [rel exc_BufferError_type]
+    cmp rax, rcx
+    jne .swa_err
+    V_TEST_PTR rbx, rcx
+    ja .swa_replace
     lea rcx, [rel memoryview_type]
-    cmp rax, rcx
-    je .swb_mv
-    mov rcx, [rax + PyTypeObject.tp_as_buffer]
-    test rcx, rcx
-    jz .swb_bad
-    mov rdi, rbx
-    mov esi, BUF_GETINFO
-    call rcx                    ; ecx = 1 if writable
-    test ecx, ecx
-    jz .swb_bad
-    jmp .swb_ok
-.swb_mv:
-    cmp qword [rdi + PyMemoryViewObject.mv_readonly], 0
-    jne .swb_bad
-.swb_ok:
-    mov rdi, rbx
-    call bytes_like_ptr_len
-    test ecx, ecx
-    jz .swb_bad
+    cmp [rbx + PyObject.ob_type], rcx
+    jne .swa_replace
+    cmp qword [rbx + PyMemoryViewObject.mv_readonly], 0
+    je .swa_err
+.swa_replace:
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+.swa_bad:
+    SET_EXC exc_TypeError_type, "a writable bytes-like object is required"
+.swa_err:
+    mov rax, -1
     pop rbx
     leave
     ret
-.swb_bad:
-    SET_EXC exc_TypeError_type, "a writable bytes-like object is required"
+.swa_ok:
     xor eax, eax
     pop rbx
     leave
     ret
-END_FUNC sk_wbuf_arg
+END_FUNC sk_wbuf_acquire
 
 ;; ============================================================================
 ;; sk_ret_int(rdi = int64) -> rax = that as a Value
@@ -1032,8 +1034,9 @@ RMG_V0    equ 88                    ; nbytes Value
 RMG_V1    equ 96                    ; ctrl bytes
 RMG_V2    equ 104                   ; msg_flags Value
 RMG_V3    equ 112                   ; addr bytes
-RMG_MSG   equ 168                   ; 56-byte struct msghdr at [rbp-168..-113]
-RMG_ADDR  equ 168 + SOCKADDR_MAX    ; 128-byte sockaddr buffer
+RMG_BUFS  equ 120                   ; Py_buffer[n] array
+RMG_MSG   equ 176                   ; 56-byte struct msghdr at [rbp-176..-121]
+RMG_ADDR  equ 176 + SOCKADDR_MAX    ; 128-byte sockaddr buffer
 RMG_FRAME equ ((RMG_ADDR + 15) / 16) * 16 + 8   ; + 1 push = 16-aligned
 DEF_FUNC sock_recvmsg_fn, RMG_FRAME
     push rbx
@@ -1042,6 +1045,7 @@ DEF_FUNC sock_recvmsg_fn, RMG_FRAME
     mov rbx, rdi
     xor eax, eax
     mov [rbp - RMG_IOV], rax
+    mov [rbp - RMG_BUFS], rax
     mov [rbp - RMG_I], rax
     mov [rbp - RMG_CTRL], rax
     mov [rbp - RMG_CLEN], rax
@@ -1081,7 +1085,7 @@ DEF_FUNC sock_recvmsg_fn, RMG_FRAME
     test rcx, rcx
     jz .rmg_iov_done
 
-    ; Allocate struct iovec[n] (16 bytes each)
+    ; Allocate struct iovec[n] (16 bytes each) and Py_buffer[n] (96 bytes each)
     mov rdi, rcx
     shl rdi, 4
     call ap_malloc
@@ -1091,6 +1095,12 @@ DEF_FUNC sock_recvmsg_fn, RMG_FRAME
     mov [rbp - RMG_MSG + 16], rax   ; msg_iov
     mov rcx, [rbp - RMG_N]
     mov [rbp - RMG_MSG + 24], rcx   ; msg_iovlen
+    mov rdi, rcx
+    imul rdi, Py_buffer_size
+    call ap_malloc
+    test rax, rax
+    jz .rmg_cleanup_fail
+    mov [rbp - RMG_BUFS], rax
 
 .rmg_iov_loop:
     mov rcx, [rbp - RMG_I]
@@ -1099,18 +1109,21 @@ DEF_FUNC sock_recvmsg_fn, RMG_FRAME
     mov rax, [rbp - RMG_LIST]
     mov rdx, [rax + PyListObject.ob_item]
     mov rdi, [rdx + rcx*8]
-    call sk_wbuf_arg                ; rax = ptr, r10 = len
-    ERR_PENDING .rmg_cleanup_fail
+    imul rcx, Py_buffer_size
+    mov rsi, [rbp - RMG_BUFS]
+    add rsi, rcx
+    call sk_wbuf_acquire
+    ERR_M1 .rmg_cleanup_fail
     mov rcx, [rbp - RMG_I]
+    mov r8, rcx
+    imul r8, Py_buffer_size
+    add r8, [rbp - RMG_BUFS]
+    mov rax, [r8 + Py_buffer.buf]
+    mov r10, [r8 + Py_buffer.len]
     shl rcx, 4
     mov rdx, [rbp - RMG_IOV]
     mov [rdx + rcx], rax            ; iov_base
     mov [rdx + rcx + 8], r10        ; iov_len
-    mov rax, [rbp - RMG_LIST]
-    mov rdx, [rax + PyListObject.ob_item]
-    mov rcx, [rbp - RMG_I]
-    mov rdi, [rdx + rcx*8]
-    call writable_buffer_acquire
     inc qword [rbp - RMG_I]
     jmp .rmg_iov_loop
 
@@ -1161,12 +1174,20 @@ DEF_FUNC sock_recvmsg_fn, RMG_FRAME
     jz .rmg_rel_done
     dec rcx
     mov [rbp - RMG_I], rcx
-    mov rax, [rbp - RMG_LIST]
-    mov rdx, [rax + PyListObject.ob_item]
-    mov rdi, [rdx + rcx*8]
-    call writable_buffer_release
+    imul rcx, Py_buffer_size
+    mov rdi, [rbp - RMG_BUFS]
+    add rdi, rcx
+    extern PyBuffer_Release
+    call PyBuffer_Release
     jmp .rmg_rel_loop
 .rmg_rel_done:
+
+    mov rdi, [rbp - RMG_BUFS]
+    test rdi, rdi
+    jz .rmg_bufs_freed
+    mov qword [rbp - RMG_BUFS], 0
+    call ap_free
+.rmg_bufs_freed:
 
     ; Free iovec array
     mov rdi, [rbp - RMG_IOV]
@@ -1262,12 +1283,17 @@ DEF_FUNC sock_recvmsg_fn, RMG_FRAME
     jz .rmg_err_rel_done
     dec rcx
     mov [rbp - RMG_I], rcx
-    mov rax, [rbp - RMG_LIST]
-    mov rdx, [rax + PyListObject.ob_item]
-    mov rdi, [rdx + rcx*8]
-    call writable_buffer_release
+    imul rcx, Py_buffer_size
+    mov rdi, [rbp - RMG_BUFS]
+    add rdi, rcx
+    call PyBuffer_Release
     jmp .rmg_err_rel
 .rmg_err_rel_done:
+    mov rdi, [rbp - RMG_BUFS]
+    test rdi, rdi
+    jz .rmg_err_iov
+    call ap_free
+.rmg_err_iov:
     mov rdi, [rbp - RMG_IOV]
     test rdi, rdi
     jz .rmg_err_ctrl
@@ -1418,7 +1444,8 @@ SRI_PTR   equ 16
 SRI_CAP   equ 24
 SRI_N     equ 32
 SRI_BUF   equ 40
-SRI_FRAME equ 40            ; + 1 push = 48, 16-aligned
+SRI_VIEW  equ 136           ; Py_buffer (96 bytes) at [rbp-136..rbp-40]
+SRI_FRAME equ 136           ; + 1 push = 144, 16-aligned
 DEF_FUNC sock_recv_into_fn, SRI_FRAME
     push rbx
     cmp rsi, 4
@@ -1430,13 +1457,13 @@ DEF_FUNC sock_recv_into_fn, SRI_FRAME
     mov [rbp - SRI_FD], rax
     mov rdi, [rbx + 8]
     mov [rbp - SRI_BUF], rdi
-    call sk_wbuf_arg            ; rax = data, r10 = length
-    ERR_PENDING .sri_fail
+    lea rsi, [rbp - SRI_VIEW]
+    call sk_wbuf_acquire
+    ERR_M1 .sri_fail
+    mov rax, [rbp - SRI_VIEW + Py_buffer.buf]
+    mov r10, [rbp - SRI_VIEW + Py_buffer.len]
     mov [rbp - SRI_PTR], rax
     mov [rbp - SRI_CAP], r10
-    mov rdi, [rbp - SRI_BUF]
-    extern writable_buffer_acquire
-    call writable_buffer_acquire
     mov rdi, [rbx + 16]
     call sk_int_arg
     ERR_M1 .sri_release_fail
@@ -1461,9 +1488,8 @@ DEF_FUNC sock_recv_into_fn, SRI_FRAME
     xor r9d, r9d
     BLOCKING_CALL sys_recvfrom
     mov [rbp - SRI_PTR], rax
-    mov rdi, [rbp - SRI_BUF]
-    extern writable_buffer_release
-    call writable_buffer_release
+    lea rdi, [rbp - SRI_VIEW]
+    call PyBuffer_Release
     mov rax, [rbp - SRI_PTR]
     SOCK_CHECK_RET rax, .sri_fail
     mov rdi, rax
@@ -1475,8 +1501,8 @@ DEF_FUNC sock_recv_into_fn, SRI_FRAME
 .sri_toobig:
     FAIL exc_ValueError_type, "nbytes is greater than the length of the buffer", .sri_release_fail
 .sri_release_fail:
-    mov rdi, [rbp - SRI_BUF]
-    call writable_buffer_release
+    lea rdi, [rbp - SRI_VIEW]
+    call PyBuffer_Release
     jmp .sri_fail
 .sri_args:
     FAIL exc_TypeError_type, "recv_into() takes exactly 4 arguments", .sri_fail

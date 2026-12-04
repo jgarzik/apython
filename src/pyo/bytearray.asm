@@ -2178,74 +2178,6 @@ END_FUNC bytearray_inplace_repeat
 
 
 ;; ============================================================================
-;; bytearray_export_acquired(rdi = any source object or Value) -> void
-;; bytearray_export_released(rdi = the same) -> void
-;;
-;; The BytesIO pair next door, for the other resizable buffer a memoryview can
-;; point into.  Both are no-ops unless the source really is a bytearray, so
-;; every memoryview site can call them unconditionally beside the io_buffer_*
-;; ones; the two are mutually exclusive by type.
-;; ============================================================================
-DEF_FUNC bytearray_export_acquired, 8       ; + 1 push = 16, 16-aligned
-    push rbx
-    test rdi, rdi
-    jz .bea_out
-    V_TEST_PTR rdi, rax
-    ja .bea_out
-    mov rbx, rdi
-    mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel bytearray_type]
-    cmp rax, rcx
-    je .bea_inc
-    mov rdi, rax
-    mov rsi, rcx
-    extern type_is_subtype
-    call type_is_subtype
-    test eax, eax
-    jz .bea_out
-.bea_inc:
-    OBJ_LOCK rbx
-    inc qword [rbx + PyByteArrayObject.ob_exports]
-    OBJ_UNLOCK rbx
-.bea_out:
-    mov rdi, rbx
-    pop rbx
-    leave
-    ret
-END_FUNC bytearray_export_acquired
-
-;; bytearray_export_released(rdi=obj) -> void
-DEF_FUNC bytearray_export_released, 8       ; + 1 push = 16, 16-aligned
-    push rbx
-    test rdi, rdi
-    jz .ber_out
-    V_TEST_PTR rdi, rax
-    ja .ber_out
-    mov rbx, rdi
-    mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel bytearray_type]
-    cmp rax, rcx
-    je .ber_dec
-    mov rdi, rax
-    mov rsi, rcx
-    call type_is_subtype
-    test eax, eax
-    jz .ber_out
-.ber_dec:
-    OBJ_LOCK rbx
-    cmp qword [rbx + PyByteArrayObject.ob_exports], 0
-    jle .ber_unlock_out
-    dec qword [rbx + PyByteArrayObject.ob_exports]
-.ber_unlock_out:
-    OBJ_UNLOCK rbx
-.ber_out:
-    mov rdi, rbx
-    pop rbx
-    leave
-    ret
-END_FUNC bytearray_export_released
-
-;; ============================================================================
 ;; bytearray_dealloc(rdi=self) -> void
 ;; ============================================================================
 ;; The buffer is a separate allocation now, so freeing the object is not
@@ -2425,9 +2357,8 @@ bytearray_type:
     dq 0                        ; tp_clear
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
-    dq 0                        ; tp_as_buffer
-
-; What bytearray_data hands back when ob_bytes is NULL, so no reader has to
+    extern bytearray_as_buffer
+    dq bytearray_as_buffer      ; tp_as_buffer
 ; test for it.
 align 8
 global bytearray_empty_data

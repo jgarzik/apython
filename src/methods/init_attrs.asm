@@ -311,7 +311,9 @@ DEF_FUNC_LOCAL sre_add_class_getitem, SCG_FRAME
 END_FUNC sre_add_class_getitem
 
 ;; ============================================================================
-;; buffer_add_dunder_buffer() -> nothing; bytes/bytearray/memoryview gain __buffer__
+;; buffer_add_dunder_buffer() -> nothing
+;; Install __buffer__ on bytes/bytearray/memoryview and __release_buffer__ on
+;; bytearray/memoryview (matching CPython's PyBufferProcs slot wrappers).
 ;; ============================================================================
 BAB_IDX   equ 8
 BAB_FRAME equ 24            ; + 1 push = 32, 16-aligned
@@ -328,9 +330,18 @@ DEF_FUNC_LOCAL buffer_add_dunder_buffer, BAB_FRAME
     test rdi, rdi
     jz .bab_next
     lea rsi, [rel an_buffer]
-    extern builtin_dunder_buffer
-    lea rdx, [rel builtin_dunder_buffer]
+    lea rcx, [rel buffer_dunder_fns]
+    mov rdx, [rcx + rax*8]
     call dict_add_builtin_func
+    mov rax, [rbp - BAB_IDX]
+    lea rcx, [rel buffer_rel_fns]
+    mov rdx, [rcx + rax*8]
+    test rdx, rdx
+    jz .bab_stamp
+    mov rdi, [rbx + PyTypeObject.tp_dict]
+    lea rsi, [rel an_release_buffer]
+    call dict_add_builtin_func
+.bab_stamp:
     mov rdi, rbx
     call type_stamp_methods
 .bab_next:
@@ -343,19 +354,28 @@ DEF_FUNC_LOCAL buffer_add_dunder_buffer, BAB_FRAME
 END_FUNC buffer_add_dunder_buffer
 
 section .rodata
-an_reversed:  db "__reversed__", 0
-an_mapping:   db "mapping", 0
-an_isdisjoint: db "isdisjoint", 0
-an_reduce:    db "__reduce__", 0
-an_bool:      db "__bool__", 0
-an_buffer:    db "__buffer__", 0
+an_reversed:       db "__reversed__", 0
+an_mapping:        db "mapping", 0
+an_isdisjoint:     db "isdisjoint", 0
+an_reduce:         db "__reduce__", 0
+an_bool:           db "__bool__", 0
+an_buffer:         db "__buffer__", 0
+an_release_buffer: db "__release_buffer__", 0
 
 align 8
 extern bytes_type
 extern bytearray_type
 extern memoryview_type
+extern bytes_dunder_buffer
+extern bytearray_dunder_buffer
+extern memoryview_dunder_buffer
+extern wrap_releasebuffer
 buffer_types_list:
     dq bytes_type, bytearray_type, memoryview_type
+buffer_dunder_fns:
+    dq bytes_dunder_buffer, bytearray_dunder_buffer, memoryview_dunder_buffer
+buffer_rel_fns:
+    dq 0, wrap_releasebuffer, wrap_releasebuffer
 
 align 8
 dict_view_types:

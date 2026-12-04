@@ -566,7 +566,9 @@ END_FUNC sq_arg_exact_bytes
 ;;
 ;; Accepts bytes, bytearray, or a live C-contiguous memoryview.
 ;; ============================================================================
-DEF_FUNC sq_arg_bytes_like
+SABL_VIEW  equ 96
+SABL_FRAME equ 96               ; + 0 pushes = 96, 16-aligned
+DEF_FUNC sq_arg_bytes_like, SABL_FRAME
     V_TEST_PTR rdi, rcx
     ja .bad
     mov rax, [rdi + PyObject.ob_type]
@@ -581,6 +583,9 @@ DEF_FUNC sq_arg_bytes_like
     je .is_mv
     mov r8, [rax + PyTypeObject.tp_as_buffer]
     test r8, r8
+    jz .bad
+    mov r8, [r8 + PyBufferProcs.bf_getbuffer]
+    test r8, r8
     jnz .is_buf
 .bad:
     lea rdi, [rel exc_TypeError_type]
@@ -590,12 +595,29 @@ DEF_FUNC sq_arg_bytes_like
     leave
     ret
 .is_buf:
-    mov esi, BUF_GET
+    lea rsi, [rbp - SABL_VIEW]
+    mov qword [rsi + Py_buffer.obj], 0
+    xor edx, edx                ; PyBUF_SIMPLE
     call r8
+    test eax, eax
+    js .buf_err
+    mov rax, [rbp - SABL_VIEW + Py_buffer.buf]
+    mov rdx, [rbp - SABL_VIEW + Py_buffer.len]
+    push rax
+    push rdx
+    lea rdi, [rbp - SABL_VIEW]
+    extern PyBuffer_Release
+    call PyBuffer_Release
+    pop rdx
+    pop rax
     test rax, rax
     jnz .buf_ok
     lea rax, [rel sq_empty_byte]
 .buf_ok:
+    leave
+    ret
+.buf_err:
+    xor eax, eax
     leave
     ret
 .is_bytes:
@@ -613,11 +635,11 @@ DEF_FUNC sq_arg_bytes_like
     leave
     ret
 .is_mv:
+    test qword [rdi + PyMemoryViewObject.mv_flags], MV_FLAG_RELEASED
+    jnz .bad
+    test qword [rdi + PyMemoryViewObject.mv_flags], MV_FLAG_C_CONTIG
+    jz .non_contig
     mov rax, [rdi + PyMemoryViewObject.mv_buf]
-    test rax, rax
-    jz .bad
-    cmp qword [rdi + PyMemoryViewObject.mv_stride], 1
-    jne .non_contig
     mov rdx, [rdi + PyMemoryViewObject.mv_len]
     leave
     ret

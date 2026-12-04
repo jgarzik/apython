@@ -10,8 +10,7 @@
 extern ap_strcmp
 extern bool_false
 extern bool_true
-extern bytearray_export_acquired
-extern bytearray_export_released
+extern bufferwrapper_type
 extern bytearray_type
 extern bytes_compare
 extern bytes_from_data
@@ -21,12 +20,17 @@ extern bytes_type
 extern exc_BufferError_type
 extern exc_NotImplementedError_type
 extern exc_ValueError_type
+extern gc_alloc
+extern gc_dealloc
+extern gc_track
+extern gc_untrack
 extern hash_not_implemented
 extern int_is_integer
-extern io_buffer_acquired
-extern io_buffer_released
 extern list_append
 extern list_new
+extern mbuf_from_object
+extern mbuf_from_raw_view
+extern mbuf_release
 extern memoryview_iter_type
 extern mv_format_H
 extern mv_format_I
@@ -35,22 +39,18 @@ extern mv_format_Q
 extern none_singleton
 extern obj_as_index
 extern obj_dealloc
+extern PyBuffer_IsContiguous
+extern PyObject_CheckBuffer
 extern str_from_cstr_heap
 extern str_type
 extern tuple_new
 ;; ============================================================================
 ;; MV_LIVE_OR reg, label -- go to label when the view in reg has been released
-;;
-;; Every operation on a released view is refused, which is the whole point of
-;; release(): it lets the buffer's owner resize again, so anything still
-;; pointing into the previous buffer has to be refused rather than read.  One
-;; compare and one branch, preserving every register -- and asked again after
-;; anything that ran Python, because an __index__ or a __float__ can release
-;; the very view it was called for.  The label is the function's own stub:
-;; memoryview_set_released, then its error exit.
 ;; ============================================================================
 %macro MV_LIVE_OR 2             ; %1 = register holding the view, %2 = label
-    cmp qword [%1 + PyMemoryViewObject.mv_buf], MV_RELEASED
+    test qword [%1 + PyMemoryViewObject.mv_flags], MV_FLAG_RELEASED
+    jnz %2
+    cmp qword [%1 + PyMemoryViewObject.mv_mbuf], 0
     je %2
 %endmacro
 
@@ -74,508 +74,694 @@ extern slice_indices
 section .text
 
 ;; ============================================================================
-;; memoryview_type_call(type, args, nargs) -> PyMemoryViewObject*
-;; Constructor: memoryview(bytes_obj)
+;; memoryview_compute_contig(rdi = PyMemoryViewObject*) -> void
+;; Recomputes MV_FLAG_C_CONTIG / MV_FLAG_F_CONTIG / MV_FLAG_ANY_CONTIG
+;; from mv_ndim / mv_shape / mv_strides.
+;; ============================================================================
+MCC_MV    equ 8
+MCC_VIEW  equ 104               ; temporary Py_buffer (96 bytes)
+MCC_FRAME equ 112               ; + 0 pushes = 112, 16-aligned
+DEF_FUNC_LOCAL memoryview_compute_contig, MCC_FRAME
+    mov [rbp - MCC_MV], rdi
+    and qword [rdi + PyMemoryViewObject.mv_flags], \
+        ~(MV_FLAG_C_CONTIG | MV_FLAG_F_CONTIG | MV_FLAG_ANY_CONTIG)
+    mov rax, [rdi + PyMemoryViewObject.mv_buf]
+    mov [rbp - MCC_VIEW + Py_buffer.buf], rax
+    mov qword [rbp - MCC_VIEW + Py_buffer.obj], 0
+    mov rax, [rdi + PyMemoryViewObject.mv_len]
+    mov [rbp - MCC_VIEW + Py_buffer.len], rax
+    mov rax, [rdi + PyMemoryViewObject.mv_itemsize]
+    mov [rbp - MCC_VIEW + Py_buffer.itemsize], rax
+    mov eax, dword [rdi + PyMemoryViewObject.mv_readonly]
+    mov [rbp - MCC_VIEW + Py_buffer.readonly], eax
+    mov eax, dword [rdi + PyMemoryViewObject.mv_ndim]
+    mov [rbp - MCC_VIEW + Py_buffer.ndim], eax
+    mov rax, [rdi + PyMemoryViewObject.mv_format]
+    mov [rbp - MCC_VIEW + Py_buffer.format], rax
+    mov rax, [rdi + PyMemoryViewObject.mv_shape]
+    mov [rbp - MCC_VIEW + Py_buffer.shape], rax
+    mov rax, [rdi + PyMemoryViewObject.mv_strides]
+    mov [rbp - MCC_VIEW + Py_buffer.strides], rax
+    mov qword [rbp - MCC_VIEW + Py_buffer.suboffsets], 0
+
+    lea rdi, [rbp - MCC_VIEW]
+    mov sil, 'C'
+    call PyBuffer_IsContiguous
+    test eax, eax
+    jz .mcc_chk_f
+    mov rdi, [rbp - MCC_MV]
+    or qword [rdi + PyMemoryViewObject.mv_flags], MV_FLAG_C_CONTIG | MV_FLAG_ANY_CONTIG
+.mcc_chk_f:
+    lea rdi, [rbp - MCC_VIEW]
+    mov sil, 'F'
+    call PyBuffer_IsContiguous
+    test eax, eax
+    jz .mcc_done
+    mov rdi, [rbp - MCC_MV]
+    or qword [rdi + PyMemoryViewObject.mv_flags], MV_FLAG_F_CONTIG | MV_FLAG_ANY_CONTIG
+.mcc_done:
+    leave
+    ret
+END_FUNC memoryview_compute_contig
+
+;; ============================================================================
+;; memoryview_from_mbuf(rdi = PyManagedBufferObject*) -> PyMemoryViewObject* or 0
+;; Fails: 0
+;; Builds a memoryview over mbuf->mb_master, taking a reference and export on mbuf.
+;; ============================================================================
+MFM_MBUF  equ 8
+MFM_MV    equ 16
+MFM_FRAME equ 24                ; + 1 push (rbx) = 32, 16-aligned
+global memoryview_from_mbuf
+DEF_FUNC memoryview_from_mbuf, MFM_FRAME
+    push rbx
+    mov [rbp - MFM_MBUF], rdi
+    mov edi, PyMemoryViewObject_size
+    lea rsi, [rel memoryview_type]
+    call gc_alloc
+    mov rbx, rax
+    mov [rbp - MFM_MV], rbx
+    mov qword [rbx + PyMemoryViewObject.mv_mbuf], 0
+    mov qword [rbx + PyMemoryViewObject.mv_exports], 0
+    mov qword [rbx + PyMemoryViewObject.mv_hash], -1
+    mov qword [rbx + PyMemoryViewObject.mv_flags], 0
+    mov qword [rbx + PyMemoryViewObject.mv_shape], 0
+    mov qword [rbx + PyMemoryViewObject.mv_strides], 0
+
+    mov rdi, [rbp - MFM_MBUF]
+    lea rsi, [rdi + PyManagedBufferObject.mb_master]
+    mov rax, [rsi + Py_buffer.buf]
+    mov [rbx + PyMemoryViewObject.mv_buf], rax
+    mov rax, [rsi + Py_buffer.len]
+    mov [rbx + PyMemoryViewObject.mv_len], rax
+    mov rax, [rsi + Py_buffer.itemsize]
+    test rax, rax
+    jnz .mfm_isize_ok
+    mov eax, 1
+.mfm_isize_ok:
+    mov [rbx + PyMemoryViewObject.mv_itemsize], rax
+    mov rax, [rsi + Py_buffer.format]
+    test rax, rax
+    jnz .mfm_fmt_ok
+    lea rax, [rel mv_format_B]
+.mfm_fmt_ok:
+    mov [rbx + PyMemoryViewObject.mv_format], rax
+    mov eax, [rsi + Py_buffer.readonly]
+    mov [rbx + PyMemoryViewObject.mv_readonly], rax
+    movsxd rcx, dword [rsi + Py_buffer.ndim]
+    mov [rbx + PyMemoryViewObject.mv_ndim], rcx
+
+    test rcx, rcx
+    jz .mfm_dim0
+    cmp rcx, 1
+    je .mfm_dim1
+    ; ndim > 1: allocate 2 * ndim * 8 bytes for shape + strides
+    mov rdi, rcx
+    shl rdi, 4
+    call ap_malloc
+    mov [rbx + PyMemoryViewObject.mv_shape], rax
+    mov rcx, [rbx + PyMemoryViewObject.mv_ndim]
+    lea rdx, [rax + rcx*8]
+    mov [rbx + PyMemoryViewObject.mv_strides], rdx
+    or qword [rbx + PyMemoryViewObject.mv_flags], MV_FLAG_OWNS_ARRAYS
+    mov r8, [rbp - MFM_MBUF]
+    lea r9, [r8 + PyManagedBufferObject.mb_master]
+    mov rsi, [r9 + Py_buffer.shape]
+    mov rdi, rax
+    mov rdx, rcx
+    shl rdx, 3
+    call ap_memcpy
+    mov r8, [rbp - MFM_MBUF]
+    lea r9, [r8 + PyManagedBufferObject.mb_master]
+    mov rcx, [rbx + PyMemoryViewObject.mv_ndim]
+    mov rsi, [r9 + Py_buffer.strides]
+    test rsi, rsi
+    jz .mfm_fill_nd_strides
+    mov rdi, [rbx + PyMemoryViewObject.mv_strides]
+    mov rdx, rcx
+    shl rdx, 3
+    call ap_memcpy
+    jmp .mfm_nd_contig
+.mfm_fill_nd_strides:
+    mov edi, ecx
+    mov rsi, [rbx + PyMemoryViewObject.mv_shape]
+    mov rdx, [rbx + PyMemoryViewObject.mv_strides]
+    mov rcx, [rbx + PyMemoryViewObject.mv_itemsize]
+    mov r8b, 'C'
+    extern PyBuffer_FillContiguousStrides
+    call PyBuffer_FillContiguousStrides
+.mfm_nd_contig:
+    mov qword [rbx + PyMemoryViewObject.mv_stride], 1
+    jmp .mfm_attach
+
+.mfm_dim0:
+    mov qword [rbx + PyMemoryViewObject.mv_stride], 1
+    jmp .mfm_attach
+
+.mfm_dim1:
+    ; Populate inline small_shape / small_stride
+    mov rax, [rsi + Py_buffer.shape]
+    test rax, rax
+    jz .mfm_d1_calc_shape
+    mov rcx, [rax]
+    jmp .mfm_d1_have_shape
+.mfm_d1_calc_shape:
+    mov rax, [rbx + PyMemoryViewObject.mv_len]
+    xor edx, edx
+    div qword [rbx + PyMemoryViewObject.mv_itemsize]
+    mov rcx, rax
+.mfm_d1_have_shape:
+    mov [rbx + PyMemoryViewObject.mv_small_shape], rcx
+    lea rax, [rbx + PyMemoryViewObject.mv_small_shape]
+    mov [rbx + PyMemoryViewObject.mv_shape], rax
+
+    mov rax, [rsi + Py_buffer.strides]
+    test rax, rax
+    jz .mfm_d1_def_stride
+    mov rcx, [rax]
+    jmp .mfm_d1_have_stride
+.mfm_d1_def_stride:
+    mov rcx, [rbx + PyMemoryViewObject.mv_itemsize]
+.mfm_d1_have_stride:
+    mov [rbx + PyMemoryViewObject.mv_small_stride], rcx
+    lea rax, [rbx + PyMemoryViewObject.mv_small_stride]
+    mov [rbx + PyMemoryViewObject.mv_strides], rax
+
+    ; Compute 1D item stride = strides[0] / itemsize
+    mov rax, rcx
+    cqo
+    idiv qword [rbx + PyMemoryViewObject.mv_itemsize]
+    mov [rbx + PyMemoryViewObject.mv_stride], rax
+
+.mfm_attach:
+    mov rdi, rbx
+    call memoryview_compute_contig
+    ; If ndim > 1 and not C-contiguous, keep mv_stride = 0 for legacy checks
+    cmp qword [rbx + PyMemoryViewObject.mv_ndim], 1
+    jle .mfm_bind_mbuf
+    test qword [rbx + PyMemoryViewObject.mv_flags], MV_FLAG_C_CONTIG
+    jnz .mfm_bind_mbuf
+    mov qword [rbx + PyMemoryViewObject.mv_stride], 0
+
+.mfm_bind_mbuf:
+    mov rdi, [rbp - MFM_MBUF]
+    OBJ_LOCK rdi
+    inc qword [rdi + PyManagedBufferObject.mb_exports]
+    OBJ_UNLOCK rdi
+    INCREF rdi
+    mov [rbx + PyMemoryViewObject.mv_mbuf], rdi
+    mov rdi, rbx
+    call gc_track
+    mov rax, rbx
+    pop rbx
+    leave
+    ret
+END_FUNC memoryview_from_mbuf
+
+;; ============================================================================
+;; memoryview_alloc_shared(rdi = src PyMemoryViewObject*) -> new mv or 0
+;; Fails: 0
+;; Creates a new memoryview sharing src's PyManagedBufferObject and metadata.
+;; Refuses restricted or released views.
+;; ============================================================================
+MAS_SRC   equ 8
+MAS_NEW   equ 16
+MAS_FRAME equ 24                ; + 1 push (rbx) = 32, 16-aligned
+DEF_FUNC_LOCAL memoryview_alloc_shared, MAS_FRAME
+    push rbx
+    mov [rbp - MAS_SRC], rdi
+    test qword [rdi + PyMemoryViewObject.mv_flags], MV_FLAG_RESTRICTED
+    jnz .mas_restricted
+    MV_LIVE_OR rdi, .mas_released
+
+    mov edi, PyMemoryViewObject_size
+    lea rsi, [rel memoryview_type]
+    call gc_alloc
+    mov rbx, rax
+    mov [rbp - MAS_NEW], rbx
+    mov qword [rbx + PyMemoryViewObject.mv_mbuf], 0
+    mov qword [rbx + PyMemoryViewObject.mv_exports], 0
+    mov qword [rbx + PyMemoryViewObject.mv_hash], -1
+    mov qword [rbx + PyMemoryViewObject.mv_shape], 0
+    mov qword [rbx + PyMemoryViewObject.mv_strides], 0
+
+    mov rdi, [rbp - MAS_SRC]
+    OBJ_LOCK rdi
+    MV_LIVE_OR rdi, .mas_unlock_released
+    mov rcx, [rdi + PyMemoryViewObject.mv_mbuf]
+    mov rax, [rdi + PyMemoryViewObject.mv_buf]
+    mov [rbx + PyMemoryViewObject.mv_buf], rax
+    mov rax, [rdi + PyMemoryViewObject.mv_len]
+    mov [rbx + PyMemoryViewObject.mv_len], rax
+    mov rax, [rdi + PyMemoryViewObject.mv_itemsize]
+    mov [rbx + PyMemoryViewObject.mv_itemsize], rax
+    mov rax, [rdi + PyMemoryViewObject.mv_format]
+    mov [rbx + PyMemoryViewObject.mv_format], rax
+    mov rax, [rdi + PyMemoryViewObject.mv_readonly]
+    mov [rbx + PyMemoryViewObject.mv_readonly], rax
+    mov rax, [rdi + PyMemoryViewObject.mv_stride]
+    mov [rbx + PyMemoryViewObject.mv_stride], rax
+    mov rax, [rdi + PyMemoryViewObject.mv_ndim]
+    mov [rbx + PyMemoryViewObject.mv_ndim], rax
+    mov rax, [rdi + PyMemoryViewObject.mv_flags]
+    and rax, ~(MV_FLAG_RESTRICTED | MV_FLAG_OWNS_ARRAYS)
+    mov [rbx + PyMemoryViewObject.mv_flags], rax
+    mov [rbx + PyMemoryViewObject.mv_mbuf], rcx
+    INCREF rcx
+    OBJ_LOCK rcx
+    inc qword [rcx + PyManagedBufferObject.mb_exports]
+    OBJ_UNLOCK rcx
+    mov r8, [rdi + PyMemoryViewObject.mv_shape]
+    mov r9, [rdi + PyMemoryViewObject.mv_strides]
+    OBJ_UNLOCK rdi
+
+    mov rcx, [rbx + PyMemoryViewObject.mv_ndim]
+    test rcx, rcx
+    jz .mas_track
+    cmp rcx, 1
+    jne .mas_copy_nd
+    mov rax, [r8]
+    mov [rbx + PyMemoryViewObject.mv_small_shape], rax
+    lea rax, [rbx + PyMemoryViewObject.mv_small_shape]
+    mov [rbx + PyMemoryViewObject.mv_shape], rax
+    mov rax, [r9]
+    mov [rbx + PyMemoryViewObject.mv_small_stride], rax
+    lea rax, [rbx + PyMemoryViewObject.mv_small_stride]
+    mov [rbx + PyMemoryViewObject.mv_strides], rax
+    jmp .mas_track
+.mas_copy_nd:
+    push r8
+    push r9
+    mov rdi, rcx
+    shl rdi, 4
+    call ap_malloc
+    pop r9
+    pop r8
+    mov [rbx + PyMemoryViewObject.mv_shape], rax
+    mov rcx, [rbx + PyMemoryViewObject.mv_ndim]
+    lea rdx, [rax + rcx*8]
+    mov [rbx + PyMemoryViewObject.mv_strides], rdx
+    or qword [rbx + PyMemoryViewObject.mv_flags], MV_FLAG_OWNS_ARRAYS
+    push r9
+    sub rsp, 8
+    mov rdi, rax
+    mov rsi, r8
+    mov rdx, rcx
+    shl rdx, 3
+    call ap_memcpy
+    add rsp, 8
+    pop rsi
+    mov rdi, [rbx + PyMemoryViewObject.mv_strides]
+    mov rdx, [rbx + PyMemoryViewObject.mv_ndim]
+    shl rdx, 3
+    call ap_memcpy
+.mas_track:
+    mov rdi, rbx
+    call gc_track
+    mov rax, rbx
+    pop rbx
+    leave
+    ret
+.mas_unlock_released:
+    OBJ_UNLOCK rdi
+    mov rdi, rbx
+    call gc_dealloc
+.mas_released:
+    call memoryview_set_released
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+.mas_restricted:
+    SET_EXC exc_ValueError_type, "cannot create new view on restricted memoryview"
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+END_FUNC memoryview_alloc_shared
+
+;; ============================================================================
+;; memoryview_from_object(rdi = obj Value) -> PyMemoryViewObject* or 0
+;; Fails: 0
+;; ============================================================================
+MFO_MV_OBJ   equ 8
+MFO_MV_FRAME equ 24             ; + 1 push (rbx) = 32, 16-aligned
+global memoryview_from_object
+DEF_FUNC memoryview_from_object, MFO_MV_FRAME
+    push rbx
+    mov [rbp - MFO_MV_OBJ], rdi
+    V_TEST_PTR rdi, rax
+    ja .mfo_not_buf
+    test rdi, rdi
+    jz .mfo_not_buf
+    lea rcx, [rel memoryview_type]
+    cmp [rdi + PyObject.ob_type], rcx
+    je .mfo_from_mv
+
+    call PyObject_CheckBuffer
+    test eax, eax
+    jz .mfo_not_buf
+    mov rdi, [rbp - MFO_MV_OBJ]
+    mov esi, PyBUF_FULL_RO
+    call mbuf_from_object
+    ERR_NULL .mfo_fail
+    mov rbx, rax
+    mov rdi, rbx
+    call memoryview_from_mbuf   ; err: result returned directly after mbuf decref
+    mov rdi, rbx
+    push rax
+    sub rsp, 8
+    call obj_decref
+    add rsp, 8
+    pop rax
+    pop rbx
+    leave
+    ret
+.mfo_from_mv:
+    call memoryview_alloc_shared ; err: result returned directly to caller
+    pop rbx
+    leave
+    ret
+.mfo_not_buf:
+    mov rsi, [rbp - MFO_MV_OBJ]
+    CSTRING rdi, `memoryview: a bytes-like object is required, not '\x01'`
+    extern set_type_error_with_name
+    call set_type_error_with_name
+.mfo_fail:
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+END_FUNC memoryview_from_object
+
+;; ============================================================================
+;; memoryview_from_buffer_restricted(rdi = Py_buffer*) -> PyMemoryViewObject* or 0
+;; Fails: 0
+;; ============================================================================
+global memoryview_from_buffer_restricted
+DEF_FUNC memoryview_from_buffer_restricted, 8 ; + 1 push = 16, 16-aligned
+    push rbx
+    call mbuf_from_raw_view
+    mov rbx, rax
+    mov rdi, rbx
+    call memoryview_from_mbuf   ; err: checked via test rax, rax below
+    test rax, rax
+    jz .mfr_drop
+    or qword [rax + PyMemoryViewObject.mv_flags], MV_FLAG_RESTRICTED
+.mfr_drop:
+    push rax
+    sub rsp, 8
+    mov rdi, rbx
+    call obj_decref
+    add rsp, 8
+    pop rax
+    pop rbx
+    leave
+    ret
+END_FUNC memoryview_from_buffer_restricted
+
+;; ============================================================================
+;; memoryview_type_call(type, args, nargs) -> PyMemoryViewObject* or 0
+;; Fails: 0
 ;; ============================================================================
 global memoryview_type_call
-MV_ARG   equ 8              ; args[0] as it arrived, for the refusal
-MV_BUF   equ 16             ; what a tp_as_buffer slot answered, held across
-MV_LEN   equ 24             ;   the allocation and the acquire
-MV_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
-;; memoryview_type_call(type, args, nargs) -> (rax, edx) = a view, TAG_PTR
-;; Fails: 0
-DEF_FUNC memoryview_type_call, MV_FRAME
-    ; rdi=type, rsi=args, rdx=nargs
+DEF_FUNC memoryview_type_call
     cmp rdx, 1
     jne .mv_nargs_error
-    mov rdi, [rsi]                     ; arg0 payload
-    mov [rbp - MV_ARG], rdi
-    ; Must be a bytes-like object (reject all non-pointer tags)
-    V_TEST_PTR_M [rsi], r11      ; args[0] a pointer?
-    ja .mv_error
-    mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
-    jne .mv_check_bytearray
-
-.mv_from_bytes:
-    ; rdi = the source, bytes or bytearray
-    push rdi
-    mov edi, PyMemoryViewObject_size
-    call ap_malloc
-    pop rdi                            ; source
-
-    ; Init header
-    INIT_OBJ_RC rax
-    lea rcx, [rel memoryview_type]
-    mov [rax + PyMemoryViewObject.ob_type], rcx
-    mov qword [rax + PyMemoryViewObject.mv_exports], 0
-    mov qword [rax + PyMemoryViewObject.mv_hash], -1
-    mov [rax + PyMemoryViewObject.mv_source], rdi
-    push rax                           ; save result
-    push rdi                           ; save for INCREF
-    INCREF rdi
-    ; A bytearray source counts this view, so a later resize can refuse.  The
-    ; BytesIO sites below already do the equivalent through io_buffer_*; this
-    ; arm called neither, which is the hole.
-    call bytearray_export_acquired
-    pop rdi
-    pop rax
-
-    ; A bytes keeps its data inline and a bytearray does not, so the two
-    ; cannot share one read -- which is what this did while the layouts
-    ; happened to match.
-    push rax
-    push rdi
-    call bytes_like_ptr_len            ; rax = data, r10 = length
-    mov rcx, rax
-    pop rdi
-    pop rax
-    mov [rax + PyMemoryViewObject.mv_buf], rcx
-    mov [rax + PyMemoryViewObject.mv_len], r10
-
-    ; A view starts out over single bytes, and is read-only exactly when its
-    ; source is bytes (or a bytes subclass).
-    mov qword [rax + PyMemoryViewObject.mv_itemsize], 1
-    mov qword [rax + PyMemoryViewObject.mv_stride], 1
-    lea rcx, [rel mv_format_B]
-    mov [rax + PyMemoryViewObject.mv_format], rcx
-    mov rcx, [rdi + PyObject.ob_type]
-    lea rdx, [rel bytes_type]
-    cmp rcx, rdx
-    je .mv_fb_ro
-    lea rdx, [rel bytearray_type]
-    cmp rcx, rdx
-    je .mv_fb_rw
-    push rax
-    push rdi
-    mov rdi, rcx
-    lea rsi, [rel bytes_type]
-    extern type_is_subtype
-    call type_is_subtype
-    mov ecx, eax
-    pop rdi
-    pop rax
-    mov [rax + PyMemoryViewObject.mv_readonly], rcx
-    jmp .mv_fb_ret
-.mv_fb_ro:
-    mov qword [rax + PyMemoryViewObject.mv_readonly], 1
-    jmp .mv_fb_ret
-.mv_fb_rw:
-    mov qword [rax + PyMemoryViewObject.mv_readonly], 0
-.mv_fb_ret:
+    mov rdi, [rsi]
+    call memoryview_from_object ; err: result returned directly to caller
     leave
     ret
-
-.mv_check_bytearray:
-    lea rcx, [rel bytearray_type]
-    cmp rax, rcx
-    je .mv_from_bytes
-    lea rcx, [rel memoryview_type]
-    cmp rax, rcx
-    je .mv_from_view
-    ; Subclasses of bytes or bytearray share the same layout.
-    mov rdi, rax
-    lea rsi, [rel bytes_type]
-    call type_is_subtype
-    test eax, eax
-    jnz .mv_sub_bytes
-    mov rdi, [rbp - MV_ARG]
-    mov rdi, [rdi + PyObject.ob_type]
-    lea rsi, [rel bytearray_type]
-    call type_is_subtype
-    test eax, eax
-    jnz .mv_sub_bytes
-    jmp .mv_error
-.mv_sub_bytes:
-    mov rdi, [rbp - MV_ARG]
-    jmp .mv_from_bytes
-
-.mv_from_view:
-    ; memoryview(memoryview) shares the same window, as CPython's does -- but
-    ; there is no window to share once the original has been released.
-    MV_LIVE_OR rdi, .mv_released
-    push rdi
-    mov edi, PyMemoryViewObject_size
-    call ap_malloc
-    pop rdi
-    INIT_OBJ_RC rax
-    lea rcx, [rel memoryview_type]
-    mov [rax + PyMemoryViewObject.ob_type], rcx
-    mov qword [rax + PyMemoryViewObject.mv_exports], 0
-    mov qword [rax + PyMemoryViewObject.mv_hash], -1
-    OBJ_LOCK rdi
-    MV_LIVE_OR rdi, .mv_view_released_free
-    mov rcx, [rdi + PyMemoryViewObject.mv_source]
-    mov [rax + PyMemoryViewObject.mv_source], rcx
-    test rcx, rcx
-    jz .mv_view_no_src
-    INCREF rcx
-    push rax
-    push rdi
-    mov rdi, rcx
-    call mv_source_acquired     ; a second view is a second export, on every
-    pop rdi                     ; counter the dealloc will decrement
-    pop rax
-.mv_view_no_src:
-    mov rcx, [rdi + PyMemoryViewObject.mv_buf]
-    mov [rax + PyMemoryViewObject.mv_buf], rcx
-    mov rcx, [rdi + PyMemoryViewObject.mv_len]
-    mov [rax + PyMemoryViewObject.mv_len], rcx
-    mov rcx, [rdi + PyMemoryViewObject.mv_itemsize]
-    mov [rax + PyMemoryViewObject.mv_itemsize], rcx
-    mov rcx, [rdi + PyMemoryViewObject.mv_format]
-    mov [rax + PyMemoryViewObject.mv_format], rcx
-    mov rcx, [rdi + PyMemoryViewObject.mv_readonly]
-    mov [rax + PyMemoryViewObject.mv_readonly], rcx
-    mov rcx, [rdi + PyMemoryViewObject.mv_stride]
-    mov [rax + PyMemoryViewObject.mv_stride], rcx
-    OBJ_UNLOCK rdi
-    leave
-    ret
-.mv_view_released_free:
-    OBJ_UNLOCK rdi
-    mov rdi, rax
-    call ap_free
-    jmp .mv_released
-
 .mv_nargs_error:
     mov rsi, rdx
     CSTRING rdx, " given)"
     CSTRING rdi, "memoryview() takes at most 1 argument ("
     extern set_type_error_counted
     call set_type_error_counted
-    jmp .mv_fail
-
-.mv_error:
-    ; Before refusing, ask the TYPE.  bytes, bytearray and memoryview each have
-    ; an arm above because each needs its own export accounting and its own
-    ; readonly answer; anything else that can hand over a run of bytes says so
-    ; through tp_as_buffer, and array is the first.
-    mov rdi, [rbp - MV_ARG]
-    V_TEST_PTR rdi, rax
-    ja .mv_really_error
-    mov rax, [rdi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_as_buffer]
-    test rax, rax
-    jnz .mv_from_slot
-
-.mv_really_error:
-    ; PEP 688: a class written in Python exports through __buffer__.
-    mov rdi, [rbp - MV_ARG]
-    call memoryview_from_dunder_buffer
-    test rax, rax
-    jnz .mv_dunder_done
-    test ecx, ecx
-    jnz .mv_dunder_done         ; it raised: 0, with the exception pending
-    mov rsi, [rbp - MV_ARG]
-    CSTRING rdi, `memoryview: a bytes-like object is required, not '\x01'`
-    extern set_type_error_with_name
-    call set_type_error_with_name
-    jmp .mv_fail
-.mv_from_slot:
-    ; The generic exporter road: a read-only view of one-byte items over
-    ; whatever the slot points at.  Read-only because a buffer reached this way
-    ; has told us where its bytes are and nothing about whether they may move
-    ; -- array's can, when it grows -- so writing through the view is refused
-    ; rather than silently aimed at a stale pointer.
-    ;
-    ; The buffer is fetched BEFORE the view is allocated, because the slot may
-    ; decline: its ecx says whether it answered at all, and building a view
-    ; around whatever was left in rax is how a declining exporter would have
-    ; become a wild pointer.
-    mov [rbp - MV_ARG], rdi
-    mov rcx, [rdi + PyObject.ob_type]
-    mov rcx, [rcx + PyTypeObject.tp_as_buffer]
-    mov esi, BUF_GET
-    call rcx                        ; rax = data, rdx = length, ecx = answered
-    test ecx, ecx
-    jz .mv_really_error
-    mov [rbp - MV_BUF], rax
-    mov [rbp - MV_LEN], rdx
-
-    mov edi, PyMemoryViewObject_size
-    call ap_malloc
-    mov rdi, [rbp - MV_ARG]
-    INIT_OBJ_RC rax
-    lea rcx, [rel memoryview_type]
-    mov [rax + PyMemoryViewObject.ob_type], rcx
-    mov qword [rax + PyMemoryViewObject.mv_exports], 0
-    mov qword [rax + PyMemoryViewObject.mv_hash], -1
-    mov [rax + PyMemoryViewObject.mv_source], rdi
-    push rax
-    push rdi
-    INCREF rdi                      ; the view holds its source
-    pop rdi
-    pop rax
-
-    ; And the exporter counts it, so that a resize while this view is alive is
-    ; refused rather than leaving the pointer below dangling.
-    push rax
-    push rax
-    mov rcx, [rdi + PyObject.ob_type]
-    mov rcx, [rcx + PyTypeObject.tp_as_buffer]
-    mov esi, BUF_ACQUIRE
-    call rcx
-    ; Re-read (buf, len) now that the export count pins the exporter's buffer.
-    mov rdi, [rbp - MV_ARG]
-    mov rcx, [rdi + PyObject.ob_type]
-    mov rcx, [rcx + PyTypeObject.tp_as_buffer]
-    mov esi, BUF_GET
-    call rcx
-    mov [rbp - MV_BUF], rax
-    mov [rbp - MV_LEN], rdx
-    pop rax
-    pop rax
-
-    mov r10, [rbp - MV_BUF]
-    mov r11, [rbp - MV_LEN]
-    mov [rax + PyMemoryViewObject.mv_buf], r10
-    mov [rax + PyMemoryViewObject.mv_len], r11
-
-    ; The defaults, and then the exporter's own answer if it has one.  An
-    ; array's items are not bytes: without asking, memoryview(array("i", [1,
-    ; 2, 3])) had itemsize 1, format "B", length 12 and tolist() of the
-    ; twelve bytes.  An exporter that does not implement BUF_GETINFO answers
-    ; 0 and keeps exactly what was assumed of every exporter before the mode
-    ; existed.
-    mov qword [rax + PyMemoryViewObject.mv_itemsize], 1
-    mov qword [rax + PyMemoryViewObject.mv_stride], 1
-    lea rcx, [rel mv_format_B]
-    mov [rax + PyMemoryViewObject.mv_format], rcx
-    mov qword [rax + PyMemoryViewObject.mv_readonly], 1
-
-    push rax
-    push rax                        ; an even count keeps rsp 16-aligned
-    mov rdi, [rbp - MV_ARG]
-    mov rcx, [rdi + PyObject.ob_type]
-    mov rcx, [rcx + PyTypeObject.tp_as_buffer]
-    mov esi, BUF_GETINFO
-    call rcx                        ; rax = format cstr or 0, rdx = itemsize,
-                                    ; ecx = 1 when writable
-    mov r10, rax
-    mov r11, rdx
-    mov r8d, ecx
-    pop rax
-    pop rax
-    test r10, r10
-    jz .mv_slot_defaults
-    mov [rax + PyMemoryViewObject.mv_format], r10
-    mov [rax + PyMemoryViewObject.mv_itemsize], r11
-    ; mv_stride stays 1: it is a multiplier in ITEMS, and 1 is what
-    ; c_contiguous answers with -- not a byte stride.
-    xor ecx, ecx
-    test r8d, r8d
-    jnz .mv_slot_writable
-    mov ecx, 1
-.mv_slot_writable:
-    mov [rax + PyMemoryViewObject.mv_readonly], rcx
-.mv_slot_defaults:
-    leave
-    ret
-.mv_dunder_done:
-    test rax, rax
-    jz .mv_dunder_raised
-    leave
-    ret
-.mv_released:
-    call memoryview_set_released
-.mv_dunder_raised:
-.mv_fail:
-    RET_NULL                    ; nothing has been built on any path here
+    RET_NULL
     leave
     ret
 END_FUNC memoryview_type_call
 
 ;; ============================================================================
-;; memoryview_from_dunder_buffer(rdi = an object Value) -> rax = an owned
-;;   memoryview; or rax = 0 with ecx = 0 when its class has no __buffer__,
-;;   or rax = 0 with ecx = 1 when __buffer__ raised or answered something
-;;   that is not a memoryview (the exception is then pending)
-;;
-;; PEP 688's Python-level buffer protocol, which memoryview() and bytes() ask
-;; after every C-level exporter has declined.  Only a heaptype can define it.
-;; The view __buffer__ answers is handed on as it is, rather than wrapped in a
-;; second one: every field a wrapper would copy is already right.
+;; memoryview_bf_getbuffer(rdi = mv, rsi = Py_buffer*, edx = flags)
+;;   -> eax = 0 ok, -1 err
+;; Fails: -1
 ;; ============================================================================
-MDB_OBJ   equ 8
-MDB_ARGS  equ 32                ; [object, flags] at [rbp-32 .. rbp-16]
-MDB_FRAME equ 32                ; + 0 pushes = 32, 16-aligned
-global memoryview_from_dunder_buffer
-DEF_FUNC memoryview_from_dunder_buffer, MDB_FRAME
-    mov [rbp - MDB_OBJ], rdi
-    V_TEST_PTR rdi, rax
-    ja .mdb_none
-    test rdi, rdi
-    jz .mdb_none
-    mov rax, [rdi + PyObject.ob_type]
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
-    jz .mdb_none
-    mov rdi, rax
-    lea rsi, [rel mv_dunder_buffer]
-    extern dunder_lookup
-    call dunder_lookup
-    test rax, rax
-    jz .mdb_none
-    push rax
-    sub rsp, 8
-    mov rcx, [rbp - MDB_OBJ]
-    mov [rbp - MDB_ARGS], rcx
-    mov rcx, V_INT(0x11C)       ; PyBUF_FULL_RO, what CPython's memoryview asks
-    mov [rbp - MDB_ARGS + 8], rcx
-    mov rdi, rax
-    lea rsi, [rbp - MDB_ARGS]
-    mov edx, 2
-    extern obj_call_n
-    call obj_call_n             ; err: checked via ERR_NULL .mdb_raised below
-    mov r8, rax
-    add rsp, 8
-    pop rdi
-    push r8
-    sub rsp, 8
-    DECREF_V rdi, rcx
-    add rsp, 8
-    pop rax
-    ERR_NULL .mdb_raised
-    V_TEST_PTR rax, rcx
-    ja .mdb_wrong
-    lea rcx, [rel memoryview_type]
-    cmp [rax + PyObject.ob_type], rcx
-    jne .mdb_wrong_ptr
-    xor ecx, ecx
-    leave
-    ret
-.mdb_wrong_ptr:
-    mov rdi, rax
-    call obj_decref
-    jmp .mdb_wrong_msg
-.mdb_wrong:
-    DECREF_V rax, rcx
-.mdb_wrong_msg:
-    extern set_exception
-    lea rdi, [rel exc_TypeError_type]
-    CSTRING rsi, "__buffer__ returned non-memoryview object"
-    call set_exception
-.mdb_raised:
-    xor eax, eax
-    mov ecx, 1
-    leave
-    ret
-.mdb_none:
-    xor eax, eax
-    xor ecx, ecx
-    leave
-    ret
-END_FUNC memoryview_from_dunder_buffer
-
-
-;; ============================================================================
-;; mv_source_acquired(rdi = the object a derived view is now sharing)
-;;   -> nothing
-;;
-;; The three counts an exporter may keep, taken together: bytearray's own,
-;; BytesIO's own, and tp_as_buffer's BUF_ACQUIRE.
-;;
-;; memoryview_dealloc_proper releases all three unconditionally, so a
-;; constructor that took only the first two left the slot's count one BELOW
-;; what was outstanding -- and the exporter then allowed a resize under a live
-;; view.  All three DERIVED constructors did: a slice, a cast, and a view of a
-;; view.  `array.array` is the exporter that shows it, and lib/_io.py's
-;; readinto does `b = b.cast("B")`, so it is the ordinary path and not a
-;; corner.
-;; ============================================================================
-MSA_FRAME equ 8                 ; + 1 push: rsp is 16-aligned at every call
-DEF_FUNC_LOCAL mv_source_acquired, MSA_FRAME
+MVB_SELF  equ 8
+MVB_VIEW  equ 16
+MVB_FLAGS equ 24
+MVB_FRAME equ 24                ; + 1 push (rbx) = 32, 16-aligned
+global memoryview_bf_getbuffer
+DEF_FUNC memoryview_bf_getbuffer, MVB_FRAME
     push rbx
     mov rbx, rdi
-    call bytearray_export_acquired
-    mov rdi, rbx
-    call io_buffer_acquired
-    mov rcx, [rbx + PyObject.ob_type]
-    mov rcx, [rcx + PyTypeObject.tp_as_buffer]
-    test rcx, rcx
-    jz .msa_no_slot
-    mov rdi, rbx
-    mov esi, BUF_ACQUIRE
-    call rcx
-.msa_no_slot:
+    mov [rbp - MVB_SELF], rdi
+    mov [rbp - MVB_VIEW], rsi
+    mov [rbp - MVB_FLAGS], edx
+
+    MV_LIVE_OR rbx, .mvb_released
+    test qword [rbx + PyMemoryViewObject.mv_flags], MV_FLAG_RESTRICTED
+    jnz .mvb_restricted
+
+    ; Writable check
+    test edx, PyBUF_WRITABLE
+    jz .mvb_chk_contig
+    cmp qword [rbx + PyMemoryViewObject.mv_readonly], 0
+    jne .mvb_not_writable
+
+.mvb_chk_contig:
+    mov eax, edx
+    and eax, PyBUF_C_CONTIGUOUS
+    cmp eax, PyBUF_C_CONTIGUOUS
+    je .mvb_need_c
+    mov eax, edx
+    and eax, PyBUF_F_CONTIGUOUS
+    cmp eax, PyBUF_F_CONTIGUOUS
+    je .mvb_need_f
+    mov eax, edx
+    and eax, PyBUF_ANY_CONTIGUOUS
+    cmp eax, PyBUF_ANY_CONTIGUOUS
+    je .mvb_need_any
+    mov eax, edx
+    and eax, PyBUF_STRIDES
+    cmp eax, PyBUF_STRIDES
+    je .mvb_fill
+.mvb_need_c:
+    test qword [rbx + PyMemoryViewObject.mv_flags], MV_FLAG_C_CONTIG
+    jnz .mvb_fill
+    SET_EXC exc_BufferError_type, "memoryview: underlying buffer is not C-contiguous"
+    jmp .mvb_err
+.mvb_need_f:
+    test qword [rbx + PyMemoryViewObject.mv_flags], MV_FLAG_F_CONTIG
+    jnz .mvb_fill
+    SET_EXC exc_BufferError_type, "memoryview: underlying buffer is not Fortran contiguous"
+    jmp .mvb_err
+.mvb_need_any:
+    test qword [rbx + PyMemoryViewObject.mv_flags], MV_FLAG_ANY_CONTIG
+    jnz .mvb_fill
+    SET_EXC exc_BufferError_type, "memoryview: underlying buffer is not contiguous"
+    jmp .mvb_err
+
+.mvb_fill:
+    OBJ_LOCK rbx
+    MV_LIVE_OR rbx, .mvb_unlock_released
+    inc qword [rbx + PyMemoryViewObject.mv_exports]
+    OBJ_UNLOCK rbx
+
+    mov rdi, [rbp - MVB_VIEW]
+    mov edx, [rbp - MVB_FLAGS]
+    mov rax, [rbx + PyMemoryViewObject.mv_buf]
+    mov [rdi + Py_buffer.buf], rax
+    mov [rdi + Py_buffer.obj], rbx
+    mov rax, [rbx + PyMemoryViewObject.mv_len]
+    mov [rdi + Py_buffer.len], rax
+    mov rax, [rbx + PyMemoryViewObject.mv_itemsize]
+    mov [rdi + Py_buffer.itemsize], rax
+    mov eax, dword [rbx + PyMemoryViewObject.mv_readonly]
+    mov [rdi + Py_buffer.readonly], eax
+    mov eax, dword [rbx + PyMemoryViewObject.mv_ndim]
+    mov [rdi + Py_buffer.ndim], eax
+    mov qword [rdi + Py_buffer.suboffsets], 0
+    mov qword [rdi + Py_buffer.internal], 0
+
+    xor eax, eax
+    test edx, PyBUF_FORMAT
+    jz .mvb_set_fmt
+    mov rax, [rbx + PyMemoryViewObject.mv_format]
+.mvb_set_fmt:
+    mov [rdi + Py_buffer.format], rax
+
+    xor eax, eax
+    test edx, PyBUF_ND
+    jz .mvb_set_shape
+    mov rax, [rbx + PyMemoryViewObject.mv_shape]
+.mvb_set_shape:
+    mov [rdi + Py_buffer.shape], rax
+
+    xor eax, eax
+    mov ecx, edx
+    and ecx, PyBUF_STRIDES
+    cmp ecx, PyBUF_STRIDES
+    jne .mvb_set_strides
+    mov rax, [rbx + PyMemoryViewObject.mv_strides]
+.mvb_set_strides:
+    mov [rdi + Py_buffer.strides], rax
+
+    INCREF rbx
+    xor eax, eax
     pop rbx
     leave
     ret
-END_FUNC mv_source_acquired
 
-;; writable_buffer_acquire(rdi = validated writable buffer) -> void
-;; The call holding the buffer keeps its argument alive. The export prevents
-;; a resize or release while that call is using the raw pointer.
-DEF_FUNC_BARE writable_buffer_acquire
-    mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel memoryview_type]
-    cmp rax, rcx
-    je .wba_mv
-    lea rcx, [rel bytearray_type]
-    cmp rax, rcx
-    je bytearray_export_acquired
-    mov rcx, [rax + PyTypeObject.tp_as_buffer]
-    test rcx, rcx
-    jz bytearray_export_acquired
-    mov esi, BUF_ACQUIRE
-    jmp rcx
-.wba_mv:
-    OBJ_LOCK rdi
-    inc qword [rdi + PyMemoryViewObject.mv_exports]
-    OBJ_UNLOCK rdi
-.wba_done:
+.mvb_unlock_released:
+    OBJ_UNLOCK rbx
+.mvb_released:
+    call memoryview_set_released
+    jmp .mvb_err
+.mvb_restricted:
+    SET_EXC exc_ValueError_type, "cannot create new view on restricted memoryview"
+    jmp .mvb_err
+.mvb_not_writable:
+    SET_EXC exc_BufferError_type, "memoryview: underlying buffer is not writable"
+.mvb_err:
+    mov rax, -1
+    pop rbx
+    leave
     ret
-END_FUNC writable_buffer_acquire
+END_FUNC memoryview_bf_getbuffer
 
-;; writable_buffer_release(rdi = value passed to writable_buffer_acquire) -> void
-DEF_FUNC_BARE writable_buffer_release
-    mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel memoryview_type]
-    cmp rax, rcx
-    je .wbr_mv
-    lea rcx, [rel bytearray_type]
-    cmp rax, rcx
-    je bytearray_export_released
-    mov rcx, [rax + PyTypeObject.tp_as_buffer]
-    test rcx, rcx
-    jz bytearray_export_released
-    mov esi, BUF_RELEASE
-    jmp rcx
-.wbr_mv:
-    OBJ_LOCK rdi
-    dec qword [rdi + PyMemoryViewObject.mv_exports]
-    OBJ_UNLOCK rdi
-.wbr_done:
+;; ============================================================================
+;; memoryview_bf_releasebuffer(rdi = mv, rsi = Py_buffer*) -> void
+;; ============================================================================
+global memoryview_bf_releasebuffer
+DEF_FUNC memoryview_bf_releasebuffer, 8 ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    OBJ_LOCK rbx
+    cmp qword [rbx + PyMemoryViewObject.mv_exports], 0
+    jle .mvbr_done
+    dec qword [rbx + PyMemoryViewObject.mv_exports]
+.mvbr_done:
+    OBJ_UNLOCK rbx
+    pop rbx
+    leave
     ret
-END_FUNC writable_buffer_release
+END_FUNC memoryview_bf_releasebuffer
+
+;; ============================================================================
+;; memoryview_release_internal(rdi = mv) -> eax = 0 ok, -1 err
+;; Fails: -1
+;; ============================================================================
+MVRI_BUF   equ 64
+MVRI_ALLOC equ 72               ; + 1 push (rbx) = 80, 16-aligned
+global memoryview_release_internal
+DEF_FUNC memoryview_release_internal, MVRI_ALLOC
+    push rbx
+    mov rbx, rdi
+    OBJ_LOCK rbx
+    test qword [rbx + PyMemoryViewObject.mv_flags], MV_FLAG_RELEASED
+    jnz .mvri_unlock_ok
+    mov rcx, [rbx + PyMemoryViewObject.mv_exports]
+    test rcx, rcx
+    jnz .mvri_unlock_exported
+    or qword [rbx + PyMemoryViewObject.mv_flags], MV_FLAG_RELEASED
+    mov qword [rbx + PyMemoryViewObject.mv_buf], MV_RELEASED
+    mov rax, [rbx + PyMemoryViewObject.mv_mbuf]
+    mov qword [rbx + PyMemoryViewObject.mv_mbuf], 0
+    OBJ_UNLOCK rbx
+    test rax, rax
+    jz .mvri_ok
+    mov rbx, rax                ; mbuf
+    OBJ_LOCK rbx
+    dec qword [rbx + PyManagedBufferObject.mb_exports]
+    mov rcx, [rbx + PyManagedBufferObject.mb_exports]
+    OBJ_UNLOCK rbx
+    test rcx, rcx
+    jg .mvri_drop_mbuf
+    mov rdi, rbx
+    call mbuf_release
+.mvri_drop_mbuf:
+    mov rdi, rbx
+    call obj_decref
+.mvri_ok:
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+.mvri_unlock_ok:
+    OBJ_UNLOCK rbx
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+.mvri_unlock_exported:
+    OBJ_UNLOCK rbx
+    lea rdi, [rbp - MVRI_BUF]
+    mov esi, MVRI_BUF
+    CSTRING rdx, "memoryview has %ld exported buffer%s"
+    CSTRING r8, ""
+    CSTRING r9, "s"
+    cmp rcx, 1
+    cmovne r8, r9
+    xor eax, eax
+    extern snprintf
+    call snprintf wrt ..plt
+    lea rsi, [rbp - MVRI_BUF]
+    lea rdi, [rel exc_BufferError_type]
+    call set_exception
+    mov rax, -1
+    pop rbx
+    leave
+    ret
+END_FUNC memoryview_release_internal
+
+;; ============================================================================
+;; GC traverse / clear / dealloc for memoryview
+;; ============================================================================
+;; memoryview_traverse(rdi = PyMemoryViewObject*, r14 = visitproc) -> void
+DEF_FUNC_LOCAL memoryview_traverse, 8 ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    mov rdi, [rbx + PyMemoryViewObject.mv_mbuf]
+    VISIT_PTR rdi
+    pop rbx
+    leave
+    ret
+END_FUNC memoryview_traverse
+
+;; memoryview_clear(rdi = PyMemoryViewObject*) -> void
+DEF_FUNC_LOCAL memoryview_clear, 8 ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    cmp qword [rbx + PyMemoryViewObject.mv_exports], 0
+    jne .mvc_clr_done
+    call memoryview_release_internal ; err: exports==0 cannot fail
+.mvc_clr_done:
+    pop rbx
+    leave
+    ret
+END_FUNC memoryview_clear
 
 ;; memoryview_dealloc_proper(rdi = PyMemoryViewObject*) -> void
-DEF_FUNC memoryview_dealloc_proper, 8            ; 1 pushes, so rsp is 16-aligned
-    push rdi                           ; save self
-    mov rdi, [rdi + PyMemoryViewObject.mv_source]
+DEF_FUNC memoryview_dealloc_proper, 8 ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    call gc_untrack
+    mov rdi, rbx
+    call memoryview_release_internal ; err: dealloc refcount==0 has no exports
+    test qword [rbx + PyMemoryViewObject.mv_flags], MV_FLAG_OWNS_ARRAYS
+    jz .mvd_free
+    mov rdi, [rbx + PyMemoryViewObject.mv_shape]
     test rdi, rdi
-    jz .mvd_no_source                  ; already released
-    sub rsp, 8                         ; keep rsp 16-aligned across calls
-    push rdi
-    call bytearray_export_released
-    call io_buffer_released
-    ; A source reached through the slot counts its exports there.  Released
-    ; before the decref below, because that may be the source's last reference.
-    mov rdi, [rsp]
-    mov rcx, [rdi + PyObject.ob_type]
-    mov rcx, [rcx + PyTypeObject.tp_as_buffer]
-    test rcx, rcx
-    jz .mvd_no_slot
-    mov esi, BUF_RELEASE
-    call rcx
-.mvd_no_slot:
-    pop rdi
-    add rsp, 8
-    call obj_decref
-.mvd_no_source:
-    pop rdi                            ; restore self
+    jz .mvd_free
+    mov qword [rbx + PyMemoryViewObject.mv_shape], 0
+    mov qword [rbx + PyMemoryViewObject.mv_strides], 0
     call ap_free
+.mvd_free:
+    mov rdi, rbx
+    call gc_dealloc
+    pop rbx
     leave
     ret
 END_FUNC memoryview_dealloc_proper
@@ -967,10 +1153,10 @@ DEF_FUNC_LOCAL mrc_substitute
     lea rdx, [rel memoryview_type]
     cmp rcx, rdx
     jne .mrs_no
-    cmp qword [rdi + PyMemoryViewObject.mv_buf], MV_RELEASED
-    je .mrs_no
-    cmp qword [rdi + PyMemoryViewObject.mv_stride], 1
-    je .mrs_no
+    test qword [rdi + PyMemoryViewObject.mv_flags], MV_FLAG_RELEASED
+    jnz .mrs_no
+    test qword [rdi + PyMemoryViewObject.mv_flags], MV_FLAG_C_CONTIG
+    jnz .mrs_no
     call memoryview_as_bytes  ; err: a released view was turned away just above
     leave
     ret
@@ -1144,14 +1330,21 @@ DEF_FUNC memoryview_getattr, MVG_FRAME
     ret
 
 .mvg_obj:
-    ; A released view has no .obj to report, and CPython refuses rather than
-    ; answering None -- the source is exactly what release() let go of.
     mov rdi, [rbp - MVG_SELF]
     OBJ_LOCK rdi
     MV_LIVE_OR rdi, .mvg_unlock_released
-    mov rax, [rdi + PyMemoryViewObject.mv_source]
+    mov rcx, [rdi + PyMemoryViewObject.mv_mbuf]
+    mov rax, [rcx + PyManagedBufferObject.mb_master + Py_buffer.obj]
     test rax, rax
     jz .mvg_unlock_none
+    ; Unwrap PEP 688 _buffer_wrapper so .obj returns the original exporter
+    lea rdx, [rel bufferwrapper_type]
+    cmp [rax + PyObject.ob_type], rdx
+    jne .mvg_obj_inc
+    mov rax, [rax + PyBufferWrapperObject.bw_obj]
+    test rax, rax
+    jz .mvg_unlock_none
+.mvg_obj_inc:
     INCREF rax
     OBJ_UNLOCK rdi
     leave
@@ -1232,8 +1425,8 @@ END_FUNC memoryview_getattr
 ;; "build_string expects str".
 ;; ============================================================================
 DEF_FUNC memoryview_repr
-    cmp qword [rdi + PyMemoryViewObject.mv_buf], MV_RELEASED
-    je .mvr_released
+    test qword [rdi + PyMemoryViewObject.mv_flags], MV_FLAG_RELEASED
+    jnz .mvr_released
     CSTRING rdi, "<memory>"
     call str_from_cstr_heap
     leave
@@ -1338,16 +1531,8 @@ DEF_FUNC memoryview_method_toreadonly, MVM_FRAME
     test rsi, rsi
     jz .mvro_argerr
     mov rdi, [rdi]
-    mov [rbp - MVM_SELF], rdi
-    MV_LIVE_OR rdi, .mvro_released
-    mov rdi, [rbp - MVM_SELF]
-    mov rsi, rdi
-    lea rdi, [rel memoryview_type]
-    mov edx, 1                      ; nargs
-    lea rsi, [rbp - MVM_SELF]
-    call memoryview_type_call   ; err: the 0 is tested just below
-    test rax, rax
-    jz .mvro_fail
+    call memoryview_alloc_shared
+    ERR_NULL .mvro_fail
     mov qword [rax + PyMemoryViewObject.mv_readonly], 1
     leave
     ret
@@ -1358,84 +1543,22 @@ DEF_FUNC memoryview_method_toreadonly, MVM_FRAME
     ret
 .mvro_argerr:
     FAIL exc_TypeError_type, "toreadonly() takes no arguments", .mvro_fail
-.mvro_released:
-    call memoryview_set_released
-    jmp .mvro_fail
 END_FUNC memoryview_method_toreadonly
 
 ;; memoryview.release(): (rdi = args, rsi = nargs) -> rax = None
 ;; Fails: 0
-;; Releasing twice is allowed. An outstanding export keeps the view live.
-MVR_FRAME equ 64
-DEF_FUNC memoryview_method_release, MVR_FRAME
-    test rsi, rsi
-    jz .mvrl_argerr
+DEF_FUNC memoryview_method_release
+    cmp rsi, 1
+    jne .mvrl_argerr
     mov rdi, [rdi]
-    ; Atomically check state/exports and detach mv_source under OBJ_LOCK;
-    ; release exporter counts and DECREF source after unlocking.
-    OBJ_LOCK rdi
-    ; Releasing twice is not an error, as CPython has it.
-    cmp qword [rdi + PyMemoryViewObject.mv_buf], MV_RELEASED
-    je .mvrl_unlock_done
-    mov rcx, [rdi + PyMemoryViewObject.mv_exports]
-    test rcx, rcx
-    jnz .mvrl_unlock_exported
-    mov qword [rdi + PyMemoryViewObject.mv_buf], MV_RELEASED
-    mov rax, [rdi + PyMemoryViewObject.mv_source]
-    mov qword [rdi + PyMemoryViewObject.mv_source], 0
-    OBJ_UNLOCK rdi
-    test rax, rax
-    jz .mvrl_done
-    push rax                    ; io_buffer_released returns in rax, so the
-    push rax                    ; source has to survive the calls; and a pad
-    mov rdi, rax
-    call bytearray_export_released
-    mov rdi, [rsp]
-    call io_buffer_released     ; a BytesIO counts its live views
-    ; And tp_as_buffer's own count, which the dealloc releases and this did
-    ; not -- so `m.release()` and `with memoryview(a):` left an array pinned
-    ; for good, and the append after them was a BufferError where CPython
-    ; allows it.  mv_source was zeroed above, so the dealloc will not release
-    ; it a second time.
-    mov rdi, [rsp]
-    mov rcx, [rdi + PyObject.ob_type]
-    mov rcx, [rcx + PyTypeObject.tp_as_buffer]
-    test rcx, rcx
-    jz .mvrl_no_slot
-    mov esi, BUF_RELEASE
-    call rcx
-.mvrl_no_slot:
-    pop rdi
-    pop rdi
-    call obj_decref
-.mvrl_done:
+    call memoryview_release_internal
+    ERR_M1 .mvrl_fail
     LOAD_NONE rax
+    INCREF rax
     leave
     ret
-.mvrl_unlock_done:
-    OBJ_UNLOCK rdi
-    jmp .mvrl_done
-.mvrl_unlock_exported:
-    OBJ_UNLOCK rdi
-    jmp .mvrl_exported
 .mvrl_argerr:
     SET_EXC exc_TypeError_type, "release() takes no arguments"
-    jmp .mvrl_fail
-.mvrl_exported:
-    lea rdi, [rbp - MVR_FRAME]
-    mov esi, MVR_FRAME
-    CSTRING rdx, "memoryview has %ld exported buffer%s"
-    CSTRING r8, ""
-    CSTRING r9, "s"
-    cmp rcx, 1
-    cmovne r8, r9
-    xor eax, eax
-    extern snprintf
-    call snprintf wrt ..plt
-    lea rsi, [rbp - MVR_FRAME]
-    lea rdi, [rel exc_BufferError_type]
-    extern set_exception
-    call set_exception
 .mvrl_fail:
     RET_NULL
     leave
@@ -1581,50 +1704,42 @@ DEF_FUNC memoryview_method_cast, MVC_FRAME
     test rdx, rdx
     jnz .mvc_badlen
 
-    mov edi, PyMemoryViewObject_size
-    call ap_malloc
-    test rax, rax
-    jz .mvc_badlen
-    INIT_OBJ_RC rax
-    lea rcx, [rel memoryview_type]
-    mov [rax + PyMemoryViewObject.ob_type], rcx
-    mov qword [rax + PyMemoryViewObject.mv_exports], 0
-    mov qword [rax + PyMemoryViewObject.mv_hash], -1
     mov rdi, [rbp - MVC_SELF]
-    OBJ_LOCK rdi
-    MV_LIVE_OR rdi, .mvc_released_free
-    mov rcx, [rdi + PyMemoryViewObject.mv_source]
-    mov [rax + PyMemoryViewObject.mv_source], rcx
-    test rcx, rcx
-    jz .mvc_no_src
-    INCREF rcx
-    push rax
-    push rdi
-    mov rdi, rcx
-    call mv_source_acquired
-    pop rdi
-    pop rax
-.mvc_no_src:
-    mov rcx, [rdi + PyMemoryViewObject.mv_buf]
-    mov [rax + PyMemoryViewObject.mv_buf], rcx
-    mov rcx, [rdi + PyMemoryViewObject.mv_len]
-    mov [rax + PyMemoryViewObject.mv_len], rcx
-    mov rcx, [rdi + PyMemoryViewObject.mv_readonly]
-    mov [rax + PyMemoryViewObject.mv_readonly], rcx
-    OBJ_UNLOCK rdi
+    call memoryview_alloc_shared
+    ERR_NULL .mvc_fail
     mov rcx, [rbp - MVC_SIZE]
     mov [rax + PyMemoryViewObject.mv_itemsize], rcx
     mov rcx, [rbp - MVC_FMT]
     mov [rax + PyMemoryViewObject.mv_format], rcx
-    ; cast() is refused on a non-contiguous view below, so this is always 1.
     mov qword [rax + PyMemoryViewObject.mv_stride], 1
+    mov qword [rax + PyMemoryViewObject.mv_ndim], 1
+    ; Update 1D inline shape/strides (and free any copied N-D arrays)
+    test qword [rax + PyMemoryViewObject.mv_flags], MV_FLAG_OWNS_ARRAYS
+    jz .mvc_set_1d
+    and qword [rax + PyMemoryViewObject.mv_flags], ~MV_FLAG_OWNS_ARRAYS
+    push rax
+    sub rsp, 8
+    mov rdi, [rax + PyMemoryViewObject.mv_shape]
+    call ap_free
+    add rsp, 8
+    pop rax
+.mvc_set_1d:
+    mov r8, rax
+    mov rax, [r8 + PyMemoryViewObject.mv_len]
+    xor edx, edx
+    div qword [r8 + PyMemoryViewObject.mv_itemsize]
+    mov [r8 + PyMemoryViewObject.mv_small_shape], rax
+    lea rcx, [r8 + PyMemoryViewObject.mv_small_shape]
+    mov [r8 + PyMemoryViewObject.mv_shape], rcx
+    mov rax, [r8 + PyMemoryViewObject.mv_itemsize]
+    mov [r8 + PyMemoryViewObject.mv_small_stride], rax
+    lea rcx, [r8 + PyMemoryViewObject.mv_small_stride]
+    mov [r8 + PyMemoryViewObject.mv_strides], rcx
+    or qword [r8 + PyMemoryViewObject.mv_flags], \
+        MV_FLAG_C_CONTIG | MV_FLAG_F_CONTIG | MV_FLAG_ANY_CONTIG
+    mov rax, r8
     leave
     ret
-.mvc_released_free:
-    OBJ_UNLOCK rdi
-    mov rdi, rax
-    call ap_free
-    jmp .mvc_released
 
 .mvc_not_contiguous:
     FAIL exc_TypeError_type, "memoryview: casts are restricted to C-contiguous views", .mvc_fail
@@ -1837,8 +1952,8 @@ DEF_FUNC_BARE memoryview_iter_next
     OBJ_LOCK rdi
     mov rax, [rdi + PyBytesIterObject.it_seq]
     OBJ_LOCK rax
-    cmp qword [rax + PyMemoryViewObject.mv_buf], MV_RELEASED
-    je .mvin_unlock_done
+    test qword [rax + PyMemoryViewObject.mv_flags], MV_FLAG_RELEASED
+    jnz .mvin_unlock_done
     mov rcx, [rdi + PyBytesIterObject.it_index]
     mov rdx, [rax + PyMemoryViewObject.mv_len]
     push rdi
@@ -1940,61 +2055,34 @@ DEF_FUNC memoryview_subscript, MS_FRAME
 .ms_have_count:
     mov [rbp - MS_COUNT], rdx
 
-    mov edi, PyMemoryViewObject_size
-    call ap_malloc
-    test rax, rax
-    jz .ms_fail
-
-    INIT_OBJ_RC rax
-    lea rcx, [rel memoryview_type]
-    mov [rax + PyMemoryViewObject.ob_type], rcx
-    mov qword [rax + PyMemoryViewObject.mv_exports], 0
-    mov qword [rax + PyMemoryViewObject.mv_hash], -1
-
-    ; Lock source view across live check, field copy, and source export acquire
-    ; so release() cannot free or detach the source concurrently.
     mov rdi, [rbp - MS_OBJ]
-    OBJ_LOCK rdi
-    MV_LIVE_OR rdi, .ms_slice_released_free
-    mov rcx, [rdi + PyMemoryViewObject.mv_itemsize]
-    mov [rax + PyMemoryViewObject.mv_itemsize], rcx
-    mov rdx, [rdi + PyMemoryViewObject.mv_format]
-    mov [rax + PyMemoryViewObject.mv_format], rdx
-    mov rdx, [rdi + PyMemoryViewObject.mv_readonly]
-    mov [rax + PyMemoryViewObject.mv_readonly], rdx
+    call memoryview_alloc_shared
+    ERR_NULL .ms_fail
 
+    mov rdi, [rbp - MS_OBJ]
+    mov rcx, [rax + PyMemoryViewObject.mv_itemsize]
     push rcx
     mov rdx, [rbp - MS_START]
     MV_ITEM_ADDR rcx, rdi, rdx, r8
     mov [rax + PyMemoryViewObject.mv_buf], rcx
     pop rcx
     mov rdx, [rbp - MS_COUNT]
+    mov [rax + PyMemoryViewObject.mv_small_shape], rdx
     imul rdx, rcx
     mov [rax + PyMemoryViewObject.mv_len], rdx
     mov rdx, [rbp - MS_STEP]
     imul rdx, [rdi + PyMemoryViewObject.mv_stride]
     mov [rax + PyMemoryViewObject.mv_stride], rdx
-
-    mov rcx, [rdi + PyMemoryViewObject.mv_source]
-    mov [rax + PyMemoryViewObject.mv_source], rcx
-    test rcx, rcx
-    jz .ms_no_source
-    INCREF rcx
+    imul rdx, rcx
+    mov [rax + PyMemoryViewObject.mv_small_stride], rdx
     push rax
-    push rdi                    ; keep source view for unlock + 16-align
-    mov rdi, rcx
-    call mv_source_acquired
-    pop rdi
+    sub rsp, 8
+    mov rdi, rax
+    call memoryview_compute_contig
+    add rsp, 8
     pop rax
-.ms_no_source:
-    OBJ_UNLOCK rdi
     leave
     ret
-.ms_slice_released_free:
-    OBJ_UNLOCK rdi
-    mov rdi, rax
-    call ap_free
-    jmp .ms_released
 
 .ms_fail:
     xor eax, eax
@@ -2676,16 +2764,19 @@ memoryview_type:
     dq 0                             ; tp_base
     dq 0                             ; tp_dict
     dq 0                             ; tp_mro
-    dq TYPE_FLAG_FINAL          ; tp_flags -- CPython gives this type no
-                                ; Py_TPFLAGS_BASETYPE
+    dq TYPE_FLAG_FINAL | TYPE_FLAG_HAVE_GC | TYPE_FLAG_WEAKREF ; tp_flags
     dq 0                             ; tp_bases
-    dq 0                        ; tp_traverse
-    dq 0                        ; tp_clear
+    dq memoryview_traverse      ; tp_traverse
+    dq memoryview_clear         ; tp_clear
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
-    dq 0                        ; tp_as_buffer
+    dq memoryview_as_buffer     ; tp_as_buffer
 
 section .rodata
+align 8
+memoryview_as_buffer:
+    dq memoryview_bf_getbuffer
+    dq memoryview_bf_releasebuffer
 ; The one-character format codes a view can carry, and the itemsize each one
 ; means in NATIVE terms -- which is the only mode cast() has, so `l` and `L`
 ; are eight bytes here as they are on any LP64 CPython.
@@ -2915,55 +3006,6 @@ DEF_FUNC_BARE mv_f64_to_f16
     mov eax, -1
     ret
 END_FUNC mv_f64_to_f16
-
-;; ============================================================================
-;; builtin_dunder_buffer(rdi = args, rsi = nargs) -> memoryview Value or 0
-;; PEP 688 __buffer__(self, flags) for bytes, bytearray, memoryview, array.
-;; Fails: 0
-;; ============================================================================
-BDB_SELF  equ 8
-BDB_FLAGS equ 16
-BDB_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
-global builtin_dunder_buffer
-DEF_FUNC builtin_dunder_buffer, BDB_FRAME
-    NO_KEYWORDS_RET "__buffer__() takes no keyword arguments", .bdb_fail
-    cmp rsi, 2
-    jne .bdb_arity
-    mov rax, [rdi]
-    mov [rbp - BDB_SELF], rax
-    mov rdi, [rdi + 8]
-    call obj_as_index
-    ERR_M1 .bdb_fail
-    mov [rbp - BDB_FLAGS], rax
-
-    lea rdi, [rel memoryview_type]
-    lea rsi, [rbp - BDB_SELF]
-    mov edx, 1
-    call memoryview_type_call   ; err: checked via test rax, rax below
-    test rax, rax
-    jz .bdb_fail
-    ; If PyBUF_WRITABLE (bit 0) was requested and the view is read-only,
-    ; release/decref the view and raise BufferError.
-    test qword [rbp - BDB_FLAGS], 1
-    jz .bdb_ret
-    cmp qword [rax + PyMemoryViewObject.mv_readonly], 0
-    je .bdb_ret
-    mov rdi, rax
-    call obj_decref
-    extern exc_BufferError_type
-    SET_EXC exc_BufferError_type, "Object is not writable."
-    jmp .bdb_fail
-.bdb_ret:
-    leave
-    ret
-.bdb_arity:
-    SET_EXC exc_TypeError_type, "__buffer__() takes exactly one argument"
-.bdb_fail:
-    xor eax, eax
-    xor edx, edx
-    leave
-    ret
-END_FUNC builtin_dunder_buffer
 
 section .rodata
 mv_fn_tobytes: db "tobytes", 0

@@ -457,7 +457,9 @@ END_FUNC bytesio_readline_fn
 ;; bytesio_readinto_fn(rdi = args, rsi = nargs) -> rax = int Value or 0
 ;; ============================================================================
 BRI_SELF  equ 8
-BRI_FRAME equ 16            ; + 0 pushes = 16
+BRI_N     equ 16
+BRI_VIEW  equ 112           ; Py_buffer (96 bytes) at [rbp-112..rbp-16]
+BRI_FRAME equ 112           ; + 0 pushes = 112, 16-aligned
 
 DEF_FUNC bytesio_readinto_fn, BRI_FRAME
     cmp rsi, 2
@@ -471,9 +473,10 @@ DEF_FUNC bytesio_readinto_fn, BRI_FRAME
     mov rdi, rsi
     lea rax, [rel io_msg_binto]
     mov [gs:ThreadState.ts_io_readinto_msg], rax
-    call fileio_writable_buffer   ; rax = data, r10 = length
+    lea rsi, [rbp - BRI_VIEW]
+    call fileio_writable_buffer
     mov qword [gs:ThreadState.ts_io_readinto_msg], 0
-    ERR_PENDING .fail
+    ERR_M1 .fail
 
     mov rdi, [rbp - BRI_SELF]
     mov rcx, [rdi + PyBytesIOObject.bio_size]
@@ -481,18 +484,25 @@ DEF_FUNC bytesio_readinto_fn, BRI_FRAME
     jg .bri_avail
     xor ecx, ecx
 .bri_avail:
+    mov r10, [rbp - BRI_VIEW + Py_buffer.len]
     cmp rcx, r10
     jle .bri_have_n
     mov rcx, r10
 .bri_have_n:
+    mov [rbp - BRI_N], rcx
     mov rsi, [rdi + PyBytesIOObject.bio_buf]
     add rsi, [rdi + PyBytesIOObject.bio_pos]
     add [rdi + PyBytesIOObject.bio_pos], rcx
-    mov rdi, rax
+    mov rdi, [rbp - BRI_VIEW + Py_buffer.buf]
     mov rdx, rcx
-    push rdx
+    test rdx, rdx
+    jz .bri_rel
     call ap_memcpy
-    pop rdx
+.bri_rel:
+    lea rdi, [rbp - BRI_VIEW]
+    extern PyBuffer_Release
+    call PyBuffer_Release
+    mov rdx, [rbp - BRI_N]
     V_PACK_I64 rdx, rcx
     mov rax, rdx
     leave
@@ -510,10 +520,10 @@ END_FUNC bytesio_readinto_fn
 ;; bytesio_write_fn(rdi = args, rsi = nargs) -> rax = int Value or 0
 ;; ============================================================================
 BW_SELF   equ 8
-BW_DATA   equ 16
+BW_ARG    equ 16
 BW_LEN    equ 24
-BW_ARG    equ 32
-BW_FRAME  equ 32            ; + 0 pushes = 32
+BW_VIEW   equ 120           ; Py_buffer (96 bytes) at [rbp-120..rbp-24]
+BW_FRAME  equ 128           ; + 0 pushes = 128, 16-aligned
 
 DEF_FUNC bytesio_write_fn, BW_FRAME
     cmp rsi, 2
@@ -528,11 +538,13 @@ DEF_FUNC bytesio_write_fn, BW_FRAME
     cmp qword [rdi + PyBytesIOObject.bio_exports], 0
     jne .bw_exported
 
-    mov rdi, rsi
-    call bytes_like_ptr_len
-    test ecx, ecx
-    jz .bw_type
-    mov [rbp - BW_DATA], rax
+    mov rdi, [rbp - BW_ARG]
+    lea rsi, [rbp - BW_VIEW]
+    xor edx, edx            ; PyBUF_SIMPLE
+    extern PyObject_GetBuffer
+    call PyObject_GetBuffer
+    ERR_M1 .fail
+    mov r10, [rbp - BW_VIEW + Py_buffer.len]
     mov [rbp - BW_LEN], r10
 
     mov rdi, [rbp - BW_SELF]
@@ -563,10 +575,12 @@ DEF_FUNC bytesio_write_fn, BW_FRAME
     mov rdi, [rdi + PyBytesIOObject.bio_buf]
     mov rax, [rbp - BW_SELF]
     add rdi, [rax + PyBytesIOObject.bio_pos]
-    mov rsi, [rbp - BW_DATA]
+    mov rsi, [rbp - BW_VIEW + Py_buffer.buf]
     mov rdx, [rbp - BW_LEN]
+    test rdx, rdx
+    jz .bw_copied
     call ap_memcpy
-
+.bw_copied:
     mov rdi, [rbp - BW_SELF]
     mov rax, [rdi + PyBytesIOObject.bio_pos]
     add rax, [rbp - BW_LEN]
@@ -576,6 +590,8 @@ DEF_FUNC bytesio_write_fn, BW_FRAME
     mov [rdi + PyBytesIOObject.bio_size], rax
 .bw_size_ok:
     OBJ_UNLOCK rdi
+    lea rdi, [rbp - BW_VIEW]
+    call PyBuffer_Release
     mov rdx, [rbp - BW_LEN]
     V_PACK_I64 rdx, rcx
     mov rax, rdx
@@ -584,24 +600,23 @@ DEF_FUNC bytesio_write_fn, BW_FRAME
 .bw_unlock_closed:
     OBJ_UNLOCK rdi
     call bytesio_check          ; err: sets ValueError on closed buffer
-    jmp .fail
+    jmp .bw_rel_fail
 .bw_unlock_exported:
     OBJ_UNLOCK rdi
+    SET_EXC exc_BufferError_type, "Existing exports of data: object cannot be re-sized"
+    jmp .bw_rel_fail
 .bw_exported:
     FAIL exc_BufferError_type, "Existing exports of data: object cannot be re-sized", .fail
 .bw_unlock_toolarge:
     OBJ_UNLOCK rdi
-.bw_toolarge:
-    FAIL exc_OverflowError_type, "new buffer size too large", .fail
+    SET_EXC exc_OverflowError_type, "new buffer size too large"
+    jmp .bw_rel_fail
 .bw_unlock_nomem:
     OBJ_UNLOCK rdi
-.bw_nomem:
-    FAIL exc_OSError_type, "out of memory", .fail
-.bw_type:
-    lea rdi, [rel exc_TypeError_type]
-    lea rsi, [rel io_msg_byteslike]
-    mov rdx, [rbp - BW_ARG]
-    call io_set_typename_q
+    SET_EXC exc_OSError_type, "out of memory"
+.bw_rel_fail:
+    lea rdi, [rbp - BW_VIEW]
+    call PyBuffer_Release
     jmp .fail
 .bw_argerr:
     SET_EXC exc_TypeError_type, "write() takes exactly one argument"
@@ -835,59 +850,43 @@ DEF_FUNC bytesio_getvalue_fn
     ret
 END_FUNC bytesio_getvalue_fn
 
-;; bytesio_getbuffer_fn(rdi = args, rsi = nargs) -> rax = memoryview (rdx = TAG_PTR) or 0
-;; getbuffer() hands out a memoryview over the storage itself, so nothing may
-;; resize it while the view is alive.  CPython counts the live views and
-;; refuses to write or truncate; the count is decremented by release().
-DEF_FUNC bytesio_getbuffer_fn
-    test rsi, rsi
-    jz .bgb_argerr
+;; bytesio_getbuffer_fn(rdi = args, rsi = nargs) -> rax = memoryview or 0
+;; Wraps self in a _BytesIOBuffer proxy exporting PyBufferProcs and returns
+;; memoryview(proxy).
+DEF_FUNC bytesio_getbuffer_fn, 8 ; + 1 push (rbx) = 16, 16-aligned
     push rbx
-    mov rdi, [rdi]
-    mov rbx, rdi
+    cmp rsi, 1
+    jne .bgb_argerr
+    mov rbx, [rdi]
+    mov rdi, rbx
     call bytesio_check
     ERR_M1 .fail
-    mov edi, PyMemoryViewObject_size
-    call ap_malloc
-    test rax, rax
-    jz .bgb_nomem
-    INIT_OBJ_RC rax
-    lea rcx, [rel memoryview_type]
-    mov [rax + PyMemoryViewObject.ob_type], rcx
-    mov qword [rax + PyMemoryViewObject.mv_exports], 0
-    mov qword [rax + PyMemoryViewObject.mv_hash], -1
-    mov [rax + PyMemoryViewObject.mv_source], rbx
-    OBJ_LOCK rbx
-    cmp qword [rbx + PyBytesIOObject.bio_buf], 0
-    je .bgb_unlock_closed
+
+    mov edi, PyBytesIOBufObject_size
+    lea rsi, [rel bytesiobuf_type]
+    extern gc_alloc
+    call gc_alloc
+    mov [rax + PyBytesIOBufObject.biob_bio], rbx
+    push rax
+    sub rsp, 8
     INCREF rbx
-    mov rcx, [rbx + PyBytesIOObject.bio_buf]
-    mov [rax + PyMemoryViewObject.mv_buf], rcx
-    mov rcx, [rbx + PyBytesIOObject.bio_size]
-    mov [rax + PyMemoryViewObject.mv_len], rcx
-    mov qword [rax + PyMemoryViewObject.mv_itemsize], 1
-    mov qword [rax + PyMemoryViewObject.mv_stride], 1
-    lea rcx, [rel mv_format_B]
-    mov [rax + PyMemoryViewObject.mv_format], rcx
-    mov qword [rax + PyMemoryViewObject.mv_readonly], 0
-    inc qword [rbx + PyBytesIOObject.bio_exports]
-    OBJ_UNLOCK rbx
+    mov rdi, [rsp + 8]
+    extern gc_track
+    call gc_track
+    mov rdi, [rsp + 8]
+    extern memoryview_from_object
+    call memoryview_from_object ; err: checked after proxy decref
+    mov rbx, rax
+    mov rdi, [rsp + 8]
+    call obj_decref
+    add rsp, 8
+    pop rdi                     ; discard saved proxy slot
+    mov rax, rbx
     pop rbx
     leave
     ret
-.bgb_unlock_closed:
-    OBJ_UNLOCK rbx
-    mov rdi, rax
-    call ap_free
-    mov rdi, rbx
-    call bytesio_check          ; err: sets ValueError on closed buffer
-    jmp .fail
-.bgb_nomem:
-    FAIL exc_OSError_type, "out of memory", .fail
 .bgb_argerr:
     SET_EXC exc_TypeError_type, "getbuffer() takes no arguments"
-    leave
-    ret
 .fail:
     xor eax, eax
     pop rbx
@@ -1092,52 +1091,154 @@ END_FUNC bytesio_next_fn
 ;; ============================================================================
 
 ;; ============================================================================
-;; io_buffer_acquired(rdi = a memoryview's source) -> void
-;; io_buffer_released(rdi = a memoryview's source) -> void
-;;
-;; Called wherever a memoryview takes or drops a source, whatever that source
-;; is.  Only a BytesIO counts, and the global is 0 until _io is imported, so
-;; both checks are one compare.
-;;
-;; They have to be symmetric.  Counting only the view getbuffer() returned
-;; meant a slice of it -- which shares the storage and the source -- decremented
-;; a count it never incremented: releasing the original dropped it to zero
-;; while the slice was still pointing into the buffer, and the next write
-;; reallocated underneath it.
+;; _BytesIOBuffer -- PyBufferProcs proxy returned via BytesIO.getbuffer()
 ;; ============================================================================
-DEF_FUNC_BARE io_buffer_acquired
-    test rdi, rdi
-    jz .iba_out
-    mov rax, [rel io_bytesio_type]
-    test rax, rax
-    jz .iba_out
-    cmp [rdi + PyObject.ob_type], rax
-    jne .iba_out
-    OBJ_LOCK rdi
-    inc qword [rdi + PyBytesIOObject.bio_exports]
-    OBJ_UNLOCK rdi
-.iba_out:
-    ret
-END_FUNC io_buffer_acquired
 
-;; io_buffer_released(rdi = a memoryview's source) -> void
-DEF_FUNC_BARE io_buffer_released
-    test rdi, rdi
-    jz .ibr_out
-    mov rax, [rel io_bytesio_type]
-    test rax, rax
-    jz .ibr_out
-    cmp [rdi + PyObject.ob_type], rax
-    jne .ibr_out
-    OBJ_LOCK rdi
-    cmp qword [rdi + PyBytesIOObject.bio_exports], 0
-    jle .ibr_unlock
-    dec qword [rdi + PyBytesIOObject.bio_exports]
-.ibr_unlock:
-    OBJ_UNLOCK rdi
-.ibr_out:
+;; bytesiobuf_bf_getbuffer(rdi = PyBytesIOBufObject*, rsi = Py_buffer*,
+;;                         edx = flags) -> eax = 0 ok, -1 err
+;; Fails: -1
+BIBG_OBJ   equ 8
+BIBG_VIEW  equ 16
+BIBG_FLAGS equ 24
+BIBG_FRAME equ 24               ; + 1 push (rbx) = 32, 16-aligned
+DEF_FUNC_LOCAL bytesiobuf_bf_getbuffer, BIBG_FRAME
+    push rbx
+    mov [rbp - BIBG_OBJ], rdi
+    mov [rbp - BIBG_VIEW], rsi
+    mov [rbp - BIBG_FLAGS], edx
+    mov rbx, [rdi + PyBytesIOBufObject.biob_bio]
+    test rbx, rbx
+    jz .bibg_closed
+    OBJ_LOCK rbx
+    mov rdx, [rbx + PyBytesIOObject.bio_buf]
+    test rdx, rdx
+    jz .bibg_unlock_closed
+    mov rcx, [rbx + PyBytesIOObject.bio_size]
+    inc qword [rbx + PyBytesIOObject.bio_exports]
+    OBJ_UNLOCK rbx
+
+    mov rdi, [rbp - BIBG_VIEW]
+    mov rsi, [rbp - BIBG_OBJ]
+    xor r8d, r8d                ; writable
+    mov r9d, [rbp - BIBG_FLAGS]
+    extern PyBuffer_FillInfo
+    call PyBuffer_FillInfo      ; err: readonly=0 never fails
+    pop rbx
+    leave
     ret
-END_FUNC io_buffer_released
+.bibg_unlock_closed:
+    OBJ_UNLOCK rbx
+.bibg_closed:
+    SET_EXC exc_ValueError_type, "I/O operation on closed file."
+    mov rax, -1
+    pop rbx
+    leave
+    ret
+END_FUNC bytesiobuf_bf_getbuffer
+
+;; bytesiobuf_bf_releasebuffer(rdi = PyBytesIOBufObject*, rsi = Py_buffer*) -> void
+DEF_FUNC_LOCAL bytesiobuf_bf_releasebuffer, 8 ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, [rdi + PyBytesIOBufObject.biob_bio]
+    test rbx, rbx
+    jz .bibr_done
+    OBJ_LOCK rbx
+    cmp qword [rbx + PyBytesIOObject.bio_exports], 0
+    jle .bibr_unlock
+    dec qword [rbx + PyBytesIOObject.bio_exports]
+.bibr_unlock:
+    OBJ_UNLOCK rbx
+.bibr_done:
+    pop rbx
+    leave
+    ret
+END_FUNC bytesiobuf_bf_releasebuffer
+
+;; bytesiobuf_traverse(rdi = self, r14 = visitproc) -> void
+DEF_FUNC_LOCAL bytesiobuf_traverse, 8 ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    mov rdi, [rbx + PyBytesIOBufObject.biob_bio]
+    VISIT_PTR rdi
+    pop rbx
+    leave
+    ret
+END_FUNC bytesiobuf_traverse
+
+;; bytesiobuf_clear(rdi = self) -> void
+DEF_FUNC_LOCAL bytesiobuf_clear, 8 ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    mov rdi, [rbx + PyBytesIOBufObject.biob_bio]
+    test rdi, rdi
+    jz .bibc_done
+    mov qword [rbx + PyBytesIOBufObject.biob_bio], 0
+    call obj_decref
+.bibc_done:
+    pop rbx
+    leave
+    ret
+END_FUNC bytesiobuf_clear
+
+;; bytesiobuf_dealloc(rdi = self) -> void
+DEF_FUNC_LOCAL bytesiobuf_dealloc, 8 ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    extern gc_untrack
+    call gc_untrack
+    mov rdi, rbx
+    call bytesiobuf_clear
+    mov rdi, rbx
+    extern gc_dealloc
+    call gc_dealloc
+    pop rbx
+    leave
+    ret
+END_FUNC bytesiobuf_dealloc
+
+section .rodata
+align 8
+bytesiobuf_name: db "_io._BytesIOBuffer", 0
+align 8
+bytesiobuf_as_buffer:
+    dq bytesiobuf_bf_getbuffer
+    dq bytesiobuf_bf_releasebuffer
+
+section .data
+align 8
+bytesiobuf_type:
+    dq 0x00000000FFFFFFFF       ; ob_ref_local=IMMORTAL, ob_ref_shared=0
+    dq 0                        ; ob_tid=0 (immortal), ob_mutex=0
+    extern type_type
+    dq type_type                ; ob_type
+    dq bytesiobuf_name          ; tp_name
+    dq PyBytesIOBufObject_size  ; tp_basicsize
+    dq bytesiobuf_dealloc       ; tp_dealloc
+    dq 0                        ; tp_repr
+    dq 0                        ; tp_str
+    dq 0                        ; tp_hash
+    dq 0                        ; tp_call
+    dq 0                        ; tp_getattr
+    dq 0                        ; tp_setattr
+    dq 0                        ; tp_richcompare
+    dq 0                        ; tp_iter
+    dq 0                        ; tp_iternext
+    dq 0                        ; tp_init
+    dq 0                        ; tp_new
+    dq 0                        ; tp_as_number
+    dq 0                        ; tp_as_sequence
+    dq 0                        ; tp_as_mapping
+    dq 0                        ; tp_base
+    dq 0                        ; tp_dict
+    dq 0                        ; tp_mro
+    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_FINAL ; tp_flags
+    dq 0                        ; tp_bases
+    dq bytesiobuf_traverse      ; tp_traverse
+    dq bytesiobuf_clear         ; tp_clear
+    dq 0                        ; tp_dictoffset
+    dq 0                        ; tp_tailslots
+    dq bytesiobuf_as_buffer     ; tp_as_buffer
+section .text
 
 
 ;; bytesio_traverse(rdi = self, r14 = visitor) -> rax = 0
