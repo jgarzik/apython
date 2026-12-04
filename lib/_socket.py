@@ -559,6 +559,7 @@ class socket:
     timeout is not a socket option: like CPython's, it is a non-blocking
     descriptor plus a poll() before each operation that would have waited.
     """
+    __slots__ = ("_fd", "_family", "_type", "_proto", "_timeout")
 
     def __init__(self, family=-1, type=-1, proto=-1, fileno=None):
         self._fd = -1

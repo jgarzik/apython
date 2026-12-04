@@ -1133,13 +1133,25 @@ DEF_FUNC type_call
     lea rax, [rel type_type]
     cmp rdi, rax
     jne .not_type_self
-    cmp edx, 3
-    jge .type_three_arg         ; the extra arguments are class keywords
-    cmp edx, 1
+    ; Count positional arguments separately from keyword arguments so
+    ; type('A', (), {}, ()) is rejected and type(1, x=2) refuses keywords.
+    mov rcx, rdx
+    mov rax, [gs:ThreadState.kw_names_pending]
+    test rax, rax
+    jz .type_pos_counted
+    sub rcx, [rax + PyTupleObject.ob_size]
+.type_pos_counted:
+    cmp rcx, 3
+    je .type_three_arg          ; extra arguments are class keywords
+    cmp rcx, 1
+    jne .type_bad_argc
+    cmp rdx, 1
     je .type_one_arg
-    ; type() and type(a, b) are neither form.  Falling through to tp_new
-    ; reported it as `type.__new__() takes at least 3 arguments`, which
-    ; names a method the caller did not write.
+    SET_EXC exc_TypeError_type, "type() takes no keyword arguments"
+    leave
+    ret
+.type_bad_argc:
+    ; type(), type(a, b), type(a, b, c, d) are none of the accepted forms.
     SET_EXC exc_TypeError_type, "type() takes 1 or 3 arguments"
     leave
     ret
@@ -1215,9 +1227,8 @@ DEF_FUNC type_call
     V_TEST_PTR rdi, rax
     ja .type_three_bad_name
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
-    jne .type_three_bad_name
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jz .type_three_bad_name
 
     ; bases: the tuple goes through as it is; an empty one means object.
     mov rsi, [rbx + 8]
@@ -1250,9 +1261,8 @@ DEF_FUNC type_call
     V_TEST_PTR rdx, rax
     ja .type_three_bad_ns
     mov rax, [rdx + PyObject.ob_type]
-    lea rcx, [rel dict_type]
-    cmp rax, rcx
-    jne .type_three_bad_ns
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_DICT_SUBCLASS
+    jz .type_three_bad_ns
 
     ; The rest is type.__new__'s as well: the class keywords, which follow
     ; the three in the array, and the call of type_from_parts.  A class is a

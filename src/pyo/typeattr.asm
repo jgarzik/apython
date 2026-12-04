@@ -189,6 +189,46 @@ TYA_GET tya_get_doc,           14
 TYA_GET tya_get_type_params,   15
 
 ;; ============================================================================
+;; tya_store(rdi = self, rsi = name str, rdx = val Value or 0) -> rax = 0 or -1
+;; Fails: -1
+;; Setter counterpart to tya_fetch: validates self is a type and delegates to
+;; type_setattr.
+;; ============================================================================
+DEF_FUNC_BARE tya_store
+    V_TEST_PTR rdi, rax
+    ja .tys_not_a_type
+    mov rax, [rdi + PyObject.ob_type]
+    test rax, rax
+    jz .tys_not_a_type
+    test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
+    jz .tys_not_a_type
+    jmp type_setattr
+.tys_not_a_type:
+    sub rsp, 8
+    SET_EXC exc_TypeError_type, "descriptor requires a type object"
+    add rsp, 8
+    mov rax, -1
+    ret
+END_FUNC tya_store
+
+;; TYA_SET name, slot -- setter thunk forwarding (self, val) -> type_setattr.
+%macro TYA_SET 2
+DEF_FUNC_BARE %1
+    mov rdx, rsi
+    mov rsi, [rel tya_names + 8 * %2]
+    jmp tya_store
+END_FUNC %1
+%endmacro
+
+TYA_SET tya_set_name,          3
+TYA_SET tya_set_qualname,      4
+TYA_SET tya_set_module,        5
+TYA_SET tya_set_annotations,   11
+TYA_SET tya_set_abstractmethods, 12
+TYA_SET tya_set_doc,           14
+TYA_SET tya_set_type_params,   15
+
+;; ============================================================================
 ;; tya_get_flags(rdi = the class) -> rax = its Py_TPFLAGS_* word, as an int
 ;;
 ;; tp_flags cannot be reported raw: the low 32 bits are this tree's own layout
@@ -490,6 +530,8 @@ DEF_FUNC_LOCAL tya_set_bases, TSB_FRAME
     mov rdx, [rbx + PyObject.ob_type]
     test dword [rdx + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
     jz .tsb_item_err
+    test qword [rbx + PyTypeObject.tp_flags], TYPE_FLAG_FINAL
+    jnz .tsb_final_err
     ; Reject direct or indirect inheritance cycles: issubclass(base, cls)
     mov rdi, rbx
     mov rsi, [rbp - TSB_CLS]
@@ -711,6 +753,11 @@ DEF_FUNC_LOCAL tya_set_bases, TSB_FRAME
 .tsb_cycle_err:
     SET_EXC exc_TypeError_type, "a __bases__ item causes an inheritance cycle"
     jmp .tsb_fail
+.tsb_final_err:
+    mov rdi, [rbx + PyTypeObject.tp_name]
+    extern set_final_base
+    call set_final_base
+    jmp .tsb_fail
 .tsb_layout_err:
     SET_EXC exc_TypeError_type, "__bases__ assignment: object layout differs"
 .tsb_fail:
@@ -729,6 +776,13 @@ tya_getters:
     dq tya_get_dictoffset, tya_get_weakrefoffset, tya_get_flags
     dq tya_get_annotations, tya_get_abstractmethods, tya_get_text_signature
     dq tya_get_doc, tya_get_type_params
+align 8
+tya_setters:
+    dq 0, tya_set_bases, 0, tya_set_name
+    dq tya_set_qualname, tya_set_module, 0, 0
+    dq 0, 0, 0
+    dq tya_set_annotations, tya_set_abstractmethods, 0
+    dq tya_set_doc, tya_set_type_params
 section .text
 
 ;; ============================================================================
@@ -763,11 +817,8 @@ DEF_FUNC type_dict_add_attrs, TDA_FRAME
     mov [rcx + rbx*8], rax
     lea rcx, [rel tya_getters]
     mov rdi, [rcx + rbx*8]
-    xor esi, esi                ; read-only by default
-    cmp rbx, 1                  ; slot 1 is __bases__
-    jne .tda_mk_gs
-    lea rsi, [rel tya_set_bases]
-.tda_mk_gs:
+    lea rcx, [rel tya_setters]
+    mov rsi, [rcx + rbx*8]
     mov rdx, rax
     call getset_descr_new
     test rax, rax
@@ -951,7 +1002,7 @@ DEF_FUNC type_setattr
     pop rdx
     pop rsi
     test eax, eax
-    jnz .ts_not_name
+    jnz .ts_chk_dict_tp
     mov rdi, rbx
     mov rsi, rdx
     call tya_set_bases          ; err: status returned directly
@@ -959,6 +1010,38 @@ DEF_FUNC type_setattr
     pop rbx
     leave
     ret
+.ts_chk_dict_tp:
+    ; __dict__ is read-only on type objects (exposed as mappingproxy).
+    lea rdi, [rsi + PyStrObject.data]
+    push rsi
+    push rdx
+    CSTRING rsi, "__dict__"
+    call ap_strcmp
+    pop rdx
+    pop rsi
+    test eax, eax
+    jz .ts_dict_readonly
+    ; __type_params__ and __doc__ cannot be deleted (raise TypeError).
+    test rdx, rdx
+    jnz .ts_not_name
+    lea rdi, [rsi + PyStrObject.data]
+    push rsi
+    push rdx
+    CSTRING rsi, "__type_params__"
+    call ap_strcmp
+    pop rdx
+    pop rsi
+    test eax, eax
+    jz .ts_del_type_params
+    lea rdi, [rsi + PyStrObject.data]
+    push rsi
+    push rdx
+    CSTRING rsi, "__doc__"
+    call ap_strcmp
+    pop rdx
+    pop rsi
+    test eax, eax
+    jz .ts_del_doc
 .ts_not_name:
     mov rdi, rbx
     mov rdi, [rbx + PyTypeObject.tp_dict]
@@ -1098,12 +1181,22 @@ DEF_FUNC type_setattr
     V_TEST_PTR rax, rcx
     ja .ts_rename_bad
     mov rcx, [rax + PyObject.ob_type]
-    lea rdi, [rel str_type]
-    cmp rcx, rdi
-    jne .ts_rename_bad
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jz .ts_rename_bad
     mov rcx, [rbx + PyTypeObject.tp_flags]
     test rcx, TYPE_FLAG_HEAPTYPE
     jz .ts_rename_static
+    push rax
+    push rsi
+    mov rdi, rax
+    mov esi, 1
+    extern type_check_str_utf8
+    call type_check_str_utf8    ; err: checked below after pops
+    pop rsi
+    pop r8
+    test rax, rax
+    js .ts_fail
+    mov rax, r8
     push rax
     push rsi
     CSTRING rdi, "object.__setattr__"
@@ -1243,6 +1336,36 @@ DEF_FUNC type_setattr
     call set_exception
     jmp .ts_fail
 
+.ts_dict_readonly:
+    FAIL exc_AttributeError_type, "attribute '__dict__' of 'type' objects is not writable", .ts_fail
+.ts_del_type_params:
+    TS_LEA r8, ts_errbuf
+    xor ecx, ecx
+    CSTRING r9, "cannot delete '__type_params__' attribute of immutable type '"
+    call ts_imm_append
+    mov r9, [rbx + PyTypeObject.tp_name]
+    call ts_imm_append
+    CSTRING r9, "'"
+    call ts_imm_append
+    mov byte [r8 + rcx], 0
+    lea rdi, [rel exc_TypeError_type]
+    TS_LEA rsi, ts_errbuf
+    call set_exception
+    jmp .ts_fail
+.ts_del_doc:
+    TS_LEA r8, ts_errbuf
+    xor ecx, ecx
+    CSTRING r9, "cannot delete '__doc__' attribute of immutable type '"
+    call ts_imm_append
+    mov r9, [rbx + PyTypeObject.tp_name]
+    call ts_imm_append
+    CSTRING r9, "'"
+    call ts_imm_append
+    mov byte [r8 + rcx], 0
+    lea rdi, [rel exc_TypeError_type]
+    TS_LEA rsi, ts_errbuf
+    call set_exception
+    jmp .ts_fail
 .ts_rename_static:
     FAIL exc_TypeError_type, "cannot set __name__ of a built-in type", .ts_fail
 .ts_rename_bad:

@@ -135,9 +135,15 @@ DEF_FUNC_LOCAL bc_fill_cell, BFC_FRAME
     jne .bfc_not_a_cell
 
     mov rcx, [rbp - BFC_VAL]
+    mov rdx, [rax + PyCellObject.ob_ref]
     mov [rax + PyCellObject.ob_ref], rcx  ; a pointer is its own Value
+    push rdx
+    sub rsp, 8
     mov rdi, rcx
     call obj_incref
+    add rsp, 8
+    pop rdi
+    XDECREF_V rdi, rcx
     mov rdi, [rbp - BFC_DICT]
     mov rsi, [rbp - BFC_KEY]
     extern dict_del_opt
@@ -405,6 +411,66 @@ section .text
 
 
 ;; ============================================================================
+;; type_check_str_utf8(rdi = PyStrObject*, esi = check_nul) -> rax = 0, or -1
+;; Fails: -1
+;; Validates strict UTF-8 (rejecting surrogates with UnicodeEncodeError) and,
+;; when check_nul != 0, rejects embedded NUL bytes with ValueError.
+;; ============================================================================
+TCSU_STR   equ 8
+TCSU_NUL   equ 16
+TCSU_FRAME equ 16               ; + 0 pushes = 16, 16-aligned
+global type_check_str_utf8
+DEF_FUNC type_check_str_utf8, TCSU_FRAME
+    mov [rbp - TCSU_STR], rdi
+    mov [rbp - TCSU_NUL], rsi
+    mov rcx, [rdi + PyStrObject.ob_size]
+    cmp rcx, [rdi + PyStrObject.ob_length]
+    je .tcsu_check_nul
+    add rdi, PyStrObject.data
+    mov al, 0xed
+.tcsu_scan:
+    test rcx, rcx
+    jz .tcsu_check_nul
+    repne scasb
+    jne .tcsu_check_nul
+    test rcx, rcx
+    jz .tcsu_check_nul
+    mov dl, [rdi]
+    and dl, 0xe0
+    cmp dl, 0xa0
+    jne .tcsu_scan
+    lea rdi, [rbp - TCSU_STR]
+    mov esi, 1
+    extern str_method_encode
+    call str_method_encode
+    ERR_NULL .tcsu_fail
+    mov rdi, rax
+    call obj_decref
+.tcsu_check_nul:
+    cmp qword [rbp - TCSU_NUL], 0
+    je .tcsu_ok
+    mov rdi, [rbp - TCSU_STR]
+    mov rsi, [rdi + PyStrObject.ob_size]
+    add rdi, PyStrObject.data
+    xor edx, edx
+    extern ap_memchr
+    call ap_memchr
+    test rax, rax
+    jnz .tcsu_nul
+.tcsu_ok:
+    xor eax, eax
+    leave
+    ret
+.tcsu_nul:
+    extern exc_ValueError_type
+    SET_EXC exc_ValueError_type, "type name must not contain null characters"
+.tcsu_fail:
+    mov rax, -1
+    leave
+    ret
+END_FUNC type_check_str_utf8
+
+;; ============================================================================
 ;; bc_slot_is_dict_name(rdi = a slot-name str) -> eax = 1 when it is __dict__
 ;;
 ;; A str, and its callers are what guarantee that: this reads PyStrObject.data
@@ -430,22 +496,39 @@ DEF_FUNC_LOCAL bc_slot_is_dict_name
 END_FUNC bc_slot_is_dict_name
 
 ;; ============================================================================
-;; bc_slots_validate(rdi = slots sequence, rsi = nslots, edx = 1 when a base
-;;                   already supplies an instance dict)
-;;   -> rax = 1 when one of the names is '__dict__', else 0
+;; bc_slot_is_weakref_name(rdi = a slot-name str) -> eax = 1 when __weakref__
+;; ============================================================================
+DEF_FUNC_LOCAL bc_slot_is_weakref_name
+    lea rsi, [rdi + PyStrObject.data]
+    CSTRING rdi, "__weakref__"
+    xchg rdi, rsi
+    call ap_strcmp
+    test eax, eax
+    jnz .bsiwn_no
+    mov eax, 1
+    leave
+    ret
+.bsiwn_no:
+    xor eax, eax
+    leave
+    ret
+END_FUNC bc_slot_is_weakref_name
+
+;; ============================================================================
+;; bc_slots_validate(rdi = slots sequence, rsi = nslots,
+;;                   edx = bit0: base has dict, bit1: base has weakref)
+;;   -> rax = bit0: '__dict__' requested, bit1: '__weakref__' requested
 ;; Fails: -1
 ;;
-;; CPython's valid_identifier, plus type_new_slots_impl's two special cases.
-;; Every item must be a str and a valid identifier; '__dict__' is rejected if
-;; duplicated or if a base already supplies an instance dict ("we already got
-;; one").  Checks run in CPython's order so multi-error __slots__ match its
-;; wording.
+;; CPython's valid_identifier, plus type_new_slots_impl's special cases.
+;; Every item must be a str and a valid identifier; '__dict__' and '__weakref__'
+;; are rejected if duplicated or if a base already supplies one.
 ;; ============================================================================
 BSV_N      equ 8
 BSV_ITEMS  equ 16
 BSV_I      equ 24
-BSV_MAYNOT equ 32           ; a base has a dict, so '__dict__' is an error
-BSV_SEEN   equ 40           ; '__dict__' has already been named
+BSV_MAYNOT equ 32           ; bit0: base has dict, bit1: base has weakref
+BSV_SEEN   equ 40           ; bit0: '__dict__' seen, bit1: '__weakref__' seen
 BSV_FRAME  equ 48           ; 0 pushes, 16-aligned
 DEF_FUNC_LOCAL bc_slots_validate, BSV_FRAME
     mov [rbp - BSV_N], rsi
@@ -461,15 +544,11 @@ DEF_FUNC_LOCAL bc_slots_validate, BSV_FRAME
     mov rax, [rbp - BSV_ITEMS]
     mov rdi, [rax + rcx*8]
 
-    ; A str, or the whole __slots__ is refused.  An int or a float gets here
-    ; as an immediate, so the pointer test comes first -- asking one for its
-    ; ob_type would read the number.
     V_TEST_PTR rdi, rdx
     ja .bsv_not_str
     mov rax, [rdi + PyObject.ob_type]
     REQUIRE_STR_TYPE rax, rdx, .bsv_not_str
 
-    ; And an identifier, which is the same test str.isidentifier makes.
     extern str_pred_impl
     push rdi
     mov esi, 10                 ; the isidentifier predicate
@@ -478,14 +557,26 @@ DEF_FUNC_LOCAL bc_slots_validate, BSV_FRAME
     test eax, eax
     jz .bsv_not_identifier
 
+    push rdi
     call bc_slot_is_dict_name
+    pop rdi
+    test eax, eax
+    jz .bsv_check_weak
+    test qword [rbp - BSV_MAYNOT], 1
+    jnz .bsv_double_dict
+    test qword [rbp - BSV_SEEN], 1
+    jnz .bsv_double_dict
+    or qword [rbp - BSV_SEEN], 1
+    jmp .bsv_next
+.bsv_check_weak:
+    call bc_slot_is_weakref_name
     test eax, eax
     jz .bsv_next
-    cmp qword [rbp - BSV_MAYNOT], 0
-    jne .bsv_double_dict
-    cmp qword [rbp - BSV_SEEN], 0
-    jne .bsv_double_dict
-    mov qword [rbp - BSV_SEEN], 1
+    test qword [rbp - BSV_MAYNOT], 2
+    jnz .bsv_double_weak
+    test qword [rbp - BSV_SEEN], 2
+    jnz .bsv_double_weak
+    or qword [rbp - BSV_SEEN], 2
 .bsv_next:
     inc qword [rbp - BSV_I]
     jmp .bsv_loop
@@ -495,8 +586,6 @@ DEF_FUNC_LOCAL bc_slots_validate, BSV_FRAME
     ret
 
 .bsv_not_str:
-    ; rdi is still the item, and set_type_error_with_name names a Value's
-    ; type whether it is a pointer or not.
     mov rsi, rdi
     CSTRING rdi, `__slots__ items must be strings, not '\x01'`
     call set_type_error_with_name
@@ -508,6 +597,9 @@ DEF_FUNC_LOCAL bc_slots_validate, BSV_FRAME
 
 .bsv_double_dict:
     SET_EXC exc_TypeError_type, "__dict__ slot disallowed: we already got one"
+    jmp .bsv_fail
+.bsv_double_weak:
+    SET_EXC exc_TypeError_type, "__weakref__ slot disallowed: we already got one"
 .bsv_fail:
     mov rax, -1
     leave
@@ -541,6 +633,7 @@ TFP_WANTDICT equ 96         ; 1 when __slots__ names '__dict__' itself
 ; bc_base_has_dict reads it through the saved rbp.
 TFP_ADDDICT equ 104
 TFP_ADDWEAK equ 112
+TFP_SLOTIDX equ 120
 ; Where rsp sits once the prologue is done: five pushes and the 88 bytes.  The
 ; error exits go back to it, because several of them leave from under pushes
 ; the body made around a call.
@@ -550,27 +643,24 @@ TFP_RSP   equ 40 + 88
     mov [rbp - TFP_BASES], rsi
     mov qword [rbp - TFP_SLOT1], 0
     mov qword [rbp - TFP_FILLED], 0
+    mov qword [rbp - TFP_WANTDICT], 0
 
-    ; tp_dict is a COPY of the namespace, never the namespace itself.  The
-    ; caller's reference is transferred to us either way, so the original is
-    ; released here.
-    ;
-    ; Adopting it made `ns` and the live class the same object: `ns['y'] = 2`
-    ; after `type('C', (), ns)` added an attribute to C, where CPython's
-    ; type_new copied and answers False to hasattr(C, 'y').  It is also what
-    ; would make a version-tag cache unsound -- lib/enum.py writes into the
-    ; class body namespace after the class exists (`classdict['__str__'] =`),
-    ; and none of those writes go through type_setattr.
-    ;
-    ; Only an exact dict is copied.  A __prepare__ that returns something else
-    ; is adopted as before; the rest of this function already assumes a dict
-    ; and would be no worse off.
+    ; Validate type name: reject UTF-8 surrogates (UnicodeEncodeError) and
+    ; embedded NUL bytes (ValueError).
+    mov rdi, r14
+    mov esi, 1
+    call type_check_str_utf8
+    ERR_M1 .tfp_fail_ns
+
+    ; tp_dict is a COPY of the namespace, never the namespace itself.  An exact
+    ; dict uses dict_copy_shallow; a dict subclass (e.g. OrderedDict) copies
+    ; via dict.update so overridden keys()/__getitem__ order is preserved.
     test r15, r15
     jz .tfp_ns_ready
     mov rax, [r15 + PyObject.ob_type]
     lea rcx, [rel dict_type]
     cmp rax, rcx
-    jne .tfp_ns_ready
+    jne .tfp_ns_dict_sub
     mov rdi, r15
     call dict_copy_shallow
     test rax, rax
@@ -578,7 +668,86 @@ TFP_RSP   equ 40 + 88
     mov rdi, r15                ; the caller's namespace, ours to release
     mov r15, rax
     call obj_decref
+    jmp .tfp_ns_ready
+.tfp_ns_dict_sub:
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_DICT_SUBCLASS
+    jz .tfp_ns_ready
+    call dict_new
+    test rax, rax
+    jz .tfp_ns_ready
+    push rax                    ; dst dict
+    sub rsp, 24                 ; [rsp]=dst, [rsp+8]=src, [rsp+16]=saved kw_names
+    mov [rsp], rax
+    mov [rsp + 8], r15
+    mov rcx, [gs:ThreadState.kw_names_pending]
+    mov [rsp + 16], rcx
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    mov rdi, rsp
+    mov esi, 2
+    extern dict_method_update
+    call dict_method_update     ; err: checked below after restoring kw_names
+    mov rcx, [rsp + 16]
+    mov [gs:ThreadState.kw_names_pending], rcx
+    add rsp, 24
+    pop rbx                     ; dst dict
+    test rax, rax
+    jz .tfp_ns_sub_fail
+    mov rdi, rax
+    call obj_decref             ; None from update()
+    mov rdi, r15
+    mov r15, rbx
+    call obj_decref
+    jmp .tfp_ns_ready
+.tfp_ns_sub_fail:
+    mov rdi, rbx
+    call obj_decref
+    jmp .tfp_fail_ns
 .tfp_ns_ready:
+    ; Validate initial __doc__ in namespace: surrogates raise UnicodeEncodeError.
+    test r15, r15
+    jz .tfp_doc_ok
+    lea rdi, [rel bc_doc_name]
+    call str_from_cstr_heap
+    test rax, rax
+    jz .tfp_doc_ok
+    push rax
+    sub rsp, 8
+    mov rdi, r15
+    mov rsi, rax
+    call dict_get
+    ERR_DICT_GET .tfp_doc_key_fail
+    mov rbx, rax
+    add rsp, 8
+    pop rdi
+    call obj_decref
+    test rbx, rbx
+    jz .tfp_doc_ok
+    V_TEST_PTR rbx, rax
+    ja .tfp_doc_ok
+    mov rax, [rbx + PyObject.ob_type]
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jz .tfp_doc_drop
+    mov rdi, rbx
+    xor esi, esi
+    call type_check_str_utf8    ; err: checked after releasing rbx
+    push rax
+    sub rsp, 8
+    mov rdi, rbx
+    call obj_decref
+    add rsp, 8
+    pop rax
+    ERR_M1 .tfp_fail_ns
+    jmp .tfp_doc_ok
+.tfp_doc_drop:
+    mov rdi, rbx
+    call obj_decref
+    jmp .tfp_doc_ok
+.tfp_doc_key_fail:
+    add rsp, 8
+    pop rdi
+    call obj_decref
+    jmp .tfp_fail_ns
+.tfp_doc_ok:
     mov rsi, [rbp - TFP_BASES]  ; the scan below still reads it, and the calls
                                 ; above are free to clobber a caller-saved reg
 
@@ -711,68 +880,6 @@ TFP_RSP   equ 40 + 88
 .tfp_layout_conflict:
     FAIL exc_TypeError_type, "multiple bases have instance lay-out conflict", .tfp_fail_ns
 .tfp_layout_ok:
-    ; A subtype of int, bytes or tuple cannot carry slots.  int wraps its
-    ; value rather than embedding it and the other two keep their data
-    ; inline, so a slot laid out at the base's basicsize lands inside that
-    ; data or past the allocation entirely -- `class N(int): __slots__ =
-    ; ('tag',)` put the member at offset 48 of a 32-byte object, and a bytes
-    ; subclass would write its slot over its own bytes.  Both are a SIGSEGV,
-    ; and CPython refuses all three with this wording.
-    ;
-    ; str is the one CPython accepts, and it is accepted here now: its slots
-    ; go at the TAIL of the instance, past the characters and past the dict
-    ; word, which is the same place its __dict__ already lives.  See
-    ; tp_tailslots.
-    mov rdi, [rbp - TFP_BASE]
-    test rdi, rdi
-    jz .tfp_slots_ok
-    call bc_solid_base
-    mov r13, rax
-    lea rcx, [rel int_type]
-    cmp r13, rcx
-    je .tfp_slots_check
-    extern bytes_type
-    lea rcx, [rel bytes_type]
-    cmp r13, rcx
-    je .tfp_slots_check
-    extern str_type
-    lea rcx, [rel tuple_type]
-    cmp r13, rcx
-    jne .tfp_slots_ok
-.tfp_slots_check:
-    lea rdi, [rel bc_slots_name]
-    call str_from_cstr_heap
-    mov rbx, rax
-    mov rdi, r15
-    mov rsi, rax
-    call dict_get
-    ERR_DICT_GET .tfp_fail_ns_key
-    mov r12, rax
-    mov rdi, rbx
-    call obj_decref
-    V_TEST_PTR r12, rdx
-    ja .tfp_slots_ok
-    mov rcx, [r12 + PyObject.ob_type]
-    lea rdx, [rel tuple_type]
-    cmp rcx, rdx
-    je .tfp_slots_size
-    lea rdx, [rel list_type]
-    cmp rcx, rdx
-    jne .tfp_slots_drop_ok
-.tfp_slots_size:
-    cmp qword [r12 + PyTupleObject.ob_size], 0
-    je .tfp_slots_drop_ok
-    mov rdi, r12
-    call obj_decref
-    lea rdi, [rel bc_slots_unsupported]
-    mov rsi, r13
-    extern set_type_error_with_typename
-    call set_type_error_with_typename
-    jmp .tfp_fail_ns
-.tfp_slots_drop_ok:
-    mov rdi, r12
-    call obj_decref
-.tfp_slots_ok:
     ; __qualname__ is checked HERE, before the type object exists, as
     ; CPython's type_new checks it: there is only the namespace to give back.
     mov rdi, r15
@@ -954,6 +1061,22 @@ TFP_RSP   equ 40 + 88
     call bc_take_qualname
     ERR_M1 .tfp_fail_type
 
+    ; Fill and remove __classcell__ and __classdictcell__ BEFORE __slots__ and
+    ; MRO computation so custom mro() methods see __class__ and a class can
+    ; also declare __slots__ = ["__classcell__"].
+    mov rdi, r15
+    lea rsi, [rel bc_classcell_name]
+    mov rdx, r12
+    lea rcx, [rel bc_classcell_bad]
+    call bc_fill_cell
+    ERR_M1 .tfp_fail_type
+    mov rdi, r15
+    lea rsi, [rel bc_classdictcell_name]
+    mov rdx, r15
+    lea rcx, [rel bc_classdictcell_bad]
+    call bc_fill_cell
+    ERR_M1 .tfp_fail_type
+
     ; __new__ is an implicit staticmethod.  Without the wrapper, looking it up
     ; through the class or through super() binds it like an ordinary method
     ; and prepends the instance, so `super().__new__(cls, *args)` arrived one
@@ -1111,8 +1234,10 @@ TFP_RSP   equ 40 + 88
     call obj_decref                 ; DECREF __slots__ str
     add rsp, 8
     pop rax                         ; Value
+    test rax, rax
+    jz .bc_no_slots
     V_TEST_PTR rax, rdx
-    ja .bc_no_slots
+    ja .bc_slots_from_iter
     extern tuple_type
     extern list_type
     mov rcx, [rax + PyObject.ob_type]
@@ -1154,7 +1279,7 @@ TFP_RSP   equ 40 + 88
     push rax
     sub rsp, 8
     mov rdi, rcx
-    call obj_decref
+    DECREF_V rdi, rdx
     add rsp, 8
     pop rax
     ERR_NULL .tfp_fail_type
@@ -1192,29 +1317,48 @@ TFP_RSP   equ 40 + 88
 .bc_have_slots:
     mov qword [rbp - TFP_TAIL], 0
 
-    ; A __slots__ that NAMES '__dict__' is asking for the instance dict back:
-    ; the other names become fast slots and everything else still goes in the
-    ; dict.  CPython's type_new reads it the same way, and refuses it when a
-    ; base already supplies one.  Treated as an ordinary slot name it got a
-    ; descriptor over a word of its own and the instances still had no dict,
-    ; so every attribute that was not a slot raised -- which is the whole of
-    ; why pure-Python functools.partial, whose __slots__ names both
-    ; '__dict__' and '__weakref__', could not carry an attribute.
-    ; Every item is checked here, before any of it is believed: a str, an
-    ; identifier, and '__dict__' at most once and only when no base already
-    ; supplies one.  bc_slots_validate refuses the whole class when it is
-    ; not, so everything below reads names it has vouched for.
+    ; Validate every slot item first (must be str identifier, no duplicate
+    ; __dict__ / __weakref__ or conflict with base's dict / weakref).
     call bc_base_has_dict
-    mov edx, eax
+    push rax
+    call bc_base_has_weakref
+    pop rdx
+    test eax, eax
+    jz .bc_sv_flags_ready
+    or edx, 2
+.bc_sv_flags_ready:
     mov rdi, rbx
     mov rsi, r13
     call bc_slots_validate
     ERR_M1 .tfp_fail_type
     mov [rbp - TFP_WANTDICT], rax
 
+    ; Non-empty __slots__ is unsupported for subtypes of int, bytes, or tuple
+    ; (checked after normalizing any iterable including str).
+    mov rdi, [rbp - TFP_BASE]
+    test rdi, rdi
+    jz .bc_slots_base_ok
+    call bc_solid_base
+    mov rcx, rax
+    lea rdx, [rel int_type]
+    cmp rcx, rdx
+    je .bc_slots_base_bad
+    lea rdx, [rel bytes_type]
+    cmp rcx, rdx
+    je .bc_slots_base_bad
+    lea rdx, [rel tuple_type]
+    cmp rcx, rdx
+    jne .bc_slots_base_ok
+.bc_slots_base_bad:
+    lea rdi, [rel bc_slots_unsupported]
+    mov rsi, rcx
+    extern set_type_error_with_typename
+    call set_type_error_with_typename
+    jmp .tfp_fail_type
+.bc_slots_base_ok:
+
     ; And none of them may already be a name the class body bound: the member
-    ; descriptor would silently replace it.  CPython's type_new_copy_slots
-    ; asks the same thing at the same point, once every name is known good.
+    ; descriptor would silently replace it.
     mov rdi, rbx
     mov rsi, r15
     mov rdx, r14
@@ -1223,30 +1367,28 @@ TFP_RSP   equ 40 + 88
     call type_slots_conflict
     ERR_M1 .tfp_fail_type
 
-    ; A str subclass keeps its characters inline, so there is no fixed offset
-    ; past the header for slots.  Its slots go at the TAIL instead, past the
-    ; data and past the word the tail __dict__ occupies, addressed by member
-    ; descriptors with negative offsets.  tp_tailslots counts them cumulatively,
-    ; so a subclass's own start where its base's stop.
+    ; Count real member slots (excluding __dict__ and __weakref__).
+    mov r8, r13
+    mov rax, [rbp - TFP_WANTDICT]
+    test rax, 1
+    jz .bc_cnt_no_d
+    dec r8
+.bc_cnt_no_d:
+    test rax, 2
+    jz .bc_cnt_done
+    dec r8
+.bc_cnt_done:
+    mov [rbp - TFP_SLOTIDX], r8     ; temporarily holds real slot count
+
     mov rax, [rbp - TFP_BASE]
     test rax, rax
     jz .bc_slots_not_tail
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jz .bc_slots_not_tail
     mov qword [rbp - TFP_TAIL], 1
-    ; __slots__ suppresses the dict only when no base already provides one,
-    ; exactly as for an ordinary class: `class V(U)` where U is a plain str
-    ; subclass keeps U's tail dict and must still take arbitrary attributes.
-    ; The tail word is reserved either way, so the slot indices past it do
-    ; not depend on which case this is.
-    ;
-    ; And a __slots__ that NAMES '__dict__' keeps it, the same as an inherited
-    ; one -- this branch is reached instead of .bc_slots_not_tail, and only
-    ; that one read the answer, so `class S(str): __slots__ = ('__dict__',)`
-    ; had no dict and every attribute on it raised.
     push rax
-    cmp qword [rbp - TFP_WANTDICT], 0
-    jne .bc_tail_keep_dict_pop
+    test qword [rbp - TFP_WANTDICT], 1
+    jnz .bc_tail_keep_dict_pop
     call bc_base_has_dict
     pop rcx
     test eax, eax
@@ -1262,26 +1404,15 @@ TFP_RSP   equ 40 + 88
     mov rax, rcx
     mov rdi, [rax + PyTypeObject.tp_tailslots]
     mov rcx, rdi
-    add rcx, r13
+    add rcx, [rbp - TFP_SLOTIDX]
     mov [r12 + PyTypeObject.tp_tailslots], rcx
-    ; The loop below wants a base to count from; here it is -(1 + inherited),
-    ; and each slot is one LOWER, because the offsets run negative.
     neg rdi
     dec rdi
     jmp .bc_have_basic
 
 .bc_slots_not_tail:
-    ; Where the slots start.  A class that declares __slots__ and inherits no
-    ; dict has none of its own, so the dict word comes out of the layout and
-    ; the slots take its place (matching CPython's layout).
-    ;
-    ; When a base does provide a dict, the class shares it and the slots go
-    ; after the whole header, dict word included: putting them at the base's
-    ; basicsize instead lands the first slot on top of the dict pointer.
-    ; A __slots__ naming '__dict__' keeps the dict word, exactly as an
-    ; inherited dict does, and the slots go after the whole header.
-    cmp qword [rbp - TFP_WANTDICT], 0
-    jne .bc_slots_share_dict
+    test qword [rbp - TFP_WANTDICT], 1
+    jnz .bc_slots_share_dict
     call bc_base_has_dict
     test eax, eax
     jnz .bc_slots_share_dict
@@ -1292,22 +1423,15 @@ TFP_RSP   equ 40 + 88
 .bc_slots_share_dict:
     mov rdi, [r12 + PyTypeObject.tp_basicsize]
 .bc_slots_bump:
-    ; rdi = base_basicsize
-    ; Set tp_basicsize = base_basicsize + nslots * 8 (one Value per slot)
-    mov rax, r13
-    shl rax, 3                      ; nslots * 8
+    mov rax, [rbp - TFP_SLOTIDX]
+    shl rax, 3                      ; real_nslots * 8
     add rax, rdi                    ; + base_basicsize
     mov [r12 + PyTypeObject.tp_basicsize], rax
 .bc_have_basic:
 
-    ; TYPE_FLAG_HAS_SLOTS says "this class has NO instance dict", and it is
-    ; set above, before the layout is decided, because it is what decides it.
-    ; __slots__ suppresses the dict only when NO BASE already provides one --
-    ; `class C(A)` with a plain A inherits A's __dict__ and must still accept
-    ; `c.z = 1`, which was an AttributeError here.
-
-    ; Create member descriptors for each slot
+    ; Create member descriptors for each real slot (skipping __dict__ and __weakref__).
     ; rbx = slots tuple, r13 = nslots, rdi = base_basicsize
+    mov qword [rbp - TFP_SLOTIDX], 0
     push rdi                        ; save base_basicsize
     xor edx, edx                    ; i = 0
 
@@ -1317,36 +1441,34 @@ TFP_RSP   equ 40 + 88
 
     push rdx                        ; save i
 
-    ; Get slot name: slots_tuple[i]
     mov rax, [rbx + PyTupleObject.ob_item]
     mov rcx, [rax + rdx*8]                        ; name Value
     V_TEST_PTR rcx, r8
-    ja .bc_slot_skip               ; skip non-string slots
+    ja .bc_slot_skip
 
-    ; '__dict__' is consumed by the layout above, not by a descriptor: the
-    ; instance dict answers it.  Its word stays reserved and unused, which is
-    ; what '__weakref__' has always done here.
     push rcx
     push rdx
     mov rdi, rcx
     call bc_slot_is_dict_name
+    test eax, eax
+    jnz .bc_slot_skip_special
+    mov rdi, [rsp + 8]
+    call bc_slot_is_weakref_name
+    test eax, eax
+    jnz .bc_slot_skip_special
     pop rdx
     pop rcx
-    test eax, eax
-    jnz .bc_slot_skip
 
-    ; Compute the descriptor's offset: base_basicsize + i*8 for an ordinary
-    ; class, and -(1 + inherited) - i for a str subclass, whose slots are at
-    ; the tail and are addressed by a negative offset.
+    mov rax, [rbp - TFP_SLOTIDX]
+    inc qword [rbp - TFP_SLOTIDX]
     cmp qword [rbp - TFP_TAIL], 0
     jne .bc_slot_tail_off
     mov rdi, [rsp + 8]             ; base_basicsize
-    mov rax, [rsp]                 ; i
-    lea rdi, [rdi + rax*8]              ; offset
+    lea rdi, [rdi + rax*8]         ; offset
     jmp .bc_slot_have_off
 .bc_slot_tail_off:
     mov rdi, [rsp + 8]             ; -(1 + inherited tail slots)
-    sub rdi, [rsp]                 ; ... one lower per slot
+    sub rdi, rax                   ; ... one lower per real slot
 .bc_slot_have_off:
 
     ; A private slot name is mangled, exactly as a private name written in the
@@ -1384,7 +1506,11 @@ TFP_RSP   equ 40 + 88
     call obj_decref
     pop rdi                        ; and on the name, which dict_set copied
     call obj_decref
+    jmp .bc_slot_skip
 
+.bc_slot_skip_special:
+    pop rdx
+    pop rcx
 .bc_slot_skip:
     pop rdx                        ; restore i
     inc rdx
@@ -1862,23 +1988,16 @@ TFP_RSP   equ 40 + 88
     mov qword [rbp - TFP_ADDDICT], 1
 
 .bc_layout_weak:
-    ; ...and weak-referenceability.  weakref_referenceable already answers
-    ; CPython's question -- it walks down to the first static ancestor and
-    ; knows which three keep their value inline -- so "this class adds it" is
-    ; "its instances can be referenced and its base's could not".  Asked before
-    ; anything is written, because the getset installed below is itself what a
-    ; later call would find.
+    test qword [rbp - TFP_WANTDICT], 2
+    jnz .bc_layout_adds_weak
     mov rdi, r12
     extern weakref_referenceable
     call weakref_referenceable
     test eax, eax
     jz .bc_layout_install
-    mov rdi, [rbp - TFP_BASE]
-    test rdi, rdi
-    jz .bc_layout_adds_weak     ; no base yet: object, which is not referenceable
-    call weakref_referenceable
+    call bc_base_has_weakref
     test eax, eax
-    jnz .bc_layout_install      ; the base already had it
+    jnz .bc_layout_install      ; a base already had it
 .bc_layout_adds_weak:
     mov qword [rbp - TFP_ADDWEAK], 1
 
@@ -1948,25 +2067,6 @@ TFP_RSP   equ 40 + 88
     call obj_decref
 
 .bc_no_init_subclass:
-
-    ; The two cells a class body may have left for this moment.
-    ; __classcell__ takes the finished class, which is what a method's
-    ; `__class__` reads.  __classdictcell__ is PEP 695's parallel and takes
-    ; the tp_dict -- class_dict IS it, set above -- so a type alias's
-    ; __value__, evaluated long after the body returned, sees the class as it
-    ; is rather than a snapshot of the mapping it was built in.
-    mov rdi, r15
-    lea rsi, [rel bc_classcell_name]
-    mov rdx, r12
-    lea rcx, [rel bc_classcell_bad]
-    call bc_fill_cell
-    ERR_M1 .tfp_fail_type
-    mov rdi, r15
-    lea rsi, [rel bc_classdictcell_name]
-    mov rdx, r15
-    lea rcx, [rel bc_classdictcell_bad]
-    call bc_fill_cell
-    ERR_M1 .tfp_fail_type
 
     ; Track the type object in GC
     extern gc_track
@@ -2148,25 +2248,41 @@ DEF_FUNC_LOCAL bc_drop_dict_word
 END_FUNC bc_drop_dict_word
 
 ;; ============================================================================
-;; bc_base_has_dict() -> eax = 1 when the layout base already gives instances
-;; a __dict__
-;;
-;; Reads type_from_parts' [rbp - TFP_BASE] through the saved rbp, which is
-;; why it is file-local and named for its one caller.
-;;
-;; A base with __slots__ of its own does NOT count: it has a dict word
-;; reserved in its layout that it never uses, so a non-zero tp_dictoffset alone
-;; does not mean instances have a __dict__.
+;; bc_base_has_dict() -> eax = 1 when any base already gives instances a __dict__
+;; Reads type_from_parts' [rbp - TFP_BASES]/[rbp - TFP_BASE] through saved rbp.
 ;; ============================================================================
 DEF_FUNC_LOCAL bc_base_has_dict
-    mov rax, [rbp]              ; type_from_parts' frame
-    mov rax, [rax - TFP_BASE]
+    mov r8, [rbp]               ; type_from_parts' frame
+    mov rcx, [r8 - TFP_BASES]
+    test rcx, rcx
+    jz .bbhd_single
+    mov r9, [rcx + PyTupleObject.ob_size]
+    test r9, r9
+    jz .bbhd_single
+    mov r10, [rcx + PyTupleObject.ob_item]
+    xor r11d, r11d
+.bbhd_loop:
+    cmp r11, r9
+    jge .bbhd_no
+    mov rax, [r10 + r11*8]
+    test rax, rax
+    jz .bbhd_next
+    cmp qword [rax + PyTypeObject.tp_dictoffset], 0
+    je .bbhd_next
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HAS_SLOTS
+    jz .bbhd_yes
+.bbhd_next:
+    inc r11
+    jmp .bbhd_loop
+.bbhd_single:
+    mov rax, [r8 - TFP_BASE]
     test rax, rax
     jz .bbhd_no
     cmp qword [rax + PyTypeObject.tp_dictoffset], 0
     je .bbhd_no
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HAS_SLOTS
     jnz .bbhd_no
+.bbhd_yes:
     mov eax, 1
     leave
     ret
@@ -2175,6 +2291,57 @@ DEF_FUNC_LOCAL bc_base_has_dict
     leave
     ret
 END_FUNC bc_base_has_dict
+
+;; ============================================================================
+;; bc_base_has_weakref() -> eax = 1 when any base already supports weakrefs
+;; Reads type_from_parts' [rbp - TFP_BASES]/[rbp - TFP_BASE] through saved rbp.
+;; ============================================================================
+BBHW_N     equ 8
+BBHW_ITEMS equ 16
+BBHW_I     equ 24
+BBHW_FRAME equ 32               ; + 0 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL bc_base_has_weakref, BBHW_FRAME
+    mov rax, [rbp]              ; type_from_parts' frame
+    mov rcx, [rax - TFP_BASES]
+    test rcx, rcx
+    jz .bbhw_single
+    mov rdx, [rcx + PyTupleObject.ob_size]
+    test rdx, rdx
+    jz .bbhw_single
+    mov [rbp - BBHW_N], rdx
+    mov rdx, [rcx + PyTupleObject.ob_item]
+    mov [rbp - BBHW_ITEMS], rdx
+    mov qword [rbp - BBHW_I], 0
+.bbhw_loop:
+    mov rcx, [rbp - BBHW_I]
+    cmp rcx, [rbp - BBHW_N]
+    jge .bbhw_no
+    mov rax, [rbp - BBHW_ITEMS]
+    mov rdi, [rax + rcx*8]
+    test rdi, rdi
+    jz .bbhw_next
+    call weakref_referenceable
+    test eax, eax
+    jnz .bbhw_yes
+.bbhw_next:
+    inc qword [rbp - BBHW_I]
+    jmp .bbhw_loop
+.bbhw_single:
+    mov rdi, [rax - TFP_BASE]
+    test rdi, rdi
+    jz .bbhw_no
+    call weakref_referenceable
+    test eax, eax
+    jnz .bbhw_yes
+.bbhw_no:
+    xor eax, eax
+    leave
+    ret
+.bbhw_yes:
+    mov eax, 1
+    leave
+    ret
+END_FUNC bc_base_has_weakref
 
 ;; ============================================================================
 ;; bc_layout_entries(rdi = the new heaptype, rsi = 1 to add __dict__,

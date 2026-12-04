@@ -1672,6 +1672,14 @@ SA_ARG_SZ   equ 32
     jmp .sa_fail
 
 .sa_layout_dict:
+    ; ModuleType (and its subclasses) have a read-only __dict__ member.
+    mov rdi, [rbx + PyObject.ob_type]
+    extern module_type
+    lea rsi, [rel module_type]
+    extern type_is_subtype
+    call type_is_subtype
+    test eax, eax
+    jnz .sa_layout_dict_readonly
     ; Replace the instance dict outright.  CPython's subtype_setdict: only a
     ; dict (or a subclass of one) is accepted, and a DELETE clears the slot --
     ; after which the next read builds a fresh empty one, which is why
@@ -1709,6 +1717,9 @@ SA_ARG_SZ   equ 32
     call obj_decref
     jmp .sa_no_dict_slot
 
+.sa_layout_dict_readonly:
+    SET_EXC exc_AttributeError_type, "readonly attribute"
+    jmp .sa_fail
 .sa_layout_dict_bad:
     ; "not a 'int'" -- the quotes are CPython's, and so is naming the type of
     ; the value rather than the attribute.

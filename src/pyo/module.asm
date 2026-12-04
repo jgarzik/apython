@@ -632,12 +632,34 @@ DEF_FUNC module_setattr
     ; not an error anything notices -- it propagates until something
     ; dereferences it.
     mov rax, rdi                ; self
+    ; __dict__ is a read-only member on module objects.
+    push rax
+    push rsi
+    push rdx
+    sub rsp, 8
+    lea rdi, [rsi + PyStrObject.data]
+    CSTRING rsi, "__dict__"
+    call ap_strcmp
+    add rsp, 8
+    pop rdx
+    pop rsi
+    pop rdi
+    test eax, eax
+    jz .ms_dict_readonly
+    mov rax, rdi
     test rdx, rdx
     jz .ms_delete
     mov rdi, [rax + PyModuleObject.mod_dict]
     ; rsi = name_str and rdx = value are both already Values
     call dict_set       ; err: returned to the caller as is
     leave                       ; rax is dict_set's own 0 or -1
+    ret
+
+.ms_dict_readonly:
+    extern exc_AttributeError_type
+    SET_EXC exc_AttributeError_type, "readonly attribute"
+    mov rax, -1
+    leave
     ret
 
 .ms_delete:
