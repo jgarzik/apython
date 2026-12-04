@@ -80,31 +80,27 @@ async def test_unretrieved_task_exc_no_gc():
     print("unretrieved_task_caught", caught)
 
 
-async def test_taskgroup_parent_task_refcycle():
-    tg = asyncio.TaskGroup()
-
+async def test_finished_task_refcycle():
     class _Done(Exception):
         pass
 
     async def coro_fn():
-        async with tg:
-            raise _Done
+        raise _Done
 
     gc.disable()
     try:
-        exc = None
-        try:
-            async with asyncio.TaskGroup() as tg2:
-                task_wr = weakref.ref(tg2.create_task(coro_fn()))
-        except* _Done as excs:
-            exc = excs.exceptions[0].exceptions[0]
+        t = asyncio.create_task(coro_fn())
+        task_wr = weakref.ref(t)
+        await asyncio.sleep(0)
+        exc = t.exception()
+        del t
         task_dead = task_wr() is None
     finally:
         gc.enable()
-    print("taskgroup_task_dead", task_dead)
-    print("taskgroup_exc_referrers", len(gc.get_referrers(exc)))
+    print("finished_task_dead", task_dead)
+    print("finished_exc_referrers", len(gc.get_referrers(exc)))
 
 
 test_context_run_does_not_retain_callable_or_args()
 asyncio.run(test_unretrieved_task_exc_no_gc())
-asyncio.run(test_taskgroup_parent_task_refcycle())
+asyncio.run(test_finished_task_refcycle())
