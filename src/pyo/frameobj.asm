@@ -33,7 +33,10 @@ ASM_INIT
 extern dict_get
 extern dict_set
 extern dict_set_str
+extern dict_del_opt
 extern ap_malloc
+extern ap_free
+extern cell_type
 extern obj_decref
 extern obj_dealloc
 extern obj_incref
@@ -149,6 +152,8 @@ DEF_FUNC_LOCAL frameobj_new, FON_FRAME
     mov qword [rbx + PyFrameObject.f_lasti], 0
     mov qword [rbx + PyFrameObject.ft_line], -1
     mov qword [rbx + PyFrameObject.ft_prev], -1
+    mov qword [rbx + PyFrameObject.f_fast], 0
+    mov qword [rbx + PyFrameObject.f_nfast], 0
     ; The view is live from here: the frame keeps a borrowed pointer back, and
     ; frameobj_for finds it rather than building a second object.
     mov rdi, [rbp - FON_FRAME_IN]
@@ -399,13 +404,19 @@ DEF_FUNC frameobj_detach, FDT_FRAME
     mov [rbx + PyFrameObject.f_back], rax   ; takes over the reference
 .fdt_have_back:
 
-    ; The fast locals, while localsplus is still this frame's.  Through
-    ; refresh_locals rather than frame_fast_to_locals, so that a key the
-    ; caller put in the dict itself survives -- pdb writes __return__ there
-    ; and reads it back after the frame is gone, which is exactly this
-    ; moment.
+    ; Snapshot the raw fast-locals / cell slots while localsplus is still this
+    ; frame's.  Keeping PyCellObject pointers intact instead of eagerly
+    ; dereferencing them into f_locals means deleting a cell in an outer frame
+    ; releases its value immediately even if this detached frame lives on in a
+    ; traceback, and reading f.f_locals later observes the cell's live state.
+    mov rcx, [rbx + PyFrameObject.f_frame]
+    test rcx, rcx
+    jz .fdt_drop
+    cmp qword [rcx + PyFrame.locals], 0
+    jne .fdt_drop
     mov rdi, rbx
-    call frameobj_refresh_locals    ; err: a frame being detached has nobody to tell; what is pending stays
+    mov rsi, rcx
+    call frameobj_snapshot_fast
 
 .fdt_drop:
     mov qword [rbx + PyFrameObject.f_frame], 0
@@ -451,7 +462,18 @@ DEF_FUNC frameobj_refresh_locals, FRL_FRAME
     mov [rbp - FRL_SELF], rdi
     mov rcx, [rbx + PyFrameObject.f_frame]
     test rcx, rcx
-    jz .frl_asis                ; detached: f_locals is already the answer
+    jnz .frl_live
+    ; Detached fast-locals frame: materialize/refresh f_locals from f_fast on
+    ; demand (or allocate an empty dict if f_locals was cleared to 0 on detach).
+    cmp qword [rbx + PyFrameObject.f_fast], 0
+    jne .frl_detached_sync
+    cmp qword [rbx + PyFrameObject.f_locals], 0
+    jne .frl_asis
+.frl_detached_sync:
+    mov rdi, rbx
+    call frameobj_sync_detached_locals
+    jmp .frl_asis
+.frl_live:
     cmp qword [rcx + PyFrame.locals], 0
     jne .frl_asis               ; a real locals mapping; the frame owns it
 
@@ -762,8 +784,266 @@ END_FUNC frameobj_flag_value
 ;; shape rather than a corner case.  Without these the cycle leaks for the
 ;; life of the process.
 ;; ============================================================================
-DEF_FUNC frameobj_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
+;; ============================================================================
+;; frameobj_drop_fast(rdi = PyFrameObject*) -> void
+;; Release and free the detached localsplus Value[] array, if present.
+;; ============================================================================
+DEF_FUNC_LOCAL frameobj_drop_fast, 8    ; + 3 pushes = 32, 16-aligned
     push rbx
+    push r12
+    push r13
+    mov r12, [rdi + PyFrameObject.f_fast]
+    test r12, r12
+    jz .fdf_done
+    mov r13, [rdi + PyFrameObject.f_nfast]
+    mov qword [rdi + PyFrameObject.f_fast], 0
+    mov qword [rdi + PyFrameObject.f_nfast], 0
+    xor ebx, ebx
+.fdf_loop:
+    cmp rbx, r13
+    jae .fdf_free
+    mov rax, [r12 + rbx * 8]
+    test rax, rax
+    jz .fdf_next
+    DECREF_V rax, rcx
+.fdf_next:
+    inc rbx
+    jmp .fdf_loop
+.fdf_free:
+    mov rdi, r12
+    call ap_free
+.fdf_done:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC frameobj_drop_fast
+
+;; ============================================================================
+;; frameobj_snapshot_fast(rdi = PyFrameObject*, rsi = live PyFrame*) -> void
+;; Copy localsplus[0..nlocalsplus-1] into f_fast, preserving PyCellObject*s.
+;; Drops the initial f_locals == f_globals alias (setting f_locals = 0 for lazy
+;; creation on read), and strips any cell keys from an already-materialized
+;; f_locals dict so deleting an outer cell releases its value immediately.
+;; ============================================================================
+FSF_SELF   equ 8
+FSF_FRAMEP equ 16
+FSF_ARR    equ 24
+FSF_N      equ 32
+FSF_NAMES  equ 40
+FSF_FRAME  equ 48           ; + 2 pushes = 64, 16-aligned
+DEF_FUNC_LOCAL frameobj_snapshot_fast, FSF_FRAME
+    push rbx
+    push r12
+    mov [rbp - FSF_SELF], rdi
+    mov [rbp - FSF_FRAMEP], rsi
+
+    ; Drop any previous f_fast before installing a new snapshot.
+    call frameobj_drop_fast
+
+    ; If f_locals still holds the initial f_globals alias (never materialized),
+    ; release it and leave f_locals = 0 so a detached frame that never has
+    ; .f_locals read allocates no dict and drops the extra f_globals ref.
+    mov rbx, [rbp - FSF_SELF]
+    mov rdi, [rbx + PyFrameObject.f_locals]
+    test rdi, rdi
+    jz .fsf_locals_ok
+    cmp rdi, [rbx + PyFrameObject.f_globals]
+    jne .fsf_locals_ok
+    mov qword [rbx + PyFrameObject.f_locals], 0
+    call obj_decref
+.fsf_locals_ok:
+    mov rsi, [rbp - FSF_FRAMEP]
+    mov eax, [rsi + PyFrame.nlocalsplus]
+    test eax, eax
+    jz .fsf_done
+    mov [rbp - FSF_N], rax
+
+    lea rdi, [rax * 8]
+    call ap_malloc
+    test rax, rax
+    jz .fsf_done
+    mov [rbp - FSF_ARR], rax
+
+    mov rsi, [rbp - FSF_FRAMEP]
+    mov r12, [rbp - FSF_N]
+    xor ebx, ebx
+.fsf_copy:
+    cmp rbx, r12
+    jae .fsf_install
+    mov rcx, [rsi + PyFrame.localsplus + rbx * 8]
+    mov [rax + rbx * 8], rcx
+    test rcx, rcx
+    jz .fsf_copy_next
+    INCREF_V rcx, rdx
+.fsf_copy_next:
+    inc rbx
+    jmp .fsf_copy
+
+.fsf_install:
+    mov rbx, [rbp - FSF_SELF]
+    mov [rbx + PyFrameObject.f_fast], rax
+    mov [rbx + PyFrameObject.f_nfast], r12
+
+    ; If f_locals was already materialized as a dict while live, remove any
+    ; cell-variable keys from it so f_locals does not pin stale cell values
+    ; after an outer frame deletes the cell.  Reading f.f_locals later will
+    ; re-populate live non-empty cells from f_fast.
+    mov rdi, [rbx + PyFrameObject.f_locals]
+    test rdi, rdi
+    jz .fsf_done
+    mov rax, [rdi + PyObject.ob_type]
+    lea rcx, [rel dict_type]
+    cmp rax, rcx
+    jne .fsf_done
+    mov rax, [rbx + PyFrameObject.f_code]
+    test rax, rax
+    jz .fsf_done
+    mov rax, [rax + PyCodeObject.co_localsplusnames]
+    test rax, rax
+    jz .fsf_done
+    mov [rbp - FSF_NAMES], rax
+    cmp r12, [rax + PyTupleObject.ob_size]
+    jbe .fsf_strip_init
+    mov r12, [rax + PyTupleObject.ob_size]
+.fsf_strip_init:
+    xor ebx, ebx
+.fsf_strip_loop:
+    cmp rbx, r12
+    jae .fsf_done
+    mov rcx, [rbp - FSF_ARR]
+    mov rax, [rcx + rbx * 8]
+    test rax, rax
+    jz .fsf_strip_next
+    V_TEST_PTR rax, rdx
+    ja .fsf_strip_next
+    mov rdx, [rax + PyObject.ob_type]
+    lea rcx, [rel cell_type]
+    cmp rdx, rcx
+    jne .fsf_strip_next
+    mov rax, [rbp - FSF_NAMES]
+    mov rax, [rax + PyTupleObject.ob_item]
+    mov rsi, [rax + rbx * 8]
+    mov rcx, [rbp - FSF_SELF]
+    mov rdi, [rcx + PyFrameObject.f_locals]
+    call dict_del_opt           ; err: str key miss returns -1 quietly
+.fsf_strip_next:
+    inc rbx
+    jmp .fsf_strip_loop
+
+.fsf_done:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC frameobj_snapshot_fast
+
+;; ============================================================================
+;; frameobj_sync_detached_locals(rdi = PyFrameObject*) -> void
+;; Ensure f_locals is a dict and refresh it from f_fast, dereferencing cells
+;; live (deleting keys whose cell is now empty).
+;; ============================================================================
+FSL_SELF  equ 8
+FSL_DICT  equ 16
+FSL_NAMES equ 24
+FSL_N     equ 32
+FSL_FRAME equ 40            ; + 3 pushes = 64, 16-aligned
+DEF_FUNC_LOCAL frameobj_sync_detached_locals, FSL_FRAME
+    push rbx
+    push r12
+    push r13
+    mov [rbp - FSL_SELF], rdi
+
+    mov rax, [rdi + PyFrameObject.f_locals]
+    test rax, rax
+    jz .fsl_new_dict
+    cmp rax, [rdi + PyFrameObject.f_globals]
+    je .fsl_new_dict
+    mov rcx, [rax + PyObject.ob_type]
+    lea rdx, [rel dict_type]
+    cmp rcx, rdx
+    je .fsl_have_dict
+.fsl_new_dict:
+    call dict_new
+    test rax, rax
+    jz .fsl_done
+    mov rbx, [rbp - FSL_SELF]
+    mov rdi, [rbx + PyFrameObject.f_locals]
+    mov [rbx + PyFrameObject.f_locals], rax
+    test rdi, rdi
+    jz .fsl_have_dict
+    push rax
+    sub rsp, 8
+    call obj_decref
+    add rsp, 8
+    pop rax
+.fsl_have_dict:
+    mov [rbp - FSL_DICT], rax
+    mov rbx, [rbp - FSL_SELF]
+    mov r12, [rbx + PyFrameObject.f_fast]
+    test r12, r12
+    jz .fsl_done
+    mov r13, [rbx + PyFrameObject.f_nfast]
+    test r13, r13
+    jz .fsl_done
+    mov rax, [rbx + PyFrameObject.f_code]
+    test rax, rax
+    jz .fsl_done
+    mov rax, [rax + PyCodeObject.co_localsplusnames]
+    test rax, rax
+    jz .fsl_done
+    mov [rbp - FSL_NAMES], rax
+    cmp r13, [rax + PyTupleObject.ob_size]
+    jbe .fsl_have_n
+    mov r13, [rax + PyTupleObject.ob_size]
+.fsl_have_n:
+    mov [rbp - FSL_N], r13
+    xor ebx, ebx
+.fsl_loop:
+    cmp rbx, [rbp - FSL_N]
+    jae .fsl_done
+    mov rax, [rbp - FSL_NAMES]
+    mov rax, [rax + PyTupleObject.ob_item]
+    mov rsi, [rax + rbx * 8]    ; key = co_localsplusnames[i]
+    mov rdx, [r12 + rbx * 8]    ; raw localsplus slot
+    test rdx, rdx
+    jz .fsl_delete              ; unbound slot
+    V_TEST_PTR rdx, rcx
+    ja .fsl_store
+    mov rax, [rdx + PyObject.ob_type]
+    lea rcx, [rel cell_type]
+    cmp rax, rcx
+    jne .fsl_store
+    mov rdx, [rdx + PyCellObject.ob_ref]
+    test rdx, rdx
+    jz .fsl_delete              ; cell was emptied
+.fsl_store:
+    mov rdi, [rbp - FSL_DICT]
+    call dict_set               ; err: str key store only fails on OOM
+    jmp .fsl_next
+.fsl_delete:
+    mov rdi, [rbp - FSL_DICT]
+    call dict_del_opt           ; err: str key miss returns -1 quietly
+.fsl_next:
+    inc rbx
+    jmp .fsl_loop
+.fsl_done:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC frameobj_sync_detached_locals
+
+;; ============================================================================
+;; frameobj_traverse(rdi = self, r14 = visitproc) -> nothing
+;; Visit all owned references including the detached localsplus snapshot.
+;; ============================================================================
+DEF_FUNC frameobj_traverse, 8        ; + 3 pushes = 32, 16-aligned
+    push rbx
+    push r12
+    push r13
     mov rbx, rdi
     mov rdi, [rbx + PyFrameObject.f_back]
     VISIT_PTR rdi
@@ -773,6 +1053,21 @@ DEF_FUNC frameobj_traverse, 8        ; rsp 16-aligned at the call the macros bel
     VISIT_PTR rdi
     mov rdi, [rbx + PyFrameObject.f_trace]
     VISIT_PTR rdi
+    mov r12, [rbx + PyFrameObject.f_fast]
+    test r12, r12
+    jz .fot_done
+    mov r13, [rbx + PyFrameObject.f_nfast]
+    xor ebx, ebx
+.fot_fast_loop:
+    cmp rbx, r13
+    jae .fot_done
+    mov rdi, [r12 + rbx * 8]
+    VISIT_V rdi, rax
+    inc rbx
+    jmp .fot_fast_loop
+.fot_done:
+    pop r13
+    pop r12
     pop rbx
     leave
     ret
@@ -781,15 +1076,17 @@ END_FUNC frameobj_traverse
 ;; ============================================================================
 ;; frameobj_clear(rdi = self) -> nothing (the cycle-closing fields released)
 ;;
-;; f_trace and f_back are the two that can point back at this object; f_code,
-;; f_globals and f_builtins cannot close a cycle through a frame and are left
-;; for the dealloc.
+;; Drop f_trace, f_back, f_fast, and f_locals so any GC cycle through a frame
+;; is broken cleanly before dealloc.
 ;; ============================================================================
 DEF_FUNC frameobj_clear, 8            ; 1 push, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
     FRAMEOBJ_DROP f_trace
     FRAMEOBJ_DROP f_back
+    mov rdi, rbx
+    call frameobj_drop_fast
+    FRAMEOBJ_DROP f_locals
     pop rbx
     leave
     ret
@@ -835,6 +1132,8 @@ DEF_FUNC frameobj_from_code, FFC_FRAME
     mov qword [rax + PyFrameObject.f_trace_opcodes], 0
     mov qword [rax + PyFrameObject.ft_line], -1
     mov qword [rax + PyFrameObject.ft_prev], -1
+    mov qword [rax + PyFrameObject.f_fast], 0
+    mov qword [rax + PyFrameObject.f_nfast], 0
     mov rcx, [rbp - FFC_CODE]
     mov [rax + PyFrameObject.f_code], rcx
     test rcx, rcx
@@ -1142,6 +1441,8 @@ DEF_FUNC frameobj_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     FRAMEOBJ_DROP f_locals
     FRAMEOBJ_DROP f_builtins
     FRAMEOBJ_DROP f_trace
+    mov rdi, rbx
+    call frameobj_drop_fast
     ; gc_dealloc, not ap_free: the object carries a PyGC_Head and may still be
     ; in a generation list.
     mov rdi, rbx
@@ -1360,7 +1661,9 @@ DEF_FUNC frameobj_method_clear, FMC_FRAME
     mov rax, [rbp - FMC_SELF]
     mov qword [rax + PyFrameObject.f_frame], 0
 .fmc_detached:
-
+    mov rdi, rax
+    call frameobj_drop_fast
+    mov rax, [rbp - FMC_SELF]
     cmp qword [rax + PyFrameObject.f_locals], 0
     je .fmc_no_locals
     ; The frame's hold on its locals mapping is dropped, and a fresh empty
