@@ -1736,6 +1736,8 @@ DEF_FUNC methods_init
     mov rdi, rbx
     lea rsi, [rel super_dunder_new]
     call add_new_staticmethod
+    extern super_method_init
+    ADD_FN mn___init__, super_method_init
     ;; An unbound super is a descriptor: it binds itself to the instance the
     ;; class attribute was read from.  The name has to be in the dict as well
     ;; as reachable from the flag, because the stdlib asks by name --

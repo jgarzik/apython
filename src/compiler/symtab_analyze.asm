@@ -259,13 +259,19 @@ DEF_FUNC sym_enclosing_binds, SEB_FRAME
     mov rsi, [rbp - SEB_NAME]
     call sym_str_eq
     test eax, eax
-    jnz .check_binds
+    jnz .found_class_scope
     mov rdi, rbx
     mov rsi, [rbp - SEB_NAME]
     call sym_is_classdict_name
     test eax, eax
     jz .loop
     jmp .check_binds
+.found_class_scope:
+    mov rax, r12
+    pop r12
+    pop rbx
+    leave
+    ret
 
 .function_block:
     ; A `global x` here ends the walk.  CPython's analyze_name discards the
@@ -569,6 +575,20 @@ DEF_FUNC sym_promote_cells, SPC_FRAME
     jmp .travels
 
 .class_travels:
+    ; A class block absorbs any child's free __class__ into its own synthetic
+    ; __class__ cell (SCF_NEEDS_CLASS_CLOSURE) without modifying the class
+    ; body's own symbol table entry or forwarding __class__ upward.
+    mov rdi, rbx
+    mov rsi, [rbp - SPC_NAME]
+    call sym_is_class_name
+    test eax, eax
+    jz .class_travels_other
+    mov rdi, rbx
+    mov rsi, r12
+    call sym_at
+    or dword [rax + Scope.flags], SCF_NEEDS_CLASS_CLOSURE
+    jmp .next_name
+.class_travels_other:
     ; A class body that declares the name global still has to carry it: the
     ; declaration governs the class body's own stores, not a method's read.
     ; `def f(): x = 1` / `class C: global x; x = 9; def m(self): return x`
@@ -627,15 +647,21 @@ DEF_FUNC sym_promote_cells, SPC_FRAME
     call sym_at
     cmp dword [rax + Scope.kind], SCOPE_CLASS
     jne .make_cell
-    ; ...with one exception, and it is drop_class_free's own: __class__ comes
-    ; OUT of the free set and gets a real cell, which is what
-    ; LOAD_CLOSURE __class__ / COPY 1 / STORE_NAME __classcell__ hands to
-    ; __build_class__ and what zero-argument super() reads back.
+    ; ...with one exception, and it is drop_class_free's own: __class__ gets a
+    ; synthetic cell tracked by SCF_NEEDS_CLASS_CLOSURE without overwriting the
+    ; class body's own symbol table entry (so `__class__ = 413`, `global __class__`,
+    ; and `x = __class__` in the class body keep their normal scoping).
     mov rdi, rbx
     mov rsi, [rbp - SPC_NAME]
     call sym_is_class_name
     test eax, eax
-    jnz .make_cell
+    jz .check_classdict
+    mov rdi, rbx
+    mov rsi, r12
+    call sym_at
+    or dword [rax + Scope.flags], SCF_NEEDS_CLASS_CLOSURE
+    jmp .next_name
+.check_classdict:
     ; ...and __classdict__, for the same reason and by the same route: the
     ; type-parameter wrapper PEP 695 hangs inside the body reads the body's
     ; namespace through it, so it has to be a real cell here and a free
@@ -952,6 +978,32 @@ DEF_FUNC sym_finalize, SF_FRAME
     jmp .cell_loop
 
 .build_lp:
+    ; If a class body needs a synthetic __class__ cell (for nested super() or
+    ; __class__ references), add __class__ to cellvars while leaving freevars
+    ; untouched (a class body reading an outer __class__ can have __class__ in
+    ; BOTH cellvars and freevars, matching CPython 3.12).
+    mov rdi, rbx
+    mov rsi, r12
+    call sym_at
+    cmp dword [rax + Scope.kind], SCOPE_CLASS
+    jne .sort_vars
+    test dword [rax + Scope.flags], SCF_NEEDS_CLASS_CLOSURE
+    jz .sort_vars
+    mov rdi, rbx
+    lea rsi, [rel sym_class_name]
+    call comp_intern_cstr
+    test rax, rax
+    jz .fail
+    push rax
+    sub rsp, 8
+    mov rdi, rbx
+    mov rsi, r12
+    call sym_at
+    lea rdi, [rax + Scope.cellvars]
+    mov rsi, [rsp + 8]
+    call sym_add_unique
+    add rsp, 16
+.sort_vars:
     ; CPython sorts co_cellvars (non-parameter) and co_freevars by name.
     ; Sorting Scope.cellvars and Scope.freevars here leaves parameter cells
     ; in their signature-ordered varnames slots while ordering non-parameter
@@ -1390,5 +1442,45 @@ DEF_FUNC sym_lp_index, 8
     leave
     ret
 END_FUNC sym_lp_index
+
+;; ============================================================================
+;; sym_lp_free_index(Comp *c, uint32_t scope, PyStrObject *name) -> eax = slot or -1
+;; Like sym_lp_index, but scans only the freevars tail (starting at
+;; nlocals + ncells).  Needed when a class body holds BOTH a synthetic
+;; __class__ cell (slot 0) and a free __class__ from an enclosing class (slot 1).
+;; ============================================================================
+global sym_lp_free_index
+DEF_FUNC sym_lp_free_index, 8
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdx
+    call sym_at
+    mov r12, rax
+    mov r13d, [r12 + Scope.nlocals]
+    add r13d, [r12 + Scope.ncells]
+.scan:
+    cmp r13, [r12 + Scope.localsplus + Buf.len]
+    jae .none
+    mov rax, [r12 + Scope.localsplus + Buf.data]
+    mov rdi, [rax + r13*8]
+    mov rsi, rbx
+    call sym_str_eq
+    test eax, eax
+    jnz .found
+    inc r13
+    jmp .scan
+.found:
+    mov eax, r13d
+    jmp .ret
+.none:
+    mov eax, -1
+.ret:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC sym_lp_free_index
 
 ASM_INIT

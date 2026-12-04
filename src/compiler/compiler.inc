@@ -862,6 +862,7 @@ SCF_ASYNC_DEF equ 0x08
 SCF_SEES_CLASS equ 0x04
 ; PEP 709: sync list/set/dict comprehension inlined into its enclosing frame.
 SCF_INLINED    equ 0x10
+SCF_NEEDS_CLASS_CLOSURE equ 0x20 ; class body needs synthetic __class__ cell for nested super()/__class__
 
 struc Scope
     .parent:    resd 1          ; scope index, 0 = none

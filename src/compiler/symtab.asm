@@ -2224,9 +2224,8 @@ DEF_FUNC sym_note_super, SNS_FRAME
     call sym_add
     mov rdi, rbx
     mov rsi, [rbp - SNS_PARENT]
-    mov rdx, [rbp - SNS_NAME]
-    mov ecx, DEF_LOCAL
-    call sym_add
+    call sym_at
+    or dword [rax + Scope.flags], SCF_NEEDS_CLASS_CLOSURE
 .done:
     mov eax, 1
     pop r12

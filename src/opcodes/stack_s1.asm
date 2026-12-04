@@ -35,8 +35,6 @@ extern none_singleton
 extern op_load_fast_check
 extern op_pop_jump_if_false
 extern op_pop_jump_if_true
-extern op_copy
-extern op_swap
 extern op_unary_negative
 extern op_unary_not
 extern op_unary_invert
@@ -550,3 +548,46 @@ DEF_FUNC_BARE op_load_global_builtin_s1
     mov byte [rbx - 2], 116
     jmp op_load_global
 END_FUNC op_load_global_builtin_s1
+
+;; ============================================================================
+;; Pure stack shuffle opcodes (moved from load.asm along existing seam).
+;; ============================================================================
+
+;; op_pop_top(stack: val ->) -> DISPATCH - Pop, discard, DECREF TOS
+DEF_FUNC_BARE op_pop_top
+    VPOP rax
+    DECREF_V_LEAF rax, rdx
+    DISPATCH
+END_FUNC op_pop_top
+
+;; op_push_null(stack: -> NULL) -> DISPATCH - Push NULL (0) sentinel
+DEF_FUNC_BARE op_push_null
+    VPUSH_NULL
+    DISPATCH
+END_FUNC op_push_null
+
+;; op_copy(ecx = pos, stack: -> copy of TOS[pos-1]) -> DISPATCH
+DEF_FUNC_BARE op_copy
+    mov rax, rcx
+    mov rdx, r13
+    shl rax, 3
+    sub rdx, rax               ; slot i
+    mov rax, [rdx]             ; peek the Value at position i
+    INCREF_V_VM rax, rsi
+    mov [r13], rax
+    add r13, 8
+    DISPATCH
+END_FUNC op_copy
+
+;; op_swap(ecx = pos, stack: swap TOS and TOS[pos-1]) -> DISPATCH
+DEF_FUNC_BARE op_swap
+    mov rax, rcx
+    mov rdx, r13
+    shl rax, 3
+    sub rdx, rax               ; slot i
+    mov r9, [rdx]
+    mov r10, [r13 - 8]
+    mov [rdx], r10
+    mov [r13 - 8], r9
+    DISPATCH
+END_FUNC op_swap

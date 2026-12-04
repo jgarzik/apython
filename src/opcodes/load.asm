@@ -1837,6 +1837,10 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     VPOP rdi                       ; class
     mov [rbp - LSA_CLASS], rdi
     VPOP rax                       ; global_super
+    extern super_type
+    lea rcx, [rel super_type]
+    cmp rax, rcx
+    jne .lsa_shadowed
     extern eval_hook_mask
     test qword [rel eval_hook_mask], EVAL_HOOK_MONITOR
     jnz .lsa_monitored
@@ -2038,6 +2042,32 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     jz .lsa_propagate
     mov [rbp - LSA_BIND], rax       ; the super object, owned
     jmp .lsa_via_getattr
+
+.lsa_shadowed:
+    mov [rbp - LSA_SUPER], rax
+    mov rdi, rax
+    mov rsi, [rbp - LSA_CLASS]
+    mov rdx, [rbp - LSA_SELF]
+    mov rcx, [rbp - LSA_NAME]
+    mov r8, [rbp - LSA_HAS2]
+    extern super_shadowed_attr
+    call super_shadowed_attr    ; err: 0 checked below after operand releases
+    mov [rbp - LSA_ATTR], rax
+    mov rdi, [rbp - LSA_SUPER]
+    DECREF_V_VM rdi, rcx
+    mov rdi, [rbp - LSA_CLASS]
+    DECREF_V_VM rdi, rcx
+    mov rdi, [rbp - LSA_SELF]
+    DECREF_V_VM rdi, rcx
+    mov rax, [rbp - LSA_ATTR]
+    test rax, rax
+    jz .lsa_propagate
+    cmp qword [rbp - LSA_FLAG], 0
+    je .lsa_sh_push1
+    VPUSH_NULL
+.lsa_sh_push1:
+    VPUSH rax
+    jmp .lsa_done
 
 .lsa_monitored:
     mov [rbp - LSA_SUPER], rax
@@ -2905,71 +2935,3 @@ DEF_FUNC attr_miss_swallow
     leave
     ret
 END_FUNC attr_miss_swallow
-
-;; ============================================================================
-;; The pure stack shuffles.  Nothing below reads a name or touches a dict.
-;; ============================================================================
-
-section .text
-
-;; ============================================================================
-;; op_pop_top(stack: val ->) -> DISPATCH - Pop, discard, DECREF TOS
-;; ============================================================================
-DEF_FUNC_BARE op_pop_top
-    VPOP rax
-    DECREF_V_LEAF rax, rdx
-    DISPATCH
-END_FUNC op_pop_top
-
-;; ============================================================================
-;; op_push_null(stack: -> NULL) -> DISPATCH - Push NULL (0) sentinel
-;;
-;; Used before LOAD_GLOBAL/LOAD_ATTR to mark callable slots.
-;; ============================================================================
-DEF_FUNC_BARE op_push_null
-    VPUSH_NULL
-    DISPATCH
-END_FUNC op_push_null
-
-;; ============================================================================
-;; op_copy(ecx = pos, stack: -> copy of TOS[pos-1]) -> DISPATCH
-;;
-;; ecx = arg = position (1 = top of stack)
-;; Stack layout: ... [r13 - N*8] ... [r13 - 8] [r13]
-;;                                                ^ TOS (position 1)
-;; ============================================================================
-DEF_FUNC_BARE op_copy
-    ; ecx = position (1-indexed from top)
-    ; Compute address: r13 - ecx*8 (8 bytes/slot)
-    mov rax, rcx
-    mov rdx, r13
-    shl rax, 3
-    sub rdx, rax               ; slot i
-    mov rax, [rdx]             ; peek the Value at position i
-    INCREF_V_VM rax, rsi
-    mov [r13], rax
-    add r13, 8
-    DISPATCH
-END_FUNC op_copy
-
-;; ============================================================================
-;; op_swap(ecx = pos, stack: swap TOS and TOS[pos-1]) -> DISPATCH
-;;
-;; ecx = arg = position (1 = top, so swap(1) is a no-op, swap(2) swaps
-;;   top two items, etc.)
-;; TOS is at [r13-8], i-th item is at [r13 - i*8]
-;; No reference count changes needed (just moving pointers).
-;; ============================================================================
-DEF_FUNC_BARE op_swap
-    ; ecx = position (1-indexed from top)
-    ; Swap TOS with the i-th item -- one word each now
-    mov rax, rcx
-    mov rdx, r13
-    shl rax, 3
-    sub rdx, rax               ; slot i
-    mov r9, [rdx]
-    mov r10, [r13 - 8]
-    mov [rdx], r10
-    mov [r13 - 8], r9
-    DISPATCH
-END_FUNC op_swap
