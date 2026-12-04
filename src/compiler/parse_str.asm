@@ -201,9 +201,13 @@ DEF_FUNC par_escape_one, PSE_FRAME
     cmp al, 'N'
     je .e_named
 .e_unknown:
-    ; An unrecognised escape keeps the backslash and records a SyntaxWarning.
+    ; An unrecognised escape keeps the backslash and records at most one
+    ; SyntaxWarning per string literal (matching CPython's warn_invalid_escape).
     push rax
     sub rsp, 8
+    cmp dword [rbx + Comp.str_warned], 0
+    jne .e_unknown_nowarn
+    mov dword [rbx + Comp.str_warned], 1
     ; Format "invalid escape sequence '\X'" into comp_msg_start buffer.
     extern comp_msg_start, comp_msg_cstr, comp_warn
     push rax
@@ -227,6 +231,7 @@ DEF_FUNC par_escape_one, PSE_FRAME
     mov edx, [rdx + rax + Token.lineno]
     mov rdi, rbx
     call comp_warn
+.e_unknown_nowarn:
     mov rdi, [rbp - PSE_OUT]
     mov esi, 92
     call buf_push_u8
@@ -275,9 +280,13 @@ DEF_FUNC par_escape_one, PSE_FRAME
     dec ecx
     jnz .oct_loop
 .oct_done:
-    ; Octal escape > 0o377 (255) emits a SyntaxWarning in Python 3.12.
+    ; Octal escape > 0o377 (255) emits a SyntaxWarning in Python 3.12 (at most
+    ; one escape warning per literal).
     cmp qword [rbp - PSE_ACC], 255
     jbe .oct_emit
+    cmp dword [rbx + Comp.str_warned], 0
+    jne .oct_emit
+    mov dword [rbx + Comp.str_warned], 1
     extern comp_msg_start, comp_msg_cstr, comp_warn
     call comp_msg_start
     push rax
@@ -498,6 +507,7 @@ DEF_FUNC par_string_body, PB_FRAME
     mov rbx, rdi
     mov [rbp - PB_TOK], rsi
     mov [rbp - PB_OUT], rdx
+    mov dword [rbx + Comp.str_warned], 0
 
     movzx eax, word [rsi + Token.flags]
     xor ecx, ecx
@@ -541,6 +551,103 @@ DEF_FUNC par_string_body, PB_FRAME
     mov [rbp - PB_P], r12
     mov [rbp - PB_CONTENT], r12
     mov [rbp - PB_END], r13
+
+    ; Validate raw source bytes of str literals as strict UTF-8 so invalid
+    ; byte sequences in in-memory compile(b"'\xff'", ...) raise SyntaxError.
+    cmp qword [rbp - PB_BYTES], 0
+    jne .loop
+    mov rcx, r12
+.pb_u8_loop:
+    cmp rcx, r13
+    jae .loop
+    movzx eax, byte [rcx]
+    test al, 0x80
+    jz .pb_u8_1
+    cmp al, 0xC2
+    jb .pb_u8_bad
+    cmp al, 0xE0
+    jb .pb_u8_2
+    cmp al, 0xF0
+    jb .pb_u8_3
+    cmp al, 0xF5
+    jae .pb_u8_bad
+    lea r8, [rcx + 4]
+    cmp r8, r13
+    ja .pb_u8_bad
+    movzx edx, byte [rcx + 1]
+    mov r9d, edx
+    and r9d, 0xC0
+    cmp r9d, 0x80
+    jne .pb_u8_bad
+    cmp al, 0xF0
+    jne .pb_u8_4hi
+    cmp dl, 0x90
+    jb .pb_u8_bad
+.pb_u8_4hi:
+    cmp al, 0xF4
+    jne .pb_u8_4tail
+    cmp dl, 0x90
+    jae .pb_u8_bad
+.pb_u8_4tail:
+    movzx edx, byte [rcx + 2]
+    and edx, 0xC0
+    cmp edx, 0x80
+    jne .pb_u8_bad
+    movzx edx, byte [rcx + 3]
+    and edx, 0xC0
+    cmp edx, 0x80
+    jne .pb_u8_bad
+    add rcx, 4
+    jmp .pb_u8_loop
+.pb_u8_3:
+    lea r8, [rcx + 3]
+    cmp r8, r13
+    ja .pb_u8_bad
+    movzx edx, byte [rcx + 1]
+    mov r9d, edx
+    and r9d, 0xC0
+    cmp r9d, 0x80
+    jne .pb_u8_bad
+    cmp al, 0xE0
+    jne .pb_u8_3sur
+    cmp dl, 0xA0
+    jb .pb_u8_bad
+.pb_u8_3sur:
+    cmp al, 0xED
+    jne .pb_u8_3tail
+    cmp dl, 0xA0
+    jae .pb_u8_bad
+.pb_u8_3tail:
+    movzx edx, byte [rcx + 2]
+    and edx, 0xC0
+    cmp edx, 0x80
+    jne .pb_u8_bad
+    add rcx, 3
+    jmp .pb_u8_loop
+.pb_u8_2:
+    lea r8, [rcx + 2]
+    cmp r8, r13
+    ja .pb_u8_bad
+    movzx edx, byte [rcx + 1]
+    and edx, 0xC0
+    cmp edx, 0x80
+    jne .pb_u8_bad
+    add rcx, 2
+    jmp .pb_u8_loop
+.pb_u8_1:
+    inc rcx
+    jmp .pb_u8_loop
+.pb_u8_bad:
+    mov rax, [rbp - PB_TOK]
+    mov r8d, [rax + Token.lineno]
+    mov r9d, [rax + Token.col]
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, rcx
+    mov rcx, r13
+    extern comp_error_bad_utf8
+    call comp_error_bad_utf8
+    jmp .failed
 
 .loop:
     mov r12, [rbp - PB_P]

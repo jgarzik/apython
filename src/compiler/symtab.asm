@@ -345,6 +345,7 @@ SV_KIND  equ 56
 SV_NAME  equ 64          ; the walrus target, across the scope walk
 SV_TASCOPE equ 72        ; a `type` statement's own block, before PEP 695's
                          ; type-parameter wrapper displaces it
+SV_J     equ 80          ; inner loop index (e.g. duplicate kwarg check)
 SV_TARGET equ 88         ; a walrus's target NAME node, which PEP 572's two
 SV_MSG    equ 96         ; refusals blame, and the message one of them builds
 SV_FRAME equ 104         ; + 3 pushes = 128
@@ -421,6 +422,8 @@ DEF_FUNC sym_visit, SV_FRAME
     je .maybe_async
     cmp eax, AST_WITH
     je .maybe_async
+    cmp eax, AST_CALL
+    je .call_node
     jmp .children
 
 ;; A bare name: a use, or a binding, depending on the context the parser set.
@@ -519,6 +522,87 @@ DEF_FUNC sym_visit, SV_FRAME
     test eax, eax
     jz .fail
     jmp .children
+
+.call_node:
+    ; Reject duplicate keyword arguments (`f(x=1, x=2)` and
+    ; `class C(metaclass=M, metaclass=N):`) at compile time rather than parse
+    ; time so `ast.parse()` still returns the AST while `compile()` rejects it.
+    mov rax, [rbp - SV_NPTR]
+    mov ecx, [rax + AstNode.nchild]
+    cmp ecx, 2
+    jb .children
+    mov [rbp - SV_N], rcx
+    mov qword [rbp - SV_I], 0
+.call_kw_i:
+    mov rax, [rbp - SV_I]
+    cmp rax, [rbp - SV_N]
+    jae .children
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_at
+    mov rsi, rax
+    mov rdx, [rbp - SV_I]
+    mov rdi, rbx
+    call ast_child
+    mov [rbp - SV_TARGET], rax
+    mov rdi, rbx
+    mov rsi, rax
+    call ast_at
+    cmp byte [rax + AstNode.kind], AST_KEYWORD
+    jne .call_kw_next_i
+    mov esi, [rax + AstNode.a]
+    mov rdi, rbx
+    call ast_obj_at
+    mov [rbp - SV_NAME], rax
+    mov qword [rbp - SV_J], 0
+.call_kw_j:
+    mov rax, [rbp - SV_J]
+    cmp rax, [rbp - SV_I]
+    jae .call_kw_next_i
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_at
+    mov rsi, rax
+    mov rdx, [rbp - SV_J]
+    mov rdi, rbx
+    call ast_child
+    mov rdi, rbx
+    mov rsi, rax
+    call ast_at
+    cmp byte [rax + AstNode.kind], AST_KEYWORD
+    jne .call_kw_next_j
+    mov esi, [rax + AstNode.a]
+    mov rdi, rbx
+    call ast_obj_at
+    mov rdi, rax
+    mov rsi, [rbp - SV_NAME]
+    extern sym_str_eq
+    call sym_str_eq
+    test eax, eax
+    jnz .call_kw_dup
+.call_kw_next_j:
+    inc qword [rbp - SV_J]
+    jmp .call_kw_j
+.call_kw_next_i:
+    inc qword [rbp - SV_I]
+    jmp .call_kw_i
+.call_kw_dup:
+    call comp_msg_start
+    push rax
+    push rax                            ; 16-byte aligned
+    mov rdi, rax
+    CSTRING rsi, "keyword argument repeated: "
+    call comp_msg_cstr
+    mov rdi, rax
+    mov rsi, [rbp - SV_NAME]
+    add rsi, PyStrObject.data
+    call comp_msg_cstr
+    pop rdx
+    pop rax
+    mov rdi, rbx
+    mov esi, [rbp - SV_TARGET]
+    call comp_error_node
+    jmp .fail
 
 .annassign:
     mov rax, [rbp - SV_NPTR]

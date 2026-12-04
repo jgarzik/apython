@@ -2084,6 +2084,7 @@ DEF_FUNC code_from_path, CP_FRAME
 .no_skip_line:
     mov qword [rbp - CP_DEC], 0
     mov rdx, [rbp - CP_FILE]
+    mov ecx, 1
     extern comp_decode_bytes_source
     call comp_decode_bytes_source
     ERR_NULL .cp_dec_fail
@@ -2559,6 +2560,7 @@ DEF_FUNC builtin_eval_fn, EV_FRAME
     mov rdi, r12
     mov rsi, r13
     mov rdx, rax
+    xor ecx, ecx
     call comp_decode_bytes_source       ; err: tested after releasing filename
     mov [rsp], rax
     mov rdi, [rsp + 8]
@@ -3125,6 +3127,7 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     mov rdi, [rbp - CO_SRC]
     mov rsi, [rbp - CO_SRCLEN]
     mov rdx, r12
+    xor ecx, ecx
     call comp_decode_bytes_source
     ERR_NULL .propagate
     cmp rax, 1
@@ -3311,6 +3314,7 @@ DEF_FUNC builtin_exec_fn, EV_FRAME
     mov rdi, r12
     mov rsi, r13
     mov rdx, rax
+    xor ecx, ecx
     call comp_decode_bytes_source       ; err: tested after releasing filename
     mov [rsp], rax
     mov rdi, [rsp + 8]

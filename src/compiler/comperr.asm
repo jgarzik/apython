@@ -1179,7 +1179,7 @@ section .text
 
 ;; ============================================================================
 ;; comp_decode_bytes_source(rdi = const char *src, rsi = int64_t len,
-;;                          rdx = PyStrObject *filename)
+;;                          rdx = PyStrObject *filename, rcx = int is_file)
 ;;   -> rax = 1 if no recoding needed (use original UTF-8 bytes as-is),
 ;;      rax = owned PyStrObject* if decoded via PEP 263 / BOM,
 ;;      rax = 0 on error (SyntaxError pending).
@@ -1189,12 +1189,13 @@ section .text
 ;; files pay zero allocations and zero Python calls.
 ;; Fails: 0
 ;; ============================================================================
-CDS_SRC   equ 8
-CDS_LEN   equ 16
-CDS_FILE  equ 24
-CDS_KW    equ 32
-CDS_ARGS  equ 48                ; two Values: [rbp-48]=bytes, [rbp-40]=filename
-CDS_FRAME equ 64                ; + 2 pushes = 80, 16-aligned
+CDS_SRC    equ 8
+CDS_LEN    equ 16
+CDS_FILE   equ 24
+CDS_ISFILE equ 32
+CDS_KW     equ 40
+CDS_ARGS   equ 64               ; three Values: bytes, filename, is_file
+CDS_FRAME  equ 64               ; + 2 pushes = 80, 16-aligned
 global comp_decode_bytes_source
 DEF_FUNC comp_decode_bytes_source, CDS_FRAME
     push rbx
@@ -1202,6 +1203,7 @@ DEF_FUNC comp_decode_bytes_source, CDS_FRAME
     mov [rbp - CDS_SRC], rdi
     mov [rbp - CDS_LEN], rsi
     mov [rbp - CDS_FILE], rdx
+    mov [rbp - CDS_ISFILE], rcx
 
     ; Raw source bytes may not contain NUL bytes (matches CPython's
     ; Parser/tokenizer.c, even when non-UTF-8 bytes also appear).
@@ -1277,15 +1279,11 @@ DEF_FUNC comp_decode_bytes_source, CDS_FRAME
 
 .cds_passthrough:
     ; No BOM and no coding cookie: source defaults to UTF-8.  For real files
-    ; (filename not starting with '<'), validate UTF-8 up front so non-UTF-8
-    ; files raise CPython's PEP 263 SyntaxError; in-memory `<...>` sources let
-    ; lex.asm report per-token UTF-8 offsets and allow raw bytes in comments.
-    mov rax, [rbp - CDS_FILE]
-    test rax, rax
-    jz .cds_utf8_ok
-    cmp qword [rax + PyStrObject.ob_size], 0
-    je .cds_utf8_ok
-    cmp byte [rax + PyStrObject.data], '<'
+    ; (is_file != 0), validate UTF-8 up front so non-UTF-8 files raise
+    ; CPython's PEP 263 SyntaxError; in-memory sources let lex.asm and
+    ; parse_str.asm validate identifiers/strings while allowing raw bytes in
+    ; comments regardless of filename.
+    cmp qword [rbp - CDS_ISFILE], 0
     je .cds_utf8_ok
     mov rdi, [rbp - CDS_SRC]
     mov rsi, [rbp - CDS_LEN]
@@ -1429,10 +1427,17 @@ DEF_FUNC comp_decode_bytes_source, CDS_FRAME
     mov [rbp - CDS_ARGS], rax
     mov rcx, [rbp - CDS_FILE]
     mov [rbp - CDS_ARGS + 8], rcx
+    extern bool_true, bool_false
+    lea rcx, [rel bool_false]
+    cmp qword [rbp - CDS_ISFILE], 0
+    je .cds_arg_bool
+    lea rcx, [rel bool_true]
+.cds_arg_bool:
+    mov [rbp - CDS_ARGS + 16], rcx
 
     mov rdi, rbx
     lea rsi, [rbp - CDS_ARGS]
-    mov edx, 2
+    mov edx, 3
     extern obj_call_n
     call obj_call_n             ; err: 0 propagates SyntaxError
     mov rbx, rax
@@ -1489,12 +1494,18 @@ END_FUNC comp_check_nul_str
 
 ;; ============================================================================
 ;; comp_decode_filename(rdi = Value fn) -> rax = owned PyStrObject*, or 0
-;; Accepts str (or str subclass), exact bytes (decoded as UTF-8), or an
-;; os.PathLike whose __fspath__() returns str or bytes.
+;; Accepts str/bytes (and subclasses) or an os.PathLike whose __fspath__()
+;; returns one. Rejects embedded NUL with ValueError and decodes non-ASCII
+;; bytes using UTF-8 with surrogateescape.
 ;; Fails: 0
 ;; ============================================================================
 CDF_OWN   equ 8
-CDF_FRAME equ 24            ; + 1 push = 32, 16-aligned
+CDF_KW    equ 16
+CDF_A0    equ 24                ; _bytes_decode_impl arg[2] ("surrogateescape")
+CDF_A1    equ 32                ; _bytes_decode_impl arg[1] ("utf-8")
+CDF_A2    equ 40                ; _bytes_decode_impl arg[0] (bytes)
+CDF_RES   equ 48
+CDF_FRAME equ 56                ; + 1 push = 64, 16-aligned
 global comp_decode_filename
 DEF_FUNC comp_decode_filename, CDF_FRAME
     push rbx
@@ -1507,12 +1518,14 @@ DEF_FUNC comp_decode_filename, CDF_FRAME
     mov rax, [rbx + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx
-    je .cdf_ret_str
+    je .cdf_str_borrowed
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
-    jnz .cdf_ret_str
+    jnz .cdf_str_borrowed
     lea rcx, [rel bytes_type]
     cmp rax, rcx
     je .cdf_from_bytes
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
+    jnz .cdf_from_bytes
 
     ; Try os.PathLike (__fspath__) once.
     mov rdi, rbx
@@ -1527,12 +1540,14 @@ DEF_FUNC comp_decode_filename, CDF_FRAME
     mov rax, [rbx + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx
-    je .cdf_ret_owned_str
+    je .cdf_str_owned
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
-    jnz .cdf_ret_owned_str
+    jnz .cdf_str_owned
     lea rcx, [rel bytes_type]
     cmp rax, rcx
     je .cdf_from_bytes
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
+    jnz .cdf_from_bytes
     jmp .cdf_bad_type
 
 .cdf_no_fspath:
@@ -1540,20 +1555,59 @@ DEF_FUNC comp_decode_filename, CDF_FRAME
     jne .cdf_fail
     jmp .cdf_bad_type
 
+.cdf_str_borrowed:
+    ; Reject embedded NUL bytes in str filenames.
+    lea rdi, [rbx + PyStrObject.data]
+    mov rsi, [rbx + PyStrObject.ob_size]
+    xor ecx, ecx
+.cdf_sb_nul:
+    cmp rcx, rsi
+    jae .cdf_ret_str
+    cmp byte [rdi + rcx], 0
+    je .cdf_nul_err
+    inc rcx
+    jmp .cdf_sb_nul
 .cdf_ret_str:
     INCREF rbx
     mov rax, rbx
     pop rbx
     leave
     ret
+
+.cdf_str_owned:
+    lea rdi, [rbx + PyStrObject.data]
+    mov rsi, [rbx + PyStrObject.ob_size]
+    xor ecx, ecx
+.cdf_so_nul:
+    cmp rcx, rsi
+    jae .cdf_ret_owned_str
+    cmp byte [rdi + rcx], 0
+    je .cdf_nul_err
+    inc rcx
+    jmp .cdf_so_nul
 .cdf_ret_owned_str:
     mov rax, rbx
     pop rbx
     leave
     ret
+
 .cdf_from_bytes:
     lea rdi, [rbx + PyBytesObject.data]
     mov rsi, [rbx + PyBytesObject.ob_size]
+    xor ecx, ecx
+    xor edx, edx
+.cdf_fb_scan:
+    cmp rcx, rsi
+    jae .cdf_fb_scanned
+    movzx eax, byte [rdi + rcx]
+    test eax, eax
+    jz .cdf_nul_err
+    or edx, eax
+    inc rcx
+    jmp .cdf_fb_scan
+.cdf_fb_scanned:
+    test edx, 0x80
+    jnz .cdf_fb_nonascii
     call str_new_heap
     mov rbx, rax
     mov rdi, [rbp - CDF_OWN]
@@ -1565,6 +1619,68 @@ DEF_FUNC comp_decode_filename, CDF_FRAME
     pop rbx
     leave
     ret
+
+.cdf_fb_nonascii:
+    ; Decode non-ASCII bytes filenames with UTF-8 + surrogateescape (fsdecode).
+    call bytes_from_data
+    test rax, rax
+    jz .cdf_fb_fail_own
+    mov [rbp - CDF_A2], rax
+    CSTRING rdi, "utf-8"
+    call str_from_cstr_heap
+    mov [rbp - CDF_A1], rax
+    CSTRING rdi, "surrogateescape"
+    call str_from_cstr_heap
+    mov [rbp - CDF_A0], rax
+
+    mov rax, [gs:ThreadState.kw_names_pending]
+    mov [rbp - CDF_KW], rax
+    mov qword [gs:ThreadState.kw_names_pending], 0
+
+    lea rdi, [rbp - CDF_A2]
+    mov esi, 3
+    extern _bytes_decode_impl
+    call _bytes_decode_impl     ; err: returned after releasing temporaries
+    mov [rbp - CDF_RES], rax
+
+    mov rcx, [rbp - CDF_KW]
+    mov [gs:ThreadState.kw_names_pending], rcx
+
+    mov rdi, [rbp - CDF_A2]
+    call obj_decref
+    mov rdi, [rbp - CDF_A1]
+    call obj_decref
+    mov rdi, [rbp - CDF_A0]
+    call obj_decref
+    mov rdi, [rbp - CDF_OWN]
+    test rdi, rdi
+    jz .cdf_fb_na_ret
+    call obj_decref
+.cdf_fb_na_ret:
+    mov rax, [rbp - CDF_RES]
+    pop rbx
+    leave
+    ret
+
+.cdf_fb_fail_own:
+    mov rdi, [rbp - CDF_OWN]
+    test rdi, rdi
+    jz .cdf_fail
+    call obj_decref
+    jmp .cdf_fail
+
+.cdf_nul_err:
+    mov rdi, [rbp - CDF_OWN]
+    test rdi, rdi
+    jz .cdf_ne_exc
+    call obj_decref
+.cdf_ne_exc:
+    extern exc_ValueError_type
+    lea rdi, [rel exc_ValueError_type]
+    CSTRING rsi, "embedded null character"
+    call set_exception
+    jmp .cdf_fail
+
 .cdf_bad_type:
     mov rdi, [rbp - CDF_OWN]
     test rdi, rdi
@@ -1586,8 +1702,8 @@ END_FUNC comp_decode_filename
 ;; comp_extract_source_buf(rdi = Value src, rsi = int64_t *out_len)
 ;;   -> rax = const char *ptr (non-NULL), rdx = 0 (str) or 1 (bytes-like)
 ;;   -> rax = 0, rdx = 0 if not str/bytes-like (no exception set)
-;;   -> rax = 0, rdx = -1 if exception is already pending (e.g. released mv)
-;; Accepts str/bytes/bytearray (and subclasses) and C-contiguous memoryview.
+;;   -> rax = 0, rdx = -1 if exception is already pending
+;; Accepts str (and subclasses) and any bytes-like / tp_as_buffer object.
 ;; Fails: 0
 ;; ============================================================================
 CESB_LEN   equ 8
@@ -1600,26 +1716,28 @@ DEF_FUNC comp_extract_source_buf, CESB_FRAME
 
     V_TEST_PTR rbx, rax
     ja .cesb_not_text
-    extern bytearray_type, memoryview_type, exc_ValueError_type
     mov rax, [rbx + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx
     je .cesb_str
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jnz .cesb_str
-    lea rcx, [rel bytes_type]
-    cmp rax, rcx
-    je .cesb_bytes
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
-    jnz .cesb_bytes
-    lea rcx, [rel bytearray_type]
-    cmp rax, rcx
-    je .cesb_ba
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTEARRAY_SUBCLASS
-    jnz .cesb_ba
-    lea rcx, [rel memoryview_type]
-    cmp rax, rcx
-    je .cesb_mv
+
+    mov rdi, rbx
+    extern bytes_like_ptr_len
+    call bytes_like_ptr_len
+    test ecx, ecx
+    jz .cesb_not_text
+    mov rdx, [rbp - CESB_LEN]
+    mov [rdx], r10
+    test rax, rax
+    jnz .cesb_bytes_ok
+    CSTRING rax, ""
+.cesb_bytes_ok:
+    mov edx, 1
+    pop rbx
+    leave
+    ret
 
 .cesb_not_text:
     xor eax, eax
@@ -1634,54 +1752,6 @@ DEF_FUNC comp_extract_source_buf, CESB_FRAME
     mov [rdx], rcx
     lea rax, [rbx + PyStrObject.data]
     xor edx, edx
-    pop rbx
-    leave
-    ret
-
-.cesb_bytes:
-    mov rcx, [rbx + PyBytesObject.ob_size]
-    mov rdx, [rbp - CESB_LEN]
-    mov [rdx], rcx
-    lea rax, [rbx + PyBytesObject.data]
-    mov edx, 1
-    pop rbx
-    leave
-    ret
-
-.cesb_ba:
-    mov rcx, [rbx + PyByteArrayObject.ob_size]
-    mov rdx, [rbp - CESB_LEN]
-    mov [rdx], rcx
-    mov rax, [rbx + PyByteArrayObject.ob_bytes]
-    test rax, rax
-    jnz .cesb_ba_ok
-    CSTRING rax, ""
-.cesb_ba_ok:
-    mov edx, 1
-    pop rbx
-    leave
-    ret
-
-.cesb_mv:
-    cmp qword [rbx + PyMemoryViewObject.mv_source], 0
-    je .cesb_not_text
-    mov rcx, [rbx + PyMemoryViewObject.mv_len]
-    test rcx, rcx
-    jz .cesb_mv_empty
-    cmp qword [rbx + PyMemoryViewObject.mv_stride], 1
-    jne .cesb_not_text
-    mov rdx, [rbp - CESB_LEN]
-    mov [rdx], rcx
-    mov rax, [rbx + PyMemoryViewObject.mv_buf]
-    mov edx, 1
-    pop rbx
-    leave
-    ret
-.cesb_mv_empty:
-    mov rdx, [rbp - CESB_LEN]
-    mov qword [rdx], 0
-    CSTRING rax, ""
-    mov edx, 1
     pop rbx
     leave
     ret

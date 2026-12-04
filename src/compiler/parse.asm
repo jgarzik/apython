@@ -2686,60 +2686,7 @@ DEF_FUNC in_call, ICL_FRAME
     jmp .ord_done
 .ord_kw:
     mov qword [rbp - ICL_SAWKW], 1
-    ; Reject duplicate keyword arguments (`f(x=1, x=2)`).
-    mov rcx, [rbp - ICL_MARK]
-.dup_kw_loop:
-    cmp rcx, [rbx + Comp.pending + Buf.len]
-    jae .ord_done
-    mov rax, [rbx + Comp.pending + Buf.data]
-    mov esi, [rax + rcx*4]
-    push rcx
-    push rcx                            ; 16-byte aligned
-    mov rdi, rbx
-    call ast_at
-    cmp byte [rax + AstNode.kind], AST_KEYWORD
-    jne .dup_kw_next
-    mov esi, [rax + AstNode.a]
-    mov rdi, rbx
-    call ast_obj_at
-    push rax
-    mov rdi, rbx
-    mov esi, [rbp - ICL_NAME]
-    call ast_obj_at
-    pop rdi
-    mov rsi, rax
-    extern sym_str_eq
-    call sym_str_eq
-    test eax, eax
-    jnz .dup_kw_found
-.dup_kw_next:
-    pop rcx
-    pop rcx
-    inc rcx
-    jmp .dup_kw_loop
-.dup_kw_found:
-    pop rcx
-    pop rcx
-    mov rdi, rbx
-    mov esi, [rbp - ICL_NAME]
-    call ast_obj_at
-    push rax
-    push rax                            ; 16-byte aligned
-    call comp_msg_start
-    push rax
-    mov rdi, rax
-    CSTRING rsi, "keyword argument repeated: "
-    call comp_msg_cstr
-    mov rdi, rax
-    mov rsi, [rsp + 8]
-    add rsi, PyStrObject.data
-    call comp_msg_cstr
-    pop rdx
-    add rsp, 16
-    mov rdi, rbx
-    mov esi, [rbp - ICL_NODE]
-    call comp_error_node
-    jmp .fail
+    jmp .ord_done
 .ord_kwunpack:
     mov qword [rbp - ICL_SAWKWU], 1
     mov qword [rbp - ICL_SAWKW], 1

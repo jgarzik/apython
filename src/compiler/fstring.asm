@@ -50,6 +50,7 @@ FS2_LBASE equ 64          ; where the line the f-string starts on begins
 FS2_PSTART equ 72         ; where the literal run being accumulated started
 FS2_NODE  equ 80
 FS2_BUF   equ 112         ; a Buf lives here
+FS2_SWARN equ 120         ; saved Comp.str_warned across nested f-strings
 FS2_FRAME equ 152         ; + 3 pushes = 176
 
 section .text
@@ -146,6 +147,9 @@ DEF_FUNC par_fstring_pieces, FS2_FRAME
     mov rbx, rdi
     mov [rbp - FS2_TOK], rsi
     mov [rbp - FS2_MARK], rdx
+    mov eax, [rbx + Comp.str_warned]
+    mov [rbp - FS2_SWARN], eax
+    mov dword [rbx + Comp.str_warned], 0
 
     TOK_POS rsi
     mov [rbp - FS2_LINE], rcx
@@ -229,6 +233,9 @@ DEF_FUNC par_fstring_pieces, FS2_FRAME
     cmp dl, '}'
     jne .escape_ordinary
 .escape_brace_warn:
+    cmp dword [rbx + Comp.str_warned], 0
+    jne .raw_backslash
+    mov dword [rbx + Comp.str_warned], 1
     push rdx
     sub rsp, 8
     mov rdi, [rbp - FS2_LINE]
@@ -414,6 +421,8 @@ DEF_FUNC par_fstring_pieces, FS2_FRAME
     call buf_free
     xor eax, eax
 .ret:
+    mov ecx, [rbp - FS2_SWARN]
+    mov [rbx + Comp.str_warned], ecx
     pop r13
     pop r12
     pop rbx

@@ -631,7 +631,11 @@ DEF_FUNC lex_run, LR_FRAME
     jae .cont_eof_nl
     inc dword [r14 + Lexer.lineno]
     mov [r14 + Lexer.line_start], r12
-    ; Skip horizontal whitespace on the continued line without altering r15d.
+    ; If the continuation backslash was at column 0 (no indentation yet),
+    ; leading whitespace on the continued line establishes this line's indent.
+    test r15d, r15d
+    jz .ind_loop
+    ; Otherwise skip horizontal whitespace without altering r15d.
 .bol_cont_ws:
     cmp r12, r13
     jae .cont_eof

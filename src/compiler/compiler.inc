@@ -670,7 +670,7 @@ struc Comp
     ; Four of these and a pad, so the fields below keep their alignment: the
     ; struct is a run of resd and an odd count shifts everything after it.
     .future_barry: resd 1          ; CO_FUTURE_BARRY_AS_BDFL or zero
-    .future_pad4: resd 1
+    .str_warned: resd 1             ; 1 after emitting first escape warning per literal
     ; A decorated def or class starts at its first decorator's line
     ; (compiler_function, compiler_class): cg_s_decorated names the node and
     ; the line, and the unit built for THAT node takes the line as its own.
