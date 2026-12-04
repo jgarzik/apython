@@ -1876,8 +1876,16 @@ DEF_FUNC import_find_and_load, IFL_FRAME
     leave
     ret
 .ifl_own:
+    extern interp_imports_disabled
+    cmp qword [rel interp_imports_disabled], 0
+    jne .ifl_shutting_down
     mov rdi, [rbp - IFL_NAME]
     call import_find_and_load_asm   ; err: returned to the caller as is, either 0 included
+    leave
+    ret
+.ifl_shutting_down:
+    SET_EXC exc_ImportError_type, "sys.meta_path is None, Python is likely shutting down"
+    xor eax, eax
     leave
     ret
 .ifl_fail:                      ; sys.modules could not be searched

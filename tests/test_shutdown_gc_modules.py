@@ -77,3 +77,28 @@ class A:
 a = A()
 """)
 print("textio_del", rc, out, err)
+
+# 6. Import inside Stage 2 shutdown __del__ must raise ImportError (not re-import)
+rc, out, err = run_code("""
+import json
+class C:
+    def __del__(self):
+        try:
+            import json
+            print('REIMPORTED')
+        except ImportError as e:
+            print('IMPORT_BLOCKED', 'meta_path' in str(e))
+c = C()
+c.self_ref = c
+json._apy_cycle = c
+""")
+print("shutdown_import_blocked", rc, out, err)
+
+# 7. Unclosed text file in cyclic __main__ reports TextIOWrapper (not FileIO)
+#    and does not re-import tracemalloc to print an extra hint line.
+p = subprocess.run([sys.executable, "-W", "always", "-c",
+                    "def g(): pass\nf = open('/etc/hostname')"],
+                   capture_output=True, text=True)
+lines = [ln for ln in p.stderr.strip().splitlines() if ln]
+print("shutdown_textio_warn", p.returncode, len(lines),
+      len(lines) == 1 and lines[0].startswith("sys:1: ResourceWarning: unclosed file <_io.TextIOWrapper"))

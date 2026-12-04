@@ -19,8 +19,11 @@
 ASM_INIT
 
 extern dict_get
+extern dict_set_str
 extern dict_del_opt
 extern sys_modules_dict
+extern sys_module_obj
+extern none_singleton
 extern module_type
 extern str_type
 extern str_from_cstr_heap
@@ -192,14 +195,50 @@ DEF_FUNC_LOCAL sd_keep_module, 8        ; + 1 push = 16, 16-aligned
 END_FUNC sd_keep_module
 
 ;; ============================================================================
+;; sd_clear_sys_attr(rdi = sys dict, rsi = attr cstr) -> nothing
+;; Set sys.<attr> = None during shutdown (ignoring OOM / errors).
+;; ============================================================================
+SCSA_DICT equ 8
+SCSA_KEY  equ 16
+SCSA_FRAME equ 16           ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL sd_clear_sys_attr, SCSA_FRAME
+    mov [rbp - SCSA_DICT], rdi
+    mov rdi, rsi
+    call str_from_cstr_heap
+    test rax, rax
+    jz .scsa_done
+    mov [rbp - SCSA_KEY], rax
+    mov rdi, [rbp - SCSA_DICT]
+    mov rsi, rax
+    lea rdx, [rel none_singleton]
+    call dict_set_str           ; err: cleared below if OOM
+    mov rdi, [rbp - SCSA_KEY]
+    call obj_decref
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .scsa_done
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+.scsa_done:
+    leave
+    ret
+END_FUNC sd_clear_sys_attr
+
+;; ============================================================================
 ;; interp_finalize_modules(rdi = main globals dict or 0) -> nothing
 ;;
-;; Tear down __main__ first and run a full GC while all other modules
-;; (logging, io, codecs, sys, builtins) are still intact, then drop all
-;; remaining non-core modules from sys.modules and run a second full GC while
-;; sys and builtins remain intact.  Matches CPython's two-stage module
-;; finalization so __del__ on module globals (including cyclic graphs and
-;; SystemExit exits) runs cleanly.
+;; Match CPython's Py_FinalizeEx / finalize_modules ordering:
+;; 0. Run a full GC while __main__ and sys.meta_path are still live (reclaiming
+;;    pre-existing garbage and promoting live __main__ graphs like
+;;    TextIOWrapper -> BufferedReader -> FileIO into gen2 in BFS outer-to-inner
+;;    order so wrappers finalize before their raw streams).
+;; 0.5 Disable new imports (set sys.meta_path/path/path_hooks/last_* to None
+;;    and set interp_imports_disabled = 1) so shutdown finalizers cannot
+;;    re-import and re-execute cleared modules.
+;; 1. Remove "__main__" from sys.modules, drop main's globals dict, and collect
+;;    while all imported modules (logging, io, codecs, sys, builtins) are intact.
+;; 2. Remove all remaining non-core modules from sys.modules (keeping sys and
+;;    builtins alive) and collect again so cyclic imported modules finalize.
 ;; ============================================================================
 IFM_GLOB  equ 8
 IFM_LIST  equ 16
@@ -211,6 +250,43 @@ DEF_FUNC interp_finalize_modules, IFM_FRAME
     push rbx
     mov [rbp - IFM_GLOB], rdi
 
+    ; Pre-teardown GC while __main__ and sys.meta_path are still intact.
+    mov edi, 2
+    call gc_collect_gen
+
+    ; Disable new imports (matching CPython's finalize_modules_delete_special)
+    ; so __del__ finalizers cannot re-execute module bodies once modules are
+    ; removed from sys.modules.
+    mov qword [rel interp_imports_disabled], 1
+    mov rbx, [rel sys_module_obj]
+    test rbx, rbx
+    jz .ifm_stage1
+    mov rbx, [rbx + PyModuleObject.mod_dict]
+    test rbx, rbx
+    jz .ifm_stage1
+    mov rdi, rbx
+    lea rsi, [rel sd_meta_path]
+    call sd_clear_sys_attr
+    mov rdi, rbx
+    lea rsi, [rel sd_path]
+    call sd_clear_sys_attr
+    mov rdi, rbx
+    lea rsi, [rel sd_path_hooks]
+    call sd_clear_sys_attr
+    mov rdi, rbx
+    lea rsi, [rel sd_last_exc]
+    call sd_clear_sys_attr
+    mov rdi, rbx
+    lea rsi, [rel sd_last_type]
+    call sd_clear_sys_attr
+    mov rdi, rbx
+    lea rsi, [rel sd_last_value]
+    call sd_clear_sys_attr
+    mov rdi, rbx
+    lea rsi, [rel sd_last_traceback]
+    call sd_clear_sys_attr
+
+.ifm_stage1:
     ; Stage 1: remove "__main__" from sys.modules, drop main's globals dict,
     ; and collect so __main__ finalizers still see every imported module.
     mov rbx, [rel sys_modules_dict]
@@ -320,3 +396,15 @@ sd_main:            db "__main__", 0
 sd_sys:             db "sys", 0
 sd_builtins:        db "builtins", 0
 sd_dunder_builtins: db "__builtins__", 0
+sd_meta_path:       db "meta_path", 0
+sd_path:            db "path", 0
+sd_path_hooks:      db "path_hooks", 0
+sd_last_exc:        db "last_exc", 0
+sd_last_type:       db "last_type", 0
+sd_last_value:      db "last_value", 0
+sd_last_traceback:  db "last_traceback", 0
+
+section .bss
+alignb 8
+global interp_imports_disabled
+interp_imports_disabled: resq 1
