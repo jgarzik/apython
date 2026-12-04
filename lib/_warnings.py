@@ -262,8 +262,14 @@ def warn_explicit(message, category, filename, lineno, module=None,
                                % (action,))
     if rc:
         return
-    line = _source_line(filename, lineno)
     mod = sys.modules.get("warnings")
+    showmsg = getattr(mod, "_showwarnmsg", None) if mod is not None else None
+    wmsg_cls = getattr(mod, "WarningMessage", None) if mod is not None else None
+    if showmsg is not None and wmsg_cls is not None:
+        showmsg(wmsg_cls(message, category, filename, lineno, None, None,
+                         source))
+        return
+    line = _source_line(filename, lineno)
     show = getattr(mod, "showwarning", None) if mod is not None else None
     if show is not None:
         try:
