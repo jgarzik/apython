@@ -1332,12 +1332,27 @@ DEF_FUNC sym_visit, SV_FRAME
     je .mg_ok
     cmp dword [rax + Scope.kind], SCOPE_LAMBDA
     je .mg_ok
-    ; A comprehension has a scope of its own here and CPython inlines it, so
-    ; a yield inside one is still the enclosing block's -- and outside a
-    ; function it is still an error, which the walk to the module finds.
     cmp dword [rax + Scope.kind], SCOPE_COMP
-    je .mg_ok
+    je .mg_in_comp
     CSTRING rdx, "'yield' outside function"
+    jmp .out_of_scope
+.mg_in_comp:
+    ; Python 3.8+: `yield` and `yield from` are SyntaxErrors inside any
+    ; comprehension or generator expression.
+    mov esi, [rax + Scope.node]
+    mov rdi, rbx
+    call ast_at
+    movzx ecx, byte [rax + AstNode.kind]
+    CSTRING rdx, "'yield' inside list comprehension"
+    cmp ecx, AST_LISTCOMP
+    je .out_of_scope
+    CSTRING rdx, "'yield' inside set comprehension"
+    cmp ecx, AST_SETCOMP
+    je .out_of_scope
+    CSTRING rdx, "'yield' inside dict comprehension"
+    cmp ecx, AST_DICTCOMP
+    je .out_of_scope
+    CSTRING rdx, "'yield' inside generator expression"
     jmp .out_of_scope
 .mg_ok:
     ; `yield` makes an async def an ASYNC GENERATOR, which is legal; a

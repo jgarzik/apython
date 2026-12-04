@@ -913,6 +913,14 @@ DEF_FUNC_LOCAL par_mapping_pattern, MP_FRAME
     test rax, rax
     jz .fail
     mov [rbp - MP_REST], rax
+    ; `**rest` must be the last item in a mapping pattern (only optional `,` + `}`).
+    mov rdi, rbx
+    call par_kind
+    cmp eax, TOK_COMMA
+    jne .close
+    mov rdi, rbx
+    call par_advance
+    jmp .close
 
 .comma:
     mov rdi, rbx

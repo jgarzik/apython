@@ -37,6 +37,7 @@ extern ast_make
 extern ast_end_here
 extern ast_mark
 extern ast_obj
+extern ast_obj_at
 extern ast_push
 extern comp_msg_i64
 extern comp_error
@@ -2590,11 +2591,29 @@ DEF_FUNC in_call, ICL_FRAME
     call par_kind
     mov ecx, eax
     pop rax
+    cmp ecx, TOK_EQUAL
+    je .expr_assign_err
     cmp ecx, TOK_FOR
     je .genexp_arg
     cmp ecx, TOK_ASYNC
     je .genexp_arg
     jmp .push_arg
+.expr_assign_err:
+    ; `f(a + b = 1)` or `f(1 = 2)`: non-name target followed by `=`.
+    mov rdi, rbx
+    mov esi, eax
+    call ast_at
+    cmp byte [rax + AstNode.kind], AST_CONST
+    je .expr_assign_const
+    mov rdi, rbx
+    CSTRING rsi, 'expression cannot contain assignment, perhaps you meant "=="?'
+    call par_syntax_error
+    jmp .fail
+.expr_assign_const:
+    mov rdi, rbx
+    CSTRING rsi, 'expression cannot contain assignment, perhaps you meant "=="?'
+    call par_syntax_error
+    jmp .fail
 .genexp_arg:
     mov rdi, rbx
     mov esi, AST_GENEXP
@@ -2606,6 +2625,17 @@ DEF_FUNC in_call, ICL_FRAME
     test rax, rax
     jz .fail
     mov [rbp - ICL_GEN], rax
+    ; Unparenthesised genexp is only legal as the SOLE argument: if any
+    ; argument preceded it, reject it right away.
+    mov rcx, [rbx + Comp.pending + Buf.len]
+    cmp rcx, [rbp - ICL_MARK]
+    je .push_arg
+    mov rdi, rbx
+    mov esi, eax
+    CSTRING rdx, "Generator expression must be parenthesized"
+    extern comp_error_node
+    call comp_error_node
+    jmp .fail
 .push_arg:
     ; Argument order.  CPython's parser rejects a positional after a keyword
     ; and a `*a` after a `**k`; ours accepted `f(a=1, b)` outright, and the
@@ -2630,7 +2660,60 @@ DEF_FUNC in_call, ICL_FRAME
     jmp .ord_done
 .ord_kw:
     mov qword [rbp - ICL_SAWKW], 1
-    jmp .ord_done
+    ; Reject duplicate keyword arguments (`f(x=1, x=2)`).
+    mov rcx, [rbp - ICL_MARK]
+.dup_kw_loop:
+    cmp rcx, [rbx + Comp.pending + Buf.len]
+    jae .ord_done
+    mov rax, [rbx + Comp.pending + Buf.data]
+    mov esi, [rax + rcx*4]
+    push rcx
+    push rcx                            ; 16-byte aligned
+    mov rdi, rbx
+    call ast_at
+    cmp byte [rax + AstNode.kind], AST_KEYWORD
+    jne .dup_kw_next
+    mov esi, [rax + AstNode.a]
+    mov rdi, rbx
+    call ast_obj_at
+    push rax
+    mov rdi, rbx
+    mov esi, [rbp - ICL_NAME]
+    call ast_obj_at
+    pop rdi
+    mov rsi, rax
+    extern sym_str_eq
+    call sym_str_eq
+    test eax, eax
+    jnz .dup_kw_found
+.dup_kw_next:
+    pop rcx
+    pop rcx
+    inc rcx
+    jmp .dup_kw_loop
+.dup_kw_found:
+    pop rcx
+    pop rcx
+    mov rdi, rbx
+    mov esi, [rbp - ICL_NAME]
+    call ast_obj_at
+    push rax
+    push rax                            ; 16-byte aligned
+    call comp_msg_start
+    push rax
+    mov rdi, rax
+    CSTRING rsi, "keyword argument repeated: "
+    call comp_msg_cstr
+    mov rdi, rax
+    mov rsi, [rsp + 8]
+    add rsi, PyStrObject.data
+    call comp_msg_cstr
+    pop rdx
+    add rsp, 16
+    mov rdi, rbx
+    mov esi, [rbp - ICL_NODE]
+    call comp_error_node
+    jmp .fail
 .ord_kwunpack:
     mov qword [rbp - ICL_SAWKWU], 1
     mov qword [rbp - ICL_SAWKW], 1
@@ -2674,6 +2757,16 @@ DEF_FUNC in_call, ICL_FRAME
     jnz .fail
     jmp .close
 .comma_ok:
+    ; If a bare generator expression was just parsed, a trailing comma or
+    ; following argument means it was not the sole argument.
+    cmp qword [rbp - ICL_GEN], 0
+    je .comma_no_gen
+    mov rdi, rbx
+    mov esi, [rbp - ICL_GEN]
+    CSTRING rdx, "Generator expression must be parenthesized"
+    call comp_error_node
+    jmp .fail
+.comma_no_gen:
     mov rdi, rbx
     call par_peek
     TOK_POS rax

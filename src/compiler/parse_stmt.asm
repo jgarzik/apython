@@ -319,8 +319,10 @@ END_FUNC par_simple_stmts
 PPS_COMP  equ 8
 PPS_STMT  equ 16
 PPS_NAME  equ 24
-PPS_FRAME equ 32            ; + 1 push = 40... one more word to land right
-DEF_FUNC_LOCAL pss_py2_statement, 40    ; + 1 push = 48, 16-aligned
+PPS_TOK   equ 32
+PPS_PEND  equ 40
+PPS_FRAME equ 56            ; + 1 push = 64, 16-aligned
+DEF_FUNC_LOCAL pss_py2_statement, PPS_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - PPS_COMP], rdi
@@ -362,6 +364,40 @@ DEF_FUNC_LOCAL pss_py2_statement, 40    ; + 1 push = 48, 16-aligned
     jnz .pps_no
 
 .pps_report:
+    ; Only suggest missing parentheses if the trailing tokens on the line form
+    ; a valid expression list (otherwise `print {1:(foo.)}` must report the
+    ; ordinary "invalid syntax", matching CPython).
+    mov rdi, [rbp - PPS_COMP]
+    mov eax, [rdi + Comp.tok_idx]
+    mov [rbp - PPS_TOK], rax
+    mov rax, [rdi + Comp.pending + Buf.len]
+    mov [rbp - PPS_PEND], rax
+    call par_exprlist_stmt
+    mov rdi, [rbp - PPS_COMP]
+    mov rcx, [rbp - PPS_PEND]
+    mov [rdi + Comp.pending + Buf.len], rcx
+    test rax, rax
+    jz .pps_restore_no
+    call par_kind
+    cmp eax, TOK_NEWLINE
+    je .pps_expr_ok
+    cmp eax, TOK_SEMI
+    je .pps_expr_ok
+    cmp eax, TOK_ENDMARKER
+    je .pps_expr_ok
+    cmp eax, TOK_DEDENT
+    je .pps_expr_ok
+.pps_restore_no:
+    mov rdi, [rbp - PPS_COMP]
+    mov rax, [rbp - PPS_TOK]
+    mov [rdi + Comp.tok_idx], eax
+    mov dword [rdi + Comp.err + CompErr.set], 0
+    jmp .pps_no
+.pps_expr_ok:
+    mov rdi, [rbp - PPS_COMP]
+    mov rax, [rbp - PPS_TOK]
+    mov [rdi + Comp.tok_idx], eax
+
     ; "Missing parentheses in call to 'print'. Did you mean print(...)?",
     ; from the name to the end of the line.
     call comp_msg_start
@@ -794,6 +830,18 @@ DEF_FUNC_LOCAL par_exprlist_stmt_bp, PX2_FRAME
     call par_kind
     cmp eax, TOK_COMMA
     jne .single
+    ; `yield from x, y` is invalid syntax (unparenthesised yield from cannot
+    ; be an element of a tuple).
+    mov rdi, rbx
+    mov rsi, [rbp - PX2_FIRST]
+    call ast_at
+    cmp byte [rax + AstNode.kind], AST_YIELDFROM
+    jne .start_tuple
+    mov rdi, rbx
+    CSTRING rsi, "invalid syntax"
+    call par_syntax_error
+    jmp .fail
+.start_tuple:
 
     mov rdi, rbx
     call ast_mark
@@ -990,14 +1038,62 @@ DEF_FUNC_LOCAL ps_del, PK_FRAME
     ret
 .bad_target:
     ; rsi still holds the failed target node index popped right above.
+    ; Unwrap tuple/list targets to locate the offending leaf element (`del (1, 2)`
+    ; reports "cannot delete literal", not "cannot delete expression").
+.bt_unwrap:
+    mov [rbp - PK_NODE], rsi
     mov rdi, rbx
     call ast_at
     movzx ecx, byte [rax + AstNode.kind]
+    cmp ecx, AST_TUPLE
+    je .bt_seq
+    cmp ecx, AST_LIST
+    jne .bt_classify
+.bt_seq:
+    mov ecx, [rax + AstNode.nchild]
+    test ecx, ecx
+    jz .bt_classify
+    mov [rbp - PK_B], rcx
+    mov qword [rbp - PK_A], 0
+.bt_seq_loop:
+    mov rdx, [rbp - PK_A]
+    cmp rdx, [rbp - PK_B]
+    jae .bt_seq_done
+    mov rdi, rbx
+    mov rsi, [rbp - PK_NODE]
+    call ast_at
+    mov rsi, rax
+    mov rdx, [rbp - PK_A]
+    mov rdi, rbx
+    call ast_child
+    mov rsi, rax
+    push rsi
+    push rsi                            ; 16-byte aligned
+    mov rdi, rbx
+    mov edx, CTX_DEL
+    call ast_set_ctx
+    pop rsi
+    pop rdx
+    test eax, eax
+    jz .bt_unwrap
+    inc qword [rbp - PK_A]
+    jmp .bt_seq_loop
+.bt_seq_done:
+    mov rsi, [rbp - PK_NODE]
+    mov rdi, rbx
+    call ast_at
+    movzx ecx, byte [rax + AstNode.kind]
+.bt_classify:
     cmp ecx, AST_CONST
     je .bt_literal
     cmp ecx, AST_CALL
     je .bt_call
+    cmp ecx, AST_NAMEDEXPR
+    je .bt_named
     CSTRING rsi, "cannot delete expression"
+    jmp .bt_report
+.bt_named:
+    CSTRING rsi, "cannot delete named expression"
     jmp .bt_report
 .bt_literal:
     CSTRING rsi, "cannot delete literal"
@@ -1891,7 +1987,7 @@ DEF_FUNC psu_no_block, PNB_FRAME
     add r10d, r8d               ; the end of the token, not the next column
 .pnb_report:
     mov rdi, [rbp - PNB_COMP]
-    lea rsi, [rel exc_SyntaxError_type]
+    lea rsi, [rel exc_IndentationError_type]
     call comp_error_span
     xor eax, eax
     leave
