@@ -230,7 +230,7 @@ DEF_FUNC str_mod_impl, SM_FRAME
     ; Precision: . followed by digits
     inc rcx
     cmp rcx, r12
-    jge .sm_done
+    jge .sm_incomplete_format
 
     ; `%%` is a literal percent, and CPython recognises it HERE -- before any
     ; flag, width or precision has been read.  A '%' that turns up as the
@@ -254,6 +254,8 @@ DEF_FUNC str_mod_impl, SM_FRAME
     mov qword [rbp-SM_HASKEY], 0
     cmp byte [rbx + rcx], '('
     jne .sm_mark_spec
+    cmp qword [rbp-SM_ISMAP], 0
+    je .sm_need_mapping
     inc rcx
     mov r8, rcx                     ; start of the key
     mov r9d, 1                      ; nested parenthesis depth
@@ -348,7 +350,7 @@ DEF_FUNC str_mod_impl, SM_FRAME
 .sm_skip_one:
     inc rcx
     cmp rcx, r12
-    jge .sm_done
+    jge .sm_incomplete_format
     jmp .sm_skip_flags
 
 .sm_skip_width:
@@ -361,7 +363,7 @@ DEF_FUNC str_mod_impl, SM_FRAME
     ja .sm_check_dot
     inc rcx
     cmp rcx, r12
-    jge .sm_done
+    jge .sm_incomplete_format
     jmp .sm_skip_width
 
 .sm_check_dot:
@@ -380,7 +382,7 @@ DEF_FUNC str_mod_impl, SM_FRAME
     ja .sm_dispatch
     inc rcx
     cmp rcx, r12
-    jge .sm_done
+    jge .sm_incomplete_format
     jmp .sm_skip_prec
 
 ;; "%*d" % (6, 42) and "%.*g" % (3, x): the width, the precision or both come
@@ -399,7 +401,7 @@ DEF_FUNC str_mod_impl, SM_FRAME
     mov qword [rbp-SM_STARWON], 1
     inc rcx
     cmp rcx, r12
-    jge .sm_done
+    jge .sm_incomplete_format
     movzx eax, byte [rbx + rcx] ; .sm_check_dot reads the character in al
     jmp .sm_check_dot
 
@@ -425,7 +427,7 @@ DEF_FUNC str_mod_impl, SM_FRAME
     mov qword [rbp-SM_STARPON], 1
     inc rcx
     cmp rcx, r12
-    jge .sm_done
+    jge .sm_incomplete_format
     jmp .sm_dispatch
 
 ;; .sm_star_to_i64(rax = payload, rdx = tag) -> rax = the number
@@ -913,6 +915,14 @@ DEF_FUNC str_mod_impl, SM_FRAME
 .sm_key_unterminated:
     lea rdi, [rel exc_ValueError_type]
     CSTRING rsi, "incomplete format key"
+    jmp .sm_error
+.sm_incomplete_format:
+    lea rdi, [rel exc_ValueError_type]
+    CSTRING rsi, "incomplete format"
+    jmp .sm_error
+.sm_need_mapping:
+    lea rdi, [rel exc_TypeError_type]
+    CSTRING rsi, "format requires a mapping"
     jmp .sm_error
 
 ;; .sm_bad_conv(rdi = the conversion character, rsi = its index) -- CPython's

@@ -921,6 +921,7 @@ DEF_FUNC member_descr_new, 8            ; 3 pushes, so rsp is 16-aligned
     mov [rax + PyMemberDescrObject.md_name], r12
     mov [rax + PyMemberDescrObject.md_owner], r13
     mov qword [rax + PyMemberDescrObject.md_nullable], 0
+    mov qword [rax + PyMemberDescrObject.md_doc], 0
 
     pop r13
     pop r12
@@ -1870,6 +1871,8 @@ DEF_FUNC member_descr_get, MDG_FRAME
     mov rdi, [rbp - MDG_SELF]
     mov rsi, [rbp - MDG_RECV]
     mov rcx, [rdi + PyMemberDescrObject.md_offset]
+    cmp qword [rdi + PyMemberDescrObject.md_nullable], 2
+    je .mdg_double
     OBJ_LOCK rsi
     SLOT_ADDR rdx, rsi, rcx
     mov rax, [rdx]
@@ -1877,6 +1880,11 @@ DEF_FUNC member_descr_get, MDG_FRAME
     jz .mdg_unlock_unset
     INCREF_V rax, rdx
     OBJ_UNLOCK rsi
+    leave
+    ret
+.mdg_double:
+    mov rax, [rsi + rcx]
+    V_FROM_F64 rax, rdx
     leave
     ret
 .mdg_unlock_unset:
@@ -1924,6 +1932,8 @@ DEF_FUNC member_descr_set, MDS_FRAME
     ERR_NULL .mds_fail
 
     mov rdi, [rbp - MDS_SELF]
+    cmp qword [rdi + PyMemberDescrObject.md_nullable], 2
+    je .mds_readonly
     mov rsi, [rbp - MDS_RECV]
     mov rcx, [rdi + PyMemberDescrObject.md_offset]
     OBJ_LOCK rsi
@@ -1947,6 +1957,12 @@ DEF_FUNC member_descr_set, MDS_FRAME
     OBJ_UNLOCK rsi
     XDECREF_V rax, rcx
     xor eax, eax
+    leave
+    ret
+
+.mds_readonly:
+    SET_EXC exc_AttributeError_type, "readonly attribute"
+    mov rax, -1
     leave
     ret
 
@@ -2002,10 +2018,18 @@ DEF_FUNC_LOCAL member_descr_getattr, MDA_FRAME
     jz .mda_qualname
 
     lea rdi, [rsi + PyStrObject.data]
+    push rsi
     CSTRING rsi, "__objclass__"
     call ap_strcmp
+    pop rsi
     test eax, eax
     jz .mda_objclass
+
+    lea rdi, [rsi + PyStrObject.data]
+    CSTRING rsi, "__doc__"
+    call ap_strcmp
+    test eax, eax
+    jz .mda_doc
 .mda_miss:
     xor eax, eax
     xor edx, edx
@@ -2021,6 +2045,20 @@ DEF_FUNC_LOCAL member_descr_getattr, MDA_FRAME
     push rax
     call obj_incref
     pop rax
+    leave
+    ret
+
+.mda_doc:
+    mov rax, [rbp - MDA_SELF]
+    mov rdi, [rax + PyMemberDescrObject.md_doc]
+    test rdi, rdi
+    jz .mda_doc_none
+    extern str_from_cstr_heap
+    call str_from_cstr_heap
+    leave
+    ret
+.mda_doc_none:
+    LOAD_NONE rax
     leave
     ret
 

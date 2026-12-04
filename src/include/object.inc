@@ -586,7 +586,8 @@ struc PyMemberDescrObject
     ; The class it was built for, borrowed -- the type owns the dict that
     ; owns this.  Only the repr reads it: "<member 'x' of 'S' objects>".
     .md_owner:  resq 1  ; +40
-    .md_nullable: resq 1 ; unset reads as None for a T_OBJECT member
+    .md_nullable: resq 1 ; 0 = T_OBJECT_EX, 1 = nullable T_OBJECT, 2 = readonly T_DOUBLE
+    .md_doc:    resq 1  ; +56: optional C string docstring ptr, or 0
 endstruc
 
 ; Class instance object

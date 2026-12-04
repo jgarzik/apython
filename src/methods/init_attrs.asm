@@ -663,7 +663,6 @@ attr_type_table:
     ATTR_ROW property_type,          property_getattr,       prop_attr_names,    PROP_ATTR_COUNT
     ATTR_ROW classmethod_type,       descr_func_attr,        cm_sm_attr_names,   CM_SM_ATTR_COUNT
     ATTR_ROW staticmethod_type,      descr_func_attr,        cm_sm_attr_names,   CM_SM_ATTR_COUNT
-    ATTR_ROW complex_type,           complex_getattr,        complex_attr_names, COMPLEX_ATTR_COUNT
     ATTR_ROW super_type,             super_getattr_value,    super_attr_names,   SUPER_ATTR_COUNT
     ATTR_ROW cell_type,              cell_getattr,           cell_attr_names,    CELL_ATTR_COUNT
 ATTR_TYPE_COUNT equ ($ - attr_type_table) / ATTR_ROW_SIZE

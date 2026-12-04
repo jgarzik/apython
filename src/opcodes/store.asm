@@ -815,6 +815,8 @@ DEF_FUNC_LOCAL sa_try_specialize, STS_FRAME
     jmp .sts_name_free
 
 .sts_member:
+    cmp qword [rdi + PyMemberDescrObject.md_nullable], 2
+    je .sts_member_readonly
     mov rax, [rdi + PyMemberDescrObject.md_offset]
     push rax
     sub rsp, 8
@@ -824,6 +826,11 @@ DEF_FUNC_LOCAL sa_try_specialize, STS_FRAME
     movsx rdx, ax
     cmp rdx, rax
     jne .sts_out
+    jmp .sts_member_check_mt
+.sts_member_readonly:
+    call obj_decref
+    jmp .sts_out
+.sts_member_check_mt:
 %ifdef NO_THREADED_IC
     extern rt_threaded
     cmp byte [rel rt_threaded], 0

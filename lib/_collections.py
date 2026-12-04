@@ -197,6 +197,11 @@ class deque:
 
     # --- adding --------------------------------------------------------
     def append(self, x):
+        if not isinstance(self, deque):
+            raise TypeError(
+                "descriptor 'append' for 'collections.deque' objects "
+                f"doesn't apply to a '{type(self).__name__}' object"
+            )
         with self._lock:
             self._state += 1
             if self._maxlen == 0:
@@ -210,6 +215,11 @@ class deque:
                 self._popleft_locked()
 
     def appendleft(self, x):
+        if not isinstance(self, deque):
+            raise TypeError(
+                "descriptor 'appendleft' for 'collections.deque' objects "
+                f"doesn't apply to a '{type(self).__name__}' object"
+            )
         with self._lock:
             self._state += 1
             if self._maxlen == 0:

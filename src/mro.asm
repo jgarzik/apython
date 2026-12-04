@@ -148,39 +148,12 @@ DEF_FUNC type_custom_check, TCI_FRAME
     cmp rdi, rax
     je .tcc_none
 
-    mov rsi, [rbp - TCI_NAME]
-    extern dunder_lookup
-    call dunder_lookup
-    V_TEST_PTR rax, rdx
-    ja .tcc_none
-
-    ; call it as method(cls, obj), releasing owned rax afterwards
-    mov rbx, rax
-    mov rcx, [rbx + PyObject.ob_type]
-    mov rcx, [rcx + PyTypeObject.tp_call]
-    test rcx, rcx
-    jnz .tcc_do_call
-    mov rdi, rbx
-    call obj_decref
-    jmp .tcc_none
-.tcc_do_call:
-    sub rsp, 16
-    mov rax, [rbp - TCI_CLS]
-    mov [rsp], rax
-    mov rax, [rbp - TCI_OBJ]
-    mov [rsp + 8], rax
-    mov rdi, rbx
-    mov rsi, rsp
-    mov edx, 2
-    call rcx
-    add rsp, 16
-    push rax
-    sub rsp, 8
-    mov rdi, rbx
-    call obj_decref
-    add rsp, 8
-    pop rax
-    ERR_PENDING .tcc_none
+    ; Look up, bind (running descriptor __get__ if any), and call hook(cls, obj).
+    mov rdi, [rbp - TCI_CLS]
+    mov rsi, [rbp - TCI_OBJ]
+    mov rdx, [rbp - TCI_NAME]
+    extern dunder_call_2
+    call dunder_call_2          ; err: 0 on absent or raised -> .tcc_none (-1)
     test rax, rax
     jz .tcc_none
 

@@ -1035,6 +1035,8 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     call member_check_receiver  ; refuses when the layouts do not match
     ERR_NULL .getattr_unwind
     mov rcx, [r13 + PyMemberDescrObject.md_offset]
+    cmp qword [r13 + PyMemberDescrObject.md_nullable], 2
+    je .found_slot_double
     SLOT_ADDR rdx, rbx, rcx
     mov rax, [rdx]             ; slot Value
     test rax, rax
@@ -1044,12 +1046,17 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     lea rax, [rel none_singleton]
 .found_slot_value:
     INCREF_V rax, rdx
+.found_slot_ret:
     IG_RELEASE_HELD
     pop r13
     pop r12
     pop rbx
     leave
     ret
+.found_slot_double:
+    mov rax, [rbx + rcx]
+    V_FROM_F64 rax, rdx
+    jmp .found_slot_ret
 
 .found_getset:
     ; getset_descr_get answers a Value, or 0 with the exception pending --

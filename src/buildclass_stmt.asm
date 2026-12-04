@@ -616,10 +616,28 @@ BCL_RSP   equ 8 + 40 + 64
     jge .bc_meta_scan_done
     mov rdi, [r10 + r11*8]
     V_TEST_PTR rdi, rax
-    ja .bc_meta_scan_next
+    ja .bc_meta_scan_imm
     test rdi, rdi
     jz .bc_meta_scan_next
     mov rdi, [rdi + PyObject.ob_type]       ; the base's metatype
+    jmp .bc_meta_scan_have
+.bc_meta_scan_imm:
+    ; Immediate non-pointer base (e.g. `class X(C, int()): pass`): its type
+    ; (int/float) still participates in metaclass conflict checking.
+    push r8
+    push r9
+    push r10
+    push r11
+    extern value_type
+    call value_type
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    test rax, rax
+    jz .bc_meta_scan_next
+    mov rdi, rax
+.bc_meta_scan_have:
     call bc_normalize_metatype
     cmp rdi, r8
     je .bc_meta_scan_next

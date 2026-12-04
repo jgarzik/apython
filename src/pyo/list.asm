@@ -2619,15 +2619,70 @@ DEF_FUNC list_type_call, LTC_FRAME
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_as_sequence]
     test rax, rax
-    jz .ltc_no_length
+    jz .ltc_try_hint
     mov rax, [rax + PySequenceMethods.sq_length]
     test rax, rax
-    jz .ltc_no_length
+    jz .ltc_try_hint
     mov rdi, [r12]
     call rax
     test rax, rax
     jl .ltc_length_hint_failed
     mov r13, rax
+    jmp .ltc_no_length
+.ltc_try_hint:
+    ; No sq_length: consult __length_hint__ on the type (matching CPython's
+    ; PyObject_LengthHint), propagating exceptions other than NotImplemented.
+    mov rdi, [r12]
+    CSTRING rsi, "__length_hint__"
+    extern dunder_call_1
+    call dunder_call_1          ; err: 0 checked via EXC_RAISED_SINCE below
+    test rax, rax
+    jz .ltc_hint_none
+    extern notimpl_singleton
+    lea rcx, [rel notimpl_singleton]
+    cmp rax, rcx
+    je .ltc_hint_drop
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    extern int_is_integer
+    call int_is_integer
+    test eax, eax
+    jz .ltc_hint_not_int
+    mov rdi, [rsp + 8]
+    extern int_unwrap
+    call int_unwrap
+    cmp edx, INT_KIND_I64
+    jne .ltc_hint_drop_stack
+    test rdi, rdi
+    js .ltc_hint_neg
+    cmp rdi, 1048576
+    ja .ltc_hint_drop_stack
+    mov r13, rdi
+.ltc_hint_drop_stack:
+    add rsp, 8
+    pop rdi
+    DECREF_V rdi, rcx
+    jmp .ltc_no_length
+.ltc_hint_drop:
+    mov rdi, rax
+    call obj_decref
+    jmp .ltc_no_length
+.ltc_hint_none:
+    EXC_RAISED_SINCE [rbp - LTC_EXC], rcx, .ltc_length_hint_failed
+    jmp .ltc_no_length
+.ltc_hint_not_int:
+    add rsp, 8
+    pop rdi
+    DECREF_V rdi, rcx
+    SET_EXC exc_TypeError_type, "__length_hint__ must be an integer"
+    jmp .ltc_length_hint_failed
+.ltc_hint_neg:
+    add rsp, 8
+    pop rdi
+    DECREF_V rdi, rcx
+    SET_EXC exc_ValueError_type, "__length_hint__() should return >= 0"
+    jmp .ltc_length_hint_failed
 .ltc_no_length:
     mov rdi, r13
     call list_new
