@@ -1584,26 +1584,54 @@ DEF_FUNC op_load_attr, LA_FRAME
     cmp qword [rbp - LA_FLAG], 0
     jne .la_cm_flag1
 
-    ; flag=0: create bound method(func, class) and push
-    mov rdi, [rbp - LA_ATTR]   ; func
+    ; flag=0: invoke classmethod descriptor chaining (e.g. @classmethod @property)
+    ; or bind method(func, class) and push.
+    mov rdi, [rbp - LA_ATTR]   ; func/descriptor
     mov rsi, [rbp - LA_CLASS]  ; class (as self)
-    call method_new            ; INCREFs both func and class
-    ; DECREF our refs to func and class
-    push rax                   ; save method
+    extern classmethod_bind
+    call classmethod_bind      ; err: 0 checked below after decrefs
+    push rax
     mov rdi, [rbp - LA_ATTR]
-    call obj_decref
+    DECREF_V_VM rdi, rcx
     mov rdi, [rbp - LA_CLASS]
     call obj_decref
     pop rax
-    VPUSH_PTR rax
+    test rax, rax
+    jz .la_propagate
+    VPUSH rax
     jmp .la_done
 
 .la_cm_flag1:
-    ; flag=1: CPython order: push func (deeper), then class (TOS as self)
-    mov rax, [rbp - LA_ATTR]   ; func
+    ; flag=1: fast path for plain function/builtin pushes (func, class);
+    ; descriptors (e.g. @classmethod @property) bind first and push (NULL, val).
+    mov rax, [rbp - LA_ATTR]
+    V_TEST_PTR rax, rcx
+    ja .la_cm_flag1_bind
+    mov rcx, [rax + PyObject.ob_type]
+    lea rdx, [rel func_type]
+    cmp rcx, rdx
+    je .la_cm_flag1_fast
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
+    jz .la_cm_flag1_bind
+.la_cm_flag1_fast:
     VPUSH_PTR rax
     mov rax, [rbp - LA_CLASS]  ; class
     VPUSH_PTR rax
+    jmp .la_done
+.la_cm_flag1_bind:
+    mov rdi, rax
+    mov rsi, [rbp - LA_CLASS]
+    call classmethod_bind      ; err: 0 checked below after decrefs
+    push rax
+    mov rdi, [rbp - LA_ATTR]
+    DECREF_V_VM rdi, rcx
+    mov rdi, [rbp - LA_CLASS]
+    call obj_decref
+    pop rax
+    test rax, rax
+    jz .la_propagate
+    VPUSH_NULL
+    VPUSH rax
     jmp .la_done
 
 .la_propagate:
@@ -2797,7 +2825,7 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     mov [rbp - GA_CLASS], rdi
     mov rdi, rbx
     mov rsi, [rbp - GA_CLASS]
-    call method_new
+    call classmethod_bind       ; err: 0 returned after decref
     mov [rbp - GA_SAVE], rax
     mov rdi, [rbp - GA_ATTR]
     call obj_decref

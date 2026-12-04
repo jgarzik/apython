@@ -1575,11 +1575,35 @@ DEF_FUNC dir_default, DD_FRAME
     jnz .dd_from_type
 
     ; An ordinary instance: walk its own __dict__ first, then its type's MRO.
+    ; Functions keep their attribute dict in func_dict, and bound methods
+    ; expose their underlying function's func_dict.
     mov r12, rcx                ; the type, for the walk below
+    extern func_type, method_type
+    lea rdx, [rel func_type]
+    cmp rcx, rdx
+    je .dd_func_dict
+    lea rdx, [rel method_type]
+    cmp rcx, rdx
+    je .dd_method_dict
     LOAD_INST_DICT rdx, rax, .dd_have_type
     test rdx, rdx
     jz .dd_have_type
     mov rdi, rdx
+    call .dd_add_keys
+    jmp .dd_have_type
+.dd_method_dict:
+    mov rax, [rax + PyMethodObject.im_func]
+    V_TEST_PTR rax, rdx
+    ja .dd_have_type
+    test rax, rax
+    jz .dd_have_type
+    lea rdx, [rel func_type]
+    cmp [rax + PyObject.ob_type], rdx
+    jne .dd_have_type
+.dd_func_dict:
+    mov rdi, [rax + PyFuncObject.func_dict]
+    test rdi, rdi
+    jz .dd_have_type
     call .dd_add_keys
 .dd_have_type:
     mov [rbp - DD_ORIGIN], r12

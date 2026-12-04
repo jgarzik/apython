@@ -518,8 +518,23 @@ DEF_FUNC property_construct, PC_FRAME
     call obj_decref
     jmp .pc_doc_done
 .pc_doc_check_exc:
-    cmp qword [gs:ThreadState.current_exception], 0
-    je .pc_doc_done
+    mov rax, [gs:ThreadState.current_exception]
+    test rax, rax
+    jz .pc_doc_done
+    ; Swallow AttributeError from fget.__doc__ (e.g. a getter whose __doc__
+    ; property raises AttributeError); propagate any other exception.
+    mov rdi, [rax + PyObject.ob_type]
+    lea rsi, [rel exc_AttributeError_type]
+    extern type_is_subtype
+    call type_is_subtype
+    test eax, eax
+    jz .pc_doc_exc_prop
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    mov qword [gs:ThreadState.attr_error_pending], 0
+    call obj_decref
+    jmp .pc_doc_done
+.pc_doc_exc_prop:
     mov rdi, rbx
     call gc_track
     mov rdi, rbx
@@ -625,7 +640,10 @@ DEF_FUNC property_dunder_set_name, PSN_FRAME
     leave
     ret
 .psn_arity_err:
-    SET_EXC exc_TypeError_type, "__set_name__() takes 2 positional arguments"
+    dec rsi
+    CSTRING rdi, "__set_name__() takes 2 positional arguments but "
+    CSTRING rdx, " were given"
+    call set_type_error_counted
     xor eax, eax
     leave
     ret
@@ -2467,7 +2485,8 @@ DEF_FUNC classmethod_dunder_get, 8            ; 1 pushes, so rsp is 16-aligned
     ja .cmg_plain
     mov rdi, rbx
     mov rsi, rdx
-    call method_new
+    extern classmethod_bind
+    call classmethod_bind       ; err: 0 returned directly to caller
     pop rbx
     leave
     ret

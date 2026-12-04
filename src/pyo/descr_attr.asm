@@ -933,3 +933,80 @@ DEF_FUNC descr_wraps_copy, DWC_FRAME
     leave
     ret
 END_FUNC descr_wraps_copy
+
+;; ============================================================================
+;; classmethod_bind(rdi = cm_callable Value, rsi = cls) -> rax = Value, or 0
+;;
+;; Matches CPython 3.12's cm_descr_get: if cm_callable is itself a descriptor
+;; (e.g. `@classmethod @property`), invoke its __get__(cls, type(cls));
+;; otherwise return a bound method_new(cm_callable, cls).
+;; Fails: 0
+;; ============================================================================
+CMB_CALL  equ 8
+CMB_CLS   equ 16
+CMB_FRAME equ 32                ; + 0 pushes = 32, 16-aligned
+global classmethod_bind
+DEF_FUNC classmethod_bind, CMB_FRAME
+    mov [rbp - CMB_CALL], rdi
+    mov [rbp - CMB_CLS], rsi
+    V_TEST_PTR rdi, rax
+    ja .cmb_method
+    test rdi, rdi
+    jz .cmb_method
+    mov rcx, [rdi + PyObject.ob_type]
+    extern property_type
+    lea rdx, [rel property_type]
+    cmp rcx, rdx
+    je .cmb_property
+    extern getset_descr_type
+    lea rdx, [rel getset_descr_type]
+    cmp rcx, rdx
+    je .cmb_getset
+    extern member_descr_type
+    lea rdx, [rel member_descr_type]
+    cmp rcx, rdx
+    je .cmb_member
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE | TYPE_FLAG_DESCRIPTOR
+    jz .cmb_method
+    push rcx
+    sub rsp, 8
+    mov rdi, rcx
+    CSTRING rsi, "__get__"
+    extern dunder_exists
+    call dunder_exists
+    add rsp, 8
+    pop rcx
+    test eax, eax
+    jz .cmb_method
+    mov rdi, [rbp - CMB_CALL]
+    mov rsi, [rbp - CMB_CLS]
+    mov rdx, [rsi + PyObject.ob_type]
+    CSTRING rcx, "__get__"
+    extern dunder_call_3
+    call dunder_call_3          ; err: 0 returned directly to caller
+    leave
+    ret
+
+.cmb_property:
+    extern property_descr_get
+    call property_descr_get     ; err: 0 returned directly to caller
+    leave
+    ret
+.cmb_getset:
+    extern getset_descr_get
+    call getset_descr_get       ; err: 0 returned directly to caller
+    leave
+    ret
+.cmb_member:
+    extern member_descr_get
+    call member_descr_get       ; err: 0 returned directly to caller
+    leave
+    ret
+
+.cmb_method:
+    mov rdi, [rbp - CMB_CALL]
+    mov rsi, [rbp - CMB_CLS]
+    call method_new
+    leave
+    ret
+END_FUNC classmethod_bind
