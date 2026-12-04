@@ -927,22 +927,28 @@ DEF_FUNC dict_lookup, DL_FRAME
     jne .dl_restart
     cmp rbx, [rcx + PyDictObject.dk_indices]
     jne .dl_restart
+    mov rdx, [rbp - DL_IX]
+    cmp rdx, [rbx + r14*8]
+    jne .dl_restart
+    DL_ENTRY r8, rdx
+    mov rdx, [rbp - DL_CMPKEY]
+    cmp rdx, [r8 + DictEntry.key]
+    jne .dl_restart
+
+    ; On a True match whose slot and key are intact, return immediately even
+    ; if __eq__ deleted/inserted a different key (changing ob_size/dk_nentries).
+    test eax, eax
+    jz .dl_check_probe_struct
+    mov rax, [rbp - DL_IX]
+    jmp .dl_out_found
+.dl_check_probe_struct:
     mov rdx, [rbp - DL_NENT]
     cmp rdx, [rcx + PyDictObject.dk_nentries]
     jne .dl_restart
     mov rdx, [rbp - DL_SIZE]
     cmp rdx, [rcx + PyDictObject.ob_size]
     jne .dl_restart
-    mov rdx, [rbp - DL_IX]
-    DL_ENTRY r8, rdx
-    mov rdx, [rbp - DL_CMPKEY]
-    cmp rdx, [r8 + DictEntry.key]
-    jne .dl_restart
-
-    test eax, eax
-    jz .dlg_next
-    mov rax, [rbp - DL_IX]
-    jmp .dl_out_found
+    jmp .dlg_next
 
 .dl_restart:
     mov rdi, [rbp - DL_DICT]

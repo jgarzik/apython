@@ -53,7 +53,7 @@ extern gen_type
 extern coro_type
 extern gen_gc_finalize
 extern weakref_live
-extern weakref_detach_for
+extern weakref_detach_for_gc
 extern weakref_run_callbacks
 extern rt_threaded
 extern rt_mutex_lock
@@ -1425,30 +1425,20 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     jz .stw_a_oom
     mov [rbp - GCG_UNR_BUF], rax
 
-    xor r14d, r14d                      ; index
-    mov rbx, [r15 + PyGC_Head.gc_next]
-.snap_loop:
-    cmp rbx, r15
-    je .snap_done
-    mov r13, [rbx + PyGC_Head.gc_next]
-
-    ; Unlink node while preserving GC_PREV_MASK_FINALIZED for obj_dealloc
-    mov qword [rbx + PyGC_Head.gc_next], 0
-    and qword [rbx + PyGC_Head.gc_prev], GC_PREV_MASK_FINALIZED
-
-    lea rdi, [rbx + GC_HEAD_SIZE]       ; obj
-    INCREF rdi
-    mov rax, [rbp - GCG_UNR_BUF]
-    mov [rax + r14 * 8], rdi
-    inc r14
-
+    ; Detach weakrefs for unreachable objects BEFORE unlinking clears
+    ; GC_PREV_MASK_COLLECTING, so weakref_detach_for_gc can skip callbacks
+    ; for weakrefs that are themselves part of the unreachable cycle.
     cmp qword [rel weakref_live], 0
-    je .snap_next
-    call weakref_detach_for
+    je .snap_wr_done
+    mov rbx, [r15 + PyGC_Head.gc_next]
+.snap_wr_loop:
+    cmp rbx, r15
+    je .snap_wr_done
+    mov r13, [rbx + PyGC_Head.gc_next]
+    lea rdi, [rbx + GC_HEAD_SIZE]
+    call weakref_detach_for_gc
     test rax, rax
-    jz .snap_next
-
-    ; Append non-NULL WC_LIST to GCG_WR_BUF
+    jz .snap_wr_next
     mov rcx, [rbp - GCG_WR_LEN]
     cmp rcx, [rbp - GCG_WR_CAP]
     jb .wr_push
@@ -1477,8 +1467,28 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     mov rdx, [rbp - GCG_WR_BUF]
     mov [rdx + rcx * 8], rax
     inc qword [rbp - GCG_WR_LEN]
+.snap_wr_next:
+    mov rbx, r13
+    jmp .snap_wr_loop
+.snap_wr_done:
 
-.snap_next:
+    xor r14d, r14d                      ; index
+    mov rbx, [r15 + PyGC_Head.gc_next]
+.snap_loop:
+    cmp rbx, r15
+    je .snap_done
+    mov r13, [rbx + PyGC_Head.gc_next]
+
+    ; Unlink node while preserving GC_PREV_MASK_FINALIZED for obj_dealloc
+    mov qword [rbx + PyGC_Head.gc_next], 0
+    and qword [rbx + PyGC_Head.gc_prev], GC_PREV_MASK_FINALIZED
+
+    lea rdi, [rbx + GC_HEAD_SIZE]       ; obj
+    INCREF rdi
+    mov rax, [rbp - GCG_UNR_BUF]
+    mov [rax + r14 * 8], rdi
+    inc r14
+
     mov rbx, r13
     jmp .snap_loop
 .snap_done:

@@ -26,12 +26,17 @@ extern dict_set_str
 extern ap_malloc
 extern ap_free
 extern gc_alloc
+extern gc_track
+extern gc_dealloc
 extern obj_incref
 extern obj_decref
 extern obj_dealloc
 extern obj_hash
 extern obj_repr
+extern obj_richcompare
 extern obj_richcompare_bool
+extern type_is_subtype
+extern hash_not_implemented
 extern dict_new
 extern dict_set
 extern dict_del
@@ -267,9 +272,25 @@ WC_OBJ   equ 8
 WC_LIST  equ 16
 WC_IDX   equ 24
 WC_EXC   equ 32
-WC_FRAME equ 48             ; + 2 pushes = 64
+WC_GC    equ 40                 ; 1 when called from GC STW (skip cyclic trash wrs)
+WC_FRAME equ 48                 ; + 2 pushes = 64
+
+;; weakref_detach_for_gc(rdi = obj) -> rax = WC_LIST or 0
+global weakref_detach_for_gc
+DEF_FUNC_BARE weakref_detach_for_gc
+    mov esi, 1
+    jmp weakref_detach_impl
+END_FUNC weakref_detach_for_gc
+
+;; weakref_detach_for(rdi = obj) -> rax = WC_LIST or 0
 global weakref_detach_for
-DEF_FUNC weakref_detach_for, WC_FRAME
+DEF_FUNC_BARE weakref_detach_for
+    xor esi, esi
+    jmp weakref_detach_impl
+END_FUNC weakref_detach_for
+
+;; weakref_detach_impl(rdi = obj, esi = from_gc) -> rax = WC_LIST or 0
+DEF_FUNC_LOCAL weakref_detach_impl, WC_FRAME
     push rbx
     push r12
     ; Lock-free pre-filter: 99.9% of freed objects have no weakrefs in their
@@ -282,6 +303,7 @@ DEF_FUNC weakref_detach_for, WC_FRAME
     je .wdf_fast_none
 
     mov [rbp - WC_OBJ], rdi
+    mov [rbp - WC_GC], rsi
 
     WR_LOCK
     mov rdi, [rbp - WC_OBJ]
@@ -302,6 +324,19 @@ DEF_FUNC weakref_detach_for, WC_FRAME
     mov rdi, [r12 + rcx*8]
     test rdi, rdi
     jz .hold_next
+    ; If called from GC STW and this weakref itself is in the unreachable set,
+    ; clear wr_object without scheduling its callback (Phase 5 ref_clear drops it).
+    cmp qword [rbp - WC_GC], 0
+    je .hold_pin
+    mov rax, [rdi + PyObject.ob_type]
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HAVE_GC
+    jz .hold_pin
+    test qword [rdi - GC_HEAD_SIZE + PyGC_Head.gc_prev], GC_PREV_MASK_COLLECTING
+    jz .hold_pin
+    mov qword [rdi + PyWeakRefObject.wr_object], 0
+    mov qword [r12 + rcx*8], 0
+    jmp .hold_next
+.hold_pin:
     push rcx
     push rdi
     call obj_try_incref
@@ -347,7 +382,7 @@ DEF_FUNC weakref_detach_for, WC_FRAME
     pop rbx
     leave
     ret
-END_FUNC weakref_detach_for
+END_FUNC weakref_detach_impl
 
 ;; ============================================================================
 ;; weakref_run_callbacks(rdi = WC_LIST from weakref_detach_for) -> nothing
@@ -362,15 +397,19 @@ DEF_FUNC weakref_run_callbacks, WC_FRAME
     test rdi, rdi
     jz .wrc_done
     mov [rbp - WC_LIST], rdi
-    mov qword [rbp - WC_IDX], 0
+    ; Invoke callbacks in LIFO order (most recently registered runs first),
+    ; matching CPython's PyObject_ClearWeakRefs head-insertion list order.
+    mov rax, [rdi + PyListObject.ob_size]
+    mov [rbp - WC_IDX], rax
 .cb_loop:
-    mov rax, [rbp - WC_LIST]
     mov rcx, [rbp - WC_IDX]
-    cmp rcx, [rax + PyListObject.ob_size]
-    jge .cb_done
+    test rcx, rcx
+    jle .cb_done
+    dec rcx
+    mov [rbp - WC_IDX], rcx
+    mov rax, [rbp - WC_LIST]
     mov rdx, [rax + PyListObject.ob_item]
     mov rbx, [rdx + rcx*8]
-    inc qword [rbp - WC_IDX]
     test rbx, rbx
     jz .cb_loop
     RT_LOCK_GATED weakref_lock
@@ -480,9 +519,20 @@ DEF_FUNC_LOCAL weakref_make, WM_FRAME
     mov [rbp - WM_OBJ], rsi
     mov [rbp - WM_CB], rdx
 
-    ; Without a callback the reference is shared, so `ref(x) is ref(x)`.
+    ; Without a callback, exact weakref/proxy types are shared so
+    ; `ref(x) is ref(x)`.  Subclasses are never deduplicated (matching CPython).
     test rdx, rdx
     jnz .fresh
+    lea rcx, [rel weakref_type]
+    cmp rdi, rcx
+    je .reuse_try
+    lea rcx, [rel proxy_type]
+    cmp rdi, rcx
+    je .reuse_try
+    lea rcx, [rel callableproxy_type]
+    cmp rdi, rcx
+    jne .fresh
+.reuse_try:
     WR_LOCK
     mov rdi, [rbp - WM_OBJ]
     call weakref_chain
@@ -554,11 +604,10 @@ DEF_FUNC_LOCAL weakref_make, WM_FRAME
     jae .size_ok
     mov edi, PyWeakRefObject_size
 .size_ok:
-    call ap_malloc
+    mov rsi, [rbp - WM_TYPE]
+    call gc_alloc
     mov rbx, rax
-    INIT_OBJ_RC rbx
     mov rax, [rbp - WM_TYPE]
-    mov [rbx + PyObject.ob_type], rax
     INCREF rax
 
 .fields:
@@ -583,10 +632,20 @@ DEF_FUNC_LOCAL weakref_make, WM_FRAME
 
     ; Register in the side table under weakref_lock.
     WR_LOCK
-    ; If callback-free, re-check in case another thread raced and registered
-    ; a shared weakref while we allocated.
+    ; If callback-free exact weakref/proxy, re-check in case another thread raced.
     cmp qword [rbp - WM_CB], 0
     jne .reg_insert
+    mov rax, [rbp - WM_TYPE]
+    lea rcx, [rel weakref_type]
+    cmp rax, rcx
+    je .reg_recheck_start
+    lea rcx, [rel proxy_type]
+    cmp rax, rcx
+    je .reg_recheck_start
+    lea rcx, [rel callableproxy_type]
+    cmp rax, rcx
+    jne .reg_insert
+.reg_recheck_start:
     mov rdi, [rbp - WM_OBJ]
     call weakref_chain
     test rax, rax
@@ -683,6 +742,10 @@ DEF_FUNC_LOCAL weakref_make, WM_FRAME
     mov [rel weakref_live], rax
     WR_UNLOCK
 
+    ; Track with GC outside WR_LOCK (gc_track may trigger collection).
+    mov rdi, rbx
+    call gc_track
+
     mov rax, rbx
     pop rbx
     leave
@@ -703,7 +766,7 @@ DEF_FUNC_LOCAL ref_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     call obj_decref
 .free:
     mov rdi, rbx
-    call ap_free
+    call gc_dealloc
     pop rbx
     leave
     ret
@@ -875,18 +938,26 @@ DEF_FUNC_LOCAL ref_richcompare, RC_FRAME
     je .eq_or_ne
     cmp edx, CMP_NE
     je .eq_or_ne
-    lea rax, [rel notimpl_ref]
-    mov rax, [rax]
-    jmp .out_ptr
+    ; Ordering ops are not supported: signal NotImplemented via NULL.
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
 
 .eq_or_ne:
     V_TEST_PTR rsi, rax
-    ja .not_equal
+    ja .rc_notimpl
     test rsi, rsi
-    jz .not_equal
-    mov rax, [rsi + PyObject.ob_type]
-    cmp rax, [rdi + PyObject.ob_type]
-    jne .not_equal
+    jz .rc_notimpl
+    mov rdi, [rsi + PyObject.ob_type]
+    lea rsi, [rel weakref_type]
+    cmp rdi, rsi
+    je .rc_both_refs
+    call type_is_subtype
+    test eax, eax
+    jz .rc_notimpl
+.rc_both_refs:
 
     mov qword [rbp - RC_O1], 0
     mov qword [rbp - RC_O2], 0
@@ -918,21 +989,21 @@ DEF_FUNC_LOCAL ref_richcompare, RC_FRAME
     jz .rc_release_ident
     test rsi, rsi
     jz .rc_release_ident
-    mov edx, CMP_EQ
-    call obj_richcompare_bool   ; err: -1 checked below
-    mov ebx, eax
+    mov rdx, [rbp - RC_OP]
+    call obj_richcompare        ; err: 0 with exception pending returned directly
+    mov rbx, rax
     mov rdi, [rbp - RC_O1]
     call obj_decref
     mov rdi, [rbp - RC_O2]
     call obj_decref
-    test ebx, ebx
-    js .rc_error
-    jz .not_equal
-    jmp .equal
+    mov rax, rbx
+    pop r12
+    pop rbx
+    leave
+    ret
 
-.rc_error:
+.rc_notimpl:
     xor eax, eax
-    xor edx, edx
     pop r12
     pop rbx
     leave
@@ -1719,6 +1790,48 @@ DEF_FUNC wr_getweakrefs_func, WGR_FRAME
     mov rbx, rax
     mov rcx, [rbx + PyListObject.ob_size]
     mov rdx, [rbx + PyListObject.ob_item]
+    ; Pass 1: standard callback-free exact weakref.ref sits at the head
+    ; (matching CPython's PyWeakref_NewRef head insertion).
+    xor r8d, r8d
+.copy_p1:
+    cmp r8, rcx
+    jge .copy_p2_init
+    mov rsi, [rdx + r8*8]
+    test rsi, rsi
+    jz .copy_p1_next
+    cmp qword [rsi + PyWeakRefObject.wr_callback], 0
+    jne .copy_p1_next
+    lea rax, [rel weakref_type]
+    cmp [rsi + PyObject.ob_type], rax
+    jne .copy_p1_next
+    push rcx
+    push rdx
+    push r8
+    push rsi
+    mov rdi, rsi
+    call obj_try_incref
+    pop rsi
+    test eax, eax
+    jz .copy_p1_skip
+    mov rdi, [rbp - WGR_RES]
+    push rsi
+    sub rsp, 8
+    call list_append            ; err: a list built here is not being sorted
+    add rsp, 8
+    pop rdi
+    call obj_decref
+.copy_p1_skip:
+    pop r8
+    pop rdx
+    pop rcx
+.copy_p1_next:
+    inc r8
+    jmp .copy_p1
+
+.copy_p2_init:
+    ; Pass 2: all remaining live entries (subclass refs, proxies, callback refs).
+    mov rcx, [rbx + PyListObject.ob_size]
+    mov rdx, [rbx + PyListObject.ob_item]
     xor r8d, r8d
 .copy:
     cmp r8, rcx
@@ -1726,6 +1839,12 @@ DEF_FUNC wr_getweakrefs_func, WGR_FRAME
     mov rsi, [rdx + r8*8]
     test rsi, rsi
     jz .copy_next               ; a slot a dead reference left behind
+    cmp qword [rsi + PyWeakRefObject.wr_callback], 0
+    jne .copy_p2_take
+    lea rax, [rel weakref_type]
+    cmp [rsi + PyObject.ob_type], rax
+    je .copy_next               ; already emitted in pass 1
+.copy_p2_take:
     push rcx
     push rdx
     push r8
@@ -1809,7 +1928,22 @@ DEF_FUNC wr_remove_dead_func, WRD_FRAME
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel weakref_type]
     cmp rcx, rdx
-    jne .none_pop_drop
+    je .wrd_is_ref
+    push rdi
+    push rsi
+    push rax
+    sub rsp, 8
+    mov rdi, rcx
+    mov rsi, rdx
+    call type_is_subtype
+    mov ecx, eax
+    add rsp, 8
+    pop rax
+    pop rsi
+    pop rdi
+    test ecx, ecx
+    jz .none_pop_drop
+.wrd_is_ref:
     cmp qword [rax + PyWeakRefObject.wr_object], 0
     jne .none_pop_drop
     push rdi
@@ -1916,9 +2050,9 @@ notimpl_ref:   dq notimpl_singleton
 extern notimpl_singleton
 
 align 8
-wrm_ref_name:   db "weakref", 0
-wrm_proxy_name: db "weakproxy", 0
-wrm_cproxy_name: db "weakcallableproxy", 0
+wrm_ref_name:   db "weakref.ReferenceType", 0
+wrm_proxy_name: db "weakref.ProxyType", 0
+wrm_cproxy_name: db "weakref.CallableProxyType", 0
 
 align 8
 global weakref_type
@@ -1946,7 +2080,7 @@ weakref_type:
     dq 0                        ; tp_base
     dq 0                        ; tp_dict
     dq 0                        ; tp_mro
-    dq TYPE_FLAG_BASETYPE       ; tp_flags
+    dq TYPE_FLAG_BASETYPE | TYPE_FLAG_HAVE_GC ; tp_flags
     dq 0                        ; tp_bases
     dq ref_traverse             ; tp_traverse
     dq ref_clear                ; tp_clear
@@ -2020,7 +2154,7 @@ proxy_type:
     dq ref_dealloc
     dq proxy_repr
     dq proxy_repr
-    dq 0                        ; tp_hash — a proxy is unhashable
+    dq hash_not_implemented     ; tp_hash — a proxy is unhashable
     dq 0                        ; tp_call
     dq proxy_getattr
     dq proxy_setattr
@@ -2035,10 +2169,10 @@ proxy_type:
     dq 0
     dq 0
     dq 0
+    dq TYPE_FLAG_HAVE_GC        ; tp_flags
     dq 0
-    dq 0
-    dq 0
-    dq 0
+    dq ref_traverse             ; tp_traverse
+    dq ref_clear                ; tp_clear
     dq 0
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
@@ -2054,7 +2188,7 @@ callableproxy_type:
     dq ref_dealloc
     dq proxy_repr
     dq proxy_repr
-    dq 0
+    dq hash_not_implemented     ; tp_hash — a proxy is unhashable
     dq proxy_call
     dq proxy_getattr
     dq proxy_setattr
@@ -2069,10 +2203,10 @@ callableproxy_type:
     dq 0
     dq 0
     dq 0
+    dq TYPE_FLAG_HAVE_GC        ; tp_flags
     dq 0
-    dq 0
-    dq 0
-    dq 0
+    dq ref_traverse             ; tp_traverse
+    dq ref_clear                ; tp_clear
     dq 0
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
@@ -2478,7 +2612,7 @@ DEF_FUNC_LOCAL proxy_iternext, 16
     jnz .pin_done
     cmp qword [gs:ThreadState.current_exception], 0
     jne .pin_done
-    SET_EXC exc_TypeError_type, "object is not an iterator"
+    SET_EXC exc_TypeError_type, "Weakref proxy referenced a non-iterator"
 .pin_done:
     mov rdi, rbx
     call obj_decref
@@ -2840,30 +2974,216 @@ DEF_FUNC_LOCAL proxy_nb_bool, 8
     ret
 END_FUNC proxy_nb_bool
 
-;; proxy_install_methods() -> nothing; installs __reversed__ on proxy types
-DEF_FUNC_LOCAL proxy_install_methods, 8
+;; ============================================================================
+;; ref_dunder_eq / ref_dunder_ne(rdi = args, rsi = nargs) -> Value or 0
+;; Direct __eq__/__ne__ wrappers on weakref.ref (used by WeakMethod.__eq__/__ne__).
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC_LOCAL ref_dunder_eq
+    cmp rsi, 2
+    jne .rde_arity
+    mov rax, [rdi]
+    mov rsi, [rdi + 8]
+    mov rdi, rax
+    mov edx, CMP_EQ
+    call ref_richcompare        ; err: 0 with exception vs NotImplemented checked below
+    test rax, rax
+    jnz .rde_ret
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .rde_ret
+    lea rax, [rel notimpl_singleton]
+    INCREF rax
+.rde_ret:
+    leave
+    ret
+.rde_arity:
+    SET_EXC exc_TypeError_type, "__eq__() takes exactly one argument"
+    xor eax, eax
+    leave
+    ret
+END_FUNC ref_dunder_eq
+
+;; ref_dunder_ne(rdi = args, rsi = nargs) -> Value or 0
+;; Fails: 0
+DEF_FUNC_LOCAL ref_dunder_ne
+    cmp rsi, 2
+    jne .rdn_arity
+    mov rax, [rdi]
+    mov rsi, [rdi + 8]
+    mov rdi, rax
+    mov edx, CMP_NE
+    call ref_richcompare        ; err: 0 with exception vs NotImplemented checked below
+    test rax, rax
+    jnz .rdn_ret
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .rdn_ret
+    lea rax, [rel notimpl_singleton]
+    INCREF rax
+.rdn_ret:
+    leave
+    ret
+.rdn_arity:
+    SET_EXC exc_TypeError_type, "__ne__() takes exactly one argument"
+    xor eax, eax
+    leave
+    ret
+END_FUNC ref_dunder_ne
+
+;; proxy_dunder_index(rdi = args, rsi = nargs) -> int Value or 0
+;; Fails: 0
+DEF_FUNC_LOCAL proxy_dunder_index, 8
     push rbx
-    call dict_new
+    cmp rsi, 1
+    jne .pdi_arity
+    mov rdi, [rdi]
+    call proxy_referent
+    ERR_NULL .pdi_fail
     mov rbx, rax
+    mov rcx, [rbx + PyObject.ob_type]
+    mov rdx, [rcx + PyTypeObject.tp_as_number]
+    test rdx, rdx
+    jz .pdi_not_int
+    mov rax, [rdx + PyNumberMethods.nb_index]
+    test rax, rax
+    jz .pdi_not_int
     mov rdi, rbx
+    call rax
+    push rax
+    sub rsp, 8
+    mov rdi, rbx
+    call obj_decref
+    add rsp, 8
+    pop rax
+    pop rbx
+    leave
+    ret
+.pdi_not_int:
+    mov rsi, rbx
+    CSTRING rdi, `'\x01' object cannot be interpreted as an integer`
+    call set_type_error_with_name
+    mov rdi, rbx
+    call obj_decref
+    jmp .pdi_fail
+.pdi_arity:
+    SET_EXC exc_TypeError_type, "__index__() takes no arguments"
+.pdi_fail:
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+END_FUNC proxy_dunder_index
+
+;; proxy_dunder_bytes(rdi = args, rsi = nargs) -> bytes Value or 0
+;; Fails: 0
+PDB_ARG   equ 8
+PDB_FRAME equ 16                ; + 2 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL proxy_dunder_bytes, PDB_FRAME
+    push rbx
+    push r12
+    cmp rsi, 1
+    jne .pdb_arity
+    mov rdi, [rdi]
+    call proxy_referent
+    ERR_NULL .pdb_fail
+    mov rbx, rax
+    mov [rbp - PDB_ARG], rax
+    lea rdi, [rel bytes_type]
+    lea rsi, [rbp - PDB_ARG]
+    mov edx, 1
+    extern bytes_type_call
+    call bytes_type_call        ; err: 0 returned after dropping referent
+    mov r12, rax
+    mov rdi, rbx
+    call obj_decref
+    mov rax, r12
+    pop r12
+    pop rbx
+    leave
+    ret
+.pdb_arity:
+    SET_EXC exc_TypeError_type, "__bytes__() takes no arguments"
+.pdb_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC proxy_dunder_bytes
+
+;; proxy_populate_dict(rdi = tp_dict) -> nothing
+DEF_FUNC_LOCAL proxy_populate_dict, 8
+    push rbx
+    mov rbx, rdi
     CSTRING rsi, "__reversed__"
     lea rdx, [rel proxy_dunder_reversed]
     extern dict_add_builtin_func
     call dict_add_builtin_func
-    mov [rel proxy_type + PyTypeObject.tp_dict], rbx
-    lea rdi, [rel proxy_type]
+    mov rdi, rbx
+    CSTRING rsi, "__index__"
+    lea rdx, [rel proxy_dunder_index]
+    call dict_add_builtin_func
+    mov rdi, rbx
+    CSTRING rsi, "__bytes__"
+    lea rdx, [rel proxy_dunder_bytes]
+    call dict_add_builtin_func
+    CSTRING rdi, "__hash__"
+    call str_from_cstr_heap
+    push rax
+    sub rsp, 8
+    mov rdi, rbx
+    mov rsi, rax
+    lea rdx, [rel none_singleton]
+    call dict_set_str
+    mov rdi, [rsp + 8]
+    call obj_decref
+    add rsp, 16
+    pop rbx
+    leave
+    ret
+END_FUNC proxy_populate_dict
+
+;; proxy_install_methods() -> nothing; installs dunders on weakref and proxy types
+DEF_FUNC_LOCAL proxy_install_methods, 8
+    push rbx
+    ; Install __eq__ and __ne__ on weakref_type so ref.__eq__/ref.__ne__ bind cleanly.
+    mov rbx, [rel weakref_type + PyTypeObject.tp_dict]
+    test rbx, rbx
+    jz .pim_proxies
+    mov rdi, rbx
+    CSTRING rsi, "__eq__"
+    lea rdx, [rel ref_dunder_eq]
+    call dict_add_builtin_func
+    mov rdi, rbx
+    CSTRING rsi, "__ne__"
+    lea rdx, [rel ref_dunder_ne]
+    call dict_add_builtin_func
+    lea rdi, [rel weakref_type]
     extern type_stamp_methods
     call type_stamp_methods
+    lea rdi, [rel weakref_type]
+    extern type_bump_version
+    call type_bump_version
+
+.pim_proxies:
+    call dict_new
+    mov rbx, rax
+    mov rdi, rbx
+    call proxy_populate_dict
+    mov [rel proxy_type + PyTypeObject.tp_dict], rbx
+    lea rdi, [rel proxy_type]
+    call type_stamp_methods
+    lea rdi, [rel proxy_type]
+    call type_bump_version
 
     call dict_new
     mov rbx, rax
     mov rdi, rbx
-    CSTRING rsi, "__reversed__"
-    lea rdx, [rel proxy_dunder_reversed]
-    call dict_add_builtin_func
+    call proxy_populate_dict
     mov [rel callableproxy_type + PyTypeObject.tp_dict], rbx
     lea rdi, [rel callableproxy_type]
     call type_stamp_methods
+    lea rdi, [rel callableproxy_type]
+    call type_bump_version
     pop rbx
     leave
     ret
