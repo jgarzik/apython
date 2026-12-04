@@ -607,6 +607,69 @@ section .data
 notimpl_name_str: db "NotImplementedType", 0
 notimpl_repr_str: db "NotImplemented", 0
 
+section .text
+;; ============================================================================
+;; notimpl_bool(rdi = self) -> rax = 1 (True), or -1 if DeprecationWarning raised
+;;
+;; Emits DeprecationWarning when NotImplemented is evaluated in a boolean
+;; context (Python 3.9+, issue #35712).
+;; Fails: -1
+;; ============================================================================
+DEF_FUNC_LOCAL notimpl_bool
+    CSTRING rdi, "NotImplemented should not be used in a boolean context"
+    extern deprecation_warn
+    call deprecation_warn       ; err: 0 means warning raised an exception -> -1
+    test eax, eax
+    jz .nb_raised
+    mov eax, 1
+    leave
+    ret
+.nb_raised:
+    mov rax, -1
+    leave
+    ret
+END_FUNC notimpl_bool
+
+section .data
+align 8
+notimpl_number_methods:
+    dq 0                        ; nb_add
+    dq 0                        ; nb_subtract
+    dq 0                        ; nb_multiply
+    dq 0                        ; nb_remainder
+    dq 0                        ; nb_divmod
+    dq 0                        ; nb_power
+    dq 0                        ; nb_negative
+    dq 0                        ; nb_positive
+    dq 0                        ; nb_absolute
+    dq notimpl_bool             ; nb_bool
+    dq 0                        ; nb_invert
+    dq 0                        ; nb_lshift
+    dq 0                        ; nb_rshift
+    dq 0                        ; nb_and
+    dq 0                        ; nb_xor
+    dq 0                        ; nb_or
+    dq 0                        ; nb_int
+    dq 0                        ; nb_reserved
+    dq 0                        ; nb_float
+    dq 0                        ; nb_floor_divide
+    dq 0                        ; nb_true_divide
+    dq 0                        ; nb_index
+    dq 0                        ; nb_matrix_multiply
+    dq 0                        ; nb_inplace_add
+    dq 0                        ; nb_inplace_subtract
+    dq 0                        ; nb_inplace_multiply
+    dq 0                        ; nb_inplace_remainder
+    dq 0                        ; nb_inplace_power
+    dq 0                        ; nb_inplace_lshift
+    dq 0                        ; nb_inplace_rshift
+    dq 0                        ; nb_inplace_and
+    dq 0                        ; nb_inplace_xor
+    dq 0                        ; nb_inplace_or
+    dq 0                        ; nb_inplace_floor_divide
+    dq 0                        ; nb_inplace_true_divide
+    dq 0                        ; nb_inplace_matrix_multiply
+
 ; NotImplementedType type object
 align 8
 global notimpl_type
@@ -628,7 +691,7 @@ notimpl_type:
     dq 0                    ; tp_iternext
     dq 0                    ; tp_init
     dq singleton_type_call                     ; tp_new
-    dq 0                    ; tp_as_number
+    dq notimpl_number_methods                  ; tp_as_number
     dq 0                    ; tp_as_sequence
     dq 0                    ; tp_as_mapping
     dq 0                    ; tp_base
@@ -688,7 +751,7 @@ ellipsis_type:
     dq 0                    ; tp_iternext
     dq 0                    ; tp_init
     dq singleton_type_call                     ; tp_new
-    dq 0                    ; tp_as_number
+    dq notimpl_number_methods                  ; tp_as_number
     dq 0                    ; tp_as_sequence
     dq 0                    ; tp_as_mapping
     dq 0                    ; tp_base

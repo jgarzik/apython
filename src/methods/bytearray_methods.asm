@@ -92,6 +92,7 @@ DEF_FUNC bytearray_shared_call, 72
     jz .bsc_bad
     mov rdi, [rdi]              ; self
     OBJ_LOCK rdi
+    inc qword [rdi + PyByteArrayObject.ob_exports]
     mov r8, [rdi + PyByteArrayObject.ob_size]
     push rdi
     push r8
@@ -101,9 +102,13 @@ DEF_FUNC bytearray_shared_call, 72
     mov rsi, r8
     call bytes_from_data
     pop rdi
-    OBJ_UNLOCK rdi
     test rax, rax
-    jz .bsc_oom
+    jnz .bsc_have_tmp
+    dec qword [rdi + PyByteArrayObject.ob_exports]
+    OBJ_UNLOCK rdi
+    jmp .bsc_oom
+.bsc_have_tmp:
+    OBJ_UNLOCK rdi
     mov [rbp - BSC_TMP], rax
 
     ; Copy the arguments, with args[0] swapped for the temporary.  Eight
@@ -133,6 +138,11 @@ DEF_FUNC bytearray_shared_call, 72
 
     mov rdi, [rbp - BSC_TMP]
     call obj_decref
+    mov rax, [rbp - BSC_ARGS]
+    mov rdi, [rax]
+    OBJ_LOCK rdi
+    dec qword [rdi + PyByteArrayObject.ob_exports]
+    OBJ_UNLOCK rdi
 
     mov rax, [rbp - BSC_RES]
     test rax, rax
@@ -202,6 +212,11 @@ DEF_FUNC bytearray_shared_call, 72
 .bsc_bad_free:
     mov rdi, [rbp - BSC_TMP]
     call obj_decref
+    mov rax, [rbp - BSC_ARGS]
+    mov rdi, [rax]
+    OBJ_LOCK rdi
+    dec qword [rdi + PyByteArrayObject.ob_exports]
+    OBJ_UNLOCK rdi
 .bsc_bad:
     SET_EXC exc_TypeError_type, "descriptor requires a bytearray object"
     xor eax, eax

@@ -305,11 +305,10 @@ DEF_FUNC interp_finalize_modules, IFM_FRAME
     pop rdi
     call obj_decref
 .ifm_drop_glob:
-    mov rdi, [rbp - IFM_GLOB]
-    test rdi, rdi
-    jz .ifm_gc1
-    mov qword [rbp - IFM_GLOB], 0
-    call obj_decref
+    ; Keep a reference to __main__'s globals dict across Stage 1/2 so if user
+    ; code stashed __main__ on sys or builtins (e.g. builtins.here = __main__),
+    ; Stage 3 can clear its non-dunder entries while builtins and sys.stdout
+    ; are still intact (matching CPython's finalize_modules_clear_weaklist).
 .ifm_gc1:
     mov edi, 2
     call gc_collect_gen
@@ -379,6 +378,56 @@ DEF_FUNC interp_finalize_modules, IFM_FRAME
     mov rdi, [rbp - IFM_LIST]
     call obj_decref
 .ifm_gc2:
+    mov edi, 2
+    call gc_collect_gen
+
+    ; Stage 3: clear non-dunder entries from __main__'s globals dict (setting
+    ; them to None while leaving __builtins__ intact) so objects kept alive
+    ; through builtins/sys references run __del__ while builtins/stdout work,
+    ; then drop our reference to __main__'s globals dict and collect once more.
+    mov rbx, [rbp - IFM_GLOB]
+    test rbx, rbx
+    jz .ifm_done
+    mov rax, [rbx + PyDictObject.dk_nentries]
+    mov [rbp - IFM_N], rax
+    mov qword [rbp - IFM_I], 0
+.ifm_wipe_main:
+    mov rcx, [rbp - IFM_I]
+    cmp rcx, [rbp - IFM_N]
+    jae .ifm_wipe_done
+    inc qword [rbp - IFM_I]
+    imul rax, rcx, DICT_ENTRY_SIZE
+    add rax, [rbx + PyDictObject.entries]
+    mov rdi, [rax + DictEntry.key]
+    test rdi, rdi
+    jz .ifm_wipe_main
+    V_TEST_PTR rdi, rdx
+    ja .ifm_wipe_main
+    lea rdx, [rel str_type]
+    cmp [rdi + PyObject.ob_type], rdx
+    jne .ifm_wipe_main
+    ; Skip dunder names (__builtins__, __name__, etc.) so __del__ still sees builtins.
+    cmp word [rdi + PyStrObject.data], '__'
+    je .ifm_wipe_main
+    mov rdx, [rax + DictEntry.value]
+    lea r8, [rel none_singleton]
+    cmp rdx, r8
+    je .ifm_wipe_main
+    ; Set entry to None (decrefs old value, running __del__ while builtins live).
+    mov rsi, rdi
+    mov rdi, rbx
+    mov rdx, r8
+    call dict_set_str           ; err: clear any exception during shutdown
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .ifm_wipe_main
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+    jmp .ifm_wipe_main
+.ifm_wipe_done:
+    mov rdi, [rbp - IFM_GLOB]
+    mov qword [rbp - IFM_GLOB], 0
+    call obj_decref
     mov edi, 2
     call gc_collect_gen
 .ifm_done:

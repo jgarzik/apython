@@ -258,7 +258,12 @@ DEF_FUNC object_method_format
     leave
     ret
 .omf_unsupported:
-    SET_EXC exc_TypeError_type, "unsupported format string passed to object.__format__"
+    mov rdi, [rdi]
+    call value_type
+    mov rsi, rax
+    CSTRING rdi, `unsupported format string passed to \x01.__format__`
+    extern set_type_error_with_typename
+    call set_type_error_with_typename
     xor eax, eax
     leave
     ret

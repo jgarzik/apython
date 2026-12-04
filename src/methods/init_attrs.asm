@@ -116,6 +116,17 @@ DEF_FUNC attr_types_init, ATI_FRAME
     jmp .ati_type_loop
 
 .ati_done:
+    ; traceback.__dir__ returns only the 4 tb_* attributes (matching CPython).
+    extern traceback_type
+    extern traceback_method_dir
+    lea rbx, [rel traceback_type]
+    mov rdi, [rbx + PyTypeObject.tp_dict]
+    CSTRING rsi, "__dir__"
+    lea rdx, [rel traceback_method_dir]
+    call dict_add_builtin_func
+    mov rdi, rbx
+    call type_stamp_methods
+
     ; Stamp non-zero tp_version on finalized static builtin types so both
     ; type_lookup_cached and LOAD_ATTR_METHOD_NO_DICT hit on dict/list/str/etc.
     lea rbx, [rel static_versioned_types]

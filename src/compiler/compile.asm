@@ -2954,11 +2954,13 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     jb .co_kw_name
     jmp .co_kw_next                     ; not compile()'s: ignored
 .co_kw_match:
+    mov rcx, [rbp - CO_KWJ]
+    cmp qword [rbp - CO_SLOTS + rcx*8], 0
+    jne .bad_dup_arg
     mov rax, [rbp - CO_NPOS]
     add rax, [rbp - CO_KWI]
     mov rdx, [rbp - CO_ARGS]
     mov rax, [rdx + rax*8]
-    mov rcx, [rbp - CO_KWJ]
     mov [rbp - CO_SLOTS + rcx*8], rax
 .co_kw_next:
     inc qword [rbp - CO_KWI]
@@ -2981,6 +2983,9 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     jz .co_have_flags
     call obj_as_index
     ERR_M1 .propagate
+    mov rcx, ~0x1FE7610
+    test rax, rcx
+    jnz .bad_flags
     mov [rbp - CO_FLAGS], rax
 .co_have_flags:
     ; optimize (slot 5): default -1 (use interpreter's -O), or 0/1/2.
@@ -3243,6 +3248,10 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     FAIL exc_ValueError_type, "compile() mode must be 'exec', 'eval' or 'single'", .propagate
 .bad_optimize:
     FAIL exc_ValueError_type, "compile(): invalid optimize value", .propagate
+.bad_flags:
+    FAIL exc_ValueError_type, "compile(): unrecognised flags", .propagate
+.bad_dup_arg:
+    FAIL exc_TypeError_type, "argument for compile() given by name and position", .propagate
 END_FUNC builtin_compile_fn
 
 ;; ============================================================================

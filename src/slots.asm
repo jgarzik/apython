@@ -1132,6 +1132,7 @@ DEF_FUNC slot_length
     sub rsp, 8                  ; 16-align rsp
     mov rdi, rax
     call obj_as_index           ; err: tested below after releasing __len__ return
+    ERR_M1 .sl_check_neg_overflow
     push rax
     mov rdi, [rsp + 16]
     sub rsp, 8                  ; 16-align rsp for DECREF_V
@@ -1139,11 +1140,40 @@ DEF_FUNC slot_length
     add rsp, 8
     pop rax
     add rsp, 16
-    ERR_M1 .sl_raised
     test rax, rax
     js .negative
     leave
     ret
+.sl_check_neg_overflow:
+    ; If __len__ returned a huge negative integer (e.g. -(1 << 100)),
+    ; obj_as_index raised OverflowError, whereas CPython checks sign first and
+    ; raises ValueError("__len__() should return >= 0").
+    mov rdi, [rsp + 8]
+    extern int_is_integer
+    call int_is_integer
+    test eax, eax
+    jz .sl_drop_raised
+    mov rdi, [rsp + 8]
+    extern int_unwrap
+    call int_unwrap
+    cmp edx, INT_KIND_GMP
+    jne .sl_drop_raised
+    ; GMP mpz_t._mp_size is int32 at offset +4 inside PyIntObject.mpz; negative means < 0.
+    cmp dword [rdi + PyIntObject.mpz + 4], 0
+    jge .sl_drop_raised
+    mov rdi, [rsp + 8]
+    DECREF_V rdi, rcx
+    add rsp, 16
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    test rdi, rdi
+    jz .negative
+    call obj_decref
+    jmp .negative
+.sl_drop_raised:
+    mov rdi, [rsp + 8]
+    DECREF_V rdi, rcx
+    add rsp, 16
 .sl_raised:                     ; not an integer; `leave` drops the parked pair
     mov rax, -1
     leave

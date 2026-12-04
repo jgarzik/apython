@@ -1606,8 +1606,53 @@ DEF_FUNC dir_default, DD_FRAME
     jz .dd_have_type
     call .dd_add_keys
 .dd_have_type:
+    ; CPython's object.__dir__ walks getattr(obj, '__class__', None) rather
+    ; than obj->ob_type directly: if __class__ is an unset __slots__ attribute
+    ; (or non-type), only instance dict attributes are returned.
+    lea rdi, [rel dd_class_name]
+    call str_from_cstr
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - DD_OBJ]
+    mov rsi, rax
+    extern obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 on absent/error checked below
+    mov r13, rax
+    add rsp, 8
+    pop rdi
+    call obj_decref
+    test r13, r13
+    jz .dd_no_class_attr
+    V_TEST_PTR r13, rcx
+    ja .dd_finish               ; non-type __class__: skip MRO walk
+    mov rcx, [r13 + PyObject.ob_type]
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
+    jz .dd_drop_nontype_class
+    mov r12, r13
     mov [rbp - DD_ORIGIN], r12
-    jmp .dd_walk_chain
+    ; Walk r12's MRO, then release our owned ref on r13 (in DD_ORIGIN).
+.dd_inst_walk:
+    test r12, r12
+    jz .dd_inst_walk_done
+    mov rdi, [r12 + PyTypeObject.tp_dict]
+    test rdi, rdi
+    jz .dd_inst_next
+    call .dd_add_keys
+.dd_inst_next:
+    MRO_NEXT r12, [rbp - DD_ORIGIN]
+    jmp .dd_inst_walk
+.dd_inst_walk_done:
+    mov rdi, [rbp - DD_ORIGIN]
+    call obj_decref
+    jmp .dd_done
+.dd_drop_nontype_class:
+    mov rdi, r13
+    call obj_decref
+    jmp .dd_finish
+.dd_no_class_attr:
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .dd_fail
+    jmp .dd_finish
 
 .dd_int_type:
     extern int_type
@@ -1983,6 +2028,12 @@ DEF_FUNC builtin_input_fn, INP_FRAME
     cmp rax, rcx
     je .inp_lost_stdin
 
+    mov rax, [rbp - INP_STDOUT]
+    test rax, rax
+    jz .inp_lost_stdout
+    cmp rax, rcx
+    je .inp_lost_stdout
+
     ; Write str(prompt) to sys.stdout if provided.
     cmp qword [rbp - INP_NARGS], 0
     je .inp_flush
@@ -2160,6 +2211,9 @@ DEF_FUNC builtin_input_fn, INP_FRAME
     jmp .inp_fail
 .inp_lost_stdin:
     SET_EXC exc_RuntimeError_type, "input(): lost sys.stdin"
+    jmp .inp_fail
+.inp_lost_stdout:
+    SET_EXC exc_RuntimeError_type, "input(): lost sys.stdout"
     jmp .inp_fail
 .inp_error:
     mov rsi, [rbp - INP_NARGS]
@@ -3119,20 +3173,32 @@ DEF_FUNC builtin_import_fn, BIM_FRAME
     jg .imp_too_many
     test rsi, rsi
     jz .imp_check_name
+    cmp qword [rbp - BIM_NAME], 0
+    jne .imp_dup_kw
     mov rax, [rdi]
     mov [rbp - BIM_NAME], rax
     cmp rsi, 2
     jl .imp_check_name
+    cmp qword [rbp - BIM_GLOBALS], 0
+    jne .imp_dup_kw
     mov rax, [rdi + 8]
     mov [rbp - BIM_GLOBALS], rax
     cmp rsi, 4
     jl .imp_check_name
+    cmp qword [rbp - BIM_FROMLIST], 0
+    jne .imp_dup_kw
     mov rax, [rdi + 24]
     mov [rbp - BIM_FROMLIST], rax
     cmp rsi, 5
     jl .imp_check_name
+    cmp qword [rbp - BIM_LEVEL], 0
+    jne .imp_dup_kw
     mov rax, [rdi + 32]
     mov [rbp - BIM_LEVEL], rax
+    jmp .imp_check_name
+.imp_dup_kw:
+    SET_EXC exc_TypeError_type, "__import__() got multiple values for argument"
+    jmp .imp_fail
 
 .imp_check_name:
     mov rdi, [rbp - BIM_NAME]
