@@ -1046,9 +1046,7 @@ DEF_FUNC_LOCAL bc_resolve_bases, BRB_FRAME
     jge .brb_entry_done
     mov rax, [rdi + PyTupleObject.ob_item]
     mov rdi, [rax + rbx*8]
-    push rdi
-    call obj_incref
-    pop rdi
+    INCREF_V rdi, rcx
     mov rax, [rbp - BRB_OUT]
     mov rax, [rax + PyTupleObject.ob_item]
     mov rcx, [rsp]              ; the output index
@@ -1134,7 +1132,7 @@ DEF_FUNC_LOCAL bc_mro_entries, 40           ; + 1 push = 48, 16-aligned
     mov [rbp - BME_BASES], rsi
 
     V_TEST_PTR rbx, rax
-    ja .bme_no
+    ja .bme_keep                ; non-pointer immediate has no __mro_entries__: keep as-is
     test rbx, rbx
     jz .bme_no
 
@@ -1213,7 +1211,7 @@ DEF_FUNC_LOCAL bc_mro_entries, 40           ; + 1 push = 48, 16-aligned
     call tuple_new
     test rax, rax
     jz .bme_no
-    INCREF rbx
+    INCREF_V rbx, rcx
     mov rcx, [rax + PyTupleObject.ob_item]
     mov [rcx], rbx
     xor edx, edx                ; kept as written

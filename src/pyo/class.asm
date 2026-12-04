@@ -1541,7 +1541,37 @@ DEF_FUNC type_call
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel staticmethod_type]
     cmp rcx, rdx
+    je .tc_new_staticmethod
+    extern classmethod_type
+    lea rdx, [rel classmethod_type]
+    cmp rcx, rdx
     jne .tc_new_unwrapped
+    ; Bind classmethod to cls (rbx) so `@classmethod def __new__(*args)`
+    ; receives (cls, cls, *args).
+    mov rdi, [rax + PyClassMethodObject.cm_callable]
+    V_TEST_PTR rdi, r8
+    ja .tc_new_cm_imm
+    test rdi, rdi
+    jz .tc_new_cm_imm
+    push rax
+    sub rsp, 8
+    mov rsi, rbx
+    extern method_new
+    call method_new
+    mov rcx, rax
+    add rsp, 8
+    pop rdi
+    push rcx
+    sub rsp, 8
+    call obj_decref
+    add rsp, 8
+    pop rax
+    jmp .tc_new_unwrapped
+.tc_new_cm_imm:
+    mov rdi, rax
+    call obj_decref
+    jmp .tc_new_not_ptr
+.tc_new_staticmethod:
     mov rcx, [rax + PyStaticMethodObject.sm_callable]
     INCREF_V rcx, r8
     push rcx

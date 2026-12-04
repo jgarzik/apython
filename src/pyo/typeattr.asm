@@ -2197,6 +2197,23 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     call type_meta_data_descr   ; OWNED descriptor, or 0
     test rax, rax
     jz .tga_ladder
+    ; Only a data descriptor that also defines __get__ shadows the class's own
+    ; dict on read; a set-only / delete-only descriptor falls through to the
+    ; class MRO first (and is still found on the metatype if absent there).
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    extern attr_is_get_data_descr
+    call attr_is_get_data_descr
+    mov ecx, eax
+    add rsp, 8
+    pop rax
+    test ecx, ecx
+    jnz .tga_meta_data_wins
+    mov rdi, rax
+    call obj_decref
+    jmp .tga_ladder
+.tga_meta_data_wins:
     mov rcx, [rbp - TGA_FROMMETA]
     test rcx, rcx
     jz .tga_meta_data_found

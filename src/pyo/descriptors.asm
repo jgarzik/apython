@@ -79,11 +79,27 @@ DEF_FUNC staticmethod_construct, 8            ; 1 pushes, so rsp is 16-aligned
     INCREF_V rax, rcx
     mov rdi, [rsp]
     call gc_track
+    ; Copy wrapper metadata (__module__, __name__, __qualname__, __doc__,
+    ; __annotations__) into sm_dict on exact staticmethod() construction
+    ; (subclasses populate it via staticmethod.__init__).
+    mov rdi, [rsp]
+    lea rax, [rel staticmethod_type]
+    cmp [rdi + PyObject.ob_type], rax
+    jne .sm_ret_ok
+    mov rsi, rbx
+    extern descr_wraps_copy
+    call descr_wraps_copy
+    ERR_M1 .sm_wraps_fail
+.sm_ret_ok:
     pop rax
 
     pop rbx
     leave
     ret
+.sm_wraps_fail:
+    pop rdi
+    call obj_decref
+    jmp .sm_kw_fail
 
 .sm_error:
     mov rsi, rdx
@@ -208,11 +224,25 @@ DEF_FUNC classmethod_construct, 8            ; 1 pushes, so rsp is 16-aligned
     INCREF_V rax, rcx
     mov rdi, [rsp]
     call gc_track
+    ; Copy wrapper metadata on exact classmethod() construction
+    ; (subclasses populate it via classmethod.__init__).
+    mov rdi, [rsp]
+    lea rax, [rel classmethod_type]
+    cmp [rdi + PyObject.ob_type], rax
+    jne .cm_ret_ok
+    mov rsi, rbx
+    call descr_wraps_copy
+    ERR_M1 .cm_wraps_fail
+.cm_ret_ok:
     pop rax
 
     pop rbx
     leave
     ret
+.cm_wraps_fail:
+    pop rdi
+    call obj_decref
+    jmp .cm_kw_fail
 
 .cm_error:
     mov rsi, rdx

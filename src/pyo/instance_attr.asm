@@ -171,10 +171,11 @@ DEF_FUNC instance_getattr, IGA_FRAME
     leave
     ret
 .iga_raised:
-    ; Only an AttributeError (or subclass) means "absent" and sets
-    ; attr_error_pending for obj_getattr_opt / raise_no_attribute.  Any other
-    ; exception (RuntimeError, KeyError, TypeError, ...) is a real failure and
-    ; must propagate through obj_getattr_raw / obj_getattr_opt un-swallowed.
+    ; Only an AttributeError (or subclass) means "absent": first fall back to
+    ; __getattr__ if defined on self's type (live lookup so deleting __getattr__
+    ; inside __getattribute__ is respected), otherwise leave attr_error_pending
+    ; set for obj_getattr_opt / raise_no_attribute.  Any other exception
+    ; propagates un-swallowed.
     mov rax, [gs:ThreadState.current_exception]
     test rax, rax
     jz .iga_raised_bare
@@ -183,6 +184,40 @@ DEF_FUNC instance_getattr, IGA_FRAME
     call type_is_subtype
     test eax, eax
     jz .iga_raised_bare
+
+    mov rax, [rbp - IGA_SELF]
+    mov rdi, [rax + PyObject.ob_type]
+    lea rsi, [rel ig_getattr_name]
+    call dunder_exists
+    test eax, eax
+    jz .iga_raised_attr
+
+    ; Clear __getattribute__'s AttributeError and invoke __getattr__(self, name).
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    mov qword [gs:ThreadState.attr_error_pending], 0
+    test rdi, rdi
+    jz .iga_call_getattr
+    call obj_decref
+.iga_call_getattr:
+    mov rdi, [rbp - IGA_SELF]
+    mov rsi, [rbp - IGA_NAME]
+    lea rdx, [rel ig_getattr_name]
+    call dunder_call_2          ; err: 0, absent or raised, is tested below
+    test rax, rax
+    jz .iga_getattr_raised
+    leave
+    ret
+.iga_getattr_raised:
+    mov rax, [gs:ThreadState.current_exception]
+    test rax, rax
+    jz .iga_raised_bare
+    mov rdi, [rax + PyObject.ob_type]
+    lea rsi, [rel exc_AttributeError_type]
+    call type_is_subtype
+    test eax, eax
+    jz .iga_raised_bare
+.iga_raised_attr:
     mov qword [gs:ThreadState.attr_error_pending], 1
 .iga_raised_bare:
     xor eax, eax
@@ -259,6 +294,54 @@ DEF_FUNC attr_is_data_descr, 8   ; 1 push below, so rsp stays 16-aligned
     leave
     ret
 END_FUNC attr_is_data_descr
+
+;; ============================================================================
+;; attr_is_get_data_descr(rdi = a Value) -> eax = 1 if it is a data descriptor
+;; that ALSO defines __get__ (so it shadows instance/class dicts on READ).
+;; A set-only / delete-only data descriptor does NOT shadow the dict on read.
+;; ============================================================================
+global attr_is_get_data_descr
+DEF_FUNC attr_is_get_data_descr, 8      ; 1 push = 16, 16-aligned
+    push rbx
+    V_TEST_PTR rdi, rax
+    ja .aigdd_no
+    test rdi, rdi
+    jz .aigdd_no
+    mov rbx, [rdi + PyObject.ob_type]
+    test rbx, rbx
+    jz .aigdd_no
+
+    lea rax, [rel member_descr_type]
+    cmp rbx, rax
+    je .aigdd_yes
+    lea rax, [rel getset_descr_type]
+    cmp rbx, rax
+    je .aigdd_yes
+    lea rax, [rel property_type]
+    cmp rbx, rax
+    je .aigdd_yes
+
+    test qword [rbx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jz .aigdd_no
+    call attr_is_data_descr
+    test eax, eax
+    jz .aigdd_no
+    mov rdi, rbx
+    CSTRING rsi, "__get__"
+    call dunder_exists
+    test eax, eax
+    jnz .aigdd_yes
+.aigdd_no:
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+.aigdd_yes:
+    mov eax, 1
+    pop rbx
+    leave
+    ret
+END_FUNC attr_is_get_data_descr
 
 ;; ============================================================================
 ;; attr_may_be_data_descr(rdi = a Value) -> eax = 1 if it could EVER be one
@@ -822,12 +905,12 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     push rax
     sub rsp, 8
     mov rdi, rax
-    call attr_is_data_descr
+    call attr_is_get_data_descr
     add rsp, 8
     pop rdi
     test eax, eax
     mov rax, rdi
-    jnz .found_type_dispatch            ; data descriptor: it wins
+    jnz .found_type_dispatch            ; data descriptor with __get__: it wins
 .ft_beaten_by_inst:
     ; Not one.  If the instance has the name, that is the answer.
     ; IG_HELD already holds our owned ref across the instance dict lookup.
@@ -1765,9 +1848,43 @@ SA_ARG_SZ   equ 32
 .sa_no_dict_error:
 .sa_no_dict_slot:
     ; This type's instances have no dict slot -- a str subclass, or a class
-    ; with __slots__ -- so there is nowhere to put the attribute.  The message
-    ; names both the type and the attribute, as every other one here does; a
-    ; bare "object has no attribute" said neither.
+    ; with __slots__.  If the attribute exists on the type MRO (e.g. a class
+    ; attribute or method), CPython reports "'<cls>' object attribute '<name>'
+    ; is read-only"; otherwise "'<cls>' object has no attribute '<name>'".
+    mov rdi, [rbx + PyObject.ob_type]
+    mov rsi, r12
+    call type_lookup_cached
+    test rax, rax
+    jz .sa_no_dict_missing
+    DECREF_V rax, rcx
+    ; Compose "'<cls>' object attribute '<name>' is read-only" in a stack buffer.
+    sub rsp, 256
+    mov rdi, rsp
+    mov byte [rdi], "'"
+    inc rdi
+    mov rax, [rbx + PyObject.ob_type]
+    mov rsi, [rax + PyTypeObject.tp_name]
+    test rsi, rsi
+    jnz .sa_ro_have_cls
+    CSTRING rsi, "object"
+.sa_ro_have_cls:
+    extern rbt_append_cstr
+    call rbt_append_cstr
+    mov rdi, rax
+    CSTRING rsi, "' object attribute '"
+    call rbt_append_cstr
+    mov rdi, rax
+    lea rsi, [r12 + PyStrObject.data]
+    call rbt_append_cstr
+    mov rdi, rax
+    CSTRING rsi, "' is read-only"
+    call rbt_append_cstr
+    lea rdi, [rel exc_AttributeError_type]
+    mov rsi, rsp
+    call set_exception
+    add rsp, 256
+    jmp .sa_fail
+.sa_no_dict_missing:
     mov rdi, rbx
     mov rsi, r12
     call set_no_attribute_store ; only a store or a delete lands here
@@ -2026,6 +2143,204 @@ DEF_FUNC instance_set_class, ISC_FRAME
     leave
     ret
 END_FUNC instance_set_class
+
+;; ============================================================================
+;; object_collect_slotnames(rdi = instance) -> rax = dict / 0 / -1, edx = handled
+;;
+;; Checks cls->tp_dict["__slotnames__"] (matching CPython's _PyType_GetSlotNames
+;; fast path).  Returns:
+;;   edx = 0, rax = 0   -> no __slotnames__ on cls (caller should fall back)
+;;   edx = 1, rax = 0   -> __slotnames__ is None or yielded no attributes
+;;   edx = 1, rax = ptr -> owned dict of {name: getattr(self, name)}
+;;   rax = -1           -> error pending (TypeError, RuntimeError, or from getattr)
+;; Fails: -1
+;; ============================================================================
+OCSN_SELF  equ 8
+OCSN_LIST  equ 16
+OCSN_DICT  equ 24
+OCSN_SIZE  equ 32
+OCSN_IDX   equ 40
+OCSN_NAME  equ 48
+OCSN_FRAME equ 64               ; + 2 pushes = 80, 16-aligned
+global object_collect_slotnames
+DEF_FUNC object_collect_slotnames, OCSN_FRAME
+    push rbx
+    push r12
+    mov [rbp - OCSN_SELF], rdi
+    mov qword [rbp - OCSN_DICT], 0
+    mov rax, [rdi + PyObject.ob_type]
+    mov rdi, [rax + PyTypeObject.tp_dict]
+    test rdi, rdi
+    jz .ocsn_not_handled
+
+    CSTRING rdi, "__slotnames__"
+    extern str_intern_cstr
+    call str_intern_cstr
+    test rax, rax
+    jz .ocsn_err
+    mov rbx, rax
+    mov rax, [rbp - OCSN_SELF]
+    mov rax, [rax + PyObject.ob_type]
+    mov rdi, [rax + PyTypeObject.tp_dict]
+    mov rsi, rbx
+    call dict_get_mro           ; owned Value, or 0
+    push rax
+    sub rsp, 8
+    mov rdi, rbx
+    call obj_decref
+    add rsp, 8
+    pop rax
+    test rax, rax
+    jz .ocsn_not_handled
+
+    ; None -> explicitly no slots
+    extern none_singleton
+    lea rcx, [rel none_singleton]
+    cmp rax, rcx
+    je .ocsn_none
+
+    ; Must be a list (or list subclass)
+    mov [rbp - OCSN_LIST], rax
+    V_TEST_PTR rax, rcx
+    ja .ocsn_bad_type
+    mov rcx, [rax + PyObject.ob_type]
+    extern list_type
+    lea rdx, [rel list_type]
+    cmp rcx, rdx
+    je .ocsn_is_list
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_LIST_SUBCLASS
+    jz .ocsn_bad_type
+
+.ocsn_is_list:
+    mov rax, [rbp - OCSN_LIST]
+    mov rcx, [rax + PyListObject.ob_size]
+    mov [rbp - OCSN_SIZE], rcx
+    mov qword [rbp - OCSN_IDX], 0
+    test rcx, rcx
+    jz .ocsn_done
+
+.ocsn_loop:
+    mov rcx, [rbp - OCSN_IDX]
+    cmp rcx, [rbp - OCSN_SIZE]
+    jge .ocsn_done
+    inc qword [rbp - OCSN_IDX]
+
+    ; Pin item before getattr (getattr may mutate __slotnames__[:]).
+    mov rax, [rbp - OCSN_LIST]
+    mov rdx, [rax + PyListObject.ob_item]
+    mov r12, [rdx + rcx*8]
+    INCREF_V r12, r8
+    mov [rbp - OCSN_NAME], r12
+
+    mov rdi, [rbp - OCSN_SELF]
+    mov rsi, r12
+    extern obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below; attr_error_pending swallowed
+    test rax, rax
+    jz .ocsn_attr_miss
+
+    mov rbx, rax                ; owned value
+    mov rdi, [rbp - OCSN_DICT]
+    test rdi, rdi
+    jnz .ocsn_have_dict
+    call dict_new
+    test rax, rax
+    jz .ocsn_err_val
+    mov [rbp - OCSN_DICT], rax
+    mov rdi, rax
+.ocsn_have_dict:
+    mov rsi, [rbp - OCSN_NAME]
+    mov rdx, rbx
+    call dict_set               ; err: -1 checked after releasing val
+    push rax
+    sub rsp, 8
+    mov rdi, rbx
+    DECREF_V rdi, rcx
+    add rsp, 8
+    pop rax
+    test rax, rax
+    js .ocsn_err_name
+    jmp .ocsn_next
+
+.ocsn_attr_miss:
+    mov rax, [gs:ThreadState.current_exception]
+    test rax, rax
+    jz .ocsn_next
+    mov rdi, [rax + PyObject.ob_type]
+    lea rsi, [rel exc_AttributeError_type]
+    call type_is_subtype
+    test eax, eax
+    jz .ocsn_err_name
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    mov qword [gs:ThreadState.attr_error_pending], 0
+    call obj_decref
+
+.ocsn_next:
+    mov rdi, [rbp - OCSN_NAME]
+    DECREF_V rdi, rcx
+    mov rax, [rbp - OCSN_LIST]
+    mov rcx, [rax + PyListObject.ob_size]
+    cmp rcx, [rbp - OCSN_SIZE]
+    jne .ocsn_changed
+    jmp .ocsn_loop
+
+.ocsn_done:
+    mov rdi, [rbp - OCSN_LIST]
+    call obj_decref
+    mov rax, [rbp - OCSN_DICT]
+    mov edx, 1
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.ocsn_none:
+    mov rdi, rax
+    call obj_decref
+    xor eax, eax
+    mov edx, 1
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.ocsn_not_handled:
+    xor eax, eax
+    xor edx, edx
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.ocsn_changed:
+    extern exc_RuntimeError_type
+    SET_EXC exc_RuntimeError_type, "__slotnames__ changed size during iteration"
+    jmp .ocsn_err_list
+.ocsn_bad_type:
+    SET_EXC exc_TypeError_type, "__slotnames__ should be a list or None"
+    jmp .ocsn_err_list
+.ocsn_err_val:
+    mov rdi, rbx
+    DECREF_V rdi, rcx
+.ocsn_err_name:
+    mov rdi, [rbp - OCSN_NAME]
+    DECREF_V rdi, rcx
+.ocsn_err_list:
+    mov rdi, [rbp - OCSN_LIST]
+    DECREF_V rdi, rcx
+    mov rdi, [rbp - OCSN_DICT]
+    test rdi, rdi
+    jz .ocsn_err
+    call obj_decref
+.ocsn_err:
+    mov rax, -1
+    xor edx, edx
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC object_collect_slotnames
 
 section .rodata
 ig_getattr_name: db "__getattr__", 0

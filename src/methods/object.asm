@@ -363,13 +363,10 @@ END_FUNC object_method_reduce
 ;; Fails: 0
 ;; ============================================================================
 DEF_FUNC object_method_reduce_ex, ORX_FRAME
-    test rsi, rsi
-    jz .orx_nargs
+    cmp rsi, 2
+    jne .orx_nargs
     mov rax, [rdi]
     mov [rbp - ORX_ARGS], rax   ; args[0] = self
-    xor eax, eax
-    cmp rsi, 2
-    jb .orx_have_proto
     push rdi
     sub rsp, 8
     mov rdi, [rdi + 8]
@@ -410,7 +407,7 @@ DEF_FUNC object_method_reduce_ex, ORX_FRAME
     SET_EXC exc_TypeError_type, "cannot pickle this object: _reduce is not available"
     jmp .orx_fail
 .orx_nargs:
-    SET_EXC exc_TypeError_type, "__reduce_ex__() missing self"
+    SET_EXC exc_TypeError_type, "object.__reduce_ex__() takes exactly one argument"
 .orx_fail:
     xor eax, eax
     leave
@@ -1897,9 +1894,16 @@ DEF_FUNC object_method_getstate, OGS_FRAME
     mov [rbp - OGS_DICT], rax
 .ogs_no_dict:
 
-    ; The slots, if this class has any set.
+    ; The slots: honor cls.__slotnames__ if present, else walk MRO slots.
+    mov rdi, [rbp - OGS_SELF]
+    extern object_collect_slotnames
+    call object_collect_slotnames
+    ERR_M1 .ogs_err
+    test edx, edx
+    jnz .ogs_have_slots
     mov rdi, [rbp - OGS_SELF]
     call object_collect_slots   ; -> rax = a dict, or 0 when there are none
+.ogs_have_slots:
     mov [rbp - OGS_SLOTS], rax
     test rax, rax
     jnz .ogs_pair
@@ -1939,6 +1943,7 @@ DEF_FUNC object_method_getstate, OGS_FRAME
     ret
 .ogs_bad:
     SET_EXC exc_TypeError_type, "__getstate__() takes no arguments"
+.ogs_err:
     xor eax, eax
     leave
     ret
