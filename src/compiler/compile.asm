@@ -2606,6 +2606,22 @@ DEF_FUNC builtin_eval_fn, EV_FRAME
     jmp .run
 
 .have_code:
+    ; eval() refuses code objects that expect free variables (there is no
+    ; closure= parameter on eval()).
+    mov rax, [rbx + PyCodeObject.co_localspluskinds]
+    test rax, rax
+    jz .ev_code_ok
+    mov rcx, [rax + PyBytesObject.ob_size]
+    lea rdx, [rax + PyBytesObject.data]
+    xor r8d, r8d
+.ev_free_scan:
+    cmp r8, rcx
+    jae .ev_code_ok
+    test byte [rdx + r8], CO_FAST_FREE
+    jnz .ev_has_freevars
+    inc r8
+    jmp .ev_free_scan
+.ev_code_ok:
     INCREF rbx
     mov [rbp - EV_CODE], rbx
 
@@ -2654,6 +2670,8 @@ DEF_FUNC builtin_eval_fn, EV_FRAME
     FAIL exc_TypeError_type, "eval() takes 1 to 3 arguments", .ev_own_prop_0
 .bad_source:
     FAIL exc_TypeError_type, "eval() arg 1 must be a string, bytes or code object", .propagate
+.ev_has_freevars:
+    FAIL exc_TypeError_type, "code object passed to eval() may not contain free variables", .propagate
 END_FUNC builtin_eval_fn
 
 ;; ============================================================================

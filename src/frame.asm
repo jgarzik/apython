@@ -8,6 +8,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "opcodes.inc"
 
 extern dict_set
 extern ap_malloc
@@ -561,11 +562,32 @@ DEF_FUNC_BARE frame_has_bound_fast
     mov ecx, [rdi + PyFrame.nlocalsplus]
     test ecx, ecx
     jz .fhbf_no
+    ; When PyFrame.locals is present (module/class frames), only CO_FAST_LOCAL
+    ; slots (PEP 709 inlined comprehensions) belong in locals(); class freevars
+    ; and __class__ cells must not cause locals() to merge localsplus.
+    xor r10d, r10d
+    xor r11d, r11d
+    mov rax, [rdi + PyFrame.code]
+    test rax, rax
+    jz .fhbf_scan
+    mov rax, [rax + PyCodeObject.co_localspluskinds]
+    test rax, rax
+    jz .fhbf_scan
+    mov r11, [rax + PyBytesObject.ob_size]
+    lea r10, [rax + PyBytesObject.data]
+.fhbf_scan:
     xor eax, eax
     lea r8, [rel cell_type]
 .fhbf_loop:
     cmp eax, ecx
     jae .fhbf_no
+    test r10, r10
+    jz .fhbf_check_slot
+    cmp rax, r11
+    jae .fhbf_check_slot
+    test byte [r10 + rax], CO_FAST_LOCAL
+    jz .fhbf_next
+.fhbf_check_slot:
     mov rdx, [rdi + PyFrame.localsplus + rax*8]
     test rdx, rdx
     jz .fhbf_next
@@ -654,6 +676,20 @@ DEF_FUNC frame_fast_to_locals, FTL_FRAME
     cmp rax, [rbp - FTL_N]
     jae .ftl_done
 
+    ; When overlaying onto a module/class PyFrame.locals mapping, only
+    ; CO_FAST_LOCAL slots belong in locals() -- never class freevars/cells.
+    cmp qword [rbx + PyFrame.locals], 0
+    je .ftl_read_slot
+    mov rcx, [rbx + PyFrame.code]
+    mov rcx, [rcx + PyCodeObject.co_localspluskinds]
+    test rcx, rcx
+    jz .ftl_read_slot
+    cmp rax, [rcx + PyBytesObject.ob_size]
+    jae .ftl_read_slot
+    test byte [rcx + PyBytesObject.data + rax], CO_FAST_LOCAL
+    jz .ftl_next
+
+.ftl_read_slot:
     lea rdx, [rbx + PyFrame.localsplus]     ; an inline array, not a pointer
     mov rdx, [rdx + rax*8]
     test rdx, rdx
