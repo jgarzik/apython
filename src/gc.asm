@@ -602,6 +602,99 @@ DEF_FUNC_BARE gc_untrack
 END_FUNC gc_untrack
 
 ;; ============================================================================
+;; gc_mark_finalized(rdi = obj) -> eax (0 = newly marked, 1 = already finalized)
+;;
+;; Test and set GC_PREV_MASK_FINALIZED in PyGC_Head.gc_prev.  When threaded and
+;; the object is currently linked into a GC shard (gc_next != 0), acquires that
+;; shard's GCS_LOCK (re-verifying the shard tag against concurrent STW moves)
+;; so the read-modify-write on gc_prev cannot race with a peer thread unlinking
+;; our predecessor in gc_list_remove.
+;; ============================================================================
+global gc_mark_finalized
+DEF_FUNC_BARE gc_mark_finalized
+    lea rdi, [rdi - GC_HEAD_SIZE]
+    cmp byte [rel rt_threaded], 0
+    jne .gmf_threaded
+
+    test qword [rdi + PyGC_Head.gc_prev], GC_PREV_MASK_FINALIZED
+    jnz .gmf_fast_already
+    or qword [rdi + PyGC_Head.gc_prev], GC_PREV_MASK_FINALIZED
+    xor eax, eax
+    ret
+.gmf_fast_already:
+    mov eax, 1
+    ret
+
+.gmf_threaded:
+    push rbp
+    mov rbp, rsp
+    sub rsp, 8                          ; + 3 pushes = 32, 16-aligned
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+
+.gmf_retry:
+    mov rax, [rbx + PyGC_Head.gc_next]
+    test rax, rax
+    jz .gmf_untracked
+
+    mov r13d, eax
+    and r13d, GC_SHARD_MASK
+    mov eax, r13d
+    shl eax, 6
+    lea r12, [rel gc_shards]
+    add r12, rax
+
+    lea rdi, [r12 + GCS_LOCK]
+    call rt_mutex_lock
+
+    ; Re-verify node is still tracked in this same shard
+    mov rax, [rbx + PyGC_Head.gc_next]
+    test rax, rax
+    jz .gmf_unlock_untracked
+    mov ecx, eax
+    and ecx, GC_SHARD_MASK
+    cmp ecx, r13d
+    jne .gmf_unlock_retry
+
+    mov r13d, 1
+    test qword [rbx + PyGC_Head.gc_prev], GC_PREV_MASK_FINALIZED
+    jnz .gmf_unlock_done
+    or qword [rbx + PyGC_Head.gc_prev], GC_PREV_MASK_FINALIZED
+    xor r13d, r13d
+
+.gmf_unlock_done:
+    lea rdi, [r12 + GCS_LOCK]
+    call rt_mutex_unlock
+    mov eax, r13d
+    jmp .gmf_done
+
+.gmf_unlock_retry:
+    lea rdi, [r12 + GCS_LOCK]
+    call rt_mutex_unlock
+    jmp .gmf_retry
+
+.gmf_unlock_untracked:
+    lea rdi, [r12 + GCS_LOCK]
+    call rt_mutex_unlock
+
+.gmf_untracked:
+    mov eax, 1
+    test qword [rbx + PyGC_Head.gc_prev], GC_PREV_MASK_FINALIZED
+    jnz .gmf_done
+    or qword [rbx + PyGC_Head.gc_prev], GC_PREV_MASK_FINALIZED
+    xor eax, eax
+
+.gmf_done:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC gc_mark_finalized
+
+;; ============================================================================
 ;; gc_dealloc(rdi=obj) -> nothing
 ;; Untrack and free a potentially GC-tracked object.
 ;; ============================================================================
@@ -1451,7 +1544,10 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     je .fin_loop
 
 .fin_call:
-    or qword [rbx - GC_HEAD_SIZE + PyGC_Head.gc_prev], GC_PREV_MASK_FINALIZED
+    mov rdi, rbx
+    call gc_mark_finalized
+    test eax, eax
+    jnz .fin_loop
     mov qword [rbp - GCG_RANFIN], 1
     mov rdi, rbx
     call obj_call_finalizer
@@ -1493,7 +1589,10 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     cmp qword [rdx + PyFrame.instr_ptr], 0
     je .fin_gen_loop
 .fin_call_gen:
-    or qword [rbx - GC_HEAD_SIZE + PyGC_Head.gc_prev], GC_PREV_MASK_FINALIZED
+    mov rdi, rbx
+    call gc_mark_finalized
+    test eax, eax
+    jnz .fin_gen_loop
     mov qword [rbp - GCG_RANFIN], 1
     mov rdi, rbx
     call gen_gc_finalize

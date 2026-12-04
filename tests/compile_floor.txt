@@ -418,6 +418,7 @@ test_gc_api_and_callbacks
 test_gc_dealloc_untrack
 test_gc_del_raises
 test_gc_finalizer_order
+test_gc_finalizer_shard_race
 test_gc_generations
 test_gc_instance_type
 test_gc_module

@@ -167,13 +167,17 @@ DEF_FUNC_BARE obj_dealloc
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HAS_DEL
     jz .no_finalizer
 
-    ; Run each finalizer at most once: GC Phase 4.5 sets GC_PREV_MASK_FINALIZED
-    ; in PyGC_Head.gc_prev and preserves it even when gc_next == 0.
+    ; Run each finalizer at most once: GC Phase 4.5 and obj_dealloc share
+    ; GC_PREV_MASK_FINALIZED in PyGC_Head.gc_prev.  Acquire the owning GC
+    ; shard's GCS_LOCK via gc_mark_finalized so the RMW on gc_prev cannot race
+    ; with a peer thread unlinking our predecessor in gc_list_remove.
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_HAVE_GC
     jz .td_do_finalize
-    test qword [rbx - GC_HEAD_SIZE + PyGC_Head.gc_prev], GC_PREV_MASK_FINALIZED
+    extern gc_mark_finalized
+    mov rdi, rbx
+    call gc_mark_finalized
+    test eax, eax
     jnz .no_finalizer
-    or qword [rbx - GC_HEAD_SIZE + PyGC_Head.gc_prev], GC_PREV_MASK_FINALIZED
 
 .td_do_finalize:
     extern obj_call_finalizer
