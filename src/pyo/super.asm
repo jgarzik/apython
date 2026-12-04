@@ -694,6 +694,7 @@ DEF_FUNC super_construct, SN_FRAME
 .sn_none_obj:
     ; CPython treats super(B, None) as the unbound form.
     mov qword [rbp - SN_OBJ], 0
+    jmp .sn_alloc
 
 .sn_alloc_sub:
     mov rdi, [rbp - SN_CLS]

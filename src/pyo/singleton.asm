@@ -751,7 +751,7 @@ ellipsis_type:
     dq 0                    ; tp_iternext
     dq 0                    ; tp_init
     dq singleton_type_call                     ; tp_new
-    dq notimpl_number_methods                  ; tp_as_number
+    dq 0                    ; tp_as_number
     dq 0                    ; tp_as_sequence
     dq 0                    ; tp_as_mapping
     dq 0                    ; tp_base

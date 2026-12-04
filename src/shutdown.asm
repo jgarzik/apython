@@ -244,11 +244,13 @@ IFM_GLOB  equ 8
 IFM_LIST  equ 16
 IFM_I     equ 24
 IFM_N     equ 32
-IFM_FRAME equ 40            ; + 1 push = 48, 16-aligned
+IFM_WR    equ 40            ; weakref to __main__ module (for Stage 3 if stashed)
+IFM_FRAME equ 56            ; + 1 push = 64, 16-aligned
 global interp_finalize_modules
 DEF_FUNC interp_finalize_modules, IFM_FRAME
     push rbx
     mov [rbp - IFM_GLOB], rdi
+    mov qword [rbp - IFM_WR], 0
 
     ; Pre-teardown GC while __main__ and sys.meta_path are still intact.
     mov edi, 2
@@ -287,8 +289,9 @@ DEF_FUNC interp_finalize_modules, IFM_FRAME
     call sd_clear_sys_attr
 
 .ifm_stage1:
-    ; Stage 1: remove "__main__" from sys.modules, drop main's globals dict,
-    ; and collect so __main__ finalizers still see every imported module.
+    ; Stage 1: take a weakref to __main__ (so Stage 3 can detect if user code
+    ; stashed __main__ on builtins/sys), remove "__main__" from sys.modules,
+    ; drop main's globals dict, and collect while imported modules are intact.
     mov rbx, [rel sys_modules_dict]
     test rbx, rbx
     jz .ifm_drop_glob
@@ -298,17 +301,42 @@ DEF_FUNC interp_finalize_modules, IFM_FRAME
     jz .ifm_drop_glob
     push rax
     sub rsp, 8
+    ; Grab weakref to __main__ module before removing it from sys.modules.
     mov rdi, rbx
     mov rsi, rax
+    call dict_get               ; err: cleared/ignored on shutdown
+    test rax, rax
+    jz .ifm_no_main_wr
+    V_TEST_PTR rax, rcx
+    ja .ifm_no_main_wr
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    extern module_type
+    mov rcx, [rdi + PyObject.ob_type]
+    lea rdx, [rel module_type]
+    cmp rcx, rdx
+    jne .ifm_drop_main_mod
+    extern weakref_make_shared
+    call weakref_make_shared
+    mov [rbp - IFM_WR], rax
+.ifm_drop_main_mod:
+    mov rdi, [rsp + 8]
+    call obj_decref
+    add rsp, 16
+.ifm_no_main_wr:
+    mov rdi, rbx
+    mov rsi, [rsp + 8]
     call dict_del_opt           ; err: absent key returns -1 quietly
     add rsp, 8
     pop rdi
     call obj_decref
 .ifm_drop_glob:
-    ; Keep a reference to __main__'s globals dict across Stage 1/2 so if user
-    ; code stashed __main__ on sys or builtins (e.g. builtins.here = __main__),
-    ; Stage 3 can clear its non-dunder entries while builtins and sys.stdout
-    ; are still intact (matching CPython's finalize_modules_clear_weaklist).
+    mov rdi, [rbp - IFM_GLOB]
+    test rdi, rdi
+    jz .ifm_gc1
+    mov qword [rbp - IFM_GLOB], 0
+    call obj_decref
 .ifm_gc1:
     mov edi, 2
     call gc_collect_gen
@@ -381,13 +409,23 @@ DEF_FUNC interp_finalize_modules, IFM_FRAME
     mov edi, 2
     call gc_collect_gen
 
-    ; Stage 3: clear non-dunder entries from __main__'s globals dict (setting
-    ; them to None while leaving __builtins__ intact) so objects kept alive
-    ; through builtins/sys references run __del__ while builtins/stdout work,
-    ; then drop our reference to __main__'s globals dict and collect once more.
-    mov rbx, [rbp - IFM_GLOB]
-    test rbx, rbx
+    ; Stage 3: if __main__ survived Stage 1 & Stage 2 (e.g. stashed on
+    ; builtins/sys as in ShutdownTest.test_cleanup), clear its non-dunder
+    ; entries to None and collect while builtins and sys.stdout are still live.
+    mov rdi, [rbp - IFM_WR]
+    test rdi, rdi
     jz .ifm_done
+    extern ref_deref
+    call ref_deref
+    lea rcx, [rel none_singleton]
+    cmp rax, rcx
+    je .ifm_drop_wr
+    V_TEST_PTR rax, rcx
+    ja .ifm_drop_wr
+    mov [rbp - IFM_GLOB], rax   ; owned ref to surviving __main__ module
+    mov rbx, [rax + PyModuleObject.mod_dict]
+    test rbx, rbx
+    jz .ifm_wipe_done
     mov rax, [rbx + PyDictObject.dk_nentries]
     mov [rbp - IFM_N], rax
     mov qword [rbp - IFM_I], 0
@@ -430,6 +468,10 @@ DEF_FUNC interp_finalize_modules, IFM_FRAME
     call obj_decref
     mov edi, 2
     call gc_collect_gen
+.ifm_drop_wr:
+    mov rdi, [rbp - IFM_WR]
+    mov qword [rbp - IFM_WR], 0
+    call obj_decref
 .ifm_done:
     pop rbx
     leave
