@@ -164,6 +164,7 @@ test_compare_reflected_op
 test_comparisons
 test_compile_annotation_scan
 test_compile_annotations
+test_compile_api_edges
 test_compile_ast_input
 test_compile_async
 test_compile_async_scope
@@ -208,6 +209,7 @@ test_compile_operators
 test_compile_pep695
 test_compile_precedence
 test_compile_qualname
+test_compile_scope_rules
 test_compile_scope_unbound
 test_compile_single_mode
 test_compile_subscript_except
@@ -343,6 +345,7 @@ test_exception_metatype
 test_exception_mixin_dict
 test_exception_new
 test_exception_notes
+test_exception_runtime_edges
 test_exceptions
 test_exception_str_repr
 test_exception_subclass_init
@@ -401,6 +404,7 @@ test_frozenset_descriptors
 test_frozenset_hash
 test_frozenset
 test_fstring_build
+test_fstring_eof_tokenize
 test_fstring_parity
 test_fstring_pep701
 test_fstrings
@@ -413,6 +417,7 @@ test_function_constructor
 test_function_module_assign
 test_functions
 test_future_annotations
+test_future_annotations_rules
 test_future_import
 test_gc_api_and_callbacks
 test_gc_dealloc_untrack
@@ -456,6 +461,7 @@ test_getattr_raises
 test_getset_descriptors
 test_getset_receiver
 test_global_cache_guard
+test_grammar_syntax_warnings
 test_hashlib_digests
 test_hashlib_openssl
 test_hashlib_sha3_blake2
@@ -541,6 +547,7 @@ test_join_iterable_raises
 test_kwargs
 test_layout_conflict
 test_lazy_instance_dict
+test_lexer_literals_utf8_offsets
 test_list_bulk
 test_list_error_exits
 test_list_extend_iterable
@@ -623,6 +630,7 @@ test_monitoring
 test_mro_entries
 test_multiple_inheritance
 test_multiprocessing
+test_named_expr_rules
 test_namespace_packages
 test_nanbox_float
 test_nanbox_int
@@ -768,6 +776,7 @@ test_richcompare_byname
 test_richcompare_int
 test_round
 test_rsplit_boundaries
+test_scope_class_eval
 test_select_epoll
 test_select
 test_seq_repeat_errors
@@ -927,6 +936,7 @@ test_super_proxy
 test_syntax_error_args
 test_syntax_error_location
 test_syntax_error_offset
+test_syntax_taberror_offsets
 test_sys_argv
 test_sys_attrs
 test_sys_call_tracing
