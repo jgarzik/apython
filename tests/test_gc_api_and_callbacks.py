@@ -77,10 +77,60 @@ def test_get_referents_immediates():
     print("ref_list", sorted(gc.get_referents([1, 3, 5])))
     print("ref_tuple", sorted(gc.get_referents((1, 3, 5))))
     print("ref_dict", sorted(gc.get_referents({1: 3, 5: 7})))
+    print("ref_str_dict", sorted(gc.get_referents({"a": 1, "b": 2})))
+    print("ref_mixed_dict", sorted(gc.get_referents({"a": 1, 2: 3}), key=repr))
     print("ref_set", sorted(gc.get_referents({2, 4, 6})))
     print("ref_frozenset", sorted(gc.get_referents(frozenset({8, 9}))))
     print("ref_multi", sorted(gc.get_referents([1, 2], {3: 4}, (0, 0, 0))))
     print("ref_atomic", gc.get_referents(1, "a", 4j))
+
+
+def test_concurrent_walks():
+    import threading
+
+    lst = [1, 2, 3]
+    dct = {1: 2}
+    st = {1, 2}
+    stop = threading.Event()
+    errors = []
+
+    def noop(phase, info):
+        pass
+
+    def mutator():
+        try:
+            i = 0
+            while not stop.is_set():
+                lst.append(i)
+                if len(lst) > 32:
+                    lst.clear()
+                dct[i & 31] = i
+                if len(dct) > 16:
+                    dct.clear()
+                st.add(i & 31)
+                if len(st) > 16:
+                    st.clear()
+                gc.callbacks.append(noop)
+                try:
+                    gc.callbacks.remove(noop)
+                except ValueError:
+                    pass
+                i += 1
+        except BaseException as exc:
+            errors.append(exc)
+
+    t = threading.Thread(target=mutator)
+    t.start()
+    try:
+        for _ in range(150):
+            gc.get_referents(lst, dct, st)
+            gc.collect(0)
+    finally:
+        stop.set()
+        t.join()
+        while noop in gc.callbacks:
+            gc.callbacks.remove(noop)
+    print("concurrent_walks", not errors)
 
 
 def test_is_tracked_object():
@@ -101,4 +151,5 @@ test_is_finalized()
 test_get_objects_bounds()
 test_callbacks()
 test_get_referents_immediates()
+test_concurrent_walks()
 test_is_tracked_object()

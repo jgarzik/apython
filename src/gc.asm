@@ -1963,6 +1963,8 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     lea rdi, [rel gc_cb_stop]
     mov esi, [rbp - GCG_GEN]
     mov rdx, [rbp - GCG_FOUND]
+    ; PEP 442 has no legacy tp_del uncollectables (matching gc_stat_counters
+    ; and CPython 3.12, which also reports uncollectable=0 under DEBUG_SAVEALL).
     xor ecx, ecx
     call gc_invoke_callbacks
 .no_cb_stop:
@@ -2155,13 +2157,17 @@ DEF_FUNC_LOCAL gc_invoke_callbacks, GIC_FRAME
     mov rbx, [rel gc_callbacks_list]
     test rbx, rbx
     jz .gic_drop_info
+    OBJ_LOCK rbx
     mov rax, [rbp - GIC_I]
     cmp rax, [rbx + PyListObject.ob_size]
-    jge .gic_drop_info
+    jge .gic_unlock_drop
     mov rcx, [rbx + PyListObject.ob_item]
+    test rcx, rcx
+    jz .gic_unlock_drop
     mov rdi, [rcx + rax * 8]
     mov [rbp - GIC_CB], rdi
     INCREF_V rdi, rdx
+    OBJ_UNLOCK rbx
     lea rsi, [rbp - GIC_ARGS]
     mov edx, 2
     call obj_call_n             ; err: 0 reported via traceback_print_unraisable
@@ -2169,6 +2175,9 @@ DEF_FUNC_LOCAL gc_invoke_callbacks, GIC_FRAME
     jz .gic_cb_err
     DECREF_V rax, rcx
     jmp .gic_cb_next
+.gic_unlock_drop:
+    OBJ_UNLOCK rbx
+    jmp .gic_drop_info
 .gic_cb_err:
     mov rdi, [gs:ThreadState.current_exception]
     test rdi, rdi

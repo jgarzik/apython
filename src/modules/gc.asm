@@ -755,7 +755,9 @@ GGR_LIST  equ 8
 GGR_ARGS  equ 16
 GGR_NARGS equ 24
 GGR_SAVED equ 32
-GGR_FRAME equ 40            ; + 3 pushes = 64
+GGR_TMP1  equ 40
+GGR_TMP2  equ 48
+GGR_FRAME equ 56            ; + 3 pushes = 80, 16-aligned
 
 DEF_FUNC gc_mod_get_referents, GGR_FRAME
     push rbx
@@ -823,10 +825,10 @@ DEF_FUNC gc_mod_get_referents, GGR_FRAME
     ; directly so gc.get_referents([1, 3, 5]) reports all elements like CPython.
     lea rcx, [rel list_type]
     cmp rax, rcx
-    je .ggr_seq
+    je .ggr_list
     lea rcx, [rel tuple_type]
     cmp rax, rcx
-    je .ggr_seq
+    je .ggr_tuple
     lea rcx, [rel dict_type]
     cmp rax, rcx
     je .ggr_dict
@@ -835,7 +837,7 @@ DEF_FUNC gc_mod_get_referents, GGR_FRAME
     je .ggr_set
     lea rcx, [rel frozenset_type]
     cmp rax, rcx
-    je .ggr_set
+    je .ggr_frozenset
     mov rax, [rax + PyTypeObject.tp_traverse]
     test rax, rax
     jz .ggr_next
@@ -844,43 +846,127 @@ DEF_FUNC gc_mod_get_referents, GGR_FRAME
     call rax
     jmp .ggr_next
 
-.ggr_seq:
-    ; PyListObject and PyTupleObject share ob_size (+24) and ob_item (+32).
+.ggr_list:
+    ; Mutable list: hold OBJ_LOCK across ob_size/ob_item read + INCREF_V so
+    ; concurrent realloc in another thread cannot free ob_item mid-walk.
     xor r14d, r14d
-.ggr_seq_loop:
+.ggr_list_loop:
+    OBJ_LOCK r12
     cmp r14, [r12 + PyListObject.ob_size]
-    jge .ggr_next
+    jge .ggr_list_unlock_next
     mov rax, [r12 + PyListObject.ob_item]
+    test rax, rax
+    jz .ggr_list_unlock_next
+    mov rsi, [rax + r14 * 8]
+    mov [rbp - GGR_TMP1], rsi
+    INCREF_V rsi, rcx
+    OBJ_UNLOCK r12
+    mov rdi, [rbp - GGR_LIST]
+    mov rsi, [rbp - GGR_TMP1]
+    call list_append            ; err: caller-owned result list
+    mov rax, [rbp - GGR_TMP1]
+    DECREF_V rax, rcx
+    inc r14
+    jmp .ggr_list_loop
+.ggr_list_unlock_next:
+    OBJ_UNLOCK r12
+    jmp .ggr_next
+
+.ggr_tuple:
+    ; Immutable tuple: ob_size (+24) and ob_item (+40) cannot change.
+    xor r14d, r14d
+.ggr_tuple_loop:
+    cmp r14, [r12 + PyTupleObject.ob_size]
+    jge .ggr_next
+    mov rax, [r12 + PyTupleObject.ob_item]
     mov rsi, [rax + r14 * 8]
     mov rdi, [rbp - GGR_LIST]
     call list_append            ; err: caller-owned result list
     inc r14
-    jmp .ggr_seq_loop
+    jmp .ggr_tuple_loop
 
 .ggr_dict:
+    ; Mutable dict: lock across entry load + INCREF_V.  Match CPython's
+    ; dict_traverse (DK_IS_UNICODE): skip keys when dk_kind != 0 (all exact str).
     xor r14d, r14d
 .ggr_dict_loop:
+    OBJ_LOCK r12
     cmp r14, [r12 + PyDictObject.dk_nentries]
-    jge .ggr_next
+    jge .ggr_dict_unlock_next
     imul rax, r14, DICT_ENTRY_SIZE
     add rax, [r12 + PyDictObject.entries]
-    mov rsi, [rax + DictEntry.key]
+    mov rcx, [rax + DictEntry.key]
+    test rcx, rcx
+    jz .ggr_dict_unlock_skip
+    mov rdx, [rax + DictEntry.value]
+    cmp dword [r12 + PyDictObject.dk_kind], 0
+    jne .ggr_dict_skip_key
+    mov [rbp - GGR_TMP1], rcx
+    INCREF_V rcx, r8
+    jmp .ggr_dict_have_key
+.ggr_dict_skip_key:
+    mov qword [rbp - GGR_TMP1], 0
+.ggr_dict_have_key:
+    mov [rbp - GGR_TMP2], rdx
+    INCREF_V rdx, r8
+    OBJ_UNLOCK r12
+    mov rsi, [rbp - GGR_TMP1]
     test rsi, rsi
-    jz .ggr_dict_next
+    jz .ggr_dict_append_val
     mov rdi, [rbp - GGR_LIST]
     call list_append            ; err: caller-owned result list
-    imul rax, r14, DICT_ENTRY_SIZE
-    add rax, [r12 + PyDictObject.entries]
-    mov rsi, [rax + DictEntry.value]
+    mov rax, [rbp - GGR_TMP1]
+    DECREF_V rax, rcx
+.ggr_dict_append_val:
     mov rdi, [rbp - GGR_LIST]
+    mov rsi, [rbp - GGR_TMP2]
     call list_append            ; err: caller-owned result list
-.ggr_dict_next:
+    mov rax, [rbp - GGR_TMP2]
+    DECREF_V rax, rcx
     inc r14
     jmp .ggr_dict_loop
+.ggr_dict_unlock_skip:
+    OBJ_UNLOCK r12
+    inc r14
+    jmp .ggr_dict_loop
+.ggr_dict_unlock_next:
+    OBJ_UNLOCK r12
+    jmp .ggr_next
 
 .ggr_set:
+    ; Mutable set: lock across capacity/entries/key read + INCREF_V.
     xor r14d, r14d
 .ggr_set_loop:
+    OBJ_LOCK r12
+    cmp r14, [r12 + PyDictObject.capacity]
+    jge .ggr_set_unlock_next
+    mov rax, r14
+    shl rax, 4                  ; SET_ENTRY_SIZE == 16
+    add rax, [r12 + PyDictObject.entries]
+    mov rsi, [rax + 8]          ; SET_ENTRY_KEY == 8
+    test rsi, rsi
+    jz .ggr_set_unlock_skip
+    mov [rbp - GGR_TMP1], rsi
+    INCREF_V rsi, rcx
+    OBJ_UNLOCK r12
+    mov rdi, [rbp - GGR_LIST]
+    mov rsi, [rbp - GGR_TMP1]
+    call list_append            ; err: caller-owned result list
+    mov rax, [rbp - GGR_TMP1]
+    DECREF_V rax, rcx
+    inc r14
+    jmp .ggr_set_loop
+.ggr_set_unlock_skip:
+    OBJ_UNLOCK r12
+    inc r14
+    jmp .ggr_set_loop
+.ggr_set_unlock_next:
+    OBJ_UNLOCK r12
+    jmp .ggr_next
+
+.ggr_frozenset:
+    xor r14d, r14d
+.ggr_fset_loop:
     cmp r14, [r12 + PyDictObject.capacity]
     jge .ggr_next
     mov rax, r14
@@ -888,12 +974,12 @@ DEF_FUNC gc_mod_get_referents, GGR_FRAME
     add rax, [r12 + PyDictObject.entries]
     mov rsi, [rax + 8]          ; SET_ENTRY_KEY == 8
     test rsi, rsi
-    jz .ggr_set_next
+    jz .ggr_fset_next
     mov rdi, [rbp - GGR_LIST]
     call list_append            ; err: caller-owned result list
-.ggr_set_next:
+.ggr_fset_next:
     inc r14
-    jmp .ggr_set_loop
+    jmp .ggr_fset_loop
 
 .ggr_next:
     inc rbx
