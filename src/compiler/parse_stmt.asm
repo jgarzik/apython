@@ -2007,6 +2007,7 @@ DEF_FUNC psu_no_block, PNB_FRAME
     mov [rbp - PNB_COMP], rdi
     call comp_msg_start
     push rax
+    sub rsp, 8
     mov rdi, rax
     CSTRING rsi, "expected an indented block"
     call comp_msg_cstr
@@ -2025,11 +2026,14 @@ DEF_FUNC psu_no_block, PNB_FRAME
     mov esi, [gs:ThreadState.ts_psu_line]
     call comp_msg_i64
 .pnb_done:
+    add rsp, 8
     pop rdx                     ; the message
 
     mov rdi, [rbp - PNB_COMP]
     push rdx
+    sub rsp, 8
     call par_peek
+    add rsp, 8
     pop rdx
     ; At EOF right after the header's newline (`class C(): \n`), CPython
     ; blames the end of the header line with end_offset = -1.

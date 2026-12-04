@@ -935,6 +935,7 @@ DEF_FUNC ps_async, PAS_FRAME
     test rax, rax
     jz .done
     push rax
+    sub rsp, 8
     mov rdi, rbx
     mov rsi, rax
     call ast_at
@@ -945,6 +946,7 @@ DEF_FUNC ps_async, PAS_FRAME
     mov [rax + AstNode.lineno], ecx
     shr rcx, 32
     mov [rax + AstNode.col], ecx
+    add rsp, 8
     pop rax
 .done:
     pop rbx
