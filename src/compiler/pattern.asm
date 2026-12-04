@@ -36,7 +36,7 @@ extern ast_obj_at
 extern ap_memcmp
 extern par_name_obj
 extern par_label_obj
-extern par_exprlist_stmt
+extern par_exprlist_named
 
 global ps_match
 global par_looks_like_match
@@ -173,9 +173,10 @@ DEF_FUNC ps_match, PM_FRAME
     mov rdi, rbx
     call par_advance                    ; the soft keyword `match`
 
-    ; The subject is an expression list: `match a, b:` matches the tuple.
+    ; The subject is an expression list: `match a, b:` matches the tuple, and
+    ; `match x := 1:` allows a top-level named expression.
     mov rdi, rbx
-    call par_exprlist_stmt
+    call par_exprlist_named
     test rax, rax
     jz .fail
     mov [rbp - PM_SUBJ], rax
@@ -912,6 +913,14 @@ DEF_FUNC_LOCAL par_mapping_pattern, MP_FRAME
     test rax, rax
     jz .fail
     mov [rbp - MP_REST], rax
+    ; `**rest` must be the last item in a mapping pattern (only optional `,` + `}`).
+    mov rdi, rbx
+    call par_kind
+    cmp eax, TOK_COMMA
+    jne .close
+    mov rdi, rbx
+    call par_advance
+    jmp .close
 
 .comma:
     mov rdi, rbx
@@ -1340,6 +1349,13 @@ DEF_FUNC_LOCAL par_class_pattern, KP_FRAME
     jmp .loop
 
 .pos_after_kw:
+    cmp dword [rbx + Comp.lex + Lexer.paren_depth], 0
+    je .pos_after_kw_err
+    mov rdi, rbx
+    extern par_unclosed
+    call par_unclosed
+    jmp .fail
+.pos_after_kw_err:
     mov rdi, rbx
     CSTRING rsi, "positional patterns follow keyword patterns"
     call par_syntax_error

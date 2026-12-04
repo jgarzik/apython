@@ -580,6 +580,7 @@ struc Lexer
     .open_line:    resd LEX_MAX_BRACKET
     .open_col:     resd LEX_MAX_BRACKET
     .indents:      resd LEX_MAX_INDENT  ; column stack, .indents[0] == 0
+    .alt_indents:  resd LEX_MAX_INDENT  ; alt column stack (tab=1), for TabError
 endstruc
 
 ;; ===========================================================================
@@ -669,7 +670,7 @@ struc Comp
     ; Four of these and a pad, so the fields below keep their alignment: the
     ; struct is a run of resd and an odd count shifts everything after it.
     .future_barry: resd 1          ; CO_FUTURE_BARRY_AS_BDFL or zero
-    .future_pad4: resd 1
+    .str_warned: resd 1             ; 1 after emitting first escape warning per literal
     ; A decorated def or class starts at its first decorator's line
     ; (compiler_function, compiler_class): cg_s_decorated names the node and
     ; the line, and the unit built for THAT node takes the line as its own.
@@ -831,6 +832,9 @@ DEF_ANNOT      equ 0x200
 ; Free variable required by a non-inlined nested block (def/lambda/genexp),
 ; so an enclosing function must box it in a cell rather than keeping it fast.
 DEF_NONINLINE_FREE equ 0x400
+; Target of an assignment expression (`:=`) inside a comprehension, tracked in
+; every enclosing comprehension scope so a later `for` clause cannot rebind it.
+DEF_COMP_WALRUS    equ 0x800
 
 ; The resolved answer, stored in bits 12..14.
 SCOPE_SHIFT      equ 12
@@ -912,6 +916,11 @@ FSE_UNTERM        equ 1   ; a literal ran off the end
 FSE_EXPECT_RBRACE equ 2   ; a replacement field ran off the end
 FSE_UNMATCHED     equ 3   ; a closing bracket with nothing open
 FSE_TOO_NESTED    equ 4   ; more than FS_MAXFSTRING f-strings deep
+FSE_UNCLOSED_BRACE equ 5  ; '#' comment inside a field swallowed the closing '}'
+FSE_BAD_CONT      equ 6   ; '\' not followed by newline inside a field expression
+FSE_MISMATCH      equ 7   ; mismatched closer (bits 8..15 = open, 16..23 = close)
+FSE_NESTED_UNTERM equ 8   ; unterminated nested string literal inside a field
+FSE_EMPTY_COLON   equ 9   ; ':' in a field with no preceding expression
 
 ;; What fs_skip_literal needs to know about the literal it is starting on.
 ;; They are the TF_STR_* bits under another name, so a caller that already has

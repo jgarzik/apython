@@ -852,6 +852,312 @@ DEF_FUNC exc_method_setstate, ESS_FRAME
     ret
 END_FUNC exc_method_setstate
 
+;; ============================================================================
+;; exc_validate_ctor_args(rdi = PyTypeObject*, rsi = args, rdx = nargs)
+;;   -> rax = 0 (ok), -1 (TypeError pending), or owned PyBytesObject* to replace
+;;      args[1] for UnicodeDecodeError(encoding, bytearray, ...)
+;; Fails: -1
+;; ============================================================================
+EVCA_TYPE  equ 8
+EVCA_ARGS  equ 16
+EVCA_NARGS equ 24
+EVCA_FRAME equ 40           ; + 1 push = 48, 16-aligned
+global exc_validate_ctor_args
+DEF_FUNC exc_validate_ctor_args, EVCA_FRAME
+    push rbx
+    mov [rbp - EVCA_TYPE], rdi
+    mov [rbp - EVCA_ARGS], rsi
+    mov [rbp - EVCA_NARGS], rdx
+
+    cmp rdx, 2
+    jne .evca_chk_ude
+    lea rsi, [rel exc_SyntaxError_type]
+    extern type_is_subtype
+    call type_is_subtype
+    test eax, eax
+    jz .evca_ok
+    mov rax, [rbp - EVCA_ARGS]
+    mov rbx, [rax + 8]                  ; args[1] = info sequence
+    V_TEST_PTR rbx, rcx
+    ja .evca_ok
+    mov rax, [rbx + PyObject.ob_type]
+    lea rcx, [rel tuple_type]
+    cmp rax, rcx
+    je .evca_chk_len
+    extern list_type
+    lea rcx, [rel list_type]
+    cmp rax, rcx
+    je .evca_chk_len
+    lea rcx, [rel str_type]
+    cmp rax, rcx
+    jne .evca_ok
+.evca_chk_len:
+    ; PyTupleObject, PyListObject, PyStrObject all have ob_size at +24.
+    mov rcx, [rbx + PyTupleObject.ob_size]
+    cmp rcx, 4
+    je .evca_ok
+    cmp rcx, 6
+    je .evca_ok
+    cmp rcx, 5
+    je .evca_need_end_off
+    cmp rcx, 4
+    jl .evca_too_few
+    SET_EXC exc_TypeError_type, "function takes at most 6 arguments"
+    jmp .evca_err
+.evca_too_few:
+    SET_EXC exc_TypeError_type, "function takes at least 4 arguments"
+    jmp .evca_err
+.evca_need_end_off:
+    SET_EXC exc_TypeError_type, "end_offset must be provided when end_lineno is provided"
+.evca_err:
+    mov rax, -1
+    pop rbx
+    leave
+    ret
+
+.evca_chk_ude:
+    cmp rdx, 5
+    jne .evca_ok
+    lea rsi, [rel exc_UnicodeDecodeError_type]
+    call type_is_subtype
+    test eax, eax
+    jz .evca_ok
+    mov rax, [rbp - EVCA_ARGS]
+    mov rbx, [rax + 8]                  ; args[1] = object
+    V_TEST_PTR rbx, rcx
+    ja .evca_ude_bad
+    mov rax, [rbx + PyObject.ob_type]
+    extern bytes_type, bytes_like_ptr_len, bytes_from_data
+    lea rcx, [rel bytes_type]
+    cmp rax, rcx
+    je .evca_ok
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
+    jnz .evca_ok
+    mov rdi, rbx
+    call bytes_like_ptr_len
+    test ecx, ecx
+    jz .evca_ude_bad
+    mov rdi, rax
+    test rdi, rdi
+    jnz .evca_ude_copy
+    CSTRING rdi, ""
+.evca_ude_copy:
+    mov rsi, r10
+    call bytes_from_data
+    pop rbx
+    leave
+    ret
+.evca_ude_bad:
+    SET_EXC exc_TypeError_type, "a bytes-like object is required"
+    jmp .evca_err
+
+.evca_ok:
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+END_FUNC exc_validate_ctor_args
+
+;; ============================================================================
+;; exc_kw_method_init(rdi = args, rsi = nargs) -> None or 0
+;; __init__ for ImportError, AttributeError, and NameError: parses family
+;; keyword arguments (name/path/name_from, name/obj, name), replaces exc_args
+;; with positional arguments after self, and updates/resets named attributes.
+;; Fails: 0
+;; ============================================================================
+EKI_SELF  equ 8
+EKI_ARGS  equ 16
+EKI_NPOS  equ 24
+EKI_FAM   equ 32
+EKI_KW1   equ 40
+EKI_KW2   equ 48
+EKI_KW3   equ 56
+EKI_FRAME equ 64            ; + 2 pushes = 80, 16-aligned
+global exc_kw_method_init
+DEF_FUNC exc_kw_method_init, EKI_FRAME
+    push rbx
+    push r12
+    test rsi, rsi
+    jz .eki_none
+    mov rbx, [rdi]
+    mov [rbp - EKI_SELF], rbx
+    lea rax, [rdi + 8]
+    mov [rbp - EKI_ARGS], rax
+    dec rsi
+    mov [rbp - EKI_NPOS], rsi
+    mov qword [rbp - EKI_KW1], 0
+    mov qword [rbp - EKI_KW2], 0
+    mov qword [rbp - EKI_KW3], 0
+
+    mov rdi, [rbx + PyObject.ob_type]
+    extern exc_kw_family
+    call exc_kw_family
+    mov [rbp - EKI_FAM], rax
+
+    mov r12, [gs:ThreadState.kw_names_pending]
+    test r12, r12
+    jz .eki_kw_done
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    mov rcx, [r12 + PyTupleObject.ob_size]
+    sub [rbp - EKI_NPOS], rcx
+    cmp qword [rbp - EKI_FAM], 0
+    je .eki_no_kw
+    cmp qword [rbp - EKI_FAM], 2
+    jne .eki_kw_start
+    cmp rcx, 3
+    jle .eki_kw_start
+    mov rsi, rcx
+    CSTRING rdi, "ImportError() takes at most 3 keyword arguments ("
+    CSTRING rdx, " given)"
+    extern set_type_error_counted
+    call set_type_error_counted
+    jmp .eki_fail
+
+.eki_kw_start:
+    xor edx, edx
+.eki_kw_loop:
+    cmp rdx, [r12 + PyTupleObject.ob_size]
+    jge .eki_kw_done
+    mov rax, [r12 + PyTupleObject.ob_item]
+    mov r8, [rax + rdx*8]
+    mov rax, [rbp - EKI_NPOS]
+    add rax, rdx
+    mov rcx, [rbp - EKI_ARGS]
+    mov r9, [rcx + rax*8]
+
+    push rdx
+    push r8
+    push r9
+    sub rsp, 8
+    cmp qword [r8 + PyStrObject.ob_size], 4
+    jne .eki_chk_2
+    lea rdi, [r8 + PyStrObject.data]
+    CSTRING rsi, "name"
+    extern ap_strcmp
+    call ap_strcmp
+    test eax, eax
+    jz .eki_kw_name
+.eki_chk_2:
+    mov r8, [rsp + 16]
+    cmp qword [rbp - EKI_FAM], 3
+    je .eki_kw_bad
+    cmp qword [rbp - EKI_FAM], 1
+    je .eki_chk_obj
+    cmp qword [r8 + PyStrObject.ob_size], 4
+    jne .eki_chk_nf
+    lea rdi, [r8 + PyStrObject.data]
+    CSTRING rsi, "path"
+    call ap_strcmp
+    test eax, eax
+    jz .eki_kw_second
+.eki_chk_nf:
+    mov r8, [rsp + 16]
+    cmp qword [r8 + PyStrObject.ob_size], 9
+    jne .eki_kw_bad
+    lea rdi, [r8 + PyStrObject.data]
+    CSTRING rsi, "name_from"
+    call ap_strcmp
+    test eax, eax
+    jz .eki_kw_third
+    jmp .eki_kw_bad
+.eki_chk_obj:
+    cmp qword [r8 + PyStrObject.ob_size], 3
+    jne .eki_kw_bad
+    lea rdi, [r8 + PyStrObject.data]
+    CSTRING rsi, "obj"
+    call ap_strcmp
+    test eax, eax
+    jz .eki_kw_second
+.eki_kw_bad:
+    add rsp, 8
+    pop r9
+    pop r8
+    pop rdx
+    lea rdi, [r8 + PyStrObject.data]
+    mov rax, [rbx + PyObject.ob_type]
+    mov rsi, [rax + PyTypeObject.tp_name]
+    extern exc_set_bad_keyword
+    call exc_set_bad_keyword
+    jmp .eki_fail
+.eki_kw_name:
+    add rsp, 8
+    pop r9
+    pop r8
+    pop rdx
+    mov [rbp - EKI_KW1], r9
+    jmp .eki_kw_next
+.eki_kw_second:
+    add rsp, 8
+    pop r9
+    pop r8
+    pop rdx
+    mov [rbp - EKI_KW2], r9
+    jmp .eki_kw_next
+.eki_kw_third:
+    add rsp, 8
+    pop r9
+    pop r8
+    pop rdx
+    mov [rbp - EKI_KW3], r9
+.eki_kw_next:
+    inc rdx
+    jmp .eki_kw_loop
+
+.eki_no_kw:
+    xor edi, edi
+    mov rax, [rbx + PyObject.ob_type]
+    mov rsi, [rax + PyTypeObject.tp_name]
+    call exc_set_bad_keyword
+.eki_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.eki_kw_done:
+    mov rdi, [rbp - EKI_NPOS]
+    extern tuple_new
+    call tuple_new
+    test rax, rax
+    jz .eki_fail
+    mov r12, rax
+    mov r8, [rax + PyTupleObject.ob_item]
+    mov rcx, [rbp - EKI_ARGS]
+    xor edx, edx
+.eki_copy:
+    cmp rdx, [rbp - EKI_NPOS]
+    jge .eki_copied
+    mov r9, [rcx + rdx*8]
+    INCREF_V r9, r10
+    mov [r8 + rdx*8], r9
+    inc rdx
+    jmp .eki_copy
+.eki_copied:
+    mov rsi, [rbx + PyExceptionObject.exc_args]
+    mov [rbx + PyExceptionObject.exc_args], r12
+    test rsi, rsi
+    jz .eki_store
+    mov rdi, rsi
+    call obj_decref
+.eki_store:
+    mov rsi, [rbp - EKI_FAM]
+    test rsi, rsi
+    jz .eki_none
+    mov rdi, rbx
+    mov rdx, [rbp - EKI_KW1]
+    mov rcx, [rbp - EKI_KW2]
+    mov r8, [rbp - EKI_KW3]
+    extern exc_store_named
+    call exc_store_named
+.eki_none:
+    LOAD_NONE rax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC exc_kw_method_init
+
 
 
 section .rodata

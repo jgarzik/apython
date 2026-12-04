@@ -362,8 +362,10 @@ END_FUNC fs_skip_literal
 ;; ============================================================================
 FSF_SP     equ 8
 FSF_SPEC   equ 16           ; 1 once a `:` has been seen at bracket depth 0
-FSF_BSTACK equ 216          ; 200 bytes of open brackets, at [rbp-216, rbp-16)
-FSF_FRAME  equ 216          ; + 5 pushes = 256, 16-aligned
+FSF_START  equ 24           ; first byte after the field's '{'
+FSF_QUOTE  equ 32           ; opening quote of a nested literal being skipped
+FSF_BSTACK equ 232          ; 200 bytes of open brackets, at [rbp-232, rbp-32)
+FSF_FRAME  equ 232          ; + 5 pushes = 272, 16-aligned
 FS_MAXBRACKET equ 200
 DEF_FUNC fs_scan_field, FSF_FRAME
     push rbx
@@ -378,6 +380,7 @@ DEF_FUNC fs_scan_field, FSF_FRAME
     mov r15d, r8d               ; and its run length - 1
     mov qword [rbp - FSF_SP], 0
     mov qword [rbp - FSF_SPEC], 0
+    mov [rbp - FSF_START], rdi
 
     ; PEP 701 removed the expression-nesting limit but kept this one.
     inc qword [r13 + FsSkip.level]
@@ -400,6 +403,8 @@ DEF_FUNC fs_scan_field, FSF_FRAME
     ; --- the expression ---
     cmp al, '#'
     je .fsf_comment
+    cmp al, 92
+    je .fsf_backslash
     cmp al, 34
     je .fsf_literal
     cmp al, 39
@@ -438,13 +443,38 @@ DEF_FUNC fs_scan_field, FSF_FRAME
 
 .fsf_comment:
     ; A comment runs to the end of the line.  The newline itself is left for
-    ; the handler above, so the line counter moves exactly once.
+    ; the handler above, so the line counter moves exactly once.  Running off
+    ; EOF inside a comment means the comment swallowed the closing '}'.
     inc rbx
     cmp rbx, r12
-    jae .fsf_ran_out
+    jae .fsf_unclosed_brace
     cmp byte [rbx], 10
     jne .fsf_comment
     jmp .fsf_loop
+
+.fsf_backslash:
+    ; Inside a field expression, '\' is only valid as a line continuation
+    ; immediately followed by '\n' (CR/CRLF already normalized to LF).
+    inc rbx
+    cmp rbx, r12
+    jae .fsf_bad_cont
+    cmp byte [rbx], 10
+    je .fsf_loop
+.fsf_bad_cont:
+    cmp qword [r13 + FsSkip.err], FSE_OK
+    jne .fsf_failed
+    mov qword [r13 + FsSkip.err], FSE_BAD_CONT
+    mov [r13 + FsSkip.badp], rbx
+    jmp .fsf_failed
+
+.fsf_unclosed_brace:
+    cmp qword [r13 + FsSkip.err], FSE_OK
+    jne .fsf_failed
+    mov qword [r13 + FsSkip.err], FSE_UNCLOSED_BRACE
+    mov rax, [rbp - FSF_START]
+    dec rax
+    mov [r13 + FsSkip.badp], rax
+    jmp .fsf_failed
 
 .fsf_newline:
     ; Allowed inside a field whatever quoted the f-string.  Before PEP 701 a
@@ -457,14 +487,27 @@ DEF_FUNC fs_scan_field, FSF_FRAME
 .fsf_literal:
     xor ecx, ecx
 .fsf_literal_here:
+    movzx eax, byte [rbx]
+    mov [rbp - FSF_QUOTE], rax
     mov rdi, rbx
     mov rsi, r12
     mov rdx, r13
     call fs_skip_literal
     test rax, rax
-    jz .fsf_failed
+    jz .fsf_lit_failed
     mov rbx, rax
     jmp .fsf_loop
+.fsf_lit_failed:
+    ; A nested literal opened with a different quote than the enclosing
+    ; f-string that ran off EOF/EOL is an unterminated inner string literal
+    ; (e.g. f'{"x' or f'{"x}').  Same-quote failure (e.g. f'{"x"') may be the
+    ; outer f-string closing without '}' and stays FSE_UNTERM.
+    cmp qword [r13 + FsSkip.err], FSE_UNTERM
+    jne .fsf_failed
+    cmp [rbp - FSF_QUOTE], r14
+    je .fsf_failed
+    mov qword [r13 + FsSkip.err], FSE_NESTED_UNTERM
+    jmp .fsf_failed
 
 .fsf_push:
     mov rcx, [rbp - FSF_SP]
@@ -476,27 +519,88 @@ DEF_FUNC fs_scan_field, FSF_FRAME
     jmp .fsf_advance
 
 .fsf_pop:
-    ; A closer with nothing open belongs to whatever encloses the f-string,
-    ; and the field cannot end on it; a mismatched one is an error either way.
-    ; Both are reported by the parser, from the tokens; this only has to stop.
-    cmp qword [rbp - FSF_SP], 0
-    je .fsf_unmatched
-    dec qword [rbp - FSF_SP]
+    ; A closer with nothing open belongs to whatever encloses the f-string.
+    ; A closer that mismatches the top of the bracket stack is reported here.
+    mov rcx, [rbp - FSF_SP]
+    test rcx, rcx
+    jz .fsf_unmatched
+    dec rcx
+    lea rdx, [rbp - FSF_BSTACK]
+    movzx edx, byte [rdx + rcx]
+    cmp al, ')'
+    jne .fsf_chk_rbrack
+    cmp dl, '('
+    jne .fsf_mismatch
+    mov [rbp - FSF_SP], rcx
+    jmp .fsf_advance
+.fsf_chk_rbrack:
+    cmp dl, '['
+    jne .fsf_mismatch
+    mov [rbp - FSF_SP], rcx
     jmp .fsf_advance
 
 .fsf_close_or_pop:
-    cmp qword [rbp - FSF_SP], 0
-    jne .fsf_pop_brace
+    mov rcx, [rbp - FSF_SP]
+    test rcx, rcx
+    jnz .fsf_pop_brace
     inc rbx                     ; the field ends here
     mov rax, rbx
     jmp .fsf_out
 .fsf_pop_brace:
-    dec qword [rbp - FSF_SP]
+    dec rcx
+    lea rdx, [rbp - FSF_BSTACK]
+    movzx edx, byte [rdx + rcx]
+    cmp dl, '{'
+    jne .fsf_mismatch
+    mov [rbp - FSF_SP], rcx
     jmp .fsf_advance
 
+.fsf_mismatch:
+    ; Pack FSE_MISMATCH | (open << 8) | (close << 16) into FsSkip.err.
+    cmp qword [r13 + FsSkip.err], FSE_OK
+    jne .fsf_failed
+    shl eax, 16
+    shl edx, 8
+    or eax, edx
+    or eax, FSE_MISMATCH
+    mov [r13 + FsSkip.err], rax
+    mov [r13 + FsSkip.badp], rbx
+    jmp .fsf_failed
+
 .fsf_spec_start:
+    ; Reject empty expression before ':' (e.g. f'{:}' or nested F'{[F'{:'}...]).
+    mov rcx, [rbp - FSF_START]
+.fsf_emp_loop:
+    cmp rcx, rbx
+    jae .fsf_empty_colon
+    movzx eax, byte [rcx]
+    cmp al, ' '
+    je .fsf_emp_next
+    cmp al, 9
+    je .fsf_emp_next
+    cmp al, 10
+    je .fsf_emp_next
+    cmp al, 13
+    je .fsf_emp_next
+    cmp al, '#'
+    je .fsf_emp_cmt
     mov qword [rbp - FSF_SPEC], 1
     jmp .fsf_advance
+.fsf_emp_cmt:
+    inc rcx
+    cmp rcx, rbx
+    jae .fsf_empty_colon
+    cmp byte [rcx], 10
+    jne .fsf_emp_cmt
+.fsf_emp_next:
+    inc rcx
+    jmp .fsf_emp_loop
+.fsf_empty_colon:
+    cmp qword [r13 + FsSkip.err], FSE_OK
+    jne .fsf_failed
+    mov qword [r13 + FsSkip.err], FSE_EMPTY_COLON
+    mov [r13 + FsSkip.badp], rbx
+    jmp .fsf_failed
 
     ; --- the format spec ---
     ; Its own language: no comments, no string literals, no {{ }} escape, and

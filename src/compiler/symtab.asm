@@ -16,6 +16,7 @@ extern dict_set_str
 extern ast_at
 extern ast_child
 extern ast_obj_at
+extern ast_rawname_at
 extern buf_free
 extern buf_init
 extern buf_push_ptr
@@ -33,6 +34,14 @@ extern obj_decref
 extern obj_dealloc
 
 extern exc_SyntaxError_type
+
+extern sym_is_function_like
+extern sym_analyze
+extern sym_build
+extern sym_finalize
+extern sym_scope_of
+extern sym_flags_of
+extern sym_lp_index
 
 ; --- Named frame-layout constants ---
 SN_PARENT equ 16
@@ -336,6 +345,7 @@ SV_KIND  equ 56
 SV_NAME  equ 64          ; the walrus target, across the scope walk
 SV_TASCOPE equ 72        ; a `type` statement's own block, before PEP 695's
                          ; type-parameter wrapper displaces it
+SV_J     equ 80          ; inner loop index (e.g. duplicate kwarg check)
 SV_TARGET equ 88         ; a walrus's target NAME node, which PEP 572's two
 SV_MSG    equ 96         ; refusals blame, and the message one of them builds
 SV_FRAME equ 104         ; + 3 pushes = 128
@@ -358,6 +368,8 @@ DEF_FUNC sym_visit, SV_FRAME
 
     cmp eax, AST_NAME
     je .name
+    cmp eax, AST_ATTRIBUTE
+    je .attribute
     cmp eax, AST_GLOBAL
     je .global_decl
     cmp eax, AST_NONLOCAL
@@ -410,6 +422,8 @@ DEF_FUNC sym_visit, SV_FRAME
     je .maybe_async
     cmp eax, AST_WITH
     je .maybe_async
+    cmp eax, AST_CALL
+    je .call_node
     jmp .children
 
 ;; A bare name: a use, or a binding, depending on the context the parser set.
@@ -430,6 +444,22 @@ DEF_FUNC sym_visit, SV_FRAME
     jne .name_flags
     or r8d, DEF_UNBOUND
 .name_flags:
+    ; Assigning to or deleting __debug__ is always a SyntaxError.
+    test r8d, DEF_LOCAL
+    jz .name_store_done
+    push rdx
+    push r8
+    mov rdi, rbx
+    mov rsi, rdx
+    mov edx, r13d
+    xor ecx, ecx
+    test r8d, DEF_UNBOUND
+    setnz cl
+    call sym_check_debug
+    pop r8
+    pop rdx
+    test eax, eax
+    jz .fail
     ; A store reached while visiting a comprehension clause's TARGET is an
     ; iteration variable, and PEP 572 forbids a walrus from rebinding one.
     test r8d, DEF_LOCAL
@@ -437,12 +467,142 @@ DEF_FUNC sym_visit, SV_FRAME
     cmp dword [rbx + Comp.in_comp_iter], 0
     je .name_store_done
     or r8d, DEF_COMP_ITER
+    ; PEP 572: a later `for` clause inside a comprehension cannot rebind a name
+    ; already targeted by a walrus expression in an earlier clause/filter.
+    push rdx
+    push r8
+    mov rdi, rbx
+    mov rsi, r12
+    call sym_get
+    pop r8
+    pop rdx
+    test eax, DEF_COMP_WALRUS
+    jnz .comp_inner_rebind
 .name_store_done:
     mov rdi, rbx
     mov rsi, r12
     mov rcx, r8
     call sym_add
     jmp .ok
+.comp_inner_rebind:
+    ; Use the unmangled name if private-name mangling rewrote it.
+    mov rax, [rbp - SV_NPTR]
+    mov esi, [rax + AstNode.a]
+    mov rdi, rbx
+    push rdx
+    push rdx                            ; 16-byte aligned
+    call ast_rawname_at
+    pop rdx
+    pop rdx
+    test eax, eax
+    jz .cir_have_name
+    mov esi, eax
+    mov rdi, rbx
+    call ast_obj_at
+    mov rdx, rax
+.cir_have_name:
+    CSTRING rax, "comprehension inner loop cannot rebind assignment expression target '"
+    CSTRING rcx, "'"
+    jmp .decl_fmt_err
+
+.attribute:
+    ; Assigning to an attribute named __debug__ (`obj.__debug__ = 1` or
+    ; `obj.__debug__: int`) is a SyntaxError; deleting it is allowed.
+    mov rax, [rbp - SV_NPTR]
+    cmp byte [rax + AstNode.subkind], CTX_STORE
+    jne .children
+    mov esi, [rax + AstNode.b]
+    mov rdi, rbx
+    call ast_obj_at
+    mov rdi, rbx
+    mov rsi, rax
+    mov edx, r13d
+    xor ecx, ecx
+    call sym_check_debug
+    test eax, eax
+    jz .fail
+    jmp .children
+
+.call_node:
+    ; Reject duplicate keyword arguments (`f(x=1, x=2)` and
+    ; `class C(metaclass=M, metaclass=N):`) at compile time rather than parse
+    ; time so `ast.parse()` still returns the AST while `compile()` rejects it.
+    mov rax, [rbp - SV_NPTR]
+    mov ecx, [rax + AstNode.nchild]
+    cmp ecx, 2
+    jb .children
+    mov [rbp - SV_N], rcx
+    mov qword [rbp - SV_I], 0
+.call_kw_i:
+    mov rax, [rbp - SV_I]
+    cmp rax, [rbp - SV_N]
+    jae .children
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_at
+    mov rsi, rax
+    mov rdx, [rbp - SV_I]
+    mov rdi, rbx
+    call ast_child
+    mov [rbp - SV_TARGET], rax
+    mov rdi, rbx
+    mov rsi, rax
+    call ast_at
+    cmp byte [rax + AstNode.kind], AST_KEYWORD
+    jne .call_kw_next_i
+    mov esi, [rax + AstNode.a]
+    mov rdi, rbx
+    call ast_obj_at
+    mov [rbp - SV_NAME], rax
+    mov qword [rbp - SV_J], 0
+.call_kw_j:
+    mov rax, [rbp - SV_J]
+    cmp rax, [rbp - SV_I]
+    jae .call_kw_next_i
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_at
+    mov rsi, rax
+    mov rdx, [rbp - SV_J]
+    mov rdi, rbx
+    call ast_child
+    mov rdi, rbx
+    mov rsi, rax
+    call ast_at
+    cmp byte [rax + AstNode.kind], AST_KEYWORD
+    jne .call_kw_next_j
+    mov esi, [rax + AstNode.a]
+    mov rdi, rbx
+    call ast_obj_at
+    mov rdi, rax
+    mov rsi, [rbp - SV_NAME]
+    extern sym_str_eq
+    call sym_str_eq
+    test eax, eax
+    jnz .call_kw_dup
+.call_kw_next_j:
+    inc qword [rbp - SV_J]
+    jmp .call_kw_j
+.call_kw_next_i:
+    inc qword [rbp - SV_I]
+    jmp .call_kw_i
+.call_kw_dup:
+    call comp_msg_start
+    push rax
+    push rax                            ; 16-byte aligned
+    mov rdi, rax
+    CSTRING rsi, "keyword argument repeated: "
+    call comp_msg_cstr
+    mov rdi, rax
+    mov rsi, [rbp - SV_NAME]
+    add rsi, PyStrObject.data
+    call comp_msg_cstr
+    pop rdx
+    pop rax
+    mov rdi, rbx
+    mov esi, [rbp - SV_TARGET]
+    call comp_error_node
+    jmp .fail
 
 .annassign:
     mov rax, [rbp - SV_NPTR]
@@ -450,29 +610,101 @@ DEF_FUNC sym_visit, SV_FRAME
     mov rdi, rbx
     call ast_at
     cmp byte [rax + AstNode.kind], AST_NAME
-    jne .children
+    je .ann_is_name
+    ; Non-name target (e.g. `obj.attr: T`, `obj[i]: T`): visit target only,
+    ; then fall through to .ann_rest so PEP 563 future annotations are handled.
+    mov rax, [rbp - SV_NPTR]
+    mov edx, [rax + AstNode.a]
+    mov rdi, rbx
+    mov rsi, r12
+    call sym_visit
+    test eax, eax
+    jz .fail
+    jmp .ann_rest
+.ann_is_name:
     mov rcx, [rbp - SV_NPTR]
     mov r8d, DEF_LOCAL | DEF_ANNOT
     cmp byte [rcx + AstNode.subkind], 0
     je .ann_add
     cmp dword [rcx + AstNode.c], 0
-    je .ann_rest
+    je .ann_check_dbg_only
     mov r8d, DEF_LOCAL
+    jmp .ann_add
+.ann_check_dbg_only:
+    mov esi, [rax + AstNode.a]
+    mov rdi, rbx
+    call ast_obj_at
+    mov rdi, rbx
+    mov rsi, rax
+    mov edx, r13d
+    xor ecx, ecx
+    call sym_check_debug
+    test eax, eax
+    jz .fail
+    jmp .ann_rest
 .ann_add:
     mov esi, [rax + AstNode.a]
     mov rdi, rbx
     call ast_obj_at
+    push rax
+    push r8
+    mov rdi, rbx
+    mov rsi, rax
+    mov edx, r13d
+    xor ecx, ecx
+    call sym_check_debug
+    pop r8
+    pop rax
+    test eax, eax
+    jz .fail
+    ; In a non-module scope, a simple annotation (`x: T`) conflicts with a
+    ; prior `global x` or `nonlocal x` declaration.
+    test r8d, DEF_ANNOT
+    jz .ann_do_add
+    cmp r12, 1
+    je .ann_do_add
+    push rax
+    push r8
+    mov rdx, rax
+    mov rdi, rbx
+    mov rsi, r12
+    call sym_get
+    pop r8
+    pop rdx
+    test eax, DEF_GLOBAL
+    jnz .ann_global_err
+    test eax, DEF_NONLOCAL
+    jnz .ann_nonlocal_err
+    mov rax, rdx
+.ann_do_add:
     mov rdi, rbx
     mov rsi, r12
     mov rdx, rax
     mov ecx, r8d
     call sym_add
+    jmp .ann_rest
+.ann_global_err:
+    CSTRING rax, "annotated name '"
+    CSTRING rcx, "' can't be global"
+    jmp .decl_fmt_err
+.ann_nonlocal_err:
+    CSTRING rax, "annotated name '"
+    CSTRING rcx, "' can't be nonlocal"
+    jmp .decl_fmt_err
 .ann_rest:
     mov rax, [rbp - SV_NPTR]
     mov edx, [rax + AstNode.b]
+    cmp dword [rbx + Comp.future_anno], 0
+    jne .ann_future_annot
     mov rdi, rbx
     mov rsi, r12
     call sym_visit
+    jmp .ann_after_b
+.ann_future_annot:
+    mov rdi, rbx
+    mov esi, edx
+    call sym_visit_future_annot
+.ann_after_b:
     test eax, eax
     jz .fail
     mov rax, [rbp - SV_NPTR]
@@ -524,24 +756,90 @@ DEF_FUNC sym_visit, SV_FRAME
     mov rdi, rbx
     call ast_obj_at
     push rax
+    push rax                            ; 16-byte aligned
     mov rdx, rax
     mov rdi, rbx
     mov rsi, r12
     call sym_get
     pop rdx
+    pop rdx
     test eax, DEF_PARAM
     jnz .param_decl_err
+    test eax, DEF_ANNOT
+    jnz .annot_decl_err
+    test eax, DEF_LOCAL | DEF_IMPORT
+    jnz .assigned_decl_err
+    test eax, DEF_USE
+    jnz .used_decl_err
+    push rdx
+    push rdx                            ; 16-byte aligned
     mov rdi, rbx
     mov rsi, r12
     mov rcx, [rbp - SV_KIND]
     call sym_add
+    pop rdx
+    pop rdx
+    ; A `global` declaration in a nested block also marks the name global in
+    ; the module scope (CPython's st->st_global), so module-level assignments
+    ; under exec(src, globals, locals) compile to STORE_GLOBAL.
+    cmp qword [rbp - SV_KIND], DEF_GLOBAL
+    jne .decl_next
+    cmp r12, 1
+    je .decl_next
+    mov rdi, rbx
+    mov esi, 1
+    mov ecx, DEF_GLOBAL
+    call sym_add
+.decl_next:
     inc qword [rbp - SV_I]
     jmp .decl_loop
 .param_decl_err:
-    CSTRING rdx, "name is parameter and global"
+    CSTRING rax, "name '"
+    CSTRING rcx, "' is parameter and global"
     cmp qword [rbp - SV_KIND], DEF_GLOBAL
-    je .out_of_scope
-    CSTRING rdx, "name is parameter and nonlocal"
+    je .decl_fmt_err
+    CSTRING rcx, "' is parameter and nonlocal"
+    jmp .decl_fmt_err
+.annot_decl_err:
+    CSTRING rax, "annotated name '"
+    CSTRING rcx, "' can't be global"
+    cmp qword [rbp - SV_KIND], DEF_GLOBAL
+    je .decl_fmt_err
+    CSTRING rcx, "' can't be nonlocal"
+    jmp .decl_fmt_err
+.assigned_decl_err:
+    CSTRING rax, "name '"
+    CSTRING rcx, "' is assigned to before global declaration"
+    cmp qword [rbp - SV_KIND], DEF_GLOBAL
+    je .decl_fmt_err
+    CSTRING rcx, "' is assigned to before nonlocal declaration"
+    jmp .decl_fmt_err
+.used_decl_err:
+    CSTRING rax, "name '"
+    CSTRING rcx, "' is used prior to global declaration"
+    cmp qword [rbp - SV_KIND], DEF_GLOBAL
+    je .decl_fmt_err
+    CSTRING rcx, "' is used prior to nonlocal declaration"
+.decl_fmt_err:
+    ; rax = prefix, rdx = PyStrObject *name, rcx = suffix, r13 = node.
+    push rcx                            ; [rsp + 24]
+    push rdx                            ; [rsp + 16]
+    push rax                            ; [rsp + 8]
+    push rax                            ; [rsp + 0] alignment
+    call comp_msg_start
+    mov [rsp], rax
+    mov rdi, rax
+    mov rsi, [rsp + 8]
+    call comp_msg_cstr
+    mov rdi, rax
+    mov rsi, [rsp + 16]
+    add rsi, PyStrObject.data
+    call comp_msg_cstr
+    mov rdi, rax
+    mov rsi, [rsp + 24]
+    call comp_msg_cstr
+    pop rdx                             ; formatted message
+    add rsp, 24
     jmp .out_of_scope
 
 ;; `import a` and `from m import a as b` bind a name in this block.
@@ -553,12 +851,30 @@ DEF_FUNC sym_visit, SV_FRAME
     mov rax, [rbp - SV_NPTR]
     mov ecx, [rax + AstNode.c]
     test ecx, ecx
-    jz .ok                              ; `import *` binds nothing statically
+    jnz .alias_name
+    ; `from m import *` is only allowed at module level.
+    mov rdi, rbx
+    mov rsi, r12
+    call sym_at
+    cmp dword [rax + Scope.kind], SCOPE_MODULE
+    je .ok
+    CSTRING rdx, "import * only allowed at module level"
+    jmp .out_of_scope
 .alias_name:
     mov esi, ecx
     mov rdi, rbx
     call ast_obj_at
-    mov rdx, rax
+    push rax
+    push rax                            ; 16-byte aligned
+    mov rdi, rbx
+    mov rsi, rax
+    mov edx, r13d
+    xor ecx, ecx
+    call sym_check_debug
+    pop rdx
+    pop rdx
+    test eax, eax
+    jz .fail
     mov rdi, rbx
     mov rsi, r12
     mov ecx, DEF_IMPORT | DEF_LOCAL
@@ -572,7 +888,17 @@ DEF_FUNC sym_visit, SV_FRAME
     mov esi, [rax + AstNode.a]
     mov rdi, rbx
     call ast_obj_at
-    mov rdx, rax
+    push rax
+    push rax                            ; 16-byte aligned
+    mov rdi, rbx
+    mov rsi, rax
+    mov edx, r13d
+    xor ecx, ecx
+    call sym_check_debug
+    pop rdx
+    pop rdx
+    test eax, eax
+    jz .fail
     mov rdi, rbx
     mov rsi, r12
     mov ecx, DEF_PARAM | DEF_LOCAL
@@ -590,7 +916,17 @@ DEF_FUNC sym_visit, SV_FRAME
     mov esi, ecx
     mov rdi, rbx
     call ast_obj_at
-    mov rdx, rax
+    push rax
+    push rax                            ; 16-byte aligned
+    mov rdi, rbx
+    mov rsi, rax
+    mov edx, r13d
+    xor ecx, ecx
+    call sym_check_debug
+    pop rdx
+    pop rdx
+    test eax, eax
+    jz .fail
     mov rdi, rbx
     mov rsi, r12
     mov ecx, DEF_LOCAL | DEF_UNBOUND
@@ -649,6 +985,13 @@ DEF_FUNC sym_visit, SV_FRAME
     mov rdi, rbx
     call ast_obj_at
     mov [rbp - SV_NAME], rax
+    mov rdi, rbx
+    mov rsi, rax
+    mov edx, [rbp - SV_TARGET]
+    xor ecx, ecx
+    call sym_check_debug
+    test eax, eax
+    jz .fail
 
     ; A walrus may not rebind an ITERATION VARIABLE of a comprehension it is
     ; written in, nor of one it escapes on the way out.
@@ -673,14 +1016,32 @@ DEF_FUNC sym_visit, SV_FRAME
     mov [rbp - SV_N], rcx
     jmp .ne_iter_climb
 .ne_rebind:
+    ; Report the unmangled source name when private-name mangling rewrote it.
+    mov rdi, rbx
+    mov rsi, [rbp - SV_TARGET]
+    call ast_at
+    mov esi, [rax + AstNode.a]
+    mov rdi, rbx
+    call ast_rawname_at
+    mov rdx, [rbp - SV_NAME]
+    test eax, eax
+    jz .ne_rebind_name
+    mov esi, eax
+    mov rdi, rbx
+    call ast_obj_at
+    mov rdx, rax
+.ne_rebind_name:
+    push rdx
+    push rdx                            ; 16-byte aligned
     call comp_msg_start
     mov [rbp - SV_MSG], rax
     mov rdi, rax
     CSTRING rsi, "assignment expression cannot rebind comprehension iteration variable '"
     call comp_msg_cstr
-    mov rdi, rax
-    mov rsi, [rbp - SV_NAME]
+    pop rsi
+    pop rsi
     add rsi, PyStrObject.data
+    mov rdi, rax
     call comp_msg_cstr
     mov rdi, rax
     CSTRING rsi, "'"
@@ -732,13 +1093,23 @@ DEF_FUNC sym_visit, SV_FRAME
     mov rdi, rbx
     call ast_obj_at
     mov [rbp - SV_NAME], rax
+    mov rdi, rbx
+    mov rsi, rax
+    mov edx, [rbp - SV_TARGET]
+    xor ecx, ecx
+    call sym_check_debug
+    test eax, eax
+    jz .fail
 
     mov rdi, rbx
     mov rsi, [rbp - SV_N]
     call sym_at
     xor r13d, r13d
     cmp dword [rax + Scope.kind], SCOPE_FUNCTION
+    je .ne_func_enclosing
+    cmp dword [rax + Scope.kind], SCOPE_LAMBDA
     jne .ne_is_global                   ; module or class: a global
+.ne_func_enclosing:
     ; ...and a function that declared the name `global` makes the target one
     ; too.  Taking the scope's kind as the whole answer declared it NONLOCAL,
     ; and sym_classify then walked out looking for a binding it had itself
@@ -767,10 +1138,10 @@ DEF_FUNC sym_visit, SV_FRAME
 .ne_decl:
     cmp r13, [rbp - SV_N]
     je .ok
-    mov ecx, DEF_NONLOCAL
+    mov ecx, DEF_NONLOCAL | DEF_COMP_WALRUS
     cmp qword [rbp - SV_I], 0
     je .ne_decl_kind
-    mov ecx, DEF_GLOBAL
+    mov ecx, DEF_GLOBAL | DEF_COMP_WALRUS
 .ne_decl_kind:
     push rcx
     mov rdi, rbx
@@ -840,7 +1211,17 @@ DEF_FUNC sym_visit, SV_FRAME
     mov esi, ecx
     mov rdi, rbx
     call ast_obj_at
-    mov rdx, rax
+    push rax
+    push rax                            ; 16-byte aligned
+    mov rdi, rbx
+    mov rsi, rax
+    mov edx, r13d
+    xor ecx, ecx
+    call sym_check_debug
+    pop rdx
+    pop rdx
+    test eax, eax
+    jz .fail
     mov rdi, rbx
     mov rsi, r12
     mov ecx, DEF_LOCAL
@@ -853,7 +1234,17 @@ DEF_FUNC sym_visit, SV_FRAME
     mov esi, [rax + AstNode.a]
     mov rdi, rbx
     call ast_obj_at
-    mov rdx, rax
+    push rax
+    push rax                            ; 16-byte aligned
+    mov rdi, rbx
+    mov rsi, rax
+    mov edx, r13d
+    xor ecx, ecx
+    call sym_check_debug
+    pop rdx
+    pop rdx
+    test eax, eax
+    jz .fail
     mov rdi, rbx
     mov rsi, r12
     mov ecx, DEF_LOCAL
@@ -954,7 +1345,17 @@ DEF_FUNC sym_visit, SV_FRAME
     mov esi, [rax + AstNode.a]
     mov rdi, rbx
     call ast_obj_at
-    mov rdx, rax
+    push rax
+    push rax                            ; 16-byte aligned
+    mov rdi, rbx
+    mov rsi, rax
+    mov edx, r13d
+    xor ecx, ecx
+    call sym_check_debug
+    pop rdx
+    pop rdx
+    test eax, eax
+    jz .fail
     mov rdi, rbx
     mov rsi, r12
     mov ecx, DEF_LOCAL
@@ -1015,12 +1416,27 @@ DEF_FUNC sym_visit, SV_FRAME
     je .mg_ok
     cmp dword [rax + Scope.kind], SCOPE_LAMBDA
     je .mg_ok
-    ; A comprehension has a scope of its own here and CPython inlines it, so
-    ; a yield inside one is still the enclosing block's -- and outside a
-    ; function it is still an error, which the walk to the module finds.
     cmp dword [rax + Scope.kind], SCOPE_COMP
-    je .mg_ok
+    je .mg_in_comp
     CSTRING rdx, "'yield' outside function"
+    jmp .out_of_scope
+.mg_in_comp:
+    ; Python 3.8+: `yield` and `yield from` are SyntaxErrors inside any
+    ; comprehension or generator expression.
+    mov esi, [rax + Scope.node]
+    mov rdi, rbx
+    call ast_at
+    movzx ecx, byte [rax + AstNode.kind]
+    CSTRING rdx, "'yield' inside list comprehension"
+    cmp ecx, AST_LISTCOMP
+    je .out_of_scope
+    CSTRING rdx, "'yield' inside set comprehension"
+    cmp ecx, AST_SETCOMP
+    je .out_of_scope
+    CSTRING rdx, "'yield' inside dict comprehension"
+    cmp ecx, AST_DICTCOMP
+    je .out_of_scope
+    CSTRING rdx, "'yield' inside generator expression"
     jmp .out_of_scope
 .mg_ok:
     ; `yield` makes an async def an ASYNC GENERATOR, which is legal; a
@@ -1157,6 +1573,17 @@ DEF_FUNC sym_visit, SV_FRAME
 
 ;; Everything else: visit whatever it points at.
 .children:
+    ; AST_TRY (clist=body, a=handlers, b=orelse, c=finalbody), AST_WITH
+    ; (clist=items, a=body), and AST_DECORATED (clist=decorators, a=target)
+    ; store their leading clauses in clist, so visit clist BEFORE a/b/c to
+    ; preserve source order for global/nonlocal declaration checks.
+    mov rax, [rbp - SV_KIND]
+    cmp eax, AST_TRY
+    je .clist_first
+    cmp eax, AST_WITH
+    je .clist_first
+    cmp eax, AST_DECORATED
+    je .clist_first
     mov rax, [rbp - SV_NPTR]
     mov edx, [rax + AstNode.a]
     call .visit_field
@@ -1230,6 +1657,51 @@ DEF_FUNC sym_visit, SV_FRAME
     jz .fail
     inc qword [rbp - SV_I]
     jmp .child_loop
+
+.clist_first:
+    mov rax, [rbp - SV_NPTR]
+    mov ecx, [rax + AstNode.nchild]
+    mov [rbp - SV_N], rcx
+    mov qword [rbp - SV_I], 0
+.cf_loop:
+    mov rax, [rbp - SV_I]
+    cmp rax, [rbp - SV_N]
+    jae .cf_fields
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_at
+    mov rsi, rax
+    mov rdx, [rbp - SV_I]
+    mov rdi, rbx
+    call ast_child
+    mov rdx, rax
+    mov rdi, rbx
+    mov rsi, r12
+    call sym_visit
+    test eax, eax
+    jz .fail
+    inc qword [rbp - SV_I]
+    jmp .cf_loop
+.cf_fields:
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_at
+    mov [rbp - SV_NPTR], rax
+    mov edx, [rax + AstNode.a]
+    call .visit_field
+    test eax, eax
+    jz .fail
+    mov rax, [rbp - SV_NPTR]
+    mov edx, [rax + AstNode.b]
+    call .visit_field
+    test eax, eax
+    jz .fail
+    mov rax, [rbp - SV_NPTR]
+    mov edx, [rax + AstNode.c]
+    call .visit_field
+    test eax, eax
+    jz .fail
+    jmp .ok
 
 .ok:
     mov eax, 1
@@ -1395,9 +1867,17 @@ DEF_FUNC sym_visit_defaults, SD_FRAME
     mov edx, [rax + AstNode.b]
     test edx, edx
     jz .next
+    cmp dword [rbx + Comp.future_anno], 0
+    jne .sd_param_future
     mov rdi, rbx
     mov rsi, r12
     call sym_visit
+    jmp .sd_param_after
+.sd_param_future:
+    mov rdi, rbx
+    mov esi, edx
+    call sym_visit_future_annot
+.sd_param_after:
     test eax, eax
     jz .fail
 .next:
@@ -1435,9 +1915,17 @@ DEF_FUNC sym_visit_defaults, SD_FRAME
     mov edx, [rax + AstNode.c]
     test edx, edx
     jz .ok
+    cmp dword [rbx + Comp.future_anno], 0
+    jne .sd_ret_future
     mov rdi, rbx
     mov rsi, r12
     call sym_visit
+    jmp .sd_ret_after
+.sd_ret_future:
+    mov rdi, rbx
+    mov esi, edx
+    call sym_visit_future_annot
+.sd_ret_after:
     test eax, eax
     jz .fail
 .ok:
@@ -1455,9 +1943,17 @@ DEF_FUNC sym_visit_defaults, SD_FRAME
     mov edx, [rax + AstNode.b]
     test edx, edx
     jz .sa_ok
+    cmp dword [rbx + Comp.future_anno], 0
+    jne .sa_future
     mov rdi, rbx
     mov rsi, r12
     call sym_visit
+    add rsp, 8
+    ret
+.sa_future:
+    mov rdi, rbx
+    mov esi, edx
+    call sym_visit_future_annot
     add rsp, 8
     ret
 .sa_ok:
@@ -1660,1241 +2156,7 @@ DEF_FUNC sym_enter_function, SE_FRAME
     ret
 END_FUNC sym_enter_function
 
-;; ============================================================================
-;; sym_is_function_like(Comp *c, uint32_t scope) -> rax = 1 or 0
-;; Module and class blocks are NOT function-like.  Everything downstream of
-;; that answer -- fast locals, LOAD_GLOBAL, whether a name can be a cell --
-;; turns on it, so it lives in one place.
-;; ============================================================================
-DEF_FUNC sym_is_function_like, 16
-    call sym_at
-    mov ecx, [rax + Scope.kind]
-    mov eax, 1
-    cmp ecx, SCOPE_FUNCTION
-    je .yes
-    cmp ecx, SCOPE_LAMBDA
-    je .yes
-    cmp ecx, SCOPE_COMP
-    je .yes
-    xor eax, eax
-.yes:
-    leave
-    ret
-END_FUNC sym_is_function_like
 
-;; ============================================================================
-;; sym_analyze(Comp *c, uint32_t scope) -> rax = 1 ok, 0 error
-;;
-;; Pass two, post-order.  Classify every name this block mentions, then walk the
-;; children, then promote to cells whatever a child turned out to need.
-;;
-;; The order of the tests follows CPython's analyze_name, and it is an order
-;; rather than a set of independent rules: an explicit `global` wins over a
-;; binding in the same block, a binding wins over an enclosing one, and only a
-;; name with no local answer at all looks outward.
-;; ============================================================================
-SAN_I     equ 24
-SAN_N     equ 32
-SAN_FLAGS equ 48
-SAN_NAME  equ 56
-SAN_FRAME equ 56          ; + 3 pushes = 80
-DEF_FUNC sym_analyze, SAN_FRAME
-    push rbx
-    push r12
-    push r13
-    mov rbx, rdi
-    mov r12, rsi
-
-    ; --- classify this block's own names ---
-    mov rdi, rbx
-    mov rsi, r12
-    call sym_at
-    mov r13, [rax + Scope.symbols]
-    ; Walk the dense entry array: it is in insertion order, which is what makes
-    ; co_varnames and co_names deterministic rather than hash-order.
-    mov rax, [r13 + PyDictObject.dk_nentries]
-    mov [rbp - SAN_N], rax
-    mov qword [rbp - SAN_I], 0
-.name_loop:
-    mov rax, [rbp - SAN_I]
-    cmp rax, [rbp - SAN_N]
-    jae .children
-
-    mov rdi, r13
-    mov rsi, [rbp - SAN_I]
-    call sym_dict_key_at
-    test rax, rax
-    jz .next_name
-    mov [rbp - SAN_NAME], rax
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, rax
-    call sym_get
-    mov [rbp - SAN_FLAGS], rax
-
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, [rbp - SAN_NAME]
-    mov rcx, [rbp - SAN_FLAGS]
-    call sym_classify
-    test eax, eax
-    jz .fail
-.next_name:
-    inc qword [rbp - SAN_I]
-    jmp .name_loop
-
-.children:
-    mov rdi, rbx
-    mov rsi, r12
-    call sym_at
-    mov ecx, [rax + Scope.children + Buf.len]
-    mov [rbp - SAN_N], rcx
-    mov qword [rbp - SAN_I], 0
-.child_loop:
-    mov rax, [rbp - SAN_I]
-    cmp rax, [rbp - SAN_N]
-    jae .cells
-    mov rdi, rbx
-    mov rsi, r12
-    call sym_at
-    mov rdx, [rax + Scope.children + Buf.data]
-    mov rcx, [rbp - SAN_I]
-    mov esi, [rdx + rcx*4]
-    mov rdi, rbx
-    call sym_analyze
-    test eax, eax
-    jz .fail
-    inc qword [rbp - SAN_I]
-    jmp .child_loop
-
-.cells:
-    mov rdi, rbx
-    mov rsi, r12
-    call sym_promote_cells
-    jmp .ret
-.fail:
-    xor eax, eax
-.ret:
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
-END_FUNC sym_analyze
-
-;; ============================================================================
-;; sym_dict_key_at(PyDictObject *d, uint64_t i) -> rax = key Value, or 0
-;; The i'th slot of the dense entry array; 0 for a hole.
-;; ============================================================================
-DEF_FUNC_BARE sym_dict_key_at
-    mov rax, [rdi + PyDictObject.entries]
-    imul rsi, rsi, DictEntry_size
-    mov rax, [rax + rsi + DictEntry.key]
-    ret
-END_FUNC sym_dict_key_at
-
-;; ============================================================================
-;; sym_binds(Comp *c, uint32_t scope, PyStrObject *name) -> rax = 1 or 0
-;; Does this block bind the name in a way a nested block could capture?
-;;
-;; A `global` or `nonlocal` declaration says no, even though the assignment
-;; that follows it still stamps DEF_LOCAL on the name -- sym_visit adds that
-;; for every store target without looking at the declarations.  `global x;
-;; x = 1` writes the module dict, so there is no cell here to close over, and
-;; answering yes made the nested block a closure over a slot nobody had
-;; allocated: "free variable has no cell in the enclosing scope".  CPython's
-;; analyze_name puts a DEF_GLOBAL name in `global` and a DEF_NONLOCAL one in
-;; `free`, never in `local` -- and `local` is the only thing that feeds the
-;; `bound` set the children are told they may capture.
-;; ============================================================================
-DEF_FUNC sym_binds, 16
-    call sym_get
-    mov ecx, eax                        ; the raw flags
-    xor eax, eax
-    test ecx, DEF_GLOBAL | DEF_NONLOCAL
-    jnz .done
-    test ecx, DEF_LOCAL | DEF_PARAM | DEF_IMPORT
-    setnz al
-.done:
-    leave
-    ret
-END_FUNC sym_binds
-
-;; ============================================================================
-;; sym_enclosing_binds(Comp *c, uint32_t scope, PyStrObject *name)
-;;   -> rax = the binding scope index, or 0
-;;
-;; Walk outward for a FUNCTION-LIKE block that binds the name.  Class blocks
-;; are skipped deliberately: a class attribute is invisible to methods defined
-;; in the class, which is why `class C: x = 1` does not put x in scope for
-;; `def m(self): return x`.
-;; ============================================================================
-SEB_NAME  equ 16
-SEB_CUR   equ 24
-SEB_FRAME equ 32          ; + 2 pushes = 40
-DEF_FUNC sym_enclosing_binds, SEB_FRAME
-    push rbx
-    push r12
-    mov rbx, rdi
-    mov [rbp - SEB_NAME], rdx
-    mov r12, rsi
-.loop:
-    mov rdi, rbx
-    mov rsi, r12
-    call sym_at
-    mov ecx, [rax + Scope.parent]
-    test ecx, ecx
-    jz .none
-    mov r12, rcx
-    mov [rbp - SEB_CUR], rcx
-
-    mov rdi, rbx
-    mov rsi, r12
-    call sym_is_function_like
-    test eax, eax
-    jnz .function_block
-    ; A class block provides nothing to nested blocks -- with two exceptions.
-    ; `__class__` is visible to them, which is what makes zero-argument super()
-    ; and an explicit __class__ reference work inside a method; and
-    ; `__classdict__` is, which is what lets a PEP 695 type-parameter wrapper
-    ; read the body it is nested in.  Neither can be written in source: both
-    ; are put there by the symbol table itself, and only where they are needed.
-    ;
-    ; The MODULE is not function-like either, and the exception is not its:
-    ; outside a class body `__class__` is an ordinary name.  Letting it through
-    ; here made a module-level `__class__` free in the block that read it, and
-    ; .bound_here then gave the module a CELL for it -- a module frame has
-    ; none, so the LOAD_DEREF read through a NULL cell and the process died.
-    mov rdi, rbx
-    mov rsi, r12
-    call sym_at
-    cmp dword [rax + Scope.kind], SCOPE_CLASS
-    jne .loop
-    mov rdi, rbx
-    lea rsi, [rel sym_class_name]
-    call comp_intern_cstr
-    test rax, rax
-    jz .loop
-    mov rdi, rax
-    mov rsi, [rbp - SEB_NAME]
-    call sym_str_eq
-    test eax, eax
-    jnz .check_binds
-    mov rdi, rbx
-    mov rsi, [rbp - SEB_NAME]
-    call sym_is_classdict_name
-    test eax, eax
-    jz .loop
-    jmp .check_binds
-
-.function_block:
-    ; A `global x` here ends the walk.  CPython's analyze_name discards the
-    ; name from the `bound` set it hands its children, so a binding further out
-    ; is invisible from inside this function: in
-    ; `def f(): x=1; def g(): global x; def h(): return x`, h reads the
-    ; module's x and f gets no cell at all.  A class block is deliberately not
-    ; treated this way -- analyze_block copies `bound` for the children before
-    ; it looks at the class body's own declarations -- and never reaches here
-    ; except for __class__.
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, [rbp - SEB_NAME]
-    call sym_get
-    test eax, DEF_GLOBAL
-    jnz .none
-
-.check_binds:
-
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, [rbp - SEB_NAME]
-    call sym_binds
-    test eax, eax
-    jz .loop
-    mov rax, r12
-    pop r12
-    pop rbx
-    leave
-    ret
-.none:
-    xor eax, eax
-    pop r12
-    pop rbx
-    leave
-    ret
-END_FUNC sym_enclosing_binds
-
-;; ============================================================================
-;; sym_classify(Comp *c, uint32_t scope, PyStrObject *name, uint32_t flags)
-;;   -> rax = 1 ok, 0 error
-;;
-;; The order below is CPython's analyze_name, and it is an order rather than a
-;; set of independent rules: an explicit `global` beats a binding in the same
-;; block, a binding beats an enclosing one, and only a name with no local
-;; answer at all looks outward.
-;; ============================================================================
-SCL_SCOPE equ 16
-SCL_NAME  equ 24
-SCL_FLAGS equ 32
-SCL_FRAME equ 40          ; + 1 push = 48
-DEF_FUNC sym_classify, SCL_FRAME
-    push rbx
-    mov rbx, rdi
-    mov [rbp - SCL_SCOPE], rsi
-    mov [rbp - SCL_NAME], rdx
-    mov [rbp - SCL_FLAGS], rcx
-
-    ; Already classified (a cell promoted by a nested block) -- leave it alone.
-    test ecx, SCOPE_MASK
-    jnz .ok
-
-    test ecx, DEF_GLOBAL
-    jnz .explicit_global
-    test ecx, DEF_NONLOCAL
-    jnz .nonlocal
-    test ecx, DEF_LOCAL | DEF_PARAM | DEF_IMPORT
-    jnz .local
-
-    ; Not bound here: an enclosing function-like block may bind it.
-    mov rdi, rbx
-    mov rsi, [rbp - SCL_SCOPE]
-    mov rdx, [rbp - SCL_NAME]
-    call sym_enclosing_binds
-    test eax, eax
-    jnz .free
-    mov ecx, SYM_GLOBAL_IMPLICIT
-    jmp .store
-
-.explicit_global:
-    test dword [rbp - SCL_FLAGS], DEF_NONLOCAL
-    jnz .both
-    mov ecx, SYM_GLOBAL_EXPLICIT
-    jmp .store
-
-.nonlocal:
-    mov rdi, rbx
-    mov rsi, [rbp - SCL_SCOPE]
-    mov rdx, [rbp - SCL_NAME]
-    call sym_enclosing_binds
-    test eax, eax
-    jz .no_binding
-    mov ecx, SYM_FREE
-    jmp .store
-
-.local:
-    mov ecx, SYM_LOCAL
-    jmp .store
-.free:
-    mov ecx, SYM_FREE
-
-.store:
-    shl ecx, SCOPE_SHIFT
-    or rcx, [rbp - SCL_FLAGS]
-    mov rdi, rbx
-    mov rsi, [rbp - SCL_SCOPE]
-    mov rdx, [rbp - SCL_NAME]
-    call sym_set
-.ok:
-    mov eax, 1
-    pop rbx
-    leave
-    ret
-
-.both:
-    CSTRING rax, "name '"
-    CSTRING rcx, "' is nonlocal and global"
-    jmp .name_error
-.no_binding:
-    CSTRING rax, "no binding for nonlocal '"
-    CSTRING rcx, "' found"
-.name_error:
-    push rcx                            ; [rsp + 16] once the buffer is pushed
-    push rax                            ; [rsp + 8]
-    call comp_msg_start
-    push rax                            ; the buffer, which is the message
-    mov rdi, rax
-    mov rsi, [rsp + 8]
-    call comp_msg_cstr
-    mov rdi, rax
-    mov rsi, [rbp - SCL_NAME]
-    add rsi, PyStrObject.data
-    call comp_msg_cstr
-    mov rdi, rax
-    mov rsi, [rsp + 16]
-    call comp_msg_cstr
-    pop rdx                             ; the message
-    add rsp, 16                         ; the two halves
-    mov rdi, rbx
-    mov rsi, [rbp - SCL_SCOPE]
-    mov rcx, rdx
-    mov rdx, [rbp - SCL_NAME]
-    extern comp_error_sym_nonlocal
-    call comp_error_sym_nonlocal
-    xor eax, eax
-    pop rbx
-    leave
-    ret
-END_FUNC sym_classify
-
-;; ============================================================================
-;; sym_promote_cells(Comp *c, uint32_t scope) -> rax = 1
-;;
-;; A local that some nested block referenced as free has to live in a cell
-;; rather than a fast slot, because the two frames must share one storage
-;; location.  This is the only place LOCAL turns into CELL, and it runs after
-;; the children are analyzed for exactly that reason.
-;; ============================================================================
-SPC_CI    equ 24
-SPC_CN    equ 32
-SPC_NI    equ 40
-SPC_NN    equ 48
-SPC_CHILD equ 56
-SPC_NAME  equ 64
-SPC_NCELL equ 72
-SPC_FRAME equ 88          ; + 3 pushes = 112
-DEF_FUNC sym_promote_cells, SPC_FRAME
-    push rbx
-    push r12
-    push r13
-    mov rbx, rdi
-    mov r12, rsi
-
-    mov rdi, rbx
-    mov rsi, r12
-    call sym_at
-    mov ecx, [rax + Scope.children + Buf.len]
-    mov [rbp - SPC_CN], rcx
-    mov qword [rbp - SPC_CI], 0
-
-.child_loop:
-    mov rax, [rbp - SPC_CI]
-    cmp rax, [rbp - SPC_CN]
-    jae .done
-    mov rdi, rbx
-    mov rsi, r12
-    call sym_at
-    mov rdx, [rax + Scope.children + Buf.data]
-    mov rcx, [rbp - SPC_CI]
-    mov eax, [rdx + rcx*4]
-    mov [rbp - SPC_CHILD], rax
-
-    mov rdi, rbx
-    mov rsi, rax
-    call sym_at
-    mov r13, [rax + Scope.symbols]
-    mov rax, [r13 + PyDictObject.dk_nentries]
-    mov [rbp - SPC_NN], rax
-    mov qword [rbp - SPC_NI], 0
-
-.name_loop:
-    mov rax, [rbp - SPC_NI]
-    cmp rax, [rbp - SPC_NN]
-    jae .next_child
-    mov rdi, r13
-    mov rsi, rax
-    call sym_dict_key_at
-    test rax, rax
-    jz .next_name
-    mov [rbp - SPC_NAME], rax
-
-    ; Is it free in the child?
-    mov rdi, rbx
-    mov rsi, [rbp - SPC_CHILD]
-    mov rdx, rax
-    call sym_get
-    mov ecx, eax                        ; the child's raw flags
-    shr eax, SCOPE_SHIFT
-    and eax, 7
-    cmp eax, SYM_FREE
-    je .free_in_child
-    test ecx, DEF_FREE_CLASS
-    jz .next_name
-.free_in_child:
-    ; An inlined comprehension shares the enclosing frame directly: only a
-    ; non-inlined descendant (def/lambda/genexp) needs a real cell in parent.
-    mov qword [rbp - SPC_NCELL], 1
-    push rcx
-    push rcx                            ; 16-byte aligned
-    mov rdi, rbx
-    mov rsi, [rbp - SPC_CHILD]
-    call sym_at
-    pop rcx
-    pop rcx
-    test dword [rax + Scope.flags], SCF_INLINED
-    jz .fic_checked
-    test ecx, DEF_NONINLINE_FREE
-    jnz .fic_checked
-    ; Only suppress cell promotion when parent is function-like (same frame
-    ; as the binding).  A SCOPE_CLASS has a separate frame from its enclosing
-    ; function, so a free var of a class-body comprehension must still travel
-    ; as DEF_FREE_CLASS and force a cell in the enclosing function.
-    mov rdi, rbx
-    mov rsi, r12
-    call sym_at
-    cmp dword [rax + Scope.kind], SCOPE_CLASS
-    je .fic_checked
-    mov qword [rbp - SPC_NCELL], 0
-.fic_checked:
-
-    ; Then it must be a cell here, if we are the block that binds it.
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, [rbp - SPC_NAME]
-    call sym_get
-    mov ecx, eax
-    shr eax, SCOPE_SHIFT
-    and eax, 7
-    cmp eax, SYM_LOCAL
-    je .bound_here
-    cmp eax, SYM_CELL
-    je .next_name
-    cmp eax, SYM_FREE
-    jne .not_already_free
-    cmp qword [rbp - SPC_NCELL], 0
-    je .next_name
-    or ecx, DEF_NONINLINE_FREE
-    jmp .store_scope
-.not_already_free:
-    ; We do not bind it, so it comes from further out and has to travel through
-    ; this block as a free variable of its own.  Without this a two-level
-    ; closure breaks: in `def f(): a=1; def g(): def h(): return a`, g never
-    ; mentions a, so nothing else would ever mark it free there -- and h would
-    ; have no cell to read.
-    ; A class block travels too, even though it is not function-like and holds
-    ; no fast locals of its own: a method's free variable resolves past the
-    ; class body to the enclosing function, and the class body carries it
-    ; through in co_freevars so it can hand it on.  Without this,
-    ; `def f(): class M: def g(self): return M` had nowhere to put M.
-    mov rdi, rbx
-    mov rsi, r12
-    call sym_at
-    cmp dword [rax + Scope.kind], SCOPE_CLASS
-    je .class_travels
-    mov rdi, rbx
-    mov rsi, r12
-    call sym_is_function_like
-    test eax, eax
-    jz .next_name
-    ; An explicit `global` is the end of the line: the name is not ours to pass
-    ; on, and making it free compiles `global x; x = 1` to a STORE_DEREF into
-    ; an enclosing function's cell.  sym_enclosing_binds already stops at a
-    ; block that declares the name global, so no child should reach here with
-    ; it free; this is the belt to that suspenders.
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, [rbp - SPC_NAME]
-    call sym_get
-    test eax, DEF_GLOBAL
-    jnz .next_name
-    jmp .travels
-
-.class_travels:
-    ; A class body that declares the name global still has to carry it: the
-    ; declaration governs the class body's own stores, not a method's read.
-    ; `def f(): x = 1` / `class C: global x; x = 9; def m(self): return x`
-    ; compiles the 9 to STORE_GLOBAL and still gives C a free x for m's
-    ; closure.  CPython's update_symbols sets DEF_FREE_CLASS for a class-block
-    ; name that is DEF_BOUND *or* DEF_GLOBAL.
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, [rbp - SPC_NAME]
-    call sym_get
-    test eax, DEF_GLOBAL
-    jnz .class_free
-.travels:
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, [rbp - SPC_NAME]
-    call sym_enclosing_binds
-    test eax, eax
-    jz .next_name
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, [rbp - SPC_NAME]
-    call sym_get
-    mov ecx, eax
-    and ecx, ~SCOPE_MASK
-    or ecx, SYM_FREE << SCOPE_SHIFT
-    cmp qword [rbp - SPC_NCELL], 0
-    je .store_scope
-    or ecx, DEF_NONINLINE_FREE
-    jmp .store_scope
-.bound_here:
-    cmp qword [rbp - SPC_NCELL], 0
-    je .next_name
-    ; The module never boxes anything.  Its frame carries no cells, so a cell
-    ; made here is a NULL one and every LOAD_DEREF through it is a wild read;
-    ; CPython runs analyze_cells for a FunctionBlock only.  Nothing should
-    ; reach here with a module scope now that sym_enclosing_binds stops at one,
-    ; but the cost of being wrong about that is a segfault, not a wrong answer.
-    mov rdi, rbx
-    mov rsi, r12
-    call sym_at
-    cmp dword [rax + Scope.kind], SCOPE_MODULE
-    je .next_name
-
-    ; A function-like block boxes the name: the two frames have to share one
-    ; storage location, and a fast slot cannot be shared.
-    ;
-    ; A class body must not.  Its names live in the mapping __build_class__
-    ; hands it, and `name = "H"` has to reach the class dict as STORE_NAME.
-    ; Promoting it here compiled that store to STORE_DEREF, so H.name did not
-    ; exist and the method read the class body's value rather than the
-    ; enclosing function's.  CPython runs analyze_cells for a FunctionBlock
-    ; only; a ClassBlock runs drop_class_free instead.
-    mov rdi, rbx
-    mov rsi, r12
-    call sym_at
-    cmp dword [rax + Scope.kind], SCOPE_CLASS
-    jne .make_cell
-    ; ...with one exception, and it is drop_class_free's own: __class__ comes
-    ; OUT of the free set and gets a real cell, which is what
-    ; LOAD_CLOSURE __class__ / COPY 1 / STORE_NAME __classcell__ hands to
-    ; __build_class__ and what zero-argument super() reads back.
-    mov rdi, rbx
-    mov rsi, [rbp - SPC_NAME]
-    call sym_is_class_name
-    test eax, eax
-    jnz .make_cell
-    ; ...and __classdict__, for the same reason and by the same route: the
-    ; type-parameter wrapper PEP 695 hangs inside the body reads the body's
-    ; namespace through it, so it has to be a real cell here and a free
-    ; variable there.
-    mov rdi, rbx
-    mov rsi, [rbp - SPC_NAME]
-    call sym_is_classdict_name
-    test eax, eax
-    jnz .make_cell
-
-.class_free:
-    ; Keep the scope, add DEF_FREE_CLASS (and DEF_NONINLINE_FREE if needed so
-    ; an enclosing function knows to box the name into a cell for this class).
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, [rbp - SPC_NAME]
-    call sym_get
-    mov ecx, eax
-    or ecx, DEF_FREE_CLASS
-    cmp qword [rbp - SPC_NCELL], 0
-    je .store_scope
-    or ecx, DEF_NONINLINE_FREE
-    jmp .store_scope
-
-.make_cell:
-    ; ecx has not survived the calls above; re-read rather than rely on it.
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, [rbp - SPC_NAME]
-    call sym_get
-    mov ecx, eax
-    and ecx, ~SCOPE_MASK
-    or ecx, SYM_CELL << SCOPE_SHIFT
-.store_scope:
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, [rbp - SPC_NAME]
-    call sym_set
-.next_name:
-    inc qword [rbp - SPC_NI]
-    jmp .name_loop
-.next_child:
-    inc qword [rbp - SPC_CI]
-    jmp .child_loop
-.done:
-    mov eax, 1
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
-END_FUNC sym_promote_cells
-
-;; ============================================================================
-;; sym_build(Comp *c, uint32_t root, int mode) -> rax = the module scope, 0 on error
-;; ============================================================================
-SB_MODE  equ 16
-SB_SCOPE equ 24
-SB_I     equ 32
-SB_N     equ 40
-SB_FRAME equ 40           ; + 3 pushes = 64
-DEF_FUNC sym_build, SB_FRAME
-    push rbx
-    push r12
-    push r13
-    mov rbx, rdi
-    mov r13, rsi
-    mov [rbp - SB_MODE], rdx
-
-    mov rdi, rbx
-    xor esi, esi                        ; no parent
-    mov edx, SCOPE_MODULE
-    mov rcx, r13
-    call sym_new
-    mov r12, rax
-    mov [rbp - SB_SCOPE], rax
-
-    mov rdi, rbx
-    mov rsi, r13
-    call ast_at
-    mov [rax + AstNode.flags], r12w
-
-    ; `async def` is a property of the block itself, not of anything inside it,
-    ; so it is stamped here rather than discovered by the walk.
-    movzx ecx, byte [rax + AstNode.kind]
-    cmp ecx, AST_FUNCTIONDEF
-    jne .not_async
-    cmp byte [rax + AstNode.subkind], 0
-    je .not_async
-    mov rdi, rbx
-    mov rsi, r12
-    call sym_at
-    or dword [rax + Scope.flags], SCF_COROUTINE
-.not_async:
-
-    ; In eval mode the root is a single expression, not a statement list.
-    ; Walking its children as statements would visit nothing at all -- and a
-    ; top-level `lambda a: ...` would have no parameters bound anywhere.
-    cmp qword [rbp - SB_MODE], CMODE_EVAL
-    jne .as_module
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, r13
-    call sym_visit
-    test eax, eax
-    jz .fail
-    jmp .analyze
-
-.as_module:
-    mov rdi, rbx
-    mov rsi, r13
-    call ast_at
-    mov ecx, [rax + AstNode.nchild]
-    mov [rbp - SB_N], rcx
-    mov qword [rbp - SB_I], 0
-.loop:
-    mov rax, [rbp - SB_I]
-    cmp rax, [rbp - SB_N]
-    jae .analyze
-    mov rdi, rbx
-    mov rsi, r13
-    call ast_at
-    mov rsi, rax
-    mov rdx, [rbp - SB_I]
-    mov rdi, rbx
-    call ast_child
-    mov rdx, rax
-    mov rdi, rbx
-    mov rsi, r12
-    call sym_visit
-    test eax, eax
-    jz .fail
-    inc qword [rbp - SB_I]
-    jmp .loop
-
-.analyze:
-    mov rdi, rbx
-    mov rsi, r12
-    call sym_analyze
-    test eax, eax
-    jz .fail
-    mov rax, r12
-    jmp .ret
-.fail:
-    xor eax, eax
-.ret:
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
-END_FUNC sym_build
-
-;; ============================================================================
-;; sym_scope_of(Comp *c, uint32_t scope, PyStrObject *name) -> eax = SYM_*
-;; The answer the code generator asks for at every name.
-;; ============================================================================
-DEF_FUNC sym_scope_of, 16
-    call sym_get
-    shr eax, SCOPE_SHIFT
-    and eax, 7
-    leave
-    ret
-END_FUNC sym_scope_of
-
-;; ============================================================================
-;; sym_flags_of(Comp *c, uint32_t scope, PyStrObject *name) -> eax = DEF_*
-;; The raw flags, for the one question the resolved scope does not answer:
-;; whether the name can be unbound where it is read.
-;; ============================================================================
-DEF_FUNC sym_flags_of, 16
-    call sym_get
-    leave
-    ret
-END_FUNC sym_flags_of
-
-;; ============================================================================
-;; sym_finalize(Comp *c, uint32_t scope, uint32_t argsnode) -> rax = 1
-;;
-;; Fix the variable layout.  Order is not cosmetic here: func_call places the
-;; *args tuple at co_argcount + co_kwonlyargcount and matches keywords by
-;; scanning a window of co_localsplusnames, and COPY_FREE_VARS computes its
-;; destination as nlocalsplus - nfree.  So:
-;;
-;;   varnames    parameters in signature order, then the other locals
-;;   localsplus  varnames, then cells that are not already parameters,
-;;               then free variables LAST
-;;
-;; A parameter that is also a cell keeps its parameter slot and is boxed in
-;; place by MAKE_CELL, rather than being moved.
-;; ============================================================================
-SF_ARGS  equ 24
-SF_I     equ 32
-SF_N     equ 40
-SF_NAME  equ 56
-SF_FRAME equ 56           ; + 3 pushes = 80
-DEF_FUNC sym_finalize, SF_FRAME
-    push rbx
-    push r12
-    push r13
-    mov rbx, rdi
-    mov r12, rsi
-    mov [rbp - SF_ARGS], rdx
-
-    ; --- parameters, in signature order ---
-    mov rdx, [rbp - SF_ARGS]
-    test rdx, rdx
-    jz .other_locals
-    mov rdi, rbx
-    mov rsi, rdx
-    call sym_params_into
-    test eax, eax
-    jz .fail
-
-.other_locals:
-    mov rdi, rbx
-    mov rsi, r12
-    call sym_at
-    mov r13, [rax + Scope.symbols]
-    mov rcx, [r13 + PyDictObject.dk_nentries]
-    mov [rbp - SF_N], rcx
-    ; Module/class bindings use STORE_NAME/GLOBAL, not fast locals.
-    mov ecx, [rax + Scope.kind]
-    cmp ecx, SCOPE_CLASS
-    jbe .cells
-    mov qword [rbp - SF_I], 0
-.local_loop:
-    mov rax, [rbp - SF_I]
-    cmp rax, [rbp - SF_N]
-    jae .cells
-    mov rdi, r13
-    mov rsi, rax
-    call sym_dict_key_at
-    test rax, rax
-    jz .local_next
-    mov [rbp - SF_NAME], rax
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, rax
-    call sym_scope_of
-    cmp eax, SYM_LOCAL
-    je .maybe_local
-    cmp eax, SYM_CELL
-    jne .local_next
-    jmp .add_local
-.maybe_local:
-    ; A class-body local that a nested block captured belongs among the free
-    ; variables instead, and in exactly ONE localsplus slot: COPY_FREE_VARS
-    ; fills the last nfree slots, and the LOAD_CLOSURE emitted inside the class
-    ; body names that slot.  Listing it here as well would leave sym_lp_index
-    ; an earlier, permanently empty slot to find first.
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, [rbp - SF_NAME]
-    call sym_flags_of
-    test eax, DEF_FREE_CLASS
-    jnz .local_next
-.add_local:
-    mov rdi, rbx
-    mov rsi, r12
-    call sym_at
-    lea rdi, [rax + Scope.varnames]
-    mov rsi, [rbp - SF_NAME]
-    call sym_add_unique
-.local_next:
-    inc qword [rbp - SF_I]
-    jmp .local_loop
-
-.cells:
-    ; --- cells and free variables, in the same insertion order ---
-    mov qword [rbp - SF_I], 0
-.cell_loop:
-    mov rax, [rbp - SF_I]
-    cmp rax, [rbp - SF_N]
-    jae .build_lp
-    mov rdi, r13
-    mov rsi, rax
-    call sym_dict_key_at
-    test rax, rax
-    jz .cell_next
-    mov [rbp - SF_NAME], rax
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, rax
-    call sym_scope_of
-    cmp eax, SYM_CELL
-    je .add_cell
-    cmp eax, SYM_FREE
-    je .add_free
-    ; A class-body name the blocks inside it captured: LOCAL (or explicitly
-    ; global) for the code generator, free for the layout.  CPython's
-    ; dictbytype(symbols, FREE, DEF_FREE_CLASS, ncells) lands the same name in
-    ; co_freevars the same way.
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, [rbp - SF_NAME]
-    call sym_flags_of
-    test eax, DEF_FREE_CLASS
-    jnz .add_free
-    jmp .cell_next
-.add_cell:
-    mov rdi, rbx
-    mov rsi, r12
-    call sym_at
-    lea rdi, [rax + Scope.cellvars]
-    mov rsi, [rbp - SF_NAME]
-    call sym_add_unique
-    jmp .cell_next
-.add_free:
-    mov rdi, rbx
-    mov rsi, r12
-    call sym_at
-    lea rdi, [rax + Scope.freevars]
-    mov rsi, [rbp - SF_NAME]
-    call sym_add_unique
-.cell_next:
-    inc qword [rbp - SF_I]
-    jmp .cell_loop
-
-.build_lp:
-    ; PEP 709: reserve fast slots in this unit for any inlined comprehension
-    ; locals/cells that are not already in varnames/cellvars/freevars.
-    mov rdi, rbx
-    mov rsi, r12
-    extern sym_collect_inlined_vars
-    call sym_collect_inlined_vars
-
-    mov rdi, rbx
-    mov rsi, r12
-    call sym_at
-    mov r13, rax
-    mov rcx, [r13 + Scope.varnames + Buf.len]
-    mov [r13 + Scope.nlocals], ecx
-
-    ; localsplus = varnames, then the cells not already among them, then the
-    ; free variables.  The free ones MUST come last: COPY_FREE_VARS writes into
-    ; the final nfree slots and nothing else tells it where they are.
-    xor ecx, ecx
-.lp_vars:
-    cmp rcx, [r13 + Scope.varnames + Buf.len]
-    jae .lp_cells
-    mov rdx, [r13 + Scope.varnames + Buf.data]
-    mov rsi, [rdx + rcx*8]
-    push rcx
-    lea rdi, [r13 + Scope.localsplus]
-    call buf_push_ptr
-    pop rcx
-    inc rcx
-    jmp .lp_vars
-.lp_cells:
-    xor ecx, ecx
-    mov dword [r13 + Scope.ncells], 0
-.lp_cell_loop:
-    cmp rcx, [r13 + Scope.cellvars + Buf.len]
-    jae .lp_frees
-    mov rdx, [r13 + Scope.cellvars + Buf.data]
-    mov rsi, [rdx + rcx*8]
-    push rcx
-    lea rdi, [r13 + Scope.localsplus]
-    call sym_add_unique                 ; a cell that is also a parameter stays put
-    pop rcx
-    inc rcx
-    jmp .lp_cell_loop
-.lp_frees:
-    mov rax, [r13 + Scope.localsplus + Buf.len]
-    sub rax, [r13 + Scope.varnames + Buf.len]
-    mov [r13 + Scope.ncells], eax       ; cells that needed a new slot
-    xor ecx, ecx
-.lp_free_loop:
-    cmp rcx, [r13 + Scope.freevars + Buf.len]
-    jae .lp_done
-    mov rdx, [r13 + Scope.freevars + Buf.data]
-    mov rsi, [rdx + rcx*8]
-    push rcx
-    lea rdi, [r13 + Scope.localsplus]
-    call buf_push_ptr
-    pop rcx
-    inc rcx
-    jmp .lp_free_loop
-.lp_done:
-    mov rcx, [r13 + Scope.freevars + Buf.len]
-    mov [r13 + Scope.nfrees], ecx
-    mov eax, 1
-    jmp .ret
-.fail:
-    xor eax, eax
-.ret:
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
-END_FUNC sym_finalize
-
-;; ============================================================================
-;; sym_add_unique(rdi=Buf *b, rsi=uint64_t value) -> nothing
-;; Append unless the buffer already holds an equal string.
-;; ============================================================================
-DEF_FUNC sym_add_unique, 8
-    push rbx
-    push r12
-    push r13
-    mov rbx, rdi
-    mov r12, rsi
-    xor r13d, r13d
-.scan:
-    cmp r13, [rbx + Buf.len]
-    jae .append
-    mov rax, [rbx + Buf.data]
-    mov rdi, [rax + r13*8]
-    mov rsi, r12
-    call sym_str_eq
-    test eax, eax
-    jnz .done
-    inc r13
-    jmp .scan
-.append:
-    mov rdi, rbx
-    mov rsi, r12
-    call buf_push_ptr
-.done:
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
-END_FUNC sym_add_unique
-
-;; ============================================================================
-;; sym_str_eq(PyStrObject *a, PyStrObject *b) -> rax = 1 or 0
-;; ============================================================================
-DEF_FUNC sym_str_eq, 8
-    push rbx
-    mov rbx, rsi
-    cmp rdi, rsi
-    je .same
-    mov rax, [rdi + PyStrObject.ob_size]
-    cmp rax, [rsi + PyStrObject.ob_size]
-    jne .differ
-    mov rdx, rax
-    lea rdi, [rdi + PyStrObject.data]
-    lea rsi, [rsi + PyStrObject.data]
-    extern ap_memcmp
-    call ap_memcmp
-    test eax, eax
-    jnz .differ
-.same:
-    mov eax, 1
-    pop rbx
-    leave
-    ret
-.differ:
-    xor eax, eax
-    pop rbx
-    leave
-    ret
-END_FUNC sym_str_eq
-
-;; ============================================================================
-;; sym_is_class_name(Comp *c, PyStrObject *name) -> rax = 1 if it is __class__
-;;
-;; The one name a class body may hold in a cell.  An interning failure answers
-;; no, which is the same direction sym_enclosing_binds takes for it.
-;; ============================================================================
-DEF_FUNC sym_is_class_name, 8
-    push rbx
-    mov rbx, rsi
-    lea rsi, [rel sym_class_name]
-    call comp_intern_cstr
-    test rax, rax
-    jz .no
-    mov rdi, rax
-    mov rsi, rbx
-    call sym_str_eq
-    pop rbx
-    leave
-    ret
-.no:
-    xor eax, eax
-    pop rbx
-    leave
-    ret
-END_FUNC sym_is_class_name
-
-;; ============================================================================
-;; sym_is_classdict_name(Comp *c, PyStrObject *name) -> rax = 1 if __classdict__
-;;
-;; The other name that comes OUT of a class body's free set and gets a real
-;; cell.  PEP 695 hangs a type-parameter wrapper inside the class body and
-;; that wrapper is a function, so ordinary scoping hides the body from it;
-;; the cell holds the body's own namespace mapping so the wrapper can read
-;; through it.  See sym_enter_typeparams.
-;; ============================================================================
-global sym_is_classdict_name
-DEF_FUNC sym_is_classdict_name, 8
-    push rbx
-    mov rbx, rsi
-    lea rsi, [rel sym_classdict_name]
-    call comp_intern_cstr
-    test rax, rax
-    jz .no
-    mov rdi, rax
-    mov rsi, rbx
-    call sym_str_eq
-    pop rbx
-    leave
-    ret
-.no:
-    xor eax, eax
-    pop rbx
-    leave
-    ret
-END_FUNC sym_is_classdict_name
-
-;; ============================================================================
-;; sym_params_into(Comp *c, uint32_t argsnode) -> rax = 1 ok
-;; Append the parameter names to the scope's varnames, in the order
-;; co_varnames requires: positional, keyword-only, *args, **kwargs.
-;; ============================================================================
-SPI_I     equ 32
-SPI_N     equ 40
-SPI_FRAME equ 40          ; + 3 pushes = 64
-DEF_FUNC sym_params_into, SPI_FRAME
-    push rbx
-    push r12
-    push r13
-    mov rbx, rdi
-    mov r13, rsi
-
-    ; The scope was left as the current one by the caller.
-    mov rdi, rbx
-    mov esi, [rbx + Comp.cur_scope]
-    call sym_at
-    mov r12, rax
-
-    mov rdi, rbx
-    mov rsi, r13
-    call ast_at
-    mov ecx, [rax + AstNode.nchild]
-    mov [rbp - SPI_N], rcx
-    mov qword [rbp - SPI_I], 0
-.loop:
-    mov rax, [rbp - SPI_I]
-    cmp rax, [rbp - SPI_N]
-    jae .vararg
-    mov rdi, rbx
-    mov rsi, r13
-    call ast_at
-    mov rsi, rax
-    mov rdx, [rbp - SPI_I]
-    mov rdi, rbx
-    call ast_child
-    call .name_of
-    lea rdi, [r12 + Scope.varnames]
-    mov rsi, rax
-    call sym_add_unique
-    inc qword [rbp - SPI_I]
-    jmp .loop
-
-.vararg:
-    mov rdi, rbx
-    mov rsi, r13
-    call ast_at
-    mov ecx, [rax + AstNode.b]
-    test ecx, ecx
-    jz .varkw
-    mov rax, rcx
-    call .name_of
-    lea rdi, [r12 + Scope.varnames]
-    mov rsi, rax
-    call sym_add_unique
-.varkw:
-    mov rdi, rbx
-    mov rsi, r13
-    call ast_at
-    mov ecx, [rax + AstNode.c]
-    test ecx, ecx
-    jz .ok
-    mov rax, rcx
-    call .name_of
-    lea rdi, [r12 + Scope.varnames]
-    mov rsi, rax
-    call sym_add_unique
-.ok:
-    mov eax, 1
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
-
-; Local: the PyStrObject of the AST_ARG node in rax.
-.name_of:
-    sub rsp, 8
-    mov rdi, rbx
-    mov rsi, rax
-    call ast_at
-    mov esi, [rax + AstNode.a]
-    mov rdi, rbx
-    call ast_obj_at
-    add rsp, 8
-    ret
-END_FUNC sym_params_into
-
-;; ============================================================================
-;; sym_lp_index(Comp *c, uint32_t scope, PyStrObject *name) -> eax = index, -1
-;; The localsplus slot a name occupies.
-;; ============================================================================
-DEF_FUNC sym_lp_index, 8
-    push rbx
-    push r12
-    push r13
-    mov rbx, rdx
-    call sym_at
-    mov r12, rax
-    xor r13d, r13d
-.scan:
-    cmp r13, [r12 + Scope.localsplus + Buf.len]
-    jae .none
-    mov rax, [r12 + Scope.localsplus + Buf.data]
-    mov rdi, [rax + r13*8]
-    mov rsi, rbx
-    call sym_str_eq
-    test eax, eax
-    jnz .found
-    inc r13
-    jmp .scan
-.found:
-    mov eax, r13d
-    jmp .ret
-.none:
-    mov eax, -1
-.ret:
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
-END_FUNC sym_lp_index
 
 ;; ============================================================================
 ;; sym_note_super(Comp *c, uint32_t scope) -> rax = 1
@@ -3644,12 +2906,215 @@ DEF_FUNC sym_visit_children, SVC_FRAME
     ret
 END_FUNC sym_visit_children
 
+;; ============================================================================
+;; sym_check_debug(rdi = Comp *c, rsi = PyStrObject *name, edx = uint32_t node,
+;;                 ecx = int is_del) -> eax = 1 ok, 0 SyntaxError recorded
+;; Assigning to or deleting `__debug__` is a compile-time SyntaxError.
+;; ============================================================================
+SCD_COMP  equ 8
+SCD_NODE  equ 16
+SCD_DEL   equ 24
+SCD_FRAME equ 40            ; + 1 push = 48, 16-aligned
+DEF_FUNC_LOCAL sym_check_debug, SCD_FRAME
+    push rbx
+    test rsi, rsi
+    jz .scd_ok
+    cmp qword [rsi + PyStrObject.ob_size], 9
+    jne .scd_ok
+    mov [rbp - SCD_COMP], rdi
+    mov [rbp - SCD_NODE], rdx
+    mov [rbp - SCD_DEL], rcx
+    lea rdi, [rsi + PyStrObject.data]
+    lea rsi, [rel sym_debug_name]
+    extern ap_strcmp
+    call ap_strcmp
+    test eax, eax
+    jnz .scd_ok
+    mov rdi, [rbp - SCD_COMP]
+    mov esi, [rbp - SCD_NODE]
+    CSTRING rdx, "cannot assign to __debug__"
+    cmp qword [rbp - SCD_DEL], 0
+    je .scd_err
+    CSTRING rdx, "cannot delete __debug__"
+.scd_err:
+    call comp_error_node
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+.scd_ok:
+    mov eax, 1
+    pop rbx
+    leave
+    ret
+END_FUNC sym_check_debug
+
+;; ============================================================================
+;; sym_visit_future_annot(rdi = Comp *c, esi = uint32_t node) -> eax = 1 ok, 0 err
+;; PEP 563: when `from __future__ import annotations` is active, annotations
+;; are stringified rather than evaluated, so they do not add symbols to any
+;; scope -- but yield, yield from, await, and named expressions inside them
+;; are still SyntaxErrors.
+;; ============================================================================
+SFA_NODE  equ 24
+SFA_KIND  equ 32
+SFA_I     equ 40
+SFA_N     equ 48
+SFA_STEP  equ 56
+SFA_FRAME equ 72            ; + 3 pushes = 96, 16-aligned
+DEF_FUNC_LOCAL sym_visit_future_annot, SFA_FRAME
+    push rbx
+    push r12
+    push r13
+    test esi, esi
+    jz .sfa_ok
+    mov rbx, rdi
+    mov r12d, esi
+    mov [rbp - SFA_NODE], r12
+
+    mov rdi, rbx
+    mov esi, r12d
+    call ast_at
+    test rax, rax
+    jz .sfa_ok
+    mov r13, rax
+    movzx eax, byte [r13 + AstNode.kind]
+    mov [rbp - SFA_KIND], rax
+
+    cmp eax, AST_YIELD
+    je .sfa_yield
+    cmp eax, AST_YIELDFROM
+    je .sfa_yield
+    cmp eax, AST_AWAIT
+    je .sfa_await
+    cmp eax, AST_NAMEDEXPR
+    je .sfa_walrus
+    cmp eax, AST_CONST
+    je .sfa_ok
+    cmp eax, AST_NAME
+    je .sfa_ok
+    cmp eax, AST_EXTRA
+    je .sfa_ok
+    cmp eax, AST_ATTRIBUTE
+    je .sfa_only_a
+    cmp eax, AST_KEYWORD
+    je .sfa_only_b
+    cmp eax, AST_ARG
+    je .sfa_bc_only
+
+    ; Walk a, b, c (re-fetching node pointer around recursive calls).
+    mov esi, [r13 + AstNode.a]
+    test esi, esi
+    jz .sfa_b
+    mov rdi, rbx
+    call sym_visit_future_annot
+    test eax, eax
+    jz .sfa_fail
+.sfa_b:
+    mov rdi, rbx
+    mov esi, r12d
+    call ast_at
+    mov esi, [rax + AstNode.b]
+    test esi, esi
+    jz .sfa_c
+    mov rdi, rbx
+    call sym_visit_future_annot
+    test eax, eax
+    jz .sfa_fail
+.sfa_c:
+    mov rdi, rbx
+    mov esi, r12d
+    call ast_at
+    mov esi, [rax + AstNode.c]
+    test esi, esi
+    jz .sfa_children
+    mov rdi, rbx
+    call sym_visit_future_annot
+    test eax, eax
+    jz .sfa_fail
+
+.sfa_children:
+    mov rdi, rbx
+    mov esi, r12d
+    call ast_at
+    mov ecx, [rax + AstNode.nchild]
+    mov [rbp - SFA_N], rcx
+    mov qword [rbp - SFA_I], 0
+    mov qword [rbp - SFA_STEP], 1
+    cmp qword [rbp - SFA_KIND], AST_COMPARE
+    jne .sfa_cloop
+    ; AST_COMPARE stores (op, node) pairs; nchild is pair count, so walk 1, 3, ...
+    shl rcx, 1
+    mov [rbp - SFA_N], rcx
+    mov qword [rbp - SFA_I], 1
+    mov qword [rbp - SFA_STEP], 2
+.sfa_cloop:
+    mov rax, [rbp - SFA_I]
+    cmp rax, [rbp - SFA_N]
+    jae .sfa_ok
+    mov rdi, rbx
+    mov esi, r12d
+    call ast_at
+    mov rdi, rbx
+    mov rsi, rax
+    mov rdx, [rbp - SFA_I]
+    call ast_child
+    mov esi, eax
+    mov rdi, rbx
+    call sym_visit_future_annot
+    test eax, eax
+    jz .sfa_fail
+    mov rax, [rbp - SFA_STEP]
+    add [rbp - SFA_I], rax
+    jmp .sfa_cloop
+
+.sfa_only_a:
+    mov esi, [r13 + AstNode.a]
+    mov rdi, rbx
+    call sym_visit_future_annot
+    jmp .sfa_ret
+.sfa_only_b:
+    mov esi, [r13 + AstNode.b]
+    mov rdi, rbx
+    call sym_visit_future_annot
+    jmp .sfa_ret
+.sfa_bc_only:
+    jmp .sfa_b
+
+.sfa_yield:
+    CSTRING rdx, "yield expression cannot be used within an annotation"
+    jmp .sfa_err
+.sfa_await:
+    CSTRING rdx, "await expression cannot be used within an annotation"
+    jmp .sfa_err
+.sfa_walrus:
+    CSTRING rdx, "named expression cannot be used within an annotation"
+.sfa_err:
+    mov rdi, rbx
+    mov esi, r12d
+    call comp_error_node
+.sfa_fail:
+    xor eax, eax
+    jmp .sfa_ret
+.sfa_ok:
+    mov eax, 1
+.sfa_ret:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC sym_visit_future_annot
+
 section .rodata
+sym_debug_name: db "__debug__", 0
 sym_dot_zero: db ".0", 0
 sym_lambda_name: db "<lambda>", 0
 
 sym_super_name: db "super", 0
+global sym_class_name
 sym_class_name: db "__class__", 0
+global sym_classdict_name
 sym_classdict_name: db "__classdict__", 0
 
 ASM_INIT

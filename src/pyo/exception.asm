@@ -1269,38 +1269,56 @@ DEF_FUNC exc_setattr, ESA_FRAME
 
 .esa_delete:
     ; `del e.args` and the core exception slots raise TypeError, not AttributeError.
+    ; Check ob_size before ap_strcmp so names with embedded NUL do not match.
+    cmp qword [r12 + PyStrObject.ob_size], 4
+    jne .esa_del_chk_tb
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "args"
     call ap_strcmp
     test eax, eax
     jz .esa_del_args
+.esa_del_chk_tb:
+    cmp qword [r12 + PyStrObject.ob_size], 13
+    jne .esa_del_chk_cause
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__traceback__"
     call ap_strcmp
     test eax, eax
     jz .esa_del_slot
+.esa_del_chk_cause:
+    cmp qword [r12 + PyStrObject.ob_size], 9
+    jne .esa_del_chk_ctx
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__cause__"
     call ap_strcmp
     test eax, eax
     jz .esa_del_slot
+.esa_del_chk_ctx:
+    cmp qword [r12 + PyStrObject.ob_size], 11
+    jne .esa_del_chk_supp
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__context__"
     call ap_strcmp
     test eax, eax
     jz .esa_del_slot
+.esa_del_chk_supp:
+    cmp qword [r12 + PyStrObject.ob_size], 20
+    jne .esa_del_chk_dict
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__suppress_context__"
     call ap_strcmp
     test eax, eax
     jz .esa_del_slot
+.esa_del_chk_dict:
+    cmp qword [r12 + PyStrObject.ob_size], 8
+    jne .esa_delete_dict
     lea rdi, [r12 + PyStrObject.data]
     CSTRING rsi, "__dict__"
     call ap_strcmp
     test eax, eax
     jnz .esa_delete_dict
 .esa_del_slot:
-    FAIL exc_TypeError_type, "cannot delete attribute", .esa_fail
+    FAIL exc_TypeError_type, "attribute may not be deleted", .esa_fail
 .esa_del_args:
     FAIL exc_TypeError_type, "args may not be deleted", .esa_fail
 .esa_delete_dict:
@@ -1473,45 +1491,103 @@ END_FUNC exc_setattr
 ;; exc_isinstance(PyExceptionObject *exc, PyTypeObject *type) -> int (0/1)
 ;; Fails: -1
 ;; Check if exception is an instance of type, walking tp_base chain.
-;; If type is a tuple, checks each element.  Only a target that is not a
-;; class is refused, so a caller naming a static type has nothing to check.
+;; If type is a flat tuple, checks each element (nested tuples and classes not
+;; inheriting from BaseException raise TypeError, matching CPython 3.12).
 ;; ============================================================================
 extern tuple_type
 DEF_FUNC_BARE exc_isinstance
-    ; rdi = exc, rsi = target type (or tuple of types)
-    ; The target is an arbitrary expression -- `except 5:` is legal syntax --
-    ; so classify it before dereferencing.  An immediate's payload is not an
-    ; address; this walked ob_type off it.  Putting the check here covers all
-    ; five callers and the recursion through nested tuples below.
+    ; rdi = exc, rsi = target type (or flat tuple of exception types)
     V_TEST_PTR rsi, rax
-    ja .not_a_class
+    ja exc_isinstance_one.not_a_class
     mov rax, [rsi + PyObject.ob_type]
     lea rcx, [rel tuple_type]
     cmp rax, rcx
     je .tuple_match
+    jmp exc_isinstance_one
 
-    ; A class is anything whose type is one of the three metatypes: the
-    ; builtin exception types carry exc_metatype, a `class E(Exception)`
-    ; heaptype carries user_type_metatype, and everything else type_type.
+.tuple_match:
+    ; rsi = flat tuple of exception types. Validate ALL elements (matching
+    ; CPython's `except (ValueError, 42):` raising TypeError even when
+    ; ValueError matched). Nested tuples are rejected by exc_isinstance_one.
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov rbx, rdi               ; save exc
+    mov r12, [rsi + PyTupleObject.ob_item]       ; type payloads
+    mov r13, [rsi + PyTupleObject.ob_size]        ; count
+    xor r14d, r14d             ; matched flag
+    xor ecx, ecx
+.tuple_loop:
+    cmp rcx, r13
+    jge .tuple_done
+    push rcx                   ; 4 pushes + 1 push + ret = 48 (16-byte aligned)
+    mov rdi, rbx               ; exc
+    mov rsi, [r12 + rcx*8]     ; type element
+    call exc_isinstance_one    ; err: -1 aborts loop and returns -1 below
+    pop rcx
+    cmp eax, -1
+    je .tuple_raised
+    test eax, eax
+    jz .tuple_next
+    mov r14d, 1
+.tuple_next:
+    inc rcx
+    jmp .tuple_loop
+.tuple_done:
+    mov eax, r14d
+.tuple_raised:
+    movsx rax, eax
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+END_FUNC exc_isinstance
+
+;; ============================================================================
+;; exc_isinstance_one(rdi = PyExceptionObject *exc, rsi = target) -> int (0/1)
+;; Fails: -1
+;; Single non-tuple exception target check: must be a class inheriting from
+;; BaseException.
+;; ============================================================================
+DEF_FUNC_BARE exc_isinstance_one
+    V_TEST_PTR rsi, rax
+    ja .not_a_class
+    mov rax, [rsi + PyObject.ob_type]
+
+    ; Fast path: builtin exception types carry exc_metatype and always inherit
+    ; from BaseException.
     lea rcx, [rel exc_metatype]
     cmp rax, rcx
-    je .is_class
+    je .is_exc_class
     lea rcx, [rel type_type]
     cmp rax, rcx
-    je .is_class
+    je .verify_base_exc
     extern user_type_metatype
     lea rcx, [rel user_type_metatype]
     cmp rax, rcx
-    je .is_class
-    ; ...or a metaclass of the program's own: `class E(OSError,
-    ; metaclass=M)` has M for a type, and is still a class.  Ask the flag,
-    ; not the identity -- lib/_ssl.py's SSLError is that shape.
+    je .verify_base_exc
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
     jz .not_a_class
 
-.is_class:
-    ; Single type: the exception's MRO, so a class with several bases is
-    ; caught by an `except` naming any of them.
+.verify_base_exc:
+    ; Any other class must inherit from BaseException (`except int:` raises).
+    push rbp
+    mov rbp, rsp
+    and rsp, -16
+    push rdi
+    push rsi
+    mov rdi, rsi
+    lea rsi, [rel exc_BaseException_type]
+    call type_is_subtype
+    pop rsi
+    pop rdi
+    leave
+    test eax, eax
+    jz .not_a_class
+
+.is_exc_class:
     mov rdi, [rdi + PyExceptionObject.ob_type]
     jmp type_is_subtype
 .not_a_class:
@@ -1522,49 +1598,7 @@ DEF_FUNC_BARE exc_isinstance
     mov rax, -1
     leave
     ret
-.not_match:
-    xor eax, eax
-    ret
-
-.tuple_match:
-    ; rsi = tuple of types. Check each element.
-    push rbx
-    push r12
-    push r13
-    mov rbx, rdi               ; save exc
-    mov r12, [rsi + PyTupleObject.ob_item]       ; type payloads
-    mov r13, [rsi + PyTupleObject.ob_size]        ; count
-    xor ecx, ecx
-.tuple_loop:
-    cmp rcx, r13
-    jge .tuple_no_match
-    push rcx
-    mov rdi, rbx               ; exc
-    mov rsi, [r12 + rcx*8]    ; type element
-    ; Recursive call for nested tuples
-    call exc_isinstance         ; err: .tuple_found hands a -1 on as it is
-    pop rcx
-    test eax, eax
-    jnz .tuple_found
-    inc rcx
-    jmp .tuple_loop
-.tuple_found:
-    cmp eax, -1
-    je .tuple_raised            ; an element that is not a class
-    mov eax, 1
-.tuple_raised:
-    movsx rax, eax
-    pop r13
-    pop r12
-    pop rbx
-    ret
-.tuple_no_match:
-    xor eax, eax
-    pop r13
-    pop r12
-    pop rbx
-    ret
-END_FUNC exc_isinstance
+END_FUNC exc_isinstance_one
 
 ;; ============================================================================
 ;; type_is_exc_subclass(PyTypeObject *type) -> int (0/1)
@@ -2229,6 +2263,37 @@ DEF_FUNC exc_install_methods, EIM_FRAME
     mov rdi, rbx
     extern oserror_install_members
     call oserror_install_members
+
+    ; Install keyword-aware __init__ on ImportError, AttributeError, and NameError
+    ; so BaseException.__init__ does not reset their named attributes while
+    ; re-calling their own __init__ parses/resets them.
+    extern exc_kw_method_init
+    call dict_new
+    test rax, rax
+    jz .eim_out
+    mov rbx, rax
+    mov [rel exc_ImportError_type + PyTypeObject.tp_dict], rbx
+    EXC_ADD_METHOD exc_kw_method_init, "__init__"
+    lea rdi, [rel exc_ImportError_type]
+    call type_stamp_methods
+
+    call dict_new
+    test rax, rax
+    jz .eim_out
+    mov rbx, rax
+    mov [rel exc_AttributeError_type + PyTypeObject.tp_dict], rbx
+    EXC_ADD_METHOD exc_kw_method_init, "__init__"
+    lea rdi, [rel exc_AttributeError_type]
+    call type_stamp_methods
+
+    call dict_new
+    test rax, rax
+    jz .eim_out
+    mov rbx, rax
+    mov [rel exc_NameError_type + PyTypeObject.tp_dict], rbx
+    EXC_ADD_METHOD exc_kw_method_init, "__init__"
+    lea rdi, [rel exc_NameError_type]
+    call type_stamp_methods
 .eim_out:
     pop rbx
     leave
@@ -2533,7 +2598,20 @@ DEF_FUNC exc_type_call, ETC_FRAME
     ret
 
 .default_exc_create:
+    ; Validate SyntaxError(msg, info) tuple length and normalize
+    ; UnicodeDecodeError(enc, bytearray, ...) object to bytes.
+    mov rdi, rbx
+    mov rsi, [rbp - ETC_ARGS]
+    mov rdx, [rbp - ETC_NARGS]
+    extern exc_validate_ctor_args
+    call exc_validate_ctor_args
+    ERR_M1 .etc_fail
+    push rax                            ; optional owned replacement for args[1]
+    sub rsp, 8
+
     ; Get message from args[0] if nargs >= 1
+    mov rdx, [rbp - ETC_NARGS]
+    mov rsi, [rbp - ETC_ARGS]
     test edx, edx
     jz .no_args
     mov rsi, [rsi]           ; args[0] is already the message Value
@@ -2551,7 +2629,7 @@ DEF_FUNC exc_type_call, ETC_FRAME
     ; exc_new already created a 0-or-1 element args tuple, replace if nargs > 1
     mov rcx, [rbp - ETC_NARGS]
     cmp rcx, 2
-    jl .done
+    jl .drop_repl
 
     ; Need to build a proper args tuple with all nargs items
     mov rdi, rcx
@@ -2579,12 +2657,34 @@ DEF_FUNC exc_type_call, ETC_FRAME
     test rax, rax
     jz .set_new_args
     push r12
+    sub rsp, 8
     mov rdi, rax
     call obj_decref
+    add rsp, 8
     pop r12
 .set_new_args:
     mov rdi, [rbp - ETC_EXC]
     mov [rdi + PyExceptionObject.exc_args], r12
+.drop_repl:
+    add rsp, 8
+    pop rdi
+    test rdi, rdi
+    jz .done
+    ; Store converted bytes as .object while preserving original .args[1].
+    push rdi
+    sub rsp, 8
+    CSTRING rdi, "object"
+    call str_from_cstr_heap
+    mov [rsp], rax
+    mov rdi, [rbp - ETC_EXC]
+    mov rsi, rax
+    mov rdx, [rsp + 8]
+    xor ecx, ecx
+    call exc_setattr            ; err: storing 'object' on UnicodeDecodeError
+    pop rdi
+    call obj_decref
+    pop rdi
+    call obj_decref
 
 .done:
     cmp qword [rbp - ETC_KWFAM], 0

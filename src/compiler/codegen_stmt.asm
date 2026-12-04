@@ -1747,6 +1747,44 @@ DEF_FUNC_LOCAL cg_s_assert, CST_FRAME
     mov rsi, r13
     call ast_at
     mov edx, [rax + AstNode.a]
+    ; Warn on `assert (a, b)` (a non-empty tuple test is always truthy,
+    ; whether kept as AST_TUPLE or constant-folded into an AST_CONST tuple).
+    push rdx
+    push rdx                            ; 16-byte aligned
+    mov rdi, rbx
+    mov esi, edx
+    call ast_at
+    movzx ecx, byte [rax + AstNode.kind]
+    cmp ecx, AST_TUPLE
+    je .csa_chk_tuple_node
+    cmp ecx, AST_CONST
+    jne .csa_no_warn
+    mov esi, [rax + AstNode.a]
+    mov rdi, rbx
+    call ast_obj_at
+    test rax, rax
+    jz .csa_no_warn
+    V_TEST_PTR rax, rcx
+    ja .csa_no_warn
+    extern tuple_type
+    lea rcx, [rel tuple_type]
+    cmp [rax + PyObject.ob_type], rcx
+    jne .csa_no_warn
+    cmp qword [rax + PyTupleObject.ob_size], 0
+    je .csa_no_warn
+    jmp .csa_do_warn
+.csa_chk_tuple_node:
+    cmp dword [rax + AstNode.nchild], 0
+    je .csa_no_warn
+.csa_do_warn:
+    mov rdi, rbx
+    CSTRING rsi, "assertion is always true, perhaps remove parentheses?"
+    mov edx, [rbp - CST_LINE]
+    extern comp_warn
+    call comp_warn
+.csa_no_warn:
+    pop rdx
+    pop rdx
     mov rdi, rbx
     mov rsi, r12
     call cg_expr

@@ -37,6 +37,7 @@ extern ast_make
 extern ast_end_here
 extern ast_mark
 extern ast_obj
+extern ast_obj_at
 extern ast_push
 extern comp_msg_i64
 extern comp_error
@@ -662,7 +663,7 @@ DEF_FUNC par_number, PN_FRAME
     je .len_ok
 .too_many_digits:
     mov rdi, rbx
-    CSTRING rsi, "Exceeds the limit for integer string conversion"
+    CSTRING rsi, "Exceeds the limit (4300 digits) for integer string conversion - Consider hexadecimal for huge integer literals to avoid decimal conversion limits."
     call par_syntax_error
     xor eax, eax
     jmp .cleanup
@@ -1679,9 +1680,24 @@ DEF_FUNC pf_group, PG_FRAME
     dec rcx
     mov eax, [rax + rcx*4]
     mov [rbx + Comp.pending + Buf.len], rcx
+    push rax
+    push rax                            ; 16-byte aligned
+    mov rdi, rbx
+    mov esi, eax
+    call ast_at
+    cmp byte [rax + AstNode.kind], AST_STARRED
+    pop rax
+    pop rcx
+    je .bad_starred
     pop rbx
     leave
     ret
+.bad_starred:
+    mov rdi, rbx
+    mov esi, eax
+    CSTRING rdx, "cannot use starred expression here"
+    call comp_error_node
+    jmp .fail
 
 .make_tuple:
     mov rdi, rbx
@@ -1748,6 +1764,10 @@ DEF_FUNC pf_list, PG_FRAME
     call par_kind
     cmp eax, TOK_COMMA
     je .comma_ok
+    cmp eax, TOK_FOR
+    je .forgot_comp_parens
+    cmp eax, TOK_ASYNC
+    je .maybe_forgot_comp_parens
     mov rdi, rbx
     call par_last_pushed
     mov rsi, rax
@@ -1756,6 +1776,16 @@ DEF_FUNC pf_list, PG_FRAME
     test eax, eax
     jnz .fail
     jmp .close
+.maybe_forgot_comp_parens:
+    mov rdi, rbx
+    call par_peek_next
+    cmp word [rax + Token.kind], TOK_FOR
+    jne .close
+.forgot_comp_parens:
+    mov rdi, rbx
+    CSTRING rsi, "did you forget parentheses around the comprehension target?"
+    call par_syntax_error
+    jmp .fail
 .comma_ok:
     mov rdi, rbx
     call par_advance
@@ -1856,6 +1886,8 @@ DEF_FUNC pf_dictset, PD_FRAME
     call par_kind
     cmp eax, TOK_COLON
     je .dict_first
+    cmp eax, TOK_EQUAL
+    je .dict_eq_err
     cmp eax, TOK_FOR
     je .setcomp
     cmp eax, TOK_ASYNC
@@ -1877,6 +1909,22 @@ DEF_FUNC pf_dictset, PD_FRAME
     pop rbx
     leave
     ret
+.dict_eq_err:
+    push r8
+    push r8
+    mov rdi, rbx
+    mov esi, r8d
+    call ast_at
+    cmp byte [rax + AstNode.kind], AST_CONST
+    pop r8
+    pop rsi
+    CSTRING rdx, "cannot assign to expression here. Maybe you meant '==' instead of '='?"
+    jne .dict_eq_emit
+    CSTRING rdx, "cannot assign to literal here. Maybe you meant '==' instead of '='?"
+.dict_eq_emit:
+    mov rdi, rbx
+    call comp_error_node
+    jmp .fail
 .dict_first:
     mov [rbp - PD_KEY], r8
     mov rdi, rbx
@@ -1938,6 +1986,10 @@ DEF_FUNC pf_dictset, PD_FRAME
     call par_kind
     cmp eax, TOK_COMMA
     je .comma_ok
+    cmp eax, TOK_FOR
+    je .forgot_comp_parens
+    cmp eax, TOK_ASYNC
+    je .maybe_forgot_comp_parens
     mov rdi, rbx
     call par_last_pushed
     mov rsi, rax
@@ -1946,6 +1998,16 @@ DEF_FUNC pf_dictset, PD_FRAME
     test eax, eax
     jnz .fail
     jmp .close
+.maybe_forgot_comp_parens:
+    mov rdi, rbx
+    call par_peek_next
+    cmp word [rax + Token.kind], TOK_FOR
+    jne .close
+.forgot_comp_parens:
+    mov rdi, rbx
+    CSTRING rsi, "did you forget parentheses around the comprehension target?"
+    call par_syntax_error
+    jmp .fail
 .comma_ok:
     mov rdi, rbx
     call par_advance
@@ -2519,7 +2581,7 @@ DEF_FUNC in_call, ICL_FRAME
     mov rdi, rbx
     call par_advance                    ; the '='
     mov rdi, rbx
-    mov esi, BP_NONE
+    mov esi, BP_WALRUS
     call par_expr
     test rax, rax
     jz .fail
@@ -2542,6 +2604,8 @@ DEF_FUNC in_call, ICL_FRAME
     je .star_arg
     cmp eax, TOK_DOUBLESTAR
     je .star_arg
+    cmp eax, TOK_YIELD
+    je .yield_arg_err
     mov rdi, rbx
     mov esi, BP_NONE
     call par_expr
@@ -2562,11 +2626,25 @@ DEF_FUNC in_call, ICL_FRAME
     call par_kind
     mov ecx, eax
     pop rax
+    cmp ecx, TOK_EQUAL
+    je .expr_assign_err
     cmp ecx, TOK_FOR
     je .genexp_arg
     cmp ecx, TOK_ASYNC
     je .genexp_arg
     jmp .push_arg
+.expr_assign_err:
+    ; `f(a + b = 1)` or `f(1 = 2)`: non-name target followed by `=`.
+    mov rdi, rbx
+    mov esi, eax
+    CSTRING rdx, 'expression cannot contain assignment, perhaps you meant "=="?'
+    call comp_error_node
+    jmp .fail
+.yield_arg_err:
+    mov rdi, rbx
+    CSTRING rsi, "invalid syntax"
+    call par_syntax_error
+    jmp .fail
 .genexp_arg:
     mov rdi, rbx
     mov esi, AST_GENEXP
@@ -2578,6 +2656,12 @@ DEF_FUNC in_call, ICL_FRAME
     test rax, rax
     jz .fail
     mov [rbp - ICL_GEN], rax
+    ; Unparenthesised genexp is only legal as the SOLE argument: if any
+    ; argument preceded it, reject it right away.
+    mov rcx, [rbx + Comp.pending + Buf.len]
+    cmp rcx, [rbp - ICL_MARK]
+    je .push_arg
+    jmp .bad_genexp_err
 .push_arg:
     ; Argument order.  CPython's parser rejects a positional after a keyword
     ; and a `*a` after a `**k`; ours accepted `f(a=1, b)` outright, and the
@@ -2646,6 +2730,43 @@ DEF_FUNC in_call, ICL_FRAME
     jnz .fail
     jmp .close
 .comma_ok:
+    ; If a bare generator expression was just parsed, a trailing comma or
+    ; following argument means it was not the sole argument.
+    cmp qword [rbp - ICL_GEN], 0
+    je .comma_no_gen
+.bad_genexp_err:
+    ; Span starts at the genexp's elt (not the call's '(') and ends at genexp end.
+    mov rdi, rbx
+    mov esi, [rbp - ICL_GEN]
+    call ast_at
+    mov esi, [rax + AstNode.a]          ; elt node
+    mov rdi, rbx
+    call ast_at
+    mov ecx, [rax + AstNode.lineno]
+    mov r8d, [rax + AstNode.col]
+    push rcx
+    push r8
+    mov rdi, rbx
+    mov esi, [rbp - ICL_GEN]
+    call ast_span_at
+    pop r8
+    pop rcx
+    mov r9d, ecx
+    lea r10d, [r8d + 1]
+    test rax, rax
+    jz .bge_emit
+    cmp dword [rax + AstSpan.end_lineno], -1
+    je .bge_emit
+    mov r9d, [rax + AstSpan.end_lineno]
+    mov r10d, [rax + AstSpan.end_col]
+.bge_emit:
+    mov rdi, rbx
+    lea rsi, [rel exc_SyntaxError_type]
+    CSTRING rdx, "Generator expression must be parenthesized"
+    extern comp_error_node
+    call comp_error_span
+    jmp .fail
+.comma_no_gen:
     mov rdi, rbx
     call par_peek
     TOK_POS rax
@@ -3306,7 +3427,7 @@ DEF_FUNC in_walrus, IW_FRAME
     mov rdi, rbx
     call par_advance                    ; `:=`
     mov rdi, rbx
-    mov esi, BP_LAMBDA
+    mov esi, BP_WALRUS
     call par_expr
     test rax, rax
     jz .fail
@@ -3336,7 +3457,12 @@ DEF_FUNC in_walrus, IW_FRAME
     je .bt_lambda
     cmp ecx, AST_CONST
     je .bt_literal
+    cmp ecx, AST_NAMEDEXPR
+    je .bt_invalid
     CSTRING rsi, "cannot use assignment expressions with expression"
+    jmp .bt_report
+.bt_invalid:
+    CSTRING rsi, "invalid syntax"
     jmp .bt_report
 .bt_tuple:
     CSTRING rsi, "cannot use assignment expressions with tuple"
@@ -3414,6 +3540,20 @@ DEF_FUNC par_forgot_comma, PFC_FRAME
     mov r9d, [rax + Token.lineno]
     mov r10d, [rax + Token.col]
     add r10d, [rax + Token.len]
+    ; If a bracket was never closed and the following token is on a later line
+    ; (e.g. `a = ( 1, 2, 3\nb=3` or `[interesting\nfoo()\n`), report the
+    ; unclosed bracket rather than guessing a missing comma.
+    cmp dword [rbx + Comp.lex + Lexer.paren_depth], 0
+    je .pfc_emit
+    cmp r9d, [rbp - PFC_LINE]
+    je .pfc_emit
+    mov rdi, rbx
+    call par_unclosed
+    mov eax, 1
+    pop rbx
+    leave
+    ret
+.pfc_emit:
     mov ecx, [rbp - PFC_LINE]
     mov r8d, [rbp - PFC_COL]
     mov rdi, rbx

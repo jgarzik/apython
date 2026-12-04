@@ -62,14 +62,6 @@ An entry leaves this file in the commit that closes it.
   an allocation per call -- worth threading a (pointer, length) pair through
   the bodies if bytearray ever becomes hot.
 
-- **A dict does not share its key table, so `gc.get_referents` reports its
-  keys.**  CPython gives a dict whose keys are all strings a shared key table
-  that the dict does not own, so its `tp_traverse` does not visit the keys and
-  `gc.get_referents({"a": 1})` answers with the values alone.  Here the keys
-  are the dict's own and are reported, which is what the traverse honestly
-  walks.  Sharing key tables is a whole second dict layout, and the number it
-  would buy is a report about the layout rather than about the program.
-
 - **`gc.freeze()` moves nothing.**  CPython's permanent generation exists so
   that a program can freeze everything alive after startup and stop the
   collector dirtying those pages -- which matters to a forking server and to

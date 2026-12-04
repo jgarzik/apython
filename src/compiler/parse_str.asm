@@ -201,9 +201,13 @@ DEF_FUNC par_escape_one, PSE_FRAME
     cmp al, 'N'
     je .e_named
 .e_unknown:
-    ; An unrecognised escape keeps the backslash and records a SyntaxWarning.
+    ; An unrecognised escape keeps the backslash and records at most one
+    ; SyntaxWarning per string literal (matching CPython's warn_invalid_escape).
     push rax
     sub rsp, 8
+    cmp dword [rbx + Comp.str_warned], 0
+    jne .e_unknown_nowarn
+    mov dword [rbx + Comp.str_warned], 1
     ; Format "invalid escape sequence '\X'" into comp_msg_start buffer.
     extern comp_msg_start, comp_msg_cstr, comp_warn
     push rax
@@ -212,7 +216,7 @@ DEF_FUNC par_escape_one, PSE_FRAME
     mov rdi, rax
     push rax
     sub rsp, 8
-    CSTRING rsi, "invalid escape sequence '\\"
+    CSTRING rsi, "invalid escape sequence '\"
     call comp_msg_cstr
     mov rcx, [rsp + 24]                 ; the escaped byte
     mov byte [rax], cl
@@ -227,6 +231,7 @@ DEF_FUNC par_escape_one, PSE_FRAME
     mov edx, [rdx + rax + Token.lineno]
     mov rdi, rbx
     call comp_warn
+.e_unknown_nowarn:
     mov rdi, [rbp - PSE_OUT]
     mov esi, 92
     call buf_push_u8
@@ -275,6 +280,42 @@ DEF_FUNC par_escape_one, PSE_FRAME
     dec ecx
     jnz .oct_loop
 .oct_done:
+    ; Octal escape > 0o377 (255) emits a SyntaxWarning in Python 3.12 (at most
+    ; one escape warning per literal).
+    cmp qword [rbp - PSE_ACC], 255
+    jbe .oct_emit
+    cmp dword [rbx + Comp.str_warned], 0
+    jne .oct_emit
+    mov dword [rbx + Comp.str_warned], 1
+    extern comp_msg_start, comp_msg_cstr, comp_warn
+    call comp_msg_start
+    push rax
+    push rax                            ; 16-byte aligned
+    mov rdi, rax
+    CSTRING rsi, "invalid octal escape sequence '\"
+    call comp_msg_cstr
+    mov r12, [rbp - PSE_ESC]
+    inc r12                             ; first octal digit
+.oct_wcopy:
+    cmp r12, [rbp - PSE_P]
+    jae .oct_wend
+    mov cl, [r12]
+    mov [rax], cl
+    inc rax
+    inc r12
+    jmp .oct_wcopy
+.oct_wend:
+    mov byte [rax], 0x27                ; closing quote
+    mov byte [rax + 1], 0
+    pop rsi
+    pop rdx
+    mov eax, [rbx + Comp.tok_idx]
+    mov rdx, [rbx + Comp.tokens + Buf.data]
+    imul rax, rax, Token_size
+    mov edx, [rdx + rax + Token.lineno]
+    mov rdi, rbx
+    call comp_warn
+.oct_emit:
     mov rdi, [rbp - PSE_OUT]
     mov rsi, [rbp - PSE_ACC]
     cmp qword [rbp - PSE_BYTES], 0
@@ -356,18 +397,22 @@ DEF_FUNC par_escape_one, PSE_FRAME
     mov r13d, 2
     jmp .hex_common
 .e_hex4:
+    cmp qword [rbp - PSE_BYTES], 0
+    je .e_hex4_str
+    mov eax, 'u'
+    jmp .e_unknown
+.e_hex4_str:
     mov r13d, 4
     jmp .hex_common
 .e_hex8:
+    cmp qword [rbp - PSE_BYTES], 0
+    je .e_hex8_str
+    mov eax, 'U'
+    jmp .e_unknown
+.e_hex8_str:
     mov r13d, 8
 .hex_common:
     mov [rbp - PSE_WANT], r13
-    ; \u and \U have no meaning in a bytes literal; only \x does.
-    cmp r13d, 2
-    je .hex_go
-    cmp qword [rbp - PSE_BYTES], 0
-    jne .pe_bad
-.hex_go:
     mov qword [rbp - PSE_ACC], 0
 .hex_loop:
     test r13d, r13d
@@ -462,6 +507,7 @@ DEF_FUNC par_string_body, PB_FRAME
     mov rbx, rdi
     mov [rbp - PB_TOK], rsi
     mov [rbp - PB_OUT], rdx
+    mov dword [rbx + Comp.str_warned], 0
 
     movzx eax, word [rsi + Token.flags]
     xor ecx, ecx
@@ -506,11 +552,113 @@ DEF_FUNC par_string_body, PB_FRAME
     mov [rbp - PB_CONTENT], r12
     mov [rbp - PB_END], r13
 
+    ; Validate raw source bytes of str literals as strict UTF-8 so invalid
+    ; byte sequences in in-memory compile(b"'\xff'", ...) raise SyntaxError.
+    cmp qword [rbp - PB_BYTES], 0
+    jne .loop
+    mov rcx, r12
+.pb_u8_loop:
+    cmp rcx, r13
+    jae .loop
+    movzx eax, byte [rcx]
+    test al, 0x80
+    jz .pb_u8_1
+    cmp al, 0xC2
+    jb .pb_u8_bad
+    cmp al, 0xE0
+    jb .pb_u8_2
+    cmp al, 0xF0
+    jb .pb_u8_3
+    cmp al, 0xF5
+    jae .pb_u8_bad
+    lea r8, [rcx + 4]
+    cmp r8, r13
+    ja .pb_u8_bad
+    movzx edx, byte [rcx + 1]
+    mov r9d, edx
+    and r9d, 0xC0
+    cmp r9d, 0x80
+    jne .pb_u8_bad
+    cmp al, 0xF0
+    jne .pb_u8_4hi
+    cmp dl, 0x90
+    jb .pb_u8_bad
+.pb_u8_4hi:
+    cmp al, 0xF4
+    jne .pb_u8_4tail
+    cmp dl, 0x90
+    jae .pb_u8_bad
+.pb_u8_4tail:
+    movzx edx, byte [rcx + 2]
+    and edx, 0xC0
+    cmp edx, 0x80
+    jne .pb_u8_bad
+    movzx edx, byte [rcx + 3]
+    and edx, 0xC0
+    cmp edx, 0x80
+    jne .pb_u8_bad
+    add rcx, 4
+    jmp .pb_u8_loop
+.pb_u8_3:
+    lea r8, [rcx + 3]
+    cmp r8, r13
+    ja .pb_u8_bad
+    movzx edx, byte [rcx + 1]
+    mov r9d, edx
+    and r9d, 0xC0
+    cmp r9d, 0x80
+    jne .pb_u8_bad
+    cmp al, 0xE0
+    jne .pb_u8_3sur
+    cmp dl, 0xA0
+    jb .pb_u8_bad
+.pb_u8_3sur:
+    cmp al, 0xED
+    jne .pb_u8_3tail
+    cmp dl, 0xA0
+    jae .pb_u8_bad
+.pb_u8_3tail:
+    movzx edx, byte [rcx + 2]
+    and edx, 0xC0
+    cmp edx, 0x80
+    jne .pb_u8_bad
+    add rcx, 3
+    jmp .pb_u8_loop
+.pb_u8_2:
+    lea r8, [rcx + 2]
+    cmp r8, r13
+    ja .pb_u8_bad
+    movzx edx, byte [rcx + 1]
+    and edx, 0xC0
+    cmp edx, 0x80
+    jne .pb_u8_bad
+    add rcx, 2
+    jmp .pb_u8_loop
+.pb_u8_1:
+    inc rcx
+    jmp .pb_u8_loop
+.pb_u8_bad:
+    mov rax, [rbp - PB_TOK]
+    mov r8d, [rax + Token.lineno]
+    mov r9d, [rax + Token.col]
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, rcx
+    mov rcx, r13
+    extern comp_error_bad_utf8
+    call comp_error_bad_utf8
+    jmp .failed
+
 .loop:
     mov r12, [rbp - PB_P]
     cmp r12, [rbp - PB_END]
     jae .ok
     movzx eax, byte [r12]
+    cmp qword [rbp - PB_BYTES], 0
+    je .not_nonascii
+    test al, 0x80
+    jnz .non_ascii_bytes
+.not_nonascii:
     cmp al, 92                          ; backslash
     je .escape
     mov rdi, [rbp - PB_OUT]
@@ -530,6 +678,16 @@ DEF_FUNC par_string_body, PB_FRAME
     jmp .loop
 
 .real_escape:
+    ; In a bytes literal, a backslash cannot escape a raw non-ASCII byte either.
+    cmp qword [rbp - PB_BYTES], 0
+    je .real_escape_go
+    mov rax, [rbp - PB_P]
+    inc rax
+    cmp rax, [rbp - PB_END]
+    jae .real_escape_go
+    test byte [rax], 0x80
+    jnz .non_ascii_bytes
+.real_escape_go:
     ; The escape decoder is shared with the literal parts of f-strings.
     mov rdi, rbx
     mov rsi, [rbp - PB_OUT]
@@ -558,6 +716,11 @@ DEF_FUNC par_string_body, PB_FRAME
     pop rbx
     leave
     ret
+.non_ascii_bytes:
+    mov rdi, rbx
+    CSTRING rsi, "bytes can only contain ASCII literal characters"
+    call par_syntax_error
+    jmp .failed
 .fstring_unsupported:
     mov rdi, rbx
     CSTRING rsi, "f-strings are not supported yet"

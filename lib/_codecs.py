@@ -1412,7 +1412,7 @@ def _encode_text(obj, encoding="utf-8", errors="strict"):
     return out
 
 
-def _decode_source(data, filename="<string>"):
+def _decode_source(data, filename="<string>", is_file=False):
     """Decode Python source bytes according to PEP 263 (coding cookie + BOM).
 
     Called from the compiler's C/ASM entry points only when the raw bytes
@@ -1478,7 +1478,7 @@ def _decode_source(data, filename="<string>"):
         norm = _normal_name(cookie)
         if has_bom and norm != "utf-8":
             raise SyntaxError(
-                "encoding problem: %s with BOM" % norm, (filename, 0, 0, "")
+                "encoding problem: %s with BOM" % norm, (filename, 0, -1, None)
             )
         try:
             ci = lookup(norm)
@@ -1502,10 +1502,19 @@ def _decode_source(data, filename="<string>"):
             )
         return out
 
-    # BOM with no coding cookie -> decode as UTF-8
+    # No coding cookie -> decode as UTF-8
     try:
         return b.decode("utf-8", "strict")
     except UnicodeDecodeError as exc:
+        if is_file and not has_bom:
+            bad_byte = b[exc.start]
+            lineno = b[:exc.start].count(b"\n") + 1
+            raise SyntaxError(
+                "Non-UTF-8 code starting with '\\x%02x' in file %s on line %d, "
+                "but no encoding declared; see https://peps.python.org/pep-0263/ for details"
+                % (bad_byte, filename, lineno),
+                (filename, lineno, 0, None),
+            ) from None
         raise SyntaxError(
             "(unicode error) %s" % exc, (filename, 1, 0, "")
         ) from None

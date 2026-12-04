@@ -1092,6 +1092,50 @@ DEF_FUNC_LOCAL cg_e_name, CE_FRAME
     mov esi, [rax + AstNode.a]
     mov rdi, rbx
     call ast_obj_at
+    ; `__debug__` is a compile-time constant (True when optimize == 0, False
+    ; otherwise), never a runtime global lookup.
+    cmp qword [rax + PyStrObject.ob_size], 9
+    jne .not_debug
+    push rax
+    push rax                            ; 16-byte aligned
+    lea rdi, [rax + PyStrObject.data]
+    CSTRING rsi, "__debug__"
+    extern ap_strcmp
+    call ap_strcmp
+    test eax, eax
+    pop rax
+    pop rdx
+    jnz .not_debug
+    extern main_sysflags
+    extern bool_true
+    extern bool_false
+    mov rax, [gs:ThreadState.comp_optimize_override]
+    test rax, rax
+    jnz .dbg_opt_ov
+    movzx eax, byte [rel main_sysflags + SF_OPTIMIZE]
+    jmp .dbg_opt_val
+.dbg_opt_ov:
+    dec rax
+.dbg_opt_val:
+    lea rsi, [rel bool_true]
+    test eax, eax
+    jz .dbg_emit_const
+    lea rsi, [rel bool_false]
+.dbg_emit_const:
+    mov rdi, r12
+    call cg_const
+    mov rdx, rax
+    mov rdi, r12
+    mov esi, OP_LOAD_CONST
+    mov ecx, [r12 + CompUnit.curline]
+    call cg_emit
+    mov eax, 1
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.not_debug:
     mov rdx, rax
     mov rdi, rbx
     mov rsi, r12
@@ -1506,6 +1550,285 @@ DEF_FUNC_LOCAL cg_check_compare, CCC_FRAME
     leave
     ret
 END_FUNC cg_check_compare
+
+;; ============================================================================
+;; cg_literal_type_name(rdi = Comp *c, esi = uint32_t node)
+;;   -> rax = type name C string, edx = class (1=non-callable seq, 2=non-subscr
+;;      & non-callable, 3=non-callable dict, 4=callable non-subscr lambda), or
+;;      rax = 0 if not a literal expression.
+;; ============================================================================
+DEF_FUNC_LOCAL cg_literal_type_name, 8
+    push rbx
+    mov rbx, rdi
+    call ast_at
+    test rax, rax
+    jz .clt_none
+    movzx ecx, byte [rax + AstNode.kind]
+    cmp ecx, AST_TUPLE
+    je .clt_tuple
+    cmp ecx, AST_LIST
+    je .clt_list
+    cmp ecx, AST_LISTCOMP
+    je .clt_list
+    cmp ecx, AST_SET
+    je .clt_set
+    cmp ecx, AST_SETCOMP
+    je .clt_set
+    cmp ecx, AST_DICT
+    je .clt_dict
+    cmp ecx, AST_DICTCOMP
+    je .clt_dict
+    cmp ecx, AST_GENEXP
+    je .clt_gen
+    cmp ecx, AST_JOINEDSTR
+    je .clt_str
+    cmp ecx, AST_LAMBDA
+    je .clt_lambda
+    cmp ecx, AST_CONST
+    jne .clt_none
+
+    mov esi, [rax + AstNode.a]
+    mov rdi, rbx
+    call ast_obj_at
+    test rax, rax
+    jz .clt_none
+    V_IS_INT rax, rcx
+    jae .clt_int
+    V_IS_FLOAT rax, rcx
+    jb .clt_float
+    mov rcx, [rax + PyObject.ob_type]
+    extern str_type, bytes_type, int_type, float_type, complex_type
+    extern bool_type, none_type, ellipsis_type, tuple_type
+    lea rdx, [rel tuple_type]
+    cmp rcx, rdx
+    je .clt_tuple
+    lea rdx, [rel str_type]
+    cmp rcx, rdx
+    je .clt_str
+    lea rdx, [rel bytes_type]
+    cmp rcx, rdx
+    je .clt_bytes
+    lea rdx, [rel bool_type]
+    cmp rcx, rdx
+    je .clt_bool
+    lea rdx, [rel int_type]
+    cmp rcx, rdx
+    je .clt_int
+    lea rdx, [rel float_type]
+    cmp rcx, rdx
+    je .clt_float
+    lea rdx, [rel complex_type]
+    cmp rcx, rdx
+    je .clt_complex
+    lea rdx, [rel none_type]
+    cmp rcx, rdx
+    je .clt_nonetype
+    lea rdx, [rel ellipsis_type]
+    cmp rcx, rdx
+    je .clt_ellipsis
+    jmp .clt_none
+
+.clt_tuple:
+    CSTRING rax, "tuple"
+    mov edx, 1
+    jmp .clt_ret
+.clt_list:
+    CSTRING rax, "list"
+    mov edx, 1
+    jmp .clt_ret
+.clt_str:
+    CSTRING rax, "str"
+    mov edx, 1
+    jmp .clt_ret
+.clt_bytes:
+    CSTRING rax, "bytes"
+    mov edx, 1
+    jmp .clt_ret
+.clt_set:
+    CSTRING rax, "set"
+    mov edx, 2
+    jmp .clt_ret
+.clt_gen:
+    CSTRING rax, "generator"
+    mov edx, 2
+    jmp .clt_ret
+.clt_int:
+    CSTRING rax, "int"
+    mov edx, 2
+    jmp .clt_ret
+.clt_float:
+    CSTRING rax, "float"
+    mov edx, 2
+    jmp .clt_ret
+.clt_complex:
+    CSTRING rax, "complex"
+    mov edx, 2
+    jmp .clt_ret
+.clt_bool:
+    CSTRING rax, "bool"
+    mov edx, 2
+    jmp .clt_ret
+.clt_nonetype:
+    CSTRING rax, "NoneType"
+    mov edx, 2
+    jmp .clt_ret
+.clt_ellipsis:
+    CSTRING rax, "ellipsis"
+    mov edx, 2
+    jmp .clt_ret
+.clt_dict:
+    CSTRING rax, "dict"
+    mov edx, 3
+    jmp .clt_ret
+.clt_lambda:
+    CSTRING rax, "function"
+    mov edx, 4
+    jmp .clt_ret
+.clt_none:
+    xor eax, eax
+    xor edx, edx
+.clt_ret:
+    pop rbx
+    leave
+    ret
+END_FUNC cg_literal_type_name
+
+;; ============================================================================
+;; cg_emit_missed_comma(rdi = Comp *c, rsi = type name, rdx = tail, ecx = line)
+;;   -> nothing
+;; Formats "'<type><tail>" and records a SyntaxWarning via comp_warn.
+;; ============================================================================
+CEMC_COMP equ 8
+CEMC_TYPE equ 16
+CEMC_TAIL equ 24
+CEMC_LINE equ 32
+CEMC_FRAME equ 40           ; + 1 push = 48, 16-aligned
+DEF_FUNC_LOCAL cg_emit_missed_comma, CEMC_FRAME
+    push rbx
+    mov [rbp - CEMC_COMP], rdi
+    mov [rbp - CEMC_TYPE], rsi
+    mov [rbp - CEMC_TAIL], rdx
+    mov [rbp - CEMC_LINE], rcx
+    extern comp_msg_start, comp_msg_cstr
+    call comp_msg_start
+    mov rbx, rax
+    mov rdi, rbx
+    mov rax, [rbp - CEMC_TAIL]
+    cmp byte [rax], "'"
+    jne .cemc_no_quote
+    CSTRING rsi, "'"
+    call comp_msg_cstr
+    mov rdi, rax
+.cemc_no_quote:
+    mov rsi, [rbp - CEMC_TYPE]
+    call comp_msg_cstr
+    mov rdi, rax
+    mov rsi, [rbp - CEMC_TAIL]
+    call comp_msg_cstr
+    mov rdi, [rbp - CEMC_COMP]
+    mov rsi, rbx
+    mov edx, [rbp - CEMC_LINE]
+    call comp_warn
+    pop rbx
+    leave
+    ret
+END_FUNC cg_emit_missed_comma
+
+;; ============================================================================
+;; cg_warn_bad_call(rdi = Comp *c, esi = func node, edx = lineno) -> nothing
+;; Warn when calling a non-callable literal expression.
+;; ============================================================================
+CWB_COMP equ 8
+CWB_LINE equ 16
+CWB_FRAME equ 24            ; + 1 push = 32, 16-aligned
+DEF_FUNC_LOCAL cg_warn_bad_call, CWB_FRAME
+    push rbx
+    mov [rbp - CWB_COMP], rdi
+    mov [rbp - CWB_LINE], rdx
+    call cg_literal_type_name
+    test rax, rax
+    jz .cwbc_done
+    cmp edx, 4                          ; lambda is callable
+    je .cwbc_done
+    mov rdi, [rbp - CWB_COMP]
+    mov rsi, rax
+    CSTRING rdx, "' object is not callable; perhaps you missed a comma?"
+    mov ecx, [rbp - CWB_LINE]
+    call cg_emit_missed_comma
+.cwbc_done:
+    pop rbx
+    leave
+    ret
+END_FUNC cg_warn_bad_call
+
+;; ============================================================================
+;; cg_warn_bad_subscript(rdi = Comp *c, esi = value node, edx = index node,
+;;                       ecx = lineno) -> nothing
+;; Warn when subscripting a non-subscriptable literal or indexing a sequence
+;; literal with a tuple.
+;; ============================================================================
+DEF_FUNC_LOCAL cg_warn_bad_subscript, CWB_FRAME
+    push rbx
+    mov [rbp - CWB_COMP], rdi
+    mov [rbp - CWB_LINE], rcx
+    mov rbx, rdx                        ; index node
+    call cg_literal_type_name
+    test rax, rax
+    jz .cwbs_done
+    cmp edx, 2
+    je .cwbs_not_subscr
+    cmp edx, 4
+    je .cwbs_not_subscr
+    cmp edx, 1
+    jne .cwbs_done
+    ; Sequence literal (list/tuple/str/bytes) indexed by a non-int/non-bool
+    ; literal expression -> missed-comma SyntaxWarning.
+    push rax                            ; seq type name
+    sub rsp, 8
+    mov rdi, [rbp - CWB_COMP]
+    mov esi, ebx
+    call cg_literal_type_name
+    add rsp, 8
+    pop rsi                             ; seq type name
+    test rax, rax
+    jz .cwbs_done
+    cmp byte [rax], 'i'                 ; "int"
+    je .cwbs_done
+    cmp word [rax], 'bo'                ; "bool"
+    je .cwbs_done
+    push rsi                            ; seq type name
+    push rax                            ; idx type name
+    call comp_msg_start
+    mov rbx, rax
+    mov rdi, rbx
+    mov rsi, [rsp + 8]
+    call comp_msg_cstr
+    mov rdi, rax
+    CSTRING rsi, " indices must be integers or slices, not "
+    call comp_msg_cstr
+    mov rdi, rax
+    mov rsi, [rsp]
+    call comp_msg_cstr
+    mov rdi, rax
+    CSTRING rsi, "; perhaps you missed a comma?"
+    call comp_msg_cstr
+    add rsp, 16
+    mov rdi, [rbp - CWB_COMP]
+    mov rsi, rbx
+    mov edx, [rbp - CWB_LINE]
+    call comp_warn
+    jmp .cwbs_done
+.cwbs_not_subscr:
+    mov rdi, [rbp - CWB_COMP]
+    mov rsi, rax
+    CSTRING rdx, "' object is not subscriptable; perhaps you missed a comma?"
+    mov ecx, [rbp - CWB_LINE]
+    call cg_emit_missed_comma
+.cwbs_done:
+    pop rbx
+    leave
+    ret
+END_FUNC cg_warn_bad_subscript
 
 ;; cg_warn_is_literal(Comp *c, int op, uint32_t node, int lineno)
 ;;   -> eax = 1 if it warned, 0 if the operand is not a literal
@@ -2355,6 +2678,19 @@ DEF_FUNC_LOCAL cg_e_subscript, CE_FRAME
     mov rdi, rbx
     mov rsi, r13
     call ast_at
+    ; Emit SyntaxWarning when subscripting a non-subscriptable literal or
+    ; indexing a sequence literal with a tuple (missed comma).
+    push rax
+    push rax                            ; 16-byte aligned
+    mov edi, [rax + AstNode.lineno]
+    mov ecx, [rax + AstNode.b]          ; index node
+    mov esi, [rax + AstNode.a]          ; value node
+    mov rdx, rcx
+    mov ecx, edi                        ; lineno
+    mov rdi, rbx
+    call cg_warn_bad_subscript
+    pop rax
+    pop rax
     mov edx, [rax + AstNode.a]
     mov rdi, rbx
     mov rsi, r12
@@ -2514,6 +2850,11 @@ DEF_FUNC_LOCAL cg_e_call, CC2_FRAME
     mov [rbp - CC2_N], rcx
     mov ecx, [rax + AstNode.lineno]
     mov [rbp - CC2_LINE], rcx
+    ; Emit SyntaxWarning when calling a non-callable literal (missed comma).
+    mov esi, [rax + AstNode.a]
+    mov rdi, rbx
+    mov edx, ecx
+    call cg_warn_bad_call
 
     ; Whether the call is unpacked has to be settled before the callable is
     ; emitted.  CALL_FUNCTION_EX reads [NULL, callable, args], and the

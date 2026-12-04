@@ -155,10 +155,40 @@ DEF_FUNC cg_nameop, CN2_FRAME
     call sym_lp_index
     cmp eax, -1
     je .missing
-    mov edx, eax
-    mov esi, OP_LOAD_DEREF
+    mov [rbp - CN2_SLOT], rax
     cmp qword [rbp - CN2_CTX], CTX_LOAD
-    je .emit
+    jne .deref_not_load
+    ; Inside a class body directly (not an inlined comprehension inside one),
+    ; loading a free variable checks the class namespace before falling back
+    ; to the enclosing closure cell (LOAD_LOCALS + LOAD_FROM_DICT_OR_DEREF).
+    mov eax, [rbx + Comp.cur_scope]
+    cmp rax, [rbp - CN2_SCOPE]
+    jne .deref_plain_load
+    mov rdi, rbx
+    mov rsi, [rbp - CN2_SCOPE]
+    call sym_at
+    cmp dword [rax + Scope.kind], SCOPE_CLASS
+    jne .deref_plain_load
+    mov rdi, rbx
+    mov rsi, [rbp - CN2_SCOPE]
+    mov rdx, [rbp - CN2_NAME]
+    call sym_scope_of
+    cmp eax, SYM_FREE
+    jne .deref_plain_load
+    mov rdi, r12
+    mov esi, OP_LOAD_LOCALS
+    xor edx, edx
+    mov ecx, [r12 + CompUnit.curline]
+    call cg_emit
+    mov esi, OP_LOAD_FROM_DICT_OR_DEREF
+    mov rdx, [rbp - CN2_SLOT]
+    jmp .emit
+.deref_plain_load:
+    mov esi, OP_LOAD_DEREF
+    mov rdx, [rbp - CN2_SLOT]
+    jmp .emit
+.deref_not_load:
+    mov rdx, [rbp - CN2_SLOT]
     mov esi, OP_STORE_DEREF
     cmp qword [rbp - CN2_CTX], CTX_STORE
     je .emit

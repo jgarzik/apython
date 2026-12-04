@@ -272,9 +272,10 @@ class TokenizerIter:
                         yield (INDENT, '', (lnum, -1), (lnum, -1), line)
                 while use_col < indents[-1]:
                     if use_col not in indents:
+                        err_text = line.rstrip('\r\n')
                         raise IndentationError(
                             "unindent does not match any outer indentation "
-                            "level", ('<string>', lnum, pos, line))
+                            "level", ('<string>', lnum, len(err_text) + 1, err_text))
                     indents.pop()
                     if self._extra:
                         yield (DEDENT, '', (lnum, pos), (lnum, pos), line)

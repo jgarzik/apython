@@ -707,6 +707,8 @@ DEF_FUNC ast_set_ctx, SC_FRAME
 
 .starred:
     mov rdx, [rbp - SC_CTX]
+    cmp rdx, CTX_DEL
+    je .bad
     mov [r13 + AstNode.subkind], dl
     mov edx, [r13 + AstNode.a]
     mov rdi, rbx

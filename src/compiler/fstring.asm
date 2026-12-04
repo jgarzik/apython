@@ -50,6 +50,7 @@ FS2_LBASE equ 64          ; where the line the f-string starts on begins
 FS2_PSTART equ 72         ; where the literal run being accumulated started
 FS2_NODE  equ 80
 FS2_BUF   equ 112         ; a Buf lives here
+FS2_SWARN equ 120         ; saved Comp.str_warned across nested f-strings
 FS2_FRAME equ 152         ; + 3 pushes = 176
 
 section .text
@@ -146,6 +147,9 @@ DEF_FUNC par_fstring_pieces, FS2_FRAME
     mov rbx, rdi
     mov [rbp - FS2_TOK], rsi
     mov [rbp - FS2_MARK], rdx
+    mov eax, [rbx + Comp.str_warned]
+    mov [rbp - FS2_SWARN], eax
+    mov dword [rbx + Comp.str_warned], 0
 
     TOK_POS rsi
     mov [rbp - FS2_LINE], rcx
@@ -229,6 +233,9 @@ DEF_FUNC par_fstring_pieces, FS2_FRAME
     cmp dl, '}'
     jne .escape_ordinary
 .escape_brace_warn:
+    cmp dword [rbx + Comp.str_warned], 0
+    jne .raw_backslash
+    mov dword [rbx + Comp.str_warned], 1
     push rdx
     sub rsp, 8
     mov rdi, [rbp - FS2_LINE]
@@ -414,6 +421,8 @@ DEF_FUNC par_fstring_pieces, FS2_FRAME
     call buf_free
     xor eax, eax
 .ret:
+    mov ecx, [rbp - FS2_SWARN]
+    mov [rbx + Comp.str_warned], ecx
     pop r13
     pop r12
     pop rbx
@@ -451,8 +460,10 @@ FF_FEND  equ 144         ; just past its '}'
 FF_NODE  equ 152
 FF_DELIM equ 160         ; delimiter char ending the expression ('}', '!', ':', '=')
 FF_START_TOK equ 168     ; saved token index of expression start
-FF_SKIP  equ 216          ; an FsSkip, at [rbp-216, rbp-176)
-FF_FRAME equ 232          ; + 3 pushes = 256, 16-aligned
+FF_UNTERM equ 176        ; 1 if checking an unclosed field before reporting '}'
+FF_OLDTC equ 184         ; Comp.tok_count before comp_lex_span
+FF_SKIP  equ 232         ; an FsSkip, at [rbp-232, rbp-192)
+FF_FRAME equ 248         ; + 3 pushes = 272, 16-aligned
 DEF_FUNC par_fstring_field, FF_FRAME
     push rbx
     push r12
@@ -471,6 +482,7 @@ DEF_FUNC par_fstring_field, FF_FRAME
     mov qword [rbp - FF_SSTART], 0
     mov qword [rbp - FF_DEBUG], 0
     mov qword [rbp - FF_DELIM], '}'
+    mov qword [rbp - FF_UNTERM], 0
 
     cmp dword [rbx + Comp.fspec_depth], 2
     ja .too_deep
@@ -490,7 +502,7 @@ DEF_FUNC par_fstring_field, FF_FRAME
 
 .scan:
     cmp r12, r13
-    jae .unterminated
+    jae .scan_unterminated
     movzx eax, byte [r12]
 .not_in_string:
     cmp al, 39
@@ -892,9 +904,24 @@ DEF_FUNC par_fstring_field, FF_FRAME
     extern fs_scan_field
     call fs_scan_field
     test rax, rax
-    jz .unterminated
+    jz .spec_nested_fail
     mov r12, rax
     jmp .spec_scan
+.spec_nested_fail:
+    lea rax, [r12 + 1]
+    mov [rbp - FF_ESTART], rax
+    mov [rbp - FF_EEND], r13
+    mov qword [rbp - FF_UNTERM], 1
+    jmp .parse_expr_span
+.scan_unterminated:
+    mov rdi, [rbp - FF_ESTART]
+    mov rsi, r13
+    call fs_span_is_empty
+    test eax, eax
+    jnz .unterminated
+    mov [rbp - FF_EEND], r13
+    mov qword [rbp - FF_UNTERM], 1
+    jmp .parse_expr_span
 .spec_maybe_close:
     ; Every nested field is consumed whole above, so the only `}` that reaches
     ; here is the one that ends the spec (note fs_scan_field clobbers rcx, so
@@ -917,18 +944,21 @@ DEF_FUNC par_fstring_field, FF_FRAME
     ; Compute exact line number & line start at FF_ESTART so multiline
     ; f-strings stamp AST nodes with the expression's own line, not the
     ; f-string opening quote's line.
+.parse_expr_span:
     mov rsi, [rbp - FF_ESTART]
     mov rdx, [rbp - FF_LBASE]
     call fs_walk                        ; rsi = line delta, rdx = expr line start
     mov ecx, [rbp - FF_LINE]
     add ecx, esi                        ; exact line number at FF_ESTART
     mov r8, rdx                         ; exact line start at FF_ESTART
+    mov rax, [rbx + Comp.tokens + Buf.len]
+    mov [rbp - FF_OLDTC], rax
     mov rdi, rbx
     mov rsi, [rbp - FF_ESTART]
     mov rdx, [rbp - FF_EEND]
     call comp_lex_span
     cmp rax, -1
-    je .fail
+    je .expr_lex_fail
     mov r12, rax
 
     mov eax, [rbx + Comp.tok_idx]
@@ -950,6 +980,8 @@ DEF_FUNC par_fstring_field, FF_FRAME
     je .expr_empty_restore
     cmp eax, TOK_DOUBLESTAR
     je .expr_doublestar_err
+    cmp eax, TOK_LAMBDA
+    je .expr_lambda_err
 
     mov rdi, rbx
     mov esi, BP_NONE
@@ -983,6 +1015,8 @@ DEF_FUNC par_fstring_field, FF_FRAME
 .expr_tuple_chk:
     cmp eax, TOK_ENDMARKER
     je .expr_tuple_finish
+    cmp eax, TOK_LAMBDA
+    je .expr_lambda_err
     mov rdi, rbx
     mov esi, BP_NONE
     call par_expr
@@ -1019,9 +1053,53 @@ DEF_FUNC par_fstring_field, FF_FRAME
     jmp .expr_check_end
 .expr_check_eof:
     cmp eax, TOK_ENDMARKER
-    je .expr_ok
+    je .expr_eof_ok
+    ; If the unexpected token can start an expression (e.g. f'{6 0}'), CPython
+    ; reports the missing-comma hint rather than the f-string delimiter hint.
+    extern prule_table
+    lea rcx, [rel prule_table]
+    imul rax, rax, PRule_size
+    cmp qword [rcx + rax + PRule.prefix], 0
+    je .expr_eof_delim
     mov rdi, rbx
+    CSTRING rsi, "invalid syntax. Perhaps you forgot a comma?"
+    call par_syntax_error
+    jmp .expr_restore_fail
+.expr_eof_delim:
+    mov rdi, rbx
+    CSTRING rsi, "f-string: expecting '=', or '!', or ':', or '}'"
+    call par_syntax_error
+    jmp .expr_restore_fail
+.expr_eof_ok:
+    cmp qword [rbp - FF_UNTERM], 0
+    je .expr_ok
+    mov rdx, [rbp - FF_SAVE]
+    mov [rbx + Comp.tok_idx], edx
+    jmp .unterminated
+
+.expr_lex_fail:
+    mov rdi, [rbx + Comp.err + CompErr.msg]
+    test rdi, rdi
+    jz .fail
     CSTRING rsi, "invalid syntax"
+    extern ap_strcmp
+    call ap_strcmp
+    test eax, eax
+    jnz .fail
+    mov rax, [rbx + Comp.tokens + Buf.len]
+    cmp rax, [rbp - FF_OLDTC]
+    jbe .expr_lex_start_err
+    CSTRING rax, "f-string: expecting '=', or '!', or ':', or '}'"
+    mov [rbx + Comp.err + CompErr.msg], rax
+    jmp .fail
+.expr_lex_start_err:
+    CSTRING rax, "f-string: expecting a valid expression after '{'"
+    mov [rbx + Comp.err + CompErr.msg], rax
+    jmp .fail
+
+.expr_lambda_err:
+    mov rdi, rbx
+    CSTRING rsi, "f-string: lambda expressions are not allowed without parentheses"
     call par_syntax_error
     jmp .expr_restore_fail
 
@@ -1034,23 +1112,20 @@ DEF_FUNC par_fstring_field, FF_FRAME
 .expr_empty_restore:
     mov rdx, [rbp - FF_SAVE]
     mov [rbx + Comp.tok_idx], edx
+    cmp qword [rbp - FF_UNTERM], 0
+    jne .unterminated
     jmp .empty_expr
 
 .expr_failed:
-    ; If parsing failed on "this expression is not supported yet" (e.g. f'{**a}')
-    ; or generic "invalid syntax" at the start of the field expression (e.g.
-    ; f'{.}', f'{,}', f'{4:{/5}}'), upgrade to CPython's message.
+    ; Upgrade generic parser errors inside a field expression to CPython's
+    ; f-string message (e.g. f'{.}', f'{+;}', f'{+ lambda:None}', f'{3:{{>10}').
     mov rdi, [rbx + Comp.err + CompErr.msg]
     test rdi, rdi
     jz .expr_restore_fail
-    extern ap_strcmp
     CSTRING rsi, "this expression is not supported yet"
     call ap_strcmp
     test eax, eax
     jz .expr_upgrade_msg
-    mov eax, [rbx + Comp.tok_idx]
-    cmp rax, [rbp - FF_START_TOK]
-    jne .expr_restore_fail
     mov rdi, [rbx + Comp.err + CompErr.msg]
     CSTRING rsi, "invalid syntax"
     call ap_strcmp

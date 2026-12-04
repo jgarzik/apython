@@ -67,6 +67,7 @@ PT2_PAREN equ 112         ; 1 while inside a parenthesised item list
 PT2_STAR  equ 88
 PT2_HLINE equ 120         ; where THIS handler's `except` is, not the `try`
 PT2_LAST  equ 128         ; the body's last statement, to blame a missing clause
+PT2_BARE  equ 136         ; packed TOK_POS of a bare `except:`, or 0 if none
 PT2_FRAME equ 152         ; + 1 push = 160, 16-byte aligned
 DEF_FUNC ps_try, PT2_FRAME
     push rbx
@@ -111,6 +112,7 @@ DEF_FUNC ps_try, PT2_FRAME
 .have_except:
 
     mov qword [rbp - PT2_STAR], -1
+    mov qword [rbp - PT2_BARE], 0
     mov rdi, rbx
     call ast_mark
     mov [rbp - PT2_HMARK], rax
@@ -146,18 +148,57 @@ DEF_FUNC ps_try, PT2_FRAME
     je .set_star
     cmp rax, rcx
     je .not_star
+    ; Span covers 'except' (6 bytes) or 'except*' (7 bytes).
+    lea r10d, [rcx + 6]                 ; 6 if except, 7 if except*
+    mov rax, [rbp - PT2_HLINE]
+    mov ecx, eax                        ; lineno
+    shr rax, 32
+    mov r8d, eax                        ; col
+    mov r9d, ecx                        ; end_lineno
+    add r10d, r8d                       ; end_col
     mov rdi, rbx
-    CSTRING rsi, "cannot have both 'except' and 'except*'"
-    call par_syntax_error
+    extern exc_SyntaxError_type
+    lea rsi, [rel exc_SyntaxError_type]
+    CSTRING rdx, "cannot have both 'except' and 'except*' on the same 'try'"
+    extern comp_error_span
+    call comp_error_span
     jmp .fail
 .set_star:
     mov [rbp - PT2_STAR], rcx
 .not_star:
+    ; A handler after a bare `except:` is always a SyntaxError pointing at the
+    ; bare `except:`.
+    cmp qword [rbp - PT2_BARE], 0
+    je .no_prior_bare
+    mov rax, [rbp - PT2_BARE]
+    mov ecx, eax                        ; lineno
+    shr rax, 32
+    mov r8d, eax                        ; col
+    mov rdi, rbx
+    extern exc_SyntaxError_type
+    lea rsi, [rel exc_SyntaxError_type]
+    CSTRING rdx, "default 'except:' must be last"
+    extern comp_error
+    call comp_error
+    jmp .fail
+.no_prior_bare:
 
     mov rdi, rbx
     call par_kind
     cmp eax, TOK_COLON
-    je .handler_suite
+    jne .parse_exc_type
+    ; Bare `except*:` is invalid; bare `except:` is valid only if last.
+    cmp qword [rbp - PT2_STAR], 1
+    jne .record_bare
+    mov rdi, rbx
+    CSTRING rsi, "expected one or more exception types"
+    call par_syntax_error
+    jmp .fail
+.record_bare:
+    mov rax, [rbp - PT2_HLINE]
+    mov [rbp - PT2_BARE], rax
+    jmp .handler_suite
+.parse_exc_type:
     mov rdi, rbx
     mov esi, BP_NONE
     call par_expr
