@@ -1276,9 +1276,17 @@ DEF_FUNC comp_decode_bytes_source, CDS_FRAME
     jmp .cds_scan
 
 .cds_passthrough:
-    ; No BOM and no coding cookie: source defaults to UTF-8.  Fast-scan for
-    ; any invalid UTF-8 sequence and delegate to _codecs._decode_source if
-    ; found so a proper SyntaxError is raised.
+    ; No BOM and no coding cookie: source defaults to UTF-8.  For real files
+    ; (filename not starting with '<'), validate UTF-8 up front so non-UTF-8
+    ; files raise CPython's PEP 263 SyntaxError; in-memory `<...>` sources let
+    ; lex.asm report per-token UTF-8 offsets and allow raw bytes in comments.
+    mov rax, [rbp - CDS_FILE]
+    test rax, rax
+    jz .cds_utf8_ok
+    cmp qword [rax + PyStrObject.ob_size], 0
+    je .cds_utf8_ok
+    cmp byte [rax + PyStrObject.data], '<'
+    je .cds_utf8_ok
     mov rdi, [rbp - CDS_SRC]
     mov rsi, [rbp - CDS_LEN]
     xor ecx, ecx

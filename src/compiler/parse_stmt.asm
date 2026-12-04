@@ -547,11 +547,38 @@ DEF_FUNC par_expr_stmt, PE2_FRAME
     je .assign
     cmp eax, TOK_COLON
     je .annassign
+    cmp eax, TOK_COLONEQUAL
+    je .bad_walrus_stmt
     call par_augop
     cmp eax, -1
     jne .augassign
 
     ; A bare expression statement.
+    mov rdi, rbx
+    mov esi, AST_EXPR_STMT
+    xor edx, edx
+    mov rcx, [rbp - PE2_LINE]
+    mov r8, [rbp - PE2_FIRST]
+    xor r9d, r9d
+    call ast_make
+    pop rbx
+    leave
+    ret
+
+.bad_walrus_stmt:
+    ; At statement level, `a := 1` is plain "invalid syntax", while `(a, b) := 1`
+    ; delegates to in_walrus so it reports "cannot use assignment expressions with ...".
+    mov rdi, rbx
+    mov rsi, [rbp - PE2_FIRST]
+    call ast_at
+    cmp byte [rax + AstNode.kind], AST_NAME
+    je .expr_stmt_done
+    mov rdi, rbx
+    mov rsi, [rbp - PE2_FIRST]
+    extern in_walrus
+    call in_walrus
+    jmp .fail
+.expr_stmt_done:
     mov rdi, rbx
     mov esi, AST_EXPR_STMT
     xor edx, edx

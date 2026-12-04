@@ -2646,21 +2646,11 @@ DEF_FUNC in_call, ICL_FRAME
     call par_syntax_error
     jmp .fail
 .genexp_arg:
-    push rax
-    push rax                            ; 16-byte aligned
-    mov rdi, rbx
-    mov esi, eax
-    call ast_at
-    mov ecx, [rax + AstNode.col]
-    shl rcx, 32
-    mov edx, [rax + AstNode.lineno]
-    or rcx, rdx                         ; element's own (lineno, col)
-    pop rdx                             ; elt node
-    pop rax
-    mov r8, rcx
     mov rdi, rbx
     mov esi, AST_GENEXP
+    mov rdx, rax
     xor ecx, ecx
+    mov r8, [rbp - ICL_LINE]
     xor r9d, r9d                        ; the caller consumes the ')'
     call par_comprehension
     test rax, rax
@@ -2671,12 +2661,7 @@ DEF_FUNC in_call, ICL_FRAME
     mov rcx, [rbx + Comp.pending + Buf.len]
     cmp rcx, [rbp - ICL_MARK]
     je .push_arg
-    mov rdi, rbx
-    mov esi, eax
-    CSTRING rdx, "Generator expression must be parenthesized"
-    extern comp_error_node
-    call comp_error_node
-    jmp .fail
+    jmp .bad_genexp_err
 .push_arg:
     ; Argument order.  CPython's parser rejects a positional after a keyword
     ; and a `*a` after a `**k`; ours accepted `f(a=1, b)` outright, and the
@@ -2802,10 +2787,37 @@ DEF_FUNC in_call, ICL_FRAME
     ; following argument means it was not the sole argument.
     cmp qword [rbp - ICL_GEN], 0
     je .comma_no_gen
+.bad_genexp_err:
+    ; Span starts at the genexp's elt (not the call's '(') and ends at genexp end.
     mov rdi, rbx
     mov esi, [rbp - ICL_GEN]
+    call ast_at
+    mov esi, [rax + AstNode.a]          ; elt node
+    mov rdi, rbx
+    call ast_at
+    mov ecx, [rax + AstNode.lineno]
+    mov r8d, [rax + AstNode.col]
+    push rcx
+    push r8
+    mov rdi, rbx
+    mov esi, [rbp - ICL_GEN]
+    call ast_span_at
+    pop r8
+    pop rcx
+    mov r9d, ecx
+    lea r10d, [r8d + 1]
+    test rax, rax
+    jz .bge_emit
+    cmp dword [rax + AstSpan.end_lineno], -1
+    je .bge_emit
+    mov r9d, [rax + AstSpan.end_lineno]
+    mov r10d, [rax + AstSpan.end_col]
+.bge_emit:
+    mov rdi, rbx
+    lea rsi, [rel exc_SyntaxError_type]
     CSTRING rdx, "Generator expression must be parenthesized"
-    call comp_error_node
+    extern comp_error_node
+    call comp_error_span
     jmp .fail
 .comma_no_gen:
     mov rdi, rbx
