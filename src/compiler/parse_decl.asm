@@ -195,6 +195,11 @@ DEF_FUNC par_params, PP_FRAME
     jmp .param_error_prev
 
 .posonly_marker:
+    cmp dword [rbx + Comp.feature_ver], 8
+    jae .posonly_ver_ok
+    CSTRING rdx, "Positional-only parameters are only supported in Python 3.8 and greater"
+    jmp .param_error
+.posonly_ver_ok:
     ; `/` marks the end of the positional-only run, so it cannot come after
     ; the `*` that ends the positional one.
     cmp qword [rbp - PP_STAR], 0
@@ -205,6 +210,7 @@ DEF_FUNC par_params, PP_FRAME
     ; Everything so far was positional-any.
     mov rax, [rbp - PP_NPOS]
     mov [rbp - PP_POSONLY], rax
+    mov qword [rbp - PP_BAD], 0
     mov rdi, rbx
     call par_advance
     jmp .comma
@@ -217,6 +223,7 @@ DEF_FUNC par_params, PP_FRAME
     mov rdi, rbx
     call par_advance
     mov qword [rbp - PP_STAR], 1
+    mov qword [rbp - PP_BAD], 0
     ; A bare `*` only separates; `*args` also collects.
     mov rdi, rbx
     call par_kind
@@ -279,7 +286,7 @@ DEF_FUNC par_params, PP_FRAME
     mov rdi, rbx
     call par_kind
     cmp eax, TOK_COMMA
-    jne .build
+    jne .no_comma
     mov rdi, rbx
     call par_advance
     ; `def g(a,  # type: int` -- the comment follows the comma and belongs to
@@ -291,6 +298,14 @@ DEF_FUNC par_params, PP_FRAME
     call ast_take_typecomment
 .comma_no_tc:
     jmp .loop
+.no_comma:
+    ; `def g(\n a = 1  # type: A\n):` -- no trailing comma before the comment.
+    cmp qword [rbp - PP_BAD], 0
+    je .build
+    mov rdi, rbx
+    mov rsi, [rbp - PP_BAD]
+    call ast_take_typecomment
+    jmp .build
 
 .build:
     ; A bare `*` separates the positional parameters from the keyword-only
@@ -747,6 +762,7 @@ DEF_FUNC ps_def, PDF_FRAME
     call ast_mark
     mov [rbp - PDF_MARK], rax
     SUITE_FOR "function definition", dword [rbp - PDF_LINE]
+    mov dword [rbx + Comp.allow_suite_tc], 2
     mov rdi, rbx
     mov esi, 1
     call par_suite_into
@@ -795,10 +811,14 @@ END_FUNC ps_def
 ;; instead of wrapping them in a block node.
 ;; ============================================================================
 PSI_HARD  equ 8
+PSI_TC    equ 16
 PSI_FRAME equ 24          ; + 1 push = 32, 16-aligned
 DEF_FUNC par_suite_into, PSI_FRAME
     push rbx
     mov rbx, rdi
+    mov eax, [rbx + Comp.allow_suite_tc]
+    mov [rbp - PSI_TC], rax
+    mov dword [rbx + Comp.allow_suite_tc], 0
     ; par_suite's two errors and its cut flag.
     mov [rbp - PSI_HARD], rsi
     call par_kind
@@ -816,10 +836,12 @@ DEF_FUNC par_suite_into, PSI_FRAME
     call par_expect
     test eax, eax
     jz .fail
-    ; `for x in y:  # type: int` -- the comment belongs to the statement, and
-    ; the statement's node does not exist yet.
+    ; Only `def` (PSI_TC == 2) accepts a type comment on its header/body.
+    cmp qword [rbp - PSI_TC], 0
+    je .psi_no_hdr_tc
     mov rdi, rbx
     call ast_park_typecomment
+.psi_no_hdr_tc:
     mov rdi, rbx
     call par_kind
     cmp eax, TOK_NEWLINE
@@ -832,12 +854,24 @@ DEF_FUNC par_suite_into, PSI_FRAME
 .block:
     mov rdi, rbx
     call par_advance
-    ; A `# type:` comment on its own line sits between the NEWLINE and the
-    ; INDENT, and belongs to the statement whose suite this is.  Only the
-    ; first is taken, so an inline one on the header wins -- as CPython's
-    ; grammar makes it.
+    ; For `def`, a `# type:` comment on its own line sits between NEWLINE and
+    ; INDENT; having both an inline header comment and a body comment is an error.
+    cmp qword [rbp - PSI_TC], 2
+    jne .psi_check_indent
+    mov rdi, rbx
+    call par_kind
+    cmp eax, TOK_TYPE_COMMENT
+    jne .psi_check_indent
+    cmp dword [rbx + Comp.pending_tc], 0
+    je .psi_park_body_tc
+    mov rdi, rbx
+    CSTRING rsi, "Cannot have two type comments on def"
+    call par_syntax_error
+    jmp .fail
+.psi_park_body_tc:
     mov rdi, rbx
     call ast_park_typecomment
+.psi_check_indent:
     mov rdi, rbx
     call par_kind
     cmp eax, TOK_INDENT
@@ -987,6 +1021,13 @@ DEF_FUNC par_type_params, PTP_FRAME
     call par_kind
     cmp eax, TOK_LSQB
     jne .ptp_none
+    cmp dword [rbx + Comp.feature_ver], 12
+    jae .ptp_ver_ok
+    mov rdi, rbx
+    CSTRING rsi, "Type parameter lists are only supported in Python 3.12 and greater"
+    call par_syntax_error
+    jmp .ptp_fail
+.ptp_ver_ok:
 
     mov rdi, rbx
     call par_peek

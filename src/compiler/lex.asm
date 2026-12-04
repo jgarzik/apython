@@ -531,6 +531,7 @@ DEF_FUNC lex_run, LR_FRAME
     mov dword [r14 + Lexer.indent_top], 0
     mov dword [r14 + Lexer.indents], 0
     mov dword [r14 + Lexer.alt_indents], 0
+    mov dword [r14 + Lexer.async_depth], -1
     ; A span is a fragment in the middle of a line -- an f-string's replacement
     ; field -- so it does not begin a logical line.  Starting it at one would
     ; read `f'{ x }'`'s leading space as an indent.
@@ -669,6 +670,13 @@ DEF_FUNC lex_run, LR_FRAME
     mov eax, [rbp - LR_ALTCOL]
     cmp eax, [r14 + rcx*4 + Lexer.alt_indents]
     jne .tab_error
+    ; Same indent level as enclosing async def means a single-line async def
+    ; (or non-indented header) ended.
+    cmp dword [r14 + Lexer.async_depth], 0
+    jl .clear_bol
+    cmp ecx, [r14 + Lexer.async_depth]
+    jg .clear_bol
+    mov dword [r14 + Lexer.async_depth], -1
     jmp .clear_bol
 
 .do_dedent:
@@ -684,6 +692,12 @@ DEF_FUNC lex_run, LR_FRAME
     jz .dedent_bad                      ; below column zero is not reachable
     dec ecx
     mov [r14 + Lexer.indent_top], ecx
+    cmp dword [r14 + Lexer.async_depth], 0
+    jl .dedent_emit
+    cmp ecx, [r14 + Lexer.async_depth]
+    jg .dedent_emit
+    mov dword [r14 + Lexer.async_depth], -1
+.dedent_emit:
     mov rdi, rbx
     mov esi, TOK_DEDENT
     mov rdx, r12
@@ -937,28 +951,44 @@ DEF_FUNC lex_run, LR_FRAME
     ; which terminator follows -- an NL it has already absorbed, against a
     ; NEWLINE token of its own -- and `ast.parse` reports the difference in
     ; TypeIgnore.tag.
+    ; Record `# type: ignore` directly on Comp.typeignores without emitting
+    ; a token into the parser stream, matching CPython so it is accepted on
+    ; any line regardless of surrounding statement syntax.
     cmp qword [rsp], TOK_TYPE_IGNORE    ; the kind, pushed above
     jne .tc_no_eol
     cmp byte [gs:ThreadState.ts_lex_tc_own_line], 0
-    je .tc_no_eol
+    je .tc_rec_ignore
     cmp rcx, r13
-    jae .tc_no_eol
-    movzx edx, byte [rcx]
-    cmp dl, 10
-    jne .tc_no_eol
-    inc rcx                             ; the newline belongs to the tag
+    jae .tc_rec_ignore
+    cmp byte [rcx], 10
+    jne .tc_rec_ignore
+    inc rcx                             ; own-line ignore includes trailing '\n'
     push rcx
     push rax
     mov rdi, rbx
-    mov rsi, [rsp + 16]
+    mov esi, [r14 + Lexer.lineno]
     mov rdx, rax
     sub rcx, rax
-    xor r8d, r8d
-    call lex_emit
+    extern ast_record_typeignore
+    call ast_record_typeignore
     pop rax
     pop rcx
     add rsp, 8
-    dec rcx                             ; but not to the scan: .newline wants it
+    dec rcx                             ; leave '\n' for .newline
+    mov r12, rcx
+    mov eax, 1
+    ret
+.tc_rec_ignore:
+    push rcx
+    push rax
+    mov rdi, rbx
+    mov esi, [r14 + Lexer.lineno]
+    mov rdx, rax
+    sub rcx, rax
+    call ast_record_typeignore
+    pop rax
+    pop rcx
+    add rsp, 8
     mov r12, rcx
     mov eax, 1
     ret
@@ -1206,6 +1236,54 @@ DEF_FUNC lex_run, LR_FRAME
     mov rsi, r12
     sub rsi, r15
     call lex_keyword                    ; rax = keyword kind, or TOK_NAME
+    ; Python < 3.7: `async` and `await` were not hard keywords (PEP 492).
+    cmp dword [rbx + Comp.feature_ver], 7
+    jae .ident_kw_ok
+    cmp eax, TOK_ASYNC
+    je .ident_old_aa
+    cmp eax, TOK_AWAIT
+    jne .ident_kw_ok
+.ident_old_aa:
+    cmp dword [rbx + Comp.feature_ver], 5
+    jb .ident_demote_aa
+    cmp dword [r14 + Lexer.async_depth], 0
+    jge .ident_kw_ok
+    cmp eax, TOK_ASYNC
+    jne .ident_demote_aa
+    ; Outside async def in 3.5-3.6, `async` is a keyword only before `def`.
+    mov rcx, r12
+.ident_aa_ws:
+    cmp rcx, r13
+    jae .ident_demote_aa
+    movzx edx, byte [rcx]
+    cmp dl, ' '
+    je .ident_aa_ws_next
+    cmp dl, 9
+    jne .ident_aa_chk_def
+.ident_aa_ws_next:
+    inc rcx
+    jmp .ident_aa_ws
+.ident_aa_chk_def:
+    lea rdx, [rcx + 3]
+    cmp rdx, r13
+    ja .ident_demote_aa
+    cmp word [rcx], 'de'
+    jne .ident_demote_aa
+    cmp byte [rcx + 2], 'f'
+    jne .ident_demote_aa
+    cmp rdx, r13
+    jae .ident_aa_enter
+    movzx edx, byte [rcx + 3]
+    lea rcx, [rel cc_table]
+    test byte [rcx + rdx], CC_IDCONT
+    jnz .ident_demote_aa
+.ident_aa_enter:
+    mov ecx, [r14 + Lexer.indent_top]
+    mov [r14 + Lexer.async_depth], ecx
+    jmp .ident_kw_ok
+.ident_demote_aa:
+    mov eax, TOK_NAME
+.ident_kw_ok:
     mov [rbp - LR_KIND], rax
     mov qword [rbp - LR_FLAGS], 0
     cmp rax, TOK_NAME
@@ -1518,6 +1596,12 @@ DEF_FUNC lex_run, LR_FRAME
     jae .snc_no_trailing
     cmp byte [rcx], '_'
     jne .snc_us_next
+    cmp dword [rbx + Comp.feature_ver], 6
+    jae .snc_us_ver_ok
+    mov r15, rcx
+    CSTRING rax, "Underscores in numeric literals are only supported in Python 3.6 and greater"
+    jmp .snc_at_r15
+.snc_us_ver_ok:
     ; An underscore may not immediately follow a decimal point (`1._4`).
     cmp rcx, r15
     jbe .snc_us_after

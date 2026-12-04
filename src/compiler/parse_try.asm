@@ -139,6 +139,13 @@ DEF_FUNC ps_try, PT2_FRAME
     xor ecx, ecx
     cmp eax, TOK_STAR
     jne .chk_star_mix
+    cmp dword [rbx + Comp.feature_ver], 11
+    jae .except_star_ver_ok
+    mov rdi, rbx
+    CSTRING rsi, "Exception groups are only supported in Python 3.11 and greater"
+    call par_syntax_error
+    jmp .fail
+.except_star_ver_ok:
     mov rdi, rbx
     call par_advance
     mov ecx, 1
@@ -494,6 +501,7 @@ DEF_FUNC ps_with, PT2_FRAME
 
 .with_body:
     SUITE_FOR "'with' statement", dword [rbp - PT2_LINE]
+    mov dword [rbx + Comp.allow_suite_tc], 1
     mov rdi, rbx
     xor esi, esi
     call par_suite

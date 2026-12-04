@@ -581,6 +581,8 @@ struc Lexer
     .open_col:     resd LEX_MAX_BRACKET
     .indents:      resd LEX_MAX_INDENT  ; column stack, .indents[0] == 0
     .alt_indents:  resd LEX_MAX_INDENT  ; alt column stack (tab=1), for TabError
+    .async_depth:  resd 1   ; Python 3.5-3.6: indent_top of enclosing async def, or -1
+    .lex_pad:      resd 1
 endstruc
 
 ;; ===========================================================================
@@ -678,7 +680,9 @@ struc Comp
     .deco_node: resd 1              ; node + 1, or 0 for none
     .deco_line: resd 1
     .allow_top_level_await: resd 1  ; PyCF_ALLOW_TOP_LEVEL_AWAIT (0x2000)
-    .tla_pad:   resd 1
+    .feature_ver: resd 1            ; Python 3.x minor version (default 12)
+    .allow_suite_tc: resd 1         ; 0=none, 1=for/with, 2=def
+    .stc_pad:   resd 1
     .err:       resb CompErr_size
     .warn_n:    resd 1              ; how many of .warns are filled
     .warn_pad:  resd 1
