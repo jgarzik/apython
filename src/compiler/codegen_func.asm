@@ -187,7 +187,49 @@ DEF_FUNC cg_nameop, CN2_FRAME
     mov rsi, [rbp - CN2_SCOPE]
     call sym_at
     cmp dword [rax + Scope.kind], SCOPE_CLASS
+    je .deref_class_body
+    test dword [rax + Scope.flags], SCF_SEES_CLASS
+    jz .deref_plain_load
+    ; PEP 695 annotation scope inside a class: check __classdict__ before
+    ; falling back to the outer cell (except for __classdict__ / __class__).
+    mov rdi, rbx
+    mov rsi, [rbp - CN2_SCOPE]
+    mov rdx, [rbp - CN2_NAME]
+    call sym_scope_of
+    cmp eax, SYM_FREE
     jne .deref_plain_load
+    mov rdi, rbx
+    mov rsi, [rbp - CN2_NAME]
+    extern sym_is_classdict_name
+    call sym_is_classdict_name
+    test eax, eax
+    jnz .deref_plain_load
+    mov rdi, rbx
+    mov rsi, [rbp - CN2_NAME]
+    extern sym_is_class_name
+    call sym_is_class_name
+    test eax, eax
+    jnz .deref_plain_load
+    mov rdi, rbx
+    lea rsi, [rel cg_classdict_dunder]
+    call comp_intern_cstr
+    test rax, rax
+    jz .missing
+    mov rdx, rax
+    mov rdi, rbx
+    mov rsi, [rbp - CN2_SCOPE]
+    call sym_lp_index
+    cmp eax, -1
+    je .deref_plain_load
+    mov edx, eax
+    mov rdi, r12
+    mov esi, OP_LOAD_DEREF
+    xor ecx, ecx
+    call cg_emit
+    mov esi, OP_LOAD_FROM_DICT_OR_DEREF
+    mov rdx, [rbp - CN2_SLOT]
+    jmp .emit
+.deref_class_body:
     mov rdi, rbx
     mov rsi, [rbp - CN2_SCOPE]
     mov rdx, [rbp - CN2_NAME]
@@ -240,7 +282,15 @@ DEF_FUNC cg_nameop, CN2_FRAME
     call sym_at
     test dword [rax + Scope.flags], SCF_SEES_CLASS
     jz .plain_global
+    ; Only IMPLICIT globals check __classdict__ first; explicit `global x`
+    ; in the enclosing class bypasses __classdict__ and loads directly.
     mov [rbp - CN2_SLOT], rdx
+    mov rdi, rbx
+    mov rsi, [rbp - CN2_SCOPE]
+    mov rdx, [rbp - CN2_NAME]
+    call sym_scope_of
+    cmp eax, SYM_GLOBAL_EXPLICIT
+    je .plain_global_slot
     cmp qword [rbp - CN2_NULL], 0
     je .cn2_no_null
     mov rdi, r12
@@ -363,6 +413,7 @@ DEF_FUNC cg_function, CF_FRAME
     lea rsi, [rbp - CF_UNIT]
     mov rdx, r13
     mov rcx, [rbp - CF_FLAGS]
+    and ecx, 1                          ; bit 0 = is_lambda
     call cg_compile_body
     mov [rbp - CF_CODE], rax
     test rax, rax
@@ -382,7 +433,10 @@ DEF_FUNC cg_function, CF_FRAME
     mov eax, [rbp - CF_OLDSCP]
     mov [rbx + Comp.cur_scope], eax
 
-    ; --- defaults are evaluated HERE, in the enclosing scope ---
+    ; --- defaults are evaluated HERE unless bit 1 (skip_defaults) is set ---
+    mov qword [rbp - CF_I], 0
+    test qword [rbp - CF_FLAGS], 2
+    jnz .cf_after_defaults
     mov rdi, rbx
     mov rsi, [rbp - CF_PARENT]
     mov rdx, [rbp - CF_ARGS]
@@ -390,16 +444,13 @@ DEF_FUNC cg_function, CF_FRAME
     cmp rax, -1
     je .fail
     mov [rbp - CF_I], rax               ; the MAKE_FUNCTION flag bits so far
+.cf_after_defaults:
 
     ; --- annotations, also in the enclosing scope, and also before the
     ;     closure: the opcode fixes the order its operands are pushed in ---
-    ; A lambda has neither annotated parameters nor a return annotation, and
-    ; its `.c` is the body expression rather than an annotation -- reading it
-    ; as one compiled the body into the ENCLOSING scope, where its parameters
-    ; are not in scope at all.
     xor edx, edx
-    cmp qword [rbp - CF_FLAGS], 0
-    jne .cf_have_ret
+    test qword [rbp - CF_FLAGS], 1
+    jnz .cf_have_ret
     mov rdi, rbx
     mov rsi, r13
     call ast_at

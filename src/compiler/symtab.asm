@@ -1001,7 +1001,7 @@ DEF_FUNC sym_visit, SV_FRAME
     mov rsi, [rbp - SV_N]
     call sym_at
     cmp dword [rax + Scope.kind], SCOPE_COMP
-    jne .ne_iter_done
+    jne .ne_iter_check_ann
     mov ecx, [rax + Scope.parent]
     mov [rbp - SV_I], rcx               ; the parent, across sym_get
     mov rdi, rbx
@@ -1015,6 +1015,14 @@ DEF_FUNC sym_visit, SV_FRAME
     jz .ne_iter_done
     mov [rbp - SV_N], rcx
     jmp .ne_iter_climb
+.ne_iter_check_ann:
+    test dword [rax + Scope.flags], SCF_ANNOTATION
+    jz .ne_iter_done
+    mov rdi, rbx
+    mov esi, r13d
+    CSTRING rdx, "named expression cannot be used within an annotation scope"
+    call comp_error_node
+    jmp .fail
 .ne_rebind:
     ; Report the unmangled source name when private-name mangling rewrote it.
     mov rdi, rbx
@@ -1250,10 +1258,19 @@ DEF_FUNC sym_visit, SV_FRAME
     mov ecx, DEF_LOCAL
     call sym_add
 
-    ; PEP 695: `def f[T](...)` puts the whole def inside a scope of its own
-    ; that binds T, so the defaults and the annotations can name it.  That
-    ; scope goes BETWEEN this one and the function's, and everything below
-    ; then treats it as the enclosing scope.
+    ; Defaults are ALWAYS evaluated in the enclosing scope (outside any
+    ; PEP 695 type-parameter scope), while annotations belong inside the
+    ; type-parameter scope when present.
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    xor ecx, ecx                        ; defaults only, in enclosing scope
+    call sym_visit_defaults
+    test eax, eax
+    jz .fail
+
+    ; PEP 695: `def f[T](...)` puts the def and its annotations inside a
+    ; wrapper scope that binds T.
     mov rdi, rbx
     mov rsi, r12
     mov rdx, r13
@@ -1262,12 +1279,10 @@ DEF_FUNC sym_visit, SV_FRAME
     jz .fail
     mov r12, rax                        ; the wrapper, or the scope we had
 
-    ; The defaults and the annotations belong to the enclosing scope, so visit
-    ; the parameter list here before descending.
     mov rdi, rbx
     mov rsi, r12
     mov rdx, r13
-    mov ecx, 1                          ; a def: it may annotate
+    mov ecx, 2                          ; annotations only, in wrapper/enclosing scope
     call sym_visit_defaults
     test eax, eax
     jz .fail
@@ -1309,6 +1324,15 @@ DEF_FUNC sym_visit, SV_FRAME
     jmp .ret
 
 .comprehension:
+    ; PEP 695: comprehensions are disallowed in an annotation scope within a class.
+    mov rdi, rbx
+    mov rsi, r12
+    call sym_at
+    test dword [rax + Scope.flags], SCF_SEES_CLASS
+    jz .comp_allowed
+    CSTRING rdx, "Cannot use comprehension in annotation scope within class scope"
+    jmp .out_of_scope
+.comp_allowed:
     ; A comprehension compiles to a nested function taking the outermost
     ; iterable as its one argument, so the iterable itself is evaluated in the
     ; ENCLOSING scope while everything else belongs to the new one.  That is
@@ -1392,6 +1416,15 @@ DEF_FUNC sym_visit, SV_FRAME
     jmp .ret
 
 .lambda:
+    ; PEP 695: lambdas are disallowed in an annotation scope within a class.
+    mov rdi, rbx
+    mov rsi, r12
+    call sym_at
+    test dword [rax + Scope.flags], SCF_SEES_CLASS
+    jz .lambda_allowed
+    CSTRING rdx, "Cannot use lambda in annotation scope within class scope"
+    jmp .out_of_scope
+.lambda_allowed:
     mov rdi, rbx
     mov rsi, r12
     mov rdx, r13
@@ -1412,6 +1445,11 @@ DEF_FUNC sym_visit, SV_FRAME
     mov rdi, rbx
     mov rsi, r12
     call sym_at
+    test dword [rax + Scope.flags], SCF_ANNOTATION
+    jz .mg_not_ann
+    CSTRING rdx, "yield expression cannot be used within an annotation scope"
+    jmp .out_of_scope
+.mg_not_ann:
     cmp dword [rax + Scope.kind], SCOPE_FUNCTION
     je .mg_ok
     cmp dword [rax + Scope.kind], SCOPE_LAMBDA
@@ -1845,6 +1883,8 @@ DEF_FUNC sym_visit_defaults, SD_FRAME
     mov rdi, rbx
     mov rsi, rax
     call ast_at
+    cmp qword [rbp - SD_ANN], 2
+    je .child_ann
     mov edx, [rax + AstNode.c]          ; the default expression
     test edx, edx
     jz .child_ann
@@ -2177,18 +2217,26 @@ DEF_FUNC sym_note_super, SNS_FRAME
     mov rbx, rdi
     mov r12, rsi
 
+    ; Walk enclosing scopes to find a SCOPE_CLASS (skipping PEP 695
+    ; type-parameter wrappers between a generic method and its class).
+    mov ecx, r12d
+.sns_walk:
     mov rdi, rbx
-    mov rsi, r12
+    mov esi, ecx
     call sym_at
     mov ecx, [rax + Scope.parent]
-    mov [rbp - SNS_PARENT], rcx
     test ecx, ecx
     jz .done
     mov rdi, rbx
-    mov rsi, rcx
+    mov esi, ecx
     call sym_at
     cmp dword [rax + Scope.kind], SCOPE_CLASS
-    jne .done
+    je .sns_found_class
+    cmp dword [rax + Scope.kind], SCOPE_MODULE
+    je .done
+    jmp .sns_walk
+.sns_found_class:
+    mov [rbp - SNS_PARENT], rcx
 
     ; Does the block mention either name?
     mov rdi, rbx
@@ -2365,6 +2413,10 @@ DEF_FUNC sym_enter_typeparams, STP_FRAME
     mov r12, rax
     mov [rbp - STP_SCOPE], rax
     mov rdi, rbx
+    mov rsi, r12
+    call sym_at
+    or dword [rax + Scope.flags], SCF_ANNOTATION
+    mov rdi, rbx
     mov rsi, [rbp - STP_TP]
     call ast_at
     mov [rax + AstNode.flags], r12w
@@ -2393,14 +2445,23 @@ DEF_FUNC sym_enter_typeparams, STP_FRAME
     call ast_child
     mov r13, rax
 
-    ; The parameter's own name binds in the wrapper.
+    ; The parameter's own name binds in the wrapper; duplicates are a SyntaxError.
     mov rdi, rbx
     mov rsi, r13
     call ast_at
     mov esi, [rax + AstNode.a]
     mov rdi, rbx
     call ast_obj_at
+    push rax
+    sub rsp, 8
     mov rdx, rax
+    mov rdi, rbx
+    mov rsi, r12
+    call sym_get
+    test eax, eax
+    jnz .stp_dup
+    add rsp, 8
+    pop rdx
     mov rdi, rbx
     mov rsi, r12
     mov ecx, DEF_LOCAL
@@ -2422,22 +2483,73 @@ DEF_FUNC sym_enter_typeparams, STP_FRAME
     mov rcx, r13
     call sym_new
     push rax
+    sub rsp, 8
+    mov rdi, rbx
+    mov rsi, rax
+    call sym_at
+    or dword [rax + Scope.flags], SCF_ANNOTATION
+    mov rdi, rbx
+    mov rsi, [rsp + 8]
+    mov rdx, [rbp - STP_PARENT]
+    call sym_note_classdict
+    test eax, eax
+    jz .stp_fail_pop
     mov rdi, rbx
     mov rsi, r13
     call ast_at
-    pop rcx
+    mov rcx, [rsp + 8]
     mov [rax + AstNode.flags], cx
-    push rcx
     mov edx, [rax + AstNode.b]
     mov rdi, rbx
     mov rsi, rcx
     call sym_visit
+    add rsp, 8
     pop rcx
     test eax, eax
     jz .stp_fail
 .stp_next:
     inc qword [rbp - STP_I]
     jmp .stp_loop
+.stp_dup:
+    add rsp, 8
+    pop rdx
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_at
+    mov esi, [rax + AstNode.a]
+    mov rdi, rbx
+    call ast_rawname_at
+    test eax, eax
+    jz .stp_dup_msg
+    mov rdi, rbx
+    mov esi, eax
+    call ast_obj_at
+    mov rdx, rax
+.stp_dup_msg:
+    push rdx
+    push rdx                            ; 16-byte aligned
+    call comp_msg_start
+    mov r12, rax                        ; msg buf
+    mov rdi, rax
+    CSTRING rsi, "duplicate type parameter '"
+    call comp_msg_cstr
+    pop rsi
+    pop rsi
+    add rsi, PyStrObject.data
+    mov rdi, rax
+    call comp_msg_cstr
+    mov rdi, rax
+    CSTRING rsi, "'"
+    call comp_msg_cstr
+    mov rdi, rbx
+    mov esi, r13d
+    mov rdx, r12
+    call comp_error_node
+    jmp .stp_fail
+.stp_fail_pop:
+    add rsp, 8
+    pop rcx
+    jmp .stp_fail
 
 .stp_done:
     mov rax, [rbp - STP_SCOPE]
@@ -2521,6 +2633,11 @@ DEF_FUNC sym_enter_typealias, SET_FRAME
     mov rsi, r13
     call ast_at
     mov [rax + AstNode.flags], r12w
+
+    mov rdi, rbx
+    mov rsi, r12
+    call sym_at
+    or dword [rax + Scope.flags], SCF_ANNOTATION
 
     ; The value is lazily evaluated in this scope, and if the alias was
     ; written in a class body it may name what that body binds -- `type

@@ -1231,6 +1231,9 @@ DEF_FUNC_LOCAL lfd_lookup_mapping
     ret
 END_FUNC lfd_lookup_mapping
 
+;; ============================================================================
+;; op_load_from_dict_or_globals(ecx = name_idx, stack: dict -> val) -> DISPATCH
+;; ============================================================================
 DEF_FUNC_BARE op_load_from_dict_or_globals
     PUBLISH_FRAME
     ; ecx = name index (payload array: 8-byte stride)
