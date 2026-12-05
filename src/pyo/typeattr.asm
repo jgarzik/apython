@@ -2235,9 +2235,8 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
 .tga_empty_type_params:
     ; A class with no type parameters has an EMPTY tuple, not no attribute --
     ; typing and dataclasses both read it unguarded, and so does int's.
-    xor edi, edi
-    extern tuple_new
-    call tuple_new
+    extern empty_tuple_singleton
+    lea rax, [rel empty_tuple_singleton]
     pop r12
     pop rbx
     leave

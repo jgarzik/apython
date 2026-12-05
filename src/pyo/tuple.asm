@@ -1344,6 +1344,16 @@ tuple_mapping_methods:
 
 ; tuple type object
 align 8
+global empty_tuple_singleton
+empty_tuple_singleton:
+    dq 0x00000000FFFFFFFF       ; ob_ref_local=IMMORTAL, ob_ref_shared=0
+    dq 0                        ; ob_tid=0 (immortal), ob_mutex=0
+    dq tuple_type               ; ob_type
+    dq 0                        ; ob_size = 0
+    dq -1                       ; ob_hash (computed on demand)
+    dq 0                        ; ob_item = NULL
+
+align 8
 global tuple_type
 tuple_type:
     dq 0x00000000FFFFFFFF       ; ob_ref_local=IMMORTAL, ob_ref_shared=0

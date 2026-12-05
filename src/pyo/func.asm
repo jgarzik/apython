@@ -1582,13 +1582,6 @@ DEF_FUNC func_getattr
     ret
 
 .return_name:
-    ; An assignment wins, as it does for __doc__: `f.__name__ = "x"` is stored
-    ; in func_dict like any other attribute, and reading func_name past it made
-    ; the assignment look like a no-op.  functools.wraps writes both this and
-    ; __qualname__ that way.
-    call .fg_from_dict
-    test rax, rax
-    jnz .return_owned_val
     mov rax, [rbx + PyFuncObject.func_name]
     INCREF rax
     pop r12
@@ -1597,15 +1590,9 @@ DEF_FUNC func_getattr
     ret
 
 .return_qualname:
-    ; The field first, then the dict -- functools.wraps writes __qualname__
-    ; through setattr, which fills the field now, and older code that reached
-    ; into f.__dict__ directly still works.
     mov rax, [rbx + PyFuncObject.func_qualname]
     test rax, rax
     jnz .return_ptr_attr
-    call .fg_from_dict
-    test rax, rax
-    jnz .return_owned_val
     ; Get co_qualname from the code object
     mov rax, [rbx + PyFuncObject.func_code]
     mov rax, [rax + PyCodeObject.co_qualname]
@@ -1715,22 +1702,6 @@ DEF_FUNC func_getattr
     pop r12
     pop rbx
     leave
-    ret
-
-;; .fg_from_dict -> rax = the attribute Value out of func_dict, owned, or 0.
-;; rbx = the function, r12 = the name.
-.fg_from_dict:
-    mov rdi, [rbx + PyFuncObject.func_dict]
-    test rdi, rdi
-    jz .fgfd_none
-    mov rsi, r12
-    call dict_get
-    ERR_PENDING .fgfd_raised
-    test rax, rax
-    jz .fgfd_none
-    ret
-.fgfd_none:
-    xor eax, eax
     ret
 
 .return_doc:
@@ -1906,8 +1877,8 @@ DEF_FUNC func_getattr
     INCREF rax
     jmp .rb_ret
 .rtp_empty:
-    xor edi, edi
-    call tuple_new
+    extern empty_tuple_singleton
+    lea rax, [rel empty_tuple_singleton]
     pop r12
     pop rbx
     leave
@@ -1919,9 +1890,6 @@ DEF_FUNC func_getattr
     pop rbx
     leave
     ret
-.fgfd_raised:                   ; inside .fg_from_dict: drop its return address
-    add rsp, 8
-    jmp .not_found
 .fg_module_miss:                ; no __name__ in the globals, or they could not be searched
     cmp qword [gs:ThreadState.current_exception], 0
     je .doc_none

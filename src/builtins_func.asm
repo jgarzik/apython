@@ -295,6 +295,12 @@ DEF_FUNC builtin_func_getattr, 216      ; + 1 push = 224, 16-aligned
     mov rsi, rbx
     extern method_new
     call method_new
+    test rax, rax
+    jz .bfg_absent
+    ; Tag the bound __get__ with the descriptor's type (wrapper_descriptor or
+    ; method_descriptor) so __text_signature__ / __doc__ lookup resolves it.
+    mov rcx, [rbx + PyObject.ob_type]
+    mov [rax + PyBuiltinObject.func_owner], rcx
     pop rbx
     leave
     ret
@@ -395,6 +401,30 @@ DEF_FUNC_LOCAL bfg_lookup_doc_row, 8    ; + 1 push = 16-aligned
     jz .bldr_try_mod
     mov rdi, [rax + PyTypeObject.tp_name]
     extern builtin_doc_lookup
+    call builtin_doc_lookup
+    test rax, rax
+    jnz .bldr_done
+    ; Dotted tp_name (e.g. "functools._lru_cache_wrapper", "_io.FileIO"):
+    ; retry using the short type name after the last dot.
+    mov rax, [rbx + PyBuiltinObject.func_owner]
+    mov rcx, [rax + PyTypeObject.tp_name]
+    xor rdx, rdx
+.bldr_scan_dot:
+    movzx eax, byte [rcx]
+    test al, al
+    jz .bldr_dot_done
+    cmp al, '.'
+    jne .bldr_dot_next
+    lea rdx, [rcx + 1]
+.bldr_dot_next:
+    inc rcx
+    jmp .bldr_scan_dot
+.bldr_dot_done:
+    test rdx, rdx
+    jz .bldr_miss
+    mov rdi, rdx
+    mov rsi, [rbx + PyBuiltinObject.func_name]
+    lea rsi, [rsi + PyStrObject.data]
     call builtin_doc_lookup
     jmp .bldr_done
 .bldr_try_mod:

@@ -422,6 +422,7 @@ test_function_attrs
 test_function_constructor
 test_function_module_assign
 test_functions
+test_functools_and_sigs
 test_future_annotations
 test_future_annotations_rules
 test_future_annotations_unparse
