@@ -2274,9 +2274,9 @@ DEF_FUNC_LOCAL main_parse_int_max
     ret
 END_FUNC main_parse_int_max
 
-;; main_init_hash_seed() -> seeds hash_seed and sets SF_HASH_RANDOM
+;; main_init_hash_seed() -> seeds 24-byte hash_secret and sets SF_HASH_RANDOM
 DEF_FUNC_LOCAL main_init_hash_seed
-    extern hash_seed
+    extern hash_secret
     extern getrandom
     cmp byte [rel main_sysflags + SF_IGNORE_ENV], 0
     jne .mihs_random
@@ -2318,33 +2318,27 @@ DEF_FUNC_LOCAL main_init_hash_seed
     pop rdi
     test rax, rax
     jnz .mihs_seeded
-    ; PYTHONHASHSEED=0 disables hash randomization
-    mov qword [rel hash_seed], 0
+    ; PYTHONHASHSEED=0 disables hash randomization (24 zero bytes)
+    lea rdi, [rel hash_secret]
+    mov qword [rdi], 0
+    mov qword [rdi + 8], 0
+    mov qword [rdi + 16], 0
     mov byte [rel main_sysflags + SF_HASH_RANDOM], 0
     leave
     ret
 .mihs_seeded:
-    ; SplitMix64 mixing so any seed in [1..2^32-1] gives a full 64-bit seed
-    mov rcx, 0x9e3779b97f4a7c15
-    add rax, rcx
-    mov rdx, rax
-    shr rdx, 30
-    xor rax, rdx
-    mov rcx, 0xbf58476d1ce4e5b9
-    imul rax, rcx
-    mov rdx, rax
-    shr rdx, 27
-    xor rax, rdx
-    mov rcx, 0x94d049bb133111eb
-    imul rax, rcx
-    mov rdx, rax
-    shr rdx, 31
-    xor rax, rdx
-    test rax, rax
-    jnz .mihs_store_seeded
-    mov eax, 1
-.mihs_store_seeded:
-    mov [rel hash_seed], rax
+    ; CPython lcg_urandom(seed, hash_secret, 24)
+    lea rdi, [rel hash_secret]
+    xor ecx, ecx
+.mihs_lcg:
+    imul eax, eax, 214013
+    add eax, 2531011
+    mov edx, eax
+    shr edx, 16
+    mov [rdi + rcx], dl
+    inc ecx
+    cmp ecx, 24
+    jb .mihs_lcg
     mov byte [rel main_sysflags + SF_HASH_RANDOM], 1
     leave
     ret
@@ -2357,14 +2351,10 @@ DEF_FUNC_LOCAL main_init_hash_seed
     add rsp, 8
     pop rax
 .mihs_random:
-    lea rdi, [rel hash_seed]
-    mov esi, 8
+    lea rdi, [rel hash_secret]
+    mov esi, 24
     xor edx, edx
     call getrandom
-    cmp qword [rel hash_seed], 0
-    jne .mihs_rand_ok
-    mov qword [rel hash_seed], 1
-.mihs_rand_ok:
     mov byte [rel main_sysflags + SF_HASH_RANDOM], 1
     leave
     ret

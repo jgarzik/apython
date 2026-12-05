@@ -1617,24 +1617,316 @@ DEF_FUNC str_str_copy
 END_FUNC str_str_copy
 
 ;; ============================================================================
-;; str_hash(PyObject *self) -> int64
-;; FNV-1a hash
+;; SIP_ROUND - One SipHash compression round on (r8=v0, r9=v1, r10=v2, r11=v3)
 ;; ============================================================================
-DEF_FUNC str_hash
+%macro SIP_ROUND 0
+    add r8, r9
+    add r10, r11
+    rol r9, 13
+    rol r11, 16
+    xor r9, r8
+    xor r11, r10
+    rol r8, 32
+    add r10, r9
+    add r8, r11
+    rol r9, 17
+    rol r11, 21
+    xor r9, r10
+    xor r11, r8
+    rol r10, 32
+%endmacro
 
-    ; Check cached hash
+;; ============================================================================
+;; bytes_hash_raw(rdi = const uint8_t *data, rsi = int64_t len) -> rax = hash
+;; ABI: leaf
+;; CPython 3.12 SipHash-1-3 over raw bytes using hash_secret (k0, k1).
+;; Returns 0 for len == 0, and maps -1 to -2.
+;; ============================================================================
+DEF_FUNC_BARE bytes_hash_raw
+    test rsi, rsi
+    jz .bhr_empty
+
+    mov rcx, rsi
+    shl rcx, 56                     ; b = (uint64_t)len << 56
+
+    mov rax, [rel hash_secret]      ; k0
+    mov rdx, [rel hash_secret + 8]  ; k1
+    mov r8,  0x736f6d6570736575
+    xor r8, rax                     ; v0 = k0 ^ "somepseu"
+    mov r9,  0x646f72616e646f6d
+    xor r9, rdx                     ; v1 = k1 ^ "dorandom"
+    mov r10, 0x6c7967656e657261
+    xor r10, rax                    ; v2 = k0 ^ "lygenera"
+    mov r11, 0x7465646279746573
+    xor r11, rdx                    ; v3 = k1 ^ "tedbytes"
+
+align 16
+.bhr_loop8:
+    cmp rsi, 8
+    jb .bhr_tail
+    mov rax, [rdi]
+    add rdi, 8
+    sub rsi, 8
+    xor r11, rax
+    SIP_ROUND
+    xor r8, rax
+    jmp .bhr_loop8
+
+.bhr_tail:
+    xor edx, edx
+    cmp rsi, 4
+    jb .bhr_lt4
+    mov edx, [rdi]
+    cmp rsi, 4
+    je .bhr_fin
+    movzx eax, byte [rdi + 4]
+    shl rax, 32
+    or rdx, rax
+    cmp rsi, 5
+    je .bhr_fin
+    movzx eax, byte [rdi + 5]
+    shl rax, 40
+    or rdx, rax
+    cmp rsi, 6
+    je .bhr_fin
+    movzx eax, byte [rdi + 6]
+    shl rax, 48
+    or rdx, rax
+    jmp .bhr_fin
+
+.bhr_lt4:
+    cmp rsi, 2
+    jb .bhr_lt2
+    movzx edx, word [rdi]
+    cmp rsi, 2
+    je .bhr_fin
+    movzx eax, byte [rdi + 2]
+    shl eax, 16
+    or edx, eax
+    jmp .bhr_fin
+
+.bhr_lt2:
+    test rsi, rsi
+    jz .bhr_fin
+    movzx edx, byte [rdi]
+
+.bhr_fin:
+    or rcx, rdx
+    xor r11, rcx
+    SIP_ROUND
+    xor r8, rcx
+    xor r10, 0xff
+    SIP_ROUND
+    SIP_ROUND
+    SIP_ROUND
+    mov rax, r8
+    xor rax, r9
+    xor r10, r11
+    xor rax, r10
+    cmp rax, -1
+    jne .bhr_out
+    mov rax, -2
+.bhr_out:
+    ret
+.bhr_empty:
+    xor eax, eax
+    ret
+END_FUNC bytes_hash_raw
+
+;; ============================================================================
+;; str_hash_utf8_slow(rdi = const uint8_t *data, rsi = int64_t byte_len) -> rax
+;; Hashes a non-ASCII UTF-8 string identically to CPython 3.12 by streaming its
+;; compact UCS-1, UCS-2, or UCS-4 code-point representation into SipHash-1-3.
+;; ============================================================================
+DEF_FUNC_LOCAL str_hash_utf8_slow
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+
+    mov r12, rdi                    ; r12 = data start
+    lea r13, [rdi + rsi]            ; r13 = data end
+
+    ; Pass 1: find compact UCS kind (1, 2, or 4) and code-point count
+    mov edx, 1                      ; edx = kind
+    xor ecx, ecx                    ; rcx = nchars
+    mov rax, r12                    ; rax = cursor
+.p1_loop:
+    cmp rax, r13
+    jae .p1_done
+    movzx r8d, byte [rax]
+    inc rcx
+    test r8b, 0x80
+    jz .p1_1
+    cmp r8b, 0xe0
+    jb .p1_2
+    cmp r8b, 0xf0
+    jb .p1_3
+    mov edx, 4
+    add rax, 4
+    jmp .p1_loop
+.p1_3:
+    cmp edx, 2
+    jae .p1_3a
+    mov edx, 2
+.p1_3a:
+    add rax, 3
+    jmp .p1_loop
+.p1_2:
+    cmp r8b, 0xc4
+    jb .p1_2a
+    cmp edx, 2
+    jae .p1_2a
+    mov edx, 2
+.p1_2a:
+    add rax, 2
+    jmp .p1_loop
+.p1_1:
+    inc rax
+    jmp .p1_loop
+
+.p1_done:
+    mov r14d, edx                   ; r14 = kind (1, 2, or 4)
+    mov r15, rcx
+    imul r15, r14                   ; r15 = total_bytes = nchars * kind
+    shl r15, 56                     ; r15 = b = total_bytes << 56
+    shl r14d, 3                     ; r14d = bits per code point (8, 16, or 32)
+
+    ; Initialize SipHash-1-3 state
+    mov rax, [rel hash_secret]
+    mov rdx, [rel hash_secret + 8]
+    mov r8,  0x736f6d6570736575
+    xor r8, rax
+    mov r9,  0x646f72616e646f6d
+    xor r9, rdx
+    mov r10, 0x6c7967656e657261
+    xor r10, rax
+    mov r11, 0x7465646279746573
+    xor r11, rdx
+
+    ; Pass 2: decode UTF-8 and pack little-endian code points into 64-bit words
+    mov rsi, r12                    ; rsi = cursor
+    xor ebx, ebx                    ; rbx = partial 64-bit word
+    xor ecx, ecx                    ; ecx = bit offset (0..56)
+.p2_loop:
+    cmp rsi, r13
+    jae .p2_fin
+    movzx eax, byte [rsi]
+    test al, 0x80
+    jz .p2_1
+    cmp al, 0xe0
+    jb .p2_2
+    cmp al, 0xf0
+    jb .p2_3
+    lea rdx, [rsi + 4]
+    cmp rdx, r13
+    ja .p2_1
+    and eax, 0x07
+    shl eax, 18
+    movzx edx, byte [rsi + 1]
+    and edx, 0x3f
+    shl edx, 12
+    or eax, edx
+    movzx edx, byte [rsi + 2]
+    and edx, 0x3f
+    shl edx, 6
+    or eax, edx
+    movzx edx, byte [rsi + 3]
+    and edx, 0x3f
+    or eax, edx
+    add rsi, 4
+    jmp .p2_feed
+.p2_3:
+    lea rdx, [rsi + 3]
+    cmp rdx, r13
+    ja .p2_1
+    and eax, 0x0f
+    shl eax, 12
+    movzx edx, byte [rsi + 1]
+    and edx, 0x3f
+    shl edx, 6
+    or eax, edx
+    movzx edx, byte [rsi + 2]
+    and edx, 0x3f
+    or eax, edx
+    add rsi, 3
+    jmp .p2_feed
+.p2_2:
+    lea rdx, [rsi + 2]
+    cmp rdx, r13
+    ja .p2_1
+    and eax, 0x1f
+    shl eax, 6
+    movzx edx, byte [rsi + 1]
+    and edx, 0x3f
+    or eax, edx
+    add rsi, 2
+    jmp .p2_feed
+.p2_1:
+    inc rsi
+.p2_feed:
+    shl rax, cl
+    or rbx, rax
+    add ecx, r14d
+    cmp ecx, 64
+    jb .p2_loop
+    xor r11, rbx
+    SIP_ROUND
+    xor r8, rbx
+    xor ebx, ebx
+    xor ecx, ecx
+    jmp .p2_loop
+
+.p2_fin:
+    or r15, rbx
+    xor r11, r15
+    SIP_ROUND
+    xor r8, r15
+    xor r10, 0xff
+    SIP_ROUND
+    SIP_ROUND
+    SIP_ROUND
+    mov rax, r8
+    xor rax, r9
+    xor r10, r11
+    xor rax, r10
+    cmp rax, -1
+    jne .p2_out
+    mov rax, -2
+.p2_out:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC str_hash_utf8_slow
+
+;; ============================================================================
+;; str_hash(rdi = PyStrObject *self) -> rax = int64 hash
+;; CPython 3.12 SipHash-1-3 with O(1) ASCII fast path and ob_hash caching.
+;; ============================================================================
+SH_SELF  equ 8
+SH_FRAME equ 16                     ; + 0 pushes = 16, 16-aligned
+DEF_FUNC str_hash, SH_FRAME
     mov rax, [rdi + PyStrObject.ob_hash]
     cmp rax, -1
     jne .done
 
-    mov rcx, [rdi + PyStrObject.ob_size]
-    push rdi
+    mov [rbp - SH_SELF], rdi
+    mov rsi, [rdi + PyStrObject.ob_size]
+    cmp rsi, [rdi + PyStrObject.ob_length]
+    jne .non_ascii
     lea rdi, [rdi + PyStrObject.data]
-    mov rsi, rcx
-    push rsi                        ; two slots: rsp stays 16-aligned
-    call str_hash_bytes
-    pop rsi
-    pop rdi
+    call bytes_hash_raw
+    jmp .cache
+.non_ascii:
+    lea rdi, [rdi + PyStrObject.data]
+    call str_hash_utf8_slow
+.cache:
+    mov rdi, [rbp - SH_SELF]
     mov [rdi + PyStrObject.ob_hash], rax
 .done:
     leave
@@ -1642,59 +1934,36 @@ DEF_FUNC str_hash
 END_FUNC str_hash
 
 ;; ============================================================================
-;; str_hash_bytes(const char *data, int64_t len) -> rax = the hash
+;; str_hash_bytes(rdi = const char *data, rsi = int64_t len) -> rax = the hash
 ;;
-;; str_hash's body, given the bytes rather than the object.  The intern table
-;; keys on (data, len) with no object in hand, and a table that disagreed with
-;; str_hash about a string's hash would put the same string in two places --
-;; so there is one implementation and both callers use it.
-;;
-;; FNV-1a, unseeded.  That is a recorded divergence from CPython's siphash13
-;; and not an oversight; the value is never exposed by anything but hash()
-;; itself, and siphash would be slower.
+;; str_hash's body, given UTF-8 bytes rather than the object, so the intern
+;; table agrees with str_hash on both ASCII and non-ASCII strings.
 ;; ============================================================================
 DEF_FUNC_BARE str_hash_bytes
     test rsi, rsi
     jz .empty
-    mov rax, 0xcbf29ce484222325     ; FNV offset basis
-    xor rax, [rel hash_seed]
-    mov rdx, 0x100000001b3          ; FNV prime
-    ; 4x unrolled FNV-1a loop
-align 16
-.loop4:
-    cmp rsi, 4
-    jb .tail
-    movzx r8d, byte [rdi]
-    xor rax, r8
-    imul rax, rdx
-    movzx r8d, byte [rdi+1]
-    xor rax, r8
-    imul rax, rdx
-    movzx r8d, byte [rdi+2]
-    xor rax, r8
-    imul rax, rdx
-    movzx r8d, byte [rdi+3]
-    xor rax, r8
-    imul rax, rdx
-    add rdi, 4
-    sub rsi, 4
-    jmp .loop4
-.tail:
-    test rsi, rsi
-    jz .fin
-    movzx r8d, byte [rdi]
-    xor rax, r8
-    imul rax, rdx
-    inc rdi
-    dec rsi
-    jmp .tail
-.fin:
-    ; -1 is the "not computed yet" sentinel, so no string may hash to it.
-    cmp rax, -1
-    jne .out
-    mov rax, -2
-.out:
-    ret
+    ; Fast ASCII check: 8 bytes at a time
+    mov rdx, rdi
+    mov rcx, rsi
+    mov r8, 0x8080808080808080
+.ascii8:
+    cmp rcx, 8
+    jb .ascii1
+    test [rdx], r8
+    jnz .non_ascii
+    add rdx, 8
+    sub rcx, 8
+    jmp .ascii8
+.ascii1:
+    test rcx, rcx
+    jz bytes_hash_raw
+    test byte [rdx], 0x80
+    jnz .non_ascii
+    inc rdx
+    dec rcx
+    jmp .ascii1
+.non_ascii:
+    jmp str_hash_utf8_slow
 .empty:
     xor eax, eax
     ret
@@ -1702,8 +1971,8 @@ END_FUNC str_hash_bytes
 
 section .bss
 alignb 8
-global hash_seed
-hash_seed: resq 1
+global hash_secret
+hash_secret: resb 24                ; k0 (8), k1 (8), suffix/hashsalt (8)
 section .text
 
 ;; ============================================================================

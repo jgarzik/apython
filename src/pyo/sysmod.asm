@@ -1095,10 +1095,8 @@ DEF_FUNC sys_module_init, 40
     call obj_decref
 
     ; --- sys.hash_info ---
-    ; modulus and imag are ours for real -- int_hash_i64 uses 2^61-1
-    ; and complex_hash 1000003.  algorithm says 'fnv' because
-    ; str_hash is FNV-1a, not siphash; seed_bits and cutoff are 0
-    ; because there is no hash randomisation to describe.
+    ; Matches CPython 3.12's SipHash-1-3 parameters: 64-bit hash, 128-bit seed,
+    ; 2^61-1 numeric modulus, 1000003 imag multiplier, and cutoff=0.
     lea rdi, [rel hash_info_type]
     call structseq_init_type
     lea rdi, [rel hash_info_type]
@@ -1122,7 +1120,7 @@ DEF_FUNC sys_module_init, 40
     mov esi, 5
     call structseq_set
     SS_SET 6, V_INT(64)
-    SS_SET 7, V_INT(0)
+    SS_SET 7, V_INT(128)
     SS_SET 8, V_INT(0)
     lea rdi, [rel sm_hash_info]
     call str_from_cstr_heap
