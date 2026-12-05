@@ -803,14 +803,24 @@ DEF_FUNC_LOCAL bufferwrapper_traverse, 8 ; + 1 push = 16, 16-aligned
 END_FUNC bufferwrapper_traverse
 
 ;; bufferwrapper_clear(rdi = bw) -> void
-DEF_FUNC_LOCAL bufferwrapper_clear, 8 ; + 1 push = 16, 16-aligned
+;; Releases the export bw holds on bw_mv before dropping bw_mv so GC cycle
+;; breaking never deallocates a memoryview with a dangling export count.
+DEF_FUNC_LOCAL bufferwrapper_clear, 8 ; + 1 push (rbx) = 16, 16-aligned
     push rbx
     mov rbx, rdi
     mov rdi, [rbx + PyBufferWrapperObject.bw_mv]
     test rdi, rdi
     jz .bwc_obj
     mov qword [rbx + PyBufferWrapperObject.bw_mv], 0
+    push rdi
+    sub rsp, 8
+    xor esi, esi
+    extern memoryview_bf_releasebuffer
+    call memoryview_bf_releasebuffer
+    mov rdi, [rsp + 8]
     call obj_decref
+    add rsp, 8
+    pop rdi                     ; discard saved mv slot
 .bwc_obj:
     mov rdi, [rbx + PyBufferWrapperObject.bw_obj]
     test rdi, rdi
@@ -852,7 +862,7 @@ DEF_FUNC_LOCAL bufferwrapper_releasebuf, BWR_FRAME
     mov [rbp - BWR_OBJ], rcx
     test rax, rax
     jz .bwr_clear
-    ; Release the memoryview's export count
+    ; Release the memoryview's export count before calling Python __release_buffer__
     mov rdx, [rax + PyObject.ob_type]
     mov rdx, [rdx + PyTypeObject.tp_as_buffer]
     test rdx, rdx
@@ -865,7 +875,7 @@ DEF_FUNC_LOCAL bufferwrapper_releasebuf, BWR_FRAME
     call rdx
 .bwr_chk_py:
     ; Call Python __release_buffer__ directly only when mv's underlying obj != bw->obj
-    ; (otherwise dropping bw->mv below triggers mv's own release -> bf_releasebuffer)
+    ; (otherwise dropping mv below triggers mv's own release -> bf_releasebuffer)
     mov rax, [rbp - BWR_MV]
     mov rdx, [rax + PyMemoryViewObject.mv_mbuf]
     xor r8d, r8d
@@ -875,19 +885,26 @@ DEF_FUNC_LOCAL bufferwrapper_releasebuf, BWR_FRAME
 .bwr_cmp_obj:
     mov rcx, [rbp - BWR_OBJ]
     test rcx, rcx
-    jz .bwr_clear
+    jz .bwr_drop_mv
     cmp r8, rcx
-    je .bwr_clear
+    je .bwr_drop_mv
     mov rax, [rcx + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_as_buffer]
     test rax, rax
-    jz .bwr_clear
+    jz .bwr_drop_mv
     lea rdx, [rel slot_bf_releasebuffer]
     cmp [rax + PyBufferProcs.bf_releasebuffer], rdx
-    jne .bwr_clear
+    jne .bwr_drop_mv
     mov rdi, rcx
     mov rsi, [rbp - BWR_VIEW]
     call releasebuffer_call_python
+.bwr_drop_mv:
+    ; Clear bw_mv before bufferwrapper_clear so bufferwrapper_clear does not
+    ; release the export a second time.
+    mov rax, [rbp - BWR_BW]
+    mov qword [rax + PyBufferWrapperObject.bw_mv], 0
+    mov rdi, [rbp - BWR_MV]
+    call obj_decref
 .bwr_clear:
     mov rdi, [rbp - BWR_BW]
     call bufferwrapper_clear

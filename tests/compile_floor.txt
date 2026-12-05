@@ -74,6 +74,7 @@ test_binop_right_slot
 test_bitwise
 test_bool_arith
 test_bool
+test_buffer_nd_pep688
 test_buffer_protocol
 test_builtin_arity
 test_builtin_callables
@@ -524,6 +525,7 @@ test_int_truediv_spec
 test_io_enter_closed
 test_io_exc_re_errors
 test_io_module
+test_io_parity_buffer
 test_io_prereqs
 test_io
 test_io_reentrant_lock
