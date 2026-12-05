@@ -1923,39 +1923,257 @@ END_FUNC ap_memfind_twoway
 ;; needle matches at the end of the range, which is what "the last place it
 ;; occurs" means and what CPython returns.
 ;; ============================================================================
-DEF_FUNC_BARE ap_memrfind
-    mov r8, rsi
-    sub r8, rcx                 ; r8 = last offset a match could start at
-    js .amr_none                ; needle longer than haystack
-    test rcx, rcx
-    jz .amr_empty               ; empty needle: matches at the far end
-    movzx r9d, byte [rdx]
-    mov r10, r8                 ; r10 = current offset, counting down
-
-.amr_outer:
-    test r10, r10
-    jl .amr_none
-    cmp r9b, [rdi + r10]
-    jne .amr_next
-    lea r11, [rdi + r10]
-    mov eax, 1
-.amr_inner:
-    cmp rax, rcx
-    jge .amr_hit
-    mov sil, [rdx + rax]
-    cmp sil, [r11 + rax]
-    jne .amr_next
-    inc rax
-    jmp .amr_inner
-.amr_next:
-    dec r10
-    jmp .amr_outer
-
-.amr_hit:
-    mov rax, r11
+;; ============================================================================
+;; ap_memrchr(rdi = buf, rsi = len, edx = byte) -> rax = ptr to last match, or 0
+;; SSE2 16-byte reverse scan using pcmpeqb + pmovmskb + bsr.
+;; ============================================================================
+DEF_FUNC_BARE ap_memrchr
+    test rsi, rsi
+    jz .amrc_none
+    movzx edx, dl
+    movd xmm1, edx
+    punpcklbw xmm1, xmm1
+    punpcklwd xmm1, xmm1
+    pshufd xmm1, xmm1, 0            ; broadcast target byte to all 16 lanes
+    lea rax, [rdi + rsi]            ; cursor starts one past the end
+    cmp rsi, 16
+    jb .amrc_tail
+.amrc_vec:
+    sub rax, 16
+    movdqu xmm0, [rax]
+    pcmpeqb xmm0, xmm1
+    pmovmskb ecx, xmm0
+    test ecx, ecx
+    jnz .amrc_vec_hit
+    sub rsi, 16
+    cmp rsi, 16
+    jae .amrc_vec
+.amrc_tail:
+    test rsi, rsi
+    jz .amrc_none
+.amrc_byte:
+    dec rax
+    cmp byte [rax], dl
+    je .amrc_ret
+    dec rsi
+    jnz .amrc_byte
+.amrc_none:
+    xor eax, eax
+.amrc_ret:
     ret
+.amrc_vec_hit:
+    bsr ecx, ecx                    ; highest matching lane (rightmost byte)
+    add rax, rcx
+    ret
+END_FUNC ap_memrchr
+
+;; ============================================================================
+;; ap_memrfind_kmp(rdi = hay, rsi = hlen, rdx = needle, rcx = nlen)
+;;   -> rax = ptr to rightmost match, or 0
+;; Guaranteed O(n + m) reverse KMP over reversed needle R[k] = needle[nlen-1-k].
+;; ============================================================================
+KMP_HAY   equ 8
+KMP_HLEN  equ 16
+KMP_NDL   equ 24
+KMP_NLEN  equ 32
+KMP_FRAME equ 32                    ; + 4 pushes = 64, 16-aligned
+DEF_FUNC_LOCAL ap_memrfind_kmp, KMP_FRAME
+    push rbx
+    push r12
+    push r13
+    push r14
+
+    mov [rbp - KMP_HAY], rdi
+    mov [rbp - KMP_HLEN], rsi
+    mov [rbp - KMP_NDL], rdx
+    mov [rbp - KMP_NLEN], rcx
+    mov r12, rdx                    ; needle
+    mov r13, rcx                    ; nlen
+
+    ; Allocate int32 prefix table pi[nlen].
+    extern ap_malloc
+    extern ap_free
+    lea rdi, [r13 * 4]
+    call ap_malloc
+    mov rbx, rax                    ; rbx = pi[]
+    mov dword [rbx], 0
+
+    ; Build prefix function on reversed needle R[k] = needle[nlen - 1 - k].
+    lea r14, [r12 + r13 - 1]        ; r14 = &needle[nlen - 1] (R[0])
+    xor r8d, r8d                    ; k = 0
+    mov r9d, 1                      ; i = 1
+.kmp_pi_loop:
+    cmp r9, r13
+    jae .kmp_pi_done
+    mov rdx, r14
+    sub rdx, r9
+    movzx eax, byte [rdx]           ; al = R[i]
+.kmp_pi_back:
+    test r8, r8
+    jz .kmp_pi_cmp
+    mov rcx, r14
+    sub rcx, r8
+    cmp al, byte [rcx]              ; R[i] == R[k]?
+    je .kmp_pi_inc
+    mov r8d, dword [rbx + r8 * 4 - 4]
+    jmp .kmp_pi_back
+.kmp_pi_cmp:
+    cmp al, byte [r14]              ; R[i] == R[0]?
+    jne .kmp_pi_store
+.kmp_pi_inc:
+    inc r8
+.kmp_pi_store:
+    mov dword [rbx + r9 * 4], r8d
+    inc r9
+    jmp .kmp_pi_loop
+
+.kmp_pi_done:
+    ; Scan haystack right-to-left: j = hlen - 1 down to 0.
+    mov rdi, [rbp - KMP_HAY]
+    mov r9, [rbp - KMP_HLEN]
+    dec r9                          ; j = hlen - 1
+    xor r8d, r8d                    ; q = 0
+.kmp_scan:
+    test r9, r9
+    js .kmp_miss
+    movzx eax, byte [rdi + r9]      ; c = hay[j]
+.kmp_scan_back:
+    test r8, r8
+    jz .kmp_scan_cmp
+    mov rcx, r14
+    sub rcx, r8
+    cmp al, byte [rcx]              ; c == R[q]?
+    je .kmp_scan_inc
+    mov r8d, dword [rbx + r8 * 4 - 4]
+    jmp .kmp_scan_back
+.kmp_scan_cmp:
+    cmp al, byte [r14]              ; c == R[0]?
+    jne .kmp_scan_next
+.kmp_scan_inc:
+    inc r8
+    cmp r8, r13
+    je .kmp_hit
+.kmp_scan_next:
+    dec r9
+    jmp .kmp_scan
+
+.kmp_hit:
+    lea r12, [rdi + r9]             ; leftmost byte of rightmost match
+    mov rdi, rbx
+    call ap_free
+    mov rax, r12
+    jmp .kmp_out
+
+.kmp_miss:
+    mov rdi, rbx
+    call ap_free
+    xor eax, eax
+.kmp_out:
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC ap_memrfind_kmp
+
+;; ============================================================================
+;; ap_memrfind_multi(rdi = hay, rsi = hlen, rdx = needle, rcx = nlen)
+;;   -> rax = rightmost match, or 0
+;; Adaptive reverse search: SSE2 ap_memrchr + ap_memcmp, falling back to
+;; O(n + m) ap_memrfind_kmp once rejected candidates exceed hlen / nlen + 1.
+;; ============================================================================
+AMRF_HAY    equ 8
+AMRF_NEEDLE equ 16
+AMRF_NLEN   equ 24
+AMRF_LIMIT  equ 32
+AMRF_FRAME  equ 48                  ; + 2 pushes = 64, 16-aligned
+DEF_FUNC_LOCAL ap_memrfind_multi, AMRF_FRAME
+    push rbx
+    push r12
+
+    mov [rbp - AMRF_HAY], rdi
+    mov [rbp - AMRF_NEEDLE], rdx
+    mov [rbp - AMRF_NLEN], rcx
+
+    ; search_len = hlen - nlen + 1 (valid start positions in [0, search_len))
+    mov rbx, rsi
+    sub rbx, rcx
+    inc rbx
+
+    ; Adaptive cutoff: hlen / nlen + 1 rejections guarantees linear total work.
+    mov rax, rsi
+    xor edx, edx
+    div rcx
+    inc rax
+    mov [rbp - AMRF_LIMIT], rax
+    xor r12d, r12d                  ; rejected candidate count
+
+.amrf_loop:
+    test rbx, rbx
+    jle .amrf_none
+    mov rdi, [rbp - AMRF_HAY]
+    mov rsi, rbx
+    mov rdx, [rbp - AMRF_NEEDLE]
+    movzx edx, byte [rdx]
+    call ap_memrchr
+    test rax, rax
+    jz .amrf_none
+
+    mov rbx, rax
+    lea rdi, [rax + 1]
+    mov rsi, [rbp - AMRF_NEEDLE]
+    inc rsi
+    mov rdx, [rbp - AMRF_NLEN]
+    dec rdx
+    call ap_memcmp
+    test eax, eax
+    jz .amrf_hit
+
+    ; Next valid start must be strictly before rbx.
+    sub rbx, [rbp - AMRF_HAY]       ; new search_len = cand - hay
+    inc r12
+    cmp r12, [rbp - AMRF_LIMIT]
+    jbe .amrf_loop
+    mov rax, rbx
+    add rax, [rbp - AMRF_NLEN]
+    dec rax                         ; remaining haystack bytes = search_len + nlen - 1
+    cmp rax, 2000
+    jl .amrf_loop
+    mov rdi, [rbp - AMRF_HAY]
+    mov rsi, rax
+    mov rdx, [rbp - AMRF_NEEDLE]
+    mov rcx, [rbp - AMRF_NLEN]
+    call ap_memrfind_kmp
+    jmp .amrf_out
+
+.amrf_hit:
+    mov rax, rbx
+    jmp .amrf_out
+.amrf_none:
+    xor eax, eax
+.amrf_out:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC ap_memrfind_multi
+
+;; ============================================================================
+;; ap_memrfind(rdi = hay, rsi = hlen, rdx = needle, rcx = nlen)
+;;   -> rax = pointer to rightmost match, or 0
+;; ============================================================================
+DEF_FUNC_BARE ap_memrfind
+    test rcx, rcx
+    jz .amr_empty
+    cmp rsi, rcx
+    jb .amr_none
+    cmp rcx, 1
+    jne ap_memrfind_multi
+    movzx edx, byte [rdx]
+    jmp ap_memrchr
 .amr_empty:
-    lea rax, [rdi + r8]
+    lea rax, [rdi + rsi]
     ret
 .amr_none:
     xor eax, eax
