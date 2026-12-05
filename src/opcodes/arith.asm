@@ -734,6 +734,29 @@ DEF_FUNC_BARE op_binary_op
     push rdi                   ; [rsp + BO_LEFT] = left Value
     push rsi                   ; [rsp + BO_RIGHT] = right Value
 
+    ; Two EXACT ints -- an immediate, or a heap object whose type is int
+    ; itself -- have nothing to ask the generic protocol: no heaptype wrapper,
+    ; no subclass-first rule, no float coercion and no sequence repeat can
+    ; apply, and int has no in-place slots, so nb_i<op> is nb_<op>.  The
+    ; protocol below cost more than the arithmetic for every operand past
+    ; +-2^50, which is where every 64-bit hash, mask and counter lives.
+    V_EXACT_INT_OR rdi, rax, .binop_generic_slow
+    V_EXACT_INT_OR rsi, rax, .binop_generic_slow
+    mov r9d, ecx
+    cmp ecx, 13
+    jb .binop_exact_base
+    sub ecx, 13
+.binop_exact_base:
+    lea rax, [rel binary_op_offsets]
+    mov r8, [rax + rcx*8]
+    extern int_number_methods
+    lea rax, [rel int_number_methods]
+    mov rax, [rax + r8]
+    mov ecx, r9d
+    test rax, rax
+    jnz .binop_have_method
+.binop_generic_slow:
+
     ; Look up offset in binary_op_offsets table
     lea rax, [rel binary_op_offsets]
     mov r8, [rax + rcx*8]      ; r8 = offset into PyNumberMethods
@@ -1697,6 +1720,15 @@ DEF_FUNC_BARE op_compare_op
     push rsi                   ; [rsp + BO_RIGHT] = right Value
     mov rax, [r15 + ThreadState.current_exception]
     mov [rsp + CO_EXC], rax
+
+    ; Two exact ints: int_compare is the whole answer (see .binop_generic).
+    V_EXACT_INT_OR rdi, rax, .cmp_not_exact_ints
+    V_EXACT_INT_OR rsi, rax, .cmp_not_exact_ints
+    mov edx, ecx
+    extern int_compare
+    call int_compare
+    jmp .cmp_do_call_result
+.cmp_not_exact_ints:
 
     ; Float coercion: use float_compare when one operand is a float immediate
     ; AND the other is a non-heaptype accepted by float_binop_accepts.
