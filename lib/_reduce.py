@@ -26,6 +26,7 @@ import types as _types
 _unpicklable = [
     staticmethod,
     classmethod,
+    _types.ClassMethodDescriptorType,
     memoryview,
     property,
     _types.CodeType,
