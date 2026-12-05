@@ -544,6 +544,7 @@ DEF_FUNC_LOCAL set_update_one, SU_FRAME
     mov rsi, r12
     extern set_update_from_ascii_str
     call set_update_from_ascii_str
+    ERR_M1 .supd_fail
     jmp .supd_done
 .supd_from_list:
     mov rdi, rbx

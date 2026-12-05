@@ -1132,7 +1132,9 @@ DEF_FUNC set_update_from_dict, SUD_FRAME
 END_FUNC set_update_from_dict
 
 ;; ============================================================================
-;; set_update_from_ascii_str(rdi = dst set, rsi = exact ASCII PyStrObject*) -> void
+;; set_update_from_ascii_str(rdi = dst set, rsi = exact ASCII PyStrObject*)
+;;   -> rax = 0 on ok, -1 on error (exception pending)
+;; Fails: -1
 ;; Deduplicates ASCII bytes via a 128-bit register bitmask, reserves exact
 ;; unique capacity once, and inserts immortal str_char_table entries directly.
 ;; ============================================================================
@@ -1188,12 +1190,23 @@ DEF_FUNC set_update_from_ascii_str, SUAS_FRAME
     shl eax, 6                      ; * STR_CHAR_STRIDE (64)
     lea rsi, [r15 + rax]
     mov rdi, r12
-    call set_add                    ; err: exact ASCII str never fails
+    call set_add
+    ERR_M1 .suas_err
     inc r14
     cmp r14, r13
     jb .suas_add
 
 .suas_done:
+    xor eax, eax
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.suas_err:
+    mov rax, -1
     pop r15
     pop r14
     pop r13
@@ -1913,6 +1926,7 @@ DEF_FUNC set_type_call, STC_FRAME
     mov rdi, rbx
     mov rsi, r12
     call set_update_from_ascii_str
+    ERR_M1 .stc_iter_raised
     jmp .stc_done
 .stc_from_list:
     mov rdi, rbx
@@ -2304,6 +2318,7 @@ DEF_FUNC frozenset_type_call, FTC_FRAME
     mov rdi, rbx
     mov rsi, r12
     call set_update_from_ascii_str
+    ERR_M1 .ftc_iter_raised
     jmp .ftc_done
 .ftc_from_list:
     mov rdi, rbx

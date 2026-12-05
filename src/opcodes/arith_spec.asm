@@ -897,6 +897,9 @@ DEF_FUNC_BARE op_binary_op_inplace_add_unicode
     mov rsi, [rax + PyStrObject.ob_size]
     add rsi, [rdx + PyStrObject.ob_size]
     add rsi, PyStrObject.data + 8       ; header, and the readers' padding
+    ; Invalidate any cached UTF-8 cursor before ap_realloc may move/free rdi.
+    extern str_cursor_invalidate
+    call str_cursor_invalidate          ; preserves rdi, rsi
     call ap_realloc                     ; fatal on failure; never returns 0
 
     ; realloc may have moved the object, and its header still describes the

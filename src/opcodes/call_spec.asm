@@ -546,6 +546,7 @@ DEF_FUNC_BARE op_call_list_append_pop
     call list_append_slow               ; unlocks rdi; steals on 0
     ERR_M1 .clapp_err
     sub r13, 24
+    PUBLISH_SP_VM
     mov rdi, r14
     DECREF_OBJ_VM rdi, rdx
     add rbx, 8

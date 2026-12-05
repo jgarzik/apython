@@ -57,11 +57,9 @@ LIST_POOL_MAX equ 80
 ;; then immediately overwritten by an ap_memcpy of exactly the same length.
 ;;
 ;; The capacity is what was ASKED FOR, not max(n, something).  list_new_from
-;; substitutes its minimum only for a request of ZERO -- so list_new(0) gets
-;; the minimum and list_new_filled(2) gets exactly two slots and zeroes
-;; nothing.  That minimum is 8 rather than 4 since 5501d5b, because a list
-;; literal compiles to BUILD_LIST 0 plus LIST_EXTEND and four slots meant
-;; every one of them grew immediately.
+;; shares the static list_empty_items sentinel (allocated = 0) for a request of
+;; ZERO so empty lists allocate no item buffer until first append/insert, while
+;; list_new_filled(n) gets exactly n slots and zeroes nothing.
 ;; ============================================================================
 DEF_FUNC_BARE list_new
     xor esi, esi                ; zero from slot 0: nothing is promised
@@ -3197,7 +3195,6 @@ END_FUNC list_traverse
 ;; dict_clear_all (src/pyo/dict.asm) is the same function for dicts.
 ;;
 ;; A list being sorted has ob_size 0 and is left alone.
-LCL_MINCAP equ 8                ; what list_new gives an empty list
 DEF_FUNC list_clear
     push rbx
     push r12

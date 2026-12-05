@@ -1468,41 +1468,58 @@ DEF_FUNC_BARE str_new
 END_FUNC str_new
 
 ;; ============================================================================
+;; str_cursor_invalidate(rdi = PyStrObject *self) -> void
+;; Clears any ts_str_cursor entries referencing self (ST) or bumps the global
+;; non-ASCII dealloc epoch (MT). Preserves rdi and rsi.
+;; ============================================================================
+global str_cursor_invalidate
+DEF_FUNC_BARE str_cursor_invalidate
+    mov rax, [rdi + PyStrObject.ob_length]
+    cmp rax, [rdi + PyStrObject.ob_size]
+    je .sci_done
+    cmp rax, 16
+    jb .sci_done
+    extern rt_threaded
+    cmp byte [rel rt_threaded], 0
+    jne .sci_mt_epoch
+    mov rdx, [gs:ThreadState.ts_self]
+    lea rcx, [rdx + ThreadState.ts_str_cursor]
+    cmp [rcx], rdi
+    jne .sci_s1
+    mov qword [rcx], 0
+.sci_s1:
+    cmp [rcx + 32], rdi
+    jne .sci_s2
+    mov qword [rcx + 32], 0
+.sci_s2:
+    cmp [rcx + 64], rdi
+    jne .sci_s3
+    mov qword [rcx + 64], 0
+.sci_s3:
+    cmp [rcx + 96], rdi
+    jne .sci_done
+    mov qword [rcx + 96], 0
+    ret
+.sci_mt_epoch:
+    lock inc qword [rel str_nonascii_dealloc_epoch]
+.sci_done:
+    ret
+END_FUNC str_cursor_invalidate
+
+;; ============================================================================
 ;; str_dealloc(rdi = PyObject *self) -> void
 ;; ============================================================================
 DEF_FUNC_BARE str_dealloc
     ; Invalidate non-ASCII UTF-8 cursor cache entries for strings eligible for
-    ; caching (non-ASCII with ob_length >= 16).  Single-threaded clears only
-    ; matching slots in this thread's 4-entry cache (no false invalidation of
-    ; live strings); multi-threaded bumps the global atomic epoch.
+    ; caching (non-ASCII with ob_length >= 16).
     mov rax, [rdi + PyStrObject.ob_length]
     cmp rax, [rdi + PyStrObject.ob_size]
     je .sd_free
     cmp rax, 16
     jb .sd_free
-    extern rt_threaded
-    cmp byte [rel rt_threaded], 0
-    jne .sd_mt_epoch
-    mov rdx, [gs:ThreadState.ts_self]
-    lea rcx, [rdx + ThreadState.ts_str_cursor]
-    cmp [rcx], rdi
-    jne .sd_s1
-    mov qword [rcx], 0
-.sd_s1:
-    cmp [rcx + 32], rdi
-    jne .sd_s2
-    mov qword [rcx + 32], 0
-.sd_s2:
-    cmp [rcx + 64], rdi
-    jne .sd_s3
-    mov qword [rcx + 64], 0
-.sd_s3:
-    cmp [rcx + 96], rdi
-    jne .sd_free
-    mov qword [rcx + 96], 0
-    jmp .sd_free
-.sd_mt_epoch:
-    lock inc qword [rel str_nonascii_dealloc_epoch]
+    push rdi                        ; aligns rsp to 16 before call
+    call str_cursor_invalidate
+    pop rdi
 .sd_free:
     jmp ap_free
 END_FUNC str_dealloc

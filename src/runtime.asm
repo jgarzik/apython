@@ -1025,7 +1025,7 @@ END_FUNC ap_memset
 ;; below, most of dst > src as well; only a real overlap upward needs the
 ;; descending loop.
 ;;
-;; Clobbers rax, rcx, rdx, rsi and rdi.  rbx is pushed and restored.
+;; Clobbers rax, rcx, rdx, rsi, rdi, and xmm0-xmm3.
 ;; ============================================================================
 DEF_FUNC_BARE ap_memmove
     mov rax, rdi            ; save dst for return
@@ -2195,6 +2195,8 @@ DEF_FUNC_LOCAL ap_memrfind_multi, AMRF_FRAME
 
     ; Next valid start must be strictly before rbx.
     sub rbx, [rbp - AMRF_HAY]       ; new search_len = cand - hay
+    test rbx, rbx
+    jz .amrf_none
     inc r12
     cmp r12, [rbp - AMRF_LIMIT]
     jbe .amrf_loop
