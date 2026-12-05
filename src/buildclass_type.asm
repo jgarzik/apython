@@ -41,7 +41,9 @@ TMN_ARGS  equ 8
 TMN_N     equ 16            ; every argument, the class keywords' values included
 TMN_MCLS  equ 24
 TMN_I     equ 32
-TMN_FRAME equ 32            ; + 2 pushes = 48, 16-aligned
+TMN_NPOS  equ 40            ; positional argument count (including mcls)
+TMN_BUF   equ 144           ; 96-byte error message buffer
+TMN_FRAME equ 144           ; + 2 pushes = 160, 16-aligned
 DEF_FUNC type_method_new, TMN_FRAME
     push rbx
     push r12
@@ -58,21 +60,20 @@ DEF_FUNC type_method_new, TMN_FRAME
     jz .tmn_counted
     sub rcx, [rax + PyTupleObject.ob_size]
 .tmn_counted:
-    cmp rcx, 4
-    jl .tmn_error
+    mov [rbp - TMN_NPOS], rcx
 
-    ; Nothing below was checked, and all four are dereferenced: this is a
-    ; method anyone can call by hand.  `type.__new__(type, 1, (), {})` read a
-    ; str's characters off an int, a base that was not a class had
-    ; tp_basicsize read off it, and `type.__new__(int, ...)` handed back a
-    ; class whose type was int.  Each refusal is CPython's, in its order.
+    ; Validate mcls first (matching CPython's type_new order: not-a-type and
+    ; not-a-subtype errors precede the 3-argument arity check).
     lea rdi, [rel type_type]
     mov rsi, rbx
-    mov rdx, [rbp - TMN_N]
+    mov rdx, rcx
     extern new_check_class
     call new_check_class            ; a class, and a subtype of type
     ERR_NULL .tmn_failed
     mov [rbp - TMN_MCLS], rax
+
+    cmp qword [rbp - TMN_NPOS], 4
+    jne .tmn_arity_error
 
     mov rsi, [rbx + 8]              ; the name
     V_TEST_PTR rsi, rax
@@ -164,8 +165,23 @@ DEF_FUNC type_method_new, TMN_FRAME
 .tmn_conflict:
     SET_EXC exc_TypeError_type, "metaclass conflict: the metaclass of a derived class must be a (non-strict) subclass of the metaclasses of all its bases"
     jmp .tmn_failed
-.tmn_error:
-    SET_EXC exc_TypeError_type, "type.__new__() takes at least 3 arguments"
+.tmn_arity_error:
+    lea rdi, [rbp - TMN_BUF]
+    CSTRING rsi, "type.__new__() takes exactly 3 arguments ("
+    extern rbt_append_cstr
+    call rbt_append_cstr
+    mov rdi, rax
+    mov rsi, [rbp - TMN_NPOS]
+    dec rsi
+    extern msg_append_i64
+    call msg_append_i64
+    mov rdi, rax
+    CSTRING rsi, " given)"
+    call rbt_append_cstr
+    lea rdi, [rel exc_TypeError_type]
+    lea rsi, [rbp - TMN_BUF]
+    extern set_exception
+    call set_exception
 .tmn_failed:
     xor eax, eax
     pop r12

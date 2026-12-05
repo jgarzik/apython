@@ -50,7 +50,7 @@ extern set_exception
 
 ;; The attributes exposed, in slot order.  Every one of them is a name
 ;; type_getattr answers from the type itself rather than from its dict.
-TYA_COUNT equ 16
+TYA_COUNT equ 17
 
 section .bss
 alignb 64
@@ -83,6 +83,7 @@ tya_abstractmethods: db "__abstractmethods__", 0
 tya_text_signature: db "__text_signature__", 0
 tya_doc:            db "__doc__", 0
 tya_type_params:    db "__type_params__", 0
+tya_itemsize:       db "__itemsize__", 0
 
 ;; Parallel to tya_names: the C string for each slot, so the registration is
 ;; one loop rather than ten copies of it.
@@ -91,7 +92,7 @@ tya_cstrs:
     dq tya_mro, tya_bases, tya_base, tya_name, tya_qualname
     dq tya_module, tya_dict, tya_basicsize, tya_dictoffset, tya_weakrefoffset
     dq tya_flags, tya_annotations, tya_abstractmethods, tya_text_signature
-    dq tya_doc, tya_type_params
+    dq tya_doc, tya_type_params, tya_itemsize
 
 section .text
 
@@ -141,21 +142,27 @@ DEF_FUNC_LOCAL tya_fetch, TYF_FRAME
 END_FUNC tya_fetch
 
 ;; CPython's Py_TPFLAGS_*, for the bits this tree can answer honestly.
-CPY_TPFLAGS_COMPAT            equ 0x00000002
-CPY_TPFLAGS_IMMUTABLETYPE     equ 0x00000100
-CPY_TPFLAGS_HEAPTYPE          equ 0x00000200
-CPY_TPFLAGS_BASETYPE          equ 0x00000400
-CPY_TPFLAGS_READY             equ 0x00001000
-CPY_TPFLAGS_HAVE_GC           equ 0x00004000
-CPY_TPFLAGS_VALID_VERSION_TAG equ 0x00080000
-CPY_TPFLAGS_LONG_SUBCLASS     equ 0x01000000
-CPY_TPFLAGS_LIST_SUBCLASS     equ 0x02000000
-CPY_TPFLAGS_TUPLE_SUBCLASS    equ 0x04000000
-CPY_TPFLAGS_BYTES_SUBCLASS    equ 0x08000000
-CPY_TPFLAGS_UNICODE_SUBCLASS  equ 0x10000000
-CPY_TPFLAGS_DICT_SUBCLASS     equ 0x20000000
-CPY_TPFLAGS_BASE_EXC_SUBCLASS equ 0x40000000
-CPY_TPFLAGS_TYPE_SUBCLASS     equ 0x80000000
+CPY_TPFLAGS_COMPAT                 equ 0x00000002
+CPY_TPFLAGS_SEQUENCE               equ 0x00000020
+CPY_TPFLAGS_MAPPING                equ 0x00000040
+CPY_TPFLAGS_DISALLOW_INSTANTIATION equ 0x00000080
+CPY_TPFLAGS_IMMUTABLETYPE          equ 0x00000100
+CPY_TPFLAGS_HEAPTYPE               equ 0x00000200
+CPY_TPFLAGS_BASETYPE               equ 0x00000400
+CPY_TPFLAGS_READY                  equ 0x00001000
+CPY_TPFLAGS_HAVE_GC                equ 0x00004000
+CPY_TPFLAGS_METHOD_DESCRIPTOR      equ 0x00020000
+CPY_TPFLAGS_VALID_VERSION_TAG      equ 0x00080000
+CPY_TPFLAGS_IS_ABSTRACT            equ 0x00100000
+CPY_TPFLAGS_MATCH_SELF             equ 0x00400000
+CPY_TPFLAGS_LONG_SUBCLASS          equ 0x01000000
+CPY_TPFLAGS_LIST_SUBCLASS          equ 0x02000000
+CPY_TPFLAGS_TUPLE_SUBCLASS         equ 0x04000000
+CPY_TPFLAGS_BYTES_SUBCLASS         equ 0x08000000
+CPY_TPFLAGS_UNICODE_SUBCLASS       equ 0x10000000
+CPY_TPFLAGS_DICT_SUBCLASS          equ 0x20000000
+CPY_TPFLAGS_BASE_EXC_SUBCLASS      equ 0x40000000
+CPY_TPFLAGS_TYPE_SUBCLASS          equ 0x80000000
 
 ;; TGF_BIT ours, theirs -- copy one flag across, ecx holding this type's.
 %macro TGF_BIT 2
@@ -188,6 +195,7 @@ TYA_GET tya_get_abstractmethods, 12
 TYA_GET tya_get_text_signature, 13
 TYA_GET tya_get_doc,           14
 TYA_GET tya_get_type_params,   15
+TYA_GET tya_get_itemsize,      16
 
 ;; ============================================================================
 ;; tya_store(rdi = self, rsi = name str, rdx = val Value or 0) -> rax = 0 or -1
@@ -236,15 +244,9 @@ TYA_SET tya_set_type_params,   15
 ;; and the high 32 are the type version.  This translates the bits that mean
 ;; the same thing in both.
 ;;
-;; It is deliberately NOT the whole of CPython's word, and cannot be.  The
-;; bits left out are the ones this tree does not model -- MANAGED_DICT and
-;; MANAGED_WEAKREF above all, whose absence is a recorded divergence, and
-;; MATCH_SELF, SEQUENCE, MAPPING, HAVE_VECTORCALL and ITEMS_AT_END, which no
-;; flag here stands for.  Reporting them would be a lie; reporting a subset
-;; means code masking one of them reads a confident zero.  Both are wrong and
-;; the subset is the less wrong: BASETYPE, HAVE_GC and the subclass bits are
-;; what anything in Python actually tests, and they are exact.
-;; DIVERGENCES.md carries the list.
+;; Internal CPython memory-layout bits (MANAGED_DICT, MANAGED_WEAKREF,
+;; HAVE_VECTORCALL, ITEMS_AT_END) are omitted because apython does not use
+;; CPython's pre-header layout.  DIVERGENCES.md carries the list.
 ;; Fails: 0
 ;; ============================================================================
 TGF_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
@@ -273,8 +275,11 @@ END_FUNC tya_get_flags
 ;; because CPython's is a data descriptor on the metatype.
 ;; ============================================================================
 global type_cpython_flags
-DEF_FUNC type_cpython_flags, 8      ; + 1 push = 16, 16-aligned
+TCF_VAL   equ 8
+TCF_FRAME equ 16                ; + 2 pushes = 32, 16-aligned
+DEF_FUNC type_cpython_flags, TCF_FRAME
     push rbx
+    push r12
     mov rbx, rdi
     mov rcx, [rdi + PyTypeObject.tp_flags]
     ; READY, and the compatibility bit every CPython type carries.  A type
@@ -287,8 +292,11 @@ DEF_FUNC type_cpython_flags, 8      ; + 1 push = 16, 16-aligned
     jmp .tcf_after_heap
 .tcf_static:
     ; A static type is immutable, and CPython stamps VALID_VERSION_TAG on the
-    ; ones it has readied.
+    ; ones it has readied.  A static type with no tp_new disallows instantiation.
     or eax, CPY_TPFLAGS_IMMUTABLETYPE | CPY_TPFLAGS_VALID_VERSION_TAG
+    cmp qword [rbx + PyTypeObject.tp_new], 0
+    jne .tcf_after_heap
+    or eax, CPY_TPFLAGS_DISALLOW_INSTANTIATION
 .tcf_after_heap:
 
     ; BASETYPE is "can be subclassed", and this tree keeps the NEGATIVE of it:
@@ -318,33 +326,137 @@ DEF_FUNC type_cpython_flags, 8      ; + 1 push = 16, 16-aligned
     TGF_BIT TYPE_FLAG_DICT_SUBCLASS,      CPY_TPFLAGS_DICT_SUBCLASS
     TGF_BIT TYPE_FLAG_METATYPE,           CPY_TPFLAGS_TYPE_SUBCLASS
 
+    ; SEQUENCE: list, tuple, array, range, memoryview (and subclasses)
+    test ecx, TYPE_FLAG_LIST_SUBCLASS | TYPE_FLAG_TUPLE_SUBCLASS | TYPE_FLAG_ARRAY_SUBCLASS
+    jnz .tcf_set_seq
+    extern range_obj_type
+    lea rdx, [rel range_obj_type]
+    cmp rbx, rdx
+    je .tcf_set_seq
+    extern memoryview_type
+    lea rdx, [rel memoryview_type]
+    cmp rbx, rdx
+    jne .tcf_no_seq
+.tcf_set_seq:
+    or eax, CPY_TPFLAGS_SEQUENCE
+.tcf_no_seq:
+
+    ; MAPPING: dict (and subclasses), mappingproxy
+    test ecx, TYPE_FLAG_DICT_SUBCLASS
+    jnz .tcf_set_map
+    extern mappingproxy_type
+    lea rdx, [rel mappingproxy_type]
+    cmp rbx, rdx
+    jne .tcf_no_map
+.tcf_set_map:
+    or eax, CPY_TPFLAGS_MAPPING
+.tcf_no_map:
+
+    ; METHOD_DESCRIPTOR: function, method_descriptor, wrapper_descriptor
+    lea rdx, [rel func_type]
+    cmp rbx, rdx
+    je .tcf_set_md
+    extern method_descriptor_type
+    lea rdx, [rel method_descriptor_type]
+    cmp rbx, rdx
+    je .tcf_set_md
+    extern wrapper_descriptor_type
+    lea rdx, [rel wrapper_descriptor_type]
+    cmp rbx, rdx
+    jne .tcf_no_md
+.tcf_set_md:
+    or eax, CPY_TPFLAGS_METHOD_DESCRIPTOR
+.tcf_no_md:
+
+    ; Preserve accumulated flags in r12d across helper calls.
+    mov r12d, eax
+
     ; Two that want the MRO instead of a flag: BASE_EXC has none at all, and
     ; bool's LONG deliberately is not set (see above).
-    push rax
     mov rdi, rbx
     lea rsi, [rel exc_BaseException_type]
     extern type_is_subtype
     extern exc_BaseException_type
     call type_is_subtype
-    mov edx, eax
-    pop rax
-    test edx, edx
+    test eax, eax
     jz .tcf_no_exc
-    or eax, CPY_TPFLAGS_BASE_EXC_SUBCLASS
+    or r12d, CPY_TPFLAGS_BASE_EXC_SUBCLASS
 .tcf_no_exc:
-    test eax, CPY_TPFLAGS_LONG_SUBCLASS
+    test r12d, CPY_TPFLAGS_LONG_SUBCLASS
     jnz .tcf_no_long
-    push rax
     mov rdi, rbx
     lea rsi, [rel int_type]
     extern int_type
     call type_is_subtype
-    mov edx, eax
-    pop rax
-    test edx, edx
+    test eax, eax
     jz .tcf_no_long
-    or eax, CPY_TPFLAGS_LONG_SUBCLASS
+    or r12d, CPY_TPFLAGS_LONG_SUBCLASS
 .tcf_no_long:
+
+    ; MATCH_SELF: bool, bytearray, bytes, dict, float, frozenset, int, list,
+    ; set, str, tuple (and subclasses).
+    test r12d, CPY_TPFLAGS_LONG_SUBCLASS
+    jnz .tcf_set_match_self
+    mov rcx, [rbx + PyTypeObject.tp_flags]
+    test ecx, TYPE_FLAG_STR_SUBCLASS | TYPE_FLAG_BYTES_SUBCLASS | TYPE_FLAG_BYTEARRAY_SUBCLASS | TYPE_FLAG_FLOAT_SUBCLASS | TYPE_FLAG_LIST_SUBCLASS | TYPE_FLAG_TUPLE_SUBCLASS | TYPE_FLAG_DICT_SUBCLASS | TYPE_FLAG_SET_SUBCLASS
+    jz .tcf_no_match_self
+.tcf_set_match_self:
+    or r12d, CPY_TPFLAGS_MATCH_SELF
+.tcf_no_match_self:
+
+    ; IS_ABSTRACT: heaptype whose own tp_dict carries a truthy __abstractmethods__
+    mov rcx, [rbx + PyTypeObject.tp_flags]
+    test ecx, TYPE_FLAG_HEAPTYPE
+    jz .tcf_done
+    mov rdi, [rbx + PyTypeObject.tp_dict]
+    test rdi, rdi
+    jz .tcf_done
+    mov rsi, [rel tya_names + 8 * 12]
+    test rsi, rsi
+    jz .tcf_done
+    call dict_get_mro
+    test rax, rax
+    jz .tcf_done
+    V_TEST_PTR rax, rdx
+    ja .tcf_abs_truth
+    mov rcx, [rax + PyObject.ob_type]
+    extern set_type
+    lea rdx, [rel set_type]
+    cmp rcx, rdx
+    je .tcf_abs_set
+    extern frozenset_type
+    lea rdx, [rel frozenset_type]
+    cmp rcx, rdx
+    jne .tcf_abs_generic
+.tcf_abs_set:
+    cmp qword [rax + PyDictObject.ob_size], 0
+    je .tcf_abs_drop
+    or r12d, CPY_TPFLAGS_IS_ABSTRACT
+    jmp .tcf_abs_drop
+.tcf_abs_generic:
+    ; Skip data descriptors (e.g. property/getset) stored under __abstractmethods__.
+    mov [rbp - TCF_VAL], rax
+    mov rdi, rax
+    extern attr_is_get_data_descr
+    call attr_is_get_data_descr
+    test eax, eax
+    jnz .tcf_abs_drop_saved
+    mov rax, [rbp - TCF_VAL]
+.tcf_abs_truth:
+    mov [rbp - TCF_VAL], rax
+    mov rdi, rax
+    extern obj_is_true
+    call obj_is_true
+    cmp eax, 1
+    jne .tcf_abs_drop_saved
+    or r12d, CPY_TPFLAGS_IS_ABSTRACT
+.tcf_abs_drop_saved:
+    mov rax, [rbp - TCF_VAL]
+.tcf_abs_drop:
+    DECREF_V rax, rdx
+.tcf_done:
+    mov eax, r12d
+    pop r12
     pop rbx
     leave
     ret
@@ -883,14 +995,14 @@ tya_getters:
     dq tya_get_qualname, tya_get_module, tya_get_dict, tya_get_basicsize
     dq tya_get_dictoffset, tya_get_weakrefoffset, tya_get_flags
     dq tya_get_annotations, tya_get_abstractmethods, tya_get_text_signature
-    dq tya_get_doc, tya_get_type_params
+    dq tya_get_doc, tya_get_type_params, tya_get_itemsize
 align 8
 tya_setters:
     dq 0, tya_set_bases, 0, tya_set_name
     dq tya_set_qualname, tya_set_module, 0, 0
     dq 0, 0, 0
     dq tya_set_annotations, tya_set_abstractmethods, 0
-    dq tya_set_doc, tya_set_type_params
+    dq tya_set_doc, tya_set_type_params, 0
 section .text
 
 ;; ============================================================================
@@ -1675,6 +1787,12 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jz .tga_return_basicsize
 
     lea rdi, [rbx + PyStrObject.data]
+    CSTRING rsi, "__itemsize__"
+    call ap_strcmp
+    test eax, eax
+    jz .tga_return_itemsize
+
+    lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__dictoffset__"
     call ap_strcmp
     test eax, eax
@@ -1950,15 +2068,44 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     mov rdi, [r12 + PyTypeObject.tp_basicsize]
     jmp .tga_return_layout_int
 
+.tga_return_itemsize:
+    mov rcx, [r12 + PyTypeObject.tp_flags]
+    mov edi, 8
+    test ecx, TYPE_FLAG_TUPLE_SUBCLASS
+    jnz .tga_return_layout_int
+    lea rax, [rel memoryview_type]
+    cmp r12, rax
+    je .tga_return_layout_int
+    mov edi, 1
+    test ecx, TYPE_FLAG_BYTES_SUBCLASS
+    jnz .tga_return_layout_int
+    mov edi, 4
+    test ecx, TYPE_FLAG_INT_SUBCLASS
+    jnz .tga_return_layout_int
+    extern bool_type
+    lea rax, [rel bool_type]
+    cmp r12, rax
+    je .tga_return_layout_int
+    mov edi, 40
+    test ecx, TYPE_FLAG_METATYPE
+    jnz .tga_return_layout_int
+    xor edi, edi
+    jmp .tga_return_layout_int
+
 .tga_return_dictoffset:
     mov rdi, [r12 + PyTypeObject.tp_dictoffset]
     jmp .tga_return_layout_int
 
 .tga_return_weakrefoffset:
-    ; No weakref word in the instance layout yet: the links live in a side
-    ; table, so every type reports 0, which is also what CPython reports for
-    ; a type whose instances cannot be weak-referenced.
+    ; Weakrefs live in a side table rather than an inline slot; report -1 when
+    ; instances of this type are weak-referenceable and 0 otherwise.
+    mov rdi, r12
+    extern weakref_referenceable
+    call weakref_referenceable
     xor edi, edi
+    test eax, eax
+    jz .tga_return_layout_int
+    mov rdi, -1
 
 .tga_return_layout_int:
     call val_from_i64

@@ -1690,14 +1690,31 @@ DEF_FUNC op_match_class, MC_FRAME
     jnz .mc_matchargs_found
 
 .mc_matchargs_next_base:
-    MRO_NEXT r8, [rbp - MC_ORIGIN]
+    MRO_NEXT r8, [rbp - MC_CLASS]
     test r8, r8
     jnz .mc_matchargs_walk
 
-    ; __match_args__ nowhere on the MRO and npos > 0.  CPython raises
-    ; "accepts 0 positional sub-patterns"; MC_MATCHARGS is still 0, which is
-    ; the count the message reads.
-    jmp .mc_too_few
+    ; __match_args__ nowhere on the MRO and npos > 0. Builtin self-matching
+    ; types (CPY_TPFLAGS_MATCH_SELF = 0x00400000) accept 1 positional pattern
+    ; capturing the subject itself.
+    mov rdi, [rbp - MC_CLASS]
+    extern type_cpython_flags
+    call type_cpython_flags
+    test eax, 0x00400000
+    jz .mc_too_few
+    cmp qword [rbp - MC_NPOS], 1
+    jg .mc_too_few_self
+    ; Allocate result tuple: 1 + len(kw_attrs), place subject at slot 0.
+    mov rdi, 1
+    mov rax, [rbp - MC_KWATTRS]
+    add rdi, [rax + PyTupleObject.ob_size]
+    call tuple_new
+    mov [rbp - MC_RESULT], rax
+    mov rcx, [rbp - MC_SUBJ]
+    INCREF_V_VM rcx, rdx
+    mov rdx, [rax + PyTupleObject.ob_item]
+    mov [rdx], rcx
+    jmp .mc_kw_start
 
 .mc_matchargs_found:
     ; rax = whatever the MRO answered with (owned Value from dict_get_mro).
@@ -1909,24 +1926,28 @@ DEF_FUNC op_match_class, MC_FRAME
     extern raise_type_error_with_typename
     call raise_type_error_with_typename
 
+.mc_too_few_self:
+    mov qword [rbp - MC_BADVAL], 1
+    jmp .mc_too_few_emit
 .mc_too_few:
     ; "<Class>() accepts N positional sub-patterns (M given)".  Two counts
     ; and a name, so the message is composed dynamically.  Reached both when
     ; __match_args__ is shorter than the sub-patterns and when __match_args__
     ; is absent (CPython raises TypeError in both cases).
+    mov rsi, [rbp - MC_MATCHARGS]
+    xor edx, edx
+    test rsi, rsi
+    jz .mc_few_save_len
+    mov rdx, [rsi + PyTupleObject.ob_size]
+.mc_few_save_len:
+    mov [rbp - MC_BADVAL], rdx      ; the count, across calls
+.mc_too_few_emit:
     call .mc_class_prefix
     mov rdi, rax
     CSTRING rsi, "() accepts "
     call .mc_append
     mov rdi, rax
-    mov rsi, [rbp - MC_MATCHARGS]
-    xor edx, edx
-    test rsi, rsi
-    jz .mc_few_have_len
-    mov rdx, [rsi + PyTupleObject.ob_size]
-.mc_few_have_len:
-    mov [rbp - MC_BADVAL], rdx      ; the count, across msg_append_i64
-    mov rsi, rdx
+    mov rsi, [rbp - MC_BADVAL]
     extern msg_append_i64
     call msg_append_i64
     mov rdx, [rbp - MC_BADVAL]      ; how many it accepts, for the plural

@@ -1987,7 +1987,10 @@ DEF_FUNC set_too_many_positional, RTMP_FRAME
     mov r12d, esi              ; nargs_given
     mov qword [rbp - RTMP_SINGULAR], 0
 
-    ; Get qualname C-string
+    ; Get qualname C-string (prefer overridden func_qualname over co_qualname)
+    mov rdi, [rbx + PyFuncObject.func_qualname]
+    test rdi, rdi
+    jnz .rtmp_have_name
     mov rax, [rbx + PyFuncObject.func_code]
     mov rdi, [rax + PyCodeObject.co_qualname]
     test rdi, rdi

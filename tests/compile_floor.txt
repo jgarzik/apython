@@ -997,6 +997,7 @@ test_type_delattr
 test_type_dict
 test_type_flags
 test_type_immutable_and_subclasses
+test_type_introspection_match
 test_type_layout
 test_type_metatype
 test_type_qualname

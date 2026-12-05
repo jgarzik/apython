@@ -498,6 +498,9 @@ DEF_FUNC method_repr, MR_FRAME
     lea rdx, [rel func_type]
     cmp rcx, rdx
     jne .mr_builtin_name
+    mov rdi, [rax + PyFuncObject.func_qualname]
+    test rdi, rdi
+    jnz .mr_copy_name
     mov rdi, [rax + PyFuncObject.func_code]
     test rdi, rdi
     jz .mr_of
