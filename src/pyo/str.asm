@@ -269,17 +269,64 @@ DEF_FUNC str_byte_to_cp
     cmp rax, [rdi + PyStrObject.ob_length]
     je .ascii                       ; one byte per code point
     test rsi, rsi
-    js .ascii                       ; -1 means "not found"; pass it through
+    jle .ascii                      ; <= 0 (0 or -1 "not found"): pass through
+    cmp rsi, rax
+    jae .at_end
 
     push rbx
     push r12
     push r13
     push r14
-    mov r12, [rdi + PyStrObject.ob_size]
+    mov r12, rax                    ; ob_size
     lea rbx, [rdi + PyStrObject.data]
-    mov r14, rsi                    ; the byte offset asked about
+    mov r14, rsi                    ; target byte offset
     xor r13d, r13d                  ; byte cursor
     xor eax, eax                    ; code points seen
+    xor r8d, r8d                    ; best cache slot (0 = miss)
+    xor r11d, r11d                  ; best starting cp
+
+    ; Only cache exact str with ob_length >= 16 (subclasses bypass str_dealloc).
+    cmp qword [rdi + PyStrObject.ob_length], 16
+    jb .walk
+    lea rcx, [rel str_type]
+    cmp [rdi + PyObject.ob_type], rcx
+    jne .walk
+
+    mov r10, [gs:ThreadState.ts_self]
+    mov r9, [rel str_nonascii_dealloc_epoch]
+    lea rcx, [r10 + ThreadState.ts_str_cursor]
+    xor edx, edx
+.btc_probe:
+    cmp [rcx], rdi
+    jne .btc_pnext
+    cmp [rcx + 8], r9
+    jne .btc_pnext
+    mov rsi, [rcx + 24]             ; cached byte_off
+    cmp rsi, r14
+    je .btc_exact
+    ja .btc_pnext
+    cmp rsi, r13
+    jbe .btc_pnext
+    mov r13, rsi
+    mov rax, [rcx + 16]
+    mov r8, rcx
+    mov r11, rax
+.btc_pnext:
+    add rcx, 32
+    inc edx
+    cmp edx, 4
+    jb .btc_probe
+    jmp .walk
+
+.btc_exact:
+    mov rax, [rcx + 16]
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+
 .walk:
     cmp r13, r14
     jge .done
@@ -289,10 +336,40 @@ DEF_FUNC str_byte_to_cp
     inc rax
     jmp .walk
 .done:
+    cmp qword [rdi + PyStrObject.ob_length], 16
+    jb .btc_ret
+    lea rcx, [rel str_type]
+    cmp [rdi + PyObject.ob_type], rcx
+    jne .btc_ret
+    ; Update in place on short forward steps; otherwise allocate round-robin slot.
+    test r8, r8
+    jz .btc_rr
+    mov rcx, rax
+    sub rcx, r11
+    cmp rcx, 4
+    jbe .btc_store
+.btc_rr:
+    mov edx, [r10 + ThreadState.ts_str_cursor_rr]
+    mov ecx, edx
+    inc ecx
+    and ecx, 3
+    mov [r10 + ThreadState.ts_str_cursor_rr], ecx
+    shl edx, 5
+    lea r8, [r10 + ThreadState.ts_str_cursor + rdx]
+.btc_store:
+    mov [r8], rdi
+    mov [r8 + 8], r9
+    mov [r8 + 16], rax
+    mov [r8 + 24], r13
+.btc_ret:
     pop r14
     pop r13
     pop r12
     pop rbx
+    leave
+    ret
+.at_end:
+    mov rax, [rdi + PyStrObject.ob_length]
     leave
     ret
 .ascii:
@@ -391,16 +468,65 @@ DEF_FUNC str_cp_offset
     mov rax, [rdi + PyStrObject.ob_size]
     cmp rax, [rdi + PyStrObject.ob_length]
     je .ascii                       ; one byte per code point
+    test rsi, rsi
+    jle .zero
+    cmp rsi, [rdi + PyStrObject.ob_length]
+    jae .at_end
 
     push rbx
     push r12
     push r13
     push r14
-    mov r12, [rdi + PyStrObject.ob_size]
+    mov r12, rax                    ; ob_size
     lea rbx, [rdi + PyStrObject.data]
-    mov r14, rsi                    ; the code point index asked about
+    mov r14, rsi                    ; target code point index
     xor r13d, r13d                  ; byte cursor
     xor eax, eax                    ; code points seen
+    xor r8d, r8d                    ; best cache slot (0 = miss)
+    xor r11d, r11d                  ; best starting cp
+
+    ; Only cache exact str with ob_length >= 16 (subclasses bypass str_dealloc).
+    cmp qword [rdi + PyStrObject.ob_length], 16
+    jb .walk
+    lea rcx, [rel str_type]
+    cmp [rdi + PyObject.ob_type], rcx
+    jne .walk
+
+    mov r10, [gs:ThreadState.ts_self]
+    mov r9, [rel str_nonascii_dealloc_epoch]
+    lea rcx, [r10 + ThreadState.ts_str_cursor]
+    xor edx, edx
+.cpo_probe:
+    cmp [rcx], rdi
+    jne .cpo_pnext
+    cmp [rcx + 8], r9
+    jne .cpo_pnext
+    mov rsi, [rcx + 16]             ; cached cp_idx
+    cmp rsi, r14
+    je .cpo_exact
+    ja .cpo_pnext
+    cmp rsi, rax
+    jbe .cpo_pnext
+    mov rax, rsi
+    mov r13, [rcx + 24]
+    mov r8, rcx
+    mov r11, rsi
+.cpo_pnext:
+    add rcx, 32
+    inc edx
+    cmp edx, 4
+    jb .cpo_probe
+    jmp .walk
+
+.cpo_exact:
+    mov rax, [rcx + 24]
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+
 .walk:
     cmp rax, r14
     jge .done
@@ -410,11 +536,45 @@ DEF_FUNC str_cp_offset
     inc rax
     jmp .walk
 .done:
+    cmp qword [rdi + PyStrObject.ob_length], 16
+    jb .cpo_ret
+    lea rcx, [rel str_type]
+    cmp [rdi + PyObject.ob_type], rcx
+    jne .cpo_ret
+    ; Update in place on short forward steps (s[0], s[1], ...); use a separate
+    ; slot for larger jumps so both slice endpoints stay hot simultaneously.
+    test r8, r8
+    jz .cpo_rr
+    mov rcx, rax
+    sub rcx, r11
+    cmp rcx, 4
+    jbe .cpo_store
+.cpo_rr:
+    mov edx, [r10 + ThreadState.ts_str_cursor_rr]
+    mov ecx, edx
+    inc ecx
+    and ecx, 3
+    mov [r10 + ThreadState.ts_str_cursor_rr], ecx
+    shl edx, 5
+    lea r8, [r10 + ThreadState.ts_str_cursor + rdx]
+.cpo_store:
+    mov [r8], rdi
+    mov [r8 + 8], r9
+    mov [r8 + 16], rax
+    mov [r8 + 24], r13
+.cpo_ret:
     mov rax, r13
     pop r14
     pop r13
     pop r12
     pop rbx
+    leave
+    ret
+.zero:
+    xor eax, eax
+    leave
+    ret
+.at_end:
     leave
     ret
 .ascii:
@@ -1315,7 +1475,39 @@ END_FUNC str_new
 ;; str_dealloc(rdi = PyObject *self) -> void
 ;; ============================================================================
 DEF_FUNC_BARE str_dealloc
-    ; String data is inline, just free the object
+    ; Invalidate non-ASCII UTF-8 cursor cache entries for strings eligible for
+    ; caching (non-ASCII with ob_length >= 16).  Single-threaded clears only
+    ; matching slots in this thread's 4-entry cache (no false invalidation of
+    ; live strings); multi-threaded bumps the global atomic epoch.
+    mov rax, [rdi + PyStrObject.ob_length]
+    cmp rax, [rdi + PyStrObject.ob_size]
+    je .sd_free
+    cmp rax, 16
+    jb .sd_free
+    extern rt_threaded
+    cmp byte [rel rt_threaded], 0
+    jne .sd_mt_epoch
+    mov rdx, [gs:ThreadState.ts_self]
+    lea rcx, [rdx + ThreadState.ts_str_cursor]
+    cmp [rcx], rdi
+    jne .sd_s1
+    mov qword [rcx], 0
+.sd_s1:
+    cmp [rcx + 32], rdi
+    jne .sd_s2
+    mov qword [rcx + 32], 0
+.sd_s2:
+    cmp [rcx + 64], rdi
+    jne .sd_s3
+    mov qword [rcx + 64], 0
+.sd_s3:
+    cmp [rcx + 96], rdi
+    jne .sd_free
+    mov qword [rcx + 96], 0
+    jmp .sd_free
+.sd_mt_epoch:
+    lock inc qword [rel str_nonascii_dealloc_epoch]
+.sd_free:
     jmp ap_free
 END_FUNC str_dealloc
 
@@ -2335,8 +2527,13 @@ DEF_FUNC str_getitem, 8            ; 3 pushes, so rsp is 16-aligned
     test r12, r12
     jl .index_error
 
-    ; Single walk from byte zero to find the code point's start offset, then
-    ; derive its UTF-8 byte width from the leading byte.
+    ; ASCII fast path: direct index into immortal str_char_table.
+    mov rax, [rbx + PyStrObject.ob_size]
+    cmp rax, [rbx + PyStrObject.ob_length]
+    je .sg_ascii
+
+    ; Single walk from cached cursor to find the code point's start offset,
+    ; then derive its UTF-8 byte width from the leading byte.
     mov rdi, rbx
     mov rsi, r12
     call str_cp_offset
@@ -2346,11 +2543,51 @@ DEF_FUNC str_getitem, 8            ; 3 pushes, so rsp is 16-aligned
     mov rdx, r13
     call str_cp_width       ; the width of this one code point
 
+    ; ASCII / Latin-1 single char goes through immortal str_char_table;
+    ; wider BMP/astral code points allocate directly with known ob_length=1.
+    cmp rax, 1
+    je .sg_call_new
+    cmp rax, 2
+    jne .sg_alloc_one
+    movzx ecx, byte [rbx + PyStrObject.data + r13]
+    and ecx, 0xFE
+    cmp ecx, 0xC2
+    je .sg_call_new         ; U+0080..U+00FF lives in str_char_table
+.sg_alloc_one:
+    mov r12, rax            ; r12 = byte width (2, 3, or 4)
+    mov rdi, rax
+    mov esi, 1              ; known ob_length = 1 code point
+    call str_alloc_bytes
+    lea rcx, [rbx + PyStrObject.data + r13]
+    cmp r12, 2
+    jne .sg_copy_34
+    movzx edx, word [rcx]
+    mov [rax + PyStrObject.data], dx
+    jmp .sg_done
+.sg_copy_34:
+    movzx edx, word [rcx]
+    mov [rax + PyStrObject.data], dx
+    mov dl, [rcx + 2]
+    mov [rax + PyStrObject.data + 2], dl
+    cmp r12, 4
+    jne .sg_done
+    mov dl, [rcx + 3]
+    mov [rax + PyStrObject.data + 3], dl
+    jmp .sg_done
+
+.sg_call_new:
     lea rdi, [rbx + PyStrObject.data]
     add rdi, r13
     mov rsi, rax
     call str_new
+    jmp .sg_done
 
+.sg_ascii:
+    movzx eax, byte [rbx + PyStrObject.data + r12]
+    shl eax, 6
+    lea rcx, [rel str_char_table]
+    add rax, rcx
+.sg_done:
     pop r13
     pop r12
     pop rbx
@@ -2558,10 +2795,29 @@ DEF_FUNC str_getslice, SGS_FRAME
     sub rax, r12
     cmp qword [rbp - SGS_LEN], 1
     je .sgs_step1_one
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, rax
-    call str_new_slice
+    ; Whole-string exact-str slice returns self without copying.
+    cmp rax, [rbx + PyStrObject.ob_size]
+    jne .sgs_step1_copy
+    lea rcx, [rel str_type]
+    cmp [rbx + PyObject.ob_type], rcx
+    jne .sgs_step1_copy
+    INCREF rbx
+    mov rax, rbx
+    jmp .sgs_ret
+.sgs_step1_copy:
+    ; Code-point count is already known ([rbp - SGS_LEN]): allocate directly
+    ; and memcpy without rescanning code points.
+    mov [rbp - SGS_POS], rax        ; byte length
+    mov rdi, rax
+    mov rsi, [rbp - SGS_LEN]
+    call str_alloc_bytes
+    mov [rbp - SGS_OUT], rax
+    lea rdi, [rax + PyStrObject.data]
+    lea rsi, [rbx + PyStrObject.data]
+    add rsi, r12
+    mov rdx, [rbp - SGS_POS]
+    call ap_memcpy
+    mov rax, [rbp - SGS_OUT]
     jmp .sgs_ret
 .sgs_step1_ascii:
     mov r12, [rbp - SGS_START]
@@ -2911,4 +3167,9 @@ align 8
 codec_encode_impl: dq 0
 codec_decode_impl: dq 0
 codec_surrogate_impl: dq 0
+
+section .bss
+alignb 8
+global str_nonascii_dealloc_epoch
+str_nonascii_dealloc_epoch: resq 1
 
