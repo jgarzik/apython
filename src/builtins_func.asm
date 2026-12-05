@@ -975,6 +975,10 @@ DEF_FUNC type_stamp_methods, TSM_FRAME
     lea r9, [rel classmethod_type]
     cmp [rax + PyObject.ob_type], r9
     je .tsm_on_type
+    extern classmethod_descriptor_type
+    lea r9, [rel classmethod_descriptor_type]
+    cmp [rax + PyObject.ob_type], r9
+    je .tsm_on_type
     extern staticmethod_type
     lea r9, [rel staticmethod_type]
     cmp [rax + PyObject.ob_type], r9

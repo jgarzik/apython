@@ -2024,7 +2024,12 @@ TFP_RSP   equ 40 + 88
     mov rcx, [r8 + PyObject.ob_type]
     lea rdx, [rel classmethod_type]
     cmp rcx, rdx
+    je .bc_is_cm
+    extern classmethod_descriptor_type
+    lea rdx, [rel classmethod_descriptor_type]
+    cmp rcx, rdx
     jne .bc_is_have_callable
+.bc_is_cm:
     mov rax, [r8 + PyClassMethodObject.cm_callable]
     INCREF_V rax, rcx
     push rax

@@ -378,6 +378,10 @@ DEF_FUNC super_lookup, SL_FRAME
     lea rdx, [rel classmethod_type]
     cmp rcx, rdx
     je .sl_classmethod
+    extern classmethod_descriptor_type
+    lea rdx, [rel classmethod_descriptor_type]
+    cmp rcx, rdx
+    je .sl_classmethod
     lea rdx, [rel property_type]
     cmp rcx, rdx
     je .sl_property

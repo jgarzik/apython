@@ -1008,3 +1008,339 @@ DEF_BOOL_BITOP bool_dunder_xor,  bool_xor, 0
 DEF_BOOL_BITOP bool_dunder_rand, bool_and, 1
 DEF_BOOL_BITOP bool_dunder_ror,  bool_or,  1
 DEF_BOOL_BITOP bool_dunder_rxor, bool_xor, 1
+
+;; ============================================================================
+;; classmethod_descriptor_type methods (types.ClassMethodDescriptorType)
+;; Used for builtin classmethods (dict.fromkeys, int.from_bytes, etc.).
+;; Shares PyClassMethodObject layout with cm_callable holding a PyBuiltinObject.
+;; ============================================================================
+extern rbt_append_cstr
+extern str_from_cstr
+extern builtin_func_getattr
+extern builtin_func_call
+extern type_is_subtype
+extern value_type
+extern classmethod_bind
+extern classmethod_descriptor_type
+extern ap_strcmp
+
+section .rodata
+cmd_open_str:    db "<method '", 0
+cmd_of_str:      db "' of '", 0
+cmd_objects_str: db "' objects>", 0
+cmd_fallback:    db "<classmethod_descriptor>", 0
+cmd_obj_cstr:    db "object", 0
+cmd_a_objclass:  db "__objclass__", 0
+cmd_a_name:      db "__name__", 0
+cmd_a_qualname:  db "__qualname__", 0
+cmd_a_doc:       db "__doc__", 0
+cmd_a_textsig:   db "__text_signature__", 0
+
+section .text
+
+;; classmethod_descr_repr(rdi = self) -> PyStrObject*
+;; Formats "<method '<name>' of '<owner>' objects>".
+;; Fails: 0
+CDR_BUF   equ 256
+CDR_FRAME equ 264                       ; 264 + 1 push (rbx) = 272 (16-aligned)
+global classmethod_descr_repr
+DEF_FUNC classmethod_descr_repr, CDR_FRAME
+    push rbx
+    mov rbx, [rdi + PyClassMethodObject.cm_callable]
+    test rbx, rbx
+    jz .cdr_fallback
+    mov rax, [rbx + PyBuiltinObject.func_name]
+    test rax, rax
+    jz .cdr_fallback
+    lea rdi, [rbp - CDR_BUF]
+    lea rsi, [rel cmd_open_str]
+    call rbt_append_cstr
+    mov rdi, rax
+    mov rsi, [rbx + PyBuiltinObject.func_name]
+    add rsi, PyStrObject.data
+    call rbt_append_cstr
+    mov rdi, rax
+    lea rsi, [rel cmd_of_str]
+    call rbt_append_cstr
+    mov rdi, rax
+    mov rsi, [rbx + PyBuiltinObject.func_owner]
+    test rsi, rsi
+    jz .cdr_owner_obj
+    mov rsi, [rsi + PyTypeObject.tp_name]
+    jmp .cdr_have_owner
+.cdr_owner_obj:
+    lea rsi, [rel cmd_obj_cstr]
+.cdr_have_owner:
+    call rbt_append_cstr
+    mov rdi, rax
+    lea rsi, [rel cmd_objects_str]
+    call rbt_append_cstr
+    lea rdi, [rbp - CDR_BUF]
+    call str_from_cstr
+    pop rbx
+    leave
+    ret
+.cdr_fallback:
+    lea rdi, [rel cmd_fallback]
+    call str_from_cstr
+    pop rbx
+    leave
+    ret
+END_FUNC classmethod_descr_repr
+
+;; classmethod_descr_getattr(rdi = self, rsi = PyStrObject *name) -> Value or 0
+;; Exposes __objclass__, __name__, __qualname__, __doc__, __text_signature__.
+;; Fails: 0
+CDG_NAME  equ 8
+CDG_FRAME equ 8                         ; 8 + 1 push (rbx) = 16 (16-aligned)
+global classmethod_descr_getattr
+DEF_FUNC classmethod_descr_getattr, CDG_FRAME
+    push rbx
+    mov rbx, [rdi + PyClassMethodObject.cm_callable]
+    mov [rbp - CDG_NAME], rsi
+    test rbx, rbx
+    jz .cdg_miss
+
+    lea rdi, [rsi + PyStrObject.data]
+    lea rsi, [rel cmd_a_objclass]
+    call ap_strcmp
+    test eax, eax
+    je .cdg_objclass
+
+    mov rsi, [rbp - CDG_NAME]
+    lea rdi, [rsi + PyStrObject.data]
+    lea rsi, [rel cmd_a_name]
+    call ap_strcmp
+    test eax, eax
+    je .cdg_fwd
+
+    mov rsi, [rbp - CDG_NAME]
+    lea rdi, [rsi + PyStrObject.data]
+    lea rsi, [rel cmd_a_qualname]
+    call ap_strcmp
+    test eax, eax
+    je .cdg_fwd
+
+    mov rsi, [rbp - CDG_NAME]
+    lea rdi, [rsi + PyStrObject.data]
+    lea rsi, [rel cmd_a_doc]
+    call ap_strcmp
+    test eax, eax
+    je .cdg_fwd
+
+    mov rsi, [rbp - CDG_NAME]
+    lea rdi, [rsi + PyStrObject.data]
+    lea rsi, [rel cmd_a_textsig]
+    call ap_strcmp
+    test eax, eax
+    jne .cdg_miss
+
+.cdg_fwd:
+    mov rdi, rbx
+    mov rsi, [rbp - CDG_NAME]
+    call builtin_func_getattr
+    pop rbx
+    leave
+    ret
+
+.cdg_objclass:
+    mov rax, [rbx + PyBuiltinObject.func_owner]
+    test rax, rax
+    jz .cdg_miss
+    INCREF rax
+    pop rbx
+    leave
+    ret
+
+.cdg_miss:
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+END_FUNC classmethod_descr_getattr
+
+;; classmethod_descr_call(rdi = self, rsi = args, rdx = nargs) -> Value or 0
+;; Validates first positional argument is a subtype of __objclass__, then calls
+;; the underlying builtin with (cls, *rest).
+;; Fails: 0
+CDC_SELF  equ 8
+CDC_ARGS  equ 16
+CDC_NARGS equ 24
+CDC_FRAME equ 24                        ; 24 + 1 push (rbx) = 32 (16-aligned)
+global classmethod_descr_call
+DEF_FUNC classmethod_descr_call, CDC_FRAME
+    push rbx
+    mov [rbp - CDC_SELF], rdi
+    mov [rbp - CDC_ARGS], rsi
+    mov [rbp - CDC_NARGS], rdx
+
+    mov rbx, [rdi + PyClassMethodObject.cm_callable]
+    test rbx, rbx
+    jz .cdc_need_arg
+
+    ; Positional arg count = nargs - len(kw_names_pending)
+    mov rcx, rdx
+    mov rax, [gs:ThreadState.kw_names_pending]
+    test rax, rax
+    jz .cdc_check_npos
+    sub rcx, [rax + PyTupleObject.ob_size]
+.cdc_check_npos:
+    cmp rcx, 1
+    jl .cdc_need_arg
+
+    ; args[0] must be a type object
+    mov rdi, [rsi]
+    V_TEST_PTR rdi, rcx
+    ja .cdc_need_type
+    test rdi, rdi
+    jz .cdc_need_type
+    mov rax, [rdi + PyObject.ob_type]
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
+    jz .cdc_need_type
+
+    ; args[0] must be a subtype of func_owner (if stamped)
+    mov rsi, [rbx + PyBuiltinObject.func_owner]
+    test rsi, rsi
+    jz .cdc_dispatch
+    call type_is_subtype
+    test eax, eax
+    jz .cdc_bad_subtype
+
+.cdc_dispatch:
+    mov rdi, rbx
+    mov rsi, [rbp - CDC_ARGS]
+    mov rdx, [rbp - CDC_NARGS]
+    pop rbx
+    leave
+    jmp builtin_func_call
+
+.cdc_need_arg:
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    SET_EXC exc_TypeError_type, "descriptor needs an argument"
+    jmp .cdc_err
+.cdc_need_type:
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    SET_EXC exc_TypeError_type, "descriptor needs a type"
+    jmp .cdc_err
+.cdc_bad_subtype:
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    SET_EXC exc_TypeError_type, "descriptor requires a subtype"
+.cdc_err:
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+END_FUNC classmethod_descr_call
+
+;; classmethod_descr_dunder_call(rdi = args, rsi = nargs) -> Value or 0
+;; __call__ wrapper for classmethod_descriptor_type.tp_dict.
+;; Fails: 0
+global classmethod_descr_dunder_call
+DEF_FUNC classmethod_descr_dunder_call
+    mov rcx, rsi
+    mov rax, [gs:ThreadState.kw_names_pending]
+    test rax, rax
+    jz .cddc_check
+    sub rcx, [rax + PyTupleObject.ob_size]
+.cddc_check:
+    cmp rcx, 1
+    jl .cddc_bad
+    mov rax, [rdi]
+    lea rdx, [rsi - 1]
+    lea rsi, [rdi + 8]
+    mov rdi, rax
+    leave
+    jmp classmethod_descr_call
+.cddc_bad:
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    SET_EXC exc_TypeError_type, "descriptor '__call__' needs an argument"
+    xor eax, eax
+    leave
+    ret
+END_FUNC classmethod_descr_dunder_call
+
+;; classmethod_descr_dunder_get(rdi = args, rsi = nargs) -> Value or 0
+;; __get__(self, obj, type=None) for classmethod_descriptor_type.
+;; Validates type is a subtype of __objclass__ and binds cm_callable to type.
+;; Fails: 0
+CDGET_FRAME equ 8                       ; 8 + 1 push (rbx) = 16 (16-aligned)
+global classmethod_descr_dunder_get
+DEF_FUNC classmethod_descr_dunder_get, CDGET_FRAME
+    push rbx
+    cmp rsi, 2
+    jl .cdget_arity
+    cmp rsi, 3
+    jg .cdget_arity
+
+    mov rbx, [rdi]
+    mov rbx, [rbx + PyClassMethodObject.cm_callable]
+    test rbx, rbx
+    jz .cdget_arity
+
+    ; Resolve owner class: args[2] if provided and not None, else value_type(args[1]).
+    lea rcx, [rel none_singleton]
+    cmp rsi, 3
+    jl .cdget_from_obj
+    mov rdx, [rdi + 16]
+    cmp rdx, rcx
+    jne .cdget_check_type
+.cdget_from_obj:
+    mov rdx, [rdi + 8]
+    cmp rdx, rcx
+    je .cdget_none_none
+    test rdx, rdx
+    jz .cdget_none_none
+    mov rdi, rdx
+    call value_type
+    mov rdx, rax
+    test rdx, rdx
+    jz .cdget_bad_type
+
+.cdget_check_type:
+    ; Owner must be a type object
+    V_TEST_PTR rdx, rax
+    ja .cdget_bad_type
+    test rdx, rdx
+    jz .cdget_bad_type
+    mov rax, [rdx + PyObject.ob_type]
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
+    jz .cdget_bad_type
+
+    ; Owner must be a subtype of func_owner (if stamped)
+    mov rsi, [rbx + PyBuiltinObject.func_owner]
+    test rsi, rsi
+    jz .cdget_bind
+    push rdx
+    sub rsp, 8
+    mov rdi, rdx
+    call type_is_subtype
+    add rsp, 8
+    pop rdx
+    test eax, eax
+    jz .cdget_bad_subtype
+
+.cdget_bind:
+    mov rdi, rbx
+    mov rsi, rdx
+    call classmethod_bind       ; err: 0 returned directly to caller
+    pop rbx
+    leave
+    ret
+
+.cdget_none_none:
+    SET_EXC exc_TypeError_type, "__get__(None, None) is invalid"
+    jmp .cdget_fail
+.cdget_bad_type:
+    SET_EXC exc_TypeError_type, "descriptor needs a type"
+    jmp .cdget_fail
+.cdget_bad_subtype:
+    SET_EXC exc_TypeError_type, "descriptor requires a subtype"
+    jmp .cdget_fail
+.cdget_arity:
+    SET_EXC exc_TypeError_type, "__get__ expected 1 or 2 arguments"
+.cdget_fail:
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+END_FUNC classmethod_descr_dunder_get

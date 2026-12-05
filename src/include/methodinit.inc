@@ -93,8 +93,9 @@
     mov rcx, %4
     call builtin_func_new_checked
     push rax
+    extern classmethod_descriptor_type
     mov edi, PyClassMethodObject_size
-    lea rsi, [rel classmethod_type]
+    lea rsi, [rel classmethod_descriptor_type]
     call gc_alloc
     pop rcx
     mov [rax + PyClassMethodObject.cm_callable], rcx

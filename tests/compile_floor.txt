@@ -138,6 +138,7 @@ test_class_doc_entry
 test_classes
 test_class_instance_base
 test_class_layout_entries
+test_classmethod_and_sig
 test_classmethod_metaclass
 test_class_name_at_module
 test_class_namespace_copy

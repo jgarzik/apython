@@ -1545,7 +1545,12 @@ DEF_FUNC type_call
     extern classmethod_type
     lea rdx, [rel classmethod_type]
     cmp rcx, rdx
-    jne .tc_new_unwrapped
+    je .tc_new_classmethod
+    extern classmethod_descriptor_type
+    lea rdx, [rel classmethod_descriptor_type]
+    cmp rcx, rdx
+    jne .tc_new_check_descr
+.tc_new_classmethod:
     ; Bind classmethod to cls (rbx) so `@classmethod def __new__(*args)`
     ; receives (cls, cls, *args).
     mov rdi, [rax + PyClassMethodObject.cm_callable]
@@ -1566,6 +1571,39 @@ DEF_FUNC type_call
     call obj_decref
     add rsp, 8
     pop rax
+    jmp .tc_new_unwrapped
+.tc_new_check_descr:
+    ; Custom descriptor __new__ (e.g. functools.partialmethod): invoke __get__(None, cls).
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE | TYPE_FLAG_DESCRIPTOR
+    jz .tc_new_unwrapped
+    mov [rbp - TC_NEW_FUNC], rax
+    mov rdi, rcx
+    lea rsi, [rel dunder_get]
+    extern dunder_exists
+    call dunder_exists
+    test eax, eax
+    mov rax, [rbp - TC_NEW_FUNC]
+    jz .tc_new_unwrapped
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    mov rdi, rax
+    lea rsi, [rel none_singleton]
+    mov rdx, rbx
+    lea rcx, [rel dunder_get]
+    call dunder_call_3          ; err: 0 checked below after decref
+    mov rcx, rax
+    mov rdi, [rbp - TC_NEW_FUNC]
+    mov qword [rbp - TC_NEW_FUNC], 0
+    push rcx
+    sub rsp, 8
+    call obj_decref
+    add rsp, 8
+    pop rax
+    test rax, rax
+    jz .int_sub_error
+    mov rcx, [rbp - TC_KWNAMES]
+    mov [gs:ThreadState.kw_names_pending], rcx
+    V_TEST_PTR rax, rdx
+    ja .tc_new_not_ptr
     jmp .tc_new_unwrapped
 .tc_new_cm_imm:
     mov rdi, rax

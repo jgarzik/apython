@@ -775,7 +775,12 @@ DEF_FUNC abc_subclasscheck, SC_FRAME
     extern classmethod_type
     lea rdx, [rel classmethod_type]
     cmp rcx, rdx
+    je .hook_cm
+    extern classmethod_descriptor_type
+    lea rdx, [rel classmethod_descriptor_type]
+    cmp rcx, rdx
     jne .hook_plain
+.hook_cm:
     mov rdx, [rax + PyClassMethodObject.cm_callable]
     test rdx, rdx
     jz .hook_release

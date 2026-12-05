@@ -257,7 +257,12 @@ DEF_FUNC_BARE op_binary_subscr
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel classmethod_type]
     cmp rcx, rdx
+    je .cgi_unwrap_cm
+    extern classmethod_descriptor_type
+    lea rdx, [rel classmethod_descriptor_type]
+    cmp rcx, rdx
     jne .cgi_not_classmethod
+.cgi_unwrap_cm:
 
     mov r8, [rax + PyClassMethodObject.cm_callable]
     INCREF_V_VM r8, rcx

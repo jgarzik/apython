@@ -77,6 +77,7 @@ extern bytes_dunder_repr
 extern bytes_dunder_str
 extern bytes_type
 extern classmethod_type
+extern classmethod_descriptor_type
 extern dict_dunder_iter
 extern dict_dunder_len
 extern float_dunder_repr
@@ -683,7 +684,7 @@ DEF_FUNC add_class_getitem
     call builtin_func_new
     push rax
     mov edi, PyClassMethodObject_size
-    lea rsi, [rel classmethod_type]
+    lea rsi, [rel classmethod_descriptor_type]
     call gc_alloc
     pop rcx
     mov [rax + PyClassMethodObject.cm_callable], rcx
@@ -1868,7 +1869,7 @@ DEF_FUNC methods_init
     call builtin_func_new
     push rax
     mov edi, PyClassMethodObject_size
-    lea rsi, [rel classmethod_type]
+    lea rsi, [rel classmethod_descriptor_type]
     call gc_alloc
     pop rcx
     mov [rax + PyClassMethodObject.cm_callable], rcx
@@ -1932,7 +1933,7 @@ DEF_FUNC methods_init
     call builtin_func_new
     push rax
     mov edi, PyClassMethodObject_size
-    lea rsi, [rel classmethod_type]
+    lea rsi, [rel classmethod_descriptor_type]
     call gc_alloc
     pop rcx
     mov [rax + PyClassMethodObject.cm_callable], rcx
@@ -2221,6 +2222,17 @@ DEF_FUNC methods_init
     lea rsi, [rel classmethod_dunder_new]
     call add_new_staticmethod
     lea rax, [rel classmethod_type]
+    mov [rax + PyTypeObject.tp_dict], rbx
+    mov rdi, rax
+    call type_stamp_methods
+
+    call dict_new
+    mov rbx, rax
+    extern classmethod_descr_dunder_get
+    ADD_FN mn___get__, classmethod_descr_dunder_get
+    extern classmethod_descr_dunder_call
+    ADD_FN mn___call__, classmethod_descr_dunder_call
+    lea rax, [rel classmethod_descriptor_type]
     mov [rax + PyTypeObject.tp_dict], rbx
     mov rdi, rax
     call type_stamp_methods

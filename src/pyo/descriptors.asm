@@ -2431,6 +2431,7 @@ section .data
 sm_name_str: db "staticmethod", 0
 align 8
 cm_name_str: db "classmethod", 0
+cmd_name_str: db "classmethod_descriptor", 0
 prop_name_str: db "property", 0
 
 ;; ============================================================================
@@ -2793,6 +2794,44 @@ classmethod_type:
     dq classmethod_traverse                        ; tp_traverse
     dq classmethod_clear                        ; tp_clear
     dq PyClassMethodObject.cm_dict ; tp_dictoffset
+    dq 0                        ; tp_tailslots
+    dq 0                        ; tp_as_buffer
+
+; classmethod_descriptor_type - C/builtin classmethod descriptor (types.ClassMethodDescriptorType)
+extern classmethod_descr_repr
+extern classmethod_descr_call
+extern classmethod_descr_getattr
+align 8
+global classmethod_descriptor_type
+classmethod_descriptor_type:
+    dq 0x00000000FFFFFFFF       ; ob_ref_local=IMMORTAL, ob_ref_shared=0
+    dq 0                        ; ob_tid=0 (immortal), ob_mutex=0
+    dq type_type                ; ob_type
+    dq cmd_name_str             ; tp_name
+    dq PyClassMethodObject_size ; tp_basicsize
+    dq classmethod_dealloc      ; tp_dealloc
+    dq classmethod_descr_repr   ; tp_repr
+    dq classmethod_descr_repr   ; tp_str
+    dq 0                        ; tp_hash
+    dq classmethod_descr_call   ; tp_call
+    dq classmethod_descr_getattr ; tp_getattr
+    dq 0                        ; tp_setattr
+    dq 0                        ; tp_richcompare
+    dq 0                        ; tp_iter
+    dq 0                        ; tp_iternext
+    dq 0                        ; tp_init
+    dq 0                        ; tp_new (not directly instantiable)
+    dq 0                        ; tp_as_number
+    dq 0                        ; tp_as_sequence
+    dq 0                        ; tp_as_mapping
+    dq 0                        ; tp_base
+    dq 0                        ; tp_dict
+    dq 0                        ; tp_mro
+    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_FINAL ; tp_flags
+    dq 0                        ; tp_bases
+    dq classmethod_traverse     ; tp_traverse
+    dq classmethod_clear        ; tp_clear
+    dq 0                        ; tp_dictoffset
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
 
