@@ -303,11 +303,11 @@ DEF_FUNC_BARE lc_buffer
     lea rcx, [rel memoryview_type]
     cmp rax, rcx
     jne .lb_no
+    test qword [rdi + PyMemoryViewObject.mv_flags], MV_FLAG_RELEASED
+    jnz .lb_no
+    test qword [rdi + PyMemoryViewObject.mv_flags], MV_FLAG_C_CONTIG
+    jz .lb_strided
     mov rax, [rdi + PyMemoryViewObject.mv_buf]
-    test rax, rax
-    jz .lb_no
-    cmp qword [rdi + PyMemoryViewObject.mv_stride], 1
-    jne .lb_strided
     mov rdx, [rdi + PyMemoryViewObject.mv_len]
     ret
 .lb_bytearray:

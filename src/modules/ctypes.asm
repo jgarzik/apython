@@ -112,11 +112,11 @@ DEF_FUNC_BARE cx_buffer
     lea rcx, [rel memoryview_type]
     cmp rax, rcx
     jne .cb_no
-    cmp qword [rdi + PyMemoryViewObject.mv_stride], 1
-    jne .cb_no
+    test qword [rdi + PyMemoryViewObject.mv_flags], MV_FLAG_RELEASED
+    jnz .cb_no
+    test qword [rdi + PyMemoryViewObject.mv_flags], MV_FLAG_C_CONTIG
+    jz .cb_no
     mov rax, [rdi + PyMemoryViewObject.mv_buf]
-    test rax, rax
-    jz .cb_no                   ; released
     mov rdx, [rdi + PyMemoryViewObject.mv_len]
     mov ecx, 1
     ret

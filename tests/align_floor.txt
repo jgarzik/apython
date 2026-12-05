@@ -65,9 +65,7 @@ bytes_partition_impl
 bytes_repeat
 bytes_split_impl
 bytes_subscript
-bytesio_getbuffer_fn
 bytesio_next_fn
-bytesio_readinto_fn
 bytesio_seek_fn
 byteslike_source
 callable_iter_new
@@ -217,10 +215,8 @@ math_pow
 math_remainder
 memoryview_ass_subscript
 memoryview_copy_out
-memoryview_dealloc_proper
 memoryview_iter_next
 memoryview_subscript
-memoryview_type_call
 method_new_exact
 method_wrapper_new
 methods_init

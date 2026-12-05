@@ -2606,6 +2606,8 @@ DEF_FUNC methods_init
     ADD_FN_N mn___getitem__, memoryview_dunder_getitem, 2, 2
     ADD_FN_N mn___setitem__, memoryview_dunder_setitem, 3, 3
     ADD_FN_N mn___len__, memoryview_dunder_len, 1, 1
+    extern memoryview_from_flags_fn
+    ADD_CLASSMETHOD_N mn__from_flags, memoryview_from_flags_fn, 3, 3
     ; Twelve attributes memoryview_getattr already answers.  They read
     ; correctly off an INSTANCE and were absent from the type, so dir() did
     ; not list them and nothing that walks a type's dict -- inspect, help(),
@@ -2799,6 +2801,7 @@ mn_as_integer_ratio: db "as_integer_ratio", 0
 ; float method names (continued)
 global mn_fromhex
 mn_fromhex:     db "fromhex", 0
+mn__from_flags: db "_from_flags", 0
 global mn___getformat__
 mn___getformat__: db "__getformat__", 0
 ; bytes method names

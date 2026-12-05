@@ -2085,8 +2085,10 @@ DEF_FUNC builtin_float, BF_FRAME
     jmp .float_str_have_data
 
 .float_from_memoryview:
-    cmp qword [rdi + PyMemoryViewObject.mv_stride], 1
-    jne .float_bad_type
+    test qword [rdi + PyMemoryViewObject.mv_flags], MV_FLAG_RELEASED
+    jnz .float_bad_type
+    test qword [rdi + PyMemoryViewObject.mv_flags], MV_FLAG_C_CONTIG
+    jz .float_bad_type
     mov [rbp - BF_OBJ], rdi
     mov rax, [rdi + PyMemoryViewObject.mv_len]
     mov rsi, [rdi + PyMemoryViewObject.mv_buf]

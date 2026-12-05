@@ -193,11 +193,11 @@ DEF_FUNC_BARE bc_buffer
     ; A memoryview reaches here from BZ2File.write, which hands one on to keep
     ; from copying an array.array; only a CONTIGUOUS, live one has a buffer to
     ; point at.
+    test qword [rdi + PyMemoryViewObject.mv_flags], MV_FLAG_RELEASED
+    jnz .bb_no
+    test qword [rdi + PyMemoryViewObject.mv_flags], MV_FLAG_C_CONTIG
+    jz .bb_strided
     mov rax, [rdi + PyMemoryViewObject.mv_buf]
-    test rax, rax
-    jz .bb_no
-    cmp qword [rdi + PyMemoryViewObject.mv_stride], 1
-    jne .bb_strided
     mov rdx, [rdi + PyMemoryViewObject.mv_len]
     ret
 .bb_strided:
