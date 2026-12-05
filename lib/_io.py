@@ -717,6 +717,7 @@ def _BufferedLock(label):
 
 class BufferedReader(_BufferedIOMixin):
     """Reads ahead in blocks so a per-line loop is not a syscall per line."""
+    __text_signature__ = "(raw, buffer_size=DEFAULT_BUFFER_SIZE)"
 
     def __init__(self, raw, buffer_size=DEFAULT_BUFFER_SIZE):
         self._ok = False
@@ -943,6 +944,7 @@ class BufferedReader(_BufferedIOMixin):
 
 class BufferedWriter(_BufferedIOMixin):
     """Collects writes until there is a block's worth, then makes one."""
+    __text_signature__ = "(raw, buffer_size=DEFAULT_BUFFER_SIZE)"
 
     def __init__(self, raw, buffer_size=DEFAULT_BUFFER_SIZE):
         self._ok = False
@@ -1055,6 +1057,7 @@ class BufferedRandom(BufferedWriter, BufferedReader):
     and a write has to discard what was read ahead; otherwise the two
     buffers disagree about where the file position is.
     """
+    __text_signature__ = "(raw, buffer_size=DEFAULT_BUFFER_SIZE)"
 
     def __init__(self, raw, buffer_size=DEFAULT_BUFFER_SIZE):
         self._ok = False

@@ -143,6 +143,9 @@ DEF_FUNC %1
 END_FUNC %1
 %endmacro
 
+global bool_and
+global bool_or
+global bool_xor
 BOOL_BITWISE bool_and, int_and
 BOOL_BITWISE bool_or,  int_or
 BOOL_BITWISE bool_xor, int_xor

@@ -1374,7 +1374,8 @@ END_FUNC getset_descr_new
 ;; ============================================================================
 GDA_SELF  equ 8
 GDA_FRAME equ 16            ; + 0 pushes = 16
-DEF_FUNC_LOCAL getset_descr_getattr, GDA_FRAME
+global getset_descr_getattr
+DEF_FUNC getset_descr_getattr, GDA_FRAME
     mov [rbp - GDA_SELF], rdi
     test rsi, rsi
     jz .gda_miss

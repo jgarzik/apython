@@ -148,20 +148,15 @@ class TokenizerIter:
             self._readline = source
         else:
             raise TypeError("TokenizerIter() argument must be callable")
-        self._tokens = None
-        self._index = 0
+        self._gen = None
 
     def __iter__(self):
         return self
 
     def __next__(self):
-        if self._tokens is None:
-            self._tokens = list(self._run())
-        if self._index >= len(self._tokens):
-            raise StopIteration
-        tok = self._tokens[self._index]
-        self._index += 1
-        return tok
+        if self._gen is None:
+            self._gen = self._run()
+        return next(self._gen)
 
     # -- the scanner -----------------------------------------------------
     def _lines(self):

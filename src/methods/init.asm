@@ -2016,6 +2016,50 @@ DEF_FUNC methods_init
     lea rdi, [rel bool_type]
     call subclass_register
 
+    ; Register bool.__new__ in bool_type.tp_dict (as BUILTIN_KIND_ON_TYPE,
+    ; matching CPython's static method classification in inspect).
+    push rbx
+    sub rsp, 8
+    call dict_new
+    mov rbx, rax
+    extern bool_dunder_new
+    lea rdi, [rel bool_dunder_new]
+    lea rsi, [rel mn___new__]
+    call builtin_func_new
+    lea rcx, [rel bool_type]
+    mov [rax + PyBuiltinObject.func_owner], rcx
+    mov qword [rax + PyBuiltinObject.func_kind], BUILTIN_KIND_ON_TYPE
+    push rax
+    lea rdi, [rel mn___new__]
+    call str_intern_cstr
+    push rax
+    mov rdi, rbx
+    mov rsi, rax
+    mov rdx, [rsp + 8]
+    call dict_set_str
+    pop rdi
+    call obj_decref
+    pop rdi
+    call obj_decref
+    extern bool_dunder_and
+    extern bool_dunder_or
+    extern bool_dunder_xor
+    extern bool_dunder_rand
+    extern bool_dunder_ror
+    extern bool_dunder_rxor
+    ADD_FN_N mn___and__,  bool_dunder_and,  2, 2
+    ADD_FN_N mn___or__,   bool_dunder_or,   2, 2
+    ADD_FN_N mn___xor__,  bool_dunder_xor,  2, 2
+    ADD_FN_N mn___rand__, bool_dunder_rand, 2, 2
+    ADD_FN_N mn___ror__,  bool_dunder_ror,  2, 2
+    ADD_FN_N mn___rxor__, bool_dunder_rxor, 2, 2
+    lea rax, [rel bool_type]
+    mov [rax + PyTypeObject.tp_dict], rbx
+    mov rdi, rax
+    call type_stamp_methods
+    add rsp, 8
+    pop rbx
+
     ; type.__subclasses__ -- the direct subclasses, live ones only.
     extern type_method_subclasses
     ADD_FN mn___subclasses__, type_method_subclasses
@@ -2233,6 +2277,24 @@ DEF_FUNC methods_init
     ADD_FN mn___set__, getset_descr_dunder_set
     extern getset_descr_dunder_delete
     ADD_FN mn___delete__, getset_descr_dunder_delete
+    extern gsd_get_name
+    extern gsd_get_qualname
+    extern gsd_get_objclass
+    mov rdi, rbx
+    CSTRING rsi, "__name__"
+    lea rdx, [rel gsd_get_name]
+    xor ecx, ecx
+    call dict_add_getset
+    mov rdi, rbx
+    CSTRING rsi, "__qualname__"
+    lea rdx, [rel gsd_get_qualname]
+    xor ecx, ecx
+    call dict_add_getset
+    mov rdi, rbx
+    CSTRING rsi, "__objclass__"
+    lea rdx, [rel gsd_get_objclass]
+    xor ecx, ecx
+    call dict_add_getset
     extern getset_descr_type
     lea rax, [rel getset_descr_type]
     mov [rax + PyTypeObject.tp_dict], rbx

@@ -498,6 +498,7 @@ test_index_arguments
 test_index_wide
 test_inheritance
 test_init_descriptor_and_callable
+test_inspect_pydoc_meta
 test_init_raises
 test_init_subclass_generator
 test_init_subclass_kwargs

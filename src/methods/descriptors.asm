@@ -886,3 +886,125 @@ DEF_FUNC object_set_class, OSC_FRAME
     leave
     ret
 END_FUNC object_set_class
+
+;; ============================================================================
+;; bool_dunder_new(rdi = args, rsi = nargs) -> bool Value
+;; bool.__new__(cls, x=False) registered directly in bool.__dict__.
+;; Fails: 0
+;; ============================================================================
+extern bool_type
+extern new_from_slot
+global bool_dunder_new
+DEF_FUNC bool_dunder_new
+    mov rdx, rsi
+    mov rsi, rdi
+    lea rdi, [rel bool_type]
+    call new_from_slot
+    leave
+    ret
+END_FUNC bool_dunder_new
+
+;; ============================================================================
+;; getset_descriptor attribute getters for getset_descr_type.tp_dict
+;; Expose __name__, __qualname__, __objclass__ in dir(getset_descriptor).
+;; Fails: 0
+;; ============================================================================
+extern getset_descr_type
+extern getset_descr_getattr
+
+;; Shared helper: gsd_attr_get(rdi = descr, rsi = attr_name_cstr) -> Value or 0
+GSD_SELF  equ 8
+GSD_NAME  equ 16
+GSD_FRAME equ 32                ; + 0 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL gsd_attr_get, GSD_FRAME
+    mov [rbp - GSD_SELF], rdi
+    mov rdi, rsi
+    call str_from_cstr_heap
+    mov [rbp - GSD_NAME], rax
+    mov rdi, [rbp - GSD_SELF]
+    mov rsi, rax
+    call getset_descr_getattr
+    mov rdx, rax
+    mov rdi, [rbp - GSD_NAME]
+    push rdx
+    sub rsp, 8
+    call obj_decref
+    add rsp, 8
+    pop rax
+    leave
+    ret
+END_FUNC gsd_attr_get
+
+;; getset_descriptor.__name__ getter
+;; Fails: 0
+global gsd_get_name
+DEF_FUNC_BARE gsd_get_name
+    CSTRING rsi, "__name__"
+    jmp gsd_attr_get
+END_FUNC gsd_get_name
+
+;; getset_descriptor.__qualname__ getter
+;; Fails: 0
+global gsd_get_qualname
+DEF_FUNC_BARE gsd_get_qualname
+    CSTRING rsi, "__qualname__"
+    jmp gsd_attr_get
+END_FUNC gsd_get_qualname
+
+;; getset_descriptor.__objclass__ getter
+;; Fails: 0
+global gsd_get_objclass
+DEF_FUNC_BARE gsd_get_objclass
+    CSTRING rsi, "__objclass__"
+    jmp gsd_attr_get
+END_FUNC gsd_get_objclass
+
+;; ============================================================================
+;; bool bitwise dunder wrappers (__and__, __or__, __xor__, __rand__, __ror__, __rxor__)
+;; Registered on bool_type.tp_dict so bool defines its own bitwise methods
+;; matching CPython (and inspect.classify_class_attrs(bool)).
+;; Fails: 0
+;; ============================================================================
+extern bool_and
+extern bool_or
+extern bool_xor
+
+%macro DEF_BOOL_BITOP 3         ; %1 = fn name, %2 = slot fn, %3 = 1 for reflected
+;; %1(args, nargs) -> bool/int or NotImplemented
+;; Fails: 0
+global %1
+DEF_FUNC %1
+    REQUIRE_SELF bool_type, "%1"
+    cmp rsi, 2
+    jne %%bad_arity
+%if %3
+    mov rcx, [rdi]
+    mov rdi, [rdi + 8]
+    mov rsi, rcx
+%else
+    mov rsi, [rdi + 8]
+    mov rdi, [rdi]
+%endif
+    call %2
+    test rax, rax
+    jnz %%done
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne %%done
+    lea rax, [rel notimpl_singleton]
+    INCREF rax
+    jmp %%done
+%%bad_arity:
+    SET_EXC exc_TypeError_type, "expected 1 argument"
+    xor eax, eax
+%%done:
+    leave
+    ret
+END_FUNC %1
+%endmacro
+
+DEF_BOOL_BITOP bool_dunder_and,  bool_and, 0
+DEF_BOOL_BITOP bool_dunder_or,   bool_or,  0
+DEF_BOOL_BITOP bool_dunder_xor,  bool_xor, 0
+DEF_BOOL_BITOP bool_dunder_rand, bool_and, 1
+DEF_BOOL_BITOP bool_dunder_ror,  bool_or,  1
+DEF_BOOL_BITOP bool_dunder_rxor, bool_xor, 1

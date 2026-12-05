@@ -1649,6 +1649,7 @@ TGA_FROMMETA equ 24         ; where to report which walk answered, or 0
 TGA_FALLBACK equ 32         ; 0 = none, 1 = empty __annotations__, 2 = empty __type_params__
 TGA_MRO      equ 40         ; pinned owned tp_mro tuple during walk (or 0)
 TGA_MRO_I    equ 48         ; current index in pinned tp_mro
+TGA_NOHOOK   equ 56         ; 1 when direct slot fetch / object.__getattribute__ skip
 TGA_FRAME    equ 64         ; + 2 pushes = 80, 16-aligned
 DEF_FUNC_BARE type_getattr
     xor edx, edx                ; no caller wants to know where it came from
@@ -1679,12 +1680,14 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     mov r12, rdi                ; r12 = type (walks)
     mov [rbp - TGA_ORIGIN], rdi
     mov qword [rbp - TGA_FALLBACK], 0
+    mov qword [rbp - TGA_NOHOOK], 0
 
     ; rdx == -1 is an internal direct slot fetch (type.__dict__['__mro__'] etc.):
-    ; bypass metaclass __getattribute__ and metaclass data descriptors.
+    ; bypass metaclass __getattribute__, __getattr__, and data descriptors.
     cmp rdx, -1
     jne .tga_check_out
     mov qword [rbp - TGA_FROMMETA], 0
+    mov qword [rbp - TGA_NOHOOK], 1
     jmp .tga_ladder
 .tga_check_out:
     test rdx, rdx
@@ -1698,6 +1701,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     cmp rax, rdi
     jne .tga_check_hook
     mov qword [gs:ThreadState.instance_getattr_skip], 0
+    mov qword [rbp - TGA_NOHOOK], 1
     jmp .tga_check_meta_data
 .tga_check_hook:
     mov rax, [rdi + PyObject.ob_type]
@@ -2579,6 +2583,18 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     je .tga_make_annotations
     cmp qword [rbp - TGA_FALLBACK], 2
     je .tga_empty_type_params
+    ; Fall back to metaclass __getattr__ when defined (unless bypassed by
+    ; direct slot fetch or object.__getattribute__ skip).
+    cmp qword [rbp - TGA_NOHOOK], 0
+    jne .tga_really_really_not_found
+    mov rax, [rbp - TGA_ORIGIN]
+    mov rdi, [rax + PyObject.ob_type]
+    test rdi, rdi
+    jz .tga_really_really_not_found
+    CSTRING rsi, "__getattr__"
+    call dunder_exists
+    test eax, eax
+    jnz .tga_mg_call_getattr
 .tga_really_really_not_found:
     RET_NULL
     pop r12
@@ -2607,7 +2623,7 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jnz .tga_ret_owned
 .tga_ts_static:
     test dword [r12 + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
-    jnz .tga_ret_none
+    jnz .tga_ts_from_doc
     mov rdi, [r12 + PyTypeObject.tp_name]
     test rdi, rdi
     jz .tga_ret_none
@@ -2619,6 +2635,88 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jz .tga_ret_none
     call str_from_cstr_heap
     jmp .tga_ret_owned
+
+.tga_ts_from_doc:
+    ; Extract Clinic-style "(...)\n--\n" text signature from a heaptype's own
+    ; __doc__ string, matching CPython's _PyType_GetTextSignatureFromInternalDoc.
+    mov rdi, [r12 + PyTypeObject.tp_dict]
+    test rdi, rdi
+    jz .tga_ret_none
+    mov rsi, [rel tya_names + 8 * 14]   ; "__doc__"
+    test rsi, rsi
+    jz .tga_ret_none
+    call dict_get_mro
+    test rax, rax
+    jz .tga_ret_none
+    V_TEST_PTR rax, rcx
+    ja .tga_ts_doc_none
+    mov rcx, [rax + PyObject.ob_type]
+    lea rdx, [rel str_type]
+    cmp rcx, rdx
+    jne .tga_ts_doc_drop
+    ; Scan doc bytes for "\n--\n" (or "\n--" at EOF) and preceding "(...)".
+    mov rcx, [rax + PyStrObject.ob_size]
+    lea rdx, [rax + PyStrObject.data]
+    xor r8d, r8d                        ; pos of first '(' (0 = none)
+    xor r9d, r9d                        ; index
+.tga_ts_scan:
+    cmp r9, rcx
+    jge .tga_ts_doc_drop
+    movzx r10d, byte [rdx + r9]
+    cmp r10b, '('
+    jne .tga_ts_chk_nl
+    test r8, r8
+    jnz .tga_ts_next
+    lea r8, [rdx + r9]
+    jmp .tga_ts_next
+.tga_ts_chk_nl:
+    cmp r10b, 10                        ; '\n'
+    jne .tga_ts_next
+    ; If we haven't seen '(' on the first line, there is no signature header.
+    test r8, r8
+    jz .tga_ts_doc_drop
+    ; Check for "\n--\n" (or "\n--" at end of string)
+    lea r11, [r9 + 3]
+    cmp r11, rcx
+    ja .tga_ts_next
+    cmp byte [rdx + r9 + 1], '-'
+    jne .tga_ts_next
+    cmp byte [rdx + r9 + 2], '-'
+    jne .tga_ts_next
+    cmp r11, rcx
+    je .tga_ts_found
+    cmp byte [rdx + r9 + 3], 10
+    je .tga_ts_found
+.tga_ts_next:
+    inc r9
+    jmp .tga_ts_scan
+.tga_ts_found:
+    ; Verify char immediately before '\n' is ')'.
+    lea r11, [rdx + r9]
+    cmp r11, r8
+    jbe .tga_ts_doc_drop
+    cmp byte [r11 - 1], ')'
+    jne .tga_ts_doc_drop
+    sub r11, r8                         ; slice length = &doc[r9] - paren
+    push rax
+    sub rsp, 8
+    mov rdi, r8
+    mov rsi, r11
+    call str_new_heap
+    mov rdx, rax
+    add rsp, 8
+    pop rdi
+    push rdx
+    sub rsp, 8
+    call obj_decref
+    add rsp, 8
+    pop rax
+    jmp .tga_ret_owned
+.tga_ts_doc_drop:
+    mov rdi, rax
+    call obj_decref
+.tga_ts_doc_none:
+    jmp .tga_ret_none
 
 .tga_doc:
     ; Check own tp_dict first (except on type_type itself, whose tp_dict holds the getset).
