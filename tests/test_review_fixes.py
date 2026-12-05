@@ -153,13 +153,26 @@ for k in ("d", "y1", "y2", "l1", "l2", "l3", "l4"):
     print(f"ann_{k}", repr(s))
 
 
-# 8. [__classdict__] type parameter inside a class must not be rejected as duplicate
-class HasClassDictTP:
-    def m[__classdict__](self):
-        return __classdict__.__name__
+# 8. Reserved-looking dunder type parameters inside a class (__class__, etc.)
+# (Note: __classdict__ as a type parameter was disallowed in CPython 3.12.10+
+# via gh-128632, while __class__/__classcell__/__classdictcell__ remain valid.)
+class HasDunderTP:
+    def m[__class__](self):
+        return __class__.__name__
+
+    class Inner1[__classcell__]:
+        pass
+
+    class Inner2[__classdictcell__]:
+        pass
 
 
-print("tp_classdict", HasClassDictTP().m())
+print(
+    "tp_dunder",
+    HasDunderTP().m(),
+    HasDunderTP.Inner1.__type_params__[0].__name__,
+    HasDunderTP.Inner2.__type_params__[0].__name__,
+)
 
 
 # 9. Lambda in generic class base shadowing private type parameter
