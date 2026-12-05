@@ -24,7 +24,7 @@ extern ap_strlen
 extern bool_false
 extern bool_true
 extern builtin_func_new
-extern classmethod_type
+extern classmethod_descriptor_type
 extern dict_new
 extern dict_set_str
 extern exc_AssertionError_type
@@ -1355,7 +1355,7 @@ DEF_FUNC multiprocessing_module_create, MPM_FRAME
     call builtin_func_new
     mov [rbp - MPM_VAL], rax
     mov edi, PyClassMethodObject_size
-    lea rsi, [rel classmethod_type]
+    lea rsi, [rel classmethod_descriptor_type]
     call gc_alloc
     mov rcx, [rbp - MPM_VAL]
     mov [rax + PyClassMethodObject.cm_callable], rcx

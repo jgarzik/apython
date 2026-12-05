@@ -1281,7 +1281,9 @@ DEF_FUNC ast_fold, AF_FRAME
     cmp eax, AST_ARGUMENTS
     je .fold_clist_only
     cmp eax, AST_ARG
-    je .fold_bc
+    je .fold_arg
+    cmp eax, AST_ANNASSIGN
+    je .fold_annassign
     cmp eax, AST_HANDLER
     je .fold_a_and_clist
     cmp eax, AST_ATTRIBUTE
@@ -1391,6 +1393,9 @@ DEF_FUNC ast_fold, AF_FRAME
     call ast_fold
     jmp .ret
 
+.fold_arg:
+    cmp dword [rbx + Comp.future_anno], 0
+    jne .fbc_c                          ; PEP 563: do not constant-fold param annotations
 .fold_bc:
     mov rdi, rbx
     mov esi, r12d
@@ -1410,6 +1415,28 @@ DEF_FUNC ast_fold, AF_FRAME
     mov rdi, rbx
     call ast_fold
     jmp .ret
+
+.fold_annassign:
+    mov rdi, rbx
+    mov esi, r12d
+    call ast_at
+    mov esi, [rax + AstNode.a]
+    test esi, esi
+    jz .faa_b
+    mov rdi, rbx
+    call ast_fold
+.faa_b:
+    cmp dword [rbx + Comp.future_anno], 0
+    jne .fbc_c                          ; PEP 563: do not constant-fold AnnAssign annotation
+    mov rdi, rbx
+    mov esi, r12d
+    call ast_at
+    mov esi, [rax + AstNode.b]
+    test esi, esi
+    jz .fbc_c
+    mov rdi, rbx
+    call ast_fold
+    jmp .fbc_c
 
 .fold_a_and_clist:
     mov rdi, rbx
@@ -1435,6 +1462,8 @@ DEF_FUNC ast_fold, AF_FRAME
     mov rdi, rbx
     call ast_fold
 .ffd_c:
+    cmp dword [rbx + Comp.future_anno], 0
+    jne .ffd_body                       ; PEP 563: do not constant-fold return annotation
     mov rdi, rbx
     mov esi, r12d
     call ast_at

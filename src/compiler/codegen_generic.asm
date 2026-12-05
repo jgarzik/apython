@@ -75,6 +75,7 @@ CGW_CODE  equ 48
 CGW_NAME  equ 56
 CGW_CLASS equ 64
 CGW_TP    equ 72
+CGW_DFLTS equ 80            ; MAKE_FUNCTION default flag bits for generic def
 CGW_UNIT2 equ 96 + CompUnit_size
 CGW_FRAME equ ((CGW_UNIT2 + 15) / 16) * 16 + 8      ; + 3 pushes = 16-aligned
 global cg_generic_wrap
@@ -155,9 +156,24 @@ DEF_FUNC cg_generic_wrap, CGW_FRAME
     mov rdi, [rbp - CGW_NAME]
     call obj_decref
 
-    ; Back outside for the call that runs it.
+    ; Back outside for defaults (generic def only) and the call that runs it.
     mov eax, [r12 + CompUnit.scope]
     mov [rbx + Comp.cur_scope], eax
+    mov qword [rbp - CGW_DFLTS], 0
+    cmp qword [rbp - CGW_CLASS], 0
+    jne .cgw_no_dflts
+    mov rdi, rbx
+    mov rsi, r13
+    call ast_at
+    mov edx, [rax + AstNode.b]          ; AST_ARGUMENTS
+    mov rdi, rbx
+    mov rsi, r12
+    extern cg_defaults
+    call cg_defaults
+    cmp rax, -1
+    je .cgw_fail
+    mov [rbp - CGW_DFLTS], rax
+.cgw_no_dflts:
 
     mov rdi, r12
     mov esi, OP_PUSH_NULL
@@ -193,6 +209,70 @@ DEF_FUNC cg_generic_wrap, CGW_FRAME
     xor edx, edx
     mov rcx, [rbp - CGW_LINE]
     call cg_emit
+
+    ; Attach kwdefaults (bit 2, nearer TOS) and defaults (bit 1) to func.
+    test qword [rbp - CGW_DFLTS], 2
+    jz .cgw_check_pos_dflts
+    mov rdi, r12
+    mov esi, OP_COPY
+    mov edx, 1
+    mov rcx, [rbp - CGW_LINE]
+    call cg_emit
+    mov rdi, r12
+    mov esi, OP_SWAP
+    mov edx, 3
+    mov rcx, [rbp - CGW_LINE]
+    call cg_emit
+    mov rdi, r12
+    mov esi, OP_SWAP
+    mov edx, 2
+    mov rcx, [rbp - CGW_LINE]
+    call cg_emit
+    mov rdi, rbx
+    lea rsi, [rel cg_kwdefaults_name]
+    call comp_intern_cstr
+    test rax, rax
+    jz .cgw_fail
+    mov rdi, r12
+    mov rsi, rax
+    call cg_name
+    mov rdx, rax
+    mov rdi, r12
+    mov esi, OP_STORE_ATTR
+    mov rcx, [rbp - CGW_LINE]
+    call cg_emit
+.cgw_check_pos_dflts:
+    test qword [rbp - CGW_DFLTS], 1
+    jz .cgw_done_dflts
+    mov rdi, r12
+    mov esi, OP_COPY
+    mov edx, 1
+    mov rcx, [rbp - CGW_LINE]
+    call cg_emit
+    mov rdi, r12
+    mov esi, OP_SWAP
+    mov edx, 3
+    mov rcx, [rbp - CGW_LINE]
+    call cg_emit
+    mov rdi, r12
+    mov esi, OP_SWAP
+    mov edx, 2
+    mov rcx, [rbp - CGW_LINE]
+    call cg_emit
+    mov rdi, rbx
+    lea rsi, [rel cg_defaults_name]
+    call comp_intern_cstr
+    test rax, rax
+    jz .cgw_fail
+    mov rdi, r12
+    mov rsi, rax
+    call cg_name
+    mov rdx, rax
+    mov rdi, r12
+    mov esi, OP_STORE_ATTR
+    mov rcx, [rbp - CGW_LINE]
+    call cg_emit
+.cgw_done_dflts:
 
     mov eax, 1
     jmp .cgw_ret
@@ -389,7 +469,7 @@ DEF_FUNC_LOCAL cg_generic_body, CGB_FRAME
     mov rdi, rbx
     mov rsi, r12
     mov rdx, r13
-    xor ecx, ecx                        ; not a lambda
+    mov ecx, 2                          ; not a lambda; skip defaults (evaluated outside wrapper)
     call cg_function
     test eax, eax
     jz .cgb_fail
@@ -555,12 +635,27 @@ DEF_FUNC_LOCAL cg_typeparam, CTP_FRAME
     mov [rbp - CTP_BOUND], rcx
     mov esi, [rax + AstNode.a]
     mov rdi, rbx
+    push rsi
+    sub rsp, 8
     call ast_obj_at
-    mov [rbp - CTP_NAME], rax
-
-    ; LOAD_CONST 'T'
+    mov [rbp - CTP_NAME], rax           ; mangled binding name for cg_nameop
+    add rsp, 8
+    pop rsi
+    mov rdi, rbx
+    extern ast_rawname_at
+    call ast_rawname_at
+    test eax, eax
+    jz .ctp_use_mangled
+    mov rdi, rbx
+    mov esi, eax
+    call ast_obj_at
+    jmp .ctp_have_raw
+.ctp_use_mangled:
+    mov rax, [rbp - CTP_NAME]
+.ctp_have_raw:
+    ; LOAD_CONST 'T' (unmangled runtime TypeVar.__name__)
     mov rdi, r12
-    mov rsi, [rbp - CTP_NAME]
+    mov rsi, rax
     INCREF rsi
     call cg_const
     mov rdx, rax
@@ -704,6 +799,16 @@ DEF_FUNC_LOCAL cg_bound_thunk, CBT_FRAME
     mov [rbp - CBT_SCOPE], rcx
     mov esi, [rax + AstNode.a]
     mov rdi, rbx
+    push rsi
+    sub rsp, 8
+    call ast_rawname_at
+    add rsp, 8
+    pop rsi
+    test eax, eax
+    jz .cbt_lookup
+    mov esi, eax
+.cbt_lookup:
+    mov rdi, rbx
     call ast_obj_at
     mov [rbp - CBT_NAME], rax
     mov rdi, rax
@@ -791,4 +896,6 @@ END_FUNC cg_bound_thunk
 
 section .rodata
 cg_type_params_name: db "__type_params__", 0
+cg_defaults_name:    db "__defaults__", 0
+cg_kwdefaults_name:  db "__kwdefaults__", 0
 section .text

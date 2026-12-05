@@ -50,7 +50,7 @@ extern set_exception
 
 ;; The attributes exposed, in slot order.  Every one of them is a name
 ;; type_getattr answers from the type itself rather than from its dict.
-TYA_COUNT equ 16
+TYA_COUNT equ 17
 
 section .bss
 alignb 64
@@ -83,6 +83,7 @@ tya_abstractmethods: db "__abstractmethods__", 0
 tya_text_signature: db "__text_signature__", 0
 tya_doc:            db "__doc__", 0
 tya_type_params:    db "__type_params__", 0
+tya_itemsize:       db "__itemsize__", 0
 
 ;; Parallel to tya_names: the C string for each slot, so the registration is
 ;; one loop rather than ten copies of it.
@@ -91,7 +92,7 @@ tya_cstrs:
     dq tya_mro, tya_bases, tya_base, tya_name, tya_qualname
     dq tya_module, tya_dict, tya_basicsize, tya_dictoffset, tya_weakrefoffset
     dq tya_flags, tya_annotations, tya_abstractmethods, tya_text_signature
-    dq tya_doc, tya_type_params
+    dq tya_doc, tya_type_params, tya_itemsize
 
 section .text
 
@@ -119,7 +120,8 @@ DEF_FUNC_LOCAL tya_fetch, TYF_FRAME
     jz .tyf_not_a_type
     mov [rbp - TYF_SELF], rdi
     mov [rbp - TYF_NAME], rsi
-    call type_getattr           ; err: 0 means missing (no exc) or raised
+    mov rdx, -1                 ; direct slot read: bypass metaclass __getattribute__ and data descriptors
+    call type_getattr_meta      ; err: 0 means missing (no exc) or raised
     test rax, rax
     jnz .tyf_done
     cmp qword [gs:ThreadState.current_exception], 0
@@ -140,21 +142,27 @@ DEF_FUNC_LOCAL tya_fetch, TYF_FRAME
 END_FUNC tya_fetch
 
 ;; CPython's Py_TPFLAGS_*, for the bits this tree can answer honestly.
-CPY_TPFLAGS_COMPAT            equ 0x00000002
-CPY_TPFLAGS_IMMUTABLETYPE     equ 0x00000100
-CPY_TPFLAGS_HEAPTYPE          equ 0x00000200
-CPY_TPFLAGS_BASETYPE          equ 0x00000400
-CPY_TPFLAGS_READY             equ 0x00001000
-CPY_TPFLAGS_HAVE_GC           equ 0x00004000
-CPY_TPFLAGS_VALID_VERSION_TAG equ 0x00080000
-CPY_TPFLAGS_LONG_SUBCLASS     equ 0x01000000
-CPY_TPFLAGS_LIST_SUBCLASS     equ 0x02000000
-CPY_TPFLAGS_TUPLE_SUBCLASS    equ 0x04000000
-CPY_TPFLAGS_BYTES_SUBCLASS    equ 0x08000000
-CPY_TPFLAGS_UNICODE_SUBCLASS  equ 0x10000000
-CPY_TPFLAGS_DICT_SUBCLASS     equ 0x20000000
-CPY_TPFLAGS_BASE_EXC_SUBCLASS equ 0x40000000
-CPY_TPFLAGS_TYPE_SUBCLASS     equ 0x80000000
+CPY_TPFLAGS_COMPAT                 equ 0x00000002
+CPY_TPFLAGS_SEQUENCE               equ 0x00000020
+CPY_TPFLAGS_MAPPING                equ 0x00000040
+CPY_TPFLAGS_DISALLOW_INSTANTIATION equ 0x00000080
+CPY_TPFLAGS_IMMUTABLETYPE          equ 0x00000100
+CPY_TPFLAGS_HEAPTYPE               equ 0x00000200
+CPY_TPFLAGS_BASETYPE               equ 0x00000400
+CPY_TPFLAGS_READY                  equ 0x00001000
+CPY_TPFLAGS_HAVE_GC                equ 0x00004000
+CPY_TPFLAGS_METHOD_DESCRIPTOR      equ 0x00020000
+CPY_TPFLAGS_VALID_VERSION_TAG      equ 0x00080000
+CPY_TPFLAGS_IS_ABSTRACT            equ 0x00100000
+CPY_TPFLAGS_MATCH_SELF             equ 0x00400000
+CPY_TPFLAGS_LONG_SUBCLASS          equ 0x01000000
+CPY_TPFLAGS_LIST_SUBCLASS          equ 0x02000000
+CPY_TPFLAGS_TUPLE_SUBCLASS         equ 0x04000000
+CPY_TPFLAGS_BYTES_SUBCLASS         equ 0x08000000
+CPY_TPFLAGS_UNICODE_SUBCLASS       equ 0x10000000
+CPY_TPFLAGS_DICT_SUBCLASS          equ 0x20000000
+CPY_TPFLAGS_BASE_EXC_SUBCLASS      equ 0x40000000
+CPY_TPFLAGS_TYPE_SUBCLASS          equ 0x80000000
 
 ;; TGF_BIT ours, theirs -- copy one flag across, ecx holding this type's.
 %macro TGF_BIT 2
@@ -187,6 +195,7 @@ TYA_GET tya_get_abstractmethods, 12
 TYA_GET tya_get_text_signature, 13
 TYA_GET tya_get_doc,           14
 TYA_GET tya_get_type_params,   15
+TYA_GET tya_get_itemsize,      16
 
 ;; ============================================================================
 ;; tya_store(rdi = self, rsi = name str, rdx = val Value or 0) -> rax = 0 or -1
@@ -235,15 +244,9 @@ TYA_SET tya_set_type_params,   15
 ;; and the high 32 are the type version.  This translates the bits that mean
 ;; the same thing in both.
 ;;
-;; It is deliberately NOT the whole of CPython's word, and cannot be.  The
-;; bits left out are the ones this tree does not model -- MANAGED_DICT and
-;; MANAGED_WEAKREF above all, whose absence is a recorded divergence, and
-;; MATCH_SELF, SEQUENCE, MAPPING, HAVE_VECTORCALL and ITEMS_AT_END, which no
-;; flag here stands for.  Reporting them would be a lie; reporting a subset
-;; means code masking one of them reads a confident zero.  Both are wrong and
-;; the subset is the less wrong: BASETYPE, HAVE_GC and the subclass bits are
-;; what anything in Python actually tests, and they are exact.
-;; DIVERGENCES.md carries the list.
+;; Internal CPython memory-layout bits (MANAGED_DICT, MANAGED_WEAKREF,
+;; HAVE_VECTORCALL, ITEMS_AT_END) are omitted because apython does not use
+;; CPython's pre-header layout.  DIVERGENCES.md carries the list.
 ;; Fails: 0
 ;; ============================================================================
 TGF_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
@@ -272,8 +275,11 @@ END_FUNC tya_get_flags
 ;; because CPython's is a data descriptor on the metatype.
 ;; ============================================================================
 global type_cpython_flags
-DEF_FUNC type_cpython_flags, 8      ; + 1 push = 16, 16-aligned
+TCF_VAL   equ 8
+TCF_FRAME equ 16                ; + 2 pushes = 32, 16-aligned
+DEF_FUNC type_cpython_flags, TCF_FRAME
     push rbx
+    push r12
     mov rbx, rdi
     mov rcx, [rdi + PyTypeObject.tp_flags]
     ; READY, and the compatibility bit every CPython type carries.  A type
@@ -286,8 +292,11 @@ DEF_FUNC type_cpython_flags, 8      ; + 1 push = 16, 16-aligned
     jmp .tcf_after_heap
 .tcf_static:
     ; A static type is immutable, and CPython stamps VALID_VERSION_TAG on the
-    ; ones it has readied.
+    ; ones it has readied.  A static type with no tp_new disallows instantiation.
     or eax, CPY_TPFLAGS_IMMUTABLETYPE | CPY_TPFLAGS_VALID_VERSION_TAG
+    cmp qword [rbx + PyTypeObject.tp_new], 0
+    jne .tcf_after_heap
+    or eax, CPY_TPFLAGS_DISALLOW_INSTANTIATION
 .tcf_after_heap:
 
     ; BASETYPE is "can be subclassed", and this tree keeps the NEGATIVE of it:
@@ -317,33 +326,146 @@ DEF_FUNC type_cpython_flags, 8      ; + 1 push = 16, 16-aligned
     TGF_BIT TYPE_FLAG_DICT_SUBCLASS,      CPY_TPFLAGS_DICT_SUBCLASS
     TGF_BIT TYPE_FLAG_METATYPE,           CPY_TPFLAGS_TYPE_SUBCLASS
 
+    ; SEQUENCE: list, tuple, array, range, memoryview (and subclasses)
+    test ecx, TYPE_FLAG_LIST_SUBCLASS | TYPE_FLAG_TUPLE_SUBCLASS | TYPE_FLAG_ARRAY_SUBCLASS
+    jnz .tcf_set_seq
+    extern range_obj_type
+    lea rdx, [rel range_obj_type]
+    cmp rbx, rdx
+    je .tcf_set_seq
+    extern memoryview_type
+    lea rdx, [rel memoryview_type]
+    cmp rbx, rdx
+    jne .tcf_no_seq
+.tcf_set_seq:
+    or eax, CPY_TPFLAGS_SEQUENCE
+.tcf_no_seq:
+
+    ; MAPPING: dict (and subclasses), mappingproxy
+    test ecx, TYPE_FLAG_DICT_SUBCLASS
+    jnz .tcf_set_map
+    extern mappingproxy_type
+    lea rdx, [rel mappingproxy_type]
+    cmp rbx, rdx
+    jne .tcf_no_map
+.tcf_set_map:
+    or eax, CPY_TPFLAGS_MAPPING
+.tcf_no_map:
+
+    ; METHOD_DESCRIPTOR: function, method_descriptor, wrapper_descriptor
+    lea rdx, [rel func_type]
+    cmp rbx, rdx
+    je .tcf_set_md
+    extern method_descriptor_type
+    lea rdx, [rel method_descriptor_type]
+    cmp rbx, rdx
+    je .tcf_set_md
+    extern wrapper_descriptor_type
+    lea rdx, [rel wrapper_descriptor_type]
+    cmp rbx, rdx
+    jne .tcf_no_md
+.tcf_set_md:
+    or eax, CPY_TPFLAGS_METHOD_DESCRIPTOR
+.tcf_no_md:
+
+    ; Preserve accumulated flags in r12d across helper calls.
+    mov r12d, eax
+
     ; Two that want the MRO instead of a flag: BASE_EXC has none at all, and
     ; bool's LONG deliberately is not set (see above).
-    push rax
     mov rdi, rbx
     lea rsi, [rel exc_BaseException_type]
     extern type_is_subtype
     extern exc_BaseException_type
     call type_is_subtype
-    mov edx, eax
-    pop rax
-    test edx, edx
+    test eax, eax
     jz .tcf_no_exc
-    or eax, CPY_TPFLAGS_BASE_EXC_SUBCLASS
+    or r12d, CPY_TPFLAGS_BASE_EXC_SUBCLASS
 .tcf_no_exc:
-    test eax, CPY_TPFLAGS_LONG_SUBCLASS
+    test r12d, CPY_TPFLAGS_LONG_SUBCLASS
     jnz .tcf_no_long
-    push rax
     mov rdi, rbx
     lea rsi, [rel int_type]
     extern int_type
     call type_is_subtype
-    mov edx, eax
-    pop rax
-    test edx, edx
+    test eax, eax
     jz .tcf_no_long
-    or eax, CPY_TPFLAGS_LONG_SUBCLASS
+    or r12d, CPY_TPFLAGS_LONG_SUBCLASS
 .tcf_no_long:
+
+    ; MATCH_SELF: bool, bytearray, bytes, dict, float, frozenset, int, list,
+    ; set, str, tuple (and subclasses).
+    test r12d, CPY_TPFLAGS_LONG_SUBCLASS
+    jnz .tcf_set_match_self
+    mov rcx, [rbx + PyTypeObject.tp_flags]
+    test ecx, TYPE_FLAG_STR_SUBCLASS | TYPE_FLAG_BYTES_SUBCLASS | TYPE_FLAG_BYTEARRAY_SUBCLASS | TYPE_FLAG_FLOAT_SUBCLASS | TYPE_FLAG_LIST_SUBCLASS | TYPE_FLAG_TUPLE_SUBCLASS | TYPE_FLAG_DICT_SUBCLASS | TYPE_FLAG_SET_SUBCLASS
+    jz .tcf_no_match_self
+.tcf_set_match_self:
+    or r12d, CPY_TPFLAGS_MATCH_SELF
+.tcf_no_match_self:
+
+    ; IS_ABSTRACT: heaptype whose own tp_dict carries a truthy __abstractmethods__
+    mov rcx, [rbx + PyTypeObject.tp_flags]
+    test ecx, TYPE_FLAG_HEAPTYPE
+    jz .tcf_done
+    mov rdi, [rbx + PyTypeObject.tp_dict]
+    test rdi, rdi
+    jz .tcf_done
+    mov rsi, [rel tya_names + 8 * 12]
+    test rsi, rsi
+    jz .tcf_done
+    call dict_get_mro
+    test rax, rax
+    jz .tcf_done
+    V_TEST_PTR rax, rdx
+    ja .tcf_abs_truth
+    mov rcx, [rax + PyObject.ob_type]
+    extern set_type
+    lea rdx, [rel set_type]
+    cmp rcx, rdx
+    je .tcf_abs_set
+    extern frozenset_type
+    lea rdx, [rel frozenset_type]
+    cmp rcx, rdx
+    jne .tcf_abs_generic
+.tcf_abs_set:
+    cmp qword [rax + PyDictObject.ob_size], 0
+    je .tcf_abs_drop
+    or r12d, CPY_TPFLAGS_IS_ABSTRACT
+    jmp .tcf_abs_drop
+.tcf_abs_generic:
+    ; Skip data descriptors (e.g. property/getset) stored under __abstractmethods__.
+    mov [rbp - TCF_VAL], rax
+    mov rdi, rax
+    extern attr_is_get_data_descr
+    call attr_is_get_data_descr
+    test eax, eax
+    jnz .tcf_abs_drop_saved
+    mov rax, [rbp - TCF_VAL]
+.tcf_abs_truth:
+    mov [rbp - TCF_VAL], rax
+    mov rdi, rax
+    extern obj_is_true
+    call obj_is_true            ; err: -1 cleared below (flag helper cannot raise)
+    cmp eax, 1
+    je .tcf_abs_mark
+    test eax, eax
+    jns .tcf_abs_drop_saved
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .tcf_abs_drop_saved
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+    jmp .tcf_abs_drop_saved
+.tcf_abs_mark:
+    or r12d, CPY_TPFLAGS_IS_ABSTRACT
+.tcf_abs_drop_saved:
+    mov rax, [rbp - TCF_VAL]
+.tcf_abs_drop:
+    DECREF_V rax, rdx
+.tcf_done:
+    mov eax, r12d
+    pop r12
     pop rbx
     leave
     ret
@@ -882,14 +1004,14 @@ tya_getters:
     dq tya_get_qualname, tya_get_module, tya_get_dict, tya_get_basicsize
     dq tya_get_dictoffset, tya_get_weakrefoffset, tya_get_flags
     dq tya_get_annotations, tya_get_abstractmethods, tya_get_text_signature
-    dq tya_get_doc, tya_get_type_params
+    dq tya_get_doc, tya_get_type_params, tya_get_itemsize
 align 8
 tya_setters:
     dq 0, tya_set_bases, 0, tya_set_name
     dq tya_set_qualname, tya_set_module, 0, 0
     dq 0, 0, 0
     dq tya_set_annotations, tya_set_abstractmethods, 0
-    dq tya_set_doc, tya_set_type_params
+    dq tya_set_doc, tya_set_type_params, 0
 section .text
 
 ;; ============================================================================
@@ -1536,6 +1658,7 @@ TGA_FROMMETA equ 24         ; where to report which walk answered, or 0
 TGA_FALLBACK equ 32         ; 0 = none, 1 = empty __annotations__, 2 = empty __type_params__
 TGA_MRO      equ 40         ; pinned owned tp_mro tuple during walk (or 0)
 TGA_MRO_I    equ 48         ; current index in pinned tp_mro
+TGA_NOHOOK   equ 56         ; 1 when direct slot fetch / object.__getattribute__ skip
 TGA_FRAME    equ 64         ; + 2 pushes = 80, 16-aligned
 DEF_FUNC_BARE type_getattr
     xor edx, edx                ; no caller wants to know where it came from
@@ -1562,15 +1685,39 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     push r12
 
     mov [rbp - TGA_FROMMETA], rdx
-    test rdx, rdx
-    jz .tga_no_out
-    mov qword [rdx], 0
-.tga_no_out:
     mov rbx, rsi                ; rbx = name
     mov r12, rdi                ; r12 = type (walks)
     mov [rbp - TGA_ORIGIN], rdi
     mov qword [rbp - TGA_FALLBACK], 0
+    mov qword [rbp - TGA_NOHOOK], 0
 
+    ; rdx == -1 is an internal direct slot fetch (type.__dict__['__mro__'] etc.):
+    ; bypass metaclass __getattribute__, __getattr__, and data descriptors.
+    cmp rdx, -1
+    jne .tga_check_out
+    mov qword [rbp - TGA_FROMMETA], 0
+    mov qword [rbp - TGA_NOHOOK], 1
+    jmp .tga_ladder
+.tga_check_out:
+    test rdx, rdx
+    jz .tga_no_out
+    mov qword [rdx], 0
+.tga_no_out:
+
+    ; Honor object.__getattribute__(cls, name) / super().__getattribute__(name)
+    ; skip guard, otherwise invoke metaclass __getattribute__ when overridden.
+    mov rax, [gs:ThreadState.instance_getattr_skip]
+    cmp rax, rdi
+    jne .tga_check_hook
+    mov qword [gs:ThreadState.instance_getattr_skip], 0
+    mov qword [rbp - TGA_NOHOOK], 1
+    jmp .tga_check_meta_data
+.tga_check_hook:
+    mov rax, [rdi + PyObject.ob_type]
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_GETATTRIBUTE_OVERRIDDEN
+    jnz .tga_meta_getattribute
+
+.tga_check_meta_data:
     ; A DATA descriptor on the metatype outranks both the special-name ladder
     ; and the class's own MRO, matching CPython's type_getattro (e.g. a
     ; metaclass property named __module__ overrides the class dict).  Only a
@@ -1593,6 +1740,14 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jne .tga_walk
     cmp byte [rbx + PyStrObject.data + 1], '_'
     jne .tga_walk
+
+    ; Check for __class__ (data descriptor on metatype: wins over class MRO
+    ; and avoids returning object.__dict__['__class__'] unbound on a class).
+    lea rdi, [rbx + PyStrObject.data]
+    CSTRING rsi, "__class__"
+    call ap_strcmp
+    test eax, eax
+    jz .tga_return_class
 
     ; Check for __name__: compare name string data with "__name__"
     lea rdi, [rbx + PyStrObject.data]
@@ -1651,6 +1806,12 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     call ap_strcmp
     test eax, eax
     jz .tga_return_basicsize
+
+    lea rdi, [rbx + PyStrObject.data]
+    CSTRING rsi, "__itemsize__"
+    call ap_strcmp
+    test eax, eax
+    jz .tga_return_itemsize
 
     lea rdi, [rbx + PyStrObject.data]
     CSTRING rsi, "__dictoffset__"
@@ -1928,15 +2089,44 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     mov rdi, [r12 + PyTypeObject.tp_basicsize]
     jmp .tga_return_layout_int
 
+.tga_return_itemsize:
+    mov rcx, [r12 + PyTypeObject.tp_flags]
+    mov edi, 8
+    test ecx, TYPE_FLAG_TUPLE_SUBCLASS
+    jnz .tga_return_layout_int
+    lea rax, [rel memoryview_type]
+    cmp r12, rax
+    je .tga_return_layout_int
+    mov edi, 1
+    test ecx, TYPE_FLAG_BYTES_SUBCLASS
+    jnz .tga_return_layout_int
+    mov edi, 4
+    test ecx, TYPE_FLAG_INT_SUBCLASS
+    jnz .tga_return_layout_int
+    extern bool_type
+    lea rax, [rel bool_type]
+    cmp r12, rax
+    je .tga_return_layout_int
+    mov edi, 40
+    test ecx, TYPE_FLAG_METATYPE
+    jnz .tga_return_layout_int
+    xor edi, edi
+    jmp .tga_return_layout_int
+
 .tga_return_dictoffset:
     mov rdi, [r12 + PyTypeObject.tp_dictoffset]
     jmp .tga_return_layout_int
 
 .tga_return_weakrefoffset:
-    ; No weakref word in the instance layout yet: the links live in a side
-    ; table, so every type reports 0, which is also what CPython reports for
-    ; a type whose instances cannot be weak-referenced.
+    ; Weakrefs live in a side table rather than an inline slot; report -1 when
+    ; instances of this type are weak-referenceable and 0 otherwise.
+    mov rdi, r12
+    extern weakref_referenceable
+    call weakref_referenceable
     xor edi, edi
+    test eax, eax
+    jz .tga_return_layout_int
+    mov rdi, -1
 
 .tga_return_layout_int:
     call val_from_i64
@@ -2048,6 +2238,10 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jmp .tga_really_really_not_found
 
 .tga_type_params:
+    ; type.__type_params__ is () on CPython 3.12.9+ (skip type's own getset).
+    lea rax, [rel type_type]
+    cmp r12, rax
+    je .tga_empty_type_params
     mov rdi, [r12 + PyTypeObject.tp_dict]
     test rdi, rdi
     jz .tga_tp_try_meta
@@ -2062,9 +2256,8 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
 .tga_empty_type_params:
     ; A class with no type parameters has an EMPTY tuple, not no attribute --
     ; typing and dataclasses both read it unguarded, and so does int's.
-    xor edi, edi
-    extern tuple_new
-    call tuple_new
+    extern empty_tuple_singleton
+    lea rax, [rel empty_tuple_singleton]
     pop r12
     pop rbx
     leave
@@ -2104,6 +2297,17 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     CSTRING rdi, "builtins"
     extern str_from_cstr_heap
     call str_from_cstr_heap
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.tga_return_class:
+    mov rdi, r12
+    call value_type
+    test rax, rax
+    jz .tga_really_not_found
+    INCREF rax
     pop r12
     pop rbx
     leave
@@ -2190,6 +2394,94 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     test r12, r12
     jnz .tga_meta_walk
     jmp .tga_really_not_found
+
+.tga_meta_getattribute:
+    ; Confirm metaclass __getattribute__ is not object's default.
+    mov rdi, rax
+    CSTRING rsi, "__getattribute__"
+    extern dunder_lookup
+    call dunder_lookup
+    V_TEST_PTR rax, rdx
+    ja .tga_mg_default
+    mov rcx, [rax + PyObject.ob_type]
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
+    jz .tga_mg_drop_call
+    extern object_method_getattribute
+    lea r8, [rel object_method_getattribute]
+    cmp [rax + PyBuiltinObject.func_ptr], r8
+    jne .tga_mg_drop_call
+    mov rdi, rax
+    call obj_decref
+.tga_mg_default:
+    mov rdi, [rbp - TGA_ORIGIN]
+    jmp .tga_check_meta_data
+.tga_mg_drop_call:
+    mov rdi, rax
+    call obj_decref
+    mov rdi, [rbp - TGA_ORIGIN]
+    mov rsi, rbx
+    CSTRING rdx, "__getattribute__"
+    extern dunder_call_2
+    call dunder_call_2          ; err: 0 checked below
+    test rax, rax
+    jz .tga_mg_raised
+.tga_mg_final:
+    mov rcx, [rbp - TGA_FROMMETA]
+    test rcx, rcx
+    jz .tga_ret_owned
+    mov qword [rcx], 2          ; final value from custom hook: do not re-bind descriptors
+    jmp .tga_ret_owned
+.tga_mg_raised:
+    mov rax, [gs:ThreadState.current_exception]
+    test rax, rax
+    jz .tga_mg_fail
+    mov rdi, [rax + PyObject.ob_type]
+    extern exc_AttributeError_type
+    lea rsi, [rel exc_AttributeError_type]
+    extern type_is_subtype
+    call type_is_subtype
+    test eax, eax
+    jz .tga_mg_fail
+    mov rax, [rbp - TGA_ORIGIN]
+    mov rdi, [rax + PyObject.ob_type]
+    CSTRING rsi, "__getattr__"
+    extern dunder_exists
+    call dunder_exists
+    test eax, eax
+    jz .tga_mg_attr_err
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    mov qword [gs:ThreadState.attr_error_pending], 0
+    test rdi, rdi
+    jz .tga_mg_call_getattr
+    call obj_decref
+.tga_mg_call_getattr:
+    mov rdi, [rbp - TGA_ORIGIN]
+    mov rsi, rbx
+    CSTRING rdx, "__getattr__"
+    call dunder_call_2          ; err: 0 checked below
+    test rax, rax
+    jnz .tga_mg_final
+    mov rax, [gs:ThreadState.current_exception]
+    test rax, rax
+    jz .tga_mg_fail
+    mov rdi, [rax + PyObject.ob_type]
+    lea rsi, [rel exc_AttributeError_type]
+    call type_is_subtype
+    test eax, eax
+    jz .tga_mg_fail
+.tga_mg_attr_err:
+    mov qword [gs:ThreadState.attr_error_pending], 1
+    mov rcx, [rbp - TGA_FROMMETA]
+    test rcx, rcx
+    jz .tga_mg_fail
+    mov qword [rcx], -1
+.tga_mg_fail:
+    RET_NULL
+    pop r12
+    pop rbx
+    leave
+    ret
 
 .tga_meta_data:
     mov rdi, rax
@@ -2300,6 +2592,18 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     je .tga_make_annotations
     cmp qword [rbp - TGA_FALLBACK], 2
     je .tga_empty_type_params
+    ; Fall back to metaclass __getattr__ when defined (unless bypassed by
+    ; direct slot fetch or object.__getattribute__ skip).
+    cmp qword [rbp - TGA_NOHOOK], 0
+    jne .tga_really_really_not_found
+    mov rax, [rbp - TGA_ORIGIN]
+    mov rdi, [rax + PyObject.ob_type]
+    test rdi, rdi
+    jz .tga_really_really_not_found
+    CSTRING rsi, "__getattr__"
+    call dunder_exists
+    test eax, eax
+    jnz .tga_mg_call_getattr
 .tga_really_really_not_found:
     RET_NULL
     pop r12
@@ -2328,13 +2632,11 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jnz .tga_ret_owned
 .tga_ts_static:
     test dword [r12 + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
-    jnz .tga_ret_none
-    mov rsi, [r12 + PyTypeObject.tp_name]
-    test rsi, rsi
+    jnz .tga_ts_from_doc
+    mov rdi, [r12 + PyTypeObject.tp_name]
+    test rdi, rdi
     jz .tga_ret_none
-    CSTRING rdi, ""
-    extern builtin_doc_lookup
-    call builtin_doc_lookup
+    call type_doc_row_lookup
     test rax, rax
     jz .tga_ret_none
     mov rdi, [rax + 16]                 ; BDOC_SIG
@@ -2342,6 +2644,106 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jz .tga_ret_none
     call str_from_cstr_heap
     jmp .tga_ret_owned
+
+.tga_ts_from_doc:
+    ; Extract Clinic-style "(...)\n--\n" text signature from a heaptype's own
+    ; __doc__ string, matching CPython's _PyType_GetTextSignatureFromInternalDoc.
+    mov rdi, [r12 + PyTypeObject.tp_dict]
+    test rdi, rdi
+    jz .tga_ret_none
+    mov rsi, [rel tya_names + 8 * 14]   ; "__doc__"
+    test rsi, rsi
+    jz .tga_ret_none
+    call dict_get_mro
+    test rax, rax
+    jz .tga_ret_none
+    V_TEST_PTR rax, rcx
+    ja .tga_ts_doc_none
+    mov rcx, [rax + PyObject.ob_type]
+    lea rdx, [rel str_type]
+    cmp rcx, rdx
+    jne .tga_ts_doc_drop
+    ; Match CPython's find_signature: doc must start with "<short_tp_name>("
+    ; and contain ")\n--\n\n".
+    mov rsi, [r12 + PyTypeObject.tp_name]
+    test rsi, rsi
+    jz .tga_ts_doc_drop
+    ; Find last '.' in tp_name so short name is after it.
+    mov r8, rsi
+.tga_ts_dot:
+    movzx r10d, byte [r8]
+    test r10b, r10b
+    jz .tga_ts_dot_done
+    cmp r10b, '.'
+    jne .tga_ts_dot_next
+    lea rsi, [r8 + 1]
+.tga_ts_dot_next:
+    inc r8
+    jmp .tga_ts_dot
+.tga_ts_dot_done:
+    sub r8, rsi                         ; r8 = len(short_name)
+    mov rcx, [rax + PyStrObject.ob_size]
+    lea rdx, [rax + PyStrObject.data]
+    cmp rcx, r8
+    jbe .tga_ts_doc_drop                ; need at least short_name + '('
+    xor r9d, r9d
+.tga_ts_cmp:
+    cmp r9, r8
+    jge .tga_ts_cmp_ok
+    movzx r10d, byte [rdx + r9]
+    cmp r10b, [rsi + r9]
+    jne .tga_ts_doc_drop
+    inc r9
+    jmp .tga_ts_cmp
+.tga_ts_cmp_ok:
+    cmp byte [rdx + r8], '('
+    jne .tga_ts_doc_drop
+    lea r8, [rdx + r8]                  ; r8 = pointer to '('
+    inc r9                              ; scan starting right after '('
+.tga_ts_scan:
+    lea r11, [r9 + 5]                   ; need "\n--\n\n" (5 bytes)
+    cmp r11, rcx
+    ja .tga_ts_doc_drop
+    cmp byte [rdx + r9], 10             ; '\n'
+    jne .tga_ts_next
+    cmp byte [rdx + r9 + 1], '-'
+    jne .tga_ts_next
+    cmp byte [rdx + r9 + 2], '-'
+    jne .tga_ts_next
+    cmp byte [rdx + r9 + 3], 10
+    jne .tga_ts_next
+    cmp byte [rdx + r9 + 4], 10
+    je .tga_ts_found
+.tga_ts_next:
+    inc r9
+    jmp .tga_ts_scan
+.tga_ts_found:
+    ; Verify char immediately before '\n' is ')'.
+    lea r11, [rdx + r9]
+    cmp r11, r8
+    jbe .tga_ts_doc_drop
+    cmp byte [r11 - 1], ')'
+    jne .tga_ts_doc_drop
+    sub r11, r8                         ; slice length = &doc[r9] - paren
+    push rax
+    sub rsp, 8
+    mov rdi, r8
+    mov rsi, r11
+    call str_new_heap
+    mov rdx, rax
+    add rsp, 8
+    pop rdi
+    push rdx
+    sub rsp, 8
+    call obj_decref
+    add rsp, 8
+    pop rax
+    jmp .tga_ret_owned
+.tga_ts_doc_drop:
+    mov rdi, rax
+    call obj_decref
+.tga_ts_doc_none:
+    jmp .tga_ret_none
 
 .tga_doc:
     ; Check own tp_dict first (except on type_type itself, whose tp_dict holds the getset).
@@ -2367,11 +2769,10 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
 .tga_doc_static:
     test dword [r12 + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
     jnz .tga_ret_none
-    mov rsi, [r12 + PyTypeObject.tp_name]
-    test rsi, rsi
+    mov rdi, [r12 + PyTypeObject.tp_name]
+    test rdi, rdi
     jz .tga_ret_none
-    CSTRING rdi, ""
-    call builtin_doc_lookup
+    call type_doc_row_lookup
     test rax, rax
     jz .tga_ret_none
     mov rdi, [rax + 24]                 ; BDOC_DOC
@@ -2390,6 +2791,48 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     leave
     ret
 END_FUNC type_getattr_meta
+
+;; ============================================================================
+;; type_doc_row_lookup(rdi = tp_name cstr) -> rax = builtins_doc_table row* or 0
+;; Looks up ("", tp_name) first, then retries with the short name after the
+;; last '.' for dotted static types such as "types.GenericAlias".
+;; ============================================================================
+global type_doc_row_lookup
+DEF_FUNC type_doc_row_lookup, 8         ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    mov rsi, rdi
+    CSTRING rdi, ""
+    extern builtin_doc_lookup
+    call builtin_doc_lookup
+    test rax, rax
+    jnz .tdrl_done
+    mov rcx, rbx
+    xor rdx, rdx
+.tdrl_scan:
+    movzx eax, byte [rcx]
+    test al, al
+    jz .tdrl_dot_done
+    cmp al, '.'
+    jne .tdrl_next
+    lea rdx, [rcx + 1]
+.tdrl_next:
+    inc rcx
+    jmp .tdrl_scan
+.tdrl_dot_done:
+    test rdx, rdx
+    jz .tdrl_miss
+    CSTRING rdi, ""
+    mov rsi, rdx
+    call builtin_doc_lookup
+    jmp .tdrl_done
+.tdrl_miss:
+    xor eax, eax
+.tdrl_done:
+    pop rbx
+    leave
+    ret
+END_FUNC type_doc_row_lookup
 
 ;; ============================================================================
 ;; type_dunder_or(rdi = Value *args, rsi = nargs) -> Value

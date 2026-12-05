@@ -635,11 +635,20 @@ DEF_FUNC op_load_attr, LA_FRAME
     ERR_PENDING_JUMP
 .la_tgm_ok:
     test rax, rax
-    jz .la_try_dict
+    jz .la_tgm_miss
+    cmp qword [rbp - LA_FROMMETA], 2
+    jne .la_tgm_not_final
+    mov qword [rbp - LA_FROMINST], 1
+    jmp .la_getattr_done
+.la_tgm_not_final:
     cmp qword [rbp - LA_FROMMETA], 0
     jne .la_getattr_done
     mov qword [rbp - LA_OWNMRO], 1
     jmp .la_getattr_done
+.la_tgm_miss:
+    cmp qword [rbp - LA_FROMMETA], -1
+    je .la_no_such_attr
+    jmp .la_try_dict
 .la_call_getattr:
     ; A MODULE's tp_getattr reads the module's own dict, which is INSTANCE
     ; storage: CPython's module_getattro hands the value back as it stands, so
@@ -670,6 +679,10 @@ DEF_FUNC op_load_attr, LA_FRAME
     je .la_getattr_as_is
     extern property_getattr
     lea rdx, [rel property_getattr]
+    cmp rax, rdx
+    je .la_getattr_as_is
+    extern func_getattr
+    lea rdx, [rel func_getattr]
     cmp rax, rdx
     jne .la_getattr_go
 .la_getattr_as_is:
@@ -780,6 +793,10 @@ DEF_FUNC op_load_attr, LA_FRAME
     lea rdx, [rel classmethod_type]
     cmp rcx, rdx
     je .la_handle_classmethod
+    extern classmethod_descriptor_type
+    lea rdx, [rel classmethod_descriptor_type]
+    cmp rcx, rdx
+    je .la_handle_classmethod
 
     lea rdx, [rel property_type]
     cmp rcx, rdx
@@ -834,7 +851,14 @@ DEF_FUNC op_load_attr, LA_FRAME
 .la_descr_have_args:
     mov rdi, [rbp - LA_ATTR]   ; descriptor (attr)
     lea rcx, [rel dunder_get]
-    call dunder_call_3          ; err: .la_propagate, once both are released
+    call dunder_call_3          ; err: 0 offered to __getattr__, then .la_propagate
+    test rax, rax
+    jnz .la_descr_got
+    mov rdi, [rbp - LA_OBJ]
+    mov rsi, [rbp - LA_NAME]
+    extern attr_getattr_hook
+    call attr_getattr_hook
+.la_descr_got:
     mov [rbp - LA_SAVE], rax
 
     ; DECREF descriptor wrapper
@@ -1181,6 +1205,9 @@ DEF_FUNC op_load_attr, LA_FRAME
     cmp rax, rcx
     je .la_not_method
     lea rcx, [rel classmethod_type]
+    cmp rax, rcx
+    je .la_not_method
+    lea rcx, [rel classmethod_descriptor_type]
     cmp rax, rcx
     je .la_not_method
     extern generic_alias_type
@@ -1551,18 +1578,15 @@ DEF_FUNC op_load_attr, LA_FRAME
     pop rax
     mov [rbp - LA_ATTR], rax
 
-    ; Determine class: if obj is a type, class=obj. Else class=type(obj).
-    ; "obj is a type" is a flag on its metatype, not a comparison against the
-    ; two we ship: a class built by a metaclass of its own is still a class,
-    ; and asking the narrow question bound the metaclass instead.
-    ; An immediate int or float has no ob_type to read: `(5).from_bytes`
-    ; reaches a classmethod through one.
+    ; Bind to obj itself only when found on obj's own MRO; a classmethod
+    ; found on a metaclass binds to the metaclass (type(obj)), just like
+    ; an instance attribute lookup binds to type(instance).
     mov rdi, [rbp - LA_OBJ]    ; obj Value
+    cmp qword [rbp - LA_OWNMRO], 0
+    jne .la_cm_obj_is_type
     V_TEST_PTR rdi, rax
     ja .la_cm_of_type
     mov rax, [rdi + PyObject.ob_type]
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
-    jnz .la_cm_obj_is_type
     jmp .la_cm_have_ob_type
 .la_cm_of_type:
     mov rax, [rbp - LA_TAGTYPE]
@@ -2254,6 +2278,9 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     lea rdx, [rel classmethod_type]
     cmp rcx, rdx
     je .lsa_classmethod
+    lea rdx, [rel classmethod_descriptor_type]
+    cmp rcx, rdx
+    je .lsa_classmethod
 
 .lsa_check_flag:
     ; Check method flag
@@ -2624,11 +2651,20 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     ERR_PENDING .ga_return_zero
 .ga_tgm_ok:
     test rax, rax
-    jz .ga_type_dict
+    jz .ga_tgm_miss
+    cmp qword [rbp - GA_FROMMETA], 2
+    jne .ga_tgm_not_final
+    mov qword [rbp - GA_FROMINST], 1
+    jmp .ga_getattr_done
+.ga_tgm_not_final:
     cmp qword [rbp - GA_FROMMETA], 0
     jne .ga_getattr_done
     mov qword [rbp - GA_OWNMRO], 1
     jmp .ga_getattr_done
+.ga_tgm_miss:
+    cmp qword [rbp - GA_FROMMETA], -1
+    je .ga_return_zero
+    jmp .ga_type_dict
 .ga_return_zero:
     xor eax, eax
     pop rbx
@@ -2656,6 +2692,9 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     cmp rcx, rdx
     je .ga_getattr_as_is
     lea rdx, [rel property_getattr]
+    cmp rcx, rdx
+    je .ga_getattr_as_is
+    lea rdx, [rel func_getattr]
     cmp rcx, rdx
     jne .ga_getattr_go
 .ga_getattr_as_is:
@@ -2737,6 +2776,9 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     lea rdx, [rel classmethod_type]
     cmp rcx, rdx
     je .ga_class
+    lea rdx, [rel classmethod_descriptor_type]
+    cmp rcx, rdx
+    je .ga_class
 
     lea rdx, [rel property_type]
     cmp rcx, rdx
@@ -2771,7 +2813,13 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     mov rdx, [rbp - GA_OBJ]
 .ga_user_call:
     lea rcx, [rel dunder_get]
-    call dunder_call_3          ; err: 0 goes to the caller as it stands
+    call dunder_call_3          ; err: 0 offered to __getattr__ below
+    test rax, rax
+    jnz .ga_user_got
+    mov rdi, [rbp - GA_OBJ]
+    mov rsi, [rbp - GA_NAME]
+    call attr_getattr_hook
+.ga_user_got:
     mov [rbp - GA_SAVE], rax
     mov rdi, [rbp - GA_ATTR]
     call obj_decref
@@ -2808,21 +2856,13 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     ret
 
 .ga_class:
-    ; Bound to the class: to the object itself when that is already a type,
-    ; and to its type otherwise.  An immediate int or float has no ob_type to
-    ; read, and reaching for one dereferenced the number -- getattr(5,
-    ; "from_bytes") is an ordinary thing to write.
+    ; Bind to obj itself only when found on obj's own MRO; otherwise bind to
+    ; type(obj) (which covers both regular instances and metaclass classmethods).
     mov rax, [rbp - GA_ATTR]
     mov rbx, [rax + PyClassMethodObject.cm_callable]
     mov rdi, [rbp - GA_OBJ]
-    V_TEST_PTR rdi, rcx
-    ja .ga_class_of_type
-    test rdi, rdi
-    jz .ga_class_of_type
-    mov rcx, [rdi + PyObject.ob_type]
-    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
-    jnz .ga_class_self
-.ga_class_of_type:
+    cmp qword [rbp - GA_OWNMRO], 0
+    jne .ga_class_self
     mov rdi, [rbp - GA_TYPE]
 .ga_class_self:
     mov [rbp - GA_CLASS], rdi

@@ -12,6 +12,7 @@ table looked up via binary search by (owner_cstr, name_cstr).
 import builtins
 import collections
 import functools
+import _functools
 import gc
 import importlib
 import itertools
@@ -81,6 +82,14 @@ core_types = [
     types.GenericAlias, types.UnionType,
     type(None), type(Ellipsis), type(NotImplemented),
     array.array, collections.deque, _io.FileIO, _io.BytesIO,
+    _io._IOBase, _io._RawIOBase, _io._BufferedIOBase, _io._TextIOBase,
+    _io.BufferedReader, _io.BufferedWriter, _io.BufferedRandom,
+    _io.BufferedRWPair, _io.TextIOWrapper, _io.StringIO,
+    _io.IncrementalNewlineDecoder,
+    _functools._lru_cache_wrapper, _functools.partial,
+    types.MappingProxyType, types.SimpleNamespace,
+    types.ClassMethodDescriptorType, types.GetSetDescriptorType,
+    types.MemberDescriptorType,
     re.Pattern, re.Match,
 ]
 for tp in core_types:
@@ -103,6 +112,7 @@ native_mods = [
     ("time", time),
     ("itertools", itertools),
     ("functools", functools),
+    ("_functools", _functools),
     ("_io", _io),
     ("io", _io),
     ("zlib", zlib),

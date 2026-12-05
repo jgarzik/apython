@@ -951,6 +951,9 @@ DEF_FUNC set_missing_arguments, RMA_FRAME
     mov r14d, eax                       ; how many are missing, at least 1
 
     ; --- "<qualname>() missing <n> required "
+    mov rdi, [rbx + PyFuncObject.func_qualname]
+    test rdi, rdi
+    jnz .rma_have_qualname
     mov rdi, [r13 + PyCodeObject.co_qualname]
     test rdi, rdi
     jnz .rma_have_qualname
@@ -1582,6 +1585,9 @@ DEF_FUNC set_unexpected_keyword, RUK_FRAME
     lea rdi, [rbp - RUK_BUF]
     mov byte [rdi], 0
     mov rax, [rbp - RUK_FUNC]
+    mov rsi, [rax + PyFuncObject.func_qualname]
+    test rsi, rsi
+    jnz .ruk_have_qualname
     mov rcx, [rax + PyFuncObject.func_code]
     mov rsi, [rcx + PyCodeObject.co_qualname]
     test rsi, rsi
@@ -1749,6 +1755,9 @@ DEF_FUNC set_multiple_values, RUK_FRAME
     lea rdi, [rbp - RUK_BUF]
     mov byte [rdi], 0
     mov rax, [rbp - RUK_FUNC]
+    mov rsi, [rax + PyFuncObject.func_qualname]
+    test rsi, rsi
+    jnz .rmv_have_qualname
     mov rcx, [rax + PyFuncObject.func_code]
     mov rsi, [rcx + PyCodeObject.co_qualname]
     test rsi, rsi

@@ -138,6 +138,7 @@ test_class_doc_entry
 test_classes
 test_class_instance_base
 test_class_layout_entries
+test_classmethod_and_sig
 test_classmethod_metaclass
 test_class_name_at_module
 test_class_namespace_copy
@@ -365,6 +366,7 @@ test_exec_builtins_value
 test_exec_closure_kw
 test_exec_custom_locals
 test_extended_slice
+test_external_review_fixes
 test_fails_contract
 test_faulthandler_native
 test_faulthandler
@@ -393,6 +395,7 @@ test_format_field_temp
 test_format_float_spec
 test_format_grouping
 test_format_map_mapping
+test_format_map_overflow
 test_format_map
 test_format
 test_format_spec_families
@@ -421,8 +424,10 @@ test_function_attrs
 test_function_constructor
 test_function_module_assign
 test_functions
+test_functools_and_sigs
 test_future_annotations
 test_future_annotations_rules
+test_future_annotations_unparse
 test_future_import
 test_gc_api_and_callbacks
 test_gc_dealloc_untrack
@@ -495,6 +500,7 @@ test_index_arguments
 test_index_wide
 test_inheritance
 test_init_descriptor_and_callable
+test_inspect_pydoc_meta
 test_init_raises
 test_init_subclass_generator
 test_init_subclass_kwargs
@@ -576,6 +582,7 @@ test_lzma
 test_maketrans
 test_map_multi
 test_mappingproxy_call
+test_mappingproxy_generic
 test_mappingproxy
 test_marshal_dumps_interned
 test_marshal_hostile
@@ -602,6 +609,7 @@ test_memoryview_formats
 test_memoryview_released
 test_memoryview_stride
 test_metaclass_data_descriptor
+test_metaclass_getattribute
 test_metaclass_lifetime
 test_metaclass_prepare
 test_metaclass
@@ -685,6 +693,7 @@ test_pending_exception
 test_pep646
 test_pep695_classdict
 test_pep695_generic_class
+test_pep695_scoping
 test_pep695
 test_percent_and_ior
 test_percent_errors
@@ -732,6 +741,7 @@ test_pycache_write
 test_pyc_hardening
 test_pyclass_descriptor_builtins
 test_pyc_staleness
+test_pydoc_inspect_core
 test_pyexpat_buffer_file
 test_pyexpat_buffer
 test_pyexpat_codec_registry
@@ -778,6 +788,7 @@ test_re_review
 test_re_sub_mismatched_repl
 test_re_sub_raises
 test_returned_slot_errors
+test_review_fixes
 test_review_regressions
 test_richcompare_bool
 test_richcompare_byname
@@ -993,11 +1004,13 @@ test_type_delattr
 test_type_dict
 test_type_flags
 test_type_immutable_and_subclasses
+test_type_introspection_match
 test_type_layout
 test_type_metatype
 test_type_qualname
 test_type_repr
 test_type_three_arg
+test_types_extras
 test_typing_parity
 test_unary
 test_unbound_local

@@ -692,7 +692,10 @@ attr_type_table:
     ATTR_ROW exc_NameError_type,     exc_getattr,            nameerr_attr_names, NAMEERR_ATTR_COUNT
     ATTR_ROW slice_type,             slice_getattr,          slice_attr_names,   SLICE_ATTR_COUNT
     ATTR_ROW property_type,          property_getattr,       prop_attr_names,    PROP_ATTR_COUNT
+    extern classmethod_descriptor_type
+    extern classmethod_descr_getattr
     ATTR_ROW classmethod_type,       descr_func_attr,        cm_sm_attr_names,   CM_SM_ATTR_COUNT
+    ATTR_ROW classmethod_descriptor_type, classmethod_descr_getattr, descr_attr_names, DESCR_ATTR_COUNT
     ATTR_ROW staticmethod_type,      descr_func_attr,        cm_sm_attr_names,   CM_SM_ATTR_COUNT
     ATTR_ROW super_type,             super_getattr_value,    super_attr_names,   SUPER_ATTR_COUNT
     ATTR_ROW cell_type,              cell_getattr,           cell_attr_names,    CELL_ATTR_COUNT
@@ -744,6 +747,7 @@ static_versioned_types:
     VER_TYPE super_type
     VER_TYPE property_type
     VER_TYPE classmethod_type
+    VER_TYPE classmethod_descriptor_type
     VER_TYPE staticmethod_type
     VER_TYPE frame_object_type
     VER_TYPE cell_type

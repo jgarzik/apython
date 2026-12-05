@@ -963,6 +963,10 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     lea rdx, [rel classmethod_type]
     cmp rcx, rdx
     je .found_type_raw
+    extern classmethod_descriptor_type
+    lea rdx, [rel classmethod_descriptor_type]
+    cmp rcx, rdx
+    je .found_type_raw
 
     lea rdx, [rel property_type]
     cmp rcx, rdx

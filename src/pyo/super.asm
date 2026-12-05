@@ -378,6 +378,10 @@ DEF_FUNC super_lookup, SL_FRAME
     lea rdx, [rel classmethod_type]
     cmp rcx, rdx
     je .sl_classmethod
+    extern classmethod_descriptor_type
+    lea rdx, [rel classmethod_descriptor_type]
+    cmp rcx, rdx
+    je .sl_classmethod
     lea rdx, [rel property_type]
     cmp rcx, rdx
     je .sl_property
@@ -1069,6 +1073,15 @@ DEF_FUNC super_getattr, SG_FRAME
     test eax, eax
     jz .sg_selfclass
 
+    ; __class__ always resolves to super's own type (CPython super_getattro skips
+    ; MRO lookup for "__class__" rather than finding object.__dict__['__class__']).
+    mov rdi, [rbp - SG_NAME]
+    lea rdi, [rdi + PyStrObject.data]
+    lea rsi, [rel sup_a_class]
+    call sup_streq
+    test eax, eax
+    jz .sg_class
+
     ; An ordinary attribute: search the MRO past __thisclass__.
     mov rax, [rbp - SG_SELF]
     mov rdx, [rax + PySuperObject.su_obj_type]
@@ -1100,6 +1113,10 @@ DEF_FUNC super_getattr, SG_FRAME
     mov rax, [rax + PySuperObject.su_obj_type]
     test rax, rax
     jz .sg_none
+    jmp .sg_one
+.sg_class:
+    mov rax, [rbp - SG_SELF]
+    mov rax, [rax + PyObject.ob_type]
     jmp .sg_one
 .sg_none:
     lea rax, [rel none_singleton]

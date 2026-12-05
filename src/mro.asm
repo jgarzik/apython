@@ -328,6 +328,16 @@ DEF_FUNC mro_compute, MC_FRAME
     mov rax, [rbp - MC_BASES]
     mov rax, [rax + PyTupleObject.ob_item]
     mov rdi, [rax + rbx*8]
+    ; Reject duplicate base classes before C3 merge (matches CPython TypeError).
+    xor ecx, ecx
+.mc_dup_chk:
+    cmp rcx, rbx
+    jge .mc_dup_ok
+    cmp [rax + rcx*8], rdi
+    je .mc_dup_base
+    inc rcx
+    jmp .mc_dup_chk
+.mc_dup_ok:
     ; A heaptype whose tp_mro is still NULL is mid-construction (e.g. a
     ; custom mro() attempting to subclass cls before its MRO exists).
     test qword [rdi + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
@@ -518,6 +528,16 @@ DEF_FUNC mro_compute, MC_FRAME
     leave
     ret
 
+.mc_dup_base:
+    call mro_duplicate_base_error
+    xor eax, eax
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
 .mc_incomplete:
     SET_EXC exc_TypeError_type, "Cannot extend an incomplete type"
     xor eax, eax
@@ -530,12 +550,14 @@ DEF_FUNC mro_compute, MC_FRAME
     ret
 .mc_inconsistent:
     mov rdi, [rbp - MC_SEQS]
+    mov rsi, [rbp - MC_NSEQ]
+    call mro_inconsistent_error
+    mov rdi, [rbp - MC_SEQS]
     call ap_free
     mov rdi, [rbp - MC_POOL]
     call ap_free
     mov rdi, [rbp - MC_OUT]
     call ap_free
-    SET_EXC exc_TypeError_type, "Cannot create a consistent method resolution order (MRO) for bases"
     xor eax, eax
     pop r15
     pop r14
@@ -545,6 +567,123 @@ DEF_FUNC mro_compute, MC_FRAME
     leave
     ret
 END_FUNC mro_compute
+
+;; ============================================================================
+;; mro_duplicate_base_error(rdi = PyTypeObject *base) -> void
+;; Sets TypeError: "duplicate base class <name>".
+;; ============================================================================
+MDB_BUF   equ 128
+MDB_FRAME equ 136               ; + 1 push (rbx) = 144, 16-aligned
+DEF_FUNC_LOCAL mro_duplicate_base_error, MDB_FRAME
+    push rbx
+    mov rbx, rdi
+    lea rdi, [rbp - MDB_BUF]
+    CSTRING rsi, "duplicate base class "
+    extern rbt_append_cstr
+    call rbt_append_cstr
+    mov rsi, [rbx + PyTypeObject.tp_name]
+    test rsi, rsi
+    jz .mdb_set
+    mov rdi, rax
+    call rbt_append_cstr
+.mdb_set:
+    lea rdi, [rel exc_TypeError_type]
+    lea rsi, [rbp - MDB_BUF]
+    call set_exception
+    pop rbx
+    leave
+    ret
+END_FUNC mro_duplicate_base_error
+
+;; ============================================================================
+;; mro_inconsistent_error(rdi = seqs, rsi = nseq) -> void
+;; Sets TypeError listing the distinct conflicting head base names.
+;; ============================================================================
+MIE_SEQS  equ 8
+MIE_NSEQ  equ 16
+MIE_FIRST equ 24
+MIE_BUF   equ 544               ; 512-byte message buffer (32..544)
+MIE_FRAME equ 552               ; + 3 pushes = 576, 16-aligned
+DEF_FUNC_LOCAL mro_inconsistent_error, MIE_FRAME
+    push rbx
+    push r12
+    push r13
+
+    mov [rbp - MIE_SEQS], rdi
+    mov [rbp - MIE_NSEQ], rsi
+    mov qword [rbp - MIE_FIRST], 1
+
+    lea rdi, [rbp - MIE_BUF]
+    CSTRING rsi, `Cannot create a consistent method resolution\norder (MRO) for bases `
+    extern rbt_append_cstr
+    call rbt_append_cstr
+    mov r12, rax                ; cursor in MIE_BUF
+    ; Keep >= 83 bytes of headroom inside the 512-byte MIE_BUF so ", " (2B) +
+    ; rbt_append_cstr's 80-byte cap + NUL cannot overflow past rbp - 32.
+    lea r13, [rbp - MIE_BUF + 420]
+
+    xor ebx, ebx
+.mie_loop:
+    cmp rbx, [rbp - MIE_NSEQ]
+    jge .mie_set
+    mov rax, [rbp - MIE_SEQS]
+    imul rcx, rbx, SEQ_SIZE
+    mov rdx, [rax + rcx + SEQ_POS]
+    cmp rdx, [rax + rcx + SEQ_LEN]
+    jge .mie_next
+    mov rax, [rax + rcx + SEQ_START]
+    mov r8, [rax + rdx*8]       ; head type
+    ; Deduplicate against earlier non-empty sequence heads.
+    xor r9d, r9d
+.mie_dup:
+    cmp r9, rbx
+    jge .mie_emit
+    mov rax, [rbp - MIE_SEQS]
+    imul rcx, r9, SEQ_SIZE
+    mov rdx, [rax + rcx + SEQ_POS]
+    cmp rdx, [rax + rcx + SEQ_LEN]
+    jge .mie_dup_next
+    mov rax, [rax + rcx + SEQ_START]
+    cmp [rax + rdx*8], r8
+    je .mie_next
+.mie_dup_next:
+    inc r9
+    jmp .mie_dup
+.mie_emit:
+    cmp r12, r13
+    jae .mie_set
+    cmp qword [rbp - MIE_FIRST], 0
+    jne .mie_no_sep
+    mov rdi, r12
+    CSTRING rsi, ", "
+    push r8
+    sub rsp, 8
+    call rbt_append_cstr
+    add rsp, 8
+    pop r8
+    mov r12, rax
+.mie_no_sep:
+    mov qword [rbp - MIE_FIRST], 0
+    mov rsi, [r8 + PyTypeObject.tp_name]
+    test rsi, rsi
+    jz .mie_next
+    mov rdi, r12
+    call rbt_append_cstr
+    mov r12, rax
+.mie_next:
+    inc rbx
+    jmp .mie_loop
+.mie_set:
+    lea rdi, [rel exc_TypeError_type]
+    lea rsi, [rbp - MIE_BUF]
+    extern set_exception
+    call set_exception
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC mro_inconsistent_error
 
 ;; ============================================================================
 ;; mro_internal(rdi = PyTypeObject *cls, rsi = bases tuple or NULL)

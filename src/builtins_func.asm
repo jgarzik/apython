@@ -295,6 +295,12 @@ DEF_FUNC builtin_func_getattr, 216      ; + 1 push = 224, 16-aligned
     mov rsi, rbx
     extern method_new
     call method_new
+    test rax, rax
+    jz .bfg_absent
+    ; Tag the bound __get__ with the descriptor's type (wrapper_descriptor or
+    ; method_descriptor) so __text_signature__ / __doc__ lookup resolves it.
+    mov rcx, [rbx + PyObject.ob_type]
+    mov [rax + PyBuiltinObject.func_owner], rcx
     pop rbx
     leave
     ret
@@ -395,6 +401,30 @@ DEF_FUNC_LOCAL bfg_lookup_doc_row, 8    ; + 1 push = 16-aligned
     jz .bldr_try_mod
     mov rdi, [rax + PyTypeObject.tp_name]
     extern builtin_doc_lookup
+    call builtin_doc_lookup
+    test rax, rax
+    jnz .bldr_done
+    ; Dotted tp_name (e.g. "functools._lru_cache_wrapper", "_io.FileIO"):
+    ; retry using the short type name after the last dot.
+    mov rax, [rbx + PyBuiltinObject.func_owner]
+    mov rcx, [rax + PyTypeObject.tp_name]
+    xor rdx, rdx
+.bldr_scan_dot:
+    movzx eax, byte [rcx]
+    test al, al
+    jz .bldr_dot_done
+    cmp al, '.'
+    jne .bldr_dot_next
+    lea rdx, [rcx + 1]
+.bldr_dot_next:
+    inc rcx
+    jmp .bldr_scan_dot
+.bldr_dot_done:
+    test rdx, rdx
+    jz .bldr_miss
+    mov rdi, rdx
+    mov rsi, [rbx + PyBuiltinObject.func_name]
+    lea rsi, [rsi + PyStrObject.data]
     call builtin_doc_lookup
     jmp .bldr_done
 .bldr_try_mod:
@@ -945,6 +975,10 @@ DEF_FUNC type_stamp_methods, TSM_FRAME
     lea r9, [rel classmethod_type]
     cmp [rax + PyObject.ob_type], r9
     je .tsm_on_type
+    extern classmethod_descriptor_type
+    lea r9, [rel classmethod_descriptor_type]
+    cmp [rax + PyObject.ob_type], r9
+    je .tsm_on_type
     extern staticmethod_type
     lea r9, [rel staticmethod_type]
     cmp [rax + PyObject.ob_type], r9
@@ -1015,6 +1049,67 @@ DEF_FUNC type_stamp_methods, TSM_FRAME
     jmp .tsm_loop
 .tsm_unlock_done:
     OBJ_UNLOCK rbx
+    ; Populate __doc__ in static type tp_dicts from builtins_doc_table (skipping
+    ; type_type, whose tp_dict holds the __doc__ getset descriptor for classes).
+    mov r12, [rbp - TSM_TYPE]
+    test dword [r12 + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jnz .tsm_done
+    extern type_type
+    lea rax, [rel type_type]
+    cmp r12, rax
+    je .tsm_done
+    ; Do not overwrite an existing __doc__ entry (e.g. getset descriptors
+    ; installed by attr_types_init on function, property, builtin, etc.).
+    CSTRING rdi, "__doc__"
+    extern str_intern_cstr
+    call str_intern_cstr
+    push rax
+    sub rsp, 8
+    mov rdi, rbx
+    mov rsi, rax
+    extern dict_get_str
+    call dict_get_str
+    test rax, rax
+    jz .tsm_doc_absent
+    mov rdi, rax
+    DECREF_V rdi, rcx
+    add rsp, 8
+    pop rdi
+    call obj_decref
+    jmp .tsm_done
+.tsm_doc_absent:
+    mov rdi, [r12 + PyTypeObject.tp_name]
+    test rdi, rdi
+    jz .tsm_doc_drop_key
+    extern type_doc_row_lookup
+    call type_doc_row_lookup
+    test rax, rax
+    jz .tsm_doc_none
+    mov rdi, [rax + 24]                 ; BDOC_DOC
+    test rdi, rdi
+    jz .tsm_doc_none
+    call str_from_cstr_heap
+    test rax, rax
+    jz .tsm_doc_drop_key
+    mov r12, rax                        ; owned doc str
+    jmp .tsm_doc_store
+.tsm_doc_none:
+    ; Static types with no docstring still carry __doc__ = None in tp_dict so
+    ; instances (e.g. None) do not inherit object.__doc__.
+    lea r12, [rel none_singleton]
+    INCREF r12
+.tsm_doc_store:
+    mov rdi, rbx
+    mov rsi, [rsp + 8]
+    mov rdx, r12
+    extern dict_set_str
+    call dict_set_str
+    mov rdi, r12
+    call obj_decref
+.tsm_doc_drop_key:
+    add rsp, 8
+    pop rdi
+    call obj_decref
 .tsm_done:
     pop r12
     pop rbx

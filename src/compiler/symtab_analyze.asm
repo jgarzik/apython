@@ -202,22 +202,39 @@ END_FUNC sym_binds
 
 ;; ============================================================================
 ;; sym_enclosing_binds(Comp *c, uint32_t scope, PyStrObject *name)
-;;   -> rax = the binding scope index, or 0
-;;
-;; Walk outward for a FUNCTION-LIKE block that binds the name.  Class blocks
-;; are skipped deliberately: a class attribute is invisible to methods defined
-;; in the class, which is why `class C: x = 1` does not put x in scope for
-;; `def m(self): return x`.
+;;   -> rax = the binding scope index, 0 (implicit global), or -1 (explicit global
+;;      from enclosing class seen by SCF_SEES_CLASS)
+;; ============================================================================
+DEF_FUNC_BARE sym_enclosing_binds
+    xor ecx, ecx
+    jmp sym_enclosing_binds_ex
+END_FUNC sym_enclosing_binds
+
+;; ============================================================================
+;; sym_enclosing_binds_ex(Comp *c, uint32_t scope, PyStrObject *name,
+;;                        int is_nonlocal) -> rax = scope index, 0, or -1
 ;; ============================================================================
 SEB_NAME  equ 16
 SEB_CUR   equ 24
-SEB_FRAME equ 32          ; + 2 pushes = 40
-DEF_FUNC sym_enclosing_binds, SEB_FRAME
+SEB_NL    equ 32
+SEB_SEES  equ 40
+SEB_FRAME equ 48          ; + 2 pushes = 64, 16-aligned
+DEF_FUNC_LOCAL sym_enclosing_binds_ex, SEB_FRAME
     push rbx
     push r12
     mov rbx, rdi
     mov [rbp - SEB_NAME], rdx
+    mov [rbp - SEB_NL], rcx
     mov r12, rsi
+
+    ; Record whether the starting scope is a PEP 695 annotation scope inside a class.
+    mov rdi, rbx
+    mov rsi, r12
+    call sym_at
+    mov eax, [rax + Scope.flags]
+    and eax, SCF_SEES_CLASS
+    mov [rbp - SEB_SEES], rax
+
 .loop:
     mov rdi, rbx
     mov rsi, r12
@@ -233,18 +250,6 @@ DEF_FUNC sym_enclosing_binds, SEB_FRAME
     call sym_is_function_like
     test eax, eax
     jnz .function_block
-    ; A class block provides nothing to nested blocks -- with two exceptions.
-    ; `__class__` is visible to them, which is what makes zero-argument super()
-    ; and an explicit __class__ reference work inside a method; and
-    ; `__classdict__` is, which is what lets a PEP 695 type-parameter wrapper
-    ; read the body it is nested in.  Neither can be written in source: both
-    ; are put there by the symbol table itself, and only where they are needed.
-    ;
-    ; The MODULE is not function-like either, and the exception is not its:
-    ; outside a class body `__class__` is an ordinary name.  Letting it through
-    ; here made a module-level `__class__` free in the block that read it, and
-    ; .bound_here then gave the module a CELL for it -- a module frame has
-    ; none, so the LOAD_DEREF read through a NULL cell and the process died.
     mov rdi, rbx
     mov rsi, r12
     call sym_at
@@ -264,8 +269,31 @@ DEF_FUNC sym_enclosing_binds, SEB_FRAME
     mov rsi, [rbp - SEB_NAME]
     call sym_is_classdict_name
     test eax, eax
-    jz .loop
-    jmp .check_binds
+    jnz .check_binds
+    ; PEP 695: when an annotation scope sees its enclosing class scope, check
+    ; how the class declares/binds this name before looking past the class.
+    cmp qword [rbp - SEB_NL], 0
+    jne .loop
+    cmp qword [rbp - SEB_SEES], 0
+    je .loop
+    mov qword [rbp - SEB_SEES], 0
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, [rbp - SEB_NAME]
+    call sym_get
+    test eax, DEF_GLOBAL
+    jnz .class_global
+    test eax, DEF_NONLOCAL
+    jnz .loop
+    test eax, DEF_LOCAL | DEF_IMPORT
+    jnz .none
+    jmp .loop
+.class_global:
+    mov rax, -1
+    pop r12
+    pop rbx
+    leave
+    ret
 .found_class_scope:
     mov rax, r12
     pop r12
@@ -274,14 +302,6 @@ DEF_FUNC sym_enclosing_binds, SEB_FRAME
     ret
 
 .function_block:
-    ; A `global x` here ends the walk.  CPython's analyze_name discards the
-    ; name from the `bound` set it hands its children, so a binding further out
-    ; is invisible from inside this function: in
-    ; `def f(): x=1; def g(): global x; def h(): return x`, h reads the
-    ; module's x and f gets no cell at all.  A class block is deliberately not
-    ; treated this way -- analyze_block copies `bound` for the children before
-    ; it looks at the class body's own declarations -- and never reaches here
-    ; except for __class__.
     mov rdi, rbx
     mov rsi, r12
     mov rdx, [rbp - SEB_NAME]
@@ -290,13 +310,22 @@ DEF_FUNC sym_enclosing_binds, SEB_FRAME
     jnz .none
 
 .check_binds:
-
     mov rdi, rbx
     mov rsi, r12
     mov rdx, [rbp - SEB_NAME]
     call sym_binds
     test eax, eax
     jz .loop
+    ; `nonlocal` (SEB_NL == 1) cannot target a PEP 695 annotation scope, and
+    ; a shadowing type parameter stops the search from reaching outer scopes.
+    cmp qword [rbp - SEB_NL], 1
+    jne .found_bind
+    mov rdi, rbx
+    mov rsi, r12
+    call sym_at
+    test dword [rax + Scope.flags], SCF_ANNOTATION
+    jnz .none
+.found_bind:
     mov rax, r12
     pop r12
     pop rbx
@@ -308,7 +337,7 @@ DEF_FUNC sym_enclosing_binds, SEB_FRAME
     pop rbx
     leave
     ret
-END_FUNC sym_enclosing_binds
+END_FUNC sym_enclosing_binds_ex
 
 ;; ============================================================================
 ;; sym_classify(Comp *c, uint32_t scope, PyStrObject *name, uint32_t flags)
@@ -346,9 +375,14 @@ DEF_FUNC sym_classify, SCL_FRAME
     mov rsi, [rbp - SCL_SCOPE]
     mov rdx, [rbp - SCL_NAME]
     call sym_enclosing_binds
+    cmp rax, -1
+    je .explicit_global_class
     test eax, eax
     jnz .free
     mov ecx, SYM_GLOBAL_IMPLICIT
+    jmp .store
+.explicit_global_class:
+    mov ecx, SYM_GLOBAL_EXPLICIT
     jmp .store
 
 .explicit_global:
@@ -361,9 +395,10 @@ DEF_FUNC sym_classify, SCL_FRAME
     mov rdi, rbx
     mov rsi, [rbp - SCL_SCOPE]
     mov rdx, [rbp - SCL_NAME]
-    call sym_enclosing_binds
-    test eax, eax
-    jz .no_binding
+    mov ecx, 1                          ; skip PEP 695 annotation scopes
+    call sym_enclosing_binds_ex
+    test rax, rax
+    jle .no_binding
     mov ecx, SYM_FREE
     jmp .store
 
@@ -605,9 +640,10 @@ DEF_FUNC sym_promote_cells, SPC_FRAME
     mov rdi, rbx
     mov rsi, r12
     mov rdx, [rbp - SPC_NAME]
-    call sym_enclosing_binds
-    test eax, eax
-    jz .next_name
+    mov ecx, 2                          ; propagating child freevar: ignore SCF_SEES_CLASS
+    call sym_enclosing_binds_ex
+    test rax, rax
+    jle .next_name
     mov rdi, rbx
     mov rsi, r12
     mov rdx, [rbp - SPC_NAME]

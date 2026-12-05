@@ -196,7 +196,6 @@ list_iter_new
 list_method_insert
 list_method_reversed
 list_repr
-mappingproxy_getattr
 marshal_module_init
 marshal_read_object
 math_atan2
@@ -287,7 +286,6 @@ set_method_intersection_update
 set_method_symmetric_difference_update
 set_remove
 set_repr
-set_too_many_positional
 set_type_call
 set_value_error_with_repr
 signal_method_raise_signal
@@ -331,8 +329,6 @@ str_from_cstr_heap
 str_getslice
 str_iter_next
 str_method_encode
-str_method_format
-str_method_format_map
 str_method_join
 str_method_partition
 str_method_replace
@@ -346,7 +342,6 @@ str_staticmethod_maketrans
 str_sub_new
 super_find
 sym_classify
-sym_enter_typeparams
 sym_finalize
 sym_free_all
 sym_visit
@@ -374,7 +369,6 @@ tuple_repeat
 tuple_repr
 type_abstract_error
 type_call
-type_cpython_flags
 type_from_parts
 type_getattr_meta
 type_install_slots

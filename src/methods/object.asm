@@ -1841,10 +1841,13 @@ END_FUNC object_method_delattr
 ;; subclass's; here the object is named in a global that the first
 ;; instance_getattr for it consumes.
 ;; ============================================================================
+OGA2_PREV  equ 8
 OGA2_FRAME equ 16           ; + 0 pushes = 16
 global object_method_getattribute
 DEF_FUNC object_method_getattribute, OGA2_FRAME
     extern builtin_getattr
+    mov rax, [gs:ThreadState.instance_getattr_skip]
+    mov [rbp - OGA2_PREV], rax
     cmp rsi, 2
     jne .omg_plain
     mov rax, [rdi]
@@ -1854,8 +1857,9 @@ DEF_FUNC object_method_getattribute, OGA2_FRAME
     jz .omg_plain
     mov [gs:ThreadState.instance_getattr_skip], rax
 .omg_plain:
-    call builtin_getattr        ; err: its 0 is this function's own, once the skip is cleared
-    mov qword [gs:ThreadState.instance_getattr_skip], 0
+    call builtin_getattr        ; err: its 0 is this function's own, once the skip is restored
+    mov rcx, [rbp - OGA2_PREV]
+    mov [gs:ThreadState.instance_getattr_skip], rcx
     leave
     ret
 END_FUNC object_method_getattribute

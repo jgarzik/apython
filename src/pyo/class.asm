@@ -711,9 +711,19 @@ DEF_FUNC instance_repr_default, IRD_FRAME
     push rax
     mov rdi, rbx
     mov rsi, rax
-    call type_getattr
+    mov rdx, -1                 ; direct slot read (skip metaclass __getattribute__/__getattr__)
+    extern type_getattr_meta
+    call type_getattr_meta      ; err: 0 is absent (no user hooks invoked)
     V_TEST_PTR rax, rdx
-    jbe .ird_have_name
+    ja .ird_name_none
+    test rax, rax
+    jz .ird_have_name
+    lea rcx, [rel str_type]
+    cmp [rax + PyObject.ob_type], rcx
+    je .ird_have_name
+    mov rdi, rax
+    call obj_decref
+.ird_name_none:
     xor eax, eax
 .ird_have_name:
     mov [rbp - IRD_NAME], rax
@@ -725,9 +735,18 @@ DEF_FUNC instance_repr_default, IRD_FRAME
     push rax
     mov rdi, rbx
     mov rsi, rax
-    call type_getattr
+    mov rdx, -1                 ; direct slot read (skip metaclass __getattribute__/__getattr__)
+    call type_getattr_meta      ; err: 0 is absent (no user hooks invoked)
     V_TEST_PTR rax, rdx
-    jbe .ird_have_mod
+    ja .ird_mod_none
+    test rax, rax
+    jz .ird_have_mod
+    lea rcx, [rel str_type]
+    cmp [rax + PyObject.ob_type], rcx
+    je .ird_have_mod
+    mov rdi, rax
+    call obj_decref
+.ird_mod_none:
     xor eax, eax
 .ird_have_mod:
     mov [rbp - IRD_MOD], rax
@@ -1545,7 +1564,12 @@ DEF_FUNC type_call
     extern classmethod_type
     lea rdx, [rel classmethod_type]
     cmp rcx, rdx
-    jne .tc_new_unwrapped
+    je .tc_new_classmethod
+    extern classmethod_descriptor_type
+    lea rdx, [rel classmethod_descriptor_type]
+    cmp rcx, rdx
+    jne .tc_new_check_descr
+.tc_new_classmethod:
     ; Bind classmethod to cls (rbx) so `@classmethod def __new__(*args)`
     ; receives (cls, cls, *args).
     mov rdi, [rax + PyClassMethodObject.cm_callable]
@@ -1566,6 +1590,39 @@ DEF_FUNC type_call
     call obj_decref
     add rsp, 8
     pop rax
+    jmp .tc_new_unwrapped
+.tc_new_check_descr:
+    ; Custom descriptor __new__ (e.g. functools.partialmethod): invoke __get__(None, cls).
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE | TYPE_FLAG_DESCRIPTOR
+    jz .tc_new_unwrapped
+    mov [rbp - TC_NEW_FUNC], rax
+    mov rdi, rcx
+    lea rsi, [rel dunder_get]
+    extern dunder_exists
+    call dunder_exists
+    test eax, eax
+    mov rax, [rbp - TC_NEW_FUNC]
+    jz .tc_new_unwrapped
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    mov rdi, rax
+    lea rsi, [rel none_singleton]
+    mov rdx, rbx
+    lea rcx, [rel dunder_get]
+    call dunder_call_3          ; err: 0 checked below after decref
+    mov rcx, rax
+    mov rdi, [rbp - TC_NEW_FUNC]
+    mov qword [rbp - TC_NEW_FUNC], 0
+    push rcx
+    sub rsp, 8
+    call obj_decref
+    add rsp, 8
+    pop rax
+    test rax, rax
+    jz .int_sub_error
+    V_TEST_PTR rax, rdx
+    ja .tc_new_not_ptr
+    mov rcx, [rbp - TC_KWNAMES]
+    mov [gs:ThreadState.kw_names_pending], rcx
     jmp .tc_new_unwrapped
 .tc_new_cm_imm:
     mov rdi, rax

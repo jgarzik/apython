@@ -14,7 +14,7 @@ extern add_new_staticmethod
 extern builtin_func_new
 extern builtin_func_new_checked
 extern builtin_method_format
-extern classmethod_type
+extern classmethod_descriptor_type
 extern complex_dunder_new
 extern complex_dunder_repr
 extern complex_method_complex
@@ -177,7 +177,7 @@ DEF_FUNC init_num_types, 8       ; + 1 push = 16, 16-aligned
 
     ; Wrap in PyClassMethodObject (GC-tracked)
     mov edi, PyClassMethodObject_size
-    lea rsi, [rel classmethod_type]
+    lea rsi, [rel classmethod_descriptor_type]
     call gc_alloc
     pop rcx                     ; builtin_func
     mov [rax + PyClassMethodObject.cm_callable], rcx

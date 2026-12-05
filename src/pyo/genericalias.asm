@@ -1126,6 +1126,16 @@ DEF_FUNC generic_alias_getattr, GAG_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - GAG_NAME], rsi
+    ; Honor object.__getattribute__(ga, name): bypass origin proxying so
+    ; lookups read GenericAlias's own type dict (e.g. __doc__ for pydoc).
+    cmp rdi, [gs:ThreadState.instance_getattr_skip]
+    jne .gag_no_skip
+    mov qword [gs:ThreadState.instance_getattr_skip], 0
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+.gag_no_skip:
     lea rdi, [rsi + PyStrObject.data]
     CSTRING rsi, "__origin__"
     call ap_strcmp

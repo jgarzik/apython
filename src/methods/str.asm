@@ -2084,11 +2084,29 @@ END_FUNC fmtbuf_append
 ;; ============================================================================
 ;; str_method_format(args, nargs) -> new formatted string
 ;;
-;; The whole replacement-field grammar: {}, {2}, {name}, an optional !r/!s/!a
-;; conversion and an optional :spec, which is handed to the same formatter an
-;; f-string uses.  Only {} and {N} were understood before, and anything else
-;; made the function bail and return whatever it had accumulated -- so
-;; "{:>6}".format("ab") was the empty string.
+;; Parses replacement fields ({}, {N}, {name}, .attr/[key] chains, !r/!s/!a
+;; conversions, and :spec including nested fields) and formats via __format__.
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC str_method_format
+    ; Keyword arguments arrive as trailing values with their names in
+    ; kw_names_pending; clear it so a nested call cannot see ours.
+    mov rdx, [gs:ThreadState.kw_names_pending]
+    test rdx, rdx
+    jz .smf_no_kw
+    mov rcx, [rdx + PyTupleObject.ob_size]
+    sub rsi, rcx
+    mov qword [gs:ThreadState.kw_names_pending], 0
+.smf_no_kw:
+    dec rsi                     ; drop self -> positional arg count (>= 0)
+    call str_format_core        ; err: 0 propagated directly to caller
+    leave
+    ret
+END_FUNC str_method_format
+
+;; ============================================================================
+;; str_format_core(rdi = args, rsi = npos (>= 0 for format, -1 for format_map),
+;;                 rdx = kw_names tuple or 0) -> rax = new formatted string
 ;; Fails: 0
 ;; ============================================================================
 SF_STATE  equ 24            ; {buf, used, cap} as three consecutive qwords
@@ -2096,15 +2114,14 @@ SF_ARGS   equ 32
 SF_NPOS   equ 40
 SF_AUTO   equ 48
 SF_KWN    equ 56            ; the kw_names tuple, or 0
-SF_NKW    equ 64
-SF_FSTART equ 72
-SF_FEND   equ 80
-SF_CONV   equ 88
-SF_SSTART equ 96
-SF_SEND   equ 104
-SF_VALUE  equ 112
-SF_FRAME  equ 136            ; + 5 pushes = 176, 16-aligned
-DEF_FUNC str_method_format, SF_FRAME
+SF_FSTART equ 64
+SF_FEND   equ 72
+SF_CONV   equ 80
+SF_SSTART equ 88
+SF_SEND   equ 96
+SF_VALUE  equ 104
+SF_FRAME  equ 120           ; + 5 pushes = 160, 16-aligned
+DEF_FUNC_LOCAL str_format_core, SF_FRAME
     push rbx
     push r12
     push r13
@@ -2112,22 +2129,9 @@ DEF_FUNC str_method_format, SF_FRAME
     push r15
 
     mov [rbp - SF_ARGS], rdi
-    mov rbx, rdi
-
-    ; Keyword arguments arrive as trailing values with their names in
-    ; kw_names_pending; clear it so a nested call cannot see ours.
-    mov rax, [gs:ThreadState.kw_names_pending]
-    mov [rbp - SF_KWN], rax
-    mov qword [rbp - SF_NKW], 0
-    test rax, rax
-    jz .fm_no_kw
-    mov rcx, [rax + PyTupleObject.ob_size]
-    mov [rbp - SF_NKW], rcx
-    sub rsi, rcx
-    mov qword [gs:ThreadState.kw_names_pending], 0
-.fm_no_kw:
-    dec rsi                     ; drop self
     mov [rbp - SF_NPOS], rsi
+    mov [rbp - SF_KWN], rdx
+    mov rbx, rdi
 
     mov rax, [rbx]
     lea r12, [rax + PyStrObject.data]
@@ -2277,30 +2281,54 @@ DEF_FUNC str_method_format, SF_FRAME
     ERR_NULL .fm_fail
     mov [rbp - SF_VALUE], rax
 
-    ; !r and !a render the repr; !s the str.  Anything else is left alone.
+    ; !r -> repr, !a -> ascii, !s -> str.
     mov rcx, [rbp - SF_CONV]
     test rcx, rcx
     jz .fm_no_conv
     cmp rcx, 'r'
     je .fm_conv_repr
     cmp rcx, 'a'
-    je .fm_conv_repr
+    je .fm_conv_ascii
     cmp rcx, 's'
-    jne .fm_no_conv
+    jne .fm_bad_conv
     mov rdi, [rbp - SF_VALUE]
     call obj_str                ; err: 0 checked at shared join label
+    jmp .fm_conv_done
+.fm_conv_ascii:
+    sub rsp, 16
+    mov rax, [rbp - SF_VALUE]
+    mov [rsp], rax
+    mov rdi, rsp
+    mov esi, 1
+    extern builtin_ascii_fn
+    call builtin_ascii_fn       ; err: 0 checked at shared join label
+    add rsp, 16
     jmp .fm_conv_done
 .fm_conv_repr:
     mov rdi, [rbp - SF_VALUE]
     call obj_repr               ; err: 0 checked below
 .fm_conv_done:
-    push rax
+    mov r14, rax
     mov rdi, [rbp - SF_VALUE]
     DECREF_V rdi, rcx
-    pop rax
-    mov [rbp - SF_VALUE], rax
-    test rax, rax
+    mov [rbp - SF_VALUE], r14
+    test r14, r14
     jz .fm_fail                 ; the conversion raised
+    jmp .fm_no_conv
+.fm_bad_conv:
+    mov rdi, [rbp - SF_VALUE]
+    DECREF_V rdi, rcx
+    TS_LEA rdi, ts_errbuf
+    CSTRING rsi, "Unknown conversion specifier "
+    extern rbt_append_cstr
+    call rbt_append_cstr
+    mov cl, byte [rbp - SF_CONV]
+    mov [rax], cl
+    mov byte [rax + 1], 0
+    lea rdi, [rel exc_ValueError_type]
+    TS_LEA rsi, ts_errbuf
+    call set_exception
+    jmp .fm_fail
 .fm_no_conv:
 
     ; The spec, as a str, handed to the formatter f-strings use.
@@ -2413,10 +2441,10 @@ DEF_FUNC str_method_format, SF_FRAME
     mov rdi, [rbp - SF_STATE]
     mov rsi, [rbp - SF_STATE + 8]
     call str_new_heap
-    push rax
+    mov r14, rax
     mov rdi, [rbp - SF_STATE]
     call ap_free
-    pop rax
+    mov rax, r14
     pop r15
     pop r14
     pop r13
@@ -2424,7 +2452,7 @@ DEF_FUNC str_method_format, SF_FRAME
     pop rbx
     leave
     ret
-END_FUNC str_method_format
+END_FUNC str_format_core
 
 ;; ============================================================================
 ;; fm_resolve_field(rdi = args, rsi = npos, rdx = kw_names or 0,
@@ -2451,6 +2479,9 @@ DEF_FUNC_LOCAL fm_resolve_field, RF_FRAME
     mov [rbp - RF_LEN], r8
     mov [rbp - RF_AUTO], r9
 
+    cmp qword [rbp - RF_NPOS], 0
+    jl .rf_mapping
+
     test r8, r8
     jz .rf_auto
 
@@ -2471,6 +2502,51 @@ DEF_FUNC_LOCAL fm_resolve_field, RF_FRAME
     add r12, rax
     inc rcx
     jmp .rf_digits
+
+.rf_mapping:
+    ; format_map() rejects empty and all-digit positional field names.
+    test r8, r8
+    jz .rf_map_positional
+    xor ecx, ecx
+.rf_map_digits:
+    cmp rcx, r8
+    jge .rf_map_positional
+    mov rdx, [rbp - RF_NAME]
+    movzx eax, byte [rdx + rcx]
+    cmp al, '0'
+    jb .rf_map_lookup
+    cmp al, '9'
+    ja .rf_map_lookup
+    inc rcx
+    jmp .rf_map_digits
+.rf_map_positional:
+    SET_EXC exc_ValueError_type, "Format string contains positional fields"
+    jmp .rf_fail
+.rf_map_lookup:
+    mov rdi, [rbp - RF_NAME]
+    mov rsi, [rbp - RF_LEN]
+    call str_new_heap
+    mov rbx, rax                ; key str (owned)
+    mov rax, [rbp - RF_ARGS]
+    mov rdi, [rax + 8]          ; mapping = args[1]
+    mov rsi, rbx
+    call fm_lookup
+    mov r12, rax
+    test r12, r12
+    jnz .rf_map_done
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .rf_map_done
+    mov rdi, rbx
+    extern set_key_error
+    call set_key_error          ; err: sets KeyError(key) and returns 0
+.rf_map_done:
+    mov rdi, rbx
+    call obj_decref
+    mov rax, r12
+    pop r12
+    pop rbx
+    leave
+    ret
 
 .rf_auto:
     mov rax, [rbp - RF_AUTO]
@@ -2525,7 +2601,14 @@ DEF_FUNC_LOCAL fm_resolve_field, RF_FRAME
     SET_EXC exc_IndexError_type, "Replacement index out of range for positional args tuple"
     jmp .rf_fail
 .rf_key_error:
-    SET_EXC exc_KeyError_type, "format() got no such keyword argument"
+    mov rdi, [rbp - RF_NAME]
+    mov rsi, [rbp - RF_LEN]
+    call str_new_heap
+    mov rbx, rax
+    mov rdi, rbx
+    call set_key_error          ; err: sets KeyError(key) and returns 0
+    mov rdi, rbx
+    call obj_decref
 .rf_fail:
     xor eax, eax
     pop r12
@@ -2953,48 +3036,16 @@ DEF_FUNC_LOCAL fm_name_equals
     ret
 END_FUNC fm_name_equals
 
-FM_ARGS   equ 8
-FM_MAP    equ 16
-FM_BUF    equ 24
-FM_USED   equ 32
-FM_CAP    equ 40
-FM_VALUE  equ 48            ; the Value the lookup answered, still packed
-FM_OWNED  equ 56            ; ...and whether the reference is ours to release
-FM_FRAME  equ 72            ; + 5 pushes = 112, 16-aligned
-
 ;; ============================================================================
-;; fm_lookup(rdi = the mapping, rsi = the key str)
-;;   -> (rax = a Value, edx = its tag, r8d = 1 when the reference is OWNED)
-;;
-;; str.format_map takes ANY mapping, and CPython's is PyObject_GetItem: its
-;; own test suite calls `'{a1}'.format_map(match_object)`.  This read whatever
-;; it was handed as a PyDictObject and probed the object's header as a hash
-;; table, which is what killed test_re.
-;;
-;; A dict keeps the direct lookup, whose miss is a NULL Value with nothing
-;; pending; anything else goes through mp_subscript, which RAISES on a miss --
-;; and hands back an OWNED reference where dict_get's is borrowed, which is
-;; what r8 is for.
+;; fm_lookup(rdi = mapping, rsi = key str) -> rax = owned Value, or 0
+;; Dispatches through tp_as_mapping->mp_subscript so dicts, dict subclasses
+;; with __missing__/__getitem__, and arbitrary mappings all follow PyObject_GetItem.
 ;; ============================================================================
 DEF_FUNC_LOCAL fm_lookup
-    xor r8d, r8d
     V_TEST_PTR rdi, rax
     ja .fml_none
     test rdi, rdi
     jz .fml_none
-    mov rax, [rdi + PyObject.ob_type]
-    extern dict_type
-    lea rcx, [rel dict_type]
-    cmp rax, rcx
-    je .fml_dict
-    REQUIRE_DICT_TYPE rax, rcx, .fml_generic
-.fml_dict:
-    extern dict_get
-    call dict_get           ; err: returned as is; the caller tells a miss from a failure by what is pending
-    mov r8d, 1              ; owned, matching mp_subscript
-    leave
-    ret
-.fml_generic:
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_as_mapping]
     test rax, rax
@@ -3002,18 +3053,14 @@ DEF_FUNC_LOCAL fm_lookup
     mov rax, [rax + PyMappingMethods.mp_subscript]
     test rax, rax
     jz .fml_none
-    call rax                    ; 0 with the exception pending when __getitem__
-    mov r8d, 1                  ; raised: .fmap_lookup_failed keeps it
+    call rax                    ; err: 0 with exception pending propagated to caller
     leave
     ret
 .fml_none:
-    ; Not subscriptable at all.  CPython's PyObject_GetItem names the type;
-    ; falling through to the caller's "no such key" KeyError named the wrong
-    ; problem, and `'{a}'.format_map(5)` came out as a KeyError.
     push rdi
-    push rdi                    ; and a pad: this frame carves nothing
+    push rdi
     extern value_type
-    call value_type             ; rdi is the mapping, as a Value
+    call value_type
     mov rsi, rax
     CSTRING rdi, `'\x01' object is not subscriptable`
     extern type_name_message
@@ -3026,8 +3073,6 @@ DEF_FUNC_LOCAL fm_lookup
     pop rdi
     pop rdi
     xor eax, eax
-    xor edx, edx
-    xor r8d, r8d
     leave
     ret
 END_FUNC fm_lookup
@@ -3035,299 +3080,19 @@ END_FUNC fm_lookup
 ;; ============================================================================
 ;; str_method_format_map(rdi = args, rsi = nargs) -> rax = a formatted str
 ;; args[0] = self (the format string), args[1] = the mapping.
-;; Replaces {key} with mapping[key].
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC str_method_format_map, FM_FRAME
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-
+DEF_FUNC str_method_format_map
     cmp rsi, 2
     jne .fmap_error
-
-    mov [rbp - FM_ARGS], rdi
-    mov rax, [rdi]              ; self = format string
-    mov rcx, [rdi + 8]         ; mapping dict
-    mov [rbp - FM_MAP], rcx
-
-    lea r12, [rax + PyStrObject.data]   ; r12 = fmt data
-    mov r13d, [rax + PyStrObject.ob_size] ; r13 = fmt len
-
-    ; Allocate output buffer
-    lea rdi, [r13 + 64]
-    call ap_malloc
-    mov [rbp - FM_BUF], rax
-    mov qword [rbp - FM_USED], 0
-    lea rax, [r13 + 64]
-    mov [rbp - FM_CAP], rax
-
-    xor ecx, ecx               ; source index
-
-.fmap_loop:
-    cmp ecx, r13d
-    jge .fmap_done
-    movzx eax, byte [r12 + rcx]
-    cmp al, '{'
-    je .fmap_brace
-    cmp al, '}'
-    je .fmap_close_brace
-
-    ; Regular char — append
-    push rcx
-    mov rdi, [rbp - FM_BUF]
-    mov rax, [rbp - FM_USED]
-    movzx edx, byte [r12 + rcx]
-    mov [rdi + rax], dl
-    inc qword [rbp - FM_USED]
-    pop rcx
-    inc ecx
-    jmp .fmap_loop
-
-.fmap_brace:
-    inc ecx
-    cmp ecx, r13d
-    jge .fmap_done
-    movzx eax, byte [r12 + rcx]
-    cmp al, '{'
-    je .fmap_literal_open
-
-    ; Extract key name until '}'
-    mov r14d, ecx              ; key start
-.fmap_key_scan:
-    cmp ecx, r13d
-    jge .fmap_done
-    movzx eax, byte [r12 + rcx]
-    cmp al, '}'
-    je .fmap_have_key
-    inc ecx
-    jmp .fmap_key_scan
-
-.fmap_base_scan:
-    ; The key ends at the first '.' or '[': what follows is the suffix chain
-    ; fm_apply_suffix walks, exactly as it does for format().
-    cmp esi, ecx
-    jge .fmap_base_done
-    movzx eax, byte [r12 + rsi]
-    cmp al, '.'
-    je .fmap_base_done
-    cmp al, '['
-    je .fmap_base_done
-    inc esi
-    jmp .fmap_base_scan
-.fmap_base_done:
-    ret
-
-.fmap_lookup_failed:
-    pop rdi                     ; the key str, which nothing else releases
-    call obj_decref
-    ; A dict miss answers a NULL Value with nothing pending, and the KeyError
-    ; is ours to raise.  A mapping of its own has already raised -- the
-    ; IndexError a match object gives for an unknown group, say -- and that
-    ; exception is the answer.
-    cmp qword [gs:ThreadState.current_exception], 0
-    jne .fmap_fail
-    SET_EXC exc_KeyError_type, "format_map() got no such key"
-    jmp .fmap_fail
-
-.fmap_fail_value:
-    ; The chain or its str() raised.  fm_apply_suffix released the reference
-    ; it was given; what the lookup handed over is still ours when it was
-    ; owned.
-    lea rsp, [rbp - FM_FRAME - 40]
-    cmp qword [rbp - FM_OWNED], 0
-    je .fmap_fail
-    mov rdi, [rbp - FM_VALUE]
-    DECREF_V rdi, rcx
-.fmap_fail:
-    ; Reached with the source-position pushes of .fmap_have_key still on the
-    ; stack, so the pops below would have handed the caller its callee-saved
-    ; registers shifted -- r12 among them, which op_call then wrote through
-    ; on its way to the unwinder.  Cut back to the five pushes.
-    lea rsp, [rbp - FM_FRAME - 40]
-    mov rdi, [rbp - FM_BUF]
-    call ap_free
-    xor eax, eax
+    mov rsi, -1                 ; mapping mode: args[1] is the mapping
     xor edx, edx
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
+    call str_format_core        ; err: 0 propagated directly to caller
     leave
     ret
-
-.fmap_have_key:
-    ; Key is from r14 to ecx (exclusive); the base key stops at the first
-    ; '.' or '[' within that.
-    push rcx
-    mov esi, r14d
-    call .fmap_base_scan        ; esi = the end of the base key
-    mov r15d, esi               ; where the suffixes start
-    pop rcx
-    push rcx
-    inc ecx                     ; skip '}'
-    push rcx                    ; save next source pos
-
-    ; Create key string
-    lea rdi, [r12 + r14]
-    mov esi, r15d
-    sub esi, r14d               ; base key length
-    movzx esi, si               ; zero-extend
-    call str_new_heap
-    push rax                    ; save key str
-
-    ; Look up in the mapping -- any mapping, not only a dict.
-    mov rdi, [rbp - FM_MAP]
-    mov rsi, rax
-    call fm_lookup
-    mov [rbp - FM_VALUE], rax
-    mov [rbp - FM_OWNED], r8
-    test rax, rax
-    jz .fmap_lookup_failed
-    push rax
-    sub rsp, 8
-
-    ; DECREF key
-    mov rdi, [rsp + 16]         ; key str
-    call obj_decref
-
-    ; Convert value to string
-    add rsp, 8
-    pop rdi                     ; value Value
-    ; The suffixes, when the field had any.  dict_get answered a borrowed
-    ; reference, so it is INCREF'd first and fm_apply_suffix owns it.
-    mov rax, [rsp + 16]         ; the '}' position: key, next, '}' on the stack
-    cmp r15d, eax
-    jge .fmap_no_suffix
-    push rdi
-    INCREF_V rdi, rcx
-    pop rdi
-    mov rsi, r12
-    mov edx, eax
-    mov ecx, r15d
-    push rax
-    call fm_apply_suffix
-    pop rcx
-    ERR_NULL .fmap_fail_value
-    push rax
-    mov rdi, rax
-    call obj_str                ; err: 0 returned after cleanup
-    pop rdi
-    push rax                    ; the text, across a release that may dealloc:
-    DECREF_V rdi, rcx           ; "{a.b}" where b is a temporary crashed here
-    pop rax
-    jmp .fmap_have_text
-.fmap_no_suffix:
-    call obj_str                ; err: 0 checked below
-.fmap_have_text:
-    test rax, rax
-    jz .fmap_fail_value         ; str() of the value raised
-    ; rax = result payload, edx = tag
-    push rax                    ; save str obj for DECREF
-
-    ; Copy string data to buffer
-    mov edx, [rax + PyStrObject.ob_size]
-    ; Ensure buffer space
-    mov rdi, [rbp - FM_USED]
-    add rdi, rdx
-    cmp rdi, [rbp - FM_CAP]
-    jbe .fmap_copy_ok
-    mov rdi, [rbp - FM_CAP]
-    shl rdi, 1
-    add rdi, rdx
-    mov [rbp - FM_CAP], rdi
-    push rdx
-    mov rsi, rdi
-    mov rdi, [rbp - FM_BUF]
-    call ap_realloc
-    mov [rbp - FM_BUF], rax
-    pop rdx
-    mov rax, [rsp]              ; re-read str obj
-.fmap_copy_ok:
-    test edx, edx
-    jz .fmap_val_done
-    push rdx
-    mov rdi, [rbp - FM_BUF]
-    add rdi, [rbp - FM_USED]
-    lea rsi, [rax + PyStrObject.data]
-    movzx edx, dx
-    call ap_memcpy
-    pop rdx
-    movzx eax, dx
-    add [rbp - FM_USED], rax
-
-.fmap_val_done:
-    ; DECREF temp str
-    pop rdi
-    call obj_decref
-    ; mp_subscript hands back an OWNED reference where dict_get's is borrowed.
-    cmp qword [rbp - FM_OWNED], 0
-    je .fmap_not_owned
-    mov qword [rbp - FM_OWNED], 0
-    mov rdi, [rbp - FM_VALUE]
-    DECREF_V rdi, rcx
-.fmap_not_owned:
-    pop rax                     ; discard saved key str slot
-    pop rcx                     ; next source pos
-    pop rax                     ; discard saved old ecx
-    jmp .fmap_loop
-
-.fmap_literal_open:
-    push rcx
-    mov rdi, [rbp - FM_BUF]
-    mov rax, [rbp - FM_USED]
-    mov byte [rdi + rax], '{'
-    inc qword [rbp - FM_USED]
-    pop rcx
-    inc ecx
-    jmp .fmap_loop
-
-.fmap_close_brace:
-    inc ecx
-    cmp ecx, r13d
-    jge .fmap_done
-    movzx eax, byte [r12 + rcx]
-    cmp al, '}'
-    jne .fmap_loop
-    push rcx
-    mov rdi, [rbp - FM_BUF]
-    mov rax, [rbp - FM_USED]
-    mov byte [rdi + rax], '}'
-    inc qword [rbp - FM_USED]
-    pop rcx
-    inc ecx
-    jmp .fmap_loop
-
-.fmap_done:
-    mov rdi, [rbp - FM_BUF]
-    mov rsi, [rbp - FM_USED]
-    call str_new_heap
-    push rax
-
-    mov rdi, [rbp - FM_BUF]
-    call ap_free
-
-    pop rax
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
-
 .fmap_error:
     SET_EXC exc_TypeError_type, "format_map() takes exactly one argument"
-.fmap_fail_out:
     xor eax, eax
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
     leave
     ret
 END_FUNC str_method_format_map

@@ -393,6 +393,15 @@ DEF_FUNC method_getattr, MG_FRAME
     test eax, eax
     jz .mg_func
 
+    ; __class__ belongs to the method object itself (data descriptor on object),
+    ; never delegated to im_func (which may be a class such as GenericAlias).
+    mov rsi, [rbp - MG_NAME]
+    lea rdi, [rsi + PyStrObject.data]
+    CSTRING rsi, "__class__"
+    call ap_strcmp
+    test eax, eax
+    jz .mg_no_attr
+
     ; Everything else belongs to the underlying callable, dispatched via its own
     ; tp_getattr slot.  types.MethodType accepts any callable (e.g.
     ; `classmethod(types.GenericAlias)` for __class_getitem__, or inspect.unwrap
@@ -498,6 +507,9 @@ DEF_FUNC method_repr, MR_FRAME
     lea rdx, [rel func_type]
     cmp rcx, rdx
     jne .mr_builtin_name
+    mov rdi, [rax + PyFuncObject.func_qualname]
+    test rdi, rdi
+    jnz .mr_copy_name
     mov rdi, [rax + PyFuncObject.func_code]
     test rdi, rdi
     jz .mr_of

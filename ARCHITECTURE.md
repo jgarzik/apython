@@ -283,7 +283,8 @@ only generated tables may.
   `exception`, `exc_oserror`, `exc_str`, `weakrefmod`).
 - **`src/methods/*.asm`** — Builtin type methods (`str`, `str_pred`,
   `str_parts`, `list`, `list_sort` timsort engine, `tuple`, `dict`, `set`,
-  `num`, `bytes`, `bytearray_methods`, `object`, `init` + `init_attrs`).
+  `num`, `bytes`, `bytearray_methods`, `descriptors`, `object`, `init` +
+  `init_attrs` + `init_descr` + `init_num`).
   Basenames mirror `src/pyo/` intentionally (`methods/dict.asm` = dict methods;
   `pyo/dict.asm` = dict core).
 - **`src/modules/*.asm`** — Native builtin modules and C-library shims (`array`,
@@ -339,7 +340,7 @@ PEP 709 sync comprehensions, PEP 695 type parameters) into `PyCodeObject`.
 | `ast.asm` | 32-byte AST nodes in a `Buf` (u32 indices) + bump `Arena` |
 | `parse.asm`, `parse_str.asm`, `parse_stmt.asm`, `parse_try.asm`, `pattern.asm`, `fstring.asm`, `fstrscan.asm` | Pratt expressions, string literals/escapes/`\N{...}`, statements, `try`/`with`, `match` patterns, PEP 701 f-string scanner |
 | `symtab.asm` | Scopes, local/cell/free classification, name mangling |
-| `codegen.asm` (+ `_stmt`, `_func`, `_try`, `_comp`, `_match`) | AST → bytecode IR (including PEP 709 sync comprehension inlining) |
+| `codegen.asm` (+ `_stmt`, `_func`, `_try`, `_comp`, `_match`, `_generic`), `unparse.asm` | AST → bytecode IR (PEP 709 sync comprehension inlining, PEP 695 generics) and PEP 563 annotation expression unparsing |
 | `opt_fold.asm` | AST constant folding (unary/binary/tuple/list/set/slice literals) |
 | `opt_ir.asm` | IR peephole, jump threading, DCE, `LOAD_FAST_CHECK` definite-assignment pass (`opt_locals`) |
 | `assemble.asm` | `EXTENDED_ARG` fixpoint, stack depth, exception table, line table |

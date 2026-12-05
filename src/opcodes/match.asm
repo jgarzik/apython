@@ -1179,6 +1179,61 @@ END_FUNC op_load_locals
 ;; Used in class body comprehensions.
 ;; ============================================================================
 
+;; ============================================================================
+;; lfd_lookup_mapping(rdi = mapping ptr, rsi = name str) -> rax = owned Value or 0
+;; Look up `name` in a class namespace mapping (exact dict via dict_get, or
+;; custom/subclass mapping via tp_as_mapping->mp_subscript).  KeyError is
+;; cleared and returns 0 (absent); any other exception remains pending.
+;; Fails: 0?
+;; ============================================================================
+DEF_FUNC_LOCAL lfd_lookup_mapping
+    mov rax, [rdi + PyObject.ob_type]
+    extern dict_type
+    lea rcx, [rel dict_type]
+    cmp rax, rcx
+    jne .llm_generic
+    call dict_get               ; err: 0 with rdx==-2 leaves exception pending
+    leave
+    ret
+.llm_generic:
+    mov rax, [rax + PyTypeObject.tp_as_mapping]
+    test rax, rax
+    jz .llm_not_mapping
+    mov rax, [rax + PyMappingMethods.mp_subscript]
+    test rax, rax
+    jz .llm_not_mapping
+    call rax                    ; err: 0 checked below; KeyError means absent
+    test rax, rax
+    jnz .llm_done
+    mov rax, [gs:ThreadState.current_exception]
+    test rax, rax
+    jz .llm_miss
+    mov rdi, [rax + PyObject.ob_type]
+    extern exc_KeyError_type
+    lea rsi, [rel exc_KeyError_type]
+    extern type_is_subtype
+    call type_is_subtype
+    test eax, eax
+    jz .llm_miss                ; non-KeyError stays pending
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+.llm_miss:
+    xor eax, eax
+.llm_done:
+    leave
+    ret
+.llm_not_mapping:
+    extern set_exception
+    SET_EXC exc_TypeError_type, "dict expected"
+    xor eax, eax
+    leave
+    ret
+END_FUNC lfd_lookup_mapping
+
+;; ============================================================================
+;; op_load_from_dict_or_globals(ecx = name_idx, stack: dict -> val) -> DISPATCH
+;; ============================================================================
 DEF_FUNC_BARE op_load_from_dict_or_globals
     PUBLISH_FRAME
     ; ecx = name index (payload array: 8-byte stride)
@@ -1193,11 +1248,11 @@ DEF_FUNC_BARE op_load_from_dict_or_globals
     V_TEST_PTR rdi, r8
     ja .lfdg_not_dict
 
-    ; Try dict first
+    ; Try dict/mapping first
     mov rsi, [rsp + 8]         ; name
-    call dict_get
-    ERR_DICT_GET_JUMP
-    test rax, rax               ; dict_get answers with a Value; 0 is the miss
+    call lfd_lookup_mapping
+    ERR_PENDING_JUMP
+    test rax, rax               ; 0 is a miss
     jnz .lfdg_found
 
     ; Try globals
@@ -1303,9 +1358,9 @@ DEF_FUNC op_load_from_dict_or_deref, LFDOD_FRAME
     V_TEST_PTR rdi, r8
     ja .lfdod_error
 
-    ; Try dict first (the name is a string, so it is already a Value)
-    call dict_get
-    ERR_DICT_GET_JUMP
+    ; Try dict/mapping first (the name is a string, so it is already a Value)
+    call lfd_lookup_mapping
+    ERR_PENDING_JUMP
     test rax, rax
     jnz .lfdod_found_owned
 
@@ -1635,14 +1690,31 @@ DEF_FUNC op_match_class, MC_FRAME
     jnz .mc_matchargs_found
 
 .mc_matchargs_next_base:
-    MRO_NEXT r8, [rbp - MC_ORIGIN]
+    MRO_NEXT r8, [rbp - MC_CLASS]
     test r8, r8
     jnz .mc_matchargs_walk
 
-    ; __match_args__ nowhere on the MRO and npos > 0.  CPython raises
-    ; "accepts 0 positional sub-patterns"; MC_MATCHARGS is still 0, which is
-    ; the count the message reads.
-    jmp .mc_too_few
+    ; __match_args__ nowhere on the MRO and npos > 0. Builtin self-matching
+    ; types (CPY_TPFLAGS_MATCH_SELF = 0x00400000) accept 1 positional pattern
+    ; capturing the subject itself.
+    mov rdi, [rbp - MC_CLASS]
+    extern type_cpython_flags
+    call type_cpython_flags
+    test eax, 0x00400000
+    jz .mc_too_few
+    cmp qword [rbp - MC_NPOS], 1
+    jg .mc_too_few_self
+    ; Allocate result tuple: 1 + len(kw_attrs), place subject at slot 0.
+    mov edi, 1
+    mov rax, [rbp - MC_KWATTRS]
+    add rdi, [rax + PyTupleObject.ob_size]
+    call tuple_new
+    mov [rbp - MC_RESULT], rax
+    mov rcx, [rbp - MC_SUBJ]
+    INCREF_V_VM rcx, rdx
+    mov rdx, [rax + PyTupleObject.ob_item]
+    mov [rdx], rcx
+    jmp .mc_kw_start
 
 .mc_matchargs_found:
     ; rax = whatever the MRO answered with (owned Value from dict_get_mro).
@@ -1690,18 +1762,12 @@ DEF_FUNC op_match_class, MC_FRAME
     cmp rdx, rax
     jne .mc_bad_element
 
-    ; Call subject's tp_getattr(subject, name)
+    ; Resolve attribute through obj_getattr_opt (supports immediate int/float
+    ; subjects as well as heap objects, swallowing AttributeError misses).
     mov rdi, [rbp - MC_SUBJ]
-    V_TEST_PTR rdi, rax
-    ja .mc_fail                     ; immediate has no attrs
-    mov rax, [rdi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_getattr]
-    test rax, rax
-    jz .mc_fail
-    call rax
-    GETATTR_HOOK_SKIP .mc_ga_pos
+    extern obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below with ERR_PENDING_JUMP
     ERR_PENDING_JUMP
-.mc_ga_pos:
     test rax, rax
     jz .mc_fail                     ; attr not found
 
@@ -1727,18 +1793,10 @@ DEF_FUNC op_match_class, MC_FRAME
     mov r8, [rax + PyTupleObject.ob_item]        ; payloads
     mov rsi, [r8 + rcx*8]                        ; name string
 
-    ; Call subject's tp_getattr(subject, name)
+    ; Resolve attribute through obj_getattr_opt (supports immediate int/float).
     mov rdi, [rbp - MC_SUBJ]
-    V_TEST_PTR rdi, rax
-    ja .mc_fail                     ; immediate has no attrs
-    mov rax, [rdi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_getattr]
-    test rax, rax
-    jz .mc_fail
-    call rax
-    GETATTR_HOOK_SKIP .mc_ga_kw
+    call obj_getattr_opt        ; err: 0 checked below with ERR_PENDING_JUMP
     ERR_PENDING_JUMP
-.mc_ga_kw:
     test rax, rax
     jz .mc_fail                     ; attr not found
 
@@ -1854,24 +1912,28 @@ DEF_FUNC op_match_class, MC_FRAME
     extern raise_type_error_with_typename
     call raise_type_error_with_typename
 
+.mc_too_few_self:
+    mov qword [rbp - MC_BADVAL], 1
+    jmp .mc_too_few_emit
 .mc_too_few:
     ; "<Class>() accepts N positional sub-patterns (M given)".  Two counts
     ; and a name, so the message is composed dynamically.  Reached both when
     ; __match_args__ is shorter than the sub-patterns and when __match_args__
     ; is absent (CPython raises TypeError in both cases).
+    mov rsi, [rbp - MC_MATCHARGS]
+    xor edx, edx
+    test rsi, rsi
+    jz .mc_few_save_len
+    mov rdx, [rsi + PyTupleObject.ob_size]
+.mc_few_save_len:
+    mov [rbp - MC_BADVAL], rdx      ; the count, across calls
+.mc_too_few_emit:
     call .mc_class_prefix
     mov rdi, rax
     CSTRING rsi, "() accepts "
     call .mc_append
     mov rdi, rax
-    mov rsi, [rbp - MC_MATCHARGS]
-    xor edx, edx
-    test rsi, rsi
-    jz .mc_few_have_len
-    mov rdx, [rsi + PyTupleObject.ob_size]
-.mc_few_have_len:
-    mov [rbp - MC_BADVAL], rdx      ; the count, across msg_append_i64
-    mov rsi, rdx
+    mov rsi, [rbp - MC_BADVAL]
     extern msg_append_i64
     call msg_append_i64
     mov rdx, [rbp - MC_BADVAL]      ; how many it accepts, for the plural

@@ -1500,9 +1500,27 @@ END_FUNC format_int_body
 ;; ============================================================================
 fs_apply_grouping:
     cmp qword [rbp - FS_GROUP], 0
-    je .fag_done
-    push rbx
-    sub rsp, 8
+    jne .fag_explicit
+    cmp qword [rbp - FS_TYPE], 'n'
+    jne .fag_done
+    push rbx                    ; entry rsp % 16 == 8; 1 push restores 16-byte alignment
+    mov rdi, [rbp - FS_BODY]
+    xor esi, esi
+    cmp qword [rbp - FS_ZERO], 0
+    je .fag_loc_go
+    cmp qword [rbp - FS_ALIGN], '='
+    jne .fag_loc_go
+    mov rsi, [rbp - FS_WIDTH]
+.fag_loc_go:
+    call format_locale_body
+    mov rbx, rax
+    mov rdi, [rbp - FS_BODY]
+    call obj_decref
+    mov [rbp - FS_BODY], rbx
+    pop rbx
+    ret
+.fag_explicit:
+    push rbx                    ; entry rsp % 16 == 8; 1 push restores 16-byte alignment
     mov rdi, [rbp - FS_BODY]
     mov rsi, [rbp - FS_GROUP]
     ; Hexadecimal, octal and binary group in fours; everything else in threes.
@@ -1533,7 +1551,6 @@ fs_apply_grouping:
     mov rdi, [rbp - FS_BODY]
     call obj_decref
     mov [rbp - FS_BODY], rbx
-    add rsp, 8
     pop rbx
 .fag_done:
     ret
@@ -1765,6 +1782,369 @@ DEF_FUNC_LOCAL format_group_body, FGB_FRAME
     leave
     ret
 END_FUNC format_group_body
+
+;; ============================================================================
+;; format_locale_body(rdi = formatted body str, rsi = zero-pad width or 0)
+;;   -> rax = a NEW str with LC_NUMERIC grouping and decimal_point applied
+;;
+;; Implements the 'n' format specifier for ints and floats using localeconv().
+;; Supports arbitrary grouping[] byte patterns and multi-byte UTF-8 separators
+;; and decimal points, as well as zero-padding grouped into the integer part.
+;; ============================================================================
+FLB_BODY   equ 8
+FLB_WIDTH  equ 16
+FLB_DP     equ 24
+FLB_DP_LEN equ 32
+FLB_DP_CP  equ 40
+FLB_TS     equ 48
+FLB_TS_LEN equ 56
+FLB_TS_CP  equ 64
+FLB_GRP    equ 72
+FLB_HEAD   equ 80
+FLB_TAIL   equ 88
+FLB_NDIG   equ 96
+FLB_MINCH  equ 104
+FLB_RBUF   equ 112
+FLB_RLEN   equ 120
+FLB_HASGRP equ 128
+FLB_FRAME  equ 136              ; + 5 pushes (40) = 176, 16-aligned
+extern localeconv
+extern ap_malloc
+extern ap_free
+extern str_new_heap
+
+DEF_FUNC_LOCAL format_locale_body, FLB_FRAME
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov [rbp - FLB_BODY], rdi
+    mov [rbp - FLB_WIDTH], rsi
+
+    call localeconv wrt ..plt
+    ; struct lconv offsets on Linux x86-64: decimal_point=0, thousands_sep=8, grouping=16
+    mov rcx, [rax + 0]
+    test rcx, rcx
+    jz .flb_def_dp
+    cmp byte [rcx], 0
+    jne .flb_have_dp
+.flb_def_dp:
+    CSTRING rcx, "."
+.flb_have_dp:
+    mov [rbp - FLB_DP], rcx
+    mov rdx, [rax + 8]
+    test rdx, rdx
+    jnz .flb_have_ts
+    CSTRING rdx, ""
+.flb_have_ts:
+    mov [rbp - FLB_TS], rdx
+    mov r8, [rax + 16]
+    test r8, r8
+    jnz .flb_have_grp
+    CSTRING r8, ""
+.flb_have_grp:
+    mov [rbp - FLB_GRP], r8
+
+    ; Measure dp byte length and UTF-8 codepoint count
+    xor r9d, r9d
+    xor r10d, r10d
+.flb_dp_len:
+    movzx eax, byte [rcx + r9]
+    test al, al
+    jz .flb_dp_done
+    inc r9
+    and al, 0xC0
+    cmp al, 0x80
+    je .flb_dp_len
+    inc r10
+    jmp .flb_dp_len
+.flb_dp_done:
+    mov [rbp - FLB_DP_LEN], r9
+    mov [rbp - FLB_DP_CP], r10
+
+    ; Measure ts byte length and UTF-8 codepoint count
+    mov rcx, [rbp - FLB_TS]
+    xor r9d, r9d
+    xor r10d, r10d
+.flb_ts_len:
+    movzx eax, byte [rcx + r9]
+    test al, al
+    jz .flb_ts_done
+    inc r9
+    and al, 0xC0
+    cmp al, 0x80
+    je .flb_ts_len
+    inc r10
+    jmp .flb_ts_len
+.flb_ts_done:
+    mov [rbp - FLB_TS_LEN], r9
+    mov [rbp - FLB_TS_CP], r10
+
+    ; Determine whether grouping is active
+    mov qword [rbp - FLB_HASGRP], 0
+    test r9, r9
+    jz .flb_chk_fast
+    mov r8, [rbp - FLB_GRP]
+    movzx eax, byte [r8]
+    test al, al
+    jz .flb_chk_fast
+    cmp al, 127
+    je .flb_chk_fast
+    mov qword [rbp - FLB_HASGRP], 1
+.flb_chk_fast:
+    cmp qword [rbp - FLB_HASGRP], 0
+    jne .flb_scan
+    ; No grouping: if decimal_point is plain ".", nothing to transform.
+    cmp qword [rbp - FLB_DP_LEN], 1
+    jne .flb_scan
+    mov rcx, [rbp - FLB_DP]
+    cmp byte [rcx], '.'
+    je .flb_asis
+
+.flb_scan:
+    mov rbx, [rbp - FLB_BODY]
+    mov r12, [rbx + PyStrObject.ob_size]
+    xor ecx, ecx
+    test r12, r12
+    jz .flb_asis
+    movzx eax, byte [rbx + PyStrObject.data]
+    cmp al, '-'
+    je .flb_sign
+    cmp al, '+'
+    je .flb_sign
+    cmp al, ' '
+    jne .flb_no_sign
+.flb_sign:
+    mov ecx, 1
+.flb_no_sign:
+    mov [rbp - FLB_HEAD], rcx
+    mov rdx, rcx
+.flb_dig_loop:
+    cmp rdx, r12
+    jge .flb_dig_done
+    movzx eax, byte [rbx + PyStrObject.data + rdx]
+    cmp al, '0'
+    jb .flb_dig_done
+    cmp al, '9'
+    ja .flb_dig_done
+    inc rdx
+    jmp .flb_dig_loop
+.flb_dig_done:
+    mov [rbp - FLB_TAIL], rdx
+    sub rdx, rcx
+    mov [rbp - FLB_NDIG], rdx
+    test rdx, rdx
+    jle .flb_asis
+
+    ; Compute min_int_chars if zero-padding is requested
+    mov qword [rbp - FLB_MINCH], 0
+    mov rax, [rbp - FLB_WIDTH]
+    test rax, rax
+    jz .flb_alloc_rbuf
+    sub rax, [rbp - FLB_HEAD]
+    mov rcx, r12
+    sub rcx, [rbp - FLB_TAIL]
+    ; Adjust tail char count if '.' is replaced by decimal_point
+    mov rdx, [rbp - FLB_TAIL]
+    cmp rdx, r12
+    jge .flb_minch_sub
+    cmp byte [rbx + PyStrObject.data + rdx], '.'
+    jne .flb_minch_sub
+    dec rcx
+    add rcx, [rbp - FLB_DP_CP]
+.flb_minch_sub:
+    sub rax, rcx
+    jle .flb_alloc_rbuf
+    mov [rbp - FLB_MINCH], rax
+
+.flb_alloc_rbuf:
+    ; Conservative upper bound: (max(ndig, min_int_chars) + 2) * (ts_len + 1) + 16
+    mov rax, [rbp - FLB_NDIG]
+    cmp rax, [rbp - FLB_MINCH]
+    jge .flb_max_ok
+    mov rax, [rbp - FLB_MINCH]
+.flb_max_ok:
+    add rax, 2
+    mov rcx, [rbp - FLB_TS_LEN]
+    inc rcx
+    imul rax, rcx
+    add rax, 16
+    mov rdi, rax
+    call ap_malloc
+    mov [rbp - FLB_RBUF], rax
+    mov r13, rax                ; rbuf write base
+    xor r14d, r14d              ; rlen (bytes written)
+    xor r15d, r15d              ; emitted codepoints
+    mov rbx, [rbp - FLB_NDIG]   ; remaining source digits
+    mov r12, [rbp - FLB_GRP]    ; grouping ptr
+    xor ecx, ecx                ; cur_g (0 = grouping disabled)
+    cmp qword [rbp - FLB_HASGRP], 0
+    je .flb_emit_init
+    movzx ecx, byte [r12]
+.flb_emit_init:
+    xor edx, edx                ; in_group count
+
+.flb_emit_loop:
+    test rbx, rbx
+    jg .flb_need_digit
+    cmp r15, [rbp - FLB_MINCH]
+    jge .flb_emit_done
+.flb_need_digit:
+    ; Emit thousands_sep (in reverse byte order) at group boundary
+    test ecx, ecx
+    jz .flb_emit_digit
+    cmp edx, ecx
+    jne .flb_emit_digit
+    mov r8, [rbp - FLB_TS]
+    mov r9, [rbp - FLB_TS_LEN]
+.flb_ts_rev:
+    test r9, r9
+    jz .flb_ts_rev_done
+    dec r9
+    movzx eax, byte [r8 + r9]
+    mov [r13 + r14], al
+    inc r14
+    jmp .flb_ts_rev
+.flb_ts_rev_done:
+    add r15, [rbp - FLB_TS_CP]
+    xor edx, edx
+    ; Advance grouping pointer: 0 repeats cur_g, 127 disables grouping
+    movzx eax, byte [r12 + 1]
+    test al, al
+    jz .flb_emit_digit
+    cmp al, 127
+    je .flb_stop_grp
+    inc r12
+    mov ecx, eax
+    jmp .flb_emit_digit
+.flb_stop_grp:
+    xor ecx, ecx
+
+.flb_emit_digit:
+    test rbx, rbx
+    jz .flb_emit_zero
+    dec rbx
+    mov r8, [rbp - FLB_BODY]
+    mov r9, [rbp - FLB_HEAD]
+    add r9, rbx
+    movzx eax, byte [r8 + PyStrObject.data + r9]
+    jmp .flb_store_dig
+.flb_emit_zero:
+    mov eax, '0'
+.flb_store_dig:
+    mov [r13 + r14], al
+    inc r14
+    inc r15
+    inc edx
+    jmp .flb_emit_loop
+
+.flb_emit_done:
+    mov [rbp - FLB_RLEN], r14
+
+    ; Compute final output byte length: head + rlen + tail_out_len
+    mov rbx, [rbp - FLB_BODY]
+    mov r12, [rbx + PyStrObject.ob_size]
+    mov r8, r12
+    sub r8, [rbp - FLB_TAIL]    ; raw tail bytes
+    mov r9, r8                  ; tail_out_len
+    xor r15d, r15d              ; flag: 1 if tail starts with '.'
+    mov rdx, [rbp - FLB_TAIL]
+    cmp rdx, r12
+    jge .flb_tail_len_ok
+    cmp byte [rbx + PyStrObject.data + rdx], '.'
+    jne .flb_tail_len_ok
+    mov r15d, 1
+    dec r9
+    add r9, [rbp - FLB_DP_LEN]
+.flb_tail_len_ok:
+    mov rax, [rbp - FLB_HEAD]
+    add rax, r14
+    add rax, r9
+    mov r12, rax                ; total out_len
+    lea rdi, [rax + 1]
+    call ap_malloc
+    mov r13, rax                ; obuf
+    mov r14, rax                ; write cursor
+
+    ; Copy head
+    mov rdx, [rbp - FLB_HEAD]
+    test rdx, rdx
+    jz .flb_ob_head_done
+    mov rdi, r14
+    lea rsi, [rbx + PyStrObject.data]
+    call ap_memcpy
+    add r14, [rbp - FLB_HEAD]
+.flb_ob_head_done:
+
+    ; Reverse-copy rbuf into obuf
+    mov r8, [rbp - FLB_RBUF]
+    mov r9, [rbp - FLB_RLEN]
+.flb_rev_copy:
+    test r9, r9
+    jz .flb_rev_done
+    dec r9
+    movzx eax, byte [r8 + r9]
+    mov [r14], al
+    inc r14
+    jmp .flb_rev_copy
+.flb_rev_done:
+
+    ; Copy tail, replacing leading '.' with locale decimal_point
+    mov rdx, [rbx + PyStrObject.ob_size]
+    sub rdx, [rbp - FLB_TAIL]
+    test rdx, rdx
+    jz .flb_ob_tail_done
+    mov rsi, [rbp - FLB_TAIL]
+    test r15d, r15d
+    jz .flb_copy_raw_tail
+    push rsi
+    push rdx
+    mov rdi, r14
+    mov rsi, [rbp - FLB_DP]
+    mov rdx, [rbp - FLB_DP_LEN]
+    call ap_memcpy
+    add r14, [rbp - FLB_DP_LEN]
+    pop rdx
+    pop rsi
+    inc rsi
+    dec rdx
+    test rdx, rdx
+    jz .flb_ob_tail_done
+.flb_copy_raw_tail:
+    mov rdi, r14
+    lea rsi, [rbx + PyStrObject.data + rsi]
+    call ap_memcpy
+.flb_ob_tail_done:
+
+    mov rdi, r13
+    mov rsi, r12
+    call str_new_heap
+    mov rbx, rax
+    mov rdi, r13
+    call ap_free
+    mov rdi, [rbp - FLB_RBUF]
+    call ap_free
+    mov rax, rbx
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.flb_asis:
+    mov rax, [rbp - FLB_BODY]
+    INCREF rax
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC format_locale_body
 
 ;; ============================================================================
 ;; format_float_body -> rax = str
@@ -2449,12 +2829,11 @@ DEF_FUNC_LOCAL format_complex_body, FCB_FRAME
     add al, '0'
     mov [rbx + rcx], al
     inc rcx
-    ; 'n' is 'g' with locale grouping, which we do not do; format it as 'g'.
     mov rax, [r12 - FS_TYPE]
-    cmp rax, 'n'
-    jne .fcb_type_ok
-    mov rax, 'g'
-.fcb_type_ok:
+    cmp al, 'n'
+    jne .fcb_put_type
+    mov al, 'g'
+.fcb_put_type:
     mov [rbx + rcx], al
     inc rcx
     mov [rbp - FCB_SPECLEN], rcx
@@ -2475,6 +2854,26 @@ DEF_FUNC_LOCAL format_complex_body, FCB_FRAME
     call float_format_spec
     mov [rbp - FCB_IM], rax
 
+    ; Apply locale grouping to both halves when presentation type is 'n'.
+    cmp qword [r12 - FS_TYPE], 'n'
+    jne .fcb_join
+    mov rdi, [rbp - FCB_RE]
+    xor esi, esi
+    call format_locale_body
+    mov rbx, rax
+    mov rdi, [rbp - FCB_RE]
+    extern obj_decref
+    call obj_decref
+    mov [rbp - FCB_RE], rbx
+    mov rdi, [rbp - FCB_IM]
+    xor esi, esi
+    call format_locale_body
+    mov rbx, rax
+    mov rdi, [rbp - FCB_IM]
+    call obj_decref
+    mov [rbp - FCB_IM], rbx
+
+.fcb_join:
     ; ---- join: [sign] re [+] im 'j' ----------------------------------------
     ; Room for both halves, an explicit sign on each, the 'j' and a NUL.
     mov rdi, [rbp - FCB_RE]

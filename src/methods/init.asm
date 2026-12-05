@@ -77,6 +77,7 @@ extern bytes_dunder_repr
 extern bytes_dunder_str
 extern bytes_type
 extern classmethod_type
+extern classmethod_descriptor_type
 extern dict_dunder_iter
 extern dict_dunder_len
 extern float_dunder_repr
@@ -683,7 +684,7 @@ DEF_FUNC add_class_getitem
     call builtin_func_new
     push rax
     mov edi, PyClassMethodObject_size
-    lea rsi, [rel classmethod_type]
+    lea rsi, [rel classmethod_descriptor_type]
     call gc_alloc
     pop rcx
     mov [rax + PyClassMethodObject.cm_callable], rcx
@@ -1112,6 +1113,8 @@ DEF_FUNC methods_init
     mov rdi, rbx
     lea rsi, [rel namespace_dunder_new]
     call add_new_staticmethod
+    extern namespace_method_reduce
+    ADD_FN_N mn___reduce__, namespace_method_reduce, 1, 1
     extern namespace_type
     lea rax, [rel namespace_type]
     mov [rax + PyTypeObject.tp_dict], rbx
@@ -1126,6 +1129,31 @@ DEF_FUNC methods_init
     call add_new_staticmethod
     mov rdi, rbx
     call add_class_getitem
+    extern mappingproxy_method_get
+    extern mappingproxy_method_keys
+    extern mappingproxy_method_values
+    extern mappingproxy_method_items
+    extern mappingproxy_method_copy
+    extern mappingproxy_method_reversed
+    extern mappingproxy_dunder_getitem
+    extern mappingproxy_dunder_len
+    extern mappingproxy_dunder_iter
+    extern mappingproxy_dunder_or
+    extern mappingproxy_dunder_ror
+    extern mappingproxy_dunder_ior
+    ADD_FN_N mn_get, mappingproxy_method_get, 2, 3
+    ADD_FN_N mn_keys, mappingproxy_method_keys, 1, 1
+    ADD_FN_N mn_values, mappingproxy_method_values, 1, 1
+    ADD_FN_N mn_items, mappingproxy_method_items, 1, 1
+    ADD_FN_N mn_copy, mappingproxy_method_copy, 1, 1
+    ADD_FN_N mn___reversed__, mappingproxy_method_reversed, 1, 1
+    ADD_FN_N mn___contains__, generic_method_contains, 2, 2
+    ADD_FN_N mn___getitem__, mappingproxy_dunder_getitem, 2, 2
+    ADD_FN_N mn___len__, mappingproxy_dunder_len, 1, 1
+    ADD_FN_N mn___iter__, mappingproxy_dunder_iter, 1, 1
+    ADD_FN_N mn___or__, mappingproxy_dunder_or, 2, 2
+    ADD_FN_N mn___ror__, mappingproxy_dunder_ror, 2, 2
+    ADD_FN_N mn___ior__, mappingproxy_dunder_ior, 2, 2
     extern mappingproxy_type
     lea rax, [rel mappingproxy_type]
     mov [rax + PyTypeObject.tp_dict], rbx
@@ -1490,7 +1518,8 @@ DEF_FUNC methods_init
     lea rsi, [rel dict_dunder_new]
     call add_new_staticmethod
 
-    ADD_FN_N mn___contains__, generic_method_contains, 2, 2
+    extern dict_dunder_contains
+    ADD_FN_N mn___contains__, dict_dunder_contains, 2, 2
 
     ADD_FN_N mn___setitem__, dict_dunder_setitem, 3, 3
 
@@ -1778,34 +1807,26 @@ DEF_FUNC methods_init
     call dict_new
     mov rbx, rax
 
-    ; Create builtin_func for object_new_fn
+    ; Create builtin_func for object_new_fn (stored directly in object.__dict__
+    ; as BUILTIN_KIND_ON_TYPE, matching CPython's <built-in method __new__ of
+    ; type object> rather than a staticmethod wrapper).
     lea rdi, [rel object_new_fn]
     lea rsi, [rel mn___new__]
     call builtin_func_new
+    lea rcx, [rel object_type]
+    mov [rax + PyBuiltinObject.func_owner], rcx
+    mov qword [rax + PyBuiltinObject.func_kind], BUILTIN_KIND_ON_TYPE
     push rax                    ; save builtin_func
-
-    ; Wrap in PyStaticMethodObject (GC-tracked)
-    mov edi, PyStaticMethodObject_size
-    lea rsi, [rel staticmethod_type]
-    call gc_alloc
-    pop rcx                     ; builtin_func
-    mov [rax + PyStaticMethodObject.sm_callable], rcx
-    mov qword [rax + PyStaticMethodObject.sm_dict], 0
-    push rax                    ; save staticmethod wrapper
-    mov rdi, rax
-    call gc_track
-    pop rax
-    push rax                    ; re-save
 
     ; Create key string
     lea rdi, [rel mn___new__]
     call str_intern_cstr
     push rax                    ; save key
 
-    ; dict_set(dict, key, staticmethod_wrapper, TAG_PTR, TAG_PTR)
+    ; dict_set_str(dict, key, builtin_func)
     mov rdi, rbx
     mov rsi, rax                ; key
-    mov rdx, [rsp + 8]         ; staticmethod wrapper
+    mov rdx, [rsp + 8]          ; builtin_func
     call dict_set_str
 
     ; DECREF key
@@ -1848,7 +1869,7 @@ DEF_FUNC methods_init
     call builtin_func_new
     push rax
     mov edi, PyClassMethodObject_size
-    lea rsi, [rel classmethod_type]
+    lea rsi, [rel classmethod_descriptor_type]
     call gc_alloc
     pop rcx
     mov [rax + PyClassMethodObject.cm_callable], rcx
@@ -1898,13 +1919,21 @@ DEF_FUNC methods_init
     ADD_FN_N mn___delattr__, object_method_delattr, 2, 2
     ADD_FN_N mn___getattribute__, object_method_getattribute, 2, 2
     ADD_FN_N mn___getstate__, object_method_getstate, 1, 1
+    ; __class__ getset descriptor on object (matches CPython's object.__dict__['__class__']).
+    extern object_get_class
+    extern object_set_class
+    mov rdi, rbx
+    CSTRING rsi, "__class__"
+    lea rdx, [rel object_get_class]
+    lea rcx, [rel object_set_class]
+    call dict_add_getset
     ; __subclasshook__ is a classmethod: it takes the class explicitly.
     lea rdi, [rel object_method_subclasshook]
     lea rsi, [rel mn___subclasshook__]
     call builtin_func_new
     push rax
     mov edi, PyClassMethodObject_size
-    lea rsi, [rel classmethod_type]
+    lea rsi, [rel classmethod_descriptor_type]
     call gc_alloc
     pop rcx
     mov [rax + PyClassMethodObject.cm_callable], rcx
@@ -1988,6 +2017,50 @@ DEF_FUNC methods_init
     lea rdi, [rel bool_type]
     call subclass_register
 
+    ; Register bool.__new__ in bool_type.tp_dict (as BUILTIN_KIND_ON_TYPE,
+    ; matching CPython's static method classification in inspect).
+    push rbx
+    sub rsp, 8
+    call dict_new
+    mov rbx, rax
+    extern bool_dunder_new
+    lea rdi, [rel bool_dunder_new]
+    lea rsi, [rel mn___new__]
+    call builtin_func_new
+    lea rcx, [rel bool_type]
+    mov [rax + PyBuiltinObject.func_owner], rcx
+    mov qword [rax + PyBuiltinObject.func_kind], BUILTIN_KIND_ON_TYPE
+    push rax
+    lea rdi, [rel mn___new__]
+    call str_intern_cstr
+    push rax
+    mov rdi, rbx
+    mov rsi, rax
+    mov rdx, [rsp + 8]
+    call dict_set_str
+    pop rdi
+    call obj_decref
+    pop rdi
+    call obj_decref
+    extern bool_dunder_and
+    extern bool_dunder_or
+    extern bool_dunder_xor
+    extern bool_dunder_rand
+    extern bool_dunder_ror
+    extern bool_dunder_rxor
+    ADD_FN_N mn___and__,  bool_dunder_and,  2, 2
+    ADD_FN_N mn___or__,   bool_dunder_or,   2, 2
+    ADD_FN_N mn___xor__,  bool_dunder_xor,  2, 2
+    ADD_FN_N mn___rand__, bool_dunder_rand, 2, 2
+    ADD_FN_N mn___ror__,  bool_dunder_ror,  2, 2
+    ADD_FN_N mn___rxor__, bool_dunder_rxor, 2, 2
+    lea rax, [rel bool_type]
+    mov [rax + PyTypeObject.tp_dict], rbx
+    mov rdi, rax
+    call type_stamp_methods
+    add rsp, 8
+    pop rbx
+
     ; type.__subclasses__ -- the direct subclasses, live ones only.
     extern type_method_subclasses
     ADD_FN mn___subclasses__, type_method_subclasses
@@ -2018,272 +2091,9 @@ DEF_FUNC methods_init
     mov rdi, rax
     call type_stamp_methods
 
-    ;; --- method: a bound method is callable, and says so by name ---
-    ; method_type had no tp_dict at all, so hasattr(c.m, '__call__') was False
-    ; and collections.abc.Callable disowned every bound method.
-    call dict_new
-    mov rbx, rax
-    extern method_dunder_call
-    ADD_FN mn___call__, method_dunder_call
-    ; A bound method is a descriptor that answers itself, as CPython's is:
-    ; hasattr(c.m, '__get__') is True there, and it is what a class body full
-    ; of already-bound methods relies on.
-    extern method_dunder_get
-    ADD_FN_N mn___get__, method_dunder_get, 2, 3
-    ; A bound method reduces to (getattr, (self, name)), as CPython's does --
-    ; without it anything holding one could not be pickled.
-    extern method_reduce
-    ADD_FN_N mn___reduce__, method_reduce, 1, 1
-    extern method_type
-    ; types.MethodType keeps its constructor in tp_new; without an entry here
-    ; `types.MethodType.__new__` resolved to object.__new__ and was refused.
-    extern method_dunder_new
-    mov rdi, rbx
-    lea rsi, [rel method_dunder_new]
-    call add_new_staticmethod
-    lea rax, [rel method_type]
-    mov [rax + PyTypeObject.tp_dict], rbx
-    mov rdi, rax
-    call type_stamp_methods
-
-    ;; --- function type: expose its introspection attributes on the type ---
-    ;; types.py takes GetSetDescriptorType from `type(FunctionType.__code__)`
-    ;; and MemberDescriptorType from `type(FunctionType.__globals__)`, so both
-    ;; have to be reachable *through the type*, not just on an instance.
-    ;; func_getattr already answers them for instances.
-    call dict_new
-    mov rbx, rax
-
-    lea rdi, [rel mn___code__]
-    call str_intern_cstr
-    push rax
-    xor edi, edi
-    xor esi, esi
-    mov rdx, rax
-    extern getset_descr_new
-    call getset_descr_new
-    mov dword [rax + PyObject.ob_ref_local], REF_IMMORTAL_LOCAL
-    mov dword [rax + PyObject.ob_ref_shared], 0
-    mov dword [rax + PyObject.ob_tid], REF_TID_IMMORTAL
-    push rax
-    mov rdi, rbx
-    mov rsi, [rsp + 8]
-    mov rdx, rax
-    call dict_set_str
-    pop rdi
-    call obj_decref
-    pop rdi
-    call obj_decref
-
-    mov rdi, PyFuncObject.func_globals
-    lea rsi, [rel mn___globals__]
-    push rdi
-    mov rdi, rsi
-    call str_intern_cstr
-    pop rdi
-    push rax
-    mov rsi, rax
-    extern member_descr_new
-    call member_descr_new
-    push rax
-    mov rdi, rbx
-    mov rsi, [rsp + 8]
-    mov rdx, rax
-    call dict_set_str
-    pop rdi
-    call obj_decref
-    pop rdi
-    call obj_decref
-
-    ; A function is a descriptor.  enum asks hasattr(value, '__get__') to tell
-    ; a method in a class body from an enum member, so the binding LOAD_ATTR
-    ; does natively has to be reachable by name as well.
-    extern func_dunder_get
-    ADD_FN mn___get__, func_dunder_get
-    extern func_dunder_call
-    ADD_FN mn___call__, func_dunder_call
-
-    extern func_type
-    lea rax, [rel func_type]
-    mov [rax + PyTypeObject.tp_dict], rbx
-    mov rdi, rax
-    call type_stamp_methods
-
-    ;; --- staticmethod and classmethod: descriptors for the same reason ---
-    call dict_new
-    mov rbx, rax
-    extern staticmethod_dunder_get
-    ADD_FN mn___get__, staticmethod_dunder_get
-    extern staticmethod_method_init
-    ADD_FN mn___init__, staticmethod_method_init
-    extern staticmethod_dunder_call
-    ADD_FN mn___call__, staticmethod_dunder_call
-    DESCR_GETATTR mn___func__
-    DESCR_GETATTR mn___wrapped__
-    extern descr_wrapper_isabstract
-    TYPE_GETATTR mn___isabstractmethod__, descr_wrapper_isabstract
-    ; staticmethod keeps its constructor in tp_new; without an entry here
-    ; `staticmethod.__new__` resolved to object.__new__ and was refused.
-    extern staticmethod_dunder_new
-    mov rdi, rbx
-    lea rsi, [rel staticmethod_dunder_new]
-    call add_new_staticmethod
-    lea rax, [rel staticmethod_type]
-    mov [rax + PyTypeObject.tp_dict], rbx
-    mov rdi, rax
-    call type_stamp_methods
-
-    call dict_new
-    mov rbx, rax
-    extern classmethod_dunder_get
-    ADD_FN mn___get__, classmethod_dunder_get
-    extern classmethod_method_init
-    ADD_FN mn___init__, classmethod_method_init
-    DESCR_GETATTR mn___func__
-    DESCR_GETATTR mn___wrapped__
-    TYPE_GETATTR mn___isabstractmethod__, descr_wrapper_isabstract
-    ; classmethod keeps its constructor in tp_new; without an entry here
-    ; `classmethod.__new__` resolved to object.__new__ and was refused.
-    extern classmethod_dunder_new
-    mov rdi, rbx
-    lea rsi, [rel classmethod_dunder_new]
-    call add_new_staticmethod
-    lea rax, [rel classmethod_type]
-    mov [rax + PyTypeObject.tp_dict], rbx
-    mov rdi, rax
-    call type_stamp_methods
-
-    ;; --- property: the same three, by name ---
-    call dict_new
-    mov rbx, rax
-    extern property_dunder_get
-    ADD_FN mn___get__, property_dunder_get
-    extern property_method_init
-    ADD_FN mn___init__, property_method_init
-    extern property_dunder_set
-    ADD_FN mn___set__, property_dunder_set
-    extern property_dunder_delete
-    ADD_FN mn___delete__, property_dunder_delete
-    ; __set_name__ is how a property learns what it was assigned to, which is
-    ; the only way its AttributeError can say "property 'r' of 'C' object has
-    ; no setter" rather than 3.10's bare "can't set attribute".
-    extern property_dunder_set_name
-    ADD_FN mn___set_name__, property_dunder_set_name
-    ; The six property_getattr answers.  fget/fset/fdel are the accessors and
-    ; getter/setter/deleter the builders; all six read off an instance and
-    ; none was in the type's dict, so inspect could not find them.
-    PROP_GETATTR mn_fget
-    PROP_GETATTR mn_fset
-    PROP_GETATTR mn_fdel
-    PROP_GETATTR mn_getter
-    PROP_GETATTR mn_setter
-    PROP_GETATTR mn_deleter
-    extern property_isabstract
-    TYPE_GETATTR mn___isabstractmethod__, property_isabstract
-    extern property_type
-    ; property keeps its constructor in tp_new; without an entry here
-    ; `property.__new__` resolved to object.__new__ and was refused.
-    extern property_dunder_new
-    mov rdi, rbx
-    lea rsi, [rel property_dunder_new]
-    call add_new_staticmethod
-    lea rax, [rel property_type]
-    mov [rax + PyTypeObject.tp_dict], rbx
-    mov rdi, rax
-    call type_stamp_methods
-
-    ;; --- getset_descriptor: a descriptor by NAME, not only by slot ---
-    ; The stdlib decides what a descriptor is by asking hasattr(v, '__get__')
-    ; -- inspect.isdatadescriptor and the enum and dataclasses classifiers all
-    ; walk a __dict__ and test exactly that.  getset_descr_type had no
-    ; tp_dict, so every getset in the tree answered False.
-    call dict_new
-    mov rbx, rax
-    extern getset_descr_dunder_get
-    ADD_FN mn___get__, getset_descr_dunder_get
-    extern getset_descr_dunder_set
-    ADD_FN mn___set__, getset_descr_dunder_set
-    extern getset_descr_dunder_delete
-    ADD_FN mn___delete__, getset_descr_dunder_delete
-    extern getset_descr_type
-    lea rax, [rel getset_descr_type]
-    mov [rax + PyTypeObject.tp_dict], rbx
-    mov rdi, rax
-    call type_stamp_methods
-
-    ;; --- member_descriptor: the __slots__ descriptor, by NAME ---
-    ; It worked through attribute access and answered "'member_descriptor'
-    ; object has no attribute '__get__'" to every program that reached for the
-    ; protocol itself -- inspect.getattr_static, inspect.isdatadescriptor and
-    ; anything walking type.__dict__.
-    call dict_new
-    mov rbx, rax
-    extern member_descr_dunder_get
-    ADD_FN mn___get__, member_descr_dunder_get
-    extern member_descr_dunder_set
-    ADD_FN mn___set__, member_descr_dunder_set
-    extern member_descr_dunder_delete
-    ADD_FN mn___delete__, member_descr_dunder_delete
-    extern member_descr_type
-    lea rax, [rel member_descr_type]
-    mov [rax + PyTypeObject.tp_dict], rbx
-    mov rdi, rax
-    call type_stamp_methods
-
-    ;; --- builtin_function_or_method: a NON-data descriptor by name ---
-    ; __get__ and no __set__ is how inspect and the enum and dataclasses
-    ; classifiers tell a method from a getset.
-    call dict_new
-    mov rbx, rax
-    ; __get__ is NOT here: builtin_func_getattr answers it, because whether a
-    ; builtin is a descriptor is a per-object question and a type dict is
-    ; shared by every instance of the type.
-    extern builtin_func_dunder_call
-    ADD_FN mn___call__, builtin_func_dunder_call
-    ; An unbound builtin reduces to its own NAME, which pickle saves as a
-    ; global lookup.  `iter` is one, and every iterator's reduce names it.
-    extern builtin_func_reduce
-    ADD_FN_N mn___reduce__, builtin_func_reduce, 1, 1
-    extern builtin_func_type
-    lea rax, [rel builtin_func_type]
-    mov [rax + PyTypeObject.tp_dict], rbx
-    mov rdi, rax
-    call type_stamp_methods
-
-    ;; --- method_descriptor_type & wrapper_descriptor_type ---
-    extern builtin_func_dunder_get
-    call dict_new
-    mov rbx, rax
-    ADD_FN mn___call__, builtin_func_dunder_call
-    ADD_FN_N mn___reduce__, builtin_func_reduce, 1, 1
-    ADD_FN mn___get__, builtin_func_dunder_get
-    extern method_descriptor_type
-    lea rax, [rel method_descriptor_type]
-    mov [rax + PyTypeObject.tp_dict], rbx
-    mov rdi, rax
-    call type_stamp_methods
-
-    call dict_new
-    mov rbx, rax
-    ADD_FN mn___call__, builtin_func_dunder_call
-    ADD_FN_N mn___reduce__, builtin_func_reduce, 1, 1
-    ADD_FN mn___get__, builtin_func_dunder_get
-    extern wrapper_descriptor_type
-    lea rax, [rel wrapper_descriptor_type]
-    mov [rax + PyTypeObject.tp_dict], rbx
-    mov rdi, rax
-    call type_stamp_methods
-
-    ;; --- method_wrapper_type ("method-wrapper", e.g. (1).__add__) ---
-    call dict_new
-    mov rbx, rax
-    ADD_FN mn___call__, method_dunder_call
-    ADD_FN_N mn___reduce__, method_reduce, 1, 1
-    extern method_wrapper_type
-    lea rax, [rel method_wrapper_type]
-    mov [rax + PyTypeObject.tp_dict], rbx
-    mov rdi, rax
-    call type_stamp_methods
+    ;; --- method, function, descriptor, and builtin callable types ---
+    extern init_descr_types
+    call init_descr_types
 
     ;; --- int, complex and float, registered in init_num.asm ---
     ;; Numeric method bodies live in src/methods/num.asm, and their tp_dict

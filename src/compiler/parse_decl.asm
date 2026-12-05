@@ -1087,7 +1087,8 @@ DEF_FUNC par_type_params, PTP_FRAME
     jz .ptp_fail
     mov r8d, eax                        ; a = the name
 
-    ; A bound belongs to a plain TypeVar only: `*Ts: int` is a syntax error.
+    ; A bound belongs to a plain TypeVar only: `*Ts: int` or `**P: (a, b)` is
+    ; a syntax error, distinguishing bound vs tuple constraints and the kind.
     xor r9d, r9d
     mov rdi, rbx
     push r8
@@ -1095,8 +1096,6 @@ DEF_FUNC par_type_params, PTP_FRAME
     pop r8
     cmp eax, TOK_COLON
     jne .ptp_build
-    cmp qword [rbp - PTP_NAME], AST_TYPEVAR
-    jne .ptp_bad_bound
     push r8
     mov rdi, rbx
     call par_advance
@@ -1107,6 +1106,8 @@ DEF_FUNC par_type_params, PTP_FRAME
     test rax, rax
     jz .ptp_fail
     mov r9d, eax                        ; b = the bound
+    cmp qword [rbp - PTP_NAME], AST_TYPEVAR
+    jne .ptp_bad_bound
 
 .ptp_build:
     mov rdi, rbx
@@ -1163,7 +1164,22 @@ DEF_FUNC par_type_params, PTP_FRAME
     jmp .ptp_fail
 .ptp_bad_bound:
     mov rdi, rbx
-    CSTRING rsi, "cannot use bound with TypeVarTuple or ParamSpec"
+    mov esi, r9d
+    call ast_at
+    cmp byte [rax + AstNode.kind], AST_TUPLE
+    je .ptp_bad_constraints
+    CSTRING rsi, "cannot use bound with TypeVarTuple"
+    cmp qword [rbp - PTP_NAME], AST_TYPEVARTUPLE
+    je .ptp_emit_bad
+    CSTRING rsi, "cannot use bound with ParamSpec"
+    jmp .ptp_emit_bad
+.ptp_bad_constraints:
+    CSTRING rsi, "cannot use constraints with TypeVarTuple"
+    cmp qword [rbp - PTP_NAME], AST_TYPEVARTUPLE
+    je .ptp_emit_bad
+    CSTRING rsi, "cannot use constraints with ParamSpec"
+.ptp_emit_bad:
+    mov rdi, rbx
     call par_syntax_error
     jmp .ptp_fail
 .ptp_unterminated:
@@ -1340,6 +1356,12 @@ DEF_FUNC ps_class, PC_FRAME
     mov [rbp - PC_NAME], rax
     mov qword [rbp - PC_BASES], 0
 
+    ; Save Comp.private; non-generic and generic class bases keep enclosing
+    ; mangling, and private type parameters of this class are selectively
+    ; mangled after parsing type_params and bases (matching CPython ste_mangled_names).
+    mov rax, [rbx + Comp.private]
+    mov [rbp - PC_PRIV], rax
+
     mov rdi, rbx
     lea rsi, [rbp - PC_TP]
     call par_type_params
@@ -1351,7 +1373,7 @@ DEF_FUNC ps_class, PC_FRAME
     mov rdi, rbx
     call par_kind
     cmp eax, TOK_LPAR
-    jne .body
+    jne .pc_mangle_tp
     mov rdi, rbx
     xor esi, esi                    ; a placeholder callee
     call in_call_public
@@ -1359,19 +1381,33 @@ DEF_FUNC ps_class, PC_FRAME
     jz .fail
     mov [rbp - PC_BASES], rax
 
+.pc_mangle_tp:
+    cmp qword [rbp - PC_TP], 0
+    je .body
+    mov rdi, rbx
+    mov rsi, [rbp - PC_TP]
+    mov rdx, [rbp - PC_BASES]
+    mov rcx, [rbp - PC_NAME]
+    call par_mangle_class_tp
+    test eax, eax
+    jz .fail
+
 .body:
     mov rdi, rbx
     call ast_mark
     mov [rbp - PC_MARK], rax
 
-    ; Private names inside the body mangle against this class.  The bases and
-    ; keywords above are evaluated in the enclosing scope and do not.  A
-    ; nested class replaces the name for its own body, which is why this is
-    ; saved and restored rather than set once.
-    mov rax, [rbx + Comp.private]
-    mov [rbp - PC_PRIV], rax
+    ; Private names inside the body always mangle against this class.
     mov rdi, rbx
     mov rsi, [rbp - PC_NAME]
+    extern ast_rawname_at
+    call ast_rawname_at
+    test eax, eax
+    jnz .pc_body_idx
+    mov eax, [rbp - PC_NAME]
+.pc_body_idx:
+    mov rdi, rbx
+    mov esi, eax
     call ast_obj_at
     mov [rbx + Comp.private], rax
 
@@ -1415,6 +1451,394 @@ DEF_FUNC ps_class, PC_FRAME
     leave
     ret
 END_FUNC ps_class
+
+;; ============================================================================
+;; par_mangle_class_tp(rdi = Comp*, esi = tp_node, edx = bases_node,
+;;                     ecx = class_name_obj_idx) -> eax = 1 ok, 0 err
+;;
+;; Selectively mangles private type parameters (`__T`) of a generic class
+;; (`class Foo[__T, __U: __T](make_base(__T)):`) inside the type-parameter
+;; declarations, their bounds, and the class bases — without mangling other
+;; private names in bounds/bases (matching CPython's ste_mangled_names).
+;; ============================================================================
+PMCT_TP    equ 8
+PMCT_BASES equ 16
+PMCT_CLS   equ 24
+PMCT_N     equ 32
+PMCT_I     equ 40
+PMCT_PRIV  equ 48
+PMCT_RAW   equ 56
+PMCT_MANG  equ 64
+PMCT_FRAME equ 72           ; + 3 pushes = 96, 16-aligned
+DEF_FUNC_LOCAL par_mangle_class_tp, PMCT_FRAME
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov [rbp - PMCT_TP], rsi
+    mov [rbp - PMCT_BASES], rdx
+
+    ; Resolve unmangled class name PyStrObject* for mangling.
+    mov esi, ecx
+    push rcx
+    sub rsp, 8
+    call ast_rawname_at
+    add rsp, 8
+    pop rcx
+    test eax, eax
+    jz .pmct_cls_orig
+    mov ecx, eax
+.pmct_cls_orig:
+    mov rdi, rbx
+    mov esi, ecx
+    call ast_obj_at
+    mov [rbp - PMCT_CLS], rax
+
+    mov rdi, rbx
+    mov rsi, [rbp - PMCT_TP]
+    call ast_at
+    mov ecx, [rax + AstNode.nchild]
+    mov [rbp - PMCT_N], rcx
+    mov qword [rbp - PMCT_I], 0
+
+.pmct_loop:
+    mov rcx, [rbp - PMCT_I]
+    cmp rcx, [rbp - PMCT_N]
+    jae .pmct_ok
+    mov rdi, rbx
+    mov rsi, [rbp - PMCT_TP]
+    call ast_at
+    mov rsi, rax
+    mov edx, [rbp - PMCT_I]
+    mov rdi, rbx
+    call ast_child
+    mov r12d, eax                       ; param node
+    mov rdi, rbx
+    mov esi, r12d
+    call ast_at
+    mov r13d, [rax + AstNode.a]         ; param name obj idx (current)
+
+    ; Check if its raw name is a private identifier (`__foo`, not `__foo__`).
+    mov rdi, rbx
+    mov esi, r13d
+    call ast_rawname_at
+    test eax, eax
+    jnz .pmct_have_raw_idx
+    mov eax, r13d
+.pmct_have_raw_idx:
+    mov [rbp - PMCT_RAW], rax
+    mov rdi, rbx
+    mov esi, eax
+    call ast_obj_at
+    mov rcx, [rax + PyStrObject.ob_size]
+    cmp rcx, 3
+    jb .pmct_next
+    cmp byte [rax + PyStrObject.data], '_'
+    jne .pmct_next
+    cmp byte [rax + PyStrObject.data + 1], '_'
+    jne .pmct_next
+    cmp byte [rax + PyStrObject.data + rcx - 1], '_'
+    jne .pmct_do_mangle
+    cmp byte [rax + PyStrObject.data + rcx - 2], '_'
+    je .pmct_next                       ; dunder __foo__ is not mangled
+
+.pmct_do_mangle:
+    ; Compute mangled obj idx against this class using comp_name_obj.
+    mov rdx, [rbx + Comp.private]
+    mov [rbp - PMCT_PRIV], rdx
+    mov rdx, [rbp - PMCT_CLS]
+    mov [rbx + Comp.private], rdx
+    lea rsi, [rax + PyStrObject.data]
+    mov rdx, rcx
+    mov rdi, rbx
+    extern comp_name_obj
+    call comp_name_obj
+    mov rcx, [rbp - PMCT_PRIV]
+    mov [rbx + Comp.private], rcx
+    test rax, rax
+    jz .pmct_fail
+    mov [rbp - PMCT_MANG], rax
+
+    ; Update the type-parameter node itself.
+    mov rdi, rbx
+    mov esi, r12d
+    call ast_at
+    mov edx, [rbp - PMCT_MANG]
+    mov [rax + AstNode.a], edx
+
+    ; Rewrite matching AST_NAME nodes inside all type-param bounds and bases
+    ; (match by interned PyStrObject* pointer, not obj_idx, since each token
+    ; allocates a fresh Comp.objs slot).
+    mov rdi, rbx
+    mov esi, r13d
+    call ast_obj_at
+    mov r13, rax                        ; old PyStrObject*
+    mov rdi, rbx
+    mov esi, [rbp - PMCT_TP]
+    mov rdx, r13
+    mov ecx, [rbp - PMCT_MANG]
+    call par_rewrite_ast_name
+    mov esi, [rbp - PMCT_BASES]
+    test esi, esi
+    jz .pmct_next
+    mov rdi, rbx
+    mov rdx, r13
+    mov ecx, [rbp - PMCT_MANG]
+    call par_rewrite_ast_name
+
+.pmct_next:
+    inc qword [rbp - PMCT_I]
+    jmp .pmct_loop
+.pmct_ok:
+    mov eax, 1
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.pmct_fail:
+    xor eax, eax
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC par_mangle_class_tp
+
+;; ============================================================================
+;; par_rewrite_ast_name(rdi = Comp*, esi = node, edx = old_obj_idx,
+;;                      ecx = new_obj_idx) -> void
+;; Recursively replaces AST_NAME.a == old_obj_idx with new_obj_idx inside an
+;; expression / type-param / bases subtree.
+;; ============================================================================
+PRAN_NODE equ 8
+PRAN_OLD  equ 16
+PRAN_NEW  equ 24
+PRAN_I    equ 32
+PRAN_N    equ 40
+PRAN_FRAME equ 48           ; + 2 pushes = 64, 16-aligned
+DEF_FUNC_LOCAL par_rewrite_ast_name, PRAN_FRAME
+    push rbx
+    push r12
+    test esi, esi
+    jz .pran_ret
+    mov rbx, rdi
+    mov [rbp - PRAN_NODE], rsi
+    mov [rbp - PRAN_OLD], rdx
+    mov [rbp - PRAN_NEW], rcx
+
+    call ast_at
+    movzx r12d, byte [rax + AstNode.kind]
+    cmp r12d, AST_NAME
+    jne .pran_not_name
+    mov esi, [rax + AstNode.a]
+    mov rdi, rbx
+    call ast_obj_at
+    test rax, rax
+    jz .pran_ret
+    lea rdi, [rax + PyStrObject.data]
+    mov rsi, [rbp - PRAN_OLD]
+    lea rsi, [rsi + PyStrObject.data]
+    extern ap_strcmp
+    call ap_strcmp
+    test eax, eax
+    jnz .pran_ret
+    mov rdi, rbx
+    mov esi, [rbp - PRAN_NODE]
+    call ast_at
+    mov ecx, [rbp - PRAN_NEW]
+    mov [rax + AstNode.a], ecx
+    jmp .pran_ret
+
+.pran_not_name:
+    cmp r12d, AST_CONST
+    je .pran_ret
+    cmp r12d, AST_PARAMSPEC
+    je .pran_ret
+    cmp r12d, AST_TYPEVARTUPLE
+    je .pran_ret
+    cmp r12d, AST_TYPEVAR
+    je .pran_b_only
+    cmp r12d, AST_ATTRIBUTE
+    je .pran_a_only
+    cmp r12d, AST_KEYWORD
+    je .pran_b_only
+    cmp r12d, AST_ARG
+    je .pran_bc_only
+    cmp r12d, AST_ARGUMENTS
+    je .pran_bc_and_clist
+    cmp r12d, AST_COMPARE
+    je .pran_compare
+
+    ; Generic expression/container node: visit .a, .b, .c, and clist.
+    mov esi, [rax + AstNode.a]
+    test esi, esi
+    jz .pran_g_b
+    mov rdi, rbx
+    mov rdx, [rbp - PRAN_OLD]
+    mov ecx, [rbp - PRAN_NEW]
+    call par_rewrite_ast_name
+.pran_g_b:
+    mov rdi, rbx
+    mov esi, [rbp - PRAN_NODE]
+    call ast_at
+    mov esi, [rax + AstNode.b]
+    test esi, esi
+    jz .pran_g_c
+    mov rdi, rbx
+    mov rdx, [rbp - PRAN_OLD]
+    mov ecx, [rbp - PRAN_NEW]
+    call par_rewrite_ast_name
+.pran_g_c:
+    mov rdi, rbx
+    mov esi, [rbp - PRAN_NODE]
+    call ast_at
+    mov esi, [rax + AstNode.c]
+    test esi, esi
+    jz .pran_clist
+    mov rdi, rbx
+    mov rdx, [rbp - PRAN_OLD]
+    mov ecx, [rbp - PRAN_NEW]
+    call par_rewrite_ast_name
+    jmp .pran_clist
+
+.pran_a_only:
+    mov esi, [rax + AstNode.a]
+    mov rdi, rbx
+    mov rdx, [rbp - PRAN_OLD]
+    mov ecx, [rbp - PRAN_NEW]
+    call par_rewrite_ast_name
+    jmp .pran_ret
+
+.pran_b_only:
+    mov esi, [rax + AstNode.b]
+    mov rdi, rbx
+    mov rdx, [rbp - PRAN_OLD]
+    mov ecx, [rbp - PRAN_NEW]
+    call par_rewrite_ast_name
+    jmp .pran_ret
+
+.pran_bc_only:
+    ; For AST_ARG, also mangle the parameter name in .a when it matches PRAN_OLD
+    ; (e.g. `class Foo[__T](base(lambda __T=99: __T)):`).
+    mov esi, [rax + AstNode.a]
+    test esi, esi
+    jz .pran_bc_b
+    mov rdi, rbx
+    call ast_obj_at
+    test rax, rax
+    jz .pran_bc_b
+    lea rdi, [rax + PyStrObject.data]
+    mov rsi, [rbp - PRAN_OLD]
+    lea rsi, [rsi + PyStrObject.data]
+    call ap_strcmp
+    test eax, eax
+    jnz .pran_bc_b
+    mov rdi, rbx
+    mov esi, [rbp - PRAN_NODE]
+    call ast_at
+    mov ecx, [rbp - PRAN_NEW]
+    mov [rax + AstNode.a], ecx
+.pran_bc_b:
+    mov rdi, rbx
+    mov esi, [rbp - PRAN_NODE]
+    call ast_at
+    mov esi, [rax + AstNode.b]
+    mov rdi, rbx
+    mov rdx, [rbp - PRAN_OLD]
+    mov ecx, [rbp - PRAN_NEW]
+    call par_rewrite_ast_name
+    mov rdi, rbx
+    mov esi, [rbp - PRAN_NODE]
+    call ast_at
+    mov esi, [rax + AstNode.c]
+    mov rdi, rbx
+    mov rdx, [rbp - PRAN_OLD]
+    mov ecx, [rbp - PRAN_NEW]
+    call par_rewrite_ast_name
+    jmp .pran_ret
+
+.pran_bc_and_clist:
+    mov esi, [rax + AstNode.b]
+    mov rdi, rbx
+    mov rdx, [rbp - PRAN_OLD]
+    mov ecx, [rbp - PRAN_NEW]
+    call par_rewrite_ast_name
+    mov rdi, rbx
+    mov esi, [rbp - PRAN_NODE]
+    call ast_at
+    mov esi, [rax + AstNode.c]
+    mov rdi, rbx
+    mov rdx, [rbp - PRAN_OLD]
+    mov ecx, [rbp - PRAN_NEW]
+    call par_rewrite_ast_name
+    jmp .pran_clist
+
+.pran_compare:
+    mov esi, [rax + AstNode.a]
+    mov rdi, rbx
+    mov rdx, [rbp - PRAN_OLD]
+    mov ecx, [rbp - PRAN_NEW]
+    call par_rewrite_ast_name
+    mov rdi, rbx
+    mov esi, [rbp - PRAN_NODE]
+    call ast_at
+    mov ecx, [rax + AstNode.nchild]
+    mov [rbp - PRAN_N], rcx
+    mov qword [rbp - PRAN_I], 0
+.pran_cmp_loop:
+    mov rcx, [rbp - PRAN_I]
+    cmp rcx, [rbp - PRAN_N]
+    jae .pran_ret
+    mov rdi, rbx
+    mov esi, [rbp - PRAN_NODE]
+    call ast_at
+    mov rsi, rax
+    mov edx, [rbp - PRAN_I]
+    shl edx, 1
+    inc edx
+    mov rdi, rbx
+    call ast_child
+    mov rdi, rbx
+    mov esi, eax
+    mov rdx, [rbp - PRAN_OLD]
+    mov ecx, [rbp - PRAN_NEW]
+    call par_rewrite_ast_name
+    inc qword [rbp - PRAN_I]
+    jmp .pran_cmp_loop
+
+.pran_clist:
+    mov rdi, rbx
+    mov esi, [rbp - PRAN_NODE]
+    call ast_at
+    mov ecx, [rax + AstNode.nchild]
+    mov [rbp - PRAN_N], rcx
+    mov qword [rbp - PRAN_I], 0
+.pran_cl_loop:
+    mov rcx, [rbp - PRAN_I]
+    cmp rcx, [rbp - PRAN_N]
+    jae .pran_ret
+    mov rdi, rbx
+    mov esi, [rbp - PRAN_NODE]
+    call ast_at
+    mov rsi, rax
+    mov edx, [rbp - PRAN_I]
+    mov rdi, rbx
+    call ast_child
+    mov rdi, rbx
+    mov esi, eax
+    mov rdx, [rbp - PRAN_OLD]
+    mov ecx, [rbp - PRAN_NEW]
+    call par_rewrite_ast_name
+    inc qword [rbp - PRAN_I]
+    jmp .pran_cl_loop
+
+.pran_ret:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC par_rewrite_ast_name
 
 ;; ============================================================================
 ;; ps_decorated(rdi=Comp *c) -> rax = AST_DECORATED node, 0 error

@@ -160,7 +160,10 @@ DEF_FUNC func_call
     mov [rsp+8], ecx        ; save positional_count
     mov qword [rsp+24], 0   ; kwargs_dict = NULL
 
-    ; Check too many positional args (unless CO_VARARGS)
+    ; Check too many positional args (unless CO_VARARGS).
+    ; When keyword arguments were also passed, defer this check until after
+    ; Phase 4 (func_bind_kwargs) so unexpected/multiple/posonly keyword errors
+    ; take precedence, matching CPython.
     mov rdi, [rbx + PyFuncObject.func_code]
     mov eax, [rdi + PyCodeObject.co_argcount]
     cmp ecx, eax
@@ -168,9 +171,12 @@ DEF_FUNC func_call
     mov edx, [rdi + PyCodeObject.co_flags]
     test edx, CO_VARARGS
     jnz .args_count_ok
+    cmp qword [rsp+0], 0
+    jne .general_binder
     ; Too many positional args — raise TypeError with CPython-format message
     ; ecx = given positional count, rdi = code object, rbx = func
     mov esi, ecx               ; esi = nargs_given
+    xor edx, edx               ; edx = kwonly_given (0 when no kwargs)
     mov rdi, rbx               ; rdi = func
     call set_too_many_positional
     jmp .fc_refused
@@ -355,6 +361,43 @@ DEF_FUNC func_call
     mov r9, [rsp+24]         ; kwargs_dict (NULL if no CO_VARKEYWORDS)
     call func_bind_kwargs
     ERR_NULL .fc_refused     ; the frame went with the refusal
+
+    ; Deferred too-many-positional check (after keyword validation succeeded).
+    mov rdi, [rbx + PyFuncObject.func_code]
+    mov eax, [rdi + PyCodeObject.co_argcount]
+    mov ecx, [rsp+8]
+    cmp ecx, eax
+    jbe .kw_done
+    test dword [rdi + PyCodeObject.co_flags], CO_VARARGS
+    jnz .kw_done
+    ; Count keyword-only arguments filled in localsplus[co_argcount .. +co_kwonlyargcount)
+    xor edx, edx
+    mov r8d, [rdi + PyCodeObject.co_kwonlyargcount]
+    test r8d, r8d
+    jz .kw_too_many_go
+    movsxd r9, eax
+    movsxd r10, r8d
+    add r10, r9
+.kw_cnt_kwo:
+    cmp r9, r10
+    jge .kw_too_many_go
+    cmp qword [r12 + PyFrame.localsplus + r9*8], 0
+    je .kw_cnt_next
+    inc edx
+.kw_cnt_next:
+    inc r9
+    jmp .kw_cnt_kwo
+.kw_too_many_go:
+    push rdx
+    push rdx
+    mov rdi, r12
+    call frame_free
+    pop rdx
+    pop rdx
+    mov rdi, rbx
+    mov esi, [rsp+8]
+    call set_too_many_positional
+    jmp .fc_refused
 
 .kw_done:
     ; === Phase 5: Apply positional defaults ===
@@ -1582,13 +1625,6 @@ DEF_FUNC func_getattr
     ret
 
 .return_name:
-    ; An assignment wins, as it does for __doc__: `f.__name__ = "x"` is stored
-    ; in func_dict like any other attribute, and reading func_name past it made
-    ; the assignment look like a no-op.  functools.wraps writes both this and
-    ; __qualname__ that way.
-    call .fg_from_dict
-    test rax, rax
-    jnz .return_owned_val
     mov rax, [rbx + PyFuncObject.func_name]
     INCREF rax
     pop r12
@@ -1597,15 +1633,9 @@ DEF_FUNC func_getattr
     ret
 
 .return_qualname:
-    ; The field first, then the dict -- functools.wraps writes __qualname__
-    ; through setattr, which fills the field now, and older code that reached
-    ; into f.__dict__ directly still works.
     mov rax, [rbx + PyFuncObject.func_qualname]
     test rax, rax
     jnz .return_ptr_attr
-    call .fg_from_dict
-    test rax, rax
-    jnz .return_owned_val
     ; Get co_qualname from the code object
     mov rax, [rbx + PyFuncObject.func_code]
     mov rax, [rax + PyCodeObject.co_qualname]
@@ -1715,22 +1745,6 @@ DEF_FUNC func_getattr
     pop r12
     pop rbx
     leave
-    ret
-
-;; .fg_from_dict -> rax = the attribute Value out of func_dict, owned, or 0.
-;; rbx = the function, r12 = the name.
-.fg_from_dict:
-    mov rdi, [rbx + PyFuncObject.func_dict]
-    test rdi, rdi
-    jz .fgfd_none
-    mov rsi, r12
-    call dict_get
-    ERR_PENDING .fgfd_raised
-    test rax, rax
-    jz .fgfd_none
-    ret
-.fgfd_none:
-    xor eax, eax
     ret
 
 .return_doc:
@@ -1906,8 +1920,8 @@ DEF_FUNC func_getattr
     INCREF rax
     jmp .rb_ret
 .rtp_empty:
-    xor edi, edi
-    call tuple_new
+    extern empty_tuple_singleton
+    lea rax, [rel empty_tuple_singleton]
     pop r12
     pop rbx
     leave
@@ -1919,9 +1933,6 @@ DEF_FUNC func_getattr
     pop rbx
     leave
     ret
-.fgfd_raised:                   ; inside .fg_from_dict: drop its return address
-    add rsp, 8
-    jmp .not_found
 .fg_module_miss:                ; no __name__ in the globals, or they could not be searched
     cmp qword [gs:ThreadState.current_exception], 0
     je .doc_none
@@ -1965,29 +1976,31 @@ DEF_FUNC func_repr, 8            ; 1 pushes, so rsp is 16-aligned
 END_FUNC func_repr
 
 ;; ============================================================================
-;; set_too_many_positional(PyFuncObject *func, int nargs_given)
+;; set_too_many_positional(PyFuncObject *func, int nargs_given, int kwonly_given)
 ;;   -> rax = 0, always, with the TypeError pending
 ;; CPython's message:
 ;;   "qualname() takes N positional arguments but M were given"
 ;;   or "qualname() takes from N to M positional arguments but K were given"
-;; rdi = func, esi = nargs_given
+;;   or "... but M positional argument(s) (and K keyword-only argument(s)) were given"
+;; rdi = func, esi = nargs_given, edx = kwonly_given
 ;; ============================================================================
-RTMP_BUF  equ 256
-; Whether the count being reported is 1.  CPython pluralises "argument" on
-; that count rather than unconditionally, so "takes 1 positional arguments"
-; was wrong -- and only in the exact-count form: the "from N to M" wording is
-; always plural.  A slot rather than a register, because this function's
-; push list sets the frame's alignment.
+RTMP_BUF      equ 320
 RTMP_SINGULAR equ RTMP_BUF + 8
-RTMP_FRAME equ RTMP_BUF + 24
+RTMP_KWONLY   equ RTMP_BUF + 16
+RTMP_FRAME    equ RTMP_BUF + 32
 DEF_FUNC set_too_many_positional, RTMP_FRAME
     push rbx
     push r12
     mov rbx, rdi               ; func
     mov r12d, esi              ; nargs_given
     mov qword [rbp - RTMP_SINGULAR], 0
+    movsxd rax, edx
+    mov [rbp - RTMP_KWONLY], rax
 
-    ; Get qualname C-string
+    ; Get qualname C-string (prefer overridden func_qualname over co_qualname)
+    mov rdi, [rbx + PyFuncObject.func_qualname]
+    test rdi, rdi
+    jnz .rtmp_have_name
     mov rax, [rbx + PyFuncObject.func_code]
     mov rdi, [rax + PyCodeObject.co_qualname]
     test rdi, rdi
@@ -2081,6 +2094,9 @@ DEF_FUNC set_too_many_positional, RTMP_FRAME
     mov eax, r12d              ; given
     call .rtmp_itoa
 
+    cmp qword [rbp - RTMP_KWONLY], 0
+    jne .rtmp_with_kwonly
+
     ; " were given" or " was given"
     cmp r12d, 1
     je .rtmp_was
@@ -2094,6 +2110,30 @@ DEF_FUNC set_too_many_positional, RTMP_FRAME
 .rtmp_was:
     push rdi
     lea rsi, [rel rtmp_was_given]
+    call .rtmp_strcpy
+    pop rdi
+    add rdi, rax
+    jmp .rtmp_finish
+
+.rtmp_with_kwonly:
+    ; " positional argument(s) (and K keyword-only argument(s)) were given"
+    push rdi
+    lea rsi, [rel rtmp_given_pos_args]
+    cmp r12d, 1
+    jne .rtmp_gpos_pl
+    lea rsi, [rel rtmp_given_pos_arg]
+.rtmp_gpos_pl:
+    call .rtmp_strcpy
+    pop rdi
+    add rdi, rax
+    mov eax, [rbp - RTMP_KWONLY]
+    call .rtmp_itoa
+    push rdi
+    lea rsi, [rel rtmp_given_kwo_args]
+    cmp qword [rbp - RTMP_KWONLY], 1
+    jne .rtmp_gkwo_pl
+    lea rsi, [rel rtmp_given_kwo_arg]
+.rtmp_gkwo_pl:
     call .rtmp_strcpy
     pop rdi
     add rdi, rax
@@ -2168,10 +2208,14 @@ DEF_FUNC set_too_many_positional, RTMP_FRAME
 END_FUNC set_too_many_positional
 
 section .rodata
-rtmp_pos_args:     db " positional arguments but ", 0
-rtmp_pos_arg:      db " positional argument but ", 0
-rtmp_were_given:   db " were given", 0
-rtmp_was_given:    db " was given", 0
+rtmp_pos_args:       db " positional arguments but ", 0
+rtmp_pos_arg:        db " positional argument but ", 0
+rtmp_were_given:     db " were given", 0
+rtmp_was_given:      db " was given", 0
+rtmp_given_pos_args: db " positional arguments (and ", 0
+rtmp_given_pos_arg:  db " positional argument (and ", 0
+rtmp_given_kwo_args: db " keyword-only arguments) were given", 0
+rtmp_given_kwo_arg:  db " keyword-only argument) were given", 0
 
 section .text
 

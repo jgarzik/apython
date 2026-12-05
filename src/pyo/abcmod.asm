@@ -499,7 +499,9 @@ DEF_FUNC_LOCAL abc_compute_abstracts, CA_FRAME
     mov [rbp - CA_KEY], rax
     mov rdi, [rbp - CA_CLS]
     mov rsi, rax
-    call type_getattr
+    mov rdx, -1                 ; direct MRO lookup (skip metaclass __getattribute__/__getattr__)
+    extern type_getattr_meta
+    call type_getattr_meta      ; err: 0 is absent (no user hooks invoked)
     test rax, rax
     jz .ca_names_drop_key
     push rax
@@ -757,7 +759,8 @@ DEF_FUNC abc_subclasscheck, SC_FRAME
     mov rbx, rax
     mov rdi, [rbp - SC_CLS]
     mov rsi, rbx
-    call type_getattr
+    mov rdx, -1                 ; direct MRO lookup (skip metaclass __getattribute__/__getattr__)
+    call type_getattr_meta      ; err: 0 is absent (no user hooks invoked)
     mov r12, rax
     mov rdi, rbx
     call obj_decref
@@ -775,7 +778,12 @@ DEF_FUNC abc_subclasscheck, SC_FRAME
     extern classmethod_type
     lea rdx, [rel classmethod_type]
     cmp rcx, rdx
+    je .hook_cm
+    extern classmethod_descriptor_type
+    lea rdx, [rel classmethod_descriptor_type]
+    cmp rcx, rdx
     jne .hook_plain
+.hook_cm:
     mov rdx, [rax + PyClassMethodObject.cm_callable]
     test rdx, rdx
     jz .hook_release

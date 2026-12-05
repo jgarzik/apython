@@ -1042,8 +1042,8 @@ extern obj_incref
 ;; Fails: 0
 ;; ============================================================================
 extern type_is_subtype
-MPC_ARG   equ 8             ; the argument, kept across type_is_subtype
-MPC_FRAME equ 16            ; + 0 pushes = 16, and a call needs 8 more
+MPC_ARG   equ 8
+MPC_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 DEF_FUNC mappingproxy_construct, MPC_FRAME
     cmp rdx, 1
     jne .mpc_arity
@@ -1054,23 +1054,15 @@ DEF_FUNC mappingproxy_construct, MPC_FRAME
     test rdi, rdi
     jz .mpc_error
     mov rax, [rdi + PyObject.ob_type]
-    ; A proxy of a proxy wraps the same dict, as CPython's does.
-    lea rcx, [rel mappingproxy_type]
-    cmp rax, rcx
-    je .mpc_unwrap
-    ; A dict SUBCLASS is a dict: `ob_type is dict_type` refused OrderedDict,
-    ; which is what stopped inspect.signature.  A subtype test and not a
-    ; protocol probe, because the slots below reach real dict internals.
-    mov rdi, rax
-    lea rsi, [rel dict_type]
-    call type_is_subtype
-    test eax, eax
+    ; Match CPython Objects/descrobject.c:mappingproxy_check_mapping:
+    ; PyMapping_Check(m) && !PyList_Check(m) && !PyTuple_Check(m)
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_LIST_SUBCLASS | TYPE_FLAG_TUPLE_SUBCLASS
+    jnz .mpc_error
+    mov rcx, [rax + PyTypeObject.tp_as_mapping]
+    test rcx, rcx
     jz .mpc_error
-    mov rdi, [rbp - MPC_ARG]
-    jmp .mpc_wrap
-.mpc_unwrap:
-    mov rdi, [rdi + PyMappingProxyObject.mp_mapping]
-.mpc_wrap:
+    cmp qword [rcx + PyMappingMethods.mp_subscript], 0
+    je .mpc_error
     call mappingproxy_new
     leave
     ret
@@ -1080,7 +1072,7 @@ DEF_FUNC mappingproxy_construct, MPC_FRAME
     call set_type_error_with_name
     jmp .mpc_fail
 .mpc_arity:
-    SET_EXC exc_TypeError_type, "mappingproxy() argument must be a mapping, not a sequence"
+    SET_EXC exc_TypeError_type, "mappingproxy() takes exactly 1 argument"
 .mpc_fail:
     RET_NULL
     leave
@@ -1122,34 +1114,101 @@ DEF_FUNC_LOCAL mappingproxy_dealloc, 8            ; 1 pushes, so rsp is 16-align
     ret
 END_FUNC mappingproxy_dealloc
 
-; Everything below just forwards to the wrapped dict.
+; Delegate slots to the wrapped mapping (fast path for exact dict).
+extern dict_type
 ;; mappingproxy_subscript(rdi=proxy, rsi=key Value) -> rax = Value
+;; Fails: 0
+global mappingproxy_subscript
 DEF_FUNC_BARE mappingproxy_subscript
     mov rdi, [rdi + PyMappingProxyObject.mp_mapping]
+    mov rax, [rdi + PyObject.ob_type]
+    lea rcx, [rel dict_type]
+    cmp rax, rcx
     extern dict_subscript
-    jmp dict_subscript
+    je dict_subscript
+    mov rcx, [rax + PyTypeObject.tp_as_mapping]
+    test rcx, rcx
+    jz .mps_err
+    mov rax, [rcx + PyMappingMethods.mp_subscript]
+    test rax, rax
+    jz .mps_err
+    jmp rax
+.mps_err:
+    sub rsp, 8
+    SET_EXC exc_TypeError_type, "object is not subscriptable"
+    add rsp, 8
+    xor eax, eax
+    ret
 END_FUNC mappingproxy_subscript
 
 ;; mappingproxy_len(rdi=proxy) -> rax = int64_t
+;; Fails: -1
+global mappingproxy_len
 DEF_FUNC_BARE mappingproxy_len
     mov rdi, [rdi + PyMappingProxyObject.mp_mapping]
+    mov rax, [rdi + PyObject.ob_type]
+    lea rcx, [rel dict_type]
+    cmp rax, rcx
     extern dict_len
-    jmp dict_len
+    je dict_len
+    mov rcx, [rax + PyTypeObject.tp_as_mapping]
+    test rcx, rcx
+    jz .mpl_try_seq
+    mov rdx, [rcx + PyMappingMethods.mp_length]
+    test rdx, rdx
+    jnz .mpl_go
+.mpl_try_seq:
+    mov rcx, [rax + PyTypeObject.tp_as_sequence]
+    test rcx, rcx
+    jz .mpl_err
+    mov rdx, [rcx + PySequenceMethods.sq_length]
+    test rdx, rdx
+    jz .mpl_err
+.mpl_go:
+    jmp rdx
+.mpl_err:
+    sub rsp, 8
+    SET_EXC exc_TypeError_type, "object has no len()"
+    add rsp, 8
+    mov rax, -1
+    ret
 END_FUNC mappingproxy_len
 
 ;; mappingproxy_contains(rdi=proxy, rsi=key Value) -> rax = 1, 0, or -1
+;; Fails: -1
+global mappingproxy_contains
 DEF_FUNC_BARE mappingproxy_contains
     mov rdi, [rdi + PyMappingProxyObject.mp_mapping]
+    mov rax, [rdi + PyObject.ob_type]
+    lea rcx, [rel dict_type]
+    cmp rax, rcx
     extern dict_contains
-    jmp dict_contains
+    je dict_contains
+    extern mappingproxy_contains_generic
+    jmp mappingproxy_contains_generic
 END_FUNC mappingproxy_contains
 
-;; mappingproxy_iter(rdi=proxy) -> rax = PyDictIterObject*
+;; mappingproxy_iter(rdi=proxy) -> rax = iterator
+;; Fails: 0
+global mappingproxy_iter
 DEF_FUNC_BARE mappingproxy_iter
     mov rdi, [rdi + PyMappingProxyObject.mp_mapping]
+    mov rax, [rdi + PyObject.ob_type]
+    lea rcx, [rel dict_type]
+    cmp rax, rcx
     extern dict_tp_iter
-    jmp dict_tp_iter
+    je dict_tp_iter
+    extern get_iterator
+    jmp get_iterator
 END_FUNC mappingproxy_iter
+
+;; mappingproxy_hash(rdi=proxy) -> rax = hash int64_t, or -1 on TypeError
+;; Fails: -1
+DEF_FUNC_BARE mappingproxy_hash
+    mov rdi, [rdi + PyMappingProxyObject.mp_mapping]
+    extern obj_hash
+    jmp obj_hash
+END_FUNC mappingproxy_hash
 
 ;; mappingproxy_str(rdi=proxy) -> rax = PyStrObject*
 ;; Fails: 0
@@ -1234,9 +1293,10 @@ DEF_FUNC_BARE mappingproxy_richcompare
     jmp obj_richcompare
 END_FUNC mappingproxy_richcompare
 
-;; mappingproxy_nb_or(rdi=left, rsi=right) -> rax = new dict or 0 (NotImplemented)
+;; mappingproxy_nb_or(rdi=left, rsi=right) -> rax = merged mapping or 0 (NotImplemented)
 ;; Supports PEP 584 `mp | d`, `d | mp`, and `mp1 | mp2`.
 ;; Fails: 0?
+global mappingproxy_nb_or
 DEF_FUNC_BARE mappingproxy_nb_or
     lea rcx, [rel mappingproxy_type]
     V_TEST_PTR rdi, rax
@@ -1251,74 +1311,19 @@ DEF_FUNC_BARE mappingproxy_nb_or
     jne .mp_or_go
     mov rsi, [rsi + PyMappingProxyObject.mp_mapping]
 .mp_or_go:
-    extern dict_nb_or
-    jmp dict_nb_or
+    extern mappingproxy_nb_or_generic
+    jmp mappingproxy_nb_or_generic
 END_FUNC mappingproxy_nb_or
 
-;; mappingproxy_getattr(rdi=proxy, rsi=PyStrObject *name) -> (rax=method, edx=TAG_PTR) or (0, 0)
-MPG_MAP   equ 8
-MPG_NAME  equ 16
-MPG_PTR   equ 24
-MPG_FRAME equ 32            ; + 0 pushes = 32
-DEF_FUNC mappingproxy_getattr, MPG_FRAME
-    ; A proxy is read-only, so the methods that would write through it are
-    ; refused before the wrapped dict is consulted.  Without this, giving dict
-    ; a __setitem__ method made `C.__dict__.__setitem__(k, v)` quietly mutate
-    ; the class.
-    mov [rbp - MPG_MAP], rdi
-    mov [rbp - MPG_NAME], rsi
-    lea rax, [rel mpg_readonly_names]
-    mov [rbp - MPG_PTR], rax
-.mpg_deny_loop:
-    mov rax, [rbp - MPG_PTR]
-    mov rsi, [rax]
-    test rsi, rsi
-    jz .mpg_allowed
-    add qword [rbp - MPG_PTR], 8
-    mov rdi, [rbp - MPG_NAME]
-    add rdi, PyStrObject.data
-    extern ap_strcmp
-    call ap_strcmp
-    test eax, eax
-    jnz .mpg_deny_loop
+;; mappingproxy_nb_ior(rdi=self, rsi=other) -> rax = 0 (always raises TypeError)
+;; Fails: 0
+global mappingproxy_nb_ior
+DEF_FUNC mappingproxy_nb_ior
+    SET_EXC exc_TypeError_type, "'|=' is not supported by mappingproxy; use '|' instead"
     xor eax, eax
-    xor edx, edx
     leave
     ret
-
-.mpg_allowed:
-    mov rdi, [rbp - MPG_MAP]
-    mov rsi, [rbp - MPG_NAME]
-    ; keys/values/items/get and the rest live on the wrapped dict
-    mov rdi, [rdi + PyMappingProxyObject.mp_mapping]
-    extern dict_type
-    mov rax, [rel dict_type + PyTypeObject.tp_dict]
-    test rax, rax
-    jz .mpg_none
-    push rdi
-    mov rdi, rax
-    call dict_get_mro
-    pop rdi
-    test rax, rax
-    jz .mpg_none
-    ; bind it to the wrapped dict, so proxy.keys() reads the dict
-    extern method_new
-    push rax                    ; save owned func from dict_get_mro
-    mov rsi, rdi
-    mov rdi, rax
-    call method_new
-    pop rdi
-    push rax
-    call obj_decref
-    pop rax
-    leave
-    ret
-.mpg_none:
-    xor eax, eax
-    xor edx, edx
-    leave
-    ret
-END_FUNC mappingproxy_getattr
+END_FUNC mappingproxy_nb_ior
 
 
 ;; ============================================================================
@@ -1368,9 +1373,12 @@ END_FUNC getset_descr_new
 ;; through them.
 ;; ============================================================================
 GDA_SELF  equ 8
+GDA_NAME  equ 16
 GDA_FRAME equ 16            ; + 0 pushes = 16
-DEF_FUNC_LOCAL getset_descr_getattr, GDA_FRAME
+global getset_descr_getattr
+DEF_FUNC getset_descr_getattr, GDA_FRAME
     mov [rbp - GDA_SELF], rdi
+    mov [rbp - GDA_NAME], rsi
     test rsi, rsi
     jz .gda_miss
     mov rax, [rsi + PyObject.ob_type]
@@ -1379,26 +1387,31 @@ DEF_FUNC_LOCAL getset_descr_getattr, GDA_FRAME
     jne .gda_miss
 
     lea rdi, [rsi + PyStrObject.data]
-    push rsi
     CSTRING rsi, "__name__"
     call ap_strcmp
-    pop rsi
     test eax, eax
     jz .gda_name
 
-    lea rdi, [rsi + PyStrObject.data]
-    push rsi
+    mov rdi, [rbp - GDA_NAME]
+    lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "__qualname__"
     call ap_strcmp
-    pop rsi
     test eax, eax
     jz .gda_qualname
 
-    lea rdi, [rsi + PyStrObject.data]
+    mov rdi, [rbp - GDA_NAME]
+    lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "__objclass__"
     call ap_strcmp
     test eax, eax
     jz .gda_objclass
+
+    mov rdi, [rbp - GDA_NAME]
+    lea rdi, [rdi + PyStrObject.data]
+    CSTRING rsi, "__doc__"
+    call ap_strcmp
+    test eax, eax
+    jz .gda_doc
 .gda_miss:
     xor eax, eax
     xor edx, edx
@@ -1451,6 +1464,59 @@ DEF_FUNC_LOCAL getset_descr_getattr, GDA_FRAME
     push rax
     call obj_incref
     pop rax
+    leave
+    ret
+
+.gda_doc:
+    mov rax, [rbp - GDA_SELF]
+    mov rcx, [rax + PyGetSetDescrObject.gs_owner]
+    test rcx, rcx
+    jz .gda_doc_none
+    mov rdx, [rax + PyGetSetDescrObject.gs_name]
+    test rdx, rdx
+    jz .gda_doc_none
+    ; Heaptypes carry CPython's standard docstrings for __dict__ and __weakref__.
+    test dword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jz .gda_doc_static
+    lea rdi, [rdx + PyStrObject.data]
+    CSTRING rsi, "__dict__"
+    call ap_strcmp
+    test eax, eax
+    jnz .gda_doc_chk_wr
+    CSTRING rdi, "dictionary for instance variables"
+    call str_from_cstr
+    leave
+    ret
+.gda_doc_chk_wr:
+    mov rax, [rbp - GDA_SELF]
+    mov rdx, [rax + PyGetSetDescrObject.gs_name]
+    lea rdi, [rdx + PyStrObject.data]
+    CSTRING rsi, "__weakref__"
+    call ap_strcmp
+    test eax, eax
+    jnz .gda_doc_none
+    CSTRING rdi, "list of weak references to the object"
+    call str_from_cstr
+    leave
+    ret
+.gda_doc_static:
+    mov rdi, [rcx + PyTypeObject.tp_name]
+    test rdi, rdi
+    jz .gda_doc_none
+    lea rsi, [rdx + PyStrObject.data]
+    extern builtin_doc_lookup
+    call builtin_doc_lookup
+    test rax, rax
+    jz .gda_doc_none
+    mov rdi, [rax + 24]                 ; BDOC_DOC
+    test rdi, rdi
+    jz .gda_doc_none
+    call str_from_cstr
+    leave
+    ret
+.gda_doc_none:
+    lea rax, [rel none_singleton]
+    INCREF rax
     leave
     ret
 END_FUNC getset_descr_getattr
@@ -2362,6 +2428,7 @@ section .data
 sm_name_str: db "staticmethod", 0
 align 8
 cm_name_str: db "classmethod", 0
+cmd_name_str: db "classmethod_descriptor", 0
 prop_name_str: db "property", 0
 
 ;; ============================================================================
@@ -2727,6 +2794,44 @@ classmethod_type:
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
 
+; classmethod_descriptor_type - C/builtin classmethod descriptor (types.ClassMethodDescriptorType)
+extern classmethod_descr_repr
+extern classmethod_descr_call
+extern classmethod_descr_getattr
+align 8
+global classmethod_descriptor_type
+classmethod_descriptor_type:
+    dq 0x00000000FFFFFFFF       ; ob_ref_local=IMMORTAL, ob_ref_shared=0
+    dq 0                        ; ob_tid=0 (immortal), ob_mutex=0
+    dq type_type                ; ob_type
+    dq cmd_name_str             ; tp_name
+    dq PyClassMethodObject_size ; tp_basicsize
+    dq classmethod_dealloc      ; tp_dealloc
+    dq classmethod_descr_repr   ; tp_repr
+    dq classmethod_descr_repr   ; tp_str
+    dq 0                        ; tp_hash
+    dq classmethod_descr_call   ; tp_call
+    dq classmethod_descr_getattr ; tp_getattr
+    dq 0                        ; tp_setattr
+    dq 0                        ; tp_richcompare
+    dq 0                        ; tp_iter
+    dq 0                        ; tp_iternext
+    dq 0                        ; tp_init
+    dq 0                        ; tp_new (not directly instantiable)
+    dq 0                        ; tp_as_number
+    dq 0                        ; tp_as_sequence
+    dq 0                        ; tp_as_mapping
+    dq 0                        ; tp_base
+    dq 0                        ; tp_dict
+    dq 0                        ; tp_mro
+    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_FINAL ; tp_flags
+    dq 0                        ; tp_bases
+    dq classmethod_traverse     ; tp_traverse
+    dq classmethod_clear        ; tp_clear
+    dq 0                        ; tp_dictoffset
+    dq 0                        ; tp_tailslots
+    dq 0                        ; tp_as_buffer
+
 ; property_type - type descriptor for property descriptor
 align 8
 global property_type
@@ -2924,9 +3029,9 @@ mappingproxy_type:
     dq mappingproxy_dealloc         ; tp_dealloc
     dq mappingproxy_repr            ; tp_repr
     dq mappingproxy_str             ; tp_str
-    dq 0                            ; tp_hash
+    dq mappingproxy_hash            ; tp_hash
     dq 0                            ; tp_call
-    dq mappingproxy_getattr         ; tp_getattr
+    dq 0                            ; tp_getattr
     dq 0                            ; tp_setattr
     dq mappingproxy_richcompare     ; tp_richcompare
     dq mappingproxy_iter            ; tp_iter
@@ -2949,11 +3054,14 @@ mappingproxy_type:
 
 align 8
 mappingproxy_number_methods:
-    dq 0, 0, 0, 0, 0, 0, 0, 0       ; add..positive
-    dq 0, 0, 0, 0, 0, 0, 0          ; absolute..xor
+    dq 0, 0, 0, 0, 0, 0, 0, 0       ; add..positive (+0..+56)
+    dq 0, 0, 0, 0, 0, 0, 0          ; absolute..xor (+64..+112)
     dq mappingproxy_nb_or           ; nb_or +120
-    dq 0, 0, 0, 0, 0                ; int..index
-    dq 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 ; inplace slots
+    dq 0, 0, 0, 0, 0                ; int..index (+128..+160)
+    dq 0, 0, 0, 0, 0, 0, 0, 0, 0    ; iadd..ixor (+168..+232)
+    dq mappingproxy_nb_ior          ; nb_ior +240
+    dq 0, 0                         ; ifloor_divide, itrue_divide (+248..+256)
+    dq 0, 0                         ; matmul, imatmul (+264..+272)
 
 align 8
 mappingproxy_seq_methods:
@@ -2967,20 +3075,6 @@ mappingproxy_map_methods:
     dq mappingproxy_len             ; mp_length
     dq mappingproxy_subscript       ; mp_subscript
     dq 0                            ; mp_ass_subscript
-
-
-section .rodata
-mpg_n_setitem: db "__setitem__", 0
-mpg_n_delitem: db "__delitem__", 0
-mpg_n_clear:   db "clear", 0
-mpg_n_pop:     db "pop", 0
-mpg_n_popitem: db "popitem", 0
-mpg_n_setdefault: db "setdefault", 0
-mpg_n_update:  db "update", 0
-align 8
-mpg_readonly_names:
-    dq mpg_n_setitem, mpg_n_delitem, mpg_n_clear, mpg_n_pop
-    dq mpg_n_popitem, mpg_n_setdefault, mpg_n_update, 0
 
 section .text
 
