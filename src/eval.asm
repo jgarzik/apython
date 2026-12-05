@@ -126,6 +126,8 @@ extern op_store_attr_instance_value
 extern op_store_attr_slot
 extern op_call_py_exact_args
 extern op_call_builtin_method
+extern op_call_list_append_pop
+extern op_call_list_append_pop_s1
 extern op_load_attr_property
 extern op_unpack_sequence_list
 extern op_binary_subscr_tuple_int
@@ -1920,7 +1922,7 @@ opcode_table:
     dq op_binary_op_add_int_store_fast  ; 219 = BINARY_OP_ADD_INT_STORE_FAST (superinstruction)
     dq op_binary_op_subtract_int_store_fast ; 220 = BINARY_OP_SUBTRACT_INT_STORE_FAST (superinstruction)
     dq op_for_iter_range_store_fast     ; 221 = FOR_ITER_RANGE_STORE_FAST (superinstruction)
-    dq op_unimplemented      ; 222
+    dq op_call_list_append_pop          ; 222 = CALL_LIST_APPEND_POP (superinstruction)
     dq op_unimplemented      ; 223
     dq op_unimplemented      ; 224
     dq op_unimplemented      ; 225
@@ -2036,7 +2038,9 @@ opcode_table_s1:
     dq eval_s1_spill_dispatch            ; 218
     dq op_binary_op_add_int_store_fast_s1      ; 219 = BINARY_OP_ADD_INT_STORE_FAST
     dq op_binary_op_subtract_int_store_fast_s1 ; 220 = BINARY_OP_SUBTRACT_INT_STORE_FAST
-    times 35 dq eval_s1_spill_dispatch         ; 221..255
+    dq eval_s1_spill_dispatch                  ; 221 = FOR_ITER_RANGE_STORE_FAST
+    dq op_call_list_append_pop_s1              ; 222 = CALL_LIST_APPEND_POP
+    times 33 dq eval_s1_spill_dispatch         ; 223..255
 %if ($ - opcode_table_s1) != 256 * 8
     %error "opcode_table_s1 must contain exactly 256 entries"
 %endif
