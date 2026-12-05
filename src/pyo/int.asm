@@ -274,16 +274,23 @@ END_FUNC int_from_i64_gmp
 ;; Allocates a GMP-backed PyIntObject (reusing ts_gmp_int_freelist when
 ;; available) and initializes its mpz_t to val via __gmpz_set_si.
 ;; ============================================================================
-DEF_FUNC smallint_to_pyint          ; 2 pushes = 16, 16-aligned
+STP_RSP   equ 8
+STP_FRAME equ 16                    ; + 2 pushes = 32, 16-aligned
+DEF_FUNC smallint_to_pyint, STP_FRAME
     push rbx
     push r12
     mov r12, rdi
+    ; Dynamically align rsp before calling GMP: callers in int.asm may invoke
+    ; smallint_to_pyint across an odd push.
+    mov [rbp - STP_RSP], rsp
+    and rsp, -16
     call int_new_gmp
     mov rbx, rax
     lea rdi, [rbx + PyIntObject.mpz]
     mov rsi, r12
     extern __gmpz_set_si
     call __gmpz_set_si wrt ..plt
+    mov rsp, [rbp - STP_RSP]
     mov rax, rbx
     pop r12
     pop rbx
