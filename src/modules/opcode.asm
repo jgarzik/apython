@@ -320,6 +320,148 @@ DEF_FUNC_LOCAL opc_stack_effect_fn, OSE_FRAME
 END_FUNC opc_stack_effect_fn
 
 ;; ============================================================================
+;; opc_stack_effect_raw(edi = opcode, esi = oparg) -> eax = stack effect delta
+;;   (SE_INVALID = -128 on unknown/invalid opcode; jump = None -> max)
+;; ============================================================================
+global opc_stack_effect_raw
+DEF_FUNC_BARE opc_stack_effect_raw
+    test edi, edi
+    js .osr_invalid
+    cmp edi, MAX_PSEUDO
+    jg .osr_invalid
+    lea r8, [rel opc_effect_table]
+    movsx eax, byte [r8 + rdi*2]        ; eff_nojump
+    movsx edx, byte [r8 + rdi*2 + 1]    ; eff_jump
+    cmp eax, SE_INVALID
+    je .osr_invalid
+    cmp eax, SE_SPECIAL
+    je .osr_special
+    cmp edx, eax
+    cmovg eax, edx                      ; jump = None -> max(nojump, jump)
+    ret
+
+.osr_special:
+    mov ecx, esi
+    cmp edi, 92                         ; UNPACK_SEQUENCE: oparg - 1
+    je .osr_unpack_seq
+    cmp edi, 94                         ; UNPACK_EX: (oparg & 0xFF) + (oparg >> 8)
+    je .osr_unpack_ex
+    cmp edi, 102                        ; BUILD_TUPLE: 1 - oparg
+    je .osr_1_minus
+    cmp edi, 103                        ; BUILD_LIST: 1 - oparg
+    je .osr_1_minus
+    cmp edi, 104                        ; BUILD_SET: 1 - oparg
+    je .osr_1_minus
+    cmp edi, 105                        ; BUILD_MAP: 1 - 2*oparg
+    je .osr_build_map
+    cmp edi, 106                        ; LOAD_ATTR: oparg & 1
+    je .osr_load_attr
+    cmp edi, 116                        ; LOAD_GLOBAL: 1 + (oparg & 1)
+    je .osr_load_global
+    cmp edi, 130                        ; RAISE_VARARGS: -oparg
+    je .osr_neg
+    cmp edi, 132                        ; MAKE_FUNCTION: -popcount(oparg & 0x0F)
+    je .osr_make_func
+    cmp edi, 133                        ; BUILD_SLICE: (oparg == 3) ? -2 : -1
+    je .osr_build_slice
+    cmp edi, 141                        ; LOAD_SUPER_ATTR: (oparg & 1) - 2
+    je .osr_load_super
+    cmp edi, 142                        ; CALL_FUNCTION_EX: -2 - (oparg & 1)
+    je .osr_call_ex
+    cmp edi, 155                        ; FORMAT_VALUE: ((oparg & 4) == 4) ? -1 : 0
+    je .osr_format_val
+    cmp edi, 156                        ; BUILD_CONST_KEY_MAP: -oparg
+    je .osr_neg
+    cmp edi, 157                        ; BUILD_STRING: 1 - oparg
+    je .osr_1_minus
+    cmp edi, 171                        ; CALL: -1 - oparg
+    je .osr_call
+    cmp edi, 237                        ; INSTRUMENTED_LOAD_SUPER_ATTR
+    je .osr_load_super
+.osr_invalid:
+    mov eax, SE_INVALID
+    ret
+.osr_unpack_seq:
+    lea eax, [rcx - 1]
+    ret
+.osr_unpack_ex:
+    mov eax, ecx
+    and eax, 0xFF
+    shr ecx, 8
+    add eax, ecx
+    ret
+.osr_1_minus:
+    mov eax, 1
+    sub eax, ecx
+    ret
+.osr_build_map:
+    mov eax, 1
+    sub eax, ecx
+    sub eax, ecx
+    ret
+.osr_load_attr:
+    mov eax, ecx
+    and eax, 1
+    ret
+.osr_load_global:
+    mov eax, ecx
+    and eax, 1
+    inc eax
+    ret
+.osr_neg:
+    mov eax, ecx
+    neg eax
+    ret
+.osr_make_func:
+    and ecx, 0x0F
+    xor eax, eax
+    test ecx, 1
+    jz .osr_mf2
+    dec eax
+.osr_mf2:
+    test ecx, 2
+    jz .osr_mf4
+    dec eax
+.osr_mf4:
+    test ecx, 4
+    jz .osr_mf8
+    dec eax
+.osr_mf8:
+    test ecx, 8
+    jz .osr_ret
+    dec eax
+.osr_ret:
+    ret
+.osr_build_slice:
+    mov eax, -1
+    cmp ecx, 3
+    jne .osr_ret
+    mov eax, -2
+    ret
+.osr_load_super:
+    mov eax, ecx
+    and eax, 1
+    sub eax, 2
+    ret
+.osr_call_ex:
+    mov eax, -2
+    test ecx, 1
+    jz .osr_ret
+    dec eax
+    ret
+.osr_format_val:
+    xor eax, eax
+    test ecx, FVS_HAVE_SPEC
+    jz .osr_ret
+    mov eax, -1
+    ret
+.osr_call:
+    mov eax, -1
+    sub eax, ecx
+    ret
+END_FUNC opc_stack_effect_raw
+
+;; ============================================================================
 ;; opc_get_spec_stats_fn(rdi = args, rsi = nargs) -> None
 ;; _opcode.get_specialization_stats() -> None
 ;; ============================================================================

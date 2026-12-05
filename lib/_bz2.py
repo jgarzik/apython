@@ -16,6 +16,7 @@ OSError rather than silently becoming the wrong class.
 
 import _bz2core
 import _thread
+import _threadcore
 
 __all__ = ["BZ2Compressor", "BZ2Decompressor"]
 
@@ -51,7 +52,7 @@ class _Stream:
 
     def __init__(self, mode, level):
         self._handle = -1
-        self._lock = _thread.allocate_lock()
+        self._lock = _threadcore.internal_lock_new()
         try:
             self._handle = _bz2core.stream_new(mode, level)
         except ValueError as e:

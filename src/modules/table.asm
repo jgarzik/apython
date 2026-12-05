@@ -46,6 +46,7 @@ extern gdbm_module_create
 extern heapq_module_create
 extern json_module_create
 extern locale_module_create
+extern lsprof_module_create
 extern lzma_module_create
 extern opcode_module_create
 extern picklecore_module_create
@@ -105,6 +106,7 @@ bm_n_gdbm:     db "_gdbm", 0
 bm_n_heapq:    db "_heapq", 0
 bm_n_json:     db "_json", 0
 bm_n_locale:   db "_locale", 0
+bm_n_lsprof:   db "_lsprof", 0
 bm_n_lzmacore: db "_lzmacore", 0
 bm_n_opcode:   db "_opcode", 0
 bm_n_picklecore: db "_picklecore", 0
@@ -153,6 +155,7 @@ builtin_module_table:
     dq bm_n_heapq,    heapq_module_create
     dq bm_n_json,     json_module_create
     dq bm_n_locale,   locale_module_create
+    dq bm_n_lsprof,   lsprof_module_create
     dq bm_n_lzmacore, lzma_module_create
     dq bm_n_multiprocessing, multiprocessing_module_create
     dq bm_n_hashlib,  hashlib_module_create

@@ -48,10 +48,13 @@ extern stw_reset_after_fork
 extern brc_register_thread
 extern brc_drain_thread
 extern brc_reset_after_fork
+extern alloc_fork_prepare
+extern alloc_fork_done
 extern alloc_reset_after_fork
 extern tracemalloc_fork_prepare
 extern tracemalloc_fork_done
 extern faultdump_thread_exit, faultdump_after_fork, faulthandler_after_fork
+extern faulthandler_install_altstack
 extern systrace_after_fork_child
 extern weakref_reset_after_fork
 extern gc_reset_after_fork
@@ -92,6 +95,14 @@ global tstate_list_lock
 tstate_list_lock:   dd 0
                     dd 0
 
+; Monotonic fork generation counter (incremented in every forked child) and a
+; futex serializing lazy post-fork reinit of internal stand-in locks.
+global rt_fork_gen
+rt_fork_gen:        dq 0
+global rt_fork_reinit_lock
+rt_fork_reinit_lock: dd 0
+                    dd 0
+
 section .text
 
 ;; ============================================================================
@@ -128,6 +139,7 @@ DEF_FUNC gil_init
     mov edi, [rel rt_tstate_key]
     mov rsi, [gs:ThreadState.ts_self]
     call pthread_setspecific
+    call faulthandler_install_altstack
     leave
     ret
 END_FUNC gil_init
@@ -361,12 +373,20 @@ DEF_FUNC gil_fork, GF_FRAME
     mov qword [rbp - GF_STW], 1
 .gf_do_fork:
     call tracemalloc_fork_prepare
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_lock
+    call alloc_fork_prepare
     call fork
     mov [rbp - GF_PID], rax
+    test eax, eax
+    jz .gf_child
+    ; Parent (success or error): release fork-prepared locks in reverse order.
+    call alloc_fork_done
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_unlock
     call tracemalloc_fork_done
     mov rax, [rbp - GF_PID]
     test eax, eax
-    jz .gf_child
     jns .gf_parent_ok
     call __errno_location
     mov eax, [rax]
@@ -390,6 +410,8 @@ DEF_FUNC gil_fork, GF_FRAME
     ret
 
 .gf_child:
+    inc qword [rel rt_fork_gen]
+    mov dword [rel rt_fork_reinit_lock], 0
     mov qword [rel gil_threaded], 0
     mov rax, [gs:ThreadState.ts_self]
     mov dword [rax + ThreadState.ts_state], TS_STATE_ATTACHED
@@ -398,6 +420,7 @@ DEF_FUNC gil_fork, GF_FRAME
     mov qword [rax + ThreadState.ts_next], 0
     mov qword [rax + ThreadState.ts_prev], 0
     call alloc_reset_after_fork
+    call tracemalloc_fork_done
     call thread_running_reset
     call systrace_after_fork_child
     extern monitoring_after_fork_child

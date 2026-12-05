@@ -6,6 +6,15 @@ using CPython's `<class>:<hex errno>:<message>` protocol (`noexec` /
 """
 
 import posix
+import signal as _sig
+
+_RESTORE_SIGNALS = tuple(
+    num for num in (
+        getattr(_sig, _name, None)
+        for _name in ("SIGPIPE", "SIGXFZ", "SIGXFSZ")
+    )
+    if num is not None
+)
 
 
 def _write_error(errpipe_write, exc_type, errno_num, what):
@@ -56,7 +65,7 @@ def fork_exec(args, executable_list, close_fds, fds_to_keep, cwd, env_list,
         envv = [e.decode("utf-8", "surrogateescape") if isinstance(e, bytes)
                 else e for e in env_list]
 
-    pid = posix.fork()
+    pid = posix._raw_fork()
     if pid != 0:
         return pid
 
@@ -103,11 +112,8 @@ def fork_exec(args, executable_list, close_fds, fds_to_keep, cwd, env_list,
 
         if restore_signals:
             try:
-                import signal as _sig
-                for _name in ("SIGPIPE", "SIGXFZ", "SIGXFSZ"):
-                    _num = getattr(_sig, _name, None)
-                    if _num is not None:
-                        _sig.signal(_num, _sig.SIG_DFL)
+                for _num in _RESTORE_SIGNALS:
+                    _sig.signal(_num, _sig.SIG_DFL)
             except Exception:
                 pass
 

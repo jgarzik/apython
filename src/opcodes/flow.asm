@@ -1048,8 +1048,26 @@ DEF_FUNC op_send, SND_FRAME
     ; for ever because the StopAsyncIteration that ends it never arrived.
     EXC_RAISED_SINCE [rbp - SND_EXC], rax, .send_propagate
 
-    ; PEP 669 STOP_ITERATION on implicit generator/coro exhaustion in SEND
+    ; Legacy sys.settrace 'exception' event on implicit gen/coro/asend exhaustion
     extern eval_hook_mask
+    test qword [rel eval_hook_mask], 2
+    jz .send_no_trace_stop
+    mov rax, [r12 + PyFrame.code]
+    lea r10, [rax + PyCodeObject.co_code]
+    mov rcx, [rbp - SND_ARG]
+    lea rsi, [rbx + 2]
+    lea rsi, [rsi + rcx*2]
+    sub rsi, r10                ; end_send_off
+    mov rdi, r12
+    mov rdx, [rbp - SND_RECV]
+    mov ecx, 1                  ; is_send = 1 (SEND)
+    extern systrace_stop_iteration
+    call systrace_stop_iteration ; err: -1 checked below -> .send_propagate
+    test eax, eax
+    js .send_propagate
+.send_no_trace_stop:
+
+    ; PEP 669 STOP_ITERATION on implicit generator/coro exhaustion in SEND
     test qword [rel eval_hook_mask], EVAL_HOOK_MONITOR
     jz .send_no_mon_stop
     mov rax, [r12 + PyFrame.code]

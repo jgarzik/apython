@@ -283,4 +283,216 @@ assert evs_cf == [
     (1, 'return'),
 ], f"continue_through_finally: {evs_cf}"
 
+
+# 12. Implicit StopIteration 'exception' trace events on FOR_ITER and SEND
+def _trace_exc_details(fn):
+    excs = []
+
+    def tracer(frame, event, arg):
+        if event == 'exception':
+            excs.append((frame.f_code.co_name, type(arg[1]).__name__, arg[1].args))
+        return tracer
+
+    sys.settrace(tracer)
+    try:
+        fn()
+    finally:
+        sys.settrace(None)
+    return excs
+
+
+def _gen_none():
+    yield 1
+
+
+def _gen_val():
+    yield 1
+    return 42
+
+
+def _for_gen_none():
+    for _ in _gen_none():
+        pass
+
+
+def _for_gen_val():
+    for _ in _gen_val():
+        pass
+
+
+def _yield_from_none():
+    def outer():
+        yield from _gen_none()
+
+    for _ in outer():
+        pass
+
+
+def _yield_from_val():
+    def outer():
+        x = yield from _gen_val()
+        return x
+
+    for _ in outer():
+        pass
+
+
+assert _trace_exc_details(_for_gen_none) == []
+assert _trace_exc_details(_for_gen_val) == [('_for_gen_val', 'StopIteration', (42,))]
+assert _trace_exc_details(_yield_from_none) == [('outer', 'StopIteration', ())]
+assert _trace_exc_details(_yield_from_val) == [
+    ('outer', 'StopIteration', (42,)),
+    ('_yield_from_val', 'StopIteration', (42,)),
+]
+
+
+def _async_for_trace():
+    async def agen():
+        yield 10
+
+    async def runner():
+        async for x in agen():
+            pass
+
+    coro = runner()
+    try:
+        coro.send(None)
+    except StopIteration:
+        pass
+
+
+async_excs = [e for e in _trace_exc_details(_async_for_trace) if e[0] == 'runner']
+assert async_excs == [
+    ('runner', 'StopIteration', (10,)),
+    ('runner', 'StopAsyncIteration', ()),
+], f"async_excs: {async_excs}"
+
+
+# 13. yield from resume does not re-fire 'line' on JUMP_BACKWARD_NO_INTERRUPT
+def _subgen():
+    yield 0
+    return 1
+
+
+def _outer_yf():
+    x = yield from _subgen()
+    return x
+
+
+def _run_yf():
+    g = _outer_yf()
+    assert next(g) == 0
+    try:
+        next(g)
+    except StopIteration as e:
+        assert e.value == 1
+
+
+yf_lines = []
+_yf_first = _outer_yf.__code__.co_firstlineno
+
+
+def _yf_tracer(frame, event, arg):
+    if frame.f_code is _outer_yf.__code__ and event == 'line':
+        yf_lines.append(frame.f_lineno - _yf_first)
+    return _yf_tracer
+
+
+sys.settrace(_yf_tracer)
+try:
+    _run_yf()
+finally:
+    sys.settrace(None)
+assert yf_lines == [1, 2], f"yf_lines: {yf_lines}"
+
+
+# 14. Replacing an existing f_trace on a live frame re-seeds line tracking
+def _rearm_loop():
+    seen = []
+    i = 0
+    while i < 2:
+        f = sys._getframe()
+        def _tr(frame, event, arg, cur=i):
+            if frame is f and event == 'line':
+                seen.append((cur, frame.f_lineno - f.f_code.co_firstlineno))
+                sys.settrace(None)
+            return _tr
+        f.f_trace = _tr
+        sys.settrace(_tr)
+        i += 1
+    return seen
+
+
+assert _rearm_loop() == [(0, 12), (1, 12)], f"rearm: {_rearm_loop()}"
+
+
+# 15. 'line' fires before 'opcode', and disabling tracing in 'line' suppresses 'opcode'
+op_evs = []
+
+
+def _op_target():
+    a = 1
+    return a
+
+
+def _op_tracer(frame, event, arg):
+    if frame.f_code is _op_target.__code__:
+        if event == 'call':
+            frame.f_trace_opcodes = True
+        op_evs.append(event)
+        if event == 'line':
+            frame.f_trace = None
+            return None
+    return _op_tracer
+
+
+sys.settrace(_op_tracer)
+try:
+    _op_target()
+finally:
+    sys.settrace(None)
+assert op_evs == ['call', 'line'], f"op_evs: {op_evs}"
+
+
+# 16. except* implicit return on NO_LOCATION reports f_lineno == None
+star_ret_lines = []
+
+
+def _except_star_noline():
+    try:
+        raise KeyError
+    except* Exception as e:
+        pass
+
+
+def _star_ret_tracer(frame, event, arg):
+    if frame.f_code is _except_star_noline.__code__ and event == 'return':
+        star_ret_lines.append(frame.f_lineno)
+    return _star_ret_tracer
+
+
+sys.settrace(_star_ret_tracer)
+try:
+    _except_star_noline()
+finally:
+    sys.settrace(None)
+assert star_ret_lines == [None], f"star_ret_lines: {star_ret_lines}"
+
+
+# 17. Unwinding through finally preserves the finally body's last line on f_lineno
+def _unwind_finally():
+    try:
+        1 / 0
+    finally:
+        x = 123
+
+
+try:
+    _unwind_finally()
+except ZeroDivisionError as exc:
+    tb = exc.__traceback__.tb_next
+    base = _unwind_finally.__code__.co_firstlineno
+    assert tb.tb_lineno - base == 2, f"tb_lineno: {tb.tb_lineno - base}"
+    assert tb.tb_frame.f_lineno - base == 4, f"f_lineno: {tb.tb_frame.f_lineno - base}"
+
 print("OK")

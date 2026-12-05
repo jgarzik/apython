@@ -126,6 +126,7 @@ struc ThreadState
     .ts_fault_ip_start:    resq 1
     .ts_fault_ip_end:      resq 1
     .ts_fault_budget:      resq 1  ; dispatches until the next sampled snapshot
+    .ts_altstack:          resq 1  ; mmap'd 64 KiB alternate signal stack base
     .ts_tid:              resd 1  ; compact monotonic owner ID (main=1; 0=immortal)
     .ts_state:            resd 1  ; TS_STATE_ATTACHED / DETACHED / PARKED
     .ts_dict_ver:         resq 1  ; thread-local dict version clock ((tid<<40)|seq)

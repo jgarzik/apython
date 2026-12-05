@@ -5,9 +5,8 @@ difference is, why the tree is the way it is, and what changing it would cost.
 
 **None of these is a ruling.**  Each is a description of a choice made at the
 time, kept so that revisiting it starts from the reasoning rather than from
-scratch.  `ROADMAP.md` is what decides the order of work, and several entries
-here are scheduled there because CPython's test suite asks about them:
-`faulthandler` and the REPL.
+scratch.  `ROADMAP.md` is what decides the order of work, and the REPL entry
+here is scheduled there because CPython's test suite asks about it.
 An entry leaves this file in the commit that closes it.
 
 ## Object layout and introspection
@@ -43,15 +42,6 @@ An entry leaves this file in the commit that closes it.
   garbage pointer walked as a list.  The whole of it buys one number that
   still would not match CPython's, since the basicsizes it is an offset into
   differ anyway.
-
-## The platform surface
-
-- **`faulthandler` shows Python frames from the `_thread` shim.** CPython
-  implements thread startup and primitive locks in C, so those frames are
-  absent from its dumps. The signal handler reads the snapshot published
-  before a call or at a periodic bytecode checkpoint. Explicit dumps refresh
-  all requested stacks. Native stack exhaustion still needs an alternate
-  signal stack installed by apython.
 
 ## Performance, where the answer is already right
 
@@ -93,19 +83,6 @@ to `/dev/console` when the socket cannot be reached.  Neither is observable
 from Python -- a message that cannot be delivered is silently dropped either
 way, which is `syslog(3)`'s own contract -- so what a program sees differs
 only on a host where the console fallback would have been the only delivery.
-
-## `_lsprof` is Python over `sys.setprofile`, so it profiles itself
-
-CPython's profiler is C hooked into the same slot, and its own machinery costs
-nothing measurable.  `lib/_lsprof.py` is Python: the dispatch function runs
-per event, so a profiled run is slower here than there, and one row --
-`Profiler.disable`, which `cProfile.create_stats` calls -- appears as a Python
-frame where CPython reports `<method 'disable' of '_lsprof.Profiler'
-objects>`.  Every other row, and all four numbers in each, match: the
-`totaltime`/`inlinetime`/`callcount`/`reccallcount` arithmetic is CPython's,
-including that a recursive call adds to the two counts and not to
-`totaltime`, and a builtin is named by `normalizeUserObj`'s rule rather than
-by its repr.
 
 ## `f_trace_opcodes` works, and CPython 3.12's does not
 

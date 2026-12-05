@@ -305,6 +305,18 @@ DEF_FUNC_LOCAL weakref_detach_impl, WC_FRAME
     mov [rbp - WC_OBJ], rdi
     mov [rbp - WC_GC], rsi
 
+    ; When called outside GC STW, drain this thread's pending BRC merge queue
+    ; first so any already-dead object owned by this thread that still holds a
+    ; weakref to WC_OBJ (e.g. an exited Thread after join()) is finalized and
+    ; unlinks its weakref before WC_OBJ fires callbacks.
+    test esi, esi
+    jnz .wdf_lock
+    cmp qword [gs:ThreadState.ts_brc_len], 0
+    je .wdf_lock
+    mov rdi, [gs:ThreadState.ts_self]
+    extern brc_drain_thread
+    call brc_drain_thread
+.wdf_lock:
     WR_LOCK
     mov rdi, [rbp - WC_OBJ]
     call weakref_chain

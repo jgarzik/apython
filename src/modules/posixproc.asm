@@ -45,6 +45,8 @@ extern exc_ValueError_type
 extern set_exception
 
 global posix_fork
+global posix_raw_fork
+global posix_run_fork_hooks
 global posix_execv
 global posix_exit_now
 global posix_kill
@@ -148,6 +150,36 @@ DEF_FUNC posix_fork, 24                 ; + 1 push = 32, 16-aligned
 END_FUNC posix_fork
 
 ;; ============================================================================
+;; posix._raw_fork() -> 0 in the child, the child's pid in the parent
+;;
+;; Fork for _posixsubprocess.fork_exec without invoking os.register_at_fork
+;; Python hooks (matching CPython's C _posixsubprocess).
+;; ============================================================================
+DEF_FUNC posix_raw_fork, 16
+    extern gil_fork
+    call gil_fork
+    test rax, rax
+    jl .prfk_failed
+    jnz .prfk_ret
+    extern signal_after_fork_child
+    call signal_after_fork_child
+    extern native_asyncio_clear_running_loop
+    call native_asyncio_clear_running_loop
+    xor eax, eax
+.prfk_ret:
+    V_PACK_I64 rax, rdx
+    leave
+    ret
+.prfk_failed:
+    POSIX_CHECK_RET rax, 0, .prfk_fail
+.prfk_fail:
+    xor eax, eax
+    xor edx, edx
+    leave
+    ret
+END_FUNC posix_raw_fork
+
+;; ============================================================================
 ;; posix_run_fork_hooks(rdi = a list or 0, esi = 1 to walk it backwards)
 ;;   -> nothing.  A hook that raises is reported as unraisable and the
 ;;      exception is dropped, as CPython's run_at_forkers does: fork() itself
@@ -160,7 +192,7 @@ PRH_I     equ 16
 PRH_REV   equ 24
 PRH_FN    equ 32            ; the hook being called, for the report
 PRH_FRAME equ 32            ; + 1 push = 40... one more word to land right
-DEF_FUNC_LOCAL posix_run_fork_hooks, 40 ; + 1 push = 48, 16-aligned
+DEF_FUNC posix_run_fork_hooks, 40 ; + 1 push = 48, 16-aligned
     push rbx
     mov [rbp - PRH_REV], rsi
     test rdi, rdi

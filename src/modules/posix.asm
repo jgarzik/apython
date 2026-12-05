@@ -119,6 +119,7 @@ extern sys_chown
 extern sys_fchmod
 extern sys_fsync
 extern posix_fork
+extern posix_raw_fork
 ; waitpid and the W* status readers live in posixproc.asm, with the rest of
 ; the process family.
 extern posix_waitpid
@@ -2913,6 +2914,7 @@ DEF_FUNC posix_module_create, 40
     mov [rel pm_atfork_child], rax
 
     MODULE_ADD_FUNC posix_fork, pm_n_fork
+    MODULE_ADD_FUNC posix_raw_fork, pm_n_raw_fork
     MODULE_ADD_FUNC posix_register_at_fork, pm_n_reg_at_fork
     MODULE_ADD_FUNC posix_execv, pm_n_execv
     ; execve is the same function: it takes the environment as a third
@@ -3107,6 +3109,7 @@ pm_n_fchmod:     db "fchmod", 0
 pm_n_fsync:      db "fsync", 0
 pm_n_dup2:       db "dup2", 0
 pm_n_fork:       db "fork", 0
+pm_n_raw_fork:   db "_raw_fork", 0
 pm_n_reg_at_fork: db "register_at_fork", 0
 pm_n_execv:      db "execv", 0
 pm_n_execve:     db "execve", 0

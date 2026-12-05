@@ -774,28 +774,10 @@ extern obj_decref
     PUBLISH_SP_VM
     RAISE exc_RuntimeError_type, "generator raised StopIteration"
 .ci1_si_reraise:
-    ; Not StopIteration — pop from TOS, set as current_exception, re-raise
-    VPOP rax                       ; exception (ref transferred from stack)
-    PUBLISH_SP_VM  ; update — popped and transferred
-    mov rcx, [r15 + ThreadState.current_exception]
-    mov [r15 + ThreadState.current_exception], rax
-    cmp rcx, rax
-    je .ci1_si_go
-    test rcx, rcx
-    jz .ci1_si_go
-    push rax
-    push rax                          ; and a pad: no frame here, so a lone
-                                      ; push leaves the call 8 out
-    mov rdi, rcx
-    call obj_decref
-    pop rax
-    pop rax
-.ci1_si_go:
-    ; This is a re-raise, so it adds no traceback entry -- the frame already
-    ; recorded one where the exception was first raised.
-    mov byte [r15 + ThreadState.tb_suppress_frame], 1
-    mov qword [r15 + ThreadState.mon_is_reraise], 1
-    jmp eval_exception_unwind
+    ; Not StopIteration — leave the exception on TOS and dispatch to the
+    ; following RERAISE 1 so it restores lasti (disp_ip) before unwinding
+    ; (matching CPython Python/intrinsics.c:stopiteration_error).
+    DISPATCH
 
 .ci1_unary_positive:
     ; +x invokes the type's nb_positive slot (for user classes defining __pos__

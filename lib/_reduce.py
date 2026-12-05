@@ -50,7 +50,8 @@ except Exception:
     pass
 try:
     import _threadcore as _threadcore_mod
-    _unpicklable.append(type(_threadcore_mod.owned_lock_new()))
+    _unpicklable.append(type(_threadcore_mod.owned_lock_new("")))
+    _unpicklable.append(type(_threadcore_mod.internal_lock_new()))
 except Exception:
     pass
 _UNPICKLABLE_TYPES = frozenset(_unpicklable)

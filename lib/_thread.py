@@ -215,26 +215,17 @@ def _bootstrap(function, args, kwargs):
     """What every new thread runs: the bottom frame of its stack.
 
     Nothing may escape it -- there is no caller to catch it -- so the report
-    of a failure is itself guarded, and the sentinels are released whatever
-    happened.
+    of a failure is itself guarded.  Sentinels are released by thread_entry
+    in src/modules/thread.asm only after function/args/kwargs and this frame
+    have been dropped, matching CPython's _PyThreadState_Clear ordering.
     """
     try:
+        function(*args, **kwargs)
+    except SystemExit:
+        pass
+    except BaseException:
         try:
-            function(*args, **kwargs)
-        except SystemExit:
-            pass
-        except BaseException:
-            try:
-                _report_unraisable(function)
-            except BaseException:
-                pass
-    finally:
-        try:
-            for sentinel in _core.thread_dict().pop("sentinels", ()):
-                try:
-                    sentinel.release()
-                except RuntimeError:
-                    pass                # threading released it itself
+            _report_unraisable(function)
         except BaseException:
             pass
 
@@ -280,7 +271,7 @@ def _set_sentinel():
     for the main thread, threading._shutdown does.
     """
     sentinel = lock()
-    _core.thread_dict().setdefault("sentinels", []).append(sentinel)
+    _core.thread_dict().setdefault("sentinels", []).append((sentinel, sentinel._h))
     return sentinel
 
 
@@ -338,7 +329,7 @@ def _excepthook(args):
 
 
 _local_seq = 0
-_local_seq_lock = lock()
+_local_seq_lock = _core.internal_lock_new()
 
 
 class _local:

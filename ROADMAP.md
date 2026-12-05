@@ -13,18 +13,17 @@ answers differently from CPython and why; nothing in it is a ruling, and the
 entries that cost tests are scheduled here like any other gap.
 
 Every number below was measured against a CPython 3.12.9 built from
-`~/tmp/repo/cpython`: conformance on 2026-12-05 at `1397e42c`, benchmarks on
+`~/tmp/repo/cpython`: conformance on 2026-12-05 at `f6bb1493`, benchmarks on
 2026-12-03 at `e0c997fb`.  They are a snapshot for ranking, not a
 ledger: re-measure at each phase gate.
 
 ## Where we are
 
 The latest matched CPython 3.12.9 run (`make conformance`) reports
-**40,975 of 42,215** passing test IDs in mission scope (**97.06%**; files
-29,838/30,931 = 96.47%, packages 11,137/11,284 = 98.70%) and **41,071 of 43,378**
-against the full measured denominator (**94.68%**; files 29,934/31,313, packages
-11,137/12,065), with **zero crashes** across all suites
-(but see the intermittent loaded-sweep fork hangs under Open defects).
+**41,043 of 42,223** passing test IDs in mission scope (**97.21%**; files
+29,905/30,940 = 96.65%, packages 11,138/11,283 = 98.71%) and **41,139 of 43,386**
+against the full measured denominator (**94.82%**; files 30,001/31,322, packages
+11,138/12,064), with **zero crashes** and **zero timeouts** across all suites.
 
 The unit, CPython, source, curated CPython-source and stdlib gates pass
 (`make check`, `make check-cpython`, `make check-source`,
@@ -69,10 +68,7 @@ implementation-layout tests. The full-denominator score is reported alongside
 it. `tests/conformance_scope.txt` records the current audit and opts individual
 behavioural definitions guarded by `cpython_only` into the matched run.
 
-Measured, by running those tests with the implementation name patched to
-`cpython`: un-skipping `test_call` exposes a segfault in `test_super_deep`
-(deep recursion overruns the C stack).  Mission conformance has crossed
-97% (**97.06%**); the next target is 98%.
+Mission conformance is at **97.21%**; the next target is 98%.
 
 ## The sequence
 
@@ -91,17 +87,8 @@ on what is missing, so none of this shows in the headline.
 - **`posix` remaining edge calls.** `getpriority`/`setpriority`, `unshare`,
   `tcsetpgrp`, and `execve(fd)` support.
 - **`select`, `time`, `mmap`.** A handful of constants each; `clock_settime`.
-- **`faulthandler`, 8.** Two all-thread dump tests see extra `_thread` shim
-  frames. Stack exhaustion needs an alternate signal stack. Four tests
-  exercise CPython's native fatal-error or extension-module reporting.
-
-### Phase 4 -- Tracing and profiling
-
-- **Tracing.** `test_sys_settrace` (42): `JumpTestCase` (`f_lineno`
-  assignment), and the 'exception' event legacy tracing reports for the
-  StopIteration that `INSTRUMENTED_END_SEND` / `END_FOR` raise when an
-  `async for` or a `for` exhausts a generator, which our VM does not emit.
-  Also `test_pdb` (9), `test_bdb` (4), and `test_cprofile` (9).
+- **`faulthandler`, 4.** Four tests exercise CPython's native fatal-error or
+  extension-module reporting.
 
 ### Phase 6 -- The command line and start-up
 
@@ -164,19 +151,14 @@ rows are owed.  Ratios are apython speed over CPython's.
 
 ## Open defects
 
-- **`test_concurrent_futures`** (and occasionally `test_multiprocessing_fork`
-  or `test_regrtest`) hangs intermittently under a heavily loaded parallel
-  sweep (`--jobs 12`); all three complete cleanly when run isolated
-  (`241/246`, `347/350`, and `102/106`).
-
 - **`cmath`** fails two of CPython's `test_specific_values` checks (a signed
   zero and a nan); it is libm's, not CPython's own.
 
 ## Divergences to revisit
 
 `DIVERGENCES.md` entries that this audit found costing tests are scheduled
-above: `faulthandler` (Phase 2) and the REPL (Phase 6).
-Their entries stay in that file for the
+above: the REPL (Phase 6).
+Its entry stays in that file for the
 reasoning until the work lands.  What remains is layout and wording that no
 test in scope asks about; treat each as a description, not a decision, and
 re-open any that a sweep shows costing tests.

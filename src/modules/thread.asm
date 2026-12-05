@@ -71,6 +71,8 @@ extern tstate_unlink
 extern gil_take
 extern gil_drop
 extern gil_threaded
+extern rt_fork_gen
+extern rt_fork_reinit_lock
 extern rt_enable_threading
 extern rt_mutex_lock
 extern rt_mutex_unlock
@@ -134,6 +136,23 @@ struc PyOwnedLockObject
     .pad:           resd 1  ; +60
     .owner:         resq 1  ; +64
     .label:         resq 1  ; +72
+    .fork_gen:      resq 1  ; +80
+endstruc
+
+; Fork-safe internal context-manager lock for lib/ C-extension stand-ins
+; (collections.deque, _thread._local, itertools.tee, _bz2). Automatically
+; reinitializes after os.fork() so a thread parked at a safepoint inside a
+; stand-in method never deadlocks a forked child.
+struc PyInternalLockObject
+    .ob_ref_local:  resd 1  ; +0
+    .ob_ref_shared: resd 1  ; +4
+    .ob_tid:        resd 1  ; +8
+    .ob_mutex:      resd 1  ; +12
+    .ob_type:       resq 1  ; +16
+    .sem:           resb 32 ; +24
+    .guard:         resd 1  ; +56
+    .pad:           resd 1  ; +60
+    .fork_gen:      resq 1  ; +64
 endstruc
 
 section .data
@@ -163,7 +182,8 @@ END_FUNC tc_int_arg
 ;; nothing about the interpreter's registers can be assumed.  gs is installed
 ;; before anything else: every later line reads through it.
 ;; ============================================================================
-TE_FRAME equ 8                  ; + 5 pushes = 48, 16-aligned
+TE_VAL   equ 8                  ; sem_getvalue output for sentinel release
+TE_FRAME equ 24                 ; + 5 pushes = 64, 16-aligned
 DEF_FUNC_LOCAL thread_entry, TE_FRAME
     push rbx
     push r12
@@ -174,6 +194,8 @@ DEF_FUNC_LOCAL thread_entry, TE_FRAME
 
     mov rdi, [rbx + ThreadStart.tstate]
     call tstate_install
+    extern faulthandler_install_altstack
+    call faulthandler_install_altstack
     mov edi, [rel rt_tstate_key]
     mov rsi, [gs:ThreadState.ts_self]
     call pthread_setspecific
@@ -239,12 +261,85 @@ DEF_FUNC_LOCAL thread_entry, TE_FRAME
     mov qword [gs:ThreadState.ts_import_ns_portions], 0
     call obj_decref
 .te_no_ns_portions:
-    mov rdi, [gs:ThreadState.ts_dict]
-    test rdi, rdi
+    xor r13d, r13d                      ; saved sentinels list (or 0)
+    mov r12, [gs:ThreadState.ts_dict]
+    test r12, r12
     jz .te_no_dict
     mov qword [gs:ThreadState.ts_dict], 0
+    ; Pop "sentinels" BEFORE dropping ts_dict so _thread._local values are
+    ; destroyed before t.join() wakes, while sentinels stay alive until below.
+    lea rdi, [rel tc_n_sentinels]
+    call str_from_cstr_heap
+    mov r14, rax
+    mov rdi, r12
+    mov rsi, r14
+    extern dict_pop_key
+    call dict_pop_key
+    test rdx, rdx
+    js .te_no_sentinels
+    mov r13, rax
+.te_no_sentinels:
+    mov rdi, r14
+    call obj_decref
+    mov rdi, r12
     call obj_decref
 .te_no_dict:
+    ; Release all sentinel locks now that function/args/kwargs, frame, and
+    ; thread-local state have all been released (CPython _PyThreadState_Clear).
+    test r13, r13
+    jz .te_sentinels_done
+    V_TEST_PTR r13, rax
+    ja .te_sentinels_drop
+    extern list_type
+    lea rax, [rel list_type]
+    cmp [r13 + PyObject.ob_type], rax
+    jne .te_sentinels_drop
+    xor r14d, r14d
+.te_sent_loop:
+    cmp r14, [r13 + PyListObject.ob_size]
+    jae .te_sentinels_drop
+    mov rax, [r13 + PyListObject.ob_item]
+    mov r15, [rax + r14*8]              ; (sentinel_lock, handle) tuple
+    inc r14
+    V_TEST_PTR r15, rax
+    ja .te_sent_loop
+    extern tuple_type
+    lea rax, [rel tuple_type]
+    cmp [r15 + PyObject.ob_type], rax
+    jne .te_sent_loop
+    cmp qword [r15 + PyTupleObject.ob_size], 2
+    jne .te_sent_loop
+    mov rax, [r15 + PyTupleObject.ob_item]
+    mov rdi, [rax + 8]                  ; handle Value
+    extern int_to_i64
+    call int_to_i64
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .te_sent_clear_exc
+    test rax, rax
+    jz .te_sent_loop
+    mov r15, rax                        ; sem_t* handle
+    lea rdi, [r15 + SEM_SIZE]
+    call rt_mutex_lock
+    mov rdi, r15
+    lea rsi, [rbp - TE_VAL]
+    call sem_getvalue
+    cmp dword [rbp - TE_VAL], 0
+    jg .te_sent_unlock
+    mov rdi, r15
+    call sem_post
+.te_sent_unlock:
+    lea rdi, [r15 + SEM_SIZE]
+    call rt_mutex_unlock
+    jmp .te_sent_loop
+.te_sent_clear_exc:
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+    jmp .te_sent_loop
+.te_sentinels_drop:
+    mov rdi, r13
+    DECREF_V rdi, rcx
+.te_sentinels_done:
     mov rdi, [gs:ThreadState.frame_datastack_base]
     test rdi, rdi
     jz .te_no_stack
@@ -297,6 +392,9 @@ DEF_FUNC_LOCAL thread_entry, TE_FRAME
     jz .te_no_path_scratch
     call free
 .te_no_path_scratch:
+    mov rdi, r12
+    extern faulthandler_free_altstack
+    call faulthandler_free_altstack
     mov rdi, r12
     call free
 
@@ -685,6 +783,11 @@ DEF_FUNC tc_lock_acquire, LA_FRAME
     ret
 
 .la_taken:
+    cmp qword [gs:ThreadState.ts_brc_len], 0
+    je .la_taken_ret
+    mov rdi, [gs:ThreadState.ts_self]
+    call brc_drain_thread
+.la_taken_ret:
     lea rax, [rel bool_true]
     INCREF rax
     pop rbx
@@ -880,6 +983,8 @@ DEF_FUNC tc_owned_lock_new, OLN_FRAME
     mov dword [rbx + PyOwnedLockObject.guard], 0
     mov dword [rbx + PyOwnedLockObject.pad], 0
     mov qword [rbx + PyOwnedLockObject.owner], 0
+    mov rax, [rel rt_fork_gen]
+    mov [rbx + PyOwnedLockObject.fork_gen], rax
     mov [rbx + PyOwnedLockObject.label], r12
     mov rdi, r12
     call obj_incref
@@ -909,6 +1014,24 @@ DEF_FUNC ol_enter, OLE_FRAME
     push rbx
     push r12
     mov rbx, [rdi]              ; self
+    mov rax, [rel rt_fork_gen]
+    cmp [rbx + PyOwnedLockObject.fork_gen], rax
+    je .ole_gen_ok
+    RT_LOCK rt_fork_reinit_lock
+    mov rax, [rel rt_fork_gen]
+    cmp [rbx + PyOwnedLockObject.fork_gen], rax
+    je .ole_reinit_done
+    mov dword [rbx + PyOwnedLockObject.guard], 0
+    mov qword [rbx + PyOwnedLockObject.owner], 0
+    lea rdi, [rbx + PyOwnedLockObject.sem]
+    xor esi, esi
+    mov edx, 1
+    call sem_init
+    mov rax, [rel rt_fork_gen]
+    mov [rbx + PyOwnedLockObject.fork_gen], rax
+.ole_reinit_done:
+    RT_UNLOCK rt_fork_reinit_lock
+.ole_gen_ok:
     call pthread_self
     mov r12, rax                ; current thread ident
 
@@ -1049,6 +1172,8 @@ DEF_FUNC ol_reinit, OLR_FRAME
     mov rbx, [rdi]
     mov dword [rbx + PyOwnedLockObject.guard], 0
     mov qword [rbx + PyOwnedLockObject.owner], 0
+    mov rax, [rel rt_fork_gen]
+    mov [rbx + PyOwnedLockObject.fork_gen], rax
     lea rdi, [rbx + PyOwnedLockObject.sem]
     xor esi, esi
     mov edx, 1
@@ -1058,6 +1183,148 @@ DEF_FUNC ol_reinit, OLR_FRAME
     leave
     ret
 END_FUNC ol_reinit
+
+;; ============================================================================
+;; InternalLock: fork-safe context-manager lock for lib/ stand-ins.
+;; ============================================================================
+
+;; il_dealloc(rdi = PyInternalLockObject*) -> void
+ILD_FRAME equ 8                 ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL il_dealloc, ILD_FRAME
+    push rbx
+    mov rbx, rdi
+    lea rdi, [rbx + PyInternalLockObject.sem]
+    call sem_destroy
+    mov rdi, rbx
+    call ap_free
+    pop rbx
+    leave
+    ret
+END_FUNC il_dealloc
+
+;; tc_internal_lock_new(rdi = args, rsi = nargs) -> Value (PyInternalLockObject*)
+;; Fails: 0
+ILN_FRAME equ 8                 ; + 1 push = 16, 16-aligned
+DEF_FUNC tc_internal_lock_new, ILN_FRAME
+    push rbx
+    test rsi, rsi
+    jnz .iln_bad_arg
+    mov edi, PyInternalLockObject_size
+    call ap_malloc
+    mov rbx, rax
+    INIT_OBJ_RC rbx
+    lea rax, [rel internal_lock_type]
+    mov [rbx + PyObject.ob_type], rax
+    mov dword [rbx + PyInternalLockObject.guard], 0
+    mov dword [rbx + PyInternalLockObject.pad], 0
+    mov rax, [rel rt_fork_gen]
+    mov [rbx + PyInternalLockObject.fork_gen], rax
+    lea rdi, [rbx + PyInternalLockObject.sem]
+    xor esi, esi
+    mov edx, 1
+    call sem_init
+    mov rax, rbx
+    pop rbx
+    leave
+    ret
+.iln_bad_arg:
+    SET_EXC exc_TypeError_type, "internal_lock_new() takes no arguments"
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+END_FUNC tc_internal_lock_new
+
+;; il_enter(rdi = args, rsi = nargs) -> Value (None)
+;; Fails: 0
+ILE_ERR   equ 8
+ILE_FRAME equ 8                 ; + 1 push = 16, 16-aligned
+DEF_FUNC il_enter, ILE_FRAME
+    push rbx
+    mov rbx, [rdi]              ; self
+    mov rax, [rel rt_fork_gen]
+    cmp [rbx + PyInternalLockObject.fork_gen], rax
+    je .ile_gen_ok
+    RT_LOCK rt_fork_reinit_lock
+    mov rax, [rel rt_fork_gen]
+    cmp [rbx + PyInternalLockObject.fork_gen], rax
+    je .ile_reinit_done
+    mov dword [rbx + PyInternalLockObject.guard], 0
+    lea rdi, [rbx + PyInternalLockObject.sem]
+    xor esi, esi
+    mov edx, 1
+    call sem_init
+    mov rax, [rel rt_fork_gen]
+    mov [rbx + PyInternalLockObject.fork_gen], rax
+.ile_reinit_done:
+    RT_UNLOCK rt_fork_reinit_lock
+.ile_gen_ok:
+    lea rdi, [rbx + PyInternalLockObject.sem]
+    call sem_trywait
+    test eax, eax
+    jz .ile_acquired
+.ile_wait:
+    ALLOW_THREADS_BEGIN
+    lea rdi, [rbx + PyInternalLockObject.sem]
+    call sem_wait
+    mov dword [rbp - ILE_ERR], 0
+    test eax, eax
+    jz .ile_back
+    call __errno_location
+    mov eax, [rax]
+    mov [rbp - ILE_ERR], eax
+    mov eax, -1
+.ile_back:
+    ALLOW_THREADS_END
+    test eax, eax
+    jz .ile_acquired
+    cmp dword [rbp - ILE_ERR], EINTR_ERRNO
+    jne .ile_wait
+    call signal_run_pending
+    test eax, eax
+    jz .ile_wait
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+.ile_acquired:
+    RET_NONE
+    pop rbx
+    leave
+    ret
+END_FUNC il_enter
+
+;; il_exit(rdi = args, rsi = nargs) -> Value (None)
+;; Fails: 0
+ILX_VAL   equ 8
+ILX_FRAME equ 8                 ; + 1 push = 16, 16-aligned
+DEF_FUNC il_exit, ILX_FRAME
+    push rbx
+    mov rbx, [rdi]              ; self
+    lea rdi, [rbx + PyInternalLockObject.guard]
+    call rt_mutex_lock
+    lea rdi, [rbx + PyInternalLockObject.sem]
+    lea rsi, [rbp - ILX_VAL]
+    call sem_getvalue
+    cmp dword [rbp - ILX_VAL], 0
+    jg .ilx_unlocked
+    lea rdi, [rbx + PyInternalLockObject.sem]
+    call sem_post
+    lea rdi, [rbx + PyInternalLockObject.guard]
+    call rt_mutex_unlock
+    RET_NONE
+    pop rbx
+    leave
+    ret
+.ilx_unlocked:
+    lea rdi, [rbx + PyInternalLockObject.guard]
+    call rt_mutex_unlock
+    SET_EXC exc_RuntimeError_type, "release unlocked lock"
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+END_FUNC il_exit
 
 ;; ============================================================================
 ;; thread_module_create() -> rax = the `_threadcore` module
@@ -1098,6 +1365,30 @@ DEF_FUNC thread_module_create, TMC_FRAME
     call type_stamp_methods
 .tmc_ol_ready:
 
+    ; Initialize internal_lock_type.tp_dict once
+    lea rax, [rel internal_lock_type]
+    cmp qword [rax + PyTypeObject.tp_dict], 0
+    jne .tmc_il_ready
+    call dict_new
+    mov rbx, rax
+    mov rdi, rbx
+    lea rsi, [rel ol_n_enter]
+    lea rdx, [rel il_enter]
+    mov ecx, 1
+    mov r8d, 1
+    call add_method_to_dict_checked
+    mov rdi, rbx
+    lea rsi, [rel ol_n_exit]
+    lea rdx, [rel il_exit]
+    mov ecx, 1
+    mov r8d, 4
+    call add_method_to_dict_checked
+    lea rax, [rel internal_lock_type]
+    mov [rax + PyTypeObject.tp_dict], rbx
+    mov rdi, rax
+    call type_stamp_methods
+.tmc_il_ready:
+
     call dict_new
     mov r12, rax                ; MODULE_ADD_FUNC reads the dict from r12
 
@@ -1114,7 +1405,8 @@ DEF_FUNC thread_module_create, TMC_FRAME
     MODULE_ADD_FUNC tc_lock_acquire,   tc_n_lock_acquire
     MODULE_ADD_FUNC tc_lock_release,   tc_n_lock_release
     MODULE_ADD_FUNC tc_lock_locked,    tc_n_lock_locked
-    MODULE_ADD_FUNC tc_owned_lock_new, tc_n_owned_lock_new
+    MODULE_ADD_FUNC tc_owned_lock_new,    tc_n_owned_lock_new
+    MODULE_ADD_FUNC tc_internal_lock_new, tc_n_internal_lock_new
     MODULE_ADD_FUNC tc_get_interval,   tc_n_get_interval
     MODULE_ADD_FUNC tc_set_interval,   tc_n_set_interval
 
@@ -1167,6 +1459,39 @@ owned_lock_type:
     dq 0                                ; tp_tailslots
     dq 0                                ; tp_as_buffer
 
+align 8
+internal_lock_type:
+    dq 0x00000000FFFFFFFF               ; ob_ref_local=IMMORTAL, ob_ref_shared=0
+    dq 0                                ; ob_tid=0 (immortal), ob_mutex=0
+    dq type_type                        ; ob_type
+    dq il_tp_name                       ; tp_name
+    dq PyInternalLockObject_size        ; tp_basicsize
+    dq il_dealloc                       ; tp_dealloc
+    dq 0                                ; tp_repr
+    dq 0                                ; tp_str
+    dq 0                                ; tp_hash
+    dq 0                                ; tp_call
+    dq 0                                ; tp_getattr
+    dq 0                                ; tp_setattr
+    dq 0                                ; tp_richcompare
+    dq 0                                ; tp_iter
+    dq 0                                ; tp_iternext
+    dq 0                                ; tp_init
+    dq 0                                ; tp_new
+    dq 0                                ; tp_as_number
+    dq 0                                ; tp_as_sequence
+    dq 0                                ; tp_as_mapping
+    dq 0                                ; tp_base
+    dq 0                                ; tp_dict (set in thread_module_create)
+    dq 0                                ; tp_mro
+    dq 0                                ; tp_flags
+    dq 0                                ; tp_bases
+    dq 0                                ; tp_traverse
+    dq 0                                ; tp_clear
+    dq 0                                ; tp_dictoffset
+    dq 0                                ; tp_tailslots
+    dq 0                                ; tp_as_buffer
+
 section .rodata
 tc_name:              db "_threadcore", 0
 tc_n_start:           db "start", 0
@@ -1182,10 +1507,13 @@ tc_n_lock_reinit:     db "lock_reinit", 0
 tc_n_lock_acquire:    db "lock_acquire", 0
 tc_n_lock_release:    db "lock_release", 0
 tc_n_lock_locked:     db "lock_locked", 0
-tc_n_owned_lock_new:  db "owned_lock_new", 0
-tc_n_get_interval:    db "get_interval", 0
-tc_n_set_interval:    db "set_interval", 0
-ol_tp_name:           db "_threadcore.OwnedLock", 0
+tc_n_owned_lock_new:    db "owned_lock_new", 0
+tc_n_internal_lock_new: db "internal_lock_new", 0
+tc_n_get_interval:      db "get_interval", 0
+tc_n_set_interval:      db "set_interval", 0
+tc_n_sentinels:         db "sentinels", 0
+ol_tp_name:             db "_threadcore.OwnedLock", 0
+il_tp_name:             db "_threadcore.InternalLock", 0
 ol_n_enter:           db "__enter__", 0
 ol_n_exit:            db "__exit__", 0
 ol_n_reinit:          db "_at_fork_reinit", 0

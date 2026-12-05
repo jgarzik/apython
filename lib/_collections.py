@@ -23,6 +23,7 @@ __all__ = ["deque", "defaultdict", "OrderedDict"]
 import _collections_abc
 from _operator import index as _index
 import _thread
+import _threadcore
 from _weakref import proxy as _proxy
 from types import GenericAlias as _GenericAlias
 from types import MappingProxyType as _MappingProxyType
@@ -141,7 +142,7 @@ class deque:
 
     def __new__(cls, *args, **kwargs):
         self = object.__new__(cls)
-        self._lock = _thread.allocate_lock()
+        self._lock = _threadcore.internal_lock_new()
         self._items = []
         self._head = 0
         self._tail = 0

@@ -768,14 +768,8 @@ DEF_FUNC systrace_line, STLN_FRAME
     shr rdi, 1                  ; code units
     mov [rbp - STLN_OFF], rdi
 
-    cmp qword [rax + PyFrameObject.f_trace_opcodes], 0
-    jne .sln_fire_opcode
-.sln_after_opcode:
-
-    ; RESUME never starts a line.  Skipping it without recording its line is
-    ; what makes a module's first statement report -- CPython gives a module's
-    ; RESUME line 0 and this compiler gives it line 1, so recording it would
-    ; swallow line 1 exactly where trace.py counts it.
+    ; RESUME never starts a line and never fires an 'opcode' event (matching
+    ; CPython 3.12's INSTRUMENTED_RESUME).
     ; DISPATCH stores rbx BEFORE advancing it, so PyFrame.disp_ip points AT the
     ; instruction about to run and its first byte is the opcode.
     mov rcx, [gs:ThreadState.eval_saved_r12]   ; the running frame
@@ -800,21 +794,34 @@ DEF_FUNC systrace_line, STLN_FRAME
     cmp eax, -1
     jne .sln_real_line
     mov [rcx + PyFrameObject.ft_prev], rdx
-    jmp .sln_none
+    jmp .sln_maybe_opcode
 .sln_real_line:
     movsxd rax, eax
-    ; Keep f_lineno tracking the last executed real line even when f_trace_lines
-    ; is False, so a subsequent return on a NO_LINE implicit RETURN_CONST still
-    ; reports the line of the last executed statement.
     mov [rcx + PyFrameObject.f_lineno], rax
     cmp qword [rcx + PyFrameObject.f_trace_lines], 0
-    je .sln_none
-    cmp rdx, [rcx + PyFrameObject.ft_prev]
+    je .sln_maybe_opcode
+    mov r8, [rcx + PyFrameObject.ft_prev]
     mov [rcx + PyFrameObject.ft_prev], rdx
-    jb .sln_set_fire            ; backward jump to a real line always fires
-
+    cmp rdx, r8
+    jae .sln_check_same_line
+    ; Backward jump: fire 'line' even on the same line, EXCEPT for internal
+    ; JUMP_BACKWARD_NO_INTERRUPT (await / yield-from SEND loop, matching
+    ; CPython 3.12 where JUMP_BACKWARD_NO_INTERRUPT is not instrumented for JUMP).
+    test r8, r8
+    js .sln_set_fire
+    mov r9, [rcx + PyFrameObject.f_code]
+    test r9, r9
+    jz .sln_set_fire
+    mov r10d, [r9 + PyCodeObject.co_code_len]
+    shr r10d, 1
+    cmp r8, r10
+    jae .sln_set_fire
+    cmp byte [r9 + PyCodeObject.co_code + r8*2], OP_JUMP_BACKWARD_NO_INTERRUPT
+    je .sln_check_same_line
+    jmp .sln_set_fire
+.sln_check_same_line:
     cmp rax, [rcx + PyFrameObject.ft_line]
-    je .sln_none
+    je .sln_maybe_opcode
 .sln_set_fire:
     mov [rcx + PyFrameObject.ft_line], rax
 
@@ -822,19 +829,27 @@ DEF_FUNC systrace_line, STLN_FRAME
     lea rdi, [rel ev_line]
     lea rsi, [rel none_singleton]
     call systrace_local
-    leave
-    ret
+    test eax, eax
+    js .sln_ret
+    ; If the 'line' callback jumped f_lineno, do not fire 'opcode' for the old IP.
+    cmp qword [gs:ThreadState.ts_jump_pending], 0
+    jne .sln_none
 
-.sln_fire_opcode:
-    ; f_trace_opcodes is nearly free here: the thunk already runs at every
-    ; instruction, so this is one more test rather than a second mechanism.
-    push rsi
+.sln_maybe_opcode:
+    ; 'line' always fires before 'opcode' (CPython 3.12); re-check f_trace and
+    ; f_trace_opcodes because a 'line' callback (e.g. pdb `continue`) may have
+    ; disabled tracing on this frame.
+    mov rax, [rbp - STLN_OBJ]
+    cmp qword [rax + PyFrameObject.f_trace], 0
+    je .sln_none
+    cmp qword [rax + PyFrameObject.f_trace_opcodes], 0
+    je .sln_none
     lea rdi, [rel ev_opcode]
     lea rsi, [rel none_singleton]
     call systrace_local
-    pop rsi
-    mov rax, [rbp - STLN_OBJ]
-    jmp .sln_after_opcode
+.sln_ret:
+    leave
+    ret
 
 .sln_none:
     xor eax, eax
@@ -934,6 +949,143 @@ DEF_FUNC systrace_exception, STE_FRAME
     leave
     ret
 END_FUNC systrace_exception
+
+;; ============================================================================
+;; systrace_stop_iteration(rdi = PyFrame*, esi = end_byte_off, rdx = iter_obj,
+;;                         ecx = is_send)
+;;   -> eax = 0 on normal return, -1 if trace callback raised an exception
+;; Fails: -1
+;;
+;; Legacy sys.settrace delivers an 'exception' event carrying StopIteration
+;; when FOR_ITER (with a non-None generator return value) or SEND exhausts a
+;; generator, coroutine, coro_wrapper, or async_gen_asend.
+;; ============================================================================
+STSI_FRAME   equ 8
+STSI_OFF     equ 16
+STSI_RET     equ 24
+STSI_SAVEDIP equ 32
+STSI_EXC     equ 40
+STSI_ISSEND  equ 48
+STSI_FSIZE   equ 64             ; + 2 pushes = 80, 16-aligned
+global systrace_stop_iteration
+DEF_FUNC systrace_stop_iteration, STSI_FSIZE
+    push rbx
+    push r12
+    mov r12, rdi
+    mov [rbp - STSI_FRAME], rdi
+    mov [rbp - STSI_OFF], rsi
+    mov [rbp - STSI_ISSEND], rcx
+
+    ; Fast gate: tracing must be active on this thread and frame.
+    call systrace_active
+    test eax, eax
+    jz .stsi_ok
+    mov rax, [r12 + PyFrame.frame_obj]
+    test rax, rax
+    jz .stsi_ok
+    cmp qword [rax + PyFrameObject.f_trace], 0
+    je .stsi_ok
+
+    ; Only generator / coroutine / coro_wrapper / async_gen_asend produce
+    ; implicit StopIteration without raising through eval_exception_unwind.
+    V_TEST_PTR rdx, rax
+    ja .stsi_ok
+    mov rax, [rdx + PyObject.ob_type]
+    extern gen_type, coro_type, coro_wrapper_type, async_gen_asend_type
+    lea rcx, [rel gen_type]
+    cmp rax, rcx
+    je .stsi_is_gen
+    lea rcx, [rel coro_type]
+    cmp rax, rcx
+    je .stsi_is_gen
+    lea rcx, [rel async_gen_asend_type]
+    cmp rax, rcx
+    je .stsi_is_gen
+    lea rcx, [rel coro_wrapper_type]
+    cmp rax, rcx
+    jne .stsi_ok
+    mov rdx, [rdx + PyCoroWrapperObject.cw_coro]
+    test rdx, rdx
+    jz .stsi_ok
+
+.stsi_is_gen:
+    mov rax, [rdx + PyGenObject.gi_return_value]
+    lea rcx, [rel none_singleton]
+    cmp rax, rcx
+    jne .stsi_ret_ready
+    xor eax, eax                ; None -> StopIteration() with empty args
+.stsi_ret_ready:
+    ; FOR_ITER on a generator returning None does NOT fire an 'exception' event
+    ; in CPython 3.12 (gen_iternext returns NULL without setting StopIteration).
+    test rax, rax
+    jnz .stsi_have_val
+    cmp qword [rbp - STSI_ISSEND], 0
+    je .stsi_ok
+.stsi_have_val:
+    mov [rbp - STSI_RET], rax
+
+    ; Build StopIteration(gi_return_value) or StopIteration().
+    extern exc_StopIteration_type
+    lea rdi, [rel exc_StopIteration_type]
+    mov rax, [rdi + PyObject.ob_type]
+    mov rax, [rax + PyTypeObject.tp_call]
+    lea rsi, [rbp - STSI_RET]
+    xor edx, edx
+    cmp qword [rbp - STSI_RET], 0
+    je .stsi_ctor
+    mov edx, 1
+.stsi_ctor:
+    call rax                    ; err: 0 -> propagate
+    test rax, rax
+    jz .stsi_fail
+    mov rbx, rax
+    mov [rbp - STSI_EXC], rbx
+
+    ; Temporarily point disp_ip at END_FOR / END_SEND so frame.f_lineno and
+    ; f_lasti match CPython inside the 'exception' trace callback.
+    mov rax, [r12 + PyFrame.disp_ip]
+    mov [rbp - STSI_SAVEDIP], rax
+    mov rcx, [r12 + PyFrame.code]
+    lea rcx, [rcx + PyCodeObject.co_code]
+    add rcx, [rbp - STSI_OFF]
+    mov [r12 + PyFrame.disp_ip], rcx
+
+    ; Install temporary StopIteration, fire 'exception' trace event.
+    mov [gs:ThreadState.current_exception], rbx
+    INCREF rbx                  ; hold our own ref to compare after callback
+    call systrace_exception
+
+    ; Restore disp_ip.
+    mov rax, [rbp - STSI_SAVEDIP]
+    mov [r12 + PyFrame.disp_ip], rax
+
+    ; If the trace callback returned normally, current_exception is still our
+    ; StopIteration: clear it and return 0.  If the callback raised a new
+    ; exception, leave the new exception pending and return -1.
+    mov rax, [gs:ThreadState.current_exception]
+    cmp rax, rbx
+    jne .stsi_cb_raised
+    mov qword [gs:ThreadState.current_exception], 0
+    mov rdi, rbx
+    call obj_decref             ; drop current_exception's ref
+    mov rdi, rbx
+    call obj_decref             ; drop our saved ref
+.stsi_ok:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+.stsi_cb_raised:
+    mov rdi, rbx
+    call obj_decref             ; drop our saved ref
+.stsi_fail:
+    mov eax, -1
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC systrace_stop_iteration
 
 ;; ============================================================================
 ;; systrace_install(rdi = ThreadState*, rsi = trace function or 0, OWNED)
@@ -1225,720 +1377,6 @@ DEF_FUNC sys_call_tracing_func, SCT_FRAME
 END_FUNC sys_call_tracing_func
 
 ;; ============================================================================
-;; systrace_set_lineno(rdi = PyFrameObject*, rsi = new_lineno Value or 0)
-;;   -> eax = 0 on success, -1 with exception pending
-;;
-;; Implements frame.f_lineno = new_lineno (used by pdb's `jump` and
-;; test_sys_settrace.JumpTestCase).
-;; Fails: -1
-;; ============================================================================
-SSL_FOBJ   equ 8
-SSL_VAL    equ 16               ; saved new_lineno Value
-SSL_FRAME  equ 24               ; live PyFrame*
-SSL_CODE   equ 32               ; PyCodeObject*
-SSL_NEWLN  equ 40               ; requested int64 line number
-SSL_SRC    equ 48               ; current offset in code units
-SSL_TGT    equ 56               ; target offset in code units (-1 if not found)
-SSL_MINLN  equ 64               ; minimum real line in code
-SSL_NUNITS equ 72               ; total code units (co_code_len >> 1)
-SSL_TGT_DP equ 80               ; computed target stack depth
-SSL_SRC_DP equ 88               ; computed source block depth (for/with/except)
-SSL_EXCNT  equ 96               ; count of exited except blocks
-SSL_EXDEP  equ 160              ; up to 8 exited except handler depths (64B)
-SSL_SRCH_N equ 168              ; unique active lasti==1 handler count at src
-SSL_TGTH_N equ 176              ; unique active lasti==1 handler count at tgt
-SSL_SRCH   equ 304              ; up to 16 active (target<<32)|depth keys at src (128B)
-SSL_TGTH   equ 432              ; up to 16 active (target<<32)|depth keys at tgt (128B)
-SSL_ERRBUF equ 560              ; 128B formatted ValueError buffer
-SSL_FSIZE  equ 560              ; + 4 pushes = 592, 16-aligned
-
-global systrace_set_lineno
-DEF_FUNC systrace_set_lineno, SSL_FSIZE
-    push rbx
-    push r12
-    push r13
-    push r14
-
-    mov [rbp - SSL_FOBJ], rdi
-    mov [rbp - SSL_VAL], rsi
-    test rsi, rsi
-    jz .ssl_del_err
-
-    ; 1. Value must be an integer (int / bool / int subclass).
-    mov rdi, rsi
-    extern int_is_integer
-    call int_is_integer
-    test eax, eax
-    jz .ssl_not_int
-    mov rdi, [rbp - SSL_VAL]
-    extern int_to_i64
-    call int_to_i64             ; err: check pending below
-    cmp qword [gs:ThreadState.current_exception], 0
-    jne .ssl_fail
-    mov [rbp - SSL_NEWLN], rax
-
-    ; 2. Must be inside a trace callback on the currently executing frame.
-    cmp qword [gs:ThreadState.tracing_depth], 0
-    je .ssl_only_in_trace
-    mov rbx, [rbp - SSL_FOBJ]
-    mov r12, [rbx + PyFrameObject.f_frame]
-    test r12, r12
-    jz .ssl_only_in_trace
-    cmp r12, [gs:ThreadState.ts_trace_frame]
-    jne .ssl_only_in_trace
-    mov [rbp - SSL_FRAME], r12
-
-    ; Check active trace event: 'call' -> specific message; only 'line' allowed
-    ; (CPython 3.12 forbids jumping from 'opcode' where expression temporaries
-    ; may be live on the value stack).
-    mov rax, [gs:ThreadState.ts_trace_event]
-    cmp rax, 1
-    je .ssl_from_call
-    cmp rax, 2
-    jne .ssl_only_line
-.ssl_event_ok:
-
-    ; 3. Locate target offset for SSL_NEWLN by scanning code units via co_linetable.
-    mov r13, [r12 + PyFrame.code]
-    test r13, r13
-    jz .ssl_only_in_trace
-    mov [rbp - SSL_CODE], r13
-
-    mov rax, [rbp - SSL_NEWLN]
-    movsxd rcx, dword [r13 + PyCodeObject.co_firstlineno]
-    cmp rax, rcx
-    jl .ssl_before
-
-    mov eax, [r13 + PyCodeObject.co_code_len]
-    shr eax, 1
-    mov [rbp - SSL_NUNITS], rax
-
-    ; Current offset in code units
-    mov rax, [r12 + PyFrame.disp_ip]
-    lea rcx, [r13 + PyCodeObject.co_code]
-    sub rax, rcx
-    shr rax, 1
-    mov [rbp - SSL_SRC], rax
-
-    ; Find target offset and min_line in a single O(L) pass over co_linetable.
-    mov rdi, r13
-    mov rsi, [rbp - SSL_NEWLN]
-    extern code_find_line_offset
-    call code_find_line_offset
-    mov [rbp - SSL_TGT], rax
-    mov [rbp - SSL_MINLN], rdx
-    cmp rax, -1
-    jne .ssl_have_tgt
-    mov rax, [rbp - SSL_NEWLN]
-    cmp rax, [rbp - SSL_MINLN]
-    jl .ssl_before
-    jmp .ssl_after
-
-.ssl_have_tgt:
-    ; 4. Scan co_exceptiontable for except/finally/with block nesting.
-    ; Collect active lasti==1 handlers by unique (target << 32) | depth key for
-    ; src and tgt so a nested try that splits an enclosing except block into
-    ; multiple ranges still recognizes src and tgt as being in the SAME handler.
-    mov qword [rbp - SSL_TGT_DP], 0
-    mov qword [rbp - SSL_SRC_DP], 0
-    mov qword [rbp - SSL_EXCNT], 0
-    mov qword [rbp - SSL_SRCH_N], 0
-    mov qword [rbp - SSL_TGTH_N], 0
-
-    mov rax, [r13 + PyCodeObject.co_exceptiontable]
-    test rax, rax
-    jz .ssl_scan_for
-    mov r14, [rax + PyBytesObject.ob_size]
-    test r14, r14
-    jz .ssl_scan_for
-    lea rbx, [rax + PyBytesObject.data]     ; cursor
-    add r14, rbx                            ; end
-
-.ssl_et_loop:
-    cmp rbx, r14
-    jae .ssl_et_finish
-    ; Decode 4 varints: start, length, target, depth_lasti
-    call .ssl_et_varint
-    mov r8d, eax                            ; start
-    call .ssl_et_varint
-    add eax, r8d
-    mov r9d, eax                            ; end = start + length
-    call .ssl_et_varint
-    mov r10d, eax                           ; handler target
-    call .ssl_et_varint
-    mov r11d, eax                           ; depth_lasti (depth = >>1, lasti = &1)
-
-    ; Check src_in = (src >= start && src < end), tgt_in = (tgt >= start && tgt < end)
-    xor ecx, ecx
-    mov rax, [rbp - SSL_SRC]
-    cmp rax, r8
-    jb .ssl_et_chk_tgt
-    cmp rax, r9
-    jae .ssl_et_chk_tgt
-    or ecx, 1                               ; bit 0 = src_in
-.ssl_et_chk_tgt:
-    mov rax, [rbp - SSL_TGT]
-    cmp rax, r8
-    jb .ssl_et_eval
-    cmp rax, r9
-    jae .ssl_et_eval
-    or ecx, 2                               ; bit 1 = tgt_in
-.ssl_et_eval:
-    test ecx, ecx
-    jz .ssl_et_loop
-    ; Classify this entry:
-    ; - lasti == 1 -> except/finally handler body (PUSH_EXC_INFO active)
-    test r11d, 1
-    jz .ssl_et_try_or_with
-    ; Build unique handler key: (target << 32) | (depth_lasti >> 1)
-    mov rax, r10
-    shl rax, 32
-    mov edx, r11d
-    shr edx, 1
-    or rax, rdx                             ; rax = handler key
-    test ecx, 1
-    jz .ssl_et_rec_tgt
-    ; Insert rax into SSL_SRCH if not already present (max 16)
-    mov r8, [rbp - SSL_SRCH_N]
-    lea rsi, [rbp - SSL_SRCH]
-    xor edx, edx
-.ssl_srch_dup:
-    cmp rdx, r8
-    jae .ssl_srch_add
-    cmp [rsi + rdx*8], rax
-    je .ssl_et_rec_tgt
-    inc rdx
-    jmp .ssl_srch_dup
-.ssl_srch_add:
-    cmp r8, 16
-    jae .ssl_et_rec_tgt
-    mov [rsi + r8*8], rax
-    inc qword [rbp - SSL_SRCH_N]
-.ssl_et_rec_tgt:
-    test ecx, 2
-    jz .ssl_et_loop
-    ; Insert rax into SSL_TGTH if not already present (max 16)
-    mov r8, [rbp - SSL_TGTH_N]
-    lea rsi, [rbp - SSL_TGTH]
-    xor edx, edx
-.ssl_tgth_dup:
-    cmp rdx, r8
-    jae .ssl_tgth_add
-    cmp [rsi + rdx*8], rax
-    je .ssl_et_loop
-    inc rdx
-    jmp .ssl_tgth_dup
-.ssl_tgth_add:
-    cmp r8, 16
-    jae .ssl_et_loop
-    mov [rsi + r8*8], rax
-    inc qword [rbp - SSL_TGTH_N]
-    jmp .ssl_et_loop
-
-.ssl_et_try_or_with:
-    ; Check if this protected region is a `with` / `async with` block
-    ; (preceded by BEFORE_WITH or BEFORE_ASYNC_WITH).
-    test r8d, r8d
-    jz .ssl_et_loop
-    lea rsi, [r13 + PyCodeObject.co_code]
-    movzx eax, byte [rsi + r8*2 - 2]
-    cmp al, OP_BEFORE_WITH
-    je .ssl_et_is_with
-    cmp al, OP_BEFORE_ASYNC_WITH
-    je .ssl_et_is_with
-    ; Check 2 units back in case of POP_TOP / STORE_FAST right after BEFORE_WITH
-    cmp r8d, 2
-    jb .ssl_et_loop
-    movzx eax, byte [rsi + r8*2 - 4]
-    cmp al, OP_BEFORE_WITH
-    je .ssl_et_is_with
-    cmp al, OP_BEFORE_ASYNC_WITH
-    jne .ssl_et_loop
-.ssl_et_is_with:
-    ; Jumping into a with block is illegal (misses __enter__ / __exit__ push).
-    cmp ecx, 2
-    je .ssl_into_block
-    test ecx, 2
-    jz .ssl_et_w_src
-    inc qword [rbp - SSL_TGT_DP]
-.ssl_et_w_src:
-    test ecx, 1
-    jz .ssl_et_loop
-    inc qword [rbp - SSL_SRC_DP]
-    jmp .ssl_et_loop
-
-.ssl_et_finish:
-    ; Reconcile unique active lasti==1 handler sets between src and tgt:
-    ; 1. Every handler active at tgt MUST already be active at src (cannot jump
-    ;    into a different/nested except block).
-    mov rax, [rbp - SSL_TGTH_N]
-    add [rbp - SSL_TGT_DP], rax
-    mov rax, [rbp - SSL_SRCH_N]
-    add [rbp - SSL_SRC_DP], rax
-    xor ecx, ecx
-.ssl_chk_tgt_h:
-    cmp rcx, [rbp - SSL_TGTH_N]
-    jae .ssl_chk_src_h
-    lea rsi, [rbp - SSL_TGTH]
-    mov rax, [rsi + rcx*8]                  ; tgt handler key
-    lea rdi, [rbp - SSL_SRCH]
-    xor edx, edx
-.ssl_find_in_src:
-    cmp rdx, [rbp - SSL_SRCH_N]
-    jae .ssl_into_except                    ; tgt in an except handler src is NOT in
-    cmp [rdi + rdx*8], rax
-    je .ssl_tgt_h_ok
-    inc rdx
-    jmp .ssl_find_in_src
-.ssl_tgt_h_ok:
-    inc rcx
-    jmp .ssl_chk_tgt_h
-
-.ssl_chk_src_h:
-    ; 2. Every handler active at src but NOT at tgt is an exited except block.
-    xor ecx, ecx
-.ssl_src_h_loop:
-    cmp rcx, [rbp - SSL_SRCH_N]
-    jae .ssl_sort_exdep
-    lea rsi, [rbp - SSL_SRCH]
-    mov rax, [rsi + rcx*8]                  ; src handler key
-    lea rdi, [rbp - SSL_TGTH]
-    xor edx, edx
-.ssl_find_in_tgt:
-    cmp rdx, [rbp - SSL_TGTH_N]
-    jae .ssl_rec_exited
-    cmp [rdi + rdx*8], rax
-    je .ssl_src_h_next
-    inc rdx
-    jmp .ssl_find_in_tgt
-.ssl_rec_exited:
-    mov r8, [rbp - SSL_EXCNT]
-    cmp r8, 8
-    jae .ssl_src_h_next
-    mov eax, eax                            ; low 32 bits = handler base depth
-    lea rdi, [rbp - SSL_EXDEP]
-    mov [rdi + r8*8], rax
-    inc qword [rbp - SSL_EXCNT]
-.ssl_src_h_next:
-    inc rcx
-    jmp .ssl_src_h_loop
-
-.ssl_sort_exdep:
-    ; Sort SSL_EXDEP ascending so .ssl_unwind_exc_loop (which runs in reverse)
-    ; always unwinds the deepest (innermost) exited except block first.
-    mov r8, [rbp - SSL_EXCNT]
-    cmp r8, 2
-    jb .ssl_scan_for
-    lea rdi, [rbp - SSL_EXDEP]
-    xor ecx, ecx
-.ssl_sort_i:
-    inc rcx
-    cmp rcx, r8
-    jae .ssl_scan_for
-    mov rax, [rdi + rcx*8]
-    mov rdx, rcx
-.ssl_sort_j:
-    test rdx, rdx
-    jz .ssl_sort_ins
-    mov r9, [rdi + rdx*8 - 8]
-    cmp r9, rax
-    jbe .ssl_sort_ins
-    mov [rdi + rdx*8], r9
-    dec rdx
-    jmp .ssl_sort_j
-.ssl_sort_ins:
-    mov [rdi + rdx*8], rax
-    jmp .ssl_sort_i
-
-.ssl_scan_for:
-    ; 5. Scan bytecode for FOR_ITER / FOR_ITER_LIST / FOR_ITER_RANGE loops,
-    ; skipping every instruction's inline CACHE words (which may hold arbitrary
-    ; specialized pointer/version/hash bytes that look like opcodes).
-    ; Each loop at offset i with arg extends over (i, i + 2 + arg].
-    xor r14d, r14d                          ; i = 0
-    xor r8d, r8d                            ; ext_arg accumulator
-    lea rbx, [r13 + PyCodeObject.co_code]
-.ssl_for_loop:
-    cmp r14, [rbp - SSL_NUNITS]
-    jae .ssl_validate_depth
-    movzx eax, byte [rbx + r14*2]           ; opcode
-    movzx ecx, byte [rbx + r14*2 + 1]       ; oparg
-    or ecx, r8d
-    xor r8d, r8d
-    cmp al, OP_EXTENDED_ARG
-    jne .ssl_for_not_ext
-    mov r8d, ecx
-    shl r8d, 8
-    inc r14
-    jmp .ssl_for_loop
-.ssl_for_not_ext:
-    ; Map specialized opcodes back to their generic base opcode so we both
-    ; recognize FOR_ITER_* and skip the exact inline cache count.
-    extern cd_base_op
-    lea r10, [rel cd_base_op]
-    movzx r11d, byte [r10 + rax]
-    test r11d, r11d
-    cmovnz eax, r11d
-.ssl_for_base_ok:
-    extern op_meta
-    lea r10, [rel op_meta]
-    movzx r10d, byte [r10 + rax*4]          ; inline cache word count
-    cmp al, OP_FOR_ITER
-    je .ssl_for_found
-    lea r14, [r14 + r10 + 1]                ; advance past opcode + CACHE words
-    jmp .ssl_for_loop
-.ssl_for_found:
-    ; Loop body spans (r14, r14 + 2 + rcx] (end = r14 + 2 + rcx, END_FOR at end)
-    lea r9, [r14 + rcx + 2]
-    xor edx, edx
-    mov rax, [rbp - SSL_SRC]
-    cmp rax, r14
-    jbe .ssl_for_chk_tgt
-    cmp rax, r9
-    ja .ssl_for_chk_tgt
-    or edx, 1                               ; src inside for-loop
-.ssl_for_chk_tgt:
-    mov rax, [rbp - SSL_TGT]
-    cmp rax, r14
-    jbe .ssl_for_eval
-    cmp rax, r9
-    ja .ssl_for_eval
-    or edx, 2                               ; tgt inside for-loop
-.ssl_for_eval:
-    cmp edx, 2
-    je .ssl_into_block                      ; jumping INTO a for-loop is illegal
-    test edx, 2
-    jz .ssl_for_src_cnt
-    inc qword [rbp - SSL_TGT_DP]
-.ssl_for_src_cnt:
-    test edx, 1
-    jz .ssl_for_next
-    inc qword [rbp - SSL_SRC_DP]
-.ssl_for_next:
-    lea r14, [r14 + r10 + 1]                ; skip FOR_ITER + its CACHE word
-    jmp .ssl_for_loop
-
-.ssl_validate_depth:
-    ; 6. Validate stack depth: cannot jump to a deeper stack than we currently have.
-    mov r12, [rbp - SSL_FRAME]
-    mov rax, [r12 + PyFrame.disp_sp]
-    sub rax, [r12 + PyFrame.stack_base]
-    sar rax, 3                              ; rax = current value stack depth
-    mov rcx, [rbp - SSL_TGT_DP]
-    cmp rcx, rax
-    jg .ssl_bad_stack
-
-    ; 7. Unwind value stack from current depth down to target depth,
-    ; restoring handled_exception for any exited except blocks.
-    ; First: for each exited except block, unwind its exc_depth and restore handled_exception.
-    mov r14, [rbp - SSL_EXCNT]
-    test r14, r14
-    jz .ssl_pop_remaining
-.ssl_unwind_exc_loop:
-    dec r14
-    ; Pop any stack values down to the exited except block's depth.
-    lea rsi, [rbp - SSL_EXDEP]
-    mov rcx, [rsi + r14*8]                  ; depth of prev_exc + 1 (1-based)
-    mov rdi, [r12 + PyFrame.stack_base]
-    lea rbx, [rdi + rcx*8]                  ; sp right above prev_exc
-.ssl_uex_pop:
-    mov rax, [r12 + PyFrame.disp_sp]
-    cmp rax, rbx
-    jbe .ssl_uex_restore
-    sub rax, 8
-    mov [r12 + PyFrame.disp_sp], rax
-    mov rdi, [rax]
-    XDECREF_V rdi, rdx
-    jmp .ssl_uex_pop
-.ssl_uex_restore:
-    ; Pop prev_exc (if disp_sp > stack_base) and record it for eval_hook_thunk
-    ; to install into handled_exception once the tracer callback returns
-    ; (eval_return of the tracer would otherwise overwrite handled_exception).
-    mov rax, [r12 + PyFrame.disp_sp]
-    cmp rax, [r12 + PyFrame.stack_base]
-    jbe .ssl_uex_next
-    sub rax, 8
-    mov [r12 + PyFrame.disp_sp], rax
-    mov rbx, [rax]                          ; prev_exc (or None)
-    cmp dword [r12 + PyFrame.exc_depth], 0
-    jle .ssl_uex_drop_prev
-    dec dword [r12 + PyFrame.exc_depth]
-    ; Drop any previously staged ts_jump_new_exc from an inner except block.
-    cmp qword [gs:ThreadState.ts_jump_exc_dirty], 0
-    je .ssl_uex_stage
-    mov rdi, [gs:ThreadState.ts_jump_new_exc]
-    mov qword [gs:ThreadState.ts_jump_new_exc], 0
-    test rdi, rdi
-    jz .ssl_uex_stage
-    call obj_decref
-.ssl_uex_stage:
-    mov qword [gs:ThreadState.ts_jump_exc_dirty], 1
-    lea rdx, [rel none_singleton]
-    cmp rbx, rdx
-    je .ssl_uex_set_null
-    mov [gs:ThreadState.ts_jump_new_exc], rbx
-    xor ebx, ebx
-    jmp .ssl_uex_drop_prev
-.ssl_uex_set_null:
-    mov qword [gs:ThreadState.ts_jump_new_exc], 0
-.ssl_uex_drop_prev:
-    test rbx, rbx
-    jz .ssl_uex_next
-    mov rdi, rbx
-    XDECREF_V rdi, rdx
-.ssl_uex_next:
-    test r14, r14
-    jnz .ssl_unwind_exc_loop
-
-.ssl_pop_remaining:
-    ; Pop any remaining excess items (e.g., FOR_ITER iterator) down to SSL_TGT_DP.
-    mov rcx, [rbp - SSL_TGT_DP]
-    mov rdi, [r12 + PyFrame.stack_base]
-    lea rbx, [rdi + rcx*8]
-.ssl_pop_loop:
-    mov rax, [r12 + PyFrame.disp_sp]
-    cmp rax, rbx
-    jbe .ssl_commit
-    sub rax, 8
-    mov [r12 + PyFrame.disp_sp], rax
-    mov rdi, [rax]
-    XDECREF_V rdi, rdx
-    jmp .ssl_pop_loop
-
-.ssl_commit:
-    ; 7b. CPython 3.12: jumping f_lineno in a fast-locals function may land at
-    ; an unchecked LOAD_FAST for an unbound local.  Assign None to every
-    ; currently unbound plain fast local and emit a RuntimeWarning.
-    cmp qword [r12 + PyFrame.locals], 0
-    jne .ssl_commit_ip
-    mov rdi, r12
-    call systrace_fill_unbound_locals
-    test eax, eax
-    jz .ssl_err_ret
-
-.ssl_commit_ip:
-    ; 8. Commit new IP and update PyFrameObject tracking fields.
-    mov r13, [rbp - SSL_CODE]
-    mov rcx, [rbp - SSL_TGT]
-    lea rax, [r13 + PyCodeObject.co_code]
-    lea rax, [rax + rcx*2]
-    mov [r12 + PyFrame.disp_ip], rax
-    mov rbx, [rbp - SSL_FOBJ]
-    lea rdx, [rcx * 2]
-    mov [rbx + PyFrameObject.f_lasti], rdx
-    mov rax, [rbp - SSL_NEWLN]
-    mov [rbx + PyFrameObject.f_lineno], rax
-    mov [rbx + PyFrameObject.ft_line], rax
-    mov [rbx + PyFrameObject.ft_prev], rcx
-    mov [gs:ThreadState.ts_jump_pending], r12
-    xor eax, eax
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
-
-; Local varint reader for co_exceptiontable (rbx = cursor, r14 = end -> eax = val)
-.ssl_et_varint:
-    xor eax, eax
-    cmp rbx, r14
-    jae .ssl_et_v_done
-    movzx edx, byte [rbx]
-    inc rbx
-    mov eax, edx
-    and eax, 0x3F
-.ssl_et_v_more:
-    test edx, 0x40
-    jz .ssl_et_v_done
-    cmp rbx, r14
-    jae .ssl_et_v_done
-    movzx edx, byte [rbx]
-    inc rbx
-    shl eax, 6
-    mov ecx, edx
-    and ecx, 0x3F
-    or eax, ecx
-    jmp .ssl_et_v_more
-.ssl_et_v_done:
-    ret
-
-.ssl_del_err:
-    extern exc_AttributeError_type
-    SET_EXC exc_AttributeError_type, "can't delete f_lineno"
-    jmp .ssl_fail
-.ssl_not_int:
-    extern exc_TypeError_type
-    SET_EXC exc_TypeError_type, "lineno must be an integer"
-    jmp .ssl_fail
-.ssl_only_in_trace:
-    extern exc_ValueError_type
-    SET_EXC exc_ValueError_type, "f_lineno can only be set in a trace function"
-    jmp .ssl_fail
-.ssl_from_call:
-    SET_EXC exc_ValueError_type, "can't jump from the 'call' trace event of a new frame"
-    jmp .ssl_fail
-.ssl_only_line:
-    SET_EXC exc_ValueError_type, "can only jump from a 'line' trace event"
-    jmp .ssl_fail
-.ssl_before:
-    extern snprintf
-    lea rdi, [rbp - SSL_ERRBUF]
-    mov esi, 120
-    CSTRING rdx, "line %ld comes before the current code block"
-    mov rcx, [rbp - SSL_NEWLN]
-    xor eax, eax
-    call snprintf
-    lea rdi, [rel exc_ValueError_type]
-    lea rsi, [rbp - SSL_ERRBUF]
-    extern set_exception
-    call set_exception
-    jmp .ssl_fail
-.ssl_after:
-    lea rdi, [rbp - SSL_ERRBUF]
-    mov esi, 120
-    CSTRING rdx, "line %ld comes after the current code block"
-    mov rcx, [rbp - SSL_NEWLN]
-    xor eax, eax
-    call snprintf
-    lea rdi, [rel exc_ValueError_type]
-    lea rsi, [rbp - SSL_ERRBUF]
-    call set_exception
-    jmp .ssl_fail
-.ssl_into_except:
-    SET_EXC exc_ValueError_type, "can't jump into an 'except' block as there's no exception"
-    jmp .ssl_fail
-.ssl_into_block:
-    SET_EXC exc_ValueError_type, "can't jump into the middle of a block"
-    jmp .ssl_fail
-.ssl_bad_stack:
-    SET_EXC exc_ValueError_type, "can't jump: incompatible stack depth"
-.ssl_fail:
-    mov eax, -1
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
-.ssl_err_ret:
-    mov rax, -1
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
-END_FUNC systrace_set_lineno
-
-;; ============================================================================
-;; systrace_fill_unbound_locals(rdi = PyFrame *f) -> eax = 1 ok, 0 raised
-;;
-;; Assigns None to every currently unbound plain fast local (CO_FAST_LOCAL
-;; without CO_FAST_CELL) and emits RuntimeWarning("assigning None to N unbound
-;; local[s]") when N > 0.
-;; ============================================================================
-SFU_CNT   equ 16
-SFU_BUF   equ 112                       ; 96-byte message buffer at [rbp-112]
-SFU_FRAME equ 120                       ; + 1 push = 128, 16-aligned
-DEF_FUNC_LOCAL systrace_fill_unbound_locals, SFU_FRAME
-    push rbx
-    mov rbx, rdi
-    mov rax, [rbx + PyFrame.code]
-    test rax, rax
-    jz .sfu_ok
-    mov r8, [rax + PyCodeObject.co_localspluskinds]
-    test r8, r8
-    jz .sfu_ok
-    mov ecx, [rbx + PyFrame.nlocalsplus]
-    mov r9, [r8 + PyBytesObject.ob_size]
-    cmp rcx, r9
-    jbe .sfu_have_n
-    mov rcx, r9
-.sfu_have_n:
-    lea r8, [r8 + PyBytesObject.data]
-    xor r9d, r9d                        ; index
-    xor r10d, r10d                      ; unbound count
-    extern none_singleton
-    lea r11, [rel none_singleton]
-.sfu_loop:
-    cmp r9, rcx
-    jae .sfu_done_scan
-    movzx edx, byte [r8 + r9]
-    and edx, CO_FAST_LOCAL | CO_FAST_CELL
-    cmp edx, CO_FAST_LOCAL
-    jne .sfu_next
-    cmp qword [rbx + PyFrame.localsplus + r9*8], 0
-    jne .sfu_next
-    mov [rbx + PyFrame.localsplus + r9*8], r11
-    inc r10
-.sfu_next:
-    inc r9
-    jmp .sfu_loop
-
-.sfu_done_scan:
-    test r10, r10
-    jz .sfu_ok
-    mov [rbp - SFU_CNT], r10
-    ; Format "assigning None to <N> unbound local[s]"
-    lea rdi, [rbp - SFU_BUF]
-    CSTRING rsi, "assigning None to "
-    extern rbt_append_cstr
-    call rbt_append_cstr
-    ; Append unsigned decimal count in r10.
-    mov rdi, rax
-    mov rax, [rbp - SFU_CNT]
-    call .sfu_append_u64
-    mov rdi, rax
-    CSTRING rsi, " unbound local"
-    cmp qword [rbp - SFU_CNT], 1
-    je .sfu_sing
-    CSTRING rsi, " unbound locals"
-.sfu_sing:
-    call rbt_append_cstr
-    lea rdi, [rbp - SFU_BUF]
-    extern runtime_warn
-    call runtime_warn                   ; err: returns 1 ok / 0 raised directly
-    pop rbx
-    leave
-    ret
-.sfu_ok:
-    mov eax, 1
-    pop rbx
-    leave
-    ret
-
-; Local: append unsigned decimal rax into rdi -> rax = new end pointer.
-.sfu_append_u64:
-    mov ecx, 10
-    mov r8, rdi
-.sfu_div:
-    xor edx, edx
-    div rcx
-    add dl, '0'
-    mov [rdi], dl
-    inc rdi
-    test rax, rax
-    jnz .sfu_div
-    mov byte [rdi], 0
-    ; Reverse [r8 .. rdi-1] in place.
-    lea r9, [rdi - 1]
-.sfu_rev:
-    cmp r8, r9
-    jae .sfu_rev_done
-    mov al, [r8]
-    mov dl, [r9]
-    mov [r8], dl
-    mov [r9], al
-    inc r8
-    dec r9
-    jmp .sfu_rev
-.sfu_rev_done:
-    mov rax, rdi
-    ret
-END_FUNC systrace_fill_unbound_locals
-
-;; ============================================================================
 ;; systrace_locals_to_fast(rdi = PyFrameObject *fobj) -> eax = 1 ok, 0 raised
 ;;
 ;; Syncs modifications/deletions made to frame.f_locals during a trace callback
@@ -2044,6 +1482,7 @@ DEF_FUNC_LOCAL systrace_locals_to_fast, SLF_FRAME
     ; Format "assigning None to unbound local '<name>'"
     lea rdi, [rbp - SLF_BUF]
     CSTRING rsi, "assigning None to unbound local '"
+    extern rbt_append_cstr
     call rbt_append_cstr
     mov rdi, rax
     mov rsi, [rbp - SLF_KEY]
@@ -2066,6 +1505,7 @@ DEF_FUNC_LOCAL systrace_locals_to_fast, SLF_FRAME
     mov byte [rdi], "'"
     mov byte [rdi + 1], 0
     lea rdi, [rbp - SLF_BUF]
+    extern runtime_warn
     call runtime_warn                   ; err: 0 aborts loop and returns 0
     test eax, eax
     jz .slf_fail

@@ -698,6 +698,29 @@ DEF_FUNC alloc_thread_flush
 END_FUNC alloc_thread_flush
 
 ;; ============================================================================
+;; alloc_fork_prepare() -> nothing
+;;
+;; Acquire ap_global_lock before fork() so no detached thread mutates the
+;; global free lists across the fork snapshot.
+;; ============================================================================
+global alloc_fork_prepare
+DEF_FUNC_BARE alloc_fork_prepare
+    lea rdi, [rel ap_global_lock]
+    jmp rt_mutex_lock
+END_FUNC alloc_fork_prepare
+
+;; ============================================================================
+;; alloc_fork_done() -> nothing
+;;
+;; Release ap_global_lock in the parent after fork().
+;; ============================================================================
+global alloc_fork_done
+DEF_FUNC_BARE alloc_fork_done
+    lea rdi, [rel ap_global_lock]
+    jmp rt_mutex_unlock
+END_FUNC alloc_fork_done
+
+;; ============================================================================
 ;; alloc_reset_after_fork() -> nothing
 ;;
 ;; Reset allocator mutex in a forked child.

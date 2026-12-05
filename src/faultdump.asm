@@ -57,6 +57,8 @@ FD_TEXT fd_ellipsis, `  ...\n`
 
 fd_hex: db "0123456789abcdef"
 fd_nl:  db 10
+fd_thread_suffix: db "/_thread.py"
+fd_thread_suffix_len equ $ - fd_thread_suffix
 
 section .text
 
@@ -65,6 +67,30 @@ section .text
     mov ecx, %1 %+ _len
     rep movsb
 %endmacro
+
+;; fd_is_thread_shim(rdi = PyFrame*) -> eax = 1 if frame is lib/_thread.py
+;; CPython implements _thread in C, so its frames never appear in dumps.
+DEF_FUNC_BARE fd_is_thread_shim
+    mov rax, [rdi + PyFrame.code]
+    test rax, rax
+    jz .no
+    mov rsi, [rax + PyCodeObject.co_filename]
+    test rsi, rsi
+    jz .no
+    mov rcx, [rsi + PyStrObject.ob_size]
+    cmp rcx, fd_thread_suffix_len
+    jb .no
+    lea rsi, [rsi + PyStrObject.data + rcx - fd_thread_suffix_len]
+    lea rdi, [rel fd_thread_suffix]
+    mov ecx, fd_thread_suffix_len
+    repe cmpsb
+    jne .no
+    mov eax, 1
+    ret
+.no:
+    xor eax, eax
+    ret
+END_FUNC fd_is_thread_shim
 
 ;; faultdump_line(rdi = published frame) -> eax = source line and r10/r11 =
 ;; code-unit range, or all zero when unknown
@@ -287,7 +313,12 @@ DEF_FUNC faultdump_publish, 56
     test r12, r12
     jz .done
     cmp qword [r12 + PyFrame.disp_ip], 0
-    jne .published_frame
+    je .find_next
+    mov rdi, r12
+    call fd_is_thread_shim
+    test eax, eax
+    jz .published_frame
+.find_next:
     mov r12, [r12 + PyFrame.prev_frame]
     jmp .find_published
 .published_frame:
@@ -363,6 +394,10 @@ DEF_FUNC faultdump_publish, 56
 .frame:
     cmp qword [r12 + PyFrame.disp_ip], 0
     je .advance
+    mov rdi, r12
+    call fd_is_thread_shim
+    test eax, eax
+    jnz .advance
     mov rax, [r12 + PyFrame.code]
     mov [rbp - FDP_FRAME], rax
     mov rdi, r15

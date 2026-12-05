@@ -1467,7 +1467,8 @@ END_FUNC stw_start_world
 
 ;; ============================================================================
 ;; stw_reset_after_fork() -> nothing
-;; Reset STW coordinator state in a forked child (single thread survives).
+;; Reset STW coordinator and IC lock state in a forked child (single thread
+;; survives).
 ;; ============================================================================
 global stw_reset_after_fork
 DEF_FUNC_BARE stw_reset_after_fork
@@ -1475,6 +1476,11 @@ DEF_FUNC_BARE stw_reset_after_fork
     mov dword [rel stw_requested], 0
     mov dword [rel stw_remaining], 0
     mov qword [rel stw_owner_ts], 0
+    mov dword [rel ic_spec_lock], 0
+    lea rdi, [rel ic_read_locks]
+    xor eax, eax
+    mov ecx, (IC_READ_LOCK_CNT * IC_READ_LOCK_STRIDE) / 8
+    rep stosq
     lock and qword [rel eval_breaker], ~(EB_STOP_WORLD | EB_GC_COLLECT)
     ret
 END_FUNC stw_reset_after_fork
