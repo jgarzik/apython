@@ -1019,15 +1019,11 @@ mdo_long:
     lea rsi, [r15 + PyIntObject.mpz]
     call __gmpz_neg wrt ..plt
 .long_gmp_not_neg:
-    ; A constant that fits an int64 must not stay mpz-backed: int_binop_unpack
-    ; flattens a compact heap int into an immediate and can do nothing with an
-    ; mpz.  The GMP arm is taken for anything over four 15-bit digits, so
-    ; `1 << 60` -- five digits, and a number that fits in a register -- came
-    ; out of here as a bignum and dragged every arithmetic operation on it into
-    ; GMP for the life of the program.
+    ; Normalize the freshly built GMP mpz_t into a canonical immediate or
+    ; inline variable-limb PyIntObject before publishing the constant.
     mov rdi, r15
     extern int_shrink
-    call int_shrink             ; -> rax, a Value: compact or immediate
+    call int_shrink             ; -> rax, a Value: immediate or inline heap int
     add rsp, 24
     pop r15
     pop r14

@@ -90,6 +90,7 @@ op_binop_add_int_heap:
 .aih_r_ok:
     PUBLISH_FRAME
     call int_add
+    ERR_NULL_JUMP
     mov r14, rax
     VPOP rdi
     DECREF_V_VM rdi, rcx
@@ -153,6 +154,7 @@ op_binop_sub_int_heap:
 .sih_r_ok:
     PUBLISH_FRAME
     call int_sub
+    ERR_NULL_JUMP
     mov r14, rax
     VPOP rdi
     DECREF_V_VM rdi, rcx

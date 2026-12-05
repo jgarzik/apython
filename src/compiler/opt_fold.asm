@@ -246,9 +246,8 @@ DEF_FUNC_BARE opt_int_within_cap
     lea rcx, [rel int_type]
     cmp rax, rcx
     jne .ok
-    ; Heap PyIntObject: compact ints fit in 64 bits (always within 128-bit cap).
-    ; GMP-backed: check mpz _mp_size (number of 64-bit limbs, signed)
-    mov eax, [rdi + PyIntObject.mpz + 4]
+    ; Heap PyIntObject: check signed limb count at PyIntObject.size (<= 2 limbs = 128 bits).
+    mov eax, [rdi + PyIntObject.size]
     test eax, eax
     jns .pos
     neg eax

@@ -676,35 +676,10 @@ DEF_FUNC int_from_cstr_base, IB_FRAME
     mov rdi, [rbp - IB_BUF]
     call ap_free
 
-    ; Try to normalize to SmallInt if small enough
-    mov rax, [rbp - IB_OBJ]
-    lea rdi, [rax + PyIntObject.mpz]
-    call __gmpz_get_si wrt ..plt
-    mov rcx, rax
-
-    ; Check if value fits in SmallInt range and roundtrips
-    ; Save small int value now — rcx will be clobbered by call
-    mov [rbp - IB_SIGN], rcx
+    ; Normalize to an immediate SmallInt or canonical inline-limb PyIntObject.
     mov rdi, [rbp - IB_OBJ]
-    lea rdi, [rdi + PyIntObject.mpz]
-    mov rsi, rcx
-    call __gmpz_cmp_si wrt ..plt
-    test eax, eax
-    jnz .return_gmp         ; doesn't roundtrip: keep GMP
-
-    ; Fits in i64: free GMP object, return as SmallInt
-    mov rdi, [rbp - IB_OBJ]
-    lea rdi, [rdi + PyIntObject.mpz]
-    call __gmpz_clear wrt ..plt
-    mov rdi, [rbp - IB_OBJ]
-    call ap_free
-    mov rax, [rbp - IB_SIGN]
-    V_PACK_I64 rax, rcx
-    leave
-    ret
-
-.return_gmp:
-    mov rax, [rbp - IB_OBJ]
+    extern int_shrink
+    call int_shrink
     leave
     ret
 

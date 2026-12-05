@@ -141,9 +141,9 @@ DEF_FUNC_BARE int_to_i64
     V_IS_INT rdi, rax
     jae .imm
     ; An int SUBCLASS wraps an int rather than being one -- buildclass gives
-    ; it a PyInstanceObject layout, not room on the end of a PyIntObject -- so
-    ; reading .compact here would read the wrapper's own header.  int_unwrap
-    ; flattens bool, compact heap int, and int subclasses to INT_KIND_I64.
+    ; it a PyInstanceObject layout, not a PyIntObject -- so reading limb fields
+    ; directly here would read the wrapper's header.  int_unwrap flattens bool,
+    ; 1-limb int64 heap ints, and int subclasses to INT_KIND_I64.
     call int_unwrap
     cmp edx, INT_KIND_I64
     je .smallint
@@ -203,40 +203,12 @@ DEF_FUNC_BARE int_hash_i64
     ret
 END_FUNC int_hash_i64
 
-
-
-
-
-
-;; ============================================================================
-;; int_floordiv(PyObject *a, PyObject *b) -> rax = Value
-;; Fails: 0?
-;; ============================================================================
-FD_RTAG   equ 32            ; the right operand's tag, across a conversion call
-FD_NEW    equ 40            ; the result object, across the GMP calls
-FD_LOCALS equ 24            ; those two and the pad that keeps .gmp_path's
-                            ; every call 16-aligned: with rbp and three
-                            ; callee-saved pushes the frame is 32 bytes deep,
-                            ; and 24 more is the next multiple of 16.  The two
-                            ; `push`es these slots replace each flipped the
-                            ; parity for a stretch of the body, and GMP is
-                            ; called from both stretches -- __gmpz_cmp_si
-                            ; below was reached eight bytes out on every
-                            ; big-integer floor division.
-
-
-
-
-;; ============================================================================
-;; int_unwrap(rdi) -> rdi
-;; If rdi is a PyIntSubclassObject, extract the int_value.
-;; If rdi is a SmallInt or GMP int, leave unchanged.
 ;; ============================================================================
 ;; int_is_integer(rdi: Value) -> eax: 1 if this value is an int
 ;;
-;; True for immediate int, bool, heap PyIntObject (compact or GMP), and int
-;; subclasses; builtins should call this rather than testing V_IS_INT alone
-;; so heap integers are accepted.
+;; True for immediate int, bool, heap PyIntObject, and int subclasses;
+;; builtins should call this rather than testing V_IS_INT alone so heap
+;; integers are accepted.
 ;; ============================================================================
 DEF_FUNC_BARE int_is_integer
     V_IS_INT rdi, rax
@@ -309,26 +281,6 @@ DEF_FUNC_BARE int_binop_unpack
     pop rbx
     ret
 END_FUNC int_binop_unpack
-
-
-
-
-
-
-
-
-
-
-
-;; ============================================================================
-;; Right shift: int_rshift(PyObject *a, PyObject *b) -> rax = Value
-;; Fails: 0?
-;; ============================================================================
-RS_NEW   equ 8              ; the result object, across the two GMP calls
-RS_MPZ   equ 16             ; the shift count's mpz, across __gmpz_fits_slong_p
-RS_FRAME equ 16             ; + 4 pushes = 48, 16-aligned.  Both slots were
-                            ; a `push` before, and each left the GMP call it
-                            ; spanned eight bytes out.
 
 ;; ============================================================================
 ;; Power: int_power(PyObject *a, PyObject *b) -> rax = Value
@@ -556,15 +508,10 @@ DEF_FUNC int_power, IPW_FRAME
     ; edge cases (0 ** -n ZeroDivisionError, subnormals like 2 ** -1074 without
     ; intermediate overflow, huge exponents, etc.) in O(1).
     ;
-    ; Both operands become doubles through float_to_f64, which is where the
-    ; CORRECT conversion lives: it renders the integer to a decimal string and
-    ; lets strtod round it to nearest even, as CPython's PyLong_AsDouble does.
-    ; This path used GMP's mpz_get_d, which TRUNCATES toward zero, so an
-    ; integer sitting between two doubles picked the lower neighbour and the
-    ; reciprocal of the wrong neighbour is a different float: (10**30) ** -1
-    ; answered 1e-30 where CPython says 9.999999999999999e-31.  float_to_f64
-    ; also handles an exponent past int64 without the magnitude and sign
-    ; damage mpz_get_si would do.
+    ; Both operands become doubles through float_to_f64, which rounds limbs to
+    ; nearest-even via int_obj_to_f64 (matching CPython's PyLong_AsDouble)
+    ; rather than GMP's mpz_get_d, which truncates toward zero, and handles
+    ; exponents past int64 without sign/magnitude corruption.
     cmp r14d, INT_KIND_I64
     je .neg_exp_base_i64
     mov rdi, rbx
