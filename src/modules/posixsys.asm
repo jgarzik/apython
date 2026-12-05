@@ -216,34 +216,66 @@ DEF_FUNC_LOCAL psys_openpty, OPT_FRAME
 END_FUNC psys_openpty
 
 ;; psys_forkpty() -> (pid, master_fd)
+;; Uses openpty + gil_fork + login_tty so STW, allocator/runtime locks, and
+;; os.register_at_fork hooks stay consistent across threaded forkpty().
 ;; Fails: 0
 FPT_M     equ 4
-FPT_PID   equ 8
-FPT_TUP   equ 16
+FPT_S     equ 8
+FPT_PID   equ 12
+FPT_ERR   equ 16
+FPT_TUP   equ 24
 FPT_FRAME equ 32
 DEF_FUNC_LOCAL psys_forkpty, FPT_FRAME
     test rsi, rsi
     jnz .fpt_argerr
     mov dword [rbp - FPT_M], -1
+    mov dword [rbp - FPT_S], -1
     lea rdi, [rbp - FPT_M]
-    xor esi, esi
+    lea rsi, [rbp - FPT_S]
     xor edx, edx
     xor ecx, ecx
-    call forkpty
+    xor r8d, r8d
+    call openpty
     test eax, eax
     js .fpt_err
+    extern pm_atfork_before, pm_atfork_parent, pm_atfork_child
+    extern posix_run_fork_hooks
+    mov rdi, [rel pm_atfork_before]
+    mov esi, 1
+    call posix_run_fork_hooks
+    extern gil_fork
+    call gil_fork
+    test rax, rax
+    jl .fpt_fork_err
     mov [rbp - FPT_PID], eax
     test eax, eax
     jz .fpt_child
-    ; Parent: set FD_CLOEXEC on master fd
+    ; Parent: close slave fd, set FD_CLOEXEC on master fd, run parent hooks.
+    mov edi, [rbp - FPT_S]
+    extern close
+    call close
     mov edi, [rbp - FPT_M]
     mov esi, PS_F_SETFD
     mov edx, PS_FD_CLOEXEC
     xor eax, eax
     call fcntl
+    mov rdi, [rel pm_atfork_parent]
+    xor esi, esi
+    call posix_run_fork_hooks
     jmp .fpt_make
 .fpt_child:
+    mov edi, [rbp - FPT_M]
+    call close
     mov dword [rbp - FPT_M], -1
+    mov edi, [rbp - FPT_S]
+    call login_tty
+    extern signal_after_fork_child
+    call signal_after_fork_child
+    extern native_asyncio_clear_running_loop
+    call native_asyncio_clear_running_loop
+    mov rdi, [rel pm_atfork_child]
+    xor esi, esi
+    call posix_run_fork_hooks
 .fpt_make:
     mov edi, 2
     call tuple_new
@@ -263,6 +295,18 @@ DEF_FUNC_LOCAL psys_forkpty, FPT_FRAME
     mov rax, [rbp - FPT_TUP]
     leave
     ret
+.fpt_fork_err:
+    neg rax
+    mov [rbp - FPT_ERR], eax
+    mov edi, [rbp - FPT_M]
+    call close
+    mov edi, [rbp - FPT_S]
+    call close
+    mov edi, [rbp - FPT_ERR]
+    xor esi, esi
+    extern set_oserror
+    call set_oserror
+    jmp .fpt_fail
 .fpt_err:
     call psys_ret_errno
     leave

@@ -38,7 +38,8 @@ module carries private helpers CPython's does not.
 """
 
 import sys as _sys
-import _thread as _thread
+import _thread
+import _threadcore
 from _operator import index as _index
 
 _MAXSIZE = _sys.maxsize
@@ -746,7 +747,7 @@ Equivalent to:
         self = _object_new(cls)
         self._cnt = start
         self._step = step
-        self._lock = _thread.allocate_lock()
+        self._lock = _threadcore.internal_lock_new()
         return self
 
     def __iter__(self):
