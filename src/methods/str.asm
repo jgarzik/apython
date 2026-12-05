@@ -1352,16 +1352,15 @@ DEF_FUNC str_method_join
     jmp .join_return
 
 .join_sized:
-    ; First pass: compute total length
+    ; First pass: compute total length (keep items pointer in r10, avoid push/pop).
     xor r15d, r15d          ; r15 = total data length
-    mov qword [rbp - SJ_CPLEN], 0
+    xor r9d, r9d            ; r9 = total code-point length
+    mov r10, [r12 + PyListObject.ob_item]
     xor ecx, ecx
 .join_len_loop:
     cmp rcx, r13
     jge .join_len_done
-    push rcx
-    mov rax, [r12 + PyListObject.ob_item]
-    mov rax, [rax + rcx * 8]    ; element Value
+    mov rax, [r10 + rcx * 8]    ; element Value
     ; Verify element is a heap pointer and a str
     V_TEST_PTR rax, rsi
     ja .join_type_error
@@ -1370,13 +1369,12 @@ DEF_FUNC str_method_join
     add r15, [rax + PyStrObject.ob_size]
     ; Joining whole strings adds their code-point counts directly, avoiding a
     ; rescan of the finished buffer.
-    mov rdi, [rax + PyStrObject.ob_length]
-    add [rbp - SJ_CPLEN], rdi
-    pop rcx
+    add r9, [rax + PyStrObject.ob_length]
     inc rcx
     jmp .join_len_loop
 
 .join_len_done:
+    mov [rbp - SJ_CPLEN], r9
     ; Add separator lengths: sep_len * (count - 1)
     mov rax, r13
     dec rax
@@ -1399,27 +1397,55 @@ DEF_FUNC str_method_join
 
     ; Second pass: copy data
     xor ecx, ecx
+    mov r10, [r12 + PyListObject.ob_item]
     test r14, r14
     jnz .join_copy_loop
 
-    ; Fast path: empty separator ("".join(seq)) — skip separator entirely
-    ; and inline 1-byte item copies without calling ap_memcpy.
-    mov r10, [r12 + PyListObject.ob_item]
+    ; Fast path: empty separator ("".join(seq)) — inline copies up to 16B.
 .join_empty_sep_loop:
     cmp rcx, r13
     jge .join_make_str
     mov rax, [r10 + rcx * 8]
     mov rdx, [rax + PyStrObject.ob_size]
+    cmp rdx, 16
+    ja .join_es_big
+    cmp rdx, 8
+    jb .join_es_under8
+    mov rsi, [rax + PyStrObject.data]
+    mov [r15], rsi
+    mov rsi, [rax + PyStrObject.data + rdx - 8]
+    mov [r15 + rdx - 8], rsi
+    add r15, rdx
+    inc rcx
+    jmp .join_empty_sep_loop
+.join_es_under8:
+    cmp rdx, 4
+    jb .join_es_under4
+    mov esi, [rax + PyStrObject.data]
+    mov [r15], esi
+    mov esi, [rax + PyStrObject.data + rdx - 4]
+    mov [r15 + rdx - 4], esi
+    add r15, rdx
+    inc rcx
+    jmp .join_empty_sep_loop
+.join_es_under4:
     cmp rdx, 1
-    jne .join_es_not1
+    jb .join_es_next
+    je .join_es_1
+    movzx esi, word [rax + PyStrObject.data]
+    mov [r15], si
+    movzx esi, word [rax + PyStrObject.data + rdx - 2]
+    mov [r15 + rdx - 2], si
+    add r15, rdx
+    inc rcx
+    jmp .join_empty_sep_loop
+.join_es_1:
     mov al, [rax + PyStrObject.data]
     mov [r15], al
     inc r15
     inc rcx
     jmp .join_empty_sep_loop
-.join_es_not1:
-    test rdx, rdx
-    jz .join_es_next
+.join_es_big:
     push rcx
     push rdx
     mov rdi, r15
@@ -1437,11 +1463,36 @@ DEF_FUNC str_method_join
     cmp rcx, r13
     jge .join_make_str
 
-    ; If not the first item, copy non-empty separator (inline 1-byte sep)
+    ; If not the first item, copy non-empty separator (inline 1..8 bytes).
     test rcx, rcx
     jz .join_no_sep
     cmp r14, 1
-    jne .join_sep_memcpy
+    je .join_sep_1
+    cmp r14, 2
+    je .join_sep_2
+    cmp r14, 8
+    ja .join_sep_memcpy
+    cmp r14, 4
+    jb .join_sep_3
+    mov esi, [rbx + PyStrObject.data]
+    mov [r15], esi
+    mov esi, [rbx + PyStrObject.data + r14 - 4]
+    mov [r15 + r14 - 4], esi
+    add r15, r14
+    jmp .join_no_sep
+.join_sep_3:
+    movzx eax, word [rbx + PyStrObject.data]
+    mov [r15], ax
+    mov al, [rbx + PyStrObject.data + 2]
+    mov [r15 + 2], al
+    add r15, 3
+    jmp .join_no_sep
+.join_sep_2:
+    movzx eax, word [rbx + PyStrObject.data]
+    mov [r15], ax
+    add r15, 2
+    jmp .join_no_sep
+.join_sep_1:
     mov al, [rbx + PyStrObject.data]
     mov [r15], al
     inc r15
@@ -1456,21 +1507,50 @@ DEF_FUNC str_method_join
     add rsp, 8
     pop rcx
     add r15, r14
+    mov r10, [r12 + PyListObject.ob_item]
 
 .join_no_sep:
-    mov rax, [r12 + PyListObject.ob_item]
-    mov rax, [rax + rcx * 8]    ; item payload
+    mov rax, [r10 + rcx * 8]    ; item payload
     mov rdx, [rax + PyStrObject.ob_size]
+    cmp rdx, 16
+    ja .join_item_big
+    cmp rdx, 8
+    jb .join_item_under8
+    mov rsi, [rax + PyStrObject.data]
+    mov [r15], rsi
+    mov rsi, [rax + PyStrObject.data + rdx - 8]
+    mov [r15 + rdx - 8], rsi
+    add r15, rdx
+    inc rcx
+    jmp .join_copy_loop
+.join_item_under8:
+    cmp rdx, 4
+    jb .join_item_under4
+    mov esi, [rax + PyStrObject.data]
+    mov [r15], esi
+    mov esi, [rax + PyStrObject.data + rdx - 4]
+    mov [r15 + rdx - 4], esi
+    add r15, rdx
+    inc rcx
+    jmp .join_copy_loop
+.join_item_under4:
     cmp rdx, 1
-    jne .join_item_not1
+    jb .join_item_next
+    je .join_item_1
+    movzx esi, word [rax + PyStrObject.data]
+    mov [r15], si
+    movzx esi, word [rax + PyStrObject.data + rdx - 2]
+    mov [r15 + rdx - 2], si
+    add r15, rdx
+    inc rcx
+    jmp .join_copy_loop
+.join_item_1:
     mov al, [rax + PyStrObject.data]
     mov [r15], al
     inc r15
     inc rcx
     jmp .join_copy_loop
-.join_item_not1:
-    test rdx, rdx
-    jz .join_item_next
+.join_item_big:
     push rcx
     push rdx
     mov rdi, r15
@@ -1479,6 +1559,7 @@ DEF_FUNC str_method_join
     pop rdx
     pop rcx
     add r15, rdx
+    mov r10, [r12 + PyListObject.ob_item]
 .join_item_next:
     inc rcx
     jmp .join_copy_loop
@@ -1550,7 +1631,6 @@ DEF_FUNC str_method_join
     jmp .join_fail
 
 .join_type_error:
-    pop rcx                 ; the pushed index from len_loop
     mov rax, [r12 + PyListObject.ob_item]
     mov rax, [rax + rcx * 8]
     push rcx
@@ -1838,6 +1918,47 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
     cmp qword [rbp - SPI_RIGHT], 0
     jne .spi_ws_right
     xor r12d, r12d
+    cmp qword [rbp - SPI_ASCII], 0
+    je .spi_ws_loop
+
+    ; Fast ASCII whitespace split: inline str_ws_class lookup (no per-byte call).
+    lea r14, [rel str_ws_class]
+    mov r10, [rbp - SPI_LEN]
+.spi_ws_ascii_loop:
+    cmp r12, r10
+    jge .spi_done
+    movzx eax, byte [rbx + PyStrObject.data + r12]
+    cmp byte [r14 + rax], 0
+    je .spi_ws_ascii_piece
+    inc r12
+    jmp .spi_ws_ascii_loop
+.spi_ws_ascii_piece:
+    cmp qword [rbp - SPI_MAX], 0
+    jne .spi_ws_ascii_scan
+    mov r13, r10
+    jmp .spi_ws_emit_last
+.spi_ws_ascii_scan:
+    mov r13, r12
+.spi_ws_ascii_end:
+    inc r13
+    cmp r13, r10
+    jge .spi_ws_ascii_emit
+    movzx eax, byte [rbx + PyStrObject.data + r13]
+    cmp byte [r14 + rax], 0
+    je .spi_ws_ascii_end
+.spi_ws_ascii_emit:
+    mov rsi, r13
+    sub rsi, r12
+    lea rdi, [rbx + PyStrObject.data]
+    add rdi, r12
+    call .spi_emit
+    mov r12, r13
+    mov r10, [rbp - SPI_LEN]
+    cmp qword [rbp - SPI_MAX], 0
+    jl .spi_ws_ascii_loop
+    dec qword [rbp - SPI_MAX]
+    jmp .spi_ws_ascii_loop
+
 .spi_ws_loop:
     ; skip leading whitespace
     cmp r12, [rbp - SPI_LEN]

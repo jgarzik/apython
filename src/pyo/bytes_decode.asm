@@ -19,6 +19,7 @@
 
 extern str_new_heap
 extern str_new
+extern str_alloc_bytes
 extern str_from_cstr
 extern str_from_cstr_heap
 extern exc_UnicodeDecodeError_type
@@ -610,6 +611,80 @@ DEF_FUNC _bytes_decode_impl, BD_FRAME
     push r12
     mov rbx, [rdi]
     mov [rbp - BD_SELF], rbx
+
+    ; Fast path: b.decode() with no args and no kwargs -> default utf-8 strict.
+    ; If all bytes are ASCII (< 0x80), the input is guaranteed valid UTF-8 and
+    ; ob_length == ob_size, avoiding keyword parsing, codec lookup, and a
+    ; second pass in str_count_codepoints.
+    cmp rsi, 1
+    jne .bd_full_args
+    cmp qword [gs:ThreadState.kw_names_pending], 0
+    jne .bd_full_args
+    mov r12, [rbx + PyBytesObject.ob_size]
+    test r12, r12
+    jz .bd_empty
+    lea rax, [rbx + PyBytesObject.data]
+    mov rcx, r12
+    cmp rcx, 16
+    jb .bd_fa_word
+.bd_fa_vec:
+    movdqu xmm0, [rax]
+    pmovmskb edx, xmm0
+    test edx, edx
+    jnz .bd_fa_utf8_slow
+    add rax, 16
+    sub rcx, 16
+    cmp rcx, 16
+    jae .bd_fa_vec
+.bd_fa_word:
+    mov rdx, 0x8080808080808080
+.bd_fa_wloop:
+    cmp rcx, 8
+    jb .bd_fa_tail
+    test rdx, [rax]
+    jnz .bd_fa_utf8_slow
+    add rax, 8
+    sub rcx, 8
+    jmp .bd_fa_wloop
+.bd_fa_tail:
+    test rcx, rcx
+    jz .bd_fa_ascii_ok
+    test byte [rax], 0x80
+    jnz .bd_fa_utf8_slow
+    inc rax
+    dec rcx
+    jmp .bd_fa_tail
+.bd_fa_ascii_ok:
+    cmp r12, 1
+    jne .bd_fa_alloc
+    movzx edi, byte [rbx + PyBytesObject.data]
+    extern str_char
+    call str_char
+    pop r12
+    pop rbx
+    leave
+    ret
+.bd_fa_alloc:
+    mov rdi, r12
+    mov rsi, r12
+    call str_alloc_bytes
+    mov rbx, rax
+    lea rdi, [rax + PyStrObject.data]
+    mov rsi, [rbp - BD_SELF]
+    lea rsi, [rsi + PyBytesObject.data]
+    mov rdx, r12
+    call ap_memcpy
+    mov rax, rbx
+    pop r12
+    pop rbx
+    leave
+    ret
+.bd_fa_utf8_slow:
+    mov qword [rbp - BD_ENC], 0
+    mov qword [rbp - BD_ERRORS], 0
+    jmp .bd_utf8
+
+.bd_full_args:
     lea rax, [rdi + 8]
     mov [rbp - BD_ARGS], rax
     mov qword [rbp - BD_KW0], 0

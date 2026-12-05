@@ -98,9 +98,45 @@ DEF_FUNC str_method_count, CNT_FRAME
 
     mov rax, [rbp - CNT_ARGS]
     mov rax, [rax + 8]
-    mov rax, [rax + PyStrObject.ob_size]
-    test rax, rax
+    mov rcx, [rax + PyStrObject.ob_size]
+    test rcx, rcx
     jz .count_empty_sub
+
+    ; Fast SSE2 16-byte scan for 1-byte needles (counts 16 bytes/iter via popcnt).
+    cmp rcx, 1
+    jne .count_scan
+    movzx eax, byte [rax + PyStrObject.data]
+    movd xmm1, eax
+    punpcklbw xmm1, xmm1
+    punpcklwd xmm1, xmm1
+    pshufd xmm1, xmm1, 0            ; broadcast needle byte to all 16 lanes
+    xor r8d, r8d                    ; match accumulator
+    cmp r12, 16
+    jb .count_1b_tail
+.count_1b_vec:
+    movdqu xmm0, [rbx]
+    pcmpeqb xmm0, xmm1
+    pmovmskb edx, xmm0
+    popcnt edx, edx
+    add r8, rdx
+    add rbx, 16
+    sub r12, 16
+    cmp r12, 16
+    jae .count_1b_vec
+.count_1b_tail:
+    test r12, r12
+    jz .count_1b_done
+.count_1b_byte:
+    cmp byte [rbx], al
+    sete dl
+    movzx edx, dl
+    add r8, rdx
+    inc rbx
+    dec r12
+    jnz .count_1b_byte
+.count_1b_done:
+    mov [rbp - CNT_N], r8
+    jmp .count_done
 
 .count_scan:
     mov rdi, rbx
