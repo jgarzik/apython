@@ -165,19 +165,8 @@ END_FUNC str_cp_width
 ;; (`cmp ob_size, ob_length`); it was never applied to the function that
 ;; *establishes* ob_length, which is the one that cannot assume it.
 ;; ============================================================================
-DEF_FUNC str_count_codepoints
+DEF_FUNC_BARE str_count_codepoints
     ; --- ASCII probe: no high bit anywhere means one code point per byte ---
-    ;
-    ; Sixteen bytes at a time: pmovmskb IS this test -- it collects exactly
-    ; the high bit of each byte -- so the whole probe is a load, a move and a
-    ; branch per vector, against five instructions per eight bytes before.
-    ; The vector arm runs only while sixteen bytes remain, so it cannot read
-    ; past the end of the string.
-    ;
-    ; The four callee-saved pushes moved to .walk_setup, which is the only arm
-    ; that needs them.  This function runs on EVERY string creation, and the
-    ; overwhelming majority of those are ASCII and take the exit below: they
-    ; now save and restore nothing at all.
     mov rax, rdi
     mov rcx, rsi
     cmp rcx, 16
@@ -212,41 +201,49 @@ DEF_FUNC str_count_codepoints
     jmp .ascii_tail
 .all_ascii:
     mov rax, rsi                    ; one code point per byte
-    leave
     ret
 
 .walk_setup:
-    ; Not ASCII: walk it properly, from the start.  Four pushes, so rsp stays
-    ; 16-aligned for the str_cp_width calls below.
-    push rbx
-    push r12
-    push r13
-    push r14
-    mov rbx, rdi
-    mov r12, rsi
-    xor r13d, r13d                  ; byte cursor
-    xor r14d, r14d                  ; code points
-.scan:
-    cmp r13, r12
-    jge .done
-    CP_ADVANCE rbx, r12, r13, rcx, rdx, rax
-    inc r14
-    jmp .scan
-.done:
-    mov rax, r14
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    leave
+    ; Not ASCII: valid UTF-8/WTF-8 codepoint count equals the number of bytes
+    ; that are not continuation bytes (signed int8 >= -64, i.e. > -65).
+    ; Prefix [rdi .. rax) is already verified ASCII.
+    mov r8, rax
+    sub r8, rdi                     ; r8 = codepoints in verified ASCII prefix
+    cmp rcx, 16
+    jb .utf8_tail
+    mov edx, 0xBFBFBFBF             ; -65 signed in every byte lane
+    movd xmm1, edx
+    pshufd xmm1, xmm1, 0
+.utf8_vec:
+    movdqu xmm0, [rax]
+    pcmpgtb xmm0, xmm1              ; 0xFF where signed byte > -65 (>= -64)
+    pmovmskb edx, xmm0
+    popcnt edx, edx
+    add r8, rdx
+    add rax, 16
+    sub rcx, 16
+    cmp rcx, 16
+    jae .utf8_vec
+.utf8_tail:
+    test rcx, rcx
+    jz .utf8_done
+    xor edx, edx
+    cmp byte [rax], -64
+    setge dl
+    add r8, rdx
+    inc rax
+    dec rcx
+    jmp .utf8_tail
+.utf8_done:
+    mov rax, r8
     ret
 END_FUNC str_count_codepoints
 
 ;; ============================================================================
 ;; str_set_length(rdi = PyStrObject*) -> rax = self (fill ob_length from bytes)
 ;; ============================================================================
-DEF_FUNC str_set_length, 8            ; 1 pushes, so rsp is 16-aligned
-    push rbx
+DEF_FUNC_BARE str_set_length
+    push rbx                        ; aligns rsp to 16 before call
     mov rbx, rdi
     mov rsi, [rbx + PyStrObject.ob_size]
     lea rdi, [rbx + PyStrObject.data]
@@ -254,7 +251,6 @@ DEF_FUNC str_set_length, 8            ; 1 pushes, so rsp is 16-aligned
     mov [rbx + PyStrObject.ob_length], rax
     mov rax, rbx
     pop rbx
-    leave
     ret
 END_FUNC str_set_length
 
