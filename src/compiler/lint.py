@@ -1694,36 +1694,39 @@ GMP_TWO_DEST_FUNCS = frozenset((
 GMP_THREE_DEST_FUNCS = frozenset((
     '__gmpz_gcdext',
 ))
-GMP_INT_CTORS = re.compile(
-    r'\bcall\s+(?:int_new_gmp|math_new_mpz|int_alloc_raw|'
-    r'int_new_compact|int_from_i64_gmp)\b'
+GMP_FRESH_CTORS = re.compile(r'\bcall\s+(?:int_new_gmp|math_new_mpz)\b')
+GMP_RAW_CTORS = re.compile(r'\bcall\s+(?:ap_malloc|int_alloc_raw)\b')
+GMP_LEA_MPZ = re.compile(r'^\s*lea\s+(\w+)\s*,\s*\[\s*(\w+)\s*\+\s*PyIntObject\.mpz\s*\]')
+GMP_ADD_MPZ = re.compile(r'^\s*add\s+(\w+)\s*,\s*PyIntObject\.mpz\b')
+GMP_MOV_RR = re.compile(r'^\s*mov\s+(\w+)\s*,\s*(\w+)\s*$')
+GMP_STORE_SLOT = re.compile(r'^\s*mov\s+(?:qword\s+)?\[\s*rbp\s*-\s*(\w+)\s*\]\s*,\s*(\w+)\s*$')
+GMP_LOAD_SLOT = re.compile(r'^\s*mov\s+(\w+)\s*,\s*(?:qword\s+)?\[\s*rbp\s*-\s*(\w+)\s*\]\s*$')
+GMP_PUSH_R = re.compile(r'^\s*push\s+(\w+)\s*$')
+GMP_POP_R = re.compile(r'^\s*pop\s+(\w+)\s*$')
+GMP_LOAD_RSP = re.compile(r'^\s*mov\s+(\w+)\s*,\s*(?:qword\s+)?\[\s*rsp\s*\]\s*$')
+GMP_WRITE_REG = re.compile(
+    r'^\s*(?:mov(?:zx|sx|sxd)?|lea|xor|add|sub|and|or|inc|dec|neg|not|shl|shr|sar|pop|imul)\s+(\w+)\b'
 )
-GMP_AP_MALLOC = re.compile(r'\bcall\s+ap_malloc\b')
-GMP_MPZ_DEST = {
-    'rdi': re.compile(r'\b(?:lea|add)\s+rdi\s*,.*PyIntObject\.mpz\b'),
-    'rsi': re.compile(r'\b(?:lea|add)\s+rsi\s*,.*PyIntObject\.mpz\b'),
-    'rdx': re.compile(r'\b(?:lea|add)\s+rdx\s*,.*PyIntObject\.mpz\b'),
-}
-GMP_REG_CLOBBER = {
-    'rdi': re.compile(r'\b(?:lea|mov|xor|pop|sub|add)\s+(?:rdi|edi)\b|\bcall\b'),
-    'rsi': re.compile(r'\b(?:lea|mov|xor|pop|sub|add)\s+(?:rsi|esi)\b|\bcall\b'),
-    'rdx': re.compile(r'\b(?:lea|mov|xor|pop|sub|add)\s+(?:rdx|edx)\b|\bcall\b'),
-}
 
 
 def check_gmp_immutability(files):
     """Ensure published PyIntObjects (alloc == 0 inline limbs) are never passed
     to a mutating __gmpz_* function as a destination.
 
-    A mutating __gmpz_* call whose destination argument (rdi; plus rsi/rdx for
-    multi-output functions like __gmpz_tdiv_qr / __gmpz_gcdext) comes from
-    [reg + PyIntObject.mpz] is only legal on a freshly constructed integer
-    object in the same function.
+    Tracks per-register and per-frame-slot provenance of fresh GMP-writable
+    PyIntObjects (returned by int_new_gmp / math_new_mpz, or raw blocks from
+    ap_malloc / int_alloc_raw initialized via __gmpz_init).  Any mutating
+    __gmpz_* call whose destination operand (rdi; plus rsi/rdx for
+    multi-output functions) derives from [base + PyIntObject.mpz] requires
+    `base` to hold a fresh GMP-writable object, never a borrowed operand.
     """
     bad = []
     def_re = re.compile(r'^DEF_FUNC(?:_LOCAL|_BARE)?\s+(\w+)')
     end_re = re.compile(r'^END_FUNC\b')
     call_re = re.compile(r'\b(?:call|jmp)\s+(__gmpz_\w+)\b')
+    any_call_re = re.compile(r'\bcall\b')
+    caller_saved = set(SYSV_CALLER_SAVED)
+
     for path in files:
         src = open(path).read()
         if '__gmpz_' not in src:
@@ -1741,46 +1744,203 @@ def check_gmp_immutability(files):
                 continue
             if cur_name is not None:
                 if end_re.match(raw):
-                    first_ctor = None
-                    last_malloc = None
+                    fresh_regs = set()
+                    raw_regs = set()
+                    fresh_slots = set()
+                    raw_slots = set()
+                    # reg -> (base_reg, is_fresh, is_raw)
+                    mpz_src = {}
+                    # track which stack/frame slots last stored which reg
+                    slot_src_reg = {}
+
                     for idx, bl in enumerate(body_lines):
-                        code = bl.split(';', 1)[0]
-                        if GMP_AP_MALLOC.search(code):
-                            last_malloc = idx
-                        if first_ctor is None and GMP_INT_CTORS.search(code):
-                            first_ctor = idx
+                        code = bl.split(';', 1)[0].strip()
+                        if not code:
+                            continue
+
+                        # 1. GMP calls / tail-jumps
                         cm = call_re.search(code)
-                        if not cm:
-                            continue
-                        fn = cm.group(1)
-                        if fn == '__gmpz_init' and last_malloc is not None and idx - last_malloc <= 20:
-                            if first_ctor is None:
-                                first_ctor = idx
-                            continue
-                        if fn in GMP_READONLY_FUNCS:
-                            continue
-                        if fn in GMP_THREE_DEST_FUNCS:
-                            dest_regs = ('rdi', 'rsi', 'rdx')
-                        elif fn in GMP_TWO_DEST_FUNCS:
-                            dest_regs = ('rdi', 'rsi')
-                        else:
-                            dest_regs = ('rdi',)
-                        for reg in dest_regs:
-                            for j in range(idx - 1, max(-1, idx - 20), -1):
-                                prev = body_lines[j].split(';', 1)[0]
-                                if GMP_MPZ_DEST[reg].search(prev):
-                                    if first_ctor is None or first_ctor > idx:
+                        if cm:
+                            fn = cm.group(1)
+                            if fn == '__gmpz_init':
+                                info = mpz_src.get('rdi')
+                                if info is not None:
+                                    base, is_fresh, is_raw = info
+                                    if not (is_fresh or is_raw):
                                         bad.append((
                                             path, cur_start + 1 + idx,
-                                            "mutating %s writes %s=PyIntObject.mpz in %s "
-                                            "without a preceding fresh int constructor"
-                                            % (fn, reg, cur_name),
+                                            "__gmpz_init writes rdi=PyIntObject.mpz "
+                                            "(base %s) in %s without a raw/fresh allocation"
+                                            % (base, cur_name),
                                             "published PyIntObjects have alloc==0 inline "
-                                            "limbs; write only to a fresh int_new_gmp or "
-                                            "stack mpz_t"))
-                                    break
-                                if GMP_REG_CLOBBER[reg].search(prev):
-                                    break
+                                            "limbs; initialize only freshly allocated blocks"))
+                                    else:
+                                        fresh_regs.add(base)
+                                        raw_regs.discard(base)
+                                        for sl, sr in list(slot_src_reg.items()):
+                                            if sr == base and sl in raw_slots:
+                                                fresh_slots.add(sl)
+                                                raw_slots.discard(sl)
+                            elif fn not in GMP_READONLY_FUNCS:
+                                if fn in GMP_THREE_DEST_FUNCS:
+                                    dest_regs = ('rdi', 'rsi', 'rdx')
+                                elif fn in GMP_TWO_DEST_FUNCS:
+                                    dest_regs = ('rdi', 'rsi')
+                                else:
+                                    dest_regs = ('rdi',)
+                                for reg in dest_regs:
+                                    info = mpz_src.get(reg)
+                                    if info is not None:
+                                        base, is_fresh, _ = info
+                                        if not is_fresh:
+                                            bad.append((
+                                                path, cur_start + 1 + idx,
+                                                "mutating %s writes %s=PyIntObject.mpz "
+                                                "(base %s) in %s on a non-fresh integer"
+                                                % (fn, reg, base, cur_name),
+                                                "published PyIntObjects have alloc==0 inline "
+                                                "limbs; write only to a fresh int_new_gmp, "
+                                                "math_new_mpz, or __gmpz_init'd block"))
+                            fresh_regs -= caller_saved
+                            raw_regs -= caller_saved
+                            for r in caller_saved:
+                                mpz_src.pop(r, None)
+                            continue
+
+                        # 2. Fresh / raw integer constructors and other calls
+                        if GMP_FRESH_CTORS.search(code):
+                            fresh_regs -= caller_saved
+                            raw_regs -= caller_saved
+                            for r in caller_saved:
+                                mpz_src.pop(r, None)
+                            fresh_regs.add('rax')
+                            continue
+                        if GMP_RAW_CTORS.search(code):
+                            fresh_regs -= caller_saved
+                            raw_regs -= caller_saved
+                            for r in caller_saved:
+                                mpz_src.pop(r, None)
+                            raw_regs.add('rax')
+                            continue
+                        if any_call_re.search(code):
+                            fresh_regs -= caller_saved
+                            raw_regs -= caller_saved
+                            for r in caller_saved:
+                                mpz_src.pop(r, None)
+                            continue
+
+                        # 3. Taking &obj->mpz into a register
+                        lm = GMP_LEA_MPZ.match(code)
+                        if lm:
+                            dst = _REG64.get(lm.group(1).lower())
+                            base = _REG64.get(lm.group(2).lower())
+                            if dst and base:
+                                mpz_src[dst] = (base, base in fresh_regs, base in raw_regs)
+                                fresh_regs.discard(dst)
+                                raw_regs.discard(dst)
+                            continue
+                        am = GMP_ADD_MPZ.match(code)
+                        if am:
+                            dst = _REG64.get(am.group(1).lower())
+                            if dst:
+                                mpz_src[dst] = (dst, dst in fresh_regs, dst in raw_regs)
+                                fresh_regs.discard(dst)
+                                raw_regs.discard(dst)
+                            continue
+
+                        # 4. Frame/stack slot transfers
+                        sm = GMP_STORE_SLOT.match(code)
+                        if sm:
+                            slot, sreg = sm.group(1), _REG64.get(sm.group(2).lower())
+                            if sreg:
+                                if sreg in fresh_regs:
+                                    fresh_slots.add(slot)
+                                    raw_slots.discard(slot)
+                                elif sreg in raw_regs:
+                                    raw_slots.add(slot)
+                                    fresh_slots.discard(slot)
+                                else:
+                                    fresh_slots.discard(slot)
+                                    raw_slots.discard(slot)
+                                slot_src_reg[slot] = sreg
+                            continue
+                        lm2 = GMP_LOAD_SLOT.match(code)
+                        if lm2:
+                            dst = _REG64.get(lm2.group(1).lower())
+                            slot = lm2.group(2)
+                            if dst:
+                                mpz_src.pop(dst, None)
+                                if slot in fresh_slots:
+                                    fresh_regs.add(dst)
+                                    raw_regs.discard(dst)
+                                elif slot in raw_slots:
+                                    raw_regs.add(dst)
+                                    fresh_regs.discard(dst)
+                                else:
+                                    fresh_regs.discard(dst)
+                                    raw_regs.discard(dst)
+                            continue
+                        pm = GMP_PUSH_R.match(code)
+                        if pm:
+                            sreg = _REG64.get(pm.group(1).lower())
+                            if sreg:
+                                if sreg in fresh_regs:
+                                    fresh_slots.add('<rsp>')
+                                    raw_slots.discard('<rsp>')
+                                elif sreg in raw_regs:
+                                    raw_slots.add('<rsp>')
+                                    fresh_slots.discard('<rsp>')
+                                else:
+                                    fresh_slots.discard('<rsp>')
+                                    raw_slots.discard('<rsp>')
+                                slot_src_reg['<rsp>'] = sreg
+                            continue
+                        lrm = GMP_LOAD_RSP.match(code)
+                        if lrm:
+                            dst = _REG64.get(lrm.group(1).lower())
+                            if dst:
+                                mpz_src.pop(dst, None)
+                                if '<rsp>' in fresh_slots:
+                                    fresh_regs.add(dst)
+                                    raw_regs.discard(dst)
+                                elif '<rsp>' in raw_slots:
+                                    raw_regs.add(dst)
+                                    fresh_regs.discard(dst)
+                                else:
+                                    fresh_regs.discard(dst)
+                                    raw_regs.discard(dst)
+                            continue
+
+                        # 5. Register-to-register move
+                        mm = GMP_MOV_RR.match(code)
+                        if mm:
+                            dst = _REG64.get(mm.group(1).lower())
+                            sreg = _REG64.get(mm.group(2).lower())
+                            if dst and sreg:
+                                if sreg in mpz_src:
+                                    mpz_src[dst] = mpz_src[sreg]
+                                else:
+                                    mpz_src.pop(dst, None)
+                                if sreg in fresh_regs:
+                                    fresh_regs.add(dst)
+                                    raw_regs.discard(dst)
+                                elif sreg in raw_regs:
+                                    raw_regs.add(dst)
+                                    fresh_regs.discard(dst)
+                                else:
+                                    fresh_regs.discard(dst)
+                                    raw_regs.discard(dst)
+                            continue
+
+                        # 6. Any other write to a register kills its tracked provenance
+                        wm = GMP_WRITE_REG.match(code)
+                        if wm:
+                            dst = _REG64.get(wm.group(1).lower())
+                            if dst:
+                                mpz_src.pop(dst, None)
+                                fresh_regs.discard(dst)
+                                raw_regs.discard(dst)
+
                     cur_name = None
                     body_lines = []
                 else:

@@ -1685,17 +1685,16 @@ DEF_FUNC float_int
     push rbx
     sub rsp, 24
     movsd [rsp], xmm0
-    ; int_new_compact, not int_from_i64: the latter answers an IMMEDIATE for a
-    ; small value, and there is no mpz on an immediate to set.
-    xor edi, edi
-    extern int_new_compact
-    call int_new_compact        ; a compact zero, promoted below
+    extern int_new_gmp
+    call int_new_gmp
     mov rbx, rax
     lea rdi, [rbx + PyIntObject.mpz]
     movsd xmm0, [rsp]
     extern __gmpz_set_d
     call __gmpz_set_d wrt ..plt
-    mov rax, rbx
+    mov rdi, rbx
+    extern int_shrink
+    call int_shrink
     add rsp, 24
     pop rbx
     leave

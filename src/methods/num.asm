@@ -956,10 +956,8 @@ DEF_FUNC_LOCAL fir_pow2_scale, FPS_FRAME
 .fps_wide:
     mov [rbp - FPS_MANT], rdi
     mov [rbp - FPS_SHIFT], rsi
-    ; int_new_compact, not int_from_i64: the latter answers an IMMEDIATE for a
-    ; small value, and there is no mpz on an immediate to scale.
-    xor edi, edi
-    call int_new_compact
+    extern int_new_gmp
+    call int_new_gmp
     mov rbx, rax
     lea rdi, [rbx + PyIntObject.mpz]
     mov rsi, [rbp - FPS_MANT]
