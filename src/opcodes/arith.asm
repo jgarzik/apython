@@ -1418,16 +1418,36 @@ DEF_FUNC_BARE op_binary_op
 
 .binop_try_str_add:
     V_TEST_PTR rdi, rax
-    ja .binop_generic
+    ja .binop_try_heapint_add
     V_TEST_PTR rsi, rax
-    ja .binop_generic
+    ja .binop_try_heapint_add
     lea r10, [rel str_type]
     cmp [rdi + PyObject.ob_type], r10
-    jne .binop_generic
+    jne .binop_try_heapint_add
     cmp [rsi + PyObject.ob_type], r10
-    jne .binop_generic
+    jne .binop_try_heapint_add
     INPLACE_ADD_TARGET_OR_DEOPT rdi, .binop_generic
     mov byte [rbx - 2], OP_BINARY_OP_INPLACE_ADD_UNICODE
+    jmp .binop_generic
+
+.binop_try_heapint_add:
+    V_IS_INT rdi, r10
+    jae .bha_l_ok
+    V_TEST_PTR rdi, r10
+    ja .binop_generic
+    lea r10, [rel int_type]
+    cmp [rdi + PyObject.ob_type], r10
+    jne .binop_generic
+.bha_l_ok:
+    V_IS_INT rsi, r10
+    jae .bha_r_ok
+    V_TEST_PTR rsi, r10
+    ja .binop_generic
+    lea r10, [rel int_type]
+    cmp [rsi + PyObject.ob_type], r10
+    jne .binop_generic
+.bha_r_ok:
+    mov byte [rbx - 2], OP_BINARY_OP_ADD_INT
     jmp .binop_generic
 
 .binop_try_smallint_sub:
@@ -1457,13 +1477,33 @@ DEF_FUNC_BARE op_binary_op
     DISPATCH
 
 .binop_try_float_sub:
-    FLOAT_PAIR_OR_DEOPT .binop_generic
+    FLOAT_PAIR_OR_DEOPT .binop_try_heapint_sub
     mov byte [rbx - 2], OP_BINARY_OP_SUBTRACT_FLOAT
     subsd xmm0, xmm1
     movq rax, xmm0
     VPUSH_FLOAT rax, rcx
     add rbx, 2
     DISPATCH
+
+.binop_try_heapint_sub:
+    V_IS_INT rdi, r10
+    jae .bhs_l_ok
+    V_TEST_PTR rdi, r10
+    ja .binop_generic
+    lea r10, [rel int_type]
+    cmp [rdi + PyObject.ob_type], r10
+    jne .binop_generic
+.bhs_l_ok:
+    V_IS_INT rsi, r10
+    jae .bhs_r_ok
+    V_TEST_PTR rsi, r10
+    ja .binop_generic
+    lea r10, [rel int_type]
+    cmp [rsi + PyObject.ob_type], r10
+    jne .binop_generic
+.bhs_r_ok:
+    mov byte [rbx - 2], OP_BINARY_OP_SUBTRACT_INT
+    jmp .binop_generic
 
 .binop_try_smallint_mul:
     V_IS_INT rdi, r10
@@ -1483,13 +1523,33 @@ DEF_FUNC_BARE op_binary_op
     DISPATCH
 
 .binop_try_float_mul:
-    FLOAT_PAIR_OR_DEOPT .binop_generic
+    FLOAT_PAIR_OR_DEOPT .binop_try_heapint_mul
     mov byte [rbx - 2], OP_BINARY_OP_MULTIPLY_FLOAT
     mulsd xmm0, xmm1
     movq rax, xmm0
     VPUSH_FLOAT rax, rcx
     add rbx, 2
     DISPATCH
+
+.binop_try_heapint_mul:
+    V_IS_INT rdi, r10
+    jae .bhm_l_ok
+    V_TEST_PTR rdi, r10
+    ja .binop_generic
+    lea r10, [rel int_type]
+    cmp [rdi + PyObject.ob_type], r10
+    jne .binop_generic
+.bhm_l_ok:
+    V_IS_INT rsi, r10
+    jae .bhm_r_ok
+    V_TEST_PTR rsi, r10
+    ja .binop_generic
+    lea r10, [rel int_type]
+    cmp [rsi + PyObject.ob_type], r10
+    jne .binop_generic
+.bhm_r_ok:
+    mov byte [rbx - 2], OP_BINARY_OP_MULTIPLY_INT
+    jmp .binop_generic
 
 .binop_try_float_truediv:
     V_IS_INT rdi, r10

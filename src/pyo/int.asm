@@ -37,6 +37,8 @@ extern __gmpz_setbit
 extern __gmpz_fdiv_r_2exp
 extern __gmpz_tstbit
 extern __gmpz_add_ui
+extern __gmpz_sub_ui
+extern __gmpz_mul_si
 extern __gmpz_tdiv_qr
 extern __gmpz_init_set_si
 extern __gmpz_clear
@@ -151,6 +153,57 @@ END_FUNC int_promote_mpz
 ;; so a use-after-free on an integer is invisible while the list is on.
 ;; ============================================================================
 INT_FREELIST_MAX equ 256
+GMP_FREELIST_MAX equ 64
+GMP_FREELIST_MAX_LIMBS equ 8
+
+;; ============================================================================
+;; int_new_gmp() -> rax: PyIntObject* (initialized with live mpz_t, compact=0)
+;; Pops a recycled GMP-backed PyIntObject with its pre-allocated limb buffer
+;; from ts_gmp_int_freelist when available, avoiding __gmpz_init and libc
+;; malloc/free churn on every big-int operation.
+;; ============================================================================
+DEF_FUNC int_new_gmp, 8             ; + 1 push = 16, 16-aligned
+    push rbx
+%ifndef NO_INT_FREELIST
+    mov rdx, [gs:ThreadState.ts_self]
+    mov rax, [rdx + ThreadState.ts_gmp_int_freelist]
+    test rax, rax
+    jz .ing_fresh
+    mov rcx, [rax]
+    mov [rdx + ThreadState.ts_gmp_int_freelist], rcx
+    dec qword [rdx + ThreadState.ts_gmp_int_freelist_cnt]
+    mov rbx, rax
+    extern tracemalloc_running
+    extern tracemalloc_record
+    cmp dword [rel tracemalloc_running], 0
+    je .ing_init_hdr
+    mov rdi, rbx
+    mov esi, PyIntObject_size
+    call tracemalloc_record
+.ing_init_hdr:
+    INIT_OBJ_RC_S rbx, rcx
+    lea rcx, [rel int_type]
+    mov [rbx + PyObject.ob_type], rcx
+    mov qword [rbx + PyIntObject.compact], 0
+    mov rax, rbx
+    pop rbx
+    leave
+    ret
+.ing_fresh:
+%endif
+    call int_alloc_raw
+    mov rbx, rax
+    INIT_OBJ_RC_S rbx, rcx
+    lea rcx, [rel int_type]
+    mov [rbx + PyObject.ob_type], rcx
+    mov qword [rbx + PyIntObject.compact], 0
+    lea rdi, [rbx + PyIntObject.mpz]
+    call __gmpz_init wrt ..plt
+    mov rax, rbx
+    pop rbx
+    leave
+    ret
+END_FUNC int_new_gmp
 
 DEF_FUNC_BARE int_alloc_raw
 %ifndef NO_INT_FREELIST
@@ -476,25 +529,17 @@ DEF_FUNC_BARE int_add
     je .add_mixed_general   ; -2**63 has no positive magnitude to hand mpz_ui
 
     sub rsp, 8              ; the GMP calls want rsp 16-byte aligned
-    call int_alloc_raw
+    call int_new_gmp
     mov rbx, rax
-    INIT_OBJ_RC_S rbx, rcx
-    lea rcx, [rel int_type]
-    mov [rbx + PyObject.ob_type], rcx
-    mov qword [rbx + PyIntObject.compact], 0  ; GMP-backed
-    lea rdi, [rbx + PyIntObject.mpz]
-    call __gmpz_init wrt ..plt
     lea rdi, [rbx + PyIntObject.mpz]
     lea rsi, [r12 + PyIntObject.mpz]
     mov rdx, r13
     test rdx, rdx
     js .add_mixed_neg
-    extern __gmpz_add_ui
     call __gmpz_add_ui wrt ..plt
     jmp .add_mixed_done
 .add_mixed_neg:
     neg rdx
-    extern __gmpz_sub_ui
     call __gmpz_sub_ui wrt ..plt
 .add_mixed_done:
     add rsp, 8
@@ -532,18 +577,10 @@ DEF_FUNC_BARE int_add
     mov r12, rax
     or r13b, 2              ; flag: b was converted
 .b_ready:
-    ; Allocate result
-    call int_alloc_raw
-    push rax                ; save result ptr
-    INIT_OBJ_RC_S rax, rcx
-    lea rcx, [rel int_type]
-    mov [rax + PyObject.ob_type], rcx
-    mov qword [rax + PyIntObject.compact], 0  ; GMP-backed
-    INT_NEED_MPZ rax
-    lea rdi, [rax + PyIntObject.mpz]
-    call __gmpz_init wrt ..plt
-    mov rax, [rsp]          ; reload result ptr
-    INT_NEED_MPZ rax
+    ; Allocate result (recycled GMP limb buffer when available)
+    sub rsp, 8
+    call int_new_gmp
+    mov [rsp], rax          ; save result ptr (stack already 16-aligned!)
     lea rdi, [rax + PyIntObject.mpz]
     INT_NEED_MPZ rbx
     lea rsi, [rbx + PyIntObject.mpz]
@@ -618,6 +655,36 @@ DEF_FUNC_BARE int_sub
     push r13
     mov rbx, rdi
     mov r12, rsi
+    ; Fast mixed path: GMP - i64 without building a temp mpz for the right arg.
+    cmp edx, INT_KIND_I64
+    je .sub_general
+    cmp ecx, INT_KIND_I64
+    jne .sub_general
+    mov rax, 0x8000000000000000
+    cmp r12, rax
+    je .sub_general
+    sub rsp, 8
+    call int_new_gmp
+    mov r13, rax
+    lea rdi, [r13 + PyIntObject.mpz]
+    lea rsi, [rbx + PyIntObject.mpz]
+    mov rdx, r12
+    test rdx, rdx
+    js .sub_mixed_neg
+    call __gmpz_sub_ui wrt ..plt
+    jmp .sub_mixed_done
+.sub_mixed_neg:
+    neg rdx
+    call __gmpz_add_ui wrt ..plt
+.sub_mixed_done:
+    add rsp, 8
+    mov rax, r13
+    pop r13
+    pop r12
+    pop rbx
+    pop rbp
+    ret
+.sub_general:
     push rcx                ; save right_tag
     cmp edx, INT_KIND_I64
     jne .a_ready
@@ -637,17 +704,9 @@ DEF_FUNC_BARE int_sub
     mov r12, rax
     or r13b, 2
 .b_ready:
-    call int_alloc_raw
-    push rax
-    INIT_OBJ_RC_S rax, rcx
-    lea rcx, [rel int_type]
-    mov [rax + PyObject.ob_type], rcx
-    mov qword [rax + PyIntObject.compact], 0  ; GMP-backed
-    INT_NEED_MPZ rax
-    lea rdi, [rax + PyIntObject.mpz]
-    call __gmpz_init wrt ..plt
-    mov rax, [rsp]
-    INT_NEED_MPZ rax
+    sub rsp, 8
+    call int_new_gmp
+    mov [rsp], rax
     lea rdi, [rax + PyIntObject.mpz]
     INT_NEED_MPZ rbx
     lea rsi, [rbx + PyIntObject.mpz]
@@ -708,6 +767,35 @@ DEF_FUNC_BARE int_mul
     push r13
     mov rbx, rdi
     mov r12, rsi
+    ; Fast mixed path: GMP * i64 or i64 * GMP via __gmpz_mul_si (avoids
+    ; allocating, initializing, and freeing a temporary GMP operand).
+    cmp edx, INT_KIND_I64
+    je .mul_chk_left_i64
+    cmp ecx, INT_KIND_I64
+    jne .mul_general
+    mov r13, r12            ; i64 multiplier
+    mov r12, rbx            ; GMP multiplicand
+    jmp .mul_mixed
+.mul_chk_left_i64:
+    cmp ecx, INT_KIND_I64
+    je .mul_general         ; both i64 (overflow path)
+    mov r13, rbx            ; i64 multiplier, r12 is GMP
+.mul_mixed:
+    sub rsp, 8
+    call int_new_gmp
+    mov rbx, rax
+    lea rdi, [rbx + PyIntObject.mpz]
+    lea rsi, [r12 + PyIntObject.mpz]
+    mov rdx, r13
+    call __gmpz_mul_si wrt ..plt
+    add rsp, 8
+    mov rax, rbx
+    pop r13
+    pop r12
+    pop rbx
+    pop rbp
+    ret
+.mul_general:
     push rcx                ; save right_tag
     cmp edx, INT_KIND_I64
     jne .a_ready
@@ -727,17 +815,9 @@ DEF_FUNC_BARE int_mul
     mov r12, rax
     or r13b, 2
 .b_ready:
-    call int_alloc_raw
-    push rax
-    INIT_OBJ_RC_S rax, rcx
-    lea rcx, [rel int_type]
-    mov [rax + PyObject.ob_type], rcx
-    mov qword [rax + PyIntObject.compact], 0  ; GMP-backed
-    INT_NEED_MPZ rax
-    lea rdi, [rax + PyIntObject.mpz]
-    call __gmpz_init wrt ..plt
-    mov rax, [rsp]
-    INT_NEED_MPZ rax
+    sub rsp, 8
+    call int_new_gmp
+    mov [rsp], rax
     lea rdi, [rax + PyIntObject.mpz]
     INT_NEED_MPZ rbx
     lea rsi, [rbx + PyIntObject.mpz]
@@ -1281,6 +1361,53 @@ END_FUNC int_unwrap
 ;; the SysV ABI wants at a libc call does not arise.
 ;; ============================================================================
 DEF_FUNC_BARE int_binop_unpack
+    ; Inline fast path for SmallInt and exact int_type: zero pushes, zero calls.
+    mov r8, rdi                 ; save original left in case we fall back
+    V_IS_INT rdi, rax
+    jae .ibu_l_imm
+    V_TEST_PTR rdi, rax
+    ja .ibu_slow
+    lea r9, [rel int_type]
+    cmp [rdi + PyObject.ob_type], r9
+    jne .ibu_slow
+    cmp qword [rdi + PyIntObject.compact], 0
+    je .ibu_l_gmp
+    mov rdi, [rdi + PyIntObject.ival]
+    mov edx, INT_KIND_I64
+    jmp .ibu_right
+.ibu_l_imm:
+    V_TO_I64 rdi
+    mov edx, INT_KIND_I64
+    jmp .ibu_right
+.ibu_l_gmp:
+    mov edx, INT_KIND_GMP
+.ibu_right:
+    V_IS_INT rsi, rax
+    jae .ibu_r_imm
+    V_TEST_PTR rsi, rax
+    ja .ibu_slow_restore
+    lea r9, [rel int_type]
+    cmp [rsi + PyObject.ob_type], r9
+    jne .ibu_slow_restore
+    cmp qword [rsi + PyIntObject.compact], 0
+    je .ibu_r_gmp
+    mov rsi, [rsi + PyIntObject.ival]
+    mov ecx, INT_KIND_I64
+    mov eax, 1
+    ret
+.ibu_r_imm:
+    V_TO_I64 rsi
+    mov ecx, INT_KIND_I64
+    mov eax, 1
+    ret
+.ibu_r_gmp:
+    mov ecx, INT_KIND_GMP
+    mov eax, 1
+    ret
+
+.ibu_slow_restore:
+    mov rdi, r8
+.ibu_slow:
     push rbx
     push r12
     push r13
@@ -1468,12 +1595,23 @@ DEF_FUNC_BARE int_dealloc
     mov rbx, rdi
     cmp qword [rbx + PyIntObject.compact], 0
     jne .compact                ; no mpz was ever initialized
+%ifndef NO_INT_FREELIST
+    ; Recycle small GMP-backed ints WITH their pre-allocated limb buffer intact.
+    cmp dword [rbx + PyIntObject.mpz], GMP_FREELIST_MAX_LIMBS
+    ja .gmp_clear
+    mov rdx, [gs:ThreadState.ts_self]
+    cmp qword [rdx + ThreadState.ts_gmp_int_freelist_cnt], GMP_FREELIST_MAX
+    jae .gmp_clear
+    mov rcx, [rdx + ThreadState.ts_gmp_int_freelist]
+    mov [rbx], rcx
+    mov [rdx + ThreadState.ts_gmp_int_freelist], rbx
+    inc qword [rdx + ThreadState.ts_gmp_int_freelist_cnt]
+    pop rbx
+    pop rbp
+    ret
+.gmp_clear:
+%endif
     lea rdi, [rbx + PyIntObject.mpz]
-    ; `push rbp` and `push rbx` above leave rsp eight out, and this is a call
-    ; into libc.  DEF_FUNC_BARE is exempt from lint's alignment check -- it
-    ; has no frame for lint to reason about -- so a hand-rolled prologue like
-    ; this one has to get its own parity right.  Measured: 290 of 290 calls
-    ; here were misaligned on a bignum workload.
     sub rsp, 8
     call __gmpz_clear wrt ..plt
     add rsp, 8
@@ -1502,24 +1640,37 @@ END_FUNC int_dealloc
 
 ;; ============================================================================
 ;; int_freelist_drain() -> nothing
-;; Return all cached PyIntObject blocks on this thread's freelist to ap_free.
+;; Return all cached PyIntObject blocks on this thread's freelists to ap_free.
 ;; ============================================================================
 global int_freelist_drain
 DEF_FUNC int_freelist_drain
     push rbx
-    sub rsp, 8
+    push r12
     mov rbx, [gs:ThreadState.ts_self]
 .ifd_loop:
     mov rdi, [rbx + ThreadState.ts_int_freelist]
     test rdi, rdi
-    jz .ifd_done
+    jz .ifd_gmp
     mov rax, [rdi]
     mov [rbx + ThreadState.ts_int_freelist], rax
     call ap_free
     jmp .ifd_loop
-.ifd_done:
+.ifd_gmp:
     mov qword [rbx + ThreadState.ts_int_freelist_cnt], 0
-    add rsp, 8
+.ifd_gmp_loop:
+    mov r12, [rbx + ThreadState.ts_gmp_int_freelist]
+    test r12, r12
+    jz .ifd_done
+    mov rax, [r12]
+    mov [rbx + ThreadState.ts_gmp_int_freelist], rax
+    lea rdi, [r12 + PyIntObject.mpz]
+    call __gmpz_clear wrt ..plt
+    mov rdi, r12
+    call ap_free
+    jmp .ifd_gmp_loop
+.ifd_done:
+    mov qword [rbx + ThreadState.ts_gmp_int_freelist_cnt], 0
+    pop r12
     pop rbx
     leave
     ret
