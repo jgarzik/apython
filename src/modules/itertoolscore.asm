@@ -30,6 +30,7 @@ extern obj_as_index
 extern obj_decref
 extern obj_incref
 extern set_exception
+extern set_type_error_counted
 extern str_from_cstr_heap
 extern tuple_new
 extern type_stamp_methods
@@ -109,11 +110,16 @@ DEF_FUNC_LOCAL islice_tp_new, ISN_FRAME
     mov [rbp - ISN_ARGS], rsi
     mov [rbp - ISN_NARGS], rdx
 
-    ; Reject kwargs on exact islice (subclasses may define __init__)
-    lea rcx, [rel islice_type]
-    cmp rdi, rcx
-    jne .isn_arity
-    NO_KEYWORDS_RET "islice() takes no keyword arguments", .isn_fail
+    ; Reject kwargs unless a subclass overrides __init__
+    mov rax, rdi
+    NO_KEYWORDS_TP_INIT_RET islice_type, "islice() takes no keyword arguments", .isn_fail
+    mov rax, [gs:ThreadState.kw_names_pending]
+    test rax, rax
+    jz .isn_arity
+    mov rdx, [rbp - ISN_NARGS]
+    sub rdx, [rax + PyTupleObject.ob_size]
+    mov [rbp - ISN_NARGS], rdx
+    mov qword [gs:ThreadState.kw_names_pending], 0
 
 .isn_arity:
     mov rdx, [rbp - ISN_NARGS]
@@ -133,15 +139,15 @@ DEF_FUNC_LOCAL islice_tp_new, ISN_FRAME
     ; 2-arg form: islice(iterable, stop)
     mov rdi, [rsi + 8]
     IS_NONE rdi, rcx
-    je .isn_have_args
+    je .isn_check_indices
     call islice_parse_index
     test rdx, rdx
     js .isn_fail
     jnz .isn_bad_stop
-    test rax, rax
-    js .isn_bad_stop
+    cmp rax, -1
+    je .isn_bad_stop
     mov [rbp - ISN_STOP], rax
-    jmp .isn_have_args
+    jmp .isn_check_indices
 
 .isn_34:
     ; 3/4-arg form: islice(iterable, start, stop[, step])
@@ -151,23 +157,26 @@ DEF_FUNC_LOCAL islice_tp_new, ISN_FRAME
     call islice_parse_index
     test rdx, rdx
     js .isn_fail
-    jnz .isn_bad_idx
-    test rax, rax
-    js .isn_bad_idx
     mov [rbp - ISN_START], rax
 
 .isn_parse_stop34:
     mov rsi, [rbp - ISN_ARGS]
     mov rdi, [rsi + 16]
     IS_NONE rdi, rcx
-    je .isn_parse_step
+    je .isn_check_indices
     call islice_parse_index
     test rdx, rdx
     js .isn_fail
     jnz .isn_bad_stop
-    test rax, rax
-    js .isn_bad_stop
+    cmp rax, -1
+    je .isn_bad_stop
     mov [rbp - ISN_STOP], rax
+
+.isn_check_indices:
+    cmp qword [rbp - ISN_START], 0
+    jl .isn_bad_idx
+    cmp qword [rbp - ISN_STOP], -1
+    jl .isn_bad_idx
 
 .isn_parse_step:
     cmp qword [rbp - ISN_NARGS], 4
@@ -241,10 +250,16 @@ DEF_FUNC_LOCAL islice_tp_new, ISN_FRAME
     call obj_decref
     jmp .isn_fail
 .isn_too_few:
-    SET_EXC exc_TypeError_type, "islice expected at least 2 arguments"
+    CSTRING rdi, "islice expected at least 2 arguments, got "
+    mov rsi, [rbp - ISN_NARGS]
+    xor edx, edx
+    call set_type_error_counted
     jmp .isn_fail
 .isn_too_many:
-    SET_EXC exc_TypeError_type, "islice expected at most 4 arguments"
+    CSTRING rdi, "islice expected at most 4 arguments, got "
+    mov rsi, [rbp - ISN_NARGS]
+    xor edx, edx
+    call set_type_error_counted
     jmp .isn_fail
 .isn_bad_stop:
     SET_EXC exc_ValueError_type, "Stop argument for islice() must be None or an integer: 0 <= x <= sys.maxsize."

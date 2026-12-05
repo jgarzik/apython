@@ -2225,12 +2225,27 @@ DEF_FUNC lex_run, LR_FRAME
     push rax
     sub rsp, 8
     mov rdi, rax
+    cmp qword [rbp - LR_BADESC], 0xFF
+    ja .str_warn_oct
     CSTRING rsi, "invalid escape sequence '\"
     call comp_msg_cstr
     mov rcx, [rbp - LR_BADESC]
     mov byte [rax], cl
     mov byte [rax + 1], 0x27
     mov byte [rax + 2], 0
+    jmp .str_warn_ready
+.str_warn_oct:
+    CSTRING rsi, "invalid octal escape sequence '\"
+    call comp_msg_cstr
+    mov rcx, [rbp - LR_BADESC]
+    mov byte [rax], cl
+    shr rcx, 8
+    mov byte [rax + 1], cl
+    shr rcx, 8
+    mov byte [rax + 2], cl
+    mov byte [rax + 3], 0x27
+    mov byte [rax + 4], 0
+.str_warn_ready:
     add rsp, 8
     pop rsi                             ; message
     mov rdi, rbx
@@ -2629,7 +2644,27 @@ DEF_FUNC lex_run, LR_FRAME
     cmp al, '0'
     jb .ss_esc_chk_uni
     cmp al, '7'
-    jbe .ss_escape_done
+    ja .ss_esc_chk_uni
+    cmp al, '4'
+    jb .ss_escape_done
+    lea rcx, [r12 + 2]
+    cmp rcx, r13
+    jae .ss_escape_done
+    movzx rcx, byte [r12 + 1]
+    cmp cl, '0'
+    jb .ss_escape_done
+    cmp cl, '7'
+    ja .ss_escape_done
+    movzx rdx, byte [r12 + 2]
+    cmp dl, '0'
+    jb .ss_escape_done
+    cmp dl, '7'
+    ja .ss_escape_done
+    shl rcx, 8
+    or rax, rcx
+    shl rdx, 16
+    or rax, rdx
+    jmp .ss_esc_record
 .ss_esc_chk_uni:
     test qword [rbp - LR_FLAGS], TF_STR_BYTES
     jnz .ss_esc_record
