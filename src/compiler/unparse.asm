@@ -188,15 +188,16 @@ DEF_FUNC_LOCAL unp_name_idx, UNI_FRAME
     call ast_rawname_at
     add rsp, 8
     pop rdx
-    test rax, rax
-    jnz .uni_emit
+    test eax, eax
+    jz .uni_use_orig
+    mov edx, eax
+.uni_use_orig:
     mov rcx, [rbp - UNI_CTX]
     mov rdi, [rcx + UNP_COMP]
     mov esi, edx
     call ast_obj_at
     test rax, rax
     jz .uni_done
-.uni_emit:
     mov rdi, [rbp - UNI_CTX]
     mov rsi, rax
     call unp_pystr

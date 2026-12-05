@@ -1087,7 +1087,8 @@ DEF_FUNC par_type_params, PTP_FRAME
     jz .ptp_fail
     mov r8d, eax                        ; a = the name
 
-    ; A bound belongs to a plain TypeVar only: `*Ts: int` is a syntax error.
+    ; A bound belongs to a plain TypeVar only: `*Ts: int` or `**P: (a, b)` is
+    ; a syntax error, distinguishing bound vs tuple constraints and the kind.
     xor r9d, r9d
     mov rdi, rbx
     push r8
@@ -1095,8 +1096,6 @@ DEF_FUNC par_type_params, PTP_FRAME
     pop r8
     cmp eax, TOK_COLON
     jne .ptp_build
-    cmp qword [rbp - PTP_NAME], AST_TYPEVAR
-    jne .ptp_bad_bound
     push r8
     mov rdi, rbx
     call par_advance
@@ -1107,6 +1106,8 @@ DEF_FUNC par_type_params, PTP_FRAME
     test rax, rax
     jz .ptp_fail
     mov r9d, eax                        ; b = the bound
+    cmp qword [rbp - PTP_NAME], AST_TYPEVAR
+    jne .ptp_bad_bound
 
 .ptp_build:
     mov rdi, rbx
@@ -1163,7 +1164,22 @@ DEF_FUNC par_type_params, PTP_FRAME
     jmp .ptp_fail
 .ptp_bad_bound:
     mov rdi, rbx
-    CSTRING rsi, "cannot use bound with TypeVarTuple or ParamSpec"
+    mov esi, r9d
+    call ast_at
+    cmp byte [rax + AstNode.kind], AST_TUPLE
+    je .ptp_bad_constraints
+    CSTRING rsi, "cannot use bound with TypeVarTuple"
+    cmp qword [rbp - PTP_NAME], AST_TYPEVARTUPLE
+    je .ptp_emit_bad
+    CSTRING rsi, "cannot use bound with ParamSpec"
+    jmp .ptp_emit_bad
+.ptp_bad_constraints:
+    CSTRING rsi, "cannot use constraints with TypeVarTuple"
+    cmp qword [rbp - PTP_NAME], AST_TYPEVARTUPLE
+    je .ptp_emit_bad
+    CSTRING rsi, "cannot use constraints with ParamSpec"
+.ptp_emit_bad:
+    mov rdi, rbx
     call par_syntax_error
     jmp .ptp_fail
 .ptp_unterminated:
@@ -1340,11 +1356,36 @@ DEF_FUNC ps_class, PC_FRAME
     mov [rbp - PC_NAME], rax
     mov qword [rbp - PC_BASES], 0
 
+    ; Save Comp.private now so every exit restores it cleanly.  PEP 695 generic
+    ; classes (`class Foo[...](...):`) mangle private names in type parameters
+    ; and bases against Foo; non-generic classes keep the enclosing class until
+    ; entering the body.
+    mov rax, [rbx + Comp.private]
+    mov [rbp - PC_PRIV], rax
+
+    mov rdi, rbx
+    call par_kind
+    cmp eax, TOK_LSQB
+    jne .pc_parse_tp
+    mov rdi, rbx
+    mov rsi, [rbp - PC_NAME]
+    extern ast_rawname_at
+    call ast_rawname_at
+    test eax, eax
+    jnz .pc_early_idx
+    mov eax, [rbp - PC_NAME]
+.pc_early_idx:
+    mov rdi, rbx
+    mov esi, eax
+    call ast_obj_at
+    mov [rbx + Comp.private], rax
+
+.pc_parse_tp:
     mov rdi, rbx
     lea rsi, [rbp - PC_TP]
     call par_type_params
     test eax, eax
-    jz .fail
+    jz .fail_restore
 
     ; The base list is an argument list, keywords and all -- `class C(B,
     ; metaclass=M)` -- so it is parsed by the same code that parses a call.
@@ -1356,7 +1397,7 @@ DEF_FUNC ps_class, PC_FRAME
     xor esi, esi                    ; a placeholder callee
     call in_call_public
     test rax, rax
-    jz .fail
+    jz .fail_restore
     mov [rbp - PC_BASES], rax
 
 .body:
@@ -1364,14 +1405,16 @@ DEF_FUNC ps_class, PC_FRAME
     call ast_mark
     mov [rbp - PC_MARK], rax
 
-    ; Private names inside the body mangle against this class.  The bases and
-    ; keywords above are evaluated in the enclosing scope and do not.  A
-    ; nested class replaces the name for its own body, which is why this is
-    ; saved and restored rather than set once.
-    mov rax, [rbx + Comp.private]
-    mov [rbp - PC_PRIV], rax
+    ; Private names inside the body always mangle against this class.
     mov rdi, rbx
     mov rsi, [rbp - PC_NAME]
+    call ast_rawname_at
+    test eax, eax
+    jnz .pc_body_idx
+    mov eax, [rbp - PC_NAME]
+.pc_body_idx:
+    mov rdi, rbx
+    mov esi, eax
     call ast_obj_at
     mov [rbx + Comp.private], rax
 
@@ -1409,6 +1452,9 @@ DEF_FUNC ps_class, PC_FRAME
     pop rbx
     leave
     ret
+.fail_restore:
+    mov rax, [rbp - PC_PRIV]
+    mov [rbx + Comp.private], rax
 .fail:
     xor eax, eax
     pop rbx

@@ -1179,6 +1179,58 @@ END_FUNC op_load_locals
 ;; Used in class body comprehensions.
 ;; ============================================================================
 
+;; ============================================================================
+;; lfd_lookup_mapping(rdi = mapping ptr, rsi = name str) -> rax = owned Value or 0
+;; Look up `name` in a class namespace mapping (exact dict via dict_get, or
+;; custom/subclass mapping via tp_as_mapping->mp_subscript).  KeyError is
+;; cleared and returns 0 (absent); any other exception remains pending.
+;; Fails: 0?
+;; ============================================================================
+DEF_FUNC_LOCAL lfd_lookup_mapping
+    mov rax, [rdi + PyObject.ob_type]
+    extern dict_type
+    lea rcx, [rel dict_type]
+    cmp rax, rcx
+    jne .llm_generic
+    call dict_get               ; err: 0 with rdx==-2 leaves exception pending
+    leave
+    ret
+.llm_generic:
+    mov rax, [rax + PyTypeObject.tp_as_mapping]
+    test rax, rax
+    jz .llm_not_mapping
+    mov rax, [rax + PyMappingMethods.mp_subscript]
+    test rax, rax
+    jz .llm_not_mapping
+    call rax                    ; err: 0 checked below; KeyError means absent
+    test rax, rax
+    jnz .llm_done
+    mov rax, [gs:ThreadState.current_exception]
+    test rax, rax
+    jz .llm_miss
+    mov rdi, [rax + PyObject.ob_type]
+    extern exc_KeyError_type
+    lea rsi, [rel exc_KeyError_type]
+    extern type_is_subtype
+    call type_is_subtype
+    test eax, eax
+    jz .llm_miss                ; non-KeyError stays pending
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+.llm_miss:
+    xor eax, eax
+.llm_done:
+    leave
+    ret
+.llm_not_mapping:
+    extern set_exception
+    SET_EXC exc_TypeError_type, "dict expected"
+    xor eax, eax
+    leave
+    ret
+END_FUNC lfd_lookup_mapping
+
 DEF_FUNC_BARE op_load_from_dict_or_globals
     PUBLISH_FRAME
     ; ecx = name index (payload array: 8-byte stride)
@@ -1193,11 +1245,11 @@ DEF_FUNC_BARE op_load_from_dict_or_globals
     V_TEST_PTR rdi, r8
     ja .lfdg_not_dict
 
-    ; Try dict first
+    ; Try dict/mapping first
     mov rsi, [rsp + 8]         ; name
-    call dict_get
-    ERR_DICT_GET_JUMP
-    test rax, rax               ; dict_get answers with a Value; 0 is the miss
+    call lfd_lookup_mapping
+    ERR_PENDING_JUMP
+    test rax, rax               ; 0 is a miss
     jnz .lfdg_found
 
     ; Try globals
@@ -1303,9 +1355,9 @@ DEF_FUNC op_load_from_dict_or_deref, LFDOD_FRAME
     V_TEST_PTR rdi, r8
     ja .lfdod_error
 
-    ; Try dict first (the name is a string, so it is already a Value)
-    call dict_get
-    ERR_DICT_GET_JUMP
+    ; Try dict/mapping first (the name is a string, so it is already a Value)
+    call lfd_lookup_mapping
+    ERR_PENDING_JUMP
     test rax, rax
     jnz .lfdod_found_owned
 

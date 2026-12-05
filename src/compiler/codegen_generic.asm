@@ -555,12 +555,27 @@ DEF_FUNC_LOCAL cg_typeparam, CTP_FRAME
     mov [rbp - CTP_BOUND], rcx
     mov esi, [rax + AstNode.a]
     mov rdi, rbx
+    push rsi
+    sub rsp, 8
     call ast_obj_at
-    mov [rbp - CTP_NAME], rax
-
-    ; LOAD_CONST 'T'
+    mov [rbp - CTP_NAME], rax           ; mangled binding name for cg_nameop
+    add rsp, 8
+    pop rsi
+    mov rdi, rbx
+    extern ast_rawname_at
+    call ast_rawname_at
+    test eax, eax
+    jz .ctp_use_mangled
+    mov rdi, rbx
+    mov esi, eax
+    call ast_obj_at
+    jmp .ctp_have_raw
+.ctp_use_mangled:
+    mov rax, [rbp - CTP_NAME]
+.ctp_have_raw:
+    ; LOAD_CONST 'T' (unmangled runtime TypeVar.__name__)
     mov rdi, r12
-    mov rsi, [rbp - CTP_NAME]
+    mov rsi, rax
     INCREF rsi
     call cg_const
     mov rdx, rax
@@ -703,6 +718,16 @@ DEF_FUNC_LOCAL cg_bound_thunk, CBT_FRAME
     movzx ecx, word [rax + AstNode.flags]
     mov [rbp - CBT_SCOPE], rcx
     mov esi, [rax + AstNode.a]
+    mov rdi, rbx
+    push rsi
+    sub rsp, 8
+    call ast_rawname_at
+    add rsp, 8
+    pop rsi
+    test eax, eax
+    jz .cbt_lookup
+    mov esi, eax
+.cbt_lookup:
     mov rdi, rbx
     call ast_obj_at
     mov [rbp - CBT_NAME], rax
