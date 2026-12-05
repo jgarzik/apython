@@ -1762,18 +1762,12 @@ DEF_FUNC op_match_class, MC_FRAME
     cmp rdx, rax
     jne .mc_bad_element
 
-    ; Call subject's tp_getattr(subject, name)
+    ; Resolve attribute through obj_getattr_opt (supports immediate int/float
+    ; subjects as well as heap objects, swallowing AttributeError misses).
     mov rdi, [rbp - MC_SUBJ]
-    V_TEST_PTR rdi, rax
-    ja .mc_fail                     ; immediate has no attrs
-    mov rax, [rdi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_getattr]
-    test rax, rax
-    jz .mc_fail
-    call rax
-    GETATTR_HOOK_SKIP .mc_ga_pos
+    extern obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 checked below with ERR_PENDING_JUMP
     ERR_PENDING_JUMP
-.mc_ga_pos:
     test rax, rax
     jz .mc_fail                     ; attr not found
 
@@ -1799,18 +1793,10 @@ DEF_FUNC op_match_class, MC_FRAME
     mov r8, [rax + PyTupleObject.ob_item]        ; payloads
     mov rsi, [r8 + rcx*8]                        ; name string
 
-    ; Call subject's tp_getattr(subject, name)
+    ; Resolve attribute through obj_getattr_opt (supports immediate int/float).
     mov rdi, [rbp - MC_SUBJ]
-    V_TEST_PTR rdi, rax
-    ja .mc_fail                     ; immediate has no attrs
-    mov rax, [rdi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_getattr]
-    test rax, rax
-    jz .mc_fail
-    call rax
-    GETATTR_HOOK_SKIP .mc_ga_kw
+    call obj_getattr_opt        ; err: 0 checked below with ERR_PENDING_JUMP
     ERR_PENDING_JUMP
-.mc_ga_kw:
     test rax, rax
     jz .mc_fail                     ; attr not found
 

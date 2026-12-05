@@ -943,26 +943,32 @@ DEF_FUNC op_send, SND_FRAME
     call type_is_subtype
     test eax, eax
     jz .send_propagate
-    ; StopIteration: extract .value (args[0] or None), clear exc, and jump.
+    ; StopIteration: clear pending exception, read exc.value (falls back to None).
     mov rax, [gs:ThreadState.current_exception]
-    mov rdi, [rax + PyExceptionObject.exc_args]
-    test rdi, rdi
-    jz .send_duck_si_none
-    cmp qword [rdi + PyTupleObject.ob_size], 0
-    je .send_duck_si_none
-    mov r8, [rdi + PyTupleObject.ob_item]
-    mov r8, [r8]
-    INCREF_V_VM r8, r9
-    jmp .send_duck_si_clear
-.send_duck_si_none:
-    lea r8, [rel none_singleton]
-    INCREF_VM r8
-.send_duck_si_clear:
-    mov [rbp - SND_RESULT], r8
-    mov rdi, rax
+    mov [rbp - SND_METH], rax
     mov qword [gs:ThreadState.current_exception], 0
+    CSTRING rdi, "value"
+    extern str_intern_cstr
+    call str_intern_cstr
+    mov [rbp - SND_RESULT], rax
+    mov rdi, [rbp - SND_METH]
+    mov rsi, rax
+    call obj_getattr_opt        ; err: 0 checked below with current_exception
+    push rax
+    push rax                    ; keep 16-byte aligned
+    mov rdi, [rbp - SND_RESULT]
     call obj_decref
-    mov rax, [rbp - SND_RESULT]
+    mov rdi, [rbp - SND_METH]
+    call obj_decref
+    pop rax
+    pop rax
+    test rax, rax
+    jnz .send_duck_si_push
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .send_propagate
+    lea rax, [rel none_singleton]
+    INCREF_VM rax
+.send_duck_si_push:
     VPUSH rax
     jmp .send_exhausted_jump
 

@@ -1058,9 +1058,29 @@ DEF_FUNC type_stamp_methods, TSM_FRAME
     lea rax, [rel type_type]
     cmp r12, rax
     je .tsm_done
+    ; Do not overwrite an existing __doc__ entry (e.g. getset descriptors
+    ; installed by attr_types_init on function, property, builtin, etc.).
+    CSTRING rdi, "__doc__"
+    extern str_intern_cstr
+    call str_intern_cstr
+    push rax
+    sub rsp, 8
+    mov rdi, rbx
+    mov rsi, rax
+    extern dict_get_str
+    call dict_get_str
+    test rax, rax
+    jz .tsm_doc_absent
+    mov rdi, rax
+    DECREF_V rdi, rcx
+    add rsp, 8
+    pop rdi
+    call obj_decref
+    jmp .tsm_done
+.tsm_doc_absent:
     mov rdi, [r12 + PyTypeObject.tp_name]
     test rdi, rdi
-    jz .tsm_done
+    jz .tsm_doc_drop_key
     extern type_doc_row_lookup
     call type_doc_row_lookup
     test rax, rax
@@ -1070,7 +1090,7 @@ DEF_FUNC type_stamp_methods, TSM_FRAME
     jz .tsm_doc_none
     call str_from_cstr_heap
     test rax, rax
-    jz .tsm_done
+    jz .tsm_doc_drop_key
     mov r12, rax                        ; owned doc str
     jmp .tsm_doc_store
 .tsm_doc_none:
@@ -1079,20 +1099,16 @@ DEF_FUNC type_stamp_methods, TSM_FRAME
     lea r12, [rel none_singleton]
     INCREF r12
 .tsm_doc_store:
-    CSTRING rdi, "__doc__"
-    extern str_intern_cstr
-    call str_intern_cstr
-    push rax
-    sub rsp, 8
     mov rdi, rbx
-    mov rsi, rax
+    mov rsi, [rsp + 8]
     mov rdx, r12
     extern dict_set_str
     call dict_set_str
+    mov rdi, r12
+    call obj_decref
+.tsm_doc_drop_key:
     add rsp, 8
     pop rdi
-    call obj_decref
-    mov rdi, r12
     call obj_decref
 .tsm_done:
     pop r12

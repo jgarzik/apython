@@ -1103,6 +1103,17 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     ret
 
 .get_value:
+    ; Check exc_dict first so `e.value = ...` overrides exc_args[0].
+    mov rdi, [rbx + PyExceptionObject.exc_dict]
+    test rdi, rdi
+    jz .gv_from_args
+    mov rsi, r12
+    call dict_get               ; err: 0 with pending exception checked below
+    test rax, rax
+    jnz .found_in_dict
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .not_found
+.gv_from_args:
     ; Return exc_args[0] if args is non-empty, else None
     mov rax, [rbx + PyExceptionObject.exc_args]
     test rax, rax

@@ -758,7 +758,7 @@ END_FUNC dict_method_copy
 DFK_ITER  equ 8
 DFK_DICT  equ 16
 DFK_VAL   equ 24
-DFK_VTAG  equ 32
+DFK_EXACT equ 32            ; 1 when result is exact dict_type, else 0
 DFK_EXC   equ 40            ; current_exception before the iteration started
 DFK_CLS   equ 48            ; args[0]: the class the result must be
 DFK_FRAME equ 56            ; + 3 pushes = 80, 16-aligned
@@ -850,15 +850,17 @@ DEF_FUNC dict_classmethod_fromkeys, DFK_FRAME
     extern obj_call_n
     call obj_call_n
     ERR_NULL .dfk_ctor_failed
-    ; The keys go in with dict_set, which wants the dict layout.  A class that
-    ; is not a dict subclass has no such layout, and would be written through
-    ; as though it had.  (CPython reaches PyObject_SetItem here, so it also
-    ; honours an overridden __setitem__, which this does not.)
+    mov qword [rbp - DFK_EXACT], 0
+    V_TEST_PTR rax, rcx
+    ja .dfk_not_a_dict
     mov rcx, [rax + PyObject.ob_type]
-    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_DICT_SUBCLASS
-    jz .dfk_not_a_dict
+    lea rdx, [rel dict_type]
+    cmp rcx, rdx
+    jne .dfk_have_dict
+    mov qword [rbp - DFK_EXACT], 1
     jmp .dfk_have_dict
 .dfk_exact:
+    mov qword [rbp - DFK_EXACT], 1
     call dict_new
 .dfk_have_dict:
     mov [rbp - DFK_DICT], rax
@@ -878,14 +880,32 @@ DEF_FUNC dict_classmethod_fromkeys, DFK_FRAME
     mov rsi, rax
     mov rbx, rsi
 
-    ; dict_set(dict, key Value, value Value)
+    ; Exact dict uses fast dict_set; subclasses dispatch through mp_ass_subscript
+    ; (honouring overridden __setitem__, e.g. OrderedDict).
     mov rdi, [rbp - DFK_DICT]
     mov rdx, [rbp - DFK_VAL]
+    cmp qword [rbp - DFK_EXACT], 0
+    jne .dfk_fast_setitem
+    mov rcx, [rdi + PyObject.ob_type]
+    mov rcx, [rcx + PyTypeObject.tp_as_mapping]
+    test rcx, rcx
+    jz .dfk_no_setitem
+    mov rcx, [rcx + PyMappingMethods.mp_ass_subscript]
+    test rcx, rcx
+    jz .dfk_no_setitem
+    call rcx
+    jmp .dfk_after_setitem
+.dfk_no_setitem:
+    DECREF_V rbx, rax
+    SET_EXC exc_TypeError_type, "object does not support item assignment"
+    jmp .dfk_set_failed
+.dfk_fast_setitem:
     call dict_set              ; err: tested once the key is released
+.dfk_after_setitem:
     mov r12, rax
     DECREF_V rbx, rax
     test r12, r12
-    jnz .dfk_set_failed            ; unhashable, or a key's __eq__ raised
+    jnz .dfk_set_failed            ; unhashable, or a key's __eq__/__setitem__ raised
 
     jmp .dfk_loop
 
@@ -923,12 +943,11 @@ DEF_FUNC dict_classmethod_fromkeys, DFK_FRAME
     ret
 
 .dfk_not_a_dict:
-    mov rdi, rax
-    call obj_decref
+    DECREF_V rax, rcx
     mov rdi, [rbp - DFK_ITER]
     call obj_decref
     SET_EXC exc_TypeError_type, \
-        "fromkeys() requires a dict subclass"
+        "object does not support item assignment"
     jmp .dfk_no_iter
 
 .dfk_ctor_failed:

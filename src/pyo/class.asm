@@ -715,7 +715,15 @@ DEF_FUNC instance_repr_default, IRD_FRAME
     extern type_getattr_meta
     call type_getattr_meta      ; err: 0 is absent (no user hooks invoked)
     V_TEST_PTR rax, rdx
-    jbe .ird_have_name
+    ja .ird_name_none
+    test rax, rax
+    jz .ird_have_name
+    lea rcx, [rel str_type]
+    cmp [rax + PyObject.ob_type], rcx
+    je .ird_have_name
+    mov rdi, rax
+    call obj_decref
+.ird_name_none:
     xor eax, eax
 .ird_have_name:
     mov [rbp - IRD_NAME], rax
@@ -730,7 +738,15 @@ DEF_FUNC instance_repr_default, IRD_FRAME
     mov rdx, -1                 ; direct slot read (skip metaclass __getattribute__/__getattr__)
     call type_getattr_meta      ; err: 0 is absent (no user hooks invoked)
     V_TEST_PTR rax, rdx
-    jbe .ird_have_mod
+    ja .ird_mod_none
+    test rax, rax
+    jz .ird_have_mod
+    lea rcx, [rel str_type]
+    cmp [rax + PyObject.ob_type], rcx
+    je .ird_have_mod
+    mov rdi, rax
+    call obj_decref
+.ird_mod_none:
     xor eax, eax
 .ird_have_mod:
     mov [rbp - IRD_MOD], rax

@@ -328,6 +328,16 @@ DEF_FUNC mro_compute, MC_FRAME
     mov rax, [rbp - MC_BASES]
     mov rax, [rax + PyTupleObject.ob_item]
     mov rdi, [rax + rbx*8]
+    ; Reject duplicate base classes before C3 merge (matches CPython TypeError).
+    xor ecx, ecx
+.mc_dup_chk:
+    cmp rcx, rbx
+    jge .mc_dup_ok
+    cmp [rax + rcx*8], rdi
+    je .mc_dup_base
+    inc rcx
+    jmp .mc_dup_chk
+.mc_dup_ok:
     ; A heaptype whose tp_mro is still NULL is mid-construction (e.g. a
     ; custom mro() attempting to subclass cls before its MRO exists).
     test qword [rdi + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
@@ -518,6 +528,16 @@ DEF_FUNC mro_compute, MC_FRAME
     leave
     ret
 
+.mc_dup_base:
+    call mro_duplicate_base_error
+    xor eax, eax
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
 .mc_incomplete:
     SET_EXC exc_TypeError_type, "Cannot extend an incomplete type"
     xor eax, eax
@@ -547,6 +567,33 @@ DEF_FUNC mro_compute, MC_FRAME
     leave
     ret
 END_FUNC mro_compute
+
+;; ============================================================================
+;; mro_duplicate_base_error(rdi = PyTypeObject *base) -> void
+;; Sets TypeError: "duplicate base class <name>".
+;; ============================================================================
+MDB_BUF   equ 128
+MDB_FRAME equ 136               ; + 1 push (rbx) = 144, 16-aligned
+DEF_FUNC_LOCAL mro_duplicate_base_error, MDB_FRAME
+    push rbx
+    mov rbx, rdi
+    lea rdi, [rbp - MDB_BUF]
+    CSTRING rsi, "duplicate base class "
+    extern rbt_append_cstr
+    call rbt_append_cstr
+    mov rsi, [rbx + PyTypeObject.tp_name]
+    test rsi, rsi
+    jz .mdb_set
+    mov rdi, rax
+    call rbt_append_cstr
+.mdb_set:
+    lea rdi, [rel exc_TypeError_type]
+    lea rsi, [rbp - MDB_BUF]
+    call set_exception
+    pop rbx
+    leave
+    ret
+END_FUNC mro_duplicate_base_error
 
 ;; ============================================================================
 ;; mro_inconsistent_error(rdi = seqs, rsi = nseq) -> void

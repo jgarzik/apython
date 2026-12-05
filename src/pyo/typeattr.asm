@@ -2663,38 +2663,56 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     lea rdx, [rel str_type]
     cmp rcx, rdx
     jne .tga_ts_doc_drop
-    ; Scan doc bytes for "\n--\n" (or "\n--" at EOF) and preceding "(...)".
+    ; Match CPython's find_signature: doc must start with "<short_tp_name>("
+    ; and contain ")\n--\n\n".
+    mov rsi, [r12 + PyTypeObject.tp_name]
+    test rsi, rsi
+    jz .tga_ts_doc_drop
+    ; Find last '.' in tp_name so short name is after it.
+    mov r8, rsi
+.tga_ts_dot:
+    movzx r10d, byte [r8]
+    test r10b, r10b
+    jz .tga_ts_dot_done
+    cmp r10b, '.'
+    jne .tga_ts_dot_next
+    lea rsi, [r8 + 1]
+.tga_ts_dot_next:
+    inc r8
+    jmp .tga_ts_dot
+.tga_ts_dot_done:
+    sub r8, rsi                         ; r8 = len(short_name)
     mov rcx, [rax + PyStrObject.ob_size]
     lea rdx, [rax + PyStrObject.data]
-    xor r8d, r8d                        ; pos of first '(' (0 = none)
-    xor r9d, r9d                        ; index
-.tga_ts_scan:
-    cmp r9, rcx
-    jge .tga_ts_doc_drop
+    cmp rcx, r8
+    jbe .tga_ts_doc_drop                ; need at least short_name + '('
+    xor r9d, r9d
+.tga_ts_cmp:
+    cmp r9, r8
+    jge .tga_ts_cmp_ok
     movzx r10d, byte [rdx + r9]
-    cmp r10b, '('
-    jne .tga_ts_chk_nl
-    test r8, r8
-    jnz .tga_ts_next
-    lea r8, [rdx + r9]
-    jmp .tga_ts_next
-.tga_ts_chk_nl:
-    cmp r10b, 10                        ; '\n'
-    jne .tga_ts_next
-    ; If we haven't seen '(' on the first line, there is no signature header.
-    test r8, r8
-    jz .tga_ts_doc_drop
-    ; Check for "\n--\n" (or "\n--" at end of string)
-    lea r11, [r9 + 3]
+    cmp r10b, [rsi + r9]
+    jne .tga_ts_doc_drop
+    inc r9
+    jmp .tga_ts_cmp
+.tga_ts_cmp_ok:
+    cmp byte [rdx + r8], '('
+    jne .tga_ts_doc_drop
+    lea r8, [rdx + r8]                  ; r8 = pointer to '('
+    inc r9                              ; scan starting right after '('
+.tga_ts_scan:
+    lea r11, [r9 + 5]                   ; need "\n--\n\n" (5 bytes)
     cmp r11, rcx
-    ja .tga_ts_next
+    ja .tga_ts_doc_drop
+    cmp byte [rdx + r9], 10             ; '\n'
+    jne .tga_ts_next
     cmp byte [rdx + r9 + 1], '-'
     jne .tga_ts_next
     cmp byte [rdx + r9 + 2], '-'
     jne .tga_ts_next
-    cmp r11, rcx
-    je .tga_ts_found
     cmp byte [rdx + r9 + 3], 10
+    jne .tga_ts_next
+    cmp byte [rdx + r9 + 4], 10
     je .tga_ts_found
 .tga_ts_next:
     inc r9
