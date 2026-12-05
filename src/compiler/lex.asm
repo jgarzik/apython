@@ -70,6 +70,7 @@ LR_SKIP   equ 96         ; an FsSkip, at [rbp-96, rbp-56): the f-string
                          ; that growing the struct cannot land it on the slots
                          ; above it
 LR_ALTCOL equ 104        ; alternate indentation column (tab=1) for TabError
+LR_BADESC equ 112        ; first invalid escape char in current non-raw string (or 0)
 LR_FRAME  equ 120        ; + 5 pushes = 160, 16-aligned
 section .bss
 ;; Set around .sub_type_comment: was the `#` the first thing on its line?
@@ -1079,6 +1080,44 @@ DEF_FUNC lex_run, LR_FRAME
     ; character just past `\` (matching CPython's tok_nextc).
     dec r12
 .cont_eof:
+    ; If an opening bracket is still unclosed, report "'(' was never closed"
+    ; at the opening bracket's line/col (matching CPython's tokenizer).
+    mov ecx, [r14 + Lexer.paren_depth]
+    test ecx, ecx
+    jz .cont_eof_err
+    dec ecx
+    cmp ecx, LEX_MAX_BRACKET
+    jae .cont_eof_err
+    movzx eax, byte [r14 + Lexer.open_ch + rcx]
+    test al, al
+    jz .cont_eof_err
+    push rcx                            ; [rsp+8] = bracket stack index
+    push rax                            ; [rsp] = bracket char (16-aligned)
+    call comp_msg_start
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    CSTRING rsi, "'"
+    call comp_msg_cstr
+    mov rcx, [rsp + 16]                 ; bracket char
+    mov [rax], cl
+    mov byte [rax + 1], 0
+    lea rdi, [rax + 1]
+    CSTRING rsi, "' was never closed"
+    call comp_msg_cstr
+    add rsp, 8
+    pop rdx                             ; message
+    add rsp, 8                          ; drop bracket char
+    pop rcx                             ; bracket stack index
+    mov r8d, [r14 + Lexer.open_col + rcx*4]
+    mov ecx, [r14 + Lexer.open_line + rcx*4]
+    mov r9d, ecx
+    mov r10d, -1
+    mov rdi, rbx
+    lea rsi, [rel exc_SyntaxError_type]
+    call comp_error_span
+    jmp .fail
+.cont_eof_err:
     mov rax, r12
     sub rax, [r14 + Lexer.line_start]
     mov r8d, eax
@@ -1983,6 +2022,7 @@ DEF_FUNC lex_run, LR_FRAME
     ; caret pads to it one space at a time.  So .sub_string counts the lines
     ; here and they are applied below, after the token is stamped.
     mov qword [rbp - LR_STRNL], 0
+    mov qword [rbp - LR_BADESC], 0
     mov qword [rbp - LR_SKIP + FsSkip.err], FSE_OK
     call .sub_string                    ; advances r12 past the closing quote
     test eax, eax
@@ -2150,6 +2190,37 @@ DEF_FUNC lex_run, LR_FRAME
     call comp_error_span
     jmp .fail
 .string_ok:
+    cmp qword [rbp - LR_BADESC], 0
+    je .string_emit
+    or qword [rbp - LR_FLAGS], TF_STR_WARNED
+    call comp_msg_start
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    CSTRING rsi, "invalid escape sequence '\"
+    call comp_msg_cstr
+    mov rcx, [rbp - LR_BADESC]
+    mov byte [rax], cl
+    mov byte [rax + 1], 0x27
+    mov byte [rax + 2], 0
+    add rsp, 8
+    pop rsi                             ; message
+    mov rdi, rbx
+    mov edx, [r14 + Lexer.lineno]
+    mov rcx, r15
+    sub rcx, [r14 + Lexer.line_start]
+    mov r8d, edx
+    add r8d, [rbp - LR_STRNL]
+    mov r9, r12
+    sub r9, [r14 + Lexer.line_start]
+    cmp qword [rbp - LR_STRNL], 0
+    je .str_warn_emit
+    mov r9, r12
+    sub r9, [rbp - LR_STRLS]
+.str_warn_emit:
+    extern comp_warn_span
+    call comp_warn_span
+.string_emit:
     mov rdi, rbx
     mov esi, TOK_STRING
     mov rdx, r15
@@ -2479,11 +2550,59 @@ DEF_FUNC lex_run, LR_FRAME
     inc r12
     cmp r12, r13
     jae .ss_unterminated
-    cmp byte [r12], 10
-    jne .ss_escape_done
+    movzx eax, byte [r12]
+    cmp al, 10
+    jne .ss_escape_chk
     inc qword [rbp - LR_STRNL]
     lea rax, [r12 + 1]
     mov [rbp - LR_STRLS], rax
+    jmp .ss_escape_done
+.ss_escape_chk:
+    ; Record the first invalid escape in non-raw plain/bytes strings so
+    ; SyntaxWarning fires even if a subsequent token fails lexing (e.g. eval("'\\e' $")).
+    cmp qword [rbp - LR_BADESC], 0
+    jne .ss_escape_done
+    test qword [rbp - LR_FLAGS], TF_STR_RAW | TF_STR_FMT
+    jnz .ss_escape_done
+    cmp al, 13
+    je .ss_escape_done
+    cmp al, 92
+    je .ss_escape_done
+    cmp al, 39
+    je .ss_escape_done
+    cmp al, 34
+    je .ss_escape_done
+    cmp al, 'a'
+    je .ss_escape_done
+    cmp al, 'b'
+    je .ss_escape_done
+    cmp al, 'f'
+    je .ss_escape_done
+    cmp al, 'n'
+    je .ss_escape_done
+    cmp al, 'r'
+    je .ss_escape_done
+    cmp al, 't'
+    je .ss_escape_done
+    cmp al, 'v'
+    je .ss_escape_done
+    cmp al, 'x'
+    je .ss_escape_done
+    cmp al, '0'
+    jb .ss_esc_chk_uni
+    cmp al, '7'
+    jbe .ss_escape_done
+.ss_esc_chk_uni:
+    test qword [rbp - LR_FLAGS], TF_STR_BYTES
+    jnz .ss_esc_record
+    cmp al, 'u'
+    je .ss_escape_done
+    cmp al, 'U'
+    je .ss_escape_done
+    cmp al, 'N'
+    je .ss_escape_done
+.ss_esc_record:
+    mov [rbp - LR_BADESC], rax
 .ss_escape_done:
     inc r12
     jmp .ss_loop

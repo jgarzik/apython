@@ -2783,6 +2783,8 @@ DEF_FUNC in_call, ICL_FRAME
     cmp dword [rax + AstSpan.end_lineno], -1
     je .bge_emit
     mov r9d, [rax + AstSpan.end_lineno]
+    cmp r9d, ecx
+    jne .bge_emit
     mov r10d, [rax + AstSpan.end_col]
 .bge_emit:
     mov rdi, rbx

@@ -1349,13 +1349,11 @@ DEF_FUNC compile_source_ex, CS_FRAME
     jz .failed
 
 .cleanup:
-    ; The warnings the tokenizer recorded, emitted now that the code object
-    ; exists and there is an interpreter to emit them from.  Only on success:
-    ; a compile that failed has an exception of its own pending, and a
-    ; warning raised over it would replace it.  A filter set to "error" turns
-    ; one into a raise, and then this compile fails with it.
+    ; Emit any recorded SyntaxWarnings. Even when compilation failed with a
+    ; SyntaxError, CPython still emits warnings from earlier string literals
+    ; (e.g. eval("'\\e' $")); save/restore the pending error around emission.
     cmp qword [rbp - CS_CODE], 0
-    je .cleanup_free
+    je .cleanup_warn_on_err
     mov rdi, rbx
     call comp_emit_warnings
     test eax, eax
@@ -1363,6 +1361,26 @@ DEF_FUNC compile_source_ex, CS_FRAME
     mov rdi, [rbp - CS_CODE]
     call obj_decref
     mov qword [rbp - CS_CODE], 0
+    jmp .cleanup_free
+.cleanup_warn_on_err:
+    cmp dword [rbx + Comp.warn_n], 0
+    je .cleanup_free
+    extern exc_fetch, exc_restore
+    call exc_fetch
+    push rax
+    sub rsp, 8
+    mov rdi, rbx
+    call comp_emit_warnings
+    add rsp, 8
+    pop rdi
+    test eax, eax
+    jz .cleanup_drop_saved_err
+    call exc_restore
+    jmp .cleanup_free
+.cleanup_drop_saved_err:
+    test rdi, rdi
+    jz .cleanup_free
+    call obj_decref
 
 .cleanup_free:
     mov rdi, r12

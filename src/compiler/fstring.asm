@@ -828,7 +828,7 @@ DEF_FUNC par_fstring_field, FF_FRAME
     ; surrounding whitespace and newlines (matching CPython's f"{1+2 = # c\n  }").
 .debug_after_ws:
     cmp r12, r13
-    jae .unterminated
+    jae .debug_unterm
     movzx eax, byte [r12]
     cmp al, '}'
     je .debug_close
@@ -911,6 +911,9 @@ DEF_FUNC par_fstring_field, FF_FRAME
     lea rax, [r12 + 1]
     mov [rbp - FF_ESTART], rax
     mov [rbp - FF_EEND], r13
+    mov qword [rbp - FF_UNTERM], 1
+    jmp .parse_expr_span
+.debug_unterm:
     mov qword [rbp - FF_UNTERM], 1
     jmp .parse_expr_span
 .scan_unterminated:
@@ -1061,9 +1064,28 @@ DEF_FUNC par_fstring_field, FF_FRAME
     imul rax, rax, PRule_size
     cmp qword [rcx + rax + PRule.prefix], 0
     je .expr_eof_delim
+    ; Span from start of parsed expression through unexpected next token
+    extern par_peek
     mov rdi, rbx
-    CSTRING rsi, "invalid syntax. Perhaps you forgot a comma?"
-    call par_syntax_error
+    call par_peek
+    mov r9d, [rax + Token.lineno]
+    mov r10d, [rax + Token.col]
+    add r10d, [rax + Token.len]
+    push r9
+    push r10
+    mov rdi, rbx
+    mov rsi, [rbp - FF_EXPR]
+    extern ast_at
+    call ast_at
+    pop r10
+    pop r9
+    mov ecx, [rax + AstNode.lineno]
+    mov r8d, [rax + AstNode.col]
+    mov rdi, rbx
+    lea rsi, [rel exc_SyntaxError_type]
+    CSTRING rdx, "invalid syntax. Perhaps you forgot a comma?"
+    extern comp_error_span
+    call comp_error_span
     jmp .expr_restore_fail
 .expr_eof_delim:
     mov rdi, rbx
@@ -1243,9 +1265,32 @@ DEF_FUNC par_fstring_field, FF_FRAME
     mov byte [rax + 1], 0x27            ; closing single quote
     mov byte [rax + 2], 0
     add rsp, 8
-    pop rsi
+    pop rdx                             ; rdx = message
+    ; Compute exact (lineno, col) of the delimiter at FF_EEND
+    mov r12, [rbp - FF_EEND]
+    mov rcx, [rbp - FF_LINE]
+    mov r8, [rbp - FF_LBASE]
+    mov rsi, [rbp - FF_FSTART]
+.ee_pos:
+    cmp rsi, r12
+    jae .ee_have_pos
+    cmp byte [rsi], 10
+    jne .ee_next
+    inc rcx
+    lea r8, [rsi + 1]
+.ee_next:
+    inc rsi
+    jmp .ee_pos
+.ee_have_pos:
+    mov rax, r12
+    sub rax, r8
+    mov r8d, eax                        ; col of delimiter
+    mov r9d, ecx                        ; end_lineno = lineno
+    lea r10d, [r8d + 1]                 ; end_col = col + 1
     mov rdi, rbx
-    call par_syntax_error
+    lea rsi, [rel exc_SyntaxError_type]
+    extern comp_error_span
+    call comp_error_span
     jmp .fail
 .unterminated:
     mov rdi, rbx
