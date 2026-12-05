@@ -633,8 +633,7 @@ class _BufferedIOMixin(BufferedIOBase):
                     pass
 
     def close(self):
-        if not self._ok:
-            return
+        self._check_init()
         if self.raw is not None and not self.closed:
             if getattr(self, "_finalizing", False):
                 self._dealloc_warn(self)
@@ -722,7 +721,7 @@ class BufferedReader(_BufferedIOMixin):
     def __init__(self, raw, buffer_size=DEFAULT_BUFFER_SIZE):
         self._ok = False
         if not raw.readable():
-            raise OSError('"raw" argument must be readable.')
+            raise UnsupportedOperation("File or stream is not readable.")
         _BufferedIOMixin.__init__(self, raw)
         buffer_size = _ssize(buffer_size)
         if buffer_size <= 0:
@@ -948,7 +947,7 @@ class BufferedWriter(_BufferedIOMixin):
     def __init__(self, raw, buffer_size=DEFAULT_BUFFER_SIZE):
         self._ok = False
         if not raw.writable():
-            raise OSError('"raw" argument must be writable.')
+            raise UnsupportedOperation("File or stream is not writable.")
         _BufferedIOMixin.__init__(self, raw)
         buffer_size = _ssize(buffer_size)
         if buffer_size <= 0:
@@ -1033,8 +1032,7 @@ class BufferedWriter(_BufferedIOMixin):
             return _BufferedIOMixin.seek(self, pos, whence)
 
     def close(self):
-        if not self._ok:
-            return
+        self._check_init()
         with self._write_lock:
             if self.raw is None or self.closed:
                 return
@@ -1155,9 +1153,9 @@ class BufferedRWPair(BufferedIOBase):
 
     def __init__(self, reader, writer, buffer_size=DEFAULT_BUFFER_SIZE):
         if not reader.readable():
-            raise OSError('"reader" argument must be readable.')
+            raise UnsupportedOperation("File or stream is not readable.")
         if not writer.writable():
-            raise OSError('"writer" argument must be writable.')
+            raise UnsupportedOperation("File or stream is not writable.")
         self.reader = BufferedReader(reader, buffer_size)
         self.writer = BufferedWriter(writer, buffer_size)
 
@@ -1389,7 +1387,6 @@ class TextIOWrapper(TextIOBase):
         self._decoded_chars_used = 0
         self._pending_bytes = []
         self._pending_bytes_count = 0
-        self._write_lock = _thread.allocate_lock()
         self._snapshot = None
         self._seekable = self._telling = self.buffer.seekable()
         self._has_read1 = hasattr(self.buffer, "read1")
@@ -1421,25 +1418,21 @@ class TextIOWrapper(TextIOBase):
 
     def _writeflush(self):
         while True:
-            if _sys.is_finalizing():
-                if not self._write_lock.acquire(False):
-                    return
+            pending = []
+            while True:
                 try:
-                    if not self._pending_bytes:
-                        return
-                    pending = self._pending_bytes
-                    self._pending_bytes = []
-                    self._pending_bytes_count = 0
-                finally:
-                    self._write_lock.release()
+                    pending.append(self._pending_bytes.pop())
+                except IndexError:
+                    break
+            if not pending:
+                break
+            self._pending_bytes_count = 0
+            if len(pending) == 1:
+                data = pending[0]
             else:
-                with self._write_lock:
-                    if not self._pending_bytes:
-                        break
-                    pending = self._pending_bytes
-                    self._pending_bytes = []
-                    self._pending_bytes_count = 0
-            self.buffer.write(b"".join(pending))
+                pending.reverse()
+                data = b"".join(pending)
+            self.buffer.write(data)
 
     def __repr__(self):
         parts = ["<%s.%s" % (self.__class__.__module__,
@@ -1509,8 +1502,7 @@ class TextIOWrapper(TextIOBase):
                     pass
 
     def close(self):
-        if not self._ok:
-            return
+        self._check_init()
         if self.buffer is not None and not self.closed:
             if getattr(self, "_finalizing", False):
                 self._dealloc_warn(self)
@@ -1580,14 +1572,9 @@ class TextIOWrapper(TextIOBase):
                 if flush_buf:
                     self.buffer.flush()
             else:
-                with self._write_lock:
-                    self._pending_bytes.append(b)
-                    self._pending_bytes_count += len(b)
-                    do_flush = (
-                        self._pending_bytes_count >= self._CHUNK_SIZE
-                        or needflush
-                    )
-                if do_flush:
+                self._pending_bytes.append(b)
+                self._pending_bytes_count += len(b)
+                if self._pending_bytes_count >= self._CHUNK_SIZE or needflush:
                     self._writeflush()
                     if flush_buf:
                         self.buffer.flush()

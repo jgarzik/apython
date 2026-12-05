@@ -1785,14 +1785,6 @@ DEF_FUNC fileio_writable_buffer, 8            ; + 1 push = 16, 16-aligned
     lea rcx, [rel exc_BufferError_type]
     cmp rax, rcx
     jne .fwb_err
-    ; Keep BufferError when the object is a non-contiguous writable memoryview
-    V_TEST_PTR rbx, rcx
-    ja .fwb_replace
-    lea rcx, [rel memoryview_type]
-    cmp [rbx + PyObject.ob_type], rcx
-    jne .fwb_replace
-    cmp qword [rbx + PyMemoryViewObject.mv_readonly], 0
-    je .fwb_err
 .fwb_replace:
     mov qword [gs:ThreadState.current_exception], 0
     call obj_decref
