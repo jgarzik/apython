@@ -951,7 +951,7 @@ DEF_FUNC op_call_function_ex
     xor edx, edx                 ; kw output index (0..n_kw-1)
 
 .cfex_dict_scan:
-    cmp rcx, [r12 + PyDictObject.capacity]
+    cmp rcx, [r12 + PyDictObject.dk_nentries]
     jge .cfex_dict_done
 
     ; Check if entry at index has a live key

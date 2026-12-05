@@ -1645,10 +1645,11 @@ END_FUNC dict_setdefault
 ;; dict_dealloc(rdi=PyDictObject *self) -> void
 ;; Free all entries, then free dict
 ;; ============================================================================
-DEF_FUNC dict_dealloc, 8            ; 3 pushes, so rsp is 16-aligned
+DEF_FUNC dict_dealloc                   ; 4 pushes = 32, 16-aligned
     push rbx
     push r12
     push r13
+    push r14
     mov rbx, rdi
     mov r13, [rbx + PyDictObject.dk_nentries]
     test r13, r13
@@ -1656,17 +1657,28 @@ DEF_FUNC dict_dealloc, 8            ; 3 pushes, so rsp is 16-aligned
     mov r12, [rbx + PyDictObject.entries]
     imul r13, r13, DICT_ENTRY_SIZE
     add r13, r12
+    mov r14, [rel v_ptr_max_m1]
 .dde_loop:
     mov rdi, [r12 + DictEntry.key]
-    test rdi, rdi
-    jz .dde_next
-    DECREF_V rdi, rsi
+    lea rsi, [rdi - 1]
+    cmp rsi, r14
+    jbe .dde_key_ptr
+.dde_after_key:
     mov rdi, [r12 + DictEntry.value]
-    DECREF_V rdi, rsi
+    lea rsi, [rdi - 1]
+    cmp rsi, r14
+    jbe .dde_val_ptr
 .dde_next:
     add r12, DICT_ENTRY_SIZE
     cmp r12, r13
     jb .dde_loop
+    jmp .dde_done
+.dde_key_ptr:
+    DECREF_OBJ rdi, rsi
+    jmp .dde_after_key
+.dde_val_ptr:
+    DECREF_OBJ rdi, rsi
+    jmp .dde_next
 .dde_done:
     mov rdi, [rbx + PyDictObject.entries]
     lea rax, [rel dict_empty_entries]
@@ -1683,6 +1695,7 @@ DEF_FUNC dict_dealloc, 8            ; 3 pushes, so rsp is 16-aligned
 .dde_no_idx:
     mov rdi, rbx
     call gc_dealloc
+    pop r14
     pop r13
     pop r12
     pop rbx
@@ -2481,7 +2494,7 @@ DEF_FUNC_LOCAL dict_richcompare_inner, DRC_FRAME
     mov rdi, [rbp - DRC_LEFT]
     OBJ_LOCK rdi
     mov rax, [rbp - DRC_IDX]
-    cmp rax, [rdi + PyDictObject.capacity]
+    cmp rax, [rdi + PyDictObject.dk_nentries]
     jge .drc_unlock_equal
     mov rcx, [rdi + PyDictObject.entries]
     test rcx, rcx
@@ -3033,7 +3046,7 @@ DEF_FUNC dict_traverse, 8        ; rsp 16-aligned at the call the macros below e
 
     mov rbx, rdi
     mov r12, [rbx + PyDictObject.entries]
-    mov r13, [rbx + PyDictObject.capacity]
+    mov r13, [rbx + PyDictObject.dk_nentries]
     test r13, r13
     jz .done
 .loop:

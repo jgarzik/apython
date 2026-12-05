@@ -771,7 +771,8 @@ DEF_FUNC dict_clone_tables, 8           ; + 5 pushes = 48, 16-aligned
 
     mov [rbx + PyDictObject.capacity], r13
 
-    ; Allocate and copy dense entries [0, nentries), zero only unused tail.
+    ; Allocate dense entries, fuse [0, nentries) copy + INCREF in one pass,
+    ; and zero only the unused tail [nentries, capacity).
     imul rdi, r13, DICT_ENTRY_SIZE
     call ap_malloc
     mov [rbx + PyDictObject.entries], rax
@@ -779,17 +780,45 @@ DEF_FUNC dict_clone_tables, 8           ; + 5 pushes = 48, 16-aligned
 
     mov rdi, r15
     mov rsi, [r12 + PyDictObject.entries]
-    imul rdx, r14, DICT_ENTRY_SIZE
-    call ap_memcpy
+    mov rcx, r14
+    mov r8, [rel v_ptr_max_m1]
+    test rcx, rcx
+    jz .dct_zero_tail
+.dct_copy_loop:
+    mov rax, [rsi + DictEntry.hash]
+    mov [rdi + DictEntry.hash], rax
+    mov rax, [rsi + DictEntry.key]
+    mov [rdi + DictEntry.key], rax
+    lea rdx, [rax - 1]
+    cmp rdx, r8
+    jbe .dct_key_ptr
+.dct_after_key:
+    mov rax, [rsi + DictEntry.value]
+    mov [rdi + DictEntry.value], rax
+    lea rdx, [rax - 1]
+    cmp rdx, r8
+    jbe .dct_val_ptr
+.dct_after_val:
+    add rsi, DICT_ENTRY_SIZE
+    add rdi, DICT_ENTRY_SIZE
+    dec rcx
+    jnz .dct_copy_loop
+    jmp .dct_zero_tail
+.dct_key_ptr:
+    INCREF_OBJ rax, rdx
+    jmp .dct_after_key
+.dct_val_ptr:
+    INCREF_OBJ rax, rdx
+    jmp .dct_after_val
 
-    mov rcx, r13
-    sub rcx, r14
+.dct_zero_tail:
+    mov rdx, r13
+    sub rdx, r14
     jbe .dct_no_zero
-    imul rdx, r14, DICT_ENTRY_SIZE
-    lea rdi, [r15 + rdx]
-    imul rcx, rcx, DICT_ENTRY_SIZE / 8
-    xor eax, eax
-    rep stosq
+    ; rdi already points to dst->entries + r14 * DICT_ENTRY_SIZE
+    imul rdx, rdx, DICT_ENTRY_SIZE
+    xor esi, esi
+    call ap_memset
 .dct_no_zero:
 
     ; Allocate and copy sparse index table as-is.
@@ -812,22 +841,6 @@ DEF_FUNC dict_clone_tables, 8           ; + 5 pushes = 48, 16-aligned
     inc rax
     mov [gs:ThreadState.ts_dict_ver], rax
     mov [rbx + PyDictObject.dk_version], rax
-
-    ; Bump refcounts for live entries in dst.
-    imul r14, r14, DICT_ENTRY_SIZE
-    add r14, r15
-.dct_incref:
-    cmp r15, r14
-    jae .dct_done
-    mov rax, [r15 + DictEntry.key]
-    test rax, rax
-    jz .dct_next
-    INCREF_V rax, rcx
-    mov rax, [r15 + DictEntry.value]
-    INCREF_V rax, rcx
-.dct_next:
-    add r15, DICT_ENTRY_SIZE
-    jmp .dct_incref
 
 .dct_done:
     xor eax, eax

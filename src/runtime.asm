@@ -892,8 +892,41 @@ DEF_FUNC_BARE ap_memcpy
 .amcp_done:
     ret
 .amcp_rep:
-    mov rcx, rdx            ; rcx = count
-    rep movsb               ; rdi=dst, rsi=src already in place
+    ; SSE2 64B/16B copy for > 32 bytes (clobbers only rax, rcx, rdi, rsi, rdx, xmm0-3;
+    ; preserves r8+ as required by sre.asm).
+    cmp rdx, 64
+    jb .amcp_16_loop
+.amcp_64_loop:
+    movdqu xmm0, [rsi]
+    movdqu xmm1, [rsi + 16]
+    movdqu xmm2, [rsi + 32]
+    movdqu xmm3, [rsi + 48]
+    movdqu [rdi], xmm0
+    movdqu [rdi + 16], xmm1
+    movdqu [rdi + 32], xmm2
+    movdqu [rdi + 48], xmm3
+    add rsi, 64
+    add rdi, 64
+    sub rdx, 64
+    cmp rdx, 64
+    jae .amcp_64_loop
+    cmp rdx, 16
+    jb .amcp_tail16
+.amcp_16_loop:
+    movdqu xmm0, [rsi]
+    movdqu [rdi], xmm0
+    add rsi, 16
+    add rdi, 16
+    sub rdx, 16
+    cmp rdx, 16
+    jae .amcp_16_loop
+.amcp_tail16:
+    test rdx, rdx
+    jz .amcp_tail_done
+    ; Total original length was > 32, so overlapping final 16B load/store is safe.
+    movdqu xmm0, [rsi + rdx - 16]
+    movdqu [rdi + rdx - 16], xmm0
+.amcp_tail_done:
     ret
 END_FUNC ap_memcpy
 
@@ -948,8 +981,33 @@ DEF_FUNC_BARE ap_memset
     mov rax, r8             ; return original dst
     ret
 .ams_rep:
-    mov rcx, rdx            ; rcx = count
-    rep stosb               ; rdi=dst already in place, al = the byte
+    ; SSE2 64B/16B fill for > 32 bytes (preserves same clobber set + xmm0).
+    movq xmm0, rax
+    punpcklqdq xmm0, xmm0
+    cmp rdx, 64
+    jb .ams_16_loop
+.ams_64_loop:
+    movdqu [rdi], xmm0
+    movdqu [rdi + 16], xmm0
+    movdqu [rdi + 32], xmm0
+    movdqu [rdi + 48], xmm0
+    add rdi, 64
+    sub rdx, 64
+    cmp rdx, 64
+    jae .ams_64_loop
+    cmp rdx, 16
+    jb .ams_tail16
+.ams_16_loop:
+    movdqu [rdi], xmm0
+    add rdi, 16
+    sub rdx, 16
+    cmp rdx, 16
+    jae .ams_16_loop
+.ams_tail16:
+    test rdx, rdx
+    jz .ams_tail_done
+    movdqu [rdi + rdx - 16], xmm0
+.ams_tail_done:
     mov rax, r8             ; return original dst
     ret
 END_FUNC ap_memset
