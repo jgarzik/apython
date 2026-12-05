@@ -68,9 +68,11 @@ section .text
 
 ; Frame shared by the *_general entry points: two scratch slots for the
 ; magnitudes of immediate operands, then four callee-saved pushes.
-IA_SLOT_A equ 8
-IA_SLOT_B equ 16
-IA_FRAME  equ 16
+IA_SLOT_A    equ 8
+IA_SLOT_B    equ 16
+IA_FRAME     equ 16
+IA_SUB_MASK  equ 24
+IA_FRAME_SUB equ 32
 
 ; Open a frame and view both operands: r12/r13 = a's limbs and signed count,
 ; r14/rbx = b's.  A non-integer operand leaves through .notimpl.
@@ -718,34 +720,21 @@ DEF_FUNC_BARE int_addsub_fast
 .asf_slow:
     push rbp
     mov rbp, rsp
-    sub rsp, IA_FRAME
-    push r9                     ; save sub mask (1 push + 4 in IA_ENTER2 -> wait: balance!)
-    push r9
+    sub rsp, IA_FRAME_SUB
+    mov [rbp - IA_SUB_MASK], r9
     IA_ENTER2
     mov rdi, r12
     mov rsi, r13
     mov rdx, r14
     mov rcx, rbx
-    mov rax, [rbp - IA_FRAME - 8]
+    mov rax, [rbp - IA_SUB_MASK]
     xor rcx, rax
     sub rcx, rax
     call int_addsub_views
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    add rsp, 16
-    leave
-    ret
+    IA_LEAVE
 .notimpl:
     xor eax, eax
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    add rsp, 16
-    leave
-    ret
+    IA_LEAVE
 END_FUNC int_addsub_fast
 
 ;; ============================================================================

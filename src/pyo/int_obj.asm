@@ -295,13 +295,19 @@ END_FUNC int_heap_sm3
 ;; int_heap_sm4(rdi = l0, rsi = l1, rdx = l2, rcx = l3, r8 = sign mask)
 ;;   -> rax = a new 4-limb heap integer (caller guarantees l3 != 0)
 ;; ============================================================================
+SM4_L0    equ 8
+SM4_L1    equ 16
+SM4_L2    equ 24
+SM4_L3    equ 32
+SM4_SIGN  equ 40
+SM4_FRAME equ 48
 global int_heap_sm4
-DEF_FUNC int_heap_sm4, 48
-    mov [rbp - 8], rdi
-    mov [rbp - 16], rsi
-    mov [rbp - 24], rdx
-    mov [rbp - 32], rcx
-    mov [rbp - 40], r8
+DEF_FUNC int_heap_sm4, SM4_FRAME
+    mov [rbp - SM4_L0], rdi
+    mov [rbp - SM4_L1], rsi
+    mov [rbp - SM4_L2], rdx
+    mov [rbp - SM4_L3], rcx
+    mov [rbp - SM4_SIGN], r8
     mov edi, PyIntObject.limbs + 32
     call ap_malloc
     INIT_OBJ_RC_S rax, rcx
@@ -309,15 +315,15 @@ DEF_FUNC int_heap_sm4, 48
     mov [rax + PyObject.ob_type], rcx
     lea rcx, [rax + PyIntObject.limbs]
     mov [rax + PyIntObject.d], rcx
-    mov rdi, [rbp - 8]
+    mov rdi, [rbp - SM4_L0]
     mov [rcx], rdi
-    mov rsi, [rbp - 16]
+    mov rsi, [rbp - SM4_L1]
     mov [rcx + 8], rsi
-    mov rdx, [rbp - 24]
+    mov rdx, [rbp - SM4_L2]
     mov [rcx + 16], rdx
-    mov rdi, [rbp - 32]
+    mov rdi, [rbp - SM4_L3]
     mov [rcx + 24], rdi
-    mov r8d, [rbp - 40]
+    mov r8d, [rbp - SM4_SIGN]
     mov ecx, 4
     xor ecx, r8d
     sub ecx, r8d
@@ -331,14 +337,21 @@ END_FUNC int_heap_sm4
 ;; int_heap_sm5(rdi = l0, rsi = l1, rdx = l2, rcx = l3, r8 = l4, r9 = sign mask)
 ;;   -> rax = a new 5-limb heap integer (caller guarantees l4 != 0)
 ;; ============================================================================
+SM5_L0    equ 8
+SM5_L1    equ 16
+SM5_L2    equ 24
+SM5_L3    equ 32
+SM5_L4    equ 40
+SM5_SIGN  equ 48
+SM5_FRAME equ 48
 global int_heap_sm5
-DEF_FUNC int_heap_sm5, 48
-    mov [rbp - 8], rdi
-    mov [rbp - 16], rsi
-    mov [rbp - 24], rdx
-    mov [rbp - 32], rcx
-    mov [rbp - 40], r8
-    mov [rbp - 48], r9
+DEF_FUNC int_heap_sm5, SM5_FRAME
+    mov [rbp - SM5_L0], rdi
+    mov [rbp - SM5_L1], rsi
+    mov [rbp - SM5_L2], rdx
+    mov [rbp - SM5_L3], rcx
+    mov [rbp - SM5_L4], r8
+    mov [rbp - SM5_SIGN], r9
     mov edi, PyIntObject.limbs + 40
     call ap_malloc
     INIT_OBJ_RC_S rax, rcx
@@ -346,17 +359,17 @@ DEF_FUNC int_heap_sm5, 48
     mov [rax + PyObject.ob_type], rcx
     lea rcx, [rax + PyIntObject.limbs]
     mov [rax + PyIntObject.d], rcx
-    mov rdi, [rbp - 8]
+    mov rdi, [rbp - SM5_L0]
     mov [rcx], rdi
-    mov rsi, [rbp - 16]
+    mov rsi, [rbp - SM5_L1]
     mov [rcx + 8], rsi
-    mov rdx, [rbp - 24]
+    mov rdx, [rbp - SM5_L2]
     mov [rcx + 16], rdx
-    mov rdi, [rbp - 32]
+    mov rdi, [rbp - SM5_L3]
     mov [rcx + 24], rdi
-    mov rsi, [rbp - 40]
+    mov rsi, [rbp - SM5_L4]
     mov [rcx + 32], rsi
-    mov r8d, [rbp - 48]
+    mov r8d, [rbp - SM5_SIGN]
     mov ecx, 5
     xor ecx, r8d
     sub ecx, r8d

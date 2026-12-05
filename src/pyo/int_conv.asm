@@ -657,7 +657,7 @@ DEF_FUNC int_from_bytes_native, IFBN_FRAME
     ; rem in 1..7: invert low (8*rem) bits and add 1 -> fits in u64 (<= 2^56)
     mov ecx, r12d
     shl ecx, 3
-    mov r8, 1
+    mov r8d, 1
     shl r8, cl
     dec r8                          ; mask = (1 << (8*rem)) - 1
     xor rax, r8
@@ -757,7 +757,7 @@ DEF_FUNC int_from_bytes_native, IFBN_FRAME
     ; Invert low (8*r10) bits of rax and add carry r8 (cannot overflow 64 bits)
     mov ecx, r10d
     shl ecx, 3
-    mov r11, 1
+    mov r11d, 1
     shl r11, cl
     dec r11
     xor rax, r11

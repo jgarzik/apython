@@ -1712,42 +1712,58 @@ def check_gmp_immutability(files):
     is only legal on a freshly constructed integer object in the same function.
     """
     bad = []
+    def_re = re.compile(r'^DEF_FUNC(?:_LOCAL|_BARE)?\s+(\w+)')
+    end_re = re.compile(r'^END_FUNC\b')
+    call_re = re.compile(r'\bcall\s+(__gmpz_\w+)\b')
     for path in files:
         src = open(path).read()
-        for m in re.finditer(
-                r'^(DEF_FUNC(?:_LOCAL|_BARE)?)\s+(\w+)([^\n]*)$(?:(.*?)^END_FUNC)',
-                src, re.M | re.S):
-            name, body = m.group(2), m.group(4)
-            start_line = src[:m.start()].count('\n') + 1
-            body_lines = body.splitlines()
-            first_ctor = None
-            for idx, raw in enumerate(body_lines):
-                code = raw.split(';', 1)[0]
-                if first_ctor is None and GMP_INT_CTORS.search(code):
-                    first_ctor = idx
-                cm = re.search(r'\bcall\s+(__gmpz_\w+)\b', code)
-                if not cm:
-                    continue
-                fn = cm.group(1)
-                if fn in GMP_READONLY_FUNCS:
-                    continue
-                dest_regs = ('rdi', 'rsi') if fn in GMP_TWO_DEST_FUNCS else ('rdi',)
-                for reg in dest_regs:
-                    for j in range(idx - 1, max(-1, idx - 20), -1):
-                        prev = body_lines[j].split(';', 1)[0]
-                        if GMP_MPZ_DEST[reg].search(prev):
-                            if first_ctor is None or first_ctor > idx:
-                                bad.append((
-                                    path, start_line + idx,
-                                    "mutating %s writes %s=PyIntObject.mpz in %s "
-                                    "without a preceding fresh int constructor"
-                                    % (fn, reg, name),
-                                    "published PyIntObjects have alloc==0 inline "
-                                    "limbs; write only to a fresh int_new_gmp or "
-                                    "stack mpz_t"))
-                            break
-                        if GMP_REG_CLOBBER[reg].search(prev):
-                            break
+        if '__gmpz_' not in src:
+            continue
+        lines = src.splitlines()
+        cur_name = None
+        cur_start = 0
+        body_lines = []
+        for lineno, raw in enumerate(lines, 1):
+            dm = def_re.match(raw)
+            if dm:
+                cur_name = dm.group(1)
+                cur_start = lineno
+                body_lines = []
+                continue
+            if cur_name is not None:
+                if end_re.match(raw):
+                    first_ctor = None
+                    for idx, bl in enumerate(body_lines):
+                        code = bl.split(';', 1)[0]
+                        if first_ctor is None and GMP_INT_CTORS.search(code):
+                            first_ctor = idx
+                        cm = call_re.search(code)
+                        if not cm:
+                            continue
+                        fn = cm.group(1)
+                        if fn in GMP_READONLY_FUNCS:
+                            continue
+                        dest_regs = ('rdi', 'rsi') if fn in GMP_TWO_DEST_FUNCS else ('rdi',)
+                        for reg in dest_regs:
+                            for j in range(idx - 1, max(-1, idx - 20), -1):
+                                prev = body_lines[j].split(';', 1)[0]
+                                if GMP_MPZ_DEST[reg].search(prev):
+                                    if first_ctor is None or first_ctor > idx:
+                                        bad.append((
+                                            path, cur_start + 1 + idx,
+                                            "mutating %s writes %s=PyIntObject.mpz in %s "
+                                            "without a preceding fresh int constructor"
+                                            % (fn, reg, cur_name),
+                                            "published PyIntObjects have alloc==0 inline "
+                                            "limbs; write only to a fresh int_new_gmp or "
+                                            "stack mpz_t"))
+                                    break
+                                if GMP_REG_CLOBBER[reg].search(prev):
+                                    break
+                    cur_name = None
+                    body_lines = []
+                else:
+                    body_lines.append(raw)
     return bad
 
 
