@@ -936,6 +936,143 @@ DEF_FUNC systrace_exception, STE_FRAME
 END_FUNC systrace_exception
 
 ;; ============================================================================
+;; systrace_stop_iteration(rdi = PyFrame*, esi = end_byte_off, rdx = iter_obj,
+;;                         ecx = is_send)
+;;   -> eax = 0 on normal return, -1 if trace callback raised an exception
+;; Fails: -1
+;;
+;; Legacy sys.settrace delivers an 'exception' event carrying StopIteration
+;; when FOR_ITER (with a non-None generator return value) or SEND exhausts a
+;; generator, coroutine, coro_wrapper, or async_gen_asend.
+;; ============================================================================
+STSI_FRAME   equ 8
+STSI_OFF     equ 16
+STSI_RET     equ 24
+STSI_SAVEDIP equ 32
+STSI_EXC     equ 40
+STSI_ISSEND  equ 48
+STSI_FSIZE   equ 64             ; + 2 pushes = 80, 16-aligned
+global systrace_stop_iteration
+DEF_FUNC systrace_stop_iteration, STSI_FSIZE
+    push rbx
+    push r12
+    mov r12, rdi
+    mov [rbp - STSI_FRAME], rdi
+    mov [rbp - STSI_OFF], rsi
+    mov [rbp - STSI_ISSEND], rcx
+
+    ; Fast gate: tracing must be active on this thread and frame.
+    call systrace_active
+    test eax, eax
+    jz .stsi_ok
+    mov rax, [r12 + PyFrame.frame_obj]
+    test rax, rax
+    jz .stsi_ok
+    cmp qword [rax + PyFrameObject.f_trace], 0
+    je .stsi_ok
+
+    ; Only generator / coroutine / coro_wrapper / async_gen_asend produce
+    ; implicit StopIteration without raising through eval_exception_unwind.
+    V_TEST_PTR rdx, rax
+    ja .stsi_ok
+    mov rax, [rdx + PyObject.ob_type]
+    extern gen_type, coro_type, coro_wrapper_type, async_gen_asend_type
+    lea rcx, [rel gen_type]
+    cmp rax, rcx
+    je .stsi_is_gen
+    lea rcx, [rel coro_type]
+    cmp rax, rcx
+    je .stsi_is_gen
+    lea rcx, [rel async_gen_asend_type]
+    cmp rax, rcx
+    je .stsi_is_gen
+    lea rcx, [rel coro_wrapper_type]
+    cmp rax, rcx
+    jne .stsi_ok
+    mov rdx, [rdx + PyCoroWrapperObject.cw_coro]
+    test rdx, rdx
+    jz .stsi_ok
+
+.stsi_is_gen:
+    mov rax, [rdx + PyGenObject.gi_return_value]
+    lea rcx, [rel none_singleton]
+    cmp rax, rcx
+    jne .stsi_ret_ready
+    xor eax, eax                ; None -> StopIteration() with empty args
+.stsi_ret_ready:
+    ; FOR_ITER on a generator returning None does NOT fire an 'exception' event
+    ; in CPython 3.12 (gen_iternext returns NULL without setting StopIteration).
+    test rax, rax
+    jnz .stsi_have_val
+    cmp qword [rbp - STSI_ISSEND], 0
+    je .stsi_ok
+.stsi_have_val:
+    mov [rbp - STSI_RET], rax
+
+    ; Build StopIteration(gi_return_value) or StopIteration().
+    extern exc_StopIteration_type
+    lea rdi, [rel exc_StopIteration_type]
+    mov rax, [rdi + PyObject.ob_type]
+    mov rax, [rax + PyTypeObject.tp_call]
+    lea rsi, [rbp - STSI_RET]
+    xor edx, edx
+    cmp qword [rbp - STSI_RET], 0
+    je .stsi_ctor
+    mov edx, 1
+.stsi_ctor:
+    call rax                    ; err: 0 -> propagate
+    test rax, rax
+    jz .stsi_fail
+    mov rbx, rax
+    mov [rbp - STSI_EXC], rbx
+
+    ; Temporarily point disp_ip at END_FOR / END_SEND so frame.f_lineno and
+    ; f_lasti match CPython inside the 'exception' trace callback.
+    mov rax, [r12 + PyFrame.disp_ip]
+    mov [rbp - STSI_SAVEDIP], rax
+    mov rcx, [r12 + PyFrame.code]
+    lea rcx, [rcx + PyCodeObject.co_code]
+    add rcx, [rbp - STSI_OFF]
+    mov [r12 + PyFrame.disp_ip], rcx
+
+    ; Install temporary StopIteration, fire 'exception' trace event.
+    mov [gs:ThreadState.current_exception], rbx
+    INCREF rbx                  ; hold our own ref to compare after callback
+    call systrace_exception
+
+    ; Restore disp_ip.
+    mov rax, [rbp - STSI_SAVEDIP]
+    mov [r12 + PyFrame.disp_ip], rax
+
+    ; If the trace callback returned normally, current_exception is still our
+    ; StopIteration: clear it and return 0.  If the callback raised a new
+    ; exception, leave the new exception pending and return -1.
+    mov rax, [gs:ThreadState.current_exception]
+    cmp rax, rbx
+    jne .stsi_cb_raised
+    mov qword [gs:ThreadState.current_exception], 0
+    mov rdi, rbx
+    call obj_decref             ; drop current_exception's ref
+    mov rdi, rbx
+    call obj_decref             ; drop our saved ref
+.stsi_ok:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+.stsi_cb_raised:
+    mov rdi, rbx
+    call obj_decref             ; drop our saved ref
+.stsi_fail:
+    mov eax, -1
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC systrace_stop_iteration
+
+;; ============================================================================
 ;; systrace_install(rdi = ThreadState*, rsi = trace function or 0, OWNED)
 ;;   -> nothing
 ;;

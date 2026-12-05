@@ -283,4 +283,88 @@ assert evs_cf == [
     (1, 'return'),
 ], f"continue_through_finally: {evs_cf}"
 
+
+# 12. Implicit StopIteration 'exception' trace events on FOR_ITER and SEND
+def _trace_exc_details(fn):
+    excs = []
+
+    def tracer(frame, event, arg):
+        if event == 'exception':
+            excs.append((frame.f_code.co_name, type(arg[1]).__name__, arg[1].args))
+        return tracer
+
+    sys.settrace(tracer)
+    try:
+        fn()
+    finally:
+        sys.settrace(None)
+    return excs
+
+
+def _gen_none():
+    yield 1
+
+
+def _gen_val():
+    yield 1
+    return 42
+
+
+def _for_gen_none():
+    for _ in _gen_none():
+        pass
+
+
+def _for_gen_val():
+    for _ in _gen_val():
+        pass
+
+
+def _yield_from_none():
+    def outer():
+        yield from _gen_none()
+
+    for _ in outer():
+        pass
+
+
+def _yield_from_val():
+    def outer():
+        x = yield from _gen_val()
+        return x
+
+    for _ in outer():
+        pass
+
+
+assert _trace_exc_details(_for_gen_none) == []
+assert _trace_exc_details(_for_gen_val) == [('_for_gen_val', 'StopIteration', (42,))]
+assert _trace_exc_details(_yield_from_none) == [('outer', 'StopIteration', ())]
+assert _trace_exc_details(_yield_from_val) == [
+    ('outer', 'StopIteration', (42,)),
+    ('_yield_from_val', 'StopIteration', (42,)),
+]
+
+
+def _async_for_trace():
+    async def agen():
+        yield 10
+
+    async def runner():
+        async for x in agen():
+            pass
+
+    coro = runner()
+    try:
+        coro.send(None)
+    except StopIteration:
+        pass
+
+
+async_excs = [e for e in _trace_exc_details(_async_for_trace) if e[0] == 'runner']
+assert async_excs == [
+    ('runner', 'StopIteration', (10,)),
+    ('runner', 'StopAsyncIteration', ()),
+], f"async_excs: {async_excs}"
+
 print("OK")

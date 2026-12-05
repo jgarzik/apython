@@ -927,13 +927,34 @@ DEF_FUNC_BARE op_for_iter
     cmp rcx, rdx
     jne .next_propagate        ; a real error ends the loop by raising
 
-    ; A StopIteration reaching here is the exhaustion signal itself; put back
-    ; whatever was being handled before.
+    ; A StopIteration reaching here is the exhaustion signal itself; fire
+    ; legacy sys.settrace 'exception' before clearing it (matching CPython's
+    ; FOR_ITER monitor_raise), then put back whatever was being handled before.
+    test qword [rel eval_hook_mask], 2
+    jz .fi_explicit_clear
+    push rax                    ; hold StopIteration ref to check if cb raised
+    push rax                    ; 16-byte stack alignment
+    INCREF rax
+    extern systrace_exception
+    call systrace_exception
+    pop rax
+    add rsp, 8
+    mov rcx, [r15 + ThreadState.current_exception]
+    cmp rcx, rax
+    jne .fi_explicit_cb_raised
+    mov rdi, rax
+    call obj_decref             ; drop our saved ref
+    mov rax, [r15 + ThreadState.current_exception]
+.fi_explicit_clear:
     mov rdi, rax
     call obj_decref
     mov rax, [rsp]
     mov [r15 + ThreadState.current_exception], rax
     jmp .exhausted_explicit
+.fi_explicit_cb_raised:
+    mov rdi, rax
+    call obj_decref             ; drop our saved ref; new exc is pending
+    jmp .next_propagate
 
 .next_propagate:
     add rsp, 16                ; discard the saved exception and jump offset
@@ -976,7 +997,7 @@ DEF_FUNC_BARE op_for_iter
     ; instruction words past the CACHE. The +1 skips the END_FOR instruction.
     add rsp, 8                 ; drop the saved exception snapshot
     pop rcx                    ; restore jump offset
-    test qword [rel eval_hook_mask], EVAL_HOOK_MONITOR
+    test qword [rel eval_hook_mask], EVAL_HOOK_MONITOR | 2
     jnz .fi_mon_exhausted_impl
     lea rcx, [rcx + 1]        ; arg + 1 (skip END_FOR too)
     add rbx, 2                 ; skip cache first
@@ -1002,9 +1023,28 @@ DEF_FUNC_BARE op_for_iter
     DISPATCH
 
 .fi_mon_exhausted_impl:
-    ; Fire STOP_ITERATION for implicit generator/coro exhaustion at END_FOR offset.
+    ; Fire STOP_ITERATION (PEP 669 and/or legacy sys.settrace 'exception') for
+    ; implicit generator/coro exhaustion at the END_FOR offset.
     push rcx
     push rcx                    ; keep 16-byte alignment
+    test qword [rel eval_hook_mask], 2
+    jz .fi_no_trace_stop
+    mov rdi, [r12 + PyFrame.code]
+    lea r10, [rdi + PyCodeObject.co_code]
+    lea rsi, [rbx + 2]
+    lea rsi, [rsi + rcx*2]
+    sub rsi, r10                ; end_for_off = from_off + 4 + arg*2
+    VPEEK rdx                   ; iterator (still on stack)
+    mov rdi, r12
+    xor ecx, ecx                ; is_send = 0 (FOR_ITER)
+    extern systrace_stop_iteration
+    call systrace_stop_iteration
+    test eax, eax
+    js .fi_stop_exc
+    mov rcx, [rsp]
+.fi_no_trace_stop:
+    test qword [rel eval_hook_mask], EVAL_HOOK_MONITOR
+    jz .fi_trace_only_done
     mov rdi, [r12 + PyFrame.code]
     lea r10, [rdi + PyCodeObject.co_code]
     lea rsi, [rbx + 2]
@@ -1014,7 +1054,8 @@ DEF_FUNC_BARE op_for_iter
     mov rdi, r12
     extern mon_on_stop_iteration
     call mon_on_stop_iteration
-    ERR_M1_JUMP
+    test eax, eax
+    js .fi_stop_exc
     pop rcx
     pop rcx
 .fi_mon_exhausted_branch:
@@ -1042,6 +1083,19 @@ DEF_FUNC_BARE op_for_iter
     pop rbx
     add rsp, 8
     DISPATCH
+.fi_trace_only_done:
+    pop rcx
+    pop rcx
+    lea rcx, [rcx + 1]
+    add rbx, 2
+    lea rbx, [rbx + rcx*2]
+    VPOP rdi
+    DECREF_V_VM rdi, rsi
+    DISPATCH
+.fi_stop_exc:
+    add rsp, 16
+    PUBLISH_SP_VM
+    jmp eval_exception_unwind
 END_FUNC op_for_iter
 
 ;; ============================================================================
