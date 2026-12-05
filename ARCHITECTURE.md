@@ -88,7 +88,8 @@ Per-thread interpreter state — `current_exception`, `handled_exception`,
 `eval_saved_r12`, `eval_base_rsp`, `*_pending` words, recursion counters, frame
 data stack, repr/traceback cycle guards, trace hooks, asyncio loop, per-thread
 allocator caches (`ts_sc_free`, `ts_sc_bump`, `ts_int_freelist`,
-`ts_tuple_pool`, `ts_frame_pool`), BRC merge queue (`ts_brc_*`), and
+`ts_gmp_int_freelist`, `ts_tuple_pool`, `ts_frame_pool`), per-thread UTF-8
+cursor cache (`ts_str_cursor`), BRC merge queue (`ts_brc_*`), and
 thread-local dict version clock (`ts_dict_ver`) — lives in `struc ThreadState`
 (`src/include/threadstate.inc`), reached via `gs:` (`tstate_install` in
 `src/eval.asm` points `gs` at `main_tstate` on startup).

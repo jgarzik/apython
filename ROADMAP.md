@@ -13,8 +13,8 @@ answers differently from CPython and why; nothing in it is a ruling, and the
 entries that cost tests are scheduled here like any other gap.
 
 Every number below was measured against a CPython 3.12.9 built from
-`~/tmp/repo/cpython`: conformance and single-thread benchmarks on 2026-12-05
-at `a0585708`, free-threaded scaling on 2026-12-03 at `e0c997fb`.  They are a
+`~/tmp/repo/cpython`: conformance on 2026-12-05 at `a0585708`, single-thread
+and free-threaded benchmarks on 2026-12-05 at `408c6c59`.  They are a
 snapshot for ranking, not a ledger: re-measure at each phase gate.
 
 ## Where we are
@@ -28,9 +28,10 @@ against the full measured denominator (**95.08%**; files 30,112/31,322, packages
 The unit, CPython, source, curated CPython-source and stdlib gates pass
 (`make check`, `make check-cpython`, `make check-source`,
 `make check-cpython-source`, `make check-stdlib`, `make EXC_STRICT=1`).
-Against pinned CPython 3.12.9, the core benchmark suite measured **1.88x**
-CPython and the macro suite **1.59x** (dict **1.24x**, str **1.50x**), with
-**3.60x** mean 4-thread scaling (6.13x–7.43x at 8 threads) across the
+Against pinned CPython 3.12.9, the core benchmark suite measured **2.02x**
+CPython and the macro suite **1.78x** (int **2.82x**, float **2.62x**,
+str **1.76x**, list **1.67x**, set **1.36x**, dict **1.24x**), with
+**3.64x** mean 4-thread scaling (6.25x–7.79x at 8 threads) across the
 free-threaded benchmark suite (`tests/run_thread_bench.sh`).
 
 ### How to re-measure
@@ -102,18 +103,14 @@ of modules and mostly reflect small argument-validation or formatting edges.
 
 ## Performance
 
-At or above CPython in aggregate; the mission says "at or above", so these
-rows are owed.  Ratios are apython speed over CPython's.
+Above CPython in every suite aggregate (1.24x–2.82x); remaining individual
+microbenchmarks below parity (apython speed over CPython's):
 
-- **Text:** Non-ASCII indexing is O(n) per access
-  (`s_getitem_w` 0.33x) because nothing remembers the last code-point
-  position; `split` 0.65-0.75x, `join` with a separator 0.60x, decode 0.71x.
-- **Big integers:** `i_big` 0.40x, `i_huge` 0.33x, parse 0.79x.
-- **Lists:** `l_append` 0.85x and `c_append` 0.75x, `l_pop_front` 0.53x,
-  `l_from_str` 0.56x, `l_insert_front` 0.64x.
-- **Dicts and sets:** `d_setdefault` 0.73x, `d_update` 0.33x,
-  `st_from_str` 0.42x, `st_update` 0.43x.
-- **Float parse** 0.56x; `rfind`/`rindex` are still O(n*m).
+- **Unpacking and call-ex:** `st_starstar` 0.46x, `d_starstar` 0.53x,
+  `d_callex` 0.79x.
+- **Set algebra:** `st_symdiff` 0.50x, `st_union` 0.67x–0.75x,
+  `st_inter` 0.73x.
+- **Container equality:** `l_eq` 0.67x, `d_eq` 0.79x.
 
 ## Divergences to revisit
 
