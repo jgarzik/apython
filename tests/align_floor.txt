@@ -102,7 +102,6 @@ cx_nargs
 dict_add_builtin_func
 dict_add_getattr
 dict_add_getset
-dict_dealloc
 dict_iter_next
 dict_maybe_track
 dict_method_get
@@ -193,7 +192,6 @@ list_ass_subscript
 list_getslice
 list_inplace_repeat
 list_iter_new
-list_method_insert
 list_method_reversed
 list_repr
 marshal_module_init

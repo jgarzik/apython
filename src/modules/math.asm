@@ -902,19 +902,9 @@ DEF_FUNC_LOCAL math_int_result
 END_FUNC math_int_result
 
 ;; math_new_mpz() -> rax = a fresh GMP-backed PyIntObject, refcount 1
-DEF_FUNC_LOCAL math_new_mpz, 8            ; 1 pushes, so rsp is 16-aligned
-    push rbx
-    extern int_alloc_raw
-    call int_alloc_raw
-    mov rbx, rax
-    INIT_OBJ_RC rbx
-    lea rcx, [rel int_type]
-    mov [rbx + PyObject.ob_type], rcx
-    mov qword [rbx + PyIntObject.compact], 0
-    lea rdi, [rbx + PyIntObject.mpz]
-    call __gmpz_init wrt ..plt
-    mov rax, rbx
-    pop rbx
+DEF_FUNC_LOCAL math_new_mpz
+    extern int_new_gmp
+    call int_new_gmp
     leave
     ret
 END_FUNC math_new_mpz

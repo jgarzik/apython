@@ -651,20 +651,12 @@ DEF_FUNC int_from_cstr_base, IB_FRAME
     jmp .parse_error
 
 .gmp_parse:
-    ; Allocate PyIntObject
-    call int_alloc_raw
+    ; Allocate PyIntObject (reusing ts_gmp_int_freelist when available)
+    extern int_new_gmp
+    call int_new_gmp
     mov [rbp - IB_OBJ], rax
-    INIT_OBJ_RC rax
-    lea rcx, [rel int_type]
-    mov [rax + PyObject.ob_type], rcx
-    mov qword [rax + PyIntObject.compact], 0  ; GMP-backed
-    INT_NEED_MPZ rax
-    lea rdi, [rax + PyIntObject.mpz]
-    call __gmpz_init wrt ..plt
 
     ; Parse with GMP
-    mov rax, [rbp - IB_OBJ]
-    INT_NEED_MPZ rax
     lea rdi, [rax + PyIntObject.mpz]
     mov rsi, [rbp - IB_BUF]
     mov rdx, [rbp - IB_BASE]

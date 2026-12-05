@@ -162,6 +162,7 @@ GMP_FREELIST_MAX_LIMBS equ 8
 ;; from ts_gmp_int_freelist when available, avoiding __gmpz_init and libc
 ;; malloc/free churn on every big-int operation.
 ;; ============================================================================
+global int_new_gmp
 DEF_FUNC int_new_gmp, 8             ; + 1 push = 16, 16-aligned
     push rbx
 %ifndef NO_INT_FREELIST
@@ -185,6 +186,7 @@ DEF_FUNC int_new_gmp, 8             ; + 1 push = 16, 16-aligned
     lea rcx, [rel int_type]
     mov [rbx + PyObject.ob_type], rcx
     mov qword [rbx + PyIntObject.compact], 0
+    mov dword [rbx + PyIntObject.mpz + 4], 0    ; _mp_size = 0 (value 0, keep _mp_d)
     mov rax, rbx
     pop rbx
     leave
@@ -268,11 +270,25 @@ DEF_FUNC_BARE int_from_i64_gmp
 END_FUNC int_from_i64_gmp
 
 ;; ============================================================================
-;; smallint_to_pyint(SmallInt val) -> PyIntObject*
-;; Decode SmallInt and create GMP-backed int
+;; smallint_to_pyint(rdi = int64 val) -> rax = GMP-backed PyIntObject*
+;; Allocates a GMP-backed PyIntObject (reusing ts_gmp_int_freelist when
+;; available) and initializes its mpz_t to val via __gmpz_set_si.
 ;; ============================================================================
-DEF_FUNC_BARE smallint_to_pyint
-    jmp int_new_compact
+DEF_FUNC smallint_to_pyint          ; 2 pushes = 16, 16-aligned
+    push rbx
+    push r12
+    mov r12, rdi
+    call int_new_gmp
+    mov rbx, rax
+    lea rdi, [rbx + PyIntObject.mpz]
+    mov rsi, r12
+    extern __gmpz_set_si
+    call __gmpz_set_si wrt ..plt
+    mov rax, rbx
+    pop r12
+    pop rbx
+    leave
+    ret
 END_FUNC smallint_to_pyint
 
 ;; ============================================================================
