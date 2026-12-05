@@ -13,7 +13,6 @@
 %include "object.inc"
 
 extern set_exception
-extern int_promote_mpz
 extern str_from_cstr
 extern bool_true
 extern bool_false
@@ -104,56 +103,11 @@ DEF_FUNC_BARE float_to_f64
     cvtsi2sd xmm0, rdi
     ret
 
-FTF_RBX equ 8               ; where .from_gmp_int's push of rbx lands
-
 .from_gmp_int:
-    ; mpz_get_d TRUNCATES toward zero, and CPython's PyLong_AsDouble rounds to
-    ; nearest even: float(10**30) was 9.999999999999999e+29 rather than 1e+30,
-    ; and every complex() and comparison of such a value inherited it.
-    ;
-    ; The decimal string and strtod get it right -- strtod is required to
-    ; round to nearest even -- and this path already pays for GMP, so the
-    ; conversion costs nothing that matters.
-    push rbp
-    mov rbp, rsp
-    push rbx
-    sub rsp, 8
-    and rsp, -16
-    mov rax, rdi
-    mov rdi, rax
-    mov esi, 10
-    xor edx, edx
-    extern int_base_str
-    call int_base_str
-    test rax, rax
-    jz .ftf_gmp_fallback
-    mov rbx, rax
-    mov rdi, rax
-    xor esi, esi
-    extern strtod
-    call strtod wrt ..plt
-    movq rax, xmm0
-    push rax
-    mov rdi, rbx
-    extern ap_free
-    call ap_free
-    pop rax
-    movq xmm0, rax
-    lea rsp, [rbp - FTF_RBX]    ; rbx sits just below the saved rbp
-    pop rbx
-    leave
-    ret
-
-.ftf_gmp_fallback:
-    ; No string to convert: fall back on the truncating primitive rather than
-    ; answering nothing.
-    INT_NEED_MPZ rdi
-    lea rdi, [rdi + PyIntObject.mpz]
-    call __gmpz_get_d wrt ..plt
-    lea rsp, [rbp - FTF_RBX]
-    pop rbx
-    leave
-    ret
+    ; Rounded to nearest even from the limbs, as CPython's PyLong_AsDouble
+    ; rounds; mpz_get_d truncates, which made float(10**30) one ulp low.
+    extern int_obj_to_f64
+    jmp int_obj_to_f64
 END_FUNC float_to_f64
 
 ;; ============================================================================
@@ -1737,7 +1691,6 @@ DEF_FUNC float_int
     extern int_new_compact
     call int_new_compact        ; a compact zero, promoted below
     mov rbx, rax
-    INT_NEED_MPZ rbx            ; initialises the mpz and clears compact
     lea rdi, [rbx + PyIntObject.mpz]
     movsd xmm0, [rsp]
     extern __gmpz_set_d
@@ -1937,9 +1890,8 @@ DEF_FUNC_LOCAL fc_wide_int
     cmp edx, INT_KIND_GMP
     jne .fcw_no
 .fcw_int:
-    cmp qword [rdi + PyIntObject.compact], 0
-    je .fcw_yes                 ; GMP-backed: always wider than a double
-    mov rax, [rdi + PyIntObject.ival]
+    mov rax, rdi
+    INT_OBJ_I64 rax, rcx, .fcw_yes  ; wider than an int64: wider than a double
     jmp .fcw_magnitude
 
 .fcw_flat:
@@ -2019,7 +1971,6 @@ DEF_FUNC_LOCAL fc_int_vs_double, 104
 
     cmp dword [rbp - FIV_TAG], INT_KIND_I64
     je .fiv_int_immediate
-    INT_NEED_MPZ rbx
     lea rdi, [rbx + PyIntObject.mpz]
     jmp .fiv_have_int
 .fiv_int_immediate:

@@ -1904,7 +1904,7 @@ END_FUNC sys_get_coroutine_origin_tracking_depth_func
 ;;
 ;; -> None.  Refuses a negative depth, as CPython's does.
 ;;
-;; obj_as_index and not int_to_i64: that one reads PyIntObject.compact off
+;; obj_as_index and not int_to_i64: that one reads PyIntObject fields off
 ;; whatever it is handed, so a float or a list was a dereference of the number
 ;; and `set_coroutine_origin_tracking_depth("hello")` stored a str's ob_size.
 ;; asyncio's _set_coroutine_origin_tracking forwards whatever it is given.

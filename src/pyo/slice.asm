@@ -12,7 +12,6 @@
 %include "object.inc"
 
 extern set_exception
-extern int_promote_mpz
 extern ap_malloc
 extern gc_alloc
 extern gc_track
@@ -355,7 +354,6 @@ DEF_FUNC_BARE pyobj_to_i64
     mov rbp, rsp
     sub rsp, 8                   ; align rsp across __gmpz_* calls
     push rdi                     ; save obj ptr
-    INT_NEED_MPZ rdi
     lea rdi, [rdi + PyIntObject.mpz]
     extern __gmpz_fits_slong_p
     call __gmpz_fits_slong_p wrt ..plt
@@ -363,7 +361,6 @@ DEF_FUNC_BARE pyobj_to_i64
     jz .gmp_clamp               ; doesn't fit → clamp
     pop rdi                      ; restore obj ptr
     add rsp, 8
-    INT_NEED_MPZ rdi
     lea rdi, [rdi + PyIntObject.mpz]
     extern __gmpz_get_si
     call __gmpz_get_si wrt ..plt
@@ -373,7 +370,6 @@ DEF_FUNC_BARE pyobj_to_i64
     ; Value too large for i64 — clamp based on sign
     pop rdi                      ; restore obj ptr
     add rsp, 8
-    INT_NEED_MPZ rdi
     lea rdi, [rdi + PyIntObject.mpz]
     extern __gmpz_cmp_si
     xor esi, esi               ; compare with 0
@@ -712,7 +708,6 @@ DEF_FUNC_LOCAL smi_cmp_zero
     leave
     ret
 .scz_gmp:
-    INT_NEED_MPZ rdi
     lea rdi, [rdi + PyIntObject.mpz]
     extern __gmpz_cmp_si
     xor esi, esi

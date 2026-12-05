@@ -964,8 +964,6 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
     extern int_new_compact
     call int_new_compact
     mov rbx, rax
-    extern int_promote_mpz
-    INT_NEED_MPZ rbx
     lea rdi, [rbx + PyIntObject.mpz]
     lea rsi, [rbp - IFB_M]
     extern __gmpz_set
@@ -1188,7 +1186,6 @@ DEF_FUNC_LOCAL fir_pow2_scale, FPS_FRAME
     xor edi, edi
     call int_new_compact
     mov rbx, rax
-    INT_NEED_MPZ rbx
     lea rdi, [rbx + PyIntObject.mpz]
     mov rsi, [rbp - FPS_MANT]
     call __gmpz_set_si wrt ..plt

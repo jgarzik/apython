@@ -35,7 +35,6 @@ extern obj_repr
 extern obj_decref
 extern set_exception
 extern exc_new
-extern int_promote_mpz
 
 extern int_type
 extern float_type
@@ -127,7 +126,6 @@ DEF_FUNC builtin_abs
 .abs_gmp_check:
 
     ; GMP int: check _mp_size at PyIntObject.mpz + 4
-    INT_NEED_MPZ rbx
     mov eax, [rbx + PyIntObject.mpz + 4]
     test eax, eax
     jl .abs_gmp_neg
@@ -814,7 +812,7 @@ DEF_FUNC builtin_chr, 16
 
     mov rdi, [rdi]            ; args[0]
 
-    ; int_to_i64 reads PyIntObject.compact off whatever it is handed, so
+    ; int_to_i64 reads PyIntObject.size off whatever it is handed, so
     ; chr(1.5) dereferenced a float's raw bits and chr(2**70) truncated
     ; through __gmpz_get_si and answered a character.  obj_as_index is the
     ; funnel: it names the type, it takes anything with an __index__, and it
@@ -1313,7 +1311,6 @@ DEF_FUNC builtin_round_fn, RND_FRAME
     jmp .rnd_have_nd
 .rnd_nd_huge:
     ; Larger than an int64 either way.  Its sign is all that is left of it.
-    INT_NEED_MPZ rbx
     lea rdi, [rbx + PyIntObject.mpz]
     xor esi, esi
     call __gmpz_cmp_si wrt ..plt
@@ -1510,7 +1507,6 @@ DEF_FUNC_LOCAL int_round_to_power10, IRP_FRAME
     ; q, r = trunc-divide.  GMP's remainder carries the dividend's sign,
     ; which is what makes the half comparison below sign-agnostic.
     mov rdi, [rbp - IRP_SELF]
-    INT_NEED_MPZ rdi
     lea rdi, [rbp - IRP_Q]
     lea rsi, [rbp - IRP_R]
     mov rdx, [rbp - IRP_SELF]
@@ -1577,8 +1573,6 @@ DEF_FUNC_LOCAL int_round_to_power10, IRP_FRAME
     INIT_OBJ_RC rbx
     lea rcx, [rel int_type]
     mov [rbx + PyObject.ob_type], rcx
-    mov qword [rbx + PyIntObject.compact], 0
-    INT_NEED_MPZ rbx
     lea rdi, [rbx + PyIntObject.mpz]
     call __gmpz_init wrt ..plt
     lea rdi, [rbx + PyIntObject.mpz]

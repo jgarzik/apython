@@ -212,10 +212,8 @@ struc ThreadState
     .ts_alloc_live:       resq 1  ; signed net live blocks for this thread
     .ts_tracemalloc_pause: resq 1 ; suppress tracing while building diagnostic results
     .ts_frame_pool:       resq 8  ; 4 x (head:8, count:4, pad:4)
-    .ts_int_freelist:     resq 1  ; PyIntObject freelist head (compact/raw)
+    .ts_int_freelist:     resq 1  ; PyIntObject freelist head
     .ts_int_freelist_cnt: resq 1  ; PyIntObject freelist count
-    .ts_gmp_int_freelist: resq 1  ; PyIntObject freelist head (live mpz_t <= 8 limbs)
-    .ts_gmp_int_freelist_cnt: resq 1 ; GMP PyIntObject freelist count
     .ts_list_pool_head:   resq 1  ; PyListObject freelist head
     .ts_list_pool_count:  resd 1  ; PyListObject freelist count
     .ts_list_pool_pad:    resd 1

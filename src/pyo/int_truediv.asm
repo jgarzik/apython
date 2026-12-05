@@ -12,7 +12,6 @@
 ASM_INIT
 
 extern int_binop_unpack
-extern int_promote_mpz
 extern exc_ZeroDivisionError_type
 extern exc_OverflowError_type
 extern __gmpz_init
@@ -70,6 +69,153 @@ DEF_FUNC int_true_divide, ITD_FRAME
     ret
 
 .itd_operands_ok:
+    ; ---- register tier: |a| < 2^128, 0 < |b| < 2^64, a != 0 ------------------
+    ; CPython's long_true_divide in registers.  The dividend is shifted so the
+    ; quotient has 55 or 56 bits, one `div` produces it, and the two or three
+    ; extra bits round it half-to-even with the remainder as the sticky bit.
+    ; Nothing here can overflow or go subnormal: the exponent is within +-128.
+    ; rdi, rsi, edx and ecx stay untouched until the tier is committed to.
+    cmp ecx, INT_KIND_I64
+    jne .itd_t_b_heap
+    mov r9, rsi
+    mov r11, rsi
+    sar r11, 63                 ; b's sign mask
+    xor r9, r11
+    sub r9, r11                 ; |b|
+    jmp .itd_t_have_b
+.itd_t_b_heap:
+    movsxd rax, dword [rsi + PyIntObject.size]
+    mov r11, rax
+    sar r11, 63
+    xor rax, r11
+    sub rax, r11
+    cmp rax, 1
+    jne .itd_general
+    INT_OBJ_LIMBS r9, rsi
+    mov r9, [r9]
+.itd_t_have_b:
+    test r9, r9
+    jz .itd_general             ; division by zero is reported below
+    cmp edx, INT_KIND_I64
+    jne .itd_t_a_heap
+    mov rax, rdi
+    mov r10, rdi
+    sar r10, 63                 ; a's sign mask
+    xor rax, r10
+    sub rax, r10                ; |a|
+    xor r8d, r8d
+    jmp .itd_t_have_a
+.itd_t_a_heap:
+    movsxd rax, dword [rdi + PyIntObject.size]
+    mov r10, rax
+    sar r10, 63
+    xor rax, r10
+    sub rax, r10
+    jz .itd_general
+    cmp rax, 2
+    ja .itd_general
+    INT_OBJ_LIMBS r8, rdi
+    cmp rax, 2
+    mov rax, [r8]
+    jne .itd_t_a_one
+    mov r8, [r8 + 8]
+    jmp .itd_t_have_a
+.itd_t_a_one:
+    xor r8d, r8d
+.itd_t_have_a:
+    test rax, rax
+    jnz .itd_t_go
+    test r8, r8
+    jz .itd_general             ; 0 / b keeps the divisor's sign: below
+.itd_t_go:
+    xor r10, r11                ; the quotient's sign mask
+    test r8, r8
+    jz .itd_t_bits_lo
+    bsr rcx, r8
+    add ecx, 65
+    jmp .itd_t_bits
+.itd_t_bits_lo:
+    bsr rcx, rax
+    inc ecx
+.itd_t_bits:
+    bsr rdx, r9
+    inc edx
+    sub ecx, edx
+    sub ecx, 55                 ; shift = bits(a) - bits(b) - 55, in [-118, 72]
+    mov esi, ecx
+    xor edi, edi                ; inexact
+    test ecx, ecx
+    jg .itd_t_right
+    neg ecx
+    cmp ecx, 64
+    jb .itd_t_left_small
+    mov r8, rax                 ; 64 or more: a had no high limb
+    shl r8, cl
+    xor eax, eax
+    jmp .itd_t_div
+.itd_t_left_small:
+    shld r8, rax, cl
+    shl rax, cl
+    jmp .itd_t_div
+.itd_t_right:
+    cmp ecx, 64
+    jb .itd_t_right_small
+    test rax, rax
+    setnz dil
+    mov rax, r8
+    shr rax, cl
+    mov rdx, rax
+    shl rdx, cl
+    cmp rdx, r8
+    setne dl
+    or dil, dl
+    xor r8d, r8d
+    jmp .itd_t_div
+.itd_t_right_small:
+    mov edx, 1
+    shl rdx, cl
+    dec rdx
+    test rax, rdx
+    setnz dil
+    shrd rax, r8, cl
+    shr r8, cl
+.itd_t_div:
+    mov rdx, r8
+    div r9                      ; the quotient is below 2^56, so this cannot trap
+    test rdx, rdx
+    setnz dl
+    or dil, dl
+    bsr rcx, rax
+    sub ecx, 53                 ; extra bits - 1: 1 or 2
+    mov edx, 1
+    shl rdx, cl                 ; mask, the half bit
+    or rax, rdi
+    test rax, rdx
+    jz .itd_t_rounded
+    lea rcx, [rdx + rdx*2 - 1]
+    test rax, rcx
+    jz .itd_t_rounded
+    add rax, rdx
+.itd_t_rounded:
+    lea rcx, [rdx + rdx - 1]
+    not rcx
+    and rax, rcx
+    cvtsi2sd xmm0, rax
+    add esi, 1023
+    shl rsi, 52
+    movq xmm1, rsi              ; 2^shift
+    mulsd xmm0, xmm1
+    movq rax, xmm0
+    shl r10, 63
+    xor rax, r10
+    V_FROM_F64 rax, rcx
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.itd_general:
     mov rbx, rdi                ; left
     mov r12, rsi                ; right
     mov r13d, ecx               ; right tag
@@ -92,7 +238,6 @@ DEF_FUNC int_true_divide, ITD_FRAME
     call __gmpz_set_si wrt ..plt
     jmp .itd_have_a
 .itd_a_heap:
-    INT_NEED_MPZ rbx
     lea rdi, [rbp - ITD_A]
     lea rsi, [rbx + PyIntObject.mpz]
     call __gmpz_set wrt ..plt
@@ -104,7 +249,6 @@ DEF_FUNC int_true_divide, ITD_FRAME
     call __gmpz_set_si wrt ..plt
     jmp .itd_have_b
 .itd_b_heap:
-    INT_NEED_MPZ r12
     lea rdi, [rbp - ITD_B]
     lea rsi, [r12 + PyIntObject.mpz]
     call __gmpz_set wrt ..plt

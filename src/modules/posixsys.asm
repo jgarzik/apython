@@ -1342,8 +1342,6 @@ DEF_FUNC_LOCAL psys_makedev, 16
     extern int_from_i64_gmp
     call int_from_i64_gmp
     mov rdi, rax
-    extern int_promote_mpz
-    INT_NEED_MPZ rdi
     lea rdi, [rax + PyIntObject.mpz]
     mov rsi, rbx
     mov rbx, rax

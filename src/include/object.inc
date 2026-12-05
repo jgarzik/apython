@@ -24,47 +24,78 @@ struc PyVarObject
     .ob_size:   resq 1    ; +24: number of items
 endstruc
 
-; Integer object (GMP-backed)
 ; CPython's integer hash modulus (PyHASH_MODULUS = 2^61 - 1 on 64-bit).
-; sign(v) * (|v| mod PYHASH_MODULUS); see int_hash_i64 in src/pyo/int.asm.
+; sign(v) * (|v| mod PYHASH_MODULUS); see int_hash in src/pyo/int_arith.asm.
 PYHASH_MODULUS equ 0x1FFFFFFFFFFFFFFF
 
-; mpz_t is a struct: { int _mp_alloc, int _mp_size, mp_limb_t *_mp_d }
-; On x86-64 GMP: sizeof(mpz_t) = 16 bytes (4+4+8)
-; An integer is "compact" when its value fits in int64: .ival holds it and
-; .mpz is UNINITIALIZED, so creating one costs no GMP init and no limb
-; allocation.  Anything wider is GMP-backed (.compact == 0, .mpz valid).
-; Reading .mpz on a possibly-compact object requires INT_NEED_MPZ first,
-; which promotes in place.  .mpz sits immediately after the PyObject header
-; (+24) so GMP helpers can offset directly from the object pointer.
+; Integer object: sign-magnitude, 64-bit limbs, least significant first.
+;
+; A heap integer is immutable once it is published, and holds no value the
+; immediate range [-2^50, 2^50) covers.  .size is the limb count with the
+; integer's sign; .d points at the limbs.  Up to INT_INLINE_MAX limbs live in
+; the fixed 64-byte block the per-thread free list recycles; a longer integer
+; is one exact ap_malloc block with the limbs running on past .limbs.  In
+; both .d points into the object itself and .alloc is 0.
+;
+; The three fields at +24 are laid out as GMP's mpz_t { int alloc, int size,
+; limb *d } with alloc = 0, which GMP reads as "storage not mine": every
+; mpz/mpn function may READ an integer through [obj + PyIntObject.mpz], none
+; may write one in place.  Code that still builds a result with GMP calls
+; __gmpz_init on a fresh fixed block and writes that; the limbs are then GMP's
+; (.alloc != 0, .d points outside the object).  int_shrink, which every such
+; path ends in, copies a result of up to INT_INLINE_MAX limbs back into the
+; object and returns GMP's buffer; a longer result keeps GMP's buffer, reads
+; exactly as any other integer does, and int_dealloc hands the buffer back
+; with __gmpz_clear.
 struc PyIntObject
     .ob_ref_local:  resd 1
     .ob_ref_shared: resd 1
     .ob_tid:        resd 1
     .ob_mutex:      resd 1
     .ob_type:       resq 1
-    .mpz:       resb 16   ; +24: inline mpz_t (alloc:4, size:4, *d:8)
-    .ival:      resq 1    ; +40: int64 value      (valid iff .compact != 0)
-    .compact:   resq 1    ; +48: 1 = compact, 0 = GMP-backed
+    .mpz:       resb 16   ; +24: a read-only mpz_t view (alloc:4, size:4, *d:8)
+    .limbs:     resq 3    ; +40: the limbs, as many as the value needs
 endstruc
+INT_INLINE_MAX equ 3                         ; limbs that fit the fixed, recycled block
+PyIntObject.alloc equ PyIntObject.mpz        ; 0 unless GMP owns the limbs
+PyIntObject.size  equ PyIntObject.mpz + 4    ; signed limb count; its sign is the integer's
+PyIntObject.d     equ PyIntObject.mpz + 8    ; the mpz_t's limb pointer
+INT_MAX_LIMBS  equ 1 << 28                   ; past this a result is refused
+; Where GMP takes over from the limb loops in src/pyo/int_limb.asm, in limbs.
+; Each was measured: below it the call into libgmp costs more than it saves.
+INT_STR_NATIVE_MAX equ 3                     ; decimal conversion: mpz_get_str above
+INT_DIV1_GMP_MIN   equ 12                    ; quotient by one limb: mpn_divrem_1 from here
+INT_MOD1_GMP_MIN   equ 6                     ; remainder by one limb: mpn_mod_1 from here
+INT_HASH_GMP_MIN   equ 40                    ; hash: mpn_mod_1 beats the shift-and-add loop from here
+INT_MUL_GMP_MIN    equ 3                     ; smaller factor: mpn_mul / mpn_sqr from here
 
-; Promote a possibly-compact PyIntObject to GMP form in place.  Two
-; instructions when it is already GMP-backed; int_promote_mpz preserves every
-; register, so this is safe to drop in front of any .mpz access.
-%macro INT_NEED_MPZ 1           ; %1 = register holding PyIntObject*
-    cmp qword [%1 + PyIntObject.compact], 0
-    je %%done
-%ifidni %1, rdi
-    call int_promote_mpz
-%else
-    push rdi
-    sub rsp, 8                  ; maintain 16-byte stack alignment before calling
-                                ; int_promote_mpz (which calls into libgmp)
-    mov rdi, %1
-    call int_promote_mpz
-    add rsp, 8
-    pop rdi
-%endif
+; %1 = where an integer object's limbs are; %2 = the object (may be %1).
+%macro INT_OBJ_LIMBS 2
+    mov %1, [%2 + PyIntObject.d]
+%endmacro
+
+; Load a heap integer's value when it fits an int64.
+; %1 = PyIntObject* in / the int64 out, %2 = scratch, %3 = label taken when the
+; integer is wider (with %1 no longer the object).
+%macro INT_OBJ_I64 3
+    movsxd %2, dword [%1 + PyIntObject.size]
+    INT_OBJ_LIMBS %1, %1
+    test %2, %2
+    jz %%zero
+    mov %1, [%1]                ; the low limb is the whole magnitude, or not
+    cmp %2, 1
+    je %%positive
+    cmp %2, -1
+    jne %3
+    neg %1
+    jns %3                      ; a magnitude past 2^63
+    jmp %%done
+%%positive:
+    test %1, %1
+    js %3                       ; 2^63 or more
+    jmp %%done
+%%zero:
+    xor %1, %1
 %%done:
 %endmacro
 

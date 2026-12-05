@@ -51,7 +51,6 @@ extern exc_OverflowError_type
 extern type_type
 extern str_type
 extern int_type
-extern int_promote_mpz
 extern bool_type
 extern float_type
 extern bytes_type
@@ -406,7 +405,6 @@ DEF_FUNC_LOCAL array_int_from_u64, 8            ; + 1 push = 16, 16-aligned
     extern int_from_i64_gmp
     call int_from_i64_gmp
     mov rdi, rax
-    INT_NEED_MPZ rdi
     lea rdi, [rax + PyIntObject.mpz]
     mov rsi, rbx
     mov rbx, rax

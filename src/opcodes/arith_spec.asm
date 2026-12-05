@@ -33,6 +33,7 @@ extern int_type
 extern int_add
 extern int_sub
 extern int_mul
+extern eval_exception_unwind
 
 section .text
 
@@ -304,6 +305,7 @@ op_binop_mul_int_heap:
 .mih_r_ok:
     PUBLISH_FRAME
     call int_mul
+    ERR_NULL_JUMP               ; two exact ints: 0 is "too large to represent"
     mov r14, rax
     VPOP rdi
     DECREF_V_VM rdi, rcx

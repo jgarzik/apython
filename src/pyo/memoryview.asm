@@ -994,8 +994,6 @@ DEF_FUNC_LOCAL mv_value_from_u64, MVU_FRAME
     test rax, rax
     jz .mvu_fail
     mov rbx, rax
-    extern int_promote_mpz
-    INT_NEED_MPZ rbx
     lea rdi, [rbx + PyIntObject.mpz]
     lea rsi, [rbp - MVU_M]
     extern __gmpz_set

@@ -1270,7 +1270,7 @@ END_FUNC posix_open
 ;; Fails: -1
 ;;
 ;; val_to_i64 trusts its caller and falls into int_to_i64, which reads
-;; PyIntObject.compact unconditionally.  Every descriptor, mode and flag here
+;; PyIntObject.size unconditionally.  Every descriptor, mode and flag here
 ;; went through it unchecked: posix.access(path, 0.5) dereferenced a double's
 ;; raw bits, and posix.close("x") read PyStrObject.ob_length as the number --
 ;; 1 for a one-character string -- and closed stdout, silently.

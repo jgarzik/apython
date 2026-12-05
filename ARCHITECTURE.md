@@ -88,7 +88,7 @@ Per-thread interpreter state — `current_exception`, `handled_exception`,
 `eval_saved_r12`, `eval_base_rsp`, `*_pending` words, recursion counters, frame
 data stack, repr/traceback cycle guards, trace hooks, asyncio loop, per-thread
 allocator caches (`ts_sc_free`, `ts_sc_bump`, `ts_int_freelist`,
-`ts_gmp_int_freelist`, `ts_tuple_pool`, `ts_frame_pool`), per-thread UTF-8
+`ts_tuple_pool`, `ts_frame_pool`), per-thread UTF-8
 cursor cache (`ts_str_cursor`), BRC merge queue (`ts_brc_*`), and
 thread-local dict version clock (`ts_dict_ver`) — lives in `struc ThreadState`
 (`src/include/threadstate.inc`), reached via `gs:` (`tstate_install` in
@@ -247,8 +247,9 @@ All heap objects begin with the 24-byte `PyObject` header (`ob_ref_local` +0,
   `tp_dictoffset`, `tp_version`.
 - **`PyFrame`**: `code`, `globals`, `locals`, `stack_ptr`, `stack_base`,
   `disp_ip`, `disp_sp` (lazily published), `localsplus` (variable-size `Value[]`).
-- **`PyIntObject`**: `mpz` (lazily initialized on overflow), `ival`, `compact`
-  (`1` = `ival` live).
+- **`PyIntObject`**: a read-only `mpz_t` view (`alloc` = 0, signed limb count
+  `size`, limb pointer `d`) over sign-magnitude 64-bit `limbs`; immutable.
+  See `valuebox.md`.
 - **`DictEntry`** (24 bytes): `hash` +0, `key` +8, `value` +16. Occupied iff
   `key != 0`; empty iff `key == 0 && hash == 0`; tombstone iff
   `key == 0 && hash == -1`.

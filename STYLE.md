@@ -195,7 +195,7 @@ END_FUNC func_name
 ### Rules for `DEF_FUNC_BARE` and Tail Calls
 
 - **No calls from a bare leaf unless it aligns `rsp` explicitly.** Macros such
-  as `DECREF_V`, `VISIT_V`, `VISIT_PTR`, `INT_NEED_MPZ`, `MRO_NEXT`,
+  as `DECREF_V`, `VISIT_V`, `VISIT_PTR`, `MRO_NEXT`,
   `V_PACK_I64`, `OBJ_LOCK`, `OBJ_UNLOCK`, and `SET_EXC` all contain `call`. A
   normal bare function enters with `rsp % 16 == 8`, so calling from one without
   an odd push or `sub rsp, 8` violates SysV alignment.
@@ -624,7 +624,7 @@ See `valuebox.md` for the 64-bit NaN-boxed encoding.
 | `LOAD_INST_DICT dst, inst, none_lbl` / `STORE_INST_DICT` | Instance dict access honoring `TP_DICT_AT_TAIL` |
 | `CLEAR_ATTR_ERROR_PENDING` / `GETATTR_HOOK_SKIP` | Attribute lookup helper macros |
 | `C_RECURSION_ENTER lbl` / `C_RECURSION_LEAVE` | Native recursion guard (clobbers `rax`) |
-| `INT_NEED_MPZ ptr` | Promote compact `PyIntObject` to GMP in place (preserves all GPRs) |
+| `INT_OBJ_LIMBS dst, obj` / `INT_OBJ_I64 obj, scratch, wide_lbl` | A heap int's limb pointer / its value when it fits an int64 |
 | `ENTRY_CLASSIFY entry, empty, tomb` | Classify `DictEntry` (falls through if occupied) |
 | `VISIT_V v, scratch` / `VISIT_PTR p` | GC `tp_traverse` helpers (`call r14`; caller-saved clobbered) |
 

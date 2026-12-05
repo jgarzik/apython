@@ -321,7 +321,7 @@ END_FUNC px_handle_alloc
 ;; px_arg_int(rdi = args, rsi = index) -> rax = the int
 ;; Fails: -1
 ;;
-;; obj_as_index, not int_to_i64: the latter reads PyIntObject.compact off
+;; obj_as_index, not int_to_i64: the latter reads PyIntObject fields off
 ;; whatever it is handed, so a str argument had its header read as a number.
 ;; ============================================================================
 DEF_FUNC_BARE px_arg_int

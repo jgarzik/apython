@@ -516,6 +516,7 @@ test_int_crossing
 test_int_deprecations
 test_int_freelist
 test_int_from_bytes
+test_int_limbs
 test_int_methods
 test_int_nan_compare
 test_int_parse_fast

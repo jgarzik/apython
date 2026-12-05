@@ -150,9 +150,7 @@ END_FUNC al_obj
     lea rdx, [rel int_type]
     cmp [%1 + PyObject.ob_type], rdx
     jne %3
-    cmp qword [%1 + PyIntObject.compact], 0
-    je %3
-    mov %1, [%1 + PyIntObject.ival]
+    INT_OBJ_I64 %1, rdx, %3
     jmp %%done
 %%imm:
     V_TO_I64 %1
