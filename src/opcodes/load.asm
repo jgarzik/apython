@@ -635,11 +635,20 @@ DEF_FUNC op_load_attr, LA_FRAME
     ERR_PENDING_JUMP
 .la_tgm_ok:
     test rax, rax
-    jz .la_try_dict
+    jz .la_tgm_miss
+    cmp qword [rbp - LA_FROMMETA], 2
+    jne .la_tgm_not_final
+    mov qword [rbp - LA_FROMINST], 1
+    jmp .la_getattr_done
+.la_tgm_not_final:
     cmp qword [rbp - LA_FROMMETA], 0
     jne .la_getattr_done
     mov qword [rbp - LA_OWNMRO], 1
     jmp .la_getattr_done
+.la_tgm_miss:
+    cmp qword [rbp - LA_FROMMETA], -1
+    je .la_no_such_attr
+    jmp .la_try_dict
 .la_call_getattr:
     ; A MODULE's tp_getattr reads the module's own dict, which is INSTANCE
     ; storage: CPython's module_getattro hands the value back as it stands, so
@@ -2624,11 +2633,20 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     ERR_PENDING .ga_return_zero
 .ga_tgm_ok:
     test rax, rax
-    jz .ga_type_dict
+    jz .ga_tgm_miss
+    cmp qword [rbp - GA_FROMMETA], 2
+    jne .ga_tgm_not_final
+    mov qword [rbp - GA_FROMINST], 1
+    jmp .ga_getattr_done
+.ga_tgm_not_final:
     cmp qword [rbp - GA_FROMMETA], 0
     jne .ga_getattr_done
     mov qword [rbp - GA_OWNMRO], 1
     jmp .ga_getattr_done
+.ga_tgm_miss:
+    cmp qword [rbp - GA_FROMMETA], -1
+    je .ga_return_zero
+    jmp .ga_type_dict
 .ga_return_zero:
     xor eax, eax
     pop rbx

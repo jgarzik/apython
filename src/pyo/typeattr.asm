@@ -119,7 +119,8 @@ DEF_FUNC_LOCAL tya_fetch, TYF_FRAME
     jz .tyf_not_a_type
     mov [rbp - TYF_SELF], rdi
     mov [rbp - TYF_NAME], rsi
-    call type_getattr           ; err: 0 means missing (no exc) or raised
+    mov rdx, -1                 ; direct slot read: bypass metaclass __getattribute__ and data descriptors
+    call type_getattr_meta      ; err: 0 means missing (no exc) or raised
     test rax, rax
     jnz .tyf_done
     cmp qword [gs:ThreadState.current_exception], 0
@@ -1562,15 +1563,36 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     push r12
 
     mov [rbp - TGA_FROMMETA], rdx
-    test rdx, rdx
-    jz .tga_no_out
-    mov qword [rdx], 0
-.tga_no_out:
     mov rbx, rsi                ; rbx = name
     mov r12, rdi                ; r12 = type (walks)
     mov [rbp - TGA_ORIGIN], rdi
     mov qword [rbp - TGA_FALLBACK], 0
 
+    ; rdx == -1 is an internal direct slot fetch (type.__dict__['__mro__'] etc.):
+    ; bypass metaclass __getattribute__ and metaclass data descriptors.
+    cmp rdx, -1
+    jne .tga_check_out
+    mov qword [rbp - TGA_FROMMETA], 0
+    jmp .tga_ladder
+.tga_check_out:
+    test rdx, rdx
+    jz .tga_no_out
+    mov qword [rdx], 0
+.tga_no_out:
+
+    ; Honor object.__getattribute__(cls, name) / super().__getattribute__(name)
+    ; skip guard, otherwise invoke metaclass __getattribute__ when overridden.
+    mov rax, [gs:ThreadState.instance_getattr_skip]
+    cmp rax, rdi
+    jne .tga_check_hook
+    mov qword [gs:ThreadState.instance_getattr_skip], 0
+    jmp .tga_check_meta_data
+.tga_check_hook:
+    mov rax, [rdi + PyObject.ob_type]
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_GETATTRIBUTE_OVERRIDDEN
+    jnz .tga_meta_getattribute
+
+.tga_check_meta_data:
     ; A DATA descriptor on the metatype outranks both the special-name ladder
     ; and the class's own MRO, matching CPython's type_getattro (e.g. a
     ; metaclass property named __module__ overrides the class dict).  Only a
@@ -2048,6 +2070,10 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     jmp .tga_really_really_not_found
 
 .tga_type_params:
+    ; type.__type_params__ is () on CPython 3.12.9+ (skip type's own getset).
+    lea rax, [rel type_type]
+    cmp r12, rax
+    je .tga_empty_type_params
     mov rdi, [r12 + PyTypeObject.tp_dict]
     test rdi, rdi
     jz .tga_tp_try_meta
@@ -2190,6 +2216,94 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     test r12, r12
     jnz .tga_meta_walk
     jmp .tga_really_not_found
+
+.tga_meta_getattribute:
+    ; Confirm metaclass __getattribute__ is not object's default.
+    mov rdi, rax
+    CSTRING rsi, "__getattribute__"
+    extern dunder_lookup
+    call dunder_lookup
+    V_TEST_PTR rax, rdx
+    ja .tga_mg_default
+    mov rcx, [rax + PyObject.ob_type]
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
+    jz .tga_mg_drop_call
+    extern object_method_getattribute
+    lea r8, [rel object_method_getattribute]
+    cmp [rax + PyBuiltinObject.func_ptr], r8
+    jne .tga_mg_drop_call
+    mov rdi, rax
+    call obj_decref
+.tga_mg_default:
+    mov rdi, [rbp - TGA_ORIGIN]
+    jmp .tga_check_meta_data
+.tga_mg_drop_call:
+    mov rdi, rax
+    call obj_decref
+    mov rdi, [rbp - TGA_ORIGIN]
+    mov rsi, rbx
+    CSTRING rdx, "__getattribute__"
+    extern dunder_call_2
+    call dunder_call_2          ; err: 0 checked below
+    test rax, rax
+    jz .tga_mg_raised
+.tga_mg_final:
+    mov rcx, [rbp - TGA_FROMMETA]
+    test rcx, rcx
+    jz .tga_ret_owned
+    mov qword [rcx], 2          ; final value from custom hook: do not re-bind descriptors
+    jmp .tga_ret_owned
+.tga_mg_raised:
+    mov rax, [gs:ThreadState.current_exception]
+    test rax, rax
+    jz .tga_mg_fail
+    mov rdi, [rax + PyObject.ob_type]
+    extern exc_AttributeError_type
+    lea rsi, [rel exc_AttributeError_type]
+    extern type_is_subtype
+    call type_is_subtype
+    test eax, eax
+    jz .tga_mg_fail
+    mov rax, [rbp - TGA_ORIGIN]
+    mov rdi, [rax + PyObject.ob_type]
+    CSTRING rsi, "__getattr__"
+    extern dunder_exists
+    call dunder_exists
+    test eax, eax
+    jz .tga_mg_attr_err
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    mov qword [gs:ThreadState.attr_error_pending], 0
+    test rdi, rdi
+    jz .tga_mg_call_getattr
+    call obj_decref
+.tga_mg_call_getattr:
+    mov rdi, [rbp - TGA_ORIGIN]
+    mov rsi, rbx
+    CSTRING rdx, "__getattr__"
+    call dunder_call_2          ; err: 0 checked below
+    test rax, rax
+    jnz .tga_mg_final
+    mov rax, [gs:ThreadState.current_exception]
+    test rax, rax
+    jz .tga_mg_fail
+    mov rdi, [rax + PyObject.ob_type]
+    lea rsi, [rel exc_AttributeError_type]
+    call type_is_subtype
+    test eax, eax
+    jz .tga_mg_fail
+.tga_mg_attr_err:
+    mov qword [gs:ThreadState.attr_error_pending], 1
+    mov rcx, [rbp - TGA_FROMMETA]
+    test rcx, rcx
+    jz .tga_mg_fail
+    mov qword [rcx], -1
+.tga_mg_fail:
+    RET_NULL
+    pop r12
+    pop rbx
+    leave
+    ret
 
 .tga_meta_data:
     mov rdi, rax

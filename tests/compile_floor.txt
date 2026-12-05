@@ -603,6 +603,7 @@ test_memoryview_formats
 test_memoryview_released
 test_memoryview_stride
 test_metaclass_data_descriptor
+test_metaclass_getattribute
 test_metaclass_lifetime
 test_metaclass_prepare
 test_metaclass

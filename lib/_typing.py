@@ -169,11 +169,27 @@ class TypeVar:
 
 
 class ParamSpecArgs:
+    """The args for a ParamSpec object.
+
+Given a ParamSpec object P, P.args is an instance of ParamSpecArgs.
+
+ParamSpecArgs objects have a reference back to their ParamSpec::
+
+    >>> P = ParamSpec("P")
+    >>> P.args.__origin__ is P
+    True
+
+This type is meant for runtime introspection and has no special meaning
+to static type checkers.
+"""
     __module__ = "typing"
     __slots__ = ("__origin__", "__weakref__")
 
     def __init_subclass__(cls, **kwargs):
         raise TypeError("type 'typing.ParamSpecArgs' is not an acceptable base type")
+
+    def __mro_entries__(self, bases):
+        raise TypeError("Cannot subclass an instance of ParamSpecArgs")
 
     def __init__(self, origin):
         self.__origin__ = origin
@@ -188,11 +204,27 @@ class ParamSpecArgs:
 
 
 class ParamSpecKwargs:
+    """The kwargs for a ParamSpec object.
+
+Given a ParamSpec object P, P.kwargs is an instance of ParamSpecKwargs.
+
+ParamSpecKwargs objects have a reference back to their ParamSpec::
+
+    >>> P = ParamSpec("P")
+    >>> P.kwargs.__origin__ is P
+    True
+
+This type is meant for runtime introspection and has no special meaning
+to static type checkers.
+"""
     __module__ = "typing"
     __slots__ = ("__origin__", "__weakref__")
 
     def __init_subclass__(cls, **kwargs):
         raise TypeError("type 'typing.ParamSpecKwargs' is not an acceptable base type")
+
+    def __mro_entries__(self, bases):
+        raise TypeError("Cannot subclass an instance of ParamSpecKwargs")
 
     def __init__(self, origin):
         self.__origin__ = origin
@@ -207,7 +239,50 @@ class ParamSpecKwargs:
 
 
 class ParamSpec:
-    """`**P` in `def f[**P]()`: a whole parameter list as one variable."""
+    """Parameter specification variable.
+
+The preferred way to construct a parameter specification is via the
+dedicated syntax for generic functions, classes, and type aliases,
+where the use of '**' creates a parameter specification::
+
+    type IntFunc[**P] = Callable[P, int]
+
+For compatibility with Python 3.11 and earlier, ParamSpec objects
+can also be created as follows::
+
+    P = ParamSpec('P')
+
+Parameter specification variables exist primarily for the benefit of
+static type checkers.  They are used to forward the parameter types of
+one callable to another callable, a pattern commonly found in
+higher-order functions and decorators.  They are only valid when used
+in ``Concatenate``, or as the first argument to ``Callable``, or as
+parameters for user-defined Generics. See class Generic for more
+information on generic types.
+
+An example for annotating a decorator::
+
+    def add_logging[**P, T](f: Callable[P, T]) -> Callable[P, T]:
+        '''A type-safe decorator to add logging to a function.'''
+        def inner(*args: P.args, **kwargs: P.kwargs) -> T:
+            logging.info(f'{f.__name__} was called')
+            return f(*args, **kwargs)
+        return inner
+
+    @add_logging
+    def add_two(x: float, y: float) -> float:
+        '''Add two numbers together.'''
+        return x + y
+
+Parameter specification variables can be introspected. e.g.::
+
+    >>> P = ParamSpec("P")
+    >>> P.__name__
+    'P'
+
+Note that only parameter specification variables defined in the global
+scope can be pickled.
+"""
 
     __module__ = "typing"
     __slots__ = ("_name", "_bound", "_evaluate_bound", "_covariant",
