@@ -80,7 +80,29 @@ DEF_FUNC impcore_create_builtin, ICB_FRAME
     call dict_get
     ERR_DICT_GET .icb_propagate
     test rax, rax
-    jz .icb_try_lib
+    jz .icb_try_lazy
+    leave
+    ret
+.icb_try_lazy:
+    ; Lazy dlopen built-ins (e.g. readline): initialize only on first import.
+    mov rax, [rbp - ICB_NAME]
+    cmp qword [rax + PyStrObject.ob_size], 8
+    jne .icb_try_lib
+    mov rcx, 'readline'
+    cmp [rax + PyStrObject.data], rcx
+    jne .icb_try_lib
+    extern readline_module_create
+    call readline_module_create
+    ERR_NULL .icb_propagate
+    push rax
+    sub rsp, 8
+    mov rdi, [rel builtin_modules_cache]
+    mov rsi, [rbp - ICB_NAME]
+    mov rdx, rax
+    extern dict_set_str
+    call dict_set_str
+    add rsp, 8
+    pop rax
     leave
     ret
 .icb_try_lib:

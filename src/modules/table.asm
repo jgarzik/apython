@@ -130,6 +130,7 @@ bm_n_thread:   db "_threadcore", 0
 bm_n_tracemalloc: db "_tracemalloc", 0
 bm_n_testtracemalloc: db "_testtracemalloc", 0
 bm_n_uuid:     db "_uuid", 0
+bm_n_readline: db "readline", 0
 
 align 8
 global builtin_module_table
@@ -190,6 +191,7 @@ builtin_module_table:
     dq bm_n_marshal,  marshal_module_init
     dq bm_n_math,     math_module_create
     dq bm_n_posix,    posix_module_create
+    dq bm_n_readline, 0                 ; lazy dlopen in impcore_create_builtin
     dq bm_n_spwd,     spwd_module_create
     dq bm_n_sys,      0                 ; built by sys_module_init
     dq bm_n_time,     time_module_create

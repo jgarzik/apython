@@ -7,6 +7,12 @@ import sys
 
 class Console(code.InteractiveConsole):
     def raw_input(self, prompt=""):
+        if "readline" in sys.modules:
+            try:
+                if sys.stdin.isatty() and sys.stdout.isatty():
+                    return input(prompt)
+            except (ValueError, OSError, AttributeError):
+                pass
         sys.stdout.flush()
         sys.stderr.write(prompt)
         sys.stderr.flush()
