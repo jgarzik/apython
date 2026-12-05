@@ -98,8 +98,10 @@ section .text
 ;; Populate tp_dict for function, method, and descriptor types.
 ;; ============================================================================
 global init_descr_types
-DEF_FUNC init_descr_types, 8            ; 8 + 1 push (rbx) = 16-aligned
+DEF_FUNC init_descr_types, 8            ; 8 + 3 pushes (rbx,r12,r13) = 32 (16-aligned)
     push rbx
+    push r12
+    push r13
 
     ;; --- method: a bound method is callable, and says so by name ---
     call dict_new
@@ -123,7 +125,7 @@ DEF_FUNC init_descr_types, 8            ; 8 + 1 push (rbx) = 16-aligned
 
     lea rdi, [rel dm___code__]
     call str_intern_cstr
-    push rax
+    mov r12, rax
     xor edi, edi
     xor esi, esi
     mov rdx, rax
@@ -131,33 +133,30 @@ DEF_FUNC init_descr_types, 8            ; 8 + 1 push (rbx) = 16-aligned
     mov dword [rax + PyObject.ob_ref_local], REF_IMMORTAL_LOCAL
     mov dword [rax + PyObject.ob_ref_shared], 0
     mov dword [rax + PyObject.ob_tid], REF_TID_IMMORTAL
-    push rax
+    mov r13, rax
     mov rdi, rbx
-    mov rsi, [rsp + 8]
+    mov rsi, r12
     mov rdx, rax
     call dict_set_str
-    pop rdi
+    mov rdi, r13
     call obj_decref
-    pop rdi
+    mov rdi, r12
     call obj_decref
 
-    mov rdi, PyFuncObject.func_globals
-    lea rsi, [rel dm___globals__]
-    push rdi
-    mov rdi, rsi
+    lea rdi, [rel dm___globals__]
     call str_intern_cstr
-    pop rdi
-    push rax
+    mov r12, rax
+    mov edi, PyFuncObject.func_globals
     mov rsi, rax
     call member_descr_new
-    push rax
+    mov r13, rax
     mov rdi, rbx
-    mov rsi, [rsp + 8]
+    mov rsi, r12
     mov rdx, rax
     call dict_set_str
-    pop rdi
+    mov rdi, r13
     call obj_decref
-    pop rdi
+    mov rdi, r12
     call obj_decref
 
     ADD_FN dm___get__, func_dunder_get
@@ -310,6 +309,8 @@ DEF_FUNC init_descr_types, 8            ; 8 + 1 push (rbx) = 16-aligned
     mov rdi, rax
     call type_stamp_methods
 
+    pop r13
+    pop r12
     pop rbx
     leave
     ret

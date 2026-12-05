@@ -1373,10 +1373,12 @@ END_FUNC getset_descr_new
 ;; through them.
 ;; ============================================================================
 GDA_SELF  equ 8
+GDA_NAME  equ 16
 GDA_FRAME equ 16            ; + 0 pushes = 16
 global getset_descr_getattr
 DEF_FUNC getset_descr_getattr, GDA_FRAME
     mov [rbp - GDA_SELF], rdi
+    mov [rbp - GDA_NAME], rsi
     test rsi, rsi
     jz .gda_miss
     mov rax, [rsi + PyObject.ob_type]
@@ -1385,32 +1387,27 @@ DEF_FUNC getset_descr_getattr, GDA_FRAME
     jne .gda_miss
 
     lea rdi, [rsi + PyStrObject.data]
-    push rsi
     CSTRING rsi, "__name__"
     call ap_strcmp
-    pop rsi
     test eax, eax
     jz .gda_name
 
-    lea rdi, [rsi + PyStrObject.data]
-    push rsi
+    mov rdi, [rbp - GDA_NAME]
+    lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "__qualname__"
     call ap_strcmp
-    pop rsi
     test eax, eax
     jz .gda_qualname
 
-    lea rdi, [rsi + PyStrObject.data]
-    push rsi
-    sub rsp, 8
+    mov rdi, [rbp - GDA_NAME]
+    lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "__objclass__"
     call ap_strcmp
-    add rsp, 8
-    pop rsi
     test eax, eax
     jz .gda_objclass
 
-    lea rdi, [rsi + PyStrObject.data]
+    mov rdi, [rbp - GDA_NAME]
+    lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "__doc__"
     call ap_strcmp
     test eax, eax
