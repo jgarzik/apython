@@ -1672,8 +1672,16 @@ DEF_FUNC sys_setrecursionlimit_func
     call int_to_i64
     cmp rax, 1
     jl .srl_value_error
+    mov rcx, [gs:ThreadState.recursion_depth]
+    cmp rax, rcx
+    jle .srl_too_low
     mov [rel recursion_limit], rax
     RET_NONE
+    leave
+    ret
+.srl_too_low:
+    extern exc_RecursionError_type
+    SET_EXC exc_RecursionError_type, "cannot set the recursion limit at the current recursion depth: the limit is too low"
     leave
     ret
 .srl_error:

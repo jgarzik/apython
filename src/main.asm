@@ -1500,6 +1500,18 @@ DEF_FUNC_LOCAL main_record_xw
     push rdx
     sub rsp, 8
     mov rdi, rdx
+    lea rsi, [rel xopt_no_debug_ranges]
+    call ap_strcmp
+    add rsp, 8
+    pop rdx
+    test eax, eax
+    jnz .chk_int_max_real
+    mov byte [rel main_no_debug_ranges], 1
+    jmp .done
+.chk_int_max_real:
+    push rdx
+    sub rsp, 8
+    mov rdi, rdx
     lea rsi, [rel xopt_int_max_str_digits]
     call main_str_prefix
     add rsp, 8
@@ -2006,6 +2018,11 @@ DEF_FUNC main_env_flags
     jz .mef_unbuf
     mov [rel main_pycache_prefix], rax
 .mef_unbuf:
+    CSTRING rdi, "PYTHONNODEBUGRANGES"
+    call main_env_set
+    jz .mef_unbuf2
+    mov byte [rel main_no_debug_ranges], 1
+.mef_unbuf2:
     CSTRING rdi, "PYTHONUNBUFFERED"
     call main_env_set
     jz .mef_utf8
@@ -2736,6 +2753,8 @@ global main_skip_first_line
 main_skip_first_line: resb 1
 global main_unbuffered
 main_unbuffered: resb 1
+global main_no_debug_ranges
+main_no_debug_ranges: resb 1
 main_utf8_override: resb 1
 main_int_max_set: resb 1
 main_force_hash_random: resb 1
@@ -2768,6 +2787,7 @@ chbp_v_default:     db "default", 0
 chbp_v_always:      db "always", 0
 chbp_v_never:       db "never", 0
 xopt_warn_def_enc:  db "warn_default_encoding", 0
+xopt_no_debug_ranges: db "no_debug_ranges", 0
 xopt_pycache_pref:  db "pycache_prefix", 0
 xopt_int_max_str_digits: db "int_max_str_digits", 0
 main_repl_cmd: db "__import__('_repl').interact(__import__('__main__').__dict__)"
