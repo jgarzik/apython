@@ -36,22 +36,33 @@
 
 %include "macros.inc"
 
+extern ap_free
+extern ap_malloc
 extern exe_path
 extern getenv
+extern list_append
 extern main_orig_argv
+extern main_sysflags
+extern obj_decref
+extern str_from_cstr_heap
 extern sys_access
+extern sys_close
 extern sys_getcwd
+extern sys_open
+extern sys_read
 extern sys_stat
 
 PC_MAX   equ 4096               ; every buffer here, NUL included
 F_OK     equ 0
 X_OK     equ 1
+O_RDONLY equ 0
 S_IFMT   equ 0o170000
 S_IFREG  equ 0o100000
 ST_MODE  equ 24                 ; struct stat.st_mode on x86-64
+ST_SIZE  equ 48                 ; struct stat.st_size on x86-64
 
 section .bss
-global pc_executable, pc_prefix, pc_stdlib, pc_dynload, pc_extra
+global pc_executable, pc_prefix, pc_stdlib, pc_dynload, pc_extra, pc_has_pth
 pc_executable: resb PC_MAX      ; sys.executable
 pc_prefix:     resb PC_MAX      ; sys.prefix, and the base_ and exec_ ones
 pc_stdlib:     resb PC_MAX      ; CPython's Lib/
@@ -59,6 +70,10 @@ pc_dynload:    resb PC_MAX      ; lib/, the stand-ins for C modules
 pc_extra:      resb PC_MAX      ; tests/cpython in a build tree, else empty
 pc_tmp:        resb PC_MAX      ; scratch for the probes
 pc_script:     resb PC_MAX      ; the main script, made absolute
+pc_pth_dir:    resb PC_MAX      ; directory holding <exe>._pth
+pc_pth_buf:    resq 1           ; heap buffer with <exe>._pth contents
+pc_pth_len:    resq 1           ; byte length of pc_pth_buf
+pc_has_pth:    resb 1           ; 1 if <exe>._pth was found
 
 section .text
 
@@ -714,9 +729,254 @@ DEF_FUNC pathconfig_init, PCI_FRAME
     mov rdi, [rax]
 .pci_have_argv0:
     call pc_find_executable
+    call pc_check_pth
     leave
     ret
 END_FUNC pathconfig_init
+
+;; ============================================================================
+;; pc_check_pth() -> nothing
+;; Look for <pc_executable>._pth.  If present as a regular file, read it into
+;; pc_pth_buf, record pc_pth_dir, set pc_has_pth = 1, and set SF_NO_SITE = 1
+;; unless an "import site" line appears.
+;; ============================================================================
+PCP_STAT  equ 144
+PCP_FD    equ 152
+PCP_FRAME equ 160               ; + 2 pushes = 176, 16-aligned
+DEF_FUNC_LOCAL pc_check_pth, PCP_FRAME
+    push rbx
+    push r12
+
+    lea rdi, [rel pc_tmp]
+    lea rsi, [rel pc_executable]
+    call pc_set
+    lea rdi, [rel pc_tmp]
+    CSTRING rsi, "._pth"
+    call pc_append
+
+    lea rdi, [rel pc_tmp]
+    lea rsi, [rbp - PCP_STAT]
+    call sys_stat
+    test rax, rax
+    jnz .pcp_done
+    mov eax, [rbp - PCP_STAT + ST_MODE]
+    and eax, S_IFMT
+    cmp eax, S_IFREG
+    jne .pcp_done
+
+    lea rdi, [rel pc_tmp]
+    mov esi, O_RDONLY
+    xor edx, edx
+    call sys_open
+    test rax, rax
+    js .pcp_done
+    mov [rbp - PCP_FD], rax
+
+    ; Record dirname(pth_file) before pc_tmp is reused.
+    lea rdi, [rel pc_pth_dir]
+    lea rsi, [rel pc_tmp]
+    call pc_set
+    lea rdi, [rel pc_pth_dir]
+    call pc_dirname
+
+    mov rbx, [rbp - PCP_STAT + ST_SIZE]
+    test rbx, rbx
+    jns .pcp_alloc
+    xor ebx, ebx
+.pcp_alloc:
+    lea rdi, [rbx + 1]
+    call ap_malloc
+    mov r12, rax                ; buf
+    xor ecx, ecx                ; total read
+.pcp_read:
+    cmp rcx, rbx
+    jae .pcp_read_done
+    push rcx
+    sub rsp, 8
+    mov rdi, [rbp - PCP_FD]
+    lea rsi, [r12 + rcx]
+    mov rdx, rbx
+    sub rdx, rcx
+    call sys_read
+    add rsp, 8
+    pop rcx
+    test rax, rax
+    jle .pcp_read_done
+    add rcx, rax
+    jmp .pcp_read
+.pcp_read_done:
+    mov byte [r12 + rcx], 0
+    mov [rel pc_pth_buf], r12
+    mov [rel pc_pth_len], rcx
+    mov byte [rel pc_has_pth], 1
+    push rcx
+    sub rsp, 8
+    mov rdi, [rbp - PCP_FD]
+    call sys_close
+    add rsp, 8
+    pop rcx
+
+    ; Scan lines for "import site" (after stripping trailing \r).
+    ; If absent, suppress site import (SF_NO_SITE = 1).
+    xor edx, edx                ; 1 if "import site" found
+    mov rsi, r12                ; cursor
+    lea r8, [r12 + rcx]         ; end
+.pcp_line:
+    cmp rsi, r8
+    jae .pcp_scan_done
+    mov rdi, rsi                ; line start
+.pcp_eol:
+    cmp rsi, r8
+    jae .pcp_have_line
+    cmp byte [rsi], 10
+    je .pcp_have_line
+    inc rsi
+    jmp .pcp_eol
+.pcp_have_line:
+    mov r9, rsi                 ; line end
+    cmp rsi, r8
+    jae .pcp_trim_cr
+    inc rsi                     ; advance past '\n'
+.pcp_trim_cr:
+    cmp r9, rdi
+    jbe .pcp_line
+    cmp byte [r9 - 1], 13
+    jne .pcp_cmp_site
+    dec r9
+.pcp_cmp_site:
+    mov rax, r9
+    sub rax, rdi
+    cmp rax, 11                 ; len("import site")
+    jne .pcp_line
+    mov r10, 'import s'
+    cmp [rdi], r10
+    jne .pcp_line
+    cmp word [rdi + 8], 'it'
+    jne .pcp_line
+    cmp byte [rdi + 10], 'e'
+    jne .pcp_line
+    mov edx, 1
+.pcp_scan_done:
+    test edx, edx
+    jnz .pcp_done
+    mov byte [rel main_sysflags + SF_NO_SITE], 1
+.pcp_done:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC pc_check_pth
+
+;; ============================================================================
+;; pathconfig_fill_pth(rdi = sys.path PyListObject*) -> nothing
+;; Populate sys.path from pc_pth_buf, resolving relative entries against
+;; pc_pth_dir, and free pc_pth_buf.
+;; ============================================================================
+PFP_LIST  equ 8
+PFP_CUR   equ 16
+PFP_END   equ 24
+PFP_FRAME equ 32                ; + 2 pushes = 48, 16-aligned
+global pathconfig_fill_pth
+DEF_FUNC pathconfig_fill_pth, PFP_FRAME
+    push rbx
+    push r12
+    mov [rbp - PFP_LIST], rdi
+    mov rbx, [rel pc_pth_buf]
+    test rbx, rbx
+    jz .pfp_done
+    mov rax, [rel pc_pth_len]
+    lea r12, [rbx + rax]
+    mov [rbp - PFP_CUR], rbx
+    mov [rbp - PFP_END], r12
+
+.pfp_line:
+    mov rsi, [rbp - PFP_CUR]
+    cmp rsi, [rbp - PFP_END]
+    jae .pfp_free
+    mov rdi, rsi                ; line start
+.pfp_eol:
+    cmp rsi, [rbp - PFP_END]
+    jae .pfp_got_eol
+    cmp byte [rsi], 10
+    je .pfp_got_eol
+    inc rsi
+    jmp .pfp_eol
+.pfp_got_eol:
+    mov r8, rsi                 ; line end
+    cmp rsi, [rbp - PFP_END]
+    jae .pfp_save_next
+    inc rsi                     ; step over '\n'
+.pfp_save_next:
+    mov [rbp - PFP_CUR], rsi
+    cmp r8, rdi
+    jbe .pfp_line
+    cmp byte [r8 - 1], 13
+    jne .pfp_chk_empty
+    dec r8
+.pfp_chk_empty:
+    mov rcx, r8
+    sub rcx, rdi                ; line len
+    jle .pfp_line
+    cmp byte [rdi], '#'
+    je .pfp_line
+    ; Skip "import ..." lines
+    cmp rcx, 7
+    jb .pfp_build_path
+    cmp dword [rdi], 'impo'
+    jne .pfp_build_path
+    cmp word [rdi + 4], 'rt'
+    jne .pfp_build_path
+    cmp byte [rdi + 6], ' '
+    je .pfp_line
+
+.pfp_build_path:
+    ; Temporarily NUL-terminate line in pc_pth_buf (we own it and already saved next).
+    mov byte [r8], 0
+    cmp byte [rdi], '/'
+    je .pfp_abs
+    push rdi
+    sub rsp, 8
+    lea rdi, [rel pc_tmp]
+    lea rsi, [rel pc_pth_dir]
+    call pc_set
+    lea rdi, [rel pc_tmp]
+    CSTRING rsi, "/"
+    call pc_append
+    add rsp, 8
+    pop rsi
+    lea rdi, [rel pc_tmp]
+    call pc_append
+    jmp .pfp_norm
+.pfp_abs:
+    mov rsi, rdi
+    lea rdi, [rel pc_tmp]
+    call pc_set
+.pfp_norm:
+    lea rdi, [rel pc_tmp]
+    call pc_normalize
+    lea rdi, [rel pc_tmp]
+    call str_from_cstr_heap
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - PFP_LIST]
+    mov rsi, rax
+    call list_append            ; err: startup, before anything can be sorting sys.path
+    add rsp, 8
+    pop rdi
+    call obj_decref
+    jmp .pfp_line
+
+.pfp_free:
+    mov rdi, [rel pc_pth_buf]
+    mov qword [rel pc_pth_buf], 0
+    mov qword [rel pc_pth_len], 0
+    call ap_free
+.pfp_done:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC pathconfig_fill_pth
 
 ;; ============================================================================
 ;; pathconfig_script(rdi = the script path as given) -> rax = C string

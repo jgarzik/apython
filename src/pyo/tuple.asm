@@ -430,10 +430,14 @@ END_FUNC tuple_dealloc
 extern tuple_repr
 
 ;; ============================================================================
-;; tuple_hash(PyObject *self) -> int64
-;; Combines item hashes using a simple multiply-xor scheme
-;; TAG_SMALLINT: hash = payload. TAG_PTR: obj_hash(payload).
+;; tuple_hash(rdi = PyTupleObject *self) -> rax = int64 hash
+;; CPython 3.12 xxHash64 tuple hash.
 ;; ============================================================================
+TUPLE_XXPRIME_1 equ 0x9e3779b185ebca87
+TUPLE_XXPRIME_2 equ 0xc2b2ae3d27d4eb4f
+TUPLE_XXPRIME_5 equ 0x27d4eb2f165667c5
+TUPLE_XXLEN_XOR equ 0x27d4eb2f1663b4b6  ; XXPRIME_5 ^ 3527539
+
 DEF_FUNC tuple_hash
     push rbx
     push r12
@@ -449,42 +453,46 @@ DEF_FUNC tuple_hash
 
     mov r12, [rbx + PyTupleObject.ob_size]  ; r12 = item count
     xor r13d, r13d              ; r13 = index
-    mov r14d, 0x345678              ; r14 = hash accumulator
+    mov r14, TUPLE_XXPRIME_5    ; r14 = acc
 
 .hash_loop:
     cmp r13, r12
     jge .finalize
     mov rax, [rbx + PyTupleObject.ob_item]
     mov rdi, [rax + r13 * 8]
-    ; Check for NULL or int immediate
     test rdi, rdi
     jz .skip_null
     V_IS_INT rdi, rsi
     jae .hash_smallint
     ; Pointer or float: call obj_hash on Value
     call obj_hash               ; rax = hash of item
-    ERR_M1 .cached              ; an unhashable item: -1 goes out, and is not cached
+    ERR_M1 .cached              ; unhashable item: -1 goes out, not cached
     jmp .hash_combine
 .hash_smallint:
     V_TO_I64 rdi
-    mov rax, rdi                ; hash = int value
+    mov rax, rdi
+    cmp rax, -1
+    jne .hash_combine
+    mov rax, -2                 ; hash(-1) == -2 in Python
 .hash_combine:
-    ; Combine: hash = hash * 1000003 ^ item_hash
-    imul r14, r14, 1000003
-    xor r14, rax
+    mov rcx, TUPLE_XXPRIME_2
+    imul rax, rcx
+    add r14, rax
+    rol r14, 31
+    mov rcx, TUPLE_XXPRIME_1
+    imul r14, rcx
 .skip_null:
     inc r13
     jmp .hash_loop
 
 .finalize:
-    mov rax, r14
-    ; Add length to hash
+    mov rax, TUPLE_XXLEN_XOR
     xor rax, r12
+    add rax, r14
 
-    ; Ensure hash is never -1
     cmp rax, -1
     jne .store
-    mov rax, -2
+    mov eax, 1546275796
 .store:
     mov [rbx + PyTupleObject.ob_hash], rax
 

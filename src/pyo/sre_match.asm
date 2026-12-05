@@ -393,7 +393,9 @@ END_FUNC match_data_base
 ;; Returns string for the group, or None if unmatched.  The one failure is an
 ;; index the pattern has no group for: IndexError, and (0, 0).
 ;; ============================================================================
-DEF_FUNC sre_match_get_group_str
+SMG_VIEW  equ Py_buffer_size
+SMG_FRAME equ Py_buffer_size    ; 96 + 4 pushes = 128, 16-aligned
+DEF_FUNC sre_match_get_group_str, SMG_FRAME
     push rbx
     push r12
     push r13
@@ -423,7 +425,7 @@ DEF_FUNC sre_match_get_group_str
     mov rax, [rbx + SRE_MatchObject.pattern]
     mov r14, [rax + SRE_PatternObject.is_bytes]
     test r14, r14
-    jnz .group_ascii
+    jnz .group_bytes
 
     ; O(1) ASCII check: ob_size (bytes) equals ob_length (code points) iff
     ; every byte is below 0x80, avoiding a full-subject scan per m.group(n).
@@ -434,12 +436,6 @@ DEF_FUNC sre_match_get_group_str
 
 .group_ascii:
     ; ASCII mode: byte index = codepoint index.
-    ;
-    ; The data pointer is re-derived from the subject rather than taken from
-    ; the cached str_begin: a bytearray subject reallocates when it is
-    ; resized and the match outlives that, so `m = re.search(b'w(or)ld', ba)`
-    ; followed by `ba.clear()` read freed memory.  CPython answers from the
-    ; live buffer at the saved offsets, which is what this now does.
     mov rdi, rbx
     call match_data_base        ; rax = data, rdx = length
     mov rdi, rax
@@ -450,6 +446,73 @@ DEF_FUNC sre_match_get_group_str
     mov edx, [rax + SRE_PatternObject.is_bytes]
     extern sre_new_slice
     call sre_new_slice
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.group_bytes:
+    mov rdi, [rbx + SRE_MatchObject.string]
+    call bytes_like_ptr_len
+    test ecx, ecx
+    jnz .group_bytes_slice
+    mov rdi, [rbx + SRE_MatchObject.string]
+    lea rsi, [rbp - SMG_VIEW]
+    mov qword [rsi + Py_buffer.obj], 0
+    xor edx, edx                ; PyBUF_SIMPLE
+    extern PyObject_GetBuffer
+    call PyObject_GetBuffer     ; err: negative return checked below -> .group_fail
+    test eax, eax
+    js .group_fail
+    mov r8, [rbp - SMG_VIEW + Py_buffer.len]
+    cmp r12, r8
+    cmova r12, r8
+    cmp r13, r8
+    cmova r13, r8
+    cmp r13, r12
+    cmovb r13, r12
+    mov rdi, [rbp - SMG_VIEW + Py_buffer.buf]
+    add rdi, r12
+    mov rsi, r13
+    sub rsi, r12
+    mov edx, 1
+    call sre_new_slice
+    push rax
+    sub rsp, 8
+    lea rdi, [rbp - SMG_VIEW]
+    extern PyBuffer_Release
+    call PyBuffer_Release
+    add rsp, 8
+    pop rax
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.group_bytes_slice:
+    cmp r12, r10
+    cmova r12, r10
+    cmp r13, r10
+    cmova r13, r10
+    cmp r13, r12
+    cmovb r13, r12
+    mov rdi, rax
+    add rdi, r12
+    mov rsi, r13
+    sub rsi, r12
+    mov edx, 1
+    call sre_new_slice
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.group_fail:
+    xor eax, eax
     pop r14
     pop r13
     pop r12

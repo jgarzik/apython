@@ -11,13 +11,22 @@
 %include "macros.inc"
 %include "object.inc"
 
+extern ap_free
+extern ap_malloc
 extern ap_memcpy
+extern bytes_type
+extern dict_copy_shallow
+extern dict_del
+extern dict_get
+extern exc_AttributeError_type
 extern exc_KeyError_type
 extern exc_OSError_type
 extern exc_SyntaxError_type
 extern exc_UnicodeDecodeError_type
 extern exc_UnicodeEncodeError_type
+extern exc_UnicodeTranslateError_type
 extern exc_isinstance
+extern int_is_integer
 extern int_to_i64
 extern int_type
 extern obj_decref
@@ -25,6 +34,7 @@ extern obj_repr
 extern obj_str
 extern oserror_str
 extern str_from_cstr
+extern str_from_cstr_heap
 extern str_new_heap
 extern str_type
 extern tuple_type
@@ -465,18 +475,22 @@ DEF_FUNC exc_str, ES_FRAME
     mov rax, [rbx + PyExceptionObject.exc_args]
     mov rcx, [rax + PyTupleObject.ob_size]
 
-    ; A Unicode{Decode,Encode}Error carries five arguments -- encoding,
-    ; object, start, end, reason -- and CPython renders them into a sentence.
-    ; Falling through to .es_tuple printed the tuple instead, so str() of one
-    ; raised from lib/_codecs.py was "('ascii', b'abc', 1, 2, 'ordinal not in
-    ; range(128)')".  The asm sites that raise these build the sentence
-    ; themselves for exactly that reason; now they need not.
+    ; Unicode{Encode,Decode}Error carry 5 args; UnicodeTranslateError carries 4.
+    cmp rcx, 4
+    jb .es_not_unicode
     cmp rcx, 5
-    jne .es_not_unicode
+    ja .es_not_unicode
     mov rdi, rbx
     call unicode_error_str
     test rax, rax
-    jz .es_not_unicode
+    jnz .es_ret_unicode
+    cmp qword [gs:ThreadState.current_exception], 0
+    je .es_not_unicode
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+.es_ret_unicode:
     pop rbx
     leave
     ret
@@ -549,24 +563,71 @@ DEF_FUNC exc_str, ES_FRAME
 END_FUNC exc_str
 
 ;; ============================================================================
+;; ues_get_field(rdi = exc, rsi = cstr name, rdx = fallback arg index)
+;; -> rax = borrowed Value, or 0 if absent
+;; Checks exc_dict first (explicit attribute assignments win), then exc_args.
+;; ============================================================================
+UGF_EXC   equ 8
+UGF_IDX   equ 16
+UGF_KEY   equ 24
+UGF_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL ues_get_field, UGF_FRAME
+    mov [rbp - UGF_EXC], rdi
+    mov [rbp - UGF_IDX], rdx
+    mov rax, [rdi + PyExceptionObject.exc_dict]
+    test rax, rax
+    jz .ugf_args
+    mov rdi, rsi
+    call str_from_cstr_heap
+    test rax, rax
+    jz .ugf_args
+    mov [rbp - UGF_KEY], rax
+    mov rdi, [rbp - UGF_EXC]
+    mov rdi, [rdi + PyExceptionObject.exc_dict]
+    mov rsi, rax
+    call dict_get               ; err: str key lookup never raises
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - UGF_KEY]
+    call obj_decref
+    add rsp, 8
+    pop rax
+    test rax, rax
+    jnz .ugf_ret
+.ugf_args:
+    mov rdi, [rbp - UGF_EXC]
+    mov rax, [rdi + PyExceptionObject.exc_args]
+    test rax, rax
+    jz .ugf_miss
+    mov rcx, [rbp - UGF_IDX]
+    cmp rcx, [rax + PyTupleObject.ob_size]
+    jae .ugf_miss
+    mov rax, [rax + PyTupleObject.ob_item]
+    mov rax, [rax + rcx * 8]
+    leave
+    ret
+.ugf_miss:
+    xor eax, eax
+.ugf_ret:
+    leave
+    ret
+END_FUNC ues_get_field
+
+;; ============================================================================
 ;; unicode_error_str(rdi = the exception) -> rax = PyStrObject*, or 0
 ;;
-;; CPython's wording for a UnicodeDecodeError or UnicodeEncodeError, out of the
-;; five arguments the exception carries:
-;;
-;;   'ascii' codec can't decode byte 0xc3 in position 1: ordinal not in range(128)
-;;   'ascii' codec can't encode character '\u1234' in position 1: <reason>
-;;
-;; and the plural forms when the span is wider than one.  Answers 0 for
-;; anything that is not one of the two types, or whose arguments are not the
-;; shapes below, so exc_str falls back to the tuple repr.
+;; Formats UnicodeEncodeError, UnicodeDecodeError, and UnicodeTranslateError
+;; from their attributes (exc_dict overrides take precedence over exc_args).
 ;; ============================================================================
-UES_EXC   equ 8
-UES_ARGS  equ 16
-UES_START equ 24
-UES_END   equ 32
-UES_BUF   equ 288           ; the sentence, built in place
-UES_FRAME equ 296            ; + 1 push = 304, 16-aligned
+UES_EXC     equ 8
+UES_KIND    equ 16          ; 0 = encode, 1 = decode, 2 = translate
+UES_OBJ     equ 24          ; borrowed str/bytes object
+UES_START   equ 32
+UES_END     equ 40
+UES_ENC_STR equ 48          ; owned PyStrObject* (or 0 for translate)
+UES_RSN_STR equ 56          ; owned PyStrObject*
+UES_BUF     equ 64          ; heap buffer pointer
+UES_FRAME   equ 72          ; + 1 push = 80, 16-aligned
 
 extern rbt_append_cstr
 extern msg_append_i64
@@ -578,101 +639,206 @@ DEF_FUNC unicode_error_str, UES_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - UES_EXC], rdi
+    mov qword [rbp - UES_ENC_STR], 0
+    mov qword [rbp - UES_RSN_STR], 0
+    mov qword [rbp - UES_BUF], 0
 
-    ; Which of the two, and therefore which verb?
     mov rdi, rbx
     lea rsi, [rel exc_UnicodeDecodeError_type]
-    call exc_isinstance     ; err: a static type is never refused
+    call exc_isinstance         ; err: static type
     test eax, eax
     jnz .ues_decode
     mov rdi, rbx
     lea rsi, [rel exc_UnicodeEncodeError_type]
-    call exc_isinstance     ; err: a static type is never refused
+    call exc_isinstance         ; err: static type
+    test eax, eax
+    jnz .ues_encode
+    mov rdi, rbx
+    lea rsi, [rel exc_UnicodeTranslateError_type]
+    call exc_isinstance         ; err: static type
     test eax, eax
     jz .ues_no
-    xor r9d, r9d                ; encode
-    jmp .ues_have_kind
+    mov qword [rbp - UES_KIND], 2
+    jmp .ues_fetch
+.ues_encode:
+    mov qword [rbp - UES_KIND], 0
+    jmp .ues_fetch
 .ues_decode:
-    mov r9d, 1                  ; decode
-.ues_have_kind:
-    mov [rbp - UES_START], r9   ; borrow the slot until the args are read
+    mov qword [rbp - UES_KIND], 1
 
-    mov rax, [rbx + PyExceptionObject.exc_args]
-    mov rax, [rax + PyTupleObject.ob_item]
-    mov [rbp - UES_ARGS], rax
+.ues_fetch:
+    ; encoding (encode/decode only)
+    cmp qword [rbp - UES_KIND], 2
+    je .ues_get_obj
+    mov rdi, rbx
+    CSTRING rsi, "encoding"
+    xor edx, edx
+    call ues_get_field
+    test rax, rax
+    jz .ues_no
+    mov rdi, rax
+    call obj_str                ; err: checked below
+    test rax, rax
+    jz .ues_no
+    mov [rbp - UES_ENC_STR], rax
 
-    ; args[0] must be a str, args[2] and args[3] ints, args[4] a str.
-    mov rdi, [rax]
-    V_TEST_PTR rdi, rcx
+.ues_get_obj:
+    ; object: slot 1 for encode/decode, slot 0 for translate
+    mov rdi, rbx
+    CSTRING rsi, "object"
+    mov edx, 1
+    cmp qword [rbp - UES_KIND], 2
+    jne .ues_obj_idx_ok
+    xor edx, edx
+.ues_obj_idx_ok:
+    call ues_get_field
+    test rax, rax
+    jz .ues_no
+    V_TEST_PTR rax, rcx
     ja .ues_no
-    mov rcx, [rdi + PyObject.ob_type]
+    mov rcx, [rax + PyObject.ob_type]
+    cmp qword [rbp - UES_KIND], 1
+    je .ues_chk_bytes
     lea rdx, [rel str_type]
     cmp rcx, rdx
     jne .ues_no
-    mov rdi, [rax + 32]
-    V_TEST_PTR rdi, rcx
-    ja .ues_no
-    mov rcx, [rdi + PyObject.ob_type]
+    jmp .ues_obj_ok
+.ues_chk_bytes:
+    lea rdx, [rel bytes_type]
     cmp rcx, rdx
     jne .ues_no
+.ues_obj_ok:
+    mov [rbp - UES_OBJ], rax
 
-    mov r9, [rbp - UES_START]   ; the kind, before the slot is reused
-    mov rdi, [rax + 16]
-    V_IS_INT rdi, rcx
-    jb .ues_no
-    V_TO_I64 rdi
-    mov [rbp - UES_START], rdi
-    mov rax, [rbp - UES_ARGS]
-    mov rdi, [rax + 24]
-    V_IS_INT rdi, rcx
-    jb .ues_no
-    V_TO_I64 rdi
-    mov [rbp - UES_END], rdi
+    ; start: slot 2 (or 1 for translate)
+    mov rdi, rbx
+    CSTRING rsi, "start"
+    mov edx, 2
+    cmp qword [rbp - UES_KIND], 2
+    jne .ues_st_idx_ok
+    mov edx, 1
+.ues_st_idx_ok:
+    call ues_get_field
+    test rax, rax
+    jz .ues_no
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    call int_is_integer
+    add rsp, 8
+    pop rdi
+    test eax, eax
+    jz .ues_no
+    call int_to_i64
+    mov [rbp - UES_START], rax
 
-    ; "'<encoding>' codec can't "
-    lea rdi, [rbp - UES_BUF]
+    ; end: slot 3 (or 2 for translate)
+    mov rdi, rbx
+    CSTRING rsi, "end"
+    mov edx, 3
+    cmp qword [rbp - UES_KIND], 2
+    jne .ues_en_idx_ok
+    mov edx, 2
+.ues_en_idx_ok:
+    call ues_get_field
+    test rax, rax
+    jz .ues_no
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    call int_is_integer
+    add rsp, 8
+    pop rdi
+    test eax, eax
+    jz .ues_no
+    call int_to_i64
+    mov [rbp - UES_END], rax
+
+    ; reason: slot 4 (or 3 for translate)
+    mov rdi, rbx
+    CSTRING rsi, "reason"
+    mov edx, 4
+    cmp qword [rbp - UES_KIND], 2
+    jne .ues_rsn_idx_ok
+    mov edx, 3
+.ues_rsn_idx_ok:
+    call ues_get_field
+    test rax, rax
+    jz .ues_no
+    mov rdi, rax
+    call obj_str                ; err: checked below
+    test rax, rax
+    jz .ues_no
+    mov [rbp - UES_RSN_STR], rax
+
+    ; Allocate heap buffer: enc_len + rsn_len + 160
+    mov rdi, [rax + PyStrObject.ob_size]
+    add rdi, 160
+    mov rax, [rbp - UES_ENC_STR]
+    test rax, rax
+    jz .ues_alloc
+    add rdi, [rax + PyStrObject.ob_size]
+.ues_alloc:
+    call ap_malloc
+    test rax, rax
+    jz .ues_no
+    mov [rbp - UES_BUF], rax
+    mov rdi, rax
+
+    ; Prefix
+    cmp qword [rbp - UES_KIND], 2
+    je .ues_pfx_translate
     lea rsi, [rel ues_quote]
     call rbt_append_cstr
     mov rdi, rax
-    mov rcx, [rbp - UES_ARGS]
-    mov rsi, [rcx]
+    mov rsi, [rbp - UES_ENC_STR]
     lea rsi, [rsi + PyStrObject.data]
     call rbt_append_cstr
     mov rdi, rax
     lea rsi, [rel ues_codec]
     call rbt_append_cstr
     mov rdi, rax
-    test r9d, r9d
-    jz .ues_verb_encode
-    lea rsi, [rel ues_decode_w]
-    jmp .ues_verb_done
-.ues_verb_encode:
+    cmp qword [rbp - UES_KIND], 1
+    je .ues_verb_decode
     lea rsi, [rel ues_encode_w]
-.ues_verb_done:
-    push r9
     call rbt_append_cstr
-    pop r9
+    jmp .ues_span_check
+.ues_verb_decode:
+    lea rsi, [rel ues_decode_w]
+    call rbt_append_cstr
+    jmp .ues_span_check
+.ues_pfx_translate:
+    lea rsi, [rel ues_translate_w]
+    call rbt_append_cstr
 
-    ; One position, or a span?
+.ues_span_check:
+    ; Singular iff start >= 0 && start < obj_len && end == start + 1
     mov rcx, [rbp - UES_START]
+    test rcx, rcx
+    js .ues_span
+    mov rdx, [rbp - UES_OBJ]
+    cmp qword [rbp - UES_KIND], 1
+    je .ues_len_bytes
+    cmp rcx, [rdx + PyStrObject.ob_length]
+    jae .ues_span
+    jmp .ues_chk_one
+.ues_len_bytes:
+    cmp rcx, [rdx + PyBytesObject.ob_size]
+    jae .ues_span
+.ues_chk_one:
     inc rcx
     cmp rcx, [rbp - UES_END]
     jne .ues_span
 
-    ; "byte 0xNN " or "character 'X' "
+    ; Singular: "byte 0xNN " or "character 'X' "
     mov rdi, rax
-    test r9d, r9d
-    jz .ues_one_char
+    cmp qword [rbp - UES_KIND], 1
+    jne .ues_one_char
     lea rsi, [rel ues_byte]
     call rbt_append_cstr
     mov rdi, rax
-    mov rcx, [rbp - UES_ARGS]
-    mov rsi, [rcx + 8]          ; the bytes
-    V_TEST_PTR rsi, rcx
-    ja .ues_no
+    mov rsi, [rbp - UES_OBJ]
     mov rcx, [rbp - UES_START]
-    cmp rcx, [rsi + PyBytesObject.ob_size]
-    jae .ues_no
     movzx esi, byte [rsi + PyBytesObject.data + rcx]
     call msg_append_hex2
     jmp .ues_position
@@ -680,20 +846,19 @@ DEF_FUNC unicode_error_str, UES_FRAME
     lea rsi, [rel ues_char]
     call rbt_append_cstr
     mov rdi, rax
-    mov rcx, [rbp - UES_ARGS]
-    mov rsi, [rcx + 8]          ; the str
+    mov rsi, [rbp - UES_OBJ]
     mov rdx, [rbp - UES_START]
     call msg_append_escaped_cp
     jmp .ues_position
 
 .ues_span:
     mov rdi, rax
-    test r9d, r9d
-    jz .ues_span_chars
-    lea rsi, [rel ues_bytes_pl]
-    jmp .ues_span_emit
-.ues_span_chars:
+    cmp qword [rbp - UES_KIND], 1
+    je .ues_span_bytes
     lea rsi, [rel ues_chars_pl]
+    jmp .ues_span_emit
+.ues_span_bytes:
+    lea rsi, [rel ues_bytes_pl]
 .ues_span_emit:
     call rbt_append_cstr
     mov rdi, rax
@@ -724,23 +889,122 @@ DEF_FUNC unicode_error_str, UES_FRAME
     lea rsi, [rel ues_colon]
     call rbt_append_cstr
     mov rdi, rax
-    mov rcx, [rbp - UES_ARGS]
-    mov rsi, [rcx + 32]
+    mov rsi, [rbp - UES_RSN_STR]
     lea rsi, [rsi + PyStrObject.data]
     call rbt_append_cstr
 
-    lea rdi, [rbp - UES_BUF]
+    mov rdi, [rbp - UES_BUF]
     call str_from_cstr
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - UES_BUF]
+    call ap_free
+    mov rdi, [rbp - UES_ENC_STR]
+    test rdi, rdi
+    jz .ues_done_rsn
+    call obj_decref
+.ues_done_rsn:
+    mov rdi, [rbp - UES_RSN_STR]
+    call obj_decref
+    add rsp, 8
+    pop rax
     pop rbx
     leave
     ret
 
 .ues_no:
+    mov rdi, [rbp - UES_BUF]
+    test rdi, rdi
+    jz .ues_no_enc
+    call ap_free
+.ues_no_enc:
+    mov rdi, [rbp - UES_ENC_STR]
+    test rdi, rdi
+    jz .ues_no_rsn
+    call obj_decref
+.ues_no_rsn:
+    mov rdi, [rbp - UES_RSN_STR]
+    test rdi, rdi
+    jz .ues_ret0
+    call obj_decref
+.ues_ret0:
     xor eax, eax
     pop rbx
     leave
     ret
 END_FUNC unicode_error_str
+
+;; ============================================================================
+;; exc_reduce_state(rdi = PyExceptionObject *self)
+;; -> rax = dict (or 0 if empty), rdx = 1 if owned copy else 0 if borrowed
+;; For AttributeError, omits 'obj' from the pickled state (GH-103352).
+;; ============================================================================
+ERS_SELF  equ 8
+ERS_DICT  equ 16
+ERS_KEY   equ 24
+ERS_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
+DEF_FUNC exc_reduce_state, ERS_FRAME
+    mov [rbp - ERS_SELF], rdi
+    mov rax, [rdi + PyExceptionObject.exc_dict]
+    test rax, rax
+    jz .ers_none
+    cmp qword [rax + PyDictObject.ob_size], 0
+    je .ers_none
+    mov [rbp - ERS_DICT], rax
+
+    ; Only AttributeError strips 'obj'
+    lea rsi, [rel exc_AttributeError_type]
+    call exc_isinstance         ; err: static type
+    test eax, eax
+    jz .ers_borrowed
+
+    CSTRING rdi, "obj"
+    call str_from_cstr_heap
+    test rax, rax
+    jz .ers_borrowed
+    mov [rbp - ERS_KEY], rax
+    mov rdi, [rbp - ERS_DICT]
+    mov rsi, rax
+    call dict_get               ; err: str key lookup never raises
+    test rax, rax
+    jz .ers_drop_key_borrowed
+
+    ; Copy exc_dict and delete 'obj'
+    mov rdi, [rbp - ERS_DICT]
+    call dict_copy_shallow      ; err: checked below
+    test rax, rax
+    jz .ers_drop_key_borrowed
+    mov [rbp - ERS_DICT], rax
+    mov rdi, rax
+    mov rsi, [rbp - ERS_KEY]
+    call dict_del               ; err: key is known present
+    mov rdi, [rbp - ERS_KEY]
+    call obj_decref
+    mov rax, [rbp - ERS_DICT]
+    cmp qword [rax + PyDictObject.ob_size], 0
+    jne .ers_owned
+    mov rdi, rax
+    call obj_decref
+    jmp .ers_none
+
+.ers_drop_key_borrowed:
+    mov rdi, [rbp - ERS_KEY]
+    call obj_decref
+.ers_borrowed:
+    mov rax, [rbp - ERS_DICT]
+    xor edx, edx
+    leave
+    ret
+.ers_owned:
+    mov edx, 1
+    leave
+    ret
+.ers_none:
+    xor eax, eax
+    xor edx, edx
+    leave
+    ret
+END_FUNC exc_reduce_state
 
 ;; ============================================================================
 ;; exc_method_setstate(rdi = args Value[], rsi = nargs) -> None or 0
@@ -1169,6 +1433,7 @@ ues_quote:    db "'", 0
 ues_codec:    db "' codec can't ", 0
 ues_decode_w: db "decode ", 0
 ues_encode_w: db "encode ", 0
+ues_translate_w: db "can't translate ", 0
 ues_byte:     db "byte 0x", 0
 ues_char:     db "character ", 0
 ues_bytes_pl: db "bytes", 0

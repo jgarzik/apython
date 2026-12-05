@@ -47,6 +47,7 @@ extern member_descr_new
 extern member_descr_type
 extern method_descriptor_type
 extern method_dunder_call
+extern method_wrapper_dunder_call
 extern method_dunder_get
 extern method_dunder_new
 extern method_reduce
@@ -302,7 +303,7 @@ DEF_FUNC init_descr_types, 8            ; 8 + 3 pushes (rbx,r12,r13) = 32 (16-al
     ;; --- method_wrapper_type ("method-wrapper", e.g. (1).__add__) ---
     call dict_new
     mov rbx, rax
-    ADD_FN dm___call__, method_dunder_call
+    ADD_FN dm___call__, method_wrapper_dunder_call
     ADD_FN_N dm___reduce__, method_reduce, 1, 1
     lea rax, [rel method_wrapper_type]
     mov [rax + PyTypeObject.tp_dict], rbx

@@ -689,6 +689,34 @@ DEF_FUNC main, 8
     extern ap_strlen
     call ap_strlen
     mov r13, rax                ; the command's length
+    ; Raw -c command bytes must be valid UTF-8 (matches CPython's run_command
+    ; failing to encode surrogate-escaped undecodable argv bytes).
+    cmp qword [rel cmd_is_stdin], 0
+    jne .cmd_utf8_ok
+    mov rax, [rel cmd_source]
+    lea rcx, [rel main_repl_cmd]
+    cmp rax, rcx
+    je .cmd_utf8_ok
+    lea rcx, [rel main_runmodule_cmd]
+    cmp rax, rcx
+    je .cmd_utf8_ok
+    lea rcx, [rel main_runpath_cmd]
+    cmp rax, rcx
+    je .cmd_utf8_ok
+    mov rdi, rax
+    mov rsi, r13
+    extern bytes_utf8_check
+    call bytes_utf8_check
+    cmp rax, -1
+    je .cmd_utf8_ok
+    add rsp, 8
+    pop r13
+    mov edi, 2
+    lea rsi, [rel main_cmd_decode_err]
+    mov edx, main_cmd_decode_err_len
+    call sys_write
+    jmp .load_failed_ret1
+.cmd_utf8_ok:
     extern str_from_cstr_heap
     CSTRING rdi, "<string>"
     cmp qword [rel cmd_is_stdin], 0
@@ -851,11 +879,60 @@ DEF_FUNC main, 8
     ;
     ; Before it, under -S as well: CPython's importlib, which every import
     ; from here on goes through (lib/_importlib_bootstrap.py says how).
+    ; When a ._pth file replaced sys.path, bootstrap importlib from the
+    ; installation's dynload/stdlib directories without altering sys.path.
+    extern list_new
+    extern list_append
+    extern pc_has_pth
+    extern pc_dynload
+    extern pc_stdlib
+    cmp byte [rel pc_has_pth], 0
+    je .boot_importlib_normal
+    xor edi, edi
+    call list_new
+    push rax                    ; saved override list
+    sub rsp, 8
+    lea rdi, [rel pc_dynload]
+    call str_from_cstr_heap
+    push rax
+    sub rsp, 8
+    mov rdi, [rsp + 24]
+    mov rsi, rax
+    call list_append            ; err: fresh startup list is never being sorted
+    add rsp, 8
+    pop rdi
+    call obj_decref
+    lea rdi, [rel pc_stdlib]
+    call str_from_cstr_heap
+    push rax
+    sub rsp, 8
+    mov rdi, [rsp + 24]
+    mov rsi, rax
+    call list_append            ; err: fresh startup list is never being sorted
+    add rsp, 8
+    pop rdi
+    call obj_decref
+    mov rax, [rsp + 8]
+    mov [gs:ThreadState.import_path_override], rax
+    CSTRING rdi, "import _importlib_bootstrap"
+    mov esi, 27
+    call main_run_startup
+    mov qword [gs:ThreadState.import_path_override], 0
+    mov rdi, [rsp + 8]          ; override list
+    mov [rsp + 8], rax          ; save startup rc across obj_decref
+    call obj_decref
+    add rsp, 8
+    pop rax                     ; startup rc
+    test eax, eax
+    jnz .check_uncaught
+    jmp .boot_importlib_done
+.boot_importlib_normal:
     CSTRING rdi, "import _importlib_bootstrap"
     mov esi, 27
     call main_run_startup
     test eax, eax
     jnz .check_uncaught
+.boot_importlib_done:
     ; Upgrade early bootstrap stdio streams to real _io.TextIOWrapper stacks
     ; (runs even under -S, matching CPython's init_sys_streams).
     CSTRING rdi, "import _io; _io._init_stdio()"
@@ -943,11 +1020,23 @@ DEF_FUNC main, 8
     ; Clean up
     mov rdi, rbx
     call frame_free
-    cmp byte [rel main_sysflags + SF_INTERACTIVE], 0
-    je .check_uncaught
     lea rax, [rel main_repl_cmd]
     cmp [rel cmd_source], rax
     je .check_uncaught
+    cmp byte [rel main_sysflags + SF_INTERACTIVE], 0
+    jne .enter_repl_after
+    xor edi, edi
+    call fileobj_fd_isatty
+    test eax, eax
+    jz .check_uncaught
+    cmp byte [rel main_sysflags + SF_INSPECT], 0
+    jne .enter_repl_after
+    cmp byte [rel main_sysflags + SF_IGNORE_ENV], 0
+    jne .check_uncaught
+    CSTRING rdi, "PYTHONINSPECT"
+    call main_env_set
+    jz .check_uncaught
+.enter_repl_after:
     mov byte [rel main_repl_after_program], 1
 
     ; Check for unhandled exception
@@ -1012,8 +1101,8 @@ DEF_FUNC main, 8
     je .exit_ok
 .run_repl:
     mov byte [rel main_repl_after_program], 0
-    lea rdi, [rel main_repl_cmd]
-    mov esi, main_repl_cmd_len
+    lea rdi, [rel main_repl_inspect_cmd]
+    mov esi, main_repl_inspect_cmd_len
     call main_run_startup
     jmp .check_uncaught
 
@@ -1312,6 +1401,7 @@ DEF_FUNC main, 8
     ; .exit_cleanup DECREFs the globals dict and the code object, and at this
     ; point neither exists -- nothing has been loaded yet.  Return straight out
     ; with the status instead.
+.load_failed_ret1:
     mov eax, 1
     pop r15
     pop r14
@@ -1497,6 +1587,18 @@ DEF_FUNC_LOCAL main_record_xw
     mov qword [rel main_pycache_prefix], 0
     jmp .done
 .chk_int_max:
+    push rdx
+    sub rsp, 8
+    mov rdi, rdx
+    lea rsi, [rel xopt_no_debug_ranges]
+    call ap_strcmp
+    add rsp, 8
+    pop rdx
+    test eax, eax
+    jnz .chk_int_max_real
+    mov byte [rel main_no_debug_ranges], 1
+    jmp .done
+.chk_int_max_real:
     push rdx
     sub rsp, 8
     mov rdi, rdx
@@ -2006,6 +2108,11 @@ DEF_FUNC main_env_flags
     jz .mef_unbuf
     mov [rel main_pycache_prefix], rax
 .mef_unbuf:
+    CSTRING rdi, "PYTHONNODEBUGRANGES"
+    call main_env_set
+    jz .mef_unbuf2
+    mov byte [rel main_no_debug_ranges], 1
+.mef_unbuf2:
     CSTRING rdi, "PYTHONUNBUFFERED"
     call main_env_set
     jz .mef_utf8
@@ -2274,9 +2381,9 @@ DEF_FUNC_LOCAL main_parse_int_max
     ret
 END_FUNC main_parse_int_max
 
-;; main_init_hash_seed() -> seeds hash_seed and sets SF_HASH_RANDOM
+;; main_init_hash_seed() -> seeds 24-byte hash_secret and sets SF_HASH_RANDOM
 DEF_FUNC_LOCAL main_init_hash_seed
-    extern hash_seed
+    extern hash_secret
     extern getrandom
     cmp byte [rel main_sysflags + SF_IGNORE_ENV], 0
     jne .mihs_random
@@ -2318,33 +2425,27 @@ DEF_FUNC_LOCAL main_init_hash_seed
     pop rdi
     test rax, rax
     jnz .mihs_seeded
-    ; PYTHONHASHSEED=0 disables hash randomization
-    mov qword [rel hash_seed], 0
+    ; PYTHONHASHSEED=0 disables hash randomization (24 zero bytes)
+    lea rdi, [rel hash_secret]
+    mov qword [rdi], 0
+    mov qword [rdi + 8], 0
+    mov qword [rdi + 16], 0
     mov byte [rel main_sysflags + SF_HASH_RANDOM], 0
     leave
     ret
 .mihs_seeded:
-    ; SplitMix64 mixing so any seed in [1..2^32-1] gives a full 64-bit seed
-    mov rcx, 0x9e3779b97f4a7c15
-    add rax, rcx
-    mov rdx, rax
-    shr rdx, 30
-    xor rax, rdx
-    mov rcx, 0xbf58476d1ce4e5b9
-    imul rax, rcx
-    mov rdx, rax
-    shr rdx, 27
-    xor rax, rdx
-    mov rcx, 0x94d049bb133111eb
-    imul rax, rcx
-    mov rdx, rax
-    shr rdx, 31
-    xor rax, rdx
-    test rax, rax
-    jnz .mihs_store_seeded
-    mov eax, 1
-.mihs_store_seeded:
-    mov [rel hash_seed], rax
+    ; CPython lcg_urandom(seed, hash_secret, 24)
+    lea rdi, [rel hash_secret]
+    xor ecx, ecx
+.mihs_lcg:
+    imul eax, eax, 214013
+    add eax, 2531011
+    mov edx, eax
+    shr edx, 16
+    mov [rdi + rcx], dl
+    inc ecx
+    cmp ecx, 24
+    jb .mihs_lcg
     mov byte [rel main_sysflags + SF_HASH_RANDOM], 1
     leave
     ret
@@ -2357,14 +2458,10 @@ DEF_FUNC_LOCAL main_init_hash_seed
     add rsp, 8
     pop rax
 .mihs_random:
-    lea rdi, [rel hash_seed]
-    mov esi, 8
+    lea rdi, [rel hash_secret]
+    mov esi, 24
     xor edx, edx
     call getrandom
-    cmp qword [rel hash_seed], 0
-    jne .mihs_rand_ok
-    mov qword [rel hash_seed], 1
-.mihs_rand_ok:
     mov byte [rel main_sysflags + SF_HASH_RANDOM], 1
     leave
     ret
@@ -2746,6 +2843,8 @@ global main_skip_first_line
 main_skip_first_line: resb 1
 global main_unbuffered
 main_unbuffered: resb 1
+global main_no_debug_ranges
+main_no_debug_ranges: resb 1
 main_utf8_override: resb 1
 main_int_max_set: resb 1
 main_force_hash_random: resb 1
@@ -2778,11 +2877,17 @@ chbp_v_default:     db "default", 0
 chbp_v_always:      db "always", 0
 chbp_v_never:       db "never", 0
 xopt_warn_def_enc:  db "warn_default_encoding", 0
+xopt_no_debug_ranges: db "no_debug_ranges", 0
 xopt_pycache_pref:  db "pycache_prefix", 0
 xopt_int_max_str_digits: db "int_max_str_digits", 0
-main_repl_cmd: db "__import__('_repl').interact(__import__('__main__').__dict__)"
+main_repl_cmd: db "__import__('_repl').interact(__import__('__main__').__dict__, True)"
 main_repl_cmd_len equ $ - main_repl_cmd
     db 0
+main_repl_inspect_cmd: db "__import__('_repl').interact(__import__('__main__').__dict__, False)"
+main_repl_inspect_cmd_len equ $ - main_repl_inspect_cmd
+    db 0
+main_cmd_decode_err: db "Unable to decode the command from the command line:", 10, "UnicodeEncodeError: 'utf-8' codec can't encode character: surrogates not allowed", 10
+main_cmd_decode_err_len equ $ - main_cmd_decode_err
 
 section .bss
 global main_orig_argc

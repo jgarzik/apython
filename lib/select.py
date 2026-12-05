@@ -22,6 +22,13 @@ POLLOUT = _c.POLLOUT
 POLLERR = _c.POLLERR
 POLLHUP = _c.POLLHUP
 POLLNVAL = _c.POLLNVAL
+POLLRDNORM = 0x0040
+POLLRDBAND = 0x0080
+POLLWRNORM = 0x0100
+POLLWRBAND = 0x0200
+POLLMSG = 0x0400
+POLLRDHUP = 0x2000
+PIPE_BUF = 4096
 
 EPOLLIN = _c.EPOLLIN
 EPOLLPRI = _c.EPOLLPRI
@@ -42,8 +49,10 @@ EPOLL_CLOEXEC = _c.EPOLL_CLOEXEC
 
 error = OSError
 
-__all__ = ["select", "poll", "error", "POLLIN", "POLLPRI", "POLLOUT",
-           "POLLERR", "POLLHUP", "POLLNVAL"]
+__all__ = ["select", "poll", "epoll", "error", "PIPE_BUF",
+           "POLLIN", "POLLPRI", "POLLOUT", "POLLERR", "POLLHUP", "POLLNVAL",
+           "POLLRDNORM", "POLLRDBAND", "POLLWRNORM", "POLLWRBAND",
+           "POLLMSG", "POLLRDHUP"]
 
 
 def _fileno(obj):
@@ -56,7 +65,10 @@ def _fileno(obj):
     if isinstance(obj, int):
         fd = obj
     else:
-        fd = obj.fileno()
+        fileno = getattr(obj, "fileno", None)
+        if fileno is None:
+            raise TypeError("argument must be an int, or have a fileno() method.")
+        fd = fileno()
         if not isinstance(fd, int):
             raise TypeError("fileno() returned a non-integer")
     if fd < 0:
@@ -89,6 +101,8 @@ def select(rlist, wlist, xlist, timeout=None):
     if timeout is None:
         ms = -1
     else:
+        if isinstance(timeout, (str, bytes, bytearray)):
+            raise TypeError("timeout must be a real number, not %s" % type(timeout).__name__)
         timeout = float(timeout)
         if timeout < 0:
             raise ValueError("timeout must be non-negative")
@@ -98,18 +112,21 @@ def select(rlist, wlist, xlist, timeout=None):
             ms += 1
 
     revents = _c.poll(flat, ms)
+    for got in revents:
+        if got & POLLNVAL:
+            raise OSError(9, "Bad file descriptor")
     out = ([], [], [])
     for i in range(len(entries)):
         obj, which = entries[i]
         got = revents[i]
         if which == 0:
-            if got & (POLLIN | POLLHUP | POLLERR | POLLNVAL):
+            if got & (POLLIN | POLLHUP | POLLERR):
                 out[0].append(obj)
         elif which == 1:
-            if got & (POLLOUT | POLLERR | POLLNVAL):
+            if got & (POLLOUT | POLLERR):
                 out[1].append(obj)
         else:
-            if got & (POLLPRI | POLLNVAL):
+            if got & POLLPRI:
                 out[2].append(obj)
     return out
 
@@ -125,11 +142,11 @@ def select(rlist, wlist, xlist, timeout=None):
 select = staticmethod(select)
 
 
-class poll:
+class _poll:
     """The poll object: a registry of descriptors and the events wanted."""
 
-    def __init__(self):
-        self._fds = {}
+    def __new__(cls, *args, **kwargs):
+        raise TypeError("cannot create 'select.poll' instances")
 
     def register(self, fd, eventmask=None):
         if eventmask is None:
@@ -167,6 +184,21 @@ class poll:
             if revents[i]:
                 out.append((fds[i][0], revents[i]))
         return out
+
+
+_poll.__name__ = "poll"
+_poll.__qualname__ = "poll"
+
+
+def poll():
+    obj = object.__new__(_poll)
+    obj._fds = {}
+    return obj
+
+
+# Non-binding callable so class attributes like selectors.PollSelector._selector_cls = select.poll
+# do not bind self.
+poll = staticmethod(poll)
 
 
 class epoll:

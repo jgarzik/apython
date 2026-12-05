@@ -18,6 +18,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "opcodes.inc"
 
 extern opcode_table
 extern opcode_dispatch_table
@@ -71,12 +72,39 @@ section .text
 ;; releases it if the generator never resumes.
 ;; ============================================================================
 DEF_FUNC_BARE op_push_exc_info
+    PUBLISH_FRAME
     ; TOS = new exception
     VPOP rax                 ; rax = new exception
 
-    ; One more exception this frame is handling and has not put down.  What
-    ; eval_return reads to decide whether the frame keeps the global on its
-    ; way out, or merely gives back the one it borrowed from its caller.
+    ; Check if this is the outermost except block of a generator/coroutine/
+    ; asyncgen frame (exc_depth == 0). If so, do not capture the caller's
+    ; handled_exception onto the generator's value stack (it would leak across
+    ; a yield after the caller exits its except block; bpo-28884). Instead push
+    ; None and release the borrowed reference to the caller's handled_exception.
+    cmp dword [r12 + PyFrame.exc_depth], 0
+    jne .pei_normal
+    mov rcx, [r12 + PyFrame.code]
+    test dword [rcx + PyCodeObject.co_flags], CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR
+    jz .pei_normal
+
+    mov dword [r12 + PyFrame.exc_depth], 1
+    mov rcx, [r15 + ThreadState.handled_exception]
+    lea rdx, [rel none_singleton]
+    INCREF_VM rdx
+    VPUSH_PTR rdx            ; push None (sentinel for caller's exc)
+    INCREF_VM rax
+    mov [r15 + ThreadState.handled_exception], rax
+    VPUSH_PTR rax            ; push new exc
+    test rcx, rcx
+    jz .pei_done
+    PUBLISH_SP_VM
+    mov rdi, rcx
+    call obj_decref
+.pei_done:
+    DISPATCH
+
+.pei_normal:
+    ; One more exception this frame is handling and has not put down.
     inc dword [r12 + PyFrame.exc_depth]
 
     ; Push the previous handled_exception (or None if NULL)
@@ -107,15 +135,7 @@ DEF_FUNC_BARE op_pop_except
     dec dword [r12 + PyFrame.exc_depth]
 
     ; Install the restored exception FIRST, and only then release the one it
-    ; replaces.  That release runs arbitrary code -- a __del__ on anything the
-    ; dying exception still holds -- and entering a Python frame swaps
-    ; handled_exception into PyFrame.exc_state and back, counting it both
-    ; times.  With the global still pointing at an object at refcount 0, that
-    ; took it 0 -> 1 -> 0 and ran obj_dealloc on it a SECOND time; the symptom
-    ; was a SIGSEGV in gc_list_remove from the outer dealloc, whose block had
-    ; been freed and reused underneath it.  `AttributeError.obj` is what made
-    ; it reachable -- it is the first thing to put an arbitrary object, and so
-    ; an arbitrary __del__, inside an exception.
+    ; replaces.
     mov rcx, [r15 + ThreadState.handled_exception]    ; the one being taken down
     lea rdx, [rel none_singleton]
     cmp rax, rdx
@@ -124,6 +144,22 @@ DEF_FUNC_BARE op_pop_except
     xor eax, eax                        ; and nothing is left over to release
     jmp .pe_release
 .pe_none:
+    ; Leaving the outermost except block of a generator/coroutine/asyncgen
+    ; restores the CURRENT caller's handled_exception (saved at eval_base_rsp),
+    ; which is 0 if the caller has since exited its own except block.
+    cmp dword [r12 + PyFrame.exc_depth], 0
+    jne .pe_none_clear
+    mov r8, [r12 + PyFrame.code]
+    test dword [r8 + PyCodeObject.co_flags], CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR
+    jz .pe_none_clear
+    mov r8, [r15 + ThreadState.eval_base_rsp]
+    mov r8, [r8]                        ; caller's handled_exception (or 0)
+    test r8, r8
+    jz .pe_none_clear
+    INCREF_VM r8
+    mov [r15 + ThreadState.handled_exception], r8
+    jmp .pe_release
+.pe_none_clear:
     ; None on the stack means there was nothing being handled; the None is
     ; still this handler's to release.
     mov qword [r15 + ThreadState.handled_exception], 0
@@ -274,6 +310,17 @@ DEF_FUNC op_check_eg_match, CEM_FRAME
     mov rdx, [rbp - CEM_TMP1]
     call eg_new
     mov [rbp - CEM_MATCH], rax  ; match_eg
+
+    ; Attach current frame traceback to newly wrapped ExceptionGroup (gh-128799)
+    mov rdi, rax
+    mov rsi, [r12 + PyFrame.code]
+    lea rdx, [rsi + PyCodeObject.co_code]
+    mov rcx, [r12 + PyFrame.disp_ip]
+    sub rcx, rdx
+    mov rdx, rcx
+    mov rcx, r12
+    extern traceback_here
+    call traceback_here
 
     ; DECREF temp empty str (eg_new INCREFed it)
     mov rdi, [rbp - CEM_TMP2]

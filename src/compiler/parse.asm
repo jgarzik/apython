@@ -347,13 +347,20 @@ DEF_FUNC par_syntax_error, PS_FRAME
     jne .ps_here
 .ps_at_end:
     cmp dword [rbx + Comp.lex + Lexer.paren_depth], 0
-    je .ps_here
+    je .ps_check_incomp
     mov rdi, rbx
     call par_unclosed
     xor eax, eax
     pop rbx
     leave
     ret
+.ps_check_incomp:
+    test dword [rbx + Comp.comp_flags], PYCF_ALLOW_INCOMPLETE_INPUT
+    jz .ps_here
+    cmp eax, TOK_ENDMARKER
+    jne .ps_here
+    CSTRING rcx, "incomplete input"
+    mov [rbp - PS_MSG], rcx
 
 .ps_here:
     ; The span covers the WHOLE token, which is what CPython underlines: it
@@ -450,6 +457,10 @@ DEF_FUNC par_unclosed, PU_FRAME
     mov ecx, [rbx + Comp.lex + Lexer.open_line + rcx*4]
     mov r9d, ecx
     mov r10d, -1                        ; CPython's end_offset here is 0
+    test dword [rbx + Comp.comp_flags], PYCF_ALLOW_INCOMPLETE_INPUT
+    jz .pu_emit
+    CSTRING rdx, "incomplete input"
+.pu_emit:
     mov rdi, rbx
     lea rsi, [rel exc_SyntaxError_type]
     call comp_error_span
@@ -2783,6 +2794,8 @@ DEF_FUNC in_call, ICL_FRAME
     cmp dword [rax + AstSpan.end_lineno], -1
     je .bge_emit
     mov r9d, [rax + AstSpan.end_lineno]
+    cmp r9d, ecx
+    jne .bge_emit
     mov r10d, [rax + AstSpan.end_col]
 .bge_emit:
     mov rdi, rbx

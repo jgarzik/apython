@@ -1292,20 +1292,32 @@ END_FUNC psys_lockf
 DEF_FUNC_LOCAL psys_makedev, 16
     push rbx
     push r12
+    NO_KEYWORDS_RET "makedev() takes no keyword arguments", .md_fail
     cmp rsi, 2
     jne .md_argerr
     mov rbx, rdi
     mov rdi, [rbx]
     call obj_as_index
     ERR_M1 .md_fail
-    test rax, rax
+    cmp rax, -1
     jl .md_neg
-    mov r12, rax                ; major
+    je .md_maj_ok
+    mov rcx, 0xFFFFFFFF
+    cmp rax, rcx
+    ja .md_ovf
+.md_maj_ok:
+    mov r12d, eax               ; major zero-extended to uint32 in r12
     mov rdi, [rbx + 8]
     call obj_as_index
     ERR_M1 .md_fail
-    test rax, rax
+    cmp rax, -1
     jl .md_neg
+    je .md_min_ok
+    mov rcx, 0xFFFFFFFF
+    cmp rax, rcx
+    ja .md_ovf
+.md_min_ok:
+    mov eax, eax                ; minor zero-extended to uint32 in rax
     ; Linux dev_t = (min & 0xff) | ((maj & 0xfff) << 8) | ((min & ~0xff) << 12) | ((maj & ~0xfff) << 32)
     mov rcx, rax
     and rcx, 0xFF
@@ -1313,14 +1325,36 @@ DEF_FUNC_LOCAL psys_makedev, 16
     and rdx, 0xFFF
     shl rdx, 8
     or rcx, rdx
-    mov rdx, rax
-    and rdx, ~0xFF
+    mov edx, eax
+    and edx, 0xFFFFFF00
     shl rdx, 12
     or rcx, rdx
-    mov rdx, r12
-    and rdx, ~0xFFF
+    mov edx, r12d
+    and edx, 0xFFFFF000
     shl rdx, 32
     or rcx, rdx
+    cmp rcx, -1
+    je .md_i64
+    test rcx, rcx
+    jns .md_i64
+    mov rbx, rcx
+    xor edi, edi
+    extern int_from_i64_gmp
+    call int_from_i64_gmp
+    mov rdi, rax
+    extern int_promote_mpz
+    INT_NEED_MPZ rdi
+    lea rdi, [rax + PyIntObject.mpz]
+    mov rsi, rbx
+    mov rbx, rax
+    extern __gmpz_set_ui
+    call __gmpz_set_ui wrt ..plt
+    mov rax, rbx
+    pop r12
+    pop rbx
+    leave
+    ret
+.md_i64:
     mov rdi, rcx
     call val_from_i64
     pop r12
@@ -1328,7 +1362,11 @@ DEF_FUNC_LOCAL psys_makedev, 16
     leave
     ret
 .md_neg:
-    SET_EXC exc_ValueError_type, "major and minor must be non-negative"
+    extern exc_OverflowError_type
+    SET_EXC exc_OverflowError_type, "can't convert negative int to unsigned"
+    jmp .md_fail
+.md_ovf:
+    SET_EXC exc_OverflowError_type, "Python int too large to convert to C unsigned int"
     jmp .md_fail
 .md_argerr:
     CSTRING rdi, "makedev() takes exactly 2 arguments ("
@@ -1350,8 +1388,9 @@ DEF_FUNC_LOCAL psys_major, 16
     mov rdi, [rdi]
     call obj_as_index
     ERR_M1 .maj_fail
-    test rax, rax
-    js .maj_neg
+    cmp rax, -1
+    jl .maj_neg
+    je .maj_nodev
     mov rcx, rax
     shr rcx, 8
     and rcx, 0xFFF
@@ -1359,6 +1398,11 @@ DEF_FUNC_LOCAL psys_major, 16
     and rax, ~0xFFF
     or rcx, rax
     mov rdi, rcx
+    call val_from_i64
+    leave
+    ret
+.maj_nodev:
+    mov rdi, -1
     call val_from_i64
     leave
     ret
@@ -1383,14 +1427,20 @@ DEF_FUNC_LOCAL psys_minor, 16
     mov rdi, [rdi]
     call obj_as_index
     ERR_M1 .min_fail
-    test rax, rax
-    js .min_neg
+    cmp rax, -1
+    jl .min_neg
+    je .min_nodev
     mov rcx, rax
     and rcx, 0xFF
     shr rax, 12
     and rax, ~0xFF
     or rcx, rax
     mov rdi, rcx
+    call val_from_i64
+    leave
+    ret
+.min_nodev:
+    mov rdi, -1
     call val_from_i64
     leave
     ret
@@ -1450,9 +1500,10 @@ DEF_FUNC_LOCAL psys_mkfifo, MK_FRAME
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "dir_fd"
     call ap_strcmp
+    mov ecx, eax
     pop r9
     pop rax
-    test eax, eax
+    test ecx, ecx
     jnz .mf_kw_mode
     lea rcx, [rel none_singleton]
     cmp r9, rcx
@@ -1477,9 +1528,10 @@ DEF_FUNC_LOCAL psys_mkfifo, MK_FRAME
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "mode"
     call ap_strcmp
+    mov ecx, eax
     pop r9
     pop rax
-    test eax, eax
+    test ecx, ecx
     jnz .mf_kw_path
     push rax
     sub rsp, 8
@@ -1501,9 +1553,10 @@ DEF_FUNC_LOCAL psys_mkfifo, MK_FRAME
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "path"
     call ap_strcmp
+    mov ecx, eax
     pop r9
     pop rax
-    test eax, eax
+    test ecx, ecx
     jnz .mf_badkw
     mov [rbp - MK_PVAL], r9
 .mf_kw_next:
@@ -1617,9 +1670,10 @@ DEF_FUNC_LOCAL psys_mknod, MK_FRAME
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "dir_fd"
     call ap_strcmp
+    mov ecx, eax
     pop r9
     pop rax
-    test eax, eax
+    test ecx, ecx
     jnz .mn_kw_mode
     lea rcx, [rel none_singleton]
     cmp r9, rcx
@@ -1644,9 +1698,10 @@ DEF_FUNC_LOCAL psys_mknod, MK_FRAME
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "mode"
     call ap_strcmp
+    mov ecx, eax
     pop r9
     pop rax
-    test eax, eax
+    test ecx, ecx
     jnz .mn_kw_dev
     push rax
     sub rsp, 8
@@ -1668,9 +1723,10 @@ DEF_FUNC_LOCAL psys_mknod, MK_FRAME
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "device"
     call ap_strcmp
+    mov ecx, eax
     pop r9
     pop rax
-    test eax, eax
+    test ecx, ecx
     jnz .mn_kw_path
     push rax
     sub rsp, 8
@@ -1692,9 +1748,10 @@ DEF_FUNC_LOCAL psys_mknod, MK_FRAME
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "path"
     call ap_strcmp
+    mov ecx, eax
     pop r9
     pop rax
-    test eax, eax
+    test ecx, ecx
     jnz .mn_badkw
     mov [rbp - MK_PVAL], r9
 .mn_kw_next:

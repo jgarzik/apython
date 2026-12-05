@@ -1602,7 +1602,7 @@ float_info_v3: dq 0x0010000000000000    ; 2.2250738585072014e-308
 global float_info_v8
 float_info_v8: dq 0x3CB0000000000000    ; 2.220446049250313e-16
 global hash_info_v5
-hash_info_v5: db "fnv", 0
+hash_info_v5: db "siphash13", 0
 
 ;; ============================================================================
 ;; sys.thread_info.  Three fields, as CPython's is: the thread library, how

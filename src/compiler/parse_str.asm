@@ -201,10 +201,12 @@ DEF_FUNC par_escape_one, PSE_FRAME
     cmp al, 'N'
     je .e_named
 .e_unknown:
-    ; An unrecognised escape keeps the backslash and records at most one
+    ; An unrecognised ASCII escape keeps the backslash and records at most one
     ; SyntaxWarning per string literal (matching CPython's warn_invalid_escape).
     push rax
     sub rsp, 8
+    test al, 0x80
+    jnz .e_unknown_nowarn
     cmp dword [rbx + Comp.str_warned], 0
     jne .e_unknown_nowarn
     mov dword [rbx + Comp.str_warned], 1
@@ -228,9 +230,19 @@ DEF_FUNC par_escape_one, PSE_FRAME
     mov eax, [rbx + Comp.tok_idx]
     mov rdx, [rbx + Comp.tokens + Buf.data]
     imul rax, rax, Token_size
-    mov edx, [rdx + rax + Token.lineno]
+    add rdx, rax                        ; rdx = Token*
+    mov r8d, [rdx + Token.lineno]
+    mov ecx, [rdx + Token.col]
+    mov r9d, [rdx + Token.len]
+    add r9d, ecx                        ; end_col (single-line)
+    push rdx
+    sub rsp, 8
     mov rdi, rbx
-    call comp_warn
+    mov edx, r8d                        ; lineno
+    extern comp_warn_span
+    call comp_warn_span
+    add rsp, 8
+    pop rdx
 .e_unknown_nowarn:
     mov rdi, [rbp - PSE_OUT]
     mov esi, 92
@@ -312,9 +324,19 @@ DEF_FUNC par_escape_one, PSE_FRAME
     mov eax, [rbx + Comp.tok_idx]
     mov rdx, [rbx + Comp.tokens + Buf.data]
     imul rax, rax, Token_size
-    mov edx, [rdx + rax + Token.lineno]
+    add rdx, rax                        ; rdx = Token*
+    mov r8d, [rdx + Token.lineno]
+    mov ecx, [rdx + Token.col]
+    mov r9d, [rdx + Token.len]
+    add r9d, ecx                        ; end_col (single-line)
+    push rdx
+    sub rsp, 8
     mov rdi, rbx
-    call comp_warn
+    mov edx, r8d                        ; lineno
+    extern comp_warn_span
+    call comp_warn_span
+    add rsp, 8
+    pop rdx
 .oct_emit:
     mov rdi, [rbp - PSE_OUT]
     mov rsi, [rbp - PSE_ACC]
@@ -507,9 +529,12 @@ DEF_FUNC par_string_body, PB_FRAME
     mov rbx, rdi
     mov [rbp - PB_TOK], rsi
     mov [rbp - PB_OUT], rdx
-    mov dword [rbx + Comp.str_warned], 0
-
     movzx eax, word [rsi + Token.flags]
+    xor ecx, ecx
+    test eax, TF_STR_WARNED
+    setnz cl
+    mov [rbx + Comp.str_warned], ecx
+
     xor ecx, ecx
     test eax, TF_STR_RAW
     setnz cl

@@ -5,9 +5,8 @@ difference is, why the tree is the way it is, and what changing it would cost.
 
 **None of these is a ruling.**  Each is a description of a choice made at the
 time, kept so that revisiting it starts from the reasoning rather than from
-scratch.  `ROADMAP.md` is what decides the order of work, and the REPL entry
-here is scheduled there because CPython's test suite asks about it.
-An entry leaves this file in the commit that closes it.
+scratch.  `ROADMAP.md` decides the order of work, and an entry leaves this
+file in the commit that closes it.
 
 ## Object layout and introspection
 
@@ -151,15 +150,6 @@ The multibyte codec modules use Python state machines and lazy maps generated
 from CPython 3.12.9. The standard-library encoding wrappers use their existing
 codec, incremental and stream interfaces. The CPython internals that pass
 mapping and codec capsules between C extensions are specific to that ABI.
-
-## Interactive console
-
-A terminal on stdin or `-i` starts the console. It preserves the main
-namespace after a script and flushes stdout before writing each prompt to
-stderr. Expression values go through `sys.displayhook`.
-
-CPython's incomplete-input compiler flags, readline, the interactive input
-hook, `PYTHONINSPECT` and `PYTHONSTARTUP` are still pending.
 
 ## The alias modules in lib/
 

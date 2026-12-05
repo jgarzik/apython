@@ -326,9 +326,11 @@ DEF_FUNC posix_register_at_fork, PRF_FRAME
     mov rdi, [rel pm_atfork_parent]
 .prf_append:
     mov rsi, [rbx + rcx*8]              ; the callable
-    lea rax, [rel none_singleton]
-    cmp rsi, rax
-    je .prf_next
+    V_TEST_PTR rsi, rax
+    ja .prf_not_call
+    mov rax, [rsi + PyObject.ob_type]
+    cmp qword [rax + PyTypeObject.tp_call], 0
+    je .prf_not_call
     extern list_append
     call list_append          ; err: the three fork-hook lists are private to this module
 .prf_next:
@@ -342,6 +344,8 @@ DEF_FUNC posix_register_at_fork, PRF_FRAME
     pop rbx
     leave
     ret
+.prf_not_call:
+    FAIL exc_TypeError_type, "callable must be callable", .prf_fail
 .prf_none:
     FAIL exc_TypeError_type, "At least one argument is required.", .prf_fail
 .prf_positional:
@@ -529,18 +533,42 @@ PXV_MAX   equ 256
 ; each slot names the DEEPEST word -- naming argv's 32 put its first pointer
 ; over PXV_ARGS and its second over PXV_PATH.
 PXV_ENVBUF_SLOT equ 48
-PXV_VEC   equ 56 + (PXV_MAX + 1) * 8
+PXV_ISFD  equ 56
+PXV_FD    equ 64
+PXV_VEC   equ 72 + (PXV_MAX + 1) * 8
 PXV_ENV   equ PXV_VEC + (PXV_MAX + 1) * 8
 PXV_FRAME equ ((PXV_ENV + 15) / 16) * 16 + 8    ; + 1 push (rbx) = 16-aligned
 DEF_FUNC posix_execv, PXV_FRAME
     push rbx
     mov qword [rbp - PXV_OWNED], 0
     mov qword [rbp - PXV_ENVBUF_SLOT], 0
+    mov qword [rbp - PXV_ISFD], 0
     cmp rsi, 2
     jl .pxv_argerr
     mov [rbp - PXV_NARGS], rsi
     mov rbx, rdi
 
+    ; execve(fd, args, env): accept an integer fd via execveat(AT_EMPTY_PATH).
+    cmp rsi, 3
+    jl .pxv_path_only
+    mov rdi, [rbx]
+    V_IS_INT rdi, rax
+    jae .pxv_as_fd
+    V_TEST_PTR rdi, rax
+    ja .pxv_path_only
+    test rdi, rdi
+    jz .pxv_path_only
+    mov rax, [rdi + PyObject.ob_type]
+    test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_INT_SUBCLASS
+    jz .pxv_path_only
+.pxv_as_fd:
+    extern obj_as_index
+    call obj_as_index
+    ERR_M1 .pxv_fail
+    mov [rbp - PXV_FD], rax
+    mov qword [rbp - PXV_ISFD], 1
+    jmp .pxv_have_target
+.pxv_path_only:
     mov rdi, [rbx]
     xor esi, esi
     mov edx, -1                         ; every kind posix_path_arg takes
@@ -548,6 +576,7 @@ DEF_FUNC posix_execv, PXV_FRAME
     ERR_NULL .pxv_fail
     mov [rbp - PXV_PATH], rax
     mov [rbp - PXV_OWNED], rdx
+.pxv_have_target:
 
     mov rdi, [rbx + 8]
     lea rsi, [rbp - PXV_VEC]
@@ -579,9 +608,21 @@ DEF_FUNC posix_execv, PXV_FRAME
     mov rdx, rax
     push rdx
     sub rsp, 8
+    cmp qword [rbp - PXV_ISFD], 0
+    jne .pxv_map_execveat
     mov rdi, [rbp - PXV_PATH]
     lea rsi, [rbp - PXV_VEC]
     call sys_execve
+    jmp .pxv_map_done
+.pxv_map_execveat:
+    mov r10, rdx                        ; envp
+    mov rdi, [rbp - PXV_FD]
+    CSTRING rsi, ""
+    lea rdx, [rbp - PXV_VEC]            ; argv
+    mov r8d, 0x1000                     ; AT_EMPTY_PATH
+    mov eax, 322                        ; SYS_execveat
+    syscall
+.pxv_map_done:
     pop r8
     pop rdi
     push rax
@@ -598,9 +639,21 @@ DEF_FUNC posix_execv, PXV_FRAME
     ERR_NULL .pxv_fail
     lea rdx, [rbp - PXV_ENV]
 .pxv_have_env:
+    cmp qword [rbp - PXV_ISFD], 0
+    jne .pxv_do_execveat
     mov rdi, [rbp - PXV_PATH]
     lea rsi, [rbp - PXV_VEC]
     call sys_execve
+    jmp .pxv_after_exec
+.pxv_do_execveat:
+    mov r10, rdx                        ; envp
+    mov rdi, [rbp - PXV_FD]
+    CSTRING rsi, ""
+    lea rdx, [rbp - PXV_VEC]            ; argv
+    mov r8d, 0x1000                     ; AT_EMPTY_PATH
+    mov eax, 322                        ; SYS_execveat
+    syscall
+.pxv_after_exec:
     ; Only ever reached on failure.
     POSIX_CHECK_RET rax, 0, .pxv_fail
 .pxv_fail:
@@ -1668,3 +1721,267 @@ DEF_FUNC posix_pidfd_open, PFO_FRAME
     leave
     ret
 END_FUNC posix_pidfd_open
+
+;; ============================================================================
+;; posix.getpriority(which, who) -> int
+;; Linux SYS_getpriority (140) returns (20 - nice) in 1..40 on success.
+;; Fails: 0
+;; ============================================================================
+global posix_getpriority
+PGP_WHICH equ 8
+PGP_FRAME equ 16                ; + 2 pushes = 32, 16-aligned
+DEF_FUNC posix_getpriority, PGP_FRAME
+    push rbx
+    push r12
+    NO_KEYWORDS_RET "getpriority() takes no keyword arguments", .pgp_fail
+    cmp rsi, 2
+    jne .pgp_arity
+    mov rbx, rdi
+    mov rdi, [rbx]
+    call posix_int_arg
+    ERR_M1 .pgp_fail
+    movsxd rcx, eax
+    cmp rax, rcx
+    jne .pgp_ovf
+    mov [rbp - PGP_WHICH], rax
+    mov rdi, [rbx + 8]
+    call posix_int_arg
+    ERR_M1 .pgp_fail
+    movsxd rcx, eax
+    cmp rax, rcx
+    jne .pgp_ovf
+    mov rsi, rax
+    mov rdi, [rbp - PGP_WHICH]
+    mov eax, 140                ; SYS_getpriority
+    syscall
+    POSIX_CHECK_RET rax, 0, .pgp_fail
+    mov edi, 20
+    sub rdi, rax
+    call val_from_i64
+    pop r12
+    pop rbx
+    leave
+    ret
+.pgp_ovf:
+    extern exc_OverflowError_type
+    FAIL exc_OverflowError_type, "Python int too large to convert to C int", .pgp_fail
+.pgp_arity:
+    FAIL exc_TypeError_type, "getpriority() takes exactly 2 arguments", .pgp_fail
+.pgp_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC posix_getpriority
+
+;; ============================================================================
+;; posix.setpriority(which, who, priority) -> None
+;; Linux SYS_setpriority (141)
+;; Fails: 0
+;; ============================================================================
+global posix_setpriority
+PSP2_WHICH equ 8
+PSP2_WHO   equ 16
+PSP2_FRAME equ 16               ; + 2 pushes = 32, 16-aligned
+DEF_FUNC posix_setpriority, PSP2_FRAME
+    push rbx
+    push r12
+    NO_KEYWORDS_RET "setpriority() takes no keyword arguments", .psp2_fail
+    cmp rsi, 3
+    jne .psp2_arity
+    mov rbx, rdi
+    mov rdi, [rbx]
+    call posix_int_arg
+    ERR_M1 .psp2_fail
+    movsxd rcx, eax
+    cmp rax, rcx
+    jne .psp2_ovf
+    mov [rbp - PSP2_WHICH], rax
+    mov rdi, [rbx + 8]
+    call posix_int_arg
+    ERR_M1 .psp2_fail
+    movsxd rcx, eax
+    cmp rax, rcx
+    jne .psp2_ovf
+    mov [rbp - PSP2_WHO], rax
+    mov rdi, [rbx + 16]
+    call posix_int_arg
+    ERR_M1 .psp2_fail
+    movsxd rcx, eax
+    cmp rax, rcx
+    jne .psp2_ovf
+    mov rdx, rax
+    mov rdi, [rbp - PSP2_WHICH]
+    mov rsi, [rbp - PSP2_WHO]
+    mov eax, 141                ; SYS_setpriority
+    syscall
+    POSIX_CHECK_RET rax, 0, .psp2_fail
+    lea rax, [rel none_singleton]
+    INCREF rax
+    pop r12
+    pop rbx
+    leave
+    ret
+.psp2_ovf:
+    FAIL exc_OverflowError_type, "Python int too large to convert to C int", .psp2_fail
+.psp2_arity:
+    FAIL exc_TypeError_type, "setpriority() takes exactly 3 arguments", .psp2_fail
+.psp2_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC posix_setpriority
+
+;; ============================================================================
+;; posix.unshare(flags) -> None
+;; Linux SYS_unshare (272)
+;; Fails: 0
+;; ============================================================================
+global posix_unshare
+DEF_FUNC posix_unshare, 16
+    NO_KEYWORDS_RET "unshare() takes no keyword arguments", .punsh_fail
+    cmp rsi, 1
+    jne .punsh_arity
+    mov rdi, [rdi]
+    call posix_int_arg
+    ERR_M1 .punsh_fail
+    movsxd rcx, eax
+    cmp rax, rcx
+    jne .punsh_ovf
+    mov rdi, rax
+    mov eax, 272                ; SYS_unshare
+    syscall
+    POSIX_CHECK_RET rax, 0, .punsh_fail
+    lea rax, [rel none_singleton]
+    INCREF rax
+    leave
+    ret
+.punsh_ovf:
+    FAIL exc_OverflowError_type, "Python int too large to convert to C int", .punsh_fail
+.punsh_arity:
+    FAIL exc_TypeError_type, "unshare() takes exactly 1 argument", .punsh_fail
+.punsh_fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC posix_unshare
+
+;; ============================================================================
+;; posix.tcsetpgrp(fd, pgid) -> None
+;; Fails: 0
+;; ============================================================================
+global posix_tcsetpgrp
+PTS_FD    equ 8
+PTS_FRAME equ 16                ; + 2 pushes = 32, 16-aligned
+DEF_FUNC posix_tcsetpgrp, PTS_FRAME
+    push rbx
+    push r12
+    NO_KEYWORDS_RET "tcsetpgrp() takes no keyword arguments", .pts_fail
+    cmp rsi, 2
+    jne .pts_arity
+    mov rbx, rdi
+    mov rdi, [rbx]
+    call posix_int_arg
+    ERR_M1 .pts_fail
+    movsxd rcx, eax
+    cmp rax, rcx
+    jne .pts_ovf
+    mov [rbp - PTS_FD], rax
+    mov rdi, [rbx + 8]
+    call posix_int_arg
+    ERR_M1 .pts_fail
+    movsxd rcx, eax
+    cmp rax, rcx
+    jne .pts_ovf
+    mov esi, eax
+    mov edi, [rbp - PTS_FD]
+    extern tcsetpgrp
+    call tcsetpgrp wrt ..plt
+    test eax, eax
+    js .pts_errno
+    lea rax, [rel none_singleton]
+    INCREF rax
+    pop r12
+    pop rbx
+    leave
+    ret
+.pts_errno:
+    extern __errno_location
+    call __errno_location wrt ..plt
+    mov edi, [rax]
+    xor esi, esi
+    extern set_oserror
+    call set_oserror
+    jmp .pts_fail
+.pts_ovf:
+    FAIL exc_OverflowError_type, "Python int too large to convert to C int", .pts_fail
+.pts_arity:
+    FAIL exc_TypeError_type, "tcsetpgrp() takes exactly 2 arguments", .pts_fail
+.pts_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC posix_tcsetpgrp
+
+;; ============================================================================
+;; posix.setns(fd, nstype=0) -> None
+;; Linux SYS_setns (308)
+;; Fails: 0
+;; ============================================================================
+global posix_setns
+PSNS_FD    equ 8
+PSNS_FRAME equ 16               ; + 2 pushes = 32, 16-aligned
+DEF_FUNC posix_setns, PSNS_FRAME
+    push rbx
+    push r12
+    NO_KEYWORDS_RET "setns() takes no keyword arguments", .psns_fail
+    cmp rsi, 1
+    jb .psns_arity
+    cmp rsi, 2
+    ja .psns_arity
+    mov rbx, rdi
+    mov r12, rsi
+    mov rdi, [rbx]
+    call posix_int_arg
+    ERR_M1 .psns_fail
+    movsxd rcx, eax
+    cmp rax, rcx
+    jne .psns_ovf
+    mov [rbp - PSNS_FD], rax
+    xor esi, esi
+    cmp r12, 2
+    jb .psns_call
+    mov rdi, [rbx + 8]
+    call posix_int_arg
+    ERR_M1 .psns_fail
+    movsxd rcx, eax
+    cmp rax, rcx
+    jne .psns_ovf
+    mov rsi, rax
+.psns_call:
+    mov rdi, [rbp - PSNS_FD]
+    mov eax, 308                ; SYS_setns
+    syscall
+    POSIX_CHECK_RET rax, 0, .psns_fail
+    lea rax, [rel none_singleton]
+    INCREF rax
+    pop r12
+    pop rbx
+    leave
+    ret
+.psns_ovf:
+    FAIL exc_OverflowError_type, "Python int too large to convert to C int", .psns_fail
+.psns_arity:
+    FAIL exc_TypeError_type, "setns() takes 1 or 2 arguments", .psns_fail
+.psns_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC posix_setns

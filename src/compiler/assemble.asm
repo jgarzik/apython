@@ -869,6 +869,9 @@ DEF_FUNC asm_linetable, AL_FRAME
     ; the code generator was positioned at, so this needs no second opinion
     ; about whether the two belong together.
 .have_line:
+    extern main_no_debug_ranges
+    cmp byte [rel main_no_debug_ranges], 0
+    jne .line_only
     mov edx, [rax + Instr.col]
     test edx, edx
     jl .line_only

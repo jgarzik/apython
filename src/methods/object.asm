@@ -809,11 +809,13 @@ END_FUNC %1_dunder_call
 ; The callable builtins.  Every type with a tp_call needs one, or the ABC
 ; answers False for its instances.
 extern method_type
+extern method_wrapper_type
 extern func_type
 extern builtin_func_type
 extern staticmethod_type
 extern type_type
 DEF_DUNDER_CALL method
+DEF_DUNDER_CALL method_wrapper
 DEF_DUNDER_CALL func
 DEF_DUNDER_CALL builtin_func
 DEF_DUNDER_CALL staticmethod

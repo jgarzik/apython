@@ -226,7 +226,15 @@ DEF_FUNC ps_match, PM_FRAME
     jne .no_dedent
     mov rdi, rbx
     call par_advance
+    jmp .close_ok
 .no_dedent:
+    test dword [rbx + Comp.comp_flags], PYCF_DONT_IMPLY_DEDENT
+    jz .close_ok
+    mov rdi, rbx
+    CSTRING rsi, "invalid syntax"
+    call par_syntax_error
+    jmp .fail
+.close_ok:
     mov rdi, rbx
     mov esi, AST_MATCH
     mov rdx, [rbp - PM_LINE]

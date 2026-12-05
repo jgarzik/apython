@@ -839,6 +839,7 @@ DEF_FUNC cg_except_clauses, CT2_FRAME
     mov ecx, [rax + AstNode.nchild]
     mov [rbp - CT2_N], rcx
     mov qword [rbp - CT2_I], 0
+    mov qword [rbp - CT2_LINE], 0
 .clause_loop:
     mov rax, [rbp - CT2_I]
     cmp rax, [rbp - CT2_N]
@@ -851,9 +852,15 @@ DEF_FUNC cg_except_clauses, CT2_FRAME
     mov rdi, rbx
     call ast_child
     mov [rbp - CT2_NEXT], rax
+    ; Track the last except clause's header line for the trailing RERAISE (PEP 626)
+    mov rdi, rbx
+    mov rsi, rax
+    call ast_at
+    mov eax, [rax + AstNode.lineno]
+    mov [rbp - CT2_LINE], rax
     mov rdi, rbx
     mov rsi, r12
-    mov rdx, rax
+    mov rdx, [rbp - CT2_NEXT]
     mov rcx, [rbp - CT2_END]
     call cg_one_except
     test eax, eax
@@ -862,11 +869,11 @@ DEF_FUNC cg_except_clauses, CT2_FRAME
     jmp .clause_loop
 
 .exhausted:
-    ; No clause matched: put the exception back the way it arrived.
+    ; No clause matched: re-raise at the last except header's line (PEP 626).
     mov rdi, r12
     mov esi, OP_RERAISE
     xor edx, edx
-    xor ecx, ecx                        ; synthetic reraise: NO_LINE
+    mov rcx, [rbp - CT2_LINE]
     call cg_emit
     mov rdi, r12
     call cg_pop_handler

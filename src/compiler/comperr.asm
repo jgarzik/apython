@@ -324,7 +324,7 @@ DEF_FUNC comp_line_text, LT_FRAME
     lea rsi, [rdx + 1]
     push rdi
     sub rsp, 8
-    call str_new_heap
+    call ce_str_utf8_replace
     add rsp, 8
     pop rdi
     push rax
@@ -340,7 +340,7 @@ DEF_FUNC comp_line_text, LT_FRAME
 .lt_make:
     mov rdi, rax
     mov rsi, rdx
-    call str_new_heap
+    call ce_str_utf8_replace
     pop rbx
     leave
     ret
@@ -350,6 +350,107 @@ DEF_FUNC comp_line_text, LT_FRAME
     leave
     ret
 END_FUNC comp_line_text
+
+;; ============================================================================
+;; ce_str_utf8_replace(rdi = const uint8_t *p, rsi = len) -> PyStrObject* or 0
+;; Decodes raw bytes as UTF-8, replacing malformed maximal subparts with U+FFFD.
+;; ============================================================================
+CSUR_P     equ 8
+CSUR_LEN   equ 16
+CSUR_BUF   equ 24
+CSUR_OUT   equ 32
+CSUR_FRAME equ 40           ; + 1 push (rbx) = 48, 16-aligned
+DEF_FUNC_LOCAL ce_str_utf8_replace, CSUR_FRAME
+    push rbx
+    mov [rbp - CSUR_P], rdi
+    mov [rbp - CSUR_LEN], rsi
+    extern bytes_utf8_check
+    call bytes_utf8_check
+    cmp rax, -1
+    jne .csur_slow
+    mov rdi, [rbp - CSUR_P]
+    mov rsi, [rbp - CSUR_LEN]
+    call str_new_heap
+    pop rbx
+    leave
+    ret
+.csur_slow:
+    mov rdi, [rbp - CSUR_LEN]
+    lea rdi, [rdi + rdi*2 + 8]          ; worst case 3 bytes per byte
+    call ap_malloc
+    test rax, rax
+    jz .csur_ret0
+    mov [rbp - CSUR_BUF], rax
+    mov qword [rbp - CSUR_OUT], 0
+    xor ebx, ebx                        ; read offset
+.csur_loop:
+    mov rcx, [rbp - CSUR_LEN]
+    sub rcx, rbx
+    jbe .csur_finish
+    mov rdi, [rbp - CSUR_P]
+    add rdi, rbx
+    mov rsi, rcx
+    call bytes_utf8_check               ; rax = bad pos or -1, r8 = bad span
+    cmp rax, -1
+    je .csur_copy_tail
+    push rax
+    push r8
+    test rax, rax
+    jz .csur_emit_fffd
+    mov rdi, [rbp - CSUR_BUF]
+    add rdi, [rbp - CSUR_OUT]
+    mov rsi, [rbp - CSUR_P]
+    add rsi, rbx
+    mov rdx, rax
+    call ap_memcpy
+    mov rax, [rsp + 8]
+    add [rbp - CSUR_OUT], rax
+.csur_emit_fffd:
+    mov rdi, [rbp - CSUR_BUF]
+    mov rcx, [rbp - CSUR_OUT]
+    mov byte [rdi + rcx], 0xEF
+    mov byte [rdi + rcx + 1], 0xBF
+    mov byte [rdi + rcx + 2], 0xBD
+    add rcx, 3
+    mov [rbp - CSUR_OUT], rcx
+    pop r8
+    pop rax
+    add rbx, rax
+    add rbx, r8
+    jmp .csur_loop
+.csur_copy_tail:
+    mov rcx, [rbp - CSUR_LEN]
+    sub rcx, rbx
+    mov rdi, [rbp - CSUR_BUF]
+    add rdi, [rbp - CSUR_OUT]
+    mov rsi, [rbp - CSUR_P]
+    add rsi, rbx
+    mov rdx, rcx
+    push rcx
+    sub rsp, 8
+    call ap_memcpy
+    add rsp, 8
+    pop rcx
+    add [rbp - CSUR_OUT], rcx
+.csur_finish:
+    mov rdi, [rbp - CSUR_BUF]
+    mov rsi, [rbp - CSUR_OUT]
+    call str_new_heap
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - CSUR_BUF]
+    call ap_free
+    add rsp, 8
+    pop rax
+    pop rbx
+    leave
+    ret
+.csur_ret0:
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+END_FUNC ce_str_utf8_replace
 
 ;; ============================================================================
 ;; (was compiler/comperr.asm)
@@ -576,32 +677,47 @@ section .text
 ;; ============================================================================
 global comp_warn
 DEF_FUNC_BARE comp_warn
+    xor ecx, ecx
+    mov r8d, edx
+    mov r9d, -1
+    jmp comp_warn_span
+END_FUNC comp_warn
+
+;; ============================================================================
+;; comp_warn_span(rdi = Comp*, rsi = msg, edx = lineno, ecx = col,
+;;                r8d = end_lineno, r9d = end_col) -> nothing
+;; ============================================================================
+global comp_warn_span
+DEF_FUNC_BARE comp_warn_span
     mov eax, [rdi + Comp.warn_n]
     cmp eax, COMP_MAX_WARNS
     jae .cw_full
-    lea rcx, [rdi + Comp.warns]
-    imul r8d, eax, CompWarn_size
-    add rcx, r8
-    mov [rcx + CompWarn.lineno], edx
-    inc eax
-    mov [rdi + Comp.warn_n], eax
-    ; The text is copied, not pointed at: cg_warn_is_literal composes its
-    ; message into a shared buffer that the next one would overwrite.
+    push r10
+    lea r10, [rdi + Comp.warns]
+    imul eax, eax, CompWarn_size
+    add r10, rax
+    mov [r10 + CompWarn.lineno], edx
+    mov [r10 + CompWarn.col], ecx
+    mov [r10 + CompWarn.end_lineno], r8d
+    mov [r10 + CompWarn.end_col], r9d
+    inc dword [rdi + Comp.warn_n]
     xor edx, edx
 .cw_copy:
     cmp edx, COMP_WARN_TEXT - 1
     jae .cw_end
     movzx eax, byte [rsi + rdx]
-    mov [rcx + CompWarn.msg + rdx], al
+    mov [r10 + CompWarn.msg + rdx], al
     test al, al
-    jz .cw_full
+    jz .cw_pop
     inc edx
     jmp .cw_copy
 .cw_end:
-    mov byte [rcx + CompWarn.msg + rdx], 0
+    mov byte [r10 + CompWarn.msg + rdx], 0
+.cw_pop:
+    pop r10
 .cw_full:
     ret
-END_FUNC comp_warn
+END_FUNC comp_warn_span
 
 ;; ============================================================================
 ;; comp_emit_warnings(Comp *c) -> rax = 1, or 0 with an exception pending
@@ -736,14 +852,16 @@ DEF_FUNC comp_emit_warnings, CEW_FRAME
     call obj_decref
     ; The record ebx stopped at is the one that raised.
     mov rdi, [rbp - CEW_C]
-    lea rcx, [rdi + Comp.warns]
-    imul eax, ebx, CompWarn_size
-    add rcx, rax
-    lea rdx, [rcx + CompWarn.msg]
-    mov ecx, [rcx + CompWarn.lineno]
+    lea rax, [rdi + Comp.warns]
+    imul edx, ebx, CompWarn_size
+    add rax, rdx
+    lea rdx, [rax + CompWarn.msg]
+    mov ecx, [rax + CompWarn.lineno]
+    mov r8d, [rax + CompWarn.col]
+    mov r9d, [rax + CompWarn.end_lineno]
+    mov r10d, [rax + CompWarn.end_col]
     lea rsi, [rel exc_SyntaxError_type]
-    xor r8d, r8d
-    call comp_error
+    call comp_error_span
     mov rdi, [rbp - CEW_C]
     call comp_set_pending
 .cew_raised_done:
@@ -888,7 +1006,7 @@ DEF_FUNC_LOCAL cew_lookup_warn_explicit, CLW_FRAME
     test rax, rax
     jnz .clw_done
 
-    CSTRING rdi, "_warnings"
+    CSTRING rdi, "warnings"
     call str_from_cstr_heap
     test rax, rax
     jz .clw_none
@@ -1216,6 +1334,102 @@ DEF_FUNC comp_decode_bytes_source, CDS_FRAME
     inc rcx
     jmp .cds_nul_scan
 .cds_has_nul:
+    ; Compute 1-based lineno and start of the line containing the NUL byte,
+    ; and slice [line_start .. nul_pos) as SyntaxError.text (offset = 0).
+    xor r8d, r8d                        ; line_start
+    mov r9d, 1                          ; lineno
+    xor r10d, r10d
+.cds_nul_line:
+    cmp r10, rcx
+    jae .cds_nul_build
+    cmp byte [rdi + r10], 10
+    jne .cds_nul_next
+    inc r9d
+    lea r8, [r10 + 1]
+.cds_nul_next:
+    inc r10
+    jmp .cds_nul_line
+.cds_nul_build:
+    push r9                             ; [rsp+8] = lineno
+    sub rcx, r8
+    push rcx                            ; [rsp] = text_len (16-aligned)
+    add rdi, r8
+    mov rsi, rcx
+    call ce_str_utf8_replace
+    add rsp, 8
+    pop r9                              ; lineno
+    push rax                            ; [rsp+8] = text
+    push r9                             ; [rsp] = lineno
+    mov edi, 4
+    call tuple_new
+    test rax, rax
+    jz .cds_nul_bare
+    mov rbx, rax
+    mov rdx, [rbx + PyTupleObject.ob_item]
+    mov rcx, [rbp - CDS_FILE]
+    test rcx, rcx
+    jnz .cds_nul_have_fn
+    lea rcx, [rel none_singleton]
+.cds_nul_have_fn:
+    INCREF rcx
+    mov [rdx], rcx
+    pop r9                              ; lineno
+    V_PACK_I64 r9, rcx
+    mov rdx, [rbx + PyTupleObject.ob_item]
+    mov [rdx + 8], r9
+    mov rcx, V_INT(0)
+    mov [rdx + 16], rcx
+    pop rax                             ; text or 0
+    test rax, rax
+    jnz .cds_nul_have_txt
+    lea rax, [rel none_singleton]
+    INCREF rax
+.cds_nul_have_txt:
+    mov [rdx + 24], rax
+
+    mov edi, 2
+    call tuple_new
+    test rax, rax
+    jz .cds_nul_drop_inner
+    mov r12, rax
+    CSTRING rdi, "source code cannot contain null bytes"
+    call str_from_cstr_heap
+    mov rdx, [r12 + PyTupleObject.ob_item]
+    mov [rdx], rax
+    mov [rdx + 8], rbx
+    lea rdi, [rel exc_SyntaxError_type]
+    mov rsi, rax
+    xor edx, edx
+    extern exc_new
+    call exc_new
+    mov rdi, [rax + PyExceptionObject.exc_args]
+    mov [rax + PyExceptionObject.exc_args], r12
+    push rax
+    sub rsp, 8
+    test rdi, rdi
+    jz .cds_nul_inst
+    call obj_decref
+.cds_nul_inst:
+    add rsp, 8
+    pop rdi
+    extern exc_install
+    call exc_install
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+.cds_nul_drop_inner:
+    mov rdi, rbx
+    call obj_decref
+    jmp .cds_nul_bare_msg
+.cds_nul_bare:
+    pop r9
+    pop rdi
+    test rdi, rdi
+    jz .cds_nul_bare_msg
+    call obj_decref
+.cds_nul_bare_msg:
     extern set_exception
     lea rdi, [rel exc_SyntaxError_type]
     CSTRING rsi, "source code cannot contain null bytes"

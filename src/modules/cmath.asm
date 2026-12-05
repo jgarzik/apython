@@ -89,7 +89,21 @@ DEF_FUNC_LOCAL cm_to_parts, CM1_FRAME
     test rax, rax
     jz .ctp_try_real
     mov [rbp - CM1_TMP], rax
-    mov rdi, rax
+    V_TEST_PTR rax, rcx
+    ja .ctp_bad_complex
+    mov rcx, [rax + PyObject.ob_type]
+    extern complex_type
+    lea rdx, [rel complex_type]
+    cmp rcx, rdx
+    je .ctp_is_complex
+    mov rdi, rcx
+    mov rsi, rdx
+    extern type_is_subtype
+    call type_is_subtype
+    test eax, eax
+    jz .ctp_bad_complex
+.ctp_is_complex:
+    mov rdi, [rbp - CM1_TMP]
     mov rsi, [rbp - CM1_OK]
     call complex_to_parts
     test eax, eax
@@ -199,26 +213,41 @@ DEF_FUNC_LOCAL cm_ret, CMR_FRAME
     movsd [rbp - CMR_RES], xmm0
     movsd [rbp - CMR_RES + 8], xmm1
 
-    ; Was the argument finite?  An infinite one is allowed to give an infinite
-    ; answer: cexp(inf+1j) is inf+infj in CPython too.
+    ; Domain/range checks matching CPython's cmathmodule.c:
+    ; 1. If neither input part is NaN and either result part is NaN -> ValueError
+    ;    (catches cos/sin/tan/exp/cosh/sinh/tanh/rect on ±inf).
+    ; 2. If both input parts are finite and either result part is ±inf ->
+    ;    OverflowError (CMR_OVF != 0) or ValueError (CMR_OVF == 0).
     mov rcx, 0x7ff0000000000000
     movq rax, xmm2
     btr rax, 63
     cmp rax, rcx
-    jae .cmr_build
-    movq rax, xmm3
-    btr rax, 63
-    cmp rax, rcx
-    jae .cmr_build
+    ja .cmr_build               ; input real is NaN -> NaN output is expected
+    movq rdx, xmm3
+    btr rdx, 63
+    cmp rdx, rcx
+    ja .cmr_build               ; input imag is NaN -> NaN output is expected
 
-    ; Is either half of the result infinite?
-    movq rax, xmm0
-    btr rax, 63
+    ; Neither input is NaN: any NaN in the output is a domain error (FE_INVALID).
+    movq r8, xmm0
+    btr r8, 63
+    cmp r8, rcx
+    ja .cmr_domain
+    movq r9, xmm1
+    btr r9, 63
+    cmp r9, rcx
+    ja .cmr_domain
+
+    ; If either input was ±inf, an infinite result is allowed.
     cmp rax, rcx
+    je .cmr_build
+    cmp rdx, rcx
+    je .cmr_build
+
+    ; Both inputs finite: infinite output is range/domain error.
+    cmp r8, rcx
     je .cmr_error
-    movq rax, xmm1
-    btr rax, 63
-    cmp rax, rcx
+    cmp r9, rcx
     je .cmr_error
 
 .cmr_build:
@@ -227,6 +256,10 @@ DEF_FUNC_LOCAL cm_ret, CMR_FRAME
     call complex_from_doubles
     leave
     ret
+
+.cmr_domain:
+    SET_EXC exc_ValueError_type, "math domain error"
+    jmp .cmr_fail
 
 .cmr_error:
     cmp qword [rbp - CMR_OVF], 0
@@ -281,13 +314,138 @@ CMATH_UNARY asin,  casin,  0
 CMATH_UNARY atan,  catan,  0
 CMATH_UNARY cos,   ccos,   1
 CMATH_UNARY sin,   csin,   1
-CMATH_UNARY tan,   ctan,   0
-CMATH_UNARY acosh, cacosh, 0
 CMATH_UNARY asinh, casinh, 0
 CMATH_UNARY atanh, catanh, 0
 CMATH_UNARY cosh,  ccosh,  1
 CMATH_UNARY sinh,  csinh,  1
-CMATH_UNARY tanh,  ctanh,  0
+
+;; ============================================================================
+;; cmath.acosh(z) -> complex
+;; CPython special value: acosh(±0.0, nan) = (nan, nan) (glibc gives pi/2 imag).
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC cmath_acosh, CM_FRAME
+    lea rdx, [rel cm_n_acosh]
+    call cm_arg1
+    ERR_M1 .cah_fail
+    movsd [rbp - CM_A], xmm0
+    movsd [rbp - CM_A + 8], xmm1
+    mov rcx, 0x7ff0000000000000
+    movq rax, xmm0
+    btr rax, 63
+    test rax, rax
+    jnz .cah_libm
+    movq rax, xmm1
+    btr rax, 63
+    cmp rax, rcx
+    jbe .cah_libm
+    movsd xmm0, xmm1
+    call complex_from_doubles
+    leave
+    ret
+.cah_libm:
+    and rsp, -16
+    extern cacosh
+    call cacosh wrt ..plt
+    xor edi, edi
+    movsd xmm2, [rbp - CM_A]
+    movsd xmm3, [rbp - CM_A + 8]
+    call cm_ret                 ; err: its 0 is this function's 0
+    leave
+    ret
+.cah_fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC cmath_acosh
+
+;; ============================================================================
+;; cmath.tanh(z) -> complex
+;; CPython special values: tanh(±0.0, ±inf) -> ValueError, tanh(±0.0, nan) -> (nan, nan).
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC cmath_tanh, CM_FRAME
+    lea rdx, [rel cm_n_tanh]
+    call cm_arg1
+    ERR_M1 .cth_fail
+    movsd [rbp - CM_A], xmm0
+    movsd [rbp - CM_A + 8], xmm1
+    mov rcx, 0x7ff0000000000000
+    movq rax, xmm0
+    btr rax, 63
+    test rax, rax
+    jnz .cth_libm
+    movq rax, xmm1
+    btr rax, 63
+    cmp rax, rcx
+    jb .cth_libm
+    je .cth_domain
+    movsd xmm0, xmm1
+    call complex_from_doubles
+    leave
+    ret
+.cth_domain:
+    SET_EXC exc_ValueError_type, "math domain error"
+    jmp .cth_fail
+.cth_libm:
+    and rsp, -16
+    extern ctanh
+    call ctanh wrt ..plt
+    xor edi, edi
+    movsd xmm2, [rbp - CM_A]
+    movsd xmm3, [rbp - CM_A + 8]
+    call cm_ret                 ; err: its 0 is this function's 0
+    leave
+    ret
+.cth_fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC cmath_tanh
+
+;; ============================================================================
+;; cmath.tan(z) -> complex
+;; CPython special values: tan(±inf, ±0.0) -> ValueError, tan(nan, ±0.0) -> (nan, nan).
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC cmath_tan, CM_FRAME
+    lea rdx, [rel cm_n_tan]
+    call cm_arg1
+    ERR_M1 .ct_fail
+    movsd [rbp - CM_A], xmm0
+    movsd [rbp - CM_A + 8], xmm1
+    mov rcx, 0x7ff0000000000000
+    movq rax, xmm1
+    btr rax, 63
+    test rax, rax
+    jnz .ct_libm
+    movq rax, xmm0
+    btr rax, 63
+    cmp rax, rcx
+    jb .ct_libm
+    je .ct_domain
+    movsd xmm1, xmm0
+    call complex_from_doubles
+    leave
+    ret
+.ct_domain:
+    SET_EXC exc_ValueError_type, "math domain error"
+    jmp .ct_fail
+.ct_libm:
+    and rsp, -16
+    extern ctan
+    call ctan wrt ..plt
+    xor edi, edi
+    movsd xmm2, [rbp - CM_A]
+    movsd xmm3, [rbp - CM_A + 8]
+    call cm_ret                 ; err: its 0 is this function's 0
+    leave
+    ret
+.ct_fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC cmath_tan
 
 ;; ============================================================================
 ;; cmath.log(z[, base]) -> the natural logarithm, or the one to that base
@@ -334,16 +492,68 @@ DEF_FUNC cmath_log, CML_FRAME
     ERR_M1 .cml_fail
     test eax, eax
     jz .cml_type
+    ; base == 0+0j -> math domain error
+    mov rax, [rbp - CML_B]
+    mov rdx, [rbp - CML_B + 8]
+    btr rax, 63
+    btr rdx, 63
+    or rax, rdx
+    jz .cml_domain
     movsd xmm0, [rbp - CML_B]
     movsd xmm1, [rbp - CML_B + 8]
     and rsp, -16
     call clog wrt ..plt
+    ; log(base) == 0+0j (base == 1+0j) -> math domain error
+    movq rax, xmm0
+    movq rdx, xmm1
+    btr rax, 63
+    btr rdx, 63
+    or rax, rdx
+    jz .cml_domain
     ; (a+bi) / (c+di), with the numerator in the frame.
     movsd xmm2, xmm0            ; c
     movsd xmm3, xmm1            ; d
     movsd xmm0, [rbp - CML_Z]   ; a
     movsd xmm1, [rbp - CML_Z + 8]
     call cm_div
+    ; Check overflow only when both z and base are finite (and z != 0).
+    mov rcx, 0x7ff0000000000000
+    mov rax, [rbp - CML_ARG]
+    btr rax, 63
+    cmp rax, rcx
+    jae .cml_ret2
+    mov rdx, [rbp - CML_ARG + 8]
+    btr rdx, 63
+    cmp rdx, rcx
+    jae .cml_ret2
+    or rax, rdx
+    jz .cml_ret2
+    mov rax, [rbp - CML_B]
+    btr rax, 63
+    cmp rax, rcx
+    jae .cml_ret2
+    mov rdx, [rbp - CML_B + 8]
+    btr rdx, 63
+    cmp rdx, rcx
+    jae .cml_ret2
+    movq rax, xmm0
+    btr rax, 63
+    cmp rax, rcx
+    je .cml_range
+    movq rdx, xmm1
+    btr rdx, 63
+    cmp rdx, rcx
+    je .cml_range
+.cml_ret2:
+    call complex_from_doubles
+    leave
+    ret
+.cml_domain:
+    SET_EXC exc_ValueError_type, "math domain error"
+    jmp .cml_fail
+.cml_range:
+    SET_EXC exc_OverflowError_type, "math range error"
+    jmp .cml_fail
 .cml_done:
     xor edi, edi                ; a singularity, not an overflow
     movsd xmm2, [rbp - CML_ARG]
@@ -368,31 +578,50 @@ END_FUNC cmath_log
 
 ;; ============================================================================
 ;; cm_div(xmm0/xmm1 = the numerator, xmm2/xmm3 = the denominator)
-;;   -> xmm0/xmm1 = the quotient
-;;
-;; The textbook form rather than Smith's, because both operands here are
-;; logarithms and neither is near the range where the naive one overflows.
+;;   -> xmm0/xmm1 = the quotient (Smith's formula, matching CPython _Py_c_quot)
 ;; ============================================================================
 DEF_FUNC_BARE cm_div
-    movsd xmm4, xmm2
-    mulsd xmm4, xmm2
+    movq rax, xmm2
+    btr rax, 63
+    movq rcx, xmm3
+    btr rcx, 63
+    cmp rax, rcx
+    jb .cmd_d_larger
+    ; |c| >= |d|
+    movsd xmm4, xmm3
+    divsd xmm4, xmm2            ; r = d / c
     movsd xmm5, xmm3
-    mulsd xmm5, xmm3
-    addsd xmm4, xmm5            ; c*c + d*d
-    movsd xmm5, xmm0
-    mulsd xmm5, xmm2            ; a*c
+    mulsd xmm5, xmm4
+    addsd xmm5, xmm2            ; denom = c + d * r
     movsd xmm6, xmm1
-    mulsd xmm6, xmm3            ; b*d
-    addsd xmm5, xmm6
-    movsd xmm6, xmm1
-    mulsd xmm6, xmm2            ; b*c
+    mulsd xmm6, xmm4
+    addsd xmm6, xmm0            ; a + b * r
+    divsd xmm6, xmm5
     movsd xmm7, xmm0
-    mulsd xmm7, xmm3            ; a*d
-    subsd xmm6, xmm7
-    divsd xmm5, xmm4
-    divsd xmm6, xmm4
-    movsd xmm0, xmm5
-    movsd xmm1, xmm6
+    mulsd xmm7, xmm4
+    movsd xmm4, xmm1
+    subsd xmm4, xmm7            ; b - a * r
+    divsd xmm4, xmm5
+    movsd xmm0, xmm6
+    movsd xmm1, xmm4
+    ret
+.cmd_d_larger:
+    ; |d| > |c|
+    movsd xmm4, xmm2
+    divsd xmm4, xmm3            ; r = c / d
+    movsd xmm5, xmm2
+    mulsd xmm5, xmm4
+    addsd xmm5, xmm3            ; denom = d + c * r
+    movsd xmm6, xmm0
+    mulsd xmm6, xmm4
+    addsd xmm6, xmm1            ; a * r + b
+    divsd xmm6, xmm5
+    movsd xmm7, xmm1
+    mulsd xmm7, xmm4
+    subsd xmm7, xmm0            ; b * r - a
+    divsd xmm7, xmm5
+    movsd xmm0, xmm6
+    movsd xmm1, xmm7
     ret
 END_FUNC cm_div
 
@@ -434,6 +663,23 @@ DEF_FUNC cmath_polar, CMP_FRAME
     and rsp, -16
     extern hypot
     call hypot wrt ..plt
+    ; Finite inputs whose hypot overflows to +inf raise OverflowError.
+    mov rcx, 0x7ff0000000000000
+    movq rax, xmm0
+    btr rax, 63
+    cmp rax, rcx
+    jne .cmp_hypot_ok
+    mov rax, [rbp - CMP_R]
+    btr rax, 63
+    cmp rax, rcx
+    jae .cmp_hypot_ok
+    mov rax, [rbp - CMP_R + 8]
+    btr rax, 63
+    cmp rax, rcx
+    jae .cmp_hypot_ok
+    SET_EXC exc_OverflowError_type, "math range error"
+    jmp .cmp_fail
+.cmp_hypot_ok:
     movq rdi, xmm0
     call float_from_f64
     mov [rbp - CMP_TUP], rax
@@ -491,6 +737,59 @@ DEF_FUNC cmath_rect, CRT_FRAME
     jz .cmr_type
     movsd [rbp - CRT_PHI], xmm0
 
+    ; CPython cmath.rect special values for inf/nan/zero
+    mov rcx, 0x7ff0000000000000
+    mov rax, [rbp - CRT_R]
+    btr rax, 63                 ; |r|
+    movq rdx, xmm0
+    btr rdx, 63                 ; |phi|
+    cmp rax, rcx
+    jne .cmr_chk_rzero
+    cmp rdx, rcx
+    jb .cmr_chk_pzero
+    je .cmr_domain              ; rect(±inf, ±inf) -> ValueError
+    ; rect(±inf, nan) -> (+inf, nan)
+    movq xmm0, rcx
+    movsd xmm1, [rbp - CRT_PHI]
+    call complex_from_doubles
+    leave
+    ret
+.cmr_chk_rzero:
+    test rax, rax
+    jnz .cmr_chk_pzero
+    cmp rdx, rcx
+    jb .cmr_libm
+    ; rect(±0.0, ±inf/nan) -> (0.0, 0.0)
+    xorpd xmm0, xmm0
+    xorpd xmm1, xmm1
+    call complex_from_doubles
+    leave
+    ret
+.cmr_chk_pzero:
+    test rdx, rdx
+    jnz .cmr_libm
+    cmp rax, rcx
+    jb .cmr_libm
+    ; rect(±inf/nan, ±0.0) -> (r, signed_zero)
+    movsd xmm0, [rbp - CRT_R]
+    xorpd xmm1, xmm1
+    cmp rax, rcx
+    ja .cmr_pzero_ret           ; r is nan -> (nan, +0.0)
+    mov rax, [rbp - CRT_R]
+    xor rax, [rbp - CRT_PHI]
+    mov rdx, 0x8000000000000000
+    and rax, rdx
+    movq xmm1, rax
+.cmr_pzero_ret:
+    call complex_from_doubles
+    leave
+    ret
+.cmr_domain:
+    SET_EXC exc_ValueError_type, "math domain error"
+    jmp .cmr_fail
+
+.cmr_libm:
+    movsd xmm0, [rbp - CRT_PHI]
     and rsp, -16
     extern cos
     call cos wrt ..plt

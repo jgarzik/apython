@@ -1174,7 +1174,10 @@ DEF_FUNC time_module_create
     ; The clock a caller names, rather than one of the five above.
     TIME_ADD_FUNC time_clock_gettime_func,    tm_clock_gettime
     TIME_ADD_FUNC time_clock_gettime_ns_func, tm_clock_gettime_ns
+    TIME_ADD_FUNC time_clock_settime_func,    tm_clock_settime
+    TIME_ADD_FUNC time_clock_settime_ns_func, tm_clock_settime_ns
     TIME_ADD_FUNC time_clock_getres_func,     tm_clock_getres
+    TIME_ADD_FUNC time_pthread_getcpuclockid_func, tm_pthread_getcpuclockid
     TIME_ADD_FUNC time_thread_time_func,      tm_thread_time
     TIME_ADD_FUNC time_thread_time_ns_func,   tm_thread_time_ns
     TIME_ADD_FUNC time_tzset_func,            tm_tzset
@@ -1330,7 +1333,10 @@ tm_daylight:     db "daylight", 0
 tm_struct_time:  db "struct_time", 0
 tm_clock_gettime:    db "clock_gettime", 0
 tm_clock_gettime_ns: db "clock_gettime_ns", 0
+tm_clock_settime:    db "clock_settime", 0
+tm_clock_settime_ns: db "clock_settime_ns", 0
 tm_clock_getres:     db "clock_getres", 0
+tm_pthread_getcpuclockid: db "pthread_getcpuclockid", 0
 tm_thread_time:      db "thread_time", 0
 tm_thread_time_ns:   db "thread_time_ns", 0
 tm_tzset:            db "tzset", 0
@@ -1561,14 +1567,15 @@ DEF_FUNC_LOCAL time_fill_struct, TFS_FRAME
 END_FUNC time_fill_struct
 
 ;; ============================================================================
-;; time_read_struct(rdi = a 9-or-more sequence, rsi = a struct tm to fill)
+;; time_read_struct(rdi = a 9-tuple, rsi = a struct tm to fill,
+;;                  rdx = caller name, rcx = 1 to validate/default bounds)
 ;;   -> eax = 1, or 0 with the exception pending
 ;; Fails: 0
-;; The inverse of the above, for mktime and strftime.
+;; The inverse of the above, for mktime, strftime, and asctime.
 ;; ============================================================================
 TRS_SEQ   equ 8
 TRS_TM    equ 16
-TRS_I     equ 24
+TRS_VAL   equ 24
 TRS_NAME  equ 32
 TRS_FRAME equ 56            ; + 1 push = 64, 16-aligned
 DEF_FUNC_LOCAL time_read_struct, TRS_FRAME
@@ -1576,6 +1583,7 @@ DEF_FUNC_LOCAL time_read_struct, TRS_FRAME
     mov [rbp - TRS_SEQ], rdi
     mov [rbp - TRS_TM], rsi
     mov [rbp - TRS_NAME], rdx
+    mov [rbp - TRS_VAL], rcx
     mov rbx, rsi
 
     ; Zero it: tm_zone and tm_gmtoff are not in the sequence, and libc reads
@@ -1601,33 +1609,189 @@ DEF_FUNC_LOCAL time_read_struct, TRS_FRAME
     jz .trs_bad
 .trs_have:
     cmp qword [rdi + PyTupleObject.ob_size], 9
-    jl .trs_short
+    jne .trs_short
 
-    TIME_READ 0, TM_YEAR, -1900
-    TIME_READ 1, TM_MON, -1
-    TIME_READ 2, TM_MDAY, 0
-    TIME_READ 3, TM_HOUR, 0
-    TIME_READ 4, TM_MIN, 0
-    TIME_READ 5, TM_SEC, 0
-    TIME_READ 7, TM_YDAY, -1
-    TIME_READ 8, TM_ISDST, 0
+    ; tm_year: both year and (year - 1900) must fit in signed 32-bit C int.
+    mov rax, [rbp - TRS_SEQ]
+    mov rax, [rax + PyTupleObject.ob_item]
+    mov rdi, [rax]
+    call obj_as_index
+    ERR_M1 .trs_fail
+    movsxd rcx, eax
+    cmp rax, rcx
+    jne .trs_ovf
+    sub rax, 1900
+    movsxd rcx, eax
+    cmp rax, rcx
+    jne .trs_ovf
+    mov [rbx + TM_YEAR], eax
 
-    ; Monday-0 back to Sunday-0.
+    ; tm_mon: 1..12 (0 defaults to 1 when validating)
+    mov rax, [rbp - TRS_SEQ]
+    mov rax, [rax + PyTupleObject.ob_item]
+    mov rdi, [rax + 1*8]
+    call obj_as_index
+    ERR_M1 .trs_fail
+    cmp qword [rbp - TRS_VAL], 0
+    je .trs_mon_raw
+    test rax, rax
+    jnz .trs_mon_chk
+    mov eax, 1
+.trs_mon_chk:
+    cmp rax, 1
+    jl .trs_val_mon
+    cmp rax, 12
+    jg .trs_val_mon
+.trs_mon_raw:
+    dec eax
+    mov [rbx + TM_MON], eax
+
+    ; tm_mday: 1..31 (0 defaults to 1 when validating)
+    mov rax, [rbp - TRS_SEQ]
+    mov rax, [rax + PyTupleObject.ob_item]
+    mov rdi, [rax + 2*8]
+    call obj_as_index
+    ERR_M1 .trs_fail
+    cmp qword [rbp - TRS_VAL], 0
+    je .trs_mday_raw
+    test rax, rax
+    jnz .trs_mday_chk
+    mov eax, 1
+.trs_mday_chk:
+    cmp rax, 1
+    jl .trs_val_mday
+    cmp rax, 31
+    jg .trs_val_mday
+.trs_mday_raw:
+    mov [rbx + TM_MDAY], eax
+
+    ; tm_hour: 0..23
+    mov rax, [rbp - TRS_SEQ]
+    mov rax, [rax + PyTupleObject.ob_item]
+    mov rdi, [rax + 3*8]
+    call obj_as_index
+    ERR_M1 .trs_fail
+    cmp qword [rbp - TRS_VAL], 0
+    je .trs_hour_raw
+    test rax, rax
+    js .trs_val_hour
+    cmp rax, 23
+    jg .trs_val_hour
+.trs_hour_raw:
+    mov [rbx + TM_HOUR], eax
+
+    ; tm_min: 0..59
+    mov rax, [rbp - TRS_SEQ]
+    mov rax, [rax + PyTupleObject.ob_item]
+    mov rdi, [rax + 4*8]
+    call obj_as_index
+    ERR_M1 .trs_fail
+    cmp qword [rbp - TRS_VAL], 0
+    je .trs_min_raw
+    test rax, rax
+    js .trs_val_min
+    cmp rax, 59
+    jg .trs_val_min
+.trs_min_raw:
+    mov [rbx + TM_MIN], eax
+
+    ; tm_sec: 0..61
+    mov rax, [rbp - TRS_SEQ]
+    mov rax, [rax + PyTupleObject.ob_item]
+    mov rdi, [rax + 5*8]
+    call obj_as_index
+    ERR_M1 .trs_fail
+    cmp qword [rbp - TRS_VAL], 0
+    je .trs_sec_raw
+    test rax, rax
+    js .trs_val_sec
+    cmp rax, 61
+    jg .trs_val_sec
+.trs_sec_raw:
+    mov [rbx + TM_SEC], eax
+
+    ; tm_wday: Monday-0..6 (-1 maps to 6 when validating) -> Sunday-0
     mov rax, [rbp - TRS_SEQ]
     mov rax, [rax + PyTupleObject.ob_item]
     mov rdi, [rax + 6*8]
     call obj_as_index
     ERR_M1 .trs_fail
-    inc rax
+    cmp qword [rbp - TRS_VAL], 0
+    je .trs_wday_raw
+    cmp rax, -1
+    jl .trs_val_wday
+    cmp rax, 6
+    jg .trs_val_wday
+    cmp rax, -1
+    jne .trs_wday_raw
+    mov eax, 6
+.trs_wday_raw:
+    inc eax
     cdq
     mov ecx, 7
     idiv ecx
+    test edx, edx
+    jns .trs_wday_ok
+    add edx, 7
+.trs_wday_ok:
     mov [rbx + TM_WDAY], edx
+
+    ; tm_yday: 1..366 (0 defaults to 1 when validating)
+    mov rax, [rbp - TRS_SEQ]
+    mov rax, [rax + PyTupleObject.ob_item]
+    mov rdi, [rax + 7*8]
+    call obj_as_index
+    ERR_M1 .trs_fail
+    cmp qword [rbp - TRS_VAL], 0
+    je .trs_yday_raw
+    test rax, rax
+    jnz .trs_yday_chk
+    mov eax, 1
+.trs_yday_chk:
+    cmp rax, 1
+    jl .trs_val_yday
+    cmp rax, 366
+    jg .trs_val_yday
+.trs_yday_raw:
+    dec eax
+    mov [rbx + TM_YDAY], eax
+
+    ; tm_isdst
+    mov rax, [rbp - TRS_SEQ]
+    mov rax, [rax + PyTupleObject.ob_item]
+    mov rdi, [rax + 8*8]
+    call obj_as_index
+    ERR_M1 .trs_fail
+    mov [rbx + TM_ISDST], eax
 
     mov eax, 1
     pop rbx
     leave
     ret
+.trs_ovf:
+    SET_EXC exc_OverflowError_type, "year out of range"
+    jmp .trs_fail
+.trs_val_mon:
+    SET_EXC exc_ValueError_type, "month out of range"
+    jmp .trs_fail
+.trs_val_mday:
+    SET_EXC exc_ValueError_type, "day of month out of range"
+    jmp .trs_fail
+.trs_val_hour:
+    SET_EXC exc_ValueError_type, "hour out of range"
+    jmp .trs_fail
+.trs_val_min:
+    SET_EXC exc_ValueError_type, "minute out of range"
+    jmp .trs_fail
+.trs_val_sec:
+    SET_EXC exc_ValueError_type, "second out of range"
+    jmp .trs_fail
+.trs_val_wday:
+    SET_EXC exc_ValueError_type, "day of week out of range"
+    jmp .trs_fail
+.trs_val_yday:
+    SET_EXC exc_ValueError_type, "day of year out of range"
+    jmp .trs_fail
 .trs_short:
     ; CPython names the caller: "strftime(): illegal time tuple argument".
     ; time_read_struct is shared, so the name comes in as an argument.
@@ -1694,6 +1858,14 @@ DEF_FUNC_LOCAL time_seconds_arg, TSA_FRAME
     V_TO_F64 rdi
     movq xmm0, rdi
     cvttsd2si rax, xmm0
+    mov rcx, 0x8000000000000000
+    cmp rax, rcx
+    je .tsa_ovf
+    leave
+    ret
+.tsa_ovf:
+    SET_EXC exc_OverflowError_type, "timestamp out of range for platform time_t"
+    mov rax, -1
     leave
     ret
 .tsa_int:
@@ -1723,15 +1895,20 @@ DEF_FUNC time_mktime_func, TMK_FRAME
     mov rdi, [rdi]
     lea rsi, [rbp - TMK_TM]
     CSTRING rdx, "mktime"
+    xor ecx, ecx                ; mktime normalizes out-of-range fields
     call time_read_struct
     ERR_NULL .tmk_failed
-    ; mktime interprets tm_isdst < 0 as "work it out", which is what CPython
-    ; passes through.
+    ; mktime returns -1 both on error and for 1969-12-31 23:59:59 UTC;
+    ; sentinel tm_wday = -1 distinguishes the two (POSIX / CPython).
+    mov dword [rbp - TMK_TM + TM_WDAY], -1
     lea rdi, [rbp - TMK_TM]
     and rsp, -16                ; glibc uses aligned SSE
     call mktime wrt ..plt
     cmp rax, -1
+    jne .tmk_ok
+    cmp dword [rbp - TMK_TM + TM_WDAY], -1
     je .tmk_range
+.tmk_ok:
     cvtsi2sd xmm0, rax
     call float_from_f64
     leave
@@ -1750,10 +1927,13 @@ END_FUNC time_mktime_func
 ;; time.strftime(format[, t]) -> str
 ;; Fails: 0
 ;; ============================================================================
-TSF_TM    equ 64
-TSF_BUF   equ 72
-TSF_FMT   equ 80
-TSF_FRAME equ 96            ; + 0 pushes = 96
+TSF_TM     equ 64
+TSF_BUF    equ 72
+TSF_FMT    equ 80
+TSF_FMTLEN equ 88
+TSF_POS    equ 96
+TSF_OUTLEN equ 104
+TSF_FRAME  equ 112          ; + 0 pushes = 112, 16-aligned
 STRFTIME_BUF equ 4096
 DEF_FUNC time_strftime_func, TSF_FRAME
     test rsi, rsi
@@ -1769,6 +1949,8 @@ DEF_FUNC time_strftime_func, TSF_FRAME
     jne .tsf_badfmt
     lea rax, [rdi + PyStrObject.data]
     mov [rbp - TSF_FMT], rax
+    mov rax, [rdi + PyStrObject.ob_size]
+    mov [rbp - TSF_FMTLEN], rax
     pop rsi
     pop rdi
 
@@ -1777,6 +1959,7 @@ DEF_FUNC time_strftime_func, TSF_FRAME
     mov rdi, [rdi + 8]
     lea rsi, [rbp - TSF_TM]
     CSTRING rdx, "strftime"
+    mov ecx, 1                  ; validate bounds + default 0 -> 1
     call time_read_struct
     ERR_NULL .tsf_failed
     jmp .tsf_have_tm
@@ -1798,14 +1981,58 @@ DEF_FUNC time_strftime_func, TSF_FRAME
     test rax, rax
     jz .tsf_failed
     mov [rbp - TSF_BUF], rax
-    mov rdi, rax
-    mov esi, STRFTIME_BUF
+    mov qword [rbp - TSF_POS], 0
+    mov qword [rbp - TSF_OUTLEN], 0
+
+    ; Process NUL-delimited chunks so embedded '\0' bytes survive intact.
+.tsf_chunk:
+    mov r8, [rbp - TSF_POS]
+    cmp r8, [rbp - TSF_FMTLEN]
+    jae .tsf_done_chunks
     mov rdx, [rbp - TSF_FMT]
-    lea rcx, [rbp - TSF_TM]
-    and rsp, -16                ; glibc uses aligned SSE
-    call strftime wrt ..plt
+    add rdx, r8
+    ; Measure chunk up to NUL or end of format string
+    xor r9d, r9d
+.tsf_scan_nul:
+    lea rax, [r8 + r9]
+    cmp rax, [rbp - TSF_FMTLEN]
+    jae .tsf_have_chunk
+    cmp byte [rdx + r9], 0
+    je .tsf_have_chunk
+    inc r9
+    jmp .tsf_scan_nul
+.tsf_have_chunk:
+    test r9, r9
+    jz .tsf_emit_nul
+    push r8
+    push r9
     mov rdi, [rbp - TSF_BUF]
-    mov rsi, rax
+    add rdi, [rbp - TSF_OUTLEN]
+    mov rsi, STRFTIME_BUF
+    sub rsi, [rbp - TSF_OUTLEN]
+    lea rcx, [rbp - TSF_TM]
+    call strftime wrt ..plt
+    pop r9
+    pop r8
+    add [rbp - TSF_OUTLEN], rax
+    add r8, r9
+    mov [rbp - TSF_POS], r8
+    cmp r8, [rbp - TSF_FMTLEN]
+    jae .tsf_done_chunks
+.tsf_emit_nul:
+    ; Append embedded NUL byte and advance past it in format
+    mov rax, [rbp - TSF_OUTLEN]
+    cmp rax, STRFTIME_BUF - 1
+    jae .tsf_done_chunks
+    mov rcx, [rbp - TSF_BUF]
+    mov byte [rcx + rax], 0
+    inc qword [rbp - TSF_OUTLEN]
+    inc qword [rbp - TSF_POS]
+    jmp .tsf_chunk
+
+.tsf_done_chunks:
+    mov rdi, [rbp - TSF_BUF]
+    mov rsi, [rbp - TSF_OUTLEN]
     call str_new_heap
     push rax
     sub rsp, 8
@@ -1851,6 +2078,7 @@ DEF_FUNC time_asctime_func, TAC_FRAME
     je .tac_now
     lea rsi, [rbp - TAC_TM]
     CSTRING rdx, "asctime"
+    mov ecx, 1                  ; validate bounds + default 0 -> 1
     call time_read_struct
     ERR_NULL .tac_failed
     jmp .tac_format
@@ -1961,3 +2189,179 @@ DEF_FUNC_LOCAL time_set_bad_tuple, TRB_FRAME
     leave
     ret
 END_FUNC time_set_bad_tuple
+
+;; ============================================================================
+;; time_clock_settime_func(args, nargs) -> None
+;; time.clock_settime(clk_id, time)
+;; Fails: 0
+;; ============================================================================
+TCS_ARGS  equ 8
+TCS_CLK   equ 16
+TCS_TS    equ 32                ; struct timespec (16 bytes)
+TCS_FRAME equ 32                ; + 0 pushes = 32, 16-aligned
+DEF_FUNC time_clock_settime_func, TCS_FRAME
+    NO_KEYWORDS_RET "clock_settime() takes no keyword arguments", .tcs_fail
+    cmp rsi, 2
+    jne .tcs_arity
+    mov [rbp - TCS_ARGS], rdi
+    mov rdi, [rdi]
+    call obj_as_index
+    ERR_M1 .tcs_fail
+    mov [rbp - TCS_CLK], rax
+    mov rax, [rbp - TCS_ARGS]
+    mov rdi, [rax + 8]
+    V_IS_FLOAT rdi, rcx
+    jb .tcs_float
+    call obj_as_index
+    ERR_M1 .tcs_fail
+    mov [rbp - TCS_TS], rax
+    mov qword [rbp - TCS_TS + 8], 0
+    jmp .tcs_call
+.tcs_float:
+    V_TO_F64 rdi
+    movq xmm0, rdi
+    ucomisd xmm0, xmm0
+    jp .tcs_valerr              ; NaN
+    ; Split seconds + nanoseconds (floor for negative timestamps)
+    roundsd xmm1, xmm0, 9       ; floor(x)
+    cvttsd2si rax, xmm1
+    mov rcx, 0x8000000000000000
+    cmp rax, rcx
+    je .tcs_ovf
+    mov [rbp - TCS_TS], rax
+    subsd xmm0, xmm1
+    mov eax, 1000000000
+    cvtsi2sd xmm2, rax
+    mulsd xmm0, xmm2
+    cvtsd2si rax, xmm0
+    cmp rax, 1000000000
+    jl .tcs_ns_ok
+    sub rax, 1000000000
+    inc qword [rbp - TCS_TS]
+.tcs_ns_ok:
+    mov [rbp - TCS_TS + 8], rax
+.tcs_call:
+    mov eax, SYS_clock_settime
+    mov edi, [rbp - TCS_CLK]
+    lea rsi, [rbp - TCS_TS]
+    syscall
+    test rax, rax
+    js .tcs_oserr
+    RET_NONE
+    leave
+    ret
+.tcs_oserr:
+    neg rax
+    mov rdi, rax
+    xor esi, esi
+    extern set_oserror
+    call set_oserror
+    jmp .tcs_fail
+.tcs_valerr:
+    SET_EXC exc_ValueError_type, "cannot convert float NaN to integer"
+    jmp .tcs_fail
+.tcs_ovf:
+    SET_EXC exc_OverflowError_type, "timestamp out of range for platform time_t"
+    jmp .tcs_fail
+.tcs_arity:
+    SET_EXC exc_TypeError_type, "clock_settime() takes exactly 2 arguments"
+.tcs_fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC time_clock_settime_func
+
+;; ============================================================================
+;; time_clock_settime_ns_func(args, nargs) -> None
+;; time.clock_settime_ns(clk_id, time_ns)
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC time_clock_settime_ns_func, TCS_FRAME
+    NO_KEYWORDS_RET "clock_settime_ns() takes no keyword arguments", .tcsn_fail
+    cmp rsi, 2
+    jne .tcsn_arity
+    mov [rbp - TCS_ARGS], rdi
+    mov rdi, [rdi]
+    call obj_as_index
+    ERR_M1 .tcsn_fail
+    mov [rbp - TCS_CLK], rax
+    mov rax, [rbp - TCS_ARGS]
+    mov rdi, [rax + 8]
+    call obj_as_index
+    ERR_M1 .tcsn_fail
+    cqo
+    mov ecx, 1000000000
+    idiv rcx
+    test rdx, rdx
+    jns .tcsn_pos
+    add rdx, rcx
+    dec rax
+.tcsn_pos:
+    mov [rbp - TCS_TS], rax
+    mov [rbp - TCS_TS + 8], rdx
+    mov eax, SYS_clock_settime
+    mov edi, [rbp - TCS_CLK]
+    lea rsi, [rbp - TCS_TS]
+    syscall
+    test rax, rax
+    js .tcsn_oserr
+    RET_NONE
+    leave
+    ret
+.tcsn_oserr:
+    neg rax
+    mov rdi, rax
+    xor esi, esi
+    call set_oserror
+    jmp .tcsn_fail
+.tcsn_arity:
+    SET_EXC exc_TypeError_type, "clock_settime_ns() takes exactly 2 arguments"
+.tcsn_fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC time_clock_settime_ns_func
+
+;; ============================================================================
+;; time_pthread_getcpuclockid_func(args, nargs) -> int (clockid_t)
+;; time.pthread_getcpuclockid(thread_id)
+;; Fails: 0
+;; ============================================================================
+TPG_CLK   equ 8
+TPG_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
+DEF_FUNC time_pthread_getcpuclockid_func, TPG_FRAME
+    NO_KEYWORDS_RET "pthread_getcpuclockid() takes no keyword arguments", .tpg_fail
+    cmp rsi, 1
+    jne .tpg_arity
+    mov rdi, [rdi]
+    call obj_as_index
+    ERR_M1 .tpg_fail
+    cmp rax, 0x1000
+    jb .tpg_esrch
+    mov rcx, 0x0000800000000000
+    cmp rax, rcx
+    jae .tpg_esrch
+    mov rdi, rax
+    lea rsi, [rbp - TPG_CLK]
+    extern pthread_getcpuclockid
+    call pthread_getcpuclockid wrt ..plt
+    test eax, eax
+    jnz .tpg_oserr
+    movsxd rdi, dword [rbp - TPG_CLK]
+    call val_from_i64
+    leave
+    ret
+.tpg_esrch:
+    mov eax, 3                          ; ESRCH
+.tpg_oserr:
+    mov edi, eax
+    xor esi, esi
+    call set_oserror
+    jmp .tpg_fail
+.tpg_arity:
+    SET_EXC exc_TypeError_type, "pthread_getcpuclockid() takes exactly 1 argument"
+.tpg_fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC time_pthread_getcpuclockid_func

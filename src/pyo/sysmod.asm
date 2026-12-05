@@ -407,7 +407,10 @@ DEF_FUNC sys_module_init, 40
     ; A placeholder for the script's directory, which main fills in once the
     ; script is known.  Under -P or -I there is none (sys.flags.safe_path).
     extern main_sysflags
+    extern pc_has_pth
     cmp byte [rel main_sysflags + SF_SAFE_PATH], 0
+    jne .path_no_placeholder
+    cmp byte [rel pc_has_pth], 0
     jne .path_no_placeholder
     lea rdi, [rel sm_empty]
     call str_from_cstr_heap
@@ -807,6 +810,43 @@ DEF_FUNC sys_module_init, 40
     pop rdi
     call obj_decref
 
+    ; --- sys.getdlopenflags / sys.setdlopenflags ---
+    lea rdi, [rel sys_getdlopenflags_func]
+    CSTRING rsi, "getdlopenflags"
+    call builtin_func_new
+    push rax
+    sub rsp, 8
+    CSTRING rdi, "getdlopenflags"
+    call str_from_cstr_heap
+    mov [rsp], rax
+    mov rdi, r15
+    mov rsi, rax
+    mov rdx, [rsp + 8]
+    call dict_set_str
+    mov rdi, [rsp]
+    call obj_decref
+    mov rdi, [rsp + 8]
+    add rsp, 16
+    call obj_decref
+
+    lea rdi, [rel sys_setdlopenflags_func]
+    CSTRING rsi, "setdlopenflags"
+    call builtin_func_new
+    push rax
+    sub rsp, 8
+    CSTRING rdi, "setdlopenflags"
+    call str_from_cstr_heap
+    mov [rsp], rax
+    mov rdi, r15
+    mov rsi, rax
+    mov rdx, [rsp + 8]
+    call dict_set_str
+    mov rdi, [rsp]
+    call obj_decref
+    mov rdi, [rsp + 8]
+    add rsp, 16
+    call obj_decref
+
     ; --- sys.implementation ---
     ; types.py takes SimpleNamespace from `type(sys.implementation)`, so this
     ; has to be a namespace rather than a tuple or a dict.  cache_tag is what
@@ -1095,10 +1135,8 @@ DEF_FUNC sys_module_init, 40
     call obj_decref
 
     ; --- sys.hash_info ---
-    ; modulus and imag are ours for real -- int_hash_i64 uses 2^61-1
-    ; and complex_hash 1000003.  algorithm says 'fnv' because
-    ; str_hash is FNV-1a, not siphash; seed_bits and cutoff are 0
-    ; because there is no hash randomisation to describe.
+    ; Matches CPython 3.12's SipHash-1-3 parameters: 64-bit hash, 128-bit seed,
+    ; 2^61-1 numeric modulus, 1000003 imag multiplier, and cutoff=0.
     lea rdi, [rel hash_info_type]
     call structseq_init_type
     lea rdi, [rel hash_info_type]
@@ -1122,7 +1160,7 @@ DEF_FUNC sys_module_init, 40
     mov esi, 5
     call structseq_set
     SS_SET 6, V_INT(64)
-    SS_SET 7, V_INT(0)
+    SS_SET 7, V_INT(128)
     SS_SET 8, V_INT(0)
     lea rdi, [rel sm_hash_info]
     call str_from_cstr_heap
@@ -1674,8 +1712,16 @@ DEF_FUNC sys_setrecursionlimit_func
     call int_to_i64
     cmp rax, 1
     jl .srl_value_error
+    mov rcx, [gs:ThreadState.recursion_depth]
+    cmp rax, rcx
+    jle .srl_too_low
     mov [rel recursion_limit], rax
     RET_NONE
+    leave
+    ret
+.srl_too_low:
+    extern exc_RecursionError_type
+    SET_EXC exc_RecursionError_type, "cannot set the recursion limit at the current recursion depth: the limit is too low"
     leave
     ret
 .srl_error:
@@ -1906,8 +1952,10 @@ DEF_FUNC sys_path_add_script_dir
 
     mov rbx, rdi                ; pyc_path
 
-    ; -P and -I: sys.path gets no entry for the script at all.
+    ; -P, -I, or ._pth: sys.path gets no entry for the script at all.
     cmp byte [rel main_sysflags + SF_SAFE_PATH], 0
+    jne .spa_out
+    cmp byte [rel pc_has_pth], 0
     jne .spa_out
     ; An empty path is -c or stdin, whose entry CPython leaves as ''.
     cmp byte [rbx], 0
@@ -3194,3 +3242,61 @@ DEF_FUNC sys_exception_func
     leave
     ret
 END_FUNC sys_exception_func
+
+section .data
+global sys_dlopenflags
+sys_dlopenflags: dq 2               ; RTLD_NOW on Linux
+section .text
+
+;; ============================================================================
+;; sys_getdlopenflags_func(args, nargs) -> Value (int)
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC sys_getdlopenflags_func
+    NO_KEYWORDS_RET "getdlopenflags() takes no keyword arguments", .gdf_fail
+    test rsi, rsi
+    jne .gdf_arity
+    mov rdi, [rel sys_dlopenflags]
+    call val_from_i64
+    leave
+    ret
+.gdf_arity:
+    SET_EXC exc_TypeError_type, "getdlopenflags() takes no arguments"
+.gdf_fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC sys_getdlopenflags_func
+
+;; ============================================================================
+;; sys_setdlopenflags_func(args, nargs) -> Value (None)
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC sys_setdlopenflags_func
+    NO_KEYWORDS_RET "setdlopenflags() takes no keyword arguments", .sdf_fail
+    cmp rsi, 1
+    jne .sdf_arity
+    mov rdi, [rdi]
+    call obj_as_index
+    ERR_M1 .sdf_fail
+    movsxd rcx, eax
+    cmp rax, rcx
+    jne .sdf_overflow
+    mov [rel sys_dlopenflags], rax
+    RET_NONE
+    leave
+    ret
+.sdf_overflow:
+    extern exc_OverflowError_type
+    SET_EXC exc_OverflowError_type, "Python int too large to convert to C int"
+    leave
+    ret
+.sdf_arity:
+    SET_EXC exc_TypeError_type, "setdlopenflags() takes exactly one argument"
+    leave
+    ret
+.sdf_fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC sys_setdlopenflags_func

@@ -55,7 +55,8 @@ section .text
 ;; ============================================================================
 ICB_NAME  equ 8
 ICB_EXC   equ 16
-ICB_FRAME equ 16
+ICB_SAVED equ 24
+ICB_FRAME equ 32
 DEF_FUNC impcore_create_builtin, ICB_FRAME
     cmp rsi, 1
     jne .icb_arity
@@ -79,7 +80,29 @@ DEF_FUNC impcore_create_builtin, ICB_FRAME
     call dict_get
     ERR_DICT_GET .icb_propagate
     test rax, rax
-    jz .icb_try_lib
+    jz .icb_try_lazy
+    leave
+    ret
+.icb_try_lazy:
+    ; Lazy dlopen built-ins (e.g. readline): initialize only on first import.
+    mov rax, [rbp - ICB_NAME]
+    cmp qword [rax + PyStrObject.ob_size], 8
+    jne .icb_try_lib
+    mov rcx, 'readline'
+    cmp [rax + PyStrObject.data], rcx
+    jne .icb_try_lib
+    extern readline_module_create
+    call readline_module_create
+    ERR_NULL .icb_propagate
+    push rax
+    sub rsp, 8
+    mov rdi, [rel builtin_modules_cache]
+    mov rsi, [rbp - ICB_NAME]
+    mov rdx, rax
+    extern dict_set_str
+    call dict_set_str
+    add rsp, 8
+    pop rax
     leave
     ret
 .icb_try_lib:
@@ -103,11 +126,14 @@ DEF_FUNC impcore_create_builtin, ICB_FRAME
     pop rdi
     call obj_decref
 .icb_have_dirs:
+    mov rcx, [gs:ThreadState.import_path_override]
+    mov [rbp - ICB_SAVED], rcx
     mov rax, [rel icb_dirs]
     mov [gs:ThreadState.import_path_override], rax
     mov rdi, [rbp - ICB_NAME]
     call import_find_and_load_asm   ; err: either 0 goes to .icb_failed, once the override is cleared
-    mov qword [gs:ThreadState.import_path_override], 0
+    mov rcx, [rbp - ICB_SAVED]
+    mov [gs:ThreadState.import_path_override], rcx
     test rax, rax
     jz .icb_failed
     leave

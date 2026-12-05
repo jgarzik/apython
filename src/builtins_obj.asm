@@ -2016,6 +2016,15 @@ extern fileobj_flush_std
 extern exc_EOFError_type
 extern exc_RuntimeError_type
 
+section .bss
+global rl_input_hook_fn
+rl_input_hook_fn: resq 1
+section .text
+
+;; ============================================================================
+;; builtin_input_fn(rdi = args*, rsi = nargs) -> rax = str Value
+;; Fails: 0
+;; ============================================================================
 global builtin_input_fn
 INP_ARGS    equ 8
 INP_NARGS   equ 16
@@ -2081,14 +2090,38 @@ DEF_FUNC builtin_input_fn, INP_FRAME
     cmp rax, rcx
     je .inp_lost_stdout
 
-    ; Write str(prompt) to sys.stdout if provided.
+    ; Convert prompt to str(prompt) if provided.
     cmp qword [rbp - INP_NARGS], 0
-    je .inp_flush
+    je .inp_try_rl
     mov rax, [rbp - INP_ARGS]
     mov rdi, [rax]
     call obj_str
     ERR_NULL .inp_fail
     mov [rbp - INP_PROMPT], rax
+
+.inp_try_rl:
+    mov rax, [rel rl_input_hook_fn]
+    test rax, rax
+    jz .inp_write_prompt
+    mov rdi, [rbp - INP_STDIN]
+    mov rsi, [rbp - INP_STDOUT]
+    mov rdx, [rbp - INP_PROMPT]
+    call rax
+    test rax, rax
+    jz .inp_fail
+    cmp rax, 1
+    je .inp_write_prompt
+    push rax
+    sub rsp, 8
+    call .inp_cleanup
+    add rsp, 8
+    pop rax
+    leave
+    ret
+
+.inp_write_prompt:
+    cmp qword [rbp - INP_PROMPT], 0
+    je .inp_flush
 
     mov rax, [rbp - INP_STDOUT]
     test rax, rax

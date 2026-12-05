@@ -146,6 +146,7 @@ TF_STR_FMT      equ 0x0040   ; string prefix f
 TF_NUM_FLOAT    equ 0x0080   ; NUMBER has a fractional part or exponent
 TF_NUM_IMAG     equ 0x0100   ; NUMBER has a j suffix
 TF_STR_UNICODE  equ 0x0200   ; string prefix u
+TF_STR_WARNED   equ 0x0400   ; invalid-escape SyntaxWarning already emitted in lexer
 
 struc Token
     .kind:   resw 1  ; +0
@@ -481,9 +482,11 @@ OM_NOFALL    equ 0x08   ; control does not fall through
 ; takes a filename and a line rather than reading them off a frame.
 COMP_WARN_TEXT equ 96
 struc CompWarn
-    .msg:    resb COMP_WARN_TEXT  ; the message, COPIED: some are composed
-    .lineno: resd 1
-    .pad:    resd 1
+    .msg:        resb COMP_WARN_TEXT  ; the message, COPIED: some are composed
+    .lineno:     resd 1
+    .col:        resd 1
+    .end_lineno: resd 1
+    .end_col:    resd 1
 endstruc
 COMP_MAX_WARNS equ 16
 
@@ -506,6 +509,9 @@ CMODE_EXEC   equ 0
 CMODE_EVAL   equ 1
 CMODE_SINGLE equ 2
 CMODE_FUNC_TYPE equ 3
+
+PYCF_DONT_IMPLY_DEDENT       equ 0x0200
+PYCF_ALLOW_INCOMPLETE_INPUT  equ 0x4000
 
 ; The parser's own recursion guard.  apython's recursion_depth counts Python
 ; frames only, so deeply nested parentheses would otherwise blow the machine
@@ -683,7 +689,7 @@ struc Comp
     .allow_top_level_await: resd 1  ; PyCF_ALLOW_TOP_LEVEL_AWAIT (0x2000)
     .feature_ver: resd 1            ; Python 3.x minor version (default 12)
     .allow_suite_tc: resd 1         ; 0=none, 1=for/with, 2=def
-    .stc_pad:   resd 1
+    .comp_flags: resd 1             ; PYCF_DONT_IMPLY_DEDENT | PYCF_ALLOW_INCOMPLETE_INPUT
     .err:       resb CompErr_size
     .warn_n:    resd 1              ; how many of .warns are filled
     .warn_pad:  resd 1

@@ -2169,6 +2169,8 @@ EIM_FRAME equ 40            ; + 1 push = 48, 16-aligned
 ;; ============================================================================
 ERD_SELF  equ 8
 ERD_ARGS  equ 16
+ERD_STATE equ 24
+ERD_OWN   equ 32
 ERD_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 DEF_FUNC_LOCAL exc_method_reduce, ERD_FRAME
     mov rdi, [rdi]                      ; args[0] = self, always a pointer
@@ -2194,15 +2196,15 @@ DEF_FUNC_LOCAL exc_method_reduce, ERD_FRAME
 .erd_args_ready:
     mov [rbp - ERD_ARGS], rax           ; owned; ir_reduce_tuple takes it
 
-    ; A non-empty instance dict becomes the third element, which is what
-    ; carries an attribute a program set on the exception itself.
-    mov rcx, [rbp - ERD_SELF]
-    mov rcx, [rcx + PyExceptionObject.exc_dict]
-    test rcx, rcx
+    ; Build optional state dict (AttributeError omits 'obj' per GH-103352).
+    mov rdi, [rbp - ERD_SELF]
+    extern exc_reduce_state
+    call exc_reduce_state               ; rax = dict or 0, rdx = 1 if owned
+    mov [rbp - ERD_STATE], rax
+    mov [rbp - ERD_OWN], rdx
+    test rax, rax
     jz .erd_no_state
-    cmp qword [rcx + PyDictObject.ob_size], 0
-    je .erd_no_state
-    mov rdx, rcx
+    mov rdx, rax
     mov ecx, 1
     jmp .erd_build
 .erd_no_state:
@@ -2214,6 +2216,15 @@ DEF_FUNC_LOCAL exc_method_reduce, ERD_FRAME
     mov rdi, [rdi + PyObject.ob_type]   ; type(self), borrowed
     extern ir_reduce_tuple
     call ir_reduce_tuple
+    cmp qword [rbp - ERD_OWN], 0
+    je .erd_ret_check
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - ERD_STATE]
+    call obj_decref
+    add rsp, 8
+    pop rax
+.erd_ret_check:
     test rax, rax
     jz .erd_failed
     leave

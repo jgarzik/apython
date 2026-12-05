@@ -261,12 +261,6 @@ posix_uname
 posix_utime
 posix_waitpid
 posixid_cpu_count
-posixid_getegid
-posixid_geteuid
-posixid_getgid
-posixid_getpgrp
-posixid_getppid
-posixid_getuid
 posixid_sched_getaffinity
 posixid_setpgid
 prep_reraise_star
@@ -374,7 +368,6 @@ type_install_slots
 type_is_subtype
 type_mangle_name
 type_setattr
-unicode_error_str
 unicodedata_module_create
 union_type_or
 uring_wait_and_drain

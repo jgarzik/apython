@@ -472,10 +472,12 @@ def getnameinfo(sockaddr, flags):
     return out
 
 
-def _pack_addr(family, address):
+def _pack_addr(family, address, proto=0):
     if family == AF_INET:
         if not isinstance(address, tuple) or len(address) != 2:
-            raise TypeError("AF_INET address must be a pair (host, port)")
+            raise TypeError(
+                "AF_INET address must be a pair (host, port), not %s"
+                % type(address).__name__)
         host, port = address[0], address[1]
         if isinstance(port, float):
             raise TypeError("'float' object cannot be interpreted as an integer")
@@ -523,10 +525,75 @@ def _pack_addr(family, address):
         if path[:1] != b"\x00":
             path = path + bytes(1)
         return bytes([AF_UNIX & 0xFF, 0]) + path
+    if family == AF_CAN:
+        if not isinstance(address, tuple) or len(address) < 1:
+            raise TypeError("AF_CAN address must be a tuple")
+        ifname = address[0]
+        if isinstance(ifname, str):
+            ifname_b = ifname.encode("utf-8")
+        elif isinstance(ifname, (bytes, bytearray)):
+            ifname_b = bytes(ifname)
+        else:
+            raise TypeError("CAN interface name must be str or bytes")
+        if len(ifname_b) >= 16:
+            raise OSError("interface name too long")
+        if not ifname_b:
+            ifindex = 0
+        else:
+            try:
+                ifindex = _c.if_nametoindex(ifname_b)
+            except OSError:
+                raise OSError(19, _strerror(19)) from None
+        hdr = AF_CAN.to_bytes(2, "little") + bytes(2) + ifindex.to_bytes(4, "little", signed=True)
+        if proto == CAN_ISOTP:
+            if len(address) != 3:
+                raise TypeError("CAN_ISOTP address must be (ifname, rx_id, tx_id)")
+            rx_id = _index_int(address[1])
+            tx_id = _index_int(address[2])
+            return hdr + rx_id.to_bytes(4, "little") + tx_id.to_bytes(4, "little") + bytes(8)
+        if proto == CAN_J1939:
+            if len(address) != 4:
+                raise TypeError("CAN_J1939 address must be (ifname, name, pgn, addr)")
+            name = _index_int(address[1])
+            pgn = _index_int(address[2])
+            addr = _index_int(address[3])
+            return (hdr + name.to_bytes(8, "little") + pgn.to_bytes(4, "little")
+                    + addr.to_bytes(1, "little") + bytes(3))
+        if len(address) != 1:
+            raise TypeError("AF_CAN address must be a 1-tuple (ifname,)")
+        return hdr + bytes(16)
+    if family == AF_ALG:
+        if not isinstance(address, tuple) or not (2 <= len(address) <= 4):
+            raise TypeError("AF_ALG address must be a tuple of length 2 to 4")
+        alg_type = address[0]
+        alg_name = address[1]
+        feat = _index_int(address[2]) if len(address) >= 3 else 0
+        mask = _index_int(address[3]) if len(address) >= 4 else 0
+        if not isinstance(alg_type, str) or not isinstance(alg_name, str):
+            raise TypeError("AF_ALG type and name must be str")
+        tb = alg_type.encode("utf-8")
+        nb = alg_name.encode("utf-8")
+        if len(tb) >= 14:
+            raise ValueError("AF_ALG type too long")
+        if len(nb) >= 64:
+            raise ValueError("AF_ALG name too long")
+        return (AF_ALG.to_bytes(2, "little")
+                + tb + bytes(14 - len(tb))
+                + feat.to_bytes(4, "little")
+                + mask.to_bytes(4, "little")
+                + nb + bytes(64 - len(nb)))
+    if family == AF_QIPCRTR:
+        if not isinstance(address, tuple) or len(address) != 2:
+            raise TypeError("AF_QIPCRTR address must be a 2-tuple (node, port)")
+        node = _index_int(address[0])
+        port = _index_int(address[1])
+        return (AF_QIPCRTR.to_bytes(2, "little") + bytes(2)
+                + (node & 0xFFFFFFFF).to_bytes(4, "little")
+                + (port & 0xFFFFFFFF).to_bytes(4, "little"))
     raise OSError("unsupported address family %r" % (family,))
 
 
-def _unpack_addr(raw):
+def _unpack_addr(raw, proto=0):
     if len(raw) < 2:
         return ""
     family = raw[0] | (raw[1] << 8)
@@ -547,12 +614,52 @@ def _unpack_addr(raw):
         while i < len(path) and path[i] != 0:
             i += 1
         return path[:i].decode("utf-8", "surrogateescape")
+    if family == AF_CAN and len(raw) >= 8:
+        ifindex = int.from_bytes(raw[4:8], "little", signed=True)
+        ifname = "" if ifindex == 0 else _c.if_indextoname(ifindex)
+        if proto == CAN_ISOTP and len(raw) >= 16:
+            rx_id = int.from_bytes(raw[8:12], "little")
+            tx_id = int.from_bytes(raw[12:16], "little")
+            return (ifname, rx_id, tx_id)
+        if proto == CAN_J1939 and len(raw) >= 21:
+            name = int.from_bytes(raw[8:16], "little")
+            pgn = int.from_bytes(raw[16:20], "little")
+            addr = raw[20]
+            return (ifname, name, pgn, addr)
+        return (ifname,)
+    if family == AF_ALG and len(raw) >= 88:
+        tb = raw[2:16].split(b"\x00", 1)[0].decode("utf-8", "surrogateescape")
+        feat = int.from_bytes(raw[16:20], "little")
+        mask = int.from_bytes(raw[20:24], "little")
+        nb = raw[24:88].split(b"\x00", 1)[0].decode("utf-8", "surrogateescape")
+        return (tb, nb, feat, mask)
+    if family == AF_QIPCRTR and len(raw) >= 12:
+        node = int.from_bytes(raw[4:8], "little")
+        port = int.from_bytes(raw[8:12], "little")
+        return (node, port)
     return (family, bytes(raw[2:]))
 
 
 # -------------------------------------------------------------------- socket
 
-class socket:
+_UNSET = object()
+
+
+class _SocketMeta(type):
+    def __setattr__(cls, name, value):
+        if cls is socket:
+            raise TypeError(
+                "cannot set '%s' attribute of immutable type 'socket'" % name)
+        super().__setattr__(name, value)
+
+    def __delattr__(cls, name):
+        if cls is socket:
+            raise TypeError(
+                "cannot delete '%s' attribute of immutable type 'socket'" % name)
+        super().__delattr__(name)
+
+
+class socket(metaclass=_SocketMeta):
     """The socket object CPython implements in C.
 
     A descriptor, the three numbers it was made with, and a timeout.  The
@@ -591,7 +698,7 @@ class socket:
         else:
             fd = _index_int(fileno)
             if fd < 0:
-                raise ValueError("invalid fileno")
+                raise ValueError("negative file descriptor")
             self._family = _index_int(family) if family != -1 else -1
             self._type = _index_int(type) if type != -1 else -1
             self._proto = _index_int(proto) if proto != -1 else -1
@@ -705,9 +812,13 @@ class socket:
         if self._timeout is None or self._timeout == 0:
             return False
         events = POLLOUT if writing else POLLIN
-        ms = int(self._timeout * 1000)
-        if ms <= 0:
-            ms = 1
+        rem = self._timeout * 1000.0
+        if rem > 0x7FFFFFFF:
+            ms = 0x7FFFFFFF
+        else:
+            ms = int(rem)
+            if ms <= 0:
+                ms = 1
         got = _c.poll([self._fd, events], ms)
         if not got or got[0] == 0:
             raise timeout("timed out")
@@ -726,7 +837,7 @@ class socket:
     def bind(self, address):
         import sys as _sys_audit
         _sys_audit.audit("socket.bind", self, address)
-        _c.bind(self._check(), _pack_addr(self._family, address))
+        _c.bind(self._check(), _pack_addr(self._family, address, self._proto))
 
     def listen(self, backlog=None):
         if backlog is None:
@@ -736,7 +847,7 @@ class socket:
     def connect(self, address):
         import sys as _sys_audit
         _sys_audit.audit("socket.connect", self, address)
-        raw = _pack_addr(self._family, address)
+        raw = _pack_addr(self._family, address, self._proto)
         try:
             _c.connect(self._check(), raw)
         except BlockingIOError:
@@ -750,15 +861,18 @@ class socket:
         return None
 
     def connect_ex(self, address):
-        return _c.connect_ex(self._check(), _pack_addr(self._family, address))
+        return _c.connect_ex(self._check(), _pack_addr(self._family, address, self._proto))
 
     def _error(self):
         raw = _c.getsockopt(self._check(), SOL_SOCKET, SO_ERROR, 4)
         return raw[0] | (raw[1] << 8) | (raw[2] << 16) | (raw[3] << 24)
 
     def _accept(self):
+        if self._family == AF_ALG:
+            fd, _ = self._io(False, _c.accept, True)
+            return fd, None
         fd, raw = self._io(False, _c.accept)
-        return fd, _unpack_addr(raw)
+        return fd, _unpack_addr(raw, self._proto)
 
     def shutdown(self, how):
         _c.shutdown(self._check(), how)
@@ -770,10 +884,10 @@ class socket:
     # --- names and options
 
     def getsockname(self):
-        return _unpack_addr(_c.getsockname(self._check()))
+        return _unpack_addr(_c.getsockname(self._check()), self._proto)
 
     def getpeername(self):
-        return _unpack_addr(_c.getpeername(self._check()))
+        return _unpack_addr(_c.getpeername(self._check()), self._proto)
 
     def setsockopt(self, level, optname, value, optlen=None):
         if optlen is not None:
@@ -802,12 +916,22 @@ class socket:
             view = view[n:]
         return None
 
-    def sendto(self, data, flags_or_addr, address=None):
-        if address is None:
-            flags, address = 0, flags_or_addr
+    def sendto(self, *args):
+        n = len(args)
+        if n < 2 or n > 3:
+            raise TypeError("sendto() takes 2 or 3 arguments (%d given)" % n)
+        data = args[0]
+        try:
+            memoryview(data)
+        except TypeError:
+            raise TypeError(
+                "a bytes-like object is required, not '%s'" % type(data).__name__
+            ) from None
+        if n == 2:
+            flags, address = 0, args[1]
         else:
-            flags = flags_or_addr
-        raw = _pack_addr(self._family, address)
+            flags, address = _index_int(args[1]), args[2]
+        raw = _pack_addr(self._family, address, self._proto)
         return self._io(True, _c.send, data, flags, raw)
 
     def sendmsg(self, buffers, ancdata=(), flags=0, address=None):
@@ -816,7 +940,7 @@ class socket:
         if ancdata:
             parts = []
             for item in ancdata:
-                if not isinstance(item, tuple) or len(item) != 3:
+                if not isinstance(item, (tuple, list)) or len(item) != 3:
                     raise TypeError(
                         "sendmsg() argument 2 must be an iterable of 3-tuples")
                 cmsg_level, cmsg_type, cmsg_data = item
@@ -832,8 +956,32 @@ class socket:
                        + cmsg_type.to_bytes(4, "little", signed=True))
                 parts.append(hdr + data + bytes(pad))
             control = b"".join(parts)
-        raw_addr = None if address is None else _pack_addr(self._family, address)
+        raw_addr = None if address is None else _pack_addr(self._family, address, self._proto)
         return self._io(True, _c.sendmsg, bufs, control, flags, raw_addr)
+
+    def sendmsg_afalg(self, msg=None, *, op=_UNSET, iv=_UNSET, assoclen=_UNSET, flags=0):
+        if op is _UNSET or op is None:
+            raise TypeError("sendmsg_afalg() missing required argument 'op'")
+        op = _index_int(op)
+        if msg is None:
+            bufs = []
+        else:
+            bufs = list(msg)
+        ancdata = [(SOL_ALG, ALG_SET_OP, op.to_bytes(4, "little"))]
+        if iv is not _UNSET:
+            if iv is None:
+                raise TypeError("iv must be a bytes-like object")
+            iv_bytes = memoryview(iv).tobytes()
+            ancdata.append((SOL_ALG, ALG_SET_IV, len(iv_bytes).to_bytes(4, "little") + iv_bytes))
+        if assoclen is not _UNSET:
+            if assoclen is None or isinstance(assoclen, float):
+                raise TypeError("assoclen must be a non-negative integer")
+            assoclen = _index_int(assoclen)
+            if assoclen < 0 or assoclen > 0xFFFFFFFF:
+                raise TypeError("assoclen must be a non-negative integer")
+            ancdata.append((SOL_ALG, ALG_SET_AEAD_ASSOCLEN, assoclen.to_bytes(4, "little")))
+        flags = _index_int(flags)
+        return self.sendmsg(bufs, ancdata, flags)
 
     def recv(self, bufsize, flags=0):
         return self._io(False, _c.recv, bufsize, flags)
@@ -843,7 +991,7 @@ class socket:
 
     def recvfrom(self, bufsize, flags=0):
         data, raw = self._io(False, _c.recvfrom, bufsize, flags)
-        return data, _unpack_addr(raw)
+        return data, _unpack_addr(raw, self._proto)
 
     def recvfrom_into(self, buffer, nbytes=0, flags=0):
         view = memoryview(buffer).cast("B")
@@ -874,7 +1022,7 @@ class socket:
         n, ctrl, rflags, raw_addr = self._io(
             False, _c.recvmsg, [buf], ancbufsize, flags)
         ancdata = _parse_ancdata(ctrl, rflags)
-        addr = None if not raw_addr else _unpack_addr(raw_addr)
+        addr = None if not raw_addr else _unpack_addr(raw_addr, self._proto)
         return (bytes(buf[:n]), ancdata, rflags, addr)
 
     def recvmsg_into(self, buffers, ancbufsize=0, flags=0):
@@ -887,7 +1035,7 @@ class socket:
         n, ctrl, rflags, raw_addr = self._io(
             False, _c.recvmsg, bufs, ancbufsize, flags)
         ancdata = _parse_ancdata(ctrl, rflags)
-        addr = None if not raw_addr else _unpack_addr(raw_addr)
+        addr = None if not raw_addr else _unpack_addr(raw_addr, self._proto)
         return (n, ancdata, rflags, addr)
 
 

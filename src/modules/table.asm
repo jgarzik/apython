@@ -26,6 +26,7 @@ extern weakref_module_create
 extern errno_module_create
 extern posix_module_create
 extern io_module_create
+extern itertoolscore_module_create
 extern posixshmem_module_create
 extern gc_module_create
 extern cmath_module_create
@@ -85,6 +86,7 @@ bm_n_errno:    db "errno", 0
 bm_n_weakref:  db "_weakref", 0
 bm_n_posix:    db "posix", 0
 bm_n_io:       db "_iocore", 0
+bm_n_itertoolscore: db "_itertoolscore", 0
 bm_n_posixshmem: db "_posixshmem", 0
 bm_n_gc:       db "gc", 0
 bm_n_cmath:    db "cmath", 0
@@ -128,6 +130,7 @@ bm_n_thread:   db "_threadcore", 0
 bm_n_tracemalloc: db "_tracemalloc", 0
 bm_n_testtracemalloc: db "_testtracemalloc", 0
 bm_n_uuid:     db "_uuid", 0
+bm_n_readline: db "readline", 0
 
 align 8
 global builtin_module_table
@@ -161,6 +164,7 @@ builtin_module_table:
     dq bm_n_hashlib,  hashlib_module_create
     dq bm_n_impcore,  impcore_module_create
     dq bm_n_io,       io_module_create
+    dq bm_n_itertoolscore, itertoolscore_module_create
     dq bm_n_opcode,   opcode_module_create
     dq bm_n_picklecore, picklecore_module_create
     dq bm_n_posixshmem, posixshmem_module_create
@@ -187,6 +191,7 @@ builtin_module_table:
     dq bm_n_marshal,  marshal_module_init
     dq bm_n_math,     math_module_create
     dq bm_n_posix,    posix_module_create
+    dq bm_n_readline, 0                 ; lazy dlopen in impcore_create_builtin
     dq bm_n_spwd,     spwd_module_create
     dq bm_n_sys,      0                 ; built by sys_module_init
     dq bm_n_time,     time_module_create

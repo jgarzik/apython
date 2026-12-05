@@ -13,25 +13,25 @@ answers differently from CPython and why; nothing in it is a ruling, and the
 entries that cost tests are scheduled here like any other gap.
 
 Every number below was measured against a CPython 3.12.9 built from
-`~/tmp/repo/cpython`: conformance on 2026-12-05 at `f6bb1493`, benchmarks on
-2026-12-03 at `e0c997fb`.  They are a snapshot for ranking, not a
-ledger: re-measure at each phase gate.
+`~/tmp/repo/cpython`: conformance and single-thread benchmarks on 2026-12-05
+at `a0585708`, free-threaded scaling on 2026-12-03 at `e0c997fb`.  They are a
+snapshot for ranking, not a ledger: re-measure at each phase gate.
 
 ## Where we are
 
 The latest matched CPython 3.12.9 run (`make conformance`) reports
-**41,043 of 42,223** passing test IDs in mission scope (**97.21%**; files
-29,905/30,940 = 96.65%, packages 11,138/11,283 = 98.71%) and **41,139 of 43,386**
-against the full measured denominator (**94.82%**; files 30,001/31,322, packages
-11,138/12,064), with **zero crashes** and **zero timeouts** across all suites.
+**41,155 of 42,224** passing test IDs in mission scope (**97.47%**; files
+30,016/30,940 = 97.01%, packages 11,139/11,284 = 98.71%) and **41,251 of 43,387**
+against the full measured denominator (**95.08%**; files 30,112/31,322, packages
+11,139/12,065), with **zero crashes** and **zero timeouts** across all suites.
 
 The unit, CPython, source, curated CPython-source and stdlib gates pass
 (`make check`, `make check-cpython`, `make check-source`,
 `make check-cpython-source`, `make check-stdlib`, `make EXC_STRICT=1`).
-Against pinned CPython 3.12.9, the core benchmark suite measured **1.82x**
-CPython and the macro suite **1.62x**, with **3.60x** mean 4-thread scaling
-(6.13x–7.43x at 8 threads) across the free-threaded benchmark suite
-(`tests/run_thread_bench.sh`).
+Against pinned CPython 3.12.9, the core benchmark suite measured **1.88x**
+CPython and the macro suite **1.59x** (dict **1.24x**, str **1.50x**), with
+**3.60x** mean 4-thread scaling (6.13x–7.43x at 8 threads) across the
+free-threaded benchmark suite (`tests/run_thread_bench.sh`).
 
 ### How to re-measure
 
@@ -68,7 +68,7 @@ implementation-layout tests. The full-denominator score is reported alongside
 it. `tests/conformance_scope.txt` records the current audit and opts individual
 behavioural definitions guarded by `cpython_only` into the matched run.
 
-Mission conformance is at **97.21%**; the next target is 98%.
+Mission conformance is at **97.47%**; the next target is 98%.
 
 ## The sequence
 
@@ -76,52 +76,18 @@ Ordered by tests unlocked per unit of work.  Counts are strict (failures plus
 excess skips) and overlap a little between rows.  Each phase ends with the
 full gate set, both sweeps and the benchmarks.
 
-### Phase 2 -- The platform surface
-
-`posix` and `_socket` are subsets, and the test suite skips rather than fails
-on what is missing, so none of this shows in the headline.
-
-- **Sockets (niche Linux families), ~15.** `AF_CAN` (ISO-TP / J1939),
-  `AF_ALG` (kernel crypto API / `sendmsg_afalg`), and `AF_QIPCRTR` sockaddr
-  packing.
-- **`posix` remaining edge calls.** `getpriority`/`setpriority`, `unshare`,
-  `tcsetpgrp`, and `execve(fd)` support.
-- **`select`, `time`, `mmap`.** A handful of constants each; `clock_settime`.
-- **`faulthandler`, 4.** Four tests exercise CPython's native fatal-error or
-  extension-module reporting.
-
-### Phase 6 -- The command line and start-up
-
-- **Interactive mode.** Incomplete-input compilation and continuation,
-  `PYTHONINSPECT`, `PYTHONSTARTUP`, and `readline`.
-  See `test_repl`, `test_code_module`, and `test_readline`.
-- **`sys`.** `getdlopenflags`; `sys.hash_info.algorithm` and the
-  hash values for str and tuple differ (`test_hash`, `test_tuple`).
-- Remaining yield: `test_cmd_line` (8), `test_cmd_line_script` (4),
-  `test_site`.
-
-### Phase 7 -- Language semantics and diagnostics
-
-- **Remaining compiler/syntax edge cases.** `test_exceptions` (18: mostly
-  `AssertionError` carets, PEP 626 trace lines, and `@cpython_only` skips),
-  `test_syntax` (6: doctest wording and `@cpython_only` skips),
-  `test_grammar` (2: `method-wrapper.__call__`), `test_fstring` (1: streaming
-  200-deep nested syntax error), `test_string_literals` (1: warning on
-  syntax-error line).
-- **Tracebacks.** `test_traceback` 9 remaining in mission scope.
-
 ### Phase 8 -- The long tail
 
-Everything left is a module a handful of tests short.  177 suites have a
-mission gap; 148 of them are within ten tests and sum to 525.  The larger ones:
+Everything left is a module a handful of tests short.  168 suites have a
+mission gap; 143 of them are within ten tests and sum to 473.  The larger ones:
 
-`test_decimal` 34, `test_datetime` 30, `test_re` 28,
-`test_pickle` 28, `test_time` 25, `test_os` 23, `test_codecs` 21,
-`test_socket` 20, `test_code` 19, `test_unicode` 17, `test_coroutines` 17,
-`test_asyncgen` 17, `test_threading` 16, `test_math` 13
-(`gamma`, `lgamma`, n-ary `hypot` round differently), `test_long` 13,
-`test_itertools` 12, `test_io` 12, `test_posix` 11, `test_hash` 11,
-`test_codeccallbacks` 10.
+`test_buffer` 75, `test_dis` 55, `test_array` 39, `test_sys` 34,
+`test_decimal` 34, `test_re` 28, `test_pickle` 28, `test_os` 21,
+`test_codecs` 21, `test_datetime` 20, `test_unicode` 17, `test_coroutines` 17,
+`test_code` 17, `test_asyncgen` 17, `test_threading` 16, `test_time` 13,
+`test_math` 13 (`gamma`, `lgamma`, n-ary `hypot` round differently),
+`test_long` 13, `test_itertools` 12, `test_io` 12, `test_exceptions` 11,
+`test_sys_settrace` 10, `test_subprocess` 10, `test_codeccallbacks` 10.
 
 And in the packages: `test_import` 25, `test_importlib` 23, `test_warnings` 19,
 `test_ctypes` 16, `test_module` 10.
@@ -149,16 +115,8 @@ rows are owed.  Ratios are apython speed over CPython's.
   `st_from_str` 0.42x, `st_update` 0.43x.
 - **Float parse** 0.56x; `rfind`/`rindex` are still O(n*m).
 
-## Open defects
-
-- **`cmath`** fails two of CPython's `test_specific_values` checks (a signed
-  zero and a nan); it is libm's, not CPython's own.
-
 ## Divergences to revisit
 
-`DIVERGENCES.md` entries that this audit found costing tests are scheduled
-above: the REPL (Phase 6).
-Its entry stays in that file for the
-reasoning until the work lands.  What remains is layout and wording that no
-test in scope asks about; treat each as a description, not a decision, and
-re-open any that a sweep shows costing tests.
+What remains in `DIVERGENCES.md` is layout and wording that no test in scope
+asks about; treat each as a description, not a decision, and re-open any that
+a sweep shows costing tests.

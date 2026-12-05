@@ -147,6 +147,7 @@ test_cli_flags
 test_cli_interactive
 test_cli
 test_closures
+test_cmath_fixes
 test_cmath
 test_cmdline_warnoptions
 test_codec_args
@@ -542,6 +543,7 @@ test_io_subclass
 test_io_tail
 test_isinstance_hostile
 test_islice_consumes
+test_islice_native
 test_islice_none_args
 test_iterable_arg_errors
 test_iterable_arguments
@@ -702,9 +704,16 @@ test_percent_format
 test_percent_star
 test_percent_typecheck
 test_phase1_modules
+test_phase2_posix
+test_phase2_select_mmap_time
+test_phase2_socket
 test_phase3_introspection
 test_phase4
 test_phase6
+test_phase6_repl
+test_phase6_startup
+test_phase7_compiler
+test_phase7_runtime
 test_pickle_builtins
 test_pickle_io_reduce
 test_pickle_module
@@ -767,6 +776,7 @@ test_range
 test_range_slice
 test_range_wide
 test_readinto_buffer_export
+test_readline_native
 test_re_bytes_pattern_hash
 test_recursion_and_repr
 test_recursion
@@ -789,6 +799,7 @@ test_re_review
 test_re_sub_mismatched_repl
 test_re_sub_raises
 test_returned_slot_errors
+test_review_fixes_p267
 test_review_fixes
 test_review_regressions
 test_richcompare_bool
@@ -842,6 +853,7 @@ test_signal_wakeup_fd
 test_sigpipe_ignored
 test_simplenamespace
 test_singleton_construct
+test_siphash_tuplehash
 test_size_and_recursion_limits
 test_slice_and_star_args
 test_slice_assign
