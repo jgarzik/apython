@@ -1433,7 +1433,8 @@ END_FUNC monitoring_after_fork_child
 ;; ============================================================================
 MUTI_NAME  equ 8
 MUTI_FRAME equ 16               ; + 2 pushes = 32 (16-aligned)
-DEF_FUNC_LOCAL mon_use_tool_id_fn, MUTI_FRAME
+global mon_use_tool_id_fn
+DEF_FUNC mon_use_tool_id_fn, MUTI_FRAME
     push rbx
     push r12
     mov rbx, rdi                ; args
@@ -1485,7 +1486,8 @@ END_FUNC mon_use_tool_id_fn
 ;; Python API: sys.monitoring.free_tool_id(tool_id, /) -> None
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC_LOCAL mon_free_tool_id_fn, 8   ; + 1 push = 16-aligned
+global mon_free_tool_id_fn
+DEF_FUNC mon_free_tool_id_fn, 8         ; + 1 push = 16-aligned
     push rbx
     mov rdi, [rdi]
     call mon_parse_tool_id
@@ -1554,7 +1556,8 @@ MRC_TOOL  equ 8
 MRC_EV    equ 16
 MRC_FUNC  equ 24
 MRC_FRAME equ 32                ; + 2 pushes = 48 (16-aligned)
-DEF_FUNC_LOCAL mon_register_callback_fn, MRC_FRAME
+global mon_register_callback_fn
+DEF_FUNC mon_register_callback_fn, MRC_FRAME
     push rbx
     push r12
     mov rbx, rdi                ; args
@@ -1693,7 +1696,8 @@ END_FUNC mon_validate_c_events
 MSE_TOOL  equ 8
 MSE_EV    equ 16
 MSE_FRAME equ 16                ; + 2 pushes = 32 (16-aligned)
-DEF_FUNC_LOCAL mon_set_events_fn, MSE_FRAME
+global mon_set_events_fn
+DEF_FUNC mon_set_events_fn, MSE_FRAME
     push rbx
     push r12
     mov rbx, rdi
