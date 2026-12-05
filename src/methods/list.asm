@@ -127,9 +127,16 @@ DEF_FUNC list_method_pop, 8            ; 3 pushes, so rsp is 16-aligned
 
 .pop_idx:
     mov rdi, [rax + 8]    ; args[1]
+    V_IS_INT rdi, rcx
+    jb .pop_idx_slow
+    mov r13, rdi
+    V_TO_I64 r13
+    jmp .pop_idx_have
+.pop_idx_slow:
     call obj_as_index
     ERR_M1 .pop_fail
     mov r13, rax
+.pop_idx_have:
 
     OBJ_LOCK rbx
     cmp qword [rbx + PyListObject.ob_item], 0
@@ -204,16 +211,24 @@ DEF_FUNC list_method_insert
     ; Check if list is being sorted (ob_item == NULL)
     cmp qword [rbx + PyListObject.ob_item], 0
     je .ins_sorting
+    ; Get index (SmallInt fast path avoids obj_as_index call)
+    mov rdi, [rax + 8]     ; args[1] Value
+    V_IS_INT rdi, rcx
+    jb .ins_idx_slow
+    mov r12, rdi
+    V_TO_I64 r12
+    mov r13, [rax + 16]    ; item = args[2] Value
+    jmp .ins_have_idx
+.ins_idx_slow:
     push rax
-
-    ; Get index
-    mov rdi, [rax + 8]     ; args[1] payload (16B stride)
+    sub rsp, 8              ; 16-byte align across obj_as_index
     call obj_as_index       ; an index, so __index__ counts and a str does not
     ERR_M1 .ins_fail_pop
     mov r12, rax            ; index
-
+    add rsp, 8
     pop rax
     mov r13, [rax + 16]     ; item = args[2] Value
+.ins_have_idx:
 
     OBJ_LOCK rbx
     cmp qword [rbx + PyListObject.ob_item], 0
@@ -275,7 +290,7 @@ DEF_FUNC list_method_insert
     call set_list_sorting_error
     jmp .ins_fail
 .ins_fail_pop:
-    add rsp, 8                  ; the argument pointer, parked across the conversion
+    add rsp, 16                 ; align pad + saved args pointer
 .ins_fail:
     xor eax, eax
     pop r14

@@ -974,60 +974,111 @@ DEF_FUNC_BARE ap_memmove
     jb .memmove_fwd         ; dst < src: forward is safe
 
     ; dst > src.  Forward is still correct when the two regions do not
-    ; actually touch, and forward is where the fast copy lives, so ask before
-    ; committing to the slow direction.
+    ; actually touch.
     lea rdx, [rsi + rcx]
     cmp rdi, rdx
     jae .memmove_fwd        ; dst >= src + n: disjoint after all
 
 .memmove_bk:
-    ; A genuine upward overlap: copy from the top down.
-    ;
-    ; This was `std` + `rep movsb` + `cld`, which is the obvious spelling and
-    ; the wrong one.  Backward `rep movsb` has never been ERMSB-accelerated on
-    ; any x86-64 -- it degrades to about a byte a cycle -- and each flip of the
-    ; direction flag costs ten to twenty cycles on top.  The header claimed a
-    ; "manual qword loop (avoids std penalty)" that was not there; this is it.
-    ;
-    ; list.insert(0, x) and list.pop(0) reach here on every call, as do
-    ; bytearray's splices.
-    push rbx
-    lea rsi, [rsi + rcx]
-    lea rdi, [rdi + rcx]
-    mov rdx, rcx
-    and edx, 7              ; the byte remainder is at the LOW end going down
-    shr rcx, 3
-    jz .mmb_tail
-.mmb_qword:
+    ; Genuine upward overlap: copy from top down using 64B/16B SSE2 blocks.
+    ; All loads in a block complete before stores, safe for any overlap >= 1.
+    add rsi, rcx
+    add rdi, rcx
+    cmp rcx, 64
+    jb .mmb_16_chk
+.mmb_64:
+    sub rsi, 64
+    sub rdi, 64
+    movdqu xmm0, [rsi + 48]
+    movdqu xmm1, [rsi + 32]
+    movdqu xmm2, [rsi + 16]
+    movdqu xmm3, [rsi]
+    movdqu [rdi + 48], xmm0
+    movdqu [rdi + 32], xmm1
+    movdqu [rdi + 16], xmm2
+    movdqu [rdi], xmm3
+    sub rcx, 64
+    cmp rcx, 64
+    jae .mmb_64
+.mmb_16_chk:
+    cmp rcx, 16
+    jb .mmb_8_chk
+.mmb_16:
+    sub rsi, 16
+    sub rdi, 16
+    movdqu xmm0, [rsi]
+    movdqu [rdi], xmm0
+    sub rcx, 16
+    cmp rcx, 16
+    jae .mmb_16
+.mmb_8_chk:
+    cmp rcx, 8
+    jb .mmb_byte_chk
     sub rsi, 8
     sub rdi, 8
-    mov rbx, [rsi]
-    mov [rdi], rbx
-    dec rcx
-    jnz .mmb_qword
-.mmb_tail:
-    test edx, edx
-    jz .mmb_done
+    mov rdx, [rsi]
+    mov [rdi], rdx
+    sub rcx, 8
+.mmb_byte_chk:
+    test rcx, rcx
+    jz .memmove_done
 .mmb_byte:
     dec rsi
     dec rdi
-    mov bl, [rsi]
-    mov [rdi], bl
-    dec edx
+    mov dl, [rsi]
+    mov [rdi], dl
+    dec rcx
     jnz .mmb_byte
-.mmb_done:
-    pop rbx
     ret
 
 .memmove_fwd:
-    ; qwords then a byte remainder.  rcx rather than rdx is saved across the
-    ; `rep movsq` because the disjointness test above spends rdx.
-    push rcx
-    shr rcx, 3
-    rep movsq
-    pop rcx
-    and ecx, 7
-    rep movsb
+    ; Forward copy using 64B/16B SSE2 blocks (zero rep movsq startup penalty).
+    ; All loads in a 64B block complete before stores, safe for dst < src.
+    cmp rcx, 64
+    jb .mmf_16_chk
+.mmf_64:
+    movdqu xmm0, [rsi]
+    movdqu xmm1, [rsi + 16]
+    movdqu xmm2, [rsi + 32]
+    movdqu xmm3, [rsi + 48]
+    movdqu [rdi], xmm0
+    movdqu [rdi + 16], xmm1
+    movdqu [rdi + 32], xmm2
+    movdqu [rdi + 48], xmm3
+    add rsi, 64
+    add rdi, 64
+    sub rcx, 64
+    cmp rcx, 64
+    jae .mmf_64
+.mmf_16_chk:
+    cmp rcx, 16
+    jb .mmf_8_chk
+.mmf_16:
+    movdqu xmm0, [rsi]
+    movdqu [rdi], xmm0
+    add rsi, 16
+    add rdi, 16
+    sub rcx, 16
+    cmp rcx, 16
+    jae .mmf_16
+.mmf_8_chk:
+    cmp rcx, 8
+    jb .mmf_byte_chk
+    mov rdx, [rsi]
+    mov [rdi], rdx
+    add rsi, 8
+    add rdi, 8
+    sub rcx, 8
+.mmf_byte_chk:
+    test rcx, rcx
+    jz .memmove_done
+.mmf_byte:
+    mov dl, [rsi]
+    mov [rdi], dl
+    inc rsi
+    inc rdi
+    dec rcx
+    jnz .mmf_byte
 .memmove_done:
     ret
 END_FUNC ap_memmove

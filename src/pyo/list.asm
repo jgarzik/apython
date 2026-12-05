@@ -43,7 +43,7 @@ extern set_list_sorting_error
 ;; list_new(int64_t capacity) -> PyListObject*
 ;; Allocate a new empty list with given initial capacity
 ;; ============================================================================
-LIST_POOL_MAX equ 16
+LIST_POOL_MAX equ 80
 
 ;; ============================================================================
 ;; list_new(rdi = capacity) -> rax = PyListObject*, every slot zeroed
