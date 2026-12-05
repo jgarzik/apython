@@ -544,8 +544,7 @@ DEF_FUNC_BARE op_call_list_append_pop
     mov edx, 1
     mov r14, rdi                        ; save self in callee-saved scratch
     call list_append_slow               ; unlocks rdi; steals on 0
-    test rax, rax
-    jnz .clapp_err
+    ERR_M1 .clapp_err
     sub r13, 24
     mov rdi, r14
     DECREF_OBJ_VM rdi, rdx
@@ -568,7 +567,7 @@ DEF_FUNC_BARE op_call_list_append_pop
 END_FUNC op_call_list_append_pop
 
 ;; ============================================================================
-;; op_call_list_append_pop_s1 (222, S1 mode: item TOS is in r14)
+;; op_call_list_append_pop_s1 (222, S1 mode) -> dispatches next opcode
 ;; Stack has [..., method, self]; r14 holds the item to append.
 ;; ============================================================================
 DEF_FUNC_BARE op_call_list_append_pop_s1

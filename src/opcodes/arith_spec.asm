@@ -66,9 +66,9 @@ DEF_FUNC_BARE op_binary_op_add_int
     VREPLACE2 rax
     add rbx, 2                 ; skip CACHE
     DISPATCH
-END_FUNC op_binary_op_add_int
 
-DEF_FUNC_BARE op_binop_add_int_heap
+global op_binop_add_int_heap
+op_binop_add_int_heap:
     mov rdi, [r13 - 16]
     mov rsi, [r13 - 8]
     V_IS_INT rdi, rcx
@@ -100,7 +100,7 @@ DEF_FUNC_BARE op_binop_add_int_heap
     mov byte [rbx - 2], 122
     sub rbx, 2
     DISPATCH
-END_FUNC op_binop_add_int_heap
+END_FUNC op_binary_op_add_int
 
 ;; ============================================================================
 ;; op_binary_op_subtract_int (18) -> nothing; pushes the difference and dispatches
@@ -129,9 +129,9 @@ DEF_FUNC_BARE op_binary_op_subtract_int
     VREPLACE2 rax
     add rbx, 2                 ; skip CACHE
     DISPATCH
-END_FUNC op_binary_op_subtract_int
 
-DEF_FUNC_BARE op_binop_sub_int_heap
+global op_binop_sub_int_heap
+op_binop_sub_int_heap:
     mov rdi, [r13 - 16]
     mov rsi, [r13 - 8]
     V_IS_INT rdi, rcx
@@ -163,7 +163,7 @@ DEF_FUNC_BARE op_binop_sub_int_heap
     mov byte [rbx - 2], 122
     sub rbx, 2
     DISPATCH
-END_FUNC op_binop_sub_int_heap
+END_FUNC op_binary_op_subtract_int
 
 ;; ============================================================================
 ;; op_binary_op_add_float (6) -> nothing; pushes the sum and dispatches
@@ -281,9 +281,9 @@ DEF_FUNC_BARE op_binary_op_multiply_int
     VREPLACE2 rax
     add rbx, 2                 ; skip CACHE
     DISPATCH
-END_FUNC op_binary_op_multiply_int
 
-DEF_FUNC_BARE op_binop_mul_int_heap
+global op_binop_mul_int_heap
+op_binop_mul_int_heap:
     mov rdi, [r13 - 16]
     mov rsi, [r13 - 8]
     V_IS_INT rdi, rcx
@@ -315,7 +315,7 @@ DEF_FUNC_BARE op_binop_mul_int_heap
     mov byte [rbx - 2], 122
     sub rbx, 2
     DISPATCH
-END_FUNC op_binop_mul_int_heap
+END_FUNC op_binary_op_multiply_int
 
 ;; ============================================================================
 ;; op_binary_op_floordiv_int (201) -> nothing; pushes the quotient and dispatches

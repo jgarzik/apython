@@ -1132,7 +1132,7 @@ DEF_FUNC set_update_from_dict, SUD_FRAME
 END_FUNC set_update_from_dict
 
 ;; ============================================================================
-;; set_update_from_ascii_str(rdi = dst set, rsi = exact ASCII PyStrObject*)
+;; set_update_from_ascii_str(rdi = dst set, rsi = exact ASCII PyStrObject*) -> void
 ;; Deduplicates ASCII bytes via a 128-bit register bitmask, reserves exact
 ;; unique capacity once, and inserts immortal str_char_table entries directly.
 ;; ============================================================================

@@ -205,6 +205,10 @@ DEF_FUNC int_new_gmp, 8             ; + 1 push = 16, 16-aligned
     ret
 END_FUNC int_new_gmp
 
+;; ============================================================================
+;; int_alloc_raw() -> rax: PyIntObject* (ob_type=int_type, refcount=1)
+;; Allocates a raw PyIntObject from ts_int_freelist or ap_malloc.
+;; ============================================================================
 DEF_FUNC_BARE int_alloc_raw
 %ifndef NO_INT_FREELIST
     mov rdx, [gs:ThreadState.ts_self]
