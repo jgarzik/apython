@@ -1038,7 +1038,7 @@ DEF_FUNC_BARE op_for_iter
     mov rdi, r12
     xor ecx, ecx                ; is_send = 0 (FOR_ITER)
     extern systrace_stop_iteration
-    call systrace_stop_iteration
+    call systrace_stop_iteration ; err: -1 checked below -> .fi_stop_exc
     test eax, eax
     js .fi_stop_exc
     mov rcx, [rsp]
@@ -1053,7 +1053,7 @@ DEF_FUNC_BARE op_for_iter
     VPEEK rdx                   ; iterator (still on stack)
     mov rdi, r12
     extern mon_on_stop_iteration
-    call mon_on_stop_iteration
+    call mon_on_stop_iteration  ; err: -1 checked below -> .fi_stop_exc
     test eax, eax
     js .fi_stop_exc
     pop rcx

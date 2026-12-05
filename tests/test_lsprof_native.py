@@ -43,19 +43,20 @@ p.clear()
 assert p.getstats() == []
 
 
-# 2. Callback arity checks (gh-126220)
-for prof in (_lsprof.Profiler(), cProfile.Profile()):
-    for name in (
-        "_pystart_callback",
-        "_pyreturn_callback",
-        "_ccall_callback",
-        "_creturn_callback",
-    ):
-        try:
-            getattr(prof, name)()
-            raise AssertionError(f"{name} should raise TypeError")
-        except TypeError:
-            pass
+# 2. Callback arity checks (gh-126220, fixed in CPython 3.12.8+)
+if sys.version_info >= (3, 12, 8):
+    for prof in (_lsprof.Profiler(), cProfile.Profile()):
+        for name in (
+            "_pystart_callback",
+            "_pyreturn_callback",
+            "_ccall_callback",
+            "_creturn_callback",
+        ):
+            try:
+                getattr(prof, name)()
+                raise AssertionError(f"{name} should raise TypeError")
+            except TypeError:
+                pass
 
 
 # 3. Custom timer with timeunit + bad counter + evil timer disabling/clearing
@@ -82,25 +83,26 @@ try:
     bad.disable()
     assert TypeError in unraisables, unraisables
 
-    unraisables.clear()
-    class EvilTimer:
-        def __init__(self, op):
-            self.op = op
-            self.n = 0
-        def __call__(self):
-            self.n += 1
-            if self.n == 1:
-                getattr(evil, self.op)()
-            return self.n
+    if sys.version_info >= (3, 12, 5):
+        # gh-120289: disabling/clearing profiler inside external timer (CPython 3.12.5+)
+        class EvilTimer:
+            def __init__(self, op):
+                self.op = op
+                self.n = 0
+            def __call__(self):
+                self.n += 1
+                if self.n == 1:
+                    getattr(evil, self.op)()
+                return self.n
 
-    for op in ("disable", "clear"):
-        unraisables.clear()
-        evil = _lsprof.Profiler(EvilTimer(op))
-        evil.enable()
-        (lambda: None)()
-        evil.disable()
-        evil.clear()
-        assert RuntimeError in unraisables, (op, unraisables)
+        for op in ("disable", "clear"):
+            unraisables.clear()
+            evil = _lsprof.Profiler(EvilTimer(op))
+            evil.enable()
+            (lambda: None)()
+            evil.disable()
+            evil.clear()
+            assert RuntimeError in unraisables, (op, unraisables)
 finally:
     sys.unraisablehook = old_hook
 

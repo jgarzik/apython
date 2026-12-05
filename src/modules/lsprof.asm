@@ -445,7 +445,7 @@ DEF_FUNC_LOCAL lsprof_call_timer, LCT_FSIZE
 
     ; Seconds mode: convert to double, multiply by 1e9, floor -> int64
     mov rdi, rax
-    call math_to_double                 ; 1 ok, 0 not-a-number (no exc), -1 exc pending
+    call math_to_double                 ; err: >0 ok, 0 sets TypeError, -1 pending -> unraisable
     test eax, eax
     jg .lct_sec_ok
     jl .lct_drop_unraisable
@@ -545,7 +545,7 @@ DEF_FUNC_LOCAL lsprof_normalize_user_obj, LNU_FSIZE
     cmp qword [rbx + PyBuiltinObject.func_self], 0
     jne .lnu_bound_method
     mov rdi, rbx
-    call obj_repr
+    call obj_repr                       ; err: 0 falls back to .lnu_fallback_method
     test rax, rax
     jnz .lnu_ret
     jmp .lnu_fallback_method
@@ -560,7 +560,7 @@ DEF_FUNC_LOCAL lsprof_normalize_user_obj, LNU_FSIZE
     test rax, rax
     jz .lnu_fallback_method
     mov rdi, rax
-    call obj_repr
+    call obj_repr                       ; err: 0 falls back to .lnu_fallback_method
     test rax, rax
     jnz .lnu_ret
 
@@ -1096,7 +1096,8 @@ END_FUNC lsprof_resolve_cfunc
 ;; ============================================================================
 ;; Profiler._pystart_callback(self, code, offset) -> None
 ;; ============================================================================
-DEF_FUNC_LOCAL lsprof_m_pystart, 64     ; buffer for error message
+LCB_ERRBUF equ 64
+DEF_FUNC_LOCAL lsprof_m_pystart, LCB_ERRBUF
     NO_KEYWORDS_RET "_pystart_callback() takes no keyword arguments", .fail
     cmp rsi, 3
     jb .bad_arity
@@ -1111,7 +1112,7 @@ DEF_FUNC_LOCAL lsprof_m_pystart, 64     ; buffer for error message
     ret
 .bad_arity:
     dec rsi
-    lea rdi, [rbp - 64]
+    lea rdi, [rbp - LCB_ERRBUF]
     mov edx, 60
     mov rcx, rsi
     mov rsi, rdx
@@ -1119,7 +1120,7 @@ DEF_FUNC_LOCAL lsprof_m_pystart, 64     ; buffer for error message
     xor eax, eax
     call snprintf
     lea rdi, [rel exc_TypeError_type]
-    lea rsi, [rbp - 64]
+    lea rsi, [rbp - LCB_ERRBUF]
     call set_exception
 .fail:
     xor eax, eax
@@ -1130,7 +1131,7 @@ END_FUNC lsprof_m_pystart
 ;; ============================================================================
 ;; Profiler._pyreturn_callback(self, code, offset, retval) -> None
 ;; ============================================================================
-DEF_FUNC_LOCAL lsprof_m_pyreturn, 64
+DEF_FUNC_LOCAL lsprof_m_pyreturn, LCB_ERRBUF
     NO_KEYWORDS_RET "_pyreturn_callback() takes no keyword arguments", .fail
     cmp rsi, 4
     jb .bad_arity
@@ -1144,14 +1145,14 @@ DEF_FUNC_LOCAL lsprof_m_pyreturn, 64
     ret
 .bad_arity:
     dec rsi
-    lea rdi, [rbp - 64]
+    lea rdi, [rbp - LCB_ERRBUF]
     mov rcx, rsi
     mov esi, 60
     CSTRING rdx, "_pyreturn_callback expected 3 arguments, got %ld"
     xor eax, eax
     call snprintf
     lea rdi, [rel exc_TypeError_type]
-    lea rsi, [rbp - 64]
+    lea rsi, [rbp - LCB_ERRBUF]
     call set_exception
 .fail:
     xor eax, eax
@@ -1162,7 +1163,7 @@ END_FUNC lsprof_m_pyreturn
 ;; ============================================================================
 ;; Profiler._ccall_callback(self, code, offset, callable, arg0) -> None
 ;; ============================================================================
-DEF_FUNC_LOCAL lsprof_m_ccall, 64       ; + 2 pushes = 80, 16-aligned
+DEF_FUNC_LOCAL lsprof_m_ccall, LCB_ERRBUF ; + 2 pushes = 80, 16-aligned
     push rbx
     push r12
     NO_KEYWORDS_RET "_ccall_callback() takes no keyword arguments", .fail
@@ -1190,14 +1191,14 @@ DEF_FUNC_LOCAL lsprof_m_ccall, 64       ; + 2 pushes = 80, 16-aligned
     ret
 .bad_arity:
     dec rsi
-    lea rdi, [rbp - 64]
+    lea rdi, [rbp - LCB_ERRBUF]
     mov rcx, rsi
     mov esi, 60
     CSTRING rdx, "_ccall_callback expected 4 arguments, got %ld"
     xor eax, eax
     call snprintf
     lea rdi, [rel exc_TypeError_type]
-    lea rsi, [rbp - 64]
+    lea rsi, [rbp - LCB_ERRBUF]
     call set_exception
 .fail:
     xor eax, eax
@@ -1210,7 +1211,7 @@ END_FUNC lsprof_m_ccall
 ;; ============================================================================
 ;; Profiler._creturn_callback(self, code, offset, callable, arg0) -> None
 ;; ============================================================================
-DEF_FUNC_LOCAL lsprof_m_creturn, 64     ; + 2 pushes = 80, 16-aligned
+DEF_FUNC_LOCAL lsprof_m_creturn, LCB_ERRBUF ; + 2 pushes = 80, 16-aligned
     push rbx
     push r12
     NO_KEYWORDS_RET "_creturn_callback() takes no keyword arguments", .fail
@@ -1237,14 +1238,14 @@ DEF_FUNC_LOCAL lsprof_m_creturn, 64     ; + 2 pushes = 80, 16-aligned
     ret
 .bad_arity:
     dec rsi
-    lea rdi, [rbp - 64]
+    lea rdi, [rbp - LCB_ERRBUF]
     mov rcx, rsi
     mov esi, 60
     CSTRING rdx, "_creturn_callback expected 4 arguments, got %ld"
     xor eax, eax
     call snprintf
     lea rdi, [rel exc_TypeError_type]
-    lea rsi, [rbp - 64]
+    lea rsi, [rbp - LCB_ERRBUF]
     call set_exception
 .fail:
     xor eax, eax
@@ -1285,7 +1286,7 @@ DEF_FUNC_LOCAL lsprof_mon_disable, 48
     mov [rbp - LMD_ARGS + 16], rax
     lea rdi, [rbp - LMD_ARGS]
     mov esi, 3
-    call mon_register_callback_fn
+    call mon_register_callback_fn       ; err: 0 checked below -> .lmd_fail
     test rax, rax
     jz .lmd_fail
     DECREF_V rax, rdx
@@ -1300,7 +1301,7 @@ DEF_FUNC_LOCAL lsprof_mon_disable, 48
     mov [rbp - LMD_ARGS + 8], rax
     lea rdi, [rbp - LMD_ARGS]
     mov esi, 2
-    call mon_set_events_fn
+    call mon_set_events_fn              ; err: 0 checked below -> .lmd_fail
     test rax, rax
     jz .lmd_fail
     DECREF_V rax, rdx
@@ -1310,7 +1311,7 @@ DEF_FUNC_LOCAL lsprof_mon_disable, 48
     mov [rbp - LMD_ARGS], rax
     lea rdi, [rbp - LMD_ARGS]
     mov esi, 1
-    call mon_free_tool_id_fn
+    call mon_free_tool_id_fn            ; err: 0 checked below -> .lmd_fail
     test rax, rax
     jz .lmd_fail
     DECREF_V rax, rdx
@@ -1406,7 +1407,7 @@ DEF_FUNC_LOCAL lsprof_m_enable, LEN_FSIZE
     mov [rbp - LEN_ARGS + 8], rax
     lea rdi, [rbp - LEN_ARGS]
     mov esi, 2
-    call mon_use_tool_id_fn
+    call mon_use_tool_id_fn             ; err: 0 checked after decref -> .len_tool_in_use
     push rax
     sub rsp, 8
     mov rdi, [rbp - LEN_ARGS + 8]
@@ -1434,7 +1435,7 @@ DEF_FUNC_LOCAL lsprof_m_enable, LEN_FSIZE
     sub rsp, 8
     mov rdi, rbx
     mov rsi, rax
-    call obj_getattr_raw
+    call obj_getattr_raw                ; err: 0 checked after decref -> .len_fail
     mov [rbp - LEN_CB], rax
     add rsp, 8
     pop rdi
@@ -1456,7 +1457,7 @@ DEF_FUNC_LOCAL lsprof_m_enable, LEN_FSIZE
     mov [rbp - LEN_ARGS + 16], rax
     lea rdi, [rbp - LEN_ARGS]
     mov esi, 3
-    call mon_register_callback_fn
+    call mon_register_callback_fn       ; err: 0 checked after decref -> .len_fail
     push rax
     sub rsp, 8
     mov rdi, [rbp - LEN_CB]
@@ -1478,7 +1479,7 @@ DEF_FUNC_LOCAL lsprof_m_enable, LEN_FSIZE
     mov [rbp - LEN_ARGS + 8], rax
     lea rdi, [rbp - LEN_ARGS]
     mov esi, 2
-    call mon_set_events_fn
+    call mon_set_events_fn              ; err: 0 checked below -> .len_fail
     test rax, rax
     jz .len_fail
     DECREF_V rax, rdx
@@ -1626,7 +1627,7 @@ DEF_FUNC_LOCAL lsprof_stats_subentry_cb, 8 ; + 3 pushes = 32, 16-aligned
 
     mov rdi, [r12 + StatsCollector.sublist]
     mov rsi, r13
-    call list_append
+    call list_append                    ; err: -1 checked after decref -> .lss_fail
     push rax
     sub rsp, 8
     mov rdi, r13
@@ -1728,7 +1729,7 @@ DEF_FUNC_LOCAL lsprof_stats_entry_cb, 8 ; + 3 pushes = 32, 16-aligned
 
     mov rdi, [r12 + StatsCollector.list]
     mov rsi, r13
-    call list_append
+    call list_append                    ; err: -1 checked after decref -> .lse_fail
     push rax
     sub rsp, 8
     mov rdi, r13
@@ -1862,7 +1863,7 @@ DEF_FUNC_LOCAL lsprof_init_impl, LIN_FSIZE
     mov rdi, [rbp - LIN_KW1]
     test rdi, rdi
     jz .lin_unit_ok
-    call math_to_double
+    call math_to_double                 ; err: >0 ok, 0 sets TypeError, -1 pending -> .lin_fail
     test eax, eax
     jg .lin_unit_ok
     jl .lin_fail
