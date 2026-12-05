@@ -624,6 +624,7 @@ CFX_RETTAG  equ 112      ; return tag from tp_call
 CFX_TEMP    equ 120      ; temp args buffer for fat tuple extraction
 CFX_FUNC_TAG equ 128     ; func tag for SmallInt check
 CFX_MON_ARG  equ 136     ; PEP 669 arg0 or MISSING (0 when monitoring off)
+CFX_CFUNC    equ 144     ; sys.setprofile C callable (0 when not profiling)
 CFX_FRAME2   equ 160     ; new frame size (manual push, so offset from rbp-16)
 ; What the prologue actually subtracts.  A handler is JUMPED to, so rsp
 ; arrives 16-aligned and `push rbp` plus two more pushes leave it 8 out; the
@@ -642,6 +643,7 @@ DEF_FUNC op_call_function_ex
 
     mov [rbp - CFX_OPARG], ecx               ; save oparg
     mov qword [rbp - CFX_TEMP], 0             ; no temp buffer yet
+    mov qword [rbp - CFX_CFUNC], 0            ; no sys.setprofile C callable yet
 
     ; Pop kwargs if present
     mov qword [rbp - CFX_KWARGS], 0
@@ -796,6 +798,24 @@ DEF_FUNC op_call_function_ex
     mov rsi, [rsi + PyTupleObject.ob_item]
 
 .cfex_args_ready:
+    cmp qword [r15 + ThreadState.sys_profilefunc], 0
+    je .cfex_pos_call
+    push rsi
+    sub rsp, 8
+    mov rdi, [rbp - CFX_FUNC]
+    extern systrace_c_callable
+    call systrace_c_callable
+    mov [rbp - CFX_CFUNC], rax
+    test rax, rax
+    jz .cfex_pos_noprof
+    mov rdi, rax
+    xor esi, esi                            ; c_call
+    extern systrace_c_event
+    call systrace_c_event
+.cfex_pos_noprof:
+    add rsp, 8
+    pop rsi
+.cfex_pos_call:
     mov rdx, [rbp - CFX_ARGS]
     mov rdx, [rdx + PyVarObject.ob_size]
     mov rdi, [rbp - CFX_FUNC]
@@ -940,6 +960,17 @@ DEF_FUNC op_call_function_ex
 
 .cfex_dict_done:
     OBJ_UNLOCK r12
+    cmp qword [r15 + ThreadState.sys_profilefunc], 0
+    je .cfex_kw_call
+    mov rdi, [rbp - CFX_FUNC]
+    call systrace_c_callable
+    mov [rbp - CFX_CFUNC], rax
+    test rax, rax
+    jz .cfex_kw_call
+    mov rdi, rax
+    xor esi, esi                            ; c_call
+    call systrace_c_event
+.cfex_kw_call:
     ; Set kw_names_pending for the callee
     mov rax, [rbp - CFX_KWNAMES]
     mov [r15 + ThreadState.kw_names_pending], rax
@@ -1037,6 +1068,18 @@ DEF_FUNC op_call_function_ex
     mov qword [r15 + ThreadState.kw_names_pending], 0
 
 .cfex_cleanup_shared:
+    ; sys.setprofile c_return / c_exception hook
+    mov rdi, [rbp - CFX_CFUNC]
+    test rdi, rdi
+    jz .cfex_no_prof_post
+    mov esi, 1                              ; c_return
+    cmp qword [rbp - CFX_RESULT], 0
+    jne .cfex_prof_post
+    mov esi, 2                              ; c_exception
+.cfex_prof_post:
+    extern systrace_c_event
+    call systrace_c_event
+.cfex_no_prof_post:
     ; PEP 669 C_RETURN / C_RAISE before args/func are DECREFed
     cmp qword [rbp - CFX_MON_ARG], 0
     je .cfex_no_mon_post
