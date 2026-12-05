@@ -546,7 +546,7 @@ DEF_FUNC int_method_to_bytes, ITB_FRAME
 END_FUNC int_method_to_bytes
 
 ;; ============================================================================
-;; int_classmethod_from_bytes(args, nargs) -> SmallInt
+;; int_classmethod_from_bytes(args, nargs) -> Value (int or cls subclass)
 ;; Fails: 0
 ;; args[0]=cls (type), args[1]=bytes, args[2]=byteorder ("big" or "little")
 ;; This is a classmethod: cls is passed as first arg.
@@ -569,12 +569,12 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
     push rbx
     push r12
 
+    mov qword [rbp - IFB_OWNED], 0
     cmp rsi, 2
     jl .ifb_error
     mov [rbp - IFB_ARGS], rdi       ; the conversion below clobbers rdi
     mov rax, [rdi]
     mov [rbp - IFB_CLS], rax        ; cls, for a subclass result
-    mov qword [rbp - IFB_OWNED], 0
     mov qword [rbp - IFB_ORDER], 1  ; 'big' since 3.11
     mov qword [rbp - IFB_SIGNED], 0
     mov qword [rbp - IFB_BYTESKW], 0
@@ -786,6 +786,12 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
 .ifb_kw_fail:
     add rsp, 32                 ; the four words parked across a keyword
 .ifb_failed:
+    mov rdi, [rbp - IFB_OWNED]
+    test rdi, rdi
+    jz .ifb_failed_ret
+    mov qword [rbp - IFB_OWNED], 0
+    call obj_decref
+.ifb_failed_ret:
     xor eax, eax
     pop r12
     pop rbx

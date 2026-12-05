@@ -1,7 +1,7 @@
-; pyo/int_conv.asm - integer conversions on limb arrays: decimal text, double
+; pyo/int_conv.asm - integer conversions on limb arrays: decimal text, double, bytes
 ;
-; Both read an integer's limbs directly.  Neither builds an intermediate
-; object, and neither touches the integer being converted.
+; Each reads or writes limb arrays directly without intermediate objects or
+; mutating published integers.
 
 %include "macros.inc"
 %include "object.inc"
@@ -278,11 +278,7 @@ DEF_FUNC int_to_bytes_native, ITBN_FRAME
     jz .itbn_pos_be_copy
     mov rdi, r12
     xor esi, esi
-    push rdx
-    sub rsp, 8
     call ap_memset
-    add rsp, 8
-    pop rdx
 .itbn_pos_be_copy:
     ; Write from dst_end = r12 + length downwards as src advances upwards from rbx
     mov rdi, r12

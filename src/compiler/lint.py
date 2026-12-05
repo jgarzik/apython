@@ -1687,19 +1687,27 @@ GMP_READONLY_FUNCS = frozenset((
     '__gmpz_export', '__gmpz_clear',
 ))
 GMP_TWO_DEST_FUNCS = frozenset((
-    '__gmpz_tdiv_qr', '__gmpz_fdiv_qr', '__gmpz_cdiv_qr', '__gmpz_gcdext',
+    '__gmpz_tdiv_qr', '__gmpz_fdiv_qr', '__gmpz_cdiv_qr',
+    '__gmpz_tdiv_qr_ui', '__gmpz_fdiv_qr_ui', '__gmpz_cdiv_qr_ui',
+    '__gmpz_sqrtrem', '__gmpz_rootrem', '__gmpz_swap',
+))
+GMP_THREE_DEST_FUNCS = frozenset((
+    '__gmpz_gcdext',
 ))
 GMP_INT_CTORS = re.compile(
     r'\bcall\s+(?:int_new_gmp|math_new_mpz|int_alloc_raw|'
-    r'int_new_compact|int_from_i64_gmp|ap_malloc)\b'
+    r'int_new_compact|int_from_i64_gmp)\b'
 )
+GMP_AP_MALLOC = re.compile(r'\bcall\s+ap_malloc\b')
 GMP_MPZ_DEST = {
     'rdi': re.compile(r'\b(?:lea|add)\s+rdi\s*,.*PyIntObject\.mpz\b'),
     'rsi': re.compile(r'\b(?:lea|add)\s+rsi\s*,.*PyIntObject\.mpz\b'),
+    'rdx': re.compile(r'\b(?:lea|add)\s+rdx\s*,.*PyIntObject\.mpz\b'),
 }
 GMP_REG_CLOBBER = {
     'rdi': re.compile(r'\b(?:lea|mov|xor|pop|sub|add)\s+(?:rdi|edi)\b|\bcall\b'),
     'rsi': re.compile(r'\b(?:lea|mov|xor|pop|sub|add)\s+(?:rsi|esi)\b|\bcall\b'),
+    'rdx': re.compile(r'\b(?:lea|mov|xor|pop|sub|add)\s+(?:rdx|edx)\b|\bcall\b'),
 }
 
 
@@ -1707,14 +1715,15 @@ def check_gmp_immutability(files):
     """Ensure published PyIntObjects (alloc == 0 inline limbs) are never passed
     to a mutating __gmpz_* function as a destination.
 
-    A mutating __gmpz_* call whose destination argument (rdi, or rsi for
-    two-output functions like __gmpz_tdiv_qr) comes from [reg + PyIntObject.mpz]
-    is only legal on a freshly constructed integer object in the same function.
+    A mutating __gmpz_* call whose destination argument (rdi; plus rsi/rdx for
+    multi-output functions like __gmpz_tdiv_qr / __gmpz_gcdext) comes from
+    [reg + PyIntObject.mpz] is only legal on a freshly constructed integer
+    object in the same function.
     """
     bad = []
     def_re = re.compile(r'^DEF_FUNC(?:_LOCAL|_BARE)?\s+(\w+)')
     end_re = re.compile(r'^END_FUNC\b')
-    call_re = re.compile(r'\bcall\s+(__gmpz_\w+)\b')
+    call_re = re.compile(r'\b(?:call|jmp)\s+(__gmpz_\w+)\b')
     for path in files:
         src = open(path).read()
         if '__gmpz_' not in src:
@@ -1733,17 +1742,29 @@ def check_gmp_immutability(files):
             if cur_name is not None:
                 if end_re.match(raw):
                     first_ctor = None
+                    last_malloc = None
                     for idx, bl in enumerate(body_lines):
                         code = bl.split(';', 1)[0]
+                        if GMP_AP_MALLOC.search(code):
+                            last_malloc = idx
                         if first_ctor is None and GMP_INT_CTORS.search(code):
                             first_ctor = idx
                         cm = call_re.search(code)
                         if not cm:
                             continue
                         fn = cm.group(1)
+                        if fn == '__gmpz_init' and last_malloc is not None and idx - last_malloc <= 20:
+                            if first_ctor is None:
+                                first_ctor = idx
+                            continue
                         if fn in GMP_READONLY_FUNCS:
                             continue
-                        dest_regs = ('rdi', 'rsi') if fn in GMP_TWO_DEST_FUNCS else ('rdi',)
+                        if fn in GMP_THREE_DEST_FUNCS:
+                            dest_regs = ('rdi', 'rsi', 'rdx')
+                        elif fn in GMP_TWO_DEST_FUNCS:
+                            dest_regs = ('rdi', 'rsi')
+                        else:
+                            dest_regs = ('rdi',)
                         for reg in dest_regs:
                             for j in range(idx - 1, max(-1, idx - 20), -1):
                                 prev = body_lines[j].split(';', 1)[0]

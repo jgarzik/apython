@@ -433,11 +433,8 @@ DEF_FUNC_BARE int_addsub_fast
 .asf_a_imm:
     V_IS_INT rdi, rax
     jb .asf_slow
-    ; a is SmallInt, b must be exact int >= 3 limbs: swap so a is the heap int.
-    ; For a - b: a - b = -(b - a), flip both signs after swap -> swap(a,b),
-    ; keep result sign flipped if r9 == -1: handled cleanly in .asf_slow for
-    ; the rare SmallInt - huge_int case? No: only 3-4 limb a_imm + b_heap is
-    ; trivial by swapping when r9 == 0!
+    ; a is SmallInt, b is an exact heap int: swap operands for commutative add
+    ; (r9 == 0); SmallInt - wide heap int takes .asf_slow.
     test r9, r9
     jnz .asf_slow
     xchg rdi, rsi
@@ -480,14 +477,12 @@ DEF_FUNC_BARE int_addsub_fast
     ja .asf_tail_views
     cmp rsi, 4
     ja .asf_tail_views
-    ; Both operands are exact heap ints with 1..4 limbs!
-    ; Ensure |an| >= |bn|? Not needed: load a into (r8,r9,r10,r11) using b ptr in rsi.
+    ; Both operands are exact heap ints with 1..4 limbs; load a into
+    ; (r8, rdx, r10, r11) with b_sign in rcx, |bn| in r9, bp in rsi, ap in r11.
     mov r9, rsi                 ; |bn| (1..4)
     mov rsi, r11                ; bp
     mov r11, r10                ; ap
-    ; Load a (|an| = r8 in 1..4) into (r8, rdx, r10, r11):
-    ; Wait: save b_sign in rcx (free!)
-    mov rcx, rdi                ; b_sign (rax = a_sign, r9 = |bn|, rsi = bp, r11 = ap)
+    mov rcx, rdi                ; b_sign
     cmp r8, 4
     je .asf_la4
     cmp r8, 3

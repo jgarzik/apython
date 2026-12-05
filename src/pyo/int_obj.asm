@@ -784,13 +784,19 @@ IP_SLOT  equ 8
 IP_FRAME equ 16
 DEF_FUNC int_pos, IP_FRAME
     mov rax, rdi
+    V_IS_INT rax, rcx
+    jae .ret
     V_TEST_PTR rax, rcx
-    ja .ret
+    ja .not_int
     lea rcx, [rel int_type]
     cmp [rax + PyObject.ob_type], rcx
     jne .wrapped
     INCREF rax
 .ret:
+    leave
+    ret
+.not_int:
+    xor eax, eax
     leave
     ret
 .wrapped:
