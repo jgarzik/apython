@@ -13,17 +13,17 @@ answers differently from CPython and why; nothing in it is a ruling, and the
 entries that cost tests are scheduled here like any other gap.
 
 Every number below was measured against a CPython 3.12.9 built from
-`~/tmp/repo/cpython`: conformance on 2026-12-04 at `6983795e`, benchmarks on
+`~/tmp/repo/cpython`: conformance on 2026-12-05 at `8667ce8e`, benchmarks on
 2026-12-03 at `e0c997fb`.  They are a snapshot for ranking, not a
 ledger: re-measure at each phase gate.
 
 ## Where we are
 
 The latest matched CPython 3.12.9 run (`make conformance`) reports
-**40,782 of 42,278** passing test IDs in mission scope (**96.46%**; files
-29,693/30,995 = 95.80%, packages 11,089/11,283 = 98.28%) and **40,878 of 43,386**
-against the full measured denominator (**94.22%**; files 29,789/31,322, packages
-11,089/12,064), with **zero crashes** across all suites
+**40,865 of 42,279** passing test IDs in mission scope (**96.66%**; files
+29,771/30,995 = 96.05%, packages 11,094/11,284 = 98.32%) and **40,961 of 43,387**
+against the full measured denominator (**94.41%**; files 29,867/31,322, packages
+11,094/12,065), with **zero crashes** across all suites
 (but see the intermittent loaded-sweep fork hangs under Open defects).
 
 The unit, CPython, source, curated CPython-source and stdlib gates pass
@@ -71,7 +71,7 @@ behavioural definitions guarded by `cpython_only` into the matched run.
 Measured, by running those tests with the implementation name patched to
 `cpython`: un-skipping `test_call` exposes a segfault in `test_super_deep`
 (deep recursion overruns the C stack).  Mission conformance has crossed the
-95% target (**96.46%**); the next target is 97%.
+95% target (**96.66%**); the next target is 97%.
 
 ## The sequence
 
@@ -135,24 +135,20 @@ on what is missing, so none of this shows in the headline.
 - **Object model.** Exceptions and `__notes__`; `RecursionError` in
   `isinstance` chains.
 - **Tracebacks.** `test_traceback` 21 remaining in mission scope.
-- **Buffer protocol.** No shaped / multi-dimensional `cast` (`ndim > 1`,
-  `shape`/`strides`, nested `tolist()`, tuple indexing); remaining gaps in
-  `test_buffer` (84), `test_array` (39), `test_picklebuffer`, and out-of-band
-  pickle.
 
 ### Phase 8 -- The long tail
 
-Everything left is a module a handful of tests short.  190 suites have a
-mission gap; 151 of them are within ten tests and sum to 545.  The larger ones:
+Everything left is a module a handful of tests short.  184 suites have a
+mission gap; 149 of them are within ten tests and sum to 543.  The larger ones:
 
-`test_io` 55, `test_decimal` 34, `test_datetime` 30, `test_re` 28,
-`test_pickle` 28, `test_time` 25, `test_os` 24, `test_codecs` 21,
-`test_socket` 20, `test_code` 19, `test_unicode` 18, `test_coroutines` 18,
-`test_asyncgen` 17, `test_threading` 16, `test_memoryio` 15, `test_math` 13
+`test_decimal` 34, `test_datetime` 30, `test_re` 28,
+`test_pickle` 28, `test_time` 25, `test_os` 23, `test_codecs` 21,
+`test_socket` 21, `test_code` 19, `test_unicode` 18, `test_coroutines` 18,
+`test_asyncgen` 17, `test_threading` 16, `test_math` 13
 (`gamma`, `lgamma`, n-ary `hypot` round differently), `test_long` 13,
-`test_itertools` 12, `test_posix` 11, `test_codeccallbacks` 11.
+`test_itertools` 12, `test_posix` 11, `test_codeccallbacks` 10.
 
-And in the packages: `test_import` 25, `test_importlib` 24, `test_warnings` 19,
+And in the packages: `test_import` 25, `test_importlib` 23, `test_warnings` 18,
 `test_ctypes` 16, `test_module` 11, `test_dataclasses` 8.
 
 Work these by clustering failure messages across modules rather than module
@@ -191,8 +187,7 @@ rows are owed.  Ratios are apython speed over CPython's.
 ## Divergences to revisit
 
 `DIVERGENCES.md` entries that this audit found costing tests are scheduled
-above: `faulthandler` (Phase 2), the narrow buffer slot (Phase 7), and the
-REPL (Phase 6).
+above: `faulthandler` (Phase 2) and the REPL (Phase 6).
 Their entries stay in that file for the
 reasoning until the work lands.  What remains is layout and wording that no
 test in scope asks about; treat each as a description, not a decision, and
