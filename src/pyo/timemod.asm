@@ -2200,6 +2200,7 @@ TCS_CLK   equ 16
 TCS_TS    equ 32                ; struct timespec (16 bytes)
 TCS_FRAME equ 32                ; + 0 pushes = 32, 16-aligned
 DEF_FUNC time_clock_settime_func, TCS_FRAME
+    NO_KEYWORDS_RET "clock_settime() takes no keyword arguments", .tcs_fail
     cmp rsi, 2
     jne .tcs_arity
     mov [rbp - TCS_ARGS], rdi
@@ -2276,6 +2277,7 @@ END_FUNC time_clock_settime_func
 ;; Fails: 0
 ;; ============================================================================
 DEF_FUNC time_clock_settime_ns_func, TCS_FRAME
+    NO_KEYWORDS_RET "clock_settime_ns() takes no keyword arguments", .tcsn_fail
     cmp rsi, 2
     jne .tcsn_arity
     mov [rbp - TCS_ARGS], rdi
@@ -2328,11 +2330,17 @@ END_FUNC time_clock_settime_ns_func
 TPG_CLK   equ 8
 TPG_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
 DEF_FUNC time_pthread_getcpuclockid_func, TPG_FRAME
+    NO_KEYWORDS_RET "pthread_getcpuclockid() takes no keyword arguments", .tpg_fail
     cmp rsi, 1
     jne .tpg_arity
     mov rdi, [rdi]
     call obj_as_index
     ERR_M1 .tpg_fail
+    cmp rax, 0x1000
+    jb .tpg_esrch
+    mov rcx, 0x0000800000000000
+    cmp rax, rcx
+    jae .tpg_esrch
     mov rdi, rax
     lea rsi, [rbp - TPG_CLK]
     extern pthread_getcpuclockid
@@ -2343,6 +2351,8 @@ DEF_FUNC time_pthread_getcpuclockid_func, TPG_FRAME
     call val_from_i64
     leave
     ret
+.tpg_esrch:
+    mov eax, 3                          ; ESRCH
 .tpg_oserr:
     mov edi, eax
     xor esi, esi

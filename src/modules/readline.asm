@@ -1672,16 +1672,18 @@ DEF_FUNC readline_module_create, RLM_FRAME
     CSTRING rsi, %2
     call builtin_func_new
     push rax
+    sub rsp, 8
     CSTRING rdi, %2
     call str_from_cstr_heap
-    push rax
+    mov [rsp], rax
     mov rdi, rbx
     mov rsi, rax
     mov rdx, [rsp + 8]
     call dict_set_str
-    pop rdi
+    mov rdi, [rsp]
     call obj_decref
-    pop rdi
+    mov rdi, [rsp + 8]
+    add rsp, 16
     call obj_decref
 %endmacro
 

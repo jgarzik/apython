@@ -643,9 +643,10 @@ DEF_FUNC itertoolscore_module_create, ITC_FRAME
     mov rsi, rax
     mov rdx, [rsp + 8]
     call dict_set_str
-    pop rdi
+    mov rdi, [rsp]
     call obj_decref
-    pop rdi
+    mov rdi, [rsp + 8]
+    add rsp, 16
     call obj_decref
 
     mov [rel islice_type + PyTypeObject.tp_dict], rbx
