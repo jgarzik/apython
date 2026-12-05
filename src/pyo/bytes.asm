@@ -1863,7 +1863,15 @@ DEF_FUNC bytes_concat, BCAT_FRAME
     lea rsi, [rbp - BCAT_VIEW]
     xor edx, edx                ; PyBUF_SIMPLE
     call PyObject_GetBuffer
-    ERR_M1 .bc_fail_ret
+    test eax, eax
+    jns .bc_buf_ok
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .bc_type_error
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+    jmp .bc_type_error
+.bc_buf_ok:
     mov r12, [rbp - BCAT_VIEW + Py_buffer.buf]
     mov r14, [rbp - BCAT_VIEW + Py_buffer.len]
 .bc_right_done:

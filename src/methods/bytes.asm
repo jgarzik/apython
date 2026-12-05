@@ -2941,7 +2941,14 @@ DEF_FUNC bytes_method_join, BJ_FRAME
     mov edx, PyBUF_SIMPLE
     call PyObject_GetBuffer
     test eax, eax
-    jnz .bj_fail
+    jz .bj_item_ok
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .bj_bad_item
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+    jmp .bj_bad_item
+.bj_item_ok:
     lea rax, [rbx + 1]
     mov [rbp - BJ_ACQ], rax
     imul rax, rbx, Py_buffer_size

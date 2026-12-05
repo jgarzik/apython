@@ -1897,7 +1897,15 @@ DEF_FUNC bytearray_concat, BAO_FRAME
     xor edx, edx                ; PyBUF_SIMPLE
     extern PyObject_GetBuffer
     call PyObject_GetBuffer
-    ERR_M1 .bco_fail
+    test eax, eax
+    jns .bco_buf_ok
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .bco_not_impl
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+    jmp .bco_not_impl
+.bco_buf_ok:
     mov rax, [rbp - BAO_VIEW + Py_buffer.buf]
     mov [rbp - BAO_SRC], rax
     mov rax, [rbp - BAO_VIEW + Py_buffer.len]
@@ -2076,7 +2084,15 @@ DEF_FUNC bytearray_inplace_concat, BAO_FRAME
     lea rsi, [rbp - BAO_VIEW]
     xor edx, edx                ; PyBUF_SIMPLE
     call PyObject_GetBuffer
-    ERR_M1 .bic2_fail
+    test eax, eax
+    jns .bic2_buf_ok
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .bic2_not_impl
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+    jmp .bic2_not_impl
+.bic2_buf_ok:
     mov r10, [rbp - BAO_VIEW + Py_buffer.len]
     lea rdi, [rbp - BAO_VIEW]
     push r10
