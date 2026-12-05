@@ -418,6 +418,10 @@ bytearray.partition/0
 bytearray.partition/1
 bytearray.partition/2
 bytearray.partition/3
+bytearray.__release_buffer__/0
+bytearray.__release_buffer__/1
+bytearray.__release_buffer__/2
+bytearray.__release_buffer__/3
 bytearray.removeprefix/0
 bytearray.removeprefix/1
 bytearray.removeprefix/2
@@ -1686,6 +1690,10 @@ memoryview.__exit__/0
 memoryview.__exit__/1
 memoryview.__exit__/2
 memoryview.__exit__/3
+memoryview._from_flags/0
+memoryview._from_flags/1
+memoryview._from_flags/2
+memoryview._from_flags/3
 memoryview.__ge__/0
 memoryview.__ge__/1
 memoryview.__ge__/2
@@ -1726,6 +1734,10 @@ memoryview.__ne__/0
 memoryview.__ne__/1
 memoryview.__ne__/2
 memoryview.__ne__/3
+memoryview.__release_buffer__/0
+memoryview.__release_buffer__/1
+memoryview.__release_buffer__/2
+memoryview.__release_buffer__/3
 memoryview.__repr__/0
 memoryview.__repr__/1
 memoryview.__repr__/2
