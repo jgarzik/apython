@@ -31,12 +31,12 @@ async event loop, the interpreter is built directly in assembly to eliminate
 interpreter overhead and keep hot paths tight on x86-64 hardware.
 
 On current measurements (2026-12-05), apython runs roughly
-**1.6x–1.8x faster than CPython 3.12.9** on macro (**1.62x**) and core
-(**1.82x**) benchmarks (up to **~2.5x–6x** on numeric, indexing, and loop
+**1.6x–1.9x faster than CPython 3.12.9** on macro (**1.59x**) and core
+(**1.88x**) benchmarks (up to **~2.5x–6x** on numeric, indexing, and loop
 suites; **3.60x** 4-thread / **6.1x–7.4x** 8-thread free-threaded scaling)
-and passes **97.2%** of CPython 3.12.9's mission-scope matched test
-suite (**41,043 / 42,223**; **94.8%** of the full denominator,
-**41,139 / 43,386**).
+and passes **97.5%** of CPython 3.12.9's mission-scope matched test
+suite (**41,155 / 42,224**; **95.1%** of the full denominator,
+**41,251 / 43,387**).
 See [ROADMAP.md](ROADMAP.md) for live numbers, per-suite breakdowns, and
 remaining gaps.
 

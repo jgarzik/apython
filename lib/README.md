@@ -37,10 +37,13 @@ keyword arguments, and error wordings:
 - `_io.py` over `_iocore`: buffering and text layers over `FileIO`, `BytesIO`,
   and `_IOBase`.
 - `_socket.py` and `select.py` over `_socketcore`: socket object, `AF_INET` /
-  `AF_INET6` / `AF_UNIX` sockaddr packing, real libc DNS/resolver and interface
-  helpers, timeouts, `sendmsg`/`recvmsg`, and `select()` over `poll()`.
+  `AF_INET6` / `AF_UNIX` / `AF_CAN` / `AF_ALG` / `AF_QIPCRTR` sockaddr packing,
+  real libc DNS/resolver and interface helpers, timeouts, `sendmsg`/`recvmsg`,
+  and `select()` over `poll()`.
 - `_signal.py` over `_signalcore`: `ItimerError` and `valid_signals()` over
   signal handlers and trampolines.
+- `itertools.py` over `_itertoolscore`: native `islice` with zero Python frame
+  depth alongside the Python itertools types.
 - `zlib.py`, `_bz2.py`, `_lzma.py`, `_hashlib.py`, `_ssl.py`, `_sqlite3.py`,
   `_ctypes.py`, `pyexpat.py`, `mmap.py`, `_thread.py`, and `_asyncio.py` over
   their respective `src/modules/` native cores.

@@ -290,9 +290,9 @@ only generated tables may.
 - **`src/modules/*.asm`** — Native builtin modules and C-library shims (`array`,
   `bisect`, `bz2`, `cmath`, `crypt`, `ctypes`, `curses`, `dbm`, `elementtree`,
   `errno`, `functools`, `gc`, `gdbm`, `hashlib`, `heapq`, `impcore`, `io`,
-  `json`, `locale`, `lzma`, `math`, `mmap`, `multiprocessing`,
+  `itertoolscore`, `json`, `locale`, `lzma`, `math`, `mmap`, `multiprocessing`,
   `native_asyncio`, `opcode`, `posix*`, `posixshmem`, `pyexpat`, `queue`,
-  `random`, `signal`, `socket*`, `spwd`, `sqlite3*`, `sre`, `ssl`, `stat`,
+  `random`, `readline`, `signal`, `socket*`, `spwd`, `sqlite3*`, `sre`, `ssl`, `stat`,
   `statistics`, `symtable`, `thread`, `unicodedata*`, `unicodenorm*`, `ucd32*`,
   `uuid`, `zlib`). `table.asm` is the single registry for both `import_init` and
   `sys.builtin_module_names`. Several C-library shims use a split pattern
