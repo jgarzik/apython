@@ -532,11 +532,17 @@ SAC_LEN   equ 8
 SAC_FD    equ 16
 SAC_TUP   equ 24
 SAC_BUF   equ 32 + SOCKADDR_MAX
-SAC_FRAME equ ((SAC_BUF + 15) / 16) * 16 + 8       ; + 1 push = 16-aligned
+SAC_FRAME equ ((SAC_BUF + 15) / 16) * 16           ; + 2 pushes = 16-aligned
 DEF_FUNC sock_accept_fn, SAC_FRAME
     push rbx
+    push r12
     test rsi, rsi
     jz .sa_args
+    xor r12d, r12d
+    cmp rsi, 2
+    jb .sa_get_fd
+    mov r12d, 1                     ; AF_ALG: pass NULL addr/addrlen to accept4
+.sa_get_fd:
     mov rdi, [rdi]
     call sk_int_arg
     ERR_M1 .sa_fail
@@ -546,15 +552,25 @@ DEF_FUNC sock_accept_fn, SAC_FRAME
     ; default (PEP 446), and an accepted socket that survives an exec is a
     ; listening server's descriptor in somebody else's process.
     mov rdi, rbx
+    xor esi, esi
+    xor edx, edx
+    test r12d, r12d
+    jnz .sa_do_accept
     mov rsi, rbp
     sub rsi, SAC_BUF
     mov rdx, rbp
     sub rdx, SAC_LEN
+.sa_do_accept:
     mov ecx, SOCK_CLOEXEC
     BLOCKING_CALL sys_accept4
     SOCK_CHECK_RET rax, .sa_fail
     mov [rbp - SAC_FD], rax
 
+    test r12d, r12d
+    jz .sa_read_len
+    xor edx, edx
+    jmp .sa_have_len
+.sa_read_len:
     mov edx, [rbp - SAC_LEN]
     cmp rdx, SOCKADDR_MAX
     jbe .sa_have_len
@@ -580,11 +596,13 @@ DEF_FUNC sock_accept_fn, SAC_FRAME
     mov [rcx], rax
     mov [rcx + 8], rbx              ; the tuple takes the reference
     mov rax, [rbp - SAC_TUP]
+    pop r12
     pop rbx
     leave
     ret
 .sa_fail:
     xor eax, eax
+    pop r12
     pop rbx
     leave
     ret
