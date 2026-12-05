@@ -924,8 +924,12 @@ DEF_FUNC_BARE ap_memcpy
     test rdx, rdx
     jz .amcp_tail_done
     ; Total original length was > 32, so overlapping final 16B load/store is safe.
+    ; Advance rdi/rsi to dst+n / src+n to match rep movsb post-condition (callers
+    ; such as builtins_int.asm append at rdi after ap_memcpy).
     movdqu xmm0, [rsi + rdx - 16]
     movdqu [rdi + rdx - 16], xmm0
+    add rdi, rdx
+    add rsi, rdx
 .amcp_tail_done:
     ret
 END_FUNC ap_memcpy
@@ -1007,6 +1011,7 @@ DEF_FUNC_BARE ap_memset
     test rdx, rdx
     jz .ams_tail_done
     movdqu [rdi + rdx - 16], xmm0
+    add rdi, rdx
 .ams_tail_done:
     mov rax, r8             ; return original dst
     ret
