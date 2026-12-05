@@ -43,6 +43,9 @@ extern exc_TypeError_type
 extern exc_ValueError_type
 extern exc_NotImplementedError_type
 extern int_type
+extern PyObject_CheckBuffer
+extern PyObject_GetBuffer
+extern PyBuffer_Release
 extern obj_as_index
 extern obj_as_index_seq
 extern bool_type
@@ -354,9 +357,11 @@ section .text
 ;; Fails: -1
 ;; ============================================================================
 BCN_ARG   equ 8             ; the operand as it arrived, for the refusal
-BCN_FRAME equ 48            ; + 4 pushes = 80, 16-aligned
+BCN_VIEW  equ BCN_ARG + Py_buffer_size  ; 104
+BCN_FRAME equ 112           ; + 4 pushes = 144, 16-aligned
 DEF_FUNC bytes_contains, BCN_FRAME
     mov [rbp - BCN_ARG], rsi
+    mov qword [rbp - BCN_VIEW + Py_buffer.obj], 0
     push rbx
     push r12
     push r13
@@ -375,11 +380,17 @@ DEF_FUNC bytes_contains, BCN_FRAME
     jmp .bc_byte
 .bc_try_bytes_like:
     mov rdi, rsi
-    call bytes_like_ptr_len
-    test ecx, ecx
+    call PyObject_CheckBuffer
+    test eax, eax
     jz .bc_type_error
-    mov r14, rax                ; needle data
-    mov r12, r10                ; needle length
+    mov rdi, [rbp - BCN_ARG]
+    lea rsi, [rbp - BCN_VIEW]
+    mov edx, PyBUF_SIMPLE
+    call PyObject_GetBuffer
+    test eax, eax
+    jnz .bc_err_ret
+    mov r14, [rbp - BCN_VIEW + Py_buffer.buf]
+    mov r12, [rbp - BCN_VIEW + Py_buffer.len]
     jmp .bc_sub_have_ptr
 .bc_byte:
     mov rdi, rsi
@@ -447,6 +458,8 @@ DEF_FUNC bytes_contains, BCN_FRAME
     jmp .bc_sub_outer
 
 .bc_found:
+    lea rdi, [rbp - BCN_VIEW]
+    call PyBuffer_Release
     mov eax, 1
     pop r14
     pop r13
@@ -456,6 +469,8 @@ DEF_FUNC bytes_contains, BCN_FRAME
     ret
 
 .bc_not_found:
+    lea rdi, [rbp - BCN_VIEW]
+    call PyBuffer_Release
     xor eax, eax
     pop r14
     pop r13
@@ -473,7 +488,10 @@ DEF_FUNC bytes_contains, BCN_FRAME
 
 .bc_range_error:
     SET_EXC exc_ValueError_type, "byte must be in range(0, 256)"
+.bc_err_ret:
 .bc_fail:
+    lea rdi, [rbp - BCN_VIEW]
+    call PyBuffer_Release
     mov rax, -1                 ; as sq_contains says it
     pop r14
     pop r13
@@ -1783,7 +1801,9 @@ section .text
 ;; raised TypeError; only the constant-folded form worked.
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC bytes_concat
+BCAT_VIEW  equ 96
+BCAT_FRAME equ 96               ; + 4 pushes (rbx,r12,r13,r14) = 128, 16-aligned
+DEF_FUNC bytes_concat, BCAT_FRAME
     BINOP_REQUIRE_LEFT bytes_type, TYPE_FLAG_BYTES_SUBCLASS, 1
     push rbx
     push r12
@@ -1791,6 +1811,7 @@ DEF_FUNC bytes_concat
     push r14
     mov rbx, rdi
     mov r12, rsi
+    mov qword [rbp - BCAT_VIEW + Py_buffer.obj], 0
 
     V_TEST_PTR rbx, rax
     ja .bc_type_error
@@ -1834,11 +1855,17 @@ DEF_FUNC bytes_concat
     jmp .bc_right_done
 .bc_right_buf:
     mov rdi, r12
-    call bytes_like_ptr_len     ; rax = data, r10 = len, ecx = 1 if bytes-like
-    test ecx, ecx
+    extern PyObject_CheckBuffer
+    call PyObject_CheckBuffer
+    test eax, eax
     jz .bc_type_error
-    mov r12, rax
-    mov r14, r10
+    mov rdi, r12
+    lea rsi, [rbp - BCAT_VIEW]
+    xor edx, edx                ; PyBUF_SIMPLE
+    call PyObject_GetBuffer
+    ERR_M1 .bc_fail_ret
+    mov r12, [rbp - BCAT_VIEW + Py_buffer.buf]
+    mov r14, [rbp - BCAT_VIEW + Py_buffer.len]
 .bc_right_done:
 
     mov r13, [rbx + PyBytesObject.ob_size]
@@ -1856,6 +1883,11 @@ DEF_FUNC bytes_concat
     mov rsi, r12
     mov rdx, r14
     call ap_memcpy
+    cmp qword [rbp - BCAT_VIEW + Py_buffer.obj], 0
+    je .bc_ret
+    lea rdi, [rbp - BCAT_VIEW]
+    call PyBuffer_Release
+.bc_ret:
     mov rax, r13
     pop r14
     pop r13
@@ -1868,6 +1900,7 @@ DEF_FUNC bytes_concat
     mov rsi, r12
     CSTRING rdi, `can't concat \x01 to bytes`
     call set_type_error_with_name
+.bc_fail_ret:
     RET_NULL
     pop r14
     pop r13
