@@ -55,7 +55,8 @@ section .text
 ;; ============================================================================
 ICB_NAME  equ 8
 ICB_EXC   equ 16
-ICB_FRAME equ 16
+ICB_SAVED equ 24
+ICB_FRAME equ 32
 DEF_FUNC impcore_create_builtin, ICB_FRAME
     cmp rsi, 1
     jne .icb_arity
@@ -103,11 +104,14 @@ DEF_FUNC impcore_create_builtin, ICB_FRAME
     pop rdi
     call obj_decref
 .icb_have_dirs:
+    mov rcx, [gs:ThreadState.import_path_override]
+    mov [rbp - ICB_SAVED], rcx
     mov rax, [rel icb_dirs]
     mov [gs:ThreadState.import_path_override], rax
     mov rdi, [rbp - ICB_NAME]
     call import_find_and_load_asm   ; err: either 0 goes to .icb_failed, once the override is cleared
-    mov qword [gs:ThreadState.import_path_override], 0
+    mov rcx, [rbp - ICB_SAVED]
+    mov [gs:ThreadState.import_path_override], rcx
     test rax, rax
     jz .icb_failed
     leave

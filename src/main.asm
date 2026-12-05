@@ -689,6 +689,34 @@ DEF_FUNC main, 8
     extern ap_strlen
     call ap_strlen
     mov r13, rax                ; the command's length
+    ; Raw -c command bytes must be valid UTF-8 (matches CPython's run_command
+    ; failing to encode surrogate-escaped undecodable argv bytes).
+    cmp qword [rel cmd_is_stdin], 0
+    jne .cmd_utf8_ok
+    mov rax, [rel cmd_source]
+    lea rcx, [rel main_repl_cmd]
+    cmp rax, rcx
+    je .cmd_utf8_ok
+    lea rcx, [rel main_runmodule_cmd]
+    cmp rax, rcx
+    je .cmd_utf8_ok
+    lea rcx, [rel main_runpath_cmd]
+    cmp rax, rcx
+    je .cmd_utf8_ok
+    mov rdi, rax
+    mov rsi, r13
+    extern bytes_utf8_check
+    call bytes_utf8_check
+    cmp rax, -1
+    je .cmd_utf8_ok
+    add rsp, 8
+    pop r13
+    mov edi, 2
+    lea rsi, [rel main_cmd_decode_err]
+    mov edx, main_cmd_decode_err_len
+    call sys_write
+    jmp .load_failed_ret1
+.cmd_utf8_ok:
     extern str_from_cstr_heap
     CSTRING rdi, "<string>"
     cmp qword [rel cmd_is_stdin], 0
@@ -851,11 +879,60 @@ DEF_FUNC main, 8
     ;
     ; Before it, under -S as well: CPython's importlib, which every import
     ; from here on goes through (lib/_importlib_bootstrap.py says how).
+    ; When a ._pth file replaced sys.path, bootstrap importlib from the
+    ; installation's dynload/stdlib directories without altering sys.path.
+    extern list_new
+    extern list_append
+    extern pc_has_pth
+    extern pc_dynload
+    extern pc_stdlib
+    cmp byte [rel pc_has_pth], 0
+    je .boot_importlib_normal
+    xor edi, edi
+    call list_new
+    push rax                    ; saved override list
+    sub rsp, 8
+    lea rdi, [rel pc_dynload]
+    call str_from_cstr_heap
+    push rax
+    sub rsp, 8
+    mov rdi, [rsp + 24]
+    mov rsi, rax
+    call list_append            ; err: fresh startup list is never being sorted
+    add rsp, 8
+    pop rdi
+    call obj_decref
+    lea rdi, [rel pc_stdlib]
+    call str_from_cstr_heap
+    push rax
+    sub rsp, 8
+    mov rdi, [rsp + 24]
+    mov rsi, rax
+    call list_append            ; err: fresh startup list is never being sorted
+    add rsp, 8
+    pop rdi
+    call obj_decref
+    mov rax, [rsp + 8]
+    mov [gs:ThreadState.import_path_override], rax
+    CSTRING rdi, "import _importlib_bootstrap"
+    mov esi, 27
+    call main_run_startup
+    mov qword [gs:ThreadState.import_path_override], 0
+    mov rdi, [rsp + 8]          ; override list
+    mov [rsp + 8], rax          ; save startup rc across obj_decref
+    call obj_decref
+    add rsp, 8
+    pop rax                     ; startup rc
+    test eax, eax
+    jnz .check_uncaught
+    jmp .boot_importlib_done
+.boot_importlib_normal:
     CSTRING rdi, "import _importlib_bootstrap"
     mov esi, 27
     call main_run_startup
     test eax, eax
     jnz .check_uncaught
+.boot_importlib_done:
     ; Upgrade early bootstrap stdio streams to real _io.TextIOWrapper stacks
     ; (runs even under -S, matching CPython's init_sys_streams).
     CSTRING rdi, "import _io; _io._init_stdio()"
@@ -1324,6 +1401,7 @@ DEF_FUNC main, 8
     ; .exit_cleanup DECREFs the globals dict and the code object, and at this
     ; point neither exists -- nothing has been loaded yet.  Return straight out
     ; with the status instead.
+.load_failed_ret1:
     mov eax, 1
     pop r15
     pop r14
@@ -2808,6 +2886,8 @@ main_repl_cmd_len equ $ - main_repl_cmd
 main_repl_inspect_cmd: db "__import__('_repl').interact(__import__('__main__').__dict__, False)"
 main_repl_inspect_cmd_len equ $ - main_repl_inspect_cmd
     db 0
+main_cmd_decode_err: db "Unable to decode the command from the command line:", 10, "UnicodeEncodeError: 'utf-8' codec can't encode character: surrogates not allowed", 10
+main_cmd_decode_err_len equ $ - main_cmd_decode_err
 
 section .bss
 global main_orig_argc

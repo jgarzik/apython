@@ -435,13 +435,25 @@ DEF_FUNC import_init
     call rbx
     mov rbx, rax                            ; the module, owned
     pop rdi
+    push rdi                                ; keep C name to check lazy list
+    sub rsp, 8
     call str_from_cstr_heap
+    add rsp, 8
+    pop rcx                                 ; C name
     push rax                                ; the key
     push rax                                ; pushed twice to keep rsp aligned
+    ; Keep _sre lazy (in builtin_modules_cache only) until imported so startup
+    ; does not expose regex internals in sys.modules.
+    cmp dword [rcx], '_sre'
+    jne .ii_put_sysmod
+    cmp byte [rcx + 4], 0
+    je .ii_skip_sysmod
+.ii_put_sysmod:
     mov rdi, [rel sys_modules_dict]
     mov rsi, rax
     mov rdx, rbx
     call dict_set_str
+.ii_skip_sysmod:
     mov rdi, [rel builtin_modules_cache]
     mov rsi, [rsp]
     mov rdx, rbx
@@ -456,6 +468,17 @@ DEF_FUNC import_init
     inc r12
     jmp .ii_mod_loop
 .ii_mods_done:
+
+    ; If <exe>._pth was found, sys.path comes solely from it (ignoring
+    ; PYTHONPATH and default stdlib/lib paths), matching CPython's getpath.
+    extern pc_has_pth
+    extern pathconfig_fill_pth
+    cmp byte [rel pc_has_pth], 0
+    je .ii_normal_paths
+    mov rdi, [rel sys_path_list]
+    call pathconfig_fill_pth
+    jmp .ii_paths_done
+.ii_normal_paths:
 
     ; PYTHONPATH, colon-separated, appended in order (skipped under -E or -I).
     ; Any stdlib directory on sys.path is configured explicitly by the caller.
@@ -1920,6 +1943,27 @@ DEF_FUNC import_find_and_load_asm, FL_FRAME
     ERR_PENDING .fl_fail        ; nothing is held yet
     test rax, rax               ; dict_get answers with a Value; 0 is the miss
     jnz .found_in_sysmod
+
+    ; Check lazy native built-ins (such as _sre) when not doing a path-override lookup.
+    cmp qword [gs:ThreadState.import_path_override], 0
+    jne .fl_after_builtin
+    mov rax, [rel builtin_modules_cache]
+    test rax, rax
+    jz .fl_after_builtin
+    mov rdi, rax
+    mov rsi, [rbp - FL_NAME]
+    call dict_get
+    ERR_PENDING .fl_fail
+    test rax, rax
+    jz .fl_after_builtin
+    mov rbx, rax
+    mov rdi, [rel sys_modules_dict]
+    mov rsi, [rbp - FL_NAME]
+    mov rdx, rbx
+    call dict_set_str
+    mov rax, rbx
+    jmp .found_in_sysmod
+.fl_after_builtin:
 
     ; Ensure per-thread path scratch is allocated
     call ts_get_path_scratch

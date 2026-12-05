@@ -407,7 +407,10 @@ DEF_FUNC sys_module_init, 40
     ; A placeholder for the script's directory, which main fills in once the
     ; script is known.  Under -P or -I there is none (sys.flags.safe_path).
     extern main_sysflags
+    extern pc_has_pth
     cmp byte [rel main_sysflags + SF_SAFE_PATH], 0
+    jne .path_no_placeholder
+    cmp byte [rel pc_has_pth], 0
     jne .path_no_placeholder
     lea rdi, [rel sm_empty]
     call str_from_cstr_heap
@@ -796,6 +799,39 @@ DEF_FUNC sys_module_init, 40
     call builtin_func_new
     push rax
     lea rdi, [rel sm_setrecursionlimit]
+    call str_from_cstr_heap
+    push rax
+    mov rdi, r15
+    mov rsi, rax
+    mov rdx, [rsp + 8]
+    call dict_set_str
+    pop rdi
+    call obj_decref
+    pop rdi
+    call obj_decref
+
+    ; --- sys.getdlopenflags / sys.setdlopenflags ---
+    lea rdi, [rel sys_getdlopenflags_func]
+    CSTRING rsi, "getdlopenflags"
+    call builtin_func_new
+    push rax
+    CSTRING rdi, "getdlopenflags"
+    call str_from_cstr_heap
+    push rax
+    mov rdi, r15
+    mov rsi, rax
+    mov rdx, [rsp + 8]
+    call dict_set_str
+    pop rdi
+    call obj_decref
+    pop rdi
+    call obj_decref
+
+    lea rdi, [rel sys_setdlopenflags_func]
+    CSTRING rsi, "setdlopenflags"
+    call builtin_func_new
+    push rax
+    CSTRING rdi, "setdlopenflags"
     call str_from_cstr_heap
     push rax
     mov rdi, r15
@@ -1912,8 +1948,10 @@ DEF_FUNC sys_path_add_script_dir
 
     mov rbx, rdi                ; pyc_path
 
-    ; -P and -I: sys.path gets no entry for the script at all.
+    ; -P, -I, or ._pth: sys.path gets no entry for the script at all.
     cmp byte [rel main_sysflags + SF_SAFE_PATH], 0
+    jne .spa_out
+    cmp byte [rel pc_has_pth], 0
     jne .spa_out
     ; An empty path is -c or stdin, whose entry CPython leaves as ''.
     cmp byte [rbx], 0
@@ -3200,3 +3238,57 @@ DEF_FUNC sys_exception_func
     leave
     ret
 END_FUNC sys_exception_func
+
+section .data
+global sys_dlopenflags
+sys_dlopenflags: dq 2               ; RTLD_NOW on Linux
+section .text
+
+;; ============================================================================
+;; sys_getdlopenflags_func(args, nargs) -> Value (int)
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC sys_getdlopenflags_func
+    test rsi, rsi
+    jne .gdf_arity
+    mov rdi, [rel sys_dlopenflags]
+    call val_from_i64
+    leave
+    ret
+.gdf_arity:
+    SET_EXC exc_TypeError_type, "getdlopenflags() takes no arguments"
+    leave
+    ret
+END_FUNC sys_getdlopenflags_func
+
+;; ============================================================================
+;; sys_setdlopenflags_func(args, nargs) -> Value (None)
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC sys_setdlopenflags_func
+    cmp rsi, 1
+    jne .sdf_arity
+    mov rdi, [rdi]
+    call obj_as_index
+    ERR_M1 .sdf_fail
+    movsxd rcx, eax
+    cmp rax, rcx
+    jne .sdf_overflow
+    mov [rel sys_dlopenflags], rax
+    RET_NONE
+    leave
+    ret
+.sdf_overflow:
+    extern exc_OverflowError_type
+    SET_EXC exc_OverflowError_type, "Python int too large to convert to C int"
+    leave
+    ret
+.sdf_arity:
+    SET_EXC exc_TypeError_type, "setdlopenflags() takes exactly one argument"
+    leave
+    ret
+.sdf_fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC sys_setdlopenflags_func
