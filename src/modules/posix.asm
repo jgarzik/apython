@@ -687,6 +687,8 @@ PCW_FRAME equ 32            ; + 1 push = 40, padded to keep rsp aligned
 
 DEF_FUNC posix_getcwd_impl, 40
     push rbx
+    test rsi, rsi
+    jnz .pcw_arity
     mov ebx, edi                ; 0 = str, 1 = bytes
     mov qword [rbp - PCW_SIZE], 512
 .pcw_try:
@@ -746,6 +748,8 @@ DEF_FUNC posix_getcwd_impl, 40
 
 .pcw_oom:
     FAIL exc_OSError_type, "cannot allocate a path buffer", .pcw_fail
+.pcw_arity:
+    SET_EXC exc_TypeError_type, "getcwd() takes no arguments"
 .pcw_fail:
     xor eax, eax
     pop rbx
@@ -1720,9 +1724,16 @@ END_FUNC posix_pipe
 
 ;; posix.getpid() -> int
 DEF_FUNC posix_getpid, 16
+    test rsi, rsi
+    jnz .pgpid_arity
     call sys_getpid
     mov rdi, rax
     call val_from_i64
+    leave
+    ret
+.pgpid_arity:
+    SET_EXC exc_TypeError_type, "getpid() takes no arguments"
+    xor eax, eax
     leave
     ret
 END_FUNC posix_getpid
@@ -2463,6 +2474,8 @@ PUN_OBJ   equ UTSNAME_SIZE + 24
 PUN_FRAME equ ((UTSNAME_SIZE + 32 + 15) / 16) * 16
 DEF_FUNC posix_uname, PUN_FRAME
     push rbx
+    test rsi, rsi
+    jnz .pun_arity
     lea rdi, [rbp - PUN_BUF]
     call sys_uname
     POSIX_CHECK_RET rax, 0, .pun_fail
@@ -2501,6 +2514,9 @@ DEF_FUNC posix_uname, PUN_FRAME
     pop rbx
     leave
     ret
+.pun_arity:
+    SET_EXC exc_TypeError_type, "uname() takes no arguments"
+    jmp .pun_fail
 END_FUNC posix_uname
 
 ;; posix.strerror(errno) -> str
@@ -2916,6 +2932,12 @@ DEF_FUNC posix_module_create, 40
     MODULE_ADD_FUNC posix_fork, pm_n_fork
     MODULE_ADD_FUNC posix_raw_fork, pm_n_raw_fork
     MODULE_ADD_FUNC posix_register_at_fork, pm_n_reg_at_fork
+    extern posix_getpriority, posix_setpriority, posix_unshare, posix_tcsetpgrp, posix_setns
+    MODULE_ADD_FUNC posix_getpriority, pm_n_getpriority
+    MODULE_ADD_FUNC posix_setpriority, pm_n_setpriority
+    MODULE_ADD_FUNC posix_unshare, pm_n_unshare
+    MODULE_ADD_FUNC posix_tcsetpgrp, pm_n_tcsetpgrp
+    MODULE_ADD_FUNC posix_setns, pm_n_setns
     MODULE_ADD_FUNC posix_execv, pm_n_execv
     ; execve is the same function: it takes the environment as a third
     ; argument, and execv is that call with the argument left off.
@@ -3111,6 +3133,11 @@ pm_n_dup2:       db "dup2", 0
 pm_n_fork:       db "fork", 0
 pm_n_raw_fork:   db "_raw_fork", 0
 pm_n_reg_at_fork: db "register_at_fork", 0
+pm_n_getpriority: db "getpriority", 0
+pm_n_setpriority: db "setpriority", 0
+pm_n_unshare:     db "unshare", 0
+pm_n_tcsetpgrp:   db "tcsetpgrp", 0
+pm_n_setns:       db "setns", 0
 pm_n_execv:      db "execv", 0
 pm_n_execve:     db "execve", 0
 pm_n_close_range: db "closerange", 0

@@ -124,11 +124,18 @@ section .text
 ;; against -4095 would turn a uid of 4294963201 into an exception.
 ;; ============================================================================
 %macro POSIXID_NOARG 3          ; %1 = function, %2 = syscall, %3 = its name
-DEF_FUNC %1, 8
+DEF_FUNC %1, 16
+    test rsi, rsi
+    jnz %%bad_arity
     mov rax, %2
     syscall
     movsxd rdi, eax
     call val_from_i64
+    leave
+    ret
+%%bad_arity:
+    SET_EXC exc_TypeError_type, "function takes no arguments"
+    xor eax, eax
     leave
     ret
 END_FUNC %1
@@ -246,6 +253,8 @@ GG_I    equ 32
 GG_FRAME equ 40             ; + 1 push = 48, 16-aligned
 DEF_FUNC posixid_getgroups, GG_FRAME
     push rbx
+    test rsi, rsi
+    jnz .gg_arity
     xor edi, edi
     xor esi, esi
     mov rax, SYS_getgroups
@@ -316,6 +325,9 @@ DEF_FUNC posixid_getgroups, GG_FRAME
     pop rbx
     leave
     ret
+.gg_arity:
+    SET_EXC exc_TypeError_type, "getgroups() takes no arguments"
+    jmp .gg_fail
 END_FUNC posixid_getgroups
 
 ;; ============================================================================
@@ -474,6 +486,8 @@ TMS_FRAME equ 56            ; + 1 push = 64, 16-aligned
 CLK_TCK   equ 100
 DEF_FUNC posixid_times, TMS_FRAME
     push rbx
+    test rsi, rsi
+    jnz .tms_arity
     lea rdi, [rbp - TMS_BUF]
     mov rax, SYS_times
     syscall
@@ -523,6 +537,9 @@ DEF_FUNC posixid_times, TMS_FRAME
     pop rbx
     leave
     ret
+.tms_arity:
+    SET_EXC exc_TypeError_type, "times() takes no arguments"
+    jmp .tms_fail
 END_FUNC posixid_times
 
 ;; ============================================================================
@@ -1050,6 +1067,23 @@ pid_consts:
 
     PIDCONST NGROUPS_MAX, 65536
     PIDCONST TMP_MAX, 238328
+    PIDCONST PRIO_PROCESS, 0
+    PIDCONST PRIO_PGRP, 1
+    PIDCONST PRIO_USER, 2
+    PIDCONST CLONE_NEWTIME, 0x00000080
+    PIDCONST CLONE_VM, 0x00000100
+    PIDCONST CLONE_FS, 0x00000200
+    PIDCONST CLONE_FILES, 0x00000400
+    PIDCONST CLONE_SIGHAND, 0x00000800
+    PIDCONST CLONE_THREAD, 0x00010000
+    PIDCONST CLONE_NEWNS, 0x00020000
+    PIDCONST CLONE_SYSVSEM, 0x00040000
+    PIDCONST CLONE_NEWCGROUP, 0x02000000
+    PIDCONST CLONE_NEWUTS, 0x04000000
+    PIDCONST CLONE_NEWIPC, 0x08000000
+    PIDCONST CLONE_NEWUSER, 0x10000000
+    PIDCONST CLONE_NEWPID, 0x20000000
+    PIDCONST CLONE_NEWNET, 0x40000000
     dq 0, 0
 
 align 8
@@ -2321,9 +2355,16 @@ DEF_FUNC_LOCAL pid_extract_sched_param, 16
     mov rdi, [rcx]
     call obj_as_index
     ERR_M1 .pesp_fail
+    movsxd rcx, eax
+    cmp rax, rcx
+    jne .pesp_ovf
     xor edx, edx
     leave
     ret
+.pesp_ovf:
+    extern exc_OverflowError_type
+    SET_EXC exc_OverflowError_type, "signed integer is greater than maximum"
+    jmp .pesp_fail
 .pesp_type:
     SET_EXC exc_TypeError_type, "param must be a sched_param object"
 .pesp_fail:

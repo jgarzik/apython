@@ -1298,14 +1298,36 @@ DEF_FUNC_LOCAL psys_makedev, 16
     mov rdi, [rbx]
     call obj_as_index
     ERR_M1 .md_fail
-    test rax, rax
+    cmp rax, -1
     jl .md_neg
+    je .md_maj_ok
+    mov rcx, 0xFFFFFFFF
+    cmp rax, rcx
+    ja .md_ovf
+.md_maj_ok:
     mov r12, rax                ; major
     mov rdi, [rbx + 8]
     call obj_as_index
     ERR_M1 .md_fail
-    test rax, rax
+    cmp rax, -1
     jl .md_neg
+    je .md_min_ok
+    mov rcx, 0xFFFFFFFF
+    cmp rax, rcx
+    ja .md_ovf
+.md_min_ok:
+    ; Linux NODEV (-1): makedev(-1, -1) -> -1
+    cmp r12, -1
+    jne .md_pack
+    cmp rax, -1
+    jne .md_pack
+    mov rdi, -1
+    call val_from_i64
+    pop r12
+    pop rbx
+    leave
+    ret
+.md_pack:
     ; Linux dev_t = (min & 0xff) | ((maj & 0xfff) << 8) | ((min & ~0xff) << 12) | ((maj & ~0xfff) << 32)
     mov rcx, rax
     and rcx, 0xFF
@@ -1330,6 +1352,10 @@ DEF_FUNC_LOCAL psys_makedev, 16
 .md_neg:
     SET_EXC exc_ValueError_type, "major and minor must be non-negative"
     jmp .md_fail
+.md_ovf:
+    extern exc_OverflowError_type
+    SET_EXC exc_OverflowError_type, "major or minor out of range"
+    jmp .md_fail
 .md_argerr:
     CSTRING rdi, "makedev() takes exactly 2 arguments ("
     CSTRING rdx, " given)"
@@ -1350,8 +1376,9 @@ DEF_FUNC_LOCAL psys_major, 16
     mov rdi, [rdi]
     call obj_as_index
     ERR_M1 .maj_fail
-    test rax, rax
-    js .maj_neg
+    cmp rax, -1
+    jl .maj_neg
+    je .maj_nodev
     mov rcx, rax
     shr rcx, 8
     and rcx, 0xFFF
@@ -1359,6 +1386,11 @@ DEF_FUNC_LOCAL psys_major, 16
     and rax, ~0xFFF
     or rcx, rax
     mov rdi, rcx
+    call val_from_i64
+    leave
+    ret
+.maj_nodev:
+    mov rdi, -1
     call val_from_i64
     leave
     ret
@@ -1383,14 +1415,20 @@ DEF_FUNC_LOCAL psys_minor, 16
     mov rdi, [rdi]
     call obj_as_index
     ERR_M1 .min_fail
-    test rax, rax
-    js .min_neg
+    cmp rax, -1
+    jl .min_neg
+    je .min_nodev
     mov rcx, rax
     and rcx, 0xFF
     shr rax, 12
     and rax, ~0xFF
     or rcx, rax
     mov rdi, rcx
+    call val_from_i64
+    leave
+    ret
+.min_nodev:
+    mov rdi, -1
     call val_from_i64
     leave
     ret
@@ -1450,9 +1488,10 @@ DEF_FUNC_LOCAL psys_mkfifo, MK_FRAME
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "dir_fd"
     call ap_strcmp
+    mov ecx, eax
     pop r9
     pop rax
-    test eax, eax
+    test ecx, ecx
     jnz .mf_kw_mode
     lea rcx, [rel none_singleton]
     cmp r9, rcx
@@ -1477,9 +1516,10 @@ DEF_FUNC_LOCAL psys_mkfifo, MK_FRAME
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "mode"
     call ap_strcmp
+    mov ecx, eax
     pop r9
     pop rax
-    test eax, eax
+    test ecx, ecx
     jnz .mf_kw_path
     push rax
     sub rsp, 8
@@ -1501,9 +1541,10 @@ DEF_FUNC_LOCAL psys_mkfifo, MK_FRAME
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "path"
     call ap_strcmp
+    mov ecx, eax
     pop r9
     pop rax
-    test eax, eax
+    test ecx, ecx
     jnz .mf_badkw
     mov [rbp - MK_PVAL], r9
 .mf_kw_next:
@@ -1617,9 +1658,10 @@ DEF_FUNC_LOCAL psys_mknod, MK_FRAME
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "dir_fd"
     call ap_strcmp
+    mov ecx, eax
     pop r9
     pop rax
-    test eax, eax
+    test ecx, ecx
     jnz .mn_kw_mode
     lea rcx, [rel none_singleton]
     cmp r9, rcx
@@ -1644,9 +1686,10 @@ DEF_FUNC_LOCAL psys_mknod, MK_FRAME
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "mode"
     call ap_strcmp
+    mov ecx, eax
     pop r9
     pop rax
-    test eax, eax
+    test ecx, ecx
     jnz .mn_kw_dev
     push rax
     sub rsp, 8
@@ -1668,9 +1711,10 @@ DEF_FUNC_LOCAL psys_mknod, MK_FRAME
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "device"
     call ap_strcmp
+    mov ecx, eax
     pop r9
     pop rax
-    test eax, eax
+    test ecx, ecx
     jnz .mn_kw_path
     push rax
     sub rsp, 8
@@ -1692,9 +1736,10 @@ DEF_FUNC_LOCAL psys_mknod, MK_FRAME
     lea rdi, [r8 + PyStrObject.data]
     CSTRING rsi, "path"
     call ap_strcmp
+    mov ecx, eax
     pop r9
     pop rax
-    test eax, eax
+    test ecx, ecx
     jnz .mn_badkw
     mov [rbp - MK_PVAL], r9
 .mn_kw_next:

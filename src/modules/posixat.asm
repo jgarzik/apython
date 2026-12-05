@@ -164,8 +164,34 @@ DEF_FUNC_LOCAL pat_dirfd_arg, 16
     lea rax, [rel none_singleton]
     cmp rdi, rax
     je .pda_none
-    call obj_as_index
-    ERR_M1 .pda_err
+    push rdi
+    sub rsp, 8
+    call obj_as_index           ; err: replaced below with dir_fd-specific message
+    mov rcx, rax
+    add rsp, 8
+    pop rsi
+    cmp rcx, -1
+    jne .pda_ok
+    cmp qword [gs:ThreadState.current_exception], 0
+    je .pda_ok
+    ; Replace TypeError with CPython's "dir_fd should be integer or None, not <type>"
+    mov rax, [gs:ThreadState.current_exception]
+    lea rdx, [rel exc_TypeError_type]
+    cmp [rax + PyObject.ob_type], rdx
+    jne .pda_err
+    mov qword [gs:ThreadState.current_exception], 0
+    push rsi
+    sub rsp, 8
+    mov rdi, rax
+    call obj_decref
+    add rsp, 8
+    pop rsi
+    CSTRING rdi, `dir_fd should be integer or None, not \x01`
+    extern set_type_error_with_name
+    call set_type_error_with_name
+    jmp .pda_err
+.pda_ok:
+    mov rax, rcx
     xor edx, edx
     leave
     ret
@@ -2474,6 +2500,7 @@ hf_FPATHCONF:  db "HAVE_FPATHCONF", 0
 hf_LCHOWN:     db "HAVE_LCHOWN", 0
 hf_LSTAT:      db "HAVE_LSTAT", 0
 hf_LUTIMES:    db "HAVE_LUTIMES", 0
+hf_FEXECVE:    db "HAVE_FEXECVE", 0
 
 align 8
 pat_have_table:
@@ -2482,5 +2509,5 @@ pat_have_table:
     dq hf_RENAMEAT, hf_SYMLINKAT, hf_UNLINKAT, hf_UTIMENSAT
     dq hf_FCHDIR, hf_FCHMOD, hf_FCHOWN, hf_FDOPENDIR, hf_FTRUNCATE
     dq hf_FUTIMENS, hf_FSTATVFS, hf_FPATHCONF, hf_LCHOWN, hf_LSTAT
-    dq hf_LUTIMES
+    dq hf_LUTIMES, hf_FEXECVE
     dq 0

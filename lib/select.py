@@ -196,6 +196,11 @@ def poll():
     return obj
 
 
+# Non-binding callable so class attributes like selectors.PollSelector._selector_cls = select.poll
+# do not bind self.
+poll = staticmethod(poll)
+
+
 class epoll:
     """epoll(7), with the same surface CPython's select.epoll has.
 
