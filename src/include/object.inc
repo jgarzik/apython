@@ -252,6 +252,16 @@ struc PyBytesIOBufObject
     .biob_bio:      resq 1      ; +24: owned PyBytesIOObject*
 endstruc
 
+; Native pickle.PickleBuffer (PEP 574 out-of-band buffer wrapper)
+struc PyPickleBufferObject
+    .ob_ref_local:  resd 1
+    .ob_ref_shared: resd 1
+    .ob_tid:        resd 1
+    .ob_mutex:      resd 1
+    .ob_type:       resq 1
+    .pb_view:       resb Py_buffer_size ; +24..+119: exported Py_buffer
+endstruc
+
 ; MemoryView object — reference to a slice/cast of a buffer-protocol exporter
 struc PyMemoryViewObject
     .ob_ref_local:    resd 1
