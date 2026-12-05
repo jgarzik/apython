@@ -126,12 +126,14 @@ deliberately filters `'opcode'` out of the one case that asks for it.
 
 ## Test oracles
 
-Three tests compare against a recorded transcript in `tests/expected/` rather
+Five tests compare against a recorded transcript in `tests/expected/` rather
 than against CPython, because CPython cannot serve as an oracle for them:
 
-- `test_sre.py` feeds hand-written SRE bytecode to `_sre.compile()`, a
-  private API that does not validate its input; CPython segfaults on the
-  group pattern it uses.
+- `test_sre.py` and `test_sre_bytes.py` feed hand-written SRE bytecode to
+  `_sre.compile()`, a private API that does not validate its input; CPython
+  segfaults on the group pattern it uses.
+- `test_subprocess_signal_reset.py` invokes `_posixsubprocess.fork_exec`
+  directly to verify signal-handler reset across `execve`.
 - `test_traceback_carets.py` and `test_unraisable.py` both let an exception
   be reported on stderr, and the report names the file: CPython absolutizes
   the path of a script it runs directly and a run from a `.pyc` does not.
@@ -230,8 +232,7 @@ hook, and the PyPy branch additionally demands a `[PyPy ...]` bracket and a
 are `CPython` and a `platform` module that does not work at all.
 
 `sys.implementation.name` is `apython` and is the attribute a program should
-read; `sys.implementation.cache_tag` stays `cpython-312`, because that is what
-names the `.pyc` files this interpreter reads and writes.
+read; `sys.implementation.cache_tag` is `apython-312`.
 
 ## `type.__flags__` reports a subset of CPython's Py_TPFLAGS_*
 

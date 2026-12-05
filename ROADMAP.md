@@ -48,8 +48,9 @@ Use `--output` to keep logs and per-test outcomes. A crash, timeout, or
 incomplete control is visible on its module row; the published score covers
 completed control runs.
 
-The older scripts still provide the aggregate snapshot above and the package
-floor. Their aggregate counting is different from the matched-ID report.
+The older scripts (`tests/rc_sweep.sh`, `tests/pkg_probe.sh`) still provide
+the legacy aggregate sweep and package floor (`tests/pkg_floor.txt`). Their
+aggregate counting is different from the matched-ID report.
 
 ## Decisions that set the target
 
@@ -90,7 +91,7 @@ on what is missing, so none of this shows in the headline.
 - **`posix` remaining edge calls.** `getpriority`/`setpriority`, `unshare`,
   `tcsetpgrp`, and `execve(fd)` support.
 - **`select`, `time`, `mmap`.** A handful of constants each; `clock_settime`.
-- **`faulthandler`, 7.** Two all-thread dump tests see extra `_thread` shim
+- **`faulthandler`, 8.** Two all-thread dump tests see extra `_thread` shim
   frames. Stack exhaustion needs an alternate signal stack. Four tests
   exercise CPython's native fatal-error or extension-module reporting.
 
@@ -105,9 +106,8 @@ on what is missing, so none of this shows in the headline.
 ### Phase 6 -- The command line and start-up
 
 - **Interactive mode.** Incomplete-input compilation and continuation,
-  `PYTHONSTARTUP`, and `readline`.
+  `PYTHONINSPECT`, `PYTHONSTARTUP`, and `readline`.
   See `test_repl`, `test_code_module`, and `test_readline`.
-- **Remaining startup environment variable.** `PYTHONVERBOSE`.
 - **`sys`.** `getdlopenflags`; `sys.hash_info.algorithm` and the
   hash values for str and tuple differ (`test_hash`, `test_tuple`).
 - Remaining yield: `test_cmd_line` (8), `test_cmd_line_script` (4),
@@ -121,8 +121,6 @@ on what is missing, so none of this shows in the headline.
   `test_grammar` (2: `method-wrapper.__call__`), `test_fstring` (1: streaming
   200-deep nested syntax error), `test_string_literals` (1: warning on
   syntax-error line).
-- **Object model.** Exceptions and `__notes__`; `RecursionError` in
-  `isinstance` chains.
 - **Tracebacks.** `test_traceback` 9 remaining in mission scope.
 
 ### Phase 8 -- The long tail
@@ -169,7 +167,7 @@ rows are owed.  Ratios are apython speed over CPython's.
 - **`test_concurrent_futures`** (and occasionally `test_multiprocessing_fork`
   or `test_regrtest`) hangs intermittently under a heavily loaded parallel
   sweep (`--jobs 12`); all three complete cleanly when run isolated
-  (`240/246`, `347/350`, and `102/106`).
+  (`241/246`, `347/350`, and `102/106`).
 
 - **`cmath`** fails two of CPython's `test_specific_values` checks (a signed
   zero and a nan); it is libm's, not CPython's own.
