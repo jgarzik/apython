@@ -1126,6 +1126,31 @@ DEF_FUNC methods_init
     call add_new_staticmethod
     mov rdi, rbx
     call add_class_getitem
+    extern mappingproxy_method_get
+    extern mappingproxy_method_keys
+    extern mappingproxy_method_values
+    extern mappingproxy_method_items
+    extern mappingproxy_method_copy
+    extern mappingproxy_method_reversed
+    extern mappingproxy_dunder_getitem
+    extern mappingproxy_dunder_len
+    extern mappingproxy_dunder_iter
+    extern mappingproxy_dunder_or
+    extern mappingproxy_dunder_ror
+    extern mappingproxy_dunder_ior
+    ADD_FN_N mn_get, mappingproxy_method_get, 2, 3
+    ADD_FN_N mn_keys, mappingproxy_method_keys, 1, 1
+    ADD_FN_N mn_values, mappingproxy_method_values, 1, 1
+    ADD_FN_N mn_items, mappingproxy_method_items, 1, 1
+    ADD_FN_N mn_copy, mappingproxy_method_copy, 1, 1
+    ADD_FN_N mn___reversed__, mappingproxy_method_reversed, 1, 1
+    ADD_FN_N mn___contains__, generic_method_contains, 2, 2
+    ADD_FN_N mn___getitem__, mappingproxy_dunder_getitem, 2, 2
+    ADD_FN_N mn___len__, mappingproxy_dunder_len, 1, 1
+    ADD_FN_N mn___iter__, mappingproxy_dunder_iter, 1, 1
+    ADD_FN_N mn___or__, mappingproxy_dunder_or, 2, 2
+    ADD_FN_N mn___ror__, mappingproxy_dunder_ror, 2, 2
+    ADD_FN_N mn___ior__, mappingproxy_dunder_ior, 2, 2
     extern mappingproxy_type
     lea rax, [rel mappingproxy_type]
     mov [rax + PyTypeObject.tp_dict], rbx
@@ -1490,7 +1515,8 @@ DEF_FUNC methods_init
     lea rsi, [rel dict_dunder_new]
     call add_new_staticmethod
 
-    ADD_FN_N mn___contains__, generic_method_contains, 2, 2
+    extern dict_dunder_contains
+    ADD_FN_N mn___contains__, dict_dunder_contains, 2, 2
 
     ADD_FN_N mn___setitem__, dict_dunder_setitem, 3, 3
 

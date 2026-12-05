@@ -1291,3 +1291,44 @@ DEF_FUNC dict_dunder_delitem
     leave
     ret
 END_FUNC dict_dunder_delitem
+
+;; dict_dunder_contains(rdi = args, rsi = nargs) -> rax = bool Value, or 0 on error
+;; Calls dict_contains directly so dict subclasses overriding __contains__ can
+;; delegate to dict.__contains__(self, key) without recursing through sq_contains.
+;; Fails: 0
+global dict_dunder_contains
+DEF_FUNC dict_dunder_contains
+    REQUIRE_SELF dict_type, "__contains__"
+    cmp rsi, 2
+    jne .ddc_error
+    mov rax, [rdi]
+    V_TEST_PTR rax, rcx
+    ja .ddc_error
+    test rax, rax
+    jz .ddc_error
+    mov rcx, [rax + PyObject.ob_type]
+    REQUIRE_DICT_TYPE rcx, rdx, .ddc_error
+    mov rsi, [rdi + 8]
+    mov rdi, rax
+    extern dict_contains
+    extern bool_true
+    extern bool_false
+    call dict_contains
+    movsxd rax, eax
+    ERR_M1 .ddc_fail
+    test eax, eax
+    jz .ddc_false
+    RET_TRUE
+    leave
+    ret
+.ddc_false:
+    RET_FALSE
+    leave
+    ret
+.ddc_error:
+    SET_EXC exc_TypeError_type, "descriptor '__contains__' requires a 'dict' object"
+.ddc_fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC dict_dunder_contains

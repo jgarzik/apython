@@ -578,6 +578,7 @@ test_lzma
 test_maketrans
 test_map_multi
 test_mappingproxy_call
+test_mappingproxy_generic
 test_mappingproxy
 test_marshal_dumps_interned
 test_marshal_hostile

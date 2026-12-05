@@ -21,6 +21,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "value.inc"
 
 extern obj_decref
 extern obj_dealloc
@@ -296,3 +297,532 @@ section .rodata
 pmi_doc_name: db "__doc__", 0
 section .text
 END_FUNC property_method_init
+
+;; ============================================================================
+;; mappingproxy generic protocol helpers and Python methods
+;; ============================================================================
+extern mappingproxy_type
+extern mappingproxy_subscript
+extern mappingproxy_len
+extern mappingproxy_iter
+extern mappingproxy_nb_or
+extern mappingproxy_nb_ior
+extern dict_type
+extern dict_nb_or
+extern dunder_contains
+extern dunder_ror
+extern dunder_call_2
+extern obj_is_true
+extern obj_richcompare
+extern obj_getattr_opt
+extern obj_call_n
+extern get_iterator
+extern call_iternext
+extern set_attribute_error
+extern set_binop_type_error
+extern str_from_cstr_heap
+extern val_from_i64
+extern bool_true
+extern notimpl_singleton
+
+;; ============================================================================
+;; mappingproxy_contains_generic(rdi = mapping, rsi = key Value) -> 1, 0, or -1
+;; Generic membership check for non-exact-dict mappings wrapped by mappingproxy.
+;; Fails: -1
+;; ============================================================================
+MPCG_MAP   equ 8
+MPCG_KEY   equ 16
+MPCG_ITER  equ 24
+MPCG_FRAME equ 32               ; + 2 pushes = 48, 16-aligned
+global mappingproxy_contains_generic
+DEF_FUNC mappingproxy_contains_generic, MPCG_FRAME
+    push rbx
+    push r12
+    mov [rbp - MPCG_MAP], rdi
+    mov [rbp - MPCG_KEY], rsi
+    mov rcx, [rdi + PyObject.ob_type]
+    mov rdx, [rcx + PyTypeObject.tp_as_sequence]
+    test rdx, rdx
+    jz .mpcg_dunder
+    mov rax, [rdx + PySequenceMethods.sq_contains]
+    test rax, rax
+    jz .mpcg_dunder
+    call rax
+    jmp .mpcg_ret
+.mpcg_dunder:
+    mov rdi, [rbp - MPCG_MAP]
+    mov rsi, [rbp - MPCG_KEY]
+    lea rdx, [rel dunder_contains]
+    call dunder_call_2
+    test rax, rax
+    jz .mpcg_no_dunder
+    mov rbx, rax
+    mov rdi, rax
+    call obj_is_true
+    mov r12, rax
+    mov rdi, rbx
+    DECREF_V rdi, rcx
+    mov rax, r12
+    jmp .mpcg_ret
+.mpcg_no_dunder:
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .mpcg_err
+    mov rdi, [rbp - MPCG_MAP]
+    call get_iterator
+    test rax, rax
+    jz .mpcg_err
+    mov [rbp - MPCG_ITER], rax
+.mpcg_iter_loop:
+    mov rdi, [rbp - MPCG_ITER]
+    call call_iternext
+    test rax, rax
+    jz .mpcg_iter_end
+    mov rbx, rax                ; owned item
+    mov rdi, rbx
+    mov rsi, [rbp - MPCG_KEY]
+    mov edx, PY_EQ
+    call obj_richcompare
+    mov r12, rax                ; comparison result (or 0 on error)
+    mov rdi, rbx
+    DECREF_V rdi, rcx
+    test r12, r12
+    jz .mpcg_iter_err
+    mov rdi, r12
+    call obj_is_true
+    mov rbx, rax
+    mov rdi, r12
+    DECREF_V rdi, rcx
+    cmp rbx, 0
+    jl .mpcg_iter_err
+    jg .mpcg_iter_found
+    jmp .mpcg_iter_loop
+.mpcg_iter_found:
+    mov rdi, [rbp - MPCG_ITER]
+    call obj_decref
+    mov eax, 1
+    jmp .mpcg_ret
+.mpcg_iter_end:
+    mov rdi, [rbp - MPCG_ITER]
+    call obj_decref
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .mpcg_err
+    xor eax, eax
+    jmp .mpcg_ret
+.mpcg_iter_err:
+    mov rdi, [rbp - MPCG_ITER]
+    call obj_decref
+.mpcg_err:
+    mov rax, -1
+.mpcg_ret:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC mappingproxy_contains_generic
+
+;; ============================================================================
+;; mappingproxy_nb_or_generic(rdi = left, rsi = right) -> rax = Value or 0
+;; Dispatches `|` on unwrapped mappingproxy operands.
+;; Fails: 0?
+;; ============================================================================
+MPOR_L     equ 8
+MPOR_R     equ 16
+MPOR_FRAME equ 32               ; + 0 pushes = 32, 16-aligned
+global mappingproxy_nb_or_generic
+DEF_FUNC mappingproxy_nb_or_generic, MPOR_FRAME
+    mov [rbp - MPOR_L], rdi
+    mov [rbp - MPOR_R], rsi
+    ; Try left's nb_or first
+    V_TEST_PTR rdi, rax
+    ja .mpor_try_r
+    mov rax, [rdi + PyObject.ob_type]
+    mov rcx, [rax + PyTypeObject.tp_as_number]
+    test rcx, rcx
+    jz .mpor_try_r
+    mov rcx, [rcx + PyNumberMethods.nb_or]
+    test rcx, rcx
+    jz .mpor_try_r
+    call rcx
+    test rax, rax
+    jz .mpor_chk_l_exc
+    lea rcx, [rel notimpl_singleton]
+    cmp rax, rcx
+    jne .mpor_done
+    mov rdi, rax
+    call obj_decref
+    jmp .mpor_try_r
+.mpor_chk_l_exc:
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .mpor_done
+.mpor_try_r:
+    mov rsi, [rbp - MPOR_R]
+    V_TEST_PTR rsi, rax
+    ja .mpor_notimpl
+    mov rax, [rsi + PyObject.ob_type]
+    ; If right is a dict subclass, dict_nb_or handles (left, right) directly.
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_DICT_SUBCLASS
+    jz .mpor_r_dunder
+    mov rdi, [rbp - MPOR_L]
+    call dict_nb_or
+    jmp .mpor_done
+.mpor_r_dunder:
+    mov rdi, rsi
+    mov rsi, [rbp - MPOR_L]
+    lea rdx, [rel dunder_ror]
+    call dunder_call_2
+    test rax, rax
+    jz .mpor_done
+    lea rcx, [rel notimpl_singleton]
+    cmp rax, rcx
+    jne .mpor_done
+    mov rdi, rax
+    call obj_decref
+.mpor_notimpl:
+    xor eax, eax
+.mpor_done:
+    leave
+    ret
+END_FUNC mappingproxy_nb_or_generic
+
+;; ============================================================================
+;; mp_call_method_0(rdi = args, rsi = nargs, rdx = method name cstr) -> Value
+;; Shared body for mappingproxy.keys/values/items/copy/__reversed__.
+;; Fails: 0
+;; ============================================================================
+MPC0_MAP   equ 8
+MPC0_NAME  equ 16
+MPC0_METH  equ 24
+MPC0_FRAME equ 32               ; + 0 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL mp_call_method_0, MPC0_FRAME
+    mov [rbp - MPC0_NAME], rdx
+    cmp rsi, 1
+    jne .mpc0_arity
+    mov rax, [rdi]
+    V_TEST_PTR rax, rcx
+    ja .mpc0_bad_self
+    lea rcx, [rel mappingproxy_type]
+    cmp [rax + PyObject.ob_type], rcx
+    jne .mpc0_bad_self
+    mov rax, [rax + PyMappingProxyObject.mp_mapping]
+    mov [rbp - MPC0_MAP], rax
+    mov rdi, [rbp - MPC0_NAME]
+    call str_from_cstr_heap
+    mov [rbp - MPC0_NAME], rax
+    mov rdi, [rbp - MPC0_MAP]
+    mov rsi, rax
+    call obj_getattr_opt
+    test rax, rax
+    jz .mpc0_no_attr
+    mov [rbp - MPC0_METH], rax
+    mov rdi, [rbp - MPC0_NAME]
+    call obj_decref
+    mov rdi, [rbp - MPC0_METH]
+    xor esi, esi
+    xor edx, edx
+    call obj_call_n
+    mov rdx, rax
+    mov rdi, [rbp - MPC0_METH]
+    push rdx
+    sub rsp, 8
+    call obj_decref
+    add rsp, 8
+    pop rax
+    leave
+    ret
+.mpc0_no_attr:
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .mpc0_drop_name
+    mov rdi, [rbp - MPC0_MAP]
+    mov rsi, [rbp - MPC0_NAME]
+    xor edx, edx
+    call set_attribute_error
+.mpc0_drop_name:
+    mov rdi, [rbp - MPC0_NAME]
+    call obj_decref
+    xor eax, eax
+    leave
+    ret
+.mpc0_bad_self:
+    SET_EXC exc_TypeError_type, "descriptor requires a 'mappingproxy' object"
+    xor eax, eax
+    leave
+    ret
+.mpc0_arity:
+    SET_EXC exc_TypeError_type, "mappingproxy method takes no arguments"
+    xor eax, eax
+    leave
+    ret
+END_FUNC mp_call_method_0
+
+;; mappingproxy.keys() -> mapping.keys()
+;; Fails: 0
+global mappingproxy_method_keys
+DEF_FUNC_BARE mappingproxy_method_keys
+    CSTRING rdx, "keys"
+    jmp mp_call_method_0
+END_FUNC mappingproxy_method_keys
+
+;; mappingproxy.values() -> mapping.values()
+;; Fails: 0
+global mappingproxy_method_values
+DEF_FUNC_BARE mappingproxy_method_values
+    CSTRING rdx, "values"
+    jmp mp_call_method_0
+END_FUNC mappingproxy_method_values
+
+;; mappingproxy.items() -> mapping.items()
+;; Fails: 0
+global mappingproxy_method_items
+DEF_FUNC_BARE mappingproxy_method_items
+    CSTRING rdx, "items"
+    jmp mp_call_method_0
+END_FUNC mappingproxy_method_items
+
+;; mappingproxy.copy() -> mapping.copy()
+;; Fails: 0
+global mappingproxy_method_copy
+DEF_FUNC_BARE mappingproxy_method_copy
+    CSTRING rdx, "copy"
+    jmp mp_call_method_0
+END_FUNC mappingproxy_method_copy
+
+;; mappingproxy.__reversed__() -> mapping.__reversed__()
+;; Fails: 0
+global mappingproxy_method_reversed
+DEF_FUNC_BARE mappingproxy_method_reversed
+    CSTRING rdx, "__reversed__"
+    jmp mp_call_method_0
+END_FUNC mappingproxy_method_reversed
+
+;; ============================================================================
+;; mappingproxy_method_get(rdi = args, rsi = nargs) -> Value
+;; mappingproxy.get(key[, default=None]) -> mapping.get(key, default)
+;; Fails: 0
+;; ============================================================================
+MPGT_MAP   equ 8
+MPGT_NAME  equ 16
+MPGT_METH  equ 24
+MPGT_ARGS  equ 40               ; [key, default] (16 bytes: -40 and -32)
+MPGT_FRAME equ 48               ; + 0 pushes = 48, 16-aligned
+global mappingproxy_method_get
+DEF_FUNC mappingproxy_method_get, MPGT_FRAME
+    cmp rsi, 2
+    jl .mpgt_arity
+    cmp rsi, 3
+    jg .mpgt_arity
+    mov rax, [rdi]
+    V_TEST_PTR rax, rcx
+    ja .mpgt_bad_self
+    lea rcx, [rel mappingproxy_type]
+    cmp [rax + PyObject.ob_type], rcx
+    jne .mpgt_bad_self
+    mov rcx, [rax + PyMappingProxyObject.mp_mapping]
+    mov [rbp - MPGT_MAP], rcx
+    mov rcx, [rdi + 8]
+    mov [rbp - MPGT_ARGS], rcx          ; key
+    lea rcx, [rel none_singleton]
+    cmp rsi, 3
+    jne .mpgt_def_set
+    mov rcx, [rdi + 16]
+.mpgt_def_set:
+    mov [rbp - MPGT_ARGS + 8], rcx      ; default
+    CSTRING rdi, "get"
+    call str_from_cstr_heap
+    mov [rbp - MPGT_NAME], rax
+    mov rdi, [rbp - MPGT_MAP]
+    mov rsi, rax
+    call obj_getattr_opt
+    test rax, rax
+    jz .mpgt_no_attr
+    mov [rbp - MPGT_METH], rax
+    mov rdi, [rbp - MPGT_NAME]
+    call obj_decref
+    mov rdi, [rbp - MPGT_METH]
+    lea rsi, [rbp - MPGT_ARGS]
+    mov edx, 2
+    call obj_call_n
+    mov rdx, rax
+    mov rdi, [rbp - MPGT_METH]
+    push rdx
+    sub rsp, 8
+    call obj_decref
+    add rsp, 8
+    pop rax
+    leave
+    ret
+.mpgt_no_attr:
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .mpgt_drop_name
+    mov rdi, [rbp - MPGT_MAP]
+    mov rsi, [rbp - MPGT_NAME]
+    xor edx, edx
+    call set_attribute_error
+.mpgt_drop_name:
+    mov rdi, [rbp - MPGT_NAME]
+    call obj_decref
+    xor eax, eax
+    leave
+    ret
+.mpgt_bad_self:
+    SET_EXC exc_TypeError_type, "descriptor 'get' requires a 'mappingproxy' object"
+    xor eax, eax
+    leave
+    ret
+.mpgt_arity:
+    SET_EXC exc_TypeError_type, "get expected at least 1 argument"
+    xor eax, eax
+    leave
+    ret
+END_FUNC mappingproxy_method_get
+
+;; ============================================================================
+;; mappingproxy slot wrappers (__getitem__, __len__, __iter__, __or__, __ror__, __ior__)
+;; ============================================================================
+;; mappingproxy.__getitem__(self, key) -> value
+;; Fails: 0
+global mappingproxy_dunder_getitem
+DEF_FUNC_BARE mappingproxy_dunder_getitem
+    REQUIRE_SELF_BARE mappingproxy_type, "__getitem__"
+    cmp rsi, 2
+    jne .mpdg_err
+    mov rax, [rdi]
+    mov rsi, [rdi + 8]
+    mov rdi, rax
+    jmp mappingproxy_subscript
+.mpdg_err:
+    sub rsp, 8
+    SET_EXC exc_TypeError_type, "expected 1 argument"
+    add rsp, 8
+    xor eax, eax
+    ret
+END_FUNC mappingproxy_dunder_getitem
+
+;; mappingproxy.__len__(self) -> int
+;; Fails: 0
+global mappingproxy_dunder_len
+DEF_FUNC mappingproxy_dunder_len
+    REQUIRE_SELF mappingproxy_type, "__len__"
+    cmp rsi, 1
+    jne .mpdl_err
+    mov rdi, [rdi]
+    call mappingproxy_len
+    test rax, rax
+    js .mpdl_fail
+    mov rdi, rax
+    call val_from_i64
+    leave
+    ret
+.mpdl_err:
+    SET_EXC exc_TypeError_type, "expected 0 arguments"
+.mpdl_fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC mappingproxy_dunder_len
+
+;; mappingproxy.__iter__(self) -> iterator
+;; Fails: 0
+global mappingproxy_dunder_iter
+DEF_FUNC_BARE mappingproxy_dunder_iter
+    REQUIRE_SELF_BARE mappingproxy_type, "__iter__"
+    cmp rsi, 1
+    jne .mpdi_err
+    mov rdi, [rdi]
+    jmp mappingproxy_iter
+.mpdi_err:
+    sub rsp, 8
+    SET_EXC exc_TypeError_type, "expected 0 arguments"
+    add rsp, 8
+    xor eax, eax
+    ret
+END_FUNC mappingproxy_dunder_iter
+
+;; mappingproxy.__or__(self, other) -> merged mapping
+;; Fails: 0
+MPDO_L     equ 8
+MPDO_R     equ 16
+MPDO_FRAME equ 32               ; + 0 pushes = 32, 16-aligned
+global mappingproxy_dunder_or
+DEF_FUNC mappingproxy_dunder_or, MPDO_FRAME
+    REQUIRE_SELF mappingproxy_type, "__or__"
+    cmp rsi, 2
+    jne .mpdo_err
+    mov rax, [rdi]
+    mov rcx, [rdi + 8]
+    mov [rbp - MPDO_L], rax
+    mov [rbp - MPDO_R], rcx
+    mov rdi, rax
+    mov rsi, rcx
+    call mappingproxy_nb_or
+    test rax, rax
+    jnz .mpdo_ret
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .mpdo_ret
+    mov rdi, [rbp - MPDO_L]
+    mov rdi, [rdi + PyMappingProxyObject.mp_mapping]
+    mov rsi, [rbp - MPDO_R]
+    CSTRING rdx, "unsupported operand type(s) for |"
+    call set_binop_type_error
+    xor eax, eax
+.mpdo_ret:
+    leave
+    ret
+.mpdo_err:
+    SET_EXC exc_TypeError_type, "expected 1 argument"
+    xor eax, eax
+    leave
+    ret
+END_FUNC mappingproxy_dunder_or
+
+;; mappingproxy.__ror__(self, other) -> merged mapping
+;; Fails: 0
+global mappingproxy_dunder_ror
+DEF_FUNC mappingproxy_dunder_ror, MPDO_FRAME
+    REQUIRE_SELF mappingproxy_type, "__ror__"
+    cmp rsi, 2
+    jne .mpdr_err
+    mov rax, [rdi + 8]          ; left = other
+    mov rcx, [rdi]              ; right = self
+    mov [rbp - MPDO_L], rax
+    mov [rbp - MPDO_R], rcx
+    mov rdi, rax
+    mov rsi, rcx
+    call mappingproxy_nb_or
+    test rax, rax
+    jnz .mpdr_ret
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .mpdr_ret
+    mov rdi, [rbp - MPDO_L]
+    mov rsi, [rbp - MPDO_R]
+    mov rsi, [rsi + PyMappingProxyObject.mp_mapping]
+    CSTRING rdx, "unsupported operand type(s) for |"
+    call set_binop_type_error
+    xor eax, eax
+.mpdr_ret:
+    leave
+    ret
+.mpdr_err:
+    SET_EXC exc_TypeError_type, "expected 1 argument"
+    xor eax, eax
+    leave
+    ret
+END_FUNC mappingproxy_dunder_ror
+
+;; mappingproxy.__ior__(self, other) -> raises TypeError
+;; Fails: 0
+global mappingproxy_dunder_ior
+DEF_FUNC mappingproxy_dunder_ior
+    REQUIRE_SELF mappingproxy_type, "__ior__"
+    cmp rsi, 2
+    jne .mpdio_err
+    mov rsi, [rdi + 8]
+    mov rdi, [rdi]
+    call mappingproxy_nb_ior
+    leave
+    ret
+.mpdio_err:
+    SET_EXC exc_TypeError_type, "expected 1 argument"
+    xor eax, eax
+    leave
+    ret
+END_FUNC mappingproxy_dunder_ior
