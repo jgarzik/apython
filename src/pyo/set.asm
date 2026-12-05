@@ -1213,7 +1213,7 @@ DEF_FUNC set_update_from_ascii_str, SUAS_FRAME
     mov r15, rax
     mov rdi, r12
     mov rsi, r15
-    call set_add
+    call set_add                    ; err: checked via ERR_M1 after obj_decref
     push rax
     sub rsp, 8
     mov rdi, r15
