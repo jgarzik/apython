@@ -97,9 +97,22 @@ DEF_FUNC sre_state_init, SSI_FRAME
     mov [rbx + SRE_State.is_bytes], eax
     test rax, rax
     jz .ssi_str_data
-    call sre_subject_data       ; r13 -> rax = data, rdx = length
+    mov rdi, r13
+    call bytes_like_ptr_len
+    test ecx, ecx
+    jnz .ssi_have_bytes_fast
+    mov rdi, r13
+    lea rsi, [rbx + SRE_State.buf_view]
+    xor edx, edx                ; PyBUF_SIMPLE
+    extern PyObject_GetBuffer
+    call PyObject_GetBuffer     ; err: negative return checked below -> .ssi_fail
+    test eax, eax
+    js .ssi_fail
+    mov rax, [rbx + SRE_State.buf_view + Py_buffer.buf]
+    mov r10, [rbx + SRE_State.buf_view + Py_buffer.len]
+.ssi_have_bytes_fast:
     mov [rbx + SRE_State.str_begin], rax
-    lea rdx, [rax + rdx]
+    lea rdx, [rax + r10]
     mov [rbx + SRE_State.str_end], rdx
     jmp .ssi_have_data
 .ssi_str_data:
@@ -423,6 +436,11 @@ extern ap_memcpy
     call bytes_like_ptr_len
     test ecx, ecx
     jnz .srs_is_bytes
+    mov rdi, rbx
+    extern PyObject_CheckBuffer
+    call PyObject_CheckBuffer
+    test eax, eax
+    jnz .srs_is_bytes
     jmp .srs_not_string
 
 .srs_is_str:
@@ -672,6 +690,13 @@ DEF_FUNC sre_state_fini, 8            ; 1 pushes, so rsp is 16-aligned
     jz .no_cp
     call ap_free
 .no_cp:
+
+    cmp qword [rbx + SRE_State.buf_view + Py_buffer.obj], 0
+    je .no_buf
+    lea rdi, [rbx + SRE_State.buf_view]
+    extern PyBuffer_Release
+    call PyBuffer_Release
+.no_buf:
 
     pop rbx
     leave

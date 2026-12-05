@@ -212,6 +212,7 @@ struc SRE_State
     .cpcache:       resq 1  ; +160: the SRE_CpCache this state BORROWED from,
                             ;       or 0.  sre_state_fini releases the borrow
                             ;       so the cache knows when it may evict.
+    .buf_view:      resb Py_buffer_size  ; +168: active Py_buffer for PEP 688 subjects (96 bytes)
 endstruc
 
 ; ============================================================================
