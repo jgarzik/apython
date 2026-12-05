@@ -366,6 +366,7 @@ test_exec_builtins_value
 test_exec_closure_kw
 test_exec_custom_locals
 test_extended_slice
+test_external_review_fixes
 test_fails_contract
 test_faulthandler_native
 test_faulthandler

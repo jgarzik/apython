@@ -1216,15 +1216,26 @@ DEF_FUNC classmethod_descr_call, CDC_FRAME
 
 .cdc_need_arg:
     mov qword [gs:ThreadState.kw_names_pending], 0
-    SET_EXC exc_TypeError_type, "descriptor needs an argument"
+    mov rdi, rbx
+    xor esi, esi
+    xor edx, edx
+    call cmd_set_type_error
     jmp .cdc_err
 .cdc_need_type:
     mov qword [gs:ThreadState.kw_names_pending], 0
-    SET_EXC exc_TypeError_type, "descriptor needs a type"
+    mov rdx, [rbp - CDC_ARGS]
+    mov rdx, [rdx]
+    mov rdi, rbx
+    mov esi, 1
+    call cmd_set_type_error
     jmp .cdc_err
 .cdc_bad_subtype:
     mov qword [gs:ThreadState.kw_names_pending], 0
-    SET_EXC exc_TypeError_type, "descriptor requires a subtype"
+    mov rdx, [rbp - CDC_ARGS]
+    mov rdx, [rdx]
+    mov rdi, rbx
+    mov esi, 2
+    call cmd_set_type_error
 .cdc_err:
     xor eax, eax
     pop rbx
@@ -1331,10 +1342,14 @@ DEF_FUNC classmethod_descr_dunder_get, CDGET_FRAME
     SET_EXC exc_TypeError_type, "__get__(None, None) is invalid"
     jmp .cdget_fail
 .cdget_bad_type:
-    SET_EXC exc_TypeError_type, "descriptor needs a type"
+    mov rdi, rbx
+    mov esi, 1
+    call cmd_set_type_error
     jmp .cdget_fail
 .cdget_bad_subtype:
-    SET_EXC exc_TypeError_type, "descriptor requires a subtype"
+    mov rdi, rbx
+    mov esi, 2
+    call cmd_set_type_error
     jmp .cdget_fail
 .cdget_arity:
     SET_EXC exc_TypeError_type, "__get__ expected 1 or 2 arguments"
@@ -1344,3 +1359,126 @@ DEF_FUNC classmethod_descr_dunder_get, CDGET_FRAME
     leave
     ret
 END_FUNC classmethod_descr_dunder_get
+
+%macro CMDE_OWNER_CSTR 0
+    mov rcx, [rbp - CMDE_BF]
+    lea rsi, [rel cmd_obj_cstr]
+    test rcx, rcx
+    jz %%done
+    mov rcx, [rcx + PyBuiltinObject.func_owner]
+    test rcx, rcx
+    jz %%done
+    mov rdx, [rcx + PyTypeObject.tp_name]
+    test rdx, rdx
+    cmovnz rsi, rdx
+%%done:
+%endmacro
+
+;; ============================================================================
+;; cmd_set_type_error(rdi = PyBuiltinObject *bf, esi = kind, rdx = bad_val) -> void
+;; Formats CPython-matching TypeError messages for classmethod_descriptor:
+;;   kind 0: descriptor '<name>' of '<owner>' object needs an argument
+;;   kind 1: descriptor '<name>' for type '<owner>' needs a type, not a '<got>' as arg 2
+;;   kind 2: descriptor '<name>' requires a subtype of '<owner>' but received '<got>'
+;; ============================================================================
+CMDE_BF    equ 8
+CMDE_KIND  equ 16
+CMDE_BAD   equ 24
+CMDE_FRAME equ 24                       ; 24 + 1 push (rbx) = 32 (16-aligned)
+DEF_FUNC_LOCAL cmd_set_type_error, CMDE_FRAME
+    push rbx
+    mov [rbp - CMDE_BF], rdi
+    mov [rbp - CMDE_KIND], rsi
+    mov [rbp - CMDE_BAD], rdx
+
+    TS_LEA rdi, ts_errbuf
+    CSTRING rsi, "descriptor '"
+    call rbt_append_cstr
+    mov rbx, [rbp - CMDE_BF]
+    test rbx, rbx
+    jz .cmde_no_name
+    mov rsi, [rbx + PyBuiltinObject.func_name]
+    test rsi, rsi
+    jz .cmde_no_name
+    mov rdi, rax
+    add rsi, PyStrObject.data
+    call rbt_append_cstr
+.cmde_no_name:
+    mov rcx, [rbp - CMDE_KIND]
+    cmp rcx, 1
+    je .cmde_k1
+    cmp rcx, 2
+    je .cmde_k2
+
+    ; kind 0: "' of '<owner>' object needs an argument"
+    mov rdi, rax
+    CSTRING rsi, "' of '"
+    call rbt_append_cstr
+    mov rdi, rax
+    CMDE_OWNER_CSTR
+    call rbt_append_cstr
+    mov rdi, rax
+    CSTRING rsi, "' object needs an argument"
+    call rbt_append_cstr
+    jmp .cmde_set
+
+.cmde_k1:
+    ; kind 1: "' for type '<owner>' needs a type, not a '<got>' as arg 2"
+    mov rdi, rax
+    CSTRING rsi, "' for type '"
+    call rbt_append_cstr
+    mov rdi, rax
+    CMDE_OWNER_CSTR
+    call rbt_append_cstr
+    mov rdi, rax
+    CSTRING rsi, "' needs a type, not a '"
+    call rbt_append_cstr
+    mov rbx, rax
+    mov rdi, [rbp - CMDE_BAD]
+    call value_type
+    test rax, rax
+    jz .cmde_k1_obj
+    mov rsi, [rax + PyTypeObject.tp_name]
+    jmp .cmde_k1_got
+.cmde_k1_obj:
+    lea rsi, [rel cmd_obj_cstr]
+.cmde_k1_got:
+    mov rdi, rbx
+    call rbt_append_cstr
+    mov rdi, rax
+    CSTRING rsi, "' as arg 2"
+    call rbt_append_cstr
+    jmp .cmde_set
+
+.cmde_k2:
+    ; kind 2: "' requires a subtype of '<owner>' but received '<got>'"
+    mov rdi, rax
+    CSTRING rsi, "' requires a subtype of '"
+    call rbt_append_cstr
+    mov rdi, rax
+    CMDE_OWNER_CSTR
+    call rbt_append_cstr
+    mov rdi, rax
+    CSTRING rsi, "' but received '"
+    call rbt_append_cstr
+    mov rbx, rax
+    mov rcx, [rbp - CMDE_BAD]
+    mov rsi, [rcx + PyTypeObject.tp_name]
+    test rsi, rsi
+    jnz .cmde_k2_got
+    lea rsi, [rel cmd_obj_cstr]
+.cmde_k2_got:
+    mov rdi, rbx
+    call rbt_append_cstr
+    mov rdi, rax
+    CSTRING rsi, "'"
+    call rbt_append_cstr
+
+.cmde_set:
+    lea rdi, [rel exc_TypeError_type]
+    TS_LEA rsi, ts_errbuf
+    call set_exception
+    pop rbx
+    leave
+    ret
+END_FUNC cmd_set_type_error

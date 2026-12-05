@@ -2830,6 +2830,10 @@ DEF_FUNC_LOCAL format_complex_body, FCB_FRAME
     mov [rbx + rcx], al
     inc rcx
     mov rax, [r12 - FS_TYPE]
+    cmp al, 'n'
+    jne .fcb_put_type
+    mov al, 'g'
+.fcb_put_type:
     mov [rbx + rcx], al
     inc rcx
     mov [rbp - FCB_SPECLEN], rcx
@@ -2850,6 +2854,26 @@ DEF_FUNC_LOCAL format_complex_body, FCB_FRAME
     call float_format_spec
     mov [rbp - FCB_IM], rax
 
+    ; Apply locale grouping to both halves when presentation type is 'n'.
+    cmp qword [r12 - FS_TYPE], 'n'
+    jne .fcb_join
+    mov rdi, [rbp - FCB_RE]
+    xor esi, esi
+    call format_locale_body
+    mov rbx, rax
+    mov rdi, [rbp - FCB_RE]
+    extern obj_decref
+    call obj_decref
+    mov [rbp - FCB_RE], rbx
+    mov rdi, [rbp - FCB_IM]
+    xor esi, esi
+    call format_locale_body
+    mov rbx, rax
+    mov rdi, [rbp - FCB_IM]
+    call obj_decref
+    mov [rbp - FCB_IM], rbx
+
+.fcb_join:
     ; ---- join: [sign] re [+] im 'j' ----------------------------------------
     ; Room for both halves, an explicit sign on each, the 'j' and a NUL.
     mov rdi, [rbp - FCB_RE]

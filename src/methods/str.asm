@@ -2318,7 +2318,16 @@ DEF_FUNC_LOCAL str_format_core, SF_FRAME
 .fm_bad_conv:
     mov rdi, [rbp - SF_VALUE]
     DECREF_V rdi, rcx
-    SET_EXC exc_ValueError_type, "Unknown conversion specifier"
+    TS_LEA rdi, ts_errbuf
+    CSTRING rsi, "Unknown conversion specifier "
+    extern rbt_append_cstr
+    call rbt_append_cstr
+    mov cl, byte [rbp - SF_CONV]
+    mov [rax], cl
+    mov byte [rax + 1], 0
+    lea rdi, [rel exc_ValueError_type]
+    TS_LEA rsi, ts_errbuf
+    call set_exception
     jmp .fm_fail
 .fm_no_conv:
 
