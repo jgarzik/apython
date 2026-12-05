@@ -39,25 +39,32 @@ except AttributeError:
 print("log_len > 0:", len(TrackedMeta.log) > 0)
 
 
-# Metaclass overriding __dict__ and __mro__ as properties must not fool
+# Metaclass overriding __dict__ or __mro__ as properties must not fool
 # type.__dict__['__dict__'].__get__(cls) or inspect.getattr_static().
-class PropMeta(type):
+class PropDictMeta(type):
     @property
     def __dict__(cls):
         return "not a dict"
 
+
+class PropDictCls(metaclass=PropDictMeta):
+    x = 99
+
+
+class PropMroMeta(type):
     @property
     def __mro__(cls):
         return "not an mro"
 
 
-class PropCls(metaclass=PropMeta):
-    x = 99
+class PropMroCls(metaclass=PropMroMeta):
+    y = 88
 
 
-print("static x:", inspect.getattr_static(PropCls, "x"))
-print("raw dict has x:", "x" in type.__dict__["__dict__"].__get__(PropCls))
-print("raw mro first:", type.__dict__["__mro__"].__get__(PropCls)[0] is PropCls)
+print("static dict-prop:", inspect.getattr_static(PropDictCls, "x", "absent"))
+print("static mro-prop y:", inspect.getattr_static(PropMroCls, "y"))
+print("raw dict has x:", "x" in type.__dict__["__dict__"].__get__(PropDictCls))
+print("raw mro first:", type.__dict__["__mro__"].__get__(PropMroCls)[0] is PropMroCls)
 
 
 # typing.io / typing.re metaclass __getattribute__ emits DeprecationWarning
