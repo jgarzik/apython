@@ -1719,6 +1719,30 @@ DEF_FUNC_LOCAL par_rewrite_ast_name, PRAN_FRAME
     jmp .pran_ret
 
 .pran_bc_only:
+    ; For AST_ARG, also mangle the parameter name in .a when it matches PRAN_OLD
+    ; (e.g. `class Foo[__T](base(lambda __T=99: __T)):`).
+    mov esi, [rax + AstNode.a]
+    test esi, esi
+    jz .pran_bc_b
+    mov rdi, rbx
+    call ast_obj_at
+    test rax, rax
+    jz .pran_bc_b
+    lea rdi, [rax + PyStrObject.data]
+    mov rsi, [rbp - PRAN_OLD]
+    lea rsi, [rsi + PyStrObject.data]
+    call ap_strcmp
+    test eax, eax
+    jnz .pran_bc_b
+    mov rdi, rbx
+    mov esi, [rbp - PRAN_NODE]
+    call ast_at
+    mov ecx, [rbp - PRAN_NEW]
+    mov [rax + AstNode.a], ecx
+.pran_bc_b:
+    mov rdi, rbx
+    mov esi, [rbp - PRAN_NODE]
+    call ast_at
     mov esi, [rax + AstNode.b]
     mov rdi, rbx
     mov rdx, [rbp - PRAN_OLD]

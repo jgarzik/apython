@@ -1150,7 +1150,7 @@ DEF_FUNC_LOCAL unp_expr, UE_FRAME
     call unp_bytes
     mov rdi, rbx
     mov esi, [rbp - UE_A]
-    mov edx, PR_TEST
+    mov edx, PR_BOR
     call unp_expr
     jmp .ue_ret
 
@@ -1218,7 +1218,7 @@ DEF_FUNC_LOCAL unp_expr, UE_FRAME
     call unp_ch
     mov rdi, rbx
     mov esi, [rbp - UE_A]
-    mov edx, PR_ATOM
+    mov edx, PR_TEST
     call unp_expr
     test eax, eax
     jz .ue_fail
@@ -1236,7 +1236,7 @@ DEF_FUNC_LOCAL unp_expr, UE_FRAME
     call unp_bytes
     mov rdi, rbx
     mov esi, [rbp - UE_A]
-    mov edx, PR_ATOM
+    mov edx, PR_TEST
     call unp_expr
     test eax, eax
     jz .ue_fail
@@ -1387,6 +1387,18 @@ DEF_FUNC_LOCAL unp_expr, UE_FRAME
     leave
     ret
 .ue_fail:
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .ue_fail_ret
+    mov rdi, [rbx + UNP_COMP]
+    cmp dword [rdi + Comp.err + CompErr.set], 0
+    jne .ue_fail_ret
+    mov esi, [rbp - UE_NODE]
+    test esi, esi
+    jz .ue_fail_ret
+    CSTRING rdx, "cannot unparse annotation expression"
+    extern comp_error_node
+    call comp_error_node
+.ue_fail_ret:
     xor eax, eax
     pop r13
     pop r12
@@ -1559,15 +1571,20 @@ DEF_FUNC_LOCAL unp_lambda_args, ULA_FRAME
     mov ecx, [rax + AstNode.c]
     mov [rbp - ULA_NKW], rcx
 
-    ; Any parameter at all? If so, emit leading space after "lambda".
+    ; Any parameter at all?
     mov rax, [rbp - ULA_NPOS]
     or rax, [rbp - ULA_NKW]
     or rax, [rbp - ULA_VARARG]
     or rax, [rbp - ULA_VARKW]
     jz .ula_ok
+    ; Match CPython ast_unparse.c: emit space after "lambda" only when
+    ; positional parameters exist (not before *args, *, or **kwargs).
+    cmp qword [rbp - ULA_NPOS], 0
+    je .ula_no_space
     mov rdi, rbx
     mov sil, ' '
     call unp_ch
+.ula_no_space:
 
     mov qword [rbp - ULA_FIRST], 1
     mov qword [rbp - ULA_I], 0

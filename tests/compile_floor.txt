@@ -787,6 +787,7 @@ test_re_review
 test_re_sub_mismatched_repl
 test_re_sub_raises
 test_returned_slot_errors
+test_review_fixes
 test_review_regressions
 test_richcompare_bool
 test_richcompare_byname

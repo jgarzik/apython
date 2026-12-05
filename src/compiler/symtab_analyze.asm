@@ -302,15 +302,6 @@ DEF_FUNC_LOCAL sym_enclosing_binds_ex, SEB_FRAME
     ret
 
 .function_block:
-    ; `nonlocal` (SEB_NL == 1) cannot target a PEP 695 annotation scope.
-    cmp qword [rbp - SEB_NL], 1
-    jne .fb_check_global
-    mov rdi, rbx
-    mov rsi, r12
-    call sym_at
-    test dword [rax + Scope.flags], SCF_ANNOTATION
-    jnz .loop
-.fb_check_global:
     mov rdi, rbx
     mov rsi, r12
     mov rdx, [rbp - SEB_NAME]
@@ -319,13 +310,22 @@ DEF_FUNC_LOCAL sym_enclosing_binds_ex, SEB_FRAME
     jnz .none
 
 .check_binds:
-
     mov rdi, rbx
     mov rsi, r12
     mov rdx, [rbp - SEB_NAME]
     call sym_binds
     test eax, eax
     jz .loop
+    ; `nonlocal` (SEB_NL == 1) cannot target a PEP 695 annotation scope, and
+    ; a shadowing type parameter stops the search from reaching outer scopes.
+    cmp qword [rbp - SEB_NL], 1
+    jne .found_bind
+    mov rdi, rbx
+    mov rsi, r12
+    call sym_at
+    test dword [rax + Scope.flags], SCF_ANNOTATION
+    jnz .none
+.found_bind:
     mov rax, r12
     pop r12
     pop rbx

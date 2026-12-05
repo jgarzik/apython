@@ -2458,7 +2458,7 @@ DEF_FUNC sym_enter_typeparams, STP_FRAME
     mov rdi, rbx
     mov rsi, r12
     call sym_get
-    test eax, eax
+    test eax, DEF_LOCAL
     jnz .stp_dup
     add rsp, 8
     pop rdx
@@ -2512,7 +2512,7 @@ DEF_FUNC sym_enter_typeparams, STP_FRAME
     jmp .stp_loop
 .stp_dup:
     add rsp, 8
-    pop rdx
+    pop r12                             ; fallback PyStrObject* (callee-saved)
     mov rdi, rbx
     mov rsi, r13
     call ast_at
@@ -2520,11 +2520,14 @@ DEF_FUNC sym_enter_typeparams, STP_FRAME
     mov rdi, rbx
     call ast_rawname_at
     test eax, eax
-    jz .stp_dup_msg
+    jz .stp_dup_fallback
     mov rdi, rbx
     mov esi, eax
     call ast_obj_at
     mov rdx, rax
+    jmp .stp_dup_msg
+.stp_dup_fallback:
+    mov rdx, r12
 .stp_dup_msg:
     push rdx
     push rdx                            ; 16-byte aligned
@@ -3130,6 +3133,8 @@ DEF_FUNC_LOCAL sym_visit_future_annot, SFA_FRAME
     je .sfa_only_b
     cmp eax, AST_ARG
     je .sfa_bc_only
+    cmp eax, AST_LAMBDA
+    je .sfa_only_b
 
     ; Walk a, b, c (re-fetching node pointer around recursive calls).
     mov esi, [r13 + AstNode.a]
