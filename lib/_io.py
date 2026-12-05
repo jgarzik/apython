@@ -2094,7 +2094,11 @@ class StringIO(TextIOBase):
         self._sio_check()
         if self._sio_buf is not None:
             return self._sio_buf
-        return "".join(self._sio_chunks)
+        if not self._sio_chunks:
+            return ""
+        if len(self._sio_chunks) > 1:
+            self._sio_chunks = ["".join(self._sio_chunks)]
+        return self._sio_chunks[0]
 
     def tell(self):
         self._sio_check()
@@ -2130,9 +2134,14 @@ class StringIO(TextIOBase):
             if size < 0:
                 raise ValueError("Negative size value %d" % size)
         if size < self._sio_len:
-            buf = self._sio_realize()
-            self._sio_buf = buf[:size]
-            self._sio_len = size
+            if size == 0:
+                self._sio_buf = None
+                self._sio_chunks = []
+                self._sio_len = 0
+            else:
+                buf = self._sio_realize()
+                self._sio_buf = buf[:size]
+                self._sio_len = size
         return size
 
     def write(self, s):
@@ -2154,17 +2163,19 @@ class StringIO(TextIOBase):
         if self._sio_writenl is not None:
             decoded = decoded.replace("\n", self._sio_writenl)
         dlen = len(decoded)
-        if self._sio_buf is None and self._sio_pos == self._sio_len:
+        pos = self._sio_pos
+        if pos >= self._sio_len:
+            if self._sio_buf is not None:
+                self._sio_chunks = [self._sio_buf] if self._sio_buf else []
+                self._sio_buf = None
+            if pos > self._sio_len:
+                self._sio_chunks.append("\x00" * (pos - self._sio_len))
             self._sio_chunks.append(decoded)
-            self._sio_len += dlen
-            self._sio_pos = self._sio_len
+            self._sio_pos = pos + dlen
+            self._sio_len = self._sio_pos
             return orig_len
         buf = self._sio_realize()
-        pos = self._sio_pos
-        if pos > self._sio_len:
-            buf = buf + ("\x00" * (pos - self._sio_len)) + decoded
-        else:
-            buf = buf[:pos] + decoded + buf[pos + dlen:]
+        buf = buf[:pos] + decoded + buf[pos + dlen:]
         self._sio_buf = buf
         self._sio_len = len(buf)
         self._sio_pos = pos + dlen
