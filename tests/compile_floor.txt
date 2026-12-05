@@ -500,10 +500,10 @@ test_index_arguments
 test_index_wide
 test_inheritance
 test_init_descriptor_and_callable
-test_inspect_pydoc_meta
 test_init_raises
 test_init_subclass_generator
 test_init_subclass_kwargs
+test_inspect_pydoc_meta
 test_instance_dict_descriptors
 test_instance_layout
 test_int_bases_and_float_spec
@@ -578,6 +578,7 @@ test_load_attr_property_ic
 test_load_from_dict_or_globals
 test_long_name_error
 test_lru_cache_threaded
+test_lsprof_native
 test_lzma
 test_maketrans
 test_map_multi
@@ -693,8 +694,8 @@ test_pending_exception
 test_pep646
 test_pep695_classdict
 test_pep695_generic_class
-test_pep695_scoping
 test_pep695
+test_pep695_scoping
 test_percent_and_ior
 test_percent_errors
 test_percent_format
@@ -825,6 +826,7 @@ test_set_subclass_protocol
 test_set_tombstone_reuse
 test_settrace_decorators_with_throw
 test_settrace_events
+test_settrace_jump
 test_set_value_probe
 test_set_variadic
 test_shim_modules
@@ -968,6 +970,7 @@ test_sys_version_platform
 test_termios
 test_thread_basic
 test_thread_ffi_callbacks
+test_thread_fork_safety
 test_thread_gc_stw
 test_thread_ic
 test_threading_runs
@@ -1009,8 +1012,8 @@ test_type_layout
 test_type_metatype
 test_type_qualname
 test_type_repr
-test_type_three_arg
 test_types_extras
+test_type_three_arg
 test_typing_parity
 test_unary
 test_unbound_local
