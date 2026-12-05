@@ -1979,9 +1979,10 @@ OCS_DICT  equ 16
 OCS_TYPE  equ 24
 OCS_WALK  equ 32
 OCS_ENT   equ 40
-OCS_CAP   equ 48
+OCS_DESCR equ 48
 OCS_IDX   equ 56
-OCS_FRAME equ 64            ; + 0 pushes = 64
+OCS_VAL   equ 64
+OCS_FRAME equ 64            ; + 0 pushes = 64, 16-aligned
 DEF_FUNC_LOCAL object_collect_slots, OCS_FRAME
     mov [rbp - OCS_SELF], rdi
     mov rax, [rdi + PyObject.ob_type]
@@ -2031,42 +2032,47 @@ DEF_FUNC_LOCAL object_collect_slots, OCS_FRAME
     cmp [rax + PyObject.ob_type], rcx
     jne .ocs_unlock_next_entry
 
-    ; A member descriptor: read the word it names.  0 means never assigned.
-    mov rcx, [rax + PyMemberDescrObject.md_offset]
-    mov rdi, [rbp - OCS_SELF]
-    SLOT_ADDR rsi, rdi, rcx
-    mov rdx, [rsi]
-    test rdx, rdx
-    jz .ocs_unlock_next_entry
-
-    ; Pin member descriptor under OBJ_LOCK before calling dict_new/dict_set_str
+    ; Pin member descriptor under OBJ_LOCK(tp_dict), then release tp_dict
+    ; before locking self (preserving instance -> dict lock order) so a
+    ; concurrent slot write cannot free the slot Value before we INCREF it.
     INCREF rax
+    mov [rbp - OCS_DESCR], rax
     OBJ_UNLOCK r8
 
+    mov rcx, [rax + PyMemberDescrObject.md_offset]
+    mov r8, [rbp - OCS_SELF]
+    OBJ_LOCK r8
+    SLOT_ADDR rdi, r8, rcx
+    mov rdx, [rdi]
+    test rdx, rdx
+    jz .ocs_slot_empty
+    INCREF_V rdx, rcx
+    OBJ_UNLOCK r8
+    mov [rbp - OCS_VAL], rdx
+
     ; Make the dict on the first slot that is actually set
-    push rax
-    sub rsp, 8
     cmp qword [rbp - OCS_DICT], 0
     jne .ocs_have_dict
     extern dict_new
     call dict_new
     mov [rbp - OCS_DICT], rax
 .ocs_have_dict:
-    add rsp, 8
-    pop rax
-
-    mov rcx, [rax + PyMemberDescrObject.md_offset]
-    mov rdx, [rbp - OCS_SELF]
-    SLOT_ADDR rdi, rdx, rcx
-    mov rdx, [rdi]
+    mov rax, [rbp - OCS_DESCR]
+    mov rdx, [rbp - OCS_VAL]
     mov rsi, [rax + PyMemberDescrObject.md_name]
     mov rdi, [rbp - OCS_DICT]
-    push rax
-    sub rsp, 8
     extern dict_set_str
     call dict_set_str           ; a dict made here, keyed by slot names
-    add rsp, 8
-    pop rdi
+    mov rdi, [rbp - OCS_VAL]
+    DECREF_V rdi, rcx
+    mov rdi, [rbp - OCS_DESCR]
+    extern obj_decref
+    call obj_decref
+    jmp .ocs_next_entry
+
+.ocs_slot_empty:
+    OBJ_UNLOCK r8
+    mov rdi, [rbp - OCS_DESCR]
     extern obj_decref
     call obj_decref
     jmp .ocs_next_entry
