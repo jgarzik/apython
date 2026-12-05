@@ -667,8 +667,7 @@ DEF_FUNC_LOCAL bytes_affix_match, BAM_FRAME
     lea rsi, [rbp - BAM_VIEW]
     mov edx, PyBUF_SIMPLE
     call PyObject_GetBuffer
-    test eax, eax
-    jnz .bam_exc
+    ERR_M1 .bam_exc
     mov rax, [rbp - BAM_VIEW + Py_buffer.buf]
     mov r10, [rbp - BAM_VIEW + Py_buffer.len]
     cmp r10, [rbp - BAM_LEN]
@@ -1058,11 +1057,10 @@ DEF_FUNC bytes_method_count, BC_FRAME
     mov rdi, [rbp - BC_SUB]
     lea rsi, [rbp - BC_VIEW]
     mov edx, PyBUF_SIMPLE
-    call PyObject_GetBuffer
+    call PyObject_GetBuffer     ; err: checked after stack restore below
     add rsp, 8
     pop r8
-    test eax, eax
-    jnz .bc_fail
+    ERR_M1 .bc_fail
     mov rax, [rbp - BC_VIEW + Py_buffer.buf]
     mov r9, [rbp - BC_VIEW + Py_buffer.len]
     mov [rbp - BC_SUB], rax
@@ -1296,8 +1294,7 @@ DEF_FUNC bytes_find_impl, BF_FRAME
     lea rsi, [rbp - BF_VIEW]
     mov edx, PyBUF_SIMPLE
     call PyObject_GetBuffer
-    test eax, eax
-    jnz .bf_fail
+    ERR_M1 .bf_fail
     mov rax, [rbp - BF_VIEW + Py_buffer.buf]
     mov r10, [rbp - BF_VIEW + Py_buffer.len]
     mov [rbp - BF_SUB], rax
@@ -1584,8 +1581,7 @@ DEF_FUNC bytes_strip_impl, BST_FRAME
     lea rsi, [rbp - BST_VIEW]
     mov edx, PyBUF_SIMPLE
     call PyObject_GetBuffer
-    test eax, eax
-    jnz .bst_fail
+    ERR_M1 .bst_fail
     mov rax, [rbp - BST_VIEW + Py_buffer.buf]
     mov r10, [rbp - BST_VIEW + Py_buffer.len]
     mov [rbp - BST_CHARS], rax
@@ -1769,8 +1765,7 @@ DEF_FUNC bytes_partition_impl, BPT_FRAME
     lea rsi, [rbp - BPT_VIEW]
     mov edx, PyBUF_SIMPLE
     call PyObject_GetBuffer
-    test eax, eax
-    jnz .bpt_fail
+    ERR_M1 .bpt_fail
     mov rax, [rbp - BPT_VIEW + Py_buffer.buf]
     mov r10, [rbp - BPT_VIEW + Py_buffer.len]
     mov [rbp - BPT_SEP], rax
@@ -2008,8 +2003,7 @@ DEF_FUNC bytes_method_replace, BR_FRAME
     lea rsi, [rbp - BR_OVIEW]
     mov edx, PyBUF_SIMPLE
     call PyObject_GetBuffer
-    test eax, eax
-    jnz .br_fail
+    ERR_M1 .br_fail
     mov rax, [rbp - BR_OVIEW + Py_buffer.buf]
     mov r15, [rbp - BR_OVIEW + Py_buffer.len]
     mov [rbp - BR_OLD], rax
@@ -2021,8 +2015,7 @@ DEF_FUNC bytes_method_replace, BR_FRAME
     lea rsi, [rbp - BR_NVIEW]
     mov edx, PyBUF_SIMPLE
     call PyObject_GetBuffer
-    test eax, eax
-    jnz .br_fail
+    ERR_M1 .br_fail
     mov rax, [rbp - BR_NVIEW + Py_buffer.buf]
     mov r10, [rbp - BR_NVIEW + Py_buffer.len]
     mov [rbp - BR_NEW], rax
@@ -2406,8 +2399,7 @@ DEF_FUNC bytes_split_impl, BSP_FRAME
     lea rsi, [rbp - BSP_VIEW]
     mov edx, PyBUF_SIMPLE
     call PyObject_GetBuffer
-    test eax, eax
-    jnz .bsp_fail
+    ERR_M1 .bsp_fail
     mov r15, [rbp - BSP_VIEW + Py_buffer.buf]
     mov rax, [rbp - BSP_VIEW + Py_buffer.len]
     mov [rbp - BSP_SEPLEN], rax ; the slot, not rbp-8: that is the saved rbx
@@ -2914,8 +2906,7 @@ DEF_FUNC bytes_method_join, BJ_FRAME
     lea rsi, [rbp - BJ_SVIEW]
     mov edx, PyBUF_SIMPLE
     call PyObject_GetBuffer
-    test eax, eax
-    jnz .bj_fail
+    ERR_M1 .bj_fail
     mov r14, [rbp - BJ_SVIEW + Py_buffer.len]   ; sep_len
 
     ; Allocate Py_buffer array for all items.
@@ -2939,7 +2930,7 @@ DEF_FUNC bytes_method_join, BJ_FRAME
     add rsi, [rbp - BJ_VIEWS]
     mov rdi, r15
     mov edx, PyBUF_SIMPLE
-    call PyObject_GetBuffer
+    call PyObject_GetBuffer     ; err: cleared and converted to TypeError below
     test eax, eax
     jz .bj_item_ok
     mov rdi, [gs:ThreadState.current_exception]

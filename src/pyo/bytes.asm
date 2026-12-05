@@ -387,8 +387,7 @@ DEF_FUNC bytes_contains, BCN_FRAME
     lea rsi, [rbp - BCN_VIEW]
     mov edx, PyBUF_SIMPLE
     call PyObject_GetBuffer
-    test eax, eax
-    jnz .bc_err_ret
+    ERR_M1 .bc_err_ret
     mov r14, [rbp - BCN_VIEW + Py_buffer.buf]
     mov r12, [rbp - BCN_VIEW + Py_buffer.len]
     jmp .bc_sub_have_ptr
@@ -1862,7 +1861,7 @@ DEF_FUNC bytes_concat, BCAT_FRAME
     mov rdi, r12
     lea rsi, [rbp - BCAT_VIEW]
     xor edx, edx                ; PyBUF_SIMPLE
-    call PyObject_GetBuffer
+    call PyObject_GetBuffer     ; err: cleared and converted to TypeError below
     test eax, eax
     jns .bc_buf_ok
     mov rdi, [gs:ThreadState.current_exception]

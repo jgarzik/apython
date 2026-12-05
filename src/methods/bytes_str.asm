@@ -1144,8 +1144,7 @@ DEF_FUNC bytes_method_translate, BTR_FRAME
     lea rsi, [rbp - BTR_TVIEW]
     mov edx, PyBUF_SIMPLE
     call PyObject_GetBuffer
-    test eax, eax
-    jnz .btr_fail
+    ERR_M1 .btr_fail
     cmp qword [rbp - BTR_TVIEW + Py_buffer.len], 256
     jne .btr_table_len
     mov rax, [rbp - BTR_TVIEW + Py_buffer.buf]
@@ -1164,8 +1163,7 @@ DEF_FUNC bytes_method_translate, BTR_FRAME
     lea rsi, [rbp - BTR_DVIEW]
     mov edx, PyBUF_SIMPLE
     call PyObject_GetBuffer
-    test eax, eax
-    jnz .btr_fail
+    ERR_M1 .btr_fail
     mov rax, [rbp - BTR_DVIEW + Py_buffer.buf]
     mov r10, [rbp - BTR_DVIEW + Py_buffer.len]
     mov [rbp - BTR_DEL], rax
@@ -1299,8 +1297,7 @@ DEF_FUNC bytes_staticmethod_maketrans, BMT_FRAME
     lea rsi, [rbp - BMT_V1]
     mov edx, PyBUF_SIMPLE
     call PyObject_GetBuffer
-    test eax, eax
-    jnz .bmt_fail
+    ERR_M1 .bmt_fail
     mov rax, [rbp - BMT_V1 + Py_buffer.buf]
     mov r10, [rbp - BMT_V1 + Py_buffer.len]
     mov [rbp - BMT_FROM], rax
@@ -1316,8 +1313,7 @@ DEF_FUNC bytes_staticmethod_maketrans, BMT_FRAME
     lea rsi, [rbp - BMT_V2]
     mov edx, PyBUF_SIMPLE
     call PyObject_GetBuffer
-    test eax, eax
-    jnz .bmt_fail
+    ERR_M1 .bmt_fail
     mov rax, [rbp - BMT_V2 + Py_buffer.buf]
     mov r10, [rbp - BMT_V2 + Py_buffer.len]
     cmp r10, [rbp - BMT_FLEN]
@@ -1422,8 +1418,7 @@ DEF_FUNC bytes_affix_impl, BRA_FRAME
     lea rsi, [rbp - BRA_VIEW]
     mov edx, PyBUF_SIMPLE
     call PyObject_GetBuffer
-    test eax, eax
-    jnz .bra_fail
+    ERR_M1 .bra_fail
     mov rax, [rbp - BRA_VIEW + Py_buffer.buf]
     mov r10, [rbp - BRA_VIEW + Py_buffer.len]
 

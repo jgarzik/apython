@@ -2391,7 +2391,7 @@ DEF_FUNC memoryview_store_ptr, MSP_FRAME
 .msp_value_range:
     TS_LEA rdi, ts_errbuf
     CSTRING rsi, "memoryview: invalid value for format '"
-    mov rdx, 38
+    mov edx, 38
     call ap_memcpy
     TS_LEA rdi, ts_errbuf
     mov al, byte [rbp - MSP_FMT]

@@ -1896,7 +1896,7 @@ DEF_FUNC bytearray_concat, BAO_FRAME
     lea rsi, [rbp - BAO_VIEW]
     xor edx, edx                ; PyBUF_SIMPLE
     extern PyObject_GetBuffer
-    call PyObject_GetBuffer
+    call PyObject_GetBuffer     ; err: cleared and converted to TypeError below
     test eax, eax
     jns .bco_buf_ok
     mov rdi, [gs:ThreadState.current_exception]
@@ -2083,7 +2083,7 @@ DEF_FUNC bytearray_inplace_concat, BAO_FRAME
     mov rdi, [rbp - BAO_ARG]
     lea rsi, [rbp - BAO_VIEW]
     xor edx, edx                ; PyBUF_SIMPLE
-    call PyObject_GetBuffer
+    call PyObject_GetBuffer     ; err: cleared and converted to TypeError below
     test eax, eax
     jns .bic2_buf_ok
     mov rdi, [gs:ThreadState.current_exception]

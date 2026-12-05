@@ -237,7 +237,7 @@ DEF_FUNC memoryview_nd_cast, MNDC_FRAME
     ; Re-check self still live (element's __index__ could release self)
     mov rdi, [rbp - MNDC_SELF]
     MV_LIVE_OR rdi, .mndc_released
-    cmp rax, 0
+    test rax, rax
     jle .mndc_neg_dim
     mov [rbp - MNDC_DIMS + r8*8], rax
     mov rcx, [rbp - MNDC_PROD]
@@ -834,8 +834,9 @@ DEF_FUNC_LOCAL mv_nd_slice_dim0, MNS0_FRAME
     mov rcx, [rbx + PyMemoryViewObject.mv_shape]
     mov rsi, [rcx]              ; shape[0]
     call slice_indices          ; rax=start, rdx=stop, rcx=step
-    cmp rcx, 0
-    je .mns0_drop_fail
+    ERR_M1 .mns0_drop_fail
+    test rcx, rcx
+    jz .mns0_drop_fail
     mov [rbp - MNS0_START], rax
     mov [rbp - MNS0_STEP], rcx
 
