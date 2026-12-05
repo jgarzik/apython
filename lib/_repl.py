@@ -1,6 +1,7 @@
 """Interactive startup using the standard-library console."""
 
 import code
+import os
 import sys
 
 
@@ -9,29 +10,49 @@ class Console(code.InteractiveConsole):
         sys.stdout.flush()
         sys.stderr.write(prompt)
         sys.stderr.flush()
-        line = sys.stdin.readline()
+        try:
+            line = sys.stdin.readline()
+        except (ValueError, OSError):
+            raise EOFError
         if line == "":
             raise EOFError
         return line.removesuffix("\n")
 
-    def runsource(self, source, filename="<stdin>", symbol="single"):
-        # The compiler's single mode does not emit expression display.
-        # Use eval mode for expressions and leave statements to the console.
-        try:
-            expression = self.compile(source, filename, "eval")
-        except SyntaxError:
-            return super().runsource(source, filename, symbol)
-        if expression is None:
-            return True
-        try:
-            sys.displayhook(eval(expression, self.locals))
-        except SystemExit:
-            raise
-        except BaseException:
-            self.showtraceback()
-        return False
+
+def _run_startup(namespace):
+    if sys.flags.ignore_environment:
+        return
+    try:
+        is_tty = sys.stdin.isatty()
+    except Exception:
+        is_tty = False
+    if not is_tty:
+        return
+    filename = os.environ.get("PYTHONSTARTUP")
+    if not filename or not os.path.isfile(filename):
+        return
+    try:
+        with open(filename, "rb") as f:
+            source = f.read()
+        exec(compile(source, filename, "exec"), namespace)
+    except SystemExit:
+        raise
+    except BaseException:
+        sys.excepthook(*sys.exc_info())
 
 
-def interact(namespace):
-    banner = "" if sys.flags.quiet else "Python " + sys.version + " on " + sys.platform
+def interact(namespace, startup=True):
+    if startup:
+        _run_startup(namespace)
+    hook = getattr(sys, "__interactivehook__", None)
+    if hook is not None:
+        try:
+            hook()
+        except Exception:
+            sys.stderr.write("Failed calling sys.__interactivehook__\n")
+            sys.excepthook(*sys.exc_info())
+    if startup and not sys.flags.quiet:
+        banner = "Python " + sys.version + " on " + sys.platform
+    else:
+        banner = ""
     Console(namespace, filename="<stdin>").interact(banner=banner, exitmsg="")

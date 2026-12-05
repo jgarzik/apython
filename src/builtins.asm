@@ -752,8 +752,6 @@ DEF_FUNC print_sink_write, PSW_FRAME
     push rbx
     test rdi, rdi
     jz .psw_ok                  ; nothing to write to: produce nothing
-    test rdx, rdx
-    jz .psw_ok                  ; nothing to write
     mov [rbp - PSW_SINK], rdi
     mov [rbp - PSW_BUF], rsi
     mov [rbp - PSW_LEN], rdx
@@ -769,6 +767,9 @@ DEF_FUNC print_sink_write, PSW_FRAME
     lea rcx, [rel file_type]
     cmp rax, rcx
     jne .psw_object
+
+    cmp qword [rbp - PSW_LEN], 0
+    je .psw_ok                  ; nothing to emit on startup stream
 
     ; A closed stream is refused HERE and not inside fileobj_emit: that helper
     ; is also the route write_fd takes when it recognises sys.stdout, which is
@@ -993,6 +994,7 @@ END_FUNC print_sink_flush
 ;; ============================================================================
 ; Print frame layout
 PR_SEP       equ 8     ; sep: a str, or 0 for the default " "
+PR_DIRECT    equ 16    ; 1 when PR_SINK is a custom sink (per-item write)
 PR_END       equ 24    ; end: a str, or 0 for the default "\n"
 PR_SINK      equ 40    ; where the text goes: an object, or 0 for "sys.stdout"
 PR_FLUSH     equ 48    ; the flush= keyword, once it means something
@@ -1096,6 +1098,20 @@ DEF_FUNC builtin_print, PR_FRAME
     mov [rbp - PR_SINK], rax
     mov qword [rbp - PR_OWNSINK], 1
 .print_have_sink:
+    ; Buffer writes only for the built-in startup file_type.  Custom sinks
+    ; receive one write() call per arg, sep, and end, matching CPython.
+    mov qword [rbp - PR_DIRECT], 1
+    mov rax, [rbp - PR_SINK]
+    test rax, rax
+    jz .print_sink_buffered
+    V_TEST_PTR rax, rcx
+    ja .print_loop
+    mov rcx, [rax + PyObject.ob_type]
+    lea rdx, [rel file_type]
+    cmp rcx, rdx
+    jne .print_loop
+.print_sink_buffered:
+    mov qword [rbp - PR_DIRECT], 0
 
 align 16
 .print_loop:
@@ -1111,6 +1127,9 @@ align 16
 
     test r14, r14
     jz .print_str_failed        ; obj_str raised; see below
+
+    cmp qword [rbp - PR_DIRECT], 0
+    jne .write_direct
 
     ; Heap string: get length from ob_size
     mov rcx, [r14 + PyStrObject.ob_size]
@@ -1147,11 +1166,23 @@ align 16
     jne .print_custom_sep
 
     ; Default: single space
+    cmp qword [rbp - PR_DIRECT], 0
+    jne .print_def_sep_direct
     mov byte [rbp - PR_FRAME + r15], ' '
     inc r15
     jmp .print_loop
+.print_def_sep_direct:
+    mov rdi, [rbp - PR_SINK]
+    CSTRING rsi, " "
+    mov edx, 1
+    call print_sink_write
+    test eax, eax
+    jnz .print_sink_failed
+    jmp .print_loop
 
 .print_custom_sep:
+    cmp qword [rbp - PR_DIRECT], 0
+    jne .print_sep_write
     ; Custom sep: a str, validated when the keyword was bound
     mov rax, [rbp - PR_SEP]
     mov rcx, [rax + PyStrObject.ob_size]
@@ -1291,6 +1322,8 @@ align 16
     jmp .print_do_flush
 
 .print_custom_end:
+    cmp qword [rbp - PR_DIRECT], 0
+    jne .print_end_write
     ; A str, validated when the keyword was bound
     mov rax, [rbp - PR_END]
 
@@ -1329,7 +1362,7 @@ align 16
     call print_sink_write
     test eax, eax
     jnz .print_sink_failed
-    jmp .print_do_flush
+    jmp .print_after_write
 
 .print_do_flush:
     ; Single write for the whole line
@@ -1340,6 +1373,7 @@ align 16
     test eax, eax
     jnz .print_sink_failed
 
+.print_after_write:
     cmp qword [rbp - PR_FLUSH], 0
     je .print_no_flush
     mov rdi, [rbp - PR_SINK]

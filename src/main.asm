@@ -943,11 +943,23 @@ DEF_FUNC main, 8
     ; Clean up
     mov rdi, rbx
     call frame_free
-    cmp byte [rel main_sysflags + SF_INTERACTIVE], 0
-    je .check_uncaught
     lea rax, [rel main_repl_cmd]
     cmp [rel cmd_source], rax
     je .check_uncaught
+    cmp byte [rel main_sysflags + SF_INTERACTIVE], 0
+    jne .enter_repl_after
+    xor edi, edi
+    call fileobj_fd_isatty
+    test eax, eax
+    jz .check_uncaught
+    cmp byte [rel main_sysflags + SF_INSPECT], 0
+    jne .enter_repl_after
+    cmp byte [rel main_sysflags + SF_IGNORE_ENV], 0
+    jne .check_uncaught
+    CSTRING rdi, "PYTHONINSPECT"
+    call main_env_set
+    jz .check_uncaught
+.enter_repl_after:
     mov byte [rel main_repl_after_program], 1
 
     ; Check for unhandled exception
@@ -1012,8 +1024,8 @@ DEF_FUNC main, 8
     je .exit_ok
 .run_repl:
     mov byte [rel main_repl_after_program], 0
-    lea rdi, [rel main_repl_cmd]
-    mov esi, main_repl_cmd_len
+    lea rdi, [rel main_repl_inspect_cmd]
+    mov esi, main_repl_inspect_cmd_len
     call main_run_startup
     jmp .check_uncaught
 
@@ -2790,8 +2802,11 @@ xopt_warn_def_enc:  db "warn_default_encoding", 0
 xopt_no_debug_ranges: db "no_debug_ranges", 0
 xopt_pycache_pref:  db "pycache_prefix", 0
 xopt_int_max_str_digits: db "int_max_str_digits", 0
-main_repl_cmd: db "__import__('_repl').interact(__import__('__main__').__dict__)"
+main_repl_cmd: db "__import__('_repl').interact(__import__('__main__').__dict__, True)"
 main_repl_cmd_len equ $ - main_repl_cmd
+    db 0
+main_repl_inspect_cmd: db "__import__('_repl').interact(__import__('__main__').__dict__, False)"
+main_repl_inspect_cmd_len equ $ - main_repl_inspect_cmd
     db 0
 
 section .bss

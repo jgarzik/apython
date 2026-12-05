@@ -320,6 +320,15 @@ DEF_FUNC ps_try, PT2_FRAME
     jmp .fail
 
 .no_clause_at_end:
+    cmp eax, TOK_ENDMARKER
+    jne .no_clause_normal
+    test dword [rbx + Comp.comp_flags], PYCF_ALLOW_INCOMPLETE_INPUT
+    jz .no_clause_normal
+    mov rdi, rbx
+    CSTRING rsi, "incomplete input"
+    call par_syntax_error
+    jmp .fail
+.no_clause_normal:
     mov rdi, rbx
     mov esi, [rbp - PT2_LAST]
     call ast_span_at

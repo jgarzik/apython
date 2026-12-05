@@ -2012,6 +2012,27 @@ PNB_COMP equ 8
 PNB_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 DEF_FUNC psu_no_block, PNB_FRAME
     mov [rbp - PNB_COMP], rdi
+    test dword [rdi + Comp.comp_flags], PYCF_ALLOW_INCOMPLETE_INPUT
+    jz .pnb_normal
+    call par_kind
+    cmp eax, TOK_ENDMARKER
+    jne .pnb_normal
+    mov rdi, [rbp - PNB_COMP]
+    call par_peek
+    mov ecx, [rax + Token.lineno]
+    mov r8d, [rax + Token.col]
+    mov r9d, ecx
+    mov r10d, -1
+    mov rdi, [rbp - PNB_COMP]
+    lea rsi, [rel exc_SyntaxError_type]
+    CSTRING rdx, "incomplete input"
+    extern comp_error_span
+    call comp_error_span
+    xor eax, eax
+    leave
+    ret
+.pnb_normal:
+    mov rdi, [rbp - PNB_COMP]
     call comp_msg_start
     push rax
     sub rsp, 8
@@ -2177,9 +2198,17 @@ DEF_FUNC par_suite, PSU_FRAME
     mov rdi, rbx
     call par_kind
     cmp eax, TOK_ENDMARKER
-    je .done
+    je .end_eof
     mov rdi, rbx
     call par_advance                    ; the DEDENT
+    jmp .done
+.end_eof:
+    test dword [rbx + Comp.comp_flags], PYCF_DONT_IMPLY_DEDENT
+    jz .done
+    mov rdi, rbx
+    CSTRING rsi, "invalid syntax"
+    call par_syntax_error
+    jmp .fail
 
 .done:
     mov rdi, rbx
@@ -2626,6 +2655,8 @@ DEF_FUNC_LOCAL ps_return, PK_FRAME
     je .build
     cmp eax, TOK_DEDENT
     je .build
+    cmp eax, TOK_YIELD
+    je .yield_err
     mov rdi, rbx
     call par_exprlist_stmt
     test rax, rax
@@ -2642,6 +2673,10 @@ DEF_FUNC_LOCAL ps_return, PK_FRAME
     pop rbx
     leave
     ret
+.yield_err:
+    mov rdi, rbx
+    CSTRING rsi, "invalid syntax"
+    call par_syntax_error
 .fail:
     xor eax, eax
     pop rbx

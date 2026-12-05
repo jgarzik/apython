@@ -510,6 +510,9 @@ CMODE_EVAL   equ 1
 CMODE_SINGLE equ 2
 CMODE_FUNC_TYPE equ 3
 
+PYCF_DONT_IMPLY_DEDENT       equ 0x0200
+PYCF_ALLOW_INCOMPLETE_INPUT  equ 0x4000
+
 ; The parser's own recursion guard.  apython's recursion_depth counts Python
 ; frames only, so deeply nested parentheses would otherwise blow the machine
 ; stack before anything noticed.
@@ -686,7 +689,7 @@ struc Comp
     .allow_top_level_await: resd 1  ; PyCF_ALLOW_TOP_LEVEL_AWAIT (0x2000)
     .feature_ver: resd 1            ; Python 3.x minor version (default 12)
     .allow_suite_tc: resd 1         ; 0=none, 1=for/with, 2=def
-    .stc_pad:   resd 1
+    .comp_flags: resd 1             ; PYCF_DONT_IMPLY_DEDENT | PYCF_ALLOW_INCOMPLETE_INPUT
     .err:       resb CompErr_size
     .warn_n:    resd 1              ; how many of .warns are filled
     .warn_pad:  resd 1

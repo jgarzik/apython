@@ -2632,12 +2632,15 @@ DEF_FUNC_BARE comp_take_future
     mov qword [gs:ThreadState.comp_inherit_future], 0
     mov ecx, eax
     mov edx, eax
+    mov r8d, eax
     and eax, CO_FUTURE_ANNOTATIONS
     and edx, CO_FUTURE_BARRY_AS_BDFL
     and ecx, PYCF_ALLOW_TOP_LEVEL_AWAIT
+    and r8d, PYCF_DONT_IMPLY_DEDENT | PYCF_ALLOW_INCOMPLETE_INPUT
     mov [rdi + Comp.future_anno], eax
     mov [rdi + Comp.future_barry], edx
     mov [rdi + Comp.allow_top_level_await], ecx
+    mov [rdi + Comp.comp_flags], r8d
     ret
 END_FUNC comp_take_future
 

@@ -21,7 +21,9 @@ extern compile_ast_raw
 extern compile_source_ex
 extern dict_get
 extern exc_TypeError_type
+extern exc_UnicodeEncodeError_type
 extern exc_ValueError_type
+extern exc_install
 extern import_module
 extern obj_as_index
 extern obj_call_n
@@ -189,6 +191,51 @@ DEF_FUNC comp_audit_compile, CAC_FRAME
     leave
     ret
 END_FUNC comp_audit_compile
+
+;; ============================================================================
+;; co_raise_surrogate_err(rdi = str_obj, rsi = cp_pos) -> rax = 0
+;; Raises UnicodeEncodeError('utf-8', str_obj, pos, pos+1, 'surrogates not allowed').
+;; ============================================================================
+CRS_ARGS  equ 40            ; 5 Values at [rbp-40 .. rbp-8]
+CRS_FRAME equ 48            ; + 2 pushes = 64, 16-aligned
+DEF_FUNC_LOCAL co_raise_surrogate_err, CRS_FRAME
+    push rbx
+    push r12
+    mov rbx, rdi                ; str_obj
+    mov r12, rsi                ; cp_pos
+    CSTRING rdi, "utf-8"
+    call str_from_cstr_heap
+    mov [rbp - CRS_ARGS], rax
+    mov [rbp - CRS_ARGS + 8], rbx
+    mov rax, r12
+    V_PACK_I64 rax, rcx
+    mov [rbp - CRS_ARGS + 16], rax
+    lea rax, [r12 + 1]
+    V_PACK_I64 rax, rcx
+    mov [rbp - CRS_ARGS + 24], rax
+    CSTRING rdi, "surrogates not allowed"
+    call str_from_cstr_heap
+    mov [rbp - CRS_ARGS + 32], rax
+    lea rdi, [rel exc_UnicodeEncodeError_type]
+    lea rsi, [rbp - CRS_ARGS]
+    mov edx, 5
+    call obj_call_n             ; err: checked below after releasing arg strs
+    mov rbx, rax
+    mov rdi, [rbp - CRS_ARGS]
+    call obj_decref
+    mov rdi, [rbp - CRS_ARGS + 32]
+    call obj_decref
+    test rbx, rbx
+    jz .crs_done
+    mov rdi, rbx
+    call exc_install
+.crs_done:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC co_raise_surrogate_err
 
 ;; ============================================================================
 ;; builtin_compile_fn(args, nargs) -> Value
@@ -462,7 +509,7 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     mov qword [gs:ThreadState.comp_inherit_future], 0
 .co_future_flags:
     mov rax, [rbp - CO_FLAGS]
-    and eax, CO_FUTURE_ANNOTATIONS | CO_FUTURE_BARRY_AS_BDFL | PYCF_ALLOW_TOP_LEVEL_AWAIT
+    and eax, CO_FUTURE_ANNOTATIONS | CO_FUTURE_BARRY_AS_BDFL | PYCF_ALLOW_TOP_LEVEL_AWAIT | PYCF_DONT_IMPLY_DEDENT | PYCF_ALLOW_INCOMPLETE_INPUT
     or [gs:ThreadState.comp_inherit_future], rax
     mov rax, [rbp - CO_NEWOPT]
     mov [gs:ThreadState.comp_optimize_override], rax
@@ -481,7 +528,7 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     jmp .co_ret_ok
 .co_text:
     cmp qword [rbp - CO_ISBYTES], 0
-    je .co_text_ready
+    je .co_check_str_surrogates
     mov rdi, [rbp - CO_SRC]
     mov rsi, [rbp - CO_SRCLEN]
     mov rdx, r12
@@ -495,6 +542,56 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     mov [rbp - CO_SRC], rcx
     mov rcx, [rax + PyStrObject.ob_size]
     mov [rbp - CO_SRCLEN], rcx
+    jmp .co_text_ready
+.co_check_str_surrogates:
+    ; Python str source must be UTF-8 encodable (no lone surrogates U+D800..U+DFFF).
+    mov rsi, [rbp - CO_SRC]
+    mov rdx, [rbp - CO_SRCLEN]
+    cmp rdx, [rbx + PyStrObject.ob_length]
+    je .co_text_ready               ; pure ASCII cannot contain surrogates
+    xor ecx, ecx                    ; byte offset
+    xor r8d, r8d                    ; code-point index
+.co_surr_loop:
+    cmp rcx, rdx
+    jae .co_text_ready
+    movzx eax, byte [rsi + rcx]
+    cmp al, 0x80
+    jb .co_surr_1
+    cmp al, 0xE0
+    jb .co_surr_2
+    cmp al, 0xF0
+    jb .co_surr_3
+    add rcx, 4
+    inc r8
+    jmp .co_surr_loop
+.co_surr_3:
+    cmp al, 0xED
+    jne .co_surr_3_ok
+    lea r9, [rcx + 2]
+    cmp r9, rdx
+    jae .co_surr_3_ok
+    movzx eax, byte [rsi + rcx + 1]
+    cmp al, 0xA0
+    jb .co_surr_3_ok
+    cmp al, 0xBF
+    ja .co_surr_3_ok
+    ; Lone surrogate at code-point index r8 -> UnicodeEncodeError
+    mov rdi, rbx
+    mov rsi, r8
+    call co_raise_surrogate_err
+    jmp .propagate
+.co_surr_3_ok:
+    add rcx, 3
+    inc r8
+    jmp .co_surr_loop
+.co_surr_2:
+    add rcx, 2
+    inc r8
+    jmp .co_surr_loop
+.co_surr_1:
+    inc rcx
+    inc r8
+    jmp .co_surr_loop
 .co_text_ready:
     mov rdi, [rbp - CO_SRC]
     mov rsi, [rbp - CO_SRCLEN]

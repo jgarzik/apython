@@ -904,9 +904,17 @@ DEF_FUNC par_suite_into, PSI_FRAME
     mov rdi, rbx
     call par_kind
     cmp eax, TOK_ENDMARKER
-    je .ok
+    je .close_eof
     mov rdi, rbx
     call par_advance
+    jmp .ok
+.close_eof:
+    test dword [rbx + Comp.comp_flags], PYCF_DONT_IMPLY_DEDENT
+    jz .ok
+    mov rdi, rbx
+    CSTRING rsi, "invalid syntax"
+    call par_syntax_error
+    jmp .fail
 .ok:
     mov eax, 1
     pop rbx

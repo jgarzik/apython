@@ -1080,6 +1080,21 @@ DEF_FUNC lex_run, LR_FRAME
     ; character just past `\` (matching CPython's tok_nextc).
     dec r12
 .cont_eof:
+    ; With PyCF_ALLOW_INCOMPLETE_INPUT, a trailing continuation backslash or
+    ; unclosed bracket at EOF is incomplete input rather than a hard error.
+    test dword [rbx + Comp.comp_flags], PYCF_ALLOW_INCOMPLETE_INPUT
+    jz .cont_eof_chk_br
+    mov ecx, [r14 + Lexer.lineno]
+    mov r8, r12
+    sub r8, [r14 + Lexer.line_start]
+    mov r9d, ecx
+    mov r10d, -1
+    mov rdi, rbx
+    lea rsi, [rel exc_SyntaxError_type]
+    CSTRING rdx, "incomplete input"
+    call comp_error_span
+    jmp .fail
+.cont_eof_chk_br:
     ; If an opening bracket is still unclosed, report "'(' was never closed"
     ; at the opening bracket's line/col (matching CPython's tokenizer).
     mov ecx, [r14 + Lexer.paren_depth]
@@ -2042,6 +2057,19 @@ DEF_FUNC lex_run, LR_FRAME
     je .str_empty_colon
     mov r8, r15
     sub r8, [r14 + Lexer.line_start]    ; the column, before rdx is claimed
+    cmp r11d, 3
+    jne .str_unterm_hard
+    test dword [rbx + Comp.comp_flags], PYCF_ALLOW_INCOMPLETE_INPUT
+    jz .str_unterm_hard
+    mov ecx, [r14 + Lexer.lineno]
+    mov r9d, ecx
+    mov r10d, -1
+    mov rdi, rbx
+    lea rsi, [rel exc_SyntaxError_type]
+    CSTRING rdx, "incomplete input"
+    call comp_error_span
+    jmp .fail
+.str_unterm_hard:
     push r8
     mov r15d, r11d                      ; preserve 1 vs 3 (triple-quoted) across calls
     ; CPython names the line the scan gave up on, which for a triple-quoted
@@ -2398,6 +2426,7 @@ DEF_FUNC lex_run, LR_FRAME
 ; one DEDENT per open level, then ENDMARKER.  The parser relies on every suite
 ; being closed before it sees ENDMARKER.
 .eof:
+    xor r15d, r15d                      ; 1 if we synthesize NEWLINE at EOF
     mov rax, [rbx + Comp.tokens + Buf.len]
     test rax, rax
     jz .eof_dedents
@@ -2411,6 +2440,7 @@ DEF_FUNC lex_run, LR_FRAME
     je .eof_dedents
     cmp eax, TOK_DEDENT
     je .eof_dedents
+    mov r15d, 1
     mov rdi, rbx
     mov esi, TOK_NEWLINE
     mov rdx, r13
@@ -2419,6 +2449,14 @@ DEF_FUNC lex_run, LR_FRAME
     call lex_emit
 
 .eof_dedents:
+    ; Under PyCF_DONT_IMPLY_DEDENT, if the last line had no trailing newline
+    ; (r15d == 1) and we are still inside an indented block, do not emit
+    ; synthetic DEDENTs so the parser reports incomplete input.
+    test r15d, r15d
+    jz .eof_dedent_loop
+    test dword [rbx + Comp.comp_flags], PYCF_DONT_IMPLY_DEDENT
+    jnz .eof_end
+.eof_dedent_loop:
     mov ecx, [r14 + Lexer.indent_top]
     test ecx, ecx
     jz .eof_end
@@ -2430,7 +2468,7 @@ DEF_FUNC lex_run, LR_FRAME
     xor ecx, ecx
     xor r8d, r8d
     call lex_emit
-    jmp .eof_dedents
+    jmp .eof_dedent_loop
 
 .eof_end:
     mov rdi, rbx
