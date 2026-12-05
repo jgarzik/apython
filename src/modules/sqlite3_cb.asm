@@ -588,6 +588,9 @@ DEF_FUNC_LOCAL sq_cb_set_result, CSR_FRAME
     je .res_mv
     mov r8, [rax + PyTypeObject.tp_as_buffer]
     test r8, r8
+    jz .bad_type
+    mov r8, [r8 + PyBufferProcs.bf_getbuffer]
+    test r8, r8
     jnz .res_buffer
 
 .bad_type:
@@ -677,13 +680,12 @@ DEF_FUNC_LOCAL sq_cb_set_result, CSR_FRAME
     jmp .emit_blob
 
 .res_mv:
+    test qword [rsi + PyMemoryViewObject.mv_flags], MV_FLAG_RELEASED
+    jnz .bad_type
+    test qword [rsi + PyMemoryViewObject.mv_flags], MV_FLAG_C_CONTIG
+    jz .non_contig
     mov rdx, [rsi + PyMemoryViewObject.mv_len]
-    mov rax, [rsi + PyMemoryViewObject.mv_buf]
-    test rax, rax
-    jz .bad_type
-    cmp qword [rsi + PyMemoryViewObject.mv_stride], 1
-    jne .non_contig
-    mov rsi, rax
+    mov rsi, [rsi + PyMemoryViewObject.mv_buf]
     jmp .emit_blob
 .non_contig:
     SET_EXC exc_BufferError_type, "underlying buffer is not C-contiguous"
@@ -692,11 +694,40 @@ DEF_FUNC_LOCAL sq_cb_set_result, CSR_FRAME
     ret
 
 .res_buffer:
+    ; Acquire Py_buffer on stack (keep pinned across sqlite3_result_blob)
+    sub rsp, Py_buffer_size
     mov rdi, rsi
-    mov esi, BUF_GET
+    mov rsi, rsp
+    mov qword [rsi + Py_buffer.obj], 0
+    xor edx, edx                ; PyBUF_SIMPLE
     call r8
-    mov rsi, rax
-    ; rdx = len
+    test eax, eax
+    js .res_buf_err
+    mov rsi, [rsp + Py_buffer.buf]
+    mov rdx, [rsp + Py_buffer.len]
+    mov eax, 0x7FFFFFFF
+    cmp rdx, rax
+    ja .res_buf_toobig
+    mov rdi, [rbp - CSR_CTX]
+    mov rcx, SQLITE_TRANSIENT
+    call sqlite3_result_blob wrt ..plt
+    mov rdi, rsp
+    extern PyBuffer_Release
+    call PyBuffer_Release
+    add rsp, Py_buffer_size
+    xor eax, eax
+    leave
+    ret
+.res_buf_toobig:
+    mov rdi, rsp
+    call PyBuffer_Release
+    add rsp, Py_buffer_size
+    jmp .blob_too_big
+.res_buf_err:
+    add rsp, Py_buffer_size
+    mov rax, -1
+    leave
+    ret
 
 .emit_blob:
     mov eax, 0x7FFFFFFF

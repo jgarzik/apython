@@ -31,9 +31,10 @@ import _iocore
 import _thread
 import _threadcore
 import abc
+import sys as _sys
 
 from _iocore import (BlockingIOError, BytesIO, DEFAULT_BUFFER_SIZE, FileIO,
-                     UnsupportedOperation, text_encoding, _BufferedIOBase,
+                     UnsupportedOperation, _BufferedIOBase,
                      _IOBase, _RawIOBase, _TextIOBase)
 
 __all__ = ["BlockingIOError", "open", "open_code", "IOBase", "RawIOBase",
@@ -126,17 +127,83 @@ def _make_decoder(encoding, errors):
     return codecs.getincrementaldecoder(encoding)(errors)
 
 
+class _SimpleIncrementalEncoder:
+    def __init__(self, encode_fn, errors):
+        self._encode = encode_fn
+        self._errors = errors
+
+    def encode(self, s, final=False):
+        return self._encode(s, self._errors)[0]
+
+    def reset(self):
+        pass
+
+    def getstate(self):
+        return 0
+
+    def setstate(self, state):
+        pass
+
+
 def _make_encoder(encoding, errors):
     name = _normalize_encoding(encoding)
     if name == "utf-8":
-        return lambda s: _codecs.utf_8_encode(s, errors)[0]
+        return _SimpleIncrementalEncoder(_codecs.utf_8_encode, errors)
     if name == "ascii":
-        return lambda s: _codecs.ascii_encode(s, errors)[0]
+        return _SimpleIncrementalEncoder(_codecs.ascii_encode, errors)
     if name == "latin-1":
-        return lambda s: _codecs.latin_1_encode(s, errors)[0]
+        return _SimpleIncrementalEncoder(_codecs.latin_1_encode, errors)
     import codecs
-    enc = codecs.getincrementalencoder(encoding)(errors)
-    return enc.encode
+    return codecs.getincrementalencoder(encoding)(errors)
+
+
+def _validate_text_encoding(encoding):
+    name = _normalize_encoding(encoding)
+    if name in ("utf-8", "ascii", "latin-1"):
+        return
+    import codecs
+    info = codecs.lookup(encoding)
+    if not getattr(info, "_is_text_encoding", True):
+        raise LookupError(
+            "%r is not a text encoding; use codecs.open() to handle arbitrary codecs"
+            % (encoding,)
+        )
+
+
+def _validate_errors(errors):
+    if not isinstance(errors, str):
+        raise TypeError(
+            "TextIOWrapper() argument 'errors' must be str or None, not %s"
+            % type(errors).__name__
+        )
+    errors.encode("utf-8")
+    if "\x00" in errors:
+        raise ValueError("embedded null character")
+    import sys as _sys
+    if _sys.flags.dev_mode:
+        _codecs.lookup_error(errors)
+
+
+def text_encoding(*args):
+    n = len(args)
+    if n < 1:
+        raise TypeError("text_encoding expected at least 1 argument, got 0")
+    if n > 2:
+        raise TypeError("text_encoding expected at most 2 arguments, got %d" % n)
+    encoding = args[0]
+    stacklevel = _ssize(args[1]) if n == 2 else 2
+    if encoding is None:
+        if _sys.flags.warn_default_encoding:
+            import warnings
+            warnings.warn(
+                "'encoding' argument not specified",
+                EncodingWarning,
+                stacklevel + 1,
+            )
+        if _sys.flags.utf8_mode:
+            return "utf-8"
+        return "locale"
+    return encoding
 
 
 # --- what every stream gets, whatever it is made of ------------------------
@@ -516,8 +583,15 @@ class BufferedIOBase(_iocore._BufferedIOBase, IOBase):
 class _BufferedIOMixin(BufferedIOBase):
     """The part of a buffered stream that is just forwarding to the raw one."""
 
+    _ok = False
+    _raw = None
+
     def __init__(self, raw):
         self._raw = raw
+
+    def _check_init(self):
+        if not self._ok:
+            raise ValueError("I/O operation on uninitialized object")
 
     def __getstate__(self):
         raise TypeError("cannot pickle '%s' object" % (type(self).__name__,))
@@ -535,6 +609,7 @@ class _BufferedIOMixin(BufferedIOBase):
         return pos
 
     def truncate(self, pos=None):
+        self._check_init()
         self._checkClosed()
         self._checkWritable()
         self.flush()
@@ -558,6 +633,7 @@ class _BufferedIOMixin(BufferedIOBase):
                     pass
 
     def close(self):
+        self._check_init()
         if self.raw is not None and not self.closed:
             if getattr(self, "_finalizing", False):
                 self._dealloc_warn(self)
@@ -567,6 +643,7 @@ class _BufferedIOMixin(BufferedIOBase):
                 self.raw.close()
 
     def detach(self):
+        self._check_init()
         if self.raw is None:
             raise ValueError("raw stream has been detached")
         self.flush()
@@ -575,10 +652,7 @@ class _BufferedIOMixin(BufferedIOBase):
         return raw
 
     def _checkDetached(self):
-        # Every forwarder below goes through the raw stream, which detach()
-        # sets to None.  Without this they all raised AttributeError on None;
-        # CPython raises ValueError, and code that catches one and not the
-        # other is looking for the second.
+        self._check_init()
         if self._raw is None:
             raise ValueError("raw stream has been detached")
         return self._raw
@@ -645,18 +719,61 @@ class BufferedReader(_BufferedIOMixin):
     """Reads ahead in blocks so a per-line loop is not a syscall per line."""
 
     def __init__(self, raw, buffer_size=DEFAULT_BUFFER_SIZE):
+        self._ok = False
         if not raw.readable():
-            raise OSError('"raw" argument must be readable.')
+            raise UnsupportedOperation("File or stream is not readable.")
         _BufferedIOMixin.__init__(self, raw)
+        buffer_size = _ssize(buffer_size)
         if buffer_size <= 0:
             raise ValueError("invalid buffer size")
+        if buffer_size > 0x7FFFFFFF:
+            raise MemoryError("out of memory")
         self.buffer_size = buffer_size
         self._reset_read_buf()
+        self._ok = True
         self._read_lock = _BufferedLock(self._lock_label())
 
     def _reset_read_buf(self):
         self._read_buf = b""
         self._read_pos = 0
+
+    def _raw_readinto(self, mv):
+        n = self.raw.readinto(mv)
+        if n is None:
+            return None
+        if not isinstance(n, int):
+            try:
+                raise TypeError(
+                    "raw readinto() returned non-integer (type %s)"
+                    % type(n).__name__
+                )
+            except TypeError as exc:
+                raise OSError("raw readinto() returned invalid type") from exc
+        if n < 0 or n > len(mv):
+            raise OSError(
+                "raw readinto() returned invalid length %d "
+                "(should have been between 0 and %d)" % (n, len(mv))
+            )
+        return n
+
+    def _raw_read(self, n):
+        readinto = getattr(self.raw, "readinto", None)
+        if readinto is not None:
+            buf = bytearray(n)
+            got = self._raw_readinto(memoryview(buf))
+            if got is None:
+                return None
+            if got == 0:
+                return b""
+            return bytes(buf[:got])
+        chunk = self.raw.read(n)
+        if chunk is None:
+            return None
+        if not isinstance(chunk, (bytes, bytearray)):
+            raise OSError("raw read() returned invalid type")
+        if len(chunk) > n:
+            raise OSError("raw read() returned too much data")
+        return bytes(chunk)
 
     def readable(self):
         # Not a bare True: after detach() there is no raw stream to be
@@ -671,6 +788,7 @@ class BufferedReader(_BufferedIOMixin):
         return False
 
     def read(self, size=None):
+        self._check_init()
         size = _size_or_none(size)
         if size is not None and size < -1:
             raise ValueError("invalid number of bytes to read")
@@ -679,6 +797,7 @@ class BufferedReader(_BufferedIOMixin):
 
     def _read_unlocked(self, n=None):
         self._checkDetached()
+        self._checkClosed("read of closed file")
         nodata_val = b""
         empty_values = (b"", None)
         buf = self._read_buf
@@ -688,13 +807,11 @@ class BufferedReader(_BufferedIOMixin):
         if n is None or n == -1:
             self._reset_read_buf()
             chunks = [buf[pos:]]
-            current_size = 0
             while True:
                 chunk = self.raw.read()
                 if chunk in empty_values:
                     nodata_val = chunk
                     break
-                current_size += len(chunk)
                 chunks.append(chunk)
             return b"".join(chunks) or nodata_val
 
@@ -706,7 +823,7 @@ class BufferedReader(_BufferedIOMixin):
         chunks = [buf[pos:]]
         wanted = max(self.buffer_size, n)
         while avail < n:
-            chunk = self.raw.read(wanted)
+            chunk = self._raw_read(wanted)
             if chunk in empty_values:
                 nodata_val = chunk
                 break
@@ -721,16 +838,19 @@ class BufferedReader(_BufferedIOMixin):
         return out[:n] if out else nodata_val
 
     def peek(self, size=0):
+        self._check_init()
+        self._checkClosed("peek of closed file")
         with self._read_lock:
             return self._peek_unlocked(_ssize(size))
 
     def _peek_unlocked(self, n=0):
         self._checkDetached()
+        self._checkClosed("peek of closed file")
         want = min(n, self.buffer_size)
         have = len(self._read_buf) - self._read_pos
         if have < want or have <= 0:
             to_read = self.buffer_size - have
-            current = self.raw.read(to_read)
+            current = self._raw_read(to_read)
             if current:
                 self._read_buf = self._read_buf[self._read_pos:] + current
                 self._read_pos = 0
@@ -738,6 +858,7 @@ class BufferedReader(_BufferedIOMixin):
 
     def read1(self, size=-1):
         self._checkDetached()
+        self._checkClosed("read of closed file")
         size = _ssize(size)
         if size < 0:
             size = self.buffer_size
@@ -750,6 +871,7 @@ class BufferedReader(_BufferedIOMixin):
 
     def _readinto(self, buf, read1):
         self._checkDetached()
+        self._checkClosed("readinto of closed file")
         if not isinstance(buf, memoryview):
             buf = memoryview(buf)
         buf = buf.cast("B")
@@ -757,27 +879,57 @@ class BufferedReader(_BufferedIOMixin):
             written = 0
             n = len(self._read_buf) - self._read_pos
             if n > 0:
-                if n > len(buf):
-                    n = len(buf)
+                if n >= len(buf):
+                    buf[:len(buf)] = self._read_buf[self._read_pos:self._read_pos + len(buf)]
+                    self._read_pos += len(buf)
+                    return len(buf)
                 buf[:n] = self._read_buf[self._read_pos:self._read_pos + n]
                 self._read_pos += n
                 written = n
-                if read1:
-                    return written
+            self._reset_read_buf()
             while written < len(buf):
-                n = self.raw.readinto(buf[written:])
-                if not n:
-                    break
-                written += n
-                if read1:
+                remaining = len(buf) - written
+                if remaining > self.buffer_size:
+                    n = self._raw_readinto(buf[written:])
+                    if n is None:
+                        if written > 0:
+                            break
+                        return None
+                    if n == 0:
+                        break
+                    written += n
+                    if read1:
+                        break
+                elif not (read1 and written):
+                    data = self._raw_read(self.buffer_size)
+                    if data is None:
+                        if written > 0:
+                            break
+                        return None
+                    if not data:
+                        break
+                    take = min(len(data), remaining)
+                    buf[written:written + take] = data[:take]
+                    written += take
+                    if take < len(data):
+                        self._read_buf = data[take:]
+                        self._read_pos = 0
+                    if read1:
+                        break
+                else:
                     break
             return written
 
     def tell(self):
+        self._check_init()
         with self._read_lock:
-            return _BufferedIOMixin.tell(self) - len(self._read_buf) + self._read_pos
+            pos = _BufferedIOMixin.tell(self) - len(self._read_buf) + self._read_pos
+            if pos < 0:
+                pos = 0
+            return pos
 
     def seek(self, pos, whence=0):
+        self._check_init()
         if whence not in (0, 1, 2):
             raise ValueError("invalid whence value")
         self._checkClosed("seek of closed file")
@@ -793,13 +945,18 @@ class BufferedWriter(_BufferedIOMixin):
     """Collects writes until there is a block's worth, then makes one."""
 
     def __init__(self, raw, buffer_size=DEFAULT_BUFFER_SIZE):
+        self._ok = False
         if not raw.writable():
-            raise OSError('"raw" argument must be writable.')
+            raise UnsupportedOperation("File or stream is not writable.")
         _BufferedIOMixin.__init__(self, raw)
+        buffer_size = _ssize(buffer_size)
         if buffer_size <= 0:
             raise ValueError("invalid buffer size")
+        if buffer_size > 0x7FFFFFFF:
+            raise MemoryError("out of memory")
         self.buffer_size = buffer_size
         self._write_buf = bytearray()
+        self._ok = True
         self._write_lock = _BufferedLock(self._lock_label())
 
     def readable(self):
@@ -818,8 +975,9 @@ class BufferedWriter(_BufferedIOMixin):
         with self._write_lock:
             if self.closed:
                 raise ValueError("write to closed file")
+            before = len(self._write_buf)
             self._write_buf.extend(b)
-            written = len(b)
+            written = len(self._write_buf) - before
             if len(self._write_buf) > self.buffer_size:
                 try:
                     self._flush_unlocked()
@@ -832,6 +990,7 @@ class BufferedWriter(_BufferedIOMixin):
             return written
 
     def truncate(self, pos=None):
+        self._check_init()
         self._checkClosed()
         self._checkWritable()
         with self._write_lock:
@@ -841,6 +1000,7 @@ class BufferedWriter(_BufferedIOMixin):
             return self.raw.truncate(pos)
 
     def flush(self):
+        self._check_init()
         if self.closed:
             raise ValueError("flush of closed file")
         with self._write_lock:
@@ -859,9 +1019,11 @@ class BufferedWriter(_BufferedIOMixin):
             del self._write_buf[:n]
 
     def tell(self):
+        self._check_init()
         return _BufferedIOMixin.tell(self) + len(self._write_buf)
 
     def seek(self, pos, whence=0):
+        self._check_init()
         if whence not in (0, 1, 2):
             raise ValueError("invalid whence value")
         self._checkClosed("seek of closed file")
@@ -870,6 +1032,7 @@ class BufferedWriter(_BufferedIOMixin):
             return _BufferedIOMixin.seek(self, pos, whence)
 
     def close(self):
+        self._check_init()
         with self._write_lock:
             if self.raw is None or self.closed:
                 return
@@ -894,12 +1057,14 @@ class BufferedRandom(BufferedWriter, BufferedReader):
     """
 
     def __init__(self, raw, buffer_size=DEFAULT_BUFFER_SIZE):
+        self._ok = False
         if not raw.seekable():
             raise UnsupportedOperation("not seekable")
         BufferedReader.__init__(self, raw, buffer_size)
         BufferedWriter.__init__(self, raw, buffer_size)
 
     def seek(self, pos, whence=0):
+        self._check_init()
         if whence not in (0, 1, 2):
             raise ValueError("invalid whence value")
         self.flush()
@@ -913,11 +1078,26 @@ class BufferedRandom(BufferedWriter, BufferedReader):
         return pos
 
     def tell(self):
+        self._check_init()
         if self._write_buf:
             return BufferedWriter.tell(self)
         return BufferedReader.tell(self)
 
+    def truncate(self, pos=None):
+        self._check_init()
+        self._checkClosed()
+        self._checkWritable()
+        with self._write_lock:
+            if self._read_buf:
+                self.raw.seek(self._read_pos - len(self._read_buf), 1)
+                self._reset_read_buf()
+            self._flush_unlocked()
+            if pos is None:
+                pos = self.raw.tell()
+            return self.raw.truncate(pos)
+
     def read(self, size=None):
+        self._check_init()
         size = _size_or_none(size)
         if size is None:
             size = -1
@@ -925,33 +1105,40 @@ class BufferedRandom(BufferedWriter, BufferedReader):
         return BufferedReader.read(self, size)
 
     def readinto(self, b):
+        self._check_init()
         self.flush()
         return BufferedReader.readinto(self, b)
 
     def peek(self, size=0):
+        self._check_init()
         size = _ssize(size)
         self.flush()
         return BufferedReader.peek(self, size)
 
     def read1(self, size=-1):
+        self._check_init()
         size = _ssize(size)
         self.flush()
         return BufferedReader.read1(self, size)
 
     def readinto1(self, b):
+        self._check_init()
         self.flush()
         return BufferedReader.readinto1(self, b)
 
     def write(self, b):
+        self._check_init()
         if self._read_buf:
             self.raw.seek(self._read_pos - len(self._read_buf), 1)
             self._reset_read_buf()
         return BufferedWriter.write(self, b)
 
     def readable(self):
+        self._checkDetached()
         return True
 
     def writable(self):
+        self._checkDetached()
         return True
 
 
@@ -966,9 +1153,9 @@ class BufferedRWPair(BufferedIOBase):
 
     def __init__(self, reader, writer, buffer_size=DEFAULT_BUFFER_SIZE):
         if not reader.readable():
-            raise OSError('"reader" argument must be readable.')
+            raise UnsupportedOperation("File or stream is not readable.")
         if not writer.writable():
-            raise OSError('"writer" argument must be writable.')
+            raise UnsupportedOperation("File or stream is not writable.")
         self.reader = BufferedReader(reader, buffer_size)
         self.writer = BufferedWriter(writer, buffer_size)
 
@@ -1144,42 +1331,68 @@ class IncrementalNewlineDecoder:
 class TextIOWrapper(TextIOBase):
     """str on one side, a buffered byte stream on the other."""
 
-    _CHUNK_SIZE = 2048
+    _CHUNK_SIZE = 8192
+    _ok = False
+    _buffer = None
+
+    def _check_init(self):
+        if not self._ok:
+            raise ValueError("I/O operation on uninitialized object")
 
     def __getstate__(self):
         raise TypeError("cannot pickle '%s' object" % (type(self).__name__,))
 
     def __init__(self, buffer, encoding=None, errors=None, newline=None,
                  line_buffering=False, write_through=False):
+        self._ok = False
         if newline is not None and not isinstance(newline, str):
             raise TypeError("illegal newline type: %r" % (type(newline),))
         if newline not in (None, "", "\n", "\r", "\r\n"):
             raise ValueError("illegal newline value: %r" % (newline,))
         if encoding is None:
             import sys as _sys
+            if _sys.flags.warn_default_encoding:
+                import warnings
+                warnings.warn(
+                    "'encoding' argument not specified",
+                    EncodingWarning,
+                    2,
+                )
             if _sys.flags.utf8_mode:
                 encoding = "utf-8"
             else:
                 import _locale
                 encoding = _locale.getencoding() or "utf-8"
         elif not isinstance(encoding, str):
-            raise ValueError("invalid encoding: %r" % encoding)
-        elif encoding == "locale":
-            import _locale
-            encoding = _locale.getencoding() or "utf-8"
+            raise TypeError(
+                "TextIOWrapper() argument 'encoding' must be str or None, not %s"
+                % type(encoding).__name__
+            )
+        else:
+            encoding.encode("utf-8")
+            if "\x00" in encoding:
+                raise ValueError("embedded null character")
+            if encoding == "locale":
+                import _locale
+                encoding = _locale.getencoding() or "utf-8"
         if errors is None:
             errors = "strict"
-        elif not isinstance(errors, str):
-            raise ValueError("invalid errors: %r" % errors)
+        else:
+            _validate_errors(errors)
+
+        _validate_text_encoding(encoding)
 
         self._buffer = buffer
         self._decoded_chars = ""
         self._decoded_chars_used = 0
+        self._pending_bytes = []
+        self._pending_bytes_count = 0
         self._snapshot = None
         self._seekable = self._telling = self.buffer.seekable()
         self._has_read1 = hasattr(self.buffer, "read1")
         self._configure(encoding, errors, newline, line_buffering,
                         write_through)
+        self._ok = True
 
     def _configure(self, encoding, errors, newline, line_buffering,
                    write_through):
@@ -1192,16 +1405,34 @@ class TextIOWrapper(TextIOBase):
         self._readuniversal = not newline
         self._writetranslate = newline != ""
         self._writenl = newline or "\n"
-        self._line_buffering = line_buffering
-        self._write_through = write_through
+        self._line_buffering = bool(line_buffering)
+        self._write_through = bool(write_through)
 
-        if self._seekable and self.writable():
-            position = self.buffer.tell()
+        if self._seekable and self._buffer.writable():
+            position = self._buffer.tell()
             if position != 0:
                 try:
-                    self._get_encoder()
+                    self._get_encoder().setstate(0)
                 except LookupError:
                     pass
+
+    def _writeflush(self):
+        while True:
+            pending = []
+            while True:
+                try:
+                    pending.append(self._pending_bytes.pop())
+                except IndexError:
+                    break
+            if not pending:
+                break
+            self._pending_bytes_count = 0
+            if len(pending) == 1:
+                data = pending[0]
+            else:
+                pending.reverse()
+                data = b"".join(pending)
+            self.buffer.write(data)
 
     def __repr__(self):
         parts = ["<%s.%s" % (self.__class__.__module__,
@@ -1242,6 +1473,7 @@ class TextIOWrapper(TextIOBase):
         return self._buffer
 
     def seekable(self):
+        self._check_init()
         if self.closed:
             raise ValueError("I/O operation on closed file.")
         return self._seekable
@@ -1253,8 +1485,10 @@ class TextIOWrapper(TextIOBase):
         return self._checkDetached().writable()
 
     def flush(self):
+        self._check_init()
         if self.closed:
             raise ValueError("I/O operation on closed file.")
+        self._writeflush()
         self.buffer.flush()
         self._telling = self._seekable
 
@@ -1268,6 +1502,7 @@ class TextIOWrapper(TextIOBase):
                     pass
 
     def close(self):
+        self._check_init()
         if self.buffer is not None and not self.closed:
             if getattr(self, "_finalizing", False):
                 self._dealloc_warn(self)
@@ -1277,6 +1512,7 @@ class TextIOWrapper(TextIOBase):
                 self.buffer.close()
 
     def _checkDetached(self):
+        self._check_init()
         if self._buffer is None:
             raise ValueError("underlying buffer has been detached")
         return self._buffer
@@ -1310,19 +1546,41 @@ class TextIOWrapper(TextIOBase):
         return self._decoder
 
     def write(self, s):
+        self._check_init()
         if self.closed:
             raise ValueError("I/O operation on closed file.")
         if not isinstance(s, str):
             raise TypeError("can't write %s to text stream"
                             % s.__class__.__name__)
+        self._checkWritable()
         length = len(s)
         haslf = (self._writetranslate or self._line_buffering) and "\n" in s
         if haslf and self._writetranslate and self._writenl != "\n":
             s = s.replace("\n", self._writenl)
-        b = self._get_encoder()(s)
-        self.buffer.write(b)
-        if self._line_buffering and (haslf or "\r" in s):
-            self.flush()
+        b = self._get_encoder().encode(s)
+        if not isinstance(b, bytes):
+            raise TypeError(
+                "encoder should return a bytes object, not %r"
+                % type(b).__name__
+            )
+        flush_buf = self._line_buffering and (haslf or "\r" in s)
+        needflush = self._write_through or flush_buf
+        if b:
+            if len(b) >= self._CHUNK_SIZE:
+                self._writeflush()
+                self.buffer.write(b)
+                if flush_buf:
+                    self.buffer.flush()
+            else:
+                self._pending_bytes.append(b)
+                self._pending_bytes_count += len(b)
+                if self._pending_bytes_count >= self._CHUNK_SIZE or needflush:
+                    self._writeflush()
+                    if flush_buf:
+                        self.buffer.flush()
+        elif flush_buf:
+            self._writeflush()
+            self.buffer.flush()
         if self._snapshot is not None:
             self._set_decoded_chars("")
             self._snapshot = None
@@ -1446,9 +1704,19 @@ class TextIOWrapper(TextIOBase):
 
     def seek(self, cookie, whence=0):
         def _reset_encoder(position):
-            if position != 0:
-                self._get_encoder()
+            has_state = position != 0
+            if self._encoder is not None:
+                if has_state:
+                    self._encoder.setstate(0)
+                else:
+                    self._encoder.reset()
+            elif has_state and self.writable():
+                try:
+                    self._get_encoder().setstate(0)
+                except LookupError:
+                    pass
 
+        self._check_init()
         if self.closed:
             raise ValueError("tell on closed file")
         if not self._seekable:
@@ -1502,8 +1770,10 @@ class TextIOWrapper(TextIOBase):
         return cookie
 
     def read(self, size=None):
+        self._check_init()
         self._checkClosed()
         self._checkReadable()
+        self._writeflush()
         size = _size_or_none(size)
         if size is None:
             size = -1
@@ -1531,8 +1801,10 @@ class TextIOWrapper(TextIOBase):
         return line
 
     def readline(self, size=None):
+        self._check_init()
         if self.closed:
             raise ValueError("read from closed file")
+        self._writeflush()
         if size is not None:
             size = _ssize(size)
         if size is None:
@@ -1617,111 +1889,395 @@ class TextIOWrapper(TextIOBase):
 
     def reconfigure(self, *, encoding=None, errors=None, newline=Ellipsis,
                     line_buffering=None, write_through=None):
+        self._check_init()
         if self._decoder is not None and (encoding is not None
                                           or errors is not None
                                           or newline is not Ellipsis):
             raise UnsupportedOperation(
                 "It is not possible to set the encoding or newline of "
                 "stream after the first read")
+        if encoding is not None:
+            if not isinstance(encoding, str):
+                raise TypeError(
+                    "reconfigure() argument 'encoding' must be str or None, not %s"
+                    % type(encoding).__name__
+                )
+            encoding.encode("utf-8")
+            if encoding == "locale":
+                import _locale
+                encoding = _locale.getencoding() or "utf-8"
+            else:
+                if "\x00" in encoding:
+                    encoding = encoding.split("\x00", 1)[0]
+                _validate_text_encoding(encoding)
+        if errors is not None:
+            _validate_errors(errors)
+        if newline is not Ellipsis:
+            if newline is not None and not isinstance(newline, str):
+                raise TypeError("illegal newline type: %r" % (type(newline),))
+            if newline not in (None, "", "\n", "\r", "\r\n"):
+                raise ValueError("illegal newline value: %r" % (newline,))
+        if line_buffering is not None:
+            lb = _ssize(line_buffering)
+            if lb < -0x80000000 or lb > 0x7FFFFFFF:
+                raise OverflowError("Python int too large to convert to C int")
+            line_buffering = bool(lb)
+        else:
+            line_buffering = self.line_buffering
+        if write_through is not None:
+            wt = _ssize(write_through)
+            if wt < -0x80000000 or wt > 0x7FFFFFFF:
+                raise OverflowError("Python int too large to convert to C int")
+            write_through = bool(wt)
+        else:
+            write_through = self.write_through
         if errors is None:
             errors = self._errors if encoding is None else "strict"
         if encoding is None:
             encoding = self._encoding
         if newline is Ellipsis:
             newline = self._readnl
-        if line_buffering is None:
-            line_buffering = self.line_buffering
-        if write_through is None:
-            write_through = self.write_through
         self.flush()
         self._configure(encoding, errors, newline, line_buffering,
                         write_through)
 
 
-class StringIO(TextIOWrapper):
-    """A text stream over memory, which is a TextIOWrapper over a BytesIO.
+class StringIO(TextIOBase):
+    """Text I/O implementation using an in-memory character buffer."""
 
-    CPython implements it that way too, and the consequence is worth knowing:
-    the position a tell() returns counts encoded bytes, not characters.
-    """
+    __slots__ = (
+        "_sio_chunks",
+        "_sio_buf",
+        "_sio_len",
+        "_sio_pos",
+        "_sio_closed",
+        "_sio_ok",
+        "_sio_readnl",
+        "_sio_writenl",
+        "_sio_readuniversal",
+        "_sio_readtranslate",
+        "_sio_decoder",
+    )
+
+    def __new__(cls, *args, **kwargs):
+        self = super().__new__(cls)
+        self._sio_chunks = []
+        self._sio_buf = None
+        self._sio_len = 0
+        self._sio_pos = 0
+        self._sio_closed = False
+        self._sio_ok = False
+        self._sio_readnl = None
+        self._sio_writenl = None
+        self._sio_readuniversal = False
+        self._sio_readtranslate = False
+        self._sio_decoder = None
+        return self
 
     def __init__(self, initial_value="", newline="\n"):
-        self._newline_arg = newline
-        super().__init__(BytesIO(), encoding="utf-8",
-                         errors="surrogatepass", newline=newline)
-        if newline is None:
-            self._writetranslate = False
-        if initial_value is not None:
-            if not isinstance(initial_value, str):
-                raise TypeError("initial_value must be str or None, not %s"
-                                % type(initial_value).__name__)
+        if newline is not None:
+            if not isinstance(newline, str):
+                raise TypeError(
+                    "newline must be str or None, not %s"
+                    % type(newline).__name__
+                )
+            if newline not in ("", "\n", "\r", "\r\n"):
+                raise ValueError("illegal newline value: %r" % (newline,))
+        if initial_value is not None and not isinstance(initial_value, str):
+            raise TypeError(
+                "initial_value must be str or None, not %s"
+                % type(initial_value).__name__
+            )
+
+        self._sio_ok = False
+        self._sio_readnl = newline
+        self._sio_readuniversal = newline is None or newline == ""
+        self._sio_readtranslate = newline is None
+        self._sio_writenl = (
+            newline if (newline is not None and newline.startswith("\r"))
+            else None
+        )
+        if self._sio_readuniversal:
+            self._sio_decoder = IncrementalNewlineDecoder(
+                None, self._sio_readtranslate
+            )
+        else:
+            self._sio_decoder = None
+
+        self._sio_chunks = []
+        self._sio_buf = None
+        self._sio_len = 0
+        self._sio_pos = 0
+        self._sio_closed = False
+        self._sio_ok = True
+
+        if initial_value:
             self.write(initial_value)
-            self.seek(0)
+            self._sio_pos = 0
 
-    def __getstate__(self):
-        if self.closed:
-            raise ValueError("__getstate__ on closed file")
-        return (self.getvalue(), self._newline_arg, self.tell(), None)
-
-    def __setstate__(self, state):
-        if not isinstance(state, tuple) or len(state) != 4:
-            raise TypeError("StringIO.__setstate__ argument should be 4-tuple")
-        initval, newline, pos, d = state
-        if not isinstance(initval, str):
-            raise TypeError("first item of state must be a string")
-        if newline is not None and not isinstance(newline, str):
-            raise TypeError("second item of state must be a string or None")
-        if not isinstance(pos, int) or pos < 0:
-            raise ValueError("third item of state must be a non-negative integer")
-        if d is not None and not isinstance(d, dict):
-            raise TypeError("fourth item of state should be a dict or None")
-        StringIO.__init__(self, initval, newline)
-        self.seek(pos)
-        if d is not None:
-            self.__dict__.update(d)
-
-    def write(self, s):
-        if not isinstance(s, str):
-            raise TypeError("string argument expected, got %r"
-                            % type(s).__name__)
-        return super().write(s)
+    def _sio_check(self):
+        if not self._sio_ok:
+            raise ValueError("I/O operation on uninitialized object")
+        if self._sio_closed:
+            raise ValueError("I/O operation on closed file")
 
     def _checkClosed(self, msg=None):
-        # The C StringIO leaves the full stop off, and the message is what a
-        # caller sees.
-        if self.closed:
-            raise ValueError("I/O operation on closed file"
-                             if msg is None else msg)
+        if not self._sio_ok:
+            raise ValueError("I/O operation on uninitialized object")
+        if self._sio_closed:
+            raise ValueError(
+                "I/O operation on closed file" if msg is None else msg
+            )
 
-    def read(self, size=None):
-        self._checkClosed()
-        return super().read(size)
+    def _sio_realize(self):
+        if self._sio_buf is None:
+            self._sio_buf = "".join(self._sio_chunks)
+            self._sio_chunks = None
+        return self._sio_buf
 
-    def readline(self, size=None):
-        self._checkClosed()
-        return super().readline(size)
+    def readable(self):
+        self._sio_check()
+        return True
+
+    def writable(self):
+        self._sio_check()
+        return True
+
+    def seekable(self):
+        self._sio_check()
+        return True
+
+    @property
+    def closed(self):
+        if not self._sio_ok:
+            raise ValueError("I/O operation on uninitialized object")
+        return self._sio_closed
+
+    @property
+    def line_buffering(self):
+        self._sio_check()
+        return False
+
+    @property
+    def newlines(self):
+        self._sio_check()
+        if self._sio_decoder is None:
+            return None
+        return self._sio_decoder.newlines
+
+    def close(self):
+        self._sio_closed = True
+        self._sio_chunks = None
+        self._sio_buf = None
+        self._sio_len = 0
+        self._sio_readnl = None
+        self._sio_writenl = None
+        self._sio_decoder = None
+
+    def flush(self):
+        self._sio_check()
 
     def getvalue(self):
-        self._checkClosed()
-        self.flush()
-        decoder = self._decoder or self._get_decoder()
-        old_state = decoder.getstate()
-        decoder.reset()
-        try:
-            return decoder.decode(self.buffer.getvalue(), final=True)
-        finally:
-            decoder.setstate(old_state)
+        self._sio_check()
+        if self._sio_buf is not None:
+            return self._sio_buf
+        if not self._sio_chunks:
+            return ""
+        if len(self._sio_chunks) > 1:
+            self._sio_chunks = ["".join(self._sio_chunks)]
+        return self._sio_chunks[0]
+
+    def tell(self):
+        self._sio_check()
+        return self._sio_pos
+
+    def seek(self, pos, whence=0):
+        self._sio_check()
+        pos = _ssize(pos)
+        whence = _ssize(whence)
+        if whence not in (0, 1, 2):
+            raise ValueError(
+                "Invalid whence (%i, should be 0, 1 or 2)" % whence
+            )
+        if whence == 0:
+            if pos < 0:
+                raise ValueError("Negative seek position %d" % pos)
+        else:
+            if pos != 0:
+                raise OSError("Can't do nonzero cur-relative seeks")
+            if whence == 1:
+                pos = self._sio_pos
+            else:
+                pos = self._sio_len
+        self._sio_pos = pos
+        return pos
+
+    def truncate(self, pos=None):
+        self._sio_check()
+        if pos is None:
+            size = self._sio_pos
+        else:
+            size = _ssize(pos)
+            if size < 0:
+                raise ValueError("Negative size value %d" % size)
+        if size < self._sio_len:
+            if size == 0:
+                self._sio_buf = None
+                self._sio_chunks = []
+                self._sio_len = 0
+            else:
+                buf = self._sio_realize()
+                self._sio_buf = buf[:size]
+                self._sio_len = size
+        return size
+
+    def write(self, s):
+        if not self._sio_ok:
+            raise ValueError("I/O operation on uninitialized object")
+        if not isinstance(s, str):
+            raise TypeError(
+                "string argument expected, got '%s'" % type(s).__name__
+            )
+        if self._sio_closed:
+            raise ValueError("I/O operation on closed file")
+        orig_len = len(s)
+        if orig_len == 0:
+            return 0
+        if self._sio_decoder is not None:
+            decoded = self._sio_decoder.decode(s, True)
+        else:
+            decoded = s
+        if self._sio_writenl is not None:
+            decoded = decoded.replace("\n", self._sio_writenl)
+        dlen = len(decoded)
+        pos = self._sio_pos
+        if pos >= self._sio_len:
+            if self._sio_buf is not None:
+                self._sio_chunks = [self._sio_buf] if self._sio_buf else []
+                self._sio_buf = None
+            if pos > self._sio_len:
+                self._sio_chunks.append("\x00" * (pos - self._sio_len))
+            self._sio_chunks.append(decoded)
+            self._sio_pos = pos + dlen
+            self._sio_len = self._sio_pos
+            return orig_len
+        buf = self._sio_realize()
+        buf = buf[:pos] + decoded + buf[pos + dlen:]
+        self._sio_buf = buf
+        self._sio_len = len(buf)
+        self._sio_pos = pos + dlen
+        return orig_len
+
+    def read(self, size=-1):
+        self._sio_check()
+        size = _size_or_none(size)
+        avail = self._sio_len - self._sio_pos
+        if avail <= 0:
+            return ""
+        if size is None or size < 0 or size > avail:
+            size = avail
+        if self._sio_buf is None and self._sio_pos == 0 and size == avail:
+            res = "".join(self._sio_chunks)
+            self._sio_pos = self._sio_len
+            return res
+        buf = self._sio_realize()
+        start = self._sio_pos
+        self._sio_pos = start + size
+        return buf[start : start + size]
+
+    def _sio_readline(self, limit):
+        if self._sio_pos >= self._sio_len:
+            return ""
+        buf = self._sio_realize()
+        start = self._sio_pos
+        avail = self._sio_len - start
+        if limit is None or limit < 0 or limit > avail:
+            limit = avail
+        end = start + limit
+        if self._sio_readtranslate:
+            idx = buf.find("\n", start, end)
+            stop = idx + 1 if idx != -1 else end
+        elif self._sio_readuniversal:
+            i_n = buf.find("\n", start, end)
+            i_r = buf.find("\r", start, end)
+            if i_r != -1 and (i_n == -1 or i_r < i_n):
+                if i_r + 1 < end and buf[i_r + 1] == "\n":
+                    stop = i_r + 2
+                else:
+                    stop = i_r + 1
+            elif i_n != -1:
+                stop = i_n + 1
+            else:
+                stop = end
+        else:
+            nl = self._sio_readnl
+            idx = buf.find(nl, start, end)
+            stop = idx + len(nl) if idx != -1 else end
+        self._sio_pos = stop
+        return buf[start:stop]
+
+    def readline(self, size=-1):
+        self._sio_check()
+        size = _size_or_none(size)
+        return self._sio_readline(size)
+
+    def __next__(self):
+        self._sio_check()
+        if type(self) is StringIO:
+            line = self._sio_readline(-1)
+        else:
+            line = self.readline()
+            if not isinstance(line, str):
+                raise OSError(
+                    "readline() should have returned a str object, not %r"
+                    % type(line).__name__
+                )
+        if not line:
+            raise StopIteration
+        return line
+
+    def __getstate__(self):
+        self._sio_check()
+        d = self.__dict__.copy() if self.__dict__ else None
+        return (self.getvalue(), self._sio_readnl, self._sio_pos, d)
+
+    def __setstate__(self, state):
+        if self._sio_closed:
+            raise ValueError("I/O operation on closed file")
+        if not isinstance(state, tuple) or len(state) < 4:
+            raise TypeError(
+                "%s.__setstate__ argument should be 4-tuple, got %s"
+                % (type(self).__name__, type(state).__name__)
+            )
+        initval, newline, pos, d = state[0], state[1], state[2], state[3]
+        if initval is not None and not isinstance(initval, str):
+            raise TypeError(
+                "initial_value must be str or None, not %s"
+                % type(initval).__name__
+            )
+        StringIO.__init__(self, None, newline)
+        if initval is not None:
+            self._sio_buf = initval
+            self._sio_chunks = None
+            self._sio_len = len(initval)
+        if not isinstance(pos, int):
+            raise TypeError(
+                "third item of state must be an integer, got %s"
+                % type(pos).__name__
+            )
+        if pos < 0:
+            raise ValueError("position value cannot be negative")
+        self._sio_pos = pos
+        if d is not None:
+            if not isinstance(d, dict):
+                raise TypeError(
+                    "fourth item of state should be a dict, got a %s"
+                    % type(d).__name__
+                )
+            self.__dict__.update(d)
 
     def __repr__(self):
         return object.__repr__(self)
-
-    @property
-    def errors(self):
-        return None
-
-    @property
-    def encoding(self):
-        return None
 
     def detach(self):
         self._unsupported("detach")
@@ -1834,6 +2390,8 @@ def open(file, mode="r", buffering=-1, encoding=None, errors=None,
         fd = opener(file, flags)
         if not isinstance(fd, int):
             raise TypeError("expected integer from opener")
+        if fd < 0:
+            raise ValueError("opener returned %d" % fd)
         raw = FileIO(fd, raw_mode, closefd)
         # The name is what the caller asked for, not what the opener opened:
         # CPython reports the argument, and tempfile overwrites it afterwards
@@ -1865,8 +2423,21 @@ def open(file, mode="r", buffering=-1, encoding=None, errors=None,
         if binary:
             return result
 
-        encoding = text_encoding(encoding)
-        if encoding == "locale":
+        if encoding is None:
+            import sys as _sys
+            if _sys.flags.warn_default_encoding:
+                import warnings
+                warnings.warn(
+                    "'encoding' argument not specified",
+                    EncodingWarning,
+                    2,
+                )
+            if _sys.flags.utf8_mode:
+                encoding = "utf-8"
+            else:
+                import _locale
+                encoding = _locale.getencoding() or "UTF-8"
+        elif encoding == "locale":
             import _locale
             encoding = _locale.getencoding() or "UTF-8"
         text = TextIOWrapper(buffer, encoding, errors, newline,
@@ -1982,4 +2553,5 @@ def _init_stdio():
 import _impcore as _impcore_mod
 open = _impcore_mod._wrap_cfunc(open, "_io")
 open_code = _impcore_mod._wrap_cfunc(open_code, "_io")
+text_encoding = _impcore_mod._wrap_cfunc(text_encoding, "_io")
 del _impcore_mod

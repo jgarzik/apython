@@ -1347,8 +1347,9 @@ DEF_FUNC bytearray_contains, BCT_FRAME
 
 .bct_object:
     mov rdi, [rbp - BCT_VAL]
-    call bytes_like_ptr_len
-    test ecx, ecx
+    extern PyObject_CheckBuffer
+    call PyObject_CheckBuffer
+    test eax, eax
     jz .bct_arg_type
     lea rdi, [rbp - BCT_VAL]
     mov esi, 1
@@ -1876,7 +1877,8 @@ BAO_SRC   equ 24
 BAO_SLEN  equ 32
 BAO_OUT   equ 40
 BAO_OWNED equ 48
-BAO_FRAME equ 64            ; + 0 pushes = 64
+BAO_VIEW  equ 144           ; Py_buffer (96 bytes) at [rbp-144..rbp-48]
+BAO_FRAME equ 160           ; + 0 pushes = 160, 16-aligned
 
 ;; bytearray_concat(rdi = self, rsi = the other Value) -> a new bytearray
 ;; Fails: 0?
@@ -1887,11 +1889,27 @@ DEF_FUNC bytearray_concat, BAO_FRAME
     ; any iterable of ints, so using it here made `bytearray(b"ab") + [1, 2]`
     ; succeed where CPython raises.  extend() keeps the looser rule.
     mov rdi, rsi
-    call bytes_like_ptr_len
-    test ecx, ecx
+    call PyObject_CheckBuffer
+    test eax, eax
     jz .bco_not_impl
+    mov rdi, [rbp - BAO_ARG]
+    lea rsi, [rbp - BAO_VIEW]
+    xor edx, edx                ; PyBUF_SIMPLE
+    extern PyObject_GetBuffer
+    call PyObject_GetBuffer     ; err: cleared and converted to TypeError below
+    test eax, eax
+    jns .bco_buf_ok
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .bco_not_impl
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+    jmp .bco_not_impl
+.bco_buf_ok:
+    mov rax, [rbp - BAO_VIEW + Py_buffer.buf]
     mov [rbp - BAO_SRC], rax
-    mov [rbp - BAO_SLEN], r10
+    mov rax, [rbp - BAO_VIEW + Py_buffer.len]
+    mov [rbp - BAO_SLEN], rax
     mov qword [rbp - BAO_OWNED], 0
 
     mov rdi, [rbp - BAO_SELF]
@@ -1926,6 +1944,9 @@ DEF_FUNC bytearray_concat, BAO_FRAME
     mov rsi, [rbp - BAO_SRC]
     mov rdx, [rbp - BAO_SLEN]
     call ap_memcpy
+    lea rdi, [rbp - BAO_VIEW]
+    extern PyBuffer_Release
+    call PyBuffer_Release
 .bco_done:
     mov rax, [rbp - BAO_OUT]
     leave
@@ -1933,6 +1954,8 @@ DEF_FUNC bytearray_concat, BAO_FRAME
 .bco_unlock_fail:
     mov rdi, [rbp - BAO_SELF]
     OBJ_UNLOCK rdi
+    lea rdi, [rbp - BAO_VIEW]
+    call PyBuffer_Release
     jmp .bco_fail
 .bco_not_impl:
     ; CPython's bytearray_concat RAISES rather than declining, and names
@@ -2054,9 +2077,29 @@ DEF_FUNC bytearray_inplace_concat, BAO_FRAME
     ; As sq_concat: a bytes-like only.
     mov [rbp - BAO_ARG], rsi
     mov rdi, rsi
-    call bytes_like_ptr_len
-    test ecx, ecx
+    call PyObject_CheckBuffer
+    test eax, eax
     jz .bic2_not_impl
+    mov rdi, [rbp - BAO_ARG]
+    lea rsi, [rbp - BAO_VIEW]
+    xor edx, edx                ; PyBUF_SIMPLE
+    call PyObject_GetBuffer     ; err: cleared and converted to TypeError below
+    test eax, eax
+    jns .bic2_buf_ok
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .bic2_not_impl
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+    jmp .bic2_not_impl
+.bic2_buf_ok:
+    mov r10, [rbp - BAO_VIEW + Py_buffer.len]
+    lea rdi, [rbp - BAO_VIEW]
+    push r10
+    sub rsp, 8
+    call PyBuffer_Release
+    add rsp, 8
+    pop r10
     ; Refused here rather than deeper down: bytearray_extend_from reports the
     ; block with a 0 return, and op_binary_op reads a slot's NULL as
     ; "declined" and reports "unsupported operand type(s)" -- burying the
@@ -2176,74 +2219,6 @@ END_FUNC bytearray_inplace_repeat
 
 
 
-
-;; ============================================================================
-;; bytearray_export_acquired(rdi = any source object or Value) -> void
-;; bytearray_export_released(rdi = the same) -> void
-;;
-;; The BytesIO pair next door, for the other resizable buffer a memoryview can
-;; point into.  Both are no-ops unless the source really is a bytearray, so
-;; every memoryview site can call them unconditionally beside the io_buffer_*
-;; ones; the two are mutually exclusive by type.
-;; ============================================================================
-DEF_FUNC bytearray_export_acquired, 8       ; + 1 push = 16, 16-aligned
-    push rbx
-    test rdi, rdi
-    jz .bea_out
-    V_TEST_PTR rdi, rax
-    ja .bea_out
-    mov rbx, rdi
-    mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel bytearray_type]
-    cmp rax, rcx
-    je .bea_inc
-    mov rdi, rax
-    mov rsi, rcx
-    extern type_is_subtype
-    call type_is_subtype
-    test eax, eax
-    jz .bea_out
-.bea_inc:
-    OBJ_LOCK rbx
-    inc qword [rbx + PyByteArrayObject.ob_exports]
-    OBJ_UNLOCK rbx
-.bea_out:
-    mov rdi, rbx
-    pop rbx
-    leave
-    ret
-END_FUNC bytearray_export_acquired
-
-;; bytearray_export_released(rdi=obj) -> void
-DEF_FUNC bytearray_export_released, 8       ; + 1 push = 16, 16-aligned
-    push rbx
-    test rdi, rdi
-    jz .ber_out
-    V_TEST_PTR rdi, rax
-    ja .ber_out
-    mov rbx, rdi
-    mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel bytearray_type]
-    cmp rax, rcx
-    je .ber_dec
-    mov rdi, rax
-    mov rsi, rcx
-    call type_is_subtype
-    test eax, eax
-    jz .ber_out
-.ber_dec:
-    OBJ_LOCK rbx
-    cmp qword [rbx + PyByteArrayObject.ob_exports], 0
-    jle .ber_unlock_out
-    dec qword [rbx + PyByteArrayObject.ob_exports]
-.ber_unlock_out:
-    OBJ_UNLOCK rbx
-.ber_out:
-    mov rdi, rbx
-    pop rbx
-    leave
-    ret
-END_FUNC bytearray_export_released
 
 ;; ============================================================================
 ;; bytearray_dealloc(rdi=self) -> void
@@ -2425,9 +2400,8 @@ bytearray_type:
     dq 0                        ; tp_clear
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
-    dq 0                        ; tp_as_buffer
-
-; What bytearray_data hands back when ob_bytes is NULL, so no reader has to
+    extern bytearray_as_buffer
+    dq bytearray_as_buffer      ; tp_as_buffer
 ; test for it.
 align 8
 global bytearray_empty_data

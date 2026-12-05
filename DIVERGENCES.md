@@ -7,7 +7,7 @@ difference is, why the tree is the way it is, and what changing it would cost.
 time, kept so that revisiting it starts from the reasoning rather than from
 scratch.  `ROADMAP.md` is what decides the order of work, and several entries
 here are scheduled there because CPython's test suite asks about them:
-`faulthandler`, the buffer slot, and the REPL.
+`faulthandler` and the REPL.
 An entry leaves this file in the commit that closes it.
 
 ## Object layout and introspection
@@ -123,22 +123,6 @@ would have been extra code to reproduce a regression.
 
 `tests/test_settrace.py` compares every other event against CPython and
 deliberately filters `'opcode'` out of the one case that asks for it.
-
-## Buffer protocol limitations (shape, PyBUF_SIMPLE)
-
-`PyTypeObject.tp_as_buffer` (`BUF_GETINFO` / `BUF_ACQUIRE` / `BUF_RELEASE`)
-exports pointer, byte length, item format, item size, writability, and active
-export counts (so resizing a `bytearray` or `array` under a live view raises
-`BufferError` as in CPython).  Two parts of CPython's `Py_buffer` model remain
-absent:
-
-- **A shaped / multi-dimensional cast.**  `cast(fmt, shape)` ignores the shape,
-  so `ndim` is always 1 and `shape` a 1-tuple.  What is missing is `ndim`,
-  `shape`, `strides`, a nested `tolist()` and tuple indexing.
-- **Request flags (`PyBUF_SIMPLE`).**  Because the slot does not model request
-  flags, `array.frombytes` names the three types CPython accepts in practice
-  (`bytes`, `bytearray`, `memoryview`) rather than asking the exporter for
-  `PyBUF_SIMPLE`.
 
 ## Test oracles
 

@@ -42,6 +42,9 @@ extern set_exception
 extern exc_TypeError_type
 extern exc_ValueError_type
 extern tuple_type_call
+extern PyObject_CheckBuffer
+extern PyObject_GetBuffer
+extern PyBuffer_Release
 extern bool_false
 extern bool_true
 
@@ -95,10 +98,11 @@ section .text
     FAIL exc_ValueError_type, "byte must be in range(0, 256)", %3
 %%in_range:
     lea rcx, [rbp - %2]
+    INIT_OBJ_RC_S rcx, rdx
     mov qword [rcx + PyBytesObject.ob_size], 1
     mov [rcx + PyBytesObject.data], al
-    ; ob_type too: the fabricated header now goes through bytes_like_ptr_len
-    ; like any other argument, and that reads the type before the data.
+    ; ob_type too: the fabricated header goes through buffer/bytes-like helpers
+    ; like any other argument, and they read the type before the data.
     lea rdx, [rel bytes_type]
     mov [rcx + PyObject.ob_type], rdx
     mov [rbp - %1], rcx
@@ -641,20 +645,31 @@ END_FUNC bfh_set_position
 ;; ============================================================================
 ;; bytes_affix_match(rdi = one affix Value, rsi = the subject's data,
 ;;                   rdx = its length, ecx = 0 for a prefix, 1 for a suffix)
-;;   -> eax = 1 match, 0 no match, -1 the affix is not bytes-like
+;;   -> eax = 1 match, 0 no match, -1 not bytes-like, -2 exception pending
 ;; ============================================================================
 BAM_DATA  equ 8
 BAM_LEN   equ 16
 BAM_END   equ 24
-BAM_FRAME equ 32            ; + 0 pushes = 32
+BAM_OBJ   equ 32
+BAM_VIEW  equ BAM_OBJ + Py_buffer_size  ; 128
+BAM_FRAME equ 128           ; + 0 pushes = 128, 16-aligned
 
 DEF_FUNC_LOCAL bytes_affix_match, BAM_FRAME
+    mov [rbp - BAM_OBJ], rdi
     mov [rbp - BAM_DATA], rsi
     mov [rbp - BAM_LEN], rdx
     mov [rbp - BAM_END], rcx
-    call bytes_like_ptr_len     ; rax = data, r10 = length, ecx = ok
-    test ecx, ecx
+    mov qword [rbp - BAM_VIEW + Py_buffer.obj], 0
+    call PyObject_CheckBuffer
+    test eax, eax
     jz .bam_bad
+    mov rdi, [rbp - BAM_OBJ]
+    lea rsi, [rbp - BAM_VIEW]
+    mov edx, PyBUF_SIMPLE
+    call PyObject_GetBuffer
+    ERR_M1 .bam_exc
+    mov rax, [rbp - BAM_VIEW + Py_buffer.buf]
+    mov r10, [rbp - BAM_VIEW + Py_buffer.len]
     cmp r10, [rbp - BAM_LEN]
     ja .bam_no                  ; longer than the subject
     test r10, r10
@@ -671,11 +686,19 @@ DEF_FUNC_LOCAL bytes_affix_match, BAM_FRAME
     test eax, eax
     jnz .bam_no
 .bam_yes:
+    lea rdi, [rbp - BAM_VIEW]
+    call PyBuffer_Release
     mov eax, 1
     leave
     ret
 .bam_no:
+    lea rdi, [rbp - BAM_VIEW]
+    call PyBuffer_Release
     xor eax, eax
+    leave
+    ret
+.bam_exc:
+    mov eax, -2
     leave
     ret
 .bam_bad:
@@ -817,6 +840,8 @@ DEF_FUNC_LOCAL bytes_method_affix, BAF_FRAME
     mov rdx, [rbp - BAF_SLEN]
     mov rcx, [rbp - BAF_END]
     call bytes_affix_match
+    cmp eax, -2
+    je .baf_fail
     test eax, eax
     jl .baf_item_type           ; an ELEMENT of the tuple, worded differently
     test eax, eax
@@ -831,6 +856,8 @@ DEF_FUNC_LOCAL bytes_method_affix, BAF_FRAME
     mov rdx, [rbp - BAF_SLEN]
     mov rcx, [rbp - BAF_END]
     call bytes_affix_match
+    cmp eax, -2
+    je .baf_fail
     test eax, eax
     jl .baf_arg_type
     test eax, eax
@@ -993,9 +1020,11 @@ BC_SUB    equ 16
 BC_ONE    equ 64            ; a one-byte bytes header (33B), for an int needle
 BC_ARGS   equ 72
 BC_NARGS  equ 80
-BC_FRAME  equ 96            ; + 0 pushes = 96, 16-aligned
+BC_VIEW   equ BC_NARGS + Py_buffer_size ; 176
+BC_FRAME  equ 176           ; + 0 pushes = 176, 16-aligned
 
 DEF_FUNC bytes_method_count, BC_FRAME
+    mov qword [rbp - BC_VIEW + Py_buffer.obj], 0
     cmp rsi, 2
     jl .bc_noargs
     cmp rsi, 4
@@ -1009,10 +1038,6 @@ DEF_FUNC bytes_method_count, BC_FRAME
     mov [rbp - BC_NARGS], rsi
     BYTES_NEEDLE BC_SUB, BC_ONE, .bc_fail
 
-    ; Both sides through bytes_like_ptr_len: a bytearray argument was read
-    ; with a bytes layout, so ob_size found its capacity and the data pointer
-    ; landed inside the header.  The one-byte needle BYTES_NEEDLE fabricates
-    ; above is bytes-shaped, so it comes through the same door.
     mov rdi, [rbp - BC_SELF]
     call bytes_like_ptr_len
     test ecx, ecx
@@ -1022,13 +1047,23 @@ DEF_FUNC bytes_method_count, BC_FRAME
     mov rdi, [rbp - BC_SUB]
     push r8
     sub rsp, 8
-    call bytes_like_ptr_len
+    call PyObject_CheckBuffer
     add rsp, 8
     pop r8
-    test ecx, ecx
+    test eax, eax
     jz .bc_arg_type
+    push r8
+    sub rsp, 8
+    mov rdi, [rbp - BC_SUB]
+    lea rsi, [rbp - BC_VIEW]
+    mov edx, PyBUF_SIMPLE
+    call PyObject_GetBuffer     ; err: checked after stack restore below
+    add rsp, 8
+    pop r8
+    ERR_M1 .bc_fail
+    mov rax, [rbp - BC_VIEW + Py_buffer.buf]
+    mov r9, [rbp - BC_VIEW + Py_buffer.len]
     mov [rbp - BC_SUB], rax
-    mov r9, r10                 ; sub_len
 
     ; count(sub[, start[, end]]), the same range arguments find() takes.
     ; Without them `re.error` could not build its message: it counts newlines
@@ -1139,7 +1174,12 @@ DEF_FUNC bytes_method_count, BC_FRAME
     jmp .bc_loop
 
 .bc_result:
-    mov rax, r10
+    push r10
+    sub rsp, 8
+    lea rdi, [rbp - BC_VIEW]
+    call PyBuffer_Release
+    add rsp, 8
+    pop rax
     V_PACK_I64 rax, rdx
     leave
     ret
@@ -1148,11 +1188,19 @@ DEF_FUNC bytes_method_count, BC_FRAME
     mov rax, r8
     sub rax, r11
     inc rax
+    push rax
+    sub rsp, 8
+    lea rdi, [rbp - BC_VIEW]
+    call PyBuffer_Release
+    add rsp, 8
+    pop rax
     V_PACK_I64 rax, rdx
     leave
     ret
 
 .bc_zero:
+    lea rdi, [rbp - BC_VIEW]
+    call PyBuffer_Release
     mov rax, V_INT(0)
     leave
     ret
@@ -1176,6 +1224,9 @@ DEF_FUNC bytes_method_count, BC_FRAME
     SET_EXC exc_TypeError_type, "count() takes at least 1 argument (0 given)"
     jmp .bc_fail
 .bc_fail:
+    lea rsp, [rbp - BC_FRAME]
+    lea rdi, [rbp - BC_VIEW]
+    call PyBuffer_Release
     xor eax, eax
     leave
     ret
@@ -1199,7 +1250,8 @@ BF_SLEN   equ BF_ONE + 8
 BF_NLEN   equ BF_ONE + 16
 BF_RIGHT  equ BF_ONE + 24   ; 1 for rfind and rindex
 BF_MISS   equ BF_ONE + 32   ; 1 to raise instead of answering -1
-BF_FRAME  equ BF_ONE + 40   ; + 0 pushes = 112
+BF_VIEW   equ BF_MISS + Py_buffer_size ; 208
+BF_FRAME  equ 208           ; + 0 pushes = 208, 16-aligned
 
 ;; ============================================================================
 ;; bytes_find_impl(rdi = args, rsi = nargs, edx = from_right, ecx = raise)
@@ -1212,6 +1264,7 @@ BF_FRAME  equ BF_ONE + 40   ; + 0 pushes = 112
 ;; Fails: 0
 ;; ============================================================================
 DEF_FUNC bytes_find_impl, BF_FRAME
+    mov qword [rbp - BF_VIEW + Py_buffer.obj], 0
     mov [rbp - BF_RIGHT], rdx
     mov [rbp - BF_MISS], rcx
     cmp rsi, 2
@@ -1227,9 +1280,6 @@ DEF_FUNC bytes_find_impl, BF_FRAME
     mov [rbp - BF_NARGS], rsi
     BYTES_NEEDLE BF_SUB, BF_ONE, .bf_fail
 
-    ; The slots hold (pointer, length) from here on, not objects: a bytearray
-    ; argument read with a bytes layout found its capacity where the length
-    ; should be and its header where the data should be.
     mov rdi, [rbp - BF_SELF]
     call bytes_like_ptr_len
     test ecx, ecx
@@ -1237,9 +1287,16 @@ DEF_FUNC bytes_find_impl, BF_FRAME
     mov [rbp - BF_SELF], rax
     mov [rbp - BF_SLEN], r10
     mov rdi, [rbp - BF_SUB]
-    call bytes_like_ptr_len
-    test ecx, ecx
+    call PyObject_CheckBuffer
+    test eax, eax
     jz .bf_arg_type
+    mov rdi, [rbp - BF_SUB]
+    lea rsi, [rbp - BF_VIEW]
+    mov edx, PyBUF_SIMPLE
+    call PyObject_GetBuffer
+    ERR_M1 .bf_fail
+    mov rax, [rbp - BF_VIEW + Py_buffer.buf]
+    mov r10, [rbp - BF_VIEW + Py_buffer.len]
     mov [rbp - BF_SUB], rax
     mov [rbp - BF_NLEN], r10
 
@@ -1365,12 +1422,19 @@ DEF_FUNC bytes_find_impl, BF_FRAME
     mov r11, rax
 
 .bf_found:
-    mov rax, r11
+    push r11
+    sub rsp, 8
+    lea rdi, [rbp - BF_VIEW]
+    call PyBuffer_Release
+    add rsp, 8
+    pop rax
     V_PACK_I64 rax, rdx
     leave
     ret
 
 .bf_found_zero:
+    lea rdi, [rbp - BF_VIEW]
+    call PyBuffer_Release
     mov rax, V_INT(0)
     leave
     ret
@@ -1378,6 +1442,8 @@ DEF_FUNC bytes_find_impl, BF_FRAME
 .bf_not_found:
     cmp qword [rbp - BF_MISS], 0
     jne .bf_miss_error
+    lea rdi, [rbp - BF_VIEW]
+    call PyBuffer_Release
     mov rax, V_INT(-1)
     leave
     ret
@@ -1387,7 +1453,12 @@ DEF_FUNC bytes_find_impl, BF_FRAME
     jmp .bf_fail
 
 .bf_found_at_start:
-    mov rax, r11
+    push r11
+    sub rsp, 8
+    lea rdi, [rbp - BF_VIEW]
+    call PyBuffer_Release
+    add rsp, 8
+    pop rax
     V_PACK_I64 rax, rdx
     leave
     ret
@@ -1406,6 +1477,9 @@ DEF_FUNC bytes_find_impl, BF_FRAME
     SET_EXC exc_TypeError_type, "find() takes at most 3 arguments"
     jmp .bf_fail
 .bf_fail:
+    lea rsp, [rbp - BF_FRAME]
+    lea rdi, [rbp - BF_VIEW]
+    call PyBuffer_Release
     xor eax, eax
     leave
     ret
@@ -1467,9 +1541,12 @@ BST_CHARS equ 16
 BST_SLEN  equ 24
 BST_CLEN  equ 32
 BST_MODE  equ 40
-BST_FRAME equ 48            ; + 0 pushes = 48
+BST_RES   equ 48
+BST_VIEW  equ BST_RES + Py_buffer_size ; 144
+BST_FRAME equ 144           ; + 0 pushes = 144, 16-aligned
 
 DEF_FUNC bytes_strip_impl, BST_FRAME
+    mov qword [rbp - BST_VIEW + Py_buffer.obj], 0
     mov [rbp - BST_MODE], rdx
     cmp rsi, 1
     jl .bst_error
@@ -1497,9 +1574,16 @@ DEF_FUNC bytes_strip_impl, BST_FRAME
     je .bst_have_chars
     mov [rbp - BST_CHARS], rax          ; the object, for the refusal below
     mov rdi, rax
-    call bytes_like_ptr_len
-    test ecx, ecx
+    call PyObject_CheckBuffer
+    test eax, eax
     jz .bst_arg_type
+    mov rdi, [rbp - BST_CHARS]
+    lea rsi, [rbp - BST_VIEW]
+    mov edx, PyBUF_SIMPLE
+    call PyObject_GetBuffer
+    ERR_M1 .bst_fail
+    mov rax, [rbp - BST_VIEW + Py_buffer.buf]
+    mov r10, [rbp - BST_VIEW + Py_buffer.len]
     mov [rbp - BST_CHARS], rax
     mov [rbp - BST_CLEN], r10
 
@@ -1540,6 +1624,10 @@ DEF_FUNC bytes_strip_impl, BST_FRAME
     mov rsi, r9
     sub rsi, r8
     call bytes_from_data
+    mov [rbp - BST_RES], rax
+    lea rdi, [rbp - BST_VIEW]
+    call PyBuffer_Release
+    mov rax, [rbp - BST_RES]
     leave
     ret
 
@@ -1548,16 +1636,15 @@ DEF_FUNC bytes_strip_impl, BST_FRAME
     CSTRING rdi, `a bytes-like object is required, not '\x01'`
     extern set_type_error_with_name
     call set_type_error_with_name
-    xor eax, eax
-    leave
-    ret
+    jmp .bst_fail
 .bst_type:
     SET_EXC exc_TypeError_type, "a bytes-like object is required"
-    xor eax, eax
-    leave
-    ret
+    jmp .bst_fail
 .bst_error:
     SET_EXC exc_TypeError_type, "strip() takes at most 1 argument"
+.bst_fail:
+    lea rdi, [rbp - BST_VIEW]
+    call PyBuffer_Release
     xor eax, eax
     leave
     ret
@@ -1647,31 +1734,40 @@ BPT_SLEN  equ 24
 BPT_NLEN  equ 32
 BPT_RIGHT equ 40
 BPT_POS   equ 48
-BPT_FRAME equ 56            ; + 1 push = 64, 16-aligned
+BPT_VIEW  equ BPT_POS + Py_buffer_size  ; 144
+BPT_FRAME equ 152           ; + 1 push = 160, 16-aligned
 
 extern tuple_new
 DEF_FUNC bytes_partition_impl, BPT_FRAME
     push rbx
+    mov qword [rbp - BPT_VIEW + Py_buffer.obj], 0
     mov [rbp - BPT_RIGHT], rdx
     cmp rsi, 2
     jne .bpt_error
 
     push rdi
+    sub rsp, 8
     mov rdi, [rdi]
     call bytes_like_ptr_len
+    add rsp, 8
     pop rdi
     test ecx, ecx
     jz .bpt_type
     mov [rbp - BPT_SELF], rax
     mov [rbp - BPT_SLEN], r10
-    push rdi
     mov rax, [rdi + 8]
     mov [rbp - BPT_SEP], rax            ; the object, for the refusal below
     mov rdi, rax
-    call bytes_like_ptr_len
-    pop rdi
-    test ecx, ecx
+    call PyObject_CheckBuffer
+    test eax, eax
     jz .bpt_arg_type
+    mov rdi, [rbp - BPT_SEP]
+    lea rsi, [rbp - BPT_VIEW]
+    mov edx, PyBUF_SIMPLE
+    call PyObject_GetBuffer
+    ERR_M1 .bpt_fail
+    mov rax, [rbp - BPT_VIEW + Py_buffer.buf]
+    mov r10, [rbp - BPT_VIEW + Py_buffer.len]
     mov [rbp - BPT_SEP], rax
     mov [rbp - BPT_NLEN], r10
     test r10, r10
@@ -1747,6 +1843,8 @@ DEF_FUNC bytes_partition_impl, BPT_FRAME
     call bytes_from_data
     mov rcx, [rbx + PyTupleObject.ob_item]
     mov [rcx + 16], rax
+    lea rdi, [rbp - BPT_VIEW]
+    call PyBuffer_Release
     mov rax, rbx
     pop rbx
     leave
@@ -1785,6 +1883,8 @@ DEF_FUNC bytes_partition_impl, BPT_FRAME
     mov rcx, [rbx + PyTupleObject.ob_item]
     add r8, 8
     mov [rcx + r8], rax
+    lea rdi, [rbp - BPT_VIEW]
+    call PyBuffer_Release
     mov rax, rbx
     pop rbx
     leave
@@ -1807,6 +1907,8 @@ DEF_FUNC bytes_partition_impl, BPT_FRAME
     jmp .bpt_fail
 .bpt_fail:
     lea rsp, [rbp - BPT_FRAME - 8]      ; whatever a site still had pushed
+    lea rdi, [rbp - BPT_VIEW]
+    call PyBuffer_Release
     xor eax, eax
     pop rbx
     leave
@@ -1850,8 +1952,9 @@ BR_NEWLEN equ 56
 BR_COUNT  equ 64            ; replacements still allowed; -1 is "no limit", and
                             ; while the argument is being parsed it holds the
                             ; raw Value, with 0 meaning it was not given
-BR_FRAME  equ 72            ; + 5 pushes = 112, 16-aligned -- replace reaches
-                            ; glibc through ap_malloc
+BR_OVIEW  equ BR_COUNT + Py_buffer_size ; 160
+BR_NVIEW  equ BR_OVIEW + Py_buffer_size ; 256
+BR_FRAME  equ 264           ; + 5 pushes = 304, 16-aligned
 
 DEF_FUNC bytes_method_replace, BR_FRAME
     push rbx
@@ -1859,6 +1962,8 @@ DEF_FUNC bytes_method_replace, BR_FRAME
     push r13
     push r14
     push r15
+    mov qword [rbp - BR_OVIEW + Py_buffer.obj], 0
+    mov qword [rbp - BR_NVIEW + Py_buffer.obj], 0
 
     ; The count is optional, which methods/init.asm has always registered
     ; (3, 4) for -- the implementation refused it, so `b"aaa".replace(b"a",
@@ -1891,15 +1996,28 @@ DEF_FUNC bytes_method_replace, BR_FRAME
     mov [rbp - BR_SELF], rax
     mov r14, r10                            ; self_len
     mov rdi, [rbp - BR_OLD]
-    call bytes_like_ptr_len
-    test ecx, ecx
+    call PyObject_CheckBuffer
+    test eax, eax
     jz .br_old_type
+    mov rdi, [rbp - BR_OLD]
+    lea rsi, [rbp - BR_OVIEW]
+    mov edx, PyBUF_SIMPLE
+    call PyObject_GetBuffer
+    ERR_M1 .br_fail
+    mov rax, [rbp - BR_OVIEW + Py_buffer.buf]
+    mov r15, [rbp - BR_OVIEW + Py_buffer.len]
     mov [rbp - BR_OLD], rax
-    mov r15, r10                            ; old_len
     mov rdi, [rbp - BR_NEW]
-    call bytes_like_ptr_len
-    test ecx, ecx
+    call PyObject_CheckBuffer
+    test eax, eax
     jz .br_new_type
+    mov rdi, [rbp - BR_NEW]
+    lea rsi, [rbp - BR_NVIEW]
+    mov edx, PyBUF_SIMPLE
+    call PyObject_GetBuffer
+    ERR_M1 .br_fail
+    mov rax, [rbp - BR_NVIEW + Py_buffer.buf]
+    mov r10, [rbp - BR_NVIEW + Py_buffer.len]
     mov [rbp - BR_NEW], rax
     mov [rbp - BR_NEWLEN], r10
 
@@ -2021,10 +2139,16 @@ DEF_FUNC bytes_method_replace, BR_FRAME
     mov rsi, [rbp - BR_WPOS]
     call bytes_from_data
     push rax
+    sub rsp, 8
 
     mov rdi, [rbp - BR_BUF]
     call ap_free
+    lea rdi, [rbp - BR_NVIEW]
+    call PyBuffer_Release
+    lea rdi, [rbp - BR_OVIEW]
+    call PyBuffer_Release
 
+    add rsp, 8
     pop rax
     pop r15
     pop r14
@@ -2093,6 +2217,14 @@ DEF_FUNC bytes_method_replace, BR_FRAME
     mov rdi, rbx
     mov rsi, r14
     call bytes_from_data
+    push rax
+    sub rsp, 8
+    lea rdi, [rbp - BR_NVIEW]
+    call PyBuffer_Release
+    lea rdi, [rbp - BR_OVIEW]
+    call PyBuffer_Release
+    add rsp, 8
+    pop rax
     pop r15
     pop r14
     pop r13
@@ -2119,6 +2251,10 @@ DEF_FUNC bytes_method_replace, BR_FRAME
     jmp .br_fail
 .br_fail:
     lea rsp, [rbp - BR_FRAME - 40]     ; whatever a site still had pushed
+    lea rdi, [rbp - BR_NVIEW]
+    call PyBuffer_Release
+    lea rdi, [rbp - BR_OVIEW]
+    call PyBuffer_Release
     xor eax, eax
     pop r15
     pop r14
@@ -2144,7 +2280,8 @@ BSP_RIGHT  equ 24           ; 1 for rsplit
 BSP_SEP    equ 32           ; the separator object, for the refusal
 BSP_SEPV   equ 40           ; resolved sep Value (0 = omitted/None)
 BSP_MAXV   equ 48           ; resolved maxsplit Value (0 = omitted)
-BSP_FRAME  equ 56           ; + 5 pushes = 96, 16-aligned
+BSP_VIEW   equ BSP_MAXV + Py_buffer_size ; 144
+BSP_FRAME  equ 152          ; + 5 pushes = 192, 16-aligned
 
 DEF_FUNC bytes_split_impl, BSP_FRAME
     push rbx
@@ -2152,6 +2289,7 @@ DEF_FUNC bytes_split_impl, BSP_FRAME
     push r13
     push r14
     push r15
+    mov qword [rbp - BSP_VIEW + Py_buffer.obj], 0
     mov [rbp - BSP_RIGHT], rdx
     mov qword [rbp - BSP_SEPV], 0
     mov qword [rbp - BSP_MAXV], 0
@@ -2252,17 +2390,19 @@ DEF_FUNC bytes_split_impl, BSP_FRAME
     je .bsp_no_sep
 
     ; Separator mode
-    push r12
-    sub rsp, 8
     mov rdi, rax
     mov [rbp - BSP_SEP], rdi
-    call bytes_like_ptr_len
-    add rsp, 8
-    pop r12
-    test ecx, ecx
+    call PyObject_CheckBuffer
+    test eax, eax
     jz .bsp_arg_type
-    mov r15, rax                ; separator data
-    mov [rbp - BSP_SEPLEN], r10 ; the slot, not rbp-8: that is the saved rbx
+    mov rdi, [rbp - BSP_SEP]
+    lea rsi, [rbp - BSP_VIEW]
+    mov edx, PyBUF_SIMPLE
+    call PyObject_GetBuffer
+    ERR_M1 .bsp_fail
+    mov r15, [rbp - BSP_VIEW + Py_buffer.buf]
+    mov rax, [rbp - BSP_VIEW + Py_buffer.len]
+    mov [rbp - BSP_SEPLEN], rax ; the slot, not rbp-8: that is the saved rbx
     jmp .bsp_by_sep
 
 .bsp_no_sep:
@@ -2422,6 +2562,8 @@ DEF_FUNC bytes_split_impl, BSP_FRAME
     pop rdi
     call obj_decref
 
+    lea rdi, [rbp - BSP_VIEW]
+    call PyBuffer_Release
     mov rax, r13
     pop r15
     pop r14
@@ -2529,6 +2671,8 @@ DEF_FUNC bytes_split_impl, BSP_FRAME
     jmp .bsp_wsr_loop
 
 .bsp_split_done:
+    lea rdi, [rbp - BSP_VIEW]
+    call PyBuffer_Release
     mov rax, r13
     pop r15
     pop r14
@@ -2596,6 +2740,8 @@ DEF_FUNC bytes_split_impl, BSP_FRAME
     jmp .bsp_fail
 .bsp_fail:
     lea rsp, [rbp - BSP_FRAME - 40]     ; whatever a site still had pushed
+    lea rdi, [rbp - BSP_VIEW]
+    call PyBuffer_Release
     xor eax, eax
     pop r15
     pop r14
@@ -2631,10 +2777,15 @@ END_FUNC bytes_method_rsplit
 BJ_SEP    equ 8
 BJ_LIST   equ 16
 BJ_TOTAL  equ 24
-BJ_BUF    equ 32
-BJ_WPOS   equ 40
+BJ_RES    equ 32
+BJ_ITEMS  equ 40        ; ap_malloc(count * 8) snapshot of owned Values
 BJ_TMP    equ 48        ; materialised sequence, owned, or 0
-BJ_FRAME  equ 72            ; + 5 pushes = 112, 16-aligned
+BJ_VIEWS  equ 56        ; ap_malloc(count * Py_buffer_size)
+BJ_COUNT  equ 64        ; item count
+BJ_ACQ    equ 72        ; number of acquired Py_buffers in BJ_VIEWS
+BJ_BADTYP equ 80        ; type name cstr for .bj_bad_item
+BJ_SVIEW  equ 80 + Py_buffer_size ; 176 (Py_buffer for separator)
+BJ_FRAME  equ 184       ; + 5 pushes = 224, 16-aligned
 
 ; Release the sequence bytes.join() materialised for itself, if it made one.
 %macro BJ_RELEASE_TMP 0
@@ -2667,6 +2818,11 @@ DEF_FUNC bytes_method_join, BJ_FRAME
     mov [rbp - BJ_SEP], rax
     mov [rbp - BJ_LIST], rcx
     mov qword [rbp - BJ_TMP], 0
+    mov qword [rbp - BJ_ITEMS], 0
+    mov qword [rbp - BJ_VIEWS], 0
+    mov qword [rbp - BJ_COUNT], 0
+    mov qword [rbp - BJ_ACQ], 0
+    mov qword [rbp - BJ_SVIEW + Py_buffer.obj], 0
 
     ; The loop below indexes ob_item directly, so check that the operand is a
     ; heap pointer to a list or tuple before dereferencing ob_type; any other
@@ -2712,45 +2868,84 @@ DEF_FUNC bytes_method_join, BJ_FRAME
     mov [rbp - BJ_LIST], rax
     mov rcx, rax
 .bj_seq_ready:
+    ; Snapshot item references under OBJ_LOCK so the lock is never held
+    ; across __buffer__ callbacks or allocation/release.
     OBJ_LOCK rcx
-    ; Get count
     mov r12, [rcx + PyListObject.ob_size]   ; count
     test r12, r12
     jz .bj_unlock_empty
+    mov [rbp - BJ_COUNT], r12
+    lea rdi, [r12 * 8]
+    call ap_malloc
+    mov [rbp - BJ_ITEMS], rax
+    mov rcx, [rbp - BJ_LIST]
+    mov rdx, [rcx + PyListObject.ob_item]
+    xor r8d, r8d
+.bj_snap_loop:
+    cmp r8, r12
+    jge .bj_snap_done
+    mov r9, [rdx + r8 * 8]
+    mov [rax + r8 * 8], r9
+    V_TEST_PTR r9, r10
+    ja .bj_snap_next
+    test r9, r9
+    jz .bj_snap_next
+    INCREF r9
+.bj_snap_next:
+    inc r8
+    jmp .bj_snap_loop
+.bj_snap_done:
+    OBJ_UNLOCK rcx
 
-    ; Compute total length: sum of all item sizes + (count-1)*sep_len
+    ; Acquire separator buffer.
     mov rdi, [rbp - BJ_SEP]
-    call bytes_like_ptr_len
-    test ecx, ecx
-    jz .bj_unlock_item_error
-    mov r14, r10                            ; sep_len
+    call PyObject_CheckBuffer
+    test eax, eax
+    jz .bj_item_error
+    mov rdi, [rbp - BJ_SEP]
+    lea rsi, [rbp - BJ_SVIEW]
+    mov edx, PyBUF_SIMPLE
+    call PyObject_GetBuffer
+    ERR_M1 .bj_fail
+    mov r14, [rbp - BJ_SVIEW + Py_buffer.len]   ; sep_len
 
+    ; Allocate Py_buffer array for all items.
+    imul rdi, r12, Py_buffer_size
+    call ap_malloc
+    mov [rbp - BJ_VIEWS], rax
+
+    ; Acquire buffer for each item and sum lengths.
     xor r13d, r13d              ; total = 0
-    xor ecx, ecx               ; index = 0
+    xor ebx, ebx                ; index = 0
 .bj_len_loop:
-    cmp rcx, r12
+    cmp rbx, r12
     jge .bj_len_done
-    mov rax, [rbp - BJ_LIST]
-    mov rax, [rax + PyListObject.ob_item]
-    mov rax, [rax + rcx * 8]  ; item Value (8-byte stride)
-    ; Each item must really be bytes-like: its length is read and its data
-    ; copied, so a str item produced garbage rather than TypeError -- and a
-    ; bytearray item, whose bytes are out of line, produced garbage too.
-    push rcx
-    push r12
-    push r13
-    sub rsp, 8
-    mov rdi, rax
-    call bytes_like_ptr_len
-    mov r9d, ecx                ; the answer, before the pops take rcx back
-    add rsp, 8
-    pop r13
-    pop r12
-    pop rcx
-    test r9d, r9d
+    mov rax, [rbp - BJ_ITEMS]
+    mov r15, [rax + rbx * 8]    ; item Value
+    mov rdi, r15
+    call PyObject_CheckBuffer
+    test eax, eax
     jz .bj_bad_item
-    add r13, r10
-    inc rcx
+    imul rsi, rbx, Py_buffer_size
+    add rsi, [rbp - BJ_VIEWS]
+    mov rdi, r15
+    mov edx, PyBUF_SIMPLE
+    call PyObject_GetBuffer     ; err: cleared and converted to TypeError below
+    test eax, eax
+    jz .bj_item_ok
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .bj_bad_item
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+    jmp .bj_bad_item
+.bj_item_ok:
+    lea rax, [rbx + 1]
+    mov [rbp - BJ_ACQ], rax
+    imul rax, rbx, Py_buffer_size
+    add rax, [rbp - BJ_VIEWS]
+    add r13, [rax + Py_buffer.len]
+    inc rbx
     jmp .bj_len_loop
 .bj_len_done:
     ; Add separator lengths: (count-1) * sep_len
@@ -2758,76 +2953,101 @@ DEF_FUNC bytes_method_join, BJ_FRAME
     dec rax
     imul rax, r14
     add r13, rax
-    mov [rbp - BJ_TOTAL], r13
 
-    ; Allocate buffer
+    ; Allocate result bytes directly and copy into its payload.
     mov rdi, r13
-    call ap_malloc
-    mov [rbp - BJ_BUF], rax
-    mov qword [rbp - BJ_WPOS], 0
+    call bytes_new
+    mov [rbp - BJ_RES], rax
+    lea r15, [rax + PyBytesObject.data]
 
-    ; Copy data
-    xor r15d, r15d              ; item index
+    xor ebx, ebx                ; item index
 .bj_copy_loop:
-    cmp r15, r12
+    cmp rbx, r12
     jge .bj_make_bytes
-
-    ; Insert separator before all items except first
-    test r15, r15
+    test rbx, rbx
     jz .bj_no_sep
-    mov rdi, [rbp - BJ_SEP]
-    call bytes_like_ptr_len
-    mov rcx, r10
-    test rcx, rcx
+    test r14, r14
     jz .bj_no_sep
-    push rcx
-    mov rsi, rax
-    mov rdi, [rbp - BJ_BUF]
-    add rdi, [rbp - BJ_WPOS]
-    mov rdx, rcx
+    mov rdi, r15
+    mov rsi, [rbp - BJ_SVIEW + Py_buffer.buf]
+    mov rdx, r14
     call ap_memcpy
-    pop rcx
-    add [rbp - BJ_WPOS], rcx
+    add r15, r14
 .bj_no_sep:
-    ; Copy item bytes
-    mov rax, [rbp - BJ_LIST]
-    mov rax, [rax + PyListObject.ob_item]
-    mov rdi, [rax + r15 * 8]  ; item Value (8-byte stride)
-    call bytes_like_ptr_len
-    mov rcx, r10
-    test rcx, rcx
+    imul rax, rbx, Py_buffer_size
+    add rax, [rbp - BJ_VIEWS]
+    mov rdx, [rax + Py_buffer.len]
+    test rdx, rdx
     jz .bj_next_item
-    push rcx
-    mov rsi, rax
-    mov rdi, [rbp - BJ_BUF]
-    add rdi, [rbp - BJ_WPOS]
-    mov rdx, rcx
+    mov rsi, [rax + Py_buffer.buf]
+    mov rdi, r15
+    push rdx
+    sub rsp, 8
     call ap_memcpy
-    pop rcx
-    add [rbp - BJ_WPOS], rcx
+    add rsp, 8
+    pop rdx
+    add r15, rdx
 .bj_next_item:
-    inc r15
+    inc rbx
     jmp .bj_copy_loop
 
 .bj_make_bytes:
-    mov rcx, [rbp - BJ_LIST]
-    OBJ_UNLOCK rcx
-    mov rdi, [rbp - BJ_BUF]
-    mov rsi, [rbp - BJ_TOTAL]
-    call bytes_from_data
-    push rax
-
-    mov rdi, [rbp - BJ_BUF]
-    call ap_free
-    BJ_RELEASE_TMP
-
-    pop rax
+    call .bj_cleanup
+    mov rax, [rbp - BJ_RES]
     pop r15
     pop r14
     pop r13
     pop r12
     pop rbx
     leave
+    ret
+
+.bj_cleanup:
+    sub rsp, 8                  ; maintain 16-byte stack alignment for calls
+    mov r12, [rbp - BJ_VIEWS]
+    test r12, r12
+    jz .bj_cl_sview
+    mov rbx, [rbp - BJ_ACQ]
+    xor r13d, r13d
+.bj_cl_vloop:
+    cmp r13, rbx
+    jge .bj_cl_vfree
+    imul rdi, r13, Py_buffer_size
+    add rdi, r12
+    call PyBuffer_Release
+    inc r13
+    jmp .bj_cl_vloop
+.bj_cl_vfree:
+    mov rdi, r12
+    call ap_free
+    mov qword [rbp - BJ_VIEWS], 0
+.bj_cl_sview:
+    lea rdi, [rbp - BJ_SVIEW]
+    call PyBuffer_Release
+    mov r12, [rbp - BJ_ITEMS]
+    test r12, r12
+    jz .bj_cl_tmp
+    mov rbx, [rbp - BJ_COUNT]
+    xor r13d, r13d
+.bj_cl_iloop:
+    cmp r13, rbx
+    jge .bj_cl_ifree
+    mov rdi, [r12 + r13 * 8]
+    V_TEST_PTR rdi, rax
+    ja .bj_cl_inext
+    test rdi, rdi
+    jz .bj_cl_inext
+    call obj_decref
+.bj_cl_inext:
+    inc r13
+    jmp .bj_cl_iloop
+.bj_cl_ifree:
+    mov rdi, r12
+    call ap_free
+    mov qword [rbp - BJ_ITEMS], 0
+.bj_cl_tmp:
+    BJ_RELEASE_TMP
+    add rsp, 8
     ret
 
 .bj_unlock_empty:
@@ -2845,35 +3065,22 @@ DEF_FUNC bytes_method_join, BJ_FRAME
     leave
     ret
 
-.bj_unlock_item_error:
-    mov rcx, [rbp - BJ_LIST]
-    OBJ_UNLOCK rcx
-    jmp .bj_item_error
-
 .bj_error:
     SET_EXC exc_TypeError_type, "join() argument must be a list of bytes"
     jmp .bj_fail
 
 .bj_bad_item:
-    mov [rbp - BJ_TOTAL], rcx
-    mov rax, [rbp - BJ_LIST]
-    mov rax, [rax + PyListObject.ob_item]
-    mov rcx, [rbp - BJ_TOTAL]
-    mov rax, [rax + rcx*8]
-    V_TEST_PTR rax, rdx
-    ja .bj_name_int
+    mov [rbp - BJ_TOTAL], rbx
+    mov rdi, r15
+    call value_type
     test rax, rax
     jz .bj_name_int
-    mov rax, [rax + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_name]
     jmp .bj_name_have
 .bj_name_int:
     lea rax, [rel bj_name_int]
 .bj_name_have:
-    mov rcx, [rbp - BJ_LIST]
-    OBJ_UNLOCK rcx
-    mov [rbp - BJ_WPOS], rax
-    BJ_RELEASE_TMP
+    mov [rbp - BJ_BADTYP], rax
     lea rdi, [rel bj_msg_item]
     mov rsi, [rbp - BJ_TOTAL]
     call bj_append_i64
@@ -2881,7 +3088,7 @@ DEF_FUNC bytes_method_join, BJ_FRAME
     lea rsi, [rel bj_msg_expected]
     call bj_append_cstr
     mov rdi, rax
-    mov rsi, [rbp - BJ_WPOS]
+    mov rsi, [rbp - BJ_BADTYP]
     call bj_append_typename
     lea rdi, [rel exc_TypeError_type]
     TS_LEA rsi, ts_errbuf
@@ -2893,6 +3100,7 @@ DEF_FUNC bytes_method_join, BJ_FRAME
     ; NULL is what says so.
 .bj_fail:
     lea rsp, [rbp - BJ_FRAME - 40]      ; whatever a site still had pushed
+    call .bj_cleanup
     xor eax, eax
     xor edx, edx
     pop r15
@@ -2908,7 +3116,6 @@ DEF_FUNC bytes_method_join, BJ_FRAME
     jmp .bj_fail
 
 .bj_item_error:
-    BJ_RELEASE_TMP
     SET_EXC exc_TypeError_type, "sequence item: expected a bytes-like object"
     jmp .bj_fail
 END_FUNC bytes_method_join

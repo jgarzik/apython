@@ -19,8 +19,6 @@ extern int_is_integer
 extern int_unwrap
 extern type_is_subtype
 extern hash_not_implemented
-extern io_buffer_released
-extern io_buffer_acquired
 extern ap_memcmp
 extern ap_memmove
 extern exc_MemoryError_type
@@ -45,6 +43,9 @@ extern exc_TypeError_type
 extern exc_ValueError_type
 extern exc_NotImplementedError_type
 extern int_type
+extern PyObject_CheckBuffer
+extern PyObject_GetBuffer
+extern PyBuffer_Release
 extern obj_as_index
 extern obj_as_index_seq
 extern bool_type
@@ -356,9 +357,11 @@ section .text
 ;; Fails: -1
 ;; ============================================================================
 BCN_ARG   equ 8             ; the operand as it arrived, for the refusal
-BCN_FRAME equ 48            ; + 4 pushes = 80, 16-aligned
+BCN_VIEW  equ BCN_ARG + Py_buffer_size  ; 104
+BCN_FRAME equ 112           ; + 4 pushes = 144, 16-aligned
 DEF_FUNC bytes_contains, BCN_FRAME
     mov [rbp - BCN_ARG], rsi
+    mov qword [rbp - BCN_VIEW + Py_buffer.obj], 0
     push rbx
     push r12
     push r13
@@ -377,11 +380,16 @@ DEF_FUNC bytes_contains, BCN_FRAME
     jmp .bc_byte
 .bc_try_bytes_like:
     mov rdi, rsi
-    call bytes_like_ptr_len
-    test ecx, ecx
+    call PyObject_CheckBuffer
+    test eax, eax
     jz .bc_type_error
-    mov r14, rax                ; needle data
-    mov r12, r10                ; needle length
+    mov rdi, [rbp - BCN_ARG]
+    lea rsi, [rbp - BCN_VIEW]
+    mov edx, PyBUF_SIMPLE
+    call PyObject_GetBuffer
+    ERR_M1 .bc_err_ret
+    mov r14, [rbp - BCN_VIEW + Py_buffer.buf]
+    mov r12, [rbp - BCN_VIEW + Py_buffer.len]
     jmp .bc_sub_have_ptr
 .bc_byte:
     mov rdi, rsi
@@ -449,6 +457,8 @@ DEF_FUNC bytes_contains, BCN_FRAME
     jmp .bc_sub_outer
 
 .bc_found:
+    lea rdi, [rbp - BCN_VIEW]
+    call PyBuffer_Release
     mov eax, 1
     pop r14
     pop r13
@@ -458,6 +468,8 @@ DEF_FUNC bytes_contains, BCN_FRAME
     ret
 
 .bc_not_found:
+    lea rdi, [rbp - BCN_VIEW]
+    call PyBuffer_Release
     xor eax, eax
     pop r14
     pop r13
@@ -475,7 +487,10 @@ DEF_FUNC bytes_contains, BCN_FRAME
 
 .bc_range_error:
     SET_EXC exc_ValueError_type, "byte must be in range(0, 256)"
+.bc_err_ret:
 .bc_fail:
+    lea rdi, [rbp - BCN_VIEW]
+    call PyBuffer_Release
     mov rax, -1                 ; as sq_contains says it
     pop r14
     pop r13
@@ -862,7 +877,9 @@ extern bool_false
 ;; is what makes one added arm reach all forty-odd callers: memoryview(),
 ;; bytes(), FileIO.write, marshal, sre and the bytes methods.
 ;; ============================================================================
-DEF_FUNC bytes_like_ptr_len, 8            ; 1 push, so rsp is 16-aligned
+BPL_VIEW  equ 96
+BPL_FRAME equ 104               ; + 1 push (rbx) = 112, 16-aligned
+DEF_FUNC bytes_like_ptr_len, BPL_FRAME
     push rbx
     ; A Value, which may be an int or a float immediate -- sq_concat and
     ; tp_richcompare are both called with whatever the other operand was.
@@ -882,9 +899,7 @@ DEF_FUNC bytes_like_ptr_len, 8            ; 1 push, so rsp is 16-aligned
     cmp rax, rcx
     je .bpl_memoryview
 
-    ; A subclass counts.  There is no family flag for either, so the answer
-    ; comes from the MRO -- and without this `B(bytes)(b"xy") == b"xy"` was
-    ; False, because the comparison declined and identity took over.
+    ; Subclasses of bytes / bytearray use fast direct field access.
     mov rdi, rax
     lea rsi, [rel bytes_type]
     call type_is_subtype
@@ -896,23 +911,45 @@ DEF_FUNC bytes_like_ptr_len, 8            ; 1 push, so rsp is 16-aligned
     test eax, eax
     jnz .bpl_bytearray_sub
 
-    ; Neither, and no subclass of either: ask the TYPE where its bytes are.
-    ; That is what tp_as_buffer is for, and it is how array -- or any exporter
-    ; added later -- becomes readable by every one of this function's forty-odd
-    ; callers at once, instead of each learning the type by name.
+    ; Native PyBufferProcs exporters (excluding PEP 688 Python __buffer__
+    ; whose temporary view would be released on return).
     mov rax, [rbx + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_as_buffer]
     test rax, rax
     jz .bpl_no
-    mov rdi, rbx
-    mov esi, BUF_GET            ; read it and be done; no view outlives this
-    call rax
-    test ecx, ecx
+    mov rcx, [rax + PyBufferProcs.bf_getbuffer]
+    test rcx, rcx
     jz .bpl_no
-    mov r10, rdx                ; the slot answers in rdx; this returns in r10
-    pop rbx
-    leave
-    ret
+    extern slot_bf_getbuffer
+    lea rdx, [rel slot_bf_getbuffer]
+    cmp rcx, rdx
+    je .bpl_no
+    mov rdi, rbx
+    lea rsi, [rbp - BPL_VIEW]
+    mov qword [rsi + Py_buffer.obj], 0
+    xor edx, edx                ; PyBUF_SIMPLE
+    call rcx
+    test eax, eax
+    js .bpl_slot_err
+    mov rax, [rbp - BPL_VIEW + Py_buffer.buf]
+    mov r10, [rbp - BPL_VIEW + Py_buffer.len]
+    push rax
+    push r10
+    lea rdi, [rbp - BPL_VIEW]
+    extern PyBuffer_Release
+    call PyBuffer_Release
+    pop r10
+    pop rax
+    jmp .bpl_yes
+
+.bpl_slot_err:
+    ; bytes_like_ptr_len declines without leaving an exception pending
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .bpl_no
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+    jmp .bpl_no
 
 .bpl_bytearray_sub:
     mov rdi, rbx
@@ -933,18 +970,11 @@ DEF_FUNC bytes_like_ptr_len, 8            ; 1 push, so rsp is 16-aligned
     lea rax, [rel bytearray_empty_data]
     jmp .bpl_yes
 .bpl_memoryview:
-    ; release() zeroes mv_buf and leaves mv_len alone, so reject a released view
-    ; here before any caller dereferences mv_buf (callers that should raise
-    ; instead of declining check memoryview_check first).
+    test qword [rdi + PyMemoryViewObject.mv_flags], MV_FLAG_RELEASED
+    jnz .bpl_no
+    test qword [rdi + PyMemoryViewObject.mv_flags], MV_FLAG_C_CONTIG
+    jz .bpl_no
     mov rax, [rdi + PyMemoryViewObject.mv_buf]
-    cmp rax, MV_RELEASED
-    je .bpl_no
-    ; A strided view has no contiguous run to point at: mv_buf is its first
-    ; item and the rest are mv_stride items apart, in either direction.  It
-    ; declines here and is materialised by the one caller that can --
-    ; memoryview's own tp_richcompare, which copies before it compares.
-    cmp qword [rdi + PyMemoryViewObject.mv_stride], 1
-    jne .bpl_no
     mov r10, [rdi + PyMemoryViewObject.mv_len]
 .bpl_yes:
     mov ecx, 1
@@ -1770,7 +1800,9 @@ section .text
 ;; raised TypeError; only the constant-folded form worked.
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC bytes_concat
+BCAT_VIEW  equ 96
+BCAT_FRAME equ 96               ; + 4 pushes (rbx,r12,r13,r14) = 128, 16-aligned
+DEF_FUNC bytes_concat, BCAT_FRAME
     BINOP_REQUIRE_LEFT bytes_type, TYPE_FLAG_BYTES_SUBCLASS, 1
     push rbx
     push r12
@@ -1778,6 +1810,7 @@ DEF_FUNC bytes_concat
     push r14
     mov rbx, rdi
     mov r12, rsi
+    mov qword [rbp - BCAT_VIEW + Py_buffer.obj], 0
 
     V_TEST_PTR rbx, rax
     ja .bc_type_error
@@ -1821,11 +1854,25 @@ DEF_FUNC bytes_concat
     jmp .bc_right_done
 .bc_right_buf:
     mov rdi, r12
-    call bytes_like_ptr_len     ; rax = data, r10 = len, ecx = 1 if bytes-like
-    test ecx, ecx
+    extern PyObject_CheckBuffer
+    call PyObject_CheckBuffer
+    test eax, eax
     jz .bc_type_error
-    mov r12, rax
-    mov r14, r10
+    mov rdi, r12
+    lea rsi, [rbp - BCAT_VIEW]
+    xor edx, edx                ; PyBUF_SIMPLE
+    call PyObject_GetBuffer     ; err: cleared and converted to TypeError below
+    test eax, eax
+    jns .bc_buf_ok
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .bc_type_error
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+    jmp .bc_type_error
+.bc_buf_ok:
+    mov r12, [rbp - BCAT_VIEW + Py_buffer.buf]
+    mov r14, [rbp - BCAT_VIEW + Py_buffer.len]
 .bc_right_done:
 
     mov r13, [rbx + PyBytesObject.ob_size]
@@ -1843,6 +1890,11 @@ DEF_FUNC bytes_concat
     mov rsi, r12
     mov rdx, r14
     call ap_memcpy
+    cmp qword [rbp - BCAT_VIEW + Py_buffer.obj], 0
+    je .bc_ret
+    lea rdi, [rbp - BCAT_VIEW]
+    call PyBuffer_Release
+.bc_ret:
     mov rax, r13
     pop r14
     pop r13
@@ -1855,6 +1907,7 @@ DEF_FUNC bytes_concat
     mov rsi, r12
     CSTRING rdi, `can't concat \x01 to bytes`
     call set_type_error_with_name
+.bc_fail_ret:
     RET_NULL
     pop r14
     pop r13
@@ -2249,75 +2302,24 @@ extern str_set_length
     je .bls_need_encoding
 
 .bls_try_buffer:
-    ; A buffer EXPORTER is copied as bytes, not iterated as a sequence of
-    ; ints.  CPython's bytes() asks for the buffer first, so
-    ; bytes(array('i', [1, 2])) is the array's eight raw bytes -- here it fell
-    ; through to the iterable road and answered b'\x01\x02', two bytes taken
-    ; from the two ITEMS.  The explicit arms above are bytes, bytearray and
-    ; memoryview; this is everything else that can hand over a run of bytes.
-    mov rax, [rax + PyTypeObject.tp_as_buffer]
-    test rax, rax
-    jz .bls_dunder_buffer
-    jmp .bls_copy_buffer
-
-.bls_dunder_buffer:
-    ; ...and a class written in Python exports through __buffer__ (PEP 688);
-    ; its view is then laid out end to end like any other memoryview.
-    extern memoryview_from_dunder_buffer
-    call memoryview_from_dunder_buffer
-    test rax, rax
-    jnz .bls_dunder_view
-    test ecx, ecx
-    jnz .bls_propagate          ; __buffer__ raised
+    ; Copy any PyBufferProcs exporter (native or PEP 688) in C order.
     mov rdi, [rbp - BLS_ARGS]
     mov rdi, [rdi]
-    jmp .bls_iterable
-.bls_dunder_view:
-    push rax
-    sub rsp, 8
-    mov rdi, rax
-    call memoryview_as_bytes  ; err: tested below, once the view is released
-    add rsp, 8
-    pop rdi
-    push rax
-    sub rsp, 8
-    call obj_decref             ; the view; its bytes are copied out
-    add rsp, 8
-    pop rax
-    test rax, rax
-    jz .bls_fail                ; __buffer__ answered a released view
-    mov [rbp - BLS_LIST], rax   ; released below, with the list's arm
-    mov rbx, [rax + PyBytesObject.ob_size]
-    lea r12, [rax + PyBytesObject.data]
-    jmp .bls_copy
-
-.bls_copy_buffer:
-    ; bytes_like_ptr_len asks the slot and hands back (data, length); the copy
-    ; below is the same one the bytes and bytearray arms make.
-    mov rdi, [rbp - BLS_ARGS]
-    mov rdi, [rdi]
-    call bytes_like_ptr_len
+    extern buffer_copy_bytes
+    call buffer_copy_bytes
     test ecx, ecx
-    jz .bls_iterable            ; the slot declined after all
-    test r10, r10
+    js .bls_propagate
+    jz .bls_not_buf
+    test rdx, rdx
     jz .bls_empty
-    mov rbx, rax                ; the source bytes
-    mov r12, r10                ; and how many
-    lea rdi, [r12 + 8]
-    call ap_malloc
-    test rax, rax
-    jz .bls_empty
-    push rax
-    mov rdi, rax
-    mov rsi, rbx
-    mov rdx, r12
-    call ap_memcpy
-    pop rax
-    mov rdx, r12
     pop r12
     pop rbx
     leave
     ret
+.bls_not_buf:
+    mov rdi, [rbp - BLS_ARGS]
+    mov rdi, [rdi]
+    jmp .bls_iterable
 
 .bls_empty:
     xor eax, eax
@@ -3272,9 +3274,8 @@ bytes_type:
     dq 0                        ; tp_clear
     dq 0 ; tp_dictoffset
     dq 0                        ; tp_tailslots
-    dq 0                        ; tp_as_buffer
-
-; bytes_iter type object
+    extern bytes_as_buffer
+    dq bytes_as_buffer          ; tp_as_buffer
 align 8
 global bytes_iter_type
 bytes_iter_type:

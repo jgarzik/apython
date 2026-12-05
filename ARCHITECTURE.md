@@ -201,9 +201,9 @@ relies on these contracts:
 |------|------------------|
 | `tp_call` (all builtin functions & methods), `tp_new` (`edx = 0` too), `tp_repr`, `tp_str`, `tp_iter`, unary number slots, `nb_index` / `nb_int` / `nb_float`, `mp_subscript`, `sq_item` | `0` |
 | `tp_getattr`, `tp_richcompare`, binary number slots, `sq_concat` / `sq_repeat`, `tp_iternext` | `0` **and** exception pending (`0` alone = absent / `NotImplemented` / exhausted) |
-| `tp_hash`, `sq_length`, `mp_length` | `-1` in all 64 bits of `rax`, and exception pending |
+| `tp_hash`, `sq_length`, `mp_length`, `bf_getbuffer` | `-1` in all 64 bits of `rax`, and exception pending |
 | `nb_bool`, `sq_contains`, `tp_setattr`, `mp_ass_subscript`, `sq_ass_item`, getset setter | `-1` and exception pending (callers sign-extend `eax`) |
-| `tp_as_buffer`, `tp_dealloc`, `tp_traverse`, `tp_clear` | Cannot fail (`tp_dealloc` swallows errors as unraisable) |
+| `bf_releasebuffer`, `tp_dealloc`, `tp_traverse`, `tp_clear` | Cannot fail (`bf_releasebuffer` and `tp_dealloc` report errors as unraisable) |
 
 `op_call` converts a `0` return with no pending exception into `SystemError`.
 `type_call` releases the half-built instance if `__new__` or `__init__` returns `0`.

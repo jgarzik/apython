@@ -166,34 +166,133 @@ struc PyByteArrayObject
     .ob_exports: resq 1   ; +48: live memoryviews over it, which block a resize
 endstruc
 
-; MemoryView object — reference to a slice of a bytes-like object
-struc PyMemoryViewObject
+; Buffer protocol method table (CPython PyBufferProcs).
+; PyTypeObject.tp_as_buffer points here (or 0 when the type exports no buffer).
+struc PyBufferProcs
+    .bf_getbuffer:     resq 1   ; +0:  (rdi=obj, rsi=Py_buffer*, edx=flags) -> eax=0 ok, -1 err
+    .bf_releasebuffer: resq 1   ; +8:  (rdi=obj, rsi=Py_buffer*) -> void (may be 0)
+endstruc
+
+; Buffer descriptor (CPython Py_buffer), 96 bytes (16-byte aligned).
+; Includes inline 1D small_shape/small_stride storage so 1D exporters avoid
+; heap allocations when filling shape/strides.
+struc Py_buffer
+    .buf:          resq 1       ; +0:  void* data pointer
+    .obj:          resq 1       ; +8:  owned PyObject* exporter (0 if released/none)
+    .len:          resq 1       ; +16: total byte length (i64)
+    .itemsize:     resq 1       ; +24: byte size of one item (i64)
+    .readonly:     resd 1       ; +32: 1 = read-only, 0 = writable
+    .ndim:         resd 1       ; +36: number of dimensions (0..64)
+    .format:       resq 1       ; +40: C string format (e.g. "B"), or 0
+    .shape:        resq 1       ; +48: i64[ndim] pointer, or 0
+    .strides:      resq 1       ; +56: i64[ndim] pointer (in BYTES), or 0
+    .suboffsets:   resq 1       ; +64: i64[ndim] pointer, or 0
+    .internal:     resq 1       ; +72: exporter-private pointer
+    .small_shape:  resq 1       ; +80: inline 1D shape[0] storage
+    .small_stride: resq 1       ; +88: inline 1D strides[0] storage
+endstruc
+
+; CPython PyBUF_* request flags (match inspect.BufferFlags)
+PyBUF_SIMPLE         equ 0x0000
+PyBUF_WRITABLE       equ 0x0001
+PyBUF_FORMAT         equ 0x0004
+PyBUF_ND             equ 0x0008
+PyBUF_STRIDES        equ (0x0010 | PyBUF_ND)
+PyBUF_C_CONTIGUOUS   equ (0x0020 | PyBUF_STRIDES)
+PyBUF_F_CONTIGUOUS   equ (0x0040 | PyBUF_STRIDES)
+PyBUF_ANY_CONTIGUOUS equ (0x0080 | PyBUF_STRIDES)
+PyBUF_INDIRECT       equ (0x0100 | PyBUF_STRIDES)
+
+PyBUF_CONTIG         equ (PyBUF_ND | PyBUF_WRITABLE)
+PyBUF_CONTIG_RO      equ (PyBUF_ND)
+PyBUF_STRIDED        equ (PyBUF_STRIDES | PyBUF_WRITABLE)
+PyBUF_STRIDED_RO     equ (PyBUF_STRIDES)
+PyBUF_RECORDS        equ (PyBUF_STRIDES | PyBUF_WRITABLE | PyBUF_FORMAT)
+PyBUF_RECORDS_RO     equ (PyBUF_STRIDES | PyBUF_FORMAT)
+PyBUF_FULL           equ (PyBUF_INDIRECT | PyBUF_WRITABLE | PyBUF_FORMAT)
+PyBUF_FULL_RO        equ (PyBUF_INDIRECT | PyBUF_FORMAT)
+
+PyBUF_MAX_NDIM       equ 64
+
+; Managed buffer object (CPython _PyManagedBufferObject): owns one master
+; Py_buffer shared across a memoryview and its slices/casts/toreadonly views.
+struc PyManagedBufferObject
     .ob_ref_local:  resd 1
     .ob_ref_shared: resd 1
     .ob_tid:        resd 1
     .ob_mutex:      resd 1
     .ob_type:       resq 1
-    .mv_source: resq 1    ; +24: the source object, strong; 0 once released
-    .mv_buf:    resq 1    ; +32: the start of the data; 0 once released
-    .mv_len:    resq 1    ; +40: the view's length in BYTES, not items
-    .mv_itemsize: resq 1  ; +48: bytes per item, 1 unless cast()
-    .mv_format:   resq 1  ; +56: the one-character format, as a C string
-    .mv_readonly: resq 1  ; +64: 1 for a view over bytes
-    ; The step between items, in ITEMS, signed.  1 for every view that comes
-    ; from a buffer or from a contiguous slice; anything else is what `mv[::2]`
-    ; and `mv[::-1]` produce, and mv_buf then points at the FIRST item of the
-    ; view rather than at the lowest address in it.  MV_ITEM_ADDR is the one
-    ; place that knows, and mv_stride == 1 is what `c_contiguous` answers and
-    ; what anything handing the raw pointer to a syscall has to insist on.
-    .mv_stride:   resq 1  ; +72
-    .mv_exports:  resq 1  ; blocking I/O borrows the view's buffer
-    .mv_hash:     resq 1  ; cached hash (-1 if not yet computed; survives release)
+    .mb_exports:    resq 1      ; +24: count of live memoryviews sharing this mbuf
+    .mb_flags:      resq 1      ; +32: MB_RELEASED
+    .mb_master:     resb Py_buffer_size ; +40..+135: master Py_buffer
 endstruc
 
-; A released memoryview: mv_buf is 0 and every operation raises.  The source
-; reference is dropped at that moment rather than at dealloc, which is the
-; point of release() -- it lets the buffer's owner resize again.
-MV_RELEASED equ 0
+MB_RELEASED equ 0x0001
+
+; PEP 688 _buffer_wrapper object: owns the inner memoryview returned by
+; __buffer__ and the exporter object so PyBuffer_Release invokes
+; __release_buffer__ with the exact inner view.
+struc PyBufferWrapperObject
+    .ob_ref_local:  resd 1
+    .ob_ref_shared: resd 1
+    .ob_tid:        resd 1
+    .ob_mutex:      resd 1
+    .ob_type:       resq 1
+    .bw_mv:         resq 1      ; +24: owned memoryview returned by __buffer__
+    .bw_obj:        resq 1      ; +32: owned exporter object
+endstruc
+
+; BytesIO.getbuffer() exporter proxy (_io._BytesIOBuffer)
+struc PyBytesIOBufObject
+    .ob_ref_local:  resd 1
+    .ob_ref_shared: resd 1
+    .ob_tid:        resd 1
+    .ob_mutex:      resd 1
+    .ob_type:       resq 1
+    .biob_bio:      resq 1      ; +24: owned PyBytesIOObject*
+endstruc
+
+; Native pickle.PickleBuffer (PEP 574 out-of-band buffer wrapper)
+struc PyPickleBufferObject
+    .ob_ref_local:  resd 1
+    .ob_ref_shared: resd 1
+    .ob_tid:        resd 1
+    .ob_mutex:      resd 1
+    .ob_type:       resq 1
+    .pb_view:       resb Py_buffer_size ; +24..+119: exported Py_buffer
+endstruc
+
+; MemoryView object — reference to a slice/cast of a buffer-protocol exporter
+struc PyMemoryViewObject
+    .ob_ref_local:    resd 1
+    .ob_ref_shared:   resd 1
+    .ob_tid:          resd 1
+    .ob_mutex:        resd 1
+    .ob_type:         resq 1
+    .mv_mbuf:         resq 1    ; +24: owned PyManagedBufferObject*, or 0 once released
+    .mv_buf:          resq 1    ; +32: data start pointer (0 once released)
+    .mv_len:          resq 1    ; +40: view length in BYTES
+    .mv_itemsize:     resq 1    ; +48: bytes per item
+    .mv_format:       resq 1    ; +56: struct format C string
+    .mv_readonly:     resq 1    ; +64: 1 if read-only, 0 if writable
+    .mv_stride:       resq 1    ; +72: 1D step in ITEMS (signed), valid when ndim==1
+    .mv_exports:      resq 1    ; +80: active buffer exports from this memoryview
+    .mv_hash:         resq 1    ; +88: cached hash (-1 if uncomputed; survives release)
+    .mv_flags:        resq 1    ; +96: MV_FLAG_* bits
+    .mv_ndim:         resq 1    ; +104: number of dimensions (0..64)
+    .mv_shape:        resq 1    ; +112: i64[ndim] pointer (or 0 when ndim==0)
+    .mv_strides:      resq 1    ; +120: i64[ndim] pointer in BYTES (or 0 when ndim==0)
+    .mv_small_shape:  resq 1    ; +128: inline shape[0] for 1D views
+    .mv_small_stride: resq 1    ; +136: inline strides[0] (bytes) for 1D views
+endstruc
+
+MV_RELEASED        equ 0
+MV_FLAG_RELEASED   equ 0x0001
+MV_FLAG_RESTRICTED equ 0x0002
+MV_FLAG_C_CONTIG   equ 0x0004
+MV_FLAG_F_CONTIG   equ 0x0008
+MV_FLAG_ANY_CONTIG equ 0x0010
+MV_FLAG_OWNS_ARRAYS equ 0x0020
 
 ; List object
 struc PyListObject
@@ -1257,44 +1356,10 @@ struc PyTypeObject
     ; base's count, and a member descriptor addresses one with a NEGATIVE
     ; md_offset.  Zero for every other type.
     .tp_tailslots:   resq 1  ; +224
-    ; How to reach an object's raw bytes: CPython's tp_as_buffer, reduced to
-    ; the one question everything here asks -- "where is the memory and how
-    ; much of it is there".  bytes_like_ptr_len consults it when its own
-    ; hard-coded chain misses, which is what lets memoryview(), bytes(),
-    ; FileIO.write, marshal, sre and the twenty-odd bytes methods take an
-    ; array, or any exporter added later, without each learning the type by
-    ; name.
-    ;
-    ; The signature is
-    ;     tp_getbuffer(rdi = obj, esi = BUF_GET) -> rax = data ptr,
-    ;                                rdx = length in BYTES,
-    ;                                ecx = 1 when it answered, 0 when not
-    ; so a type whose buffer can be absent -- a released memoryview -- says so
-    ; without raising, which is the contract bytes_like_ptr_len already keeps.
-    ;
-    ; BUF_ACQUIRE and BUF_RELEASE are the accounting a LASTING view needs, and
-    ; they answer nothing.  A view keeps the POINTER, and an exporter's storage
-    ; can move -- an array's does, when it grows -- so an exporter has to be
-    ; able to refuse a resize while someone holds one.  CPython splits this
-    ; across bf_getbuffer and bf_releasebuffer; one slot answers all three here.
-    ; A caller that only reads the bytes and is done with them before any other
-    ; code runs passes BUF_GET alone, which is what every caller of
-    ; bytes_like_ptr_len does.
-    ;
-    ; BUF_GETINFO is what a memoryview needs and a byte reader does not:
-    ;     tp_getbuffer(rdi = obj, esi = BUF_GETINFO)
-    ;       -> rax = a struct format cstr, or 0 to take the defaults
-    ;          rdx = the item size in bytes
-    ;          ecx = 1 when the buffer may be written through
-    ; Answering 0 selects memoryview's defaults (one-byte items, format "B",
-    ; read-only), so exporters that do not implement BUF_GETINFO still work.
+    ; Pointer to PyBufferProcs (bf_getbuffer, bf_releasebuffer), or 0 when the
+    ; type does not support the buffer protocol.
     .tp_as_buffer:   resq 1  ; +232
 endstruc
-
-BUF_GET     equ 0
-BUF_ACQUIRE equ 1
-BUF_RELEASE equ 2
-BUF_GETINFO equ 3
 
 TYPE_OBJECT_SIZE equ PyTypeObject_size
 
@@ -1577,6 +1642,9 @@ TYPE_FLAG_BUILTIN_FUNC equ 0x0020
 ; weak-referenced (including all non-weakrefable builtins: tuple, str, slice,
 ; int, float, dict, list, bytes).
 TYPE_FLAG_WEAKREF      equ 0x0040
+; The type owns its heap-allocated PyBufferProcs table (allocated by
+; slot_ensure_table); freed in user_type_dealloc, never inherited.
+TYPE_FLAG_OWNS_BUFFER  equ 0x0080
 TYPE_FLAG_INT_SUBCLASS equ 0x0100
 TYPE_FLAG_STR_SUBCLASS equ 0x0200
 TYPE_FLAG_LIST_SUBCLASS equ 0x0400

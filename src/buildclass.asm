@@ -1860,6 +1860,8 @@ TFP_RSP   equ 40 + 88
     mov [r12 + PyTypeObject.tp_as_sequence], rcx
     mov rcx, [rax + PyTypeObject.tp_as_mapping]
     mov [r12 + PyTypeObject.tp_as_mapping], rcx
+    mov rcx, [rax + PyTypeObject.tp_as_buffer]
+    mov [r12 + PyTypeObject.tp_as_buffer], rcx
     mov rcx, [rax + PyTypeObject.tp_hash]
     mov [r12 + PyTypeObject.tp_hash], rcx
     mov rcx, [rax + PyTypeObject.tp_richcompare]

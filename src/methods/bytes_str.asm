@@ -38,6 +38,9 @@ extern set_exception
 extern exc_TypeError_type
 extern exc_ValueError_type
 extern exc_MemoryError_type
+extern PyObject_CheckBuffer
+extern PyObject_GetBuffer
+extern PyBuffer_Release
 
 section .text
 
@@ -1090,9 +1093,13 @@ BTR_DEL   equ 40
 BTR_DLEN  equ 48
 BTR_OBJ   equ 56
 BTR_KW0   equ 64
-BTR_FRAME equ 80            ; + 0 pushes = 80, 16-aligned
+BTR_TVIEW equ BTR_KW0 + Py_buffer_size   ; 160
+BTR_DVIEW equ BTR_TVIEW + Py_buffer_size ; 256
+BTR_FRAME equ 256           ; + 0 pushes = 256, 16-aligned
 
 DEF_FUNC bytes_method_translate, BTR_FRAME
+    mov qword [rbp - BTR_TVIEW + Py_buffer.obj], 0
+    mov qword [rbp - BTR_DVIEW + Py_buffer.obj], 0
     cmp rsi, 2
     jl .btr_args
     mov [rbp - BTR_DEL], rsi    ; nargs, saved across BS_SUBJECT
@@ -1130,11 +1137,17 @@ DEF_FUNC bytes_method_translate, BTR_FRAME
     cmp rdi, rcx
     je .btr_have_table
     mov [rbp - BTR_TABLE], rdi      ; the object, for the refusal below
-    call bytes_like_ptr_len
-    test ecx, ecx
+    call PyObject_CheckBuffer
+    test eax, eax
     jz .btr_table_type
-    cmp r10, 256
+    mov rdi, [rbp - BTR_TABLE]
+    lea rsi, [rbp - BTR_TVIEW]
+    mov edx, PyBUF_SIMPLE
+    call PyObject_GetBuffer
+    ERR_M1 .btr_fail
+    cmp qword [rbp - BTR_TVIEW + Py_buffer.len], 256
     jne .btr_table_len
+    mov rax, [rbp - BTR_TVIEW + Py_buffer.buf]
     mov [rbp - BTR_TABLE], rax
 .btr_have_table:
 
@@ -1143,9 +1156,16 @@ DEF_FUNC bytes_method_translate, BTR_FRAME
     mov rdi, [rbp - BTR_KW0]
     test rdi, rdi
     jz .btr_have_del
-    call bytes_like_ptr_len
-    test ecx, ecx
+    call PyObject_CheckBuffer
+    test eax, eax
     jz .btr_del_type
+    mov rdi, [rbp - BTR_KW0]
+    lea rsi, [rbp - BTR_DVIEW]
+    mov edx, PyBUF_SIMPLE
+    call PyObject_GetBuffer
+    ERR_M1 .btr_fail
+    mov rax, [rbp - BTR_DVIEW + Py_buffer.buf]
+    mov r10, [rbp - BTR_DVIEW + Py_buffer.len]
     mov [rbp - BTR_DEL], rax
     mov [rbp - BTR_DLEN], r10
 .btr_have_del:
@@ -1199,50 +1219,46 @@ DEF_FUNC bytes_method_translate, BTR_FRAME
     mov rdx, [rbp - BTR_OBJ]
     mov [rdx + PyBytesObject.ob_size], rax
     mov byte [rdx + PyBytesObject.data + rax], 0
-    mov rax, rdx
+    lea rdi, [rbp - BTR_DVIEW]
+    call PyBuffer_Release
+    lea rdi, [rbp - BTR_TVIEW]
+    call PyBuffer_Release
+    mov rax, [rbp - BTR_OBJ]
     leave
     ret
 
 .btr_type:
     SET_EXC exc_TypeError_type, "a bytes-like object is required"
-    xor eax, eax
-    leave
-    ret
+    jmp .btr_fail
 .btr_table_type:
     ; The type it actually got: this named 'str' whatever was passed.
     mov rsi, [rbp - BTR_TABLE]
     CSTRING rdi, `a bytes-like object is required, not '\x01'`
     extern set_type_error_with_name
     call set_type_error_with_name
-    xor eax, eax
-    leave
-    ret
+    jmp .btr_fail
 .btr_table_len:
     SET_EXC exc_ValueError_type, "translation table must be 256 characters long"
-    xor eax, eax
-    leave
-    ret
+    jmp .btr_fail
 .btr_del_type:
     SET_EXC exc_TypeError_type, "a bytes-like object is required"
-    xor eax, eax
-    leave
-    ret
+    jmp .btr_fail
 .btr_dup_del:
     SET_EXC exc_TypeError_type, "argument for translate() given by name ('delete') and position (2)"
-    xor eax, eax
-    leave
-    ret
+    jmp .btr_fail
 .btr_args:
     SET_EXC exc_TypeError_type, "translate() takes at least 1 argument"
 .btr_fail:
+    lea rdi, [rbp - BTR_DVIEW]
+    call PyBuffer_Release
+    lea rdi, [rbp - BTR_TVIEW]
+    call PyBuffer_Release
     xor eax, eax
     leave
     ret
 .btr_oom:
     SET_EXC exc_MemoryError_type, "out of memory"
-    xor eax, eax
-    leave
-    ret
+    jmp .btr_fail
 END_FUNC bytes_method_translate
 
 
@@ -1258,29 +1274,48 @@ BMT_FLEN  equ 16
 BMT_TO    equ 24
 BMT_OBJ   equ 32
 BMT_NARGS equ 40            ; the count, for the arity refusal
-BMT_FRAME equ 48            ; + 0 pushes = 48
+BMT_ARGS  equ 48
+BMT_V1    equ BMT_ARGS + Py_buffer_size  ; 144
+BMT_V2    equ BMT_V1 + Py_buffer_size    ; 240
+BMT_FRAME equ 240           ; + 0 pushes = 240, 16-aligned
 
 DEF_FUNC bytes_staticmethod_maketrans, BMT_FRAME
+    mov qword [rbp - BMT_V1 + Py_buffer.obj], 0
+    mov qword [rbp - BMT_V2 + Py_buffer.obj], 0
     mov [rbp - BMT_NARGS], rsi
+    mov [rbp - BMT_ARGS], rdi
     cmp rsi, 2
     jne .bmt_args
-    mov r8, rdi
 
+    mov r8, [rbp - BMT_ARGS]
     mov rdi, [r8]
-    push r8
-    sub rsp, 8
-    call bytes_like_ptr_len
-    add rsp, 8
-    pop r8
-    test ecx, ecx
+    call PyObject_CheckBuffer
+    test eax, eax
     jz .bmt_type
+    mov r8, [rbp - BMT_ARGS]
+    mov rdi, [r8]
+    lea rsi, [rbp - BMT_V1]
+    mov edx, PyBUF_SIMPLE
+    call PyObject_GetBuffer
+    ERR_M1 .bmt_fail
+    mov rax, [rbp - BMT_V1 + Py_buffer.buf]
+    mov r10, [rbp - BMT_V1 + Py_buffer.len]
     mov [rbp - BMT_FROM], rax
     mov [rbp - BMT_FLEN], r10
 
+    mov r8, [rbp - BMT_ARGS]
     mov rdi, [r8 + 8]
-    call bytes_like_ptr_len
-    test ecx, ecx
+    call PyObject_CheckBuffer
+    test eax, eax
     jz .bmt_type
+    mov r8, [rbp - BMT_ARGS]
+    mov rdi, [r8 + 8]
+    lea rsi, [rbp - BMT_V2]
+    mov edx, PyBUF_SIMPLE
+    call PyObject_GetBuffer
+    ERR_M1 .bmt_fail
+    mov rax, [rbp - BMT_V2 + Py_buffer.buf]
+    mov r10, [rbp - BMT_V2 + Py_buffer.len]
     cmp r10, [rbp - BMT_FLEN]
     jne .bmt_len
     mov [rbp - BMT_TO], rax
@@ -1314,31 +1349,34 @@ DEF_FUNC bytes_staticmethod_maketrans, BMT_FRAME
     jmp .bmt_pairs
 
 .bmt_done:
+    lea rdi, [rbp - BMT_V2]
+    call PyBuffer_Release
+    lea rdi, [rbp - BMT_V1]
+    call PyBuffer_Release
     mov rax, [rbp - BMT_OBJ]
     leave
     ret
 
 .bmt_type:
     SET_EXC exc_TypeError_type, "a bytes-like object is required"
-    xor eax, eax
-    leave
-    ret
+    jmp .bmt_fail
 .bmt_len:
     SET_EXC exc_ValueError_type, "maketrans arguments must have same length"
-    xor eax, eax
-    leave
-    ret
+    jmp .bmt_fail
 .bmt_args:
     mov rsi, [rbp - BMT_NARGS]
     CSTRING rdi, "maketrans expected 2 arguments, got "
     xor edx, edx
     extern set_type_error_counted
     call set_type_error_counted
-    xor eax, eax
-    leave
-    ret
+    jmp .bmt_fail
 .bmt_oom:
     SET_EXC exc_MemoryError_type, "out of memory"
+.bmt_fail:
+    lea rdi, [rbp - BMT_V2]
+    call PyBuffer_Release
+    lea rdi, [rbp - BMT_V1]
+    call PyBuffer_Release
     xor eax, eax
     leave
     ret
@@ -1359,9 +1397,12 @@ BRA_DATA  equ 16
 BRA_LEN   equ 24
 BRA_MODE  equ 32
 BRA_AFFIX equ 40            ; the affix object, for the refusal
-BRA_FRAME equ 48            ; + 0 pushes = 48
+BRA_RES   equ 48
+BRA_VIEW  equ BRA_RES + Py_buffer_size  ; 144
+BRA_FRAME equ 144           ; + 0 pushes = 144, 16-aligned
 
 DEF_FUNC bytes_affix_impl, BRA_FRAME
+    mov qword [rbp - BRA_VIEW + Py_buffer.obj], 0
     mov [rbp - BRA_MODE], rdx
     cmp rsi, 2
     jne .bra_args
@@ -1370,9 +1411,16 @@ DEF_FUNC bytes_affix_impl, BRA_FRAME
     mov rdi, [rbp - BRA_ARGS]
     mov rdi, [rdi + 8]
     mov [rbp - BRA_AFFIX], rdi      ; the object, for the refusal below
-    call bytes_like_ptr_len
-    test ecx, ecx
+    call PyObject_CheckBuffer
+    test eax, eax
     jz .bra_affix_type
+    mov rdi, [rbp - BRA_AFFIX]
+    lea rsi, [rbp - BRA_VIEW]
+    mov edx, PyBUF_SIMPLE
+    call PyObject_GetBuffer
+    ERR_M1 .bra_fail
+    mov rax, [rbp - BRA_VIEW + Py_buffer.buf]
+    mov r10, [rbp - BRA_VIEW + Py_buffer.len]
 
     ; rax = the affix, r10 = its length
     mov r8, [rbp - BRA_DATA]
@@ -1408,6 +1456,10 @@ DEF_FUNC bytes_affix_impl, BRA_FRAME
     call bytes_from_data
     test rax, rax
     jz .bra_oom
+    mov [rbp - BRA_RES], rax
+    lea rdi, [rbp - BRA_VIEW]
+    call PyBuffer_Release
+    mov rax, [rbp - BRA_RES]
     leave
     ret
 
@@ -1417,29 +1469,30 @@ DEF_FUNC bytes_affix_impl, BRA_FRAME
     call bytes_from_data
     test rax, rax
     jz .bra_oom
+    mov [rbp - BRA_RES], rax
+    lea rdi, [rbp - BRA_VIEW]
+    call PyBuffer_Release
+    mov rax, [rbp - BRA_RES]
     leave
     ret
 
 .bra_type:
     SET_EXC exc_TypeError_type, "a bytes-like object is required"
-    xor eax, eax
-    leave
-    ret
+    jmp .bra_fail
 .bra_affix_type:
     mov rsi, [rbp - BRA_AFFIX]
     CSTRING rdi, `a bytes-like object is required, not '\x01'`
     extern set_type_error_with_name
     call set_type_error_with_name
-    xor eax, eax
-    leave
-    ret
+    jmp .bra_fail
 .bra_args:
     SET_EXC exc_TypeError_type, "takes exactly one argument"
-    xor eax, eax
-    leave
-    ret
+    jmp .bra_fail
 .bra_oom:
     SET_EXC exc_MemoryError_type, "out of memory"
+.bra_fail:
+    lea rdi, [rbp - BRA_VIEW]
+    call PyBuffer_Release
     xor eax, eax
     leave
     ret

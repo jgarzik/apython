@@ -2260,6 +2260,11 @@ DEF_FUNC user_type_dealloc, 16           ; 2 pushes, so rsp is 16-aligned
     mov rdi, [rbx + PyTypeObject.tp_as_mapping]
     call ap_free
 .utd_no_mapping:
+    test qword [rbx + PyTypeObject.tp_flags], TYPE_FLAG_OWNS_BUFFER
+    jz .utd_no_buffer
+    mov rdi, [rbx + PyTypeObject.tp_as_buffer]
+    call ap_free
+.utd_no_buffer:
 
     ; Free the type object itself (gc_alloc'd)
     mov rdi, rbx

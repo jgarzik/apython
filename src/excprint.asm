@@ -88,30 +88,33 @@ DEF_FUNC traceback_unraisable_default_msg, TPU_FRAME
     mov [rbp - TPU_OBJ], rsi
     mov [rbp - TPU_MSG], rdx
 
-    test rdx, rdx
-    jnz .message
-    CSTRING rdi, "Exception ignored in: "
-    call tb_write_cstr
-    jmp .name
-.message:
+    ; Route the default unraisable report through sys.stderr when available so
+    ; it stays ordered with buffered sys.stderr writes (and respects
+    ; redirection).  If sys.stderr is unavailable, tb_write falls back to fd 2.
     mov rax, [gs:ThreadState.tb_output_sink]
     mov [rbp - TPU_PRIOR], rax
     mov qword [rbp - TPU_SINK], 0
-    extern sys_module_obj
     cmp qword [rel sys_module_obj], 0
-    je .message_text
+    je .sink_ready
     CSTRING rdi, "stderr"
-    extern str_from_cstr_heap
     call str_from_cstr_heap
     mov [rbp - TPU_NAME], rax
     mov rdi, [rel sys_module_obj]
     mov rsi, rax
-    extern obj_getattr_opt
     call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov [rbp - TPU_SINK], rax
+    test rax, rax
+    jz .sink_drop_name
     mov [gs:ThreadState.tb_output_sink], rax
+.sink_drop_name:
     mov rdi, [rbp - TPU_NAME]
     call obj_decref
+.sink_ready:
+    cmp qword [rbp - TPU_MSG], 0
+    jnz .message_text
+    CSTRING rdi, "Exception ignored in: "
+    call tb_write_cstr
+    jmp .name
 .message_text:
     mov rdi, [rbp - TPU_MSG]
     call tb_write_str
@@ -138,13 +141,10 @@ DEF_FUNC traceback_unraisable_default_msg, TPU_FRAME
     mov qword [gs:ThreadState.tb_chain_suppress], 1
     call traceback_print
     mov qword [gs:ThreadState.tb_chain_suppress], 0
-    cmp qword [rbp - TPU_MSG], 0
-    je .done
     mov rax, [rbp - TPU_PRIOR]
     mov [gs:ThreadState.tb_output_sink], rax
     mov rdi, [rbp - TPU_SINK]
     XDECREF_V rdi, rcx
-.done:
     leave
     ret
 END_FUNC traceback_unraisable_default_msg

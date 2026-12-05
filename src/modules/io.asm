@@ -1237,7 +1237,11 @@ DEF_FUNC fileio_init_fn, FI_FRAME
     call sys_fstat
     mov rcx, IO_DEFAULT_BUFFER_SIZE
     test rax, rax
-    js .fi_blk_default
+    jns .fi_fstat_ok
+    cmp rax, -9                 ; -EBADF
+    je .fi_ebadf
+    jmp .fi_blk_default
+.fi_fstat_ok:
 
     ; Opening a directory succeeds on Linux and every read then fails with
     ; EISDIR, so the error arrives far from its cause.  CPython checks here
@@ -1283,6 +1287,15 @@ DEF_FUNC fileio_init_fn, FI_FRAME
     leave
     ret
 
+.fi_ebadf:
+    mov rax, [rbp - FI_SELF]
+    and qword [rax + PyFileIOObject.fio_flags], ~FIO_OPEN
+    FI_DROP_MODE
+    mov edi, 9                  ; EBADF
+    mov rsi, [rbp - FI_FILE]
+    extern set_oserror
+    call set_oserror
+    jmp .fi_fail
 .fi_is_dir:
     ; The descriptor is closed here, so the object must not think it holds
     ; one: it is released by type_call now that this returns, and a dealloc
@@ -1674,9 +1687,9 @@ END_FUNC fileio_readall_fn
 ;; ============================================================================
 FRI_SELF   equ 8
 FRI_BUFFER equ 16
-FRI_DATA   equ 24
-FRI_LEN    equ 32
-FRI_FRAME  equ 32
+FRI_RET    equ 24
+FRI_VIEW   equ 120          ; Py_buffer (96 bytes) at [rbp-120..rbp-24]
+FRI_FRAME  equ 128          ; + 0 pushes = 128, 16-aligned
 
 DEF_FUNC fileio_readinto_fn, FRI_FRAME
     cmp rsi, 2
@@ -1692,23 +1705,19 @@ DEF_FUNC fileio_readinto_fn, FRI_FRAME
     jz .fri_not_readable
 
     mov rdi, [rbp - FRI_BUFFER]
-    call fileio_writable_buffer   ; rax = data, r10 = length
-    ERR_PENDING .fail
-    mov [rbp - FRI_DATA], rax
-    mov [rbp - FRI_LEN], r10
-    mov rdi, [rbp - FRI_BUFFER]
-    extern writable_buffer_acquire
-    call writable_buffer_acquire
-    mov rsi, [rbp - FRI_DATA]
-    mov rdx, [rbp - FRI_LEN]
+    lea rsi, [rbp - FRI_VIEW]
+    call fileio_writable_buffer
+    ERR_M1 .fail
+    mov rsi, [rbp - FRI_VIEW + Py_buffer.buf]
+    mov rdx, [rbp - FRI_VIEW + Py_buffer.len]
     mov rdi, [rbp - FRI_SELF]
     mov rdi, [rdi + PyFileIOObject.fio_fd]
     call io_read_retry
-    mov [rbp - FRI_DATA], rax      ; the syscall no longer needs the data pointer
-    mov rdi, [rbp - FRI_BUFFER]
-    extern writable_buffer_release
-    call writable_buffer_release
-    mov rax, [rbp - FRI_DATA]
+    mov [rbp - FRI_RET], rax
+    lea rdi, [rbp - FRI_VIEW]
+    extern PyBuffer_Release
+    call PyBuffer_Release
+    mov rax, [rbp - FRI_RET]
     test rax, rax
     js .fri_failed
     mov rdx, rax
@@ -1748,58 +1757,37 @@ DEF_FUNC fileio_readinto_fn, FRI_FRAME
 END_FUNC fileio_readinto_fn
 
 ;; ============================================================================
-;; fileio_writable_buffer(rdi = a Value) -> rax = data, r10 = length
-;; Fails: 0?
-;; (an empty buffer's data pointer may itself be 0)
-;;
-;; readinto() writes through its argument, so a bytes is not acceptable even
-;; though bytes_like_ptr_len would happily hand back its data.
+;; fileio_writable_buffer(rdi = obj Value, rsi = Py_buffer*) -> eax = 0 / -1
+;; Fails: -1
+;; Acquires a writable contiguous buffer via PyObject_GetBuffer(PyBUF_WRITABLE).
+;; Converts non-buffer TypeError / read-only BufferError to io's readinto
+;; TypeError wording.
 ;; ============================================================================
 global fileio_writable_buffer
-DEF_FUNC fileio_writable_buffer, 8            ; 1 push, so rsp is 16-aligned
+DEF_FUNC fileio_writable_buffer, 8            ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
-    V_TEST_PTR rdi, rax
-    ja .fwb_bad
+    mov edx, PyBUF_WRITABLE
+    extern PyObject_GetBuffer
+    call PyObject_GetBuffer     ; err: checked via test eax, eax below
+    test eax, eax
+    jns .fwb_ok
+    ; Preserve non-TypeError / non-BufferError exceptions (e.g. ValueError on
+    ; released memoryview or RuntimeError from custom __buffer__).
+    mov rdi, [gs:ThreadState.current_exception]
     test rdi, rdi
     jz .fwb_bad
     mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel bytearray_type]
+    lea rcx, [rel exc_TypeError_type]
     cmp rax, rcx
-    je .fwb_ok
-    lea rcx, [rel memoryview_type]
+    je .fwb_replace
+    extern exc_BufferError_type
+    lea rcx, [rel exc_BufferError_type]
     cmp rax, rcx
-    je .fwb_mv
-    ; Subclass of bytearray is writable too.
-    mov rdi, rax
-    lea rsi, [rel bytearray_type]
-    extern type_is_subtype
-    call type_is_subtype
-    test eax, eax
-    jnz .fwb_ok
-    ; Any tp_as_buffer exporter whose BUF_GETINFO reports writable (ecx = 1),
-    ; e.g. array.array or mmap.
-    mov rax, [rbx + PyObject.ob_type]
-    mov rcx, [rax + PyTypeObject.tp_as_buffer]
-    test rcx, rcx
-    jz .fwb_bad
-    mov rdi, rbx
-    mov esi, BUF_GETINFO
-    call rcx
-    test ecx, ecx
-    jnz .fwb_ok
-    jmp .fwb_bad
-.fwb_mv:
-    cmp qword [rdi + PyMemoryViewObject.mv_readonly], 0
-    jne .fwb_bad
-.fwb_ok:
-    mov rdi, rbx
-    call bytes_like_ptr_len
-    test ecx, ecx
-    jz .fwb_bad
-    pop rbx
-    leave
-    ret
+    jne .fwb_err
+.fwb_replace:
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
 .fwb_bad:
     lea rdi, [rel exc_TypeError_type]
     mov rsi, [gs:ThreadState.ts_io_readinto_msg]
@@ -1809,6 +1797,13 @@ DEF_FUNC fileio_writable_buffer, 8            ; 1 push, so rsp is 16-aligned
 .io_ri_have:
     mov rdx, rbx
     call io_set_typename
+.fwb_err:
+    mov rax, -1
+    pop rbx
+    leave
+    ret
+.fwb_ok:
+    xor eax, eax
     pop rbx
     leave
     ret
@@ -1819,7 +1814,9 @@ END_FUNC fileio_writable_buffer
 ;; ============================================================================
 FW_SELF   equ 8
 FW_ARG    equ 16
-FW_FRAME  equ 16            ; + 0 pushes = 16
+FW_RET    equ 24
+FW_VIEW   equ 120           ; Py_buffer (96 bytes) at [rbp-120..rbp-24]
+FW_FRAME  equ 128           ; + 0 pushes = 128, 16-aligned
 
 DEF_FUNC fileio_write_fn, FW_FRAME
     cmp rsi, 2
@@ -1834,15 +1831,20 @@ DEF_FUNC fileio_write_fn, FW_FRAME
     test qword [rdi + PyFileIOObject.fio_flags], FIO_WRITABLE
     jz .fw_not_writable
 
-    mov rdi, rsi
-    call bytes_like_ptr_len       ; rax = data, r10 = length, ecx = ok
-    test ecx, ecx
-    jz .fw_type
-    mov rsi, rax
-    mov rdx, r10
+    mov rdi, [rbp - FW_ARG]
+    lea rsi, [rbp - FW_VIEW]
+    xor edx, edx            ; PyBUF_SIMPLE
+    call PyObject_GetBuffer
+    ERR_M1 .fail
+    mov rsi, [rbp - FW_VIEW + Py_buffer.buf]
+    mov rdx, [rbp - FW_VIEW + Py_buffer.len]
     mov rdi, [rbp - FW_SELF]
     mov rdi, [rdi + PyFileIOObject.fio_fd]
     call io_write_retry
+    mov [rbp - FW_RET], rax
+    lea rdi, [rbp - FW_VIEW]
+    call PyBuffer_Release
+    mov rax, [rbp - FW_RET]
     test rax, rax
     js .fw_failed
     mov rdx, rax
@@ -1872,12 +1874,6 @@ DEF_FUNC fileio_write_fn, FW_FRAME
     ret
 .fw_not_writable:
     call fileio_set_not_writable
-    jmp .fail
-.fw_type:
-    lea rdi, [rel exc_TypeError_type]
-    lea rsi, [rel io_msg_byteslike]
-    mov rdx, [rbp - FW_ARG]
-    call io_set_typename_q
     jmp .fail
 .fw_argerr:
     SET_EXC exc_TypeError_type, "write() takes exactly one argument"

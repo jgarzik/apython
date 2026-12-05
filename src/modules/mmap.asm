@@ -1049,60 +1049,90 @@ DEF_FUNC_LOCAL mmapbuf_dealloc, 16
 END_FUNC mmapbuf_dealloc
 
 ;; ============================================================================
-;; mmapbuf_getbuffer(rdi = PyMmapBufObject*, esi = BUF_*) -> buffer protocol
+;; mmapbuf_bf_getbuffer(rdi = PyMmapBufObject*, rsi = Py_buffer*, edx = flags)
+;;   -> eax = 0 ok, -1 err
+;; Fails: -1
 ;; ============================================================================
-DEF_FUNC_LOCAL mmapbuf_getbuffer, 8     ; + 1 push = 16-aligned
+MBG_OBJ   equ 8
+MBG_VIEW  equ 16
+MBG_FLAGS equ 24
+MBG_FRAME equ 24                ; + 1 push (rbx) = 32, 16-aligned
+global mmapbuf_bf_getbuffer
+DEF_FUNC mmapbuf_bf_getbuffer, MBG_FRAME
     push rbx
     mov rbx, rdi
-    cmp esi, BUF_GETINFO
-    je .info
-    cmp esi, BUF_ACQUIRE
-    je .acquire
-    cmp esi, BUF_RELEASE
-    je .release
+    mov [rbp - MBG_OBJ], rdi
+    mov [rbp - MBG_VIEW], rsi
+    mov [rbp - MBG_FLAGS], edx
 
-    ; BUF_GET: return (rax=addr, rdx=length, ecx=1) or ecx=0 if closed
-    mov rdi, [rbx + PyMmapBufObject.mb_handle]
-    call mc_handle_at
-    test rax, rax
-    jz .closed
-    mov rdx, [rax + MHandle.length]
-    mov rax, [rax + MHandle.addr]
-    mov ecx, 1
-    pop rbx
-    leave
-    ret
-.closed:
-    xor eax, eax
-    xor edx, edx
-    xor ecx, ecx
-    pop rbx
-    leave
-    ret
+    ; Check readonly vs PyBUF_WRITABLE before taking export count
+    mov r8d, 1
+    cmp qword [rbx + PyMmapBufObject.mb_writable], 0
+    je .mbg_ro_set
+    xor r8d, r8d
+.mbg_ro_set:
+    test edx, PyBUF_WRITABLE
+    jz .mbg_lock
+    test r8d, r8d
+    jnz .mbg_ro_err
 
-.acquire:
+.mbg_lock:
     mov rdi, [rbx + PyMmapBufObject.mb_handle]
     RT_LOCK_GATED mc_handle_lock
     test rdi, rdi
-    js .acq_done
+    js .mbg_unlock_closed
     cmp rdi, [rel mc_handle_n]
-    jae .acq_done
+    jae .mbg_unlock_closed
     mov rcx, [rel mc_handles]
     test rcx, rcx
-    jz .acq_done
+    jz .mbg_unlock_closed
     mov rax, [rcx + rdi*8]
     test rax, rax
-    jz .acq_done
+    jz .mbg_unlock_closed
     cmp qword [rax + MHandle.magic], MC_MAGIC
-    jne .acq_done
+    jne .mbg_unlock_closed
+    mov rdx, [rax + MHandle.addr]
+    mov rcx, [rax + MHandle.length]
     inc qword [rax + MHandle.exports]
-.acq_done:
     RT_UNLOCK_GATED mc_handle_lock
+
+    mov rdi, [rbp - MBG_VIEW]
+    mov rsi, rbx
+    ; rdx = addr, rcx = length
+    mov r8d, 1
+    cmp qword [rbx + PyMmapBufObject.mb_writable], 0
+    je .mbg_call_fill
+    xor r8d, r8d
+.mbg_call_fill:
+    mov r9d, [rbp - MBG_FLAGS]
+    extern PyBuffer_FillInfo
+    call PyBuffer_FillInfo      ; err: readonly already validated above
     pop rbx
     leave
     ret
+.mbg_unlock_closed:
+    RT_UNLOCK_GATED mc_handle_lock
+    SET_EXC exc_ValueError_type, "mmap closed or invalid"
+    mov rax, -1
+    pop rbx
+    leave
+    ret
+.mbg_ro_err:
+    extern exc_BufferError_type
+    SET_EXC exc_BufferError_type, "Object is not writable."
+    mov rax, -1
+    pop rbx
+    leave
+    ret
+END_FUNC mmapbuf_bf_getbuffer
 
-.release:
+;; ============================================================================
+;; mmapbuf_bf_releasebuffer(rdi = PyMmapBufObject*, rsi = Py_buffer*) -> void
+;; ============================================================================
+global mmapbuf_bf_releasebuffer
+DEF_FUNC mmapbuf_bf_releasebuffer, 8 ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
     mov rdi, [rbx + PyMmapBufObject.mb_handle]
     RT_LOCK_GATED mc_handle_lock
     test rdi, rdi
@@ -1125,15 +1155,14 @@ DEF_FUNC_LOCAL mmapbuf_getbuffer, 8     ; + 1 push = 16-aligned
     pop rbx
     leave
     ret
+END_FUNC mmapbuf_bf_releasebuffer
 
-.info:
-    lea rax, [rel mb_fmt_B]
-    mov edx, 1
-    mov ecx, dword [rbx + PyMmapBufObject.mb_writable]
-    pop rbx
-    leave
-    ret
-END_FUNC mmapbuf_getbuffer
+section .rodata
+align 8
+mmapbuf_as_buffer:
+    dq mmapbuf_bf_getbuffer
+    dq mmapbuf_bf_releasebuffer
+section .text
 
 ;; ============================================================================
 ;; _mmapcore.as_buffer(handle, writable) -> PyMmapBufObject
@@ -1256,7 +1285,7 @@ mmapbuf_type:
     dq 0                        ; tp_clear
     dq 0                        ; tp_dictoffset
     dq 0                        ; tp_tailslots
-    dq mmapbuf_getbuffer        ; tp_as_buffer
+    dq mmapbuf_as_buffer        ; tp_as_buffer
 
 section .rodata
 mb_tp_name:    db "_mmapcore.MmapBuffer", 0
