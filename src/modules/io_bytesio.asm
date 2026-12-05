@@ -30,6 +30,13 @@ extern ap_malloc
 extern ap_free
 extern ap_realloc
 extern ap_memcpy
+extern ap_strcmp
+extern add_new_staticmethod
+extern dict_copy_shallow
+extern dict_method_update
+extern dict_type
+extern instance_new
+extern int_is_integer
 extern obj_decref
 extern obj_incref
 extern bytes_new
@@ -42,7 +49,10 @@ extern exc_ValueError_type
 extern exc_TypeError_type
 extern set_exception
 extern obj_as_index
+extern tuple_new
+extern tuple_type
 extern type_from_parts
+extern type_is_subtype
 extern gc_alloc
 extern gc_track
 
@@ -130,6 +140,9 @@ im_n_writelines: db "writelines", 0
 im_n_flush:      db "flush", 0
 im_n_iter:       db "__iter__", 0
 im_n_next:       db "__next__", 0
+im_n_getstate:   db "__getstate__", 0
+im_n_setstate:   db "__setstate__", 0
+im_kw_initbytes: db "initial_bytes", 0
 
 section .data
 align 8
@@ -217,6 +230,57 @@ DEF_FUNC_LOCAL bytesio_reserve
 END_FUNC bytesio_reserve
 
 ;; ============================================================================
+;; BytesIO.__new__(cls, *args, **kwargs) -> open empty BytesIO instance or 0
+;; Fails: 0
+;; ============================================================================
+DEF_FUNC_LOCAL bytesio_new_fn, 8        ; + 1 push (rbx) = 16, 16-aligned
+    push rbx
+    ; Consume any pending keyword names (type_call restores them for __init__)
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    test rsi, rsi
+    jz .bn_argerr
+    mov rbx, [rdi]
+    V_TEST_PTR rbx, rax
+    ja .bn_badtype
+    mov rdi, [rbx + PyObject.ob_type]
+    lea rsi, [rel type_type]
+    call type_is_subtype
+    test eax, eax
+    jz .bn_badtype
+    mov rdi, rbx
+    mov rsi, [rel io_bytesio_type]
+    call type_is_subtype
+    test eax, eax
+    jz .bn_badtype
+    mov rdi, rbx
+    call instance_new
+    ERR_NULL .bn_fail
+    mov rbx, rax
+    mov rdi, rbx
+    mov esi, 64
+    call bytesio_reserve
+    test eax, eax
+    jz .bn_nomem
+    mov rax, rbx
+    pop rbx
+    leave
+    ret
+.bn_nomem:
+    mov rdi, rbx
+    call obj_decref
+    FAIL exc_OSError_type, "out of memory", .bn_fail
+.bn_badtype:
+    FAIL exc_TypeError_type, "BytesIO.__new__(X): X is not a subtype of BytesIO", .bn_fail
+.bn_argerr:
+    SET_EXC exc_TypeError_type, "BytesIO.__new__(): not enough arguments"
+.bn_fail:
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+END_FUNC bytesio_new_fn
+
+;; ============================================================================
 ;; BytesIO.__init__(self, initial_bytes=b'')
 ;;   -> rax = None, or 0 with the exception pending -- which is what lets
 ;;      type_call release the instance a refused BytesIO() was building
@@ -224,80 +288,98 @@ END_FUNC bytesio_reserve
 ;; ============================================================================
 BI_SELF   equ 8
 BI_ARG    equ 16
-BI_FRAME  equ 16            ; + 0 pushes = 16
+BI_VIEW   equ 112           ; Py_buffer (96 bytes) at [rbp-112..rbp-16]
+BI_FRAME  equ 112           ; + 0 pushes = 112, 16-aligned
 
 DEF_FUNC bytesio_init_fn, BI_FRAME
+    mov rax, [gs:ThreadState.kw_names_pending]
+    mov qword [gs:ThreadState.kw_names_pending], 0
     test rsi, rsi
     jz .bi_argerr
-    mov rax, [rdi]
-    mov [rbp - BI_SELF], rax
+    mov rcx, [rdi]
+    mov [rbp - BI_SELF], rcx
+    mov qword [rbp - BI_ARG], 0
 
-    ; __init__ can be called again on a live object; the previous buffer is
-    ; this one's to release before it is replaced.  rdi still holds the
-    ; argument array and the code below reads args[1] out of it, so it has to
-    ; survive the call.
-    ; rsi is nargs and rdi the argument array, and BOTH are read below --
-    ; ap_free tail-jumps into glibc, which clobbers every caller-saved
-    ; register.  Saving only rdi left `cmp rsi, 2` deciding on garbage and
-    ; `mov rcx, [rdi + 8]` reading one slot past a one-element array.
+    ; Parse optional single argument (positional or keyword 'initial_bytes')
+    test rax, rax
+    jz .bi_pos_only
+    mov r8, [rax + PyTupleObject.ob_size]   ; nkw
+    mov r9, rsi
+    sub r9, r8                              ; npos (includes self)
+    cmp r8, 1
+    jg .bi_bad_kw
+    test r8, r8
+    jz .bi_pos_only
+    ; Verify the single keyword name is "initial_bytes"
     push rdi
-    push rsi
-    mov rdi, [rax + PyBytesIOObject.bio_buf]
-    test rdi, rdi
-    jz .bi_no_previous
-    mov qword [rax + PyBytesIOObject.bio_buf], 0
-    call ap_free
-.bi_no_previous:
-    pop rsi
+    push r9
+    mov r10, [rax + PyTupleObject.ob_item]
+    mov r10, [r10]                          ; kw name str
+    lea rdi, [r10 + PyStrObject.data]
+    lea rsi, [rel im_kw_initbytes]
+    call ap_strcmp
+    pop r9
     pop rdi
-    mov rax, [rbp - BI_SELF]
+    test eax, eax
+    jnz .bi_bad_kw
+    cmp r9, 1
+    jg .bi_dup_arg
+    mov rcx, [rdi + r9*8]
+    mov [rbp - BI_ARG], rcx
+    jmp .bi_args_ok
 
-    ; A fresh object is all zeroes, so an empty BytesIO still needs a buffer:
-    ; bio_buf doubles as the closed flag, and 0 means closed.
-    mov qword [rax + PyBytesIOObject.bio_size], 0
-    mov qword [rax + PyBytesIOObject.bio_pos], 0
-    mov qword [rax + PyBytesIOObject.bio_exports], 0
+.bi_pos_only:
     cmp rsi, 2
-    jl .bi_empty
+    jg .bi_too_many
+    jl .bi_args_ok
     mov rcx, [rdi + 8]
     mov [rbp - BI_ARG], rcx
-    LOAD_NONE rax
-    cmp rcx, rax
-    je .bi_empty
 
-    mov rdi, rcx
-    call bytes_like_ptr_len     ; rax = data, r10 = length, ecx = ok
-    test ecx, ecx
-    jz .bi_type
-    push rax
-    push r10
-    mov rdi, [rbp - BI_SELF]
-    mov qword [rdi + PyBytesIOObject.bio_buf], 0
-    mov qword [rdi + PyBytesIOObject.bio_cap], 0
-    mov rsi, r10
-    test rsi, rsi
-    jnz .bi_reserve
-    mov esi, 1                  ; never a zero-byte allocation
-.bi_reserve:
-    call bytesio_reserve
-    test eax, eax
-    jz .bi_nomem_pop
-    pop rdx                     ; length
-    pop rsi                     ; data
-    mov rdi, [rbp - BI_SELF]
-    mov [rdi + PyBytesIOObject.bio_size], rdx
-    mov rdi, [rdi + PyBytesIOObject.bio_buf]
-    call ap_memcpy
-    jmp .bi_done
-
-.bi_empty:
-    mov rdi, [rbp - BI_SELF]
-    mov qword [rdi + PyBytesIOObject.bio_buf], 0
-    mov qword [rdi + PyBytesIOObject.bio_cap], 0
+.bi_args_ok:
+    mov rax, [rbp - BI_SELF]
+    cmp qword [rax + PyBytesIOObject.bio_exports], 0
+    jne .bi_exported
+    mov qword [rax + PyBytesIOObject.bio_size], 0
+    mov qword [rax + PyBytesIOObject.bio_pos], 0
+    ; Ensure buffer is allocated (re-__init__ after close or direct call)
+    cmp qword [rax + PyBytesIOObject.bio_buf], 0
+    jne .bi_have_buf
+    mov rdi, rax
     mov esi, 64
     call bytesio_reserve
     test eax, eax
     jz .bi_nomem
+.bi_have_buf:
+    mov rcx, [rbp - BI_ARG]
+    test rcx, rcx
+    jz .bi_done
+    LOAD_NONE rax
+    cmp rcx, rax
+    je .bi_done
+
+    mov rdi, rcx
+    lea rsi, [rbp - BI_VIEW]
+    xor edx, edx                ; PyBUF_SIMPLE
+    extern PyObject_GetBuffer
+    call PyObject_GetBuffer
+    ERR_M1 .bi_fail
+    mov rsi, [rbp - BI_VIEW + Py_buffer.len]
+    test rsi, rsi
+    jz .bi_rel_done
+    mov rdi, [rbp - BI_SELF]
+    call bytesio_reserve
+    test eax, eax
+    jz .bi_rel_nomem
+    mov rax, [rbp - BI_SELF]
+    mov rdx, [rbp - BI_VIEW + Py_buffer.len]
+    mov [rax + PyBytesIOObject.bio_size], rdx
+    mov rdi, [rax + PyBytesIOObject.bio_buf]
+    mov rsi, [rbp - BI_VIEW + Py_buffer.buf]
+    call ap_memcpy
+.bi_rel_done:
+    lea rdi, [rbp - BI_VIEW]
+    extern PyBuffer_Release
+    call PyBuffer_Release
 
 .bi_done:
     LOAD_NONE rax
@@ -306,16 +388,19 @@ DEF_FUNC bytesio_init_fn, BI_FRAME
     LOAD_NONE rax
     leave
     ret
-.bi_nomem_pop:
-    add rsp, 16
+.bi_rel_nomem:
+    lea rdi, [rbp - BI_VIEW]
+    call PyBuffer_Release
 .bi_nomem:
     FAIL exc_OSError_type, "out of memory", .bi_fail
-.bi_type:
-    lea rdi, [rel exc_TypeError_type]
-    lea rsi, [rel io_msg_byteslike]
-    mov rdx, [rbp - BI_ARG]
-    extern io_set_typename_q
-    call io_set_typename_q
+.bi_exported:
+    FAIL exc_BufferError_type, "Existing exports of data: object cannot be re-sized", .bi_fail
+.bi_bad_kw:
+    FAIL exc_TypeError_type, "BytesIO() got an unexpected keyword argument", .bi_fail
+.bi_dup_arg:
+    FAIL exc_TypeError_type, "argument for BytesIO() given by name ('initial_bytes') and position (1)", .bi_fail
+.bi_too_many:
+    FAIL exc_TypeError_type, "BytesIO() takes at most 1 argument", .bi_fail
 .bi_fail:
     xor eax, eax
     xor edx, edx
@@ -546,6 +631,8 @@ DEF_FUNC bytesio_write_fn, BW_FRAME
     ERR_M1 .fail
     mov r10, [rbp - BW_VIEW + Py_buffer.len]
     mov [rbp - BW_LEN], r10
+    test r10, r10
+    jz .bw_zero_done
 
     mov rdi, [rbp - BW_SELF]
     OBJ_LOCK rdi
@@ -590,6 +677,7 @@ DEF_FUNC bytesio_write_fn, BW_FRAME
     mov [rdi + PyBytesIOObject.bio_size], rax
 .bw_size_ok:
     OBJ_UNLOCK rdi
+.bw_zero_done:
     lea rdi, [rbp - BW_VIEW]
     call PyBuffer_Release
     mov rdx, [rbp - BW_LEN]
@@ -1289,6 +1377,259 @@ DEF_FUNC_LOCAL bytesio_dealloc, 8            ; 1 push, so rsp is 16-aligned
 END_FUNC bytesio_dealloc
 
 ;; ============================================================================
+;; BytesIO.__getstate__(self) -> (bytes, pos, dict_or_None) or 0
+;; Fails: 0
+;; ============================================================================
+BGS_SELF  equ 8
+BGS_VAL   equ 16
+BGS_DICT  equ 24
+BGS_POS   equ 32
+BGS_FRAME equ 32                ; + 0 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL bytesio_getstate_fn, BGS_FRAME
+    NO_KEYWORDS_RET "__getstate__() takes no keyword arguments", .bgs_fail
+    cmp rsi, 1
+    jne .bgs_arity
+    mov rax, [rdi]
+    mov [rbp - BGS_SELF], rax
+    mov rdi, rax
+    call bytesio_check
+    ERR_M1 .bgs_fail
+
+    ; Snapshot bytes + pos under lock
+    mov rdi, [rbp - BGS_SELF]
+    OBJ_LOCK rdi
+    cmp qword [rdi + PyBytesIOObject.bio_buf], 0
+    je .bgs_unlock_closed
+    mov rax, [rdi + PyBytesIOObject.bio_pos]
+    mov [rbp - BGS_POS], rax
+    mov rsi, [rdi + PyBytesIOObject.bio_size]
+    mov rdi, [rdi + PyBytesIOObject.bio_buf]
+    call bytes_from_data
+    mov rcx, [rbp - BGS_SELF]
+    OBJ_UNLOCK rcx
+    mov [rbp - BGS_VAL], rax
+
+    ; Copy inst_dict if present, else None
+    mov rcx, [rbp - BGS_SELF]
+    mov rdi, [rcx + PyBytesIOObject.inst_dict]
+    test rdi, rdi
+    jz .bgs_none_dict
+    call dict_copy_shallow      ; err: checked below
+    test rax, rax
+    jz .bgs_drop_val
+    mov [rbp - BGS_DICT], rax
+    jmp .bgs_build
+.bgs_none_dict:
+    LOAD_NONE rax
+    INCREF rax
+    mov [rbp - BGS_DICT], rax
+
+.bgs_build:
+    mov edi, 3
+    call tuple_new
+    mov rcx, [rax + PyTupleObject.ob_item]
+    mov rdx, [rbp - BGS_VAL]
+    mov [rcx], rdx
+    mov rdx, [rbp - BGS_POS]
+    V_PACK_I64 rdx, r8
+    mov [rcx + 8], rdx
+    mov rdx, [rbp - BGS_DICT]
+    mov [rcx + 16], rdx
+    leave
+    ret
+.bgs_unlock_closed:
+    OBJ_UNLOCK rdi
+    call bytesio_check          ; err: sets ValueError on closed buffer
+    jmp .bgs_fail
+.bgs_drop_val:
+    mov rdi, [rbp - BGS_VAL]
+    call obj_decref
+    jmp .bgs_fail
+.bgs_arity:
+    SET_EXC exc_TypeError_type, "__getstate__() takes no arguments"
+.bgs_fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC bytesio_getstate_fn
+
+;; ============================================================================
+;; BytesIO.__setstate__(self, state) -> None or 0
+;; Fails: 0
+;; ============================================================================
+BSS_SELF  equ 8
+BSS_STATE equ 16
+BSS_POS   equ 24
+BSS_DICT  equ 32
+BSS_ARGS  equ 48                ; 2-slot arg array for dict_method_update
+BSS_VIEW  equ 144               ; Py_buffer (96 bytes) at [rbp-144..rbp-48]
+BSS_FRAME equ 144               ; + 0 pushes = 144, 16-aligned
+DEF_FUNC_LOCAL bytesio_setstate_fn, BSS_FRAME
+    NO_KEYWORDS_RET "__setstate__() takes no keyword arguments", .bss_fail
+    cmp rsi, 2
+    jne .bss_arity
+    mov rax, [rdi]
+    mov [rbp - BSS_SELF], rax
+    mov rcx, [rdi + 8]
+    mov [rbp - BSS_STATE], rcx
+
+    ; Validate state is a tuple of length >= 3
+    V_TEST_PTR rcx, rax
+    ja .bss_bad_tuple
+    mov rdi, [rcx + PyObject.ob_type]
+    lea rsi, [rel tuple_type]
+    cmp rdi, rsi
+    je .bss_tuple_ok
+    call type_is_subtype
+    test eax, eax
+    jz .bss_bad_tuple
+    mov rcx, [rbp - BSS_STATE]
+.bss_tuple_ok:
+    cmp qword [rcx + PyTupleObject.ob_size], 3
+    jl .bss_bad_tuple
+
+    mov rdi, [rbp - BSS_SELF]
+    call bytesio_check
+    ERR_M1 .bss_fail
+    cmp qword [rdi + PyBytesIOObject.bio_exports], 0
+    jne .bss_exported
+
+    ; Reset buffer state and validate/load state[0] (bytes-like)
+    mov rcx, [rbp - BSS_STATE]
+    mov rdx, [rcx + PyTupleObject.ob_item]
+    mov rdi, [rdx]              ; state[0]
+    lea rsi, [rbp - BSS_VIEW]
+    xor edx, edx                ; PyBUF_SIMPLE
+    call PyObject_GetBuffer
+    ERR_M1 .bss_fail
+
+    ; Validate state[1]: must be int (not float) and >= 0
+    mov rcx, [rbp - BSS_STATE]
+    mov rdx, [rcx + PyTupleObject.ob_item]
+    mov rdi, [rdx + 8]          ; state[1]
+    call int_is_integer
+    test eax, eax
+    jz .bss_bad_pos_type
+    mov rcx, [rbp - BSS_STATE]
+    mov rdx, [rcx + PyTupleObject.ob_item]
+    mov rdi, [rdx + 8]
+    call obj_as_index
+    ERR_M1 .bss_rel_fail
+    test rax, rax
+    js .bss_neg_pos
+    mov [rbp - BSS_POS], rax
+
+    ; Validate state[2]: must be None or dict
+    mov rcx, [rbp - BSS_STATE]
+    mov rdx, [rcx + PyTupleObject.ob_item]
+    mov r8, [rdx + 16]          ; state[2]
+    mov [rbp - BSS_DICT], r8
+    LOAD_NONE rax
+    cmp r8, rax
+    je .bss_apply
+    V_TEST_PTR r8, rax
+    ja .bss_bad_dict
+    mov rdi, [r8 + PyObject.ob_type]
+    lea rsi, [rel dict_type]
+    cmp rdi, rsi
+    je .bss_apply
+    call type_is_subtype
+    test eax, eax
+    jz .bss_bad_dict
+
+.bss_apply:
+    mov rdi, [rbp - BSS_SELF]
+    OBJ_LOCK rdi
+    cmp qword [rdi + PyBytesIOObject.bio_buf], 0
+    je .bss_unlock_closed
+    cmp qword [rdi + PyBytesIOObject.bio_exports], 0
+    jne .bss_unlock_exported
+    mov rsi, [rbp - BSS_VIEW + Py_buffer.len]
+    call bytesio_reserve
+    test eax, eax
+    jz .bss_unlock_nomem
+    mov rax, [rbp - BSS_SELF]
+    mov rdx, [rbp - BSS_VIEW + Py_buffer.len]
+    mov [rax + PyBytesIOObject.bio_size], rdx
+    mov rcx, [rbp - BSS_POS]
+    mov [rax + PyBytesIOObject.bio_pos], rcx
+    test rdx, rdx
+    jz .bss_copied
+    mov rdi, [rax + PyBytesIOObject.bio_buf]
+    mov rsi, [rbp - BSS_VIEW + Py_buffer.buf]
+    call ap_memcpy
+.bss_copied:
+    mov rdi, [rbp - BSS_SELF]
+    OBJ_UNLOCK rdi
+    lea rdi, [rbp - BSS_VIEW]
+    call PyBuffer_Release
+
+    ; Apply state[2] dict if not None
+    mov r8, [rbp - BSS_DICT]
+    LOAD_NONE rax
+    cmp r8, rax
+    je .bss_ok
+    mov rcx, [rbp - BSS_SELF]
+    mov rax, [rcx + PyBytesIOObject.inst_dict]
+    test rax, rax
+    jnz .bss_update_dict
+    call dict_new
+    mov rcx, [rbp - BSS_SELF]
+    mov [rcx + PyBytesIOObject.inst_dict], rax
+.bss_update_dict:
+    mov [rbp - BSS_ARGS], rax
+    mov r8, [rbp - BSS_DICT]
+    mov [rbp - BSS_ARGS + 8], r8
+    lea rdi, [rbp - BSS_ARGS]
+    mov esi, 2
+    call dict_method_update
+    ERR_NULL .bss_fail
+    mov rdi, rax
+    call obj_decref
+.bss_ok:
+    LOAD_NONE rax
+    INCREF rax
+    leave
+    ret
+.bss_unlock_closed:
+    OBJ_UNLOCK rdi
+    call bytesio_check          ; err: sets ValueError on closed buffer
+    jmp .bss_rel_fail
+.bss_unlock_exported:
+    OBJ_UNLOCK rdi
+    SET_EXC exc_BufferError_type, "Existing exports of data: object cannot be re-sized"
+    jmp .bss_rel_fail
+.bss_unlock_nomem:
+    OBJ_UNLOCK rdi
+    SET_EXC exc_OSError_type, "out of memory"
+    jmp .bss_rel_fail
+.bss_bad_pos_type:
+    SET_EXC exc_TypeError_type, "second item of state must be an integer"
+    jmp .bss_rel_fail
+.bss_neg_pos:
+    SET_EXC exc_ValueError_type, "position value cannot be negative"
+    jmp .bss_rel_fail
+.bss_bad_dict:
+    SET_EXC exc_TypeError_type, "third item of state should be a dict"
+.bss_rel_fail:
+    lea rdi, [rbp - BSS_VIEW]
+    call PyBuffer_Release
+    jmp .bss_fail
+.bss_exported:
+    SET_EXC exc_BufferError_type, "Existing exports of data: object cannot be re-sized"
+    jmp .bss_fail
+.bss_bad_tuple:
+    SET_EXC exc_TypeError_type, "BytesIO.__setstate__ argument should be 3-tuple"
+    jmp .bss_fail
+.bss_arity:
+    SET_EXC exc_TypeError_type, "__setstate__() takes exactly one argument"
+.bss_fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC bytesio_setstate_fn
+
+;; ============================================================================
 ;; io_make_bytesio(rdi = _BufferedIOBase) -> rax = the BytesIO type
 ;; ============================================================================
 MBI_BASES equ 8
@@ -1305,6 +1646,9 @@ DEF_FUNC_LOCAL io_make_bytesio, MBI_FRAME
     mov rbx, rax
     mov [rbp - MBI_NS], rax
 
+    mov rdi, rbx
+    lea rsi, [rel bytesio_new_fn]
+    call add_new_staticmethod
     IO_METHOD im_n_init,       bytesio_init_fn
     IO_METHOD im_n_read,       bytesio_read_fn
     IO_METHOD im_n_read1,      bytesio_read_fn
@@ -1325,6 +1669,8 @@ DEF_FUNC_LOCAL io_make_bytesio, MBI_FRAME
     IO_METHOD im_n_exit,       bytesio_exit_fn
     IO_METHOD im_n_iter,       bytesio_iter_fn
     IO_METHOD im_n_next,       bytesio_next_fn
+    IO_METHOD im_n_getstate,   bytesio_getstate_fn
+    IO_METHOD im_n_setstate,   bytesio_setstate_fn
     IO_PROPERTY im_a_closed,   bytesio_closed_get_fn
 
     lea rdi, [rel im_n_module]

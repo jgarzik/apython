@@ -1638,90 +1638,331 @@ class TextIOWrapper(TextIOBase):
                         write_through)
 
 
-class StringIO(TextIOWrapper):
-    """A text stream over memory, which is a TextIOWrapper over a BytesIO.
+class StringIO(TextIOBase):
+    """Text I/O implementation using an in-memory character buffer."""
 
-    CPython implements it that way too, and the consequence is worth knowing:
-    the position a tell() returns counts encoded bytes, not characters.
-    """
+    __slots__ = (
+        "_sio_chunks",
+        "_sio_buf",
+        "_sio_len",
+        "_sio_pos",
+        "_sio_closed",
+        "_sio_ok",
+        "_sio_readnl",
+        "_sio_writenl",
+        "_sio_readuniversal",
+        "_sio_readtranslate",
+        "_sio_decoder",
+    )
+
+    def __new__(cls, *args, **kwargs):
+        self = super().__new__(cls)
+        self._sio_chunks = []
+        self._sio_buf = None
+        self._sio_len = 0
+        self._sio_pos = 0
+        self._sio_closed = False
+        self._sio_ok = False
+        self._sio_readnl = None
+        self._sio_writenl = None
+        self._sio_readuniversal = False
+        self._sio_readtranslate = False
+        self._sio_decoder = None
+        return self
 
     def __init__(self, initial_value="", newline="\n"):
-        self._newline_arg = newline
-        super().__init__(BytesIO(), encoding="utf-8",
-                         errors="surrogatepass", newline=newline)
-        if newline is None:
-            self._writetranslate = False
-        if initial_value is not None:
-            if not isinstance(initial_value, str):
-                raise TypeError("initial_value must be str or None, not %s"
-                                % type(initial_value).__name__)
+        if newline is not None:
+            if not isinstance(newline, str):
+                raise TypeError(
+                    "newline must be str or None, not %s"
+                    % type(newline).__name__
+                )
+            if newline not in ("", "\n", "\r", "\r\n"):
+                raise ValueError("illegal newline value: %r" % (newline,))
+        if initial_value is not None and not isinstance(initial_value, str):
+            raise TypeError(
+                "initial_value must be str or None, not %s"
+                % type(initial_value).__name__
+            )
+
+        self._sio_ok = False
+        self._sio_readnl = newline
+        self._sio_readuniversal = newline is None or newline == ""
+        self._sio_readtranslate = newline is None
+        self._sio_writenl = (
+            newline if (newline is not None and newline.startswith("\r"))
+            else None
+        )
+        if self._sio_readuniversal:
+            self._sio_decoder = IncrementalNewlineDecoder(
+                None, self._sio_readtranslate
+            )
+        else:
+            self._sio_decoder = None
+
+        self._sio_chunks = []
+        self._sio_buf = None
+        self._sio_len = 0
+        self._sio_pos = 0
+        self._sio_closed = False
+        self._sio_ok = True
+
+        if initial_value:
             self.write(initial_value)
-            self.seek(0)
+            self._sio_pos = 0
 
-    def __getstate__(self):
-        if self.closed:
-            raise ValueError("__getstate__ on closed file")
-        return (self.getvalue(), self._newline_arg, self.tell(), None)
-
-    def __setstate__(self, state):
-        if not isinstance(state, tuple) or len(state) != 4:
-            raise TypeError("StringIO.__setstate__ argument should be 4-tuple")
-        initval, newline, pos, d = state
-        if not isinstance(initval, str):
-            raise TypeError("first item of state must be a string")
-        if newline is not None and not isinstance(newline, str):
-            raise TypeError("second item of state must be a string or None")
-        if not isinstance(pos, int) or pos < 0:
-            raise ValueError("third item of state must be a non-negative integer")
-        if d is not None and not isinstance(d, dict):
-            raise TypeError("fourth item of state should be a dict or None")
-        StringIO.__init__(self, initval, newline)
-        self.seek(pos)
-        if d is not None:
-            self.__dict__.update(d)
-
-    def write(self, s):
-        if not isinstance(s, str):
-            raise TypeError("string argument expected, got %r"
-                            % type(s).__name__)
-        return super().write(s)
+    def _sio_check(self):
+        if not self._sio_ok:
+            raise ValueError("I/O operation on uninitialized object")
+        if self._sio_closed:
+            raise ValueError("I/O operation on closed file")
 
     def _checkClosed(self, msg=None):
-        # The C StringIO leaves the full stop off, and the message is what a
-        # caller sees.
-        if self.closed:
-            raise ValueError("I/O operation on closed file"
-                             if msg is None else msg)
+        if not self._sio_ok:
+            raise ValueError("I/O operation on uninitialized object")
+        if self._sio_closed:
+            raise ValueError(
+                "I/O operation on closed file" if msg is None else msg
+            )
 
-    def read(self, size=None):
-        self._checkClosed()
-        return super().read(size)
+    def _sio_realize(self):
+        if self._sio_buf is None:
+            self._sio_buf = "".join(self._sio_chunks)
+            self._sio_chunks = None
+        return self._sio_buf
 
-    def readline(self, size=None):
-        self._checkClosed()
-        return super().readline(size)
+    def readable(self):
+        self._sio_check()
+        return True
+
+    def writable(self):
+        self._sio_check()
+        return True
+
+    def seekable(self):
+        self._sio_check()
+        return True
+
+    @property
+    def closed(self):
+        if not self._sio_ok:
+            raise ValueError("I/O operation on uninitialized object")
+        return self._sio_closed
+
+    @property
+    def line_buffering(self):
+        self._sio_check()
+        return False
+
+    @property
+    def newlines(self):
+        self._sio_check()
+        if self._sio_decoder is None:
+            return None
+        return self._sio_decoder.newlines
+
+    def close(self):
+        self._sio_closed = True
+        self._sio_chunks = None
+        self._sio_buf = None
+        self._sio_len = 0
+        self._sio_readnl = None
+        self._sio_writenl = None
+        self._sio_decoder = None
+
+    def flush(self):
+        self._sio_check()
 
     def getvalue(self):
-        self._checkClosed()
-        self.flush()
-        decoder = self._decoder or self._get_decoder()
-        old_state = decoder.getstate()
-        decoder.reset()
-        try:
-            return decoder.decode(self.buffer.getvalue(), final=True)
-        finally:
-            decoder.setstate(old_state)
+        self._sio_check()
+        if self._sio_buf is not None:
+            return self._sio_buf
+        return "".join(self._sio_chunks)
+
+    def tell(self):
+        self._sio_check()
+        return self._sio_pos
+
+    def seek(self, pos, whence=0):
+        self._sio_check()
+        pos = _ssize(pos)
+        whence = _ssize(whence)
+        if whence not in (0, 1, 2):
+            raise ValueError(
+                "Invalid whence (%i, should be 0, 1 or 2)" % whence
+            )
+        if whence == 0:
+            if pos < 0:
+                raise ValueError("Negative seek position %d" % pos)
+        else:
+            if pos != 0:
+                raise OSError("Can't do nonzero cur-relative seeks")
+            if whence == 1:
+                pos = self._sio_pos
+            else:
+                pos = self._sio_len
+        self._sio_pos = pos
+        return pos
+
+    def truncate(self, pos=None):
+        self._sio_check()
+        if pos is None:
+            size = self._sio_pos
+        else:
+            size = _ssize(pos)
+            if size < 0:
+                raise ValueError("Negative size value %d" % size)
+        if size < self._sio_len:
+            buf = self._sio_realize()
+            self._sio_buf = buf[:size]
+            self._sio_len = size
+        return size
+
+    def write(self, s):
+        if not self._sio_ok:
+            raise ValueError("I/O operation on uninitialized object")
+        if not isinstance(s, str):
+            raise TypeError(
+                "string argument expected, got '%s'" % type(s).__name__
+            )
+        if self._sio_closed:
+            raise ValueError("I/O operation on closed file")
+        orig_len = len(s)
+        if orig_len == 0:
+            return 0
+        if self._sio_decoder is not None:
+            decoded = self._sio_decoder.decode(s, True)
+        else:
+            decoded = s
+        if self._sio_writenl is not None:
+            decoded = decoded.replace("\n", self._sio_writenl)
+        dlen = len(decoded)
+        if self._sio_buf is None and self._sio_pos == self._sio_len:
+            self._sio_chunks.append(decoded)
+            self._sio_len += dlen
+            self._sio_pos = self._sio_len
+            return orig_len
+        buf = self._sio_realize()
+        pos = self._sio_pos
+        if pos > self._sio_len:
+            buf = buf + ("\x00" * (pos - self._sio_len)) + decoded
+        else:
+            buf = buf[:pos] + decoded + buf[pos + dlen:]
+        self._sio_buf = buf
+        self._sio_len = len(buf)
+        self._sio_pos = pos + dlen
+        return orig_len
+
+    def read(self, size=-1):
+        self._sio_check()
+        size = _size_or_none(size)
+        avail = self._sio_len - self._sio_pos
+        if avail <= 0:
+            return ""
+        if size is None or size < 0 or size > avail:
+            size = avail
+        if self._sio_buf is None and self._sio_pos == 0 and size == avail:
+            res = "".join(self._sio_chunks)
+            self._sio_pos = self._sio_len
+            return res
+        buf = self._sio_realize()
+        start = self._sio_pos
+        self._sio_pos = start + size
+        return buf[start : start + size]
+
+    def _sio_readline(self, limit):
+        if self._sio_pos >= self._sio_len:
+            return ""
+        buf = self._sio_realize()
+        start = self._sio_pos
+        avail = self._sio_len - start
+        if limit is None or limit < 0 or limit > avail:
+            limit = avail
+        end = start + limit
+        if self._sio_readtranslate:
+            idx = buf.find("\n", start, end)
+            stop = idx + 1 if idx != -1 else end
+        elif self._sio_readuniversal:
+            i_n = buf.find("\n", start, end)
+            i_r = buf.find("\r", start, end)
+            if i_r != -1 and (i_n == -1 or i_r < i_n):
+                if i_r + 1 < end and buf[i_r + 1] == "\n":
+                    stop = i_r + 2
+                else:
+                    stop = i_r + 1
+            elif i_n != -1:
+                stop = i_n + 1
+            else:
+                stop = end
+        else:
+            nl = self._sio_readnl
+            idx = buf.find(nl, start, end)
+            stop = idx + len(nl) if idx != -1 else end
+        self._sio_pos = stop
+        return buf[start:stop]
+
+    def readline(self, size=-1):
+        self._sio_check()
+        size = _size_or_none(size)
+        return self._sio_readline(size)
+
+    def __next__(self):
+        self._sio_check()
+        if type(self) is StringIO:
+            line = self._sio_readline(-1)
+        else:
+            line = self.readline()
+            if not isinstance(line, str):
+                raise OSError(
+                    "readline() should have returned a str object, not %r"
+                    % type(line).__name__
+                )
+        if not line:
+            raise StopIteration
+        return line
+
+    def __getstate__(self):
+        self._sio_check()
+        d = self.__dict__.copy() if self.__dict__ else None
+        return (self.getvalue(), self._sio_readnl, self._sio_pos, d)
+
+    def __setstate__(self, state):
+        if self._sio_closed:
+            raise ValueError("I/O operation on closed file")
+        if not isinstance(state, tuple) or len(state) < 4:
+            raise TypeError(
+                "%s.__setstate__ argument should be 4-tuple, got %s"
+                % (type(self).__name__, type(state).__name__)
+            )
+        initval, newline, pos, d = state[0], state[1], state[2], state[3]
+        if initval is not None and not isinstance(initval, str):
+            raise TypeError(
+                "initial_value must be str or None, not %s"
+                % type(initval).__name__
+            )
+        StringIO.__init__(self, None, newline)
+        if initval is not None:
+            self._sio_buf = initval
+            self._sio_chunks = None
+            self._sio_len = len(initval)
+        if not isinstance(pos, int):
+            raise TypeError(
+                "third item of state must be an integer, got %s"
+                % type(pos).__name__
+            )
+        if pos < 0:
+            raise ValueError("position value cannot be negative")
+        self._sio_pos = pos
+        if d is not None:
+            if not isinstance(d, dict):
+                raise TypeError(
+                    "fourth item of state should be a dict, got a %s"
+                    % type(d).__name__
+                )
+            self.__dict__.update(d)
 
     def __repr__(self):
         return object.__repr__(self)
-
-    @property
-    def errors(self):
-        return None
-
-    @property
-    def encoding(self):
-        return None
 
     def detach(self):
         self._unsupported("detach")
