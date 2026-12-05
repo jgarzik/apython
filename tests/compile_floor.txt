@@ -704,6 +704,7 @@ test_percent_errors
 test_percent_format
 test_percent_star
 test_percent_typecheck
+test_perf_regressions
 test_phase1_modules
 test_phase2_posix
 test_phase2_select_mmap_time

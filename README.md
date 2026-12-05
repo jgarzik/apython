@@ -31,9 +31,9 @@ async event loop, the interpreter is built directly in assembly to eliminate
 interpreter overhead and keep hot paths tight on x86-64 hardware.
 
 On current measurements (2026-12-05), apython runs roughly
-**1.8x–2.0x faster than CPython 3.12.9** on macro (**1.78x**) and core
-(**2.02x**) benchmarks (up to **~2.6x–6.8x** on numeric, indexing, and loop
-suites; **3.64x** 4-thread / **6.2x–7.8x** 8-thread free-threaded scaling)
+**1.7x–1.8x faster than CPython 3.12.9** on macro (**1.72x**) and core
+(**1.78x**) benchmarks (up to **~2.5x–7.5x** on numeric, indexing, and loop
+suites; **3.69x** 4-thread / **6.3x–8.0x** 8-thread free-threaded scaling)
 and passes **97.5%** of CPython 3.12.9's mission-scope matched test
 suite (**41,155 / 42,224**; **95.1%** of the full denominator,
 **41,251 / 43,387**).
@@ -46,7 +46,9 @@ remaining gaps.
   per Python value. Heap pointers are stored raw (zero-cost dereference),
   floats are offset-encoded into NaN space, and integers in `[-2^50, 2^50)` are
   unboxed immediates with no heap allocation or refcounting. Larger integers
-  promote automatically to GMP (`libgmp`).
+  live in immutable inline variable-limb heap blocks behind a read-only
+  `mpz_t` view, with native x86-64 limb arithmetic and `libgmp` for wide
+  multiplication, division, and base conversion.
 - **Direct-threaded bytecode VM** — 256-entry BTB-friendly jump table with
   guarded inline specializations for arithmetic, comparisons, iteration,
   attribute lookup, and global loads, backed by a custom size-class pool
