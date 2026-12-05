@@ -18,7 +18,11 @@ r = subprocess.run(
     [sys.executable, "-Werror", "-c", 'foo = """\\q"""\n'],
     capture_output=True, text=True
 )
-print("werror_rc:", r.returncode, r.stderr.splitlines()[-3:])
+werr_lines = r.stderr.splitlines()[-3:]
+assert werr_lines[1].strip() and set(werr_lines[1].strip()) == {"^"}
+if sys.version_info < (3, 12, 10):
+    assert werr_lines[1] == "          ^^^^^^^^", repr(werr_lines[1])
+print("werror_rc:", r.returncode, werr_lines[0], werr_lines[2])
 
 # 3. Null byte in script file carries lineno and text up to NUL
 with tempfile.NamedTemporaryFile("wb", suffix=".py", delete=False) as tf:
