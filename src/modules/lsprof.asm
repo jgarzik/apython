@@ -578,7 +578,13 @@ DEF_FUNC_LOCAL lsprof_normalize_user_obj, LNU_FSIZE
     call rbt_append_cstr
     mov rdi, rax
     mov rsi, [rbx + PyBuiltinObject.func_name]
+    test rsi, rsi
+    jz .lnu_fm_unknown_name
     lea rsi, [rsi + PyStrObject.data]
+    jmp .lnu_fm_append_name
+.lnu_fm_unknown_name:
+    CSTRING rsi, "?"
+.lnu_fm_append_name:
     call rbt_append_cstr
     mov rdi, rax
     CSTRING rsi, "' of '"
@@ -612,7 +618,13 @@ DEF_FUNC_LOCAL lsprof_normalize_user_obj, LNU_FSIZE
     mov byte [rdi], '.'
     inc rdi
     mov rsi, [rbx + PyBuiltinObject.func_name]
+    test rsi, rsi
+    jz .lnu_mod_unknown_name
     lea rsi, [rsi + PyStrObject.data]
+    jmp .lnu_mod_append_name
+.lnu_mod_unknown_name:
+    CSTRING rsi, "?"
+.lnu_mod_append_name:
     call rbt_append_cstr
     mov byte [rax], '>'
     mov byte [rax + 1], 0
@@ -2025,11 +2037,19 @@ END_FUNC lsprof_tp_new
 ;; ============================================================================
 ;; lsprof_clear_fields(rdi = PyProfilerObject*) -> void
 ;; ============================================================================
-DEF_FUNC_LOCAL lsprof_clear_fields, 8   ; + 3 pushes = 32, 16-aligned
+LCF_EXC   equ 8
+LCF_FSIZE equ 24                        ; + 3 pushes = 48, 16-aligned
+DEF_FUNC_LOCAL lsprof_clear_fields, LCF_FSIZE
     push rbx
     push r12
     push r13
     mov rbx, rdi
+
+    ; Preserve any active exception during dealloc/GC teardown so
+    ; lsprof_mon_disable / external_timer never run with an exception pending.
+    mov rax, [gs:ThreadState.current_exception]
+    mov [rbp - LCF_EXC], rax
+    mov qword [gs:ThreadState.current_exception], 0
 
     test qword [rbx + PyProfilerObject.flags], POF_ENABLED
     jz .lcf_flush
@@ -2045,6 +2065,9 @@ DEF_FUNC_LOCAL lsprof_clear_fields, 8   ; + 3 pushes = 32, 16-aligned
     call lsprof_flush_unmatched
     mov rdi, rbx
     call lsprof_clear_entries
+
+    mov rax, [rbp - LCF_EXC]
+    mov [gs:ThreadState.current_exception], rax
 
     mov rdi, [rbx + PyProfilerObject.external_timer]
     mov qword [rbx + PyProfilerObject.external_timer], 0

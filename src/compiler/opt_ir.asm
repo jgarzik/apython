@@ -1679,7 +1679,6 @@ DEF_FUNC_LOCAL opt_strip_redundant_nops, 56
     jz .rc_next
     jg .rc_apply_single
     ; Conflict: duplicate RETURN_CONST at unit end for each lined jump targeting rcx.
-    ; Keep rcx in OSN_RCX? Save rcx/r11 across cg_label_new + buf_reserve via stack.
     xor r11d, r11d
 .rc_dup_loop:
     cmp r11, r12

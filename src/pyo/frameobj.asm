@@ -707,7 +707,6 @@ DEF_FUNC frameobj_setattr, 48
     jle .fsa_ok
     mov [rcx + PyFrameObject.ft_line], rax
     jmp .fsa_ok
-    jmp .fsa_ok
 
 .fsa_lines:
     mov rdi, [rbp - FSA_VAL]
