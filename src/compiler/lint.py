@@ -1675,6 +1675,82 @@ def check_abi_contracts(files):
     return bad
 
 
+GMP_READONLY_FUNCS = frozenset((
+    '__gmpz_cmp', '__gmpz_cmp_si', '__gmpz_cmp_ui',
+    '__gmpz_cmpabs', '__gmpz_cmpabs_ui',
+    '__gmpz_sizeinbase', '__gmpz_fits_slong_p', '__gmpz_fits_ulong_p',
+    '__gmpz_fits_sint_p', '__gmpz_fits_uint_p',
+    '__gmpz_get_si', '__gmpz_get_ui', '__gmpz_get_d', '__gmpz_get_d_2exp',
+    '__gmpz_get_str', '__gmpz_getlimbn',
+    '__gmpz_tstbit', '__gmpz_popcount', '__gmpz_scan0', '__gmpz_scan1',
+    '__gmpz_size', '__gmpz_sgn', '__gmpz_odd_p', '__gmpz_even_p',
+    '__gmpz_export', '__gmpz_clear',
+))
+GMP_TWO_DEST_FUNCS = frozenset((
+    '__gmpz_tdiv_qr', '__gmpz_fdiv_qr', '__gmpz_cdiv_qr', '__gmpz_gcdext',
+))
+GMP_INT_CTORS = re.compile(
+    r'\bcall\s+(?:int_new_gmp|math_new_mpz|int_alloc_raw|'
+    r'int_new_compact|int_from_i64_gmp|ap_malloc)\b'
+)
+GMP_MPZ_DEST = {
+    'rdi': re.compile(r'\b(?:lea|add)\s+rdi\s*,.*PyIntObject\.mpz\b'),
+    'rsi': re.compile(r'\b(?:lea|add)\s+rsi\s*,.*PyIntObject\.mpz\b'),
+}
+GMP_REG_CLOBBER = {
+    'rdi': re.compile(r'\b(?:lea|mov|xor|pop|sub|add)\s+(?:rdi|edi)\b|\bcall\b'),
+    'rsi': re.compile(r'\b(?:lea|mov|xor|pop|sub|add)\s+(?:rsi|esi)\b|\bcall\b'),
+}
+
+
+def check_gmp_immutability(files):
+    """Ensure published PyIntObjects (alloc == 0 inline limbs) are never passed
+    to a mutating __gmpz_* function as a destination.
+
+    A mutating __gmpz_* call whose destination argument (rdi, or rsi for
+    two-output functions like __gmpz_tdiv_qr) comes from [reg + PyIntObject.mpz]
+    is only legal on a freshly constructed integer object in the same function.
+    """
+    bad = []
+    for path in files:
+        src = open(path).read()
+        for m in re.finditer(
+                r'^(DEF_FUNC(?:_LOCAL|_BARE)?)\s+(\w+)([^\n]*)$(?:(.*?)^END_FUNC)',
+                src, re.M | re.S):
+            name, body = m.group(2), m.group(4)
+            start_line = src[:m.start()].count('\n') + 1
+            body_lines = body.splitlines()
+            first_ctor = None
+            for idx, raw in enumerate(body_lines):
+                code = raw.split(';', 1)[0]
+                if first_ctor is None and GMP_INT_CTORS.search(code):
+                    first_ctor = idx
+                cm = re.search(r'\bcall\s+(__gmpz_\w+)\b', code)
+                if not cm:
+                    continue
+                fn = cm.group(1)
+                if fn in GMP_READONLY_FUNCS:
+                    continue
+                dest_regs = ('rdi', 'rsi') if fn in GMP_TWO_DEST_FUNCS else ('rdi',)
+                for reg in dest_regs:
+                    for j in range(idx - 1, max(-1, idx - 20), -1):
+                        prev = body_lines[j].split(';', 1)[0]
+                        if GMP_MPZ_DEST[reg].search(prev):
+                            if first_ctor is None or first_ctor > idx:
+                                bad.append((
+                                    path, start_line + idx,
+                                    "mutating %s writes %s=PyIntObject.mpz in %s "
+                                    "without a preceding fresh int constructor"
+                                    % (fn, reg, name),
+                                    "published PyIntObjects have alloc==0 inline "
+                                    "limbs; write only to a fresh int_new_gmp or "
+                                    "stack mpz_t"))
+                            break
+                        if GMP_REG_CLOBBER[reg].search(prev):
+                            break
+    return bad
+
+
 def main():
     os.chdir(ROOT)
     sys.path.insert(0, os.path.join(ROOT, 'src', 'compiler'))
@@ -1713,7 +1789,8 @@ def main():
                 + check_no_split_value(everything, headers)
                 + check_handler_vm_regs(everything)
                 + check_lazy_publish(everything)
-                + check_abi_contracts(everything))
+                + check_abi_contracts(everything)
+                + check_gmp_immutability(everything))
     for path, n, what, detail in problems:
         where = "%s:%d" % (path, n) if n else path
         print("%s: %s\n    %s" % (where, what, detail))
