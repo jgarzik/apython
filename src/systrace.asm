@@ -768,14 +768,8 @@ DEF_FUNC systrace_line, STLN_FRAME
     shr rdi, 1                  ; code units
     mov [rbp - STLN_OFF], rdi
 
-    cmp qword [rax + PyFrameObject.f_trace_opcodes], 0
-    jne .sln_fire_opcode
-.sln_after_opcode:
-
-    ; RESUME never starts a line.  Skipping it without recording its line is
-    ; what makes a module's first statement report -- CPython gives a module's
-    ; RESUME line 0 and this compiler gives it line 1, so recording it would
-    ; swallow line 1 exactly where trace.py counts it.
+    ; RESUME never starts a line and never fires an 'opcode' event (matching
+    ; CPython 3.12's INSTRUMENTED_RESUME).
     ; DISPATCH stores rbx BEFORE advancing it, so PyFrame.disp_ip points AT the
     ; instruction about to run and its first byte is the opcode.
     mov rcx, [gs:ThreadState.eval_saved_r12]   ; the running frame
@@ -800,21 +794,34 @@ DEF_FUNC systrace_line, STLN_FRAME
     cmp eax, -1
     jne .sln_real_line
     mov [rcx + PyFrameObject.ft_prev], rdx
-    jmp .sln_none
+    jmp .sln_maybe_opcode
 .sln_real_line:
     movsxd rax, eax
-    ; Keep f_lineno tracking the last executed real line even when f_trace_lines
-    ; is False, so a subsequent return on a NO_LINE implicit RETURN_CONST still
-    ; reports the line of the last executed statement.
     mov [rcx + PyFrameObject.f_lineno], rax
     cmp qword [rcx + PyFrameObject.f_trace_lines], 0
-    je .sln_none
-    cmp rdx, [rcx + PyFrameObject.ft_prev]
+    je .sln_maybe_opcode
+    mov r8, [rcx + PyFrameObject.ft_prev]
     mov [rcx + PyFrameObject.ft_prev], rdx
-    jb .sln_set_fire            ; backward jump to a real line always fires
-
+    cmp rdx, r8
+    jae .sln_check_same_line
+    ; Backward jump: fire 'line' even on the same line, EXCEPT for internal
+    ; JUMP_BACKWARD_NO_INTERRUPT (await / yield-from SEND loop, matching
+    ; CPython 3.12 where JUMP_BACKWARD_NO_INTERRUPT is not instrumented for JUMP).
+    test r8, r8
+    js .sln_set_fire
+    mov r9, [rcx + PyFrameObject.f_code]
+    test r9, r9
+    jz .sln_set_fire
+    mov r10d, [r9 + PyCodeObject.co_code_len]
+    shr r10d, 1
+    cmp r8, r10
+    jae .sln_set_fire
+    cmp byte [r9 + PyCodeObject.co_code + r8*2], OP_JUMP_BACKWARD_NO_INTERRUPT
+    je .sln_check_same_line
+    jmp .sln_set_fire
+.sln_check_same_line:
     cmp rax, [rcx + PyFrameObject.ft_line]
-    je .sln_none
+    je .sln_maybe_opcode
 .sln_set_fire:
     mov [rcx + PyFrameObject.ft_line], rax
 
@@ -822,19 +829,27 @@ DEF_FUNC systrace_line, STLN_FRAME
     lea rdi, [rel ev_line]
     lea rsi, [rel none_singleton]
     call systrace_local
-    leave
-    ret
+    test eax, eax
+    js .sln_ret
+    ; If the 'line' callback jumped f_lineno, do not fire 'opcode' for the old IP.
+    cmp qword [gs:ThreadState.ts_jump_pending], 0
+    jne .sln_none
 
-.sln_fire_opcode:
-    ; f_trace_opcodes is nearly free here: the thunk already runs at every
-    ; instruction, so this is one more test rather than a second mechanism.
-    push rsi
+.sln_maybe_opcode:
+    ; 'line' always fires before 'opcode' (CPython 3.12); re-check f_trace and
+    ; f_trace_opcodes because a 'line' callback (e.g. pdb `continue`) may have
+    ; disabled tracing on this frame.
+    mov rax, [rbp - STLN_OBJ]
+    cmp qword [rax + PyFrameObject.f_trace], 0
+    je .sln_none
+    cmp qword [rax + PyFrameObject.f_trace_opcodes], 0
+    je .sln_none
     lea rdi, [rel ev_opcode]
     lea rsi, [rel none_singleton]
     call systrace_local
-    pop rsi
-    mov rax, [rbp - STLN_OBJ]
-    jmp .sln_after_opcode
+.sln_ret:
+    leave
+    ret
 
 .sln_none:
     xor eax, eax

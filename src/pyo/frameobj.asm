@@ -298,12 +298,8 @@ DEF_FUNC frameobj_refresh_pos, 8            ; 1 push, so rsp is 16-aligned
     cmp eax, -1
     jne .frp_store_ln
 .frp_noline:
-    ; An explicit NO_LOCATION entry: preserve an already-known dynamic line
-    ; (e.g. a joined implicit RETURN_CONST whose predecessors had distinct
-    ; lines), and report None (-1) when the frame has never had a line at all
-    ; (matching PEP 626 test_missing_lineno_shows_as_none).
-    cmp qword [rbx + PyFrameObject.f_lineno], 0
-    jg .frp_done
+    ; An explicit NO_LOCATION entry in co_linetable yields f_lineno == None
+    ; (encoded as -1), matching PEP 626 and CPython 3.12's PyFrame_GetLineNumber.
     mov qword [rbx + PyFrameObject.f_lineno], -1
     jmp .frp_done
 .frp_no_ip:
@@ -686,13 +682,16 @@ DEF_FUNC frameobj_setattr, 48
 .fsa_trace_store:
     mov [rcx + PyFrameObject.f_trace], rax
     test rdi, rdi
-    jnz .fsa_trace_drop_old
-    ; Transitioning f_trace from NULL -> non-NULL on an already-running frame
-    ; (e.g. pdb.set_trace / bdb.set_step arming its caller): seed ft_line and
-    ; ft_prev from the current position so the remainder of the current line
-    ; (such as POP_TOP after set_trace()) does not fire a spurious 'line' event.
-    test rax, rax
-    jz .fsa_ok
+    jz .fsa_trace_seed
+    call obj_decref
+.fsa_trace_seed:
+    ; Whenever f_trace is set to a non-NULL callable on a live running frame
+    ; (including replacing a stale f_trace after `continue` disabled global
+    ; tracing, as in test_pdb_issue_20766), seed ft_prev and ft_line from the
+    ; current position so the rest of the current line does not re-fire 'line'.
+    mov rcx, [rbp - FSA_SELF]
+    cmp qword [rcx + PyFrameObject.f_trace], 0
+    je .fsa_ok
     cmp qword [rcx + PyFrameObject.f_frame], 0
     je .fsa_ok
     mov rdi, rcx
@@ -701,13 +700,13 @@ DEF_FUNC frameobj_setattr, 48
     mov rax, [rcx + PyFrameObject.f_lasti]
     sar rax, 1
     mov [rcx + PyFrameObject.ft_prev], rax
+    test rax, rax
+    jz .fsa_ok                  ; fresh entry at offset 0: keep ft_line at -1
     mov rax, [rcx + PyFrameObject.f_lineno]
     test rax, rax
-    jz .fsa_ok
+    jle .fsa_ok
     mov [rcx + PyFrameObject.ft_line], rax
     jmp .fsa_ok
-.fsa_trace_drop_old:
-    call obj_decref
     jmp .fsa_ok
 
 .fsa_lines:

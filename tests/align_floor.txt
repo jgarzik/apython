@@ -352,7 +352,6 @@ sys_intern_func
 sys_module_init
 sys_unraisablehook_func
 systrace_call
-systrace_line
 systrace_local
 task_add_waiter
 task_dealloc

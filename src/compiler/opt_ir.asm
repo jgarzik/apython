@@ -1568,20 +1568,79 @@ DEF_FUNC_LOCAL opt_strip_redundant_nops, 56
     inc rcx
     jmp .loop
 .finish:
-    ; Propagate incoming jump line onto any remaining IF_NOLINE RETURN_CONST
-    ; when all jumps targeting it agree on one non-zero line (matches CPython's
-    ; resolve_line_numbers for skipped `if` falling into implicit return).
+    ; Basic-block forward line propagation (matching CPython's
+    ; flowgraph.c:propagate_line_numbers): within a basic block (reset at
+    ; jump/handler targets in OSN_TGT and after IF_NOFALL), propagate the
+    ; preceding instruction's line onto synthetic IF_NOLINE exit instructions
+    ; (RETURN_CONST and RERAISE 0).  Multi-predecessor / cold-handler exits
+    ; (e.g. except* epilogue) start a new basic block with prev_line = 0 and
+    ; keep IF_NOLINE (f_lineno == None).
+    xor ecx, ecx
+    xor r10d, r10d                          ; prev_line in current basic block
+.bb_line_loop:
+    cmp rcx, r12
+    jae .bb_line_done
+    cmp byte [r9 + rcx], 0
+    je .bb_same_block
+    xor r10d, r10d                          ; new basic block at jump/handler target
+.bb_same_block:
+    mov rax, rcx
+    shl rax, INSTR_SHIFT
+    lea r8, [r13 + rax]
+    test byte [r8 + Instr.flags], IF_LINE0
+    jnz .bb_after_instr
+    test byte [r8 + Instr.flags], IF_NOLINE
+    jnz .bb_is_noline
+    mov eax, [r8 + Instr.line]
+    test eax, eax
+    jz .bb_is_noline
+    mov r10d, eax
+    jmp .bb_after_instr
+.bb_is_noline:
+    test r10d, r10d
+    jz .bb_after_instr
+    movzx eax, byte [r8 + Instr.opcode]
+    cmp eax, OP_RETURN_CONST
+    je .bb_apply_line
+    cmp eax, OP_RERAISE
+    jne .bb_after_instr
+    cmp dword [r8 + Instr.oparg], 0
+    jne .bb_after_instr
+.bb_apply_line:
+    mov [r8 + Instr.line], r10d
+    and byte [r8 + Instr.flags], ~(IF_NOLINE | IF_LINE0)
+.bb_after_instr:
+    test byte [r8 + Instr.flags], IF_NOFALL
+    jz .bb_next
+    xor r10d, r10d
+.bb_next:
+    inc rcx
+    jmp .bb_line_loop
+.bb_line_done:
+
+    ; Propagate incoming jump line onto any remaining no-line RETURN_CONST:
+    ; - When all jumps targeting it agree on one non-zero line, assign that line.
+    ; - When multiple jumps with distinct non-zero lines target it (e.g.
+    ;   nested `if` short-circuits jumping to the implicit return), duplicate
+    ;   RETURN_CONST at the end of the unit for each lined jump (matching
+    ;   CPython flowgraph.c:duplicate_exits_without_lineno).
     xor ecx, ecx
 .rc_scan:
     cmp rcx, r12
     jae .rc_done
+    mov r13, [rbx + CompUnit.instrs + Buf.data]
     mov rax, rcx
     shl rax, INSTR_SHIFT
     lea r8, [r13 + rax]
     cmp byte [r8 + Instr.opcode], OP_RETURN_CONST
     jne .rc_next
+    test byte [r8 + Instr.flags], IF_LINE0
+    jnz .rc_next
     test byte [r8 + Instr.flags], IF_NOLINE
-    jz .rc_next
+    jnz .rc_is_noline
+    cmp dword [r8 + Instr.line], 0
+    jne .rc_next
+.rc_is_noline:
     ; Scan all jumps targeting rcx; record common line in r10d (0=none, -1=conflict)
     xor r10d, r10d
     xor r11d, r11d
@@ -1617,7 +1676,84 @@ DEF_FUNC_LOCAL opt_strip_redundant_nops, 56
     jmp .rc_jloop
 .rc_jdone:
     test r10d, r10d
-    jle .rc_next
+    jz .rc_next
+    jg .rc_apply_single
+    ; Conflict: duplicate RETURN_CONST at unit end for each lined jump targeting rcx.
+    ; Keep rcx in OSN_RCX? Save rcx/r11 across cg_label_new + buf_reserve via stack.
+    xor r11d, r11d
+.rc_dup_loop:
+    cmp r11, r12
+    jae .rc_next
+    mov r13, [rbx + CompUnit.instrs + Buf.data]
+    mov rax, r11
+    shl rax, INSTR_SHIFT
+    lea rdx, [r13 + rax]
+    test byte [rdx + Instr.flags], IF_LABELARG
+    jz .rc_dup_next
+    mov eax, [rdx + Instr.oparg]
+    mov rsi, [rbx + CompUnit.labels + Buf.data]
+    mov eax, [rsi + rax*4]
+    cmp rax, rcx
+    jne .rc_dup_next
+    test byte [rdx + Instr.flags], IF_NOLINE
+    jnz .rc_dup_next
+    mov eax, [rdx + Instr.line]
+    test eax, eax
+    jz .rc_dup_next
+    ; Append duplicate RETURN_CONST with line = eax, oparg = instr[rcx].oparg
+    push rcx
+    push r11
+    mov rdi, rbx
+    call cg_label_new                   ; rax = new label id
+    push rax                            ; save new label id
+    sub rsp, 8                          ; keep 16-byte stack alignment
+    lea rdi, [rbx + CompUnit.instrs]
+    mov rsi, [rbx + CompUnit.instrs + Buf.len]
+    inc rsi
+    mov edx, Instr_size
+    call buf_reserve
+    add rsp, 8
+    pop r8                              ; r8 = new label id
+    pop r11
+    pop rcx
+    mov r13, [rbx + CompUnit.instrs + Buf.data]
+    mov r9, [rbx + CompUnit.instrs + Buf.len]
+    inc qword [rbx + CompUnit.instrs + Buf.len]
+    ; Bind new label r8 -> r9
+    mov rsi, [rbx + CompUnit.labels + Buf.data]
+    mov [rsi + r8*4], r9d
+    ; Fill new RETURN_CONST at instr[r9]
+    mov rax, rcx
+    shl rax, INSTR_SHIFT
+    lea rsi, [r13 + rax]                ; original RETURN_CONST
+    mov rax, r11
+    shl rax, INSTR_SHIFT
+    lea rdx, [r13 + rax]                ; jump instruction
+    mov rax, r9
+    shl rax, INSTR_SHIFT
+    lea rdi, [r13 + rax]                ; new RETURN_CONST
+    mov byte [rdi + Instr.opcode], OP_RETURN_CONST
+    mov byte [rdi + Instr.flags], IF_NOFALL
+    mov ax, [rsi + Instr.handler]
+    mov [rdi + Instr.handler], ax
+    mov eax, [rsi + Instr.oparg]
+    mov [rdi + Instr.oparg], eax
+    mov eax, [rdx + Instr.line]
+    mov [rdi + Instr.line], eax
+    mov eax, [rdx + Instr.end_line]
+    mov [rdi + Instr.end_line], eax
+    mov eax, [rdx + Instr.col]
+    mov [rdi + Instr.col], eax
+    mov eax, [rdx + Instr.end_col]
+    mov [rdi + Instr.end_col], eax
+    ; Retarget jump instruction rdx -> new label r8
+    mov [rdx + Instr.oparg], r8d
+    mov qword [rbp - OSN_CHG], 1
+.rc_dup_next:
+    inc r11
+    jmp .rc_dup_loop
+
+.rc_apply_single:
     mov [r8 + Instr.line], r10d
     and byte [r8 + Instr.flags], ~(IF_NOLINE | IF_LINE0)
 .rc_next:
