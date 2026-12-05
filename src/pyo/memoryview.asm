@@ -174,6 +174,9 @@ DEF_FUNC memoryview_from_mbuf, MFM_FRAME
 
     test rcx, rcx
     jz .mfm_dim0
+    ; Treat NULL shape as 1-D (defensive against PyBUF_SIMPLE / incomplete exporters)
+    cmp qword [rsi + Py_buffer.shape], 0
+    je .mfm_force_dim1
     cmp rcx, 1
     je .mfm_dim1
     ; ndim > 1: allocate 2 * ndim * 8 bytes for shape + strides
@@ -219,6 +222,8 @@ DEF_FUNC memoryview_from_mbuf, MFM_FRAME
     mov qword [rbx + PyMemoryViewObject.mv_stride], 1
     jmp .mfm_attach
 
+.mfm_force_dim1:
+    mov qword [rbx + PyMemoryViewObject.mv_ndim], 1
 .mfm_dim1:
     ; Populate inline small_shape / small_stride
     mov rax, [rsi + Py_buffer.shape]
@@ -598,6 +603,12 @@ DEF_FUNC memoryview_bf_getbuffer, MVB_FRAME
     jmp .mvb_err
 
 .mvb_fill:
+    ; PyBUF_SIMPLE / PyBUF_WRITABLE without PyBUF_ND cannot combine with PyBUF_FORMAT
+    test edx, PyBUF_ND
+    jnz .mvb_flags_ok
+    test edx, PyBUF_FORMAT
+    jnz .mvb_fmt_without_nd
+.mvb_flags_ok:
     OBJ_LOCK rbx
     MV_LIVE_OR rbx, .mvb_unlock_released
     inc qword [rbx + PyMemoryViewObject.mv_exports]
@@ -628,7 +639,11 @@ DEF_FUNC memoryview_bf_getbuffer, MVB_FRAME
 
     xor eax, eax
     test edx, PyBUF_ND
-    jz .mvb_set_shape
+    jnz .mvb_have_nd
+    ; Without PyBUF_ND, expose a flat 1-D view (shape = NULL, ndim = 1)
+    mov dword [rdi + Py_buffer.ndim], 1
+    jmp .mvb_set_shape
+.mvb_have_nd:
     mov rax, [rbx + PyMemoryViewObject.mv_shape]
 .mvb_set_shape:
     mov [rdi + Py_buffer.shape], rax
@@ -648,6 +663,9 @@ DEF_FUNC memoryview_bf_getbuffer, MVB_FRAME
     leave
     ret
 
+.mvb_fmt_without_nd:
+    SET_EXC exc_BufferError_type, "memoryview: cannot cast to unsigned bytes if the format flag is present"
+    jmp .mvb_err
 .mvb_unlock_released:
     OBJ_UNLOCK rbx
 .mvb_released:
@@ -1775,6 +1793,11 @@ DEF_FUNC memoryview_tp_iter, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
     MV_LIVE_OR rbx, .mvi_released
+    mov rax, [rbx + PyMemoryViewObject.mv_ndim]
+    test rax, rax
+    jz .mvi_0d
+    cmp rax, 1
+    jne .mvi_nd
     mov edi, PyBytesIterObject_size
     call ap_malloc
     INIT_OBJ_RC rax
@@ -1783,6 +1806,18 @@ DEF_FUNC memoryview_tp_iter, 8            ; 1 pushes, so rsp is 16-aligned
     mov [rax + PyBytesIterObject.it_seq], rbx
     mov qword [rax + PyBytesIterObject.it_index], 0
     INCREF rbx
+    pop rbx
+    leave
+    ret
+.mvi_0d:
+    SET_EXC exc_TypeError_type, "invalid indexing of 0-dim memory"
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+.mvi_nd:
+    SET_EXC exc_NotImplementedError_type, "multi-dimensional sub-views are not implemented"
+    xor eax, eax
     pop rbx
     leave
     ret
@@ -1885,6 +1920,8 @@ DEF_FUNC_BARE memoryview_iter_next
     OBJ_LOCK rax
     test qword [rax + PyMemoryViewObject.mv_flags], MV_FLAG_RELEASED
     jnz .mvin_unlock_done
+    cmp qword [rax + PyMemoryViewObject.mv_ndim], 1
+    jne .mvin_unlock_bad_ndim
     mov rcx, [rdi + PyBytesIterObject.it_index]
     mov rdx, [rax + PyMemoryViewObject.mv_len]
     push rdi
@@ -1903,6 +1940,23 @@ DEF_FUNC_BARE memoryview_iter_next
     pop rdi                     ; the iterator
     inc qword [rdi + PyBytesIterObject.it_index]
     OBJ_UNLOCK rdi
+    ret
+.mvin_unlock_bad_ndim:
+    mov rcx, [rax + PyMemoryViewObject.mv_ndim]
+    OBJ_UNLOCK rax
+    OBJ_UNLOCK rdi
+    push rbp
+    mov rbp, rsp
+    test rcx, rcx
+    jz .mvin_0d_err
+    SET_EXC exc_NotImplementedError_type, "multi-dimensional sub-views are not implemented"
+    xor eax, eax
+    leave
+    ret
+.mvin_0d_err:
+    SET_EXC exc_TypeError_type, "invalid indexing of 0-dim memory"
+    xor eax, eax
+    leave
     ret
 .mvin_pop_done:
     pop rax
@@ -2127,12 +2181,14 @@ MSP_OBJ   equ 8
 MSP_PTR   equ 16
 MSP_VAL   equ 24
 MSP_FMT   equ 32
-MSP_FRAME equ 32                ; + 0 pushes = 32, 16-aligned
+MSP_IOBJ  equ 40
+MSP_FRAME equ 48                ; + 0 pushes = 48, 16-aligned
 global memoryview_store_ptr
 DEF_FUNC memoryview_store_ptr, MSP_FRAME
     mov [rbp - MSP_OBJ], rdi
     mov [rbp - MSP_PTR], rsi
     mov [rbp - MSP_VAL], rdx
+    mov qword [rbp - MSP_IOBJ], 0
     mov rcx, [rdi + PyMemoryViewObject.mv_format]
     movzx ecx, byte [rcx]
     mov [rbp - MSP_FMT], rcx
@@ -2149,35 +2205,78 @@ DEF_FUNC memoryview_store_ptr, MSP_FRAME
     je .msp_put_bool
 
     mov rdi, [rbp - MSP_VAL]
-    call obj_as_index
-    ERR_M1 .msp_fail
+    extern obj_as_index_object
+    call obj_as_index_object
+    ERR_NULL .msp_fail
+    mov [rbp - MSP_IOBJ], rax
     mov rdi, [rbp - MSP_OBJ]
-    MV_LIVE_OR rdi, .msp_released
+    MV_LIVE_OR rdi, .msp_drop_released
 
+    mov rdi, [rbp - MSP_IOBJ]
+    extern int_unwrap
+    call int_unwrap
+    cmp edx, INT_KIND_GMP
+    je .msp_int_gmp
+    ; INT_KIND_I64: rdi = signed 64-bit integer
+    mov rax, rdi
+    mov rdi, [rbp - MSP_OBJ]
     mov r9, [rdi + PyMemoryViewObject.mv_itemsize]
-    cmp r9, 8
-    je .msp_range_ok
     mov rcx, [rbp - MSP_FMT]
     cmp cl, 'a'
     jb .msp_range_unsigned
+    ; Signed integer format
+    cmp r9, 8
+    je .msp_range_ok
     mov edx, 1
     lea rcx, [r9 * 8 - 1]
     shl rdx, cl
     cmp rax, rdx
-    jge .msp_value_range
+    jge .msp_drop_range
     neg rdx
     cmp rax, rdx
-    jl .msp_value_range
+    jl .msp_drop_range
     jmp .msp_range_ok
 .msp_range_unsigned:
     test rax, rax
-    jl .msp_value_range
+    jl .msp_drop_range
+    cmp r9, 8
+    je .msp_range_ok
     mov edx, 1
     lea rcx, [r9 * 8]
     shl rdx, cl
     cmp rax, rdx
-    jge .msp_value_range
+    jge .msp_drop_range
+    jmp .msp_range_ok
+.msp_int_gmp:
+    ; GMP int: only unsigned 8-byte formats ('Q', 'L', 'N') can accept values >= 2**63
+    mov rdx, [rbp - MSP_OBJ]
+    cmp qword [rdx + PyMemoryViewObject.mv_itemsize], 8
+    jne .msp_drop_range
+    mov rcx, [rbp - MSP_FMT]
+    cmp cl, 'a'
+    jae .msp_drop_range
+    ; rdi = PyIntObject*
+    push rdi
+    sub rsp, 8
+    lea rdi, [rdi + PyIntObject.mpz]
+    extern __gmpz_fits_ulong_p
+    call __gmpz_fits_ulong_p wrt ..plt
+    add rsp, 8
+    pop rdi
+    test eax, eax
+    jz .msp_drop_range
+    lea rdi, [rdi + PyIntObject.mpz]
+    extern __gmpz_get_ui
+    call __gmpz_get_ui wrt ..plt
 .msp_range_ok:
+    mov rdi, [rbp - MSP_IOBJ]
+    push rax
+    sub rsp, 8
+    DECREF_V rdi, rcx
+    add rsp, 8
+    pop rax
+    mov qword [rbp - MSP_IOBJ], 0
+
     mov rdi, [rbp - MSP_OBJ]
     OBJ_LOCK rdi
     MV_LIVE_OR rdi, .msp_unlock_released
@@ -2205,6 +2304,14 @@ DEF_FUNC memoryview_store_ptr, MSP_FRAME
     xor eax, eax
     leave
     ret
+.msp_drop_released:
+    mov rdi, [rbp - MSP_IOBJ]
+    DECREF_V rdi, rcx
+    jmp .msp_released
+.msp_drop_range:
+    mov rdi, [rbp - MSP_IOBJ]
+    DECREF_V rdi, rcx
+    jmp .msp_value_range
 .msp_unlock_released:
     OBJ_UNLOCK rdi
 .msp_released:
@@ -2282,7 +2389,19 @@ DEF_FUNC memoryview_store_ptr, MSP_FRAME
     mov [rsi], r10b
     jmp .msp_unlock_ok
 .msp_value_range:
-    FAIL exc_ValueError_type, "memoryview: invalid value for format 'B'", .msp_fail
+    TS_LEA rdi, ts_errbuf
+    CSTRING rsi, "memoryview: invalid value for format '"
+    mov rdx, 38
+    call ap_memcpy
+    TS_LEA rdi, ts_errbuf
+    mov al, byte [rbp - MSP_FMT]
+    mov [rdi + 38], al
+    mov byte [rdi + 39], "'"
+    mov byte [rdi + 40], 0
+    mov rsi, rdi
+    lea rdi, [rel exc_ValueError_type]
+    call set_exception
+    jmp .msp_fail
 .msp_value_type:
     FAIL exc_TypeError_type, "memoryview: invalid type for assignment", .msp_fail
 END_FUNC memoryview_store_ptr
@@ -2300,7 +2419,8 @@ MA_STEP   equ 48
 MA_SRC    equ 56
 MA_I      equ 64
 MA_FMT    equ 72
-MA_FRAME  equ 80            ; 72 used + 8 pad = 80, + 0 pushes
+MA_VIEW   equ 168           ; Py_buffer (96 bytes) at [rbp-168..rbp-72]
+MA_FRAME  equ 176           ; 168 used + 8 pad = 176, + 0 pushes, 16-aligned
 
 ;; memoryview_ass_subscript(rdi = self, rsi = key Value, rdx = value Value) -> rax = 0 / -1
 ;; Fails: -1
@@ -2407,22 +2527,28 @@ DEF_FUNC memoryview_ass_subscript, MA_FRAME
 .ma_have_count:
     mov [rbp - MA_COUNT], rdx
 
-    ; Lock destination view and (if pointer) source bytes-like object in
-    ; ascending address order across live check, pointer/len read, and copy.
-    mov r11, [rbp - MA_VAL]
-    V_TEST_PTR r11, rcx
-    ja .ma_value_type
-    test r11, r11
+    ; Acquire the source buffer via PyObject_GetBuffer BEFORE locking self,
+    ; avoiding lock inversion / self-deadlock when the exporter (e.g. array)
+    ; takes OBJ_LOCK inside bf_getbuffer.
+    mov rdi, [rbp - MA_VAL]
+    extern PyObject_CheckBuffer
+    call PyObject_CheckBuffer
+    test eax, eax
     jz .ma_value_type
-    mov rdi, [rbp - MA_OBJ]
-    OBJ_LOCK2 rdi, r11
-    MV_LIVE_OR rdi, .ma_slice_unlock_released
-    mov rdi, r11
-    call bytes_like_ptr_len            ; rax = data, r10 = length, ecx = ok
-    test ecx, ecx
-    jz .ma_slice_unlock_type
+    mov rdi, [rbp - MA_VAL]
+    lea rsi, [rbp - MA_VIEW]
+    xor edx, edx                        ; PyBUF_SIMPLE
+    extern PyObject_GetBuffer
+    call PyObject_GetBuffer
+    ERR_M1 .ma_fail
+
+    mov rax, [rbp - MA_VIEW + Py_buffer.buf]
     mov [rbp - MA_SRC], rax
+    mov r10, [rbp - MA_VIEW + Py_buffer.len]
+
     mov rdi, [rbp - MA_OBJ]
+    OBJ_LOCK rdi
+    MV_LIVE_OR rdi, .ma_slice_unlock_released
     mov rdx, [rbp - MA_COUNT]
     imul rdx, [rdi + PyMemoryViewObject.mv_itemsize]
     cmp r10, rdx
@@ -2467,23 +2593,22 @@ DEF_FUNC memoryview_ass_subscript, MA_FRAME
     jmp .ma_write_loop
 .ma_slice_unlock_ok:
     mov rdi, [rbp - MA_OBJ]
-    mov r11, [rbp - MA_VAL]
-    OBJ_UNLOCK2 rdi, r11
+    OBJ_UNLOCK rdi
+    lea rdi, [rbp - MA_VIEW]
+    extern PyBuffer_Release
+    call PyBuffer_Release
     jmp .ma_ok
 .ma_slice_unlock_released:
     mov rdi, [rbp - MA_OBJ]
-    mov r11, [rbp - MA_VAL]
-    OBJ_UNLOCK2 rdi, r11
+    OBJ_UNLOCK rdi
+    lea rdi, [rbp - MA_VIEW]
+    call PyBuffer_Release
     jmp .ma_released
-.ma_slice_unlock_type:
-    mov rdi, [rbp - MA_OBJ]
-    mov r11, [rbp - MA_VAL]
-    OBJ_UNLOCK2 rdi, r11
-    jmp .ma_value_type
 .ma_slice_unlock_size:
     mov rdi, [rbp - MA_OBJ]
-    mov r11, [rbp - MA_VAL]
-    OBJ_UNLOCK2 rdi, r11
+    OBJ_UNLOCK rdi
+    lea rdi, [rbp - MA_VIEW]
+    call PyBuffer_Release
     jmp .ma_size_error
 
 .ma_del_error:
@@ -2634,6 +2759,11 @@ DEF_FUNC_LOCAL memoryview_sq_item, MSQ_FRAME
     mov [rbp - MSQ_IDX], rsi
     OBJ_LOCK rdi
     MV_LIVE_OR rdi, .msqi_unlock_released
+    mov rax, [rdi + PyMemoryViewObject.mv_ndim]
+    test rax, rax
+    jz .msqi_unlock_0d
+    cmp rax, 1
+    jne .msqi_unlock_nd
     mov rdi, [rbp - MSQ_SELF]
     call memoryview_nitems
     mov rsi, [rbp - MSQ_IDX]
@@ -2645,6 +2775,18 @@ DEF_FUNC_LOCAL memoryview_sq_item, MSQ_FRAME
     call memoryview_item_value
     mov rdi, [rbp - MSQ_SELF]
     OBJ_UNLOCK rdi
+    leave
+    ret
+.msqi_unlock_0d:
+    OBJ_UNLOCK rdi
+    SET_EXC exc_TypeError_type, "invalid indexing of 0-dim memory"
+    xor eax, eax
+    leave
+    ret
+.msqi_unlock_nd:
+    OBJ_UNLOCK rdi
+    SET_EXC exc_NotImplementedError_type, "multi-dimensional sub-views are not implemented"
+    xor eax, eax
     leave
     ret
 .msqi_unlock_range:

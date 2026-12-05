@@ -14,6 +14,7 @@ extern ap_memcpy
 extern bool_false
 extern bool_true
 extern bytes_new
+extern ellipsis_singleton
 extern exc_IndexError_type
 extern exc_NotImplementedError_type
 extern exc_OverflowError_type
@@ -27,6 +28,7 @@ extern memoryview_alloc_shared
 extern memoryview_compute_contig
 extern memoryview_decode_ptr
 extern memoryview_from_mbuf
+extern memoryview_from_object
 extern memoryview_set_released
 extern memoryview_store_ptr
 extern memoryview_type
@@ -36,7 +38,9 @@ extern obj_richcompare
 extern PyBuffer_FillContiguousStrides
 extern PyBuffer_ToContiguous
 extern set_exception
+extern slice_indices
 extern slice_type
+extern snprintf
 extern tuple_new
 extern tuple_type
 
@@ -74,6 +78,20 @@ DEF_FUNC memoryview_from_flags_fn, MFF_FRAME
     jne .mff_overflow
     mov [rbp - MFF_FLAGS], eax
 
+    ; If object is already a memoryview, share its managed buffer directly
+    ; (matches CPython PyMemoryView_FromObjectAndFlags).
+    mov rdi, [rbp - MFF_OBJ]
+    V_TEST_PTR rdi, rax
+    ja .mff_via_mbuf
+    lea rcx, [rel memoryview_type]
+    cmp [rdi + PyObject.ob_type], rcx
+    jne .mff_via_mbuf
+    call memoryview_from_object ; err: result propagated directly
+    pop rbx
+    leave
+    ret
+
+.mff_via_mbuf:
     mov rdi, [rbp - MFF_OBJ]
     mov esi, [rbp - MFF_FLAGS]
     call mbuf_from_object
@@ -152,10 +170,8 @@ DEF_FUNC memoryview_nd_cast, MNDC_FRAME
     test qword [rdi + PyMemoryViewObject.mv_flags], MV_FLAG_C_CONTIG
     jz .mndc_not_contig
 
-    ; Format compatibility: if casting ND -> ND (or ND -> non-1D), at least one
-    ; side must be a byte format ('b', 'B', 'c').
-    cmp qword [rdi + PyMemoryViewObject.mv_ndim], 1
-    je .mndc_fmt_ok
+    ; Format compatibility: at least one side must be a byte format ('b'/'B'/'c')
+    ; for every source ndim (including 1-D -> 1-D).
     mov rdi, [rdi + PyMemoryViewObject.mv_format]
     call mv_is_byte_format
     test eax, eax
@@ -191,13 +207,22 @@ DEF_FUNC memoryview_nd_cast, MNDC_FRAME
 .mndc_have_seq:
     cmp r12, PyBUF_MAX_NDIM
     jg .mndc_too_many_dims
+    ; CPython forbids ND -> ND casts (only 1D -> ND, ND -> 1D, 0D <-> 1D)
+    mov rdi, [rbp - MNDC_SELF]
+    cmp qword [rdi + PyMemoryViewObject.mv_ndim], 1
+    jle .mndc_ndim_ok
+    cmp r12, 1
+    jg .mndc_nd_to_nd
+.mndc_ndim_ok:
+    ; CPython refuses explicit shape on a zero-length view
+    cmp qword [rdi + PyMemoryViewObject.mv_len], 0
+    je .mndc_zero_src
     mov [rbp - MNDC_NDIM], r12
     test r12, r12
     jz .mndc_0d
 
-    ; Parse each dimension in shape[0..ndim-1]
+    ; Parse each dimension in shape[0..ndim-1] (every element must be > 0)
     mov qword [rbp - MNDC_PROD], 1
-    mov qword [rbp - MNDC_ZERO], 0
     xor r8d, r8d
 .mndc_dim_loop:
     cmp r8, r12
@@ -212,36 +237,23 @@ DEF_FUNC memoryview_nd_cast, MNDC_FRAME
     ; Re-check self still live (element's __index__ could release self)
     mov rdi, [rbp - MNDC_SELF]
     MV_LIVE_OR rdi, .mndc_released
-    test rax, rax
-    js .mndc_neg_dim
-    jnz .mndc_pos_dim
-    mov qword [rbp - MNDC_ZERO], 1
-.mndc_pos_dim:
+    cmp rax, 0
+    jle .mndc_neg_dim
     mov [rbp - MNDC_DIMS + r8*8], rax
-    ; Multiply into running product (skip overflow if zero dim seen)
-    cmp qword [rbp - MNDC_ZERO], 0
-    jne .mndc_dim_next
     mov rcx, [rbp - MNDC_PROD]
     imul rcx, rax
     jo .mndc_bad_prod
     mov [rbp - MNDC_PROD], rcx
-.mndc_dim_next:
     inc r8
     jmp .mndc_dim_loop
 
 .mndc_dims_done:
     mov rdi, [rbp - MNDC_SELF]
-    cmp qword [rbp - MNDC_ZERO], 0
-    jne .mndc_chk_zero_len
     ; product * itemsize must equal mv_len
     mov rax, [rbp - MNDC_PROD]
     imul rax, [rbp - MNDC_SIZE]
     jo .mndc_bad_prod
     cmp rax, [rdi + PyMemoryViewObject.mv_len]
-    jne .mndc_bad_prod
-    jmp .mndc_build
-.mndc_chk_zero_len:
-    cmp qword [rdi + PyMemoryViewObject.mv_len], 0
     jne .mndc_bad_prod
     jmp .mndc_build
 
@@ -352,6 +364,12 @@ DEF_FUNC memoryview_nd_cast, MNDC_FRAME
     jmp .mndc_fail
 .mndc_non_byte:
     SET_EXC exc_TypeError_type, "memoryview: cannot cast between two non-byte formats"
+    jmp .mndc_fail
+.mndc_nd_to_nd:
+    SET_EXC exc_TypeError_type, "memoryview: cast must be 1D -> ND or ND -> 1D"
+    jmp .mndc_fail
+.mndc_zero_src:
+    SET_EXC exc_TypeError_type, "memoryview: cannot cast view with zeros in shape or strides"
     jmp .mndc_fail
 .mndc_bad_shape_type:
     SET_EXC exc_TypeError_type, "shape must be a list or a tuple"
@@ -748,7 +766,18 @@ DEF_FUNC_LOCAL mv_resolve_tuple_ptr, MRTP_FRAME
     SET_EXC exc_TypeError_type, "invalid indexing of N-dim memory"
     jmp .mrtp_fail
 .mrtp_too_many:
-    SET_EXC exc_IndexError_type, "too many dimensions"
+    TS_LEA rdi, ts_errbuf
+    mov esi, 256
+    CSTRING rdx, "cannot index %ld-dimension view with %ld-element tuple"
+    mov rax, [rbp - MRTP_SELF]
+    mov rcx, [rax + PyMemoryViewObject.mv_ndim]
+    mov rax, [rbp - MRTP_TUP]
+    mov r8, [rax + PyTupleObject.ob_size]
+    xor eax, eax
+    call snprintf
+    lea rdi, [rel exc_TypeError_type]
+    TS_LEA rsi, ts_errbuf
+    call set_exception
     jmp .mrtp_fail
 .mrtp_subview:
     SET_EXC exc_NotImplementedError_type, "multi-dimensional sub-views are not implemented"
@@ -757,7 +786,15 @@ DEF_FUNC_LOCAL mv_resolve_tuple_ptr, MRTP_FRAME
     SET_EXC exc_NotImplementedError_type, "multi-dimensional slicing is not implemented"
     jmp .mrtp_fail
 .mrtp_oob:
-    SET_EXC exc_IndexError_type, "index out of bounds"
+    TS_LEA rdi, ts_errbuf
+    mov esi, 256
+    CSTRING rdx, "index out of bounds on dimension %ld"
+    lea rcx, [rbx + 1]
+    xor eax, eax
+    call snprintf
+    lea rdi, [rel exc_IndexError_type]
+    TS_LEA rsi, ts_errbuf
+    call set_exception
     jmp .mrtp_fail
 .mrtp_released:
     call memoryview_set_released
@@ -767,6 +804,118 @@ DEF_FUNC_LOCAL mv_resolve_tuple_ptr, MRTP_FRAME
     leave
     ret
 END_FUNC mv_resolve_tuple_ptr
+
+;; ============================================================================
+;; mv_nd_slice_dim0(rdi = self, rsi = slice) -> new N-D PyMemoryViewObject* or 0
+;; Fails: 0
+;; Slices an N-D memoryview (ndim > 1) along dimension 0, matching CPython's
+;; init_slice() on dimension 0.
+;; ============================================================================
+MNS0_SELF  equ 8
+MNS0_KEY   equ 16
+MNS0_NEW   equ 24
+MNS0_START equ 32
+MNS0_STEP  equ 40
+MNS0_COUNT equ 48
+MNS0_FRAME equ 48               ; + 2 pushes (rbx, r12) = 64, 16-aligned
+DEF_FUNC_LOCAL mv_nd_slice_dim0, MNS0_FRAME
+    push rbx
+    push r12
+    mov [rbp - MNS0_SELF], rdi
+    mov [rbp - MNS0_KEY], rsi
+
+    ; Pin shared mbuf before slice_indices runs (gh-92888)
+    call memoryview_alloc_shared
+    ERR_NULL .mns0_fail
+    mov [rbp - MNS0_NEW], rax
+    mov rbx, rax
+
+    mov rdi, [rbp - MNS0_KEY]
+    mov rcx, [rbx + PyMemoryViewObject.mv_shape]
+    mov rsi, [rcx]              ; shape[0]
+    call slice_indices          ; rax=start, rdx=stop, rcx=step
+    cmp rcx, 0
+    je .mns0_drop_fail
+    mov [rbp - MNS0_START], rax
+    mov [rbp - MNS0_STEP], rcx
+
+    ; Compute slicelength
+    sub rdx, rax                ; stop - start
+    test rcx, rcx
+    js .mns0_neg_step
+    test rdx, rdx
+    jle .mns0_zero
+    add rdx, rcx
+    dec rdx
+    jmp .mns0_div
+.mns0_neg_step:
+    test rdx, rdx
+    jge .mns0_zero
+    add rdx, rcx
+    inc rdx
+.mns0_div:
+    mov rax, rdx
+    cqo
+    idiv rcx
+    jmp .mns0_have_cnt
+.mns0_zero:
+    xor eax, eax
+.mns0_have_cnt:
+    mov [rbp - MNS0_COUNT], rax
+
+    ; Update new view's shape[0], strides[0], buf, and len
+    mov r12, [rbx + PyMemoryViewObject.mv_shape]
+    mov r8, [r12]               ; old shape[0]
+    mov [r12], rax              ; new shape[0] = slicelength
+    mov r9, [rbx + PyMemoryViewObject.mv_strides]
+    mov r10, [r9]               ; old strides[0]
+    mov rcx, [rbp - MNS0_STEP]
+    imul rcx, r10
+    mov [r9], rcx               ; new strides[0] = old strides[0] * step
+
+    ; new buf = old buf + start * old_strides[0] (when slicelength > 0)
+    test rax, rax
+    jz .mns0_set_len
+    mov rcx, [rbp - MNS0_START]
+    imul rcx, r10
+    add [rbx + PyMemoryViewObject.mv_buf], rcx
+
+.mns0_set_len:
+    ; new len = (old_len / old_shape[0]) * slicelength
+    test r8, r8
+    jz .mns0_len_zero
+    mov rax, [rbx + PyMemoryViewObject.mv_len]
+    xor edx, edx
+    div r8
+    imul rax, [rbp - MNS0_COUNT]
+    jmp .mns0_store_len
+.mns0_len_zero:
+    xor eax, eax
+.mns0_store_len:
+    mov [rbx + PyMemoryViewObject.mv_len], rax
+
+    mov rdi, rbx
+    call memoryview_compute_contig
+    mov qword [rbx + PyMemoryViewObject.mv_stride], 1
+    test qword [rbx + PyMemoryViewObject.mv_flags], MV_FLAG_C_CONTIG
+    jnz .mns0_ret
+    mov qword [rbx + PyMemoryViewObject.mv_stride], 0
+.mns0_ret:
+    mov rax, rbx
+    pop r12
+    pop rbx
+    leave
+    ret
+.mns0_drop_fail:
+    mov rdi, [rbp - MNS0_NEW]
+    call obj_decref
+.mns0_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC mv_nd_slice_dim0
 
 ;; ============================================================================
 ;; memoryview_nd_subscr_get(rdi = self, rsi = key Value) -> Value or 0
@@ -798,18 +947,40 @@ DEF_FUNC memoryview_nd_subscr_get, MNSG_FRAME
 
 .mnsg_non_tuple:
     cmp qword [rdi + PyMemoryViewObject.mv_ndim], 0
-    je .mnsg_bad_0d
+    je .mnsg_0d_key
     ; ndim > 1 with non-tuple key
     V_TEST_PTR rsi, rax
-    ja .mnsg_subview
+    ja .mnsg_chk_idx
     lea rcx, [rel slice_type]
     cmp [rsi + PyObject.ob_type], rcx
-    je .mnsg_slice_ni
-.mnsg_subview:
+    je .mnsg_slice_dim0
+    lea rcx, [rel ellipsis_singleton]
+    cmp rsi, rcx
+    je .mnsg_bad_key
+.mnsg_chk_idx:
+    ; Integer / __index__ key -> NotImplementedError; other types -> TypeError
+    mov rdi, rsi
+    call obj_as_index
+    ERR_M1 .mnsg_idx_err
     SET_EXC exc_NotImplementedError_type, "multi-dimensional sub-views are not implemented"
     jmp .mnsg_fail
-.mnsg_slice_ni:
-    SET_EXC exc_NotImplementedError_type, "multi-dimensional slicing is not implemented"
+.mnsg_idx_err:
+    ; Keep TypeError/IndexError/etc. from obj_as_index
+    jmp .mnsg_fail
+.mnsg_slice_dim0:
+    call mv_nd_slice_dim0       ; err: result propagated directly
+    leave
+    ret
+.mnsg_0d_key:
+    ; 0-D memoryview[Ellipsis] returns a new 0-D view sharing mbuf
+    lea rcx, [rel ellipsis_singleton]
+    cmp rsi, rcx
+    jne .mnsg_bad_0d
+    call memoryview_alloc_shared ; err: result propagated directly
+    leave
+    ret
+.mnsg_bad_key:
+    SET_EXC exc_TypeError_type, "memoryview: invalid slice key"
     jmp .mnsg_fail
 .mnsg_bad_0d:
     SET_EXC exc_TypeError_type, "invalid indexing of 0-dim memory"
