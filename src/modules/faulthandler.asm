@@ -14,7 +14,8 @@ extern pthread_create, pthread_join, sys_exit_now, ap_memcpy
 extern bytes_type, obj_as_index
 extern posix_int32_arg, obj_is_true, set_oserror, set_exception
 extern bool_true, bool_false, none_singleton
-extern exc_TypeError_type, exc_ValueError_type
+extern exc_TypeError_type, exc_ValueError_type, exc_RuntimeError_type
+extern sys_mmap
 extern dict_new, builtin_func_new, str_from_cstr_heap, module_new, obj_decref
 
 FH_SA_SIZE equ 152             ; glibc struct sigaction on Linux x86-64
@@ -39,6 +40,10 @@ FH_SIGSEGV equ 11
 FH_GETPID equ 39
 FH_GETTID equ 186
 FH_TGKILL equ 234
+FH_MUNMAP equ 11
+FH_SIGALTSTACK equ 131
+FH_SS_DISABLE equ 2
+FH_ALTSTACK_SIZE equ 65536     ; 64 KiB alternate signal stack per thread
 
 struc FatalSignal
     .number: resq 1
@@ -62,6 +67,7 @@ fh_read_null_name: db "_read_null", 0
 fh_sigsegv_name: db "_sigsegv", 0
 fh_sigabrt_name: db "_sigabrt", 0
 fh_sigfpe_name: db "_sigfpe", 0
+fh_stack_overflow_name: db "_stack_overflow", 0
 fh_register_name: db "register", 0
 fh_unregister_name: db "unregister", 0
 fh_watch_name: db "dump_traceback_later", 0
@@ -293,6 +299,76 @@ DEF_FUNC faulthandler_enable_fd, FHE_FRAME
     ret
 END_FUNC faulthandler_enable_fd
 
+;; faulthandler_install_altstack() -> nothing
+;; Install a per-thread 64 KiB alternate signal stack so SIGSEGV from native
+;; stack exhaustion can run fh_fatal_signal and dump a traceback.
+FHAS_SS    equ 24
+FHAS_FRAME equ 24               ; + 1 push = 32, 16-aligned
+global faulthandler_install_altstack
+DEF_FUNC faulthandler_install_altstack, FHAS_FRAME
+    push rbx
+    cmp qword [gs:ThreadState.ts_altstack], 0
+    jne .fhas_done
+    xor edi, edi
+    mov esi, FH_ALTSTACK_SIZE
+    mov edx, 3                  ; PROT_READ | PROT_WRITE
+    mov ecx, 0x22               ; MAP_PRIVATE | MAP_ANONYMOUS
+    mov r8, -1
+    xor r9d, r9d
+    call sys_mmap
+    test rax, rax
+    js .fhas_done
+    mov rbx, rax
+    mov [rbp - FHAS_SS], rbx            ; ss_sp
+    mov qword [rbp - FHAS_SS + 8], 0    ; ss_flags = 0
+    mov qword [rbp - FHAS_SS + 16], FH_ALTSTACK_SIZE ; ss_size
+    mov eax, FH_SIGALTSTACK
+    lea rdi, [rbp - FHAS_SS]
+    xor esi, esi
+    syscall
+    test eax, eax
+    js .fhas_unmap
+    mov [gs:ThreadState.ts_altstack], rbx
+    jmp .fhas_done
+.fhas_unmap:
+    mov eax, FH_MUNMAP
+    mov rdi, rbx
+    mov esi, FH_ALTSTACK_SIZE
+    syscall
+.fhas_done:
+    pop rbx
+    leave
+    ret
+END_FUNC faulthandler_install_altstack
+
+;; faulthandler_free_altstack(rdi = ThreadState*) -> nothing
+;; Disable and unmap the thread's alternate signal stack before thread exit.
+FHAF_SS    equ 24
+FHAF_FRAME equ 24               ; + 1 push = 32, 16-aligned
+global faulthandler_free_altstack
+DEF_FUNC faulthandler_free_altstack, FHAF_FRAME
+    push rbx
+    mov rbx, [rdi + ThreadState.ts_altstack]
+    test rbx, rbx
+    jz .fhaf_done
+    mov qword [rdi + ThreadState.ts_altstack], 0
+    mov qword [rbp - FHAF_SS], 0
+    mov qword [rbp - FHAF_SS + 8], FH_SS_DISABLE
+    mov qword [rbp - FHAF_SS + 16], 0
+    mov eax, FH_SIGALTSTACK
+    lea rdi, [rbp - FHAF_SS]
+    xor esi, esi
+    syscall
+    mov eax, FH_MUNMAP
+    mov rdi, rbx
+    mov esi, FH_ALTSTACK_SIZE
+    syscall
+.fhaf_done:
+    pop rbx
+    leave
+    ret
+END_FUNC faulthandler_free_altstack
+
 ;; faulthandler_after_fork() -> nothing
 DEF_FUNC faulthandler_after_fork
     mov dword [rel fh_lock], 0
@@ -495,6 +571,32 @@ DEF_FUNC_LOCAL fh_sigfpe
     leave
     ret
 END_FUNC fh_sigfpe
+
+;; fh_stack_overflow_rec(rdi = remaining depth) -> eax = 0 (or SIGSEGV)
+FHSO_BUF equ 4096
+DEF_FUNC_LOCAL fh_stack_overflow_rec, FHSO_BUF
+    mov byte [rbp - FHSO_BUF], 1
+    test rdi, rdi
+    jz .done
+    dec rdi
+    call fh_stack_overflow_rec
+.done:
+    xor eax, eax
+    leave
+    ret
+END_FUNC fh_stack_overflow_rec
+
+;; fh_stack_overflow(args, nargs) -> triggers stack overflow SIGSEGV or RuntimeError
+DEF_FUNC_LOCAL fh_stack_overflow
+    FH_ARITY 0, .fail
+    mov edi, 100000
+    call fh_stack_overflow_rec
+    FAIL exc_RuntimeError_type, "unable to raise a stack overflow", .fail
+.fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC fh_stack_overflow
 
 ;; fh_user_signal(edi = signal, rsi = siginfo, rdx = context) -> nothing
 ;; Skip a concurrently replaced registration. For a native callable, forward
@@ -981,6 +1083,7 @@ DEF_FUNC faulthandler_module_create, 8
     MODULE_ADD_FUNC fh_sigsegv, fh_sigsegv_name
     MODULE_ADD_FUNC fh_sigabrt, fh_sigabrt_name
     MODULE_ADD_FUNC fh_sigfpe, fh_sigfpe_name
+    MODULE_ADD_FUNC fh_stack_overflow, fh_stack_overflow_name
     MODULE_ADD_FUNC fh_register, fh_register_name
     MODULE_ADD_FUNC fh_unregister, fh_unregister_name
     MODULE_ADD_FUNC fh_watch, fh_watch_name

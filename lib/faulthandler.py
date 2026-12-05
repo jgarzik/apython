@@ -6,7 +6,7 @@ import sys
 import _faulthandler
 from _faulthandler import (
     cancel_dump_traceback_later, disable, is_enabled,
-    _read_null, _sigabrt, _sigfpe, _sigsegv,
+    _read_null, _sigabrt, _sigfpe, _sigsegv, _stack_overflow,
 )
 from operator import index
 

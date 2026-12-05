@@ -553,6 +553,10 @@ DEF_FUNC_BARE eval_hook_thunk
     je .eht_check_snapshot
     cmp eax, OP_CALL_FUNCTION_EX
     je .eht_check_snapshot
+    cmp eax, OP_CALL_BUILTIN_METHOD
+    je .eht_check_snapshot
+    cmp eax, OP_CALL_PY_EXACT_ARGS
+    je .eht_check_snapshot
     dec dword [r15 + ThreadState.ts_fault_budget]
     jg .eht_no_snapshot
 .eht_check_snapshot:

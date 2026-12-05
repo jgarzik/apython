@@ -194,6 +194,8 @@ DEF_FUNC_LOCAL thread_entry, TE_FRAME
 
     mov rdi, [rbx + ThreadStart.tstate]
     call tstate_install
+    extern faulthandler_install_altstack
+    call faulthandler_install_altstack
     mov edi, [rel rt_tstate_key]
     mov rsi, [gs:ThreadState.ts_self]
     call pthread_setspecific
@@ -390,6 +392,9 @@ DEF_FUNC_LOCAL thread_entry, TE_FRAME
     jz .te_no_path_scratch
     call free
 .te_no_path_scratch:
+    mov rdi, r12
+    extern faulthandler_free_altstack
+    call faulthandler_free_altstack
     mov rdi, r12
     call free
 

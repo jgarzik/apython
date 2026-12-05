@@ -54,6 +54,7 @@ extern alloc_reset_after_fork
 extern tracemalloc_fork_prepare
 extern tracemalloc_fork_done
 extern faultdump_thread_exit, faultdump_after_fork, faulthandler_after_fork
+extern faulthandler_install_altstack
 extern systrace_after_fork_child
 extern weakref_reset_after_fork
 extern gc_reset_after_fork
@@ -138,6 +139,7 @@ DEF_FUNC gil_init
     mov edi, [rel rt_tstate_key]
     mov rsi, [gs:ThreadState.ts_self]
     call pthread_setspecific
+    call faulthandler_install_altstack
     leave
     ret
 END_FUNC gil_init
