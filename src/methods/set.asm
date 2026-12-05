@@ -517,11 +517,47 @@ DEF_FUNC_LOCAL set_update_one, SU_FRAME
     extern dict_type
     lea rcx, [rel dict_type]
     cmp rax, rcx
-    jne .supd_materialise
+    jne .supd_try_seq
     mov rdi, rbx
     mov rsi, r12
     extern set_update_from_dict
     call set_update_from_dict
+    ERR_M1 .supd_fail
+    jmp .supd_done
+
+.supd_try_seq:
+    extern list_type
+    lea rcx, [rel list_type]
+    cmp rax, rcx
+    je .supd_from_list
+    lea rcx, [rel tuple_type]
+    cmp rax, rcx
+    je .supd_from_tuple
+    extern str_type
+    lea rcx, [rel str_type]
+    cmp rax, rcx
+    jne .supd_materialise
+    mov rcx, [r12 + PyStrObject.ob_size]
+    cmp rcx, [r12 + PyStrObject.ob_length]
+    jne .supd_materialise
+    mov rdi, rbx
+    mov rsi, r12
+    extern set_update_from_ascii_str
+    call set_update_from_ascii_str
+    jmp .supd_done
+.supd_from_list:
+    mov rdi, rbx
+    mov rsi, r12
+    mov edx, 1
+    extern set_update_from_seq
+    call set_update_from_seq
+    ERR_M1 .supd_fail
+    jmp .supd_done
+.supd_from_tuple:
+    mov rdi, rbx
+    mov rsi, r12
+    xor edx, edx
+    call set_update_from_seq
     ERR_M1 .supd_fail
     jmp .supd_done
 

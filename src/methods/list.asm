@@ -8,6 +8,7 @@
 %include "object.inc"
 %include "listsort.inc"
 extern str_type
+extern str_char_table
 extern ap_memcmp
 extern obj_as_index
 extern obj_as_slice_index
@@ -1412,9 +1413,57 @@ DEF_FUNC list_method_extend, LE_FRAME
     lea rcx, [rel tuple_type]
     cmp rax, rcx
     je .extend_tuple
+    lea rcx, [rel str_type]
+    cmp rax, rcx
+    jne .extend_generic
+    mov r13, [r12 + PyStrObject.ob_size]
+    cmp r13, [r12 + PyStrObject.ob_length]
+    jne .extend_generic
+    test r13, r13
+    jz .extend_done
 
-    ; Generic iterable path
-    jmp .extend_generic
+    ; Exact ASCII str: grow once and fill directly from immortal str_char_table.
+    OBJ_LOCK rbx
+    cmp qword [rbx + PyListObject.ob_item], 0
+    je .extend_str_sorting
+    mov rax, [rbx + PyListObject.ob_size]
+    lea rdx, [rax + r13]
+    cmp rdx, [rbx + PyListObject.allocated]
+    jbe .extend_str_room
+    mov rcx, [rbx + PyListObject.allocated]
+    shl rcx, 1
+    cmp rcx, rdx
+    jae .extend_str_cap
+    mov rcx, rdx
+.extend_str_cap:
+    mov [rbx + PyListObject.allocated], rcx
+    mov rdi, [rbx + PyListObject.ob_item]
+    mov rsi, rcx
+    shl rsi, 3
+    call ap_realloc
+    mov [rbx + PyListObject.ob_item], rax
+.extend_str_room:
+    mov rax, [rbx + PyListObject.ob_size]
+    mov rdx, [rbx + PyListObject.ob_item]
+    lea rdx, [rdx + rax * 8]
+    add rax, r13
+    mov [rbx + PyListObject.ob_size], rax
+    lea rsi, [r12 + PyStrObject.data]
+    lea rdi, [rel str_char_table]
+    xor ecx, ecx
+.extend_str_loop:
+    movzx r8d, byte [rsi + rcx]
+    shl r8d, 6
+    lea r9, [rdi + r8]
+    mov [rdx + rcx * 8], r9
+    inc rcx
+    cmp rcx, r13
+    jb .extend_str_loop
+    OBJ_UNLOCK rbx
+    jmp .extend_done
+.extend_str_sorting:
+    OBJ_UNLOCK rbx
+    jmp .extend_sorting
 
     ; A list and a tuple share the same shape -- a contiguous Value array and
     ; a size -- so both use list_extend_from_array, which grows once, copies

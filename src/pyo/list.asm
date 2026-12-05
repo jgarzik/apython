@@ -35,6 +35,7 @@ extern recursion_limit
 extern exc_RecursionError_type
 extern int_fits_i64
 extern str_type
+extern str_char_table
 extern bool_type
 extern set_list_sorting_error
 
@@ -2575,7 +2576,39 @@ DEF_FUNC list_type_call, LTC_FRAME
     je .ltc_from_list
     lea rcx, [rel tuple_type]
     cmp rax, rcx
+    je .ltc_from_tuple
+    lea rcx, [rel str_type]
+    cmp rax, rcx
     jne .ltc_make_list
+    mov r13, [rdi + PyStrObject.ob_size]
+    cmp r13, [rdi + PyStrObject.ob_length]
+    jne .ltc_make_list
+    ; Exact ASCII str: fill directly from immortal str_char_table without
+    ; iterator allocation or per-character refcounting.
+    mov rbx, rdi
+    test r13, r13
+    jz .ltc_empty
+    mov rdi, r13
+    call list_new_filled
+    mov [rax + PyListObject.ob_size], r13
+    mov rdx, [rax + PyListObject.ob_item]
+    lea rsi, [rbx + PyStrObject.data]
+    lea rdi, [rel str_char_table]
+    xor ecx, ecx
+.ltc_ascii_loop:
+    movzx r8d, byte [rsi + rcx]
+    shl r8d, 6
+    lea r9, [rdi + r8]
+    mov [rdx + rcx * 8], r9
+    inc rcx
+    cmp rcx, r13
+    jb .ltc_ascii_loop
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.ltc_from_tuple:
     mov r13, [rdi + PyTupleObject.ob_size]
     mov rbx, [rdi + PyTupleObject.ob_item]
     jmp .ltc_from_array
