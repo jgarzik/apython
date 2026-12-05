@@ -420,9 +420,19 @@ DEF_FUNC instance_dealloc, ID_FRAME
     mov rdi, [rbx + PyListObject.ob_item]
     test rdi, rdi
     jz .id_no_storage
+    extern list_empty_items
+    lea rax, [rel list_empty_items]
+    cmp rdi, rax
+    je .id_list_shared
     mov qword [rbx + PyListObject.ob_item], 0
     mov qword [rbx + PyListObject.ob_size], 0
+    mov qword [rbx + PyListObject.allocated], 0
     call ap_free
+    jmp .id_no_storage
+.id_list_shared:
+    mov qword [rbx + PyListObject.ob_item], 0
+    mov qword [rbx + PyListObject.ob_size], 0
+    mov qword [rbx + PyListObject.allocated], 0
     jmp .id_no_storage
 
 .id_set_storage:

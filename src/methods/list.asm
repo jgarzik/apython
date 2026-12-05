@@ -19,6 +19,7 @@ extern get_iterator_opt
 extern ap_malloc
 extern ap_free
 extern list_clear
+extern list_grow_items
 extern ap_realloc
 extern ap_memcpy
 extern ap_memmove
@@ -249,14 +250,10 @@ DEF_FUNC list_method_insert
     mov rax, [rbx + PyListObject.ob_size]
     cmp rax, [rbx + PyListObject.allocated]
     jl .ins_no_grow
-    mov rdi, [rbx + PyListObject.allocated]
-    shl rdi, 1
-    mov [rbx + PyListObject.allocated], rdi
-    mov rdi, [rbx + PyListObject.ob_item]
     mov rsi, [rbx + PyListObject.allocated]
-    shl rsi, 3
-    call ap_realloc
-    mov [rbx + PyListObject.ob_item], rax
+    shl rsi, 1
+    mov rdi, rbx
+    call list_grow_items
 .ins_no_grow:
 
     mov rax, [rbx + PyListObject.ob_item]
@@ -1451,12 +1448,9 @@ DEF_FUNC list_method_extend, LE_FRAME
     jae .extend_str_cap
     mov rcx, rdx
 .extend_str_cap:
-    mov [rbx + PyListObject.allocated], rcx
-    mov rdi, [rbx + PyListObject.ob_item]
+    mov rdi, rbx
     mov rsi, rcx
-    shl rsi, 3
-    call ap_realloc
-    mov [rbx + PyListObject.ob_item], rax
+    call list_grow_items
 .extend_str_room:
     mov rax, [rbx + PyListObject.ob_size]
     mov rdx, [rbx + PyListObject.ob_item]
