@@ -2211,7 +2211,7 @@ DEF_FUNC time_clock_settime_func, TCS_FRAME
     mov rax, [rbp - TCS_ARGS]
     mov rdi, [rax + 8]
     V_IS_FLOAT rdi, rcx
-    jbe .tcs_float
+    jb .tcs_float
     call obj_as_index
     ERR_M1 .tcs_fail
     mov [rbp - TCS_TS], rax

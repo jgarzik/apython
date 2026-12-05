@@ -815,32 +815,36 @@ DEF_FUNC sys_module_init, 40
     CSTRING rsi, "getdlopenflags"
     call builtin_func_new
     push rax
+    sub rsp, 8
     CSTRING rdi, "getdlopenflags"
     call str_from_cstr_heap
-    push rax
+    mov [rsp], rax
     mov rdi, r15
     mov rsi, rax
     mov rdx, [rsp + 8]
     call dict_set_str
-    pop rdi
+    mov rdi, [rsp]
     call obj_decref
-    pop rdi
+    mov rdi, [rsp + 8]
+    add rsp, 16
     call obj_decref
 
     lea rdi, [rel sys_setdlopenflags_func]
     CSTRING rsi, "setdlopenflags"
     call builtin_func_new
     push rax
+    sub rsp, 8
     CSTRING rdi, "setdlopenflags"
     call str_from_cstr_heap
-    push rax
+    mov [rsp], rax
     mov rdi, r15
     mov rsi, rax
     mov rdx, [rsp + 8]
     call dict_set_str
-    pop rdi
+    mov rdi, [rsp]
     call obj_decref
-    pop rdi
+    mov rdi, [rsp + 8]
+    add rsp, 16
     call obj_decref
 
     ; --- sys.implementation ---
@@ -3249,6 +3253,7 @@ section .text
 ;; Fails: 0
 ;; ============================================================================
 DEF_FUNC sys_getdlopenflags_func
+    NO_KEYWORDS_RET "getdlopenflags() takes no keyword arguments", .gdf_fail
     test rsi, rsi
     jne .gdf_arity
     mov rdi, [rel sys_dlopenflags]
@@ -3257,6 +3262,8 @@ DEF_FUNC sys_getdlopenflags_func
     ret
 .gdf_arity:
     SET_EXC exc_TypeError_type, "getdlopenflags() takes no arguments"
+.gdf_fail:
+    xor eax, eax
     leave
     ret
 END_FUNC sys_getdlopenflags_func
@@ -3266,6 +3273,7 @@ END_FUNC sys_getdlopenflags_func
 ;; Fails: 0
 ;; ============================================================================
 DEF_FUNC sys_setdlopenflags_func
+    NO_KEYWORDS_RET "setdlopenflags() takes no keyword arguments", .sdf_fail
     cmp rsi, 1
     jne .sdf_arity
     mov rdi, [rdi]

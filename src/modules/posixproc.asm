@@ -345,7 +345,7 @@ DEF_FUNC posix_register_at_fork, PRF_FRAME
     leave
     ret
 .prf_not_call:
-    FAIL exc_TypeError_type, "callable must be callable or None", .prf_fail
+    FAIL exc_TypeError_type, "callable must be callable", .prf_fail
 .prf_none:
     FAIL exc_TypeError_type, "At least one argument is required.", .prf_fail
 .prf_positional:
@@ -1733,16 +1733,23 @@ PGP_FRAME equ 16                ; + 2 pushes = 32, 16-aligned
 DEF_FUNC posix_getpriority, PGP_FRAME
     push rbx
     push r12
+    NO_KEYWORDS_RET "getpriority() takes no keyword arguments", .pgp_fail
     cmp rsi, 2
     jne .pgp_arity
     mov rbx, rdi
     mov rdi, [rbx]
     call posix_int_arg
     ERR_M1 .pgp_fail
+    movsxd rcx, eax
+    cmp rax, rcx
+    jne .pgp_ovf
     mov [rbp - PGP_WHICH], rax
     mov rdi, [rbx + 8]
     call posix_int_arg
     ERR_M1 .pgp_fail
+    movsxd rcx, eax
+    cmp rax, rcx
+    jne .pgp_ovf
     mov rsi, rax
     mov rdi, [rbp - PGP_WHICH]
     mov eax, 140                ; SYS_getpriority
@@ -1755,6 +1762,9 @@ DEF_FUNC posix_getpriority, PGP_FRAME
     pop rbx
     leave
     ret
+.pgp_ovf:
+    extern exc_OverflowError_type
+    FAIL exc_OverflowError_type, "Python int too large to convert to C int", .pgp_fail
 .pgp_arity:
     FAIL exc_TypeError_type, "getpriority() takes exactly 2 arguments", .pgp_fail
 .pgp_fail:
@@ -1777,20 +1787,30 @@ PSP2_FRAME equ 16               ; + 2 pushes = 32, 16-aligned
 DEF_FUNC posix_setpriority, PSP2_FRAME
     push rbx
     push r12
+    NO_KEYWORDS_RET "setpriority() takes no keyword arguments", .psp2_fail
     cmp rsi, 3
     jne .psp2_arity
     mov rbx, rdi
     mov rdi, [rbx]
     call posix_int_arg
     ERR_M1 .psp2_fail
+    movsxd rcx, eax
+    cmp rax, rcx
+    jne .psp2_ovf
     mov [rbp - PSP2_WHICH], rax
     mov rdi, [rbx + 8]
     call posix_int_arg
     ERR_M1 .psp2_fail
+    movsxd rcx, eax
+    cmp rax, rcx
+    jne .psp2_ovf
     mov [rbp - PSP2_WHO], rax
     mov rdi, [rbx + 16]
     call posix_int_arg
     ERR_M1 .psp2_fail
+    movsxd rcx, eax
+    cmp rax, rcx
+    jne .psp2_ovf
     mov rdx, rax
     mov rdi, [rbp - PSP2_WHICH]
     mov rsi, [rbp - PSP2_WHO]
@@ -1803,6 +1823,8 @@ DEF_FUNC posix_setpriority, PSP2_FRAME
     pop rbx
     leave
     ret
+.psp2_ovf:
+    FAIL exc_OverflowError_type, "Python int too large to convert to C int", .psp2_fail
 .psp2_arity:
     FAIL exc_TypeError_type, "setpriority() takes exactly 3 arguments", .psp2_fail
 .psp2_fail:
@@ -1820,11 +1842,15 @@ END_FUNC posix_setpriority
 ;; ============================================================================
 global posix_unshare
 DEF_FUNC posix_unshare, 16
+    NO_KEYWORDS_RET "unshare() takes no keyword arguments", .punsh_fail
     cmp rsi, 1
     jne .punsh_arity
     mov rdi, [rdi]
     call posix_int_arg
     ERR_M1 .punsh_fail
+    movsxd rcx, eax
+    cmp rax, rcx
+    jne .punsh_ovf
     mov rdi, rax
     mov eax, 272                ; SYS_unshare
     syscall
@@ -1833,6 +1859,8 @@ DEF_FUNC posix_unshare, 16
     INCREF rax
     leave
     ret
+.punsh_ovf:
+    FAIL exc_OverflowError_type, "Python int too large to convert to C int", .punsh_fail
 .punsh_arity:
     FAIL exc_TypeError_type, "unshare() takes exactly 1 argument", .punsh_fail
 .punsh_fail:
@@ -1851,16 +1879,23 @@ PTS_FRAME equ 16                ; + 2 pushes = 32, 16-aligned
 DEF_FUNC posix_tcsetpgrp, PTS_FRAME
     push rbx
     push r12
+    NO_KEYWORDS_RET "tcsetpgrp() takes no keyword arguments", .pts_fail
     cmp rsi, 2
     jne .pts_arity
     mov rbx, rdi
     mov rdi, [rbx]
     call posix_int_arg
     ERR_M1 .pts_fail
+    movsxd rcx, eax
+    cmp rax, rcx
+    jne .pts_ovf
     mov [rbp - PTS_FD], rax
     mov rdi, [rbx + 8]
     call posix_int_arg
     ERR_M1 .pts_fail
+    movsxd rcx, eax
+    cmp rax, rcx
+    jne .pts_ovf
     mov esi, eax
     mov edi, [rbp - PTS_FD]
     extern tcsetpgrp
@@ -1881,6 +1916,8 @@ DEF_FUNC posix_tcsetpgrp, PTS_FRAME
     extern set_oserror
     call set_oserror
     jmp .pts_fail
+.pts_ovf:
+    FAIL exc_OverflowError_type, "Python int too large to convert to C int", .pts_fail
 .pts_arity:
     FAIL exc_TypeError_type, "tcsetpgrp() takes exactly 2 arguments", .pts_fail
 .pts_fail:
@@ -1902,6 +1939,7 @@ PSNS_FRAME equ 16               ; + 2 pushes = 32, 16-aligned
 DEF_FUNC posix_setns, PSNS_FRAME
     push rbx
     push r12
+    NO_KEYWORDS_RET "setns() takes no keyword arguments", .psns_fail
     cmp rsi, 1
     jb .psns_arity
     cmp rsi, 2
@@ -1911,6 +1949,9 @@ DEF_FUNC posix_setns, PSNS_FRAME
     mov rdi, [rbx]
     call posix_int_arg
     ERR_M1 .psns_fail
+    movsxd rcx, eax
+    cmp rax, rcx
+    jne .psns_ovf
     mov [rbp - PSNS_FD], rax
     xor esi, esi
     cmp r12, 2
@@ -1918,6 +1959,9 @@ DEF_FUNC posix_setns, PSNS_FRAME
     mov rdi, [rbx + 8]
     call posix_int_arg
     ERR_M1 .psns_fail
+    movsxd rcx, eax
+    cmp rax, rcx
+    jne .psns_ovf
     mov rsi, rax
 .psns_call:
     mov rdi, [rbp - PSNS_FD]
@@ -1930,6 +1974,8 @@ DEF_FUNC posix_setns, PSNS_FRAME
     pop rbx
     leave
     ret
+.psns_ovf:
+    FAIL exc_OverflowError_type, "Python int too large to convert to C int", .psns_fail
 .psns_arity:
     FAIL exc_TypeError_type, "setns() takes 1 or 2 arguments", .psns_fail
 .psns_fail:

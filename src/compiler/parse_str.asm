@@ -201,10 +201,12 @@ DEF_FUNC par_escape_one, PSE_FRAME
     cmp al, 'N'
     je .e_named
 .e_unknown:
-    ; An unrecognised escape keeps the backslash and records at most one
+    ; An unrecognised ASCII escape keeps the backslash and records at most one
     ; SyntaxWarning per string literal (matching CPython's warn_invalid_escape).
     push rax
     sub rsp, 8
+    test al, 0x80
+    jnz .e_unknown_nowarn
     cmp dword [rbx + Comp.str_warned], 0
     jne .e_unknown_nowarn
     mov dword [rbx + Comp.str_warned], 1

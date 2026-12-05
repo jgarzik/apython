@@ -1292,6 +1292,7 @@ END_FUNC psys_lockf
 DEF_FUNC_LOCAL psys_makedev, 16
     push rbx
     push r12
+    NO_KEYWORDS_RET "makedev() takes no keyword arguments", .md_fail
     cmp rsi, 2
     jne .md_argerr
     mov rbx, rdi
@@ -1305,7 +1306,7 @@ DEF_FUNC_LOCAL psys_makedev, 16
     cmp rax, rcx
     ja .md_ovf
 .md_maj_ok:
-    mov r12, rax                ; major
+    mov r12d, eax               ; major zero-extended to uint32 in r12
     mov rdi, [rbx + 8]
     call obj_as_index
     ERR_M1 .md_fail
@@ -1316,18 +1317,7 @@ DEF_FUNC_LOCAL psys_makedev, 16
     cmp rax, rcx
     ja .md_ovf
 .md_min_ok:
-    ; Linux NODEV (-1): makedev(-1, -1) -> -1
-    cmp r12, -1
-    jne .md_pack
-    cmp rax, -1
-    jne .md_pack
-    mov rdi, -1
-    call val_from_i64
-    pop r12
-    pop rbx
-    leave
-    ret
-.md_pack:
+    mov eax, eax                ; minor zero-extended to uint32 in rax
     ; Linux dev_t = (min & 0xff) | ((maj & 0xfff) << 8) | ((min & ~0xff) << 12) | ((maj & ~0xfff) << 32)
     mov rcx, rax
     and rcx, 0xFF
@@ -1335,14 +1325,36 @@ DEF_FUNC_LOCAL psys_makedev, 16
     and rdx, 0xFFF
     shl rdx, 8
     or rcx, rdx
-    mov rdx, rax
-    and rdx, ~0xFF
+    mov edx, eax
+    and edx, 0xFFFFFF00
     shl rdx, 12
     or rcx, rdx
-    mov rdx, r12
-    and rdx, ~0xFFF
+    mov edx, r12d
+    and edx, 0xFFFFF000
     shl rdx, 32
     or rcx, rdx
+    cmp rcx, -1
+    je .md_i64
+    test rcx, rcx
+    jns .md_i64
+    mov rbx, rcx
+    xor edi, edi
+    extern int_from_i64_gmp
+    call int_from_i64_gmp
+    mov rdi, rax
+    extern int_promote_mpz
+    INT_NEED_MPZ rdi
+    lea rdi, [rax + PyIntObject.mpz]
+    mov rsi, rbx
+    mov rbx, rax
+    extern __gmpz_set_ui
+    call __gmpz_set_ui wrt ..plt
+    mov rax, rbx
+    pop r12
+    pop rbx
+    leave
+    ret
+.md_i64:
     mov rdi, rcx
     call val_from_i64
     pop r12
@@ -1350,11 +1362,11 @@ DEF_FUNC_LOCAL psys_makedev, 16
     leave
     ret
 .md_neg:
-    SET_EXC exc_ValueError_type, "major and minor must be non-negative"
+    extern exc_OverflowError_type
+    SET_EXC exc_OverflowError_type, "can't convert negative int to unsigned"
     jmp .md_fail
 .md_ovf:
-    extern exc_OverflowError_type
-    SET_EXC exc_OverflowError_type, "major or minor out of range"
+    SET_EXC exc_OverflowError_type, "Python int too large to convert to C unsigned int"
     jmp .md_fail
 .md_argerr:
     CSTRING rdi, "makedev() takes exactly 2 arguments ("

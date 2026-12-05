@@ -492,16 +492,68 @@ DEF_FUNC cmath_log, CML_FRAME
     ERR_M1 .cml_fail
     test eax, eax
     jz .cml_type
+    ; base == 0+0j -> math domain error
+    mov rax, [rbp - CML_B]
+    mov rdx, [rbp - CML_B + 8]
+    btr rax, 63
+    btr rdx, 63
+    or rax, rdx
+    jz .cml_domain
     movsd xmm0, [rbp - CML_B]
     movsd xmm1, [rbp - CML_B + 8]
     and rsp, -16
     call clog wrt ..plt
+    ; log(base) == 0+0j (base == 1+0j) -> math domain error
+    movq rax, xmm0
+    movq rdx, xmm1
+    btr rax, 63
+    btr rdx, 63
+    or rax, rdx
+    jz .cml_domain
     ; (a+bi) / (c+di), with the numerator in the frame.
     movsd xmm2, xmm0            ; c
     movsd xmm3, xmm1            ; d
     movsd xmm0, [rbp - CML_Z]   ; a
     movsd xmm1, [rbp - CML_Z + 8]
     call cm_div
+    ; Check overflow only when both z and base are finite (and z != 0).
+    mov rcx, 0x7ff0000000000000
+    mov rax, [rbp - CML_ARG]
+    btr rax, 63
+    cmp rax, rcx
+    jae .cml_ret2
+    mov rdx, [rbp - CML_ARG + 8]
+    btr rdx, 63
+    cmp rdx, rcx
+    jae .cml_ret2
+    or rax, rdx
+    jz .cml_ret2
+    mov rax, [rbp - CML_B]
+    btr rax, 63
+    cmp rax, rcx
+    jae .cml_ret2
+    mov rdx, [rbp - CML_B + 8]
+    btr rdx, 63
+    cmp rdx, rcx
+    jae .cml_ret2
+    movq rax, xmm0
+    btr rax, 63
+    cmp rax, rcx
+    je .cml_range
+    movq rdx, xmm1
+    btr rdx, 63
+    cmp rdx, rcx
+    je .cml_range
+.cml_ret2:
+    call complex_from_doubles
+    leave
+    ret
+.cml_domain:
+    SET_EXC exc_ValueError_type, "math domain error"
+    jmp .cml_fail
+.cml_range:
+    SET_EXC exc_OverflowError_type, "math range error"
+    jmp .cml_fail
 .cml_done:
     xor edi, edi                ; a singularity, not an overflow
     movsd xmm2, [rbp - CML_ARG]

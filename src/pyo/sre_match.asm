@@ -466,6 +466,13 @@ DEF_FUNC sre_match_get_group_str, SMG_FRAME
     call PyObject_GetBuffer     ; err: negative return checked below -> .group_fail
     test eax, eax
     js .group_fail
+    mov r8, [rbp - SMG_VIEW + Py_buffer.len]
+    cmp r12, r8
+    cmova r12, r8
+    cmp r13, r8
+    cmova r13, r8
+    cmp r13, r12
+    cmovb r13, r12
     mov rdi, [rbp - SMG_VIEW + Py_buffer.buf]
     add rdi, r12
     mov rsi, r13
@@ -486,6 +493,12 @@ DEF_FUNC sre_match_get_group_str, SMG_FRAME
     leave
     ret
 .group_bytes_slice:
+    cmp r12, r10
+    cmova r12, r10
+    cmp r13, r10
+    cmova r13, r10
+    cmp r13, r12
+    cmovb r13, r12
     mov rdi, rax
     add rdi, r12
     mov rsi, r13

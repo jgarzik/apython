@@ -483,7 +483,14 @@ DEF_FUNC exc_str, ES_FRAME
     mov rdi, rbx
     call unicode_error_str
     test rax, rax
-    jz .es_not_unicode
+    jnz .es_ret_unicode
+    cmp qword [gs:ThreadState.current_exception], 0
+    je .es_not_unicode
+    xor eax, eax
+    pop rbx
+    leave
+    ret
+.es_ret_unicode:
     pop rbx
     leave
     ret

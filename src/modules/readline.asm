@@ -9,7 +9,7 @@
 %include "value.inc"
 
 extern ap_strcmp
-extern builtin_func_new
+extern builtin_func_new_checked
 extern dict_new
 extern dict_set_str
 extern dlopen
@@ -34,8 +34,12 @@ extern obj_call_n
 extern obj_decref
 extern obj_getattr_opt
 extern obj_is_true
+extern pthread_mutex_init
 extern pthread_mutex_lock
 extern pthread_mutex_unlock
+extern pthread_mutexattr_destroy
+extern pthread_mutexattr_init
+extern pthread_mutexattr_settype
 extern set_exception
 extern set_oserror
 extern setlocale
@@ -165,7 +169,8 @@ rl_py_startup:     resq 1
 rl_py_pre_input:   resq 1
 rl_py_completer:   resq 1
 rl_py_display:     resq 1
-rl_mutex:          resb 40          ; PTHREAD_MUTEX_INITIALIZER (all zero)
+rl_mutex:          resb 40          ; initialized recursive in readline_module_create
+rl_hook_mutex:     resb 40          ; leaf mutex protecting rl_py_* slots
 
 section .text
 
@@ -308,10 +313,32 @@ DEF_FUNC_LOCAL rl_expect_cint
     ret
 END_FUNC rl_expect_cint
 
+;; rl_get_hook_ref(rdi = &slot) -> rax = owned PyObject* or 0 (GIL must be held)
+DEF_FUNC_LOCAL rl_get_hook_ref, 8       ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    lea rdi, [rel rl_hook_mutex]
+    call pthread_mutex_lock wrt ..plt
+    mov rbx, [rbx]
+    test rbx, rbx
+    jz .rghr_unlock
+    INCREF rbx
+.rghr_unlock:
+    lea rdi, [rel rl_hook_mutex]
+    call pthread_mutex_unlock wrt ..plt
+    mov rax, rbx
+    pop rbx
+    leave
+    ret
+END_FUNC rl_get_hook_ref
+
 ;; rl_set_hook_slot(rdi = &slot, rsi = args, rdx = nargs) -> rax = None or 0
 RSH_SLOT  equ 8
-RSH_FRAME equ 16
+RSH_NEW   equ 16
+RSH_FRAME equ 16                ; + 2 pushes = 32, 16-aligned
 DEF_FUNC_LOCAL rl_set_hook_slot, RSH_FRAME
+    push rbx
+    push r12
     mov [rbp - RSH_SLOT], rdi
     cmp rdx, 1
     ja .rsh_arity
@@ -332,24 +359,37 @@ DEF_FUNC_LOCAL rl_set_hook_slot, RSH_FRAME
 .rsh_clear:
     xor eax, eax
 .rsh_store:
+    mov [rbp - RSH_NEW], rax
+    lea rdi, [rel rl_hook_mutex]
+    call pthread_mutex_lock wrt ..plt
     mov rcx, [rbp - RSH_SLOT]
-    mov rdi, [rcx]
+    mov r12, [rcx]
+    mov rax, [rbp - RSH_NEW]
     mov [rcx], rax
-    test rdi, rdi
+    lea rdi, [rel rl_hook_mutex]
+    call pthread_mutex_unlock wrt ..plt
+    test r12, r12
     jz .rsh_ret
+    mov rdi, r12
     call obj_decref
 .rsh_ret:
     RET_NONE
+    pop r12
+    pop rbx
     leave
     ret
 .rsh_not_call:
     SET_EXC exc_TypeError_type, "set_hook() argument must be callable or None"
     xor eax, eax
+    pop r12
+    pop rbx
     leave
     ret
 .rsh_arity:
     SET_EXC exc_TypeError_type, "function takes at most 1 argument"
     xor eax, eax
+    pop r12
+    pop rbx
     leave
     ret
 END_FUNC rl_set_hook_slot
@@ -370,14 +410,17 @@ END_FUNC rl_clear_exc
 ;; C callbacks invoked by GNU readline (called while GIL is released!)
 ;; ============================================================================
 
-;; rl_invoke_py_hook(rdi = PyObject* callable or 0) -> eax = 0
+;; rl_invoke_py_hook(rdi = &slot) -> eax = 0
 RIPH_FRAME equ 8                ; + 1 push = 16, 16-aligned
 DEF_FUNC_LOCAL rl_invoke_py_hook, RIPH_FRAME
     push rbx
     mov rbx, rdi
-    test rbx, rbx
-    jz .riph_done
     call gil_acquire
+    mov rdi, rbx
+    call rl_get_hook_ref
+    mov rbx, rax
+    test rbx, rbx
+    jz .riph_rel
     mov rdi, rbx
     xor esi, esi
     xor edx, edx
@@ -386,12 +429,14 @@ DEF_FUNC_LOCAL rl_invoke_py_hook, RIPH_FRAME
     test rax, rax
     jz .riph_err
     DECREF_V rax, rcx
-    jmp .riph_rel
+    jmp .riph_drop_hook
 .riph_err:
     call rl_clear_exc
+.riph_drop_hook:
+    mov rdi, rbx
+    call obj_decref
 .riph_rel:
     call gil_release
-.riph_done:
     xor eax, eax
     pop rbx
     leave
@@ -400,7 +445,7 @@ END_FUNC rl_invoke_py_hook
 
 ;; rl_cb_startup() -> eax = 0
 DEF_FUNC_LOCAL rl_cb_startup
-    mov rdi, [rel rl_py_startup]
+    lea rdi, [rel rl_py_startup]
     call rl_invoke_py_hook
     leave
     ret
@@ -408,7 +453,7 @@ END_FUNC rl_cb_startup
 
 ;; rl_cb_pre_input() -> eax = 0
 DEF_FUNC_LOCAL rl_cb_pre_input
-    mov rdi, [rel rl_py_pre_input]
+    lea rdi, [rel rl_py_pre_input]
     call rl_invoke_py_hook
     leave
     ret
@@ -427,7 +472,9 @@ DEF_FUNC_LOCAL rl_cb_on_completion, ROC_FRAME
     mov [rbp - ROC_TEXT], rdi
     movsxd rax, esi
     mov [rbp - ROC_STATE], rax
-    mov rbx, [rel rl_py_completer]
+    lea rdi, [rel rl_py_completer]
+    call rl_get_hook_ref
+    mov rbx, rax
     test rbx, rbx
     jz .roc_null
 
@@ -449,6 +496,8 @@ DEF_FUNC_LOCAL rl_cb_on_completion, ROC_FRAME
     call obj_call_n             ; err: cleared below
     mov r12, rax
     mov rdi, [rbp - ROC_ARG0]
+    call obj_decref
+    mov rdi, rbx
     call obj_decref
     test r12, r12
     jz .roc_clear_err
@@ -514,6 +563,7 @@ DEF_FUNC_LOCAL rl_cb_flex_complete, RFC_FRAME
     mov r9, [rbp - RFC_END]
     xor ecx, ecx                ; byte idx
     xor r10d, r10d              ; char start
+    xor r11d, r11d              ; char end
     test rsi, rsi
     jz .rfc_store_idx
 .rfc_cnt_start:
@@ -577,11 +627,12 @@ DEF_FUNC_LOCAL rl_cb_display_matches, RDM_FRAME
     mov [rbp - RDM_NUM], rax
     movsxd rax, edx
     mov [rbp - RDM_MAX], rax
-    mov rbx, [rel rl_py_display]
-    test rbx, rbx
-    jz .rdm_done
-
     call gil_acquire
+    lea rdi, [rel rl_py_display]
+    call rl_get_hook_ref
+    mov rbx, rax
+    test rbx, rbx
+    jz .rdm_rel
     mov rdi, [rbp - RDM_NUM]
     call list_new
     mov [rbp - RDM_ARG1], rax
@@ -627,8 +678,10 @@ DEF_FUNC_LOCAL rl_cb_display_matches, RDM_FRAME
     call obj_decref
     mov rdi, [rbp - RDM_ARG1]
     call obj_decref
+    mov rdi, rbx
+    call obj_decref
+.rdm_rel:
     call gil_release
-.rdm_done:
     pop r12
     pop rbx
     leave
@@ -1392,10 +1445,10 @@ END_FUNC rl_set_completer_fn
 DEF_FUNC_LOCAL rl_get_completer_fn
     test rsi, rsi
     jne .rgc_arity
-    mov rax, [rel rl_py_completer]
+    lea rdi, [rel rl_py_completer]
+    call rl_get_hook_ref
     test rax, rax
     jz .rgc_none
-    INCREF rax
     leave
     ret
 .rgc_none:
@@ -1456,7 +1509,8 @@ DEF_FUNC_LOCAL rl_get_endidx_fn
 END_FUNC rl_get_endidx_fn
 
 ;; rl_set_completer_delims_fn(args, nargs) -> Value
-DEF_FUNC_LOCAL rl_set_completer_delims_fn
+DEF_FUNC_LOCAL rl_set_completer_delims_fn, 8    ; + 1 push (rbx) = 16, 16-aligned
+    push rbx
     cmp rsi, 1
     jne .rscd_arity
     mov rdi, [rdi]
@@ -1466,26 +1520,31 @@ DEF_FUNC_LOCAL rl_set_completer_delims_fn
     call strdup wrt ..plt
     test rax, rax
     jz .rscd_done
-    push rax
-    sub rsp, 8
+    mov rbx, rax
+    call gil_release
+    lea rdi, [rel rl_mutex]
+    call pthread_mutex_lock wrt ..plt
     mov rdi, [rel rl_delim_buf]
+    mov [rel rl_delim_buf], rbx
+    mov rcx, [rel rl_syms + RLS_WORD_BREAK*8]
+    mov [rcx], rbx
     test rdi, rdi
     jz .rscd_no_old
     call free wrt ..plt
 .rscd_no_old:
-    add rsp, 8
-    pop rax
-    mov [rel rl_delim_buf], rax
-    mov rcx, [rel rl_syms + RLS_WORD_BREAK*8]
-    mov [rcx], rax
+    lea rdi, [rel rl_mutex]
+    call pthread_mutex_unlock wrt ..plt
+    call gil_acquire
 .rscd_done:
     RET_NONE
+    pop rbx
     leave
     ret
 .rscd_arity:
     SET_EXC exc_TypeError_type, "set_completer_delims() takes exactly 1 argument"
 .rscd_fail:
     xor eax, eax
+    pop rbx
     leave
     ret
 END_FUNC rl_set_completer_delims_fn
@@ -1539,7 +1598,8 @@ END_FUNC rl_set_completion_display_matches_hook_fn
 ;; Fails: 0
 ;; ============================================================================
 RLM_LOCALE equ 8
-RLM_FRAME  equ 16               ; + 2 pushes = 32, 16-aligned
+RLM_ATTR   equ 24               ; pthread_mutexattr_t (4 bytes; 16 bytes reserved)
+RLM_FRAME  equ 32               ; + 2 pushes = 48, 16-aligned
 global readline_module_create
 DEF_FUNC readline_module_create, RLM_FRAME
     push rbx
@@ -1548,6 +1608,18 @@ DEF_FUNC readline_module_create, RLM_FRAME
 
     cmp qword [rel rl_handle], 0
     jne .rlm_loaded
+    ; Initialize rl_mutex as PTHREAD_MUTEX_RECURSIVE (1) so callbacks invoked
+    ; inside readline() can safely call set_completer_delims without deadlocking.
+    lea rdi, [rbp - RLM_ATTR]
+    call pthread_mutexattr_init wrt ..plt
+    lea rdi, [rbp - RLM_ATTR]
+    mov esi, 1                  ; PTHREAD_MUTEX_RECURSIVE
+    call pthread_mutexattr_settype wrt ..plt
+    lea rdi, [rel rl_mutex]
+    lea rsi, [rbp - RLM_ATTR]
+    call pthread_mutex_init wrt ..plt
+    lea rdi, [rbp - RLM_ATTR]
+    call pthread_mutexattr_destroy wrt ..plt
     lea rdi, [rel rl_so_name8]
     mov esi, RTLD_LAZY
     call dlopen wrt ..plt
@@ -1667,10 +1739,12 @@ DEF_FUNC readline_module_create, RLM_FRAME
     call dict_new
     mov rbx, rax                ; module dict
 
-%macro RL_ADD_FUNC 2
+%macro RL_ADD_FUNC 4
     lea rdi, [rel %1]
     CSTRING rsi, %2
-    call builtin_func_new
+    mov edx, %3
+    mov ecx, %4
+    call builtin_func_new_checked
     push rax
     sub rsp, 8
     CSTRING rdi, %2
@@ -1687,33 +1761,33 @@ DEF_FUNC readline_module_create, RLM_FRAME
     call obj_decref
 %endmacro
 
-    RL_ADD_FUNC rl_parse_and_bind_fn, "parse_and_bind"
-    RL_ADD_FUNC rl_get_line_buffer_fn, "get_line_buffer"
-    RL_ADD_FUNC rl_insert_text_fn, "insert_text"
-    RL_ADD_FUNC rl_redisplay_fn, "redisplay"
-    RL_ADD_FUNC rl_read_init_file_fn, "read_init_file"
-    RL_ADD_FUNC rl_read_history_file_fn, "read_history_file"
-    RL_ADD_FUNC rl_write_history_file_fn, "write_history_file"
-    RL_ADD_FUNC rl_append_history_file_fn, "append_history_file"
-    RL_ADD_FUNC rl_get_history_length_fn, "get_history_length"
-    RL_ADD_FUNC rl_set_history_length_fn, "set_history_length"
-    RL_ADD_FUNC rl_clear_history_fn, "clear_history"
-    RL_ADD_FUNC rl_get_current_history_length_fn, "get_current_history_length"
-    RL_ADD_FUNC rl_get_history_item_fn, "get_history_item"
-    RL_ADD_FUNC rl_remove_history_item_fn, "remove_history_item"
-    RL_ADD_FUNC rl_replace_history_item_fn, "replace_history_item"
-    RL_ADD_FUNC rl_add_history_fn, "add_history"
-    RL_ADD_FUNC rl_set_auto_history_fn, "set_auto_history"
-    RL_ADD_FUNC rl_set_startup_hook_fn, "set_startup_hook"
-    RL_ADD_FUNC rl_set_pre_input_hook_fn, "set_pre_input_hook"
-    RL_ADD_FUNC rl_set_completer_fn, "set_completer"
-    RL_ADD_FUNC rl_get_completer_fn, "get_completer"
-    RL_ADD_FUNC rl_get_completion_type_fn, "get_completion_type"
-    RL_ADD_FUNC rl_get_begidx_fn, "get_begidx"
-    RL_ADD_FUNC rl_get_endidx_fn, "get_endidx"
-    RL_ADD_FUNC rl_set_completer_delims_fn, "set_completer_delims"
-    RL_ADD_FUNC rl_get_completer_delims_fn, "get_completer_delims"
-    RL_ADD_FUNC rl_set_completion_display_matches_hook_fn, "set_completion_display_matches_hook"
+    RL_ADD_FUNC rl_parse_and_bind_fn, "parse_and_bind", 1, 1
+    RL_ADD_FUNC rl_get_line_buffer_fn, "get_line_buffer", 0, 0
+    RL_ADD_FUNC rl_insert_text_fn, "insert_text", 1, 1
+    RL_ADD_FUNC rl_redisplay_fn, "redisplay", 0, 0
+    RL_ADD_FUNC rl_read_init_file_fn, "read_init_file", 0, 1
+    RL_ADD_FUNC rl_read_history_file_fn, "read_history_file", 0, 1
+    RL_ADD_FUNC rl_write_history_file_fn, "write_history_file", 0, 1
+    RL_ADD_FUNC rl_append_history_file_fn, "append_history_file", 1, 2
+    RL_ADD_FUNC rl_get_history_length_fn, "get_history_length", 0, 0
+    RL_ADD_FUNC rl_set_history_length_fn, "set_history_length", 1, 1
+    RL_ADD_FUNC rl_clear_history_fn, "clear_history", 0, 0
+    RL_ADD_FUNC rl_get_current_history_length_fn, "get_current_history_length", 0, 0
+    RL_ADD_FUNC rl_get_history_item_fn, "get_history_item", 1, 1
+    RL_ADD_FUNC rl_remove_history_item_fn, "remove_history_item", 1, 1
+    RL_ADD_FUNC rl_replace_history_item_fn, "replace_history_item", 2, 2
+    RL_ADD_FUNC rl_add_history_fn, "add_history", 1, 1
+    RL_ADD_FUNC rl_set_auto_history_fn, "set_auto_history", 1, 1
+    RL_ADD_FUNC rl_set_startup_hook_fn, "set_startup_hook", 0, 1
+    RL_ADD_FUNC rl_set_pre_input_hook_fn, "set_pre_input_hook", 0, 1
+    RL_ADD_FUNC rl_set_completer_fn, "set_completer", 0, 1
+    RL_ADD_FUNC rl_get_completer_fn, "get_completer", 0, 0
+    RL_ADD_FUNC rl_get_completion_type_fn, "get_completion_type", 0, 0
+    RL_ADD_FUNC rl_get_begidx_fn, "get_begidx", 0, 0
+    RL_ADD_FUNC rl_get_endidx_fn, "get_endidx", 0, 0
+    RL_ADD_FUNC rl_set_completer_delims_fn, "set_completer_delims", 1, 1
+    RL_ADD_FUNC rl_get_completer_delims_fn, "get_completer_delims", 0, 0
+    RL_ADD_FUNC rl_set_completion_display_matches_hook_fn, "set_completion_display_matches_hook", 0, 1
 
     ; _READLINE_VERSION and _READLINE_RUNTIME_VERSION
     mov rax, [rel rl_syms + RLS_VERSION*8]

@@ -2617,6 +2617,8 @@ DEF_FUNC lex_run, LR_FRAME
     jne .ss_escape_done
     test qword [rbp - LR_FLAGS], TF_STR_RAW | TF_STR_FMT
     jnz .ss_escape_done
+    test al, 0x80
+    jnz .ss_escape_done
     cmp al, 13
     je .ss_escape_done
     cmp al, 92

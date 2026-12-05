@@ -461,9 +461,13 @@ END_FUNC islice_dealloc
 ;; ============================================================================
 IR_SELF  equ 8
 IR_ARGS  equ 16
-IR_FRAME equ 24             ; + 1 push (rbx) = 32, 16-aligned
+IR_FRAME equ 16             ; + 2 pushes (rbx, r12) = 32, 16-aligned
 DEF_FUNC_LOCAL islice_reduce, IR_FRAME
     push rbx
+    push r12
+    NO_KEYWORDS_RET "__reduce__() takes no keyword arguments", .ir_fail
+    cmp rsi, 1
+    jne .ir_arity
     mov rbx, [rdi]
     mov [rbp - IR_SELF], rbx
 
@@ -514,10 +518,15 @@ DEF_FUNC_LOCAL islice_reduce, IR_FRAME
 
     mov rdx, [rbx + PyISliceObject.is_cnt]
     V_PACK_I64 rdx, rcx
+    mov r12, rdx
     mov rdi, [rbx + PyObject.ob_type]
     mov rsi, [rbp - IR_ARGS]
     mov ecx, 1
     call ir_reduce_tuple
+    mov rbx, rax
+    DECREF_V r12, rcx
+    mov rax, rbx
+    pop r12
     pop rbx
     leave
     ret
@@ -558,13 +567,18 @@ DEF_FUNC_LOCAL islice_reduce, IR_FRAME
     mov rdx, V_INT(0)
     mov ecx, 1
     call ir_reduce_tuple
+    pop r12
     pop rbx
     leave
     ret
 .ir_exh_drop:
     call obj_decref
+    jmp .ir_fail
+.ir_arity:
+    SET_EXC exc_TypeError_type, "__reduce__() takes no arguments"
 .ir_fail:
     xor eax, eax
+    pop r12
     pop rbx
     leave
     ret
@@ -578,6 +592,7 @@ ISS_SELF  equ 8
 ISS_STATE equ 16
 ISS_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 DEF_FUNC_LOCAL islice_setstate, ISS_FRAME
+    NO_KEYWORDS_RET "__setstate__() takes no keyword arguments", .iss_fail
     cmp rsi, 2
     jne .iss_arity
     mov rax, [rdi]
