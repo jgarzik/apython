@@ -901,7 +901,6 @@ DEF_FUNC op_send, SND_FRAME
     mov rdi, [rbp - SND_METH]
     mov [rbp - SND_METH], rax
     call obj_decref
-    DUNDER_EXC_SAVE [rbp - SND_EXC]
     mov rdi, [rbp - SND_METH]
     lea rsi, [rbp - SND_SENT]
     mov edx, 1
@@ -909,7 +908,7 @@ DEF_FUNC op_send, SND_FRAME
     call obj_call_n             ; err: 0 handled at .send_duck_check_exc after decrefs
     mov [rbp - SND_RESULT], rax
     mov rdi, [rbp - SND_METH]
-    call obj_decref
+    DECREF_V_VM rdi, rsi
     mov rdi, [rbp - SND_SENT]
     DECREF_V_VM rdi, rsi
     mov rax, [rbp - SND_RESULT]

@@ -524,7 +524,7 @@ DEF_FUNC_LOCAL mp_call_method_0, MPC0_FRAME
     mov rdi, [rbp - MPC0_METH]
     push rdx
     sub rsp, 8
-    call obj_decref
+    DECREF_V rdi, rcx
     add rsp, 8
     pop rax
     leave
@@ -645,7 +645,7 @@ DEF_FUNC mappingproxy_method_get, MPGT_FRAME
     mov rdi, [rbp - MPGT_METH]
     push rdx
     sub rsp, 8
-    call obj_decref
+    DECREF_V rdi, rcx
     add rsp, 8
     pop rax
     leave
@@ -969,12 +969,12 @@ extern bool_and
 extern bool_or
 extern bool_xor
 
-%macro DEF_BOOL_BITOP 3         ; %1 = fn name, %2 = slot fn, %3 = 1 for reflected
+%macro DEF_BOOL_BITOP 4         ; %1 = fn name, %2 = slot fn, %3 = 1 for reflected, %4 = dunder name
 ;; %1(args, nargs) -> bool/int or NotImplemented
 ;; Fails: 0
 global %1
 DEF_FUNC %1
-    REQUIRE_SELF bool_type, "%1"
+    REQUIRE_SELF bool_type, %4
     cmp rsi, 2
     jne %%bad_arity
 %if %3
@@ -1002,12 +1002,12 @@ DEF_FUNC %1
 END_FUNC %1
 %endmacro
 
-DEF_BOOL_BITOP bool_dunder_and,  bool_and, 0
-DEF_BOOL_BITOP bool_dunder_or,   bool_or,  0
-DEF_BOOL_BITOP bool_dunder_xor,  bool_xor, 0
-DEF_BOOL_BITOP bool_dunder_rand, bool_and, 1
-DEF_BOOL_BITOP bool_dunder_ror,  bool_or,  1
-DEF_BOOL_BITOP bool_dunder_rxor, bool_xor, 1
+DEF_BOOL_BITOP bool_dunder_and,  bool_and, 0, "__and__"
+DEF_BOOL_BITOP bool_dunder_or,   bool_or,  0, "__or__"
+DEF_BOOL_BITOP bool_dunder_xor,  bool_xor, 0, "__xor__"
+DEF_BOOL_BITOP bool_dunder_rand, bool_and, 1, "__rand__"
+DEF_BOOL_BITOP bool_dunder_ror,  bool_or,  1, "__ror__"
+DEF_BOOL_BITOP bool_dunder_rxor, bool_xor, 1, "__rxor__"
 
 ;; ============================================================================
 ;; classmethod_descriptor_type methods (types.ClassMethodDescriptorType)

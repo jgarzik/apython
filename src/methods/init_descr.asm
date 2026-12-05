@@ -201,7 +201,7 @@ DEF_FUNC init_descr_types, 8            ; 8 + 3 pushes (rbx,r12,r13) = 32 (16-al
 
     call dict_new
     mov rbx, rax
-    ADD_FN dm___get__, classmethod_descr_dunder_get
+    ADD_FN_N dm___get__, classmethod_descr_dunder_get, 2, 3
     ADD_FN dm___call__, classmethod_descr_dunder_call
     lea rax, [rel classmethod_descriptor_type]
     mov [rax + PyTypeObject.tp_dict], rbx

@@ -711,7 +711,9 @@ DEF_FUNC instance_repr_default, IRD_FRAME
     push rax
     mov rdi, rbx
     mov rsi, rax
-    call type_getattr
+    mov rdx, -1                 ; direct slot read (skip metaclass __getattribute__/__getattr__)
+    extern type_getattr_meta
+    call type_getattr_meta      ; err: 0 is absent (no user hooks invoked)
     V_TEST_PTR rax, rdx
     jbe .ird_have_name
     xor eax, eax
@@ -725,7 +727,8 @@ DEF_FUNC instance_repr_default, IRD_FRAME
     push rax
     mov rdi, rbx
     mov rsi, rax
-    call type_getattr
+    mov rdx, -1                 ; direct slot read (skip metaclass __getattribute__/__getattr__)
+    call type_getattr_meta      ; err: 0 is absent (no user hooks invoked)
     V_TEST_PTR rax, rdx
     jbe .ird_have_mod
     xor eax, eax
@@ -1600,10 +1603,10 @@ DEF_FUNC type_call
     pop rax
     test rax, rax
     jz .int_sub_error
-    mov rcx, [rbp - TC_KWNAMES]
-    mov [gs:ThreadState.kw_names_pending], rcx
     V_TEST_PTR rax, rdx
     ja .tc_new_not_ptr
+    mov rcx, [rbp - TC_KWNAMES]
+    mov [gs:ThreadState.kw_names_pending], rcx
     jmp .tc_new_unwrapped
 .tc_new_cm_imm:
     mov rdi, rax

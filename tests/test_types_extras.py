@@ -83,7 +83,7 @@ try:
         x_flt = 1234.5678
         assert format(x_int, "n") == locale.format_string("%d", x_int, grouping=True)
         assert format(x_flt, "n") == locale.format_string("%g", x_flt, grouping=True)
-        assert format(1234, "010n") == format(1234, "010n")
+        assert len(format(1234, "010n")) == 10
         print(loc, format(1234567, "n"), format(1234.567, "n"), format(1234, "010n"), format(1234, "08n"))
 finally:
     locale.setlocale(locale.LC_NUMERIC, old_loc)

@@ -1503,8 +1503,7 @@ fs_apply_grouping:
     jne .fag_explicit
     cmp qword [rbp - FS_TYPE], 'n'
     jne .fag_done
-    push rbx
-    sub rsp, 8
+    push rbx                    ; entry rsp % 16 == 8; 1 push restores 16-byte alignment
     mov rdi, [rbp - FS_BODY]
     xor esi, esi
     cmp qword [rbp - FS_ZERO], 0
@@ -1518,12 +1517,10 @@ fs_apply_grouping:
     mov rdi, [rbp - FS_BODY]
     call obj_decref
     mov [rbp - FS_BODY], rbx
-    add rsp, 8
     pop rbx
     ret
 .fag_explicit:
-    push rbx
-    sub rsp, 8
+    push rbx                    ; entry rsp % 16 == 8; 1 push restores 16-byte alignment
     mov rdi, [rbp - FS_BODY]
     mov rsi, [rbp - FS_GROUP]
     ; Hexadecimal, octal and binary group in fours; everything else in threes.
@@ -1554,7 +1551,6 @@ fs_apply_grouping:
     mov rdi, [rbp - FS_BODY]
     call obj_decref
     mov [rbp - FS_BODY], rbx
-    add rsp, 8
     pop rbx
 .fag_done:
     ret

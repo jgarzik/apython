@@ -571,7 +571,9 @@ DEF_FUNC_LOCAL mro_inconsistent_error, MIE_FRAME
     extern rbt_append_cstr
     call rbt_append_cstr
     mov r12, rax                ; cursor in MIE_BUF
-    lea r13, [rbp - MIE_BUF + 480]
+    ; Keep >= 83 bytes of headroom inside the 512-byte MIE_BUF so ", " (2B) +
+    ; rbt_append_cstr's 80-byte cap + NUL cannot overflow past rbp - 32.
+    lea r13, [rbp - MIE_BUF + 420]
 
     xor ebx, ebx
 .mie_loop:
