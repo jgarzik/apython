@@ -153,6 +153,9 @@ def lookup(encoding):
     if not isinstance(encoding, str):
         raise TypeError("lookup() argument must be str, not "
                         + type(encoding).__name__)
+    encoding.encode("utf-8")
+    if "\x00" in encoding:
+        raise ValueError("embedded null character")
     name = _normalize(encoding)
     entry = _cache.get(name)
     if entry is not None:

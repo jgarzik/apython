@@ -31,9 +31,10 @@ import _iocore
 import _thread
 import _threadcore
 import abc
+import sys as _sys
 
 from _iocore import (BlockingIOError, BytesIO, DEFAULT_BUFFER_SIZE, FileIO,
-                     UnsupportedOperation, text_encoding, _BufferedIOBase,
+                     UnsupportedOperation, _BufferedIOBase,
                      _IOBase, _RawIOBase, _TextIOBase)
 
 __all__ = ["BlockingIOError", "open", "open_code", "IOBase", "RawIOBase",
@@ -126,17 +127,83 @@ def _make_decoder(encoding, errors):
     return codecs.getincrementaldecoder(encoding)(errors)
 
 
+class _SimpleIncrementalEncoder:
+    def __init__(self, encode_fn, errors):
+        self._encode = encode_fn
+        self._errors = errors
+
+    def encode(self, s, final=False):
+        return self._encode(s, self._errors)[0]
+
+    def reset(self):
+        pass
+
+    def getstate(self):
+        return 0
+
+    def setstate(self, state):
+        pass
+
+
 def _make_encoder(encoding, errors):
     name = _normalize_encoding(encoding)
     if name == "utf-8":
-        return lambda s: _codecs.utf_8_encode(s, errors)[0]
+        return _SimpleIncrementalEncoder(_codecs.utf_8_encode, errors)
     if name == "ascii":
-        return lambda s: _codecs.ascii_encode(s, errors)[0]
+        return _SimpleIncrementalEncoder(_codecs.ascii_encode, errors)
     if name == "latin-1":
-        return lambda s: _codecs.latin_1_encode(s, errors)[0]
+        return _SimpleIncrementalEncoder(_codecs.latin_1_encode, errors)
     import codecs
-    enc = codecs.getincrementalencoder(encoding)(errors)
-    return enc.encode
+    return codecs.getincrementalencoder(encoding)(errors)
+
+
+def _validate_text_encoding(encoding):
+    name = _normalize_encoding(encoding)
+    if name in ("utf-8", "ascii", "latin-1"):
+        return
+    import codecs
+    info = codecs.lookup(encoding)
+    if not getattr(info, "_is_text_encoding", True):
+        raise LookupError(
+            "%r is not a text encoding; use codecs.open() to handle arbitrary codecs"
+            % (encoding,)
+        )
+
+
+def _validate_errors(errors):
+    if not isinstance(errors, str):
+        raise TypeError(
+            "TextIOWrapper() argument 'errors' must be str or None, not %s"
+            % type(errors).__name__
+        )
+    errors.encode("utf-8")
+    if "\x00" in errors:
+        raise ValueError("embedded null character")
+    import sys as _sys
+    if _sys.flags.dev_mode:
+        _codecs.lookup_error(errors)
+
+
+def text_encoding(*args):
+    n = len(args)
+    if n < 1:
+        raise TypeError("text_encoding expected at least 1 argument, got 0")
+    if n > 2:
+        raise TypeError("text_encoding expected at most 2 arguments, got %d" % n)
+    encoding = args[0]
+    stacklevel = _ssize(args[1]) if n == 2 else 2
+    if encoding is None:
+        if _sys.flags.warn_default_encoding:
+            import warnings
+            warnings.warn(
+                "'encoding' argument not specified",
+                EncodingWarning,
+                stacklevel + 1,
+            )
+        if _sys.flags.utf8_mode:
+            return "utf-8"
+        return "locale"
+    return encoding
 
 
 # --- what every stream gets, whatever it is made of ------------------------
@@ -664,8 +731,8 @@ class BufferedReader(_BufferedIOMixin):
             raise MemoryError("out of memory")
         self.buffer_size = buffer_size
         self._reset_read_buf()
-        self._read_lock = _BufferedLock(self._lock_label())
         self._ok = True
+        self._read_lock = _BufferedLock(self._lock_label())
 
     def _reset_read_buf(self):
         self._read_buf = b""
@@ -890,8 +957,8 @@ class BufferedWriter(_BufferedIOMixin):
             raise MemoryError("out of memory")
         self.buffer_size = buffer_size
         self._write_buf = bytearray()
-        self._write_lock = _BufferedLock(self._lock_label())
         self._ok = True
+        self._write_lock = _BufferedLock(self._lock_label())
 
     def readable(self):
         return False
@@ -1266,42 +1333,69 @@ class IncrementalNewlineDecoder:
 class TextIOWrapper(TextIOBase):
     """str on one side, a buffered byte stream on the other."""
 
-    _CHUNK_SIZE = 2048
+    _CHUNK_SIZE = 8192
+    _ok = False
+    _buffer = None
+
+    def _check_init(self):
+        if not self._ok:
+            raise ValueError("I/O operation on uninitialized object")
 
     def __getstate__(self):
         raise TypeError("cannot pickle '%s' object" % (type(self).__name__,))
 
     def __init__(self, buffer, encoding=None, errors=None, newline=None,
                  line_buffering=False, write_through=False):
+        self._ok = False
         if newline is not None and not isinstance(newline, str):
             raise TypeError("illegal newline type: %r" % (type(newline),))
         if newline not in (None, "", "\n", "\r", "\r\n"):
             raise ValueError("illegal newline value: %r" % (newline,))
         if encoding is None:
             import sys as _sys
+            if _sys.flags.warn_default_encoding:
+                import warnings
+                warnings.warn(
+                    "'encoding' argument not specified",
+                    EncodingWarning,
+                    2,
+                )
             if _sys.flags.utf8_mode:
                 encoding = "utf-8"
             else:
                 import _locale
                 encoding = _locale.getencoding() or "utf-8"
         elif not isinstance(encoding, str):
-            raise ValueError("invalid encoding: %r" % encoding)
-        elif encoding == "locale":
-            import _locale
-            encoding = _locale.getencoding() or "utf-8"
+            raise TypeError(
+                "TextIOWrapper() argument 'encoding' must be str or None, not %s"
+                % type(encoding).__name__
+            )
+        else:
+            encoding.encode("utf-8")
+            if "\x00" in encoding:
+                raise ValueError("embedded null character")
+            if encoding == "locale":
+                import _locale
+                encoding = _locale.getencoding() or "utf-8"
         if errors is None:
             errors = "strict"
-        elif not isinstance(errors, str):
-            raise ValueError("invalid errors: %r" % errors)
+        else:
+            _validate_errors(errors)
+
+        _validate_text_encoding(encoding)
 
         self._buffer = buffer
         self._decoded_chars = ""
         self._decoded_chars_used = 0
+        self._pending_bytes = []
+        self._pending_bytes_count = 0
+        self._write_lock = _thread.allocate_lock()
         self._snapshot = None
         self._seekable = self._telling = self.buffer.seekable()
         self._has_read1 = hasattr(self.buffer, "read1")
         self._configure(encoding, errors, newline, line_buffering,
                         write_through)
+        self._ok = True
 
     def _configure(self, encoding, errors, newline, line_buffering,
                    write_through):
@@ -1314,16 +1408,38 @@ class TextIOWrapper(TextIOBase):
         self._readuniversal = not newline
         self._writetranslate = newline != ""
         self._writenl = newline or "\n"
-        self._line_buffering = line_buffering
-        self._write_through = write_through
+        self._line_buffering = bool(line_buffering)
+        self._write_through = bool(write_through)
 
-        if self._seekable and self.writable():
-            position = self.buffer.tell()
+        if self._seekable and self._buffer.writable():
+            position = self._buffer.tell()
             if position != 0:
                 try:
-                    self._get_encoder()
+                    self._get_encoder().setstate(0)
                 except LookupError:
                     pass
+
+    def _writeflush(self):
+        while True:
+            if _sys.is_finalizing():
+                if not self._write_lock.acquire(False):
+                    return
+                try:
+                    if not self._pending_bytes:
+                        return
+                    pending = self._pending_bytes
+                    self._pending_bytes = []
+                    self._pending_bytes_count = 0
+                finally:
+                    self._write_lock.release()
+            else:
+                with self._write_lock:
+                    if not self._pending_bytes:
+                        break
+                    pending = self._pending_bytes
+                    self._pending_bytes = []
+                    self._pending_bytes_count = 0
+            self.buffer.write(b"".join(pending))
 
     def __repr__(self):
         parts = ["<%s.%s" % (self.__class__.__module__,
@@ -1364,6 +1480,7 @@ class TextIOWrapper(TextIOBase):
         return self._buffer
 
     def seekable(self):
+        self._check_init()
         if self.closed:
             raise ValueError("I/O operation on closed file.")
         return self._seekable
@@ -1375,8 +1492,10 @@ class TextIOWrapper(TextIOBase):
         return self._checkDetached().writable()
 
     def flush(self):
+        self._check_init()
         if self.closed:
             raise ValueError("I/O operation on closed file.")
+        self._writeflush()
         self.buffer.flush()
         self._telling = self._seekable
 
@@ -1390,6 +1509,8 @@ class TextIOWrapper(TextIOBase):
                     pass
 
     def close(self):
+        if not self._ok:
+            return
         if self.buffer is not None and not self.closed:
             if getattr(self, "_finalizing", False):
                 self._dealloc_warn(self)
@@ -1399,6 +1520,7 @@ class TextIOWrapper(TextIOBase):
                 self.buffer.close()
 
     def _checkDetached(self):
+        self._check_init()
         if self._buffer is None:
             raise ValueError("underlying buffer has been detached")
         return self._buffer
@@ -1432,19 +1554,46 @@ class TextIOWrapper(TextIOBase):
         return self._decoder
 
     def write(self, s):
+        self._check_init()
         if self.closed:
             raise ValueError("I/O operation on closed file.")
         if not isinstance(s, str):
             raise TypeError("can't write %s to text stream"
                             % s.__class__.__name__)
+        self._checkWritable()
         length = len(s)
         haslf = (self._writetranslate or self._line_buffering) and "\n" in s
         if haslf and self._writetranslate and self._writenl != "\n":
             s = s.replace("\n", self._writenl)
-        b = self._get_encoder()(s)
-        self.buffer.write(b)
-        if self._line_buffering and (haslf or "\r" in s):
-            self.flush()
+        b = self._get_encoder().encode(s)
+        if not isinstance(b, bytes):
+            raise TypeError(
+                "encoder should return a bytes object, not %r"
+                % type(b).__name__
+            )
+        flush_buf = self._line_buffering and (haslf or "\r" in s)
+        needflush = self._write_through or flush_buf
+        if b:
+            if len(b) >= self._CHUNK_SIZE:
+                self._writeflush()
+                self.buffer.write(b)
+                if flush_buf:
+                    self.buffer.flush()
+            else:
+                with self._write_lock:
+                    self._pending_bytes.append(b)
+                    self._pending_bytes_count += len(b)
+                    do_flush = (
+                        self._pending_bytes_count >= self._CHUNK_SIZE
+                        or needflush
+                    )
+                if do_flush:
+                    self._writeflush()
+                    if flush_buf:
+                        self.buffer.flush()
+        elif flush_buf:
+            self._writeflush()
+            self.buffer.flush()
         if self._snapshot is not None:
             self._set_decoded_chars("")
             self._snapshot = None
@@ -1568,9 +1717,19 @@ class TextIOWrapper(TextIOBase):
 
     def seek(self, cookie, whence=0):
         def _reset_encoder(position):
-            if position != 0:
-                self._get_encoder()
+            has_state = position != 0
+            if self._encoder is not None:
+                if has_state:
+                    self._encoder.setstate(0)
+                else:
+                    self._encoder.reset()
+            elif has_state and self.writable():
+                try:
+                    self._get_encoder().setstate(0)
+                except LookupError:
+                    pass
 
+        self._check_init()
         if self.closed:
             raise ValueError("tell on closed file")
         if not self._seekable:
@@ -1624,8 +1783,10 @@ class TextIOWrapper(TextIOBase):
         return cookie
 
     def read(self, size=None):
+        self._check_init()
         self._checkClosed()
         self._checkReadable()
+        self._writeflush()
         size = _size_or_none(size)
         if size is None:
             size = -1
@@ -1653,8 +1814,10 @@ class TextIOWrapper(TextIOBase):
         return line
 
     def readline(self, size=None):
+        self._check_init()
         if self.closed:
             raise ValueError("read from closed file")
+        self._writeflush()
         if size is not None:
             size = _ssize(size)
         if size is None:
@@ -1739,22 +1902,54 @@ class TextIOWrapper(TextIOBase):
 
     def reconfigure(self, *, encoding=None, errors=None, newline=Ellipsis,
                     line_buffering=None, write_through=None):
+        self._check_init()
         if self._decoder is not None and (encoding is not None
                                           or errors is not None
                                           or newline is not Ellipsis):
             raise UnsupportedOperation(
                 "It is not possible to set the encoding or newline of "
                 "stream after the first read")
+        if encoding is not None:
+            if not isinstance(encoding, str):
+                raise TypeError(
+                    "reconfigure() argument 'encoding' must be str or None, not %s"
+                    % type(encoding).__name__
+                )
+            encoding.encode("utf-8")
+            if encoding == "locale":
+                import _locale
+                encoding = _locale.getencoding() or "utf-8"
+            else:
+                if "\x00" in encoding:
+                    encoding = encoding.split("\x00", 1)[0]
+                _validate_text_encoding(encoding)
+        if errors is not None:
+            _validate_errors(errors)
+        if newline is not Ellipsis:
+            if newline is not None and not isinstance(newline, str):
+                raise TypeError("illegal newline type: %r" % (type(newline),))
+            if newline not in (None, "", "\n", "\r", "\r\n"):
+                raise ValueError("illegal newline value: %r" % (newline,))
+        if line_buffering is not None:
+            lb = _ssize(line_buffering)
+            if lb < -0x80000000 or lb > 0x7FFFFFFF:
+                raise OverflowError("Python int too large to convert to C int")
+            line_buffering = bool(lb)
+        else:
+            line_buffering = self.line_buffering
+        if write_through is not None:
+            wt = _ssize(write_through)
+            if wt < -0x80000000 or wt > 0x7FFFFFFF:
+                raise OverflowError("Python int too large to convert to C int")
+            write_through = bool(wt)
+        else:
+            write_through = self.write_through
         if errors is None:
             errors = self._errors if encoding is None else "strict"
         if encoding is None:
             encoding = self._encoding
         if newline is Ellipsis:
             newline = self._readnl
-        if line_buffering is None:
-            line_buffering = self.line_buffering
-        if write_through is None:
-            write_through = self.write_through
         self.flush()
         self._configure(encoding, errors, newline, line_buffering,
                         write_through)
@@ -2230,8 +2425,21 @@ def open(file, mode="r", buffering=-1, encoding=None, errors=None,
         if binary:
             return result
 
-        encoding = text_encoding(encoding)
-        if encoding == "locale":
+        if encoding is None:
+            import sys as _sys
+            if _sys.flags.warn_default_encoding:
+                import warnings
+                warnings.warn(
+                    "'encoding' argument not specified",
+                    EncodingWarning,
+                    2,
+                )
+            if _sys.flags.utf8_mode:
+                encoding = "utf-8"
+            else:
+                import _locale
+                encoding = _locale.getencoding() or "UTF-8"
+        elif encoding == "locale":
             import _locale
             encoding = _locale.getencoding() or "UTF-8"
         text = TextIOWrapper(buffer, encoding, errors, newline,
@@ -2347,4 +2555,5 @@ def _init_stdio():
 import _impcore as _impcore_mod
 open = _impcore_mod._wrap_cfunc(open, "_io")
 open_code = _impcore_mod._wrap_cfunc(open_code, "_io")
+text_encoding = _impcore_mod._wrap_cfunc(text_encoding, "_io")
 del _impcore_mod
