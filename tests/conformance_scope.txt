@@ -5,6 +5,7 @@ exclude test.test_cext.* Loads a CPython C extension.
 exclude test.test_cppext.* Loads a CPython C++ extension.
 exclude test.test_embed.* Runs the CPython embedding test executable.
 exclude test.test_stable_abi_ctypes.* Checks exported CPython stable ABI symbols.
+exclude test.test_clinic.ClinicFunctionalTest.* Exercises CPython's _testclinic C extension module.
 exclude test.test_call.TestCallingConventionsInstance.* Uses _testcapi.MethInstance.
 exclude test.test_call.TestCallingConventionsClass.* Uses _testcapi.MethClass.
 exclude test.test_call.TestCallingConventionsClassInstance.* Uses _testcapi.MethClass.
