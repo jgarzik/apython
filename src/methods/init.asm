@@ -1112,6 +1112,8 @@ DEF_FUNC methods_init
     mov rdi, rbx
     lea rsi, [rel namespace_dunder_new]
     call add_new_staticmethod
+    extern namespace_method_reduce
+    ADD_FN_N mn___reduce__, namespace_method_reduce, 1, 1
     extern namespace_type
     lea rax, [rel namespace_type]
     mov [rax + PyTypeObject.tp_dict], rbx

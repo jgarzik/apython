@@ -1004,6 +1004,7 @@ test_type_metatype
 test_type_qualname
 test_type_repr
 test_type_three_arg
+test_types_extras
 test_typing_parity
 test_unary
 test_unbound_local

@@ -64,7 +64,8 @@ SND_SENT   equ 16
 SND_RECV   equ 24
 SND_RESULT equ 32
 SND_EXC    equ 40    ; what was pending before the send, to tell a raise apart
-SND_FRAME  equ 56           ; + 0 pushes = 56 (8 mod 16: handler entered aligned)
+SND_METH   equ 48    ; bound .send method for duck-typed generators
+SND_FRAME  equ 72    ; + 0 pushes = 72 (8 mod 16: handler entered aligned)
 
 ;; Stack layout constants for op_match_keys (DEF_FUNC, 32 bytes).
 
@@ -853,21 +854,23 @@ DEF_FUNC op_send, SND_FRAME
     VPEEK rdi                  ; rdi = receiver (TOS1, stay on stack)
     mov [rbp - SND_RECV], rdi  ; save receiver
 
-    ; Check if receiver is a generator with iternext
+    ; Receiver must be a heap object
     V_TEST_PTR rdi, rax
     ja .send_error
-    mov rax, [rdi + PyObject.ob_type]
-    mov rax, [rax + PyTypeObject.tp_iternext]
-    test rax, rax
-    jz .send_error
 
-    ; Check if sent value is None — use iternext, otherwise gen_send
+    ; Check if sent value is None — use iternext, otherwise send
     mov rsi, [rbp - SND_SENT]
     lea rcx, [rel none_singleton]
     cmp rsi, rcx
-    je .send_use_iternext
+    jne .send_non_none
+    mov rax, [rdi + PyObject.ob_type]
+    cmp qword [rax + PyTypeObject.tp_iternext], 0
+    je .send_error
+    jmp .send_use_iternext
 
-    ; Only call gen_send if receiver is gen/coro/async_gen type
+.send_non_none:
+    ; Dispatch native gen/coro/async_gen/coro_wrapper directly; otherwise call
+    ; receiver.send(sent_value) (for duck-typed generators like _GeneratorWrapper).
     mov rdi, [rbp - SND_RECV]
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel gen_type]
@@ -883,8 +886,86 @@ DEF_FUNC op_send, SND_FRAME
     lea rcx, [rel coro_wrapper_type]
     cmp rax, rcx
     je .send_coro_wrapper
-    ; Not a generator — use tp_iternext (value is discarded)
-    jmp .send_use_iternext
+
+.send_duck_send:
+    CSTRING rdi, "send"
+    extern str_from_cstr_heap
+    call str_from_cstr_heap
+    mov [rbp - SND_METH], rax
+    mov rdi, [rbp - SND_RECV]
+    mov rsi, rax
+    extern obj_getattr_opt
+    call obj_getattr_opt
+    test rax, rax
+    jz .send_duck_no_attr
+    mov rdi, [rbp - SND_METH]
+    mov [rbp - SND_METH], rax
+    call obj_decref
+    DUNDER_EXC_SAVE [rbp - SND_EXC]
+    mov rdi, [rbp - SND_METH]
+    lea rsi, [rbp - SND_SENT]
+    mov edx, 1
+    extern obj_call_n
+    call obj_call_n
+    mov [rbp - SND_RESULT], rax
+    mov rdi, [rbp - SND_METH]
+    call obj_decref
+    mov rdi, [rbp - SND_SENT]
+    DECREF_V_VM rdi, rsi
+    mov rax, [rbp - SND_RESULT]
+    test rax, rax
+    jz .send_duck_check_exc
+    VPUSH rax
+    add rbx, 2
+    leave
+    DISPATCH
+.send_duck_no_attr:
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .send_duck_drop_attr
+    mov rdi, [rbp - SND_RECV]
+    mov rsi, [rbp - SND_METH]
+    xor edx, edx
+    extern set_attribute_error
+    call set_attribute_error
+.send_duck_drop_attr:
+    mov rdi, [rbp - SND_METH]
+    call obj_decref
+    mov rdi, [rbp - SND_SENT]
+    DECREF_V_VM rdi, rsi
+    jmp .send_propagate
+.send_duck_check_exc:
+    mov rax, [gs:ThreadState.current_exception]
+    test rax, rax
+    jz .send_no_retval
+    mov rdi, [rax + PyObject.ob_type]
+    extern exc_StopIteration_type
+    lea rsi, [rel exc_StopIteration_type]
+    extern type_is_subtype
+    call type_is_subtype
+    test eax, eax
+    jz .send_propagate
+    ; StopIteration: extract .value (args[0] or None), clear exc, and jump.
+    mov rax, [gs:ThreadState.current_exception]
+    mov rdi, [rax + PyExceptionObject.exc_args]
+    test rdi, rdi
+    jz .send_duck_si_none
+    cmp qword [rdi + PyTupleObject.ob_size], 0
+    je .send_duck_si_none
+    mov r8, [rdi + PyTupleObject.ob_item]
+    mov r8, [r8]
+    INCREF_V_VM r8, r9
+    jmp .send_duck_si_clear
+.send_duck_si_none:
+    lea r8, [rel none_singleton]
+    INCREF_VM r8
+.send_duck_si_clear:
+    mov [rbp - SND_RESULT], r8
+    mov rdi, rax
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+    mov rax, [rbp - SND_RESULT]
+    VPUSH rax
+    jmp .send_exhausted_jump
 
 .send_coro_wrapper:
     ; Delegate send(val) to the wrapped coroutine and mirror gi_return_value on exhaustion.

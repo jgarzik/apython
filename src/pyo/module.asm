@@ -2038,6 +2038,57 @@ DEF_FUNC namespace_dunder_new
     ret
 END_FUNC namespace_dunder_new
 
+;; ============================================================================
+;; namespace_method_reduce(rdi = args, rsi = nargs) -> (type(self), (), self.__dict__)
+;; SimpleNamespace.__reduce__() matching CPython Objects/namespaceobject.c.
+;; Fails: 0
+;; ============================================================================
+global namespace_method_reduce
+DEF_FUNC namespace_method_reduce, 16    ; + 2 pushes = 32, 16-aligned
+    push rbx
+    push r12
+    REQUIRE_SELF namespace_type, "__reduce__"
+    cmp rsi, 1
+    jne .nmr_arity
+    mov rbx, [rdi]              ; self
+    xor edi, edi
+    extern tuple_new
+    call tuple_new
+    ERR_NULL .nmr_fail
+    mov r12, rax                ; empty args tuple
+    mov edi, 3
+    call tuple_new
+    ERR_NULL .nmr_fail_args
+    mov rdx, [rax + PyTupleObject.ob_item]
+    mov rcx, [rbx + PyObject.ob_type]
+    INCREF rcx
+    mov [rdx], rcx              ; tuple[0] = type(self)
+    mov [rdx + 8], r12          ; tuple[1] = () (ownership transferred)
+    mov rcx, [rbx + PySimpleNamespaceObject.ns_dict]
+    test rcx, rcx
+    jnz .nmr_have_dict
+    lea rcx, [rel none_singleton]
+.nmr_have_dict:
+    INCREF rcx
+    mov [rdx + 16], rcx         ; tuple[2] = self.__dict__
+    pop r12
+    pop rbx
+    leave
+    ret
+.nmr_fail_args:
+    mov rdi, r12
+    call obj_decref
+    jmp .nmr_fail
+.nmr_arity:
+    SET_EXC exc_TypeError_type, "SimpleNamespace.__reduce__() takes no arguments"
+.nmr_fail:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC namespace_method_reduce
+
 
 
 section .rodata
