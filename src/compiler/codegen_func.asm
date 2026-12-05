@@ -658,18 +658,27 @@ DEF_FUNC cg_annotation, CGA_FRAME
 
 .cga_as_text:
     mov rdi, rbx
-    mov rsi, [rbp - CGA_NODE]
-    extern comp_source_span
-    call comp_source_span
+    mov esi, [rbp - CGA_NODE]
+    extern ast_unparse_expr
+    call ast_unparse_expr       ; err: 0 falls back or fails below
     test rax, rax
-    jz .cga_evaluate                    ; no span recorded: evaluate it
-    ; CompUnit.consts holds BORROWED references and the object arena owns
-    ; them, so the string has to go in through comp_intern_keep -- which also
-    ; takes the slice directly, and dedups the annotations a file repeats.
-    mov rsi, rax
+    jz .cga_fail
+    push rax
+    sub rsp, 8
+    lea rsi, [rax + PyStrObject.data]
+    mov rdx, [rax + PyStrObject.ob_size]
     mov rdi, rbx
     extern comp_intern_keep
     call comp_intern_keep
+    mov rcx, rax
+    add rsp, 8
+    pop rdi
+    push rcx
+    sub rsp, 8
+    extern obj_decref
+    call obj_decref
+    add rsp, 8
+    pop rax
     test rax, rax
     jz .cga_fail
     mov rdi, [rbp - CGA_UNIT]

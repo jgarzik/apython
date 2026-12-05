@@ -424,6 +424,7 @@ test_function_module_assign
 test_functions
 test_future_annotations
 test_future_annotations_rules
+test_future_annotations_unparse
 test_future_import
 test_gc_api_and_callbacks
 test_gc_dealloc_untrack
