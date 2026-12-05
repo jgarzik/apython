@@ -446,9 +446,18 @@ DEF_FUNC type_cpython_flags, TCF_FRAME
     mov [rbp - TCF_VAL], rax
     mov rdi, rax
     extern obj_is_true
-    call obj_is_true
+    call obj_is_true            ; err: -1 cleared below (flag helper cannot raise)
     cmp eax, 1
-    jne .tcf_abs_drop_saved
+    je .tcf_abs_mark
+    test eax, eax
+    jns .tcf_abs_drop_saved
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .tcf_abs_drop_saved
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+    jmp .tcf_abs_drop_saved
+.tcf_abs_mark:
     or r12d, CPY_TPFLAGS_IS_ABSTRACT
 .tcf_abs_drop_saved:
     mov rax, [rbp - TCF_VAL]

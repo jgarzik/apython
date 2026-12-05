@@ -353,12 +353,12 @@ DEF_FUNC mappingproxy_contains_generic, MPCG_FRAME
     mov rdi, [rbp - MPCG_MAP]
     mov rsi, [rbp - MPCG_KEY]
     lea rdx, [rel dunder_contains]
-    call dunder_call_2
+    call dunder_call_2          ; err: 0 checked below (.mpcg_no_dunder)
     test rax, rax
     jz .mpcg_no_dunder
     mov rbx, rax
     mov rdi, rax
-    call obj_is_true
+    call obj_is_true            ; err: -1/0/1 returned directly after decref
     mov r12, rax
     mov rdi, rbx
     DECREF_V rdi, rcx
@@ -368,31 +368,31 @@ DEF_FUNC mappingproxy_contains_generic, MPCG_FRAME
     cmp qword [gs:ThreadState.current_exception], 0
     jne .mpcg_err
     mov rdi, [rbp - MPCG_MAP]
-    call get_iterator
+    call get_iterator           ; err: 0 branches to .mpcg_err
     test rax, rax
     jz .mpcg_err
     mov [rbp - MPCG_ITER], rax
 .mpcg_iter_loop:
     mov rdi, [rbp - MPCG_ITER]
-    call call_iternext
+    call call_iternext          ; err: 0 checked at .mpcg_iter_end
     test rax, rax
     jz .mpcg_iter_end
     mov rbx, rax                ; owned item
     mov rdi, rbx
     mov rsi, [rbp - MPCG_KEY]
     mov edx, PY_EQ
-    call obj_richcompare
+    call obj_richcompare        ; err: 0 checked after decref below
     mov r12, rax                ; comparison result (or 0 on error)
     mov rdi, rbx
     DECREF_V rdi, rcx
     test r12, r12
     jz .mpcg_iter_err
     mov rdi, r12
-    call obj_is_true
+    call obj_is_true            ; err: -1 checked below after decref
     mov rbx, rax
     mov rdi, r12
     DECREF_V rdi, rcx
-    cmp rbx, 0
+    test rbx, rbx
     jl .mpcg_iter_err
     jg .mpcg_iter_found
     jmp .mpcg_iter_loop
@@ -463,13 +463,13 @@ DEF_FUNC mappingproxy_nb_or_generic, MPOR_FRAME
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_DICT_SUBCLASS
     jz .mpor_r_dunder
     mov rdi, [rbp - MPOR_L]
-    call dict_nb_or
+    call dict_nb_or             ; err: 0 returned directly to caller
     jmp .mpor_done
 .mpor_r_dunder:
     mov rdi, rsi
     mov rsi, [rbp - MPOR_L]
     lea rdx, [rel dunder_ror]
-    call dunder_call_2
+    call dunder_call_2          ; err: 0 returned directly to caller
     test rax, rax
     jz .mpor_done
     lea rcx, [rel notimpl_singleton]
@@ -510,7 +510,7 @@ DEF_FUNC_LOCAL mp_call_method_0, MPC0_FRAME
     mov [rbp - MPC0_NAME], rax
     mov rdi, [rbp - MPC0_MAP]
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 handled at .mpc0_no_attr
     test rax, rax
     jz .mpc0_no_attr
     mov [rbp - MPC0_METH], rax
@@ -519,7 +519,7 @@ DEF_FUNC_LOCAL mp_call_method_0, MPC0_FRAME
     mov rdi, [rbp - MPC0_METH]
     xor esi, esi
     xor edx, edx
-    call obj_call_n
+    call obj_call_n             ; err: 0 returned directly after decref
     mov rdx, rax
     mov rdi, [rbp - MPC0_METH]
     push rdx
@@ -631,7 +631,7 @@ DEF_FUNC mappingproxy_method_get, MPGT_FRAME
     mov [rbp - MPGT_NAME], rax
     mov rdi, [rbp - MPGT_MAP]
     mov rsi, rax
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 handled at .mpgt_no_attr
     test rax, rax
     jz .mpgt_no_attr
     mov [rbp - MPGT_METH], rax
@@ -640,7 +640,7 @@ DEF_FUNC mappingproxy_method_get, MPGT_FRAME
     mov rdi, [rbp - MPGT_METH]
     lea rsi, [rbp - MPGT_ARGS]
     mov edx, 2
-    call obj_call_n
+    call obj_call_n             ; err: 0 returned directly after decref
     mov rdx, rax
     mov rdi, [rbp - MPGT_METH]
     push rdx
@@ -705,7 +705,7 @@ DEF_FUNC mappingproxy_dunder_len
     cmp rsi, 1
     jne .mpdl_err
     mov rdi, [rdi]
-    call mappingproxy_len
+    call mappingproxy_len       ; err: <0 checked below (.mpdl_fail)
     test rax, rax
     js .mpdl_fail
     mov rdi, rax
@@ -753,7 +753,7 @@ DEF_FUNC mappingproxy_dunder_or, MPDO_FRAME
     mov [rbp - MPDO_R], rcx
     mov rdi, rax
     mov rsi, rcx
-    call mappingproxy_nb_or
+    call mappingproxy_nb_or     ; err: 0 checked below with current_exception
     test rax, rax
     jnz .mpdo_ret
     cmp qword [gs:ThreadState.current_exception], 0
@@ -787,7 +787,7 @@ DEF_FUNC mappingproxy_dunder_ror, MPDO_FRAME
     mov [rbp - MPDO_R], rcx
     mov rdi, rax
     mov rsi, rcx
-    call mappingproxy_nb_or
+    call mappingproxy_nb_or     ; err: 0 checked below with current_exception
     test rax, rax
     jnz .mpdr_ret
     cmp qword [gs:ThreadState.current_exception], 0
@@ -817,7 +817,7 @@ DEF_FUNC mappingproxy_dunder_ior
     jne .mpdio_err
     mov rsi, [rdi + 8]
     mov rdi, [rdi]
-    call mappingproxy_nb_ior
+    call mappingproxy_nb_ior    ; err: 0 returned directly to caller
     leave
     ret
 .mpdio_err:
@@ -870,7 +870,7 @@ DEF_FUNC object_set_class, OSC_FRAME
     mov rdi, [rbp - OSC_SELF]
     mov rsi, rax
     mov rdx, [rbp - OSC_VAL]
-    call instance_set_class
+    call instance_set_class     ; err: -1 returned directly after decref
     mov rdx, rax
     mov rdi, [rbp - OSC_NAME]
     push rdx
@@ -899,7 +899,7 @@ DEF_FUNC bool_dunder_new
     mov rdx, rsi
     mov rsi, rdi
     lea rdi, [rel bool_type]
-    call new_from_slot
+    call new_from_slot          ; err: 0 returned directly to caller
     leave
     ret
 END_FUNC bool_dunder_new
@@ -935,7 +935,7 @@ DEF_FUNC_LOCAL gsd_attr_get, GSD_FRAME
     ret
 END_FUNC gsd_attr_get
 
-;; getset_descriptor.__name__ getter
+;; gsd_get_name(rdi = descr) -> PyStrObject* or 0
 ;; Fails: 0
 global gsd_get_name
 DEF_FUNC_BARE gsd_get_name
@@ -943,7 +943,7 @@ DEF_FUNC_BARE gsd_get_name
     jmp gsd_attr_get
 END_FUNC gsd_get_name
 
-;; getset_descriptor.__qualname__ getter
+;; gsd_get_qualname(rdi = descr) -> PyStrObject* or 0
 ;; Fails: 0
 global gsd_get_qualname
 DEF_FUNC_BARE gsd_get_qualname
@@ -951,7 +951,7 @@ DEF_FUNC_BARE gsd_get_qualname
     jmp gsd_attr_get
 END_FUNC gsd_get_qualname
 
-;; getset_descriptor.__objclass__ getter
+;; gsd_get_objclass(rdi = descr) -> PyTypeObject* or 0
 ;; Fails: 0
 global gsd_get_objclass
 DEF_FUNC_BARE gsd_get_objclass

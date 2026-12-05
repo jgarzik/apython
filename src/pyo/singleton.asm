@@ -112,8 +112,7 @@ END_FUNC bool_from_int
 ;; settles it), so nothing running from a .pyc had reached this.
 
 ; %1 = the int_* implementation to delegate to
-%macro BOOL_BITWISE 2
-DEF_FUNC %1
+%macro BOOL_BITWISE_BODY 1
     push rbx
     xor ebx, ebx
     lea rax, [rel bool_true]
@@ -130,7 +129,7 @@ DEF_FUNC %1
 %%both:
     mov ebx, 1
 %%go:
-    call %2
+    call %1
     test ebx, ebx
     jz %%done
     V_TO_I64 rax
@@ -140,15 +139,25 @@ DEF_FUNC %1
     pop rbx
     leave
     ret
-END_FUNC %1
 %endmacro
 
+;; bool_and(rdi = left, rsi = right) -> Value
 global bool_and
+DEF_FUNC bool_and
+    BOOL_BITWISE_BODY int_and
+END_FUNC bool_and
+
+;; bool_or(rdi = left, rsi = right) -> Value
 global bool_or
+DEF_FUNC bool_or
+    BOOL_BITWISE_BODY int_or
+END_FUNC bool_or
+
+;; bool_xor(rdi = left, rsi = right) -> Value
 global bool_xor
-BOOL_BITWISE bool_and, int_and
-BOOL_BITWISE bool_or,  int_or
-BOOL_BITWISE bool_xor, int_xor
+DEF_FUNC bool_xor
+    BOOL_BITWISE_BODY int_xor
+END_FUNC bool_xor
 
 ;; ============================================================================
 ;; Bool unary: +True -> 1 (int), abs(True) -> 1 (int)

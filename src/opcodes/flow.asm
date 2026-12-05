@@ -895,7 +895,7 @@ DEF_FUNC op_send, SND_FRAME
     mov rdi, [rbp - SND_RECV]
     mov rsi, rax
     extern obj_getattr_opt
-    call obj_getattr_opt
+    call obj_getattr_opt        ; err: 0 handled at .send_duck_no_attr
     test rax, rax
     jz .send_duck_no_attr
     mov rdi, [rbp - SND_METH]
@@ -906,7 +906,7 @@ DEF_FUNC op_send, SND_FRAME
     lea rsi, [rbp - SND_SENT]
     mov edx, 1
     extern obj_call_n
-    call obj_call_n
+    call obj_call_n             ; err: 0 handled at .send_duck_check_exc after decrefs
     mov [rbp - SND_RESULT], rax
     mov rdi, [rbp - SND_METH]
     call obj_decref

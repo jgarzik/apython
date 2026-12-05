@@ -1705,7 +1705,7 @@ DEF_FUNC op_match_class, MC_FRAME
     cmp qword [rbp - MC_NPOS], 1
     jg .mc_too_few_self
     ; Allocate result tuple: 1 + len(kw_attrs), place subject at slot 0.
-    mov rdi, 1
+    mov edi, 1
     mov rax, [rbp - MC_KWATTRS]
     add rdi, [rax + PyTupleObject.ob_size]
     call tuple_new

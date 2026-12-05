@@ -1,0 +1,316 @@
+; init_descr.asm - descriptor, function, and method type tp_dict registration.
+;
+; Registers tp_dict for method, function, staticmethod, classmethod,
+; classmethod_descriptor, property, getset_descriptor, member_descriptor,
+; builtin_function_or_method, method_descriptor, wrapper_descriptor, and
+; method_wrapper, using the shared macros in src/include/methodinit.inc.
+
+%include "macros.inc"
+%include "object.inc"
+%include "methodinit.inc"
+
+extern add_method_to_dict_checked
+extern add_new_staticmethod
+extern builtin_func_dunder_call
+extern builtin_func_dunder_get
+extern builtin_func_reduce
+extern builtin_func_type
+extern classmethod_descr_dunder_call
+extern classmethod_descr_dunder_get
+extern classmethod_descriptor_type
+extern classmethod_dunder_get
+extern classmethod_dunder_new
+extern classmethod_method_init
+extern classmethod_type
+extern descr_func_attr
+extern descr_wrapper_isabstract
+extern dict_add_builtin_func
+extern dict_add_getattr
+extern dict_add_getset
+extern dict_new
+extern dict_set_str
+extern func_dunder_call
+extern func_dunder_get
+extern func_type
+extern getset_descr_dunder_delete
+extern getset_descr_dunder_get
+extern getset_descr_dunder_set
+extern getset_descr_new
+extern getset_descr_type
+extern gsd_get_name
+extern gsd_get_objclass
+extern gsd_get_qualname
+extern member_descr_dunder_delete
+extern member_descr_dunder_get
+extern member_descr_dunder_set
+extern member_descr_new
+extern member_descr_type
+extern method_descriptor_type
+extern method_dunder_call
+extern method_dunder_get
+extern method_dunder_new
+extern method_reduce
+extern method_type
+extern method_wrapper_type
+extern obj_decref
+extern property_dunder_delete
+extern property_dunder_get
+extern property_dunder_new
+extern property_dunder_set
+extern property_dunder_set_name
+extern property_getattr
+extern property_isabstract
+extern property_method_init
+extern property_type
+extern staticmethod_dunder_call
+extern staticmethod_dunder_get
+extern staticmethod_dunder_new
+extern staticmethod_method_init
+extern staticmethod_type
+extern str_intern_cstr
+extern type_stamp_methods
+extern wrapper_descriptor_type
+
+section .rodata
+dm___call__:            db "__call__", 0
+dm___code__:            db "__code__", 0
+dm___delete__:          db "__delete__", 0
+dm___func__:            db "__func__", 0
+dm___get__:             db "__get__", 0
+dm___globals__:         db "__globals__", 0
+dm___init__:            db "__init__", 0
+dm___isabstractmethod__: db "__isabstractmethod__", 0
+dm___reduce__:          db "__reduce__", 0
+dm___set__:             db "__set__", 0
+dm___set_name__:        db "__set_name__", 0
+dm___wrapped__:         db "__wrapped__", 0
+dm_deleter:             db "deleter", 0
+dm_fdel:                db "fdel", 0
+dm_fget:                db "fget", 0
+dm_fset:                db "fset", 0
+dm_getter:              db "getter", 0
+dm_setter:              db "setter", 0
+
+section .text
+
+;; ============================================================================
+;; init_descr_types() -> void
+;; Populate tp_dict for function, method, and descriptor types.
+;; ============================================================================
+global init_descr_types
+DEF_FUNC init_descr_types, 8            ; 8 + 1 push (rbx) = 16-aligned
+    push rbx
+
+    ;; --- method: a bound method is callable, and says so by name ---
+    call dict_new
+    mov rbx, rax
+    ADD_FN dm___call__, method_dunder_call
+    ADD_FN_N dm___get__, method_dunder_get, 2, 3
+    ADD_FN_N dm___reduce__, method_reduce, 1, 1
+    mov rdi, rbx
+    lea rsi, [rel method_dunder_new]
+    call add_new_staticmethod
+    lea rax, [rel method_type]
+    mov [rax + PyTypeObject.tp_dict], rbx
+    mov rdi, rax
+    call type_stamp_methods
+
+    ;; --- function type: expose its introspection attributes on the type ---
+    ;; types.py takes GetSetDescriptorType from `type(FunctionType.__code__)`
+    ;; and MemberDescriptorType from `type(FunctionType.__globals__)`.
+    call dict_new
+    mov rbx, rax
+
+    lea rdi, [rel dm___code__]
+    call str_intern_cstr
+    push rax
+    xor edi, edi
+    xor esi, esi
+    mov rdx, rax
+    call getset_descr_new
+    mov dword [rax + PyObject.ob_ref_local], REF_IMMORTAL_LOCAL
+    mov dword [rax + PyObject.ob_ref_shared], 0
+    mov dword [rax + PyObject.ob_tid], REF_TID_IMMORTAL
+    push rax
+    mov rdi, rbx
+    mov rsi, [rsp + 8]
+    mov rdx, rax
+    call dict_set_str
+    pop rdi
+    call obj_decref
+    pop rdi
+    call obj_decref
+
+    mov rdi, PyFuncObject.func_globals
+    lea rsi, [rel dm___globals__]
+    push rdi
+    mov rdi, rsi
+    call str_intern_cstr
+    pop rdi
+    push rax
+    mov rsi, rax
+    call member_descr_new
+    push rax
+    mov rdi, rbx
+    mov rsi, [rsp + 8]
+    mov rdx, rax
+    call dict_set_str
+    pop rdi
+    call obj_decref
+    pop rdi
+    call obj_decref
+
+    ADD_FN dm___get__, func_dunder_get
+    ADD_FN dm___call__, func_dunder_call
+
+    lea rax, [rel func_type]
+    mov [rax + PyTypeObject.tp_dict], rbx
+    mov rdi, rax
+    call type_stamp_methods
+
+    ;; --- staticmethod, classmethod, classmethod_descriptor ---
+    call dict_new
+    mov rbx, rax
+    ADD_FN dm___get__, staticmethod_dunder_get
+    ADD_FN dm___init__, staticmethod_method_init
+    ADD_FN dm___call__, staticmethod_dunder_call
+    DESCR_GETATTR dm___func__
+    DESCR_GETATTR dm___wrapped__
+    TYPE_GETATTR dm___isabstractmethod__, descr_wrapper_isabstract
+    mov rdi, rbx
+    lea rsi, [rel staticmethod_dunder_new]
+    call add_new_staticmethod
+    lea rax, [rel staticmethod_type]
+    mov [rax + PyTypeObject.tp_dict], rbx
+    mov rdi, rax
+    call type_stamp_methods
+
+    call dict_new
+    mov rbx, rax
+    ADD_FN dm___get__, classmethod_dunder_get
+    ADD_FN dm___init__, classmethod_method_init
+    DESCR_GETATTR dm___func__
+    DESCR_GETATTR dm___wrapped__
+    TYPE_GETATTR dm___isabstractmethod__, descr_wrapper_isabstract
+    mov rdi, rbx
+    lea rsi, [rel classmethod_dunder_new]
+    call add_new_staticmethod
+    lea rax, [rel classmethod_type]
+    mov [rax + PyTypeObject.tp_dict], rbx
+    mov rdi, rax
+    call type_stamp_methods
+
+    call dict_new
+    mov rbx, rax
+    ADD_FN dm___get__, classmethod_descr_dunder_get
+    ADD_FN dm___call__, classmethod_descr_dunder_call
+    lea rax, [rel classmethod_descriptor_type]
+    mov [rax + PyTypeObject.tp_dict], rbx
+    mov rdi, rax
+    call type_stamp_methods
+
+    ;; --- property ---
+    call dict_new
+    mov rbx, rax
+    ADD_FN dm___get__, property_dunder_get
+    ADD_FN dm___init__, property_method_init
+    ADD_FN dm___set__, property_dunder_set
+    ADD_FN dm___delete__, property_dunder_delete
+    ADD_FN dm___set_name__, property_dunder_set_name
+    PROP_GETATTR dm_fget
+    PROP_GETATTR dm_fset
+    PROP_GETATTR dm_fdel
+    PROP_GETATTR dm_getter
+    PROP_GETATTR dm_setter
+    PROP_GETATTR dm_deleter
+    TYPE_GETATTR dm___isabstractmethod__, property_isabstract
+    mov rdi, rbx
+    lea rsi, [rel property_dunder_new]
+    call add_new_staticmethod
+    lea rax, [rel property_type]
+    mov [rax + PyTypeObject.tp_dict], rbx
+    mov rdi, rax
+    call type_stamp_methods
+
+    ;; --- getset_descriptor ---
+    call dict_new
+    mov rbx, rax
+    ADD_FN dm___get__, getset_descr_dunder_get
+    ADD_FN dm___set__, getset_descr_dunder_set
+    ADD_FN dm___delete__, getset_descr_dunder_delete
+    mov rdi, rbx
+    CSTRING rsi, "__name__"
+    lea rdx, [rel gsd_get_name]
+    xor ecx, ecx
+    call dict_add_getset
+    mov rdi, rbx
+    CSTRING rsi, "__qualname__"
+    lea rdx, [rel gsd_get_qualname]
+    xor ecx, ecx
+    call dict_add_getset
+    mov rdi, rbx
+    CSTRING rsi, "__objclass__"
+    lea rdx, [rel gsd_get_objclass]
+    xor ecx, ecx
+    call dict_add_getset
+    lea rax, [rel getset_descr_type]
+    mov [rax + PyTypeObject.tp_dict], rbx
+    mov rdi, rax
+    call type_stamp_methods
+
+    ;; --- member_descriptor ---
+    call dict_new
+    mov rbx, rax
+    ADD_FN dm___get__, member_descr_dunder_get
+    ADD_FN dm___set__, member_descr_dunder_set
+    ADD_FN dm___delete__, member_descr_dunder_delete
+    lea rax, [rel member_descr_type]
+    mov [rax + PyTypeObject.tp_dict], rbx
+    mov rdi, rax
+    call type_stamp_methods
+
+    ;; --- builtin_function_or_method ---
+    call dict_new
+    mov rbx, rax
+    ADD_FN dm___call__, builtin_func_dunder_call
+    ADD_FN_N dm___reduce__, builtin_func_reduce, 1, 1
+    lea rax, [rel builtin_func_type]
+    mov [rax + PyTypeObject.tp_dict], rbx
+    mov rdi, rax
+    call type_stamp_methods
+
+    ;; --- method_descriptor_type & wrapper_descriptor_type ---
+    call dict_new
+    mov rbx, rax
+    ADD_FN dm___call__, builtin_func_dunder_call
+    ADD_FN_N dm___reduce__, builtin_func_reduce, 1, 1
+    ADD_FN dm___get__, builtin_func_dunder_get
+    lea rax, [rel method_descriptor_type]
+    mov [rax + PyTypeObject.tp_dict], rbx
+    mov rdi, rax
+    call type_stamp_methods
+
+    call dict_new
+    mov rbx, rax
+    ADD_FN dm___call__, builtin_func_dunder_call
+    ADD_FN_N dm___reduce__, builtin_func_reduce, 1, 1
+    ADD_FN dm___get__, builtin_func_dunder_get
+    lea rax, [rel wrapper_descriptor_type]
+    mov [rax + PyTypeObject.tp_dict], rbx
+    mov rdi, rax
+    call type_stamp_methods
+
+    ;; --- method_wrapper_type ("method-wrapper", e.g. (1).__add__) ---
+    call dict_new
+    mov rbx, rax
+    ADD_FN dm___call__, method_dunder_call
+    ADD_FN_N dm___reduce__, method_reduce, 1, 1
+    lea rax, [rel method_wrapper_type]
+    mov [rax + PyTypeObject.tp_dict], rbx
+    mov rdi, rax
+    call type_stamp_methods
+
+    pop rbx
+    leave
+    ret
+END_FUNC init_descr_types
