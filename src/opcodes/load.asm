@@ -843,7 +843,14 @@ DEF_FUNC op_load_attr, LA_FRAME
 .la_descr_have_args:
     mov rdi, [rbp - LA_ATTR]   ; descriptor (attr)
     lea rcx, [rel dunder_get]
-    call dunder_call_3          ; err: .la_propagate, once both are released
+    call dunder_call_3          ; err: 0 offered to __getattr__, then .la_propagate
+    test rax, rax
+    jnz .la_descr_got
+    mov rdi, [rbp - LA_OBJ]
+    mov rsi, [rbp - LA_NAME]
+    extern attr_getattr_hook
+    call attr_getattr_hook
+.la_descr_got:
     mov [rbp - LA_SAVE], rax
 
     ; DECREF descriptor wrapper
@@ -2789,7 +2796,13 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     mov rdx, [rbp - GA_OBJ]
 .ga_user_call:
     lea rcx, [rel dunder_get]
-    call dunder_call_3          ; err: 0 goes to the caller as it stands
+    call dunder_call_3          ; err: 0 offered to __getattr__ below
+    test rax, rax
+    jnz .ga_user_got
+    mov rdi, [rbp - GA_OBJ]
+    mov rsi, [rbp - GA_NAME]
+    call attr_getattr_hook
+.ga_user_got:
     mov [rbp - GA_SAVE], rax
     mov rdi, [rbp - GA_ATTR]
     call obj_decref

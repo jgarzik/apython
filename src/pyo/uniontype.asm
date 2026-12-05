@@ -216,6 +216,13 @@ DEF_FUNC union_getattr, 8            ; 1 pushes, so rsp is 16-aligned
     test eax, eax
     jz .ug_params
 
+    mov rax, [rsp + 8]
+    lea rdi, [rax + PyStrObject.data]
+    CSTRING rsi, "__module__"
+    call ap_strcmp
+    test eax, eax
+    jz .ug_module
+
     ; Everything else falls through to NULL so obj_getattr_raw / op_load_attr
     ; walks union_type's MRO (tp_dict methods + object_type) and binds cleanly.
     add rsp, 8
@@ -241,6 +248,16 @@ DEF_FUNC union_getattr, 8            ; 1 pushes, so rsp is 16-aligned
     call generic_alias_parameters
     test rax, rax
     jz .ug_missing
+    pop rbx
+    leave
+    ret
+
+.ug_module:
+    add rsp, 8
+    pop rsi
+    CSTRING rdi, "types"
+    extern str_from_cstr_heap
+    call str_from_cstr_heap
     pop rbx
     leave
     ret

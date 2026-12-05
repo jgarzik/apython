@@ -1728,6 +1728,14 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     cmp byte [rbx + PyStrObject.data + 1], '_'
     jne .tga_walk
 
+    ; Check for __class__ (data descriptor on metatype: wins over class MRO
+    ; and avoids returning object.__dict__['__class__'] unbound on a class).
+    lea rdi, [rbx + PyStrObject.data]
+    CSTRING rsi, "__class__"
+    call ap_strcmp
+    test eax, eax
+    jz .tga_return_class
+
     ; Check for __name__: compare name string data with "__name__"
     lea rdi, [rbx + PyStrObject.data]
     lea rsi, [rel tga_name_str]
@@ -2281,6 +2289,17 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     leave
     ret
 
+.tga_return_class:
+    mov rdi, r12
+    call value_type
+    test rax, rax
+    jz .tga_really_not_found
+    INCREF rax
+    pop r12
+    pop rbx
+    leave
+    ret
+
 .tga_return_name:
     ; __name__ is the last dotted component of tp_name: CPython stores
     ; "types.GenericAlias" but reports "GenericAlias", keeping the qualified
@@ -2589,12 +2608,10 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
 .tga_ts_static:
     test dword [r12 + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
     jnz .tga_ret_none
-    mov rsi, [r12 + PyTypeObject.tp_name]
-    test rsi, rsi
+    mov rdi, [r12 + PyTypeObject.tp_name]
+    test rdi, rdi
     jz .tga_ret_none
-    CSTRING rdi, ""
-    extern builtin_doc_lookup
-    call builtin_doc_lookup
+    call type_doc_row_lookup
     test rax, rax
     jz .tga_ret_none
     mov rdi, [rax + 16]                 ; BDOC_SIG
@@ -2627,11 +2644,10 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
 .tga_doc_static:
     test dword [r12 + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
     jnz .tga_ret_none
-    mov rsi, [r12 + PyTypeObject.tp_name]
-    test rsi, rsi
+    mov rdi, [r12 + PyTypeObject.tp_name]
+    test rdi, rdi
     jz .tga_ret_none
-    CSTRING rdi, ""
-    call builtin_doc_lookup
+    call type_doc_row_lookup
     test rax, rax
     jz .tga_ret_none
     mov rdi, [rax + 24]                 ; BDOC_DOC
@@ -2650,6 +2666,48 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     leave
     ret
 END_FUNC type_getattr_meta
+
+;; ============================================================================
+;; type_doc_row_lookup(rdi = tp_name cstr) -> rax = builtins_doc_table row* or 0
+;; Looks up ("", tp_name) first, then retries with the short name after the
+;; last '.' for dotted static types such as "types.GenericAlias".
+;; ============================================================================
+global type_doc_row_lookup
+DEF_FUNC type_doc_row_lookup, 8         ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    mov rsi, rdi
+    CSTRING rdi, ""
+    extern builtin_doc_lookup
+    call builtin_doc_lookup
+    test rax, rax
+    jnz .tdrl_done
+    mov rcx, rbx
+    xor rdx, rdx
+.tdrl_scan:
+    movzx eax, byte [rcx]
+    test al, al
+    jz .tdrl_dot_done
+    cmp al, '.'
+    jne .tdrl_next
+    lea rdx, [rcx + 1]
+.tdrl_next:
+    inc rcx
+    jmp .tdrl_scan
+.tdrl_dot_done:
+    test rdx, rdx
+    jz .tdrl_miss
+    CSTRING rdi, ""
+    mov rsi, rdx
+    call builtin_doc_lookup
+    jmp .tdrl_done
+.tdrl_miss:
+    xor eax, eax
+.tdrl_done:
+    pop rbx
+    leave
+    ret
+END_FUNC type_doc_row_lookup
 
 ;; ============================================================================
 ;; type_dunder_or(rdi = Value *args, rsi = nargs) -> Value

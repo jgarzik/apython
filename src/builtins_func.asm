@@ -1045,6 +1045,51 @@ DEF_FUNC type_stamp_methods, TSM_FRAME
     jmp .tsm_loop
 .tsm_unlock_done:
     OBJ_UNLOCK rbx
+    ; Populate __doc__ in static type tp_dicts from builtins_doc_table (skipping
+    ; type_type, whose tp_dict holds the __doc__ getset descriptor for classes).
+    mov r12, [rbp - TSM_TYPE]
+    test dword [r12 + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jnz .tsm_done
+    extern type_type
+    lea rax, [rel type_type]
+    cmp r12, rax
+    je .tsm_done
+    mov rdi, [r12 + PyTypeObject.tp_name]
+    test rdi, rdi
+    jz .tsm_done
+    extern type_doc_row_lookup
+    call type_doc_row_lookup
+    test rax, rax
+    jz .tsm_doc_none
+    mov rdi, [rax + 24]                 ; BDOC_DOC
+    test rdi, rdi
+    jz .tsm_doc_none
+    call str_from_cstr_heap
+    test rax, rax
+    jz .tsm_done
+    mov r12, rax                        ; owned doc str
+    jmp .tsm_doc_store
+.tsm_doc_none:
+    ; Static types with no docstring still carry __doc__ = None in tp_dict so
+    ; instances (e.g. None) do not inherit object.__doc__.
+    lea r12, [rel none_singleton]
+    INCREF r12
+.tsm_doc_store:
+    CSTRING rdi, "__doc__"
+    extern str_intern_cstr
+    call str_intern_cstr
+    push rax
+    sub rsp, 8
+    mov rdi, rbx
+    mov rsi, rax
+    mov rdx, r12
+    extern dict_set_str
+    call dict_set_str
+    add rsp, 8
+    pop rdi
+    call obj_decref
+    mov rdi, r12
+    call obj_decref
 .tsm_done:
     pop r12
     pop rbx

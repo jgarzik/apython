@@ -1400,10 +1400,20 @@ DEF_FUNC_LOCAL getset_descr_getattr, GDA_FRAME
     jz .gda_qualname
 
     lea rdi, [rsi + PyStrObject.data]
+    push rsi
+    sub rsp, 8
     CSTRING rsi, "__objclass__"
     call ap_strcmp
+    add rsp, 8
+    pop rsi
     test eax, eax
     jz .gda_objclass
+
+    lea rdi, [rsi + PyStrObject.data]
+    CSTRING rsi, "__doc__"
+    call ap_strcmp
+    test eax, eax
+    jz .gda_doc
 .gda_miss:
     xor eax, eax
     xor edx, edx
@@ -1456,6 +1466,59 @@ DEF_FUNC_LOCAL getset_descr_getattr, GDA_FRAME
     push rax
     call obj_incref
     pop rax
+    leave
+    ret
+
+.gda_doc:
+    mov rax, [rbp - GDA_SELF]
+    mov rcx, [rax + PyGetSetDescrObject.gs_owner]
+    test rcx, rcx
+    jz .gda_doc_none
+    mov rdx, [rax + PyGetSetDescrObject.gs_name]
+    test rdx, rdx
+    jz .gda_doc_none
+    ; Heaptypes carry CPython's standard docstrings for __dict__ and __weakref__.
+    test dword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jz .gda_doc_static
+    lea rdi, [rdx + PyStrObject.data]
+    CSTRING rsi, "__dict__"
+    call ap_strcmp
+    test eax, eax
+    jnz .gda_doc_chk_wr
+    CSTRING rdi, "dictionary for instance variables"
+    call str_from_cstr
+    leave
+    ret
+.gda_doc_chk_wr:
+    mov rax, [rbp - GDA_SELF]
+    mov rdx, [rax + PyGetSetDescrObject.gs_name]
+    lea rdi, [rdx + PyStrObject.data]
+    CSTRING rsi, "__weakref__"
+    call ap_strcmp
+    test eax, eax
+    jnz .gda_doc_none
+    CSTRING rdi, "list of weak references to the object"
+    call str_from_cstr
+    leave
+    ret
+.gda_doc_static:
+    mov rdi, [rcx + PyTypeObject.tp_name]
+    test rdi, rdi
+    jz .gda_doc_none
+    lea rsi, [rdx + PyStrObject.data]
+    extern builtin_doc_lookup
+    call builtin_doc_lookup
+    test rax, rax
+    jz .gda_doc_none
+    mov rdi, [rax + 24]                 ; BDOC_DOC
+    test rdi, rdi
+    jz .gda_doc_none
+    call str_from_cstr
+    leave
+    ret
+.gda_doc_none:
+    lea rax, [rel none_singleton]
+    INCREF rax
     leave
     ret
 END_FUNC getset_descr_getattr

@@ -826,3 +826,63 @@ DEF_FUNC mappingproxy_dunder_ior
     leave
     ret
 END_FUNC mappingproxy_dunder_ior
+
+;; ============================================================================
+;; object_get_class(rdi = self Value) -> rax = type(self) (owned)
+;; Getter for object.__dict__['__class__'].
+;; Fails: 0
+;; ============================================================================
+extern value_type
+extern instance_set_class
+extern str_intern_cstr
+global object_get_class
+DEF_FUNC object_get_class
+    call value_type
+    test rax, rax
+    jz .ogc_fail
+    INCREF rax
+    leave
+    ret
+.ogc_fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC object_get_class
+
+;; ============================================================================
+;; object_set_class(rdi = self Value, rsi = new_cls or 0) -> rax = 0 or -1
+;; Setter for object.__dict__['__class__'].
+;; Fails: -1
+;; ============================================================================
+OSC_SELF  equ 8
+OSC_VAL   equ 16
+OSC_NAME  equ 24
+OSC_FRAME equ 32                ; + 0 pushes = 32, 16-aligned
+global object_set_class
+DEF_FUNC object_set_class, OSC_FRAME
+    mov [rbp - OSC_SELF], rdi
+    mov [rbp - OSC_VAL], rsi
+    V_TEST_PTR rdi, rax
+    ja .osc_bad_self
+    CSTRING rdi, "__class__"
+    call str_intern_cstr
+    mov [rbp - OSC_NAME], rax
+    mov rdi, [rbp - OSC_SELF]
+    mov rsi, rax
+    mov rdx, [rbp - OSC_VAL]
+    call instance_set_class
+    mov rdx, rax
+    mov rdi, [rbp - OSC_NAME]
+    push rdx
+    sub rsp, 8
+    call obj_decref
+    add rsp, 8
+    pop rax
+    leave
+    ret
+.osc_bad_self:
+    SET_EXC exc_TypeError_type, "__class__ assignment only supported for mutable types or ModuleType subclasses"
+    mov rax, -1
+    leave
+    ret
+END_FUNC object_set_class

@@ -1806,34 +1806,26 @@ DEF_FUNC methods_init
     call dict_new
     mov rbx, rax
 
-    ; Create builtin_func for object_new_fn
+    ; Create builtin_func for object_new_fn (stored directly in object.__dict__
+    ; as BUILTIN_KIND_ON_TYPE, matching CPython's <built-in method __new__ of
+    ; type object> rather than a staticmethod wrapper).
     lea rdi, [rel object_new_fn]
     lea rsi, [rel mn___new__]
     call builtin_func_new
+    lea rcx, [rel object_type]
+    mov [rax + PyBuiltinObject.func_owner], rcx
+    mov qword [rax + PyBuiltinObject.func_kind], BUILTIN_KIND_ON_TYPE
     push rax                    ; save builtin_func
-
-    ; Wrap in PyStaticMethodObject (GC-tracked)
-    mov edi, PyStaticMethodObject_size
-    lea rsi, [rel staticmethod_type]
-    call gc_alloc
-    pop rcx                     ; builtin_func
-    mov [rax + PyStaticMethodObject.sm_callable], rcx
-    mov qword [rax + PyStaticMethodObject.sm_dict], 0
-    push rax                    ; save staticmethod wrapper
-    mov rdi, rax
-    call gc_track
-    pop rax
-    push rax                    ; re-save
 
     ; Create key string
     lea rdi, [rel mn___new__]
     call str_intern_cstr
     push rax                    ; save key
 
-    ; dict_set(dict, key, staticmethod_wrapper, TAG_PTR, TAG_PTR)
+    ; dict_set_str(dict, key, builtin_func)
     mov rdi, rbx
     mov rsi, rax                ; key
-    mov rdx, [rsp + 8]         ; staticmethod wrapper
+    mov rdx, [rsp + 8]          ; builtin_func
     call dict_set_str
 
     ; DECREF key
@@ -1926,6 +1918,14 @@ DEF_FUNC methods_init
     ADD_FN_N mn___delattr__, object_method_delattr, 2, 2
     ADD_FN_N mn___getattribute__, object_method_getattribute, 2, 2
     ADD_FN_N mn___getstate__, object_method_getstate, 1, 1
+    ; __class__ getset descriptor on object (matches CPython's object.__dict__['__class__']).
+    extern object_get_class
+    extern object_set_class
+    mov rdi, rbx
+    CSTRING rsi, "__class__"
+    lea rdx, [rel object_get_class]
+    lea rcx, [rel object_set_class]
+    call dict_add_getset
     ; __subclasshook__ is a classmethod: it takes the class explicitly.
     lea rdi, [rel object_method_subclasshook]
     lea rsi, [rel mn___subclasshook__]

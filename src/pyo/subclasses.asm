@@ -172,7 +172,19 @@ DEF_FUNC_LOCAL sub_list_add, SLA_FRAME
 
 .sla_have:
     mov [rbp - SLA_LIST], rax
+    ; Deduplicate so builtin aliases (e.g. IOError -> OSError) never register twice.
     mov rcx, [rax + SubList.count]
+    mov rdx, [rax + SubList.items]
+    mov r8, [rbp - SLA_SUB]
+    xor r9d, r9d
+.sla_dedup:
+    cmp r9, rcx
+    jge .sla_no_dup
+    cmp [rdx + r9*8], r8
+    je .sla_done
+    inc r9
+    jmp .sla_dedup
+.sla_no_dup:
     cmp rcx, [rax + SubList.capacity]
     jl .sla_store
     ; A class with thousands of direct subclasses is not a shape worth tuning
@@ -191,9 +203,73 @@ DEF_FUNC_LOCAL sub_list_add, SLA_FRAME
     mov r8, [rbp - SLA_SUB]
     mov [rdx + rcx*8], r8       ; borrowed, by design
     inc qword [rax + SubList.count]
+.sla_done:
     leave
     ret
 END_FUNC sub_list_add
+
+;; ============================================================================
+;; subclass_register_builtins(rdi = builtins_dict) -> void
+;; Registers all static builtin types in builtins_dict (including the entire
+;; exception hierarchy and bool) in their base type's subclass list so
+;; ArithmeticError.__subclasses__(), Exception.__subclasses__(), etc. work.
+;; ============================================================================
+SRBU_DICT  equ 8
+SRBU_I     equ 16
+SRBU_CAP   equ 24
+SRBU_FRAME equ 32               ; + 2 pushes = 48, 16-aligned
+global subclass_register_builtins
+DEF_FUNC subclass_register_builtins, SRBU_FRAME
+    push rbx
+    push r12
+    mov [rbp - SRBU_DICT], rdi
+    mov rax, [rdi + PyDictObject.capacity]
+    mov [rbp - SRBU_CAP], rax
+    mov qword [rbp - SRBU_I], 0
+.srbu_loop:
+    mov rcx, [rbp - SRBU_I]
+    cmp rcx, [rbp - SRBU_CAP]
+    jge .srbu_done
+    inc qword [rbp - SRBU_I]
+    mov rax, [rbp - SRBU_DICT]
+    mov rdx, [rax + PyDictObject.entries]
+    imul rcx, DICT_ENTRY_SIZE
+    cmp qword [rdx + rcx + DictEntry.key], 0
+    je .srbu_loop
+    mov rbx, [rdx + rcx + DictEntry.value]
+    V_TEST_PTR rbx, rax
+    ja .srbu_loop
+    test rbx, rbx
+    jz .srbu_loop
+    mov rax, [rbx + PyObject.ob_type]
+    test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
+    jz .srbu_loop
+    test dword [rbx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    jnz .srbu_loop
+    extern object_type
+    lea r12, [rel object_type]
+    cmp rbx, r12
+    je .srbu_loop
+    mov rax, [rbx + PyTypeObject.tp_base]
+    test rax, rax
+    jnz .srbu_reg_self
+    ; Static type with tp_base == 0 inherits directly from object.
+    RT_LOCK_GATED subclass_lock
+    mov rdi, r12
+    mov rsi, rbx
+    call sub_list_add
+    RT_UNLOCK_GATED subclass_lock
+    jmp .srbu_loop
+.srbu_reg_self:
+    mov rdi, rbx
+    call subclass_register
+    jmp .srbu_loop
+.srbu_done:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC subclass_register_builtins
 
 ;; ============================================================================
 ;; subclass_register(rdi = the new type) -> void

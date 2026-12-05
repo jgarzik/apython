@@ -738,6 +738,7 @@ test_pycache_write
 test_pyc_hardening
 test_pyclass_descriptor_builtins
 test_pyc_staleness
+test_pydoc_inspect_core
 test_pyexpat_buffer_file
 test_pyexpat_buffer
 test_pyexpat_codec_registry

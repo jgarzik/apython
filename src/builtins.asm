@@ -3210,6 +3210,11 @@ DEF_FUNC builtins_init, 8            ; 1 push, so rsp is 16-aligned
     lea rcx, [rel frozenset_type_call]
     call add_builtin_type
 
+    ; Register static builtin types (exceptions, bool, etc.) in __subclasses__().
+    mov rdi, rbx
+    extern subclass_register_builtins
+    call subclass_register_builtins
+
     ; Return builtins dict
     mov rax, rbx
 
