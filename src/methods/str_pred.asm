@@ -102,7 +102,8 @@ DEF_FUNC str_method_count, CNT_FRAME
     test rcx, rcx
     jz .count_empty_sub
 
-    ; Fast SSE2 16-byte scan for 1-byte needles (counts 16 bytes/iter via popcnt).
+    ; Fast pure-SSE2 16-byte scan for 1-byte needles (accumulates up to 255
+    ; chunks per lane via psubb and flushes with psadbw -- no popcnt).
     cmp rcx, 1
     jne .count_scan
     movzx eax, byte [rax + PyStrObject.data]
@@ -110,19 +111,37 @@ DEF_FUNC str_method_count, CNT_FRAME
     punpcklbw xmm1, xmm1
     punpcklwd xmm1, xmm1
     pshufd xmm1, xmm1, 0            ; broadcast needle byte to all 16 lanes
-    xor r8d, r8d                    ; match accumulator
+    pxor xmm2, xmm2                 ; 16-lane uint8 match accumulator
+    pxor xmm3, xmm3                 ; zero for psadbw
+    xor r8d, r8d                    ; total match count
     cmp r12, 16
     jb .count_1b_tail
+.count_1b_outer:
+    mov rcx, r12
+    shr rcx, 4                      ; remaining 16-byte chunks
+    cmp rcx, 255
+    jbe .count_1b_batch
+    mov ecx, 255
+.count_1b_batch:
+    mov r9, rcx
 .count_1b_vec:
     movdqu xmm0, [rbx]
     pcmpeqb xmm0, xmm1
-    pmovmskb edx, xmm0
-    popcnt edx, edx
-    add r8, rdx
+    psubb xmm2, xmm0                ; +1 per matching lane (0..255)
     add rbx, 16
-    sub r12, 16
+    dec r9
+    jnz .count_1b_vec
+    psadbw xmm2, xmm3
+    movq rdx, xmm2
+    psrldq xmm2, 8
+    movq r9, xmm2
+    add r8, rdx
+    add r8, r9
+    pxor xmm2, xmm2
+    shl rcx, 4
+    sub r12, rcx
     cmp r12, 16
-    jae .count_1b_vec
+    jae .count_1b_outer
 .count_1b_tail:
     test r12, r12
     jz .count_1b_done

@@ -204,36 +204,240 @@ DEF_FUNC_BARE str_count_codepoints
     ret
 
 .walk_setup:
-    ; Not ASCII: valid UTF-8/WTF-8 codepoint count equals the number of bytes
-    ; that are not continuation bytes (signed int8 >= -64, i.e. > -65).
-    ; Prefix [rdi .. rax) is already verified ASCII.
+    ; Not ASCII.  Count code points matching str_cp_width on ALL byte sequences
+    ; (including malformed UTF-8):
+    ; - Prefix [rdi .. rax) is already verified ASCII (1 code point per byte).
+    ; - For >= 16 remaining bytes, run a pure-SSE2 16-byte loop that sums
+    ;   non-continuation bytes via pcmpgtb/psubb/psadbw (no popcnt) while
+    ;   verifying via 16-bit bitmasks that every continuation byte is covered
+    ;   by a valid preceding 2/3/4-byte lead.  Any stray/excess continuation
+    ;   byte falls back to the exact scalar state machine from rdi.
     mov r8, rax
-    sub r8, rdi                     ; r8 = codepoints in verified ASCII prefix
+    sub r8, rdi                     ; r8 = code points in verified ASCII prefix
     cmp rcx, 16
-    jb .utf8_tail
-    mov edx, 0xBFBFBFBF             ; -65 signed in every byte lane
+    jb .utf8_tail_rem0
+
+    push rbx
+    push r12
+    push r13
+    push r14
+
+    mov edx, 0xBFBFBFBF             ; -65 signed: signed > -65 <=> non-cont
     movd xmm1, edx
     pshufd xmm1, xmm1, 0
+    mov edx, 0x80808080             ; XOR bias to map unsigned -> signed order
+    movd xmm2, edx
+    pshufd xmm2, xmm2, 0
+    mov edx, 0x3F3F3F3F             ; (0xBF ^ 0x80): > 0x3F <=> u8 >= 0xC0
+    movd xmm3, edx
+    pshufd xmm3, xmm3, 0
+    mov edx, 0x5F5F5F5F             ; (0xDF ^ 0x80): > 0x5F <=> u8 >= 0xE0
+    movd xmm4, edx
+    pshufd xmm4, xmm4, 0
+    mov edx, 0x6F6F6F6F             ; (0xEF ^ 0x80): > 0x6F <=> u8 >= 0xF0
+    movd xmm5, edx
+    pshufd xmm5, xmm5, 0
+    mov edx, 0x77777777             ; (0xF7 ^ 0x80): > 0x77 <=> u8 >= 0xF8
+    movd xmm6, edx
+    pshufd xmm6, xmm6, 0
+    pxor xmm7, xmm7                 ; 16-lane uint8 non-cont accumulator
+    pxor xmm8, xmm8                 ; zero for psadbw
+    xor r9d, r9d                    ; carry bits from previous chunk (bits 0..5)
+
+.utf8_outer:
+    mov r14, rcx
+    shr r14, 4                      ; remaining 16-byte chunks
+    cmp r14, 255
+    jbe .utf8_batch
+    mov r14d, 255
+.utf8_batch:
+    mov rdx, r14
+    shl rdx, 4
+    sub rcx, rdx                    ; remaining bytes after this batch
 .utf8_vec:
     movdqu xmm0, [rax]
-    pcmpgtb xmm0, xmm1              ; 0xFF where signed byte > -65 (>= -64)
-    pmovmskb edx, xmm0
-    popcnt edx, edx
-    add r8, rdx
+    movdqa xmm9, xmm0
+    pcmpgtb xmm9, xmm1              ; 0xFF where non-cont, 0x00 where 0x80..0xBF
+    psubb xmm7, xmm9                ; accumulate +1 per non-cont lane (<= 255)
+    pmovmskb edx, xmm9
+    not edx
+    and edx, 0xFFFF                 ; edx = cont_mask
+
+    pxor xmm0, xmm2                 ; unsigned-ordered signed bytes
+    movdqa xmm9, xmm0
+    pcmpgtb xmm9, xmm6              ; u8 >= 0xF8 (invalid leads)
+    pmovmskb r11d, xmm9
+    not r11d                        ; ~ge_f8
+
+    movdqa xmm9, xmm0
+    pcmpgtb xmm9, xmm3              ; u8 >= 0xC0
+    pmovmskb r10d, xmm9
+    and r10d, r11d                  ; r10d = lead2plus (0xC0..0xF7)
+
+    movdqa xmm9, xmm0
+    pcmpgtb xmm9, xmm4              ; u8 >= 0xE0
+    pmovmskb ebx, xmm9
+    and ebx, r11d                   ; ebx = lead3plus (0xE0..0xF7)
+
+    movdqa xmm9, xmm0
+    pcmpgtb xmm9, xmm5              ; u8 >= 0xF0
+    pmovmskb r12d, xmm9
+    and r12d, r11d                  ; r12d = lead4 (0xF0..0xF7)
+
+    ; Carry bit layout in r9d:
+    ;   bit 0: carry_l2   bit 1: carry_l3   bit 2: carry_c1_3
+    ;   bit 3: carry_l4   bit 4: carry_c1_4 bit 5: carry_c2_4
+    mov r11d, r9d
+    and r11d, 1
+    lea r11d, [r11d + r10d*2]       ; allowed = a1
+    shr r10d, 15                    ; r10d = next_carries (bit 0 = next carry_l2)
+
+    mov r13d, r9d
+    shr r13d, 1
+    and r13d, 1                     ; carry_l3
+    lea r13d, [r13d + ebx*2]
+    and r13d, edx                   ; r13d = c1_3
+    shr ebx, 15
+    shl ebx, 1
+    or r10d, ebx                    ; bit 1 = next carry_l3
+    mov ebx, r9d
+    shr ebx, 2
+    and ebx, 1                      ; carry_c1_3
+    lea ebx, [ebx + r13d*2]         ; a2
+    or r11d, ebx                    ; allowed |= a2
+    shr r13d, 15
+    shl r13d, 2
+    or r10d, r13d                   ; bit 2 = next carry_c1_3
+
+    mov r13d, r9d
+    shr r13d, 3
+    and r13d, 1                     ; carry_l4
+    lea r13d, [r13d + r12d*2]
+    and r13d, edx                   ; r13d = c1_4
+    shr r12d, 15
+    shl r12d, 3
+    or r10d, r12d                   ; bit 3 = next carry_l4
+    mov ebx, r9d
+    shr ebx, 4
+    and ebx, 1                      ; carry_c1_4
+    lea ebx, [ebx + r13d*2]
+    and ebx, edx                    ; ebx = c2_4
+    shr r13d, 15
+    shl r13d, 4
+    or r10d, r13d                   ; bit 4 = next carry_c1_4
+    mov r13d, r9d
+    shr r13d, 5
+    and r13d, 1                     ; carry_c2_4
+    lea r13d, [r13d + ebx*2]        ; a3
+    or r11d, r13d                   ; allowed |= a3
+    shr ebx, 15
+    shl ebx, 5
+    or r10d, ebx                    ; bit 5 = next carry_c2_4
+
+    not r11d
+    test edx, r11d                  ; any continuation byte not allowed by a lead?
+    jnz .utf8_malformed
+    mov r9d, r10d                   ; commit next_carries
     add rax, 16
-    sub rcx, 16
+    dec r14
+    jnz .utf8_vec
+
+    psadbw xmm7, xmm8
+    movq rdx, xmm7
+    psrldq xmm7, 8
+    movq r10, xmm7
+    add r8, rdx
+    add r8, r10
+    pxor xmm7, xmm7
     cmp rcx, 16
-    jae .utf8_vec
+    jae .utf8_outer
+
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+
+    ; Convert end-of-vector carry bits in r9d to remaining continuation budget (0..3).
+    xor edx, edx
+    test r9d, 1 << 3                ; carry_l4 -> 3
+    jnz .utf8_rem3
+    test r9d, (1 << 4) | (1 << 1)   ; carry_c1_4 or carry_l3 -> 2
+    jnz .utf8_rem2
+    test r9d, r9d                   ; carry_l2, carry_c1_3, or carry_c2_4 -> 1
+    setnz dl
+    mov r9d, edx
+    jmp .utf8_tail
+.utf8_rem3:
+    mov r9d, 3
+    jmp .utf8_tail
+.utf8_rem2:
+    mov r9d, 2
+    jmp .utf8_tail
+
+.utf8_malformed:
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ; Re-walk entire buffer with the exact scalar state machine matching str_cp_width.
+    mov rax, rdi
+    mov rcx, rsi
+    xor r8d, r8d
+.utf8_tail_rem0:
+    xor r9d, r9d                    ; rem = 0 expected continuation bytes
 .utf8_tail:
     test rcx, rcx
     jz .utf8_done
-    xor edx, edx
-    cmp byte [rax], -64
-    setge dl
-    add r8, rdx
+.utf8_tail_loop:
+    movzx edx, byte [rax]
     inc rax
+    cmp dl, 0x80
+    jb .utf8_t_ascii
+    cmp dl, 0xC0
+    jb .utf8_t_cont
+    inc r8
+    cmp dl, 0xE0
+    jb .utf8_t_l2
+    cmp dl, 0xF0
+    jb .utf8_t_l3
+    cmp dl, 0xF8
+    jb .utf8_t_l4
+    xor r9d, r9d                    ; 0xF8..0xFF: 1-byte invalid lead
     dec rcx
-    jmp .utf8_tail
+    jnz .utf8_tail_loop
+    jmp .utf8_done
+.utf8_t_ascii:
+    inc r8
+    xor r9d, r9d
+    dec rcx
+    jnz .utf8_tail_loop
+    jmp .utf8_done
+.utf8_t_cont:
+    test r9d, r9d
+    jz .utf8_t_stray
+    dec r9d
+    dec rcx
+    jnz .utf8_tail_loop
+    jmp .utf8_done
+.utf8_t_stray:
+    inc r8                          ; stray continuation byte = 1 code point
+    dec rcx
+    jnz .utf8_tail_loop
+    jmp .utf8_done
+.utf8_t_l2:
+    mov r9d, 1
+    dec rcx
+    jnz .utf8_tail_loop
+    jmp .utf8_done
+.utf8_t_l3:
+    mov r9d, 2
+    dec rcx
+    jnz .utf8_tail_loop
+    jmp .utf8_done
+.utf8_t_l4:
+    mov r9d, 3
+    dec rcx
+    jnz .utf8_tail_loop
 .utf8_done:
     mov rax, r8
     ret
@@ -2597,9 +2801,16 @@ DEF_FUNC str_getitem, 8            ; 3 pushes, so rsp is 16-aligned
 
 .sg_ascii:
     movzx eax, byte [rbx + PyStrObject.data + r12]
+    test al, 0x80
+    jnz .sg_raw_byte
     shl eax, 6
     lea rcx, [rel str_char_table]
     add rax, rcx
+    jmp .sg_done
+.sg_raw_byte:
+    lea rdi, [rbx + PyStrObject.data + r12]
+    mov esi, 1
+    call str_new_heap
 .sg_done:
     pop r13
     pop r12

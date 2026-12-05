@@ -1160,6 +1160,8 @@ DEF_FUNC set_update_from_ascii_str, SUAS_FRAME
     xor edx, edx
 .suas_scan:
     movzx eax, byte [rsi + rdx]
+    test al, 0x80
+    jnz .suas_raw_fallback
     cmp al, 64
     jae .suas_hi
     bts r14, rax
@@ -1195,6 +1197,33 @@ DEF_FUNC set_update_from_ascii_str, SUAS_FRAME
     inc r14
     cmp r14, r13
     jb .suas_add
+    jmp .suas_done
+
+.suas_raw_fallback:
+    ; Malformed UTF-8 with ob_size == ob_length (every byte is 1 cp, some >= 0x80):
+    ; insert each 1-byte str via str_new so it matches str_iter_next.
+    mov rbx, rsi                    ; data ptr
+    mov r13, rcx                    ; byte length
+    xor r14d, r14d                  ; index
+.suas_raw_loop:
+    lea rdi, [rbx + r14]
+    mov esi, 1
+    extern str_new
+    call str_new
+    mov r15, rax
+    mov rdi, r12
+    mov rsi, r15
+    call set_add
+    push rax
+    sub rsp, 8
+    mov rdi, r15
+    call obj_decref
+    add rsp, 8
+    pop rax
+    ERR_M1 .suas_err
+    inc r14
+    cmp r14, r13
+    jb .suas_raw_loop
 
 .suas_done:
     xor eax, eax

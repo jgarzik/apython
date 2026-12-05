@@ -1434,7 +1434,27 @@ DEF_FUNC list_method_extend, LE_FRAME
     test r13, r13
     jz .extend_done
 
-    ; Exact ASCII str: grow once and fill directly from immortal str_char_table.
+    ; Exact ASCII str: verify no raw high-bit bytes (malformed UTF-8 with
+    ; ob_size == ob_length), then grow once and fill from immortal str_char_table.
+    lea rsi, [r12 + PyStrObject.data]
+    xor ecx, ecx
+    mov rdx, 0x8080808080808080
+.extend_str_chk_w:
+    lea rax, [rcx + 8]
+    cmp rax, r13
+    ja .extend_str_chk_b
+    test [rsi + rcx], rdx
+    jnz .extend_generic
+    add rcx, 8
+    jmp .extend_str_chk_w
+.extend_str_chk_b:
+    cmp rcx, r13
+    jae .extend_str_ascii_ok
+    test byte [rsi + rcx], 0x80
+    jnz .extend_generic
+    inc rcx
+    jmp .extend_str_chk_b
+.extend_str_ascii_ok:
     OBJ_LOCK rbx
     cmp qword [rbx + PyListObject.ob_item], 0
     je .extend_str_sorting

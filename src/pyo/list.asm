@@ -2572,11 +2572,33 @@ DEF_FUNC list_type_call, LTC_FRAME
     mov r13, [rdi + PyStrObject.ob_size]
     cmp r13, [rdi + PyStrObject.ob_length]
     jne .ltc_make_list
-    ; Exact ASCII str: fill directly from immortal str_char_table without
-    ; iterator allocation or per-character refcounting.
+    ; Exact ASCII str: verify no raw high-bit bytes (malformed UTF-8 with
+    ; ob_size == ob_length), then fill directly from immortal str_char_table.
     mov rbx, rdi
     test r13, r13
     jz .ltc_empty
+    lea rsi, [rbx + PyStrObject.data]
+    xor ecx, ecx
+    mov rdx, 0x8080808080808080
+.ltc_chk_w:
+    lea rax, [rcx + 8]
+    cmp rax, r13
+    ja .ltc_chk_b
+    test [rsi + rcx], rdx
+    jnz .ltc_str_nonascii
+    add rcx, 8
+    jmp .ltc_chk_w
+.ltc_chk_b:
+    cmp rcx, r13
+    jae .ltc_str_ascii_ok
+    test byte [rsi + rcx], 0x80
+    jnz .ltc_str_nonascii
+    inc rcx
+    jmp .ltc_chk_b
+.ltc_str_nonascii:
+    mov rdi, rbx
+    jmp .ltc_make_list
+.ltc_str_ascii_ok:
     mov rdi, r13
     call list_new_filled
     mov [rax + PyListObject.ob_size], r13
