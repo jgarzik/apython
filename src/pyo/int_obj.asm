@@ -226,6 +226,147 @@ DEF_FUNC_BARE int_heap_sm2
 END_FUNC int_heap_sm2
 
 ;; ============================================================================
+;; int_heap_sm3(rdi = l0, rsi = l1, rdx = l2, rcx = sign mask)
+;;   -> rax = a new 3-limb heap integer (caller guarantees l2 != 0)
+;; Uses the fixed 64B block from ts_int_freelist inline (zero pushes on hit).
+;; ============================================================================
+global int_heap_sm3
+DEF_FUNC_BARE int_heap_sm3
+%ifndef NO_INT_FREELIST
+    cmp dword [rel tracemalloc_running], 0
+    jne .sm3_slow
+    mov r8, [gs:ThreadState.ts_self]
+    mov rax, [r8 + ThreadState.ts_int_freelist]
+    test rax, rax
+    jz .sm3_slow
+    mov r9, [rax]
+    mov [r8 + ThreadState.ts_int_freelist], r9
+    dec qword [r8 + ThreadState.ts_int_freelist_cnt]
+.sm3_init:
+    INIT_OBJ_RC_S rax, r8
+    lea r8, [rel int_type]
+    mov [rax + PyObject.ob_type], r8
+    lea r8, [rax + PyIntObject.limbs]
+    mov [rax + PyIntObject.d], r8
+    mov [r8], rdi
+    mov [r8 + 8], rsi
+    mov [r8 + 16], rdx
+    mov r8d, 3
+    xor r8d, ecx
+    sub r8d, ecx
+    shl r8, 32
+    mov [rax + PyIntObject.alloc], r8       ; alloc = 0, size = +-3
+    ret
+.sm3_slow:
+%endif
+    push rbp
+    mov rbp, rsp
+    push rdi
+    push rsi
+    push rdx
+    push rcx
+    call int_alloc_raw
+    pop rcx
+    pop rdx
+    pop rsi
+    pop rdi
+    leave
+%ifndef NO_INT_FREELIST
+    jmp .sm3_init
+%else
+    INIT_OBJ_RC_S rax, r8
+    lea r8, [rel int_type]
+    mov [rax + PyObject.ob_type], r8
+    lea r8, [rax + PyIntObject.limbs]
+    mov [rax + PyIntObject.d], r8
+    mov [r8], rdi
+    mov [r8 + 8], rsi
+    mov [r8 + 16], rdx
+    mov r8d, 3
+    xor r8d, ecx
+    sub r8d, ecx
+    shl r8, 32
+    mov [rax + PyIntObject.alloc], r8       ; alloc = 0, size = +-3
+    ret
+%endif
+END_FUNC int_heap_sm3
+
+;; ============================================================================
+;; int_heap_sm4(rdi = l0, rsi = l1, rdx = l2, rcx = l3, r8 = sign mask)
+;;   -> rax = a new 4-limb heap integer (caller guarantees l3 != 0)
+;; ============================================================================
+global int_heap_sm4
+DEF_FUNC int_heap_sm4, 48
+    mov [rbp - 8], rdi
+    mov [rbp - 16], rsi
+    mov [rbp - 24], rdx
+    mov [rbp - 32], rcx
+    mov [rbp - 40], r8
+    mov edi, PyIntObject.limbs + 32
+    call ap_malloc
+    INIT_OBJ_RC_S rax, rcx
+    lea rcx, [rel int_type]
+    mov [rax + PyObject.ob_type], rcx
+    lea rcx, [rax + PyIntObject.limbs]
+    mov [rax + PyIntObject.d], rcx
+    mov rdi, [rbp - 8]
+    mov [rcx], rdi
+    mov rsi, [rbp - 16]
+    mov [rcx + 8], rsi
+    mov rdx, [rbp - 24]
+    mov [rcx + 16], rdx
+    mov rdi, [rbp - 32]
+    mov [rcx + 24], rdi
+    mov r8d, [rbp - 40]
+    mov ecx, 4
+    xor ecx, r8d
+    sub ecx, r8d
+    shl rcx, 32
+    mov [rax + PyIntObject.alloc], rcx      ; alloc = 0, size = +-4
+    leave
+    ret
+END_FUNC int_heap_sm4
+
+;; ============================================================================
+;; int_heap_sm5(rdi = l0, rsi = l1, rdx = l2, rcx = l3, r8 = l4, r9 = sign mask)
+;;   -> rax = a new 5-limb heap integer (caller guarantees l4 != 0)
+;; ============================================================================
+global int_heap_sm5
+DEF_FUNC int_heap_sm5, 48
+    mov [rbp - 8], rdi
+    mov [rbp - 16], rsi
+    mov [rbp - 24], rdx
+    mov [rbp - 32], rcx
+    mov [rbp - 40], r8
+    mov [rbp - 48], r9
+    mov edi, PyIntObject.limbs + 40
+    call ap_malloc
+    INIT_OBJ_RC_S rax, rcx
+    lea rcx, [rel int_type]
+    mov [rax + PyObject.ob_type], rcx
+    lea rcx, [rax + PyIntObject.limbs]
+    mov [rax + PyIntObject.d], rcx
+    mov rdi, [rbp - 8]
+    mov [rcx], rdi
+    mov rsi, [rbp - 16]
+    mov [rcx + 8], rsi
+    mov rdx, [rbp - 24]
+    mov [rcx + 16], rdx
+    mov rdi, [rbp - 32]
+    mov [rcx + 24], rdi
+    mov rsi, [rbp - 40]
+    mov [rcx + 32], rsi
+    mov r8d, [rbp - 48]
+    mov ecx, 5
+    xor ecx, r8d
+    sub ecx, r8d
+    shl rcx, 32
+    mov [rax + PyIntObject.alloc], rcx      ; alloc = 0, size = +-5
+    leave
+    ret
+END_FUNC int_heap_sm5
+
+;; ============================================================================
 ;; int_from_sm2(rdi = low limb, rsi = high limb, rdx = sign mask) -> rax = Value
 ;; The integer +-(rsi:rdi): an immediate when it fits, else a heap integer.
 ;; ============================================================================

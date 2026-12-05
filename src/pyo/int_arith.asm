@@ -29,6 +29,10 @@ extern int_alloc_cap
 extern int_finish
 extern int_from_limbs
 extern int_from_sm2
+extern int_heap_sm2
+extern int_heap_sm3
+extern int_heap_sm4
+extern int_heap_sm5
 extern int_dealloc
 extern int_pos
 extern int_hash_i64
@@ -182,15 +186,21 @@ IA_FRAME  equ 16
 %%done:
 %endmacro
 
-; a + b for the two-limb tier: a = (r11:r10, r8), b = (rdx:rax, rcx).  A sum
-; of three limbs leaves through %1 with rdi and rsi still the operands.
+; a + b for the two-limb tier: a = (r11:r10, r8), b = (rdx:rax, rcx).  A
+; three-limb carry-out goes straight to int_heap_sm3 (fixed 64B freelist block).
 %macro IA_ADD_SMALL 1
     cmp r8, rcx
     jne %%differ
     add r10, rax
     adc r11, rdx
-    jc %1
+    jc %%carry3
     jmp %%pack
+%%carry3:
+    mov rdi, r10
+    mov rsi, r11
+    mov edx, 1
+    mov rcx, r8
+    jmp int_heap_sm3
 %%differ:
     sub r10, rax
     sbb r11, rdx
@@ -385,45 +395,449 @@ END_FUNC int_sub
 
 ;; ============================================================================
 ;; int_add_general(rdi = a Value, rsi = b Value) -> rax = Value, or NULL
+;; Fast exact-int path handles 3-4 limb add/sub in registers (zero frames) and
+;; tail-jumps to int_addsub_views for >=5 limbs without int_view overhead.
 ;; ============================================================================
-DEF_FUNC int_add_general, IA_FRAME
-    IA_ENTER2
-    mov rdi, r12
-    mov rsi, r13
-    mov rdx, r14
-    mov rcx, rbx
-    call int_addsub_views
-    IA_LEAVE
-    IA_NOTIMPL
+DEF_FUNC_BARE int_add_general
+    xor r9d, r9d                ; r9 = 0 (add: do not flip b's sign)
+    jmp int_addsub_fast
 END_FUNC int_add_general
 
 ;; ============================================================================
 ;; int_sub_general(rdi = a Value, rsi = b Value) -> rax = Value, or NULL
 ;; ============================================================================
-DEF_FUNC int_sub_general, IA_FRAME
+DEF_FUNC_BARE int_sub_general
+    mov r9, -1                  ; r9 = -1 (sub: flip b's sign)
+    ; fall through to int_addsub_fast
+END_FUNC int_sub_general
+
+;; ============================================================================
+;; int_addsub_fast(rdi = a Value, rsi = b Value, r9 = 0 add / -1 sub)
+;;   -> rax = Value, or NULL (NotImplemented)
+;; ============================================================================
+DEF_FUNC_BARE int_addsub_fast
+    ; Fast-decode exact int pointers (and SmallInt immediates for 3-4 limb ops).
+    ; Non-exact ints (bool, subclasses, non-ints) fall back to int_view.
+    V_TEST_PTR rdi, rax
+    ja .asf_a_imm
+    lea rax, [rel int_type]
+    cmp [rdi + PyObject.ob_type], rax
+    jne .asf_slow
+    movsxd rcx, dword [rdi + PyIntObject.size]      ; rcx = an (signed)
+    test rcx, rcx
+    jz .asf_slow                                    ; heap zero -> slow
+    INT_OBJ_LIMBS r10, rdi                          ; r10 = ap
+    jmp .asf_b
+.asf_a_imm:
+    V_IS_INT rdi, rax
+    jb .asf_slow
+    ; a is SmallInt, b must be exact int >= 3 limbs: swap so a is the heap int.
+    ; For a - b: a - b = -(b - a), flip both signs after swap -> swap(a,b),
+    ; keep result sign flipped if r9 == -1: handled cleanly in .asf_slow for
+    ; the rare SmallInt - huge_int case? No: only 3-4 limb a_imm + b_heap is
+    ; trivial by swapping when r9 == 0!
+    test r9, r9
+    jnz .asf_slow
+    xchg rdi, rsi
+    V_TEST_PTR rdi, rax
+    ja .asf_slow
+    lea rax, [rel int_type]
+    cmp [rdi + PyObject.ob_type], rax
+    jne .asf_slow
+    movsxd rcx, dword [rdi + PyIntObject.size]
+    test rcx, rcx
+    jz .asf_slow
+    INT_OBJ_LIMBS r10, rdi
+
+.asf_b:
+    ; r10 = ap, rcx = an (non-zero signed), rsi = b Value, r9 = sub mask
+    V_TEST_PTR rsi, rax
+    ja .asf_b_imm
+    lea rax, [rel int_type]
+    cmp [rsi + PyObject.ob_type], rax
+    jne .asf_slow
+    movsxd rdx, dword [rsi + PyIntObject.size]      ; rdx = bn (signed)
+    test rdx, rdx
+    jz .asf_slow
+    INT_OBJ_LIMBS r11, rsi                          ; r11 = bp
+    ; Apply sub sign flip to bn: bn = (bn ^ r9) - r9
+    xor rdx, r9
+    sub rdx, r9
+    ; Check if both |an| <= 4 and |bn| <= 4
+    mov rax, rcx
+    sar rax, 63                 ; a_sign
+    mov r8, rcx
+    xor r8, rax
+    sub r8, rax                 ; |an|
+    mov rdi, rdx
+    sar rdi, 63                 ; b_sign
+    mov rsi, rdx
+    xor rsi, rdi
+    sub rsi, rdi                ; |bn|
+    cmp r8, 4
+    ja .asf_tail_views
+    cmp rsi, 4
+    ja .asf_tail_views
+    ; Both operands are exact heap ints with 1..4 limbs!
+    ; Ensure |an| >= |bn|? Not needed: load a into (r8,r9,r10,r11) using b ptr in rsi.
+    mov r9, rsi                 ; |bn| (1..4)
+    mov rsi, r11                ; bp
+    mov r11, r10                ; ap
+    ; Load a (|an| = r8 in 1..4) into (r8, rdx, r10, r11):
+    ; Wait: save b_sign in rcx (free!)
+    mov rcx, rdi                ; b_sign (rax = a_sign, r9 = |bn|, rsi = bp, r11 = ap)
+    cmp r8, 4
+    je .asf_la4
+    cmp r8, 3
+    je .asf_la3
+    cmp r8, 2
+    je .asf_la2
+    mov r8, [r11]
+    xor edx, edx
+    xor r10d, r10d
+    xor r11d, r11d
+    jmp .asf_op
+.asf_la2:
+    mov r8, [r11]
+    mov rdx, [r11 + 8]
+    xor r10d, r10d
+    xor r11d, r11d
+    jmp .asf_op
+.asf_la3:
+    mov r8, [r11]
+    mov rdx, [r11 + 8]
+    mov r10, [r11 + 16]
+    xor r11d, r11d
+    jmp .asf_op
+.asf_la4:
+    mov r8, [r11]
+    mov rdx, [r11 + 8]
+    mov r10, [r11 + 16]
+    mov r11, [r11 + 24]
+
+.asf_op:
+    ; a = (r11:r10:rdx:r8), a_sign = rax, bp = rsi, |bn| = r9 (1..4), b_sign = rcx
+    cmp rax, rcx
+    jne .asf_sub
+    ; Same sign: ADD
+    cmp r9, 4
+    je .asf_add4
+    cmp r9, 3
+    je .asf_add3
+    cmp r9, 2
+    je .asf_add2
+    add r8, [rsi]
+    adc rdx, 0
+    adc r10, 0
+    adc r11, 0
+    jc .asf_carry5
+    jmp .asf_pack
+.asf_add2:
+    add r8, [rsi]
+    adc rdx, [rsi + 8]
+    adc r10, 0
+    adc r11, 0
+    jc .asf_carry5
+    jmp .asf_pack
+.asf_add3:
+    add r8, [rsi]
+    adc rdx, [rsi + 8]
+    adc r10, [rsi + 16]
+    adc r11, 0
+    jc .asf_carry5
+    jmp .asf_pack
+.asf_add4:
+    add r8, [rsi]
+    adc rdx, [rsi + 8]
+    adc r10, [rsi + 16]
+    adc r11, [rsi + 24]
+    jc .asf_carry5
+    jmp .asf_pack
+
+.asf_sub:
+    ; Opposite signs: SUB (a - b)
+    cmp r9, 4
+    je .asf_sub4
+    cmp r9, 3
+    je .asf_sub3
+    cmp r9, 2
+    je .asf_sub2
+    sub r8, [rsi]
+    sbb rdx, 0
+    sbb r10, 0
+    sbb r11, 0
+    jc .asf_borrow
+    jmp .asf_pack
+.asf_sub2:
+    sub r8, [rsi]
+    sbb rdx, [rsi + 8]
+    sbb r10, 0
+    sbb r11, 0
+    jc .asf_borrow
+    jmp .asf_pack
+.asf_sub3:
+    sub r8, [rsi]
+    sbb rdx, [rsi + 8]
+    sbb r10, [rsi + 16]
+    sbb r11, 0
+    jc .asf_borrow
+    jmp .asf_pack
+.asf_sub4:
+    sub r8, [rsi]
+    sbb rdx, [rsi + 8]
+    sbb r10, [rsi + 16]
+    sbb r11, [rsi + 24]
+    jnc .asf_pack
+.asf_borrow:
+    not r8
+    not rdx
+    not r10
+    not r11
+    add r8, 1
+    adc rdx, 0
+    adc r10, 0
+    adc r11, 0
+    not rax
+    jmp .asf_pack
+
+.asf_b_imm:
+    ; a is exact heap int (ap=r10, an=rcx), b is immediate (rsi), r9 = sub mask
+    V_IS_INT rsi, rax
+    jb .asf_slow
+    mov rax, rcx
+    sar rax, 63                 ; a_sign
+    mov r8, rcx
+    xor r8, rax
+    sub r8, rax                 ; |an|
+    cmp r8, 4
+    ja .asf_slow                ; >=5 limb + SmallInt -> fallback
+    mov rdi, rsi
+    sub rdi, [rel v_int_bias]   ; signed b_val
+    test rdi, rdi
+    jnz .asf_b_imm_nz
+    xor ecx, ecx
+    jmp .asf_b_imm_go
+.asf_b_imm_nz:
+    mov rcx, rdi
+    sar rcx, 63                 ; b_sign
+    xor rdi, rcx
+    sub rdi, rcx                ; |b|
+    xor rcx, r9                 ; apply sub flip to b_sign
+.asf_b_imm_go:
+    ; Load a (|an| = r8 in 1..4, ap = r10) into (r8, rdx, r10, r11); |b| in rdi, b_sign in rcx
+    mov r11, r10
+    cmp r8, 4
+    je .asf_bi4
+    cmp r8, 3
+    je .asf_bi3
+    cmp r8, 2
+    je .asf_bi2
+    mov r8, [r11]
+    xor edx, edx
+    xor r10d, r10d
+    xor r11d, r11d
+    jmp .asf_bi_op
+.asf_bi2:
+    mov r8, [r11]
+    mov rdx, [r11 + 8]
+    xor r10d, r10d
+    xor r11d, r11d
+    jmp .asf_bi_op
+.asf_bi3:
+    mov r8, [r11]
+    mov rdx, [r11 + 8]
+    mov r10, [r11 + 16]
+    xor r11d, r11d
+    jmp .asf_bi_op
+.asf_bi4:
+    mov r8, [r11]
+    mov rdx, [r11 + 8]
+    mov r10, [r11 + 16]
+    mov r11, [r11 + 24]
+.asf_bi_op:
+    test rdi, rdi
+    jz .asf_pack
+    cmp rax, rcx
+    jne .asf_bi_sub
+    add r8, rdi
+    adc rdx, 0
+    adc r10, 0
+    adc r11, 0
+    jc .asf_carry5
+    jmp .asf_pack
+.asf_bi_sub:
+    sub r8, rdi
+    sbb rdx, 0
+    sbb r10, 0
+    sbb r11, 0
+    jc .asf_borrow
+    jmp .asf_pack
+
+.asf_carry5:
+    ; 5-limb result: (r8, rdx, r10, r11, 1) with sign rax
+    mov rdi, r8
+    mov rsi, rdx
+    mov rdx, r10
+    mov rcx, r11
+    mov r8d, 1
+    mov r9, rax
+    jmp int_heap_sm5
+
+.asf_pack:
+    ; Result is (r11:r10:rdx:r8) with sign mask rax
+    test r11, r11
+    jnz .asf_pack4
+    test r10, r10
+    jnz .asf_pack3
+    mov rdi, r8
+    mov rsi, rdx
+    mov rdx, rax
+    jmp int_from_sm2
+.asf_pack3:
+    mov rdi, r8
+    mov rsi, rdx
+    mov rdx, r10
+    mov rcx, rax
+    jmp int_heap_sm3
+.asf_pack4:
+    mov rdi, r8
+    mov rsi, rdx
+    mov rdx, r10
+    mov rcx, r11
+    mov r8, rax
+    jmp int_heap_sm4
+
+.asf_tail_views:
+    ; Exact heap ints with max(|an|,|bn|) >= 5: tail-jump directly to int_addsub_views!
+    mov rdi, r10
+    mov rsi, rcx
+    mov rcx, rdx
+    mov rdx, r11
+    jmp int_addsub_views
+
+.asf_slow:
+    push rbp
+    mov rbp, rsp
+    sub rsp, IA_FRAME
+    push r9                     ; save sub mask (1 push + 4 in IA_ENTER2 -> wait: balance!)
+    push r9
     IA_ENTER2
     mov rdi, r12
     mov rsi, r13
     mov rdx, r14
     mov rcx, rbx
-    neg rcx
+    mov rax, [rbp - IA_FRAME - 8]
+    xor rcx, rax
+    sub rcx, rax
     call int_addsub_views
-    IA_LEAVE
-    IA_NOTIMPL
-END_FUNC int_sub_general
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    add rsp, 16
+    leave
+    ret
+.notimpl:
+    xor eax, eax
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    add rsp, 16
+    leave
+    ret
+END_FUNC int_addsub_fast
 
 ;; ============================================================================
 ;; int_mul(rdi = a Value, rsi = b Value) -> rax = Value, or NULL
 ;; Fails: 0?
+;; Register tier handles (1..2) x (1..2) limbs without frames or int_view:
+;;   1x1 -> int_from_sm2, 2x1 -> int_heap_sm2/3, 2x2 -> int_heap_sm3/4.
 ;; ============================================================================
 DEF_FUNC_BARE int_mul
-    IA_SMALL2
-    xor r11, rdx                ; the product's sign
-    mul r10                     ; rdx:rax = the full product
+    INT_LOAD2 rdi, r10, r11, r8, .general
+    INT_LOAD2 rsi, rax, rdx, rcx, .general
+    xor r8, rcx                 ; product sign mask
+    mov r9, r11
+    or r9, rdx
+    jnz .mul_wide2
+    ; 1x1 fast path (<= 64-bit x <= 64-bit)
+    mul r10                     ; rdx:rax = a0 * b0
     mov rdi, rax
     mov rsi, rdx
-    mov rdx, r11
+    mov rdx, r8
     jmp int_from_sm2
+.mul_wide2:
+    ; At least one operand has 2 limbs (r11 != 0 or rdx != 0).
+    test rdx, rdx
+    jz .mul_2x1
+    test r11, r11
+    jnz .mul_2x2
+    ; 1x2: swap so a=(r11:r10) is 2 limbs and rax is 1 limb
+    xchg r10, rax
+    xchg r11, rdx
+.mul_2x1:
+    ; (r11:r10) * rax, sign = r8 (r11 != 0)
+    test rax, rax
+    jz .mul_zero
+    mov rcx, rax                ; b0
+    mul r10                     ; rdx:rax = a0 * b0
+    mov r10, rax                ; p0
+    mov r9, rdx                 ; c1
+    mov rax, r11
+    mul rcx                     ; rdx:rax = a1 * b0
+    add rax, r9
+    adc rdx, 0                  ; p2:p1 = rdx:rax
+    test rdx, rdx
+    jnz .mul_2x1_3
+    mov rdi, r10
+    mov rsi, rax
+    mov rdx, r8
+    jmp int_heap_sm2
+.mul_2x1_3:
+    mov rdi, r10
+    mov rsi, rax
+    mov rcx, r8
+    jmp int_heap_sm3
+.mul_2x2:
+    ; (r11:r10) * (rdx:rax), sign = r8; both r11 != 0 and rdx != 0.
+    ; Pure caller-saved register schoolbook 2x2 -> (rcx, r9, rdi, r10).
+    mov rdi, rax                ; b0
+    mov rsi, rdx                ; b1
+    mul r10                     ; rdx:rax = a0 * b0
+    mov rcx, rax                ; p0
+    mov r9, rdx                 ; p1
+    mov rax, r11
+    mul rdi                     ; rdx:rax = a1 * b0
+    add r9, rax
+    adc rdx, 0
+    mov rdi, rdx                ; p2 (b0 dead)
+    mov rax, r10
+    mul rsi                     ; rdx:rax = a0 * b1
+    add r9, rax
+    adc rdi, rdx
+    setc r10b
+    movzx r10d, r10b            ; p3 (a0 dead)
+    mov rax, r11
+    mul rsi                     ; rdx:rax = a1 * b1
+    add rdi, rax
+    adc r10, rdx                ; p3:p2 = r10:rdi
+    test r10, r10
+    jnz .mul_2x2_4
+    mov rdx, rdi
+    mov rdi, rcx
+    mov rsi, r9
+    mov rcx, r8
+    jmp int_heap_sm3
+.mul_2x2_4:
+    mov rdx, rdi
+    mov rdi, rcx
+    mov rsi, r9
+    mov rcx, r10
+    jmp int_heap_sm4
+.mul_zero:
+    mov rax, V_INT(0)
+    ret
 .general:
     jmp int_mul_general
 END_FUNC int_mul
@@ -431,8 +845,175 @@ END_FUNC int_mul
 ;; ============================================================================
 ;; int_mul_general(rdi = a Value, rsi = b Value) -> rax = Value, or NULL
 ;; Fails: 0?
+;; Fast exact-int path handles (3..4) x 1 in registers and tail-jumps directly
+;; to int_mul_views for exact heap ints without a wrapper frame or int_view.
 ;; ============================================================================
-DEF_FUNC int_mul_general, IA_FRAME
+DEF_FUNC_BARE int_mul_general
+    ; Decode a (exact heap int or SmallInt)
+    V_TEST_PTR rdi, rax
+    ja .img_a_imm
+    lea rax, [rel int_type]
+    cmp [rdi + PyObject.ob_type], rax
+    jne .img_slow
+    movsxd rcx, dword [rdi + PyIntObject.size]      ; an
+    test rcx, rcx
+    jz .img_slow
+    INT_OBJ_LIMBS r10, rdi                          ; ap
+    ; Now decode b
+    V_TEST_PTR rsi, rax
+    ja .img_b_imm
+    lea rax, [rel int_type]
+    cmp [rsi + PyObject.ob_type], rax
+    jne .img_slow
+    movsxd rdx, dword [rsi + PyIntObject.size]      ; bn
+    test rdx, rdx
+    jz .img_slow
+    INT_OBJ_LIMBS r11, rsi                          ; bp
+    ; Check for (3..4) x 1 or 1 x (3..4)
+    mov rax, rcx
+    xor rax, rdx
+    sar rax, 63                 ; product sign mask
+    mov r8, rcx
+    sar r8, 63
+    mov r9, rcx
+    xor r9, r8
+    sub r9, r8                  ; |an|
+    mov r8, rdx
+    sar r8, 63
+    mov rdi, rdx
+    xor rdi, r8
+    sub rdi, r8                 ; |bn|
+    cmp rdi, 1
+    je .img_try_34x1
+    cmp r9, 1
+    je .img_try_1x34
+.img_tail_views:
+    ; Exact heap ints: tail-jump directly to int_mul_views(ap, an, bp, bn)!
+    mov rdi, r10
+    mov rsi, rcx
+    mov rcx, rdx
+    mov rdx, r11
+    jmp int_mul_views
+.img_try_1x34:
+    cmp rdi, 4
+    ja .img_tail_views
+    mov r9, rdi                 ; |bn| in 3..4
+    mov rcx, [r10]              ; a0 (|an| == 1)
+    mov rsi, r11                ; bp
+    mov r11, rax                ; sign
+    jmp .img_mul_34x1
+.img_try_34x1:
+    cmp r9, 4
+    ja .img_tail_views
+    ; r10 = ap (|an| = r9 in 3..4), r11 = bp (|bn| = 1), rax = sign
+    mov rcx, [r11]              ; b0
+    mov r11, rax                ; sign
+    mov rsi, r10                ; ap
+    jmp .img_mul_34x1
+
+.img_a_imm:
+    ; a is SmallInt, b must be exact heap int -> swap operands (mul is commutative)
+    V_IS_INT rdi, rax
+    jb .img_slow
+    xchg rdi, rsi
+    V_TEST_PTR rdi, rax
+    ja .img_slow
+    lea rax, [rel int_type]
+    cmp [rdi + PyObject.ob_type], rax
+    jne .img_slow
+    movsxd rcx, dword [rdi + PyIntObject.size]
+    test rcx, rcx
+    jz .img_slow
+    INT_OBJ_LIMBS r10, rdi
+
+.img_b_imm:
+    ; a = exact heap int (ap=r10, an=rcx), b = SmallInt (rsi)
+    V_IS_INT rsi, rax
+    jb .img_slow
+    mov rdx, rsi
+    sub rdx, [rel v_int_bias]   ; signed b_val
+    test rdx, rdx
+    jz .img_zero
+    mov r8, rdx
+    sar r8, 63                  ; b_sign
+    xor rdx, r8
+    sub rdx, r8                 ; b0 = |b_val|
+    mov r11, rcx
+    sar r11, 63                 ; a_sign
+    mov r9, rcx
+    xor r9, r11
+    sub r9, r11                 ; |an|
+    xor r11, r8                 ; product sign mask
+    cmp r9, 4
+    ja .img_slow
+    mov rsi, r10                ; ap
+    mov rcx, rdx                ; b0
+
+.img_mul_34x1:
+    ; rsi = ap, r9 = |an| (3 or 4), rcx = b0 (non-zero), r11 = sign mask
+    mov rax, [rsi]
+    mul rcx                     ; rdx:rax = a0 * b0
+    mov r8, rax                 ; p0
+    mov r10, rdx                ; c1
+    mov rax, [rsi + 8]
+    mul rcx                     ; rdx:rax = a1 * b0
+    add rax, r10
+    adc rdx, 0
+    mov r10, rax                ; p1
+    mov rdi, rdx                ; c2
+    mov rax, [rsi + 16]
+    mul rcx                     ; rdx:rax = a2 * b0
+    add rax, rdi
+    adc rdx, 0
+    mov rdi, rax                ; p2
+    cmp r9, 4
+    je .img_m4x1
+    ; 3x1 done: (r8, r10, rdi, rdx), sign = r11
+    test rdx, rdx
+    jnz .img_m3x1_4
+    mov rdx, rdi
+    mov rdi, r8
+    mov rsi, r10
+    mov rcx, r11
+    jmp int_heap_sm3
+.img_m3x1_4:
+    mov rcx, rdx
+    mov rdx, rdi
+    mov rdi, r8
+    mov rsi, r10
+    mov r8, r11
+    jmp int_heap_sm4
+.img_m4x1:
+    mov r9, rdx                 ; c3
+    mov rax, [rsi + 24]
+    mul rcx                     ; rdx:rax = a3 * b0
+    add rax, r9
+    adc rdx, 0
+    mov rcx, rax                ; p3
+    test rdx, rdx
+    jnz .img_m4x1_5
+    mov rdx, rdi
+    mov rdi, r8
+    mov rsi, r10
+    mov r8, r11
+    jmp int_heap_sm4
+.img_m4x1_5:
+    mov r9, rdx                 ; p4
+    mov rdx, rdi                ; p2
+    mov rdi, r8                 ; p0
+    mov rsi, r10                ; p1
+    mov r8, r9                  ; p4
+    mov r9, r11                 ; sign
+    jmp int_heap_sm5
+
+.img_zero:
+    mov rax, V_INT(0)
+    ret
+
+.img_slow:
+    push rbp
+    mov rbp, rsp
+    sub rsp, IA_FRAME
     IA_ENTER2
     mov rdi, r12
     mov rsi, r13
