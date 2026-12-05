@@ -1237,7 +1237,11 @@ DEF_FUNC fileio_init_fn, FI_FRAME
     call sys_fstat
     mov rcx, IO_DEFAULT_BUFFER_SIZE
     test rax, rax
-    js .fi_blk_default
+    jns .fi_fstat_ok
+    cmp rax, -9                 ; -EBADF
+    je .fi_ebadf
+    jmp .fi_blk_default
+.fi_fstat_ok:
 
     ; Opening a directory succeeds on Linux and every read then fails with
     ; EISDIR, so the error arrives far from its cause.  CPython checks here
@@ -1283,6 +1287,15 @@ DEF_FUNC fileio_init_fn, FI_FRAME
     leave
     ret
 
+.fi_ebadf:
+    mov rax, [rbp - FI_SELF]
+    and qword [rax + PyFileIOObject.fio_flags], ~FIO_OPEN
+    FI_DROP_MODE
+    mov edi, 9                  ; EBADF
+    mov rsi, [rbp - FI_FILE]
+    extern set_oserror
+    call set_oserror
+    jmp .fi_fail
 .fi_is_dir:
     ; The descriptor is closed here, so the object must not think it holds
     ; one: it is released by type_call now that this returns, and a dealloc
