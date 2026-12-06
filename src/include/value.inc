@@ -41,6 +41,7 @@
 %define VALUE_INC
 
 %include "threadstate.inc"
+%include "helgrind.inc"
 %include "sync.inc"
 
 ; --- Encoding constants (assemble-time; see v_* symbols below for the
@@ -250,35 +251,146 @@ INT_KIND_GMP  equ 2
 ; halves of that at once.
 ; ==========================================================================
 
-%macro _INCREF_V 4              ; %1 = value, %2 = scratch, %3 = ts_tid addr, %4 = ts_sharded_rc base
+;; --------------------------------------------------------------------------
+;; The one biased-refcount state machine.  Every INCREF* / DECREF* form in
+;; this file and in macros.inc is a wrapper that picks a ThreadState base
+;; (`gs:` or pinned r15) and a set of RCF_* flags; nothing else open-codes
+;; the owner / immortal / remote / sharded arms.
+;;
+;;   owner     ob_tid == ts_tid      plain inc/dec of ob_ref_local
+;;   immortal  ob_tid == 0           nothing
+;;   sharded   ob_tid == SHARDED     inc/dec this thread's shard slot
+;;   remote    any other ob_tid      INC: lock add ob_ref_shared
+;;                                   DEC: obj_decref_shared_p (preserves all)
+;;
+;; RCF_VALUE    %1 is any Value: skip unless it is a non-NULL pointer
+;;              (`lea s,[v-1]` + one unsigned compare against v_ptr_max_m1).
+;; RCF_SAVED    the wrapper pushed scratch %2 to borrow it; every path
+;;              restores it before going on.  Preserves all GPRs on the
+;;              owner-nonzero, immortal and sharded paths.
+;; RCF_KEEPRDI  DEC: preserve rdi across the owner-zero dealloc call.
+;; RCF_LEAF     DEC: publish disp_ip = [rbx - 2] into PyFrame (r12) before
+;;              either cold call, for lazily-published leaf handlers.  Uses
+;;              scratch, or r11 when RCF_SAVED (scratch is restored first).
+;;
+;; DEC's owner-zero path calls obj_decref_local_zero, which clobbers every
+;; caller-saved register (rdi too, unless RCF_KEEPRDI).
+;; --------------------------------------------------------------------------
+%define RCF_VALUE   1
+%define RCF_SAVED   2
+%define RCF_KEEPRDI 4
+%define RCF_LEAF    8
+
+%macro _RC_INC 5                ; %1 obj/value, %2 scratch, %3 ts_tid addr, %4 ts_sharded_rc base, %5 RCF_*
+%if (%5) & RCF_VALUE
     lea %2, [%1 - 1]
     cmp %2, [rel v_ptr_max_m1]
-    ja %%skip
+    ja %%done
+%endif
     mov _R32_%+%2, [%1 + PyObject.ob_tid]
     cmp _R32_%+%2, [%3]
     jne %%nonlocal
     inc dword [%1 + PyObject.ob_ref_local]
-    jmp %%skip
+    jmp %%done
 %%nonlocal:
     test _R32_%+%2, _R32_%+%2
-    jz %%skip
+    jz %%done
     cmp _R32_%+%2, REF_TID_SHARDED
     je %%sharded
+    HG_DISABLE_CHECKING %1, 12
     lock add dword [%1 + PyObject.ob_ref_shared], REF_SHARED_ONE
-    jmp %%skip
+    jmp %%done
 %%sharded:
     mov _R32_%+%2, [%1 + PyObject.ob_ref_local]
     inc dword [%4 + %2*4]
+%%done:
+%endmacro
+
+; disp_ip publication for RCF_LEAF (internal to _RC_DEC).
+%macro _RC_LEAF_PUBLISH 2       ; %1 scratch, %2 RCF_*
+%if (%2) & RCF_LEAF
+%if (%2) & RCF_SAVED
+    lea r11, [rbx - 2]
+    mov [r12 + PyFrame.disp_ip], r11
+%else
+    lea %1, [rbx - 2]
+    mov [r12 + PyFrame.disp_ip], %1
+%endif
+%endif
+%endmacro
+
+%macro _RC_DEC 5                ; %1 obj/value, %2 scratch, %3 ts_tid addr, %4 ts_sharded_rc base, %5 RCF_*
+%ifidni %1, %2
+    %error "refcount macro: object and scratch registers must differ"
+%endif
+%if (%5) & RCF_VALUE
+    lea %2, [%1 - 1]
+    cmp %2, [rel v_ptr_max_m1]
+    ja %%skip
+%endif
+    mov _R32_%+%2, [%1 + PyObject.ob_tid]
+    cmp _R32_%+%2, [%3]
+    jne %%nonlocal
+%if (%5) & RCF_SAVED
+    pop %2
+%endif
+    dec dword [%1 + PyObject.ob_ref_local]
+    jnz %%skip
+    _RC_LEAF_PUBLISH %2, %5
+%if (%5) & RCF_KEEPRDI
+    push rdi
+    push rdi
+%endif
+%ifnidni %1, rdi
+    mov rdi, %1
+%endif
+    extern obj_decref_local_zero
+    call obj_decref_local_zero
+%if (%5) & RCF_KEEPRDI
+    pop rdi
+    pop rdi
+%endif
+    jmp %%skip
+%%nonlocal:
+    test _R32_%+%2, _R32_%+%2
+%if (%5) & RCF_SAVED
+    jz %%pop_skip
+%else
+    jz %%skip
+%endif
+    cmp _R32_%+%2, REF_TID_SHARDED
+    je %%sharded
+%if (%5) & RCF_SAVED
+    pop %2
+%endif
+    _RC_LEAF_PUBLISH %2, %5
+    push rdi
+    push rdi
+%ifnidni %1, rdi
+    mov rdi, %1
+%endif
+    extern obj_decref_shared_p
+    call obj_decref_shared_p
+    pop rdi
+    pop rdi
+    jmp %%skip
+%%sharded:
+    mov _R32_%+%2, [%1 + PyObject.ob_ref_local]
+    dec dword [%4 + %2*4]
+%if (%5) & RCF_SAVED
+%%pop_skip:
+    pop %2
+%endif
 %%skip:
 %endmacro
 
 %macro INCREF_V 2               ; %1 = value, %2 = scratch (clobbered)
-    _INCREF_V %1, %2, gs:ThreadState.ts_tid, gs:ThreadState.ts_sharded_rc
+    _RC_INC %1, %2, gs:ThreadState.ts_tid, gs:ThreadState.ts_sharded_rc, RCF_VALUE
 %endmacro
 
 ; Handler-only form: reads ts_tid through pinned r15 (ThreadState*) instead of gs:.
 %macro INCREF_V_VM 2            ; %1 = value, %2 = scratch (clobbered)
-    _INCREF_V %1, %2, r15 + ThreadState.ts_tid, r15 + ThreadState.ts_sharded_rc
+    _RC_INC %1, %2, r15 + ThreadState.ts_tid, r15 + ThreadState.ts_sharded_rc, RCF_VALUE
 %endmacro
 
 ; VALUE_EQ_FAST elem, needle, scratch, equal_label, unequal_label
@@ -311,103 +423,29 @@ INT_KIND_GMP  equ 2
     jae %5
 %endmacro
 
-; Clobbers rdi and all caller-saved registers when the object is freed.
-; The %ifnidni avoids emitting redundant `mov rdi, rdi` when %1 is already rdi.
-%macro _DECREF_V 4              ; %1 = value, %2 = scratch, %3 = ts_tid addr, %4 = ts_sharded_rc base
-    lea %2, [%1 - 1]
-    cmp %2, [rel v_ptr_max_m1]
-    ja %%skip
-    mov _R32_%+%2, [%1 + PyObject.ob_tid]
-    cmp _R32_%+%2, [%3]
-    jne %%nonlocal
-    dec dword [%1 + PyObject.ob_ref_local]
-    jnz %%skip
-%ifnidni %1, rdi
-    mov rdi, %1
-%endif
-    extern obj_decref_local_zero
-    call obj_decref_local_zero
-    jmp %%skip
-%%nonlocal:
-    test _R32_%+%2, _R32_%+%2
-    jz %%skip
-    cmp _R32_%+%2, REF_TID_SHARDED
-    je %%sharded
-    push rdi
-    push rdi
-%ifnidni %1, rdi
-    mov rdi, %1
-%endif
-    extern obj_decref_shared_p
-    call obj_decref_shared_p
-    pop rdi
-    pop rdi
-    jmp %%skip
-%%sharded:
-    mov _R32_%+%2, [%1 + PyObject.ob_ref_local]
-    dec dword [%4 + %2*4]
-%%skip:
-%endmacro
-
 %macro DECREF_V 2               ; %1 = value, %2 = scratch (clobbered)
-    _DECREF_V %1, %2, gs:ThreadState.ts_tid, gs:ThreadState.ts_sharded_rc
+    _RC_DEC %1, %2, gs:ThreadState.ts_tid, gs:ThreadState.ts_sharded_rc, RCF_VALUE
 %endmacro
 
 ; DECREF_V is already NULL-safe; XDECREF_V exists for call-site clarity.
 %macro XDECREF_V 2              ; %1 = value, %2 = scratch (clobbered)
-    _DECREF_V %1, %2, gs:ThreadState.ts_tid, gs:ThreadState.ts_sharded_rc
+    _RC_DEC %1, %2, gs:ThreadState.ts_tid, gs:ThreadState.ts_sharded_rc, RCF_VALUE
 %endmacro
 
 ; Handler-only forms: read ts_tid through pinned r15 (ThreadState*) instead of gs:.
 %macro DECREF_V_VM 2            ; %1 = value, %2 = scratch (clobbered)
-    _DECREF_V %1, %2, r15 + ThreadState.ts_tid, r15 + ThreadState.ts_sharded_rc
+    _RC_DEC %1, %2, r15 + ThreadState.ts_tid, r15 + ThreadState.ts_sharded_rc, RCF_VALUE
 %endmacro
 
 %macro XDECREF_V_VM 2           ; %1 = value, %2 = scratch (clobbered)
-    _DECREF_V %1, %2, r15 + ThreadState.ts_tid, r15 + ThreadState.ts_sharded_rc
+    _RC_DEC %1, %2, r15 + ThreadState.ts_tid, r15 + ThreadState.ts_sharded_rc, RCF_VALUE
 %endmacro
 
 ; Leaf-handler form: same as DECREF_V_VM, plus publishes disp_ip = [rbx - 2] on
 ; the cold dealloc path so any __del__ finalizer sees the exact instruction
 ; offset under lazy publication.  Requires r12 = PyFrame* and rbx = ip + 2.
 %macro DECREF_V_LEAF 2          ; %1 = value, %2 = scratch (clobbered)
-    lea %2, [%1 - 1]
-    cmp %2, [rel v_ptr_max_m1]
-    ja %%skip
-    mov _R32_%+%2, [%1 + PyObject.ob_tid]
-    cmp _R32_%+%2, [r15 + ThreadState.ts_tid]
-    jne %%nonlocal
-    dec dword [%1 + PyObject.ob_ref_local]
-    jnz %%skip
-    lea %2, [rbx - 2]
-    mov [r12 + PyFrame.disp_ip], %2
-%ifnidni %1, rdi
-    mov rdi, %1
-%endif
-    extern obj_decref_local_zero
-    call obj_decref_local_zero
-    jmp %%skip
-%%nonlocal:
-    test _R32_%+%2, _R32_%+%2
-    jz %%skip
-    cmp _R32_%+%2, REF_TID_SHARDED
-    je %%sharded
-    lea %2, [rbx - 2]
-    mov [r12 + PyFrame.disp_ip], %2
-    push rdi
-    push rdi
-%ifnidni %1, rdi
-    mov rdi, %1
-%endif
-    extern obj_decref_shared_p
-    call obj_decref_shared_p
-    pop rdi
-    pop rdi
-    jmp %%skip
-%%sharded:
-    mov _R32_%+%2, [%1 + PyObject.ob_ref_local]
-    dec dword [r15 + ThreadState.ts_sharded_rc + %2*4]
-%%skip:
+    _RC_DEC %1, %2, r15 + ThreadState.ts_tid, r15 + ThreadState.ts_sharded_rc, RCF_VALUE | RCF_LEAF
 %endmacro
 
 %macro XDECREF_V_LEAF 2
