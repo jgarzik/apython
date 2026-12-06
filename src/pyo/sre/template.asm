@@ -85,6 +85,8 @@ TPE_TMPL  equ 16
 TPE_POS   equ 24
 TPE_MSG   equ 32
 TPE_DIGITS equ 56            ; 24 bytes, for the decimal of mode 1
+TPE_TMP   equ 64             ; a temporary held across a call
+TPE_RE    equ 72             ; the owned `re` module
 TPE_ARGS  equ 96             ; three Values
 TPE_BUF   equ 96 + 256
 TPE_FRAME equ TPE_BUF + 8     ; + 1 push = TPE_BUF + 16
@@ -185,31 +187,27 @@ DEF_FUNC_LOCAL tp_set_error, TPE_FRAME
     jz .tpe_plain
     CSTRING rdi, "re"
     call str_from_cstr_heap
-    push rax
+    mov [rbp - TPE_TMP], rax
     mov rdi, [rel sys_modules_dict]
     mov rsi, rax
     call dict_get_quiet
     mov rbx, rax
-    pop rdi
+    mov rdi, [rbp - TPE_TMP]
     call obj_decref
     V_TEST_PTR rbx, rdx
     ja .tpe_plain
 
-    push rbx                    ; save owned `re` module
-    sub rsp, 8
+    mov [rbp - TPE_RE], rbx     ; save owned `re` module
     CSTRING rdi, "error"
     call str_from_cstr_heap
-    push rax
-    sub rsp, 8
+    mov [rbp - TPE_TMP], rax
     mov rdi, rbx
     mov rsi, rax
     call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov rbx, rax
-    add rsp, 8
-    pop rdi
+    mov rdi, [rbp - TPE_TMP]
     call obj_decref             ; drop "error" str
-    add rsp, 8
-    pop rdi
+    mov rdi, [rbp - TPE_RE]
     call obj_decref             ; drop owned `re` module
     test rbx, rbx
     jz .tpe_plain
@@ -228,26 +226,25 @@ DEF_FUNC_LOCAL tp_set_error, TPE_FRAME
     lea rsi, [rbp - TPE_ARGS]
     mov edx, 3
     call obj_call_n             ; err: .tpe_plain, below
-    push rax
+    mov [rbp - TPE_TMP], rax
     mov rdi, rbx
     call obj_decref             ; the error class
-    pop rax
+    mov rax, [rbp - TPE_TMP]
     V_TEST_PTR rax, rdx
     ja .tpe_plain
-    push rax
     mov rdi, [rbp - TPE_MSG]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - TPE_TMP]
     jmp .tpe_install
 
 .tpe_index:
     lea rdi, [rel exc_IndexError_type]
     mov rsi, [rbp - TPE_MSG]
     call exc_new
-    push rax
+    mov [rbp - TPE_TMP], rax
     mov rdi, [rbp - TPE_MSG]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - TPE_TMP]
     jmp .tpe_install
 
 .tpe_plain:
@@ -255,10 +252,10 @@ DEF_FUNC_LOCAL tp_set_error, TPE_FRAME
     lea rdi, [rel exc_ValueError_type]
     mov rsi, [rbp - TPE_MSG]
     call exc_new
-    push rax
+    mov [rbp - TPE_TMP], rax
     mov rdi, [rbp - TPE_MSG]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - TPE_TMP]
 .tpe_install:                   ; rdi = the exception, owned
     extern exc_install
     call exc_install
