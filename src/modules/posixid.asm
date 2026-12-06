@@ -477,51 +477,25 @@ DEF_FUNC posixid_sched_getaffinity, SGA_FRAME
 END_FUNC posixid_sched_getaffinity
 
 ;; ============================================================================
-;; posixid_cpu_count() -> how many processors there are, or None
+;; posixid_cpu_count() -> rax = int Value, or None when it cannot tell
 ;;
-;; CPython counts what sched_getaffinity answers -- the processors this
-;; process may actually run on, not the ones the machine has -- and answers
-;; None when it cannot tell.  A container with a cpuset sees the cpuset.
+;; How many processors the machine has online: sysconf(_SC_NPROCESSORS_ONLN),
+;; as CPython 3.12 answers.  The affinity mask is NOT consulted -- narrowing
+;; it leaves cpu_count() where it was; counting the mask is 3.13's
+;; os.process_cpu_count().
 ;; ============================================================================
-CC_MASK  equ 128
-CC_WORDS equ CC_MASK + 8        ; how many 64-bit words the kernel wrote
-CC_FRAME equ CC_MASK + 16       ; + 1 push = 152, 8 mod 16
-DEF_FUNC posixid_cpu_count, CC_FRAME
-    push rbx
-    xor edi, edi
-    mov esi, CC_MASK
-    lea rdx, [rbp - CC_MASK]
-    mov rax, SYS_sched_getaffinity
-    syscall
-    cmp rax, -4095
-    jae .cc_unknown
-    ; Only the bytes the kernel reports are ours to read; see
-    ; posixid_sched_getaffinity.
-    shr rax, 3
-    mov [rbp - CC_WORDS], rax
-    xor ebx, ebx
-    xor ecx, ecx
-.cc_loop:
-    cmp rcx, [rbp - CC_WORDS]
-    jae .cc_counted
-    lea rdx, [rbp - CC_MASK]
-    mov rax, [rdx + rcx*8]
-    popcnt rax, rax
-    add rbx, rax
-    inc rcx
-    jmp .cc_loop
-.cc_counted:
-    test rbx, rbx
-    jz .cc_unknown
-    mov rdi, rbx
+SC_NPROCESSORS_ONLN equ 84
+DEF_FUNC posixid_cpu_count          ; + 0 pushes = 16-aligned at each call
+    mov edi, SC_NPROCESSORS_ONLN
+    call sysconf
+    test rax, rax
+    jle .cc_unknown
+    mov rdi, rax
     call val_from_i64
-    pop rbx
     leave
     ret
 .cc_unknown:
-    lea rax, [rel none_singleton]
-    INCREF rax
-    pop rbx
+    LOAD_NONE rax
     leave
     ret
 END_FUNC posixid_cpu_count
