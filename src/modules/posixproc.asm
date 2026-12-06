@@ -390,26 +390,22 @@ END_FUNC posix_exit_now
 ;; ============================================================================
 ;; posix.kill(pid, sig) -> None
 ;; ============================================================================
-DEF_FUNC posix_kill, 8         ; lint: pushes=1 -- the `push rbx` below sits after the
-                            ; argument test, and lint counts only the pushes before
-                            ; the first non-push instruction.  Unannotated it read
-                            ; this frame as pushless and demanded the size that
-                            ; MISALIGNS it.
+PK_ARG    equ 8             ; the first argument, across the second's conversion
+PK_FRAME  equ 8             ; + 1 push = 16, 16-aligned
+DEF_FUNC posix_kill, PK_FRAME
+    push rbx
     cmp rsi, 2
     jl .pk_argerr
-    push rbx
     mov rbx, rdi
     mov rdi, [rbx]
     call posix_int_arg
     ERR_M1 .pk_fail
-    push rax
-    push rax
+    mov [rbp - PK_ARG], rax
     mov rdi, [rbx + 8]
     call posix_int_arg
-    ERR_M1 .pk_fail2
+    ERR_M1 .pk_fail
     mov rsi, rax
-    pop rdi
-    pop rdi
+    mov rdi, [rbp - PK_ARG]
     call sys_kill
     POSIX_CHECK_RET rax, 0, .pk_fail
     lea rax, [rel none_singleton]
@@ -418,12 +414,9 @@ DEF_FUNC posix_kill, 8         ; lint: pushes=1 -- the `push rbx` below sits aft
     leave
     ret
 .pk_argerr:
-    PM_MISSING "kill", "sig", 2, .pk_fail0
-.pk_fail2:
-    add rsp, 16                 ; the first argument, parked twice
+    PM_MISSING "kill", "sig", 2, .pk_fail
 .pk_fail:
     pop rbx
-.pk_fail0:
     xor eax, eax
     leave
     ret
@@ -442,26 +435,22 @@ END_FUNC posix_kill
 ;; Errors are swallowed, as CPython's is: closing a descriptor that was never
 ;; open is the ordinary case, not a failure.
 ;; ============================================================================
-DEF_FUNC posix_close_range, 8         ; lint: pushes=1 -- the `push rbx` below sits after the
-                            ; argument test, and lint counts only the pushes before
-                            ; the first non-push instruction.  Unannotated it read
-                            ; this frame as pushless and demanded the size that
-                            ; MISALIGNS it.
+PCR_ARG   equ 8             ; the first argument, across the second's conversion
+PCR_FRAME equ 8             ; + 1 push = 16, 16-aligned
+DEF_FUNC posix_close_range, PCR_FRAME
+    push rbx
     cmp rsi, 2
     jl .pcr_argerr
-    push rbx
     mov rbx, rdi
     mov rdi, [rbx]
     call posix_int_arg
     ERR_M1 .pcr_fail
-    push rax
-    push rax
+    mov [rbp - PCR_ARG], rax
     mov rdi, [rbx + 8]
     call posix_int_arg
-    ERR_M1 .pcr_fail2
+    ERR_M1 .pcr_fail
     mov rsi, rax
-    pop rdi
-    pop rdi
+    mov rdi, [rbp - PCR_ARG]
     dec rsi                             ; CPython's top is exclusive
     cmp rsi, rdi
     jl .pcr_empty
@@ -474,12 +463,9 @@ DEF_FUNC posix_close_range, 8         ; lint: pushes=1 -- the `push rbx` below s
     leave
     ret
 .pcr_argerr:
-    PM_MISSING "closerange", "fd_high", 2, .pcr_fail0
-.pcr_fail2:
-    add rsp, 16                 ; the first argument, parked twice
+    PM_MISSING "closerange", "fd_high", 2, .pcr_fail
 .pcr_fail:
     pop rbx
-.pcr_fail0:
     xor eax, eax
     leave
     ret
@@ -1235,39 +1221,32 @@ section .text
 ;; ============================================================================
 PWP_STATUS equ 8
 PWP_TUP    equ 16
-; 24 and not 32: the `push rbx` below is a push, wherever it sits.  It comes
-; after the arity test rather than before it, and lint's alignment check counts
-; only the pushes BEFORE the first non-push instruction -- so it read this frame
-; as pushless and passed it, while every call in the body was made eight out.
+PWP_PID    equ 24           ; the pid, across a conversion and tuple_new
 PWP_FRAME  equ 24           ; + 1 push = 32, 16-aligned
 
-DEF_FUNC posix_waitpid, PWP_FRAME   ; lint: pushes=1 -- see PWP_FRAME above
+DEF_FUNC posix_waitpid, PWP_FRAME
+    push rbx
     cmp rsi, 2
     jl .pwp_argerr
-    push rbx
     mov rbx, rdi
     mov rdi, [rbx]
     call posix_int_arg
     ERR_M1 .pwp_fail
-    push rax
-    push rax
+    mov [rbp - PWP_PID], rax
     mov rdi, [rbx + 8]
     call posix_int_arg
-    ERR_M1 .pwp_fail2
+    ERR_M1 .pwp_fail
     mov rdx, rax                    ; options
-    pop rdi
-    pop rdi                         ; pid
+    mov rdi, [rbp - PWP_PID]        ; pid
     lea rsi, [rbp - PWP_STATUS]
     mov qword [rbp - PWP_STATUS], 0
     xor ecx, ecx                    ; no rusage
     BLOCKING_CALL sys_wait4
     POSIX_CHECK_RET rax, 0, .pwp_fail
-    push rax
-    push rax
+    mov [rbp - PWP_PID], rax
     mov edi, 2
     call tuple_new
-    pop rdi
-    pop rdi                         ; the pid wait4 reported
+    mov rdi, [rbp - PWP_PID]        ; the pid wait4 reported
     test rax, rax
     jz .pwp_fail
     mov [rbp - PWP_TUP], rax
@@ -1293,11 +1272,9 @@ DEF_FUNC posix_waitpid, PWP_FRAME   ; lint: pushes=1 -- see PWP_FRAME above
     ret
 .pwp_argerr:
     SET_EXC exc_TypeError_type, "waitpid() takes exactly 2 arguments"
-    leave                           ; nothing pushed yet; rax = 0
+    pop rbx
+    leave
     ret
-.pwp_fail2:
-    add rsp, 16                     ; the pid, parked twice
-    jmp .pwp_fail
 END_FUNC posix_waitpid
 
 ;; The status readers.  Each takes the status word and answers an int or a

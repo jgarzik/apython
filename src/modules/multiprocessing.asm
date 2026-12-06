@@ -134,23 +134,23 @@ END_FUNC mp_str_arg
 ;; mp_int_arg(rdi = Value) -> rax = int64
 ;; Fails: -1
 ;; ============================================================================
-DEF_FUNC_LOCAL mp_int_arg, 8            ; + 1 push = 16-aligned
-    push rdi
+MIA_S1    equ 16            ; spill slots, by nesting depth
+MIA_FRAME equ 32            ; 8 + 16 slots + 8 pad, + 0 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL mp_int_arg, MIA_FRAME
+    mov [rbp - MIA_S1], rdi
     call int_is_integer
     test eax, eax
     jz .bad
-    pop rdi
-    push rdi
+    mov rdi, [rbp - MIA_S1]
+    mov [rbp - MIA_S1], rdi
     call obj_as_index
     ERR_M1 .fail
-    pop rdi
-    push rax
-    sub rsp, 8
+    mov rdi, [rbp - MIA_S1]
+    mov [rbp - MIA_S1], rax
     call int_fits_i64
-    add rsp, 8
     test eax, eax
     jz .range
-    pop rax
+    mov rax, [rbp - MIA_S1]
     leave
     ret
 .range:

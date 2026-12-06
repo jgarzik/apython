@@ -257,7 +257,9 @@ END_FUNC posixid_setgid
 ;; posixid_setpgid(pid, pgrp) -> None
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC posixid_setpgid, 24
+SPG_PGRP  equ 8             ; the pgrp, across the pid's conversion
+SPG_FRAME equ 24            ; + 1 push = 32, 16-aligned
+DEF_FUNC posixid_setpgid, SPG_FRAME
     push rbx
     cmp rsi, 2
     jne .spg_args
@@ -265,11 +267,11 @@ DEF_FUNC posixid_setpgid, 24
     mov rdi, [rbx + 8]
     call posix_int_arg
     ERR_M1 .spg_fail
-    push rax
+    mov [rbp - SPG_PGRP], rax
     mov rdi, [rbx]
     call posix_int_arg
-    ERR_M1 .spg_fail_pop
-    pop rsi
+    ERR_M1 .spg_fail
+    mov rsi, [rbp - SPG_PGRP]
     mov rdi, rax
     mov rax, SYS_setpgid
     syscall
@@ -288,8 +290,6 @@ DEF_FUNC posixid_setpgid, 24
     ret
 .spg_args:
     FAIL exc_TypeError_type, "setpgid expected 2 arguments", .spg_fail
-.spg_fail_pop:
-    pop rcx                         ; the pgrp parked across the conversion
 .spg_fail:
     xor eax, eax
     pop rbx

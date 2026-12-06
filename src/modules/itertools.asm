@@ -989,7 +989,11 @@ ZP_ARGS    equ 8
 ZP_NARGS   equ 16
 ZP_NPOS    equ 24
 ZP_STRICT  equ 32
-ZP_FRAME   equ 32           ; + 4 pushes = 64
+ZP_S1     equ 40            ; spill slots, by nesting depth
+ZP_S2     equ 48
+ZP_S3     equ 56
+ZP_S4     equ 64
+ZP_FRAME  equ 64            ; 32 + 32 slots, + 4 pushes = 96, 16-aligned
 DEF_FUNC builtin_zip, ZP_FRAME
     push rbx
     push r12
@@ -1027,18 +1031,18 @@ DEF_FUNC builtin_zip, ZP_FRAME
     shl r11, 3
 
     ; Compare with "strict"
-    push rax
-    push rcx
-    push r9
-    push r11
+    mov [rbp - ZP_S1], rax
+    mov [rbp - ZP_S2], rcx
+    mov [rbp - ZP_S3], r9
+    mov [rbp - ZP_S4], r11
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "strict"
     call ap_strcmp
     mov r10d, eax
-    pop r11
-    pop r9
-    pop rcx
-    pop rax
+    mov r11, [rbp - ZP_S4]
+    mov r9, [rbp - ZP_S3]
+    mov rcx, [rbp - ZP_S2]
+    mov rax, [rbp - ZP_S1]
     test r10d, r10d
     jnz .zip_bad_kw
 
@@ -1096,12 +1100,12 @@ DEF_FUNC builtin_zip, ZP_FRAME
     mov rax, r14
     shl rax, 3                  ; one Value per slot
     mov rdi, [rbx + rax]
-    push r13
-    push r14
+    mov [rbp - ZP_S1], r13
+    mov [rbp - ZP_S2], r14
     call get_iterator
     ERR_NULL .zip_iter_failed
-    pop r14
-    pop r13
+    mov r14, [rbp - ZP_S2]
+    mov r13, [rbp - ZP_S1]
     mov [r13 + r14 * 8], rax    ; store iterator
 
     inc r14
@@ -1119,10 +1123,10 @@ DEF_FUNC builtin_zip, ZP_FRAME
     mov [rax + ZIP_STRICT], rcx      ; strict flag
     ; gc_track only after every field is set: it can trigger a
     ; collection, and the traverse would walk uninitialised words.
-    push rax
+    mov [rbp - ZP_S1], rax
     mov rdi, rax
     call gc_track
-    pop rax
+    mov rax, [rbp - ZP_S1]
 
     pop r14
     pop r13
@@ -1134,8 +1138,8 @@ DEF_FUNC builtin_zip, ZP_FRAME
 .zip_iter_failed:
     ; An argument that is not iterable, or whose __iter__ raised.  The r14
     ; iterators already built are this frame's, and so is the array.
-    pop r14
-    pop r13
+    mov r14, [rbp - ZP_S2]
+    mov r13, [rbp - ZP_S1]
     xor ebx, ebx                ; the argument array is finished with
 .zip_release:
     cmp rbx, r14
@@ -1166,10 +1170,10 @@ DEF_FUNC builtin_zip, ZP_FRAME
     mov qword [rax + ZIP_STRICT], 0  ; not strict
     ; gc_track only after every field is set: it can trigger a
     ; collection, and the traverse would walk uninitialised words.
-    push rax
+    mov [rbp - ZP_S1], rax
     mov rdi, rax
     call gc_track
-    pop rax
+    mov rax, [rbp - ZP_S1]
 
     pop r14
     pop r13
@@ -1412,7 +1416,10 @@ END_FUNC zip_dealloc
 ;; builtin_map(args, nargs) -> MapIterObject*
 ;; Fails: 0
 ;; nargs>=2: map(func, iterable1, ..., iterableN)
-DEF_FUNC builtin_map
+BM_S1     equ 8             ; spill slots, by nesting depth
+BM_S2     equ 16
+BM_FRAME  equ 16            ; 0 + 16 slots, + 4 pushes = 48, 16-aligned
+DEF_FUNC builtin_map, BM_FRAME
     push rbx
     push r12
     push r13
@@ -1439,7 +1446,7 @@ DEF_FUNC builtin_map
     ; Allocate array of iterator pointers: iter_count * 8
     lea rdi, [r14 * 8]
     call ap_malloc
-    push rax                 ; save iters array ptr
+    mov [rbp - BM_S1], rax ; save iters array ptr
 
     ; For each iterable arg[1..nargs-1], get its iterator
     xor ecx, ecx            ; i = 0
@@ -1450,17 +1457,17 @@ DEF_FUNC builtin_map
     lea rax, [rcx + 1]
     shl rax, 3                  ; one Value per slot
     mov rdi, [rbx + rax]        ; args[i+1]
-    push rcx
+    mov [rbp - BM_S2], rcx
     call get_iterator
     ERR_NULL .map_iter_failed
-    pop rcx
-    mov rdx, [rsp]              ; iters array ptr
+    mov rcx, [rbp - BM_S2]
+    mov rdx, [rbp - BM_S1]              ; iters array ptr
     mov [rdx + rcx * 8], rax    ; store iterator
     inc rcx
     jmp .map_iter_loop
 
 .map_create:
-    pop rbx                  ; rbx = iters array ptr
+    mov rbx, [rbp - BM_S1] ; rbx = iters array ptr
 
     ; Allocate MapIterObject (40 bytes)
     mov edi, MAP_OBJ_SIZE
@@ -1472,10 +1479,10 @@ DEF_FUNC builtin_map
     mov [rax + MAP_COUNT], r14       ; it_count
     ; gc_track only after every field is set: it can trigger a
     ; collection, and the traverse would walk uninitialised words.
-    push rax
+    mov [rbp - BM_S1], rax
     mov rdi, rax
     call gc_track
-    pop rax
+    mov rax, [rbp - BM_S1]
 
     pop r14
     pop r13
@@ -1487,8 +1494,8 @@ DEF_FUNC builtin_map
 .map_iter_failed:
     ; An argument that is not iterable, or whose __iter__ raised.  The
     ; iterators built so far, the array and the function are this frame's.
-    pop r12                     ; how many were built
-    pop rbx                     ; the array
+    mov r12, [rbp - BM_S2] ; how many were built
+    mov rbx, [rbp - BM_S1] ; the array
     xor r14d, r14d
 .map_release:
     cmp r14, r12

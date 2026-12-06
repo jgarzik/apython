@@ -120,23 +120,23 @@ section .text
 ;; reads a float's payload as a pointer, so a descriptor of 0.5 would be
 ;; whatever those bits point at.
 ;; ============================================================================
-DEF_FUNC_LOCAL sk_int_arg, 8            ; 1 pushes, so rsp is 16-aligned
-    push rdi
+SIA_S1    equ 16            ; spill slots, by nesting depth
+SIA_FRAME equ 32            ; 8 + 16 slots + 8 pad, + 0 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL sk_int_arg, SIA_FRAME
+    mov [rbp - SIA_S1], rdi
     call int_is_integer
     test eax, eax
     jz .sia_bad
-    pop rdi
-    push rdi
+    mov rdi, [rbp - SIA_S1]
+    mov [rbp - SIA_S1], rdi
     call obj_as_index
     ERR_M1 .sia_fail
-    pop rdi
-    push rax
-    sub rsp, 8
+    mov rdi, [rbp - SIA_S1]
+    mov [rbp - SIA_S1], rax
     call int_fits_i64
-    add rsp, 8
     test eax, eax
     jz .sia_range
-    pop rax
+    mov rax, [rbp - SIA_S1]
     leave
     ret
 .sia_range:
@@ -225,11 +225,13 @@ END_FUNC sk_ret_int
 ;; ============================================================================
 ;; _socketcore.socket(family, type, proto) -> fd
 ;; ============================================================================
-DEF_FUNC sock_socket_fn, 16
-    cmp rsi, 3
-    jl .ss_args
+SSF_S1    equ 24            ; spill slots, by nesting depth
+SSF_FRAME equ 32            ; 16 + 8 slots + 8 pad, + 2 pushes = 48, 16-aligned
+DEF_FUNC sock_socket_fn, SSF_FRAME
     push rbx
     push r12
+    cmp rsi, 3
+    jl .ss_args
     mov rbx, rdi
     mov rdi, [rbx]
     call sk_int_arg
@@ -238,12 +240,12 @@ DEF_FUNC sock_socket_fn, 16
     mov rdi, [rbx + 8]
     call sk_int_arg
     ERR_M1 .ss_fail
-    push rax
+    mov [rbp - SSF_S1], rax
     mov rdi, [rbx + 16]
     call sk_int_arg
-    ERR_M1 .ss_fail1
+    ERR_M1 .ss_fail
     mov rdx, rax
-    pop rsi
+    mov rsi, [rbp - SSF_S1]
     mov rdi, r12
     call sys_socket
     SOCK_CHECK_RET rax, .ss_fail
@@ -254,10 +256,10 @@ DEF_FUNC sock_socket_fn, 16
     jmp sk_ret_int
 .ss_args:
     SET_EXC exc_TypeError_type, "socket() takes exactly 3 arguments"
-    leave                       ; nothing pushed yet; rax = 0
+    pop r12
+    pop rbx
+    leave
     ret
-.ss_fail1:
-    pop rcx                     ; the type, parked across the conversion
 .ss_fail:
     xor eax, eax
     pop r12
@@ -450,24 +452,22 @@ END_FUNC sock_connect_ex_fn
 ;; sock_listen_fn(rdi=args, rsi=nargs) -> rax=None (0 on error)
 ;; listen(fd, backlog) / shutdown(fd, how)
 ;; ============================================================================
-DEF_FUNC sock_listen_fn, 8         ; lint: pushes=1 -- the `push rbx` below sits after the
-                            ; argument test, and lint counts only the pushes before
-                            ; the first non-push instruction.  Unannotated it read
-                            ; this frame as pushless and demanded the size that
-                            ; MISALIGNS it.
+SLF_S1    equ 16            ; spill slots, by nesting depth
+SLF_FRAME equ 24            ; 8 + 8 slots + 8 pad, + 1 push = 32, 16-aligned
+DEF_FUNC sock_listen_fn, SLF_FRAME
+    push rbx
     cmp rsi, 2
     jl .sl_args
-    push rbx
     mov rbx, rdi
     mov rdi, [rbx]
     call sk_int_arg
     ERR_M1 .sl_fail
-    push rax
+    mov [rbp - SLF_S1], rax
     mov rdi, [rbx + 8]
     call sk_int_arg
-    ERR_M1 .sl_fail1
+    ERR_M1 .sl_fail
     mov rsi, rax
-    pop rdi
+    mov rdi, [rbp - SLF_S1]
     call sys_listen
     SOCK_CHECK_RET rax, .sl_fail
     LOAD_NONE rax
@@ -476,10 +476,9 @@ DEF_FUNC sock_listen_fn, 8         ; lint: pushes=1 -- the `push rbx` below sits
     ret
 .sl_args:
     SET_EXC exc_TypeError_type, "listen() takes exactly 2 arguments"
-    leave                       ; nothing pushed yet; rax = 0
+    pop rbx
+    leave
     ret
-.sl_fail1:
-    pop rcx                     ; the descriptor, parked across the conversion
 .sl_fail:
     xor eax, eax
     pop rbx
@@ -488,24 +487,22 @@ DEF_FUNC sock_listen_fn, 8         ; lint: pushes=1 -- the `push rbx` below sits
 END_FUNC sock_listen_fn
 
 ;; sock_shutdown_fn(rdi=args, rsi=nargs) -> rax=None (0 on error)
-DEF_FUNC sock_shutdown_fn, 8         ; lint: pushes=1 -- the `push rbx` below sits after the
-                            ; argument test, and lint counts only the pushes before
-                            ; the first non-push instruction.  Unannotated it read
-                            ; this frame as pushless and demanded the size that
-                            ; MISALIGNS it.
+SSH_S1   equ 16            ; spill slots, by nesting depth
+SSH_FRAME equ 24           ; 8 + 8 slots + 8 pad, + 1 push = 32, 16-aligned
+DEF_FUNC sock_shutdown_fn, SSH_FRAME
+    push rbx
     cmp rsi, 2
     jl .sh_args
-    push rbx
     mov rbx, rdi
     mov rdi, [rbx]
     call sk_int_arg
     ERR_M1 .sh_fail
-    push rax
+    mov [rbp - SSH_S1], rax
     mov rdi, [rbx + 8]
     call sk_int_arg
-    ERR_M1 .sh_fail1
+    ERR_M1 .sh_fail
     mov rsi, rax
-    pop rdi
+    mov rdi, [rbp - SSH_S1]
     call sys_shutdown
     SOCK_CHECK_RET rax, .sh_fail
     LOAD_NONE rax
@@ -514,10 +511,9 @@ DEF_FUNC sock_shutdown_fn, 8         ; lint: pushes=1 -- the `push rbx` below si
     ret
 .sh_args:
     SET_EXC exc_TypeError_type, "shutdown() takes exactly 2 arguments"
-    leave                       ; nothing pushed yet; rax = 0
+    pop rbx
+    leave
     ret
-.sh_fail1:
-    pop rcx                     ; the descriptor, parked across the conversion
 .sh_fail:
     xor eax, eax
     pop rbx
@@ -689,27 +685,27 @@ SSD_LEN   equ 32
 SSD_ALEN  equ 40
 SSD_BUF   equ 48 + SOCKADDR_MAX
 SSD_FRAME equ ((SSD_BUF + 15) / 16) * 16 + 8       ; + 1 push = 16-aligned
+SSD_NARGS equ SSD_FRAME     ; the argument count, in the pad word below SSD_BUF
 DEF_FUNC sock_send_fn, SSD_FRAME
     push rbx
     cmp rsi, 3
     jl .ssd_args
     mov rbx, rdi
-    mov r10, rsi                    ; nargs
-    push r10
+    mov [rbp - SSD_NARGS], rsi
     mov rdi, [rbx]
     call sk_int_arg
-    ERR_M1 .ssd_fail1
+    ERR_M1 .ssd_fail
     mov [rbp - SSD_FD], rax
     mov rdi, [rbx + 8]
     call sk_bytes_arg
-    ERR_PENDING .ssd_fail1
+    ERR_PENDING .ssd_fail
     mov [rbp - SSD_DATA], rax
     mov [rbp - SSD_LEN], r10
     mov rdi, [rbx + 16]
     call sk_int_arg
-    ERR_M1 .ssd_fail1
+    ERR_M1 .ssd_fail
     mov [rbp - SSD_FLAGS], rax
-    pop r10
+    mov r10, [rbp - SSD_NARGS]
     xor r8d, r8d                    ; no destination
     xor r9d, r9d
     cmp r10, 4
@@ -743,8 +739,6 @@ DEF_FUNC sock_send_fn, SSD_FRAME
     FAIL exc_ValueError_type, "address too long", .ssd_fail
 .ssd_args:
     FAIL exc_TypeError_type, "send() takes at least 3 arguments", .ssd_fail
-.ssd_fail1:
-    pop rcx                     ; the argument count, parked across the conversions
 .ssd_fail:
     xor eax, eax
     pop rbx
@@ -1657,8 +1651,10 @@ END_FUNC sock_getsockopt_fn
 ;; ============================================================================
 SSP_FDS   equ 8
 SSP_TUP   equ 16
-SSP_FRAME equ 32            ; + 1 push = 40... padded to 24 below
-DEF_FUNC sock_socketpair_fn, 24
+SSP_FAM   equ 24            ; family and type, held across the conversions
+SSP_TYPE  equ 32
+SSP_FRAME equ 40            ; + 1 push = 48, 16-aligned
+DEF_FUNC sock_socketpair_fn, SSP_FRAME
     push rbx
     cmp rsi, 3
     jl .ssp_args
@@ -1666,17 +1662,17 @@ DEF_FUNC sock_socketpair_fn, 24
     mov rdi, [rbx]
     call sk_int_arg
     ERR_M1 .ssp_fail
-    push rax
+    mov [rbp - SSP_FAM], rax
     mov rdi, [rbx + 8]
     call sk_int_arg
-    ERR_M1 .ssp_fail1
-    push rax
+    ERR_M1 .ssp_fail
+    mov [rbp - SSP_TYPE], rax
     mov rdi, [rbx + 16]
     call sk_int_arg
-    ERR_M1 .ssp_fail2
+    ERR_M1 .ssp_fail
     mov rdx, rax
-    pop rsi
-    pop rdi
+    mov rsi, [rbp - SSP_TYPE]
+    mov rdi, [rbp - SSP_FAM]
     mov rcx, rbp
     sub rcx, SSP_FDS
     call sys_socketpair
@@ -1710,11 +1706,6 @@ DEF_FUNC sock_socketpair_fn, 24
     ret
 .ssp_args:
     FAIL exc_TypeError_type, "socketpair() takes exactly 3 arguments", .ssp_fail
-.ssp_fail2:
-    pop rcx                     ; the type
-.ssp_fail1:
-    pop rcx                     ; the family
-    jmp .ssp_fail
 END_FUNC sock_socketpair_fn
 
 ;; ============================================================================
@@ -1722,11 +1713,13 @@ END_FUNC sock_socketpair_fn
 ;; set_blocking(fd, flag) / get_blocking(fd) -- O_NONBLOCK through fcntl,
 ;; which is where a socket's blocking mode actually lives.
 ;; ============================================================================
-DEF_FUNC sock_set_blocking_fn, 32
-    cmp rsi, 2
-    jl .sbk_args
+SSBF_S1   equ 40            ; spill slots, by nesting depth
+SSBF_FRAME equ 48           ; 32 + 8 slots + 8 pad, + 2 pushes = 64, 16-aligned
+DEF_FUNC sock_set_blocking_fn, SSBF_FRAME
     push rbx
     push r12
+    cmp rsi, 2
+    jl .sbk_args
     mov rbx, rdi
     mov rdi, [rbx]
     call sk_int_arg
@@ -1735,13 +1728,13 @@ DEF_FUNC sock_set_blocking_fn, 32
     mov rdi, [rbx + 8]
     call sk_int_arg
     ERR_M1 .sbk_fail
-    push rax
+    mov [rbp - SSBF_S1], rax
     mov rdi, r12
     mov esi, F_GETFL
     xor edx, edx
     call sys_fcntl
-    SOCK_CHECK_RET rax, .sbk_fail1
-    pop rcx                         ; the requested blocking flag
+    SOCK_CHECK_RET rax, .sbk_fail
+    mov rcx, [rbp - SSBF_S1] ; the requested blocking flag
     test rcx, rcx
     jz .sbk_nonblock
     and rax, ~O_NONBLOCK
@@ -1761,10 +1754,10 @@ DEF_FUNC sock_set_blocking_fn, 32
     ret
 .sbk_args:
     SET_EXC exc_TypeError_type, "set_blocking() takes exactly 2 arguments"
-    leave                       ; nothing pushed yet; rax = 0
+    pop r12
+    pop rbx
+    leave
     ret
-.sbk_fail1:
-    pop rcx                     ; the requested flag
 .sbk_fail:
     xor eax, eax
     pop r12
@@ -2066,11 +2059,12 @@ END_FUNC sock_epoll_create_fn
 ;; it, and every event comes back for descriptor zero.
 ;; ============================================================================
 SEC_EV    equ 16            ; the twelve-byte event, padded to the slot
-SEC_FRAME equ 24            ; + 0 pushes = 24... padded to 16 below
-DEF_FUNC sock_epoll_ctl_fn, 32
+SEC_OP    equ 24            ; the op, held across the epfd conversion
+SEC_FRAME equ 40            ; + 1 push = 48, 16-aligned
+DEF_FUNC sock_epoll_ctl_fn, SEC_FRAME
+    push rbx
     cmp rsi, 4
     jne .sctl_args
-    push rbx
     mov rbx, rdi
     mov rdi, [rbx + 24]                 ; events
     call sk_int_arg
@@ -2083,11 +2077,11 @@ DEF_FUNC sock_epoll_ctl_fn, 32
     mov rdi, [rbx + 8]                  ; op
     call sk_int_arg
     ERR_M1 .sctl_fail
-    push rax
+    mov [rbp - SEC_OP], rax
     mov rdi, [rbx]                      ; epfd
     call sk_int_arg
-    ERR_M1 .sctl_fail1
-    pop rsi
+    ERR_M1 .sctl_fail
+    mov rsi, [rbp - SEC_OP]
     mov rdi, rax
     mov rdx, [rbp - SEC_EV + 4]         ; fd, again
     lea rcx, [rbp - SEC_EV]
@@ -2100,10 +2094,9 @@ DEF_FUNC sock_epoll_ctl_fn, 32
     ret
 .sctl_args:
     SET_EXC exc_TypeError_type, "epoll_ctl() takes exactly 4 arguments"
-    leave                       ; nothing pushed yet; rax = 0
+    pop rbx
+    leave
     ret
-.sctl_fail1:
-    pop rcx                     ; the op, parked across the conversion
 .sctl_fail:
     xor eax, eax
     pop rbx

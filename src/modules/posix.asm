@@ -1903,26 +1903,22 @@ END_FUNC posix_isatty
 ;; ============================================================================
 ;; posix_ftruncate(rdi=args, rsi=nargs) -> rax=None (0 on error); ftruncate(fd, length)
 ;; ============================================================================
-DEF_FUNC posix_ftruncate, 8         ; lint: pushes=1 -- the `push rbx` below sits after the
-                            ; argument test, and lint counts only the pushes before
-                            ; the first non-push instruction.  Unannotated it read
-                            ; this frame as pushless and demanded the size that
-                            ; MISALIGNS it.
+PFT_ARG   equ 8             ; the first argument, across the second's conversion
+PFT_FRAME equ 8             ; + 1 push = 16, 16-aligned
+DEF_FUNC posix_ftruncate, PFT_FRAME
+    push rbx
     cmp rsi, 2
     jl .pft_argerr
-    push rbx
     mov rbx, rdi
     mov rdi, [rbx]
     call posix_int_arg
     ERR_M1 .pft_fail
-    push rax
-    push rax
+    mov [rbp - PFT_ARG], rax
     mov rdi, [rbx + 8]
     call posix_int_arg
-    ERR_M1 .pft_fail2
+    ERR_M1 .pft_fail
     mov rsi, rax
-    pop rdi
-    pop rdi
+    mov rdi, [rbp - PFT_ARG]
     call sys_ftruncate
     POSIX_CHECK_RET rax, 0, .pft_fail
     LOAD_NONE rax
@@ -1930,12 +1926,9 @@ DEF_FUNC posix_ftruncate, 8         ; lint: pushes=1 -- the `push rbx` below sit
     leave
     ret
 .pft_argerr:
-    FAIL exc_TypeError_type, "ftruncate() takes exactly 2 arguments", .pft_fail0
-.pft_fail2:
-    add rsp, 16                 ; the descriptor, parked twice
+    FAIL exc_TypeError_type, "ftruncate() takes exactly 2 arguments", .pft_fail
 .pft_fail:
     pop rbx
-.pft_fail0:
     xor eax, eax
     leave
     ret
@@ -2133,24 +2126,24 @@ END_FUNC %1
 POSIX_FD_ONLY posix_fsync, sys_fsync, "fsync", "fd", 1
 
 ;; The two that take a descriptor and one more integer.
+PFI_FD    equ 8             ; the descriptor, across the second conversion
+PFI_FRAME equ 8             ; + 1 push = 16, 16-aligned
 %macro POSIX_FD_INT 5           ; %1 = name, %2 = the syscall,
                                 ; %3/%4/%5 = the clinic message's three parts
-DEF_FUNC %1, 16
+DEF_FUNC %1, PFI_FRAME
+    push rbx
     cmp rsi, 2
     jl %%argerr
-    push rbx
     mov rbx, rdi
     mov rdi, [rbx]
     call posix_int_arg
     ERR_M1 %%fail
-    push rax
-    push rax
+    mov [rbp - PFI_FD], rax
     mov rdi, [rbx + 8]
     call posix_int_arg
-    ERR_M1 %%fail2
+    ERR_M1 %%fail
     mov rsi, rax
-    pop rdi
-    pop rdi
+    mov rdi, [rbp - PFI_FD]
     call %2
     POSIX_CHECK_RET rax, 0, %%fail
     LOAD_NONE rax
@@ -2158,12 +2151,9 @@ DEF_FUNC %1, 16
     leave
     ret
 %%argerr:
-    PM_MISSING %3, %4, %5, %%fail0
-%%fail2:
-    add rsp, 16                 ; the descriptor, parked twice
+    PM_MISSING %3, %4, %5, %%fail
 %%fail:
     pop rbx
-%%fail0:
     xor eax, eax
     leave
     ret
@@ -2189,7 +2179,8 @@ POSIX_FD_INT posix_fchmod, sys_fchmod, "fchmod", "mode", 2
 PUT_PATH  equ 8
 PUT_OWNED equ 16
 PUT_TIMES equ 48            ; two struct timespec, 16 bytes each
-PUT_FRAME equ 72            ; + 1 push = 80, 16-aligned
+PUT_S1    equ 80            ; spill slots, by nesting depth
+PUT_FRAME equ 88            ; 72 + 8 slots + 8 pad, + 1 push = 96, 16-aligned
 DEF_FUNC posix_utime, PUT_FRAME
     push rbx
     test rsi, rsi
@@ -2216,20 +2207,20 @@ DEF_FUNC posix_utime, PUT_FRAME
     cmp qword [rdi + PyTupleObject.ob_size], 2
     jne .put_bad_times
     mov rax, [rdi + PyTupleObject.ob_item]
-    push rax
+    mov [rbp - PUT_S1], rax
     mov rdi, [rax]
     call posix_time_seconds
     ERR_M1 .put_fail1
     mov [rbp - PUT_TIMES], rax
     mov qword [rbp - PUT_TIMES + 8], 0
-    pop rax
-    push rax
+    mov rax, [rbp - PUT_S1]
+    mov [rbp - PUT_S1], rax
     mov rdi, [rax + 8]
     call posix_time_seconds
     ERR_M1 .put_fail1
     mov [rbp - PUT_TIMES + 16], rax
     mov qword [rbp - PUT_TIMES + 24], 0
-    pop rax
+    mov rax, [rbp - PUT_S1]
     lea r9, [rbp - PUT_TIMES]
 
 .put_have_times:
@@ -2249,14 +2240,14 @@ DEF_FUNC posix_utime, PUT_FRAME
     call sys_utimensat
     ; CPython's utime does not put the filename in the OSError, unlike every
     ; other path call here, so neither does this.
-    push rax
+    mov [rbp - PUT_S1], rax
     mov rdi, [rbp - PUT_OWNED]
     test rdi, rdi
     jz .put_no_release
     mov qword [rbp - PUT_OWNED], 0
     call obj_decref
 .put_no_release:
-    pop rax
+    mov rax, [rbp - PUT_S1]
     POSIX_CHECK_RET rax, 0, .put_fail
     LOAD_NONE rax
     pop rbx
@@ -2269,7 +2260,7 @@ DEF_FUNC posix_utime, PUT_FRAME
     leave
     ret
 .put_fail1:
-    pop rcx                     ; the times tuple's items, parked
+    mov rcx, [rbp - PUT_S1] ; the times tuple's items, parked
     jmp .put_fail
 .put_bad_times:
     FAIL exc_TypeError_type, "utime: 'times' must be either a tuple of two ints or None", .put_fail
@@ -2433,7 +2424,7 @@ PUN_OBJ   equ UTSNAME_SIZE + 24
 ; Rounded up to a multiple of 16 as well as derived: UTSNAME_SIZE is 390, so
 ; UTSNAME_SIZE + 32 left rsp two bytes off any alignment at all across the
 ; five calls below, and glibc's SSE paths want sixteen.
-PUN_FRAME equ ((UTSNAME_SIZE + 32 + 15) / 16) * 16
+PUN_FRAME equ ((UTSNAME_SIZE + 32 + 15) / 16) * 16 + 8  ; + 1 push = 16-aligned
 DEF_FUNC posix_uname, PUN_FRAME
     push rbx
     test rsi, rsi

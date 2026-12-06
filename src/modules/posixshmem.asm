@@ -85,23 +85,23 @@ END_FUNC psh_str_arg
 ;; psh_int_arg(rdi = Value) -> rax = int64
 ;; Fails: -1
 ;; ============================================================================
-DEF_FUNC_LOCAL psh_int_arg, 8           ; + 1 push = 16-aligned
-    push rdi
+PIA_S1    equ 16            ; spill slots, by nesting depth
+PIA_FRAME equ 32            ; 8 + 16 slots + 8 pad, + 0 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL psh_int_arg, PIA_FRAME
+    mov [rbp - PIA_S1], rdi
     call int_is_integer
     test eax, eax
     jz .bad
-    pop rdi
-    push rdi
+    mov rdi, [rbp - PIA_S1]
+    mov [rbp - PIA_S1], rdi
     call obj_as_index
     ERR_M1 .fail
-    pop rdi
-    push rax
-    sub rsp, 8
+    mov rdi, [rbp - PIA_S1]
+    mov [rbp - PIA_S1], rax
     call int_fits_i64
-    add rsp, 8
     test eax, eax
     jz .range
-    pop rax
+    mov rax, [rbp - PIA_S1]
     leave
     ret
 .range:
