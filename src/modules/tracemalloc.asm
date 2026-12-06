@@ -174,6 +174,21 @@ DEF_FUNC_LOCAL tm_capture_locked, 40
     jz .size_ready
     mov rax, [r13 + PyFrame.disp_ip]
     TM_SKIP_INCOMPLETE rax, .size_next
+    ; Skip internal frames of the Python _io stand-in so allocation traces match
+    ; CPython's C _io module.
+    mov rax, [r13 + PyFrame.code]
+    mov rax, [rax + PyCodeObject.co_filename]
+    push rcx
+    push rdx
+    lea rdi, [rax + PyStrObject.data]
+    mov rsi, [rax + PyStrObject.ob_size]
+    CSTRING rdx, "_io.py"
+    extern pc_is_dynload_path
+    call pc_is_dynload_path
+    pop rdx
+    pop rcx
+    test eax, eax
+    jnz .size_next
     inc edx
     cmp rcx, r14
     jae .size_next
@@ -213,6 +228,15 @@ DEF_FUNC_LOCAL tm_capture_locked, 40
     je .insert
     mov rsi, [r13 + PyFrame.disp_ip]
     TM_SKIP_INCOMPLETE rsi, .copy_next
+    mov rax, [r13 + PyFrame.code]
+    mov rax, [rax + PyCodeObject.co_filename]
+    lea rdi, [rax + PyStrObject.data]
+    mov rsi, [rax + PyStrObject.ob_size]
+    CSTRING rdx, "_io.py"
+    call pc_is_dynload_path
+    test eax, eax
+    jnz .copy_next
+    mov rsi, [r13 + PyFrame.disp_ip]
     mov rdi, [r13 + PyFrame.code]
     sub rsi, rdi
     sub rsi, PyCodeObject.co_code

@@ -1067,6 +1067,7 @@ test_venv_copies
 test_view_and_slots
 test_warning_registry
 test_warnings_filters
+test_warnings_frames
 test_warnings_module
 test_warnings
 test_warn_stacklevel_import
