@@ -242,7 +242,7 @@ TYA_SET tya_set_type_params,   15
 ;;
 ;; Internal CPython memory-layout bits (MANAGED_DICT, MANAGED_WEAKREF,
 ;; HAVE_VECTORCALL, ITEMS_AT_END) are omitted because apython does not use
-;; CPython's pre-header layout.  DIVERGENCES.md carries the list.
+;; CPython's pre-header layout.  doc/divergences.md carries the list.
 ;; Fails: 0
 ;; ============================================================================
 TGF_FRAME equ 16            ; + 0 pushes = 16, 16-aligned

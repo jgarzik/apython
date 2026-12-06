@@ -9,7 +9,7 @@ absence is a recorded divergence, and MATCH_SELF, SEQUENCE, MAPPING,
 HAVE_VECTORCALL and ITEMS_AT_END, which no flag stands for.  So this file
 asserts the bits that DO mean the same thing rather than the whole value; a
 test written as `int.__flags__ == <cpython's>` would be asserting the
-divergence, not the translation.  DIVERGENCES.md carries the list.
+divergence, not the translation.  doc/divergences.md carries the list.
 """
 
 HEAPTYPE = 1 << 9

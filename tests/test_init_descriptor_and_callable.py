@@ -160,7 +160,7 @@ print("args:", Args(1, 9, 8, 7, kw="k").v)
 
 print("--- __call__ is reachable by name ---")
 # Labelled, not typed: this tree has one builtin callable type where CPython
-# has four (DIVERGENCES.md), so type(obj).__name__ differs for reasons that
+# has four (doc/divergences.md), so type(obj).__name__ differs for reasons that
 # have nothing to do with __call__.
 for label, obj in (("len", len), ("print", print), ("isinstance", isinstance),
                    ("function", g), ("lambda", lambda: 1), ("int", int),

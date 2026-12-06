@@ -11,7 +11,7 @@
 # the newline and the `y`, so two statements became one.
 #
 # CPython refuses the file as a codec error with a position of its own;
-# ROADMAP.md records that wording difference.  What matters is the refusal.
+# doc/roadmap.md records that wording difference.  What matters is the refusal.
 
 bad = [
     b"x = caf\xe9\ny = 2\nprint(y)\n",       # Latin-1, no encoding declared

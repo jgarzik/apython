@@ -15,7 +15,7 @@ present and correct.
 
 So importing this succeeds and gives back the same objects the pure module
 defines.  Nothing here is faster than what it re-exports, and no number
-measured through it should be read as native speed.  DIVERGENCES.md records
+measured through it should be read as native speed.  doc/divergences.md records
 the arrangement.
 """
 

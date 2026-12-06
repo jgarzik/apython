@@ -13,7 +13,7 @@
 # Jython when sys.platform starts with 'java', to PyPy when "PyPy" is a
 # substring of sys.version, and to CPython otherwise.  So it answers 'CPython'
 # here.  sys.implementation.name is the honest answer and stays 'apython'.
-# DIVERGENCES.md records the choice.
+# doc/divergences.md records the choice.
 #
 # The oracle for this file is python3, whose own sys.version differs, so what
 # is printed is what the two must AGREE about: that the regex matches, and

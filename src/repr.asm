@@ -153,8 +153,8 @@ END_FUNC repr_pop
 
 ; The growable buffer every container repr builds into, as three frame slots.
 ; All four reprs and the BUF_* macros share this layout, which is why it is
-; named once here rather than per function -- STYLE.md's alternative form for a
-; file whose functions share a frame.
+; named once here rather than per function -- doc/asm-style.md's
+; alternative form for a file whose functions share a frame.
 RB_PTR   equ 8              ; the buffer
 RB_USED  equ 16             ; bytes of content written
 RB_CAP   equ 24             ; bytes allocated

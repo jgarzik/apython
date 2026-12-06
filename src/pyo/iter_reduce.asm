@@ -667,7 +667,7 @@ END_FUNC builtin_func_reduce
 ;; Fails: 0
 ;;
 ;; A bound method -- which in this tree is also what a bound BUILTIN is, the
-;; divergence DIVERGENCES.md records -- reduces to (getattr, (self, name)),
+;; divergence doc/divergences.md records -- reduces to (getattr, (self, name)),
 ;; exactly as CPython's method_reduce does.  It is the second largest cluster
 ;; in the pickle sweep after the iterators: anything holding a bound method,
 ;; which is most callbacks, could not be pickled at all.

@@ -1,7 +1,7 @@
 """Comprehensions, and the frame each of them keeps.
 
 PEP 709 inlines a list, set or dict comprehension into the block it is
-written in.  This does not, and the reason is in DIVERGENCES.md: inlining
+written in.  This does not, and the reason is in doc/divergences.md: inlining
 needs the target to be a fast local of the ENCLOSING scope while every other
 meaning of that name stays what it was, and CPython gets that by giving one
 name two storages at once.
