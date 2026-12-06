@@ -493,34 +493,62 @@ global bytearray_repr
 DEF_FUNC bytes_repr
     mov rsi, [rdi + PyBytesObject.ob_size]
     lea rdi, [rdi + PyBytesObject.data]
-    xor edx, edx               ; 0 = b'...'
+    xor edx, edx               ; no prefix: b'...'
     call bytes_repr_impl      ; err: the 0 is this function's own answer
     leave
     ret
 END_FUNC bytes_repr
 
 ;; bytearray_repr(rdi=self) -> rax = PyStrObject*
-DEF_FUNC bytearray_repr, 8            ; 1 push, so rsp is 16-aligned
+;; A subclass is named by its own type, as CPython's _PyType_Name gives it:
+;; tp_name after its last dot.  BA(b'ab'), not bytearray(b'ab').
+extern type_name_message
+DEF_FUNC bytearray_repr                ; + 2 pushes = 16, 16-aligned
     push rbx
+    push r12
     mov rbx, rdi
+    lea r12, [rel bar_prefix]
+    mov rsi, [rdi + PyObject.ob_type]
+    lea rax, [rel bytearray_type]
+    cmp rsi, rax
+    je .bar_render
+    lea rdi, [rel bar_name_template]
+    call type_name_message     ; per-thread C string; bytes_repr_impl copies it
+    mov r12, rax
+    mov rcx, rax
+.bar_dot:                      ; keep what follows the last '.'
+    movzx edx, byte [rcx]
+    test edx, edx
+    jz .bar_render
+    inc rcx
+    cmp edx, '.'
+    jne .bar_dot
+    mov r12, rcx
+    jmp .bar_dot
+.bar_render:
+    mov rdi, rbx
     call bytearray_data
     mov rdi, rax
     mov rsi, [rbx + PyByteArrayObject.ob_size]
-    mov edx, 1                 ; 1 = bytearray(b'...')
+    mov rdx, r12               ; NAME(b'...')
     call bytes_repr_impl      ; err: the 0 is this function's own answer
+    pop r12
     pop rbx
     leave
     ret
 END_FUNC bytearray_repr
 
-;; bytes_repr_impl(rdi=data, rsi=len, edx=is_bytearray) -> rax = PyStrObject*
+;; bytes_repr_impl(rdi=data, rsi=len, rdx=prefix C string, or 0 for bytes)
+;;   -> rax = PyStrObject*
+;; A prefix wraps the result as PREFIX(b'...') and selects bytearray's quoting.
 ;; The render buffer is heap-allocated and sized from the input length so long
 ;; bytes/bytearray reprs are never truncated.
 ;;
 ;; Four output bytes per input byte is the worst any byte can do (\xHH), and
-;; the wrapper is at most `bytearray(b'` plus `')` plus the NUL, so 4n + 32
-;; cannot be exceeded.
+;; the wrapper is the prefix plus `(b'` plus `')` plus the NUL, so
+;; 4n + 32 + strlen(prefix) cannot be exceeded.
 ;; Fails: 0
+BRI_PLEN  equ 8             ; strlen(prefix)
 BRI_FRAME equ 8             ; + 5 pushes = 48, 16-aligned
 DEF_FUNC_LOCAL bytes_repr_impl, BRI_FRAME
     push rbx
@@ -531,7 +559,17 @@ DEF_FUNC_LOCAL bytes_repr_impl, BRI_FRAME
 
     mov rbx, rdi               ; the data pointer
     mov r12, rsi               ; length
-    mov r14d, edx              ; wrap flag, preserved across the loop
+    mov r14, rdx               ; the prefix, or 0; preserved across the loop
+    xor eax, eax
+    test rdx, rdx
+    jz .br_plen_done
+.br_plen:
+    cmp byte [rdx + rax], 0
+    je .br_plen_done
+    inc rax
+    jmp .br_plen
+.br_plen_done:
+    mov [rbp - BRI_PLEN], rax
 
     ; Pick the delimiter the way CPython does: a single quote normally, but a
     ; double quote when the data contains ' and no ", so the quote inside
@@ -558,25 +596,25 @@ DEF_FUNC_LOCAL bytes_repr_impl, BRI_FRAME
 .br_scan_done_squote:
 
     lea rdi, [r12*4 + 32]
+    add rdi, [rbp - BRI_PLEN]
     call ap_malloc
     test rax, rax
     jz .br_oom
     mov r13, rax                  ; the render buffer
 
     xor ecx, ecx               ; output pos
-    test r14d, r14d
+    test r14, r14
     jz .br_prefix_b
-    mov byte [r13 + 0], 'b'
-    mov byte [r13 + 1], 'y'
-    mov byte [r13 + 2], 't'
-    mov byte [r13 + 3], 'e'
-    mov byte [r13 + 4], 'a'
-    mov byte [r13 + 5], 'r'
-    mov byte [r13 + 6], 'r'
-    mov byte [r13 + 7], 'a'
-    mov byte [r13 + 8], 'y'
-    mov byte [r13 + 9], '('
-    mov ecx, 10
+.br_prefix:
+    movzx eax, byte [r14 + rcx]
+    test eax, eax
+    jz .br_prefix_open
+    mov [r13 + rcx], al
+    inc ecx
+    jmp .br_prefix
+.br_prefix_open:
+    mov byte [r13 + rcx], '('
+    inc ecx
 .br_prefix_b:
     mov byte [r13 + rcx], 'b'
     mov [r13 + rcx + 1], r15b        ; opening delimiter
@@ -597,7 +635,7 @@ DEF_FUNC_LOCAL bytes_repr_impl, BRI_FRAME
     jge .br_hex
     cmp eax, r15d              ; the delimiter in use
     je .br_escape_quote
-    test r14d, r14d            ; CPython's bytearray_repr escapes a single
+    test r14, r14              ; CPython's bytearray_repr escapes a single
     jz .br_not_squote          ; quote even under a double-quote delimiter,
     cmp eax, 0x27              ; where its bytes_repr does not
     je .br_escape_squote
@@ -693,7 +731,7 @@ DEF_FUNC_LOCAL bytes_repr_impl, BRI_FRAME
 .br_close:
     mov [r13 + rcx], r15b          ; closing delimiter
     inc ecx
-    test r14d, r14d
+    test r14, r14
     jz .br_terminate
     mov byte [r13 + rcx], ')'
     inc ecx
@@ -1125,6 +1163,11 @@ section .data
 bytes_name_str: db "bytes", 0
 bytes_iter_name_str: db "bytes_iterator", 0
 hex_digits: db "0123456789abcdef"
+
+section .rodata
+bar_prefix: db "bytearray", 0
+bar_name_template: db 1, 0          ; type_name_message: \x01 = the type's name
+section .data
 
 
 ; bytes sequence methods
@@ -2097,7 +2140,6 @@ DEF_FUNC byteslike_source, BLS_FRAME
     call value_type
     mov rsi, rax
     CSTRING rdi, `cannot fit '\x01' into an index-sized integer`
-    extern type_name_message
     call type_name_message
     mov rsi, rax
     lea rdi, [rel exc_OverflowError_type]
