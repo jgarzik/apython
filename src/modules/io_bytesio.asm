@@ -1631,6 +1631,8 @@ END_FUNC bytesio_setstate_fn
 MBI_BASES equ 8
 MBI_NS    equ 16
 MBI_NAME  equ 24
+MBI_MOD   equ 32            ; the "__module__" key, held across the next calls
+MBI_ATTR  equ 40            ; its value
 MBI_FRAME equ 40            ; + 1 push = 48, 16-aligned
 
 DEF_FUNC_LOCAL io_make_bytesio, MBI_FRAME
@@ -1671,17 +1673,17 @@ DEF_FUNC_LOCAL io_make_bytesio, MBI_FRAME
 
     lea rdi, [rel im_n_module]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - MBI_MOD], rax
     lea rdi, [rel im_modattr]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - MBI_ATTR], rax
     mov rdi, rbx
-    mov rsi, [rsp + 8]
+    mov rsi, [rbp - MBI_MOD]
     mov rdx, rax
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - MBI_ATTR]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - MBI_MOD]
     call obj_decref
 
     lea rdi, [rel im_n_BytesIO]
