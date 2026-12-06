@@ -23,6 +23,7 @@ EB_STOP_WORLD equ 4             ; STW safepoint requested (GC / fork / shutdown)
 EB_BRC_MERGE  equ 8             ; at least one thread has queued BRC merges
 EB_GC_COLLECT equ 16            ; deferred auto-GC collection at VM safepoint
 EB_UNLATCH_THREADING equ 32     ; sole remaining thread may clear rt_threaded
+EB_RC_PROMOTE equ 64            ; promote contended shared objects to sharded RC
 
 ; ALLOW_THREADS_BEGIN -- detach the calling thread (TS_STATE_DETACHED) before
 ; a call that may block.  Clobbers every caller-saved register.

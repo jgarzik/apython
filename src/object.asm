@@ -66,9 +66,17 @@ DEF_FUNC_BARE obj_decref
     ret
 .nonlocal:
     test eax, eax
+    jz .pop_skip
+    cmp eax, REF_TID_SHARDED
+    je .sharded
     pop rax
-    jz .skip
     jmp obj_decref_shared_p
+.sharded:
+    mov eax, [rdi + PyObject.ob_ref_local]
+    dec dword [gs:ThreadState.ts_sharded_rc + rax*4]
+.pop_skip:
+    pop rax
+    ret
 END_FUNC obj_decref
 
 ; The trashcan.

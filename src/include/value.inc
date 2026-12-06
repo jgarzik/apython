@@ -250,7 +250,7 @@ INT_KIND_GMP  equ 2
 ; halves of that at once.
 ; ==========================================================================
 
-%macro _INCREF_V 3              ; %1 = value, %2 = scratch, %3 = ts_tid addr
+%macro _INCREF_V 4              ; %1 = value, %2 = scratch, %3 = ts_tid addr, %4 = ts_sharded_rc base
     lea %2, [%1 - 1]
     cmp %2, [rel v_ptr_max_m1]
     ja %%skip
@@ -262,17 +262,23 @@ INT_KIND_GMP  equ 2
 %%nonlocal:
     test _R32_%+%2, _R32_%+%2
     jz %%skip
+    cmp _R32_%+%2, REF_TID_SHARDED
+    je %%sharded
     lock add dword [%1 + PyObject.ob_ref_shared], REF_SHARED_ONE
+    jmp %%skip
+%%sharded:
+    mov _R32_%+%2, [%1 + PyObject.ob_ref_local]
+    inc dword [%4 + %2*4]
 %%skip:
 %endmacro
 
 %macro INCREF_V 2               ; %1 = value, %2 = scratch (clobbered)
-    _INCREF_V %1, %2, gs:ThreadState.ts_tid
+    _INCREF_V %1, %2, gs:ThreadState.ts_tid, gs:ThreadState.ts_sharded_rc
 %endmacro
 
 ; Handler-only form: reads ts_tid through pinned r15 (ThreadState*) instead of gs:.
 %macro INCREF_V_VM 2            ; %1 = value, %2 = scratch (clobbered)
-    _INCREF_V %1, %2, r15 + ThreadState.ts_tid
+    _INCREF_V %1, %2, r15 + ThreadState.ts_tid, r15 + ThreadState.ts_sharded_rc
 %endmacro
 
 ; VALUE_EQ_FAST elem, needle, scratch, equal_label, unequal_label
@@ -307,7 +313,7 @@ INT_KIND_GMP  equ 2
 
 ; Clobbers rdi and all caller-saved registers when the object is freed.
 ; The %ifnidni avoids emitting redundant `mov rdi, rdi` when %1 is already rdi.
-%macro _DECREF_V 3              ; %1 = value, %2 = scratch, %3 = ts_tid addr
+%macro _DECREF_V 4              ; %1 = value, %2 = scratch, %3 = ts_tid addr, %4 = ts_sharded_rc base
     lea %2, [%1 - 1]
     cmp %2, [rel v_ptr_max_m1]
     ja %%skip
@@ -325,6 +331,8 @@ INT_KIND_GMP  equ 2
 %%nonlocal:
     test _R32_%+%2, _R32_%+%2
     jz %%skip
+    cmp _R32_%+%2, REF_TID_SHARDED
+    je %%sharded
     push rdi
     push rdi
 %ifnidni %1, rdi
@@ -334,25 +342,29 @@ INT_KIND_GMP  equ 2
     call obj_decref_shared_p
     pop rdi
     pop rdi
+    jmp %%skip
+%%sharded:
+    mov _R32_%+%2, [%1 + PyObject.ob_ref_local]
+    dec dword [%4 + %2*4]
 %%skip:
 %endmacro
 
 %macro DECREF_V 2               ; %1 = value, %2 = scratch (clobbered)
-    _DECREF_V %1, %2, gs:ThreadState.ts_tid
+    _DECREF_V %1, %2, gs:ThreadState.ts_tid, gs:ThreadState.ts_sharded_rc
 %endmacro
 
 ; DECREF_V is already NULL-safe; XDECREF_V exists for call-site clarity.
 %macro XDECREF_V 2              ; %1 = value, %2 = scratch (clobbered)
-    _DECREF_V %1, %2, gs:ThreadState.ts_tid
+    _DECREF_V %1, %2, gs:ThreadState.ts_tid, gs:ThreadState.ts_sharded_rc
 %endmacro
 
 ; Handler-only forms: read ts_tid through pinned r15 (ThreadState*) instead of gs:.
 %macro DECREF_V_VM 2            ; %1 = value, %2 = scratch (clobbered)
-    _DECREF_V %1, %2, r15 + ThreadState.ts_tid
+    _DECREF_V %1, %2, r15 + ThreadState.ts_tid, r15 + ThreadState.ts_sharded_rc
 %endmacro
 
 %macro XDECREF_V_VM 2           ; %1 = value, %2 = scratch (clobbered)
-    _DECREF_V %1, %2, r15 + ThreadState.ts_tid
+    _DECREF_V %1, %2, r15 + ThreadState.ts_tid, r15 + ThreadState.ts_sharded_rc
 %endmacro
 
 ; Leaf-handler form: same as DECREF_V_VM, plus publishes disp_ip = [rbx - 2] on
@@ -378,6 +390,8 @@ INT_KIND_GMP  equ 2
 %%nonlocal:
     test _R32_%+%2, _R32_%+%2
     jz %%skip
+    cmp _R32_%+%2, REF_TID_SHARDED
+    je %%sharded
     lea %2, [rbx - 2]
     mov [r12 + PyFrame.disp_ip], %2
     push rdi
@@ -389,6 +403,10 @@ INT_KIND_GMP  equ 2
     call obj_decref_shared_p
     pop rdi
     pop rdi
+    jmp %%skip
+%%sharded:
+    mov _R32_%+%2, [%1 + PyObject.ob_ref_local]
+    dec dword [r15 + ThreadState.ts_sharded_rc + %2*4]
 %%skip:
 %endmacro
 

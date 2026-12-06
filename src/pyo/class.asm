@@ -2419,7 +2419,7 @@ user_type_metatype:
     dq type_type                ; tp_base — metatype inherits from type
     dq 0                        ; tp_dict
     dq 0                        ; tp_mro
-    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_METATYPE  ; tp_flags (heaptypes are gc_alloc'd)
+    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_METATYPE | TYPE_FLAG_SHARDED_RC  ; tp_flags (heaptypes are gc_alloc'd)
     dq 0                        ; tp_bases
     dq type_traverse            ; tp_traverse
     dq type_clear               ; tp_clear
@@ -2461,7 +2461,7 @@ object_type:
     dq 0                        ; tp_base
     dq 0                        ; tp_dict
     dq 0                        ; tp_mro
-    dq TYPE_FLAG_HAVE_GC                        ; tp_flags
+    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_SHARDED_RC ; tp_flags
     dq 0                        ; tp_bases
     dq instance_traverse                        ; tp_traverse
     dq instance_clear                        ; tp_clear

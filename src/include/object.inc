@@ -1806,6 +1806,9 @@ TYPE_FLAG_OSERROR_SUBCLASS equ 0x20000000
 ; array.array keeps its scalar buffer out of line, so subclass instances own
 ; ob_data that instance_dealloc must free and array ops must recognise.
 TYPE_FLAG_ARRAY_SUBCLASS   equ 0x40000000
+; Eligible for slotted sharded refcounting (REF_TID_SHARDED) when shared across
+; threads: functions, code objects, modules, classes, bound methods, descriptors.
+TYPE_FLAG_SHARDED_RC       equ 0x80000000
 
 ; Type version lives in PyTypeObject.tp_version (32-bit dword at +240).
 ; Zero means unversioned (never cached); type_bump_version skips 0 on wrap.

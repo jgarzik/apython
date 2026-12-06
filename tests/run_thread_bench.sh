@@ -67,6 +67,28 @@ class _Box:
     def __init__(self, x):
         self.x = x
 
+    def bump(self, i):
+        return i + 1
+
+
+def _shared_fn(i):
+    return i + 1
+
+
+def shared_func(n):
+    s = 0
+    for i in range(n):
+        s += _shared_fn(i)
+    return s
+
+
+def shared_method(n):
+    b = _Box(0)
+    s = 0
+    for i in range(n):
+        s += b.bump(i)
+    return s
+
 
 def inst_attr(n):
     b = _Box(0)
@@ -136,6 +158,8 @@ workloads = [
     ("list_local 2M", list_local, 2_000_000),
     ("str_work 3M", str_work, 3_000_000),
     ("builtin_len 5M", builtin_len, 5_000_000),
+    ("shared_func 3M", shared_func, 3_000_000),
+    ("shared_method 3M", shared_method, 3_000_000),
     ("inst_attr 2M", inst_attr, 2_000_000),
 ]
 

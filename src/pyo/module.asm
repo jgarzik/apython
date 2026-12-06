@@ -1089,7 +1089,7 @@ module_type:
     dq 0                        ; tp_base
     dq 0                        ; tp_dict
     dq 0                        ; tp_mro
-    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_BASETYPE   ; tp_flags
+    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_BASETYPE | TYPE_FLAG_SHARDED_RC   ; tp_flags
     dq 0                        ; tp_bases
     dq module_traverse                        ; tp_traverse
     dq module_clear_gc                        ; tp_clear

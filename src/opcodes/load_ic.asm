@@ -1485,6 +1485,10 @@ DEF_FUNC_BARE code_quicken
 
 .cq_done:
     pop rdi
+%ifdef HELGRIND
+    lea rax, [rdi + PyCodeObject.co_quickened]
+    HG_DISABLE_CHECKING rax, 4
+%endif
     mov dword [rdi + PyCodeObject.co_quickened], 1
     ret
 END_FUNC code_quicken

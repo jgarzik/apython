@@ -55,7 +55,9 @@ TS_STATE_PARKED    equ 2
 ; Biased Reference Counting (BRC) constants
 REF_IMMORTAL_LOCAL equ 0xFFFFFFFF
 REF_TID_IMMORTAL   equ 0
+REF_TID_SHARDED    equ 0xFFFFFFFE ; ob_ref_local = slot (0..SHARDED_RC_CAP-1)
 REF_TID_MERGED     equ 0xFFFFFFFF
+SHARDED_RC_CAP     equ 1024       ; per-thread sharded refcount slots
 REF_SHARED_SHIFT   equ 2
 REF_SHARED_ONE     equ 4        ; 1 << REF_SHARED_SHIFT
 REF_MERGED_BIT     equ 1        ; ob_ref_local has been folded into ob_ref_shared

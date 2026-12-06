@@ -2751,7 +2751,7 @@ staticmethod_type:
     dq 0                        ; tp_base
     dq 0                        ; tp_dict
     dq 0                        ; tp_mro
-    dq TYPE_FLAG_HAVE_GC                        ; tp_flags
+    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_SHARDED_RC ; tp_flags
     dq 0                        ; tp_bases
     dq staticmethod_traverse                        ; tp_traverse
     dq staticmethod_clear                        ; tp_clear
@@ -2787,7 +2787,7 @@ classmethod_type:
     dq 0                        ; tp_base
     dq 0                        ; tp_dict
     dq 0                        ; tp_mro
-    dq TYPE_FLAG_HAVE_GC                        ; tp_flags
+    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_SHARDED_RC ; tp_flags
     dq 0                        ; tp_bases
     dq classmethod_traverse                        ; tp_traverse
     dq classmethod_clear                        ; tp_clear
@@ -2862,7 +2862,7 @@ property_type:
     dq 0                        ; tp_base
     dq 0                        ; tp_dict
     dq 0                        ; tp_mro
-    dq TYPE_FLAG_HAVE_GC                        ; tp_flags
+    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_SHARDED_RC ; tp_flags
     dq 0                        ; tp_bases
     dq property_traverse                        ; tp_traverse
     dq property_clear                        ; tp_clear

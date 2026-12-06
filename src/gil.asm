@@ -336,7 +336,9 @@ END_FUNC tstate_unlink
 ;; rechecks under tstate_list_lock that this thread is the sole thread with no
 ;; threads starting or foreign callbacks pinned, and clears rt_threaded = 0.
 ;; ============================================================================
-DEF_FUNC_LOCAL rt_try_unlatch_threading
+DEF_FUNC_LOCAL rt_try_unlatch_threading, 16 ; + 2 pushes (rbx, r12) = 32, 16-aligned
+    push rbx
+    push r12
 .rtut_retry:
     lock and qword [rel eval_breaker], ~EB_UNLATCH_THREADING
     extern ic_qsbr_flush
@@ -358,14 +360,31 @@ DEF_FUNC_LOCAL rt_try_unlatch_threading
     jne .rtut_redrain
     cmp qword [gs:ThreadState.ts_brc_len], 0
     jne .rtut_redrain
+    ; Demote all sharded-RC objects back to owner-local RC before clearing rt_threaded.
+    extern sharded_rc_demote_all_single
+    call sharded_rc_demote_all_single
+    test rdx, rdx
+    jnz .rtut_drain_sharded
     mov qword [rel gil_threaded], 0
     xor eax, eax
     xchg [rel rt_threaded], al
 .rtut_unlock:
     lea rdi, [rel tstate_list_lock]
     call rt_mutex_unlock
+    pop r12
+    pop rbx
     leave
     ret
+.rtut_drain_sharded:
+    mov rbx, rax
+    mov r12, rdx
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_unlock
+    mov rdi, rbx
+    mov rsi, r12
+    extern ic_qsbr_decref_buf
+    call ic_qsbr_decref_buf
+    jmp .rtut_retry
 .rtut_redrain:
     lea rdi, [rel tstate_list_lock]
     call rt_mutex_unlock
@@ -501,6 +520,11 @@ DEF_FUNC eval_breaker_slow
     xor edi, edi
     call gc_collect_gen
 .ebs_unlatch:
+    test qword [rel eval_breaker], EB_RC_PROMOTE
+    jz .ebs_check_unlatch
+    extern rc_promote_pending_stw
+    call rc_promote_pending_stw
+.ebs_check_unlatch:
     test qword [rel eval_breaker], EB_UNLATCH_THREADING
     jz .ebs_none
     call rt_try_unlatch_threading
@@ -522,15 +546,23 @@ GF_SET   equ 128                ; a sigset_t
 GF_PID   equ 136
 GF_STW   equ 144                ; 1 if we called stw_stop_world before fork
 GF_ERR   equ 152                ; saved -errno on fork failure
-GF_FRAME equ 160                ; + 0 pushes = 160, 16-aligned
+GF_SBUF  equ 160                ; sharded_rc_sync_stw dead buf
+GF_SLEN  equ 168                ; sharded_rc_sync_stw dead len
+GF_FRAME equ 176                ; + 0 pushes = 176, 16-aligned
 SYS_gettid_nr   equ 186
 SIG_SETMASK_HOW equ 2
 DEF_FUNC gil_fork, GF_FRAME
     mov qword [rbp - GF_STW], 0
+    mov qword [rbp - GF_SBUF], 0
+    mov qword [rbp - GF_SLEN], 0
     cmp byte [rel rt_threaded], 0
     je .gf_do_fork
     call stw_stop_world
     mov qword [rbp - GF_STW], 1
+    extern sharded_rc_sync_stw
+    call sharded_rc_sync_stw
+    mov [rbp - GF_SBUF], rax
+    mov [rbp - GF_SLEN], rdx
 .gf_do_fork:
     call tracemalloc_fork_prepare
     lea rdi, [rel tstate_list_lock]
@@ -555,6 +587,10 @@ DEF_FUNC gil_fork, GF_FRAME
     cmp qword [rbp - GF_STW], 0
     je .gf_err_ret
     call stw_start_world
+    mov rdi, [rbp - GF_SBUF]
+    mov rsi, [rbp - GF_SLEN]
+    extern ic_qsbr_decref_buf
+    call ic_qsbr_decref_buf
 .gf_err_ret:
     mov rax, [rbp - GF_ERR]
     leave
@@ -564,6 +600,10 @@ DEF_FUNC gil_fork, GF_FRAME
     cmp qword [rbp - GF_STW], 0
     je .gf_out
     call stw_start_world
+    mov rdi, [rbp - GF_SBUF]
+    mov rsi, [rbp - GF_SLEN]
+    extern ic_qsbr_decref_buf
+    call ic_qsbr_decref_buf
 .gf_out:
     mov rax, [rbp - GF_PID]
     leave
@@ -591,6 +631,9 @@ DEF_FUNC gil_fork, GF_FRAME
     call monitoring_after_fork_child
     mov rdi, [gs:ThreadState.ts_self]
     call brc_reset_after_fork
+    mov rdi, [gs:ThreadState.ts_self]
+    extern sharded_rc_reset_after_fork
+    call sharded_rc_reset_after_fork
     call weakref_reset_after_fork
     call stw_reset_after_fork
     call gc_reset_after_fork

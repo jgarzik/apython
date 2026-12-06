@@ -1138,7 +1138,9 @@ GCG_RES_BUF  equ 128   ; PyObject** resurrected objects from Phase B
 GCG_RES_LEN  equ 136
 GCG_QSBR_BUF equ 144   ; PyObject** deferred QSBR objects from STW
 GCG_QSBR_LEN equ 152
-GCG_FRAME    equ 168   ; + 5 pushes (40) = 208, 16-aligned
+GCG_SRC_BUF  equ 160   ; PyObject** deferred sharded-RC dead objects from STW
+GCG_SRC_LEN  equ 168
+GCG_FRAME    equ 184   ; + 5 pushes (40) = 224, 16-aligned
 
 global gc_collect_gen
 DEF_FUNC gc_collect_gen, GCG_FRAME
@@ -1211,6 +1213,10 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     call brc_drain_all_stw
     mov [rbp - GCG_BRC_BUF], rax
     mov [rbp - GCG_BRC_LEN], rdx
+    extern sharded_rc_sync_stw
+    call sharded_rc_sync_stw
+    mov [rbp - GCG_SRC_BUF], rax
+    mov [rbp - GCG_SRC_LEN], rdx
     extern ic_qsbr_collect_stw
     call ic_qsbr_collect_stw
     mov [rbp - GCG_QSBR_BUF], rax
@@ -1508,6 +1514,8 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     and qword [rbx + PyGC_Head.gc_prev], GC_PREV_MASK_FINALIZED
 
     lea rdi, [rbx + GC_HEAD_SIZE]       ; obj
+    extern sharded_rc_demote_obj_stw
+    call sharded_rc_demote_obj_stw
     INCREF rdi
     mov rax, [rbp - GCG_UNR_BUF]
     mov [rax + r14 * 8], rdi
@@ -1536,6 +1544,11 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     call ic_qsbr_decref_buf
     mov qword [rbp - GCG_QSBR_BUF], 0
     mov qword [rbp - GCG_QSBR_LEN], 0
+    mov rdi, [rbp - GCG_SRC_BUF]
+    mov rsi, [rbp - GCG_SRC_LEN]
+    call ic_qsbr_decref_buf
+    mov qword [rbp - GCG_SRC_BUF], 0
+    mov qword [rbp - GCG_SRC_LEN], 0
 
     ; Invoke detached weakref callbacks outside STW
     mov r12, [rbp - GCG_WR_BUF]
@@ -1659,6 +1672,9 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     call brc_drain_all_stw
     mov [rbp - GCG_BRC_BUF], rax
     mov [rbp - GCG_BRC_LEN], rdx
+    call sharded_rc_sync_stw
+    mov [rbp - GCG_SRC_BUF], rax
+    mov [rbp - GCG_SRC_LEN], rdx
 
     lea r12, [rbp - GCG_YOUNG]
     mov [r12 + PyGC_Head.gc_next], r12
@@ -1880,6 +1896,11 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     call ic_qsbr_decref_buf
     mov qword [rbp - GCG_QSBR_BUF], 0
     mov qword [rbp - GCG_QSBR_LEN], 0
+    mov rdi, [rbp - GCG_SRC_BUF]
+    mov rsi, [rbp - GCG_SRC_LEN]
+    call ic_qsbr_decref_buf
+    mov qword [rbp - GCG_SRC_BUF], 0
+    mov qword [rbp - GCG_SRC_LEN], 0
 
     mov rdi, [rbp - GCG_RES_BUF]
     mov rsi, [rbp - GCG_RES_LEN]
