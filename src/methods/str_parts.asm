@@ -1738,8 +1738,21 @@ DEF_FUNC str_method_removeprefix
     ret
 
 .rmpfx_return_self:
+    lea rcx, [rel str_type]
+    cmp [rbx + PyObject.ob_type], rcx
+    jne .rmpfx_copy_base
     mov rax, rbx
     INCREF rax
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.rmpfx_copy_base:
+    lea rdi, [rbx + PyStrObject.data]
+    mov rsi, r13
+    call str_new_heap
     pop r14
     pop r13
     pop r12
@@ -1821,8 +1834,21 @@ DEF_FUNC str_method_removesuffix
     ret
 
 .rmsfx_return_self:
+    lea rcx, [rel str_type]
+    cmp [rbx + PyObject.ob_type], rcx
+    jne .rmsfx_copy_base
     mov rax, rbx
     INCREF rax
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.rmsfx_copy_base:
+    lea rdi, [rbx + PyStrObject.data]
+    mov rsi, r13
+    call str_new_heap
     pop r14
     pop r13
     pop r12

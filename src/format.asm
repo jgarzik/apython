@@ -216,29 +216,23 @@ DEF_FUNC format_apply_spec, FS_FRAME
     jge .fs_after_zero
     cmp byte [r13 + r14], '0'
     jne .fs_after_zero
-    mov qword [rbp - FS_ZERO], 1
-    ; The `0` flag supplies a fill only when none was written.  CPython guards
-    ; this with fill_char_specified, and without it `format(-7, "*^-05d")`
-    ; answered '0-700': the 0 overwrote the '*' that was given two characters
-    ; earlier.
+    ; The `0` flag supplies fill '0' when no fill was given, and marks
+    ; zero-padding (which sets '=' alignment for numeric types only; since
+    ; Python 3.10, '0' on strings pads with '0' using default '<' alignment).
     cmp qword [rbp - FS_FILLGIVEN], 0
     jne .fs_zero_keep_fill
     mov qword [rbp - FS_FILL], '0'
-.fs_zero_keep_fill:
     cmp qword [rbp - FS_ALIGN], 0
-    jne .fs_zero_taken
-    mov qword [rbp - FS_ALIGN], '='
-.fs_zero_taken:
+    jne .fs_zero_keep_fill
+    mov qword [rbp - FS_ZERO], 1
+.fs_zero_keep_fill:
     inc r14
 
 .fs_after_zero:
-    ; Zero padding is not a flag of its own in CPython: it IS fill '0' with
-    ; align '=', which is what the `0` above supplies when nothing else did.
-    ; Deriving it here rather than trusting the flag is what makes an explicit
-    ; fill win -- `format(255, "*=06,")` pads with '*' and has nothing to
-    ; group, where the flag alone zero-padded and then grouped the padding
-    ; into '00,255'.
-    mov qword [rbp - FS_ZERO], 0
+    ; Zero padding applies when '0' flag set FS_ZERO=1 (no explicit fill/align),
+    ; or when the caller explicitly wrote '0=' (fill='0', align='=').
+    cmp qword [rbp - FS_ZERO], 0
+    jne .fs_zero_settled
     cmp qword [rbp - FS_FILL], '0'
     jne .fs_zero_settled
     cmp qword [rbp - FS_ALIGN], '='
@@ -762,7 +756,11 @@ DEF_FUNC format_apply_spec, FS_FRAME
     jmp .fs_body_str
 
 .fs_sign_on_str:
+    cmp qword [rbp - FS_SIGN], ' '
+    je .fs_space_on_str
     FAIL exc_ValueError_type, "Sign not allowed in string format specifier", .fs_fail
+.fs_space_on_str:
+    FAIL exc_ValueError_type, "Space not allowed in string format specifier", .fs_fail
 .fs_alt_on_str:
     FAIL exc_ValueError_type, \
           "Alternate form (#) not allowed in string format specifier", .fs_fail
@@ -879,12 +877,24 @@ DEF_FUNC format_apply_spec, FS_FRAME
     jmp .fs_pad
 
 .fs_body_float:
+    cmp qword [rbp - FS_ZERO], 0
+    je .fs_bf_go
+    cmp qword [rbp - FS_ALIGN], 0
+    jne .fs_bf_go
+    mov qword [rbp - FS_ALIGN], '='
+.fs_bf_go:
     call format_float_body
     mov [rbp - FS_BODY], rax
     call fs_apply_grouping
     jmp .fs_pad
 
 .fs_body_int:
+    cmp qword [rbp - FS_ZERO], 0
+    je .fs_bi_go
+    cmp qword [rbp - FS_ALIGN], 0
+    jne .fs_bi_go
+    mov qword [rbp - FS_ALIGN], '='
+.fs_bi_go:
     call format_int_body
     ERR_NULL .fs_fail
     mov [rbp - FS_BODY], rax
@@ -3149,19 +3159,56 @@ DEF_FUNC fmt_percent_coerce, FPC_FRAME
     leave
     ret
 
-;; %d, %i and %u: an integer, a float truncated toward zero, or __index__.
+;; %d, %i and %u: an integer, a float truncated toward zero, __int__, or __index__.
 .fpc_int_like:
     call .fpc_arg_is_int
     test eax, eax
     jnz .fpc_pass
     call .fpc_arg_is_float
     test eax, eax
-    jz .fpc_int_dunder
+    jz .fpc_int_try_dunder_int
     mov rdi, [rbp - FPC_VAL]
     call float_int            ; err: the 0 is this function's own answer
     mov edx, 1
     leave
     ret
+.fpc_int_try_dunder_int:
+    mov rdi, [rbp - FPC_VAL]
+    V_TEST_PTR rdi, rax
+    ja .fpc_int_bad
+    test rdi, rdi
+    jz .fpc_int_bad
+    mov rdi, [rdi + PyObject.ob_type]
+    lea rsi, [rel fpc_name_int]
+    call dunder_exists
+    test eax, eax
+    jz .fpc_int_dunder
+    mov rdi, [rbp - FPC_VAL]
+    lea rsi, [rel fpc_name_int]
+    call dunder_call_1
+    ERR_NULL .fpc_fail
+    push rax
+    sub rsp, 8
+    mov rdi, rax
+    call int_is_integer
+    add rsp, 8
+    pop rdi
+    test eax, eax
+    jz .fpc_int_ret_bad
+    mov rax, rdi
+    mov edx, 1
+    leave
+    ret
+.fpc_int_ret_bad:
+    push rdi
+    sub rsp, 8
+    CSTRING rdi, `__int__ returned non-int (type \x01)`
+    mov rsi, [rsp + 8]
+    call set_type_error_with_name
+    add rsp, 8
+    pop rdi
+    DECREF_V rdi, rcx
+    jmp .fpc_fail
 
 ;; %x, %X, %o and %b: an integer only.  A float is a TypeError, not a
 ;; truncation -- CPython is strict here and lax for %d.
@@ -3305,6 +3352,7 @@ DEF_FUNC fmt_percent_coerce, FPC_FRAME
 section .rodata
 align 8
 ffb_hundred:     dq 100.0
+fpc_name_int:    db "__int__", 0
 fpc_name_index:  db "__index__", 0
 fpc_name_float:  db "__float__", 0
 fpc_msg_real:    db ` format: a real number is required, not \x01`, 0

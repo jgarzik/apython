@@ -400,6 +400,16 @@ DEF_FUNC set_builtin_arity, RBA_FRAME
     mov rcx, [rbp - RBA_DESC]
     cmp qword [rcx + PyBuiltinObject.func_owner], 0
     je .rba_bare_name
+    ; str slice-search methods (find, rfind, index, rindex, count, startswith,
+    ; endswith) omit the "str." prefix in CPython's arity TypeErrors.
+    lea rax, [rel str_type]
+    cmp [rcx + PyBuiltinObject.func_owner], rax
+    jne .rba_with_owner
+    cmp qword [rcx + PyBuiltinObject.min_args], 2
+    jne .rba_with_owner
+    cmp qword [rcx + PyBuiltinObject.max_args], 4
+    je .rba_bare_name
+.rba_with_owner:
     mov rsi, [rcx + PyBuiltinObject.func_owner]
     mov rsi, [rsi + PyTypeObject.tp_name]
     call rbt_append_cstr

@@ -454,9 +454,26 @@ DEF_FUNC par_escape_one, PSE_FRAME
     mov rsi, [rbp - PSE_ACC]
     cmp qword [rbp - PSE_BYTES], 0
     jne .hex_byte
+    cmp rsi, 0x10FFFF
+    ja .pe_illegal_cp
     mov rdi, [rbp - PSE_OUT]
     call par_utf8_emit
     jmp .pe_done
+.pe_illegal_cp:
+    mov rdi, rbx
+    mov rsi, [rbp - PSE_CONT]
+    mov rdx, [rbp - PSE_ESC]
+    mov rcx, [rbp - PSE_P]
+    sub rcx, rdx
+    CSTRING r8, "illegal Unicode character"
+    xor r9d, r9d
+    call par_escape_error
+    xor eax, eax
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
 .hex_byte:
     mov rdi, [rbp - PSE_OUT]
     and esi, 0xff

@@ -444,8 +444,15 @@ DEF_FUNC str_mod_impl, SM_FRAME
     pop rcx
     ret
 .sm_star_big:
-    ; A width or precision that needs GMP is nonsense, but truncating it is
-    ; still better than reading the pointer as a number.
+    ; A '*' width or precision outside signed 64-bit raises OverflowError.
+    push rdi
+    sub rsp, 8
+    extern int_fits_i64
+    call int_fits_i64
+    add rsp, 8
+    pop rdi
+    test eax, eax
+    jz .sm_prec_overflow
     call int_to_i64
     pop rcx
     ret
@@ -460,6 +467,22 @@ DEF_FUNC str_mod_impl, SM_FRAME
     jmp .sm_error
 
 .sm_dispatch:
+    ; Skip optional C length modifiers ('h', 'l', 'L'), which CPython accepts
+    ; and ignores before the conversion character (e.g. "%3ld" % 42 -> " 42").
+.sm_skip_lenmod:
+    movzx eax, byte [rbx + rcx]
+    cmp al, 'h'
+    je .sm_eat_lenmod
+    cmp al, 'l'
+    je .sm_eat_lenmod
+    cmp al, 'L'
+    jne .sm_after_lenmod
+.sm_eat_lenmod:
+    inc rcx
+    cmp rcx, r12
+    jge .sm_incomplete_format
+    jmp .sm_skip_lenmod
+.sm_after_lenmod:
     ; In bytes mode every conversion takes the spec path, so the argument is
     ; converted in exactly one place.  %% is not a conversion and takes no
     ; argument, so it stays where it was.
@@ -1190,6 +1213,12 @@ DEF_FUNC str_mod_impl, SM_FRAME
     je .sm_sc_copy_star
     cmp cl, '-'
     je .sm_sc_copy_next
+    cmp cl, 'h'
+    je .sm_sc_copy_next
+    cmp cl, 'l'
+    je .sm_sc_copy_next
+    cmp cl, 'L'
+    je .sm_sc_copy_next
     ; A '0' flag means nothing for %s and %r; CPython pads those with spaces.
     cmp cl, '0'
     jne .sm_sc_copy_keep
@@ -1345,7 +1374,10 @@ DEF_FUNC str_mod_impl, SM_FRAME
     mov rcx, [rdi + PyObject.ob_type]
     lea rdx, [rel str_type]
     cmp rcx, rdx
-    jne .sm_sc_char_int
+    je .sm_sc_char_str
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jz .sm_sc_char_int
+.sm_sc_char_str:
     cmp qword [rdi + PyStrObject.ob_length], 1
     jne .sm_sc_char_bad
     INCREF rdi
@@ -1354,27 +1386,49 @@ DEF_FUNC str_mod_impl, SM_FRAME
     jmp .sm_sc_format
 .sm_sc_char_int:
     mov rdi, [rbp-SM_VALUE]
-    call int_is_integer
+    extern obj_as_index
+    call obj_as_index           ; err: checked below
+    cmp qword [gs:ThreadState.current_exception], 0
+    je .sm_sc_char_chk
+    mov rdi, [gs:ThreadState.current_exception]
+    lea rsi, [rel exc_TypeError_type]
+    extern exc_isinstance
+    call exc_isinstance         ; err: static exception type
     test eax, eax
-    jz .sm_sc_char_bad
-    ; The range check belongs HERE rather than to builtin_chr, because the two
-    ; report it differently: chr() raises ValueError and `%c` raises
-    ; OverflowError, with a message naming the conversion.  The bytes arm just
-    ; below has always done its own for the same reason.
-    mov rdi, [rbp-SM_VALUE]
-    call int_to_i64
+    jnz .sm_sc_char_clr_bad
+    mov rdi, [gs:ThreadState.current_exception]
+    lea rsi, [rel exc_OverflowError_type]
+    call exc_isinstance         ; err: static exception type
+    test eax, eax
+    jz .sm_conv_failed
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+    jmp .sm_sc_char_range
+.sm_sc_char_clr_bad:
+    mov rdi, [gs:ThreadState.current_exception]
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+    jmp .sm_sc_char_bad
+.sm_sc_char_chk:
     test rax, rax
     js .sm_sc_char_range
     mov ecx, 0x110000
     cmp rax, rcx
     jge .sm_sc_char_range
+    mov rdi, rax
+    extern val_from_i64
+    call val_from_i64
     sub rsp, 16
-    mov rax, [rbp-SM_VALUE]
     mov [rsp], rax
     mov rdi, rsp
     mov esi, 1
     extern builtin_chr
     call builtin_chr            ; err: the range was checked above; it cannot refuse
+    mov [rsp + 8], rax
+    mov rdi, [rsp]
+    DECREF_V rdi, rcx
+    mov rax, [rsp + 8]
     add rsp, 16
     mov [rbp-SM_VALUE], rax
     mov qword [rbp-SM_OWNVAL], 1

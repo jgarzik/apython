@@ -823,7 +823,8 @@ DEF_FUNC str_search_window, SSW_FRAME
     mov rdi, [rdi + 16]             ; args[2] = start
     IS_NONE rdi, rax
     je .ssw_start_done              ; None means the default, as in CPython
-    call obj_as_index
+    extern obj_as_index_clamped
+    call obj_as_index_clamped
     ERR_M1 .ssw_fail
     mov rdi, [rbp - SSW_SELF]
     test rax, rax
@@ -841,7 +842,7 @@ DEF_FUNC str_search_window, SSW_FRAME
     mov rdi, [rdi + 24]             ; args[3] = end
     IS_NONE rdi, rax
     je .ssw_bounds_done
-    call obj_as_index
+    call obj_as_index_clamped
     ERR_M1 .ssw_fail
     mov rdi, [rbp - SSW_SELF]
     test rax, rax
@@ -2474,6 +2475,21 @@ DEF_FUNC str_repeat
     jg .positive
     xor r12d, r12d
 .positive:
+    ; Exact str * 1 preserves identity, matching CPython.
+    cmp r12, 1
+    jne .srep_alloc
+    lea rax, [rel str_type]
+    cmp [rbx + PyObject.ob_type], rax
+    jne .srep_alloc
+    mov rax, rbx
+    INCREF rax
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.srep_alloc:
 
     mov r13, [rbx + PyStrObject.ob_size]   ; r13 = str length
     mov r14, r13
