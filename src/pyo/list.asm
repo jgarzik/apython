@@ -2522,7 +2522,6 @@ END_FUNC list_inplace_repeat
 ;; Constructor: list() or list(iterable)
 ;; ============================================================================
 ; Frame layout
-LTC_LIST    equ 8       ; new list object
 LTC_ITER    equ 16      ; iterator object
 LTC_EXC     equ 24      ; current_exception on entry, to tell "raised" from
                         ; "already being handled"
@@ -2672,13 +2671,19 @@ DEF_FUNC list_type_call, LTC_FRAME
 .ltc_from_array:
     mov rdi, r13
     call list_new_filled
-    mov [rbp - LTC_LIST], rax
-    mov rdi, rax
-    mov rsi, rbx
-    mov rdx, r13
-    mov rbx, [rbp - LTC_LIST]
-    call list_extend_from_array   ; err: the list was built just above
-    mov rax, rbx
+    test r13, r13
+    jz .ltc_array_done
+    mov rdx, [rax + PyListObject.ob_item]
+    xor ecx, ecx
+.ltc_array_copy:
+    mov rsi, [rbx + rcx*8]
+    mov [rdx + rcx*8], rsi
+    INCREF_V rsi, rdi
+    inc rcx
+    cmp rcx, r13
+    jb .ltc_array_copy
+    mov [rax + PyListObject.ob_size], r13
+.ltc_array_done:
     pop r13
     pop r12
     pop rbx
