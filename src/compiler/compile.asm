@@ -2312,14 +2312,15 @@ section .text
 ;;   globals only   -> locals = globals
 ;;   both given     -> used as they are
 ;; ============================================================================
-NS_ARGS  equ 8
-NS_NARGS equ 16
-NS_GLOB  equ 24
-NS_LOC   equ 32
-NS_FRAME equ 40          ; + 1 push = 48
+NS_ARGS   equ 8
+NS_NARGS  equ 16
+NS_GLOB   equ 24
+NS_LOC    equ 32
+NS_OWNLOC equ 40
+NS_FRAME  equ 40         ; + 1 push = 48, 16-aligned
 DEF_FUNC ev_resolve_ns, NS_FRAME
     push rbx
-    mov qword [gs:ThreadState.ts_ev_locals_owned], 0
+    mov qword [rbp - NS_OWNLOC], 0
     mov [rbp - NS_ARGS], rdi
     mov [rbp - NS_NARGS], rsi
     mov qword [rbp - NS_GLOB], 0
@@ -2377,7 +2378,7 @@ DEF_FUNC ev_resolve_ns, NS_FRAME
     pop rcx
     test rax, rax
     jz .ftl_failed
-    mov [gs:ThreadState.ts_ev_locals_owned], rax
+    mov [rbp - NS_OWNLOC], rax
     mov rdx, rax
     jmp .use_frame_locals
 .ftl_failed:
@@ -2412,6 +2413,7 @@ DEF_FUNC ev_resolve_ns, NS_FRAME
 
     mov rax, [rbp - NS_GLOB]
     mov rdx, [rbp - NS_LOC]
+    mov rcx, [rbp - NS_OWNLOC]
     pop rbx
     leave
     ret
@@ -2663,7 +2665,6 @@ DEF_FUNC builtin_eval_fn, EV_FRAME
     ERR_NULL .ev_own_prop_0     ; nothing is held yet
     mov [rbp - EV_GLOB], rax
     mov [rbp - EV_LOC], rdx
-    mov rcx, [gs:ThreadState.ts_ev_locals_owned]
     mov [rbp - EV_OWNLOC], rcx
 
     mov rdi, rax
@@ -2873,7 +2874,6 @@ DEF_FUNC builtin_exec_fn, EV_FRAME
     ERR_NULL .ev_own_prop_2     ; nothing is held yet
     mov [rbp - EV_GLOB], rax
     mov [rbp - EV_LOC], rdx
-    mov rcx, [gs:ThreadState.ts_ev_locals_owned]
     mov [rbp - EV_OWNLOC], rcx
 
     mov rdi, rax

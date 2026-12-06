@@ -588,27 +588,25 @@ DEF_FUNC rt_fork, GF_FRAME
     lock and qword [rel eval_breaker], ~EB_UNLATCH_THREADING
     mov qword [rax + ThreadState.ts_next], 0
     mov qword [rax + ThreadState.ts_prev], 0
-    call alloc_reset_after_fork
-    call tracemalloc_fork_done
-    call thread_running_reset
-    call systrace_after_fork_child
-    extern monitoring_after_fork_child
-    call monitoring_after_fork_child
-    mov rdi, [gs:ThreadState.ts_self]
-    call brc_reset_after_fork
-    mov rdi, [gs:ThreadState.ts_self]
-    extern sharded_rc_reset_after_fork
-    call sharded_rc_reset_after_fork
-    call weakref_reset_after_fork
-    call stw_reset_after_fork
-    call gc_reset_after_fork
-    call subclass_reset_after_fork
     mov dword [rel type_lock], 0
     mov eax, SYS_gettid_nr
     syscall
     mov [gs:ThreadState.ts_native_id], rax
-    call faultdump_after_fork
-    call faulthandler_after_fork
+    ; Run every registered post-fork subsystem reset in table order.
+    push rbx
+    sub rsp, 8
+    lea rbx, [rel rt_fork_reset_table]
+.gf_reset_loop:
+    mov rax, [rbx]
+    test rax, rax
+    jz .gf_reset_done
+    mov rdi, [gs:ThreadState.ts_self]
+    call rax
+    add rbx, 8
+    jmp .gf_reset_loop
+.gf_reset_done:
+    add rsp, 8
+    pop rbx
 
     ; A non-main thread was created with all signals blocked; as the child's
     ; sole thread it becomes the main thread and unblocks signals.
@@ -627,6 +625,30 @@ DEF_FUNC rt_fork, GF_FRAME
     leave
     ret
 END_FUNC rt_fork
+
+section .rodata
+align 8
+extern monitoring_after_fork_child
+extern sharded_rc_reset_after_fork
+; Ordered table of post-fork child reset hooks.  Every hook receives
+; rdi = surviving ThreadState* (ignored by zero-arg hooks).
+rt_fork_reset_table:
+    dq alloc_reset_after_fork
+    dq tracemalloc_fork_done
+    dq thread_running_reset
+    dq systrace_after_fork_child
+    dq monitoring_after_fork_child
+    dq brc_reset_after_fork
+    dq sharded_rc_reset_after_fork
+    dq weakref_reset_after_fork
+    dq stw_reset_after_fork
+    dq gc_reset_after_fork
+    dq subclass_reset_after_fork
+    dq faultdump_after_fork
+    dq faulthandler_after_fork
+    dq 0
+
+section .text
 
 ;; ============================================================================
 ;; rt_blocking_call(rax = function, rdi..r9 = args) -> rax, rdx

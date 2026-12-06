@@ -881,7 +881,7 @@ DEF_FUNC_LOCAL fileio_mode_flags
     je .fmf_a
     cmp al, '+'
     je .fmf_plus
-    mov byte [gs:ThreadState.ts_io_badmode_char], al
+    movzx edx, al               ; return bad mode letter in dl
     mov rax, -2                 ; an unknown letter, which the message names
     leave
     ret
@@ -1338,12 +1338,15 @@ DEF_FUNC fileio_init_fn, FI_FRAME
     call set_exception
     jmp .fi_fail
 .fi_mode_letter:
+    push rdx
+    sub rsp, 8
     FI_DROP_MODE
     TS_LEA rdi, ts_errbuf
     lea rsi, [rel io_msg_badmode]
     mov edx, 40
     call io_copy_bounded
-    mov cl, byte [gs:ThreadState.ts_io_badmode_char]
+    add rsp, 8
+    pop rcx                     ; bad mode letter from fileio_mode_flags (dl)
     mov [rax], cl
     mov byte [rax + 1], 0
     lea rdi, [rel exc_ValueError_type]

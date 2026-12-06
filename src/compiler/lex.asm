@@ -809,7 +809,7 @@ DEF_FUNC lex_run, LR_FRAME
     ; token is emitted BETWEEN the NEWLINE and the INDENT, which is where
     ; CPython's grammar looks for it, and the line still counts as blank so
     ; the indentation stack is untouched.
-    mov byte [gs:ThreadState.ts_lex_tc_own_line], 1
+    mov r8d, 1
     call .sub_type_comment
     test eax, eax
     jnz .bl_at_eol                      ; r12 is at the end of the line already
@@ -892,7 +892,7 @@ DEF_FUNC lex_run, LR_FRAME
     ; asked for one -- the only comment this lexer ever emits.  It is
     ; recognised here rather than in the parser because the parser never sees
     ; a comment at all: everything else about them is that they are skipped.
-    mov byte [gs:ThreadState.ts_lex_tc_own_line], 0
+    xor r8d, r8d
     call .sub_type_comment
     test eax, eax
     jnz .scan                           ; r12 is at the end of the line already
@@ -979,7 +979,7 @@ DEF_FUNC lex_run, LR_FRAME
     ; any line regardless of surrounding statement syntax.
     cmp qword [rsp], TOK_TYPE_IGNORE    ; the kind, pushed above
     jne .tc_no_eol
-    cmp byte [gs:ThreadState.ts_lex_tc_own_line], 0
+    test r8d, r8d
     je .tc_rec_ignore
     cmp rcx, r13
     jae .tc_rec_ignore

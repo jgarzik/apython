@@ -1270,8 +1270,7 @@ DEF_FUNC asm_assemble, AA_FRAME
     mov rsi, r12
     call asm_kinds_bytes
     mov [rbp - AA_SPEC + CodeSpec.localspluskinds], rax
-    mov rax, [gs:ThreadState.ts_akb_nlocal_out]
-    mov [rbp - AA_SPEC + CodeSpec.nlocals], eax
+    mov [rbp - AA_SPEC + CodeSpec.nlocals], edx
 
     ; --- the exception table ---
     mov rdi, r12
@@ -1589,7 +1588,7 @@ DEF_FUNC asm_kinds_bytes, AKB_FRAME
     add rdi, 8
     call ap_malloc
     mov rbx, rax
-    mov qword [gs:ThreadState.ts_akb_nlocal_out], 0
+    xor r8d, r8d                ; nlocal counter
     xor ecx, ecx
 .fill:
     cmp rcx, r12
@@ -1630,18 +1629,24 @@ DEF_FUNC asm_kinds_bytes, AKB_FRAME
     mov [rbx + rcx], al
     test al, CO_FAST_LOCAL
     jz .fill_next
-    inc qword [gs:ThreadState.ts_akb_nlocal_out]
+    inc r8
 .fill_next:
     inc rcx
     jmp .fill
 .make:
+    push r8
+    sub rsp, 8
     mov rdi, rbx
     mov rsi, r12
     call bytes_from_data
     push rax
+    sub rsp, 8
     mov rdi, rbx
     call ap_free
+    add rsp, 8
     pop rax
+    add rsp, 8
+    pop rdx                     ; rdx = nlocal count
     pop r12
     pop rbx
     leave

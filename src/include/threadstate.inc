@@ -195,15 +195,9 @@ struc ThreadState
     .ts_mw_depth:         resq 1  ; marshal writer recursion depth
     .ts_fs_printf_pending: resq 1 ; format.asm % vs format() channel
     .ts_io_readinto_msg:  resq 1  ; io.asm readinto vs readinto1 error msg
-    .ts_io_badmode_char:  resq 1  ; io.asm invalid mode char
     .ts_gm_referents_out: resq 1  ; modules/gc.asm get_referents target list
     .ts_udn_active:       resq 1  ; unicodenorm active UdnTables*
     .ts_udn_pending_tables: resq 1 ; unicodenorm pending UdnTables*
-    .ts_ev_locals_owned:  resq 1  ; compiler eval/exec locals ownership flag
-    .ts_akb_nlocal_out:   resq 1  ; compiler assemble local count out
-    .ts_lex_tc_own_line:  resq 1  ; compiler lexer type-comment own-line flag
-    .ts_psu_what:         resq 1  ; compiler parser suite expected-what ptr
-    .ts_psu_line:         resq 1  ; compiler parser suite line number
     .ts_errbuf:           resb TS_ERRBUF_SIZE ; primary error/format scratch
     .ts_err_dyn:          resq 1  ; growable per-thread C-string error buffer (libc)
     .ts_err_dyn_cap:      resq 1  ; byte capacity of ts_err_dyn

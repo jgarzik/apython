@@ -2033,19 +2033,22 @@ DEF_FUNC psu_no_block, PNB_FRAME
     mov rdi, rax
     CSTRING rsi, "expected an indented block"
     call comp_msg_cstr
-    cmp qword [gs:ThreadState.ts_psu_what], 0
+    mov rcx, [rbp - PNB_COMP]
+    cmp qword [rcx + Comp.psu_what], 0
     je .pnb_done
     mov rdi, rax
     CSTRING rsi, " after "
     call comp_msg_cstr
     mov rdi, rax
-    mov rsi, [gs:ThreadState.ts_psu_what]
+    mov rcx, [rbp - PNB_COMP]
+    mov rsi, [rcx + Comp.psu_what]
     call comp_msg_cstr
     mov rdi, rax
     CSTRING rsi, " on line "
     call comp_msg_cstr
     mov rdi, rax
-    mov esi, [gs:ThreadState.ts_psu_line]
+    mov rcx, [rbp - PNB_COMP]
+    mov esi, [rcx + Comp.psu_line]
     call comp_msg_i64
 .pnb_done:
     add rsp, 8
