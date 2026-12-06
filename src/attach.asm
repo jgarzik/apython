@@ -346,13 +346,28 @@ DEF_FUNC_LOCAL rt_try_unlatch_threading, 16 ; + 2 pushes (rbx, r12) = 32, 16-ali
     jne .rtut_redrain
     cmp qword [gs:ThreadState.ts_brc_len], 0
     jne .rtut_redrain
-    ; Demote all sharded-RC objects back to owner-local RC before clearing rt_threaded.
+    ; Demote all sharded-RC objects back to owner-local RC and clear
+    ; rt_threaded = 0 BEFORE releasing tstate_list_lock and dropping drained
+    ; rc_promote_buf refs, so foreign-owned callables cannot re-enqueue.
     extern sharded_rc_demote_all_single
     call sharded_rc_demote_all_single
-    test rdx, rdx
-    jnz .rtut_drain_sharded
+    mov rbx, rax
+    mov r12, rdx
     xor eax, eax
     xchg [rel rt_threaded], al
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_unlock
+    test r12, r12
+    jz .rtut_done
+    mov rdi, rbx
+    mov rsi, r12
+    extern ic_qsbr_decref_buf
+    call ic_qsbr_decref_buf
+.rtut_done:
+    pop r12
+    pop rbx
+    leave
+    ret
 .rtut_unlock:
     lea rdi, [rel tstate_list_lock]
     call rt_mutex_unlock
@@ -360,16 +375,6 @@ DEF_FUNC_LOCAL rt_try_unlatch_threading, 16 ; + 2 pushes (rbx, r12) = 32, 16-ali
     pop rbx
     leave
     ret
-.rtut_drain_sharded:
-    mov rbx, rax
-    mov r12, rdx
-    lea rdi, [rel tstate_list_lock]
-    call rt_mutex_unlock
-    mov rdi, rbx
-    mov rsi, r12
-    extern ic_qsbr_decref_buf
-    call ic_qsbr_decref_buf
-    jmp .rtut_retry
 .rtut_redrain:
     lea rdi, [rel tstate_list_lock]
     call rt_mutex_unlock

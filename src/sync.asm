@@ -1251,6 +1251,34 @@ DEF_FUNC obj_decref_shared, 8           ; + 1 push (rbx) = 16, 16-aligned
     je .ods_sharded
     HG_HAPPENS_BEFORE rbx
     HG_DISABLE_CHECKING rbx, 12
+    ; Check sharded-RC promotion BEFORE dropping our reference while caller
+    ; still guarantees rbx is live (reading ob_type after decrementing is a UAF).
+    cmp byte [rel rt_threaded], 0
+    je .ods_dec
+    cmp dword [rel sharded_rc_active], SHARDED_RC_CAP
+    jae .ods_dec
+    cmp dword [rel rc_promote_len], RC_PROMOTE_CAP
+    jae .ods_dec
+    mov rax, [rbx + PyObject.ob_type]
+    test rax, rax
+    jz .ods_dec
+    test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_SHARDED_RC
+    jz .ods_dec
+    mov eax, [rbx + PyObject.ob_ref_shared]
+    mov ecx, eax
+    sar ecx, REF_SHARED_SHIFT
+    test eax, REF_MERGED_BIT
+    jnz .ods_chk_merged
+    cmp ecx, 1
+    jl .ods_dec
+    jmp .ods_do_promote
+.ods_chk_merged:
+    cmp ecx, 2
+    jl .ods_dec
+.ods_do_promote:
+    mov rdi, rbx
+    call rc_promote_enqueue
+.ods_dec:
     mov eax, [rbx + PyObject.ob_ref_shared]
 .ods_cas:
     test eax, REF_MERGED_BIT
@@ -1268,7 +1296,7 @@ DEF_FUNC obj_decref_shared, 8           ; + 1 push (rbx) = 16, 16-aligned
     mov rsi, rbx
     call brc_enqueue
     cmp eax, 2
-    jne .ods_maybe_promote
+    jne .ods_done
     HG_HAPPENS_AFTER rbx
     HG_HAPPENS_FORGET rbx
     mov rdi, rbx
@@ -1278,20 +1306,6 @@ DEF_FUNC obj_decref_shared, 8           ; + 1 push (rbx) = 16, 16-aligned
 .ods_store:
     lock cmpxchg [rbx + PyObject.ob_ref_shared], edx
     jne .ods_cas
-.ods_maybe_promote:
-    cmp byte [rel rt_threaded], 0
-    je .ods_done
-    mov rax, [rbx + PyObject.ob_type]
-    test rax, rax
-    jz .ods_done
-    test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_SHARDED_RC
-    jz .ods_done
-    cmp dword [rel sharded_rc_active], SHARDED_RC_CAP
-    jae .ods_done
-    cmp dword [rel rc_promote_len], RC_PROMOTE_CAP
-    jae .ods_done
-    mov rdi, rbx
-    call rc_promote_enqueue
 .ods_done:
     pop rbx
     leave
@@ -1308,7 +1322,7 @@ DEF_FUNC obj_decref_shared, 8           ; + 1 push (rbx) = 16, 16-aligned
     lock cmpxchg [rbx + PyObject.ob_ref_shared], edx
     jne .ods_cas
     cmp edx, REF_MERGED_BIT
-    jne .ods_maybe_promote
+    jne .ods_done
     HG_HAPPENS_AFTER rbx
     HG_HAPPENS_FORGET rbx
     mov rdi, rbx
