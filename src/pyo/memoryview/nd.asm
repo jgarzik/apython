@@ -44,13 +44,6 @@ extern snprintf
 extern tuple_new
 extern tuple_type
 
-%macro MV_LIVE_OR 2
-    test qword [%1 + PyMemoryViewObject.mv_flags], MV_FLAG_RELEASED
-    jnz %2
-    cmp qword [%1 + PyMemoryViewObject.mv_mbuf], 0
-    je %2
-%endmacro
-
 section .text
 
 ;; ============================================================================

@@ -36,15 +36,6 @@ extern PyObject_CheckBuffer
 extern str_from_cstr_heap
 extern str_type
 extern tuple_new
-;; ============================================================================
-;; MV_LIVE_OR reg, label -- go to label when the view in reg has been released
-;; ============================================================================
-%macro MV_LIVE_OR 2             ; %1 = register holding the view, %2 = label
-    test qword [%1 + PyMemoryViewObject.mv_flags], MV_FLAG_RELEASED
-    jnz %2
-    cmp qword [%1 + PyMemoryViewObject.mv_mbuf], 0
-    je %2
-%endmacro
 
 section .text
 

@@ -277,6 +277,14 @@ MV_FLAG_F_CONTIG   equ 0x0008
 MV_FLAG_ANY_CONTIG equ 0x0010
 MV_FLAG_OWNS_ARRAYS equ 0x0020
 
+; MV_LIVE_OR reg, label -- go to label when the view in reg has been released
+%macro MV_LIVE_OR 2             ; %1 = register holding the view, %2 = label
+    test qword [%1 + PyMemoryViewObject.mv_flags], MV_FLAG_RELEASED
+    jnz %2
+    cmp qword [%1 + PyMemoryViewObject.mv_mbuf], 0
+    je %2
+%endmacro
+
 ; List object
 struc PyListObject
     OB_HEAD
