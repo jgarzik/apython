@@ -2225,6 +2225,50 @@ def check_orphan_code(files):
     return bad
 
 
+UNREACH_TERM = re.compile(r'^(?:jmp|ret|ud2|RAISE\w*|DISPATCH\w*)\b')
+ANY_LABEL = re.compile(r'^\s*([.A-Za-z_][\w.]*):')
+
+
+def check_unreachable_labels(files):
+    """A local label that nothing names, placed straight after an
+    unconditional jmp/ret/RAISE/DISPATCH, heads dead code.
+
+    Nothing can reach it: control does not fall in, and no branch names it.
+    The tree had 44 such blocks, most of them arms of refactors long finished
+    -- the fat-value bool/None tags, f-string and int-subclass paths moved
+    elsewhere -- each still reading as live error handling.  A label between
+    the terminator and this one is an entry, so what follows it is live.
+    """
+    bad = []
+    for p in files:
+        src = open(p).read()
+        infn = False
+        prev = None
+        for n, line in enumerate(src.split('\n'), 1):
+            c = line.split(';', 1)[0].rstrip()
+            t = c.strip()
+            if re.match(r'^DEF_FUNC\w*\s', c):
+                infn, prev = True, None
+                continue
+            if re.match(r'^END_FUNC\b', c):
+                infn = False
+                continue
+            if not infn or not t:
+                continue
+            m = ANY_LABEL.match(c)
+            if m:
+                lab = m.group(1)
+                if (lab.startswith('.') and prev and UNREACH_TERM.match(prev)
+                        and len(re.findall(re.escape(lab) + r'\b', src)) == 1):
+                    bad.append((p, n, "unreachable label %s" % lab,
+                                "nothing jumps here and `%s` above does not"
+                                " fall through; delete the block" % prev))
+                prev = None
+                continue
+            prev = t
+    return bad
+
+
 def check_syscall_numbers(files):
     """Linux syscall numbers live in src/include/syscall.inc, once.
 
@@ -2464,6 +2508,7 @@ def main():
                 + check_unused_macros(everything, headers)
                 + check_asm_init(everything)
                 + check_orphan_code(everything)
+                + check_unreachable_labels(everything)
                 + check_syscall_numbers(everything + headers)
                 + check_hand_inlined(everything)
                 + check_narrow_exports(everything)

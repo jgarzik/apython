@@ -117,6 +117,7 @@ RULES = {
         sorted(glob.glob('%s/unused_macros/use_*.asm' % FIX)), [p]),
     'asm_init':          one(lint.check_asm_init),
     'orphan_code':       one(lint.check_orphan_code),
+    'unreachable_labels': one(lint.check_unreachable_labels),
     'syscall_numbers':   one(lint.check_syscall_numbers),
     'hand_inlined':      one(lint.check_hand_inlined),
     'narrow_exports':    one(lint.check_narrow_exports),
