@@ -1436,6 +1436,8 @@ DEF_FUNC methods_init, MI_FRAME
     ; The coroutine spells the same two cr_await and cr_suspended.
     GEN_GETSET gs_cr_await,     gen_get_yieldfrom
     GEN_GETSET gs_cr_suspended, gen_get_suspended
+    extern coro_get_origin
+    GEN_GETSET gs_cr_origin,    coro_get_origin
 
     extern coro_type
     lea rax, [rel coro_type]
@@ -2788,6 +2790,7 @@ gs_gi_yieldfrom: db "gi_yieldfrom", 0
 gs_gi_suspended: db "gi_suspended", 0
 gs_cr_await:    db "cr_await", 0
 gs_cr_suspended: db "cr_suspended", 0
+gs_cr_origin:   db "cr_origin", 0
 gs_ag_frame:    db "ag_frame", 0
 gs_ag_code:     db "ag_code", 0
 gs_ag_running:  db "ag_running", 0

@@ -843,6 +843,7 @@ struc PyGenObject
     .gi_started: resq 1      ; +80
     .gi_qualname: resq 1     ; +88: writable __qualname__ override (owned str or 0)
     .ag_running_async: resq 1 ; +96: 1 while an async gen awaitable is active
+    .cr_origin: resq 1       ; +104: origin tuple for coroutines (owned), or 0
 endstruc
 
 ; File object (for sys.stdout, sys.stderr, sys.stdin)

@@ -94,6 +94,7 @@ DEF_FUNC gen_new
     mov qword [r12 + PyGenObject.ag_finalizer], 0
     mov qword [r12 + PyGenObject.gi_qualname], 0
     mov qword [r12 + PyGenObject.ag_running_async], 0
+    mov qword [r12 + PyGenObject.cr_origin], 0
 
     mov rdi, r12
     call gc_track
@@ -106,15 +107,117 @@ DEF_FUNC gen_new
 END_FUNC gen_new
 
 ;; ============================================================================
-;; coro_new(PyFrame *frame) -> PyGenObject* (coroutine)
-;; Same as gen_new but ob_type = coro_type.
-;; rdi = frame (ownership transfers to coroutine)
+;; coro_capture_origin(rdi = caller PyFrame*, rsi = depth) -> rax = tuple or 0
+;;
+;; Captures up to `depth` (filename, lineno, funcname) tuples walking
+;; prev_frame from the caller frame, matching CPython's compute_cr_origin.
 ;; ============================================================================
-DEF_FUNC coro_new
+CCO_CALLER equ 8
+CCO_COUNT  equ 16
+CCO_OUTER  equ 24
+CCO_CUR    equ 32
+CCO_IDX    equ 40
+CCO_CODE   equ 48
+CCO_LINE   equ 56
+CCO_FRAME  equ 64           ; + 0 pushes = 64, 16-aligned
+DEF_FUNC_LOCAL coro_capture_origin, CCO_FRAME
+    mov [rbp - CCO_CALLER], rdi
+
+    ; Count frames up to depth.
+    xor ecx, ecx
+    mov rax, rdi
+.cco_count:
+    test rax, rax
+    jz .cco_counted
+    cmp rcx, rsi
+    jge .cco_counted
+    inc rcx
+    mov rax, [rax + PyFrame.prev_frame]
+    jmp .cco_count
+.cco_counted:
+    mov [rbp - CCO_COUNT], rcx
+    mov rdi, rcx
+    extern tuple_new
+    call tuple_new
+    mov [rbp - CCO_OUTER], rax
+
+    mov rax, [rbp - CCO_CALLER]
+    mov [rbp - CCO_CUR], rax
+    mov qword [rbp - CCO_IDX], 0
+.cco_fill:
+    mov rcx, [rbp - CCO_IDX]
+    cmp rcx, [rbp - CCO_COUNT]
+    jge .cco_done
+
+    mov r8, [rbp - CCO_CUR]
+    mov rdi, [r8 + PyFrame.code]
+    mov [rbp - CCO_CODE], rdi
+
+    ; Resolve line number from disp_ip (or instr_ptr fallback).
+    mov rsi, [r8 + PyFrame.disp_ip]
+    test rsi, rsi
+    jnz .cco_have_ip
+    mov rsi, [r8 + PyFrame.instr_ptr]
+.cco_have_ip:
+    test rsi, rsi
+    jz .cco_firstline
+    lea rax, [rdi + PyCodeObject.co_code]
+    sub rsi, rax
+    js .cco_firstline
+    shr rsi, 1
+    extern code_addr2line
+    call code_addr2line
+    jmp .cco_pack_line
+.cco_firstline:
+    mov eax, [rdi + PyCodeObject.co_firstlineno]
+.cco_pack_line:
+    V_PACK_I64 rax, rcx
+    mov [rbp - CCO_LINE], rax
+
+    ; Build 3-tuple (filename, lineno, funcname).
+    mov edi, 3
+    call tuple_new
+    mov r9, [rax + PyTupleObject.ob_item]
+    mov r8, [rbp - CCO_CODE]
+    mov rcx, [r8 + PyCodeObject.co_filename]
+    INCREF rcx
+    mov [r9], rcx
+    mov rcx, [rbp - CCO_LINE]
+    mov [r9 + 8], rcx
+    mov rcx, [r8 + PyCodeObject.co_name]
+    INCREF rcx
+    mov [r9 + 16], rcx
+
+    ; Store into outer tuple.
+    mov rdx, [rbp - CCO_OUTER]
+    mov rdx, [rdx + PyTupleObject.ob_item]
+    mov rcx, [rbp - CCO_IDX]
+    mov [rdx + rcx*8], rax
+
+    mov r8, [rbp - CCO_CUR]
+    mov r8, [r8 + PyFrame.prev_frame]
+    mov [rbp - CCO_CUR], r8
+    inc qword [rbp - CCO_IDX]
+    jmp .cco_fill
+
+.cco_done:
+    mov rax, [rbp - CCO_OUTER]
+    leave
+    ret
+END_FUNC coro_capture_origin
+
+;; ============================================================================
+;; coro_new(rdi = PyFrame *frame, rsi = caller PyFrame*) -> PyGenObject*
+;; Same as gen_new but ob_type = coro_type, plus optional cr_origin capture.
+;; ============================================================================
+CN_CALLER equ 8
+CN_FRAME  equ 16            ; + 2 pushes = 32, 16-aligned
+DEF_FUNC coro_new, CN_FRAME
     push rbx
     push r12
 
     mov rbx, rdi               ; rbx = frame
+    mov [rbp - CN_CALLER], rsi ; caller frame for cr_origin
 
     mov edi, PyGenObject_size
     lea rsi, [rel coro_type]
@@ -131,10 +234,7 @@ DEF_FUNC coro_new
     mov rdi, rdx
     call obj_incref
 
-    ; The name is the code object's.  "not critical" was wrong: gen_get_name
-    ; is what answers __name__ and __qualname__, so every generator and
-    ; coroutine reported None -- to inspect, to a traceback, and to asyncio,
-    ; which names a Task after the coroutine it wraps.
+    ; The name is the code object's.
     mov rcx, [rdx + PyCodeObject.co_name]
     mov [r12 + PyGenObject.gi_name], rcx
     test rcx, rcx
@@ -150,6 +250,17 @@ DEF_FUNC coro_new
     mov qword [r12 + PyGenObject.ag_finalizer], 0
     mov qword [r12 + PyGenObject.gi_qualname], 0
     mov qword [r12 + PyGenObject.ag_running_async], 0
+    mov qword [r12 + PyGenObject.cr_origin], 0
+
+    mov rsi, [gs:ThreadState.coroutine_origin_depth]
+    test rsi, rsi
+    jle .cn_no_origin
+    mov rdi, [rbp - CN_CALLER]
+    test rdi, rdi
+    jz .cn_no_origin
+    call coro_capture_origin
+    mov [r12 + PyGenObject.cr_origin], rax
+.cn_no_origin:
 
     mov rdi, r12
     call gc_track
@@ -204,6 +315,7 @@ DEF_FUNC async_gen_new
     mov qword [r12 + PyGenObject.gi_started], 0
     mov qword [r12 + PyGenObject.gi_qualname], 0
     mov qword [r12 + PyGenObject.ag_running_async], 0
+    mov qword [r12 + PyGenObject.cr_origin], 0
 
     mov rdi, r12
     call gc_track
@@ -635,12 +747,117 @@ END_FUNC gen_dealloc_close
 ;; ============================================================================
 ;; coro_warn_never_awaited(rdi = PyGenObject* coro) -> void
 ;;
-;; Formats "coroutine '<qualname>' was never awaited" and emits RuntimeWarning.
+;; Mirrors CPython's _PyErr_WarnUnawaitedCoroutine:
+;;   1. Calls warnings._warn_unawaited_coroutine(coro) when available.
+;;   2. If that raises RuntimeWarning (e.g. -Werror), prints it as unraisable
+;;      and skips the fallback. If it raises anything else (broken hook),
+;;      prints it as unraisable with coro as the object and runs the fallback.
+;;   3. Fallback formats "coroutine '<qualname>' was never awaited" and emits
+;;      RuntimeWarning, printing unraisable if that raises.
+;; Always leaves current_exception clear.
 ;; ============================================================================
-CWNA_BUF   equ 256
-CWNA_FRAME equ 256          ; + 0 pushes = 256, 16-aligned
-DEF_FUNC_LOCAL coro_warn_never_awaited, CWNA_FRAME
-    ; Choose co_qualname if set, else gi_name, else "coroutine".
+CWNA_CORO   equ 8
+CWNA_KW     equ 16
+CWNA_WARNED equ 24
+CWNA_MOD    equ 32
+CWNA_FN     equ 40
+CWNA_TMP    equ 48
+CWNA_ARG    equ 56
+CWNA_BUF    equ 320         ; 256-byte message buffer at [rbp-320 .. rbp-64)
+CWNA_FRAME  equ 320         ; + 0 pushes = 320, 16-aligned
+global coro_warn_never_awaited
+DEF_FUNC coro_warn_never_awaited, CWNA_FRAME
+    mov [rbp - CWNA_CORO], rdi
+    mov qword [rbp - CWNA_WARNED], 0
+
+    ; Park pending keyword names while importing/calling warnings.
+    mov rax, [gs:ThreadState.kw_names_pending]
+    mov [rbp - CWNA_KW], rax
+    mov qword [gs:ThreadState.kw_names_pending], 0
+
+    ; Try warnings._warn_unawaited_coroutine(coro).
+    CSTRING rdi, "warnings"
+    extern str_from_cstr_heap
+    call str_from_cstr_heap
+    mov [rbp - CWNA_TMP], rax
+    mov rdi, rax
+    xor esi, esi
+    xor edx, edx
+    extern import_module
+    call import_module          ; err: checked below after releasing name
+    mov [rbp - CWNA_MOD], rax
+    mov rdi, [rbp - CWNA_TMP]
+    call obj_decref
+    mov rax, [rbp - CWNA_MOD]
+    test rax, rax
+    jz .cwna_check_exc
+
+    CSTRING rdi, "_warn_unawaited_coroutine"
+    call str_from_cstr_heap
+    mov [rbp - CWNA_TMP], rax
+    mov rdi, [rbp - CWNA_MOD]
+    mov rsi, rax
+    extern obj_getattr_opt
+    call obj_getattr_opt        ; err: checked below after cleanup
+    mov [rbp - CWNA_FN], rax
+    mov rdi, [rbp - CWNA_TMP]
+    call obj_decref
+    mov rdi, [rbp - CWNA_MOD]
+    call obj_decref
+
+    mov rdi, [rbp - CWNA_FN]
+    test rdi, rdi
+    jz .cwna_check_exc
+
+    mov rax, [rbp - CWNA_CORO]
+    mov [rbp - CWNA_ARG], rax
+    lea rsi, [rbp - CWNA_ARG]
+    mov edx, 1
+    call obj_call_n             ; err: tested below
+    mov [rbp - CWNA_TMP], rax
+    mov rdi, [rbp - CWNA_FN]
+    DECREF_V rdi, rcx
+
+    mov rax, [rbp - CWNA_TMP]
+    test rax, rax
+    jz .cwna_call_raised
+    mov qword [rbp - CWNA_WARNED], 1
+    XDECREF_V rax, rcx
+    jmp .cwna_check_exc
+
+.cwna_call_raised:
+    ; If warnings converted the warning into RuntimeWarning, we warned.
+    mov rax, [gs:ThreadState.current_exception]
+    test rax, rax
+    jz .cwna_check_exc
+    mov rdi, [rax + PyObject.ob_type]
+    extern exc_RuntimeWarning_type
+    lea rsi, [rel exc_RuntimeWarning_type]
+    call type_is_subtype
+    test eax, eax
+    jz .cwna_check_exc
+    mov qword [rbp - CWNA_WARNED], 1
+
+.cwna_check_exc:
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .cwna_maybe_fallback
+    mov qword [gs:ThreadState.current_exception], 0
+    mov [rbp - CWNA_TMP], rdi
+    mov rsi, [rbp - CWNA_CORO]
+    call traceback_print_unraisable
+    mov rdi, [rbp - CWNA_TMP]
+    call obj_decref
+
+.cwna_maybe_fallback:
+    cmp qword [rbp - CWNA_WARNED], 0
+    jne .cwna_done
+
+    ; Fallback: choose gi_qualname, co_qualname, co_name, gi_name, or "coroutine".
+    mov rdi, [rbp - CWNA_CORO]
+    mov rsi, [rdi + PyGenObject.gi_qualname]
+    test rsi, rsi
+    jnz .cwna_have_str
     mov r8, [rdi + PyGenObject.gi_code]
     xor esi, esi
     test r8, r8
@@ -695,6 +912,19 @@ DEF_FUNC_LOCAL coro_warn_never_awaited, CWNA_FRAME
 .cwna_warn:
     extern runtime_warn
     call runtime_warn
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .cwna_done
+    mov qword [gs:ThreadState.current_exception], 0
+    mov [rbp - CWNA_TMP], rdi
+    mov rsi, [rbp - CWNA_CORO]
+    call traceback_print_unraisable
+    mov rdi, [rbp - CWNA_TMP]
+    call obj_decref
+
+.cwna_done:
+    mov rax, [rbp - CWNA_KW]
+    mov [gs:ThreadState.kw_names_pending], rax
     leave
     ret
 END_FUNC coro_warn_never_awaited
@@ -796,6 +1026,11 @@ DEF_FUNC gen_dealloc, GD_FRAME
     lea rax, [rel coro_type]
     cmp [rbx + PyObject.ob_type], rax
     jne .gd_just_free
+    mov rdi, rbx
+    extern gc_mark_finalized
+    call gc_mark_finalized
+    test eax, eax
+    jnz .gd_just_free
     INCREF rbx
     DUNDER_EXC_SAVE r12
     mov qword [gs:ThreadState.current_exception], 0
@@ -806,6 +1041,10 @@ DEF_FUNC gen_dealloc, GD_FRAME
 .gd_check_suspended:
     cmp qword [rdi + PyFrame.instr_ptr], 0
     je .gd_just_free
+    mov rdi, rbx
+    call gc_mark_finalized
+    test eax, eax
+    jnz .gd_just_free
     INCREF rbx
     ; Move any pending exception out of current_exception for the duration of
     ; cleanup (transferring ownership to r12 without adding an extra ref);
@@ -892,6 +1131,12 @@ DEF_FUNC gen_dealloc, GD_FRAME
     mov qword [rbx + PyGenObject.ag_finalizer], 0
     call obj_decref
 .gd_no_final:
+    mov rdi, [rbx + PyGenObject.cr_origin]
+    test rdi, rdi
+    jz .gd_no_origin
+    mov qword [rbx + PyGenObject.cr_origin], 0
+    call obj_decref
+.gd_no_origin:
 
     ; Free self (GC-aware)
     mov rdi, rbx
@@ -1277,7 +1522,8 @@ END_FUNC gt_throw_by_name
 ;; ============================================================================
 GT_SAVED_EXC equ 24    ; the caller's pending exception, put aside
 GT_YF        equ 32    ; the sub-iterator, when this is a delegation
-GT_FRAME equ 40            ; + 3 pushes = 64, 16-aligned
+GT_SAVED_F   equ 40    ; caller's eval_saved_r12 across delegation
+GT_FRAME equ 56            ; + 3 pushes = 80, 16-aligned
 DEF_FUNC gen_throw, GT_FRAME
     push rbx
     push r12
@@ -1311,8 +1557,14 @@ DEF_FUNC gen_throw, GT_FRAME
     test rax, rax
     jz .gt_local
     ; A delegate can re-enter the parent, directly or through another
-    ; yield from. Keep the parent running until the delegation returns.
+    ; yield from. Keep the parent running and linked onto eval_saved_r12
+    ; until the delegation returns so traceback.extract_stack() sees the full
+    ; chain.
     mov qword [rbx + PyGenObject.gi_running], 1
+    mov rax, [gs:ThreadState.eval_saved_r12]
+    mov [rbp - GT_SAVED_F], rax
+    mov [r13 + PyFrame.prev_frame], rax
+    mov [gs:ThreadState.eval_saved_r12], r13
 
     ; GeneratorExit is the exception: the child is CLOSED rather than thrown
     ; into, so its `except GeneratorExit` sees its own close.  That is
@@ -1324,16 +1576,16 @@ DEF_FUNC gen_throw, GT_FRAME
     mov rdi, [rbp - GT_YF]
     call gen_close_iter
     test eax, eax
-    jz .gt_local
+    jz .gt_unlink_local
     ; The child's cleanup raised.  CPython resumes this generator with THAT
     ; pending rather than raising GeneratorExit over the top of it, so an
     ; outer `finally` sees what actually went wrong.
-    jmp .gt_resume_throwing
+    jmp .gt_unlink_resume
 
 .gt_forward:
     mov rax, [rbp - GT_YF]
     V_TEST_PTR rax, rcx
-    ja .gt_local                    ; an immediate has no throw
+    ja .gt_unlink_local             ; an immediate has no throw
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel gen_type]
     cmp rcx, rdx
@@ -1351,7 +1603,7 @@ DEF_FUNC gen_throw, GT_FRAME
     mov rsi, r12
     call gt_throw_by_name
     test ecx, ecx
-    jnz .gt_local               ; no throw method: raise it here instead
+    jnz .gt_unlink_local        ; no throw method: raise it here instead
     jmp .gt_child_done
 
 .gt_forward_gen:
@@ -1360,6 +1612,9 @@ DEF_FUNC gen_throw, GT_FRAME
     call gen_throw
 
 .gt_child_done:
+    mov rcx, [rbp - GT_SAVED_F]
+    mov [gs:ThreadState.eval_saved_r12], rcx
+    mov qword [r13 + PyFrame.prev_frame], 0
     mov qword [rbx + PyGenObject.gi_running], 0
     test rax, rax
     jz .gt_child_finished
@@ -1372,6 +1627,18 @@ DEF_FUNC gen_throw, GT_FRAME
     pop rbx
     leave
     ret
+
+.gt_unlink_local:
+    mov rcx, [rbp - GT_SAVED_F]
+    mov [gs:ThreadState.eval_saved_r12], rcx
+    mov qword [r13 + PyFrame.prev_frame], 0
+    jmp .gt_local
+
+.gt_unlink_resume:
+    mov rcx, [rbp - GT_SAVED_F]
+    mov [gs:ThreadState.eval_saved_r12], rcx
+    mov qword [r13 + PyFrame.prev_frame], 0
+    jmp .gt_resume_throwing
 
 .gt_child_finished:
     ; The child is done.  If it RAISED, this generator is resumed in throwing
@@ -1694,14 +1961,12 @@ DEF_FUNC gen_close_iter, GCI_FRAME
 
 .gci_by_name:
     CSTRING rdi, "close"
-    extern str_from_cstr_heap
     call str_from_cstr_heap
     test rax, rax
     jz .gci_done
     mov [rbp - GCI_NAME], rax
     mov rdi, [rbp - GCI_IT]
     mov rsi, rax
-    extern obj_getattr_opt
     call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
     mov [rbp - GCI_IT], rax     ; the bound close, or 0
     mov rdi, [rbp - GCI_NAME]
@@ -1980,6 +2245,21 @@ DEF_FUNC gen_get_frame
     leave
     ret
 END_FUNC gen_get_frame
+
+;; coro_get_origin(rdi = PyGenObject*) -> rax = tuple or None (owned)
+global coro_get_origin
+DEF_FUNC coro_get_origin
+    mov rax, [rdi + PyGenObject.cr_origin]
+    test rax, rax
+    jz .cgo_none
+    INCREF rax
+    leave
+    ret
+.cgo_none:
+    LOAD_NONE rax
+    leave
+    ret
+END_FUNC coro_get_origin
 
 ;; gen_get_running(rdi = PyGenObject*) -> rax = bool singleton (owned)
 DEF_FUNC gen_get_running
@@ -2677,6 +2957,9 @@ DEF_FUNC gen_traverse, 8        ; rsp 16-aligned at the call the macros below ex
     mov rdi, [rbx + PyGenObject.ag_finalizer]
     VISIT_PTR rdi
 
+    mov rdi, [rbx + PyGenObject.cr_origin]
+    VISIT_PTR rdi
+
     ; Traverse frame localsplus if frame exists and is not currently executing.
     ; A running generator/coroutine's frame is rooted on the active call stack
     ; (cannot be unreachable garbage), and skipping it matches CPython 3.12's
@@ -2756,6 +3039,13 @@ DEF_FUNC gen_clear, 8            ; 1 pushes, so rsp is 16-aligned
     jz .gc_no_final
     call obj_decref
 .gc_no_final:
+
+    mov rdi, [rbx + PyGenObject.cr_origin]
+    mov qword [rbx + PyGenObject.cr_origin], 0
+    test rdi, rdi
+    jz .gc_no_origin
+    call obj_decref
+.gc_no_origin:
 
     ; Clear return value
     mov rdi, [rbx + PyGenObject.gi_return_value]

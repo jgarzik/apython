@@ -1656,6 +1656,7 @@ END_FUNC frameobj_getattr
 ;; traceback that has been cleared still renders its own lines.
 ;; ============================================================================
 FMC_SELF  equ 8
+FMC_GEN   equ 16
 FMC_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 DEF_FUNC frameobj_method_clear, FMC_FRAME
     cmp rsi, 1
@@ -1666,14 +1667,7 @@ DEF_FUNC frameobj_method_clear, FMC_FRAME
     ; A frame still attached to a live PyFrame is usually executing, and
     ; clearing one is refused.  A SUSPENDED GENERATOR is the exception:
     ; CPython closes it -- the finally blocks run, gi_frame becomes None, and
-    ; a later next() raises StopIteration.  It was refused here along with
-    ; everything else, and traceback.clear_frames() hid that by catching
-    ; RuntimeError.
-    ;
-    ; gen_owner says whose frame this is, and gi_running tells a suspended
-    ; generator from one that is actually on the interpreter's chain -- which
-    ; is the question CPython answers with FRAME_OWNED_BY_GENERATOR plus the
-    ; frame's state, and it needs no walk of the live frames.
+    ; a later next() raises StopIteration.
     mov rcx, [rax + PyFrameObject.f_frame]
     test rcx, rcx
     jz .fmc_detached
@@ -1682,6 +1676,20 @@ DEF_FUNC frameobj_method_clear, FMC_FRAME
     jz .fmc_executing
     cmp qword [rcx + PyGenObject.gi_running], 0
     jne .fmc_executing
+    ; Clearing the frame of a never-started coroutine emits the unawaited
+    ; RuntimeWarning before gen_close detaches gi_frame.
+    cmp qword [rcx + PyGenObject.gi_started], 0
+    jne .fmc_close_gen
+    extern coro_type
+    lea rax, [rel coro_type]
+    cmp [rcx + PyObject.ob_type], rax
+    jne .fmc_close_gen
+    mov [rbp - FMC_GEN], rcx
+    mov rdi, rcx
+    extern coro_warn_never_awaited
+    call coro_warn_never_awaited
+    mov rcx, [rbp - FMC_GEN]
+.fmc_close_gen:
     ; Close it, which is the whole of what CPython's clear() does for one.
     mov rdi, rcx
     extern gen_close
