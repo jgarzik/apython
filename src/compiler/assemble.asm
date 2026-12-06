@@ -1743,8 +1743,6 @@ AX_H     equ 56
 AX_START equ 64
 AX_FRAME equ 72          ; + 3 pushes = 96
 DEF_FUNC asm_exctab, AX_FRAME
-%ifdef COMP_DEBUG_HANDLERS
-%endif
     push rbx
     push r12
     push r13

@@ -31,7 +31,7 @@ SEEDS = frozenset(('raise_exception', 'raise_exception_obj',
                    'eval_exception_unwind'))
 
 # Macros that expand to a jump-style raise.
-RAISE_MACROS = ('RAISE', 'NO_KEYWORDS', 'NO_KEYWORDS_TP_INIT')
+RAISE_MACROS = ('RAISE',)
 # The transitional propagation: counted apart from the raises themselves,
 # because converting ONE callee adds one of these at each caller that cannot
 # return an error yet.  Both numbers end at zero outside the handlers.

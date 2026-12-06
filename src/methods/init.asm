@@ -886,10 +886,10 @@ DEF_FUNC_LOCAL set_add_operator_methods, SAOM_FRAME
     ret
 END_FUNC set_add_operator_methods
 
-;; ADD_CLASSMETHOD name, impl -- the dict is in rbx, as everywhere else here.
-;; ADD_CLASSMETHOD_N name, impl, min, max -- the same, with argument-count
-;; bounds.  A classmethod took none, so `float.fromhex()` reached an
-;; implementation that reads args[1] and read past the array.
+;; ADD_CLASSMETHOD_N name, impl, min, max -- the dict is in rbx, as
+;; everywhere else here; min and max bound the argument count.  Without them
+;; `float.fromhex()` reached an implementation that reads args[1] and read
+;; past the array.
 
 ;; methods_init() -> void (populates builtin types' tp_dict)
 MI_KEY    equ 8             ; a key str, held across a call

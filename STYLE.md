@@ -43,7 +43,7 @@ runs inside `make check`.
 | Shorter encodings (`xor`, 32-bit `mov`, `test`, `mov r32, r32`) unless `; lint: flags` | `check_encoding` | error |
 | Compile-time integer Values use `V_INT(n)` (within `[-2^50, 2^50)`), not `V_PACK_I64` | `check_const_value` | error |
 | `slot_table` rows in `src/slots.asm` targeting the same slot are adjacent | `check_slot_table` | error |
-| Outside `src/opcodes/` and `src/eval.asm`, no jump-style raises (`RAISE`, `raise_exception`, `ERR_*_JUMP`, `PUBLISH_SP`/`IP`); compiler passes only call `comp_error` | `check_raise_wall` | error |
+| Outside `src/opcodes/` and `src/eval.asm`, no jump-style raises (`RAISE`, `raise_exception`, `ERR_*_JUMP`, `PUBLISH_SP_VM`); compiler passes only call `comp_error` | `check_raise_wall` | error |
 | Every `call` to a function with `Fails:` in its docblock is checked within 3 insns (`ERR_*`) or annotated `; err: <reason>` | `check_must_check` | error |
 | A tail `jmp` to another global function comes from `DEF_FUNC_BARE` or after `leave` (unless target is in `NORETURN`) | `check_tailjumps` | error |
 | Every `ret` restores an exact mirror of the entry callee-saved pushes (`; lint: callee-saved` to opt out) | `check_callee_saved` | error |
@@ -54,6 +54,7 @@ runs inside `make check`.
 | No opcode handler writes pinned `r15` (`ThreadState*`); no non-handler invokes `*_VM` / `*_LEAF` / `LOAD_CO_NAMES` or reads `[r15 + ThreadState.*]` without setting `r15` | `check_handler_vm_regs` | error |
 | `DISPATCH` never writes `disp_ip`/`disp_sp`; `eval_hook_thunk` and every non-leaf handler execute `PUBLISH_FRAME` (or `CHECK_EVAL_SIGNALS`) before any `call`/`RAISE`/`ERR_*_JUMP`/`*_VM` decref | `check_lazy_publish` | error |
 | Functions with `;; ABI: leaf` / `;; ABI: preserve` and optional `;; Clobbers:` obey their frameless, call, and register-preservation contracts | `check_abi_contracts` | error |
+| Every `%macro` / `%define` in a header has a user somewhere in `src/` | `check_unused_macros` | error |
 
 Lint's reach depends on structure: `DEF_FUNC*` and `END_FUNC` must sit flush at
 column 0, and every function must have a matching `END_FUNC`.
@@ -506,14 +507,14 @@ explaining why the check is deferred or unnecessary.
 | `RAISE exc_type, "msg"` | Handlers only | Jump into `eval_exception_unwind` (never returns) |
 | `ERR_NULL_JUMP` / `ERR_PENDING_JUMP` / `ERR_M1_JUMP` / `ERR_DICT_*_JUMP` | Handlers only | Jump directly into `eval_exception_unwind` when callee failed |
 | `PUBLISH_FRAME [scratch]` | Handlers only | Publish `disp_ip = rbx - 2` and `disp_sp = r13` lazily before any `VPOP`, `call`, `RAISE`, or `*_VM` decref |
-| `PUBLISH_SP` / `PUBLISH_IP` | Handlers only | Sync `r13` / `rbx` into `PyFrame.disp_sp` / `disp_ip` before a `RAISE` |
+| `PUBLISH_SP_VM` | Handlers only | Sync `r13` into the running frame's `disp_sp` before a `RAISE`, when `r12` may not be that frame |
 | `DUNDER_EXC_SAVE slot` / `DUNDER_RAISED slot, .lbl` | Anywhere | Snapshot `gs:ThreadState.current_exception` and branch if a call raised a new exception |
 
 ### Handler Unwind Balance (`check_unwind_balance`) & Lazy State Publication (`check_lazy_publish`)
 
 `DISPATCH` does **not** store `PyFrame.disp_ip`/`disp_sp` on every bytecode.
 Pure-leaf handlers and specialized fast paths skip both stores completely (using
-`DECREF_V_LEAF` / `XDECREF_V_LEAF` / `DECREF_REG_LEAF` so cold refcount-zero
+`DECREF_V_LEAF` / `DECREF_OBJ_LEAF` so cold refcount-zero
 deallocs still publish `disp_ip = rbx - 2`). `eval_hook_thunk`, `CHECK_EVAL_SIGNALS`,
 and non-leaf handlers execute `PUBLISH_FRAME` before any `VPOP`, `call`, or `RAISE`.
 Once published, `eval_exception_unwind` decrefs every slot up to `disp_sp`, so a
@@ -521,8 +522,8 @@ handler that `VPOP`s operands must follow one of two rules on any `RAISE` path:
 
 - **Rule A:** Do not decref the popped operand and do not republish `r13` — the
   unwinder releases it.
-- **Rule B:** Decref (or transfer) the popped operand and immediately call
-  `PUBLISH_SP` before `RAISE`.
+- **Rule B:** Decref (or transfer) the popped operand and immediately store
+  `r13` to `[r12 + PyFrame.disp_sp]` (or `PUBLISH_SP_VM`) before `RAISE`.
 
 Never mix A and B (that double-decrefs the popped slot).
 
@@ -601,7 +602,7 @@ See `valuebox.md` for the 64-bit NaN-boxed encoding.
 | `INCREF_V value, scratch` | Any Value; no-op unless non-NULL pointer |
 | `DECREF_V value, scratch` | Any Value; NULL-safe, BRC-aware |
 | `XDECREF_V value, scratch` | Alias of `DECREF_V` for readability at nullable sites |
-| `DECREF_V_LEAF value, scratch` / `DECREF_OBJ_LEAF reg, scratch` / `DECREF_REG_LEAF reg` | Pure-leaf opcode handlers (no prior `PUBLISH_FRAME`; `r12 == PyFrame*` and `rbx == ip + 2` intact): publishes `disp_ip` only on cold refcount-zero dealloc (`DECREF_OBJ_LEAF` avoids `push`/`pop`) |
+| `DECREF_V_LEAF value, scratch` / `DECREF_OBJ_LEAF reg, scratch` | Pure-leaf opcode handlers (no prior `PUBLISH_FRAME`; `r12 == PyFrame*` and `rbx == ip + 2` intact): publishes `disp_ip` only on cold refcount-zero dealloc (`DECREF_OBJ_LEAF` avoids `push`/`pop`) |
 
 - **`INCREF` does not check for NULL or immediates.** Use `INCREF_V` for
   arbitrary Values or `call obj_incref` for nullable pointers.

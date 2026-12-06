@@ -1004,7 +1004,7 @@ UNWIND_STOP = re.compile(r'^\s*(?:DISPATCH(?:_SKIP)?\b|ret\b|jmp\b|leave\b'
                          r'|RAISE\b|SET_EXC\b|END_FUNC\b)')
 UNWIND_DECREF = re.compile(r'^\s*(?:call\s+obj_decref\b|X?DECREF_V(?:_VM|AL)?\b'
                            r'|DECREF_REG(?:_VM)?\b)')
-UNWIND_PUBLISH = re.compile(r'\[r12\s*\+\s*PyFrame\.disp_sp\]\s*,\s*r13|^\s*PUBLISH_SP(?:_VM)?\b')
+UNWIND_PUBLISH = re.compile(r'\[r12\s*\+\s*PyFrame\.disp_sp\]\s*,\s*r13|^\s*PUBLISH_SP_VM\b')
 
 
 def check_unwind_balance(files):
@@ -1221,7 +1221,7 @@ COMPILER_SETTERS = frozenset(('SET_EXC', 'FAIL', 'set_exception',
                               'exc_install', 'NO_KEYWORDS_RET',
                               'NO_KEYWORDS_TP_INIT_RET'))
 WALL_TOKEN = re.compile(r'[A-Za-z_][\w]*')
-WALL_PUBLISH = frozenset(('PUBLISH_SP', 'PUBLISH_IP', 'PUBLISH_SP_VM', 'PUBLISH_IP_VM', 'PUBLISH_FRAME'))
+WALL_PUBLISH = frozenset(('PUBLISH_SP_VM', 'PUBLISH_FRAME'))
 
 
 def check_raise_wall(files):
@@ -1240,12 +1240,11 @@ def check_raise_wall(files):
       - a function that never returns because it ends in the unwinder
         (raise_exception, raise_exception_obj, eval_exception_unwind, and
         whatever raisemap.py infers is built on them);
-      - a macro whose body does, wherever it is defined: RAISE, NO_KEYWORDS,
-        NO_KEYWORDS_TP_INIT, and any macro in an .asm or .inc that expands to
+      - a macro whose body does, wherever it is defined: RAISE, and any macro in an .asm or .inc that expands to
         one of those or to a branch into the unwinder;
       - an ERR_*_JUMP, which is a handler's way of passing a callee's
         returned error on;
-      - PUBLISH_SP or PUBLISH_IP, which tell the unwinder what a HANDLER has
+      - PUBLISH_SP_VM, which tells the unwinder what a HANDLER has
         left on the value stack and are a lie from anywhere else.
 
     Every line is read, inside a function or not and inside a %macro body or
@@ -1345,10 +1344,10 @@ def check_no_split_value(files, headers):
 
 
 VM_TS_MACROS = re.compile(
-    r'\b(INCREF_V_VM|DECREF_V_VM|XDECREF_V_VM|DECREF_V_LEAF|XDECREF_V_LEAF|'
-    r'INCREF_OBJ_VM|INCREF_VM|DECREF_VM|DECREF_REG_VM|DECREF_REG_LEAF|'
+    r'\b(INCREF_V_VM|DECREF_V_VM|XDECREF_V_VM|DECREF_V_LEAF|'
+    r'INCREF_OBJ_VM|INCREF_VM|DECREF_VM|DECREF_REG_VM|'
     r'DECREF_OBJ_VM|DECREF_OBJ_LEAF|'
-    r'CLEAR_ATTR_ERROR_PENDING_VM|PUBLISH_SP_VM|PUBLISH_IP_VM|LOAD_CO_NAMES)\b'
+    r'CLEAR_ATTR_ERROR_PENDING_VM|PUBLISH_SP_VM|LOAD_CO_NAMES)\b'
 )
 
 R15_WRITE = re.compile(
@@ -2099,6 +2098,46 @@ def check_returns_contract(files):
     return bad
 
 
+def check_unused_macros(files, headers):
+    """Forbid a %macro or %define in a header that nothing uses.
+
+    A header macro with no user is vocabulary a reader has to learn for
+    nothing, and it rots: no build ever expands it, so nothing notices when
+    the code it was written against changes.  A name is used when it appears
+    as a token in any .asm or .inc (comments stripped) other than on its own
+    definition line.  Names that a %+ paste builds (the `_R32_%+reg` family)
+    count as used when the pasted prefix appears.
+    """
+    bad = []
+    tok_re = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
+    def_re = re.compile(r'^\s*%(?:i?macro|[ix]?define)\s+([A-Za-z_][A-Za-z0-9_]*)')
+    paste_re = re.compile(r'([A-Za-z_][A-Za-z0-9_]*)\s*%\+')
+    counts = {}
+    pasted = set()
+    for p in set(files + headers + glob.glob('src/**/*.asm', recursive=True)):
+        for line in open(p):
+            code = line.split(';')[0]
+            pasted.update(paste_re.findall(code))
+            name = def_re.match(code)
+            for tok in tok_re.findall(code):
+                if name and tok == name.group(1):
+                    continue
+                counts[tok] = counts.get(tok, 0) + 1
+    for p in headers:
+        for n, line in enumerate(open(p), 1):
+            m = def_re.match(line.split(';')[0])
+            if not m:
+                continue
+            name = m.group(1)
+            if counts.get(name, 0) or any(name.startswith(x) for x in pasted):
+                continue
+            if name.endswith('_INC') or name.startswith('__'):
+                continue                # include guards
+            bad.append((p, n, "unused header macro %s" % name,
+                        "nothing expands it; delete it"))
+    return bad
+
+
 def check_duplicate_externs(files):
     """Forbid duplicate unconditional extern declarations within a single file."""
     bad = []
@@ -2182,6 +2221,7 @@ def main():
                 + check_dead_data_symbols(everything, headers)
                 + check_dead_vocab(everything, headers)
                 + check_returns_contract(everything)
+                + check_unused_macros(everything, headers)
                 + check_duplicate_externs(everything))
     for path, n, what, detail in problems:
         where = "%s:%d" % (path, n) if n else path

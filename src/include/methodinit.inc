@@ -99,10 +99,6 @@
 %endif
 %endmacro
 
-%macro ADD_CLASSMETHOD 2
-    ADD_CLASSMETHOD_N %1, %2, 0, -1
-%endmacro
-
 ; _CLASSMETHOD_INSTALL name -- wrap the builtin function in rax in a new
 ; classmethod descriptor and store it in the dict in rbx under `name`.
 ; Every push is paired, so each call below runs at an even push depth -- the

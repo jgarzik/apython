@@ -169,10 +169,6 @@
 %endif
 %endmacro
 
-%macro DECREF 1                 ; %1 = PyObject* reg (preserves all GPRs on fast path; preserves rdi on slow path)
-    _DECREF_PTR %1, RCF_KEEPRDI, gs:ThreadState.ts_tid, gs:ThreadState.ts_sharded_rc
-%endmacro
-
 ; DECREF for a register operand.  Preserves all GPRs on fast path; clobbers rdi and caller-saved regs on zero.
 %macro DECREF_REG 1
     _DECREF_PTR %1, 0, gs:ThreadState.ts_tid, gs:ThreadState.ts_sharded_rc
@@ -202,14 +198,6 @@
 ; Require r12 = PyFrame*, rbx = ip + 2.
 %macro DECREF_OBJ_LEAF 2        ; %1 = PyObject* reg, %2 = distinct 64-bit scratch
     _RC_DEC %1, %2, r15 + ThreadState.ts_tid, r15 + ThreadState.ts_sharded_rc, RCF_LEAF
-%endmacro
-
-%macro DECREF_REG_LEAF 1        ; %1 = PyObject* reg; clobbers r11 on the cold paths
-%ifidni %1, rax
-    _RC_DEC rax, r11, r15 + ThreadState.ts_tid, r15 + ThreadState.ts_sharded_rc, RCF_LEAF
-%else
-    _DECREF_PTR %1, RCF_LEAF, r15 + ThreadState.ts_tid, r15 + ThreadState.ts_sharded_rc
-%endif
 %endmacro
 
 ; Opcode dispatch - inline decode + jump (direct threading)
@@ -297,35 +285,16 @@
     mov [r12 + PyFrame.disp_sp], r13
 %endmacro
 
-; PUBLISH_SP / PUBLISH_IP -- republish the value stack top (r13) or the
-; bytecode IP (rbx) for the unwinder, from code that cannot be sure r12 is
+; PUBLISH_SP_VM -- republish the value stack top (r13) for the unwinder, from code that cannot be sure r12 is
 ; still the running frame: a helper with its own use of r12, or one reached
 ; from a handler through a call.  The running frame is found through
 ; ThreadState.eval_saved_r12, which is where the unwinder will look.  Every
 ; register and the flags' consumers are preserved; rsp moves by 8 and back.
 ; A handler that has not touched r12 writes [r12 + PyFrame.disp_sp] directly.
-%macro PUBLISH_SP 0
-    push rax
-    mov rax, [gs:ThreadState.eval_saved_r12]
-    mov [rax + PyFrame.disp_sp], r13
-    pop rax
-%endmacro
-%macro PUBLISH_IP 0
-    push rax
-    mov rax, [gs:ThreadState.eval_saved_r12]
-    mov [rax + PyFrame.disp_ip], rbx
-    pop rax
-%endmacro
 %macro PUBLISH_SP_VM 0
     push rax
     mov rax, [r15 + ThreadState.eval_saved_r12]
     mov [rax + PyFrame.disp_sp], r13
-    pop rax
-%endmacro
-%macro PUBLISH_IP_VM 0
-    push rax
-    mov rax, [r15 + ThreadState.eval_saved_r12]
-    mov [rax + PyFrame.disp_ip], rbx
     pop rax
 %endmacro
 
@@ -505,48 +474,14 @@
     call raise_exception
 %endmacro
 
-; A builtin that takes no keyword arguments at all, refusing them the way
-; CPython does.  kw_names_pending is CONSUMED either way: a builtin that
-; leaves it set hands its caller's keywords to whatever call runs next.
-;
-;   NO_KEYWORDS "set() takes no keyword arguments"
-;
-; Placed at the top of the function, before anything is popped or allocated,
-; so RAISE has nothing to release.
-%macro NO_KEYWORDS 1            ; %1 = the whole message
-    cmp qword [gs:ThreadState.kw_names_pending], 0
-    je %%no_kw
-    mov qword [gs:ThreadState.kw_names_pending], 0
-    RAISE exc_TypeError_type, %1
-%%no_kw:
-%endmacro
-
-; The same refusal, with the carve-out CPython's generated constructors carry:
-; a class that overrides __init__ absorbs the keywords itself, so only the type
-; itself and a subclass that has NOT overridden __init__ refuse them.  tuple,
-; float and frozenset are written this way; list is the odd one out and puts
-; its check in __init__ with a carve-out on __new__ instead.
-;
-;   NO_KEYWORDS_TP_INIT owner_type, "tuple() takes no keyword arguments"
-;
-; rax must hold the class being constructed.
-%macro NO_KEYWORDS_TP_INIT 2    ; %1 = the owning type, %2 = the whole message
-    cmp qword [gs:ThreadState.kw_names_pending], 0
-    je %%no_kw
-    lea rcx, [rel %1]
-    cmp rax, rcx
-    je %%refuse
-    mov rdx, [rax + PyTypeObject.tp_init]
-    cmp rdx, [rcx + PyTypeObject.tp_init]
-    jne %%no_kw
-%%refuse:
-    mov qword [gs:ThreadState.kw_names_pending], 0
-    RAISE exc_TypeError_type, %2
-%%no_kw:
-%endmacro
-
-; The returning forms of the two above: the same tests, FAIL instead of RAISE.
-; %label is the function's error exit, which answers its `Fails:` value.
+; A builtin that takes no keyword arguments refuses them the way CPython
+; does.  kw_names_pending is CONSUMED either way: a builtin that leaves it
+; set hands its caller's keywords to whatever call runs next.  The _TP_INIT
+; form carries the carve-out CPython's generated constructors have: a class
+; that overrides __init__ absorbs the keywords itself, so only the type itself
+; and a subclass that has NOT overridden __init__ refuse them (rax holds the
+; class being constructed).  %label is the function's error exit, which
+; answers its `Fails:` value.
 ;
 ;   NO_KEYWORDS_RET "set() takes no keyword arguments", .fail
 ;   NO_KEYWORDS_TP_INIT_RET owner_type, "tuple() takes no ...", .fail

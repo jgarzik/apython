@@ -44,8 +44,8 @@ Key design points:
   forms.
 - **Lazy state publication:** `DISPATCH` does **not** store `PyFrame.disp_ip`
   or `disp_sp` on every bytecode. Pure-leaf handlers and specialized fast paths
-  skip both stores, using `DECREF_V_LEAF` / `XDECREF_V_LEAF` / `DECREF_REG_LEAF`
-  so cold refcount-zero deallocs still publish `disp_ip = rbx - 2`.
+  skip both stores, using `DECREF_V_LEAF` / `DECREF_OBJ_LEAF` so
+  cold refcount-zero deallocs still publish `disp_ip = rbx - 2`.
   `eval_hook_thunk`, `CHECK_EVAL_SIGNALS`, and non-leaf handlers execute
   `PUBLISH_FRAME` before any `VPOP`, `call`, or `RAISE` (enforced statically by
   `check_lazy_publish` in `lint.py`). The unwinder reads `disp_ip`/`disp_sp`

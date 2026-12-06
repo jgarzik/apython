@@ -562,8 +562,4 @@ INT_KIND_GMP  equ 2
     _RC_DEC %1, %2, r15 + ThreadState.ts_tid, r15 + ThreadState.ts_sharded_rc, RCF_VALUE | RCF_LEAF
 %endmacro
 
-%macro XDECREF_V_LEAF 2
-    DECREF_V_LEAF %1, %2
-%endmacro
-
 %endif ; VALUE_INC
