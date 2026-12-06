@@ -1596,7 +1596,9 @@ END_FUNC sys_module_init
 ;; ============================================================================
 SGS_ARGS  equ 8
 SGS_NARGS equ 16
-SGS_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+SGS_RES   equ 24            ; __sizeof__'s result, owned until converted
+SGS_SIZE  equ 32            ; its value as a Py_ssize_t
+SGS_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 DEF_FUNC_LOCAL sys_getsizeof_func, SGS_FRAME
     test rsi, rsi
     jz .sgs_args
@@ -1615,27 +1617,53 @@ DEF_FUNC_LOCAL sys_getsizeof_func, SGS_FRAME
     ERR_PENDING .sgs_raised
     test rax, rax
     jz .sgs_no_sizeof
+    ; As CPython's _PySys_GetSizeOf: the result must be an int (no __index__,
+    ; as PyLong_AsSsize_t), it is converted as a Py_ssize_t and released, and
+    ; a negative size is refused.  A TypeError here takes the default below.
+    mov [rbp - SGS_RES], rax
+    V_IS_INT rax, rcx
+    jae .sgs_convert            ; an immediate int
+    V_TEST_PTR rax, rcx
+    ja .sgs_not_int             ; a float or other immediate
+    mov rcx, [rax + PyObject.ob_type]
+    REQUIRE_INT_TYPE rcx, rdx, .sgs_not_int
+.sgs_convert:
+    mov rdi, rax
+    call obj_as_index           ; err: -1 with a pending OverflowError, below
+    mov [rbp - SGS_SIZE], rax
+    mov rdi, [rbp - SGS_RES]
+    DECREF_V rdi, rax
+    mov rax, [rbp - SGS_SIZE]
+    cmp rax, -1
+    jne .sgs_have_size
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .sgs_raised
+.sgs_have_size:
+    test rax, rax
+    js .sgs_negative
     ; CPython adds the collector's header when the object is tracked, and
     ; test.support.check_sizeof adds it back on the other side -- so the
     ; relationship between getsizeof and __sizeof__ has to hold even where
     ; the absolute numbers cannot.
     mov rdi, [rbp - SGS_ARGS]
     mov rdi, [rdi]
-    V_TEST_PTR rdi, rcx
-    ja .sgs_ret
-    test rdi, rdi
-    jz .sgs_ret
     mov rcx, [rdi + PyObject.ob_type]
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HAVE_GC
-    jz .sgs_ret
-    mov rdi, rax
-    call int_to_i64
+    jz .sgs_box
     add rax, GC_HEAD_SIZE
+.sgs_box:
     mov rdi, rax
     call val_from_i64
-.sgs_ret:
     leave
-    ret                         ; already a Value
+    ret
+.sgs_not_int:
+    mov rdi, [rbp - SGS_RES]
+    DECREF_V rdi, rax
+    SET_EXC exc_TypeError_type, "an integer is required"
+    jmp .sgs_raised
+.sgs_negative:
+    SET_EXC exc_ValueError_type, "__sizeof__() should return >= 0"
+    jmp .sgs_raised
 .sgs_immediate:
     mov rdi, [rbp - SGS_ARGS]
     mov rdi, [rdi]

@@ -1156,6 +1156,7 @@ TP_DICT_AT_TAIL equ -1
 ; %1 = register holding the PyTypeObject*, %2 = scratch, %3 = label to take
 ; when the type is not int-like.  Both registers are preserved.
 %macro REQUIRE_INT_TYPE 3
+    extern int_type, bool_type
     lea %2, [rel int_type]
     cmp %1, %2
     je %%int_like
