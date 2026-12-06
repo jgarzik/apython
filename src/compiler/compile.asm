@@ -1190,6 +1190,7 @@ DEF_FUNC compile_source_ex, CS_FRAME
     test rax, rax
     jz .failed
     mov [rbp - CS_ROOT], rax
+    mov dword [rbx + Comp.post_parse], 1
 
     ; The symbol table has to run before anything is emitted: it is what
     ; decides whether each name is a fast local, a cell, a free variable or a
