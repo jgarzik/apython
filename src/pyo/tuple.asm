@@ -17,6 +17,7 @@ extern slice_type
 extern slice_indices
 extern ap_memcpy
 extern type_type
+extern obj_richcompare
 extern obj_richcompare_bool
 extern obj_as_index_seq
 extern recursion_limit
@@ -914,7 +915,7 @@ DEF_FUNC tuple_richcompare
     ret                         ; rax = 0, with it pending
 END_FUNC tuple_richcompare
 
-;; tuple_richcompare_inner(rdi = left, rsi = right, edx = op) -> rax = bool Value or 0
+;; tuple_richcompare_inner(rdi = left, rsi = right, edx = op) -> comparison Value or 0
 DEF_FUNC_LOCAL tuple_richcompare_inner, TRC_FRAME
     ; Verify right is a pointer and a tuple.  A subclass counts: this asked for
     ; the exact type, so T([1,2]) == T([1,2]) was False and sorted() over a
@@ -991,11 +992,9 @@ DEF_FUNC_LOCAL tuple_richcompare_inner, TRC_FRAME
     mov rcx, [rbp - TRC_RIGHT]
     mov rcx, [rcx + PyTupleObject.ob_item]
     mov rsi, [rcx + rax * 8]
+    ; Return the dunder's Value. The equality scan above uses bools.
     mov edx, [rbp - TRC_OP]
-    call obj_richcompare_bool   ; err: -1 checked below
-    cmp eax, -1
-    je .trc_error
-    RET_BOOL_RAX
+    call obj_richcompare        ; err: propagate directly
     leave
     ret
 

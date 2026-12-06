@@ -815,6 +815,7 @@ test_select_epoll
 test_select
 test_seq_repeat_errors
 test_sequence_iteration
+test_sequence_ordering_result
 test_setattr_dunder
 test_set_contains_readonly
 test_set_ctor_exc

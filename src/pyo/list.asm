@@ -20,6 +20,7 @@ extern exc_IndexError_type
 extern slice_type
 extern slice_indices_live
 extern type_type
+extern obj_richcompare
 extern obj_richcompare_bool
 extern obj_as_index_seq
 extern recursion_limit
@@ -2888,7 +2889,7 @@ section .text
 ;; ============================================================================
 ;; list_richcompare(left, right, op) -> (rax, edx)
 ;; Fails: 0?
-;; Compare two lists. Returns bool (rax, edx).
+;; Compare two lists and return the comparison Value.
 ;; Supports EQ, NE, LT, LE, GT, GE (lexicographic for ordering).
 ;; ============================================================================
 ; Comparing two structures that reach each other -- a=[]; a.append(a);
@@ -2916,7 +2917,7 @@ LRC_IDX      equ 32
 LRC_RES      equ 40
 LRC_FRAME    equ 48         ; + 0 pushes = 48, 16-aligned
 
-;; list_richcompare_inner(rdi = left, rsi = right Value, edx = op) -> rax = bool* (or 0, 0)
+;; list_richcompare_inner(rdi = left, rsi = right Value, edx = op) -> rax = comparison Value or 0
 ;; CPython's list_richcompare, followed exactly: both sizes are re-read on
 ;; every iteration because an element's __eq__ can mutate or clear either
 ;; list (bpo-38588). If the index has run off the end of what remains, the
@@ -3022,8 +3023,10 @@ DEF_FUNC_LOCAL list_richcompare_inner, LRC_FRAME
     OBJ_UNLOCK2 r8, r9
     push rdi
     push rsi
+    ; The ordering dunder's result belongs to the caller. Only the
+    ; preceding equality checks need truth coercion.
     mov edx, [rbp - LRC_OP]
-    call obj_richcompare_bool       ; err: checked below after dropping pins
+    call obj_richcompare            ; err: return the result after dropping pins
     mov [rbp - LRC_RES], rax
     pop rdi                         ; pinned rsi (rsp now 8-aligned)
     sub rsp, 8
@@ -3032,9 +3035,6 @@ DEF_FUNC_LOCAL list_richcompare_inner, LRC_FRAME
     pop rdi                         ; pinned rdi (rsp now 16-aligned)
     DECREF_V rdi, rdx
     mov rax, [rbp - LRC_RES]
-    cmp eax, -1
-    je .lrc_error
-    RET_BOOL_RAX
     leave
     ret
 .lrc_unlock_false:
