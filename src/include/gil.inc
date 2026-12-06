@@ -16,14 +16,16 @@
 %ifndef GIL_INC
 %define GIL_INC
 
-; Bits of eval_breaker, the one word the dispatch loop's checkpoints test.
+; Process-wide bits of global eval_breaker.
 EB_SIGNAL     equ 1             ; a signal arrived; the main thread runs handlers
 EB_GIL_DROP   equ 2             ; unused in free-threaded mode (no GIL)
 EB_STOP_WORLD equ 4             ; STW safepoint requested (GC / fork / shutdown)
-EB_BRC_MERGE  equ 8             ; at least one thread has queued BRC merges
-EB_GC_COLLECT equ 16            ; deferred auto-GC collection at VM safepoint
 EB_UNLATCH_THREADING equ 32     ; sole remaining thread may clear rt_threaded
 EB_RC_PROMOTE equ 64            ; promote contended shared objects to sharded RC
+
+; Per-thread bits of ThreadState.ts_eval_breaker.
+EB_BRC_MERGE  equ 8             ; this thread has queued BRC merges
+EB_GC_COLLECT equ 16            ; deferred auto-GC collection on this thread
 
 ; ALLOW_THREADS_BEGIN -- detach the calling thread (TS_STATE_DETACHED) before
 ; a call that may block.  Clobbers every caller-saved register.

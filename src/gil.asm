@@ -298,17 +298,6 @@ DEF_FUNC tstate_unlink
     mov rdx, [rax + ThreadState.ts_alloc_live]
     mov qword [rax + ThreadState.ts_alloc_live], 0
     add [rel ap_exited_live], rdx
-    cmp byte [rax + ThreadState.ts_gc_pending], 0
-    je .tu_no_gc_pend
-    mov byte [rax + ThreadState.ts_gc_pending], 0
-    extern gc_pending_threads
-    lock dec dword [rel gc_pending_threads]
-    jnz .tu_no_gc_pend
-    lock and qword [rel eval_breaker], ~EB_GC_COLLECT
-    cmp dword [rel gc_pending_threads], 0
-    je .tu_no_gc_pend
-    lock or qword [rel eval_breaker], EB_GC_COLLECT
-.tu_no_gc_pend:
     mov rdi, rax
     call stw_notify_unlink
     dec qword [rel tstate_count]
@@ -491,25 +480,14 @@ DEF_FUNC eval_breaker_slow
     leave
     jmp signal_run_pending
 .ebs_brc:
-    test qword [rel eval_breaker], EB_BRC_MERGE
+    test qword [gs:ThreadState.ts_eval_breaker], EB_BRC_MERGE
     jz .ebs_gc
     mov rdi, [gs:ThreadState.ts_self]
-    cmp qword [rdi + ThreadState.ts_brc_len], 0
-    je .ebs_gc
     call brc_drain_thread
 .ebs_gc:
-    test qword [rel eval_breaker], EB_GC_COLLECT
+    test qword [gs:ThreadState.ts_eval_breaker], EB_GC_COLLECT
     jz .ebs_unlatch
-    cmp byte [gs:ThreadState.ts_gc_pending], 0
-    je .ebs_unlatch
-    mov byte [gs:ThreadState.ts_gc_pending], 0
-    lock dec dword [rel gc_pending_threads]
-    jnz .ebs_gc_run
-    lock and qword [rel eval_breaker], ~EB_GC_COLLECT
-    cmp dword [rel gc_pending_threads], 0
-    je .ebs_gc_run
-    lock or qword [rel eval_breaker], EB_GC_COLLECT
-.ebs_gc_run:
+    lock and qword [gs:ThreadState.ts_eval_breaker], ~EB_GC_COLLECT
     extern gc_enabled
     extern gc_collecting
     extern gc_collect_gen

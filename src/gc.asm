@@ -134,9 +134,6 @@ gc_stat_counters: times 9 dq 0
 
 global gc_collecting        ; reentrancy + mutual-exclusion guard for collection
 gc_collecting:  dq 0
-global gc_pending_threads   ; count of threads with ThreadState.ts_gc_pending == 1
-gc_pending_threads: dd 0
-                dd 0
 
 gc_reachable_sentinel: dq 0 ; set by gc_collect_gen before phase 4 / res4
 
@@ -186,8 +183,7 @@ DEF_FUNC_BARE gc_reset_after_fork
     cmp edx, GC_NSHARDS
     jb .graf_loop
     mov qword [rel gc_collecting], 0
-    mov dword [rel gc_pending_threads], 0
-    mov byte [gs:ThreadState.ts_gc_pending], 0
+    lock and qword [gs:ThreadState.ts_eval_breaker], ~EB_GC_COLLECT
     ret
 END_FUNC gc_reset_after_fork
 
@@ -431,18 +427,19 @@ DEF_FUNC_BARE gc_track
     je .gt_done
     cmp qword [rel gc_collecting], 0
     jne .gt_done
-    cmp byte [gs:ThreadState.ts_gc_pending], 0
-    jne .gt_done
+    test qword [gs:ThreadState.ts_eval_breaker], EB_GC_COLLECT
+    jnz .gt_done
 
     ; Never run stw_stop_world() synchronously from gc_track() while threaded:
     ; the caller may hold a leaf OBJ_LOCK (e.g. list_copy, list_slice), which
     ; would ABBA-deadlock with an attached thread waiting on that same lock.
-    ; Defer auto-GC to THIS thread's next VM safepoint (ts_gc_pending) so
-    ; peer threads returning from lock.acquire() never steal our GC trigger.
-    mov byte [gs:ThreadState.ts_gc_pending], 1
-    lock inc dword [rel gc_pending_threads]
-    extern eval_breaker
-    lock or qword [rel eval_breaker], EB_GC_COLLECT
+    ; Defer auto-GC to THIS thread's next VM safepoint via ts_eval_breaker.
+%ifdef HELGRIND
+    mov rax, [gs:ThreadState.ts_self]
+    lea rax, [rax + ThreadState.ts_eval_breaker]
+    HG_DISABLE_CHECKING rax, 8
+%endif
+    lock or qword [gs:ThreadState.ts_eval_breaker], EB_GC_COLLECT
     jmp .gt_done
 
 .gt_unlock_already:

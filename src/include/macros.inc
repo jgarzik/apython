@@ -583,8 +583,9 @@
 ; them.
 %macro CHECK_EVAL_SIGNALS 0
     extern eval_breaker
-    cmp qword [rel eval_breaker], 0
-    je %%no_signals
+    mov rax, [rel eval_breaker]
+    or rax, [r15 + ThreadState.ts_eval_breaker]
+    jz %%no_signals
     mov [r12 + PyFrame.disp_ip], rbx
     mov [r12 + PyFrame.disp_sp], r13
     extern eval_breaker_slow

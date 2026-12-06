@@ -75,8 +75,6 @@ alignb 64
 global brc_buckets
 brc_buckets:    resb (BRC_NBUCKETS * BRC_BUCKET_STRIDE)
 alignb 64
-brc_pending_total: resq 1
-alignb 64
 ; Global leaf lock serializing cold IC installs and one-shot code_quicken.
 global ic_spec_lock
 ic_spec_lock:   resd 1
@@ -131,7 +129,6 @@ DEF_FUNC_BARE rt_enable_threading
     HG_DISABLE_CHECKING_SYM eval_breaker, 8
     HG_DISABLE_CHECKING_SYM stw_requested, 4
     HG_DISABLE_CHECKING_SYM stw_remaining, 4
-    HG_DISABLE_CHECKING_SYM brc_pending_total, 8
     HG_DISABLE_CHECKING_SYM rt_next_tid, 4
     HG_DISABLE_CHECKING_SYM dict_version_clock, 8
     HG_DISABLE_CHECKING_SYM sharded_rc_active, 4
@@ -1070,8 +1067,11 @@ DEF_FUNC brc_enqueue, BE_FRAME
     mov rdx, [rbp - BE_OBJ]
     mov [rax + rcx*8], rdx
     inc qword [rbx + ThreadState.ts_brc_len]
-    lock inc qword [rel brc_pending_total]
-    lock or qword [rel eval_breaker], EB_BRC_MERGE
+%ifdef HELGRIND
+    lea rax, [rbx + ThreadState.ts_eval_breaker]
+    HG_DISABLE_CHECKING rax, 8
+%endif
+    lock or qword [rbx + ThreadState.ts_eval_breaker], EB_BRC_MERGE
 
     mov rdi, r12
     call rt_mutex_unlock
@@ -1142,20 +1142,14 @@ DEF_FUNC brc_take_queue
     mov qword [rbx + ThreadState.ts_brc_buf], 0
     mov qword [rbx + ThreadState.ts_brc_len], 0
     mov qword [rbx + ThreadState.ts_brc_cap], 0
+%ifdef HELGRIND
+    lea rcx, [rbx + ThreadState.ts_eval_breaker]
+    HG_DISABLE_CHECKING rcx, 8
+%endif
+    lock and qword [rbx + ThreadState.ts_eval_breaker], ~EB_BRC_MERGE
     mov rbx, rax
     mov rdi, r12
     call rt_mutex_unlock
-    mov rdx, [r13]
-    neg rdx
-    mov rax, rdx
-    lock xadd [rel brc_pending_total], rax
-    add rax, rdx
-    jnz .btq_ret
-    lock and qword [rel eval_breaker], ~EB_BRC_MERGE
-    cmp qword [rel brc_pending_total], 0
-    je .btq_ret
-    lock or qword [rel eval_breaker], EB_BRC_MERGE
-.btq_ret:
     mov rax, rbx
     add rsp, 8
     pop r13
@@ -1164,6 +1158,11 @@ DEF_FUNC brc_take_queue
     leave
     ret
 .btq_empty:
+%ifdef HELGRIND
+    lea rcx, [rbx + ThreadState.ts_eval_breaker]
+    HG_DISABLE_CHECKING rcx, 8
+%endif
+    lock and qword [rbx + ThreadState.ts_eval_breaker], ~EB_BRC_MERGE
     mov rdi, r12
     call rt_mutex_unlock
     xor eax, eax
@@ -1191,14 +1190,9 @@ DEF_FUNC brc_reset_after_fork
     mov ecx, (BRC_NBUCKETS * BRC_BUCKET_STRIDE) / 8
     rep stosq
     mov qword [rbx + ThreadState.ts_brc_hash_next], 0
-    mov qword [rel brc_pending_total], 0
-    mov rax, [rbx + ThreadState.ts_brc_len]
-    test rax, rax
-    jz .braf_clear_eb
-    mov [rel brc_pending_total], rax
-    jmp .braf_reg
-.braf_clear_eb:
-    lock and qword [rel eval_breaker], ~EB_BRC_MERGE
+    cmp qword [rbx + ThreadState.ts_brc_len], 0
+    jne .braf_reg
+    lock and qword [rbx + ThreadState.ts_eval_breaker], ~EB_BRC_MERGE
 .braf_reg:
     mov dword [rel rt_tid_lock], 0
     mov qword [rel rt_tid_free_len], 0
@@ -1684,7 +1678,6 @@ DEF_FUNC brc_drain_all_stw, BDA_FRAME
     mov r15, [r15 + ThreadState.ts_next]
     jmp .bda_ts_loop
 .bda_done:
-    lock and qword [rel eval_breaker], ~EB_BRC_MERGE
     mov rax, [rbp - BDA_BUF]
     mov rdx, [rbp - BDA_LEN]
     pop r15
@@ -1942,7 +1935,7 @@ END_FUNC stw_stop_world
 ;; ============================================================================
 global stw_start_world
 DEF_FUNC stw_start_world
-    cmp byte [rel rt_threaded], 0
+    cmp qword [rel stw_owner_ts], 0
     je .srw_done
     lea rdi, [rel tstate_list_lock]
     call rt_mutex_lock
@@ -1983,7 +1976,8 @@ DEF_FUNC_BARE stw_reset_after_fork
     xor eax, eax
     mov ecx, (IC_READ_LOCK_CNT * IC_READ_LOCK_STRIDE) / 8
     rep stosq
-    lock and qword [rel eval_breaker], ~(EB_STOP_WORLD | EB_GC_COLLECT)
+    lock and qword [rel eval_breaker], ~EB_STOP_WORLD
+    lock and qword [gs:ThreadState.ts_eval_breaker], ~EB_GC_COLLECT
     ret
 END_FUNC stw_reset_after_fork
 
