@@ -29,7 +29,6 @@
 %include "object.inc"
 %include "attach.inc"
 
-ASM_INIT
 
 extern none_singleton
 extern dict_new

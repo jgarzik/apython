@@ -12,7 +12,6 @@
 %include "object.inc"
 %include "threadstate.inc"
 
-ASM_INIT
 
 extern XML_ErrorString
 extern XML_ExpatVersion

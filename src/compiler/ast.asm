@@ -1082,4 +1082,3 @@ DEF_FUNC arena_free
     ret
 END_FUNC arena_free
 
-ASM_INIT

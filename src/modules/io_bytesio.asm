@@ -12,7 +12,6 @@
 %include "object.inc"
 
 %include "io.inc"
-ASM_INIT
 
 ; --- from io.asm, the half this came out of ---
 extern dict_set_str

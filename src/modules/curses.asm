@@ -9,7 +9,6 @@
 %include "threadstate.inc"
 %include "sync.inc"
 
-ASM_INIT
 
 CF_S8 equ 8
 CF_S16 equ 16

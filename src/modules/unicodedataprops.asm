@@ -12455,4 +12455,4 @@ udp_numeric_table:
 global udp_numeric_count
 udp_numeric_count: dq 1912
 
-ASM_INIT
+section .text

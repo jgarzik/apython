@@ -31,7 +31,6 @@
 %include "opcodes.inc"
 %include "value.inc"
 
-ASM_INIT
 
 extern dict_new
 extern dict_set

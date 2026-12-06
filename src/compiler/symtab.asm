@@ -3237,4 +3237,4 @@ sym_class_name: db "__class__", 0
 global sym_classdict_name
 sym_classdict_name: db "__classdict__", 0
 
-ASM_INIT
+section .text

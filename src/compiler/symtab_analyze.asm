@@ -1509,4 +1509,3 @@ DEF_FUNC sym_lp_free_index, 8
     ret
 END_FUNC sym_lp_free_index
 
-ASM_INIT

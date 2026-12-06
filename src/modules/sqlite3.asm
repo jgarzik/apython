@@ -18,7 +18,6 @@
 %include "attach.inc"
 %include "sqlite3.inc"
 
-ASM_INIT
 
 extern dict_new
 extern dict_set_str

@@ -41,7 +41,6 @@
 %include "object.inc"
 %include "pyexpat.inc"
 
-ASM_INIT
 
 extern dict_get
 extern dict_set

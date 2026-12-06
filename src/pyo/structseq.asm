@@ -36,7 +36,6 @@
 %include "macros.inc"
 %include "object.inc"
 
-ASM_INIT
 
 extern none_singleton
 extern ap_malloc

@@ -20,7 +20,6 @@
 %include "attach.inc"
 %include "sync.inc"
 
-ASM_INIT
 
 extern pause
 extern mallopt

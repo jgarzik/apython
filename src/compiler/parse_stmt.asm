@@ -2803,7 +2803,7 @@ augop_table:
     dd TOK_ATEQUAL,          NB_INPLACE_MATRIX_MULTIPLY
     dd -1, 0
 
-ASM_INIT
+section .text
 
 section .rodata
 ps_type_kw: db "type", 0

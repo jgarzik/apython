@@ -6,7 +6,6 @@
 %include "threadstate.inc"
 %include "value.inc"
 
-ASM_INIT
 
 extern ap_malloc
 extern ap_realloc

@@ -2123,4 +2123,3 @@ DEF_FUNC asm_check_labels, CL_FRAME
     ret
 END_FUNC asm_check_labels
 
-ASM_INIT

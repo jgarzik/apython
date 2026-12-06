@@ -345,4 +345,3 @@ DEF_FUNC load_build_class_lookup, LBC_FRAME
     ret
 END_FUNC load_build_class_lookup
 
-ASM_INIT

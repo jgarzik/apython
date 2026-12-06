@@ -13,7 +13,6 @@
 %include "object.inc"
 %include "threadstate.inc"
 
-ASM_INIT
 
 extern add_method_to_dict_checked
 extern ap_free

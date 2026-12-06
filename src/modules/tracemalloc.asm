@@ -7,7 +7,6 @@
 %include "object.inc"
 %include "opcodes.inc"
 
-ASM_INIT
 
 extern ap_malloc_raw, ap_free_raw, ap_realloc_raw
 extern ap_memcpy

@@ -55,6 +55,7 @@ runs inside `make check`.
 | `DISPATCH` never writes `disp_ip`/`disp_sp`; `eval_hook_thunk` and every non-leaf handler execute `PUBLISH_FRAME` (or `CHECK_EVAL_SIGNALS`) before any `call`/`RAISE`/`ERR_*_JUMP`/`*_VM` decref | `check_lazy_publish` | error |
 | Functions with `;; ABI: leaf` / `;; ABI: preserve` and optional `;; Clobbers:` obey their frameless, call, and register-preservation contracts | `check_abi_contracts` | error |
 | Every `%macro` / `%define` in a header has a user somewhere in `src/` | `check_unused_macros` | error |
+| No explicit `ASM_INIT` in an `.asm` (`macros.inc` runs it); write `section .text` | `check_asm_init` | error |
 
 Lint's reach depends on structure: `DEF_FUNC*` and `END_FUNC` must sit flush at
 column 0, and every function must have a matching `END_FUNC`.
@@ -87,8 +88,8 @@ extern exc_TypeError_type
 section .text
 ```
 
-In `src/compiler/`, `compiler.inc` is the last include and the final line is a
-bare `ASM_INIT`.
+In `src/compiler/`, `compiler.inc` is the last include. `macros.inc` runs
+`ASM_INIT` itself; no file invokes it again.
 
 Two accepted relaxations:
 
@@ -97,7 +98,7 @@ Two accepted relaxations:
   the top.
 - **Interleaved data:** A function may be followed by its `.rodata`/`.data` and
   then more code, provided an explicit `section .text` precedes the next
-  function. Never rely on `ASM_INIT` to switch back to `.text`.
+  function.
 
 ## Opcode Handler Files
 

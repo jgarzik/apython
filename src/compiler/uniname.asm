@@ -635,4 +635,3 @@ DEF_FUNC uniname_name, UNN_FRAME
     ret
 END_FUNC uniname_name
 
-ASM_INIT

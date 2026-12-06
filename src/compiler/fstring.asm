@@ -1651,4 +1651,3 @@ DEF_FUNC par_fstring_debug_text, 128    ; the Buf at FD_BUF is 32 of it
     ret
 END_FUNC par_fstring_debug_text
 
-ASM_INIT

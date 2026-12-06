@@ -338,7 +338,6 @@ DEF_FUNC_BARE lex_str_prefix
     ret
 END_FUNC lex_str_prefix
 
-ASM_INIT
 
 
 ;; ============================================================================

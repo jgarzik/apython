@@ -24,7 +24,6 @@
 %include "attach.inc"
 %include "posixpath.inc"
 
-ASM_INIT
 
 ; --- from io_bytesio.asm ---
 extern dict_set

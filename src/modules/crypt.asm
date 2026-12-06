@@ -9,7 +9,6 @@
 %include "attach.inc"
 %include "sync.inc"
 
-ASM_INIT
 
 extern ap_free
 extern ap_malloc

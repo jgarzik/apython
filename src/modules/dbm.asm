@@ -21,7 +21,6 @@
 %include "sync.inc"
 %include "posixpath.inc"
 
-ASM_INIT
 
 ; --- runtime / allocator / objects ---
 extern ap_free

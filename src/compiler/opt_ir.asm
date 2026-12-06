@@ -2200,4 +2200,3 @@ DEF_FUNC_LOCAL opt_locals, OL_FRAME
     ret
 END_FUNC opt_locals
 
-ASM_INIT

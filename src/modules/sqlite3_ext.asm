@@ -6,7 +6,6 @@
 %include "attach.inc"
 %include "sqlite3.inc"
 
-ASM_INIT
 
 extern sq_db_table
 extern sq_blob_table

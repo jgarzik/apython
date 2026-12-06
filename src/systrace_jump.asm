@@ -8,7 +8,6 @@
 %include "object.inc"
 %include "opcodes.inc"
 
-ASM_INIT
 
 extern ap_malloc
 extern ap_free

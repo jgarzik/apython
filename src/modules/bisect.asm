@@ -10,7 +10,6 @@
 %include "object.inc"
 %include "threadstate.inc"
 
-ASM_INIT
 
 extern builtin_len
 extern dict_new

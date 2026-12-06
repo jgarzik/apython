@@ -1519,7 +1519,6 @@ DEF_FUNC_LOCAL par_pattern_value_expr, PV_FRAME
     ret
 END_FUNC par_pattern_value_expr
 
-ASM_INIT
 
 section .rodata
 pm_match_kw: db "match", 0

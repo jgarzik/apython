@@ -15,7 +15,6 @@
 %include "threadstate.inc"
 %include "sync.inc"
 
-ASM_INIT
 
 ; --- runtime / objects ---
 extern ap_free

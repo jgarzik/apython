@@ -2139,7 +2139,6 @@ DEF_FUNC_LOCAL cg_e_comp_inlined, CI_FRAME
     ret
 END_FUNC cg_e_comp_inlined
 
-ASM_INIT
 
 section .text
 

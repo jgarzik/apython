@@ -50,7 +50,6 @@
 %include "object.inc"
 %include "opcodes.inc"
 
-ASM_INIT
 
 extern obj_call_n
 extern method_type

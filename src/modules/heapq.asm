@@ -19,7 +19,6 @@
 %include "object.inc"
 %include "threadstate.inc"
 
-ASM_INIT
 
 extern builtin_func_new_checked
 extern dict_new

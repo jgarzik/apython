@@ -3170,4 +3170,4 @@ cg_star_name: db "*", 0
 section .rodata
 cg_annotations_dunder: db "__annotations__", 0
 
-ASM_INIT
+section .text

@@ -3150,7 +3150,7 @@ cg_expr_table:
     dq 0                ; 30 AST_COMPREHENSION
     times (AST_COUNT - 31) dq 0
 
-ASM_INIT
+section .text
 
 section .rodata
 cg_qn_empty:  db "", 0

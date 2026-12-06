@@ -23,7 +23,6 @@
 %include "object.inc"
 %include "attach.inc"
 
-ASM_INIT
 extern none_singleton
 extern ap_malloc
 extern ap_free

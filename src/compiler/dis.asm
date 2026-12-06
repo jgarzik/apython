@@ -394,4 +394,3 @@ DEF_FUNC code_dump_all, DA_FRAME
     ret
 END_FUNC code_dump_all
 
-ASM_INIT

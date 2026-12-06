@@ -9,7 +9,6 @@
 %include "threadstate.inc"
 %include "sync.inc"
 
-ASM_INIT
 
 extern pthread_create
 extern pthread_join

@@ -3005,4 +3005,4 @@ section .rodata
 ev_builtins_name: db "__builtins__", 0
 ev_string_name:   db "<string>", 0
 
-ASM_INIT
+section .text

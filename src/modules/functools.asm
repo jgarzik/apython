@@ -11,7 +11,6 @@
 %include "threadstate.inc"
 %include "sync.inc"
 
-ASM_INIT
 
 extern add_class_getitem
 extern add_method_to_dict_checked

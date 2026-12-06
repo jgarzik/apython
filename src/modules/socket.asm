@@ -22,7 +22,6 @@
 %include "value.inc"
 %include "eventloop.inc"
 
-ASM_INIT
 
 extern dict_set_str
 extern dict_new

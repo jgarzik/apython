@@ -14,7 +14,6 @@
 %include "opcodes.inc"
 %include "compiler.inc"
 
-ASM_INIT
 
 extern _bytes_decode_impl
 extern ap_free

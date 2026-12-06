@@ -34,7 +34,6 @@
 %include "attach.inc"
 %include "sync.inc"
 
-ASM_INIT
 
 extern none_singleton
 extern bool_true

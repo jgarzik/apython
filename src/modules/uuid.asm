@@ -11,7 +11,6 @@
 %include "attach.inc"
 %include "sync.inc"
 
-ASM_INIT
 
 extern builtin_func_new_checked
 extern bytes_from_data

@@ -1208,4 +1208,4 @@ cm_n_nan:      db "nan", 0
 cm_n_infj:     db "infj", 0
 cm_n_nanj:     db "nanj", 0
 
-ASM_INIT
+section .text

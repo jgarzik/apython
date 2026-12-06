@@ -29,7 +29,6 @@
 %include "macros.inc"
 %include "object.inc"
 
-ASM_INIT
 
 extern dict_new
 extern module_new

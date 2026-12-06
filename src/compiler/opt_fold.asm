@@ -1694,4 +1694,3 @@ DEF_FUNC ast_fold, AF_FRAME
     ret
 END_FUNC ast_fold
 
-ASM_INIT

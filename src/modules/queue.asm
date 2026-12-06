@@ -13,7 +13,6 @@
 %include "sync.inc"
 %include "attach.inc"
 
-ASM_INIT
 
 extern __errno_location
 extern add_class_getitem

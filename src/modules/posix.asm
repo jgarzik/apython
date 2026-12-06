@@ -33,7 +33,6 @@ extern dict_set_str
 extern posix_path_arg
 %include "posixpath.inc"
 
-ASM_INIT
 
 extern ap_malloc
 extern ap_free

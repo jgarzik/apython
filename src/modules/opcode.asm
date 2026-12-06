@@ -11,7 +11,6 @@
 %include "object.inc"
 %include "threadstate.inc"
 
-ASM_INIT
 
 extern bool_false
 extern bool_true

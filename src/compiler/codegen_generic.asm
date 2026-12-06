@@ -35,7 +35,6 @@ extern obj_incref
 extern str_from_cstr_heap
 extern sym_finalize
 
-ASM_INIT
 section .text
 
 ;; ============================================================================

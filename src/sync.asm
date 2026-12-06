@@ -8,7 +8,6 @@
 %include "sync.inc"
 %include "helgrind.inc"
 
-ASM_INIT
 
 extern dict_version_clock
 extern eval_breaker

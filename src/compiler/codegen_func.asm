@@ -3245,4 +3245,4 @@ cg_doc_dunder:      db "__doc__", 0
 
 cg_lambda_name: db "<lambda>", 0
 
-ASM_INIT
+section .text

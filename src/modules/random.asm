@@ -933,4 +933,4 @@ rc_n_seed_words: db "seed_words", 0
 rc_n_getstate:   db "getstate", 0
 rc_n_setstate:   db "setstate", 0
 
-ASM_INIT
+section .text

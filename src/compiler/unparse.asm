@@ -2184,4 +2184,4 @@ unp_cmp_strs:
     dq unp_cmp_gt, unp_cmp_ge, unp_cmp_in, unp_cmp_notin
     dq unp_cmp_is, unp_cmp_isnot
 
-ASM_INIT
+section .text

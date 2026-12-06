@@ -8,7 +8,6 @@
 %include "object.inc"
 %include "threadstate.inc"
 
-ASM_INIT
 
 extern ap_malloc
 extern ap_realloc

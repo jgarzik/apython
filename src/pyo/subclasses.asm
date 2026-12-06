@@ -32,7 +32,6 @@
 %include "object.inc"
 %include "value.inc"
 
-ASM_INIT
 
 extern dict_get_str
 extern dict_set_str

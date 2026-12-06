@@ -29,7 +29,6 @@
 %include "threadstate.inc"
 %include "opcodes.inc"
 
-ASM_INIT
 extern dict_get
 extern dict_set
 extern dict_set_str

@@ -2280,4 +2280,3 @@ DEF_FUNC cg_s_asyncfor, AF_FRAME
     ret
 END_FUNC cg_s_asyncfor
 
-ASM_INIT

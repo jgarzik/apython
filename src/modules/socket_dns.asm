@@ -10,7 +10,6 @@
 %include "attach.inc"
 %include "value.inc"
 
-ASM_INIT
 
 extern dict_set_str
 extern str_from_cstr_heap

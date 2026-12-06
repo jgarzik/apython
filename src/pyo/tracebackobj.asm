@@ -9,7 +9,6 @@
 %include "object.inc"
 %include "value.inc"
 
-ASM_INIT
 
 extern gc_alloc
 extern gc_track

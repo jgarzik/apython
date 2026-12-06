@@ -1077,4 +1077,3 @@ DEF_FUNC cg_call_args_only, CA_FRAME
     ret
 END_FUNC cg_call_args_only
 
-ASM_INIT

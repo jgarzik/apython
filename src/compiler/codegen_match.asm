@@ -1545,4 +1545,3 @@ DEF_FUNC_LOCAL cg_pat_keys, PY2_FRAME
     ret
 END_FUNC cg_pat_keys
 
-ASM_INIT

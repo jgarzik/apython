@@ -5,7 +5,6 @@
 %include "macros.inc"
 %include "object.inc"
 
-ASM_INIT
 
 extern code_addr2line, sys_write, sys_mmap
 extern gc_collecting

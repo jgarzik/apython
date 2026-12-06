@@ -17,7 +17,6 @@
 %include "attach.inc"
 %include "sync.inc"
 
-ASM_INIT
 
 extern add_new_staticmethod
 extern ap_strlen

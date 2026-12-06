@@ -5,7 +5,6 @@
 %include "object.inc"
 %include "attach.inc"
 
-ASM_INIT
 
 extern faultdump_dump, faultdump_refresh, faultdump_write
 extern eval_hooks_set, eval_hook_mask

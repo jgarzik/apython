@@ -2139,6 +2139,21 @@ def check_unused_macros(files, headers):
     return bad
 
 
+def check_asm_init(files):
+    """Forbid an explicit ASM_INIT: macros.inc invokes it once for every file.
+
+    A second invocation only switches to .text, so it reads as setup it is
+    not; write `section .text` when that is what is meant.
+    """
+    bad = []
+    for p in files:
+        for n, line in enumerate(open(p), 1):
+            if re.match(r'^\s*ASM_INIT\s*(;.*)?$', line):
+                bad.append((p, n, "explicit ASM_INIT",
+                            "macros.inc already runs it; use `section .text`"))
+    return bad
+
+
 def check_duplicate_externs(files):
     """Forbid duplicate unconditional extern declarations within a single file."""
     bad = []
@@ -2223,6 +2238,7 @@ def main():
                 + check_dead_vocab(everything, headers)
                 + check_returns_contract(everything)
                 + check_unused_macros(everything, headers)
+                + check_asm_init(everything)
                 + check_duplicate_externs(everything))
     for path, n, what, detail in problems:
         where = "%s:%d" % (path, n) if n else path

@@ -10,7 +10,6 @@
 %include "attach.inc"
 %include "sync.inc"
 
-ASM_INIT
 
 extern ap_strlen
 extern builtin_func_new

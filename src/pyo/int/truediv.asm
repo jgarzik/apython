@@ -9,7 +9,6 @@
 %include "macros.inc"
 %include "object.inc"
 
-ASM_INIT
 
 extern int_binop_unpack
 extern exc_ZeroDivisionError_type

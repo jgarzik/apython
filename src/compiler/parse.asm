@@ -3544,7 +3544,6 @@ DEF_FUNC in_walrus, IW_FRAME
 END_FUNC in_walrus
 extern prule_table
 
-ASM_INIT
 
 section .text
 

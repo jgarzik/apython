@@ -16,7 +16,6 @@
 %include "object.inc"
 %include "threadstate.inc"
 
-ASM_INIT
 
 extern dict_get
 extern dict_set_str

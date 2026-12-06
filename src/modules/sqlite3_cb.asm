@@ -21,7 +21,6 @@
 %include "sync.inc"
 %include "sqlite3.inc"
 
-ASM_INIT
 
 extern rt_attach_if_threaded
 extern rt_detach_if_threaded

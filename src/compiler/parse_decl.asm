@@ -1940,4 +1940,3 @@ DEF_FUNC ps_decorated, PDC_FRAME
     ret
 END_FUNC ps_decorated
 
-ASM_INIT

@@ -10,7 +10,6 @@
 %include "object.inc"
 %include "threadstate.inc"
 
-ASM_INIT
 
 extern add_method_to_dict_checked
 extern add_new_staticmethod

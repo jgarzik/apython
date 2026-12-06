@@ -718,4 +718,4 @@ ud_n_eaw:      db "east_asian_width", 0
 ud_n_version:  db "unidata_version", 0
 ud_v_version:  db "15.0.0", 0
 
-ASM_INIT
+section .text

@@ -546,4 +546,4 @@ ct_fail_buf: resb 32
 alignb 16
 ct_comp:     resb Comp_size
 
-ASM_INIT
+section .text

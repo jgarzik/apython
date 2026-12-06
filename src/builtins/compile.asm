@@ -705,4 +705,3 @@ DEF_FUNC builtin_compile_fn, CO_FRAME
     FAIL exc_TypeError_type, "argument for compile() given by name and position", .propagate
 END_FUNC builtin_compile_fn
 
-ASM_INIT

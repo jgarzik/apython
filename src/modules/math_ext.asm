@@ -6,7 +6,6 @@
 %include "value.inc"
 %include "threadstate.inc"
 
-ASM_INIT
 
 extern pow
 extern ldexp
