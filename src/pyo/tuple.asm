@@ -802,10 +802,10 @@ DEF_FUNC tuple_repeat
     ; Non-count right operand: decline rather than raise so op_binary_op can
     ; try the right operand's __rmul__ before reporting a TypeError.
     mov rdi, rsi
-    push rsi
+    mov r12, rsi            ; the count operand, across the call
     extern binop_is_count
     call binop_is_count
-    pop rsi
+    mov rsi, r12
     test eax, eax
     jz .trep_decline
     extern seq_repeat_count

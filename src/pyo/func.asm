@@ -138,8 +138,9 @@ DEF_FUNC func_call
     ;   [rsp+8]  = positional_count
     ;   [rsp+16] = return value from eval_frame
     ;   [rsp+24] = kwargs_dict ptr (or NULL)
-    ;   [rsp+32] = (scratch)
-    ;   [rsp+40] = (scratch)
+    ;   [rsp+32] = pinned kwdefaults dict (Phase 6)
+    ;   [rsp+40] = *args slot index (Phase 3); Phase 6 loop index (dword),
+    ;   [rsp+44] = Phase 6 loop end (dword)
 
     mov rbx, rdi            ; rbx = function object
     mov r14, rsi            ; r14 = args_ptr
@@ -337,10 +338,10 @@ DEF_FUNC func_call
     jmp .varargs_done
 
 .empty_varargs:
-    push rax                    ; save slot index
+    mov [rsp+40], rax           ; save slot index
     xor edi, edi
     call tuple_new
-    pop rdx                     ; rdx = slot index
+    mov rdx, [rsp+40]           ; rdx = slot index
     mov r11, rdx
     shl rdx, 3                 ; localsplus 8 bytes/slot
     mov [r12 + PyFrame.localsplus + rdx], rax   ; a tuple pointer is its own Value
@@ -473,8 +474,7 @@ DEF_FUNC func_call
     jz .kw_defaults_unlock_done
     INCREF rax
     OBJ_UNLOCK rbx
-    push rax                ; pin kwdefaults dict across Phase 6 (and pad)
-    push rax
+    mov [rsp+32], rax       ; pin kwdefaults dict across Phase 6
 
     mov rdi, [rbx + PyFuncObject.func_code]
     mov ecx, [rdi + PyCodeObject.co_argcount]       ; ecx = co_argcount
@@ -496,9 +496,8 @@ DEF_FUNC func_call
     jne .kw_defaults_next
 
     ; Slot is NULL - look up param name in kwdefaults dict
-    push rax
-    push rdx
-    push rsi
+    mov [rsp+40], esi
+    mov [rsp+44], edx
 
     mov rdi, [rbx + PyFuncObject.func_code]
     mov rdi, [rdi + PyCodeObject.co_localsplusnames]
@@ -511,9 +510,9 @@ DEF_FUNC func_call
     call dict_get       ; err: tested at .kw_default_miss, once the loop registers are back
 
     mov r8, rax             ; r8 = value Value (or NULL)
-    pop rsi
-    pop rdx
-    pop rax                 ; rax = kwdefaults dict
+    mov esi, [rsp+40]
+    mov edx, [rsp+44]
+    mov rax, [rsp+32]       ; rax = kwdefaults dict
 
     test r8, r8
     jz .kw_default_miss     ; not in kwdefaults, skip (would be error)
@@ -532,8 +531,7 @@ DEF_FUNC func_call
     OBJ_UNLOCK rbx
     jmp .kw_defaults_done
 .kw_defaults_drop:
-    pop rdi
-    pop rax
+    mov rdi, [rsp+32]
     call obj_decref
 
 .kw_defaults_done:
@@ -597,8 +595,7 @@ DEF_FUNC func_call
     ; searched.  The frame goes back as it does for any other refusal.
     cmp qword [gs:ThreadState.current_exception], 0
     je .kw_defaults_next
-    pop rdi                 ; drop pinned kwdefaults dict
-    pop rax
+    mov rdi, [rsp+32]       ; drop pinned kwdefaults dict
     call obj_decref
     mov rdi, r12
     call frame_free
@@ -1661,6 +1658,7 @@ DEF_FUNC func_getattr
     push r13
     push r14
     push r15
+    sub rsp, 8                  ; three pushes: keep the calls aligned
     mov r13, rax                ; the tuple
     call dict_new
     test rax, rax
@@ -1684,11 +1682,13 @@ DEF_FUNC func_getattr
     mov rdi, r13
     call obj_decref             ; the tuple, replaced by the dict
     mov rax, r14
+    add rsp, 8
     pop r15
     pop r14
     pop r13
     jmp .return_ptr_attr
 .fa_failed:
+    add rsp, 8
     pop r15
     pop r14
     pop r13
@@ -1816,9 +1816,11 @@ DEF_FUNC func_getattr
     lea rdi, [rel fn_dunder_name_key]
     call str_from_cstr_heap
     push rax
+    sub rsp, 8
     mov rdi, [rbx + PyFuncObject.func_globals]
     mov rsi, rax
     call dict_get       ; err: tested at .fg_module_miss, once the name is released
+    add rsp, 8
     pop rdi
     push rax
     sub rsp, 8
@@ -2309,10 +2311,10 @@ DEF_FUNC cell_new
     mov [rax + PyCellObject.ob_ref], rbx
 
     ; Track in GC
-    push rax
+    mov r12, rax               ; the cell, across gc_track
     mov rdi, rax
     call gc_track
-    pop rax
+    mov rax, r12
 
 .done:
     pop r12

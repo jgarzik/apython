@@ -166,14 +166,11 @@ DEF_FUNC ags_iternext
     mov [gs:ThreadState.current_exception], rcx
     jmp .agsend_settled
 .agsend_raised:
+    add rsp, 8                  ; the scratch pushed before eval_frame
     test rcx, rcx
     jz .agsi_body_raised
-    push rax
-    push rdx
     mov rdi, rcx
     call obj_decref
-    pop rdx
-    pop rax
     jmp .agsi_body_raised
 .agsend_settled:
     add rsp, 8
@@ -241,7 +238,6 @@ DEF_FUNC ags_iternext
 ;; bookkeeping the exhausted arm does -- the generator is finished either way
 ;; -- and answer 0 over it, which is how that arm reaches END_ASYNC_FOR too.
 .agsi_body_raised:
-    add rsp, 8                  ; the scratch pushed before eval_frame
     mov qword [r12 + PyGenObject.gi_running], 0
     extern gen_pep479_check
     mov rdi, r12

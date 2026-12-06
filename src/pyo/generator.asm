@@ -272,23 +272,19 @@ DEF_FUNC gen_iternext
 .gs_gen_raised:
     ; The body raised, and that exception is the result.  The caller's, if it
     ; had one, is ours to drop: the global gave up its reference above.
+    add rsp, 8                  ; the scratch pushed before eval_frame
     test rcx, rcx
     jz .gs_exc_pep479
-    push rax
-    push rdx
     mov rdi, rcx
     call obj_decref
-    pop rdx
-    pop rax
 .gs_exc_pep479:
-    push rax
-    push rdx
     mov rdi, rbx
     call gen_pep479_check
-    pop rdx
-    pop rax
+    xor eax, eax                ; the result is NULL: the body raised
+    jmp .gs_exc_unpadded
 .gs_exc_settled:
     add rsp, 8
+.gs_exc_unpadded:
     mov r12, rax               ; save return value (Value)
 
     ; Mark as not running
@@ -714,7 +710,8 @@ cwna_fallback: db "coroutine", 0
 section .text
 
 GD_EXC   equ 8
-GD_FRAME equ 16             ; + 2 pushes = 32, 16-aligned
+GD_UNR   equ 16             ; the unraisable exception, across its report
+GD_FRAME equ 32             ; + 2 pushes = 48, 16-aligned
 ;; ============================================================================
 ;; gen_gc_finalize(rdi = PyGenObject*) -> nothing
 ;; PEP 442 finalizer called by GC Phase 4.5 before tp_clear: closes a
@@ -844,10 +841,10 @@ DEF_FUNC gen_dealloc, GD_FRAME
     jz .gd_close_done
     mov qword [gs:ThreadState.current_exception], 0
     ; Print the full unraisable report (generator repr and traceback), matching CPython.
-    push rdi
+    mov [rbp - GD_UNR], rdi
     mov rsi, rbx
     call traceback_print_unraisable
-    pop rdi
+    mov rdi, [rbp - GD_UNR]
     call obj_decref
 .gd_close_done:
     ; Put back the exception taken out above, reference and all.
@@ -1077,23 +1074,19 @@ DEF_FUNC gen_send
     mov [gs:ThreadState.current_exception], rcx
     jmp .gsend_settled
 .gsend_raised:
+    add rsp, 8                  ; the scratch pushed before eval_frame
     test rcx, rcx
     jz .gsend_pep479
-    push rax
-    push rdx
     mov rdi, rcx
     call obj_decref
-    pop rdx
-    pop rax
 .gsend_pep479:
-    push rax
-    push rdx
     mov rdi, rbx
     call gen_pep479_check
-    pop rdx
-    pop rax
+    xor eax, eax                ; the result is NULL: the body raised
+    jmp .gsend_unpadded
 .gsend_settled:
     add rsp, 8
+.gsend_unpadded:
     mov r12, rax               ; save return Value
 
     ; Mark as not running

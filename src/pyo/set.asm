@@ -1366,6 +1366,7 @@ END_FUNC set_contains_prehashed
 ;; ============================================================================
 SCT_TMP   equ 8             ; the frozenset standing in for a set key, or 0
 SCT_KEY   equ 16            ; the key Value being looked up
+SCT_RES   equ 24            ; the answer, across the frozenset's release
 SCT_FRAME equ 32            ; + 4 pushes = 64, 16-aligned
 DEF_FUNC set_contains, SCT_FRAME
     push rbx
@@ -1394,12 +1395,12 @@ DEF_FUNC set_contains, SCT_FRAME
     jne .sct_not_set
 .sct_unhashable:
     mov [rbp - SCT_KEY], rsi
-    push rdi
+    mov rbx, rdi                ; the set, across the call
     lea rsi, [rbp - SCT_KEY]
     lea rdi, [rel frozenset_type]
     mov edx, 1
-    call frozenset_type_call    ; err: tested below, after the pop
-    pop rdi
+    call frozenset_type_call    ; err: tested below
+    mov rdi, rbx
     test rax, rax
     jz .sct_failed
     mov [rbp - SCT_TMP], rax
@@ -1427,9 +1428,9 @@ DEF_FUNC set_contains, SCT_FRAME
     mov rdi, [rbp - SCT_TMP]
     test rdi, rdi
     jz .sct_out
-    push rax
+    mov [rbp - SCT_RES], rax
     call obj_decref
-    pop rax
+    mov rax, [rbp - SCT_RES]
 .sct_out:
     pop r14
     pop r13
@@ -1773,12 +1774,12 @@ DEF_FUNC set_remove, SRM_FRAME
     jne .sr_not_set
 .sr_unhashable:
     mov [rbp - SRM_KEY], rsi
-    push rdi
+    mov rbx, rdi                ; the set, across the call
     lea rsi, [rbp - SRM_KEY]
     lea rdi, [rel frozenset_type]
     mov edx, 1
-    call frozenset_type_call    ; err: tested below, after pop
-    pop rdi
+    call frozenset_type_call    ; err: tested below
+    mov rdi, rbx
     test rax, rax
     jz .sr_not_found
     mov [rbp - SRM_TMP], rax
@@ -1900,6 +1901,7 @@ END_FUNC set_dealloc
 ;; ============================================================================
 extern exc_TypeError_type
 
+STC_KEY   equ 8             ; the element, until set_add_steal takes it
 STC_EXC   equ 16            ; current_exception before the iteration started
 STC_FRAME equ 16            ; + 2 pushes = 32, 16-aligned
 DEF_FUNC set_type_call, STC_FRAME
@@ -2015,10 +2017,9 @@ DEF_FUNC set_type_call, STC_FRAME
     ; Add to set (steal-on-success; on -1, .stc_add_raised releases it)
     mov rdi, rbx            ; set
     mov rsi, rax            ; key Value
-    push rax                ; save key Value (1 push = odd, matches ABI)
+    mov [rbp - STC_KEY], rax
     call set_add_steal
     ERR_M1 .stc_add_raised
-    add rsp, 8
     jmp .stc_iter_loop
 
 .stc_iter_done:
@@ -2044,7 +2045,7 @@ DEF_FUNC set_type_call, STC_FRAME
     ret
 
 .stc_add_raised:
-    pop rdi
+    mov rdi, [rbp - STC_KEY]
     DECREF_V rdi, rsi           ; the element
     mov rdi, r12
     call obj_decref             ; the iterator
@@ -2288,6 +2289,7 @@ END_FUNC set_iter_self
 ;; Fails: 0
 ;; ============================================================================
 global frozenset_type_call
+FTC_KEY   equ 8             ; the element, until set_add_steal takes it
 FTC_EXC   equ 16            ; current_exception before the iteration started
 FTC_FRAME equ 16            ; + 2 pushes = 32, 16-aligned
 DEF_FUNC frozenset_type_call, FTC_FRAME
@@ -2403,10 +2405,9 @@ DEF_FUNC frozenset_type_call, FTC_FRAME
 
     mov rdi, rbx
     mov rsi, rax
-    push rax
+    mov [rbp - FTC_KEY], rax
     call set_add_steal
     ERR_M1 .ftc_add_raised
-    add rsp, 8
     jmp .ftc_iter_loop
 
 .ftc_iter_done:
@@ -2436,7 +2437,7 @@ DEF_FUNC frozenset_type_call, FTC_FRAME
     ret
 
 .ftc_add_raised:
-    pop rdi
+    mov rdi, [rbp - FTC_KEY]
     DECREF_V rdi, rsi           ; the element
     mov rdi, r12
     call obj_decref             ; the iterator
