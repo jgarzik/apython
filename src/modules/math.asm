@@ -580,7 +580,7 @@ MATH_BINARY atan2,     atan2
 MATH_BINARY copysign,  copysign
 MATH_BINARY fmod,      fmod
 MATH_BINARY remainder, remainder
-MATH_BINARY nextafter, nextafter
+; math_nextafter has custom keyword-only steps=1 support below.
 
 ;; ============================================================================
 ;; MATH_ROUNDER name, libm_symbol, dunder_name_symbol
@@ -853,30 +853,24 @@ MATH_SCALE radians, mm_v_deg2rad
 ;; The integer functions.  All of them are mpz-backed, because their whole
 ;; point is exactness -- math.gcd(2**100, 2**60) has no double in it anywhere.
 ;;
-;; math_index(rdi=Value) -> rax=PyIntObject* (0 if non-int), ecx=owned
-;; math_index turns a Value into a PyIntObject with a live mpz, and says
-;; whether the caller has to release it: an int IMMEDIATE has no PyIntObject
-;; at all, so one is made for it.
+;; math_index(rdi=Value) -> rax=PyIntObject* (0 with exc set on error), ecx=1
+;; Converts Value via __index__ (obj_as_index_object) into an owned PyIntObject
+;; with a live mpz.  Caller must release via math_drop_temp(rax, rcx).
 ;; ============================================================================
 MIX_VAL   equ 8
 MIX_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 DEF_FUNC_LOCAL math_index, MIX_FRAME
-    ; rdi = a Value -> rax = PyIntObject* with a live mpz, ecx = 1 when the
-    ; caller must int_dealloc it.  rax = 0 when it is not an integer.
-    mov [rbp - MIX_VAL], rdi
-    call int_is_integer
-    test eax, eax
-    jz .mix_no
-
-    mov rdi, [rbp - MIX_VAL]
-    call int_unwrap
-    cmp edx, INT_KIND_I64
-    je .mix_from_small
-    mov rax, rdi
-    xor ecx, ecx
+    extern obj_as_index_object
+    call obj_as_index_object
+    ERR_NULL .mix_no
+    V_IS_INT rax, rcx
+    jae .mix_from_small
+    mov ecx, 1                  ; owned heap PyIntObject* from obj_as_index_object
     leave
     ret
 .mix_from_small:
+    mov rdi, rax
+    V_TO_I64 rdi
     call smallint_to_pyint
     mov ecx, 1
     leave
@@ -910,7 +904,7 @@ END_FUNC math_new_mpz
 DEF_FUNC_LOCAL math_drop_temp
     test rsi, rsi
     jz .mdt_done
-    call int_dealloc
+    call obj_decref
 .mdt_done:
     leave
     ret
@@ -975,16 +969,9 @@ DEF_FUNC math_%1, MIV_FRAME
     ret
 
 %%type:
-    mov rcx, [rbp - MIV_IDX]
-    dec rcx
-    mov rax, [rbp - MIV_ARGS]
-    mov rsi, [rax + rcx*8]
-    push rsi
     mov rdi, [rbp - MIV_ACC]
     call int_dealloc
-    pop rsi
-    CSTRING rdi, `'\x01' object cannot be interpreted as an integer`
-    call set_type_error_with_name
+    xor eax, eax
     leave
     ret
 END_FUNC math_%1
@@ -1043,9 +1030,7 @@ DEF_FUNC math_isqrt, MIS_FRAME
     leave
     ret
 .mis_type:
-    mov rsi, [rbp - MIS_RES]
-    CSTRING rdi, `'\x01' object cannot be interpreted as an integer`
-    call set_type_error_with_name
+    xor eax, eax
     leave
     ret
 .mis_args:
@@ -1120,9 +1105,7 @@ DEF_FUNC math_factorial, MFA_FRAME
     leave
     ret
 .mfa_type:
-    mov rsi, [rbp - MFA_ARG]
-    CSTRING rdi, `'\x01' object cannot be interpreted as an integer`
-    call set_type_error_with_name
+    xor eax, eax
     leave
     ret
 .mfa_args:
@@ -1174,26 +1157,88 @@ DEF_FUNC math_comb, MCB_FRAME
     test eax, eax
     js .mcb_neg_k
 
-    ; k beyond an unsigned long means k > n for any n that exists, so the
-    ; answer is 0 rather than an allocation the size of the universe.
+    ; If k > n, comb(n, k) == 0.  Otherwise replace k with min(k, n - k) so
+    ; comb(n, n) == 1 and comb(n, n - 1) == n work for arbitrarily large n.
     mov rdi, [rbp - MCB_K]
     lea rdi, [rdi + PyIntObject.mpz]
-    call __gmpz_fits_ulong_p wrt ..plt
+    mov rsi, [rbp - MCB_N]
+    lea rsi, [rsi + PyIntObject.mpz]
+    extern __gmpz_cmp
+    call __gmpz_cmp wrt ..plt
     test eax, eax
-    jz .mcb_zero
+    jg .mcb_zero
+    jz .mcb_one
 
-    mov rdi, [rbp - MCB_K]
-    lea rdi, [rdi + PyIntObject.mpz]
-    call __gmpz_get_ui wrt ..plt
-    push rax
     call math_new_mpz
     mov [rbp - MCB_RES], rax
     lea rdi, [rax + PyIntObject.mpz]
     mov rsi, [rbp - MCB_N]
-    add rsi, PyIntObject.mpz
-    pop rdx
+    lea rsi, [rsi + PyIntObject.mpz]
+    mov rdx, [rbp - MCB_K]
+    lea rdx, [rdx + PyIntObject.mpz]
+    extern __gmpz_sub
+    call __gmpz_sub wrt ..plt
+    mov rdi, [rbp - MCB_RES]
+    lea rdi, [rdi + PyIntObject.mpz]
+    mov rsi, [rbp - MCB_K]
+    lea rsi, [rsi + PyIntObject.mpz]
+    call __gmpz_cmp wrt ..plt
+    test eax, eax
+    jge .mcb_use_k
+    mov rdi, [rbp - MCB_RES]
+    lea rdi, [rdi + PyIntObject.mpz]
+    call __gmpz_fits_ulong_p wrt ..plt
+    test eax, eax
+    jz .mcb_overflow_res
+    mov rdi, [rbp - MCB_RES]
+    lea rdi, [rdi + PyIntObject.mpz]
+    call __gmpz_get_ui wrt ..plt
+    mov rdx, rax
+    mov rdi, [rbp - MCB_RES]
+    lea rdi, [rdi + PyIntObject.mpz]
+    mov rsi, [rbp - MCB_N]
+    lea rsi, [rsi + PyIntObject.mpz]
     call __gmpz_bin_ui wrt ..plt
     jmp .mcb_done
+
+.mcb_use_k:
+    mov rdi, [rbp - MCB_K]
+    lea rdi, [rdi + PyIntObject.mpz]
+    call __gmpz_fits_ulong_p wrt ..plt
+    test eax, eax
+    jz .mcb_overflow_res
+    mov rdi, [rbp - MCB_K]
+    lea rdi, [rdi + PyIntObject.mpz]
+    call __gmpz_get_ui wrt ..plt
+    mov rdx, rax
+    mov rdi, [rbp - MCB_RES]
+    lea rdi, [rdi + PyIntObject.mpz]
+    mov rsi, [rbp - MCB_N]
+    lea rsi, [rsi + PyIntObject.mpz]
+    call __gmpz_bin_ui wrt ..plt
+    jmp .mcb_done
+
+.mcb_one:
+    call math_new_mpz
+    mov [rbp - MCB_RES], rax
+    lea rdi, [rax + PyIntObject.mpz]
+    mov esi, 1
+    call __gmpz_set_si wrt ..plt
+    jmp .mcb_done
+
+.mcb_overflow_res:
+    mov rdi, [rbp - MCB_RES]
+    call int_dealloc
+    mov rdi, [rbp - MCB_N]
+    mov rsi, [rbp - MCB_OWNN]
+    call math_drop_temp
+    mov rdi, [rbp - MCB_K]
+    mov rsi, [rbp - MCB_OWNK]
+    call math_drop_temp
+    SET_EXC exc_OverflowError_type, "result too large"
+    xor eax, eax
+    leave
+    ret
 
 .mcb_zero:
     call math_new_mpz
@@ -1232,18 +1277,16 @@ DEF_FUNC math_comb, MCB_FRAME
     leave
     ret
 .mcb_type_n:
-    pop rsi
-    mov rsi, [rsi]
-    jmp .mcb_type
+    add rsp, 8
+    xor eax, eax
+    leave
+    ret
 .mcb_type_k:
     mov rdi, [rbp - MCB_N]
     mov rsi, [rbp - MCB_OWNN]
     call math_drop_temp
-    pop rsi
-    mov rsi, [rsi + 8]
-.mcb_type:
-    CSTRING rdi, `'\x01' object cannot be interpreted as an integer`
-    call set_type_error_with_name
+    add rsp, 8
+    xor eax, eax
     leave
     ret
 .mcb_args:
@@ -1389,20 +1432,16 @@ DEF_FUNC math_perm, MPM_FRAME
     leave
     ret
 .mpm_type_n:
-    pop rsi
-    pop rsi
-    mov rsi, [rsi]
-    jmp .mpm_type
+    add rsp, 16
+    xor eax, eax
+    leave
+    ret
 .mpm_type_k:
     mov rdi, [rbp - MPM_N]
     mov rsi, [rbp - MPM_OWNN]
     call math_drop_temp
-    pop rsi
-    pop rsi
-    mov rsi, [rsi + 8]
-.mpm_type:
-    CSTRING rdi, `'\x01' object cannot be interpreted as an integer`
-    call set_type_error_with_name
+    add rsp, 16
+    xor eax, eax
     leave
     ret
 .mpm_args:
@@ -2063,6 +2102,13 @@ MLO_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
 
 DEF_FUNC_LOCAL math_log_oversized, MLO_FRAME
     mov [rbp - MLO_KIND], rsi
+    push rdi
+    sub rsp, 8
+    call int_is_integer
+    add rsp, 8
+    pop rdi
+    test eax, eax
+    jz .mlo_no
     call math_index
     test rax, rax
     jz .mlo_no
@@ -2299,91 +2345,19 @@ DEF_FUNC math_log, MLG_FRAME
     ret
 END_FUNC math_log
 
-;; ============================================================================
-;; math_pow(x, y) -- glibc's pow, with CPython's special cases left to it:
-;; for finite arguments the two agree, and math_ret_2 supplies the domain and
-;; range errors.
-;; ============================================================================
-MATH_BINARY pow, pow
-
-;; ============================================================================
-;; math_ldexp(x, i) -> x * 2**i.  The exponent is an integer, not a double.
-;; ============================================================================
-MLD_X     equ 8
-MLD_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
-DEF_FUNC math_ldexp, MLD_FRAME
-    cmp rsi, 2
-    jne .mld_args
-    push rdi
-    mov rdi, [rdi]
-    call math_to_double
-    ERR_M1 .mld_fail            ; leave drops what was pushed
-    test eax, eax
-    jz .mld_type
-    movsd [rbp - MLD_X], xmm0
-    pop rdi
-    mov rdi, [rdi + 8]
-    push rdi
-    push rdi
-    call int_is_integer
-    pop rdi
-    pop rdi
-    test eax, eax
-    jz .mld_exp_type
-    call int_unwrap
-    cmp edx, INT_KIND_I64
-    je .mld_have_exp
-    ; A heap int that int_unwrap did not flatten is GMP-backed -- which does
-    ; NOT mean it is large.  int.from_bytes promotes, and every arithmetic
-    ; result built from one stays promoted, so `math.ldexp(m, e)` with an `e`
-    ; computed from unpacked bytes was "math range error" for e = -23.  Ask
-    ; the number, not its representation.
-    push rdi
-    sub rsp, 8
-    lea rdi, [rdi + PyIntObject.mpz]
-    extern __gmpz_fits_slong_p
-    call __gmpz_fits_slong_p wrt ..plt
-    add rsp, 8
-    pop rdi
-    test eax, eax
-    jz .mld_overflow
-    lea rdi, [rdi + PyIntObject.mpz]
-    extern __gmpz_get_si
-    call __gmpz_get_si wrt ..plt
-    mov rdi, rax
-.mld_have_exp:
-    mov rsi, rdi
-    cmp rsi, 2147483647
-    jg .mld_overflow
-    cmp rsi, -2147483648
-    jl .mld_overflow
-    movsd xmm0, [rbp - MLD_X]
-    and rsp, -16
-    call ldexp wrt ..plt
-    movsd xmm1, [rbp - MLD_X]
-    mov edi, 1                  ; ldexp can legitimately overflow
-    call math_ret_1             ; err: its 0 is this one's
-    leave
-    ret
-
-.mld_overflow:
-    FAIL exc_OverflowError_type, "math range error", .mld_fail
-.mld_exp_type:
-    FAIL exc_TypeError_type, "Expected an int as second argument to ldexp.", .mld_fail
-.mld_type:
-    pop rsi
-    mov rsi, [rsi]
-    CSTRING rdi, `must be real number, not \x01`
-    call set_type_error_with_name
-    jmp .mld_fail
-.mld_args:
-    lea rdi, [rel mm_n_ldexp]
-    call math_set_arity2
-.mld_fail:
-    xor eax, eax
-    leave
-    ret
-END_FUNC math_ldexp
+extern math_pow
+extern math_nextafter
+extern math_ldexp
+global math_to_double
+global math_ret_1
+global math_ret_2
+global math_set_arity2
+global mm_absmask
+global mm_signbit
+global mm_inf
+global mm_n_pow
+global mm_n_nextafter
+global mm_n_ldexp
 
 ;; ============================================================================
 ;; math_frexp(x) -> (mantissa, exponent), with the non-finite cases settled
@@ -2457,7 +2431,8 @@ FSM_HI    equ 48
 FSM_LO    equ 56
 FSM_I     equ 64
 FSM_SPEC  equ 72             ; a running inf/nan special, or 0.0
-FSM_FRAME equ 80            ; + 0 pushes = 80, 16-aligned
+FSM_INF   equ 80             ; running sum of +-inf inputs only
+FSM_FRAME equ 96            ; + 0 pushes = 96, 16-aligned
 FSUM_INITIAL equ 16
 DEF_FUNC math_fsum, FSM_FRAME
     cmp rsi, 1
@@ -2474,6 +2449,7 @@ DEF_FUNC math_fsum, FSM_FRAME
     mov [rbp - FSM_P], rax
     pxor xmm0, xmm0
     movsd [rbp - FSM_SPEC], xmm0
+    movsd [rbp - FSM_INF], xmm0
 
 .fsm_next:
     mov rdi, [rbp - FSM_ITER]
@@ -2570,9 +2546,15 @@ DEF_FUNC math_fsum, FSM_FRAME
     jmp .fsm_next
 
 .fsm_special:
+    movsd xmm1, [rbp - FSM_X]
     movsd xmm0, [rbp - FSM_SPEC]
-    addsd xmm0, [rbp - FSM_X]
+    addsd xmm0, xmm1
     movsd [rbp - FSM_SPEC], xmm0
+    ucomisd xmm1, xmm1
+    jp .fsm_next                ; NaN input: only inf_sum tracks +-inf cancellation
+    movsd xmm0, [rbp - FSM_INF]
+    addsd xmm0, xmm1
+    movsd [rbp - FSM_INF], xmm0
     jmp .fsm_next
 
 .fsm_end:
@@ -2580,16 +2562,56 @@ DEF_FUNC math_fsum, FSM_FRAME
     cmp qword [gs:ThreadState.current_exception], 0
     jne .fsm_drop_propagate
 
+    movsd xmm0, [rbp - FSM_INF]
+    ucomisd xmm0, xmm0
+    jp .fsm_inf_cancel
+
     ; Sum the partials from the smallest up, which is what makes the last
     ; addition the only one that can round.
+    ; Shewchuk exact half-way rounding over non-overlapping partials[0..n-1].
     pxor xmm0, xmm0
     mov rcx, [rbp - FSM_N]
-.fsm_total:
-    dec rcx
-    js .fsm_have_total
+    test rcx, rcx
+    jz .fsm_have_total
     mov rdx, [rbp - FSM_P]
-    addsd xmm0, [rdx + rcx*8]
-    jmp .fsm_total
+    dec rcx
+    movsd xmm0, [rdx + rcx*8]
+    pxor xmm2, xmm2
+    pxor xmm3, xmm3
+.fsm_total:
+    test rcx, rcx
+    jz .fsm_have_total
+    dec rcx
+    movapd xmm1, xmm0
+    movsd xmm4, [rdx + rcx*8]
+    addsd xmm0, xmm4
+    movapd xmm5, xmm0
+    subsd xmm5, xmm1
+    movapd xmm2, xmm4
+    subsd xmm2, xmm5
+    ucomisd xmm2, xmm3
+    je .fsm_total
+    test rcx, rcx
+    jz .fsm_have_total
+    movsd xmm4, [rdx + rcx*8 - 8]
+    ucomisd xmm2, xmm3
+    jb .fsm_lo_neg
+    ucomisd xmm4, xmm3
+    jbe .fsm_have_total
+    jmp .fsm_tie
+.fsm_lo_neg:
+    ucomisd xmm4, xmm3
+    jae .fsm_have_total
+.fsm_tie:
+    movapd xmm4, xmm2
+    addsd xmm4, xmm4
+    movapd xmm1, xmm0
+    addsd xmm1, xmm4
+    movapd xmm5, xmm1
+    subsd xmm5, xmm0
+    ucomisd xmm4, xmm5
+    jne .fsm_have_total
+    movapd xmm0, xmm1
 .fsm_have_total:
     addsd xmm0, [rbp - FSM_SPEC]
     movsd [rbp - FSM_X], xmm0
@@ -2608,6 +2630,15 @@ DEF_FUNC math_fsum, FSM_FRAME
     mov rdi, [rbp - FSM_ITER]
     call obj_decref
     SET_EXC exc_OverflowError_type, "intermediate overflow in fsum"
+    leave
+    ret
+.fsm_inf_cancel:
+    mov rdi, [rbp - FSM_P]
+    call ap_free
+    mov rdi, [rbp - FSM_ITER]
+    call obj_decref
+    SET_EXC exc_ValueError_type, "-inf + inf in fsum"
+    xor eax, eax
     leave
     ret
 .fsm_type_item:
@@ -2665,10 +2696,13 @@ MHY_SUM   equ 16
 MHY_ARGS  equ 24
 MHY_N     equ 32
 MHY_I     equ 40
-MHY_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
+MHY_NAN   equ 48
+MHY_FRAME equ 64            ; + 0 pushes = 64, 16-aligned
 DEF_FUNC math_hypot, MHY_FRAME
+    NO_KEYWORDS_RET "math.hypot() takes no keyword arguments", .mhy_fail
     mov [rbp - MHY_ARGS], rdi
     mov [rbp - MHY_N], rsi
+    mov qword [rbp - MHY_NAN], 0
     cmp rsi, 2
     jne .mhy_general
 
@@ -2713,22 +2747,22 @@ DEF_FUNC math_hypot, MHY_FRAME
     jz .mhy_type_i
     andpd xmm0, [rel mm_absmask]
     ucomisd xmm0, [rel mm_inf]
-    jp .mhy_not_inf             ; unordered: a NaN is not an infinity, and
-    je .mhy_infinite            ; ucomisd sets ZF for both
-.mhy_not_inf:
+    jp .mhy_seen_nan
+    je .mhy_infinite
     ucomisd xmm0, [rbp - MHY_MAX]
     jbe .mhy_max_loop
     movsd [rbp - MHY_MAX], xmm0
     jmp .mhy_max_loop
+.mhy_seen_nan:
+    mov qword [rbp - MHY_NAN], 1
+    jmp .mhy_max_loop
 
 .mhy_have_max:
-    ; All zeros, or a single zero: the answer is 0.0 with no division.
+    cmp qword [rbp - MHY_NAN], 0
+    jne .mhy_nan
     pxor xmm1, xmm1
     ucomisd xmm1, [rbp - MHY_MAX]
     je .mhy_zero
-    movapd xmm1, xmm1
-    ucomisd xmm1, [rbp - MHY_MAX]
-    jp .mhy_zero                ; a NaN maximum: the sum will be NaN anyway
 
     pxor xmm0, xmm0
     movsd [rbp - MHY_SUM], xmm0
@@ -2765,6 +2799,11 @@ DEF_FUNC math_hypot, MHY_FRAME
 
 .mhy_infinite:
     movsd xmm0, [rel mm_inf]
+    call float_from_f64
+    leave
+    ret
+.mhy_nan:
+    movsd xmm0, [rel mm_nan]
     call float_from_f64
     leave
     ret
@@ -3393,6 +3432,7 @@ mm_absmask: dq 0x7fffffffffffffff, 0x7fffffffffffffff
 mm_signbit: dq 0x8000000000000000, 0x8000000000000000
 align 8
 mm_inf:     dq 0x7ff0000000000000
+mm_nan:     dq 0x7ff8000000000000
 mm_ln2:     dq 0.6931471805599453      ; log(2.0), log2(2.0), log10(2.0):
 mm_log2_2:  dq 1.0                     ; the second term of CPython's
 mm_log10_2: dq 0.30102999566398120     ; loghelper, one per base
