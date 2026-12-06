@@ -1309,18 +1309,16 @@ DEF_FUNC raise_exception_obj
     jmp eval_exception_unwind
 END_FUNC raise_exception_obj
 
-
-
-
-
-
-
-; op_unimplemented - Handler for unknown/invalid opcodes
-; Raises SystemError("unknown opcode <n>") matching CPython 3.12.
-; Sentinel opcode 255 carries the original user-supplied opcode in its oparg
-; byte (used when code.replace(co_code=...) or CodeType() supplies an opcode
-; that collides with one of apython's specialized opcodes in cd_base_op).
-op_unimplemented:
+;; ============================================================================
+;; op_unimplemented() -> does not return: SystemError("unknown opcode <n>")
+;;
+;; The handler for every opcode apython does not implement, matching CPython
+;; 3.12.  Sentinel opcode 255 carries the original user-supplied opcode in
+;; its oparg byte (used when code.replace(co_code=...) or CodeType() supplies
+;; an opcode that collides with one of apython's specialized opcodes in
+;; cd_base_op).
+;; ============================================================================
+DEF_FUNC_BARE_LOCAL op_unimplemented
     PUBLISH_FRAME
     movzx edi, byte [rbx - 2]
     cmp edi, 255
@@ -1388,25 +1386,30 @@ op_unimplemented:
     call set_exception
     add rsp, 64
     jmp eval_exception_unwind
+END_FUNC op_unimplemented
 
-; op_cache - CACHE opcode (0): no-op, just dispatch next
-op_cache:
+;; op_cache() -> dispatches the next instruction (CACHE, opcode 0: a no-op)
+DEF_FUNC_BARE_LOCAL op_cache
     DISPATCH
+END_FUNC op_cache
 
-; op_nop - NOP opcode (9): no-op, just dispatch next
-op_nop:
+;; op_nop() -> dispatches the next instruction (NOP, opcode 9)
+DEF_FUNC_BARE_LOCAL op_nop
     DISPATCH
+END_FUNC op_nop
 
-; op_resume - RESUME opcode (151): the eval-breaker checkpoint at the top of
-; every function, as it is in CPython.
-;
-; The other checkpoints sit on a backward jump and on the RETURN from a call.
-; A program can run for ever between them: f() calling itself until
-; RecursionError and calling itself again from the handler leaves every call
-; by an exception, never by a return, and loops without a jump.  It then
-; never ran a signal handler and never gave the GIL to another thread --
-; CPython's own test for interrupt_main during exactly that hung.
-op_resume:
+;; ============================================================================
+;; op_resume() -> dispatches the next instruction (RESUME, opcode 151)
+;;
+;; The eval-breaker checkpoint at the top of every function, as it is in
+;; CPython.  The other checkpoints sit on a backward jump and on the RETURN
+;; from a call.  A program can run for ever between them: f() calling itself
+;; until RecursionError and calling itself again from the handler leaves
+;; every call by an exception, never by a return, and loops without a jump.
+;; It then never ran a signal handler and never gave the GIL to another
+;; thread -- CPython's own test for interrupt_main during exactly that hung.
+;; ============================================================================
+DEF_FUNC_BARE_LOCAL op_resume
     mov rax, [r12 + PyFrame.code]
     cmp dword [rax + PyCodeObject.co_quickened], 0
     je .resume_quicken
@@ -1438,10 +1441,18 @@ op_resume:
     RT_UNLOCK ic_spec_lock
     jmp .resume_done_quicken
 %endif
+END_FUNC op_resume
 
-; op_interpreter_exit - INTERPRETER_EXIT opcode (3)
-; Pop the return value from the value stack and return from eval_frame.
-op_interpreter_exit:
+;; ============================================================================
+;; op_interpreter_exit() -> eval_return with the popped Value (INTERPRETER_EXIT,
+;;   opcode 3); with an exception still pending, prints a bare traceback and
+;;   exits the process with status 1
+;;
+;; The exit path is a last resort: the unwinder normally takes a pending
+;; exception long before this opcode runs.  It never returns, so it realigns
+;; rsp and keeps what it needs in rbx and r13, whose VM meanings are over.
+;; ============================================================================
+DEF_FUNC_BARE_LOCAL op_interpreter_exit
     ; Check for unhandled exception
     mov rax, [r15 + ThreadState.current_exception]
     test rax, rax
@@ -1450,138 +1461,95 @@ op_interpreter_exit:
     jmp eval_return
 
 .unhandled_exception:
-    ; Print traceback and exit
-    ; For now, print "Traceback (most recent call last):" and the exception
-    push rbp
-    mov rbp, rsp
+    NORETURN_ALIGN
 
-    ; Print traceback header
+    ; "Traceback (most recent call last):"
     mov edi, 2
     lea rsi, [rel tb_header]
     mov edx, tb_header_len
     call sys_write
 
-    ; Print "  File "<filename>", line N, in <name>\n"
-    ; Get filename and function name from code object
-    mov rax, [r12 + PyFrame.code]
-    mov rdi, [rax + PyCodeObject.co_filename]
+    ; "  File \"<filename>\", line ???, in <name>"
+    mov rbx, [r12 + PyFrame.code]
+    mov rdi, [rbx + PyCodeObject.co_filename]
     test rdi, rdi
     jz .no_filename
-
-    ; Print "  File \""
-    push rax
     mov edi, 2
     lea rsi, [rel tb_file_prefix]
     mov edx, tb_file_prefix_len
     call sys_write
-    pop rax
-
-    ; Print filename
-    push rax
-    mov rdi, [rax + PyCodeObject.co_filename]
-    mov esi, 2
-    lea rdx, [rdi + PyStrObject.data]
-    mov rcx, [rdi + PyStrObject.ob_size]
-    mov rdi, rsi
-    mov rsi, rdx
-    mov rdx, rcx
+    mov rax, [rbx + PyCodeObject.co_filename]
+    lea rsi, [rax + PyStrObject.data]
+    mov rdx, [rax + PyStrObject.ob_size]
+    mov edi, 2
     call sys_write
-    pop rax
-
-    ; Print "\", line ???, in "
-    push rax
     mov edi, 2
     lea rsi, [rel tb_line_prefix]
     mov edx, tb_line_prefix_len
     call sys_write
-    pop rax
-
-    ; Print function name
-    mov rdi, [rax + PyCodeObject.co_name]
-    test rdi, rdi
+    mov rax, [rbx + PyCodeObject.co_name]
+    test rax, rax
     jz .no_funcname
-    push rax
-    lea rsi, [rdi + PyStrObject.data]
-    mov rdx, [rdi + PyStrObject.ob_size]
+    lea rsi, [rax + PyStrObject.data]
+    mov rdx, [rax + PyStrObject.ob_size]
     mov edi, 2
     call sys_write
-    pop rax
 .no_funcname:
-    ; Print newline
     mov edi, 2
     lea rsi, [rel tb_newline]
     mov edx, 1
     call sys_write
 
 .no_filename:
-    ; Print exception: "TypeName: message\n"
-    mov rdi, [r15 + ThreadState.current_exception]
-    test rdi, rdi
-    jz .exit_now
-
-    ; Get type name
-    mov rax, [rdi + PyExceptionObject.ob_type]
+    ; "TypeName: message"
+    mov r13, [r15 + ThreadState.current_exception]
+    mov rax, [r13 + PyExceptionObject.ob_type]
     mov rsi, [rax + PyTypeObject.tp_name]
-    ; Print type name
-    push rdi
-    ; strlen of type name
-    mov rdi, rsi
-    xor ecx, ecx
+    xor edx, edx
 .strlen1:
-    cmp byte [rdi + rcx], 0
+    cmp byte [rsi + rdx], 0
     je .strlen1_done
-    inc ecx
+    inc edx
     jmp .strlen1
 .strlen1_done:
-    mov edx, ecx
     mov edi, 2
     call sys_write
-    pop rdi
 
-    ; Check for message (must be a heap pointer to dereference)
-    mov rax, [rdi + PyExceptionObject.exc_value]
-    V_TEST_PTR rax, rcx
+    ; the message, when it is a str
+    mov rbx, [r13 + PyExceptionObject.exc_value]
+    V_TEST_PTR rbx, rcx
     ja .no_message
-
-    ; Print ": "
-    push rax
     mov edi, 2
     lea rsi, [rel tb_colon]
     mov edx, 2
     call sys_write
-    pop rax
-
-    ; Print message (must be a string)
-    mov rcx, [rax + PyObject.ob_type]
+    mov rcx, [rbx + PyObject.ob_type]
     lea rdx, [rel str_type]
     cmp rcx, rdx
     jne .no_message
-
-    lea rsi, [rax + PyStrObject.data]
-    mov rdx, [rax + PyStrObject.ob_size]
+    lea rsi, [rbx + PyStrObject.data]
+    mov rdx, [rbx + PyStrObject.ob_size]
     mov edi, 2
     call sys_write
 
 .no_message:
-    ; Print final newline
     mov edi, 2
     lea rsi, [rel tb_newline]
     mov edx, 1
     call sys_write
 
-.exit_now:
-    ; Exit with code 1
     mov edi, 1
     call sys_exit
+END_FUNC op_interpreter_exit
 
 ;; ============================================================================
-;; op_extended_arg - Extend the arg of the NEXT instruction
+;; op_extended_arg() -> dispatches the NEXT instruction with its arg extended
 ;;
 ;; Shifts current arg left 8 bits, combines with next instruction's arg,
 ;; then dispatches next instruction with the combined arg.
 ;; Can chain: multiple EXTENDED_ARGs shift 8 more bits each time.
 ;; ============================================================================
-op_extended_arg:
+DEF_FUNC_BARE_LOCAL op_extended_arg
     shl ecx, 8                 ; shift current arg left 8
     movzx eax, byte [rbx]     ; next opcode
     movzx edx, byte [rbx+1]   ; next arg
@@ -1589,16 +1557,18 @@ op_extended_arg:
     add rbx, 2                 ; advance past next instruction
     mov rdx, [rel opcode_dispatch_table]
     jmp [rdx + rax*8]         ; dispatch with combined arg in ecx
+END_FUNC op_extended_arg
 
 ;; ============================================================================
-;; op_load_assertion_error - Push AssertionError type
+;; op_load_assertion_error() -> pushes AssertionError and dispatches
 ;; ============================================================================
 extern exc_AssertionError_type
-op_load_assertion_error:
+DEF_FUNC_BARE_LOCAL op_load_assertion_error
     lea rax, [rel exc_AssertionError_type]
     INCREF_VM rax
     VPUSH_PTR rax
     DISPATCH
+END_FUNC op_load_assertion_error
 
 ;; ============================================================================
 ;; eval_s1_hook_thunk(rax = op, ecx = arg, r14 = cached TOS) -> eval_hook_thunk
