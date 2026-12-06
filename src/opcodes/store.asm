@@ -22,6 +22,7 @@
 %include "macros.inc"
 %include "object.inc"
 %include "opcodes.inc"
+section .text.hot
 
 extern dict_get_index
 extern dict_set_steal_v
@@ -41,7 +42,7 @@ extern exc_AttributeError_type
 extern exc_TypeError_type
 extern exc_NameError_type
 
-section .text
+section .text.hot
 
 ;; --- Named frame-layout constants ---
 
@@ -563,7 +564,7 @@ section .rodata
 ner_buf_open: db "name '", 0
 ner_close:    db "' is not defined", 0
 ner_unknown:  db "?", 0
-section .text
+section .text.hot
 
 ;; ============================================================================
 ;; op_delete_attr(ecx = name_idx, stack: obj ->) -> DISPATCH

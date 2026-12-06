@@ -14,8 +14,9 @@
 %include "macros.inc"
 %include "object.inc"
 %include "opcodes.inc"
+section .text.hot
 
-section .text
+section .text.hot
 
 extern opcode_dispatch_table
 extern eval_exception_unwind

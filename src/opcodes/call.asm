@@ -11,8 +11,9 @@
 %include "macros.inc"
 %include "object.inc"
 %include "opcodes.inc"
+section .text.hot
 
-section .text
+section .text.hot
 
 extern obj_decref
 extern raise_exception
@@ -1441,7 +1442,7 @@ END_FUNC op_before_with
 section .rodata
 bw_str_exit:  db "__exit__", 0
 bw_str_enter: db "__enter__", 0
-section .text
+section .text.hot
 
 ;; ============================================================================
 ;; op_with_except_start - Call __exit__ with exception info

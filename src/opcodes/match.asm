@@ -18,8 +18,9 @@
 %include "macros.inc"
 %include "object.inc"
 %include "opcodes.inc"
+section .text.hot
 
-section .text
+section .text.hot
 
 extern dict_get_mro
 extern dict_get
@@ -59,7 +60,7 @@ MK_FRAME   equ 40
 
 ; --- moved to a sibling file by the split ---
 
-section .text
+section .text.hot
 
 ;; ============================================================================
 ;; ci_unsupported(const char *prefix, uint32_t sel) -- raise
@@ -71,7 +72,7 @@ section .text
 ;; run, and the exception copies it.
 ;; ============================================================================
 section .bss
-section .text
+section .text.hot
 ;; ci_unsupported(rdi = prefix C-str, esi = selector) -> does not return
 DEF_FUNC_BARE_LOCAL ci_unsupported
     TS_LEA r9, ts_errbuf
@@ -1989,7 +1990,7 @@ DEF_FUNC op_match_class, MC_FRAME
 
 section .rodata
 .mc_matchargs_cstr: db "__match_args__", 0
-section .text
+section .text.hot
 
 END_FUNC op_match_class
 
@@ -2187,4 +2188,4 @@ END_FUNC typing_call
 section .data
 ; The _typing module, imported on the first PEP 695 intrinsic and kept.
 typing_module: dq 0
-section .text
+section .text.hot

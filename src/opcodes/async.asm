@@ -18,8 +18,9 @@
 %include "macros.inc"
 %include "object.inc"
 %include "opcodes.inc"
+section .text.hot
 
-section .text
+section .text.hot
 
 extern obj_decref
 extern gen_type
@@ -300,7 +301,7 @@ DEF_FUNC_BARE op_get_awaitable
 
 section .rodata
 gaw_await_name: db "__await__", 0
-section .text
+section .text.hot
 END_FUNC op_get_awaitable
 
 ;; ============================================================================
@@ -896,4 +897,4 @@ END_FUNC op_cleanup_throw
 section .rodata
 baw_str_aexit:  db "__aexit__", 0
 baw_str_aenter: db "__aenter__", 0
-section .text
+section .text.hot

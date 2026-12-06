@@ -54,6 +54,9 @@ Key design points:
   immortal paths inline; remote, sharded and dealloc arms live in
   `.text.unlikely` (`COLD_BEGIN`/`COLD_END`), so a handler's fast path is
   straight-line with no taken branch (`make NO_COLD_SPLIT=1` to compare).
+  `src/eval.asm` and every `src/opcodes/*.asm` live in `.text.hot`, which
+  `ld` gathers into one run, so the dispatch loop and the handlers share
+  pages and iTLB entries instead of sitting a megabyte apart.
 - **Hot global cache-line layout:** Read-mostly dispatch globals
   (`opcode_dispatch_table`, `opcode_dispatch_table_s1`, `eval_hook_mask`,
   `recursion_limit`, `builtins_dict_global`, `rt_threaded`) are co-located on

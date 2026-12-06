@@ -19,6 +19,7 @@
 %include "macros.inc"
 %include "object.inc"
 %include "opcodes.inc"
+section .text.hot
 
 extern opcode_dispatch_table
 
@@ -48,7 +49,7 @@ extern raise_exception
 
 extern tuple_new
 
-section .text
+section .text.hot
 
 ;; ============================================================================
 ;; Exception-related opcode handlers (inline in eval.asm for access to globals)

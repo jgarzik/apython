@@ -5,6 +5,7 @@
 %include "macros.inc"
 %include "object.inc"
 %include "opcodes.inc"
+section .text.hot
 
 ; External opcode handlers (defined in opcodes_*.asm files)
 extern op_pop_top
@@ -250,7 +251,7 @@ extern op_reraise
 
 extern fatal_error
 
-section .text
+section .text.hot
 
 ;; ============================================================================
 ;; eval_frame(rdi=PyFrame*) -> rax=Value (0 with exception pending on unwind)
@@ -797,7 +798,7 @@ END_FUNC eval_inline_ret_bug
 
 section .rodata
 eval_inline_ret_msg: db "eval_return: an inline frame returned through ret", 0
-section .text
+section .text.hot
 
 ;; ============================================================================
 ;; trace_print_opcode(edi=opcode, esi=arg) -> nothing
@@ -1927,7 +1928,7 @@ opcode_table:
 %endif
 %assign %%n %1
 %rep %%last - %1 + 1
-    [section .text]
+    [section .text.hot]
     global op_s1_spill_%[%%n]:function (op_s1_spill_%[%%n].end - op_s1_spill_%[%%n])
 op_s1_spill_%[%%n]:
     VPUSH r14
@@ -2050,7 +2051,7 @@ alignb 64
 global main_tstate
 main_tstate: resb ThreadState_size
 
-section .text
+section .text.hot
 ;; ============================================================================
 ;; tstate_install(rdi = ThreadState*) -> nothing
 ;;

@@ -2,6 +2,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+section .text.hot
 
 extern dict_get
 extern import_module_level
@@ -334,7 +335,7 @@ DEF_FUNC op_import_from, IF2_FRAME
 END_FUNC op_import_from
 
 section .rodata
-section .text
+section .text.hot
 
 ;; ============================================================================
 ;; import_from_error(rdi = the module, rsi = the attribute name str)

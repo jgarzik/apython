@@ -18,8 +18,9 @@
 %include "macros.inc"
 %include "object.inc"
 %include "opcodes.inc"
+section .text.hot
 
-section .text
+section .text.hot
 
 extern str_type
 extern int_is_integer
@@ -121,7 +122,7 @@ CO_SIZE  equ 32
 
 ; --- moved to a sibling file by the split ---
 
-section .text
+section .text.hot
 
 ;; ============================================================================
 ;; op_binary_op - Perform a binary operation
@@ -427,7 +428,7 @@ align 4
 ; own reflected arm uses, hoisted so both can name it.
 cmp_swap_table_shared:
     dd PY_GT, PY_GE, PY_EQ, PY_NE, PY_LT, PY_LE
-section .text
+section .text.hot
 
 ;; op_binary_op(ecx=nb_op, stack: left, right) -> DISPATCH (pushes result; skips 2B cache)
 DEF_FUNC_BARE op_binary_op
@@ -1958,7 +1959,7 @@ align 4
     dd 3                       ; PY_NE(3) → PY_NE(3)
     dd 0                       ; PY_GT(4) → PY_LT(0)
     dd 1                       ; PY_GE(5) → PY_LE(1)
-section .text
+section .text.hot
 
 .cmp_identity:
     cmp ecx, PY_EQ
@@ -2299,4 +2300,4 @@ global cmp_msg_open
 cmp_msg_open:     db " of '", 0
 section .data
 
-section .text
+section .text.hot

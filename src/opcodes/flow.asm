@@ -17,8 +17,9 @@
 %include "macros.inc"
 %include "object.inc"
 %include "opcodes.inc"
+section .text.hot
 
-section .text
+section .text.hot
 
 extern get_iterator_opt
 extern eval_return
@@ -68,7 +69,7 @@ SND_FRAME  equ 72    ; + 0 pushes = 72 (8 mod 16: handler entered aligned)
 
 ; --- moved to a sibling file by the split ---
 
-section .text
+section .text.hot
 
 ;; ============================================================================
 ;; op_return_value(stack: val ->) -> eval_return (rax = val)

@@ -20,6 +20,7 @@
 %include "object.inc"
 %include "opcodes.inc"
 %include "ic_guards.inc"
+section .text.hot
 
 extern opcode_dispatch_table
 extern opcode_dispatch_table_s1
@@ -30,7 +31,7 @@ extern list_type
 extern tuple_type
 extern op_load_attr
 
-section .text
+section .text.hot
 
 ; Check that left=[r13 - 8] (rdx) and right=r14 (rax) are both SmallInts.
 %macro INT_PAIR_S1_OR_DEOPT 1

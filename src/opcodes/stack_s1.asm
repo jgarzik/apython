@@ -26,6 +26,7 @@
 %include "object.inc"
 %include "opcodes.inc"
 %include "ic_guards.inc"
+section .text.hot
 
 extern rt_threaded
 
@@ -42,7 +43,7 @@ extern op_unary_not
 extern op_unary_invert
 extern op_load_global
 
-section .text
+section .text.hot
 
 ;; ============================================================================
 ;; op_cache_s1 (0) / op_nop_s1 (9) -> DISPATCH_S1 (preserves r14 = TOS)

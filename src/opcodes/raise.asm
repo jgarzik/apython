@@ -17,6 +17,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+section .text.hot
 
 extern eval_exception_unwind
 extern set_type_error_with_name
@@ -27,7 +28,7 @@ extern set_typed_message
 extern set_callable_arg
 extern set_attribute_error
 
-section .text
+section .text.hot
 
 ;; ============================================================================
 ;; raise_type_error_with_name(rdi = a message with one \x01, rsi = a Value)

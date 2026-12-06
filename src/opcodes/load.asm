@@ -15,13 +15,14 @@
 %include "macros.inc"
 %include "object.inc"
 %include "opcodes.inc"
+section .text.hot
 
 extern dict_get_index
 extern dict_get_mro
 extern dict_get
 extern exc_TypeError_type
 
-section .text
+section .text.hot
 
 extern raise_exception
 extern obj_incref
@@ -1774,7 +1775,7 @@ ulr_close:     db "' where it is not associated with a value", 0
 ulr_free_open: db "cannot access free variable '", 0
 ulr_free_close: db "' where it is not associated with a value in enclosing scope", 0
 ulr_unknown:   db "?", 0
-section .text
+section .text.hot
 
 ;; ============================================================================
 ;; op_load_fast_and_clear(ecx = slot, stack: -> old_val) -> DISPATCH

@@ -19,6 +19,7 @@
 %include "macros.inc"
 %include "object.inc"
 %include "opcodes.inc"
+section .text.hot
 
 extern opcode_dispatch_table
 extern str_type
@@ -30,7 +31,7 @@ extern int_sub
 extern int_mul
 extern eval_exception_unwind
 
-section .text
+section .text.hot
 
 ;; ============================================================================
 ;; op_binary_op_add_int (7) -> nothing; pushes the sum and dispatches
@@ -375,7 +376,7 @@ int_cmp_result:
                                 ;   comparison a NaN answers True
     db 0, 0, 1, 0               ; PY_GT = 4
     db 0, 0, 1, 1               ; PY_GE = 5
-section .text
+section .text.hot
 
 ;; ============================================================================
 ;; op_compare_op_int (58) -> nothing; replaces the pair with a bool

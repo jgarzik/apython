@@ -28,6 +28,7 @@
 %include "object.inc"
 %include "opcodes.inc"
 %include "ic_guards.inc"
+section .text.hot
 
 extern rt_threaded
 extern dict_type
@@ -45,7 +46,7 @@ extern eval_frame
 extern eval_exception_unwind
 extern builtins_dict_global
 
-section .text
+section .text.hot
 
 ;; ============================================================================
 ;; op_load_global_module (112) -> nothing; pushes the global and dispatches
@@ -1147,4 +1148,4 @@ cq_stride:
     db  4,  4,  4,  4,  4,  4,  2,  2,  2,  2,  2,  4,  4,  4,  2,  2  ; 208..223
     db  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2  ; 224..239
     db  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2,  2  ; 240..255
-section .text
+section .text.hot

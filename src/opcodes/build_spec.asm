@@ -28,6 +28,7 @@
 %include "macros.inc"
 %include "object.inc"
 %include "opcodes.inc"
+section .text.hot
 
 extern opcode_dispatch_table
 extern obj_decref
@@ -38,7 +39,7 @@ extern tuple_type
 extern op_for_iter
 extern op_unpack_sequence
 
-section .text
+section .text.hot
 
 ;; ============================================================================
 ;; op_for_iter_range (214) -> nothing; pushes the next item, or jumps past
