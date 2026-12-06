@@ -252,6 +252,9 @@ DEF_FUNC interp_finalize_modules, IFM_FRAME
     mov [rbp - IFM_GLOB], rdi
     mov qword [rbp - IFM_WR], 0
 
+    ; Flush any deferred QSBR-retired objects before final GC.
+    extern ic_qsbr_flush
+    call ic_qsbr_flush
     ; Pre-teardown GC while __main__ and sys.meta_path are still intact.
     mov edi, 2
     call gc_collect_gen

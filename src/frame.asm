@@ -301,6 +301,23 @@ DEF_FUNC frame_new, 8            ; 5 pushes, so rsp is 16-aligned
     mov qword [r11 + PyFrame.func_obj], 0
     mov dword [r11 + PyFrame.mon_last_line], -1
     mov dword [r11 + PyFrame.mon_last_off], -1
+    ; Cache whether globals & builtins are both exact dicts so LOAD_GLOBAL_*
+    ; ICs never touch globals->ob_type (which shares cache line 0 with ob_mutex).
+    xor eax, eax
+    test r12, r12
+    jz .fn_ns_store
+    test r13, r13
+    jz .fn_ns_store
+    V_TEST_PTR r13, rdi
+    ja .fn_ns_store
+    extern dict_type
+    lea rdi, [rel dict_type]
+    cmp [r12 + PyObject.ob_type], rdi
+    jne .fn_ns_store
+    cmp [r13 + PyObject.ob_type], rdi
+    sete al
+.fn_ns_store:
+    mov [r11 + PyFrame.ns_flags], eax
 
     ; stack_base = &localsplus[nlocalsplus] (8 bytes/slot)
     lea rdi, [r11 + PyFrame.localsplus]

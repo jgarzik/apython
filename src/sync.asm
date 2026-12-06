@@ -565,6 +565,206 @@ DEF_FUNC ic_read_quiesce
 END_FUNC ic_read_quiesce
 
 ;; ============================================================================
+;; ic_qsbr_flush() -> nothing
+;;
+;; Detach the current thread's retired IC object batch, run a single
+;; ic_read_quiesce() grace period for the whole batch, then decref every
+;; retired object and free the batch buffer.  Safe across reentrant __del__
+;; finalizers because ts_qsbr_buf/ts_qsbr_len are cleared before any decref.
+;; ============================================================================
+QSBR_BATCH_CAP equ 256
+global ic_qsbr_flush
+DEF_FUNC ic_qsbr_flush
+    mov rcx, [gs:ThreadState.ts_qsbr_len]
+    test rcx, rcx
+    jz .iqf_done
+    push rbx
+    push r12
+    push r13
+    sub rsp, 8
+    mov rbx, [gs:ThreadState.ts_qsbr_buf]
+    mov r12, rcx
+    mov qword [gs:ThreadState.ts_qsbr_buf], 0
+    mov qword [gs:ThreadState.ts_qsbr_len], 0
+    call ic_read_quiesce
+    xor r13d, r13d
+.iqf_loop:
+    cmp r13, r12
+    jae .iqf_free
+    mov rdi, [rbx + r13*8]
+    call obj_decref
+    inc r13
+    jmp .iqf_loop
+.iqf_free:
+    mov rdi, rbx
+    call free wrt ..plt
+    add rsp, 8
+    pop r13
+    pop r12
+    pop rbx
+.iqf_done:
+    leave
+    ret
+END_FUNC ic_qsbr_flush
+
+;; ============================================================================
+;; ic_retire_val(rdi = Value) -> nothing
+;;
+;; Deferred reclamation for a displaced Value removed from a DICT_FLAG_IC_SHARED
+;; dict (module globals / builtins).  Immediates and immortal objects return in
+;; 4 instructions with zero sync; single-threaded mode decrefs immediately;
+;; threaded mode batches up to QSBR_BATCH_CAP mortal objects per ic_read_quiesce.
+;; ============================================================================
+global ic_retire_val
+DEF_FUNC_BARE ic_retire_val
+    V_TEST_PTR rdi, rax
+    ja .irv_ret                         ; immediate: nothing to free
+    cmp dword [rdi + PyObject.ob_tid], REF_TID_IMMORTAL
+    je .irv_ret                         ; immortal: never freed
+    cmp byte [rel rt_threaded], 0
+    je obj_decref                       ; single-threaded: direct tail decref
+    mov rax, [gs:ThreadState.ts_qsbr_buf]
+    test rax, rax
+    jz .irv_slow_alloc
+    mov rcx, [gs:ThreadState.ts_qsbr_len]
+    mov [rax + rcx*8], rdi
+    inc rcx
+    mov [gs:ThreadState.ts_qsbr_len], rcx
+    cmp rcx, QSBR_BATCH_CAP
+    jae ic_qsbr_flush
+.irv_ret:
+    ret
+.irv_slow_alloc:
+    push rdi
+    mov edi, QSBR_BATCH_CAP * 8
+    call malloc wrt ..plt
+    pop rdi
+    test rax, rax
+    jz .irv_oom
+    mov [gs:ThreadState.ts_qsbr_buf], rax
+    mov [rax], rdi
+    mov qword [gs:ThreadState.ts_qsbr_len], 1
+    ret
+.irv_oom:
+    CSTRING rdi, "out of memory allocating QSBR retire buffer"
+    call fatal_error
+END_FUNC ic_retire_val
+
+;; ============================================================================
+;; ic_qsbr_collect_stw() -> (rax = PyObject** buf or 0, rdx = count)
+;;
+;; Called ONLY during Stop-The-World (no mutator is in an IC read section, so
+;; STW itself is a full grace period).  Detaches every thread's pending
+;; ts_qsbr_buf into one heap array for the caller to release via
+;; ic_qsbr_decref_buf after stw_start_world.
+;; ============================================================================
+global ic_qsbr_collect_stw
+DEF_FUNC ic_qsbr_collect_stw
+    push rbx
+    push r12
+    push r13
+    push r14
+    ; Pass 1: sum ts_qsbr_len across all threads
+    xor r12d, r12d
+    mov rbx, [rel tstate_list_head]
+.iqc_cnt:
+    test rbx, rbx
+    jz .iqc_alloc
+    add r12, [rbx + ThreadState.ts_qsbr_len]
+    mov rbx, [rbx + ThreadState.ts_next]
+    jmp .iqc_cnt
+.iqc_alloc:
+    test r12, r12
+    jz .iqc_empty
+    lea rdi, [r12 * 8]
+    call malloc wrt ..plt
+    test rax, rax
+    jz .iqc_oom
+    mov r13, rax                        ; combined out buffer
+    xor r14d, r14d                      ; write cursor
+    mov rbx, [rel tstate_list_head]
+.iqc_copy:
+    test rbx, rbx
+    jz .iqc_done
+    mov rcx, [rbx + ThreadState.ts_qsbr_len]
+    test rcx, rcx
+    jz .iqc_next
+    mov rsi, [rbx + ThreadState.ts_qsbr_buf]
+    mov qword [rbx + ThreadState.ts_qsbr_buf], 0
+    mov qword [rbx + ThreadState.ts_qsbr_len], 0
+    xor edx, edx
+.iqc_inner:
+    cmp rdx, rcx
+    jae .iqc_free_one
+    mov rax, [rsi + rdx*8]
+    mov [r13 + r14*8], rax
+    inc r14
+    inc rdx
+    jmp .iqc_inner
+.iqc_free_one:
+    mov rdi, rsi
+    call free wrt ..plt
+.iqc_next:
+    mov rbx, [rbx + ThreadState.ts_next]
+    jmp .iqc_copy
+.iqc_done:
+    mov rax, r13
+    mov rdx, r14
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.iqc_empty:
+    xor eax, eax
+    xor edx, edx
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.iqc_oom:
+    CSTRING rdi, "out of memory in ic_qsbr_collect_stw"
+    call fatal_error
+END_FUNC ic_qsbr_collect_stw
+
+;; ============================================================================
+;; ic_qsbr_decref_buf(rdi = PyObject** buf, rsi = count) -> nothing
+;; Decref every object in a buffer returned by ic_qsbr_collect_stw and free it.
+;; ============================================================================
+global ic_qsbr_decref_buf
+DEF_FUNC ic_qsbr_decref_buf
+    test rdi, rdi
+    jz .iqd_done
+    push rbx
+    push r12
+    push r13
+    sub rsp, 8
+    mov rbx, rdi
+    mov r12, rsi
+    xor r13d, r13d
+.iqd_loop:
+    cmp r13, r12
+    jae .iqd_free
+    mov rdi, [rbx + r13*8]
+    call obj_decref
+    inc r13
+    jmp .iqd_loop
+.iqd_free:
+    mov rdi, rbx
+    call free wrt ..plt
+    add rsp, 8
+    pop r13
+    pop r12
+    pop rbx
+.iqd_done:
+    leave
+    ret
+END_FUNC ic_qsbr_decref_buf
+
+;; ============================================================================
 ;; rt_mutex_lock2_p(rdi = mutex1, rsi = mutex2) -> nothing
 ;; ABI: preserve
 ;; Clobbers: none
@@ -1803,6 +2003,7 @@ DEF_FUNC rt_foreign_leave, 8            ; + 1 push = 16, 16-aligned
     call ap_free
 .rfl_no_repr:
     mov rbx, [gs:ThreadState.ts_self]
+    call ic_qsbr_flush
     mov rdi, rbx
     call brc_drain_thread
     mov rdi, rbx
@@ -1843,6 +2044,11 @@ DEF_FUNC rt_foreign_leave, 8            ; + 1 push = 16, 16-aligned
     jz .rfl_no_err_dyn
     call free wrt ..plt
 .rfl_no_err_dyn:
+    mov rdi, [rbx + ThreadState.ts_qsbr_buf]
+    test rdi, rdi
+    jz .rfl_no_qsbr
+    call free wrt ..plt
+.rfl_no_qsbr:
     mov rdi, rbx
     call free wrt ..plt
 

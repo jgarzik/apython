@@ -281,6 +281,14 @@ DEF_FUNC_LOCAL thread_entry, TE_FRAME
     mov rdi, r12
     call obj_decref
 .te_no_dict:
+    ; Flush deferred QSBR retirements and BRC queue BEFORE releasing join
+    ; sentinels so __del__ finalizers run with a live datastack and complete
+    ; before t.join() returns in the caller.
+    extern ic_qsbr_flush
+    call ic_qsbr_flush
+    mov rdi, [gs:ThreadState.ts_self]
+    extern brc_drain_thread
+    call brc_drain_thread
     ; Release all sentinel locks now that function/args/kwargs, frame, and
     ; thread-local state have all been released (CPython _PyThreadState_Clear).
     test r13, r13
@@ -358,6 +366,8 @@ DEF_FUNC_LOCAL thread_entry, TE_FRAME
     mov rdi, [gs:ThreadState.ts_self]
     xor esi, esi
     call sysprofile_install
+    extern ic_qsbr_flush
+    call ic_qsbr_flush
     mov rdi, [gs:ThreadState.ts_self]
     extern brc_drain_thread
     call brc_drain_thread
@@ -397,6 +407,11 @@ DEF_FUNC_LOCAL thread_entry, TE_FRAME
     jz .te_no_err_dyn
     call free
 .te_no_err_dyn:
+    mov rdi, [r12 + ThreadState.ts_qsbr_buf]
+    test rdi, rdi
+    jz .te_no_qsbr
+    call free
+.te_no_qsbr:
     mov rdi, r12
     extern faulthandler_free_altstack
     call faulthandler_free_altstack

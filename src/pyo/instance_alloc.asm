@@ -367,7 +367,7 @@ DEF_FUNC builtin_sub_init_base, 8            ; 1 pushes, so rsp is 16-aligned
     extern dict_alloc_tables
     call dict_alloc_tables
     mov qword [rbx + PyDictObject.dk_nentries], 0
-    DICT_STAMP_VERSION rbx, rax
+    DICT_STAMP_KEYS_VERSION rbx, rax
     jmp .bsib_done
 
 .bsib_set_table:

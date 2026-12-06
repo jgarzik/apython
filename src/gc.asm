@@ -1134,9 +1134,11 @@ GCG_WR_LEN  equ 96
 GCG_WR_CAP  equ 104
 GCG_BRC_BUF equ 112   ; PyObject** deferred BRC dead objects from STW
 GCG_BRC_LEN equ 120
-GCG_RES_BUF equ 128   ; PyObject** resurrected objects from Phase B
-GCG_RES_LEN equ 136
-GCG_FRAME   equ 152   ; + 5 pushes (40) = 192, 16-aligned
+GCG_RES_BUF  equ 128   ; PyObject** resurrected objects from Phase B
+GCG_RES_LEN  equ 136
+GCG_QSBR_BUF equ 144   ; PyObject** deferred QSBR objects from STW
+GCG_QSBR_LEN equ 152
+GCG_FRAME    equ 168   ; + 5 pushes (40) = 208, 16-aligned
 
 global gc_collect_gen
 DEF_FUNC gc_collect_gen, GCG_FRAME
@@ -1198,6 +1200,9 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     call gc_invoke_callbacks
 .no_cb_start:
 
+    extern ic_qsbr_flush
+    call ic_qsbr_flush
+
     ;; ========================================================================
     ;; STW PHASE A: exact reachability, promote survivors, snapshot unreachable
     ;; ========================================================================
@@ -1206,6 +1211,10 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     call brc_drain_all_stw
     mov [rbp - GCG_BRC_BUF], rax
     mov [rbp - GCG_BRC_LEN], rdx
+    extern ic_qsbr_collect_stw
+    call ic_qsbr_collect_stw
+    mov [rbp - GCG_QSBR_BUF], rax
+    mov [rbp - GCG_QSBR_LEN], rdx
 
     ; Initialize young and unreachable sentinels on stack (tag 0)
     lea r12, [rbp - GCG_YOUNG]
@@ -1521,6 +1530,12 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     call gc_drain_obj_buf
     mov qword [rbp - GCG_BRC_BUF], 0
     mov qword [rbp - GCG_BRC_LEN], 0
+    mov rdi, [rbp - GCG_QSBR_BUF]
+    mov rsi, [rbp - GCG_QSBR_LEN]
+    extern ic_qsbr_decref_buf
+    call ic_qsbr_decref_buf
+    mov qword [rbp - GCG_QSBR_BUF], 0
+    mov qword [rbp - GCG_QSBR_LEN], 0
 
     ; Invoke detached weakref callbacks outside STW
     mov r12, [rbp - GCG_WR_BUF]
@@ -1859,6 +1874,12 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     call gc_drain_obj_buf
     mov qword [rbp - GCG_BRC_BUF], 0
     mov qword [rbp - GCG_BRC_LEN], 0
+    mov rdi, [rbp - GCG_QSBR_BUF]
+    mov rsi, [rbp - GCG_QSBR_LEN]
+    extern ic_qsbr_decref_buf
+    call ic_qsbr_decref_buf
+    mov qword [rbp - GCG_QSBR_BUF], 0
+    mov qword [rbp - GCG_QSBR_LEN], 0
 
     mov rdi, [rbp - GCG_RES_BUF]
     mov rsi, [rbp - GCG_RES_LEN]

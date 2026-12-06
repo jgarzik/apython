@@ -61,7 +61,7 @@ DEF_FUNC dict_new, 8            ; 1 pushes, so rsp is 16-aligned
     mov rbx, rax
     mov qword [rbx + PyDictObject.ob_size], 0
     mov qword [rbx + PyDictObject.capacity], DICT_INIT_CAP
-    DICT_STAMP_VERSION rbx, rax
+    DICT_STAMP_KEYS_VERSION rbx, rax
     mov qword [rbx + PyDictObject.dk_tombstones], 0
     mov qword [rbx + PyDictObject.dk_nentries], 0
     mov qword [rbx + PyDictObject.dk_kind], 1   ; vacuously all-str
@@ -240,7 +240,7 @@ DEF_FUNC dict_clear_all, DCA_FRAME
     mov qword [rbx + PyDictObject.ob_size], 0
     mov qword [rbx + PyDictObject.dk_nentries], 0
     mov qword [rbx + PyDictObject.dk_tombstones], 0
-    DICT_STAMP_VERSION rbx, rax
+    DICT_STAMP_KEYS_VERSION rbx, rax
 .dca_unlock_no_stamp:
     OBJ_UNLOCK rbx
 
@@ -1018,7 +1018,7 @@ DEF_FUNC dict_get_with_index, 8      ; + 1 push = 16, 16-aligned
     xor ecx, ecx
     cmp rax, -1
     jne .dgwi_unlocked
-    mov rcx, [rbx + PyDictObject.dk_version]
+    mov rcx, [rbx + PyDictObject.dk_keys_version]
     OBJ_UNLOCK rbx
 .dgwi_unlocked:
     xor eax, eax
@@ -1391,11 +1391,14 @@ DEF_FUNC_LOCAL dict_set_impl, DS_FRAME
     DICT_STAMP_VERSION rbx, rax
     OBJ_UNLOCK rbx
     test dword [rbx + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
-    je .ds_upd_no_quiesce
-    extern ic_read_quiesce
-    call ic_read_quiesce
-.ds_upd_no_quiesce:
+    je .ds_upd_direct_decref
+    mov rdi, r12
+    extern ic_retire_val
+    call ic_retire_val
+    jmp .ds_upd_after_val
+.ds_upd_direct_decref:
     DECREF_V r12, rax
+.ds_upd_after_val:
     test byte [rbp - DS_STEAL], 2
     jz .ds_done
     mov rdi, [rbp - DS_KEY]
@@ -1505,7 +1508,7 @@ DEF_FUNC_LOCAL dict_set_impl, DS_FRAME
     inc qword [rbx + PyDictObject.ob_size]
 
 .ds_bump:
-    DICT_STAMP_VERSION rbx, rax
+    DICT_STAMP_KEYS_VERSION rbx, rax
     OBJ_UNLOCK rbx
 .ds_done:
     xor eax, eax
@@ -1626,7 +1629,7 @@ DEF_FUNC dict_setdefault, DSD_FRAME
     HG_HAPPENS_BEFORE rbx
     inc qword [rbx + PyDictObject.dk_nentries]
     inc qword [rbx + PyDictObject.ob_size]
-    DICT_STAMP_VERSION rbx, rax
+    DICT_STAMP_KEYS_VERSION rbx, rax
     OBJ_UNLOCK rbx
 
     ; Track dict outside OBJ_LOCK if still untracked.
@@ -1876,7 +1879,7 @@ DEF_FUNC dict_del, DD_FRAME
     mov qword [rcx + r12*8], DICT_IX_DUMMY
     dec qword [rbx + PyDictObject.ob_size]
     inc qword [rbx + PyDictObject.dk_tombstones]
-    DICT_STAMP_VERSION rbx, rax
+    DICT_STAMP_KEYS_VERSION rbx, rax
     OBJ_UNLOCK rbx
     test dword [rbx + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
     je .dd_release
@@ -2150,7 +2153,7 @@ DEF_FUNC dict_pop_key, DPK_FRAME
     mov qword [rcx + r12*8], DICT_IX_DUMMY
     dec qword [rbx + PyDictObject.ob_size]
     inc qword [rbx + PyDictObject.dk_tombstones]
-    DICT_STAMP_VERSION rbx, rax
+    DICT_STAMP_KEYS_VERSION rbx, rax
     OBJ_UNLOCK rbx
     test dword [rbx + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
     je .dpk_no_quiesce

@@ -378,11 +378,9 @@ DEF_FUNC_BARE op_load_global_module_s1
 %else
     jne .lgm_s1_mt
 %endif
+    test dword [r12 + PyFrame.ns_flags], FRAME_NS_EXACT_DICTS
+    jz .lgm_s1_deopt
     mov rdi, [r12 + PyFrame.globals]
-    extern dict_type
-    lea rsi, [rel dict_type]
-    cmp [rdi + PyObject.ob_type], rsi
-    jne .lgm_s1_deopt
     movzx eax, word [rbx + 2]
     cmp rax, [rdi + PyDictObject.dk_nentries]
     jae .lgm_s1_deopt
@@ -412,10 +410,9 @@ DEF_FUNC_BARE op_load_global_module_s1
 %ifndef NO_THREADED_IC
 .lgm_s1_mt:
     IC_READ_LOCK_VM
+    test dword [r12 + PyFrame.ns_flags], FRAME_NS_EXACT_DICTS
+    jz .lgm_s1_mt_deopt
     mov rdi, [r12 + PyFrame.globals]
-    lea rsi, [rel dict_type]
-    cmp [rdi + PyObject.ob_type], rsi
-    jne .lgm_s1_mt_deopt
     test dword [rdi + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
     je .lgm_s1_mt_deopt
 %ifdef HELGRIND
@@ -472,11 +469,10 @@ DEF_FUNC_BARE op_load_global_builtin_s1
 %else
     jne .lgb_s1_mt
 %endif
+    test dword [r12 + PyFrame.ns_flags], FRAME_NS_EXACT_DICTS
+    jz .lgb_s1_deopt
     mov rdi, [r12 + PyFrame.globals]
-    lea rsi, [rel dict_type]
-    cmp [rdi + PyObject.ob_type], rsi
-    jne .lgb_s1_deopt
-    mov rax, [rdi + PyDictObject.dk_version]
+    mov rax, [rdi + PyDictObject.dk_keys_version]
     cmp eax, dword [rbx + 4]
     jne .lgb_s1_deopt
     shr rax, 32
@@ -485,10 +481,6 @@ DEF_FUNC_BARE op_load_global_builtin_s1
     jne .lgb_s1_deopt
 
     mov rdi, [r12 + PyFrame.builtins]
-    V_TEST_PTR rdi, rax
-    ja .lgb_s1_deopt
-    cmp [rdi + PyObject.ob_type], rsi
-    jne .lgb_s1_deopt
     movzx eax, word [rbx + 2]
     cmp rax, [rdi + PyDictObject.dk_nentries]
     jae .lgb_s1_deopt
@@ -518,11 +510,14 @@ DEF_FUNC_BARE op_load_global_builtin_s1
 %ifndef NO_THREADED_IC
 .lgb_s1_mt:
     IC_READ_LOCK_VM
+    test dword [r12 + PyFrame.ns_flags], FRAME_NS_EXACT_DICTS
+    jz .lgb_s1_mt_deopt
     mov rdi, [r12 + PyFrame.globals]
-    lea rsi, [rel dict_type]
-    cmp [rdi + PyObject.ob_type], rsi
-    jne .lgb_s1_mt_deopt
-    mov rax, [rdi + PyDictObject.dk_version]
+%ifdef HELGRIND
+    lea rax, [rdi + PyDictObject.dk_keys_version]
+    HG_DISABLE_CHECKING rax, 8
+%endif
+    mov rax, [rdi + PyDictObject.dk_keys_version]
     cmp eax, dword [rbx + 4]
     jne .lgb_s1_mt_deopt
     shr rax, 32
@@ -531,10 +526,6 @@ DEF_FUNC_BARE op_load_global_builtin_s1
     jne .lgb_s1_mt_deopt
 
     mov rdi, [r12 + PyFrame.builtins]
-    V_TEST_PTR rdi, rax
-    ja .lgb_s1_mt_deopt
-    cmp [rdi + PyObject.ob_type], rsi
-    jne .lgb_s1_mt_deopt
     test dword [rdi + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
     je .lgb_s1_mt_deopt
 %ifdef HELGRIND

@@ -152,6 +152,13 @@ DEF_FUNC_BARE op_call_py_exact_args
     mov [r11 + PyFrame.code], rax
     mov rdx, [rdi + PyFuncObject.func_globals]
     mov [r11 + PyFrame.globals], rdx
+    extern dict_type
+    lea rsi, [rel dict_type]
+    xor eax, eax
+    cmp [rdx + PyObject.ob_type], rsi
+    sete al
+    mov [r11 + PyFrame.ns_flags], eax
+    mov rax, [rdi + PyFuncObject.func_code]
     mov rdx, [rel builtins_dict_global]
     mov [r11 + PyFrame.builtins], rdx
     mov [r11 + PyFrame.func_obj], rdi

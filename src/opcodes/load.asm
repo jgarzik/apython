@@ -258,6 +258,11 @@ DEF_FUNC_BARE op_load_global
     ja .lg_mt_push
     mov rdi, [r12 + PyFrame.builtins]
     lock or dword [rdi + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
+%ifdef HELGRIND
+    mov rdi, [r12 + PyFrame.globals]
+    lea rdi, [rdi + PyDictObject.dk_keys_version]
+    HG_DISABLE_CHECKING rdi, 8
+%endif
     extern ic_spec_lock
     RT_LOCK ic_spec_lock
     cmp word [rbx], 0
@@ -270,7 +275,7 @@ DEF_FUNC_BARE op_load_global
     pop rdx
     pop rax
 .lg_mt_bi_write:
-    mov rsi, [rsp + 8]         ; saved globals->dk_version (<= 47 bits)
+    mov rsi, [rsp + 8]         ; saved globals->dk_keys_version (<= 47 bits)
     mov dword [rbx + 4], esi   ; CACHE[2..3] = version[31:0]
     mov word [rbx + 2], dx     ; CACHE[1] = dense index into builtins
     shr rsi, 32
@@ -330,11 +335,16 @@ DEF_FUNC_BARE op_load_global
     cmp [rdi + DictEntry.key], rdx
     jne .lg_bi_generic
     mov rdx, [r12 + PyFrame.globals]
-    mov rdx, [rdx + PyDictObject.dk_version]
+    mov rdx, [rdx + PyDictObject.dk_keys_version]
     mov rcx, 0x7FFFFFFFFFFF
     cmp rdx, rcx
     ja .lg_bi_generic
     or dword [rsi + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
+%ifdef HELGRIND
+    mov rcx, [r12 + PyFrame.globals]
+    lea rcx, [rcx + PyDictObject.dk_keys_version]
+    HG_DISABLE_CHECKING rcx, 8
+%endif
     mov word [rbx + 2], ax     ; CACHE[1] = index
     mov dword [rbx + 4], edx   ; CACHE[2..3] = globals version[31:0]
     shr rdx, 32

@@ -71,11 +71,9 @@ DEF_FUNC_BARE op_load_global_module
 %else
     jne .lgm_mt
 %endif
+    test dword [r12 + PyFrame.ns_flags], FRAME_NS_EXACT_DICTS
+    jz .lgm_deopt
     mov rdi, [r12 + PyFrame.globals]
-    extern dict_type
-    lea rsi, [rel dict_type]
-    cmp [rdi + PyObject.ob_type], rsi
-    jne .lgm_deopt
     movzx eax, word [rbx + 2]  ; CACHE[1] = index
     cmp rax, [rdi + PyDictObject.dk_nentries]
     jae .lgm_deopt
@@ -106,10 +104,9 @@ DEF_FUNC_BARE op_load_global_module
 %ifndef NO_THREADED_IC
 .lgm_mt:
     IC_READ_LOCK_VM
+    test dword [r12 + PyFrame.ns_flags], FRAME_NS_EXACT_DICTS
+    jz .lgm_mt_deopt
     mov rdi, [r12 + PyFrame.globals]
-    lea rsi, [rel dict_type]
-    cmp [rdi + PyObject.ob_type], rsi
-    jne .lgm_mt_deopt
     test dword [rdi + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
     je .lgm_mt_deopt
 %ifdef HELGRIND
@@ -177,11 +174,10 @@ DEF_FUNC_BARE op_load_global_builtin
     jne .lgb_mt
 %endif
     ; Guard 1: nothing has been written to the globals dict
+    test dword [r12 + PyFrame.ns_flags], FRAME_NS_EXACT_DICTS
+    jz .lgb_deopt
     mov rdi, [r12 + PyFrame.globals]
-    lea rsi, [rel dict_type]
-    cmp [rdi + PyObject.ob_type], rsi
-    jne .lgb_deopt
-    mov rax, [rdi + PyDictObject.dk_version]
+    mov rax, [rdi + PyDictObject.dk_keys_version]
     cmp eax, dword [rbx + 4]
     jne .lgb_deopt
     shr rax, 32
@@ -191,10 +187,6 @@ DEF_FUNC_BARE op_load_global_builtin
 
     ; Guard 2: the builtins entry at the cached index is this name's
     mov rdi, [r12 + PyFrame.builtins]
-    V_TEST_PTR rdi, rax
-    ja .lgb_deopt
-    cmp [rdi + PyObject.ob_type], rsi
-    jne .lgb_deopt
     movzx eax, word [rbx + 2]  ; CACHE[1] = index
     cmp rax, [rdi + PyDictObject.dk_nentries]
     jae .lgb_deopt
@@ -226,11 +218,14 @@ DEF_FUNC_BARE op_load_global_builtin
     ; Guard 1 + Guard 2 inside asymmetric-RCU section so CACHE[+0..+7] and
     ; builtins->entries cannot tear or be freed during concurrent updates.
     IC_READ_LOCK_VM
+    test dword [r12 + PyFrame.ns_flags], FRAME_NS_EXACT_DICTS
+    jz .lgb_mt_deopt
     mov rdi, [r12 + PyFrame.globals]
-    lea rsi, [rel dict_type]
-    cmp [rdi + PyObject.ob_type], rsi
-    jne .lgb_mt_deopt
-    mov rax, [rdi + PyDictObject.dk_version]
+%ifdef HELGRIND
+    lea rax, [rdi + PyDictObject.dk_keys_version]
+    HG_DISABLE_CHECKING rax, 8
+%endif
+    mov rax, [rdi + PyDictObject.dk_keys_version]
     cmp eax, dword [rbx + 4]
     jne .lgb_mt_deopt
     shr rax, 32
@@ -239,10 +234,6 @@ DEF_FUNC_BARE op_load_global_builtin
     jne .lgb_mt_deopt
 
     mov rdi, [r12 + PyFrame.builtins]
-    V_TEST_PTR rdi, rax
-    ja .lgb_mt_deopt
-    cmp [rdi + PyObject.ob_type], rsi
-    jne .lgb_mt_deopt
     test dword [rdi + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
     je .lgb_mt_deopt
 %ifdef HELGRIND
@@ -883,6 +874,12 @@ DEF_FUNC op_load_attr_property, LAP_FRAME
     mov [r11 + PyFrame.code], rax
     mov rdx, [rsi + PyFuncObject.func_globals]
     mov [r11 + PyFrame.globals], rdx
+    extern dict_type
+    lea rcx, [rel dict_type]
+    xor edi, edi
+    cmp [rdx + PyObject.ob_type], rcx
+    sete dil
+    mov [r11 + PyFrame.ns_flags], edi
     mov rdx, [rel builtins_dict_global]
     mov [r11 + PyFrame.builtins], rdx
     mov [r11 + PyFrame.func_obj], rsi

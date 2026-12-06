@@ -371,8 +371,10 @@ struc PyDictObject
     .ob_type:       resq 1
     .ob_size:   resq 1    ; +24: item count
     .capacity:  resq 1    ; +32: hash table capacity
-    .entries:   resq 1    ; +40: ptr to entry array
-    .dk_version: resq 1   ; +48: version counter (bumped on mutation)
+    .dk_version: resq 1   ; +40: version counter (same cache line as ob_mutex)
+    ; Cache line 1 (with 16-byte GC header, +48..+111 starts at 64-byte boundary
+    ; in the 128-byte slab): read-mostly fields isolated from ob_mutex/dk_version.
+    .entries:   resq 1    ; +48: ptr to entry array
     .dk_tombstones: resq 1 ; +56: count of deleted (holed) entries
     ; Compact layout, appended so `set` -- which shares this header but has
     ; its own entry code -- is unaffected by their presence.
@@ -386,6 +388,8 @@ struc PyDictObject
     ; hash-matching probe.  CPython's dk_kind, one bit of it.
     .dk_kind:  resd 1     ; +80: 1 while all keys are exact str
     .dk_flags: resd 1     ; +84: DICT_FLAG_* (shared IC reader quiescence)
+    .dk_keys_version: resq 1 ; +88: structural key version (insert/delete/clear only)
+    .dk_pad:   resq 2     ; +96..+111: pad to 112B (+16B GC hdr = 128B, 64B-aligned)
 endstruc
 
 DICT_FLAG_IC_SHARED     equ 1 ; dict has lock-free IC readers; mutators quiesce
@@ -434,6 +438,14 @@ DICT_INIT_CAP   equ 8               ; initial hash-table slots for dict and set
     mov [gs:ThreadState.ts_dict_ver], %2
 %%store:
     mov [%1 + PyDictObject.dk_version], %2
+%endmacro
+
+; Same as DICT_STAMP_VERSION, also updating dk_keys_version (structural change:
+; creation, key insert, key delete, clear, popitem, clone).  Value-only updates
+; call DICT_STAMP_VERSION so LOAD_GLOBAL_BUILTIN caches stay valid.
+%macro DICT_STAMP_KEYS_VERSION 2
+    DICT_STAMP_VERSION %1, %2
+    mov [%1 + PyDictObject.dk_keys_version], %2
 %endmacro
 
 ; How far the hash is shifted down for each step of the probe recurrence,
@@ -1880,8 +1892,12 @@ struc PyFrame
                             ;      frame's first eval_frame entry stores it.
     .mon_last_line: resd 1  ; +128: PEP 669 last reported LINE (-1 = none/after RESUME)
     .mon_last_off:  resd 1  ; +132: PEP 669 last byte offset (-1 = none)
-    .localsplus:            ; +136: Value array (variable size)
+    .ns_flags:      resd 1  ; +136: FRAME_NS_* cached namespace exact-dict flags
+    .ns_pad:        resd 1  ; +140: alignment padding
+    .localsplus:            ; +144: Value array (variable size)
 endstruc
+
+FRAME_NS_EXACT_DICTS equ 1  ; globals and builtins are both exact PyDictObject
 
 FRAME_ENTRY_CALL   equ 0    ; entered by `call eval_frame`; left by `ret`
 FRAME_ENTRY_INLINE equ 1    ; pushed by CALL_PY_EXACT; left by eval_inline_resume

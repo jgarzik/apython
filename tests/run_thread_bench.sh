@@ -75,6 +75,42 @@ def inst_attr(n):
     return b.x
 
 
+_G_WRITER_VAL = 0
+_G_WRITER_OBJ = [0]
+
+
+def measure_with_global_writer(n, nreaders):
+    global _G_WRITER_VAL, _G_WRITER_OBJ
+    best = 1e9
+    for _ in range(3):
+        stop = threading.Event()
+        def writer():
+            global _G_WRITER_VAL, _G_WRITER_OBJ
+            i = 0
+            while not stop.is_set():
+                _G_WRITER_VAL = i
+                if (i & 15) == 0:
+                    _G_WRITER_OBJ = [i]
+                i += 1
+        wt = threading.Thread(target=writer)
+        wt.start()
+        t0 = time.perf_counter()
+        if nreaders == 1:
+            builtin_len(n)
+        else:
+            ts = [threading.Thread(target=builtin_len, args=(n,)) for _ in range(nreaders)]
+            for t in ts:
+                t.start()
+            for t in ts:
+                t.join()
+        dt = time.perf_counter() - t0
+        stop.set()
+        wt.join()
+        if dt < best:
+            best = dt
+    return best
+
+
 def measure(fn, n, nthreads):
     best = 1e9
     for _ in range(3):
@@ -121,4 +157,10 @@ avg_4t = sum(s for _, s in speedups_4t) / len(speedups_4t)
 print("-" * 54)
 print(f"4-thread mean speedup: {avg_4t:.2f}x")
 assert avg_4t >= 3.0, f"expected >= 3.0x mean 4-thread speedup, got {avg_4t:.2f}x"
+
+gw_base = measure(builtin_len, 2_000_000, 1)
+gw_4r = measure_with_global_writer(2_000_000, 4)
+gw_s4 = (4.0 * gw_base) / gw_4r
+print(f"{'global_writer 2M':18s} {gw_base*1000:8.1f} {'-':>8s} {gw_s4:7.2f}x {'-':>8s}")
+assert gw_s4 >= 2.0, f"global writer stalled readers: 4T speedup {gw_s4:.2f}x < 2.0x"
 EOF

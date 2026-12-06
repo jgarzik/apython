@@ -134,6 +134,8 @@ struc ThreadState
     .ts_brc_buf:          resq 1  ; libc-malloc'd PyObject** BRC merge queue
     .ts_brc_len:          resq 1  ; queued object count in ts_brc_buf
     .ts_brc_cap:          resq 1  ; capacity of ts_brc_buf
+    .ts_qsbr_buf:         resq 1  ; libc-malloc'd PyObject** deferred IC retire batch
+    .ts_qsbr_len:         resq 1  ; retired object count in ts_qsbr_buf
     .ts_dict:             resq 1  ; this thread's own dict, or NULL: where
                                   ;   _thread._local keeps its namespaces
     .import_path_override: resq 1 ; search path for one import, or NULL
