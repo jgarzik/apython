@@ -1053,6 +1053,163 @@ extern exc_from_cstr
 extern exc_setattr
 extern str_intern_cstr
 extern dict_get
+extern obj_is_true
+;; ============================================================================
+;; rna_module_circular_kind(rdi = module mod_dict, rsi = attr_name PyStrObject*)
+;;   -> eax = 0 (normal), 1 (spec._initializing is true),
+;;            2 (attr_name in spec._uninitialized_submodules)
+;;
+;; Mirrors CPython's _PyModuleSpec_IsInitializing /
+;; _PyModuleSpec_IsUninitializedSubmodule in module_getattro.  Any error raised
+;; while inspecting __spec__ is cleared so the caller still reports the
+;; original AttributeError.
+;; ============================================================================
+RMC_DICT  equ 8
+RMC_NAME  equ 16
+RMC_SPEC  equ 24
+RMC_KEY   equ 32
+RMC_VAL   equ 40
+RMC_FRAME equ 48                ; + 0 pushes = 48, 16-aligned
+DEF_FUNC_LOCAL rna_module_circular_kind, RMC_FRAME
+    mov [rbp - RMC_DICT], rdi
+    mov [rbp - RMC_NAME], rsi
+    mov qword [rbp - RMC_SPEC], 0
+    mov qword [rbp - RMC_KEY], 0
+    mov qword [rbp - RMC_VAL], 0
+
+    ; Look up "__spec__" in mod_dict
+    CSTRING rdi, "__spec__"
+    call str_intern_cstr        ; err: cleared on failure
+    test rax, rax
+    jz .rmc_clear_0
+    mov [rbp - RMC_KEY], rax
+    mov rdi, [rbp - RMC_DICT]
+    mov rsi, rax
+    call dict_get               ; err: cleared on failure
+    mov [rbp - RMC_SPEC], rax
+    mov rdi, [rbp - RMC_KEY]
+    call obj_decref
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .rmc_clear_0
+    mov rdi, [rbp - RMC_SPEC]
+    test rdi, rdi
+    jz .rmc_ret_0
+    V_TEST_PTR rdi, rax
+    ja .rmc_ret_0               ; immediate (e.g. None): not a spec
+
+    ; 1. Check bool(getattr(spec, "_initializing"))
+    CSTRING rdi, "_initializing"
+    call str_intern_cstr        ; err: cleared on failure
+    test rax, rax
+    jz .rmc_clear_spec_0
+    mov [rbp - RMC_KEY], rax
+    mov rdi, [rbp - RMC_SPEC]
+    mov rsi, rax
+    call obj_getattr_opt        ; err: cleared below if pending
+    mov [rbp - RMC_VAL], rax
+    mov rdi, [rbp - RMC_KEY]
+    call obj_decref
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .rmc_clear_try_sub
+    mov rdi, [rbp - RMC_VAL]
+    test rdi, rdi
+    jz .rmc_try_sub
+    call obj_is_true            ; err: negative clears and falls through
+    mov [rbp - RMC_KEY], rax
+    mov rdi, [rbp - RMC_VAL]
+    DECREF_V rdi, rcx
+    mov rax, [rbp - RMC_KEY]
+    test eax, eax
+    js .rmc_clear_try_sub
+    jnz .rmc_ret_init
+
+.rmc_try_sub:
+    ; 2. Check (attr_name in getattr(spec, "_uninitialized_submodules"))
+    CSTRING rdi, "_uninitialized_submodules"
+    call str_intern_cstr        ; err: cleared on failure
+    test rax, rax
+    jz .rmc_clear_spec_0
+    mov [rbp - RMC_KEY], rax
+    mov rdi, [rbp - RMC_SPEC]
+    mov rsi, rax
+    call obj_getattr_opt        ; err: cleared below if pending
+    mov [rbp - RMC_VAL], rax
+    mov rdi, [rbp - RMC_KEY]
+    call obj_decref
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .rmc_clear_spec_0
+    mov rdi, [rbp - RMC_VAL]
+    test rdi, rdi
+    jz .rmc_drop_spec_0
+    V_TEST_PTR rdi, rax
+    ja .rmc_drop_spec_0         ; immediate: not a sequence
+    mov rax, [rdi + PyObject.ob_type]
+    mov rax, [rax + PyTypeObject.tp_as_sequence]
+    test rax, rax
+    jz .rmc_drop_val_spec_0
+    mov rax, [rax + PySequenceMethods.sq_contains]
+    test rax, rax
+    jz .rmc_drop_val_spec_0
+    mov rsi, [rbp - RMC_NAME]
+    call rax                    ; err: negative clears and returns 0
+    mov [rbp - RMC_KEY], rax
+    mov rdi, [rbp - RMC_VAL]
+    call obj_decref
+    mov rax, [rbp - RMC_KEY]
+    test eax, eax
+    js .rmc_clear_spec_0
+    jz .rmc_drop_spec_0
+    mov rdi, [rbp - RMC_SPEC]
+    call obj_decref
+    mov eax, 2
+    leave
+    ret
+
+.rmc_ret_init:
+    mov rdi, [rbp - RMC_SPEC]
+    call obj_decref
+    mov eax, 1
+    leave
+    ret
+
+.rmc_clear_try_sub:
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .rmc_try_sub
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+    jmp .rmc_try_sub
+
+.rmc_drop_val_spec_0:
+    mov rdi, [rbp - RMC_VAL]
+    call obj_decref
+    jmp .rmc_drop_spec_0
+
+.rmc_clear_spec_0:
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .rmc_drop_spec_0
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+.rmc_drop_spec_0:
+    mov rdi, [rbp - RMC_SPEC]
+    call obj_decref
+    xor eax, eax
+    leave
+    ret
+
+.rmc_clear_0:
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .rmc_ret_0
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+.rmc_ret_0:
+    xor eax, eax
+    leave
+    ret
+END_FUNC rna_module_circular_kind
+
 ;; ============================================================================
 ;; set_attribute_error(rdi = the object as a Value, rsi = the attribute name,
 ;;                     edx = 1 for a store or a delete, 0 for a read)
@@ -1232,10 +1389,10 @@ DEF_FUNC set_attribute_error, RNA_FRAME
     call obj_decref
     jmp .rna_module_unnamed
 .rna_module_named:
-    ; Format "module '%S' has no attribute '%S'" and release owned __name__.
+    ; Format module AttributeError (with circular-import diagnostics on reads)
+    ; and release owned __name__.
     push rax
     sub rsp, 8
-    CSTRING rdi, "module '%S' has no attribute '%S'"
     mov rdx, [rbp - RNA_NAME]
     test rdx, rdx
     jz .rna_mn_arg1_ok
@@ -1245,9 +1402,36 @@ DEF_FUNC set_attribute_error, RNA_FRAME
     je .rna_mn_arg1_ok
     xor edx, edx
 .rna_mn_arg1_ok:
+    mov rcx, [rsp + 8]          ; owned __name__
     sub rsp, 16
-    mov [rsp], rax
-    mov [rsp + 8], rdx
+    mov [rsp], rcx              ; arg0 = __name__
+    mov [rsp + 8], rdx          ; arg1 = attr name
+    CSTRING rdi, "module '%S' has no attribute '%S'"
+    cmp qword [rbp - RNA_ISSET], 0
+    jne .rna_mn_format
+    test rdx, rdx
+    jz .rna_mn_format
+    mov rdi, [rbp - RNA_OBJ]
+    mov rdi, [rdi + PyModuleObject.mod_dict]
+    mov rsi, rdx
+    call rna_module_circular_kind
+    cmp eax, 1
+    je .rna_mn_init
+    cmp eax, 2
+    je .rna_mn_uninit_sub
+    CSTRING rdi, "module '%S' has no attribute '%S'"
+    jmp .rna_mn_format
+.rna_mn_init:
+    CSTRING rdi, "partially initialized module '%S' has no attribute '%S' (most likely due to a circular import)"
+    jmp .rna_mn_format
+.rna_mn_uninit_sub:
+    ; Swap args: format takes (submodule name, parent module name).
+    mov rax, [rsp]
+    mov rdx, [rsp + 8]
+    mov [rsp], rdx
+    mov [rsp + 8], rax
+    CSTRING rdi, "cannot access submodule '%S' of module '%S' (most likely due to a circular import)"
+.rna_mn_format:
     mov rsi, rsp
     extern str_vformat
     call str_vformat            ; err: no %R specifier, cannot fail

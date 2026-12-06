@@ -294,19 +294,11 @@ DEF_FUNC op_import_from, IF2_FRAME
     DISPATCH
 
 .if_try_submodule:
-    ; Submodule fallback: construct "<pkg_name>.<attr_name>" and try importing
-    ; Get module's __name__ from its dict
-    ; Only a module can have one; whatever else sys.modules held has no
-    ; mod_dict field to read.
-    mov rdi, [rbp - IF2_MOD]
-    call import_module_dict
-    test rax, rax
-    jz .if_error
-
-    ; The attribute is not there, so it may be a SUBMODULE the package's own
-    ; body never bound.  import_submodule_attr builds the dotted name, loads
-    ; it, and binds it on the package -- which is also what IMPORT_STAR needs,
-    ; and used not to have.
+    ; Submodule fallback: try importing "<pkg_name>.<attr_name>".
+    ; Do not gate on ModuleType here: a package in sys.modules may be a
+    ; non-ModuleType object (e.g. a __slots__-only proxy with __name__ and
+    ; __path__), and import_submodule_attr handles both importlib and the
+    ; pre-bootstrap fallback safely for any Value.
     mov rdi, [rbp - IF2_MOD]
     mov rsi, [rbp - IF_ATTR]
     extern import_submodule_attr
@@ -315,12 +307,12 @@ DEF_FUNC op_import_from, IF2_FRAME
     jz .if_error
     mov [rbp - IF2_SUB], rax
 
-    ; import_find_and_load hands back a BORROWED reference -- sys.modules owns
+    ; import_submodule_attr hands back a BORROWED reference -- sys.modules owns
     ; it -- and the value stack owns what it holds.
     mov rdi, [rbp - IF2_SUB]
-    call obj_incref
+    INCREF_V_VM rdi, rcx
     mov rax, [rbp - IF2_SUB]
-    VPUSH_PTR rax
+    VPUSH rax
     leave
     DISPATCH
 

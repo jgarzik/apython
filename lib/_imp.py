@@ -103,7 +103,29 @@ def find_frozen(name, *, withdata=False):
 
 
 def get_frozen_object(name, data=None):
-    raise ImportError("No such frozen object named %r" % (name,), name=name)
+    if data is None:
+        raise ImportError("No such frozen object named %r" % (name,), name=name)
+    try:
+        mv = memoryview(data)
+    except TypeError:
+        raise TypeError(
+            "get_frozen_object() argument 2 must be bytes, not %s"
+            % type(data).__name__
+        ) from None
+    raw = mv.tobytes()
+    mv.release()
+    if not raw:
+        raise ImportError("Frozen object named %r is invalid" % (name,), name=name)
+    import marshal
+    try:
+        co = marshal.loads(raw)
+    except Exception:
+        raise ImportError(
+            "Frozen object named %r is invalid" % (name,), name=name
+        ) from None
+    if not isinstance(co, type(get_frozen_object.__code__)):
+        raise TypeError("frozen object %r is not a code object" % (name,))
+    return co
 
 
 def init_frozen(name):
@@ -139,7 +161,13 @@ def extension_suffixes():
 
 
 def create_dynamic(spec, file=None):
-    raise ImportError("dynamic modules are not supported", name=spec.name)
+    name = spec.name
+    origin = spec.origin
+    if (isinstance(name, str) and "\x00" in name) or (
+        isinstance(origin, str) and "\x00" in origin
+    ) or (isinstance(origin, bytes) and b"\x00" in origin):
+        raise ValueError("embedded null character")
+    raise ImportError("dynamic modules are not supported", name=name)
 
 
 def exec_dynamic(mod):

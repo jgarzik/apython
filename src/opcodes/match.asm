@@ -437,6 +437,22 @@ extern str_from_cstr_heap
     jge .is_all_done_drop
 
     call .is_all_name                 ; rsi = the name at IS_IDX
+    mov [rbp - IS_SUBNAME], rsi
+
+    ; Validate __all__ entry is a str (or str subclass)
+    V_TEST_PTR rsi, rax
+    ja .is_all_bad_name
+    mov rax, [rsi + PyObject.ob_type]
+    lea rdx, [rel str_type]
+    cmp rax, rdx
+    je .is_all_name_ok
+    mov rdi, rax
+    mov rsi, rdx
+    call type_is_subtype
+    mov rsi, [rbp - IS_SUBNAME]
+    test eax, eax
+    jz .is_all_bad_name
+.is_all_name_ok:
 
     ; Look up name in mod_dict
     mov rdi, [rbp - IS_MODDICT]
@@ -446,13 +462,9 @@ extern str_from_cstr_heap
     jz .is_all_absent                 ; the module does not define it
 
     ; dict_set(locals, key=name, value)
-    ; Reload the name: dict_get clobbers the caller-saved registers.
-    push rax
-    push rax                          ; twice: keep rsp 16-byte aligned
-    call .is_all_name
-    pop rdx                           ; value Value
-    pop rax
     mov rdi, [rbp - IS_LOCALS]
+    mov rsi, [rbp - IS_SUBNAME]
+    mov rdx, rax
     push rdx
     sub rsp, 8
     call dict_set                   ; err: tested below after releasing dict_get ref
@@ -468,6 +480,14 @@ extern str_from_cstr_heap
 .is_all_next:
     inc qword [rbp - IS_IDX]
     jmp .is_all_loop
+
+.is_all_bad_name:
+    ; Non-str item in __all__: flags = free_all_rbx (bit 1) | (IS_SQITEM != 0 -> bit 2)
+    mov r10d, 2
+    cmp qword [rbp - IS_SQITEM], 0
+    je .is_raise_non_str
+    or r10d, 4
+    jmp .is_raise_non_str
 
     ;; .is_all_name -> rsi = the __all__ entry at IS_IDX, borrowed.
     ;; Two shapes: a list or tuple is read straight out of ob_item, and
@@ -575,9 +595,13 @@ extern str_from_cstr_heap
     jz .is_dict_unlock_next
     mov rdx, [rbx + DictEntry.value]
 
-    ; Skip names starting with '_'
+    ; Keys in __dict__ must be str (or str subclass); skip names starting with '_'
     V_TEST_PTR rsi, r8
-    ja .is_dict_pin                   ; non-string → copy
+    ja .is_dict_bad_key_imm
+    mov r8, [rsi + PyObject.ob_type]
+    lea r9, [rel str_type]
+    cmp r8, r9
+    jne .is_dict_check_str_sub
     cmp byte [rsi + PyStrObject.data], '_'
     je .is_dict_unlock_next
 
@@ -590,6 +614,7 @@ extern str_from_cstr_heap
     INCREF_V_VM rdx, rax
     OBJ_UNLOCK r10
     mov rbx, rdx                      ; save owned value in callee-saved rbx
+.is_dict_set_pinned:
     mov rdi, [rbp - IS_LOCALS]
     call dict_set                     ; err: checked below after dropping pins
     push rax                          ; preserve dict_set rc across DECREF_V
@@ -604,6 +629,7 @@ extern str_from_cstr_heap
 
 .is_dict_pin_own:
     OBJ_UNLOCK r10
+.is_dict_pin_own_unlocked:
     mov rdi, [rbp - IS_MOD]
     mov rsi, [rbp - IS_SUBNAME]
     call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
@@ -623,6 +649,137 @@ extern str_from_cstr_heap
     pop rax
     ERR_M1_JUMP
     jmp .is_dict_next
+
+.is_dict_check_str_sub:
+    ; Non-exact str key: pin key (and value if taking from entry) before unlocking
+    mov [rbp - IS_SUBNAME], rsi
+    INCREF_V_VM rsi, rax
+    xor ebx, ebx
+    cmp qword [rbp - IS_OWNDICT], 0
+    jne .is_dict_sub_unlock
+    INCREF_V_VM rdx, rax
+    mov rbx, rdx
+.is_dict_sub_unlock:
+    OBJ_UNLOCK r10
+    mov rdi, [rbp - IS_SUBNAME]
+    mov rdi, [rdi + PyObject.ob_type]
+    lea rsi, [rel str_type]
+    call type_is_subtype
+    test eax, eax
+    jz .is_dict_bad_key_owned
+    mov rsi, [rbp - IS_SUBNAME]
+    cmp byte [rsi + PyStrObject.data], '_'
+    je .is_dict_sub_skip
+    cmp qword [rbp - IS_OWNDICT], 0
+    jne .is_dict_pin_own_unlocked
+    mov rdx, rbx
+    jmp .is_dict_set_pinned
+.is_dict_sub_skip:
+    mov rdi, [rbp - IS_SUBNAME]
+    DECREF_V_VM rdi, rcx
+    test rbx, rbx
+    jz .is_dict_next
+    DECREF_V_VM rbx, rcx
+    jmp .is_dict_next
+
+.is_dict_bad_key_owned:
+    test rbx, rbx
+    jz .is_dict_bad_key_owned_raise
+    DECREF_V_VM rbx, rcx
+.is_dict_bad_key_owned_raise:
+    mov r10d, 5                       ; is_dict (1) | free_subname (4)
+    jmp .is_raise_non_str
+
+.is_dict_bad_key_imm:
+    mov [rbp - IS_SUBNAME], rsi
+    OBJ_UNLOCK r10
+    mov r10d, 1                       ; is_dict (1)
+
+.is_raise_non_str:
+    ; [rbp - IS_SUBNAME] = offending non-str Value
+    ; r10d = flags: bit 0 = is_dict, bit 1 = free_all_rbx, bit 2 = free_subname
+    mov [rbp - IS_IDX], r10
+    mov [rbp - IS_LIMIT], rbx         ; saved __all__ if bit 1 set
+
+    CSTRING rdi, "__name__"
+    call str_from_cstr_heap
+    mov rbx, rax                      ; owned "__name__" key
+    mov rdi, [rbp - IS_MOD]
+    mov rsi, rbx
+    call obj_getattr_opt              ; err: 0 checked below
+    test rax, rax
+    jnz .irns_have_modname
+    cmp qword [r15 + ThreadState.current_exception], 0
+    jne .irns_drop_key_unwind
+    mov rdi, [rbp - IS_MOD]
+    mov rsi, rbx
+    xor edx, edx
+    extern set_attribute_error
+    call set_attribute_error
+.irns_drop_key_unwind:
+    mov rdi, rbx
+    call obj_decref
+    jmp .irns_cleanup_unwind
+
+.irns_have_modname:
+    mov [rbp - IS_ITEMS], rax         ; owned modname Value
+    mov rdi, rbx
+    call obj_decref
+
+    mov rax, [rbp - IS_ITEMS]
+    V_TEST_PTR rax, rcx
+    ja .irns_bad_modname
+    mov rdi, [rax + PyObject.ob_type]
+    lea rsi, [rel str_type]
+    cmp rdi, rsi
+    je .irns_modname_ok
+    call type_is_subtype
+    test eax, eax
+    jz .irns_bad_modname
+
+.irns_modname_ok:
+    CSTRING rdx, "Item"
+    CSTRING r8, "__all__"
+    test qword [rbp - IS_IDX], 1
+    jz .irns_fmt_item
+    CSTRING rdx, "Key"
+    CSTRING r8, "__dict__"
+.irns_fmt_item:
+    lea rdi, [rel exc_TypeError_type]
+    CSTRING rsi, "%s in %S.%s must be str, not %T"
+    mov rcx, [rbp - IS_ITEMS]
+    mov r9, [rbp - IS_SUBNAME]
+    extern exc_format
+    call exc_format
+    jmp .irns_drop_modname
+
+.irns_bad_modname:
+    lea rdi, [rel exc_TypeError_type]
+    CSTRING rsi, "module __name__ must be a string, not %T"
+    mov rdx, [rbp - IS_ITEMS]
+    call exc_format
+
+.irns_drop_modname:
+    mov rdi, [rbp - IS_ITEMS]
+    DECREF_V_VM rdi, rcx
+
+.irns_cleanup_unwind:
+    test qword [rbp - IS_IDX], 4
+    jz .irns_no_free_sub
+    mov rdi, [rbp - IS_SUBNAME]
+    DECREF_V_VM rdi, rcx
+.irns_no_free_sub:
+    test qword [rbp - IS_IDX], 2
+    jz .irns_no_free_all
+    mov rdi, [rbp - IS_LIMIT]
+    DECREF_V_VM rdi, rcx
+.irns_no_free_all:
+    IS_DROP_OWNDICT
+    mov rdi, [rbp - IS_MOD]
+    call obj_decref
+    PUBLISH_SP_VM
+    leave
+    jmp eval_exception_unwind
 
 .is_dict_unlock_next:
     OBJ_UNLOCK r10
