@@ -252,6 +252,7 @@ check: $(TARGET) lib-pyc
 	@APYTHON=./$(TARGET) bash tests/run_tests.sh
 	@APYTHON=./$(TARGET) $(PYTHON) tests/align_probe.py
 	@APYTHON=./$(TARGET) APYTHON_OBJDIR=$(OBJDIR) $(PYTHON) tests/binary_probe.py
+	@$(PYTHON) tests/lint_selftest.py
 	@APYTHON=./$(TARGET) bash tests/pyc_probe.sh
 	@APYTHON=./$(TARGET) bash tests/arity_probe.sh
 	@APYTHON=./$(TARGET) $(PYTHON) tests/kwargs_probe.py

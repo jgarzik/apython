@@ -123,7 +123,9 @@ RULES = {
 
 # Rules main() runs that no fixture can reach, with the reason.  Empty today;
 # a sub-rule that cannot be reached is named in UNREACHED below instead.
-SKIPPED = {}
+SKIPPED = {
+    'style_table': 'reads only STYLE.md and lint.py themselves; lint runs it on every build',
+}
 
 # Parts of tested rules that no fixture reaches, printed so the gap shows.
 UNREACHED = {

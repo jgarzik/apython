@@ -141,7 +141,7 @@ in-tree compiler end to end.
 
 | Command | What it runs |
 |---------|--------------|
-| `make check` | Main differential test suite, assembly linter (`src/compiler/lint.py`), binary-level stack-alignment and ELF-hardening probes (`tests/align_probe.py`, `tests/binary_probe.py`), and malformed-`.pyc`, arity, reentry, raise-leak, and syntax probes |
+| `make check` | Main differential test suite, assembly linter (`src/compiler/lint.py`), binary-level stack-alignment and ELF-hardening probes (`tests/align_probe.py`, `tests/binary_probe.py`), the lint rule self-test (`tests/lint_selftest.py`), and malformed-`.pyc`, arity, reentry, raise-leak, and syntax probes |
 | `make check-cpython` | Curated CPython 3.12 stdlib test corpus (`tests/cpython/`, `.pyc`) |
 | `make check-source` | Main test suite compiled from `.py` by apython's own compiler |
 | `make check-cpython-source` | Curated CPython corpus compiled from `.py` by apython's own compiler |
