@@ -9,7 +9,8 @@
 ;    rbx  = bytecode instruction pointer (IP into co_code[])
 ;    r12  = current frame pointer (PyFrame*)
 ;    r13  = value stack top pointer (Value[], one 64-bit word per slot)
-;    r14  = free (callee-saved scratch for handlers)
+;    r14  = cached TOS Value in State-1 handlers (opcode_table_s1); free
+;           callee-saved scratch in State-0 handlers
 ;    r15  = current ThreadState* (pinned across eval loop; enforced by lint.py)
 ;    ecx  = opcode arg on handler entry (set by eval_dispatch)
 ;

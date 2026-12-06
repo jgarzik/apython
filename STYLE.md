@@ -58,6 +58,14 @@ runs inside `make check`.
 | No explicit `ASM_INIT` in an `.asm` (`macros.inc` runs it); write `section .text` | `check_asm_init` | error |
 | `LOAD_NONE`, `RET_NONE`/`TRUE`/`FALSE`, `RET_NULL` and `ERR_NULL` are written as macros, not their expansions | `check_hand_inlined` | error |
 | A function no other file names is `DEF_FUNC_LOCAL` / `DEF_FUNC_BARE_LOCAL` (or `; lint: exported`) | `check_narrow_exports` | error |
+| A `.bss` / `.data` / `.rodata` label is referenced somewhere outside its own definition | `check_dead_data_symbols` | error |
+| No pre-NaN-box vocabulary (`TAG_*`, "edx = tag", "fat value", "result tag") in code or comments | `check_dead_vocab` | error |
+| No duplicate unconditional `extern` of one name within a file | `check_duplicate_externs` | error |
+| A published `PyIntObject` is never the destination of a mutating `__gmpz_*` call | `check_gmp_immutability` | error |
+| Object `struc`s open with `OB_HEAD`, never the five header fields pasted | `check_no_raw_ob_head` | error |
+| A `;; Returns: <kind>` docblock line names a known kind | `check_returns_contract` | error |
+| A write to a published type's `tp_flags` is `lock`-prefixed | `check_tp_flags_writes` | error |
+| Every check lint runs has a row in this table, and every row names one | `check_style_table` | error |
 
 Lint's reach depends on structure: `DEF_FUNC*` and `END_FUNC` must sit flush at
 column 0, and every function must have a matching `END_FUNC`.
@@ -433,8 +441,9 @@ locals or balanced `push`/`pop` pairs (keeping `rsp` 16-byte aligned).
 ## Free-Threaded Runtime and Synchronization
 
 apython runs free-threaded with no GIL (`sys._is_gil_enabled() == False`). All
-synchronization primitives live in `src/include/sync.inc`,
-`src/include/gil.inc`, `src/sync.asm`, and `src/gil.asm`.
+synchronization primitives live in `src/include/sync.inc`, `src/sync.asm`,
+and `src/runtime.asm`; `src/attach.asm` / `src/include/attach.inc` attach and
+detach threads.
 
 ### Object Header and Biased Reference Counting (BRC)
 
@@ -634,6 +643,9 @@ See `valuebox.md` for the 64-bit NaN-boxed encoding.
   into one run ahead of `.text`. Enter it with a `jcc` from the hot path and
   leave it with an explicit `jmp` back; nothing may fall through either
   boundary.
+- `src/eval.asm` and `src/opcodes/*.asm` write `section .text.hot` wherever
+  another file would write `section .text`; `ASM_INIT` declares it
+  executable. Other files stay in `.text`.
 - Macros that switch sections internally (`CSTRING`, `COLD_*`) use the
   bracketed `[section ...]` primitive and return with `__?SECT?__`, so they
   work in any code section. Never hard-code `section .text` in a macro.
@@ -718,7 +730,7 @@ my_type:
     dq 0                        ; ob_tid=0 (immortal), ob_mutex=0
     dq type_type                ; ob_type
     dq my_name_str              ; tp_name
-    ; ... remaining PyTypeObject slots (30 qwords total) ...
+    ; ... remaining PyTypeObject slots (33 qwords total) ...
 ```
 
 - Static type objects are flat runs of `dq` in `PyTypeObject` order with

@@ -2266,6 +2266,20 @@ def check_narrow_exports(files):
     return bad
 
 
+def check_style_table():
+    """Every check main() runs has a row in STYLE.md's rule table, and every
+    row names a check main() runs.  The table is where a reader learns what
+    lint enforces; a check missing from it is a rule nobody can find."""
+    src = open(os.path.abspath(__file__)).read()
+    called = set(re.findall(r'\+?\s*(check_\w+)\(', src[src.index('\ndef main'):]))
+    style = open(os.path.join(ROOT, 'STYLE.md')).read()
+    listed = set(re.findall(r'`(check_\w+)`', style))
+    return ([('STYLE.md', 0, "lint check %s has no row in the rule table" % c,
+              "add a `| rule | `%s` | error |` row" % c) for c in sorted(called - listed)]
+            + [('STYLE.md', 0, "rule table names %s, which lint does not run" % c,
+                "delete the row or wire the check into main()") for c in sorted(listed - called)])
+
+
 def check_duplicate_externs(files):
     """Forbid duplicate unconditional extern declarations within a single file."""
     bad = []
@@ -2353,6 +2367,7 @@ def main():
                 + check_asm_init(everything)
                 + check_hand_inlined(everything)
                 + check_narrow_exports(everything)
+                + check_style_table()
                 + check_duplicate_externs(everything))
     for path, n, what, detail in problems:
         where = "%s:%d" % (path, n) if n else path
