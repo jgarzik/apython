@@ -981,6 +981,7 @@ END_FUNC throw_args_exc
 
 section .rodata
 aat_name: db "athrow", 0
+agtt_name: db "throw", 0
 aat_deprecated: db "the (type, exc, tb) signature of athrow() is deprecated, use the single-arg signature instead.", 0
 section .bss
 section .text
@@ -1251,6 +1252,18 @@ DEF_FUNC _agt_throw_impl, AGTT_FRAME
     jne .agtt_receiver
 .agtt_ok:
     mov [rbp - AGTT_SELF], rax
+    ; The one argument has to be an exception class or instance, settled
+    ; before any state changes -- gen_throw reads its type without asking.
+    ; With a single argument the answer is the argument itself, borrowed.
+    mov [rbp - AGTT_VAL], rdi
+    add rdi, 8
+    mov esi, 1
+    lea rdx, [rel agtt_name]
+    xor ecx, ecx                ; no deprecated spelling to warn about
+    call throw_args_exc
+    ERR_NULL .agtt_propagate
+    mov rdi, [rbp - AGTT_VAL]
+    mov rax, [rbp - AGTT_SELF]
     mov rcx, [rax + AsyncGenASend.ags_gen]
     mov [rbp - AGTT_GEN], rcx
     mov edx, [rax + AsyncGenASend.ags_state]

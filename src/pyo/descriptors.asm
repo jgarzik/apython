@@ -2447,7 +2447,7 @@ DEF_FUNC staticmethod_dunder_get
     mov rax, [rax + PyStaticMethodObject.sm_callable]
     test rax, rax
     jz .smg_none
-    INCREF rax
+    INCREF_V rax, rcx           ; staticmethod() wraps any Value, callable or not
     leave
     ret
 .smg_none:

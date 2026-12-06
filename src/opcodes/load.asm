@@ -1308,7 +1308,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     mov rdi, [rax + PyStaticMethodObject.sm_callable]
     push rdi                   ; save unwrapped func
     push rdi                   ; twice: rsp stays 16-byte aligned
-    call obj_incref            ; INCREF unwrapped func
+    INCREF_V_VM rdi, rax       ; a Value: staticmethod(5) wraps a number
 
     ; DECREF wrapper
     mov rdi, [rbp - LA_ATTR]
@@ -2348,7 +2348,7 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     mov [rbp - LSA_ATTR], rcx
     push rax                       ; save the wrapper
     mov rdi, rcx
-    call obj_incref                ; we now own the callable
+    INCREF_V_VM rdi, rax           ; we now own the callable, a Value
     pop rdi                        ; the wrapper
     call obj_decref
     mov rdi, [rbp - LSA_SELF]

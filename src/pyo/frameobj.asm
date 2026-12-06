@@ -73,7 +73,7 @@ extern obj_as_index
     mov rax, [rax + PyFrameObject.%2]
     test rax, rax
     jz %%none
-    INCREF rax
+    INCREF_V rax, rcx           ; f_trace holds whatever was assigned
     jmp %%have
 %%none:
     LOAD_NONE rax               ; which increfs; a second one here leaked it
@@ -675,10 +675,7 @@ DEF_FUNC_LOCAL frameobj_setattr, 48
     xor eax, eax
 .fsa_trace_store:
     mov [rcx + PyFrameObject.f_trace], rax
-    test rdi, rdi
-    jz .fsa_trace_seed
-    call obj_decref
-.fsa_trace_seed:
+    XDECREF_V rdi, rax          ; any Value: `frame.f_trace = 5` is accepted
     ; Whenever f_trace is set to a non-NULL callable on a live running frame
     ; (including replacing a stale f_trace after `continue` disabled global
     ; tracing, as in test_pdb_issue_20766), the rest of the current line must
@@ -1717,7 +1714,7 @@ DEF_FUNC frameobj_method_clear, FMC_FRAME
     test rdi, rdi
     jz .fmc_done
     mov qword [rax + PyFrameObject.f_trace], 0
-    call obj_decref
+    DECREF_V rdi, rax
 .fmc_done:
     LOAD_NONE rax
     INCREF rax

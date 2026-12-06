@@ -1203,10 +1203,12 @@ DEF_FUNC_LOCAL bc_mro_entries, BME_FRAME
     mov rax, [rbp - BME_BASES]
     mov [rbp - BME_ARG], rax
     mov rdi, [rbp - BME_RES]
+    V_TEST_PTR rdi, rax
+    ja .bme_uncallable          ; an int or a float has no tp_call to read
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_call]
     test rax, rax
-    jz .bme_release
+    jz .bme_uncallable
     lea rsi, [rbp - BME_ARG]
     mov edx, 1
     call rax
@@ -1236,9 +1238,15 @@ DEF_FUNC_LOCAL bc_mro_entries, BME_FRAME
     DECREF_V rcx, rax           ; what it answered may be an immediate
     SET_EXC exc_TypeError_type, "__mro_entries__ must return a tuple"
     jmp .bme_no
-.bme_release:
+.bme_uncallable:
+    ; CPython calls it and reports what the call does: "'int' object is not
+    ; callable".
+    CSTRING rdi, `'\x01' object is not callable`
+    mov rsi, [rbp - BME_RES]
+    extern set_type_error_with_name
+    call set_type_error_with_name
     mov rdi, [rbp - BME_RES]
-    call obj_decref
+    DECREF_V rdi, rcx
     jmp .bme_no
 .bme_clear_and_no:
     ; No __mro_entries__ is not an error: CPython's update_bases keeps such a

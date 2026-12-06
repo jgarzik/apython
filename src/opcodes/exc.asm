@@ -836,10 +836,9 @@ DEF_FUNC_BARE op_raise_varargs
     ; in flight, and the first thing to read its __cause__ would not find one.
     ; CPython refuses it with the message the non-exception operand gets, and
     ; has a named test for it.
-    test rdi, rdi
-    jz .raise_bad_no_decref
+    ; NULL or an int or float: nothing here holds a reference to release.
     V_TEST_PTR rdi, rax
-    ja .raise_bad
+    ja .raise_bad_no_decref
     mov rax, [rdi + PyObject.ob_type]
     test rax, rax
     jz .raise_bad

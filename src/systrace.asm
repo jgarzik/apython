@@ -452,7 +452,7 @@ DEF_FUNC_LOCAL systrace_result, 8            ; 1 push, so rsp is 16-aligned
     mov [rbx + PyFrameObject.f_trace], rsi
     test rdi, rdi
     jz .sr_ok
-    call obj_decref
+    DECREF_V rdi, rcx           ; any Value: sys.settrace(5) is accepted
     jmp .sr_ok
 
 .sr_drop_result:
@@ -469,7 +469,7 @@ DEF_FUNC_LOCAL systrace_result, 8            ; 1 push, so rsp is 16-aligned
     mov qword [rbx + PyFrameObject.f_trace], 0
     test rdi, rdi
     jz .sr_off
-    call obj_decref
+    DECREF_V rdi, rcx           ; any Value: sys.settrace(5) is accepted
 .sr_off:
     ; This thread's trace function only: systrace_install keeps the count of
     ; tracing threads, and the dispatch tables stay hooked while another
@@ -518,7 +518,7 @@ DEF_FUNC_LOCAL systrace_profile, 48
     test rax, rax
     jz .spr_raised
     mov rdi, rax
-    call obj_decref
+    DECREF_V rdi, rcx           ; any Value: sys.settrace(5) is accepted
     mov rdi, [rbp - SPR_OBJ]
     call obj_decref
     xor eax, eax
@@ -531,7 +531,7 @@ DEF_FUNC_LOCAL systrace_profile, 48
     mov qword [gs:ThreadState.sys_profilefunc], 0
     test rdi, rdi
     jz .spr_off
-    call obj_decref
+    DECREF_V rdi, rcx           ; any Value: sys.settrace(5) is accepted
 .spr_off:
     call systrace_recount
     mov rdi, [rbp - SPR_OBJ]
@@ -1193,7 +1193,7 @@ DEF_FUNC systrace_install, STI_FRAME
     mov rdi, [rbp - STI_OLD]
     test rdi, rdi
     jz .sti_done
-    call obj_decref
+    DECREF_V rdi, rcx           ; any Value: sys.settrace(5) is accepted
 .sti_done:
     pop r12
     pop rbx
@@ -1225,7 +1225,7 @@ DEF_FUNC sysprofile_install, 8  ; + 1 push = 16, 16-aligned
     mov [rbx + ThreadState.systrace_any], rax
     test rdi, rdi
     jz .spi_done
-    call obj_decref
+    DECREF_V rdi, rcx           ; any Value: sys.settrace(5) is accepted
 .spi_done:
     pop rbx
     leave
@@ -1309,7 +1309,7 @@ DEF_FUNC %1, 8                  ; + 3 pushes = 32, 16-aligned
     mov rsi, r12
     test r12, r12
     jz %%install
-    INCREF r12
+    INCREF_V r12, rcx
 %%install:
     mov rdi, rbx
     call %2
@@ -1319,7 +1319,7 @@ DEF_FUNC %1, 8                  ; + 3 pushes = 32, 16-aligned
     test r12, r12
     jz %%none
     mov rdi, r12
-    call obj_decref             ; the reference systrace_hook_arg took
+    DECREF_V rdi, rcx           ; the reference systrace_hook_arg took
 %%none:
     lea rax, [rel none_singleton]
     INCREF rax
@@ -1345,7 +1345,7 @@ DEF_FUNC sys_gettrace_func
     jnz .sgt_have
     LOAD_NONE rax
 .sgt_have:
-    INCREF rax
+    INCREF_V rax, rcx           ; any Value may have been installed
     leave
     ret
 END_FUNC sys_gettrace_func
@@ -1381,7 +1381,7 @@ DEF_FUNC sys_getprofile_func
     jnz .sgp_have
     LOAD_NONE rax
 .sgp_have:
-    INCREF rax
+    INCREF_V rax, rcx           ; any Value may have been installed
     leave
     ret
 END_FUNC sys_getprofile_func
