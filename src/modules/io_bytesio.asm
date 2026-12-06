@@ -726,21 +726,24 @@ END_FUNC bytesio_write_fn
 ;; ============================================================================
 BS_SELF   equ 8
 BS_POS    equ 16
-BS_FRAME  equ 32            ; + 0 pushes = 32
+BS_ARGS   equ 24
+BS_NARGS  equ 32
+BS_WHENCE equ 40
+BS_FRAME  equ 48            ; + 0 pushes = 48, 16-aligned
 
 DEF_FUNC bytesio_seek_fn, BS_FRAME
     cmp rsi, 2
     jl .bs_argerr
     mov rax, [rdi]
     mov [rbp - BS_SELF], rax
-    push rdi
-    push rsi
+    mov [rbp - BS_ARGS], rdi
+    mov [rbp - BS_NARGS], rsi
     mov rdi, [rdi + 8]
     call obj_as_index
     ERR_M1 .fail
     mov [rbp - BS_POS], rax
-    pop rsi
-    pop rdi
+    mov rsi, [rbp - BS_NARGS]
+    mov rdi, [rbp - BS_ARGS]
     xor r8d, r8d
     cmp rsi, 3
     jl .bs_have_whence
@@ -749,11 +752,11 @@ DEF_FUNC bytesio_seek_fn, BS_FRAME
     ERR_M1 .fail
     mov r8, rax
 .bs_have_whence:
-    push r8
+    mov [rbp - BS_WHENCE], r8
     mov rdi, [rbp - BS_SELF]
-    call bytesio_check
+    call bytesio_check          ; keeps rdi = self on success
     ERR_M1 .fail
-    pop r8
+    mov r8, [rbp - BS_WHENCE]
 
     mov rax, [rbp - BS_POS]
     cmp r8, SEEK_SET
@@ -765,9 +768,8 @@ DEF_FUNC bytesio_seek_fn, BS_FRAME
     TS_LEA rdi, ts_errbuf
     lea rsi, [rel io_msg_whence]
     mov edx, 100
-    push r8
     call io_copy_bounded
-    pop rsi
+    mov rsi, [rbp - BS_WHENCE]
     mov rdi, rax
     call io_append_i64
     TS_LEA rdi, ts_errbuf
@@ -1134,10 +1136,11 @@ DEF_FUNC bytesio_iter_fn
 END_FUNC bytesio_iter_fn
 
 ;; bytesio_next_fn(rdi = args, rsi = nargs) -> rax = bytes (rdx = heap ptr) or 0
-DEF_FUNC bytesio_next_fn
+BNX_FRAME equ 8             ; + 1 push = 16, 16-aligned
+DEF_FUNC bytesio_next_fn, BNX_FRAME
+    push rbx
     test rsi, rsi
     jz .bnx_argerr
-    push rbx
     mov rdi, [rdi]
     mov rbx, rdi
     call bytesio_check
@@ -1160,13 +1163,14 @@ DEF_FUNC bytesio_next_fn
     ; out of the `for` that was calling it.  A builtin returns NULL and leaves
     ; the exception pending; the slot wrapper is what turns StopIteration into
     ; exhaustion.
-    pop rbx
     SET_EXC exc_StopIteration_type, ""
     RET_NULL
+    pop rbx
     leave
     ret
 .bnx_argerr:
     SET_EXC exc_TypeError_type, "__next__() takes no arguments"
+    pop rbx
     leave
     ret
 .fail:

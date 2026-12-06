@@ -107,7 +107,9 @@ section .text
 INT_NAME  equ 8
 INT_BASES equ 16
 INT_NS    equ 24
-INT_FRAME equ 32            ; + 0 pushes = 32
+INT_S1    equ 32            ; S1/S2: key and value strings, then the result
+INT_S2    equ 40
+INT_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
 
 DEF_FUNC_LOCAL io_new_type, INT_FRAME
     mov [rbp - INT_BASES], rsi
@@ -122,28 +124,28 @@ DEF_FUNC_LOCAL io_new_type, INT_FRAME
     ; namespace["__module__"] = "_io"
     lea rdi, [rel im_n_module]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - INT_S1], rax
     lea rdi, [rel im_modattr]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - INT_S2], rax
     mov rdi, [rbp - INT_NS]
-    mov rsi, [rsp + 8]
+    mov rsi, [rbp - INT_S1]
     mov rdx, rax
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - INT_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - INT_S1]
     call obj_decref
 
     ; namespace["__qualname__"] = the name itself
     lea rdi, [rel im_n_qualname]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - INT_S1], rax
     mov rdi, [rbp - INT_NS]
     mov rsi, rax
     mov rdx, [rbp - INT_NAME]
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - INT_S1]
     call obj_decref
 
     mov rdi, [rbp - INT_NAME]
@@ -153,10 +155,10 @@ DEF_FUNC_LOCAL io_new_type, INT_FRAME
     ; The namespace is NOT released here: type_from_parts takes it over as
     ; tp_dict without an incref, so a decref frees the type's own dict out
     ; from under it and the next dict allocated lands on top of it.
-    push rax
+    mov [rbp - INT_S1], rax
     mov rdi, [rbp - INT_NAME]
     call obj_decref
-    pop rax
+    mov rax, [rbp - INT_S1]
     leave
     ret
 .int_fail:
@@ -261,6 +263,7 @@ END_FUNC io_text_encoding_fn
 IMC_ENT   equ 8
 IMC_KEY   equ 16
 IMC_BASE  equ 24
+IMC_S1    equ 32            ; the old r13 type, across an IO_ADD_OBJ
 IMC_FRAME equ 40            ; + 3 pushes = 64, 16-aligned
 
 %macro IO_ADD_OBJ 2         ; %1 = name symbol, %2 = an owned object in a reg
@@ -359,10 +362,10 @@ DEF_FUNC io_module_create, IMC_FRAME
     ; handed to the module dict yet.
     mov rdi, r13
     call io_make_fileio
-    push r13                    ; _RawIOBase, the extra reference above
+    mov [rbp - IMC_S1], r13 ; _RawIOBase, the extra reference above
     mov r13, rax
     IO_ADD_OBJ im_n_FileIO, r13
-    pop rdi
+    mov rdi, [rbp - IMC_S1]
     call obj_decref
 
     mov rdi, rbx
@@ -380,10 +383,10 @@ DEF_FUNC io_module_create, IMC_FRAME
 
     mov rdi, r13
     call io_make_bytesio
-    push r13
+    mov [rbp - IMC_S1], r13
     mov r13, rax
     IO_ADD_OBJ im_n_BytesIO, r13
-    pop rdi
+    mov rdi, [rbp - IMC_S1]
     call obj_decref
 
     mov rdi, rbx
@@ -431,12 +434,12 @@ DEF_FUNC io_module_create, IMC_FRAME
 
     lea rdi, [rel im_name]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - IMC_KEY], rax
     mov rdi, rax
     mov rsi, r12
     call module_new
     mov r13, rax
-    pop rdi
+    mov rdi, [rbp - IMC_KEY]
     call obj_decref
     mov rdi, r12
     call obj_decref             ; module_new took its own reference
@@ -961,7 +964,10 @@ FI_NPOS   equ 64            ; positional count, once the keywords are split off
 FI_CLOSEFD equ 72           ; the closefd argument, defaulting to 1
 FI_PATHOBJ equ 80           ; what posix_path_arg wants released, or 0
 FI_STAT   equ 88 + StatBuf_size
-FI_FRAME  equ FI_STAT       ; 224, + 0 pushes, 16-aligned
+FI_S1     equ FI_STAT + 8   ; S1..S3: temporaries spilled across calls
+FI_S2     equ FI_STAT + 16  ;   (keyword-loop state, the result in flight)
+FI_S3     equ FI_STAT + 24
+FI_FRAME  equ FI_S3         ; 88 + 144 + 24 = 256, + 0 pushes, 16-aligned
 
 ; Every error exit below but one owns the mode string -- allocated for the
 ; default, or INCREF'd from the argument -- and drops it before it sets the
@@ -1004,18 +1010,16 @@ DEF_FUNC fileio_init_fn, FI_FRAME
 .fi_kw_loop:
     cmp r8, rcx
     jge .fi_no_kw
-    push rcx
-    push r8
-    push r9
-    sub rsp, 8
+    mov [rbp - FI_S1], rcx
+    mov [rbp - FI_S2], r8
+    mov [rbp - FI_S3], r9
     mov r10, [r9 + r8*8]            ; the name
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "closefd"
     call ap_strcmp
-    add rsp, 8
-    pop r9
-    pop r8
-    pop rcx
+    mov r9, [rbp - FI_S3]
+    mov r8, [rbp - FI_S2]
+    mov rcx, [rbp - FI_S1]
     test eax, eax
     jnz .fi_kw_next
     ; Its value is at n_pos + index.
@@ -1023,16 +1027,14 @@ DEF_FUNC fileio_init_fn, FI_FRAME
     mov r11, [rbp - FI_NPOS]
     add r11, r8
     mov rdi, [rdi + r11*8]
-    push rcx
-    push r8
-    push r9
-    sub rsp, 8
+    mov [rbp - FI_S1], rcx
+    mov [rbp - FI_S2], r8
+    mov [rbp - FI_S3], r9
     call obj_is_true
     ERR_M1 .fi_fail             ; `leave` drops what is parked; nothing is owned yet
-    add rsp, 8
-    pop r9
-    pop r8
-    pop rcx
+    mov r9, [rbp - FI_S3]
+    mov r8, [rbp - FI_S2]
+    mov rcx, [rbp - FI_S1]
     mov [rbp - FI_CLOSEFD], rax
 .fi_kw_next:
     inc r8
@@ -1078,10 +1080,10 @@ DEF_FUNC fileio_init_fn, FI_FRAME
     test rcx, rcx
     jz .fi_no_old_name
     mov qword [rax + PyFileIOObject.fio_name], 0
-    push rax
+    mov [rbp - FI_S1], rax
     mov rax, rcx
     DECREF_V rax, rcx
-    pop rax
+    mov rax, [rbp - FI_S1]
 .fi_no_old_name:
     mov rdi, [rbp - FI_ARGS]
     mov rax, [rdi + 8]
@@ -1180,16 +1182,14 @@ DEF_FUNC fileio_init_fn, FI_FRAME
     mov rsi, [rbp - FI_OFLAGS]
     mov edx, 0o666
     BLOCKING_CALL sys_open
-    push rax
-    sub rsp, 8
+    mov [rbp - FI_S1], rax
     mov rdi, [rbp - FI_PATHOBJ]
     test rdi, rdi
     jz .fi_path_released
     mov qword [rbp - FI_PATHOBJ], 0
     call obj_decref
 .fi_path_released:
-    add rsp, 8
-    pop rax
+    mov rax, [rbp - FI_S1]
     test rax, rax
     js .fi_open_failed
     mov rdi, [rbp - FI_SELF]
@@ -1317,11 +1317,9 @@ DEF_FUNC fileio_init_fn, FI_FRAME
     ret
 .fi_open_failed:
     neg rax
-    push rax
-    sub rsp, 8
+    mov [rbp - FI_S1], rax
     FI_DROP_MODE
-    add rsp, 8
-    pop rax
+    mov rax, [rbp - FI_S1]
     mov rdi, rax
     mov rsi, [rbp - FI_FILE]
     call set_oserror
@@ -1333,15 +1331,13 @@ DEF_FUNC fileio_init_fn, FI_FRAME
     call set_exception
     jmp .fi_fail
 .fi_mode_letter:
-    push rdx
-    sub rsp, 8
+    mov [rbp - FI_S1], rdx
     FI_DROP_MODE
     TS_LEA rdi, ts_errbuf
     lea rsi, [rel io_msg_badmode]
     mov edx, 40
     call io_copy_bounded
-    add rsp, 8
-    pop rcx                     ; bad mode letter from fileio_mode_flags (dl)
+    mov rcx, [rbp - FI_S1] ; bad mode letter from fileio_mode_flags (dl)
     mov [rax], cl
     mov byte [rax + 1], 0
     lea rdi, [rel exc_ValueError_type]
@@ -1383,7 +1379,8 @@ END_FUNC fileio_init_fn
 FR_SELF   equ 8
 FR_BUF    equ 16
 FR_SIZE   equ 24
-FR_FRAME  equ 32            ; + 0 pushes = 32
+FR_S1     equ 32            ; a value held across one call
+FR_FRAME  equ 32            ; + 0 pushes = 32, 16-aligned
 
 DEF_FUNC fileio_read_fn, FR_FRAME
     test rsi, rsi
@@ -1397,11 +1394,11 @@ DEF_FUNC fileio_read_fn, FR_FRAME
     LOAD_NONE rax
     cmp rcx, rax
     je .fr_have_size
-    push rsi
+    mov [rbp - FR_S1], rsi
     mov rdi, rcx
     call obj_as_index
     ERR_M1 .fail
-    pop rsi
+    mov rsi, [rbp - FR_S1]
     mov r8, rax
 .fr_have_size:
     mov [rbp - FR_SIZE], r8
@@ -1429,10 +1426,10 @@ DEF_FUNC fileio_read_fn, FR_FRAME
     mov rdi, [rbp - FR_BUF]
     mov rsi, rax
     call bytes_from_data
-    push rax
+    mov [rbp - FR_S1], rax
     mov rdi, [rbp - FR_BUF]
     call ap_free
-    pop rax
+    mov rax, [rbp - FR_S1]
     leave
     ret
 
@@ -1456,9 +1453,9 @@ DEF_FUNC fileio_read_fn, FR_FRAME
     cmp rax, EAGAIN
     je .fr_would_block
     mov rdi, [rbp - FR_BUF]
-    push rax
+    mov [rbp - FR_S1], rax
     call ap_free
-    pop rdi
+    mov rdi, [rbp - FR_S1]
     xor esi, esi
     call set_oserror
     jmp .fail
@@ -1562,7 +1559,8 @@ FRA_SELF  equ 8
 FRA_BUF   equ 16
 FRA_CAP   equ 24
 FRA_LEN   equ 32
-FRA_FRAME equ 32            ; + 0 pushes = 32
+FRA_S1    equ 40            ; the result or errno, across ap_free
+FRA_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
 
 DEF_FUNC_LOCAL fileio_readall_impl, FRA_FRAME
     mov [rbp - FRA_SELF], rdi
@@ -1611,10 +1609,10 @@ DEF_FUNC_LOCAL fileio_readall_impl, FRA_FRAME
     mov rdi, [rbp - FRA_BUF]
     mov rsi, [rbp - FRA_LEN]
     call bytes_from_data
-    push rax
+    mov [rbp - FRA_S1], rax
     mov rdi, [rbp - FRA_BUF]
     call ap_free
-    pop rax
+    mov rax, [rbp - FRA_S1]
     leave
     ret
 
@@ -1624,10 +1622,10 @@ DEF_FUNC_LOCAL fileio_readall_impl, FRA_FRAME
     neg rax
     cmp rax, EAGAIN
     je .fra_eagain
-    push rax
+    mov [rbp - FRA_S1], rax
     mov rdi, [rbp - FRA_BUF]
     call ap_free
-    pop rdi
+    mov rdi, [rbp - FRA_S1]
     xor esi, esi
     call set_oserror
     jmp .fail
@@ -1884,21 +1882,23 @@ END_FUNC fileio_write_fn
 ;; ============================================================================
 FS_SELF   equ 8
 FS_POS    equ 16
-FS_FRAME  equ 32            ; + 0 pushes = 32
+FS_S1     equ 24            ; S1/S2: arguments held across a call
+FS_S2     equ 32
+FS_FRAME  equ 32            ; + 0 pushes = 32, 16-aligned
 
 DEF_FUNC fileio_seek_fn, FS_FRAME
     cmp rsi, 2
     jl .fs_argerr
     mov rax, [rdi]
     mov [rbp - FS_SELF], rax
-    push rdi
-    push rsi
+    mov [rbp - FS_S1], rdi
+    mov [rbp - FS_S2], rsi
     mov rdi, [rdi + 8]
     call obj_as_index
     ERR_M1 .fail
     mov [rbp - FS_POS], rax
-    pop rsi
-    pop rdi
+    mov rsi, [rbp - FS_S2]
+    mov rdi, [rbp - FS_S1]
     xor r8d, r8d
     cmp rsi, 3
     jl .fs_have_whence
@@ -1907,11 +1907,11 @@ DEF_FUNC fileio_seek_fn, FS_FRAME
     ERR_M1 .fail
     mov r8, rax
 .fs_have_whence:
-    push r8
+    mov [rbp - FS_S1], r8
     mov rdi, [rbp - FS_SELF]
     call fileio_check
     ERR_M1 .fail
-    pop rdx
+    mov rdx, [rbp - FS_S1]
     mov rdi, rax
     mov rsi, [rbp - FS_POS]
     call sys_lseek
@@ -2503,10 +2503,11 @@ FIO_PREDICATE fileio_writable_fn, FIO_WRITABLE, "writable() takes no arguments"
 ;; fileio_seekable_fn(rdi = args, rsi = nargs) -> rax = bool (rdx = heap ptr) or 0
 ;; seekable() costs one lseek, and the answer is remembered: a pipe is asked
 ;; on every buffered read otherwise, and each ask is a failing syscall.
-DEF_FUNC fileio_seekable_fn
+FSK_FRAME equ 8             ; + 1 push = 16, 16-aligned
+DEF_FUNC fileio_seekable_fn, FSK_FRAME
+    push rbx
     test rsi, rsi
     jz .fsk_argerr
-    push rbx
     mov rdi, [rdi]
     mov rbx, rdi
     call fileio_check
@@ -2538,6 +2539,7 @@ DEF_FUNC fileio_seekable_fn
     ret
 .fsk_argerr:
     SET_EXC exc_TypeError_type, "seekable() takes no arguments"
+    pop rbx
     leave
     ret
 .fail:
@@ -3346,7 +3348,10 @@ END_FUNC io_add_property
 MFI_BASES equ 8
 MFI_NS    equ 16
 MFI_NAME  equ 24
-MFI_FRAME equ 40            ; + 1 push = 48, 16-aligned
+MFI_S1    equ 32            ; S1..S3: keys, values and results in flight
+MFI_S2    equ 40
+MFI_S3    equ 48
+MFI_FRAME equ 56            ; 48 + 8 pad, + 1 push = 64, 16-aligned
 
 DEF_FUNC_LOCAL io_make_fileio, MFI_FRAME
     push rbx
@@ -3382,26 +3387,22 @@ DEF_FUNC_LOCAL io_make_fileio, MFI_FRAME
     ; Attach FileIO.closed.__doc__ to match CPython's getset docstring.
     lea rdi, [rel im_a_closed]
     call str_from_cstr_heap
-    push rax
-    sub rsp, 8
+    mov [rbp - MFI_S1], rax
     mov rdi, rbx
     mov rsi, rax
     call dict_get               ; err: key was just inserted by IO_PROPERTY
     test rax, rax
     jz .mfi_closed_doc_done
-    push rax
-    sub rsp, 8
+    mov [rbp - MFI_S3], rax
     CSTRING rdi, "True if the file is closed"
     call str_from_cstr_heap
-    mov rcx, [rsp + 8]
+    mov rcx, [rbp - MFI_S3]
     mov [rcx + PyPropertyObject.prop_doc], rax
     mov qword [rcx + PyPropertyObject.prop_getter_doc], 0
     mov rdi, rcx
     call obj_decref
-    add rsp, 16
 .mfi_closed_doc_done:
-    add rsp, 8
-    pop rdi
+    mov rdi, [rbp - MFI_S1]
     call obj_decref
     IO_PROPERTY im_a_closefd, fileio_closefd_get_fn
     IO_PROPERTY im_a_blksize, fileio_blksize_get_fn
@@ -3409,17 +3410,17 @@ DEF_FUNC_LOCAL io_make_fileio, MFI_FRAME
     ; __module__ so the repr reads _io.FileIO, as CPython's does.
     lea rdi, [rel im_n_module]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - MFI_S1], rax
     lea rdi, [rel im_modattr]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - MFI_S2], rax
     mov rdi, rbx
-    mov rsi, [rsp + 8]
+    mov rsi, [rbp - MFI_S1]
     mov rdx, rax
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - MFI_S2]
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - MFI_S1]
     call obj_decref
 
     lea rdi, [rel im_n_FileIO]
