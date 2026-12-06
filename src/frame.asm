@@ -227,12 +227,11 @@ END_FUNC frame_pool_put
 ;; Allocates and initializes a new execution frame.
 ;; rdi = code, rsi = globals, rdx = builtins, rcx = locals
 ;; ============================================================================
-DEF_FUNC frame_new, 8            ; 5 pushes, so rsp is 16-aligned
+DEF_FUNC frame_new              ; 4 pushes, so rsp is 16-aligned
     push rbx
     push r12
     push r13
     push r14
-    push r15
 
     mov rbx, rdi            ; rbx = code
     mov r12, rsi            ; r12 = globals
@@ -250,10 +249,7 @@ DEF_FUNC frame_new, 8            ; 5 pushes, so rsp is 16-aligned
     mov eax, [rbx + PyCodeObject.co_nlocalsplus]
     mov ecx, [rbx + PyCodeObject.co_stacksize]
     add rax, rcx
-    mov r15, rax            ; r15 = nlocalsplus + stacksize (total slots)
-    shl rax, 3              ; * 8 bytes per slot (payload only)
-    add rax, FRAME_HEADER_SIZE
-    mov rdi, rax
+    lea rdi, [rax*8 + FRAME_HEADER_SIZE]
     call frame_pool_get
     ; rax = frame pointer
     mov r11, rax
@@ -322,13 +318,10 @@ DEF_FUNC frame_new, 8            ; 5 pushes, so rsp is 16-aligned
     mov [rdi + 24], rax
     jmp .done
 .zero_rep:
-    push r11                ; rep stosq advances rdi; r11 is the frame
     rep stosq               ; store ecx qwords of 0 at [rdi]
-    pop r11
 
 .done:
     mov rax, r11            ; return frame pointer
-    pop r15
     pop r14
     pop r13
     pop r12
