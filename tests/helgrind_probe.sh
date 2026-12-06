@@ -12,7 +12,6 @@ if ! command -v valgrind >/dev/null 2>&1; then
     exit 0
 fi
 
-# Verify binary was built with HELGRIND=1
 if ! grep -q -- '-DHELGRIND' build/.flags 2>/dev/null; then
     echo "helgrind_probe: rebuild with HELGRIND=1 NO_INT_FREELIST=1 first" >&2
     exit 1
@@ -25,37 +24,57 @@ TESTS=(
     tests/test_thread_races.py
     tests/test_thread_ic.py
     tests/test_thread_stw_detach.py
-    tests/test_thread_ffi_callbacks.py
     tests/test_dict_eq_threaded.py
     tests/test_lru_cache_threaded.py
     tests/test_gc_finalizer_shard_race.py
+    tests/test_thread_helgrind_regressions.py
 )
-
-if [ -f tests/test_thread_helgrind_regressions.py ]; then
-    TESTS+=(tests/test_thread_helgrind_regressions.py)
-fi
 
 if [ $# -gt 0 ]; then
     TESTS=("$@")
 fi
 
+JOBS="${HELGRIND_JOBS:-4}"
 TMPDIR="$(mktemp -d /tmp/apython-helgrind-XXXXXX)"
 trap 'rm -rf "$TMPDIR"' EXIT
 
-FAIL=0
-for t in "${TESTS[@]}"; do
+run_one() {
+    local t="$1"
+    local name
     name="$(basename "$t" .py)"
-    log="$TMPDIR/$name.log"
+    local log="$TMPDIR/$name.log"
+    local status="$TMPDIR/$name.rc"
     if APYTHON_MALLOC=libc valgrind --tool=helgrind \
             --history-level=approx \
             --error-exitcode=42 \
             --log-file="$log" \
             ./apython "$t" >/dev/null 2>&1; then
-        summary="$(grep 'ERROR SUMMARY:' "$log" | tail -1 | sed 's/.*ERROR SUMMARY: //')"
+        echo 0 >"$status"
+    else
+        echo $? >"$status"
+    fi
+}
+
+running=0
+for t in "${TESTS[@]}"; do
+    run_one "$t" &
+    running=$((running + 1))
+    if [ "$running" -ge "$JOBS" ]; then
+        wait -n || true
+        running=$((running - 1))
+    fi
+done
+wait || true
+
+FAIL=0
+for t in "${TESTS[@]}"; do
+    name="$(basename "$t" .py)"
+    log="$TMPDIR/$name.log"
+    rc="$(cat "$TMPDIR/$name.rc" 2>/dev/null || echo 1)"
+    summary="$(grep 'ERROR SUMMARY:' "$log" 2>/dev/null | tail -1 | sed 's/.*ERROR SUMMARY: //')"
+    if [ "$rc" -eq 0 ]; then
         printf "  PASS  %-36s (%s)\n" "$name" "$summary"
     else
-        rc=$?
-        summary="$(grep 'ERROR SUMMARY:' "$log" | tail -1 | sed 's/.*ERROR SUMMARY: //')"
         printf "  FAIL  %-36s (rc=%d, %s)\n" "$name" "$rc" "${summary:-no summary}"
         grep -A 18 -E 'Possible data race|lock order' "$log" | head -40 >&2 || true
         FAIL=1

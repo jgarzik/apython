@@ -1041,7 +1041,12 @@ DEF_FUNC ol_enter, OLE_FRAME
     test eax, eax
     jz .ole_acquired
 
-    cmp [rbx + PyOwnedLockObject.owner], r12
+    lea rdi, [rbx + PyOwnedLockObject.guard]
+    call rt_mutex_lock
+    mov rax, [rbx + PyOwnedLockObject.owner]
+    lea rdi, [rbx + PyOwnedLockObject.guard]
+    call rt_mutex_unlock
+    cmp rax, r12
     je .ole_reentrant
 
     cmp qword [rel interp_finalizing], 0
@@ -1074,7 +1079,11 @@ DEF_FUNC ol_enter, OLE_FRAME
     ret
 
 .ole_acquired:
+    lea rdi, [rbx + PyOwnedLockObject.guard]
+    call rt_mutex_lock
     mov [rbx + PyOwnedLockObject.owner], r12
+    lea rdi, [rbx + PyOwnedLockObject.guard]
+    call rt_mutex_unlock
     RET_NONE
     pop r12
     pop rbx

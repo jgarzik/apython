@@ -128,23 +128,29 @@ DEF_FUNC_LOCAL eval_hooks_set_locked
     mov ecx, edi
     mov eax, 1
     shl rax, cl
+    mov rcx, [rel eval_hook_mask]
+    mov rdx, rcx
     test esi, esi
     jz .ehs_clear
-    or [rel eval_hook_mask], rax
+    or rdx, rax
     jmp .ehs_apply
 .ehs_clear:
     not rax
-    and [rel eval_hook_mask], rax
+    and rdx, rax
 .ehs_apply:
+    cmp rdx, rcx
+    je .ehs_done
+    mov [rel eval_hook_mask], rdx
     lea rax, [rel opcode_table]
-    lea rdx, [rel opcode_table_s1]
-    cmp qword [rel eval_hook_mask], 0
-    je .ehs_store
+    lea rcx, [rel opcode_table_s1]
+    test rdx, rdx
+    jz .ehs_store
     lea rax, [rel opcode_trace_table]
-    lea rdx, [rel opcode_trace_table_s1]
+    lea rcx, [rel opcode_trace_table_s1]
 .ehs_store:
     mov [rel opcode_dispatch_table], rax
-    mov [rel opcode_dispatch_table_s1], rdx
+    mov [rel opcode_dispatch_table_s1], rcx
+.ehs_done:
     leave
     ret
 END_FUNC eval_hooks_set_locked

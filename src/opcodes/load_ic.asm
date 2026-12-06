@@ -1391,6 +1391,7 @@ DEF_FUNC_BARE code_quicken
     push rdi                        ; save PyCodeObject* for release publish
     lea r8, [rdi + PyCodeObject.co_code]
     mov r9d, [rdi + PyCodeObject.co_code_len]
+    HG_DISABLE_CHECKING_REG r8, r9
     xor ecx, ecx                    ; byte offset i
     xor r10d, r10d                  ; prev_was_ext
     xor r11d, r11d                  ; skip_store_fuse (prev was FOR_ITER or ADD/SUB)

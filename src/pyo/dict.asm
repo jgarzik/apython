@@ -1374,11 +1374,19 @@ DEF_FUNC_LOCAL dict_set_impl, DS_FRAME
     mov rsi, [rbp - DS_VAL]
     cmp r12, rsi
     je .ds_same_val
-    mov [rcx + DictEntry.value], rsi
     test byte [rbp - DS_STEAL], 1
     jnz .ds_upd_val_owned
     INCREF_V rsi, rax
 .ds_upd_val_owned:
+%ifdef HELGRIND
+    test dword [rbx + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
+    jz .ds_upd_hg_done
+    lea rax, [rcx + DictEntry.value]
+    HG_DISABLE_CHECKING rax, 8
+.ds_upd_hg_done:
+    HG_HAPPENS_BEFORE rbx
+%endif
+    mov [rcx + DictEntry.value], rsi
     DICT_STAMP_VERSION rbx, rax
     OBJ_UNLOCK rbx
     test dword [rbx + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
@@ -1712,7 +1720,9 @@ END_FUNC dict_dealloc
 ;; ============================================================================
 global dict_len
 dict_len:
+    OBJ_LOCK rdi
     mov rax, [rdi + PyDictObject.ob_size]
+    OBJ_UNLOCK rdi
     ret
 
 ;; ============================================================================

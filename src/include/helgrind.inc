@@ -52,6 +52,28 @@ HG_REQ_ENABLE_CHECKING   equ 0x48470128
     _HG_CREQ2 HG_REQ_DISABLE_CHECKING, %1, %2
 %endmacro
 
+%macro HG_DISABLE_CHECKING_REG 2    ; %1 = addr reg, %2 = byte length reg (neither rsp)
+    push rax
+    push rdx
+    sub rsp, 48
+    mov qword [rsp + 0], HG_REQ_DISABLE_CHECKING
+    mov [rsp + 8], %1
+    mov [rsp + 16], %2
+    mov qword [rsp + 24], 0
+    mov qword [rsp + 32], 0
+    mov qword [rsp + 40], 0
+    mov rax, rsp
+    xor edx, edx
+    rol rdi, 3
+    rol rdi, 13
+    rol rdi, 61
+    rol rdi, 51
+    xchg rbx, rbx
+    add rsp, 48
+    pop rdx
+    pop rax
+%endmacro
+
 %macro HG_DISABLE_CHECKING_SYM 2    ; %1 = symbol, %2 = byte length imm
     push rdi
     lea rdi, [rel %1]
@@ -62,6 +84,11 @@ HG_REQ_ENABLE_CHECKING   equ 0x48470128
 %macro HG_MUTEX_LOCK_PRE 1          ; %1 = mutex addr reg
     _HG_CREQ2 HG_REQ_DISABLE_CHECKING, %1, 4
     _HG_CREQ2 HG_REQ_MUTEX_LOCK_PRE, %1, 0
+%endmacro
+
+%macro HG_MUTEX_INIT_POST 1         ; %1 = mutex addr reg
+    _HG_CREQ2 HG_REQ_DISABLE_CHECKING, %1, 4
+    _HG_CREQ2 HG_REQ_MUTEX_INIT_POST, %1, 0
 %endmacro
 
 %macro HG_MUTEX_LOCK_POST 1         ; %1 = mutex addr reg
@@ -110,9 +137,13 @@ HG_REQ_ENABLE_CHECKING   equ 0x48470128
 
 %macro HG_DISABLE_CHECKING 2
 %endmacro
+%macro HG_DISABLE_CHECKING_REG 2
+%endmacro
 %macro HG_DISABLE_CHECKING_SYM 2
 %endmacro
 %macro HG_MUTEX_LOCK_PRE 1
+%endmacro
+%macro HG_MUTEX_INIT_POST 1
 %endmacro
 %macro HG_MUTEX_LOCK_POST 1
 %endmacro

@@ -1527,7 +1527,9 @@ END_FUNC list_ass_subscript
 ;; Clobbers: rax
 ;; ============================================================================
 DEF_FUNC_BARE list_len
+    OBJ_LOCK rdi
     mov rax, [rdi + PyListObject.ob_size]
+    OBJ_UNLOCK rdi
     ret
 END_FUNC list_len
 
@@ -1702,7 +1704,10 @@ extern list_repr
 ;; Clobbers: rax
 ;; ============================================================================
 DEF_FUNC_BARE list_bool
-    cmp qword [rdi + PyListObject.ob_size], 0
+    OBJ_LOCK rdi
+    mov rax, [rdi + PyListObject.ob_size]
+    OBJ_UNLOCK rdi
+    test rax, rax
     setne al
     movzx eax, al
     ret

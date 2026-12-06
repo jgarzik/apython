@@ -2096,7 +2096,9 @@ extern set_repr
 ;; Returns ob_size (number of items)
 ;; ============================================================================
 DEF_FUNC_BARE set_len
+    OBJ_LOCK rdi
     mov rax, [rdi + PyDictObject.ob_size]
+    OBJ_UNLOCK rdi
     ret
 END_FUNC set_len
 

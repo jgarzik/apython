@@ -309,6 +309,10 @@ DEF_FUNC gc_alloc
 
     INIT_OBJ_RC rbx
     mov [rbx + PyObject.ob_type], r12
+%ifdef HELGRIND
+    lea rax, [rbx + PyObject.ob_mutex]
+    HG_MUTEX_INIT_POST rax
+%endif
 
     mov rax, rbx
     pop r12
@@ -761,6 +765,10 @@ DEF_FUNC gc_dealloc, 8            ; + 1 push = 16, 16-aligned
     call rt_mutex_unlock
     add rsp, 16
 .gd_do_free:
+%ifdef HELGRIND
+    lea rax, [rbx + PyObject.ob_mutex]
+    HG_MUTEX_DESTROY_PRE rax
+%endif
     lea rdi, [rbx - GC_HEAD_SIZE]
     call ap_free
     jmp .done
@@ -1145,6 +1153,7 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     mov ecx, 1
     lock cmpxchg [rel gc_collecting], rcx
     jne .already_collecting
+    HG_HAPPENS_AFTER_SYM gc_collecting
 
     mov [rbp - GCG_GEN], edi
     mov eax, edi
@@ -2013,6 +2022,8 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     call gc_invoke_callbacks
 .no_cb_stop:
 
+    cmp byte [rel rt_threaded], 0
+    jne .gc_zero_cnts_mt
     lea rcx, [rel gc_shards]
     xor edx, edx
 .gc_zero_cnts:
@@ -2021,10 +2032,26 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     inc edx
     cmp edx, GC_NSHARDS
     jb .gc_zero_cnts
+    jmp .gc_zero_done
 
-    mov qword [gs:ThreadState.gc_collect_rsp], 0
-    mov qword [rel gc_collecting], 0
+.gc_zero_cnts_mt:
+    lea rbx, [rel gc_shards]
+    xor r12d, r12d
+.gc_zero_mt_loop:
+    lea rdi, [rbx + GCS_LOCK]
+    call rt_mutex_lock
+    mov qword [rbx + GCS_COUNT], 0
+    lea rdi, [rbx + GCS_LOCK]
+    call rt_mutex_unlock
+    add rbx, GC_SHARD_STRIDE
+    inc r12d
+    cmp r12d, GC_NSHARDS
+    jb .gc_zero_mt_loop
 
+.gc_zero_done:
+    ; Update gen1/gen2 collection counters while gc_collecting is still held,
+    ; recording any cascaded generation in ebx before releasing gc_collecting.
+    xor ebx, ebx
     mov eax, [rbp - GCG_GEN]
     test eax, eax
     jz .check_gen1
@@ -2032,25 +2059,33 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
     cmp eax, 1
     je .inc_gen2_colls
     mov qword [rel gc_gen2_collections], 0
-    jmp .collect_done
+    jmp .release_collecting
 
 .check_gen1:
     inc qword [rel gc_gen1_collections]
     mov rax, [rel gc_gen1_collections]
     cmp rax, [rel gc_gen1_threshold]
-    jl .collect_done
+    jl .release_collecting
     mov qword [rel gc_gen1_collections], 0
-    mov edi, 1
-    call gc_collect_gen
-    jmp .collect_done
+    mov ebx, 1
+    jmp .release_collecting
 
 .inc_gen2_colls:
     inc qword [rel gc_gen2_collections]
     mov rax, [rel gc_gen2_collections]
     cmp rax, [rel gc_gen2_threshold]
-    jl .collect_done
+    jl .release_collecting
     mov qword [rel gc_gen2_collections], 0
-    mov edi, 2
+    mov ebx, 2
+
+.release_collecting:
+    mov qword [gs:ThreadState.gc_collect_rsp], 0
+    HG_HAPPENS_BEFORE_SYM gc_collecting
+    mov qword [rel gc_collecting], 0
+
+    test ebx, ebx
+    jz .collect_done
+    mov edi, ebx
     call gc_collect_gen
 
 .collect_done:

@@ -2244,7 +2244,9 @@ END_FUNC bytearray_dealloc
 ;; bytearray_len(obj) -> int64
 ;; ============================================================================
 DEF_FUNC_BARE bytearray_len
+    OBJ_LOCK rdi
     mov rax, [rdi + PyByteArrayObject.ob_size]
+    OBJ_UNLOCK rdi
     ret
 END_FUNC bytearray_len
 

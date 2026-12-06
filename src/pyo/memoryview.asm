@@ -271,9 +271,11 @@ DEF_FUNC memoryview_from_mbuf, MFM_FRAME
 
 .mfm_bind_mbuf:
     mov rdi, [rbp - MFM_MBUF]
-    OBJ_LOCK rdi
-    inc qword [rdi + PyManagedBufferObject.mb_exports]
-    OBJ_UNLOCK rdi
+%ifdef HELGRIND
+    lea rax, [rdi + PyManagedBufferObject.mb_exports]
+    HG_DISABLE_CHECKING rax, 8
+%endif
+    lock inc qword [rdi + PyManagedBufferObject.mb_exports]
     INCREF rdi
     mov [rbx + PyMemoryViewObject.mv_mbuf], rdi
     mov rdi, rbx
@@ -335,9 +337,11 @@ DEF_FUNC memoryview_alloc_shared, MAS_FRAME
     mov [rbx + PyMemoryViewObject.mv_flags], rax
     mov [rbx + PyMemoryViewObject.mv_mbuf], rcx
     INCREF rcx
-    OBJ_LOCK rcx
-    inc qword [rcx + PyManagedBufferObject.mb_exports]
-    OBJ_UNLOCK rcx
+%ifdef HELGRIND
+    lea rax, [rcx + PyManagedBufferObject.mb_exports]
+    HG_DISABLE_CHECKING rax, 8
+%endif
+    lock inc qword [rcx + PyManagedBufferObject.mb_exports]
     mov r8, [rdi + PyMemoryViewObject.mv_shape]
     mov r9, [rdi + PyMemoryViewObject.mv_strides]
     OBJ_UNLOCK rdi
@@ -725,12 +729,18 @@ DEF_FUNC memoryview_release_internal, MVRI_ALLOC
     test rax, rax
     jz .mvri_ok
     mov rbx, rax                ; mbuf
-    OBJ_LOCK rbx
-    dec qword [rbx + PyManagedBufferObject.mb_exports]
-    mov rcx, [rbx + PyManagedBufferObject.mb_exports]
-    OBJ_UNLOCK rbx
+%ifdef HELGRIND
+    lea rax, [rbx + PyManagedBufferObject.mb_exports]
+    HG_DISABLE_CHECKING rax, 8
+    HG_HAPPENS_BEFORE rbx
+%endif
+    mov rcx, -1
+    lock xadd [rbx + PyManagedBufferObject.mb_exports], rcx
+    dec rcx
     test rcx, rcx
     jg .mvri_drop_mbuf
+    HG_HAPPENS_AFTER rbx
+    HG_HAPPENS_FORGET rbx
     mov rdi, rbx
     call mbuf_release
 .mvri_drop_mbuf:
