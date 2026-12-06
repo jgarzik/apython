@@ -295,10 +295,17 @@ DEF_FUNC builtin_divmod, DM_FRAME
     ret
 
 .divmod_no_slot:
-    ; A zero float divisor is diagnosed here rather than left to the two
-    ; slots below.  divmod(1.0, 0.0) is "float divmod()" in CPython, and
-    ; reaching it through nb_floor_divide reported the floor division's own
-    ; message instead.
+    ; A zero float divisor is diagnosed here only when BOTH operands are real
+    ; (int/float), so divmod(1j, 0.0) falls through to TypeError as in CPython.
+    mov rdi, rbx
+    extern float_binop_accepts
+    call float_binop_accepts
+    test eax, eax
+    jz .divmod_no_float_zero
+    mov rdi, r12
+    call float_binop_accepts
+    test eax, eax
+    jz .divmod_no_float_zero
     mov rdi, r12
     call divmod_is_zero
     test eax, eax
@@ -2006,13 +2013,19 @@ DEF_FUNC_LOCAL bcx_coerce, BCC_FRAME
     je .bcc_is_complex
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_COMPLEX_SUBCLASS
     jz .bcc_classified
+    ; A complex subclass may override __complex__ (e.g. complex(Sub(1j))).
+    cmp qword [rbp - BCC_DUN], 0
+    jne .bcc_protocols
 .bcc_is_complex:
     mov r8d, 1
 .bcc_classified:
     mov [rbp - BCC_EXC], r8     ; parked; DUNDER_EXC_SAVE comes later
     call complex_to_parts
     test eax, eax
-    jz .bcc_protocols
+    jnz .bcc_direct_ok
+    ERR_PENDING .bcc_raised
+    jmp .bcc_protocols
+.bcc_direct_ok:
     mov rax, [rbp - BCC_EXC]
     inc eax                         ; 1 for a real number, 2 for a complex one
     jmp .bcc_done
@@ -2047,6 +2060,15 @@ DEF_FUNC_LOCAL bcx_coerce, BCC_FRAME
     je .bcc_complex_ok
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_COMPLEX_SUBCLASS
     jz .bcc_bad_complex
+    CSTRING rdi, "__complex__ returned a strict subclass of complex; this is deprecated"
+    call deprecation_warn
+    test eax, eax
+    jnz .bcc_complex_sub_ok
+    mov rdi, [rbp - BCC_SELF]
+    DECREF_V rdi, rdx
+    jmp .bcc_raised
+.bcc_complex_sub_ok:
+    mov rax, [rbp - BCC_SELF]
 .bcc_complex_ok:
     mov rdi, rax
     mov rsi, [rbp - BCC_OUT]
@@ -2092,6 +2114,9 @@ DEF_FUNC_LOCAL bcx_coerce, BCC_FRAME
     mov rdi, [rbp - BCC_SELF]
     DECREF_V rdi, rdx
     mov rax, [rbp - BCC_EXC]
+    test eax, eax
+    jnz .bcc_done
+    ERR_PENDING .bcc_raised
     jmp .bcc_done
 
 .bcc_raised:

@@ -329,14 +329,22 @@ DEF_FUNC_LOCAL itb_order_from_str, OFS_FRAME
     mov rcx, [rdi + PyObject.ob_type]
     lea rdx, [rel str_type]
     cmp rcx, rdx
-    jne .ofs_not_str
+    je .ofs_is_str
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jz .ofs_not_str
+.ofs_is_str:
     mov [rbp - OFS_SELF], rdi
+    cmp qword [rdi + PyStrObject.ob_size], 3
+    jne .ofs_try_little
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "big"
     call ap_strcmp
     test eax, eax
     jz .ofs_big
+.ofs_try_little:
     mov rdi, [rbp - OFS_SELF]
+    cmp qword [rdi + PyStrObject.ob_size], 6
+    jne .ofs_bad
     lea rdi, [rdi + PyStrObject.data]
     CSTRING rsi, "little"
     call ap_strcmp
@@ -700,6 +708,17 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
     cmp rcx, rdx
     je .ifb_have_bytes
 .ifb_convert:
+    ; int.from_bytes(0, 'big') must raise TypeError, not call bytes(0).
+    push rax
+    push rsi
+    mov rdi, rax
+    extern int_is_integer
+    call int_is_integer
+    mov edx, eax
+    pop rsi
+    pop rax
+    test edx, edx
+    jnz .ifb_int_err
     mov [rbp - IFB_VAL], rax
     mov [rbp - IFB_NARGS], rsi      ; a push here would misalign the call
     lea rdi, [rel bytes_type]
@@ -803,6 +822,9 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
     call set_type_error_counted
     jmp .ifb_failed
 
+.ifb_int_err:
+    SET_EXC exc_TypeError_type, "cannot convert 'int' object to bytes"
+    jmp .ifb_failed
 .ifb_error:
     SET_EXC exc_TypeError_type, "from_bytes() requires (bytes, byteorder) arguments"
     jmp .ifb_failed
@@ -1830,14 +1852,24 @@ DEF_FUNC complex_method_conjugate
 END_FUNC complex_method_conjugate
 
 ;; ============================================================================
-;; complex_method_complex(args, nargs) -> self.  complex.__complex__().
+;; complex_method_complex(args, nargs) -> base complex (self if exact complex).
 ;; ============================================================================
 DEF_FUNC complex_method_complex
     mov rdi, [rdi]
+    extern complex_type
+    lea rcx, [rel complex_type]
+    cmp [rdi + PyObject.ob_type], rcx
+    jne .cmc_sub
     push rdi
     extern obj_incref
     call obj_incref
     pop rax
+    leave
+    ret
+.cmc_sub:
+    movsd xmm0, [rdi + PyComplexObject.cval_real]
+    movsd xmm1, [rdi + PyComplexObject.cval_imag]
+    call complex_from_doubles
     leave
     ret
 END_FUNC complex_method_complex

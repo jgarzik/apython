@@ -609,7 +609,11 @@ DEF_FUNC format_apply_spec, FS_FRAME
 .fs_typed_not_complex:
     ; A numeric type letter needs a number.
     cmp rcx, 's'
-    je .fs_str_code
+    jne .fs_not_s_code
+    cmp qword [rbp - FS_GROUP], 0
+    jne .fs_bad_group
+    jmp .fs_str_code
+.fs_not_s_code:
     lea rax, [rel str_type]
     cmp r15, rax
     je .fs_bad_numeric_type
@@ -741,6 +745,8 @@ DEF_FUNC format_apply_spec, FS_FRAME
     ; straight there before any of these checks existed.
     cmp qword [rbp - FS_TYPE], 's'
     jne .fs_str_typed_ok
+    cmp qword [rbp - FS_GROUP], 0
+    jne .fs_bad_group
     lea rax, [rel str_type]
     cmp r15, rax
     je .fs_str_typed_ok
@@ -2774,10 +2780,50 @@ DEF_FUNC_LOCAL format_complex_body, FCB_FRAME
 
     mov rax, [r12 - FS_TYPE]
     test rax, rax
-    jz .fcb_repr                        ; an empty spec is repr, exactly
+    jnz .fcb_formatted
+    cmp qword [r12 - FS_PREC], 0
+    jge .fcb_formatted
+    cmp qword [r12 - FS_SIGNGIVEN], 0
+    jne .fcb_formatted
+    cmp qword [r12 - FS_GROUP], 0
+    jne .fcb_formatted
+    cmp qword [r12 - FS_ALT], 0
+    je .fcb_repr                        ; bare empty spec is repr, exactly
 
-    ; ---- build ".<prec><type>" ---------------------------------------------
+.fcb_formatted:
+    ; Empty type with no precision: render shortest repr for each part
+    ; (stripping trailing '.0' unless '#' was given, which strips just '0').
+    cmp qword [r12 - FS_TYPE], 0
+    jne .fcb_build_spec
+    cmp qword [r12 - FS_PREC], 0
+    jge .fcb_build_spec
+    mov rax, [rbp - FCB_SELF]
+    mov rdi, [rax + PyComplexObject.cval_real]
+    V_FROM_F64 rdi, rcx
+    call float_repr
+    mov rdi, rax
+    mov rsi, [r12 - FS_ALT]
+    call fcb_trim_dotzero
+    mov [rbp - FCB_RE], rax
+    mov rax, [rbp - FCB_SELF]
+    mov rdi, [rax + PyComplexObject.cval_imag]
+    V_FROM_F64 rdi, rcx
+    call float_repr
+    mov rdi, rax
+    mov rsi, [r12 - FS_ALT]
+    call fcb_trim_dotzero
+    mov [rbp - FCB_IM], rax
+    jmp .fcb_after_render
+
+.fcb_build_spec:
+    ; ---- build "[#].<prec><type>" ------------------------------------------
     lea rbx, [rbp - FCB_SPEC]
+    xor ecx, ecx
+    cmp qword [r12 - FS_ALT], 0
+    je .fcb_no_alt
+    mov byte [rbx], '#'
+    inc ecx
+.fcb_no_alt:
     mov rax, [r12 - FS_PREC]
     test rax, rax
     jge .fcb_prec_given
@@ -2787,8 +2833,8 @@ DEF_FUNC_LOCAL format_complex_body, FCB_FRAME
     jle .fcb_prec_ok
     mov eax, 999
 .fcb_prec_ok:
-    mov byte [rbx], '.'
-    mov ecx, 1
+    mov byte [rbx + rcx], '.'
+    inc rcx
     xor r8d, r8d                        ; a digit has been emitted
     mov r9d, 100
     xor edx, edx
@@ -2819,8 +2865,11 @@ DEF_FUNC_LOCAL format_complex_body, FCB_FRAME
     mov [rbx + rcx], al
     inc rcx
     mov rax, [r12 - FS_TYPE]
+    test rax, rax
+    jz .fcb_use_g
     cmp al, 'n'
     jne .fcb_put_type
+.fcb_use_g:
     mov al, 'g'
 .fcb_put_type:
     mov [rbx + rcx], al
@@ -2842,7 +2891,31 @@ DEF_FUNC_LOCAL format_complex_body, FCB_FRAME
     call float_format_spec
     mov [rbp - FCB_IM], rax
 
-    ; Apply locale grouping to both halves when presentation type is 'n'.
+.fcb_after_render:
+
+    ; Apply explicit grouping (',' or '_') or locale grouping ('n') to both halves.
+    cmp qword [r12 - FS_GROUP], 0
+    je .fcb_chk_locale
+    mov rdi, [rbp - FCB_RE]
+    mov rsi, [r12 - FS_GROUP]
+    xor edx, edx
+    xor ecx, ecx
+    call format_group_body
+    mov rbx, rax
+    mov rdi, [rbp - FCB_RE]
+    call obj_decref
+    mov [rbp - FCB_RE], rbx
+    mov rdi, [rbp - FCB_IM]
+    mov rsi, [r12 - FS_GROUP]
+    xor edx, edx
+    xor ecx, ecx
+    call format_group_body
+    mov rbx, rax
+    mov rdi, [rbp - FCB_IM]
+    call obj_decref
+    mov [rbp - FCB_IM], rbx
+    jmp .fcb_join
+.fcb_chk_locale:
     cmp qword [r12 - FS_TYPE], 'n'
     jne .fcb_join
     mov rdi, [rbp - FCB_RE]
@@ -2861,17 +2934,35 @@ DEF_FUNC_LOCAL format_complex_body, FCB_FRAME
     mov [rbp - FCB_IM], rbx
 
 .fcb_join:
-    ; ---- join: [sign] re [+] im 'j' ----------------------------------------
-    ; Room for both halves, an explicit sign on each, the 'j' and a NUL.
+    ; ---- join: [ '(' ] [sign] re [+] im 'j' [ ')' ] ------------------------
+    ; Empty type code with +0.0 real and no explicit sign omits real & parens.
     mov rdi, [rbp - FCB_RE]
     mov rdi, [rdi + PyStrObject.ob_size]
     mov rax, [rbp - FCB_IM]
     add rdi, [rax + PyStrObject.ob_size]
-    add rdi, 8
+    add rdi, 12
     call ap_malloc
     mov [rbp - FCB_OUT], rax
     mov rbx, rax                        ; rbx = write cursor
 
+    cmp qword [r12 - FS_TYPE], 0
+    jne .fcb_emit_real
+    ; Empty type: check if real == +0.0 (all-zero bits) and sign is not '+'/' '.
+    mov rax, [r12 - FS_SIGN]
+    cmp rax, '+'
+    je .fcb_open_paren
+    cmp rax, ' '
+    je .fcb_open_paren
+    mov rax, [rbp - FCB_SELF]
+    cmp qword [rax + PyComplexObject.cval_real], 0
+    jne .fcb_open_paren
+    ; Omit real part and parens; emit imag directly without leading '+'.
+    jmp .fcb_im_signed
+.fcb_open_paren:
+    mov byte [rbx], '('
+    inc rbx
+
+.fcb_emit_real:
     ; The sign flag is the real part's; float_format_spec knows nothing of it.
     mov rax, [rbp - FCB_RE]
     cmp qword [rax + PyStrObject.ob_size], 0
@@ -2894,7 +2985,7 @@ DEF_FUNC_LOCAL format_complex_body, FCB_FRAME
     add rbx, rdx
     call ap_memcpy
 
-    ; The imaginary part is always signed.
+    ; The imaginary part is always signed when real is shown.
     mov rax, [rbp - FCB_IM]
     cmp qword [rax + PyStrObject.ob_size], 0
     jle .fcb_im_signed
@@ -2911,6 +3002,20 @@ DEF_FUNC_LOCAL format_complex_body, FCB_FRAME
     call ap_memcpy
     mov byte [rbx], 'j'
     inc rbx
+    cmp qword [r12 - FS_TYPE], 0
+    jne .fcb_finish
+    mov rax, [r12 - FS_SIGN]
+    cmp rax, '+'
+    je .fcb_close_paren
+    cmp rax, ' '
+    je .fcb_close_paren
+    mov rax, [rbp - FCB_SELF]
+    cmp qword [rax + PyComplexObject.cval_real], 0
+    je .fcb_finish
+.fcb_close_paren:
+    mov byte [rbx], ')'
+    inc rbx
+.fcb_finish:
 
     ; ---- wrap up -----------------------------------------------------------
     mov rdi, [rbp - FCB_OUT]
@@ -2944,6 +3049,39 @@ DEF_FUNC_LOCAL format_complex_body, FCB_FRAME
     leave
     ret
 END_FUNC format_complex_body
+
+;; fcb_trim_dotzero(rdi = owned PyStrObject*, rsi = alt_flag) -> owned PyStrObject*
+;; Strips trailing ".0" (or just "0" when alt_flag != 0) from float_repr output.
+DEF_FUNC_LOCAL fcb_trim_dotzero, 16
+    mov rcx, [rdi + PyStrObject.ob_size]
+    cmp rcx, 2
+    jl .ftd_keep
+    cmp byte [rdi + PyStrObject.data + rcx - 2], '.'
+    jne .ftd_keep
+    cmp byte [rdi + PyStrObject.data + rcx - 1], '0'
+    jne .ftd_keep
+    sub rcx, 2
+    test rsi, rsi
+    jz .ftd_cut
+    inc rcx
+.ftd_cut:
+    push rdi
+    sub rsp, 8
+    lea rdi, [rdi + PyStrObject.data]
+    mov rsi, rcx
+    call str_new_heap
+    mov [rsp], rax
+    mov rdi, [rsp + 8]
+    call obj_decref
+    mov rax, [rsp]
+    add rsp, 16
+    leave
+    ret
+.ftd_keep:
+    mov rax, rdi
+    leave
+    ret
+END_FUNC fcb_trim_dotzero
 
 
 ;; ############################################################################
