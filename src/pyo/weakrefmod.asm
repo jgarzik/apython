@@ -812,7 +812,7 @@ DEF_FUNC ref_deref, 8               ; + 1 push = 16, 16-aligned
     ret
 END_FUNC ref_deref
 
-;; ref_repr(rdi = PyWeakRefObject *self) -> (rax = PyStrObject*, edx = TAG_PTR)
+;; ref_repr(rdi = PyWeakRefObject *self) -> rax = PyStrObject*
 RR_SELF  equ 8
 RR_OBJ   equ 16
 RR_BUF   equ 1048
@@ -1619,7 +1619,7 @@ DEF_FUNC proxy_setattr, 8               ; + 3 pushes = 32, 16-aligned
     ret
 END_FUNC proxy_setattr
 
-;; proxy_repr(rdi = proxy) -> (rax = PyStrObject*, edx = tag) or 0
+;; proxy_repr(rdi = proxy) -> rax = PyStrObject* or 0
 DEF_FUNC proxy_repr, 8                  ; + 1 push = 16, 16-aligned
     push rbx
     call proxy_referent

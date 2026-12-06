@@ -163,7 +163,7 @@ END_FUNC eg_new
 
 ;; ============================================================================
 ;; eg_type_call(PyTypeObject *type, PyObject **args, int64_t nargs)
-;;   -> PyObject*, edx = TAG_PTR
+;;   -> PyObject*
 ;; Fails: 0
 ;; A tp_new, so a refusal is rax = 0 and edx = 0 with the exception pending.
 ;; Constructor: ExceptionGroup(msg, excs)
@@ -593,7 +593,7 @@ DEF_FUNC eg_clear, 8            ; 1 push, so rsp is 16-aligned
 END_FUNC eg_clear
 
 ;; ============================================================================
-;; eg_str(PyExceptionGroupObject *eg) -> (rax = str, edx = TAG_PTR), or (0, 0)
+;; eg_str(PyExceptionGroupObject *eg) -> rax = str, or (0, 0)
 ;;
 ;; CPython's BaseExceptionGroup_str: "%S (%zd sub-exception%s)".  This was
 ;; `jmp exc_str`, which printed the args tuple -- "('m', [ValueError(1)])"
@@ -1917,7 +1917,7 @@ END_FUNC eg_project_rec
 ;;
 ;; PEP 654 / CPython _PyExc_PrepReraiseStar:
 ;; rdi = orig exception (owned ref), rsi = list of rest/raised values (owned ref)
-;; Returns: None (all handled), exception to re-raise (new ref), or 0 on error.
+;; Returns: owned (None if all handled, exception to re-raise, or 0 on error)
 ;; Consumes references to both orig and excs_list.
 ;; ============================================================================
 PRS_ORIG     equ 8

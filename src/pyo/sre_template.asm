@@ -980,7 +980,7 @@ DEF_FUNC sre_template_expand, TE_FRAME
     mov rdi, [rbp - TE_MATCH]
     call sre_match_get_group_str
     ERR_NULL .te_fail
-    ; None is an ordinary singleton and so arrives with TAG_PTR like any other
+    ; None is an ordinary singleton and so arrives with heap ptr like any other
     ; pointer -- the tag says nothing about which object it is.
     lea rcx, [rel none_singleton]
     cmp rax, rcx

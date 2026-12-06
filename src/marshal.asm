@@ -1197,7 +1197,7 @@ mdo_short_ascii:
     call str_intern_bytes
     jmp .msa_done
 .msa_plain:
-    call str_new_heap          ; always heap -- co_names readers expect TAG_PTR
+    call str_new_heap          ; always heap -- co_names readers expect heap ptr
 .msa_done:
 
     pop r13
@@ -1232,7 +1232,7 @@ mdo_ascii:
     call str_intern_bytes
     jmp .mas_done
 .mas_plain:
-    call str_new_heap          ; always heap -- co_names readers expect TAG_PTR
+    call str_new_heap          ; always heap -- co_names readers expect heap ptr
 .mas_done:
 
     pop r13
@@ -1265,7 +1265,7 @@ mdo_unicode:
     call str_intern_bytes
     jmp .mun_done
 .mun_plain:
-    call str_new_heap          ; always heap -- co_names readers expect TAG_PTR
+    call str_new_heap          ; always heap -- co_names readers expect heap ptr
 .mun_done:
 
     pop r13

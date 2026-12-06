@@ -523,7 +523,7 @@ IR_OWNER equ 32            ; the type whose dict held __repr__
 IR_FRAME equ 40            ; + 1 push = 48, 16-aligned
 
 ;; ============================================================================
-;; instance_repr(rdi = an instance) -> (rax = a str, edx = TAG_PTR), or (0, 0)
+;; instance_repr(rdi = an instance) -> rax = a str, or (0, 0)
 ;;
 ;; `Foo.__repr__ = Foo.__str__` makes the two chase each other: instance_repr
 ;; finds __repr__, which is object.__str__, which asks for __repr__ again.  No
@@ -970,7 +970,7 @@ END_FUNC instance_str_inner
 ;; rdi = type (the class being called)
 ;; rsi = args array
 ;; edx = nargs
-;; Returns: new instance
+;; Returns: owned (new instance)
 ;; ============================================================================
 ; Local frame offsets for .normal_type_call (rbp-relative, after 5 pushes + sub rsp, 24)
 TC_SAVED    equ 40              ; the five registers .normal_type_call pushes

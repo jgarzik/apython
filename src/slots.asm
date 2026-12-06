@@ -240,7 +240,7 @@ DEF_FUNC_BARE slot_current
 END_FUNC slot_current
 
 ;; ============================================================================
-;; slot_tp_hash(rdi = self, edx = tag) -> rax = i64 hash
+;; slot_tp_hash(rdi = self) -> rax = i64 hash
 ;; Fails: -1
 ;; ============================================================================
 STH_SELF  equ 8
@@ -962,7 +962,7 @@ END_FUNC %1
 ;;      or ecx = 2 when the reflected call raised
 ;;
 ;; The status is in ecx and not edx because the answer is already a Value:
-;; edx would be read as its tag, and TAG_SMALLINT is 1.
+;; edx would be read as its tag, and int immediate is 1.
 ;;
 ;; Global, because obj_binary_op asks the same question: `sum([1, 2, MyInt(3)])`
 ;; has to answer MyInt.__radd__ for the same reason `1 + MyInt(3)` does, and

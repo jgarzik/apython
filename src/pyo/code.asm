@@ -1798,7 +1798,7 @@ DEF_FUNC_LOCAL code_richcompare, CRC_FRAME
 END_FUNC code_richcompare
 
 ;; ============================================================================
-;; code_type_new(rdi = type, rsi = args, rdx = nargs) -> (rax = PyCodeObject*, edx = TAG_PTR)
+;; code_type_new(rdi = type, rsi = args, rdx = nargs) -> rax = PyCodeObject*
 ;; Fails: 0
 ;; types.CodeType(argcount, posonlyargcount, kwonlyargcount, nlocals, stacksize,
 ;;                flags, codestring, constants, names, varnames, filename, name,
@@ -2078,7 +2078,7 @@ END_FUNC code_type_new
 
 ;; ============================================================================
 ;; code_method_replace(args, nargs)
-;;   -> rax = a new PyCodeObject with some fields changed, rdx = TAG_PTR
+;;   -> rax = a new PyCodeObject with some fields changed, rdx = heap ptr
 ;;
 ;; Every argument is keyword-only, as CPython's is; what is not named is
 ;; copied.  Supports co_varnames, co_freevars, and co_cellvars by rebuilding

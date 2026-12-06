@@ -252,7 +252,7 @@ DEF_FUNC set_coerce_operand, SCO_FRAME
 END_FUNC set_coerce_operand
 
 ;; ============================================================================
-;; frozenset_hash(rdi = self, edx = tag) -> rax = the hash
+;; frozenset_hash(rdi = self) -> rax = the hash
 ;;
 ;; frozenset_type.tp_hash was 0, so a frozenset could not be a dict key or a
 ;; set member -- the very things it exists for.  This is CPython's own

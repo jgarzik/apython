@@ -185,7 +185,7 @@ DEF_FUNC dict_view_iter
 END_FUNC dict_view_iter
 
 ;; ============================================================================
-;; dict_view_repr(rdi = the view) -> rax = PyStrObject*, edx = TAG_PTR
+;; dict_view_repr(rdi = the view) -> rax = PyStrObject*
 ;;
 ;; "dict_keys(['a'])", and the same for values and items.  The three view
 ;; types had tp_repr 0, and obj_repr answers a NULL Value for that with no

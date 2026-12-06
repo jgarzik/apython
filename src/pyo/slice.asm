@@ -245,7 +245,7 @@ DEF_FUNC slice_richcompare, SLC_FRAME
 END_FUNC slice_richcompare
 
 ;; ============================================================================
-;; slice_hash(rdi = self, edx = tag) -> rax = the hash
+;; slice_hash(rdi = self) -> rax = the hash
 ;;
 ;; A slice has been hashable since 3.12, and hashes as its (start, stop, step)
 ;; tuple does -- which is also what it compares as, so equal slices hash equal.

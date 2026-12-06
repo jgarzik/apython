@@ -933,7 +933,7 @@ END_FUNC module_repr
 
 ;; ============================================================================
 ;; module_repr_from(rdi = a module, rsi = its __file__ str)
-;;   -> rax = "<module 'name' from '/path'>", edx = TAG_PTR
+;;   -> rax = "<module 'name' from '/path'>"
 ;; ============================================================================
 MRF_MOD   equ 8
 MRF_FILE  equ 16
@@ -1570,8 +1570,7 @@ nr_recursive_str: db "namespace(...)", 0
 section .text
 
 ;; ============================================================================
-;; namespace_richcompare(rdi = left Value, rsi = right Value, edx = op,
-;;                       rcx = left tag, r8 = right tag)
+;; namespace_richcompare(rdi = left Value, rsi = right Value, edx = op)
 ;;   -> rax = Value (True/False), or NULL for NotImplemented
 ;;
 ;; Two namespaces are equal when their contents are, which is what makes
@@ -1727,7 +1726,7 @@ section .text
 
 ;; ============================================================================
 ;; module_type_new(rdi = type, rsi = args, rdx = nargs)
-;;   -> (rax = the new module, rdx = TAG_PTR); (0, 0) with a TypeError
+;;   -> (rax = the new module, rdx = heap ptr); (0, 0) with a TypeError
 ;;      pending on a bad argument
 ;; Fails: 0
 ;;

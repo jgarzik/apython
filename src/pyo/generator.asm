@@ -525,7 +525,7 @@ END_FUNC async_gen_init_hooks
 ;; Called by GET_ANEXT. Creates an AsyncGenASend wrapper that, when iterated
 ;; by SEND, actually resumes the async generator.
 ;; rdi = async generator
-;; Returns: (rax=AsyncGenASend*, edx=TAG_PTR)
+;; Returns: owned (AsyncGenASend* in rax)
 ;; ============================================================================
 
 
@@ -1426,7 +1426,7 @@ DEF_FUNC gen_throw, GT_FRAME
 .gt_from_class:
     mov rdi, r12               ; exc_type
     xor esi, esi               ; no message
-    xor edx, edx               ; TAG_NULL
+    xor edx, edx               ; NULL Value
     call exc_new
 
 .gt_have_exc:
@@ -2776,7 +2776,7 @@ section .text
 
 ;; ============================================================================
 ;; async_gen_dunder_aiter(rdi = args Value[], rsi = nargs)
-;;   -> (rax = args[0], rdx = TAG_PTR) -- an async generator is its own
+;;   -> (rax = args[0], rdx = heap ptr) -- an async generator is its own
 ;;      async iterator
 ;;
 ;; CPython's async_generator carries __aiter__ and __anext__ by name, and

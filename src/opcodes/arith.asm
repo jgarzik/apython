@@ -449,7 +449,7 @@ DEF_FUNC_BARE op_binary_op
     VPOP rdi                    ; rdi = left Value (a)
 
     ; Bools are heap singletons shaped like PyIntObject, so they arrive as
-    ; TAG_PTR and the ordinary int path handles them -- no tag rewriting.
+    ; heap ptr and the ordinary int path handles them -- no tag rewriting.
 
     ; Fast path: SmallInt add (NB_ADD=0, NB_INPLACE_ADD=13)
     test ecx, ecx                   ; NB_ADD

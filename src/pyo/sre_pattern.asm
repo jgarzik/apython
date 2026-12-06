@@ -719,7 +719,7 @@ END_FUNC sre_pattern_fullmatch_method
 
 ;; ============================================================================
 ;; sre_substr_from_state_empty(rdi=state, rsi=start_idx, rdx=end_idx)
-;; -> (rax=payload, edx=tag)
+;; -> rax = Value
 ;;
 ;; The same, except that an unmatched group is the empty string rather than
 ;; None.  CPython has both -- state_getslice's `empty` argument -- and which
@@ -791,9 +791,9 @@ END_FUNC sre_cpcache_clear_thread
 
 ;; ============================================================================
 ;; sre_substr_from_state(rdi=state, rsi=start_idx, rdx=end_idx)
-;; -> (rax=payload, edx=tag)
+;; -> rax = Value
 ;; Extracts substring handling both ASCII and codepoint modes.
-;; Returns (0, TAG_NONE) if start or end is -1.
+;; Returns (0, None) if start or end is -1.
 ;; ============================================================================
 DEF_FUNC sre_substr_from_state
     ; Check for unmatched group
@@ -1057,7 +1057,7 @@ DEF_FUNC sre_pattern_findall_method, FA_FRAME
 .fa_mg_set:
     ; Set tuple[group-1] = (rax, edx)
     ; Fresh strings from sre_substr_from_state have refcount=1;
-    ; tuple takes ownership without INCREF. TAG_NONE has no RC_BIT.
+    ; tuple takes ownership without INCREF. None has no RC_BIT.
     pop rcx
     push rcx
     lea esi, [ecx - 1]
@@ -2831,7 +2831,7 @@ END_FUNC sre_pattern_hash
 
 ;; ============================================================================
 ;; sre_pattern_richcompare(rdi=left, rsi=right, edx=op, rcx=left_tag, r8=right_tag)
-;;   -> (rax=payload, edx=tag)
+;;   -> rax = Value
 ;; Supports PY_EQ and PY_NE only. Compares type, flags, groups, pattern string.
 ;; ============================================================================
 extern str_compare
@@ -3182,7 +3182,7 @@ DEF_FUNC sre_scanner_iternext, SI_FRAME
                                ; handed back whatever edx happened to hold.
                                ; With the ordinary allocator that looked like a
                                ; pointer; under a different heap layout it read
-                               ; as TAG_SMALLINT and the match came back as its
+                               ; as int immediate and the match came back as its
                                ; own address.
 
     pop r13

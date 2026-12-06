@@ -979,7 +979,7 @@ FI_FRAME  equ FI_STAT       ; 224, + 0 pushes, 16-aligned
 %%no_mode:
 %endmacro
 
-;; fileio_init_fn(rdi = args, rsi = nargs) -> rax = None (rdx = TAG_PTR) or 0
+;; fileio_init_fn(rdi = args, rsi = nargs) -> rax = None (rdx = heap ptr) or 0
 DEF_FUNC fileio_init_fn, FI_FRAME
     cmp rsi, 2
     jl .fi_argerr
@@ -1663,7 +1663,7 @@ DEF_FUNC_LOCAL fileio_readall_impl, FRA_FRAME
     ret
 END_FUNC fileio_readall_impl
 
-;; fileio_readall_fn(rdi = args, rsi = nargs) -> rax = bytes (rdx = TAG_PTR) or 0
+;; fileio_readall_fn(rdi = args, rsi = nargs) -> rax = bytes (rdx = heap ptr) or 0
 DEF_FUNC fileio_readall_fn
     test rsi, rsi
     jz .fral_argerr
@@ -2383,7 +2383,7 @@ DEF_FUNC fileio_close_fn, FC_FRAME
 END_FUNC fileio_close_fn
 
 
-;; fileio_flush_fn(rdi = args, rsi = nargs) -> rax = None (rdx = TAG_PTR) or 0
+;; fileio_flush_fn(rdi = args, rsi = nargs) -> rax = None (rdx = heap ptr) or 0
 ;; flush() on a raw file has nothing to flush -- there is no buffer -- but it
 ;; still has to exist and still has to refuse a closed file: every buffered
 ;; layer above calls it on the way down.
@@ -2407,7 +2407,7 @@ DEF_FUNC fileio_flush_fn
     ret
 END_FUNC fileio_flush_fn
 
-;; bytesio_flush_fn(rdi = args, rsi = nargs) -> rax = None (rdx = TAG_PTR) or 0
+;; bytesio_flush_fn(rdi = args, rsi = nargs) -> rax = None (rdx = heap ptr) or 0
 DEF_FUNC bytesio_flush_fn
     test rsi, rsi
     jz .bfl_argerr
@@ -2448,7 +2448,7 @@ DEF_FUNC fileio_fileno_fn
     ret
 END_FUNC fileio_fileno_fn
 
-;; fileio_isatty_fn(rdi = args, rsi = nargs) -> rax = bool (rdx = TAG_PTR) or 0
+;; fileio_isatty_fn(rdi = args, rsi = nargs) -> rax = bool (rdx = heap ptr) or 0
 FIT_BUF   equ 80            ; struct termios is 60 bytes
 FIT_FRAME equ 80            ; + 0 pushes = 80
 
@@ -2511,7 +2511,7 @@ END_FUNC %1
 FIO_PREDICATE fileio_readable_fn, FIO_READABLE, "readable() takes no arguments"
 FIO_PREDICATE fileio_writable_fn, FIO_WRITABLE, "writable() takes no arguments"
 
-;; fileio_seekable_fn(rdi = args, rsi = nargs) -> rax = bool (rdx = TAG_PTR) or 0
+;; fileio_seekable_fn(rdi = args, rsi = nargs) -> rax = bool (rdx = heap ptr) or 0
 ;; seekable() costs one lseek, and the answer is remembered: a pipe is asked
 ;; on every buffered read otherwise, and each ask is a failing syscall.
 DEF_FUNC fileio_seekable_fn
@@ -2559,7 +2559,7 @@ DEF_FUNC fileio_seekable_fn
 END_FUNC fileio_seekable_fn
 
 ;; ============================================================================
-;; fileio_enter_fn(rdi = args, rsi = nargs) -> rax = self (rdx = TAG_PTR) or 0
+;; fileio_enter_fn(rdi = args, rsi = nargs) -> rax = self (rdx = heap ptr) or 0
 ;; The context manager, which is how nearly every open() in real code is
 ;; written.  __exit__ closes and swallows nothing.
 ;; ============================================================================
@@ -2581,7 +2581,7 @@ DEF_FUNC fileio_enter_fn
     ret
 END_FUNC fileio_enter_fn
 
-;; fileio_exit_fn(rdi = args, rsi = nargs) -> rax = None (rdx = TAG_PTR) or 0
+;; fileio_exit_fn(rdi = args, rsi = nargs) -> rax = None (rdx = heap ptr) or 0
 DEF_FUNC fileio_exit_fn
     test rsi, rsi
     jz .fex_argerr
@@ -2598,7 +2598,7 @@ DEF_FUNC fileio_exit_fn
 END_FUNC fileio_exit_fn
 
 ;; ============================================================================
-;; fileio_repr_fn(rdi = args, rsi = nargs) -> rax = str (rdx = TAG_PTR) or 0
+;; fileio_repr_fn(rdi = args, rsi = nargs) -> rax = str (rdx = heap ptr) or 0
 ;; repr(FileIO), which CPython prints with the name as given -- a path stays
 ;; quoted, an adopted descriptor stays a number.
 ;; ============================================================================
@@ -2782,7 +2782,7 @@ io_bytesio_type: dq 0
 
 section .text
 
-;; fileio_mode_get_fn(rdi = args, rsi = nargs) -> rax = str (rdx = TAG_PTR) or 0
+;; fileio_mode_get_fn(rdi = args, rsi = nargs) -> rax = str (rdx = heap ptr) or 0
 ;; mode and closed are read-only attributes in CPython, so they are properties
 ;; here too rather than dict entries -- see io_add_property.
 DEF_FUNC fileio_mode_get_fn
@@ -2800,7 +2800,7 @@ DEF_FUNC fileio_mode_get_fn
     ret
 END_FUNC fileio_mode_get_fn
 
-;; fileio_closed_get_fn(rdi = args, rsi = nargs) -> rax = bool (rdx = TAG_PTR) or 0
+;; fileio_closed_get_fn(rdi = args, rsi = nargs) -> rax = bool (rdx = heap ptr) or 0
 DEF_FUNC fileio_closed_get_fn
     test rsi, rsi
     jz .fcg_argerr

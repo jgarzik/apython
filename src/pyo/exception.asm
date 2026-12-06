@@ -67,7 +67,7 @@ extern exc_ExceptionGroup_type
 ;; exc_new(PyTypeObject *type, PyObject *msg_str, int msg_tag) -> PyExceptionObject*
 ;; Creates a new exception with given type and message string.
 ;; msg_str and type are both INCREFed.
-;; rdx = msg_tag (TAG_PTR for heap objs, TAG_SMALLINT for ints, 0 for NULL).
+;; rdx = msg_tag (heap ptr for heap objs, int immediate for ints, 0 for NULL).
 ;; ============================================================================
 EN_EXC equ 8
 EN_FRAME equ 24            ; + 3 pushes = 48, 16-aligned
@@ -284,7 +284,7 @@ DEF_FUNC exc_from_cstr, 8            ; 1 pushes, so rsp is 16-aligned
     call str_from_cstr_heap
     ; rax = str obj (refcnt=1)
 
-    ; Now create exception: exc_new(type, str, TAG_PTR)
+    ; Now create exception: exc_new(type, str, heap ptr)
     mov rdi, rbx
     mov rsi, rax
     call exc_new

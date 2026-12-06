@@ -497,7 +497,7 @@ DEF_FUNC_LOCAL delattr_impl, DA2_FRAME
     mov rdi, [rbp - DA2_OBJ]
     mov rsi, [rbp - DA2_NAME]
     xor edx, edx              ; value = NULL means delete
-    xor ecx, ecx              ; value tag = TAG_NULL
+    xor ecx, ecx              ; value tag = NULL Value
     DUNDER_EXC_SAVE [rbp - DA2_EXC]
     call rax
 

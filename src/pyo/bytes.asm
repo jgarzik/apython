@@ -507,7 +507,7 @@ END_FUNC bytes_contains
 ;; bytes and bytearray have identical layouts -- ob_size at +16, data at +24 --
 ;; so one implementation serves both; only the wrapper text differs.
 global bytearray_repr
-;; bytes_repr(rdi=self) -> rax = PyStrObject*, edx = TAG_PTR
+;; bytes_repr(rdi=self) -> rax = PyStrObject*
 ;; Each type passes its own (pointer, length) pair to bytes_repr_impl.
 DEF_FUNC bytes_repr
     mov rsi, [rdi + PyBytesObject.ob_size]
@@ -518,7 +518,7 @@ DEF_FUNC bytes_repr
     ret
 END_FUNC bytes_repr
 
-;; bytearray_repr(rdi=self) -> rax = PyStrObject*, edx = TAG_PTR
+;; bytearray_repr(rdi=self) -> rax = PyStrObject*
 DEF_FUNC bytearray_repr, 8            ; 1 push, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
@@ -532,7 +532,7 @@ DEF_FUNC bytearray_repr, 8            ; 1 push, so rsp is 16-aligned
     ret
 END_FUNC bytearray_repr
 
-;; bytes_repr_impl(rdi=data, rsi=len, edx=is_bytearray) -> rax = PyStrObject*, edx = TAG_PTR
+;; bytes_repr_impl(rdi=data, rsi=len, edx=is_bytearray) -> rax = PyStrObject*
 ;; The render buffer is heap-allocated and sized from the input length so long
 ;; bytes/bytearray reprs are never truncated.
 ;;
@@ -2957,7 +2957,7 @@ ba_duplicate_errors: db "argument for bytearray() given by name ('errors') and p
 section .text
 
 ;; ============================================================================
-;; bytes_type_call(type, args, nargs) -> (rax, edx) = a PyBytesObject*, TAG_PTR
+;; bytes_type_call(type, args, nargs) -> (rax, edx) = a PyBytesObject*, heap ptr
 ;; Fails: 0
 ;; Constructor: bytes(...), with the passed-in type for a subclass.  A refusal
 ;; is (0, 0), as every tp_new answers one.

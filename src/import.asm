@@ -1372,7 +1372,7 @@ DEF_FUNC_LOCAL import_module_asm, IF_FRAME
 .skip_set_parent:
     ; Decide what to return based on fromlist
     mov rax, [rbp - IF_FROMLIST]
-    ; Check if fromlist is None (inline TAG_NONE has payload=0, pointer form has none_singleton)
+    ; Check if fromlist is None (inline None has payload=0, pointer form has none_singleton)
     test rax, rax
     jz .return_top
     lea rcx, [rel none_singleton]

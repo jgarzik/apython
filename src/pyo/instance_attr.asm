@@ -1111,7 +1111,7 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     ; absent turned that into a plain AttributeError, which is what a caller
     ; would then swallow.  dunder_call_2 raises it, so just let it through.
 
-    ; dunder_call_2(self, name, "__getattr__", TAG_PTR)
+    ; dunder_call_2(self, name, "__getattr__", heap ptr)
     mov rdi, rbx
     mov rsi, [rbp - IG_NAME]    ; the attribute name str
     lea rdx, [rel ig_getattr_name]

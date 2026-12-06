@@ -399,7 +399,7 @@ DEF_FUNC bytearray_dunder_init
 END_FUNC bytearray_dunder_init
 
 ;; ============================================================================
-;; bytearray_type_call(type, args, nargs) -> (rax, edx) = a bytearray, TAG_PTR
+;; bytearray_type_call(type, args, nargs) -> (rax, edx) = a bytearray, heap ptr
 ;; Fails: 0
 ;; Constructor: bytearray(...)
 ;; ============================================================================
@@ -1450,7 +1450,7 @@ BAM_OLD   equ 40
 BAM_IDX   equ 48
 BAM_FRAME equ 48            ; + 0 pushes = 48
 
-;; bytearray_method_append(rdi=args, rsi=nargs) -> rax = None, edx = TAG_PTR
+;; bytearray_method_append(rdi=args, rsi=nargs) -> rax = None
 ;; Fails: 0
 DEF_FUNC bytearray_method_append, BAM_FRAME
     cmp rsi, 2
@@ -1560,7 +1560,7 @@ DEF_FUNC bytearray_extend_from, BAM_FRAME
     ret
 END_FUNC bytearray_extend_from
 
-;; bytearray_method_extend(rdi=args, rsi=nargs) -> rax = None, edx = TAG_PTR
+;; bytearray_method_extend(rdi=args, rsi=nargs) -> rax = None
 ;; Fails: 0
 DEF_FUNC bytearray_method_extend, BAM_FRAME
     cmp rsi, 2
@@ -1584,7 +1584,7 @@ DEF_FUNC bytearray_method_extend, BAM_FRAME
     FAIL exc_TypeError_type, "extend() takes exactly one argument", .bex_oom
 END_FUNC bytearray_method_extend
 
-;; bytearray_method_insert(rdi=args, rsi=nargs) -> rax = None, edx = TAG_PTR
+;; bytearray_method_insert(rdi=args, rsi=nargs) -> rax = None
 ;; Fails: 0
 DEF_FUNC bytearray_method_insert, BAM_FRAME
     cmp rsi, 3
@@ -1737,7 +1737,7 @@ DEF_FUNC bytearray_method_pop, BAM_FRAME
     ret
 END_FUNC bytearray_method_pop
 
-;; bytearray_method_remove(rdi=args, rsi=nargs) -> rax = None, edx = TAG_PTR
+;; bytearray_method_remove(rdi=args, rsi=nargs) -> rax = None
 DEF_FUNC bytearray_method_remove, BAM_FRAME
     cmp rsi, 2
     jne .brm_argerr
@@ -1799,7 +1799,7 @@ DEF_FUNC bytearray_method_remove, BAM_FRAME
     ret
 END_FUNC bytearray_method_remove
 
-;; bytearray_method_clear(rdi=args, rsi=nargs) -> rax = None, edx = TAG_PTR
+;; bytearray_method_clear(rdi=args, rsi=nargs) -> rax = None
 DEF_FUNC bytearray_method_clear, BAM_FRAME
     mov rdi, [rdi]
     mov [rbp - BAM_SELF], rdi
@@ -1820,7 +1820,7 @@ DEF_FUNC bytearray_method_clear, BAM_FRAME
     ret
 END_FUNC bytearray_method_clear
 
-;; bytearray_method_reverse(rdi=args, rsi=nargs) -> rax = None, edx = TAG_PTR
+;; bytearray_method_reverse(rdi=args, rsi=nargs) -> rax = None
 DEF_FUNC bytearray_method_reverse, BAM_FRAME
     mov rdi, [rdi]
     mov [rbp - BAM_SELF], rdi
@@ -1848,7 +1848,7 @@ DEF_FUNC bytearray_method_reverse, BAM_FRAME
     ret
 END_FUNC bytearray_method_reverse
 
-;; bytearray_method_copy(rdi=args, rsi=nargs) -> rax = PyByteArrayObject*, edx = TAG_PTR
+;; bytearray_method_copy(rdi=args, rsi=nargs) -> rax = PyByteArrayObject*
 DEF_FUNC bytearray_method_copy, BAM_FRAME
     mov rdi, [rdi]
     mov [rbp - BAM_SELF], rdi

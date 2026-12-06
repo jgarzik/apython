@@ -159,7 +159,7 @@ DEF_FUNC builtin_abs
     ret
 
 .abs_bool_tag:
-    ; TAG_BOOL: payload is 0 or 1, already non-negative → return as SmallInt
+    ; bool: payload is 0 or 1, already non-negative → return as SmallInt
     mov rax, rbx
     V_PACK_I64 rax, rdx
     add rsp, 8

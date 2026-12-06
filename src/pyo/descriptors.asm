@@ -36,7 +36,7 @@ extern descr_func_attr
 
 ;; ============================================================================
 ;; staticmethod_construct(rdi = the class, rsi = args, rdx = nargs)
-;;   -> rax = the wrapper, edx = TAG_PTR; (0, 0) with a TypeError pending
+;;   -> rax = the wrapper; (0, 0) with a TypeError pending
 ;; Fails: 0
 ;;
 ;; tp_new for staticmethod_type.  The class is NOT always staticmethod: see
@@ -179,7 +179,7 @@ END_FUNC staticmethod_call
 
 ;; ============================================================================
 ;; classmethod_construct(rdi = the class, rsi = args, rdx = nargs)
-;;   -> rax = the wrapper, edx = TAG_PTR; (0, 0) with a TypeError pending
+;;   -> rax = the wrapper; (0, 0) with a TypeError pending
 ;; Fails: 0
 ;;
 ;; tp_new for classmethod_type.  The class is NOT always classmethod: see
@@ -278,7 +278,7 @@ END_FUNC classmethod_dealloc
 
 ;; ============================================================================
 ;; property_construct(rdi = the class, rsi = args, rdx = nargs)
-;;   -> rax = the property, edx = TAG_PTR; (0, 0) with a TypeError pending
+;;   -> rax = the property; (0, 0) with a TypeError pending
 ;; Fails: 0
 ;;
 ;; tp_new for property_type: property(fget), property(fget, fset), or with
@@ -1037,7 +1037,7 @@ extern obj_incref
 ;; there.  enum's `__members__` is a MappingProxyType(...) call.  It goes in
 ;; tp_new, not tp_call: tp_call on a type is what makes that type's *instances*
 ;; callable.
-;;   -> (rax = the proxy, edx = TAG_PTR), or (0, 0) with a TypeError pending
+;;   -> rax = the proxy, or (0, 0) with a TypeError pending
 ;; Fails: 0
 ;; ============================================================================
 extern type_is_subtype

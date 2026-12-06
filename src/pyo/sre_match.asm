@@ -711,7 +711,7 @@ DEF_FUNC sre_match_group_method, 8            ; 3 pushes, so rsp is 16-aligned
     mov rdi, rbx
     call sre_match_get_group_str
     ERR_NULL .group_fail_tuple
-    ; rax = payload, edx = tag
+    ; rax = payload
     pop r13
     pop rcx
     ; Set in tuple: tuple.ob_item[ecx] = (rax, edx)
@@ -1599,7 +1599,7 @@ DEF_FUNC sre_match_getattr
     V_PACK_I64 rcx, r9
     mov [r8 + 8], rcx
 
-    ; Set outer[i] = inner (TAG_PTR)
+    ; Set outer[i] = inner (heap ptr)
     mov r10, [r15 + PyTupleObject.ob_item]       ; payloads
     mov [r10 + r13 * 8], rax
 

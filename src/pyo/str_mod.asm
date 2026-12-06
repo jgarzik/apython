@@ -79,7 +79,7 @@ SM_FRAME   equ 272          ; + 0 pushes = 272; the five pushes below are
                             ; mid-body, which is why lint cannot see them
 
 ;; str_mod(rdi = the format, a Value; rsi = the argument, a Value)
-;;   -> (rax = the formatted str, rdx = TAG_PTR), or (0, 0) with the
+;;   -> (rax = the formatted str, rdx = heap ptr), or (0, 0) with the
 ;;      exception pending
 ;; Fails: 0?
 ;;
@@ -96,7 +96,7 @@ END_FUNC str_mod
 ;; ============================================================================
 ;; str_mod_impl(rdi = the format, a Value; rsi = the argument, a Value;
 ;;              rcx = unused, rdx = 1 for a bytes format)
-;;   -> (rax = the formatted object, rdx = TAG_PTR), or (0, 0) with the
+;;   -> (rax = the formatted object, rdx = heap ptr), or (0, 0) with the
 ;;      exception pending
 ;; Fails: 0?
 ;; ============================================================================

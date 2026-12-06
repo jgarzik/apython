@@ -194,7 +194,7 @@ END_FUNC generic_alias_dealloc
 
 ;; ============================================================================
 ;; generic_alias_construct(rdi = type, rsi = args, rdx = nargs)
-;;   -> rax = a new GenericAlias, rdx = TAG_PTR
+;;   -> rax = a new GenericAlias, rdx = heap ptr
 ;;
 ;; tp_new for generic_alias_type: types.GenericAlias(origin, args).
 ;;

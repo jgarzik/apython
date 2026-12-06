@@ -239,7 +239,7 @@ DEF_FUNC structseq_getattr, SSG_FRAME
 END_FUNC structseq_getattr
 
 ;; ============================================================================
-;; structseq_repr(rdi = self, edx = tag) -> rax = str, edx = TAG_PTR
+;; structseq_repr(rdi = self) -> rax = str
 ;;
 ;; "os.stat_result(st_mode=33188, st_ino=..., ...)" -- the type's full dotted
 ;; tp_name, then the SEQUENCE fields only.  CPython's shows no more than

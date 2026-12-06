@@ -2232,7 +2232,7 @@ END_FUNC list_repeat
 ;; list_inplace_concat(left, right) -> rax = left, with a new reference
 ;; Fails: 0?
 ;; nb_iadd / sq_inplace_concat: extend left list in-place with right iterable
-;; Returns (left, TAG_PTR) — same object.
+;; Returns (left, heap ptr) — same object.
 ;; ============================================================================
 LIC_SELF   equ 8
 LIC_ITER   equ 16
@@ -2333,7 +2333,7 @@ DEF_FUNC list_inplace_concat, LIC_FRAME
     EXC_RAISED_SINCE [rbp - LIC_EXC], rcx, .lic_gen_raised
 
 .lic_done:
-    ; Return (self, TAG_PTR) — INCREF self
+    ; Return (self, heap ptr) — INCREF self
     INCREF rbx
     mov rax, rbx
     pop r13
@@ -2380,7 +2380,7 @@ END_FUNC list_inplace_concat
 ;; list_inplace_repeat(left, right) -> rax = left, with a new reference
 ;; Fails: 0?
 ;; nb_imul / sq_inplace_repeat: repeat left list in-place by right integer
-;; Returns (left, TAG_PTR) — same object.
+;; Returns (left, heap ptr) — same object.
 ;; ============================================================================
 LIR_OLDSIZE equ 16
 LIR_FRAME   equ 24            ; + 1 push = 32, 16-aligned
@@ -2930,7 +2930,7 @@ LRC_IDX      equ 32
 LRC_RES      equ 40
 LRC_FRAME    equ 48         ; + 0 pushes = 48, 16-aligned
 
-;; list_richcompare_inner(rdi = left, rsi = right Value, edx = op) -> rax = bool*, edx = TAG_PTR (or 0, 0)
+;; list_richcompare_inner(rdi = left, rsi = right Value, edx = op) -> rax = bool* (or 0, 0)
 ;; CPython's list_richcompare, followed exactly: both sizes are re-read on
 ;; every iteration because an element's __eq__ can mutate or clear either
 ;; list (bpo-38588). If the index has run off the end of what remains, the

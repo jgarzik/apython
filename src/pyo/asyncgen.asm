@@ -74,10 +74,11 @@ section .text
 ;;   2 (closed)   → raise StopAsyncIteration
 ;;
 ;; rdi = AsyncGenASend wrapper
-;; Returns: a Value in rax, or 0 for exhaustion.  tp_iternext's contract is one
-;; Value; every producer packs and every consumer unpacks exactly once.  0 with
-;; an exception pending is a failure -- the body raised, the generator is
-;; finished (StopAsyncIteration), or the awaitable was reused.
+;; Returns: owned (Value in rax, or 0 for exhaustion/error)
+;; tp_iternext's contract is one Value; every producer packs and every consumer
+;; unpacks exactly once.  0 with an exception pending is a failure -- the body
+;; raised, the generator is finished (StopAsyncIteration), or the awaitable was
+;; reused.
 ;; Fails: 0?
 ;; ============================================================================
 DEF_FUNC ags_iternext

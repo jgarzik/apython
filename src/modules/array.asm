@@ -392,7 +392,7 @@ DEF_FUNC array_item_value, AIV_FRAME
 END_FUNC array_item_value
 
 ;; ============================================================================
-;; array_int_from_u64(rdi = an unsigned 64-bit value) -> (rax, edx = TAG_PTR)
+;; array_int_from_u64(rdi = an unsigned 64-bit value) -> rax = Value
 ;;
 ;; For the half of the u64 range an i64 cannot express.  int_from_i64 would
 ;; answer a negative number, so the mpz is set from the unsigned value
@@ -1003,7 +1003,7 @@ DEF_FUNC array_extend_iterable, 40
     jmp .aei_fail
 
 .aei_generic:
-    ; The real tag, not TAG_PTR: array('i', 5) hands an int IMMEDIATE here,
+    ; The real tag, not heap ptr: array('i', 5) hands an int IMMEDIATE here,
     ; and calling it a pointer dereferences the number 5.
     mov rdi, rbx
     call get_iterator_opt
@@ -1265,7 +1265,7 @@ DEF_FUNC array_tolist, ATL_FRAME
 END_FUNC array_tolist
 
 ;; ============================================================================
-;; array_repr(rdi = the array) -> (rax = a str, edx = TAG_PTR), or (0, 0)
+;; array_repr(rdi = the array) -> rax = a str, or (0, 0)
 ;;   array('i', [1, 2, 3]), and array('i') when it is empty
 ;;
 ;; The TAG matters: print reads it back from obj_str and skips an argument
@@ -2914,7 +2914,7 @@ DEF_FUNC array_getattr, AGA_FRAME
     mov rdi, [rbp - AGA_ARR]
     mov rdi, [rdi + PyArrayObject.ob_isize]
     call val_from_i64
-    ; The tag int_from_i64 set, not TAG_PTR: overwriting it made V_PACK read
+    ; The tag int_from_i64 set, not heap ptr: overwriting it made V_PACK read
     ; a small integer as a pointer.
     leave
     ret

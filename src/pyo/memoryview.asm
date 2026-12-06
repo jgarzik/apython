@@ -1421,7 +1421,7 @@ DEF_FUNC memoryview_getattr, MVG_FRAME
 END_FUNC memoryview_getattr
 
 ;; ============================================================================
-;; memoryview_repr(rdi = self, edx = tag) -> a str
+;; memoryview_repr(rdi = self) -> a str
 ;;
 ;; tp_repr was 0, so printing one reached obj_repr's fallback and raised
 ;; "build_string expects str".
@@ -1523,7 +1523,7 @@ END_FUNC memoryview_method_tobytes
 
 ;; ============================================================================
 ;; memoryview_method_toreadonly(rdi = args Value[], rsi = nargs)
-;;   -> (rax = a read-only view over the same window, rdx = TAG_PTR)
+;;   -> (rax = a read-only view over the same window, rdx = heap ptr)
 ;;
 ;; _pyio hands a caller a view of its buffer this way, and without it the
 ;; caller could write through it.  The copy is memoryview(memoryview)'s, with

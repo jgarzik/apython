@@ -54,6 +54,7 @@ section .text
 
 ;; ============================================================================
 ;; complex_from_doubles(xmm0 = real, xmm1 = imag) -> rax = PyComplexObject*
+;; Returns: owned
 ;;
 ;; The one allocator.  It must never raise and must depend on nothing but
 ;; ap_malloc and the static type object: the source compiler calls it for a
@@ -76,10 +77,6 @@ DEF_FUNC complex_from_doubles, CFD_FRAME
     movsd xmm1, [rbp - CFD_IM]
     movsd [rax + PyComplexObject.cval_real], xmm0
     movsd [rax + PyComplexObject.cval_imag], xmm1
-    ; Set the legacy tag as well.  A pointer is its own Value, so rax alone is
-    ; the answer for a caller that wants a Value -- but the builtin-call path
-    ; reads edx as a tag, and leaving whatever ap_malloc happened to put there
-    ; made this correct only by luck.
     leave
     ret
 END_FUNC complex_from_doubles
@@ -1179,7 +1176,7 @@ DEF_FUNC_BARE complex_cdiv_raw
 END_FUNC complex_cdiv_raw
 
 ;; ============================================================================
-;; complex_repr(rdi = PyComplexObject*) -> rax = PyStrObject*, edx = TAG_PTR
+;; complex_repr(rdi = PyComplexObject*) -> rax = PyStrObject*
 ;;
 ;; CPython's rule: a real part of exactly +0.0 is not printed and the result is
 ;; bare (`2j`); anything else is parenthesised with an explicit sign on the

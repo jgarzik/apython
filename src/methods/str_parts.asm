@@ -1121,7 +1121,7 @@ DEF_FUNC str_method_translate, TRN_FRAME
 
 .trn_do_dunder:
     ; rdi = table, rsi = the ordinal as a Value.  dunder_call_2 wants the
-    ; argument split, and answers (0, TAG_NULL) for a miss or a raise.
+    ; argument split, and answers 0 (NULL Value) for a miss or a raise.
     mov rdi, [rbp - TRN_TAB]
     mov rsi, rbx
     V_PACK_I64 rsi, rcx

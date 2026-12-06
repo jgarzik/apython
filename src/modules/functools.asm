@@ -616,7 +616,7 @@ END_FUNC partial_traverse
 
 ;; ============================================================================
 ;; partial_type_new(rdi = cls, rsi = args, rdx = nargs)
-;;   -> (PyPartialObject*, TAG_PTR) or (0, 0)
+;;   -> (PyPartialObject*, heap ptr) or (0, 0)
 ;; tp_new slot: partial(func, /, *args, **keywords)
 ;; ============================================================================
 PTN_CLS    equ 8

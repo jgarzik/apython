@@ -54,7 +54,7 @@ Key design points:
   (`opcode_dispatch_table`, `opcode_dispatch_table_s1`, `eval_hook_mask`,
   `recursion_limit`, `builtins_dict_global`, `rt_threaded`) are co-located on
   one 64-byte cache line (`src/eval.asm`), while writable `eval_breaker` sits
-  isolated on its own 64-byte line (`src/gil.asm`).
+  isolated on its own 64-byte line (`src/attach.asm`).
 - **One-shot quickening & superinstructions:** On first execution of a code
   object (`op_resume`, when `eval_hook_mask == 0`, serialized under
   `ic_spec_lock` when `rt_threaded != 0` with `co_quickened = 1` published
@@ -107,7 +107,7 @@ pinned `r15` inside handlers).
 
 Threads are pthreads executing Python bytecode in parallel across CPU cores with
 no GIL (`sys._is_gil_enabled() == False`). `src/sync.asm` holds the
-synchronization core, `src/gil.asm` manages thread attachment, `eval_breaker`,
+synchronization core, `src/attach.asm` manages thread attachment, `eval_breaker`,
 and fork safety, `src/modules/thread.asm` is `_threadcore`, `lib/_thread.py` is
 the Python surface, and `src/shutdown.asm` runs `threading._shutdown()`,
 `atexit` callbacks, and parks daemon threads at STW safepoints before
@@ -165,7 +165,7 @@ single-threaded teardown.
   `ffi_call`) so STW never waits on blocked threads.
 - **Foreign C threads & `os.fork`:** `ctypes` `cx_tramp` guards callbacks with
   `rt_foreign_enter`/`rt_foreign_leave` via `pthread_getspecific(rt_tstate_key)`.
-  `gil_fork` stops the world around `fork()` so no leaf futex is held in the
+  `rt_fork` stops the world around `fork()` so no leaf futex is held in the
   child, resumes in the parent, and resets single-threaded state in the child.
 
 Concurrency gates: `--selftest-sync`, `tests/test_thread_*.py`,
@@ -244,7 +244,7 @@ All heap objects begin with the 24-byte `PyObject` header (`ob_ref_local` +0,
 
 - **`PyTypeObject`**: `tp_call`, `tp_getattr`, `tp_setattr`, `tp_as_number`,
   `tp_as_sequence`, `tp_as_mapping`, `tp_base`, `tp_mro`, `tp_bases`,
-  `tp_dictoffset`, `tp_version`.
+  `tp_dictoffset`, `tp_version`, `tp_descr_get`, `tp_descr_set`.
 - **`PyFrame`**: `code`, `globals`, `locals`, `stack_ptr`, `stack_base`,
   `disp_ip`, `disp_sp` (lazily published), `localsplus` (variable-size `Value[]`).
 - **`PyIntObject`**: a read-only `mpz_t` view (`alloc` = 0, signed limb count
@@ -313,7 +313,7 @@ only generated tables may.
 - **`src/builtins*.asm`, `src/buildclass*.asm`, `src/slots.asm`, `src/mro.asm`,
   `src/dunder.asm`, `src/itertools.asm`, `src/format.asm`, `src/repr.asm`,
   `src/traceback.asm`, `src/excprint.asm`, `src/suggest.asm`, `src/frame.asm`, `src/object.asm`, `src/objerr.asm`,
-  `src/gc.asm`, `src/sync.asm`, `src/gil.asm`, `src/shutdown.asm`,
+  `src/gc.asm`, `src/sync.asm`, `src/attach.asm`, `src/shutdown.asm`,
   `src/systrace.asm`, `src/monitoring.asm`, `src/sre*.asm`,
   `src/runtime.asm`** — Core VM runtime subsystems.
 - **`src/valtest.asm`, `src/alloctest.asm`, `src/synctest.asm`** — Built-in

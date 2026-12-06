@@ -484,7 +484,7 @@ DEF_FUNC int_method_to_bytes, ITB_FRAME
 
     cmp r12, 2
     jl .itb_have_args
-    ; obj_as_index, not a TAG_SMALLINT test: a length of 9 is a heap int under
+    ; obj_as_index, not a int immediate test: a length of 9 is a heap int under
     ; INT_STRESS=1, and every int is a pointer to something there.
     mov rdi, [rbx + 8]                          ; args[1] = length
     extern obj_as_index
@@ -828,7 +828,7 @@ END_FUNC int_classmethod_from_bytes
 
 ;; ============================================================================
 ;; float_method_is_integer(args, nargs) -> Bool
-;; args[0] = self (Float: payload=raw double bits, tag=TAG_FLOAT)
+;; args[0] = self (Float: Value=f64 immediate)
 ;; Returns True if float has no fractional part.
 ;; ============================================================================
 

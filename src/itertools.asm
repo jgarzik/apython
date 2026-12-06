@@ -64,7 +64,7 @@ itertools_iter_self:
     ret
 
 ;; ============================================================================
-;; Helper: call_iternext(rdi=iterator) -> (rax=payload, edx=tag) or NULL
+;; Helper: call_iternext(rdi=iterator) -> rax = Value or NULL
 ;; Tries tp_iternext first, falls back to __next__ for heaptypes.
 ;; Clears StopIteration from current_exception (normal exhaustion).
 ;; Leaves other exceptions (ZeroDivisionError etc.) for callers to propagate.
@@ -2628,7 +2628,7 @@ DEF_FUNC_LOCAL callable_iter_dealloc, 8            ; 1 pushes, so rsp is 16-alig
     ret
 END_FUNC callable_iter_dealloc
 
-;; seq_iter_iternext(self) -> (rax=payload, edx=tag) or NULL
+;; seq_iter_iternext(self) -> rax = Value or NULL
 ;; Calls self.it_obj.__getitem__(self.it_index); catches IndexError as exhaustion.
 SI_EXC   equ 8
 SI_FRAME equ 24            ; + 1 push = 32, 16-aligned

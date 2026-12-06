@@ -171,7 +171,7 @@ END_FUNC op_binary_op_subtract_int
 ;; ============================================================================
 ;; op_binary_op_add_float (6) -> nothing; pushes the sum and dispatches
 ;;
-;; Guard: both TOS and TOS1 must be TAG_FLOAT.
+;; Guard: both TOS and TOS1 must be float immediate.
 ;; On guard failure: deopt back to BINARY_OP (122).
 ;; Followed by 1 CACHE entry (2 bytes).
 ;; ============================================================================
@@ -434,7 +434,7 @@ END_FUNC op_compare_op_int
 ;; ============================================================================
 ;; op_binary_op_and_int (202) -> nothing; pushes the result and dispatches
 ;;
-;; Guard: both operands TAG_SMALLINT.  There is no overflow arm -- see the
+;; Guard: both operands int immediate.  There is no overflow arm -- see the
 ;; note on .binop_try_smallint_and above for why a bitwise op on two
 ;; immediates is always an immediate.
 ;; ============================================================================
@@ -500,7 +500,7 @@ END_FUNC op_binary_op_xor_int
 ;; ============================================================================
 ;; op_binary_op_remainder_int (205) -> nothing; pushes the result and dispatches
 ;;
-;; Guards: both operands TAG_SMALLINT, and a non-zero divisor -- a zero one
+;; Guards: both operands int immediate, and a non-zero divisor -- a zero one
 ;; deopts so the generic path raises ZeroDivisionError.
 ;;
 ;; `idiv` gives C's remainder, which carries the DIVIDEND's sign; Python's

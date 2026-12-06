@@ -1637,7 +1637,7 @@ END_FUNC float_parse_exp10
 ;; float_int(rdi = self Value) -> SmallInt or GMP int
 ;; Convert float to int by truncation.
 ;;
-;; Takes a packed Value like every other nb_ slot: either a TAG_FLOAT
+;; Takes a packed Value like every other nb_ slot: either a float immediate
 ;; immediate or a float subclass instance with an inline double at value.
 ;; Fails: 0
 ;; ============================================================================
@@ -1894,7 +1894,7 @@ DEF_FUNC_LOCAL fc_wide_int
     jmp .fcw_magnitude
 
 .fcw_flat:
-    ; int_unwrap hands back TAG_SMALLINT for a COMPACT HEAP INT as well as for
+    ; int_unwrap hands back int immediate for a COMPACT HEAP INT as well as for
     ; a true immediate, and a compact heap int covers the whole int64 range --
     ; not just +-2^50.  Treating that tag as "small enough for a double to be
     ; exact" answered `I(2**60 + 1) == float(...)` with True inside list.sort,

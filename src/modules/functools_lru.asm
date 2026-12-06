@@ -814,7 +814,7 @@ END_FUNC lru_cache_call
 
 ;; ============================================================================
 ;; lru_cache_type_new(rdi = cls, rsi = args, rdx = nargs)
-;;   -> (PyLruCacheObject*, TAG_PTR) or (0, 0)
+;;   -> (PyLruCacheObject*, heap ptr) or (0, 0)
 ;; tp_new slot: _lru_cache_wrapper(user_function, maxsize, typed, cache_info_type)
 ;; ============================================================================
 LCN_CLS    equ 8

@@ -286,7 +286,7 @@ DEF_FUNC oserror_new
 END_FUNC oserror_new
 
 ;; oserror_parse(rdi = type, rsi = args, rdx = nargs, rcx = instance or 0)
-;;   -> fat pair (instance, TAG_PTR), or (0, 0) with an exception pending
+;;   -> fat pair (instance, heap ptr), or (0, 0) with an exception pending
 ;; A supplied instance is initialized in place and returned borrowed.
 ONW_TYPE   equ 8
 ONW_ARGS   equ 16

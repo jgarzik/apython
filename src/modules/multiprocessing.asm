@@ -326,7 +326,7 @@ DEF_FUNC_LOCAL semlock_clear, 8         ; + 1 push = 16-aligned
 END_FUNC semlock_clear
 
 ;; ============================================================================
-;; semlock_type_new(rdi = cls, rsi = args, rdx = nargs) -> (rax = obj, edx = tag)
+;; semlock_type_new(rdi = cls, rsi = args, rdx = nargs) -> rax = obj
 ;; SemLock(kind, value, maxvalue, name, unlink)
 ;; ============================================================================
 SLN_CLS    equ 8

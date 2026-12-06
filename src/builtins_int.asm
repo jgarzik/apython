@@ -183,7 +183,7 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     V_TEST_F64_M [rdi], r11      ; args[0] a float?
     jbe .int_from_inline_float
 
-    ; Must be TAG_PTR to dereference
+    ; Must be heap ptr to dereference
     V_TEST_PTR_M [rdi], r11      ; args[0] a pointer?
     ja .int_type_error
 
@@ -843,11 +843,11 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     jmp .int_fail
 
 .int_trunc_nonint_error:
-    ; __trunc__ returned non-pointer non-int (TAG_FLOAT, TAG_NONE, etc)
+    ; __trunc__ returned non-pointer non-int (float immediate, None, etc)
     FAIL exc_TypeError_type, "__trunc__ returned non-Integral", .int_fail
 
 .int_dunder_returned_float:
-    ; __int__/__trunc__ returned TAG_FLOAT — TypeError (non-int return)
+    ; __int__/__trunc__ returned float immediate — TypeError (non-int return)
     FAIL exc_TypeError_type, "__int__ returned non-int (type float)", .int_fail
 
 .int_convert_bool_result:

@@ -194,7 +194,7 @@ DEF_FUNC init_num_types, 8       ; + 1 push = 16, 16-aligned
     call str_intern_cstr
     push rax                    ; save key
 
-    ; dict_set(dict, key, classmethod_wrapper, TAG_PTR, TAG_PTR)
+    ; dict_set(dict, key, classmethod_wrapper)
     mov rdi, rbx
     mov rsi, rax                ; key
     mov rdx, [rsp + 8]         ; classmethod wrapper

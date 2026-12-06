@@ -361,7 +361,7 @@ DEF_FUNC str_intern_bytes, SIB_FRAME
 END_FUNC str_intern_bytes
 
 ;; ============================================================================
-;; str_intern(rdi = PyStrObject*) -> rax = PyStrObject*, edx = TAG_PTR
+;; str_intern(rdi = PyStrObject*) -> rax = PyStrObject*
 ;;
 ;; The interned string equal to this one.  The argument is BORROWED and the
 ;; result is owned, so `x = str_intern(y)` leaves y's reference alone.
@@ -457,7 +457,7 @@ DEF_FUNC str_intern, SINT_FRAME
 END_FUNC str_intern
 
 ;; ============================================================================
-;; str_intern_cstr(rdi = const char *) -> rax = PyStrObject*, edx = TAG_PTR
+;; str_intern_cstr(rdi = const char *) -> rax = PyStrObject*
 ;;
 ;; The interned string for a NUL-terminated literal.  Owned, like every other
 ;; entry point here, so it drops straight in where a `str_from_cstr_heap` built

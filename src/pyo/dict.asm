@@ -500,7 +500,8 @@ END_FUNC dict_type_call
 
 %ifdef EXC_STRICT
 ;; ============================================================================
-;; dict_get_str(rdi=dict, rsi=key) -> rax = value Value (borrowed), or 0
+;; dict_get_str(rdi=dict, rsi=key) -> rax = owned value Value, or 0
+;; Returns: owned
 ;; dict_set_str(rdi=dict, rsi=key, rdx=value Value) -> rax = 0
 ;;
 ;; The lookup and the store for a caller that CANNOT fail, and calling one of
@@ -537,13 +538,15 @@ END_FUNC dict_get_str
 dict_get_str:
 %endif
 ;; ============================================================================
-;; dict_get(rdi=dict, rsi=key Value) -> rax = value Value, or 0 when absent
+;; dict_get(rdi=dict, rsi=key Value) -> rax = owned value Value, or 0 when absent
+;; Returns: owned
 ;; Fails: 0?
 ;;
-;; The value is BORROWED.  0 alone is "absent"; 0 with an exception pending
-;; is a key that cannot be hashed, or a stored key whose __eq__ raised when
-;; its hash collided with this one -- which a str key into a dict Python can
-;; reach is not safe from.  dict_get_str above is for the caller that IS.
+;; The returned value is OWNED (INCREF'd under OBJ_LOCK before unlocking).
+;; 0 alone is "absent"; 0 with an exception pending is a key that cannot be
+;; hashed, or a stored key whose __eq__ raised when its hash collided with
+;; this one -- which a str key into a dict Python can reach is not safe from.
+;; dict_get_str above is for the caller that IS.
 ;;
 ;; When it answers 0, rdx says which 0: -1 for absent, -2 for a failure.  A
 ;; miss is the COMMON answer on an attribute or a global lookup, and
@@ -1973,8 +1976,8 @@ DEF_FUNC dict_tp_iter, 8            ; 1 pushes, so rsp is 16-aligned
 END_FUNC dict_tp_iter
 
 ;; ============================================================================
-;; dict_iter_next(PyDictIterObject *self) -> (rax=key, edx=key_tag) or (0, TAG_NULL)
-;; Return next key, or (0, TAG_NULL) if exhausted.
+;; dict_iter_next(PyDictIterObject *self) -> (rax=key, edx=key_tag) or 0 (NULL Value)
+;; Return next key, or 0 (NULL Value) if exhausted.
 ;; Scans entries for next non-empty slot.
 ;; rdi = iterator
 ;; Fails: 0?
@@ -2000,7 +2003,7 @@ DEF_FUNC_BARE dict_iter_next
     cmp rcx, rdx
     jge .di_exhausted
 
-    ; Check if entry at index has a key (key_tag != TAG_NULL)
+    ; Check if entry at index has a key (key_tag != NULL Value)
     imul rax, rcx, DictEntry_size
     add rax, rsi
     ENTRY_CLASSIFY rax, .di_skip, .di_skip
@@ -2296,7 +2299,7 @@ END_FUNC dict_nb_or
 ;; ============================================================================
 ;; dict_nb_ior(left, right, ltag, rtag) -> left dict (inplace merge |=)
 ;; Iterates right dict entries and dict_set each into left.
-;; Returns (left, TAG_PTR) with INCREF on left.
+;; Returns (left, heap ptr) with INCREF on left.
 ;; Fails: 0?
 ;; ============================================================================
 DIO_LEFT  equ 8
@@ -2418,8 +2421,8 @@ DEF_FUNC dict_nb_ior, DIO_FRAME
 END_FUNC dict_nb_ior
 
 ;; ============================================================================
-;; dict_richcompare(rdi = left, rsi = right, edx = op, rcx = left tag,
-;;                  r8 = right tag) -> (rax = payload, edx = tag)
+;; dict_richcompare(rdi = left Value, rsi = right Value, edx = op) -> rax = Value
+;; Returns: owned
 ;;
 ;; Only supports Py_EQ (2) and Py_NE (3).
 ;; Two dicts are equal if they have the same size and all key-value pairs match.
@@ -2456,7 +2459,7 @@ DEF_FUNC dict_richcompare
     ret                         ; rax = 0, with it pending
 END_FUNC dict_richcompare
 
-;; dict_richcompare_inner(the same arguments) -> (rax = payload, edx = tag)
+;; dict_richcompare_inner(the same arguments) -> rax = Value
 ;; The comparison itself; the wrapper above only bounds the recursion.
 DEF_FUNC_LOCAL dict_richcompare_inner, DRC_FRAME
     ; rdi = left Value, rsi = right Value, edx = op (PY_EQ=2, PY_NE=3)

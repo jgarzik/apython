@@ -1167,7 +1167,7 @@ align 16
 .copy_done:
     add r15, [r14 + PyStrObject.ob_size]
 
-    ; DECREF the string representation (known TAG_PTR heap string;
+    ; DECREF the string representation (known heap ptr heap string;
     ; r9 tag may have been clobbered by ap_memcpy call above)
     mov rdi, r14
     call obj_decref
@@ -1264,7 +1264,7 @@ align 16
     test eax, eax
     jnz .print_sink_failed_held
 
-    ; DECREF the string representation (known TAG_PTR heap string;
+    ; DECREF the string representation (known heap ptr heap string;
     ; r9 tag was clobbered by sys_write calls above)
     mov rdi, r14
     call obj_decref
@@ -1570,7 +1570,7 @@ DEF_FUNC builtin_len, LEN_FRAME
     ; rax = length; create an int object
     mov rdi, rax
     call val_from_i64
-    ; int_from_i64 returns (rax=payload, edx=tag) — preserve edx
+    ; int_from_i64 returns rax = Value — preserve edx
 
     pop rbx
     leave
@@ -2293,7 +2293,7 @@ DEF_FUNC builtin_float, BF_FRAME
     pop rax
     movq xmm0, rax
 .float_str_kept:
-    call float_from_f64                ; rax = double bits, edx = TAG_FLOAT
+    call float_from_f64                ; rax = double bits
     leave
     ret
 

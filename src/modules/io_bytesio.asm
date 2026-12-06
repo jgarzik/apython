@@ -421,7 +421,7 @@ END_FUNC bytesio_init_fn
 
 ;; ============================================================================
 ;; BytesIO.read(size=-1) / read1(size=-1)
-;; bytesio_read_fn(rdi = args, rsi = nargs) -> rax = bytes (rdx = TAG_PTR) or 0
+;; bytesio_read_fn(rdi = args, rsi = nargs) -> rax = bytes (rdx = heap ptr) or 0
 ;;
 ;; read1 is the same thing here: there is no underlying stream to make a
 ;; second call to, so one call always returns everything asked for.
@@ -485,7 +485,7 @@ END_FUNC bytesio_read_fn
 
 ;; ============================================================================
 ;; BytesIO.readline(size=-1) -- up to and including the newline
-;; bytesio_readline_fn(rdi = args, rsi = nargs) -> rax = bytes (rdx = TAG_PTR) or 0
+;; bytesio_readline_fn(rdi = args, rsi = nargs) -> rax = bytes (rdx = heap ptr) or 0
 ;; ============================================================================
 DEF_FUNC bytesio_readline_fn, BR_FRAME
     test rsi, rsi
@@ -914,7 +914,7 @@ DEF_FUNC bytesio_truncate_fn, BTR_FRAME
     ret
 END_FUNC bytesio_truncate_fn
 
-;; bytesio_getvalue_fn(rdi = args, rsi = nargs) -> rax = bytes (rdx = TAG_PTR) or 0
+;; bytesio_getvalue_fn(rdi = args, rsi = nargs) -> rax = bytes (rdx = heap ptr) or 0
 DEF_FUNC bytesio_getvalue_fn
     test rsi, rsi
     jz .bg_argerr
@@ -992,7 +992,7 @@ DEF_FUNC bytesio_getbuffer_fn, 8 ; + 1 push (rbx) = 16, 16-aligned
 END_FUNC bytesio_getbuffer_fn
 
 ;; ============================================================================
-;; bytesio_close_fn(rdi = args, rsi = nargs) -> rax = None (rdx = TAG_PTR) or 0
+;; bytesio_close_fn(rdi = args, rsi = nargs) -> rax = None (rdx = heap ptr) or 0
 ;; BytesIO.close and the predicates.  close frees the storage, which is what
 ;; makes getvalue() after close a ValueError rather than an empty answer.
 ;; ============================================================================
@@ -1035,7 +1035,7 @@ DEF_FUNC bytesio_close_fn
     ret
 END_FUNC bytesio_close_fn
 
-;; bytesio_closed_get_fn(rdi = args, rsi = nargs) -> rax = bool (rdx = TAG_PTR) or 0
+;; bytesio_closed_get_fn(rdi = args, rsi = nargs) -> rax = bool (rdx = heap ptr) or 0
 DEF_FUNC bytesio_closed_get_fn
     test rsi, rsi
     jz .bcg_argerr
@@ -1058,7 +1058,7 @@ DEF_FUNC bytesio_closed_get_fn
     ret
 END_FUNC bytesio_closed_get_fn
 
-;; bytesio_true_fn(rdi = args, rsi = nargs) -> rax = True (rdx = TAG_PTR) or 0
+;; bytesio_true_fn(rdi = args, rsi = nargs) -> rax = True (rdx = heap ptr) or 0
 ;; A BytesIO is readable, writable and seekable whenever it is open, so the
 ;; three predicates differ only in nothing at all -- but each still has to
 ;; raise on a closed buffer, which is why they are not one function.
@@ -1080,7 +1080,7 @@ DEF_FUNC bytesio_true_fn
     ret
 END_FUNC bytesio_true_fn
 
-;; bytesio_enter_fn(rdi = args, rsi = nargs) -> rax = self (rdx = TAG_PTR) or 0
+;; bytesio_enter_fn(rdi = args, rsi = nargs) -> rax = self (rdx = heap ptr) or 0
 DEF_FUNC bytesio_enter_fn
     test rsi, rsi
     jz .ben_argerr
@@ -1099,7 +1099,7 @@ DEF_FUNC bytesio_enter_fn
     ret
 END_FUNC bytesio_enter_fn
 
-;; bytesio_exit_fn(rdi = args, rsi = nargs) -> rax = None (rdx = TAG_PTR) or 0
+;; bytesio_exit_fn(rdi = args, rsi = nargs) -> rax = None (rdx = heap ptr) or 0
 DEF_FUNC bytesio_exit_fn
     test rsi, rsi
     jz .bex_argerr
@@ -1116,7 +1116,7 @@ DEF_FUNC bytesio_exit_fn
 END_FUNC bytesio_exit_fn
 
 ;; ============================================================================
-;; bytesio_iter_fn(rdi = args, rsi = nargs) -> rax = self (rdx = TAG_PTR) or 0
+;; bytesio_iter_fn(rdi = args, rsi = nargs) -> rax = self (rdx = heap ptr) or 0
 ;; Iteration: `for line in BytesIO(...)`.  The object is its own iterator, as
 ;; every file object in Python is.
 ;; ============================================================================
@@ -1138,7 +1138,7 @@ DEF_FUNC bytesio_iter_fn
     ret
 END_FUNC bytesio_iter_fn
 
-;; bytesio_next_fn(rdi = args, rsi = nargs) -> rax = bytes (rdx = TAG_PTR) or 0
+;; bytesio_next_fn(rdi = args, rsi = nargs) -> rax = bytes (rdx = heap ptr) or 0
 DEF_FUNC bytesio_next_fn
     test rsi, rsi
     jz .bnx_argerr

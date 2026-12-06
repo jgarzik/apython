@@ -864,7 +864,7 @@ RMS_FRAME equ 40          ; + 1 push = 56
 DEF_FUNC range_obj_mp_subscript, RMS_FRAME
     push rbx
     mov rbx, rdi
-    ; Classify from the Value, not from the tag in edx: BINARY_SUBSCR builds
+    ; Classify from the Value, not from the NaN-boxed Value: BINARY_SUBSCR builds
     ; the Value with V_PACK, which clobbers the register the tag was in.
     mov rax, rsi
     V_TEST_PTR rax, rcx
@@ -949,7 +949,7 @@ DEF_FUNC range_obj_mp_subscript, RMS_FRAME
 END_FUNC range_obj_mp_subscript
 
 ;; ============================================================================
-;; range_obj_reversed(rdi = PyRangeObject*) -> rax = iterator*, edx = TAG_PTR (or 0, 0)
+;; range_obj_reversed(rdi = PyRangeObject*) -> rax = iterator* (or 0, 0)
 ;; Returns a new range_iterator or longrange_iterator that iterates in reverse.
 ;; ============================================================================
 RREV_SELF equ 8
@@ -2824,7 +2824,7 @@ DEF_FUNC range_obj_repr, ROR_FRAME
     ; that was libc free it was reliably non-zero and the accident held; the
     ; pool allocator leaves the class's previous free-list head there, which is
     ; ZERO the first time a block of that size comes back.  A zero tag is
-    ; TAG_NULL, and builtin_print reads TAG_NULL as "skip this argument", so
+    ; NULL Value, and builtin_print reads NULL Value as "skip this argument", so
     ; `print(r, ...)` printed nothing at all for r.  repr.asm has said
     ; "ap_free clobbers rdx" at each of its own exits for as long as it has
     ; existed; this file did not.

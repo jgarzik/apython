@@ -562,7 +562,7 @@ DEF_FUNC obj_str
     jmp obj_repr
 END_FUNC obj_str
 ;; ============================================================================
-;; obj_as_slice_index(rdi = payload, edx = tag) -> rax = the i64
+;; obj_as_slice_index(rdi = payload) -> rax = the i64
 ;; Fails: -1
 ;;
 ;; obj_as_index with CPython's other wording.  The start and stop of
@@ -2277,7 +2277,7 @@ DEF_FUNC obj_binary_op, OBO_FRAME
     ; __add__ on the left, then __radd__ on the right.  A heaptype's binary
     ; dunders have no nb_* slot of their own -- slots.asm installs only the
     ; unary ones -- so this arm, not the two above, is what serves a user
-    ; class.  The tag argument is TAG_PTR because V_PACK leaves a Value
+    ; class.  The tag argument is heap ptr because V_PACK leaves a Value
     ; alone under it, which is what the operands already are.
     mov rdi, [rbp - OBO_LEFT]
     V_TEST_PTR rdi, rax
@@ -2577,12 +2577,12 @@ DEF_FUNC_BARE obj_is_true
     sub rsp, OIT_PAD
     mov rbx, rdi
 
-    ; None is false (legacy — TAG_PTR none_singleton)
+    ; None is false (legacy — heap ptr none_singleton)
     lea rax, [rel none_singleton]
     cmp rbx, rax
     je .false
 
-    ; bool False is false (legacy — TAG_PTR bool_false)
+    ; bool False is false (legacy — heap ptr bool_false)
     lea rax, [rel bool_false]
     cmp rbx, rax
     je .false
@@ -2651,7 +2651,7 @@ DEF_FUNC_BARE obj_is_true
     lea rsi, [rel dunder_bool]
     call dunder_lookup
     test rax, rax               ; owned Value; 0 is the miss
-    jz .check_dunder_len       ; not found (TAG_NULL) → try __len__
+    jz .check_dunder_len       ; not found (NULL Value) → try __len__
 
     ; Check if __bool__ is None → TypeError
     lea rcx, [rel none_singleton]
@@ -2676,7 +2676,7 @@ DEF_FUNC_BARE obj_is_true
     lea r8, [rel bool_type]
     cmp rcx, r8
     jne .dunder_bool_type_error
-    ; TAG_PTR bool singleton: convert to 0/1
+    ; heap ptr bool singleton: convert to 0/1
     lea rcx, [rel bool_true]
     cmp rax, rcx
     sete al
@@ -2687,7 +2687,7 @@ DEF_FUNC_BARE obj_is_true
     ret
 
 .dunder_bool_is_bool:
-    ; Result is TAG_BOOL: rax payload is 0 or 1
+    ; Result is bool: rax payload is 0 or 1
     add rsp, OIT_PAD
     pop rbx
     pop rbp
@@ -2790,13 +2790,13 @@ DEF_FUNC_BARE obj_is_true
     ret
 
 .bool_tag:
-    ; TAG_BOOL: payload = 0 (False) or 1 (True)
+    ; bool: payload = 0 (False) or 1 (True)
     mov eax, edi
     and eax, 1
     ret
 
 .none_tag:
-    ; TAG_NONE: always false
+    ; None: always false
     xor eax, eax
     ret
 END_FUNC obj_is_true

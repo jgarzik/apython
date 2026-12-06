@@ -62,7 +62,7 @@ section .text
 ;; instance_new(PyTypeObject *type) -> PyInstanceObject*
 ;; Allocate a new instance of the given class type.
 ;; rdi = type (the class)
-;; Returns: new instance with refcnt=1, ob_type=type, inst_dict=new dict
+;; Returns: owned (new instance with refcnt=1, ob_type=type, inst_dict=new dict)
 ;; ============================================================================
 ;; ============================================================================
 ;; builtin_sub_init_base(rdi = instance)
@@ -554,7 +554,7 @@ DEF_FUNC instance_new
     call gc_alloc
     mov r12, rax                ; r12 = instance (ob_ref_local=1, ob_tid and ob_type set)
 
-    ; Zero-fill body past header (handles slot init to TAG_NULL)
+    ; Zero-fill body past header (handles slot init to NULL Value)
     pop rcx                     ; size in bytes
     sub rcx, OBJ_HEADER_SIZE
     jle .skip_zero

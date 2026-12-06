@@ -357,7 +357,7 @@ DEF_FUNC_BARE gc_track
     cmp rax, [rel gc_gen0_threshold]
     jg .gt_fast_trigger
 .gt_fast_ret:
-    xor edx, edx                        ; preserve TAG_PTR(0) expectation
+    xor edx, edx                        ; preserve 0 expectation
     ret
 
 .gt_fast_trigger:
@@ -447,7 +447,7 @@ DEF_FUNC_BARE gc_track
     call rt_mutex_unlock
 
 .gt_done:
-    xor edx, edx                ; preserve TAG_PTR(0) expectation of callers
+    xor edx, edx                ; preserve 0 expectation of callers
     pop r13
     pop r12
     pop rbx

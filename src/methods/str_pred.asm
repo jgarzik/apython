@@ -594,7 +594,7 @@ END_FUNC str_pad_width
 ;; ============================================================================
 ;; str_pad_build(rdi = the string, rsi = pad characters on the left,
 ;;               rdx = pad characters on the right, rcx = the fill, a str)
-;;   -> (rax = the padded string, rdx = TAG_PTR), or 0 on failure
+;;   -> (rax = the padded string, rdx = heap ptr), or 0 on failure
 ;;
 ;; Shared builder for center, ljust and rjust.  Copies the full UTF-8 fill
 ;; character (which may be multi-byte, e.g. "\u00e9") rather than a single-byte

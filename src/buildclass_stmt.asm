@@ -834,7 +834,7 @@ BCL_RSP   equ 8 + 40 + 64
     call bc_call_kw             ; err: its 0 is this function's answer too
     ; Kept as a Value, not unpacked: a metaclass that is not a type may answer
     ; anything, including an immediate.  Unpacking here and re-packing in the
-    ; epilogue with a hardcoded TAG_PTR turned a returned 42 into a pointer to
+    ; epilogue with a hardcoded heap ptr turned a returned 42 into a pointer to
     ; address 42.  A class is a pointer, and a pointer is its own Value, so
     ; the ordinary case is unchanged.
     ;

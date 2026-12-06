@@ -1360,7 +1360,7 @@ DEF_FUNC codec_id, CI_FRAME
 END_FUNC codec_id
 
 ;; ============================================================================
-;; str_from_cstr_heap(const char *cstr) -> (rax=PyStrObject*, edx=TAG_PTR)
+;; str_from_cstr_heap(const char *cstr) -> rax = PyStrObject*
 ;; Always heap-allocates. For struct fields that need a real pointer.
 ;; ============================================================================
 DEF_FUNC str_from_cstr_heap
@@ -1407,8 +1407,8 @@ DEF_FUNC str_from_cstr_heap
 END_FUNC str_from_cstr_heap
 
 ;; ============================================================================
-;; str_from_cstr(const char *cstr) -> (rax=payload, edx=tag)
-;; Creates a string from a C string. Always returns heap TAG_PTR.
+;; str_from_cstr(const char *cstr) -> rax = Value
+;; Creates a string from a C string. Always returns heap heap ptr.
 ;; ============================================================================
 DEF_FUNC_BARE str_from_cstr
     jmp str_from_cstr_heap
@@ -1460,7 +1460,7 @@ DEF_FUNC str_alloc_bytes
 END_FUNC str_alloc_bytes
 
 ;; ============================================================================
-;; str_new_heap(const char *data, int64_t len) -> (rax=PyStrObject*, edx=TAG_PTR)
+;; str_new_heap(const char *data, int64_t len) -> rax = PyStrObject*
 ;; Always heap-allocates. For struct fields and internal use.
 ;; ============================================================================
 DEF_FUNC str_new_heap, 8            ; 3 pushes, so rsp is 16-aligned
@@ -1508,7 +1508,7 @@ END_FUNC str_new_heap
 
 ;; ============================================================================
 ;; str_new_slice(rdi = the parent PyStrObject*, rsi = byte start,
-;;               rdx = byte length) -> rax = PyStrObject*, edx = TAG_PTR
+;;               rdx = byte length) -> rax = PyStrObject*
 ;;
 ;; A run of a string's own bytes, as a new string.  Its point is the length:
 ;; when the PARENT is ASCII so is any slice of it, and the slice's code-point
@@ -1629,7 +1629,7 @@ DEF_FUNC_BARE str_char
 END_FUNC str_char
 
 ;; ============================================================================
-;; str_new(const char *data, int64_t len) -> (rax=payload, edx=tag)
+;; str_new(const char *data, int64_t len) -> rax = Value
 ;; Creates a string from data with given length.
 ;; ============================================================================
 DEF_FUNC_BARE str_new
@@ -1955,7 +1955,7 @@ sr_hexdigits: db "0123456789abcdef"
 section .text
 
 ;; ============================================================================
-;; str_str(PyObject *self) -> (rax = PyStrObject*, edx = TAG_PTR)
+;; str_str(PyObject *self) -> rax = PyStrObject*
 ;;
 ;; tp_str: an exact str is handed straight back with an INCREF, and a
 ;; SUBCLASS is copied into an exact one.  That second half is CPython's
@@ -1989,7 +1989,7 @@ DEF_FUNC_BARE str_str
 END_FUNC str_str
 
 ;; ============================================================================
-;; str_str_copy(PyStrObject *self) -> (rax = an exact str, edx = TAG_PTR)
+;; str_str_copy(PyStrObject *self) -> rax = an exact str
 ;;
 ;; The subclass arm of str_str, out of line because it is the rare one.  A str
 ;; subclass keeps its characters inline -- that is what TP_DICT_AT_TAIL is for
@@ -2364,9 +2364,9 @@ hash_secret: resb 24                ; k0 (8), k1 (8), suffix/hashsalt (8)
 section .text
 
 ;; ============================================================================
-;; str_concat(PyObject *a, PyObject *b, ?, ecx=right_tag) -> (rax,edx) fat value
+;; str_concat(rdi = Value a, rsi = Value b) -> rax = PyStrObject* Value
+;; Returns: owned
 ;; String concatenation via nb_add.
-;; Binary op handler passes right_tag in ecx. Direct callers must set ecx=TAG_PTR.
 ;; Fails: 0
 ;; ============================================================================
 DEF_FUNC str_concat

@@ -2064,6 +2064,41 @@ def check_dead_data_symbols(files, headers):
     return bad
 
 
+def check_dead_vocab(files, headers):
+    """Ban obsolete pre-NaN-box vocabulary (TAG_*, edx = tag) in comments/code."""
+    bad = []
+    dead_re = re.compile(
+        r'\bTAG_(?:PTR|BOOL|INT|FLOAT|NONE|NULL|STR|SMALLINT|OBJ|IMM)\b'
+        r'|edx\s*=\s*tag\b|tag\s+in\s+edx\b'
+        r'|rcx\s*=\s*left\s+tag|r8\s*=\s*right\s+tag'
+        r'|edx\s*=\s*left_tag|ecx\s*=\s*right_tag',
+        re.I)
+    for p in files + headers:
+        for n, line in enumerate(open(p), 1):
+            m = dead_re.search(line)
+            if m:
+                bad.append((p, n,
+                            "obsolete pre-NaN-box vocabulary: %r" % m.group(0),
+                            "Values are single 64-bit NaN-boxed words; update the comment"))
+    return bad
+
+
+VALID_RETURNS = {'owned', 'borrowed', 'value', 'status', 'void', 'ptr'}
+
+def check_returns_contract(files):
+    """Validate machine-readable `;; Returns: <kind>` docblock annotations."""
+    bad = []
+    ret_re = re.compile(r'^;;\s*Returns:\s*(\S+)')
+    for p in files:
+        for n, line in enumerate(open(p), 1):
+            m = ret_re.match(line)
+            if m and m.group(1) not in VALID_RETURNS:
+                bad.append((p, n,
+                            "unknown Returns contract %r" % m.group(1),
+                            "use one of: " + ", ".join(sorted(VALID_RETURNS))))
+    return bad
+
+
 def main():
     os.chdir(ROOT)
     sys.path.insert(0, os.path.join(ROOT, 'src', 'compiler'))
@@ -2106,7 +2141,9 @@ def main():
                 + check_gmp_immutability(everything)
                 + check_tp_flags_writes(everything)
                 + check_no_raw_ob_head(everything + headers)
-                + check_dead_data_symbols(everything, headers))
+                + check_dead_data_symbols(everything, headers)
+                + check_dead_vocab(everything, headers)
+                + check_returns_contract(everything))
     for path, n, what, detail in problems:
         where = "%s:%d" % (path, n) if n else path
         print("%s: %s\n    %s" % (where, what, detail))

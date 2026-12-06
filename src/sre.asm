@@ -499,7 +499,7 @@ END_FUNC sre_subject_data
 
 ;; ============================================================================
 ;; sre_new_slice(rdi = the data, rsi = its length, edx = 1 for bytes)
-;;   -> rax = a str or a bytes, edx = TAG_PTR
+;;   -> rax = a str or a bytes
 ;;
 ;; Centralizes str-vs-bytes slice creation for every engine result.
 ;; ============================================================================
@@ -639,7 +639,7 @@ scc_notstr:
 section .text
 
 ;; ============================================================================
-;; sre_empty(edx = 1 for bytes) -> rax = "" or b"", edx = TAG_PTR
+;; sre_empty(edx = 1 for bytes) -> rax = "" or b""
 ;; The seed a join or a substitution starts from.
 ;; ============================================================================
 global sre_empty
@@ -2684,7 +2684,7 @@ END_FUNC sre_search
 ;; reaches target_cp_idx. Returns the byte offset.
 ;; rdi = string start, rsi = total byte length, rdx = target codepoint index,
 ;; rcx = starting byte offset, r8 = starting codepoint index
-;; Returns: rax = byte offset at target codepoint
+;; Returns: value (byte offset at target codepoint in rax)
 ;; ============================================================================
 DEF_FUNC_BARE sre_utf8_codepoint_to_byte
     mov rax, rcx               ; byte offset

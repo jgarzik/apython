@@ -145,7 +145,7 @@ END_FUNC method_wrapper_new
 
 ;; ============================================================================
 ;; method_construct(rdi = the class, rsi = args, rdx = nargs)
-;;   -> rax = the bound method, edx = TAG_PTR; (0, 0) with the exception
+;;   -> rax = the bound method; (0, 0) with the exception
 ;;      pending for a refused argument
 ;; Fails: 0
 ;;

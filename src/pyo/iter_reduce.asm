@@ -1392,7 +1392,7 @@ END_FUNC dictrev_length_hint
 
 ;; ============================================================================
 ;; dlh_count(rdi = the iterator, r8 = the entry stride, r9 = 1 to count
-;;           downward) -> rax = an int Value's payload, edx = its tag
+;;           downward) -> rax = int Value
 ;;
 ;; An entry is occupied when its key is non-zero; a tombstone leaves the hash
 ;; set and the key clear, so one test covers both kinds of hole.
