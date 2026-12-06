@@ -22,8 +22,6 @@ extern str_new
 extern str_alloc_bytes
 extern str_from_cstr_heap
 extern exc_UnicodeDecodeError_type
-extern exc_new
-extern exc_setattr
 extern exc_TypeError_type
 extern exc_MemoryError_type
 extern set_exception
