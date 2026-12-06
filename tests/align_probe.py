@@ -316,8 +316,28 @@ def main():
     return 0
 
 
+def def_sites():
+    """name -> `file:line` of its DEF_FUNC* in src/."""
+    found = {}
+    for dirpath, _, filenames in os.walk(os.path.join(ROOT, "src")):
+        for fn in filenames:
+            if not fn.endswith(".asm"):
+                continue
+            path = os.path.join(dirpath, fn)
+            rel = os.path.relpath(path, ROOT)
+            for n, line in enumerate(open(path), 1):
+                m = re.match(r"^DEF_FUNC(?:_LOCAL|_BARE)?\s+(\w+)", line)
+                if m:
+                    found.setdefault(m.group(1), f"{rel}:{n}")
+    return found
+
+
 def print_sites(internal_bad):
-    """One `file:line func -> callee` per misaligned internal call."""
+    """One `def-file:line func -> callee @ source-line` per misaligned call.
+
+    The source line is DWARF's: for a call a macro expands to, it names the
+    macro's line in its .inc, so the function's own DEF_FUNC site leads.
+    """
     rows = [(a, name, tgt) for name, v in internal_bad.items() for a, tgt in v]
     rows.sort()
     if not rows:
@@ -326,10 +346,20 @@ def print_sites(internal_bad):
         ["addr2line", "-e", BINARY] + [hex(a) for a, _, _ in rows],
         capture_output=True, text=True, check=True,
     ).stdout.splitlines()
+    defs = def_sites()
+    fixed = []
     for (a, name, tgt), loc in zip(rows, out):
-        loc = os.path.relpath(loc.split(" ")[0], ROOT) if loc.startswith("/") \
-            else loc
-        print(f"{loc} {name} -> {tgt}")
+        loc = loc.split(" ")[0]
+        i = loc.rfind("src/")
+        loc = loc[i:] if i >= 0 else loc
+        fixed.append((a, name, tgt, loc))
+    # A function stamped out by a %macro has no DEF_FUNC line of its own;
+    # name the .asm file one of its calls came from instead.
+    for _, name, _, loc in fixed:
+        if name not in defs and ".asm:" in loc:
+            defs[name] = loc.split(":")[0] + ":macro"
+    for _, name, tgt, loc in fixed:
+        print(f"{defs.get(name, '?')} {name} -> {tgt} @ {loc}")
 
 
 if __name__ == "__main__":
