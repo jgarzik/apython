@@ -935,7 +935,6 @@ DEF_FUNC_BARE op_for_iter
 .fi_explicit_cb_raised:
     mov rdi, rax
     call obj_decref             ; drop our saved ref; new exc is pending
-    jmp .next_propagate
 
 .next_propagate:
     add rsp, 16                ; discard the saved exception and jump offset
@@ -2564,7 +2563,6 @@ DEF_FUNC op_dict_merge
     lea rax, [rel float_type]
 .dm_immediate_stored:
     mov [rbp - DM_TYPE], rax
-    jmp .dm_type_error
 
 .dm_type_error:
     mov rdi, [rbp - DM_FUNC]

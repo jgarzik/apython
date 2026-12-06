@@ -948,7 +948,6 @@ DEF_FUNC_LOCAL pxv_env_vector, PEV_FRAME
     FAIL exc_ValueError_type, "execve() environment is too large", .pev_fail
 .pev_nul:
     SET_EXC exc_ValueError_type, "embedded null byte"
-    jmp .pev_fail_pop2
 .pev_fail_pop2:
     add rsp, 16                 ; the key and the value, parked for the scan
 .pev_fail:

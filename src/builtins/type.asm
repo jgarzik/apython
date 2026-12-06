@@ -171,7 +171,6 @@ DEF_FUNC builtin_isinstance, ISI_FRAME
 
 .isinstance_float:
     lea rdx, [rel float_type]
-    jmp .isinstance_got_type
 
 .isinstance_got_type:
     ; rdx = obj's type, rcx = type_to_check Value (may be tuple)

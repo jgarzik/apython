@@ -589,6 +589,9 @@ Prefer the shorter encoding when it is equivalent:
 Lint enforces the first four. When live flags require the longer form,
 annotate the line with `; lint: flags` and name the live flag.
 
+Lint also rejects a `jmp` or `jcc` whose target is the next instruction.
+Delete the jump when the code after it moves away.
+
 ## SIMD
 
 The floor is x86-64-v2 with no runtime `cpuid` dispatch. Vector code is SSE2.

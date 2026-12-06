@@ -287,7 +287,6 @@ DEF_FUNC bytes_subscript, BS_FRAME
     xor edx, edx
     div r15
     inc rax
-    jmp .bs_have_slen
 
 .bs_have_slen:
     mov [rbp - BS_LEN], rax    ; slicelength

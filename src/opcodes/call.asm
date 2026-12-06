@@ -373,7 +373,6 @@ DEF_FUNC op_call, CL_FRAME
 
 .no_method_adj:
     mov [rbp - CL_TOTAL], rdx               ; save total nargs
-    jmp .call_with_args
 
 .call_with_args:
     ; The arguments are already a contiguous Value array on the value stack,
@@ -426,7 +425,6 @@ DEF_FUNC op_call, CL_FRAME
     mov esi, 2                              ; c_exception: a NULL Value
 .call_prof_done:
     call systrace_c_event
-    jmp .cleanup
 
 .cleanup:
     ; PEP 669 C_RETURN / C_RAISE before args/callable are popped and DECREFed.

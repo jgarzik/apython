@@ -110,7 +110,6 @@ DEF_FUNC dict_method_get, DMG_FRAME
     CSTRING rdi, "get expected at most 2 arguments, got "
     xor edx, edx
     call set_type_error_counted
-    jmp .dg_fail_bare
 .dg_fail:                   ; the key could not be hashed, or an __eq__ raised
 .dg_fail_bare:
     xor eax, eax

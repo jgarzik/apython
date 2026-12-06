@@ -328,7 +328,6 @@ DEF_FUNC_LOCAL cg_comp_body, CB2_FRAME
     test rdx, rdx
     jz .not_gen
     mov ecx, CO_ASYNC_GENERATOR
-    jmp .not_gen
 .not_gen:
     test rdx, rdx
     jz .have_flag

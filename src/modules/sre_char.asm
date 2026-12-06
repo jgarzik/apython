@@ -314,7 +314,6 @@ UF_DECIMAL_BIT equ 2
     je .cat_false
     cmp esi, 0x2029
     je .cat_false
-    jmp .cat_true
 
 .cat_true:
     mov eax, 1

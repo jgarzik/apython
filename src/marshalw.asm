@@ -760,7 +760,6 @@ DEF_FUNC_LOCAL mw_object, MWO_FRAME
     mov [rbp - MWO_N], rax
     mov rdi, rax
     call mw_long
-    jmp .mwo_items
 
 ;; The items of a tuple or a list, which are laid out the same way: a
 ;; pointer to a Value[] and a count.
@@ -918,7 +917,6 @@ DEF_FUNC_LOCAL mw_object, MWO_FRAME
     test eax, eax
     jnz .mwo_out
     call mw_code_fields
-    jmp .mwo_out
 
 .mwo_out:
     mov r11, [gs:ThreadState.ts_marshal]

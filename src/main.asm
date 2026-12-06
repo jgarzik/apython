@@ -591,7 +591,6 @@ DEF_FUNC main, 8
     lea rdx, [rcx + 1]
     mov ecx, r8d
     call main_record_xw
-    jmp .flag_one
 
 .flag_one:
     add r15, 8
@@ -635,7 +634,6 @@ DEF_FUNC main, 8
 .flag_repl:
     lea rax, [rel main_repl_cmd]
     mov [rel cmd_source], rax
-    jmp .flags_done
 
 .flags_done:
     call main_env_flags

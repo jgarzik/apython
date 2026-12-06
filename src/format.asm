@@ -500,7 +500,6 @@ DEF_FUNC format_apply_spec, FS_FRAME
     ; A numeric type letter on a non-number: format("abc", "f") converted the
     ; string through float_to_f64 and printed 0.000000.  CPython names both
     ; the code and the type, and this named neither.
-    jmp .fs_unknown_code
 
 .fs_unknown_code:
     ; "Unknown format code 'x' for object of type 'str'" -- the code is one

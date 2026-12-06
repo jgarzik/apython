@@ -1869,7 +1869,6 @@ DEF_FUNC op_match_class, MC_FRAME
     mov byte [rdi], 0
     CSTRING rsi, `__match_args__ elements must be strings (got \x01)`
     call .mc_append
-    jmp .mc_raise_composed
 
 .mc_raise_composed:
     call .mc_release_all

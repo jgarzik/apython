@@ -2083,7 +2083,6 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     DECREF_V_VM rdi, rsi
     cmp qword [rbp - LSA_BIND], 0
     je .lsa_declared_raised
-    jmp .lsa_via_getattr
 
 .lsa_via_getattr:
     DUNDER_EXC_SAVE [rbp - LSA_SAVEDEXC]
@@ -2416,7 +2415,6 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     VPUSH_PTR rax
     mov rax, [rbp - LSA_BIND]
     VPUSH_PTR rax
-    jmp .lsa_done
 
 .lsa_done:
     ; Skip 1 CACHE entry = 2 bytes

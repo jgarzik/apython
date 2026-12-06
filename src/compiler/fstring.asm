@@ -411,7 +411,6 @@ DEF_FUNC par_fstring_pieces, FS2_FRAME
     lea rsi, [rel exc_SyntaxError_type]
     CSTRING rdx, "f-string: single '}' is not allowed"
     call comp_error_span
-    jmp .fail
 .fail:
     lea rdi, [rbp - FS2_BUF]
     call buf_free
@@ -608,7 +607,6 @@ DEF_FUNC_LOCAL par_fstring_field, FF_FRAME
     test ecx, ecx
     jz .close
     dec ecx
-    jmp .advance
 .advance:
     inc r12
     jmp .scan
@@ -925,7 +923,6 @@ DEF_FUNC_LOCAL par_fstring_field, FF_FRAME
     ; Every nested field is consumed whole above, so the only `}` that reaches
     ; here is the one that ends the spec (note fs_scan_field clobbers rcx, so
     ; no caller-side brace counter lives in rcx).
-    jmp .spec_done
 .spec_done:
     mov [rbp - FF_SEND], r12
     jmp .close_expr_done

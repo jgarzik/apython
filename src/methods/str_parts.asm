@@ -2261,7 +2261,6 @@ DEF_FUNC str_method_encode, SE_FRAME
     jmp .se_fail
 .se_too_many:
     SET_EXC exc_TypeError_type, "encode() takes at most 2 arguments"
-    jmp .se_fail
 
 .se_fail:
     RET_NULL

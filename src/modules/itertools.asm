@@ -231,7 +231,6 @@ DEF_FUNC get_iterator_opt, 8            ; 1 pushes, so rsp is 16-aligned
     call rax
     ERR_NULL .iter_failed       ; tp_iter raised
     ; rax = iterator — validate it has iternext
-    jmp .validate_iter
 
 .validate_iter:
     ; rax = iterator object. Validate it has tp_iternext or __next__.

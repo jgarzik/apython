@@ -1134,7 +1134,6 @@ DEF_FUNC list_ass_subscript, LAS_FRAME
     pop r10
     pop r9
     pop r8
-    jmp .las_copy_new
 
 .las_no_shift:
     ; Size stays the same, already correct
@@ -3079,7 +3078,6 @@ DEF_FUNC_LOCAL list_richcompare_inner, LRC_FRAME
     je .lrc_error
     test eax, eax
     jz .lrc_differ
-    jmp .lrc_next
 
 .lrc_next:
     inc qword [rbp - LRC_IDX]

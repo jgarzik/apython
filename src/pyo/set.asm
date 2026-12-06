@@ -1743,7 +1743,6 @@ DEF_FUNC set_richcompare, SRC_FRAME
     lea rcx, [rel bool_true]
     cmp rax, rcx
     je .src_false              ; EQ was True → NE is False
-    jmp .src_true              ; EQ was False → NE is True
 
 .src_true:
     extern bool_true

@@ -2212,7 +2212,6 @@ DEF_FUNC comp_error_bad_utf8, CBU_FRAME
     jmp .cbu_eod_msg
 .cbu_eod_2:
     mov qword [rbp - CBU_PLURAL], 1
-    jmp .cbu_eod_msg
 .cbu_eod_1:
 .cbu_eod_msg:
     CSTRING r10, "unexpected end of data"

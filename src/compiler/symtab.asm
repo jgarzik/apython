@@ -1720,7 +1720,6 @@ DEF_FUNC sym_visit, SV_FRAME
     call .visit_field
     test eax, eax
     jz .fail
-    jmp .ok
 
 .ok:
     mov eax, 1
@@ -2117,7 +2116,6 @@ DEF_FUNC_LOCAL sym_enter_function, SE_FRAME
     call sym_visit
     test eax, eax
     jz .fail
-    jmp .body
 
 .body:
     ; A lambda's body is one expression in .c; a def's is a statement list.

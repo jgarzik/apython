@@ -2354,7 +2354,6 @@ DEF_FUNC obj_binary_op, OBO_FRAME
     lea rdi, [rel exc_TypeError_type]
     call set_exception
     add rsp, 128
-    jmp .obo_error
 
 .obo_error:
     xor eax, eax

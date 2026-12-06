@@ -2235,7 +2235,6 @@ DEF_FUNC code_from_path, CP_FRAME
 .cp_dec_fail:
     mov rdi, [rbp - CP_FILE]
     call obj_decref
-    jmp .free_src
 
 .free_src:
     mov rdi, [rbp - CP_SRC]
@@ -2369,7 +2368,6 @@ DEF_FUNC_LOCAL ev_resolve_ns, NS_FRAME
     mov rdx, [rcx + PyFrame.globals]
 .use_frame_locals:
     mov [rbp - NS_LOC], rdx
-    jmp .have_globals
 
 .have_globals:
     ; With globals given but no locals, the two are the same mapping.  This is

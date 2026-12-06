@@ -290,7 +290,6 @@ DEF_FUNC eg_type_call, EGC_FRAME
 .have_tuple:
     ; Tuple — INCREF since eg_new will INCREF again, we need our own ref
     INCREF r12
-    jmp .check_nonempty
 
 .check_nonempty:
     ; Validate: len(excs) > 0

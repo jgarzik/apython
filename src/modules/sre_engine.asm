@@ -452,7 +452,6 @@ extern bytes_new
     jz .srs_want_str
     cmp qword [r12 + SRE_PatternObject.is_bytes], 0
     jz .srs_want_str
-    jmp .srs_ok
 
 .srs_ok:
     xor eax, eax

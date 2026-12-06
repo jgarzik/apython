@@ -273,7 +273,6 @@ DEF_FUNC int_from_cstr_base, IB_FRAME
     ; Reject trailing underscore
     test edx, edx
     jnz .base0_error
-    jmp .base0_return_zero
 .base0_return_zero:
     ; Free nothing (no buffer allocated yet), return immediate int 0
     mov rax, V_INT(0)

@@ -1186,7 +1186,6 @@ DEF_FUNC_LOCAL range_obj_richcompare, RRC_FRAME
     test eax, eax
     js .rrc_notimpl             ; a comparison raised; it is pending
     jz .rrc_false
-    jmp .rrc_true
 
 .rrc_true:
     cmp r13d, PY_NE

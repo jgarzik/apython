@@ -2058,7 +2058,6 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
     mov rsi, rax
     CSTRING rdi, `must be str or None, not \x01`
     call set_type_error_with_name
-    jmp .spi_fail
 .spi_fail:
     RET_NULL
     pop r14

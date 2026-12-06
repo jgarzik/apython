@@ -351,7 +351,6 @@ DEF_FUNC_LOCAL bh_sep_char, BHS_FRAME
     CSTRING rdi, `object of type '\x01' has no len()`
     extern set_type_error_with_name
     call set_type_error_with_name
-    jmp .bsc_fail
 .bsc_fail:
     mov rax, -1
     leave
@@ -903,7 +902,6 @@ DEF_FUNC_LOCAL bytes_method_affix, BAF_FRAME
     lea rdi, [rel exc_TypeError_type]
     TS_LEA rsi, ts_errbuf
     call set_exception
-    jmp .baf_fail
 .baf_fail:
     RET_NULL
     leave
@@ -1194,7 +1192,6 @@ DEF_FUNC bytes_method_count, BC_FRAME
     jmp .bc_fail
 .bc_noargs:
     SET_EXC exc_TypeError_type, "count() takes at least 1 argument (0 given)"
-    jmp .bc_fail
 .bc_fail:
     lea rsp, [rbp - BC_FRAME]
     lea rdi, [rbp - BC_VIEW]
@@ -1439,7 +1436,6 @@ DEF_FUNC_LOCAL bytes_find_impl, BF_FRAME
     jmp .bf_fail
 .bf_error:
     SET_EXC exc_TypeError_type, "find() takes at most 3 arguments"
-    jmp .bf_fail
 .bf_fail:
     lea rsp, [rbp - BF_FRAME]
     lea rdi, [rbp - BF_VIEW]
@@ -1867,7 +1863,6 @@ DEF_FUNC_LOCAL bytes_partition_impl, BPT_FRAME
     jmp .bpt_fail
 .bpt_error:
     SET_EXC exc_TypeError_type, "partition() takes exactly one argument"
-    jmp .bpt_fail
 .bpt_fail:
     lea rsp, [rbp - BPT_FRAME - 8]      ; whatever a site still had pushed
     lea rdi, [rbp - BPT_VIEW]
@@ -2209,7 +2204,6 @@ DEF_FUNC bytes_method_replace, BR_FRAME
     jmp .br_fail
 .br_error:
     SET_EXC exc_TypeError_type, "replace() takes exactly 2 arguments"
-    jmp .br_fail
 .br_fail:
     lea rsp, [rbp - BR_FRAME - 40]     ; whatever a site still had pushed
     lea rdi, [rbp - BR_NVIEW]
@@ -2699,7 +2693,6 @@ DEF_FUNC_LOCAL bytes_split_impl, BSP_FRAME
     jmp .bsp_fail
 .bsp_type:
     SET_EXC exc_TypeError_type, "a bytes-like object is required"
-    jmp .bsp_fail
 .bsp_fail:
     lea rsp, [rbp - BSP_FRAME - 40]     ; whatever a site still had pushed
     lea rdi, [rbp - BSP_VIEW]
@@ -3050,7 +3043,6 @@ DEF_FUNC bytes_method_join, BJ_FRAME
     lea rdi, [rel exc_TypeError_type]
     TS_LEA rsi, ts_errbuf
     call set_exception
-    jmp .bj_fail
 
 .bj_materialise_failed:
     ; Nothing to raise: whatever the iterable did is already pending, and the

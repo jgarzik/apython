@@ -1183,7 +1183,6 @@ DEF_FUNC cg_s_with, CW_FRAME
     mov rsi, r13
     xor edx, edx
     call cg_with_item
-    jmp .ret
 .ret:
     pop r13
     pop r12

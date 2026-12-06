@@ -1443,7 +1443,6 @@ DEF_FUNC type_call
     cmp rcx, rdi
     jne .new_found
     DECREF_V rax, rdx
-    jmp .new_not_found
 
 .new_not_found:
     ; An int subclass carries its value inline, so it cannot come from

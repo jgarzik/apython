@@ -165,7 +165,6 @@ DEF_FUNC property_getattr
     test rax, rax
     jnz .pga_incref_ret
     LOAD_NONE rax
-    jmp .pga_incref_ret
 
 .pga_incref_ret:
     mov rdi, rax

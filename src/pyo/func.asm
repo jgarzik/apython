@@ -1734,7 +1734,6 @@ DEF_FUNC func_getattr
 
 .return_globals:
     mov rax, [rbx + PyFuncObject.func_globals]
-    jmp .return_or_none
 
 .return_or_none:
     test rax, rax

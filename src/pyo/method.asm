@@ -830,7 +830,6 @@ DEF_FUNC_LOCAL method_richcompare, MRC_FRAME
     test eax, eax
     js .mrc_error               ; the comparison raised
     jz .mrc_false
-    jmp .mrc_true
 
 .mrc_true:
     cmp qword [rbp - MRC_OP], PY_EQ

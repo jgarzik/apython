@@ -1228,7 +1228,6 @@ DEF_FUNC_LOCAL tb_print_exc, TP_FRAME
     call tb_drop_pending
     CSTRING rdi, ": <exception str() failed>"
     call tb_write_cstr
-    jmp .tp_msg_done
 
 .tp_msg_done:
 .tp_newline:

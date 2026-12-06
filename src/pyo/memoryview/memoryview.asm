@@ -886,7 +886,6 @@ DEF_FUNC memoryview_decode_ptr, MIV_FRAME
     jmp .miv_int
 .miv_u4:
     mov eax, [rax]                      ; a 32-bit load zero-extends
-    jmp .miv_int
 
 .miv_int:
     V_PACK_I64 rax, rcx

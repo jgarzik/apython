@@ -2701,7 +2701,6 @@ DEF_FUNC builtin_format_fn, FMT_FRAME
     call obj_decref
     pop rax
     pop rax
-    jmp .fmt_done
 
 .fmt_done:
     pop rbx

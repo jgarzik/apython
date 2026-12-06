@@ -957,7 +957,6 @@ DEF_FUNC_LOCAL sre_match_start_method, 8            ; 1 pushes, so rsp is 16-ali
     call sre_match_resolve_group_idx
     ERR_M1 .start_fail
     ; rsi = resolved int index
-    jmp .start_resolved
 .start_default:
 .start_resolved:
 
@@ -1005,7 +1004,6 @@ DEF_FUNC_LOCAL sre_match_end_method, 8            ; 1 pushes, so rsp is 16-align
     call sre_match_resolve_group_idx
     ERR_M1 .end_fail
     ; rsi = resolved int index
-    jmp .end_resolved
 .end_default:
 .end_resolved:
 
@@ -1480,7 +1478,6 @@ DEF_FUNC sre_match_getattr, MGA_FRAME
 .mga_span:
     lea rdi, [rel sre_match_span_method]
     lea rsi, [rel sm_span_str]
-    jmp .mga_bind
 
 .mga_bind:
     call builtin_func_new      ; rax = builtin func wrapper

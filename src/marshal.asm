@@ -900,7 +900,6 @@ DEF_FUNC_LOCAL marshal_read_object, MRO_FRAME
     lea rdi, [rel marshal_err_unknown]
     mov esi, MARSHAL_ERR_BAD
     call marshal_fail
-    jmp mdo_soft_fail
 
 ;--------------------------------------------------------------------------
 ; mfinish: common epilogue for marshal_read_object

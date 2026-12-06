@@ -2862,7 +2862,6 @@ DEF_FUNC new_check_class, NCC_FRAME
     mov rsi, [rsi]
     mov edx, 2
     call set_new_bad_class
-    jmp .ncc_fail
 .ncc_fail:
     RET_NULL
     pop rbx

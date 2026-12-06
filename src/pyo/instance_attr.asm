@@ -138,7 +138,6 @@ DEF_FUNC instance_getattr, IGA_FRAME
 .iga_drop_call:
     mov rdi, rax
     call obj_decref
-    jmp .iga_call
 .iga_call:
     mov rdi, [rbp - IGA_SELF]
     mov rsi, [rbp - IGA_NAME]
