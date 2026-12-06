@@ -290,9 +290,7 @@ DEF_FUNC eval_frame
     mov rcx, [rcx + PyTupleObject.ob_item]
 
     ; Save caller's eval globals (for nested eval_frame calls).  The caller's
-    ; IP and stack top need no saving: DISPATCH published them into the
-    ; caller's own frame (PyFrame.disp_ip / .disp_sp), which this frame does
-    ; not touch.
+    ; IP and stack top already live in the caller's disp_ip and disp_sp.
     mov rax, [r15 + ThreadState.eval_saved_r12]
     push rax
     mov rax, [r15 + ThreadState.eval_co_names]
@@ -378,9 +376,8 @@ DEF_FUNC eval_frame
     ; f_back.  eval_return restores eval_saved_r12 from its stack.
     mov rax, [r15 + ThreadState.eval_saved_r12]
     mov [r12 + PyFrame.prev_frame], rax
-    ; Where the caller was when it made this call needs no recording: its
-    ; last DISPATCH left it in the caller's PyFrame.disp_ip, which is what
-    ; sys._getframe(1).f_lineno reads for a frame that is not the one running.
+    ; sys._getframe(1).f_lineno reads the call site the caller published
+    ; in PyFrame.disp_ip before entering this frame.
     mov [r15 + ThreadState.eval_saved_r12], r12
     ; Save machine stack pointer for exception unwind cleanup
     mov [r15 + ThreadState.eval_base_rsp], rsp

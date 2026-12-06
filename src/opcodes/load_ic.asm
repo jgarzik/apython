@@ -531,17 +531,9 @@ DEF_FUNC op_load_attr_property, LAP_FRAME
     mov [r11 + PyFrame.builtins], rdx
     mov [r11 + PyFrame.func_obj], rsi
     mov qword [r11 + PyFrame.locals], 0
-    mov qword [r11 + PyFrame.instr_ptr], 0
-    mov qword [r11 + PyFrame.stack_ptr], 0
-    mov qword [r11 + PyFrame.disp_ip], 0
-    mov qword [r11 + PyFrame.exc_state], 0
-    mov qword [r11 + PyFrame.frame_obj], 0
-    mov qword [r11 + PyFrame.gen_owner], 0
-    mov dword [r11 + PyFrame.exc_depth], 0
+    FRAME_INIT_TRANSIENT r11
     mov dword [r11 + PyFrame.entry_kind], FRAME_ENTRY_CALL
     mov [r11 + PyFrame.nlocalsplus], r8d
-    mov dword [r11 + PyFrame.mon_last_line], -1
-    mov dword [r11 + PyFrame.mon_last_off], -1
     lea rdx, [r11 + PyFrame.localsplus]
     lea rcx, [rdx + r8*8]
     mov [r11 + PyFrame.stack_base], rcx

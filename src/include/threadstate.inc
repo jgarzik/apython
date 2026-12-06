@@ -53,8 +53,8 @@ struc ThreadState
     .handled_exception:   resq 1  ; PyExceptionObject* or NULL -- BEING HANDLED
     .eval_base_rsp:       resq 1  ; machine rsp at eval dispatch level
     .eval_saved_r12:      resq 1  ; the running frame, set at frame entry; the
-                                  ; IP and stack top DISPATCH publishes are in
-                                  ; it (PyFrame.disp_ip / .disp_sp)
+                                  ; IP and stack top are published in it
+                                  ; by PUBLISH_FRAME (disp_ip / disp_sp)
     .eval_co_names:       resq 1  ; &co_names.ob_item[0]
     .eval_co_consts:      resq 1  ; &co_consts.ob_item[0]
     .kw_names_pending:    resq 1  ; kw names tuple for the next CALL, or NULL
