@@ -29,9 +29,13 @@ os.environ.setdefault("PYTHONHASHSEED", "0")
 
 def run(binary, pyc):
     t0 = time.perf_counter_ns()
-    subprocess.run([binary, pyc], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                   preexec_fn=lambda: os.sched_setaffinity(0, {args.c}))
-    return (time.perf_counter_ns() - t0) / 1000.0
+    rc = subprocess.run([binary, pyc], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                        preexec_fn=lambda: os.sched_setaffinity(0, {args.c})).returncode
+    t = (time.perf_counter_ns() - t0) / 1000.0
+    if rc != 0:
+        # A binary that dies early would otherwise be reported as a speed-up.
+        sys.exit("ab_bench: %s %s exited with status %d" % (binary, pyc, rc))
+    return t
 
 pycs = []
 for p in args.paths:
@@ -41,6 +45,8 @@ for p in args.paths:
         pycs.append(p)
 empty = [p for p in pycs if os.path.basename(p).startswith("empty.")]
 pycs = [p for p in pycs if not os.path.basename(p).startswith("empty.")]
+if not pycs:
+    sys.exit("ab_bench: no .pyc cases under %s" % " ".join(args.paths))
 
 def best(pyc, n):
     a = []; b = []
@@ -59,12 +65,18 @@ for pyc in pycs:
     a, b = best(pyc, args.n)
     a -= sa; b -= sb
     name = os.path.basename(pyc).split(".")[0]
+    if a <= 0 or b <= 0:
+        # No longer than startup itself: there is no ratio to take.
+        print("%-18s A=%9.0f B=%9.0f  at or below startup, left out" % (name, a, b))
+        continue
     ta += a; tb += b
-    r = b / a if a > 0 else 1.0
+    r = b / a
     logs.append(math.log(r))
     rows.append((name, a, b, r))
     if not args.q:
         print("%-18s A=%9.0f B=%9.0f  B/A=%.3f" % (name, a, b, r)); sys.stdout.flush()
+if not rows:
+    sys.exit("ab_bench: every case ran at or below startup time")
 print("TOTAL A=%.1fms B=%.1fms  B/A=%.4f  geomean B/A=%.4f" %
       (ta / 1000, tb / 1000, tb / ta, math.exp(sum(logs) / len(logs))))
 worst = sorted(rows, key=lambda r: -r[3])[:5]
