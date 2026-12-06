@@ -459,7 +459,8 @@ UNH_KEY   equ 16
 UNH_ARG   equ 24
 UNH_OBJ   equ 32
 UNH_MSG   equ 40
-UNH_FRAME equ 48            ; + 0 pushes = 48
+UNH_S1    equ 56            ; spill slots, by nesting depth
+UNH_FRAME equ 64            ; 48 + 8 slots + 8 pad, + 0 pushes = 64, 16-aligned
 DEF_FUNC sys_unraisablehook_func, UNH_FRAME
     mov qword [rbp - UNH_OBJ], 0
     test rsi, rsi
@@ -478,10 +479,10 @@ DEF_FUNC sys_unraisablehook_func, UNH_FRAME
     mov rdi, [rbp - UNH_ARG]
     mov rsi, rax
     call obj_getattr_opt        ; err: 0 checked below
-    push rax
+    mov [rbp - UNH_S1], rax
     mov rdi, [rbp - UNH_KEY]
     call obj_decref
-    pop rax
+    mov rax, [rbp - UNH_S1]
     test rax, rax
     jz .suh_no_object
     V_TEST_PTR rax, rcx

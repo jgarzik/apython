@@ -3316,13 +3316,13 @@ MATH_PREDICATE finite
 %macro MATH_ADD_FLOAT 2
     lea rdi, [rel %1]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - MMC_S1], rax
     mov rdx, [rel %2]
     V_FROM_F64 rdx, rcx
     mov rdi, r12
-    mov rsi, [rsp]
+    mov rsi, [rbp - MMC_S1]
     call dict_set
-    pop rdi
+    mov rdi, [rbp - MMC_S1]
     call obj_decref
 %endmacro
 

@@ -510,7 +510,11 @@ WM_TYPE  equ 8
 WM_OBJ   equ 16
 WM_CB    equ 24
 WM_REF   equ 32
-WM_FRAME equ 56            ; + 1 push = 64, 16-aligned
+WM_S1     equ 64            ; spill slots, by nesting depth
+WM_S2     equ 72
+WM_S3     equ 80
+WM_S4     equ 88
+WM_FRAME  equ 88            ; 56 + 32 slots, + 1 push = 96, 16-aligned
 ;; weakref_make_shared(rdi = the referent) -> rax = the shared weakref, or 0.
 ;; The no-callback form, which is the one that is shared, reached by name for
 ;; a caller that wants what a set can hold on a class's behalf.
@@ -564,16 +568,14 @@ DEF_FUNC_LOCAL weakref_make, WM_FRAME
     mov rax, [rbx + PyObject.ob_type]
     cmp rax, [rbp - WM_TYPE]
     jne .reuse_next
-    push rcx
-    push rdx
-    push r8
-    sub rsp, 8
+    mov [rbp - WM_S1], rcx
+    mov [rbp - WM_S2], rdx
+    mov [rbp - WM_S3], r8
     mov rdi, rbx
     call obj_try_incref
-    add rsp, 8
-    pop r8
-    pop rdx
-    pop rcx
+    mov r8, [rbp - WM_S3]
+    mov rdx, [rbp - WM_S2]
+    mov rcx, [rbp - WM_S1]
     test eax, eax
     jz .reuse_next
     WR_UNLOCK
@@ -676,26 +678,24 @@ DEF_FUNC_LOCAL weakref_make, WM_FRAME
     mov r9, [rdi + PyObject.ob_type]
     cmp r9, [rbp - WM_TYPE]
     jne .reg_recheck_next
-    push rcx
-    push rdx
-    push r8
-    push rdi
+    mov [rbp - WM_S1], rcx
+    mov [rbp - WM_S2], rdx
+    mov [rbp - WM_S3], r8
+    mov [rbp - WM_S4], rdi
     call obj_try_incref
-    pop rdi
-    pop r8
-    pop rdx
-    pop rcx
+    mov rdi, [rbp - WM_S4]
+    mov r8, [rbp - WM_S3]
+    mov rdx, [rbp - WM_S2]
+    mov rcx, [rbp - WM_S1]
     test eax, eax
     jz .reg_recheck_next
     ; Another thread won the race: drop our unused allocation outside lock.
     mov qword [rbx + PyWeakRefObject.wr_object], 0
-    push rdi
-    sub rsp, 8
+    mov [rbp - WM_S1], rdi
     WR_UNLOCK
     mov rdi, rbx
     call obj_decref
-    add rsp, 8
-    pop rax
+    mov rax, [rbp - WM_S1]
     pop rbx
     leave
     ret
@@ -712,12 +712,10 @@ DEF_FUNC_LOCAL weakref_make, WM_FRAME
     call dict_get_str
     test rax, rax
     jz .mk_new_chain
-    push rax
-    sub rsp, 8
+    mov [rbp - WM_S1], rax
     mov rdi, rax
     call obj_decref             ; table still holds ref under weakref_lock
-    add rsp, 8
-    pop rax
+    mov rax, [rbp - WM_S1]
     jmp .have_chain
 .mk_new_chain:
     ; Mark referent's type so obj_dealloc knows instances may have weakrefs.
@@ -727,22 +725,22 @@ DEF_FUNC_LOCAL weakref_make, WM_FRAME
     xor edi, edi
     extern list_new_untracked
     call list_new_untracked
-    push rax
+    mov [rbp - WM_S1], rax
     mov rdi, [rbp - WM_REF]
     mov rsi, [rbp - WM_OBJ]
     add rsi, [rel v_int_bias]
-    mov rdx, [rsp]
+    mov rdx, [rbp - WM_S1]
     call dict_set_str
     mov rax, [rbp - WM_OBJ]
     shr rax, 4
     and eax, WR_BLOOM_MASK
     lea rcx, [rel weakref_bucket_cnt]
     lock inc dword [rcx + rax*4]
-    pop rax
-    push rax
+    mov rax, [rbp - WM_S1]
+    mov [rbp - WM_S1], rax
     mov rdi, rax
     call obj_decref             ; the table holds it now (refcnt >= 2)
-    pop rax
+    mov rax, [rbp - WM_S1]
 .have_chain:
     mov rdi, rax
     mov rsi, rbx
@@ -2010,17 +2008,18 @@ END_FUNC wr_remove_dead_func
 %macro WR_ADD_TYPE 2
     lea rdi, [rel %2]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - WRM_S1], rax
     mov rdi, r12
     mov rsi, rax
     lea rdx, [rel %1]
     call dict_set
-    pop rdi
+    mov rdi, [rbp - WRM_S1]
     call obj_decref
 %endmacro
 
 ;; weakref_module_create() -> rax = PyModuleObject*
-WRM_FRAME equ 16            ; + 2 pushes = 32, 16-aligned
+WRM_S1    equ 24            ; spill slots, by nesting depth
+WRM_FRAME equ 32            ; 16 + 8 slots + 8 pad, + 2 pushes = 48, 16-aligned
 DEF_FUNC weakref_module_create, WRM_FRAME
     push rbx
     push r12
@@ -2043,12 +2042,12 @@ DEF_FUNC weakref_module_create, WRM_FRAME
 
     lea rdi, [rel wrm_name]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - WRM_S1], rax
     mov rdi, rax
     mov rsi, r12
     call module_new
     mov rbx, rax
-    pop rdi
+    mov rdi, [rbp - WRM_S1]
     call obj_decref
     mov rdi, r12
     call obj_decref

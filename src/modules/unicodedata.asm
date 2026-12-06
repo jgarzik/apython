@@ -616,7 +616,9 @@ END_FUNC unicodedata_numeric
 ;; ============================================================================
 ;; unicodedata_module_create() -> the module
 ;; ============================================================================
-UMC_FRAME equ 32            ; + 2 pushes = 48, 16-aligned
+UMC_S1    equ 40            ; spill slots, by nesting depth
+UMC_S2    equ 48
+UMC_FRAME equ 48            ; 32 + 16 slots, + 2 pushes = 64, 16-aligned
 DEF_FUNC unicodedata_module_create, UMC_FRAME
     push rbx
     push r12
@@ -653,9 +655,9 @@ DEF_FUNC unicodedata_module_create, UMC_FRAME
     mov rdi, r12
     mov rsi, rbx
     mov rdx, rax
-    push rax
+    mov [rbp - UMC_S1], rax
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - UMC_S1]
     call obj_decref
     mov rdi, rbx
     call obj_decref
@@ -670,14 +672,14 @@ DEF_FUNC unicodedata_module_create, UMC_FRAME
     mov rbx, rax
     lea rdi, [rel ud_n_ucd32]
     call str_from_cstr_heap
-    push rax
-    push rax                    ; twice: rsp stays 16-byte aligned
+    mov [rbp - UMC_S1], rax
+    mov [rbp - UMC_S2], rax
     mov rdi, r12
     mov rsi, rax
     mov rdx, rbx
     call dict_set_str
-    pop rdi
-    pop rax
+    mov rdi, [rbp - UMC_S2]
+    mov rax, [rbp - UMC_S1]
     call obj_decref
     mov rdi, rbx
     call obj_decref

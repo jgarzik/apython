@@ -51,7 +51,9 @@ SSI_ENDPOS   equ 8       ; endpos (ASCII path); reused as state ptr (Unicode pat
 SSI_BYTELEN  equ 16      ; byte length (Unicode path only)
 SSI_UENDPOS  equ 24      ; endpos saved before clobber (Unicode path only)
 SSI_CACHE    equ 32      ; SRE_CpCache*, or 0
-SSI_FRAME    equ 48         ; + 4 pushes = 80
+SSI_S1    equ 56            ; spill slots, by nesting depth
+SSI_S2    equ 64
+SSI_FRAME equ 64            ; 48 + 16 slots, + 4 pushes = 96, 16-aligned
 
 DEF_FUNC sre_state_init, SSI_FRAME
     push rbx
@@ -226,15 +228,15 @@ DEF_FUNC sre_state_init, SSI_FRAME
     cmp qword [rax + SRE_CpCache.borrows], 0
     jne .nu_decode_private
     mov rdi, rdx
-    push rax
+    mov [rbp - SSI_S1], rax
     call ap_free
-    pop rax
+    mov rax, [rbp - SSI_S1]
     mov qword [rax + SRE_CpCache.buf], 0
     mov rdi, [rax + SRE_CpCache.subject]
     mov qword [rax + SRE_CpCache.subject], 0
-    push rax
+    mov [rbp - SSI_S1], rax
     call obj_decref
-    pop rax
+    mov rax, [rbp - SSI_S1]
     jmp .nu_decode
 
 .nu_decode_private:
@@ -340,12 +342,12 @@ DEF_FUNC sre_state_init, SSI_FRAME
     ; The subject is kept alive by the cache: its ADDRESS is the key, and a
     ; freed string whose address is reused would otherwise read as a hit.
     mov [rax + SRE_CpCache.subject], r13
-    push rax
-    push r8
+    mov [rbp - SSI_S1], rax
+    mov [rbp - SSI_S2], r8
     mov rdi, r13
     call obj_incref
-    pop r8
-    pop rax
+    mov r8, [rbp - SSI_S2]
+    mov rax, [rbp - SSI_S1]
     mov dword [rbx + SRE_State.owns_cpbuf], 0   ; the cache owns it now
     ; ...and this state is READING it, so it counts as a borrower like any
     ; other.  Only the borrow path registered, so the state that filled the
@@ -2581,7 +2583,9 @@ END_FUNC sre_save_marks
 ;; sre_restore_marks(rdi = void* saved, rsi = SRE_State* state) -> nothing
 ;; Restore marks from snapshot.
 ;; ============================================================================
-DEF_FUNC sre_restore_marks
+SRM_S1    equ 8             ; spill slots, by nesting depth
+SRM_FRAME equ 16            ; 0 + 16 slots, + 2 pushes = 32, 16-aligned
+DEF_FUNC sre_restore_marks, SRM_FRAME
     push rbx
     push r12
     mov rbx, rsi               ; state
@@ -2604,25 +2608,23 @@ DEF_FUNC sre_restore_marks
     cmp rcx, [rbx + SRE_State.marks_count]
     jbe .restore_fits
     ; Grow: realloc to saved marks_size
-    push rcx
+    mov [rbp - SRM_S1], rcx
     mov [rbx + SRE_State.marks_count], rcx
     shl rcx, 3                ; bytes
     mov rsi, rcx               ; new size
     mov rdi, [rbx + SRE_State.marks]
     call ap_realloc
     mov [rbx + SRE_State.marks], rax
-    pop rcx
+    mov rcx, [rbp - SRM_S1]
 
 .restore_fits:
     mov rdi, [rbx + SRE_State.marks]
     lea rsi, [r12 + 24]
     mov rdx, rcx
     shl rdx, 3
-    push rcx
-    push rcx                    ; a pair, so the call stays 16-byte aligned
+    mov [rbp - SRM_S1], rcx
     call ap_memcpy
-    pop rcx
-    pop rcx
+    mov rcx, [rbp - SRM_S1]
 
 .restore_done:
     ; Above the restored size sit the marks the abandoned branch wrote.  They
