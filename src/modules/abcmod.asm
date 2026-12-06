@@ -167,8 +167,6 @@ DEF_FUNC abc_ref, 8            ; 1 pushes, so rsp is 16-aligned
     mov rbx, rdi
     V_TEST_PTR rdi, rax
     ja .ar_strong
-    test rdi, rdi
-    jz .ar_strong
     mov rdi, [rbx + PyObject.ob_type]
     extern weakref_referenceable
     call weakref_referenceable
@@ -186,8 +184,6 @@ DEF_FUNC abc_ref, 8            ; 1 pushes, so rsp is 16-aligned
     mov rax, rbx
     V_TEST_PTR rax, rcx
     ja .ar_done
-    test rax, rax
-    jz .ar_done
     INCREF rax
 .ar_done:
     pop rbx
@@ -202,8 +198,6 @@ END_FUNC abc_ref
 DEF_FUNC_BARE abc_deref
     V_TEST_PTR rdi, rax
     ja .ad_none
-    test rdi, rdi
-    jz .ad_none
     mov rax, [rdi + PyObject.ob_type]
     extern weakref_type
     lea rcx, [rel weakref_type]
@@ -324,8 +318,6 @@ END_FUNC abc_get_cache_token
 DEF_FUNC_LOCAL abc_getattr
     V_TEST_PTR rdi, rax
     ja .aga_none
-    test rdi, rdi
-    jz .aga_none
     extern obj_getattr_opt
     call obj_getattr_opt        ; err: 0 returned directly to caller (a new reference, or 0 with no exception set)
     leave
@@ -863,8 +855,6 @@ DEF_FUNC abc_subclasscheck, SC_FRAME
     inc qword [rbp - SC_IDX]
     V_TEST_PTR rdi, rax
     ja .reg_unlock_next
-    test rdi, rdi
-    jz .reg_unlock_next
     INCREF rdi
     OBJ_UNLOCK r8
     mov [rbp - SC_S1], rdi

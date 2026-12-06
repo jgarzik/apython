@@ -632,8 +632,6 @@ io_set_typename_common:
     mov rsi, r12
     V_TEST_PTR rsi, rcx
     ja .irt_unknown
-    test rsi, rsi
-    jz .irt_unknown
     mov rsi, [rsi + PyObject.ob_type]
     mov rsi, [rsi + PyTypeObject.tp_name]
     jmp .irt_have_name

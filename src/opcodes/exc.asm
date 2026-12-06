@@ -21,7 +21,7 @@
 %include "opcodes.inc"
 section .text.hot
 
-extern opcode_dispatch_table
+extern opcode_table
 
 
 extern eg_is_base_exception_group
@@ -497,8 +497,6 @@ DEF_FUNC_LOCAL cem_check_not_eg_type, CNE_FRAME
     push r12
     V_TEST_PTR rdi, rax
     ja .cne_ok
-    test rdi, rdi
-    jz .cne_ok
     mov rbx, rdi
     mov rax, [rbx + PyObject.ob_type]
     extern tuple_type
@@ -838,10 +836,9 @@ DEF_FUNC_BARE op_raise_varargs
     ; in flight, and the first thing to read its __cause__ would not find one.
     ; CPython refuses it with the message the non-exception operand gets, and
     ; has a named test for it.
+    ; NULL or an int or float: nothing here holds a reference to release.
     V_TEST_PTR rdi, rax
-    ja .raise_bad
-    test rdi, rdi
-    jz .raise_bad_no_decref
+    ja .raise_bad_no_decref
     mov rax, [rdi + PyObject.ob_type]
     test rax, rax
     jz .raise_bad
@@ -943,8 +940,6 @@ DEF_FUNC_LOCAL raise_coerce_cause, RCC_FRAME
     ; An int, a float or a NULL cannot be an exception.
     V_TEST_PTR rbx, rax
     ja .rcc_bad
-    test rbx, rbx
-    jz .rcc_bad
 
     ; An INSTANCE of an exception is the cause itself.
     mov rdi, [rbx + PyObject.ob_type]

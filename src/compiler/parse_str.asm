@@ -477,7 +477,6 @@ DEF_FUNC par_escape_one, PSE_FRAME
     mov rdi, [rbp - PSE_OUT]
     and esi, 0xff
     call buf_push_u8
-    jmp .pe_done
 
 .pe_done:
     mov rax, [rbp - PSE_P]

@@ -85,8 +85,6 @@ section .text
 DEF_FUNC_BARE_LOCAL js_is_str
     V_TEST_PTR rdi, rax
     ja .no
-    test rdi, rdi
-    jz .no
     mov rax, [rdi + PyObject.ob_type]
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     setnz al

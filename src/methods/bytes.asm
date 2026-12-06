@@ -292,8 +292,6 @@ DEF_FUNC_LOCAL bh_sep_char, BHS_FRAME
     ; one is "sep must be length 1.".
     V_TEST_PTR rdi, rax
     ja .bsc_no_len
-    test rdi, rdi
-    jz .bsc_no_len
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx
@@ -353,7 +351,6 @@ DEF_FUNC_LOCAL bh_sep_char, BHS_FRAME
     CSTRING rdi, `object of type '\x01' has no len()`
     extern set_type_error_with_name
     call set_type_error_with_name
-    jmp .bsc_fail
 .bsc_fail:
     mov rax, -1
     leave
@@ -390,8 +387,6 @@ DEF_FUNC bytes_fromhex_impl, BFH_FRAME
     mov rdi, [rdi + 8]
     V_TEST_PTR rdi, rax
     ja .bfh_type
-    test rdi, rdi
-    jz .bfh_type
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx
@@ -489,8 +484,6 @@ DEF_FUNC bytes_fromhex_impl, BFH_FRAME
     je .bfh_as_bytearray
     V_TEST_PTR rcx, rdx
     ja .bfh_return
-    test rcx, rcx
-    jz .bfh_return
     mov rdx, [rcx + PyTypeObject.tp_flags]
     test rdx, TYPE_FLAG_BYTEARRAY_SUBCLASS
     jnz .bfh_as_subclass
@@ -798,8 +791,6 @@ DEF_FUNC_LOCAL bytes_method_affix, BAF_FRAME
     mov rdi, [rbp - BAF_ARG]
     V_TEST_PTR rdi, rax
     ja .baf_single
-    test rdi, rdi
-    jz .baf_single
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel tuple_type]
     cmp rax, rcx
@@ -911,7 +902,6 @@ DEF_FUNC_LOCAL bytes_method_affix, BAF_FRAME
     lea rdi, [rel exc_TypeError_type]
     TS_LEA rsi, ts_errbuf
     call set_exception
-    jmp .baf_fail
 .baf_fail:
     RET_NULL
     leave
@@ -1202,7 +1192,6 @@ DEF_FUNC bytes_method_count, BC_FRAME
     jmp .bc_fail
 .bc_noargs:
     SET_EXC exc_TypeError_type, "count() takes at least 1 argument (0 given)"
-    jmp .bc_fail
 .bc_fail:
     lea rsp, [rbp - BC_FRAME]
     lea rdi, [rbp - BC_VIEW]
@@ -1447,7 +1436,6 @@ DEF_FUNC_LOCAL bytes_find_impl, BF_FRAME
     jmp .bf_fail
 .bf_error:
     SET_EXC exc_TypeError_type, "find() takes at most 3 arguments"
-    jmp .bf_fail
 .bf_fail:
     lea rsp, [rbp - BF_FRAME]
     lea rdi, [rbp - BF_VIEW]
@@ -1875,7 +1863,6 @@ DEF_FUNC_LOCAL bytes_partition_impl, BPT_FRAME
     jmp .bpt_fail
 .bpt_error:
     SET_EXC exc_TypeError_type, "partition() takes exactly one argument"
-    jmp .bpt_fail
 .bpt_fail:
     lea rsp, [rbp - BPT_FRAME - 8]      ; whatever a site still had pushed
     lea rdi, [rbp - BPT_VIEW]
@@ -2217,7 +2204,6 @@ DEF_FUNC bytes_method_replace, BR_FRAME
     jmp .br_fail
 .br_error:
     SET_EXC exc_TypeError_type, "replace() takes exactly 2 arguments"
-    jmp .br_fail
 .br_fail:
     lea rsp, [rbp - BR_FRAME - 40]     ; whatever a site still had pushed
     lea rdi, [rbp - BR_NVIEW]
@@ -2707,7 +2693,6 @@ DEF_FUNC_LOCAL bytes_split_impl, BSP_FRAME
     jmp .bsp_fail
 .bsp_type:
     SET_EXC exc_TypeError_type, "a bytes-like object is required"
-    jmp .bsp_fail
 .bsp_fail:
     lea rsp, [rbp - BSP_FRAME - 40]     ; whatever a site still had pushed
     lea rdi, [rbp - BSP_VIEW]
@@ -2815,8 +2800,6 @@ DEF_FUNC bytes_method_join, BJ_FRAME
     mov rdi, [rdi + 8]
     V_TEST_PTR rdi, rax
     ja .bj_not_iterable_pop
-    test rdi, rdi
-    jz .bj_not_iterable_pop
     extern get_iterator_opt
     call get_iterator_opt
     ERR_PENDING .bj_fail        ; the argument's __iter__ raised
@@ -2859,8 +2842,6 @@ DEF_FUNC bytes_method_join, BJ_FRAME
     mov [rax + r8 * 8], r9
     V_TEST_PTR r9, r10
     ja .bj_snap_next
-    test r9, r9
-    jz .bj_snap_next
     INCREF r9
 .bj_snap_next:
     inc r8
@@ -3006,8 +2987,6 @@ DEF_FUNC bytes_method_join, BJ_FRAME
     mov rdi, [r12 + r13 * 8]
     V_TEST_PTR rdi, rax
     ja .bj_cl_inext
-    test rdi, rdi
-    jz .bj_cl_inext
     call obj_decref
 .bj_cl_inext:
     inc r13
@@ -3064,7 +3043,6 @@ DEF_FUNC bytes_method_join, BJ_FRAME
     lea rdi, [rel exc_TypeError_type]
     TS_LEA rsi, ts_errbuf
     call set_exception
-    jmp .bj_fail
 
 .bj_materialise_failed:
     ; Nothing to raise: whatever the iterable did is already pending, and the

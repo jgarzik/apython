@@ -197,8 +197,6 @@ SCO_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 DEF_FUNC set_coerce_operand, SCO_FRAME
     V_TEST_PTR rdi, rax
     ja .sco_build
-    test rdi, rdi
-    jz .sco_build
     mov rax, [rdi + PyObject.ob_type]
     REQUIRE_SET_TYPE rax, rcx, .sco_build
     mov rax, rdi
@@ -1523,8 +1521,6 @@ DEF_FUNC set_contains, SCT_FRAME
     mov qword [rbp - SCT_TMP], 0
     V_TEST_PTR rsi, rax
     ja .sct_not_set
-    test rsi, rsi
-    jz .sct_not_set
     ; The retry belongs to an UNHASHABLE set-like, which is what CPython's
     ; TypeError-and-retry amounts to: set and its subclasses have tp_hash 0,
     ; a frozenset has one of its own, and a subclass that DEFINES __hash__ is
@@ -1747,7 +1743,6 @@ DEF_FUNC set_richcompare, SRC_FRAME
     lea rcx, [rel bool_true]
     cmp rax, rcx
     je .src_false              ; EQ was True → NE is False
-    jmp .src_true              ; EQ was False → NE is True
 
 .src_true:
     extern bool_true
@@ -1813,8 +1808,6 @@ DEF_FUNC set_remove, SRM_FRAME
     mov qword [rbp - SRM_TMP], 0
     V_TEST_PTR rsi, rax
     ja .sr_not_set
-    test rsi, rsi
-    jz .sr_not_set
     mov rax, [rsi + PyObject.ob_type]
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_SET_SUBCLASS
     jz .sr_not_set

@@ -267,8 +267,6 @@ DEF_FUNC_LOCAL loc_setlocale_fn, LSL_FRAME
 
     V_TEST_PTR rdi, rax
     ja .bad_loc_type
-    test rdi, rdi
-    jz .bad_loc_type
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx
@@ -662,8 +660,6 @@ DEF_FUNC_LOCAL loc_check_str_nonul, 8
     push rbx
     V_TEST_PTR rdi, rax
     ja .bad_type
-    test rdi, rdi
-    jz .bad_type
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx

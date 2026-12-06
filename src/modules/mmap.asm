@@ -165,8 +165,6 @@ END_FUNC mc_state_arg
 DEF_FUNC_BARE_LOCAL mc_buffer
     V_TEST_PTR rdi, rax
     ja .mb_no
-    test rdi, rdi
-    jz .mb_no
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel bytes_type]
     cmp rax, rcx

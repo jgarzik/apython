@@ -145,8 +145,6 @@ END_FUNC exc_new
 DEF_FUNC_BARE_LOCAL exc_is_exception
     V_TEST_PTR rdi, rax
     ja .nope
-    test rdi, rdi
-    jz .nope
     mov rdi, [rdi + PyObject.ob_type]
     lea rsi, [rel exc_BaseException_type]
     jmp type_is_subtype
@@ -669,8 +667,6 @@ DEF_FUNC exc_getattr_where, EGW_FRAME
     mov rax, [rcx + 8]
     V_TEST_PTR rax, rcx
     ja .return_none
-    test rax, rax
-    jz .return_none
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel tuple_type]
     cmp rcx, rdx
@@ -1240,8 +1236,6 @@ DEF_FUNC exc_setattr, ESA_FRAME
     mov rdx, [rbp - ESA_VAL]
     V_TEST_PTR rdx, rax
     ja .esa_dict_bad
-    test rdx, rdx
-    jz .esa_dict_bad
     mov rax, [rdx + PyObject.ob_type]
     REQUIRE_DICT_TYPE rax, rcx, .esa_dict_bad
     INCREF rdx
@@ -1399,8 +1393,6 @@ DEF_FUNC exc_setattr, ESA_FRAME
     mov rdi, rdx
     V_TEST_PTR rdi, rax
     ja .esa_field_bad
-    test rdi, rdi
-    jz .esa_field_bad
     mov rax, [rdi + PyObject.ob_type]
     cmp qword [rbp - ESA_ISTB], 0
     jne .esa_field_tb_check
@@ -1659,8 +1651,6 @@ DEF_FUNC_LOCAL exc_method_init, EMI_FRAME
     mov rax, [rdi]
     V_TEST_PTR rax, rcx
     ja .emi_none
-    test rax, rax
-    jz .emi_none
     mov [rbp - EMI_SELF], rax
     mov rcx, [gs:ThreadState.kw_names_pending]
     mov qword [gs:ThreadState.kw_names_pending], 0
@@ -1963,8 +1953,6 @@ DEF_FUNC_LOCAL exc_method_add_note, EAN_FRAME
     ; A str or a subclass of one, which is what PyUnicode_Check takes.
     V_TEST_PTR rax, rcx
     ja .ean_not_str
-    test rax, rax
-    jz .ean_not_str
     mov rdi, [rax + PyObject.ob_type]
     lea rsi, [rel str_type]
     call type_is_subtype

@@ -75,8 +75,6 @@ DEF_FUNC obj_declared_class, ODC_FRAME
     mov [rbp - ODC_OBJ], rdi
     V_TEST_PTR rdi, rax
     ja .odc_none
-    test rdi, rdi
-    jz .odc_none
 
     mov rax, [rdi + PyObject.ob_type]
     mov [rbp - ODC_TYPE], rax   ; the real type
@@ -173,7 +171,6 @@ DEF_FUNC builtin_isinstance, ISI_FRAME
 
 .isinstance_float:
     lea rdx, [rel float_type]
-    jmp .isinstance_got_type
 
 .isinstance_got_type:
     ; rdx = obj's type, rcx = type_to_check Value (may be tuple)
@@ -708,8 +705,6 @@ DEF_FUNC_LOCAL abstract_get_bases, AGB_FRAME
     mov [rbp - AGB_OBJ], rdi
     V_TEST_PTR rdi, rax
     ja .none
-    test rdi, rdi
-    jz .none
     lea rdi, [rel isi_bases_attr]
     call dunder_name_obj
     mov rsi, rax

@@ -26,7 +26,7 @@ extern func_type
 extern ap_malloc
 extern ap_free
 extern tuple_new
-extern opcode_dispatch_table
+extern opcode_table
 
 ; --- Named frame-layout constants ---
 
@@ -300,8 +300,6 @@ DEF_FUNC op_call, CL_FRAME
 .cl_no_mon_pre:
     ; Get tp_call from the callable's type
     mov rdi, [rbp - CL_CALLABLE]              ; callable
-    test rdi, rdi
-    jz .not_callable               ; NULL check
     ; V_TEST_PTR rejects NULL and every immediate in a single check.
     V_TEST_PTR rdi, rax
     ja .not_callable
@@ -373,7 +371,6 @@ DEF_FUNC op_call, CL_FRAME
 
 .no_method_adj:
     mov [rbp - CL_TOTAL], rdx               ; save total nargs
-    jmp .call_with_args
 
 .call_with_args:
     ; The arguments are already a contiguous Value array on the value stack,
@@ -426,7 +423,6 @@ DEF_FUNC op_call, CL_FRAME
     mov esi, 2                              ; c_exception: a NULL Value
 .call_prof_done:
     call systrace_c_event
-    jmp .cleanup
 
 .cleanup:
     ; PEP 669 C_RETURN / C_RAISE before args/callable are popped and DECREFed.

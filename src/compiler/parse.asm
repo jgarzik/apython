@@ -723,7 +723,6 @@ DEF_FUNC_LOCAL par_number, PN_FRAME
     CSTRING rsi, "invalid numeric literal"
     call par_syntax_error
     xor eax, eax
-    jmp .cleanup
 
 .done:
 .cleanup:

@@ -1174,8 +1174,6 @@ END_FUNC gen_send
 DEF_FUNC_LOCAL gt_is_generator_exit
     V_TEST_PTR rdi, rax
     ja .gige_no
-    test rdi, rdi
-    jz .gige_no
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel exc_metatype]
     cmp rax, rcx
@@ -1677,8 +1675,6 @@ GCI_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 DEF_FUNC gen_close_iter, GCI_FRAME
     V_TEST_PTR rdi, rax
     ja .gci_done                ; an immediate has no close
-    test rdi, rdi
-    jz .gci_done
     mov [rbp - GCI_IT], rdi
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel gen_type]

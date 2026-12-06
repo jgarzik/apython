@@ -1720,7 +1720,6 @@ DEF_FUNC sym_visit, SV_FRAME
     call .visit_field
     test eax, eax
     jz .fail
-    jmp .ok
 
 .ok:
     mov eax, 1
@@ -2117,7 +2116,6 @@ DEF_FUNC_LOCAL sym_enter_function, SE_FRAME
     call sym_visit
     test eax, eax
     jz .fail
-    jmp .body
 
 .body:
     ; A lambda's body is one expression in .c; a def's is a statement list.
@@ -2593,8 +2591,6 @@ DEF_FUNC_LOCAL sym_enter_typealias, SET_FRAME
     call ast_obj_at
     V_TEST_PTR rax, rcx
     ja .set_unnamed
-    test rax, rax
-    jz .set_unnamed
     ; sym_new answers an INDEX, not a pointer; sym_at is what turns one into
     ; the other, and it has to be recomputed here because the buffer may have
     ; moved since.

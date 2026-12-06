@@ -665,7 +665,6 @@ DEF_FUNC super_construct, SN_FRAME
     lea rdi, [rel exc_TypeError_type]
     lea rsi, [rel sup_msg_argtype]
     call sup_error
-    jmp .sn_fail
 .sn_fail:
     xor eax, eax
     xor edx, edx

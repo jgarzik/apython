@@ -1322,8 +1322,6 @@ DEF_FUNC str_method_join
     mov rax, [rax]
     V_TEST_PTR rax, rcx
     ja .join_sized
-    test rax, rax
-    jz .join_sized
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel str_type]
     cmp rcx, rdx
@@ -2060,7 +2058,6 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
     mov rsi, rax
     CSTRING rdi, `must be str or None, not \x01`
     call set_type_error_with_name
-    jmp .spi_fail
 .spi_fail:
     RET_NULL
     pop r14
@@ -3231,8 +3228,6 @@ END_FUNC fm_name_equals
 DEF_FUNC_LOCAL fm_lookup
     V_TEST_PTR rdi, rax
     ja .fml_none
-    test rdi, rdi
-    jz .fml_none
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_as_mapping]
     test rax, rax

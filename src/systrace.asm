@@ -7,14 +7,13 @@
 ; way through 3.11 and inverted it only to serve monitoring, which nothing
 ; here asks for.
 ;
-; WHAT IT COSTS WHEN IT IS OFF: nothing.  DISPATCH already jumps through
-; opcode_dispatch_table -- a pointer, not the table -- because `-t` needed
-; somewhere to interpose, and 222 expansions of the macro already pay for the
-; load.  Turning tracing on stores opcode_trace_table there; turning it off
-; stores opcode_table back.  A `cmp [rel tracing]` inside DISPATCH would have
-; been strictly worse: a second conditional branch at each of those 222 sites,
-; against a design that deliberately spends one BTB entry per site on the
-; indirect jump so each predicts its own successor.
+; WHAT IT COSTS WHEN IT IS OFF: nothing.  DISPATCH indexes opcode_table, and
+; turning tracing on rewrites every entry of that table to eval_hook_thunk;
+; turning it off copies the handlers back from opcode_table_real.  A
+; `cmp [rel tracing]` inside DISPATCH would have been strictly worse: a second
+; conditional branch at each expansion of the macro, against a design that
+; deliberately spends one BTB entry per site on the indirect jump so each
+; predicts its own successor.
 ;
 ; THE EVENTS, and where each is raised from:
 ;
@@ -57,12 +56,12 @@ extern obj_decref
 extern none_singleton
 extern frameobj_for
 extern frameobj_refresh_pos
-extern opcode_dispatch_table
-extern opcode_dispatch_table_s1
-extern opcode_trace_table
-extern opcode_trace_table_s1
 extern opcode_table
 extern opcode_table_s1
+extern opcode_table_real
+extern opcode_table_s1_real
+extern eval_hook_thunk
+extern eval_s1_hook_thunk
 
 ; Per thread, as CPython's are, so in ThreadState (src/include/threadstate.inc):
 ;   sys_tracefunc, sys_profilefunc  the trace and profile functions, as
@@ -75,8 +74,8 @@ extern opcode_table_s1
 ;                                   tracing being off is a single
 ;                                   predictable, never-taken branch
 ;
-; eval_hook_mask and the dispatch table it selects stay global: DISPATCH reads
-; one table for every thread.
+; eval_hook_mask and the dispatch tables it rewrites stay global: DISPATCH
+; reads one table for every thread.
 
 extern eval_hook_mask
 
@@ -89,6 +88,11 @@ align 8
 ; table is process-wide, bit 1 of eval_hook_mask stays set while any thread
 ; is tracing (one thread's settrace(None) must not disable tracing for others).
 systrace_threads: dq 0
+
+; Non-zero once opcode_table_real holds the handlers.  Written under
+; systrace_lock, before eval_hook_mask first becomes non-zero and so before
+; the first entry of either live table is overwritten.
+ehs_real_saved:   db 0
 
 section .rodata
 ev_call:      db "call", 0
@@ -104,10 +108,10 @@ section .text
 
 ;; ============================================================================
 ;; eval_hooks_set(edi = which bit, esi = 1 to set / 0 to clear)
-;;   -> nothing (opcode_dispatch_table repointed to match)
+;;   -> nothing (opcode_table and opcode_table_s1 rewritten to match)
 ;;
-;; The dispatch table is shared by `-t` and by sys.settrace, so it is the OR
-;; of the two that decides which table DISPATCH jumps through.
+;; The dispatch tables are shared by `-t` and by sys.settrace, so it is the OR
+;; of the two that decides whether DISPATCH reaches the handlers or the thunk.
 ;; ============================================================================
 global eval_hooks_set
 DEF_FUNC eval_hooks_set
@@ -118,13 +122,26 @@ DEF_FUNC eval_hooks_set
     ret
 END_FUNC eval_hooks_set
 
-;; eval_hooks_set_locked(edi = bit, esi = 1/0) -> nothing (caller holds systrace_lock)
+;; ============================================================================
+;; eval_hooks_set_locked(edi = bit, esi = 1/0) -> nothing
+;; The caller holds systrace_lock.
+;;
+;; Entries are rewritten one aligned qword at a time while other threads
+;; dispatch through them.  A thread sees each opcode hooked or not; either is
+;; a state the pointer swap this replaces also exposed, because the thunk
+;; forwards to the real handler and re-reads eval_hook_mask itself.
+;;
+;; The order is what a fork from another thread depends on, since the child
+;; inherits whatever instant it was taken at: opcode_table_real is complete
+;; and ehs_real_saved set BEFORE the mask first becomes non-zero, so a
+;; non-zero mask always has a whole copy to restore from.
+;; ============================================================================
 DEF_FUNC_LOCAL eval_hooks_set_locked
     mov ecx, edi
     mov eax, 1
     shl rax, cl
-    mov rcx, [rel eval_hook_mask]
-    mov rdx, rcx
+    mov r8, [rel eval_hook_mask]    ; r8 = the mask as it was
+    mov rdx, r8
     test esi, esi
     jz .ehs_clear
     or rdx, rax
@@ -133,28 +150,76 @@ DEF_FUNC_LOCAL eval_hooks_set_locked
     not rax
     and rdx, rax
 .ehs_apply:
-    cmp rdx, rcx
+    cmp rdx, r8
     je .ehs_done
+    cmp byte [rel ehs_real_saved], 0
+    jne .ehs_publish
+    ; First hook of the process: the live tables still name the handlers.
+    lea rsi, [rel opcode_table]
+    lea rdi, [rel opcode_table_real]
+    mov ecx, 256
+    rep movsq
+    lea rsi, [rel opcode_table_s1]
+    lea rdi, [rel opcode_table_s1_real]
+    mov ecx, 256
+    rep movsq
+    mov byte [rel ehs_real_saved], 1
+.ehs_publish:
     mov [rel eval_hook_mask], rdx
-    lea rax, [rel opcode_table]
-    lea rcx, [rel opcode_table_s1]
+    test r8, r8
+    jz .ehs_sync                ; nothing was hooked: fill
     test rdx, rdx
-    jz .ehs_store
-    lea rax, [rel opcode_trace_table]
-    lea rcx, [rel opcode_trace_table_s1]
-.ehs_store:
-    mov [rel opcode_dispatch_table], rax
-    mov [rel opcode_dispatch_table_s1], rcx
+    jnz .ehs_done               ; still hooked: only the mask changed
+.ehs_sync:
+    call ehs_sync_tables
 .ehs_done:
     leave
     ret
 END_FUNC eval_hooks_set_locked
 
 ;; ============================================================================
+;; ehs_sync_tables() -> nothing; clobbers rax, rcx, rsi, rdi
+;;
+;; Make both dispatch tables match eval_hook_mask: every entry the thunk while
+;; any hook is set, the handlers otherwise.  Idempotent.  The caller holds
+;; systrace_lock, or is the only thread there is.
+;; ============================================================================
+DEF_FUNC_BARE_LOCAL ehs_sync_tables
+    cmp qword [rel eval_hook_mask], 0
+    je .est_restore
+    lea rax, [rel eval_hook_thunk]
+    lea rdi, [rel opcode_table]
+    mov ecx, 256
+    rep stosq
+    lea rax, [rel eval_s1_hook_thunk]
+    lea rdi, [rel opcode_table_s1]
+    mov ecx, 256
+    rep stosq
+    ret
+.est_restore:
+    cmp byte [rel ehs_real_saved], 0
+    je .est_done                ; never hooked: the live tables are the handlers
+    lea rsi, [rel opcode_table_real]
+    lea rdi, [rel opcode_table]
+    mov ecx, 256
+    rep movsq
+    lea rsi, [rel opcode_table_s1_real]
+    lea rdi, [rel opcode_table_s1]
+    mov ecx, 256
+    rep movsq
+.est_done:
+    ret
+END_FUNC ehs_sync_tables
+
+;; ============================================================================
 ;; systrace_after_fork_child() -> nothing
 ;;
 ;; Only the forking thread survives in the child; reset systrace_threads to
 ;; match its own tracing state so vanished threads do not keep tracing enabled.
+;;
+;; A thread that vanished may have been part-way through rewriting the
+;; dispatch tables, so they are rewritten whole from the mask whether or not
+;; the mask changes here.
 ;; ============================================================================
 global systrace_after_fork_child
 DEF_FUNC systrace_after_fork_child
@@ -166,6 +231,7 @@ DEF_FUNC systrace_after_fork_child
     mov edi, 1
     mov esi, eax
     call eval_hooks_set
+    call ehs_sync_tables
     leave
     ret
 END_FUNC systrace_after_fork_child
@@ -386,7 +452,7 @@ DEF_FUNC_LOCAL systrace_result, 8            ; 1 push, so rsp is 16-aligned
     mov [rbx + PyFrameObject.f_trace], rsi
     test rdi, rdi
     jz .sr_ok
-    call obj_decref
+    DECREF_V rdi, rcx           ; any Value: sys.settrace(5) is accepted
     jmp .sr_ok
 
 .sr_drop_result:
@@ -403,18 +469,14 @@ DEF_FUNC_LOCAL systrace_result, 8            ; 1 push, so rsp is 16-aligned
     mov qword [rbx + PyFrameObject.f_trace], 0
     test rdi, rdi
     jz .sr_off
-    call obj_decref
+    DECREF_V rdi, rcx           ; any Value: sys.settrace(5) is accepted
 .sr_off:
-    mov rdi, [gs:ThreadState.sys_tracefunc]
-    mov qword [gs:ThreadState.sys_tracefunc], 0
-    test rdi, rdi
-    jz .sr_off_done
-    call obj_decref
-.sr_off_done:
-    mov edi, 1
+    ; This thread's trace function only: systrace_install keeps the count of
+    ; tracing threads, and the dispatch tables stay hooked while another
+    ; thread is still being traced.
+    mov rdi, [gs:ThreadState.ts_self]
     xor esi, esi
-    call eval_hooks_set
-    call systrace_recount
+    call systrace_install
     mov eax, -1
     pop rbx
     leave
@@ -456,7 +518,7 @@ DEF_FUNC_LOCAL systrace_profile, 48
     test rax, rax
     jz .spr_raised
     mov rdi, rax
-    call obj_decref
+    DECREF_V rdi, rcx           ; any Value: sys.settrace(5) is accepted
     mov rdi, [rbp - SPR_OBJ]
     call obj_decref
     xor eax, eax
@@ -469,7 +531,7 @@ DEF_FUNC_LOCAL systrace_profile, 48
     mov qword [gs:ThreadState.sys_profilefunc], 0
     test rdi, rdi
     jz .spr_off
-    call obj_decref
+    DECREF_V rdi, rcx           ; any Value: sys.settrace(5) is accepted
 .spr_off:
     call systrace_recount
     mov rdi, [rbp - SPR_OBJ]
@@ -1131,7 +1193,7 @@ DEF_FUNC systrace_install, STI_FRAME
     mov rdi, [rbp - STI_OLD]
     test rdi, rdi
     jz .sti_done
-    call obj_decref
+    DECREF_V rdi, rcx           ; any Value: sys.settrace(5) is accepted
 .sti_done:
     pop r12
     pop rbx
@@ -1163,7 +1225,7 @@ DEF_FUNC sysprofile_install, 8  ; + 1 push = 16, 16-aligned
     mov [rbx + ThreadState.systrace_any], rax
     test rdi, rdi
     jz .spi_done
-    call obj_decref
+    DECREF_V rdi, rcx           ; any Value: sys.settrace(5) is accepted
 .spi_done:
     pop rbx
     leave
@@ -1203,6 +1265,19 @@ DEF_FUNC sys_settrace_func
     mov rsi, rax
     mov rdi, [gs:ThreadState.ts_self]
     call systrace_install
+    ; The frame making this call is part-way through a line.  If it has a
+    ; local trace function, its next 'line' event is the NEXT line; without
+    ; this the dispatch hook, switched on just now, took the rest of this
+    ; line for a new one.
+    mov rax, [gs:ThreadState.eval_saved_r12]
+    test rax, rax
+    jz .sst_seeded
+    mov rdi, [rax + PyFrame.frame_obj]
+    test rdi, rdi
+    jz .sst_seeded
+    extern frameobj_seed_line
+    call frameobj_seed_line
+.sst_seeded:
     LOAD_NONE rax
     INCREF rax
     leave
@@ -1234,7 +1309,7 @@ DEF_FUNC %1, 8                  ; + 3 pushes = 32, 16-aligned
     mov rsi, r12
     test r12, r12
     jz %%install
-    INCREF r12
+    INCREF_V r12, rcx
 %%install:
     mov rdi, rbx
     call %2
@@ -1244,7 +1319,7 @@ DEF_FUNC %1, 8                  ; + 3 pushes = 32, 16-aligned
     test r12, r12
     jz %%none
     mov rdi, r12
-    call obj_decref             ; the reference systrace_hook_arg took
+    DECREF_V rdi, rcx           ; the reference systrace_hook_arg took
 %%none:
     lea rax, [rel none_singleton]
     INCREF rax
@@ -1270,7 +1345,7 @@ DEF_FUNC sys_gettrace_func
     jnz .sgt_have
     LOAD_NONE rax
 .sgt_have:
-    INCREF rax
+    INCREF_V rax, rcx           ; any Value may have been installed
     leave
     ret
 END_FUNC sys_gettrace_func
@@ -1306,7 +1381,7 @@ DEF_FUNC sys_getprofile_func
     jnz .sgp_have
     LOAD_NONE rax
 .sgp_have:
-    INCREF rax
+    INCREF_V rax, rcx           ; any Value may have been installed
     leave
     ret
 END_FUNC sys_getprofile_func
@@ -1334,8 +1409,6 @@ DEF_FUNC sys_call_tracing_func, SCT_FRAME
     mov [rbp - SCT_ARG2], rdx
     V_TEST_PTR rdx, rax
     ja .sct_not_tuple
-    test rdx, rdx
-    jz .sct_not_tuple
     mov rcx, [rdx + PyObject.ob_type]
     extern tuple_type
     lea rax, [rel tuple_type]

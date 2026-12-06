@@ -1023,8 +1023,6 @@ DEF_FUNC exc_method_setstate, ESS_FRAME
     je .ess_none
     V_TEST_PTR rbx, rax
     ja .ess_not_dict
-    test rbx, rbx
-    jz .ess_not_dict
     mov rax, [rbx + PyObject.ob_type]
     extern dict_type
     REQUIRE_DICT_TYPE rax, rcx, .ess_not_dict
@@ -1109,8 +1107,6 @@ END_FUNC exc_method_setstate
 DEF_FUNC_BARE_LOCAL evca_is_str
     V_TEST_PTR rdi, rax
     ja .eis_no
-    test rdi, rdi
-    jz .eis_no
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx

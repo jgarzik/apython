@@ -137,6 +137,10 @@ from these tools. Re-measure after each phase of work.
   per-type `tests/run_<type>_bench.sh` scripts, and
   `tests/run_thread_bench.sh` time apython against CPython on the same
   `.pyc`, after checking that both produce the same output.
+- **A/B of two builds.** `tools/ab_bench.py` times two binaries interleaved
+  on one pinned core, and `tools/hot_ir.py` turns callgrind output into
+  per-function and per-instruction counts.
+  [doc/x86-64.md](doc/x86-64.md#measuring-a-change) describes the method.
 - **Measurement traps.** Put hot loops inside a function. Run a padding
-  control before believing a small delta, because data layout alone moves
-  microbenchmarks.
+  control before believing a small delta, because code and data layout
+  alone move microbenchmarks.

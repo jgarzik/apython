@@ -195,8 +195,6 @@ DEF_FUNC eg_type_call, EGC_FRAME
     ; it got.  Nothing checked, so eg_new stored whatever it was handed.
     V_TEST_PTR rbx, rax
     ja .bad_msg
-    test rbx, rbx
-    jz .bad_msg
     mov rax, [rbx + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx
@@ -209,8 +207,6 @@ DEF_FUNC eg_type_call, EGC_FRAME
     ; `BaseExceptionGroup("x", 0)` read a small integer's Value as one.
     V_TEST_PTR r12, rax
     ja .bad_excs
-    test r12, r12
-    jz .bad_excs
 
     ; Check if excs is a tuple already
     mov rax, [r12 + PyObject.ob_type]
@@ -294,7 +290,6 @@ DEF_FUNC eg_type_call, EGC_FRAME
 .have_tuple:
     ; Tuple — INCREF since eg_new will INCREF again, we need our own ref
     INCREF r12
-    jmp .check_nonempty
 
 .check_nonempty:
     ; Validate: len(excs) > 0
@@ -316,8 +311,6 @@ DEF_FUNC eg_type_call, EGC_FRAME
     mov rdi, [r13 + rdx*8]
     V_TEST_PTR rdi, rax
     ja .egc_bad_member
-    test rdi, rdi
-    jz .egc_bad_member
     mov rax, [rdi + PyObject.ob_type]
     push rcx
     push rdx
@@ -786,8 +779,6 @@ END_FUNC eg_getattr
 DEF_FUNC_LOCAL eg_is_exc_type
     V_TEST_PTR rdi, rax
     ja .eiet_no
-    test rdi, rdi
-    jz .eiet_no
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel exc_metatype]
     cmp rax, rcx
@@ -824,8 +815,6 @@ DEF_FUNC_LOCAL eg_check_condition, 8
     push r13
     V_TEST_PTR rdi, rax
     ja .ecc_bad
-    test rdi, rdi
-    jz .ecc_bad
     mov rbx, rdi
     mov rax, [rbx + PyObject.ob_type]
     ; 1. Tuple (or tuple subclass): every element must be a BaseException type.

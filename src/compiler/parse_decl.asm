@@ -266,7 +266,6 @@ DEF_FUNC par_params, PP_FRAME
     jnz .dup_param
     mov rcx, [rbp - PP_BAD]
     mov [rbp - PP_VARKW], rcx
-    jmp .comma
 
 .comma:
     mov rdi, rbx
@@ -291,7 +290,6 @@ DEF_FUNC par_params, PP_FRAME
     mov rdi, rbx
     mov rsi, [rbp - PP_BAD]
     call ast_take_typecomment
-    jmp .build
 
 .build:
     ; A bare `*` separates the positional parameters from the keyword-only

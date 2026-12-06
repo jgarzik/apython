@@ -241,8 +241,6 @@ END_FUNC jbuf_append_u4
 DEF_FUNC_BARE_LOCAL je_is_str
     V_TEST_PTR rdi, rax
     ja .no
-    test rdi, rdi
-    jz .no
     mov rax, [rdi + PyObject.ob_type]
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     setnz al
@@ -736,8 +734,6 @@ DEF_FUNC_LOCAL encoder_type_new, ETN_FRAME
     je .chk_seps
     V_TEST_PTR rdi, rax
     ja .bad_markers
-    test rdi, rdi
-    jz .bad_markers
     mov rax, [rdi + PyObject.ob_type]
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_DICT_SUBCLASS
     jz .bad_markers
@@ -808,8 +804,6 @@ DEF_FUNC_LOCAL encoder_type_new, ETN_FRAME
     mov rcx, [rbx + 16]
     V_TEST_PTR rcx, rdx
     ja .track
-    test rcx, rcx
-    jz .track
     extern builtin_func_type
     lea rdx, [rel builtin_func_type]
     cmp [rcx + PyObject.ob_type], rdx
@@ -1569,8 +1563,6 @@ DEF_FUNC_LOCAL enc_write_dict_key, EWK_FRAME
     mov rax, [rbp - EWK_KEY]
     V_TEST_PTR rax, rcx
     ja .type_err_generic
-    test rax, rax
-    jz .type_err_generic
     mov rsi, [rax + PyObject.ob_type]
     lea rdi, [rel je_err_bad_key_tpl]
     call set_type_error_with_typename

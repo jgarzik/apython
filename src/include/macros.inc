@@ -214,10 +214,20 @@
 ; Opcode dispatch - inline decode + jump (direct threading)
 ; Each DISPATCH site gets its own BTB entry for better branch prediction.
 ;
-; The jump goes through opcode_dispatch_table (a pointer) rather than directly
-; to opcode_table so `-t` / sys.settrace / -X dev hooks can swap it for a
-; 256-entry table targeting eval_hook_thunk with no branch in the dispatch
-; sequence.
+; The jump indexes opcode_table itself, by absolute address: the image is
+; linked -no-pie, so the table base is a 32-bit displacement and the dispatch
+; makes one load, not two.  `-t` / sys.settrace / -X dev hooks interpose by
+; rewriting the 256 entries in place (eval_hooks_set, src/systrace.asm), so
+; there is still no branch in the dispatch sequence.  These two macros are
+; the only absolute memory references in the tree; lint's check_rel keeps
+; every .asm file rip-relative.
+%macro _DISPATCH_JMP 0          ; rax = opcode -> State-0 handler
+    jmp [opcode_table + rax*8]
+%endmacro
+
+%macro _DISPATCH_JMP_S1 0       ; rax = opcode -> State-1 handler (r14 = TOS)
+    jmp [opcode_table_s1 + rax*8]
+%endmacro
 ;
 ; Lazy state publication: DISPATCH does NOT store PyFrame.disp_ip / .disp_sp.
 ; Pure leaf handlers and specialized fast paths skip both stores completely;
@@ -240,8 +250,7 @@
     movzx eax, byte [rbx + %1]    ; load opcode
     movzx ecx, byte [rbx + %1 + 1] ; load arg into ecx
     add rbx, %1 + 2                ; advance past CACHE and instruction word
-    mov rdx, [rel opcode_dispatch_table]
-    jmp [rdx + rax*8]             ; dispatch to handler
+    _DISPATCH_JMP
 %endmacro
 
 %macro DISPATCH 0
@@ -255,8 +264,8 @@
 
 ; State-1 opcode dispatch (TOS cached in r14; memory stack holds deeper slots).
 ; When NO_STACK_CACHE is defined, spills r14 and dispatches in State 0 for A/B
-; comparison.  When tracing hooks are active, opcode_dispatch_table_s1 points
-; to opcode_trace_table_s1 (eval_s1_hook_thunk spills r14 before eval_hook_thunk).
+; comparison.  When tracing hooks are active, every opcode_table_s1 entry is
+; eval_s1_hook_thunk, which spills r14 before eval_hook_thunk.
 %macro _DISPATCH_S1_AT 1
 %ifdef NO_STACK_CACHE
     VPUSH r14
@@ -271,9 +280,7 @@
     movzx eax, byte [rbx + %1]    ; load opcode
     movzx ecx, byte [rbx + %1 + 1] ; load arg into ecx
     add rbx, %1 + 2                ; advance past CACHE and instruction word
-    extern opcode_dispatch_table_s1
-    mov rdx, [rel opcode_dispatch_table_s1]
-    jmp [rdx + rax*8]             ; dispatch to State-1 handler (r14 = TOS)
+    _DISPATCH_JMP_S1
 %endif
 %endmacro
 
@@ -1340,6 +1347,33 @@ ASM_INIT
 %endmacro
 
 ;; ============================================================================
+;; INT_CMP_BIT / FLOAT_CMP_BIT -- eax = the outcome of the compare just made
+;;
+;; COMPARE_OP's oparg is (op << 4) | mask, where the mask has one bit per
+;; outcome the operator calls true: 1 unordered, 2 less, 4 greater, 8 equal.
+;; These leave the outcome's bit in eax, so `test eax, ecx` against the oparg
+;; answers all six operators with no table and no decode of the operator.
+;;
+;; INT_CMP_BIT follows `cmp left, right` on two biased int immediates, whose
+;; unsigned order is the integers' order.  FLOAT_CMP_BIT follows
+;; `ucomisd left, right`, which reports unordered as CF = ZF = PF = 1.
+;; mov and cmov leave the flags alone.  Clobbers edx.
+;; ============================================================================
+%macro INT_CMP_BIT 0
+    mov eax, 8
+    mov edx, 2
+    cmovb eax, edx
+    mov edx, 4
+    cmova eax, edx
+%endmacro
+
+%macro FLOAT_CMP_BIT 0
+    INT_CMP_BIT
+    mov edx, 1
+    cmovp eax, edx
+%endmacro
+
+;; ============================================================================
 ;; VREPLACE2 value -- drop two stack slots and store one Value in their place
 ;;
 ;; The counterpart to reading with INT_PAIR_OR_DEOPT rather than popping.
@@ -1380,12 +1414,8 @@ ASM_INIT
 %macro STR_PAIR_OR_DEOPT 3      ; %1 = left, %2 = right, %3 = deopt label
     V_TEST_PTR %1, r10
     ja %3
-    test %1, %1
-    jz %3
     V_TEST_PTR %2, r10
     ja %3
-    test %2, %2
-    jz %3
     lea r10, [rel str_type]
     cmp [%1 + PyObject.ob_type], r10
     jne %3

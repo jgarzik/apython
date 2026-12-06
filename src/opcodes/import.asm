@@ -15,7 +15,7 @@ extern set_exception
 extern exc_ImportError_type
 extern str_from_cstr_heap
 extern str_type
-extern opcode_dispatch_table
+extern opcode_table
 extern eval_exception_unwind
 
 ;; ============================================================================
@@ -159,6 +159,8 @@ END_FUNC op_import_name
 ;; ============================================================================
 extern module_type
 DEF_FUNC_BARE import_module_dict
+    V_TEST_PTR rdi, rax
+    ja .imd_no                  ; a number, which sys.modules may also hold
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel module_type]
     cmp rax, rcx
@@ -216,12 +218,15 @@ DEF_FUNC op_import_from, IF2_FRAME
     ; whose names are lazy descriptors on the class -- takes the whole
     ; attribute protocol, as `obj.name` does; tp_getattr alone handed back
     ; the descriptor itself.  CPython's import_from is PyObject_GetAttr.
+    ; sys.modules may hold anything at all, a number included, and a number
+    ; has no ob_type to read: it takes the attribute protocol too.
+    V_TEST_PTR rdi, rcx
+    ja .if_any_object
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel module_type]
     cmp rax, rcx
     je .if_plain_module
-    V_TEST_PTR rdi, rcx
-    ja .if_plain_module
+.if_any_object:
     extern obj_getattr_opt
     call obj_getattr_opt
     ERR_PENDING_JUMP
@@ -291,9 +296,11 @@ DEF_FUNC op_import_from, IF2_FRAME
 .if_try_submodule:
     ; Submodule fallback: construct "<pkg_name>.<attr_name>" and try importing
     ; Get module's __name__ from its dict
+    ; Only a module can have one; whatever else sys.modules held has no
+    ; mod_dict field to read.
     mov rdi, [rbp - IF2_MOD]
-    mov rdi, [rdi + PyModuleObject.mod_dict]
-    test rdi, rdi
+    call import_module_dict
+    test rax, rax
     jz .if_error
 
     ; The attribute is not there, so it may be a SUBMODULE the package's own

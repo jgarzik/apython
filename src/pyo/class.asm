@@ -706,10 +706,10 @@ DEF_FUNC instance_repr_default, IRD_FRAME
     mov rsi, rax
     mov rdx, -1                 ; direct slot read (skip metaclass __getattribute__/__getattr__)
     call type_getattr_meta      ; err: 0 is absent (no user hooks invoked)
-    V_TEST_PTR rax, rdx
-    ja .ird_name_none
     test rax, rax
     jz .ird_have_name
+    V_TEST_PTR rax, rdx
+    ja .ird_name_none
     lea rcx, [rel str_type]
     cmp [rax + PyObject.ob_type], rcx
     je .ird_have_name
@@ -729,10 +729,10 @@ DEF_FUNC instance_repr_default, IRD_FRAME
     mov rsi, rax
     mov rdx, -1                 ; direct slot read (skip metaclass __getattribute__/__getattr__)
     call type_getattr_meta      ; err: 0 is absent (no user hooks invoked)
-    V_TEST_PTR rax, rdx
-    ja .ird_mod_none
     test rax, rax
     jz .ird_have_mod
+    V_TEST_PTR rax, rdx
+    ja .ird_mod_none
     lea rcx, [rel str_type]
     cmp [rax + PyObject.ob_type], rcx
     je .ird_have_mod
@@ -1050,8 +1050,6 @@ DEF_FUNC_LOCAL tc_winner_metatype, TWM_FRAME
     mov rbx, [rdi + 8]                  ; the bases tuple
     V_TEST_PTR rbx, rax
     ja .twm_done
-    test rbx, rbx
-    jz .twm_done
     mov rax, [rbx + PyObject.ob_type]
     lea rcx, [rel tuple_type]
     cmp rax, rcx
@@ -1068,8 +1066,6 @@ DEF_FUNC_LOCAL tc_winner_metatype, TWM_FRAME
     mov rcx, [rcx + rax*8]
     V_TEST_PTR rcx, rdx
     ja .twm_next
-    test rcx, rcx
-    jz .twm_next
     mov rcx, [rcx + PyObject.ob_type]
     ; A base that is not a class at all has no metatype to elect: its type
     ; is str or NoneType, and electing that CALLED it -- `type("X", ("a",),
@@ -1447,7 +1443,6 @@ DEF_FUNC type_call
     cmp rcx, rdi
     jne .new_found
     DECREF_V rax, rdx
-    jmp .new_not_found
 
 .new_not_found:
     ; An int subclass carries its value inline, so it cannot come from

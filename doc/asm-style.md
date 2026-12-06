@@ -301,6 +301,10 @@ lea rdi, [rel exc_TypeError_type]
 cmp byte [rel rt_threaded], 0
 ```
 
+The one exception is the dispatch jump inside `DISPATCH`, which indexes
+`opcode_table` by absolute address. Lint rejects an absolute reference in any
+`.asm` file.
+
 Address per-thread state through `gs`, or through `r15` in a handler:
 
 ```nasm
@@ -388,6 +392,11 @@ operands must be distinct registers.
 Every int64 that becomes a `Value` goes through `V_PACK_I64`, `VPUSH_INT`, or
 `val_from_i64`. Use `V_INT(n)` for a compile-time constant.
 
+`V_TEST_PTR` takes NULL to its `ja` label along with every immediate, so a
+`test v, v` / `jz` after it never branches; lint rejects one. When NULL
+belongs at a different label, or is the common answer, test for it before
+`V_TEST_PTR`.
+
 ### Reference counting
 
 | Macro | Use when |
@@ -468,7 +477,7 @@ These load `rax` only; write the epilogue and `ret` yourself.
 
 | Macro | Purpose |
 |-------|---------|
-| `DISPATCH`, `DISPATCH_S1` | Decode and jump to the next handler in State 0, or State 1 with the top of stack in `r14`. Clobbers `rax`, `rcx`, `rdx` |
+| `DISPATCH`, `DISPATCH_S1` | Decode and jump to the next handler in State 0, or State 1 with the top of stack in `r14`. Clobbers `rax`, `rcx` |
 | `DISPATCH_SKIP n`, `DISPATCH_S1_SKIP n` | The same, skipping `n` inline `CACHE` words |
 | `LOAD_CO_NAMES reg` | Load the running code object's `co_names` |
 | `FLOAT_PAIR_OR_DEOPT lbl`, `INT_PAIR_OR_DEOPT lbl`, `STR_PAIR_OR_DEOPT l, r, lbl` | Guard both operands of a specialized binary handler; branch to deopt otherwise |
@@ -498,6 +507,12 @@ These load `rax` only; write the epilogue and `ret` yourself.
 `COLD_BEGIN` and `COLD_END` bracket rarely-run code and move it to
 `.text.unlikely`. Enter with a `jcc` from the hot path and leave with an
 explicit `jmp` back; nothing may fall through either boundary.
+
+Cold blocks do not nest. `COLD_END` returns to the file's section, not to an
+enclosing block, and macros such as `V_PACK_I64` and the refcount macros
+open a cold block of their own. Using one inside `COLD_BEGIN`/`COLD_END` is
+an assembly error; put the cold arm in a function, or branch back to the hot
+section first.
 
 A macro that switches sections uses the bracketed `[section ...]` primitive
 and returns with `__?SECT?__`, so it works in any code section. Never
@@ -576,16 +591,21 @@ Prefer the shorter encoding when it is equivalent:
 | `mov eax, 5` | `mov rax, 5` | A 32-bit write zero-extends |
 | `mov edi, edi` | `and rdi, 0xffffffff` | Same zero-extension |
 | `lea` | `shl` + `add` | Preserves flags |
+| `cmp reg, symbol` | `lea tmp, [rel symbol]` + `cmp reg, tmp` | One instruction, no scratch; an address is a 32-bit immediate |
 
 Lint enforces the first four. When live flags require the longer form,
 annotate the line with `; lint: flags` and name the live flag.
+
+Lint also rejects a `jmp` or `jcc` whose target is the next instruction.
+Delete the jump when the code after it moves away.
 
 ## SIMD
 
 The floor is x86-64-v2 with no runtime `cpuid` dispatch. Vector code is SSE2.
 Past SSE2 the tree uses only `roundsd`, `popcnt`, and `tzcnt` on a value known
-to be nonzero. No AVX. `tests/binary_probe.py` rejects any other instruction;
-allowing one raises the floor and is a decision made in `ISA_ALLOWED` there.
+to be nonzero. No AVX. `tests/binary_probe.py` rejects any other instruction.
+[x86-64.md](x86-64.md) says which instructions the floor admits and how one
+joins `ISA_ALLOWED`.
 
 - Use `movdqu`, never `movdqa`. Heap buffers are not 16-byte aligned.
 - Run the vector loop only while `len >= 16`; finish with a scalar tail and

@@ -853,8 +853,6 @@ DEF_FUNC %1, SB_FRAME
 
     V_TEST_PTR rdi, rax
     ja %%try_other              ; an immediate holds no slot of its own
-    test rdi, rdi
-    jz %%try_other
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_as_number]
     test rax, rax
@@ -1988,7 +1986,6 @@ DEF_FUNC type_install_slots, TIS_FRAME
     jz .store
     mov rax, [rbx + SlotEntry.offset]
     mov rdx, [rcx + rax]
-    jmp .store
 
     ;; .store -- rdx is this ENTRY's answer for the slot.  Several entries can
     ;; name the same slot -- __setattr__ and __delattr__ both drive
@@ -2077,7 +2074,6 @@ DEF_FUNC type_install_slots, TIS_FRAME
     mov rbx, [rbp - TIS_ENTRY]
     mov rcx, [rbx + SlotEntry.offset]
     mov [rax + rcx], rdx
-    jmp .skip
 
 .skip:
     add rbx, SlotEntry_size

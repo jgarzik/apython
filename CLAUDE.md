@@ -16,6 +16,7 @@ Python 3.12 bytecode VM and self-hosted source compiler in x86-64 NASM assembly
 |-----|-----------|
 | [DESIGN.md](DESIGN.md) | Working on the VM, threading, GC, slots, dicts, or compiler, or debugging a subtle runtime trap |
 | [doc/asm-style.md](doc/asm-style.md) | Writing or editing any `.asm` or `.inc` file: macro API, alignment, register safety, lint |
+| [doc/x86-64.md](doc/x86-64.md) | Tuning hot code: the x86-64-v2 floor, instruction selection, layout, and how to measure a change |
 | [doc/valuebox.md](doc/valuebox.md) | Touching the NaN-boxed `Value` representation or integer boxing |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Running gates, diagnostic builds, debugging, adding tests, measuring |
 | [doc/roadmap.md](doc/roadmap.md) | Picking work or checking conformance and benchmark gaps |

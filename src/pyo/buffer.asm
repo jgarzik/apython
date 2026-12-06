@@ -46,8 +46,6 @@ global PyObject_CheckBuffer
 DEF_FUNC_BARE PyObject_CheckBuffer
     V_TEST_PTR rdi, rax
     ja .no
-    test rdi, rdi
-    jz .no
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_as_buffer]
     test rax, rax
@@ -150,8 +148,6 @@ DEF_FUNC PyObject_GetBuffer, OGB_FRAME
     mov qword [rsi + Py_buffer.obj], 0
     V_TEST_PTR rdi, rax
     ja .ogb_not_buf
-    test rdi, rdi
-    jz .ogb_not_buf
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_as_buffer]
     test rax, rax

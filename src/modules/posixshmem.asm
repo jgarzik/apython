@@ -47,8 +47,6 @@ DEF_FUNC_LOCAL psh_str_arg, 8           ; + 1 push = 16-aligned
     push rbx
     V_TEST_PTR rdi, rax
     ja .bad_type
-    test rdi, rdi
-    jz .bad_type
     mov rbx, rdi
     mov rax, [rbx + PyObject.ob_type]
     lea rcx, [rel str_type]

@@ -174,8 +174,6 @@ DEF_FUNC weakref_slot_get, WSG_FRAME
     push rbx
     V_TEST_PTR rdi, rax
     ja .wsg_none                ; an immediate has no weak references
-    test rdi, rdi
-    jz .wsg_none
     mov rbx, rdi
     WR_LOCK
     mov rdi, rbx
@@ -951,8 +949,6 @@ DEF_FUNC_LOCAL ref_richcompare, RC_FRAME
 .eq_or_ne:
     V_TEST_PTR rsi, rax
     ja .rc_notimpl
-    test rsi, rsi
-    jz .rc_notimpl
     mov rdi, [rsi + PyObject.ob_type]
     lea rsi, [rel weakref_type]
     cmp rdi, rsi
@@ -1738,8 +1734,6 @@ DEF_FUNC_LOCAL wr_getweakrefcount_func, 8     ; + 1 push = 16, 16-aligned
     mov rdi, [rdi]
     V_TEST_PTR rdi, rax
     ja .zero
-    test rdi, rdi
-    jz .zero
     mov rbx, rdi
     WR_LOCK
     mov rdi, rbx
@@ -1791,8 +1785,6 @@ DEF_FUNC_LOCAL wr_getweakrefs_func, WGR_FRAME
     mov r12, [rdi]
     V_TEST_PTR r12, rax
     ja .empty
-    test r12, r12
-    jz .empty
     xor edi, edi
     call list_new
     mov [rbp - WGR_RES], rax
@@ -2280,8 +2272,6 @@ DEF_FUNC_LOCAL proxy_unwrap, 8
     mov rbx, rdi
     V_TEST_PTR rdi, rax
     ja .pu_keep
-    test rdi, rdi
-    jz .pu_keep
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel proxy_type]
     cmp rax, rcx
@@ -2855,10 +2845,10 @@ END_FUNC proxy_binop_common
 DEF_FUNC_BARE_LOCAL proxy_get_nb
     V_TEST_INT_M rdi, rax
     jae .pgn_int
-    V_TEST_PTR rdi, rax
-    ja .pgn_float
     test rdi, rdi
     jz .pgn_null
+    V_TEST_PTR rdi, rax
+    ja .pgn_float
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_as_number]
     ret

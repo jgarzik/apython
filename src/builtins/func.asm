@@ -710,8 +710,6 @@ DEF_FUNC builtin_func_richcompare
 .bfrc_chk:
     V_TEST_PTR rsi, rax
     ja .bfrc_notimpl
-    test rsi, rsi
-    jz .bfrc_notimpl
     mov rax, [rsi + PyObject.ob_type]
     lea rcx, [rel builtin_func_type]
     cmp rax, rcx
@@ -962,8 +960,6 @@ DEF_FUNC type_stamp_methods, TSM_FRAME
     mov rax, [rax + DictEntry.value]
     V_TEST_PTR rax, r9
     ja .tsm_next                ; an immediate is not a method
-    test rax, rax
-    jz .tsm_next
     extern getset_descr_type
     lea r9, [rel getset_descr_type]
     cmp [rax + PyObject.ob_type], r9

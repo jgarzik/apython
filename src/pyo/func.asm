@@ -1734,7 +1734,6 @@ DEF_FUNC func_getattr
 
 .return_globals:
     mov rax, [rbx + PyFuncObject.func_globals]
-    jmp .return_or_none
 
 .return_or_none:
     test rax, rax
@@ -1794,8 +1793,6 @@ DEF_FUNC func_getattr
     mov rax, [rax]
     V_TEST_PTR rax, rcx
     ja .doc_unlock_none
-    test rax, rax
-    jz .doc_unlock_none
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel str_type]
     cmp rcx, rdx

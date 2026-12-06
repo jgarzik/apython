@@ -1491,7 +1491,6 @@ DEF_FUNC fileobj_getattr
     lea rdi, [rel fileobj_readline]
     CSTRING rsi, "readline"
     call builtin_func_new
-    jmp .bind_method
 
 .bind_method:
     ; Create bound method: method_new(func, self)

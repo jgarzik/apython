@@ -270,16 +270,11 @@ DEF_FUNC eval_frame
     ; Check for generator resume (instr_ptr != 0 means resume)
     mov rbx, [r12 + PyFrame.instr_ptr]
     test rbx, rbx
-    jnz .eval_resume
+    jnz .eval_resume            ; out of line, below the dispatch
 
     ; Normal entry: start from co_code beginning
     lea rbx, [rax + PyCodeObject.co_code]
     mov r13, [r12 + PyFrame.stack_base]
-    jmp .eval_setup_consts
-
-.eval_resume:
-    ; Generator resume: use saved IP and stack pointer
-    mov r13, [r12 + PyFrame.stack_ptr]
 
 .eval_setup_consts:
     ; Derive the co_consts / co_names item pointers
@@ -401,7 +396,36 @@ DEF_FUNC eval_frame
     mov [r12 + PyFrame.disp_ip], rbx
     mov [r12 + PyFrame.disp_sp], r13
     cmp byte [r15 + ThreadState.throw_pending], 0
-    je .no_throw
+    jne .throw_resume           ; out of line, below the dispatch
+
+%ifdef EXC_STRICT
+    ; A frame entered from C starts with nothing pending, or "0 AND an
+    ; exception pending" cannot be read as a failure anywhere beneath it.
+    cmp qword [r15 + ThreadState.current_exception], 0
+    je .exc_strict_ok
+    ud2
+.exc_strict_ok:
+%endif
+    ; The 'call' event.  Here rather than earlier because the frame's globals
+    ; and eval_base_rsp are in place by now, so a raise from the trace
+    ; function unwinds through this frame and sys._getframe() inside the
+    ; tracer sees it.  systrace_call is a load and a branch when nothing is
+    ; set.
+    cmp qword [r15 + ThreadState.systrace_any], 0
+    je .no_trace_call
+    extern systrace_call
+    call systrace_call
+    test eax, eax
+    js .trace_call_raised
+.no_trace_call:
+    ; Its own dispatch, as every handler has: falling into eval_dispatch ran
+    ; that function's alignment padding on every frame entry.
+    DISPATCH
+
+.eval_resume:
+    ; Generator resume: use saved IP and stack pointer
+    mov r13, [r12 + PyFrame.stack_ptr]
+    jmp .eval_setup_consts
 
 .throw_resume:
     mov byte [r15 + ThreadState.throw_pending], 0
@@ -437,8 +461,6 @@ DEF_FUNC eval_frame
     jmp eval_exception_unwind
 
 .eval_recursion_error:
-    ; Out of line: this must not sit between the throw_pending test and
-    ; .throw_resume, or every generator throw falls into it.
     mov [r12 + PyFrame.disp_ip], rbx
     mov [r12 + PyFrame.disp_sp], r13
     ; CPython refuses the call before the frame exists, so its traceback ends
@@ -453,29 +475,6 @@ DEF_FUNC eval_frame
     mov [r12 + PyFrame.disp_ip], rbx
     mov [r12 + PyFrame.disp_sp], r13
     jmp eval_exception_unwind
-
-.no_throw:
-%ifdef EXC_STRICT
-    ; A frame entered from C starts with nothing pending, or "0 AND an
-    ; exception pending" cannot be read as a failure anywhere beneath it.
-    cmp qword [r15 + ThreadState.current_exception], 0
-    je .exc_strict_ok
-    ud2
-.exc_strict_ok:
-%endif
-    ; The 'call' event.  Here rather than earlier because the frame's globals
-    ; and eval_base_rsp are in place by now, so a raise from the trace
-    ; function unwinds through this frame and sys._getframe() inside the
-    ; tracer sees it.  systrace_call is a load and a branch when nothing is
-    ; set.
-    cmp qword [r15 + ThreadState.systrace_any], 0
-    je .no_trace_call
-    extern systrace_call
-    call systrace_call
-    test eax, eax
-    js .trace_call_raised
-.no_trace_call:
-    ; Fall through to eval_dispatch
 END_FUNC eval_frame
 
 ;; ============================================================================
@@ -490,14 +489,13 @@ END_FUNC eval_dispatch
 ;; ============================================================================
 ;; eval_hook_thunk(rax=opcode, ecx=arg, rbx=ip, r12=frame, r13=sp) -> noreturn
 ;;
-;; opcode_trace_table has all 256 entries pointing here, so an interpreter-wide
-;; hook costs one store to opcode_dispatch_table and NOTHING at all when it is
-;; off: DISPATCH already loads through that pointer, at all 222 of its
-;; expansions, and has since `-t` needed somewhere to interpose.  A
-;; `cmp [rel tracing]` inside DISPATCH would have added a second conditional
-;; branch at every one of those sites, against a design that spends a BTB
-;; entry per site on the indirect jump precisely so each predicts its own
-;; successor.
+;; While a hook is set, all 256 opcode_table entries point here, so an
+;; interpreter-wide hook costs NOTHING at all when it is off: DISPATCH indexes
+;; the same table either way.  A `cmp [rel tracing]` inside DISPATCH would
+;; have added a second conditional branch at every one of its expansions,
+;; against a design that spends a BTB entry per site on the indirect jump
+;; precisely so each predicts its own successor.  The handler itself is
+;; reached through opcode_table_real, the copy eval_hooks_set keeps.
 ;;
 ;; The mask selects opcode printing, trace events, and fault snapshots.
 ;; rax holds the opcode and ecx the argument, exactly
@@ -644,7 +642,7 @@ DEF_FUNC_BARE eval_hook_thunk
 .eht_done:
     pop rcx
     pop rax
-    lea rdx, [rel opcode_table]
+    lea rdx, [rel opcode_table_real]
     jmp [rdx + rax*8]
 END_FUNC eval_hook_thunk
 
@@ -708,12 +706,9 @@ DEF_FUNC_BARE eval_return
     mov [r15 + ThreadState.handled_exception], rcx
     mov qword [rsp + 8], 0      ; the pad, standing in for "nothing to release"
     cmp dword [r12 + PyFrame.exc_depth], 0
-    jne .er_exc_own
+    jne .er_exc_own             ; out of line, past the function's exits
     mov qword [r12 + PyFrame.exc_state], 0
     mov [rsp + 8], r11          ; the count this frame's entry took, given back
-    jmp .er_exc_done            ; below, once the caller's state is whole
-.er_exc_own:
-    mov [r12 + PyFrame.exc_state], r11
 .er_exc_done:
 
     pop rcx
@@ -775,6 +770,12 @@ DEF_FUNC_BARE eval_return
     add rsp, 8                  ; the poisoned return slot the handler pushed
     extern eval_inline_resume
     jmp eval_inline_resume
+
+.er_exc_own:
+    ; The frame owns an exception-state slot (a generator's): the count
+    ; stays with it, and the pad keeps the 0 written above.
+    mov [r12 + PyFrame.exc_state], r11
+    jmp .er_exc_done
 END_FUNC eval_return
 
 ;; ============================================================================
@@ -1554,8 +1555,7 @@ DEF_FUNC_BARE_LOCAL op_extended_arg
     movzx edx, byte [rbx+1]   ; next arg
     or ecx, edx               ; combine args
     add rbx, 2                 ; advance past next instruction
-    mov rdx, [rel opcode_dispatch_table]
-    jmp [rdx + rax*8]         ; dispatch with combined arg in ecx
+    _DISPATCH_JMP              ; dispatch with combined arg in ecx
 END_FUNC op_extended_arg
 
 ;; ============================================================================
@@ -1589,32 +1589,19 @@ DEF_FUNC_BARE_LOCAL op_extended_arg_s1
     movzx edx, byte [rbx + 1]
     or ecx, edx
     add rbx, 2
-    mov rdx, [rel opcode_dispatch_table_s1]
-    jmp [rdx + rax*8]
+    _DISPATCH_JMP_S1
 END_FUNC op_extended_arg_s1
 
 ;; ============================================================================
 ;; Read-mostly hot interpreter globals (co-located on one 64-byte cache line)
 ;;
-;; Every opcode dispatch, inline cache, OBJ_LOCK fast path, and call/frame
-;; entry reads one or more of these words, and none is written during normal
-;; execution.  Packing them on one dedicated 64B line keeps all six resident
-;; in a single L1D line with zero false sharing against writable globals.
+;; Every inline cache, OBJ_LOCK fast path, and call/frame entry reads one or
+;; more of these words, and none is written during normal execution.  Packing
+;; them on one dedicated 64B line keeps them resident in a single L1D line
+;; with zero false sharing against writable globals.
 ;; ============================================================================
 section .data
 align 64
-
-; What DISPATCH jumps through.  Normally the real table; `-t` and
-; sys.settrace point it at opcode_trace_table instead, which is how a hook
-; reaches handlers that dispatch inline -- which is all of them.
-; eval_hooks_set, in src/systrace.asm, is what writes here.
-global opcode_dispatch_table
-opcode_dispatch_table: dq opcode_table
-
-; State-1 (TOS cached in r14) dispatch table pointer; toggled alongside
-; opcode_dispatch_table by eval_hooks_set in src/systrace.asm.
-global opcode_dispatch_table_s1
-opcode_dispatch_table_s1: dq opcode_table_s1
 
 ; Bits 0 and 1 select -t and sys.settrace. Bits 2 and 3 select fault snapshots
 ; for installed signal handlers and the native watchdog respectively.
@@ -1635,20 +1622,13 @@ builtins_dict_global:  dq 0
 ; worker thread or foreign callback closure is admitted.
 global rt_threaded
 rt_threaded:           db 0
-                       times 23 db 0   ; pad read-mostly line to 64 bytes
+                       times 39 db 0   ; pad read-mostly line to 64 bytes
 
+; The table DISPATCH indexes.  Each entry names its handler until a hook is
+; set; eval_hooks_set, in src/systrace.asm, then points all 256 at
+; eval_hook_thunk and keeps the handlers in opcode_table_real, which is how a
+; hook reaches handlers that dispatch inline -- which is all of them.
 align 64
-; 256 identical entries: the thunk reads the opcode out of rax, so it does not
-; need one entry per opcode to know which it is.
-global opcode_trace_table
-opcode_trace_table:
-    times 256 dq eval_hook_thunk
-
-align 64
-global opcode_trace_table_s1
-opcode_trace_table_s1:
-    times 256 dq eval_s1_hook_thunk
-
 global opcode_table
 opcode_table:
     dq op_cache              ; 0   = CACHE
@@ -1916,8 +1896,10 @@ opcode_table:
 ; to some two hundred targets from a single indirect jump -- and opcode_table
 ; stays the only place a handler is named.
 ;
-; The stubs need not consult opcode_dispatch_table: while a trace hook is
-; set, opcode_dispatch_table_s1 is opcode_trace_table_s1 and no stub runs.
+; While a trace hook is set every opcode_table_s1 entry is
+; eval_s1_hook_thunk and no stub is dispatched to.  A thread already inside a
+; stub when another thread sets the hook jumps to eval_hook_thunk with r14
+; spilled, which is exactly what eval_s1_hook_thunk does.
 %macro S1_SPILL 1-2
 %if %0 == 2
   %assign %%last %2
@@ -2048,6 +2030,15 @@ section .bss
 alignb 64
 global main_tstate
 main_tstate: resb ThreadState_size
+
+; The handlers opcode_table and opcode_table_s1 named before the first hook
+; was set.  eval_hooks_set (src/systrace.asm) fills these once, restores the
+; live tables from them, and eval_hook_thunk reaches the real handler here.
+alignb 64
+global opcode_table_real
+opcode_table_real:    resq 256
+global opcode_table_s1_real
+opcode_table_s1_real: resq 256
 
 section .text.hot
 ;; ============================================================================

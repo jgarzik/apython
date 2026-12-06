@@ -447,7 +447,6 @@ DEF_FUNC code_addr2location_at, A2C_FRAME
     mov r13d, ecx
     dec r13d
     push rax                                    ; the end-line delta
-    jmp .a2c_check_long
 
 .a2c_check_long:
     cmp rsi, r10

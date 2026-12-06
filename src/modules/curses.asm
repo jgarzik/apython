@@ -359,10 +359,10 @@ global curses_ch_arg
 DEF_FUNC curses_ch_arg, 8
     push rbx
     mov rbx, rdi
-    V_TEST_PTR rdi, rax
-    ja .is_int
     test rdi, rdi
     jz .bad_type
+    V_TEST_PTR rdi, rax
+    ja .is_int
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx
@@ -469,8 +469,6 @@ DEF_FUNC curses_bytes_or_str, 8
     mov rbx, rdi
     V_TEST_PTR rdi, rax
     ja .bad_type
-    test rdi, rdi
-    jz .bad_type
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx

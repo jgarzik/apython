@@ -1069,7 +1069,6 @@ DEF_FUNC slice_type_call, 8            ; 1 push, so rsp is 16-aligned
     mov rsi, [rbx + 8]         ; args[1] = stop Value
     mov rdx, [rbx + 16]        ; args[2] = step Value
     call slice_new
-    jmp .stc_done
 
 .stc_done:
     pop rbx

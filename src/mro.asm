@@ -81,8 +81,6 @@ END_FUNC type_mro_next
 DEF_FUNC_BARE type_check_is_class
     V_TEST_PTR rdi, rax
     ja .tc_no
-    test rdi, rdi
-    jz .tc_no
     mov rax, [rdi + PyObject.ob_type]
     extern type_type
     lea rcx, [rel type_type]
@@ -797,8 +795,6 @@ DEF_FUNC mro_internal, MI_FRAME
     mov rdi, [rax + rcx*8]
     V_TEST_PTR rdi, rdx
     ja .mi_non_class
-    test rdi, rdi
-    jz .mi_non_class
     mov rax, [rdi + PyObject.ob_type]
     test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
     jz .mi_non_class

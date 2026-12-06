@@ -229,8 +229,6 @@ DEF_FUNC_LOCAL dbm_parse_datum, DPD_FRAME
     mov [rbp - DPD_MSG], rsi
     V_TEST_PTR rdi, rax
     ja .bad_type
-    test rdi, rdi
-    jz .bad_type
 
     mov rbx, rdi
     mov rax, [rbx + PyObject.ob_type]
@@ -619,8 +617,6 @@ DEF_FUNC_LOCAL dbm_contains, DCON_FRAME
 
     V_TEST_PTR rsi, rax
     ja .bad_key
-    test rsi, rsi
-    jz .bad_key
 
     mov rdi, rsi
     mov rax, [rdi + PyObject.ob_type]
@@ -1187,8 +1183,6 @@ DEF_FUNC_LOCAL dbm_open_fn, DOP_FRAME
     mov rbx, [rdi + 8]
     V_TEST_PTR rbx, rax
     ja .bad_flags_type
-    test rbx, rbx
-    jz .bad_flags_type
     mov rax, [rbx + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx

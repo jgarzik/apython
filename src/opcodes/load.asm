@@ -37,8 +37,8 @@ extern property_type
 extern property_descr_get
 extern int_type
 extern float_type
-extern opcode_dispatch_table
-
+extern opcode_table
+extern opcode_table_s1
 ; --- Named frame-layout constants ---
 
 ; op_load_attr frame layout (DEF_FUNC op_load_attr, LA_FRAME)
@@ -1308,7 +1308,7 @@ DEF_FUNC op_load_attr, LA_FRAME
     mov rdi, [rax + PyStaticMethodObject.sm_callable]
     push rdi                   ; save unwrapped func
     push rdi                   ; twice: rsp stays 16-byte aligned
-    call obj_incref            ; INCREF unwrapped func
+    INCREF_V_VM rdi, rax       ; a Value: staticmethod(5) wraps a number
 
     ; DECREF wrapper
     mov rdi, [rbp - LA_ATTR]
@@ -1742,8 +1742,6 @@ DEF_FUNC unbound_local_raise, ULR_FRAME
     mov rax, [rax + rcx*8]
     V_TEST_PTR rax, rdx
     ja .ulr_no_name
-    test rax, rax
-    jz .ulr_no_name
     mov [rbp - ULR_NAME], rax
     lea rsi, [rax + PyStrObject.data]
     jmp .ulr_have_name
@@ -2085,7 +2083,6 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     DECREF_V_VM rdi, rsi
     cmp qword [rbp - LSA_BIND], 0
     je .lsa_declared_raised
-    jmp .lsa_via_getattr
 
 .lsa_via_getattr:
     DUNDER_EXC_SAVE [rbp - LSA_SAVEDEXC]
@@ -2351,7 +2348,7 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     mov [rbp - LSA_ATTR], rcx
     push rax                       ; save the wrapper
     mov rdi, rcx
-    call obj_incref                ; we now own the callable
+    INCREF_V_VM rdi, rax           ; we now own the callable, a Value
     pop rdi                        ; the wrapper
     call obj_decref
     mov rdi, [rbp - LSA_SELF]
@@ -2418,7 +2415,6 @@ DEF_FUNC op_load_super_attr, LSA_FRAME
     VPUSH_PTR rax
     mov rax, [rbp - LSA_BIND]
     VPUSH_PTR rax
-    jmp .lsa_done
 
 .lsa_done:
     ; Skip 1 CACHE entry = 2 bytes
@@ -2515,10 +2511,10 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     mov qword [rbp - GA_FROMINST], 0
 
     ; The type to look in, and whether the object is a real pointer.
-    V_TEST_PTR rdi, rax
-    ja .ga_immediate
     test rdi, rdi
     jz .ga_none
+    V_TEST_PTR rdi, rax
+    ja .ga_immediate
     mov rax, [rdi + PyObject.ob_type]
     mov [rbp - GA_TYPE], rax
     jmp .ga_try_getattr

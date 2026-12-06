@@ -699,8 +699,6 @@ END_FUNC marshal_count_ok
 DEF_FUNC_LOCAL marshal_require_str
     V_TEST_PTR rdi, rax
     ja .mrs_bad
-    test rdi, rdi
-    jz .mrs_bad
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx
@@ -716,8 +714,6 @@ END_FUNC marshal_require_str
 DEF_FUNC_LOCAL marshal_require_bytes
     V_TEST_PTR rdi, rax
     ja .mrb_bad
-    test rdi, rdi
-    jz .mrb_bad
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel bytes_type]
     cmp rax, rcx
@@ -733,8 +729,6 @@ END_FUNC marshal_require_bytes
 DEF_FUNC_LOCAL marshal_require_tuple
     V_TEST_PTR rdi, rax
     ja .mrt_bad
-    test rdi, rdi
-    jz .mrt_bad
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel tuple_type]
     cmp rax, rcx
@@ -906,7 +900,6 @@ DEF_FUNC_LOCAL marshal_read_object, MRO_FRAME
     lea rdi, [rel marshal_err_unknown]
     mov esi, MARSHAL_ERR_BAD
     call marshal_fail
-    jmp mdo_soft_fail
 
 ;--------------------------------------------------------------------------
 ; mfinish: common epilogue for marshal_read_object

@@ -640,8 +640,6 @@ DEF_FUNC builtin_ord, ORD_FRAME
     mov [rbp - ORD_ARG], rax
     V_TEST_PTR rax, r11          ; args[0] a pointer?
     ja .ord_type_error
-    test rax, rax
-    jz .ord_type_error
 
     mov rdi, rax                   ; args[0] payload
 
@@ -812,8 +810,6 @@ DEF_FUNC builtin_chr, BC_FRAME
     ; that is not a number at all.
     V_TEST_PTR rdi, rax
     ja .chr_have_value
-    test rdi, rdi
-    jz .chr_have_value
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel int_type]
     cmp rax, rcx

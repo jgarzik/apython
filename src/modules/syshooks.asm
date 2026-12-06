@@ -466,8 +466,6 @@ DEF_FUNC sys_unraisablehook_func, UNH_FRAME
     mov rdi, [rdi]
     V_TEST_PTR rdi, rax
     ja .suh_done
-    test rdi, rdi
-    jz .suh_done
     mov [rbp - UNH_EXC], rdi
     mov [rbp - UNH_ARG], rdi
 

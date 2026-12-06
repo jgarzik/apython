@@ -29,7 +29,7 @@ extern dict_set_steal_v
 extern instance_setattr
 extern member_descr_type
 extern unbound_local_raise
-extern opcode_dispatch_table
+extern opcode_table
 extern type_lookup_cached
 extern rbt_append_cstr
 extern attr_may_be_data_descr

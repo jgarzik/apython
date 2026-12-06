@@ -30,7 +30,8 @@
 %include "opcodes.inc"
 section .text.hot
 
-extern opcode_dispatch_table
+extern opcode_table
+extern opcode_table_s1
 extern obj_decref
 extern list_iter_type
 extern range_iter_type
@@ -288,8 +289,7 @@ DEF_FUNC_BARE op_store_subscr_list_int
     mov rdi, [r13 - 16]             ; the container Value
     V_TEST_PTR rdi, rdx
     ja .ssl_deopt
-    lea rdx, [rel list_type]
-    cmp [rdi + PyObject.ob_type], rdx
+    cmp qword [rdi + PyObject.ob_type], list_type
     jne .ssl_deopt
 
     V_TO_I64 rax
@@ -438,29 +438,22 @@ END_FUNC op_unpack_sequence_two_tuple
 ;; ============================================================================
 DEF_FUNC_BARE op_for_iter_range_store_fast
     VPEEK rdi
-    lea rax, [rel range_iter_type]
-    cmp [rdi + PyObject.ob_type], rax
+    cmp qword [rdi + PyObject.ob_type], range_iter_type
     jne .firs_deopt
 
     mov rax, [rdi + PyRangeIterObject.it_current]
-    mov r8, [rdi + PyRangeIterObject.it_stop]
     mov r9, [rdi + PyRangeIterObject.it_step]
 
+    ; A positive step that does not overflow falls straight through.
     test r9, r9
     js .firs_neg_step
-    cmp rax, r8
+    cmp rax, [rdi + PyRangeIterObject.it_stop]
     jge .firs_exhausted
-    jmp .firs_has_value
-.firs_neg_step:
-    cmp rax, r8
-    jle .firs_exhausted
-
 .firs_has_value:
     mov rdx, rax
     add rax, r9
-    jno .firs_no_overflow
-    mov rax, r8
-.firs_no_overflow:
+    jo .firs_overflow
+.firs_advance:
     mov [rdi + PyRangeIterObject.it_current], rax
 
     V_PACK_I64 rdx, rcx
@@ -478,6 +471,15 @@ DEF_FUNC_BARE op_for_iter_range_store_fast
     VPOP rdi
     DECREF_V_LEAF rdi, rsi
     DISPATCH
+
+.firs_neg_step:
+    cmp rax, [rdi + PyRangeIterObject.it_stop]
+    jle .firs_exhausted
+    jmp .firs_has_value
+
+.firs_overflow:
+    mov rax, [rdi + PyRangeIterObject.it_stop]  ; saturate: the next call exhausts
+    jmp .firs_advance
 
 .firs_deopt:
     mov byte [rbx - 2], OP_FOR_ITER

@@ -929,7 +929,6 @@ DEF_FUNC_LOCAL sre_pattern_findall_method, FA_FRAME
 .fa_mg_call:
     lea rdi, [rbp - FA_STATE]
     call sre_substr_from_state_empty
-    jmp .fa_mg_set
 
 .fa_mg_set:
     ; Set tuple[group-1] = (rax, edx)
@@ -951,7 +950,6 @@ DEF_FUNC_LOCAL sre_pattern_findall_method, FA_FRAME
     call list_append_steal    ; err: a list built here is not being sorted
     lea rdi, [rbp - FA_STATE]
     mov rcx, [rdi + SRE_State.str_pos]
-    jmp .fa_advance
 
 .fa_advance:
     ; Advance position past the match.
@@ -1003,7 +1001,6 @@ DEF_FUNC_LOCAL sre_pattern_findall_method, FA_FRAME
     call obj_decref
     lea rdi, [rbp - FA_STATE]
     call sre_state_fini
-    jmp .fa_fail_early
 .fa_fail_early:
     xor eax, eax
     pop r15
@@ -2307,7 +2304,6 @@ DEF_FUNC_LOCAL sre_pattern_split_method, SP_FRAME
     call obj_decref
     lea rdi, [rbp - SP_STATE]
     call sre_state_fini
-    jmp .split_fail_early
 .split_fail_early:
     xor eax, eax
     pop r15
@@ -2478,7 +2474,6 @@ DEF_FUNC sre_pattern_getattr
     lea rdi, [rel sre_pattern_copy_method]
     lea rsi, [rel sp_copy_str]
     call builtin_func_new
-    jmp .ga_bind
 
 .ga_bind:
     ; rax = builtin func from builtin_func_new.  The name (r12) and self
@@ -3164,7 +3159,6 @@ DEF_FUNC_LOCAL sre_scanner_getattr
     lea rdi, [rel sre_scanner_search_method]
     lea rsi, [rel sc_search_str]
     call builtin_func_new
-    jmp .sga_bind
 
 .sga_bind:
     ; The name (r12) and self (rbx) are not needed past method_new, so they

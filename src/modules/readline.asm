@@ -181,8 +181,6 @@ section .text
 DEF_FUNC_LOCAL rl_expect_str
     V_TEST_PTR rdi, rax
     ja .res_bad
-    test rdi, rdi
-    jz .res_bad
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx

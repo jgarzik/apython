@@ -755,8 +755,6 @@ DEF_FUNC asyncio_gather_func, AGF_FRAME
     mov rdi, [rax + rcx*8]
     V_TEST_PTR rdi, rdx
     ja .ag_type_error
-    test rdi, rdi
-    jz .ag_type_error
 
     ; A task or future passed straight in is used as it stands; anything
     ; else is wrapped, which is what CPython's ensure_future does.

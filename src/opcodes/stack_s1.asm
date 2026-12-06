@@ -30,8 +30,8 @@ section .text.hot
 
 extern rt_threaded
 
-extern opcode_dispatch_table
-extern opcode_dispatch_table_s1
+extern opcode_table
+extern opcode_table_s1
 extern eval_return
 extern bool_true
 extern bool_false
@@ -198,11 +198,9 @@ END_FUNC op_jump_forward_s1
 ;; memory stack; arbitrary objects spill r14 and jump to generic handler.
 ;; ============================================================================
 DEF_FUNC_BARE op_pop_jump_if_false_s1
-    lea rax, [rel bool_false]
-    cmp r14, rax
+    cmp r14, bool_false
     je .pjif_s1_jump
-    lea rax, [rel bool_true]
-    cmp r14, rax
+    cmp r14, bool_true
     je .pjif_s1_stay
     cmp r14, [rel v_int_lo]
     jb .pjif_s1_slow
@@ -223,11 +221,9 @@ END_FUNC op_pop_jump_if_false_s1
 ;; op_pop_jump_if_true_s1 (115) -> DISPATCH (tests r14 directly; S1 -> S0)
 ;; ============================================================================
 DEF_FUNC_BARE op_pop_jump_if_true_s1
-    lea rax, [rel bool_true]
-    cmp r14, rax
+    cmp r14, bool_true
     je .pjit_s1_jump
-    lea rax, [rel bool_false]
-    cmp r14, rax
+    cmp r14, bool_false
     je .pjit_s1_stay
     cmp r14, [rel v_int_lo]
     jb .pjit_s1_slow

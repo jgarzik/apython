@@ -1110,8 +1110,6 @@ DEF_FUNC tuple_type_call, TTC_FRAME
     mov rcx, [r12]              ; args[0]
     V_TEST_PTR rcx, rdx
     ja .ttc_build
-    test rcx, rcx
-    jz .ttc_build
     cmp [rcx + PyObject.ob_type], rax
     jne .ttc_build
     INCREF rcx

@@ -328,7 +328,6 @@ DEF_FUNC_LOCAL cg_comp_body, CB2_FRAME
     test rdx, rdx
     jz .not_gen
     mov ecx, CO_ASYNC_GENERATOR
-    jmp .not_gen
 .not_gen:
     test rdx, rdx
     jz .have_flag
@@ -579,8 +578,6 @@ DEF_FUNC_LOCAL cg_comp_clause, CC5_FRAME
     call ast_obj_at
     V_TEST_PTR rax, rcx
     ja .inner_iter_loop
-    test rax, rax
-    jz .inner_iter_loop
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel tuple_type]
     cmp rcx, rdx

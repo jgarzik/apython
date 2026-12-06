@@ -2005,7 +2005,6 @@ DEF_FUNC_BARE bytes_hash_raw
     mov r11, 0x7465646279746573
     xor r11, rdx                    ; v3 = k1 ^ "tedbytes"
 
-align 16
 .bhr_loop8:
     cmp rsi, 8
     jb .bhr_tail

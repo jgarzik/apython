@@ -257,8 +257,6 @@ DEF_FUNC_LOCAL bc_prepare_namespace, BPN_FRAME
     ; matching CPython's "<meta>.__prepare__() must return a mapping, not ...".
     V_TEST_PTR rbx, rcx
     ja .bad_prepare
-    test rbx, rbx
-    jz .bad_prepare
     mov rcx, [rbx + PyObject.ob_type]
     cmp qword [rcx + PyTypeObject.tp_as_mapping], 0
     je .bad_prepare
@@ -550,16 +548,12 @@ BCL_RSP   equ 8 + 40 + BCL_SUB
     ; reach either -- this is the builtin called by hand.
     V_TEST_PTR r13, rax
     ja .bc_func_error
-    test r13, r13
-    jz .bc_func_error
     mov rax, [r13 + PyObject.ob_type]
     lea rcx, [rel func_type]
     cmp rax, rcx
     jne .bc_func_error
     V_TEST_PTR r14, rax
     ja .bc_name_error
-    test r14, r14
-    jz .bc_name_error
     mov rax, [r14 + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx
@@ -604,8 +598,6 @@ BCL_RSP   equ 8 + 40 + BCL_SUB
     mov rdi, [rcx]
     V_TEST_PTR rdi, rax
     ja .bc_meta_have_winner
-    test rdi, rdi
-    jz .bc_meta_have_winner
     mov rdi, [rdi + PyObject.ob_type]
     call bc_normalize_metatype
     mov r8, rdi
@@ -620,10 +612,10 @@ BCL_RSP   equ 8 + 40 + BCL_SUB
     cmp r11, r9
     jge .bc_meta_scan_done
     mov rdi, [r10 + r11*8]
-    V_TEST_PTR rdi, rax
-    ja .bc_meta_scan_imm
     test rdi, rdi
     jz .bc_meta_scan_next
+    V_TEST_PTR rdi, rax
+    ja .bc_meta_scan_imm
     mov rdi, [rdi + PyObject.ob_type]       ; the base's metatype
     jmp .bc_meta_scan_have
 .bc_meta_scan_imm:
@@ -844,8 +836,6 @@ BCL_RSP   equ 8 + 40 + BCL_SUB
     mov rcx, [rbp - BCL_CELL]
     V_TEST_PTR rcx, rdx
     ja .bc_out
-    test rcx, rcx
-    jz .bc_out
     extern cell_type
     lea rdx, [rel cell_type]
     cmp [rcx + PyObject.ob_type], rdx
@@ -1188,10 +1178,10 @@ DEF_FUNC_LOCAL bc_mro_entries, BME_FRAME
     mov rbx, rdi
     mov [rbp - BME_BASES], rsi
 
-    V_TEST_PTR rbx, rax
-    ja .bme_keep                ; non-pointer immediate has no __mro_entries__: keep as-is
     test rbx, rbx
     jz .bme_no
+    V_TEST_PTR rbx, rax
+    ja .bme_keep                ; non-pointer immediate has no __mro_entries__: keep as-is
 
     CSTRING rdi, "__mro_entries__"
     extern str_intern_cstr
@@ -1213,10 +1203,12 @@ DEF_FUNC_LOCAL bc_mro_entries, BME_FRAME
     mov rax, [rbp - BME_BASES]
     mov [rbp - BME_ARG], rax
     mov rdi, [rbp - BME_RES]
+    V_TEST_PTR rdi, rax
+    ja .bme_uncallable          ; an int or a float has no tp_call to read
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_call]
     test rax, rax
-    jz .bme_release
+    jz .bme_uncallable
     lea rsi, [rbp - BME_ARG]
     mov edx, 1
     call rax
@@ -1246,9 +1238,15 @@ DEF_FUNC_LOCAL bc_mro_entries, BME_FRAME
     DECREF_V rcx, rax           ; what it answered may be an immediate
     SET_EXC exc_TypeError_type, "__mro_entries__ must return a tuple"
     jmp .bme_no
-.bme_release:
+.bme_uncallable:
+    ; CPython calls it and reports what the call does: "'int' object is not
+    ; callable".
+    CSTRING rdi, `'\x01' object is not callable`
+    mov rsi, [rbp - BME_RES]
+    extern set_type_error_with_name
+    call set_type_error_with_name
     mov rdi, [rbp - BME_RES]
-    call obj_decref
+    DECREF_V rdi, rcx
     jmp .bme_no
 .bme_clear_and_no:
     ; No __mro_entries__ is not an error: CPython's update_bases keeps such a

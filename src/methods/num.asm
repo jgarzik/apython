@@ -320,8 +320,6 @@ DEF_FUNC_LOCAL itb_order_from_str, OFS_FRAME
     extern str_type
     V_TEST_PTR rdi, rcx
     ja .ofs_not_str
-    test rdi, rdi
-    jz .ofs_not_str
     mov rcx, [rdi + PyObject.ob_type]
     lea rdx, [rel str_type]
     cmp rcx, rdx
@@ -697,8 +695,6 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
 .ifb_have_value:
     V_TEST_PTR rax, rcx
     ja .ifb_convert
-    test rax, rax
-    jz .ifb_convert
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel bytes_type]
     cmp rcx, rdx
@@ -764,8 +760,6 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
     mov rax, [rbp - IFB_CLS]
     V_TEST_PTR rax, rcx
     ja .ifb_plain
-    test rax, rax
-    jz .ifb_plain
     lea rcx, [rel int_type]
     cmp rax, rcx
     je .ifb_plain
@@ -895,8 +889,6 @@ DEF_FUNC_BARE_LOCAL float_self_bits
 .fsb_not_immediate:
     V_TEST_PTR rdi, rax
     ja .fsb_zero                ; an int immediate: 0.0 is as good as anything
-    test rdi, rdi
-    jz .fsb_zero
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel float_type]
     cmp rax, rcx

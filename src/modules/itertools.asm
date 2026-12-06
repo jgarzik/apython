@@ -231,7 +231,6 @@ DEF_FUNC get_iterator_opt, 8            ; 1 pushes, so rsp is 16-aligned
     call rax
     ERR_NULL .iter_failed       ; tp_iter raised
     ; rax = iterator — validate it has iternext
-    jmp .validate_iter
 
 .validate_iter:
     ; rax = iterator object. Validate it has tp_iternext or __next__.
@@ -343,8 +342,6 @@ DEF_FUNC_LOCAL enum_parse_start, 8      ; + 1 push = 16, 16-aligned
     jae .eps_smallint
     V_TEST_PTR rdi, rax
     ja .eps_not_int
-    test rdi, rdi
-    jz .eps_not_int
     mov rbx, rdi
     mov rax, [rbx + PyObject.ob_type]
     lea rcx, [rel int_type]

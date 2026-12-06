@@ -792,8 +792,6 @@ DEF_FUNC_LOCAL complex_pos, CB_FRAME
     ; dicts: `x = +C(1, 2)` bound nothing and reading x back was a NameError.
     V_TEST_PTR rdi, rax
     ja .cp_decline
-    test rdi, rdi
-    jz .cp_decline
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel complex_type]
     cmp rax, rcx

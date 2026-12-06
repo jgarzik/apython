@@ -343,10 +343,10 @@ DEF_FUNC_LOCAL px_arg_str_or_none, PAS_FRAME
     LOAD_NONE rax
     cmp rdi, rax
     je .none
-    V_TEST_PTR rdi, rax
-    ja .bad
     test rdi, rdi
     jz .none
+    V_TEST_PTR rdi, rax
+    ja .bad
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx
@@ -453,10 +453,10 @@ DEF_FUNC_LOCAL px_parser_new, PN_FRAME
     LOAD_NONE rax
     cmp rdi, rax
     je .no_intern
-    V_TEST_PTR rdi, rax
-    ja .bad_intern
     test rdi, rdi
     jz .no_intern
+    V_TEST_PTR rdi, rax
+    ja .bad_intern
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel dict_type]
     cmp rax, rcx
@@ -716,8 +716,6 @@ DEF_FUNC_LOCAL px_parser_child, EC_FRAME
     mov rcx, [rcx + 24]
     V_TEST_PTR rcx, rax
     ja .bad_list
-    test rcx, rcx
-    jz .bad_list
     lea rax, [rel list_type]
     cmp [rcx + PyObject.ob_type], rax
     jne .bad_list
@@ -1338,8 +1336,6 @@ DEF_FUNC_LOCAL px_parse, PP_FRAME
     mov rdi, [rdi + 8]
     V_TEST_PTR rdi, rax
     ja .bad_data
-    test rdi, rdi
-    jz .bad_data
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx

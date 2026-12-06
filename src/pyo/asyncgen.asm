@@ -282,8 +282,6 @@ DEF_FUNC ags_iternext
     ; generator rather than reporting it exhausted.
     V_TEST_PTR rax, rcx
     ja .agsi_passthrough
-    test rax, rax
-    jz .agsi_passthrough
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel async_gen_wrapped_type]
     cmp rcx, rdx
@@ -545,8 +543,6 @@ DEF_FUNC agt_iternext, AGT_FRAME
     ; loop unchanged with ags_state=1 and ag_running_async=1.
     V_TEST_PTR rax, rcx
     ja .agt_out
-    test rax, rax
-    jz .agt_out
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel async_gen_wrapped_type]
     cmp rcx, rdx
@@ -598,8 +594,6 @@ DEF_FUNC agt_iternext, AGT_FRAME
     ; Unwrapped value = inner `await` inside finally: keep ag_running_async=1, ags_state=1.
     V_TEST_PTR rax, rcx
     ja .agt_out
-    test rax, rax
-    jz .agt_out
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel async_gen_wrapped_type]
     cmp rcx, rdx
@@ -858,8 +852,6 @@ DEF_FUNC throw_args_exc, TA_FRAME
     je .classify
     V_TEST_PTR rax, rcx
     ja .bad_tb
-    test rax, rax
-    jz .bad_tb
     mov rcx, [rax + PyObject.ob_type]
     extern traceback_type
     lea rdx, [rel traceback_type]
@@ -875,8 +867,6 @@ DEF_FUNC throw_args_exc, TA_FRAME
     mov rax, [rbp - TA_EXC]
     V_TEST_PTR rax, rcx
     ja .not_an_exception
-    test rax, rax
-    jz .not_an_exception
     mov rcx, [rax + PyObject.ob_type]
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
     jnz .a_class
@@ -991,6 +981,7 @@ END_FUNC throw_args_exc
 
 section .rodata
 aat_name: db "athrow", 0
+agtt_name: db "throw", 0
 aat_deprecated: db "the (type, exc, tb) signature of athrow() is deprecated, use the single-arg signature instead.", 0
 section .bss
 section .text
@@ -1003,8 +994,6 @@ section .text
 DEF_FUNC_LOCAL _agen_check_receiver
     V_TEST_PTR rdi, rcx
     ja .bad
-    test rdi, rdi
-    jz .bad
     mov rcx, [rdi + PyObject.ob_type]
     lea rdx, [rel async_gen_type]
     cmp rcx, rdx
@@ -1114,8 +1103,6 @@ DEF_FUNC_LOCAL ags_send_core, AGSS_FRAME
     mov rax, [rdi]              ; self
     V_TEST_PTR rax, rcx
     ja .agss_receiver
-    test rax, rax
-    jz .agss_receiver
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel async_gen_asend_type]
     cmp rcx, rdx
@@ -1256,8 +1243,6 @@ DEF_FUNC _agt_throw_impl, AGTT_FRAME
     mov rax, [rdi]              ; self
     V_TEST_PTR rax, rcx
     ja .agtt_receiver
-    test rax, rax
-    jz .agtt_receiver
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel async_gen_asend_type]
     cmp rcx, rdx
@@ -1267,6 +1252,18 @@ DEF_FUNC _agt_throw_impl, AGTT_FRAME
     jne .agtt_receiver
 .agtt_ok:
     mov [rbp - AGTT_SELF], rax
+    ; The one argument has to be an exception class or instance, settled
+    ; before any state changes -- gen_throw reads its type without asking.
+    ; With a single argument the answer is the argument itself, borrowed.
+    mov [rbp - AGTT_VAL], rdi
+    add rdi, 8
+    mov esi, 1
+    lea rdx, [rel agtt_name]
+    xor ecx, ecx                ; no deprecated spelling to warn about
+    call throw_args_exc
+    ERR_NULL .agtt_propagate
+    mov rdi, [rbp - AGTT_VAL]
+    mov rax, [rbp - AGTT_SELF]
     mov rcx, [rax + AsyncGenASend.ags_gen]
     mov [rbp - AGTT_GEN], rcx
     mov edx, [rax + AsyncGenASend.ags_state]
@@ -1297,8 +1294,6 @@ DEF_FUNC _agt_throw_impl, AGTT_FRAME
     ; and reaches the caller unchanged (keeping ag_running_async=1, ags_state=1).
     V_TEST_PTR rax, rcx
     ja .agtt_out
-    test rax, rax
-    jz .agtt_out
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel async_gen_wrapped_type]
     cmp rcx, rdx
@@ -1437,8 +1432,6 @@ DEF_FUNC _ags_close_impl
     mov rax, [rdi]
     V_TEST_PTR rax, rcx
     ja .agsc_receiver
-    test rax, rax
-    jz .agsc_receiver
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel async_gen_asend_type]
     cmp rcx, rdx
@@ -1478,8 +1471,6 @@ DEF_FUNC_LOCAL _agen_asend_impl
     mov rax, [rdi]              ; the async generator
     V_TEST_PTR rax, rcx
     ja .receiver
-    test rax, rax
-    jz .receiver
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel async_gen_type]
     cmp rcx, rdx
@@ -2180,8 +2171,6 @@ DEF_FUNC aa_method_throw, 56
     mov rdi, [rdi + 8]          ; exc or exc type
     V_TEST_PTR rdi, rax
     ja .aamt_bad_exc
-    test rdi, rdi
-    jz .aamt_bad_exc
     mov rax, [rdi + PyObject.ob_type]
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
     jz .aamt_inst

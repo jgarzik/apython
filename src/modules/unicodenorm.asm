@@ -987,8 +987,6 @@ DEF_FUNC_LOCAL udn_normalize_body
     mov r10, [rdi + 8]                  ; the string
     V_TEST_PTR rax, rcx
     ja .bad_form
-    test rax, rax
-    jz .bad_form
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel str_type]
     cmp rcx, rdx
@@ -999,8 +997,6 @@ DEF_FUNC_LOCAL udn_normalize_body
 
     V_TEST_PTR r10, rcx
     ja .bad_str
-    test r10, r10
-    jz .bad_str
     mov rcx, [r10 + PyObject.ob_type]
     lea rdx, [rel str_type]
     cmp rcx, rdx
@@ -1369,8 +1365,6 @@ extern str_cp_at
 DEF_FUNC_LOCAL ud_one_codepoint_ext
     V_TEST_PTR rdi, rax
     ja .no
-    test rdi, rdi
-    jz .no
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx

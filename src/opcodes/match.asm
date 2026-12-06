@@ -40,7 +40,7 @@ extern obj_decref
 extern prep_reraise_star
 extern tuple_new
 extern list_type
-extern opcode_dispatch_table
+extern opcode_table
 
 ;; Stack layout constants for binary_op / compare_op generic paths.
 ;; After 4 pushes: right, right_tag, left, left_tag
@@ -1869,7 +1869,6 @@ DEF_FUNC op_match_class, MC_FRAME
     mov byte [rdi], 0
     CSTRING rsi, `__match_args__ elements must be strings (got \x01)`
     call .mc_append
-    jmp .mc_raise_composed
 
 .mc_raise_composed:
     call .mc_release_all

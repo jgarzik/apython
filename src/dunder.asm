@@ -531,7 +531,6 @@ DEF_FUNC dunder_call_1
 .lookup_uncallable:
     ; The dunder is there and is an immediate (not refcounted; DECREF_V is no-op).
     mov r12, rax
-    jmp .bind_uncallable
 
 .bind_uncallable:
     mov rdi, r12
@@ -558,7 +557,6 @@ DEF_FUNC dunder_call_1
     call set_type_error_with_name
     mov rdi, r12
     DECREF_V rdi, rcx
-    jmp .bind_raised
 
 .bind_raised:
     ; __get__ raised, or what was found cannot be called.  A pending exception
@@ -686,7 +684,6 @@ DEF_FUNC dunder_call_2
     xor ecx, ecx
     push rcx
     push rcx
-    jmp .bind_uncallable
 
 .bind_uncallable:
     pop rcx
@@ -712,7 +709,6 @@ DEF_FUNC dunder_call_2
     call set_type_error_with_name
     mov rdi, r13
     DECREF_V rdi, rcx
-    jmp .bind_raised
 
 .bind_raised:
     ; __get__ raised, or what was found cannot be called; a pending exception
@@ -867,7 +863,6 @@ DEF_FUNC dunder_call_3, DC3_FRAME
 
 .lookup_uncallable:
     mov r14, rax
-    jmp .bind_uncallable
 
 .bind_uncallable:
     mov rdi, r14
@@ -891,7 +886,6 @@ DEF_FUNC dunder_call_3, DC3_FRAME
     call set_type_error_with_name
     mov rdi, r14
     DECREF_V rdi, rcx
-    jmp .bind_raised
 
 .bind_raised:
     ; __get__ raised, or what was found cannot be called; a pending exception
@@ -959,8 +953,6 @@ DEF_FUNC obj_call_n, OCN_FRAME
 
     V_TEST_PTR rbx, rax
     ja .not_callable
-    test rbx, rbx
-    jz .not_callable
 
     mov rax, [rbx + PyObject.ob_type]
     mov rcx, [rax + PyTypeObject.tp_call]
@@ -1269,8 +1261,6 @@ BSB_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 DEF_FUNC builtin_should_bind, BSB_FRAME
     V_TEST_PTR rdi, rax
     ja .bsb_no                      ; an immediate is not a descriptor
-    test rdi, rdi
-    jz .bsb_no
     mov [rbp - BSB_FN], rdi
     mov [rbp - BSB_RECV], rsi
     mov rax, [rdi + PyObject.ob_type]

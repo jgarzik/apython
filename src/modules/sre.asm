@@ -94,6 +94,52 @@ DEF_FUNC_LOCAL sre_compile_func, SC_FRAME
 .have_indexgroup:
     mov [rbp - SC_IGROUP], rax
 
+    ; Every one of these is read as the object it should be from here on, so
+    ; each is checked first; an int or a float is not an object at all.
+    ; CPython accepts None, a str or a bytes-like pattern, and looks at it
+    ; last; the engine reads only str and bytes specially, so all that is
+    ; refused here is a number.
+    mov rax, [rbp - SC_CODE]
+    V_TEST_PTR rax, rcx
+    ja .bad_code
+    mov rcx, [rax + PyObject.ob_type]
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_LIST_SUBCLASS
+    jnz .code_is_list
+    extern list_type
+    lea rdx, [rel list_type]
+    cmp rcx, rdx
+    jne .bad_code
+.code_is_list:
+    mov rax, [rbp - SC_GINDEX]
+    test rax, rax
+    jz .gindex_ok               ; None
+    V_TEST_PTR rax, rcx
+    ja .bad_groupindex
+    mov rcx, [rax + PyObject.ob_type]
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_DICT_SUBCLASS
+    jnz .gindex_ok
+    extern dict_type
+    lea rdx, [rel dict_type]
+    cmp rcx, rdx
+    jne .bad_groupindex
+.gindex_ok:
+    mov rax, [rbp - SC_IGROUP]
+    test rax, rax
+    jz .igroup_ok               ; None
+    V_TEST_PTR rax, rcx
+    ja .bad_indexgroup
+    mov rcx, [rax + PyObject.ob_type]
+    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_TUPLE_SUBCLASS
+    jnz .igroup_ok
+    extern tuple_type
+    lea rdx, [rel tuple_type]
+    cmp rcx, rdx
+    jne .bad_indexgroup
+.igroup_ok:
+    mov rax, [rbp - SC_PATTERN]
+    V_TEST_PTR rax, rcx
+    ja .bad_pattern
+
     ; Convert code list to u32 array
     ; Get list size
     mov r12, [rbp - SC_CODE]   ; code list
@@ -195,8 +241,6 @@ DEF_FUNC_LOCAL sre_compile_func, SC_FRAME
     mov rax, [rbp - SC_PATTERN]
     V_TEST_PTR rax, rcx
     ja .pattern_kind_done
-    test rax, rax
-    jz .pattern_kind_done
     mov rcx, [rax + PyObject.ob_type]
     extern bytes_type
     lea rdx, [rel bytes_type]
@@ -218,6 +262,26 @@ DEF_FUNC_LOCAL sre_compile_func, SC_FRAME
     pop rbx
     leave
     ret
+
+.bad_pattern:
+    CSTRING rdi, `expected string or bytes-like object, got '\x01'`
+    mov rsi, [rbp - SC_PATTERN]
+    jmp .bad_argument
+.bad_code:
+    CSTRING rdi, `compile() argument 'code' must be list, not \x01`
+    mov rsi, [rbp - SC_CODE]
+    jmp .bad_argument
+.bad_groupindex:
+    CSTRING rdi, `compile() argument 'groupindex' must be dict, not \x01`
+    mov rsi, [rbp - SC_GINDEX]
+    jmp .bad_argument
+.bad_indexgroup:
+    CSTRING rdi, `compile() argument 'indexgroup' must be tuple, not \x01`
+    mov rsi, [rbp - SC_IGROUP]
+.bad_argument:
+    extern set_type_error_with_name
+    call set_type_error_with_name   ; rax = 0
+    jmp .compile_fail
 
 .compile_error_args:
     FAIL exc_TypeError_type, "_sre.compile() requires 6 arguments", .compile_fail

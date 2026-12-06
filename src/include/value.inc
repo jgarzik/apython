@@ -199,9 +199,14 @@ INT_KIND_GMP  equ 2
     sar %2, V_INT_SHIFT
     inc %2
     cmp %2, 2
-    jb %%fits
-    ; Outside the immediate range: box it.  val_from_i64_p preserves every
-    ; register except rax, so this cold path cannot disturb the caller.
+    jae %%box
+    add %1, [rel v_int_bias]
+%%done:
+    ; Outside the immediate range: box it, out of line so the common case
+    ; falls through.  val_from_i64_p preserves every register except rax, so
+    ; this cold path cannot disturb the caller.
+    COLD_BEGIN
+%%box:
     push rax
     push rdi
 %ifnidni %1, rdi
@@ -213,9 +218,7 @@ INT_KIND_GMP  equ 2
     pop rax
     mov %1, %2
     jmp %%done
-%%fits:
-    add %1, [rel v_int_bias]
-%%done:
+    COLD_END
 %endmacro
 
 ; ---------------------------------------------------------------------------
@@ -299,11 +302,21 @@ INT_KIND_GMP  equ 2
 ; one run ahead of .text), and COLD_END returns to the caller's section.
 ; Branch from the hot path into it with a jcc and jump back explicitly --
 ; nothing falls through across either boundary.
+; The two do not nest: COLD_END returns to the section the FILE is in, not to
+; an enclosing cold block, and a macro that opens its own cold block inside
+; one would lay its hot and cold halves end to end.  __cold_open says so at
+; assembly time.
+%assign __cold_open 0
 %macro COLD_BEGIN 0
+%if __cold_open
+    %error "COLD_BEGIN inside COLD_BEGIN: cold blocks do not nest"
+%endif
+%assign __cold_open 1
     [section .text.unlikely]
 %endmacro
 
 %macro COLD_END 0
+%assign __cold_open 0
     __?SECT?__
 %endmacro
 

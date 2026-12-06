@@ -1065,8 +1065,6 @@ TFP_RSP   equ 40 + TFP_SUB
     mov rbx, rax                ; the current __new__, as a Value
     V_TEST_PTR rbx, rax
     ja .tfp_new_done
-    test rbx, rbx
-    jz .tfp_new_done
     mov rax, [rbx + PyObject.ob_type]
     lea rcx, [rel func_type]
     cmp rax, rcx

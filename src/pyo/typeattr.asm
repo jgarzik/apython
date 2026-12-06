@@ -646,8 +646,6 @@ DEF_FUNC_LOCAL tya_set_bases, TSB_FRAME
     mov rbx, [rbx + r12*8]
     V_TEST_PTR rbx, rdx
     ja .tsb_item_err
-    test rbx, rbx
-    jz .tsb_item_err
     mov rdx, [rbx + PyObject.ob_type]
     test dword [rdx + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
     jz .tsb_item_err

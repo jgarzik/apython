@@ -241,8 +241,6 @@ DEF_FUNC_LOCAL cp_new_panel, 24         ; + 1 push = 32, 16-aligned
     mov rbx, [rdi]
     V_TEST_PTR rbx, rax
     ja .bad_win
-    test rbx, rbx
-    jz .bad_win
     lea rax, [rel curses_win_type]
     cmp [rbx + PyObject.ob_type], rax
     jne .bad_win
@@ -500,8 +498,6 @@ DEF_FUNC_LOCAL cpm_replace, 24          ; + 1 push = 32, 16-aligned
     mov rax, [rbx + 8]
     V_TEST_PTR rax, rcx
     ja .bad_win
-    test rax, rax
-    jz .bad_win
     lea rcx, [rel curses_win_type]
     cmp [rax + PyObject.ob_type], rcx
     jne .bad_win

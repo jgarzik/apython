@@ -5,10 +5,9 @@
 # or once too rarely is the bug.  Every line below is compared against
 # CPython's own answer.
 #
-# What it costs when nothing is set is nothing.  DISPATCH already jumps
-# through opcode_dispatch_table -- a pointer, not the table -- because `-t`
-# needed somewhere to interpose, so turning tracing on is one store and
-# turning it off is one store back.
+# What it costs when nothing is set is nothing.  DISPATCH indexes one table
+# either way; turning tracing on points every entry at the hook thunk and
+# turning it off copies the handlers back.
 import sys
 
 events = []

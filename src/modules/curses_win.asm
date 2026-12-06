@@ -2383,8 +2383,6 @@ DEF_FUNC_LOCAL cwm_%1, 56               ; + 1 push = 64, 16-aligned
     mov rax, [rbx + 8]
     V_TEST_PTR rax, rcx
     ja .bad_win
-    test rax, rax
-    jz .bad_win
     lea rcx, [rel curses_win_type]
     cmp [rax + PyObject.ob_type], rcx
     jne .bad_win

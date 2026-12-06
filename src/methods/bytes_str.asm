@@ -162,7 +162,6 @@ DEF_FUNC_LOCAL bytes_case_impl, BCS_FRAME
     jmp .bcs_to_upper
 .bcs_title_other:
     xor r10d, r10d
-    jmp .bcs_store
 .bcs_store:
     mov [r8 + r11], cl
     inc r11

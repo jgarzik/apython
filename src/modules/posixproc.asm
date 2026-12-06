@@ -514,8 +514,6 @@ DEF_FUNC posix_execv, PXV_FRAME
     jae .pxv_as_fd
     V_TEST_PTR rdi, rax
     ja .pxv_path_only
-    test rdi, rdi
-    jz .pxv_path_only
     mov rax, [rdi + PyObject.ob_type]
     test dword [rax + PyTypeObject.tp_flags], TYPE_FLAG_INT_SUBCLASS
     jz .pxv_path_only
@@ -650,8 +648,6 @@ END_FUNC posix_execv
 DEF_FUNC_BARE_LOCAL pxv_str_or_bytes_data
     V_TEST_PTR rdi, rax
     ja .psbd_no
-    test rdi, rdi
-    jz .psbd_no
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx
@@ -952,7 +948,6 @@ DEF_FUNC_LOCAL pxv_env_vector, PEV_FRAME
     FAIL exc_ValueError_type, "execve() environment is too large", .pev_fail
 .pev_nul:
     SET_EXC exc_ValueError_type, "embedded null byte"
-    jmp .pev_fail_pop2
 .pev_fail_pop2:
     add rsp, 16                 ; the key and the value, parked for the scan
 .pev_fail:

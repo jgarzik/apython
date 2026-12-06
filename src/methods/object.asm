@@ -192,8 +192,6 @@ DEF_FUNC builtin_method_format
     mov rax, [rdi + 8]                  ; the format spec
     V_TEST_PTR rax, rcx
     ja .bmf_bad_spec
-    test rax, rax
-    jz .bmf_bad_spec
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel str_type]
     cmp rcx, rdx
@@ -229,8 +227,6 @@ DEF_FUNC object_method_format
     mov rax, [rdi + 8]                  ; the format spec
     V_TEST_PTR rax, rcx
     ja .omf_bad_spec
-    test rax, rax
-    jz .omf_bad_spec
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel str_type]
     cmp rcx, rdx
@@ -270,8 +266,6 @@ DEF_FUNC object_method_sizeof
     mov rax, [rdi]
     V_TEST_PTR rax, rcx
     ja .oso_zero
-    test rax, rax
-    jz .oso_zero
     mov rcx, [rax + PyObject.ob_type]
     mov rdi, [rcx + PyTypeObject.tp_basicsize]
     test dword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
@@ -493,8 +487,6 @@ DEF_FUNC object_method_init, OMI_FRAME
     mov rax, [rdi]              ; self, a Value
     V_TEST_PTR rax, rcx
     ja .omi_done
-    test rax, rax
-    jz .omi_done
     mov rdi, [rax + PyObject.ob_type]
     mov [rbp - OMI_SELF], rdi
     extern init_dunder_cstr
@@ -561,10 +553,10 @@ DEF_FUNC object_method_repr, 16
     cmp rsi, 1
     jne .omr_bad
     mov rdi, [rdi]
-    V_TEST_PTR rdi, rax
-    ja .omr_imm
     test rdi, rdi
     jz .omr_plain
+    V_TEST_PTR rdi, rax
+    ja .omr_imm
     extern instance_repr_default
     call instance_repr_default
     leave
@@ -644,8 +636,6 @@ DEF_FUNC %1_dunder_%2
     mov rdi, rax
     V_TEST_PTR rdi, rax
     ja %%immediate
-    test rdi, rdi
-    jz %%immediate
     lea rax, [rel %1_type]
     mov rax, [rax + PyTypeObject.tp_%2]
     test rax, rax
@@ -1269,8 +1259,6 @@ global dunder_operand_is_str
 DEF_FUNC_BARE dunder_operand_is_str    ; lint: exported (a DEF_DUNDER_* macro externs it)
     V_TEST_PTR rdi, rax
     ja .dois_no
-    test rdi, rdi
-    jz .dois_no
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx
@@ -1290,8 +1278,6 @@ global dunder_operand_is_bytes
 DEF_FUNC_BARE dunder_operand_is_bytes    ; lint: exported (a DEF_DUNDER_* macro externs it)
     V_TEST_PTR rdi, rax
     ja .doib_no
-    test rdi, rdi
-    jz .doib_no
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel bytes_type]
     cmp rax, rcx
@@ -1355,8 +1341,6 @@ DEF_FUNC dunder_operand_is_real, 8            ; 1 pushes, so rsp is 16-aligned
     jb .doir_yes
     V_TEST_PTR rdi, rax
     ja .doir_int
-    test rdi, rdi
-    jz .doir_int
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel float_type]
     cmp rax, rcx
@@ -1395,8 +1379,6 @@ DEF_FUNC dunder_operand_is_complex, 8            ; 1 push, so rsp is 16-aligned;
     mov rbx, rdi
     V_TEST_PTR rdi, rax
     ja .doic_real
-    test rdi, rdi
-    jz .doic_real
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel complex_type]
     cmp rax, rcx
@@ -1845,8 +1827,6 @@ DEF_FUNC object_method_getattribute, OGA2_FRAME
     mov rax, [rdi]
     V_TEST_PTR rax, rcx
     ja .omg_plain
-    test rax, rax
-    jz .omg_plain
     mov [gs:ThreadState.instance_getattr_skip], rax
 .omg_plain:
     call builtin_getattr        ; err: its 0 is this function's own, once the skip is restored
@@ -1880,8 +1860,6 @@ DEF_FUNC object_method_getstate, OGS_FRAME
     mov rdi, [rdi]
     V_TEST_PTR rdi, rax
     ja .ogs_none
-    test rdi, rdi
-    jz .ogs_none
     mov [rbp - OGS_SELF], rdi
 
     ; The instance dict, if this class has one.  An empty one is None, as
@@ -2015,8 +1993,6 @@ DEF_FUNC_LOCAL object_collect_slots, OCS_FRAME
     mov rax, [rax + DictEntry.value]
     V_TEST_PTR rax, rcx
     ja .ocs_unlock_next_entry
-    test rax, rax
-    jz .ocs_unlock_next_entry
     extern member_descr_type
     lea rcx, [rel member_descr_type]
     cmp [rax + PyObject.ob_type], rcx
@@ -2328,8 +2304,6 @@ DEF_FUNC object_method_eq, 8        ; + 1 push = 16, 16-aligned
     mov rdi, [rdi]              ; self
     V_TEST_PTR rdi, rax
     ja .ome_identity
-    test rdi, rdi
-    jz .ome_identity
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_richcompare]
     test rax, rax
@@ -2396,8 +2370,6 @@ DEF_FUNC object_method_ne, 8        ; + 1 push = 16, 16-aligned
     mov rdi, [rdi]              ; self
     V_TEST_PTR rdi, rax
     ja .omn_identity
-    test rdi, rdi
-    jz .omn_identity
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_richcompare]
     test rax, rax
@@ -2720,8 +2692,6 @@ DEF_FUNC generic_method_contains
     mov rax, [rdi]              ; self
     V_TEST_PTR rax, rcx
     ja .gmc_error
-    test rax, rax
-    jz .gmc_error
     mov rcx, [rax + PyObject.ob_type]
     mov rcx, [rcx + PyTypeObject.tp_as_sequence]
     test rcx, rcx
@@ -2892,7 +2862,6 @@ DEF_FUNC new_check_class, NCC_FRAME
     mov rsi, [rsi]
     mov edx, 2
     call set_new_bad_class
-    jmp .ncc_fail
 .ncc_fail:
     RET_NULL
     pop rbx

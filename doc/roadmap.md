@@ -115,7 +115,12 @@ Each item is mechanical but wide.
   the same kind of function across files.
 - **Hot-path trims, each to be measured.** `rep stosq` in the allocation
   paths, per-opcode fusion of compare-and-branch, and the `ThreadState`
-  save and restore on each call.
+  save and restore on each call. A generic `CALL` of a type retries
+  specialization on every call before it reaches `type_call`. Most
+  `lea tmp, [rel type]` + `cmp` guards can compare against the address as
+  an immediate once the scratch register is proven dead; a liveness pass
+  in lint would make that mechanical. [x86-64.md](x86-64.md) lists the
+  open techniques from other interpreters.
 - **Bare-function alignment in lint.** `check_alignment` judges only framed
   prologues; `tests/align_probe.py` judges bare functions from the binary. A
   source rule must follow mid-body pushes, and is a known gap in the lint
@@ -124,6 +129,9 @@ Each item is mechanical but wide.
   `multiprocessing`, and `posixshmem` report "C ssize_t" where CPython says
   "C long", and `socket.socket(fileno=-N)` raises `ValueError` where CPython
   raises `OSError`.
+- **A bound method over a number.** `classmethod(5)` as a class attribute
+  crashes when looked up: `method_new` and the readers of `im_func` assume a
+  pointer. Check every reader, then let `method_new` take any Value.
 - **Stale doc references in comments.** Some source and test comments cite
   `CLAUDE.md`, this file, or `divergences.md` for content those files no
   longer carry. Fix each comment to state its own invariant.

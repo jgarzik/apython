@@ -1316,8 +1316,6 @@ DEF_FUNC_LOCAL et_m_setstate, ESS_FRAME
 
     V_TEST_PTR rsi, rax
     ja .bad_state
-    test rsi, rsi
-    jz .bad_state
     lea rcx, [rel dict_type]
     cmp [rsi + PyObject.ob_type], rcx
     jne .bad_state

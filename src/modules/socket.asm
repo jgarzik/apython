@@ -877,8 +877,6 @@ DEF_FUNC_LOCAL sock_sendmsg_fn, SMG_FRAME
     mov rax, [rbx + 8]
     V_TEST_PTR rax, rcx
     ja .smg_badlist
-    test rax, rax
-    jz .smg_badlist
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel list_type]
     cmp rcx, rdx
@@ -1059,8 +1057,6 @@ DEF_FUNC_LOCAL sock_recvmsg_fn, RMG_FRAME
     mov rax, [rbx + 8]
     V_TEST_PTR rax, rcx
     ja .rmg_badlist
-    test rax, rax
-    jz .rmg_badlist
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel list_type]
     cmp rcx, rdx
@@ -1815,8 +1811,6 @@ DEF_FUNC_LOCAL sock_poll_fn, 56
     mov rdi, [rbx]
     V_TEST_PTR rdi, rax
     ja .spl_badlist
-    test rdi, rdi
-    jz .spl_badlist
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel list_type]
     cmp rax, rcx

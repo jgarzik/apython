@@ -34,7 +34,7 @@ extern raise_exception
 extern exc_TypeError_type
 extern eval_exception_unwind
 extern obj_decref
-extern opcode_dispatch_table
+extern opcode_table
 
 ;; Stack layout constants for binary_op / compare_op generic paths.
 ;; After 4 pushes: right, right_tag, left, left_tag
@@ -110,11 +110,9 @@ END_FUNC op_return_const
 ;; ============================================================================
 DEF_FUNC_BARE op_pop_jump_if_false
     mov rdi, [r13 - 8]          ; peek TOS so disp_sp stays at entry depth if slow path runs
-    lea rax, [rel bool_false]
-    cmp rdi, rax
+    cmp rdi, bool_false             ; an address is a 32-bit immediate here
     je .pjif_bool_jump
-    lea rax, [rel bool_true]
-    cmp rdi, rax
+    cmp rdi, bool_true
     je .pjif_bool_stay
 
     PUBLISH_FRAME
@@ -149,11 +147,9 @@ END_FUNC op_pop_jump_if_false
 ;; ============================================================================
 DEF_FUNC_BARE op_pop_jump_if_true
     mov rdi, [r13 - 8]          ; peek TOS so disp_sp stays at entry depth if slow path runs
-    lea rax, [rel bool_true]
-    cmp rdi, rax
+    cmp rdi, bool_true             ; an address is a 32-bit immediate here
     je .pjit_bool_jump
-    lea rax, [rel bool_false]
-    cmp rdi, rax
+    cmp rdi, bool_false
     je .pjit_bool_stay
 
     PUBLISH_FRAME

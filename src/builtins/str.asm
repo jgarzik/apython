@@ -215,8 +215,6 @@ DEF_FUNC builtin_str_fn, SB_FRAME
     mov rdi, [rbp - SB_OBJ]
     V_TEST_PTR rdi, rax
     ja .str_not_bytes
-    test rdi, rdi
-    jz .str_not_bytes
     mov rax, [rdi + PyObject.ob_type]
 
     lea rcx, [rel str_type]

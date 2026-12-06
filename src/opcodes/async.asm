@@ -39,7 +39,7 @@ extern dunder_call_1
 extern dunder_aiter
 extern dunder_anext
 extern eval_exception_unwind
-extern opcode_dispatch_table
+extern opcode_table
 
 ;; ============================================================================
 ;; async_awaitable_iter(rdi = the object) -> rax = an owned awaitable, or 0
@@ -76,8 +76,6 @@ DEF_FUNC async_awaitable_iter, AAI_FRAME
     mov [rbp - AAI_OBJ], rdi
     V_TEST_PTR rdi, rax
     ja .aai_no
-    test rdi, rdi
-    jz .aai_no
 
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel coro_type]

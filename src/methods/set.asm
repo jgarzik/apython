@@ -553,7 +553,6 @@ DEF_FUNC_LOCAL set_update_one, SU_FRAME
     mov rdi, [rbp - SU_TMP]
     mov qword [rbp - SU_TMP], 0
     call obj_decref
-    jmp .supd_fail
 
 .supd_fail:
     xor eax, eax                ; a NULL Value, with the exception pending

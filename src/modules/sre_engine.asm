@@ -421,8 +421,6 @@ DEF_FUNC sre_require_subject
 extern bytes_new
     V_TEST_PTR rdi, rax
     ja .srs_not_string
-    test rdi, rdi
-    jz .srs_not_string
     mov rax, [rdi + PyObject.ob_type]
 
     lea rcx, [rel str_type]
@@ -454,7 +452,6 @@ extern bytes_new
     jz .srs_want_str
     cmp qword [r12 + SRE_PatternObject.is_bytes], 0
     jz .srs_want_str
-    jmp .srs_ok
 
 .srs_ok:
     xor eax, eax
@@ -543,8 +540,6 @@ DEF_FUNC sre_concat, SCC_FRAME
     mov [rbp - SCC_B], rsi
     V_TEST_PTR rsi, rax
     ja .scc_str_type_error
-    test rsi, rsi
-    jz .scc_str_type_error
     mov rax, [rsi + PyObject.ob_type]
     lea rcx, [rel str_type]
     cmp rax, rcx

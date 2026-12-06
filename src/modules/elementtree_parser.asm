@@ -2719,8 +2719,6 @@ DEF_FUNC_LOCAL xp_feed_bytes, XFB_FRAME
     ; Accept str (UTF-8) or bytes-like
     V_TEST_PTR rsi, rax
     ja .bad_type
-    test rsi, rsi
-    jz .bad_type
     mov rax, [rsi + PyObject.ob_type]
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
     jz .try_bytes

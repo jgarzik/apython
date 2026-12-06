@@ -158,8 +158,9 @@ def check_unused_externs(errors):
 # and each of these three is used on purpose: roundsd (SSE4.1) for
 # floor/ceil/trunc, popcnt for the compiler's stack-effect count, and tzcnt
 # on a value already known nonzero -- where a pre-BMI1 CPU decodes it as
-# `rep bsf` and gets the same answer.  Anything else here raises the floor
-# and has to be decided, not slipped in.
+# `rep bsf` and gets the same answer.  Another x86-64-v2 instruction joins
+# the set in the commit that first uses it, with the measurement that
+# justifies it; an x86-64-v3 one never does.  See doc/x86-64.md.
 ISA_ALLOWED = {"roundsd", "popcnt", "tzcnt"}
 ISA_BEYOND = re.compile(
     r"^(?:v[a-z0-9]+|round(?:ss|sd|ps|pd)|popcnt|lzcnt|tzcnt|crc32|ptest|"
@@ -185,8 +186,8 @@ def check_isa(errors):
         if ISA_BEYOND.match(mn) and mn not in ISA_ALLOWED:
             seen.setdefault(mn, parts[0].strip().rstrip(":"))
     for mn, addr in sorted(seen.items()):
-        errors.append(f"instruction past the x86-64-v2 floor: {mn}"
-                      f" (first at 0x{addr}); see doc/asm-style.md, SIMD")
+        errors.append(f"instruction not in ISA_ALLOWED: {mn}"
+                      f" (first at 0x{addr}); see doc/x86-64.md")
     return len(ISA_ALLOWED)
 
 

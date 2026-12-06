@@ -96,8 +96,6 @@ END_FUNC cx_arg_i64
 DEF_FUNC_BARE_LOCAL cx_buffer
     V_TEST_PTR rdi, rax
     ja .cb_no
-    test rdi, rdi
-    jz .cb_no
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel bytes_type]
     cmp rax, rcx

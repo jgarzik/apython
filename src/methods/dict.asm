@@ -110,7 +110,6 @@ DEF_FUNC dict_method_get, DMG_FRAME
     CSTRING rdi, "get expected at most 2 arguments, got "
     xor edx, edx
     call set_type_error_counted
-    jmp .dg_fail_bare
 .dg_fail:                   ; the key could not be hashed, or an __eq__ raised
 .dg_fail_bare:
     xor eax, eax
@@ -274,8 +273,6 @@ DEF_FUNC_LOCAL du_as_sequence, DAS_FRAME
     mov [rbp - DAS_ARG], rdi
     V_TEST_PTR rdi, rax
     ja .das_build
-    test rdi, rdi
-    jz .das_build
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel tuple_type]
     cmp rax, rcx
@@ -458,8 +455,6 @@ DEF_FUNC dict_method_update, DU_FRAME
     mov [rbp - DU_OTHER], r12
     V_TEST_PTR r12, rax
     ja .du_as_pairs
-    test r12, r12
-    jz .du_as_pairs
     lea rdi, [rel du_keys_name]
     call str_from_cstr_heap
     test rax, rax
@@ -604,8 +599,6 @@ DEF_FUNC dict_method_update, DU_FRAME
     mov rdi, rax
     V_TEST_PTR rdi, rcx
     ja .du_not_a_sequence
-    test rdi, rdi
-    jz .du_not_a_sequence
     ; A pair that is already a list or a tuple is read where it lies.  A pair
     ; of any other shape still has to be materialised, and still has to be
     ; refused BY NAME when it is not iterable at all -- CPython's message
@@ -1363,8 +1356,6 @@ DEF_FUNC_BARE dict_dunder_getitem
     mov rax, [rdi]              ; self
     V_TEST_PTR rax, rcx
     ja .ddg_error
-    test rax, rax
-    jz .ddg_error
     mov rcx, [rax + PyObject.ob_type]
     REQUIRE_DICT_TYPE rcx, rdx, .ddg_error
     mov rsi, [rdi + 8]          ; the key Value
@@ -1386,8 +1377,6 @@ DEF_FUNC dict_dunder_setitem
     mov rax, [rdi]
     V_TEST_PTR rax, rcx
     ja .dds_error
-    test rax, rax
-    jz .dds_error
     mov rcx, [rax + PyObject.ob_type]
     REQUIRE_DICT_TYPE rcx, rdx, .dds_error
     mov rsi, [rdi + 8]
@@ -1415,8 +1404,6 @@ DEF_FUNC dict_dunder_delitem
     mov rax, [rdi]
     V_TEST_PTR rax, rcx
     ja .ddd_error
-    test rax, rax
-    jz .ddd_error
     mov rcx, [rax + PyObject.ob_type]
     REQUIRE_DICT_TYPE rcx, rdx, .ddd_error
     mov rsi, [rdi + 8]
@@ -1447,8 +1434,6 @@ DEF_FUNC dict_dunder_contains
     mov rax, [rdi]
     V_TEST_PTR rax, rcx
     ja .ddc_error
-    test rax, rax
-    jz .ddc_error
     mov rcx, [rax + PyObject.ob_type]
     REQUIRE_DICT_TYPE rcx, rdx, .ddc_error
     mov rsi, [rdi + 8]

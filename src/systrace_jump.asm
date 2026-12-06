@@ -265,7 +265,6 @@ DEF_FUNC_LOCAL sj_marklines, SML_FSIZE
     mov rsi, [rbp - SML_LINES]
     mov [rsi + r12*4], eax
     mov ebx, eax
-    jmp .sml_advance
 
 .sml_noline:
     ; NO_LINE does not update last_line (matching _PyLineTable_NextAddressRange)

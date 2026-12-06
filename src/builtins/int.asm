@@ -356,7 +356,6 @@ DEF_FUNC builtin_int_fn, BI_FRAME
 .int_bytes_nul_error:
     mov rdi, [rbp - BI_DATA]          ; free temp buffer
     call ap_free
-    jmp .int_str_parse_error
 
 .int_str_parse_error:
     jmp .int_invalid_literal_error
@@ -759,7 +758,6 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     mov rdi, rbx
     call obj_decref
     mov rsi, [rbp - BI_S1] ; type name
-    jmp .int_trunc_type_error_with_name
 
 .int_trunc_type_error_with_name:
     ; rsi = type name (C string ptr)
@@ -934,7 +932,6 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     mov rdi, [rbp - BI_S1] ; rdi = heap int obj
     jz .int_base_range_error     ; doesn't fit → out of 2-36 range
     call int_to_i64
-    jmp .int_have_base
 .int_have_base:
     ; rax = base value
     mov [rbp - BI_NARGS], rax      ; save base
@@ -1097,7 +1094,6 @@ DEF_FUNC builtin_int_fn, BI_FRAME
 .int_base_parse_error:
     ; Restore rbx from BI_OBJ (may have been clobbered in bytes path)
     mov rbx, [rbp - BI_OBJ]
-    jmp .int_invalid_literal_error
 
 .int_invalid_literal_error:
     ; Build "invalid literal for int() with base N: <repr>"
@@ -1180,7 +1176,6 @@ DEF_FUNC builtin_int_fn, BI_FRAME
 .ile_no_repr:
     CSTRING rdi, "???"
     call str_from_cstr_heap
-    jmp .ile_repr_ready
 .ile_have_repr:
     ; rax = repr string (heap ptr)
 .ile_repr_ready:

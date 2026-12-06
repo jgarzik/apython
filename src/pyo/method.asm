@@ -175,8 +175,6 @@ DEF_FUNC_LOCAL method_construct, MTN_FRAME
     mov rdi, [rbx]              ; args[0], the function
     V_TEST_PTR rdi, rax
     ja .mtn_not_callable        ; an immediate has no tp_call to read
-    test rdi, rdi
-    jz .mtn_not_callable
     mov rax, [rdi + PyObject.ob_type]
     cmp qword [rax + PyTypeObject.tp_call], 0
     je .mtn_not_callable
@@ -832,7 +830,6 @@ DEF_FUNC_LOCAL method_richcompare, MRC_FRAME
     test eax, eax
     js .mrc_error               ; the comparison raised
     jz .mrc_false
-    jmp .mrc_true
 
 .mrc_true:
     cmp qword [rbp - MRC_OP], PY_EQ

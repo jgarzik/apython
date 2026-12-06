@@ -643,7 +643,6 @@ DEF_FUNC_LOCAL direntry_getattr, 16           ; + 2 pushes = 32, 16-aligned
     ; Nothing of ours: let the generic path answer, so __class__ and the rest
     ; still work and a genuinely missing name gets the ordinary message.
     xor eax, eax
-    jmp .dga_out
 
 .dga_out:
     pop r12
@@ -754,7 +753,6 @@ DEF_FUNC_LOCAL scandir_iter_getattr, 16       ; + 2 pushes = 32, 16-aligned
     mov r12, rsi
 
     xor eax, eax
-    jmp .sga_out
 .sga_out:
     pop r12
     pop rbx

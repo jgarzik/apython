@@ -234,7 +234,6 @@ DEF_FUNC tuple_method_index, TMI_FRAME
 
 .tindex_not_found:
     SET_EXC exc_ValueError_type, "tuple.index(x): x not in tuple"
-    jmp .tindex_error
 .tindex_error:
     RET_NULL
     pop r14

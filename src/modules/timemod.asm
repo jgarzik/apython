@@ -530,8 +530,6 @@ DEF_FUNC_LOCAL time_get_clock_info_func, TCI_FRAME
     mov [rbp - TCI_ARGS], rax
     V_TEST_PTR rax, rdx
     ja .gci_not_str
-    test rax, rax
-    jz .gci_not_str
     mov rdi, [rax + PyObject.ob_type]
     lea rsi, [rel str_type]
     call type_is_subtype            ; PyUnicode_Check takes a subclass
@@ -1600,8 +1598,6 @@ DEF_FUNC_LOCAL time_read_struct, TRS_FRAME
 
     V_TEST_PTR rdi, rax
     ja .trs_bad
-    test rdi, rdi
-    jz .trs_bad
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel tuple_type]
     cmp rax, rcx

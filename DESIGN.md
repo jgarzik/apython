@@ -128,8 +128,12 @@ Callee-saved registers hold VM state across the direct-threaded dispatch loop:
 - **Hot and cold layout.** Refcount macros keep only the owner and immortal
   paths inline; remote, sharded, and dealloc arms go to `.text.unlikely`. The
   dispatch loop and all handlers share `.text.hot`, so they share pages and
-  iTLB entries. Read-mostly dispatch globals share one cache line, and the
+  iTLB entries. Read-mostly interpreter globals share one cache line, and the
   writable `eval_breaker` has its own.
+- **Absolute dispatch.** `DISPATCH` ends in `jmp [opcode_table + rax*8]`: the
+  image links `-no-pie`, so the table base is a 32-bit displacement and each
+  dispatch makes one load. It is the tree's only absolute memory reference;
+  everything else is rip-relative.
 - **Quickening and superinstructions.** On a code object's first execution,
   `code_quicken` fuses hot adjacent instruction pairs. The second instruction
   stays intact so a jump into the middle of a pair remains valid.
@@ -139,9 +143,11 @@ Callee-saved registers hold VM state across the direct-threaded dispatch loop:
   pointer, because an address is reused and a version is not.
 - **Tracing and monitoring.** `sys.settrace`, `sys.setprofile`, and PEP 669
   `sys.monitoring` gate through `eval_hook_mask`, so the disabled cost is
-  zero. While a hook is active, the loop dispatches through `eval_hook_thunk`,
-  which un-fuses superinstructions and de-specializes call and iteration
-  opcodes so every event is observed.
+  zero. Setting the first hook copies both dispatch tables to
+  `opcode_table_real` and points every live entry at `eval_hook_thunk`;
+  clearing the last copies them back. The thunk un-fuses superinstructions
+  and de-specializes call and iteration opcodes so every event is observed,
+  then reaches the handler through `opcode_table_real`.
 
 ## Per-thread state
 

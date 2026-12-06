@@ -73,7 +73,7 @@ extern obj_as_index
     mov rax, [rax + PyFrameObject.%2]
     test rax, rax
     jz %%none
-    INCREF rax
+    INCREF_V rax, rcx           ; f_trace holds whatever was assigned
     jmp %%have
 %%none:
     LOAD_NONE rax               ; which increfs; a second one here leaked it
@@ -675,31 +675,13 @@ DEF_FUNC_LOCAL frameobj_setattr, 48
     xor eax, eax
 .fsa_trace_store:
     mov [rcx + PyFrameObject.f_trace], rax
-    test rdi, rdi
-    jz .fsa_trace_seed
-    call obj_decref
-.fsa_trace_seed:
+    XDECREF_V rdi, rax          ; any Value: `frame.f_trace = 5` is accepted
     ; Whenever f_trace is set to a non-NULL callable on a live running frame
     ; (including replacing a stale f_trace after `continue` disabled global
-    ; tracing, as in test_pdb_issue_20766), seed ft_prev and ft_line from the
-    ; current position so the rest of the current line does not re-fire 'line'.
-    mov rcx, [rbp - FSA_SELF]
-    cmp qword [rcx + PyFrameObject.f_trace], 0
-    je .fsa_ok
-    cmp qword [rcx + PyFrameObject.f_frame], 0
-    je .fsa_ok
-    mov rdi, rcx
-    call frameobj_refresh_pos
-    mov rcx, [rbp - FSA_SELF]
-    mov rax, [rcx + PyFrameObject.f_lasti]
-    sar rax, 1
-    mov [rcx + PyFrameObject.ft_prev], rax
-    test rax, rax
-    jz .fsa_ok                  ; fresh entry at offset 0: keep ft_line at -1
-    mov rax, [rcx + PyFrameObject.f_lineno]
-    test rax, rax
-    jle .fsa_ok
-    mov [rcx + PyFrameObject.ft_line], rax
+    ; tracing, as in test_pdb_issue_20766), the rest of the current line must
+    ; not re-fire 'line'.
+    mov rdi, [rbp - FSA_SELF]
+    call frameobj_seed_line
     jmp .fsa_ok
 
 .fsa_lines:
@@ -736,6 +718,40 @@ DEF_FUNC_LOCAL frameobj_setattr, 48
     leave
     ret
 END_FUNC frameobj_setattr
+
+;; ============================================================================
+;; frameobj_seed_line(rdi = a PyFrameObject*) -> nothing
+;;
+;; Start line tracking from where the frame is NOW: ft_prev and ft_line take
+;; the current offset and line, so the instructions left on this line raise
+;; no 'line' event and the next line does.  That is what CPython reports for
+;; a frame that begins to be traced part-way through a line, whether by
+;; `frame.f_trace = f` or by the `sys.settrace(f)` it is running.  A frame
+;; with no local trace function, or one no longer running, is left alone.
+;; ============================================================================
+global frameobj_seed_line
+DEF_FUNC frameobj_seed_line, 8  ; + 1 push = 16, 16-aligned
+    push rbx
+    mov rbx, rdi
+    cmp qword [rbx + PyFrameObject.f_trace], 0
+    je .fsl_done
+    cmp qword [rbx + PyFrameObject.f_frame], 0
+    je .fsl_done
+    call frameobj_refresh_pos
+    mov rax, [rbx + PyFrameObject.f_lasti]
+    sar rax, 1
+    mov [rbx + PyFrameObject.ft_prev], rax
+    test rax, rax
+    jz .fsl_done                ; fresh entry at offset 0: keep ft_line at -1
+    mov rax, [rbx + PyFrameObject.f_lineno]
+    test rax, rax
+    jle .fsl_done
+    mov [rbx + PyFrameObject.ft_line], rax
+.fsl_done:
+    pop rbx
+    leave
+    ret
+END_FUNC frameobj_seed_line
 
 section .rodata
 fsa_ro_open: db "attribute '", 0
@@ -1698,7 +1714,7 @@ DEF_FUNC frameobj_method_clear, FMC_FRAME
     test rdi, rdi
     jz .fmc_done
     mov qword [rax + PyFrameObject.f_trace], 0
-    call obj_decref
+    DECREF_V rdi, rax
 .fmc_done:
     LOAD_NONE rax
     INCREF rax

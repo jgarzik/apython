@@ -1281,10 +1281,10 @@ DEF_FUNC_LOCAL posix_set_typename, 16     ; + 2 pushes = 32, 16-aligned
     mov byte [rdi], 0x27        ; an apostrophe
     inc rdi
     mov rsi, r12
-    V_TEST_PTR rsi, rax
-    ja .prt_immediate
     test rsi, rsi
     jz .prt_int
+    V_TEST_PTR rsi, rax
+    ja .prt_immediate
     mov rsi, [rsi + PyObject.ob_type]
     mov rsi, [rsi + PyTypeObject.tp_name]
     jmp .prt_have
@@ -1318,10 +1318,10 @@ END_FUNC posix_set_typename
 ;; posix_typename_of(rdi = dest, rsi = a Value) -> rax = the NUL after the name
 global posix_typename_of
 DEF_FUNC posix_typename_of
-    V_TEST_PTR rsi, rax
-    ja .pto_immediate
     test rsi, rsi
     jz .pto_int
+    V_TEST_PTR rsi, rax
+    ja .pto_immediate
     mov rsi, [rsi + PyObject.ob_type]
     mov rsi, [rsi + PyTypeObject.tp_name]
     jmp .pto_have
@@ -1744,8 +1744,6 @@ DEF_FUNC_LOCAL posix_ioctl, PIO_FRAME
     mov rdi, [rbx + 16]
     V_TEST_PTR rdi, rax
     ja .pio_int_arg                 ; an immediate: an integer argument
-    test rdi, rdi
-    jz .pio_int_arg
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel bytes_type]
     cmp rax, rcx

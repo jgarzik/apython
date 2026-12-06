@@ -33,7 +33,7 @@ extern float_number_methods
 extern raise_exception
 extern exc_TypeError_type
 extern obj_decref
-extern opcode_dispatch_table
+extern opcode_table
 
 ;; Stack layout constants for binary_op / compare_op generic paths.
 ;; After 4 pushes (32 bytes, 16-byte aligned):
@@ -889,7 +889,6 @@ DEF_FUNC_BARE op_binary_op
     jmp .binop_have_type
 .binop_float_type:
     lea rax, [rel float_type]
-    jmp .binop_have_type
 .binop_have_type:
     push rax                   ; save type ptr for sq fallback
     mov rax, [rax + PyTypeObject.tp_as_number]
@@ -996,7 +995,6 @@ DEF_FUNC_BARE op_binary_op
     jmp .binop_fallback_have_methods
 .binop_fallback_int:
     lea rax, [rel int_type]
-    jmp .binop_fallback_have_type
 .binop_fallback_have_type:
     mov rax, [rax + PyTypeObject.tp_as_number]
 .binop_fallback_have_methods:
@@ -1172,7 +1170,6 @@ DEF_FUNC_BARE op_binary_op
 .brs_shared:
     pop rax
     pop r9
-    jmp .binop_try_dunder
 
 .binop_try_dunder:
     cmp qword [rsp + BO_SEQFB], 0
@@ -1313,7 +1310,6 @@ DEF_FUNC_BARE op_binary_op
     jmp .binop_try_right_dunder
 .binop_rdunder_null:
     DUNDER_NULL_RAISED
-    jmp .binop_no_method
 .binop_no_method:
     mov r9d, [rsp + BO_OP]
     cmp r9d, 5                  ; NB_MULTIPLY
@@ -1867,7 +1863,6 @@ DEF_FUNC_BARE op_compare_op
 .cmp_left_declines:
     push rcx
     sub rsp, 8
-    jmp .cmp_try_right
 
 .cmp_try_right:
     ; Left declined. Try right operand's tp_richcompare with swapped args/op.

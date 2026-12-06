@@ -492,8 +492,6 @@ DEF_FUNC generic_alias_construct
     mov rsi, [rsi]              ; the origin
     V_TEST_PTR rsi, rax
     ja .gac_error
-    test rsi, rsi
-    jz .gac_error
     mov rdx, rcx
     call generic_alias_new_for
     test rax, rax
@@ -760,8 +758,6 @@ DEF_FUNC generic_alias_repr, GAR_FRAME
     ; a type shows as its (unqualified) name
     V_TEST_PTR rdi, rax
     ja .geo_repr
-    test rdi, rdi
-    jz .geo_repr
     mov rax, [rdi + PyObject.ob_type]
     test rax, rax
     jz .geo_repr
@@ -2429,8 +2425,6 @@ DEF_FUNC_BARE gap_collect
 .gapc_have_arg:
     V_TEST_PTR rbx, rcx
     ja .gapc_next
-    test rbx, rbx
-    jz .gapc_next
 
     ; Classes (type instances) are never TypeVars or generic aliases
     ; (matches CPython's _make_parameters checking `!PyType_Check(arg)`).
@@ -2674,8 +2668,6 @@ DEF_FUNC ga_emit_name, 8            ; 3 pushes, so rsp is 16-aligned
 .gen_not_none:
     V_TEST_PTR r12, rax
     ja .gen_repr
-    test r12, r12
-    jz .gen_repr
     ; A list argument inside GenericAlias (e.g. Callable[[int, str], float])
     ; formats each element via ga_emit_name so types print as `int`, not `<class 'int'>`.
     mov rax, [r12 + PyObject.ob_type]
