@@ -1410,4 +1410,3 @@ sup_a_selfclass:   db "__self_class__", 0
 sup_a_class:       db "__class__", 0
 
 section .bss
-sup_msg_buf: resb SUP_MSG_MAX + 24      ; the message, then room for the digits

@@ -91,18 +91,11 @@ section .bss
 ;; The output.  One buffer for the whole dump, grown by doubling; a nested
 ;; object writes into the same one, which is why these are globals rather
 ;; than a parameter threaded through every writer.
-mw_buf:   resq 1
-mw_len:   resq 1
-mw_cap:   resq 1
-mw_error: resq 1            ; non-zero once a refusal has been recorded
 
 ;; The FLAG_REF memo: object pointer -> the index it was written at.  A flat
 ;; array searched linearly.  CPython uses a hash table; this is a dump, the
 ;; arrays are short in every real case, and a wrong answer here is a wrong
 ;; FILE rather than a slow one.
-mw_memo:     resq 1         ; {ptr, index} pairs
-mw_memo_len: resq 1
-mw_memo_cap: resq 1
 
 section .text
 
@@ -1980,10 +1973,5 @@ pycw_suffix:      db ".apython-312.pyc", 0
 pycw_suffix_len   equ 17
 
 section .bss
-pycw_path:  resb PYCW_PATHMAX + 64
-pycw_tmp:   resb PYCW_PATHMAX + 64
-pycw_hdr:   resb 16
-pycw_dirlen: resq 1
-pycw_len:   resq 1
 
 section .text

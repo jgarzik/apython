@@ -153,7 +153,6 @@ zc_e_decomp:     db " while decompressing data", 0
 zc_e_comp:       db " while compressing data", 0
 zc_e_colon:      db ": ", 0
 section .bss
-zc_msgbuf:       resb 256
 section .rodata
 zc_e_nargs:      db "_zlibcore: wrong number of arguments", 0
 

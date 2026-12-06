@@ -747,7 +747,6 @@ section .rodata
 fsa_ro_open: db "attribute '", 0
 fsa_ro_tail: db "' of 'frame' objects is not writable", 0
 section .bss
-fsa_buf: resb 128
 section .text
 
 ;; ============================================================================

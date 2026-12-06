@@ -64,7 +64,6 @@ tya_names: resq TYA_COUNT
 ;; Where type_setattr builds its refusal for a static type.  A raise follows
 ;; immediately, so nothing outlives the call.
 TS_IMM_BUFSZ equ 256
-ts_imm_buf: resb TS_IMM_BUFSZ
 
 section .rodata
 tya_mro:           db "__mro__", 0

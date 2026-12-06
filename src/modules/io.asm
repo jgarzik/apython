@@ -576,8 +576,6 @@ global io_msg_whence2
 io_msg_whence2:  db ", should be 0, 1 or 2)", 0
 
 section .bss
-io_badmode_char: resb 1
-io_badmode_msg:  resb 64
 
 section .rodata
 
@@ -621,7 +619,6 @@ END_FUNC fileio_check
 section .bss
 global io_msgbuf
 io_msgbuf: resb 256
-io_numbuf: resb 32
 
 section .text
 

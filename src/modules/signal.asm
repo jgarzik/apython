@@ -107,8 +107,6 @@ signal_wakeup_errors: resd SIG_WAKEUP_ERRORS
 
 ;; Scratch for building a `struct sigaction`.  Only ever touched with signals
 ;; that are about to be reinstalled, so a handler cannot see it half-written.
-sig_act: resb SIG_SA_SIZE
-sig_old: resb SIG_SA_SIZE
 
 section .data
 align 8

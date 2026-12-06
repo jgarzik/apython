@@ -74,7 +74,6 @@ LR_BADESC equ 112        ; first invalid escape char in current non-raw string (
 LR_FRAME  equ 120        ; + 5 pushes = 160, 16-aligned
 section .bss
 ;; Set around .sub_type_comment: was the `#` the first thing on its line?
-lex_tc_own_line: resb 1
 
 section .text
 

@@ -1976,7 +1976,6 @@ END_FUNC pnf_append
 
 section .bss
 PNF_BUFLEN equ 128
-pnf_buf: resb PNF_BUFLEN
 
 section .rodata
 ; The ten, NUL-separated and NUL-NUL terminated.  CPython's __future__.py
@@ -1994,11 +1993,6 @@ section .text
 section .bss
 ; par_suite reads these, and the SUITE_FOR macros in compiler.inc write them
 ; -- which is any file with a compound statement in it, parse_try.asm included.
-global psu_what
-global psu_line
-psu_what: resq 1
-psu_line: resd 1
-psu_pad:  resd 1
 section .text
 
 ;; ============================================================================

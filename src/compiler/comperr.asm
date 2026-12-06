@@ -658,10 +658,9 @@ END_FUNC comp_msg_hex2
 
 
 section .bss
-comp_msgbuf: resb 256
 cew_warn_explicit: resq 1   ; warnings.warn_explicit, imported once
 cpw_n:     resd 1           ; warnings recorded before the interpreter existed
-cpw_pad:   resd 1
+alignb 8
 cpw_file:  resq 1           ; the filename they belong to, owned
 cpw_warns: resb CompWarn_size * COMP_MAX_WARNS
 section .text

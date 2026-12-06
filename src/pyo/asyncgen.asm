@@ -844,7 +844,6 @@ section .rodata
 aat_name: db "athrow", 0
 aat_deprecated: db "the (type, exc, tb) signature of athrow() is deprecated, use the single-arg signature instead.", 0
 section .bss
-aat_buf: resb 96
 section .text
 
 ;; ============================================================================

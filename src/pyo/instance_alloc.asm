@@ -960,6 +960,5 @@ onf_not_safe_tail: db ".__new__()", 0
 section .bss
 ; Two type names and the fixed text.  Written only on the way to a raise, so
 ; it is never live across anything that could compose another message.
-onf_msgbuf: resb 256
 
 section .text

@@ -2328,7 +2328,6 @@ align 8
 global sys_int_max_str_digits
 sys_int_max_str_digits: dq 4300
 
-sys_intern_table: dq 0
 
 section .text
 

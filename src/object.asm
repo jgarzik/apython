@@ -1025,7 +1025,6 @@ mah_digits:  db "0123456789abcdef", 0
 tnm_none:    db "None", 0
 
 section .bss
-rbt_buf: resb 320   ; two 80-char type names plus the prefix and separators
 
 section .text
 ;; set_type_error_with_name(rdi = the template, rsi = the Value to name)

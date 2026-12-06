@@ -1361,7 +1361,6 @@ END_FUNC zip_iternext
 section .bss
 ;; Where zip(strict=True) composes its refusal.  A raise follows immediately,
 ;; so nothing outlives the call.
-zip_msg_buf: resb 96
 section .text
 
 ;; zip_dealloc(rdi = self) -> nothing

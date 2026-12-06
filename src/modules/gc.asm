@@ -745,7 +745,6 @@ END_FUNC gc_mod_is_finalized
 ;; reaches the sentinel it rescues into: the visit ABI is one argument.
 ;; ============================================================================
 section .data
-gm_referents_out: dq 0
 section .text
 
 ;; gm_visit_append(rdi = visited Value) -> void (appends to ts_gm_referents_out)

@@ -3206,8 +3206,6 @@ baf_msg_given:   db " given)", 0
 baf_msg_item:    db "a bytes-like object is required, not ", 0
 
 section .bss
-bj_msgbuf: resb 192
-bj_numbuf: resb 32
 
 section .rodata
 empty_str_cstr: db 0

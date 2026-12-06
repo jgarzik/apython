@@ -2328,7 +2328,6 @@ tc_init_name_obj:     resq 1
 
 section .data
 
-instance_repr_cstr: db "<instance>", 0
 global init_dunder_cstr
 init_dunder_cstr:
 init_name_cstr:     db "__init__", 0

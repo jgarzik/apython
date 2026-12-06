@@ -876,7 +876,6 @@ END_FUNC func_dealloc
 ;; ============================================================================
 section .bss
 ;; Where the __code__ mismatch message is composed.
-sc_msgbuf: resb 256
 section .text
 
 ;; ============================================================================

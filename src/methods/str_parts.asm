@@ -2636,5 +2636,4 @@ sp_splitlines_kwnames:
 sp_expandtabs_kwnames:
     dq sp_kw_tabsize, 0
 section .bss
-se_msgbuf: resb 160
 section .text

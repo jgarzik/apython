@@ -720,7 +720,6 @@ END_FUNC int_float
 section .data
 
 align 8
-one_double: dq 0x3ff0000000000000  ; 1.0
 
 int_name_str: db "int", 0
 

@@ -2060,7 +2060,6 @@ align 8
 weakref_table: dq 0
 global weakref_live
 weakref_live:  dq 0
-notimpl_ref:   dq notimpl_singleton
 extern notimpl_singleton
 
 align 8

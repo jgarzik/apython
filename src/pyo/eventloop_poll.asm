@@ -42,7 +42,6 @@ alignb 8
 ; the loop, which is per thread: they are in ThreadState.
 
 ; Scratch timespec for clock_gettime
-timespec_buf:   resq 2
 
 section .text
 

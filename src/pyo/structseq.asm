@@ -1199,8 +1199,6 @@ ssq_seq_open:  db "-sequence (", 0
 ssq_seq_close: db "-sequence given)", 0
 
 section .bss
-ssq_msgbuf: resb 192
-ssq_numbuf: resb 32
 
 section .rodata
 

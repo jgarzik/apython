@@ -79,7 +79,6 @@ section .bss
 ; Set by format_apply_spec_printf and read once, at the top of
 ; format_apply_spec, which zeroes it again immediately -- so a nested format
 ; (a __format__ that formats something of its own) cannot inherit it.
-fs_printf_pending: resq 1
 section .text
 
 ;; ============================================================================
@@ -3197,7 +3196,6 @@ fpc_msg_integer: db ` format: an integer is required, not \x01`, 0
 fpc_msg_notreal: db `must be real number, not \x01`, 0
 
 section .bss
-fpc_msgbuf: resb 96
 
 section .text
 END_FUNC fmt_percent_coerce

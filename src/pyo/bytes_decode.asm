@@ -1121,7 +1121,5 @@ bd_kwnames:
     dq bd_kw_encoding, bd_kw_errors, 0
 
 section .bss
-bd_msgbuf: resb 192
-bd_numbuf: resb 32
 
 section .text

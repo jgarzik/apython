@@ -27,7 +27,6 @@ sm_convs_bytes: db "diouxXeEfFgGcrsab%", 0
 
 section .bss
 ; The "unsupported format character" message, built in place.
-sm_convbuf: resb 128
 
 section .text
 ;; ============================================================================

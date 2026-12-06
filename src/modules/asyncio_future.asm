@@ -2622,7 +2622,6 @@ future_iter_type:
 
 section .bss
 alignb 8
-fut_fin_buf: resb 256
 
 section .rodata
 fmod_asyncio:       db "_asyncio", 0

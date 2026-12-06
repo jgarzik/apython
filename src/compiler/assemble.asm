@@ -1500,7 +1500,6 @@ END_FUNC akb_is_cell
 ; already answers with the bytes object and the only caller reads this on the
 ; next line.
 section .bss
-akb_nlocal_out: resq 1
 section .text
 
 ;; ============================================================================

@@ -1778,7 +1778,6 @@ END_FUNC cg_e_ifexp
 ;; of the comparison just made, so `a < b < c` evaluates b exactly once -- which
 ;; is the whole reason a chain is one node rather than a fold.
 section .bss
-cwil_buf: resb 128
 section .text
 
 ;; ============================================================================

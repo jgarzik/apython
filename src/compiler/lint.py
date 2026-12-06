@@ -2017,6 +2017,53 @@ def check_gmp_immutability(files):
     return bad
 
 
+def check_dead_data_symbols(files, headers):
+    """Flag .bss/.data labels referenced nowhere outside their own definition."""
+    bad = []
+    # Count identifier tokens across all hand-written + generated .asm and .inc
+    # files (excluding comments) so cross-file and macro uses are seen.
+    all_paths = list(set(files + headers + glob.glob('src/**/*.asm', recursive=True)))
+    tok_re = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
+    counts = {}
+    texts = {}
+    for p in all_paths:
+        src = open(p).read()
+        texts[p] = src
+        for line in src.split('\n'):
+            code = line.split(';')[0]
+            for tok in tok_re.findall(code):
+                counts[tok] = counts.get(tok, 0) + 1
+
+    sec_re = re.compile(r'^\s*section\s+(\.\w+)')
+    lbl_re = re.compile(r'^([A-Za-z_][A-Za-z0-9_]*):\s*(?:res[bwdqt]|d[bwdqt]|times\b|$)')
+    glob_re = re.compile(r'^\s*global\s+([A-Za-z_][A-Za-z0-9_]*)')
+    for p in files:
+        sec = None
+        lines = texts[p].split('\n')
+        gset = set()
+        for line in lines:
+            gm = glob_re.match(line.split(';')[0])
+            if gm:
+                gset.add(gm.group(1))
+        for n, line in enumerate(lines, 1):
+            code = line.split(';')[0]
+            sm = sec_re.match(code)
+            if sm:
+                sec = sm.group(1)
+                continue
+            if sec not in ('.bss', '.data'):
+                continue
+            lm = lbl_re.match(code)
+            if lm:
+                name = lm.group(1)
+                expected = 2 if name in gset else 1
+                if counts.get(name, 0) <= expected:
+                    bad.append((p, n,
+                                "dead %s symbol %s" % (sec, name),
+                                "referenced nowhere; delete it or use alignb for padding"))
+    return bad
+
+
 def main():
     os.chdir(ROOT)
     sys.path.insert(0, os.path.join(ROOT, 'src', 'compiler'))
@@ -2058,7 +2105,8 @@ def main():
                 + check_abi_contracts(everything)
                 + check_gmp_immutability(everything)
                 + check_tp_flags_writes(everything)
-                + check_no_raw_ob_head(everything + headers))
+                + check_no_raw_ob_head(everything + headers)
+                + check_dead_data_symbols(everything, headers))
     for path, n, what, detail in problems:
         where = "%s:%d" % (path, n) if n else path
         print("%s: %s\n    %s" % (where, what, detail))

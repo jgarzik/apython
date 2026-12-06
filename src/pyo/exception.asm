@@ -3011,40 +3011,6 @@ DEF_EXC_TYPE exc_PendingDeprecationWarning_type, exc_name_PendingDeprecationWarn
 DEF_EXC_TYPE exc_SyntaxWarning_type, exc_name_SyntaxWarning, exc_Warning_type
 DEF_EXC_TYPE exc_EncodingWarning_type, exc_name_EncodingWarning, exc_Warning_type
 
-; Exception type lookup table indexed by EXC_* constants
-align 8
-global exception_type_table
-exception_type_table:
-    dq exc_BaseException_type        ; EXC_BASE_EXCEPTION = 0
-    dq exc_Exception_type            ; EXC_EXCEPTION = 1
-    dq exc_TypeError_type            ; EXC_TYPE_ERROR = 2
-    dq exc_ValueError_type           ; EXC_VALUE_ERROR = 3
-    dq exc_KeyError_type             ; EXC_KEY_ERROR = 4
-    dq exc_IndexError_type           ; EXC_INDEX_ERROR = 5
-    dq exc_AttributeError_type       ; EXC_ATTRIBUTE_ERROR = 6
-    dq exc_NameError_type            ; EXC_NAME_ERROR = 7
-    dq exc_RuntimeError_type         ; EXC_RUNTIME_ERROR = 8
-    dq exc_StopIteration_type        ; EXC_STOP_ITERATION = 9
-    dq exc_ZeroDivisionError_type    ; EXC_ZERO_DIVISION = 10
-    dq exc_ImportError_type          ; EXC_IMPORT_ERROR = 11
-    dq exc_NotImplementedError_type  ; EXC_NOT_IMPLEMENTED = 12
-    dq exc_FileNotFoundError_type    ; EXC_FILE_NOT_FOUND = 13
-    dq exc_OverflowError_type       ; EXC_OVERFLOW_ERROR = 14
-    dq exc_AssertionError_type       ; EXC_ASSERTION_ERROR = 15
-    dq exc_KeyboardInterrupt_type    ; EXC_KEYBOARD_INTERRUPT = 16
-    dq exc_MemoryError_type          ; EXC_MEMORY_ERROR = 17
-    dq exc_RecursionError_type       ; EXC_RECURSION_ERROR = 18
-    dq exc_SystemExit_type           ; EXC_SYSTEM_EXIT = 19
-    dq exc_OSError_type              ; EXC_OS_ERROR = 20
-    dq exc_LookupError_type          ; EXC_LOOKUP_ERROR = 21
-    dq exc_ArithmeticError_type      ; EXC_ARITHMETIC_ERROR = 22
-    dq exc_UnicodeError_type         ; EXC_UNICODE_ERROR = 23
-    dq exc_BaseExceptionGroup_type   ; EXC_BASE_EXCEPTION_GROUP = 24
-    dq exc_ExceptionGroup_type       ; EXC_EXCEPTION_GROUP = 25
-    dq exc_CancelledError_type       ; EXC_CANCELLED_ERROR = 26
-    dq exc_StopAsyncIteration_type   ; EXC_STOP_ASYNC_ITERATION = 27
-    dq exc_TimeoutError_type         ; EXC_TIMEOUT_ERROR = 28
-
 section .text
 
 ;; ============================================================================

@@ -732,7 +732,6 @@ prop_msg_deleter: db "deleter", 0
 prop_msg_getter: db "getter", 0
 
 section .bss
-prop_msg_buf: resb 256
 
 
 section .text
@@ -1522,7 +1521,6 @@ DEF_FUNC getset_descr_getattr, GDA_FRAME
 END_FUNC getset_descr_getattr
 
 section .bss
-gda_buf: resb 320
 extern bool_false
 extern bool_true
 extern none_type
@@ -1704,7 +1702,6 @@ gds_ro_open: db "attribute '", 0
 gds_ro_tail: db " is not writable", 0
 gdr_tail:    db "' objects", 0
 section .bss
-gdr_buf: resb 320
 section .text
 
 section .rodata

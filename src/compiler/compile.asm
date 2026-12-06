@@ -2296,7 +2296,6 @@ section .bss
 ; Set by ev_resolve_ns when it had to build the locals mapping itself; the
 ; caller takes it from here and releases it.  Read immediately after the call,
 ; so a nested eval cannot race it.
-ev_locals_owned: resq 1
 
 section .text
 

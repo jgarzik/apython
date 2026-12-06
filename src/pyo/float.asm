@@ -2465,8 +2465,6 @@ fi_neg_two63: dq 0xc3e0000000000000   ; -(2.0**63)
 pos_inf:     dq 0x7ff0000000000000
 neg_inf:     dq 0xfff0000000000000
 const_one_f:  dq 0x3ff0000000000000   ; 1.0 in IEEE 754
-const_half_f: dq 0x3fe0000000000000   ; 0.5
-const_two_f:  dq 0x4000000000000000   ; 2.0
 
 align 8
 global float_number_methods

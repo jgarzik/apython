@@ -77,7 +77,6 @@ section .text
 ;; run, and the exception copies it.
 ;; ============================================================================
 section .bss
-ci_msgbuf: resb 64
 section .text
 ;; ci_unsupported(rdi = prefix C-str, esi = selector) -> does not return
 DEF_FUNC_BARE ci_unsupported
