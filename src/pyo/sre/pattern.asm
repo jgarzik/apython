@@ -2884,7 +2884,7 @@ DEF_FUNC_BARE sre_scanner_iter_self
 END_FUNC sre_scanner_iter_self
 
 ;; ============================================================================
-;; sre_scanner_iternext(rdi=self) -> (rax, edx) fat value
+;; sre_scanner_iternext(rdi=self) -> rax = a match object, or 0
 ;; Fails: 0?
 ;; Returns next match via sre_search, or NULL on exhaustion.
 ;; ============================================================================

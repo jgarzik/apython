@@ -512,7 +512,7 @@ DEF_FUNC dunder_call_1
     pop r15
     pop r15
     add rsp, 16             ; pop args
-    ; rax = result payload, rdx = result tag
+    ; rax = the result Value, or 0
 
     ; dunder_bind ALWAYS returns an owned callable (both edx=0 and edx=1).
     push rax
@@ -663,7 +663,7 @@ DEF_FUNC dunder_call_2
     pop r15
     pop r15
     add rsp, 16             ; pop args
-    ; rax = result payload, rdx = result tag
+    ; rax = the result Value, or 0
 
     pop rcx
     pop rcx                 ; the bound flag
@@ -848,7 +848,7 @@ DEF_FUNC dunder_call_3, DC3_FRAME
     pop r15
     pop r15
     add rsp, 32             ; pop args
-    ; rax = result payload, rdx = result tag
+    ; rax = the result Value, or 0
 
     push rax
     sub rsp, 8

@@ -691,7 +691,6 @@ DEF_FUNC_BARE eval_return
     pop rax
 .er_no_trace:
     ; Restore caller's eval globals (reverse of save order)
-    ; Use rcx as scratch — rdx holds return tag (fat value protocol)
 
     ; The handled exception: the caller's goes back into the global, and the
     ; frame keeps what was there only if it has an except block still open --

@@ -949,7 +949,6 @@ END_FUNC instance_str_inner
 ; Local frame offsets for .normal_type_call (rbp-relative, after 5 pushes + sub rsp, 24)
 TC_SAVED    equ 40              ; the five registers .normal_type_call pushes
 TC_NEW_FUNC equ 48              ; saved __new__ func pointer
-TC_NEW_TAG  equ 56              ; saved __new__ result tag
 ; The keywords this call was made with.  __new__ consumes kw_names_pending, so
 ; __init__ has to be handed it again -- otherwise `M(name, bases, ns, **kwds)`
 ; reaches __init__ with the keyword values as extra positional arguments, and

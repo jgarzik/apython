@@ -619,7 +619,8 @@ sli_body:
 END_FUNC slice_indices_live
 
 ;; ============================================================================
-;; slice_getattr(PySliceObject *self, PyObject *name) -> (rax, edx) fat value
+;; slice_getattr(PySliceObject *self, PyObject *name) -> rax = owned Value, or 0
+;;   when the name is not one of the three (nothing raised)
 ;; Returns start, stop, step attributes.
 ;; rdi = self, rsi = name (PyStrObject*)
 ;; ============================================================================

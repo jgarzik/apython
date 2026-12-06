@@ -2070,7 +2070,8 @@ def check_dead_vocab(files, headers):
         r'\bTAG_(?:PTR|BOOL|INT|FLOAT|NONE|NULL|STR|SMALLINT|OBJ|IMM)\b'
         r'|edx\s*=\s*tag\b|tag\s+in\s+edx\b'
         r'|rcx\s*=\s*left\s+tag|r8\s*=\s*right\s+tag'
-        r'|edx\s*=\s*left_tag|ecx\s*=\s*right_tag',
+        r'|edx\s*=\s*left_tag|ecx\s*=\s*right_tag'
+        r'|fat[- ]value|result\s+tag\b|holds\s+return\s+tag',
         re.I)
     for p in files + headers:
         for n, line in enumerate(open(p), 1):

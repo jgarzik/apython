@@ -234,7 +234,7 @@ DEF_FUNC tuple_new_from_stack, 8        ; + 3 pushes = 32, 16-aligned
 END_FUNC tuple_new_from_stack
 
 ;; ============================================================================
-;; tuple_getitem(PyTupleObject *tuple, int64_t index) -> (rax=payload, rdx=tag)
+;; tuple_getitem(PyTupleObject *tuple, int64_t index) -> rax = owned Value, or 0
 ;; sq_item: Return tuple element Value with bounds check and INCREF_V
 ;; Fails: 0
 ;; ============================================================================

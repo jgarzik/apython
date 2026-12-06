@@ -1,6 +1,5 @@
 ; object.asm - PyObject base operations
 ; Allocation, reference counting, type dispatch for repr/str/hash/bool
-; Fat-value aware: functions accept (payload, tag) pairs
 
 %include "macros.inc"
 %include "object.inc"

@@ -121,7 +121,7 @@ END_FUNC traceback_clear
 
 
 ;; ============================================================================
-;; traceback_setattr(rdi = tb, rsi = name str, rdx = value Value, ecx = tag)
+;; traceback_setattr(rdi = tb, rsi = name str, rdx = value Value)
 ;;   -> rax = 0 on success; raises and does not return otherwise
 ;;
 ;; Only tb_next, and only a traceback or None -- which is all CPython's setter

@@ -534,7 +534,9 @@ END_FUNC ready_dequeue
 
 ;; ============================================================================
 ;; task_step(rdi=AsyncTask *task) -> void
-;; Resume the task's coroutine via gen_send. Dispatch on result tag.
+;; Resume the task's coroutine via gen_send and dispatch on what it yields:
+;; a sleep or io-wait sentinel Value, a task or wait_for object, or NULL when
+;; the coroutine has finished.
 ;; ============================================================================
 TS_TASK  equ 8
 TS_EXC   equ 16             ; current_exception before the step
