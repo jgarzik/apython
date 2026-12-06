@@ -299,7 +299,7 @@ DEF_FUNC_LOCAL marshal_read_byte, 16
     mov rax, [r11 + MarshalState.marshal_pos]
     mov r11, [gs:ThreadState.ts_marshal]
     cmp rax, [r11 + MarshalState.marshal_len]
-    jge mread_byte_eof
+    jge .mrb_eof
 
     mov r11, [gs:ThreadState.ts_marshal]
     mov rcx, [r11 + MarshalState.marshal_buf]
@@ -322,15 +322,14 @@ DEF_FUNC_LOCAL marshal_read_byte, 16
     xor eax, eax
     leave
     ret
-END_FUNC marshal_read_byte
-
-mread_byte_eof:
+.mrb_eof:
     lea rdi, [rel marshal_err_eof]
     mov esi, MARSHAL_ERR_EOF
     call marshal_fail
     xor eax, eax
     leave
     ret
+END_FUNC marshal_read_byte
 
 ;; ============================================================================
 ;; marshal_read_long() -> int32 in eax
@@ -348,7 +347,7 @@ DEF_FUNC_LOCAL marshal_read_long, 16
     lea rcx, [rax + 4]
     mov r11, [gs:ThreadState.ts_marshal]
     cmp rcx, [r11 + MarshalState.marshal_len]
-    jg mread_long_eof
+    jg .mrl_eof
 
     mov r11, [gs:ThreadState.ts_marshal]
     mov rcx, [r11 + MarshalState.marshal_buf]
@@ -371,15 +370,14 @@ DEF_FUNC_LOCAL marshal_read_long, 16
     xor eax, eax
     leave
     ret
-END_FUNC marshal_read_long
-
-mread_long_eof:
+.mrl_eof:
     lea rdi, [rel marshal_err_eof]
     mov esi, MARSHAL_ERR_EOF
     call marshal_fail
     xor eax, eax
     leave
     ret
+END_FUNC marshal_read_long
 
 ;; ============================================================================
 ;; marshal_read_long64() -> int64 in rax
@@ -397,7 +395,7 @@ DEF_FUNC_LOCAL marshal_read_long64, 16
     lea rcx, [rax + 8]
     mov r11, [gs:ThreadState.ts_marshal]
     cmp rcx, [r11 + MarshalState.marshal_len]
-    jg mread_long64_eof
+    jg .mrl64_eof
 
     mov r11, [gs:ThreadState.ts_marshal]
     mov rcx, [r11 + MarshalState.marshal_buf]
@@ -420,15 +418,14 @@ DEF_FUNC_LOCAL marshal_read_long64, 16
     xor eax, eax
     leave
     ret
-END_FUNC marshal_read_long64
-
-mread_long64_eof:
+.mrl64_eof:
     lea rdi, [rel marshal_err_eof]
     mov esi, MARSHAL_ERR_EOF
     call marshal_fail
     xor eax, eax
     leave
     ret
+END_FUNC marshal_read_long64
 
 ;; ============================================================================
 ;; marshal_read_bytes(int64_t n) -> pointer to bytes in buffer (rax)
@@ -447,7 +444,7 @@ DEF_FUNC_LOCAL marshal_read_bytes, 16
     lea rcx, [rax + rsi]
     mov r11, [gs:ThreadState.ts_marshal]
     cmp rcx, [r11 + MarshalState.marshal_len]
-    jg mread_bytes_eof
+    jg .mrbs_eof
 
     mov r11, [gs:ThreadState.ts_marshal]
     mov rcx, [r11 + MarshalState.marshal_buf]
@@ -460,7 +457,7 @@ DEF_FUNC_LOCAL marshal_read_bytes, 16
 .mrbs_stream:
     test rdi, rdi
     jz .mrbs_empty
-    js mread_bytes_eof
+    js .mrbs_eof
     mov [rbp - MR_TMP], rdi
     mov r11, [gs:ThreadState.ts_marshal]
     cmp rdi, [r11 + MarshalState.marshal_tmpcap]
@@ -492,6 +489,13 @@ DEF_FUNC_LOCAL marshal_read_bytes, 16
     leave
     ret
 .mrbs_sfail:
+    xor eax, eax
+    leave
+    ret
+.mrbs_eof:
+    lea rdi, [rel marshal_err_eof]
+    mov esi, MARSHAL_ERR_EOF
+    call marshal_fail
     xor eax, eax
     leave
     ret
@@ -528,14 +532,6 @@ DEF_FUNC marshal_alloc_state
     leave
     ret
 END_FUNC marshal_alloc_state
-
-mread_bytes_eof:
-    lea rdi, [rel marshal_err_eof]
-    mov esi, MARSHAL_ERR_EOF
-    call marshal_fail
-    xor eax, eax
-    leave
-    ret
 
 ;; ============================================================================
 ;; marshal_init_refs() -> nothing - Initialize the reference list
@@ -2257,7 +2253,7 @@ DEF_FUNC pyc_read_file
     xor edx, edx
     call sys_open
     test rax, rax
-    js pyc_open_failed      ; negative = error
+    js .open_failed         ; negative = error
     mov r12, rax             ; r12 = fd
 
     ; sys_fstat(fd, &stat_buf) to get file size
@@ -2265,14 +2261,14 @@ DEF_FUNC pyc_read_file
     lea rsi, [rbp - STAT_SIZE - 24]  ; stat buf on stack (after 3 pushes = 24 bytes)
     call sys_fstat
     test rax, rax
-    js pyc_stat_failed
+    js .stat_failed
 
     ; Read st_size from stat struct
     mov r13, [rbp - STAT_SIZE - 24 + STAT_ST_SIZE]  ; r13 = file size
 
     ; Validate minimum size
     cmp r13, PYC_HEADER_SIZE
-    jl pyc_too_small
+    jl .too_small
 
     ; ap_malloc(file_size)
     mov rdi, r13
@@ -2288,7 +2284,7 @@ DEF_FUNC pyc_read_file
     sub rdx, r8             ; remaining bytes
     call sys_read
     test rax, rax
-    jle pyc_read_failed     ; 0 = EOF too early, negative = error
+    jle .read_failed     ; 0 = EOF too early, negative = error
     add r8, rax
     cmp r8, r13
     jl .read_loop
@@ -2300,7 +2296,7 @@ DEF_FUNC pyc_read_file
     ; Validate magic number (first 4 bytes)
     mov eax, [rbx]
     cmp eax, PYC_MAGIC_3_12
-    jne pyc_bad_magic
+    jne .bad_magic
 
     ; Set up marshal read state
     mov r11, [gs:ThreadState.ts_marshal]
@@ -2332,27 +2328,25 @@ DEF_FUNC pyc_read_file
     pop rbx
     leave
     ret
-END_FUNC pyc_read_file
-
-pyc_open_failed:
+.open_failed:
     lea rdi, [rel pyc_err_open]
     call fatal_error
 
-pyc_stat_failed:
+.stat_failed:
     ; Close fd before error
     mov rdi, r12
     call sys_close
     lea rdi, [rel pyc_err_stat]
     call fatal_error
 
-pyc_too_small:
+.too_small:
     ; Close fd before error
     mov rdi, r12
     call sys_close
     lea rdi, [rel pyc_err_small]
     call fatal_error
 
-pyc_read_failed:
+.read_failed:
     ; Buffer allocated, file open - close and free before error
     mov rdi, r12
     call sys_close
@@ -2361,12 +2355,13 @@ pyc_read_failed:
     lea rdi, [rel pyc_err_read]
     call fatal_error
 
-pyc_bad_magic:
+.bad_magic:
     ; Buffer allocated, file closed
     mov rdi, rbx
     call ap_free
     lea rdi, [rel pyc_err_magic]
     call fatal_error
+END_FUNC pyc_read_file
 
 section .rodata
 pyc_err_open:  db "pyc: cannot open file", 0
