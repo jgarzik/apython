@@ -524,6 +524,7 @@ DEF_FUNC add_method_to_dict_checked, 8            ; 3 pushes, so rsp is 16-align
     ; rcx = max_args (from r8)
     mov rcx, r8
     call builtin_func_new_checked
+    mov r13, rax            ; preserve immortal builtin object for return
     mov dword [rax + PyObject.ob_ref_local], REF_IMMORTAL_LOCAL
     mov dword [rax + PyObject.ob_ref_shared], 0
     mov dword [rax + PyObject.ob_tid], REF_TID_IMMORTAL
@@ -548,6 +549,7 @@ DEF_FUNC add_method_to_dict_checked, 8            ; 3 pushes, so rsp is 16-align
     pop rdi
     call obj_decref
 
+    mov rax, r13
     pop r13
     pop r12
     pop rbx
@@ -1402,6 +1404,7 @@ DEF_FUNC methods_init
     mov rbx, rax
 
     ADD_FN_N mn_append, list_method_append, 2, 2
+    mov [rel list_append_builtin_obj], rax
 
     ADD_FN_N mn_pop, list_method_pop, 1, 2
 
@@ -2840,3 +2843,8 @@ ga_n_instancecheck: db "__instancecheck__", 0
 ga_n_subclasscheck: db "__subclasscheck__", 0
 ga_n_or:          db "__or__", 0
 ga_n_ror:         db "__ror__", 0
+
+section .bss
+alignb 8
+global list_append_builtin_obj
+list_append_builtin_obj: resq 1

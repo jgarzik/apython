@@ -109,11 +109,11 @@ END_FUNC dict_new
 ;; a class must not keep the caller's dict as its tp_dict, or `ns['x'] = 1`
 ;; after `type(n, b, ns)` would edit the live class.
 ;; ============================================================================
-DEF_FUNC dict_copy_shallow      ; 4 pushes, so rsp stays 16-aligned
+extern dict_clone_tables
+DEF_FUNC dict_copy_shallow, 8   ; + 3 pushes = 32, 16-aligned
     push rbx
     push r12
     push r13
-    push r14
 
     mov rbx, rdi                ; src
     call dict_new
@@ -128,57 +128,12 @@ DEF_FUNC dict_copy_shallow      ; 4 pushes, so rsp stays 16-aligned
     je .dcs_unlock_done
 
     mov rdi, r12
-    mov rsi, [rbx + PyDictObject.capacity]
-    call dict_alloc_tables      ; same capacity, so the indices transfer as-is
-
-    mov rdi, [r12 + PyDictObject.entries]
-    mov rsi, [rbx + PyDictObject.entries]
-    mov rdx, [rbx + PyDictObject.dk_nentries]
-    imul rdx, rdx, DICT_ENTRY_SIZE
-    call ap_memcpy
-
-    mov rdi, [r12 + PyDictObject.dk_indices]
-    mov rsi, [rbx + PyDictObject.dk_indices]
-    mov rdx, [rbx + PyDictObject.capacity]
-    shl rdx, 3
-    call ap_memcpy
-
-    mov rax, [rbx + PyDictObject.dk_nentries]
-    mov [r12 + PyDictObject.dk_nentries], rax
-    mov rax, [rbx + PyDictObject.dk_tombstones]
-    mov [r12 + PyDictObject.dk_tombstones], rax
-    mov rax, [rbx + PyDictObject.ob_size]
-    mov [r12 + PyDictObject.ob_size], rax
-    mov eax, [rbx + PyDictObject.dk_kind]
-    mov [r12 + PyDictObject.dk_kind], eax
+    mov rsi, rbx
+    call dict_clone_tables      ; eax = 1 iff src is GC-tracked
+    mov r13d, eax
     mov dword [r12 + PyDictObject.dk_flags], 0
-
-    ; One reference for each key and value the copy now holds.  A hole in the
-    ; dense array carries a zero key and owns nothing.
-    mov r13, [r12 + PyDictObject.entries]
-    mov r14, [r12 + PyDictObject.dk_nentries]
-    imul r14, r14, DICT_ENTRY_SIZE
-    add r14, r13
-.dcs_loop:
-    cmp r13, r14
-    jae .dcs_track
-    mov rax, [r13 + DictEntry.key]
-    test rax, rax
-    jz .dcs_next
-    INCREF_V rax, rcx
-    mov rax, [r13 + DictEntry.value]
-    INCREF_V rax, rcx
-.dcs_next:
-    add r13, DICT_ENTRY_SIZE
-    jmp .dcs_loop
-
-.dcs_track:
-    ; Tracked when the source is: the copy holds the same objects.  Only a
-    ; non-empty source reaches here.
-    cmp qword [rbx - GC_HEAD_SIZE + PyGC_Head.gc_next], 0
-    setne r14b
     OBJ_UNLOCK rbx
-    test r14b, r14b
+    test r13d, r13d
     jz .dcs_done
     mov rdi, r12
     call gc_track
@@ -189,7 +144,6 @@ DEF_FUNC dict_copy_shallow      ; 4 pushes, so rsp stays 16-aligned
 .dcs_done:
     mov rax, r12
 .dcs_out:
-    pop r14
     pop r13
     pop r12
     pop rbx
@@ -1691,30 +1645,40 @@ END_FUNC dict_setdefault
 ;; dict_dealloc(rdi=PyDictObject *self) -> void
 ;; Free all entries, then free dict
 ;; ============================================================================
-DEF_FUNC dict_dealloc, 8            ; 3 pushes, so rsp is 16-aligned
+DEF_FUNC dict_dealloc                   ; 4 pushes = 32, 16-aligned
     push rbx
     push r12
     push r13
+    push r14
     mov rbx, rdi
     mov r13, [rbx + PyDictObject.dk_nentries]
-    xor r12d, r12d
+    test r13, r13
+    jz .dde_done
+    mov r12, [rbx + PyDictObject.entries]
+    imul r13, r13, DICT_ENTRY_SIZE
+    add r13, r12
+    mov r14, [rel v_ptr_max_m1]
 .dde_loop:
-    cmp r12, r13
-    jge .dde_done
-    mov rax, [rbx + PyDictObject.entries]
-    imul rcx, r12, DICT_ENTRY_SIZE
-    add rax, rcx
-    mov rdi, [rax + DictEntry.key]
-    test rdi, rdi
-    jz .dde_next
-    push rax
-    DECREF_V rdi, rsi
-    pop rax
-    mov rdi, [rax + DictEntry.value]
-    DECREF_V rdi, rsi
+    mov rdi, [r12 + DictEntry.key]
+    lea rsi, [rdi - 1]
+    cmp rsi, r14
+    jbe .dde_key_ptr
+.dde_after_key:
+    mov rdi, [r12 + DictEntry.value]
+    lea rsi, [rdi - 1]
+    cmp rsi, r14
+    jbe .dde_val_ptr
 .dde_next:
-    inc r12
-    jmp .dde_loop
+    add r12, DICT_ENTRY_SIZE
+    cmp r12, r13
+    jb .dde_loop
+    jmp .dde_done
+.dde_key_ptr:
+    DECREF_OBJ rdi, rsi
+    jmp .dde_after_key
+.dde_val_ptr:
+    DECREF_OBJ rdi, rsi
+    jmp .dde_next
 .dde_done:
     mov rdi, [rbx + PyDictObject.entries]
     lea rax, [rel dict_empty_entries]
@@ -1731,6 +1695,7 @@ DEF_FUNC dict_dealloc, 8            ; 3 pushes, so rsp is 16-aligned
 .dde_no_idx:
     mov rdi, rbx
     call gc_dealloc
+    pop r14
     pop r13
     pop r12
     pop rbx
@@ -2529,7 +2494,7 @@ DEF_FUNC_LOCAL dict_richcompare_inner, DRC_FRAME
     mov rdi, [rbp - DRC_LEFT]
     OBJ_LOCK rdi
     mov rax, [rbp - DRC_IDX]
-    cmp rax, [rdi + PyDictObject.capacity]
+    cmp rax, [rdi + PyDictObject.dk_nentries]
     jge .drc_unlock_equal
     mov rcx, [rdi + PyDictObject.entries]
     test rcx, rcx
@@ -3081,7 +3046,7 @@ DEF_FUNC dict_traverse, 8        ; rsp 16-aligned at the call the macros below e
 
     mov rbx, rdi
     mov r12, [rbx + PyDictObject.entries]
-    mov r13, [rbx + PyDictObject.capacity]
+    mov r13, [rbx + PyDictObject.dk_nentries]
     test r13, r13
     jz .done
 .loop:

@@ -301,3 +301,39 @@ def deque_racer(tid):
 
 run_threads(deque_racer, 6)
 print("shared_deque ok")
+
+
+# 10. Concurrent __slots__ attribute read/write/__getstate__ race on heap objects
+class SlotBox:
+    __slots__ = ("val", "other")
+
+    def __init__(self):
+        self.val = 0
+        self.other = None
+
+
+slot_box = SlotBox()
+slot_base = 1 << 70
+
+
+def slot_racer(tid):
+    if tid & 1:
+        for i in range(4000):
+            slot_box.val = slot_base + i
+            slot_box.other = (tid, i)
+            if (i & 31) == 0:
+                slot_box.val = 0
+                slot_box.other = None
+    else:
+        for i in range(4000):
+            v = slot_box.val
+            assert v == 0 or v >= slot_base
+            o = slot_box.other
+            assert o is None or isinstance(o, tuple)
+            if (i & 63) == 0:
+                st = slot_box.__getstate__()
+                assert st is None or isinstance(st, tuple)
+
+
+run_threads(slot_racer, 6)
+print("shared_slots ok")

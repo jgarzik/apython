@@ -30,6 +30,11 @@ extern exc_KeyError_type
 extern tuple_type_call
 extern dict_type
 extern obj_dealloc
+extern ap_malloc
+extern ap_memcpy
+extern dict_release_tables
+extern gc_track
+extern rt_threaded
 
 ; Set entry layout constants (must match set.asm)
 
@@ -363,6 +368,30 @@ DEF_FUNC dict_method_update, DU_FRAME
     jne .du_from_pairs
 
     ; ---- other is a dict: walk its DENSE array ----------------------------
+    ; Same dict is a no-op; empty dst with single-threaded non-IC-shared table
+    ; clones both tables directly without re-hashing or probing.
+    cmp rbx, r12
+    je .du_kwargs
+    cmp byte [rel rt_threaded], 0
+    jne .du_dict_slow
+    cmp qword [rbx + PyDictObject.ob_size], 0
+    jne .du_dict_slow
+    test dword [rbx + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
+    jnz .du_dict_slow
+    cmp qword [r12 + PyDictObject.ob_size], 0
+    je .du_kwargs
+    mov rdi, rbx
+    mov rsi, r12
+    call dict_clone_tables
+    test eax, eax
+    jz .du_kwargs
+    cmp qword [rbx - GC_HEAD_SIZE + PyGC_Head.gc_next], 0
+    jne .du_kwargs
+    mov rdi, rbx
+    call gc_track
+    jmp .du_kwargs
+
+.du_dict_slow:
     ; Room for the whole of it first, so a hundred-key update does not
     ; rebuild the table five times on the way; then dk_nentries, which is the
     ; exact high-water mark, rather than capacity, which at the 3/4 load
@@ -715,6 +744,116 @@ DEF_FUNC dict_method_update, DU_FRAME
     SET_EXC exc_TypeError_type, "update expected at most 1 argument"
     jmp .du_propagate
 END_FUNC dict_method_update
+
+;; ============================================================================
+;; dict_clone_tables(rdi = empty dst dict, rsi = non-empty src dict) -> eax
+;;
+;; Clones src's dense entries and sparse indices into an empty dst without
+;; re-hashing, probing, or redundant zeroing of overwritten regions.  Returns
+;; eax = 1 iff src is currently GC-tracked so the caller can call gc_track(dst)
+;; after releasing any OBJ_LOCK on src.
+;; ============================================================================
+DEF_FUNC dict_clone_tables, 8           ; + 5 pushes = 48, 16-aligned
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+
+    mov rbx, rdi                        ; dst
+    mov r12, rsi                        ; src
+    mov r13, [r12 + PyDictObject.capacity]
+    mov r14, [r12 + PyDictObject.dk_nentries]
+
+    ; Release any leftover table from a prior clear()/reserve() on dst.
+    mov rdi, rbx
+    call dict_release_tables
+
+    mov [rbx + PyDictObject.capacity], r13
+
+    ; Allocate dense entries, fuse [0, nentries) copy + INCREF in one pass,
+    ; and zero only the unused tail [nentries, capacity).
+    imul rdi, r13, DICT_ENTRY_SIZE
+    call ap_malloc
+    mov [rbx + PyDictObject.entries], rax
+    mov r15, rax
+
+    mov rdi, r15
+    mov rsi, [r12 + PyDictObject.entries]
+    mov rcx, r14
+    mov r8, [rel v_ptr_max_m1]
+    test rcx, rcx
+    jz .dct_zero_tail
+.dct_copy_loop:
+    mov rax, [rsi + DictEntry.hash]
+    mov [rdi + DictEntry.hash], rax
+    mov rax, [rsi + DictEntry.key]
+    mov [rdi + DictEntry.key], rax
+    lea rdx, [rax - 1]
+    cmp rdx, r8
+    jbe .dct_key_ptr
+.dct_after_key:
+    mov rax, [rsi + DictEntry.value]
+    mov [rdi + DictEntry.value], rax
+    lea rdx, [rax - 1]
+    cmp rdx, r8
+    jbe .dct_val_ptr
+.dct_after_val:
+    add rsi, DICT_ENTRY_SIZE
+    add rdi, DICT_ENTRY_SIZE
+    dec rcx
+    jnz .dct_copy_loop
+    jmp .dct_zero_tail
+.dct_key_ptr:
+    INCREF_OBJ rax, rdx
+    jmp .dct_after_key
+.dct_val_ptr:
+    INCREF_OBJ rax, rdx
+    jmp .dct_after_val
+
+.dct_zero_tail:
+    mov rdx, r13
+    sub rdx, r14
+    jbe .dct_no_zero
+    ; rdi already points to dst->entries + r14 * DICT_ENTRY_SIZE
+    imul rdx, rdx, DICT_ENTRY_SIZE
+    xor esi, esi
+    call ap_memset
+.dct_no_zero:
+
+    ; Allocate and copy sparse index table as-is.
+    lea rdi, [r13 * 8]
+    call ap_malloc
+    mov [rbx + PyDictObject.dk_indices], rax
+    mov rdi, rax
+    mov rsi, [r12 + PyDictObject.dk_indices]
+    lea rdx, [r13 * 8]
+    call ap_memcpy
+
+    mov [rbx + PyDictObject.dk_nentries], r14
+    mov rax, [r12 + PyDictObject.dk_tombstones]
+    mov [rbx + PyDictObject.dk_tombstones], rax
+    mov rax, [r12 + PyDictObject.ob_size]
+    mov [rbx + PyDictObject.ob_size], rax
+    mov eax, [r12 + PyDictObject.dk_kind]
+    mov [rbx + PyDictObject.dk_kind], eax
+    mov rax, [gs:ThreadState.ts_dict_ver]
+    inc rax
+    mov [gs:ThreadState.ts_dict_ver], rax
+    mov [rbx + PyDictObject.dk_version], rax
+
+.dct_done:
+    xor eax, eax
+    cmp qword [r12 - GC_HEAD_SIZE + PyGC_Head.gc_next], 0
+    setne al
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC dict_clone_tables
 
 ;; ============================================================================
 ;; dict_method_setdefault(args, nargs) -> value

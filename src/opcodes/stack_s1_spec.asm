@@ -100,9 +100,8 @@ DEF_FUNC_BARE op_binary_op_add_int_s1
     DISPATCH
 .add_int_s1_deopt:
     VPUSH r14
-    mov byte [rbx - 2], 122
-    sub rbx, 2
-    DISPATCH
+    extern op_binop_add_int_heap
+    jmp op_binop_add_int_heap
 END_FUNC op_binary_op_add_int_s1
 
 ;; ============================================================================
@@ -130,9 +129,8 @@ DEF_FUNC_BARE op_binary_op_subtract_int_s1
     DISPATCH
 .sub_int_s1_deopt:
     VPUSH r14
-    mov byte [rbx - 2], 122
-    sub rbx, 2
-    DISPATCH
+    extern op_binop_sub_int_heap
+    jmp op_binop_sub_int_heap
 END_FUNC op_binary_op_subtract_int_s1
 
 ;; ============================================================================
@@ -160,9 +158,8 @@ DEF_FUNC_BARE op_binary_op_multiply_int_s1
     DISPATCH
 .mul_int_s1_deopt:
     VPUSH r14
-    mov byte [rbx - 2], 122
-    sub rbx, 2
-    DISPATCH
+    extern op_binop_mul_int_heap
+    jmp op_binop_mul_int_heap
 END_FUNC op_binary_op_multiply_int_s1
 
 ;; ============================================================================

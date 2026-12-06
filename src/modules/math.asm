@@ -113,7 +113,6 @@ extern modf
 extern int_is_integer
 extern int_unwrap
 extern int_shrink
-extern int_promote_mpz
 extern int_dealloc
 extern smallint_to_pyint
 extern int_type
@@ -874,13 +873,11 @@ DEF_FUNC_LOCAL math_index, MIX_FRAME
     cmp edx, INT_KIND_I64
     je .mix_from_small
     mov rax, rdi
-    INT_NEED_MPZ rax
     xor ecx, ecx
     leave
     ret
 .mix_from_small:
     call smallint_to_pyint
-    INT_NEED_MPZ rax
     mov ecx, 1
     leave
     ret
@@ -902,19 +899,9 @@ DEF_FUNC_LOCAL math_int_result
 END_FUNC math_int_result
 
 ;; math_new_mpz() -> rax = a fresh GMP-backed PyIntObject, refcount 1
-DEF_FUNC_LOCAL math_new_mpz, 8            ; 1 pushes, so rsp is 16-aligned
-    push rbx
-    extern int_alloc_raw
-    call int_alloc_raw
-    mov rbx, rax
-    INIT_OBJ_RC rbx
-    lea rcx, [rel int_type]
-    mov [rbx + PyObject.ob_type], rcx
-    mov qword [rbx + PyIntObject.compact], 0
-    lea rdi, [rbx + PyIntObject.mpz]
-    call __gmpz_init wrt ..plt
-    mov rax, rbx
-    pop rbx
+DEF_FUNC_LOCAL math_new_mpz
+    extern int_new_gmp
+    call int_new_gmp
     leave
     ret
 END_FUNC math_new_mpz
@@ -2870,9 +2857,8 @@ DEF_FUNC_LOCAL msp_exact_long, MEL_FRAME
     lea rcx, [rel int_type]
     cmp rax, rcx
     jne .mel_no
-    cmp qword [rdi + PyIntObject.compact], 0
-    je .mel_mpz
-    mov rdx, [rdi + PyIntObject.ival]
+    mov rdx, rdi
+    INT_OBJ_I64 rdx, rax, .mel_mpz
     mov eax, 1
     leave
     ret

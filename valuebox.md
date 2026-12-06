@@ -59,12 +59,26 @@ Immediates cover `[-2^50, 2^50)`. Anything wider is boxed into a `PyIntObject`
 
 ```
 .ob_ref_local +0 | .ob_ref_shared +4 | .ob_tid +8 | .ob_mutex +12 | .ob_type +16
-.mpz +24 (16B mpz_t) | .ival +40 (int64) | .compact +48 (int64)
+.alloc +24 (int32, 0) | .size +28 (int32, signed limb count) | .d +32 (limb*) | .limbs +40
 ```
 
-`.compact != 0` means `.ival` holds the value and `.mpz` is uninitialized.
-`INT_NEED_MPZ` promotes to GMP in place on overflow, so leaving the immediate
-range costs one small allocation rather than a GMP initialization.
+The value is sign-magnitude: `|.size|` 64-bit limbs, least significant first,
+with the sign of `.size`. Up to three limbs (192 bits) sit in the fixed
+64-byte block the per-thread free list recycles; a longer integer is one exact
+allocation with the limbs running on past `.limbs`. A heap integer is
+immutable once published and never holds a value the immediate range covers,
+so equal integers have equal representations and no reader takes a lock.
+
+`.alloc`/`.size`/`.d` are GMP's `mpz_t` with `alloc = 0`: any `mpz_*` or
+`mpn_*` function may read an integer through `[obj + PyIntObject.mpz]`, and
+none may write one in place. `src/pyo/int_arith.asm` does the arithmetic on
+(limb pointer, signed count) views -- in registers for operands of up to two
+limbs, through the loops in `src/pyo/int_limb.asm` beyond, and through GMP's
+`mpn` layer where the thresholds in `object.inc` say it is faster. Code that
+still builds a result with `mpz_*` initialises a fresh object's `mpz_t` and
+writes that; `int_shrink` then copies a result of up to three limbs back into
+the object, and leaves a longer one in GMP's buffer (`alloc != 0`, `.d` outside
+the object), which reads the same and which `int_dealloc` returns to GMP.
 
 Every `int64 -> Value` conversion must go through `V_PACK_I64` or
 `val_from_i64`, which range-check and box. Operations such as `hash()`, `id()`,

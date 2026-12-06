@@ -289,11 +289,11 @@ which of `hmac.py`'s two branches runs for a lambda.
 
 ## `sys.getsizeof()` reports the allocation, not CPython's number
 
-`sys.getsizeof(1)` is 56 here and 28 in CPython; `sys.getsizeof('abc')` is 48
+`sys.getsizeof(1)` is 64 here and 28 in CPython; `sys.getsizeof('abc')` is 48
 against 44.  The sizes are honest for this interpreter and simply describe a
 different object (including the 24-byte BRC `PyObject` header): an int carries
-a compact `ival` and an `mpz_t` slot that is only initialised on overflow,
-where CPython's is a variable-length digit array; a str keeps UTF-8 with a byte
+an `mpz_t`-shaped view and room for three 64-bit limbs, where CPython's is a
+variable-length array of 30-bit digits; a str keeps UTF-8 with a byte
 length and a code-point length, where CPython's keeps a latin-1/UCS-2/UCS-4
 body with a different header.
 

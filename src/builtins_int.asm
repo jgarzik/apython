@@ -27,7 +27,6 @@ extern int_base_str
 extern int_is_integer
 extern int_neg
 extern int_from_cstr_base
-extern int_promote_mpz
 extern float_from_f64
 extern float_int
 extern ap_malloc
@@ -941,7 +940,6 @@ BI_BASE_ARG equ 16
     ; heap int — check if it fits in i64 first
     push rax
     sub rsp, 8
-    INT_NEED_MPZ rax
     lea rdi, [rax + PyIntObject.mpz]
     call __gmpz_fits_slong_p wrt ..plt
     add rsp, 8
@@ -964,7 +962,6 @@ BI_BASE_ARG equ 16
                                  ; gmp_align_probe.sh found this one; only an
                                  ; INT_STRESS=1 build reaches it, because an
                                  ; ordinary base is a small int.
-    INT_NEED_MPZ rax
     lea rdi, [rax + PyIntObject.mpz]
     call __gmpz_fits_slong_p wrt ..plt
     add rsp, 8                   ; before the test: `add` writes ZF, and the

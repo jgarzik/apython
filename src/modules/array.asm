@@ -51,7 +51,6 @@ extern exc_OverflowError_type
 extern type_type
 extern str_type
 extern int_type
-extern int_promote_mpz
 extern bool_type
 extern float_type
 extern bytes_type
@@ -399,23 +398,11 @@ END_FUNC array_item_value
 ;; answer a negative number, so the mpz is set from the unsigned value
 ;; directly.
 ;; ============================================================================
-DEF_FUNC_LOCAL array_int_from_u64, 8            ; + 1 push = 16, 16-aligned
-    push rbx
-    mov rbx, rdi
-    xor edi, edi
-    extern int_from_i64_gmp
-    call int_from_i64_gmp
-    mov rdi, rax
-    INT_NEED_MPZ rdi
-    lea rdi, [rax + PyIntObject.mpz]
-    mov rsi, rbx
-    mov rbx, rax
-    extern __gmpz_set_ui
-    call __gmpz_set_ui wrt ..plt
-    mov rax, rbx
-    pop rbx
-    leave
-    ret
+DEF_FUNC_BARE array_int_from_u64
+    xor esi, esi
+    xor edx, edx
+    extern int_from_sm2
+    jmp int_from_sm2
 END_FUNC array_int_from_u64
 
 ;; ============================================================================

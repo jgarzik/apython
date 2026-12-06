@@ -8,6 +8,7 @@
 %include "object.inc"
 %include "listsort.inc"
 extern str_type
+extern str_char_table
 extern ap_memcmp
 extern obj_as_index
 extern obj_as_slice_index
@@ -18,6 +19,7 @@ extern get_iterator_opt
 extern ap_malloc
 extern ap_free
 extern list_clear
+extern list_grow_items
 extern ap_realloc
 extern ap_memcpy
 extern ap_memmove
@@ -126,9 +128,16 @@ DEF_FUNC list_method_pop, 8            ; 3 pushes, so rsp is 16-aligned
 
 .pop_idx:
     mov rdi, [rax + 8]    ; args[1]
+    V_IS_INT rdi, rcx
+    jb .pop_idx_slow
+    mov r13, rdi
+    V_TO_I64 r13
+    jmp .pop_idx_have
+.pop_idx_slow:
     call obj_as_index
     ERR_M1 .pop_fail
     mov r13, rax
+.pop_idx_have:
 
     OBJ_LOCK rbx
     cmp qword [rbx + PyListObject.ob_item], 0
@@ -203,16 +212,24 @@ DEF_FUNC list_method_insert
     ; Check if list is being sorted (ob_item == NULL)
     cmp qword [rbx + PyListObject.ob_item], 0
     je .ins_sorting
+    ; Get index (SmallInt fast path avoids obj_as_index call)
+    mov rdi, [rax + 8]     ; args[1] Value
+    V_IS_INT rdi, rcx
+    jb .ins_idx_slow
+    mov r12, rdi
+    V_TO_I64 r12
+    mov r13, [rax + 16]    ; item = args[2] Value
+    jmp .ins_have_idx
+.ins_idx_slow:
     push rax
-
-    ; Get index
-    mov rdi, [rax + 8]     ; args[1] payload (16B stride)
+    sub rsp, 8              ; 16-byte align across obj_as_index
     call obj_as_index       ; an index, so __index__ counts and a str does not
     ERR_M1 .ins_fail_pop
     mov r12, rax            ; index
-
+    add rsp, 8
     pop rax
     mov r13, [rax + 16]     ; item = args[2] Value
+.ins_have_idx:
 
     OBJ_LOCK rbx
     cmp qword [rbx + PyListObject.ob_item], 0
@@ -233,14 +250,10 @@ DEF_FUNC list_method_insert
     mov rax, [rbx + PyListObject.ob_size]
     cmp rax, [rbx + PyListObject.allocated]
     jl .ins_no_grow
-    mov rdi, [rbx + PyListObject.allocated]
-    shl rdi, 1
-    mov [rbx + PyListObject.allocated], rdi
-    mov rdi, [rbx + PyListObject.ob_item]
     mov rsi, [rbx + PyListObject.allocated]
-    shl rsi, 3
-    call ap_realloc
-    mov [rbx + PyListObject.ob_item], rax
+    shl rsi, 1
+    mov rdi, rbx
+    call list_grow_items
 .ins_no_grow:
 
     mov rax, [rbx + PyListObject.ob_item]
@@ -274,7 +287,7 @@ DEF_FUNC list_method_insert
     call set_list_sorting_error
     jmp .ins_fail
 .ins_fail_pop:
-    add rsp, 8                  ; the argument pointer, parked across the conversion
+    add rsp, 16                 ; align pad + saved args pointer
 .ins_fail:
     xor eax, eax
     pop r14
@@ -1412,9 +1425,74 @@ DEF_FUNC list_method_extend, LE_FRAME
     lea rcx, [rel tuple_type]
     cmp rax, rcx
     je .extend_tuple
+    lea rcx, [rel str_type]
+    cmp rax, rcx
+    jne .extend_generic
+    mov r13, [r12 + PyStrObject.ob_size]
+    cmp r13, [r12 + PyStrObject.ob_length]
+    jne .extend_generic
+    test r13, r13
+    jz .extend_done
 
-    ; Generic iterable path
-    jmp .extend_generic
+    ; Exact ASCII str: verify no raw high-bit bytes (malformed UTF-8 with
+    ; ob_size == ob_length), then grow once and fill from immortal str_char_table.
+    lea rsi, [r12 + PyStrObject.data]
+    xor ecx, ecx
+    mov rdx, 0x8080808080808080
+.extend_str_chk_w:
+    lea rax, [rcx + 8]
+    cmp rax, r13
+    ja .extend_str_chk_b
+    test [rsi + rcx], rdx
+    jnz .extend_generic
+    add rcx, 8
+    jmp .extend_str_chk_w
+.extend_str_chk_b:
+    cmp rcx, r13
+    jae .extend_str_ascii_ok
+    test byte [rsi + rcx], 0x80
+    jnz .extend_generic
+    inc rcx
+    jmp .extend_str_chk_b
+.extend_str_ascii_ok:
+    OBJ_LOCK rbx
+    cmp qword [rbx + PyListObject.ob_item], 0
+    je .extend_str_sorting
+    mov rax, [rbx + PyListObject.ob_size]
+    lea rdx, [rax + r13]
+    cmp rdx, [rbx + PyListObject.allocated]
+    jbe .extend_str_room
+    mov rcx, [rbx + PyListObject.allocated]
+    shl rcx, 1
+    cmp rcx, rdx
+    jae .extend_str_cap
+    mov rcx, rdx
+.extend_str_cap:
+    mov rdi, rbx
+    mov rsi, rcx
+    call list_grow_items
+.extend_str_room:
+    mov rax, [rbx + PyListObject.ob_size]
+    mov rdx, [rbx + PyListObject.ob_item]
+    lea rdx, [rdx + rax * 8]
+    add rax, r13
+    mov [rbx + PyListObject.ob_size], rax
+    lea rsi, [r12 + PyStrObject.data]
+    lea rdi, [rel str_char_table]
+    xor ecx, ecx
+.extend_str_loop:
+    movzx r8d, byte [rsi + rcx]
+    shl r8d, 6
+    lea r9, [rdi + r8]
+    mov [rdx + rcx * 8], r9
+    inc rcx
+    cmp rcx, r13
+    jb .extend_str_loop
+    OBJ_UNLOCK rbx
+    jmp .extend_done
+.extend_str_sorting:
+    OBJ_UNLOCK rbx
+    jmp .extend_sorting
 
     ; A list and a tuple share the same shape -- a contiguous Value array and
     ; a size -- so both use list_extend_from_array, which grows once, copies

@@ -1041,15 +1041,13 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     mov rcx, [r13 + PyMemberDescrObject.md_offset]
     cmp qword [r13 + PyMemberDescrObject.md_nullable], 2
     je .found_slot_double
+    OBJ_LOCK rbx
     SLOT_ADDR rdx, rbx, rcx
     mov rax, [rdx]             ; slot Value
     test rax, rax
-    jnz .found_slot_value
-    cmp qword [r13 + PyMemberDescrObject.md_nullable], 0
-    je .slot_not_set
-    lea rax, [rel none_singleton]
-.found_slot_value:
+    jz .found_slot_unset
     INCREF_V rax, rdx
+    OBJ_UNLOCK rbx
 .found_slot_ret:
     IG_RELEASE_HELD
     pop r13
@@ -1057,6 +1055,12 @@ DEF_FUNC instance_getattr_default, IG_FRAME
     pop rbx
     leave
     ret
+.found_slot_unset:
+    OBJ_UNLOCK rbx
+    cmp qword [r13 + PyMemberDescrObject.md_nullable], 0
+    je .slot_not_set
+    lea rax, [rel none_singleton]
+    jmp .found_slot_ret
 .found_slot_double:
     mov rax, [rbx + rcx]
     V_FROM_F64 rax, rdx

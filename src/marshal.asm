@@ -53,7 +53,6 @@ PYC_MAGIC_3_12    equ 0x0a0d0dcb  ; 3531 in little-endian with \r\n
 PYC_HEADER_SIZE   equ 16          ; magic(4) + flags(4) + timestamp/size(8)
 extern dict_set_str
 extern str_intern_bytes
-extern int_promote_mpz
 extern none_singleton
 extern bool_true
 extern bool_false
@@ -932,8 +931,6 @@ mdo_long:
     INIT_OBJ_RC r15
     lea rax, [rel int_type]
     mov [r15 + PyObject.ob_type], rax
-    mov qword [r15 + PyIntObject.compact], 0  ; GMP-backed
-    INT_NEED_MPZ r15
     lea rdi, [r15 + PyIntObject.mpz]
     call __gmpz_init wrt ..plt
 
@@ -1000,9 +997,7 @@ mdo_long:
     mov rdx, [rsp + 16 + 8]   ; shift amount (from outer stack frame)
     call __gmpz_mul_2exp wrt ..plt
     ; Add: gmpz_add(result, result, temp)
-    INT_NEED_MPZ r15
     lea rdi, [r15 + PyIntObject.mpz]
-    INT_NEED_MPZ r15
     lea rsi, [r15 + PyIntObject.mpz]
     mov rdx, rsp
     call __gmpz_add wrt ..plt
@@ -1020,21 +1015,15 @@ mdo_long:
     ; Apply sign
     test r13, r13
     jns .long_gmp_not_neg
-    INT_NEED_MPZ r15
     lea rdi, [r15 + PyIntObject.mpz]
-    INT_NEED_MPZ r15
     lea rsi, [r15 + PyIntObject.mpz]
     call __gmpz_neg wrt ..plt
 .long_gmp_not_neg:
-    ; A constant that fits an int64 must not stay mpz-backed: int_binop_unpack
-    ; flattens a compact heap int into an immediate and can do nothing with an
-    ; mpz.  The GMP arm is taken for anything over four 15-bit digits, so
-    ; `1 << 60` -- five digits, and a number that fits in a register -- came
-    ; out of here as a bignum and dragged every arithmetic operation on it into
-    ; GMP for the life of the program.
+    ; Normalize the freshly built GMP mpz_t into a canonical immediate or
+    ; inline variable-limb PyIntObject before publishing the constant.
     mov rdi, r15
     extern int_shrink
-    call int_shrink             ; -> rax, a Value: compact or immediate
+    call int_shrink             ; -> rax, a Value: immediate or inline heap int
     add rsp, 24
     pop r15
     pop r14

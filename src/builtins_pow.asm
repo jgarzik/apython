@@ -6,7 +6,6 @@
 %include "object.inc"
 %include "opcodes.inc"
 
-extern int_promote_mpz
 extern set_exception
 extern __gmpz_add
 extern __gmpz_clear
@@ -391,8 +390,6 @@ DEF_FUNC builtin_pow_fn, POW_FRAME
     INIT_OBJ_RC rbx
     lea rcx, [rel int_type]
     mov [rbx + PyObject.ob_type], rcx
-    mov qword [rbx + PyIntObject.compact], 0
-    INT_NEED_MPZ rbx
     lea rdi, [rbx + PyIntObject.mpz]
     call __gmpz_init wrt ..plt
     lea rdi, [rbx + PyIntObject.mpz]
@@ -532,11 +529,6 @@ DEF_FUNC_LOCAL pow_load_mpz
     test qword [rdx + PyTypeObject.tp_flags], TYPE_FLAG_INT_SUBCLASS
     jz .plm_bad
 .plm_is_int:
-    push rdi
-    sub rsp, 8
-    INT_NEED_MPZ rax
-    add rsp, 8
-    pop rdi
     mov rax, rsi
     add rax, PyIntObject.mpz
     mov rsi, rax

@@ -545,9 +545,8 @@ DEF_FUNC mw_object, MWO_FRAME
 .mwo_int:
     ; A compact int is one the reader can take as 'i' or 'I'; anything wider
     ; is GMP-backed and becomes the 15-bit-digit 'l' form.
-    cmp qword [rbx + PyIntObject.compact], 0
-    je .mwo_bigint
-    mov rdi, [rbx + PyIntObject.ival]
+    mov rdi, rbx
+    INT_OBJ_I64 rdi, rax, .mwo_bigint
 .mwo_write_i64:
     ; 'i' holds a signed 32-bit value and 'I' a signed 64-bit one; CPython
     ; writes the narrower whenever it fits, and its own reader sign-extends.

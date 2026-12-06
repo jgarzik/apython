@@ -18,6 +18,7 @@ extern obj_decref
 extern obj_dealloc
 extern obj_incref
 extern str_type
+extern str_char_table
 extern obj_richcompare_bool
 extern ap_memcpy
 extern ap_memset
@@ -1131,6 +1132,207 @@ DEF_FUNC set_update_from_dict, SUD_FRAME
 END_FUNC set_update_from_dict
 
 ;; ============================================================================
+;; set_update_from_ascii_str(rdi = dst set, rsi = exact ASCII PyStrObject*)
+;;   -> rax = 0 on ok, -1 on error (exception pending)
+;; Fails: -1
+;; Deduplicates ASCII bytes via a 128-bit register bitmask, reserves exact
+;; unique capacity once, and inserts immortal str_char_table entries directly.
+;; ============================================================================
+SUAS_BUF   equ 128
+SUAS_FRAME equ 136                  ; + 5 pushes = 176, 16-aligned
+global set_update_from_ascii_str
+DEF_FUNC set_update_from_ascii_str, SUAS_FRAME
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+
+    mov r12, rdi                    ; dst set
+    mov rcx, [rsi + PyStrObject.ob_size]
+    test rcx, rcx
+    jz .suas_done
+    lea rsi, [rsi + PyStrObject.data]
+    lea rbx, [rbp - SUAS_BUF]
+    xor r13d, r13d                  ; unique count (0..128)
+    xor r14d, r14d                  ; bitmask 0..63
+    xor r15d, r15d                  ; bitmask 64..127
+    xor edx, edx
+.suas_scan:
+    movzx eax, byte [rsi + rdx]
+    test al, 0x80
+    jnz .suas_raw_fallback
+    cmp al, 64
+    jae .suas_hi
+    bts r14, rax
+    jc .suas_next
+    mov [rbx + r13], al
+    inc r13
+    jmp .suas_next
+.suas_hi:
+    bts r15, rax
+    jc .suas_next
+    mov [rbx + r13], al
+    inc r13
+.suas_next:
+    inc rdx
+    cmp rdx, rcx
+    jb .suas_scan
+
+    test r13, r13
+    jz .suas_done
+    mov rdi, r12
+    mov rsi, r13
+    call set_reserve
+
+    xor r14d, r14d
+    lea r15, [rel str_char_table]
+.suas_add:
+    movzx eax, byte [rbx + r14]
+    shl eax, 6                      ; * STR_CHAR_STRIDE (64)
+    lea rsi, [r15 + rax]
+    mov rdi, r12
+    call set_add
+    ERR_M1 .suas_err
+    inc r14
+    cmp r14, r13
+    jb .suas_add
+    jmp .suas_done
+
+.suas_raw_fallback:
+    ; Malformed UTF-8 with ob_size == ob_length (every byte is 1 cp, some >= 0x80):
+    ; insert each 1-byte str via str_new so it matches str_iter_next.
+    mov rbx, rsi                    ; data ptr
+    mov r13, rcx                    ; byte length
+    xor r14d, r14d                  ; index
+.suas_raw_loop:
+    lea rdi, [rbx + r14]
+    mov esi, 1
+    extern str_new
+    call str_new
+    mov r15, rax
+    mov rdi, r12
+    mov rsi, r15
+    call set_add                    ; err: checked via ERR_M1 after obj_decref
+    push rax
+    sub rsp, 8
+    mov rdi, r15
+    call obj_decref
+    add rsp, 8
+    pop rax
+    ERR_M1 .suas_err
+    inc r14
+    cmp r14, r13
+    jb .suas_raw_loop
+
+.suas_done:
+    xor eax, eax
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.suas_err:
+    mov rax, -1
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC set_update_from_ascii_str
+
+;; ============================================================================
+;; set_update_from_seq(rdi = dst set, rsi = exact list/tuple, edx = is_list)
+;;   -> rax = 0 on ok, -1 on error (exception pending)
+;; Fails: -1
+;; Walks an exact list or tuple directly without allocating an iterator or
+;; temporary tuple copy.
+;; ============================================================================
+global set_update_from_seq
+DEF_FUNC set_update_from_seq, 8     ; + 5 pushes = 48, 16-aligned
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+
+    mov rbx, rdi                    ; dst set
+    mov r12, rsi                    ; seq (exact list or tuple)
+    mov r15d, edx                   ; is_list
+
+    mov rsi, [r12 + PyListObject.ob_size]
+    test rsi, rsi
+    jz .sufs_ok
+    mov rdi, rbx
+    call set_reserve
+
+    test r15d, r15d
+    jnz .sufs_list
+
+    ; Exact tuple (immutable)
+    mov r13, [r12 + PyTupleObject.ob_size]
+    mov r14, [r12 + PyTupleObject.ob_item]
+    xor r15d, r15d
+.sufs_tup_loop:
+    cmp r15, r13
+    jae .sufs_ok
+    mov rdi, rbx
+    mov rsi, [r14 + r15 * 8]
+    call set_add
+    ERR_M1 .sufs_err
+    inc r15
+    jmp .sufs_tup_loop
+
+.sufs_list:
+    xor r14d, r14d
+.sufs_list_loop:
+    OBJ_LOCK r12
+    cmp r14, [r12 + PyListObject.ob_size]
+    jge .sufs_list_unlock_ok
+    mov rax, [r12 + PyListObject.ob_item]
+    test rax, rax
+    jz .sufs_list_unlock_ok
+    mov r13, [rax + r14 * 8]
+    INCREF_V r13, rcx
+    OBJ_UNLOCK r12
+    mov rdi, rbx
+    mov rsi, r13
+    call set_add_steal
+    ERR_M1 .sufs_list_err
+    inc r14
+    jmp .sufs_list_loop
+
+.sufs_list_unlock_ok:
+    OBJ_UNLOCK r12
+.sufs_ok:
+    xor eax, eax
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.sufs_list_err:
+    mov rdi, r13
+    DECREF_V rdi, rcx
+.sufs_err:
+    mov rax, -1
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC set_update_from_seq
+
+;; ============================================================================
 ;; set_contains_prehashed(rdi = set, rsi = key Value, rdx = hash) -> eax = 0/1
 ;; Fails: -1
 ;; Like set_contains, but reuses a cached hash (e.g. from another set's entry).
@@ -1740,15 +1942,35 @@ DEF_FUNC set_type_call, STC_FRAME
     je .stc_from_dict
     lea rcx, [rel list_type]
     cmp rax, rcx
-    je .stc_reserve
+    je .stc_from_list
     lea rcx, [rel tuple_type]
     cmp rax, rcx
+    je .stc_from_tuple
+    lea rcx, [rel str_type]
+    cmp rax, rcx
     jne .stc_sized_done
-.stc_reserve:
+    mov rcx, [r12 + PyStrObject.ob_size]
+    cmp rcx, [r12 + PyStrObject.ob_length]
+    jne .stc_sized_done
     mov rdi, rbx
-    mov rsi, [r12 + PyListObject.ob_size]
-    call set_reserve
-    jmp .stc_sized_done
+    mov rsi, r12
+    call set_update_from_ascii_str
+    ERR_M1 .stc_iter_raised
+    jmp .stc_done
+.stc_from_list:
+    mov rdi, rbx
+    mov rsi, r12
+    mov edx, 1
+    call set_update_from_seq
+    ERR_M1 .stc_iter_raised
+    jmp .stc_done
+.stc_from_tuple:
+    mov rdi, rbx
+    mov rsi, r12
+    xor edx, edx
+    call set_update_from_seq
+    ERR_M1 .stc_iter_raised
+    jmp .stc_done
 .stc_from_dict:
     mov rdi, rbx
     mov rsi, r12
@@ -2112,15 +2334,35 @@ DEF_FUNC frozenset_type_call, FTC_FRAME
     je .ftc_from_dict
     lea rcx, [rel list_type]
     cmp rax, rcx
-    je .ftc_reserve
+    je .ftc_from_list
     lea rcx, [rel tuple_type]
     cmp rax, rcx
+    je .ftc_from_tuple
+    lea rcx, [rel str_type]
+    cmp rax, rcx
     jne .ftc_sized_done
-.ftc_reserve:
+    mov rcx, [r12 + PyStrObject.ob_size]
+    cmp rcx, [r12 + PyStrObject.ob_length]
+    jne .ftc_sized_done
     mov rdi, rbx
-    mov rsi, [r12 + PyListObject.ob_size]
-    call set_reserve
-    jmp .ftc_sized_done
+    mov rsi, r12
+    call set_update_from_ascii_str
+    ERR_M1 .ftc_iter_raised
+    jmp .ftc_done
+.ftc_from_list:
+    mov rdi, rbx
+    mov rsi, r12
+    mov edx, 1
+    call set_update_from_seq
+    ERR_M1 .ftc_iter_raised
+    jmp .ftc_done
+.ftc_from_tuple:
+    mov rdi, rbx
+    mov rsi, r12
+    xor edx, edx
+    call set_update_from_seq
+    ERR_M1 .ftc_iter_raised
+    jmp .ftc_done
 .ftc_from_dict:
     mov rdi, rbx
     mov rsi, r12

@@ -293,8 +293,6 @@ DEF_FUNC slot_tp_hash, STH_FRAME
     call int_unwrap             ; rdi = i64 or PyIntObject*, edx = INT_KIND_*
     cmp edx, INT_KIND_I64
     je .sth_hi_i64
-    extern int_promote_mpz
-    INT_NEED_MPZ rdi
     push rdi
     sub rsp, 8
     lea rdi, [rdi + PyIntObject.mpz]

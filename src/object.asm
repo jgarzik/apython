@@ -18,7 +18,6 @@ extern bool_false
 extern bool_true
 extern int_repr
 extern int_type
-extern int_promote_mpz
 extern int_to_i64
 extern float_type
 extern float_repr
@@ -714,7 +713,6 @@ oai_body:
     ; A slice bound past either end is that end, which is what CPython's
     ; _PyEval_SliceIndex does.  The sign is the mpz's: a heap int this wide
     ; always has one.
-    INT_NEED_MPZ rdi
     lea rdi, [rdi + PyIntObject.mpz]
     extern __gmpz_cmp_si
     xor esi, esi

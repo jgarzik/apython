@@ -29,6 +29,11 @@ extern bool_true
 extern bool_false
 extern op_binary_op
 extern op_compare_op
+extern int_type
+extern int_add
+extern int_sub
+extern int_mul
+extern eval_exception_unwind
 
 section .text
 
@@ -40,7 +45,7 @@ section .text
 ;; Followed by 1 CACHE entry (2 bytes).
 ;; ============================================================================
 DEF_FUNC_BARE op_binary_op_add_int
-    INT_PAIR_OR_DEOPT .add_int_deopt
+    INT_PAIR_OR_DEOPT op_binop_add_int_heap
     ; vl + vr - bias = (l + r) - bias, the biased sum.  The same
     ; `>= V_INT_LO` test that classified the operands now classifies the
     ; answer, and a sum outside +-2^50 fails it in either direction.
@@ -62,14 +67,38 @@ DEF_FUNC_BARE op_binary_op_add_int
     VREPLACE2 rax
     add rbx, 2                 ; skip CACHE
     DISPATCH
-.add_int_deopt:
-    ; Rewrite opcode back to BINARY_OP (122) and re-execute.  Nothing was
-    ; popped, so there is nothing to put back.
-    ;
-    ; Rewinding rbx is only safe because BINARY_OP and COMPARE_OP arguments are
-    ; small -- an operator index, and a comparison plus its mask -- so neither
-    ; is ever preceded by EXTENDED_ARG.  The deopts that carry a real offset or
-    ; a name index cannot do this; see .fir_deopt in opcodes/build.asm.
+
+global op_binop_add_int_heap
+op_binop_add_int_heap:
+    mov rdi, [r13 - 16]
+    mov rsi, [r13 - 8]
+    V_IS_INT rdi, rcx
+    jae .aih_l_ok
+    V_TEST_PTR rdi, rcx
+    ja .aih_deopt
+    lea rcx, [rel int_type]
+    cmp [rdi + PyObject.ob_type], rcx
+    jne .aih_deopt
+.aih_l_ok:
+    V_IS_INT rsi, rcx
+    jae .aih_r_ok
+    V_TEST_PTR rsi, rcx
+    ja .aih_deopt
+    lea rcx, [rel int_type]
+    cmp [rsi + PyObject.ob_type], rcx
+    jne .aih_deopt
+.aih_r_ok:
+    PUBLISH_FRAME
+    call int_add
+    ERR_NULL_JUMP
+    mov r14, rax
+    VPOP rdi
+    DECREF_V_VM rdi, rcx
+    VPOP rdi
+    DECREF_V_VM rdi, rcx
+    add rbx, 2
+    DISPATCH_S1
+.aih_deopt:
     mov byte [rbx - 2], 122
     sub rbx, 2
     DISPATCH
@@ -78,12 +107,12 @@ END_FUNC op_binary_op_add_int
 ;; ============================================================================
 ;; op_binary_op_subtract_int (18) -> nothing; pushes the difference and dispatches
 ;;
-;; Guard: both TOS and TOS1 must be SmallInt (tag-based).
+;; Guard: both TOS and TOS1 must be SmallInt (or exact int_type on slow arm).
 ;; On guard failure: deopt back to BINARY_OP (122).
 ;; Followed by 1 CACHE entry (2 bytes).
 ;; ============================================================================
 DEF_FUNC_BARE op_binary_op_subtract_int
-    INT_PAIR_OR_DEOPT .sub_int_deopt
+    INT_PAIR_OR_DEOPT op_binop_sub_int_heap
     sub rdx, rax
     add rdx, [rel v_int_bias]
     cmp rdx, [rel v_int_lo]
@@ -102,7 +131,38 @@ DEF_FUNC_BARE op_binary_op_subtract_int
     VREPLACE2 rax
     add rbx, 2                 ; skip CACHE
     DISPATCH
-.sub_int_deopt:
+
+global op_binop_sub_int_heap
+op_binop_sub_int_heap:
+    mov rdi, [r13 - 16]
+    mov rsi, [r13 - 8]
+    V_IS_INT rdi, rcx
+    jae .sih_l_ok
+    V_TEST_PTR rdi, rcx
+    ja .sih_deopt
+    lea rcx, [rel int_type]
+    cmp [rdi + PyObject.ob_type], rcx
+    jne .sih_deopt
+.sih_l_ok:
+    V_IS_INT rsi, rcx
+    jae .sih_r_ok
+    V_TEST_PTR rsi, rcx
+    ja .sih_deopt
+    lea rcx, [rel int_type]
+    cmp [rsi + PyObject.ob_type], rcx
+    jne .sih_deopt
+.sih_r_ok:
+    PUBLISH_FRAME
+    call int_sub
+    ERR_NULL_JUMP
+    mov r14, rax
+    VPOP rdi
+    DECREF_V_VM rdi, rcx
+    VPOP rdi
+    DECREF_V_VM rdi, rcx
+    add rbx, 2
+    DISPATCH_S1
+.sih_deopt:
     mov byte [rbx - 2], 122
     sub rbx, 2
     DISPATCH
@@ -199,13 +259,13 @@ END_FUNC op_binary_op_truediv_float
 ;; Followed by 1 CACHE entry (2 bytes).
 ;; ============================================================================
 DEF_FUNC_BARE op_binary_op_multiply_int
-    INT_PAIR_OR_DEOPT .mul_int_deopt
+    INT_PAIR_OR_DEOPT op_binop_mul_int_heap
     ; Multiply is the first of these that has to decode: the product of two
     ; biased Values is not the biased product.  One `sub` a side.
     sub rax, [rel v_int_bias]
     sub rdx, [rel v_int_bias]
     imul rax, rdx
-    jo .mul_int_deopt
+    jo op_binop_mul_int_heap
     ; CPython needs no overflow check here at all -- 30 + 30 fits an int64.
     ; +-2^50 does not, so both the `jo` and the range test are real work.
     ; When the product fits signed int64 but overflows 51-bit SmallInt (e.g.
@@ -224,7 +284,38 @@ DEF_FUNC_BARE op_binary_op_multiply_int
     VREPLACE2 rax
     add rbx, 2                 ; skip CACHE
     DISPATCH
-.mul_int_deopt:
+
+global op_binop_mul_int_heap
+op_binop_mul_int_heap:
+    mov rdi, [r13 - 16]
+    mov rsi, [r13 - 8]
+    V_IS_INT rdi, rcx
+    jae .mih_l_ok
+    V_TEST_PTR rdi, rcx
+    ja .mih_deopt
+    lea rcx, [rel int_type]
+    cmp [rdi + PyObject.ob_type], rcx
+    jne .mih_deopt
+.mih_l_ok:
+    V_IS_INT rsi, rcx
+    jae .mih_r_ok
+    V_TEST_PTR rsi, rcx
+    ja .mih_deopt
+    lea rcx, [rel int_type]
+    cmp [rsi + PyObject.ob_type], rcx
+    jne .mih_deopt
+.mih_r_ok:
+    PUBLISH_FRAME
+    call int_mul
+    ERR_NULL_JUMP               ; two exact ints: 0 is "too large to represent"
+    mov r14, rax
+    VPOP rdi
+    DECREF_V_VM rdi, rcx
+    VPOP rdi
+    DECREF_V_VM rdi, rcx
+    add rbx, 2
+    DISPATCH_S1
+.mih_deopt:
     mov byte [rbx - 2], 122
     sub rbx, 2
     DISPATCH
@@ -810,6 +901,9 @@ DEF_FUNC_BARE op_binary_op_inplace_add_unicode
     mov rsi, [rax + PyStrObject.ob_size]
     add rsi, [rdx + PyStrObject.ob_size]
     add rsi, PyStrObject.data + 8       ; header, and the readers' padding
+    ; Invalidate any cached UTF-8 cursor before ap_realloc may move/free rdi.
+    extern str_cursor_invalidate
+    call str_cursor_invalidate          ; preserves rdi, rsi
     call ap_realloc                     ; fatal on failure; never returns 0
 
     ; realloc may have moved the object, and its header still describes the

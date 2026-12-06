@@ -734,6 +734,29 @@ DEF_FUNC_BARE op_binary_op
     push rdi                   ; [rsp + BO_LEFT] = left Value
     push rsi                   ; [rsp + BO_RIGHT] = right Value
 
+    ; Two EXACT ints -- an immediate, or a heap object whose type is int
+    ; itself -- have nothing to ask the generic protocol: no heaptype wrapper,
+    ; no subclass-first rule, no float coercion and no sequence repeat can
+    ; apply, and int has no in-place slots, so nb_i<op> is nb_<op>.  The
+    ; protocol below cost more than the arithmetic for every operand past
+    ; +-2^50, which is where every 64-bit hash, mask and counter lives.
+    V_EXACT_INT_OR rdi, rax, .binop_generic_slow
+    V_EXACT_INT_OR rsi, rax, .binop_generic_slow
+    mov r9d, ecx
+    cmp ecx, 13
+    jb .binop_exact_base
+    sub ecx, 13
+.binop_exact_base:
+    lea rax, [rel binary_op_offsets]
+    mov r8, [rax + rcx*8]
+    extern int_number_methods
+    lea rax, [rel int_number_methods]
+    mov rax, [rax + r8]
+    mov ecx, r9d
+    test rax, rax
+    jnz .binop_have_method
+.binop_generic_slow:
+
     ; Look up offset in binary_op_offsets table
     lea rax, [rel binary_op_offsets]
     mov r8, [rax + rcx*8]      ; r8 = offset into PyNumberMethods
@@ -1418,16 +1441,36 @@ DEF_FUNC_BARE op_binary_op
 
 .binop_try_str_add:
     V_TEST_PTR rdi, rax
-    ja .binop_generic
+    ja .binop_try_heapint_add
     V_TEST_PTR rsi, rax
-    ja .binop_generic
+    ja .binop_try_heapint_add
     lea r10, [rel str_type]
     cmp [rdi + PyObject.ob_type], r10
-    jne .binop_generic
+    jne .binop_try_heapint_add
     cmp [rsi + PyObject.ob_type], r10
-    jne .binop_generic
+    jne .binop_try_heapint_add
     INPLACE_ADD_TARGET_OR_DEOPT rdi, .binop_generic
     mov byte [rbx - 2], OP_BINARY_OP_INPLACE_ADD_UNICODE
+    jmp .binop_generic
+
+.binop_try_heapint_add:
+    V_IS_INT rdi, r10
+    jae .bha_l_ok
+    V_TEST_PTR rdi, r10
+    ja .binop_generic
+    lea r10, [rel int_type]
+    cmp [rdi + PyObject.ob_type], r10
+    jne .binop_generic
+.bha_l_ok:
+    V_IS_INT rsi, r10
+    jae .bha_r_ok
+    V_TEST_PTR rsi, r10
+    ja .binop_generic
+    lea r10, [rel int_type]
+    cmp [rsi + PyObject.ob_type], r10
+    jne .binop_generic
+.bha_r_ok:
+    mov byte [rbx - 2], OP_BINARY_OP_ADD_INT
     jmp .binop_generic
 
 .binop_try_smallint_sub:
@@ -1457,13 +1500,33 @@ DEF_FUNC_BARE op_binary_op
     DISPATCH
 
 .binop_try_float_sub:
-    FLOAT_PAIR_OR_DEOPT .binop_generic
+    FLOAT_PAIR_OR_DEOPT .binop_try_heapint_sub
     mov byte [rbx - 2], OP_BINARY_OP_SUBTRACT_FLOAT
     subsd xmm0, xmm1
     movq rax, xmm0
     VPUSH_FLOAT rax, rcx
     add rbx, 2
     DISPATCH
+
+.binop_try_heapint_sub:
+    V_IS_INT rdi, r10
+    jae .bhs_l_ok
+    V_TEST_PTR rdi, r10
+    ja .binop_generic
+    lea r10, [rel int_type]
+    cmp [rdi + PyObject.ob_type], r10
+    jne .binop_generic
+.bhs_l_ok:
+    V_IS_INT rsi, r10
+    jae .bhs_r_ok
+    V_TEST_PTR rsi, r10
+    ja .binop_generic
+    lea r10, [rel int_type]
+    cmp [rsi + PyObject.ob_type], r10
+    jne .binop_generic
+.bhs_r_ok:
+    mov byte [rbx - 2], OP_BINARY_OP_SUBTRACT_INT
+    jmp .binop_generic
 
 .binop_try_smallint_mul:
     V_IS_INT rdi, r10
@@ -1483,13 +1546,33 @@ DEF_FUNC_BARE op_binary_op
     DISPATCH
 
 .binop_try_float_mul:
-    FLOAT_PAIR_OR_DEOPT .binop_generic
+    FLOAT_PAIR_OR_DEOPT .binop_try_heapint_mul
     mov byte [rbx - 2], OP_BINARY_OP_MULTIPLY_FLOAT
     mulsd xmm0, xmm1
     movq rax, xmm0
     VPUSH_FLOAT rax, rcx
     add rbx, 2
     DISPATCH
+
+.binop_try_heapint_mul:
+    V_IS_INT rdi, r10
+    jae .bhm_l_ok
+    V_TEST_PTR rdi, r10
+    ja .binop_generic
+    lea r10, [rel int_type]
+    cmp [rdi + PyObject.ob_type], r10
+    jne .binop_generic
+.bhm_l_ok:
+    V_IS_INT rsi, r10
+    jae .bhm_r_ok
+    V_TEST_PTR rsi, r10
+    ja .binop_generic
+    lea r10, [rel int_type]
+    cmp [rsi + PyObject.ob_type], r10
+    jne .binop_generic
+.bhm_r_ok:
+    mov byte [rbx - 2], OP_BINARY_OP_MULTIPLY_INT
+    jmp .binop_generic
 
 .binop_try_float_truediv:
     V_IS_INT rdi, r10
@@ -1637,6 +1720,15 @@ DEF_FUNC_BARE op_compare_op
     push rsi                   ; [rsp + BO_RIGHT] = right Value
     mov rax, [r15 + ThreadState.current_exception]
     mov [rsp + CO_EXC], rax
+
+    ; Two exact ints: int_compare is the whole answer (see .binop_generic).
+    V_EXACT_INT_OR rdi, rax, .cmp_not_exact_ints
+    V_EXACT_INT_OR rsi, rax, .cmp_not_exact_ints
+    mov edx, ecx
+    extern int_compare
+    call int_compare
+    jmp .cmp_do_call_result
+.cmp_not_exact_ints:
 
     ; Float coercion: use float_compare when one operand is a float immediate
     ; AND the other is a non-heaptype accepted by float_binop_accepts.

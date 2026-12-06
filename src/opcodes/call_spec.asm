@@ -388,9 +388,19 @@ DEF_FUNC_BARE op_call_builtin_method
     V_TEST_PTR rdi, rax
     ja .cbm_deopt
     extern builtin_func_type
+    extern method_descriptor_type
+    extern wrapper_descriptor_type
+    mov rdx, [rdi + PyObject.ob_type]
+    lea rax, [rel method_descriptor_type]
+    cmp rdx, rax
+    je .cbm_type_ok
     lea rax, [rel builtin_func_type]
-    cmp [rdi + PyObject.ob_type], rax
+    cmp rdx, rax
+    je .cbm_type_ok
+    lea rax, [rel wrapper_descriptor_type]
+    cmp rdx, rax
     jne .cbm_deopt
+.cbm_type_ok:
     cmp qword [rdi + PyBuiltinObject.func_self], 0
     jne .cbm_deopt
     cmp qword [rdi + PyBuiltinObject.func_kind], BUILTIN_KIND_PYWRAP
@@ -476,3 +486,138 @@ DEF_FUNC_BARE op_call_builtin_method
     mov byte [rbx - 2], OP_CALL
     jmp op_call
 END_FUNC op_call_builtin_method
+
+;; ============================================================================
+;; op_call_list_append_pop (222) -> fused CALL 1 (list.append) + POP_TOP
+;;
+;; Appends TOS directly into an exact list receiver, stealing the value stack's
+;; reference (saving both item INCREF and DECREF) and skipping None push/POP_TOP.
+;; Automatically despecialized to OP_CALL by eval_hook_thunk when hooks turn on.
+;; ============================================================================
+extern list_append_builtin_obj
+extern list_type
+extern list_append_slow
+DEF_FUNC_BARE op_call_list_append_pop
+    cmp qword [r15 + ThreadState.kw_names_pending], 0
+    jne .clapp_deopt
+    cmp qword [r15 + ThreadState.sys_profilefunc], 0
+    jne .clapp_deopt
+    cmp ecx, 1
+    jne .clapp_deopt
+
+    mov rax, [r13 - 24]                 ; method slot
+    cmp rax, [rel list_append_builtin_obj]
+    jne .clapp_deopt
+
+    mov rdi, [r13 - 16]                 ; self slot
+    V_TEST_PTR rdi, rdx
+    ja .clapp_deopt
+    lea rdx, [rel list_type]
+    cmp [rdi + PyObject.ob_type], rdx
+    jne .clapp_deopt
+
+    OBJ_LOCK rdi
+    mov r8, [rdi + PyListObject.ob_item]
+    test r8, r8
+    jz .clapp_slow
+    mov r9, [rdi + PyListObject.ob_size]
+    cmp r9, [rdi + PyListObject.allocated]
+    jge .clapp_slow
+
+    ; Steal the item's stack reference directly into ob_item[ob_size].
+    mov r10, [r13 - 8]
+    mov [r8 + r9 * 8], r10
+    inc r9
+    mov [rdi + PyListObject.ob_size], r9
+    OBJ_UNLOCK rdi
+
+    sub r13, 24                         ; pop item, self, immortal method
+    PUBLISH_FRAME
+    DECREF_OBJ_VM rdi, rdx              ; release self
+    add rbx, 8                          ; skip 3 CACHE entries (6B) + POP_TOP (2B)
+    CHECK_EVAL_SIGNALS
+    DISPATCH
+
+.clapp_slow:
+    PUBLISH_FRAME
+    mov rsi, [r13 - 8]                  ; item Value (steal=1)
+    mov edx, 1
+    mov r14, rdi                        ; save self in callee-saved scratch
+    call list_append_slow               ; unlocks rdi; steals on 0
+    ERR_M1 .clapp_err
+    sub r13, 24
+    PUBLISH_SP_VM
+    mov rdi, r14
+    DECREF_OBJ_VM rdi, rdx
+    add rbx, 8
+    CHECK_EVAL_SIGNALS
+    DISPATCH
+
+.clapp_err:
+    VPOP rdi                            ; item was not stolen on error
+    DECREF_V_VM rdi, rdx
+    sub r13, 16                         ; self + immortal method
+    mov rdi, r14
+    DECREF_OBJ_VM rdi, rdx
+    PUBLISH_SP_VM
+    jmp eval_exception_unwind
+
+.clapp_deopt:
+    mov byte [rbx - 2], OP_CALL
+    jmp op_call
+END_FUNC op_call_list_append_pop
+
+;; ============================================================================
+;; op_call_list_append_pop_s1 (222, S1 mode) -> dispatches next opcode
+;; Stack has [..., method, self]; r14 holds the item to append.
+;; ============================================================================
+DEF_FUNC_BARE op_call_list_append_pop_s1
+    cmp qword [r15 + ThreadState.kw_names_pending], 0
+    jne .clapps1_deopt
+    cmp qword [r15 + ThreadState.sys_profilefunc], 0
+    jne .clapps1_deopt
+    cmp ecx, 1
+    jne .clapps1_deopt
+
+    mov rax, [r13 - 16]                 ; method slot
+    cmp rax, [rel list_append_builtin_obj]
+    jne .clapps1_deopt
+
+    mov rdi, [r13 - 8]                  ; self slot
+    V_TEST_PTR rdi, rdx
+    ja .clapps1_deopt
+    lea rdx, [rel list_type]
+    cmp [rdi + PyObject.ob_type], rdx
+    jne .clapps1_deopt
+
+    OBJ_LOCK rdi
+    mov r8, [rdi + PyListObject.ob_item]
+    test r8, r8
+    jz .clapps1_slow
+    mov r9, [rdi + PyListObject.ob_size]
+    cmp r9, [rdi + PyListObject.allocated]
+    jge .clapps1_slow
+
+    ; Steal r14 (TOS) directly into ob_item[ob_size].
+    mov [r8 + r9 * 8], r14
+    inc r9
+    mov [rdi + PyListObject.ob_size], r9
+    OBJ_UNLOCK rdi
+
+    sub r13, 16                         ; pop self, immortal method
+    PUBLISH_FRAME
+    DECREF_OBJ_VM rdi, rdx              ; release self
+    add rbx, 8                          ; skip 3 CACHE entries (6B) + POP_TOP (2B)
+    CHECK_EVAL_SIGNALS
+    DISPATCH
+
+.clapps1_slow:
+    ; Spill r14 to stack and fall into S0 .clapp_slow (OBJ_LOCK rdi still held).
+    VPUSH r14
+    jmp op_call_list_append_pop.clapp_slow
+
+.clapps1_deopt:
+    VPUSH r14
+    mov byte [rbx - 2], OP_CALL
+    jmp op_call
+END_FUNC op_call_list_append_pop_s1

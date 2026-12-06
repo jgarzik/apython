@@ -959,63 +959,15 @@ END_FUNC memoryview_decode_ptr
 
 ;; ============================================================================
 ;; mv_value_from_u64(rdi = an unsigned 64-bit value with its top bit set)
-;;   -> rax = the value as a Value, or 0
+;;   -> rax = the value as a Value
 ;;
-;; The magnitude is above 2**63, so it is not an i64 and not an immediate
-;; either; GMP is the only place it fits.  Only reached for Q, L, N and P,
-;; and only for the half of their range that a signed pack would answer
-;; negative for.
+;; The magnitude is at least 2**63, so it is a 1-limb positive heap integer.
 ;; ============================================================================
-MVU_VAL   equ 8
-MVU_M     equ 32            ; the mpz_t, which is 16 bytes
-MVU_FRAME equ 56            ; + 1 push = 64, 16-aligned
-DEF_FUNC_LOCAL mv_value_from_u64, MVU_FRAME
-    push rbx
-    mov [rbp - MVU_VAL], rdi
-    lea rdi, [rbp - MVU_M]
-    extern __gmpz_init
-    call __gmpz_init wrt ..plt
-    sub rsp, 16
-    lea rax, [rbp - MVU_VAL]
-    mov [rsp], rax                      ; the seventh argument: the source
-    lea rdi, [rbp - MVU_M]
-    mov esi, 8                           ; eight "words"...
-    mov edx, -1                          ; ...least significant first
-    mov ecx, 1                           ; one byte each
-    xor r8d, r8d                         ; endian, irrelevant at size 1
-    xor r9d, r9d                         ; no nails
-    extern __gmpz_import
-    call __gmpz_import wrt ..plt
-    add rsp, 16
-
-    xor edi, edi
-    extern int_new_compact
-    call int_new_compact
-    test rax, rax
-    jz .mvu_fail
-    mov rbx, rax
-    extern int_promote_mpz
-    INT_NEED_MPZ rbx
-    lea rdi, [rbx + PyIntObject.mpz]
-    lea rsi, [rbp - MVU_M]
-    extern __gmpz_set
-    call __gmpz_set wrt ..plt
-    lea rdi, [rbp - MVU_M]
-    extern __gmpz_clear
-    call __gmpz_clear wrt ..plt
-    mov rdi, rbx
-    extern int_shrink
-    call int_shrink
-    pop rbx
-    leave
-    ret
-.mvu_fail:
-    lea rdi, [rbp - MVU_M]
-    call __gmpz_clear wrt ..plt
-    xor eax, eax
-    pop rbx
-    leave
-    ret
+DEF_FUNC_BARE mv_value_from_u64
+    xor esi, esi
+    xor edx, edx
+    extern int_from_sm2
+    jmp int_from_sm2
 END_FUNC mv_value_from_u64
 
 ;; ============================================================================

@@ -1842,7 +1842,8 @@ DEF_FUNC op_binary_slice, BSLC_FRAME
     cmp rsi, r8
     je .bslc_str_full
 
-    ; Substring of length >= 2: allocate via str_new_slice (no rescan).
+    ; Substring of length >= 2 (or 1-byte raw non-ASCII): allocate via str_new_slice.
+.bslc_str_alloc:
     PUBLISH_FRAME
     mov [rbp - BSLC_OBJ], rax
     mov rdx, rsi                    ; arg3 = byte length
@@ -1860,6 +1861,8 @@ DEF_FUNC op_binary_slice, BSLC_FRAME
 .bslc_str_one:
     ; 1-byte ASCII slice: return immortal str_char_table singleton (pure leaf).
     movzx ecx, byte [rax + PyStrObject.data + rdi]
+    test cl, 0x80
+    jnz .bslc_str_alloc
     shl rcx, 6                      ; * STR_CHAR_STRIDE (64)
     extern str_char_table
     lea rdx, [rel str_char_table]

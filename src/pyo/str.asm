@@ -165,19 +165,8 @@ END_FUNC str_cp_width
 ;; (`cmp ob_size, ob_length`); it was never applied to the function that
 ;; *establishes* ob_length, which is the one that cannot assume it.
 ;; ============================================================================
-DEF_FUNC str_count_codepoints
+DEF_FUNC_BARE str_count_codepoints
     ; --- ASCII probe: no high bit anywhere means one code point per byte ---
-    ;
-    ; Sixteen bytes at a time: pmovmskb IS this test -- it collects exactly
-    ; the high bit of each byte -- so the whole probe is a load, a move and a
-    ; branch per vector, against five instructions per eight bytes before.
-    ; The vector arm runs only while sixteen bytes remain, so it cannot read
-    ; past the end of the string.
-    ;
-    ; The four callee-saved pushes moved to .walk_setup, which is the only arm
-    ; that needs them.  This function runs on EVERY string creation, and the
-    ; overwhelming majority of those are ASCII and take the exit below: they
-    ; now save and restore nothing at all.
     mov rax, rdi
     mov rcx, rsi
     cmp rcx, 16
@@ -212,41 +201,253 @@ DEF_FUNC str_count_codepoints
     jmp .ascii_tail
 .all_ascii:
     mov rax, rsi                    ; one code point per byte
-    leave
     ret
 
 .walk_setup:
-    ; Not ASCII: walk it properly, from the start.  Four pushes, so rsp stays
-    ; 16-aligned for the str_cp_width calls below.
+    ; Not ASCII.  Count code points matching str_cp_width on ALL byte sequences
+    ; (including malformed UTF-8):
+    ; - Prefix [rdi .. rax) is already verified ASCII (1 code point per byte).
+    ; - For >= 16 remaining bytes, run a pure-SSE2 16-byte loop that sums
+    ;   non-continuation bytes via pcmpgtb/psubb/psadbw (no popcnt) while
+    ;   verifying via 16-bit bitmasks that every continuation byte is covered
+    ;   by a valid preceding 2/3/4-byte lead.  Any stray/excess continuation
+    ;   byte falls back to the exact scalar state machine from rdi.
+    mov r8, rax
+    sub r8, rdi                     ; r8 = code points in verified ASCII prefix
+    cmp rcx, 16
+    jb .utf8_tail_rem0
+
     push rbx
     push r12
     push r13
     push r14
-    mov rbx, rdi
-    mov r12, rsi
-    xor r13d, r13d                  ; byte cursor
-    xor r14d, r14d                  ; code points
-.scan:
-    cmp r13, r12
-    jge .done
-    CP_ADVANCE rbx, r12, r13, rcx, rdx, rax
-    inc r14
-    jmp .scan
-.done:
-    mov rax, r14
+
+    mov edx, 0xBFBFBFBF             ; -65 signed: signed > -65 <=> non-cont
+    movd xmm1, edx
+    pshufd xmm1, xmm1, 0
+    mov edx, 0x80808080             ; XOR bias to map unsigned -> signed order
+    movd xmm2, edx
+    pshufd xmm2, xmm2, 0
+    mov edx, 0x3F3F3F3F             ; (0xBF ^ 0x80): > 0x3F <=> u8 >= 0xC0
+    movd xmm3, edx
+    pshufd xmm3, xmm3, 0
+    mov edx, 0x5F5F5F5F             ; (0xDF ^ 0x80): > 0x5F <=> u8 >= 0xE0
+    movd xmm4, edx
+    pshufd xmm4, xmm4, 0
+    mov edx, 0x6F6F6F6F             ; (0xEF ^ 0x80): > 0x6F <=> u8 >= 0xF0
+    movd xmm5, edx
+    pshufd xmm5, xmm5, 0
+    mov edx, 0x77777777             ; (0xF7 ^ 0x80): > 0x77 <=> u8 >= 0xF8
+    movd xmm6, edx
+    pshufd xmm6, xmm6, 0
+    pxor xmm7, xmm7                 ; 16-lane uint8 non-cont accumulator
+    pxor xmm8, xmm8                 ; zero for psadbw
+    xor r9d, r9d                    ; carry bits from previous chunk (bits 0..5)
+
+.utf8_outer:
+    mov r14, rcx
+    shr r14, 4                      ; remaining 16-byte chunks
+    cmp r14, 255
+    jbe .utf8_batch
+    mov r14d, 255
+.utf8_batch:
+    mov rdx, r14
+    shl rdx, 4
+    sub rcx, rdx                    ; remaining bytes after this batch
+.utf8_vec:
+    movdqu xmm0, [rax]
+    movdqa xmm9, xmm0
+    pcmpgtb xmm9, xmm1              ; 0xFF where non-cont, 0x00 where 0x80..0xBF
+    psubb xmm7, xmm9                ; accumulate +1 per non-cont lane (<= 255)
+    pmovmskb edx, xmm9
+    not edx
+    and edx, 0xFFFF                 ; edx = cont_mask
+
+    pxor xmm0, xmm2                 ; unsigned-ordered signed bytes
+    movdqa xmm9, xmm0
+    pcmpgtb xmm9, xmm6              ; u8 >= 0xF8 (invalid leads)
+    pmovmskb r11d, xmm9
+    not r11d                        ; ~ge_f8
+
+    movdqa xmm9, xmm0
+    pcmpgtb xmm9, xmm3              ; u8 >= 0xC0
+    pmovmskb r10d, xmm9
+    and r10d, r11d                  ; r10d = lead2plus (0xC0..0xF7)
+
+    movdqa xmm9, xmm0
+    pcmpgtb xmm9, xmm4              ; u8 >= 0xE0
+    pmovmskb ebx, xmm9
+    and ebx, r11d                   ; ebx = lead3plus (0xE0..0xF7)
+
+    movdqa xmm9, xmm0
+    pcmpgtb xmm9, xmm5              ; u8 >= 0xF0
+    pmovmskb r12d, xmm9
+    and r12d, r11d                  ; r12d = lead4 (0xF0..0xF7)
+
+    ; Carry bit layout in r9d:
+    ;   bit 0: carry_l2   bit 1: carry_l3   bit 2: carry_c1_3
+    ;   bit 3: carry_l4   bit 4: carry_c1_4 bit 5: carry_c2_4
+    mov r11d, r9d
+    and r11d, 1
+    lea r11d, [r11d + r10d*2]       ; allowed = a1
+    shr r10d, 15                    ; r10d = next_carries (bit 0 = next carry_l2)
+
+    mov r13d, r9d
+    shr r13d, 1
+    and r13d, 1                     ; carry_l3
+    lea r13d, [r13d + ebx*2]
+    and r13d, edx                   ; r13d = c1_3
+    shr ebx, 15
+    shl ebx, 1
+    or r10d, ebx                    ; bit 1 = next carry_l3
+    mov ebx, r9d
+    shr ebx, 2
+    and ebx, 1                      ; carry_c1_3
+    lea ebx, [ebx + r13d*2]         ; a2
+    or r11d, ebx                    ; allowed |= a2
+    shr r13d, 15
+    shl r13d, 2
+    or r10d, r13d                   ; bit 2 = next carry_c1_3
+
+    mov r13d, r9d
+    shr r13d, 3
+    and r13d, 1                     ; carry_l4
+    lea r13d, [r13d + r12d*2]
+    and r13d, edx                   ; r13d = c1_4
+    shr r12d, 15
+    shl r12d, 3
+    or r10d, r12d                   ; bit 3 = next carry_l4
+    mov ebx, r9d
+    shr ebx, 4
+    and ebx, 1                      ; carry_c1_4
+    lea ebx, [ebx + r13d*2]
+    and ebx, edx                    ; ebx = c2_4
+    shr r13d, 15
+    shl r13d, 4
+    or r10d, r13d                   ; bit 4 = next carry_c1_4
+    mov r13d, r9d
+    shr r13d, 5
+    and r13d, 1                     ; carry_c2_4
+    lea r13d, [r13d + ebx*2]        ; a3
+    or r11d, r13d                   ; allowed |= a3
+    shr ebx, 15
+    shl ebx, 5
+    or r10d, ebx                    ; bit 5 = next carry_c2_4
+
+    not r11d
+    test edx, r11d                  ; any continuation byte not allowed by a lead?
+    jnz .utf8_malformed
+    mov r9d, r10d                   ; commit next_carries
+    add rax, 16
+    dec r14
+    jnz .utf8_vec
+
+    psadbw xmm7, xmm8
+    movq rdx, xmm7
+    psrldq xmm7, 8
+    movq r10, xmm7
+    add r8, rdx
+    add r8, r10
+    pxor xmm7, xmm7
+    cmp rcx, 16
+    jae .utf8_outer
+
     pop r14
     pop r13
     pop r12
     pop rbx
-    leave
+
+    ; Convert end-of-vector carry bits in r9d to remaining continuation budget (0..3).
+    xor edx, edx
+    test r9d, 1 << 3                ; carry_l4 -> 3
+    jnz .utf8_rem3
+    test r9d, (1 << 4) | (1 << 1)   ; carry_c1_4 or carry_l3 -> 2
+    jnz .utf8_rem2
+    test r9d, r9d                   ; carry_l2, carry_c1_3, or carry_c2_4 -> 1
+    setnz dl
+    mov r9d, edx
+    jmp .utf8_tail
+.utf8_rem3:
+    mov r9d, 3
+    jmp .utf8_tail
+.utf8_rem2:
+    mov r9d, 2
+    jmp .utf8_tail
+
+.utf8_malformed:
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ; Re-walk entire buffer with the exact scalar state machine matching str_cp_width.
+    mov rax, rdi
+    mov rcx, rsi
+    xor r8d, r8d
+.utf8_tail_rem0:
+    xor r9d, r9d                    ; rem = 0 expected continuation bytes
+.utf8_tail:
+    test rcx, rcx
+    jz .utf8_done
+.utf8_tail_loop:
+    movzx edx, byte [rax]
+    inc rax
+    cmp dl, 0x80
+    jb .utf8_t_ascii
+    cmp dl, 0xC0
+    jb .utf8_t_cont
+    inc r8
+    cmp dl, 0xE0
+    jb .utf8_t_l2
+    cmp dl, 0xF0
+    jb .utf8_t_l3
+    cmp dl, 0xF8
+    jb .utf8_t_l4
+    xor r9d, r9d                    ; 0xF8..0xFF: 1-byte invalid lead
+    dec rcx
+    jnz .utf8_tail_loop
+    jmp .utf8_done
+.utf8_t_ascii:
+    inc r8
+    xor r9d, r9d
+    dec rcx
+    jnz .utf8_tail_loop
+    jmp .utf8_done
+.utf8_t_cont:
+    test r9d, r9d
+    jz .utf8_t_stray
+    dec r9d
+    dec rcx
+    jnz .utf8_tail_loop
+    jmp .utf8_done
+.utf8_t_stray:
+    inc r8                          ; stray continuation byte = 1 code point
+    dec rcx
+    jnz .utf8_tail_loop
+    jmp .utf8_done
+.utf8_t_l2:
+    mov r9d, 1
+    dec rcx
+    jnz .utf8_tail_loop
+    jmp .utf8_done
+.utf8_t_l3:
+    mov r9d, 2
+    dec rcx
+    jnz .utf8_tail_loop
+    jmp .utf8_done
+.utf8_t_l4:
+    mov r9d, 3
+    dec rcx
+    jnz .utf8_tail_loop
+.utf8_done:
+    mov rax, r8
     ret
 END_FUNC str_count_codepoints
 
 ;; ============================================================================
 ;; str_set_length(rdi = PyStrObject*) -> rax = self (fill ob_length from bytes)
 ;; ============================================================================
-DEF_FUNC str_set_length, 8            ; 1 pushes, so rsp is 16-aligned
-    push rbx
+DEF_FUNC_BARE str_set_length
+    push rbx                        ; aligns rsp to 16 before call
     mov rbx, rdi
     mov rsi, [rbx + PyStrObject.ob_size]
     lea rdi, [rbx + PyStrObject.data]
@@ -254,7 +455,6 @@ DEF_FUNC str_set_length, 8            ; 1 pushes, so rsp is 16-aligned
     mov [rbx + PyStrObject.ob_length], rax
     mov rax, rbx
     pop rbx
-    leave
     ret
 END_FUNC str_set_length
 
@@ -269,17 +469,64 @@ DEF_FUNC str_byte_to_cp
     cmp rax, [rdi + PyStrObject.ob_length]
     je .ascii                       ; one byte per code point
     test rsi, rsi
-    js .ascii                       ; -1 means "not found"; pass it through
+    jle .ascii                      ; <= 0 (0 or -1 "not found"): pass through
+    cmp rsi, rax
+    jae .at_end
 
     push rbx
     push r12
     push r13
     push r14
-    mov r12, [rdi + PyStrObject.ob_size]
+    mov r12, rax                    ; ob_size
     lea rbx, [rdi + PyStrObject.data]
-    mov r14, rsi                    ; the byte offset asked about
+    mov r14, rsi                    ; target byte offset
     xor r13d, r13d                  ; byte cursor
     xor eax, eax                    ; code points seen
+    xor r8d, r8d                    ; best cache slot (0 = miss)
+    xor r11d, r11d                  ; best starting cp
+
+    ; Only cache exact str with ob_length >= 16 (subclasses bypass str_dealloc).
+    cmp qword [rdi + PyStrObject.ob_length], 16
+    jb .walk
+    lea rcx, [rel str_type]
+    cmp [rdi + PyObject.ob_type], rcx
+    jne .walk
+
+    mov r10, [gs:ThreadState.ts_self]
+    mov r9, [rel str_nonascii_dealloc_epoch]
+    lea rcx, [r10 + ThreadState.ts_str_cursor]
+    xor edx, edx
+.btc_probe:
+    cmp [rcx], rdi
+    jne .btc_pnext
+    cmp [rcx + 8], r9
+    jne .btc_pnext
+    mov rsi, [rcx + 24]             ; cached byte_off
+    cmp rsi, r14
+    je .btc_exact
+    ja .btc_pnext
+    cmp rsi, r13
+    jbe .btc_pnext
+    mov r13, rsi
+    mov rax, [rcx + 16]
+    mov r8, rcx
+    mov r11, rax
+.btc_pnext:
+    add rcx, 32
+    inc edx
+    cmp edx, 4
+    jb .btc_probe
+    jmp .walk
+
+.btc_exact:
+    mov rax, [rcx + 16]
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+
 .walk:
     cmp r13, r14
     jge .done
@@ -289,10 +536,40 @@ DEF_FUNC str_byte_to_cp
     inc rax
     jmp .walk
 .done:
+    cmp qword [rdi + PyStrObject.ob_length], 16
+    jb .btc_ret
+    lea rcx, [rel str_type]
+    cmp [rdi + PyObject.ob_type], rcx
+    jne .btc_ret
+    ; Update in place on short forward steps; otherwise allocate round-robin slot.
+    test r8, r8
+    jz .btc_rr
+    mov rcx, rax
+    sub rcx, r11
+    cmp rcx, 4
+    jbe .btc_store
+.btc_rr:
+    mov edx, [r10 + ThreadState.ts_str_cursor_rr]
+    mov ecx, edx
+    inc ecx
+    and ecx, 3
+    mov [r10 + ThreadState.ts_str_cursor_rr], ecx
+    shl edx, 5
+    lea r8, [r10 + ThreadState.ts_str_cursor + rdx]
+.btc_store:
+    mov [r8], rdi
+    mov [r8 + 8], r9
+    mov [r8 + 16], rax
+    mov [r8 + 24], r13
+.btc_ret:
     pop r14
     pop r13
     pop r12
     pop rbx
+    leave
+    ret
+.at_end:
+    mov rax, [rdi + PyStrObject.ob_length]
     leave
     ret
 .ascii:
@@ -391,16 +668,65 @@ DEF_FUNC str_cp_offset
     mov rax, [rdi + PyStrObject.ob_size]
     cmp rax, [rdi + PyStrObject.ob_length]
     je .ascii                       ; one byte per code point
+    test rsi, rsi
+    jle .zero
+    cmp rsi, [rdi + PyStrObject.ob_length]
+    jae .at_end
 
     push rbx
     push r12
     push r13
     push r14
-    mov r12, [rdi + PyStrObject.ob_size]
+    mov r12, rax                    ; ob_size
     lea rbx, [rdi + PyStrObject.data]
-    mov r14, rsi                    ; the code point index asked about
+    mov r14, rsi                    ; target code point index
     xor r13d, r13d                  ; byte cursor
     xor eax, eax                    ; code points seen
+    xor r8d, r8d                    ; best cache slot (0 = miss)
+    xor r11d, r11d                  ; best starting cp
+
+    ; Only cache exact str with ob_length >= 16 (subclasses bypass str_dealloc).
+    cmp qword [rdi + PyStrObject.ob_length], 16
+    jb .walk
+    lea rcx, [rel str_type]
+    cmp [rdi + PyObject.ob_type], rcx
+    jne .walk
+
+    mov r10, [gs:ThreadState.ts_self]
+    mov r9, [rel str_nonascii_dealloc_epoch]
+    lea rcx, [r10 + ThreadState.ts_str_cursor]
+    xor edx, edx
+.cpo_probe:
+    cmp [rcx], rdi
+    jne .cpo_pnext
+    cmp [rcx + 8], r9
+    jne .cpo_pnext
+    mov rsi, [rcx + 16]             ; cached cp_idx
+    cmp rsi, r14
+    je .cpo_exact
+    ja .cpo_pnext
+    cmp rsi, rax
+    jbe .cpo_pnext
+    mov rax, rsi
+    mov r13, [rcx + 24]
+    mov r8, rcx
+    mov r11, rsi
+.cpo_pnext:
+    add rcx, 32
+    inc edx
+    cmp edx, 4
+    jb .cpo_probe
+    jmp .walk
+
+.cpo_exact:
+    mov rax, [rcx + 24]
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+
 .walk:
     cmp rax, r14
     jge .done
@@ -410,11 +736,45 @@ DEF_FUNC str_cp_offset
     inc rax
     jmp .walk
 .done:
+    cmp qword [rdi + PyStrObject.ob_length], 16
+    jb .cpo_ret
+    lea rcx, [rel str_type]
+    cmp [rdi + PyObject.ob_type], rcx
+    jne .cpo_ret
+    ; Update in place on short forward steps (s[0], s[1], ...); use a separate
+    ; slot for larger jumps so both slice endpoints stay hot simultaneously.
+    test r8, r8
+    jz .cpo_rr
+    mov rcx, rax
+    sub rcx, r11
+    cmp rcx, 4
+    jbe .cpo_store
+.cpo_rr:
+    mov edx, [r10 + ThreadState.ts_str_cursor_rr]
+    mov ecx, edx
+    inc ecx
+    and ecx, 3
+    mov [r10 + ThreadState.ts_str_cursor_rr], ecx
+    shl edx, 5
+    lea r8, [r10 + ThreadState.ts_str_cursor + rdx]
+.cpo_store:
+    mov [r8], rdi
+    mov [r8 + 8], r9
+    mov [r8 + 16], rax
+    mov [r8 + 24], r13
+.cpo_ret:
     mov rax, r13
     pop r14
     pop r13
     pop r12
     pop rbx
+    leave
+    ret
+.zero:
+    xor eax, eax
+    leave
+    ret
+.at_end:
     leave
     ret
 .ascii:
@@ -1312,10 +1672,59 @@ DEF_FUNC_BARE str_new
 END_FUNC str_new
 
 ;; ============================================================================
+;; str_cursor_invalidate(rdi = PyStrObject *self) -> void
+;; Clears any ts_str_cursor entries referencing self (ST) or bumps the global
+;; non-ASCII dealloc epoch (MT). Preserves rdi and rsi.
+;; ============================================================================
+global str_cursor_invalidate
+DEF_FUNC_BARE str_cursor_invalidate
+    mov rax, [rdi + PyStrObject.ob_length]
+    cmp rax, [rdi + PyStrObject.ob_size]
+    je .sci_done
+    cmp rax, 16
+    jb .sci_done
+    extern rt_threaded
+    cmp byte [rel rt_threaded], 0
+    jne .sci_mt_epoch
+    mov rdx, [gs:ThreadState.ts_self]
+    lea rcx, [rdx + ThreadState.ts_str_cursor]
+    cmp [rcx], rdi
+    jne .sci_s1
+    mov qword [rcx], 0
+.sci_s1:
+    cmp [rcx + 32], rdi
+    jne .sci_s2
+    mov qword [rcx + 32], 0
+.sci_s2:
+    cmp [rcx + 64], rdi
+    jne .sci_s3
+    mov qword [rcx + 64], 0
+.sci_s3:
+    cmp [rcx + 96], rdi
+    jne .sci_done
+    mov qword [rcx + 96], 0
+    ret
+.sci_mt_epoch:
+    lock inc qword [rel str_nonascii_dealloc_epoch]
+.sci_done:
+    ret
+END_FUNC str_cursor_invalidate
+
+;; ============================================================================
 ;; str_dealloc(rdi = PyObject *self) -> void
 ;; ============================================================================
 DEF_FUNC_BARE str_dealloc
-    ; String data is inline, just free the object
+    ; Invalidate non-ASCII UTF-8 cursor cache entries for strings eligible for
+    ; caching (non-ASCII with ob_length >= 16).
+    mov rax, [rdi + PyStrObject.ob_length]
+    cmp rax, [rdi + PyStrObject.ob_size]
+    je .sd_free
+    cmp rax, 16
+    jb .sd_free
+    push rdi                        ; aligns rsp to 16 before call
+    call str_cursor_invalidate
+    pop rdi
+.sd_free:
     jmp ap_free
 END_FUNC str_dealloc
 
@@ -2335,8 +2744,13 @@ DEF_FUNC str_getitem, 8            ; 3 pushes, so rsp is 16-aligned
     test r12, r12
     jl .index_error
 
-    ; Single walk from byte zero to find the code point's start offset, then
-    ; derive its UTF-8 byte width from the leading byte.
+    ; ASCII fast path: direct index into immortal str_char_table.
+    mov rax, [rbx + PyStrObject.ob_size]
+    cmp rax, [rbx + PyStrObject.ob_length]
+    je .sg_ascii
+
+    ; Single walk from cached cursor to find the code point's start offset,
+    ; then derive its UTF-8 byte width from the leading byte.
     mov rdi, rbx
     mov rsi, r12
     call str_cp_offset
@@ -2346,11 +2760,58 @@ DEF_FUNC str_getitem, 8            ; 3 pushes, so rsp is 16-aligned
     mov rdx, r13
     call str_cp_width       ; the width of this one code point
 
+    ; ASCII / Latin-1 single char goes through immortal str_char_table;
+    ; wider BMP/astral code points allocate directly with known ob_length=1.
+    cmp rax, 1
+    je .sg_call_new
+    cmp rax, 2
+    jne .sg_alloc_one
+    movzx ecx, byte [rbx + PyStrObject.data + r13]
+    and ecx, 0xFE
+    cmp ecx, 0xC2
+    je .sg_call_new         ; U+0080..U+00FF lives in str_char_table
+.sg_alloc_one:
+    mov r12, rax            ; r12 = byte width (2, 3, or 4)
+    mov rdi, rax
+    mov esi, 1              ; known ob_length = 1 code point
+    call str_alloc_bytes
+    lea rcx, [rbx + PyStrObject.data + r13]
+    cmp r12, 2
+    jne .sg_copy_34
+    movzx edx, word [rcx]
+    mov [rax + PyStrObject.data], dx
+    jmp .sg_done
+.sg_copy_34:
+    movzx edx, word [rcx]
+    mov [rax + PyStrObject.data], dx
+    mov dl, [rcx + 2]
+    mov [rax + PyStrObject.data + 2], dl
+    cmp r12, 4
+    jne .sg_done
+    mov dl, [rcx + 3]
+    mov [rax + PyStrObject.data + 3], dl
+    jmp .sg_done
+
+.sg_call_new:
     lea rdi, [rbx + PyStrObject.data]
     add rdi, r13
     mov rsi, rax
     call str_new
+    jmp .sg_done
 
+.sg_ascii:
+    movzx eax, byte [rbx + PyStrObject.data + r12]
+    test al, 0x80
+    jnz .sg_raw_byte
+    shl eax, 6
+    lea rcx, [rel str_char_table]
+    add rax, rcx
+    jmp .sg_done
+.sg_raw_byte:
+    lea rdi, [rbx + PyStrObject.data + r12]
+    mov esi, 1
+    call str_new_heap
+.sg_done:
     pop r13
     pop r12
     pop rbx
@@ -2558,10 +3019,29 @@ DEF_FUNC str_getslice, SGS_FRAME
     sub rax, r12
     cmp qword [rbp - SGS_LEN], 1
     je .sgs_step1_one
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, rax
-    call str_new_slice
+    ; Whole-string exact-str slice returns self without copying.
+    cmp rax, [rbx + PyStrObject.ob_size]
+    jne .sgs_step1_copy
+    lea rcx, [rel str_type]
+    cmp [rbx + PyObject.ob_type], rcx
+    jne .sgs_step1_copy
+    INCREF rbx
+    mov rax, rbx
+    jmp .sgs_ret
+.sgs_step1_copy:
+    ; Code-point count is already known ([rbp - SGS_LEN]): allocate directly
+    ; and memcpy without rescanning code points.
+    mov [rbp - SGS_POS], rax        ; byte length
+    mov rdi, rax
+    mov rsi, [rbp - SGS_LEN]
+    call str_alloc_bytes
+    mov [rbp - SGS_OUT], rax
+    lea rdi, [rax + PyStrObject.data]
+    lea rsi, [rbx + PyStrObject.data]
+    add rsi, r12
+    mov rdx, [rbp - SGS_POS]
+    call ap_memcpy
+    mov rax, [rbp - SGS_OUT]
     jmp .sgs_ret
 .sgs_step1_ascii:
     mov r12, [rbp - SGS_START]
@@ -2911,4 +3391,9 @@ align 8
 codec_encode_impl: dq 0
 codec_decode_impl: dq 0
 codec_surrogate_impl: dq 0
+
+section .bss
+alignb 8
+global str_nonascii_dealloc_epoch
+str_nonascii_dealloc_epoch: resq 1
 

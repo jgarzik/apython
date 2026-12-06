@@ -1337,19 +1337,11 @@ DEF_FUNC_LOCAL psys_makedev, 16
     je .md_i64
     test rcx, rcx
     jns .md_i64
-    mov rbx, rcx
-    xor edi, edi
-    extern int_from_i64_gmp
-    call int_from_i64_gmp
-    mov rdi, rax
-    extern int_promote_mpz
-    INT_NEED_MPZ rdi
-    lea rdi, [rax + PyIntObject.mpz]
-    mov rsi, rbx
-    mov rbx, rax
-    extern __gmpz_set_ui
-    call __gmpz_set_ui wrt ..plt
-    mov rax, rbx
+    mov rdi, rcx
+    xor esi, esi
+    xor edx, edx
+    extern int_from_sm2
+    call int_from_sm2
     pop r12
     pop rbx
     leave

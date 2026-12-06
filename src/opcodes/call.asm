@@ -157,9 +157,19 @@ DEF_FUNC op_call, CL_FRAME
     jmp .cl_no_spec
 .cl_spec_try_builtin:
     extern builtin_func_type
+    extern method_descriptor_type
+    extern wrapper_descriptor_type
+    mov rdx, [r9 + PyObject.ob_type]
+    lea rax, [rel method_descriptor_type]
+    cmp rdx, rax
+    je .cl_spec_bi_type_ok
     lea rax, [rel builtin_func_type]
-    cmp [r9 + PyObject.ob_type], rax
+    cmp rdx, rax
+    je .cl_spec_bi_type_ok
+    lea rax, [rel wrapper_descriptor_type]
+    cmp rdx, rax
     jne .cl_no_spec
+.cl_spec_bi_type_ok:
     cmp qword [r9 + PyBuiltinObject.func_self], 0
     jne .cl_no_spec
     cmp qword [r9 + PyBuiltinObject.func_kind], BUILTIN_KIND_PYWRAP
@@ -197,6 +207,21 @@ DEF_FUNC op_call, CL_FRAME
     cmp r10, rax
     jg .cl_no_spec
 .cl_spec_bi_emit:
+    ; Fuse CALL 1 (list.append) + POP_TOP when no eval hooks are active.
+    cmp ecx, 1
+    jne .cl_spec_bi_plain
+    cmp r10d, 2
+    jne .cl_spec_bi_plain
+    extern list_append_builtin_obj
+    cmp r9, [rel list_append_builtin_obj]
+    jne .cl_spec_bi_plain
+    cmp qword [rel eval_hook_mask], 0
+    jne .cl_spec_bi_plain
+    cmp byte [rbx + 6], OP_POP_TOP
+    jne .cl_spec_bi_plain
+    mov byte [rbx - 2], OP_CALL_LIST_APPEND_POP
+    jmp .cl_no_spec
+.cl_spec_bi_plain:
     mov byte [rbx - 2], OP_CALL_BUILTIN_METHOD
 .cl_no_spec:
 
@@ -926,7 +951,7 @@ DEF_FUNC op_call_function_ex
     xor edx, edx                 ; kw output index (0..n_kw-1)
 
 .cfex_dict_scan:
-    cmp rcx, [r12 + PyDictObject.capacity]
+    cmp rcx, [r12 + PyDictObject.dk_nentries]
     jge .cfex_dict_done
 
     ; Check if entry at index has a live key

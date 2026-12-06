@@ -35,6 +35,7 @@ extern recursion_limit
 extern exc_RecursionError_type
 extern int_fits_i64
 extern str_type
+extern str_char_table
 extern bool_type
 extern set_list_sorting_error
 
@@ -42,7 +43,7 @@ extern set_list_sorting_error
 ;; list_new(int64_t capacity) -> PyListObject*
 ;; Allocate a new empty list with given initial capacity
 ;; ============================================================================
-LIST_POOL_MAX equ 16
+LIST_POOL_MAX equ 80
 
 ;; ============================================================================
 ;; list_new(rdi = capacity) -> rax = PyListObject*, every slot zeroed
@@ -56,11 +57,9 @@ LIST_POOL_MAX equ 16
 ;; then immediately overwritten by an ap_memcpy of exactly the same length.
 ;;
 ;; The capacity is what was ASKED FOR, not max(n, something).  list_new_from
-;; substitutes its minimum only for a request of ZERO -- so list_new(0) gets
-;; the minimum and list_new_filled(2) gets exactly two slots and zeroes
-;; nothing.  That minimum is 8 rather than 4 since 5501d5b, because a list
-;; literal compiles to BUILD_LIST 0 plus LIST_EXTEND and four slots meant
-;; every one of them grew immediately.
+;; shares the static list_empty_items sentinel (allocated = 0) for a request of
+;; ZERO so empty lists allocate no item buffer until first append/insert, while
+;; list_new_filled(n) gets exactly n slots and zeroes nothing.
 ;; ============================================================================
 DEF_FUNC_BARE list_new
     xor esi, esi                ; zero from slot 0: nothing is promised
@@ -115,10 +114,6 @@ DEF_FUNC list_new_from
     mov r14d, edx              ; r14d = whether to gc_track
     mov r13, rsi               ; r13 = first slot to zero
     mov r12, rdi               ; r12 = capacity
-    test r12, r12
-    jnz .has_cap
-    mov r12d, 8                     ; minimum capacity
-.has_cap:
 
     ; Try this thread's list header pool first
     mov rdx, [gs:ThreadState.ts_self]
@@ -144,9 +139,15 @@ DEF_FUNC list_new_from
 .init_fields:
     mov qword [rbx + PyListObject.ob_size], 0
     mov [rbx + PyListObject.allocated], r12
+    test r12, r12
+    jnz .lnf_alloc_items
+    ; Empty list: share static sentinel (non-NULL so ob_item==0 still means sorting).
+    lea rax, [rel list_empty_items]
+    mov [rbx + PyListObject.ob_item], rax
+    jmp .lnf_no_zero
 
-    ; Allocate the item array: capacity * 8, zeroed (an empty slot is 0, and
-    ; slice operations can read ahead of ob_size)
+.lnf_alloc_items:
+    ; Allocate the item array: capacity * 8, zeroed from first unpromised slot.
     mov rdi, r12
     shl rdi, 3
     call ap_malloc
@@ -253,12 +254,9 @@ DEF_FUNC list_extend_from_list, 16  ; + 4 pushes = 48, 16-aligned
     jae .lefl_cap
     mov rax, r14
 .lefl_cap:
-    mov [rbx + PyListObject.allocated], rax
-    mov rdi, [rbx + PyListObject.ob_item]
+    mov rdi, rbx
     mov rsi, rax
-    shl rsi, 3
-    call ap_realloc
-    mov [rbx + PyListObject.ob_item], rax
+    call list_grow_items
 
 .lefl_have_room:
     mov rdi, [rbx + PyListObject.ob_item]
@@ -359,12 +357,9 @@ DEF_FUNC list_extend_from_array, LEFA_FRAME
     jae .lefa_cap
     mov rax, r14
 .lefa_cap:
-    mov [rbx + PyListObject.allocated], rax
-    mov rdi, [rbx + PyListObject.ob_item]
+    mov rdi, rbx
     mov rsi, rax
-    shl rsi, 3
-    call ap_realloc
-    mov [rbx + PyListObject.ob_item], rax
+    call list_grow_items
     cmp qword [rbp - LEFA_SELF], 0
     je .lefa_have_room
     mov r12, rax                        ; the source moved with the array
@@ -490,15 +485,10 @@ DEF_FUNC list_append_slow, 8    ; + 3 pushes = 32, 16-aligned
     cmp rax, [rbx + PyListObject.allocated]
     jl .las_no_grow
 
-    mov rdi, [rbx + PyListObject.allocated]
-    shl rdi, 1                  ; new_cap = old * 2
-    mov [rbx + PyListObject.allocated], rdi
-
-    mov rdi, [rbx + PyListObject.ob_item]
     mov rsi, [rbx + PyListObject.allocated]
-    shl rsi, 3                  ; new_cap * 8
-    call ap_realloc
-    mov [rbx + PyListObject.ob_item], rax
+    shl rsi, 1                  ; new_cap = old * 2 (list_grow_items floors at 8)
+    mov rdi, rbx
+    call list_grow_items
 
 .las_no_grow:
     mov rax, [rbx + PyListObject.ob_size]
@@ -1110,11 +1100,8 @@ DEF_FUNC list_ass_subscript, LAS_FRAME
     jle .las_use_double
     mov rsi, rdi           ; use new_size if larger
 .las_use_double:
-    mov [rbx + PyListObject.allocated], rsi
-    mov rdi, [rbx + PyListObject.ob_item]
-    shl rsi, 3             ; bytes (capacity * 8)
-    call ap_realloc
-    mov [rbx + PyListObject.ob_item], rax
+    mov rdi, rbx
+    call list_grow_items
 
 .las_no_realloc:
     add rsp, 8             ; alignment
@@ -1644,8 +1631,11 @@ DEF_FUNC list_dealloc, 8            ; 3 pushes, so rsp is 16-aligned
     jmp .dealloc_loop
 
 .free_items:
+    cmp qword [rbx + PyListObject.allocated], 0
+    je .skip_free_items
     mov rdi, [rbx + PyListObject.ob_item]
     call ap_free
+.skip_free_items:
 
     ; Try to pool list header in this thread's freelist
     mov rdx, [gs:ThreadState.ts_self]
@@ -2575,7 +2565,61 @@ DEF_FUNC list_type_call, LTC_FRAME
     je .ltc_from_list
     lea rcx, [rel tuple_type]
     cmp rax, rcx
+    je .ltc_from_tuple
+    lea rcx, [rel str_type]
+    cmp rax, rcx
     jne .ltc_make_list
+    mov r13, [rdi + PyStrObject.ob_size]
+    cmp r13, [rdi + PyStrObject.ob_length]
+    jne .ltc_make_list
+    ; Exact ASCII str: verify no raw high-bit bytes (malformed UTF-8 with
+    ; ob_size == ob_length), then fill directly from immortal str_char_table.
+    mov rbx, rdi
+    test r13, r13
+    jz .ltc_empty
+    lea rsi, [rbx + PyStrObject.data]
+    xor ecx, ecx
+    mov rdx, 0x8080808080808080
+.ltc_chk_w:
+    lea rax, [rcx + 8]
+    cmp rax, r13
+    ja .ltc_chk_b
+    test [rsi + rcx], rdx
+    jnz .ltc_str_nonascii
+    add rcx, 8
+    jmp .ltc_chk_w
+.ltc_chk_b:
+    cmp rcx, r13
+    jae .ltc_str_ascii_ok
+    test byte [rsi + rcx], 0x80
+    jnz .ltc_str_nonascii
+    inc rcx
+    jmp .ltc_chk_b
+.ltc_str_nonascii:
+    mov rdi, rbx
+    jmp .ltc_make_list
+.ltc_str_ascii_ok:
+    mov rdi, r13
+    call list_new_filled
+    mov [rax + PyListObject.ob_size], r13
+    mov rdx, [rax + PyListObject.ob_item]
+    lea rsi, [rbx + PyStrObject.data]
+    lea rdi, [rel str_char_table]
+    xor ecx, ecx
+.ltc_ascii_loop:
+    movzx r8d, byte [rsi + rcx]
+    shl r8d, 6
+    lea r9, [rdi + r8]
+    mov [rdx + rcx * 8], r9
+    inc rcx
+    cmp rcx, r13
+    jb .ltc_ascii_loop
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.ltc_from_tuple:
     mov r13, [rdi + PyTupleObject.ob_size]
     mov rbx, [rdi + PyTupleObject.ob_item]
     jmp .ltc_from_array
@@ -3173,7 +3217,6 @@ END_FUNC list_traverse
 ;; dict_clear_all (src/pyo/dict.asm) is the same function for dicts.
 ;;
 ;; A list being sorted has ob_size 0 and is left alone.
-LCL_MINCAP equ 8                ; what list_new gives an empty list
 DEF_FUNC list_clear
     push rbx
     push r12
@@ -3186,18 +3229,10 @@ DEF_FUNC list_clear
     test r13, r13
     jz .unlock_done
 
-    mov edi, LCL_MINCAP * 8
-    call ap_malloc
-    xor ecx, ecx
-.zero:
-    mov qword [rax + rcx*8], 0
-    inc ecx
-    cmp ecx, LCL_MINCAP
-    jb .zero
-
     mov r15, [rbx + PyListObject.ob_item]       ; the detached array
+    lea rax, [rel list_empty_items]
     mov [rbx + PyListObject.ob_item], rax
-    mov qword [rbx + PyListObject.allocated], LCL_MINCAP
+    mov qword [rbx + PyListObject.allocated], 0
     mov qword [rbx + PyListObject.ob_size], 0
     OBJ_UNLOCK rbx
     mov r12, r15
@@ -3222,6 +3257,50 @@ DEF_FUNC list_clear
     ret
 END_FUNC list_clear
 
+;; ============================================================================
+;; list_grow_items(rdi = PyListObject*, rsi = new_cap) -> rax = new ob_item
+;; Allocates fresh item buffer if allocated == 0 (static list_empty_items),
+;; otherwise reallocates ob_item. Floors new_cap at 8. Caller holds OBJ_LOCK.
+;; ============================================================================
+global list_grow_items
+DEF_FUNC list_grow_items
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov r12, rsi
+    cmp r12, 8
+    jae .lgi_cap_ok
+    mov r12d, 8
+.lgi_cap_ok:
+    cmp qword [rbx + PyListObject.allocated], 0
+    je .lgi_fresh
+    mov [rbx + PyListObject.allocated], r12
+    mov rdi, [rbx + PyListObject.ob_item]
+    mov rsi, r12
+    shl rsi, 3
+    call ap_realloc
+    mov [rbx + PyListObject.ob_item], rax
+    pop r12
+    pop rbx
+    leave
+    ret
+.lgi_fresh:
+    mov [rbx + PyListObject.allocated], r12
+    mov rdi, r12
+    shl rdi, 3
+    call ap_malloc
+    mov [rbx + PyListObject.ob_item], rax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC list_grow_items
+
 section .rodata
 las_msg_size: db "attempt to assign sequence of size ", 0
 las_msg_to:   db " to extended slice of size ", 0
+
+section .bss
+alignb 8
+global list_empty_items
+list_empty_items: resq 1

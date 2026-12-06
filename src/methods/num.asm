@@ -302,16 +302,12 @@ END_FUNC int_method_conjugate
 ;; Optional kwarg: signed=False (via kw_names_pending)
 ;; ============================================================================
 
-ITB_V      equ 16       ; mpz_t: self's exact value
-ITB_T      equ 32       ; mpz_t: the non-negative form that gets exported
-ITB_LEN    equ 40
-ITB_ORDER  equ 48       ; 1 = big-endian, -1 = little
-ITB_SIGNED equ 56
-ITB_COUNT  equ 64       ; mpz_export's countp
-ITB_OUT    equ 72       ; the bytes object being filled
-ITB_KWNAME equ 88       ; the keyword being matched, and the value given for it
-ITB_KWVAL  equ 96
-ITB_FRAME  equ 96           ; + 2 pushes = 112, 16-aligned
+ITB_LEN    equ 8
+ITB_ORDER  equ 16       ; 1 = big-endian, -1 = little
+ITB_SIGNED equ 24
+ITB_KWNAME equ 32       ; the keyword being matched, and the value given for it
+ITB_KWVAL  equ 40
+ITB_FRAME  equ 48           ; + 2 pushes = 64, 16-aligned
 
 ;; ============================================================================
 ;; itb_order_from_str -- "big"/"little" as the +-1 mpz_export wants
@@ -512,176 +508,17 @@ DEF_FUNC int_method_to_bytes, ITB_FRAME
     cmp qword [rbp - ITB_LEN], 0
     jl .itb_length_error
 
-    mov rdi, rbx
-    lea rsi, [rbp - ITB_V]
-    call num_self_to_mpz
-    ERR_M1 .itb_fail
-
-    ; Does it fit?  nbits = 8 * length; b = the bit length of abs(self).
-    ;   unsigned: self >= 0 and b <= nbits
-    ;   signed, self >= 0: b <= nbits - 1
-    ;   signed, self <  0: b <= nbits - 1, or b == nbits with abs(self) a
-    ;                      power of two -- that is exactly -2**(nbits-1)
-    ; None of this existed: the value was truncated to 64 bits and shifted out
-    ; a byte at a time, so (-1).to_bytes(1, 'big') answered b'\xff' instead of
-    ; raising, and a value past 2**64 lost its top.
-    lea rdi, [rbp - ITB_V]
-    xor esi, esi
-    extern __gmpz_cmp_si
-    call __gmpz_cmp_si wrt ..plt
-    test eax, eax
-    jz .itb_zero
-    mov r12d, 0                         ; lint: flags -- xor would clobber the compare
-    jns .itb_have_sign
-    mov r12d, 1                                 ; self is negative
-.itb_have_sign:
-    test r12d, r12d
-    jz .itb_magnitude
-    cmp qword [rbp - ITB_SIGNED], 0
-    je .itb_negative_error
-
-.itb_magnitude:
-    lea rdi, [rbp - ITB_T]
-    lea rsi, [rbp - ITB_V]
-    extern __gmpz_init_set
-    call __gmpz_init_set wrt ..plt
-    lea rdi, [rbp - ITB_T]
-    mov rsi, rdi
-    call __gmpz_abs wrt ..plt
-
-    lea rdi, [rbp - ITB_T]
-    mov esi, 2
-    extern __gmpz_sizeinbase
-    call __gmpz_sizeinbase wrt ..plt
-    mov rbx, rax                                ; b
-
-    mov rcx, [rbp - ITB_LEN]
-    shl rcx, 3                                  ; nbits
-    cmp qword [rbp - ITB_SIGNED], 0
-    je .itb_fit_unsigned
-    dec rcx                                     ; one bit goes to the sign
-    cmp rbx, rcx
-    jle .itb_fits
-    test r12d, r12d
-    jz .itb_overflow
-    ; -2**(nbits-1) is the one negative value that needs the extra bit.
-    inc rcx
-    cmp rbx, rcx
-    jne .itb_overflow
-    lea rdi, [rbp - ITB_T]
-    call __gmpz_popcount wrt ..plt
-    cmp rax, 1
-    jne .itb_overflow
-    jmp .itb_fits
-.itb_fit_unsigned:
-    cmp rbx, rcx
-    jg .itb_overflow
-
-.itb_fits:
-    ; A negative value is exported as its two's complement, 2**nbits - abs.
-    test r12d, r12d
-    jz .itb_export
-    sub rsp, 16
-    mov rdi, rsp
-    extern __gmpz_init
-    call __gmpz_init wrt ..plt
-    mov rdi, rsp
-    mov esi, 2
-    mov rdx, [rbp - ITB_LEN]
-    shl rdx, 3
-    extern __gmpz_ui_pow_ui
-    call __gmpz_ui_pow_ui wrt ..plt
-    lea rdi, [rbp - ITB_T]
-    mov rsi, rsp
-    lea rdx, [rbp - ITB_T]
-    extern __gmpz_sub
-    call __gmpz_sub wrt ..plt
-    mov rdi, rsp
-    call __gmpz_clear wrt ..plt
-    add rsp, 16
-
-.itb_export:
-    mov rdi, [rbp - ITB_LEN]
-    call bytes_new
-    mov [rbp - ITB_OUT], rax
-    mov rbx, rax
-    lea rdi, [rbx + PyBytesObject.data]
-    xor esi, esi
-    mov rdx, [rbp - ITB_LEN]
-    extern ap_memset
-    call ap_memset
-
-    ; How many bytes the magnitude occupies, so a big-endian export lands at
-    ; the right offset and the leading zeroes stay zero.
-    lea rdi, [rbp - ITB_T]
-    mov esi, 2
-    call __gmpz_sizeinbase wrt ..plt
-    add rax, 7
-    shr rax, 3                                  ; nbytes
-    mov r12, rax
-
-    lea rdi, [rbx + PyBytesObject.data]
-    cmp qword [rbp - ITB_ORDER], 0
-    jl .itb_export_call                         ; little: LSB first, at offset 0
-    add rdi, [rbp - ITB_LEN]
-    sub rdi, r12                                ; big: right-aligned
-.itb_export_call:
-    lea rsi, [rbp - ITB_COUNT]
-    mov rdx, [rbp - ITB_ORDER]                  ; 1 = MSB first, -1 = LSB first
-    mov ecx, 1                                  ; one byte per "word"
-    xor r8d, r8d                                ; endian, irrelevant at size 1
-    xor r9d, r9d                                ; no nails
-    sub rsp, 16
-    lea rax, [rbp - ITB_T]
-    mov [rsp], rax                              ; the seventh argument
-    extern __gmpz_export
-    call __gmpz_export wrt ..plt
-    add rsp, 16
-
-    lea rdi, [rbp - ITB_T]
-    call __gmpz_clear wrt ..plt
-    lea rdi, [rbp - ITB_V]
-    call __gmpz_clear wrt ..plt
-
-    mov rax, [rbp - ITB_OUT]
+    mov rdi, [rbx]                  ; args[0] = self Value
+    mov rsi, [rbp - ITB_LEN]
+    mov rdx, [rbp - ITB_ORDER]
+    mov rcx, [rbp - ITB_SIGNED]
+    extern int_to_bytes_native
+    call int_to_bytes_native
+    ERR_NULL .itb_fail
     pop r12
     pop rbx
     leave
     ret
-
-.itb_zero:
-    ; Zero fits in any length, including zero bytes.
-    lea rdi, [rbp - ITB_V]
-    call __gmpz_clear wrt ..plt
-    mov rdi, [rbp - ITB_LEN]
-    call bytes_new
-    mov rbx, rax
-    lea rdi, [rbx + PyBytesObject.data]
-    xor esi, esi
-    mov rdx, [rbp - ITB_LEN]
-    call ap_memset
-    mov rax, rbx
-    pop r12
-    pop rbx
-    leave
-    ret
-
-.itb_overflow:
-    ; An mpz_t initialised above is cleared before the error leaves: a loop
-    ; probing widths leaked GMP memory linearly.  Both are live here; only
-    ; ITB_V is at the negative check.
-    lea rdi, [rbp - ITB_T]
-    call __gmpz_clear wrt ..plt
-    lea rdi, [rbp - ITB_V]
-    call __gmpz_clear wrt ..plt
-    SET_EXC exc_OverflowError_type, "int too big to convert"
-    jmp .itb_fail
-
-.itb_negative_error:
-    lea rdi, [rbp - ITB_V]
-    call __gmpz_clear wrt ..plt
-    SET_EXC exc_OverflowError_type, "can't convert negative int to unsigned"
-    jmp .itb_fail
 
 .itb_length_error:
     SET_EXC exc_ValueError_type, "length argument must be non-negative"
@@ -709,7 +546,7 @@ DEF_FUNC int_method_to_bytes, ITB_FRAME
 END_FUNC int_method_to_bytes
 
 ;; ============================================================================
-;; int_classmethod_from_bytes(args, nargs) -> SmallInt
+;; int_classmethod_from_bytes(args, nargs) -> Value (int or cls subclass)
 ;; Fails: 0
 ;; args[0]=cls (type), args[1]=bytes, args[2]=byteorder ("big" or "little")
 ;; This is a classmethod: cls is passed as first arg.
@@ -722,23 +559,22 @@ IFB_OWNED  equ 32
 IFB_NARGS  equ 40
 IFB_ARGS   equ 48
 IFB_ORDER  equ 56       ; 1 = big-endian, -1 = little
-IFB_SIGNED equ 64
-IFB_M      equ 80       ; mpz_t: the magnitude read out of the bytes
-IFB_KWNAME equ 104      ; the keyword being matched, and the value given for it
-IFB_KWVAL  equ 112
-IFB_BYTESKW equ 120     ; a bytes= keyword overrides args[1]
-IFB_FRAME  equ 128          ; + 2 pushes = 144, 16-aligned
+IFB_SIGNED  equ 64
+IFB_KWNAME  equ 72      ; the keyword being matched, and the value given for it
+IFB_KWVAL   equ 80
+IFB_BYTESKW equ 88      ; a bytes= keyword overrides args[1]
+IFB_FRAME   equ 96          ; + 2 pushes = 112, 16-aligned
 
 DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
     push rbx
     push r12
 
+    mov qword [rbp - IFB_OWNED], 0
     cmp rsi, 2
     jl .ifb_error
     mov [rbp - IFB_ARGS], rdi       ; the conversion below clobbers rdi
     mov rax, [rdi]
     mov [rbp - IFB_CLS], rax        ; cls, for a subclass result
-    mov qword [rbp - IFB_OWNED], 0
     mov qword [rbp - IFB_ORDER], 1  ; 'big' since 3.11
     mov qword [rbp - IFB_SIGNED], 0
     mov qword [rbp - IFB_BYTESKW], 0
@@ -899,82 +735,13 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
     mov [rbp - IFB_ORDER], rax
 
 .ifb_have_order:
-    ; Accumulate the magnitude at full GMP width (and apply signed= below) so
-    ; inputs wider than 8 bytes do not truncate.
-    lea rdi, [rbp - IFB_M]
-    extern __gmpz_init
-    call __gmpz_init wrt ..plt
-
     mov rax, [rbp - IFB_BYTES]
-    mov r12, [rax + PyBytesObject.ob_size]
-    test r12, r12
-    jz .ifb_build                   ; b'' is 0, in either order
-
-    lea rax, [rax + PyBytesObject.data]
-    sub rsp, 16
-    mov [rsp], rax                  ; the seventh argument
-    lea rdi, [rbp - IFB_M]
-    mov rsi, r12                    ; count
-    mov rdx, [rbp - IFB_ORDER]      ; 1 = MSB first, -1 = LSB first
-    mov ecx, 1                      ; one byte per "word"
-    xor r8d, r8d                    ; endian, irrelevant at size 1
-    xor r9d, r9d                    ; no nails
-    extern __gmpz_import
-    call __gmpz_import wrt ..plt
-    add rsp, 16
-
-    ; A signed value whose top bit is set is that magnitude minus 2**(8*n).
-    cmp qword [rbp - IFB_SIGNED], 0
-    je .ifb_build
-    mov rax, [rbp - IFB_BYTES]
-    lea rax, [rax + PyBytesObject.data]
-    cmp qword [rbp - IFB_ORDER], 0
-    jl .ifb_sign_little
-    movzx ecx, byte [rax]           ; big-endian: the first byte
-    jmp .ifb_sign_test
-.ifb_sign_little:
-    movzx ecx, byte [rax + r12 - 1] ; little-endian: the last
-.ifb_sign_test:
-    test cl, 0x80
-    jz .ifb_build
-
-    sub rsp, 16
-    mov rdi, rsp
-    call __gmpz_init wrt ..plt
-    mov rdi, rsp
-    mov esi, 2
-    mov rdx, r12
-    shl rdx, 3                      ; 8 * n bits
-    extern __gmpz_ui_pow_ui
-    call __gmpz_ui_pow_ui wrt ..plt
-    lea rdi, [rbp - IFB_M]
-    mov rsi, rdi
-    mov rdx, rsp
-    extern __gmpz_sub
-    call __gmpz_sub wrt ..plt
-    mov rdi, rsp
-    extern __gmpz_clear
-    call __gmpz_clear wrt ..plt
-    add rsp, 16
-
-.ifb_build:
-    ; Hand the mpz to a heap int and let int_shrink decide whether it belongs
-    ; in the immediate range.
-    xor edi, edi
-    extern int_new_compact
-    call int_new_compact
-    mov rbx, rax
-    extern int_promote_mpz
-    INT_NEED_MPZ rbx
-    lea rdi, [rbx + PyIntObject.mpz]
-    lea rsi, [rbp - IFB_M]
-    extern __gmpz_set
-    call __gmpz_set wrt ..plt
-    lea rdi, [rbp - IFB_M]
-    call __gmpz_clear wrt ..plt
-    mov rdi, rbx
-    extern int_shrink
-    call int_shrink
+    lea rdi, [rax + PyBytesObject.data]
+    mov rsi, [rax + PyBytesObject.ob_size]
+    mov rdx, [rbp - IFB_ORDER]
+    mov rcx, [rbp - IFB_SIGNED]
+    extern int_from_bytes_native
+    call int_from_bytes_native
     mov [rbp - IFB_VAL], rax        ; the value, as a Value
 
     mov rdi, [rbp - IFB_OWNED]
@@ -1019,6 +786,12 @@ DEF_FUNC int_classmethod_from_bytes, IFB_FRAME
 .ifb_kw_fail:
     add rsp, 32                 ; the four words parked across a keyword
 .ifb_failed:
+    mov rdi, [rbp - IFB_OWNED]
+    test rdi, rdi
+    jz .ifb_failed_ret
+    mov qword [rbp - IFB_OWNED], 0
+    call obj_decref
+.ifb_failed_ret:
     xor eax, eax
     pop r12
     pop rbx
@@ -1183,12 +956,9 @@ DEF_FUNC_LOCAL fir_pow2_scale, FPS_FRAME
 .fps_wide:
     mov [rbp - FPS_MANT], rdi
     mov [rbp - FPS_SHIFT], rsi
-    ; int_new_compact, not int_from_i64: the latter answers an IMMEDIATE for a
-    ; small value, and there is no mpz on an immediate to scale.
-    xor edi, edi
-    call int_new_compact
+    extern int_new_gmp
+    call int_new_gmp
     mov rbx, rax
-    INT_NEED_MPZ rbx
     lea rdi, [rbx + PyIntObject.mpz]
     mov rsi, [rbp - FPS_MANT]
     call __gmpz_set_si wrt ..plt

@@ -1452,13 +1452,6 @@ DEF_FUNC sq_cb_collation, CC_FRAME
     ja .drop_res
     mov rax, rdx
 .int_obj:
-    cmp qword [rax + PyIntObject.compact], 0
-    je .gmp_sign
-    mov rdx, [rax + PyIntObject.ival]
-    test rdx, rdx
-    jz .drop_res
-    js .drop_neg
-    jmp .drop_pos
 .gmp_sign:
     ; mpz._mp_size is a signed 32-bit int at PyIntObject.mpz + 4.
     mov edx, [rax + PyIntObject.mpz + 4]

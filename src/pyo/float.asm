@@ -13,7 +13,6 @@
 %include "object.inc"
 
 extern set_exception
-extern int_promote_mpz
 extern str_from_cstr
 extern bool_true
 extern bool_false
@@ -104,56 +103,11 @@ DEF_FUNC_BARE float_to_f64
     cvtsi2sd xmm0, rdi
     ret
 
-FTF_RBX equ 8               ; where .from_gmp_int's push of rbx lands
-
 .from_gmp_int:
-    ; mpz_get_d TRUNCATES toward zero, and CPython's PyLong_AsDouble rounds to
-    ; nearest even: float(10**30) was 9.999999999999999e+29 rather than 1e+30,
-    ; and every complex() and comparison of such a value inherited it.
-    ;
-    ; The decimal string and strtod get it right -- strtod is required to
-    ; round to nearest even -- and this path already pays for GMP, so the
-    ; conversion costs nothing that matters.
-    push rbp
-    mov rbp, rsp
-    push rbx
-    sub rsp, 8
-    and rsp, -16
-    mov rax, rdi
-    mov rdi, rax
-    mov esi, 10
-    xor edx, edx
-    extern int_base_str
-    call int_base_str
-    test rax, rax
-    jz .ftf_gmp_fallback
-    mov rbx, rax
-    mov rdi, rax
-    xor esi, esi
-    extern strtod
-    call strtod wrt ..plt
-    movq rax, xmm0
-    push rax
-    mov rdi, rbx
-    extern ap_free
-    call ap_free
-    pop rax
-    movq xmm0, rax
-    lea rsp, [rbp - FTF_RBX]    ; rbx sits just below the saved rbp
-    pop rbx
-    leave
-    ret
-
-.ftf_gmp_fallback:
-    ; No string to convert: fall back on the truncating primitive rather than
-    ; answering nothing.
-    INT_NEED_MPZ rdi
-    lea rdi, [rdi + PyIntObject.mpz]
-    call __gmpz_get_d wrt ..plt
-    lea rsp, [rbp - FTF_RBX]
-    pop rbx
-    leave
-    ret
+    ; Rounded to nearest even from the limbs, as CPython's PyLong_AsDouble
+    ; rounds; mpz_get_d truncates, which made float(10**30) one ulp low.
+    extern int_obj_to_f64
+    jmp int_obj_to_f64
 END_FUNC float_to_f64
 
 ;; ============================================================================
@@ -1731,18 +1685,16 @@ DEF_FUNC float_int
     push rbx
     sub rsp, 24
     movsd [rsp], xmm0
-    ; int_new_compact, not int_from_i64: the latter answers an IMMEDIATE for a
-    ; small value, and there is no mpz on an immediate to set.
-    xor edi, edi
-    extern int_new_compact
-    call int_new_compact        ; a compact zero, promoted below
+    extern int_new_gmp
+    call int_new_gmp
     mov rbx, rax
-    INT_NEED_MPZ rbx            ; initialises the mpz and clears compact
     lea rdi, [rbx + PyIntObject.mpz]
     movsd xmm0, [rsp]
     extern __gmpz_set_d
     call __gmpz_set_d wrt ..plt
-    mov rax, rbx
+    mov rdi, rbx
+    extern int_shrink
+    call int_shrink
     add rsp, 24
     pop rbx
     leave
@@ -1937,9 +1889,8 @@ DEF_FUNC_LOCAL fc_wide_int
     cmp edx, INT_KIND_GMP
     jne .fcw_no
 .fcw_int:
-    cmp qword [rdi + PyIntObject.compact], 0
-    je .fcw_yes                 ; GMP-backed: always wider than a double
-    mov rax, [rdi + PyIntObject.ival]
+    mov rax, rdi
+    INT_OBJ_I64 rax, rcx, .fcw_yes  ; wider than an int64: wider than a double
     jmp .fcw_magnitude
 
 .fcw_flat:
@@ -2019,7 +1970,6 @@ DEF_FUNC_LOCAL fc_int_vs_double, 104
 
     cmp dword [rbp - FIV_TAG], INT_KIND_I64
     je .fiv_int_immediate
-    INT_NEED_MPZ rbx
     lea rdi, [rbx + PyIntObject.mpz]
     jmp .fiv_have_int
 .fiv_int_immediate:
@@ -2150,6 +2100,334 @@ DEF_FUNC float_get_imag
     leave
     ret
 END_FUNC float_get_imag
+
+;; ============================================================================
+;; float_parse_ascii_fast(rdi = const char *buf, rsi = len)
+;;   -> eax = 1 on success (rdx = IEEE-754 double bits), 0 on fallback to strtod
+;;
+;; Fast bit-exact ASCII decimal-to-double parser combining:
+;;   1. Clinger exact fast path (mant < 2^53, |exp10| <= 22) via exact pow10 table.
+;;   2. Eisel-Lemire 64x128 fast path (-290 <= exp10 <= 308, mant < 10^19) using
+;;      the existing Ryu dtoa_pow5_split / dtoa_pow5_inv_split tables.
+;; Any underscores, non-ASCII, inf/nan, >19 significant digits, subnormals,
+;; overflow, or ambiguous 128-bit mid-word returns 0 to fall back to strtod.
+;; ============================================================================
+extern dtoa_pow5_split
+extern dtoa_pow5_inv_split
+global float_parse_ascii_fast
+DEF_FUNC float_parse_ascii_fast
+    push rbx
+    push r12
+
+    mov rbx, rdi                    ; p = buf
+    lea r12, [rdi + rsi]            ; end = buf + len
+
+    ; Skip leading ASCII whitespace (' ', '\t'..'\r')
+.fp_lws:
+    cmp rbx, r12
+    jae .fp_fallback
+    movzx eax, byte [rbx]
+    cmp al, ' '
+    je .fp_lws_inc
+    sub al, 9
+    cmp al, 4
+    ja .fp_sign
+.fp_lws_inc:
+    inc rbx
+    jmp .fp_lws
+
+.fp_sign:
+    xor r10d, r10d                  ; r10b = neg flag
+    movzx eax, byte [rbx]
+    cmp al, '-'
+    jne .fp_chk_plus
+    mov r10b, 1
+    inc rbx
+    jmp .fp_digits_init
+.fp_chk_plus:
+    cmp al, '+'
+    jne .fp_digits_init
+    inc rbx
+
+.fp_digits_init:
+    xor r8d, r8d                    ; r8 = mantissa (uint64)
+    xor r9d, r9d                    ; r9 = exp10 (signed)
+    xor ecx, ecx                    ; ecx = significant digit count (0..19)
+    xor edx, edx                    ; dl = seen_digit (0 or 1)
+
+    ; Integer part digits
+.fp_int_loop:
+    cmp rbx, r12
+    jae .fp_after_frac
+    movzx eax, byte [rbx]
+    sub al, '0'
+    cmp al, 9
+    ja .fp_chk_dot
+    mov dl, 1
+    test ecx, ecx
+    jnz .fp_int_acc
+    test al, al
+    jz .fp_int_next                 ; skip leading zeros
+.fp_int_acc:
+    cmp ecx, 19
+    jae .fp_fallback                ; >19 significant digits -> strtod
+    imul r8, r8, 10
+    movzx eax, al
+    add r8, rax
+    inc ecx
+.fp_int_next:
+    inc rbx
+    jmp .fp_int_loop
+
+.fp_chk_dot:
+    cmp byte [rbx], '.'
+    jne .fp_after_frac
+    inc rbx
+
+    ; Fractional part digits
+.fp_frac_loop:
+    cmp rbx, r12
+    jae .fp_after_frac
+    movzx eax, byte [rbx]
+    sub al, '0'
+    cmp al, 9
+    ja .fp_after_frac
+    mov dl, 1
+    dec r9                          ; exp10 -= 1 per fractional digit
+    test ecx, ecx
+    jnz .fp_frac_acc
+    test al, al
+    jz .fp_frac_next                ; skip leading fractional zeros
+.fp_frac_acc:
+    cmp ecx, 19
+    jae .fp_fallback
+    imul r8, r8, 10
+    movzx eax, al
+    add r8, rax
+    inc ecx
+.fp_frac_next:
+    inc rbx
+    jmp .fp_frac_loop
+
+.fp_after_frac:
+    test dl, dl
+    jz .fp_fallback                 ; no digits seen (".", "", "inf", "nan", ...)
+
+    ; Optional exponent [eE][+-]?[0-9]+
+    cmp rbx, r12
+    jae .fp_tws_done
+    movzx eax, byte [rbx]
+    or al, 0x20
+    cmp al, 'e'
+    jne .fp_tws
+    inc rbx
+    cmp rbx, r12
+    jae .fp_fallback
+    xor esi, esi                    ; sil = exp_neg
+    movzx eax, byte [rbx]
+    cmp al, '-'
+    jne .fp_exp_plus
+    mov sil, 1
+    inc rbx
+    jmp .fp_exp_digits
+.fp_exp_plus:
+    cmp al, '+'
+    jne .fp_exp_digits
+    inc rbx
+.fp_exp_digits:
+    xor r11d, r11d                  ; exp_val
+    xor edi, edi                    ; dil = seen_exp_digit
+.fp_exp_loop:
+    cmp rbx, r12
+    jae .fp_exp_done
+    movzx eax, byte [rbx]
+    sub al, '0'
+    cmp al, 9
+    ja .fp_exp_done
+    mov dil, 1
+    cmp r11, 10000
+    jae .fp_fallback                ; huge exponent -> strtod
+    imul r11, r11, 10
+    movzx eax, al
+    add r11, rax
+    inc rbx
+    jmp .fp_exp_loop
+.fp_exp_done:
+    test dil, dil
+    jz .fp_fallback                 ; 'e' without digits
+    test sil, sil
+    jz .fp_exp_add
+    neg r11
+.fp_exp_add:
+    add r9, r11
+
+    ; Skip trailing ASCII whitespace and require exact end of buffer.
+.fp_tws:
+    cmp rbx, r12
+    jae .fp_tws_done
+    movzx eax, byte [rbx]
+    cmp al, ' '
+    je .fp_tws_inc
+    sub al, 9
+    cmp al, 4
+    ja .fp_fallback                 ; trailing non-ws (NUL, junk, '_', etc.)
+.fp_tws_inc:
+    inc rbx
+    jmp .fp_tws
+
+.fp_tws_done:
+    ; Case 0: zero mantissa -> +-0.0
+    test r8, r8
+    jnz .fp_nonzero
+    movzx rdx, r10b
+    shl rdx, 63
+    mov eax, 1
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.fp_nonzero:
+    ; Case 1: Clinger exact fast path (mant < 2^53 and -22 <= exp10 <= 22)
+    mov rax, 0x0020000000000000
+    cmp r8, rax
+    jae .fp_eisel_lemire
+    cmp r9, 22
+    jg .fp_eisel_lemire
+    cmp r9, -22
+    jl .fp_eisel_lemire
+    cvtsi2sd xmm0, r8
+    lea rcx, [rel fp_pow10_exact]
+    test r9, r9
+    jz .fp_clinger_sign
+    js .fp_clinger_neg
+    mulsd xmm0, [rcx + r9 * 8]
+    jmp .fp_clinger_sign
+.fp_clinger_neg:
+    mov rax, r9
+    neg rax
+    divsd xmm0, [rcx + rax * 8]
+.fp_clinger_sign:
+    movq rdx, xmm0
+    movzx eax, r10b
+    shl rax, 63
+    or rdx, rax
+    mov eax, 1
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.fp_eisel_lemire:
+    ; Case 2: Eisel-Lemire 64x128 fast path (-290 <= exp10 <= 308)
+    cmp r9, 308
+    jg .fp_fallback
+    cmp r9, -290
+    jl .fp_fallback
+    bsr rcx, r8
+    mov eax, 63
+    sub eax, ecx                    ; eax = lz (0..63)
+    mov r11, rax                    ; r11 = lz
+    mov ecx, eax
+    shl r8, cl                      ; w = mant << lz (bit 63 set)
+
+    test r9, r9
+    js .fp_el_neg
+    ; q >= 0: use dtoa_pow5_split[q]
+    imul rax, r9, 1217359
+    shr rax, 19
+    inc rax                         ; bl = bitlen(5^q)
+    add rax, r9
+    sub rax, r11
+    sub rax, 128                    ; exp2 = q - lz + bl - 128
+    mov r11, rax
+    shl r9, 4
+    lea rcx, [rel dtoa_pow5_split]
+    mov rsi, [rcx + r9]
+    mov rdi, [rcx + r9 + 8]
+    jmp .fp_el_mul
+
+.fp_el_neg:
+    ; q < 0: k = -q in 1..290, use dtoa_pow5_inv_split[k]
+    mov rcx, r9
+    neg rcx
+    imul rax, rcx, 1217359
+    shr rax, 19
+    inc rax                         ; bl = bitlen(5^k)
+    neg rax
+    add rax, r9
+    sub rax, r11
+    sub rax, 127                    ; exp2 = q - lz - (bl + 127)
+    mov r11, rax
+    shl rcx, 4
+    lea rdx, [rel dtoa_pow5_inv_split]
+    mov rsi, [rdx + rcx]
+    mov rdi, [rdx + rcx + 8]
+
+.fp_el_mul:
+    shld rdi, rsi, 3                ; normalize 125-bit entry to 128 bits
+    shl rsi, 3
+    mov rax, r8
+    mul rsi
+    mov rcx, rdx                    ; rcx = hi(w * P_lo)
+    mov rax, r8
+    mul rdi                         ; rdx:rax = w * P_hi
+    add rax, rcx                    ; rax = mid
+    adc rdx, 0                      ; rdx = hi
+
+    ; Ambiguity guard: require mid in [16, 2^64 - 17] so hi is 100% exact
+    ; and true fractional sticky bits below hi are guaranteed non-zero.
+    lea rcx, [rax + 16]
+    cmp rcx, 32
+    jb .fp_fallback
+
+    mov r8, rdx
+    shr r8, 63                      ; upper = hi >> 63 (0 or 1)
+    lea ecx, [r8 + 10]              ; shift = 10 or 11
+    mov rsi, rdx
+    shr rsi, cl                     ; sig = hi >> shift (53 bits, bit 52 set)
+    lea eax, [rcx - 1]
+    bt rdx, rax                     ; CF = round bit (sticky > 0 -> >= half rounds up)
+    adc rsi, 0
+    mov rax, 0x0020000000000000
+    cmp rsi, rax
+    jne .fp_el_pack
+    shr rsi, 1
+    inc r8
+.fp_el_pack:
+    lea rax, [r11 + r8 + 1213]      ; biased_exp = exp2 + 128 + 10 + upper + 52 + 1023
+    cmp rax, 1
+    jl .fp_fallback
+    cmp rax, 2046
+    jg .fp_fallback
+    shl rax, 52
+    mov rcx, 0x000FFFFFFFFFFFFF
+    and rsi, rcx
+    or rax, rsi
+    movzx ecx, r10b
+    shl rcx, 63
+    or rax, rcx
+    mov rdx, rax
+    mov eax, 1
+    pop r12
+    pop rbx
+    leave
+    ret
+
+.fp_fallback:
+    xor eax, eax
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC float_parse_ascii_fast
+
+section .rodata
+align 8
+fp_pow10_exact:
+    dq 1.0, 1.0e1, 1.0e2, 1.0e3, 1.0e4, 1.0e5, 1.0e6, 1.0e7
+    dq 1.0e8, 1.0e9, 1.0e10, 1.0e11, 1.0e12, 1.0e13, 1.0e14, 1.0e15
+    dq 1.0e16, 1.0e17, 1.0e18, 1.0e19, 1.0e20, 1.0e21, 1.0e22
 
 
 ;; ============================================================================

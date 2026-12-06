@@ -26,7 +26,6 @@ extern int_type
 extern exc_ValueError_type
 extern strlen
 extern str_from_cstr_heap
-extern int_promote_mpz
 
 ; GMP
 extern __gmpz_init
@@ -651,20 +650,12 @@ DEF_FUNC int_from_cstr_base, IB_FRAME
     jmp .parse_error
 
 .gmp_parse:
-    ; Allocate PyIntObject
-    call int_alloc_raw
+    ; A fresh GMP-writable integer
+    extern int_new_gmp
+    call int_new_gmp
     mov [rbp - IB_OBJ], rax
-    INIT_OBJ_RC rax
-    lea rcx, [rel int_type]
-    mov [rax + PyObject.ob_type], rcx
-    mov qword [rax + PyIntObject.compact], 0  ; GMP-backed
-    INT_NEED_MPZ rax
-    lea rdi, [rax + PyIntObject.mpz]
-    call __gmpz_init wrt ..plt
 
     ; Parse with GMP
-    mov rax, [rbp - IB_OBJ]
-    INT_NEED_MPZ rax
     lea rdi, [rax + PyIntObject.mpz]
     mov rsi, [rbp - IB_BUF]
     mov rdx, [rbp - IB_BASE]
@@ -676,9 +667,7 @@ DEF_FUNC int_from_cstr_base, IB_FRAME
     cmp qword [rbp - IB_SIGN], 0
     je .no_negate
     mov rax, [rbp - IB_OBJ]
-    INT_NEED_MPZ rax
     lea rdi, [rax + PyIntObject.mpz]
-    INT_NEED_MPZ rax
     lea rsi, [rax + PyIntObject.mpz]
     call __gmpz_neg wrt ..plt
 .no_negate:
@@ -687,45 +676,16 @@ DEF_FUNC int_from_cstr_base, IB_FRAME
     mov rdi, [rbp - IB_BUF]
     call ap_free
 
-    ; Try to normalize to SmallInt if small enough
-    mov rax, [rbp - IB_OBJ]
-    INT_NEED_MPZ rax
-    lea rdi, [rax + PyIntObject.mpz]
-    call __gmpz_get_si wrt ..plt
-    mov rcx, rax
-
-    ; Check if value fits in SmallInt range and roundtrips
-    ; Save small int value now — rcx will be clobbered by call
-    mov [rbp - IB_SIGN], rcx
+    ; Normalize to an immediate SmallInt or canonical inline-limb PyIntObject.
     mov rdi, [rbp - IB_OBJ]
-    INT_NEED_MPZ rdi
-    lea rdi, [rdi + PyIntObject.mpz]
-    mov rsi, rcx
-    call __gmpz_cmp_si wrt ..plt
-    test eax, eax
-    jnz .return_gmp         ; doesn't roundtrip: keep GMP
-
-    ; Fits in i64: free GMP object, return as SmallInt
-    mov rdi, [rbp - IB_OBJ]
-    INT_NEED_MPZ rdi
-    lea rdi, [rdi + PyIntObject.mpz]
-    call __gmpz_clear wrt ..plt
-    mov rdi, [rbp - IB_OBJ]
-    call ap_free
-    mov rax, [rbp - IB_SIGN]
-    V_PACK_I64 rax, rcx
-    leave
-    ret
-
-.return_gmp:
-    mov rax, [rbp - IB_OBJ]
+    extern int_shrink
+    call int_shrink
     leave
     ret
 
 .gmp_parse_fail:
     ; Clean up allocated object and return parse error (NULL)
     mov rdi, [rbp - IB_OBJ]
-    INT_NEED_MPZ rdi
     lea rdi, [rdi + PyIntObject.mpz]
     call __gmpz_clear wrt ..plt
     mov rdi, [rbp - IB_OBJ]
@@ -781,7 +741,6 @@ DEF_FUNC int_base_str, IBS_FRAME
     je .ibs_small
 
     mov rbx, rdi
-    INT_NEED_MPZ rbx
     lea rdi, [rbx + PyIntObject.mpz]
     mov rsi, [rbp - IBS_BASE]
     call __gmpz_sizeinbase wrt ..plt
@@ -794,7 +753,6 @@ DEF_FUNC int_base_str, IBS_FRAME
     je .ibs_lower
     neg rsi                     ; a negative base gives uppercase digits
 .ibs_lower:
-    INT_NEED_MPZ rbx
     lea rdx, [rbx + PyIntObject.mpz]
     call __gmpz_get_str wrt ..plt
     mov rax, r12
@@ -898,6 +856,18 @@ DEF_FUNC_BARE int_repr
     V_IS_INT rdi, rax
     jae .smallint_val
 .repr_gmp:
+    ; A few limbs are below any digit limit, and quicker converted here than
+    ; through a sizing pass.  Measured against mpz_get_str the limb loop wins
+    ; to three limbs and loses from five.
+    cmp dword [rdi + PyIntObject.size], INT_STR_NATIVE_MAX
+    jg .repr_long
+    cmp dword [rdi + PyIntObject.size], -INT_STR_NATIVE_MAX
+    jl .repr_long
+    extern int_limbs_to_str
+    movsxd rsi, dword [rdi + PyIntObject.size]
+    INT_OBJ_LIMBS rdi, rdi
+    jmp int_limbs_to_str
+.repr_long:
     ; GMP path
     push rbp
     mov rbp, rsp
@@ -905,7 +875,6 @@ DEF_FUNC_BARE int_repr
     push r12
     and rsp, -16           ; dynamically align RSP to 16 bytes
     mov rbx, rdi
-    INT_NEED_MPZ rbx
     lea rdi, [rbx + PyIntObject.mpz]
     mov esi, 10
     call __gmpz_sizeinbase wrt ..plt
@@ -921,7 +890,6 @@ DEF_FUNC_BARE int_repr
     mov r12, rax               ; r12 = C string buffer
     mov rdi, r12
     mov esi, 10
-    INT_NEED_MPZ rbx
     lea rdx, [rbx + PyIntObject.mpz]
     call __gmpz_get_str wrt ..plt
     mov rdi, r12
@@ -930,6 +898,7 @@ DEF_FUNC_BARE int_repr
     mov rdi, r12
     call ap_free               ; free C buffer
     mov rax, rbx               ; return str object
+.repr_epilogue:
     lea rsp, [rbp - IR_SAVED] ; undo the alignment, back to the two pushes
     pop r12
     pop rbx

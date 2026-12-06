@@ -105,6 +105,19 @@ INT_KIND_GMP  equ 2
     cmp %2, VH_INT_LO
 %endmacro
 
+; Branch to %3 unless the Value in %1 is an EXACT int: an immediate, or a heap
+; object whose type is int_type itself (not bool, not a subclass).  Writes %2.
+%macro V_EXACT_INT_OR 3
+    V_IS_INT %1, %2
+    jae %%ok
+    V_TEST_PTR %1, %2
+    ja %3
+    lea %2, [rel int_type]
+    cmp [%1 + PyObject.ob_type], %2
+    jne %3
+%%ok:
+%endmacro
+
 ; CF=1 (jb) if v is a float immediate.
 ; (high16 - 1) < 0xFFF1 holds exactly for high16 in [0x0001, 0xFFF1];
 ; pointers wrap to 0xFFFFFFFFFFFFFFFF and correctly fail the test.

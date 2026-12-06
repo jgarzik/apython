@@ -6,7 +6,6 @@
 %include "opcodes.inc"
 extern set_exception
 extern none_singleton
-extern int_promote_mpz
 extern obj_dealloc
 global range_new_v
 extern obj_richcompare_bool
@@ -432,7 +431,6 @@ DEF_FUNC_LOCAL range_bound_i64, RBI_FRAME
     ; Saturate at the end the sign points to; nothing reads this field on a
     ; wide range, and a saturated value is at least ordered correctly.
     mov rdi, [rbp - RBI_V]
-    INT_NEED_MPZ rdi
     lea rdi, [rdi + PyIntObject.mpz]
     extern __gmpz_cmp_si
     xor esi, esi

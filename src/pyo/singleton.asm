@@ -368,32 +368,29 @@ bool_type:
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
 
-; True singleton - has embedded mpz_t value of 1
+; True and False are integers of one limb and of none: static, immortal, and
+; laid out as any heap integer is (see pyo/int_obj.asm).
 align 8
 global bool_true
 bool_true:
     dq 0x00000000FFFFFFFF       ; ob_ref_local=IMMORTAL, ob_ref_shared=0
     dq 0                        ; ob_tid=0 (immortal), ob_mutex=0
-    dq bool_type            ; ob_type
-    ; mpz_t inline: _mp_alloc(4 bytes), _mp_size(4 bytes), _mp_d(8 bytes)
-    dd 0                    ; _mp_alloc (set by gmpz_init)
-    dd 0                    ; _mp_size  (set by gmpz_set_si)
-    dq 0                    ; _mp_d     (set by gmpz_init)
-    dq 0                    ; ival      (unused: singletons are GMP-backed)
-    dq 0                    ; compact   (0 = GMP-backed)
+    dq bool_type                ; ob_type
+    dd 0                        ; alloc
+    dd 1                        ; size: one limb, positive
+    dq bool_true + PyIntObject.limbs
+    dq 1, 0, 0                  ; the limbs
 
-; False singleton - has embedded mpz_t value of 0
 align 8
 global bool_false
 bool_false:
     dq 0x00000000FFFFFFFF       ; ob_ref_local=IMMORTAL, ob_ref_shared=0
     dq 0                        ; ob_tid=0 (immortal), ob_mutex=0
-    dq bool_type            ; ob_type
-    dd 0                    ; _mp_alloc
-    dd 0                    ; _mp_size
-    dq 0                    ; _mp_d
-    dq 0                    ; ival      (unused: singletons are GMP-backed)
-    dq 0                    ; compact   (0 = GMP-backed)
+    dq bool_type                ; ob_type
+    dd 0                        ; alloc
+    dd 0                        ; size: zero
+    dq bool_false + PyIntObject.limbs
+    dq 0, 0, 0
 
 section .text
 ;; bool_init() -> void
@@ -403,20 +400,6 @@ DEF_FUNC bool_init
     ; Set bool_type.tp_base = int_type
     lea rax, [rel int_type]
     mov [rel bool_type + PyTypeObject.tp_base], rax
-
-    ; Init True's mpz to 1
-    lea rdi, [rel bool_true + PyIntObject.mpz]
-    call __gmpz_init wrt ..plt
-    lea rdi, [rel bool_true + PyIntObject.mpz]
-    mov esi, 1
-    call __gmpz_set_si wrt ..plt
-
-    ; Init False's mpz to 0
-    lea rdi, [rel bool_false + PyIntObject.mpz]
-    call __gmpz_init wrt ..plt
-    lea rdi, [rel bool_false + PyIntObject.mpz]
-    xor esi, esi
-    call __gmpz_set_si wrt ..plt
 
     leave
     ret

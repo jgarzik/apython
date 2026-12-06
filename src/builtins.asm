@@ -2044,6 +2044,15 @@ DEF_FUNC builtin_float, BF_FRAME
     ret
 
 .float_numeric:
+    V_IS_INT rdi, rsi
+    jb .float_num_slow
+    V_TO_I64 rdi
+    cvtsi2sd xmm0, rdi
+    movq rax, xmm0
+    add rax, [rel v_f64_off]
+    leave
+    ret
+.float_num_slow:
     ; float_to_f64 answers 0.0 for anything it does not recognise, so
     ; float(None) and float([1]) quietly produced 0.0.
     push rdi
@@ -2104,6 +2113,13 @@ DEF_FUNC builtin_float, BF_FRAME
 
 .float_from_bytes:
     mov [rbp - BF_OBJ], rdi
+    mov rsi, [rdi + PyBytesObject.ob_size]
+    lea rdi, [rdi + PyBytesObject.data]
+    extern float_parse_ascii_fast
+    call float_parse_ascii_fast
+    test eax, eax
+    jnz .float_fast_ret
+    mov rdi, [rbp - BF_OBJ]
     mov qword [rbp - BF_XLAT], 0
     mov rax, [rdi + PyBytesObject.ob_size]
     mov [rbp - BF_XLEN], rax
@@ -2158,10 +2174,21 @@ DEF_FUNC builtin_float, BF_FRAME
     jmp .float_str_have_data
 
 .float_from_str:
-    ; rdi = PyStrObject*. Parse string → double via strtod.
+    ; rdi = PyStrObject*. Fast path exact ASCII decimals before strtod.
     mov [rbp - BF_OBJ], rdi
-    ; A Unicode decimal digit is a digit and a Unicode space is a space, as
-    ; CPython's _PyUnicode_TransformDecimalAndSpaceToASCII has it.
+    mov rsi, [rdi + PyStrObject.ob_size]
+    cmp rsi, [rdi + PyStrObject.ob_length]
+    jne .float_from_str_wide
+    lea rdi, [rdi + PyStrObject.data]
+    call float_parse_ascii_fast
+    test eax, eax
+    jz .float_str_ascii
+.float_fast_ret:
+    V_FROM_F64 rdx, rcx
+    mov rax, rdx
+    leave
+    ret
+.float_from_str_wide:
     mov qword [rbp - BF_XLAT], 0
     extern str_decimal_ascii
     call str_decimal_ascii
@@ -2172,6 +2199,7 @@ DEF_FUNC builtin_float, BF_FRAME
     mov rdi, rax
     jmp .float_str_have_data
 .float_str_ascii:
+    mov qword [rbp - BF_XLAT], 0
     mov rdi, [rbp - BF_OBJ]
     mov rax, [rdi + PyStrObject.ob_size]
     mov [rbp - BF_XLEN], rax
