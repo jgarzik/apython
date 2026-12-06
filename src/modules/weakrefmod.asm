@@ -277,8 +277,7 @@ DEF_FUNC_BARE weakref_detach_for_gc
 END_FUNC weakref_detach_for_gc
 
 ;; weakref_detach_for(rdi = obj) -> rax = WC_LIST or 0
-global weakref_detach_for
-DEF_FUNC_BARE weakref_detach_for
+DEF_FUNC_BARE_LOCAL weakref_detach_for
     xor esi, esi
     jmp weakref_detach_impl
 END_FUNC weakref_detach_for
@@ -1066,7 +1065,7 @@ END_FUNC ref_richcompare
 ;; file header), so there is no offset to test.  This answers the same
 ;; question from the type instead.
 ;; ============================================================================
-DEF_FUNC weakref_check_referent, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL weakref_check_referent, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     ; An immediate is an int or a float, and CPython refuses both -- but it
     ; names the type, so resolve it rather than falling into a generic
@@ -1251,7 +1250,7 @@ section .text
 ;; ref_construct(rdi = type, rsi = args, rdx = nargs) -> rax = ref Value or 0
 WRC_NARGS equ 8
 WRC_FRAME equ 40            ; + 1 push = 48, and the two pushes below keep it
-DEF_FUNC ref_construct, WRC_FRAME
+DEF_FUNC_LOCAL ref_construct, WRC_FRAME
     ; rdi = type, rsi = args, rdx = nargs
     push rbx
     mov rbx, rdi
@@ -1411,7 +1410,7 @@ END_FUNC ref_dunder_init
 ;; -- and weakref.KeyedRef, which is what WeakValueDictionary stores, carries
 ;; a key in an instance dict.
 ;; ============================================================================
-DEF_FUNC ref_traverse, 8            ; 1 push, so rsp is 16-aligned
+DEF_FUNC_LOCAL ref_traverse, 8            ; 1 push, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
     mov rax, [rbx + PyWeakRefObject.wr_callback]
@@ -1502,7 +1501,7 @@ DEF_FUNC_LOCAL proxy_referent, 8        ; + 1 push = 16, 16-aligned
 END_FUNC proxy_referent
 
 ;; proxy_getattr(rdi = proxy, rsi = name) -> rax = attr Value or 0
-DEF_FUNC proxy_getattr
+DEF_FUNC_LOCAL proxy_getattr
     push rbx
     push r12
     mov rbx, rsi
@@ -1535,7 +1534,7 @@ END_FUNC proxy_getattr
 PL_ARG   equ 8
 PL_RES   equ 16
 PL_FRAME equ 24                 ; + 1 push (rbx) = 32, 16-aligned
-DEF_FUNC proxy_length, PL_FRAME
+DEF_FUNC_LOCAL proxy_length, PL_FRAME
     push rbx
     call proxy_referent
     ERR_NULL .pl_fail
@@ -1572,7 +1571,7 @@ DEF_FUNC proxy_length, PL_FRAME
 END_FUNC proxy_length
 
 ;; proxy_setattr(rdi = proxy, rsi = name, rdx = value) -> rax = 0 or -1
-DEF_FUNC proxy_setattr, 8               ; + 3 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL proxy_setattr, 8               ; + 3 pushes = 32, 16-aligned
     push rbx
     push r12
     push r13
@@ -1614,7 +1613,7 @@ DEF_FUNC proxy_setattr, 8               ; + 3 pushes = 32, 16-aligned
 END_FUNC proxy_setattr
 
 ;; proxy_repr(rdi = proxy) -> rax = PyStrObject* or 0
-DEF_FUNC proxy_repr, 8                  ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL proxy_repr, 8                  ; + 1 push = 16, 16-aligned
     push rbx
     call proxy_referent
     ERR_NULL .fail
@@ -1634,7 +1633,7 @@ DEF_FUNC proxy_repr, 8                  ; + 1 push = 16, 16-aligned
 END_FUNC proxy_repr
 
 ;; proxy_call(rdi = proxy, rsi = args, rdx = nargs) -> rax = result Value or 0
-DEF_FUNC proxy_call, 8                  ; + 3 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL proxy_call, 8                  ; + 3 pushes = 32, 16-aligned
     push rbx
     push r12
     push r13
@@ -1681,7 +1680,7 @@ END_FUNC proxy_call
 ;; ============================================================================
 WPF_S1    equ 8             ; spill slots, by nesting depth
 WPF_FRAME equ 8             ; 0 + 8 slots, + 1 push = 16, 16-aligned
-DEF_FUNC wr_proxy_func, WPF_FRAME
+DEF_FUNC_LOCAL wr_proxy_func, WPF_FRAME
     push rbx
     ; proxy(object[, callback])
     cmp rsi, 1
@@ -1732,7 +1731,7 @@ DEF_FUNC wr_proxy_func, WPF_FRAME
 END_FUNC wr_proxy_func
 
 ;; wr_getweakrefcount_func(rdi = args, rsi = nargs) -> rax = int Value
-DEF_FUNC wr_getweakrefcount_func, 8     ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL wr_getweakrefcount_func, 8     ; + 1 push = 16, 16-aligned
     push rbx
     cmp rsi, 1
     jl .zero
@@ -1784,7 +1783,7 @@ WGR_S2    equ 32
 WGR_S3    equ 40
 WGR_S4    equ 48
 WGR_FRAME equ 64            ; 16 + 40 slots + 8 pad, + 2 pushes = 80, 16-aligned
-DEF_FUNC wr_getweakrefs_func, WGR_FRAME
+DEF_FUNC_LOCAL wr_getweakrefs_func, WGR_FRAME
     push rbx
     push r12
     cmp rsi, 1
@@ -1908,7 +1907,7 @@ END_FUNC wr_getweakrefs_func
 ;; ============================================================================
 WRD_FRAME equ 8             ; + 1 push = 16, 16-aligned
 extern set_type_error_with_name
-DEF_FUNC wr_remove_dead_func, WRD_FRAME
+DEF_FUNC_LOCAL wr_remove_dead_func, WRD_FRAME
     push rbx
     cmp rsi, 2
     jne .wrd_arity
@@ -2853,7 +2852,7 @@ DEF_FUNC_LOCAL proxy_binop_common, PBO_FRAME
 END_FUNC proxy_binop_common
 
 ;; proxy_get_nb(rdi = Value) -> rax = PyNumberMethods* or 0
-DEF_FUNC_BARE proxy_get_nb
+DEF_FUNC_BARE_LOCAL proxy_get_nb
     V_TEST_INT_M rdi, rax
     jae .pgn_int
     V_TEST_PTR rdi, rax
@@ -2910,13 +2909,13 @@ PROXY_BINOP itruediv,  itrue_divide
 PROXY_BINOP imatmul,   imatmul
 
 ;; proxy_nb_pow(rdi = a, rsi = b) -> Value or 0
-DEF_FUNC_BARE proxy_nb_pow
+DEF_FUNC_BARE_LOCAL proxy_nb_pow
     mov edx, PyNumberMethods.nb_power
     jmp proxy_binop_common
 END_FUNC proxy_nb_pow
 
 ;; proxy_nb_ipow(rdi = a, rsi = b) -> Value or 0
-DEF_FUNC_BARE proxy_nb_ipow
+DEF_FUNC_BARE_LOCAL proxy_nb_ipow
     mov edx, PyNumberMethods.nb_ipow
     jmp proxy_binop_common
 END_FUNC proxy_nb_ipow

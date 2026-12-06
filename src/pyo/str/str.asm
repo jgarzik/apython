@@ -154,7 +154,7 @@ END_FUNC str_cp_width
 ;; (`cmp ob_size, ob_length`); it was never applied to the function that
 ;; *establishes* ob_length, which is the one that cannot assume it.
 ;; ============================================================================
-DEF_FUNC_BARE str_count_codepoints
+DEF_FUNC_BARE_LOCAL str_count_codepoints
     ; --- ASCII probe: no high bit anywhere means one code point per byte ---
     mov rax, rdi
     mov rcx, rsi
@@ -1651,7 +1651,7 @@ END_FUNC str_cp_index_free
 ;; ============================================================================
 ;; str_dealloc(rdi = PyObject *self) -> void
 ;; ============================================================================
-DEF_FUNC_BARE str_dealloc
+DEF_FUNC_BARE_LOCAL str_dealloc
     mov rax, [rdi + PyStrObject.ob_cp_index]
     test rax, rax
     jz .sd_free
@@ -1953,7 +1953,7 @@ END_FUNC str_str
 ;; -- so ob_size and data read the same as on an exact str, and str_new_heap
 ;; stamps str_type on the copy by construction.
 ;; ============================================================================
-DEF_FUNC str_str_copy
+DEF_FUNC_LOCAL str_str_copy
     mov rsi, [rdi + PyStrObject.ob_size]
     add rdi, PyStrObject.data
     call str_new_heap
@@ -2672,7 +2672,7 @@ END_FUNC str_compare
 ;; str_len(PyObject *self) -> int64_t
 ;; sq_length: returns ob_size
 ;; ============================================================================
-DEF_FUNC_BARE str_len
+DEF_FUNC_BARE_LOCAL str_len
     ; Code points, which is what Python counts.  Equal to the byte length for
     ; anything ASCII, which is nearly everything.
     mov rax, [rdi + PyStrObject.ob_length]
@@ -2890,7 +2890,7 @@ END_FUNC str_contains
 ;; str_bool(PyObject *self) -> int (0/1)
 ;; nb_bool: true if len > 0
 ;; ============================================================================
-DEF_FUNC_BARE str_bool
+DEF_FUNC_BARE_LOCAL str_bool
     cmp qword [rdi + PyStrObject.ob_size], 0
     setne al
     movzx eax, al
@@ -2911,7 +2911,7 @@ SGS_POS   equ 48
 SGS_I     equ 56
 SGS_OFF   equ 64
 SGS_FRAME equ 64            ; + 2 pushes = 80
-DEF_FUNC str_getslice, SGS_FRAME
+DEF_FUNC_LOCAL str_getslice, SGS_FRAME
     push rbx
     push r12
 
@@ -3107,7 +3107,7 @@ extern iter_self
 ;; str_tp_iter(PyStrObject *self) -> PyStrIterObject*
 ;; tp_iter for str type: create a new string iterator
 ;; ============================================================================
-DEF_FUNC str_tp_iter, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL str_tp_iter, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
 
     mov rbx, rdi               ; save str
@@ -3134,7 +3134,7 @@ END_FUNC str_tp_iter
 ;; ============================================================================
 SIN_IDX   equ 8             ; the byte index being read
 SIN_FRAME equ 8             ; + 1 push = 16, 16-aligned
-DEF_FUNC str_iter_next, SIN_FRAME
+DEF_FUNC_LOCAL str_iter_next, SIN_FRAME
     push rbx
 
     mov rbx, rdi                                      ; self (iter)
@@ -3185,7 +3185,7 @@ END_FUNC str_iter_next
 
 ;; str_iter_dealloc(rdi = PyObject *self) -> void
 ;; ============================================================================
-DEF_FUNC str_iter_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL str_iter_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
 

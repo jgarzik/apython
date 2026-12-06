@@ -508,8 +508,7 @@ EMA_NKW   equ 48
 EMA_SKIP  equ 56                        ; kw index consumed as `attrib=`, or -1
 EMA_BUF   equ 176                       ; 120-byte error message buffer
 EMA_FRAME equ 176                       ; + 0 pushes = 176, 16-aligned
-global et_merge_attrib
-DEF_FUNC et_merge_attrib, EMA_FRAME
+DEF_FUNC_LOCAL et_merge_attrib, EMA_FRAME
     mov [rbp - EMA_ATTR], rdi
     mov [rbp - EMA_KWN], rsi
     mov [rbp - EMA_KWV], rdx

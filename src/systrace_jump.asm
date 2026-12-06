@@ -42,7 +42,7 @@ section .text
 ;; ============================================================================
 ;; sj_push_value(rdi = int64_t stack, esi = kind) -> rax = new stack
 ;; ============================================================================
-DEF_FUNC_BARE sj_push_value
+DEF_FUNC_BARE_LOCAL sj_push_value
     mov rax, SJ_WILL_OVERFLOW
     cmp rdi, rax                            ; unsigned: catches >= 2^60 and < 0
     jae .spv_ovf
@@ -58,7 +58,7 @@ END_FUNC sj_push_value
 ;; ============================================================================
 ;; sj_stack_swap(rdi = int64_t stack, esi = n) -> rax = swapped stack
 ;; ============================================================================
-DEF_FUNC_BARE sj_stack_swap
+DEF_FUNC_BARE_LOCAL sj_stack_swap
     test rdi, rdi
     js .ssw_ret_self
     cmp esi, 1
@@ -93,7 +93,7 @@ END_FUNC sj_stack_swap
 ;; ============================================================================
 ;; sj_pop_to_level(rdi = int64_t stack, esi = level) -> rax = truncated stack
 ;; ============================================================================
-DEF_FUNC_BARE sj_pop_to_level
+DEF_FUNC_BARE_LOCAL sj_pop_to_level
     test esi, esi
     jle .spt_empty
     test rdi, rdi
@@ -123,7 +123,7 @@ END_FUNC sj_pop_to_level
 ;; ============================================================================
 ;; sj_read_lt_varint(r8 = cursor, r9 = end) -> ecx = uint, r8 advanced
 ;; ============================================================================
-DEF_FUNC_BARE sj_read_lt_varint
+DEF_FUNC_BARE_LOCAL sj_read_lt_varint
     push rax
     push rdx
     xor eax, eax
@@ -153,7 +153,7 @@ END_FUNC sj_read_lt_varint
 ;; ============================================================================
 ;; sj_read_lt_svarint(r8 = cursor, r9 = end) -> ecx = sint, r8 advanced
 ;; ============================================================================
-DEF_FUNC_BARE sj_read_lt_svarint
+DEF_FUNC_BARE_LOCAL sj_read_lt_svarint
     sub rsp, 8
     call sj_read_lt_varint
     add rsp, 8
@@ -292,7 +292,7 @@ END_FUNC sj_marklines
 ;; sj_first_line_not_before(rdi = int32_t* lines, esi = len, edx = target)
 ;;   -> eax = smallest line >= target, or -1
 ;; ============================================================================
-DEF_FUNC_BARE sj_first_line_not_before
+DEF_FUNC_BARE_LOCAL sj_first_line_not_before
     mov eax, 0x7FFFFFFF
     xor ecx, ecx
 .flnb_loop:
@@ -742,7 +742,7 @@ END_FUNC sj_mark_stacks
 ;; ============================================================================
 ;; sj_compatible_stack(rdi = from_stack, rsi = to_stack) -> eax = 1 / 0
 ;; ============================================================================
-DEF_FUNC_BARE sj_compatible_stack
+DEF_FUNC_BARE_LOCAL sj_compatible_stack
     test rdi, rdi
     js .scs_no
     test rsi, rsi
@@ -788,7 +788,7 @@ END_FUNC sj_compatible_stack
 ;; ============================================================================
 ;; sj_explain_incompatible_stack(rdi = to_stack) -> rax = const char*
 ;; ============================================================================
-DEF_FUNC_BARE sj_explain_incompatible_stack
+DEF_FUNC_BARE_LOCAL sj_explain_incompatible_stack
     cmp rdi, SJ_OVERFLOWED
     je .seis_ovf
     cmp rdi, SJ_UNINITIALIZED

@@ -324,8 +324,7 @@ END_FUNC obj_repr
 ;; rbt_buf is shared with the TypeError composer -- neither can be live across
 ;; the other.
 ;; ============================================================================
-global obj_default_repr
-DEF_FUNC obj_default_repr
+DEF_FUNC_LOCAL obj_default_repr
     push rbx
     push r12
     mov rbx, rdi
@@ -1212,8 +1211,7 @@ CBT_LEFT   equ 296
 CBT_RIGHT  equ 304
 CBT_OPEN   equ 312
 CBT_FRAME  equ 320          ; + 2 pushes = 336, 16-aligned
-global compose_binop_type_error
-DEF_FUNC compose_binop_type_error, CBT_FRAME
+DEF_FUNC_LOCAL compose_binop_type_error, CBT_FRAME
     push rbx
     push r12
     mov [rbp - CBT_LEFT], rdi
@@ -2437,7 +2435,7 @@ section .text
 ;; types (dict, list, set, bytearray) and classes that define __eq__ without
 ;; __hash__ or set __hash__ = None.  Raises TypeError("unhashable type: '<name>'").
 ;; ============================================================================
-DEF_FUNC set_hash_not_implemented
+DEF_FUNC_LOCAL set_hash_not_implemented
     push rdi
     sub rsp, 8
     TS_LEA rdi, ts_errbuf

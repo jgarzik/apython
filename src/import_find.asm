@@ -1136,8 +1136,7 @@ IMN_DICT  equ 16
 IMN_MOD   equ 24
 IMN_KEY   equ 32
 IMN_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
-global import_make_namespace
-DEF_FUNC_LOCAL import_make_namespace, IMN_FRAME
+DEF_FUNC import_make_namespace, IMN_FRAME
     mov [rbp - IMN_NAME], rdi
 
     call dict_new

@@ -183,7 +183,7 @@ section .text
 ;;
 ;; Bounds-checked and magic-checked, because the index came from Python.
 ;; ============================================================================
-DEF_FUNC_BARE lc_handle_at
+DEF_FUNC_BARE_LOCAL lc_handle_at
     xor eax, eax
     test rdi, rdi
     js .lha_no
@@ -213,7 +213,7 @@ END_FUNC lc_handle_at
 ;; lc_arg_int(rdi = args, rsi = index) -> rax = the int
 ;; Fails: -1
 ;; ============================================================================
-DEF_FUNC_BARE lc_arg_int
+DEF_FUNC_BARE_LOCAL lc_arg_int
     mov rdi, [rdi + rsi*8]
     sub rsp, 8                  ; a call, so the refusal can be seen
     call obj_as_index           ; err: its -1 and its exception are this one's
@@ -227,7 +227,7 @@ END_FUNC lc_arg_int
 ;;
 ;; The same, reading out of a sequence rather than out of the argument array.
 ;; ============================================================================
-DEF_FUNC_BARE lc_item_int
+DEF_FUNC_BARE_LOCAL lc_item_int
     mov rax, [rdi + PyListObject.ob_type]
     lea rcx, [rel list_type]
     cmp rax, rcx
@@ -248,7 +248,7 @@ END_FUNC lc_item_int
 ;; lc_seq_info(rdi = a Value) -> rax = the item array, rdx = the length, or
 ;;   rax = 0 when it is neither a list nor a tuple
 ;; ============================================================================
-DEF_FUNC_BARE lc_seq_info
+DEF_FUNC_BARE_LOCAL lc_seq_info
     V_TEST_PTR rdi, rax
     ja .lsi_no
     test rdi, rdi
@@ -284,7 +284,7 @@ END_FUNC lc_seq_info
 ;; bytes, bytearray and a CONTIGUOUS memoryview -- LZMAFile.write hands one
 ;; on rather than copying what it was given.
 ;; ============================================================================
-DEF_FUNC_BARE lc_buffer
+DEF_FUNC_BARE_LOCAL lc_buffer
     V_TEST_PTR rdi, rax
     ja .lb_no
     test rdi, rdi
@@ -333,7 +333,7 @@ END_FUNC lc_buffer
 ;; MemoryError for the one code CPython reports that way; the mapping is by
 ;; exact text and both halves say so.
 ;; ============================================================================
-DEF_FUNC lc_set_lz
+DEF_FUNC_LOCAL lc_set_lz
     cmp edi, 3
     je .lrz_check
     cmp edi, 5
@@ -713,7 +713,7 @@ LE_PRESET equ 32
 LE_FILTER equ 40            ; the built array, or 0
 LE_ARGS   equ 48
 LE_FRAME  equ 64            ; + 0 pushes = 64, 16-aligned
-DEF_FUNC lc_encoder, LE_FRAME
+DEF_FUNC_LOCAL lc_encoder, LE_FRAME
     cmp rsi, 4
     jne .le_nargs
     mov [rbp - LE_ARGS], rdi
@@ -856,7 +856,7 @@ LD_MEM    equ 24
 LD_FILTER equ 32
 LD_ARGS   equ 40
 LD_FRAME  equ 48            ; + 0 pushes = 48, 16-aligned
-DEF_FUNC lc_decoder, LD_FRAME
+DEF_FUNC_LOCAL lc_decoder, LD_FRAME
     cmp rsi, 3
     jne .ld_nargs
     mov [rbp - LD_ARGS], rdi
@@ -979,7 +979,7 @@ LF_OUTLEN equ 64
 LF_RES    equ 72
 LF_CODE   equ 80
 LF_FRAME  equ 96            ; + 2 pushes = 112, 16-aligned
-DEF_FUNC lc_stream_feed, LF_FRAME
+DEF_FUNC_LOCAL lc_stream_feed, LF_FRAME
     push rbx
     push r12
     mov r12, rsp
@@ -1338,7 +1338,7 @@ END_FUNC lc_stream_feed
 LT_H     equ 8
 LT_TUP   equ 16
 LT_FRAME equ 32             ; + 0 pushes = 32, 16-aligned
-DEF_FUNC lc_stream_state, LT_FRAME
+DEF_FUNC_LOCAL lc_stream_state, LT_FRAME
     cmp rsi, 1
     jne .lt_nargs
     xor esi, esi
@@ -1447,7 +1447,7 @@ END_FUNC lc_bytes_or_empty
 LR_H     equ 8
 LR_IDX   equ 16
 LR_FRAME equ 32             ; + 0 pushes = 32, 16-aligned
-DEF_FUNC lc_stream_free, LR_FRAME
+DEF_FUNC_LOCAL lc_stream_free, LR_FRAME
     cmp rsi, 1
     jne .lr_nargs
     xor esi, esi
@@ -1505,7 +1505,7 @@ END_FUNC lc_stream_free
 ;; _lzmacore.check_is_supported(check_id) -> bool
 ;; ============================================================================
 LK_FRAME equ 16             ; + 0 pushes = 16, 16-aligned
-DEF_FUNC lc_check_is_supported, LK_FRAME
+DEF_FUNC_LOCAL lc_check_is_supported, LK_FRAME
     cmp rsi, 1
     jne .lk_nargs
     xor esi, esi
@@ -1545,7 +1545,7 @@ LP_FILT  equ 48                     ; an LzFilter, 16 bytes
 LP_OPTS  equ 48 + LC_OPTS_SIZE      ; an LzOptions under it
 LP_BUF   equ LP_OPTS + 64           ; the encoded properties
 LP_FRAME equ LP_BUF                 ; + 0 pushes; 224, 16-aligned
-DEF_FUNC lc_encode_filter_props, LP_FRAME
+DEF_FUNC_LOCAL lc_encode_filter_props, LP_FRAME
     cmp rsi, 1
     jne .lp_nargs
     mov rdi, [rdi]
@@ -1634,7 +1634,7 @@ LQ_FRAME equ 64                     ; + 1 push = 72... padded to 72 below
 LDFP_S1   equ 80            ; spill slots, by nesting depth
 LDFP_S2   equ 88
 LDFP_FRAME equ 104          ; 72 + 24 slots + 8 pad, + 1 push = 112, 16-aligned
-DEF_FUNC lc_decode_filter_props, LDFP_FRAME
+DEF_FUNC_LOCAL lc_decode_filter_props, LDFP_FRAME
     push rbx
     cmp rsi, 2
     jne .lq_nargs

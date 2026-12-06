@@ -221,7 +221,7 @@ END_FUNC code_spec_clear
 ;; code_dealloc(rdi=self) -> void
 ;; Free code object and decref contained objects
 ;; ============================================================================
-DEF_FUNC code_dealloc, 8            ; 3 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL code_dealloc, 8            ; 3 pushes, so rsp is 16-aligned
     push rbx
     push r12
     push r13
@@ -312,7 +312,7 @@ END_FUNC code_dealloc
 ;; ============================================================================
 ;; code_repr(PyObject *self) -> PyStrObject*
 ;; ============================================================================
-DEF_FUNC_BARE code_repr
+DEF_FUNC_BARE_LOCAL code_repr
     lea rdi, [rel code_repr_str]
     jmp str_from_cstr
 END_FUNC code_repr
@@ -722,7 +722,7 @@ CPO_L2    equ 64            ; start column, or -1
 CPO_L3    equ 56            ; end column, or -1
 CPO_CUR   equ 120           ; the three-word resume cursor, ascending from here
 CPO_FRAME equ 128           ; + 0 pushes = 128
-DEF_FUNC code_method_co_positions, CPO_FRAME
+DEF_FUNC_LOCAL code_method_co_positions, CPO_FRAME
     cmp rsi, 1                  ; bound, so self is the only argument
     jne .cpo_args
     mov rdi, [rdi]
@@ -2079,8 +2079,7 @@ CR_NEW_KINDS equ 112         ; out param for code_build_localsplus
 CR_TMP       equ 120         ; scratch across a call: table cursor, a result
 CR_SPEC      equ 120 + CodeSpec_size
 CR_FRAME     equ ((CR_SPEC + 15) / 16) * 16 + 8    ; + 3 pushes = 16-aligned
-global code_method_replace
-DEF_FUNC code_method_replace, CR_FRAME
+DEF_FUNC_LOCAL code_method_replace, CR_FRAME
     push rbx
     push r12
     push r13
@@ -2560,7 +2559,7 @@ section .text
 
 ;; ============================================================================
 ;; code.co_lines() -> an iterator of (start, end, lineno)
-DEF_FUNC code_method_co_lines
+DEF_FUNC_LOCAL code_method_co_lines
     call code_lines_list
     ERR_NULL .out
     mov rdi, rax
@@ -2912,8 +2911,7 @@ END_FUNC _get_co_lines_builtin
 ;; Out of range is an IndexError, which is what PyTuple_GetItem raises there.
 ;; Fails: 0
 ;; ============================================================================
-global code_method_varname_from_oparg
-DEF_FUNC code_method_varname_from_oparg, 8   ; 1 push, so rsp is 16-aligned
+DEF_FUNC_LOCAL code_method_varname_from_oparg, 8   ; 1 push, so rsp is 16-aligned
     push rbx
     cmp rsi, 2
     jne .vfo_argerr

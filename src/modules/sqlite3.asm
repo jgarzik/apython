@@ -623,7 +623,7 @@ END_FUNC sq_arg_bytes_like
 ;; sq_complete(rdi = args*, rsi = nargs) -> rax = bool Value
 ;; _sqlite3core.complete(sql_bytes) -> bool
 ;; ============================================================================
-DEF_FUNC sq_complete
+DEF_FUNC_LOCAL sq_complete
     and rsp, -16
     NO_KEYWORDS_RET "_sqlite3core.complete() takes no keyword arguments", .fail
     cmp rsi, 1
@@ -669,7 +669,7 @@ SO_DBPTR    equ 32
 SO_RC       equ 40
 SO_H        equ 48
 SO_FRAME    equ 48              ; + 0 pushes = 48
-DEF_FUNC sq_open, SO_FRAME
+DEF_FUNC_LOCAL sq_open, SO_FRAME
     and rsp, -16
     NO_KEYWORDS_RET "_sqlite3core.open() takes no keyword arguments", .fail
     cmp rsi, 2
@@ -771,7 +771,7 @@ SC_NODE     equ 32
 SC_DB       equ 40
 SC_RC       equ 48
 SC_FRAME    equ 48              ; + 0 pushes = 48
-DEF_FUNC sq_close, SC_FRAME
+DEF_FUNC_LOCAL sq_close, SC_FRAME
     and rsp, -16
     NO_KEYWORDS_RET "_sqlite3core.close() takes no keyword arguments", .fail
     cmp rsi, 2
@@ -908,7 +908,7 @@ END_FUNC sq_cb_free_if_set
 SBT_ARGS    equ 8
 SBT_MS      equ 16
 SBT_FRAME   equ 16
-DEF_FUNC sq_busy_timeout, SBT_FRAME
+DEF_FUNC_LOCAL sq_busy_timeout, SBT_FRAME
     and rsp, -16
     NO_KEYWORDS_RET "_sqlite3core.busy_timeout() takes no keyword arguments", .fail
     cmp rsi, 2
@@ -948,7 +948,7 @@ END_FUNC sq_busy_timeout
 ;; sq_interrupt(rdi = args*, rsi = nargs) -> rax = None
 ;; _sqlite3core.interrupt(db_h) -> None
 ;; ============================================================================
-DEF_FUNC sq_interrupt
+DEF_FUNC_LOCAL sq_interrupt
     and rsp, -16
     NO_KEYWORDS_RET "_sqlite3core.interrupt() takes no keyword arguments", .fail
     cmp rsi, 1
@@ -1024,7 +1024,7 @@ SQ_DB_INT_GETTER sq_extended_errcode,  sqlite3_extended_errcode,  0
 ;; sq_errmsg(rdi = args*, rsi = nargs) -> rax = str
 ;; _sqlite3core.errmsg(db_h) -> str
 ;; ============================================================================
-DEF_FUNC sq_errmsg
+DEF_FUNC_LOCAL sq_errmsg
     and rsp, -16
     NO_KEYWORDS_RET "_sqlite3core.errmsg() takes no keyword arguments", .fail
     cmp rsi, 1
@@ -1064,7 +1064,7 @@ END_FUNC sq_errmsg
 ;; sq_errstr(rdi = args*, rsi = nargs) -> rax = str
 ;; _sqlite3core.errstr(code) -> str
 ;; ============================================================================
-DEF_FUNC sq_errstr
+DEF_FUNC_LOCAL sq_errstr
     and rsp, -16
     NO_KEYWORDS_RET "_sqlite3core.errstr() takes no keyword arguments", .fail
     cmp rsi, 1
@@ -1112,7 +1112,7 @@ SP_TAIL     equ 56
 SP_RC       equ 64
 SP_SH       equ 72
 SP_FRAME    equ 80              ; + 0 pushes = 80
-DEF_FUNC sq_prepare, SP_FRAME
+DEF_FUNC_LOCAL sq_prepare, SP_FRAME
     and rsp, -16
     NO_KEYWORDS_RET "_sqlite3core.prepare() takes no keyword arguments", .fail
     cmp rsi, 2
@@ -1241,7 +1241,7 @@ END_FUNC sq_prepare
 ;; ============================================================================
 SST_STMT    equ 8
 SST_FRAME   equ 16
-DEF_FUNC sq_step, SST_FRAME
+DEF_FUNC_LOCAL sq_step, SST_FRAME
     and rsp, -16
     NO_KEYWORDS_RET "_sqlite3core.step() takes no keyword arguments", .fail
     cmp rsi, 1
@@ -1298,7 +1298,7 @@ END_FUNC sq_step
 ;; ============================================================================
 SR_STMT     equ 8
 SR_FRAME    equ 16
-DEF_FUNC sq_reset, SR_FRAME
+DEF_FUNC_LOCAL sq_reset, SR_FRAME
     and rsp, -16
     NO_KEYWORDS_RET "_sqlite3core.reset() takes no keyword arguments", .fail
     cmp rsi, 1
@@ -1341,7 +1341,7 @@ SF_NODE     equ 8
 SF_STMT     equ 16
 SF_RC       equ 24
 SF_FRAME    equ 32
-DEF_FUNC sq_finalize, SF_FRAME
+DEF_FUNC_LOCAL sq_finalize, SF_FRAME
     and rsp, -16
     NO_KEYWORDS_RET "_sqlite3core.finalize() takes no keyword arguments", .fail
     cmp rsi, 1
@@ -1484,7 +1484,7 @@ SQ_STMT_STR_BY_IDX sq_bind_name,       sqlite3_bind_parameter_name
 SCT_ARGS    equ 8
 SCT_IDX     equ 16
 SCT_FRAME   equ 16
-DEF_FUNC sq_column_type, SCT_FRAME
+DEF_FUNC_LOCAL sq_column_type, SCT_FRAME
     and rsp, -16
     NO_KEYWORDS_RET "_sqlite3core.column_type() takes no keyword arguments", .fail
     cmp rsi, 2
@@ -1532,7 +1532,7 @@ SCB_IDX     equ 16
 SCB_STMT    equ 24
 SCB_PTR     equ 32
 SCB_FRAME   equ 32
-DEF_FUNC sq_column_blob, SCB_FRAME
+DEF_FUNC_LOCAL sq_column_blob, SCB_FRAME
     and rsp, -16
     NO_KEYWORDS_RET "_sqlite3core.column_blob() takes no keyword arguments", .fail
     cmp rsi, 2
@@ -1604,7 +1604,7 @@ FR_PTR      equ 56
 FR_LEN      equ 64
 FR_SAVED    equ 72
 FR_FRAME    equ 72              ; + 3 pushes (rbx, r12, r13) = 96, 16-aligned
-DEF_FUNC sq_fetch_row, FR_FRAME
+DEF_FUNC_LOCAL sq_fetch_row, FR_FRAME
     push rbx
     push r12
     push r13
@@ -1816,7 +1816,7 @@ END_FUNC sq_fetch_row
 SBN_ARGS    equ 8
 SBN_IDX     equ 16
 SBN_FRAME   equ 16
-DEF_FUNC sq_bind_null, SBN_FRAME
+DEF_FUNC_LOCAL sq_bind_null, SBN_FRAME
     and rsp, -16
     NO_KEYWORDS_RET "_sqlite3core.bind_null() takes no keyword arguments", .fail
     cmp rsi, 2
@@ -1860,7 +1860,7 @@ SBI_ARGS    equ 8
 SBI_IDX     equ 16
 SBI_VAL     equ 24
 SBI_FRAME   equ 32
-DEF_FUNC sq_bind_int64, SBI_FRAME
+DEF_FUNC_LOCAL sq_bind_int64, SBI_FRAME
     and rsp, -16
     NO_KEYWORDS_RET "_sqlite3core.bind_int64() takes no keyword arguments", .fail
     cmp rsi, 3
@@ -1910,7 +1910,7 @@ SBD_ARGS    equ 8
 SBD_IDX     equ 16
 SBD_VAL     equ 24
 SBD_FRAME   equ 32
-DEF_FUNC sq_bind_double, SBD_FRAME
+DEF_FUNC_LOCAL sq_bind_double, SBD_FRAME
     and rsp, -16
     NO_KEYWORDS_RET "_sqlite3core.bind_double() takes no keyword arguments", .fail
     cmp rsi, 3
@@ -1967,7 +1967,7 @@ SBTX_IDX    equ 16
 SBTX_PTR    equ 24
 SBTX_LEN    equ 32
 SBTX_FRAME  equ 32
-DEF_FUNC sq_bind_text, SBTX_FRAME
+DEF_FUNC_LOCAL sq_bind_text, SBTX_FRAME
     and rsp, -16
     NO_KEYWORDS_RET "_sqlite3core.bind_text() takes no keyword arguments", .fail
     cmp rsi, 3
@@ -2029,7 +2029,7 @@ SBBL_IDX    equ 16
 SBBL_PTR    equ 24
 SBBL_LEN    equ 32
 SBBL_FRAME  equ 32
-DEF_FUNC sq_bind_blob, SBBL_FRAME
+DEF_FUNC_LOCAL sq_bind_blob, SBBL_FRAME
     and rsp, -16
     NO_KEYWORDS_RET "_sqlite3core.bind_blob() takes no keyword arguments", .fail
     cmp rsi, 3
@@ -2086,7 +2086,7 @@ END_FUNC sq_bind_blob
 ;; sq_set_data_error_type(rdi = args*, rsi = nargs) -> rax = None
 ;; _sqlite3core.set_data_error_type(cls) -> None
 ;; ============================================================================
-DEF_FUNC sq_set_data_error_type
+DEF_FUNC_LOCAL sq_set_data_error_type
     and rsp, -16
     NO_KEYWORDS_RET "_sqlite3core.set_data_error_type() takes no keyword arguments", .fail
     cmp rsi, 1

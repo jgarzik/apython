@@ -188,7 +188,7 @@ END_FUNC list_tp_iter
 ;; ============================================================================
 TIN_RES   equ 8
 TIN_FRAME equ 8             ; + 1 push = 16, 16-aligned
-DEF_FUNC tuple_iter_new, TIN_FRAME
+DEF_FUNC_LOCAL tuple_iter_new, TIN_FRAME
     push rbx
 
     mov rbx, rdi
@@ -215,7 +215,7 @@ END_FUNC tuple_iter_new
 ;; ============================================================================
 ;; tuple_iter_next(PyTupleIterObject *self) -> rax = item Value, 0 when exhausted
 ;; ============================================================================
-DEF_FUNC_BARE tuple_iter_next
+DEF_FUNC_BARE_LOCAL tuple_iter_next
     mov rax, [rdi + PyTupleIterObject.it_seq]
     test rax, rax
     jz .exhausted               ; already dropped, or cleared by the collector
@@ -268,7 +268,7 @@ END_FUNC tuple_iter_dealloc
 ;; tuple_tp_iter(PyTupleObject *tuple) -> PyTupleIterObject*
 ;; tp_iter for tuple type
 ;; ============================================================================
-DEF_FUNC_BARE tuple_tp_iter
+DEF_FUNC_BARE_LOCAL tuple_tp_iter
     jmp tuple_iter_new
 END_FUNC tuple_tp_iter
 
@@ -504,7 +504,7 @@ END_FUNC range_iter_next
 ;; ============================================================================
 ;; range_iter_dealloc(rdi = PyRangeIterObject*) -> void
 ;; ============================================================================
-DEF_FUNC_BARE range_iter_dealloc
+DEF_FUNC_BARE_LOCAL range_iter_dealloc
     jmp ap_free                ; no references to DECREF, just free
 END_FUNC range_iter_dealloc
 
@@ -512,7 +512,7 @@ END_FUNC range_iter_dealloc
 ;; range_iter_self(PyObject *self) -> PyObject*
 ;; Range iterator returns itself
 ;; ============================================================================
-DEF_FUNC_BARE range_iter_self
+DEF_FUNC_BARE_LOCAL range_iter_self
     INCREF rdi
     mov rax, rdi
     ret
@@ -522,7 +522,7 @@ END_FUNC range_iter_self
 ;; range_obj_tp_iter(PyRangeObject *self) -> PyRangeIterObject*
 ;; Creates a NEW range iterator from the range sequence object.
 ;; ============================================================================
-DEF_FUNC range_obj_tp_iter, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL range_obj_tp_iter, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi               ; save range object
 
@@ -568,7 +568,7 @@ END_FUNC range_obj_tp_iter
 ;; ============================================================================
 RLN_LEN   equ 8             ; the length as a Value, across ap_malloc
 RLN_FRAME equ 24            ; + 1 push = 32, 16-aligned
-DEF_FUNC range_longiter_new, RLN_FRAME
+DEF_FUNC_LOCAL range_longiter_new, RLN_FRAME
     push rbx
     mov rbx, rdi
     call range_len_value
@@ -610,7 +610,7 @@ END_FUNC range_longiter_new
 ;; ============================================================================
 RLIN_CUR  equ 8             ; the value being handed out
 RLIN_FRAME equ 24           ; + 1 push = 32, 16-aligned
-DEF_FUNC range_longiter_next, RLIN_FRAME
+DEF_FUNC_LOCAL range_longiter_next, RLIN_FRAME
     push rbx
     mov rbx, rdi
 
@@ -667,7 +667,7 @@ END_FUNC range_longiter_next
 ;; range_longiter_dealloc(PyObject *self) -> nothing
 ;; Gives back the three Values it holds, then the object.
 ;; ============================================================================
-DEF_FUNC range_longiter_dealloc, 8  ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL range_longiter_dealloc, 8  ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
     mov rdi, [rbx + PyLongRangeIterObject.it_current]
@@ -685,7 +685,7 @@ END_FUNC range_longiter_dealloc
 ;; ============================================================================
 ;; range_obj_dealloc(rdi = PyRangeObject*) -> void
 ;; ============================================================================
-DEF_FUNC range_obj_dealloc, 8       ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL range_obj_dealloc, 8       ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
     mov rdi, [rbx + PyRangeObject.vstart]
@@ -707,7 +707,7 @@ END_FUNC range_obj_dealloc
 ;; Only for a WIDE range, whose length may not fit: a narrow one's is
 ;; arithmetic, and a caller that has ruled the wide form out says so.
 ;; ============================================================================
-DEF_FUNC_BARE range_obj_sq_length
+DEF_FUNC_BARE_LOCAL range_obj_sq_length
     cmp qword [rdi + PyRangeObject.wide], 0
     jne range_wide_length
     mov rax, [rdi + PyRangeObject.stop]
@@ -799,7 +799,7 @@ END_FUNC range_wide_length
 ;; Fails: 0
 ;; ============================================================================
 extern exc_IndexError_type
-DEF_FUNC range_obj_sq_item
+DEF_FUNC_LOCAL range_obj_sq_item
     push rbx
     push r12
     mov rbx, rdi               ; self
@@ -860,7 +860,7 @@ RMS_SELF  equ 8
 RMS_START equ 16
 RMS_STEP  equ 24
 RMS_FRAME equ 40          ; + 1 push = 56
-DEF_FUNC range_obj_mp_subscript, RMS_FRAME
+DEF_FUNC_LOCAL range_obj_mp_subscript, RMS_FRAME
     push rbx
     mov rbx, rdi
     ; Classify from the Value, not from the NaN-boxed Value: BINARY_SUBSCR builds
@@ -1130,7 +1130,7 @@ END_FUNC range_obj_reversed
 ;; == range(3) even though the objects differ.
 RRC_LEN   equ 8             ; self's length
 RRC_FRAME equ 8             ; + 3 pushes = 32, 16-aligned
-DEF_FUNC range_obj_richcompare, RRC_FRAME
+DEF_FUNC_LOCAL range_obj_richcompare, RRC_FRAME
     push rbx
     push r12
     push r13
@@ -1232,7 +1232,7 @@ END_FUNC range_obj_richcompare
 ROH_LEN   equ 8             ; the length as a Value, on the wide path
 ROH_ACC   equ 16            ; the hash so far, across the calls that mix it
 ROH_FRAME equ 40            ; + 1 push = 48, 16-aligned
-DEF_FUNC range_obj_hash, ROH_FRAME
+DEF_FUNC_LOCAL range_obj_hash, ROH_FRAME
     push rbx
     mov rbx, rdi
     cmp qword [rdi + PyRangeObject.wide], 0
@@ -1328,7 +1328,7 @@ END_FUNC range_obj_hash
 
 ;; range_index_of(rdi = self, rsi = the value as an i64, rdx = out flag)
 ;;   -> rax = the index, or -1 when the value is not in the range
-DEF_FUNC_BARE range_index_of
+DEF_FUNC_BARE_LOCAL range_index_of
     mov rcx, [rdi + PyRangeObject.start]
     sub rsi, rcx                ; value - start
     mov rcx, [rdi + PyRangeObject.step]
@@ -1352,7 +1352,7 @@ DEF_FUNC_BARE range_index_of
 END_FUNC range_index_of
 
 ;; range_is_exact_int_or_bool(rdi = Value) -> eax = 1 if exact int or bool, else 0
-DEF_FUNC_BARE range_is_exact_int_or_bool
+DEF_FUNC_BARE_LOCAL range_is_exact_int_or_bool
     V_IS_INT rdi, rax
     jae .rie_yes
     V_TEST_PTR rdi, rax
@@ -1378,7 +1378,7 @@ END_FUNC range_is_exact_int_or_bool
 ;;   eax = 1 and [rsi] = int64 when Value is exact int or bool fitting in int64,
 ;;   eax = -1 when Value is exact int too wide for int64 (never in a narrow range),
 ;;   eax = 0 when Value is not exact int/bool (must walk with ==).
-DEF_FUNC range_arg_i64, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL range_arg_i64, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rsi
     V_IS_INT rdi, rax

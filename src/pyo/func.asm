@@ -612,7 +612,7 @@ END_FUNC func_call
 ;;      unexpected keyword's message is worded from it
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC func_bind_kwargs
+DEF_FUNC_LOCAL func_bind_kwargs
     push rbx
     push r12
     push r13
@@ -778,7 +778,7 @@ END_FUNC func_bind_kwargs
 ;; func_dealloc(rdi = PyFuncObject*) -> void
 ;; Releases references to internal objects and frees the function.
 ;; ============================================================================
-DEF_FUNC func_dealloc
+DEF_FUNC_LOCAL func_dealloc
     push rbx
     push r12                ; alignment padding (3 pushes = RSP aligned)
 
@@ -1938,7 +1938,7 @@ END_FUNC func_getattr
 ;; `C.m`, and `<lambda>`).
 ;; rdi = function object
 ;; ============================================================================
-DEF_FUNC func_repr, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL func_repr, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
     mov rax, [rbx + PyFuncObject.func_qualname]
@@ -1981,7 +1981,7 @@ RTMP_BUF      equ 320
 RTMP_SINGULAR equ RTMP_BUF + 8
 RTMP_KWONLY   equ RTMP_BUF + 16
 RTMP_FRAME    equ RTMP_BUF + 32
-DEF_FUNC set_too_many_positional, RTMP_FRAME
+DEF_FUNC_LOCAL set_too_many_positional, RTMP_FRAME
     push rbx
     push r12
     mov rbx, rdi               ; func
@@ -2342,7 +2342,7 @@ FCN_ARGS  equ 56
 FCN_NPOS  equ 64
 FCN_FUNC  equ 72
 FCN_FRAME equ 80
-DEF_FUNC func_construct, FCN_FRAME
+DEF_FUNC_LOCAL func_construct, FCN_FRAME
     mov [rbp - FCN_ARGS], rsi
     xor eax, eax
     mov [rbp - FCN_CODE], rax
@@ -2503,7 +2503,7 @@ section .text
 ;; which is how code builds a closure by hand for types.FunctionType.
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC cell_construct
+DEF_FUNC_LOCAL cell_construct
     xor edi, edi
     test rdx, rdx
     jz .cc_make
@@ -2526,7 +2526,7 @@ END_FUNC cell_construct
 ;; ============================================================================
 ;; cell_dealloc(rdi = PyCellObject*) -> void
 ;; ============================================================================
-DEF_FUNC cell_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL cell_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
 
@@ -2545,7 +2545,7 @@ END_FUNC cell_dealloc
 ;; ============================================================================
 ;; cell_repr(PyCellObject *self) -> PyStrObject*
 ;; ============================================================================
-DEF_FUNC_BARE cell_repr
+DEF_FUNC_BARE_LOCAL cell_repr
     lea rdi, [rel cell_repr_str]
     jmp str_from_cstr
 END_FUNC cell_repr
@@ -2614,7 +2614,7 @@ CSA_CELL  equ 8
 CSA_NAME  equ 16
 CSA_VAL   equ 24
 CSA_FRAME equ 32
-DEF_FUNC cell_setattr, CSA_FRAME
+DEF_FUNC_LOCAL cell_setattr, CSA_FRAME
     mov [rbp - CSA_CELL], rdi
     mov [rbp - CSA_NAME], rsi
     mov [rbp - CSA_VAL], rdx
@@ -2800,7 +2800,7 @@ section .text
 ;; ============================================================================
 ;; func_traverse(rdi = PyFuncObject*, r14 = visitproc) -> void
 ;; ============================================================================
-DEF_FUNC func_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
+DEF_FUNC_LOCAL func_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
     mov rbx, rdi
 
@@ -2913,7 +2913,7 @@ END_FUNC func_clear
 ;; ============================================================================
 ;; cell_traverse(rdi = PyCellObject*, r14 = visitproc) -> void
 ;; ============================================================================
-DEF_FUNC cell_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
+DEF_FUNC_LOCAL cell_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
     mov rbx, rdi
 
@@ -2928,7 +2928,7 @@ END_FUNC cell_traverse
 ;; ============================================================================
 ;; cell_clear(rdi = PyCellObject*) -> void
 ;; ============================================================================
-DEF_FUNC cell_clear, 8        ; rsp 16-aligned at the call the macros below expand to
+DEF_FUNC_LOCAL cell_clear, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
     mov rbx, rdi
 

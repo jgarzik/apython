@@ -41,7 +41,7 @@ section .text
 ;; Append one code point as UTF-8.  \x, \u, \U and \N all funnel through here,
 ;; so a string literal's bytes and its code-point count agree by construction.
 ;; ============================================================================
-DEF_FUNC par_utf8_emit, 16
+DEF_FUNC_LOCAL par_utf8_emit, 16
     push rbx
     push r12
     mov rbx, rdi
@@ -107,7 +107,7 @@ END_FUNC par_utf8_emit
 ;; ============================================================================
 ;; par_hexval(int ch) -> eax = 0..15, or -1
 ;; ============================================================================
-DEF_FUNC_BARE par_hexval
+DEF_FUNC_BARE_LOCAL par_hexval
     mov eax, edi
     sub eax, '0'
     cmp eax, 9
@@ -535,7 +535,7 @@ PB_RAW   equ 48
 PB_BYTES equ 56
 PB_CONTENT equ 64        ; the first byte after the opening quotes
 PB_FRAME equ 72          ; + 3 pushes = 96
-DEF_FUNC par_string_body, PB_FRAME
+DEF_FUNC_LOCAL par_string_body, PB_FRAME
     push rbx
     push r12
     push r13
@@ -920,7 +920,7 @@ END_FUNC pf_string
 ;; par_run_has_fstring(Comp *c) -> rax = 1 when any literal in the adjacent run
 ;; carries the f prefix.
 ;; ============================================================================
-DEF_FUNC_BARE par_run_has_fstring
+DEF_FUNC_BARE_LOCAL par_run_has_fstring
     mov eax, [rdi + Comp.tok_idx]
     mov rdx, [rdi + Comp.tokens + Buf.data]
     mov rcx, [rdi + Comp.tokens + Buf.len]
@@ -954,7 +954,7 @@ PFA_MARK  equ 24
 PFA_NODE  equ 32
 PFA_BUF   equ 64
 PFA_FRAME equ 72          ; + 1 push = 80
-DEF_FUNC par_fstring_piece_any, PFA_FRAME
+DEF_FUNC_LOCAL par_fstring_piece_any, PFA_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - PFA_TOK], rsi

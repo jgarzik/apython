@@ -146,7 +146,7 @@ SYS_clock_getres         equ 229
 ; A struct timespec, filled by clock_gettime: tv_sec then tv_nsec.
 TS_SEC    equ 16
 TS_NSEC   equ 8
-DEF_FUNC time_process_time_func, 16
+DEF_FUNC_LOCAL time_process_time_func, 16
     test rsi, rsi
     jne .pt_error
 
@@ -180,7 +180,7 @@ END_FUNC time_process_time_func
 ;; Returns monotonic clock as a float (seconds)
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC time_monotonic_func, 16
+DEF_FUNC_LOCAL time_monotonic_func, 16
     test rsi, rsi
     jne .mono_error
 
@@ -214,7 +214,7 @@ END_FUNC time_monotonic_func
 ;; stdlib ask for this name rather than that one.
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC time_perf_counter_func, 16
+DEF_FUNC_LOCAL time_perf_counter_func, 16
     test rsi, rsi
     jne .perf_error
 
@@ -299,7 +299,7 @@ DEF_CLOCK_NS time_process_time_ns_func, CLOCK_PROCESS_CPUTIME_ID, "process_time_
 ;; ============================================================================
 TCG_TS    equ 16            ; struct timespec: tv_sec, tv_nsec
 TCG_FRAME equ 24            ; + 1 push = 32, 16-aligned
-DEF_FUNC time_clock_gettime_func, TCG_FRAME
+DEF_FUNC_LOCAL time_clock_gettime_func, TCG_FRAME
     push rbx
     test rsi, rsi
     jz .tcg_args
@@ -344,7 +344,7 @@ END_FUNC time_clock_gettime_func
 ;;   -> rax = an int Value: the same reading in nanoseconds
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC time_clock_gettime_ns_func, TCG_FRAME
+DEF_FUNC_LOCAL time_clock_gettime_ns_func, TCG_FRAME
     push rbx
     test rsi, rsi
     jz .tcgn_args
@@ -386,7 +386,7 @@ END_FUNC time_clock_gettime_ns_func
 ;;   -> rax = a float Value: the clock's resolution in seconds
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC time_clock_getres_func, TCG_FRAME
+DEF_FUNC_LOCAL time_clock_getres_func, TCG_FRAME
     push rbx
     test rsi, rsi
     jz .tcr_args
@@ -459,7 +459,7 @@ DEF_CLOCK_NS time_thread_time_ns_func, CLOCK_THREAD_CPUTIME_ID, "thread_time_ns(
 ;; ============================================================================
 TT_TS    equ 16
 TT_FRAME equ 24             ; + 1 push = 32, 16-aligned
-DEF_FUNC time_thread_time_func, TT_FRAME
+DEF_FUNC_LOCAL time_thread_time_func, TT_FRAME
     push rbx
     test rsi, rsi
     jnz .tt_args
@@ -521,7 +521,7 @@ extern set_type_error_with_name
 extern ap_strcmp
 extern type_is_subtype
 
-DEF_FUNC time_get_clock_info_func, TCI_FRAME
+DEF_FUNC_LOCAL time_get_clock_info_func, TCI_FRAME
     push rbx
     push r12
     cmp rsi, 1
@@ -665,7 +665,7 @@ END_FUNC time_get_clock_info_func
 ;; the one that cannot go backwards.
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC time_time_func, 16
+DEF_FUNC_LOCAL time_time_func, 16
     test rsi, rsi
     jne .time_error
 
@@ -702,7 +702,7 @@ TSL_ARG   equ 24            ; the argument Value, kept for the overflow message
 ; are a struct timespec and grow upward, so the slot names the lower of them.
 TSL_REM   equ 40
 TSL_FRAME equ 48            ; + 0 pushes = 48
-DEF_FUNC time_sleep_func, TSL_FRAME
+DEF_FUNC_LOCAL time_sleep_func, TSL_FRAME
     cmp rsi, 1
     jne .sleep_error
 
@@ -850,7 +850,7 @@ TSP_KW    equ 56            ; the parked kw_names_pending
 TSP_FRAME equ 72            ; + 1 push = 80, 16-aligned
 extern import_module
 extern obj_call_n
-DEF_FUNC time_strptime_func, TSP_FRAME
+DEF_FUNC_LOCAL time_strptime_func, TSP_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - TSP_NARGS], rsi
@@ -1047,7 +1047,7 @@ END_FUNC tm_publish_tz
 ;; Re-reads $TZ and republishes the four names it sets.
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC time_tzset_func, 16          ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL time_tzset_func, 16          ; + 0 pushes = 16, 16-aligned
     test rsi, rsi
     jnz .tzs_args
     push r12
@@ -1891,7 +1891,7 @@ END_FUNC time_seconds_arg
 ;; ============================================================================
 TMK_TM    equ 64
 TMK_FRAME equ 80            ; + 0 pushes = 80
-DEF_FUNC time_mktime_func, TMK_FRAME
+DEF_FUNC_LOCAL time_mktime_func, TMK_FRAME
     test rsi, rsi
     jz .tmk_args
     mov rdi, [rdi]
@@ -1937,7 +1937,7 @@ TSF_POS    equ 96
 TSF_OUTLEN equ 104
 TSF_FRAME  equ 112          ; + 0 pushes = 112, 16-aligned
 STRFTIME_BUF equ 4096
-DEF_FUNC time_strftime_func, TSF_FRAME
+DEF_FUNC_LOCAL time_strftime_func, TSF_FRAME
     test rsi, rsi
     jz .tsf_args
     push rdi
@@ -2071,7 +2071,7 @@ TAC_TM    equ 64
 TAC_SECS  equ 72
 TAC_BUF   equ 80
 TAC_FRAME equ 96            ; + 0 pushes = 96
-DEF_FUNC time_asctime_func, TAC_FRAME
+DEF_FUNC_LOCAL time_asctime_func, TAC_FRAME
     test rsi, rsi
     jz .tac_now
     mov rdi, [rdi]
@@ -2125,7 +2125,7 @@ END_FUNC time_asctime_func
 
 ;; time_ctime_func(rdi = args, rsi = nargs) -> rax = a Value
 ;; Fails: 0
-DEF_FUNC time_ctime_func, TAC_FRAME
+DEF_FUNC_LOCAL time_ctime_func, TAC_FRAME
     call time_seconds_arg
     ERR_M1 .tct_failed
     mov [rbp - TAC_SECS], rax
@@ -2201,7 +2201,7 @@ TCS_ARGS  equ 8
 TCS_CLK   equ 16
 TCS_TS    equ 32                ; struct timespec (16 bytes)
 TCS_FRAME equ 32                ; + 0 pushes = 32, 16-aligned
-DEF_FUNC time_clock_settime_func, TCS_FRAME
+DEF_FUNC_LOCAL time_clock_settime_func, TCS_FRAME
     NO_KEYWORDS_RET "clock_settime() takes no keyword arguments", .tcs_fail
     cmp rsi, 2
     jne .tcs_arity
@@ -2277,7 +2277,7 @@ END_FUNC time_clock_settime_func
 ;; time.clock_settime_ns(clk_id, time_ns)
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC time_clock_settime_ns_func, TCS_FRAME
+DEF_FUNC_LOCAL time_clock_settime_ns_func, TCS_FRAME
     NO_KEYWORDS_RET "clock_settime_ns() takes no keyword arguments", .tcsn_fail
     cmp rsi, 2
     jne .tcsn_arity
@@ -2330,7 +2330,7 @@ END_FUNC time_clock_settime_ns_func
 ;; ============================================================================
 TPG_CLK   equ 8
 TPG_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
-DEF_FUNC time_pthread_getcpuclockid_func, TPG_FRAME
+DEF_FUNC_LOCAL time_pthread_getcpuclockid_func, TPG_FRAME
     NO_KEYWORDS_RET "pthread_getcpuclockid() takes no keyword arguments", .tpg_fail
     cmp rsi, 1
     jne .tpg_arity

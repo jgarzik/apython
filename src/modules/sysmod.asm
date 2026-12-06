@@ -1597,7 +1597,7 @@ END_FUNC sys_module_init
 SGS_ARGS  equ 8
 SGS_NARGS equ 16
 SGS_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
-DEF_FUNC sys_getsizeof_func, SGS_FRAME
+DEF_FUNC_LOCAL sys_getsizeof_func, SGS_FRAME
     test rsi, rsi
     jz .sgs_args
     mov [rbp - SGS_ARGS], rdi
@@ -1697,7 +1697,7 @@ END_FUNC sys_getsizeof_func
 ;; class and asks whether the change took effect has to be able to empty it.
 ;; test_type_cache and test_descr both call this.
 ;; ============================================================================
-DEF_FUNC sys_clear_type_cache_func
+DEF_FUNC_LOCAL sys_clear_type_cache_func
     extern type_cache_clear
     call type_cache_clear
     LOAD_NONE rax
@@ -1713,7 +1713,7 @@ END_FUNC sys_clear_type_cache_func
 ;; The interpreter has had a recursion counter since the bare SIGSEGV was
 ;; replaced with a RecursionError; these expose the limit it checks.
 ;; ============================================================================
-DEF_FUNC sys_getrecursionlimit_func
+DEF_FUNC_LOCAL sys_getrecursionlimit_func
     test rsi, rsi
     jnz .sgrl_args
     mov rax, [rel recursion_limit]
@@ -1730,7 +1730,7 @@ END_FUNC sys_getrecursionlimit_func
 
 ;; sys_setrecursionlimit_func(rdi = args, rsi = nargs) -> rax = a Value
 ;; Fails: 0
-DEF_FUNC sys_setrecursionlimit_func
+DEF_FUNC_LOCAL sys_setrecursionlimit_func
     cmp rsi, 1
     jne .srl_error
     mov rdi, [rdi]
@@ -1773,7 +1773,7 @@ END_FUNC sys_setrecursionlimit_func
 ;; sys.exit([code]) — raises SystemExit: always 0, with it pending
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC sys_exit_func
+DEF_FUNC_LOCAL sys_exit_func
     NO_KEYWORDS_RET "exit() takes no keyword arguments", .se_fail
     cmp rsi, 1
     ja .se_too_many
@@ -1832,7 +1832,7 @@ END_FUNC sys_exit_func
 ;; sys_getdefaultencoding_func(PyObject **args, int64_t nargs) -> rax = Value
 ;; Returns "utf-8"
 ;; ============================================================================
-DEF_FUNC sys_getdefaultencoding_func
+DEF_FUNC_LOCAL sys_getdefaultencoding_func
     test rsi, rsi
     jnz .sgde_args
     lea rdi, [rel sm_utf8]
@@ -1851,7 +1851,7 @@ END_FUNC sys_getdefaultencoding_func
 ;; Returns the current int max str digits limit
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC sys_get_int_max_str_digits_func
+DEF_FUNC_LOCAL sys_get_int_max_str_digits_func
     test rsi, rsi
     jne .get_imsd_error
     mov rdi, [rel sys_int_max_str_digits]
@@ -1878,7 +1878,7 @@ SIM_ARGS  equ 8
 SIM_N     equ 16
 SIM_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 extern set_type_error_counted
-DEF_FUNC sys_set_int_max_str_digits_func, SIM_FRAME
+DEF_FUNC_LOCAL sys_set_int_max_str_digits_func, SIM_FRAME
     mov [rbp - SIM_ARGS], rdi
     mov [rbp - SIM_N], rsi
     mov rax, [gs:ThreadState.kw_names_pending]
@@ -1946,7 +1946,7 @@ END_FUNC sys_set_int_max_str_digits_func
 ;; of test_os.
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC sys_get_coroutine_origin_tracking_depth_func
+DEF_FUNC_LOCAL sys_get_coroutine_origin_tracking_depth_func
     test rsi, rsi
     jne .get_codt_error
     mov rdi, [gs:ThreadState.coroutine_origin_depth]
@@ -1970,7 +1970,7 @@ END_FUNC sys_get_coroutine_origin_tracking_depth_func
 ;; asyncio's _set_coroutine_origin_tracking forwards whatever it is given.
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC sys_set_coroutine_origin_tracking_depth_func
+DEF_FUNC_LOCAL sys_set_coroutine_origin_tracking_depth_func
     cmp rsi, 1
     jne .set_codt_error
 
@@ -2090,7 +2090,7 @@ END_FUNC sys_path_add_script_dir
 ;; functools and enum both intern names and then compare them with `is`.
 ;; ============================================================================
 ;; sys.getfilesystemencodeerrors() -> 'surrogateescape'
-DEF_FUNC sys_getfsencodeerrors_func
+DEF_FUNC_LOCAL sys_getfsencodeerrors_func
     lea rdi, [rel sm_surrogateescape]
     call str_from_cstr_heap
     leave
@@ -2101,7 +2101,7 @@ END_FUNC sys_getfsencodeerrors_func
 
 ;; ============================================================================
 ;; sys.getfilesystemencoding() -> 'utf-8'
-DEF_FUNC sys_getfsencoding_func
+DEF_FUNC_LOCAL sys_getfsencoding_func
     lea rdi, [rel sm_utf8]
     call str_from_cstr_heap
     leave
@@ -2111,7 +2111,7 @@ END_FUNC sys_getfsencoding_func
 ;; sys_intern_func(rdi = args, rsi = nargs) -> rax = a Value
 ;; Fails: 0
 SI_FRAME  equ 8             ; + 1 push = 16, 16-aligned
-DEF_FUNC sys_intern_func, SI_FRAME
+DEF_FUNC_LOCAL sys_intern_func, SI_FRAME
     push rbx
     cmp rsi, 1
     jne .si_error               ; exactly one argument, as CPython requires
@@ -2367,7 +2367,7 @@ section .text
 ;; Fails: 0
 ;; ============================================================================
 SGR_IMMORTAL equ 4294967295
-DEF_FUNC sys_getrefcount_func
+DEF_FUNC_LOCAL sys_getrefcount_func
     cmp rsi, 1
     jne .sgr_args
     mov rdi, [rdi]
@@ -2395,7 +2395,7 @@ END_FUNC sys_getrefcount_func
 ;; sys_is_gil_enabled_func(args, nargs) -> False (free-threaded runtime)
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC sys_is_gil_enabled_func
+DEF_FUNC_LOCAL sys_is_gil_enabled_func
     test rsi, rsi
     jnz .sge_args
     RET_FALSE
@@ -2415,7 +2415,7 @@ END_FUNC sys_is_gil_enabled_func
 ;; one operation is what tests/raise_probe.py measures.
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC sys_getallocatedblocks_func
+DEF_FUNC_LOCAL sys_getallocatedblocks_func
     test rsi, rsi
     jnz .sgab_args
     extern ap_live_blocks
@@ -2443,7 +2443,7 @@ END_FUNC sys_getallocatedblocks_func
 ;; where those finalizers run, and nothing clears it: there is no way back.
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC sys_is_finalizing_func
+DEF_FUNC_LOCAL sys_is_finalizing_func
     test rsi, rsi
     jne .sif_args
     lea rax, [rel bool_false]
@@ -2476,7 +2476,7 @@ END_FUNC sys_is_finalizing_func
 ;; ============================================================================
 GAH_OBJ   equ 8
 GAH_FRAME equ 24            ; + 1 push = 32, 16-aligned
-DEF_FUNC sys_get_asyncgen_hooks_func, GAH_FRAME
+DEF_FUNC_LOCAL sys_get_asyncgen_hooks_func, GAH_FRAME
     push rbx
     test rsi, rsi
     jnz .gah_args
@@ -2539,7 +2539,7 @@ END_FUNC sys_get_asyncgen_hooks_func
 SAH_ARGS  equ 8
 SAH_NARGS equ 16
 SAH_FRAME equ 40            ; + 1 push = 48, 16-aligned
-DEF_FUNC sys_set_asyncgen_hooks_func, SAH_FRAME
+DEF_FUNC_LOCAL sys_set_asyncgen_hooks_func, SAH_FRAME
     push rbx
     mov [rbp - SAH_ARGS], rdi
     mov [rbp - SAH_NARGS], rsi
@@ -2722,7 +2722,7 @@ END_FUNC sah_store
 ;; threading reads it to report a thread that died, and CPython's contextlib
 ;; and unittest both use it.
 ;; ============================================================================
-DEF_FUNC sys_exc_info_func
+DEF_FUNC_LOCAL sys_exc_info_func
     mov rax, [gs:ThreadState.handled_exception]
     test rax, rax
     jz .sei_none
@@ -2784,7 +2784,7 @@ END_FUNC sys_exc_info_func
 ;; Same source as exc_info's first element and for the same reason: the
 ;; exception being HANDLED, not the one merely in flight.
 ;; ============================================================================
-DEF_FUNC sys_exception_func
+DEF_FUNC_LOCAL sys_exception_func
     mov rax, [gs:ThreadState.handled_exception]
     test rax, rax
     jnz .sx_have
@@ -2804,7 +2804,7 @@ section .text
 ;; sys_getdlopenflags_func(args, nargs) -> Value (int)
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC sys_getdlopenflags_func
+DEF_FUNC_LOCAL sys_getdlopenflags_func
     NO_KEYWORDS_RET "getdlopenflags() takes no keyword arguments", .gdf_fail
     test rsi, rsi
     jne .gdf_arity
@@ -2824,7 +2824,7 @@ END_FUNC sys_getdlopenflags_func
 ;; sys_setdlopenflags_func(args, nargs) -> Value (None)
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC sys_setdlopenflags_func
+DEF_FUNC_LOCAL sys_setdlopenflags_func
     NO_KEYWORDS_RET "setdlopenflags() takes no keyword arguments", .sdf_fail
     cmp rsi, 1
     jne .sdf_arity

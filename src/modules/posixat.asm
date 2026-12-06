@@ -122,7 +122,7 @@ DEF_FUNC_LOCAL pat_ret_errno_owned2, PREO2_FRAME
 END_FUNC pat_ret_errno_owned2
 
 ;; pat_is_int(rdi = Value) -> eax = 1 if int/int-subclass, else 0
-DEF_FUNC_BARE pat_is_int
+DEF_FUNC_BARE_LOCAL pat_is_int
     V_IS_INT rdi, rax
     jae .pii_yes
     V_TEST_PTR rdi, rax
@@ -238,7 +238,7 @@ DEF_FUNC_LOCAL pat_find_kw, PFK_FRAME
 END_FUNC pat_find_kw
 
 ;; pat_take_kw(rdi = nargs) -> rax = npos, rdx = kw_tuple_or_0
-DEF_FUNC_BARE pat_take_kw
+DEF_FUNC_BARE_LOCAL pat_take_kw
     mov rdx, [gs:ThreadState.kw_names_pending]
     mov qword [gs:ThreadState.kw_names_pending], 0
     mov rax, rdi
@@ -552,13 +552,13 @@ DEF_FUNC_LOCAL pat_stat_common, PS_FRAME
 END_FUNC pat_stat_common
 
 ;; pat_stat(rdi = args, rsi = nargs) -> stat_result
-DEF_FUNC_BARE pat_stat
+DEF_FUNC_BARE_LOCAL pat_stat
     xor edx, edx
     jmp pat_stat_common
 END_FUNC pat_stat
 
 ;; pat_lstat(rdi = args, rsi = nargs) -> stat_result
-DEF_FUNC_BARE pat_lstat
+DEF_FUNC_BARE_LOCAL pat_lstat
     mov edx, 1
     jmp pat_stat_common
 END_FUNC pat_lstat
@@ -663,13 +663,13 @@ DEF_FUNC_LOCAL pat_unlink_common, PU_FRAME
 END_FUNC pat_unlink_common
 
 ;; pat_unlink(rdi = args, rsi = nargs) -> None
-DEF_FUNC_BARE pat_unlink
+DEF_FUNC_BARE_LOCAL pat_unlink
     xor edx, edx
     jmp pat_unlink_common
 END_FUNC pat_unlink
 
 ;; pat_rmdir(rdi = args, rsi = nargs) -> None
-DEF_FUNC_BARE pat_rmdir
+DEF_FUNC_BARE_LOCAL pat_rmdir
     mov edx, PAT_AT_REMOVEDIR
     jmp pat_unlink_common
 END_FUNC pat_rmdir
@@ -999,13 +999,13 @@ DEF_FUNC_LOCAL pat_two_path_common, PRN_FRAME
 END_FUNC pat_two_path_common
 
 ;; pat_rename(rdi = args, rsi = nargs) -> None
-DEF_FUNC_BARE pat_rename
+DEF_FUNC_BARE_LOCAL pat_rename
     xor edx, edx
     jmp pat_two_path_common
 END_FUNC pat_rename
 
 ;; pat_link(rdi = args, rsi = nargs) -> None
-DEF_FUNC_BARE pat_link
+DEF_FUNC_BARE_LOCAL pat_link
     mov edx, 1
     jmp pat_two_path_common
 END_FUNC pat_link

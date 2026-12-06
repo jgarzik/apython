@@ -118,7 +118,7 @@ END_FUNC call_iternext
 ;; pending as an error, so the iterator clears it before handing NULL back.
 ;; Clobbers the caller-saved registers.
 ;; ============================================================================
-DEF_FUNC clear_stopiteration
+DEF_FUNC_LOCAL clear_stopiteration
     mov rax, [gs:ThreadState.current_exception]
     test rax, rax
     jz .cs_done
@@ -981,7 +981,7 @@ ZP_S2     equ 48
 ZP_S3     equ 56
 ZP_S4     equ 64
 ZP_FRAME  equ 64            ; 32 + 32 slots, + 4 pushes = 96, 16-aligned
-DEF_FUNC builtin_zip, ZP_FRAME
+DEF_FUNC_LOCAL builtin_zip, ZP_FRAME
     push rbx
     push r12
     push r13
@@ -1406,7 +1406,7 @@ END_FUNC zip_dealloc
 BM_S1     equ 8             ; spill slots, by nesting depth
 BM_S2     equ 16
 BM_FRAME  equ 16            ; 0 + 16 slots, + 4 pushes = 48, 16-aligned
-DEF_FUNC builtin_map, BM_FRAME
+DEF_FUNC_LOCAL builtin_map, BM_FRAME
     push rbx
     push r12
     push r13
@@ -1687,7 +1687,7 @@ END_FUNC map_dealloc
 ;; nargs=2: filter(func_or_none, iterable)
 BF_S1     equ 16            ; spill slots, by nesting depth
 BF_FRAME  equ 24            ; 8 + 8 slots + 8 pad, + 3 pushes = 48, 16-aligned
-DEF_FUNC builtin_filter, BF_FRAME
+DEF_FUNC_LOCAL builtin_filter, BF_FRAME
     push rbx
     push r12
     push r13

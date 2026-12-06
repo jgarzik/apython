@@ -990,7 +990,7 @@ END_FUNC sg_attr
 ;; sg_is_str(rdi = a Value or 0) -> eax = 1 when it is an exact str
 ;; (PyUnicode_CheckExact).  Calls nothing.
 ;; ============================================================================
-DEF_FUNC_BARE sg_is_str
+DEF_FUNC_BARE_LOCAL sg_is_str
     xor eax, eax
     V_TEST_PTR rdi, rcx
     ja .sis_out

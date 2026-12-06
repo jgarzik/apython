@@ -69,7 +69,7 @@ section .text
 
 ;; fd_is_thread_shim(rdi = PyFrame*) -> eax = 1 if frame is lib/_thread.py
 ;; CPython implements _thread in C, so its frames never appear in dumps.
-DEF_FUNC_BARE fd_is_thread_shim
+DEF_FUNC_BARE_LOCAL fd_is_thread_shim
     mov rax, [rdi + PyFrame.code]
     test rax, rax
     jz .no
@@ -93,7 +93,7 @@ END_FUNC fd_is_thread_shim
 
 ;; faultdump_line(rdi = published frame) -> eax = source line and r10/r11 =
 ;; code-unit range, or all zero when unknown
-DEF_FUNC_BARE faultdump_line
+DEF_FUNC_BARE_LOCAL faultdump_line
     mov rsi, [rdi + PyFrame.disp_ip]
     test rsi, rsi
     jz .unknown
@@ -110,7 +110,7 @@ DEF_FUNC_BARE faultdump_line
 END_FUNC faultdump_line
 
 ;; fd_put_hex(rdi = write cursor, rsi = value, edx = digit count) -> rdi = end
-DEF_FUNC_BARE fd_put_hex
+DEF_FUNC_BARE_LOCAL fd_put_hex
     mov ecx, edx
     neg ecx
     shl ecx, 2

@@ -262,7 +262,7 @@ CB2_NAME  equ 56
 CB2_CODE  equ 64
 CB2_ASYNC equ 72
 CB2_FRAME equ 88          ; + 3 pushes = 112
-DEF_FUNC cg_comp_body, CB2_FRAME
+DEF_FUNC_LOCAL cg_comp_body, CB2_FRAME
     push rbx
     push r12
     push r13
@@ -488,7 +488,7 @@ CC5_ASYNC equ 104
 CC5_STACK equ 112         ; is the outermost iterator already on the stack?
 CC5_DEPTH equ 120         ; live iterators on the stack above accumulator
 CC5_FRAME equ 136         ; + 3 pushes = 160
-DEF_FUNC cg_comp_clause, CC5_FRAME
+DEF_FUNC_LOCAL cg_comp_clause, CC5_FRAME
     push rbx
     push r12
     push r13
@@ -867,7 +867,7 @@ CE4_DEPTH equ 32
 CE4_LINE  equ 40
 CE4_KIND  equ 48
 CE4_FRAME equ 56          ; + 3 pushes = 80
-DEF_FUNC cg_comp_element, CE4_FRAME
+DEF_FUNC_LOCAL cg_comp_element, CE4_FRAME
     push rbx
     push r12
     push r13
@@ -1306,7 +1306,7 @@ section .text
 ;; ============================================================================
 ;; cm_is_dot_zero(rdi = PyStrObject *s) -> eax = 1 if s == ".0", else 0
 ;; ============================================================================
-DEF_FUNC_BARE cm_is_dot_zero
+DEF_FUNC_BARE_LOCAL cm_is_dot_zero
     cmp qword [rdi + PyStrObject.ob_size], 2
     jne .no
     cmp byte [rdi + PyStrObject.data], '.'

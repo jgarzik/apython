@@ -54,7 +54,7 @@ section .text
 ;; Clobbers: rcx, r8, r11
 ;; Reads a PEP 626 varint.  Every other register is preserved.
 ;; ============================================================================
-DEF_FUNC_BARE tb_read_varint
+DEF_FUNC_BARE_LOCAL tb_read_varint
     push rax
     push rdx
     xor eax, eax                    ; accumulated value
@@ -83,7 +83,7 @@ END_FUNC tb_read_varint
 ;; ABI: preserve
 ;; Clobbers: rcx, r8, r11
 ;; ============================================================================
-DEF_FUNC_BARE tb_read_svarint
+DEF_FUNC_BARE_LOCAL tb_read_svarint
     call tb_read_varint
     mov r11d, ecx
     shr ecx, 1
@@ -1054,7 +1054,7 @@ END_FUNC tb_write_carets
 ;; ============================================================================
 TDW_FRAME equ 8             ; + 5 pushes = 48, 16-aligned
 extern ud_eaw_wide
-DEF_FUNC tb_display_width, TDW_FRAME
+DEF_FUNC_LOCAL tb_display_width, TDW_FRAME
     push rbx                    ; byte index
     push r12                    ; the line
     push r13                    ; its length
@@ -1135,7 +1135,7 @@ END_FUNC tb_display_width
 ;; tb_byte_to_char(rdi = buffer, rsi = a byte offset) -> rax = the character
 ;; offset, counting UTF-8 lead bytes.  An ASCII line, which is nearly every
 ;; line, answers rsi.
-DEF_FUNC_BARE tb_byte_to_char
+DEF_FUNC_BARE_LOCAL tb_byte_to_char
     xor eax, eax
     xor ecx, ecx
 .b2c_loop:
@@ -1194,7 +1194,7 @@ AN_P_ADD  equ 5
 AN_P_MUL  equ 6
 AN_P_POW  equ 7
 
-DEF_FUNC tb_anchors, AN_FRAME
+DEF_FUNC_LOCAL tb_anchors, AN_FRAME
     push rbx
     push r12
     push r13
@@ -1950,7 +1950,7 @@ extern sys_lseek
 extern bytes_from_data
 extern str_new_heap
 extern _bytes_decode_impl
-DEF_FUNC tb_source_recode, TSR_FRAME
+DEF_FUNC_LOCAL tb_source_recode, TSR_FRAME
     mov [rbp - TSR_FD], rdi
     mov [rbp - TSR_LINE], rsi
     mov [rbp - TSR_LENP], rdx

@@ -37,7 +37,7 @@ section .text
 ;; traceback_dealloc(PyTracebackObject *tb) -> void
 ;; Untrack, release tb_code, tb_frame, iteratively walk tb_next, gc_dealloc.
 ;; ============================================================================
-DEF_FUNC traceback_dealloc
+DEF_FUNC_LOCAL traceback_dealloc
     push rbx
     push r12
     mov rbx, rdi
@@ -82,7 +82,7 @@ END_FUNC traceback_dealloc
 ;; ============================================================================
 ;; traceback_traverse(rdi = PyTracebackObject*, r14 = visitproc) -> void
 ;; ============================================================================
-DEF_FUNC traceback_traverse, 8       ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL traceback_traverse, 8       ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
     mov rdi, [rbx + PyTracebackObject.tb_next]
@@ -97,7 +97,7 @@ END_FUNC traceback_traverse
 ;; ============================================================================
 ;; traceback_clear(rdi = PyTracebackObject*) -> void
 ;; ============================================================================
-DEF_FUNC traceback_clear, 8          ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL traceback_clear, 8          ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
     mov rdi, [rbx + PyTracebackObject.tb_next]
@@ -134,7 +134,7 @@ END_FUNC traceback_clear
 TBS_SELF  equ 8
 TBS_NAME  equ 16
 TBS_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
-DEF_FUNC traceback_setattr, TBS_FRAME
+DEF_FUNC_LOCAL traceback_setattr, TBS_FRAME
     mov [rbp - TBS_SELF], rdi
     mov [rbp - TBS_NAME], rsi
     push rdx
@@ -355,7 +355,7 @@ TBN_V3     equ 64               ; tb_lineno
 TBN_LASTI  equ 72
 TBN_LINENO equ 80
 TBN_FRAME  equ 96               ; + 4 pushes (32) = 128, 16-aligned
-DEF_FUNC traceback_tp_new, TBN_FRAME
+DEF_FUNC_LOCAL traceback_tp_new, TBN_FRAME
     push rbx
     push r12
     push r13

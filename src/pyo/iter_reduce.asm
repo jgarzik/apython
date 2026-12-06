@@ -237,7 +237,7 @@ SRC_EMPTY equ 16
 SRC_BYTES equ 24
 SRC_ARGS  equ 32
 SRC_FRAME equ 40            ; + 1 push = 48, 16-aligned
-DEF_FUNC seqiter_reduce_core, SRC_FRAME
+DEF_FUNC_LOCAL seqiter_reduce_core, SRC_FRAME
     push rbx
     mov [rbp - SRC_SELF], rdi
     mov [rbp - SRC_EMPTY], rsi
@@ -506,7 +506,7 @@ END_FUNC seqiter_length_hint
 IGB_DICT  equ 8
 IGB_NAME  equ 16
 IGB_FRAME equ 16            ; 0 pushes, 16-aligned
-DEF_FUNC ir_getattr_builtin, IGB_FRAME
+DEF_FUNC_LOCAL ir_getattr_builtin, IGB_FRAME
     mov rax, [rel ir_getattr_cached]
     test rax, rax
     jnz .igb_done
@@ -544,7 +544,7 @@ IBR_SELF  equ 8
 IBR_NAME  equ 16
 IBR_ARGS  equ 24
 IBR_FRAME equ 40            ; + 1 push = 48, 16-aligned
-DEF_FUNC ir_bound_reduce, IBR_FRAME
+DEF_FUNC_LOCAL ir_bound_reduce, IBR_FRAME
     push rbx
     mov [rbp - IBR_SELF], rdi
     mov [rbp - IBR_NAME], rsi
@@ -725,7 +725,7 @@ IT3_A     equ 8
 IT3_B     equ 16
 IT3_C     equ 24
 IT3_FRAME equ 32            ; 0 pushes, 16-aligned
-DEF_FUNC ir_three_tuple, IT3_FRAME
+DEF_FUNC_LOCAL ir_three_tuple, IT3_FRAME
     mov [rbp - IT3_A], rdi
     mov [rbp - IT3_B], rsi
     mov [rbp - IT3_C], rdx
@@ -842,7 +842,7 @@ END_FUNC slice_reduce
 ;; up in the module the object came from", which for Ellipsis and
 ;; NotImplemented is builtins.
 ;; ============================================================================
-DEF_FUNC ir_name_reduce
+DEF_FUNC_LOCAL ir_name_reduce
     call str_from_cstr_heap
     leave
     ret
@@ -1451,7 +1451,7 @@ END_FUNC dlh_count
 ;; ============================================================================
 ;; ir_reversed_builtin() -> rax = the `reversed` builtin object, borrowed, or 0
 ;; ============================================================================
-DEF_FUNC ir_reversed_builtin, IIB_FRAME
+DEF_FUNC_LOCAL ir_reversed_builtin, IIB_FRAME
     mov rax, [rel ir_reversed_cached]
     test rax, rax
     jnz .irb_done

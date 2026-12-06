@@ -248,7 +248,7 @@ MA1_NAME  equ 8
 MA1_VAL   equ 16
 MA1_N     equ 24
 MA1_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
-DEF_FUNC math_arg1_double, MA1_FRAME
+DEF_FUNC_LOCAL math_arg1_double, MA1_FRAME
     mov [rbp - MA1_NAME], rdx
     mov [rbp - MA1_N], rsi
     cmp rsi, 1
@@ -319,7 +319,7 @@ END_FUNC math_set_arity
 ;; math_set_arity2(rdi = the name, rsi = nargs) -> rax = 0; the two-argument
 ;;   wording
 ;; ============================================================================
-DEF_FUNC_LOCAL math_set_arity2, MRA_FRAME
+DEF_FUNC math_set_arity2, MRA_FRAME
     mov [rbp - MRA_NAME], rdi
     mov [rbp - MRA_N], rsi
     lea rdi, [rbp - MRA_BUF]
@@ -682,7 +682,7 @@ MATH_ROUNDER ceil,  ceil,  mm_d_ceil
 ;; nor defines it, rather than coercing.
 MTR_VAL   equ 8
 MTR_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
-DEF_FUNC math_trunc, MTR_FRAME
+DEF_FUNC_LOCAL math_trunc, MTR_FRAME
     cmp rsi, 1
     jne .mtr_args
     mov rdi, [rdi]
@@ -759,7 +759,7 @@ MMF_INT   equ 8
 MMF_X     equ 16
 MMF_TUP   equ 24
 MMF_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
-DEF_FUNC math_modf, MMF_FRAME
+DEF_FUNC_LOCAL math_modf, MMF_FRAME
     lea rdx, [rel mm_n_modf]
     call math_arg1_double
     ERR_M1 .mmf_fail
@@ -978,7 +978,7 @@ MIS_N     equ 8
 MIS_OWN   equ 16
 MIS_RES   equ 24
 MIS_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
-DEF_FUNC math_isqrt, MIS_FRAME
+DEF_FUNC_LOCAL math_isqrt, MIS_FRAME
     cmp rsi, 1
     jne .mis_args
     mov rdi, [rdi]
@@ -1039,7 +1039,7 @@ MFA_OWN   equ 16
 MFA_ARG   equ 24
 MFA_K     equ 32            ; the count, across math_new_mpz's call
 MFA_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
-DEF_FUNC math_factorial, MFA_FRAME
+DEF_FUNC_LOCAL math_factorial, MFA_FRAME
     cmp rsi, 1
     jne .mfa_args
     mov rdi, [rdi]
@@ -1116,7 +1116,7 @@ MCB_OWNK  equ 32
 MCB_RES   equ 40
 MCB_S1    equ 56            ; spill slots, by nesting depth
 MCB_FRAME equ 64            ; 48 + 8 slots + 8 pad, + 0 pushes = 64, 16-aligned
-DEF_FUNC math_comb, MCB_FRAME
+DEF_FUNC_LOCAL math_comb, MCB_FRAME
     cmp rsi, 2
     jne .mcb_args
     mov [rbp - MCB_S1], rdi
@@ -1301,7 +1301,7 @@ MPM_RES   equ 40
 MPM_TMP   equ 48
 MPM_KUI   equ 56
 MPM_FRAME equ 64            ; + 0 pushes = 64, 16-aligned
-DEF_FUNC math_perm, MPM_FRAME
+DEF_FUNC_LOCAL math_perm, MPM_FRAME
     cmp rsi, 1
     jl .mpm_args
     cmp rsi, 2
@@ -1449,7 +1449,7 @@ END_FUNC math_perm
 MUL_X     equ 8
 MUL_OBJ   equ 16            ; the argument, for the type error
 MUL_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
-DEF_FUNC math_ulp, MUL_FRAME
+DEF_FUNC_LOCAL math_ulp, MUL_FRAME
     cmp rsi, 1
     jne .mul_args
     mov rdi, [rdi]
@@ -1645,7 +1645,7 @@ MPR_NEW   equ 32
 MPR_EXC   equ 40
 MPR_KWOUT equ 48            ; one slot: start
 MPR_FRAME equ 64            ; + 2 pushes = 80, 16-aligned
-DEF_FUNC math_prod, MPR_FRAME
+DEF_FUNC_LOCAL math_prod, MPR_FRAME
     push rbx
     push r12
     mov rbx, rdi                    ; args, before math_bind_kw clobbers rdi
@@ -1761,7 +1761,7 @@ MIC_KWOUT equ 32            ; two slots: rel_tol and abs_tol, at -32 and -24
 MIC_REL   equ 40            ; both tolerances, converted
 MIC_ABS   equ 48
 MIC_FRAME equ 64            ; + 0 pushes = 64
-DEF_FUNC math_isclose, MIC_FRAME
+DEF_FUNC_LOCAL math_isclose, MIC_FRAME
     mov qword [rbp - MIC_KWOUT], 0
     mov qword [rbp - MIC_KWOUT + 8], 0
     lea rdx, [rel mm_isclose_kwnames]
@@ -1905,7 +1905,7 @@ MDS_BUF   equ 24
 MDS_N     equ 32
 MDS_I     equ 40
 MDS_FRAME equ 48            ; + 2 pushes = 64, 16-aligned
-DEF_FUNC math_dist, MDS_FRAME
+DEF_FUNC_LOCAL math_dist, MDS_FRAME
     push rbx
     push r12
     cmp rsi, 2
@@ -2242,7 +2242,7 @@ DEF_FUNC_LOCAL mlg_natural_log, MNL_FRAME
 END_FUNC mlg_natural_log
 
 ;; math_log(rdi=args, rsi=nargs) -> rax=float Value (0 on error)
-DEF_FUNC math_log, MLG_FRAME
+DEF_FUNC_LOCAL math_log, MLG_FRAME
     cmp rsi, 1
     je .mlg_one
     cmp rsi, 2
@@ -2337,7 +2337,6 @@ extern math_ldexp
 global math_to_double
 global math_ret_1
 global math_ret_2
-global math_set_arity2
 global mm_absmask
 global mm_signbit
 global mm_inf
@@ -2353,7 +2352,7 @@ MFR_E     equ 8
 MFR_M     equ 16
 MFR_TUP   equ 24
 MFR_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
-DEF_FUNC math_frexp, MFR_FRAME
+DEF_FUNC_LOCAL math_frexp, MFR_FRAME
     lea rdx, [rel mm_n_frexp]
     call math_arg1_double
     ERR_M1 .mfr_fail
@@ -2421,7 +2420,7 @@ FSM_INF   equ 80             ; running sum of +-inf inputs only
 FSM_S1    equ 104           ; spill slots, by nesting depth
 FSM_FRAME equ 112           ; 96 + 8 slots + 8 pad, + 0 pushes = 112, 16-aligned
 FSUM_INITIAL equ 16
-DEF_FUNC math_fsum, FSM_FRAME
+DEF_FUNC_LOCAL math_fsum, FSM_FRAME
     cmp rsi, 1
     jne .fsm_args
     mov rdi, [rdi]
@@ -2685,7 +2684,7 @@ MHY_N     equ 32
 MHY_I     equ 40
 MHY_NAN   equ 48
 MHY_FRAME equ 64            ; + 0 pushes = 64, 16-aligned
-DEF_FUNC math_hypot, MHY_FRAME
+DEF_FUNC_LOCAL math_hypot, MHY_FRAME
     NO_KEYWORDS_RET "math.hypot() takes no keyword arguments", .mhy_fail
     mov [rbp - MHY_ARGS], rdi
     mov [rbp - MHY_N], rsi
@@ -3003,7 +3002,7 @@ MSP_Y     equ 120
 MSP_Z     equ 128
 MSP_KIND  equ 136
 MSP_FRAME equ 144           ; + 0 pushes = 144, 16-aligned
-DEF_FUNC math_sumprod, MSP_FRAME
+DEF_FUNC_LOCAL math_sumprod, MSP_FRAME
     cmp rsi, 2
     jne .msp_args
     mov [rbp - MSP_ARGS], rdi

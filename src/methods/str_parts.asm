@@ -798,7 +798,7 @@ END_FUNC str_method_splitlines
 ;;   rdx = its length in bytes
 ;; A malformed byte is passed through as itself, one byte wide: this is
 ;; decoding a str that is already valid, so the fallback is only a guard.
-DEF_FUNC_BARE trn_decode_cp
+DEF_FUNC_BARE_LOCAL trn_decode_cp
     movzx eax, byte [rdi]
     mov edx, 1
     cmp al, 0x80
@@ -860,7 +860,7 @@ END_FUNC trn_decode_cp
 
 ;; trn_encode_cp(rdi = code point, rsi = a buffer of at least 5 bytes)
 ;;   -> rax = how many bytes it wrote, NUL-terminated
-DEF_FUNC_BARE trn_encode_cp
+DEF_FUNC_BARE_LOCAL trn_encode_cp
     cmp rdi, 0x80
     jb .tec_one
     cmp rdi, 0x800
@@ -1598,7 +1598,7 @@ DEF_FUNC str_staticmethod_maketrans, SMT_FRAME
 END_FUNC str_staticmethod_maketrans
 
 ;; smt_is_str(rdi = a Value) -> eax = 1 when it is a str
-DEF_FUNC_BARE smt_is_str
+DEF_FUNC_BARE_LOCAL smt_is_str
     V_TEST_PTR rdi, rax
     ja .sis_no
     test rdi, rdi

@@ -218,7 +218,7 @@ END_FUNC sk_ret_int
 ;; ============================================================================
 SSF_S1    equ 24            ; spill slots, by nesting depth
 SSF_FRAME equ 32            ; 16 + 8 slots + 8 pad, + 2 pushes = 48, 16-aligned
-DEF_FUNC sock_socket_fn, SSF_FRAME
+DEF_FUNC_LOCAL sock_socket_fn, SSF_FRAME
     push rbx
     push r12
     cmp rsi, 3
@@ -263,7 +263,7 @@ END_FUNC sock_socket_fn
 ;; sock_close_fn(rdi=args, rsi=nargs) -> rax=None (0 on error)
 ;; _socketcore.close(fd) / dup(fd)
 ;; ============================================================================
-DEF_FUNC sock_close_fn, 16
+DEF_FUNC_LOCAL sock_close_fn, 16
     test rsi, rsi
     jz .sc_args
     mov rdi, [rdi]
@@ -284,7 +284,7 @@ DEF_FUNC sock_close_fn, 16
 END_FUNC sock_close_fn
 
 ;; sock_dup_fn(rdi=args, rsi=nargs) -> rax=int fd Value (0 on error)
-DEF_FUNC sock_dup_fn, 16
+DEF_FUNC_LOCAL sock_dup_fn, 16
     test rsi, rsi
     jz .sd_args
     mov rdi, [rdi]
@@ -361,7 +361,7 @@ DEF_FUNC_LOCAL sock_bind_like, SBL_FRAME
 END_FUNC sock_bind_like
 
 ;; sock_bind_fn(rdi=args, rsi=nargs) -> rax=None (0 on error)
-DEF_FUNC sock_bind_fn, 16
+DEF_FUNC_LOCAL sock_bind_fn, 16
     cmp rsi, 2
     jl .sb_args
     lea rdx, [rel sys_bind]
@@ -380,7 +380,7 @@ DEF_FUNC sock_bind_fn, 16
 END_FUNC sock_bind_fn
 
 ;; sock_connect_fn(rdi=args, rsi=nargs) -> rax=None (0 on error)
-DEF_FUNC sock_connect_fn, 16
+DEF_FUNC_LOCAL sock_connect_fn, 16
     cmp rsi, 2
     jl .sn_args
     lea rdx, [rel sys_connect]
@@ -399,7 +399,7 @@ DEF_FUNC sock_connect_fn, 16
 END_FUNC sock_connect_fn
 
 ;; sock_connect_ex_fn(rdi=args, rsi=nargs) -> rax=int errno Value (0 on error)
-DEF_FUNC sock_connect_ex_fn, 16
+DEF_FUNC_LOCAL sock_connect_ex_fn, 16
     cmp rsi, 2
     jl .sx_args
     lea rdx, [rel sys_connect]
@@ -427,7 +427,7 @@ END_FUNC sock_connect_ex_fn
 ;; ============================================================================
 SLF_S1    equ 16            ; spill slots, by nesting depth
 SLF_FRAME equ 24            ; 8 + 8 slots + 8 pad, + 1 push = 32, 16-aligned
-DEF_FUNC sock_listen_fn, SLF_FRAME
+DEF_FUNC_LOCAL sock_listen_fn, SLF_FRAME
     push rbx
     cmp rsi, 2
     jl .sl_args
@@ -462,7 +462,7 @@ END_FUNC sock_listen_fn
 ;; sock_shutdown_fn(rdi=args, rsi=nargs) -> rax=None (0 on error)
 SSH_S1   equ 16            ; spill slots, by nesting depth
 SSH_FRAME equ 24           ; 8 + 8 slots + 8 pad, + 1 push = 32, 16-aligned
-DEF_FUNC sock_shutdown_fn, SSH_FRAME
+DEF_FUNC_LOCAL sock_shutdown_fn, SSH_FRAME
     push rbx
     cmp rsi, 2
     jl .sh_args
@@ -502,7 +502,7 @@ SAC_FD    equ 16
 SAC_TUP   equ 24
 SAC_BUF   equ 32 + SOCKADDR_MAX
 SAC_FRAME equ ((SAC_BUF + 15) / 16) * 16           ; + 2 pushes = 16-aligned
-DEF_FUNC sock_accept_fn, SAC_FRAME
+DEF_FUNC_LOCAL sock_accept_fn, SAC_FRAME
     push rbx
     push r12
     test rsi, rsi
@@ -621,7 +621,7 @@ DEF_FUNC_LOCAL sock_name_like, SGN_FRAME
 END_FUNC sock_name_like
 
 ;; sock_getsockname_fn(rdi=args, rsi=nargs) -> rax=addr bytes (0 on error)
-DEF_FUNC sock_getsockname_fn, 16
+DEF_FUNC_LOCAL sock_getsockname_fn, 16
     test rsi, rsi
     jz .sgn_args
     lea rdx, [rel sys_getsockname]
@@ -635,7 +635,7 @@ DEF_FUNC sock_getsockname_fn, 16
 END_FUNC sock_getsockname_fn
 
 ;; sock_getpeername_fn(rdi=args, rsi=nargs) -> rax=addr bytes (0 on error)
-DEF_FUNC sock_getpeername_fn, 16
+DEF_FUNC_LOCAL sock_getpeername_fn, 16
     test rsi, rsi
     jz .sgp_args
     lea rdx, [rel sys_getpeername]
@@ -659,7 +659,7 @@ SSD_ALEN  equ 40
 SSD_BUF   equ 48 + SOCKADDR_MAX
 SSD_FRAME equ ((SSD_BUF + 15) / 16) * 16 + 8       ; + 1 push = 16-aligned
 SSD_NARGS equ SSD_FRAME     ; the argument count, in the pad word below SSD_BUF
-DEF_FUNC sock_send_fn, SSD_FRAME
+DEF_FUNC_LOCAL sock_send_fn, SSD_FRAME
     push rbx
     cmp rsi, 3
     jl .ssd_args
@@ -821,7 +821,7 @@ DEF_FUNC_LOCAL sock_recv_common, SRC_FRAME
 END_FUNC sock_recv_common
 
 ;; sock_recv_fn(rdi=args, rsi=nargs) -> rax=bytes (0 on error)
-DEF_FUNC sock_recv_fn, 16
+DEF_FUNC_LOCAL sock_recv_fn, 16
     cmp rsi, 3
     jl .sr_args
     xor edx, edx
@@ -850,7 +850,7 @@ SMG_LIST  equ 48
 SMG_MSG   equ 112                   ; 56-byte struct msghdr at [rbp-112..-57]
 SMG_ADDR  equ 112 + SOCKADDR_MAX    ; 128-byte sockaddr copy
 SMG_FRAME equ ((SMG_ADDR + 15) / 16) * 16 + 8   ; + 1 push = 16-aligned
-DEF_FUNC sock_sendmsg_fn, SMG_FRAME
+DEF_FUNC_LOCAL sock_sendmsg_fn, SMG_FRAME
     push rbx
     cmp rsi, 5
     jl .smg_args
@@ -1023,7 +1023,7 @@ RMG_BUFS  equ 120                   ; Py_buffer[n] array
 RMG_MSG   equ 176                   ; 56-byte struct msghdr at [rbp-176..-121]
 RMG_ADDR  equ 176 + SOCKADDR_MAX    ; 128-byte sockaddr buffer
 RMG_FRAME equ ((RMG_ADDR + 15) / 16) * 16 + 8   ; + 1 push = 16-aligned
-DEF_FUNC sock_recvmsg_fn, RMG_FRAME
+DEF_FUNC_LOCAL sock_recvmsg_fn, RMG_FRAME
     push rbx
     cmp rsi, 4
     jl .rmg_args
@@ -1317,7 +1317,7 @@ SRF_TUP   equ 48
 SRF_DATA  equ 56
 SRF_FROM  equ 64 + SOCKADDR_MAX
 SRF_FRAME equ ((SRF_FROM + 15) / 16) * 16 + 8      ; + 1 push = 16-aligned
-DEF_FUNC sock_recvfrom_fn, SRF_FRAME
+DEF_FUNC_LOCAL sock_recvfrom_fn, SRF_FRAME
     push rbx
     cmp rsi, 3
     jl .srf_args
@@ -1431,7 +1431,7 @@ SRI_N     equ 32
 SRI_BUF   equ 40
 SRI_VIEW  equ 136           ; Py_buffer (96 bytes) at [rbp-136..rbp-40]
 SRI_FRAME equ 136           ; + 1 push = 144, 16-aligned
-DEF_FUNC sock_recv_into_fn, SRI_FRAME
+DEF_FUNC_LOCAL sock_recv_into_fn, SRI_FRAME
     push rbx
     cmp rsi, 4
     jl .sri_args
@@ -1509,7 +1509,7 @@ SSO_NAME  equ 24
 SSO_LEN   equ 32
 SSO_BUF   equ 40 + 256
 SSO_FRAME equ ((SSO_BUF + 15) / 16) * 16 + 8       ; + 1 push = 16-aligned
-DEF_FUNC sock_setsockopt_fn, SSO_FRAME
+DEF_FUNC_LOCAL sock_setsockopt_fn, SSO_FRAME
     push rbx
     cmp rsi, 4
     jl .sso_args
@@ -1567,7 +1567,7 @@ SGO_NAME  equ 24
 SGO_LEN   equ 32
 SGO_BUF   equ 40 + 256
 SGO_FRAME equ ((SGO_BUF + 15) / 16) * 16 + 8       ; + 1 push = 16-aligned
-DEF_FUNC sock_getsockopt_fn, SGO_FRAME
+DEF_FUNC_LOCAL sock_getsockopt_fn, SGO_FRAME
     push rbx
     cmp rsi, 4
     jl .sgo_args
@@ -1627,7 +1627,7 @@ SSP_TUP   equ 16
 SSP_FAM   equ 24            ; family and type, held across the conversions
 SSP_TYPE  equ 32
 SSP_FRAME equ 40            ; + 1 push = 48, 16-aligned
-DEF_FUNC sock_socketpair_fn, SSP_FRAME
+DEF_FUNC_LOCAL sock_socketpair_fn, SSP_FRAME
     push rbx
     cmp rsi, 3
     jl .ssp_args
@@ -1688,7 +1688,7 @@ END_FUNC sock_socketpair_fn
 ;; ============================================================================
 SSBF_S1   equ 40            ; spill slots, by nesting depth
 SSBF_FRAME equ 48           ; 32 + 8 slots + 8 pad, + 2 pushes = 64, 16-aligned
-DEF_FUNC sock_set_blocking_fn, SSBF_FRAME
+DEF_FUNC_LOCAL sock_set_blocking_fn, SSBF_FRAME
     push rbx
     push r12
     cmp rsi, 2
@@ -1740,7 +1740,7 @@ DEF_FUNC sock_set_blocking_fn, SSBF_FRAME
 END_FUNC sock_set_blocking_fn
 
 ;; sock_get_blocking_fn(rdi=args, rsi=nargs) -> rax=bool Value (0 on error)
-DEF_FUNC sock_get_blocking_fn, 16
+DEF_FUNC_LOCAL sock_get_blocking_fn, 16
     test rsi, rsi
     jz .gbk_args
     mov rdi, [rdi]
@@ -1773,7 +1773,7 @@ END_FUNC sock_get_blocking_fn
 ;; ============================================================================
 SGH_BUF   equ 400
 SGH_FRAME equ 400
-DEF_FUNC sock_gethostname_fn, SGH_FRAME
+DEF_FUNC_LOCAL sock_gethostname_fn, SGH_FRAME
     mov rdi, rbp
     sub rdi, SGH_BUF
     call sys_uname
@@ -1806,7 +1806,7 @@ SPL_TMO   equ 32
 SPL_OUT   equ 40
 SPL_I     equ 48
 SPL_DEADLINE equ 56         ; monotonic ns at which the wait expires, or -1
-DEF_FUNC sock_poll_fn, 56
+DEF_FUNC_LOCAL sock_poll_fn, 56
     push rbx
     cmp rsi, 2
     jl .spl_args
@@ -1996,7 +1996,7 @@ END_FUNC sock_poll_fn
 extern sys_epoll_create1
 extern sys_epoll_ctl
 extern sys_epoll_wait
-DEF_FUNC sock_epoll_create_fn, 16       ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL sock_epoll_create_fn, 16       ; + 0 pushes = 16, 16-aligned
     test rsi, rsi
     jz .sec_noflags
     mov rdi, [rdi]
@@ -2033,7 +2033,7 @@ END_FUNC sock_epoll_create_fn
 SEC_EV    equ 16            ; the twelve-byte event, padded to the slot
 SEC_OP    equ 24            ; the op, held across the epfd conversion
 SEC_FRAME equ 40            ; + 1 push = 48, 16-aligned
-DEF_FUNC sock_epoll_ctl_fn, SEC_FRAME
+DEF_FUNC_LOCAL sock_epoll_ctl_fn, SEC_FRAME
     push rbx
     cmp rsi, 4
     jne .sctl_args
@@ -2095,7 +2095,7 @@ SEW_N     equ 48
 SEW_DEADLINE equ 56
 SEW_EPFD  equ 64
 SEW_FRAME equ 72            ; + 1 push = 80, 16-aligned
-DEF_FUNC sock_epoll_wait_fn, SEW_FRAME
+DEF_FUNC_LOCAL sock_epoll_wait_fn, SEW_FRAME
     push rbx
     cmp rsi, 3
     jne .sew_args

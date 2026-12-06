@@ -715,7 +715,7 @@ END_FUNC sre_state_reset_marks
 ;; Set a mark (group boundary) in the state.
 ;; ============================================================================
 SRE_MAX_MARKS equ 4096
-DEF_FUNC sre_state_set_mark, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL sre_state_set_mark, 8            ; 1 pushes, so rsp is 16-aligned
     ; rdi = state, rsi = mark_id, rdx = pos
     push rbx
     mov rbx, rdi
@@ -806,7 +806,7 @@ END_FUNC sre_state_set_mark
 ;; ============================================================================
 ;; sre_state_get_mark(SRE_State* state, i64 mark_id) -> i64 pos (-1 if unset)
 ;; ============================================================================
-DEF_FUNC_BARE sre_state_get_mark
+DEF_FUNC_BARE_LOCAL sre_state_get_mark
     ; rdi = state, rsi = mark_id
     cmp rsi, [rdi + SRE_State.marks_size]
     jge .unset
@@ -2518,7 +2518,7 @@ END_FUNC sre_match
 ;; sre_save_marks(SRE_State* state) -> void*
 ;; Save marks snapshot for backtracking. Returns malloc'd buffer.
 ;; ============================================================================
-DEF_FUNC sre_save_marks, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL sre_save_marks, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi               ; state
 
@@ -2568,7 +2568,7 @@ END_FUNC sre_save_marks
 ;; ============================================================================
 SRM_S1    equ 8             ; spill slots, by nesting depth
 SRM_FRAME equ 16            ; 0 + 16 slots, + 2 pushes = 32, 16-aligned
-DEF_FUNC sre_restore_marks, SRM_FRAME
+DEF_FUNC_LOCAL sre_restore_marks, SRM_FRAME
     push rbx
     push r12
     mov rbx, rsi               ; state

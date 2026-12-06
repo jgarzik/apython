@@ -47,7 +47,7 @@ section .text
 ;; poll_init() -> 0
 ;; Initialize poll backend.
 ;; ============================================================================
-DEF_FUNC poll_init
+DEF_FUNC_LOCAL poll_init
     mov r11, [gs:ThreadState.ts_eventloop]
     mov dword [r11 + EventLoopState.poll_nfds], 0
     mov r11, [gs:ThreadState.ts_eventloop]
@@ -156,7 +156,7 @@ END_FUNC poll_grow_fds
 ;; poll_teardown() -> void
 ;; Release tasks held by the poll arrays and timer heap.
 ;; ============================================================================
-DEF_FUNC poll_teardown
+DEF_FUNC_LOCAL poll_teardown
     push rbx
     push r12
     ; Release all tasks still held by the fd and timer arrays so tearing down a
@@ -233,7 +233,7 @@ END_FUNC get_monotonic_ns
 ;; ============================================================================
 PST_S1    equ 8             ; spill slots, by nesting depth
 PST_FRAME equ 16            ; 0 + 8 slots + 8 pad, + 2 pushes = 32, 16-aligned
-DEF_FUNC poll_submit_timeout, PST_FRAME
+DEF_FUNC_LOCAL poll_submit_timeout, PST_FRAME
     push rbx
     push r12
 
@@ -290,7 +290,7 @@ END_FUNC poll_submit_timeout
 ;; poll_submit_poll_fd(rdi=AsyncTask *task, esi=int fd, edx=int events) -> void
 ;; Add fd to pollfd array.
 ;; ============================================================================
-DEF_FUNC poll_submit_poll_fd
+DEF_FUNC_LOCAL poll_submit_poll_fd
     ; rdi = task, esi = fd, edx = events
     push rdi
     push rsi
@@ -339,7 +339,7 @@ END_FUNC poll_submit_poll_fd
 ;; poll_cancel_io(rdi=AsyncTask *task) -> void
 ;; Remove task from poll arrays and timer heap.
 ;; ============================================================================
-DEF_FUNC poll_cancel_io, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL poll_cancel_io, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi               ; task to cancel
 
@@ -448,7 +448,7 @@ END_FUNC poll_cancel_io
 ;; ============================================================================
 PWAD_S1   equ 16            ; spill slots, by nesting depth
 PWAD_FRAME equ 24           ; 8 + 8 slots + 8 pad, + 3 pushes = 48, 16-aligned
-DEF_FUNC poll_wait_and_drain, PWAD_FRAME
+DEF_FUNC_LOCAL poll_wait_and_drain, PWAD_FRAME
     push rbx
     push r12
     push r13

@@ -1041,7 +1041,7 @@ DR_DICT  equ 8
 DR_OLDE  equ 16
 DR_OLDN  equ 24
 DR_FRAME equ 32            ; + 4 pushes = 64, 16-aligned
-DEF_FUNC dict_resize_to, DR_FRAME
+DEF_FUNC_LOCAL dict_resize_to, DR_FRAME
     push rbx
     push r12
     push r13
@@ -1142,7 +1142,7 @@ END_FUNC dict_resize_to
 ;; that is mostly holes.  The floor matters because a dict growing away from
 ;; the shared empty table has capacity one, and doubling that is two.
 ;; ============================================================================
-DEF_FUNC_BARE dict_resize
+DEF_FUNC_BARE_LOCAL dict_resize
     mov rsi, [rdi + PyDictObject.capacity]
     mov rax, rsi
     shr rax, 1
@@ -1256,7 +1256,7 @@ END_FUNC dict_maybe_track
 ;; ABI: leaf
 ;; Clobbers: rax, rcx, rdx
 ;; ============================================================================
-DEF_FUNC_BARE dict_value_trackable
+DEF_FUNC_BARE_LOCAL dict_value_trackable
     xor eax, eax
     V_TEST_PTR rdi, rcx
     ja .dvt_no                  ; an immediate is not an object
@@ -2269,7 +2269,7 @@ END_FUNC dict_reversed
 ;; Like dict_iter_next but scans backwards (decrements index).
 ;; Fails: 0?
 ;; ============================================================================
-DEF_FUNC_BARE dict_rev_iter_next
+DEF_FUNC_BARE_LOCAL dict_rev_iter_next
     ; Mutation detection: lock underlying dict while scanning
     mov r11, [rdi + PyDictIterObject.it_dict]
     test r11, r11

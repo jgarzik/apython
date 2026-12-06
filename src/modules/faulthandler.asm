@@ -139,7 +139,7 @@ DEF_FUNC_LOCAL fh_update_hooks_locked
 END_FUNC fh_update_hooks_locked
 
 ;; fh_reraise(edi = signal) -> nothing, signal-safe
-DEF_FUNC_BARE fh_reraise
+DEF_FUNC_BARE_LOCAL fh_reraise
     mov edx, edi
     mov eax, FH_GETPID
     syscall

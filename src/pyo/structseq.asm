@@ -489,7 +489,7 @@ SSC_DICT  equ 64            ; optional 2nd arg: dict of tail fields, or 0
 SSC_DESC  equ 72            ; StructSeqDesc*
 SSC_FRAME equ 80            ; + 0 pushes = 80, 16-aligned
 
-DEF_FUNC structseq_type_new, SSC_FRAME
+DEF_FUNC_LOCAL structseq_type_new, SSC_FRAME
     mov [rbp - SSC_TYPE], rdi
     mov qword [rbp - SSC_DICT], 0
     test rdx, rdx
@@ -728,7 +728,7 @@ END_FUNC structseq_type_new
 ;; "os.terminal_size() takes a 2-sequence (3-sequence given)", or the "at
 ;; least" / "at most" wording where the field count and the sequence length
 ;; differ.
-DEF_FUNC structseq_set_length
+DEF_FUNC_LOCAL structseq_set_length
     push rbx
     push r12
     push r13

@@ -198,7 +198,7 @@ TMN_BUF   equ 24
 TMN_LEN   equ 32
 TMN_S1    equ 56            ; spill slots, by nesting depth
 TMN_FRAME equ 64            ; 48 + 8 slots + 8 pad, + 2 pushes = 80, 16-aligned
-DEF_FUNC type_mangle_name, TMN_FRAME
+DEF_FUNC_LOCAL type_mangle_name, TMN_FRAME
     push rbx
     push r12
     mov [rbp - TMN_NAME], rdi

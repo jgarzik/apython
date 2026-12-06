@@ -512,7 +512,7 @@ POP_NODE  equ 48
 POP_END   equ 56          ; the token cursor where the parameter itself ends
 POP_STAR  equ 64          ; packed TOK_POS of `*` in `*args: *Ts`
 POP_FRAME equ 72          ; + 3 pushes = 96, 16-aligned
-DEF_FUNC par_one_param, POP_FRAME
+DEF_FUNC_LOCAL par_one_param, POP_FRAME
     push rbx
     push r12
     push r13
@@ -643,7 +643,7 @@ END_FUNC par_one_param
 ;; list is not a lambda's.  par_params keeps the terminator in PP_CLOSE, and a
 ;; colon terminator means a lambda.
 ;; ============================================================================
-DEF_FUNC_BARE par_param_here
+DEF_FUNC_BARE_LOCAL par_param_here
     ; PP_CLOSE lives in the caller's frame; par_params passes it through rsi.
     jmp par_one_param
 END_FUNC par_param_here
@@ -1007,7 +1007,7 @@ PTP_ILINE equ 40          ; where the item itself starts: the '*' or the name
 PTP_N     equ 48          ; items so far, so that `[]` is rejected
 PTP_A     equ 56          ; the name's node, across the bound's parse
 PTP_FRAME equ 56          ; + 1 push = 64
-DEF_FUNC par_type_params, PTP_FRAME
+DEF_FUNC_LOCAL par_type_params, PTP_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - PTP_OUT], rsi

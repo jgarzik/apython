@@ -75,7 +75,7 @@ section .text
 ;; ============================================================================
 ;; value_selftest() -> rax: 0 on success, else the failing case id
 ;; ============================================================================
-DEF_FUNC value_selftest, 8            ; 5 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL value_selftest, 8            ; 5 pushes, so rsp is 16-aligned
     push rbx
     push r12
     push r13

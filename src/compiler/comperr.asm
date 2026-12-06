@@ -197,7 +197,7 @@ END_FUNC comp_attach_location
 ;;   -> rax = 0-based Unicode code-point column
 ;; Counts UTF-8 non-continuation bytes in line_str[0 .. min(byte_col, ob_size)).
 ;; ============================================================================
-DEF_FUNC_BARE comp_byte_to_char_col
+DEF_FUNC_BARE_LOCAL comp_byte_to_char_col
     test rdi, rdi
     jz .cbtc_raw
     mov rcx, [rdi + PyStrObject.ob_size]
@@ -237,7 +237,7 @@ END_FUNC comp_byte_to_char_col
 LT_LINE  equ 16
 LT_START equ 32
 LT_FRAME equ 40           ; + 1 push = 48
-DEF_FUNC comp_line_text, LT_FRAME
+DEF_FUNC_LOCAL comp_line_text, LT_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - LT_LINE], rsi
@@ -628,8 +628,7 @@ END_FUNC comp_msg_ucode
 ;; character: `invalid non-UTF-8 byte 0xe9`.  comp_msg_ucode is the other
 ;; spelling, uppercase and at least four digits, for a code point.
 ;; ============================================================================
-global comp_msg_hex2
-DEF_FUNC_BARE comp_msg_hex2
+DEF_FUNC_BARE_LOCAL comp_msg_hex2
     mov ecx, 4
 .cmh_emit:
     mov eax, esi
@@ -870,8 +869,7 @@ END_FUNC comp_emit_warnings
 ;; main flushes it once the interpreter is up.  The filename is kept alive
 ;; because the Comp that owned it is freed on the way out.
 ;; ============================================================================
-global comp_defer_warnings
-DEF_FUNC_BARE comp_defer_warnings
+DEF_FUNC_BARE_LOCAL comp_defer_warnings
     push rbx
     mov rbx, rdi
     mov ecx, [rbx + Comp.warn_n]

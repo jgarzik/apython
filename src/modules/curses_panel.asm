@@ -142,7 +142,7 @@ END_FUNC cp_find_panel
 ;; cp_unlink(rdi = PyCursesPanelObject*) -> void
 ;; Removes panel from the live panel doubly-linked list.
 ;; ============================================================================
-DEF_FUNC_BARE cp_unlink
+DEF_FUNC_BARE_LOCAL cp_unlink
     mov rax, [rdi + PAN_PREV]
     mov rcx, [rdi + PAN_NEXT]
     test rax, rax

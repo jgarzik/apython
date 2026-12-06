@@ -958,7 +958,7 @@ END_FUNC memoryview_decode_ptr
 ;;
 ;; The magnitude is at least 2**63, so it is a 1-limb positive heap integer.
 ;; ============================================================================
-DEF_FUNC_BARE mv_value_from_u64
+DEF_FUNC_BARE_LOCAL mv_value_from_u64
     xor esi, esi
     xor edx, edx
     extern int_from_sm2
@@ -975,7 +975,7 @@ END_FUNC mv_value_from_u64
 ;; ============================================================================
 ;; memoryview_hash(rdi = self) -> rax = the hash
 ;; Fails: -1
-DEF_FUNC memoryview_hash, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL memoryview_hash, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
     ; A cached hash survives release(), matching CPython's memory_hash.
@@ -1065,7 +1065,7 @@ MRC_TL    equ 24             ; the temporaries, to release
 MRC_TR    equ 32
 MRC_OP    equ 40
 MRC_FRAME equ 48            ; 40 used + 8 pad = 48, 16-aligned
-DEF_FUNC memoryview_richcompare, MRC_FRAME
+DEF_FUNC_LOCAL memoryview_richcompare, MRC_FRAME
     ; Memoryviews only support == and !=; ordering ops return NotImplemented.
     cmp edx, PY_EQ
     je .mrc_eqne
@@ -1356,7 +1356,7 @@ END_FUNC memoryview_getattr
 ;; tp_repr was 0, so printing one reached obj_repr's fallback and raised
 ;; "build_string expects str".
 ;; ============================================================================
-DEF_FUNC memoryview_repr
+DEF_FUNC_LOCAL memoryview_repr
     test qword [rdi + PyMemoryViewObject.mv_flags], MV_FLAG_RELEASED
     jnz .mvr_released
     CSTRING rdi, "<memory>"
@@ -1674,7 +1674,7 @@ END_FUNC memoryview_method_tolist
 ;; ============================================================================
 ;; memoryview_tp_iter(rdi = self) -> rax = a new iterator
 ;; Fails: 0
-DEF_FUNC memoryview_tp_iter, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL memoryview_tp_iter, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
     MV_LIVE_OR rbx, .mvi_released
@@ -1758,7 +1758,7 @@ END_FUNC memoryview_method_hex
 ;; memoryview_method_hex_self(rdi = the view, rsi = the extra arguments,
 ;;   rdx = how many) -> rax = a str
 ;; Fails: 0
-DEF_FUNC memoryview_method_hex_self, MVH_FRAME
+DEF_FUNC_LOCAL memoryview_method_hex_self, MVH_FRAME
     ; rdi = the memoryview, rsi = the arguments beyond self, rdx = how many.
     mov [rbp - MVH_NARGS], rdx
     xor eax, eax
@@ -1872,7 +1872,7 @@ MS_IDX   equ 56             ; an int key, across memoryview_nitems
 MS_FRAME equ 64             ; + 0 pushes = 64, 16-aligned
 ;; memoryview_subscript(rdi = self, rsi = key Value) -> rax = an item Value or a new view
 ;; Fails: 0
-DEF_FUNC memoryview_subscript, MS_FRAME
+DEF_FUNC_LOCAL memoryview_subscript, MS_FRAME
     mov [rbp - MS_OBJ], rdi
     MV_LIVE_OR rdi, .ms_released
     mov [rbp - MS_KEY], rsi
@@ -2045,7 +2045,7 @@ section .text
 ;; ============================================================================
 ;; memoryview_nitems(rdi = self) -> rax = the length in ITEMS
 ;; ============================================================================
-DEF_FUNC_BARE memoryview_nitems
+DEF_FUNC_BARE_LOCAL memoryview_nitems
     mov rax, [rdi + PyMemoryViewObject.mv_len]
     mov r8, [rdi + PyMemoryViewObject.mv_itemsize]
     cmp r8, 1
@@ -2312,7 +2312,7 @@ MA_FRAME  equ 176           ; + 0 pushes = 176, 16-aligned
 
 ;; memoryview_ass_subscript(rdi = self, rsi = key Value, rdx = value Value) -> rax = 0 / -1
 ;; Fails: -1
-DEF_FUNC memoryview_ass_subscript, MA_FRAME
+DEF_FUNC_LOCAL memoryview_ass_subscript, MA_FRAME
     mov [rbp - MA_OBJ], rdi
     mov [rbp - MA_KEY], rsi
     mov [rbp - MA_VAL], rdx
@@ -2530,7 +2530,7 @@ END_FUNC memoryview_ass_subscript
 ;; bytes; and a released view answers no questions at all.
 ;; memoryview_len(rdi = self) -> rax = the length in items
 ;; Fails: -1
-DEF_FUNC memoryview_len
+DEF_FUNC_LOCAL memoryview_len
     OBJ_LOCK rdi
     MV_LIVE_OR rdi, .ml_unlock_released
     cmp qword [rdi + PyMemoryViewObject.mv_ndim], 0
@@ -2840,7 +2840,7 @@ section .text
 ;; ============================================================================
 ;; mv_f16_to_f64(edi = uint16_t binary16) -> rax = IEEE-754 binary64 bit pattern
 ;; ============================================================================
-DEF_FUNC_BARE mv_f16_to_f64
+DEF_FUNC_BARE_LOCAL mv_f16_to_f64
     movzx eax, di
     mov r8d, eax
     shr r8d, 15
@@ -2898,7 +2898,7 @@ END_FUNC mv_f16_to_f64
 ;; mv_f64_to_f16(rdi = IEEE-754 binary64 bit pattern) -> eax = uint16_t or -1
 ;; Fails: -1 (overflow for finite float >= 65520.0)
 ;; ============================================================================
-DEF_FUNC_BARE mv_f64_to_f16
+DEF_FUNC_BARE_LOCAL mv_f64_to_f16
     mov rax, rdi
     shr rax, 48
     and eax, 0x8000             ; r8d = sign16 (bit 15)

@@ -273,7 +273,7 @@ END_FUNC islice_tp_new
 ;; ============================================================================
 ;; islice_iter_self(rdi = self) -> self (INCREFed)
 ;; ============================================================================
-DEF_FUNC_BARE islice_iter_self
+DEF_FUNC_BARE_LOCAL islice_iter_self
     INCREF rdi
     mov rax, rdi
     ret

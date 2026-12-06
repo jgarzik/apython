@@ -73,7 +73,7 @@ section .text
 section .bss
 section .text
 ;; ci_unsupported(rdi = prefix C-str, esi = selector) -> does not return
-DEF_FUNC_BARE ci_unsupported
+DEF_FUNC_BARE_LOCAL ci_unsupported
     TS_LEA r9, ts_errbuf
 .cu_copy:
     mov al, [rdi]

@@ -106,7 +106,7 @@ END_FUNC opt_clear_exc
 ;; Returns the numeric method table only for built-in numeric literal types
 ;; (int, bool, float, complex).
 ;; ============================================================================
-DEF_FUNC_BARE opt_num_methods
+DEF_FUNC_BARE_LOCAL opt_num_methods
     V_IS_INT rdi, rcx
     jae .is_int
     V_IS_FLOAT rdi, rcx
@@ -143,7 +143,7 @@ END_FUNC opt_num_methods
 ;; ============================================================================
 ;; opt_is_int_like(rdi = Value v) -> eax = 1 if int or bool, else 0
 ;; ============================================================================
-DEF_FUNC_BARE opt_is_int_like
+DEF_FUNC_BARE_LOCAL opt_is_int_like
     V_IS_INT rdi, rcx
     jae .yes
     V_TEST_PTR rdi, rcx
@@ -211,7 +211,7 @@ END_FUNC opt_val_to_i64
 ;; ============================================================================
 ;; opt_i64_bitlen(rdi = int64_t x) -> eax = bit_length(|x|) (0..64)
 ;; ============================================================================
-DEF_FUNC_BARE opt_i64_bitlen
+DEF_FUNC_BARE_LOCAL opt_i64_bitlen
     mov rax, rdi
     test rax, rax
     jz .zero
@@ -234,7 +234,7 @@ END_FUNC opt_i64_bitlen
 ;; opt_int_within_cap(rdi = Value v) -> eax = 1 if non-int or <=128-bit int
 ;; Prevents compile-time blowup on huge integer literals.
 ;; ============================================================================
-DEF_FUNC_BARE opt_int_within_cap
+DEF_FUNC_BARE_LOCAL opt_int_within_cap
     V_IS_INT rdi, rcx
     jae .ok
     V_TEST_PTR rdi, rcx
@@ -562,7 +562,7 @@ END_FUNC opt_fold_unaryop
 ;; ============================================================================
 ;; opt_seq_kind(rdi = Value v) -> eax = 1 str, 2 bytes, 3 tuple, 0 other
 ;; ============================================================================
-DEF_FUNC_BARE opt_seq_kind
+DEF_FUNC_BARE_LOCAL opt_seq_kind
     V_TEST_PTR rdi, rcx
     ja .none
     test rdi, rdi

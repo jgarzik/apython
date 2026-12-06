@@ -34,14 +34,9 @@ extern set_exception
 extern set_type_error_counted
 
 global method_new
-global method_new_exact
-global method_wrapper_new
 global method_wrapper_type
 global method_wrapper_getattr
-global method_construct
 global method_type
-global method_traverse
-global method_clear
 
 section .text
 
@@ -78,7 +73,7 @@ END_FUNC method_new
 ;; ============================================================================
 MNE_RES   equ 8             ; the new method, across the increfs
 MNE_FRAME equ 16            ; + 2 pushes = 32, 16-aligned
-DEF_FUNC method_new_exact, MNE_FRAME
+DEF_FUNC_LOCAL method_new_exact, MNE_FRAME
     push rbx
     push r12
 
@@ -118,7 +113,7 @@ END_FUNC method_new_exact
 ;; ============================================================================
 MWN_RES   equ 8             ; the new method-wrapper, across the increfs
 MWN_FRAME equ 16            ; + 2 pushes = 32, 16-aligned
-DEF_FUNC method_wrapper_new, MWN_FRAME
+DEF_FUNC_LOCAL method_wrapper_new, MWN_FRAME
     push rbx
     push r12
 
@@ -162,7 +157,7 @@ END_FUNC method_wrapper_new
 ;; ============================================================================
 MTN_NARGS equ 8
 MTN_FRAME equ 24            ; + 1 push, 16-aligned
-DEF_FUNC method_construct, MTN_FRAME
+DEF_FUNC_LOCAL method_construct, MTN_FRAME
     push rbx
     mov rbx, rsi                ; args
     mov [rbp - MTN_NARGS], rdx
@@ -811,7 +806,7 @@ MRC_LEFT  equ 8
 MRC_RIGHT equ 16
 MRC_OP    equ 24
 MRC_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
-DEF_FUNC method_richcompare, MRC_FRAME
+DEF_FUNC_LOCAL method_richcompare, MRC_FRAME
     mov [rbp - MRC_LEFT], rdi
     mov [rbp - MRC_RIGHT], rsi
     mov [rbp - MRC_OP], rdx
@@ -895,7 +890,7 @@ END_FUNC method_richcompare
 ;; perfectly good receiver, and `hash(u.m)` answers in CPython where hashing
 ;; the receiver properly would raise.  object_hash is that address hash.
 ;; ============================================================================
-DEF_FUNC method_hash, 16    ; + 2 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL method_hash, 16    ; + 2 pushes = 32, 16-aligned
     push rbx
     push r12
     mov rbx, rdi
@@ -1121,7 +1116,7 @@ END_FUNC method_wrapper_getattr
 ;; ============================================================================
 ;; method_traverse(rdi = PyMethodObject*, r14 = visitproc) -> void
 ;; ============================================================================
-DEF_FUNC method_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
+DEF_FUNC_LOCAL method_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
     mov rbx, rdi
 
@@ -1138,7 +1133,7 @@ END_FUNC method_traverse
 ;; ============================================================================
 ;; method_clear(rdi = PyMethodObject*) -> void
 ;; ============================================================================
-DEF_FUNC method_clear, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL method_clear, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
 

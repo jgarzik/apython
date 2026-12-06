@@ -99,7 +99,7 @@ section .text
 SN_OUT   equ 8
 SN_DST   equ 16
 SN_FRAME equ 24          ; + 3 pushes = 48
-DEF_FUNC comp_src_normalize, SN_FRAME
+DEF_FUNC_LOCAL comp_src_normalize, SN_FRAME
     push rbx
     push r12
     push r13
@@ -741,7 +741,7 @@ PFT_MARK  equ 16
 PFT_RET   equ 24
 PFT_LINE  equ 32
 PFT_FRAME equ 40            ; + 2 pushes = 56... one word more to land right
-DEF_FUNC par_func_type_root, 48         ; + 2 pushes = 64, 16-aligned
+DEF_FUNC_LOCAL par_func_type_root, 48         ; + 2 pushes = 64, 16-aligned
     push rbx
     push r12
     mov rbx, rdi
@@ -1408,7 +1408,7 @@ END_FUNC compile_source_ex
 ;; Wraps cg_unit_init, interning the code object's name.  The unit borrows the
 ;; filename from the caller and owns the name it makes here.
 ;; ============================================================================
-DEF_FUNC cs_unit_setup, 16      ; + 2 pushes = 32
+DEF_FUNC_LOCAL cs_unit_setup, 16      ; + 2 pushes = 32
     push rbx
     push r12
     mov rbx, rdi
@@ -1429,7 +1429,7 @@ END_FUNC cs_unit_setup
 ;; cs_return_none(rdi = CompUnit *u, esi = uint32_t root) -> nothing
 ;; The implicit `return None` every module body ends with.
 ;; ============================================================================
-DEF_FUNC cs_return_none, 8
+DEF_FUNC_LOCAL cs_return_none, 8
     push rbx
     mov rbx, rdi
     ; No INCREF: cg_const stores a borrowed reference and
@@ -1969,7 +1969,6 @@ extern sys_read
 
 global code_from_path
 global path_is_source
-global src_read_file
 
 STAT_SIZE    equ 144
 PYC_MAGIC    equ 0x0a0d0dcb     ; 3531 and \r\n, as marshal.asm checks it
@@ -2012,7 +2011,7 @@ SR_BUF   equ 40
 SR_GOT   equ 48
 SR_STAT  equ 56 + STAT_SIZE
 SR_FRAME equ ((SR_STAT + 15) / 16) * 16 + 8      ; + 1 push = 16-aligned
-DEF_FUNC src_read_file, SR_FRAME
+DEF_FUNC_LOCAL src_read_file, SR_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - SR_OUT], rsi
@@ -2104,7 +2103,7 @@ PIP_PATH  equ 8
 PIP_FD    equ 16
 PIP_BUF   equ 24
 PIP_FRAME equ 32
-DEF_FUNC path_is_pyc, PIP_FRAME
+DEF_FUNC_LOCAL path_is_pyc, PIP_FRAME
     mov [rbp - PIP_PATH], rdi
     call ap_strlen
     mov rcx, [rbp - PIP_PATH]
@@ -2302,7 +2301,7 @@ NS_LOC    equ 32
 NS_OWNLOC equ 40
 NS_TMP    equ 48         ; a temporary held across a call
 NS_FRAME  equ 56         ; + 1 push = 64, 16-aligned
-DEF_FUNC ev_resolve_ns, NS_FRAME
+DEF_FUNC_LOCAL ev_resolve_ns, NS_FRAME
     push rbx
     mov qword [rbp - NS_OWNLOC], 0
     mov [rbp - NS_ARGS], rdi
@@ -2424,7 +2423,7 @@ END_FUNC ev_resolve_ns
 ;; value that ends up there is also what the frame gets, so honouring it costs
 ;; nothing and is what makes a restricted namespace actually restricted.
 ;; ============================================================================
-DEF_FUNC ev_inject_builtins, 16 ; + 2 pushes = 32
+DEF_FUNC_LOCAL ev_inject_builtins, 16 ; + 2 pushes = 32
     push rbx
     push r12
     mov rbx, rdi
@@ -2509,7 +2508,7 @@ RC_FRAME_P equ 16
 RC_RET   equ 24
 RC_FUNC  equ 32
 RC_FRAME equ 40          ; + 1 push = 48
-DEF_FUNC ev_run_code, RC_FRAME
+DEF_FUNC_LOCAL ev_run_code, RC_FRAME
     push rbx
     mov [rbp - RC_CODE], rdi
     mov qword [rbp - RC_FUNC], 0
@@ -2612,7 +2611,7 @@ END_FUNC comp_note_caller_future
 
 ;; comp_take_future(rdi = Comp*) -> void
 ;; Consume the flags for this compile before parsing can re-enter Python.
-DEF_FUNC_BARE comp_take_future
+DEF_FUNC_BARE_LOCAL comp_take_future
     mov rax, [gs:ThreadState.comp_inherit_future]
     mov qword [gs:ThreadState.comp_inherit_future], 0
     mov ecx, eax

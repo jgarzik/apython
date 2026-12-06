@@ -123,7 +123,7 @@ END_FUNC dict_view_dealloc
 ;; dict_view_len(rdi=view) -> i64
 ;; Returns the number of items in the underlying dict.
 ;; ============================================================================
-DEF_FUNC_BARE dict_view_len
+DEF_FUNC_BARE_LOCAL dict_view_len
     mov rax, [rdi + PyDictViewObject.dv_dict]
     mov rax, [rax + PyDictObject.ob_size]
     ret
@@ -135,7 +135,7 @@ END_FUNC dict_view_len
 ;; ============================================================================
 DVI_RES   equ 8             ; the new iterator
 DVI_FRAME equ 16            ; + 2 pushes = 32, 16-aligned
-DEF_FUNC dict_view_iter, DVI_FRAME
+DEF_FUNC_LOCAL dict_view_iter, DVI_FRAME
     push rbx
     push r12
 
@@ -197,7 +197,7 @@ DVR_TEXT  equ 24
 DVR_RES   equ 32            ; the str being built
 DVR_FRAME equ 32            ; + 2 pushes = 48, 16-aligned
 
-DEF_FUNC dict_view_repr, DVR_FRAME
+DEF_FUNC_LOCAL dict_view_repr, DVR_FRAME
     push rbx
     push r12
     mov [rbp - DVR_VIEW], rdi
@@ -339,7 +339,7 @@ END_FUNC dict_view_repr
 ;;
 ;; `k in d.keys()` is `k in d`, so this is a tail jump and nothing else.
 ;; ============================================================================
-DEF_FUNC_BARE dict_keys_view_contains
+DEF_FUNC_BARE_LOCAL dict_keys_view_contains
     mov rdi, [rdi + PyDictViewObject.dv_dict]
     jmp dict_contains           ; (rdi=dict, rsi=key Value)
 END_FUNC dict_keys_view_contains
@@ -363,7 +363,7 @@ END_FUNC dict_keys_view_contains
 ;; being asked first.
 ;; Fails: -1
 ;; ============================================================================
-DEF_FUNC dict_items_view_contains, 8    ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL dict_items_view_contains, 8    ; + 1 push = 16, 16-aligned
     push rbx
 
     V_TEST_PTR rsi, rax
@@ -525,7 +525,7 @@ DEF_VIEW_BINOP nb_xor, NB_XOR
 ;; dvr_len(rdi = a set, a frozenset or a keys/items view) -> rax = its length
 ;; Fails: -1
 ;; ============================================================================
-DEF_FUNC_BARE dvr_len
+DEF_FUNC_BARE_LOCAL dvr_len
     mov rax, [rdi + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_as_sequence]
     mov rax, [rax + PySequenceMethods.sq_length]

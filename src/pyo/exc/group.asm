@@ -592,7 +592,7 @@ END_FUNC eg_clear
 EST_MSG   equ 8
 EST_BUF   equ 16
 EST_FRAME equ 24            ; + 1 push = 32, 16-aligned
-DEF_FUNC eg_str, EST_FRAME
+DEF_FUNC_LOCAL eg_str, EST_FRAME
     push rbx
     mov rbx, rdi
 
@@ -683,7 +683,7 @@ EST2_SELF  equ 16
 EST2_VAL   equ 24
 EST2_TAG   equ 32
 EST2_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
-DEF_FUNC eg_setattr, EST2_FRAME
+DEF_FUNC_LOCAL eg_setattr, EST2_FRAME
     mov [rbp - EST2_SELF], rdi
     mov [rbp - EST2_NAME], rsi
     mov [rbp - EST2_VAL], rdx

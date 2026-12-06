@@ -711,7 +711,7 @@ DEF_FUNC_LOCAL oserror_written_set, 8
 END_FUNC oserror_written_set
 
 ;; oserror_written_missing() -> 0 with AttributeError pending
-DEF_FUNC_BARE oserror_written_missing
+DEF_FUNC_BARE_LOCAL oserror_written_missing
     extern exc_AttributeError_type
     lea rdi, [rel exc_AttributeError_type]
     lea rsi, [rel oserror_n_written]

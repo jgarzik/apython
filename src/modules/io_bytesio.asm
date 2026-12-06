@@ -83,7 +83,6 @@ extern im_n_writable
 extern im_n_write
 
 global bytesio_check
-global io_make_bytesio
 global im_n_BytesIO
 global im_n_flush
 
@@ -284,7 +283,7 @@ BI_ARG    equ 16
 BI_VIEW   equ 112           ; Py_buffer (96 bytes) at [rbp-112..rbp-16]
 BI_FRAME  equ 112           ; + 0 pushes = 112, 16-aligned
 
-DEF_FUNC bytesio_init_fn, BI_FRAME
+DEF_FUNC_LOCAL bytesio_init_fn, BI_FRAME
     mov rax, [gs:ThreadState.kw_names_pending]
     mov qword [gs:ThreadState.kw_names_pending], 0
     test rsi, rsi
@@ -414,7 +413,7 @@ BR_SELF   equ 8
 BR_SIZE   equ 16
 BR_FRAME  equ 16            ; + 0 pushes = 16
 
-DEF_FUNC bytesio_read_fn, BR_FRAME
+DEF_FUNC_LOCAL bytesio_read_fn, BR_FRAME
     test rsi, rsi
     jz .br_argerr
     mov rax, [rdi]
@@ -471,7 +470,7 @@ END_FUNC bytesio_read_fn
 ;; BytesIO.readline(size=-1) -- up to and including the newline
 ;; bytesio_readline_fn(rdi = args, rsi = nargs) -> rax = bytes (rdx = heap ptr) or 0
 ;; ============================================================================
-DEF_FUNC bytesio_readline_fn, BR_FRAME
+DEF_FUNC_LOCAL bytesio_readline_fn, BR_FRAME
     test rsi, rsi
     jz .brl_argerr
     mov rax, [rdi]
@@ -539,7 +538,7 @@ BRI_N     equ 16
 BRI_VIEW  equ 112           ; Py_buffer (96 bytes) at [rbp-112..rbp-16]
 BRI_FRAME equ 112           ; + 0 pushes = 112, 16-aligned
 
-DEF_FUNC bytesio_readinto_fn, BRI_FRAME
+DEF_FUNC_LOCAL bytesio_readinto_fn, BRI_FRAME
     cmp rsi, 2
     jl .bri_argerr
     mov rax, [rdi]
@@ -602,7 +601,7 @@ BW_LEN    equ 24
 BW_VIEW   equ 120           ; Py_buffer (96 bytes) at [rbp-120..rbp-24]
 BW_FRAME  equ 128           ; + 0 pushes = 128, 16-aligned
 
-DEF_FUNC bytesio_write_fn, BW_FRAME
+DEF_FUNC_LOCAL bytesio_write_fn, BW_FRAME
     cmp rsi, 2
     jl .bw_argerr
     mov rax, [rdi]
@@ -716,7 +715,7 @@ BS_NARGS  equ 32
 BS_WHENCE equ 40
 BS_FRAME  equ 48            ; + 0 pushes = 48, 16-aligned
 
-DEF_FUNC bytesio_seek_fn, BS_FRAME
+DEF_FUNC_LOCAL bytesio_seek_fn, BS_FRAME
     cmp rsi, 2
     jl .bs_argerr
     mov rax, [rdi]
@@ -806,7 +805,7 @@ DEF_FUNC bytesio_seek_fn, BS_FRAME
 END_FUNC bytesio_seek_fn
 
 ;; bytesio_tell_fn(rdi = args, rsi = nargs) -> rax = int Value or 0
-DEF_FUNC bytesio_tell_fn
+DEF_FUNC_LOCAL bytesio_tell_fn
     test rsi, rsi
     jz .bt_argerr
     mov rdi, [rdi]
@@ -830,7 +829,7 @@ BTR_SELF  equ 8
 BTR_SIZE  equ 16
 BTR_FRAME equ 32            ; + 0 pushes = 32
 
-DEF_FUNC bytesio_truncate_fn, BTR_FRAME
+DEF_FUNC_LOCAL bytesio_truncate_fn, BTR_FRAME
     test rsi, rsi
     jz .btr_argerr
     mov rax, [rdi]
@@ -899,7 +898,7 @@ DEF_FUNC bytesio_truncate_fn, BTR_FRAME
 END_FUNC bytesio_truncate_fn
 
 ;; bytesio_getvalue_fn(rdi = args, rsi = nargs) -> rax = bytes (rdx = heap ptr) or 0
-DEF_FUNC bytesio_getvalue_fn
+DEF_FUNC_LOCAL bytesio_getvalue_fn
     test rsi, rsi
     jz .bg_argerr
     push rbx
@@ -934,7 +933,7 @@ END_FUNC bytesio_getvalue_fn
 ;; bytesio_getbuffer_fn(rdi = args, rsi = nargs) -> rax = memoryview or 0
 ;; Wraps self in a _BytesIOBuffer proxy exporting PyBufferProcs and returns
 ;; memoryview(proxy).
-DEF_FUNC bytesio_getbuffer_fn, 8 ; + 1 push (rbx) = 16, 16-aligned
+DEF_FUNC_LOCAL bytesio_getbuffer_fn, 8 ; + 1 push (rbx) = 16, 16-aligned
     push rbx
     cmp rsi, 1
     jne .bgb_argerr
@@ -978,7 +977,7 @@ END_FUNC bytesio_getbuffer_fn
 ;; BytesIO.close and the predicates.  close frees the storage, which is what
 ;; makes getvalue() after close a ValueError rather than an empty answer.
 ;; ============================================================================
-DEF_FUNC bytesio_close_fn
+DEF_FUNC_LOCAL bytesio_close_fn
     test rsi, rsi
     jz .bc_argerr
     mov rdi, [rdi]
@@ -1018,7 +1017,7 @@ DEF_FUNC bytesio_close_fn
 END_FUNC bytesio_close_fn
 
 ;; bytesio_closed_get_fn(rdi = args, rsi = nargs) -> rax = bool (rdx = heap ptr) or 0
-DEF_FUNC bytesio_closed_get_fn
+DEF_FUNC_LOCAL bytesio_closed_get_fn
     test rsi, rsi
     jz .bcg_argerr
     mov rdi, [rdi]
@@ -1044,7 +1043,7 @@ END_FUNC bytesio_closed_get_fn
 ;; A BytesIO is readable, writable and seekable whenever it is open, so the
 ;; three predicates differ only in nothing at all -- but each still has to
 ;; raise on a closed buffer, which is why they are not one function.
-DEF_FUNC bytesio_true_fn
+DEF_FUNC_LOCAL bytesio_true_fn
     test rsi, rsi
     jz .btf_argerr
     mov rdi, [rdi]
@@ -1063,7 +1062,7 @@ DEF_FUNC bytesio_true_fn
 END_FUNC bytesio_true_fn
 
 ;; bytesio_enter_fn(rdi = args, rsi = nargs) -> rax = self (rdx = heap ptr) or 0
-DEF_FUNC bytesio_enter_fn
+DEF_FUNC_LOCAL bytesio_enter_fn
     test rsi, rsi
     jz .ben_argerr
     mov rdi, [rdi]
@@ -1082,7 +1081,7 @@ DEF_FUNC bytesio_enter_fn
 END_FUNC bytesio_enter_fn
 
 ;; bytesio_exit_fn(rdi = args, rsi = nargs) -> rax = None (rdx = heap ptr) or 0
-DEF_FUNC bytesio_exit_fn
+DEF_FUNC_LOCAL bytesio_exit_fn
     test rsi, rsi
     jz .bex_argerr
     mov esi, 1
@@ -1102,7 +1101,7 @@ END_FUNC bytesio_exit_fn
 ;; Iteration: `for line in BytesIO(...)`.  The object is its own iterator, as
 ;; every file object in Python is.
 ;; ============================================================================
-DEF_FUNC bytesio_iter_fn
+DEF_FUNC_LOCAL bytesio_iter_fn
     test rsi, rsi
     jz .bit_argerr
     mov rdi, [rdi]
@@ -1122,7 +1121,7 @@ END_FUNC bytesio_iter_fn
 
 ;; bytesio_next_fn(rdi = args, rsi = nargs) -> rax = bytes (rdx = heap ptr) or 0
 BNX_FRAME equ 8             ; + 1 push = 16, 16-aligned
-DEF_FUNC bytesio_next_fn, BNX_FRAME
+DEF_FUNC_LOCAL bytesio_next_fn, BNX_FRAME
     push rbx
     test rsi, rsi
     jz .bnx_argerr
@@ -1328,7 +1327,7 @@ section .text
 ;; bytesio_traverse(rdi = self, r14 = visitor) -> rax = 0
 ;; BytesIO holds no objects at all past the dict -- the buffer is raw memory --
 ;; so its traverse is the dict and nothing more.
-DEF_FUNC bytesio_traverse
+DEF_FUNC_LOCAL bytesio_traverse
     mov rdi, [rdi + PyBytesIOObject.inst_dict]
     VISIT_PTR rdi
     xor eax, eax
@@ -1337,7 +1336,7 @@ DEF_FUNC bytesio_traverse
 END_FUNC bytesio_traverse
 
 ;; bytesio_clear(rdi = self) -> rax = 0
-DEF_FUNC bytesio_clear, 8            ; 1 push, so rsp is 16-aligned
+DEF_FUNC_LOCAL bytesio_clear, 8            ; 1 push, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
     mov rdi, [rbx + PyBytesIOObject.inst_dict]
@@ -1635,7 +1634,7 @@ MBI_MOD   equ 32            ; the "__module__" key, held across the next calls
 MBI_ATTR  equ 40            ; its value
 MBI_FRAME equ 40            ; + 1 push = 48, 16-aligned
 
-DEF_FUNC_LOCAL io_make_bytesio, MBI_FRAME
+DEF_FUNC io_make_bytesio, MBI_FRAME
     push rbx
     call io_bases1
     mov [rbp - MBI_BASES], rax

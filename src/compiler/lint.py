@@ -73,7 +73,7 @@ def check_tailjumps(files):
     for p in files:
         s = open(p).read()
         srcs[p] = s
-        all_defs.update(re.findall(r'^DEF_FUNC(?:_BARE|_LOCAL)?\s+(\w+)\b', s, re.M))
+        all_defs.update(re.findall(r'^DEF_FUNC(?:_BARE_LOCAL|_BARE|_LOCAL)?\s+(\w+)\b', s, re.M))
     bad = []
     for path in files:
         src = srcs[path]
@@ -150,7 +150,7 @@ def check_section(files):
             if m:
                 section = m.group(1)
                 continue
-            if re.match(r'(DEF_FUNC|DEF_FUNC_BARE|DEF_FUNC_LOCAL)\b', code) \
+            if re.match(r'(DEF_FUNC|DEF_FUNC_BARE|DEF_FUNC_LOCAL|DEF_FUNC_BARE_LOCAL)\b', code) \
                and section != 'text':
                 bad.append((path, n,
                             "function defined while section .%s is current" % section,
@@ -203,7 +203,7 @@ def check_callee_saved(files):
     bad = []
     for path in files:
         src = open(path).read()
-        for m in re.finditer(r'^(DEF_FUNC(?:_LOCAL|_BARE)?)\s+(\w+)([^\n]*)$(?:(.*?)^END_FUNC)',
+        for m in re.finditer(r'^(DEF_FUNC(?:_LOCAL|_BARE_LOCAL|_BARE)?)\s+(\w+)([^\n]*)$(?:(.*?)^END_FUNC)',
                              src, re.M | re.S):
             name, hdr_rest, body = m.group(2), m.group(3), m.group(4)
             if 'lint: callee-saved' in hdr_rest:
@@ -269,7 +269,7 @@ def check_saved_writes(files):
         if path == 'src/eval.asm':
             continue
         src = open(path).read()
-        for m in re.finditer(r'^(DEF_FUNC(?:_LOCAL|_BARE)?)\s+(\w+)([^\n]*)$(?:(.*?)^END_FUNC)',
+        for m in re.finditer(r'^(DEF_FUNC(?:_LOCAL|_BARE_LOCAL|_BARE)?)\s+(\w+)([^\n]*)$(?:(.*?)^END_FUNC)',
                              src, re.M | re.S):
             name, hdr_rest, body = m.group(2), m.group(3), m.group(4)
             if name in handlers or 'lint: callee-saved' in hdr_rest:
@@ -449,7 +449,7 @@ def check_exports(files):
         if not exported:
             continue
         defined = set(re.findall(r'^(\w+):', src, re.M))
-        defined |= set(re.findall(r'^DEF_FUNC(?:_BARE|_LOCAL)?\s+(\w+)', src, re.M))
+        defined |= set(re.findall(r'^DEF_FUNC(?:_BARE_LOCAL|_BARE|_LOCAL)?\s+(\w+)', src, re.M))
         defined |= set(re.findall(r'^(\w+)\s+equ\s', src, re.M))
         for g in sorted(set(exported) - defined):
             bad.append((path, 0, "global %s, but %s is never defined here" % (g, g),
@@ -587,7 +587,7 @@ def docblock_debt(path):
             in_macro = False
         if in_macro:
             continue
-        if not re.match(r'^DEF_FUNC(?:_LOCAL|_BARE)?\s+\w+', L):
+        if not re.match(r'^DEF_FUNC(?:_LOCAL|_BARE_LOCAL|_BARE)?\s+\w+', L):
             continue
         j = i - 1
         # Walk back over the frame-layout constants STYLE.md puts between the
@@ -660,7 +660,7 @@ def check_markers(files):
     bad = []
     for path in files:
         src = open(path).read()
-        opened = re.findall(r'^DEF_FUNC(?:_BARE|_LOCAL)?\s+(\w+)', src, re.M)
+        opened = re.findall(r'^DEF_FUNC(?:_BARE_LOCAL|_BARE|_LOCAL)?\s+(\w+)', src, re.M)
         closed = re.findall(r'^END_FUNC\s+(\w+)', src, re.M)
         for name in sorted(set(closed) - set(opened)):
             bad.append((path, 0, "END_FUNC %s with no DEF_FUNC" % name,
@@ -1037,7 +1037,7 @@ def check_unwind_balance(files):
         if not path.startswith('src/opcodes/'):
             continue
         src = open(path).read()
-        for m in re.finditer(r'^(DEF_FUNC(?:_LOCAL|_BARE)?)\s+(\w+)[^\n]*$(.*?)^END_FUNC',
+        for m in re.finditer(r'^(DEF_FUNC(?:_LOCAL|_BARE_LOCAL|_BARE)?)\s+(\w+)[^\n]*$(.*?)^END_FUNC',
                              src, re.M | re.S):
             name, body = m.group(2), m.group(3)
             if not re.search(r'^\s*VPOP', body, re.M):
@@ -1379,7 +1379,7 @@ def check_handler_vm_regs(files):
     for path in files:
         src = open(path).read()
         for m in re.finditer(
-                r'^(DEF_FUNC(?:_LOCAL|_BARE)?)\s+(\w+)([^\n]*)$(?:(.*?)^END_FUNC)',
+                r'^(DEF_FUNC(?:_LOCAL|_BARE_LOCAL|_BARE)?)\s+(\w+)([^\n]*)$(?:(.*?)^END_FUNC)',
                 src, re.M | re.S):
             name, body = m.group(2), m.group(4)
             start_line = src[:m.start()].count('\n') + 1
@@ -1461,7 +1461,7 @@ def check_lazy_publish(files):
     for path in files:
         src = open(path).read()
         for m in re.finditer(
-                r'^(DEF_FUNC(?:_LOCAL|_BARE)?)\s+(\w+)([^\n]*)$(?:(.*?)^END_FUNC)',
+                r'^(DEF_FUNC(?:_LOCAL|_BARE_LOCAL|_BARE)?)\s+(\w+)([^\n]*)$(?:(.*?)^END_FUNC)',
                 src, re.M | re.S):
             name, body = m.group(2), m.group(4)
             if name not in handlers or name in LAZY_LEAF_OK:
@@ -1635,7 +1635,7 @@ def check_abi_contracts(files):
         if 'ABI:' not in src:
             continue
         lines = src.splitlines()
-        for m in re.finditer(r'^(DEF_FUNC(?:_LOCAL|_BARE)?)\s+(\w+)([^\n]*)$(?:(.*?)^END_FUNC)',
+        for m in re.finditer(r'^(DEF_FUNC(?:_LOCAL|_BARE_LOCAL|_BARE)?)\s+(\w+)([^\n]*)$(?:(.*?)^END_FUNC)',
                              src, re.M | re.S):
             form, name, body = m.group(1), m.group(2), m.group(4)
             func_line = src[:m.start()].count('\n')
@@ -1688,7 +1688,7 @@ def check_abi_contracts(files):
         written.discard('rsp')
 
         if abi == 'leaf':
-            if form != 'DEF_FUNC_BARE':
+            if form not in ('DEF_FUNC_BARE', 'DEF_FUNC_BARE_LOCAL'):
                 bad.append((path, lineno,
                             "ABI: leaf function %s must use DEF_FUNC_BARE" % name,
                             "found %s" % form))
@@ -1722,7 +1722,7 @@ def check_abi_contracts(files):
             pushed = set(re.findall(r'^\s*push\s+(\w+)\s*$', stripped, re.M))
             popped = set(re.findall(r'^\s*pop\s+(\w+)\s*$', stripped, re.M))
             saved = {_REG64[r] for r in (pushed & popped) if r in _REG64}
-            if form != 'DEF_FUNC_BARE':
+            if form not in ('DEF_FUNC_BARE', 'DEF_FUNC_BARE_LOCAL'):
                 saved.add('rbp')
             # Every written register must be saved/restored or in Clobbers.
             unpreserved = sorted(written - saved - allowed)
@@ -1789,7 +1789,7 @@ def check_gmp_immutability(files):
     `base` to hold a fresh GMP-writable object, never a borrowed operand.
     """
     bad = []
-    def_re = re.compile(r'^DEF_FUNC(?:_LOCAL|_BARE)?\s+(\w+)')
+    def_re = re.compile(r'^DEF_FUNC(?:_LOCAL|_BARE_LOCAL|_BARE)?\s+(\w+)')
     end_re = re.compile(r'^END_FUNC\b')
     call_re = re.compile(r'\b(?:call|jmp)\s+(__gmpz_\w+)\b')
     any_call_re = re.compile(r'\bcall\b')
@@ -2223,6 +2223,49 @@ def check_hand_inlined(files):
     return bad
 
 
+def check_narrow_exports(files):
+    """A DEF_FUNC / DEF_FUNC_BARE whose name no other file mentions must be
+    DEF_FUNC_LOCAL / DEF_FUNC_BARE_LOCAL.
+
+    The global symbol table is the module interface: a function exported
+    for nobody invites a caller the file never planned for, and hides which
+    helpers are internal.  "Mentions" is any token in another .asm, .inc,
+    .py or .sh under src/ or tests/ (asm comments stripped), inactive
+    %ifdef arms included; a name in a %+-pasted family is exempt, and so is
+    one whose DEF line says `; lint: exported` (a header macro externs it).
+    """
+    tok_re = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
+    paste_re = re.compile(r'([A-Za-z_][A-Za-z0-9_]*)\s*%\+')
+    seen_in = {}
+    pasted = set()
+    paths = set(files + glob.glob('src/**/*.inc', recursive=True)
+                + glob.glob('src/**/*.py', recursive=True)
+                + glob.glob('tests/**/*.py', recursive=True)
+                + glob.glob('tests/**/*.sh', recursive=True))
+    for p in paths:
+        is_asm = p.endswith(('.asm', '.inc'))
+        for line in open(p, errors='replace'):
+            code = line.split(';', 1)[0] if is_asm else line
+            pasted.update(paste_re.findall(code))
+            for tok in tok_re.findall(code):
+                seen_in.setdefault(tok, set()).add(p)
+    bad = []
+    def_re = re.compile(r'^DEF_FUNC(_BARE)?\s+([A-Za-z_]\w*)(?![\w%])')
+    for p in files:
+        for n, line in enumerate(open(p), 1):
+            m = def_re.match(line)
+            if not m or '%' in line.split(';', 1)[0] or 'lint: exported' in line:
+                continue
+            name = m.group(2)
+            if seen_in.get(name, set()) - {p}:
+                continue
+            if any(name.startswith(x) for x in pasted):
+                continue
+            bad.append((p, n, "%s is exported but no other file names it" % name,
+                        "use DEF_FUNC%s_LOCAL" % (m.group(1) or '')))
+    return bad
+
+
 def check_duplicate_externs(files):
     """Forbid duplicate unconditional extern declarations within a single file."""
     bad = []
@@ -2309,6 +2352,7 @@ def main():
                 + check_unused_macros(everything, headers)
                 + check_asm_init(everything)
                 + check_hand_inlined(everything)
+                + check_narrow_exports(everything)
                 + check_duplicate_externs(everything))
     for path, n, what, detail in problems:
         where = "%s:%d" % (path, n) if n else path

@@ -661,7 +661,6 @@ extern obj_getattr_opt
 extern str_from_cstr_heap
 extern obj_decref
 extern str_type
-global obj_getattr_str_opt
 DEF_FUNC_LOCAL obj_getattr_str_opt, RAC_FRAME
     push rbx
     mov rbx, rdi

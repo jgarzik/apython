@@ -214,7 +214,7 @@ section .text
 ;; because a freed slot's memory may have been reused and libexpat
 ;; dereferences whatever it is handed.
 ;; ============================================================================
-DEF_FUNC px_handle_at
+DEF_FUNC_LOCAL px_handle_at
     test rdi, rdi
     js .bad
     RT_LOCK_GATED px_handle_lock
@@ -318,7 +318,7 @@ END_FUNC px_handle_alloc
 ;; obj_as_index, not int_to_i64: the latter reads PyIntObject fields off
 ;; whatever it is handed, so a str argument had its header read as a number.
 ;; ============================================================================
-DEF_FUNC_BARE px_arg_int
+DEF_FUNC_BARE_LOCAL px_arg_int
     mov rdi, [rdi + rsi*8]
     sub rsp, 8                  ; a call, so the refusal can be seen
     call obj_as_index           ; err: its -1 and its exception are this one's
@@ -394,7 +394,7 @@ PN_SEP    equ 32
 PN_INTERN equ 40
 PN_MAPPER equ 48
 PN_FRAME  equ 56                ; + 1 push = 64, 16-aligned
-DEF_FUNC px_parser_new, PN_FRAME
+DEF_FUNC_LOCAL px_parser_new, PN_FRAME
     push rbx
     mov rbx, rsp
     and rsp, -16
@@ -595,7 +595,7 @@ END_FUNC px_register_encoding
 
 ;; px_latin1_alias(rdi = unused, rsi = name, rdx = XML_Encoding*) -> XML_Status
 ;; Private callers of parser_new can still omit the Python mapper.
-DEF_FUNC_BARE px_latin1_alias
+DEF_FUNC_BARE_LOCAL px_latin1_alias
     lea rdi, [rel px_iso8859_name]
     xor ecx, ecx
 .name:
@@ -684,7 +684,7 @@ EC_SAVED  equ 56
 EC_INDEX  equ 64
 EC_SLOT   equ 72
 EC_FRAME  equ 80
-DEF_FUNC px_parser_child, EC_FRAME
+DEF_FUNC_LOCAL px_parser_child, EC_FRAME
     mov [rbp - EC_SAVED], rsp
     and rsp, -16
     mov [rbp - EC_ARGS], rdi
@@ -850,7 +850,7 @@ END_FUNC px_parser_child
 ;; Remove the table slot before releasing resources that may run Python.
 ;; ============================================================================
 PF_FRAME equ 8                 ; + 1 push = 16, 16-aligned
-DEF_FUNC px_parser_free, PF_FRAME
+DEF_FUNC_LOCAL px_parser_free, PF_FRAME
     push rbx
     mov rbx, rsp
     and rsp, -16
@@ -921,7 +921,7 @@ PS_H      equ 8
 PS_TUP    equ 16
 PS_ITEMS  equ 24
 PS_FRAME  equ 40                ; + 1 push = 48, 16-aligned
-DEF_FUNC px_parser_status, PS_FRAME
+DEF_FUNC_LOCAL px_parser_status, PS_FRAME
     push rbx
     mov rbx, rsp
     and rsp, -16
@@ -1019,7 +1019,7 @@ END_FUNC px_parser_status
 ;; for the same reason.
 ;; ============================================================================
 ES_FRAME equ 24                 ; + 1 push = 32, 16-aligned
-DEF_FUNC px_error_string, ES_FRAME
+DEF_FUNC_LOCAL px_error_string, ES_FRAME
     push rbx
     mov rbx, rsp
     and rsp, -16
@@ -1140,7 +1140,7 @@ SH_IDX    equ 24
 SH_FN     equ 32
 SH_ROW    equ 40
 SH_FRAME  equ 48                ; + 1 push = 56 ... padded below
-DEF_FUNC px_set_handler, 56
+DEF_FUNC_LOCAL px_set_handler, 56
     push rbx
     mov rbx, rsp
     and rsp, -16
@@ -1291,7 +1291,7 @@ PP_SAVED  equ 48            ; rsp before `and rsp, -16`
 PP_STATUS equ 56            ; what XML_Parse answered
 PP_FLUSH  equ 64            ; ParseFile defers delivery between its reads
 PP_FRAME  equ 64            ; + 0 pushes = 64, 16-aligned
-DEF_FUNC px_parse, PP_FRAME
+DEF_FUNC_LOCAL px_parse, PP_FRAME
     ; The saved rsp goes in a FRAME SLOT, not in a callee-saved register: the
     ; obvious `push rbx / mov rbx, rsp` then wants rbx for the status too, and
     ; using it for both restored rsp to 1 on the way out.  An rbp-relative
@@ -1491,7 +1491,7 @@ SF_VALUE  equ 32
 SF_SAVED  equ 40
 SF_BUFFER equ 48
 SF_FRAME  equ 48                ; + 0 pushes = 48, 16-aligned
-DEF_FUNC px_set_flag, SF_FRAME
+DEF_FUNC_LOCAL px_set_flag, SF_FRAME
     mov [rbp - SF_SAVED], rsp
     and rsp, -16
     mov [rbp - SF_ARGS], rdi
@@ -1685,7 +1685,7 @@ PB_ARGS  equ 16
 PB_NARGS equ 24
 PB_H     equ 32
 PB_FRAME equ 32
-DEF_FUNC px_parser_base, PB_FRAME
+DEF_FUNC_LOCAL px_parser_base, PB_FRAME
     mov [rbp - PB_SAVED], rsp
     and rsp, -16
     mov [rbp - PB_ARGS], rdi

@@ -810,7 +810,7 @@ TP_NAME   equ 24
 TP_NL     equ 25            ; the digits are written backwards from here
 TP_FRAME  equ 48            ; + 0 pushes = 48
 
-DEF_FUNC trace_print_opcode, TP_FRAME
+DEF_FUNC_LOCAL trace_print_opcode, TP_FRAME
     mov dword [rbp - TP_OPCODE], edi
     mov dword [rbp - TP_ARG], esi
 
@@ -1614,7 +1614,7 @@ END_FUNC eval_s1_hook_thunk
 ;; op_extended_arg_s1(ecx = hi arg, r14 = cached TOS) -> DISPATCH_S1
 ;; State-1 EXTENDED_ARG: composes next opcode's argument while keeping r14 live.
 ;; ============================================================================
-DEF_FUNC_BARE op_extended_arg_s1
+DEF_FUNC_BARE_LOCAL op_extended_arg_s1
     shl ecx, 8
     movzx eax, byte [rbx]
     movzx edx, byte [rbx + 1]

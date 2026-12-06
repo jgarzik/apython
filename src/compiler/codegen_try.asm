@@ -83,7 +83,7 @@ section .text
 ;; Push onto the stack of finally bodies a `return`, `break` or `continue` has
 ;; to run on its way out.
 ;; ============================================================================
-DEF_FUNC cg_finally_push, 16
+DEF_FUNC_LOCAL cg_finally_push, 16
     ; Each entry also carries the handler that was current when the block was
     ; entered.  Leaving the block early has to emit its cleanup *outside* its
     ; own protected region -- that is what leaving it means -- and without a
@@ -110,7 +110,7 @@ END_FUNC cg_finally_push
 ;; cg_finally_pop(rdi = CompUnit *u) -> nothing
 ;; Pop the top entry from u->finallys.
 ;; ============================================================================
-DEF_FUNC_BARE cg_finally_pop
+DEF_FUNC_BARE_LOCAL cg_finally_pop
     dec qword [rdi + CompUnit.finallys + Buf.len]
     ret
 END_FUNC cg_finally_pop
@@ -149,7 +149,7 @@ END_FUNC cg_in_except_star
 ;; finally body it is already emitting under the enclosing handler, so taking
 ;; the parent again would put the two instructions one region too far out.
 ;; ============================================================================
-DEF_FUNC cg_finally_push_here, 16
+DEF_FUNC_LOCAL cg_finally_push_here, 16
     mov edx, [rdi + CompUnit.cur_handler]
     shl rdx, 32
     or rsi, rdx
@@ -749,7 +749,7 @@ END_FUNC cg_s_try
 XC_LABEL equ 16
 XC_LINE  equ 24
 XC_FRAME equ 32           ; + 2 pushes = 48
-DEF_FUNC cg_exc_cleanup, XC_FRAME
+DEF_FUNC_LOCAL cg_exc_cleanup, XC_FRAME
     push rbx
     push r12
     mov rbx, rsi
@@ -788,7 +788,7 @@ END_FUNC cg_exc_cleanup
 ;; either handles it or falls through to the next; falling off the end
 ;; re-raises, which is what makes an unmatched exception propagate.
 ;; ============================================================================
-DEF_FUNC cg_except_clauses, CT2_FRAME
+DEF_FUNC_LOCAL cg_except_clauses, CT2_FRAME
     push rbx
     push r12
     push r13
@@ -909,7 +909,7 @@ OE_NAME  equ 56
 OE_DEL   equ 64
 OE_RES   equ 72           ; cg_body's answer, across the pop
 OE_FRAME equ 72           ; + 3 pushes = 96
-DEF_FUNC cg_one_except, OE_FRAME
+DEF_FUNC_LOCAL cg_one_except, OE_FRAME
     push rbx
     push r12
     push r13
@@ -1086,7 +1086,7 @@ CE2_OLDL  equ 8
 CE2_NAME  equ 24
 CE2_LINE  equ 32
 CE2_FRAME equ 40          ; + 3 pushes = 64
-DEF_FUNC cg_clear_exc_name, CE2_FRAME
+DEF_FUNC_LOCAL cg_clear_exc_name, CE2_FRAME
     push rbx
     push r12
     push r13
@@ -1211,7 +1211,7 @@ WI_TGT   equ 96           ; the `as` target, across the region open
 WI_CTX   equ 104          ; context_expr node (single-line span for __exit__)
 WI_TMP   equ 112          ; the pop loop's counter, across cg_emit
 WI_FRAME equ 120          ; + 3 pushes = 144, 16-aligned
-DEF_FUNC cg_with_item, WI_FRAME
+DEF_FUNC_LOCAL cg_with_item, WI_FRAME
     push rbx
     push r12
     push r13
@@ -1501,7 +1501,7 @@ CX_LINE  equ 16
 CX_I     equ 24
 CX_ASYNC equ 32
 CX_FRAME equ 48           ; + 2 pushes = 64
-DEF_FUNC cg_call_exit_none, CX_FRAME
+DEF_FUNC_LOCAL cg_call_exit_none, CX_FRAME
     push rbx
     push r12
     mov rbx, rsi
@@ -1554,7 +1554,6 @@ END_FUNC cg_call_exit_none
 section .text
 
 
-global cg_except_star_clauses
 
 ; --- cg_except_star_clauses ---
 ES_END   equ 32
@@ -1572,7 +1571,7 @@ section .text
 ;; cg_except_star_clauses(Comp *c, CompUnit *u, uint32_t try, uint64_t end)
 ;;   -> 1 ok, 0 error
 ;; ============================================================================
-DEF_FUNC cg_except_star_clauses, ES_FRAME
+DEF_FUNC_LOCAL cg_except_star_clauses, ES_FRAME
     push rbx
     push r12
     push r13
@@ -1924,7 +1923,7 @@ END_FUNC cg_one_star_except
 ;;   -> eax = 1 ok, 0 error
 ;; The name unbinding, skipped when the clause did not bind one.
 ;; ============================================================================
-DEF_FUNC_BARE cg_clear_star_name
+DEF_FUNC_BARE_LOCAL cg_clear_star_name
     test edx, edx
     jnz cg_clear_exc_name
     mov eax, 1

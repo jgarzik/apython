@@ -118,14 +118,14 @@ END_FUNC bytes_from_data
 ;; bytes_dealloc(rdi=self) -> void
 ;; Data is inline, just free the object
 ;; ============================================================================
-DEF_FUNC_BARE bytes_dealloc
+DEF_FUNC_BARE_LOCAL bytes_dealloc
     jmp ap_free
 END_FUNC bytes_dealloc
 
 ;; ============================================================================
 ;; bytes_len(PyObject *self) -> int64_t
 ;; ============================================================================
-DEF_FUNC_BARE bytes_len
+DEF_FUNC_BARE_LOCAL bytes_len
     mov rax, [rdi + PyBytesObject.ob_size]
     ret
 END_FUNC bytes_len
@@ -135,7 +135,7 @@ END_FUNC bytes_len
 ;; sq_item: return byte at index as integer
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC_BARE bytes_getitem
+DEF_FUNC_BARE_LOCAL bytes_getitem
     ; Handle negative index
     test rsi, rsi
     jns .positive
@@ -341,7 +341,7 @@ section .text
 BCN_ARG   equ 8             ; the operand as it arrived, for the refusal
 BCN_VIEW  equ BCN_ARG + Py_buffer_size  ; 104
 BCN_FRAME equ 112           ; + 4 pushes = 144, 16-aligned
-DEF_FUNC bytes_contains, BCN_FRAME
+DEF_FUNC_LOCAL bytes_contains, BCN_FRAME
     mov [rbp - BCN_ARG], rsi
     mov qword [rbp - BCN_VIEW + Py_buffer.obj], 0
     push rbx
@@ -740,7 +740,7 @@ END_FUNC bytes_repr_impl
 ;; bytes_getattr(PyBytesObject *self, PyObject *name) -> rax = Value
 ;; Attribute lookup for bytes: handles decode, hex, etc.
 ;; ============================================================================
-DEF_FUNC bytes_getattr
+DEF_FUNC_LOCAL bytes_getattr
     ; All methods live in bytes_type.tp_dict so both bound (`m = b.decode`) and
     ; direct (`b.decode()`) lookups go through standard descriptor binding.
     RET_NULL
@@ -754,7 +754,7 @@ END_FUNC bytes_getattr
 ;; bytes_tp_iter(PyBytesObject *self) -> PyBytesIterObject*
 ;; Create an iterator for bytes
 ;; ============================================================================
-DEF_FUNC bytes_tp_iter, 8            ; 1 push, so rsp is 16-aligned
+DEF_FUNC_LOCAL bytes_tp_iter, 8            ; 1 push, so rsp is 16-aligned
     push rbx
 
     mov rbx, rdi               ; save bytes obj
@@ -779,7 +779,7 @@ END_FUNC bytes_tp_iter
 ;; bytes_iter_next(PyBytesIterObject *self) -> PyObject* or NULL
 ;; Return next byte as SmallInt, or NULL if exhausted
 ;; ============================================================================
-DEF_FUNC_BARE bytes_iter_next
+DEF_FUNC_BARE_LOCAL bytes_iter_next
     mov rax, [rdi + PyBytesIterObject.it_seq]   ; bytes obj
     test rax, rax
     jz .exhausted               ; already dropped, or cleared by the collector
@@ -814,7 +814,7 @@ END_FUNC bytes_iter_next
 ;; ============================================================================
 ;; bytes_iter_dealloc(rdi=self) -> void
 ;; ============================================================================
-DEF_FUNC bytes_iter_dealloc, 8            ; 1 push, so rsp is 16-aligned
+DEF_FUNC_LOCAL bytes_iter_dealloc, 8            ; 1 push, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
 
@@ -834,7 +834,7 @@ END_FUNC bytes_iter_dealloc
 ;; ============================================================================
 ;; bytes_iter_self(rdi=self) -> rax = self (INCREF'd)
 ;; ============================================================================
-DEF_FUNC_BARE bytes_iter_self
+DEF_FUNC_BARE_LOCAL bytes_iter_self
     INCREF rdi
     mov rax, rdi
     ret

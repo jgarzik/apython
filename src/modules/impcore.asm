@@ -55,7 +55,7 @@ ICB_NAME  equ 8
 ICB_EXC   equ 16
 ICB_SAVED equ 24
 ICB_FRAME equ 32
-DEF_FUNC impcore_create_builtin, ICB_FRAME
+DEF_FUNC_LOCAL impcore_create_builtin, ICB_FRAME
     cmp rsi, 1
     jne .icb_arity
     mov rdi, [rdi]
@@ -244,7 +244,7 @@ END_FUNC icf_update
 IFC_OLD   equ 8
 IFC_ARGS  equ 16
 IFC_FRAME equ 16
-DEF_FUNC impcore_fix_co_filename, IFC_FRAME
+DEF_FUNC_LOCAL impcore_fix_co_filename, IFC_FRAME
     cmp rsi, 2
     jne .ifc_arity
     mov [rbp - IFC_ARGS], rdi

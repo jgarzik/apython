@@ -99,7 +99,7 @@ section .text
 ;; bucket/link whose value is the matching Trace*, or NULL. Caller holds
 ;; tm_lock. The allocator's own blocks are domain 0; PyTraceMalloc_Track's
 ;; callers name others.
-DEF_FUNC_BARE tm_find_link
+DEF_FUNC_BARE_LOCAL tm_find_link
     mov rax, rdi
     shr rax, 4
     mov rcx, rax

@@ -270,7 +270,7 @@ END_FUNC dict_method_clear
 ;; ============================================================================
 DAS_ARG   equ 8                         ; also the one-Value argument array
 DAS_FRAME equ 16                        ; + 0 pushes = 16, 16-aligned
-DEF_FUNC du_as_sequence, DAS_FRAME
+DEF_FUNC_LOCAL du_as_sequence, DAS_FRAME
     mov [rbp - DAS_ARG], rdi
     V_TEST_PTR rdi, rax
     ja .das_build

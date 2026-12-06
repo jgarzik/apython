@@ -782,7 +782,7 @@ END_FUNC float_add
 ;; ============================================================================
 ;; float_sub(rdi = left Value, rsi = right Value) -> rax = float Value or 0
 ;; ============================================================================
-DEF_FUNC float_sub, FB_FRAME
+DEF_FUNC_LOCAL float_sub, FB_FRAME
     FLOAT_BINOP_SETUP
     movsd xmm0, [rbp - FB_LEFT]
     subsd xmm0, [rbp - FB_RIGHT]
@@ -902,7 +902,7 @@ END_FUNC float_mod
 ;; they were unreachable.  CPython gives -F(x) and abs(F(x)) a plain float
 ;; rather than an F, which is what returning an immediate does here.
 ;; ============================================================================
-DEF_FUNC_BARE float_neg
+DEF_FUNC_BARE_LOCAL float_neg
     V_TEST_PTR rdi, rax
     ja .fneg_immediate
     mov rdi, [rdi + PyFloatObject.value]
@@ -921,7 +921,7 @@ END_FUNC float_neg
 ;; ============================================================================
 ;; float_abs(rdi = operand Value) -> rax = float Value
 ;; ============================================================================
-DEF_FUNC_BARE float_abs
+DEF_FUNC_BARE_LOCAL float_abs
     V_TEST_PTR rdi, rax
     ja .fabs_immediate
     mov rdi, [rdi + PyFloatObject.value]
@@ -939,7 +939,7 @@ END_FUNC float_abs
 ;; float_pos(rdi = operand Value) -> rax = float Value
 ;; Unary positive: identity for floats.
 ;; ============================================================================
-DEF_FUNC_BARE float_pos
+DEF_FUNC_BARE_LOCAL float_pos
     V_TEST_PTR rdi, rax
     ja .fpos_immediate
     mov rdi, [rdi + PyFloatObject.value]
@@ -1976,7 +1976,7 @@ FG_NAME   equ 16
 FG_FRAME  equ 16            ; + 0 pushes = 16
 
 extern ap_strcmp
-DEF_FUNC float_getattr, FG_FRAME
+DEF_FUNC_LOCAL float_getattr, FG_FRAME
     mov [rbp - FG_SELF], rdi
     mov [rbp - FG_NAME], rsi
 

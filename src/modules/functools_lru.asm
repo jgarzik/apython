@@ -104,7 +104,7 @@ END_FUNC lru_elem_dealloc
 ;; Clears le_prev = 0 on every node and terminates the le_next chain with 0 so
 ;; the caller can release the ring's owned refs outside OBJ_LOCK.
 ;; ============================================================================
-DEF_FUNC_BARE lru_detach_ring_locked
+DEF_FUNC_BARE_LOCAL lru_detach_ring_locked
     mov rax, [rdi + PyLruCacheObject.lc_root_next]
     test rax, rax
     jz .empty
@@ -1120,7 +1120,7 @@ END_FUNC lru_m_get
 ;; ============================================================================
 ;; lru_tp_descr_get(rdi = lru, rsi = obj_or_0, rdx = owner) -> rax Value
 ;; ============================================================================
-DEF_FUNC_BARE lru_tp_descr_get
+DEF_FUNC_BARE_LOCAL lru_tp_descr_get
     test rsi, rsi
     jz .ltdg_self
     jmp method_new

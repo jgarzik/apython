@@ -199,7 +199,7 @@ TYA_GET tya_get_itemsize,      16
 ;; Setter counterpart to tya_fetch: validates self is a type and delegates to
 ;; type_setattr.
 ;; ============================================================================
-DEF_FUNC_BARE tya_store
+DEF_FUNC_BARE_LOCAL tya_store
     V_TEST_PTR rdi, rax
     ja .tys_not_a_type
     mov rax, [rdi + PyObject.ob_type]
@@ -3011,7 +3011,7 @@ END_FUNC ts_meta_descr_set
 ;; ============================================================================
 TMD_DESCR equ 8
 TMD_FRAME equ 16
-DEF_FUNC type_meta_data_descr, TMD_FRAME
+DEF_FUNC_LOCAL type_meta_data_descr, TMD_FRAME
     extern type_lookup_cached
     call type_lookup_cached     ; rax = owned Value (or 0), rcx = the owner
     V_TEST_PTR rax, rdx

@@ -48,7 +48,7 @@ extern sre_match_new
 ;; ============================================================================
 ;; sre_pattern_dealloc(rdi = PyObject *self) -> void
 ;; ============================================================================
-DEF_FUNC sre_pattern_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL sre_pattern_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
 
@@ -125,7 +125,7 @@ SPR_BUF   equ 24                ; malloc'd output buffer
 SPR_FLAGS equ 32                ; masked flags uint64
 SPR_ANY   equ 40                ; 1 once at least one flag token written
 SPR_FRAME equ 48                ; + 3 pushes? make 56 -> + 3 pushes = 80
-DEF_FUNC sre_pattern_repr, 56
+DEF_FUNC_LOCAL sre_pattern_repr, 56
     push rbx
     push r12
     push r13
@@ -382,7 +382,7 @@ PM_MODE     equ 40
 PM_STATE    equ 40 + SRE_State_size  ; state base at BOTTOM of frame
 PM_FRAME    equ 40 + SRE_State_size
 
-DEF_FUNC sre_pattern_do_match, PM_FRAME
+DEF_FUNC_LOCAL sre_pattern_do_match, PM_FRAME
     push rbx
     push r12
     push r13
@@ -538,7 +538,7 @@ END_FUNC sp_arg_i64
 SPM_POS   equ 8
 SPM_END   equ 16
 SPM_FRAME equ 24            ; + 1 push (rbx) = 32, 16-aligned
-DEF_FUNC sre_pattern_match_method, SPM_FRAME
+DEF_FUNC_LOCAL sre_pattern_match_method, SPM_FRAME
     push rbx
     mov rbx, [rdi]             ; pattern = args[0]
     lea rdi, [rdi + 8]         ; user args
@@ -566,7 +566,7 @@ END_FUNC sre_pattern_match_method
 ;; ============================================================================
 ;; sre_pattern_search_method(rdi = args, rsi = nargs) -> rax = Match/None Value or 0
 ;; ============================================================================
-DEF_FUNC sre_pattern_search_method, SPM_FRAME
+DEF_FUNC_LOCAL sre_pattern_search_method, SPM_FRAME
     push rbx
     mov rbx, [rdi]             ; pattern = args[0]
     lea rdi, [rdi + 8]
@@ -594,7 +594,7 @@ END_FUNC sre_pattern_search_method
 ;; ============================================================================
 ;; sre_pattern_fullmatch_method(rdi = args, rsi = nargs) -> rax = Match/None Value or 0
 ;; ============================================================================
-DEF_FUNC sre_pattern_fullmatch_method, SPM_FRAME
+DEF_FUNC_LOCAL sre_pattern_fullmatch_method, SPM_FRAME
     push rbx
     mov rbx, [rdi]             ; pattern = args[0]
     lea rdi, [rdi + 8]
@@ -628,7 +628,7 @@ END_FUNC sre_pattern_fullmatch_method
 ;; one a caller wants is not a detail: findall gives '' for a group that did
 ;; not match, split gives None, and they read the same marks to do it.
 ;; ============================================================================
-DEF_FUNC sre_substr_from_state_empty
+DEF_FUNC_LOCAL sre_substr_from_state_empty
     cmp rsi, -1
     je .sse_empty
     cmp rdx, -1
@@ -697,7 +697,7 @@ END_FUNC sre_cpcache_clear_thread
 ;; Extracts substring handling both ASCII and codepoint modes.
 ;; Returns (0, None) if start or end is -1.
 ;; ============================================================================
-DEF_FUNC sre_substr_from_state
+DEF_FUNC_LOCAL sre_substr_from_state
     ; Check for unmatched group
     cmp rsi, -1
     je .ss_none
@@ -796,7 +796,7 @@ FA_ENDPOS   equ FA_STATE + 16         ; ...and its endpos
 FA_I        equ FA_STATE + 24         ; group index / position across calls
 FA_FRAME    equ FA_STATE + 24         ; SRE_State_size is 8 mod 16; + 5 pushes = 16-aligned
 
-DEF_FUNC sre_pattern_findall_method, FA_FRAME
+DEF_FUNC_LOCAL sre_pattern_findall_method, FA_FRAME
     ; rdi = args (fat array), rsi = nargs
     push rbx
     push r12
@@ -1045,7 +1045,7 @@ SUB_TMP2     equ SUB_STATE + 16    ; sre_concat's answer, across the decrefs
 SUB_FRAME    equ SUB_STATE + 24    ; SRE_State_size is 8 mod 16; + 5 pushes = 16-aligned
 SUB_BASE     equ SUB_FRAME + 40       ; rsp after the prologue's five pushes
 
-DEF_FUNC sre_pattern_sub_method, SUB_FRAME
+DEF_FUNC_LOCAL sre_pattern_sub_method, SUB_FRAME
     ; rdi = args (fat array), rsi = nargs
     push rbx
     push r12
@@ -1612,7 +1612,7 @@ SN_TMP2     equ SN_STATE + 16     ; sre_concat's answer, across the decrefs
 SN_FRAME    equ SN_STATE + 24     ; SRE_State_size is 8 mod 16; + 5 pushes = 16-aligned
 SN_BASE     equ SN_FRAME + 40         ; rsp after the prologue's five pushes
 
-DEF_FUNC sre_pattern_subn_method, SN_FRAME
+DEF_FUNC_LOCAL sre_pattern_subn_method, SN_FRAME
     push rbx
     push r12
     push r13
@@ -2156,7 +2156,7 @@ SP_LASTEND  equ 48
 SP_STATE    equ 48 + SRE_State_size  ; state base at BOTTOM of frame
 SP_FRAME    equ 48 + SRE_State_size
 
-DEF_FUNC sre_pattern_split_method, SP_FRAME
+DEF_FUNC_LOCAL sre_pattern_split_method, SP_FRAME
     ; rdi = args (fat array), rsi = nargs
     push rbx
     push r12
@@ -2734,7 +2734,7 @@ FIT_END   equ 16
 FIT_STR   equ 24
 FIT_FRAME equ 24            ; + 3 pushes = 48, 16-aligned
 FIT_BASE  equ 48
-DEF_FUNC sre_pattern_finditer_method, FIT_FRAME
+DEF_FUNC_LOCAL sre_pattern_finditer_method, FIT_FRAME
     push rbx
     push r12
     push r13
@@ -2787,7 +2787,7 @@ END_FUNC sre_pattern_finditer_method
 ;; sre_scanner_new(rdi=pattern, rsi=string, rdx=pos, rcx=endpos) -> rax
 ;; Allocates and initializes an SRE_ScannerObject.
 ;; ============================================================================
-DEF_FUNC sre_scanner_new, 8            ; 5 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL sre_scanner_new, 8            ; 5 pushes, so rsp is 16-aligned
     push rbx
     push r12
     push r13
@@ -2837,7 +2837,7 @@ END_FUNC sre_scanner_new
 ;; ============================================================================
 ;; sre_scanner_dealloc(rdi = self) -> void
 ;; ============================================================================
-DEF_FUNC sre_scanner_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL sre_scanner_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
 
@@ -2874,7 +2874,7 @@ END_FUNC sre_scanner_dealloc
 ;; ============================================================================
 ;; sre_scanner_iter_self(rdi=self) -> rax (no edx, tp_iter convention)
 ;; ============================================================================
-DEF_FUNC_BARE sre_scanner_iter_self
+DEF_FUNC_BARE_LOCAL sre_scanner_iter_self
     INCREF rdi
     mov rax, rdi
     ret
@@ -2890,7 +2890,7 @@ SI_STATE   equ 8 + SRE_State_size
 SI_MATCH   equ SI_STATE + 8     ; the new match object, across sre_state_fini
 SI_FRAME   equ SI_STATE + 8     ; SRE_State_size is 8 mod 16; + 3 pushes = 16-aligned
 
-DEF_FUNC sre_scanner_iternext, SI_FRAME
+DEF_FUNC_LOCAL sre_scanner_iternext, SI_FRAME
     push rbx
     push r12
     push r13
@@ -3004,7 +3004,7 @@ END_FUNC sre_scanner_iternext
 ;; sre_scanner_search_method(rdi = args, rsi = nargs) -> rax = Match/None Value or 0
 ;; scanner.search() — same as iternext but returns None instead of NULL
 ;; ============================================================================
-DEF_FUNC sre_scanner_search_method
+DEF_FUNC_LOCAL sre_scanner_search_method
     mov rdi, [rdi]             ; self = args[0] payload
     call sre_scanner_iternext
     ERR_PENDING .ssm_done
@@ -3026,7 +3026,7 @@ SM2_STATE  equ 8 + SRE_State_size
 SM2_MATCH  equ SM2_STATE + 8    ; the new match object, across sre_state_fini
 SM2_FRAME  equ SM2_STATE + 8    ; SRE_State_size is 8 mod 16; + 3 pushes = 16-aligned
 
-DEF_FUNC sre_scanner_match_method, SM2_FRAME
+DEF_FUNC_LOCAL sre_scanner_match_method, SM2_FRAME
     push rbx
     push r12
     push r13
@@ -3135,7 +3135,7 @@ END_FUNC sre_scanner_match_method
 ;; ============================================================================
 ;; sre_scanner_getattr(rdi=self, rsi=name) -> (rax, edx)
 ;; ============================================================================
-DEF_FUNC sre_scanner_getattr
+DEF_FUNC_LOCAL sre_scanner_getattr
     push rbx
     push r12
 

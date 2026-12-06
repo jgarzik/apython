@@ -371,7 +371,7 @@ END_FUNC bc_set_bad_prepare
 ;; and no metaclass a program writes derives from either.  For the purpose of
 ;; "which metaclass is most derived" they are `type`.
 ;; ============================================================================
-DEF_FUNC_BARE bc_normalize_metatype
+DEF_FUNC_BARE_LOCAL bc_normalize_metatype
     lea rax, [rel user_type_metatype]
     cmp rdi, rax
     je .bnm_type

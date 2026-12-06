@@ -133,8 +133,7 @@ END_FUNC par_advance
 ;; only part of the message that says WHICH of several targets on a line was
 ;; the bad one.  Anything not listed is an "expression", as it is there.
 ;; ============================================================================
-global par_target_noun
-DEF_FUNC par_target_noun, 16       ; + 0 pushes = 16, 16-aligned
+DEF_FUNC_LOCAL par_target_noun, 16       ; + 0 pushes = 16, 16-aligned
     call ast_at
     movzx eax, byte [rax + AstNode.kind]
     cmp eax, AST_CONST
@@ -580,7 +579,7 @@ PN_HEAP  equ 32
 PN_END   equ 40
 PN_SMALL equ 176         ; 128 bytes of inline scratch at [rbp - PN_SMALL]
 PN_FRAME equ 184         ; + 1 push = 192
-DEF_FUNC par_number, PN_FRAME
+DEF_FUNC_LOCAL par_number, PN_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - PN_TOK], rsi
@@ -1184,7 +1183,7 @@ END_FUNC in_compare
 ;; Consumes the operator, including the second word of `not in` and `is not`.
 ;; ============================================================================
 PCO_OP equ 8                    ; the operator, across par_advance
-DEF_FUNC par_cmpop, 8           ; + 1 push = 16
+DEF_FUNC_LOCAL par_cmpop, 8           ; + 1 push = 16
     push rbx
     mov rbx, rdi
     call par_kind
@@ -1529,7 +1528,7 @@ PL_FLAG  equ 24
 PL_MARK  equ 32
 PL_TMP   equ 40          ; a temporary held across a call
 PL_FRAME equ 56          ; + 1 push = 64, 16-aligned
-DEF_FUNC par_exprlist, PL_FRAME
+DEF_FUNC_LOCAL par_exprlist, PL_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - PL_CLOSE], rsi
@@ -2151,15 +2150,14 @@ END_FUNC pf_starred
 
 ;; The same star inside a call's argument list, whose operand reaches further.
 ;; pf_starred_call(Comp *c) -> node
-global pf_starred_call
-DEF_FUNC_BARE pf_starred_call
+DEF_FUNC_BARE_LOCAL pf_starred_call
     mov esi, BP_WALRUS
     jmp pf_starred_bp
 END_FUNC pf_starred_call
 
 ;; The body both reach.
 ;; pf_starred_bp(Comp *c, esi = the operand's binding power) -> node, or 0
-DEF_FUNC pf_starred_bp, PST_FRAME
+DEF_FUNC_LOCAL pf_starred_bp, PST_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - PST_BP], rsi
@@ -2297,7 +2295,7 @@ END_FUNC in_attr
 ;; ============================================================================
 ;; par_slice_piece(Comp *c) -> node, or 0 for an omitted bound
 ;; ============================================================================
-DEF_FUNC par_slice_piece, 8
+DEF_FUNC_LOCAL par_slice_piece, 8
     push rbx
     mov rbx, rdi
     call par_kind
@@ -2647,7 +2645,6 @@ DEF_FUNC in_call, ICL_FRAME
     jmp .arg_parsed
 .star_arg:
     mov rdi, rbx
-    extern pf_starred_call
     call pf_starred_call
     test rax, rax
     jz .fail
@@ -3005,7 +3002,7 @@ PCM_CMARK equ 72
 PCM_NODE  equ 80
 PCM_ASYNC equ 88
 PCM_FRAME equ 88          ; + 1 push = 96
-DEF_FUNC par_comprehension, PCM_FRAME
+DEF_FUNC_LOCAL par_comprehension, PCM_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - PCM_KIND], rsi
@@ -3169,7 +3166,7 @@ END_FUNC par_comprehension
 ;; only place the parser looks further than the next token, and having the
 ;; whole token array is what makes it a loop rather than a re-lex.
 ;; ============================================================================
-DEF_FUNC par_peek_second_is_for, 8
+DEF_FUNC_LOCAL par_peek_second_is_for, 8
     push rbx
     push r12
     push r13
@@ -3561,8 +3558,7 @@ PFC_NODE  equ 16
 PFC_LINE  equ 24
 PFC_COL   equ 32
 PFC_FRAME equ 40            ; + 1 push = 48, 16-aligned
-global par_forgot_comma
-DEF_FUNC par_forgot_comma, PFC_FRAME
+DEF_FUNC_LOCAL par_forgot_comma, PFC_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - PFC_COMP], rdi

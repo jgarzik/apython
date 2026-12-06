@@ -1266,7 +1266,7 @@ END_FUNC %1_dunder_%2
 ;; dunder_operand_is_str(rdi = Value) -> eax = 1 if str or subclass, else 0
 ;; What str and bytes accept on the other side of their reflected `%`.
 global dunder_operand_is_str
-DEF_FUNC_BARE dunder_operand_is_str
+DEF_FUNC_BARE dunder_operand_is_str    ; lint: exported (a DEF_DUNDER_* macro externs it)
     V_TEST_PTR rdi, rax
     ja .dois_no
     test rdi, rdi
@@ -1287,7 +1287,7 @@ END_FUNC dunder_operand_is_str
 
 ;; dunder_operand_is_bytes(rdi = Value) -> eax = 1 if bytes/bytearray/subclass, else 0
 global dunder_operand_is_bytes
-DEF_FUNC_BARE dunder_operand_is_bytes
+DEF_FUNC_BARE dunder_operand_is_bytes    ; lint: exported (a DEF_DUNDER_* macro externs it)
     V_TEST_PTR rdi, rax
     ja .doib_no
     test rdi, rdi
@@ -1314,7 +1314,7 @@ END_FUNC dunder_operand_is_bytes
 ;; and decline a pair they do not want with a NULL Value, which
 ;; DEF_DUNDER_BINARY already turns into NotImplemented.
 global dunder_operand_any
-DEF_FUNC_BARE dunder_operand_any
+DEF_FUNC_BARE dunder_operand_any    ; lint: exported (a DEF_DUNDER_* macro externs it)
     mov eax, 1
     ret
 END_FUNC dunder_operand_any
@@ -1390,7 +1390,7 @@ END_FUNC dunder_operand_is_real
 ;; name.
 ;; ============================================================================
 global dunder_operand_is_complex
-DEF_FUNC dunder_operand_is_complex, 8            ; 1 push, so rsp is 16-aligned
+DEF_FUNC dunder_operand_is_complex, 8            ; 1 push, so rsp is 16-aligned; lint: exported (a DEF_DUNDER_* macro externs it)
     push rbx
     mov rbx, rdi
     V_TEST_PTR rdi, rax

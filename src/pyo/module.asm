@@ -30,7 +30,6 @@ extern obj_call_n
 extern exc_AttributeError_type
 extern type_is_subtype
 extern dir_default
-global module_dunder_dir
 
 ;; ============================================================================
 ;; module_new(PyObject *name_str, PyObject *dict) -> PyModuleObject*
@@ -55,8 +54,7 @@ MNO_FILL  equ 8
 MNO_RES   equ 16            ; the new module
 MNO_TMP   equ 24            ; its size, then a key str, across calls
 MNO_FRAME equ 24            ; + 3 pushes = 48, 16-aligned
-global module_new_of
-DEF_FUNC module_new_of, MNO_FRAME
+DEF_FUNC_LOCAL module_new_of, MNO_FRAME
     push rbx
     push r12
     push r13
@@ -331,7 +329,7 @@ MDD_DICT  equ 24             ; self.__dict__ (owned)
 MDD_IDX   equ 32             ; entry scan index
 MDD_LIST  equ 40             ; result list
 MDD_FRAME equ 48             ; + 2 pushes = 64, 16-aligned
-DEF_FUNC_LOCAL module_dunder_dir, MDD_FRAME
+DEF_FUNC module_dunder_dir, MDD_FRAME
     push rbx
     push r12
     mov rbx, [rdi]              ; args[0] = self
@@ -1293,7 +1291,7 @@ NTC_NARGS equ 32
 NTC_KW    equ 40
 NTC_I     equ 48
 NTC_FRAME equ 64            ; + 0 pushes = 64, 16-aligned
-DEF_FUNC namespace_type_call, NTC_FRAME
+DEF_FUNC_LOCAL namespace_type_call, NTC_FRAME
     mov [rbp - NTC_TYPE], rdi
     mov [rbp - NTC_ARGS], rsi
     mov [rbp - NTC_NARGS], rdx
@@ -1415,7 +1413,7 @@ END_FUNC namespace_dealloc
 ;; namespace_getattr(rdi = self, rsi = name) -> Value or NULL
 NSG_NAME  equ 8
 NSG_FRAME equ 24            ; + 1 push = 32, 16-aligned
-DEF_FUNC namespace_getattr, NSG_FRAME
+DEF_FUNC_LOCAL namespace_getattr, NSG_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - NSG_NAME], rsi
@@ -1461,7 +1459,7 @@ END_FUNC namespace_getattr
 NSS_SELF  equ 8
 NSS_NAME  equ 16
 NSS_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
-DEF_FUNC namespace_setattr, NSS_FRAME
+DEF_FUNC_LOCAL namespace_setattr, NSS_FRAME
     mov [rbp - NSS_SELF], rdi
     mov [rbp - NSS_NAME], rsi
     mov rdi, [rdi + PySimpleNamespaceObject.ns_dict]
@@ -1508,7 +1506,7 @@ NR_CAP   equ 40
 NR_VAL   equ 48             ; a value, then its repr, across the calls
 NR_BUF   equ 1080        ; 1024 bytes, [rbp-1080, rbp-56)
 NR_FRAME equ 1088           ; + 2 pushes = 1104
-DEF_FUNC namespace_repr, NR_FRAME
+DEF_FUNC_LOCAL namespace_repr, NR_FRAME
     push rbx
     push r13
     mov [rbp - NR_SELF], rdi
@@ -1686,7 +1684,7 @@ section .text
 ;; ============================================================================
 extern dict_richcompare
 NRC_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
-DEF_FUNC namespace_richcompare, NRC_FRAME
+DEF_FUNC_LOCAL namespace_richcompare, NRC_FRAME
     cmp edx, 2                  ; PY_EQ
     je .nrc_op_ok
     cmp edx, 3                  ; PY_NE
@@ -1777,7 +1775,7 @@ section .text
 ;; ============================================================================
 ;; module_traverse(rdi = PyModuleObject*, r14 = visitproc) -> void
 ;; ============================================================================
-DEF_FUNC module_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
+DEF_FUNC_LOCAL module_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
     mov rbx, rdi
 
@@ -1794,7 +1792,7 @@ END_FUNC module_traverse
 ;; ============================================================================
 ;; module_clear_gc(rdi = PyModuleObject*) -> void
 ;; ============================================================================
-DEF_FUNC module_clear_gc, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL module_clear_gc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
 
@@ -1843,7 +1841,7 @@ section .text
 MTN_MOD   equ 8
 MTN_TYPE  equ 16
 MTN_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
-DEF_FUNC module_type_new, MTN_FRAME
+DEF_FUNC_LOCAL module_type_new, MTN_FRAME
     mov [rbp - MTN_TYPE], rdi
     cmp rdx, 1
     jl .mtn_arity
@@ -1865,7 +1863,6 @@ DEF_FUNC module_type_new, MTN_FRAME
     mov rdx, [rbp - MTN_TYPE]   ; the class that was called, not module_type
     xor esi, esi                ; a dict of its own
     mov ecx, 1
-    extern module_new_of
     call module_new_of
     mov [rbp - MTN_MOD], rax
 

@@ -66,7 +66,7 @@ SAN_N     equ 32
 SAN_FLAGS equ 48
 SAN_NAME  equ 56
 SAN_FRAME equ 56          ; + 3 pushes = 80
-DEF_FUNC sym_analyze, SAN_FRAME
+DEF_FUNC_LOCAL sym_analyze, SAN_FRAME
     push rbx
     push r12
     push r13
@@ -343,7 +343,7 @@ SCL_PRE   equ 40          ; a name error's two message halves
 SCL_SUF   equ 48
 SCL_MSG   equ 56          ; and its buffer
 SCL_FRAME equ 56          ; + 1 push = 64, 16-aligned
-DEF_FUNC sym_classify, SCL_FRAME
+DEF_FUNC_LOCAL sym_classify, SCL_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - SCL_SCOPE], rsi

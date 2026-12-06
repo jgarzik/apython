@@ -508,7 +508,7 @@ PE2_PAREN equ 56         ; 1 when the statement began with '(' -- see .annassign
 PE2_BAD   equ 64         ; the target an assignment was refused for
 PE2_TMP   equ 72         ; a temporary held across a call
 PE2_FRAME equ 72         ; + 1 push = 80
-DEF_FUNC par_expr_stmt, PE2_FRAME
+DEF_FUNC_LOCAL par_expr_stmt, PE2_FRAME
     push rbx
     mov rbx, rdi
     call par_peek
@@ -802,7 +802,7 @@ END_FUNC par_expr_stmt
 ;; need one, and neither has brackets to delimit it.  Unparenthesised `:=` is
 ;; forbidden here (Python's `star_expressions` grammar rule).
 ;; ============================================================================
-DEF_FUNC_BARE par_exprlist_stmt
+DEF_FUNC_BARE_LOCAL par_exprlist_stmt
     mov esi, BP_WALRUS
     jmp par_exprlist_stmt_bp
 END_FUNC par_exprlist_stmt
@@ -925,7 +925,7 @@ END_FUNC par_exprlist_stmt_bp
 ;; par_augop(Comp *c) -> eax = the NB_INPLACE_* code, or -1
 ;; Does not consume the token.
 ;; ============================================================================
-DEF_FUNC par_augop, 8
+DEF_FUNC_LOCAL par_augop, 8
     push rbx
     mov rbx, rdi
     call par_kind

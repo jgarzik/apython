@@ -665,7 +665,7 @@ END_FUNC set_resize_to
 ;; tombstone-heavy table (add/discard churn with flat ob_size, e.g. n-queens)
 ;; reclaims tombstones without unbounded growth.
 ;; ============================================================================
-DEF_FUNC_BARE set_resize
+DEF_FUNC_BARE_LOCAL set_resize
     mov rsi, [rdi + PySetObject.ob_size]
     mov rax, rsi
     add rsi, rsi                ; used * 2
@@ -1698,7 +1698,7 @@ END_FUNC set_richcompare
 ;; set_contains_sq(self, key) -> int (0/1)
 ;; sq_contains wrapper for the sequence methods (for "in" operator)
 ;; ============================================================================
-DEF_FUNC_BARE set_contains_sq
+DEF_FUNC_BARE_LOCAL set_contains_sq
     jmp set_contains
 END_FUNC set_contains_sq
 
@@ -2060,7 +2060,7 @@ extern set_repr
 ;; set_len(PyObject *self) -> int64_t
 ;; Returns ob_size (number of items)
 ;; ============================================================================
-DEF_FUNC_BARE set_len
+DEF_FUNC_BARE_LOCAL set_len
 %ifdef HELGRIND
     OBJ_LOCK rdi
     mov rax, [rdi + PySetObject.ob_size]
@@ -2076,7 +2076,7 @@ END_FUNC set_len
 ;; Create a new set iterator.
 ;; rdi = set
 ;; ============================================================================
-DEF_FUNC set_tp_iter, 8            ; 1 push, so rsp is 16-aligned
+DEF_FUNC_LOCAL set_tp_iter, 8            ; 1 push, so rsp is 16-aligned
     push rbx
 
     mov rbx, rdi               ; save set
@@ -2122,7 +2122,7 @@ END_FUNC set_tp_iter
 ;; rdi = iterator
 ;; Fails: 0?
 ;; ============================================================================
-DEF_FUNC_BARE set_iter_next
+DEF_FUNC_BARE_LOCAL set_iter_next
     mov r11, [rdi + PyDictIterObject.it_dict]      ; set
     test r11, r11
     jz .si_done                 ; already dropped, or cleared by the collector
@@ -2240,7 +2240,7 @@ END_FUNC set_iter_clear
 ;; ============================================================================
 ;; set_iter_self(PyObject *self) -> self with INCREF
 ;; ============================================================================
-DEF_FUNC_BARE set_iter_self
+DEF_FUNC_BARE_LOCAL set_iter_self
     INCREF rdi
     mov rax, rdi
     ret
@@ -2482,7 +2482,7 @@ SNB_RIGHT equ 24
 %%ok:
 %endmacro
 ;; set_nb_or(rdi = left, rsi = right) -> rax = new set Value (union) or 0
-DEF_FUNC set_nb_or, SNB_FRAME
+DEF_FUNC_LOCAL set_nb_or, SNB_FRAME
     SET_NB_REQUIRE_BOTH
     mov [rbp - SNB_LEFT], rdi         ; args[0] = left
     mov [rbp - SNB_RIGHT], rsi         ; args[1] = right
@@ -2494,7 +2494,7 @@ DEF_FUNC set_nb_or, SNB_FRAME
 END_FUNC set_nb_or
 
 ;; set_nb_and(left, right, ltag, rtag) -> new set (intersection)
-DEF_FUNC set_nb_and, SNB_FRAME
+DEF_FUNC_LOCAL set_nb_and, SNB_FRAME
     SET_NB_REQUIRE_BOTH
     mov [rbp - SNB_LEFT], rdi         ; args[0] = left
     mov [rbp - SNB_RIGHT], rsi         ; args[1] = right
@@ -2624,7 +2624,7 @@ DEF_FUNC set_swap_storage, 8        ; rsp 16-aligned at the call the macros belo
 END_FUNC set_swap_storage
 
 ;; set_nb_sub(left, right, ltag, rtag) -> new set (difference)
-DEF_FUNC set_nb_sub, SNB_FRAME
+DEF_FUNC_LOCAL set_nb_sub, SNB_FRAME
     SET_NB_REQUIRE_BOTH
     mov [rbp - SNB_LEFT], rdi         ; args[0] = left
     mov [rbp - SNB_RIGHT], rsi         ; args[1] = right
@@ -2636,7 +2636,7 @@ DEF_FUNC set_nb_sub, SNB_FRAME
 END_FUNC set_nb_sub
 
 ;; set_nb_xor(left, right, ltag, rtag) -> new set (symmetric_difference)
-DEF_FUNC set_nb_xor, SNB_FRAME
+DEF_FUNC_LOCAL set_nb_xor, SNB_FRAME
     SET_NB_REQUIRE_BOTH
     mov [rbp - SNB_LEFT], rdi         ; args[0] = left
     mov [rbp - SNB_RIGHT], rsi         ; args[1] = right
@@ -2840,7 +2840,7 @@ section .text
 ;; ============================================================================
 SET_ENTRY_KEY_GC     equ 8
 
-DEF_FUNC set_traverse, 16       ; + 4 pushes = 48, 16-aligned
+DEF_FUNC_LOCAL set_traverse, 16       ; + 4 pushes = 48, 16-aligned
     push rbx
     push r12
     push r13

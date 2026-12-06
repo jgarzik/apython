@@ -57,6 +57,7 @@ runs inside `make check`.
 | Every `%macro` / `%define` in a header has a user somewhere in `src/` | `check_unused_macros` | error |
 | No explicit `ASM_INIT` in an `.asm` (`macros.inc` runs it); write `section .text` | `check_asm_init` | error |
 | `LOAD_NONE`, `RET_NONE`/`TRUE`/`FALSE`, `RET_NULL` and `ERR_NULL` are written as macros, not their expansions | `check_hand_inlined` | error |
+| A function no other file names is `DEF_FUNC_LOCAL` / `DEF_FUNC_BARE_LOCAL` (or `; lint: exported`) | `check_narrow_exports` | error |
 
 Lint's reach depends on structure: `DEF_FUNC*` and `END_FUNC` must sit flush at
 column 0, and every function must have a matching `END_FUNC`.
@@ -186,17 +187,22 @@ DEF_FUNC func_name, FN_FRAME
 END_FUNC func_name
 ```
 
-### Five Function Forms
+### Six Function Forms
 
 | Macro | Emits | Use when |
 |-------|-------|----------|
-| `DEF_FUNC name` | `global` + `push rbp` / `mov rbp, rsp` | Normal global function |
-| `DEF_FUNC name, N` | Same + `sub rsp, N` | Normal global function with `N` bytes of locals |
-| `DEF_FUNC_BARE name` | `global` + label, no prologue | Opcode handler, hot leaf without calls, or tail-jumping wrapper |
-| `DEF_FUNC_LOCAL name` | Prologue, no `global` | File-local helper |
+| `DEF_FUNC name` | `global` + `push rbp` / `mov rbp, rsp` | Function another file calls |
+| `DEF_FUNC name, N` | Same + `sub rsp, N` | The same, with `N` bytes of locals |
+| `DEF_FUNC_BARE name` | `global` + label, no prologue | Opcode handler, hot leaf without calls, or tail-jumping wrapper another file names |
+| `DEF_FUNC_LOCAL name` | `static` + prologue | File-local helper |
 | `DEF_FUNC_LOCAL name, N` | Same + `sub rsp, N` | File-local helper with `N` bytes of locals |
+| `DEF_FUNC_BARE_LOCAL name` | `static` + label, no prologue | File-local bare helper |
 
-`END_FUNC name` must match the opening symbol name.
+Every form emits a sized `FUNC` symbol (`global` or NASM's `static`), so GDB,
+perf and the probes see each function's bounds. A function no other file
+names is `_LOCAL` (`check_narrow_exports`); one that a header macro declares
+`extern` on the file's behalf stays global with `; lint: exported` on its
+DEF line. `END_FUNC name` must match the opening symbol name.
 
 ### Rules for `DEF_FUNC_BARE` and Tail Calls
 

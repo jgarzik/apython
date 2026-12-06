@@ -72,7 +72,7 @@ BSC_FRAME equ 72            ; + 1 push = 80, 16-aligned
 ;;                       ecx = 0 raw / 1 wrap a bytes-like / 2 wrap a list)
 ;;   -> the body's Value
 ;; Fails: 0
-DEF_FUNC bytearray_shared_call, BSC_FRAME
+DEF_FUNC_LOCAL bytearray_shared_call, BSC_FRAME
     push rbx
     mov [rbp - BSC_ARGS], rdi
     mov [rbp - BSC_NARGS], rsi
@@ -218,7 +218,7 @@ DEF_FUNC bytearray_shared_call, BSC_FRAME
 END_FUNC bytearray_shared_call
 
 ;; bytearray_from_bytes(rdi = a bytes, borrowed) -> rax = a new bytearray
-DEF_FUNC bytearray_from_bytes, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL bytearray_from_bytes, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
     V_TEST_PTR rdi, rax

@@ -1165,8 +1165,7 @@ END_FUNC builtin_func_dunder_get
 ;; ============================================================================
 BKO_TYPE  equ 8
 BKO_FRAME equ 24            ; + 1 push = 32, 16-aligned
-global builtin_kind_of
-DEF_FUNC builtin_kind_of, BKO_FRAME
+DEF_FUNC_LOCAL builtin_kind_of, BKO_FRAME
     push rbx
     mov [rbp - BKO_TYPE], rdi
     lea rbx, [rsi + PyStrObject.data]

@@ -765,7 +765,7 @@ END_FUNC type_defines_dunder
 ;; ============================================================================
 ONS_OWNER equ 8
 ONS_FRAME equ 24            ; + 1 push = 32, 16-aligned
-DEF_FUNC object_new_staticbase, ONS_FRAME
+DEF_FUNC_LOCAL object_new_staticbase, ONS_FRAME
     push rbx
     mov rbx, rdi
 .ons_walk:
@@ -804,7 +804,7 @@ END_FUNC object_new_staticbase
 ;; -- type_from_parts picks it the way CPython's best_base does -- so a
 ;; multiple-inheritance class follows the one that decided its storage.
 ;; ============================================================================
-DEF_FUNC_BARE object_new_is_safe
+DEF_FUNC_BARE_LOCAL object_new_is_safe
     mov rax, rsi
 .onis_walk:
     test rax, rax

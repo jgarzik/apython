@@ -321,7 +321,7 @@ CMATH_UNARY sinh,  csinh,  1
 ;; CPython special value: acosh(±0.0, nan) = (nan, nan) (glibc gives pi/2 imag).
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC cmath_acosh, CM_FRAME
+DEF_FUNC_LOCAL cmath_acosh, CM_FRAME
     lea rdx, [rel cm_n_acosh]
     call cm_arg1
     ERR_M1 .cah_fail
@@ -361,7 +361,7 @@ END_FUNC cmath_acosh
 ;; CPython special values: tanh(±0.0, ±inf) -> ValueError, tanh(±0.0, nan) -> (nan, nan).
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC cmath_tanh, CM_FRAME
+DEF_FUNC_LOCAL cmath_tanh, CM_FRAME
     lea rdx, [rel cm_n_tanh]
     call cm_arg1
     ERR_M1 .cth_fail
@@ -405,7 +405,7 @@ END_FUNC cmath_tanh
 ;; CPython special values: tan(±inf, ±0.0) -> ValueError, tan(nan, ±0.0) -> (nan, nan).
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC cmath_tan, CM_FRAME
+DEF_FUNC_LOCAL cmath_tan, CM_FRAME
     lea rdx, [rel cm_n_tan]
     call cm_arg1
     ERR_M1 .ct_fail
@@ -455,7 +455,7 @@ CML_Z     equ 16
 CML_B     equ 32
 CML_ARG   equ 48            ; the argument, for cm_ret's domain rule
 CML_FRAME equ 64            ; + 0 pushes = 64, 16-aligned
-DEF_FUNC cmath_log, CML_FRAME
+DEF_FUNC_LOCAL cmath_log, CML_FRAME
     cmp rsi, 1
     jl .cml_arity
     cmp rsi, 2
@@ -577,7 +577,7 @@ END_FUNC cmath_log
 ;; cm_div(xmm0/xmm1 = the numerator, xmm2/xmm3 = the denominator)
 ;;   -> xmm0/xmm1 = the quotient (Smith's formula, matching CPython _Py_c_quot)
 ;; ============================================================================
-DEF_FUNC_BARE cm_div
+DEF_FUNC_BARE_LOCAL cm_div
     movq rax, xmm2
     btr rax, 63
     movq rcx, xmm3
@@ -625,7 +625,7 @@ END_FUNC cm_div
 ;; ============================================================================
 ;; cmath.phase(z) -> the argument, in radians: atan2(imag, real)
 ;; ============================================================================
-DEF_FUNC cmath_phase
+DEF_FUNC_LOCAL cmath_phase
     lea rdx, [rel cm_n_phase]
     call cm_arg1
     ERR_M1 .cph_fail
@@ -651,7 +651,7 @@ END_FUNC cmath_phase
 CMP_R     equ 16
 CMP_TUP   equ 24
 CMP_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
-DEF_FUNC cmath_polar, CMP_FRAME
+DEF_FUNC_LOCAL cmath_polar, CMP_FRAME
     lea rdx, [rel cm_n_polar]
     call cm_arg1
     ERR_M1 .cmp_fail
@@ -715,7 +715,7 @@ CRT_R     equ 8
 CRT_PHI   equ 16
 CRT_COS   equ 24
 CRT_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
-DEF_FUNC cmath_rect, CRT_FRAME
+DEF_FUNC_LOCAL cmath_rect, CRT_FRAME
     cmp rsi, 2
     jne .cmr_arity
     mov rax, rdi
@@ -846,7 +846,7 @@ CMATH_PRED isfinite, isfinite_test
 ;;
 ;; A complex is a nan when EITHER part is.
 ;; ============================================================================
-DEF_FUNC_BARE cm_isnan_test
+DEF_FUNC_BARE_LOCAL cm_isnan_test
     ucomisd xmm0, xmm0
     jp .cint_yes
     ucomisd xmm1, xmm1
@@ -863,7 +863,7 @@ END_FUNC cm_isnan_test
 ;;
 ;; Infinite when either part is, whatever the other one holds.
 ;; ============================================================================
-DEF_FUNC_BARE cm_isinf_test
+DEF_FUNC_BARE_LOCAL cm_isinf_test
     movq rax, xmm0
     btr rax, 63                 ; drop the sign
     mov rcx, 0x7ff0000000000000
@@ -886,7 +886,7 @@ END_FUNC cm_isinf_test
 ;; Finite only when BOTH parts are, which is not "not isinf": a nan is
 ;; neither infinite nor finite.
 ;; ============================================================================
-DEF_FUNC_BARE cm_isfinite_test
+DEF_FUNC_BARE_LOCAL cm_isfinite_test
     movq rax, xmm0
     btr rax, 63
     mov rcx, 0x7ff0000000000000
@@ -924,7 +924,7 @@ CIC_ABS   equ 48
 CIC_KWOUT equ 64            ; two slots, ascending
 CIC_DIFF  equ 72
 CIC_FRAME equ 80            ; + 0 pushes = 80, 16-aligned
-DEF_FUNC cmath_isclose, CIC_FRAME
+DEF_FUNC_LOCAL cmath_isclose, CIC_FRAME
     mov qword [rbp - CIC_KWOUT], 0
     mov qword [rbp - CIC_KWOUT + 8], 0
     mov [rbp - CIC_DIFF], rdi   ; the args array, across the binder

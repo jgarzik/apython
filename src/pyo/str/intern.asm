@@ -159,7 +159,7 @@ SL_DATA equ 8
 SL_LEN  equ 16
 SL_HASH equ 24
 SL_FRAME equ 40                 ; + 3 pushes = 64, 16-aligned
-DEF_FUNC si_lookup, SL_FRAME
+DEF_FUNC_LOCAL si_lookup, SL_FRAME
     push rbx
     push r12
     push r13
@@ -214,7 +214,7 @@ END_FUNC si_lookup
 ;; Drop a string into the first empty slot on its probe path.  Only used when
 ;; the key is known to be absent -- on a fresh insert, and while re-filing.
 ;; ============================================================================
-DEF_FUNC_BARE si_place
+DEF_FUNC_BARE_LOCAL si_place
     mov rcx, [rel si_capacity]
     dec rcx                         ; the mask; the capacity is a power of two
     mov rax, rsi

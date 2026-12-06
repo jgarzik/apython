@@ -217,7 +217,7 @@ CP3_SEND  equ 84
 CP3_SCOL  equ 88
 CP3_SECOL equ 92
 CP3_FRAME equ 104         ; + 3 pushes = 128, 16-aligned
-DEF_FUNC cg_pattern, CP3_FRAME
+DEF_FUNC_LOCAL cg_pattern, CP3_FRAME
     push rbx
     push r12
     push r13

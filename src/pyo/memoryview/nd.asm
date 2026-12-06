@@ -124,7 +124,7 @@ END_FUNC memoryview_from_flags_fn
 ;; mv_is_byte_format(rdi = format cstr) -> eax = 1 if 'b'/'B'/'c', else 0
 ;; ABI: leaf
 ;; ============================================================================
-DEF_FUNC_BARE mv_is_byte_format
+DEF_FUNC_BARE_LOCAL mv_is_byte_format
     movzx ecx, byte [rdi]
     cmp cl, '@'
     jne .mbf_chk

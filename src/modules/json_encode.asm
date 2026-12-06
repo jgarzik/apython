@@ -238,7 +238,7 @@ END_FUNC jbuf_append_u4
 ;; ============================================================================
 ;; je_is_str(rdi = Value) -> eax = 1 if str or str subclass, 0 otherwise
 ;; ============================================================================
-DEF_FUNC_BARE je_is_str
+DEF_FUNC_BARE_LOCAL je_is_str
     V_TEST_PTR rdi, rax
     ja .no
     test rdi, rdi

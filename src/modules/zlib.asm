@@ -254,7 +254,7 @@ END_FUNC zc_append_i64
 ;; A str is refused rather than encoded: `zlib.compress("x")` is a TypeError in
 ;; CPython too, and guessing an encoding would be worse than the error.
 ;; ============================================================================
-DEF_FUNC_BARE zc_buffer
+DEF_FUNC_BARE_LOCAL zc_buffer
     V_TEST_PTR rdi, rax
     ja .zb_no
     mov rax, [rdi + PyObject.ob_type]
@@ -282,7 +282,7 @@ END_FUNC zc_buffer
 ;;
 ;; Bounds-checked, because the index came from Python.
 ;; ============================================================================
-DEF_FUNC_BARE zc_handle_at
+DEF_FUNC_BARE_LOCAL zc_handle_at
     xor eax, eax
     test rdi, rdi
     js .zh_no
@@ -310,7 +310,7 @@ END_FUNC zc_handle_at
 ;; zc_arg_int(rdi = args, rsi = index) -> rax = the int
 ;; Fails: -1
 ;; ============================================================================
-DEF_FUNC_BARE zc_arg_int
+DEF_FUNC_BARE_LOCAL zc_arg_int
     mov rdi, [rdi + rsi*8]
     sub rsp, 8                  ; a call, so the refusal can be seen
     call obj_as_index           ; err: its -1 and its exception are this one's
@@ -330,7 +330,7 @@ ZK_LEN   equ 8
 ZK_SEED  equ 16
 ZK_ARG   equ 24             ; the data argument, for the type error
 ZK_FRAME equ 32             ; + 0 pushes = 32
-DEF_FUNC zc_crc32, ZK_FRAME
+DEF_FUNC_LOCAL zc_crc32, ZK_FRAME
     cmp rsi, 2
     jne .zk_nargs
     push rdi
@@ -377,7 +377,7 @@ END_FUNC zc_crc32
 ;; ============================================================================
 ;; zc_adler32(rdi = args, rsi = nargs) -> rax = the checksum as a Value
 ;; ============================================================================
-DEF_FUNC zc_adler32, ZK_FRAME
+DEF_FUNC_LOCAL zc_adler32, ZK_FRAME
     cmp rsi, 2
     jne .za_nargs
     push rdi
@@ -440,7 +440,7 @@ ZN_WBITS equ 32
 ZN_MEML  equ 40
 ZN_STRAT equ 48
 ZN_FRAME equ 72             ; + 1 push = 80, 16-aligned
-DEF_FUNC zc_stream_new, ZN_FRAME
+DEF_FUNC_LOCAL zc_stream_new, ZN_FRAME
     push r12
     mov r12, rsp
     and rsp, -16                ; libz uses aligned SSE; see zc_stream_feed
@@ -642,7 +642,7 @@ ZF_OUTCAP equ 56
 ZF_OUTLEN equ 64
 ZF_RES    equ 72            ; the bytes, while the buffers are freed
 ZF_FRAME  equ 80            ; + 2 pushes = 96, 16-aligned
-DEF_FUNC zc_stream_feed, ZF_FRAME
+DEF_FUNC_LOCAL zc_stream_feed, ZF_FRAME
     push rbx
     push r12
     ; libz's inflate stores to its own frame with `movaps`, so it faults --
@@ -985,7 +985,7 @@ END_FUNC zc_stream_feed
 ZS_H     equ 8
 ZS_TUP   equ 16
 ZS_FRAME equ 32             ; + 0 pushes = 32
-DEF_FUNC zc_stream_state, ZS_FRAME
+DEF_FUNC_LOCAL zc_stream_state, ZS_FRAME
     cmp rsi, 1
     jne .zs_nargs
     xor esi, esi
@@ -1074,7 +1074,7 @@ END_FUNC zc_stream_state
 ;; whatever is left in unconsumed_tail.
 ;; ============================================================================
 ZD_FRAME equ 16             ; + 0 pushes = 16, 16-aligned
-DEF_FUNC zc_stream_drop_tail, ZD_FRAME
+DEF_FUNC_LOCAL zc_stream_drop_tail, ZD_FRAME
     cmp rsi, 1
     jne .zd_nargs
     xor esi, esi
@@ -1129,7 +1129,7 @@ END_FUNC zc_bytes_or_empty
 ;; ============================================================================
 ZR_IDX   equ 8              ; the slot to clear once the ZHandle is in hand
 ZR_FRAME equ 24             ; + 1 push = 32, 16-aligned
-DEF_FUNC zc_stream_free, ZR_FRAME
+DEF_FUNC_LOCAL zc_stream_free, ZR_FRAME
     push r12
     mov r12, rsp
     and rsp, -16                ; libz uses aligned SSE; see zc_stream_feed
@@ -1230,7 +1230,7 @@ ZSD_ARGS  equ 8
 ZSD_PTR   equ 16
 ZSD_LEN   equ 24
 ZSD_FRAME equ 32                ; + 2 pushes = 48, 16-aligned
-DEF_FUNC zc_stream_set_dict, ZSD_FRAME
+DEF_FUNC_LOCAL zc_stream_set_dict, ZSD_FRAME
     push rbx
     push r12
     mov r12, rsp
@@ -1343,7 +1343,7 @@ END_FUNC zc_stream_set_dict
 ;; ============================================================================
 ZCP_DST   equ 8
 ZCP_FRAME equ 16                ; + 2 pushes = 32, 16-aligned
-DEF_FUNC zc_stream_copy, ZCP_FRAME
+DEF_FUNC_LOCAL zc_stream_copy, ZCP_FRAME
     push rbx
     push r12
     mov r12, rsp

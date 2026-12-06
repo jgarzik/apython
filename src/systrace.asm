@@ -173,7 +173,7 @@ END_FUNC systrace_after_fork_child
 ;; ============================================================================
 ;; systrace_recount() -> nothing (systrace_any updated)
 ;; ============================================================================
-DEF_FUNC_BARE systrace_recount
+DEF_FUNC_BARE_LOCAL systrace_recount
     xor eax, eax
     cmp qword [gs:ThreadState.sys_tracefunc], 0
     jne .src_on
@@ -192,7 +192,7 @@ END_FUNC systrace_recount
 ;; A trace function is set, and we are not already inside one.  Everything
 ;; below opens with this, because the answer is the same for all five events.
 ;; ============================================================================
-DEF_FUNC_BARE systrace_active
+DEF_FUNC_BARE_LOCAL systrace_active
     xor eax, eax
     cmp qword [gs:ThreadState.tracing_depth], 0
     jne .sta_no
@@ -433,8 +433,7 @@ SPR_EVENT equ 8
 SPR_ARG   equ 16
 SPR_OBJ   equ 24
 SPR_FRAME equ 40            ; + 0 pushes = 40; padded to 48 below
-global systrace_profile
-DEF_FUNC systrace_profile, 48
+DEF_FUNC_LOCAL systrace_profile, 48
     mov [rbp - SPR_EVENT], rdi
     mov [rbp - SPR_ARG], rsi
     cmp qword [gs:ThreadState.tracing_depth], 0
@@ -652,8 +651,7 @@ STL_ARG   equ 16
 STL_OBJ   equ 24
 STL_TMP   equ 32            ; a temporary held across a call
 STL_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
-global systrace_local
-DEF_FUNC systrace_local, STL_FRAME
+DEF_FUNC_LOCAL systrace_local, STL_FRAME
     mov [rbp - STL_EVENT], rdi
     mov [rbp - STL_ARG], rsi
 
@@ -1176,7 +1174,7 @@ END_FUNC sysprofile_install
 ;; systrace_hook_arg(rdi = args, rsi = nargs) -> rax = the function, with a
 ;;   new reference, or 0 for None and for no argument
 ;; ============================================================================
-DEF_FUNC_BARE systrace_hook_arg
+DEF_FUNC_BARE_LOCAL systrace_hook_arg
     xor eax, eax
     test rsi, rsi
     jz .sha_done

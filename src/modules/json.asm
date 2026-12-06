@@ -82,7 +82,7 @@ section .text
 ;; ============================================================================
 ;; js_is_str(rdi = Value) -> eax = 1 if str/subclass, 0 otherwise
 ;; ============================================================================
-DEF_FUNC_BARE js_is_str
+DEF_FUNC_BARE_LOCAL js_is_str
     V_TEST_PTR rdi, rax
     ja .no
     test rdi, rdi
@@ -357,7 +357,7 @@ DEF_FUNC_LOCAL sbuf_append_utf8, SBU_FRAME
 END_FUNC sbuf_append_utf8
 
 ;; js_parse_hex4(rdi = char* ptr) -> eax = 0..0xFFFF, or -1 if invalid hex
-DEF_FUNC_BARE js_parse_hex4
+DEF_FUNC_BARE_LOCAL js_parse_hex4
     xor eax, eax
     xor ecx, ecx
 .loop:
@@ -1121,7 +1121,7 @@ END_FUNC scanner_type_new
 ;; js_skip_ws(rdi = base, rsi = off, rdx = len) -> rax = new_off
 ;; Skips JSON whitespace (' ', '\t', '\n', '\r').
 ;; ============================================================================
-DEF_FUNC_BARE js_skip_ws
+DEF_FUNC_BARE_LOCAL js_skip_ws
     mov rax, rsi
 .loop:
     cmp rax, rdx

@@ -318,7 +318,7 @@ PC_ARGS   equ 16
 PC_NARGS  equ 24
 PC_FN     equ 32
 PC_INCALL equ 40
-DEF_FUNC px_call, 56
+DEF_FUNC_LOCAL px_call, 56
     push rbx
     mov [rbp - PC_H], rdi
     mov [rbp - PC_ARGS], rdx
@@ -399,7 +399,7 @@ END_FUNC px_call
 PST_H     equ 8
 PST_I     equ 16
 PST_FRAME equ 32                ; + 0 pushes = 32, 16-aligned
-DEF_FUNC px_stop, PST_FRAME
+DEF_FUNC_LOCAL px_stop, PST_FRAME
     mov [rbp - PST_H], rdi
     mov qword [rdi + PxHandle.raised], 1
     mov rdi, [rdi + PxHandle.parser]
@@ -502,7 +502,7 @@ END_FUNC px_cb_noop_chardata
 PI_H      equ 8
 PI_STR    equ 16
 PI_FRAME  equ 32                ; + 1 push = 40 ... padded below
-DEF_FUNC px_intern, 40
+DEF_FUNC_LOCAL px_intern, 40
     push rbx
     mov [rbp - PI_H], rdi
     test rsi, rsi
@@ -976,7 +976,7 @@ PM_MASK   equ 32
 PM_OUT    equ 40
 PM_I      equ 48
 PM_FRAME  equ 64                ; + 0 pushes = 64, 16-aligned
-DEF_FUNC px_marshal, PM_FRAME
+DEF_FUNC_LOCAL px_marshal, PM_FRAME
     mov [rbp - PM_H], rdi
     mov [rbp - PM_RAW], rsi
     mov [rbp - PM_N], rdx
@@ -1038,7 +1038,7 @@ PR_ARR   equ 8
 PR_N     equ 16
 PR_I     equ 24
 PR_FRAME equ 32                 ; + 0 pushes = 32, 16-aligned
-DEF_FUNC px_release, PR_FRAME
+DEF_FUNC_LOCAL px_release, PR_FRAME
     mov [rbp - PR_ARR], rdi
     mov [rbp - PR_N], rsi
     mov qword [rbp - PR_I], 0

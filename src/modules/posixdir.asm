@@ -80,7 +80,6 @@ PD_SYS_NEWFSTATAT     equ 262
 
 global direntry_type
 global scandir_iter_type
-global posix_scandir
 global posixdir_register
 
 ;; ============================================================================
@@ -94,7 +93,7 @@ DEN_PATH  equ 16
 DEN_TYPE  equ 24
 DEN_INO   equ 32
 DEN_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
-DEF_FUNC direntry_new, DEN_FRAME
+DEF_FUNC_LOCAL direntry_new, DEN_FRAME
     mov [rbp - DEN_NAME], rdi
     mov [rbp - DEN_PATH], rsi
     mov [rbp - DEN_TYPE], rdx
@@ -128,7 +127,7 @@ END_FUNC direntry_new
 ;; ============================================================================
 ;; direntry_dealloc(rdi = self) -> void
 ;; ============================================================================
-DEF_FUNC direntry_dealloc, 8            ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL direntry_dealloc, 8            ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
     mov rdi, [rbx + PyDirEntryObject.de_name]
@@ -156,7 +155,7 @@ DER_SELF  equ 8
 DER_PART  equ 16
 DER_S1    equ 40            ; spill slots, by nesting depth
 DER_FRAME equ 48            ; 32 + 8 slots + 8 pad, + 0 pushes = 48, 16-aligned
-DEF_FUNC direntry_repr, DER_FRAME
+DEF_FUNC_LOCAL direntry_repr, DER_FRAME
     mov [rbp - DER_SELF], rdi
 
     CSTRING rdi, "<DirEntry "
@@ -244,7 +243,7 @@ PFA_NARGS equ 16
 PFA_NPOS  equ 24
 PFA_RES   equ 32
 PFA_FRAME equ 48            ; + 1 push = 56 ... see the push below
-DEF_FUNC posixdir_follow_arg, PFA_FRAME
+DEF_FUNC_LOCAL posixdir_follow_arg, PFA_FRAME
     push rbx
     sub rsp, 8                  ; pad: 48 + 8 + 8 = 64, so the calls are aligned
     mov [rbp - PFA_ARGS], rdi
@@ -333,7 +332,7 @@ DSB_FOLLOW equ 16
 DSB_BUF    equ 24
 DSB_OWNED  equ 32
 DSB_FRAME  equ 48               ; + 0 pushes = 48, 16-aligned
-DEF_FUNC direntry_statbuf, DSB_FRAME
+DEF_FUNC_LOCAL direntry_statbuf, DSB_FRAME
     mov rax, [rdi + PyDirEntryObject.de_dirfd]
     mov [rbp - DSB_DIRFD], rax
     mov [rbp - DSB_FOLLOW], rsi
@@ -415,7 +414,7 @@ DK_FOLLOW equ 16
 DK_WANT   equ 24
 DK_BUF    equ 32 + StatBuf_size
 DK_FRAME  equ 32 + StatBuf_size      ; derived, so the buffer cannot overlap
-DEF_FUNC direntry_kind, DK_FRAME
+DEF_FUNC_LOCAL direntry_kind, DK_FRAME
     mov [rbp - DK_SELF], rdi
     mov [rbp - DK_FOLLOW], esi
     mov [rbp - DK_WANT], edx
@@ -483,7 +482,7 @@ END_FUNC direntry_kind
 ;; ============================================================================
 
 ;; direntry_m_is_dir(rdi = args, rsi = nargs) -> rax = Value, True or False
-DEF_FUNC direntry_m_is_dir, 8            ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL direntry_m_is_dir, 8            ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, [rdi]
     call posixdir_follow_arg
@@ -504,7 +503,7 @@ DEF_FUNC direntry_m_is_dir, 8            ; + 1 push = 16, 16-aligned
 END_FUNC direntry_m_is_dir
 
 ;; direntry_m_is_file(rdi = args, rsi = nargs) -> Value (True / False)
-DEF_FUNC direntry_m_is_file, 8            ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL direntry_m_is_file, 8            ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, [rdi]
     call posixdir_follow_arg
@@ -525,7 +524,7 @@ DEF_FUNC direntry_m_is_file, 8            ; + 1 push = 16, 16-aligned
 END_FUNC direntry_m_is_file
 
 ;; direntry_m_is_symlink(rdi = args, rsi = nargs) -> Value (True / False)
-DEF_FUNC direntry_m_is_symlink, 8            ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL direntry_m_is_symlink, 8            ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, [rdi]
     mov rdi, rbx
@@ -542,7 +541,7 @@ END_FUNC direntry_m_is_symlink
 ;; A junction is an NTFS reparse point.  CPython gives DirEntry the method on
 ;; every platform and answers False off Windows, and os.walk calls it beside
 ;; is_dir() on every entry it sees.
-DEF_FUNC direntry_m_is_junction
+DEF_FUNC_LOCAL direntry_m_is_junction
     lea rax, [rel bool_false]
     INCREF rax
     leave
@@ -550,7 +549,7 @@ DEF_FUNC direntry_m_is_junction
 END_FUNC direntry_m_is_junction
 
 ;; direntry_m_inode(rdi = args, rsi = nargs) -> Value (int)
-DEF_FUNC direntry_m_inode
+DEF_FUNC_LOCAL direntry_m_inode
     mov rdi, [rdi]
     mov rdi, [rdi + PyDirEntryObject.de_ino]
     call val_from_i64
@@ -559,7 +558,7 @@ DEF_FUNC direntry_m_inode
 END_FUNC direntry_m_inode
 
 ;; direntry_m_fspath(rdi = args, rsi = nargs) -> Value (the path str)
-DEF_FUNC direntry_m_fspath
+DEF_FUNC_LOCAL direntry_m_fspath
     mov rdi, [rdi]
     mov rax, [rdi + PyDirEntryObject.de_path]
     INCREF rax
@@ -582,7 +581,7 @@ END_FUNC direntry_m_reduce
 DMS_SELF  equ 8
 DMS_BUF   equ 16 + StatBuf_size
 DMS_FRAME equ 16 + StatBuf_size
-DEF_FUNC direntry_m_stat, DMS_FRAME
+DEF_FUNC_LOCAL direntry_m_stat, DMS_FRAME
     mov rax, [rdi]                  ; self -- rdi is still the argument array,
     mov [rbp - DMS_SELF], rax       ; which is what reads the keyword below
     call posixdir_follow_arg
@@ -614,7 +613,7 @@ END_FUNC direntry_m_stat
 ;; direntry_getattr(rdi = self, rsi = name str) -> rax = Value, or 0
 ;; ============================================================================
 
-DEF_FUNC direntry_getattr, 16           ; + 2 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL direntry_getattr, 16           ; + 2 pushes = 32, 16-aligned
     push rbx
     push r12
     mov rbx, rdi
@@ -658,7 +657,7 @@ END_FUNC direntry_getattr
 ;; A DirEntry only ever comes from scandir(), as CPython's does.  A tp_new
 ;; answers a fat pair that type_call packs, so the tag is cleared with it.
 ;; ============================================================================
-DEF_FUNC direntry_new_refused
+DEF_FUNC_LOCAL direntry_new_refused
     SET_EXC exc_TypeError_type, "cannot create 'posix.DirEntry' instances"
     xor eax, eax
     xor edx, edx
@@ -669,7 +668,7 @@ END_FUNC direntry_new_refused
 ;; ============================================================================
 ;; scandir_iter_dealloc(rdi = self) -> void
 ;; ============================================================================
-DEF_FUNC scandir_iter_dealloc, 8            ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL scandir_iter_dealloc, 8            ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
     mov rdi, [rbx + PyScandirIterObject.sd_list]
@@ -688,7 +687,7 @@ END_FUNC scandir_iter_dealloc
 ;; ============================================================================
 ;; scandir_iter_next(rdi = self) -> rax = the next DirEntry, or 0 when done
 ;; ============================================================================
-DEF_FUNC_BARE scandir_iter_next
+DEF_FUNC_BARE_LOCAL scandir_iter_next
     mov rax, [rdi + PyScandirIterObject.sd_list]
     test rax, rax
     jz .sin_done                    ; closed, or already exhausted
@@ -708,7 +707,7 @@ END_FUNC scandir_iter_next
 ;; scandir_iter_m_close(rdi = args, rsi = nargs) -> Value (None)
 ;; Drops the entries.  Closing twice, and closing an exhausted iterator, are
 ;; both fine -- shutil and pathlib do both.
-DEF_FUNC scandir_iter_m_close, 8            ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL scandir_iter_m_close, 8            ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, [rdi]
     mov rdi, [rbx + PyScandirIterObject.sd_list]
@@ -725,7 +724,7 @@ DEF_FUNC scandir_iter_m_close, 8            ; + 1 push = 16, 16-aligned
 END_FUNC scandir_iter_m_close
 
 ;; scandir_iter_m_enter(rdi = args, rsi = nargs) -> Value (self)
-DEF_FUNC scandir_iter_m_enter
+DEF_FUNC_LOCAL scandir_iter_m_enter
     mov rax, [rdi]
     INCREF rax
     leave
@@ -733,7 +732,7 @@ DEF_FUNC scandir_iter_m_enter
 END_FUNC scandir_iter_m_enter
 
 ;; scandir_iter_m_exit(rdi = args, rsi = nargs) -> Value (None)
-DEF_FUNC scandir_iter_m_exit, 8            ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL scandir_iter_m_exit, 8            ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
     mov esi, 1
@@ -747,7 +746,7 @@ END_FUNC scandir_iter_m_exit
 ;; scandir_iter_getattr(rdi = self, rsi = name str) -> rax = Value, or 0
 ;; ============================================================================
 
-DEF_FUNC scandir_iter_getattr, 16       ; + 2 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL scandir_iter_getattr, 16       ; + 2 pushes = 32, 16-aligned
     push rbx
     push r12
     mov rbx, rdi
@@ -790,7 +789,7 @@ PSD_S1    equ 120           ; spill slots, by nesting depth
 PSD_S2    equ 128
 PSD_FRAME equ 128           ; 112 + 16 slots, + 2 pushes = 144, 16-aligned
 
-DEF_FUNC posix_scandir, PSD_FRAME
+DEF_FUNC_LOCAL posix_scandir, PSD_FRAME
     push rbx
     push r12
     mov qword [rbp - PSD_BUF], 0

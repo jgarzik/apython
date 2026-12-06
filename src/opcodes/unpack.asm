@@ -338,7 +338,7 @@ END_FUNC op_unpack_sequence
 RUC_BUF   equ 128
 RUC_STAR  equ 136
 RUC_FRAME equ RUC_BUF + 32
-DEF_FUNC raise_unpack_count, RUC_FRAME
+DEF_FUNC_LOCAL raise_unpack_count, RUC_FRAME
     push rbx
     push r12
     mov [rbp - RUC_STAR], rdx
@@ -707,7 +707,6 @@ DEF_FUNC op_unpack_ex
     mov rsi, rax
     mov edx, 1                  ; the target list has a star in it
     PUBLISH_SP_VM
-    extern raise_unpack_count
     call raise_unpack_count
     ud2
 

@@ -1731,7 +1731,7 @@ END_FUNC builtin_range
 ;; Fails: 0
 ;; repr(obj)
 ;; ============================================================================
-DEF_FUNC builtin_repr
+DEF_FUNC_LOCAL builtin_repr
 
     cmp rsi, 1
     jne .repr_error

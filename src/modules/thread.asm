@@ -437,7 +437,7 @@ TS_NEWSET equ 200               ; sigset_t, 128 bytes: everything
 TS_OLDSET equ 328               ; sigset_t: the mask to put back
 TS_RC     equ 336               ; what pthread_create answered
 TS_FRAME  equ 336               ; + 2 pushes = 352, 16-aligned
-DEF_FUNC tc_start, TS_FRAME
+DEF_FUNC_LOCAL tc_start, TS_FRAME
     push rbx
     push r12
     mov r12, rdi                ; args
@@ -558,7 +558,7 @@ END_FUNC thread_running_reset
 ;; ============================================================================
 ;; _threadcore.get_ident() -> pthread_self() as an int
 ;; ============================================================================
-DEF_FUNC tc_get_ident
+DEF_FUNC_LOCAL tc_get_ident
     call pthread_self
     mov rdi, rax
     call val_from_i64
@@ -569,7 +569,7 @@ END_FUNC tc_get_ident
 ;; ============================================================================
 ;; _threadcore.get_native_id() -> gettid() as an int
 ;; ============================================================================
-DEF_FUNC tc_get_native_id
+DEF_FUNC_LOCAL tc_get_native_id
     mov eax, SYS_gettid
     syscall
     mov rdi, rax
@@ -581,7 +581,7 @@ END_FUNC tc_get_native_id
 ;; ============================================================================
 ;; _threadcore.count() -> how many threads started here are still running
 ;; ============================================================================
-DEF_FUNC tc_count
+DEF_FUNC_LOCAL tc_count
     mov rdi, [rel tc_running]
     call val_from_i64
     leave
@@ -594,7 +594,7 @@ END_FUNC tc_count
 ;; 0 means the platform's default.  Validation is lib/_thread.py's.
 ;; ============================================================================
 SSS_FRAME equ 16                ; + 0 pushes = 16, 16-aligned
-DEF_FUNC tc_set_stack_size, SSS_FRAME
+DEF_FUNC_LOCAL tc_set_stack_size, SSS_FRAME
     xor esi, esi
     call tc_int_arg
     ERR_M1 .fail
@@ -615,7 +615,7 @@ END_FUNC tc_set_stack_size
 ;; What _thread._local keeps its per-thread namespaces in.  Released when the
 ;; thread ends.
 ;; ============================================================================
-DEF_FUNC tc_thread_dict
+DEF_FUNC_LOCAL tc_thread_dict
     mov rax, [gs:ThreadState.ts_dict]
     test rax, rax
     jnz .ttd_have
@@ -632,7 +632,7 @@ END_FUNC tc_thread_dict
 ;;
 ;; Mark a signal as arrived for the main thread, without sending one.
 ;; ============================================================================
-DEF_FUNC tc_interrupt_main
+DEF_FUNC_LOCAL tc_interrupt_main
     xor esi, esi
     call tc_int_arg
     ERR_M1 .fail
@@ -651,7 +651,7 @@ END_FUNC tc_interrupt_main
 ;; _threadcore.lock_new() -> a handle: the address of an unlocked semaphore
 ;; ============================================================================
 LN_FRAME equ 8                  ; + 1 push = 16, 16-aligned
-DEF_FUNC tc_lock_new, LN_FRAME
+DEF_FUNC_LOCAL tc_lock_new, LN_FRAME
     push rbx
     mov edi, LOCK_ALLOC_SIZE
     call ap_malloc
@@ -672,7 +672,7 @@ END_FUNC tc_lock_new
 ;; _threadcore.lock_free(handle) -> None
 ;; ============================================================================
 LF_FRAME equ 8                  ; + 1 push = 16, 16-aligned
-DEF_FUNC tc_lock_free, LF_FRAME
+DEF_FUNC_LOCAL tc_lock_free, LF_FRAME
     push rbx
     xor esi, esi
     call tc_int_arg
@@ -699,7 +699,7 @@ END_FUNC tc_lock_free
 ;; Back to unlocked, whatever it was: _at_fork_reinit, for the child of a
 ;; fork that inherited a lock some vanished thread held.
 ;; ============================================================================
-DEF_FUNC tc_lock_reinit
+DEF_FUNC_LOCAL tc_lock_reinit
     xor esi, esi
     call tc_int_arg
     ERR_M1 .fail
@@ -730,7 +730,7 @@ LA_TMO   equ 8
 LA_TS    equ 24                 ; struct timespec: tv_sec, tv_nsec above it
 LA_ERR   equ 32                 ; errno from the wait, read before the GIL
 LA_FRAME equ 40                 ; + 1 push = 48, 16-aligned
-DEF_FUNC tc_lock_acquire, LA_FRAME
+DEF_FUNC_LOCAL tc_lock_acquire, LA_FRAME
     push rbx
     mov rbx, rdi                ; args, for the moment
     mov esi, 1
@@ -834,7 +834,7 @@ END_FUNC tc_lock_acquire
 ;; ============================================================================
 LR_VAL   equ 8                  ; sem_getvalue's int
 LR_FRAME equ 8                  ; + 1 push = 16, 16-aligned
-DEF_FUNC tc_lock_release, LR_FRAME
+DEF_FUNC_LOCAL tc_lock_release, LR_FRAME
     push rbx
     xor esi, esi
     call tc_int_arg
@@ -872,7 +872,7 @@ END_FUNC tc_lock_release
 ;; ============================================================================
 LL_VAL   equ 8
 LL_FRAME equ 16                 ; + 0 pushes = 16, 16-aligned
-DEF_FUNC tc_lock_locked, LL_FRAME
+DEF_FUNC_LOCAL tc_lock_locked, LL_FRAME
     xor esi, esi
     call tc_int_arg
     ERR_M1 .fail
@@ -925,7 +925,7 @@ END_FUNC thread_info_version
 ;; ============================================================================
 ;; _threadcore.get_interval() -> the GIL switch interval, in nanoseconds
 ;; ============================================================================
-DEF_FUNC tc_get_interval
+DEF_FUNC_LOCAL tc_get_interval
     mov rdi, [rel rt_switch_interval_ns]
     call val_from_i64
     leave
@@ -938,7 +938,7 @@ END_FUNC tc_get_interval
 ;; How long a thread waits for the GIL before asking its holder to let go.
 ;; Validation is lib/_thread.py's; this only refuses to store less than one.
 ;; ============================================================================
-DEF_FUNC tc_set_interval
+DEF_FUNC_LOCAL tc_set_interval
     xor esi, esi
     call tc_int_arg
     ERR_M1 .fail
@@ -981,7 +981,7 @@ END_FUNC ol_dealloc
 ;; tc_owned_lock_new(rdi = args, rsi = nargs) -> Value (PyOwnedLockObject*)
 ;; Fails: 0
 OLN_FRAME equ 16                ; + 2 pushes = 32, 16-aligned
-DEF_FUNC tc_owned_lock_new, OLN_FRAME
+DEF_FUNC_LOCAL tc_owned_lock_new, OLN_FRAME
     push rbx
     push r12
     cmp rsi, 1
@@ -1030,7 +1030,7 @@ END_FUNC tc_owned_lock_new
 ;; Fails: 0
 OLE_ERR   equ 8
 OLE_FRAME equ 16                ; + 2 pushes = 32, 16-aligned
-DEF_FUNC ol_enter, OLE_FRAME
+DEF_FUNC_LOCAL ol_enter, OLE_FRAME
     push rbx
     push r12
     mov rbx, [rdi]              ; self
@@ -1168,7 +1168,7 @@ END_FUNC ol_enter
 ;; Fails: 0
 OLX_VAL   equ 8
 OLX_FRAME equ 8                 ; + 1 push = 16, 16-aligned
-DEF_FUNC ol_exit, OLX_FRAME
+DEF_FUNC_LOCAL ol_exit, OLX_FRAME
     push rbx
     mov rbx, [rdi]              ; self
     lea rdi, [rbx + PyOwnedLockObject.guard]
@@ -1200,7 +1200,7 @@ END_FUNC ol_exit
 ;; ol_reinit(rdi = args, rsi = nargs) -> Value (None)
 ;; Fails: 0
 OLR_FRAME equ 8                 ; + 1 push = 16, 16-aligned
-DEF_FUNC ol_reinit, OLR_FRAME
+DEF_FUNC_LOCAL ol_reinit, OLR_FRAME
     push rbx
     mov rbx, [rdi]
     mov dword [rbx + PyOwnedLockObject.guard], 0
@@ -1238,7 +1238,7 @@ END_FUNC il_dealloc
 ;; tc_internal_lock_new(rdi = args, rsi = nargs) -> Value (PyInternalLockObject*)
 ;; Fails: 0
 ILN_FRAME equ 8                 ; + 1 push = 16, 16-aligned
-DEF_FUNC tc_internal_lock_new, ILN_FRAME
+DEF_FUNC_LOCAL tc_internal_lock_new, ILN_FRAME
     push rbx
     test rsi, rsi
     jnz .iln_bad_arg
@@ -1272,7 +1272,7 @@ END_FUNC tc_internal_lock_new
 ;; Fails: 0
 ILE_ERR   equ 8
 ILE_FRAME equ 8                 ; + 1 push = 16, 16-aligned
-DEF_FUNC il_enter, ILE_FRAME
+DEF_FUNC_LOCAL il_enter, ILE_FRAME
     push rbx
     mov rbx, [rdi]              ; self
     mov rax, [rel rt_fork_gen]
@@ -1331,7 +1331,7 @@ END_FUNC il_enter
 ;; Fails: 0
 ILX_VAL   equ 8
 ILX_FRAME equ 8                 ; + 1 push = 16, 16-aligned
-DEF_FUNC il_exit, ILX_FRAME
+DEF_FUNC_LOCAL il_exit, ILX_FRAME
     push rbx
     mov rbx, [rdi]              ; self
     lea rdi, [rbx + PyInternalLockObject.guard]

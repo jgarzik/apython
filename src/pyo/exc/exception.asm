@@ -142,7 +142,7 @@ END_FUNC exc_new
 ;; True when the object is an instance of BaseException, i.e. when reading
 ;; PyExceptionObject.exc_context off it is defined.
 ;; ============================================================================
-DEF_FUNC_BARE exc_is_exception
+DEF_FUNC_BARE_LOCAL exc_is_exception
     V_TEST_PTR rdi, rax
     ja .nope
     test rdi, rdi
@@ -1541,7 +1541,7 @@ END_FUNC exc_isinstance
 ;; Single non-tuple exception target check: must be a class inheriting from
 ;; BaseException.
 ;; ============================================================================
-DEF_FUNC_BARE exc_isinstance_one
+DEF_FUNC_BARE_LOCAL exc_isinstance_one
     V_TEST_PTR rsi, rax
     ja .not_a_class
     mov rax, [rsi + PyObject.ob_type]
@@ -1652,7 +1652,7 @@ EMI_SELF  equ 8
 EMI_TUP   equ 16
 EMI_FRAME equ 40            ; + 1 push = 48, 16-aligned
 
-DEF_FUNC exc_method_init, EMI_FRAME
+DEF_FUNC_LOCAL exc_method_init, EMI_FRAME
     push rbx
     test rsi, rsi
     jz .emi_none
@@ -1728,7 +1728,7 @@ END_FUNC exc_method_init
 ;; ============================================================================
 EWT_SELF  equ 8
 EWT_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
-DEF_FUNC exc_method_with_traceback, EWT_FRAME
+DEF_FUNC_LOCAL exc_method_with_traceback, EWT_FRAME
     cmp rsi, 2
     jne .ewt_arity
     mov rax, [rdi]
@@ -1800,7 +1800,7 @@ EMN_NARGS equ 32
 EMN_TUP   equ 40
 EMN_I     equ 48
 EMN_FRAME equ 72            ; + 1 push = 80, 16-aligned
-DEF_FUNC exc_method_new, EMN_FRAME
+DEF_FUNC_LOCAL exc_method_new, EMN_FRAME
     push rbx
     test rsi, rsi
     jz .emn_no_type
@@ -1951,7 +1951,7 @@ extern list_new
 extern list_append
 extern list_type
 
-DEF_FUNC exc_method_add_note, EAN_FRAME
+DEF_FUNC_LOCAL exc_method_add_note, EAN_FRAME
     cmp rsi, 2
     jne .ean_arity
     mov rax, [rdi]

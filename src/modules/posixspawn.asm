@@ -1143,13 +1143,13 @@ DEF_FUNC_LOCAL posix_spawn_common, PSC_FRAME
 END_FUNC posix_spawn_common
 
 ;; posix_spawn_fn(rdi = args, rsi = nargs) -> pid Value or 0
-DEF_FUNC_BARE posix_spawn_fn
+DEF_FUNC_BARE_LOCAL posix_spawn_fn
     xor edx, edx
     jmp posix_spawn_common
 END_FUNC posix_spawn_fn
 
 ;; posix_spawnp_fn(rdi = args, rsi = nargs) -> pid Value or 0
-DEF_FUNC_BARE posix_spawnp_fn
+DEF_FUNC_BARE_LOCAL posix_spawnp_fn
     mov edx, 1
     jmp posix_spawn_common
 END_FUNC posix_spawnp_fn

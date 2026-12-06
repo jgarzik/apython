@@ -296,8 +296,7 @@ MGAT_CODE  equ 8
 MGAT_EV    equ 16
 MGAT_IDX   equ 24
 MGAT_FRAME equ 32               ; + 2 pushes = 48 (16-aligned)
-global mon_get_active_tools
-DEF_FUNC mon_get_active_tools, MGAT_FRAME
+DEF_FUNC_LOCAL mon_get_active_tools, MGAT_FRAME
     push rbx
     push r12
     mov [rbp - MGAT_CODE], rdi
@@ -569,8 +568,7 @@ END_FUNC mon_fire_event
 MFL_A0    equ 16
 MFL_A1    equ 8
 MFL_FRAME equ 16                ; + 0 pushes = 16 (16-aligned)
-global mon_fire_line
-DEF_FUNC mon_fire_line, MFL_FRAME
+DEF_FUNC_LOCAL mon_fire_line, MFL_FRAME
     mov [rbp - MFL_A0], rdi
     mov eax, edx
     V_PACK_I64 rax, r10
@@ -592,8 +590,7 @@ END_FUNC mon_fire_line
 ;; ============================================================================
 MFEE_EXC   equ 8
 MFEE_FRAME equ 16               ; + 0 pushes = 16 (16-aligned)
-global mon_fire_exc_event
-DEF_FUNC mon_fire_exc_event, MFEE_FRAME
+DEF_FUNC_LOCAL mon_fire_exc_event, MFEE_FRAME
     push rdi
     push rsi
     push rdx

@@ -343,7 +343,7 @@ END_FUNC hc_handle_alloc
 ;; hc_handle_drop(rdi = index) -> nothing; clears the slot so it can be
 ;;     reused, leaving the table's length alone
 ;; ============================================================================
-DEF_FUNC_BARE hc_handle_drop
+DEF_FUNC_BARE_LOCAL hc_handle_drop
     test rdi, rdi
     js .out
     RT_LOCK_GATED hc_handle_lock
@@ -364,7 +364,7 @@ END_FUNC hc_handle_drop
 ;; obj_as_index, not int_to_i64: the latter reads PyIntObject.size off
 ;; whatever it is handed, so a str argument had its header read as a number.
 ;; ============================================================================
-DEF_FUNC_BARE hc_arg_int
+DEF_FUNC_BARE_LOCAL hc_arg_int
     mov rdi, [rdi + rsi*8]
     sub rsp, 8                  ; a call, so the refusal can be seen
     call obj_as_index           ; err: its -1 and its exception are this one's
@@ -503,7 +503,7 @@ MN_N      equ 16
 MN_ROW    equ 24
 MN_ITEMS  equ 32
 MN_FRAME  equ 40                ; + 3 pushes = 64, 16-aligned
-DEF_FUNC hc_md_names, MN_FRAME
+DEF_FUNC_LOCAL hc_md_names, MN_FRAME
     push rbx
     push r12
     push r13
@@ -608,7 +608,7 @@ NW_MD     equ 24
 NW_NAME   equ 32
 NW_SAVE   equ 40
 NW_FRAME  equ 48                ; + 1 push = 56 ... padded below
-DEF_FUNC hc_new, 56
+DEF_FUNC_LOCAL hc_new, 56
     push rbx
     mov rbx, rsp
     and rsp, -16
@@ -759,7 +759,7 @@ END_FUNC hc_new
 UP_ARGS   equ 8
 UP_H      equ 16
 UP_FRAME  equ 32                ; + 1 push = 40 ... padded below
-DEF_FUNC hc_update, 40
+DEF_FUNC_LOCAL hc_update, 40
     push rbx
     mov rbx, rsp
     and rsp, -16
@@ -830,7 +830,7 @@ DG_TMP    equ 24
 DG_LEN    equ 32
 DG_BUF    equ 40 + HC_MAX_DIGEST
 DG_FRAME  equ ((DG_BUF + 15) / 16) * 16 + 8     ; + 1 push = 16-aligned
-DEF_FUNC hc_digest, DG_FRAME
+DEF_FUNC_LOCAL hc_digest, DG_FRAME
     push rbx
     mov rbx, rsp
     and rsp, -16
@@ -936,7 +936,7 @@ XD_TMP    equ 24
 XD_LEN    equ 32
 XD_BUF    equ 40
 XD_FRAME  equ 48                ; + 1 push = 56 ... padded below
-DEF_FUNC hc_xof_digest, 56
+DEF_FUNC_LOCAL hc_xof_digest, 56
     push rbx
     mov rbx, rsp
     and rsp, -16
@@ -1068,7 +1068,7 @@ CP_ARGS   equ 8
 CP_SRC    equ 16
 CP_H      equ 24
 CP_FRAME  equ 32                ; + 1 push = 40 ... padded below
-DEF_FUNC hc_copy, 40
+DEF_FUNC_LOCAL hc_copy, 40
     push rbx
     mov rbx, rsp
     and rsp, -16
@@ -1168,7 +1168,7 @@ END_FUNC hc_copy
 FR_ARGS   equ 8
 FR_IDX    equ 16
 FR_FRAME  equ 32                ; + 1 push = 40 ... padded below
-DEF_FUNC hc_free, 40
+DEF_FUNC_LOCAL hc_free, 40
     push rbx
     mov rbx, rsp
     and rsp, -16
@@ -1250,7 +1250,7 @@ IN_ARGS   equ 8
 IN_H      equ 16
 IN_TUP    equ 24
 IN_FRAME  equ 32                ; + 1 push = 40 ... padded below
-DEF_FUNC hc_info, 40
+DEF_FUNC_LOCAL hc_info, 40
     push rbx
     mov rbx, rsp
     and rsp, -16
@@ -1363,7 +1363,7 @@ PK_ITER   equ 56
 PK_DKLEN  equ 64
 PK_OUT    equ 72
 PK_FRAME  equ 80                ; + 1 push = 88 ... padded below
-DEF_FUNC hc_pbkdf2, 88
+DEF_FUNC_LOCAL hc_pbkdf2, 88
     push rbx
     mov rbx, rsp
     and rsp, -16
@@ -1532,7 +1532,7 @@ SC_MAXMEM equ 72
 SC_DKLEN  equ 80
 SC_OUT    equ 88
 SC_FRAME  equ 96                ; + 1 push = 104 ... padded below
-DEF_FUNC hc_scrypt, 104
+DEF_FUNC_LOCAL hc_scrypt, 104
     push rbx
     mov rbx, rsp
     and rsp, -16
@@ -1650,7 +1650,7 @@ HM_NAME   equ 32
 HM_KEY    equ 40
 HM_KLEN   equ 48
 HM_FRAME  equ 64                ; + 1 push = 72 ... padded below
-DEF_FUNC hc_hmac_new, 72
+DEF_FUNC_LOCAL hc_hmac_new, 72
     push rbx
     mov rbx, rsp
     and rsp, -16
@@ -1790,7 +1790,7 @@ END_FUNC hc_hmac_new
 HU_ARGS   equ 8
 HU_H      equ 16
 HU_FRAME  equ 32                ; + 1 push = 40 ... padded below
-DEF_FUNC hc_hmac_update, 40
+DEF_FUNC_LOCAL hc_hmac_update, 40
     push rbx
     mov rbx, rsp
     and rsp, -16
@@ -1859,7 +1859,7 @@ HD_TMP    equ 24
 HD_LEN    equ 32
 HD_BUF    equ 40 + HC_MAX_DIGEST
 HD_FRAME  equ ((HD_BUF + 15) / 16) * 16 + 8     ; + 1 push = 16-aligned
-DEF_FUNC hc_hmac_digest, HD_FRAME
+DEF_FUNC_LOCAL hc_hmac_digest, HD_FRAME
     push rbx
     mov rbx, rsp
     and rsp, -16
@@ -1946,7 +1946,7 @@ HP_ARGS   equ 8
 HP_SRC    equ 16
 HP_H      equ 24
 HP_FRAME  equ 32                ; + 1 push = 40 ... padded below
-DEF_FUNC hc_hmac_copy, 40
+DEF_FUNC_LOCAL hc_hmac_copy, 40
     push rbx
     mov rbx, rsp
     and rsp, -16
@@ -2039,7 +2039,7 @@ END_FUNC hc_hmac_copy
 HI_ARGS   equ 8
 HI_H      equ 16
 HI_FRAME  equ 32                ; + 1 push = 40 ... padded below
-DEF_FUNC hc_hmac_info, 40
+DEF_FUNC_LOCAL hc_hmac_info, 40
     push rbx
     mov rbx, rsp
     and rsp, -16
@@ -2079,7 +2079,7 @@ END_FUNC hc_hmac_info
 ;; ============================================================================
 ;; _hashlibcore.hmac_free(handle) -> None -- hc_free handles both kinds
 ;; ============================================================================
-DEF_FUNC hc_hmac_free
+DEF_FUNC_LOCAL hc_hmac_free
     leave
     jmp hc_free
 END_FUNC hc_hmac_free
@@ -2096,7 +2096,7 @@ CD_ARGS   equ 8
 CD_A      equ 16
 CD_ALEN   equ 24
 CD_FRAME  equ 32                ; + 1 push = 40 ... padded below
-DEF_FUNC hc_compare_digest, 40
+DEF_FUNC_LOCAL hc_compare_digest, 40
     push rbx
     mov rbx, rsp
     and rsp, -16

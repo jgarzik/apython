@@ -993,7 +993,7 @@ DEF_FUNC_BARE gen_repr
 END_FUNC gen_repr
 
 ;; coro_repr(rdi = PyGenObject*) -> rax = PyStrObject*
-DEF_FUNC_BARE coro_repr
+DEF_FUNC_BARE_LOCAL coro_repr
     lea rsi, [rel coro_repr_str]
     jmp gen_repr_kind
 END_FUNC coro_repr
@@ -2926,7 +2926,7 @@ END_FUNC gen_get_qualname
 ;; ============================================================================
 
 ;; coro_wrapper_new(rdi = PyGenObject* coro) -> owned PyCoroWrapperObject*
-DEF_FUNC coro_wrapper_new, 8
+DEF_FUNC_LOCAL coro_wrapper_new, 8
     push rbx
     mov rbx, rdi
     mov edi, PyCoroWrapperObject_size

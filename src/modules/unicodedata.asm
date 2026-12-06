@@ -107,7 +107,7 @@ END_FUNC ud_one_codepoint
 ;; ============================================================================
 UDL_BUF   equ 24            ; up to four UTF-8 bytes and a NUL
 UDL_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
-DEF_FUNC unicodedata_lookup, UDL_FRAME
+DEF_FUNC_LOCAL unicodedata_lookup, UDL_FRAME
     cmp rsi, 1
     jne .udl_arity
     mov rdi, [rdi]
@@ -212,7 +212,7 @@ END_FUNC unicodedata_lookup
 UDN_BUF   equ 152           ; UN_BUFSZ, which uniname_name decodes into
 UDN_DEF   equ 160
 UDN_FRAME equ 176           ; + 0 pushes = 176, 16-aligned
-DEF_FUNC unicodedata_name, UDN_FRAME
+DEF_FUNC_LOCAL unicodedata_name, UDN_FRAME
     cmp rsi, 1
     jl .udn_arity
     cmp rsi, 2
@@ -274,7 +274,7 @@ END_FUNC unicodedata_name
 ;; ============================================================================
 UDD_DEF   equ 8
 UDD_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
-DEF_FUNC unicodedata_decimal, UDD_FRAME
+DEF_FUNC_LOCAL unicodedata_decimal, UDD_FRAME
     cmp rsi, 1
     jl .udd_arity
     cmp rsi, 2
@@ -362,7 +362,7 @@ END_FUNC udp_run_lookup
 ;; numeric carry a row per code point that has the property and nothing for
 ;; the rest -- so a miss is a real miss.
 ;; ============================================================================
-DEF_FUNC_BARE udp_sparse_lookup
+DEF_FUNC_BARE_LOCAL udp_sparse_lookup
     xor r8, r8
     mov r9, rsi
 .usl_loop:
@@ -502,7 +502,7 @@ UD_INT_PROP mirrored, udp_mirrored, \
 ;; ============================================================================
 UDG_DEF   equ 8
 UDG_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
-DEF_FUNC unicodedata_digit, UDG_FRAME
+DEF_FUNC_LOCAL unicodedata_digit, UDG_FRAME
     cmp rsi, 1
     jl .udg_arity
     cmp rsi, 2
@@ -560,7 +560,7 @@ END_FUNC unicodedata_digit
 ;; ============================================================================
 UDNM_DEF   equ 8
 UDNM_FRAME equ 16           ; + 0 pushes = 16, 16-aligned
-DEF_FUNC unicodedata_numeric, UDNM_FRAME
+DEF_FUNC_LOCAL unicodedata_numeric, UDNM_FRAME
     cmp rsi, 1
     jl .udnm_arity
     cmp rsi, 2

@@ -224,7 +224,7 @@ END_FUNC asyncio_sleep_func
 
 ;; ============================================================================
 ;; sleep_awaitable_iter_self(rdi=self) -> rax = self (INCREF'd)
-DEF_FUNC_BARE sleep_awaitable_iter_self
+DEF_FUNC_BARE_LOCAL sleep_awaitable_iter_self
     INCREF rdi
     mov rax, rdi
     ret
@@ -233,7 +233,7 @@ END_FUNC sleep_awaitable_iter_self
 ;; sleep_awaitable_iternext(rdi=self) -> rax = SLEEP sentinel Value or 0
 ;; First call: yield (delay_ns, TAG_SLEEP). Second call: return NULL (done).
 ;; ============================================================================
-DEF_FUNC_BARE sleep_awaitable_iternext
+DEF_FUNC_BARE_LOCAL sleep_awaitable_iternext
     ; rdi = SleepAwaitable*
     cmp dword [rdi + SleepAwaitable.yielded], 0
     jne .sai_done
@@ -253,7 +253,7 @@ END_FUNC sleep_awaitable_iternext
 ;; ============================================================================
 ;; sleep_awaitable_dealloc(rdi=self) -> void
 ;; ============================================================================
-DEF_FUNC_BARE sleep_awaitable_dealloc
+DEF_FUNC_BARE_LOCAL sleep_awaitable_dealloc
     ; No references to release, but it is GC-tracked, so it comes off the
     ; collector's list before its memory goes back.
     jmp gc_dealloc             ; tail call
@@ -262,7 +262,7 @@ END_FUNC sleep_awaitable_dealloc
 ;; sleep_awaitable_traverse(rdi=self, rsi=visit) -> eax = 0
 ;; A tracked type must have a traverse, even when there is nothing to visit:
 ;; the collector calls it on every object it holds.
-DEF_FUNC_BARE sleep_awaitable_traverse
+DEF_FUNC_BARE_LOCAL sleep_awaitable_traverse
     xor eax, eax
     ret
 END_FUNC sleep_awaitable_traverse
@@ -338,7 +338,7 @@ DEF_FUNC asyncio_wait_fd_func, AWFF_FRAME
 END_FUNC asyncio_wait_fd_func
 
 ;; io_wait_awaitable_iter_self(rdi=self) -> rax = self (INCREF'd)
-DEF_FUNC_BARE io_wait_awaitable_iter_self
+DEF_FUNC_BARE_LOCAL io_wait_awaitable_iter_self
     INCREF rdi
     mov rax, rdi
     ret
@@ -348,7 +348,7 @@ END_FUNC io_wait_awaitable_iter_self
 ;; First call: yield the IO_WAIT sentinel, which suspends the task on the
 ;; descriptor.  Second: exhausted, with None as the value -- readiness is the
 ;; whole answer, and what to do about it is the caller's business.
-DEF_FUNC_BARE io_wait_awaitable_iternext
+DEF_FUNC_BARE_LOCAL io_wait_awaitable_iternext
     cmp dword [rdi + IOWaitAwaitable.yielded], 0
     jne .iwa_done
     mov dword [rdi + IOWaitAwaitable.yielded], 1
@@ -361,12 +361,12 @@ DEF_FUNC_BARE io_wait_awaitable_iternext
 END_FUNC io_wait_awaitable_iternext
 
 ;; io_wait_awaitable_dealloc(rdi=self) -> void
-DEF_FUNC_BARE io_wait_awaitable_dealloc
+DEF_FUNC_BARE_LOCAL io_wait_awaitable_dealloc
     jmp gc_dealloc              ; tail call; nothing to release
 END_FUNC io_wait_awaitable_dealloc
 
 ;; io_wait_awaitable_traverse(rdi=self, rsi=visit) -> eax = 0
-DEF_FUNC_BARE io_wait_awaitable_traverse
+DEF_FUNC_BARE_LOCAL io_wait_awaitable_traverse
     xor eax, eax
     ret
 END_FUNC io_wait_awaitable_traverse
@@ -479,7 +479,7 @@ END_FUNC asyncio_wait_for_func
 ;; ============================================================================
 ;; wait_for_awaitable_iter_self(rdi=self) -> rax = self (INCREF'd)
 ;; ============================================================================
-DEF_FUNC_BARE wait_for_awaitable_iter_self
+DEF_FUNC_BARE_LOCAL wait_for_awaitable_iter_self
     INCREF rdi
     mov rax, rdi
     ret
@@ -492,7 +492,7 @@ END_FUNC wait_for_awaitable_iter_self
 ;; State 1: resumed — check inner task, return result or raise TimeoutError.
 ;; State 2+: exhausted.
 ;; ============================================================================
-DEF_FUNC_BARE wait_for_awaitable_iternext
+DEF_FUNC_BARE_LOCAL wait_for_awaitable_iternext
     ; rdi = WaitForAwaitable*
     mov eax, [rdi + WaitForAwaitable.state]
 
@@ -563,7 +563,7 @@ END_FUNC wait_for_awaitable_iternext
 ;; ============================================================================
 ;; wait_for_awaitable_dealloc(rdi=self) -> void
 ;; ============================================================================
-DEF_FUNC_BARE wait_for_awaitable_dealloc
+DEF_FUNC_BARE_LOCAL wait_for_awaitable_dealloc
     push rdi                   ; save self
     ; DECREF inner_task
     mov rdi, [rdi + WaitForAwaitable.inner_task]
@@ -584,7 +584,7 @@ END_FUNC wait_for_awaitable_dealloc
 ;; wait_for_awaitable_traverse / _clear -- the inner task and the result.  A
 ;; coroutine's frame can hold the wait_for that is holding its task, which is
 ;; the cycle this makes visible.
-DEF_FUNC wait_for_awaitable_traverse
+DEF_FUNC_LOCAL wait_for_awaitable_traverse
     push rbx
     push r12
     mov rbx, rdi
@@ -600,7 +600,7 @@ DEF_FUNC wait_for_awaitable_traverse
 END_FUNC wait_for_awaitable_traverse
 
 ;; wait_for_awaitable_clear(rdi=self) -> void
-DEF_FUNC wait_for_awaitable_clear, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL wait_for_awaitable_clear, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
     mov rdi, [rbx + WaitForAwaitable.inner_task]

@@ -805,7 +805,7 @@ section .text
 ;; ============================================================================
 ; DEF_FUNC_BARE, not DEF_FUNC: this tail-jumps into another function that sets
 ; up its own frame, so pushing rbp here would leak it.
-DEF_FUNC_BARE cg_call_has_keyword
+DEF_FUNC_BARE_LOCAL cg_call_has_keyword
     mov edx, AST_KEYWORD
     jmp cg_has_star
 END_FUNC cg_call_has_keyword
@@ -822,7 +822,7 @@ KT_I     equ 32
 KT_N     equ 40
 KT_K     equ 48
 KT_FRAME equ 56          ; + 3 pushes = 80
-DEF_FUNC cg_kwnames_tuple, KT_FRAME
+DEF_FUNC_LOCAL cg_kwnames_tuple, KT_FRAME
     push rbx
     push r12
     push r13

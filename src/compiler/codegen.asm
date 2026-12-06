@@ -510,7 +510,7 @@ END_FUNC cg_name
 ;; A local alias so this file does not pull in the whole arena interface just
 ;; for one append.
 ;; ============================================================================
-DEF_FUNC_BARE buf_push_ptr_local
+DEF_FUNC_BARE_LOCAL buf_push_ptr_local
     extern buf_push_ptr
     jmp buf_push_ptr
 END_FUNC buf_push_ptr_local
@@ -2470,7 +2470,7 @@ END_FUNC cg_e_compare
 CH_I     equ 32
 CH_N     equ 40
 CH_FRAME equ 40          ; + 3 pushes = 64
-DEF_FUNC cg_children, CH_FRAME
+DEF_FUNC_LOCAL cg_children, CH_FRAME
     push rbx
     push r12
     push r13

@@ -135,7 +135,7 @@ section .text
 ;; ============================================================================
 ;; lsprof_randombits(edi = nbits) -> eax = nbits pseudo-random bits
 ;; ============================================================================
-DEF_FUNC_BARE lsprof_randombits
+DEF_FUNC_BARE_LOCAL lsprof_randombits
     mov ecx, edi
     mov edx, 1
     shl edx, cl
@@ -158,7 +158,7 @@ END_FUNC lsprof_randombits
 ;; ============================================================================
 ;; rtree_add(rdi = RTreeNode **root, rsi = RTreeNode *node) -> void
 ;; ============================================================================
-DEF_FUNC_BARE rtree_add
+DEF_FUNC_BARE_LOCAL rtree_add
     mov rdx, [rsi + RTreeNode.key]
 .ra_loop:
     mov rax, [rdi]

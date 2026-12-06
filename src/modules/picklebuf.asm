@@ -96,8 +96,7 @@ END_FUNC picklebuf_tp_new
 ;;   -> rax = 0 ok, -1 err
 ;; Fails: -1
 ;; ============================================================================
-global picklebuf_bf_getbuffer
-DEF_FUNC picklebuf_bf_getbuffer
+DEF_FUNC_LOCAL picklebuf_bf_getbuffer
     mov rcx, [rdi + PyPickleBufferObject.pb_view + Py_buffer.obj]
     test rcx, rcx
     jz .pbg_released
@@ -115,7 +114,7 @@ END_FUNC picklebuf_bf_getbuffer
 ;; ============================================================================
 ;; picklebuf_bf_releasebuffer(rdi = self, rsi = Py_buffer*) -> void
 ;; ============================================================================
-DEF_FUNC_BARE picklebuf_bf_releasebuffer
+DEF_FUNC_BARE_LOCAL picklebuf_bf_releasebuffer
     ret
 END_FUNC picklebuf_bf_releasebuffer
 
@@ -123,7 +122,7 @@ END_FUNC picklebuf_bf_releasebuffer
 ;; picklebuf_dunder_buffer(rdi = args, rsi = nargs) -> memoryview or 0
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC_BARE picklebuf_dunder_buffer
+DEF_FUNC_BARE_LOCAL picklebuf_dunder_buffer
     lea rdx, [rel picklebuf_bf_getbuffer]
     jmp wrap_buffer_common
 END_FUNC picklebuf_dunder_buffer

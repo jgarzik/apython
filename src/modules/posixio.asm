@@ -384,25 +384,25 @@ DEF_FUNC_LOCAL pio_iov_common, IOV_FRAME
 END_FUNC pio_iov_common
 
 ;; pio_readv(rdi = args, rsi = nargs) -> int
-DEF_FUNC_BARE pio_readv
+DEF_FUNC_BARE_LOCAL pio_readv
     xor edx, edx
     jmp pio_iov_common
 END_FUNC pio_readv
 
 ;; pio_writev(rdi = args, rsi = nargs) -> int
-DEF_FUNC_BARE pio_writev
+DEF_FUNC_BARE_LOCAL pio_writev
     mov edx, 1
     jmp pio_iov_common
 END_FUNC pio_writev
 
 ;; pio_preadv(rdi = args, rsi = nargs) -> int
-DEF_FUNC_BARE pio_preadv
+DEF_FUNC_BARE_LOCAL pio_preadv
     mov edx, 2
     jmp pio_iov_common
 END_FUNC pio_preadv
 
 ;; pio_pwritev(rdi = args, rsi = nargs) -> int
-DEF_FUNC_BARE pio_pwritev
+DEF_FUNC_BARE_LOCAL pio_pwritev
     mov edx, 3
     jmp pio_iov_common
 END_FUNC pio_pwritev
@@ -651,13 +651,13 @@ DEF_FUNC_LOCAL pio_zerocopy_common, ZC_FRAME
 END_FUNC pio_zerocopy_common
 
 ;; pio_splice(rdi = args, rsi = nargs) -> int
-DEF_FUNC_BARE pio_splice
+DEF_FUNC_BARE_LOCAL pio_splice
     xor edx, edx
     jmp pio_zerocopy_common
 END_FUNC pio_splice
 
 ;; pio_copy_file_range(rdi = args, rsi = nargs) -> int
-DEF_FUNC_BARE pio_copy_file_range
+DEF_FUNC_BARE_LOCAL pio_copy_file_range
     mov edx, 1
     jmp pio_zerocopy_common
 END_FUNC pio_copy_file_range

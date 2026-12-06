@@ -530,8 +530,7 @@ END_FUNC buffer_copy_bytes
 ;;   -> eax = 0 ok, -1 err
 ;; Fails: -1
 ;; ============================================================================
-global bytes_bf_getbuffer
-DEF_FUNC bytes_bf_getbuffer
+DEF_FUNC_LOCAL bytes_bf_getbuffer
     mov r9d, edx                ; flags
     mov rcx, [rdi + PyBytesObject.ob_size]
     lea rdx, [rdi + PyBytesObject.data]
@@ -551,8 +550,7 @@ BAB_OBJ   equ 8
 BAB_VIEW  equ 16
 BAB_FLAGS equ 24
 BAB_FRAME equ 24                ; + 1 push (rbx) = 32, 16-aligned
-global bytearray_bf_getbuffer
-DEF_FUNC bytearray_bf_getbuffer, BAB_FRAME
+DEF_FUNC_LOCAL bytearray_bf_getbuffer, BAB_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - BAB_OBJ], rdi
@@ -581,8 +579,7 @@ END_FUNC bytearray_bf_getbuffer
 ;; ============================================================================
 ;; bytearray_bf_releasebuffer(rdi = PyByteArrayObject*, rsi = Py_buffer*) -> void
 ;; ============================================================================
-global bytearray_bf_releasebuffer
-DEF_FUNC bytearray_bf_releasebuffer, 8  ; + 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL bytearray_bf_releasebuffer, 8  ; + 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
     OBJ_LOCK rbx
@@ -709,8 +706,7 @@ MFP_OBJ   equ 8
 MFP_FLAGS equ 16
 MFP_PROC  equ 24
 MFP_FRAME equ 24                ; + 1 push (rbx) = 32, 16-aligned
-global mbuf_from_buffer_proc
-DEF_FUNC mbuf_from_buffer_proc, MFP_FRAME
+DEF_FUNC_LOCAL mbuf_from_buffer_proc, MFP_FRAME
     push rbx
     mov [rbp - MFP_OBJ], rdi
     mov [rbp - MFP_FLAGS], esi

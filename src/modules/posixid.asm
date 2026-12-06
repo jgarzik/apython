@@ -188,7 +188,7 @@ END_FUNC %1
 
 ;; posixid_setuid(uid) -> None
 ;; Fails: 0
-DEF_FUNC posixid_setuid, 16
+DEF_FUNC_LOCAL posixid_setuid, 16
     cmp rsi, 1
     jne .su_argerr
     mov rdi, [rdi]
@@ -219,7 +219,7 @@ END_FUNC posixid_setuid
 
 ;; posixid_setgid(gid) -> None
 ;; Fails: 0
-DEF_FUNC posixid_setgid, 16
+DEF_FUNC_LOCAL posixid_setgid, 16
     cmp rsi, 1
     jne .sg_argerr
     mov rdi, [rdi]
@@ -254,7 +254,7 @@ END_FUNC posixid_setgid
 ;; ============================================================================
 SPG_PGRP  equ 8             ; the pgrp, across the pid's conversion
 SPG_FRAME equ 24            ; + 1 push = 32, 16-aligned
-DEF_FUNC posixid_setpgid, SPG_FRAME
+DEF_FUNC_LOCAL posixid_setpgid, SPG_FRAME
     push rbx
     cmp rsi, 2
     jne .spg_args
@@ -305,7 +305,7 @@ GG_BUF  equ 16
 GG_OUT  equ 24
 GG_I    equ 32
 GG_FRAME equ 40             ; + 1 push = 48, 16-aligned
-DEF_FUNC posixid_getgroups, GG_FRAME
+DEF_FUNC_LOCAL posixid_getgroups, GG_FRAME
     push rbx
     test rsi, rsi
     jnz .gg_arity
@@ -400,7 +400,7 @@ SGA_S1    equ 168           ; spill slots, by nesting depth
 SGA_FRAME equ 184           ; 160 + 16 slots + 8 pad, + 1 push = 192, 16-aligned
 extern set_new
 extern set_add
-DEF_FUNC posixid_sched_getaffinity, SGA_FRAME
+DEF_FUNC_LOCAL posixid_sched_getaffinity, SGA_FRAME
     push rbx
     xor ebx, ebx
     test rsi, rsi
@@ -479,7 +479,7 @@ END_FUNC posixid_sched_getaffinity
 ;; os.process_cpu_count().
 ;; ============================================================================
 SC_NPROCESSORS_ONLN equ 84
-DEF_FUNC posixid_cpu_count          ; + 0 pushes = 16-aligned at each call
+DEF_FUNC_LOCAL posixid_cpu_count          ; + 0 pushes = 16-aligned at each call
     mov edi, SC_NPROCESSORS_ONLN
     call sysconf
     test rax, rax
@@ -511,7 +511,7 @@ TMS_BUF   equ 32            ; struct tms: four longs
 TMS_TUPLE equ 40
 TMS_FRAME equ 56            ; + 1 push = 64, 16-aligned
 CLK_TCK   equ 100
-DEF_FUNC posixid_times, TMS_FRAME
+DEF_FUNC_LOCAL posixid_times, TMS_FRAME
     push rbx
     test rsi, rsi
     jnz .tms_arity
@@ -599,7 +599,7 @@ PR_LEN    equ 16
 PR_OFF    equ 24
 PR_FD     equ 32
 PR_FRAME  equ 40            ; + 1 push = 48, 16-aligned
-DEF_FUNC posixid_pread, PR_FRAME
+DEF_FUNC_LOCAL posixid_pread, PR_FRAME
     push rbx
     cmp rsi, 3
     jne .pr_args
@@ -683,7 +683,7 @@ PW_LEN   equ 16             ; and how many
 PW_OFF   equ 24
 PW_FD    equ 32
 PW_FRAME equ 40             ; + 1 push = 48, 16-aligned
-DEF_FUNC posixid_pwrite, PW_FRAME
+DEF_FUNC_LOCAL posixid_pwrite, PW_FRAME
     push rbx
     cmp rsi, 3
     jne .pw_args
@@ -785,7 +785,7 @@ SF_ARGS  equ 80
 SF_NPOS  equ 88
 SF_KWN   equ 96
 SF_FRAME equ 104            ; + 3 pushes = 128, 16-aligned
-DEF_FUNC posixid_sendfile, SF_FRAME
+DEF_FUNC_LOCAL posixid_sendfile, SF_FRAME
     push rbx
     push r12
     push r13
@@ -979,7 +979,7 @@ END_FUNC posixid_sendfile
 TIOCGWINSZ equ 0x5413
 GTS_WS    equ 8             ; struct winsize: four u16
 GTS_FRAME equ 24            ; + 1 push = 32, 16-aligned
-DEF_FUNC posixid_get_terminal_size, GTS_FRAME
+DEF_FUNC_LOCAL posixid_get_terminal_size, GTS_FRAME
     push rbx
     mov ebx, 1                      ; stdout, as CPython's default is
     test rsi, rsi
@@ -1271,7 +1271,7 @@ section .text
 ;; Accepts a sysconf name str (looked up in pid_sysconf_table) or an integer
 ;; _SC_* code, and delegates to glibc's sysconf(3).
 ;; ============================================================================
-DEF_FUNC posixid_sysconf, 16
+DEF_FUNC_LOCAL posixid_sysconf, 16
     push rbx
     push r12
     cmp rsi, 1

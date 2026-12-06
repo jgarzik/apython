@@ -12,8 +12,8 @@ that realign rsp themselves.  There is no floor: one misaligned call fails.
 
 - `--sites` lists every misaligned call as `def-file:line func -> callee`.
 - `--why NAME` lists the jumps that give NAME each of its entry parities.
-- File-local (DEF_FUNC_LOCAL) functions are paired with their END_FUNC
-  `.end` label, so they are walked too.
+- File-local (DEF_FUNC_LOCAL) functions are sized LOCAL FUNC symbols, so
+  they are walked like the rest.
 """
 import bisect
 from collections import deque
@@ -38,7 +38,7 @@ def find_preserve_helpers():
                 continue
             lines = open(os.path.join(dirpath, fn)).read().splitlines()
             for i, line in enumerate(lines):
-                m = re.match(r"^DEF_FUNC(?:_LOCAL|_BARE)?\s+(\w+)", line)
+                m = re.match(r"^DEF_FUNC(?:_LOCAL|_BARE_LOCAL|_BARE)?\s+(\w+)", line)
                 if not m:
                     continue
                 j = i - 1
@@ -86,17 +86,11 @@ def find_handlers():
 def read_funcs(binary):
     """Every function in the binary, as (start, end, name).
 
-    DEF_FUNC / DEF_FUNC_BARE emit a sized STT_FUNC symbol.  DEF_FUNC_LOCAL
-    does not: its name is a NOTYPE local of size 0.  END_FUNC always emits
-    `name.end`, so a local function's range is its label up to the first
-    `name.end` after it.  Without that pairing every file-local helper --
-    a third of the functions in the tree -- goes unchecked.
+    Every DEF_FUNC* emits a sized STT_FUNC symbol -- DEF_FUNC_LOCAL a LOCAL
+    one, through NASM's `static` -- and binary_probe.py holds that true.
     """
     out = subprocess.check_output(["readelf", "-sW", binary], text=True)
     funcs = []
-    funcnames = set()
-    locals_ = []
-    ends = {}
     for line in out.splitlines():
         parts = line.split()
         if len(parts) < 8 or not parts[0].endswith(":"):
@@ -106,23 +100,10 @@ def read_funcs(binary):
             size = int(parts[2], 0)
         except ValueError:
             continue
-        typ, bind, name = parts[3], parts[4], parts[7]
-        if typ == "FUNC":
-            if size > 0 and not name.startswith("_") \
-                    and name not in SKIP_FUNCS:
-                funcs.append((addr, addr + size, name))
-                funcnames.add(name)
-        elif typ == "NOTYPE" and bind == "LOCAL":
-            if name.endswith(".end"):
-                ends.setdefault(name[:-4], []).append(addr)
-            elif "." not in name:
-                locals_.append((addr, name))
-    for addr, name in locals_:
-        if name in funcnames or name not in ends:
-            continue
-        after = [e for e in ends[name] if e > addr]
-        if after:
-            funcs.append((addr, min(after), name))
+        typ, name = parts[3], parts[7]
+        if typ == "FUNC" and size > 0 and not name.startswith("_") \
+                and name not in SKIP_FUNCS:
+            funcs.append((addr, addr + size, name))
     funcs.sort()
     return funcs
 
@@ -491,7 +472,7 @@ def def_sites():
             path = os.path.join(dirpath, fn)
             rel = os.path.relpath(path, ROOT)
             for n, line in enumerate(open(path), 1):
-                m = re.match(r"^DEF_FUNC(?:_LOCAL|_BARE)?\s+(\w+)", line)
+                m = re.match(r"^DEF_FUNC(?:_LOCAL|_BARE_LOCAL|_BARE)?\s+(\w+)", line)
                 if m:
                     found.setdefault(m.group(1), f"{rel}:{n}")
     return found

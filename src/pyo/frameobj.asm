@@ -446,7 +446,7 @@ END_FUNC frameobj_detach
 FRL_SELF  equ 8
 FRL_FRESH equ 16
 FRL_FRAME equ 24            ; + 1 push = 32, 16-aligned
-DEF_FUNC frameobj_refresh_locals, FRL_FRAME
+DEF_FUNC_LOCAL frameobj_refresh_locals, FRL_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - FRL_SELF], rdi
@@ -603,7 +603,7 @@ FSA_SELF  equ 8
 FSA_NAME  equ 16
 FSA_VAL   equ 24
 FSA_FRAME equ 40            ; + 0 pushes = 40; padded to 48 below
-DEF_FUNC frameobj_setattr, 48
+DEF_FUNC_LOCAL frameobj_setattr, 48
     mov [rbp - FSA_SELF], rdi
     mov [rbp - FSA_NAME], rsi
     mov [rbp - FSA_VAL], rdx
@@ -1031,7 +1031,7 @@ END_FUNC frameobj_sync_detached_locals
 ;; frameobj_traverse(rdi = self, r14 = visitproc) -> nothing
 ;; Visit all owned references including the detached localsplus snapshot.
 ;; ============================================================================
-DEF_FUNC frameobj_traverse, 8        ; + 3 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL frameobj_traverse, 8        ; + 3 pushes = 32, 16-aligned
     push rbx
     push r12
     push r13
@@ -1070,7 +1070,7 @@ END_FUNC frameobj_traverse
 ;; Drop f_trace, f_back, f_fast, and f_locals so any GC cycle through a frame
 ;; is broken cleanly before dealloc.
 ;; ============================================================================
-DEF_FUNC frameobj_clear, 8            ; 1 push, so rsp is 16-aligned
+DEF_FUNC_LOCAL frameobj_clear, 8            ; 1 push, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
     FRAMEOBJ_DROP f_trace
@@ -1415,7 +1415,7 @@ END_FUNC sys_getframemodulename_func
 ;; frameobj_dealloc(rdi = PyFrameObject*) -> void
 ;; Detach from any live PyFrame, release owned refs, and free via gc_dealloc.
 ;; ============================================================================
-DEF_FUNC frameobj_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL frameobj_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
     ; The frame's back-pointer is borrowed and must not outlive this object.
@@ -1725,7 +1725,7 @@ END_FUNC frameobj_method_clear
 ;; ============================================================================
 ;; frameobj_repr(rdi = PyFrameObject*) -> rax = PyStrObject*
 ;; ============================================================================
-DEF_FUNC frameobj_repr
+DEF_FUNC_LOCAL frameobj_repr
     CSTRING rdi, "<frame object>"
     extern str_from_cstr
     call str_from_cstr

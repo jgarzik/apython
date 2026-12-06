@@ -38,7 +38,7 @@ RAISE_MACROS = ('RAISE',)
 JUMP_RE = re.compile(r'^\s*ERR_(?:NULL|M1|PENDING)_JUMP\b')
 MACRO_RE = re.compile(r'^\s*(%s)\b' % '|'.join(RAISE_MACROS))
 BRANCH_RE = re.compile(r'^\s*(call|jmp|j[a-z]{1,3})\s+([A-Za-z_][\w.]*)\s*$')
-DEF_RE = re.compile(r'^DEF_FUNC(?:_LOCAL|_BARE)?\s+(\w+)')
+DEF_RE = re.compile(r'^DEF_FUNC(?:_LOCAL|_BARE_LOCAL|_BARE)?\s+(\w+)')
 END_RE = re.compile(r'^END_FUNC\s+(\w+)')
 CHECK_RE = re.compile(r'^\s*(ERR_NULL|ERR_M1|ERR_PENDING|ERR_DICT_GET|ERR_DICT_IDX)'
                       r'(_JUMP)?\b')

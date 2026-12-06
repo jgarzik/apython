@@ -125,8 +125,7 @@ endstruc
 ;; Zero for all but 922 code points, so only those are in the table and a miss
 ;; is the answer rather than an error.
 ;; ============================================================================
-global udn_ccc_of
-DEF_FUNC_BARE udn_ccc_of
+DEF_FUNC_BARE_LOCAL udn_ccc_of
     mov r11, [gs:ThreadState.ts_udn_active]
     mov r8, [r11 + UdnTables.ccc]
     mov r9, [r11 + UdnTables.ccc_count]
@@ -158,8 +157,7 @@ END_FUNC udn_ccc_of
 ;; ============================================================================
 ;; udn_row_for(rdi = a code point) -> rax = the udn_index row, or 0
 ;; ============================================================================
-global udn_row_for
-DEF_FUNC_BARE udn_row_for
+DEF_FUNC_BARE_LOCAL udn_row_for
     mov r11, [gs:ThreadState.ts_udn_active]
     mov r8, [r11 + UdnTables.index]
     mov r9, [r11 + UdnTables.index_count]
@@ -200,8 +198,7 @@ END_FUNC udn_row_for
 ;; Everything else is the generated pair table, keyed by (a << 21) | b so that
 ;; the search compares one number.
 ;; ============================================================================
-global udn_compose_pair
-DEF_FUNC_BARE udn_compose_pair
+DEF_FUNC_BARE_LOCAL udn_compose_pair
     ; L + V
     mov eax, edi
     sub eax, LBASE
@@ -281,8 +278,7 @@ END_FUNC udn_compose_pair
 UBP_BUF  equ 8
 UBP_CP   equ 16
 UBP_FRAME equ 32                    ; + 0 pushes = 32, 16-aligned
-global udn_buf_push
-DEF_FUNC udn_buf_push, UBP_FRAME
+DEF_FUNC_LOCAL udn_buf_push, UBP_FRAME
     mov [rbp - UBP_BUF], rdi
     mov [rbp - UBP_CP], rsi
     mov rax, [rdi + UdnBuf.len]
@@ -345,8 +341,7 @@ UDC_K    equ 24
 UDC_PTR  equ 32
 UDC_END  equ 40
 UDC_FRAME equ 48                    ; + 0 pushes = 48, 16-aligned
-global udn_decompose_cp
-DEF_FUNC udn_decompose_cp, UDC_FRAME
+DEF_FUNC_LOCAL udn_decompose_cp, UDC_FRAME
     mov [rbp - UDC_BUF], rdi
     mov [rbp - UDC_CP], rsi
     mov [rbp - UDC_K], rdx
@@ -466,8 +461,7 @@ UDR_I   equ 16
 UDR_J   equ 24
 UDR_CC  equ 32
 UDR_FRAME equ 40                    ; + 1 push = 48, 16-aligned
-global udn_reorder
-DEF_FUNC udn_reorder, UDR_FRAME
+DEF_FUNC_LOCAL udn_reorder, UDR_FRAME
     push rbx
     mov [rbp - UDR_BUF], rdi
     mov qword [rbp - UDR_I], 1
@@ -529,8 +523,7 @@ UDK_LASTCC  equ 40
 UDK_CC      equ 48
 UDK_CP      equ 56
 UDK_FRAME   equ 56                  ; + 1 push = 64, 16-aligned
-global udn_compose
-DEF_FUNC udn_compose, UDK_FRAME
+DEF_FUNC_LOCAL udn_compose, UDK_FRAME
     push rbx
     mov [rbp - UDK_BUF], rdi
     mov rbx, [rdi + UdnBuf.data]
@@ -617,8 +610,7 @@ UDE_BYTES equ 16
 UDE_OUT  equ 24
 UDE_I    equ 32
 UDE_FRAME equ 40                    ; + 1 push = 48, 16-aligned
-global udn_encode
-DEF_FUNC udn_encode, UDE_FRAME
+DEF_FUNC_LOCAL udn_encode, UDE_FRAME
     push rbx
     mov [rbp - UDE_BUF], rdi
     mov rax, [rdi + UdnBuf.len]
@@ -741,8 +733,7 @@ UNS_END   equ 40
 ; the symptom is one field reading as garbage.
 UNS_BUF   equ 40 + UdnBuf_size
 UNS_FRAME equ UNS_BUF + 8           ; + 1 push = 80, 16-aligned
-global udn_normalize_str
-DEF_FUNC udn_normalize_str, UNS_FRAME
+DEF_FUNC_LOCAL udn_normalize_str, UNS_FRAME
     push rbx
     mov [rbp - UNS_STR], rdi
     mov [rbp - UNS_K], rsi
@@ -909,8 +900,7 @@ extern ucd32_tags
 ;; every call is three loads and three stores against a binary search over
 ;; thousands of rows.
 ;; ============================================================================
-global udn_select
-DEF_FUNC_BARE udn_select
+DEF_FUNC_BARE_LOCAL udn_select
     mov [gs:ThreadState.ts_udn_active], rdi
     cmp qword [rdi + UdnTables.index_count], 0
     jne .done
@@ -990,7 +980,7 @@ END_FUNC ucd32_normalize
 ;; this function's own prologue is the only one and the call's alignment is
 ;; untouched; each names a database and nothing else.
 ;; ============================================================================
-DEF_FUNC udn_normalize_body
+DEF_FUNC_LOCAL udn_normalize_body
     cmp rsi, 2
     jne .arity
     mov rax, [rdi]                      ; the form
@@ -1113,7 +1103,7 @@ END_FUNC ucd32_is_normalized
 ;;
 ;; The shared body, as normalize and decomposition each have one.
 ;; ============================================================================
-DEF_FUNC udn_is_normalized_body, INZ_FRAME
+DEF_FUNC_LOCAL udn_is_normalized_body, INZ_FRAME
     mov [rbp - INZ_FN], rax
     cmp rsi, 2
     jne .inz_arity
@@ -1180,8 +1170,7 @@ UDN_RAW_CP     equ 0
 UDN_RAW_TAG    equ 4
 UDN_RAW_OFF    equ 8
 UDN_RAW_LEN    equ 12
-global udn_raw_row_for
-DEF_FUNC_BARE udn_raw_row_for
+DEF_FUNC_BARE_LOCAL udn_raw_row_for
     mov r11, [gs:ThreadState.ts_udn_active]
     mov r8, [r11 + UdnTables.raw_index]
     mov r9, [r11 + UdnTables.raw_count]
@@ -1256,7 +1245,7 @@ END_FUNC ucd32_decomposition
 ;; The shared body, as normalize has one: the two names above are bare thunks
 ;; that JUMP here and differ only in which database they name.
 ;; ============================================================================
-DEF_FUNC udn_decomposition_body, UDD_FRAME
+DEF_FUNC_LOCAL udn_decomposition_body, UDD_FRAME
     push rbx
     push r12
     push rdi

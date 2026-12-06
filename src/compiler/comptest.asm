@@ -354,7 +354,7 @@ END_FUNC ct_group3_lex
 ;; group's own detail code.  Group 3 encodes case * 100 + token index + 1, so
 ;; 3000901 reads as "group 3, case 9, token 0".
 ;; ============================================================================
-DEF_FUNC compile_selftest
+DEF_FUNC_LOCAL compile_selftest
     call ct_group1_buf
     test eax, eax
     jz .g2

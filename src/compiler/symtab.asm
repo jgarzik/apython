@@ -169,7 +169,7 @@ END_FUNC sym_new
 ;; sym_zero(rdi=p, esi=unused, rdx=n) -> nothing; local memset, to avoid
 ;; pulling the whole memory interface into this file for one call.
 ;; ============================================================================
-DEF_FUNC_BARE sym_zero
+DEF_FUNC_BARE_LOCAL sym_zero
     xor eax, eax
 .loop:
     test rdx, rdx
@@ -183,7 +183,7 @@ DEF_FUNC_BARE sym_zero
 END_FUNC sym_zero
 
 ;; sym_push_u32(rdi=Buf *b, esi=uint32_t v) -> rax=new len
-DEF_FUNC_BARE sym_push_u32
+DEF_FUNC_BARE_LOCAL sym_push_u32
     extern buf_push_u32
     jmp buf_push_u32
 END_FUNC sym_push_u32
@@ -1833,7 +1833,7 @@ SD_ARGS  equ 48
 SD_ANN   equ 56
 SD_TMP   equ 64          ; a temporary held across a call
 SD_FRAME equ 72          ; + 3 pushes = 96
-DEF_FUNC sym_visit_defaults, SD_FRAME
+DEF_FUNC_LOCAL sym_visit_defaults, SD_FRAME
     push rbx
     push r12
     push r13
@@ -2016,7 +2016,7 @@ SE_I     equ 48
 SE_N     equ 56
 SE_ARGS  equ 64
 SE_FRAME equ 72          ; + 3 pushes = 96
-DEF_FUNC sym_enter_function, SE_FRAME
+DEF_FUNC_LOCAL sym_enter_function, SE_FRAME
     push rbx
     push r12
     push r13
@@ -2197,7 +2197,7 @@ END_FUNC sym_enter_function
 SNS_PARENT equ 24
 SNS_NAME  equ 32
 SNS_FRAME equ 48          ; + 2 pushes = 64
-DEF_FUNC sym_note_super, SNS_FRAME
+DEF_FUNC_LOCAL sym_note_super, SNS_FRAME
     push rbx
     push r12
     mov rbx, rdi
@@ -2308,8 +2308,7 @@ SNC_SCOPE equ 8
 SNC_CLASS equ 16
 SNC_NAME  equ 24
 SNC_FRAME equ 40                ; + 1 push = 48, 16-aligned
-global sym_note_classdict
-DEF_FUNC sym_note_classdict, SNC_FRAME
+DEF_FUNC_LOCAL sym_note_classdict, SNC_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - SNC_SCOPE], rsi
@@ -2375,7 +2374,7 @@ STP_SCOPE  equ 40
 STP_I      equ 48
 STP_N      equ 56
 STP_FRAME  equ 72           ; + 3 pushes = 96, 16-aligned
-DEF_FUNC sym_enter_typeparams, STP_FRAME
+DEF_FUNC_LOCAL sym_enter_typeparams, STP_FRAME
     push rbx
     push r12
     push r13
@@ -2570,7 +2569,7 @@ SET_PARENT equ 16
 SET_NODE   equ 24
 SET_STMT   equ 32           ; the scope the `type` statement is written in
 SET_FRAME  equ 40           ; + 3 pushes = 64, 16-aligned
-DEF_FUNC sym_enter_typealias, SET_FRAME
+DEF_FUNC_LOCAL sym_enter_typealias, SET_FRAME
     push rbx
     push r12
     push r13
@@ -2692,7 +2691,7 @@ SEC_ITBL  equ 72          ; the enclosing in_comp_iterable, across this walk
 SEC_OUT   equ 80          ; the OUTERMOST comprehension of the chain, which is
                           ; what CPython blames for an async one
 SEC_FRAME equ 88          ; + 3 pushes = 112, and rsp 16-aligned at every call
-DEF_FUNC sym_enter_comp, SEC_FRAME
+DEF_FUNC_LOCAL sym_enter_comp, SEC_FRAME
     push rbx
     push r12
     push r13
@@ -2990,7 +2989,7 @@ SVC_I     equ 32
 SVC_N     equ 40
 SVC_CLIST equ 48
 SVC_FRAME equ 48          ; + 2 pushes = 64
-DEF_FUNC sym_visit_children, SVC_FRAME
+DEF_FUNC_LOCAL sym_visit_children, SVC_FRAME
     push rbx
     push r12
     mov rbx, rdi

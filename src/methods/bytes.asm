@@ -574,7 +574,7 @@ DEF_FUNC bytes_fromhex_impl, BFH_FRAME
 END_FUNC bytes_fromhex_impl
 
 ;; bfh_digit(eax = a character) -> eax = its value, or -1
-DEF_FUNC_BARE bfh_digit
+DEF_FUNC_BARE_LOCAL bfh_digit
     cmp al, '0'
     jb .bd_no
     cmp al, '9'
@@ -1246,7 +1246,7 @@ BF_FRAME  equ 208           ; + 0 pushes = 208, 16-aligned
 ;; four and neither of the others.
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC bytes_find_impl, BF_FRAME
+DEF_FUNC_LOCAL bytes_find_impl, BF_FRAME
     mov qword [rbp - BF_VIEW + Py_buffer.obj], 0
     mov [rbp - BF_RIGHT], rdx
     mov [rbp - BF_MISS], rcx
@@ -1526,7 +1526,7 @@ BST_RES   equ 48
 BST_VIEW  equ BST_RES + Py_buffer_size ; 144
 BST_FRAME equ 144           ; + 0 pushes = 144, 16-aligned
 
-DEF_FUNC bytes_strip_impl, BST_FRAME
+DEF_FUNC_LOCAL bytes_strip_impl, BST_FRAME
     mov qword [rbp - BST_VIEW + Py_buffer.obj], 0
     mov [rbp - BST_MODE], rdx
     cmp rsi, 1
@@ -1633,7 +1633,7 @@ END_FUNC bytes_strip_impl
 ;; bst_in_set(edi = a byte) -> eax = 1 when it is to be stripped.  Reads the
 ;; caller's BST_CHARS/BST_CLEN through rbp, which is why it is not a
 ;; standalone function.
-DEF_FUNC_BARE bst_in_set
+DEF_FUNC_BARE_LOCAL bst_in_set
     push rcx
     push rdx
     mov rcx, [rbp - BST_CHARS]
@@ -1719,7 +1719,7 @@ BPT_TMP   equ 152           ; a temporary held across a call
 BPT_FRAME equ 152           ; + 1 push = 160, 16-aligned
 
 extern tuple_new
-DEF_FUNC bytes_partition_impl, BPT_FRAME
+DEF_FUNC_LOCAL bytes_partition_impl, BPT_FRAME
     push rbx
     mov qword [rbp - BPT_VIEW + Py_buffer.obj], 0
     mov [rbp - BPT_RIGHT], rdx
@@ -2264,7 +2264,7 @@ BSP_CUR    equ 160          ; the scan cursor, across the calls
 BSP_SEG    equ 168          ; the segment start, likewise
 BSP_FRAME  equ 168          ; + 5 pushes = 208, 16-aligned
 
-DEF_FUNC bytes_split_impl, BSP_FRAME
+DEF_FUNC_LOCAL bytes_split_impl, BSP_FRAME
     push rbx
     push r12
     push r13

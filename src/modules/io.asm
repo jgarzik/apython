@@ -220,7 +220,7 @@ END_FUNC io_bases2
 ;; that takes an encoding= routes through it, which is why it is here and not
 ;; in the Python layer.
 ;; ============================================================================
-DEF_FUNC io_text_encoding_fn
+DEF_FUNC_LOCAL io_text_encoding_fn
     test rsi, rsi
     jz .te_argerr
     mov rax, [rdi]
@@ -568,7 +568,7 @@ section .text
 ;; costs one test and keeps every register but rax, which is what lets its
 ;; callers hold their arguments across it.
 ;; ============================================================================
-DEF_FUNC_BARE fileio_check
+DEF_FUNC_BARE_LOCAL fileio_check
     test qword [rdi + PyFileIOObject.fio_flags], FIO_OPEN
     jz .closed
     mov rax, [rdi + PyFileIOObject.fio_fd]
@@ -597,8 +597,7 @@ END_FUNC fileio_check
 section .text
 
 ;; io_set_typename(rdi = exc type, rsi = prefix cstr, rdx = Value) -> rax = 0
-global io_set_typename
-DEF_FUNC io_set_typename, 8            ; 3 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL io_set_typename, 8            ; 3 pushes, so rsp is 16-aligned
     push rbx
     push r12
     push r13
@@ -612,8 +611,7 @@ END_FUNC io_set_typename
 ;; "must be str, not int" but "a bytes-like object is required, not 'str'" --
 ;; and the wording is what a caller sees, so both forms are here.
 ;; io_set_typename_q(the same three) -> rax = 0, with the exception pending
-global io_set_typename_q
-DEF_FUNC io_set_typename_q, 8            ; 3 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL io_set_typename_q, 8            ; 3 pushes, so rsp is 16-aligned
     push rbx
     push r12
     push r13
@@ -764,7 +762,7 @@ END_FUNC io_append_i64
 ;; the type by name expects the io one.
 ;; fileio_set_not_readable / fileio_set_not_writable()
 ;;   -> rax = 0, with the UnsupportedOperation pending
-DEF_FUNC fileio_set_not_readable
+DEF_FUNC_LOCAL fileio_set_not_readable
     mov rdi, [rel io_unsupported_type]
     CSTRING rsi, "File not open for reading"
     call set_exception
@@ -773,7 +771,7 @@ DEF_FUNC fileio_set_not_readable
 END_FUNC fileio_set_not_readable
 
 ;; fileio_set_not_writable() -> rax = 0 (UnsupportedOperation pending)
-DEF_FUNC fileio_set_not_writable
+DEF_FUNC_LOCAL fileio_set_not_writable
     mov rdi, [rel io_unsupported_type]
     CSTRING rsi, "File not open for writing"
     call set_exception
@@ -956,7 +954,7 @@ FI_FRAME  equ FI_S3         ; 88 + 144 + 24 = 256, + 0 pushes, 16-aligned
 %endmacro
 
 ;; fileio_init_fn(rdi = args, rsi = nargs) -> rax = None (rdx = heap ptr) or 0
-DEF_FUNC fileio_init_fn, FI_FRAME
+DEF_FUNC_LOCAL fileio_init_fn, FI_FRAME
     cmp rsi, 2
     jl .fi_argerr
     mov [rbp - FI_ARGS], rdi
@@ -1356,7 +1354,7 @@ FR_SIZE   equ 24
 FR_S1     equ 32            ; a value held across one call
 FR_FRAME  equ 32            ; + 0 pushes = 32, 16-aligned
 
-DEF_FUNC fileio_read_fn, FR_FRAME
+DEF_FUNC_LOCAL fileio_read_fn, FR_FRAME
     test rsi, rsi
     jz .fr_argerr
     mov rax, [rdi]
@@ -1631,7 +1629,7 @@ DEF_FUNC_LOCAL fileio_readall_impl, FRA_FRAME
 END_FUNC fileio_readall_impl
 
 ;; fileio_readall_fn(rdi = args, rsi = nargs) -> rax = bytes (rdx = heap ptr) or 0
-DEF_FUNC fileio_readall_fn
+DEF_FUNC_LOCAL fileio_readall_fn
     test rsi, rsi
     jz .fral_argerr
     mov rdi, [rdi]
@@ -1660,7 +1658,7 @@ FRI_RET    equ 24
 FRI_VIEW   equ 120          ; Py_buffer (96 bytes) at [rbp-120..rbp-24]
 FRI_FRAME  equ 128          ; + 0 pushes = 128, 16-aligned
 
-DEF_FUNC fileio_readinto_fn, FRI_FRAME
+DEF_FUNC_LOCAL fileio_readinto_fn, FRI_FRAME
     cmp rsi, 2
     jl .fri_argerr
     mov rax, [rdi]
@@ -1786,7 +1784,7 @@ FW_RET    equ 24
 FW_VIEW   equ 120           ; Py_buffer (96 bytes) at [rbp-120..rbp-24]
 FW_FRAME  equ 128           ; + 0 pushes = 128, 16-aligned
 
-DEF_FUNC fileio_write_fn, FW_FRAME
+DEF_FUNC_LOCAL fileio_write_fn, FW_FRAME
     cmp rsi, 2
     jl .fw_argerr
     mov rax, [rdi]
@@ -1860,7 +1858,7 @@ FS_S1     equ 24            ; S1/S2: arguments held across a call
 FS_S2     equ 32
 FS_FRAME  equ 32            ; + 0 pushes = 32, 16-aligned
 
-DEF_FUNC fileio_seek_fn, FS_FRAME
+DEF_FUNC_LOCAL fileio_seek_fn, FS_FRAME
     cmp rsi, 2
     jl .fs_argerr
     mov rax, [rdi]
@@ -1911,7 +1909,7 @@ DEF_FUNC fileio_seek_fn, FS_FRAME
 END_FUNC fileio_seek_fn
 
 ;; fileio_tell_fn(rdi = args, rsi = nargs) -> rax = int Value or 0
-DEF_FUNC fileio_tell_fn
+DEF_FUNC_LOCAL fileio_tell_fn
     test rsi, rsi
     jz .ft_argerr
     mov rdi, [rdi]
@@ -1953,7 +1951,7 @@ FT_SIZE   equ 16
 FT_GIVEN  equ 24            ; whether a size was passed at all
 FT_FRAME  equ 32            ; + 0 pushes = 32
 
-DEF_FUNC fileio_truncate_fn, FT_FRAME
+DEF_FUNC_LOCAL fileio_truncate_fn, FT_FRAME
     test rsi, rsi
     jz .ftr_argerr
     mov rax, [rdi]
@@ -2150,7 +2148,7 @@ END_FUNC fileio_dealloc_warn_impl
 ;; fileio_dealloc_warn_fn(rdi = args, rsi = nargs) -> rax = None or 0
 ;; FileIO._dealloc_warn(self, source) -> None
 ;; ============================================================================
-DEF_FUNC fileio_dealloc_warn_fn
+DEF_FUNC_LOCAL fileio_dealloc_warn_fn
     cmp rsi, 2
     jne .fdwf_argerr
     mov rcx, [rdi]
@@ -2181,7 +2179,7 @@ FC_EXC    equ 16
 FC_NEWEXC equ 24
 FC_FRAME  equ 32            ; + 0 pushes = 32, 16-aligned
 
-DEF_FUNC fileio_close_fn, FC_FRAME
+DEF_FUNC_LOCAL fileio_close_fn, FC_FRAME
     cmp rsi, 1
     jne .fc_argerr
     mov rdi, [rdi]
@@ -2349,7 +2347,7 @@ END_FUNC fileio_close_fn
 ;; flush() on a raw file has nothing to flush -- there is no buffer -- but it
 ;; still has to exist and still has to refuse a closed file: every buffered
 ;; layer above calls it on the way down.
-DEF_FUNC fileio_flush_fn
+DEF_FUNC_LOCAL fileio_flush_fn
     test rsi, rsi
     jz .ffl_argerr
     mov rdi, [rdi]
@@ -2391,7 +2389,7 @@ DEF_FUNC bytesio_flush_fn
 END_FUNC bytesio_flush_fn
 
 ;; fileio_fileno_fn(rdi = args, rsi = nargs) -> rax = fd int Value or 0
-DEF_FUNC fileio_fileno_fn
+DEF_FUNC_LOCAL fileio_fileno_fn
     test rsi, rsi
     jz .ffn_argerr
     mov rdi, [rdi]
@@ -2414,7 +2412,7 @@ END_FUNC fileio_fileno_fn
 FIT_BUF   equ 80            ; struct termios is 60 bytes
 FIT_FRAME equ 80            ; + 0 pushes = 80
 
-DEF_FUNC fileio_isatty_fn, FIT_FRAME
+DEF_FUNC_LOCAL fileio_isatty_fn, FIT_FRAME
     test rsi, rsi
     jz .fit_argerr
     mov rdi, [rdi]
@@ -2477,7 +2475,7 @@ FIO_PREDICATE fileio_writable_fn, FIO_WRITABLE, "writable() takes no arguments"
 ;; seekable() costs one lseek, and the answer is remembered: a pipe is asked
 ;; on every buffered read otherwise, and each ask is a failing syscall.
 FSK_FRAME equ 8             ; + 1 push = 16, 16-aligned
-DEF_FUNC fileio_seekable_fn, FSK_FRAME
+DEF_FUNC_LOCAL fileio_seekable_fn, FSK_FRAME
     push rbx
     test rsi, rsi
     jz .fsk_argerr
@@ -2527,7 +2525,7 @@ END_FUNC fileio_seekable_fn
 ;; The context manager, which is how nearly every open() in real code is
 ;; written.  __exit__ closes and swallows nothing.
 ;; ============================================================================
-DEF_FUNC fileio_enter_fn
+DEF_FUNC_LOCAL fileio_enter_fn
     test rsi, rsi
     jz .fen_argerr
     mov rdi, [rdi]
@@ -2546,7 +2544,7 @@ DEF_FUNC fileio_enter_fn
 END_FUNC fileio_enter_fn
 
 ;; fileio_exit_fn(rdi = args, rsi = nargs) -> rax = None (rdx = heap ptr) or 0
-DEF_FUNC fileio_exit_fn
+DEF_FUNC_LOCAL fileio_exit_fn
     test rsi, rsi
     jz .fex_argerr
     mov esi, 1
@@ -2570,7 +2568,7 @@ FRP_SELF  equ 8
 FRP_PARTS equ 16
 FRP_FRAME equ 32            ; + 0 pushes = 32
 
-DEF_FUNC fileio_repr_fn, FRP_FRAME
+DEF_FUNC_LOCAL fileio_repr_fn, FRP_FRAME
     test rsi, rsi
     jz .frp_argerr
     mov rdi, [rdi]
@@ -2744,7 +2742,7 @@ section .text
 ;; fileio_mode_get_fn(rdi = args, rsi = nargs) -> rax = str (rdx = heap ptr) or 0
 ;; mode and closed are read-only attributes in CPython, so they are properties
 ;; here too rather than dict entries -- see io_add_property.
-DEF_FUNC fileio_mode_get_fn
+DEF_FUNC_LOCAL fileio_mode_get_fn
     test rsi, rsi
     jz .fmg_argerr
     mov rdi, [rdi]
@@ -2760,7 +2758,7 @@ DEF_FUNC fileio_mode_get_fn
 END_FUNC fileio_mode_get_fn
 
 ;; fileio_closed_get_fn(rdi = args, rsi = nargs) -> rax = bool (rdx = heap ptr) or 0
-DEF_FUNC fileio_closed_get_fn
+DEF_FUNC_LOCAL fileio_closed_get_fn
     test rsi, rsi
     jz .fcg_argerr
     mov rdi, [rdi]
@@ -2783,7 +2781,7 @@ DEF_FUNC fileio_closed_get_fn
 END_FUNC fileio_closed_get_fn
 
 ;; fileio_closefd_get_fn(rdi = args, rsi = nargs) -> rax = bool or 0
-DEF_FUNC fileio_closefd_get_fn
+DEF_FUNC_LOCAL fileio_closefd_get_fn
     test rsi, rsi
     jz .fcf_argerr
     mov rdi, [rdi]
@@ -2805,7 +2803,7 @@ DEF_FUNC fileio_closefd_get_fn
 END_FUNC fileio_closefd_get_fn
 
 ;; fileio_blksize_get_fn(rdi = args, rsi = nargs) -> rax = int Value or 0
-DEF_FUNC fileio_blksize_get_fn
+DEF_FUNC_LOCAL fileio_blksize_get_fn
     test rsi, rsi
     jz .fbg_argerr
     mov rdi, [rdi]
@@ -2838,7 +2836,7 @@ END_FUNC fileio_blksize_get_fn
 ;; pointer.  These visit the two things that really are objects and nothing
 ;; else, which is also cheaper than the generic walk.
 ;; ============================================================================
-DEF_FUNC fileio_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
+DEF_FUNC_LOCAL fileio_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
     mov rbx, rdi
     mov rdi, [rbx + PyFileIOObject.inst_dict]
@@ -2857,7 +2855,7 @@ DEF_FUNC fileio_traverse, 8        ; rsp 16-aligned at the call the macros below
 END_FUNC fileio_traverse
 
 ;; fileio_clear(rdi = self) -> rax = 0
-DEF_FUNC fileio_clear, 8            ; 1 push, so rsp is 16-aligned
+DEF_FUNC_LOCAL fileio_clear, 8            ; 1 push, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
     mov rdi, [rbx + PyFileIOObject.inst_dict]
@@ -2975,7 +2973,7 @@ END_FUNC io_add_method
 ;; ============================================================================
 IBE_SELF  equ 8
 IBE_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
-DEF_FUNC iobase_enter_fn, IBE_FRAME
+DEF_FUNC_LOCAL iobase_enter_fn, IBE_FRAME
     test rsi, rsi
     jz .ibe_argerr
     mov rax, [rdi]              ; self, already a Value
@@ -3114,7 +3112,7 @@ END_FUNC iob_finalizing_name
 ;; ============================================================================
 IBD_SELF  equ 8
 IBD_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
-DEF_FUNC iobase_del_fn, IBD_FRAME
+DEF_FUNC_LOCAL iobase_del_fn, IBD_FRAME
     test rsi, rsi
     jz .ibd_done
     mov rax, [rdi]

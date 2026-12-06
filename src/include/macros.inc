@@ -66,8 +66,16 @@
 %1:
 %endmacro
 
-; File-local function with RBP frame (not exported)
+; File-local function without prologue (not exported)
+%macro DEF_FUNC_BARE_LOCAL 1
+    static %1:function (%1 %+ .end - %1)
+%1:
+%endmacro
+
+; File-local function with RBP frame (not exported).  `static` makes it a
+; sized LOCAL FUNC symbol, so GDB, perf and the probes see its bounds.
 %macro DEF_FUNC_LOCAL 1
+    static %1:function (%1 %+ .end - %1)
 %1:
     push rbp
     mov rbp, rsp
@@ -75,6 +83,7 @@
 
 ; File-local function with RBP frame + local space (not exported)
 %macro DEF_FUNC_LOCAL 2
+    static %1:function (%1 %+ .end - %1)
 %1:
     push rbp
     mov rbp, rsp

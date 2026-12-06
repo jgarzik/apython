@@ -143,7 +143,7 @@ END_FUNC staticmethod_dealloc
 ;; condition, with the same helper.
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC staticmethod_call, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL staticmethod_call, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
 
     mov rbx, [rdi + PyStaticMethodObject.sm_callable]
@@ -658,7 +658,7 @@ END_FUNC property_dunder_set_name
 PRN_RECV equ 8
 PRN_WHAT equ 16
 PRN_FRAME equ 40            ; + 1 push = 48, 16-aligned
-DEF_FUNC property_set_no_accessor, PRN_FRAME
+DEF_FUNC_LOCAL property_set_no_accessor, PRN_FRAME
     push rbx
     mov [rbp - PRN_RECV], rsi
     mov [rbp - PRN_WHAT], rdx
@@ -828,7 +828,7 @@ END_FUNC property_descr_get
 ;; Invokes prop.fset(obj, value), or fdel(obj) for a NULL value.
 ;; Fails: -1
 ;; ============================================================================
-DEF_FUNC property_descr_set
+DEF_FUNC_LOCAL property_descr_set
     push rbx
     push r12
     push r13
@@ -988,7 +988,7 @@ DEF_FUNC_LOCAL member_descr_repr, MDR_FRAME
 END_FUNC member_descr_repr
 
 ;; member_descr_dealloc(rdi=PyMemberDescrObject *self) -> void
-DEF_FUNC member_descr_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL member_descr_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
 
@@ -1036,7 +1036,7 @@ extern obj_repr
 ;; ============================================================================
 MPC_ARG   equ 8
 MPC_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
-DEF_FUNC mappingproxy_construct, MPC_FRAME
+DEF_FUNC_LOCAL mappingproxy_construct, MPC_FRAME
     cmp rdx, 1
     jne .mpc_arity
     mov rdi, [rsi]                  ; the mapping
@@ -1168,8 +1168,7 @@ END_FUNC mappingproxy_len
 
 ;; mappingproxy_contains(rdi=proxy, rsi=key Value) -> rax = 1, 0, or -1
 ;; Fails: -1
-global mappingproxy_contains
-DEF_FUNC_BARE mappingproxy_contains
+DEF_FUNC_BARE_LOCAL mappingproxy_contains
     mov rdi, [rdi + PyMappingProxyObject.mp_mapping]
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel dict_type]
@@ -1196,7 +1195,7 @@ END_FUNC mappingproxy_iter
 
 ;; mappingproxy_hash(rdi=proxy) -> rax = hash int64_t, or -1 on TypeError
 ;; Fails: -1
-DEF_FUNC_BARE mappingproxy_hash
+DEF_FUNC_BARE_LOCAL mappingproxy_hash
     mov rdi, [rdi + PyMappingProxyObject.mp_mapping]
     extern obj_hash
     jmp obj_hash
@@ -1204,7 +1203,7 @@ END_FUNC mappingproxy_hash
 
 ;; mappingproxy_str(rdi=proxy) -> rax = PyStrObject*
 ;; Fails: 0
-DEF_FUNC_BARE mappingproxy_str
+DEF_FUNC_BARE_LOCAL mappingproxy_str
     mov rdi, [rdi + PyMappingProxyObject.mp_mapping]
     extern obj_str
     jmp obj_str
@@ -1218,7 +1217,7 @@ MPR_PRE   equ 16
 MPR_MID   equ 24
 MPR_SUF   equ 32
 MPR_FRAME equ 48                ; + 0 pushes = 48, 16-aligned
-DEF_FUNC mappingproxy_repr, MPR_FRAME
+DEF_FUNC_LOCAL mappingproxy_repr, MPR_FRAME
     mov rdi, [rdi + PyMappingProxyObject.mp_mapping]
     call obj_repr               ; err: 0 checked below
     ERR_NULL .mpr_fail
@@ -1278,7 +1277,7 @@ END_FUNC mappingproxy_repr
 ;; mappingproxy_richcompare(rdi=proxy, rsi=other, edx=op) -> rax = Value
 ;; Delegates to PyObject_RichCompare(proxy->mp_mapping, other, op).
 ;; Fails: 0?
-DEF_FUNC_BARE mappingproxy_richcompare
+DEF_FUNC_BARE_LOCAL mappingproxy_richcompare
     mov rdi, [rdi + PyMappingProxyObject.mp_mapping]
     extern obj_richcompare
     jmp obj_richcompare
@@ -1988,8 +1987,7 @@ MDS_SELF  equ 8
 MDS_RECV  equ 16
 MDS_VAL   equ 24
 MDS_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
-global member_descr_set
-DEF_FUNC member_descr_set, MDS_FRAME
+DEF_FUNC_LOCAL member_descr_set, MDS_FRAME
     mov [rbp - MDS_SELF], rdi
     mov [rbp - MDS_RECV], rsi
     mov [rbp - MDS_VAL], rdx
@@ -3095,7 +3093,7 @@ section .text
 ;; ============================================================================
 ;; staticmethod_traverse(rdi=PyStaticMethodObject *self) -> void
 ;; ============================================================================
-DEF_FUNC staticmethod_traverse, 8
+DEF_FUNC_LOCAL staticmethod_traverse, 8
     push rbx
     mov rbx, rdi
     mov rdi, [rbx + PyStaticMethodObject.sm_callable]
@@ -3111,7 +3109,7 @@ DEF_FUNC staticmethod_traverse, 8
 END_FUNC staticmethod_traverse
 
 ;; staticmethod_clear(rdi=PyStaticMethodObject *self) -> void
-DEF_FUNC staticmethod_clear, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL staticmethod_clear, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
     mov rdi, [rbx + PyStaticMethodObject.sm_callable]
@@ -3129,7 +3127,7 @@ DEF_FUNC staticmethod_clear, 8            ; 1 pushes, so rsp is 16-aligned
 END_FUNC staticmethod_clear
 
 ;; classmethod_traverse(rdi=PyClassMethodObject *self) -> void
-DEF_FUNC classmethod_traverse, 8
+DEF_FUNC_LOCAL classmethod_traverse, 8
     push rbx
     mov rbx, rdi
     mov rdi, [rbx + PyClassMethodObject.cm_callable]
@@ -3145,7 +3143,7 @@ DEF_FUNC classmethod_traverse, 8
 END_FUNC classmethod_traverse
 
 ;; classmethod_clear(rdi=PyClassMethodObject *self) -> void
-DEF_FUNC classmethod_clear, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL classmethod_clear, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
     mov rdi, [rbx + PyClassMethodObject.cm_callable]
@@ -3161,7 +3159,7 @@ DEF_FUNC classmethod_clear, 8            ; 1 pushes, so rsp is 16-aligned
 END_FUNC classmethod_clear
 
 ;; property_traverse(rdi=PyPropertyObject *self) -> void
-DEF_FUNC property_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
+DEF_FUNC_LOCAL property_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
     mov rbx, rdi
     mov rax, [rbx + PyPropertyObject.prop_get]
@@ -3178,7 +3176,7 @@ DEF_FUNC property_traverse, 8        ; rsp 16-aligned at the call the macros bel
 END_FUNC property_traverse
 
 ;; property_clear(rdi=PyPropertyObject *self) -> void
-DEF_FUNC property_clear, 8        ; rsp 16-aligned at the call the macros below expand to
+DEF_FUNC_LOCAL property_clear, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
     mov rbx, rdi
 

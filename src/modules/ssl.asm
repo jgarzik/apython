@@ -187,7 +187,7 @@ section .text
 ;; Bounds-checked, because the index came from Python.  A freed slot has a
 ;; zero pointer and reads as no handle at all.
 ;; ============================================================================
-DEF_FUNC_BARE ssl_handle_at
+DEF_FUNC_BARE_LOCAL ssl_handle_at
     xor eax, eax
     test rdi, rdi
     js .sh_no
@@ -285,7 +285,7 @@ END_FUNC ssl_handle_alloc
 ;; ssl_val_int(rdi = a Value) -> rax = int64; TypeError for a non-index
 ;; Fails: -1
 ;; ============================================================================
-DEF_FUNC_BARE ssl_val_int
+DEF_FUNC_BARE_LOCAL ssl_val_int
     sub rsp, 8                  ; a call, so the refusal can be seen
     call obj_as_index           ; err: its -1 and its exception are this one's
     add rsp, 8
@@ -323,7 +323,7 @@ END_FUNC ssl_val_handle
 ;; bytearray's buffer is not promised a terminator, which is why lib/_ssl.py
 ;; hands only bytes and str to a letter that wants a C string.
 ;; ============================================================================
-DEF_FUNC_BARE ssl_val_data
+DEF_FUNC_BARE_LOCAL ssl_val_data
     V_TEST_PTR rdi, rax
     ja .vd_no
     mov rax, [rdi + PyObject.ob_type]
@@ -819,7 +819,7 @@ END_FUNC ssl_call
 ;; meaningful with the errno beside it, and anything Python runs in between
 ;; -- an allocation, a dict lookup -- may change the live one.
 ;; ============================================================================
-DEF_FUNC ssl_errno
+DEF_FUNC_LOCAL ssl_errno
     mov rdi, [gs:ThreadState.ssl_last_errno]
     call val_from_i64
     leave
@@ -836,7 +836,7 @@ END_FUNC ssl_errno
 ;; ============================================================================
 SF_H     equ 8
 SF_FRAME equ 16             ; + 0 pushes = 16, 16-aligned
-DEF_FUNC ssl_free, SF_FRAME
+DEF_FUNC_LOCAL ssl_free, SF_FRAME
     cmp rsi, 1
     jne .sf_nargs
     mov rdi, [rdi]
@@ -890,7 +890,7 @@ END_FUNC ssl_free
 SP_DATA  equ 8
 SP_LEN   equ 16
 SP_FRAME equ 16             ; + 0 pushes = 16, 16-aligned
-DEF_FUNC ssl_set_password, SP_FRAME
+DEF_FUNC_LOCAL ssl_set_password, SP_FRAME
     cmp rsi, 1
     jne .sp_nargs
     mov rdi, [rdi]
@@ -955,7 +955,7 @@ END_FUNC ssl_set_password
 ;; OpenSSL's pem_password_cb.  Called from inside a PEM read, with whatever
 ;; set_password parked in this thread's ThreadState.
 ;; ============================================================================
-DEF_FUNC ssl_pw_cb
+DEF_FUNC_LOCAL ssl_pw_cb
     mov rax, [gs:ThreadState.ssl_pw_len_plus1]
     test rax, rax
     jz .pw_none
@@ -994,7 +994,7 @@ SL_DATA  equ 16
 SL_LEN   equ 24
 SL_BLK   equ 32
 SL_FRAME equ 48             ; + 0 pushes = 48, 16-aligned
-DEF_FUNC ssl_set_alpn_server, SL_FRAME
+DEF_FUNC_LOCAL ssl_set_alpn_server, SL_FRAME
     cmp rsi, 2
     jne .sl_nargs
     push rdi
@@ -1060,7 +1060,7 @@ END_FUNC ssl_set_alpn_server
 ;; preference, as CPython's _selectALPN_cb does.  No overlap is NOACK: the
 ;; handshake goes on without a protocol rather than failing.
 ;; ============================================================================
-DEF_FUNC ssl_alpn_cb
+DEF_FUNC_LOCAL ssl_alpn_cb
     mov rax, rsi                ; out
     mov r10, rdx                ; outlen
     mov rdi, rax
@@ -1098,7 +1098,7 @@ END_FUNC ssl_alpn_cb
 ;; ============================================================================
 HC_ALERT equ 8
 HC_FRAME equ 16             ; + 0 pushes = 16, 16-aligned
-DEF_FUNC ssl_hello_cb, HC_FRAME
+DEF_FUNC_LOCAL ssl_hello_cb, HC_FRAME
     mov [rbp - HC_ALERT], rsi
     xor esi, esi
     call SSL_get_ex_data wrt ..plt
@@ -1133,7 +1133,7 @@ KL_LINE  equ 8
 KL_LEN   equ 16
 KL_NEWC  equ 24
 KL_FRAME equ 32             ; + 0 pushes = 32, 16-aligned
-DEF_FUNC ssl_keylog_cb, KL_FRAME
+DEF_FUNC_LOCAL ssl_keylog_cb, KL_FRAME
     mov [rbp - KL_LINE], rsi
     mov rdi, rsi
     call ap_strlen
@@ -1188,7 +1188,7 @@ KD_BUF   equ 8
 KD_LEN   equ 16
 KD_OBJ   equ 24
 KD_FRAME equ 32             ; + 0 pushes = 32, 16-aligned
-DEF_FUNC ssl_keylog_drain, KD_FRAME
+DEF_FUNC_LOCAL ssl_keylog_drain, KD_FRAME
     lea rdi, [rel ssl_keylog_mutex]
     call pthread_mutex_lock wrt ..plt
     mov rax, [rel ssl_keylog]

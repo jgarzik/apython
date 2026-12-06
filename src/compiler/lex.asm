@@ -133,7 +133,7 @@ END_FUNC lex_emit
 ;; The read may cross the end of the identifier but never the end of the
 ;; buffer: comp.src carries a NUL-padded tail for exactly this.
 ;; ============================================================================
-DEF_FUNC_BARE lex_keyword
+DEF_FUNC_BARE_LOCAL lex_keyword
     mov eax, TOK_NAME
     cmp rsi, 2
     jb .done
@@ -177,7 +177,7 @@ END_FUNC lex_keyword
 ;; the maximal munch.  The 4-byte load can read past `s`, which the NUL-padded
 ;; tail makes safe; the mask then discards whatever it picked up.
 ;; ============================================================================
-DEF_FUNC_BARE lex_operator
+DEF_FUNC_BARE_LOCAL lex_operator
     movzx ecx, byte [rdi]
     lea r8, [rel op_index]
     movzx r9d, byte [r8 + rcx*2 + 1]    ; count
@@ -220,7 +220,7 @@ END_FUNC lex_operator
 ;; everywhere -- but carrying a flag lets the parser test a bit at each
 ;; statement boundary instead of doing a string compare.
 ;; ============================================================================
-DEF_FUNC_BARE lex_soft
+DEF_FUNC_BARE_LOCAL lex_soft
     xor eax, eax
     cmp rsi, 1
     je .one
@@ -267,7 +267,7 @@ END_FUNC lex_soft
 ;; what CPython does, and what makes `print'x'` a syntax error rather than a
 ;; mysterious literal.
 ;; ============================================================================
-DEF_FUNC_BARE lex_str_prefix
+DEF_FUNC_BARE_LOCAL lex_str_prefix
     cmp rsi, 1
     je .one
     cmp rsi, 2

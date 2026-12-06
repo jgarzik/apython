@@ -178,8 +178,7 @@ SS_BLEN  equ 64
 SS_BUF   equ 72             ; the assembly buffer, ap_malloc'd
 SS_FRAME equ 80             ; + 0 pushes = 80, 16-aligned
 extern obj_getattr_opt
-global exc_syntax_str
-DEF_FUNC exc_syntax_str, SS_FRAME
+DEF_FUNC_LOCAL exc_syntax_str, SS_FRAME
     mov [rbp - SS_EXC], rdi
     mov qword [rbp - SS_MSG], 0
     mov qword [rbp - SS_FILE], 0
@@ -1107,7 +1106,7 @@ END_FUNC exc_method_setstate
 ;; ============================================================================
 ;; evca_is_str(rdi = Value) -> eax 1 if str or str subclass, else 0
 ;; ============================================================================
-DEF_FUNC_BARE evca_is_str
+DEF_FUNC_BARE_LOCAL evca_is_str
     V_TEST_PTR rdi, rax
     ja .eis_no
     test rdi, rdi

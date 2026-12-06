@@ -70,7 +70,7 @@ section .text
 ;;
 ;; Bounds-checked and magic-checked, because the index came from Python.
 ;; ============================================================================
-DEF_FUNC_BARE rc_handle_at
+DEF_FUNC_BARE_LOCAL rc_handle_at
     xor eax, eax
     test rdi, rdi
     js .rha_no
@@ -129,7 +129,7 @@ END_FUNC rc_state_arg
 ;; ============================================================================
 RN_ST    equ 8
 RN_FRAME equ 24             ; + 1 push = 32, 16-aligned
-DEF_FUNC rc_new, RN_FRAME
+DEF_FUNC_LOCAL rc_new, RN_FRAME
     push rbx
     mov edi, MTState_size
     call ap_malloc
@@ -206,7 +206,7 @@ END_FUNC rc_new
 ;; ============================================================================
 RF_IDX   equ 8
 RF_FRAME equ 16             ; + 0 pushes = 16, 16-aligned
-DEF_FUNC rc_free, RF_FRAME
+DEF_FUNC_LOCAL rc_free, RF_FRAME
     cmp rsi, 1
     jne .rf_arity
     mov rdi, [rdi]
@@ -253,7 +253,7 @@ END_FUNC rc_free
 ;; Knuth's initialiser, exactly as the reference implementation writes it:
 ;; mt[i] = 1812433253 * (mt[i-1] ^ (mt[i-1] >> 30)) + i, truncated to 32 bits.
 ;; ============================================================================
-DEF_FUNC_BARE rc_init_genrand
+DEF_FUNC_BARE_LOCAL rc_init_genrand
     mov [rdi + MTState.mt], esi
     mov ecx, 1
 .rig_loop:
@@ -280,7 +280,7 @@ END_FUNC rc_init_genrand
 ;; does, in three parts, because the second half indexes backwards by N - M
 ;; and the last word wraps to mt[0].
 ;; ============================================================================
-DEF_FUNC_BARE rc_twist
+DEF_FUNC_BARE_LOCAL rc_twist
     xor ecx, ecx
 .rt_first:
     cmp rcx, MT_N - MT_M
@@ -347,7 +347,7 @@ END_FUNC rc_twist
 ;; The tempering is four steps and they are not interchangeable; a transposed
 ;; pair still produces plausible noise and a different sequence.
 ;; ============================================================================
-DEF_FUNC_BARE rc_genrand
+DEF_FUNC_BARE_LOCAL rc_genrand
     mov rcx, [rdi + MTState.mti]
     cmp rcx, MT_N
     jb .rg_have
@@ -387,7 +387,7 @@ END_FUNC rc_genrand
 ;; ============================================================================
 ;; _randomcore.genrand(handle) -> the next 32-bit word, as an int
 ;; ============================================================================
-DEF_FUNC rc_genrand_fn
+DEF_FUNC_LOCAL rc_genrand_fn
     cmp rsi, 1
     jne .rgf_arity
     xor esi, esi
@@ -416,7 +416,7 @@ END_FUNC rc_genrand_fn
 ;; ============================================================================
 RR_A     equ 8
 RR_FRAME equ 24             ; + 1 push = 32, 16-aligned
-DEF_FUNC rc_random, RR_FRAME
+DEF_FUNC_LOCAL rc_random, RR_FRAME
     push rbx
     cmp rsi, 1
     jne .rr_arity
@@ -454,7 +454,7 @@ END_FUNC rc_random
 ;; because the result is a bignum and this cannot build one.
 ;; ============================================================================
 RI_FRAME equ 16             ; + 0 pushes = 16, 16-aligned
-DEF_FUNC rc_bits, RI_FRAME
+DEF_FUNC_LOCAL rc_bits, RI_FRAME
     cmp rsi, 2
     jne .ri_arity
     push rdi
@@ -528,7 +528,7 @@ RW_W     equ 24              ; the word count
 RW_I     equ 32
 RW_LAST  equ 40              ; the last word's width in bits, 1..32
 RW_FRAME equ 56              ; + 1 push = 64, 16-aligned
-DEF_FUNC rc_words, RW_FRAME
+DEF_FUNC_LOCAL rc_words, RW_FRAME
     push rbx
     cmp rsi, 2
     jne .rw_arity
@@ -631,7 +631,7 @@ RS_J     equ 40
 RS_K     equ 48
 RS_WORD  equ 56             ; the running word, across obj_as_index
 RS_FRAME equ 72             ; + 1 push = 80, 16-aligned
-DEF_FUNC rc_seed_words, RS_FRAME
+DEF_FUNC_LOCAL rc_seed_words, RS_FRAME
     push rbx
     cmp rsi, 2
     jne .rs_arity
@@ -778,7 +778,7 @@ END_FUNC rc_seed_words
 ;; the Python side where getstate() is asked for once and not in a loop.
 ;; ============================================================================
 RG_FRAME equ 24             ; + 1 push = 32, 16-aligned
-DEF_FUNC rc_getstate, RG_FRAME
+DEF_FUNC_LOCAL rc_getstate, RG_FRAME
     push rbx
     cmp rsi, 1
     jne .rgs_arity
@@ -824,7 +824,7 @@ END_FUNC rc_getstate
 ;; ============================================================================
 RT_ST    equ 8
 RT_FRAME equ 24             ; + 1 push = 32, 16-aligned
-DEF_FUNC rc_setstate, RT_FRAME
+DEF_FUNC_LOCAL rc_setstate, RT_FRAME
     push rbx
     cmp rsi, 2
     jne .rss_arity

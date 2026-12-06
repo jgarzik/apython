@@ -358,7 +358,7 @@ END_FUNC property_copy
 ;; Fails: 0
 ;; ============================================================================
 extern method_one_arg_check
-DEF_FUNC _prop_setter_impl, 8            ; 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL _prop_setter_impl, 8            ; 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
     CSTRING rdx, "property.setter() takes no keyword arguments"
@@ -384,7 +384,7 @@ END_FUNC _prop_setter_impl
 ;; _prop_getter_impl(args, nargs) -> rax = copied property Value or 0
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC _prop_getter_impl, 8            ; 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL _prop_getter_impl, 8            ; 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
     CSTRING rdx, "property.getter() takes no keyword arguments"
@@ -410,7 +410,7 @@ END_FUNC _prop_getter_impl
 ;; _prop_deleter_impl(args, nargs) -> rax = copied property Value or 0
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC _prop_deleter_impl, 8            ; 1 push = 16, 16-aligned
+DEF_FUNC_LOCAL _prop_deleter_impl, 8            ; 1 push = 16, 16-aligned
     push rbx
     mov rbx, rdi
     CSTRING rdx, "property.deleter() takes no keyword arguments"

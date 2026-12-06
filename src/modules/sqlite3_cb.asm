@@ -118,7 +118,7 @@ section .text
 ;; ============================================================================
 ;; sq_cb_gil_enter() -> rax = 1 if this call acquired the GIL, 0 if held
 ;; ============================================================================
-DEF_FUNC sq_cb_gil_enter
+DEF_FUNC_LOCAL sq_cb_gil_enter
     mov rax, [gs:ThreadState.ts_self]
     cmp dword [rax + ThreadState.ts_state], TS_STATE_ATTACHED
     je .already_held
@@ -135,7 +135,7 @@ END_FUNC sq_cb_gil_enter
 ;; ============================================================================
 ;; sq_cb_gil_leave(rdi = acquired_flag) -> nothing
 ;; ============================================================================
-DEF_FUNC sq_cb_gil_leave
+DEF_FUNC_LOCAL sq_cb_gil_leave
     test rdi, rdi
     jz .done
     call rt_detach_if_threaded

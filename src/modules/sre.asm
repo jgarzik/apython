@@ -44,7 +44,7 @@ SC_CODELEN  equ 80
 SC_S1     equ 96            ; spill slots, by nesting depth
 SC_FRAME  equ 104           ; 88 + 8 slots + 8 pad, + 5 pushes = 144, 16-aligned
 
-DEF_FUNC sre_compile_func, SC_FRAME
+DEF_FUNC_LOCAL sre_compile_func, SC_FRAME
     push rbx
     push r12
     push r13
@@ -244,7 +244,7 @@ END_FUNC sre_compile_func
 ;; ============================================================================
 ;; sre_ascii_iscased_func(PyObject **args, int64_t nargs) -> (rax, edx)
 ;; ============================================================================
-DEF_FUNC sre_ascii_iscased_func
+DEF_FUNC_LOCAL sre_ascii_iscased_func
     cmp rsi, 1
     jne .aic_error
     mov rax, [rdi]              ; char value (SmallInt payload)
@@ -276,7 +276,7 @@ END_FUNC sre_ascii_iscased_func
 ;; ============================================================================
 ;; sre_ascii_tolower_func(PyObject **args, int64_t nargs) -> (rax, edx)
 ;; ============================================================================
-DEF_FUNC sre_ascii_tolower_func
+DEF_FUNC_LOCAL sre_ascii_tolower_func
     cmp rsi, 1
     jne .atl_error
     mov rdi, [rdi]
@@ -300,7 +300,7 @@ END_FUNC sre_ascii_tolower_func
 ;; sre_unicode_iscased_func(PyObject **args, int64_t nargs) -> (rax, edx)
 ;; ============================================================================
 UF_CASED_BIT equ 2048
-DEF_FUNC sre_unicode_iscased_func
+DEF_FUNC_LOCAL sre_unicode_iscased_func
     cmp rsi, 1
     jne .uic_error
     mov rdi, [rdi]
@@ -323,7 +323,7 @@ END_FUNC sre_unicode_iscased_func
 ;; ============================================================================
 ;; sre_unicode_tolower_func(PyObject **args, int64_t nargs) -> (rax, edx)
 ;; ============================================================================
-DEF_FUNC sre_unicode_tolower_func
+DEF_FUNC_LOCAL sre_unicode_tolower_func
     cmp rsi, 1
     jne .utl_error
     mov rdi, [rdi]
@@ -346,7 +346,7 @@ END_FUNC sre_unicode_tolower_func
 ;; ============================================================================
 SGF_S1    equ 8             ; spill slots, by nesting depth
 SGF_FRAME equ 16            ; 0 + 8 slots + 8 pad, + 0 pushes = 16, 16-aligned
-DEF_FUNC sre_getlower_func, SGF_FRAME
+DEF_FUNC_LOCAL sre_getlower_func, SGF_FRAME
     cmp rsi, 2
     jne .gl_error
     mov [rbp - SGF_S1], rdi
@@ -386,7 +386,7 @@ END_FUNC sre_getlower_func
 ;; CPython uses this for optimized sub replacement expansion.
 ;; We return the template list/string as-is; re module handles expansion.
 ;; ============================================================================
-DEF_FUNC sre_template_func
+DEF_FUNC_LOCAL sre_template_func
     cmp rsi, 2
     jb .tmpl_error
     ; Return the template argument (args[1]) with INCREF
@@ -404,7 +404,7 @@ END_FUNC sre_template_func
 ;; sre_getcodesize_func(PyObject **args, int64_t nargs) -> (rax, edx)
 ;; _sre.getcodesize() -> 4
 ;; ============================================================================
-DEF_FUNC sre_getcodesize_func
+DEF_FUNC_LOCAL sre_getcodesize_func
     mov eax, SRE_CODESIZE
     V_PACK_I64 rax, rdx
     leave

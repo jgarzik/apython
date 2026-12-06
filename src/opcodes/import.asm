@@ -502,7 +502,7 @@ END_FUNC ife_str_field
 ;; offset the caller keeps across a whole run of these, and every other
 ;; register it holds survives -- the message builder relies on that.
 ;; ============================================================================
-DEF_FUNC_BARE ife_cat_str
+DEF_FUNC_BARE_LOCAL ife_cat_str
     mov rsi, [rdx + PyStrObject.ob_size]
     lea rdx, [rdx + PyStrObject.data]
     jmp ife_cat_n
@@ -512,7 +512,7 @@ END_FUNC ife_cat_str
 ;; ife_cat_z(rdi = buffer, rcx = offset, rdx = NUL-terminated source)
 ;;     -> rcx advanced.  Same register contract as ife_cat_str.
 ;; ============================================================================
-DEF_FUNC_BARE ife_cat_z
+DEF_FUNC_BARE_LOCAL ife_cat_z
     xor esi, esi
 .measure:
     cmp byte [rdx + rsi], 0
@@ -592,7 +592,7 @@ END_FUNC ife_initializing
 ;; import_from_error writes unconditionally, so a very long __file__ truncates
 ;; the path rather than the message's shape.
 ;; ============================================================================
-DEF_FUNC_BARE ife_cat_n
+DEF_FUNC_BARE_LOCAL ife_cat_n
     xor eax, eax
 .loop:
     cmp rax, rsi

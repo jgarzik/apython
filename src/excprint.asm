@@ -448,7 +448,7 @@ END_FUNC traceback_print
 ;; ============================================================================
 TPO_EXC   equ 8
 TPO_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
-DEF_FUNC tb_print_one, TPO_FRAME
+DEF_FUNC_LOCAL tb_print_one, TPO_FRAME
     test rsi, rsi
     jz .tpo_out
     mov [rbp - TPO_EXC], rsi
@@ -503,7 +503,7 @@ END_FUNC tb_print_one
 ;; tb_seen_add(rdi = exception) -> nothing; it joins the report's seen set.
 ;; The set is a short array: once it is full nothing more is added, which can
 ;; only make the report longer, never wrong about what it prints.
-DEF_FUNC_BARE tb_seen_add
+DEF_FUNC_BARE_LOCAL tb_seen_add
     mov rcx, [gs:ThreadState.tb_seen_n]
     cmp rcx, TB_SEEN_MAX
     jae .tsa_out
@@ -515,7 +515,7 @@ DEF_FUNC_BARE tb_seen_add
 END_FUNC tb_seen_add
 
 ;; tb_seen_has(rdi = exception) -> eax = 1 when it is in the seen set
-DEF_FUNC_BARE tb_seen_has
+DEF_FUNC_BARE_LOCAL tb_seen_has
     mov rcx, [gs:ThreadState.tb_seen_n]
     xor edx, edx
 .tsh_scan:
@@ -545,7 +545,7 @@ END_FUNC tb_seen_has
 TPC_MSG   equ 8
 TPC_CLOSE equ 16
 TPC_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
-DEF_FUNC tb_print_chained, TPC_FRAME
+DEF_FUNC_LOCAL tb_print_chained, TPC_FRAME
     mov [rbp - TPC_MSG], rsi
     mov rax, [gs:ThreadState.tb_eg_close]
     mov [rbp - TPC_CLOSE], rax
@@ -583,7 +583,7 @@ TPG_N     equ 24            ; separators to draw
 TPG_I     equ 32
 TPG_LAST  equ 40
 TPG_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
-DEF_FUNC tb_print_group, TPG_FRAME
+DEF_FUNC_LOCAL tb_print_group, TPG_FRAME
     mov [rbp - TPG_EXC], rdi
     cmp qword [gs:ThreadState.tb_eg_depth], EG_MAX_DEPTH
     jle .tpg_draw
@@ -741,7 +741,7 @@ TPN_ITEM  equ 40            ; owned while its str() runs
 TPN_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
 
 
-DEF_FUNC tb_print_notes, TPN_FRAME
+DEF_FUNC_LOCAL tb_print_notes, TPN_FRAME
     mov [rbp - TPN_EXC], rdi
     mov qword [rbp - TPN_NOTES], 0
     CSTRING rdi, "__notes__"
@@ -870,7 +870,7 @@ END_FUNC tb_print_notes
 ;; \f, \x1c-\x1e, and U+0085, U+2028 and U+2029 in their UTF-8 forms.
 ;; ============================================================================
 TWL_FRAME equ 8             ; + 3 pushes = 32, 16-aligned
-DEF_FUNC tb_write_lines, TWL_FRAME
+DEF_FUNC_LOCAL tb_write_lines, TWL_FRAME
     push rbx                    ; the line's start
     push r12                    ; the cursor
     push r13                    ; one past the end
@@ -1726,7 +1726,7 @@ END_FUNC tb_syntax_header
 ;; ============================================================================
 TWO_TMP   equ 8
 TWO_FRAME equ 16
-DEF_FUNC tb_write_obj_str, TWO_FRAME
+DEF_FUNC_LOCAL tb_write_obj_str, TWO_FRAME
     call obj_str                ; err: dropped below
     ERR_NULL .two_fail
     mov [rbp - TWO_TMP], rax

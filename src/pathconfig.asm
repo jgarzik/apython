@@ -86,7 +86,7 @@ section .text
 ;; then fails whatever probe it is for, which is the right answer for a path
 ;; longer than PATH_MAX anyway.
 ;; ============================================================================
-DEF_FUNC_BARE pc_append
+DEF_FUNC_BARE_LOCAL pc_append
     xor eax, eax
 .pa_end:
     cmp byte [rdi + rax], 0
@@ -113,7 +113,7 @@ END_FUNC pc_append
 ;;
 ;; The buffer becomes a copy of the string.
 ;; ============================================================================
-DEF_FUNC_BARE pc_set
+DEF_FUNC_BARE_LOCAL pc_set
     mov byte [rdi], 0
     jmp pc_append
 END_FUNC pc_set
@@ -124,7 +124,7 @@ END_FUNC pc_set
 ;; "/a/b/c" becomes "/a/b", "/c" becomes "/", and a path with no slash at all
 ;; becomes empty.
 ;; ============================================================================
-DEF_FUNC_BARE pc_dirname
+DEF_FUNC_BARE_LOCAL pc_dirname
     xor eax, eax
     mov rcx, -1                 ; index of the last '/'
 .pd_scan:
@@ -156,7 +156,7 @@ END_FUNC pc_dirname
 ;; ============================================================================
 PIF_STAT  equ 144               ; struct stat
 PIF_FRAME equ 144
-DEF_FUNC pc_is_file, PIF_FRAME
+DEF_FUNC_LOCAL pc_is_file, PIF_FRAME
     lea rsi, [rbp - PIF_STAT]
     call sys_stat
     test rax, rax
@@ -182,7 +182,7 @@ END_FUNC pc_is_file
 ;; root.  Symlinks are left alone, as abspath leaves them.  The result is never
 ;; longer than the input, so it is built over it.
 ;; ============================================================================
-DEF_FUNC_BARE pc_normalize
+DEF_FUNC_BARE_LOCAL pc_normalize
     mov rsi, rdi                ; read cursor
     mov rdx, rdi                ; write cursor; [rdi] stays the root '/'
 .pn_component:
@@ -256,7 +256,7 @@ END_FUNC pc_normalize
 PAB_DST   equ 8
 PAB_SRC   equ 16
 PAB_FRAME equ 16
-DEF_FUNC pc_abspath, PAB_FRAME
+DEF_FUNC_LOCAL pc_abspath, PAB_FRAME
     mov [rbp - PAB_DST], rdi
     mov [rbp - PAB_SRC], rsi
     cmp byte [rsi], '/'
@@ -302,7 +302,7 @@ PTL_STDLIB equ 16
 PTL_DYN    equ 24
 PTL_EXTRA  equ 32
 PTL_FRAME  equ 32
-DEF_FUNC pc_try_layout, PTL_FRAME
+DEF_FUNC_LOCAL pc_try_layout, PTL_FRAME
     mov [rbp - PTL_PREFIX], rdi
     mov [rbp - PTL_STDLIB], rsi
     mov [rbp - PTL_DYN], rdx
@@ -372,7 +372,7 @@ END_FUNC pc_try_layout
 PFE_NAME  equ 8
 PFE_CUR   equ 16                ; cursor into PATH
 PFE_FRAME equ 16
-DEF_FUNC pc_find_executable, PFE_FRAME
+DEF_FUNC_LOCAL pc_find_executable, PFE_FRAME
     mov [rbp - PFE_NAME], rdi
     test rdi, rdi
     jz .pfe_fallback
@@ -490,7 +490,7 @@ END_FUNC pc_find_executable
 ;; ============================================================================
 PTD_DIR   equ PC_MAX
 PTD_FRAME equ PC_MAX
-DEF_FUNC pc_try_dir, PTD_FRAME
+DEF_FUNC_LOCAL pc_try_dir, PTD_FRAME
     mov rsi, rdi
     lea rdi, [rbp - PTD_DIR]
     call pc_set
@@ -530,7 +530,7 @@ PVH_TRY   equ 32                ; 0 beside the binary, 1 one directory up
 PVH_PATH  equ 48 + PC_MAX       ; the file's path
 PVH_BUF   equ 48 + 2 * PC_MAX   ; its contents
 PVH_FRAME equ 48 + 2 * PC_MAX
-DEF_FUNC pc_venv_home, PVH_FRAME
+DEF_FUNC_LOCAL pc_venv_home, PVH_FRAME
     mov [rbp - PVH_OUT], rsi
     mov rsi, rdi
     lea rdi, [rbp - PVH_PATH]

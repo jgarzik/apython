@@ -107,7 +107,7 @@ END_FUNC dis_num
 ;; rbx = code, r12 = byte offset, r13 = length, r14 = co_code base,
 ;; r15 = accumulated EXTENDED_ARG value.
 ;; ============================================================================
-DEF_FUNC code_disassemble, DS_FRAME
+DEF_FUNC_LOCAL code_disassemble, DS_FRAME
     push rbx
     push r12
     push r13
@@ -248,7 +248,7 @@ DX_POS   equ 16
 DX_LEN   equ 24
 DX_DATA  equ 32
 DX_FRAME equ 40           ; + 3 pushes = 64
-DEF_FUNC code_dump_exctab, DX_FRAME
+DEF_FUNC_LOCAL code_dump_exctab, DX_FRAME
     push rbx
     push r12
     push r13
@@ -350,7 +350,7 @@ section .text
 DA_I     equ 16
 DA_TMP   equ 24           ; a temporary held across a call
 DA_FRAME equ 32           ; + 2 pushes = 48, 16-aligned
-DEF_FUNC code_dump_all, DA_FRAME
+DEF_FUNC_LOCAL code_dump_all, DA_FRAME
     push rbx
     push r12
     mov rbx, rdi

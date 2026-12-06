@@ -236,7 +236,7 @@ END_FUNC tuple_new_from_stack
 ;; sq_item: Return tuple element Value with bounds check and INCREF_V
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC_BARE tuple_getitem
+DEF_FUNC_BARE_LOCAL tuple_getitem
     ; Handle negative index
     test rsi, rsi
     jns .positive
@@ -318,7 +318,7 @@ section .text
 ;; tuple_len(PyTupleObject *tuple) -> int64_t
 ;; Return tuple->ob_size
 ;; ============================================================================
-DEF_FUNC_BARE tuple_len
+DEF_FUNC_BARE_LOCAL tuple_len
     mov rax, [rdi + PyTupleObject.ob_size]
     ret
 END_FUNC tuple_len
@@ -423,7 +423,7 @@ TUPLE_XXPRIME_2 equ 0xc2b2ae3d27d4eb4f
 TUPLE_XXPRIME_5 equ 0x27d4eb2f165667c5
 TUPLE_XXLEN_XOR equ 0x27d4eb2f1663b4b6  ; XXPRIME_5 ^ 3527539
 
-DEF_FUNC tuple_hash
+DEF_FUNC_LOCAL tuple_hash
     push rbx
     push r12
     push r13
@@ -497,7 +497,7 @@ END_FUNC tuple_hash
 ;; ============================================================================
 TGS_NEW   equ 48            ; the tuple being built
 TGS_LEN   equ 56            ; its length
-DEF_FUNC tuple_getslice
+DEF_FUNC_LOCAL tuple_getslice
     push rbx
     push r12
     push r13
@@ -1393,7 +1393,7 @@ section .text
 ;; ---- tuple_traverse ----
 ;; tuple_traverse(rdi = PyTupleObject *self, r14 = visit) -> void
 ;; ============================================================================
-DEF_FUNC tuple_traverse
+DEF_FUNC_LOCAL tuple_traverse
     push rbx
     push r12
     push r13

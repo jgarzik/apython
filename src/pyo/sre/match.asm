@@ -206,7 +206,7 @@ END_FUNC sre_match_new
 ;; ============================================================================
 ;; sre_match_dealloc(rdi = PyObject *self) -> void
 ;; ============================================================================
-DEF_FUNC sre_match_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL sre_match_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
 
@@ -251,7 +251,7 @@ MRP_REPR equ 24         ; and its repr
 MRP_END  equ 32         ; where the next byte goes
 MRP_BUF  equ 416        ; 384 bytes: the fixed parts, two numbers, 50 points
 MRP_FRAME equ 432           ; + 0 pushes = 432, 16-aligned
-DEF_FUNC sre_match_repr, MRP_FRAME
+DEF_FUNC_LOCAL sre_match_repr, MRP_FRAME
     mov [rbp - MRP_SELF], rdi
     mov qword [rbp - MRP_TEXT], 0
     mov qword [rbp - MRP_REPR], 0
@@ -337,7 +337,7 @@ END_FUNC sre_match_repr
 ;; sre_match_bool(PyObject* self) -> i64 (0 or 1)
 ;; Match objects are always truthy.
 ;; ============================================================================
-DEF_FUNC_BARE sre_match_bool
+DEF_FUNC_BARE_LOCAL sre_match_bool
     mov eax, 1
     ret
 END_FUNC sre_match_bool
@@ -592,7 +592,7 @@ RGI_SELF  equ 8
 RGI_ARG   equ 16
 RGI_EXC   equ 24
 RGI_FRAME equ 32                ; + 0 pushes = 32, 16-aligned
-DEF_FUNC sre_match_resolve_group_idx, RGI_FRAME
+DEF_FUNC_LOCAL sre_match_resolve_group_idx, RGI_FRAME
     ; Int immediate → decode and return
     V_IS_INT rsi, rdx
     jae .rgi_int
@@ -746,7 +746,7 @@ END_FUNC sre_match_resolve_group_idx
 MG_TUPLE equ 8              ; the result tuple of the several-group form
 MG_I     equ 16             ; its fill index, across the calls
 MG_FRAME equ 24             ; + 3 pushes = 48, 16-aligned
-DEF_FUNC sre_match_group_method, MG_FRAME
+DEF_FUNC_LOCAL sre_match_group_method, MG_FRAME
     ; rdi = args (fat array), rsi = nargs
     push rbx
     push r12
@@ -853,7 +853,7 @@ GS_DEFAULT_TAG equ 16
 GS_I           equ 24            ; the group being filled, across the call
 GS_FRAME       equ 24            ; + 5 pushes = 64, 16-aligned
 
-DEF_FUNC sre_match_groups_method, GS_FRAME
+DEF_FUNC_LOCAL sre_match_groups_method, GS_FRAME
     ; rdi = args (fat array), rsi = nargs
     push rbx
     push r12
@@ -941,7 +941,7 @@ END_FUNC sre_match_groups_method
 ;; sre_match_start_method(rdi = args, rsi = nargs) -> rax = int Value or 0
 ;; start(group=0)
 ;; ============================================================================
-DEF_FUNC sre_match_start_method, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL sre_match_start_method, 8            ; 1 pushes, so rsp is 16-aligned
     ; rdi = args (fat array), rsi = nargs
     push rbx
     mov rbx, [rdi]             ; self = args[0] payload
@@ -989,7 +989,7 @@ END_FUNC sre_match_start_method
 ;; sre_match_end_method(rdi = args, rsi = nargs) -> rax = int Value or 0
 ;; end(group=0)
 ;; ============================================================================
-DEF_FUNC sre_match_end_method, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL sre_match_end_method, 8            ; 1 pushes, so rsp is 16-aligned
     ; rdi = args (fat array), rsi = nargs
     push rbx
     mov rbx, [rdi]             ; self = args[0] payload
@@ -1036,7 +1036,7 @@ END_FUNC sre_match_end_method
 ;; sre_match_span_method(self, args, nargs)
 ;; span(group=0) -> (start, end) tuple
 ;; ============================================================================
-DEF_FUNC sre_match_span_method
+DEF_FUNC_LOCAL sre_match_span_method
     ; rdi = args (fat array), rsi = nargs
     push rbx
     push r12
@@ -1237,7 +1237,7 @@ EX_SELF   equ 8
 EX_TMPL   equ 16
 EX_FRAME  equ 32            ; + 0 pushes = 32
 
-DEF_FUNC sre_match_expand_method, EX_FRAME
+DEF_FUNC_LOCAL sre_match_expand_method, EX_FRAME
     ; rdi = args (fat array), rsi = nargs
     cmp rsi, 2
     jne .ex_args
@@ -1318,7 +1318,7 @@ END_FUNC sre_match_copy_method
 ;; sre_match_subscript(self, key, key_tag) -> (rax, edx)
 ;; __getitem__ for match[group] indexing.
 ;; ============================================================================
-DEF_FUNC sre_match_subscript, 8            ; + 1 push (rbx) = 16, 16-aligned
+DEF_FUNC_LOCAL sre_match_subscript, 8            ; + 1 push (rbx) = 16, 16-aligned
     push rbx
     mov rbx, rdi
     call sre_match_resolve_group_idx

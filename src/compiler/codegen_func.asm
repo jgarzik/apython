@@ -773,7 +773,7 @@ CA_ANN     equ 88          ; the annotation node .one_param is working on
 CA_STAR    equ 96          ; ...and whether it was a PEP 646 `*Ts`
 CA_STAROK  equ 104         ; and whether this parameter is allowed one
 CA_FRAME   equ 120         ; + 3 pushes = 144
-DEF_FUNC cg_annotations, CA_FRAME
+DEF_FUNC_LOCAL cg_annotations, CA_FRAME
     push rbx
     push r12
     push r13
@@ -1255,7 +1255,7 @@ END_FUNC cg_docstring
 ;; ============================================================================
 CSD_UNIT  equ 16
 CSD_FRAME equ 40          ; + 1 push = 48, 16-aligned
-DEF_FUNC cg_seed_doc_const, CSD_FRAME
+DEF_FUNC_LOCAL cg_seed_doc_const, CSD_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - CSD_UNIT], rsi
@@ -1326,7 +1326,7 @@ DEF_FUNC cg_seed_doc_const, CSD_FRAME
 END_FUNC cg_seed_doc_const
 
 ;; cg_compile_body(rdi = Comp*, rsi = CompUnit*, edx = node, rcx = kind) -> rax = PyCodeObject* or 0
-DEF_FUNC cg_compile_body, CB_FRAME
+DEF_FUNC_LOCAL cg_compile_body, CB_FRAME
     push rbx
     push r12
     push r13
@@ -1636,7 +1636,7 @@ END_FUNC cg_compile_body
 ;; argument landing in the wrong slot rather than an error.
 ;; ============================================================================
 CSA_ARGS  equ 8              ; the arguments node, across the ast_at calls
-DEF_FUNC cg_set_arg_counts, 16
+DEF_FUNC_LOCAL cg_set_arg_counts, 16
     push rbx
     push r12
     mov rbx, rdi
@@ -1755,7 +1755,7 @@ END_FUNC cg_cell_prologue
 ;; ============================================================================
 ;; cg_return_none(rdi = CompUnit *u) -> nothing
 ;; ============================================================================
-DEF_FUNC cg_return_none, 16
+DEF_FUNC_LOCAL cg_return_none, 16
     push rbx
     push r12
     mov rbx, rdi
@@ -2069,7 +2069,7 @@ CHS_LIST  equ 16
 CHS_N     equ 24
 CHS_I     equ 32
 CHS_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
-DEF_FUNC cg_class_has_star, CHS_FRAME
+DEF_FUNC_LOCAL cg_class_has_star, CHS_FRAME
     mov [rbp - CHS_COMP], rdi
     mov [rbp - CHS_LIST], rsi
     mov qword [rbp - CHS_I], 0
@@ -2136,7 +2136,7 @@ CAX_CHILD equ 64
 CAX_HAVE  equ 72            ; is a mapping already on the stack?
 CAX_GEN   equ 80            ; PEP 695: append Generic[T] to bases list?
 CAX_FRAME equ 80            ; + 0 pushes = 80, 16-aligned
-DEF_FUNC cg_class_args_ex, CAX_FRAME
+DEF_FUNC_LOCAL cg_class_args_ex, CAX_FRAME
     mov [rbp - CAX_COMP], rdi
     mov [rbp - CAX_UNIT], rsi
     mov [rbp - CAX_LIST], rdx
@@ -2909,7 +2909,7 @@ END_FUNC cg_s_decorated
 CQ_NAME  equ 24
 CQ_LINE  equ 32
 CQ_FRAME equ 40           ; + 3 pushes = 64
-DEF_FUNC cg_class_prologue, CQ_FRAME
+DEF_FUNC_LOCAL cg_class_prologue, CQ_FRAME
     push rbx
     push r12
     push r13
@@ -3017,7 +3017,7 @@ END_FUNC cg_class_prologue
 CDP_SCOPE equ 24
 CDP_LINE  equ 32
 CDP_FRAME equ 40          ; + 3 pushes = 64
-DEF_FUNC cg_classdict_prologue, CDP_FRAME
+DEF_FUNC_LOCAL cg_classdict_prologue, CDP_FRAME
     push rbx
     push r12
     push r13
@@ -3084,7 +3084,7 @@ END_FUNC cg_classdict_prologue
 ;; a store into the namespace the body is building, which type.__new__ then
 ;; empties.
 ;; ============================================================================
-DEF_FUNC cg_classdict_epilogue, CDP_FRAME
+DEF_FUNC_LOCAL cg_classdict_epilogue, CDP_FRAME
     push rbx
     push r12
     push r13
@@ -3159,7 +3159,7 @@ END_FUNC cg_classdict_epilogue
 CE3_SCOPE equ 24
 CE3_LINE  equ 32
 CE3_FRAME equ 40          ; + 3 pushes = 64
-DEF_FUNC cg_classcell_epilogue, CE3_FRAME
+DEF_FUNC_LOCAL cg_classcell_epilogue, CE3_FRAME
     push rbx
     push r12
     push r13

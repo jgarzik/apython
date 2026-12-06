@@ -53,7 +53,7 @@ section .text
 ;; Try to set up io_uring. Returns -1 if unavailable.
 ;; ============================================================================
 UI_PARAMS equ (IoUringParams_size + 15) & ~15
-DEF_FUNC uring_init, UI_PARAMS
+DEF_FUNC_LOCAL uring_init, UI_PARAMS
     push rbx
     push r12
 
@@ -214,7 +214,7 @@ END_FUNC uring_init
 ;; ============================================================================
 ;; uring_teardown() -> void
 ;; ============================================================================
-DEF_FUNC uring_teardown
+DEF_FUNC_LOCAL uring_teardown
     ; Unmap rings
     mov r11, [gs:ThreadState.ts_eventloop]
     mov rdi, [r11 + EventLoopState.uring_cq_ring]
@@ -360,7 +360,7 @@ alignb 8
 
 section .text
 ;; uring_submit_timeout(rdi=AsyncTask *task, rsi=uint64_t delay_ns) -> void
-DEF_FUNC uring_submit_timeout
+DEF_FUNC_LOCAL uring_submit_timeout
     push rbx
     push r12
 
@@ -405,7 +405,7 @@ END_FUNC uring_submit_timeout
 ;; ============================================================================
 ;; uring_submit_poll(rdi=AsyncTask *task, esi=int fd, edx=int events) -> void
 ;; ============================================================================
-DEF_FUNC uring_submit_poll, 8            ; 3 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL uring_submit_poll, 8            ; 3 pushes, so rsp is 16-aligned
     push rbx
     push r12
     push r13
@@ -436,7 +436,7 @@ END_FUNC uring_submit_poll
 ;; ============================================================================
 ;; uring_cancel_io(rdi=AsyncTask *task) -> void
 ;; ============================================================================
-DEF_FUNC uring_cancel_io, 8            ; 1 push, so rsp is 16-aligned
+DEF_FUNC_LOCAL uring_cancel_io, 8            ; 1 push, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
 
@@ -461,7 +461,7 @@ END_FUNC uring_cancel_io
 UWAD_S1   equ 8             ; spill slots, by nesting depth
 UWAD_S2   equ 16
 UWAD_FRAME equ 16           ; 0 + 16 slots, + 2 pushes = 32, 16-aligned
-DEF_FUNC uring_wait_and_drain, UWAD_FRAME
+DEF_FUNC_LOCAL uring_wait_and_drain, UWAD_FRAME
     push rbx
     push r12
 

@@ -440,10 +440,9 @@ END_FUNC signal_arg
 SS_NUM   equ 8
 SS_OLD   equ 16
 SS_FRAME equ 32             ; + 1 push = 40... pad to land right
-global signal_method_signal
 SMS_S1    equ 32            ; spill slots, by nesting depth
 SMS_FRAME equ 40            ; 24 + 8 slots + 8 pad, + 1 push = 48, 16-aligned
-DEF_FUNC signal_method_signal, SMS_FRAME
+DEF_FUNC_LOCAL signal_method_signal, SMS_FRAME
     push rbx
     cmp rsi, 2
     jne .ss_argerr
@@ -567,8 +566,7 @@ END_FUNC signal_method_signal
 ;; touched it.
 ;; Fails: 0
 ;; ============================================================================
-global signal_method_getsignal
-DEF_FUNC signal_method_getsignal, 16
+DEF_FUNC_LOCAL signal_method_getsignal, 16
     cmp rsi, 1
     jne .sg_argerr
     mov rdi, [rdi]
@@ -746,8 +744,7 @@ END_FUNC signal_method_siginterrupt
 ;; Fails: 0
 ;; The handler SIGINT starts with: KeyboardInterrupt, pending.
 ;; ============================================================================
-global signal_method_default_int_handler
-DEF_FUNC signal_method_default_int_handler
+DEF_FUNC_LOCAL signal_method_default_int_handler
     SET_EXC exc_KeyboardInterrupt_type, ""
     leave
     ret
@@ -758,10 +755,9 @@ END_FUNC signal_method_default_int_handler
 ;; raise_signal(signum): send the signal to this process.
 ;; Fails: 0
 ;; ============================================================================
-global signal_method_raise_signal
 SMRS_S1   equ 24            ; spill slots, by nesting depth
 SMRS_FRAME equ 32           ; 16 + 8 slots + 8 pad, + 0 pushes = 32, 16-aligned
-DEF_FUNC signal_method_raise_signal, SMRS_FRAME
+DEF_FUNC_LOCAL signal_method_raise_signal, SMRS_FRAME
     cmp rsi, 1
     jne .sr_argerr
     mov rdi, [rdi]
@@ -798,8 +794,7 @@ END_FUNC signal_method_raise_signal
 ;; signal_method_alarm(args, nargs) -> the seconds left on the previous alarm
 ;; Fails: 0
 ;; ============================================================================
-global signal_method_alarm
-DEF_FUNC signal_method_alarm, 16
+DEF_FUNC_LOCAL signal_method_alarm, 16
     cmp rsi, 1
     jne .sal_argerr
     mov rax, [gs:ThreadState.ts_self]
@@ -837,8 +832,7 @@ END_FUNC signal_method_alarm
 ;; Blocks until a signal arrives.  Its handler runs at the next backward jump,
 ;; like any other, so a KeyboardInterrupt out of pause() surfaces there.
 ;; ============================================================================
-global signal_method_pause
-DEF_FUNC signal_method_pause, 16
+DEF_FUNC_LOCAL signal_method_pause, 16
     BLOCKING_CALL sys_pause
     LOAD_NONE rax
     INCREF rax
@@ -850,8 +844,7 @@ END_FUNC signal_method_pause
 ;; signal_method_strsignal(args, nargs) -> the platform's description, or None
 ;; Fails: 0
 ;; ============================================================================
-global signal_method_strsignal
-DEF_FUNC signal_method_strsignal, 16
+DEF_FUNC_LOCAL signal_method_strsignal, 16
     cmp rsi, 1
     jne .sts_argerr
     mov rax, [rdi]
@@ -1183,8 +1176,7 @@ END_FUNC sig_timeval_seconds
 SSI_NEW   equ 32            ; struct itimerval: interval, then value
 SSI_OLD   equ 64
 SSI_FRAME equ 80            ; + 0 pushes = 80
-global signal_method_setitimer
-DEF_FUNC signal_method_setitimer, SSI_FRAME
+DEF_FUNC_LOCAL signal_method_setitimer, SSI_FRAME
     cmp rsi, 2
     jl .ssi_argerr
     cmp rsi, 3
@@ -1268,8 +1260,7 @@ END_FUNC signal_method_setitimer
 ;; ============================================================================
 SGI_CUR   equ 32
 SGI_FRAME equ 48            ; + 0 pushes = 48
-global signal_method_getitimer
-DEF_FUNC signal_method_getitimer, SGI_FRAME
+DEF_FUNC_LOCAL signal_method_getitimer, SGI_FRAME
     cmp rsi, 1
     jne .sgi_argerr
     mov rdi, [rdi]
@@ -1620,8 +1611,7 @@ PSM_HOW   equ 8
 PSM_NEW   equ 144           ; 128 bytes at [rbp-144..-16]
 PSM_OLD   equ 272           ; 128 bytes at [rbp-272..-144]
 PSM_FRAME equ 288           ; + 2 pushes = 304, 16-aligned
-global signal_method_pthread_sigmask
-DEF_FUNC signal_method_pthread_sigmask, PSM_FRAME
+DEF_FUNC_LOCAL signal_method_pthread_sigmask, PSM_FRAME
     push rbx
     push r12
     cmp rsi, 2
@@ -1677,8 +1667,7 @@ END_FUNC signal_method_pthread_sigmask
 ;; ============================================================================
 PK_TID   equ 8
 PK_FRAME equ 16             ; + 2 pushes = 32
-global signal_method_pthread_kill
-DEF_FUNC signal_method_pthread_kill, PK_FRAME
+DEF_FUNC_LOCAL signal_method_pthread_kill, PK_FRAME
     push rbx
     push r12
     cmp rsi, 2
@@ -1730,8 +1719,7 @@ END_FUNC signal_method_pthread_kill
 ;; ============================================================================
 SP_SET   equ 128
 SP_FRAME equ 144            ; + 0 pushes = 144
-global signal_method_sigpending
-DEF_FUNC signal_method_sigpending, SP_FRAME
+DEF_FUNC_LOCAL signal_method_sigpending, SP_FRAME
     test rsi, rsi
     jnz .sp_argerr
     lea rdi, [rbp - SP_SET]
@@ -1766,8 +1754,7 @@ END_FUNC signal_method_sigpending
 SW_SIG   equ 8
 SW_SET   equ 144            ; 128 bytes
 SW_FRAME equ 160            ; + 2 pushes = 176, 16-aligned
-global signal_method_sigwait
-DEF_FUNC signal_method_sigwait, SW_FRAME
+DEF_FUNC_LOCAL signal_method_sigwait, SW_FRAME
     push rbx
     push r12
     cmp rsi, 1
@@ -1816,8 +1803,7 @@ END_FUNC signal_method_sigwait
 SWI_SET   equ 128
 SWI_INFO  equ 256
 SWI_FRAME equ 272           ; + 2 pushes = 288, 16-aligned
-global signal_method_sigwaitinfo
-DEF_FUNC signal_method_sigwaitinfo, SWI_FRAME
+DEF_FUNC_LOCAL signal_method_sigwaitinfo, SWI_FRAME
     push rbx
     push r12
     cmp rsi, 1
@@ -1884,8 +1870,7 @@ STW_TS    equ 272           ; struct timespec (16 bytes)
 STW_DEAD  equ 288           ; deadline timespec (16 bytes)
 STW_NOW   equ 304           ; current timespec (16 bytes)
 STW_FRAME equ 320           ; + 2 pushes = 336, 16-aligned
-global signal_method_sigtimedwait
-DEF_FUNC signal_method_sigtimedwait, STW_FRAME
+DEF_FUNC_LOCAL signal_method_sigtimedwait, STW_FRAME
     push rbx
     push r12
     cmp rsi, 2
@@ -1999,8 +1984,7 @@ PFS_PIDFD equ 8
 PFS_SIG   equ 16
 PFS_FLAGS equ 24
 PFS_FRAME equ 32            ; + 2 pushes = 48, 16-aligned
-global signal_method_pidfd_send_signal
-DEF_FUNC signal_method_pidfd_send_signal, PFS_FRAME
+DEF_FUNC_LOCAL signal_method_pidfd_send_signal, PFS_FRAME
     push rbx
     push r12
     cmp rsi, 2

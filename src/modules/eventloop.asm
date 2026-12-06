@@ -507,7 +507,7 @@ END_FUNC ready_enqueue
 ;; ready_dequeue() -> AsyncTask* or NULL
 ;; O(1) pop from ready queue head.
 ;; ============================================================================
-DEF_FUNC_BARE ready_dequeue
+DEF_FUNC_BARE_LOCAL ready_dequeue
     mov r11, [gs:ThreadState.ts_eventloop]
     mov rax, [r11 + EventLoopState.eventloop + EventLoop.ready_head]
     test rax, rax
@@ -839,7 +839,7 @@ END_FUNC task_step
 TWW_S1    equ 16            ; spill slots, by nesting depth
 TWW_S2    equ 24
 TWW_FRAME equ 24            ; 8 + 16 slots, + 3 pushes = 48, 16-aligned
-DEF_FUNC task_wake_waiters, TWW_FRAME
+DEF_FUNC_LOCAL task_wake_waiters, TWW_FRAME
     push rbx
     push r12
     push r13
@@ -908,7 +908,7 @@ END_FUNC task_wake_waiters
 ;; ============================================================================
 TAW_S1    equ 8             ; spill slots, by nesting depth
 TAW_FRAME equ 16            ; 0 + 8 slots + 8 pad, + 2 pushes = 32, 16-aligned
-DEF_FUNC task_add_waiter, TAW_FRAME
+DEF_FUNC_LOCAL task_add_waiter, TAW_FRAME
     push rbx
     push r12
 
@@ -1081,7 +1081,7 @@ END_FUNC eventloop_run
 ;; task_getattr(rdi=AsyncTask *self, rsi=PyStrObject *name) -> rax = Value or 0
 ;; Supports: done, result, cancel, cancelled
 ;; ============================================================================
-DEF_FUNC task_getattr
+DEF_FUNC_LOCAL task_getattr
     push rbx
     push r12
 
@@ -1158,7 +1158,7 @@ END_FUNC task_getattr
 ;; ============================================================================
 ;; task_iter_self(rdi=AsyncTask *self) -> rax = AsyncTask* (self, new ref)
 ;; ============================================================================
-DEF_FUNC_BARE task_iter_self
+DEF_FUNC_BARE_LOCAL task_iter_self
     INCREF rdi
     mov rax, rdi
     ret
@@ -1215,7 +1215,7 @@ END_FUNC task_iternext
 ;; ============================================================================
 ;; task_repr(rdi=AsyncTask *self) -> rax = PyStrObject* ("<Task>")
 ;; ============================================================================
-DEF_FUNC_BARE task_repr
+DEF_FUNC_BARE_LOCAL task_repr
     lea rdi, [rel task_repr_str]
     jmp str_from_cstr
 END_FUNC task_repr
@@ -1225,7 +1225,7 @@ END_FUNC task_repr
 ;; ============================================================================
 
 ;; task.done() -> bool
-DEF_FUNC _task_done_impl
+DEF_FUNC_LOCAL _task_done_impl
     mov rax, [rdi]             ; self = args[0]
     mov eax, [rax + AsyncTask.done]
     RET_BOOL_RAX
@@ -1235,7 +1235,7 @@ END_FUNC _task_done_impl
 
 ;; task.result() -> value
 ;; Fails: 0
-DEF_FUNC _task_result_impl
+DEF_FUNC_LOCAL _task_result_impl
     mov rax, [rdi]
     cmp dword [rax + AsyncTask.done], 0
     je .tr_not_done
@@ -1264,7 +1264,7 @@ DEF_FUNC _task_result_impl
 END_FUNC _task_result_impl
 
 ;; task.cancel() -> True
-DEF_FUNC _task_cancel_impl
+DEF_FUNC_LOCAL _task_cancel_impl
     mov rax, [rdi]
     mov dword [rax + AsyncTask.cancelling], 1
     mov eax, 1
@@ -1274,7 +1274,7 @@ DEF_FUNC _task_cancel_impl
 END_FUNC _task_cancel_impl
 
 ;; task.cancelled() -> bool
-DEF_FUNC _task_cancelled_impl
+DEF_FUNC_LOCAL _task_cancelled_impl
     mov rax, [rdi]
     mov eax, [rax + AsyncTask.cancelling]
     RET_BOOL_RAX

@@ -539,7 +539,7 @@ END_FUNC bytearray_resize
 ;; Fails: 0
 ;; sq_item, the counterpart of bytes_getitem.
 ;; ============================================================================
-DEF_FUNC_BARE bytearray_getitem
+DEF_FUNC_BARE_LOCAL bytearray_getitem
     OBJ_LOCK rdi
     test rsi, rsi
     jns .bag_positive
@@ -585,7 +585,7 @@ END_FUNC bytearray_data
 ;; The value side of `b[i] = v` and of append(): CPython takes any object with
 ;; __index__ and refuses anything outside a byte.
 ;; ============================================================================
-DEF_FUNC bytearray_index_arg
+DEF_FUNC_LOCAL bytearray_index_arg
     call obj_as_index
     ERR_M1 .bia_fail
     test rax, rax
@@ -797,7 +797,7 @@ section .text
 ;; The count slice_indices does not return.  Shared by every bytearray slice
 ;; operation, each of which needs it before it can size a buffer.
 ;; ============================================================================
-DEF_FUNC_BARE slice_length
+DEF_FUNC_BARE_LOCAL slice_length
     test rcx, rcx
     js .sln_negative
     mov rax, rsi
@@ -1492,7 +1492,7 @@ END_FUNC bytearray_method_append
 ;;
 ;; bytearray_extend_from(rdi = self, rsi = a Value) -> eax = 1 on success
 ;; Fails: 0
-DEF_FUNC bytearray_extend_from, BAM_FRAME
+DEF_FUNC_LOCAL bytearray_extend_from, BAM_FRAME
     mov [rbp - BAM_SELF], rdi
     mov [rbp - BAM_ARG], rsi
     ; byteslike_source with rsi = -1 accepts bytes-like buffers and iterables
@@ -2216,7 +2216,7 @@ END_FUNC bytearray_inplace_repeat
 ;; ============================================================================
 ;; The buffer is a separate allocation now, so freeing the object is not
 ;; enough.  ob_bytes is NULL for an object whose constructor failed part way.
-DEF_FUNC bytearray_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL bytearray_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
     mov rdi, [rbx + PyByteArrayObject.ob_bytes]
@@ -2234,7 +2234,7 @@ END_FUNC bytearray_dealloc
 ;; ============================================================================
 ;; bytearray_len(obj) -> int64
 ;; ============================================================================
-DEF_FUNC_BARE bytearray_len
+DEF_FUNC_BARE_LOCAL bytearray_len
     OBJ_LOCK rdi
     mov rax, [rdi + PyByteArrayObject.ob_size]
     OBJ_UNLOCK rdi
@@ -2265,7 +2265,7 @@ DEF_FUNC bytearray_tp_iter, 8            ; 1 pushes, so rsp is 16-aligned
 END_FUNC bytearray_tp_iter
 
 ;; bytearray_iter_next(rdi=iter) -> rax = Value (byte int) or 0
-DEF_FUNC_BARE bytearray_iter_next
+DEF_FUNC_BARE_LOCAL bytearray_iter_next
     mov r11, [rdi + PyBytesIterObject.it_seq]
     test r11, r11
     jz .exhausted
@@ -2296,7 +2296,7 @@ DEF_FUNC_BARE bytearray_iter_next
 END_FUNC bytearray_iter_next
 
 ;; bytearray_iter_self(rdi=iter) -> rax = iter (INCREF'd)
-DEF_FUNC bytearray_iter_self
+DEF_FUNC_LOCAL bytearray_iter_self
     INCREF rdi
     mov rax, rdi
     leave
@@ -2304,7 +2304,7 @@ DEF_FUNC bytearray_iter_self
 END_FUNC bytearray_iter_self
 
 ;; bytearray_iter_dealloc(rdi=iter) -> void
-DEF_FUNC bytearray_iter_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL bytearray_iter_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
     mov rdi, [rbx + PyBytesIterObject.it_seq]

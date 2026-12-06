@@ -199,7 +199,7 @@ END_FUNC future_traverse_fields
 ;; ============================================================================
 ;; future_traverse(rdi = PyFutureObject*, r14 = visit callback) -> 0
 ;; ============================================================================
-DEF_FUNC future_traverse
+DEF_FUNC_LOCAL future_traverse
     push rbx
     push r12
     mov rbx, rdi

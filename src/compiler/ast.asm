@@ -848,7 +848,7 @@ END_FUNC buf_free
 ;; Ensure capacity for at least `need` elements.  Doubles, with a floor of
 ;; BUF_MIN_CAP, so appending n elements costs O(n) copies total.
 ;; ============================================================================
-DEF_FUNC buf_grow
+DEF_FUNC_LOCAL buf_grow
     push rbx
     push r12
     mov rbx, rdi

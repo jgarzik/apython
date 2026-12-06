@@ -109,7 +109,7 @@ section .text
 ;; accepted and then ignored outright, so "xxaxx".strip("x") returned the
 ;; string unchanged.
 ;; ============================================================================
-DEF_FUNC_BARE strip_char_matches
+DEF_FUNC_BARE_LOCAL strip_char_matches
     test rsi, rsi
     jz .scm_whitespace
     xor ecx, ecx
@@ -150,7 +150,7 @@ section .text
 ;; asks uflags_of, which is the only thing that knows about U+00A0 and the
 ;; U+2000 block.
 ;; ============================================================================
-DEF_FUNC str_ws_at
+DEF_FUNC_LOCAL str_ws_at
     movzx eax, byte [rdi + rsi]
     cmp al, 0x80
     jae .swa_wide
@@ -187,7 +187,7 @@ SWB_DATA equ 8
 SWB_END  equ 16
 SWB_POS  equ 24
 SWB_FRAME equ 32            ; + 0 pushes = 32
-DEF_FUNC str_ws_before, SWB_FRAME
+DEF_FUNC_LOCAL str_ws_before, SWB_FRAME
     mov [rbp - SWB_DATA], rdi
     mov [rbp - SWB_END], rsi
     mov rcx, rsi
@@ -230,7 +230,7 @@ SCM_CHARS equ 16
 SCM_CLEN  equ 24
 SCM_POS   equ 32
 SCM_FRAME equ 48            ; + 0 pushes = 48
-DEF_FUNC str_cp_matches, SCM_FRAME
+DEF_FUNC_LOCAL str_cp_matches, SCM_FRAME
     mov [rbp - SCM_CP], rdi
     mov [rbp - SCM_CHARS], rsi
     mov [rbp - SCM_CLEN], rdx

@@ -97,7 +97,7 @@ END_FUNC slice_new
 ;; ============================================================================
 SLICE_POOL_MAX equ 16
 
-DEF_FUNC slice_dealloc, 8            ; 1 push, so rsp is 16-aligned
+DEF_FUNC_LOCAL slice_dealloc, 8            ; 1 push, so rsp is 16-aligned
     push rbx
     mov rbx, rdi
 
@@ -169,7 +169,7 @@ SLC_T2    equ 16
 SLC_OP    equ 24
 SLC_FRAME equ 40            ; + 1 push = 48, 16-aligned
 
-DEF_FUNC slice_richcompare, SLC_FRAME
+DEF_FUNC_LOCAL slice_richcompare, SLC_FRAME
     push rbx
     mov [rbp - SLC_OP], rdx
 
@@ -246,7 +246,7 @@ END_FUNC slice_richcompare
 SH_TUP   equ 8
 SH_HASH  equ 16
 SH_FRAME equ 16                 ; + 0 pushes = 16, 16-aligned
-DEF_FUNC slice_hash, SH_FRAME
+DEF_FUNC_LOCAL slice_hash, SH_FRAME
     call slice_richcompare.slc_make_tuple
     mov [rbp - SH_TUP], rax
     mov rdi, rax
@@ -265,7 +265,7 @@ END_FUNC slice_hash
 ;; ============================================================================
 SR_RES   equ 8
 SR_FRAME equ 8                  ; + 3 pushes = 32, 16-aligned
-DEF_FUNC slice_repr, SR_FRAME
+DEF_FUNC_LOCAL slice_repr, SR_FRAME
     push rbx
     push r12
     push r13
@@ -1149,7 +1149,7 @@ section .text
 ;; ---- slice_traverse / slice_clear ----
 ;; slice_traverse(rdi = PySliceObject *self, r14 = visit) -> void
 ;; ============================================================================
-DEF_FUNC slice_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
+DEF_FUNC_LOCAL slice_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
     mov rbx, rdi
 
@@ -1166,7 +1166,7 @@ DEF_FUNC slice_traverse, 8        ; rsp 16-aligned at the call the macros below 
 END_FUNC slice_traverse
 
 ;; slice_clear_gc(rdi = PySliceObject *self) -> void
-DEF_FUNC slice_clear_gc, 8        ; rsp 16-aligned at the call the macros below expand to
+DEF_FUNC_LOCAL slice_clear_gc, 8        ; rsp 16-aligned at the call the macros below expand to
     push rbx
     mov rbx, rdi
 

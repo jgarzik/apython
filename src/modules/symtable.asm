@@ -330,7 +330,7 @@ END_FUNC ste_getattr
 ;; ste_translate_flags(edi = internal compiler flags) -> eax = CPython flags
 ;; Translates compiler.inc DEF_* / SYM_* bitmask to CPython _symtable flags.
 ;; ============================================================================
-DEF_FUNC_BARE ste_translate_flags
+DEF_FUNC_BARE_LOCAL ste_translate_flags
     xor eax, eax
     test edi, DEF_GLOBAL
     jz .f1

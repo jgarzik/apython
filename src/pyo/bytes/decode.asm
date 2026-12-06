@@ -93,7 +93,7 @@ BRD_CODEC equ 32
 BRD_REASON equ 40
 BRD_FRAME equ 56            ; + 1 push = 64, 16-aligned
 
-DEF_FUNC bytes_set_decode_error, BRD_FRAME
+DEF_FUNC_LOCAL bytes_set_decode_error, BRD_FRAME
     push rbx
     mov [rbp - BRD_POS], rsi
     mov [rbp - BRD_SPAN], rcx

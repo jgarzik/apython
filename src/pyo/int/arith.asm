@@ -229,7 +229,7 @@ IA_FRAME_SUB equ 32
 ;; ============================================================================
 AS_OBJ   equ 8                  ; the result object
 AS_FRAME equ 16
-DEF_FUNC int_addsub_views, AS_FRAME
+DEF_FUNC_LOCAL int_addsub_views, AS_FRAME
     push rbx
     push r12
     push r13
@@ -396,7 +396,7 @@ END_FUNC int_sub
 ;; Fast exact-int path handles 3-4 limb add/sub in registers (zero frames) and
 ;; tail-jumps to int_addsub_views for >=5 limbs without int_view overhead.
 ;; ============================================================================
-DEF_FUNC_BARE int_add_general
+DEF_FUNC_BARE_LOCAL int_add_general
     xor r9d, r9d                ; r9 = 0 (add: do not flip b's sign)
     jmp int_addsub_fast
 END_FUNC int_add_general
@@ -404,7 +404,7 @@ END_FUNC int_add_general
 ;; ============================================================================
 ;; int_sub_general(rdi = a Value, rsi = b Value) -> rax = Value, or NULL
 ;; ============================================================================
-DEF_FUNC_BARE int_sub_general
+DEF_FUNC_BARE_LOCAL int_sub_general
     mov r9, -1                  ; r9 = -1 (sub: flip b's sign)
     ; fall through to int_addsub_fast
 END_FUNC int_sub_general
@@ -413,7 +413,7 @@ END_FUNC int_sub_general
 ;; int_addsub_fast(rdi = a Value, rsi = b Value, r9 = 0 add / -1 sub)
 ;;   -> rax = Value, or NULL (NotImplemented)
 ;; ============================================================================
-DEF_FUNC_BARE int_addsub_fast
+DEF_FUNC_BARE_LOCAL int_addsub_fast
     ; Fast-decode exact int pointers (and SmallInt immediates for 3-4 limb ops).
     ; Non-exact ints (bool, subclasses, non-ints) fall back to int_view.
     V_TEST_PTR rdi, rax
@@ -828,7 +828,7 @@ END_FUNC int_mul
 ;; Fast exact-int path handles (3..4) x 1 in registers and tail-jumps directly
 ;; to int_mul_views for exact heap ints without a wrapper frame or int_view.
 ;; ============================================================================
-DEF_FUNC_BARE int_mul_general
+DEF_FUNC_BARE_LOCAL int_mul_general
     ; Decode a (exact heap int or SmallInt)
     V_TEST_PTR rdi, rax
     ja .img_a_imm
@@ -1012,7 +1012,7 @@ MG_OBJ   equ 8                  ; the result object
 MG_SIGN  equ 16                 ; the product's sign mask
 MG_BUF   equ 64                 ; INT_INLINE_MAX + 1 limbs, at most five
 MG_FRAME equ 64
-DEF_FUNC int_mul_views, MG_FRAME
+DEF_FUNC_LOCAL int_mul_views, MG_FRAME
     push rbx
     push r12
     push r13
@@ -1115,7 +1115,7 @@ DV_QN    equ 32                 ; the quotient's limb count
 DV_REM   equ 40                 ; a one-limb remainder
 DV_SIGNS equ 48                 ; an ^ bn: bit 63 set when the signs differ
 DV_FRAME equ 48
-DEF_FUNC int_divmod_views, DV_FRAME
+DEF_FUNC_LOCAL int_divmod_views, DV_FRAME
     push rbx
     push r12
     push r13
@@ -1423,7 +1423,7 @@ END_FUNC int_mod
 ;; ============================================================================
 DG_WHICH equ 24
 DG_FRAME equ 32
-DEF_FUNC int_divmod_general, DG_FRAME
+DEF_FUNC_LOCAL int_divmod_general, DG_FRAME
     mov [rbp - DG_WHICH], rdx
     IA_ENTER2
     mov rdi, r12
@@ -1467,7 +1467,7 @@ BV_OBJ   equ 8
 BV_LEN   equ 16                 ; limbs in the result
 BV_OP    equ 24
 BV_FRAME equ 32
-DEF_FUNC int_bitop_views, BV_FRAME
+DEF_FUNC_LOCAL int_bitop_views, BV_FRAME
     push rbx
     push r12
     push r13
@@ -1703,7 +1703,7 @@ END_FUNC int_xor
 ;; ============================================================================
 BG_OP    equ 24
 BG_FRAME equ 32
-DEF_FUNC int_bitop_general, BG_FRAME
+DEF_FUNC_LOCAL int_bitop_general, BG_FRAME
     mov [rbp - BG_OP], rdx
     IA_ENTER2
     mov rdi, r12
@@ -1825,7 +1825,7 @@ END_FUNC int_lshift
 ;; int_lshift_general(rdi = a Value, rsi = count Value) -> rax = Value, or NULL
 ;; Fails: 0?
 ;; ============================================================================
-DEF_FUNC int_lshift_general, IA_FRAME
+DEF_FUNC_LOCAL int_lshift_general, IA_FRAME
     IA_ENTER2
     test rbx, rbx
     js .negative
@@ -1860,7 +1860,7 @@ END_FUNC int_lshift_general
 LS_OBJ   equ 8
 LS_LIMBS equ 16                 ; whole limbs in the count
 LS_FRAME equ 16
-DEF_FUNC int_lshift_views, LS_FRAME
+DEF_FUNC_LOCAL int_lshift_views, LS_FRAME
     push rbx
     push r12
     push r13
@@ -2003,7 +2003,7 @@ END_FUNC int_rshift
 ;; int_rshift_general(rdi = a Value, rsi = count Value) -> rax = Value, or NULL
 ;; Fails: 0?
 ;; ============================================================================
-DEF_FUNC int_rshift_general, IA_FRAME
+DEF_FUNC_LOCAL int_rshift_general, IA_FRAME
     IA_ENTER2
     test rbx, rbx
     js .negative
@@ -2035,7 +2035,7 @@ END_FUNC int_rshift_general
 RS_OBJ   equ 8
 RS_LOST  equ 16                 ; non-zero when a set bit was shifted out
 RS_FRAME equ 16
-DEF_FUNC int_rshift_views, RS_FRAME
+DEF_FUNC_LOCAL int_rshift_views, RS_FRAME
     push rbx
     push r12
     push r13
@@ -2130,7 +2130,7 @@ END_FUNC int_rshift_views
 ;; int_cmp_views(rdi = ap, rsi = an, rdx = bp, rcx = bn) -> eax = -1, 0 or 1
 ;; The signed counts order two integers by themselves unless they are equal.
 ;; ============================================================================
-DEF_FUNC_BARE int_cmp_views
+DEF_FUNC_BARE_LOCAL int_cmp_views
     cmp rsi, rcx
     jne .by_count
     mov r8, rsi                 ; the shared signed count
@@ -2212,7 +2212,7 @@ END_FUNC int_compare
 ;; int_compare_general(rdi = a Value, rsi = b Value, edx = PY_LT..PY_GE)
 ;;   -> rax = bool Value, or NULL for NotImplemented
 ;; ============================================================================
-DEF_FUNC int_compare_general, CP_FRAME
+DEF_FUNC_LOCAL int_compare_general, CP_FRAME
     mov [rbp - CP_OP], rdx
     IA_ENTER2
     mov rdi, r12

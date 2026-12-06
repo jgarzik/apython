@@ -219,8 +219,7 @@ END_FUNC curses_check_err
 ;; curses_req_init() -> eax = 1 ok, 0 with _curses.error pending
 ;; Fails: 0
 ;; ============================================================================
-global curses_req_init
-DEF_FUNC curses_req_init, 0
+DEF_FUNC_LOCAL curses_req_init, 0
     cmp dword [rel curses_initialised], 0
     jne .ok
     CSTRING rdi, "must call initscr() first"

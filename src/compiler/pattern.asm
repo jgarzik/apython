@@ -701,7 +701,7 @@ END_FUNC par_wildcard_or_name
 ;; followed by '.' or '(' -- i.e. a value or class pattern rather than a
 ;; capture.
 ;; ============================================================================
-DEF_FUNC_BARE par_name_is_dotted_or_call
+DEF_FUNC_BARE_LOCAL par_name_is_dotted_or_call
     mov eax, [rdi + Comp.tok_idx]
     inc eax
     mov rdx, [rdi + Comp.tokens + Buf.len]
@@ -1404,7 +1404,7 @@ END_FUNC par_class_pattern
 ;; ============================================================================
 ;; par_name_is_kwarg(Comp *c) -> rax = 1 if NAME '=' follows (and not '==').
 ;; ============================================================================
-DEF_FUNC_BARE par_name_is_kwarg
+DEF_FUNC_BARE_LOCAL par_name_is_kwarg
     mov eax, [rdi + Comp.tok_idx]
     inc eax
     mov rdx, [rdi + Comp.tokens + Buf.len]
@@ -1428,7 +1428,7 @@ END_FUNC par_name_is_kwarg
 ;; read as if it were the first of a sequence, and only the closing bracket
 ;; says it was a group after all.
 ;; ============================================================================
-DEF_FUNC_BARE pat_drop_to
+DEF_FUNC_BARE_LOCAL pat_drop_to
     mov [rdi + Comp.pending + Buf.len], rsi
     ret
 END_FUNC pat_drop_to

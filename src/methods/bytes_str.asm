@@ -89,7 +89,7 @@ BCS_LEN   equ 24
 BCS_MODE  equ 32
 BCS_FRAME equ 48            ; + 0 pushes = 48
 
-DEF_FUNC bytes_case_impl, BCS_FRAME
+DEF_FUNC_LOCAL bytes_case_impl, BCS_FRAME
     mov [rbp - BCS_MODE], rdx
     BS_SUBJECT BCS_ARGS, BCS_DATA, BCS_LEN, .bcs_type
 
@@ -235,7 +235,7 @@ BPR_LEN   equ 24
 BPR_KIND  equ 32
 BPR_FRAME equ 48            ; + 0 pushes = 48
 
-DEF_FUNC bytes_pred_impl, BPR_FRAME
+DEF_FUNC_LOCAL bytes_pred_impl, BPR_FRAME
     mov [rbp - BPR_KIND], rdx
     BS_SUBJECT BPR_ARGS, BPR_DATA, BPR_LEN, .bpr_type
 
@@ -474,7 +474,7 @@ BJU_LEFT  equ 56
 BJU_FILL  equ 64
 BJU_FRAME equ 80            ; + 0 pushes = 80
 
-DEF_FUNC bytes_just_impl, BJU_FRAME
+DEF_FUNC_LOCAL bytes_just_impl, BJU_FRAME
     mov [rbp - BJU_MODE], rdx
     cmp rsi, 2
     jl .bju_args
@@ -1395,7 +1395,7 @@ BRA_RES   equ 48
 BRA_VIEW  equ BRA_RES + Py_buffer_size  ; 144
 BRA_FRAME equ 144           ; + 0 pushes = 144, 16-aligned
 
-DEF_FUNC bytes_affix_impl, BRA_FRAME
+DEF_FUNC_LOCAL bytes_affix_impl, BRA_FRAME
     mov qword [rbp - BRA_VIEW + Py_buffer.obj], 0
     mov [rbp - BRA_MODE], rdx
     cmp rsi, 2

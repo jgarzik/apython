@@ -485,7 +485,7 @@ END_FUNC str_method_casefold
 ;; ============================================================================
 SFC_ARG   equ 8
 SFC_FRAME equ 16            ; + 0 pushes = 16-aligned
-DEF_FUNC str_fill_char, SFC_FRAME
+DEF_FUNC_LOCAL str_fill_char, SFC_FRAME
     mov [rbp - SFC_ARG], rdi
     V_TEST_PTR rdi, rax
     ja .sfc_not_str
@@ -589,7 +589,7 @@ SPB_FILL  equ 32
 SPB_OUT   equ 40
 SPB_TMP   equ 48            ; a temporary held across a call
 SPB_FRAME equ 56            ; + 1 push = 64, 16-aligned
-DEF_FUNC str_pad_build, SPB_FRAME
+DEF_FUNC_LOCAL str_pad_build, SPB_FRAME
     push rbx
     mov [rbp - SPB_SELF], rdi
     mov [rbp - SPB_LEFT], rsi
@@ -705,7 +705,6 @@ DEF_FUNC str_method_center, PA_FRAME
     jl .center_have_fill
     mov rax, [rbp - PA_ARGS]
     mov rdi, [rax + 16]                 ; args[2]
-    extern str_fill_char
     call str_fill_char
     ERR_NULL .center_fail
     mov r12, rax
@@ -729,7 +728,6 @@ DEF_FUNC str_method_center, PA_FRAME
     mov rdx, r13
     sub rdx, rsi                        ; and the rest on the right
     mov rcx, r12
-    extern str_pad_build
     call str_pad_build
     pop r13
     pop r12

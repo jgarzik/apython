@@ -325,7 +325,7 @@ END_FUNC attr_may_be_data_descr
 ;;
 ;; The dense entries array, holes skipped -- the same walk dict.copy() makes.
 ;; ============================================================================
-DEF_FUNC dict_has_data_descr
+DEF_FUNC_LOCAL dict_has_data_descr
     push rbx
     push r12
     push r13

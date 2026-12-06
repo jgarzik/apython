@@ -12,7 +12,8 @@ breaks it is one object among 276 -- or the linker's default:
   .text* section in it (.text.unlikely included) is executable.
 - No text relocations (DT_TEXTREL / FLAGS TEXTREL).
 - A GNU_RELRO segment exists.
-- Every DEF_FUNC / DEF_FUNC_BARE in src/ became a sized STT_FUNC symbol:
+- Every DEF_FUNC / DEF_FUNC_BARE / DEF_FUNC_LOCAL in src/ became a sized
+  STT_FUNC symbol (GLOBAL, or LOCAL through NASM's `static`):
   GDB's function boundaries, align_probe's CFG walk and perf all rely on it.
 - No unused `extern`.  NASM leaves an extern nothing references out of the
   object, so an extern is unused when its name is missing from the object's
@@ -98,7 +99,7 @@ def check_func_symbols(errors):
                 continue
             path = os.path.join(dirpath, fn)
             for n, line in enumerate(open(path), 1):
-                m = re.match(r"^DEF_FUNC(?:_BARE)?\s+(\w+)([^,;]*)", line)
+                m = re.match(r"^DEF_FUNC(?:_BARE_LOCAL|_BARE|_LOCAL)?\s+(\w+)([^,;]*)", line)
                 if m and "%" not in m.group(2):
                     wanted[m.group(1)] = f"{os.path.relpath(path, ROOT)}:{n}"
                 m = re.match(r"^\s*global\s+(\w+):function\s*(;.*)?$", line)

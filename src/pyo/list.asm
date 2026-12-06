@@ -94,7 +94,7 @@ END_FUNC list_new_filled_untracked
 ;;
 ;; The body the four entry points above share.  Not called from anywhere else.
 ;; ============================================================================
-DEF_FUNC list_new_from
+DEF_FUNC_LOCAL list_new_from
     push rbx
     push r12
     push r13
@@ -508,7 +508,7 @@ END_FUNC list_append_slow
 ;; ============================================================================
 ;; list_getitem(rdi = PyListObject*, rsi = index) -> rax = Value (owned) or 0
 ;; ============================================================================
-DEF_FUNC list_getitem
+DEF_FUNC_LOCAL list_getitem
     OBJ_LOCK rdi
     cmp qword [rdi + PyListObject.ob_item], 0
     je .lgi_sorting
@@ -1516,7 +1516,7 @@ END_FUNC list_ass_subscript
 ;; ABI: leaf
 ;; Clobbers: rax
 ;; ============================================================================
-DEF_FUNC_BARE list_len
+DEF_FUNC_BARE_LOCAL list_len
 %ifdef HELGRIND
     OBJ_LOCK rdi
     mov rax, [rdi + PyListObject.ob_size]
@@ -1697,7 +1697,7 @@ extern list_repr
 ;; ABI: leaf
 ;; Clobbers: rax
 ;; ============================================================================
-DEF_FUNC_BARE list_bool
+DEF_FUNC_BARE_LOCAL list_bool
     OBJ_LOCK rdi
     mov rax, [rdi + PyListObject.ob_size]
     OBJ_UNLOCK rdi
@@ -1712,7 +1712,7 @@ END_FUNC list_bool
 ;; Fails: 0
 ;; Creates a new list from a slice of the original.
 ;; ============================================================================
-DEF_FUNC list_getslice
+DEF_FUNC_LOCAL list_getslice
     push rbx
     push r12
     push r13
@@ -3178,7 +3178,7 @@ section .text
 ;; ============================================================================
 ;; list_traverse(rdi = PyListObject*, r14 = visitproc) -> void
 ;; ============================================================================
-DEF_FUNC list_traverse
+DEF_FUNC_LOCAL list_traverse
     push rbx
     push r12
     push r13

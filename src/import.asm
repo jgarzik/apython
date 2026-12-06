@@ -129,10 +129,9 @@ IRR_ARG2  equ 48            ; args[2] = level Value
 IRR_ARG1  equ 56            ; args[1] = globals
 IRR_ARG0  equ 64            ; args[0] = name
 IRR_BUF   equ 1096          ; 1024 bytes, [rbp-1096, rbp-72)
-global import_resolve_relative
 IRR_TMP   equ 1104          ; a temporary held across a call
 IRR_FRAME equ 1104          ; + 2 pushes = 1120, 16-aligned
-DEF_FUNC import_resolve_relative, IRR_FRAME
+DEF_FUNC_LOCAL import_resolve_relative, IRR_FRAME
     push rbx
     push r12
     mov [rbp - IRR_NAME], rdi
@@ -622,7 +621,7 @@ END_FUNC import_set_no_module
 ;;        register the caller is holding survive, because the caller keeps its
 ;;        buffer in rdi across a run of these.
 ;; ============================================================================
-DEF_FUNC_BARE irnm_cat_cstr
+DEF_FUNC_BARE_LOCAL irnm_cat_cstr
 .loop:
     movzx eax, byte [rdx]
     test al, al
@@ -641,7 +640,7 @@ END_FUNC irnm_cat_cstr
 ;; irnm_cat_n(rdi = buffer, rcx = offset, rdx = source, rsi = source length)
 ;;     -> rcx advanced.  Same contract as irnm_cat_cstr, for a counted string.
 ;; ============================================================================
-DEF_FUNC_BARE irnm_cat_n
+DEF_FUNC_BARE_LOCAL irnm_cat_n
     xor eax, eax
 .loop:
     cmp rax, rsi
@@ -1838,7 +1837,7 @@ END_FUNC im_importlib_func
 IFL_NAME  equ 8
 IFL_ARG   equ 16
 IFL_FRAME equ 16
-DEF_FUNC import_find_and_load, IFL_FRAME
+DEF_FUNC_LOCAL import_find_and_load, IFL_FRAME
     mov [rbp - IFL_NAME], rdi
     CSTRING rdi, "_find_and_load"
     call im_importlib_func

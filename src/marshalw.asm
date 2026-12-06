@@ -423,8 +423,7 @@ MWO_DIGITS equ 40           ; the big-int fields, which need four more slots
 MWO_ACC   equ 48
 MWO_BIT   equ 56
 MWO_FRAME equ 72            ; + 1 push = 80, 16-aligned
-global mw_object
-DEF_FUNC mw_object, MWO_FRAME
+DEF_FUNC_LOCAL mw_object, MWO_FRAME
     push rbx
     mov [rbp - MWO_VAL], rdi
     mov r11, [gs:ThreadState.ts_marshal]

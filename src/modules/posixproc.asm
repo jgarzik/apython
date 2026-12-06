@@ -667,7 +667,7 @@ DEF_FUNC posix_execv, PXV_FRAME
 END_FUNC posix_execv
 
 ;; pxv_str_or_bytes_data(rdi = Value) -> rax = cstr ptr (0 if not str/bytes), rdx = byte len
-DEF_FUNC_BARE pxv_str_or_bytes_data
+DEF_FUNC_BARE_LOCAL pxv_str_or_bytes_data
     V_TEST_PTR rdi, rax
     ja .psbd_no
     test rdi, rdi
@@ -1057,7 +1057,7 @@ PPE_ON    equ 24            ; the object holding the name's bytes
 PPE_OV    equ 32            ; and the value's
 PPE_RC    equ 40            ; setenv's answer, across the releases
 PPE_FRAME equ 56            ; + 1 push = 64, 16-aligned
-DEF_FUNC posix_putenv, PPE_FRAME
+DEF_FUNC_LOCAL posix_putenv, PPE_FRAME
     push rbx
     mov qword [rbp - PPE_ON], 0
     mov qword [rbp - PPE_OV], 0
@@ -1137,7 +1137,7 @@ END_FUNC posix_putenv
 PUE_NAME  equ 8
 PUE_ON    equ 16
 PUE_FRAME equ 24            ; + 1 push = 32, 16-aligned
-DEF_FUNC posix_unsetenv, PUE_FRAME
+DEF_FUNC_LOCAL posix_unsetenv, PUE_FRAME
     push rbx
     mov qword [rbp - PUE_ON], 0
     cmp rsi, 1

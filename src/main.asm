@@ -1782,7 +1782,7 @@ MSO_I     equ 24
 MSO_CUR   equ 32
 MSO_KEY   equ 40
 MSO_FRAME equ 48
-DEF_FUNC main_sys_options, MSO_FRAME
+DEF_FUNC_LOCAL main_sys_options, MSO_FRAME
     extern str_new_heap
     mov rax, [rel sys_module_obj]
     mov rax, [rax + PyModuleObject.mod_dict]
@@ -2046,7 +2046,7 @@ DEF_FUNC_LOCAL main_env_count
 END_FUNC main_env_count
 
 ;; main_env_flags() -> nothing; updates main_sysflags from PYTHON* env vars
-DEF_FUNC main_env_flags
+DEF_FUNC_LOCAL main_env_flags
     cmp byte [rel main_sysflags + SF_IGNORE_ENV], 0
     jne .mef_out
     CSTRING rdi, "PYTHONNOUSERSITE"
@@ -2725,7 +2725,7 @@ END_FUNC main_run_excepthook
 ;; ============================================================================
 ;; main_env_set(rdi = variable name) -> ZF clear when it is set and non-empty
 ;; ============================================================================
-DEF_FUNC main_env_set
+DEF_FUNC_LOCAL main_env_set
     call getenv
     test rax, rax
     jz .mes_out
@@ -2748,7 +2748,7 @@ MIS_DICT  equ 16
 MIS_SRC   equ 24
 MIS_LEN   equ 32
 MIS_FRAME equ 32
-DEF_FUNC main_run_startup, MIS_FRAME
+DEF_FUNC_LOCAL main_run_startup, MIS_FRAME
     mov [rbp - MIS_SRC], rdi
     mov [rbp - MIS_LEN], rsi
     CSTRING rdi, "<startup>"

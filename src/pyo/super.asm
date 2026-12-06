@@ -270,8 +270,7 @@ SF_ORIGIN equ 8
 SF_NAME   equ 16
 SF_TYPE   equ 24                ; the type being searched, across dict_get_mro
 SF_FRAME  equ 32                ; + 0 pushes = 32, 16-aligned
-global super_find
-DEF_FUNC super_find, SF_FRAME
+DEF_FUNC_LOCAL super_find, SF_FRAME
     mov [rbp - SF_ORIGIN], rdi
     mov [rbp - SF_NAME], rdx
     call type_mro_next          ; rdi = origin, rsi = the class
@@ -925,8 +924,7 @@ SG_SELF  equ 8
 SG_NAME  equ 16
 SG_ABS   equ 24
 SG_FRAME equ 32                 ; 24 used + 8 pad = 32, 16-aligned
-global super_getattr
-DEF_FUNC super_getattr, SG_FRAME
+DEF_FUNC_LOCAL super_getattr, SG_FRAME
     mov [rbp - SG_SELF], rdi
     mov [rbp - SG_NAME], rsi
 
@@ -1097,8 +1095,7 @@ END_FUNC super_dunder_get
 ;; ============================================================================
 STDG_ARGS  equ 16
 STDG_FRAME equ 16               ; + 0 pushes = 16, 16-aligned
-global super_tp_descr_get
-DEF_FUNC super_tp_descr_get, STDG_FRAME
+DEF_FUNC_LOCAL super_tp_descr_get, STDG_FRAME
     mov rax, rdi
     test rsi, rsi
     jz .stdg_as_is
@@ -1305,8 +1302,7 @@ DEF_FUNC_LOCAL super_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
 END_FUNC super_dealloc
 
 ;; super_traverse(rdi = PySuperObject *self, rsi = arg, r14 = visit) -> void
-global super_traverse
-DEF_FUNC super_traverse
+DEF_FUNC_LOCAL super_traverse
     push rbx
     push r12
     mov rbx, rdi
@@ -1324,8 +1320,7 @@ DEF_FUNC super_traverse
 END_FUNC super_traverse
 
 ;; super_clear(rdi = PySuperObject *self) -> void
-global super_clear
-DEF_FUNC super_clear
+DEF_FUNC_LOCAL super_clear
     push rbx
     push r12
     mov rbx, rdi

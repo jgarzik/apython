@@ -36,7 +36,7 @@ section .text
 ;; int_is_integer accepts a subclass, which is right for arithmetic and wrong
 ;; for deciding whether the operator protocol can be skipped.
 ;; ============================================================================
-DEF_FUNC_BARE pow_is_plain_int
+DEF_FUNC_BARE_LOCAL pow_is_plain_int
     mov eax, 1
     V_IS_INT rdi, rcx
     jae .pipi_done

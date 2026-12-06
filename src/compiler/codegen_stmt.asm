@@ -80,7 +80,7 @@ section .text
 ;; ============================================================================
 ;; cg_stmt(Comp *c, CompUnit *u, uint32_t node) -> rax = 1 ok, 0 error
 ;; ============================================================================
-DEF_FUNC cg_stmt, CST_FRAME
+DEF_FUNC_LOCAL cg_stmt, CST_FRAME
     push rbx
     push r12
     push r13
@@ -1583,7 +1583,7 @@ DEF_FUNC_LOCAL cg_s_delete, CST_FRAME
 END_FUNC cg_s_delete
 
 ;; cg_delete_target(Comp *c, CompUnit *u, uint32_t target) -> 1 ok, 0 error
-DEF_FUNC cg_delete_target, CST_FRAME
+DEF_FUNC_LOCAL cg_delete_target, CST_FRAME
     push rbx
     push r12
     push r13
@@ -1941,7 +1941,7 @@ END_FUNC cg_s_raise
 ;; cg_load_const_int(CompUnit *u, int64_t v, int line) -> nothing
 ;; A small integer constant, for the import level and similar fixed operands.
 ;; ============================================================================
-DEF_FUNC cg_load_const_int, 16          ; + 2 pushes = 32
+DEF_FUNC_LOCAL cg_load_const_int, 16          ; + 2 pushes = 32
     push rbx
     push r12
     mov rbx, rdi
@@ -1965,7 +1965,7 @@ END_FUNC cg_load_const_int
 ;; ============================================================================
 ;; cg_load_none(CompUnit *u, int line) -> nothing
 ;; ============================================================================
-DEF_FUNC cg_load_none, 16          ; + 2 pushes = 32
+DEF_FUNC_LOCAL cg_load_none, 16          ; + 2 pushes = 32
     push rbx
     push r12
     mov rbx, rdi
@@ -2174,7 +2174,7 @@ CNC_COMP  equ 8
 CNC_UNIT  equ 16
 CNC_I     equ 24
 CNC_FRAME equ 48          ; + 2 pushes = 56
-DEF_FUNC cg_name_component, CNC_FRAME
+DEF_FUNC_LOCAL cg_name_component, CNC_FRAME
     push rbx
     push r12
     mov [rbp - CNC_COMP], rdi
@@ -2469,7 +2469,7 @@ FT_TUP   equ 24
 FT_I     equ 32
 FT_N     equ 40
 FT_FRAME equ 40           ; + 3 pushes = 64
-DEF_FUNC cg_fromlist_tuple, FT_FRAME
+DEF_FUNC_LOCAL cg_fromlist_tuple, FT_FRAME
     push rbx
     push r12
     push r13
@@ -2523,7 +2523,7 @@ END_FUNC cg_fromlist_tuple
 ;; cg_fromlist_star(Comp *c, uint32_t node) -> rax = the tuple ('*',)
 ;; The import machinery keys off this to know a star import was asked for.
 ;; ============================================================================
-DEF_FUNC cg_fromlist_star, 16          ; + 2 pushes = 32
+DEF_FUNC_LOCAL cg_fromlist_star, 16          ; + 2 pushes = 32
     push rbx
     push r12
     mov rbx, rdi

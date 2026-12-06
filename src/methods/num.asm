@@ -88,7 +88,7 @@ END_FUNC int_method_self_to_i64
 ;; Preserves full arbitrary-precision width so methods like bit_count() and
 ;; to_bytes() do not truncate integers wider than 64 bits.
 ;; ============================================================================
-DEF_FUNC num_self_to_mpz, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL num_self_to_mpz, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
     mov rbx, rsi                ; the destination mpz_t
 
@@ -886,7 +886,7 @@ END_FUNC float_method_is_integer
 ;; produced a number whose bits happen to be a NaN -- which is why F(2.5).hex()
 ;; answered '-nan' rather than raising anything.
 ;; ============================================================================
-DEF_FUNC_BARE float_self_bits
+DEF_FUNC_BARE_LOCAL float_self_bits
     V_IS_FLOAT rdi, rax
     ja .fsb_not_immediate
     mov rax, rdi
@@ -1350,7 +1350,7 @@ END_FUNC float_method_hex
 ;; Py_ISSPACE's set, which is what float.fromhex skips at both ends: space and
 ;; \t \n \v \f \r.  Not the Unicode set -- CPython's is ASCII here too.
 ;; ============================================================================
-DEF_FUNC_BARE ffh_isspace
+DEF_FUNC_BARE_LOCAL ffh_isspace
     mov eax, 1
     cmp cl, ' '
     je .yes
@@ -1365,7 +1365,7 @@ END_FUNC ffh_isspace
 ;; ============================================================================
 ;; ffh_ishex(ecx = one byte) -> eax = 1 when it is a hex digit, else 0
 ;; ============================================================================
-DEF_FUNC_BARE ffh_ishex
+DEF_FUNC_BARE_LOCAL ffh_ishex
     mov eax, 1
     lea edx, [rcx - '0']
     cmp edx, 9

@@ -513,7 +513,7 @@ END_FUNC complex_parse_string
 
 ;; cps_skip_space(rdi = s) -> rax = s advanced past ASCII whitespace.
 ;; The set is Py_ISSPACE's: space, \t, \n, \v, \f, \r.
-DEF_FUNC_BARE cps_skip_space
+DEF_FUNC_BARE_LOCAL cps_skip_space
     mov rax, rdi
 .css_loop:
     movzx ecx, byte [rax]
@@ -638,7 +638,7 @@ CB_FRAME equ 48              ; + 0 pushes = 48
 %endmacro
 
 ;; complex_add(rdi=a, rsi=b) -> rax = Value (PyComplexObject*) or 0
-DEF_FUNC complex_add, CB_FRAME
+DEF_FUNC_LOCAL complex_add, CB_FRAME
     COMPLEX_BINOP_SETUP
     movsd xmm0, [rbp - CB_A]
     addsd xmm0, [rbp - CB_B]
@@ -650,7 +650,7 @@ DEF_FUNC complex_add, CB_FRAME
 END_FUNC complex_add
 
 ;; complex_sub(rdi=a, rsi=b) -> rax = Value (PyComplexObject*) or 0
-DEF_FUNC complex_sub, CB_FRAME
+DEF_FUNC_LOCAL complex_sub, CB_FRAME
     COMPLEX_BINOP_SETUP
     movsd xmm0, [rbp - CB_A]
     subsd xmm0, [rbp - CB_B]
@@ -665,7 +665,7 @@ END_FUNC complex_sub
 ;; _Py_c_prod: (ar*br - ai*bi, ar*bi + ai*br).  The full form is used even when
 ;; one side was promoted from a real, because CPython does: that is why
 ;; complex(inf,0) * 2 is (inf+nanj) and not (inf+0j).
-DEF_FUNC complex_mul, CB_FRAME
+DEF_FUNC_LOCAL complex_mul, CB_FRAME
     COMPLEX_BINOP_SETUP
     movsd xmm0, [rbp - CB_A]        ; ar
     movsd xmm1, [rbp - CB_A + 8]    ; ai
@@ -766,7 +766,7 @@ DEF_FUNC complex_truediv, CB_FRAME
 END_FUNC complex_truediv
 
 ;; complex_neg(rdi=z) -> rax = Value (PyComplexObject*) or 0
-DEF_FUNC complex_neg, CB_FRAME
+DEF_FUNC_LOCAL complex_neg, CB_FRAME
     lea rsi, [rbp - CB_A]
     call complex_to_parts
     test eax, eax
@@ -785,7 +785,7 @@ DEF_FUNC complex_neg, CB_FRAME
 END_FUNC complex_neg
 
 ;; complex_pos(rdi=z) -> rax = Value (PyComplexObject*) or 0
-DEF_FUNC complex_pos, CB_FRAME
+DEF_FUNC_LOCAL complex_pos, CB_FRAME
     ; +z is z itself -- for a subclass too, which is why this is not an exact
     ; type test.  Declining left the call site storing a NULL Value on the
     ; value stack, and a raw NULL then circulated through globals, lists and
@@ -1151,7 +1151,7 @@ END_FUNC complex_pow
 ;; Raw double arithmetic, no allocation and no error channel, for use inside
 ;; complex_pow's loop.  cdiv_raw's caller has already excluded a zero divisor.
 ;; ============================================================================
-DEF_FUNC_BARE complex_cmul_raw
+DEF_FUNC_BARE_LOCAL complex_cmul_raw
     movapd xmm4, xmm0
     mulsd xmm4, xmm2                ; ar*br
     movapd xmm5, xmm1
@@ -1166,7 +1166,7 @@ DEF_FUNC_BARE complex_cmul_raw
 END_FUNC complex_cmul_raw
 
 ;; complex_cdiv_raw(xmm0,xmm1=a, xmm2,xmm3=b) -> xmm0,xmm1 = a/b
-DEF_FUNC_BARE complex_cdiv_raw
+DEF_FUNC_BARE_LOCAL complex_cdiv_raw
     movapd xmm6, xmm2
     andpd xmm6, [rel cx_absmask]
     movapd xmm7, xmm3
@@ -1345,7 +1345,7 @@ END_FUNC complex_repr_append
 ;; ============================================================================
 CH_IMAG  equ 8
 CH_FRAME equ 24            ; + 1 push = 32, 16-aligned
-DEF_FUNC complex_hash, CH_FRAME
+DEF_FUNC_LOCAL complex_hash, CH_FRAME
     push rbx
     mov rax, [rdi + PyComplexObject.cval_imag]
     mov [rbp - CH_IMAG], rax
@@ -1379,7 +1379,7 @@ CC_B     equ 32
 CC_OP    equ 40
 CC_RSAVE equ 48
 CC_FRAME equ 48             ; + 0 pushes = 48
-DEF_FUNC complex_compare, CC_FRAME
+DEF_FUNC_LOCAL complex_compare, CC_FRAME
     cmp edx, PY_EQ
     je .cc_ok
     cmp edx, PY_NE
@@ -1459,7 +1459,7 @@ END_FUNC complex_compare
 CG_SELF  equ 8
 CG_NAME  equ 16             ; the attribute name's char data, across the calls
 CG_FRAME equ 16             ; + 0 pushes = 16
-DEF_FUNC complex_getattr, CG_FRAME
+DEF_FUNC_LOCAL complex_getattr, CG_FRAME
     mov [rbp - CG_SELF], rdi
     lea rax, [rsi + PyStrObject.data]
     mov [rbp - CG_NAME], rax
@@ -1499,7 +1499,7 @@ END_FUNC complex_getattr
 ;; Behind complex.real and complex.imag, reached from the chain above and from
 ;; the getset descriptors in complex_type.tp_dict.
 ;; ============================================================================
-DEF_FUNC complex_get_real
+DEF_FUNC_LOCAL complex_get_real
     mov rax, [rdi + PyComplexObject.cval_real]
     V_FROM_F64 rax, rcx
     leave
@@ -1507,7 +1507,7 @@ DEF_FUNC complex_get_real
 END_FUNC complex_get_real
 
 ;; complex_get_imag(rdi=self) -> rax = Value (float)
-DEF_FUNC complex_get_imag
+DEF_FUNC_LOCAL complex_get_imag
     mov rax, [rdi + PyComplexObject.cval_imag]
     V_FROM_F64 rax, rcx
     leave
