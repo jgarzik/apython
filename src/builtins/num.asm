@@ -809,7 +809,9 @@ END_FUNC builtin_ord
 ;; Fails: 0
 ;; ============================================================================
 BC_BUF    equ 16            ; up to four UTF-8 bytes, then a NUL
-DEF_FUNC builtin_chr, 16
+BC_S1     equ 24            ; spill slots, by nesting depth
+BC_FRAME  equ 32            ; 16 + 8 slots + 8 pad, + 0 pushes = 32, 16-aligned
+DEF_FUNC builtin_chr, BC_FRAME
 
     cmp rsi, 1
     jne .chr_nargs_error
@@ -833,10 +835,10 @@ DEF_FUNC builtin_chr, 16
     lea rcx, [rel int_type]
     cmp rax, rcx
     jne .chr_have_value
-    push rdi
+    mov [rbp - BC_S1], rdi
     extern int_fits_i64
     call int_fits_i64
-    pop rdi
+    mov rdi, [rbp - BC_S1]
     test eax, eax
     jz .chr_too_wide
 .chr_have_value:

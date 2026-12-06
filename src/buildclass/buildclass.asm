@@ -525,7 +525,8 @@ BSV_ITEMS  equ 16
 BSV_I      equ 24
 BSV_MAYNOT equ 32           ; bit0: base has dict, bit1: base has weakref
 BSV_SEEN   equ 40           ; bit0: '__dict__' seen, bit1: '__weakref__' seen
-BSV_FRAME  equ 48           ; 0 pushes, 16-aligned
+BSV_S1    equ 56            ; spill slots, by nesting depth
+BSV_FRAME equ 64            ; 48 + 8 slots + 8 pad, + 0 pushes = 64, 16-aligned
 DEF_FUNC_LOCAL bc_slots_validate, BSV_FRAME
     mov [rbp - BSV_N], rsi
     mov [rbp - BSV_MAYNOT], rdx
@@ -546,16 +547,16 @@ DEF_FUNC_LOCAL bc_slots_validate, BSV_FRAME
     REQUIRE_STR_TYPE rax, rdx, .bsv_not_str
 
     extern str_pred_impl
-    push rdi
+    mov [rbp - BSV_S1], rdi
     mov esi, 10                 ; the isidentifier predicate
     call str_pred_impl
-    pop rdi
+    mov rdi, [rbp - BSV_S1]
     test eax, eax
     jz .bsv_not_identifier
 
-    push rdi
+    mov [rbp - BSV_S1], rdi
     call bc_slot_is_dict_name
-    pop rdi
+    mov rdi, [rbp - BSV_S1]
     test eax, eax
     jz .bsv_check_weak
     test qword [rbp - BSV_MAYNOT], 1

@@ -2959,7 +2959,8 @@ section .text
 ;; ============================================================================
 AIT_ARG   equ 8             ; the argument, for the message
 AIT_NARGS equ 16
-AIT_FRAME equ 32            ; + 0 pushes = 32
+AIT_S1    equ 40            ; spill slots, by nesting depth
+AIT_FRAME equ 48            ; 32 + 8 slots + 8 pad, + 0 pushes = 48, 16-aligned
 DEF_FUNC builtin_aiter_fn, AIT_FRAME
     mov [rbp - AIT_NARGS], rsi
 
@@ -2984,12 +2985,12 @@ DEF_FUNC builtin_aiter_fn, AIT_FRAME
     cmp rax, rcx
     je .aiter_slot
 
-    push rdi
+    mov [rbp - AIT_S1], rdi
     extern dunder_exists
     mov rdi, rax
     CSTRING rsi, "__aiter__"
     call dunder_exists
-    pop rdi
+    mov rdi, [rbp - AIT_S1]
     test eax, eax
     jz .aiter_type_error
 
@@ -3168,7 +3169,11 @@ BIM_LEVEL    equ 24
 BIM_NAME     equ 32
 BIM_NPOS     equ 40
 BIM_GLOBALS  equ 48         ; 0 = omitted (NULL), non-zero = explicit Value
-BIM_FRAME    equ 64         ; + 0 pushes = 64
+BIM_S1    equ 72            ; spill slots, by nesting depth
+BIM_S2    equ 80
+BIM_S3    equ 88
+BIM_S5    equ 104
+BIM_FRAME equ 112           ; 64 + 40 slots + 8 pad, + 0 pushes = 112, 16-aligned
 
 DEF_FUNC builtin_import_fn, BIM_FRAME
     mov [rbp - BIM_ARGS], rdi
@@ -3193,10 +3198,9 @@ DEF_FUNC builtin_import_fn, BIM_FRAME
 .imp_kw_loop:
     cmp r9, rcx
     jge .imp_have_pos
-    push rcx
-    push rax
-    push r9
-    sub rsp, 8                          ; align for ap_strcmp
+    mov [rbp - BIM_S1], rcx
+    mov [rbp - BIM_S2], rax
+    mov [rbp - BIM_S3], r9
 
     mov r10, [rax + PyTupleObject.ob_item]
     mov r10, [r10 + r9*8]               ; the keyword's name
@@ -3205,43 +3209,43 @@ DEF_FUNC builtin_import_fn, BIM_FRAME
     mov rdi, [rbp - BIM_ARGS]
     mov r11, [rdi + r11*8]              ; its value
 
-    push r11
+    mov [rbp - BIM_S5], r11
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "fromlist"
     call ap_strcmp
-    pop r11
+    mov r11, [rbp - BIM_S5]
     test eax, eax
     jz .imp_kw_fromlist
 
-    push r11
+    mov [rbp - BIM_S5], r11
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "level"
     call ap_strcmp
-    pop r11
+    mov r11, [rbp - BIM_S5]
     test eax, eax
     jz .imp_kw_level
 
-    push r11
+    mov [rbp - BIM_S5], r11
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "globals"
     call ap_strcmp
-    pop r11
+    mov r11, [rbp - BIM_S5]
     test eax, eax
     jz .imp_kw_globals
 
-    push r11
+    mov [rbp - BIM_S5], r11
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "locals"
     call ap_strcmp
-    pop r11
+    mov r11, [rbp - BIM_S5]
     test eax, eax
     jz .imp_kw_next
 
-    push r11
+    mov [rbp - BIM_S5], r11
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "name"
     call ap_strcmp
-    pop r11
+    mov r11, [rbp - BIM_S5]
     test eax, eax
     jnz .imp_kw_bad
     mov [rbp - BIM_NAME], r11
@@ -3255,10 +3259,9 @@ DEF_FUNC builtin_import_fn, BIM_FRAME
 .imp_kw_level:
     mov [rbp - BIM_LEVEL], r11
 .imp_kw_next:
-    add rsp, 8
-    pop r9
-    pop rax
-    pop rcx
+    mov r9, [rbp - BIM_S3]
+    mov rax, [rbp - BIM_S2]
+    mov rcx, [rbp - BIM_S1]
     inc r9
     jmp .imp_kw_loop
 
@@ -3322,10 +3325,9 @@ DEF_FUNC builtin_import_fn, BIM_FRAME
     ret
 
 .imp_kw_bad:
-    add rsp, 8
-    pop r9
-    pop rax
-    pop rcx
+    mov r9, [rbp - BIM_S3]
+    mov rax, [rbp - BIM_S2]
+    mov rcx, [rbp - BIM_S1]
     FAIL exc_TypeError_type, "__import__() got an unexpected keyword argument", .imp_fail
 .imp_too_many:
     FAIL exc_TypeError_type, "__import__() takes at most 5 arguments", .imp_fail

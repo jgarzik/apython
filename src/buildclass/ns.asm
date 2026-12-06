@@ -197,7 +197,8 @@ TMN_NAME  equ 8
 TMN_CLS   equ 16
 TMN_BUF   equ 24
 TMN_LEN   equ 32
-TMN_FRAME equ 48                ; 32 used + 16 pad = 48, 16-aligned
+TMN_S1    equ 56            ; spill slots, by nesting depth
+TMN_FRAME equ 64            ; 48 + 8 slots + 8 pad, + 2 pushes = 80, 16-aligned
 DEF_FUNC type_mangle_name, TMN_FRAME
     push rbx
     push r12
@@ -269,10 +270,10 @@ DEF_FUNC type_mangle_name, TMN_FRAME
     mov rsi, [rsi + PyStrObject.ob_size]
     lea rsi, [rsi + r12 + 1]
     call str_new_heap           ; -> rax = PyStrObject*, refcount 1
-    push rax
+    mov [rbp - TMN_S1], rax
     mov rdi, [rbp - TMN_BUF]
     call ap_free
-    pop rax
+    mov rax, [rbp - TMN_S1]
     pop r12
     pop rbx
     leave

@@ -306,7 +306,8 @@ END_FUNC bc_prepare_namespace
 BRP_META  equ 8
 BRP_GOT   equ 16
 BRP_BUF   equ 288
-BRP_FRAME equ 288           ; + 0 pushes = 288, 16-aligned
+BRP_S1    equ 296           ; spill slots, by nesting depth
+BRP_FRAME equ 304           ; 288 + 8 slots + 8 pad, + 0 pushes = 304, 16-aligned
 DEF_FUNC_LOCAL bc_set_bad_prepare, BRP_FRAME
     mov [rbp - BRP_META], rdi
     mov [rbp - BRP_GOT], rsi
@@ -332,11 +333,11 @@ DEF_FUNC_LOCAL bc_set_bad_prepare, BRP_FRAME
     mov rdi, rax
     ; value_type, not ob_type: an int or a float may be the Value itself, and
     ; reading a header off one gave "object" where CPython names the type.
-    push rdi
+    mov [rbp - BRP_S1], rdi
     mov rdi, [rbp - BRP_GOT]
     extern value_type
     call value_type
-    pop rdi
+    mov rdi, [rbp - BRP_S1]
     test rax, rax
     jz .brp_unknown
     mov rsi, [rax + PyTypeObject.tp_name]
@@ -1180,8 +1181,9 @@ END_FUNC bc_resolve_bases
 BME_BASES equ 8
 BME_RES   equ 16
 BME_ARG   equ 24
-BME_FRAME equ 32            ; + 1 push = 40... one word more to land right
-DEF_FUNC_LOCAL bc_mro_entries, 40           ; + 1 push = 48, 16-aligned
+BME_S1    equ 48            ; spill slots, by nesting depth
+BME_FRAME equ 56            ; 40 + 8 slots + 8 pad, + 1 push = 64, 16-aligned
+DEF_FUNC_LOCAL bc_mro_entries, BME_FRAME
     push rbx
     mov rbx, rdi
     mov [rbp - BME_BASES], rsi
@@ -1196,14 +1198,14 @@ DEF_FUNC_LOCAL bc_mro_entries, 40           ; + 1 push = 48, 16-aligned
     call str_intern_cstr
     test rax, rax
     jz .bme_no
-    push rax
+    mov [rbp - BME_S1], rax
     mov rdi, rbx
     mov rsi, rax
     call obj_getattr_opt        ; err: 0 checked below (absent or pending error)
-    pop rdi
-    push rax
+    mov rdi, [rbp - BME_S1]
+    mov [rbp - BME_S1], rax
     call obj_decref
-    pop rax
+    mov rax, [rbp - BME_S1]
     test rax, rax
     jz .bme_clear_and_no
     mov [rbp - BME_RES], rax
@@ -1218,10 +1220,10 @@ DEF_FUNC_LOCAL bc_mro_entries, 40           ; + 1 push = 48, 16-aligned
     lea rsi, [rbp - BME_ARG]
     mov edx, 1
     call rax
-    push rax
+    mov [rbp - BME_S1], rax
     mov rdi, [rbp - BME_RES]
     call obj_decref
-    pop rax
+    mov rax, [rbp - BME_S1]
     test rax, rax
     jz .bme_no
 

@@ -73,7 +73,8 @@ ISI_FRAME equ 16            ; + 2 pushes = 32
 ;; ============================================================================
 ODC_OBJ   equ 8
 ODC_TYPE  equ 16
-ODC_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+ODC_S1    equ 24            ; spill slots, by nesting depth
+ODC_FRAME equ 32            ; 16 + 8 slots + 8 pad, + 0 pushes = 32, 16-aligned
 DEF_FUNC obj_declared_class, ODC_FRAME
     mov [rbp - ODC_OBJ], rdi
     V_TEST_PTR rdi, rax
@@ -100,10 +101,10 @@ DEF_FUNC obj_declared_class, ODC_FRAME
     V_TEST_PTR rax, rcx
     ja .odc_drop_value
 
-    push rax
+    mov [rbp - ODC_S1], rax
     mov rdi, rax
     call type_check_is_class
-    pop rdi
+    mov rdi, [rbp - ODC_S1]
     test eax, eax
     jz .odc_drop
     cmp rdi, [rbp - ODC_TYPE]

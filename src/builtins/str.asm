@@ -68,7 +68,10 @@ SB_ARGS  equ 48
 SB_TMP   equ 56          ; the "utf-8" made here when only errors= was given
 SB_ARGV  equ 80          ; the three-slot array handed to decode:
                          ; [-80] self, [-72] encoding, [-64] errors
-SB_FRAME equ 96          ; + 0 pushes = 96
+SB_S1     equ 104           ; spill slots, by nesting depth
+SB_S2     equ 112
+SB_S3     equ 120
+SB_FRAME  equ 128           ; 96 + 32 slots, + 0 pushes = 128, 16-aligned
 
 DEF_FUNC builtin_str_fn, SB_FRAME
     mov qword [rbp - SB_OBJ], 0
@@ -100,10 +103,9 @@ DEF_FUNC builtin_str_fn, SB_FRAME
     add rcx, r9
     mov r11, [r11 + rcx*8]                  ; the value that goes with it
 
-    push rax
-    push r9
-    push r11
-    sub rsp, 8
+    mov [rbp - SB_S1], rax
+    mov [rbp - SB_S2], r9
+    mov [rbp - SB_S3], r11
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "object"
     call ap_strcmp
@@ -119,29 +121,27 @@ DEF_FUNC builtin_str_fn, SB_FRAME
     call ap_strcmp
     test eax, eax
     jz .str_kw_errors
-    add rsp, 8
-    pop r11
-    pop r9
-    pop rax
+    mov r11, [rbp - SB_S3]
+    mov r9, [rbp - SB_S2]
+    mov rax, [rbp - SB_S1]
     lea rdi, [r10 + PyStrObject.data]
     call str_set_bad_keyword
     jmp .str_failed
 .str_kw_object:
-    mov rcx, [rsp + 8]
+    mov rcx, [rbp - SB_S3]
     mov [rbp - SB_OBJ], rcx
     jmp .str_kw_next
 .str_kw_encoding:
-    mov rcx, [rsp + 8]
+    mov rcx, [rbp - SB_S3]
     mov [rbp - SB_ENC], rcx
     jmp .str_kw_next
 .str_kw_errors:
-    mov rcx, [rsp + 8]
+    mov rcx, [rbp - SB_S3]
     mov [rbp - SB_ERR], rcx
 .str_kw_next:
-    add rsp, 8
-    pop r11
-    pop r9
-    pop rax
+    mov r11, [rbp - SB_S3]
+    mov r9, [rbp - SB_S2]
+    mov rax, [rbp - SB_S1]
     inc r9
     jmp .str_kw_loop
 
@@ -233,17 +233,16 @@ DEF_FUNC builtin_str_fn, SB_FRAME
     ; errors= was given.
     cmp qword [rbp - SB_ENC], 0
     jne .str_have_enc
-    push rax
+    mov [rbp - SB_S1], rax
     CSTRING rdi, "utf-8"
     call str_from_cstr
     mov [rbp - SB_ENC], rax
     mov [rbp - SB_TMP], rax
-    pop rax
+    mov rax, [rbp - SB_S1]
     ; The temporary is dropped at .str_done, once the decode has read it.
 .str_have_enc:
     ; CPython checks both here and names str(), not the decode underneath.
-    push rax
-    sub rsp, 8
+    mov [rbp - SB_S1], rax
     mov rdi, [rbp - SB_ENC]
     CSTRING rsi, "encoding"
     call str_require_str_arg
@@ -252,8 +251,7 @@ DEF_FUNC builtin_str_fn, SB_FRAME
     CSTRING rsi, "errors"
     call str_require_str_arg
     ERR_M1 .str_failed
-    add rsp, 8
-    pop rax
+    mov rax, [rbp - SB_S1]
 
     mov rcx, [rbp - SB_OBJ]
     mov [rbp - SB_ARGV], rcx
@@ -293,25 +291,23 @@ DEF_FUNC builtin_str_fn, SB_FRAME
     ; A memoryview has no decode of its own; CPython's str() reads its buffer.
     ; Copying it to a bytes first is the same answer for the contiguous views
     ; this build can make.
-    push rdi
-    push rsi
+    mov [rbp - SB_S1], rdi
+    mov [rbp - SB_S2], rsi
     lea rsi, [rbp - SB_ARGV]
     mov edx, 1
     lea rdi, [rel bytes_type]
     call bytes_type_call
-    pop rsi
-    pop rdi
+    mov rsi, [rbp - SB_S2]
+    mov rdi, [rbp - SB_S1]
     ERR_NULL .str_failed
     mov [rbp - SB_ARGV], rax
-    push rax
-    sub rsp, 8
+    mov [rbp - SB_S1], rax
     lea rdi, [rbp - SB_ARGV]
     call _bytes_decode_impl   ; err: the 0 is this function's own answer
-    add rsp, 8
-    pop rdi
-    push rax
+    mov rdi, [rbp - SB_S1]
+    mov [rbp - SB_S1], rax
     call obj_decref
-    pop rax
+    mov rax, [rbp - SB_S1]
     jmp .str_done
 
 .str_decoding_str:
@@ -355,7 +351,8 @@ END_FUNC builtin_str_fn
 SRA_NAME  equ 8
 SRA_ARG   equ 16
 SRA_BUF   equ 176
-SRA_FRAME equ 176           ; + 0 pushes = 176, 16-aligned
+SRA_S1    equ 184           ; spill slots, by nesting depth
+SRA_FRAME equ 192           ; 176 + 8 slots + 8 pad, + 0 pushes = 192, 16-aligned
 DEF_FUNC_LOCAL str_require_str_arg, SRA_FRAME
     test rdi, rdi
     jz .sras_ok                 ; not given at all
@@ -380,7 +377,7 @@ DEF_FUNC_LOCAL str_require_str_arg, SRA_FRAME
     CSTRING rsi, "' must be str, not "
     call rbt_append_cstr
     mov rdi, rax
-    push rax
+    mov [rbp - SRA_S1], rax
     mov rdi, [rbp - SRA_ARG]
     call value_type
     test rax, rax
@@ -397,7 +394,7 @@ DEF_FUNC_LOCAL str_require_str_arg, SRA_FRAME
 .sras_unknown:
     CSTRING rsi, "object"
 .sras_named:
-    pop rdi
+    mov rdi, [rbp - SRA_S1]
     call rbt_append_cstr
     lea rdi, [rel exc_TypeError_type]
     lea rsi, [rbp - SRA_BUF]
