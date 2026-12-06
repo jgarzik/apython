@@ -508,6 +508,12 @@ These load `rax` only; write the epilogue and `ret` yourself.
 `.text.unlikely`. Enter with a `jcc` from the hot path and leave with an
 explicit `jmp` back; nothing may fall through either boundary.
 
+Cold blocks do not nest. `COLD_END` returns to the file's section, not to an
+enclosing block, and macros such as `V_PACK_I64` and the refcount macros
+open a cold block of their own. Using one inside `COLD_BEGIN`/`COLD_END` is
+an assembly error; put the cold arm in a function, or branch back to the hot
+section first.
+
 A macro that switches sections uses the bracketed `[section ...]` primitive
 and returns with `__?SECT?__`, so it works in any code section. Never
 hard-code `section .text` in a macro.
