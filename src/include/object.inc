@@ -99,7 +99,7 @@ INT_MUL_GMP_MIN    equ 3                     ; smaller factor: mpn_mul / mpn_sqr
 %%done:
 %endmacro
 
-; Float object
+; Float object (heap instances of float subclasses; exact float is an immediate)
 struc PyFloatObject
     .ob_ref_local:  resd 1
     .ob_ref_shared: resd 1
@@ -111,8 +111,8 @@ endstruc
 
 ; Complex object.
 ;
-; Unlike float -- which is a NaN-boxed immediate, leaving PyFloatObject above
-; all but vestigial -- a complex is a real heap object.  A pointer is its own
+; Unlike exact float (a NaN-boxed immediate; PyFloatObject serves float
+; subclasses), a complex is always a heap object.  A pointer is its own
 ; Value, so the box is untouched and --selftest-value has nothing to say about
 ; it.  It holds two raw doubles and no references, so it is invisible to the
 ; collector: no tp_traverse, no tp_clear, no TYPE_FLAG_HAVE_GC, and ap_malloc
@@ -355,7 +355,11 @@ struc PyWeakRefObject
     .wr_hash:     resq 1  ; +40: cached hash, -1 until computed
 endstruc
 
-; Tuple object
+; Tuple object.
+; For an exact tuple, .ob_item points at the inline payload immediately after
+; this header; for structseq and tuple subclasses, .ob_item points at an
+; out-of-line array so hidden structseq fields or __dict__/__slots__ can sit
+; at PyTupleObject_size.
 struc PyTupleObject
     .ob_ref_local:  resd 1
     .ob_ref_shared: resd 1
@@ -381,8 +385,7 @@ struc PyDictObject
     ; in the 128-byte slab): read-mostly fields isolated from ob_mutex/dk_version.
     .entries:   resq 1    ; +48: ptr to entry array
     .dk_tombstones: resq 1 ; +56: count of deleted (holed) entries
-    ; Compact layout, appended so `set` -- which shares this header but has
-    ; its own entry code -- is unaffected by their presence.
+    ; Compact dict layout fields (+64..+111).
     .dk_indices: resq 1   ; +64: ptr to int64[capacity], -1 empty, -2 dummy,
                           ;      else an index into .entries
     .dk_nentries: resq 1  ; +72: high-water mark of .entries in use
@@ -474,26 +477,32 @@ PERTURB_SHIFT   equ 5
 
 ENTRY_TOMBSTONE_HASH equ -1
 
+; Set / frozenset object (80 bytes; +16B GC header = 96B slab).
+; The first seven fields (+0..+56) match PyDictObject so shared table-iteration
+; helpers (tableiter_reduce_core, set_iter_next) address ob_size/capacity/entries
+; uniformly.
+; .set_finger is the pop() scan cursor hint (masked before use).
+; .set_hash is a frozenset's cached hash (-1 until computed; mutable sets keep
+; it at -1 so set_richcompare's O(1) inequality shortcut needs no type test).
+struc PySetObject
+    .ob_ref_local:  resd 1
+    .ob_ref_shared: resd 1
+    .ob_tid:        resd 1
+    .ob_mutex:      resd 1
+    .ob_type:       resq 1
+    .ob_size:       resq 1  ; +24: live element count
+    .capacity:      resq 1  ; +32: hash table capacity (power of 2)
+    .dk_version:    resq 1  ; +40: mutation version counter (for iter/reentrancy)
+    .entries:       resq 1  ; +48: ptr to SetEntry[capacity] array
+    .dk_tombstones: resq 1  ; +56: count of deleted (holed) entries
+    .set_finger:    resq 1  ; +64: pop() scan cursor hint
+    .set_hash:      resq 1  ; +72: frozenset cached hash (-1 = uncomputed)
+endstruc
+
 ; A set entry mirrors DictEntry minus the value: hash at +0, key Value at +8.
 SET_ENTRY_HASH equ 0
 SET_ENTRY_KEY  equ 8
 SET_ENTRY_SIZE equ 16           ; the two fields above, and nothing else
-
-; A set reuses the dict header but not its compact-layout words: dk_indices,
-; dk_nentries and dk_kind mean nothing to a set.  The first of them is set's
-; pop() cursor -- CPython calls it `finger` -- so draining a set does not
-; rescan from slot zero on every call.  It is only ever a hint: it is masked
-; before use, so a stale one costs a wrong starting slot and nothing more.
-SET_FINGER equ PyDictObject.dk_indices ; the word PyDictObject calls dk_indices
-
-; The second is a frozenset's cached hash, -1 until something asks for it.
-; CPython's PySetObject has the same field and the same sentinel, and a
-; MUTABLE set simply leaves it at -1 forever -- which is what makes the
-; O(1) inequality shortcut in set_richcompare need no type test: two sets
-; whose cached hashes are both set and differ cannot be equal, and a set
-; that never cached one never takes the shortcut.  frozenset_hash maps a
-; computed -1 onto another constant so the sentinel stays unambiguous.
-SET_HASH equ PyDictObject.dk_nentries  ; the word PyDictObject calls dk_nentries
 
 ; Set-entry counterpart of ENTRY_CLASSIFY.
 %macro SET_ENTRY_CLASSIFY 3     ; %1 = entry ptr, %2 = empty label, %3 = tombstone label

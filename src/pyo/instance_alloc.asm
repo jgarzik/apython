@@ -373,17 +373,17 @@ DEF_FUNC builtin_sub_init_base, 8            ; 1 pushes, so rsp is 16-aligned
 
 .bsib_set_table:
     ; A set uses a single flat entry array layout.
-    mov edi, DICT_INIT_CAP * DICT_ENTRY_SIZE
+    mov edi, DICT_INIT_CAP * SET_ENTRY_SIZE
     call ap_malloc
-    mov [rbx + PyDictObject.entries], rax
+    mov [rbx + PySetObject.entries], rax
     mov rdi, rax
-    mov ecx, DICT_INIT_CAP * DICT_ENTRY_SIZE / 8
+    mov ecx, DICT_INIT_CAP * SET_ENTRY_SIZE / 8
     xor eax, eax
     rep stosq
-    mov qword [rbx + PyDictObject.capacity], DICT_INIT_CAP
+    mov qword [rbx + PySetObject.capacity], DICT_INIT_CAP
     ; A frozenset caches its hash there, and -1 is the not-yet-computed
     ; sentinel; the zeroed instance would otherwise claim a hash of zero.
-    mov qword [rbx + SET_HASH], -1
+    mov qword [rbx + PySetObject.set_hash], -1
 
 .bsib_done:
     pop rbx

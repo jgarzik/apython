@@ -26,7 +26,6 @@ extern obj_dealloc
 
 ; Set entry layout constants (must match set.asm)
 SET_ENTRY_KEY     equ 8
-SET_ENTRY_SIZE    equ 16
 extern set_add
 extern set_contains
 extern set_remove
@@ -172,13 +171,13 @@ DEF_FUNC set_method_pop, SMP_FRAME
     OBJ_LOCK rbx
 
     ; Check empty
-    cmp qword [rbx + PyDictObject.ob_size], 0
+    cmp qword [rbx + PySetObject.ob_size], 0
     je .smpop_unlock_empty
 
     ; Start where the last pop left off.
-    mov r12, [rbx + PyDictObject.entries]
-    mov r13, [rbx + PyDictObject.capacity]
-    mov rcx, [rbx + SET_FINGER]
+    mov r12, [rbx + PySetObject.entries]
+    mov r13, [rbx + PySetObject.capacity]
+    mov rcx, [rbx + PySetObject.set_finger]
     mov rax, r13
     dec rax
     and rcx, rax            ; in bounds, however stale
@@ -199,11 +198,11 @@ DEF_FUNC set_method_pop, SMP_FRAME
     mov rdx, [rax + SET_ENTRY_KEY]
     mov qword [rax + SET_ENTRY_KEY], 0
     mov qword [rax + SET_ENTRY_HASH], ENTRY_TOMBSTONE_HASH
-    dec qword [rbx + PyDictObject.ob_size]
-    inc qword [rbx + PyDictObject.dk_tombstones]
-    inc qword [rbx + PyDictObject.dk_version]
+    dec qword [rbx + PySetObject.ob_size]
+    inc qword [rbx + PySetObject.dk_tombstones]
+    inc qword [rbx + PySetObject.dk_version]
     inc rcx
-    mov [rbx + SET_FINGER], rcx
+    mov [rbx + PySetObject.set_finger], rcx
     OBJ_UNLOCK rbx
 
     mov rax, rdx
@@ -391,22 +390,22 @@ DEF_FUNC_LOCAL set_binop_union, SMU_FRAME
     ; through it.  An over-estimate: the two operands may overlap, and the
     ; result is then smaller than the room taken for it.
     mov rdi, rbx
-    mov rsi, [r15 + PyDictObject.ob_size]
+    mov rsi, [r15 + PySetObject.ob_size]
     call set_reserve
 
 .smu_add_other:
     ; Now add all elements from other
-    mov r12, [r15 + PyDictObject.ob_size]   ; live elements still to visit
+    mov r12, [r15 + PySetObject.ob_size]   ; live elements still to visit
     xor ecx, ecx
 .smu_add_loop:
     test r12, r12
     jz .smu_done
     OBJ_LOCK r15
-    cmp rcx, [r15 + PyDictObject.capacity]
+    cmp rcx, [r15 + PySetObject.capacity]
     jge .smu_unlock_done
     mov [rbp - SMU_IDX], rcx
 
-    mov rdx, [r15 + PyDictObject.entries]
+    mov rdx, [r15 + PySetObject.entries]
     lea rax, [rcx + rcx]
     mov rsi, [rdx + rax*8 + SET_ENTRY_KEY]
     test rsi, rsi                        ; occupied?
@@ -608,7 +607,7 @@ DEF_FUNC_LOCAL set_update_one, SU_FRAME
     ; when threaded, another thread may insert concurrently into rbx.
     cmp byte [rel rt_threaded], 0
     jne .supd_reserve
-    cmp qword [rbx + PyDictObject.ob_size], 0
+    cmp qword [rbx + PySetObject.ob_size], 0
     jne .supd_reserve
     mov rdi, rbx
     mov rsi, r12
@@ -618,20 +617,20 @@ DEF_FUNC_LOCAL set_update_one, SU_FRAME
 .supd_reserve:
     ; Not empty: still take the room in one step.
     mov rdi, rbx
-    mov rsi, [r12 + PyDictObject.ob_size]
+    mov rsi, [r12 + PySetObject.ob_size]
     call set_reserve
 
-    mov r13, [r12 + PyDictObject.ob_size]   ; live elements still to visit
+    mov r13, [r12 + PySetObject.ob_size]   ; live elements still to visit
     xor ecx, ecx
 .supd_loop:
     test r13, r13
     jz .supd_done
     OBJ_LOCK r12
-    cmp rcx, [r12 + PyDictObject.capacity]
+    cmp rcx, [r12 + PySetObject.capacity]
     jge .supd_unlock_done
     mov [rbp - SU_IDX], rcx
 
-    mov rdx, [r12 + PyDictObject.entries]
+    mov rdx, [r12 + PySetObject.entries]
     lea rax, [rcx + rcx]
     mov rsi, [rdx + rax*8 + SET_ENTRY_KEY]
     test rsi, rsi                        ; occupied?
@@ -736,23 +735,23 @@ DEF_FUNC_LOCAL set_binop_intersection, SMI_FRAME
     ; above, and membership is symmetric.
     mov r12, r14                ; walk
     mov r13, r15                ; probe
-    mov rax, [r15 + PyDictObject.ob_size]
-    cmp rax, [r14 + PyDictObject.ob_size]
+    mov rax, [r15 + PySetObject.ob_size]
+    cmp rax, [r14 + PySetObject.ob_size]
     jae .smi_sides
     mov r12, r15
     mov r13, r14
 .smi_sides:
-    mov r14, [r12 + PyDictObject.ob_size]   ; live elements still to visit
+    mov r14, [r12 + PySetObject.ob_size]   ; live elements still to visit
     xor ecx, ecx
 .smi_loop:
     test r14, r14
     jz .smi_done
     OBJ_LOCK r12
-    cmp rcx, [r12 + PyDictObject.capacity]
+    cmp rcx, [r12 + PySetObject.capacity]
     jge .smi_unlock_done
     mov [rbp - SMI_IDX], rcx
 
-    mov rdx, [r12 + PyDictObject.entries]
+    mov rdx, [r12 + PySetObject.entries]
     lea rax, [rcx + rcx]
     mov rsi, [rdx + rax*8 + SET_ENTRY_KEY]
     test rsi, rsi                        ; occupied?
@@ -871,17 +870,17 @@ DEF_FUNC_LOCAL set_binop_difference, SMDF_FRAME
     mov rbx, rax            ; new set
 
     ; Iterate self, add if NOT in other
-    mov r12, [r14 + PyDictObject.ob_size]   ; live elements still to visit
+    mov r12, [r14 + PySetObject.ob_size]   ; live elements still to visit
     xor ecx, ecx
 .smdf_loop:
     test r12, r12
     jz .smdf_done
     OBJ_LOCK r14
-    cmp rcx, [r14 + PyDictObject.capacity]
+    cmp rcx, [r14 + PySetObject.capacity]
     jge .smdf_unlock_done
     mov [rbp - SMDF_IDX], rcx
 
-    mov rdx, [r14 + PyDictObject.entries]
+    mov rdx, [r14 + PySetObject.entries]
     lea rax, [rcx + rcx]
     mov rsi, [rdx + rax*8 + SET_ENTRY_KEY]
     test rsi, rsi                        ; occupied?
@@ -1387,17 +1386,17 @@ DEF_FUNC set_method_symmetric_difference, SMSD_FRAME
     mov rbx, rax            ; new set
 
     ; Add elements in self but NOT in other
-    mov r12, [r14 + PyDictObject.ob_size]   ; live elements still to visit
+    mov r12, [r14 + PySetObject.ob_size]   ; live elements still to visit
     xor ecx, ecx
 .smsd_self_loop:
     test r12, r12
     jz .smsd_other
     OBJ_LOCK r14
-    cmp rcx, [r14 + PyDictObject.capacity]
+    cmp rcx, [r14 + PySetObject.capacity]
     jge .smsd_self_unlock_other
     mov [rbp - SMSD_IDX], rcx
 
-    mov rdx, [r14 + PyDictObject.entries]
+    mov rdx, [r14 + PySetObject.entries]
     lea rax, [rcx + rcx]
     mov rsi, [rdx + rax*8 + SET_ENTRY_KEY]
     test rsi, rsi                        ; occupied?
@@ -1437,17 +1436,17 @@ DEF_FUNC set_method_symmetric_difference, SMSD_FRAME
     OBJ_UNLOCK r14
 .smsd_other:
     ; Add elements in other but NOT in self
-    mov r12, [r15 + PyDictObject.ob_size]   ; live elements still to visit
+    mov r12, [r15 + PySetObject.ob_size]   ; live elements still to visit
     xor ecx, ecx
 .smsd_other_loop:
     test r12, r12
     jz .smsd_done
     OBJ_LOCK r15
-    cmp rcx, [r15 + PyDictObject.capacity]
+    cmp rcx, [r15 + PySetObject.capacity]
     jge .smsd_other_unlock_done
     mov [rbp - SMSD_IDX], rcx
 
-    mov rdx, [r15 + PyDictObject.entries]
+    mov rdx, [r15 + PySetObject.entries]
     lea rax, [rcx + rcx]
     mov rsi, [rdx + rax*8 + SET_ENTRY_KEY]
     test rsi, rsi                        ; occupied?
@@ -1559,17 +1558,17 @@ DEF_FUNC set_method_issubset, SMSS_FRAME
     jz .smss_fail
     mov r15, rax            ; owned: the set itself, or one built from it
 
-    mov r12, [r14 + PyDictObject.ob_size]   ; live elements still to visit
+    mov r12, [r14 + PySetObject.ob_size]   ; live elements still to visit
     xor ecx, ecx
 .smss_loop:
     test r12, r12
     jz .smss_true
     OBJ_LOCK r14
-    cmp rcx, [r14 + PyDictObject.capacity]
+    cmp rcx, [r14 + PySetObject.capacity]
     jge .smss_unlock_true
     mov [rbp - SMSS_IDX], rcx
 
-    mov rdx, [r14 + PyDictObject.entries]
+    mov rdx, [r14 + PySetObject.entries]
     lea rax, [rcx + rcx]
     mov rsi, [rdx + rax*8 + SET_ENTRY_KEY]
     test rsi, rsi                        ; occupied?
@@ -1683,17 +1682,17 @@ DEF_FUNC set_method_issuperset, SMIS_FRAME
     jz .smis_fail
     mov r14, rax            ; owned
 
-    mov r12, [r14 + PyDictObject.ob_size]   ; live elements still to visit
+    mov r12, [r14 + PySetObject.ob_size]   ; live elements still to visit
     xor ecx, ecx
 .smis_loop:
     test r12, r12
     jz .smis_true
     OBJ_LOCK r14
-    cmp rcx, [r14 + PyDictObject.capacity]
+    cmp rcx, [r14 + PySetObject.capacity]
     jge .smis_unlock_true
     mov [rbp - SMIS_IDX], rcx
 
-    mov rdx, [r14 + PyDictObject.entries]
+    mov rdx, [r14 + PySetObject.entries]
     lea rax, [rcx + rcx]
     mov rsi, [rdx + rax*8 + SET_ENTRY_KEY]
     test rsi, rsi                        ; occupied?
@@ -1813,23 +1812,23 @@ DEF_FUNC set_method_isdisjoint, SMDJ_FRAME
     ; and a three-element right one.
     mov r12, r14                ; walk
     mov r13, r15                ; probe
-    mov rax, [r15 + PyDictObject.ob_size]
-    cmp rax, [r14 + PyDictObject.ob_size]
+    mov rax, [r15 + PySetObject.ob_size]
+    cmp rax, [r14 + PySetObject.ob_size]
     jae .smdj_sides
     mov r12, r15
     mov r13, r14
 .smdj_sides:
-    mov r14, [r12 + PyDictObject.ob_size]   ; live elements still to visit
+    mov r14, [r12 + PySetObject.ob_size]   ; live elements still to visit
     xor ecx, ecx
 .smdj_loop:
     test r14, r14
     jz .smdj_true
     OBJ_LOCK r12
-    cmp rcx, [r12 + PyDictObject.capacity]
+    cmp rcx, [r12 + PySetObject.capacity]
     jge .smdj_unlock_true
     mov [rbp - SMDJ_IDX], rcx
 
-    mov rdx, [r12 + PyDictObject.entries]
+    mov rdx, [r12 + PySetObject.entries]
     lea rax, [rcx + rcx]
     mov rsi, [rdx + rax*8 + SET_ENTRY_KEY]
     test rsi, rsi                        ; occupied?

@@ -948,11 +948,11 @@ DEF_FUNC gc_mod_get_referents, GGR_FRAME
     xor r14d, r14d
 .ggr_set_loop:
     OBJ_LOCK r12
-    cmp r14, [r12 + PyDictObject.capacity]
+    cmp r14, [r12 + PySetObject.capacity]
     jge .ggr_set_unlock_next
     mov rax, r14
     shl rax, 4                  ; SET_ENTRY_SIZE == 16
-    add rax, [r12 + PyDictObject.entries]
+    add rax, [r12 + PySetObject.entries]
     mov rsi, [rax + 8]          ; SET_ENTRY_KEY == 8
     test rsi, rsi
     jz .ggr_set_unlock_skip
@@ -977,11 +977,11 @@ DEF_FUNC gc_mod_get_referents, GGR_FRAME
 .ggr_frozenset:
     xor r14d, r14d
 .ggr_fset_loop:
-    cmp r14, [r12 + PyDictObject.capacity]
+    cmp r14, [r12 + PySetObject.capacity]
     jge .ggr_next
     mov rax, r14
     shl rax, 4                  ; SET_ENTRY_SIZE == 16
-    add rax, [r12 + PyDictObject.entries]
+    add rax, [r12 + PySetObject.entries]
     mov rsi, [rax + 8]          ; SET_ENTRY_KEY == 8
     test rsi, rsi
     jz .ggr_fset_next

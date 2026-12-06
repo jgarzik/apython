@@ -13,7 +13,6 @@
 
 ; Set entry layout (must match set.asm)
 SET_ENTRY_KEY     equ 8
-SET_ENTRY_SIZE    equ 16
 
 extern ap_malloc
 extern ap_free
@@ -691,7 +690,7 @@ DEF_FUNC set_repr, RB_FRAME
     mov rbx, rdi
 
     ; Check empty set.  An empty frozenset or subclass is Name(), not set().
-    cmp qword [rbx + PyDictObject.ob_size], 0
+    cmp qword [rbx + PySetObject.ob_size], 0
     jne .sr_notempty
     extern set_type
     mov rax, [rbx + PyObject.ob_type]
@@ -775,17 +774,17 @@ DEF_FUNC set_repr, RB_FRAME
 
     BUF_BYTE '{'
 
-    mov r13, [rbx + PyDictObject.capacity]
+    mov r13, [rbx + PySetObject.capacity]
     xor r12d, r12d
     xor r14d, r14d
 
 .sr_loop:
     OBJ_LOCK rbx
-    cmp r12, [rbx + PyDictObject.capacity]  ; live: a __repr__ can clear it
+    cmp r12, [rbx + PySetObject.capacity]  ; live: a __repr__ can clear it
     jge .sr_unlock_done
 
     ; SetEntry is SET_ENTRY_SIZE bytes: hash(8) + key Value(8)
-    mov rax, [rbx + PyDictObject.entries]
+    mov rax, [rbx + PySetObject.entries]
     imul rcx, r12, SET_ENTRY_SIZE
     SET_ENTRY_CLASSIFY rax + rcx, .sr_unlock_next, .sr_unlock_next
     mov r13, [rax + rcx + SET_ENTRY_KEY]

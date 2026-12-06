@@ -808,17 +808,17 @@ DEF_FUNC mw_object, MWO_FRAME
     call mw_ref
     test eax, eax
     jnz .mwo_out
-    mov rdi, [rbx + PyDictObject.ob_size]
+    mov rdi, [rbx + PySetObject.ob_size]
     call mw_long
-    cmp qword [rbx + PyDictObject.ob_size], 1
+    cmp qword [rbx + PySetObject.ob_size], 1
     ja .mwo_set_sorted
     mov qword [rbp - MWO_I], 0
 .mwo_set_loop:
     OBJ_LOCK rbx
     mov rcx, [rbp - MWO_I]
-    cmp rcx, [rbx + PyDictObject.capacity]
+    cmp rcx, [rbx + PySetObject.capacity]
     jae .mwo_set_unlock_out
-    mov rax, [rbx + PyDictObject.entries]
+    mov rax, [rbx + PySetObject.entries]
     mov rdx, rcx
     shl rdx, 4                          ; SET_ENTRY_SIZE, and not DictEntry's
     add rax, rdx
@@ -976,7 +976,7 @@ DEF_FUNC_LOCAL mw_write_set_sorted, 128
 
     ; Snapshot all live elements under OBJ_LOCK (INCREF'd).
     OBJ_LOCK rbx
-    mov r12, [rbx + PyDictObject.ob_size]
+    mov r12, [rbx + PySetObject.ob_size]
     test r12, r12
     jz .mws_unlock_empty
     mov rdi, r12
@@ -985,8 +985,8 @@ DEF_FUNC_LOCAL mw_write_set_sorted, 128
     mov [rbp - MWS_ITEMS], rax
     xor ecx, ecx                ; slot index
     xor edx, edx                ; output count
-    mov rsi, [rbx + PyDictObject.capacity]
-    mov r8, [rbx + PyDictObject.entries]
+    mov rsi, [rbx + PySetObject.capacity]
+    mov r8, [rbx + PySetObject.entries]
 .mws_snap:
     cmp rcx, rsi
     jae .mws_snap_done

@@ -1135,9 +1135,9 @@ DEF_FUNC_LOCAL dict_fromkeys_table, DFKT_FRAME
     mov r14d, DICT_ENTRY_SIZE
     jmp .dfkt_src_ready
 .dfkt_src_set:
-    mov r12, [rbx + PyDictObject.capacity]
-    mov r13, [rbx + PyDictObject.entries]
-    mov r14d, 16                   ; SET_ENTRY_SIZE
+    mov r12, [rbx + PySetObject.capacity]
+    mov r13, [rbx + PySetObject.entries]
+    mov r14d, SET_ENTRY_SIZE
 .dfkt_src_ready:
     test r12, r12
     jz .dfkt_unlock_empty

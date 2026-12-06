@@ -446,7 +446,7 @@ DEF_FUNC instance_dealloc, ID_FRAME
     extern set_clear_gc
     mov rdi, rbx
     call set_clear_gc
-    mov rdi, [rbx + PyDictObject.entries]
+    mov rdi, [rbx + PySetObject.entries]
     test rdi, rdi
     jz .id_no_storage
     ; Not the shared empty table, which lives in .rodata and belongs to no
@@ -458,13 +458,13 @@ DEF_FUNC instance_dealloc, ID_FRAME
     lea rax, [rel set_empty_entries]
     cmp rdi, rax
     je .id_set_shared
-    mov qword [rbx + PyDictObject.entries], 0
-    mov qword [rbx + PyDictObject.capacity], 0
+    mov qword [rbx + PySetObject.entries], 0
+    mov qword [rbx + PySetObject.capacity], 0
     call ap_free
     jmp .id_no_storage
 .id_set_shared:
-    mov qword [rbx + PyDictObject.entries], 0
-    mov qword [rbx + PyDictObject.capacity], 0
+    mov qword [rbx + PySetObject.entries], 0
+    mov qword [rbx + PySetObject.capacity], 0
 
 .id_no_storage:
 

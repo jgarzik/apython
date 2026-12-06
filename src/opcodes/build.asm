@@ -2815,13 +2815,13 @@ DEF_FUNC op_set_update
 
 .su_from_set:
     ; Iterable is a set or frozenset - iterate entries directly
-    mov rax, [rsi + PyDictObject.capacity]
+    mov rax, [rsi + PySetObject.capacity]
     mov [rbp - SU_CAP], rax          ; capacity (reuse slot)
     ; The source is a quarter full at most -- set_resize sizes from the live
     ; count and overshoots by four -- so the capacity is the wrong bound.
     ; r14 counts the live elements down; the capacity stays as the backstop,
     ; because set_add runs __eq__ and __eq__ can mutate the source.
-    mov r14, [rsi + PyDictObject.ob_size]
+    mov r14, [rsi + PySetObject.ob_size]
     xor ebx, ebx              ; index
 
 .su_set_loop:
@@ -2829,10 +2829,10 @@ DEF_FUNC op_set_update
     jz .su_set_done
     mov r10, [rbp - SU_SET]         ; source set
     OBJ_LOCK r10
-    cmp rbx, [r10 + PyDictObject.capacity]
+    cmp rbx, [r10 + PySetObject.capacity]
     jge .su_set_unlock_done
 
-    mov rax, [r10 + PyDictObject.entries]
+    mov rax, [r10 + PySetObject.entries]
     lea rcx, [rbx + rbx]      ; SET_ENTRY_SIZE = 16, which two lea reach
 
     ; Check if entry has a key and pin under OBJ_LOCK

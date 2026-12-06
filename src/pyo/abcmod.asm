@@ -484,9 +484,9 @@ DEF_FUNC_LOCAL abc_compute_abstracts, CA_FRAME
 .ca_names_loop:
     OBJ_LOCK r12
     mov rcx, [rbp - CA_IDX]
-    cmp rcx, [r12 + PyDictObject.capacity]
+    cmp rcx, [r12 + PySetObject.capacity]
     jge .ca_names_unlock_drop
-    mov rdx, [r12 + PyDictObject.entries]
+    mov rdx, [r12 + PySetObject.entries]
     shl rcx, 4                  ; SET_ENTRY_SIZE
     mov rax, [rdx + rcx + 8]    ; the key (the hash sits at +0)
     inc qword [rbp - CA_IDX]
@@ -865,9 +865,9 @@ DEF_FUNC abc_subclasscheck, SC_FRAME
     mov r8, [rbp - SC_REG]
     OBJ_LOCK r8
     mov rcx, [rbp - SC_IDX]
-    cmp rcx, [r8 + PyDictObject.capacity]
+    cmp rcx, [r8 + PySetObject.capacity]
     jge .reg_unlock_done_drop
-    mov rdx, [r8 + PyDictObject.entries]
+    mov rdx, [r8 + PySetObject.entries]
     shl rcx, 4                  ; SET_ENTRY_SIZE
     mov rdi, [rdx + rcx + 8]    ; the entry's key Value (hash sits at +0)
     inc qword [rbp - SC_IDX]
@@ -1131,10 +1131,10 @@ DEF_FUNC type_abstract_error, TAE_FRAME
     ; --- collect the keys, up to TAE_MAX of them ---
     xor r13d, r13d              ; how many collected
     OBJ_LOCK r12
-    mov rcx, [r12 + PyDictObject.entries]
+    mov rcx, [r12 + PySetObject.entries]
     xor r8d, r8d                ; the slot index
 .tae_scan:
-    cmp r8, [r12 + PyDictObject.capacity]
+    cmp r8, [r12 + PySetObject.capacity]
     jge .tae_unlock_sort
     cmp r13, TAE_MAX
     jge .tae_unlock_sort
