@@ -82,157 +82,67 @@ END_FUNC bytes_check_errors_type
 ;;   pending.  It only ever fails, so it carries no Fails: line; a caller goes
 ;;   to its own error exit.
 ;;
-;; "'utf-8' codec can't decode byte 0xff in position 3: invalid start byte" --
-;; CPython's wording, built directly here so str() of the exception reports the
-;; offending byte and position.
+;; The exception is built the way CPython's decoders build it:
+;; UnicodeDecodeError(encoding, object, start, end, reason).  Its args are
+;; that five-tuple, the attributes come from it, and str() composes "'utf-8'
+;; codec can't decode byte 0xff in position 3: invalid start byte" from them.
+;; This used to raise the composed message as the only argument and patch
+;; the five fields on afterwards, so e.args[0] was the message.
 ;; ============================================================================
-BRD_POS   equ 8
-BRD_SPAN  equ 16
-BRD_SELF  equ 24
-BRD_CODEC equ 32
-BRD_REASON equ 40
-BRD_FRAME equ 56            ; + 1 push = 64, 16-aligned
+BRD_ARGS  equ 40            ; five Values: encoding, object, start, end, reason
+BRD_FRAME equ 40            ; + 1 push = 48, 16-aligned
 
 DEF_FUNC_LOCAL bytes_set_decode_error, BRD_FRAME
     push rbx
-    mov [rbp - BRD_POS], rsi
-    mov [rbp - BRD_SPAN], rcx
-    mov [rbp - BRD_SELF], rdi
-    mov rbx, rdx                ; the reason
-    ; The codec is a parameter now: the ascii arm raised
-    ; "byte not in range for this encoding", which says neither which byte
-    ; nor where, and named no codec at all.
-    lea rax, [rel bd_codec_utf8]
+    mov rbx, rdx                ; the reason id
+    mov [rbp - BRD_ARGS + 8], rdi           ; object, borrowed
+    mov qword [rbp - BRD_ARGS], 0
+    mov qword [rbp - BRD_ARGS + 32], 0
+    lea rdx, [rsi + rcx]                    ; end = start + span
+    V_PACK_I64 rsi, r9
+    mov [rbp - BRD_ARGS + 16], rsi          ; start, owned
+    V_PACK_I64 rdx, r9
+    mov [rbp - BRD_ARGS + 24], rdx          ; end, owned
+    ; The codec is a parameter: the ascii arm raised "byte not in range for
+    ; this encoding", which said neither which byte nor where.
+    lea rdi, [rel bd_codec_utf8]
     test r8, r8
     jz .brd_have_codec
-    mov rax, r8
+    mov rdi, r8
 .brd_have_codec:
-    mov [rbp - BRD_CODEC], rax
-    cmp rcx, 1
-    jg .brd_range               ; more than one byte is reported as a range
-
-    ; The offending byte, as two lowercase hex digits.
-    movzx eax, byte [rdi + PyBytesObject.data + rsi]
-    mov rcx, rax
-    shr rcx, 4
-    and eax, 0x0f
-    lea rdx, [rel bd_hexdigits]
-    movzx ecx, byte [rdx + rcx]     ; the high digit
-    movzx eax, byte [rdx + rax]     ; the low one
-    push rcx
-    push rax
-    TS_LEA rdi, ts_errbuf
-    lea rsi, [rel bd_quote]
-    call bd_copy
-    mov rdi, rax
-    mov rsi, [rbp - BRD_CODEC]
-    call bd_copy
-    mov rdi, rax
-    lea rsi, [rel bd_quote]
-    call bd_copy
-    mov rdi, rax
-    lea rsi, [rel bd_msg_head]
-    call bd_copy
-    pop rdx                         ; low
-    pop rcx                         ; high
-    mov [rax], cl
-    mov [rax + 1], dl
-    add rax, 2
-    mov byte [rax], 0
-    mov rdi, rax
-    lea rsi, [rel bd_msg_inpos]
-    call bd_copy
-    mov rdi, rax
-    mov rsi, [rbp - BRD_POS]
-    call bd_append_i64
-    mov rdi, rax
-    lea rsi, [rel bd_msg_colon]
-    call bd_copy
-    mov rdi, rax
-    call .brd_reason_text
-    mov [rbp - BRD_REASON], rsi
-    call bd_copy
-    jmp .brd_finish
-
-.brd_range:
-    ; "can't decode bytes in position 0-1", which is what CPython says when
-    ; the input ends in the middle of a sequence.
-    TS_LEA rdi, ts_errbuf
-    lea rsi, [rel bd_quote]
-    call bd_copy
-    mov rdi, rax
-    mov rsi, [rbp - BRD_CODEC]
-    call bd_copy
-    mov rdi, rax
-    lea rsi, [rel bd_quote]
-    call bd_copy
-    mov rdi, rax
-    lea rsi, [rel bd_msg_bytes]
-    call bd_copy
-    mov rdi, rax
-    mov rsi, [rbp - BRD_POS]
-    call bd_append_i64
-    mov rdi, rax
-    lea rsi, [rel bd_msg_dash]
-    call bd_copy
-    mov rdi, rax
-    mov rsi, [rbp - BRD_POS]
-    add rsi, [rbp - BRD_SPAN]
-    dec rsi
-    call bd_append_i64
-    mov rdi, rax
-    lea rsi, [rel bd_msg_colon]
-    call bd_copy
-    mov rdi, rax
-    call .brd_reason_text
-    mov [rbp - BRD_REASON], rsi
-    call bd_copy
-
-.brd_finish:
-    ; The five fields CPython puts on a UnicodeDecodeError.  The stdlib's
-    ; error handlers read every one of them: `e.start`, `e.end` and
-    ; `e.object` are how a replacement handler knows what to replace.  This
-    ; raised a bare message with none of them.
-    TS_LEA rdi, ts_errbuf
     call str_from_cstr_heap
-    push rax
-    sub rsp, 8
-    mov rsi, rax
+    ERR_NULL .brd_release
+    mov [rbp - BRD_ARGS], rax               ; encoding, owned
+    call .brd_reason_text
+    mov rdi, rsi
+    call str_from_cstr_heap
+    ERR_NULL .brd_release
+    mov [rbp - BRD_ARGS + 32], rax          ; reason, owned
+
     lea rdi, [rel exc_UnicodeDecodeError_type]
-    call exc_new
-    add rsp, 8
-    pop rdi
-    push rax                    ; the exception
-    sub rsp, 8
-    call obj_decref             ; exc_new took its own reference to the message
-    mov rbx, [rsp + 8]
-
-    CSTRING rdi, "encoding"
-    mov rsi, [rbp - BRD_CODEC]
-    call .brd_set_str_field
-    CSTRING rdi, "reason"
-    mov rsi, [rbp - BRD_REASON]
-    call .brd_set_str_field
-
-    CSTRING rdi, "object"
-    mov rsi, [rbp - BRD_SELF]
-    INCREF rsi
-    call .brd_set_field
-
-    CSTRING rdi, "start"
-    mov rsi, [rbp - BRD_POS]
-    V_PACK_I64 rsi, rcx
-    call .brd_set_field
-    CSTRING rdi, "end"
-    mov rsi, [rbp - BRD_POS]
-    add rsi, [rbp - BRD_SPAN]
-    V_PACK_I64 rsi, rcx
-    call .brd_set_field
-
-    add rsp, 8
-    pop rdi
+    lea rsi, [rbp - BRD_ARGS]
+    mov edx, 5
+    extern obj_call_n
+    call obj_call_n
+    ERR_NULL .brd_release       ; its own exception stands
+    mov rdi, rax
     extern exc_install
     call exc_install            ; takes the reference
+.brd_release:
+    mov rdi, [rbp - BRD_ARGS + 16]
+    DECREF_V rdi, rax
+    mov rdi, [rbp - BRD_ARGS + 24]
+    DECREF_V rdi, rax
+    mov rdi, [rbp - BRD_ARGS]
+    test rdi, rdi
+    jz .brd_no_encoding
+    call obj_decref
+.brd_no_encoding:
+    mov rdi, [rbp - BRD_ARGS + 32]
+    test rdi, rdi
+    jz .brd_out
+    call obj_decref
+.brd_out:
     xor eax, eax
     pop rbx
     leave
@@ -255,42 +165,6 @@ DEF_FUNC_LOCAL bytes_set_decode_error, BRD_FRAME
     jne .brd_reason_done
     lea rsi, [rel bd_reason_ascii]
 .brd_reason_done:
-    ret
-
-;; .brd_set_str_field(rdi = the field's name, rsi = a C string) -- makes the
-;; string and hands it to .brd_set_field, which takes over the reference.
-.brd_set_str_field:
-    push rdi
-    sub rsp, 8
-    mov rdi, rsi
-    call str_from_cstr_heap
-    mov rsi, rax
-    add rsp, 8
-    pop rdi
-    ; fall through
-
-;; .brd_set_field(rdi = the field's name, rsi = an owned Value)
-;; rbx holds the exception.
-.brd_set_field:
-    push rsi                    ; [rsp] = the value
-    push rdi
-    sub rsp, 8
-    mov rdi, [rsp + 8]
-    call str_from_cstr_heap
-    add rsp, 8
-    pop rdi                     ; the name cstring, done with
-    push rax                    ; [rsp] = the key, [rsp+8] = the value
-    sub rsp, 8
-    mov rdi, rbx
-    mov rsi, [rsp + 8]
-    mov rdx, [rsp + 16]
-    xor ecx, ecx
-    call exc_setattr        ; err: no field name, so no refusal
-    add rsp, 8
-    pop rdi
-    call obj_decref             ; the key
-    pop rdi
-    DECREF_V rdi, rcx           ; exc_setattr took its own reference
     ret
 END_FUNC bytes_set_decode_error
 
@@ -351,33 +225,6 @@ DEF_FUNC_LOCAL bd_copy          ; (rdi = dest, rsi = src) -> rax = the NUL
     leave
     ret
 END_FUNC bd_copy
-
-;; ============================================================================
-;; bd_append_i64(rdi = dest, rsi = n) -> rax = the NUL it wrote
-;;
-;; Renders a non-negative integer -- a byte position -- in decimal.  It
-;; builds backwards into bd_numbuf and then copies, so no caller has to know
-;; how many digits it will take.
-;; ============================================================================
-DEF_FUNC_LOCAL bd_append_i64    ; (rdi = dest, rsi = n) -> rax = the NUL
-    mov rax, rsi
-    TS_LEA r8, ts_numbuf
-    add r8, 24
-    mov byte [r8], 0
-    mov r9d, 10
-.bda_loop:
-    xor edx, edx
-    div r9
-    dec r8
-    add dl, '0'
-    mov [r8], dl
-    test rax, rax
-    jnz .bda_loop
-    mov rsi, r8
-    call bd_copy
-    leave
-    ret
-END_FUNC bd_append_i64
 
 ;; ============================================================================
 ;; bytes_utf8_check(rdi = data, rsi = length) -> rax = the index of the first
@@ -1076,15 +923,8 @@ END_FUNC _bytes_decode_impl
 
 section .rodata
 
-bd_hexdigits:     db "0123456789abcdef"
 bd_codec_utf8:    db "utf-8", 0
 bd_codec_ascii:   db "ascii", 0
-bd_quote:         db "'", 0
-bd_msg_head:      db " codec can't decode byte 0x", 0
-bd_msg_inpos:     db " in position ", 0
-bd_msg_colon:     db ": ", 0
-bd_msg_bytes:     db " codec can't decode bytes in position ", 0
-bd_msg_dash:      db "-", 0
 bd_msg_errtype:   db "decode() argument 'errors' must be str, not ", 0
 bd_msg_enctype:   db "decode() argument 'encoding' must be str, not ", 0
 bd_reason_start:  db "invalid start byte", 0
