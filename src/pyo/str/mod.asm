@@ -75,8 +75,10 @@ SM_STARP   equ 224       ; a '*' precision, likewise
 SM_STARPON equ 232
 SM_SAWDOT  equ 240       ; the spec copier's cursor has passed the '.'
 SM_SAVERSP equ 264       ; .sm_ensure_cap's saved rsp; see the note there
-SM_FRAME   equ 272          ; + 0 pushes = 272; the five pushes below are
-                            ; mid-body, which is why lint cannot see them
+SM_ARMPOS  equ 256       ; a plain arm's input position, read back at its end
+SM_ARMSTR  equ 272       ; .sm_copy_str's converted str, released at its end
+SM_FRAME   equ 280          ; + 5 pushes = 320, 16-aligned; the five pushes
+                            ; are mid-body, which is why lint cannot see them
 
 ;; str_mod(rdi = the format, a Value; rsi = the argument, a Value)
 ;;   -> (rax = the formatted str, rdx = heap ptr), or (0, 0) with the
@@ -101,7 +103,7 @@ END_FUNC str_mod
 ;; Fails: 0?
 ;; ============================================================================
 global str_mod_impl
-DEF_FUNC str_mod_impl, SM_FRAME
+DEF_FUNC str_mod_impl, SM_FRAME   ; lint: pushes=5
     mov [rbp-SM_ISBYTES], rdx
     mov [rbp-SM_NORAISE], rcx
     BINOP_REQUIRE_LEFT str_type, TYPE_FLAG_STR_SUBCLASS, 1
@@ -136,7 +138,6 @@ DEF_FUNC str_mod_impl, SM_FRAME
     ; and not just a dict, which is why `"ab" % [1, 2]` is 'ab' there and was
     ; a TypeError here.  A tuple is excluded below (it is the argument list),
     ; and a str is excluded here (it is a single value).
-    push rsi
     mov rax, [rsi + PyObject.ob_type]
     REQUIRE_STR_TYPE rax, rcx, .sm_map_check
     jmp .sm_not_map
@@ -157,6 +158,7 @@ DEF_FUNC str_mod_impl, SM_FRAME
     mov rdi, rsi
     extern bytes_mod_is_byteslike
     call bytes_mod_is_byteslike
+    mov rsi, [rbp-SM_ARGS]
     test eax, eax
     jnz .sm_not_map
 .sm_map_not_bytes:
@@ -168,7 +170,7 @@ DEF_FUNC str_mod_impl, SM_FRAME
     je .sm_not_map
     mov qword [rbp-SM_ISMAP], 1
 .sm_not_map:
-    pop rsi
+    mov rsi, [rbp-SM_ARGS]
     mov rcx, [rbp-SM_ATAG]
     ; A tuple SUBCLASS is a tuple here.  The exact-type test this replaces took
     ; one for a single value, so `'(x=%r, y=%r)' % self` -- which is what
@@ -392,10 +394,10 @@ DEF_FUNC str_mod_impl, SM_FRAME
 ;; converted during string formatting", which names neither the directive nor
 ;; the reason.
 .sm_star_width:
-    push rcx
+    mov [rbp-SM_ARMPOS], rcx
     call .sm_get_arg            ; rax = payload, rdx = tag
     call .sm_star_to_i64
-    pop rcx
+    mov rcx, [rbp-SM_ARMPOS]
     mov [rbp-SM_STARW], rax
     mov qword [rbp-SM_STARWON], 1
     inc rcx
@@ -405,10 +407,10 @@ DEF_FUNC str_mod_impl, SM_FRAME
     jmp .sm_check_dot
 
 .sm_star_prec:
-    push rcx
+    mov [rbp-SM_ARMPOS], rcx
     call .sm_get_arg
     call .sm_star_to_i64
-    pop rcx
+    mov rcx, [rbp-SM_ARMPOS]
     ; A negative precision is no precision at all -- CPython's
     ; "%.*g" % (-1, 1.5) is "%.0g" % 1.5, which is '2'.
     test rax, rax
@@ -593,7 +595,7 @@ DEF_FUNC str_mod_impl, SM_FRAME
 .sm_bare_d_ok:
     mov rcx, [rbp-SM_POS]
     inc rcx                     ; past the conversion character
-    push rcx                    ; .sm_copy_str pops the input position
+    mov [rbp-SM_ARMPOS], rcx    ; .sm_copy_str reads the input position back
     mov rdi, rax
     call obj_str                ; err: 0 checked at shared join label (int.__str__ = int_repr)
     jmp .sm_copy_str
@@ -602,7 +604,11 @@ DEF_FUNC str_mod_impl, SM_FRAME
     mov rcx, [rbp-SM_POS]
 
 .sm_spec_general:
+    ; .sm_spec_conv is laid out for an entry with rsp 16-aligned (its pushes
+    ; and scratch areas pair up from there), so the return address is padded.
+    sub rsp, 8
     call .sm_spec_conv
+    add rsp, 8
     mov rcx, [rbp-SM_POS]
     jmp .sm_loop
 
@@ -629,7 +635,7 @@ DEF_FUNC str_mod_impl, SM_FRAME
 
 .sm_str:
     ; Get next arg
-    push rcx
+    mov [rbp-SM_ARMPOS], rcx
     call .sm_get_arg
     mov rdi, rax
     call obj_str                ; err: 0 checked below
@@ -637,7 +643,7 @@ DEF_FUNC str_mod_impl, SM_FRAME
     jmp .sm_copy_str
 
 .sm_int:
-    push rcx
+    mov [rbp-SM_ARMPOS], rcx
     call .sm_get_arg
     ; If bool singleton, convert to int immediate 0/1 so we get "0"/"1" not "False"/"True"
     V_TEST_PTR rax, rdx
@@ -660,7 +666,7 @@ DEF_FUNC str_mod_impl, SM_FRAME
     jmp .sm_copy_str
 
 .sm_repr:
-    push rcx
+    mov [rbp-SM_ARMPOS], rcx
     call .sm_get_arg
     mov rdi, rax
     call obj_repr               ; err: 0 checked below
@@ -668,7 +674,7 @@ DEF_FUNC str_mod_impl, SM_FRAME
 
 .sm_hex:
     ; %x: format integer as lowercase hex
-    push rcx
+    mov [rbp-SM_ARMPOS], rcx
     call .sm_get_arg
     ; Handle bool singletons
     V_TEST_PTR rax, rdx
@@ -713,7 +719,7 @@ DEF_FUNC str_mod_impl, SM_FRAME
     jmp .sm_hex_copy
 .sm_hex_done:
     add rsp, 24
-    pop rcx
+    mov rcx, [rbp-SM_ARMPOS]
     jmp .sm_loop
 
 .sm_hex_zero:
@@ -722,7 +728,7 @@ DEF_FUNC str_mod_impl, SM_FRAME
     call .sm_ensure_cap
     mov byte [r13 + r14], '0'
     inc r14
-    pop rcx
+    mov rcx, [rbp-SM_ARMPOS]
     jmp .sm_loop
 
 ; .sm_format_hex: format unsigned int rdi as hex into buffer rsi
@@ -777,7 +783,7 @@ DEF_FUNC str_mod_impl, SM_FRAME
     ; rax = str payload (heap PyStrObject*)
     test rax, rax
     jz .sm_conv_failed         ; obj_str/obj_repr raised: nothing to copy
-    push rax                   ; save for DECREF
+    mov [rbp-SM_ARMSTR], rax   ; save for DECREF
     mov rcx, [rax + PyStrObject.ob_size]
     lea rsi, [rax + PyStrObject.data]
     ; Ensure enough space for the entire string
@@ -798,9 +804,9 @@ DEF_FUNC str_mod_impl, SM_FRAME
     inc rdx
     jmp .sm_copy_loop
 .sm_copy_done:
-    pop rdi                    ; DECREF temp str
+    mov rdi, [rbp-SM_ARMSTR]   ; DECREF temp str
     DECREF_REG rdi
-    pop rcx                    ; restore input pos
+    mov rcx, [rbp-SM_ARMPOS]   ; restore input pos
     jmp .sm_loop
 
 .sm_get_arg:
@@ -901,13 +907,12 @@ DEF_FUNC str_mod_impl, SM_FRAME
     call .sm_ensure_cap
     mov byte [r13 + r14], 0
 
-    push r13                   ; save buffer ptr for free
     mov rdi, r13
     mov rsi, r14
     call str_new_heap
     mov rbx, rax               ; save result
 
-    pop rdi                    ; free heap buffer
+    mov rdi, r13               ; free heap buffer (r13 survives the call)
     call ap_free
 
     mov rdi, [rbp-SM_KEYVAL]
@@ -949,6 +954,9 @@ DEF_FUNC str_mod_impl, SM_FRAME
 ;; wording, which names the character twice and reports its index.  Reached
 ;; from both the spec path and the direct path on any unknown conversion.
 .sm_bad_conv:
+    ; Reached from .sm_spec_conv too, below its return address: the stack is
+    ; reset as .sm_error resets it, so the two pushes leave the calls aligned.
+    lea rsp, [rbp - SM_FRAME - 40]
     push rdi
     push rsi
     TS_LEA rdi, ts_errbuf
@@ -1006,9 +1014,8 @@ DEF_FUNC str_mod_impl, SM_FRAME
 
 ;; A conversion's own call raised, and its exception is already pending.
 ;;
-;; Every plain arm pushes the input position before the call and lets
-;; .sm_copy_str pop it, and .sm_spec_conv is reached with a `call`, so the
-;; stack is reset the way .sm_error resets it.  Unlike .sm_error there is
+;; .sm_spec_conv is reached with a `call` and jumps here from below its
+;; return address, so the stack is reset the way .sm_error resets it.  Unlike .sm_error there is
 ;; nothing to raise -- only the buffer to give back and the pending exception
 ;; to hand on.
 ;;
@@ -1046,7 +1053,6 @@ DEF_FUNC str_mod_impl, SM_FRAME
     XDECREF_V rdi, rcx
     ; Release any in-flight spec object and converted argument owned by a
     ; directive that failed partway through.
-    sub rsp, 8                  ; five pushes: these calls want rsp aligned
     mov rdi, [rbp-SM_SPECOBJ]
     test rdi, rdi
     jz .sm_er_spec_done
@@ -1059,7 +1065,6 @@ DEF_FUNC str_mod_impl, SM_FRAME
     mov rdi, [rbp-SM_VALUE]
     DECREF_V rdi, rsi
 .sm_er_val_done:
-    add rsp, 8
     xor eax, eax
     xor edx, edx
     pop r15
