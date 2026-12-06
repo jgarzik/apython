@@ -10,10 +10,13 @@ This guide covers all of `src/`, including `src/compiler/`. Where
 
 ## What Is Mechanically Enforced
 
-NASM promotes its default warnings to hard build errors via `-w+error` (plus
-`-w+label-redef -w-error=label-redef`, keeping `label-redef` non-fatal because
-NASM 2.16.01 misfires on repeated `extern` lines inside macro expansions).
-Because NASM has no type system or ABI model, it still cannot catch 4-byte/8-byte
+NASM enables every warning class (`-w+all`) and makes each one a hard build
+error (`-w+error`), except `label-redef`, which stays non-fatal because NASM
+2.16.01 misfires on repeated `extern` lines inside macro expansions. The link
+uses `-z noexecstack` and `--fatal-warnings`, and `tests/binary_probe.py`
+(in `make check`) checks the linked binary: non-executable stack, RELRO, no
+text relocations, a `.note.GNU-stack` in every object, and a sized `FUNC`
+symbol for every `DEF_FUNC*`. Because NASM has no type system or ABI model, it still cannot catch 4-byte/8-byte
 field mismatches, misaligned frames, clobbered callee-saved registers, or
 unchecked error returns. `src/compiler/lint.py` enforces these statically and
 runs inside `make check`.

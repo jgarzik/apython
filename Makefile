@@ -6,8 +6,13 @@ VERSION_PATCH = 0
 VERSION = $(VERSION_MAJOR).$(VERSION_MINOR).$(VERSION_PATCH)
 
 NASM = nasm
+# -w+all: every NASM warning, and -w+error makes each one fatal.
+# -w-unknown-warning: NASM 2.16.01's own standard macros name warning
+# classes it does not know, once per `alignb`; that noise is not ours.
+# label-redef stays non-fatal (2.16.01 misfires on repeated `extern` lines
+# inside macro expansions).
 NASMFLAGS = -f elf64 -I src/include/ -I src/compiler/ -g -F dwarf \
-    -w+error -w+label-redef -w-error=label-redef \
+    -w+all -w-unknown-warning -w+error -w-error=label-redef \
     -DVERSION_MAJOR=$(VERSION_MAJOR) -DVERSION_MINOR=$(VERSION_MINOR) \
     -DVERSION_PATCH=$(VERSION_PATCH) -DVERSION_STR=\"$(VERSION)\"
 VARIANT_PARTS :=
@@ -105,7 +110,11 @@ CC = cc
 # src/pyo/complex.asm calls for the general complex power and for abs().
 # float.asm avoids libm by doing its own x87 sequence; complex does not, since
 # the polar form needs all seven and hand-rolling them would be a worse bargain.
-LDFLAGS = -no-pie -lc -lm -lgmp -lz -lssl -lcrypto -lexpat -lbz2 -llzma -lffi -lsqlite3 -lgdbm_compat -lgdbm -luuid -lcrypt -lpanelw -lncursesw -ldl -lpthread
+# -z noexecstack: the process stack is never executable, whatever an
+# object's notes say (tests/binary_probe.py checks every object has one).
+# --fatal-warnings: a link warning (an executable-stack note, a common
+# symbol, a missing note) fails the build instead of scrolling past.
+LDFLAGS = -no-pie -Wl,-z,noexecstack -Wl,--fatal-warnings -lc -lm -lgmp -lz -lssl -lcrypto -lexpat -lbz2 -llzma -lffi -lsqlite3 -lgdbm_compat -lgdbm -luuid -lcrypt -lpanelw -lncursesw -ldl -lpthread
 
 # Source files.  Everything the interpreter is built from lives under src/:
 # the eval loop and runtime at the top, then objects, methods and opcode
@@ -136,7 +145,7 @@ endif
 
 # (PYTHON defined above for dependency generation)
 
-.PHONY: all install clean regen check gen-cpython-tests check-cpython check-cpython-source check-stdlib check-pkg rc-sweep rc-sweep-control conformance check-re check-source check-pyc check-arity check-syntax check-dtoa check-round check-helgrind lib-pyc
+.PHONY: all install clean regen check check-reentry check-raise gen-cpython-tests check-cpython check-cpython-source check-stdlib check-pkg rc-sweep rc-sweep-control conformance check-re check-source check-pyc check-arity check-syntax check-dtoa check-round check-helgrind lib-pyc
 
 all: $(TARGET) lib-pyc build/_ctypes_test.so
 
@@ -228,12 +237,13 @@ endif
 # sources, not build products -- see `regen` below.  clean must never touch them.
 clean:
 	rm -rf build apython apython-*
-	find lib stdlib tests compiler -name '__pycache__' -type d -exec rm -rf {} + 2>/dev/null || true
+	find lib stdlib tests -name '__pycache__' -type d -exec rm -rf {} + 2>/dev/null || true
 
 # Test target: compile .py to .pyc, run both python3 and apython, diff
 check: $(TARGET) lib-pyc
 	@APYTHON=./$(TARGET) bash tests/run_tests.sh
-	@$(PYTHON) tests/align_probe.py
+	@APYTHON=./$(TARGET) $(PYTHON) tests/align_probe.py
+	@APYTHON=./$(TARGET) APYTHON_OBJDIR=$(OBJDIR) $(PYTHON) tests/binary_probe.py
 	@APYTHON=./$(TARGET) bash tests/pyc_probe.sh
 	@APYTHON=./$(TARGET) bash tests/arity_probe.sh
 	@APYTHON=./$(TARGET) $(PYTHON) tests/kwargs_probe.py
@@ -246,33 +256,32 @@ check: $(TARGET) lib-pyc
 # the point is what happens when the interpreter is HANDED a file, which a
 # program running inside one cannot ask.
 check-pyc: $(TARGET)
-	@bash tests/pyc_probe.sh
+	@APYTHON=./$(TARGET) bash tests/pyc_probe.sh
 
 # Every method of every builtin type, called with 0..3 arguments and compared
 # against CPython on whether the call was refused.  Ratchets against
 # tests/arity_floor.txt.
 check-arity: $(TARGET)
-	@bash tests/arity_probe.sh
-	@bash tests/typefuzz_probe.sh
+	@APYTHON=./$(TARGET) bash tests/arity_probe.sh
+	@APYTHON=./$(TARGET) bash tests/typefuzz_probe.sh
 
 # Each container operation with Python running in the middle of it and
 # changing the container.  A wall: nothing may crash.  `--valgrind` runs the
 # same corpus under valgrind, which takes minutes.
 check-reentry: $(TARGET)
-	@bash tests/reentry_probe.sh
+	@APYTHON=./$(TARGET) bash tests/reentry_probe.sh
 
 # Every builtin made to FAIL, with the allocator's live-block count read
 # around each failure.  Ratchets against tests/raise_leak_floor.txt, in both
 # directions.
 check-raise: $(TARGET)
-	@bash tests/raise_probe.sh
+	@APYTHON=./$(TARGET) bash tests/raise_probe.sh
 
 # A syntax error's message and its five location fields, against CPython's,
 # over tests/syntax_corpus.txt.  Ratchets against tests/syntax_floor.txt;
 # `bash tests/syntax_probe.sh --show` prints what still differs.
 check-syntax: $(TARGET)
-	@bash tests/syntax_probe.sh
-	@bash tests/syntax_probe.sh
+	@APYTHON=./$(TARGET) bash tests/syntax_probe.sh
 
 # Run the whole test corpus through our own compiler rather than CPython's:
 # apython is handed the .py and compiles it itself.  Ratchets against
@@ -307,7 +316,7 @@ rc-sweep-control:
 
 # Matched file and package suites, scored by test ID.
 conformance: $(TARGET)
-	@python3 tests/conformance.py
+	@$(PYTHON) tests/conformance.py --apython ./$(TARGET)
 
 # The regex engine, diffed against CPython over a few hundred patterns.  Not
 # in `make check`: `re` is a Python module, so it comes from $CPYTHON_LIB.
@@ -369,6 +378,6 @@ check-cpython-source: $(TARGET) lib-pyc
 check-cpython: $(TARGET) gen-cpython-tests
 	@for t in $(CPYTHON_TESTS); do \
 	    echo "Running CPython $$t.py..."; \
-	    ./apython tests/cpython/__pycache__/$$t.cpython-312.pyc || exit 1; \
+	    ./$(TARGET) tests/cpython/__pycache__/$$t.cpython-312.pyc || exit 1; \
 	done
 	@echo "All CPython tests passed."
