@@ -796,13 +796,136 @@ END_FUNC module_setattr
 ;; Note that __file__ here is the .pyc a module was loaded from, where
 ;; CPython's is the .py -- a difference in that attribute, not in this.
 ;; ============================================================================
-MR_FILE  equ 8
+MR_FILE    equ 8
 MR_BUILTIN equ 16       ; is this name in builtin_module_table?
-MR_FRAME equ 24            ; + 1 push = 32, 16-aligned
+MR_ARG     equ 24       ; 1-element argv for _module_repr(self)
+MR_MOD     equ 32       ; _frozen_importlib module ref
+MR_FN      equ 40       ; _module_repr callable ref
+MR_FRAME   equ 56       ; + 1 push = 64, 16-aligned
 DEF_FUNC module_repr, MR_FRAME
     push rbx
     mov rbx, rdi
     mov qword [rbp - MR_FILE], 0
+
+    ; Delegate to importlib._bootstrap._module_repr(self) when loaded,
+    ; matching CPython's module_repr().  Clear any error and fall back below.
+    extern sys_modules_dict
+    mov rax, [rel sys_modules_dict]
+    test rax, rax
+    jz .mr_fallback
+    CSTRING rdi, "_frozen_importlib"
+    call str_intern_cstr
+    test rax, rax
+    jz .mr_clear_fb
+    mov rdi, [rel sys_modules_dict]
+    mov rsi, rax
+    push rax
+    sub rsp, 8
+    call dict_get               ; err: cleared on fallback below
+    mov rdx, rax
+    add rsp, 8
+    pop rdi
+    push rdx
+    sub rsp, 8
+    call obj_decref
+    add rsp, 8
+    pop rax
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .mr_clear_fb
+    test rax, rax
+    jz .mr_fallback
+    V_TEST_PTR rax, rcx
+    ja .mr_fallback
+    mov [rbp - MR_MOD], rax
+    mov rcx, [rax + PyObject.ob_type]
+    lea rdx, [rel module_type]
+    cmp rcx, rdx
+    jne .mr_drop_mod_fb
+    mov rax, [rax + PyModuleObject.mod_dict]
+    test rax, rax
+    jz .mr_drop_mod_fb
+    CSTRING rdi, "_module_repr"
+    call str_intern_cstr
+    test rax, rax
+    jz .mr_drop_mod_clear_fb
+    mov rcx, [rbp - MR_MOD]
+    mov rdi, [rcx + PyModuleObject.mod_dict]
+    mov rsi, rax
+    push rax
+    sub rsp, 8
+    call dict_get               ; err: cleared on fallback below
+    mov rdx, rax
+    add rsp, 8
+    pop rdi
+    push rdx
+    sub rsp, 8
+    call obj_decref
+    add rsp, 8
+    pop rax
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .mr_drop_mod_clear_fb
+    test rax, rax
+    jz .mr_drop_mod_fb
+    mov [rbp - MR_FN], rax
+    mov [rbp - MR_ARG], rbx
+    mov rdi, rax
+    lea rsi, [rbp - MR_ARG]
+    mov edx, 1
+    call obj_call_n             ; err: cleared on fallback below
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - MR_FN]
+    DECREF_V rdi, rcx
+    mov rdi, [rbp - MR_MOD]
+    call obj_decref
+    add rsp, 8
+    pop rax
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .mr_clear_res_fb
+    test rax, rax
+    jz .mr_fallback
+    V_TEST_PTR rax, rcx
+    ja .mr_fallback
+    mov rdi, [rax + PyObject.ob_type]
+    lea rsi, [rel str_type]
+    cmp rdi, rsi
+    je .mr_ret_str
+    push rax
+    sub rsp, 8
+    call type_is_subtype
+    mov ecx, eax
+    add rsp, 8
+    pop rax
+    test ecx, ecx
+    jnz .mr_ret_str
+    mov rdi, rax
+    call obj_decref
+    jmp .mr_fallback
+.mr_ret_str:
+    pop rbx
+    leave
+    ret
+.mr_drop_mod_clear_fb:
+    mov rdi, [rbp - MR_MOD]
+    call obj_decref
+    jmp .mr_clear_fb
+.mr_drop_mod_fb:
+    mov rdi, [rbp - MR_MOD]
+    test rdi, rdi
+    jz .mr_fallback
+    call obj_decref
+    jmp .mr_fallback
+.mr_clear_res_fb:
+    test rax, rax
+    jz .mr_clear_fb
+    DECREF_V rax, rcx
+.mr_clear_fb:
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .mr_fallback
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
+.mr_fallback:
 
     extern obj_repr_buf
     extern obj_repr_buf_str

@@ -1183,13 +1183,83 @@ DEF_FUNC set_attribute_error, RNA_FRAME
     jmp .rna_format_msg
 
 .rna_module:
-    mov rax, [rdi + PyModuleObject.mod_name]
+    ; CPython module_getattro reads __name__ from mod_dict (not mod_name) so
+    ; an uninitialized module (ModuleType.__new__(ModuleType)) or one whose
+    ; __name__ was deleted raises "module has no attribute '...'", not "''".
+    mov rax, [rdi + PyModuleObject.mod_dict]
     test rax, rax
     jz .rna_module_unnamed
+    push rax
+    sub rsp, 8
+    CSTRING rdi, "__name__"
+    call str_intern_cstr
+    mov rsi, rax
+    add rsp, 8
+    pop rdi                     ; mod_dict
+    test rsi, rsi
+    jz .rna_module_unnamed_clr
+    push rsi
+    sub rsp, 8
+    call dict_get               ; err: cleared if pending
+    mov rdx, rax
+    add rsp, 8
+    pop rdi                     ; "__name__" key
+    push rdx
+    sub rsp, 8
+    call obj_decref
+    add rsp, 8
+    pop rax
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .rna_module_unnamed_clr
+    test rax, rax
+    jz .rna_module_unnamed
+    V_TEST_PTR rax, rcx
+    ja .rna_module_unnamed
+    mov rcx, [rax + PyObject.ob_type]
+    lea r8, [rel str_type]
+    cmp rcx, r8
+    je .rna_module_named
+    mov rdi, rax
+    call obj_decref
+    jmp .rna_module_unnamed
+.rna_module_named:
+    ; Format "module '%S' has no attribute '%S'" and release owned __name__.
+    push rax
+    sub rsp, 8
     CSTRING rdi, "module '%S' has no attribute '%S'"
-    jmp .rna_format_msg
+    mov rdx, [rbp - RNA_NAME]
+    test rdx, rdx
+    jz .rna_mn_arg1_ok
+    mov rcx, [rdx + PyObject.ob_type]
+    lea r8, [rel str_type]
+    cmp rcx, r8
+    je .rna_mn_arg1_ok
+    xor edx, edx
+.rna_mn_arg1_ok:
+    sub rsp, 16
+    mov [rsp], rax
+    mov [rsp + 8], rdx
+    mov rsi, rsp
+    extern str_vformat
+    call str_vformat            ; err: no %R specifier, cannot fail
+    add rsp, 16
+    mov rdx, rax                ; formatted message
+    add rsp, 8
+    pop rdi                     ; owned __name__
+    push rdx
+    sub rsp, 8
+    call obj_decref
+    add rsp, 8
+    pop rax
+    jmp .rna_have_msg
+.rna_module_unnamed_clr:
+    mov rdi, [gs:ThreadState.current_exception]
+    test rdi, rdi
+    jz .rna_module_unnamed
+    mov qword [gs:ThreadState.current_exception], 0
+    call obj_decref
 .rna_module_unnamed:
-    CSTRING rdi, "module '?' has no attribute '%S'"
+    CSTRING rdi, "module has no attribute '%S'"
     mov rax, [rbp - RNA_NAME]
     test rax, rax
     jz .rna_mu_ok
@@ -1202,7 +1272,6 @@ DEF_FUNC set_attribute_error, RNA_FRAME
     sub rsp, 16
     mov [rsp], rax
     mov rsi, rsp
-    extern str_vformat
     call str_vformat            ; err: no %R specifier, cannot fail
     add rsp, 16
     jmp .rna_have_msg
