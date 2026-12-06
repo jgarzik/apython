@@ -1738,6 +1738,7 @@ DEF_FUNC getset_descr_get, GDG_FRAME
     jnz .gdg_out
     cmp qword [gs:ThreadState.current_exception], 0
     je .gdg_unreadable
+    CLEAR_ATTR_ERROR_PENDING
 .gdg_out:
     leave
     ret

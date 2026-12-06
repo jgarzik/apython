@@ -695,8 +695,10 @@ DEF_FUNC op_load_attr, LA_FRAME
     ERR_PENDING_JUMP
 .la_ga_ok:
     test rax, rax
-    jz .la_try_dict             ; tp_getattr returned NULL — fallback to tp_dict
-    jmp .la_getattr_done
+    jnz .la_getattr_done
+    cmp qword [r15 + ThreadState.attr_error_pending], 0
+    jne .la_no_such_attr
+    jmp .la_try_dict             ; tp_getattr returned NULL — fallback to tp_dict
 
 .la_getattr_done_v:
     ; NULL means miss.  LA_FROMINST == -1 is an exhaustive miss from
@@ -2626,6 +2628,9 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     je .ga_getattr_as_is
     lea rdx, [rel func_getattr]
     cmp rcx, rdx
+    je .ga_getattr_as_is
+    lea rdx, [rel method_getattr]
+    cmp rcx, rdx
     jne .ga_getattr_go
 .ga_getattr_as_is:
     mov qword [rbp - GA_FROMINST], 1
@@ -2635,7 +2640,10 @@ DEF_FUNC obj_getattr_raw, GA_FRAME
     ERR_PENDING .ga_return_zero
 .ga_ga_ok:
     test rax, rax
-    jz .ga_type_dict
+    jnz .ga_getattr_done
+    cmp qword [gs:ThreadState.attr_error_pending], 0
+    jne .ga_return_zero
+    jmp .ga_type_dict
 .ga_getattr_done:
     mov [rbp - GA_ATTR], rax
     jmp .ga_have_attr

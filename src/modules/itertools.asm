@@ -1779,6 +1779,7 @@ DEF_FUNC_LOCAL builtin_filter_for_type, BF_FRAME
 
 .filter_error:
     CSTRING rdi, "filter expected 2 arguments, got "
+    mov rsi, r12
     xor edx, edx
     extern set_type_error_counted
     call set_type_error_counted

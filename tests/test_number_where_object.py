@@ -215,4 +215,24 @@ tmp_m = K.cm
 del tmp_m
 gc.collect()
 
+# Delegated getset miss (__name__ on im_func=5) and descriptor attribute via getattr().
+import types
+print("cm nested repr:", repr(types.MethodType(K.cm, 1)))
+print("cm hasattr __name__:", hasattr(K.cm, "__name__"),
+      getattr(K.cm, "__name__", "missing"))
+try:
+    _ = K.cm.__name__
+    print("no error")
+except AttributeError as e:
+    print("K.cm.__name__:", e)
+
+class _FuncWithProp:
+    def __call__(self):
+        pass
+_fp = _FuncWithProp()
+_fp.p = property(lambda self: 99)
+_mp = types.MethodType(_fp, 1)
+print("method_getattr_prop_same:", type(_mp.p) is property,
+      type(getattr(_mp, "p")) is property)
+
 print("done")

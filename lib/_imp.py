@@ -112,8 +112,10 @@ def get_frozen_object(name, data=None):
             "get_frozen_object() argument 2 must be bytes, not %s"
             % type(data).__name__
         ) from None
-    raw = mv.tobytes()
-    mv.release()
+    try:
+        raw = mv.tobytes()
+    finally:
+        mv.release()
     if not raw:
         raise ImportError("Frozen object named %r is invalid" % (name,), name=name)
     import marshal

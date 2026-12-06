@@ -1095,7 +1095,7 @@ DEF_FUNC_LOCAL rna_module_circular_kind, RMC_FRAME
     test rdi, rdi
     jz .rmc_ret_0
     V_TEST_PTR rdi, rax
-    ja .rmc_ret_0               ; immediate (e.g. None): not a spec
+    ja .rmc_ret_0               ; immediate: not a spec
 
     ; 1. Check bool(getattr(spec, "_initializing"))
     CSTRING rdi, "_initializing"

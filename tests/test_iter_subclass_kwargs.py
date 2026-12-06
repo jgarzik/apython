@@ -50,6 +50,17 @@ class StrictZip(zip):
 sz = StrictZip([1, 2], [3, 4], strict=True)
 print("zip strict:", type(sz) is StrictZip, list(sz))
 
+# Subclass __init__ with wrong positional arity + kwargs reports positional count.
+class InitFilter(filter):
+    def __init__(self, *a, newarg=None):
+        self.newarg = newarg
+
+try:
+    InitFilter(None, newarg=3)
+    print("InitFilter bad arity: no error")
+except TypeError as exc:
+    print("InitFilter bad arity:", exc)
+
 # Ensure subclass instances with attribute dicts release cleanly under GC.
 class HolderZip(zip):
     pass

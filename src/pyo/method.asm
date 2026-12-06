@@ -425,11 +425,27 @@ DEF_FUNC method_getattr, MG_FRAME
 
 .mg_delegate:
     ; Everything else belongs to im_func (which may be any Value, including an
-    ; immediate int or float), resolved via obj_getattr_opt.
+    ; immediate int or float), resolved via obj_getattr_opt.  If im_func lacks
+    ; the attribute, report AttributeError on im_func with attr_error_pending
+    ; so callers neither re-dispatch forwarding getset descriptors (__name__,
+    ; __qualname__, __doc__, __module__) nor misreport the receiver.
     mov rdi, [rbp - MG_SELF]
     mov rdi, [rdi + PyMethodObject.im_func]
     mov rsi, [rbp - MG_NAME]
-    call obj_getattr_opt        ; err: 0 with or without pending error forwarded
+    call obj_getattr_opt        ; err: 0 with or without pending error checked below
+    test rax, rax
+    jnz .mg_ret
+    cmp qword [gs:ThreadState.current_exception], 0
+    jne .mg_ret
+    mov rdi, [rbp - MG_SELF]
+    mov rdi, [rdi + PyMethodObject.im_func]
+    mov rsi, [rbp - MG_NAME]
+    xor edx, edx
+    extern set_attribute_error
+    call set_attribute_error
+    mov qword [gs:ThreadState.attr_error_pending], 1
+    xor eax, eax
+.mg_ret:
     leave
     ret
 

@@ -85,7 +85,7 @@ TPE_DIGITS equ 56            ; 24 bytes, for the decimal of mode 1
 TPE_TMP   equ 64             ; a temporary held across a call
 TPE_RE    equ 72             ; the owned `re` module
 TPE_ARGS  equ 96             ; three Values
-TPE_BUF   equ 96 + 256
+TPE_BUF   equ 96 + 384
 TPE_FRAME equ TPE_BUF + 8     ; + 1 push = TPE_BUF + 16
 
 DEF_FUNC_LOCAL tp_set_error, TPE_FRAME
@@ -155,9 +155,12 @@ DEF_FUNC_LOCAL tp_set_error, TPE_FRAME
     mov rax, [rbp - TPE_TMPL]
     test rax, rax
     jz .tpe_quote_str
+    mov rax, [rax + PyObject.ob_type]
     lea rcx, [rel str_type]
-    cmp [rax + PyObject.ob_type], rcx
+    cmp rax, rcx
     je .tpe_quote_str
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jnz .tpe_quote_str
 
     xor eax, eax
     lea r9, [rel tpe_hex_digits]

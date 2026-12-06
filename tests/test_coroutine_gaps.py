@@ -150,4 +150,27 @@ try:
 finally:
     sys.set_coroutine_origin_tracking_depth(orig_depth)
 
+# frame.clear() when warning hook drops the last reference to the coroutine
+async def _unawaited_drop():
+    pass
+
+_drop_holder = [_unawaited_drop()]
+_drop_calls = 0
+_orig_showwarning = warnings.showwarning
+
+def _drop_showwarning(message, category, filename, lineno, file=None, line=None):
+    global _drop_calls
+    _drop_calls += 1
+    _drop_holder.clear()
+
+warnings.showwarning = _drop_showwarning
+try:
+    with warnings.catch_warnings():
+        warnings.simplefilter("always", RuntimeWarning)
+        _drop_holder[0].cr_frame.clear()
+finally:
+    warnings.showwarning = _orig_showwarning
+gc.collect()
+print("frame_clear_drop_ok:", _drop_calls >= 1)
+
 print("done")
