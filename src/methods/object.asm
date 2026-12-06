@@ -432,6 +432,7 @@ section .text
 ;; object_reduce_impl() -> rax = _reduce.object_reduce_ex (borrowed) or 0
 ORI_KEY   equ 8
 ORI_MOD   equ 16
+ORI_VAL   equ 24
 ORI_FRAME equ 32            ; + 0 pushes = 32
 DEF_FUNC_LOCAL object_reduce_impl, ORI_FRAME
     mov rax, [rel omr_cached]
@@ -462,12 +463,12 @@ DEF_FUNC_LOCAL object_reduce_impl, ORI_FRAME
     mov rsi, rax
     extern dict_get
     call dict_get           ; err: a 0 goes to .ori_fail either way, with whatever is pending
-    push rax
+    mov [rbp - ORI_VAL], rax
     mov rdi, [rbp - ORI_KEY]
     call obj_decref
     mov rdi, [rbp - ORI_MOD]
     call obj_decref             ; sys.modules keeps the module alive
-    pop rax
+    mov rax, [rbp - ORI_VAL]
     V_TEST_PTR rax, rdx
     ja .ori_fail
     mov [rel omr_cached], rax       ; cache owns ref from dict_get
@@ -1432,6 +1433,7 @@ DB_RHS   equ 16     ; the right operand, parked across the receiver check
 DB_A0    equ 40
 DB_A1    equ 32
 DB_A2    equ 24
+DB_ARGV  equ 48             ; the three-argument form's args, across the operand check
 DB_FRAME equ 48             ; + 0 pushes = 48, 16-aligned
 
 ;; %7, when given, is a three-argument form: pow() takes a modulus, and
@@ -1535,10 +1537,10 @@ DEF_FUNC %1_dunder_%2, DB_FRAME
     ; modulus, so the dunder answers NotImplemented -- but float's checks the
     ; modulus first and raises, which is why only one of them tests here.
     ; The other operand is args[1] on both sides; self is args[0] either way.
-    push rdi
+    mov [rbp - DB_ARGV], rdi
     mov rdi, [rdi + 8]
     call %5
-    pop rdi
+    mov rdi, [rbp - DB_ARGV]
     test eax, eax
     jz %%notimpl
 %endif

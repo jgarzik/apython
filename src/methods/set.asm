@@ -585,13 +585,13 @@ DEF_FUNC_LOCAL set_update_one, SU_FRAME
 .supd_seq_loop:
     cmp rcx, r13
     jge .supd_release
-    push rcx
+    mov [rbp - SU_IDX], rcx
     mov rax, [r12 + PyTupleObject.ob_item]
     mov rsi, [rax + rcx * 8]
     mov rdi, [rbp - SU_SELF]
     call set_add
     ERR_M1 .supd_fail_seq
-    pop rcx
+    mov rcx, [rbp - SU_IDX]
     inc rcx
     jmp .supd_seq_loop
 
@@ -664,9 +664,8 @@ DEF_FUNC_LOCAL set_update_one, SU_FRAME
     ret
 
 .supd_fail_seq:
-    ; an element would not hash, or its __eq__ raised: the loop counter comes
-    ; off the stack and the materialised sequence goes back
-    pop rcx
+    ; an element would not hash, or its __eq__ raised: the materialised
+    ; sequence goes back
     mov rdi, [rbp - SU_TMP]
     mov qword [rbp - SU_TMP], 0
     call obj_decref
@@ -1225,14 +1224,14 @@ END_FUNC set_dunder_init
 ;; the unbound descriptor with a frozen receiver is a TypeError rather than a
 ;; mutation of something immutable.
 ;; ============================================================================
-SUI_FRAME equ 16            ; + 1 push = 24, not 16-aligned
+SUI_FRAME equ 24            ; + 1 push = 32, 16-aligned
 %macro DEF_SET_UPDATE 2-3    ; %1 = method name, %2 = the value-producing form,
                              ; %3 = a name symbol when the form takes exactly one
 DEF_FUNC set_method_%1, SUI_FRAME
 %defstr %%mname %1
 %strcat %%nokw "set.", %%mname, "() takes no keyword arguments"
-    NO_KEYWORDS_RET %%nokw, %%fail_bare
     push rbx
+    NO_KEYWORDS_RET %%nokw, %%fail
     cmp rsi, 1
     jl %%bad
 %if %0 >= 3
@@ -1282,10 +1281,6 @@ DEF_FUNC set_method_%1, SUI_FRAME
 %%bad:
     SET_EXC exc_TypeError_type, "descriptor requires a set argument"
     jmp %%fail
-%%fail_bare:
-    xor eax, eax
-    leave
-    ret
 END_FUNC set_method_%1
 %endmacro
 

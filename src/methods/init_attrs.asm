@@ -223,6 +223,7 @@ END_FUNC singleton_add_reduce
 ;; one to add into.
 ;; ============================================================================
 DVA_IDX   equ 8
+DVA_DICT  equ 16
 DVA_FRAME equ 24            ; + 1 push = 32, 16-aligned
 DEF_FUNC_LOCAL dict_view_add_reversed, DVA_FRAME
     push rbx
@@ -240,20 +241,20 @@ DEF_FUNC_LOCAL dict_view_add_reversed, DVA_FRAME
     mov [rbx + PyTypeObject.tp_dict], rax
 .dva_have:
     mov rdi, rax
-    push rax
+    mov [rbp - DVA_DICT], rax
     lea rsi, [rel an_reversed]
     lea rdx, [rel dict_view_reversed]
     call dict_add_builtin_func
     ; .mapping is on all three; .isdisjoint only on the two that are set-like,
     ; which is the order dict_view_types is in.
-    mov rdi, [rsp]
+    mov rdi, [rbp - DVA_DICT]
     lea rsi, [rel an_mapping]
     extern dict_view_get_mapping
     lea rdx, [rel dict_view_get_mapping]
     xor ecx, ecx
     extern dict_add_getset
     call dict_add_getset
-    pop rdi
+    mov rdi, [rbp - DVA_DICT]
     cmp qword [rbp - DVA_IDX], 1
     je .dva_stamp
     lea rsi, [rel an_isdisjoint]
