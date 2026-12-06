@@ -488,7 +488,7 @@ GENERATED = {
     'src/modules/unicodenorm_tables.asm',
     'src/modules/ucd32_tables.asm',
     'src/dtoa_tables.asm',
-    'src/builtins_doc.asm',
+    'src/builtins/doc.asm',
     'src/stdlib_names.asm',
 }
 
@@ -816,10 +816,10 @@ def check_macro_type_tables(files, nfields):
 
 
 TP_FLAGS_PREPUB_FILES = frozenset({
-    'src/buildclass.asm',
-    'src/buildclass_type.asm',
-    'src/buildclass_ns.asm',
-    'src/buildclass_stmt.asm',
+    'src/buildclass/buildclass.asm',
+    'src/buildclass/type.asm',
+    'src/buildclass/ns.asm',
+    'src/buildclass/stmt.asm',
     'src/pyo/structseq.asm',
     'src/modules/asyncio_future.asm',
     'src/modules/asyncio_task.asm',
@@ -851,7 +851,7 @@ def check_tp_flags_writes(files):
 
 def all_asm():
     """Every hand-written .asm in the tree."""
-    return sorted(glob.glob('src/*.asm') + glob.glob('src/*/*.asm'))
+    return sorted(glob.glob('src/*.asm') + glob.glob('src/*/*.asm') + glob.glob('src/*/*/*.asm'))
 
 
 def _file_consts(src):
