@@ -2033,6 +2033,7 @@ DEF_FUNC float_method_floor
     call float_self_bits
     movq xmm0, rax
     roundsd xmm0, xmm0, 1       ; toward -inf
+    leave
     jmp float_method_to_int
 END_FUNC float_method_floor
 
@@ -2043,18 +2044,20 @@ DEF_FUNC float_method_ceil
     call float_self_bits
     movq xmm0, rax
     roundsd xmm0, xmm0, 2       ; toward +inf
+    leave
     jmp float_method_to_int
 END_FUNC float_method_ceil
 
-;; The tail both share.  Not a DEF_FUNC: it inherits its caller's frame and
-;; returns through its caller's leave.
-float_method_to_int:
+;; float_method_to_int(xmm0 = rounded double) -> rax = int Value, or 0 on error
+;; Fails: 0
+;; The tail floor and ceil share: they take their frame down and jump here,
+;; and this boxes the double and tail-jumps to float_int.
+DEF_FUNC_BARE_LOCAL float_method_to_int
     movq rdi, xmm0
     V_FROM_F64 rdi, rax
     extern float_int
-    call float_int
-    leave
-    ret
+    jmp float_int
+END_FUNC float_method_to_int
 
 
 section .rodata
