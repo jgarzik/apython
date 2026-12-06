@@ -302,6 +302,7 @@ test_dict_order
 test_dict_probe
 test_dicts
 test_dict_str_keys
+test_dict_unpack_prefix
 test_dict_update_mapping
 test_dict_update_raises
 test_dict_update_refcount

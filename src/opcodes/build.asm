@@ -2124,7 +2124,12 @@ DEF_FUNC op_dict_update
     mov [rbp - DU_SRC], rsi
     mov rax, [rsi + PyDictObject.dk_nentries]
     mov [rbp - DU_ORIGN], rax
-    xor ebx, ebx              ; index
+    push rsi
+    mov rdi, [rbp - DU_DICT]
+    extern dict_append_string_entries
+    call dict_append_string_entries
+    pop rsi
+    mov rbx, rax
 
 .du_loop:
     mov r10, [rbp - DU_SRC]
