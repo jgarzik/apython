@@ -10,6 +10,7 @@ NASMFLAGS = -f elf64 -I src/include/ -I src/compiler/ -g -F dwarf \
     -w+error -w+label-redef -w-error=label-redef \
     -DVERSION_MAJOR=$(VERSION_MAJOR) -DVERSION_MINOR=$(VERSION_MINOR) \
     -DVERSION_PATCH=$(VERSION_PATCH) -DVERSION_STR=\"$(VERSION)\"
+VARIANT_PARTS :=
 # INT_STRESS=N boxes every |int| >= N as a heap PyIntObject, so the normal
 # test suite exercises the heap-int paths.  Use it to shake out code that only
 # handles SmallInt operands.  INT_STRESS=1 defaults the threshold to 8.
@@ -20,6 +21,7 @@ else
 INT_STRESS_THRESHOLD = $(INT_STRESS)
 endif
 NASMFLAGS += -DINT_STRESS_BOX=$(INT_STRESS_THRESHOLD)
+VARIANT_PARTS += int-stress-$(INT_STRESS_THRESHOLD)
 endif
 
 # NO_INT_FREELIST=1 sends every heap integer back to libc instead of onto
@@ -29,6 +31,7 @@ endif
 # immediate range, and nothing on anything else.
 ifdef NO_INT_FREELIST
 NASMFLAGS += -DNO_INT_FREELIST
+VARIANT_PARTS += no-int-freelist
 endif
 
 # EXC_STRICT=1 makes the interpreter trap (ud2) when an instruction ends, or
@@ -38,6 +41,7 @@ endif
 # under it after touching anything that sets or clears an exception.
 ifdef EXC_STRICT
 NASMFLAGS += -DEXC_STRICT
+VARIANT_PARTS += exc-strict
 endif
 
 # NO_POOL=1 compiles the pool allocator out of src/alloc.asm, leaving the thin
@@ -48,6 +52,7 @@ endif
 # the pools are on.  Reach for BOTH it and NO_INT_FREELIST=1 there.
 ifdef NO_POOL
 NASMFLAGS += -DNO_POOL
+VARIANT_PARTS += no-pool
 endif
 
 # POOL_TINY=1 shrinks the reservation from a gigabyte to a megabyte, so an
@@ -57,6 +62,7 @@ endif
 # to be freed by the right one.
 ifdef POOL_TINY
 NASMFLAGS += -DAP_SPAN_TINY
+VARIANT_PARTS += pool-tiny
 endif
 
 # NO_STACK_CACHE=1 disables the 1-slot register-cached operand stack (r14 /
@@ -64,12 +70,14 @@ endif
 # DISPATCH_S1 for clean A/B benchmarking and regression isolation.
 ifdef NO_STACK_CACHE
 NASMFLAGS += -DNO_STACK_CACHE
+VARIANT_PARTS += no-stack-cache
 endif
 
 # NO_THREADED_IC=1 disables free-threaded inline caches and quickening (reverts
 # to deopting/skipping ICs when rt_threaded != 0) for clean MT A/B benchmarking.
 ifdef NO_THREADED_IC
 NASMFLAGS += -DNO_THREADED_IC
+VARIANT_PARTS += no-threaded-ic
 endif
 
 # HELGRIND=1 compiles Valgrind Helgrind client-request annotations into
@@ -78,7 +86,19 @@ endif
 # asymmetric SYS_membarrier RCU.  Zero cost when unset.
 ifdef HELGRIND
 NASMFLAGS += -DHELGRIND
+VARIANT_PARTS += helgrind
 endif
+
+EMPTY :=
+SPACE := $(EMPTY) $(EMPTY)
+ifeq ($(strip $(VARIANT_PARTS)),)
+VARIANT := default
+TARGET := apython
+else
+VARIANT := $(subst $(SPACE),-,$(strip $(VARIANT_PARTS)))
+TARGET := apython-$(VARIANT)
+endif
+OBJDIR := build/$(VARIANT)
 
 CC = cc
 # -lm is for complex: hypot, pow, atan2, exp, log, cos and sin, which
@@ -86,41 +106,35 @@ CC = cc
 # float.asm avoids libm by doing its own x87 sequence; complex does not, since
 # the polar form needs all seven and hand-rolling them would be a worse bargain.
 LDFLAGS = -no-pie -lc -lm -lgmp -lz -lssl -lcrypto -lexpat -lbz2 -llzma -lffi -lsqlite3 -lgdbm_compat -lgdbm -luuid -lcrypt -lpanelw -lncursesw -ldl -lpthread
-TARGET = apython
 
 # Source files.  Everything the interpreter is built from lives under src/:
 # the eval loop and runtime at the top, then objects, methods and opcode
 # handlers, and the Python source compiler in its own subdirectory.
-SRCS = $(wildcard src/*.asm) $(wildcard src/*/*.asm)
-# Objects mirror the source tree.  A flat build/ would put every basename in
-# one namespace across the source directories, and a collision there is
-# silent: make picks the first pattern rule whose prerequisite exists, the
-# other file is never assembled, and the only symptom is a pile of undefined
-# references at link time naming nothing useful.  Keeping the subdirectory in
-# the stem is what avoids that -- build/pyo/dict.o and build/methods/dict.o.
-OBJS = $(SRCS:src/%.asm=build/%.o)
-
-# Every object depends on every header: nasm has no depfile support here, and
-# a stale build after editing a struct layout in src/include/*.inc is a silent,
-# very confusing failure.
+SRCS = $(wildcard src/*.asm) $(wildcard src/*/*.asm) $(wildcard src/*/*/*.asm)
+# Objects mirror the source tree under build/$(VARIANT)/.
+OBJS = $(SRCS:src/%.asm=$(OBJDIR)/%.o)
 HEADERS = $(wildcard src/include/*.inc) $(wildcard src/compiler/*.inc)
 
-# ...and on the flags they were assembled with.  Without this, `make
-# INT_STRESS=1` after an ordinary `make` finds every object up to date and
-# relinks the *unstressed* binary -- so the stress run documented in README.md
-# silently proves nothing.
-#
-# The stamp is written while the makefile is being *parsed*, not by a rule: a
-# rule's recipe runs after make has already stat'd the prerequisite graph, so
-# the objects would not see the new mtime until the following invocation.  It
-# is rewritten only when the flag string actually changes, so an unchanged
-# setting does not force a rebuild.
-FLAGSTAMP = build/.flags
-$(shell mkdir -p build; printf '%s\n' '$(NASMFLAGS)' | cmp -s - $(FLAGSTAMP) \
+# Flag stamp per variant directory so NASMFLAGS changes still trigger rebuilds.
+FLAGSTAMP = $(OBJDIR)/.flags
+$(shell mkdir -p $(OBJDIR); printf '%s\n' '$(NASMFLAGS)' | cmp -s - $(FLAGSTAMP) \
     || printf '%s\n' '$(NASMFLAGS)' > $(FLAGSTAMP))
 
-# Python compiler for tests
-PYTHON = python3
+PYTHON ?= python3
+
+# Per-object %include dependency map (generated in ~20ms; falls back to all
+# HEADERS if Python is unavailable on a clean build host).
+DEPSFILE = $(OBJDIR)/.deps.mk
+HAS_DEPS := $(shell command -v $(PYTHON) >/dev/null 2>&1 \
+    && $(PYTHON) src/compiler/gen_deps.py $(OBJDIR) $(DEPSFILE) $(SRCS) \
+    && echo 1 || echo 0)
+ifeq ($(HAS_DEPS),1)
+FALLBACK_HEADERS =
+else
+FALLBACK_HEADERS = $(HEADERS)
+endif
+
+# (PYTHON defined above for dependency generation)
 
 .PHONY: all install clean regen check gen-cpython-tests check-cpython check-cpython-source check-stdlib check-pkg rc-sweep rc-sweep-control conformance check-re check-source check-pyc check-arity check-syntax check-dtoa check-round check-helgrind lib-pyc
 
@@ -199,28 +213,33 @@ install: all
 	    | cpio -pdm --quiet $(INSTLIB)/lib-dynload
 	@$(DESTDIR)$(PREFIX)/bin/apython -m compileall -q $(INSTLIB) >/dev/null 2>&1 || true
 
-# One rule for every source directory: the stem carries the subdirectory, so
-# src/pyo/dict.asm and src/methods/dict.asm land in different objects.
-build/%.o: src/%.asm $(HEADERS) $(FLAGSTAMP)
+# One rule for every source directory; per-object header dependencies come from
+# $(DEPSFILE) (generated by src/compiler/gen_deps.py) so header edits rebuild
+# only the units that actually %include them.
+$(OBJDIR)/%.o: src/%.asm $(FALLBACK_HEADERS) $(FLAGSTAMP)
 	@mkdir -p $(@D)
 	$(NASM) $(NASMFLAGS) -o $@ $<
+
+ifeq ($(HAS_DEPS),1)
+include $(DEPSFILE)
+endif
 
 # The generated tables.asm and unicodename.asm under src/compiler are checked-in
 # sources, not build products -- see `regen` below.  clean must never touch them.
 clean:
-	rm -rf build $(TARGET)
+	rm -rf build apython apython-*
 	find lib stdlib tests compiler -name '__pycache__' -type d -exec rm -rf {} + 2>/dev/null || true
 
 # Test target: compile .py to .pyc, run both python3 and apython, diff
 check: $(TARGET) lib-pyc
-	@bash tests/run_tests.sh
+	@APYTHON=./$(TARGET) bash tests/run_tests.sh
 	@$(PYTHON) tests/align_probe.py
-	@bash tests/pyc_probe.sh
-	@bash tests/arity_probe.sh
-	@bash tests/typefuzz_probe.sh
-	@bash tests/reentry_probe.sh
-	@bash tests/raise_probe.sh
-	@bash tests/syntax_probe.sh
+	@APYTHON=./$(TARGET) bash tests/pyc_probe.sh
+	@APYTHON=./$(TARGET) bash tests/arity_probe.sh
+	@APYTHON=./$(TARGET) bash tests/typefuzz_probe.sh
+	@APYTHON=./$(TARGET) bash tests/reentry_probe.sh
+	@APYTHON=./$(TARGET) bash tests/raise_probe.sh
+	@APYTHON=./$(TARGET) bash tests/syntax_probe.sh
 
 # A malformed .pyc has to be refused rather than run.  Not a tests/test_*.py:
 # the point is what happens when the interpreter is HANDED a file, which a
@@ -305,11 +324,11 @@ check-dtoa: $(TARGET)
 check-round: $(TARGET)
 	@bash tests/round_probe.sh
 
-# Run Valgrind Helgrind over the free-threaded test suite.  Not in `make check`
-# because Valgrind instrumentation takes ~2 minutes.
+# Run Valgrind Helgrind over the free-threaded test suite.  Builds into its
+# own variant directory and binary so default ./apython is untouched.
 check-helgrind:
-	$(MAKE) HELGRIND=1 NO_INT_FREELIST=1 $(TARGET)
-	@bash tests/helgrind_probe.sh
+	$(MAKE) HELGRIND=1 NO_INT_FREELIST=1 apython-no-int-freelist-helgrind
+	@APYTHON=./apython-no-int-freelist-helgrind bash tests/helgrind_probe.sh
 
 # CPython test suite targets
 # The CPython-derived test corpus.  One list, used by both the compile step

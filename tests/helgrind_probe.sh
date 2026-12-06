@@ -12,8 +12,19 @@ if ! command -v valgrind >/dev/null 2>&1; then
     exit 0
 fi
 
-if ! grep -q -- '-DHELGRIND' build/.flags 2>/dev/null; then
-    echo "helgrind_probe: rebuild with HELGRIND=1 NO_INT_FREELIST=1 first" >&2
+APYTHON="${APYTHON:-./apython-no-int-freelist-helgrind}"
+if [ ! -x "$APYTHON" ]; then
+    echo "helgrind_probe: $APYTHON not found; run \`make HELGRIND=1 NO_INT_FREELIST=1\` first" >&2
+    exit 1
+fi
+VARIANT_NAME="$(basename "$APYTHON")"
+if [ "$VARIANT_NAME" = "apython" ]; then
+    FLAG_FILE="build/default/.flags"
+else
+    FLAG_FILE="build/${VARIANT_NAME#apython-}/.flags"
+fi
+if ! grep -q -- '-DHELGRIND' "$FLAG_FILE" 2>/dev/null; then
+    echo "helgrind_probe: $APYTHON was not built with HELGRIND=1 ($FLAG_FILE)" >&2
     exit 1
 fi
 
@@ -48,7 +59,7 @@ run_one() {
             --history-level=approx \
             --error-exitcode=42 \
             --log-file="$log" \
-            ./apython "$t" >/dev/null 2>&1; then
+            "$APYTHON" "$t" >/dev/null 2>&1; then
         echo 0 >"$status"
     else
         echo $? >"$status"
