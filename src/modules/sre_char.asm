@@ -739,8 +739,10 @@ DEF_FUNC_BARE sre_unicode_tolower
     mov eax, 0xDF
     ret
 .sut_lookup:
+    sub rsp, 8
     extern ucase_find
     call ucase_find
+    add rsp, 8
     test rax, rax
     jz .sut_same
     cmp dword [rax + 24], -1    ; UC_EXP != -1 => multi-char expansion

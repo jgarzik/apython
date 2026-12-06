@@ -418,20 +418,20 @@ DEF_FUNC dict_add_builtin_func_kw, 8            ; 3 pushes, so rsp is 16-aligned
     mov dword [rax + PyObject.ob_ref_local], REF_IMMORTAL_LOCAL
     mov dword [rax + PyObject.ob_ref_shared], 0
     mov dword [rax + PyObject.ob_tid], REF_TID_IMMORTAL
-    push rax
+    mov r13, rax
 
     mov rdi, r12
     call str_intern_cstr
-    push rax
+    mov r12, rax
 
     mov rdi, rbx
-    mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rsi, r12
+    mov rdx, r13
     call dict_set_str
 
-    pop rdi
+    mov rdi, r12
     call obj_decref
-    pop rdi
+    mov rdi, r13
     call obj_decref
 
     pop r13
@@ -652,20 +652,19 @@ DEF_FUNC add_method_to_dict_checked_kw, 8       ; 3 pushes, so rsp is 16-aligned
     mov dword [rax + PyObject.ob_ref_local], REF_IMMORTAL_LOCAL
     mov dword [rax + PyObject.ob_ref_shared], 0
     mov dword [rax + PyObject.ob_tid], REF_TID_IMMORTAL
-    push rax
 
     mov rdi, r12
     call str_intern_cstr
-    push rax
+    mov r12, rax
 
     mov rdi, rbx
-    mov rsi, rax
-    mov rdx, [rsp + 8]
+    mov rsi, r12
+    mov rdx, r13
     call dict_set_str
 
-    pop rdi
+    mov rdi, r12
     call obj_decref
-    pop rdi
+    mov rdi, r13
     call obj_decref
 
     mov rax, r13

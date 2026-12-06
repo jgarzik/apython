@@ -16,7 +16,6 @@ array_repr
 array_reserve
 array_tolist
 asm_exc_varint
-asm_kinds_bytes
 asm_linetable
 asm_resolve
 ast_take_typecomment
@@ -116,7 +115,6 @@ dict_view_iter
 dict_view_new
 dict_view_repr
 direntry_repr
-direntry_statbuf
 dis_main
 eg_is_base_exception_group
 eg_type_call
@@ -187,14 +185,9 @@ math_comb
 math_copysign
 math_fmod
 math_fsum
-math_gcd
 math_hypot
-math_lcm
-math_ldexp
 math_log
 math_module_create
-math_nextafter
-math_pow
 math_remainder
 memoryview_ass_subscript
 memoryview_copy_out
@@ -234,7 +227,6 @@ pf_string
 poll_submit_timeout
 poll_wait_and_drain
 posix_close_range
-posix_dup2
 posix_fchmod
 posix_flock
 posix_ftruncate

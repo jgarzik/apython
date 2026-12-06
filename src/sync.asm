@@ -743,6 +743,7 @@ DEF_FUNC_BARE ic_retire_val
     ret
 .irv_oom:
     CSTRING rdi, "out of memory allocating QSBR retire buffer"
+    sub rsp, 8
     call fatal_error
 END_FUNC ic_retire_val
 
