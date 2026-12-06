@@ -52,13 +52,12 @@ extern recursion_limit
 %%have_exc:
 %endmacro
 
-; Check if ptr is in repr_stack. Returns 1 in eax if found, 0 if not.
-; Does NOT clobber rdi.
-;
-; These three are global because the container reprs are not all in this
-; file: dict's views live with dict, and a view can reach itself.
-global repr_check_active
-repr_check_active:
+;; repr_check_active(rdi = ptr) -> eax = 1 if ptr is in repr_stack, else 0
+;; Does NOT clobber rdi.
+;;
+;; These three are global because the container reprs are not all in this
+;; file: dict's views live with dict, and a view can reach itself.
+DEF_FUNC_BARE repr_check_active
     mov rcx, [gs:ThreadState.repr_depth]
     test rcx, rcx
     jz .rca_not_found
@@ -77,6 +76,7 @@ repr_check_active:
 .rca_found:
     mov eax, 1
     ret
+END_FUNC repr_check_active
 
 ;; repr_push(rdi = the container) -> rax = 0
 ;; Push ptr onto repr_stack.  Grows it as needed; RecursionError only at the
@@ -134,22 +134,22 @@ extern exc_TypeError_type
     ret
 END_FUNC repr_push
 
-; Pop from repr_stack, with a floor at zero.
-;
-; eval_exception_unwind drops exactly the entries whose reprs it abandoned
-; (see the top of this file), so a repr that is still running finds its own
-; entry on top and the count balances.  The floor is belt and braces: a
-; counter that went negative once sent repr_check_active's loop backwards out
-; of the array, and CPython's test_wsgiref segfaulted in tuple_repr.
-;
-; It touches no register: callers pop with the finished repr in rax.
-global repr_pop
-repr_pop:
+;; repr_pop() -> nothing (pops repr_stack, with a floor at zero)
+;;
+;; eval_exception_unwind drops exactly the entries whose reprs it abandoned
+;; (see the top of this file), so a repr that is still running finds its own
+;; entry on top and the count balances.  The floor is belt and braces: a
+;; counter that went negative once sent repr_check_active's loop backwards out
+;; of the array, and CPython's test_wsgiref segfaulted in tuple_repr.
+;;
+;; It touches no register: callers pop with the finished repr in rax.
+DEF_FUNC_BARE repr_pop
     cmp qword [gs:ThreadState.repr_depth], 0
     je .rp_floor
     dec qword [gs:ThreadState.repr_depth]
 .rp_floor:
     ret
+END_FUNC repr_pop
 
 ; The growable buffer every container repr builds into, as three frame slots.
 ; All four reprs and the BUF_* macros share this layout, which is why it is
