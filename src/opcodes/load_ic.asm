@@ -110,9 +110,7 @@ DEF_FUNC_BARE op_load_attr_method_no_dict
     INCREF_OBJ_VM rax, rdx
     mov [r13 - 8], rax              ; overwrite obj slot with method
     VPUSH_PTR rdi                   ; push obj on top as self
-    add rbx, 18                     ; skip 9 CACHE entries
-    DISPATCH
-
+    DISPATCH_SKIP 9
 .lamnd_deopt:
     cmp byte [rel rt_threaded], 0
     jne .lamnd_deopt_mt
@@ -206,11 +204,7 @@ DEF_FUNC_BARE op_load_attr_method_with_values
     mov rcx, [r13 - 8]            ; save obj (payload of TOS)
     mov [r13 - 8], rax            ; overwrite obj position with method
     VPUSH_PTR rcx                  ; push obj on top as self
-
-    ; Skip 9 CACHE entries = 18 bytes
-    add rbx, 18
-    DISPATCH
-
+    DISPATCH_SKIP 9
 %ifndef NO_THREADED_IC
 .lam_mt:
     VPEEK rdi
@@ -258,9 +252,7 @@ DEF_FUNC_BARE op_load_attr_method_with_values
     mov rcx, [r13 - 8]
     mov [r13 - 8], rax
     VPUSH_PTR rcx
-    add rbx, 18
-    DISPATCH
-
+    DISPATCH_SKIP 9
 .lam_mt_rcu_deopt:
     IC_READ_UNLOCK_VM
     jmp .lam_deopt_mt
@@ -365,9 +357,7 @@ DEF_FUNC_BARE op_load_attr_instance_value
     mov [r13 - 8], rax             ; the attribute replaces the object
     DECREF_V_LEAF rdi, rdx              ; rdi is still the object
 
-    add rbx, 18                    ; skip 9 CACHE entries
-    DISPATCH
-
+    DISPATCH_SKIP 9
 %ifndef NO_THREADED_IC
 .lai_mt:
     VPEEK rdi
@@ -399,9 +389,7 @@ DEF_FUNC_BARE op_load_attr_instance_value
     CLEAR_ATTR_ERROR_PENDING_VM
     mov [r13 - 8], rax
     DECREF_V_LEAF rdi, rdx
-    add rbx, 18
-    DISPATCH
-
+    DISPATCH_SKIP 9
 .lai_mt_unlock_both_deopt:
     OBJ_UNLOCK rsi
 .lai_mt_unlock_inst_deopt:
@@ -751,9 +739,7 @@ DEF_FUNC_BARE op_store_attr_instance_value
     DECREF_V_LEAF rax, rcx            ; the value that was there
     DECREF_V_LEAF r14, rcx            ; the object's stack reference
 
-    add rbx, 8                      ; skip 4 CACHE entries
-    DISPATCH
-
+    DISPATCH_SKIP 4
 %ifndef NO_THREADED_IC
 .sai_mt:
     mov rdi, [r13 - 8]
@@ -790,9 +776,7 @@ DEF_FUNC_BARE op_store_attr_instance_value
     mov r14, rdi
     DECREF_V_LEAF rax, rcx
     DECREF_V_LEAF r14, rcx
-    add rbx, 8
-    DISPATCH
-
+    DISPATCH_SKIP 4
 .sai_mt_quiesce:
     ; Rare: instance __dict__ was also used as an IC-shared globals dict.
     PUBLISH_FRAME
@@ -887,9 +871,7 @@ DEF_FUNC_BARE op_store_attr_slot
     DECREF_V_LEAF rax, rcx           ; NULL-safe: the slot may never have been set
     DECREF_V_LEAF r14, rcx            ; the object's stack reference
 
-    add rbx, 8                      ; skip 4 CACHE entries
-    DISPATCH
-
+    DISPATCH_SKIP 4
 %ifndef NO_THREADED_IC
 .sas_mt:
     mov rdi, [r13 - 8]
@@ -913,9 +895,7 @@ DEF_FUNC_BARE op_store_attr_slot
     mov r14, rdi
     DECREF_V_LEAF rax, rcx
     DECREF_V_LEAF r14, rcx
-    add rbx, 8
-    DISPATCH
-
+    DISPATCH_SKIP 4
 .sas_mt_unlock_deopt:
     OBJ_UNLOCK rdi
     jmp .sas_deopt_mt
@@ -1086,8 +1066,7 @@ DEF_FUNC_BARE op_load_fast_load_fast
     INCREF_V_VM r14, r8
     mov [r13], rax
     add r13, 8
-    add rbx, 2
-    DISPATCH_S1
+    DISPATCH_S1_SKIP 1
 END_FUNC op_load_fast_load_fast
 
 ;; ============================================================================
@@ -1101,8 +1080,7 @@ DEF_FUNC_BARE op_store_fast_load_fast
     movzx edx, byte [rbx + 1]
     mov r14, [r12 + PyFrame.localsplus + rdx*8]
     INCREF_V_VM r14, r9
-    add rbx, 2
-    DISPATCH_S1
+    DISPATCH_S1_SKIP 1
 END_FUNC op_store_fast_load_fast
 
 ;; ============================================================================
@@ -1117,8 +1095,7 @@ DEF_FUNC_BARE op_load_fast_load_const
     INCREF_V_VM r14, r8
     mov [r13], rax
     add r13, 8
-    add rbx, 2
-    DISPATCH_S1
+    DISPATCH_S1_SKIP 1
 END_FUNC op_load_fast_load_const
 
 ;; ============================================================================

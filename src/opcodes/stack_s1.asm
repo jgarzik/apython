@@ -135,8 +135,7 @@ DEF_FUNC_BARE op_load_fast_load_fast_s1
     INCREF_V_VM r14, r8
     mov [r13 + 8], rax
     add r13, 16
-    add rbx, 2
-    DISPATCH_S1
+    DISPATCH_S1_SKIP 1
 END_FUNC op_load_fast_load_fast_s1
 
 ;; ============================================================================
@@ -152,8 +151,7 @@ DEF_FUNC_BARE op_load_fast_load_const_s1
     INCREF_V_VM r14, r8
     mov [r13 + 8], rax
     add r13, 16
-    add rbx, 2
-    DISPATCH_S1
+    DISPATCH_S1_SKIP 1
 END_FUNC op_load_fast_load_const_s1
 
 ;; ============================================================================
@@ -168,8 +166,7 @@ DEF_FUNC_BARE op_store_fast_load_fast_s1
     movzx edx, byte [rbx + 1]
     mov r14, [r12 + PyFrame.localsplus + rdx * 8]
     INCREF_V_VM r14, r9
-    add rbx, 2
-    DISPATCH_S1
+    DISPATCH_S1_SKIP 1
 END_FUNC op_store_fast_load_fast_s1
 
 ;; ============================================================================

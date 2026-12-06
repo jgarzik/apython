@@ -224,7 +224,11 @@
 ; Pure leaf handlers and specialized fast paths skip both stores completely;
 ; eval_hook_thunk, CHECK_EVAL_SIGNALS, and non-leaf handlers publish them via
 ; PUBLISH_FRAME before any call, raise, or unwind (enforced by lint.py).
-%macro DISPATCH 0
+; _DISPATCH_AT bytes -- the dispatch body: fetch the instruction word that
+; starts `bytes` past rbx (the CACHE words the handler consumed), step rbx past
+; it, and jump.  Folding the skip into the loads saves the separate
+; `add rbx, N` a handler with CACHE entries used to make.
+%macro _DISPATCH_AT 1
 %ifdef EXC_STRICT
     ; `make EXC_STRICT=1`: an instruction that ends with an exception still
     ; pending is a bug -- it either lost an error or left a stale one for
@@ -234,21 +238,30 @@
     ud2
 %%exc_strict_ok:
 %endif
-    movzx eax, byte [rbx]         ; load opcode
-    movzx ecx, byte [rbx+1]      ; load arg into ecx
-    add rbx, 2                     ; advance past instruction word
+    movzx eax, byte [rbx + %1]    ; load opcode
+    movzx ecx, byte [rbx + %1 + 1] ; load arg into ecx
+    add rbx, %1 + 2                ; advance past CACHE and instruction word
     mov rdx, [rel opcode_dispatch_table]
     jmp [rdx + rax*8]             ; dispatch to handler
+%endmacro
+
+%macro DISPATCH 0
+    _DISPATCH_AT 0
+%endmacro
+
+; DISPATCH_SKIP n -- DISPATCH after skipping n CACHE entries (2n bytes).
+%macro DISPATCH_SKIP 1
+    _DISPATCH_AT 2 * (%1)
 %endmacro
 
 ; State-1 opcode dispatch (TOS cached in r14; memory stack holds deeper slots).
 ; When NO_STACK_CACHE is defined, spills r14 and dispatches in State 0 for A/B
 ; comparison.  When tracing hooks are active, opcode_dispatch_table_s1 points
 ; to opcode_trace_table_s1 (eval_s1_hook_thunk spills r14 before eval_hook_thunk).
-%macro DISPATCH_S1 0
+%macro _DISPATCH_S1_AT 1
 %ifdef NO_STACK_CACHE
     VPUSH r14
-    DISPATCH
+    _DISPATCH_AT %1
 %else
 %ifdef EXC_STRICT
     cmp qword [r15 + ThreadState.current_exception], 0
@@ -256,13 +269,22 @@
     ud2
 %%exc_strict_s1_ok:
 %endif
-    movzx eax, byte [rbx]         ; load opcode
-    movzx ecx, byte [rbx+1]      ; load arg into ecx
-    add rbx, 2                     ; advance past instruction word
+    movzx eax, byte [rbx + %1]    ; load opcode
+    movzx ecx, byte [rbx + %1 + 1] ; load arg into ecx
+    add rbx, %1 + 2                ; advance past CACHE and instruction word
     extern opcode_dispatch_table_s1
     mov rdx, [rel opcode_dispatch_table_s1]
     jmp [rdx + rax*8]             ; dispatch to State-1 handler (r14 = TOS)
 %endif
+%endmacro
+
+%macro DISPATCH_S1 0
+    _DISPATCH_S1_AT 0
+%endmacro
+
+; DISPATCH_S1_SKIP n -- DISPATCH_S1 after skipping n CACHE entries.
+%macro DISPATCH_S1_SKIP 1
+    _DISPATCH_S1_AT 2 * (%1)
 %endmacro
 
 ; PUBLISH_FRAME [scratch] -- publish current instruction IP ([rbx - 2]) and

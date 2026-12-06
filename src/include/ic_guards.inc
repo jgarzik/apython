@@ -20,7 +20,9 @@
     cmp eax, dword [rbx + 4]
     jne %2
     shr rax, 32
-    or ax, 0x8000
+    or eax, 0x8000              ; not `or ax`: imm16 under 0x66 is a length-
+                                ; changing prefix, a decoder stall; the
+                                ; compare reads only the low 16 bits anyway
     cmp ax, word [rbx]
     jne %2
 %endmacro

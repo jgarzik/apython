@@ -223,13 +223,17 @@ entry** (opposite parity from `call`-entered functions):
 - In a `DEF_FUNC` handler (`push rbp` shifts `rsp` by 8), calls require
   `(FRAME + 8*pushes + extra) % 16 == 8`.
 
-Advance `rbx` past trailing CACHE words (`2 * N` bytes) before `DISPATCH`, with
-a comment naming the entry count:
+Skip trailing CACHE entries in the dispatch itself: `DISPATCH_SKIP n` /
+`DISPATCH_S1_SKIP n` fetch the next instruction `2n` bytes past `rbx`, so no
+separate `add rbx` is needed:
 
 ```nasm
-    add rbx, 18             ; skip 9 CACHE entries
-    DISPATCH
+    DISPATCH_SKIP 9
 ```
+
+A separate `add rbx, 2n` belongs only where something between it and the
+dispatch reads `[rbx - 2]` (a `*_LEAF` macro publishing `disp_ip`, or
+`CHECK_EVAL_SIGNALS`).
 
 ## Section Separators and Docblocks
 

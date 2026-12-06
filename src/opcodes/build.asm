@@ -349,11 +349,7 @@ DEF_FUNC_BARE op_binary_subscr
     add rsp, BSUB_SIZE
 
     VPUSH rax
-
-    ; Skip 1 CACHE entry = 2 bytes
-    add rbx, 2
-    DISPATCH
-
+    DISPATCH_SKIP 1
 .bs_slot_failed:
     ; A slot that answers NULL is REPORTING, not answering.  This pushed it
     ; and carried on, so `a[3]` as a statement left the exception pending
@@ -522,11 +518,7 @@ DEF_FUNC_BARE op_store_subscr
     mov rdi, [rsp + SSUB_OBJ]
     DECREF_V_VM rdi, rsi
     add rsp, SSUB_SIZE
-
-    ; Skip 1 CACHE entry = 2 bytes
-    add rbx, 2
-    DISPATCH
-
+    DISPATCH_SKIP 1
 .ss_slot_failed:
     add rsp, SSUB_SIZE
     cmp qword [r15 + ThreadState.current_exception], 0

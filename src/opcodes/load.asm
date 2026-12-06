@@ -200,8 +200,7 @@ DEF_FUNC_BARE op_load_global
 .lg_threaded_found:
     add rsp, 16
     VPUSH rax
-    add rbx, 8
-    DISPATCH
+    DISPATCH_SKIP 4
 %else
     mov rdi, [r12 + PyFrame.globals]
     mov rsi, [rsp]
@@ -287,8 +286,7 @@ DEF_FUNC_BARE op_load_global
 .lg_mt_push:
     add rsp, 16
     mov r14, rax
-    add rbx, 8
-    DISPATCH_S1
+    DISPATCH_S1_SKIP 4
 %endif
 .lg_threaded_exc:
     add rsp, 16
@@ -308,9 +306,7 @@ DEF_FUNC_BARE op_load_global
 .lg_custom_found:
     add rsp, 16
     VPUSH rax
-    add rbx, 8
-    DISPATCH
-
+    DISPATCH_SKIP 4
 .try_builtins:
     ; Try builtins: dict_get_index(builtins, name) -> slot or -1
     mov rdi, [r12 + PyFrame.builtins]
@@ -366,9 +362,7 @@ DEF_FUNC_BARE op_load_global
     ; rax is the Value straight out of the dict entry; bump refcount and push.
     INCREF_V_VM rax, rdx
     VPUSH rax
-    ; Skip 4 CACHE entries = 8 bytes
-    add rbx, 8
-    DISPATCH
+    DISPATCH_SKIP 4
 END_FUNC op_load_global
 
 

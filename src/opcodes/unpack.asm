@@ -245,11 +245,7 @@ DEF_FUNC_BARE op_unpack_sequence
     pop rdi                    ; sequence Value
     pop rsi                    ; discard pad
     DECREF_V_VM rdi, rsi
-
-    ; Skip 1 CACHE entry = 2 bytes
-    add rbx, 2
-    DISPATCH
-
+    DISPATCH_SKIP 1
 .unpack_count_error:
     ; Count mismatch: rcx expected, r8 actually there.  The two directions get
     ; different messages, and both carry the counts.

@@ -104,7 +104,7 @@ def check_tailjumps(files):
                 if code == 'leave':
                     saw_leave = True
                     continue
-                if re.match(r'^(?:ret|DISPATCH)\b', code):
+                if re.match(r'^(?:ret|DISPATCH(?:_SKIP)?)\b', code):
                     saw_leave = False
                     continue
                 jm = re.match(r'^jmp\s+([a-z_][a-z0-9_]*)$', code)
@@ -1000,7 +1000,7 @@ UNWIND_FLOOR = os.path.join(ROOT, 'tests', 'unwind_floor.txt')
 
 # What ends a straight-line run backwards from a RAISE.  Anything above one of
 # these reaches the RAISE only by a jump, so it is a different path.
-UNWIND_STOP = re.compile(r'^\s*(?:DISPATCH\b|ret\b|jmp\b|leave\b'
+UNWIND_STOP = re.compile(r'^\s*(?:DISPATCH(?:_SKIP)?\b|ret\b|jmp\b|leave\b'
                          r'|RAISE\b|SET_EXC\b|END_FUNC\b)')
 UNWIND_DECREF = re.compile(r'^\s*(?:call\s+obj_decref\b|X?DECREF_V(?:_VM|AL)?\b'
                            r'|DECREF_REG(?:_VM)?\b)')
@@ -1440,7 +1440,7 @@ def check_lazy_publish(files):
     bad = []
     # 1. Verify DISPATCH stays free of disp_ip/disp_sp stores.
     macros_src = open('src/include/macros.inc').read()
-    md = re.search(r'^%macro\s+DISPATCH\s+0\b(.*?)^%endmacro',
+    md = re.search(r'^%macro\s+_DISPATCH_AT\s+1\b(.*?)^%endmacro',
                    macros_src, re.M | re.S)
     if md:
         for idx, raw in enumerate(md.group(1).splitlines(), 1):
