@@ -1269,14 +1269,6 @@ DEF_FUNC_LOCAL eg_half, EGH_FRAME
     leave
     ret
 
-.egh_drop_tuple:
-    mov rdi, [rbp - EGH_TUPLE]
-    call obj_decref
-    xor eax, eax
-    pop rbx
-    leave
-    ret
-
 .egh_empty:
     xor eax, eax
     pop rbx

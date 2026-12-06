@@ -170,8 +170,6 @@ DEF_FUNC type_custom_check, TCI_FRAME
     leave
     ret
 
-.tcc_raised:                    ; the hook raised: -1 again, but with it pending
-    add rsp, 16
 .tcc_none:
     mov rax, -1
     pop rbx

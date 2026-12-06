@@ -2088,10 +2088,6 @@ TFP_RSP   equ 40 + TFP_SUB
     call obj_decref
     jmp .tfp_fail
 
-.tfp_fail_ns_key:
-    mov rdi, rbx                ; the name the failed lookup was for
-    call obj_decref
-
 .tfp_fail_ns:
     ; Refused before anything was built: the namespace is all there is.
     lea rsp, [rbp - TFP_RSP]

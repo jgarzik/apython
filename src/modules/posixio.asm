@@ -252,9 +252,6 @@ DEF_FUNC_LOCAL pio_iov_common, IOV_FRAME
 .iov_grow_fail1:
     add rsp, 16
     jmp .iov_item_fail
-.iov_not_bytes:
-    SET_EXC exc_TypeError_type, "a bytes-like object is required"
-    jmp .iov_item_fail
 .iov_too_many:
     SET_EXC exc_ValueError_type, "too many buffers"
 .iov_item_fail:

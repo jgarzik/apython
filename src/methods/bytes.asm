@@ -269,8 +269,6 @@ DEF_FUNC bytes_method_hex, BH_FRAME
     leave
     ret
 
-.bh_group_zero:
-    SET_EXC exc_ValueError_type, "bytes_per_sep must be non-zero"
 .bh_fail:
     RET_NULL
     leave
@@ -1411,13 +1409,6 @@ DEF_FUNC_LOCAL bytes_find_impl, BF_FRAME
     add rsp, 8
     pop rax
     V_PACK_I64 rax, rdx
-    leave
-    ret
-
-.bf_found_zero:
-    lea rdi, [rbp - BF_VIEW]
-    call PyBuffer_Release
-    mov rax, V_INT(0)
     leave
     ret
 

@@ -548,8 +548,6 @@ DEF_FUNC cg_e_call, CC2_FRAME
     call ast_child
     ret
 
-.ret_ok:
-    mov eax, 1
 .ret:
     pop r13
     pop r12

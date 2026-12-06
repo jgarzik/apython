@@ -384,16 +384,6 @@ DEF_FUNC dict_type_call, 8            ; 5 pushes, so rsp is 16-aligned
     DECREF_V rdi, rsi                   ; the None it returns
     jmp .dtc_add_kwargs
 
-.dtc_iter_type_error:
-    ; DECREF iterator and raise TypeError
-    mov rdi, r13
-    call obj_decref
-    jmp .dtc_error
-
-.dtc_error_pop:
-    add rsp, 8
-    jmp .dtc_error
-
 .dtc_no_pos:
     ; No positional args — create empty dict (kwargs will be added below)
     call dict_new

@@ -759,16 +759,6 @@ DEF_FUNC_LOCAL par_string_body, PB_FRAME
     CSTRING rsi, "bytes can only contain ASCII literal characters"
     call par_syntax_error
     jmp .failed
-.fstring_unsupported:
-    mov rdi, rbx
-    CSTRING rsi, "f-strings are not supported yet"
-    call par_syntax_error
-    xor eax, eax
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
 END_FUNC par_string_body
 
 ;; ============================================================================

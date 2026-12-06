@@ -2665,13 +2665,6 @@ DEF_FUNC_BARE obj_is_true
     pop rbp
     ret
 
-.dunder_bool_is_bool:
-    ; Result is bool: rax payload is 0 or 1
-    add rsp, OIT_PAD
-    pop rbx
-    pop rbp
-    ret
-
 .dunder_bool_none_error:
     FAIL exc_TypeError_type, "cannot interpret 'NoneType' object as an integer", .fail
 
@@ -2766,16 +2759,6 @@ DEF_FUNC_BARE obj_is_true
     movzx eax, al
     ret
 
-.bool_tag:
-    ; bool: payload = 0 (False) or 1 (True)
-    mov eax, edi
-    and eax, 1
-    ret
-
-.none_tag:
-    ; None: always false
-    xor eax, eax
-    ret
 END_FUNC obj_is_true
 
 

@@ -2791,9 +2791,6 @@ DEF_FUNC list_type_call, LTC_FRAME
     leave
     ret
 
-.ltc_not_iterable:
-    FAIL exc_TypeError_type, "list() argument must be an iterable", .ltc_fail
-
 .ltc_length_hint_failed:
 .ltc_fail:
     ; sq_length answered -1 and left an exception; hand it on.  The list does

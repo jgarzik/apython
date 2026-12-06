@@ -256,11 +256,6 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     mov rax, rbx
     jmp .int_ret
 
-.int_from_bool_tag:
-    mov rax, rbx
-    V_PACK_I64 rax, rcx
-    jmp .int_ret
-
 .int_from_inline_float:
     ; A float immediate — delegate to float_int for the NaN/inf checks
     mov rdi, rbx
@@ -940,7 +935,6 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     jz .int_base_range_error     ; doesn't fit → out of 2-36 range
     call int_to_i64
     jmp .int_have_base
-.int_base_smallint:
 .int_have_base:
     ; rax = base value
     mov [rbp - BI_NARGS], rax      ; save base

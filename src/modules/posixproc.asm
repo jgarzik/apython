@@ -953,8 +953,6 @@ DEF_FUNC_LOCAL pxv_env_vector, PEV_FRAME
 .pev_nul:
     SET_EXC exc_ValueError_type, "embedded null byte"
     jmp .pev_fail_pop2
-.pev_badname:
-    SET_EXC exc_ValueError_type, "illegal environment variable name"
 .pev_fail_pop2:
     add rsp, 16                 ; the key and the value, parked for the scan
 .pev_fail:
@@ -966,7 +964,6 @@ DEF_FUNC_LOCAL pxv_env_vector, PEV_FRAME
 
 ; Local: append a NUL-terminated string to the scratch buffer, advancing
 ; PEV_POS in this frame.  eax = 0 when it would not fit.
-.pev_append_body:
 pev_append:
     mov rcx, [rbp - PEV_POS]
     mov rdx, [rbp - PEV_BUF]

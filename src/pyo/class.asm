@@ -1306,19 +1306,6 @@ DEF_FUNC type_call
     leave
     ret
 
-.type_bool:
-    extern bool_type
-    lea rax, [rel bool_type]
-    INCREF rax
-    leave
-    ret
-.type_none:
-    extern none_type
-    lea rax, [rel none_type]
-    INCREF rax
-    leave
-    ret
-
 .not_type_self:
     ; Check for a built-in constructor (int(), str(), staticmethod(), ...).
     ; It lives in tp_new, NOT tp_call: tp_call on a type is what makes that
@@ -2055,23 +2042,6 @@ DEF_FUNC type_call
     RET_NULL
     ret
 
-.int_subclass_call:
-    ; rbx = type, r12 = args, r13 = nargs
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, r13
-    call int_sub_new
-    test rax, rax
-    jz .int_sub_error
-.int_sub_epilogue:
-    add rsp, 56                 ; undo the locals; must match the sub above
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
 .init_not_callable:
     ; The argument carve is on the stack and r14 is the instance: the exit a
     ; raising __init__ takes undoes the first and releases the second.

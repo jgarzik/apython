@@ -407,10 +407,6 @@ DEF_FUNC_LOCAL bytes_contains, BCN_FRAME
     inc r8
     jmp .bc_loop
 
-.bc_sub:
-    ; Naive subsequence search: needle is short in practice.
-    mov r12, [rsi + PyBytesObject.ob_size]      ; needle length
-    lea r14, [rsi + PyBytesObject.data]         ; needle data
 .bc_sub_have_ptr:
     mov r13, [rbx + PyBytesObject.ob_size]      ; haystack length
     test r12, r12

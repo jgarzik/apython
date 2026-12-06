@@ -1260,11 +1260,6 @@ DEF_FUNC_LOCAL mw_code_fields, MCF_FRAME
     call mw_object
     leave
     ret
-.mcf_oom:
-    mov r11, [gs:ThreadState.ts_marshal]
-    mov qword [r11 + MarshalState.ts_mw_error], 1
-    leave
-    ret
 END_FUNC mw_code_fields
 
 ;; ============================================================================

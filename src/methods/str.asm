@@ -1203,19 +1203,6 @@ DEF_FUNC str_method_replace
     add [rbp - RPL_WPOS], rcx
     jmp .replace_make_str
 
-.replace_copy_self:
-    lea rdi, [rbx + PyStrObject.data]
-    mov rsi, r14
-    call str_new_heap
-    add rsp, RPL_LOCALS
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
-
 .repl_type_error1:
     ; The offending object is still in rax: neither the tag test nor
     ; REQUIRE_STR_TYPE touches it.  CPython names it, and says WHICH
@@ -2074,8 +2061,6 @@ DEF_FUNC_LOCAL str_split_impl, SPI_FRAME
     CSTRING rdi, `must be str or None, not \x01`
     call set_type_error_with_name
     jmp .spi_fail
-.spi_fail_pop:
-    add rsp, 8                  ; the argument pointer, parked across the conversion
 .spi_fail:
     RET_NULL
     pop r14

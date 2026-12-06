@@ -1004,8 +1004,6 @@ DEF_FUNC_LOCAL sre_pattern_findall_method, FA_FRAME
     lea rdi, [rbp - FA_STATE]
     call sre_state_fini
     jmp .fa_fail_early
-.fa_error:
-    SET_EXC exc_TypeError_type, "findall() requires a string argument"
 .fa_fail_early:
     xor eax, eax
     pop r15
@@ -1581,9 +1579,6 @@ DEF_FUNC_LOCAL sre_pattern_sub_method, SUB_FRAME
     leave
     ret
 
-.sub_error:
-    SET_EXC exc_TypeError_type, "sub() requires repl and string arguments"
-    jmp .sub_abort_out
 END_FUNC sre_pattern_sub_method
 
 ;; ============================================================================
@@ -2139,9 +2134,6 @@ DEF_FUNC_LOCAL sre_pattern_subn_method, SN_FRAME
     leave
     ret
 
-.subn_error:
-    SET_EXC exc_TypeError_type, "subn() requires repl and string arguments"
-    jmp .subn_abort_out
 END_FUNC sre_pattern_subn_method
 
 ;; ============================================================================
@@ -2316,8 +2308,6 @@ DEF_FUNC_LOCAL sre_pattern_split_method, SP_FRAME
     lea rdi, [rbp - SP_STATE]
     call sre_state_fini
     jmp .split_fail_early
-.split_error:
-    SET_EXC exc_TypeError_type, "split() requires a string argument"
 .split_fail_early:
     xor eax, eax
     pop r15
@@ -2766,8 +2756,6 @@ DEF_FUNC_LOCAL sre_pattern_finditer_method, FIT_FRAME
     leave
     ret
 
-.fi_error:
-    SET_EXC exc_TypeError_type, "finditer() requires a string argument"
 .fi_fail:
     ; Reached with the arguments still pushed, so rsp is set, not popped.
     lea rsp, [rbp - FIT_BASE]

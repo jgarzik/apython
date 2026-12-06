@@ -2711,19 +2711,6 @@ DEF_FUNC builtin_format_fn, FMT_FRAME
     pop rax
     jmp .fmt_done
 
-.fmt_use_str:
-    ; Just call str(value) — simple fallback
-    mov rdi, [rbp - FMT_OBJ]    ; already a Value
-    call obj_str                ; err: 0 returned after cleanup
-    ; If we allocated an empty spec, DECREF it
-    cmp rbx, 2
-    jge .fmt_done
-    push rax
-    push rax
-    mov rdi, [rbp - FMT_SPEC]
-    call obj_decref
-    pop rax
-    pop rax
 .fmt_done:
     pop rbx
     leave

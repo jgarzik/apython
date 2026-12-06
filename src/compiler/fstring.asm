@@ -412,10 +412,6 @@ DEF_FUNC par_fstring_pieces, FS2_FRAME
     CSTRING rdx, "f-string: single '}' is not allowed"
     call comp_error_span
     jmp .fail
-.bad:
-    mov rdi, rbx
-    CSTRING rsi, "malformed f-string"
-    call par_syntax_error
 .fail:
     lea rdi, [rbp - FS2_BUF]
     call buf_free

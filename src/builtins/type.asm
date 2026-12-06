@@ -20,10 +20,8 @@ extern obj_getattr_opt
 extern dunder_name_obj
 
 ; --- types this asks about by identity ---
-extern bool_type
 extern float_type
 extern int_type
-extern none_type
 extern tuple_type
 extern union_type
 extern generic_alias_type
@@ -169,10 +167,6 @@ DEF_FUNC builtin_isinstance, ISI_FRAME
     mov rdx, [rax + PyObject.ob_type]
     jmp .isinstance_got_type
 
-.isinstance_none:
-    lea rdx, [rel none_type]
-    jmp .isinstance_got_type
-
 .isinstance_smallint:
     lea rdx, [rel int_type]
     jmp .isinstance_got_type
@@ -180,9 +174,6 @@ DEF_FUNC builtin_isinstance, ISI_FRAME
 .isinstance_float:
     lea rdx, [rel float_type]
     jmp .isinstance_got_type
-
-.isinstance_bool:
-    lea rdx, [rel bool_type]
 
 .isinstance_got_type:
     ; rdx = obj's type, rcx = type_to_check Value (may be tuple)

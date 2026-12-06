@@ -1578,9 +1578,6 @@ DEF_FUNC str_staticmethod_maketrans, SMT_FRAME
     mov rdi, [rdi + rsi*8 - 8]
     call smt_set_not_str
     jmp .smt_fail
-.smt_error:
-    SET_EXC exc_TypeError_type, "maketrans requires 2 or 3 string arguments"
-    jmp .smt_fail
 .smt_too_many:
     mov rsi, [rbp - SMT_NARGS]
     call smt_set_too_many
@@ -2272,9 +2269,6 @@ DEF_FUNC str_method_encode, SE_FRAME
     SET_EXC exc_TypeError_type, "encode() takes at most 2 arguments"
     jmp .se_fail
 
-.se_not_encodable:
-    extern exc_UnicodeEncodeError_type
-    SET_EXC exc_UnicodeEncodeError_type, "character not in range for this encoding"
 .se_fail:
     RET_NULL
     pop r12

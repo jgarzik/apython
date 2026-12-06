@@ -1478,15 +1478,6 @@ DEF_FUNC sym_visit, SV_FRAME
 ;; A `return`, a `yield` or an `await` outside a function is a SyntaxError,
 ;; and the span CPython gives is the whole statement rather than its first
 ;; token.  The three share everything but the wording.
-.check_return:
-    mov rdi, rbx
-    mov rsi, r12
-    call sym_at
-    cmp dword [rax + Scope.kind], SCOPE_FUNCTION
-    je .children
-    cmp dword [rax + Scope.kind], SCOPE_LAMBDA
-    je .children
-    CSTRING rdx, "'return' outside function"
 .out_of_scope:
     ; rdx = the message, r13 = the node it is about.
     mov rdi, rbx

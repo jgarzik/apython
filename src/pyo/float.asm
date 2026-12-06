@@ -192,12 +192,6 @@ DEF_FUNC float_repr
     leave
     ret
 
-.has_dot:
-    lea rdi, [rbp - FR_BUF]
-    call str_from_cstr
-    leave
-    ret
-
 .is_nan:
     lea rdi, [rel str_nan]
     call str_from_cstr

@@ -979,7 +979,6 @@ DEF_FUNC format_apply_spec, FS_FRAME
     jnz .fs_have_align_lt
     mov rcx, '>'
     jmp .fs_have_align
-.fs_align_by_value_str:
 .fs_have_align_lt:
     mov rcx, '<'
 .fs_have_align:

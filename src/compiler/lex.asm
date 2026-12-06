@@ -1921,8 +1921,6 @@ DEF_FUNC lex_run, LR_FRAME
 .snc_octal:
     CSTRING rax, "octal"
     jmp .snc_radix_msg
-.snc_hex:
-    CSTRING rax, "hexadecimal"
 .snc_radix_msg:
     ; "invalid digit '2' in binary literal", at the character that is wrong.
     push rax

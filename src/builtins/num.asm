@@ -148,15 +148,6 @@ DEF_FUNC builtin_abs
     leave
     ret
 
-.abs_bool_tag:
-    ; bool: payload is 0 or 1, already non-negative → return as SmallInt
-    mov rax, rbx
-    V_PACK_I64 rax, rdx
-    add rsp, 8
-    pop rbx
-    leave
-    ret
-
 .abs_inline_float:
     ; A float immediate: clear the sign bit inline
     V_TO_F64 rbx

@@ -2231,8 +2231,6 @@ DEF_FUNC op_dict_update
     CSTRING rdi, `'\x01' object is not a mapping`
     jmp raise_type_error_with_name
 
-.du_type_error:
-    RAISE exc_TypeError_type, "dict.update() argument must be a dict"
 END_FUNC op_dict_update
 
 ;; ============================================================================

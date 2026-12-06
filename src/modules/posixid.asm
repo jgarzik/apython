@@ -2459,9 +2459,6 @@ DEF_FUNC_LOCAL sched_param_new, SPN_FRAME
 .spn_badkw:
     SET_EXC exc_TypeError_type, "sched_param() got an unexpected keyword argument"
     jmp .spn_fail
-.spn_ovf:
-    SET_EXC exc_OverflowError_type, "sched_priority out of range"
-    jmp .spn_fail
 .spn_argerr:
     SET_EXC exc_TypeError_type, "sched_param() takes exactly 1 argument"
 .spn_fail:
