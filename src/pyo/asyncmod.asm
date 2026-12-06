@@ -1193,7 +1193,8 @@ DEF_FUNC asyncio_module_create
     ; asyncio.gather
     lea rdi, [rel asyncio_gather_func]
     lea rsi, [rel am_gather]
-    call builtin_func_new
+    extern builtin_func_new_kw
+    call builtin_func_new_kw
     push rax
     lea rdi, [rel am_gather]
     call str_from_cstr_heap

@@ -1330,12 +1330,12 @@ DEF_FUNC posixio_register, PIOR_FRAME
     MODULE_ADD_FUNC pio_writev,          pio_n_writev
     MODULE_ADD_FUNC pio_preadv,          pio_n_preadv
     MODULE_ADD_FUNC pio_pwritev,         pio_n_pwritev
-    MODULE_ADD_FUNC pio_splice,          pio_n_splice
-    MODULE_ADD_FUNC pio_copy_file_range, pio_n_copy_file_range
-    MODULE_ADD_FUNC pio_getxattr,        pio_n_getxattr
-    MODULE_ADD_FUNC pio_setxattr,        pio_n_setxattr
-    MODULE_ADD_FUNC pio_removexattr,     pio_n_removexattr
-    MODULE_ADD_FUNC pio_listxattr,       pio_n_listxattr
+    MODULE_ADD_FUNC_KW pio_splice,          pio_n_splice
+    MODULE_ADD_FUNC_KW pio_copy_file_range, pio_n_copy_file_range
+    MODULE_ADD_FUNC_KW pio_getxattr,        pio_n_getxattr
+    MODULE_ADD_FUNC_KW pio_setxattr,        pio_n_setxattr
+    MODULE_ADD_FUNC_KW pio_removexattr,     pio_n_removexattr
+    MODULE_ADD_FUNC_KW pio_listxattr,       pio_n_listxattr
 
     lea rbx, [rel pio_consts]
 .pior_loop:

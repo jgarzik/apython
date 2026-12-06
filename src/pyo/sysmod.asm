@@ -44,6 +44,31 @@ extern set_exception
     lea rdi, [rel %1]
     lea rsi, [rel %2]
     call builtin_func_new
+    mov dword [rax + PyObject.ob_ref_local], REF_IMMORTAL_LOCAL
+    mov dword [rax + PyObject.ob_ref_shared], 0
+    mov dword [rax + PyObject.ob_tid], REF_TID_IMMORTAL
+    push rax
+    lea rdi, [rel %2]
+    call str_from_cstr_heap
+    push rax
+    mov rdi, r15
+    mov rsi, rax
+    mov rdx, [rsp + 8]
+    call dict_set
+    pop rdi
+    call obj_decref
+    pop rdi
+    call obj_decref
+%endmacro
+
+%macro SYS_ADD_FUNC_KW 2
+    lea rdi, [rel %1]
+    lea rsi, [rel %2]
+    extern builtin_func_new_kw
+    call builtin_func_new_kw
+    mov dword [rax + PyObject.ob_ref_local], REF_IMMORTAL_LOCAL
+    mov dword [rax + PyObject.ob_ref_shared], 0
+    mov dword [rax + PyObject.ob_tid], REF_TID_IMMORTAL
     push rax
     lea rdi, [rel %2]
     call str_from_cstr_heap
@@ -63,6 +88,37 @@ extern set_exception
 ;; code checks it: `sys.excepthook is sys.__excepthook__` is how a program
 ;; asks whether anything has replaced the hook.  Two SYS_ADD_FUNC calls made
 ;; two objects and that test was always False.
+%macro SYS_ADD_FUNC_ALIAS_KW 3
+    lea rdi, [rel %1]
+    lea rsi, [rel %2]
+    extern builtin_func_new_kw
+    call builtin_func_new_kw
+    mov dword [rax + PyObject.ob_ref_local], REF_IMMORTAL_LOCAL
+    mov dword [rax + PyObject.ob_ref_shared], 0
+    mov dword [rax + PyObject.ob_tid], REF_TID_IMMORTAL
+    push rax
+    lea rdi, [rel %2]
+    call str_from_cstr_heap
+    push rax
+    mov rdi, r15
+    mov rsi, rax
+    mov rdx, [rsp + 8]
+    call dict_set
+    pop rdi
+    call obj_decref
+    lea rdi, [rel %3]
+    call str_from_cstr_heap
+    push rax
+    mov rdi, r15
+    mov rsi, rax
+    mov rdx, [rsp + 8]
+    call dict_set
+    pop rdi
+    call obj_decref
+    pop rdi
+    call obj_decref
+%endmacro
+
 %macro SYS_ADD_FUNC_ALIAS 3
     lea rdi, [rel %1]
     lea rsi, [rel %2]
@@ -1286,7 +1342,7 @@ DEF_FUNC sys_module_init, 40
     SYS_ADD_FUNC_ALIAS sys_unraisablehook_func, sm_unraisablehook, \
                        sm_dunder_unraisablehook
     SYS_ADD_FUNC sys_get_asyncgen_hooks_func, sm_get_asyncgen_hooks
-    SYS_ADD_FUNC sys_set_asyncgen_hooks_func, sm_set_asyncgen_hooks
+    SYS_ADD_FUNC_KW sys_set_asyncgen_hooks_func, sm_set_asyncgen_hooks
     SYS_ADD_FUNC sys_exc_info_func, sm_exc_info
     SYS_ADD_FUNC sys_exception_func, sm_exception
 
@@ -1363,8 +1419,8 @@ DEF_FUNC sys_module_init, 40
     ; breakpointhook and __breakpointhook__ are ONE object, as excepthook and
     ; __excepthook__ are: `sys.breakpointhook is sys.__breakpointhook__` is
     ; how a program asks whether a debugger has replaced it.
-    SYS_ADD_FUNC_ALIAS sys_breakpointhook_v2, sm_breakpointhook, \
-                       sm_dunder_breakpointhook
+    SYS_ADD_FUNC_ALIAS_KW sys_breakpointhook_v2, sm_breakpointhook, \
+                          sm_dunder_breakpointhook
 
     ; --- the tracing hooks ---
     ;
@@ -1421,21 +1477,7 @@ DEF_FUNC sys_module_init, 40
     call obj_decref
 
     ; --- sys.set_int_max_str_digits function ---
-    lea rdi, [rel sys_set_int_max_str_digits_func]
-    lea rsi, [rel sm_set_int_max_str_digits]
-    call builtin_func_new
-    push rax
-    lea rdi, [rel sm_set_int_max_str_digits]
-    call str_from_cstr_heap
-    push rax
-    mov rdi, r15
-    mov rsi, rax
-    mov rdx, [rsp + 8]
-    call dict_set_str
-    pop rdi
-    call obj_decref
-    pop rdi
-    call obj_decref
+    SYS_ADD_FUNC_KW sys_set_int_max_str_digits_func, sm_set_int_max_str_digits
 
     ; --- sys.get/set_coroutine_origin_tracking_depth ---
     SYS_ADD_FUNC sys_get_coroutine_origin_tracking_depth_func, \

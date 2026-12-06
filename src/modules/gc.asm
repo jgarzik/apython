@@ -1123,7 +1123,8 @@ DEF_FUNC gc_module_create, GMC_FRAME
     mov rdi, [rbp - GMC_DICT]
     lea rsi, [rel gm_n_get_objects]
     lea rdx, [rel gc_mod_get_objects]
-    call gm_add
+    extern dict_add_builtin_func_kw
+    call dict_add_builtin_func_kw
     mov rdi, [rbp - GMC_DICT]
     lea rsi, [rel gm_n_is_tracked]
     lea rdx, [rel gc_mod_is_tracked]

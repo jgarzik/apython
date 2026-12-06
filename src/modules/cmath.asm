@@ -1144,7 +1144,7 @@ DEF_FUNC cmath_module_create, CMC_FRAME
     MODULE_ADD_FUNC cmath_isnan,    cm_n_isnan
     MODULE_ADD_FUNC cmath_isinf,    cm_n_isinf
     MODULE_ADD_FUNC cmath_isfinite, cm_n_isfinite
-    MODULE_ADD_FUNC cmath_isclose,  cm_n_isclose
+    MODULE_ADD_FUNC_KW cmath_isclose,  cm_n_isclose
 
     CM_ADD_FLOAT cm_n_pi,  0x400921FB54442D18
     CM_ADD_FLOAT cm_n_e,   0x4005BF0A8B145769

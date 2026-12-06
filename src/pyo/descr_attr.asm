@@ -196,6 +196,12 @@ DEF_FUNC_LOCAL _get_prop_setter_builtin
     lea rdi, [rel _prop_setter_impl]
     CSTRING rsi, "setter"
     call builtin_func_new
+    extern property_type
+    lea rcx, [rel property_type]
+    mov [rax + PyBuiltinObject.func_owner], rcx
+    mov dword [rax + PyObject.ob_ref_local], REF_IMMORTAL_LOCAL
+    mov dword [rax + PyObject.ob_ref_shared], 0
+    mov dword [rax + PyObject.ob_tid], REF_TID_IMMORTAL
     mov [rel _prop_setter_cache], rax
 .ret:
     leave
@@ -210,6 +216,12 @@ DEF_FUNC_LOCAL _get_prop_getter_builtin
     lea rdi, [rel _prop_getter_impl]
     CSTRING rsi, "getter"
     call builtin_func_new
+    extern property_type
+    lea rcx, [rel property_type]
+    mov [rax + PyBuiltinObject.func_owner], rcx
+    mov dword [rax + PyObject.ob_ref_local], REF_IMMORTAL_LOCAL
+    mov dword [rax + PyObject.ob_ref_shared], 0
+    mov dword [rax + PyObject.ob_tid], REF_TID_IMMORTAL
     mov [rel _prop_getter_cache], rax
 .ret:
     leave
@@ -224,6 +236,12 @@ DEF_FUNC_LOCAL _get_prop_deleter_builtin
     lea rdi, [rel _prop_deleter_impl]
     CSTRING rsi, "deleter"
     call builtin_func_new
+    extern property_type
+    lea rcx, [rel property_type]
+    mov [rax + PyBuiltinObject.func_owner], rcx
+    mov dword [rax + PyObject.ob_ref_local], REF_IMMORTAL_LOCAL
+    mov dword [rax + PyObject.ob_ref_shared], 0
+    mov dword [rax + PyObject.ob_tid], REF_TID_IMMORTAL
     mov [rel _prop_deleter_cache], rax
 .ret:
     leave

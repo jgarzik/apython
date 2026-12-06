@@ -1276,6 +1276,25 @@ MPM_DICT  equ 24
 MPM_FLAGS equ 32
 MPM_FRAME equ 32                        ; + 2 pushes = 48, 16-aligned
 
+%macro SL_ADD_METHOD_KW 2
+    CSTRING rdi, %2
+    call str_from_cstr_heap
+    mov [rbp - MPM_KEY], rax
+    lea rdi, [rel %1]
+    CSTRING rsi, %2
+    extern builtin_func_new_kw
+    call builtin_func_new_kw
+    mov [rbp - MPM_VAL], rax
+    mov rdi, rbx
+    mov rsi, [rbp - MPM_KEY]
+    mov rdx, rax
+    call dict_set_str
+    mov rdi, [rbp - MPM_VAL]
+    call obj_decref
+    mov rdi, [rbp - MPM_KEY]
+    call obj_decref
+%endmacro
+
 %macro SL_ADD_METHOD 2
     CSTRING rdi, %2
     call str_from_cstr_heap
@@ -1329,7 +1348,7 @@ DEF_FUNC multiprocessing_module_create, MPM_FRAME
     jz .fail
     mov rbx, rax
 
-    SL_ADD_METHOD semlock_m_acquire,    "acquire"
+    SL_ADD_METHOD_KW semlock_m_acquire, "acquire"
     SL_ADD_METHOD semlock_m_release,    "release"
     SL_ADD_METHOD semlock_m_enter,      "__enter__"
     SL_ADD_METHOD semlock_m_exit,       "__exit__"

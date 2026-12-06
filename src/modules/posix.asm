@@ -2850,8 +2850,8 @@ DEF_FUNC posix_module_create, 40
     jz .pmc_fail
     mov r12, rax                ; MODULE_ADD_FUNC wants the dict here
 
-    MODULE_ADD_FUNC posix_stat, pm_n_stat
-    MODULE_ADD_FUNC posix_lstat, pm_n_lstat
+    MODULE_ADD_FUNC_KW posix_stat, pm_n_stat
+    MODULE_ADD_FUNC_KW posix_lstat, pm_n_lstat
     MODULE_ADD_FUNC posix_fstat, pm_n_fstat
     MODULE_ADD_FUNC posix_listdir, pm_n_listdir
     extern posixproc_register_env
@@ -2931,7 +2931,7 @@ DEF_FUNC posix_module_create, 40
 
     MODULE_ADD_FUNC posix_fork, pm_n_fork
     MODULE_ADD_FUNC posix_raw_fork, pm_n_raw_fork
-    MODULE_ADD_FUNC posix_register_at_fork, pm_n_reg_at_fork
+    MODULE_ADD_FUNC_KW posix_register_at_fork, pm_n_reg_at_fork
     extern posix_getpriority, posix_setpriority, posix_unshare, posix_tcsetpgrp, posix_setns
     MODULE_ADD_FUNC posix_getpriority, pm_n_getpriority
     MODULE_ADD_FUNC posix_setpriority, pm_n_setpriority
@@ -2943,7 +2943,7 @@ DEF_FUNC posix_module_create, 40
     ; argument, and execv is that call with the argument left off.
     MODULE_ADD_FUNC posix_execv, pm_n_execve
     MODULE_ADD_FUNC posix_close_range, pm_n_close_range
-    MODULE_ADD_FUNC posix_pidfd_open, pm_n_pidfd_open
+    MODULE_ADD_FUNC_KW posix_pidfd_open, pm_n_pidfd_open
     MODULE_ADD_FUNC posix_exit_now, pm_n_exit_now
     MODULE_ADD_FUNC posix_kill, pm_n_kill
     MODULE_ADD_FUNC posix_setsid, pm_n_setsid

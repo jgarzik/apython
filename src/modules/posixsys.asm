@@ -586,20 +586,41 @@ END_FUNC psys_getrandom
 ;; ============================================================================
 EFD_INIT  equ 8
 EFD_FLAGS equ 16
-EFD_FRAME equ 16            ; + 2 pushes = 32
+EFD_KW1   equ 24                ; out[1] = flags
+EFD_KW0   equ 32                ; out[0] = initval (base for math_bind_kw_named)
+EFD_FRAME equ 32                ; + 2 pushes = 48, 16-aligned
 DEF_FUNC_LOCAL psys_eventfd, EFD_FRAME
     push rbx
     push r12
     mov qword [rbp - EFD_FLAGS], PS_EFD_CLOEXEC
-    mov rax, [gs:ThreadState.kw_names_pending]
-    mov qword [gs:ThreadState.kw_names_pending], 0
-    cmp rsi, 1
-    jl .efd_argerr
-    cmp rsi, 2
-    jg .efd_argerr
+    mov qword [rbp - EFD_KW0], 0
+    mov qword [rbp - EFD_KW1], 0
     mov rbx, rdi
-    mov r12, rsi
-    mov rdi, [rbx]
+    lea rdx, [rel efd_kwnames]
+    lea rcx, [rbp - EFD_KW0]
+    lea r8, [rel psys_n_eventfd]
+    extern math_bind_kw_named
+    call math_bind_kw_named
+    ERR_M1 .efd_fail
+    ; rax = positional count; merge positionals into EFD_KW0 / EFD_KW1
+    cmp rax, 2
+    ja .efd_argerr
+    test rax, rax
+    jz .efd_check_init
+    cmp qword [rbp - EFD_KW0], 0
+    jne .efd_dup_kw
+    mov rcx, [rbx]
+    mov [rbp - EFD_KW0], rcx
+    cmp rax, 2
+    jb .efd_check_init
+    cmp qword [rbp - EFD_KW1], 0
+    jne .efd_dup_kw
+    mov rcx, [rbx + 8]
+    mov [rbp - EFD_KW1], rcx
+.efd_check_init:
+    mov rdi, [rbp - EFD_KW0]
+    test rdi, rdi
+    jz .efd_argerr
     call obj_as_index
     ERR_M1 .efd_fail
     test rax, rax
@@ -608,9 +629,9 @@ DEF_FUNC_LOCAL psys_eventfd, EFD_FRAME
     cmp rax, rcx
     ja .efd_ovf
     mov [rbp - EFD_INIT], rax
-    cmp r12, 2
-    jl .efd_do
-    mov rdi, [rbx + 8]
+    mov rdi, [rbp - EFD_KW1]
+    test rdi, rdi
+    jz .efd_do
     call obj_as_index
     ERR_M1 .efd_fail
     mov [rbp - EFD_FLAGS], rax
@@ -632,6 +653,9 @@ DEF_FUNC_LOCAL psys_eventfd, EFD_FRAME
     pop rbx
     leave
     ret
+.efd_dup_kw:
+    SET_EXC exc_TypeError_type, "eventfd() got multiple values for argument"
+    jmp .efd_fail
 .efd_neg:
     SET_EXC exc_ValueError_type, "eventfd initval must be non-negative"
     jmp .efd_fail
@@ -647,6 +671,13 @@ DEF_FUNC_LOCAL psys_eventfd, EFD_FRAME
     leave
     ret
 END_FUNC psys_eventfd
+
+section .rodata
+efd_kw_initval: db "initval", 0
+efd_kw_flags:   db "flags", 0
+align 8
+efd_kwnames:    dq efd_kw_initval, efd_kw_flags, 0
+section .text
 
 ;; psys_eventfd_read(fd) -> int
 ;; Fails: 0
@@ -2265,11 +2296,11 @@ DEF_FUNC posixsys_register, PSYR_FRAME
     MODULE_ADD_FUNC psys_login_tty,       psys_n_login_tty
     MODULE_ADD_FUNC psys_system,          psys_n_system
     MODULE_ADD_FUNC psys_pipe2,           psys_n_pipe2
-    MODULE_ADD_FUNC psys_getrandom,       psys_n_getrandom
-    MODULE_ADD_FUNC psys_eventfd,         psys_n_eventfd
+    MODULE_ADD_FUNC_KW psys_getrandom,       psys_n_getrandom
+    MODULE_ADD_FUNC_KW psys_eventfd,         psys_n_eventfd
     MODULE_ADD_FUNC psys_eventfd_read,    psys_n_eventfd_read
     MODULE_ADD_FUNC psys_eventfd_write,   psys_n_eventfd_write
-    MODULE_ADD_FUNC psys_memfd_create,    psys_n_memfd_create
+    MODULE_ADD_FUNC_KW psys_memfd_create,    psys_n_memfd_create
     MODULE_ADD_FUNC psys_wait3,           psys_n_wait3
     MODULE_ADD_FUNC psys_wait4,           psys_n_wait4
     MODULE_ADD_FUNC psys_waitid,          psys_n_waitid
@@ -2279,8 +2310,8 @@ DEF_FUNC posixsys_register, PSYR_FRAME
     MODULE_ADD_FUNC psys_makedev,         psys_n_makedev
     MODULE_ADD_FUNC psys_major,           psys_n_major
     MODULE_ADD_FUNC psys_minor,           psys_n_minor
-    MODULE_ADD_FUNC psys_mkfifo,          psys_n_mkfifo
-    MODULE_ADD_FUNC psys_mknod,           psys_n_mknod
+    MODULE_ADD_FUNC_KW psys_mkfifo,          psys_n_mkfifo
+    MODULE_ADD_FUNC_KW psys_mknod,           psys_n_mknod
     MODULE_ADD_FUNC psys_fchown,          psys_n_fchown
     MODULE_ADD_FUNC psys_lchown,          psys_n_lchown
     MODULE_ADD_FUNC psys_chroot,          psys_n_chroot

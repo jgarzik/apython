@@ -104,6 +104,14 @@ global im_n_flush
 ;; each, a NASM macro does not cross a file, and a header that only these two
 ;; files would include is the heavier of the two costs.  posixproc.asm's
 ;; POSIX_CHECK is the precedent.
+%macro IO_METHOD_KW 2
+    mov rdi, rbx
+    lea rsi, [rel %1]
+    lea rdx, [rel %2]
+    extern dict_add_builtin_func_kw
+    call dict_add_builtin_func_kw
+%endmacro
+
 %macro IO_METHOD 2              ; %1 = name symbol, %2 = implementation
     mov rdi, rbx
     lea rsi, [rel %1]
@@ -1649,7 +1657,7 @@ DEF_FUNC_LOCAL io_make_bytesio, MBI_FRAME
     mov rdi, rbx
     lea rsi, [rel bytesio_new_fn]
     call add_new_staticmethod
-    IO_METHOD im_n_init,       bytesio_init_fn
+    IO_METHOD_KW im_n_init,    bytesio_init_fn
     IO_METHOD im_n_read,       bytesio_read_fn
     IO_METHOD im_n_read1,      bytesio_read_fn
     IO_METHOD im_n_readline,   bytesio_readline_fn

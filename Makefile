@@ -236,6 +236,7 @@ check: $(TARGET) lib-pyc
 	@$(PYTHON) tests/align_probe.py
 	@APYTHON=./$(TARGET) bash tests/pyc_probe.sh
 	@APYTHON=./$(TARGET) bash tests/arity_probe.sh
+	@APYTHON=./$(TARGET) $(PYTHON) tests/kwargs_probe.py
 	@APYTHON=./$(TARGET) bash tests/typefuzz_probe.sh
 	@APYTHON=./$(TARGET) bash tests/reentry_probe.sh
 	@APYTHON=./$(TARGET) bash tests/raise_probe.sh

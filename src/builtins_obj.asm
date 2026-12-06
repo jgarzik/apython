@@ -727,14 +727,43 @@ DEF_FUNC builtin_sum, SM_FRAME
     push rbx
     push r12
 
-    cmp rsi, 1
-    jb .sum_too_few
-    cmp rsi, 2
-    ja .sum_error
-
     mov rbx, rdi                ; args
+    mov r12, rsi                ; total nargs
+    mov rax, [gs:ThreadState.kw_names_pending]
+    test rax, rax
+    jz .sum_no_kw
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    ; Only keyword-or-positional parameter is `start` (at most 1 kwarg).
+    cmp qword [rax + PyTupleObject.ob_size], 1
+    jne .sum_bad_kw
+    mov rcx, [rax + PyTupleObject.ob_item]
+    mov rcx, [rcx]
+    lea rdi, [rcx + PyStrObject.data]
+    CSTRING rsi, "start"
+    extern ap_strcmp
+    call ap_strcmp
+    test eax, eax
+    jnz .sum_bad_kw
+    ; Must have exactly 1 positional (iterable) + 1 keyword (start) = 2 total.
+    cmp r12, 1
+    jne .sum_kw_check2
+    xor esi, esi
+    jmp .sum_too_few
+.sum_kw_check2:
+    cmp r12, 2
+    je .sum_have_args
+    FAIL exc_TypeError_type, "argument for sum() given by name ('start') and position (2)", .sum_ret0
+.sum_bad_kw:
+    FAIL exc_TypeError_type, "sum() got an unexpected keyword argument", .sum_ret0
+.sum_no_kw:
+    mov rsi, r12
+    cmp r12, 1
+    jb .sum_too_few
+    cmp r12, 2
+    ja .sum_error
+.sum_have_args:
     mov qword [rbp - SM_PHASE], 0
-    cmp rsi, 2
+    cmp r12, 2
     je .sum_start
 
     xor eax, eax

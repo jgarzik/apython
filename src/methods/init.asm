@@ -399,6 +399,81 @@ DEF_FUNC dict_add_builtin_func, 8            ; 3 pushes, so rsp is 16-aligned
     ret
 END_FUNC dict_add_builtin_func
 
+;; dict_add_builtin_func_kw(rdi = dict, rsi = name_cstr, rdx = func_ptr) -> void
+;; Same as dict_add_builtin_func, opting into keyword arguments (BF_KWARGS).
+global dict_add_builtin_func_kw
+DEF_FUNC dict_add_builtin_func_kw, 8            ; 3 pushes, so rsp is 16-aligned
+    push rbx
+    push r12
+    push r13
+
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+
+    mov rdi, r13
+    mov rsi, r12
+    extern builtin_func_new_kw
+    call builtin_func_new_kw
+    mov dword [rax + PyObject.ob_ref_local], REF_IMMORTAL_LOCAL
+    mov dword [rax + PyObject.ob_ref_shared], 0
+    mov dword [rax + PyObject.ob_tid], REF_TID_IMMORTAL
+    push rax
+
+    mov rdi, r12
+    call str_intern_cstr
+    push rax
+
+    mov rdi, rbx
+    mov rsi, rax
+    mov rdx, [rsp + 8]
+    call dict_set_str
+
+    pop rdi
+    call obj_decref
+    pop rdi
+    call obj_decref
+
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC dict_add_builtin_func_kw
+
+;; ============================================================================
+;; dict_add_builtin_table(rdi = dict, rsi = {name_cstr, func_ptr, flags}[])
+;;   -> void
+;; Register a NULL-terminated declarative table of immortal builtin functions.
+;; ============================================================================
+global dict_add_builtin_table
+DEF_FUNC dict_add_builtin_table
+    push rbx
+    push r12
+    mov rbx, rdi
+    mov r12, rsi
+.dabt_loop:
+    mov rsi, [r12]
+    test rsi, rsi
+    jz .dabt_done
+    mov rdi, rbx
+    mov rdx, [r12 + 8]
+    test qword [r12 + 16], BF_KWARGS
+    jnz .dabt_kw
+    call dict_add_builtin_func
+    jmp .dabt_next
+.dabt_kw:
+    call dict_add_builtin_func_kw
+.dabt_next:
+    add r12, 24
+    jmp .dabt_loop
+.dabt_done:
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC dict_add_builtin_table
+
 ;; ============================================================================
 ;; HELPER: dict_add_getset(rdi = dict, rsi = name_cstr, rdx = getter,
 ;;                         rcx = setter or 0) -> void
@@ -557,6 +632,50 @@ DEF_FUNC add_method_to_dict_checked, 8            ; 3 pushes, so rsp is 16-align
     ret
 END_FUNC add_method_to_dict_checked
 
+;; add_method_to_dict_checked_kw(dict, name_cstr, func_ptr, min_args, max_args) -> void
+;; Same as add_method_to_dict_checked, unconditionally setting BF_KWARGS.
+global add_method_to_dict_checked_kw
+DEF_FUNC add_method_to_dict_checked_kw, 8       ; 3 pushes, so rsp is 16-aligned
+    push rbx
+    push r12
+    push r13
+
+    mov rbx, rdi
+    mov r12, rsi
+    mov rdi, rdx
+    mov rsi, r12
+    mov rdx, rcx
+    mov rcx, r8
+    call builtin_func_new_checked
+    mov qword [rax + PyBuiltinObject.func_flags], BF_KWARGS
+    mov r13, rax
+    mov dword [rax + PyObject.ob_ref_local], REF_IMMORTAL_LOCAL
+    mov dword [rax + PyObject.ob_ref_shared], 0
+    mov dword [rax + PyObject.ob_tid], REF_TID_IMMORTAL
+    push rax
+
+    mov rdi, r12
+    call str_intern_cstr
+    push rax
+
+    mov rdi, rbx
+    mov rsi, rax
+    mov rdx, [rsp + 8]
+    call dict_set_str
+
+    pop rdi
+    call obj_decref
+    pop rdi
+    call obj_decref
+
+    mov rax, r13
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+END_FUNC add_method_to_dict_checked_kw
+
 ;; ============================================================================
 ;; add_staticmethod(rdi = type dict, rsi = name cstr, rdx = function) -> void
 ;;
@@ -643,6 +762,7 @@ DEF_FUNC add_new_staticmethod, 8            ; 3 pushes, so rsp is 16-aligned
     xor edx, edx
     mov rcx, -1                             ; no maximum
     call builtin_func_new_checked
+    mov qword [rax + PyBuiltinObject.func_flags], BF_KWARGS
     mov [rsp], rax              ; args[0] for staticmethod()
 
     lea rdi, [rel staticmethod_type]
@@ -842,7 +962,7 @@ DEF_FUNC methods_init
 
     ADD_FN_NK mn_split, str_method_split, 1, 3
 
-    ADD_FN_N mn_format, str_method_format, 1, -1
+    ADD_FN_NK mn_format, str_method_format, 1, -1
 
     ADD_FN_N mn_lstrip, str_method_lstrip, 1, 2
 
@@ -1441,7 +1561,7 @@ DEF_FUNC methods_init
 
     ADD_FN_N mn___iadd__, list_dunder_iadd, 2, 2
 
-    ADD_FN_N mn___init__, list_dunder_init, 1, -1
+    ADD_FN_NK mn___init__, list_dunder_init, 1, -1
 
     mov rdi, rbx
     lea rsi, [rel list_dunder_new]
@@ -1503,7 +1623,7 @@ DEF_FUNC methods_init
     ADD_FN_NK mn_update, dict_method_update, 1, 2
 
     ; dict() has no __init__ either; update() is the same operation.
-    ADD_FN_N mn___init__, dict_method_update, 1, -1
+    ADD_FN_NK mn___init__, dict_method_update, 1, -1
 
     ADD_FN_N mn_setdefault, dict_method_setdefault, 2, 3
 
@@ -1769,7 +1889,7 @@ DEF_FUNC methods_init
     lea rsi, [rel super_dunder_new]
     call add_new_staticmethod
     extern super_method_init
-    ADD_FN mn___init__, super_method_init
+    ADD_FN_KW mn___init__, super_method_init
     ;; An unbound super is a descriptor: it binds itself to the instance the
     ;; class attribute was read from.  The name has to be in the dict as well
     ;; as reachable from the flag, because the stdlib asks by name --
@@ -1815,7 +1935,7 @@ DEF_FUNC methods_init
     ; type object> rather than a staticmethod wrapper).
     lea rdi, [rel object_new_fn]
     lea rsi, [rel mn___new__]
-    call builtin_func_new
+    call builtin_func_new_kw
     lea rcx, [rel object_type]
     mov [rax + PyBuiltinObject.func_owner], rcx
     mov qword [rax + PyBuiltinObject.func_kind], BUILTIN_KIND_ON_TYPE
@@ -1841,7 +1961,7 @@ DEF_FUNC methods_init
     call obj_decref
 
     ; __init__, __str__ and __repr__ so the base type is introspectable
-    ADD_FN mn___init__, object_method_init
+    ADD_FN_KW mn___init__, object_method_init
 
     ADD_FN_N mn___str__, object_method_str, 1, 1
     ADD_FN_N mn___repr__, object_method_repr, 1, 1
@@ -1970,7 +2090,7 @@ DEF_FUNC methods_init
     extern type_method_new
     lea rdi, [rel type_method_new]
     lea rsi, [rel mn___new__]
-    call builtin_func_new
+    call builtin_func_new_kw
     push rax
     mov edi, PyStaticMethodObject_size
     lea rsi, [rel staticmethod_type]
@@ -1994,14 +2114,14 @@ DEF_FUNC methods_init
     call obj_decref
 
     extern type_method_init
-    ADD_FN mn___init__, type_method_init
+    ADD_FN_KW mn___init__, type_method_init
 
     ; The three the metaclass protocol is asked BY NAME: types.prepare_class
     ; calls __prepare__, and a metaclass that ends in
     ; `super().__instancecheck__(obj)` -- ABCMeta's does -- needs type's to
     ; exist and to be the plain check.
     extern type_method_prepare
-    ADD_CLASSMETHOD mn___prepare__, type_method_prepare
+    ADD_CLASSMETHOD_KW mn___prepare__, type_method_prepare
     extern type_method_instancecheck
     ADD_FN_N mn___instancecheck__, type_method_instancecheck, 2, 2
     extern type_method_subclasscheck

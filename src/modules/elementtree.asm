@@ -1889,7 +1889,8 @@ DEF_FUNC elementtree_module_create, EMC_FRAME
     lea rdx, [rel et_element_m_init]
     mov ecx, 2
     mov r8, -1
-    call add_method_to_dict_checked
+    extern add_method_to_dict_checked_kw
+    call add_method_to_dict_checked_kw
 
     ; Dunder methods (needed for subclass slot inheritance, e.g. sequence iter)
     mov rdi, rbx
@@ -2039,7 +2040,8 @@ DEF_FUNC elementtree_module_create, EMC_FRAME
     ; SubElement (with __module__ = "_elementtree")
     lea rdi, [rel et_subelement_fn]
     lea rsi, [rel et_n_SubElement]
-    call builtin_func_new
+    extern builtin_func_new_kw
+    call builtin_func_new_kw
     mov [rbp - EMC_VAL], rax
     mov rcx, [rbp - EMC_MODN]
     INCREF rcx

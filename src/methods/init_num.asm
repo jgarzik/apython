@@ -169,10 +169,11 @@ DEF_FUNC init_num_types, 8       ; + 1 push = 16, 16-aligned
     ADD_FN_NK mn_to_bytes, int_method_to_bytes, 1, 3
 
 
-    ; Add from_bytes as classmethod
+    ; Add from_bytes as classmethod (accepts byteorder=, signed= kwargs)
     lea rdi, [rel int_classmethod_from_bytes]
     lea rsi, [rel mn_from_bytes]
-    call builtin_func_new
+    extern builtin_func_new_kw
+    call builtin_func_new_kw
     push rax                    ; save builtin_func
 
     ; Wrap in PyClassMethodObject (GC-tracked)

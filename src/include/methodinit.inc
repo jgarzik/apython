@@ -37,6 +37,14 @@
     call dict_add_builtin_func
 %endmacro
 
+%macro ADD_FN_KW 2
+    mov rdi, rbx
+    lea rsi, [rel %1]
+    lea rdx, [rel %2]
+    extern dict_add_builtin_func_kw
+    call dict_add_builtin_func_kw
+%endmacro
+
 ;; ADD_FN_D slot, name, func -- the same, for the few blocks whose dict is in a
 ;; frame slot rather than in rbx.
 %macro ADD_FN_D 3
@@ -72,18 +80,55 @@
 %define BUILTIN_MAX_KW(n) (-((n) + 2))
 
 %macro ADD_FN_NK 4
-    ; Same as ADD_FN_N but encodes max_args as -(max + 2) so keywords are
-    ; accepted while the upper positional bound %4 is still enforced.
+    ; Same as ADD_FN_N but opts into keyword arguments (BF_KWARGS).
+    ; Pass %4 == -1 for unlimited positional args + kwargs.
     mov rdi, rbx
     lea rsi, [rel %1]
     lea rdx, [rel %2]
     mov rcx, %3
+%if (%4) == -1
+    mov r8, -1
+    extern add_method_to_dict_checked_kw
+    call add_method_to_dict_checked_kw
+%else
     mov r8, BUILTIN_MAX_KW(%4)
     call add_method_to_dict_checked
+%endif
 %endmacro
 
 %macro ADD_CLASSMETHOD 2
     ADD_CLASSMETHOD_N %1, %2, 0, -1
+%endmacro
+
+%macro ADD_CLASSMETHOD_KW 2
+    lea rdi, [rel %2]
+    lea rsi, [rel %1]
+    extern builtin_func_new_kw
+    call builtin_func_new_kw
+    push rax
+    extern classmethod_descriptor_type
+    mov edi, PyClassMethodObject_size
+    lea rsi, [rel classmethod_descriptor_type]
+    call gc_alloc
+    pop rcx
+    mov [rax + PyClassMethodObject.cm_callable], rcx
+    mov qword [rax + PyClassMethodObject.cm_dict], 0
+    push rax
+    mov rdi, rax
+    call gc_track
+    pop rax
+    push rax
+    lea rdi, [rel %1]
+    call str_intern_cstr
+    push rax
+    mov rdi, rbx
+    mov rsi, rax
+    mov rdx, [rsp + 8]
+    call dict_set_str
+    pop rdi
+    call obj_decref
+    pop rdi
+    call obj_decref
 %endmacro
 
 %macro ADD_CLASSMETHOD_N 4

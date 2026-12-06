@@ -3343,8 +3343,8 @@ DEF_FUNC math_module_create, MMC_FRAME
     MODULE_ADD_FUNC math_sqrt,      mm_n_sqrt
     MODULE_ADD_FUNC math_perm,      mm_n_perm
     MODULE_ADD_FUNC math_ulp,       mm_n_ulp
-    MODULE_ADD_FUNC math_prod,      mm_n_prod
-    MODULE_ADD_FUNC math_isclose,   mm_n_isclose
+    MODULE_ADD_FUNC_KW math_prod,      mm_n_prod
+    MODULE_ADD_FUNC_KW math_isclose,   mm_n_isclose
     MODULE_ADD_FUNC math_dist,      mm_n_dist
     MODULE_ADD_FUNC math_exp,       mm_n_exp
     MODULE_ADD_FUNC math_expm1,     mm_n_expm1
@@ -3374,7 +3374,7 @@ DEF_FUNC math_module_create, MMC_FRAME
     MODULE_ADD_FUNC math_copysign,  mm_n_copysign
     MODULE_ADD_FUNC math_fmod,      mm_n_fmod
     MODULE_ADD_FUNC math_remainder, mm_n_remainder
-    MODULE_ADD_FUNC math_nextafter, mm_n_nextafter
+    MODULE_ADD_FUNC_KW math_nextafter, mm_n_nextafter
     MODULE_ADD_FUNC math_isnan,     mm_n_isnan
     MODULE_ADD_FUNC math_isinf,     mm_n_isinf
     MODULE_ADD_FUNC math_isfinite,  mm_n_isfinite

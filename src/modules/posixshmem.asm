@@ -348,8 +348,8 @@ DEF_FUNC posixshmem_module_create, PSM_FRAME
     jz .fail
     mov r12, rax
 
-    MODULE_ADD_FUNC psh_shm_open,   psh_n_shm_open
-    MODULE_ADD_FUNC psh_shm_unlink, psh_n_shm_unlink
+    MODULE_ADD_FUNC_KW psh_shm_open,   psh_n_shm_open
+    MODULE_ADD_FUNC_KW psh_shm_unlink, psh_n_shm_unlink
 
     lea rdi, [rel psh_n_module]
     call str_from_cstr_heap

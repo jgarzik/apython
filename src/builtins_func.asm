@@ -553,8 +553,8 @@ DEF_FUNC bound_builtin_new, 8          ; + 3 pushes = 32, 16-aligned
     call gc_alloc
     mov r13, rax
 
-    mov rax, [rbx + PyBuiltinObject.func_id]
-    mov [r13 + PyBuiltinObject.func_id], rax
+    mov rax, [rbx + PyBuiltinObject.func_flags]
+    mov [r13 + PyBuiltinObject.func_flags], rax
     mov rax, [rbx + PyBuiltinObject.func_name]
     mov [r13 + PyBuiltinObject.func_name], rax
     test rax, rax
@@ -609,7 +609,7 @@ DEF_FUNC builtin_pywrap_new, 8         ; + 3 pushes = 32, 16-aligned
     call gc_alloc
     mov r13, rax
 
-    mov qword [r13 + PyBuiltinObject.func_id], 0
+    mov qword [r13 + PyBuiltinObject.func_flags], 0
     mov qword [r13 + PyBuiltinObject.func_ptr], 0
     mov qword [r13 + PyBuiltinObject.min_args], 0
     mov qword [r13 + PyBuiltinObject.max_args], -1

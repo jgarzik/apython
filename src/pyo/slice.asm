@@ -1039,6 +1039,8 @@ DEF_SLICE_GETTER step
 DEF_FUNC slice_type_call, 8            ; 1 push, so rsp is 16-aligned
     push rbx
 
+    NO_KEYWORDS_RET "slice() takes no keyword arguments", .stc_done
+
     mov rbx, rsi               ; rbx = args ptr
 
     cmp rdx, 1

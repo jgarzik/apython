@@ -1080,6 +1080,14 @@ DEF_FUNC_LOCAL posixdir_cleanup, 8      ; + 1 push = 16, 16-aligned
     ret
 END_FUNC posixdir_cleanup
 
+%macro PD_ADD_FN_KW 2
+    mov rdi, rbx
+    lea rsi, [rel %1]
+    lea rdx, [rel %2]
+    extern dict_add_builtin_func_kw
+    call dict_add_builtin_func_kw
+%endmacro
+
 %macro PD_ADD_FN 2              ; %1 = the name symbol, %2 = the implementation
     mov rdi, rbx
     lea rsi, [rel %1]
@@ -1110,12 +1118,12 @@ DEF_FUNC posixdir_register, PDR_FRAME
     mov rbx, rax
     lea rcx, [rel direntry_type]
     mov [rcx + PyTypeObject.tp_dict], rax
-    PD_ADD_FN de_n_is_dir,     direntry_m_is_dir
-    PD_ADD_FN de_n_is_file,    direntry_m_is_file
+    PD_ADD_FN_KW de_n_is_dir,     direntry_m_is_dir
+    PD_ADD_FN_KW de_n_is_file,    direntry_m_is_file
     PD_ADD_FN de_n_is_symlink, direntry_m_is_symlink
-    PD_ADD_FN de_n_stat,       direntry_m_stat
+    PD_ADD_FN_KW de_n_stat,       direntry_m_stat
     PD_ADD_FN de_n_inode,      direntry_m_inode
-    PD_ADD_FN de_n_is_junction, direntry_m_is_junction
+    PD_ADD_FN_KW de_n_is_junction, direntry_m_is_junction
     PD_ADD_FN de_n_fspath,     direntry_m_fspath
     mov rdi, rbx
     extern add_class_getitem

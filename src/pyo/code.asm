@@ -1035,8 +1035,8 @@ DEF_FUNC_LOCAL _get_co_replace_builtin
     jnz .ret
     lea rdi, [rel code_method_replace]
     lea rsi, [rel cr_attr_replace]
-    extern builtin_func_new
-    call builtin_func_new
+    extern builtin_func_new_kw
+    call builtin_func_new_kw
     mov [rel _co_replace_cache], rax
 .ret:
     leave

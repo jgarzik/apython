@@ -494,7 +494,8 @@ DEF_FUNC opcode_module_create, OMC_FRAME
     ; stack_effect
     lea rdi, [rel opc_stack_effect_fn]
     lea rsi, [rel opc_n_stack_effect]
-    call builtin_func_new
+    extern builtin_func_new_kw
+    call builtin_func_new_kw
     mov [rbp - OMC_VAL], rax
     lea rdi, [rel opc_n_stack_effect]
     call str_from_cstr_heap

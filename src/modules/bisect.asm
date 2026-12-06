@@ -657,7 +657,11 @@ DEF_FUNC_LOCAL bs_add_fn, BAF_FRAME
     mov [rbp - BAF_DICT], rdi
     mov [rbp - BAF_NAME], rsi
     mov rdi, rdx
-    call builtin_func_new
+    extern builtin_func_new_kw
+    call builtin_func_new_kw
+    mov dword [rax + PyObject.ob_ref_local], REF_IMMORTAL_LOCAL
+    mov dword [rax + PyObject.ob_ref_shared], 0
+    mov dword [rax + PyObject.ob_tid], REF_TID_IMMORTAL
     mov [rbp - BAF_VAL], rax
     mov rdi, [rbp - BAF_NAME]
     call str_from_cstr_heap

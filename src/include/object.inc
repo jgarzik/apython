@@ -2061,11 +2061,11 @@ struc PyBuiltinObject
     .ob_tid:        resd 1
     .ob_mutex:      resd 1
     .ob_type:       resq 1
-    .func_id:     resq 1  ; +24: builtin function ID
+    .func_flags:  resq 1  ; +24: BF_* flags (BF_KWARGS = accepts keyword args)
     .func_name:   resq 1  ; +32: ptr to name string
     .func_ptr:    resq 1  ; +40: ptr to C implementation
     .min_args:    resq 1  ; +48: minimum nargs (including self), 0 = no check
-    .max_args:    resq 1  ; +56: >=0 max (no kwargs), -1 unlimited (kwargs ok), <=-2 max=(-v)-2 (kwargs ok)
+    .max_args:    resq 1  ; +56: >=0 max, -1 unlimited, <=-2 max=(-v)-2 (sets BF_KWARGS)
     ; The two below are what a repr needs and nothing else reads.  CPython
     ; has three distinct types here -- builtin_function_or_method,
     ; method_descriptor and wrapper_descriptor -- reprd three ways; this tree
@@ -2075,6 +2075,8 @@ struc PyBuiltinObject
     .func_module: resq 1  ; +80: module name str (owned) for non-builtins, or 0
     .func_self:   resq 1  ; +88: bound receiver Value (or wrapped PyFuncObject* for PYWRAP), or 0
 endstruc
+
+BF_KWARGS             equ 1
 
 BUILTIN_KIND_FUNCTION equ 0
 BUILTIN_KIND_METHOD   equ 1

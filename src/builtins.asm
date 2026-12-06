@@ -162,8 +162,8 @@ DEF_FUNC builtin_func_new, 8            ; 3 pushes, so rsp is 16-aligned
     call gc_alloc
     ; rax = new object (ob_ref_local=1, ob_tid and ob_type set by gc_alloc)
 
-    ; Fill builtin-specific fields
-    mov qword [rax + PyBuiltinObject.func_id], 0   ; not used for func_ptr dispatch
+    ; Fill builtin-specific fields (default-closed: func_flags = 0 rejects kwargs)
+    mov qword [rax + PyBuiltinObject.func_flags], 0
     mov [rax + PyBuiltinObject.func_name], r13
     mov [rax + PyBuiltinObject.func_ptr], rbx
     mov qword [rax + PyBuiltinObject.min_args], 0  ; 0 = no check
@@ -181,10 +181,25 @@ DEF_FUNC builtin_func_new, 8            ; 3 pushes, so rsp is 16-aligned
 END_FUNC builtin_func_new
 
 ;; ============================================================================
+;; builtin_func_new_kw(void *func_ptr, const char *name_cstr) -> PyBuiltinObject*
+;; Same as builtin_func_new, opting in to keyword arguments (BF_KWARGS).
+;; ============================================================================
+global builtin_func_new_kw
+DEF_FUNC builtin_func_new_kw
+    call builtin_func_new
+    mov qword [rax + PyBuiltinObject.func_flags], BF_KWARGS
+    leave
+    ret
+END_FUNC builtin_func_new_kw
+
+;; ============================================================================
 ;; builtin_func_new_checked(void *func_ptr, const char *name_cstr,
 ;;                          int64_t min_args, int64_t max_args) -> PyBuiltinObject*
 ;; Like builtin_func_new but sets arg count bounds for validation.
-;; rdx = min_args (including self), rcx = max_args (-1 = no max)
+;; rdx = min_args (including self), rcx = max_args:
+;;   >= 0 : positional max (rejects keywords)
+;;   -1   : unlimited positionals (rejects keywords unless BF_KWARGS set)
+;;   <= -2: positional max = (-max_args) - 2 (automatically sets BF_KWARGS)
 ;; ============================================================================
 DEF_FUNC builtin_func_new_checked
     push r14
@@ -194,6 +209,10 @@ DEF_FUNC builtin_func_new_checked
     call builtin_func_new
     mov [rax + PyBuiltinObject.min_args], r14
     mov [rax + PyBuiltinObject.max_args], r15
+    cmp r15, -2
+    jg .bfnc_done
+    mov qword [rax + PyBuiltinObject.func_flags], BF_KWARGS
+.bfnc_done:
     pop r15
     pop r14
     leave
@@ -267,12 +286,11 @@ DEF_FUNC_BARE builtin_func_call
     sub r8, [r9 + PyTupleObject.ob_size]
 
 .bfc_receiver_ok:
-    ; Reject keyword arguments if builtin doesn't accept them (max_args >= 0).
+    ; Default-closed: reject keyword arguments unless BF_KWARGS is set.
     test r9, r9
     jz .bfc_keywords_ok
-    mov rcx, [rdi + PyBuiltinObject.max_args]
-    test rcx, rcx
-    jl .bfc_keywords_ok    ; < 0: accepts keywords
+    test qword [rdi + PyBuiltinObject.func_flags], BF_KWARGS
+    jnz .bfc_keywords_ok
     extern set_builtin_no_kwargs
     jmp set_builtin_no_kwargs   ; tail-jump keeps rsp aligned; clears kw_names_pending
 .bfc_keywords_ok:
@@ -355,12 +373,11 @@ DEF_FUNC_BARE builtin_func_call
     jz .bfc_bound_npos
     sub r8, [rcx + PyTupleObject.ob_size]
 .bfc_bound_npos:
-    ; Reject keyword arguments if builtin doesn't accept them (max_args >= 0).
+    ; Default-closed: reject keyword arguments unless BF_KWARGS is set.
     test rcx, rcx
     jz .bfc_bound_keywords_ok
-    mov rcx, [rbx + PyBuiltinObject.max_args]
-    test rcx, rcx
-    jl .bfc_bound_keywords_ok    ; < 0: accepts keywords
+    test qword [rbx + PyBuiltinObject.func_flags], BF_KWARGS
+    jnz .bfc_bound_keywords_ok
     mov r12, rax                 ; remember new_args buffer for .bfc_bound_cleanup
     mov rdi, rbx
     call set_builtin_no_kwargs   ; clears kw_names_pending, sets TypeError, rax = 0
@@ -1635,6 +1652,8 @@ DEF_FUNC builtin_range, RNG_FRAME
     push r12
     push r13
 
+    NO_KEYWORDS_RET "range() takes no keyword arguments", .range_fail
+
     mov rbx, rdi               ; args
     mov r12, rsi               ; nargs
 
@@ -2411,28 +2430,20 @@ DEF_FUNC builtins_init, 8            ; 1 push, so rsp is 16-aligned
     lea rdx, [rel bi_builtins_name]
     call add_builtin_str
 
-    ; Create __build_class__ wrapper and store globally
+    ; Create immortal __build_class__ wrapper (accepts metaclass/kwargs)
     lea rdi, [rel builtin___build_class__]
     lea rsi, [rel bi_name_build_class]
-    call builtin_func_new
+    call builtin_func_new_kw
+    mov dword [rax + PyObject.ob_ref_local], REF_IMMORTAL_LOCAL
+    mov dword [rax + PyObject.ob_ref_shared], 0
+    mov dword [rax + PyObject.ob_tid], REF_TID_IMMORTAL
     mov [rel build_class_obj], rax
 
-    ; Register __build_class__ in builtins dict
+    ; Register all core builtin functions from declarative table
     mov rdi, rbx
-    lea rsi, [rel bi_name_build_class]
-    lea rdx, [rel builtin___build_class__]
-    call dict_add_builtin_func
-
-    ; Add builtins using helper
-    mov rdi, rbx
-    lea rsi, [rel bi_name_print]
-    lea rdx, [rel builtin_print]
-    call dict_add_builtin_func
-
-    mov rdi, rbx
-    lea rsi, [rel bi_name_len]
-    lea rdx, [rel builtin_len]
-    call dict_add_builtin_func
+    lea rsi, [rel builtins_func_table]
+    extern dict_add_builtin_table
+    call dict_add_builtin_table
 
     mov rdi, rbx
     lea rsi, [rel bi_name_range]
@@ -2446,21 +2457,6 @@ DEF_FUNC builtins_init, 8            ; 1 push, so rsp is 16-aligned
     lea rsi, [rel bi_name_type]
     lea rdx, [rel type_type]
     call add_exc_type_builtin
-
-    mov rdi, rbx
-    lea rsi, [rel bi_name_isinstance]
-    lea rdx, [rel builtin_isinstance]
-    call dict_add_builtin_func
-
-    mov rdi, rbx
-    lea rsi, [rel bi_name_issubclass]
-    lea rdx, [rel builtin_issubclass]
-    call dict_add_builtin_func
-
-    mov rdi, rbx
-    lea rsi, [rel bi_name_repr]
-    lea rdx, [rel builtin_repr]
-    call dict_add_builtin_func
 
     mov rdi, rbx
     lea rsi, [rel bi_name_float]
@@ -2490,19 +2486,7 @@ DEF_FUNC builtins_init, 8            ; 1 push, so rsp is 16-aligned
     lea rcx, [rel object_type_call]
     call add_builtin_type
 
-    ; Register new builtins (from builtins_extra.asm)
-    mov rdi, rbx
-    lea rsi, [rel bi_name_abs]
-    lea rdx, [rel builtin_abs]
-    call dict_add_builtin_func
-
-    mov rdi, rbx
-    lea rsi, [rel bi_name_divmod]
-    lea rdx, [rel builtin_divmod]
-    call dict_add_builtin_func
-
-    ; Register int as the int_type object (not a function wrapper)
-    ; so isinstance(42, int) works correctly
+    ; Register int and str as type objects so isinstance() works
     mov rdi, rbx
     lea rsi, [rel bi_name_int]
     lea rdx, [rel int_type]
@@ -2515,87 +2499,7 @@ DEF_FUNC builtins_init, 8            ; 1 push, so rsp is 16-aligned
     lea rcx, [rel str_type_call]
     call add_builtin_type
 
-    mov rdi, rbx
-    lea rsi, [rel bi_name_ord]
-    lea rdx, [rel builtin_ord]
-    call dict_add_builtin_func
-
-    mov rdi, rbx
-    lea rsi, [rel bi_name_chr]
-    lea rdx, [rel builtin_chr]
-    call dict_add_builtin_func
-
-    mov rdi, rbx
-    lea rsi, [rel bi_name_hex]
-    lea rdx, [rel builtin_hex]
-    call dict_add_builtin_func
-
-    mov rdi, rbx
-    lea rsi, [rel bi_name_id]
-    lea rdx, [rel builtin_id]
-    call dict_add_builtin_func
-
-    mov rdi, rbx
-    lea rsi, [rel bi_name_hash]
-    lea rdx, [rel builtin_hash_fn]
-    call dict_add_builtin_func
-
-    mov rdi, rbx
-    lea rsi, [rel bi_name_callable]
-    lea rdx, [rel builtin_callable]
-    call dict_add_builtin_func
-
-    mov rdi, rbx
-    lea rsi, [rel bi_name_iter]
-    lea rdx, [rel builtin_iter_fn]
-    call dict_add_builtin_func
-
-    mov rdi, rbx
-    lea rsi, [rel bi_name_next]
-    lea rdx, [rel builtin_next_fn]
-    call dict_add_builtin_func
-
-    mov rdi, rbx
-    lea rsi, [rel bi_name_any]
-    lea rdx, [rel builtin_any]
-    call dict_add_builtin_func
-
-    mov rdi, rbx
-    lea rsi, [rel bi_name_all]
-    lea rdx, [rel builtin_all]
-    call dict_add_builtin_func
-
-    mov rdi, rbx
-    lea rsi, [rel bi_name_sum]
-    lea rdx, [rel builtin_sum]
-    call dict_add_builtin_func
-
-    mov rdi, rbx
-    lea rsi, [rel bi_name_min]
-    lea rdx, [rel builtin_min]
-    call dict_add_builtin_func
-
-    mov rdi, rbx
-    lea rsi, [rel bi_name_max]
-    lea rdx, [rel builtin_max]
-    call dict_add_builtin_func
-
-    mov rdi, rbx
-    lea rsi, [rel bi_name_getattr]
-    lea rdx, [rel builtin_getattr]
-    call dict_add_builtin_func
-
-    mov rdi, rbx
-    lea rsi, [rel bi_name_hasattr]
-    lea rdx, [rel builtin_hasattr]
-    call dict_add_builtin_func
-
-    mov rdi, rbx
-    lea rsi, [rel bi_name_setattr]
-    lea rdx, [rel builtin_setattr]
-    call dict_add_builtin_func
-
-    ; Register iterator builtins (from itertools.asm)
+    ; Register iterator builtin types (from itertools.asm)
     extern enumerate_iter_type
     extern enumerate_type_call
     mov rdi, rbx
@@ -2635,31 +2539,6 @@ DEF_FUNC builtins_init, 8            ; 1 push, so rsp is 16-aligned
     lea rdx, [rel reversed_iter_type]
     lea rcx, [rel reversed_type_call]
     call add_builtin_type
-
-    mov rdi, rbx
-    lea rsi, [rel bi_name_sorted]
-    lea rdx, [rel builtin_sorted]
-    call dict_add_builtin_func
-
-    mov rdi, rbx
-    lea rsi, [rel bi_name_globals]
-    lea rdx, [rel builtin_globals]
-    call dict_add_builtin_func
-
-    mov rdi, rbx
-    lea rsi, [rel bi_name_locals]
-    lea rdx, [rel builtin_locals]
-    call dict_add_builtin_func
-
-    mov rdi, rbx
-    lea rsi, [rel bi_name_dir]
-    lea rdx, [rel builtin_dir]
-    call dict_add_builtin_func
-
-    mov rdi, rbx
-    lea rsi, [rel bi_name_breakpoint]
-    lea rdx, [rel builtin_breakpoint]
-    call dict_add_builtin_func
 
     ; Register super type as builtin (LOAD_SUPER_ATTR needs it loadable)
     mov rdi, rbx
@@ -3142,118 +3021,6 @@ DEF_FUNC builtins_init, 8            ; 1 push, so rsp is 16-aligned
     lea rcx, [rel memoryview_type_call]
     call add_builtin_type
 
-    ; eval
-    mov rdi, rbx
-    lea rsi, [rel bi_name_eval]
-    extern builtin_eval_fn
-    lea rdx, [rel builtin_eval_fn]
-    call dict_add_builtin_func
-
-    ; compile
-    mov rdi, rbx
-    lea rsi, [rel bi_name_compile]
-    extern builtin_compile_fn
-    lea rdx, [rel builtin_compile_fn]
-    call dict_add_builtin_func
-
-    ; exec
-    mov rdi, rbx
-    lea rsi, [rel bi_name_exec]
-    extern builtin_exec_fn
-    lea rdx, [rel builtin_exec_fn]
-    call dict_add_builtin_func
-
-    ; round
-    mov rdi, rbx
-    lea rsi, [rel bi_name_round]
-    extern builtin_round_fn
-    lea rdx, [rel builtin_round_fn]
-    call dict_add_builtin_func
-
-    ; pow
-    mov rdi, rbx
-    lea rsi, [rel bi_name_pow]
-    extern builtin_pow_fn
-    lea rdx, [rel builtin_pow_fn]
-    call dict_add_builtin_func
-
-    ; input
-    mov rdi, rbx
-    lea rsi, [rel bi_name_input]
-    extern builtin_input_fn
-    lea rdx, [rel builtin_input_fn]
-    call dict_add_builtin_func
-
-    ; open
-    mov rdi, rbx
-    lea rsi, [rel bi_name_open]
-    extern builtin_open_fn
-    lea rdx, [rel builtin_open_fn]
-    call dict_add_builtin_func
-
-    ; bin
-    mov rdi, rbx
-    lea rsi, [rel bi_name_bin]
-    extern builtin_bin
-    lea rdx, [rel builtin_bin]
-    call dict_add_builtin_func
-
-    ; oct
-    mov rdi, rbx
-    lea rsi, [rel bi_name_oct]
-    extern builtin_oct
-    lea rdx, [rel builtin_oct]
-    call dict_add_builtin_func
-
-    ; ascii
-    mov rdi, rbx
-    lea rsi, [rel bi_name_ascii]
-    extern builtin_ascii_fn
-    lea rdx, [rel builtin_ascii_fn]
-    call dict_add_builtin_func
-
-    ; format
-    mov rdi, rbx
-    lea rsi, [rel bi_name_format]
-    extern builtin_format_fn
-    lea rdx, [rel builtin_format_fn]
-    call dict_add_builtin_func
-
-    ; vars
-    mov rdi, rbx
-    lea rsi, [rel bi_name_vars]
-    extern builtin_vars_fn
-    lea rdx, [rel builtin_vars_fn]
-    call dict_add_builtin_func
-
-    ; delattr
-    mov rdi, rbx
-    lea rsi, [rel bi_name_delattr]
-    extern builtin_delattr_fn
-    lea rdx, [rel builtin_delattr_fn]
-    call dict_add_builtin_func
-
-    ; aiter
-    mov rdi, rbx
-    lea rsi, [rel bi_name_aiter]
-    extern builtin_aiter_fn
-    lea rdx, [rel builtin_aiter_fn]
-    call dict_add_builtin_func
-
-    ; anext
-    mov rdi, rbx
-    lea rsi, [rel bi_name_anext]
-    extern builtin_anext_fn
-    lea rdx, [rel builtin_anext_fn]
-    call dict_add_builtin_func
-
-    ; __import__
-    mov rdi, rbx
-    lea rsi, [rel bi_name___import__]
-    extern builtin_import_fn
-    lea rdx, [rel builtin_import_fn]
-    call dict_add_builtin_func
-
     ; slice
     mov rdi, rbx
     lea rsi, [rel bi_name_slice]
@@ -3478,5 +3245,72 @@ bi_name_slice:             db "slice", 0
 bi_name_frozenset:         db "frozenset", 0
 
 section .data
+
+extern builtin_eval_fn
+extern builtin_compile_fn
+extern builtin_exec_fn
+extern builtin_round_fn
+extern builtin_pow_fn
+extern builtin_input_fn
+extern builtin_open_fn
+extern builtin_bin
+extern builtin_oct
+extern builtin_ascii_fn
+extern builtin_format_fn
+extern builtin_vars_fn
+extern builtin_delattr_fn
+extern builtin_aiter_fn
+extern builtin_anext_fn
+extern builtin_import_fn
+
+; Declarative builtin function table: {name_cstr, func_ptr, flags}, NULL-terminated.
+align 8
+builtins_func_table:
+    dq bi_name_build_class, builtin___build_class__, BF_KWARGS
+    dq bi_name_print,       builtin_print,           BF_KWARGS
+    dq bi_name_len,         builtin_len,             0
+    dq bi_name_isinstance,  builtin_isinstance,      0
+    dq bi_name_issubclass,  builtin_issubclass,      0
+    dq bi_name_repr,        builtin_repr,            0
+    dq bi_name_abs,         builtin_abs,             0
+    dq bi_name_divmod,      builtin_divmod,          0
+    dq bi_name_ord,         builtin_ord,             0
+    dq bi_name_chr,         builtin_chr,             0
+    dq bi_name_hex,         builtin_hex,             0
+    dq bi_name_id,          builtin_id,              0
+    dq bi_name_hash,        builtin_hash_fn,         0
+    dq bi_name_callable,    builtin_callable,        0
+    dq bi_name_iter,        builtin_iter_fn,         0
+    dq bi_name_next,        builtin_next_fn,         0
+    dq bi_name_any,         builtin_any,             0
+    dq bi_name_all,         builtin_all,             0
+    dq bi_name_sum,         builtin_sum,             BF_KWARGS
+    dq bi_name_min,         builtin_min,             BF_KWARGS
+    dq bi_name_max,         builtin_max,             BF_KWARGS
+    dq bi_name_getattr,     builtin_getattr,         0
+    dq bi_name_hasattr,     builtin_hasattr,         0
+    dq bi_name_setattr,     builtin_setattr,         0
+    dq bi_name_sorted,      builtin_sorted,          BF_KWARGS
+    dq bi_name_globals,     builtin_globals,         0
+    dq bi_name_locals,      builtin_locals,          0
+    dq bi_name_dir,         builtin_dir,             0
+    dq bi_name_breakpoint,  builtin_breakpoint,      BF_KWARGS
+    dq bi_name_eval,        builtin_eval_fn,         0
+    dq bi_name_compile,     builtin_compile_fn,      BF_KWARGS
+    dq bi_name_exec,        builtin_exec_fn,         BF_KWARGS
+    dq bi_name_round,       builtin_round_fn,        BF_KWARGS
+    dq bi_name_pow,         builtin_pow_fn,          BF_KWARGS
+    dq bi_name_input,       builtin_input_fn,        0
+    dq bi_name_open,        builtin_open_fn,         BF_KWARGS
+    dq bi_name_bin,         builtin_bin,             0
+    dq bi_name_oct,         builtin_oct,             0
+    dq bi_name_ascii,       builtin_ascii_fn,        0
+    dq bi_name_format,      builtin_format_fn,       0
+    dq bi_name_vars,        builtin_vars_fn,         0
+    dq bi_name_delattr,     builtin_delattr_fn,      0
+    dq bi_name_aiter,       builtin_aiter_fn,        0
+    dq bi_name_anext,       builtin_anext_fn,        0
+    dq bi_name___import__,  builtin_import_fn,       BF_KWARGS
+    dq 0, 0, 0
 
 %include "builtins_types.inc"

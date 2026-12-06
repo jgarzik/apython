@@ -2108,7 +2108,8 @@ EIM_FRAME equ 40            ; + 1 push = 48, 16-aligned
     mov [rbp - EIM_KEY], rax
     lea rdi, [rel %1]
     CSTRING rsi, %2
-    call builtin_func_new
+    extern builtin_func_new_kw
+    call builtin_func_new_kw
     mov [rbp - EIM_FN], rax
     sub rsp, 16
     mov [rsp], rax
@@ -2135,13 +2136,33 @@ EIM_FRAME equ 40            ; + 1 push = 48, 16-aligned
     call obj_decref
 %endmacro
 
+%macro EXC_ADD_METHOD_KW 2
+    CSTRING rdi, %2
+    call str_from_cstr_heap
+    mov [rbp - EIM_KEY], rax
+    lea rdi, [rel %1]
+    CSTRING rsi, %2
+    extern builtin_func_new_kw
+    call builtin_func_new_kw
+    mov [rbp - EIM_FN], rax
+    mov rdi, rbx
+    mov rsi, [rbp - EIM_KEY]
+    mov rdx, rax
+    call dict_set
+    mov rdi, [rbp - EIM_FN]
+    call obj_decref
+    mov rdi, [rbp - EIM_KEY]
+    call obj_decref
+%endmacro
+
 %macro EXC_ADD_METHOD 2
     CSTRING rdi, %2
     call str_from_cstr_heap
     mov [rbp - EIM_KEY], rax
     lea rdi, [rel %1]
     CSTRING rsi, %2
-    call builtin_func_new
+    extern builtin_func_new_kw
+    call builtin_func_new_kw
     mov [rbp - EIM_FN], rax
     mov rdi, rbx
     mov rsi, [rbp - EIM_KEY]
@@ -2248,7 +2269,7 @@ DEF_FUNC exc_install_methods, EIM_FRAME
     mov [rel exc_BaseException_type + PyTypeObject.tp_dict], rbx
 
     extern builtin_func_new
-    EXC_ADD_METHOD exc_method_init, "__init__"
+    EXC_ADD_METHOD_KW exc_method_init, "__init__"
     EXC_ADD_METHOD exc_method_with_traceback, "with_traceback"
     EXC_ADD_METHOD exc_method_add_note, "add_note"
     EXC_ADD_METHOD exc_method_reduce, "__reduce__"
@@ -2278,7 +2299,7 @@ DEF_FUNC exc_install_methods, EIM_FRAME
     extern oserror_reduce
     extern oserror_method_init, oserror_method_new
     EXC_ADD_METHOD oserror_reduce, "__reduce__"
-    EXC_ADD_METHOD oserror_method_init, "__init__"
+    EXC_ADD_METHOD_KW oserror_method_init, "__init__"
     lea rdi, [rel exc_OSError_type]
     call type_stamp_methods
     EXC_ADD_STATIC oserror_method_new, "__new__"
@@ -2295,7 +2316,7 @@ DEF_FUNC exc_install_methods, EIM_FRAME
     jz .eim_out
     mov rbx, rax
     mov [rel exc_ImportError_type + PyTypeObject.tp_dict], rbx
-    EXC_ADD_METHOD exc_kw_method_init, "__init__"
+    EXC_ADD_METHOD_KW exc_kw_method_init, "__init__"
     lea rdi, [rel exc_ImportError_type]
     call type_stamp_methods
 
@@ -2304,7 +2325,7 @@ DEF_FUNC exc_install_methods, EIM_FRAME
     jz .eim_out
     mov rbx, rax
     mov [rel exc_AttributeError_type + PyTypeObject.tp_dict], rbx
-    EXC_ADD_METHOD exc_kw_method_init, "__init__"
+    EXC_ADD_METHOD_KW exc_kw_method_init, "__init__"
     lea rdi, [rel exc_AttributeError_type]
     call type_stamp_methods
 
@@ -2313,7 +2334,7 @@ DEF_FUNC exc_install_methods, EIM_FRAME
     jz .eim_out
     mov rbx, rax
     mov [rel exc_NameError_type + PyTypeObject.tp_dict], rbx
-    EXC_ADD_METHOD exc_kw_method_init, "__init__"
+    EXC_ADD_METHOD_KW exc_kw_method_init, "__init__"
     lea rdi, [rel exc_NameError_type]
     call type_stamp_methods
 .eim_out:

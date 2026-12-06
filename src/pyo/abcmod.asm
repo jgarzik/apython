@@ -1610,9 +1610,9 @@ DEF_FUNC abc_module_create, ABC_FRAME
     MODULE_ADD_FUNC abc_register_func,        abcm_abc_register
     MODULE_ADD_FUNC abc_instancecheck_func,   abcm_abc_instancecheck
     MODULE_ADD_FUNC abc_subclasscheck_func,   abcm_abc_subclasscheck
-    MODULE_ADD_FUNC abc_get_dump_func,        abcm_get_dump
-    MODULE_ADD_FUNC abc_reset_registry_func,  abcm_reset_registry
-    MODULE_ADD_FUNC abc_reset_caches_func,    abcm_reset_caches
+    MODULE_ADD_FUNC_KW abc_get_dump_func,        abcm_get_dump
+    MODULE_ADD_FUNC_KW abc_reset_registry_func,  abcm_reset_registry
+    MODULE_ADD_FUNC_KW abc_reset_caches_func,    abcm_reset_caches
 
     lea rdi, [rel abcm_name]
     call str_from_cstr_heap

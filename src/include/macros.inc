@@ -849,7 +849,9 @@
     jne %1
 %endmacro
 
-; Build a builtin function and store it in a module dict (r12) under its own name.
+; Build an immortal builtin function and store it in a module dict (r12) under
+; its own name.  Default-closed: rejects keyword arguments unless registered
+; via MODULE_ADD_FUNC_KW.
 ;
 ;   MODULE_ADD_FUNC impl_symbol, name_cstr_symbol
 ;
@@ -858,15 +860,46 @@
     lea rdi, [rel %1]
     lea rsi, [rel %2]
     call builtin_func_new
+    mov dword [rax + PyObject.ob_ref_local], REF_IMMORTAL_LOCAL
+    mov dword [rax + PyObject.ob_ref_shared], 0
+    mov dword [rax + PyObject.ob_tid], REF_TID_IMMORTAL
     mov [rsp + 8], rax
     lea rdi, [rel %2]
-    call str_from_cstr_heap
+    extern str_intern_cstr
+    call str_intern_cstr
     mov [rsp], rax
     mov rdi, r12
     mov rsi, rax
     mov rdx, [rsp + 8]
     extern dict_set_str
     call dict_set_str           ; a module's own dict, before it is published
+    mov rdi, [rsp]
+    call obj_decref
+    mov rdi, [rsp + 8]
+    call obj_decref
+    add rsp, 16
+%endmacro
+
+; Same as MODULE_ADD_FUNC, opting the function into keyword arguments (BF_KWARGS).
+%macro MODULE_ADD_FUNC_KW 2     ; %1 = implementation, %2 = NUL-terminated name
+    sub rsp, 16
+    lea rdi, [rel %1]
+    lea rsi, [rel %2]
+    call builtin_func_new
+    mov qword [rax + PyBuiltinObject.func_flags], BF_KWARGS
+    mov dword [rax + PyObject.ob_ref_local], REF_IMMORTAL_LOCAL
+    mov dword [rax + PyObject.ob_ref_shared], 0
+    mov dword [rax + PyObject.ob_tid], REF_TID_IMMORTAL
+    mov [rsp + 8], rax
+    lea rdi, [rel %2]
+    extern str_intern_cstr
+    call str_intern_cstr
+    mov [rsp], rax
+    mov rdi, r12
+    mov rsi, rax
+    mov rdx, [rsp + 8]
+    extern dict_set_str
+    call dict_set_str
     mov rdi, [rsp]
     call obj_decref
     mov rdi, [rsp + 8]

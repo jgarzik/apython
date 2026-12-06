@@ -1997,7 +1997,8 @@ DEF_FUNC functools_module_create, FMC_FRAME
     ; cmp_to_key
     lea rdi, [rel ft_cmp_to_key_fn]
     lea rsi, [rel ft_n_cmp_to_key]
-    call builtin_func_new
+    extern builtin_func_new_kw
+    call builtin_func_new_kw
     mov [rbp - FMC_VAL], rax
     lea rdi, [rel ft_n_cmp_to_key]
     call str_from_cstr_heap

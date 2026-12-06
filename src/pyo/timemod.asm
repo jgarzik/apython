@@ -84,6 +84,9 @@ extern daylight
     lea rdi, [rel %1]
     lea rsi, [rel %2]
     call builtin_func_new
+    mov dword [rax + PyObject.ob_ref_local], REF_IMMORTAL_LOCAL
+    mov dword [rax + PyObject.ob_ref_shared], 0
+    mov dword [rax + PyObject.ob_tid], REF_TID_IMMORTAL
     push rax
     lea rdi, [rel %2]
     call str_from_cstr_heap

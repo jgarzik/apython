@@ -3279,6 +3279,14 @@ DEF_FUNC iobase_exit_fn
     ret
 END_FUNC iobase_exit_fn
 
+%macro IO_METHOD_KW 2
+    mov rdi, rbx
+    lea rsi, [rel %1]
+    lea rdx, [rel %2]
+    extern dict_add_builtin_func_kw
+    call dict_add_builtin_func_kw
+%endmacro
+
 %macro IO_METHOD 2              ; %1 = name symbol, %2 = implementation
     mov rdi, rbx
     lea rsi, [rel %1]
@@ -3358,7 +3366,7 @@ DEF_FUNC_LOCAL io_make_fileio, MFI_FRAME
     mov rbx, rax
     mov [rbp - MFI_NS], rax
 
-    IO_METHOD im_n_init,     fileio_init_fn
+    IO_METHOD_KW im_n_init,  fileio_init_fn
     IO_METHOD im_n_read,     fileio_read_fn
     IO_METHOD im_n_readall,  fileio_readall_fn
     IO_METHOD im_n_readinto, fileio_readinto_fn

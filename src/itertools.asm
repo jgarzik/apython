@@ -1039,7 +1039,7 @@ DEF_FUNC builtin_zip, ZP_FRAME
     pop rcx
     pop rax
     test r10d, r10d
-    jnz .zip_kw_next
+    jnz .zip_bad_kw
 
     ; Extract strict value: compare against bool_true
     mov rdi, [rbp - ZP_ARGS]
@@ -1053,6 +1053,17 @@ DEF_FUNC builtin_zip, ZP_FRAME
 .zip_kw_next:
     inc r9
     jmp .zip_kw_loop
+
+.zip_bad_kw:
+    mov qword [gs:ThreadState.kw_names_pending], 0
+    SET_EXC exc_TypeError_type, "zip() got an unexpected keyword argument"
+    xor eax, eax
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
 
 .zip_kw_done:
     mov qword [gs:ThreadState.kw_names_pending], 0
@@ -1406,6 +1417,8 @@ DEF_FUNC builtin_map
     push r13
     push r14
 
+    NO_KEYWORDS_RET "map() takes no keyword arguments", .map_fail
+
     mov rbx, rdi            ; args
     mov r12, rsi            ; nargs
 
@@ -1680,6 +1693,8 @@ DEF_FUNC builtin_filter, 8            ; 3 pushes, so rsp is 16-aligned
     push r12
     push r13
 
+    NO_KEYWORDS_RET "filter() takes no keyword arguments", .filter_fail
+
     mov rbx, rdi            ; args
     mov r12, rsi            ; nargs
 
@@ -1887,6 +1902,8 @@ DEF_FUNC builtin_reversed, 8            ; 3 pushes, so rsp is 16-aligned
     push rbx
     push r12
     push r13
+
+    NO_KEYWORDS_RET "reversed() takes no keyword arguments", .rev_fail
 
     mov rbx, rdi            ; args
     mov r12, rsi            ; nargs
