@@ -499,6 +499,7 @@ test_import_star_all
 test_import_submodule_binding
 test_import_sys
 test_import_unified
+test_importlib_marshal_builtin
 test_index_arguments
 test_index_wide
 test_inheritance

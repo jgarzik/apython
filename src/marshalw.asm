@@ -82,6 +82,7 @@ extern exc_TypeError_type
 extern set_exception
 extern __gmpz_sizeinbase
 extern __gmpz_getlimbn
+extern code_despecialize_buf
 
 section .bss
 ;; The output.  One buffer for the whole dump, grown by doubling; a nested
@@ -1202,7 +1203,8 @@ END_FUNC mw_write_set_sorted
 ;; at the end of the object, with co_code_len saying how much -- so it is
 ;; written as a bytes object built for the purpose rather than passed along.
 ;; ============================================================================
-MCF_TMP   equ 8
+MCF_BUF   equ 8
+MCF_LEN   equ 16
 MCF_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 DEF_FUNC_LOCAL mw_code_fields, MCF_FRAME
     mov edi, [rbx + PyCodeObject.co_argcount]
@@ -1231,10 +1233,28 @@ DEF_FUNC_LOCAL mw_code_fields, MCF_FRAME
     mov edi, MARSHAL_TYPE_STRING
     call mw_byte
     movsxd rdi, dword [rbx + PyCodeObject.co_code_len]
+    mov [rbp - MCF_LEN], rdi
     call mw_long
-    lea rdi, [rbx + PyCodeObject.co_code]
-    movsxd rsi, dword [rbx + PyCodeObject.co_code_len]
+    mov rdi, [rbp - MCF_LEN]
+    test rdi, rdi
+    jle .mcf_code_done
+    ; Copy and despecialize co_code so quickened opcodes and inline-cache
+    ; pointers never leak into marshaled bytecode.
+    call ap_malloc
+    mov [rbp - MCF_BUF], rax
+    mov rdi, rax
+    lea rsi, [rbx + PyCodeObject.co_code]
+    mov rdx, [rbp - MCF_LEN]
+    call ap_memcpy
+    mov rdi, [rbp - MCF_BUF]
+    mov rsi, [rbp - MCF_LEN]
+    call code_despecialize_buf
+    mov rdi, [rbp - MCF_BUF]
+    mov rsi, [rbp - MCF_LEN]
     call mw_bytes
+    mov rdi, [rbp - MCF_BUF]
+    call ap_free
+.mcf_code_done:
 
     mov rdi, [rbx + PyCodeObject.co_consts]
     call mw_object
