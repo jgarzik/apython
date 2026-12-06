@@ -659,8 +659,7 @@ section .text
 GBC_FN    equ 8
 GBC_ARGS  equ 56                ; six words, rdi lowest
 GBC_FRAME equ 64                ; + 0 pushes = 64, 16-aligned
-global rt_blocking_call
-rt_blocking_call:
+DEF_FUNC_BARE rt_blocking_call
     cmp byte [rel rt_threaded], 0
     je .gbc_direct
     cmp qword [rel rt_finalizing], 0
@@ -696,4 +695,4 @@ rt_blocking_call:
     ret
 .gbc_direct:
     jmp rax
-.end:
+END_FUNC rt_blocking_call
