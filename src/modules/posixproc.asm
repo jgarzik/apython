@@ -578,6 +578,11 @@ DEF_FUNC posix_execv, PXV_FRAME
     lea rsi, [rbp - PXV_VEC]
     call pxv_string_vector
     ERR_NULL .pxv_fail
+    mov rax, [rbp - PXV_VEC]
+    test rax, rax
+    jz .pxv_empty_args
+    cmp byte [rax], 0
+    je .pxv_empty_arg0
 
     ; The environment: the caller's when there is one, this process's when
     ; there is not.  Accept plain dicts, lists/tuples of "K=V", AND arbitrary
@@ -673,7 +678,43 @@ DEF_FUNC posix_execv, PXV_FRAME
     ret
 .pxv_argerr:
     PM_MISSING "execv", "args", 2, .pxv_fail
+.pxv_empty_args:
+    FAIL exc_ValueError_type, "execv() arg 2 must not be empty", .pxv_fail
+.pxv_empty_arg0:
+    FAIL exc_ValueError_type, "execv() arg 2 first element cannot be empty", .pxv_fail
 END_FUNC posix_execv
+
+;; pxv_str_or_bytes_data(rdi = Value) -> rax = cstr ptr (0 if not str/bytes), rdx = byte len
+DEF_FUNC_BARE pxv_str_or_bytes_data
+    V_TEST_PTR rdi, rax
+    ja .psbd_no
+    test rdi, rdi
+    jz .psbd_no
+    mov rax, [rdi + PyObject.ob_type]
+    lea rcx, [rel str_type]
+    cmp rax, rcx
+    je .psbd_str
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jnz .psbd_str
+    extern bytes_type
+    lea rcx, [rel bytes_type]
+    cmp rax, rcx
+    je .psbd_bytes
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
+    jnz .psbd_bytes
+.psbd_no:
+    xor eax, eax
+    xor edx, edx
+    ret
+.psbd_str:
+    mov rdx, [rdi + PyStrObject.ob_size]
+    lea rax, [rdi + PyStrObject.data]
+    ret
+.psbd_bytes:
+    mov rdx, [rdi + PyBytesObject.ob_size]
+    lea rax, [rdi + PyBytesObject.data]
+    ret
+END_FUNC pxv_str_or_bytes_data
 
 ;; ============================================================================
 ;; pxv_string_vector(rdi = a list or tuple of str, rsi = where to build it)
@@ -715,24 +756,18 @@ DEF_FUNC_LOCAL pxv_string_vector, 40    ; + 1 push = 48, 16-aligned
     mov rax, [rbp - PSV_SEQ]
     mov rax, [rax + PyTupleObject.ob_item]
     mov rdi, [rax + r10*8]
-    V_TEST_PTR rdi, rcx
-    ja .psv_seqerr
-    mov rcx, [rdi + PyObject.ob_type]
-    lea rdx, [rel str_type]
-    cmp rcx, rdx
-    jne .psv_seqerr
-    ; An embedded NUL would truncate this argument where the exec'd program
-    ; reads it, and nothing downstream could tell.  Refused, as CPython does.
+    call pxv_str_or_bytes_data
+    test rax, rax
+    jz .psv_seqerr
     push r10
-    push rdi                            ; twice, to keep rsp 16-byte aligned
-    mov rsi, [rdi + PyStrObject.ob_size]
-    add rdi, PyStrObject.data
+    push rax
+    mov rdi, rax
+    mov rsi, rdx
     call posix_embedded_nul
     pop rdi
     pop r10
     test eax, eax
     jnz .psv_nul
-    add rdi, PyStrObject.data
     mov rax, [rbp - PSV_OUT]
     mov [rax + r10*8], rdi
     inc r10
@@ -830,49 +865,53 @@ DEF_FUNC_LOCAL pxv_env_vector, PEV_FRAME
     jz .pev_next                        ; empty, or a tombstone
     mov rsi, [rax + rdx + DictEntry.value]
 
-    V_TEST_PTR rdi, rcx
-    ja .pev_unlock_bad
-    mov rcx, [rdi + PyObject.ob_type]
-    lea rax, [rel str_type]
-    cmp rcx, rax
-    jne .pev_unlock_bad
-    V_TEST_PTR rsi, rcx
-    ja .pev_unlock_bad
-    mov rcx, [rsi + PyObject.ob_type]
-    cmp rcx, rax
-    jne .pev_unlock_bad
+    push rsi
+    sub rsp, 8
+    call pxv_str_or_bytes_data
+    test rax, rax
+    jz .pev_unlock_bad_pop2
+    mov r8, rax                         ; key ptr
+    mov r9, rdx                         ; key len
+    mov rdi, [rsp + 8]                  ; val obj
+    push r8
+    push r9
+    call pxv_str_or_bytes_data
+    pop r9
+    pop r8
+    add rsp, 16
+    test rax, rax
+    jz .pev_unlock_bad
+    mov r10, rax                        ; val ptr
+    mov r11, rdx                        ; val len
 
-    push rdi
-    push rsi                            ; an even count keeps rsp 16-aligned
-    mov rsi, [rdi + PyStrObject.ob_size]
-    add rdi, PyStrObject.data
+    push r8
+    push r9
+    push r10
+    push r11
+    mov rdi, r8
+    mov rsi, r9
     call posix_embedded_nul
     test eax, eax
-    jnz .pev_unlock_nul
-    mov rdi, [rsp]                      ; the value
-    mov rsi, [rdi + PyStrObject.ob_size]
-    add rdi, PyStrObject.data
+    jnz .pev_unlock_nul4
+    mov rdi, [rsp + 8]                  ; val ptr
+    mov rsi, [rsp]                      ; val len
     call posix_embedded_nul
     test eax, eax
-    jnz .pev_unlock_nul
-    pop rsi
-    pop rdi
+    jnz .pev_unlock_nul4
+    pop r11
+    pop r10
+    pop r9
+    pop r8
 
-    push rdi
-    push rsi                            ; an even count keeps rsp 16-aligned
-    mov rcx, [rdi + PyStrObject.ob_size]
-    add rdi, PyStrObject.data
     xor eax, eax
 .pev_eq_scan:
-    cmp rax, rcx
+    cmp rax, r9
     jge .pev_eq_ok
-    cmp byte [rdi + rax], '='
-    je .pev_unlock_badname
+    cmp byte [r8 + rax], '='
+    je .pev_unlock_badname0
     inc rax
     jmp .pev_eq_scan
 .pev_eq_ok:
-    pop rsi
-    pop rdi
 
     ; This entry's text starts where the buffer has got to.
     mov rax, [rbp - PEV_OUT]
@@ -882,18 +921,19 @@ DEF_FUNC_LOCAL pxv_env_vector, PEV_FRAME
     mov [rax + r12*8], rdx
     inc r12
 
-    push rsi
-    add rdi, PyStrObject.data
+    push r10
+    sub rsp, 8
+    mov rdi, r8
     call pev_append
-    pop rsi
+    add rsp, 8
+    pop r10
     test eax, eax
     jz .pev_unlock_full
     mov rcx, [rbp - PEV_POS]
     mov rdx, [rbp - PEV_BUF]
     mov byte [rdx + rcx], '='
     inc qword [rbp - PEV_POS]
-    mov rdi, rsi
-    add rdi, PyStrObject.data
+    mov rdi, r10
     call pev_append
     test eax, eax
     jz .pev_unlock_full
@@ -914,6 +954,8 @@ DEF_FUNC_LOCAL pxv_env_vector, PEV_FRAME
     pop rbx
     leave
     ret
+.pev_unlock_bad_pop2:
+    add rsp, 16
 .pev_unlock_bad:
     OBJ_UNLOCK rbx
     jmp .pev_bad
@@ -921,12 +963,15 @@ DEF_FUNC_LOCAL pxv_env_vector, PEV_FRAME
 .pev_unlock_full:
     OBJ_UNLOCK rbx
     jmp .pev_full
-.pev_unlock_nul:
+.pev_unlock_nul4:
+    add rsp, 32
     OBJ_UNLOCK rbx
-    jmp .pev_nul
-.pev_unlock_badname:
+    SET_EXC exc_ValueError_type, "embedded null byte"
+    jmp .pev_fail
+.pev_unlock_badname0:
     OBJ_UNLOCK rbx
-    jmp .pev_badname
+    SET_EXC exc_ValueError_type, "illegal environment variable name"
+    jmp .pev_fail
 
 .pev_sequence:
     mov rdi, rbx
@@ -1129,8 +1174,16 @@ DEF_FUNC posix_unsetenv, PUE_FRAME
 
     mov rdi, [rbp - PUE_NAME]
     call unsetenv wrt ..plt
+    mov rbx, rax
     PXE_PATH_DONE [rbp - PUE_ON]
-
+    test ebx, ebx
+    jns .pue_ok
+    call __errno_location
+    mov edi, [rax]
+    xor esi, esi
+    call set_oserror
+    jmp .pue_fail
+.pue_ok:
     RET_NONE
     pop rbx
     leave

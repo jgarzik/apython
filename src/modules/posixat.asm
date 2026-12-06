@@ -1785,9 +1785,6 @@ DEF_FUNC_LOCAL pat_parse_ts_pair, PTP_FRAME
     mov rax, [rdi + PyObject.ob_type]
     lea rcx, [rel tuple_type]
     cmp rax, rcx
-    je .ptp_seq_ok
-    lea rcx, [rel list_type]
-    cmp rax, rcx
     jne .ptp_bad
 .ptp_seq_ok:
     cmp qword [rdi + PyTupleObject.ob_size], 2

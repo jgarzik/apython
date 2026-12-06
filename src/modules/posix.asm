@@ -190,19 +190,21 @@ section .text
 ;; Shared with posixdir.asm, which needs the same decision three times.
 ;; ============================================================================
 PNO_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
+extern posix_fs_decode_bytes
 global posix_name_object
 DEF_FUNC posix_name_object, PNO_FRAME
+    push rdi
+    push rsi
+    call ap_strlen
+    pop rsi
+    pop rdi
     test esi, esi
     jnz .pno_bytes
-    call str_from_cstr_heap
+    mov rsi, rax
+    call posix_fs_decode_bytes  ; err: returns 0 directly to caller
     leave
     ret
 .pno_bytes:
-    push rdi
-    push rdi                    ; twice: rsp stays 16-byte aligned
-    call ap_strlen
-    pop rdi
-    pop rdi
     mov rsi, rax
     call bytes_from_data
     leave
@@ -221,7 +223,7 @@ global posix_sized_object
 DEF_FUNC posix_sized_object, PSO_FRAME
     test rdx, rdx
     jnz .pso_bytes
-    call str_new_heap
+    call posix_fs_decode_bytes  ; err: returns 0 directly to caller
     leave
     ret
 .pso_bytes:
@@ -2378,20 +2380,40 @@ DEF_FUNC posix_set_inheritable, PSI_FRAME
 END_FUNC posix_set_inheritable
 
 ;; ============================================================================
-;; posix.device_encoding(fd) -> None
+;; posix.device_encoding(fd) -> str or None
 ;;
-;; CPython answers the console's encoding on Windows and None on POSIX unless
-;; the descriptor is a terminal, in which case it reports the locale's.  There
-;; is no locale here, so None -- which is what _pyio then falls back from.
+;; Returns nl_langinfo(CODESET) if fd refers to a terminal, else None.
 ;; ============================================================================
+extern isatty
+extern nl_langinfo
 DEF_FUNC posix_device_encoding, 16
-    test rsi, rsi
-    jz .pde_argerr
+    cmp rsi, 1
+    jne .pde_argerr
+    mov rdi, [rdi]
+    call posix_int_arg
+    ERR_M1 .pde_fail
+    mov edi, eax
+    call isatty
+    test eax, eax
+    jz .pde_none
+    mov edi, 14                 ; CODESET on Linux
+    call nl_langinfo
+    test rax, rax
+    jz .pde_none
+    cmp byte [rax], 0
+    je .pde_none
+    mov rdi, rax
+    call str_from_cstr_heap
+    leave
+    ret
+.pde_none:
     LOAD_NONE rax
     leave
     ret
 .pde_argerr:
     SET_EXC exc_TypeError_type, "device_encoding() takes exactly 1 argument"
+.pde_fail:
+    xor eax, eax
     leave
     ret
 END_FUNC posix_device_encoding
