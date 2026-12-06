@@ -58,7 +58,7 @@ make regen                  # regenerate committed compiler/Unicode tables (need
    blocking syscalls, or any `DECREF` that may hit zero.
 4. **Lint & size invariants:** `python3 src/compiler/lint.py` enforces ABI
    alignment, callee-saved balance, 32-bit reads of `resd 1` fields, named
-   frame-offset `equ`s, `Fails:` checks, lazy publish, and the 100 KB cap on
+   frame-offset `equ`s, `Fails:` checks, lazy publish, and the 128 KB cap on
    hand-written `.asm` files.
 5. **Documentation policy:** Delete completed items, fixed defects, and resolved
    divergences from docs rather than marking them done or writing historical

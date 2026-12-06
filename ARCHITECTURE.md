@@ -273,7 +273,7 @@ All heap objects begin with the 24-byte `PyObject` header (`ob_ref_local` +0,
 
 ## Source Layout
 
-No hand-written `.asm` file exceeds 100 KB (`check_file_size` in `lint.py`);
+No hand-written `.asm` file exceeds 128 KB (`check_file_size` in `lint.py`);
 only generated tables may.
 
 - **`src/main.asm`** — CLI parsing, startup sequence, `-t`/`--dis` modes.

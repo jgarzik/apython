@@ -30,7 +30,7 @@ runs inside `make check`.
 | A `global X` has a definition of `X` in the same file | `check_exports` | error |
 | No raw `[rbp +- N]`; frame slots carry named `equ` constants | `check_frame_offsets` | error |
 | Heavy separators are `;; ` and 76 `=`, 79 columns | `check_separators` | error |
-| No hand-written `.asm` file over 100 KB (`102,400` bytes) | `check_file_size` | error |
+| No hand-written `.asm` file over 128 KB (`131,072` bytes) | `check_file_size` | error |
 | No tabs; `DEF_FUNC`/`END_FUNC` flush at column 0 | `check_text` | error |
 | Every `.inc` has an include guard named for the file, echoed on `%endif` | `check_guards` | error |
 | Static `PyTypeObject` tables match `PyTypeObject`'s exact qword count | `check_type_tables` | error |

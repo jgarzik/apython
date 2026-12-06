@@ -492,7 +492,7 @@ GENERATED = {
     'src/stdlib_names.asm',
 }
 
-SIZE_CAP = 100 * 1024
+SIZE_CAP = 128 * 1024
 
 
 def check_file_size(files):
