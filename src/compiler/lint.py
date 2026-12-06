@@ -27,15 +27,20 @@ def dword_fields(paths):
 
 def check_field_widths(files, fields):
     bad = []
+    if not fields:
+        return bad
+    line_re = re.compile(
+        r'\s*(?:mov|add|sub|or|and|cmp|test)\s+(%s)\s*,\s*\[([^\]]+)\]' % R64)
+    field_re = re.compile(
+        r'\b(?:' + '|'.join(re.escape(f) for f in sorted(fields)) + r')\b')
     for path in files:
         for n, line in enumerate(open(path), 1):
             code = line.split(';')[0]
-            m = re.match(r'\s*(?:mov|add|sub|or|and|cmp|test)\s+(%s)\s*,\s*\[([^\]]+)\]' % R64, code)
+            m = line_re.match(code)
             if not m:
                 continue
-            for fld in fields:
-                if re.search(r'\b%s\b' % re.escape(fld), m.group(2)):
-                    bad.append((path, n, "64-bit read of 4-byte field %s" % fld, code.strip()))
+            for fm in field_re.finditer(m.group(2)):
+                bad.append((path, n, "64-bit read of 4-byte field %s" % fm.group(0), code.strip()))
     return bad
 
 def check_tailjumps(files):
