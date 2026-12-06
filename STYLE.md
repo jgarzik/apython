@@ -13,8 +13,9 @@ This guide covers all of `src/`, including `src/compiler/`. Where
 NASM enables every warning class (`-w+all`) and makes each one a hard build
 error (`-w+error`), except `label-redef`, which stays non-fatal because NASM
 2.16.01 misfires on repeated `extern` lines inside macro expansions.
-`reloc-rel-dword` is off: NASM 3.x raises it for every RIP-relative reference
-to another section, which in ELF is an ordinary PC32 relocation. The link
+The `reloc` classes are off: NASM 3.x raises them for every reference to
+another section, RIP-relative or absolute, which in ELF are ordinary
+relocations. The link
 uses `-z noexecstack` and `--fatal-warnings`, and `tests/binary_probe.py`
 (in `make check`) checks the linked binary: non-executable stack, RELRO, no
 text relocations, a `.note.GNU-stack` in every object, and a sized `FUNC`
