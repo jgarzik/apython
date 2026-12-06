@@ -115,6 +115,29 @@ microbenchmarks below parity (apython speed over CPython's):
   `st_issuperset` 0.60x, `st_inter`/`st_ior` 0.67x, `st_union` 0.71x.
 - **Container construction/equality:** `l_from_range` 0.58x, `l_eq` 0.70x.
 
+## Code health
+
+Deferred from the assembly polish round; each is mechanical but wide.
+
+- **Named argument slots.** Builtins still index their argument vector as raw
+  `[reg + N]`; name the slots as frame offsets are named, and let lint require
+  it.
+- **Constant strings in `.rodata`.** Many message and name strings still sit
+  in `.data`; moving them makes them read-only and packs the writable section.
+- **One naming scheme for methods.** `_method_`, `_m_` and `_dunder_` all name
+  the same kind of function across files.
+- **Hot-path trims, each to be measured:** `rep stosq` in the allocation
+  paths, per-opcode fusion of compare-and-branch, and the ThreadState
+  save/restore on each call.
+- **Bare-function alignment in lint.** `check_alignment` judges only framed
+  prologues; bare functions are judged by `tests/align_probe.py` from the
+  binary.  A source rule needs to follow mid-body pushes and is a known gap in
+  the lint self-test.
+- **Small int-argument wording.** `socket`, `multiprocessing` and
+  `posixshmem`'s int converters report "C ssize_t" where CPython says
+  "C long", and `socket.socket(fileno=-N)` raises ValueError where CPython
+  raises OSError.
+
 ## Divergences to revisit
 
 What remains in `DIVERGENCES.md` is layout and wording that no test in scope
