@@ -2429,6 +2429,8 @@ waitid_result_type:
     dq 0
     dq 0
     dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
     dq wr_desc                  ; STRUCTSEQ_DESC, one qword past the type
 
 section .rodata

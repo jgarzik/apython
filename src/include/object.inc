@@ -954,6 +954,11 @@ struc PyTypeObject
     ; tp_flags so version bumps and flag updates never contend or race.
     .tp_version:     resd 1  ; +240
     .tp_ver_pad:     resd 1  ; +244
+    ; Descriptor protocol slots:
+    ;   tp_descr_get(rdi=descr, rsi=obj_or_0, rdx=owner_type) -> rax=owned Value or 0
+    ;   tp_descr_set(rdi=descr, rsi=obj, rdx=value_or_0_del)  -> rax=0 ok, -1 err
+    .tp_descr_get:   resq 1  ; +248
+    .tp_descr_set:   resq 1  ; +256
 endstruc
 
 TYPE_OBJECT_SIZE equ PyTypeObject_size

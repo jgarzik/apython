@@ -961,6 +961,8 @@ method_wrapper_type:
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
     dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 ; method_type - type descriptor for bound methods
 align 8
@@ -997,6 +999,8 @@ method_type:
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
     dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 section .text
 

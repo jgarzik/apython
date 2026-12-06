@@ -2462,6 +2462,8 @@ gen_type:
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
     dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 align 8
 global coro_type
@@ -2497,6 +2499,8 @@ coro_type:
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
     dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 align 8
 global async_gen_type
@@ -2532,6 +2536,8 @@ async_gen_type:
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
     dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 ags_name_str: db "async_generator_asend", 0
 
@@ -2548,6 +2554,8 @@ async_gen_wrapped_type:
     dq agw_dealloc              ; tp_dealloc
     times 24 dq 0               ; the rest: this box is never used as a value
     dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 align 8
 global async_gen_asend_type
@@ -2583,6 +2591,8 @@ async_gen_asend_type:
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
     dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 agt_name_str: db "async_generator_athrow", 0
 align 8
@@ -2619,6 +2629,8 @@ async_gen_athrow_type:
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
     dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 section .text
 
@@ -3155,3 +3167,5 @@ coro_wrapper_type:
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
     dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set

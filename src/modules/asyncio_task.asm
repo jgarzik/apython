@@ -2888,6 +2888,8 @@ task_step_wrapper_type:
     dq 0                            ; tp_tailslots
     dq 0                            ; tp_as_buffer
     dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 align 8
 task_wakeup_type:
@@ -2922,6 +2924,8 @@ task_wakeup_type:
     dq 0                            ; tp_tailslots
     dq 0                            ; tp_as_buffer
     dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 section .rodata
 tmod_asyncio:        db "_asyncio", 0

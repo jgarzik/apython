@@ -3392,6 +3392,8 @@ generic_alias_type:
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
     dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 section .rodata
 ga_iter_name_str: db "generic_alias_iterator", 0
@@ -3431,3 +3433,5 @@ ga_iter_type:
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
     dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set

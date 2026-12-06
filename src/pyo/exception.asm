@@ -2871,6 +2871,8 @@ exc_metatype:
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
     dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 ; The metatype is implementation detail -- it exists so an exception class can
 ; carry a tp_call of its own -- and it says `type`, as user_type_metatype
@@ -2934,6 +2936,8 @@ global %1
     ; Exceptions export no buffer protocol (must match PyTypeObject slot count).
     dq 0                        ; tp_as_buffer
     dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 %endmacro
 
 ; Define all exception types

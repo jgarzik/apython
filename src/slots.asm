@@ -1718,6 +1718,93 @@ DEF_FUNC slot_tp_call, STC_FRAME
 END_FUNC slot_tp_call
 
 ;; ============================================================================
+;; slot_tp_descr_get(rdi = descr, rsi = obj_or_0, rdx = owner_or_0)
+;;   -> rax = owned Value, or 0 on error
+;; Fails: 0
+;; ============================================================================
+global slot_tp_descr_get
+DEF_FUNC_BARE slot_tp_descr_get
+    test rsi, rsi
+    jnz .stdg_have_obj
+    lea rsi, [rel none_singleton]
+.stdg_have_obj:
+    test rdx, rdx
+    jnz .stdg_have_owner
+    lea rdx, [rel none_singleton]
+.stdg_have_owner:
+    lea rcx, [rel sl_get_name]
+    extern dunder_call_3
+    jmp dunder_call_3
+END_FUNC slot_tp_descr_get
+
+;; ============================================================================
+;; slot_tp_descr_set(rdi = descr, rsi = obj, rdx = value_or_0_del)
+;;   -> rax = 0 ok, -1 error
+;; Fails: -1
+;; ============================================================================
+STDS_DESC  equ 8
+STDS_OBJ   equ 16
+STDS_VAL   equ 24
+STDS_FN    equ 32
+STDS_ARGS  equ 56               ; 3 qwords: [rbp-56]=descr, [rbp-48]=obj, [rbp-40]=val
+STDS_FRAME equ 64               ; + 0 pushes = 64, 16-aligned
+global slot_tp_descr_set
+DEF_FUNC slot_tp_descr_set, STDS_FRAME
+    mov [rbp - STDS_DESC], rdi
+    mov [rbp - STDS_OBJ], rsi
+    mov [rbp - STDS_VAL], rdx
+    mov rdi, [rdi + PyObject.ob_type]
+    lea rsi, [rel sl_set_name]
+    test rdx, rdx
+    jnz .stds_lookup
+    lea rsi, [rel sl_delete_name]
+.stds_lookup:
+    call dunder_lookup
+    test rax, rax
+    jz .stds_missing
+    mov [rbp - STDS_FN], rax
+    mov rcx, [rbp - STDS_DESC]
+    mov [rbp - STDS_ARGS], rcx
+    mov rcx, [rbp - STDS_OBJ]
+    mov [rbp - STDS_ARGS + 8], rcx
+    mov rcx, [rbp - STDS_VAL]
+    mov [rbp - STDS_ARGS + 16], rcx
+    mov rdi, rax
+    lea rsi, [rbp - STDS_ARGS]
+    mov edx, 3
+    test rcx, rcx
+    jnz .stds_call
+    mov edx, 2
+.stds_call:
+    extern obj_call_n
+    call obj_call_n             ; err: 0 checked below after decref fn
+    push rax
+    sub rsp, 8
+    mov rdi, [rbp - STDS_FN]
+    DECREF_V rdi, rcx
+    add rsp, 8
+    pop rax
+    test rax, rax
+    jz .stds_err
+    DECREF_V rax, rcx
+    xor eax, eax
+    leave
+    ret
+.stds_missing:
+    extern exc_AttributeError_type
+    cmp qword [rbp - STDS_VAL], 0
+    je .stds_missing_del
+    SET_EXC exc_AttributeError_type, "__set__"
+    jmp .stds_err
+.stds_missing_del:
+    SET_EXC exc_AttributeError_type, "__delete__"
+.stds_err:
+    mov rax, -1
+    leave
+    ret
+END_FUNC slot_tp_descr_set
+
+;; ============================================================================
 ;; type_install_slots(rdi = heaptype) -> nothing
 ;;
 ;; Fill the type's slots from the dunders it defines.  Called once at class
@@ -2164,6 +2251,9 @@ sl_setattr_name: db "__setattr__", 0
 sl_delattr_name: db "__delattr__", 0
 sl_buffer_name: db "__buffer__", 0
 sl_release_buffer_name: db "__release_buffer__", 0
+sl_get_name:    db "__get__", 0
+sl_set_name:    db "__set__", 0
+sl_delete_name: db "__delete__", 0
 
 align 8
 ;; ============================================================================
@@ -2272,6 +2362,9 @@ slot_table:
     dq sl_imatmul_name, SLOT_NUMBER, PyNumberMethods.nb_imatmul, slot_nb_imatmul
     dq sl_buffer_name, SLOT_BUFFER, PyBufferProcs.bf_getbuffer, slot_bf_getbuffer
     dq sl_release_buffer_name, SLOT_BUFFER, PyBufferProcs.bf_releasebuffer, slot_bf_releasebuffer
+    dq sl_get_name, SLOT_DIRECT, PyTypeObject.tp_descr_get, slot_tp_descr_get
+    dq sl_set_name, SLOT_DIRECT, PyTypeObject.tp_descr_set, slot_tp_descr_set
+    dq sl_delete_name, SLOT_DIRECT, PyTypeObject.tp_descr_set, slot_tp_descr_set
 
     dq 0, 0, 0, 0
 

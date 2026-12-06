@@ -2333,6 +2333,8 @@ profiler_type:
     dq 0                                ; tp_tailslots
     dq 0                                ; tp_as_buffer
     dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 align 8
 global profiler_entry_type
@@ -2368,6 +2370,8 @@ profiler_entry_type:
     dq 0                                ; tp_tailslots
     dq 0                                ; tp_as_buffer
     dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
     dq lsp_entry_desc                   ; STRUCTSEQ_DESC
 
 align 8
@@ -2404,6 +2408,8 @@ profiler_subentry_type:
     dq 0                                ; tp_tailslots
     dq 0                                ; tp_as_buffer
     dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
     dq lsp_subentry_desc                ; STRUCTSEQ_DESC
 
 section .rodata

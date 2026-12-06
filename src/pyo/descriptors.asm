@@ -2759,6 +2759,9 @@ staticmethod_type:
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
     dq 0                        ; tp_version
+extern staticmethod_tp_descr_get
+    dq staticmethod_tp_descr_get ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 ; classmethod_type - type descriptor for classmethod wrapper
 align 8
@@ -2795,6 +2798,9 @@ classmethod_type:
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
     dq 0                        ; tp_version
+extern classmethod_tp_descr_get
+    dq classmethod_tp_descr_get ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 ; classmethod_descriptor_type - C/builtin classmethod descriptor (types.ClassMethodDescriptorType)
 extern classmethod_descr_repr
@@ -2834,6 +2840,9 @@ classmethod_descriptor_type:
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
     dq 0                        ; tp_version
+extern classmethod_descr_tp_descr_get
+    dq classmethod_descr_tp_descr_get ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 ; property_type - type descriptor for property descriptor
 align 8
@@ -2870,6 +2879,9 @@ property_type:
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
     dq 0                        ; tp_version
+extern property_tp_descr_get
+    dq property_tp_descr_get    ; tp_descr_get
+    dq property_descr_set       ; tp_descr_set
 
 ; member_descr_type - type descriptor for __slots__ member descriptors
 md_name_str: db "member_descriptor", 0
@@ -2907,6 +2919,9 @@ member_descr_type:
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
     dq 0                        ; tp_version
+extern member_tp_descr_get
+    dq member_tp_descr_get      ; tp_descr_get
+    dq member_descr_set         ; tp_descr_set
 
 align 8
 u_name_str: db "types.UnionType", 0
@@ -2945,6 +2960,8 @@ union_type:
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
     dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 
 section .text
@@ -3021,6 +3038,9 @@ getset_descr_type:
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
     dq 0                        ; tp_version
+extern getset_tp_descr_get
+    dq getset_tp_descr_get      ; tp_descr_get
+    dq getset_descr_set         ; tp_descr_set
 
 align 8
 mp_name_str: db "mappingproxy", 0
@@ -3059,6 +3079,8 @@ mappingproxy_type:
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
     dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 align 8
 mappingproxy_number_methods:

@@ -1492,6 +1492,8 @@ owned_lock_type:
     dq 0                                ; tp_tailslots
     dq 0                                ; tp_as_buffer
     dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 align 8
 internal_lock_type:
@@ -1526,6 +1528,8 @@ internal_lock_type:
     dq 0                                ; tp_tailslots
     dq 0                                ; tp_as_buffer
     dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 section .rodata
 tc_name:              db "_threadcore", 0

@@ -2039,7 +2039,7 @@ def main():
                 + check_frame_offsets(everything)
                 + check_separators(everything) + check_file_size(everything) + check_docblocks(everything)
                 + check_text(everything) + check_guards(headers)
-                + check_type_tables(everything, nfields)
+                + check_type_tables(everything + headers, nfields)
                 + check_macro_type_tables(everything, nfields)
                 + check_alignment(everything)
                 + check_encoding(everything)

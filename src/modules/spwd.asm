@@ -518,4 +518,6 @@ struct_spwd_type:
     dq 0                                ; tp_tailslots
     dq 0                                ; tp_as_buffer
     dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
     dq spwd_desc                        ; STRUCTSEQ_DESC

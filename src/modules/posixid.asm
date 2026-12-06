@@ -951,6 +951,8 @@ times_result_type:
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
     dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
     dq tmr_desc                 ; STRUCTSEQ_DESC, one qword past the type
 
 section .rodata
@@ -1458,6 +1460,8 @@ sched_param_type:
     dq 0
     dq 0
     dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
     dq sp_desc                  ; STRUCTSEQ_DESC, one qword past the type
 
 section .text

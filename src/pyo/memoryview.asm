@@ -2826,6 +2826,8 @@ memoryview_type:
     dq 0                        ; tp_tailslots
     dq memoryview_as_buffer     ; tp_as_buffer
     dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 section .rodata
 align 8

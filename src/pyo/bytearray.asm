@@ -2405,6 +2405,8 @@ bytearray_type:
     extern bytearray_as_buffer
     dq bytearray_as_buffer      ; tp_as_buffer
     dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 ; test for it.
 align 8
 global bytearray_empty_data
@@ -2450,6 +2452,8 @@ memoryview_iter_type:
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
     dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 align 8
 global bytearray_iter_type
@@ -2485,6 +2489,8 @@ bytearray_iter_type:
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
     dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 section .rodata
 ; The extended-slice assignment's two-part message, and the constructor's.

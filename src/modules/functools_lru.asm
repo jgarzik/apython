@@ -1122,6 +1122,19 @@ DEF_FUNC_LOCAL lru_m_get
 END_FUNC lru_m_get
 
 ;; ============================================================================
+;; lru_tp_descr_get(rdi = lru, rsi = obj_or_0, rdx = owner) -> rax Value
+;; ============================================================================
+DEF_FUNC_BARE lru_tp_descr_get
+    test rsi, rsi
+    jz .ltdg_self
+    jmp method_new
+.ltdg_self:
+    mov rax, rdi
+    INCREF rax
+    ret
+END_FUNC lru_tp_descr_get
+
+;; ============================================================================
 ;; lru_m_copy(rdi = args, rsi = nargs) -> self
 ;; __copy__(self) / __deepcopy__(self, memo)
 ;; ============================================================================
@@ -1272,6 +1285,8 @@ lru_elem_type:
     dq 0
     dq 0
     dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 align 8
 global lru_cache_type
@@ -1307,6 +1322,8 @@ lru_cache_type:
     dq 0                                ; tp_tailslots
     dq 0                                ; tp_as_buffer
     dq 0                        ; tp_version
+    dq lru_tp_descr_get         ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 section .rodata
 lru_elem_tp_name:   db "functools._lru_list_elem", 0

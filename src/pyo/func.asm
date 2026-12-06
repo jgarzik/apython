@@ -2274,6 +2274,8 @@ func_type:
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
     dq 0                        ; tp_version
+    dq func_tp_descr_get        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 ;; ============================================================================
 ;; (was src/pyo/cell.asm)
@@ -2287,6 +2289,21 @@ extern gc_dealloc
 extern obj_incref
 extern str_from_cstr
 extern type_type
+
+;; ============================================================================
+;; func_tp_descr_get(rdi = func, rsi = obj_or_0, rdx = owner) -> rax Value
+;; ============================================================================
+global func_tp_descr_get
+DEF_FUNC_BARE func_tp_descr_get
+    test rsi, rsi
+    jz .ftdg_self
+    extern method_new
+    jmp method_new
+.ftdg_self:
+    mov rax, rdi
+    INCREF rax
+    ret
+END_FUNC func_tp_descr_get
 
 ;; ============================================================================
 ;; cell_new(rdi = contents Value) -> PyCellObject*
@@ -2784,6 +2801,8 @@ cell_type:
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
     dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 section .text
 

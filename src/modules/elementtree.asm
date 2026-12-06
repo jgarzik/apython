@@ -2141,6 +2141,8 @@ et_element_type:
     dq 0                                ; tp_tailslots
     dq 0                                ; tp_as_buffer
     dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 align 8
 et_iter_type:
@@ -2175,6 +2177,8 @@ et_iter_type:
     dq 0                                ; tp_tailslots
     dq 0                                ; tp_as_buffer
     dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 section .rodata
 et_n_module:        db "_elementtree", 0

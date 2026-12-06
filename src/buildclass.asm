@@ -1870,6 +1870,10 @@ TFP_RSP   equ 40 + 88
     mov [r12 + PyTypeObject.tp_iter], rcx
     mov rcx, [rax + PyTypeObject.tp_iternext]
     mov [r12 + PyTypeObject.tp_iternext], rcx
+    mov rcx, [rax + PyTypeObject.tp_descr_get]
+    mov [r12 + PyTypeObject.tp_descr_get], rcx
+    mov rcx, [rax + PyTypeObject.tp_descr_set]
+    mov [r12 + PyTypeObject.tp_descr_set], rcx
 
     ; tp_call is what makes the base's INSTANCES callable, and a subclass of
     ; weakref.ref that did not inherit it could not be dereferenced -- which

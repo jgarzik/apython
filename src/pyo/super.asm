@@ -1215,6 +1215,44 @@ DEF_FUNC super_dunder_get, SDG_FRAME
 END_FUNC super_dunder_get
 
 ;; ============================================================================
+;; super_tp_descr_get(rdi = super, rsi = obj_or_0, rdx = owner) -> rax Value|0
+;; Fails: 0
+;; ============================================================================
+STDG_ARGS  equ 16
+STDG_FRAME equ 16               ; + 0 pushes = 16, 16-aligned
+global super_tp_descr_get
+DEF_FUNC super_tp_descr_get, STDG_FRAME
+    mov rax, rdi
+    test rsi, rsi
+    jz .stdg_as_is
+    cmp qword [rax + PySuperObject.su_obj], 0
+    jne .stdg_as_is
+    mov rdx, [rax + PySuperObject.su_type]
+    mov [rbp - STDG_ARGS], rdx
+    mov [rbp - STDG_ARGS + 8], rsi
+    mov rdi, [rax + PyObject.ob_type]
+    lea r8, [rel super_type]
+    cmp rdi, r8
+    jne .stdg_subclass
+    lea rsi, [rbp - STDG_ARGS]
+    mov edx, 2
+    call super_construct        ; err: 0 returned directly to caller
+    leave
+    ret
+.stdg_subclass:
+    lea rsi, [rbp - STDG_ARGS]
+    mov edx, 2
+    extern obj_call_n
+    call obj_call_n             ; err: 0 returned directly to caller
+    leave
+    ret
+.stdg_as_is:
+    INCREF rax
+    leave
+    ret
+END_FUNC super_tp_descr_get
+
+;; ============================================================================
 ;; super_shadowed_attr(rdi = global_super, rsi = class, rdx = self,
 ;;                     rcx = name str, r8 = has2) -> rax = attr Value, or 0
 ;;
@@ -1470,6 +1508,8 @@ super_type:
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
     dq 0                        ; tp_version
+    dq super_tp_descr_get       ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 sup_msg_nargs:     db "super() expected at most 2 arguments, got ", 1, 0
 sup_msg_noattr:    db "'super' object has no attribute '", 1, "'", 0

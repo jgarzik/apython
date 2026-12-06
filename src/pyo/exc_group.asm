@@ -2216,6 +2216,8 @@ exc_BaseExceptionGroup_type:
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
     dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 ; ExceptionGroup type — base = BaseExceptionGroup (also inherits from Exception)
 align 8
@@ -2256,6 +2258,8 @@ exc_ExceptionGroup_type:
     dq 0                        ; tp_tailslots
     dq 0                        ; tp_as_buffer
     dq 0                        ; tp_version
+    dq 0                        ; tp_descr_get
+    dq 0                        ; tp_descr_set
 
 ;; ExceptionGroup is the one builtin with two bases: BaseExceptionGroup for
 ;; the group machinery and Exception so that `except Exception` catches it.

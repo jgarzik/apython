@@ -1221,3 +1221,37 @@ DEF_FUNC builtin_kind_of, BKO_FRAME
     leave
     ret
 END_FUNC builtin_kind_of
+
+;; ============================================================================
+;; method_descr_tp_descr_get(rdi = descr, rsi = obj_or_0, rdx = owner)
+;;   -> rax = owned Value, or 0 on error
+;; Fails: 0
+;; ============================================================================
+MDDG_SELF  equ 8
+MDDG_OBJ   equ 16
+MDDG_FRAME equ 16               ; + 0 pushes = 16, 16-aligned
+global method_descr_tp_descr_get
+DEF_FUNC method_descr_tp_descr_get, MDDG_FRAME
+    test rsi, rsi
+    jz .mddg_self
+    mov [rbp - MDDG_SELF], rdi
+    mov [rbp - MDDG_OBJ], rsi
+    extern builtin_should_bind
+    call builtin_should_bind
+    ERR_M1 .mddg_fail
+    mov rdi, [rbp - MDDG_SELF]
+    mov rsi, [rbp - MDDG_OBJ]
+    extern method_new
+    call method_new
+    leave
+    ret
+.mddg_self:
+    mov rax, rdi
+    INCREF rax
+    leave
+    ret
+.mddg_fail:
+    xor eax, eax
+    leave
+    ret
+END_FUNC method_descr_tp_descr_get

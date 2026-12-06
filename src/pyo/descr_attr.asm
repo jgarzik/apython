@@ -1032,3 +1032,113 @@ DEF_FUNC classmethod_bind, CMB_FRAME
     leave
     ret
 END_FUNC classmethod_bind
+
+;; ============================================================================
+;; property_tp_descr_get(rdi = prop, rsi = obj_or_0, rdx = owner) -> rax Value|0
+;; Fails: 0
+;; ============================================================================
+global property_tp_descr_get
+DEF_FUNC_BARE property_tp_descr_get
+    test rsi, rsi
+    jz .ptdg_self
+    extern property_descr_get
+    jmp property_descr_get
+.ptdg_self:
+    mov rax, rdi
+    INCREF rax
+    ret
+END_FUNC property_tp_descr_get
+
+;; ============================================================================
+;; getset_tp_descr_get(rdi = gs, rsi = obj_or_0, rdx = owner) -> rax Value|0
+;; Fails: 0
+;; ============================================================================
+global getset_tp_descr_get
+DEF_FUNC_BARE getset_tp_descr_get
+    test rsi, rsi
+    jz .gtdg_self
+    extern getset_descr_get
+    jmp getset_descr_get
+.gtdg_self:
+    mov rax, rdi
+    INCREF rax
+    ret
+END_FUNC getset_tp_descr_get
+
+;; ============================================================================
+;; member_tp_descr_get(rdi = md, rsi = obj_or_0, rdx = owner) -> rax Value|0
+;; Fails: 0
+;; ============================================================================
+global member_tp_descr_get
+DEF_FUNC_BARE member_tp_descr_get
+    test rsi, rsi
+    jz .mtdg_self
+    extern member_descr_get
+    jmp member_descr_get
+.mtdg_self:
+    mov rax, rdi
+    INCREF rax
+    ret
+END_FUNC member_tp_descr_get
+
+;; ============================================================================
+;; staticmethod_tp_descr_get(rdi = sm, rsi = obj_or_0, rdx = owner) -> rax Value|0
+;; Fails: 0
+;; ============================================================================
+global staticmethod_tp_descr_get
+DEF_FUNC staticmethod_tp_descr_get
+    mov rax, [rdi + PyStaticMethodObject.sm_callable]
+    test rax, rax
+    jz .smtdg_uninit
+    INCREF_V rax, rcx
+    leave
+    ret
+.smtdg_uninit:
+    extern exc_RuntimeError_type
+    SET_EXC exc_RuntimeError_type, "uninitialized staticmethod object"
+    xor eax, eax
+    leave
+    ret
+END_FUNC staticmethod_tp_descr_get
+
+;; ============================================================================
+;; classmethod_tp_descr_get(rdi = cm, rsi = obj_or_0, rdx = owner) -> rax Value|0
+;; Fails: 0
+;; ============================================================================
+CMTDG_CALL  equ 8
+CMTDG_FRAME equ 16              ; + 0 pushes = 16, 16-aligned
+global classmethod_tp_descr_get
+DEF_FUNC classmethod_tp_descr_get, CMTDG_FRAME
+    mov rax, [rdi + PyClassMethodObject.cm_callable]
+    test rax, rax
+    jz .cmtdg_uninit
+    mov [rbp - CMTDG_CALL], rax
+    test rdx, rdx
+    jnz .cmtdg_bind
+    test rsi, rsi
+    jz .cmtdg_none_none
+    mov rdi, rsi
+    extern value_type
+    call value_type
+    mov rdx, rax
+    test rdx, rdx
+    jz .cmtdg_none_none
+.cmtdg_bind:
+    mov rdi, [rbp - CMTDG_CALL]
+    mov rsi, rdx
+    call classmethod_bind       ; err: 0 returned directly to caller
+    leave
+    ret
+.cmtdg_uninit:
+    extern exc_RuntimeError_type
+    SET_EXC exc_RuntimeError_type, "uninitialized classmethod object"
+    xor eax, eax
+    leave
+    ret
+.cmtdg_none_none:
+    extern exc_TypeError_type
+    SET_EXC exc_TypeError_type, "__get__(None, None) is invalid"
+    xor eax, eax
+    leave
+    ret
+END_FUNC classmethod_tp_descr_get
