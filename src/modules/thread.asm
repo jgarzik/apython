@@ -392,6 +392,11 @@ DEF_FUNC_LOCAL thread_entry, TE_FRAME
     jz .te_no_path_scratch
     call free
 .te_no_path_scratch:
+    mov rdi, [r12 + ThreadState.ts_err_dyn]
+    test rdi, rdi
+    jz .te_no_err_dyn
+    call free
+.te_no_err_dyn:
     mov rdi, r12
     extern faulthandler_free_altstack
     call faulthandler_free_altstack

@@ -1838,6 +1838,11 @@ DEF_FUNC rt_foreign_leave, 8            ; + 1 push = 16, 16-aligned
     jz .rfl_no_path
     call free wrt ..plt
 .rfl_no_path:
+    mov rdi, [rbx + ThreadState.ts_err_dyn]
+    test rdi, rdi
+    jz .rfl_no_err_dyn
+    call free wrt ..plt
+.rfl_no_err_dyn:
     mov rdi, rbx
     call free wrt ..plt
 

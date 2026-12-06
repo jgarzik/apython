@@ -202,7 +202,8 @@ struc ThreadState
     .ts_psu_what:         resq 1  ; compiler parser suite expected-what ptr
     .ts_psu_line:         resq 1  ; compiler parser suite line number
     .ts_errbuf:           resb TS_ERRBUF_SIZE ; primary error/format scratch
-    .ts_errbuf2:          resb TS_ERRBUF_SIZE ; secondary scratch (rtn_buf)
+    .ts_err_dyn:          resq 1  ; growable per-thread C-string error buffer (libc)
+    .ts_err_dyn_cap:      resq 1  ; byte capacity of ts_err_dyn
     .ts_numbuf:           resb TS_NUMBUF_SIZE ; integer formatting scratch
     ; ---- per-thread pool allocator cache & object freelists ----------------
     .ts_sc_free:          resq 32 ; AP_NCLASSES per-thread free-list heads

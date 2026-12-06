@@ -1047,12 +1047,20 @@ DEF_FUNC set_type_error_with_typename
 rtn_compose:
     mov rdi, rbx
     mov rsi, r12
-    call type_name_message
-    lea rdi, [rel exc_TypeError_type]
-    mov rsi, rax
+    mov edx, 1
+    extern format_template_type_name
+    call format_template_type_name
+    mov rbx, rax
     extern exc_TypeError_type
-    extern set_exception
-    call set_exception
+    lea rdi, [rel exc_TypeError_type]
+    mov rsi, rbx
+    call exc_new
+    mov r12, rax
+    mov rdi, rbx
+    call obj_decref
+    mov rdi, r12
+    call exc_install
+    xor eax, eax
     pop r12
     pop rbx
     leave
@@ -1063,69 +1071,13 @@ END_FUNC set_type_error_with_typename
 ;; type_name_message(rdi = a template whose \x01 stands for a type name and
 ;;                   whose \x02 stands for the same but "None" for NoneType,
 ;;                   rsi = the type object, or 0 to leave the marker out)
-;;   -> rax = the composed C string, in a shared static buffer
-;;
-;; The composition the two raisers above have always done, given a name of
-;; its own because a WARNING wants it too: CPython's "__index__ returned
-;; non-int (type bool)." names the type the same way its errors do.  The
-;; buffer is shared and overwritten on every call, so the string is only good
-;; until the next one -- which is all a raise or a warn needs.
-;;
-;; The \x02 form is CPython's _PyArg_BadArgument rule: that helper prints
-;; "None" rather than "NoneType", so "format() argument 2 must be str, not
-;; None" reads as it does there while every message built from a plain tp_name
-;; keeps saying NoneType.
+;;   -> rax = the composed C string in per-thread growable buffer (never cut)
 ;; ============================================================================
 global type_name_message
-DEF_FUNC type_name_message
-    push rbx
-    push r12
-    mov rbx, rdi
-    mov r12, rsi
-    TS_LEA rdi, ts_errbuf2
-    xor ecx, ecx
-.tnm_copy:
-    movzx eax, byte [rbx]
-    test al, al
-    jz .tnm_end
-    inc rbx
-    cmp al, 1
-    je .tnm_insert
-    cmp al, 2
-    je .tnm_insert_arg
-    cmp rcx, RTN_BUFSZ - 2
-    jae .tnm_copy
-    mov [rdi + rcx], al
-    inc rcx
-    jmp .tnm_copy
-.tnm_insert_arg:
-    extern none_type
-    lea rax, [rel none_type]
-    cmp r12, rax
-    jne .tnm_insert
-    lea rsi, [rel tnm_none]
-    jmp .tnm_name
-.tnm_insert:
-    test r12, r12
-    jz .tnm_copy
-    mov rsi, [r12 + PyTypeObject.tp_name]
-.tnm_name:
-    movzx eax, byte [rsi]
-    test al, al
-    jz .tnm_copy
-    inc rsi
-    cmp rcx, RTN_BUFSZ - 2
-    jae .tnm_copy
-    mov [rdi + rcx], al
-    inc rcx
-    jmp .tnm_name
-.tnm_end:
-    mov byte [rdi + rcx], 0
-    TS_LEA rax, ts_errbuf2
-    pop r12
-    pop rbx
-    leave
-    ret
+DEF_FUNC_BARE type_name_message
+    xor edx, edx
+    extern format_template_type_name
+    jmp format_template_type_name
 END_FUNC type_name_message
 
 ;; ============================================================================
@@ -1192,41 +1144,23 @@ DEF_FUNC dunder_require_self, DRS_FRAME
     leave
     ret
 .drs_bad:
-    TS_LEA rdi, ts_errbuf
-    lea rsi, [rel drs_prefix]
-    call rbt_append_cstr
-    mov rdi, rax
-    mov rsi, [rbp - DRS_NAME]
-    test rsi, rsi
-    jz .drs_no_name
-    lea rsi, [rel rbt_close]        ; the opening quote
-    call rbt_append_cstr
-    mov rdi, rax
-    mov rsi, [rbp - DRS_NAME]
-    call rbt_append_cstr
-    mov rdi, rax
-    lea rsi, [rel drs_after_name]
-    call rbt_append_cstr
-    mov rdi, rax
-.drs_no_name:
-    lea rsi, [rel drs_requires]
-    call rbt_append_cstr
-    mov rdi, rax
-    mov rsi, [rbp - DRS_TYPE]
-    mov rsi, [rsi + PyTypeObject.tp_name]
-    call rbt_append_cstr
-    mov rdi, rax
-    lea rsi, [rel drs_middle]
-    call rbt_append_cstr
-    mov rdi, rax
-    mov rsi, [rbp - DRS_SELF]
-    call rbt_typename
-    mov rdi, rax
-    lea rsi, [rel rbt_close]
-    call rbt_append_cstr
+    extern exc_format
+    mov rdx, [rbp - DRS_NAME]
+    test rdx, rdx
+    jz .drs_bad_noname
     lea rdi, [rel exc_TypeError_type]
-    TS_LEA rsi, ts_errbuf
-    call set_exception          ; rax = 0
+    CSTRING rsi, "descriptor '%s' requires a '%N' object but received a '%T'"
+    mov rcx, [rbp - DRS_TYPE]
+    mov r8, [rbp - DRS_SELF]
+    call exc_format
+    leave
+    ret
+.drs_bad_noname:
+    lea rdi, [rel exc_TypeError_type]
+    CSTRING rsi, "descriptor requires a '%N' object but received a '%T'"
+    mov rdx, [rbp - DRS_TYPE]
+    mov rcx, [rbp - DRS_SELF]
+    call exc_format
     leave
     ret
 END_FUNC dunder_require_self
@@ -1277,45 +1211,73 @@ END_FUNC set_binop_type_error
 ;; compose_binop_type_error(rdi = left Value, rsi = right Value,
 ;;                          rdx = the prefix, rcx = the text before the first
 ;;                          type name, or 0 for the usual ": '")
-;;   -> rax = the composed C string, in the shared rbt_buf
-;;
-;; The composition set_binop_type_error_ex records, without the exception.  A
-;; caller that still has two references to release cannot unwind from where
-;; it notices, so it sets the exception instead -- and was reporting the bare
-;; "unsupported operand type(s)", with neither the operator nor the types.
+;;   -> rax = the composed C string, in per-thread growable buffer (never cut)
 ;; ============================================================================
+CBT_SB     equ 32
+CBT_INLINE equ 288
+CBT_LEFT   equ 296
+CBT_RIGHT  equ 304
+CBT_OPEN   equ 312
+CBT_FRAME  equ 320          ; + 2 pushes = 336, 16-aligned
 global compose_binop_type_error
-DEF_FUNC compose_binop_type_error, RBT_FRAME
+DEF_FUNC compose_binop_type_error, CBT_FRAME
     push rbx
-    mov [rbp - RBT_LEFT], rdi
-    mov [rbp - RBT_RIGHT], rsi
+    push r12
+    mov [rbp - CBT_LEFT], rdi
+    mov [rbp - CBT_RIGHT], rsi
     mov rbx, rdx
     test rcx, rcx
     jnz .cbt_have_open
     lea rcx, [rel rbt_open]
 .cbt_have_open:
-    mov [rbp - RBT_OPEN], rcx
+    mov [rbp - CBT_OPEN], rcx
 
-    TS_LEA rdi, ts_errbuf
+    extern sb_init
+    extern sb_append_cstr
+    extern sb_finish_thread_cstr
+    lea rdi, [rbp - CBT_SB]
+    lea rsi, [rbp - CBT_INLINE]
+    mov edx, 256
+    call sb_init
+
+    lea rdi, [rbp - CBT_SB]
     mov rsi, rbx
-    call rbt_append_cstr
-    mov rdi, rax
-    mov rsi, [rbp - RBT_OPEN]
-    call rbt_append_cstr
-    mov rdi, rax
-    mov rsi, [rbp - RBT_LEFT]
-    call rbt_typename
-    mov rdi, rax
-    lea rsi, [rel rbt_and]
-    call rbt_append_cstr
-    mov rdi, rax
-    mov rsi, [rbp - RBT_RIGHT]
-    call rbt_typename
-    mov rdi, rax
-    lea rsi, [rel rbt_close]
-    call rbt_append_cstr
+    call sb_append_cstr
+    lea rdi, [rbp - CBT_SB]
+    mov rsi, [rbp - CBT_OPEN]
+    call sb_append_cstr
 
-    TS_LEA rax, ts_errbuf
+    mov rdi, [rbp - CBT_LEFT]
+    call value_type
+    lea rsi, [rel rbt_unknown]
+    test rax, rax
+    jz .cbt_left_emit
+    mov rsi, [rax + PyTypeObject.tp_name]
+.cbt_left_emit:
+    lea rdi, [rbp - CBT_SB]
+    call sb_append_cstr
+
+    lea rdi, [rbp - CBT_SB]
+    lea rsi, [rel rbt_and]
+    call sb_append_cstr
+
+    mov rdi, [rbp - CBT_RIGHT]
+    call value_type
+    lea rsi, [rel rbt_unknown]
+    test rax, rax
+    jz .cbt_right_emit
+    mov rsi, [rax + PyTypeObject.tp_name]
+.cbt_right_emit:
+    lea rdi, [rbp - CBT_SB]
+    call sb_append_cstr
+
+    lea rdi, [rbp - CBT_SB]
+    lea rsi, [rel rbt_close]
+    call sb_append_cstr
+
+    lea rdi, [rbp - CBT_SB]
+    call sb_finish_thread_cstr
+    pop r12
     pop rbx
     leave
     ret
@@ -1325,37 +1287,53 @@ END_FUNC compose_binop_type_error
 ;; set_binop_type_error_ex(rdi = left Value, rsi = right Value,
 ;; rdx = prefix C string, rcx = opener C string)
 ;; -> rax = 0, always, with the TypeError pending
-;; The opener is what sits between the prefix and the first type name.  A
-;; binary operator wants ": '", and COMPARE_OP wants " of '", because CPython
-;; words that one "'<' not supported between instances of 'int' and 'str'".
 ;; ============================================================================
 DEF_FUNC set_binop_type_error_ex
-    call compose_binop_type_error       ; the same four arguments
+    test rcx, rcx
+    jnz .sbt_have_open
+    lea rcx, [rel rbt_open]
+.sbt_have_open:
+    mov r8, rdi                     ; left Value
+    mov r9, rsi                     ; right Value
     lea rdi, [rel exc_TypeError_type]
-    mov rsi, rax
-    call set_exception
+    CSTRING rsi, "%s%s%T' and '%T'"
+    extern exc_format
+    call exc_format
     leave
     ret
 END_FUNC set_binop_type_error_ex
 
-; The cap and the buffer have to agree: 40 (prefix) + 3 + 80 + 7 + 80 + 1 + a
-; NUL is 212, which overran a 192-byte buffer and wrote into the globals
-; after it -- one of them being attr_error_pending, so an over-long type name
-; in a divmod TypeError made the NEXT attribute error re-raise this one.
 ;; rbt_append_cstr(rdi = dest, rsi = src cstr) -> rax = the NUL it wrote.
-;; Bounded at 80 bytes per field; the callers' buffers are sized for that.
+;; Bounded at 80 bytes per field for fixed-buffer callers; never splits a
+;; multi-byte UTF-8 sequence at the cap.
 global rbt_append_cstr
 DEF_FUNC rbt_append_cstr
     xor ecx, ecx
 .rbtc_loop:
     cmp rcx, 80
-    jge .rbtc_done
+    jge .rbtc_trim_utf8
     mov al, [rsi + rcx]
     test al, al
     jz .rbtc_done
     mov [rdi + rcx], al
     inc rcx
     jmp .rbtc_loop
+.rbtc_trim_utf8:
+    ; If the next unread byte is a UTF-8 continuation byte (10xxxxxx), the
+    ; code point that ends at rcx was truncated mid-sequence: step back to
+    ; before its lead byte so the output stays valid UTF-8.
+    mov al, [rsi + rcx]
+    and al, 0xC0
+    cmp al, 0x80
+    jne .rbtc_done
+.rbtc_back:
+    test rcx, rcx
+    jz .rbtc_done
+    dec rcx
+    mov al, [rdi + rcx]
+    and al, 0xC0
+    cmp al, 0x80
+    je .rbtc_back
 .rbtc_done:
     lea rax, [rdi + rcx]
     mov byte [rax], 0
@@ -1635,14 +1613,7 @@ DEF_FUNC set_value_error_with_repr2, RVR_FRAME
     jmp rvr_body
 END_FUNC set_value_error_with_repr2
 
-section .bss
-; Set by instance_getattr when __getattr__ raised an AttributeError and it
-; handed the exception back rather than unwinding.  Cleared on entry to every
-; instance_getattr, so it cannot survive a lookup, and consumed by
-; raise_no_attribute.  attr_error_pending lives in ThreadState (src/include/threadstate.inc).
-
-rtn_buf: resb RTN_BUFSZ
-section .text
+; attr_error_pending lives in ThreadState (src/include/threadstate.inc).
 
 ;; ============================================================================
 ;; set_seq_repeat_not_index(rsi = the count that was not one)
