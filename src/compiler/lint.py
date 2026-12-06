@@ -972,7 +972,7 @@ def check_handler_alignment(files):
         src = open(path).read()
         consts = _file_consts(src)
         for m in re.finditer(
-                r'^(DEF_FUNC_BARE|DEF_FUNC)[ \t]+(\w+)[ \t]*(?:,[ \t]*(\w+))?'
+                r'^(DEF_FUNC_BARE|DEF_FUNC)(?:_LOCAL)?[ \t]+(\w+)[ \t]*(?:,[ \t]*(\w+))?'
                 r'[^\n]*$(.*?)^END_FUNC', src, re.M | re.S):
             kind, name, frame, body = m.groups()
             if name not in handlers:
