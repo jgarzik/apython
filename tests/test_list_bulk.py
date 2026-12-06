@@ -306,3 +306,20 @@ def churn4():
 
 churn4()
 print(len(seen4))
+
+# A reference in a later group switches tuple copying to the scalar loop.
+from weakref import ref
+
+
+class TupleItem:
+    pass
+
+
+item = TupleItem()
+item_ref = ref(item)
+items = (0, 1, 2, 3, item, 5, 6, 7, 8)
+copied = list(items)
+del items, item
+assert copied[4] is item_ref()
+del copied
+assert item_ref() is None

@@ -1431,15 +1431,17 @@ DEF_FUNC op_load_attr, LA_FRAME
     lea rcx, [rel func_type]
     cmp [rax + PyObject.ob_type], rcx
     jne .la_prop_call
+    OBJ_LOCK rax
     mov rcx, [rax + PyFuncObject.func_code]
     cmp dword [rcx + PyCodeObject.co_argcount], 1
-    jne .la_prop_call
+    jne .la_prop_unlock_call
     cmp dword [rcx + PyCodeObject.co_kwonlyargcount], 0
-    jne .la_prop_call
+    jne .la_prop_unlock_call
     test dword [rcx + PyCodeObject.co_flags], \
          CO_VARARGS | CO_VARKEYWORDS | CO_GENERATOR | CO_COROUTINE | \
          CO_ASYNC_GENERATOR
-    jnz .la_prop_call
+    jnz .la_prop_unlock_call
+    OBJ_UNLOCK rax
 
     ; Install BEFORE the getter runs: the getter is arbitrary Python and may
     ; rewrite the very class this cached, and a version stamped after it would
@@ -1462,6 +1464,9 @@ DEF_FUNC op_load_attr, LA_FRAME
 .la_prop_ic_unlock:
     RT_UNLOCK_GATED ic_spec_lock
 
+    jmp .la_prop_call
+.la_prop_unlock_call:
+    OBJ_UNLOCK rax
 .la_prop_call:
     ; Call property_descr_get(property, obj)
     mov rdi, [rbp - LA_ATTR]   ; property descriptor

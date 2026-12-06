@@ -386,7 +386,7 @@ gen-cpython-tests: lib-pyc
 # handed the .py.  Ratchets against tests/cpython_source_floor.txt.  It is a
 # harder corpus than tests/ -- it is CPython's own, written to be adversarial --
 # and most of the compiler's later bugs were found here.
-check-cpython-source: $(TARGET) lib-pyc
+check-cpython-source: $(TARGET) gen-cpython-tests
 	@bash tests/cpython_source_probe.sh
 
 check-cpython: $(TARGET) gen-cpython-tests

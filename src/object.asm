@@ -1860,21 +1860,31 @@ DEF_FUNC obj_generic_attr, OGA_FRAME
     ret
 END_FUNC obj_generic_attr
 
-;; ============================================================================
-;; obj_richcompare_bool(rdi = left Value, rsi = right Value, edx = op)
-;; -> eax = 1 (true), 0 (false), or -1 (an exception is pending)
-;;
-;; CPython's PyObject_RichCompareBool, which is what every container search
-;; uses and what none of them used here.  Nine sites open-coded a comparison
-;; and treated a NULL result as "not equal" -- but NULL means either
-;; NotImplemented, in which case the reflected operand and then identity must
-;; be tried, or that the comparison raised, in which case it must propagate.
-;; None of them read current_exception, so a raising __eq__ inside `x in list`
-;; silently answered False.
-;;
-;; The identity shortcut comes first, as in CPython: a container holding an
-;; object finds it even if its __eq__ is broken or raises.
-;; ============================================================================
+; RICHCOMPARE_IMMEDIATE_INTS fallback -- compare rdi and rsi using edx.
+; Falls through with eax = 0 or 1. Clobbers rax, rcx and rdx on a hit.
+%macro RICHCOMPARE_IMMEDIATE_INTS 1
+    V_IS_INT rdi, rax
+    jb %1
+    V_IS_INT rsi, rax
+    jb %1
+    ; The integer encoding preserves order under unsigned comparison.
+    cmp rdi, rsi
+    jb %%less
+    ja %%greater
+    mov eax, 2
+    jmp %%relation
+%%less:
+    mov eax, 1
+    jmp %%relation
+%%greater:
+    mov eax, 4
+%%relation:
+    and edx, 7
+    lea rcx, [rel orb_int_ops]
+    test al, [rcx + rdx]
+    setnz al
+%endmacro
+
 ;; ============================================================================
 ;; obj_richcompare(rdi = left Value, rsi = right Value, edx = op) -> rax = Value
 ;; Fails: 0
@@ -1889,8 +1899,15 @@ ORC_EXC   equ 32
 ORC_RES   equ 40
 ORC_FRAME equ 48            ; + 0 pushes = 48
 
-global obj_richcompare
-DEF_FUNC obj_richcompare, ORC_FRAME
+DEF_FUNC_BARE obj_richcompare
+    RICHCOMPARE_IMMEDIATE_INTS obj_richcompare_generic
+    RET_BOOL_RAX
+    ret
+END_FUNC obj_richcompare
+
+;; obj_richcompare_generic(rdi = left Value, rsi = right Value, edx = op) -> rax = Value
+;; Fails: 0
+DEF_FUNC_LOCAL obj_richcompare_generic, ORC_FRAME
     mov [rbp - ORC_LEFT], rdi
     mov [rbp - ORC_RIGHT], rsi
     mov [rbp - ORC_OP], rdx
@@ -2018,40 +2035,17 @@ DEF_FUNC obj_richcompare, ORC_FRAME
     mov rax, [rbp - ORC_RES]
     leave
     ret
-END_FUNC obj_richcompare
+END_FUNC obj_richcompare_generic
 
 ;; obj_richcompare_bool(rdi = left Value, rsi = right Value, edx = op) -> rax = 0, 1, or -1
+;; Implements PyObject_RichCompareBool, including identity for == and !=.
 ;; Fails: -1
-ORB_LEFT  equ 8
-ORB_RIGHT equ 16
-ORB_OP    equ 24
-ORB_RES   equ 32
-ORB_FRAME equ 48            ; + 0 pushes = 48
+ORB_TRUTH equ 8
+ORB_RES   equ 16
+ORB_FRAME equ 16            ; + 0 pushes = 16
 
 DEF_FUNC obj_richcompare_bool, ORB_FRAME
-    ; Two int immediates settle every operator right here, with no frame, no
-    ; pair of references, no subclass question and no slot lookup.
-    V_IS_INT rdi, rax
-    jb .orb_general
-    V_IS_INT rsi, rax
-    jb .orb_general
-    cmp rdi, rsi
-    jb .orb_int_lt
-    ja .orb_int_gt
-    mov eax, 2                  ; equal
-    jmp .orb_int_have
-.orb_int_lt:
-    mov eax, 1
-    jmp .orb_int_have
-.orb_int_gt:
-    mov eax, 4
-.orb_int_have:
-    and edx, 7
-    lea rcx, [rel orb_int_ops]
-    movzx ecx, byte [rcx + rdx]
-    test al, cl
-    setnz al
-    movzx eax, al
+    RICHCOMPARE_IMMEDIATE_INTS .orb_general
     leave
     ret
 
@@ -2065,15 +2059,15 @@ DEF_FUNC obj_richcompare_bool, ORB_FRAME
     cmp edx, PY_NE
     je .orb_false
 .orb_call:
-    call obj_richcompare
+    call obj_richcompare_generic
     ERR_NULL .orb_error
     mov [rbp - ORB_RES], rax
     mov rdi, rax
     call obj_is_true            ; err: -1 with exception pending propagates
-    mov [rbp - ORB_OP], rax
+    mov [rbp - ORB_TRUTH], rax
     mov rdi, [rbp - ORB_RES]
     DECREF_V rdi, rdx
-    mov rax, [rbp - ORB_OP]
+    mov rax, [rbp - ORB_TRUTH]
     leave
     ret
 .orb_true:

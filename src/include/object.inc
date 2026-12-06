@@ -1274,7 +1274,7 @@ PY_GE equ 5
 ; Execution frame layout
 struc PyFrame
     .prev_frame:    resq 1  ; +0:  ptr to previous frame
-    .code:          resq 1  ; +8:  ptr to code object
+    .code:          resq 1  ; +8:  owned code object for this invocation
     .globals:       resq 1  ; +16: ptr to globals dict
     .builtins:      resq 1  ; +24: ptr to builtins dict
     .locals:        resq 1  ; +32: ptr to locals dict (or NULL for fast locals)
@@ -1290,9 +1290,8 @@ struc PyFrame
     .exc_depth:     resd 1  ; +64: unpopped PUSH_EXC_INFO count
     .nlocalsplus:   resd 1  ; +68: number of locals + cells + frees
     .func_obj:      resq 1  ; +72: ptr to function object (for closures)
-    .disp_ip:       resq 1  ; +80: the bytecode IP of the instruction this
-                            ;      frame last dispatched (before the advance),
-                            ;      published by DISPATCH on every instruction.
+    .disp_ip:       resq 1  ; +80: bytecode IP, published by PUBLISH_FRAME
+                            ;      before calls, hooks and unwind paths.
                             ;      For the running frame it is where the
                             ;      unwinder resumes and what f_lineno reads; for
                             ;      an outer frame it is the call it is waiting
@@ -1335,8 +1334,8 @@ struc PyFrame
     ; consumed, and it has to be read out of the frame before it is freed.
     .entry_kind:    resd 1  ; +112: FRAME_ENTRY_*
     .entry_slots:   resd 1  ; +116: inline only
-    .disp_sp:       resq 1  ; +120: the value stack top DISPATCH published
-                            ;      with .disp_ip -- what the unwinder restores
+    .disp_sp:       resq 1  ; +120: the value stack top published with
+                            ;      .disp_ip -- what the unwinder restores
                             ;      r13 from.  Written before it is read: the
                             ;      frame's first eval_frame entry stores it.
     .mon_last_line: resd 1  ; +128: PEP 669 last reported LINE (-1 = none/after RESUME)

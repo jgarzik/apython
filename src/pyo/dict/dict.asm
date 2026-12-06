@@ -1200,6 +1200,93 @@ DS_KEY   equ 16
 DS_VAL   equ 24
 DS_STEAL equ 32            ; bit 0 = steal val, bit 1 = steal key
 DS_FRAME equ 40            ; + 3 pushes = 64, 16-aligned
+;; dict_append_string_entries(rdi = reserved destination, rsi = source) -> source index
+;; Fast prefix of DICT_UPDATE. Matching hashes and shared dictionaries use
+;; the general merge, which handles overwrites and equality.
+DEF_FUNC dict_append_string_entries, 8   ; + 5 pushes = 48, 16-aligned
+    xor eax, eax
+    cmp byte [rel rt_threaded], 0
+    jne .decline
+    cmp dword [rdi + PyDictObject.dk_flags], 0
+    jne .decline
+    cmp dword [rsi + PyDictObject.dk_flags], 0
+    jne .decline
+    cmp dword [rdi + PyDictObject.dk_kind], 0
+    je .decline
+    cmp dword [rsi + PyDictObject.dk_kind], 0
+    je .decline
+    cmp qword [rsi - GC_HEAD_SIZE + PyGC_Head.gc_next], 0
+    jne .decline
+    cmp qword [rdi + PyDictObject.dk_tombstones], 0
+    jne .decline
+
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rbx, rdi
+    mov r12, [rsi + PyDictObject.entries]
+    mov r13, [rsi + PyDictObject.dk_nentries]
+    mov r14, [rdi + PyDictObject.capacity]
+    dec r14
+    mov r15, [rdi + PyDictObject.dk_nentries]
+    mov r8, [rdi + PyDictObject.dk_indices]
+    mov r9, [rdi + PyDictObject.entries]
+    xor r10d, r10d
+.loop:
+    cmp r10, r13
+    jae .done
+    mov rsi, [r12 + DictEntry.key]
+    test rsi, rsi
+    jz .next
+    mov rdx, [r12 + DictEntry.hash]
+    mov rcx, rdx
+    mov r11, rdx
+    and rcx, r14
+.probe:
+    mov rax, [r8 + rcx*8]
+    test rax, rax
+    js .insert
+    lea rax, [rax + rax*2]
+    cmp rdx, [r9 + rax*8 + DictEntry.hash]
+    je .done
+    DICT_PROBE_NEXT rcx, r11, r14
+    jmp .probe
+.insert:
+    mov [r8 + rcx*8], r15
+    lea rax, [r15 + r15*2]
+    lea rax, [r9 + rax*8]
+    mov [rax + DictEntry.hash], rdx
+    mov [rax + DictEntry.key], rsi
+    INCREF_OBJ rsi, rcx
+    mov rsi, [r12 + DictEntry.value]
+    mov [rax + DictEntry.value], rsi
+    INCREF_V rsi, rcx
+    inc r15
+.next:
+    inc r10
+    add r12, DICT_ENTRY_SIZE
+    jmp .loop
+.done:
+    mov rdx, r15
+    sub rdx, [rbx + PyDictObject.dk_nentries]
+    jz .unchanged
+    mov [rbx + PyDictObject.dk_nentries], r15
+    add [rbx + PyDictObject.ob_size], rdx
+    DICT_STAMP_KEYS_VERSION rbx, rax
+.unchanged:
+    mov rax, r10
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+.decline:
+    leave
+    ret
+END_FUNC dict_append_string_entries
+
 ;; ============================================================================
 ;; dict_maybe_track(rdi=dict, rsi=key Value, rdx=value Value) -> void
 ;;

@@ -856,6 +856,145 @@ DEF_FUNC_BARE set_add_prehashed
     jmp set_add_core
 END_FUNC set_add_prehashed
 
+;; set_update_from_set(rdi = destination set, rsi = source set) -> rax = 0
+;; Fails: -1
+;; Reuse each entry's hash. Pin the key before releasing the source lock
+;; because probing the destination can call Python and mutate either set.
+DEF_FUNC_BARE set_update_from_set
+    mov edx, 1
+    jmp set_apply_set
+END_FUNC set_update_from_set
+
+;; set_toggle_from_set(rdi = fresh destination, rsi = distinct source) -> rax = 0
+;; Fails: -1
+DEF_FUNC_BARE set_toggle_from_set
+    mov edx, 1 | SAD_TOGGLE
+    jmp set_apply_set
+END_FUNC set_toggle_from_set
+
+;; set_apply_set(rdi = destination set, rsi = source set, edx = insertion flags) -> 0
+;; Fails: -1
+SAS_FLAGS equ 8
+DEF_FUNC_LOCAL set_apply_set, 8      ; + 5 pushes = 48, 16-aligned
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    cmp rdi, rsi
+    je .done
+    mov [rbp - SAS_FLAGS], edx
+    mov rbx, rdi
+    mov r12, rsi
+    cmp byte [rel rt_threaded], 0
+    jne .reserve
+    cmp qword [rbx + PySetObject.ob_size], 0
+    jne .reserve
+    call set_clone_into
+    jmp .done
+
+.reserve:
+    test byte [rbp - SAS_FLAGS], SAD_TOGGLE
+    jnz .walk
+    mov rsi, [r12 + PySetObject.ob_size]
+    call set_reserve
+.walk:
+    mov r14, [r12 + PySetObject.ob_size]
+    xor r13d, r13d
+    ; Reserve already covered the full source for a plain union. While the
+    ; first slot can settle each immediate key, no comparison callback can
+    ; change either table and no per-key capacity check is needed.
+    test byte [rbp - SAS_FLAGS], SAD_TOGGLE
+    jnz .loop
+    cmp byte [rel rt_threaded], 0
+    jne .loop
+    mov r8, [rbx + PySetObject.entries]
+    mov r9, [rbx + PySetObject.capacity]
+    dec r9
+    mov r10, [r12 + PySetObject.entries]
+    xor r11d, r11d
+.prefix:
+    test r14, r14
+    jz .prefix_done
+    mov r15, [r10 + SET_ENTRY_KEY]
+    test r15, r15
+    jz .prefix_next
+    V_IS_INT r15, rax
+    jb .prefix_done
+    mov rdx, [r10 + SET_ENTRY_HASH]
+    mov rax, rdx
+    and rax, r9
+    shl rax, 4                  ; SET_ENTRY_SIZE
+    add rax, r8
+    mov rcx, [rax + SET_ENTRY_KEY]
+    test rcx, rcx
+    jz .prefix_vacant
+    cmp rcx, r15
+    jne .prefix_done
+    cmp rdx, [rax + SET_ENTRY_HASH]
+    jne .prefix_done
+    jmp .prefix_consumed
+.prefix_vacant:
+    cmp qword [rax + SET_ENTRY_HASH], ENTRY_TOMBSTONE_HASH
+    je .prefix_done
+    mov [rax + SET_ENTRY_HASH], rdx
+    mov [rax + SET_ENTRY_KEY], r15
+    inc r11
+.prefix_consumed:
+    dec r14
+.prefix_next:
+    inc r13
+    add r10, SET_ENTRY_SIZE
+    jmp .prefix
+.prefix_done:
+    test r11, r11
+    jz .loop
+    add [rbx + PySetObject.ob_size], r11
+    inc qword [rbx + PySetObject.dk_version]
+.loop:
+    test r14, r14
+    jz .done
+    OBJ_LOCK r12
+    cmp r13, [r12 + PySetObject.capacity]
+    jae .unlock_done
+    mov rax, [r12 + PySetObject.entries]
+    lea rcx, [r13 + r13]
+    mov r15, [rax + rcx*8 + SET_ENTRY_KEY]
+    test r15, r15
+    jz .unlock_next
+    mov rdx, [rax + rcx*8 + SET_ENTRY_HASH]
+    dec r14
+    INCREF_V r15, rcx
+    OBJ_UNLOCK r12
+    mov rdi, rbx
+    mov rsi, r15
+    mov ecx, [rbp - SAS_FLAGS]   ; includes transfer of the pinned key
+    call set_add_core
+    ERR_M1 .failed
+    jmp .next
+.unlock_next:
+    OBJ_UNLOCK r12
+.next:
+    inc r13
+    jmp .loop
+.unlock_done:
+    OBJ_UNLOCK r12
+.done:
+    xor eax, eax
+.out:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
+.failed:
+    DECREF_V r15, rcx
+    mov rax, -1
+    jmp .out
+END_FUNC set_apply_set
+
 ;; ============================================================================
 ;; set_add_impl(rdi=set, rsi=key Value, edx=steal) -> rax = 0
 ;; Fails: -1
@@ -891,6 +1030,7 @@ END_FUNC set_add_impl
 ;; Fails: -1
 ;; ============================================================================
 SAD_STEAL equ 8
+SAD_TOGGLE equ 2
 SAD_FRAME equ 16            ; + 4 pushes = 48, 16-aligned
 DEF_FUNC_LOCAL set_add_core, SAD_FRAME
     push rbx
@@ -953,8 +1093,8 @@ DEF_FUNC_LOCAL set_add_core, SAD_FRAME
     dec qword [rbx + PySetObject.dk_tombstones]
 .fresh_slot:
     mov [rax + SET_ENTRY_HASH], r13
-    cmp qword [rbp - SAD_STEAL], 0
-    jne .sad_key_owned
+    test byte [rbp - SAD_STEAL], 1
+    jnz .sad_key_owned
     INCREF_V r12, rcx
 .sad_key_owned:
     mov [rax + SET_ENTRY_KEY], r12
@@ -972,11 +1112,26 @@ DEF_FUNC_LOCAL set_add_core, SAD_FRAME
     leave
     ret
 .sad_existing:
+    test byte [rbp - SAD_STEAL], SAD_TOGGLE
+    jnz .sad_toggle
     OBJ_UNLOCK rbx
-    cmp qword [rbp - SAD_STEAL], 0
-    je .done
+.sad_release_pin:
+    test byte [rbp - SAD_STEAL], 1
+    jz .done
     DECREF_V r12, rcx           ; release stolen duplicate key outside lock
     jmp .done
+.sad_toggle:
+    ; An existing entry cancels the incoming key. Release both references
+    ; once the tombstone is visible and the result is unlocked.
+    mov r14, [rax + SET_ENTRY_KEY]
+    mov qword [rax + SET_ENTRY_KEY], 0
+    mov qword [rax + SET_ENTRY_HASH], ENTRY_TOMBSTONE_HASH
+    dec qword [rbx + PySetObject.ob_size]
+    inc qword [rbx + PySetObject.dk_tombstones]
+    inc qword [rbx + PySetObject.dk_version]
+    OBJ_UNLOCK rbx
+    DECREF_V r14, rcx
+    jmp .sad_release_pin
 .sad_fail:
     mov rax, -1                 ; unhashable, or __eq__ raised; nothing was stored
     jmp .sad_out
@@ -1303,7 +1458,33 @@ END_FUNC set_update_from_seq
 ;; Like set_contains, but reuses a cached hash (e.g. from another set's entry).
 ;; ============================================================================
 global set_contains_prehashed
-DEF_FUNC set_contains_prehashed, 8      ; + 1 push = 16-aligned
+DEF_FUNC_BARE set_contains_prehashed
+    cmp byte [rel rt_threaded], 0
+    jne set_contains_prehashed_slow
+    mov rax, [rdi + PySetObject.capacity]
+    dec rax
+    and rax, rdx
+    shl rax, 4                  ; SET_ENTRY_SIZE
+    add rax, [rdi + PySetObject.entries]
+    mov rcx, [rax + SET_ENTRY_KEY]
+    test rcx, rcx
+    jz .vacant
+    cmp rcx, rsi
+    jne set_contains_prehashed_slow
+    cmp rdx, [rax + SET_ENTRY_HASH]
+    jne set_contains_prehashed_slow
+    mov eax, 1
+    ret
+.vacant:
+    cmp qword [rax + SET_ENTRY_HASH], ENTRY_TOMBSTONE_HASH
+    je set_contains_prehashed_slow
+    xor eax, eax
+    ret
+END_FUNC set_contains_prehashed
+
+;; set_contains_prehashed_slow(rdi = set, rsi = key, rdx = hash) -> 0 or 1
+;; Fails: -1
+DEF_FUNC_LOCAL set_contains_prehashed_slow, 8      ; + 1 push = 16-aligned
     push rbx
     mov rbx, rdi
     call set_find_slot
@@ -1318,7 +1499,7 @@ DEF_FUNC set_contains_prehashed, 8      ; + 1 push = 16-aligned
     pop rbx
     leave
     ret
-END_FUNC set_contains_prehashed
+END_FUNC set_contains_prehashed_slow
 
 ;; ============================================================================
 ;; set_contains(rdi = the set, rsi = the key Value) -> eax = 0 or 1
@@ -1422,28 +1603,16 @@ DEF_FUNC set_contains, SCT_FRAME
 END_FUNC set_contains
 
 ;; ============================================================================
-;; set_richcompare(self, other, op, self_tag, other_tag) -> (rax, edx)
-;; Compares two sets. Only PY_EQ and PY_NE implemented.
+;; set_richcompare(rdi = self, rsi = other, edx = op) -> comparison Value
 ;; Fails: 0?
 ;; ============================================================================
-SRC_SELF  equ 8
-SRC_OTHER equ 16
-SRC_OP    equ 24
-; The key each of the three subset walks below probes with is BORROWED from
-; the table it is walking, and set_contains runs __eq__ -- arbitrary Python,
-; which may clear that set and take the key's last reference with it.  Held
-; here for the turn, the way CPython holds it.
-SRC_KEY   equ 32
-SRC_IDX   equ 40
-SRC_FRAME equ 56            ; + 3 pushes = 80, 16-aligned
+SRC_KEY   equ 8
+SRC_FRAME equ 16            ; + 4 pushes = 48, 16-aligned
 DEF_FUNC set_richcompare, SRC_FRAME
     push rbx
     push r12
     push r13
-
-    mov [rbp - SRC_SELF], rdi
-    mov [rbp - SRC_OTHER], rsi
-    mov [rbp - SRC_OP], rdx
+    push r14
 
     ; Check that other is a set, frozenset, or a subclass of either: both
     ; static types carry TYPE_FLAG_SET_SUBCLASS and subclasses inherit it.
@@ -1490,149 +1659,65 @@ DEF_FUNC set_richcompare, SRC_FRAME
     cmp rax, rcx
     jne .src_false
 .src_eq_walk:
-
-    ; Every element of self must be in other
-    mov rbx, rdi               ; self (set)
-    mov r12, rsi               ; other (set)
-    mov r13, [rbx + PySetObject.ob_size]   ; live elements still to visit
-    xor ecx, ecx               ; index
-.src_eq_loop:
-    test r13, r13
-    jz .src_true
-    OBJ_LOCK rbx
-    cmp rcx, [rbx + PySetObject.capacity]
-    jge .src_eq_unlock_true
-    mov [rbp - SRC_IDX], rcx
-
-    ; Get entry at index
-    imul rax, rcx, SET_ENTRY_SIZE
-    add rax, [rbx + PySetObject.entries]
-    ; Occupied entries have a non-zero key Value
-    mov rsi, [rax + SET_ENTRY_KEY]
-    test rsi, rsi                        ; occupied?
-    jz .src_eq_unlock_next
-    dec r13
-
-    ; Pin key under OBJ_LOCK before calling set_contains unlocked
-    INCREF_V rsi, rax
-    OBJ_UNLOCK rbx
-    mov [rbp - SRC_KEY], rsi
-    mov rdi, r12               ; other set
-    call set_contains
-    ERR_M1 .src_raised
-    mov rdi, [rbp - SRC_KEY]
-    push rax
-    push rax                             ; pad
-    DECREF_V rdi, rcx
-    pop rax
-    pop rcx
-    test eax, eax
-    jz .src_false              ; not found → not equal
-    jmp .src_eq_next
-
-.src_eq_unlock_next:
-    OBJ_UNLOCK rbx
-.src_eq_next:
-    mov rcx, [rbp - SRC_IDX]
-    inc rcx
-    jmp .src_eq_loop
-.src_eq_unlock_true:
-    OBJ_UNLOCK rbx
-    jmp .src_true
+    mov rbx, rdi
+    mov r12, rsi
+    jmp .src_walk
 
 .src_le:
-    ; self <= other: self is subset of other (every elem of self in other)
     mov rax, [rdi + PySetObject.ob_size]
     cmp rax, [rsi + PySetObject.ob_size]
     ja .src_false
-    mov rbx, rdi               ; self
-    mov r12, rsi               ; other
-    mov r13, [rbx + PySetObject.ob_size]   ; live elements still to visit
-    xor ecx, ecx               ; index
-.src_le_loop:
-    test r13, r13
-    jz .src_true
-    OBJ_LOCK rbx
-    cmp rcx, [rbx + PySetObject.capacity]
-    jge .src_le_unlock_true
-    mov [rbp - SRC_IDX], rcx
-    imul rax, rcx, SET_ENTRY_SIZE
-    add rax, [rbx + PySetObject.entries]
-    mov rsi, [rax + SET_ENTRY_KEY]
-    test rsi, rsi                        ; occupied?
-    jz .src_le_unlock_next
-    dec r13
-    INCREF_V rsi, rax
-    OBJ_UNLOCK rbx
-    mov [rbp - SRC_KEY], rsi
-    mov rdi, r12
-    call set_contains
-    ERR_M1 .src_raised
-    mov rdi, [rbp - SRC_KEY]
-    push rax
-    push rax                             ; pad
-    DECREF_V rdi, rcx
-    pop rax
-    pop rcx
-    test eax, eax
-    jz .src_false
-    jmp .src_le_next
-.src_le_unlock_next:
-    OBJ_UNLOCK rbx
-.src_le_next:
-    mov rcx, [rbp - SRC_IDX]
-    inc rcx
-    jmp .src_le_loop
-.src_le_unlock_true:
-    OBJ_UNLOCK rbx
-    jmp .src_true
+    mov rbx, rdi
+    mov r12, rsi
+    jmp .src_walk
 
 .src_ge:
-    ; self >= other: other is subset of self → swap and do <=
     mov rax, [rsi + PySetObject.ob_size]
     cmp rax, [rdi + PySetObject.ob_size]
-    ja .src_false              ; other is the bigger one; see .src_le
-    mov rbx, rsi               ; other (check all of other in self)
-    mov r12, rdi               ; self
-    mov r13, [rbx + PySetObject.ob_size]   ; live elements still to visit
-    xor ecx, ecx               ; index
-.src_ge_loop:
+    ja .src_false
+    mov rbx, rsi
+    mov r12, rdi
+
+.src_walk:
+    ; Every key in rbx must be in r12. Save the source hash and pin the key
+    ; under the lock. A destination comparison can run Python after unlock.
+    mov r13, [rbx + PySetObject.ob_size]
+    xor r14d, r14d
+.src_loop:
     test r13, r13
     jz .src_true
     OBJ_LOCK rbx
-    cmp rcx, [rbx + PySetObject.capacity]
-    jge .src_ge_unlock_true
-    mov [rbp - SRC_IDX], rcx
-    imul rax, rcx, SET_ENTRY_SIZE
-    add rax, [rbx + PySetObject.entries]
-    mov rsi, [rax + SET_ENTRY_KEY]
-    test rsi, rsi                        ; occupied?
-    jz .src_ge_unlock_next
+    cmp r14, [rbx + PySetObject.capacity]
+    jae .src_unlock_true
+    mov rax, [rbx + PySetObject.entries]
+    lea rcx, [r14 + r14]
+    mov rsi, [rax + rcx*8 + SET_ENTRY_KEY]
+    test rsi, rsi
+    jz .src_unlock_next
+    mov rdx, [rax + rcx*8 + SET_ENTRY_HASH]
     dec r13
-    INCREF_V rsi, rax
+    INCREF_V rsi, rcx
     OBJ_UNLOCK rbx
     mov [rbp - SRC_KEY], rsi
     mov rdi, r12
-    call set_contains
+    call set_contains_prehashed
     ERR_M1 .src_raised
     mov rdi, [rbp - SRC_KEY]
-    push rax
-    push rax                             ; pad
-    DECREF_V rdi, rcx
-    pop rax
-    pop rcx
     test eax, eax
-    jz .src_false
-    jmp .src_ge_next
-.src_ge_unlock_next:
+    jz .src_missing
+    DECREF_V rdi, rcx
+    jmp .src_next
+.src_unlock_next:
     OBJ_UNLOCK rbx
-.src_ge_next:
-    mov rcx, [rbp - SRC_IDX]
-    inc rcx
-    jmp .src_ge_loop
-.src_ge_unlock_true:
+.src_next:
+    inc r14
+    jmp .src_loop
+.src_unlock_true:
     OBJ_UNLOCK rbx
     jmp .src_true
+.src_missing:
+    DECREF_V rdi, rcx
+    jmp .src_false
 
 .src_lt:
     ; self < other: proper subset (self <= other AND len(self) < len(other))
@@ -1667,6 +1752,7 @@ DEF_FUNC set_richcompare, SRC_FRAME
 .src_true:
     extern bool_true
     RET_TRUE
+    pop r14
     pop r13
     pop r12
     pop rbx
@@ -1675,6 +1761,7 @@ DEF_FUNC set_richcompare, SRC_FRAME
 
 .src_false:
     RET_FALSE
+    pop r14
     pop r13
     pop r12
     pop rbx
@@ -1687,6 +1774,7 @@ DEF_FUNC set_richcompare, SRC_FRAME
     DECREF_V rdi, rcx
 .src_not_impl:
     RET_NULL
+    pop r14
     pop r13
     pop r12
     pop rbx
@@ -2508,10 +2596,9 @@ END_FUNC set_nb_and
 ;; ============================================================================
 ;; The in-place set operators.
 ;;
-;; Mutate the receiver in place so all aliases see the update.  Each operator
-;; computes the binary result into a fresh temporary set and swaps storage
-;; with the receiver, sharing all set-algebra code with the binary forms;
-;; the temporary then drops the previous table on decref.
+;; Mutate the receiver in place so all aliases see the update. Intersection,
+;; difference and symmetric difference compute a binary result and swap it
+;; into the receiver. Union adds to the receiver through set_update_from_set.
 ;;
 ;; frozenset does NOT get these -- it shares set_number_methods, so each one
 ;; asks set_result_type what kind the receiver is and declines for a frozen
@@ -2550,9 +2637,32 @@ END_FUNC set_nb_i%1
 %endmacro
 
 DEF_SET_INPLACE and, set_nb_and
-DEF_SET_INPLACE or,  set_nb_or
 DEF_SET_INPLACE sub, set_nb_sub
 DEF_SET_INPLACE xor, set_nb_xor
+
+;; set_nb_ior(rdi = receiver, rsi = operand) -> rax = owned receiver or 0
+;; Fails: 0?
+DEF_FUNC set_nb_ior, SNB_FRAME
+    SET_NB_REQUIRE_BOTH
+    mov [rbp - SNB_LEFT], rdi
+    mov [rbp - SNB_RIGHT], rsi
+    call set_result_type
+    lea rcx, [rel frozenset_type]
+    cmp rax, rcx
+    je .decline
+    mov rdi, [rbp - SNB_LEFT]
+    mov rsi, [rbp - SNB_RIGHT]
+    call set_update_from_set
+    ERR_M1 .decline
+    mov rax, [rbp - SNB_LEFT]
+    INCREF rax
+    leave
+    ret
+.decline:
+    RET_NULL
+    leave
+    ret
+END_FUNC set_nb_ior
 
 ;; ============================================================================
 ;; set_swap_storage(rdi = the set to mutate,

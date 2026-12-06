@@ -105,20 +105,27 @@ DEF_FUNC_BARE op_call_py_exact_args
     cmp [rdi + PyObject.ob_type], rax
     jne .cpe_deopt
 
+    PUBLISH_FRAME
+    movzx r8d, byte [rel rt_threaded]
+    test r8d, r8d
+    jz .cpe_read_code
+    IC_READ_LOCK_VM
+.cpe_read_code:
     mov rax, [rdi + PyFuncObject.func_code]
     cmp r10d, [rax + PyCodeObject.co_argcount]
-    jne .cpe_deopt
+    jne .cpe_unlock_deopt
     cmp dword [rax + PyCodeObject.co_kwonlyargcount], 0
-    jne .cpe_deopt
+    jne .cpe_unlock_deopt
     test dword [rax + PyCodeObject.co_flags], \
          CO_VARARGS | CO_VARKEYWORDS | CO_GENERATOR | CO_COROUTINE | \
          CO_ASYNC_GENERATOR
-    jnz .cpe_deopt
+    jnz .cpe_unlock_deopt
 
-    ; Past the last guard.  Publish caller disp_ip/disp_sp before entering the
-    ; callee frame so tracebacks and sys._getframe(1) see this CALL site.
-    PUBLISH_FRAME
-
+    INCREF_OBJ_VM rax, rdx
+    test r8d, r8d
+    jz .cpe_size
+    IC_READ_UNLOCK_VM
+.cpe_size:
     ; The frame's size, in 64 bits.  co_nlocalsplus and co_stacksize are 32-bit
     ; fields out of a .pyc, and adding them in 32 would let a crafted pair near
     ; 2**31 wrap to a small total -- frame_new makes the same point.
@@ -152,25 +159,16 @@ DEF_FUNC_BARE op_call_py_exact_args
     mov [r11 + PyFrame.globals], rdx
     extern dict_type
     lea rsi, [rel dict_type]
-    xor eax, eax
+    xor r9d, r9d
     cmp [rdx + PyObject.ob_type], rsi
-    sete al
-    mov [r11 + PyFrame.ns_flags], eax
-    mov rax, [rdi + PyFuncObject.func_code]
+    sete r9b
+    mov [r11 + PyFrame.ns_flags], r9d
     mov rdx, [rel builtins_dict_global]
     mov [r11 + PyFrame.builtins], rdx
     mov [r11 + PyFrame.func_obj], rdi
     mov qword [r11 + PyFrame.locals], 0     ; a function call has fast locals
-    mov qword [r11 + PyFrame.instr_ptr], 0  ; not a resume, and not suspended
-    mov qword [r11 + PyFrame.stack_ptr], 0
-    mov qword [r11 + PyFrame.disp_ip], 0
-    mov qword [r11 + PyFrame.exc_state], 0
-    mov qword [r11 + PyFrame.frame_obj], 0
-    mov qword [r11 + PyFrame.gen_owner], 0
-    mov dword [r11 + PyFrame.exc_depth], 0
+    FRAME_INIT_TRANSIENT r11
     mov [r11 + PyFrame.nlocalsplus], r8d
-    mov dword [r11 + PyFrame.mon_last_line], -1
-    mov dword [r11 + PyFrame.mon_last_off], -1
 
     ; How the frame is entered, and what the resume has to undo: N+2 slots go,
     ; whichever of the two call shapes this was.
@@ -248,9 +246,8 @@ DEF_FUNC_BARE op_call_py_exact_args
                                 ; itself
     ;
     ; rbx is deliberately NOT advanced past the CACHE entries here.  The
-    ; unwinder reads the current IP from PyFrame.disp_ip, which DISPATCH set to
-    ; this CALL's own address, and a propagate out of the callee has to find it
-    ; there -- exactly as .cpe_propagate relied on.  The resume advances it.
+    ; unwinder needs the CALL address published in PyFrame.disp_ip when
+    ; the callee raises. The resume advances rbx past the CACHE entries.
     jmp eval_frame
 
 .cpe_frame_slow:
@@ -274,6 +271,10 @@ DEF_FUNC_BARE op_call_py_exact_args
     mov r8d, [rax + PyCodeObject.co_nlocalsplus]
     jmp .cpe_frame_ready
 
+.cpe_unlock_deopt:
+    test r8d, r8d
+    jz .cpe_deopt
+    IC_READ_UNLOCK_VM
 .cpe_deopt:
     mov byte [rbx - 2], OP_CALL
     jmp op_call

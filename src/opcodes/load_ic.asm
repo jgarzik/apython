@@ -490,6 +490,7 @@ DEF_FUNC op_load_attr_property, LAP_FRAME
     ; CPython's _PyFrame_PushUnspecialized does the same.
     mov [rbp - LAP_FN], rsi
     INCREF_OBJ_VM rsi, rdx
+    INCREF_OBJ_VM rax, rdx
 
 .lap_after_incref:
     ; The frame, built here rather than by frame_new -- the code object, its
@@ -531,17 +532,9 @@ DEF_FUNC op_load_attr_property, LAP_FRAME
     mov [r11 + PyFrame.builtins], rdx
     mov [r11 + PyFrame.func_obj], rsi
     mov qword [r11 + PyFrame.locals], 0
-    mov qword [r11 + PyFrame.instr_ptr], 0
-    mov qword [r11 + PyFrame.stack_ptr], 0
-    mov qword [r11 + PyFrame.disp_ip], 0
-    mov qword [r11 + PyFrame.exc_state], 0
-    mov qword [r11 + PyFrame.frame_obj], 0
-    mov qword [r11 + PyFrame.gen_owner], 0
-    mov dword [r11 + PyFrame.exc_depth], 0
+    FRAME_INIT_TRANSIENT r11
     mov dword [r11 + PyFrame.entry_kind], FRAME_ENTRY_CALL
     mov [r11 + PyFrame.nlocalsplus], r8d
-    mov dword [r11 + PyFrame.mon_last_line], -1
-    mov dword [r11 + PyFrame.mon_last_off], -1
     lea rdx, [r11 + PyFrame.localsplus]
     lea rcx, [rdx + r8*8]
     mov [r11 + PyFrame.stack_base], rcx
@@ -640,6 +633,7 @@ DEF_FUNC op_load_attr_property, LAP_FRAME
 
     IC_GUARD_PROPERTY_GETTER .lap_mt_rcu_deopt
     INCREF_OBJ_VM rsi, rdx
+    INCREF_OBJ_VM rax, rdx
     IC_READ_UNLOCK_VM
 
     PUBLISH_FRAME

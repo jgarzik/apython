@@ -98,6 +98,32 @@ DEF_FUNC func_new
     ret
 END_FUNC func_new
 
+;; func_get_code(rdi = PyFuncObject*) -> rax = owned code object
+DEF_FUNC_BARE func_get_code
+    OBJ_LOCK rdi
+    mov rax, [rdi + PyFuncObject.func_code]
+    INCREF_OBJ rax, rcx
+    OBJ_UNLOCK rdi
+    ret
+END_FUNC func_get_code
+
+;; func_qualname_owned(rdi = PyFuncObject*) -> rax = owned name or 0
+DEF_FUNC_BARE func_qualname_owned
+    OBJ_LOCK rdi
+    mov rax, [rdi + PyFuncObject.func_qualname]
+    test rax, rax
+    jnz .fqo_pin
+    mov rcx, [rdi + PyFuncObject.func_code]
+    mov rax, [rcx + PyCodeObject.co_qualname]
+    test rax, rax
+    jnz .fqo_pin
+    mov rax, [rdi + PyFuncObject.func_name]
+.fqo_pin:
+    INCREF_V rax, rcx
+    OBJ_UNLOCK rdi
+    ret
+END_FUNC func_qualname_owned
+
 ;; ============================================================================
 ;; func_call(PyFuncObject *callable, PyObject **args_ptr, int nargs) -> PyObject*
 ;; tp_call implementation for function objects.
@@ -142,6 +168,8 @@ DEF_FUNC func_call
     mov rbx, rdi            ; rbx = function object
     mov r14, rsi            ; r14 = args_ptr
     mov r15d, edx           ; r15d = nargs
+    call func_get_code
+    mov r13, rax            ; use one code snapshot throughout argument binding
 
     ; Read and clear kw_names_pending
     mov rax, [gs:ThreadState.kw_names_pending]
@@ -162,20 +190,20 @@ DEF_FUNC func_call
     ; When keyword arguments were also passed, defer this check until after
     ; Phase 4 (func_bind_kwargs) so unexpected/multiple/posonly keyword errors
     ; take precedence, matching CPython.
-    mov rdi, [rbx + PyFuncObject.func_code]
-    mov eax, [rdi + PyCodeObject.co_argcount]
+    mov eax, [r13 + PyCodeObject.co_argcount]
     cmp ecx, eax
     jbe .args_count_ok
-    mov edx, [rdi + PyCodeObject.co_flags]
+    mov edx, [r13 + PyCodeObject.co_flags]
     test edx, CO_VARARGS
     jnz .args_count_ok
     cmp qword [rsp+0], 0
     jne .general_binder
     ; Too many positional args — raise TypeError with CPython-format message
-    ; ecx = given positional count, rdi = code object, rbx = func
+    ; ecx = given positional count, rbx = func
     mov esi, ecx               ; esi = nargs_given
     xor edx, edx               ; edx = kwonly_given (0 when no kwargs)
     mov rdi, rbx               ; rdi = func
+    mov rcx, r13               ; code snapshot
     call set_too_many_positional
     jmp .fc_refused
 .args_count_ok:
@@ -183,29 +211,27 @@ DEF_FUNC func_call
     ; === The shape almost every call has ===
     ; N positional arguments, exactly filling N parameters: no keywords, no
     ; *args, no **kwargs, no keyword-only parameters.  The six binder phases
-    ; below all reduce to the copy loop for it, and two of them reload
-    ; func_code from memory to decide they have nothing to do.  Phase 6.5 is
-    ; worse than nothing here: it walks the very slots the copy loop just
-    ; filled, to check that they are filled.
+    ; below reduce to the copy loop. Every positional slot will be filled.
     ;
     ; Defaults need no test.  Every parameter has an argument, so a default
     ; could not apply to one.
     ;
-    ; rdi = func_code, eax = co_argcount, ecx = positional_count.
+    ; r13 = func_code, eax = co_argcount, ecx = positional_count.
     cmp qword [rsp+0], 0
     jne .general_binder                 ; keywords were passed
     cmp ecx, eax
     jne .general_binder                 ; not an exact fill
-    cmp dword [rdi + PyCodeObject.co_kwonlyargcount], 0
+    cmp dword [r13 + PyCodeObject.co_kwonlyargcount], 0
     jne .general_binder
-    test dword [rdi + PyCodeObject.co_flags], CO_VARARGS | CO_VARKEYWORDS
+    test dword [r13 + PyCodeObject.co_flags], CO_VARARGS | CO_VARKEYWORDS
     jnz .general_binder
 
     extern builtins_dict_global
     mov rdx, [rel builtins_dict_global]
     mov rsi, [rbx + PyFuncObject.func_globals]
     xor ecx, ecx
-    call frame_new                      ; rdi is already func_code
+    mov rdi, r13
+    call frame_new
     mov r12, rax
     mov [r12 + PyFrame.func_obj], rbx
 
@@ -229,7 +255,7 @@ DEF_FUNC func_call
     mov rdx, [rel builtins_dict_global]
 
     ; Create new frame: frame_new(code, globals, builtins, locals=NULL)
-    mov rdi, [rbx + PyFuncObject.func_code]
+    mov rdi, r13
     mov rsi, [rbx + PyFuncObject.func_globals]
     xor ecx, ecx
     call frame_new
@@ -239,8 +265,7 @@ DEF_FUNC func_call
     mov [r12 + PyFrame.func_obj], rbx
 
     ; === Phase 1: Create **kwargs dict if CO_VARKEYWORDS ===
-    mov rdi, [rbx + PyFuncObject.func_code]
-    mov ecx, [rdi + PyCodeObject.co_flags]
+    mov ecx, [r13 + PyCodeObject.co_flags]
     test ecx, CO_VARKEYWORDS
     jz .no_kwargs_dict
 
@@ -248,10 +273,9 @@ DEF_FUNC func_call
     mov [rsp+24], rax       ; save kwargs_dict
 
     ; Place kwargs dict at localsplus[co_argcount + co_kwonlyargcount + varargs_offset]
-    mov rdi, [rbx + PyFuncObject.func_code]
-    mov ecx, [rdi + PyCodeObject.co_argcount]
-    add ecx, [rdi + PyCodeObject.co_kwonlyargcount]
-    mov edx, [rdi + PyCodeObject.co_flags]
+    mov ecx, [r13 + PyCodeObject.co_argcount]
+    add ecx, [r13 + PyCodeObject.co_kwonlyargcount]
+    mov edx, [r13 + PyCodeObject.co_flags]
     test edx, CO_VARARGS
     jz .no_varargs_offset
     inc ecx
@@ -263,8 +287,7 @@ DEF_FUNC func_call
 
 .no_kwargs_dict:
     ; === Phase 2: Copy positional args ===
-    mov rdi, [rbx + PyFuncObject.func_code]
-    mov eax, [rdi + PyCodeObject.co_argcount]
+    mov eax, [r13 + PyCodeObject.co_argcount]
     mov ecx, [rsp+8]       ; positional_count
     cmp ecx, eax
     cmovb eax, ecx         ; min(positional_count, co_argcount)
@@ -286,21 +309,19 @@ DEF_FUNC func_call
 
 .positional_done:
     ; === Phase 3: Handle *args (CO_VARARGS) ===
-    mov rdi, [rbx + PyFuncObject.func_code]
-    mov eax, [rdi + PyCodeObject.co_argcount]
-    mov ecx, [rdi + PyCodeObject.co_flags]
+    mov eax, [r13 + PyCodeObject.co_argcount]
+    mov ecx, [r13 + PyCodeObject.co_flags]
     test ecx, CO_VARARGS
     jz .varargs_done
 
     ; *args slot = co_argcount + co_kwonlyargcount
     ; (localsplus layout: [positional] [kw-only] [*args] [**kwargs])
-    mov ecx, [rdi + PyCodeObject.co_kwonlyargcount]
+    mov ecx, [r13 + PyCodeObject.co_kwonlyargcount]
     add eax, ecx             ; eax = slot index for *args
 
     ; excess = positional_count - co_argcount
-    mov rdi, [rbx + PyFuncObject.func_code]
     mov ecx, [rsp+8]         ; positional_count
-    sub ecx, [rdi + PyCodeObject.co_argcount]
+    sub ecx, [r13 + PyCodeObject.co_argcount]
     jle .empty_varargs
 
     push rax
@@ -311,8 +332,7 @@ DEF_FUNC func_call
     pop rdx                   ; rdx = *args slot index
 
     ; Fill tuple: copy excess positional args
-    mov rdi, [rbx + PyFuncObject.func_code]
-    mov r8d, [rdi + PyCodeObject.co_argcount] ; source start index
+    mov r8d, [r13 + PyCodeObject.co_argcount] ; source start index
     xor esi, esi
 .fill_varargs:
     cmp esi, ecx
@@ -360,16 +380,15 @@ DEF_FUNC func_call
     ERR_NULL .fc_refused     ; the frame went with the refusal
 
     ; Deferred too-many-positional check (after keyword validation succeeded).
-    mov rdi, [rbx + PyFuncObject.func_code]
-    mov eax, [rdi + PyCodeObject.co_argcount]
+    mov eax, [r13 + PyCodeObject.co_argcount]
     mov ecx, [rsp+8]
     cmp ecx, eax
     jbe .kw_done
-    test dword [rdi + PyCodeObject.co_flags], CO_VARARGS
+    test dword [r13 + PyCodeObject.co_flags], CO_VARARGS
     jnz .kw_done
     ; Count keyword-only arguments filled in localsplus[co_argcount .. +co_kwonlyargcount)
     xor edx, edx
-    mov r8d, [rdi + PyCodeObject.co_kwonlyargcount]
+    mov r8d, [r13 + PyCodeObject.co_kwonlyargcount]
     test r8d, r8d
     jz .kw_too_many_go
     movsxd r9, eax
@@ -393,6 +412,7 @@ DEF_FUNC func_call
     pop rdx
     mov rdi, rbx
     mov esi, [rsp+8]
+    mov rcx, r13               ; code snapshot
     call set_too_many_positional
     jmp .fc_refused
 
@@ -410,8 +430,7 @@ DEF_FUNC func_call
     push rax                ; pin defaults tuple across Phase 5 (and pad)
     push rax
 
-    mov rdi, [rbx + PyFuncObject.func_code]
-    mov edx, [rdi + PyCodeObject.co_argcount]
+    mov edx, [r13 + PyCodeObject.co_argcount]
 
     ; If all positional slots already filled, skip
     cmp r11d, edx
@@ -473,9 +492,8 @@ DEF_FUNC func_call
     OBJ_UNLOCK rbx
     mov [rsp+32], rax       ; pin kwdefaults dict across Phase 6
 
-    mov rdi, [rbx + PyFuncObject.func_code]
-    mov ecx, [rdi + PyCodeObject.co_argcount]       ; ecx = co_argcount
-    mov edx, [rdi + PyCodeObject.co_kwonlyargcount] ; edx = co_kwonlyargcount
+    mov ecx, [r13 + PyCodeObject.co_argcount]       ; ecx = co_argcount
+    mov edx, [r13 + PyCodeObject.co_kwonlyargcount] ; edx = co_kwonlyargcount
     test edx, edx
     jz .kw_defaults_drop
 
@@ -496,8 +514,7 @@ DEF_FUNC func_call
     mov [rsp+40], esi
     mov [rsp+44], edx
 
-    mov rdi, [rbx + PyFuncObject.func_code]
-    mov rdi, [rdi + PyCodeObject.co_localsplusnames]
+    mov rdi, [r13 + PyCodeObject.co_localsplusnames]
     mov r8, [rdi + PyTupleObject.ob_item]            ; payloads
     movsxd r9, esi
     mov rsi, [r8 + r9*8]                              ; param name string
@@ -533,9 +550,8 @@ DEF_FUNC func_call
 
 .kw_defaults_done:
     ; === Phase 6.5: Validate all required args are filled ===
-    mov rdi, [rbx + PyFuncObject.func_code]
-    mov ecx, [rdi + PyCodeObject.co_argcount]
-    add ecx, [rdi + PyCodeObject.co_kwonlyargcount]
+    mov ecx, [r13 + PyCodeObject.co_argcount]
+    add ecx, [r13 + PyCodeObject.co_kwonlyargcount]
     test ecx, ecx
     jz .args_valid
     xor esi, esi
@@ -570,9 +586,9 @@ DEF_FUNC func_call
     call frame_free
 .skip_frame_free:
 
-    mov rax, [rsp+16]       ; the return Value
-
 .fc_out:
+    DECREF_OBJ r13, rcx
+    mov rax, [rsp+16]       ; the return Value
     add rsp, 56
     pop r15
     pop r14
@@ -583,9 +599,8 @@ DEF_FUNC func_call
     ret
 
 .fc_refused:
-    ; The binder said no.  There is no frame left to free and nothing else
-    ; this function owns: the arguments are the caller's.
-    xor eax, eax
+    ; The binder already freed any partially filled frame.
+    mov qword [rsp+16], 0
     jmp .fc_out
 .kw_default_miss:
     ; Absent -- or __kwdefaults__, which is an ordinary dict, could not be
@@ -653,7 +668,7 @@ DEF_FUNC_LOCAL func_bind_kwargs
     mov [rsp+24], rax
 
     ; Search co_localsplusnames[co_posonlyargcount..co_argcount+co_kwonlyargcount]
-    mov rdi, [rbx + PyFuncObject.func_code]
+    mov rdi, [r12 + PyFrame.code]
     mov r8, [rdi + PyCodeObject.co_localsplusnames]
     mov r9d, [rdi + PyCodeObject.co_posonlyargcount]
     mov r10d, [rdi + PyCodeObject.co_argcount]
@@ -1139,26 +1154,28 @@ DEF_FUNC func_setattr, SC_FRAME
     mov rdi, r13
     call func_free_count
     mov [rbp - SC_WANT], rax
-    mov qword [rbp - SC_HAVE], 0
-    mov rdi, [rbx + PyFuncObject.func_code]
+    xor ecx, ecx
+    mov rdi, [rbx + PyFuncObject.func_closure]
     test rdi, rdi
-    jz .sc_counts_ok
-    call func_free_count
-    mov [rbp - SC_HAVE], rax
-    cmp rax, [rbp - SC_WANT]
+    jz .sc_compare_count
+    mov rcx, [rdi + PyTupleObject.ob_size]
+.sc_compare_count:
+    mov [rbp - SC_HAVE], rcx
+    cmp rcx, rax
     jne .sc_freevars
 .sc_counts_ok:
     mov rdi, r13
     call obj_incref
     OBJ_LOCK rbx
-    mov rax, [rbx + PyFuncObject.func_code]
+    mov r14, [rbx + PyFuncObject.func_code]
     mov [rbx + PyFuncObject.func_code], r13
     OBJ_UNLOCK rbx
-    test rax, rax
-    jz .sc_done
-    mov rdi, rax
+    ; Specialized call and property cache readers may still be pinning
+    ; the previous code.
+    extern ic_read_quiesce
+    call ic_read_quiesce
+    mov rdi, r14
     call obj_decref
-.sc_done:
     xor eax, eax
     xor eax, eax
     pop r14
@@ -1622,19 +1639,11 @@ DEF_FUNC func_getattr
     ret
 
 .return_qualname:
-    mov rax, [rbx + PyFuncObject.func_qualname]
-    test rax, rax
-    jnz .return_ptr_attr
-    ; Get co_qualname from the code object
-    mov rax, [rbx + PyFuncObject.func_code]
-    mov rax, [rax + PyCodeObject.co_qualname]
-    test rax, rax
-    jz .return_name          ; fall back to __name__ if no qualname
-    INCREF rax
+    mov rdi, rbx
     pop r12
     pop rbx
     leave
-    ret
+    jmp func_qualname_owned
 
 .return_annotations:
     ; MAKE_FUNCTION hands them over as a TUPLE of alternating name and value,
@@ -1772,28 +1781,33 @@ DEF_FUNC func_getattr
 .doc_from_code:
     ; Otherwise a docstring is co_consts[0] when it is a string, exactly as
     ; CPython builds __doc__ at function creation.
+    OBJ_LOCK rbx
     mov rax, [rbx + PyFuncObject.func_code]
     test rax, rax
-    jz .doc_none
+    jz .doc_unlock_none
     mov rax, [rax + PyCodeObject.co_consts]
     test rax, rax
-    jz .doc_none
+    jz .doc_unlock_none
     cmp qword [rax + PyTupleObject.ob_size], 0
-    jle .doc_none
+    jle .doc_unlock_none
     mov rax, [rax + PyTupleObject.ob_item]
     mov rax, [rax]
     V_TEST_PTR rax, rcx
-    ja .doc_none
+    ja .doc_unlock_none
     test rax, rax
-    jz .doc_none
+    jz .doc_unlock_none
     mov rcx, [rax + PyObject.ob_type]
     lea rdx, [rel str_type]
     cmp rcx, rdx
-    jne .doc_none
-    jmp .return_ptr_attr
+    jne .doc_unlock_none
+    INCREF_OBJ rax, rcx
+    OBJ_UNLOCK rbx
+    jmp .return_owned_val
+.doc_unlock_none:
+    OBJ_UNLOCK rbx
 .doc_none:
-    LOAD_NONE rax
-    jmp .return_ptr_attr
+    RET_NONE
+    jmp .return_owned_val
 
 .return_module:
     ; An assigned __module__ first; else the defining module's __name__, out
@@ -1829,12 +1843,11 @@ DEF_FUNC func_getattr
     jmp .return_owned_val
 
 .return_code:
-    mov rax, [rbx + PyFuncObject.func_code]
-    INCREF rax
+    mov rdi, rbx
     pop r12
     pop rbx
     leave
-    ret
+    jmp func_get_code
 
 .return_kwdefaults:
     mov rax, [rbx + PyFuncObject.func_kwdefaults]
@@ -1938,38 +1951,32 @@ END_FUNC func_getattr
 ;; `C.m`, and `<lambda>`).
 ;; rdi = function object
 ;; ============================================================================
-DEF_FUNC_LOCAL func_repr, 8            ; 1 pushes, so rsp is 16-aligned
+DEF_FUNC_LOCAL func_repr
     push rbx
+    push r12
     mov rbx, rdi
-    mov rax, [rbx + PyFuncObject.func_qualname]
-    test rax, rax
-    jnz .fr_have_name
-    mov rax, [rbx + PyFuncObject.func_code]
-    test rax, rax
-    jz .fr_no_name
-    mov rax, [rax + PyCodeObject.co_qualname]
-    test rax, rax
-    jnz .fr_have_name
-    mov rax, [rbx + PyFuncObject.func_name]
-    test rax, rax
-    jz .fr_no_name
-.fr_have_name:
-    lea rdx, [rax + PyStrObject.data]
-    jmp .fr_build
-.fr_no_name:
+    call func_qualname_owned
+    mov r12, rax
     xor edx, edx
+    test r12, r12
+    jz .fr_build
+    lea rdx, [r12 + PyStrObject.data]
 .fr_build:
     mov rdi, rbx
     lea rsi, [rel func_repr_str]
     extern obj_repr_named_at
     call obj_repr_named_at
+    mov rbx, rax
+    DECREF_V r12, rcx
+    mov rax, rbx
+    pop r12
     pop rbx
     leave
     ret
 END_FUNC func_repr
 
 ;; ============================================================================
-;; set_too_many_positional(PyFuncObject *func, int nargs_given, int kwonly_given)
+;; set_too_many_positional(PyFuncObject *func, int nargs_given, int kwonly_given, PyCodeObject *code)
 ;;   -> rax = 0, always, with the TypeError pending
 ;; CPython's message:
 ;;   "qualname() takes N positional arguments but M were given"
@@ -1980,10 +1987,12 @@ END_FUNC func_repr
 RTMP_BUF      equ 320
 RTMP_SINGULAR equ RTMP_BUF + 8
 RTMP_KWONLY   equ RTMP_BUF + 16
+RTMP_CODE     equ RTMP_BUF + 24
 RTMP_FRAME    equ RTMP_BUF + 32
 DEF_FUNC_LOCAL set_too_many_positional, RTMP_FRAME
     push rbx
     push r12
+    mov [rbp - RTMP_CODE], rcx
     mov rbx, rdi               ; func
     mov r12d, esi              ; nargs_given
     mov qword [rbp - RTMP_SINGULAR], 0
@@ -1994,7 +2003,7 @@ DEF_FUNC_LOCAL set_too_many_positional, RTMP_FRAME
     mov rdi, [rbx + PyFuncObject.func_qualname]
     test rdi, rdi
     jnz .rtmp_have_name
-    mov rax, [rbx + PyFuncObject.func_code]
+    mov rax, [rbp - RTMP_CODE]
     mov rdi, [rax + PyCodeObject.co_qualname]
     test rdi, rdi
     jnz .rtmp_have_name
@@ -2003,7 +2012,7 @@ DEF_FUNC_LOCAL set_too_many_positional, RTMP_FRAME
     lea rsi, [rdi + PyStrObject.data]   ; rsi = qualname cstr
 
     ; Get code object stats
-    mov rdi, [rbx + PyFuncObject.func_code]
+    mov rdi, [rbp - RTMP_CODE]
     mov eax, [rdi + PyCodeObject.co_argcount]
     ; eax = max positional args
 

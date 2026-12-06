@@ -286,6 +286,21 @@
     _DISPATCH_S1_AT 2 * (%1)
 %endmacro
 
+; FRAME_INIT_TRANSIENT frame -- reset transient fields in a recycled PyFrame.
+; The constructor supplies code, namespaces, locals and entry mode separately.
+; eval_frame initializes disp_sp before the frame can run or unwind.
+%macro FRAME_INIT_TRANSIENT 1
+    mov qword [%1 + PyFrame.instr_ptr], 0
+    mov qword [%1 + PyFrame.stack_ptr], 0
+    mov qword [%1 + PyFrame.disp_ip], 0
+    mov qword [%1 + PyFrame.exc_state], 0
+    mov qword [%1 + PyFrame.frame_obj], 0
+    mov qword [%1 + PyFrame.gen_owner], 0
+    mov dword [%1 + PyFrame.exc_depth], 0
+    mov dword [%1 + PyFrame.mon_last_line], -1
+    mov dword [%1 + PyFrame.mon_last_off], -1
+%endmacro
+
 ; PUBLISH_FRAME [scratch] -- publish current instruction IP ([rbx - 2]) and
 ; value stack top (r13) into the running frame (r12).  Must be executed before
 ; any VPOP, call, or RAISE on non-leaf handler paths (default scratch rdx

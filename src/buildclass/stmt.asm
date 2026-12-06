@@ -727,12 +727,17 @@ BCL_RSP   equ 8 + 40 + BCL_SUB
 
     ; Execute body function with class_dict as locals
     ; frame_new(code, globals, builtins, locals)
-    mov rdi, [r13 + PyFuncObject.func_code]     ; code from body func
+    extern func_get_code
+    mov rdi, r13
+    call func_get_code
+    mov rdi, rax
     mov rsi, [r13 + PyFuncObject.func_globals]  ; globals from body func
     mov rdx, [rel builtins_dict_global]         ; builtins dict
     mov rcx, r15                                ; class_dict as locals
     call frame_new
     mov r12, rax            ; r12 = new frame
+    mov rdi, [r12 + PyFrame.code]
+    call obj_decref         ; release the snapshot now owned by the frame
 
     ; Store body function in frame for COPY_FREE_VARS (closure support)
     mov [r12 + PyFrame.func_obj], r13

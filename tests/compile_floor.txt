@@ -302,6 +302,7 @@ test_dict_order
 test_dict_probe
 test_dicts
 test_dict_str_keys
+test_dict_unpack_prefix
 test_dict_update_mapping
 test_dict_update_raises
 test_dict_update_refcount
@@ -402,6 +403,7 @@ test_format
 test_format_spec_families
 test_format_spec
 test_frame_cell_detach
+test_frame_code_replacement
 test_frame_clear_generator
 test_frame_clear
 test_frame_lineno
@@ -571,6 +573,7 @@ test_list_extend_star
 test_list_fixes
 test_list_in
 test_list_insert_pop
+test_list_iterator_order
 test_list_remove_eq
 test_list_scan
 test_lists
@@ -815,6 +818,7 @@ test_select_epoll
 test_select
 test_seq_repeat_errors
 test_sequence_iteration
+test_sequence_ordering_result
 test_setattr_dunder
 test_set_contains_readonly
 test_set_ctor_exc
@@ -824,6 +828,7 @@ test_set_gc_walk
 test_set_growth
 test_set_inplace
 test_setitem_status
+test_set_merge_stored_hash
 test_set_methods
 test_set_mutated_under_probe
 test_set_mutating_operand

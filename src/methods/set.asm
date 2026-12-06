@@ -339,95 +339,58 @@ END_FUNC set_method_copy
 ; set_add probes the RESULT with a key borrowed from one of the operands, and
 ; the probe runs __eq__ -- which may clear that operand.  Same hazard as
 ; set_binop_intersection below, with set_add in place of set_contains.
-SMU_KEY   equ 8
-SMU_IDX   equ 16
-SMU_FRAME equ 24            ; + 5 pushes = 64, 16-aligned
-DEF_FUNC_LOCAL set_binop_union, SMU_FRAME
+extern set_update_from_set
+DEF_FUNC_LOCAL set_binop_union
     push rbx
     push r12
     push r13
     push r14
-    push r15
 
     cmp rsi, 2
     jne .smu_error
-
-    mov r14, [rdi]          ; self
-    ; The method forms take any iterable where the operators take only a set.
-    ; This read the argument as a PyDictObject whatever it was, so
-    ; s.difference([1]) walked a list's header as a hash table, found nothing
-    ; occupied, and answered s unchanged.
-    mov rdi, [rdi + 8]
-    call set_coerce_operand      ; err: the 0 is tested just below
+    mov r12, [rdi]
+    mov r13, [rdi + 8]
+    xor r14d, r14d
+    V_TEST_PTR r13, rax
+    ja .smu_coerce
+    extern list_type
+    lea rax, [rel list_type]
+    cmp [r13 + PyObject.ob_type], rax
+    jne .smu_coerce
+    mov r14d, 1                   ; an exact list can feed the result directly
+    INCREF r13
+    jmp .smu_new
+.smu_coerce:
+    mov rdi, r13
+    call set_coerce_operand
     ERR_NULL .smu_fail
-    mov r15, rax            ; owned: the set itself, or one built from it
-
-    ; Copy self → new set.  entries and capacity are read INSIDE the loop:
-    ; __eq__ can resize either operand and free the array.
-    ; The result takes the left operand's kind: a frozenset operator or method
-    ; answers a frozenset, not a set.
-    mov rdi, r14
+    mov r13, rax
+.smu_new:
+    mov rdi, r12
     call set_result_type
     mov rdi, rax
     call set_new_of_type
-    mov rbx, rax            ; new set
-
-    ; Copy self's whole table directly -- slot for slot, no hash, no probe,
-    ; no load-factor test -- matching CPython's set_merge fast tier.
-    mov rdi, rbx
-    mov rsi, r14
+    mov rbx, rax
+    mov rdi, rax
+    mov rsi, r12
     call set_clone_into
 
-    ; And take the room the other half needs in one step rather than growing
-    ; through it.  An over-estimate: the two operands may overlap, and the
-    ; result is then smaller than the room taken for it.
     mov rdi, rbx
-    mov rsi, [r15 + PySetObject.ob_size]
-    call set_reserve
-
-.smu_add_other:
-    ; Now add all elements from other
-    mov r12, [r15 + PySetObject.ob_size]   ; live elements still to visit
-    xor ecx, ecx
-.smu_add_loop:
-    test r12, r12
-    jz .smu_done
-    OBJ_LOCK r15
-    cmp rcx, [r15 + PySetObject.capacity]
-    jge .smu_unlock_done
-    mov [rbp - SMU_IDX], rcx
-
-    mov rdx, [r15 + PySetObject.entries]
-    lea rax, [rcx + rcx]
-    mov rsi, [rdx + rax*8 + SET_ENTRY_KEY]
-    test rsi, rsi                        ; occupied?
-    jz .smu_unlock_next
-    dec r12
-
-    INCREF_V rsi, rax                    ; pin under OBJ_LOCK across set_add
-    OBJ_UNLOCK r15
-    mov [rbp - SMU_KEY], rsi
-    mov rdi, rbx
-    call set_add
-    ERR_M1 .smu_fail_key
-    mov rdi, [rbp - SMU_KEY]
-    DECREF_V rdi, rax
-    jmp .smu_al_next
-
-.smu_unlock_next:
-    OBJ_UNLOCK r15
-.smu_al_next:
-    mov rcx, [rbp - SMU_IDX]
-    inc ecx
-    jmp .smu_add_loop
-
-.smu_unlock_done:
-    OBJ_UNLOCK r15
+    mov rsi, r13
+    test r14d, r14d
+    jz .smu_merge_set
+    mov edx, 1
+    call set_update_from_seq
+    ERR_M1 .smu_drop_result
+    jmp .smu_done
+.smu_merge_set:
+    call set_update_from_set
+    ERR_M1 .smu_drop_result
 .smu_done:
-    mov rdi, r15
-    call obj_decref     ; the coerced operand
+    mov rdi, r13
+    call obj_decref
     mov rax, rbx
-    pop r15
+.smu_out:
     pop r14
     pop r13
     pop r12
@@ -435,36 +398,16 @@ DEF_FUNC_LOCAL set_binop_union, SMU_FRAME
     leave
     ret
 
-.smu_fail_key:
-    ; hashing or comparing an element raised part way: the key held for the
-    ; turn, the half-built result and the coerced operand all go back
-    mov rdi, [rbp - SMU_KEY]
-    DECREF_V rdi, rax
+.smu_drop_result:
     mov rdi, rbx
     call obj_decref
-    mov rdi, r15
+    mov rdi, r13
     call obj_decref
 .smu_fail:
-    ; not iterable, or iterating it raised
     RET_NULL
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
-
+    jmp .smu_out
 .smu_error:
-    SET_EXC exc_TypeError_type, "union() takes exactly one argument"
-    RET_NULL
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
+    FAIL exc_TypeError_type, "union() takes exactly one argument", .smu_fail
 END_FUNC set_binop_union
 
 ;; ============================================================================
@@ -477,7 +420,6 @@ END_FUNC set_binop_union
 ;; ============================================================================
 SU_SELF   equ 8
 SU_TMP    equ 16        ; materialised sequence, owned, or 0
-SU_KEY    equ 24        ; the entry being added, held across set_add
 SU_IDX    equ 32
 SU_FRAME  equ 40            ; + 3 pushes = 64, 16-aligned
 
@@ -516,7 +458,6 @@ DEF_FUNC_LOCAL set_update_one, SU_FRAME
     jmp .supd_done
 
 .supd_try_seq:
-    extern list_type
     lea rcx, [rel list_type]
     cmp rax, rcx
     je .supd_from_list
@@ -594,59 +535,10 @@ DEF_FUNC_LOCAL set_update_one, SU_FRAME
     jmp .supd_done
 
 .supd_from_set:
-    ; Whole-table clone shortcut when single-threaded and dst is empty;
-    ; when threaded, another thread may insert concurrently into rbx.
-    cmp byte [rel rt_threaded], 0
-    jne .supd_reserve
-    cmp qword [rbx + PySetObject.ob_size], 0
-    jne .supd_reserve
     mov rdi, rbx
     mov rsi, r12
-    call set_clone_into
-    jmp .supd_done
-
-.supd_reserve:
-    ; Not empty: still take the room in one step.
-    mov rdi, rbx
-    mov rsi, [r12 + PySetObject.ob_size]
-    call set_reserve
-
-    mov r13, [r12 + PySetObject.ob_size]   ; live elements still to visit
-    xor ecx, ecx
-.supd_loop:
-    test r13, r13
-    jz .supd_done
-    OBJ_LOCK r12
-    cmp rcx, [r12 + PySetObject.capacity]
-    jge .supd_unlock_done
-    mov [rbp - SU_IDX], rcx
-
-    mov rdx, [r12 + PySetObject.entries]
-    lea rax, [rcx + rcx]
-    mov rsi, [rdx + rax*8 + SET_ENTRY_KEY]
-    test rsi, rsi                        ; occupied?
-    jz .supd_unlock_next
-    dec r13
-
-    INCREF_V rsi, rax
-    OBJ_UNLOCK r12
-    mov [rbp - SU_KEY], rsi
-    mov rdi, [rbp - SU_SELF]
-    call set_add
-    ERR_M1 .supd_fail_key
-    mov rdi, [rbp - SU_KEY]
-    DECREF_V rdi, rax
-    jmp .supd_next
-
-.supd_unlock_next:
-    OBJ_UNLOCK r12
-.supd_next:
-    mov rcx, [rbp - SU_IDX]
-    inc ecx
-    jmp .supd_loop
-
-.supd_unlock_done:
-    OBJ_UNLOCK r12
+    call set_update_from_set
+    ERR_M1 .supd_fail
 .supd_done:
     RET_NONE
     pop r13
@@ -663,9 +555,6 @@ DEF_FUNC_LOCAL set_update_one, SU_FRAME
     call obj_decref
     jmp .supd_fail
 
-.supd_fail_key:
-    mov rdi, [rbp - SU_KEY]         ; the key held for the turn
-    DECREF_V rdi, rax
 .supd_fail:
     xor eax, eax                ; a NULL Value, with the exception pending
     xor edx, edx
@@ -688,6 +577,7 @@ END_FUNC set_update_one
 ; half of it: __eq__ may also have RESIZED the set, which frees the array.
 SMI_KEY   equ 8
 SMI_IDX   equ 16
+SMI_HASH  equ 24
 SMI_FRAME equ 24            ; + 5 pushes = 64, 16-aligned
 DEF_FUNC_LOCAL set_binop_intersection, SMI_FRAME
     push rbx
@@ -744,21 +634,37 @@ DEF_FUNC_LOCAL set_binop_intersection, SMI_FRAME
     mov rsi, [rdx + rax*8 + SET_ENTRY_KEY]
     test rsi, rsi                        ; occupied?
     jz .smi_unlock_next
+    mov rdx, [rdx + rax*8 + SET_ENTRY_HASH]
+    mov [rbp - SMI_HASH], rdx
     dec r14
 
     INCREF_V rsi, rax                    ; pin under OBJ_LOCK
     OBJ_UNLOCK r12
     mov [rbp - SMI_KEY], rsi
     mov rdi, r13            ; the side being probed
-    call set_contains
+    call set_contains_prehashed
     ERR_M1 .smi_fail_key
     mov rsi, [rbp - SMI_KEY]
     test eax, eax
     jz .smi_drop
 
+    ; A few confirmed matches justify reserving a bounded remainder.
+    ; Avoid reserving space at all for empty and very sparse intersections.
+    cmp qword [rbx + PySetObject.ob_size], 3
+    jne .smi_insert
+    cmp r14, 16
+    jb .smi_insert
+    cmp r14, 64
+    ja .smi_insert
+    mov rdi, rbx
+    lea rsi, [r14 + 1]
+    call set_reserve
+    mov rsi, [rbp - SMI_KEY]
+.smi_insert:
     ; In both — add to result
     mov rdi, rbx
-    call set_add
+    mov rdx, [rbp - SMI_HASH]
+    call set_add_prehashed
     ERR_M1 .smi_fail_key
 
 .smi_drop:
@@ -1332,178 +1238,54 @@ sn_symmetric_difference:        db "symmetric_difference", 0
 sn_symmetric_difference_update: db "symmetric_difference_update", 0
 section .text
 
-; Same borrowed-key and moving-table hazard as set_binop_intersection above,
-; twice: the walk runs once over each operand.
-SMSD_KEY   equ 8
-SMSD_IDX   equ 16
-SMSD_FRAME equ 24           ; + 5 pushes = 64, 16-aligned
 ;; set_method_symmetric_difference(rdi = args, rsi = nargs) -> rax = a Value
 ;; Fails: 0
-DEF_FUNC set_method_symmetric_difference, SMSD_FRAME
+DEF_FUNC set_method_symmetric_difference, 8  ; + 3 pushes = 32, 16-aligned
     push rbx
     push r12
     push r13
-    push r14
-    push r15
-
     cmp rsi, 2
     jne .smsd_error
-
-    mov r14, [rdi]          ; self
-    ; The method forms take any iterable where the operators take only a set.
-    ; This read the argument as a PyDictObject whatever it was, so
-    ; s.difference([1]) walked a list's header as a hash table, found nothing
-    ; occupied, and answered s unchanged.
+    mov r12, [rdi]
     mov rdi, [rdi + 8]
-    call set_coerce_operand      ; err: the 0 is tested just below
+    call set_coerce_operand
     ERR_NULL .smsd_fail
-    mov r15, rax            ; owned: the set itself, or one built from it
+    mov r13, rax
 
-    ; The result takes the left operand's kind: a frozenset operator or method
-    ; answers a frozenset, not a set.
-    mov rdi, r14
+    ; Seed the result with the right operand, then toggle the left keys.
+    mov rdi, r12
     call set_result_type
     mov rdi, rax
     call set_new_of_type
-    mov rbx, rax            ; new set
-
-    ; Add elements in self but NOT in other
-    mov r12, [r14 + PySetObject.ob_size]   ; live elements still to visit
-    xor ecx, ecx
-.smsd_self_loop:
-    test r12, r12
-    jz .smsd_other
-    OBJ_LOCK r14
-    cmp rcx, [r14 + PySetObject.capacity]
-    jge .smsd_self_unlock_other
-    mov [rbp - SMSD_IDX], rcx
-
-    mov rdx, [r14 + PySetObject.entries]
-    lea rax, [rcx + rcx]
-    mov rsi, [rdx + rax*8 + SET_ENTRY_KEY]
-    test rsi, rsi                        ; occupied?
-    jz .smsd_self_unlock_next
-    mov r13, [rdx + rax*8 + SET_ENTRY_HASH]
-    dec r12
-
-    INCREF_V rsi, rax
-    OBJ_UNLOCK r14
-    mov [rbp - SMSD_KEY], rsi
-    mov rdi, r15
-    mov rdx, r13
-    call set_contains_prehashed
-    ERR_M1 .smsd_fail_key
-    mov rsi, [rbp - SMSD_KEY]
-    test eax, eax
-    jnz .smsd_self_drop
+    mov rbx, rax
+    mov rdi, rax
+    mov rsi, r13
+    call set_clone_into
+    mov rdi, r13
+    call obj_decref
 
     mov rdi, rbx
-    mov rdx, r13
-    call set_add_prehashed
-    ERR_M1 .smsd_fail_key
-
-.smsd_self_drop:
-    mov rdi, [rbp - SMSD_KEY]
-    DECREF_V rdi, rax
-    jmp .smsd_self_next
-
-.smsd_self_unlock_next:
-    OBJ_UNLOCK r14
-.smsd_self_next:
-    mov rcx, [rbp - SMSD_IDX]
-    inc ecx
-    jmp .smsd_self_loop
-
-.smsd_self_unlock_other:
-    OBJ_UNLOCK r14
-.smsd_other:
-    ; Add elements in other but NOT in self
-    mov r12, [r15 + PySetObject.ob_size]   ; live elements still to visit
-    xor ecx, ecx
-.smsd_other_loop:
-    test r12, r12
-    jz .smsd_done
-    OBJ_LOCK r15
-    cmp rcx, [r15 + PySetObject.capacity]
-    jge .smsd_other_unlock_done
-    mov [rbp - SMSD_IDX], rcx
-
-    mov rdx, [r15 + PySetObject.entries]
-    lea rax, [rcx + rcx]
-    mov rsi, [rdx + rax*8 + SET_ENTRY_KEY]
-    test rsi, rsi                        ; occupied?
-    jz .smsd_other_unlock_next
-    mov r13, [rdx + rax*8 + SET_ENTRY_HASH]
-    dec r12
-
-    INCREF_V rsi, rax
-    OBJ_UNLOCK r15
-    mov [rbp - SMSD_KEY], rsi
-    mov rdi, r14
-    mov rdx, r13
-    call set_contains_prehashed
-    ERR_M1 .smsd_fail_key
-    mov rsi, [rbp - SMSD_KEY]
-    test eax, eax
-    jnz .smsd_other_drop
-
-    mov rdi, rbx
-    mov rdx, r13
-    call set_add_prehashed
-    ERR_M1 .smsd_fail_key
-
-.smsd_other_drop:
-    mov rdi, [rbp - SMSD_KEY]
-    DECREF_V rdi, rax
-    jmp .smsd_other_next
-
-.smsd_other_unlock_next:
-    OBJ_UNLOCK r15
-.smsd_other_next:
-    mov rcx, [rbp - SMSD_IDX]
-    inc ecx
-    jmp .smsd_other_loop
-
-.smsd_other_unlock_done:
-    OBJ_UNLOCK r15
-.smsd_done:
-    mov rdi, r15
-    call obj_decref     ; the coerced operand
+    mov rsi, r12
+    extern set_toggle_from_set
+    call set_toggle_from_set
+    ERR_M1 .smsd_drop_result
     mov rax, rbx
-    pop r15
-    pop r14
+.smsd_out:
     pop r13
     pop r12
     pop rbx
     leave
     ret
-
-.smsd_fail_key:
-    ; hashing or comparing an element raised part way: the key held for the
-    ; turn, the half-built result and the coerced operand all go back
-    mov rdi, [rbp - SMSD_KEY]
-    DECREF_V rdi, rax
+.smsd_drop_result:
     mov rdi, rbx
-    call obj_decref
-    mov rdi, r15
     call obj_decref
 .smsd_fail:
-    ; not iterable, or iterating it raised
     RET_NULL
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
-
+    jmp .smsd_out
 .smsd_error:
-    ; CPython names the method in full and reports the count:
-    ;   set.symmetric_difference() takes exactly one argument (2 given)
     lea rdi, [rel sn_symmetric_difference]
     call set_arity_error
-    jmp .smsd_fail
+    jmp .smsd_out
 END_FUNC set_method_symmetric_difference
 
 ;; ============================================================================

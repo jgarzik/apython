@@ -2029,6 +2029,37 @@ DEF_FUNC_BARE op_map_add
     DISPATCH
 END_FUNC op_map_add
 
+;; clone_empty_unpack_dict(rdi = target dict, rsi = exact source dict) -> eax = handled
+;; Clone an empty, unshared destination while no concurrent mutation is possible.
+DEF_FUNC_LOCAL clone_empty_unpack_dict, 8  ; + 1 push = 16, 16-aligned
+    push rbx
+    xor eax, eax
+    cmp byte [rel rt_threaded], 0
+    jne .out
+    cmp qword [rdi + PyDictObject.ob_size], 0
+    jne .out
+    cmp dword [rdi + PyDictObject.dk_flags], 0
+    jne .out
+    cmp qword [rsi + PyDictObject.ob_size], 0
+    je .handled
+    mov rbx, rdi
+    extern dict_clone_tables
+    call dict_clone_tables
+    test eax, eax
+    jz .handled
+    cmp qword [rbx - GC_HEAD_SIZE + PyGC_Head.gc_next], 0
+    jne .handled
+    mov rdi, rbx
+    extern gc_track
+    call gc_track
+.handled:
+    mov eax, 1
+.out:
+    pop rbx
+    leave
+    ret
+END_FUNC clone_empty_unpack_dict
+
 ;; ============================================================================
 ;; op_dict_update(ecx=pos, stack: ..., mapping) -> DISPATCH (updates dict)
 ;;
@@ -2070,6 +2101,19 @@ DEF_FUNC op_dict_update
     mov rax, [rsi + PyObject.ob_type]
     REQUIRE_DICT_TYPE rax, rdx, .du_mapping
 
+    lea rdx, [rel dict_type]
+    cmp [rsi + PyObject.ob_type], rdx
+    jne .du_reserve
+    mov rdi, [rbp - DU_DICT]
+    cmp qword [rdi + PyDictObject.ob_size], 0
+    jne .du_reserve
+    push rsi
+    call clone_empty_unpack_dict
+    pop rsi
+    test eax, eax
+    jnz .du_done
+
+.du_reserve:
     ; Iterate over the source's DENSE array, with room taken once.
     mov rdi, [rbp - DU_DICT]
     push rsi                    ; ONE push: these handlers carve an odd frame,
@@ -2080,7 +2124,12 @@ DEF_FUNC op_dict_update
     mov [rbp - DU_SRC], rsi
     mov rax, [rsi + PyDictObject.dk_nentries]
     mov [rbp - DU_ORIGN], rax
-    xor ebx, ebx              ; index
+    push rsi
+    mov rdi, [rbp - DU_DICT]
+    extern dict_append_string_entries
+    call dict_append_string_entries
+    pop rsi
+    mov rbx, rax
 
 .du_loop:
     mov r10, [rbp - DU_SRC]
@@ -2292,6 +2341,19 @@ DEF_FUNC op_dict_merge
     REQUIRE_DICT_TYPE rax, rdx, .dm_try_mapping
 .dm_have_dict:
 
+    lea rdx, [rel dict_type]
+    cmp [rsi + PyObject.ob_type], rdx
+    jne .dm_reserve
+    mov rdi, [rbp - DM_DICT]
+    cmp qword [rdi + PyDictObject.ob_size], 0
+    jne .dm_reserve
+    push rsi
+    call clone_empty_unpack_dict
+    pop rsi
+    test eax, eax
+    jnz .dm_done
+
+.dm_reserve:
     ; Iterate over the source's DENSE array, with room taken once.
     mov rdi, [rbp - DM_DICT]
     push rsi                    ; ONE push: these handlers carve an odd frame,
@@ -2537,7 +2599,6 @@ END_FUNC op_kw_names
 ;; Items are on stack bottom-to-top: first item deepest.
 ;; ============================================================================
 extern set_new
-extern set_add
 extern set_reserve
 
 BSE_COUNT   equ 8
@@ -2644,10 +2705,8 @@ END_FUNC op_set_add
 SU_SOURCE   equ 24
 SU_SET      equ 32
 SU_CAP      equ 40
-SU_ENTRIES  equ 48
 SU_EXC      equ 56        ; current_exception before the iteration started
 SU_ITEM     equ 64        ; item payload held across set_add
-SU_ITAG     equ 72        ; item tag held across set_add
 DEF_FUNC op_set_update
     PUBLISH_FRAME
     push rbx
@@ -2655,7 +2714,6 @@ DEF_FUNC op_set_update
     sub rsp, 72                ; handler is entered 16-byte aligned; push rbp
                                ; + 2 pushes leaves rsp 8 mod 16, so 72 bytes
                                ; restores 16-byte alignment for calls
-                               ; locals: [rbp - SU_SOURCE]=set, [rbp - SU_SET]=iterable, [rbp - SU_CAP]=iter, [rbp - SU_ENTRIES]=iter_tag
 
     ; TOS = iterable
     VPOP rsi                   ; rsi = iterable Value
@@ -2669,17 +2727,10 @@ DEF_FUNC op_set_update
     mov rdi, [r13 + rcx]      ; rdi = set
     mov [rbp - SU_SOURCE], rdi          ; save set
 
-    ; Take the room in one step whenever the source can say how big it is.
-    ;
-    ; A set literal of constants is a FROZENSET in co_consts plus BUILD_SET 0
-    ; and SET_UPDATE, so `{1, 2, 3, 4, 5}` arrives here as an empty set and a
-    ; five-element source -- and the empty set had to grow from the shared
-    ; one-slot table to eight and then to thirty-two, two mallocs and two
-    ; rehashes, to hold five ints.  set/frozenset/list/tuple all keep their
-    ; element count at ob_size, and none of the four can lie about it.
     mov rax, [rsi + PyObject.ob_type]
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_SET_SUBCLASS
-    jnz .su_presize
+    jnz .su_from_set
+    ; Exact lists and tuples expose their size without invoking Python.
     lea rdx, [rel list_type]
     cmp rax, rdx
     je .su_presize
@@ -2687,24 +2738,10 @@ DEF_FUNC op_set_update
     cmp rax, rdx
     jne .su_sized
 .su_presize:
-    mov rdi, [rbp - SU_SOURCE]              ; the set being updated
-    mov rsi, [rsi + PyDictObject.ob_size]   ; +16 on all four types
+    mov rsi, [rsi + PyVarObject.ob_size]
     call set_reserve
-    mov rsi, [rbp - SU_SET]                 ; the iterable again
+    mov rsi, [rbp - SU_SET]
 .su_sized:
-
-    ; A set or a frozenset is walked slot by slot: its own entry array is
-    ; already the list of its elements, so an iterator object would be an
-    ; allocation to answer a question the table answers.
-    mov rax, [rsi + PyObject.ob_type]
-    ; A set or a frozenset -- or a SUBCLASS of either.  Both static types
-    ; carry TYPE_FLAG_SET_SUBCLASS and every subclass inherits it, so one
-    ; test asks the whole question; the two exact-pointer compares this
-    ; replaces sent a subclass down the generic iterator path, where its own
-    ; __iter__ was asked.  CPython never asks: PyAnySet_Check sends every one
-    ; of them to the table.
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_SET_SUBCLASS
-    jnz .su_from_set
 
     ; Generic: get_iterator_opt, which also accepts the legacy __getitem__
     ; protocol.  `{*seq}` compiles to this.
@@ -2772,63 +2809,10 @@ DEF_FUNC op_set_update
     jmp eval_exception_unwind
 
 .su_from_set:
-    ; Iterable is a set or frozenset - iterate entries directly
-    mov rax, [rsi + PySetObject.capacity]
-    mov [rbp - SU_CAP], rax          ; capacity (reuse slot)
-    ; The source is a quarter full at most -- set_resize sizes from the live
-    ; count and overshoots by four -- so the capacity is the wrong bound.
-    ; r14 counts the live elements down; the capacity stays as the backstop,
-    ; because set_add runs __eq__ and __eq__ can mutate the source.
-    mov r14, [rsi + PySetObject.ob_size]
-    xor ebx, ebx              ; index
-
-.su_set_loop:
-    test r14, r14
-    jz .su_set_done
-    mov r10, [rbp - SU_SET]         ; source set
-    OBJ_LOCK r10
-    cmp rbx, [r10 + PySetObject.capacity]
-    jge .su_set_unlock_done
-
-    mov rax, [r10 + PySetObject.entries]
-    lea rcx, [rbx + rbx]      ; SET_ENTRY_SIZE = 16, which two lea reach
-
-    ; Check if entry has a key and pin under OBJ_LOCK
-    mov rsi, [rax + rcx*8 + 8]      ; SET_ENTRY_KEY offset = 8
-    test rsi, rsi
-    jz .su_set_unlock_next
-    dec r14
-    INCREF_V_VM rsi, rcx
-    OBJ_UNLOCK r10
-
-    push rsi
-    push rsi                        ; keep 16-byte aligned (odd frame + 2 pushes)
+    extern set_update_from_set
     mov rdi, [rbp - SU_SOURCE]
-    call set_add                    ; err: checked below after dropping pinned key
-    mov rdi, [rsp]                  ; pinned key
-    mov [rsp], rax                  ; set_add's result, across the DECREF_V,
-                                    ; with both words still held so the
-                                    ; dealloc call it may make is aligned
-    DECREF_V_VM rdi, rcx
-    pop rax
-    pop rcx                         ; the pad
-    cmp rax, -1
-    je .su_set_add_err
-    jmp .su_set_next
-
-.su_set_add_err:
-    mov rax, -1
+    call set_update_from_set
     ERR_M1_JUMP
-
-.su_set_unlock_next:
-    OBJ_UNLOCK r10
-.su_set_next:
-    inc rbx
-    jmp .su_set_loop
-
-.su_set_unlock_done:
-    OBJ_UNLOCK r10
-.su_set_done:
     ; DECREF iterable
     mov rdi, [rbp - SU_SET]
     DECREF_V_VM rdi, rsi

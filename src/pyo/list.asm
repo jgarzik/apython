@@ -20,6 +20,7 @@ extern exc_IndexError_type
 extern slice_type
 extern slice_indices_live
 extern type_type
+extern obj_richcompare
 extern obj_richcompare_bool
 extern obj_as_index_seq
 extern recursion_limit
@@ -1604,6 +1605,17 @@ DEF_FUNC list_contains, LC_FRAME
     ret
 END_FUNC list_contains
 
+; ZF means both vectors contain only immediate Values. Raw pointers have
+; a zero high byte. Some encoded floats do too and take the scalar path.
+; xmm2 is zero. Bits 7 and 15 of pmovmskb correspond to the high bytes.
+%macro LIST_IMMEDIATE_GROUP 1
+    pcmpeqb xmm0, xmm2
+    pcmpeqb xmm1, xmm2
+    por xmm0, xmm1
+    pmovmskb %1, xmm0
+    test %1, 0x8080
+%endmacro
+
 ;; ============================================================================
 ;; list_dealloc(rdi = PyListObject*) -> void
 ;; DECREF all items, free items array, free or pool list header
@@ -1616,6 +1628,22 @@ DEF_FUNC list_dealloc, 8            ; 3 pushes, so rsp is 16-aligned
     mov rbx, rdi
     mov r12, [rbx + PyListObject.ob_size]
     xor r13d, r13d
+
+    cmp r12, 8
+    jb .dealloc_loop
+    mov rdx, [rbx + PyListObject.ob_item]
+    V_TEST_PTR_M [rdx], rsi
+    jbe .dealloc_loop
+    lea rcx, [r12 - 3]
+    pxor xmm2, xmm2
+.dealloc_group:
+    movdqu xmm0, [rdx + r13*8]
+    movdqu xmm1, [rdx + r13*8 + 16]
+    LIST_IMMEDIATE_GROUP esi
+    jnz .dealloc_loop
+    add r13, 4
+    cmp r13, rcx
+    jb .dealloc_group
 
 .dealloc_loop:
     cmp r13, r12
@@ -2521,7 +2549,6 @@ END_FUNC list_inplace_repeat
 ;; Constructor: list() or list(iterable)
 ;; ============================================================================
 ; Frame layout
-LTC_LIST    equ 8       ; new list object
 LTC_ITER    equ 16      ; iterator object
 LTC_EXC     equ 24      ; current_exception on entry, to tell "raised" from
                         ; "already being handled"
@@ -2568,7 +2595,7 @@ DEF_FUNC list_type_call, LTC_FRAME
     je .ltc_from_tuple
     lea rcx, [rel str_type]
     cmp rax, rcx
-    jne .ltc_make_list
+    jne .ltc_check_range
     mov r13, [rdi + PyStrObject.ob_size]
     cmp r13, [rdi + PyStrObject.ob_length]
     jne .ltc_make_list
@@ -2630,16 +2657,79 @@ DEF_FUNC list_type_call, LTC_FRAME
     pop rbx
     leave
     ret
+.ltc_check_range:
+    extern range_obj_type
+    lea rcx, [rel range_obj_type]
+    cmp rax, rcx
+    jne .ltc_make_list
+    ; With immediate bounds, every yielded value fits the immediate encoding
+    ; and the length fits int64. The stride applies unchanged to encoded ints.
+    cmp qword [rdi + PyRangeObject.wide], 0
+    jne .ltc_make_list
+    V_TEST_INT_M [rdi + PyRangeObject.vstart], rcx
+    jb .ltc_make_list
+    V_TEST_INT_M [rdi + PyRangeObject.vstop], rcx
+    jb .ltc_make_list
+    mov rbx, rdi
+    mov rax, [rax + PyTypeObject.tp_as_sequence]
+    call [rax + PySequenceMethods.sq_length]
+    mov r13, rax
+    mov rdi, rax
+    call list_new_filled
+    mov rcx, r13
+    test rcx, rcx
+    jz .ltc_range_done
+    mov rdx, [rax + PyListObject.ob_item]
+    mov rsi, [rbx + PyRangeObject.vstart]
+    mov r8, [rbx + PyRangeObject.step]
+.ltc_range_fill:
+    mov [rdx], rsi
+    add rsi, r8
+    add rdx, 8
+    dec rcx
+    jnz .ltc_range_fill
+    mov [rax + PyListObject.ob_size], r13
+.ltc_range_done:
+    pop r13
+    pop r12
+    pop rbx
+    leave
+    ret
 .ltc_from_array:
     mov rdi, r13
     call list_new_filled
-    mov [rbp - LTC_LIST], rax
-    mov rdi, rax
-    mov rsi, rbx
-    mov rdx, r13
-    mov rbx, [rbp - LTC_LIST]
-    call list_extend_from_array   ; err: the list was built just above
-    mov rax, rbx
+    test r13, r13
+    jz .ltc_array_done
+    mov rdx, [rax + PyListObject.ob_item]
+    xor ecx, ecx
+    cmp r13, 8
+    jb .ltc_array_copy
+    V_TEST_PTR_M [rbx], rdi
+    jbe .ltc_array_copy
+    lea r8, [r13 - 3]
+    pxor xmm2, xmm2
+.ltc_array_group:
+    movdqu xmm0, [rbx + rcx*8]
+    movdqu xmm1, [rbx + rcx*8 + 16]
+    movdqu [rdx + rcx*8], xmm0
+    movdqu [rdx + rcx*8 + 16], xmm1
+    LIST_IMMEDIATE_GROUP edi
+    jnz .ltc_array_copy
+    add rcx, 4
+    cmp rcx, r8
+    jb .ltc_array_group
+    cmp rcx, r13
+    je .ltc_array_filled
+.ltc_array_copy:
+    mov rsi, [rbx + rcx*8]
+    mov [rdx + rcx*8], rsi
+    INCREF_V rsi, rdi
+    inc rcx
+    cmp rcx, r13
+    jb .ltc_array_copy
+.ltc_array_filled:
+    mov [rax + PyListObject.ob_size], r13
+.ltc_array_done:
     pop r13
     pop r12
     pop rbx
@@ -2647,13 +2737,16 @@ DEF_FUNC list_type_call, LTC_FRAME
     ret
 
 .ltc_make_list:
-    ; A length the source cannot report is a failure, not a hint to skip:
-    ; CPython asks PyObject_LengthHint first, so `list(range(1 << 70))`
-    ; raises the OverflowError its __len__ raises rather than looping until
-    ; the machine runs out of memory.
-    ;
-    ; The answer is also used, which it was not before: it is the capacity to
-    ; start at, so `list(range(1000))` stops walking the doubling curve.
+    ; Acquire the iterator before asking the original iterable for capacity.
+    ; Both steps can run Python, and iterator errors take precedence.
+    mov rdi, [r12]
+    extern get_iterator
+    call get_iterator
+    ERR_NULL .ltc_fail
+    mov [rbp - LTC_ITER], rax
+
+    ; Propagate a length that cannot be represented before allocating the
+    ; list, for example the OverflowError from a range's __len__.
     xor r13d, r13d          ; the length hint, 0 when there is none
     mov rdi, [r12]
     V_TEST_PTR rdi, rax
@@ -2729,15 +2822,7 @@ DEF_FUNC list_type_call, LTC_FRAME
 .ltc_no_length:
     mov rdi, r13
     call list_new
-    mov [rbp - LTC_LIST], rax
     mov rbx, rax            ; rbx = new list
-
-    ; Get iterator from arg (supports heaptypes with __iter__)
-    mov rdi, [r12]          ; args[0]
-    extern get_iterator
-    call get_iterator
-    ERR_NULL .ltc_exc_cleanup
-    mov [rbp - LTC_ITER], rax
 
     ; Iterate and append (call_iternext handles heaptype __next__)
 .ltc_loop:
@@ -2792,11 +2877,10 @@ DEF_FUNC list_type_call, LTC_FRAME
     ret
 
 .ltc_length_hint_failed:
+    mov rdi, [rbp - LTC_ITER]
+    call obj_decref
 .ltc_fail:
-    ; sq_length answered -1 and left an exception; hand it on.  The list does
-    ; not exist yet -- the probe now runs before it is made, so that its
-    ; answer can be the capacity -- so there is nothing to release.
-    xor eax, eax
+    RET_NULL
     xor edx, edx
     pop r13
     pop r12
@@ -2888,7 +2972,7 @@ section .text
 ;; ============================================================================
 ;; list_richcompare(left, right, op) -> (rax, edx)
 ;; Fails: 0?
-;; Compare two lists. Returns bool (rax, edx).
+;; Compare two lists and return the comparison Value.
 ;; Supports EQ, NE, LT, LE, GT, GE (lexicographic for ordering).
 ;; ============================================================================
 ; Comparing two structures that reach each other -- a=[]; a.append(a);
@@ -2916,7 +3000,7 @@ LRC_IDX      equ 32
 LRC_RES      equ 40
 LRC_FRAME    equ 48         ; + 0 pushes = 48, 16-aligned
 
-;; list_richcompare_inner(rdi = left, rsi = right Value, edx = op) -> rax = bool* (or 0, 0)
+;; list_richcompare_inner(rdi = left, rsi = right Value, edx = op) -> rax = comparison Value or 0
 ;; CPython's list_richcompare, followed exactly: both sizes are re-read on
 ;; every iteration because an element's __eq__ can mutate or clear either
 ;; list (bpo-38588). If the index has run off the end of what remains, the
@@ -2954,16 +3038,32 @@ DEF_FUNC_LOCAL list_richcompare_inner, LRC_FRAME
     mov r8, [rbp - LRC_LEFT]
     mov r9, [rbp - LRC_RIGHT]
     OBJ_LOCK2 r8, r9
-    cmp rax, [r8 + PyListObject.ob_size]
-    jge .lrc_unlock_ran_out
-    cmp rax, [r9 + PyListObject.ob_size]
+    mov r10, [r8 + PyListObject.ob_size]
+    cmp r10, [r9 + PyListObject.ob_size]
+    cmovg r10, [r9 + PyListObject.ob_size]
+    cmp rax, r10
     jge .lrc_unlock_ran_out
 
-    mov rcx, [r8 + PyListObject.ob_item]
-    mov rdi, [rcx + rax * 8]
+    ; Keep both arrays pinned while scanning an identical prefix. Stop at
+    ; the first mismatch so any Python comparison still runs unlocked.
+    mov r11, [r8 + PyListObject.ob_item]
     mov rcx, [r9 + PyListObject.ob_item]
+.lrc_scan:
+    mov rdi, [r11 + rax * 8]
     mov rsi, [rcx + rax * 8]
-    VALUE_EQ_FAST rdi, rsi, rdx, .lrc_unlock_next, .lrc_unlock_differ
+    cmp rdi, rsi
+    jne .lrc_mismatch
+    inc rax
+    cmp rax, r10
+    jl .lrc_scan
+    jmp .lrc_unlock_ran_out
+
+.lrc_mismatch:
+    mov [rbp - LRC_IDX], rax
+    mov rdx, rdi
+    and rdx, rsi
+    cmp rdx, [rel v_int_lo]
+    jae .lrc_unlock_differ
     INCREF_V rdi, rdx
     INCREF_V rsi, rdx
     OBJ_UNLOCK2 r8, r9
@@ -2985,8 +3085,6 @@ DEF_FUNC_LOCAL list_richcompare_inner, LRC_FRAME
     jz .lrc_differ
     jmp .lrc_next
 
-.lrc_unlock_next:
-    OBJ_UNLOCK2 r8, r9
 .lrc_next:
     inc qword [rbp - LRC_IDX]
     jmp .lrc_elem_loop
@@ -3022,8 +3120,10 @@ DEF_FUNC_LOCAL list_richcompare_inner, LRC_FRAME
     OBJ_UNLOCK2 r8, r9
     push rdi
     push rsi
+    ; The ordering dunder's result belongs to the caller. Only the
+    ; preceding equality checks need truth coercion.
     mov edx, [rbp - LRC_OP]
-    call obj_richcompare_bool       ; err: checked below after dropping pins
+    call obj_richcompare            ; err: return the result after dropping pins
     mov [rbp - LRC_RES], rax
     pop rdi                         ; pinned rsi (rsp now 8-aligned)
     sub rsp, 8
@@ -3032,9 +3132,6 @@ DEF_FUNC_LOCAL list_richcompare_inner, LRC_FRAME
     pop rdi                         ; pinned rdi (rsp now 16-aligned)
     DECREF_V rdi, rdx
     mov rax, [rbp - LRC_RES]
-    cmp eax, -1
-    je .lrc_error
-    RET_BOOL_RAX
     leave
     ret
 .lrc_unlock_false:

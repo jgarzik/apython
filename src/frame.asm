@@ -223,15 +223,15 @@ END_FUNC frame_pool_put
 
 ;; ============================================================================
 ;; frame_new(PyCodeObject *code, PyObject *globals, PyObject *builtins, PyObject *locals) -> PyFrame*
+;; Takes its own reference to code. The other header arguments are borrowed.
 ;; Allocates and initializes a new execution frame.
 ;; rdi = code, rsi = globals, rdx = builtins, rcx = locals
 ;; ============================================================================
-DEF_FUNC frame_new, 8            ; 5 pushes, so rsp is 16-aligned
+DEF_FUNC frame_new              ; 4 pushes, so rsp is 16-aligned
     push rbx
     push r12
     push r13
     push r14
-    push r15
 
     mov rbx, rdi            ; rbx = code
     mov r12, rsi            ; r12 = globals
@@ -249,10 +249,7 @@ DEF_FUNC frame_new, 8            ; 5 pushes, so rsp is 16-aligned
     mov eax, [rbx + PyCodeObject.co_nlocalsplus]
     mov ecx, [rbx + PyCodeObject.co_stacksize]
     add rax, rcx
-    mov r15, rax            ; r15 = nlocalsplus + stacksize (total slots)
-    shl rax, 3              ; * 8 bytes per slot (payload only)
-    add rax, FRAME_HEADER_SIZE
-    mov rdi, rax
+    lea rdi, [rax*8 + FRAME_HEADER_SIZE]
     call frame_pool_get
     ; rax = frame pointer
     mov r11, rax
@@ -264,42 +261,16 @@ DEF_FUNC frame_new, 8            ; 5 pushes, so rsp is 16-aligned
 
     ; Fill frame header fields
     mov qword [r11 + PyFrame.prev_frame], 0
+    INCREF_OBJ rbx, rax
     mov [r11 + PyFrame.code], rbx
     mov [r11 + PyFrame.globals], r12
     mov [r11 + PyFrame.builtins], r13
     mov [r11 + PyFrame.locals], r14
-    mov qword [r11 + PyFrame.instr_ptr], 0
-    mov qword [r11 + PyFrame.stack_ptr], 0
-    ; disp_ip is read by frameobj_refresh_pos for any frame that is not the
-    ; innermost, and nothing wrote it here -- so a recycled frame answered
-    ; f_lineno from the previous call's saved IP.  Valgrind reports it as a
-    ; branch on uninitialised memory in frameobj_detach.
-    mov qword [r11 + PyFrame.disp_ip], 0
-    mov dword [r11 + PyFrame.exc_depth], 0
-    ; The pool hands back memory it did not zero, so a field that is read
-    ; before it is written has to be initialised here.  exc_state is XDECREFd
-    ; by frame_free, which makes a stale pointer a free of someone else's
-    ; object rather than a wrong answer.
-    mov qword [r11 + PyFrame.exc_state], 0
-    ; frame_obj is the same trap one field along: it is a BORROWED pointer to
-    ; a refcounted object, so a stale one is a live frame object handed to
-    ; whoever calls frameobj_for next.
-    mov qword [r11 + PyFrame.frame_obj], 0
-    ; The pool does not zero, and a recycled frame carrying a dead
-    ; generator's back-pointer would let frame.clear() close it.
-    mov qword [r11 + PyFrame.gen_owner], 0
-    ; And how the frame is entered.  Every caller of frame_new that goes on to
-    ; `call eval_frame` wants FRAME_ENTRY_CALL, which is zero; the one handler
-    ; that pushes the frame inline overwrites it.  A recycled frame carrying a
-    ; stale FRAME_ENTRY_INLINE would make eval_return jump to a resume with no
-    ; call to resume, so this is not an optional zero.  Both dwords go at once.
-    mov qword [r11 + PyFrame.entry_kind], 0
-
-    ; Set nlocalsplus and func_obj
+    FRAME_INIT_TRANSIENT r11
+    mov dword [r11 + PyFrame.entry_kind], FRAME_ENTRY_CALL
     mov [r11 + PyFrame.nlocalsplus], r8d
     mov qword [r11 + PyFrame.func_obj], 0
-    mov dword [r11 + PyFrame.mon_last_line], -1
-    mov dword [r11 + PyFrame.mon_last_off], -1
+
     ; Cache whether globals & builtins are both exact dicts so LOAD_GLOBAL_*
     ; ICs never touch globals->ob_type (which shares cache line 0 with ob_mutex).
     xor eax, eax
@@ -347,13 +318,10 @@ DEF_FUNC frame_new, 8            ; 5 pushes, so rsp is 16-aligned
     mov [rdi + 24], rax
     jmp .done
 .zero_rep:
-    push r11                ; rep stosq advances rdi; r11 is the frame
     rep stosq               ; store ecx qwords of 0 at [rdi]
-    pop r11
 
 .done:
     mov rax, r11            ; return frame pointer
-    pop r15
     pop r14
     pop r13
     pop r12
@@ -436,6 +404,7 @@ DEF_FUNC frame_free, 8            ; 3 pushes, so rsp is 16-aligned
     mov qword [rbx + PyFrame.exc_state], 0
     call obj_decref
 .no_exc_state:
+    mov r13, [rbx + PyFrame.code]
     mov rcx, [gs:ThreadState.ts_self]   ; one gs load; the rest are base+disp
 
     ; A datastack frame goes back by moving the top, and that is correct
@@ -448,18 +417,13 @@ DEF_FUNC frame_free, 8            ; 3 pushes, so rsp is 16-aligned
     cmp rbx, [rcx + ThreadState.frame_datastack_end]
     jae .ff_pool
     mov [rcx + ThreadState.frame_datastack_top], rbx
-    pop r13
-    pop r12
-    pop rbx
-    leave
-    ret
+    jmp .ff_release_code
 
 .ff_pool:
     ; Calculate frame size for pool return using the same 64-bit arithmetic as
     ; frame_new so the block returns to its original size class.
-    mov rdi, [rbx + PyFrame.code]
-    mov eax, [rdi + PyCodeObject.co_nlocalsplus]
-    mov ecx, [rdi + PyCodeObject.co_stacksize]
+    mov eax, [r13 + PyCodeObject.co_nlocalsplus]
+    mov ecx, [r13 + PyCodeObject.co_stacksize]
     add rax, rcx
     shl rax, 3
     add rax, FRAME_HEADER_SIZE
@@ -468,6 +432,9 @@ DEF_FUNC frame_free, 8            ; 3 pushes, so rsp is 16-aligned
     mov rsi, rax            ; size
     call frame_pool_put
 
+.ff_release_code:
+    ; Drop the frame's code reference after its last use and after recycling.
+    DECREF_OBJ r13, rsi
     pop r13
     pop r12
     pop rbx
