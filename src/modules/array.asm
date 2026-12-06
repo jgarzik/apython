@@ -233,7 +233,8 @@ END_FUNC array_new_empty
 ;; ============================================================================
 AR_ARR   equ 8
 AR_WANT  equ 16
-AR_FRAME equ 32             ; + 0 pushes = 32, 16-aligned
+AR_S1     equ 40            ; spill slots, by nesting depth
+AR_FRAME  equ 48            ; 32 + 8 slots + 8 pad, + 0 pushes = 48, 16-aligned
 global array_reserve
 DEF_FUNC array_reserve, AR_FRAME
     mov [rbp - AR_ARR], rdi
@@ -258,13 +259,13 @@ DEF_FUNC array_reserve, AR_FRAME
     jge .arr_cap_ok
     mov eax, 8
 .arr_cap_ok:
-    push rax
+    mov [rbp - AR_S1], rax
     mov rdi, [rbp - AR_ARR]
     imul rax, [rdi + PyArrayObject.ob_isize]
     mov rsi, rax
     mov rdi, [rdi + PyArrayObject.ob_data]
     call ap_realloc
-    pop rcx
+    mov rcx, [rbp - AR_S1]
     test rax, rax
     jz .arr_nomem
     mov rdi, [rbp - AR_ARR]
@@ -946,9 +947,10 @@ END_FUNC array_append_value
 ;; ============================================================================
 AEI_ARR   equ 8
 AEI_ITER  equ 16
-AEI_FRAME equ 32            ; + 1 push = 40 ... padded below
 global array_extend_iterable
-DEF_FUNC array_extend_iterable, 40
+AEI_S1    equ 48            ; spill slots, by nesting depth
+AEI_FRAME equ 56            ; 40 + 8 slots + 8 pad, + 1 push = 64, 16-aligned
+DEF_FUNC array_extend_iterable, AEI_FRAME
     push rbx
     mov [rbp - AEI_ARR], rdi
     mov rbx, rsi
@@ -1024,12 +1026,12 @@ DEF_FUNC array_extend_iterable, 40
     mov rdi, [rbp - AEI_ARR]
     mov rsi, rax
     call array_append_value     ; err: tested below, once the item is released
-    push rax
+    mov [rbp - AEI_S1], rax
     ; DECREF_V, not obj_decref: tp_iternext answers a VALUE, and an int
     ; immediate is not a pointer to dereference.
     mov rdi, rbx
     DECREF_V rdi, rcx
-    pop rax
+    mov rax, [rbp - AEI_S1]
     test eax, eax
     jz .aei_iter_fail
     jmp .aei_loop
@@ -1220,7 +1222,8 @@ END_FUNC array_type_new
 ATL_ARR   equ 8
 ATL_LIST  equ 16
 ATL_I     equ 24
-ATL_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
+ATL_S1    equ 40            ; spill slots, by nesting depth
+ATL_FRAME equ 48            ; 32 + 8 slots + 8 pad, + 0 pushes = 48, 16-aligned
 global array_tolist
 DEF_FUNC array_tolist, ATL_FRAME
     mov [rbp - ATL_ARR], rdi
@@ -1241,11 +1244,11 @@ DEF_FUNC array_tolist, ATL_FRAME
     OBJ_UNLOCK rcx
     test rax, rax
     jz .atl_drop
-    push rax
+    mov [rbp - ATL_S1], rax
     mov rdi, [rbp - ATL_LIST]
     mov rsi, rax
     call list_append          ; err: a list built here is not being sorted
-    pop rdi
+    mov rdi, [rbp - ATL_S1]
     DECREF_V rdi, rcx
     inc qword [rbp - ATL_I]
     jmp .atl_loop

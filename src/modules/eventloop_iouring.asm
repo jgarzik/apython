@@ -460,7 +460,10 @@ END_FUNC uring_cancel_io
 ;; uring_wait_and_drain() -> void
 ;; Submit pending SQEs and drain CQ ring.
 ;; ============================================================================
-DEF_FUNC uring_wait_and_drain
+UWAD_S1   equ 8             ; spill slots, by nesting depth
+UWAD_S2   equ 16
+UWAD_FRAME equ 16           ; 0 + 16 slots, + 2 pushes = 32, 16-aligned
+DEF_FUNC uring_wait_and_drain, UWAD_FRAME
     push rbx
     push r12
 
@@ -517,15 +520,15 @@ DEF_FUNC uring_wait_and_drain
 
     ; Set send_value = None, enqueue, and release the SQE's reference: this
     ; completion is the end of it.
-    push rbx
-    push rdi
+    mov [rbp - UWAD_S1], rbx
+    mov [rbp - UWAD_S2], rdi
     lea rsi, [rel none_singleton]
     call task_set_send_value
-    mov rdi, [rsp]
+    mov rdi, [rbp - UWAD_S2]
     call ready_enqueue
-    pop rdi
+    mov rdi, [rbp - UWAD_S2]
     call obj_decref
-    pop rbx
+    mov rbx, [rbp - UWAD_S1]
 
 .uwd_skip:
     inc ebx

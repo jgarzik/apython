@@ -836,7 +836,10 @@ END_FUNC task_step
 ;; task_wake_waiters(rdi=AsyncTask *task) -> void
 ;; Iterate waiters, set their send_value to task's result, enqueue them.
 ;; ============================================================================
-DEF_FUNC task_wake_waiters, 8            ; 3 pushes, so rsp is 16-aligned
+TWW_S1    equ 16            ; spill slots, by nesting depth
+TWW_S2    equ 24
+TWW_FRAME equ 24            ; 8 + 16 slots, + 3 pushes = 48, 16-aligned
+DEF_FUNC task_wake_waiters, TWW_FRAME
     push rbx
     push r12
     push r13
@@ -854,9 +857,9 @@ DEF_FUNC task_wake_waiters, 8            ; 3 pushes, so rsp is 16-aligned
     cmp ecx, r12d
     jge .tw_done
 
-    push rcx
+    mov [rbp - TWW_S1], rcx
     mov rdi, [r13 + rcx*8]    ; waiter task
-    push rdi
+    mov [rbp - TWW_S2], rdi
 
     ; Check if completed task has an exception
     mov rax, [rbx + AsyncTask.exception]
@@ -878,12 +881,12 @@ DEF_FUNC task_wake_waiters, 8            ; 3 pushes, so rsp is 16-aligned
 .tw_enqueue:
     ; Enqueue the waiter, and let go of the array's own reference: the
     ; waiters array holds one per entry, and this is where they end.
-    pop rdi
-    push rdi
+    mov rdi, [rbp - TWW_S2]
+    mov [rbp - TWW_S2], rdi
     call ready_enqueue
-    pop rdi
+    mov rdi, [rbp - TWW_S2]
     call obj_decref
-    pop rcx
+    mov rcx, [rbp - TWW_S1]
     inc ecx
     jmp .tw_loop
 
@@ -903,7 +906,9 @@ END_FUNC task_wake_waiters
 ;; Add waiter to awaited's waiters array, growing if needed.
 ;; rdi = awaited task, rsi = waiter task
 ;; ============================================================================
-DEF_FUNC task_add_waiter
+TAW_S1    equ 8             ; spill slots, by nesting depth
+TAW_FRAME equ 16            ; 0 + 8 slots + 8 pad, + 2 pushes = 32, 16-aligned
+DEF_FUNC task_add_waiter, TAW_FRAME
     push rbx
     push r12
 
@@ -927,9 +932,9 @@ DEF_FUNC task_add_waiter
     mov [rbx + AsyncTask.waiters_cap], ecx
     ; Allocate new array
     lea edi, [ecx * 8]
-    push rcx
+    mov [rbp - TAW_S1], rcx
     call ap_malloc
-    pop rcx
+    mov rcx, [rbp - TAW_S1]
     ; Copy old entries
     mov rsi, [rbx + AsyncTask.waiters]
     test rsi, rsi
@@ -937,7 +942,7 @@ DEF_FUNC task_add_waiter
     mov rdi, rax
     mov edx, [rbx + AsyncTask.n_waiters]
     shl edx, 3
-    push rax
+    mov [rbp - TAW_S1], rax
     xor ecx, ecx
 .taw_copy_loop:
     cmp ecx, edx
@@ -950,7 +955,7 @@ DEF_FUNC task_add_waiter
     ; Free old array
     mov rdi, rsi
     call ap_free
-    pop rax
+    mov rax, [rbp - TAW_S1]
 .taw_no_copy:
     mov [rbx + AsyncTask.waiters], rax
 

@@ -30,7 +30,8 @@ section .text
 EM_DICT  equ 8
 EM_CODES equ 16
 EM_ENT   equ 24
-EM_FRAME equ 32             ; + 2 pushes = 48
+EM_S1     equ 40            ; spill slots, by nesting depth
+EM_FRAME  equ 48            ; 32 + 8 slots + 8 pad, + 2 pushes = 64, 16-aligned
 DEF_FUNC errno_module_create, EM_FRAME
     push rbx
     push r12
@@ -107,10 +108,10 @@ DEF_FUNC errno_module_create, EM_FRAME
     mov rdi, r12
     mov rsi, [rbp - EM_DICT]
     call module_new
-    push rax
+    mov [rbp - EM_S1], rax
     mov rdi, r12
     call obj_decref
-    pop rax
+    mov rax, [rbp - EM_S1]
     pop r12
     pop rbx
     leave

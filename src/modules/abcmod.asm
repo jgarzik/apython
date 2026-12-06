@@ -346,28 +346,30 @@ END_FUNC abc_getattr
 ;; Fails: -1
 ;;   -- the truth of its __isabstractmethod__ could not be asked.
 ;; ============================================================================
-DEF_FUNC_LOCAL abc_is_abstract, 24
+AIA_S1    equ 32            ; spill slots, by nesting depth
+AIA_FRAME equ 40            ; 24 + 8 slots + 8 pad, + 1 push = 48, 16-aligned
+DEF_FUNC_LOCAL abc_is_abstract, AIA_FRAME
     push rbx
     CSTRING rsi, "__isabstractmethod__"
-    push rdi
+    mov [rbp - AIA_S1], rdi
     mov rdi, rsi
     call str_from_cstr_heap
     mov rbx, rax
-    pop rdi
+    mov rdi, [rbp - AIA_S1]
     mov rsi, rbx
     call abc_getattr
-    push rax
+    mov [rbp - AIA_S1], rax
     mov rdi, rbx
     call obj_decref
-    pop rdi
+    mov rdi, [rbp - AIA_S1]
     test rdi, rdi
     jz .aia_no
     mov rbx, rdi
     call obj_is_true            ; err: its -1, with the exception, is this function's too
-    push rax
+    mov [rbp - AIA_S1], rax
     mov rdi, rbx
     DECREF_V rdi, rcx
-    pop rax
+    mov rax, [rbp - AIA_S1]
     pop rbx
     leave
     ret
@@ -1116,7 +1118,9 @@ END_FUNC abc_subclasscheck_func
 TAE_NAMES equ 12 * 8        ; the sorted keys, up to TAE_MAX of them
 TAE_COUNT equ TAE_NAMES + 8
 TAE_BUF   equ TAE_COUNT + 8 + 1024
-TAE_FRAME equ TAE_BUF       ; + 3 pushes = TAE_BUF + 24
+TAE_S1    equ 1144          ; spill slots, by nesting depth
+TAE_S2    equ 1152
+TAE_FRAME equ 1160          ; 1136 + 16 slots + 8 pad, + 3 pushes = 1184, 16-aligned
 TAE_MAX   equ 12
 
 global type_abstract_error
@@ -1173,11 +1177,11 @@ DEF_FUNC type_abstract_error, TAE_FRAME
     mov rsi, [rcx + rax - 8]
     add rdi, PyStrObject.data
     add rsi, PyStrObject.data
-    push r8
-    push r9
+    mov [rbp - TAE_S1], r8
+    mov [rbp - TAE_S2], r9
     call ap_strcmp
-    pop r9
-    pop r8
+    mov r9, [rbp - TAE_S2]
+    mov r8, [rbp - TAE_S1]
     test eax, eax
     jge .tae_sort_next
     lea rcx, [rbp - TAE_NAMES]
@@ -1233,11 +1237,11 @@ DEF_FUNC type_abstract_error, TAE_FRAME
     shl rax, 3
     mov rsi, [rcx + rax]
     add rsi, PyStrObject.data
-    push r12
-    push r13
+    mov [rbp - TAE_S1], r12
+    mov [rbp - TAE_S2], r13
     call rbt_append_cstr
-    pop r13
-    pop r12
+    mov r13, [rbp - TAE_S2]
+    mov r12, [rbp - TAE_S1]
     mov rdi, rax
     lea rsi, [rel tae_quote]
     call rbt_append_cstr
@@ -1274,7 +1278,8 @@ IC_DECL  equ 32             ; instance.__class__, when it is a class and differs
 IC_CACHE equ 40             ; owned _abc_cache set
 IC_REF   equ 48             ; owned weakref to IC_SUB
 IC_RES   equ 56             ; set_contains result across decrefs
-IC_FRAME equ 64             ; + 0 pushes = 64, 16-aligned
+IC_S1     equ 72            ; spill slots, by nesting depth
+IC_FRAME  equ 80            ; 64 + 8 slots + 8 pad, + 0 pushes = 80, 16-aligned
 DEF_FUNC abc_instancecheck_func, IC_FRAME
     cmp rsi, 2
     jne .bad
@@ -1301,10 +1306,10 @@ DEF_FUNC abc_instancecheck_func, IC_FRAME
     ERR_PENDING .propagate
     test rax, rax
     jz .ic_no_declared
-    push rax
+    mov [rbp - IC_S1], rax
     mov rdi, rax
     call type_check_is_class
-    pop rdi
+    mov rdi, [rbp - IC_S1]
     test eax, eax
     jz .ic_drop_declared
     cmp rdi, [rbp - IC_SUB]
@@ -1595,7 +1600,8 @@ END_FUNC abc_reset_caches_func
 ;; Module construction for _abc.
 ;; ============================================================================
 
-ABC_FRAME equ 16            ; + 2 pushes = 32, 16-aligned
+ABC_S1    equ 24            ; spill slots, by nesting depth
+ABC_FRAME equ 32            ; 16 + 8 slots + 8 pad, + 2 pushes = 48, 16-aligned
 DEF_FUNC abc_module_create, ABC_FRAME
     push rbx
     push r12
@@ -1614,12 +1620,12 @@ DEF_FUNC abc_module_create, ABC_FRAME
 
     lea rdi, [rel abcm_name]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - ABC_S1], rax
     mov rdi, rax
     mov rsi, r12
     call module_new
     mov rbx, rax
-    pop rdi
+    mov rdi, [rbp - ABC_S1]
     call obj_decref
     mov rdi, r12
     call obj_decref

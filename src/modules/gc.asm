@@ -674,20 +674,22 @@ DEF_FUNC gc_mod_get_stats, GGS_FRAME
 END_FUNC gc_mod_get_stats
 
 ;; gm_stat_put(rdi = dict, rsi = key cstr, rdx = int64) -> void
-DEF_FUNC_LOCAL gm_stat_put
+GSP_S1    equ 8             ; spill slots, by nesting depth
+GSP_FRAME equ 16            ; 0 + 8 slots + 8 pad, + 2 pushes = 32, 16-aligned
+DEF_FUNC_LOCAL gm_stat_put, GSP_FRAME
     push rbx
     push r12
     mov rbx, rdi
     mov r12, rdx
     mov rdi, rsi
     call str_from_cstr_heap
-    push rax
+    mov [rbp - GSP_S1], rax
     mov rdi, rbx
     mov rsi, rax
     mov rdx, r12
     V_PACK_I64 rdx, rcx
     call dict_set_str
-    pop rdi
+    mov rdi, [rbp - GSP_S1]
     call obj_decref
     pop r12
     pop rbx

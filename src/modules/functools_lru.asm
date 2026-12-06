@@ -982,7 +982,11 @@ LCI_A2    equ 16                        ; args[2] = maxsize or None
 LCI_A1    equ 24                        ; args[1] = misses
 LCI_A0    equ 32                        ; args[0] = hits (at lowest addr rbp - 32)
 LCI_RES   equ 40
-LCI_FRAME equ 40                        ; + 1 push = 48, 16-aligned
+LCI_S1    equ 48            ; spill slots, by nesting depth
+LCI_S2    equ 56
+LCI_S3    equ 64
+LCI_S4    equ 72
+LCI_FRAME equ 72            ; 40 + 32 slots, + 1 push = 80, 16-aligned
 DEF_FUNC_LOCAL lru_m_cache_info, LCI_FRAME
     push rbx
     NO_KEYWORDS_RET "cache_info() takes no keyword arguments", .fail
@@ -994,21 +998,21 @@ DEF_FUNC_LOCAL lru_m_cache_info, LCI_FRAME
     mov rdx, [rbx + PyLruCacheObject.lc_maxsize]
     mov rax, [rbx + PyLruCacheObject.lc_cache]
     mov rcx, [rax + PyDictObject.ob_size]
-    push rcx
-    push rdx
-    push rsi
-    push rdi
+    mov [rbp - LCI_S1], rcx
+    mov [rbp - LCI_S2], rdx
+    mov [rbp - LCI_S3], rsi
+    mov [rbp - LCI_S4], rdi
     OBJ_UNLOCK rbx
 
-    pop rdi
+    mov rdi, [rbp - LCI_S4]
     call val_from_i64
     mov [rbp - LCI_A0], rax
 
-    pop rdi
+    mov rdi, [rbp - LCI_S3]
     call val_from_i64
     mov [rbp - LCI_A1], rax
 
-    pop rdi
+    mov rdi, [rbp - LCI_S2]
     test rdi, rdi
     js .maxsz_is_none
     call val_from_i64
@@ -1020,7 +1024,7 @@ DEF_FUNC_LOCAL lru_m_cache_info, LCI_FRAME
     mov [rbp - LCI_A2], rax
 
 .do_curr:
-    pop rdi
+    mov rdi, [rbp - LCI_S1]
     call val_from_i64
     mov [rbp - LCI_A3], rax
 

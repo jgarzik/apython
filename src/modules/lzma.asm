@@ -1635,7 +1635,10 @@ LQ_LEN   equ 24
 LQ_TUP   equ 32
 LQ_FILT  equ 56                     ; an LzFilter, 16 bytes
 LQ_FRAME equ 64                     ; + 1 push = 72... padded to 72 below
-DEF_FUNC lc_decode_filter_props, 72
+LDFP_S1   equ 80            ; spill slots, by nesting depth
+LDFP_S2   equ 88
+LDFP_FRAME equ 104          ; 72 + 24 slots + 8 pad, + 1 push = 112, 16-aligned
+DEF_FUNC lc_decode_filter_props, LDFP_FRAME
     push rbx
     cmp rsi, 2
     jne .lq_nargs
@@ -1676,14 +1679,12 @@ DEF_FUNC lc_decode_filter_props, 72
     mov rdx, [rax + PyTupleObject.ob_item]
     mov ecx, 6
 .lq_fill:
-    push rdx
-    push rcx
-    sub rsp, 8
+    mov [rbp - LDFP_S1], rdx
+    mov [rbp - LDFP_S2], rcx
     mov rdi, -1
     call val_from_i64
-    add rsp, 8
-    pop rcx
-    pop rdx
+    mov rcx, [rbp - LDFP_S2]
+    mov rdx, [rbp - LDFP_S1]
     mov [rdx], rax
     add rdx, 8
     dec rcx
@@ -1764,21 +1765,17 @@ DEF_FUNC lc_decode_filter_props, 72
 ;; One slot of the answer, written from the caller's frame.  A local label
 ;; rather than a function, for the reason lc_release_buffers is one.
 lq_set:
-    push rsi
-    sub rsp, 8
+    mov [rbp - LDFP_S1], rsi
     call val_from_i64
-    add rsp, 8
-    pop rsi
+    mov rsi, [rbp - LDFP_S1]
     mov rdx, [rbp - LQ_TUP]
     mov rdx, [rdx + PyTupleObject.ob_item]
     mov rcx, [rdx + rsi*8]
     mov [rdx + rsi*8], rax
-    push rax
-    sub rsp, 8
+    mov [rbp - LDFP_S1], rax
     mov rdi, rcx
     DECREF_V rdi, rax
-    add rsp, 8
-    pop rax
+    mov rax, [rbp - LDFP_S1]
     ret
 END_FUNC lc_decode_filter_props
 

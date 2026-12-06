@@ -233,7 +233,9 @@ END_FUNC get_monotonic_ns
 ;; poll_submit_timeout(rdi=AsyncTask *task, rsi=uint64_t delay_ns) -> void
 ;; Insert into timer min-heap.
 ;; ============================================================================
-DEF_FUNC poll_submit_timeout
+PST_S1    equ 8             ; spill slots, by nesting depth
+PST_FRAME equ 16            ; 0 + 8 slots + 8 pad, + 2 pushes = 32, 16-aligned
+DEF_FUNC poll_submit_timeout, PST_FRAME
     push rbx
     push r12
 
@@ -245,10 +247,10 @@ DEF_FUNC poll_submit_timeout
     add rax, r12               ; deadline = now + delay_ns
 
     ; Insert at end of heap, growing it if this is the entry that does not fit.
-    push rax
+    mov [rbp - PST_S1], rax
     call poll_grow_timers
     test eax, eax
-    pop rax
+    mov rax, [rbp - PST_S1]
     jz .pst_full                ; out of memory: the only way to lose one now
     mov r11, [gs:ThreadState.ts_eventloop]
     mov ecx, [r11 + EventLoopState.timer_count]
@@ -270,10 +272,10 @@ DEF_FUNC poll_submit_timeout
     ; reference at all -- asyncio.sleep() inside a task nobody holds -- and
     ; a raw pointer here was safe only while a task could not be collected.
     ; Released where the entry is removed: expiry, cancellation, teardown.
-    push rcx
+    mov [rbp - PST_S1], rcx
     mov rdi, rbx
     call obj_incref
-    pop rcx
+    mov rcx, [rbp - PST_S1]
 
     ; Sift up
     mov eax, ecx               ; index = timer_count (before inc, 0-based)
@@ -446,7 +448,9 @@ END_FUNC poll_cancel_io
 ;; poll_wait_and_drain() -> void
 ;; Compute min timeout from timer heap, call poll(), process results.
 ;; ============================================================================
-DEF_FUNC poll_wait_and_drain, 8            ; 3 pushes, so rsp is 16-aligned
+PWAD_S1   equ 16            ; spill slots, by nesting depth
+PWAD_FRAME equ 24           ; 8 + 8 slots + 8 pad, + 3 pushes = 48, 16-aligned
+DEF_FUNC poll_wait_and_drain, PWAD_FRAME
     push rbx
     push r12
     push r13
@@ -585,7 +589,7 @@ DEF_FUNC poll_wait_and_drain, 8            ; 3 pushes, so rsp is 16-aligned
     jz .pwd_fd_next
 
     ; This fd has events — enqueue its task
-    push rcx
+    mov [rbp - PWAD_S1], rcx
     mov r11, [gs:ThreadState.ts_eventloop]
     mov rax, [r11 + EventLoopState.poll_fd_tasks]
     mov rbx, [rax + rcx*8]
@@ -600,12 +604,12 @@ DEF_FUNC poll_wait_and_drain, 8            ; 3 pushes, so rsp is 16-aligned
     mov r11, [gs:ThreadState.ts_eventloop]
     mov [r11 + EventLoopState.poll_nfds], r12d
 
-    pop rcx
+    mov rcx, [rbp - PWAD_S1]
     cmp ecx, r12d
     je .pwd_fd_removed          ; was last entry
 
     ; Swap with last
-    push rcx
+    mov [rbp - PWAD_S1], rcx
     mov r11, [gs:ThreadState.ts_eventloop]
     mov rax, [r11 + EventLoopState.poll_fds]
     mov edx, r12d
@@ -621,7 +625,7 @@ DEF_FUNC poll_wait_and_drain, 8            ; 3 pushes, so rsp is 16-aligned
     mov rax, [r11 + EventLoopState.poll_fd_tasks]
     mov r9, [rax + r12*8]
     mov [rax + rcx*8], r9
-    pop rcx
+    mov rcx, [rbp - PWAD_S1]
 
 .pwd_fd_removed:
     mov rdi, rbx
