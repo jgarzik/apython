@@ -648,6 +648,19 @@ DEF_FUNC_LOCAL set_binop_intersection, SMI_FRAME
     test eax, eax
     jz .smi_drop
 
+    ; A few confirmed matches justify reserving a bounded remainder.
+    ; Avoid reserving space at all for empty and very sparse intersections.
+    cmp qword [rbx + PySetObject.ob_size], 3
+    jne .smi_insert
+    cmp r14, 16
+    jb .smi_insert
+    cmp r14, 64
+    ja .smi_insert
+    mov rdi, rbx
+    lea rsi, [r14 + 1]
+    call set_reserve
+    mov rsi, [rbp - SMI_KEY]
+.smi_insert:
     ; In both — add to result
     mov rdi, rbx
     mov rdx, [rbp - SMI_HASH]
