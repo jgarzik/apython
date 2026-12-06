@@ -11,8 +11,12 @@ NASM = nasm
 # classes it does not know, once per `alignb`; that noise is not ours.
 # label-redef stays non-fatal (2.16.01 misfires on repeated `extern` lines
 # inside macro expansions).
+# -w-reloc-rel-dword: NASM 3.x (CI's) flags every RIP-relative reference to
+# another section, e.g. `lea rcx, [rel some_bss]`; in ELF that is an ordinary
+# R_X86_64_PC32 the linker resolves, so the class says nothing about us.
 NASMFLAGS = -f elf64 -I src/include/ -I src/compiler/ -g -F dwarf \
-    -w+all -w-unknown-warning -w+error -w-error=label-redef \
+    -w+all -w-unknown-warning -w-reloc-rel-dword -w+error \
+    -w-error=label-redef \
     -DVERSION_MAJOR=$(VERSION_MAJOR) -DVERSION_MINOR=$(VERSION_MINOR) \
     -DVERSION_PATCH=$(VERSION_PATCH) -DVERSION_STR=\"$(VERSION)\"
 VARIANT_PARTS :=
