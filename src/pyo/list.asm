@@ -2648,13 +2648,16 @@ DEF_FUNC list_type_call, LTC_FRAME
     ret
 
 .ltc_make_list:
-    ; A length the source cannot report is a failure, not a hint to skip:
-    ; CPython asks PyObject_LengthHint first, so `list(range(1 << 70))`
-    ; raises the OverflowError its __len__ raises rather than looping until
-    ; the machine runs out of memory.
-    ;
-    ; The answer is also used, which it was not before: it is the capacity to
-    ; start at, so `list(range(1000))` stops walking the doubling curve.
+    ; Acquire the iterator before asking the original iterable for capacity.
+    ; Both steps can run Python, and iterator errors take precedence.
+    mov rdi, [r12]
+    extern get_iterator
+    call get_iterator
+    ERR_NULL .ltc_fail
+    mov [rbp - LTC_ITER], rax
+
+    ; Propagate a length that cannot be represented before allocating the
+    ; list, for example the OverflowError from a range's __len__.
     xor r13d, r13d          ; the length hint, 0 when there is none
     mov rdi, [r12]
     V_TEST_PTR rdi, rax
@@ -2730,15 +2733,7 @@ DEF_FUNC list_type_call, LTC_FRAME
 .ltc_no_length:
     mov rdi, r13
     call list_new
-    mov [rbp - LTC_LIST], rax
     mov rbx, rax            ; rbx = new list
-
-    ; Get iterator from arg (supports heaptypes with __iter__)
-    mov rdi, [r12]          ; args[0]
-    extern get_iterator
-    call get_iterator
-    ERR_NULL .ltc_exc_cleanup
-    mov [rbp - LTC_ITER], rax
 
     ; Iterate and append (call_iternext handles heaptype __next__)
 .ltc_loop:
@@ -2793,11 +2788,10 @@ DEF_FUNC list_type_call, LTC_FRAME
     ret
 
 .ltc_length_hint_failed:
+    mov rdi, [rbp - LTC_ITER]
+    call obj_decref
 .ltc_fail:
-    ; sq_length answered -1 and left an exception; hand it on.  The list does
-    ; not exist yet -- the probe now runs before it is made, so that its
-    ; answer can be the capacity -- so there is nothing to release.
-    xor eax, eax
+    RET_NULL
     xor edx, edx
     pop r13
     pop r12

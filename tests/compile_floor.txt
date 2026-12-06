@@ -572,6 +572,7 @@ test_list_extend_star
 test_list_fixes
 test_list_in
 test_list_insert_pop
+test_list_iterator_order
 test_list_remove_eq
 test_list_scan
 test_lists
