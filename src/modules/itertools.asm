@@ -866,10 +866,11 @@ END_FUNC iters_array_clear
 
 ;; map_traverse(rdi = self) -> nothing
 ;; map: a Value function at MAP_FUNC (+24), then iterator array (+32) and count (+40).
-DEF_FUNC_LOCAL map_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
+DEF_FUNC_LOCAL map_traverse      ; + 4 pushes = 32, 16-aligned at every VISIT call
     push rbx
     push r12
     push r13
+    push r15                    ; loop index (r14 is the visit callback)
     mov rbx, rdi
     mov rax, [rbx + MAP_FUNC]
     VISIT_V rax, rcx
@@ -877,17 +878,16 @@ DEF_FUNC_LOCAL map_traverse, 8        ; rsp 16-aligned at the call the macros be
     mov r13, [rbx + MAP_COUNT]
     test r12, r12
     jz .mt_done
-    xor ecx, ecx
+    xor r15d, r15d
 .mt_loop:
-    cmp rcx, r13
+    cmp r15, r13
     jge .mt_done
-    push rcx
-    mov rdi, [r12 + rcx * 8]
+    mov rdi, [r12 + r15 * 8]
     VISIT_PTR rdi
-    pop rcx
-    inc rcx
+    inc r15
     jmp .mt_loop
 .mt_done:
+    pop r15
     pop r13
     pop r12
     pop rbx

@@ -1939,8 +1939,9 @@ FIV_TAG   equ 16
 FIV_TMP   equ 48            ; an mpz_t
 FIV_INT   equ 80            ; a second, for an immediate that has no mpz
 FIV_HAVE  equ 88            ; ...and whether it was initialised
-FIV_FRAME equ 96            ; + 1 push = 104... one more word to land right
-DEF_FUNC_LOCAL fc_int_vs_double, 104
+FIV_CMP   equ 96            ; mpz_cmp's answer, held across the clears
+FIV_FRAME equ 104           ; + 1 push = 112, 16-aligned
+DEF_FUNC_LOCAL fc_int_vs_double, FIV_FRAME
     push rbx
     movsd [rbp - FIV_D], xmm0
     call int_unwrap
@@ -1982,8 +1983,7 @@ DEF_FUNC_LOCAL fc_int_vs_double, 104
     lea rsi, [rbp - FIV_TMP]
     extern __gmpz_cmp
     call __gmpz_cmp wrt ..plt
-    mov r8d, eax
-    push r8
+    mov [rbp - FIV_CMP], eax
     lea rdi, [rbp - FIV_TMP]
     extern __gmpz_clear
     call __gmpz_clear wrt ..plt
@@ -1992,8 +1992,8 @@ DEF_FUNC_LOCAL fc_int_vs_double, 104
     lea rdi, [rbp - FIV_INT]
     call __gmpz_clear wrt ..plt
 .fiv_no_int_mpz:
-    pop r8
-    test r8d, r8d
+    mov eax, [rbp - FIV_CMP]
+    test eax, eax
     jl .fiv_minus
     jg .fiv_plus
 

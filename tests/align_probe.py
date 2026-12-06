@@ -9,8 +9,12 @@ sequences are all verified at the actual machine-instruction level.
 Rules:
 - Direct `@plt` calls and indirect `call *reg` calls MUST have `rsp % 16 == 0`
   (0 violations allowed).
-- Remaining internal-call unpaired-push functions ratchet two-way against
-  `tests/align_floor.txt` (re-record with `--record` when fixing entries).
+- Remaining internal-call unpaired-push functions ratchet against
+  `tests/align_floor.txt`: a new one fails, a fixed one is reported
+  (re-record with `--record`).  `--sites` lists every misaligned call as
+  `file:line func -> callee`.
+- File-local (DEF_FUNC_LOCAL) functions are paired with their END_FUNC
+  `.end` label, so they are walked too.
 """
 import bisect
 from collections import deque
@@ -82,19 +86,48 @@ def find_handlers():
     return handlers
 
 
-def read_stt_funcs(binary):
+def read_funcs(binary):
+    """Every function in the binary, as (start, end, name).
+
+    DEF_FUNC / DEF_FUNC_BARE emit a sized STT_FUNC symbol.  DEF_FUNC_LOCAL
+    does not: its name is a NOTYPE local of size 0.  END_FUNC always emits
+    `name.end`, so a local function's range is its label up to the first
+    `name.end` after it.  Without that pairing every file-local helper --
+    a third of the functions in the tree -- goes unchecked.
+    """
     out = subprocess.check_output(["readelf", "-sW", binary], text=True)
-    syms = []
+    funcs = []
+    funcnames = set()
+    locals_ = []
+    ends = {}
     for line in out.splitlines():
         parts = line.split()
-        if len(parts) >= 8 and parts[3] == "FUNC":
+        if len(parts) < 8 or not parts[0].endswith(":"):
+            continue
+        try:
             addr = int(parts[1], 16)
             size = int(parts[2], 0)
-            name = parts[7]
-            if size > 0 and not name.startswith("_") and name not in SKIP_FUNCS:
-                syms.append((addr, addr + size, name))
-    syms.sort()
-    return syms
+        except ValueError:
+            continue
+        typ, bind, name = parts[3], parts[4], parts[7]
+        if typ == "FUNC":
+            if size > 0 and not name.startswith("_") \
+                    and name not in SKIP_FUNCS:
+                funcs.append((addr, addr + size, name))
+                funcnames.add(name)
+        elif typ == "NOTYPE" and bind == "LOCAL":
+            if name.endswith(".end"):
+                ends.setdefault(name[:-4], []).append(addr)
+            elif "." not in name:
+                locals_.append((addr, name))
+    for addr, name in locals_:
+        if name in funcnames or name not in ends:
+            continue
+        after = [e for e in ends[name] if e > addr]
+        if after:
+            funcs.append((addr, min(after), name))
+    funcs.sort()
+    return funcs
 
 
 def disassemble(binary):
@@ -111,7 +144,7 @@ def disassemble(binary):
 
 def scan(binary):
     handlers = find_handlers()
-    syms = read_stt_funcs(binary)
+    syms = read_funcs(binary)
     all_insns = disassemble(binary)
     addrs = [a for a, _ in all_insns]
 
@@ -176,7 +209,7 @@ def scan(binary):
                             plt_bad.append((name, hex(addr), tgt))
                         elif tgt not in PRESERVE_HELPERS:
                             internal_bad.setdefault(name, []).append(
-                                (hex(addr), tgt)
+                                (addr, tgt)
                             )
 
             if op in ("ret", "retq", "ud2", "hlt"):
@@ -213,8 +246,7 @@ def write_floor(names):
         f.write(
             "# Functions with internal-call rsp-parity mismatches found by\n"
             "# tests/align_probe.py (all @plt and indirect calls must be 0).\n"
-            "# Two-way ratchet: new entries fail, fixed entries fail until\n"
-            "# re-recorded with:\n"
+            "# New entries fail; fixed entries are reported.  Re-record with:\n"
             "#   python3 tests/align_probe.py --record\n"
         )
         for name in sorted(names):
@@ -250,6 +282,10 @@ def main():
         )
         return 0
 
+    if "--sites" in sys.argv:
+        print_sites(internal_bad)
+        return 0
+
     floor = load_floor()
     found = set(internal_bad.keys())
     new = sorted(found - floor)
@@ -257,11 +293,14 @@ def main():
 
     for name in new:
         addr, tgt = internal_bad[name][0]
-        print(f"NEW misaligned func: {name} ({addr}: call {tgt})")
+        print(f"NEW misaligned func: {name} ({addr:#x}: call {tgt})")
+    # One-way while the backlog is burned down in parallel: a fixed entry
+    # is reported, not failed, so independent fixes do not all have to
+    # rewrite the floor file.
     for name in fixed:
-        print(f"FIXED (re-record the floor): {name}")
+        print(f"fixed (drop from the floor): {name}")
 
-    if new or fixed:
+    if new:
         print(
             f"FAIL align probe: {nfuncs} funcs, {ncalls} calls,"
             f" 0 @plt, 0 indirect, {len(found)} internal"
@@ -271,9 +310,26 @@ def main():
 
     print(
         f"PASS align probe: {nfuncs} funcs, {ncalls} calls,"
-        f" 0 @plt, 0 indirect, {len(found)} internal (floor {len(floor)})"
+        f" 0 @plt, 0 indirect, {len(found)} internal (floor {len(floor)},"
+        f" {len(fixed)} fixed)"
     )
     return 0
+
+
+def print_sites(internal_bad):
+    """One `file:line func -> callee` per misaligned internal call."""
+    rows = [(a, name, tgt) for name, v in internal_bad.items() for a, tgt in v]
+    rows.sort()
+    if not rows:
+        return
+    out = subprocess.run(
+        ["addr2line", "-e", BINARY] + [hex(a) for a, _, _ in rows],
+        capture_output=True, text=True, check=True,
+    ).stdout.splitlines()
+    for (a, name, tgt), loc in zip(rows, out):
+        loc = os.path.relpath(loc.split(" ")[0], ROOT) if loc.startswith("/") \
+            else loc
+        print(f"{loc} {name} -> {tgt}")
 
 
 if __name__ == "__main__":
