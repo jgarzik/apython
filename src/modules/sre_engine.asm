@@ -883,6 +883,7 @@ SM_PR_MAX    equ 64     ; position it started from -- all live across
 SM_PR_COUNT  equ 72     ; a body sub-match
 SM_PR_MARKS  equ 80
 SM_PR_START  equ 88
+SM_SAVED_MRK equ 96
 SM_MFRAME    equ 104            ; + 5 pushes = 144, 16-aligned
 
 DEF_FUNC sre_match, SM_MFRAME
@@ -1652,18 +1653,24 @@ DEF_FUNC sre_match, SM_MFRAME
     push r13
     push r9
     push rcx
-    push rcx                   ; twice: rsp must stay 16-byte aligned
+    push rcx                   ; align rsp before sre_save_marks
+    mov rdi, r12
+    call sre_save_marks
+    mov [rsp], rax             ; save marks buffer in slot
     mov rdi, r12
     mov rsi, r14               ; tail pattern
     mov edx, [rbp - SM_TOPLEVEL]   ; a continuation of THIS match, so it
                                    ; inherits whether this one is the top
     call sre_match
-    pop rcx
-    pop rcx
-    pop r9
     test eax, eax
     jnz .ro_tail_success
-
+    mov rdi, [rsp]
+    mov rsi, r12
+    call sre_restore_marks
+    pop rdi
+    call ap_free
+    pop rcx
+    pop r9
     pop r13                    ; restore pos
     ; Back off one body match.  64-bit and SIGNED: min is never negative, so
     ; the count reaching -1 is what ends the loop.
@@ -1675,6 +1682,10 @@ DEF_FUNC sre_match, SM_MFRAME
     jmp .ro_tail_loop
 
 .ro_tail_success:
+    pop rdi                    ; discard saved marks buffer
+    call ap_free
+    pop rcx
+    pop r9
     pop r13                    ; discard saved pos
     mov r13, [r12 + SRE_State.str_pos]
     add rsp, 8                 ; discard initial saved pos
@@ -1738,15 +1749,22 @@ DEF_FUNC sre_match, SM_MFRAME
     push r9
     push r14
     mov rdi, r12
+    call sre_save_marks
+    mov [rbp - SM_SAVED_MRK], rax
+    mov rdi, r12
     mov rsi, r14
     mov edx, [rbp - SM_TOPLEVEL]   ; a continuation of THIS match, so it
                                    ; inherits whether this one is the top
     call sre_match
+    test eax, eax
+    jnz .mro_success_free
+    mov rdi, [rbp - SM_SAVED_MRK]
+    mov rsi, r12
+    call sre_restore_marks
+    mov rdi, [rbp - SM_SAVED_MRK]
+    call ap_free
     pop r14
     pop r9
-    test eax, eax
-    jnz .mro_success
-
     pop r13
     ; Try one more body match
     ; 64-bit and signed: MAXREPEAT is 0xFFFFFFFF, which as an int32 is -1,
@@ -1771,6 +1789,11 @@ DEF_FUNC sre_match, SM_MFRAME
     inc r9d
     jmp .mro_tail_loop
 
+.mro_success_free:
+    mov rdi, [rbp - SM_SAVED_MRK]
+    call ap_free
+    pop r14
+    pop r9
 .mro_success:
     pop r13
     mov r13, [r12 + SRE_State.str_pos]
@@ -2104,6 +2127,9 @@ DEF_FUNC sre_match, SM_MFRAME
     push r13
     push rbx
     sub r13, r8
+    mov rdi, r12
+    call sre_save_marks
+    mov [rbp - SM_SAVED_MRK], rax
     mov [r12 + SRE_State.str_pos], r13
     mov rdi, r12
     mov rsi, rbx               ; assert body pattern
@@ -2112,19 +2138,25 @@ DEF_FUNC sre_match, SM_MFRAME
     pop rbx
     pop r13
     test eax, eax
-    jz .op_failure
+    jz .assert_fail_restore
+    mov rdi, [rbp - SM_SAVED_MRK]
+    call ap_free
     ; An assertion consumes nothing: the position is whatever it was, and the
     ; pattern advances by skip from the skip word.
     mov [r12 + SRE_State.str_pos], r13
     mov eax, [rbx - 8]        ; skip
     lea rbx, [rbx - 8 + rax*4]
     jmp .dispatch
+.assert_fail_restore:
+    mov rdi, [rbp - SM_SAVED_MRK]
+    mov rsi, r12
+    call sre_restore_marks
+    mov rdi, [rbp - SM_SAVED_MRK]
+    call ap_free
+    jmp .op_failure
 
 .op_assert_not:
-    ; ASSERT_NOT skip back [pattern] — the negative forms.  Two operand words,
-    ; exactly as ASSERT above; the same three-word decode was here, and its
-    ; accidental "the body always fails" behaviour made every negative
-    ; lookaround succeed vacuously.
+    ; ASSERT_NOT skip back [pattern] — the negative forms.
     mov r8d, [rbx + 4]        ; back
     add rbx, 8                 ; the body
 
@@ -2135,6 +2167,9 @@ DEF_FUNC sre_match, SM_MFRAME
     push r13
     push rbx
     sub r13, r8
+    mov rdi, r12
+    call sre_save_marks
+    mov [rbp - SM_SAVED_MRK], rax
     mov [r12 + SRE_State.str_pos], r13
     mov rdi, r12
     mov rsi, rbx
@@ -2142,6 +2177,15 @@ DEF_FUNC sre_match, SM_MFRAME
     call sre_match
     pop rbx
     pop r13
+    push rax                   ; save match result across mark restore
+    sub rsp, 8
+    mov rdi, [rbp - SM_SAVED_MRK]
+    mov rsi, r12
+    call sre_restore_marks
+    mov rdi, [rbp - SM_SAVED_MRK]
+    call ap_free
+    add rsp, 8
+    pop rax
     test eax, eax
     jnz .op_failure            ; it matched — the negative assertion fails
 
@@ -2621,6 +2665,41 @@ DEF_FUNC sre_search, 40
     mov rdi, r12
     call sre_string_len
     mov rbx, rax               ; rbx = string length (endpos)
+
+    ; Fast-path prefix/anchor bounds from leading INFO / AT opcodes:
+    ; - INFO min_len caps the last possible start position (rbx - min_len).
+    ; - Leading AT_BEGINNING / AT_BEGINNING_STRING can only match at pos == 0.
+    mov rax, [r12 + SRE_State.pattern]
+    mov rcx, [rax + SRE_PatternObject.code]
+    mov rdx, [rax + SRE_PatternObject.code_len]
+    cmp rdx, 5
+    jb .search_chk_at
+    cmp dword [rcx], SRE_OP_INFO
+    jne .search_chk_at
+    mov eax, [rcx + 12]        ; min_len
+    cmp rax, rbx
+    ja .search_fail
+    sub rbx, rax               ; max valid start position
+    mov eax, [rcx + 4]         ; skip words past INFO
+    inc eax
+    cmp rax, rdx
+    jae .search_loop
+    lea rcx, [rcx + rax*4]
+    sub rdx, rax
+.search_chk_at:
+    cmp rdx, 2
+    jb .search_loop
+    cmp dword [rcx], SRE_OP_AT
+    jne .search_loop
+    mov eax, [rcx + 4]
+    cmp eax, SRE_AT_BEGINNING
+    je .search_anchor_zero
+    cmp eax, SRE_AT_BEGINNING_STRING
+    jne .search_loop
+.search_anchor_zero:
+    test r13, r13
+    jnz .search_fail           ; pos > 0 cannot match ^ / \A
+    xor ebx, ebx               ; try only pos == 0
 
 .search_loop:
     cmp r13, rbx

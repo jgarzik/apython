@@ -140,38 +140,21 @@ DEF_FUNC sre_category
     je .cat_false
     jmp .cat_true
 
-; Unicode categories — for ASCII range, same as ASCII versions
-; For codepoints > 127, do basic checks
+; Unicode categories — full Unicode 15.1 via uflags_of (str_case.asm)
+UF_DECIMAL_BIT equ 2
+
 .cat_uni_digit:
     cmp esi, '0'
     jb .cat_false
     cmp esi, '9'
     jbe .cat_true
-    ; Arabic-Indic digits
-    cmp esi, 0x0660
+    cmp esi, 128
     jb .cat_false
-    cmp esi, 0x0669
-    jbe .cat_true
-    ; Extended Arabic-Indic digits
-    cmp esi, 0x06f0
-    jb .cat_false
-    cmp esi, 0x06f9
-    jbe .cat_true
-    ; Devanagari digits
-    cmp esi, 0x0966
-    jb .cat_false
-    cmp esi, 0x096f
-    jbe .cat_true
-    ; Bengali digits
-    cmp esi, 0x09e6
-    jb .cat_false
-    cmp esi, 0x09ef
-    jbe .cat_true
-    ; Fullwidth digits
-    cmp esi, 0xff10
-    jb .cat_false
-    cmp esi, 0xff19
-    jbe .cat_true
+    mov edi, esi
+    extern uflags_of
+    call uflags_of
+    test eax, UF_DECIMAL_BIT
+    jnz .cat_true
     jmp .cat_false
 
 .cat_uni_not_digit:
@@ -179,32 +162,13 @@ DEF_FUNC sre_category
     jb .cat_true
     cmp esi, '9'
     jbe .cat_false
-    ; Arabic-Indic digits
-    cmp esi, 0x0660
+    cmp esi, 128
     jb .cat_true
-    cmp esi, 0x0669
-    jbe .cat_false
-    ; Extended Arabic-Indic digits
-    cmp esi, 0x06f0
-    jb .cat_true
-    cmp esi, 0x06f9
-    jbe .cat_false
-    ; Devanagari digits
-    cmp esi, 0x0966
-    jb .cat_true
-    cmp esi, 0x096f
-    jbe .cat_false
-    ; Bengali digits
-    cmp esi, 0x09e6
-    jb .cat_true
-    cmp esi, 0x09ef
-    jbe .cat_false
-    ; Fullwidth digits
-    cmp esi, 0xff10
-    jb .cat_true
-    cmp esi, 0xff19
-    jbe .cat_false
-    jmp .cat_true
+    mov edi, esi
+    call uflags_of
+    test eax, UF_DECIMAL_BIT
+    jz .cat_true
+    jmp .cat_false
 
 .cat_uni_space:
     cmp esi, ' '
@@ -428,9 +392,9 @@ DEF_FUNC sre_charset, SM_FRAME
     cmp r12d, ecx
     jbe .cs_true
 .cs_rui_try_lower:
-    ; Try lowercased char
+    ; Try Unicode-lowercased char
     mov edi, r12d
-    call sre_ascii_tolower
+    call sre_unicode_tolower
     cmp eax, [rbx - 8]        ; low
     jb .cs_loop
     cmp eax, [rbx - 4]        ; high
@@ -750,112 +714,42 @@ END_FUNC sre_ascii_tolower
 
 ;; ============================================================================
 ;; sre_unicode_tolower(u32 ch) -> u32
-;; Basic Unicode case folding (ASCII + common Latin)
+;; Full Unicode 15.1 single-codepoint lowercase via ucase_find (str_case.asm).
 ;; ============================================================================
 DEF_FUNC_BARE sre_unicode_tolower
     mov eax, edi
-    ; ASCII A-Z -> a-z (+32)
+    cmp eax, 128
+    jae .sut_uni
     cmp eax, 'A'
     jb .no_lower
     cmp eax, 'Z'
-    jbe .add32
-    ; Latin-1 Supplement: 0xc0-0xd6, 0xd8-0xde -> +32
-    cmp eax, 0xc0
-    jb .no_lower
-    cmp eax, 0xd6
-    jbe .add32
-    cmp eax, 0xd8
-    jb .no_lower
-    cmp eax, 0xde
-    jbe .add32
-    ; Latin Extended-A: even codepoints 0x100-0x12e -> +1
-    cmp eax, 0x100
-    jb .no_lower
-    cmp eax, 0x12e
-    ja .latin_ext_a2
-    test eax, 1
-    jnz .no_lower              ; already lowercase (odd)
-    inc eax
-    ret
-.latin_ext_a2:
-    ; Latin Extended-A: 0x132-0x136 even -> +1
-    cmp eax, 0x132
-    jb .no_lower
-    cmp eax, 0x136
-    ja .latin_ext_a3
-    test eax, 1
-    jnz .no_lower
-    inc eax
-    ret
-.latin_ext_a3:
-    ; 0x139-0x148: odd codepoints -> +1
-    cmp eax, 0x139
-    jb .no_lower
-    cmp eax, 0x148
-    ja .latin_ext_a4
-    test eax, 1
-    jz .no_lower               ; even = already lowercase
-    inc eax
-    ret
-.latin_ext_a4:
-    ; 0x14a-0x177: even -> +1
-    cmp eax, 0x14a
-    jb .no_lower
-    cmp eax, 0x177
-    ja .latin_ext_a5
-    test eax, 1
-    jnz .no_lower
-    inc eax
-    ret
-.latin_ext_a5:
-    ; 0x179-0x17e: odd -> +1
-    cmp eax, 0x179
-    jb .no_lower
-    cmp eax, 0x17e
-    ja .check_greek
-    test eax, 1
-    jz .no_lower
-    inc eax
-    ret
-
-.check_greek:
-    ; Greek uppercase: 0x391-0x3a1 -> +32
-    cmp eax, 0x391
-    jb .no_lower
-    cmp eax, 0x3a1
-    jbe .add32
-    ; Greek: 0x3a3-0x3a9 -> +32 (skip 0x3a2 which is final sigma)
-    cmp eax, 0x3a3
-    jb .no_lower
-    cmp eax, 0x3a9
-    jbe .add32
-
-    ; Cyrillic uppercase: 0x410-0x42f -> +32 (А-Я -> а-я)
-    cmp eax, 0x410
-    jb .no_lower
-    cmp eax, 0x42f
-    jbe .add32
-    ; Cyrillic extended: 0x400-0x40f -> +80 (Ѐ-Џ -> ѐ-џ)
-    ; (These are before 0x410 numerically but checked after due to frequency)
-    cmp eax, 0x400
-    jb .no_lower
-    cmp eax, 0x40f
-    ja .cyrillic_ext
-    add eax, 80
-    ret
-.cyrillic_ext:
-    ; Cyrillic Extended: 0x460-0x481 even -> +1
-    cmp eax, 0x460
-    jb .no_lower
-    cmp eax, 0x481
     ja .no_lower
-    test eax, 1
-    jnz .no_lower
-    inc eax
-    ret
-
-.add32:
     add eax, 32
+    ret
+.sut_uni:
+    ; Two multi-char lower expansions whose simple 1:1 Unicode lowercase
+    ; CPython's _sre.unicode_tolower maps directly.
+    cmp eax, 0x0130             ; LATIN CAPITAL LETTER I WITH DOT ABOVE -> 'i'
+    jne .sut_chk_sharp
+    mov eax, 'i'
+    ret
+.sut_chk_sharp:
+    cmp eax, 0x1E9E             ; LATIN CAPITAL LETTER SHARP S -> 0xDF
+    jne .sut_lookup
+    mov eax, 0xDF
+    ret
+.sut_lookup:
+    extern ucase_find
+    call ucase_find
+    test rax, rax
+    jz .sut_same
+    cmp dword [rax + 24], -1    ; UC_EXP != -1 => multi-char expansion
+    jne .sut_same
+    mov eax, [rax + 12]         ; UC_LOWER signed delta
+    add eax, edi
+    ret
+.sut_same:
+    mov eax, edi
 .no_lower:
     ret
 END_FUNC sre_unicode_tolower

@@ -1143,14 +1143,8 @@ DEF_FUNC sre_pattern_sub_method, SUB_FRAME
     ; result, which .sub_mismatch defers to the end.  With no match the string
     ; comes back untouched; tabulate relies on exactly that.
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel bytes_type]
-    cmp rcx, rdx
-    je .sub_repl_ok
-    lea rdx, [rel bytearray_type]
-    cmp rcx, rdx
-    je .sub_repl_ok
-    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
-    jnz .sub_repl_ok
+    cmp qword [rcx + PyTypeObject.tp_as_buffer], 0
+    jne .sub_repl_ok
     REQUIRE_STR_TYPE rcx, rdx, .sub_repl_type
 .sub_repl_ok:
 
@@ -1715,14 +1709,8 @@ DEF_FUNC sre_pattern_subn_method, SN_FRAME
     ; result, which .subn_mismatch defers to the end.  With no match the string
     ; comes back untouched; tabulate relies on exactly that.
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel bytes_type]
-    cmp rcx, rdx
-    je .subn_repl_ok
-    lea rdx, [rel bytearray_type]
-    cmp rcx, rdx
-    je .subn_repl_ok
-    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
-    jnz .subn_repl_ok
+    cmp qword [rcx + PyTypeObject.tp_as_buffer], 0
+    jne .subn_repl_ok
     REQUIRE_STR_TYPE rcx, rdx, .subn_repl_type
 .subn_repl_ok:
 

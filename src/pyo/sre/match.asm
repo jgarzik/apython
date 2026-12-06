@@ -671,6 +671,11 @@ DEF_FUNC sre_match_resolve_group_idx
     jmp .rgi_done
 .rgi_heap_int:
     mov rdi, rsi
+    extern int_fits_i64
+    call int_fits_i64
+    test eax, eax
+    jz .rgi_type_error
+    mov rdi, rsi
     extern int_to_i64
     call int_to_i64
     mov rsi, rax

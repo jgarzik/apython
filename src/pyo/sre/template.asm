@@ -37,6 +37,8 @@ extern str_method_isidentifier
 extern exc_TypeError_type
 extern ap_strcmp
 extern sp_arg_i64
+extern PyObject_GetBuffer
+extern PyBuffer_Release
 extern list_new
 extern list_append
 extern str_method_join
@@ -293,13 +295,15 @@ TP_ISBYTES equ 88           ; the template's kind, which the pieces take
 TP_ERRPOS equ 96            ; where an error message says it went wrong
 TP_NAMEP  equ 104           ; a group name's bytes, for the message
 TP_NAMEL  equ 112
-TP_FRAME  equ 128           ; + 0 pushes = 128
+TP_VIEW   equ 112 + Py_buffer_size
+TP_FRAME  equ ((TP_VIEW + 15) & ~15)
 
 DEF_FUNC sre_template_parse, TP_FRAME
     mov [rbp - TP_TMPL], rdi
     mov [rbp - TP_PAT], rsi
     mov qword [rbp - TP_BUF], 0
     mov qword [rbp - TP_LIST], 0
+    mov qword [rbp - TP_VIEW + Py_buffer.obj], 0
 
     mov eax, [rsi + SRE_PatternObject.groups]
     mov [rbp - TP_NGROUP], rax
@@ -313,30 +317,34 @@ DEF_FUNC sre_template_parse, TP_FRAME
     ; both.
     xor ecx, ecx
     mov rax, [rdi + PyObject.ob_type]
-    lea rdx, [rel bytearray_type]
+    lea rdx, [rel str_type]
     cmp rax, rdx
-    je .tp_kind_bytearray
+    je .tp_str_data
+    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
+    jnz .tp_str_data
     lea rdx, [rel bytes_type]
     cmp rax, rdx
     je .tp_kind_bytes
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_BYTES_SUBCLASS
-    jz .tp_kind_have
-.tp_kind_bytes:
-    mov ecx, 1
-.tp_kind_have:
-    mov [rbp - TP_ISBYTES], rcx
-    test rcx, rcx
-    jz .tp_str_data
-    lea rax, [rdi + PyBytesObject.data]
-    jmp .tp_have_data
-.tp_kind_bytearray:
+    jnz .tp_kind_bytes
+    ; Any other bytes-like buffer (bytearray, memoryview, array): PyObject_GetBuffer.
     mov qword [rbp - TP_ISBYTES], 1
-    mov rax, [rdi + PyByteArrayObject.ob_bytes]
+    lea rsi, [rbp - TP_VIEW]
+    xor edx, edx                ; PyBUF_SIMPLE
+    call PyObject_GetBuffer     ; err: negative return checked below
+    test eax, eax
+    js .tp_fail
+    mov rax, [rbp - TP_VIEW + Py_buffer.buf]
     mov [rbp - TP_DATA], rax
-    mov rax, [rdi + PyByteArrayObject.ob_size]
+    mov rax, [rbp - TP_VIEW + Py_buffer.len]
     mov [rbp - TP_LEN], rax
     jmp .tp_alloc_buf
+.tp_kind_bytes:
+    mov qword [rbp - TP_ISBYTES], 1
+    lea rax, [rdi + PyBytesObject.data]
+    jmp .tp_have_data
 .tp_str_data:
+    mov qword [rbp - TP_ISBYTES], 0
     lea rax, [rdi + PyStrObject.data]
 .tp_have_data:
     mov [rbp - TP_DATA], rax
@@ -379,6 +387,11 @@ DEF_FUNC sre_template_parse, TP_FRAME
     mov [rbp - TP_SCRATCH], rax
     mov rdi, [rbp - TP_BUF]
     call ap_free
+    cmp qword [rbp - TP_VIEW + Py_buffer.obj], 0
+    je .tp_done_ret
+    lea rdi, [rbp - TP_VIEW]
+    call PyBuffer_Release
+.tp_done_ret:
     mov rax, [rbp - TP_SCRATCH]
     leave
     ret
@@ -626,7 +639,11 @@ DEF_FUNC sre_template_parse, TP_FRAME
     add r8, [rbp - TP_DATA]
     movzx eax, byte [r8]
     cmp al, 0x80
-    jae .tp_name_head_ok
+    jb .tp_head_ascii
+    cmp qword [rbp - TP_ISBYTES], 0
+    jne .tp_bad_char            ; bytes template group names are ASCII-only
+    jmp .tp_name_head_ok
+.tp_head_ascii:
     cmp al, '_'
     je .tp_name_head_ok
     mov cl, al
@@ -642,7 +659,11 @@ DEF_FUNC sre_template_parse, TP_FRAME
     jge .tp_name_ok
     movzx eax, byte [r8 + r11]
     cmp al, 0x80
-    jae .tp_name_next
+    jb .tp_scan_ascii
+    cmp qword [rbp - TP_ISBYTES], 0
+    jne .tp_bad_char
+    jmp .tp_name_next
+.tp_scan_ascii:
     cmp al, '_'
     je .tp_name_next
     cmp al, '0'
@@ -958,6 +979,11 @@ DEF_FUNC sre_template_parse, TP_FRAME
     call .tp_release
     SET_EXC exc_MemoryError_type, "out of memory"
 .tp_fail:                       ; the buffer and the list are released
+    cmp qword [rbp - TP_VIEW + Py_buffer.obj], 0
+    je .tp_fail_ret
+    lea rdi, [rbp - TP_VIEW]
+    call PyBuffer_Release
+.tp_fail_ret:
     xor eax, eax
     leave
     ret
