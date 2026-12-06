@@ -168,6 +168,8 @@ END_FUNC cx_ret_none
 ;; before the first allocation, and the arguments are the interpreter's.
 ;; ============================================================================
 DEF_FUNC_BARE cx_nargs
+    and rsp, -16                ; the jumper's frame, whatever its depth: `leave`
+                                ; below restores rsp from rbp
     SET_EXC exc_TypeError_type, "_ctypescore: wrong number of arguments"
     xor eax, eax
     leave

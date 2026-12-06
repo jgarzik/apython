@@ -631,6 +631,7 @@ RS_KLEN  equ 24
 RS_I     equ 32
 RS_J     equ 40
 RS_K     equ 48
+RS_WORD  equ 56             ; the running word, across obj_as_index
 RS_FRAME equ 72             ; + 1 push = 80, 16-aligned
 DEF_FUNC rc_seed_words, RS_FRAME
     push rbx
@@ -692,12 +693,12 @@ DEF_FUNC rc_seed_words, RS_FRAME
     mov rdx, [rdx + PyListObject.ob_item]
     mov rsi, [rbp - RS_J]
     mov rsi, [rdx + rsi*8]
-    push rax
+    mov [rbp - RS_WORD], rax
     mov rdi, rsi
     call obj_as_index
-    ERR_M1 .rs_fail_pushed
+    ERR_M1 .rs_fail
     mov edx, eax
-    pop rax
+    mov rax, [rbp - RS_WORD]
     add eax, edx
     add rax, [rbp - RS_J]
     mov rdi, [rbp - RS_ST]
@@ -765,8 +766,6 @@ DEF_FUNC rc_seed_words, RS_FRAME
     FAIL exc_TypeError_type, "seed_words() takes exactly two arguments", .rs_fail
 .rs_empty:
     FAIL exc_ValueError_type, "seed_words() wants at least one word", .rs_fail
-.rs_fail_pushed:
-    pop rax                     ; the running word, parked across the call
 .rs_fail:
     xor eax, eax
     pop rbx

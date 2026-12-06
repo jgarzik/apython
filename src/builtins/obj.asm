@@ -2318,7 +2318,6 @@ extern sys_close
 extern file_type
 
 global builtin_open_fn
-BO_SAVED  equ 24            ; builtin_open_fn's three saved registers
 
 ;; ============================================================================
 ;; open_reject_dir(rdi = fd, rsi = filename str)
@@ -2390,11 +2389,13 @@ section .text
 ;; exactly what the callee expects -- so this must NOT consume the global.
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC builtin_open_fn
+BO_KW     equ 8             ; the parked kw_names_pending, across the import
+BO_NAME   equ 16            ; a name string, across the call that uses it
+BO_FRAME  equ 24            ; + 3 pushes = 48, 16-aligned
+DEF_FUNC builtin_open_fn, BO_FRAME
     push rbx
     push r12
     push r13
-    sub rsp, 8                  ; 3 pushes + 8, so rsp is 16-aligned at calls
     mov rbx, rdi
     mov r12, rsi
 
@@ -2405,36 +2406,36 @@ DEF_FUNC builtin_open_fn
     ; The pending keyword names belong to the open() call, not to the import
     ; that is about to run a module body; park them across it.
     mov rax, [gs:ThreadState.kw_names_pending]
-    push rax
+    mov [rbp - BO_KW], rax
     mov qword [gs:ThreadState.kw_names_pending], 0
 
     lea rdi, [rel bo_mod_name]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - BO_NAME], rax
     mov rdi, rax
     xor esi, esi
     xor edx, edx
     call import_module          ; err: tested as r13 below, once the name is released
     mov r13, rax
-    pop rdi
+    mov rdi, [rbp - BO_NAME]
     call obj_decref
     test r13, r13
     jz .bo_import_failed
 
     lea rdi, [rel bo_attr_name]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - BO_NAME], rax
     mov rdi, [r13 + PyModuleObject.mod_dict]
     mov rsi, rax
     call dict_get           ; err: tested at .bo_missing, once the name is released
     mov r13, rax
-    pop rdi
+    mov rdi, [rbp - BO_NAME]
     call obj_decref
     test r13, r13
     jz .bo_missing
     mov [rel builtin_open_impl], r13    ; cache owns ref from dict_get
 
-    pop rax
+    mov rax, [rbp - BO_KW]
     mov [gs:ThreadState.kw_names_pending], rax
 
 .bo_have:
@@ -2446,7 +2447,6 @@ DEF_FUNC builtin_open_fn
     mov rsi, rbx
     mov rdx, r12
     call rcx
-    add rsp, 8
     pop r13
     pop r12
     pop rbx
@@ -2462,8 +2462,6 @@ DEF_FUNC builtin_open_fn
     jne .bo_fail                ; _io's dict could not be searched: that is the error
     SET_EXC exc_ImportError_type, "_io.open is missing"
 .bo_fail:
-    ; The parked keyword names may still be on the stack.
-    lea rsp, [rbp - BO_SAVED]
     xor eax, eax
     pop r13
     pop r12
@@ -2480,8 +2478,15 @@ END_FUNC builtin_open_fn
 ;; ============================================================================
 global builtin_ascii_fn
 AA_REPR   equ 8
-AA_FRAME  equ 16            ; + 0 pushes = 16
+AA_IDX    equ 16            ; the escape loop's input index, output cursor
+AA_IN     equ 24            ;   and input base, across ucase_utf8_get
+AA_OUT    equ 32
+AA_RES    equ 40            ; the result string, across the releases
+AA_FRAME  equ 40            ; + 3 pushes = 64, 16-aligned
 DEF_FUNC builtin_ascii_fn, AA_FRAME
+    push rbx
+    push r12
+    push r13
 
     cmp rsi, 1
     jne .aa_nargs_error
@@ -2509,15 +2514,15 @@ DEF_FUNC builtin_ascii_fn, AA_FRAME
 .aa_all_ascii:
     ; Repr is all ASCII — just return it
     mov rax, [rbp - AA_REPR]
+    pop r13
+    pop r12
+    pop rbx
     leave
     ret
 
 .aa_need_escape:
     ; We need to build a new string with non-ASCII chars escaped
     ; For simplicity, allocate a buffer big enough (4x original + 1)
-    push rbx
-    push r12
-    push r13
 
     mov rbx, [rbp - AA_REPR]  ; rbx = repr str
     mov r12, [rbx + PyStrObject.ob_size]  ; r12 = original length
@@ -2545,20 +2550,18 @@ DEF_FUNC builtin_ascii_fn, AA_FRAME
     ; A CODEPOINT, not a byte.  This escaped each UTF-8 byte on its own, so
     ; ascii("\u4e2d") answered '\xe4\xb8\xad' rather than '\u4e2d' -- three
     ; escapes for one character, and not something eval() reads back.
-    push rcx
-    push rsi
-    push rdi
-    push r12
+    mov [rbp - AA_IDX], rcx
+    mov [rbp - AA_IN], rsi
+    mov [rbp - AA_OUT], rdi
     mov rdi, rsi
     mov rsi, rcx
     extern ucase_utf8_get
     call ucase_utf8_get         ; eax = codepoint, ecx = its width
     mov r8d, eax
     mov r9d, ecx
-    pop r12
-    pop rdi
-    pop rsi
-    pop rcx
+    mov rdi, [rbp - AA_OUT]
+    mov rsi, [rbp - AA_IN]
+    mov rcx, [rbp - AA_IDX]
 
     lea r11, [rel aa_hexdigits]
     mov byte [rdi], '\'
@@ -2605,8 +2608,7 @@ DEF_FUNC builtin_ascii_fn, AA_FRAME
     ; Create string from buffer
     mov rdi, r13
     call str_from_cstr
-    push rax
-    sub rsp, 8
+    mov [rbp - AA_RES], rax
 
     ; Free buffer
     mov rdi, r13
@@ -2616,8 +2618,7 @@ DEF_FUNC builtin_ascii_fn, AA_FRAME
     mov rdi, rbx
     call obj_decref
 
-    add rsp, 8
-    pop rax
+    mov rax, [rbp - AA_RES]
     pop r13
     pop r12
     pop rbx
@@ -2631,6 +2632,9 @@ DEF_FUNC builtin_ascii_fn, AA_FRAME
     ; argument (184 given)".
     xor eax, eax
     xor edx, edx
+    pop r13
+    pop r12
+    pop rbx
     leave
     ret
 

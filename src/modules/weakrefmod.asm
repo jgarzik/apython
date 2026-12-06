@@ -1685,16 +1685,18 @@ END_FUNC proxy_call
 ;; Module functions
 ;; wr_proxy_func(rdi = args, rsi = nargs) -> rax = proxy Value or 0
 ;; ============================================================================
-DEF_FUNC wr_proxy_func
+WPF_S1    equ 8             ; spill slots, by nesting depth
+WPF_FRAME equ 8             ; 0 + 8 slots, + 1 push = 16, 16-aligned
+DEF_FUNC wr_proxy_func, WPF_FRAME
+    push rbx
     ; proxy(object[, callback])
     cmp rsi, 1
     jl .bad
-    push rbx
     mov rbx, rdi
-    push rsi                    ; nargs, across the check
+    mov [rbp - WPF_S1], rsi ; nargs, across the check
     mov rdi, [rbx]
     call weakref_check_referent ; refuses by naming the type
-    pop rsi
+    mov rsi, [rbp - WPF_S1]
     ERR_NULL .fail
     mov rdi, rax
     ; A callable referent gets CallableProxyType, as CPython does.
@@ -1730,6 +1732,7 @@ DEF_FUNC wr_proxy_func
     ret
 .bad:
     SET_EXC exc_TypeError_type, "cannot create weak proxy to this object"
+    pop rbx
     leave
     ret
 END_FUNC wr_proxy_func
@@ -1782,17 +1785,21 @@ END_FUNC wr_getweakrefcount_func
 
 ;; wr_getweakrefs_func(rdi = args, rsi = nargs) -> rax = list Value
 WGR_RES   equ 8
-WGR_FRAME equ 16                ; + 2 pushes (rbx, r12) = 32, 16-aligned
+WGR_S1    equ 24            ; spill slots, by nesting depth
+WGR_S2    equ 32
+WGR_S3    equ 40
+WGR_S4    equ 48
+WGR_FRAME equ 64            ; 16 + 40 slots + 8 pad, + 2 pushes = 80, 16-aligned
 DEF_FUNC wr_getweakrefs_func, WGR_FRAME
-    cmp rsi, 1
-    jl .empty
     push rbx
     push r12
+    cmp rsi, 1
+    jl .empty
     mov r12, [rdi]
     V_TEST_PTR r12, rax
-    ja .empty_pop
+    ja .empty
     test r12, r12
-    jz .empty_pop
+    jz .empty
     xor edi, edi
     call list_new
     mov [rbp - WGR_RES], rax
@@ -1818,26 +1825,24 @@ DEF_FUNC wr_getweakrefs_func, WGR_FRAME
     lea rax, [rel weakref_type]
     cmp [rsi + PyObject.ob_type], rax
     jne .copy_p1_next
-    push rcx
-    push rdx
-    push r8
-    push rsi
+    mov [rbp - WGR_S1], rcx
+    mov [rbp - WGR_S2], rdx
+    mov [rbp - WGR_S3], r8
+    mov [rbp - WGR_S4], rsi
     mov rdi, rsi
     call obj_try_incref
-    pop rsi
+    mov rsi, [rbp - WGR_S4]
     test eax, eax
     jz .copy_p1_skip
     mov rdi, [rbp - WGR_RES]
-    push rsi
-    sub rsp, 8
+    mov [rbp - WGR_S4], rsi
     call list_append            ; err: a list built here is not being sorted
-    add rsp, 8
-    pop rdi
+    mov rdi, [rbp - WGR_S4]
     call obj_decref
 .copy_p1_skip:
-    pop r8
-    pop rdx
-    pop rcx
+    mov r8, [rbp - WGR_S3]
+    mov rdx, [rbp - WGR_S2]
+    mov rcx, [rbp - WGR_S1]
 .copy_p1_next:
     inc r8
     jmp .copy_p1
@@ -1859,26 +1864,24 @@ DEF_FUNC wr_getweakrefs_func, WGR_FRAME
     cmp [rsi + PyObject.ob_type], rax
     je .copy_next               ; already emitted in pass 1
 .copy_p2_take:
-    push rcx
-    push rdx
-    push r8
-    push rsi
+    mov [rbp - WGR_S1], rcx
+    mov [rbp - WGR_S2], rdx
+    mov [rbp - WGR_S3], r8
+    mov [rbp - WGR_S4], rsi
     mov rdi, rsi
     call obj_try_incref
-    pop rsi
+    mov rsi, [rbp - WGR_S4]
     test eax, eax
     jz .copy_skip
     mov rdi, [rbp - WGR_RES]
-    push rsi
-    sub rsp, 8
+    mov [rbp - WGR_S4], rsi
     call list_append            ; err: a list built here is not being sorted
-    add rsp, 8
-    pop rdi
+    mov rdi, [rbp - WGR_S4]
     call obj_decref             ; drop our temporary try_incref ref (still >= 1 in list)
 .copy_skip:
-    pop r8
-    pop rdx
-    pop rcx
+    mov r8, [rbp - WGR_S3]
+    mov rdx, [rbp - WGR_S2]
+    mov rcx, [rbp - WGR_S1]
 .copy_next:
     inc r8
     jmp .copy
@@ -1889,12 +1892,11 @@ DEF_FUNC wr_getweakrefs_func, WGR_FRAME
     pop rbx
     leave
     ret
-.empty_pop:
-    pop r12
-    pop rbx
 .empty:
     xor edi, edi
     call list_new
+    pop r12
+    pop rbx
     leave
     ret
 END_FUNC wr_getweakrefs_func

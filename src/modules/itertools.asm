@@ -428,7 +428,13 @@ EN_TYPE    equ 40     ; class to instantiate (enumerate_iter_type or subclass)
 ; The start= argument as it arrived, for the message when it is not an
 ; integer: the refusal named no type at all, and carried a literal %s.
 EN_BADVAL  equ 48
-EN_FRAME   equ 56            ; + 3 pushes = 80, 16-aligned
+EN_S1     equ 64            ; spill slots, by nesting depth
+EN_S2     equ 72
+EN_S3     equ 80
+EN_S4     equ 88
+EN_S5     equ 96
+EN_S6     equ 104
+EN_FRAME  equ 104           ; 56 + 48 slots, + 3 pushes = 128, 16-aligned
 DEF_FUNC builtin_enumerate, EN_FRAME
     push rbx
     push r12
@@ -511,28 +517,28 @@ DEF_FUNC_LOCAL builtin_enumerate_for_type, EN_FRAME
     shl r11, 3
 
     ; Compare with "start"
-    push rax
-    push rcx
-    push r8
-    push r9
-    push r11
+    mov [rbp - EN_S1], rax
+    mov [rbp - EN_S2], rcx
+    mov [rbp - EN_S3], r8
+    mov [rbp - EN_S4], r9
+    mov [rbp - EN_S5], r11
     lea rdi, [r10 + PyStrObject.data]
     CSTRING rsi, "start"
     call ap_strcmp
     mov r10d, eax
-    pop r11
-    pop r9
-    pop r8
-    pop rcx
-    pop rax
+    mov r11, [rbp - EN_S5]
+    mov r9, [rbp - EN_S4]
+    mov r8, [rbp - EN_S3]
+    mov rcx, [rbp - EN_S2]
+    mov rax, [rbp - EN_S1]
     test r10d, r10d
     jnz .enum_kw_try_iterable
 
     ; Found "start" — extract owned exact int Value
-    push rax
-    push rcx
-    push r8
-    push r9
+    mov [rbp - EN_S1], rax
+    mov [rbp - EN_S2], rcx
+    mov [rbp - EN_S3], r8
+    mov [rbp - EN_S4], r9
     mov rbx, [rbp - EN_ARGS]
     mov rdi, [rbx + r11]           ; the value Value
     mov [rbp - EN_BADVAL], rdi
@@ -540,27 +546,27 @@ DEF_FUNC_LOCAL builtin_enumerate_for_type, EN_FRAME
     ERR_PENDING .enum_fail
     test rax, rax
     jz .enum_type_error
-    push rax
-    push rax
+    mov [rbp - EN_S5], rax
+    mov [rbp - EN_S6], rax
     mov rdi, [rbp - EN_START]
     XDECREF_V rdi, rcx
-    pop rax
-    pop rcx
+    mov rax, [rbp - EN_S6]
+    mov rcx, [rbp - EN_S5]
     mov [rbp - EN_START], rax
-    pop r9
-    pop r8
-    pop rcx
-    pop rax
+    mov r9, [rbp - EN_S4]
+    mov r8, [rbp - EN_S3]
+    mov rcx, [rbp - EN_S2]
+    mov rax, [rbp - EN_S1]
     jmp .enum_kw_next
 
 .enum_kw_try_iterable:
     ; Compare with "iterable"
     ; NOTE: r10 was clobbered by strcmp result above, must reload from tuple
-    push rax
-    push rcx
-    push r8
-    push r9
-    push r11
+    mov [rbp - EN_S1], rax
+    mov [rbp - EN_S2], rcx
+    mov [rbp - EN_S3], r8
+    mov [rbp - EN_S4], r9
+    mov [rbp - EN_S5], r11
     ; Reload r10 = kwarg name string ptr from tuple
     mov r10, [rax + PyTupleObject.ob_item]        ; kw names payloads
     mov r10, [r10 + r9*8]
@@ -568,11 +574,11 @@ DEF_FUNC_LOCAL builtin_enumerate_for_type, EN_FRAME
     CSTRING rsi, "iterable"
     call ap_strcmp
     mov r10d, eax
-    pop r11
-    pop r9
-    pop r8
-    pop rcx
-    pop rax
+    mov r11, [rbp - EN_S5]
+    mov r9, [rbp - EN_S4]
+    mov r8, [rbp - EN_S3]
+    mov rcx, [rbp - EN_S2]
+    mov rax, [rbp - EN_S1]
     test r10d, r10d
     jnz .enum_kw_unknown
 
@@ -639,10 +645,10 @@ DEF_FUNC_LOCAL builtin_enumerate_for_type, EN_FRAME
     lea rcx, [rel enumerate_iter_type]
     cmp [rbp - EN_TYPE], rcx
     jne .enum_tracked
-    push rax
+    mov [rbp - EN_S1], rax
     mov rdi, rax
     call gc_track
-    pop rax
+    mov rax, [rbp - EN_S1]
 .enum_tracked:
     pop r13
     pop r12
@@ -676,9 +682,6 @@ DEF_FUNC_LOCAL builtin_enumerate_for_type, EN_FRAME
     mov qword [gs:ThreadState.kw_names_pending], 0
     SET_EXC exc_TypeError_type, "enumerate() requires 1 or 2 arguments"
 .enum_fail:
-    ; Reached from inside the keyword loop too, with its pushes outstanding:
-    ; rsp goes back to the three saved registers.
-    lea rsp, [rbp - EN_FRAME - 24]
     mov rdi, [rbp - EN_START]
     XDECREF_V rdi, rcx
     xor eax, eax

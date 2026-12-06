@@ -281,7 +281,9 @@ END_FUNC task_new
 ;; ============================================================================
 ;; task_dealloc(rdi=AsyncTask *self) -> void
 ;; ============================================================================
-DEF_FUNC task_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
+TD_S1     equ 16            ; spill slots, by nesting depth
+TD_FRAME  equ 24            ; 8 + 8 slots + 8 pad, + 1 push = 32, 16-aligned
+DEF_FUNC task_dealloc, TD_FRAME
     push rbx
     mov rbx, rdi
 
@@ -313,9 +315,9 @@ DEF_FUNC task_dealloc, 8            ; 1 pushes, so rsp is 16-aligned
 .td_waiter_loop:
     mov rax, [rbx + AsyncTask.waiters]
     mov rdi, [rax + rcx*8 - 8]
-    push rcx
+    mov [rbp - TD_S1], rcx
     call obj_decref
-    pop rcx
+    mov rcx, [rbp - TD_S1]
     dec ecx
     jnz .td_waiter_loop
 .td_free_waiters:
@@ -1189,7 +1191,9 @@ DEF_FUNC_BARE task_iternext
     ; owned slot needs its own reference, even from the same task's result:
     ; both are released.
     mov rsi, [rdi + AsyncTask.result]
+    sub rsp, 8                  ; a bare function: align the call
     call task_set_send_value
+    add rsp, 8
     ; Return NULL to signal completion
     RET_NULL
     ret

@@ -492,6 +492,7 @@ MB_X     equ 8
 MB_Y     equ 16
 MB_NAME  equ 24
 MB_N     equ 32
+MB_ARGS  equ 40             ; the argument array, across the first conversion
 MB_FRAME equ 48             ; + 0 pushes = 48, 16-aligned
 %macro MATH_BINARY 2
 DEF_FUNC math_%1, MB_FRAME
@@ -500,20 +501,19 @@ DEF_FUNC math_%1, MB_FRAME
     mov [rbp - MB_N], rsi
     cmp rsi, 2
     jne %%args
-    push rdi
+    mov [rbp - MB_ARGS], rdi
     mov rdi, [rdi]
     call math_to_double
-    ERR_M1 %%fail               ; leave drops what was pushed
+    ERR_M1 %%fail
     test eax, eax
     jz %%type0
     movsd [rbp - MB_X], xmm0
-    mov rdi, [rsp]
+    mov rdi, [rbp - MB_ARGS]
     mov rdi, [rdi + 8]
     call math_to_double
-    ERR_M1 %%fail               ; leave drops what was pushed
+    ERR_M1 %%fail
     test eax, eax
     jz %%type1
-    add rsp, 8
     movsd [rbp - MB_Y], xmm0
     movsd xmm0, [rbp - MB_X]
     movsd xmm1, [rbp - MB_Y]
@@ -525,11 +525,11 @@ DEF_FUNC math_%1, MB_FRAME
     leave
     ret
 %%type0:
-    pop rsi
+    mov rsi, [rbp - MB_ARGS]
     mov rsi, [rsi]
     jmp %%type
 %%type1:
-    pop rsi
+    mov rsi, [rbp - MB_ARGS]
     mov rsi, [rsi + 8]
 %%type:
     CSTRING rdi, `must be real number, not \x01`
@@ -2260,21 +2260,20 @@ DEF_FUNC math_log, MLG_FRAME
     ; going wrong.  This path took none of them: math.log(0, 10) answered
     ; -inf, math.log(-1, 2) answered nan and math.log(10, 1) answered inf,
     ; where CPython raises ValueError, ValueError and ZeroDivisionError.
-    push rdi
+    mov [rbp - MLG_ARGS], rdi
     mov rdi, [rdi]
     call mlg_natural_log
-    ERR_M1 .mlg_fail            ; leave drops what was pushed
+    ERR_M1 .mlg_fail
     test eax, eax
     jz .mlg_type0
     movsd [rbp - MLG_X], xmm0
 
-    mov rdi, [rsp]
+    mov rdi, [rbp - MLG_ARGS]
     mov rdi, [rdi + 8]
     call mlg_natural_log
-    ERR_M1 .mlg_fail            ; leave drops what was pushed
+    ERR_M1 .mlg_fail
     test eax, eax
     jz .mlg_type1
-    add rsp, 8
 
     ; base 1.0 gives log(base) == 0 exactly, which is CPython's
     ; ZeroDivisionError rather than an infinity.
@@ -2321,11 +2320,11 @@ DEF_FUNC math_log, MLG_FRAME
     ret
 
 .mlg_type0:
-    pop rsi
+    mov rsi, [rbp - MLG_ARGS]
     mov rsi, [rsi]
     jmp .mlg_type
 .mlg_type1:
-    pop rsi
+    mov rsi, [rbp - MLG_ARGS]
     mov rsi, [rsi + 8]
 .mlg_type:
     CSTRING rdi, `must be real number, not \x01`
@@ -2703,20 +2702,18 @@ DEF_FUNC math_hypot, MHY_FRAME
     jne .mhy_general
 
     ; The two-argument case is glibc's, bit for bit.
-    push rdi
     mov rdi, [rdi]
     call math_to_double
-    ERR_M1 .mhy_fail            ; leave drops what was pushed
+    ERR_M1 .mhy_fail
     test eax, eax
     jz .mhy_type0
     movsd [rbp - MHY_MAX], xmm0
-    mov rdi, [rsp]
+    mov rdi, [rbp - MHY_ARGS]
     mov rdi, [rdi + 8]
     call math_to_double
-    ERR_M1 .mhy_fail            ; leave drops what was pushed
+    ERR_M1 .mhy_fail
     test eax, eax
     jz .mhy_type1
-    add rsp, 8
     movsd xmm1, xmm0
     movsd xmm0, [rbp - MHY_MAX]
     and rsp, -16
@@ -2811,11 +2808,11 @@ DEF_FUNC math_hypot, MHY_FRAME
     mov rsi, [rax + rcx*8]
     jmp .mhy_type
 .mhy_type0:
-    pop rsi
+    mov rsi, [rbp - MHY_ARGS]
     mov rsi, [rsi]
     jmp .mhy_type
 .mhy_type1:
-    pop rsi
+    mov rsi, [rbp - MHY_ARGS]
     mov rsi, [rsi + 8]
 .mhy_type:
     CSTRING rdi, `must be real number, not \x01`

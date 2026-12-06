@@ -886,7 +886,8 @@ SM_PR_COUNT  equ 72     ; a body sub-match
 SM_PR_MARKS  equ 80
 SM_PR_START  equ 88
 SM_SAVED_MRK equ 96
-SM_MFRAME    equ 104            ; + 5 pushes = 144, 16-aligned
+SM_VERDICT   equ 112    ; the verdict, across the RepeatContext frees
+SM_MFRAME    equ 120            ; + 5 pushes = 160, 16-aligned
 
 DEF_FUNC sre_match, SM_MFRAME
     push rbx
@@ -2496,9 +2497,9 @@ DEF_FUNC sre_match, SM_MFRAME
     jz .return_cleanup_done    ; safety: NULL chain end
     mov rdi, r15
     mov r15, [r15 + SRE_RepeatContext.prev]
-    push rax
+    mov [rbp - SM_VERDICT], rax
     call ap_free
-    pop rax
+    mov rax, [rbp - SM_VERDICT]
     jmp .free_repeat_loop
 .return_cleanup_done:
     ; Restore state.repeat_ctx to initial value
