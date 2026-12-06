@@ -1500,11 +1500,11 @@ END_FUNC format_int_body
 ;; fs_apply_grouping() -> nothing (FS_BODY replaced when a separator was asked
 ;;   for)
 ;;
-;; A local, not a function: it reads and writes the caller's FS_* slots, which
-;; is why it takes nothing.  Both number formatters end here, so the rule
+;; Frameless (DEF_FUNC_BARE_LOCAL): it reads and writes the caller's FS_*
+;; slots through the caller's rbp, which is why it takes nothing.  Both number formatters end here, so the rule
 ;; about how a zero pad and a separator interact is written once.
 ;; ============================================================================
-fs_apply_grouping:
+DEF_FUNC_BARE_LOCAL fs_apply_grouping
     cmp qword [rbp - FS_GROUP], 0
     jne .fag_explicit
     cmp qword [rbp - FS_TYPE], 'n'
@@ -1560,6 +1560,7 @@ fs_apply_grouping:
     pop rbx
 .fag_done:
     ret
+END_FUNC fs_apply_grouping
 
 ;; ============================================================================
 ;; format_group_body(rdi = the formatted body, esi = the separator character,
@@ -3386,8 +3387,8 @@ END_FUNC format_require_str
 ;; ============================================================================
 ;; fs_printf_precision() -> nothing (FS_BODY replaced when it has to grow)
 ;;
-;; A local, not a function, exactly as fs_apply_grouping beside it is: it
-;; reads and writes the caller's FS_* slots, so it must not push a frame of
+;; Frameless, exactly as fs_apply_grouping is: it reads and writes the
+;; caller's FS_* slots through the caller's rbp, so it must not push a frame of
 ;; its own -- one that did read FS_PRINTF out of its own locals and padded
 ;; nothing.  Everything it needs lives in registers for the same reason.
 ;;
@@ -3402,7 +3403,7 @@ END_FUNC format_require_str
 ;; C's printf gives the empty string.  Measured, not assumed -- the first
 ;; version followed C here and was wrong.
 ;; ============================================================================
-fs_printf_precision:
+DEF_FUNC_BARE_LOCAL fs_printf_precision
     cmp qword [rbp - FS_PRINTF], 0
     je .fpp_done
     cmp qword [rbp - FS_PREC], -1
@@ -3412,11 +3413,9 @@ fs_printf_precision:
     push rbx
     push r12
     push r13
-    ; NO `sub rsp, 8`.  This is a bare label reached by `call`, so rsp arrives
-    ; 8 mod 16 and three pushes put it back at 0 -- already what the ABI wants
-    ; before a call.  The pad MADE the calls below misaligned rather than
-    ; aligning them, and lint cannot see it: it checks DEF_FUNC prologues and
-    ; opcode handlers, not a local label with a push list of its own.
+    ; NO `sub rsp, 8`.  This is a bare function reached by `call`, so rsp
+    ; arrives 8 mod 16 and three pushes put it back at 0 -- already what the
+    ; ABI wants before a call.
     mov rbx, [rbp - FS_BODY]
 
     ; digits already present = length - the leading characters
@@ -3484,3 +3483,4 @@ fs_printf_precision:
     pop rbx
 .fpp_done:
     ret
+END_FUNC fs_printf_precision
