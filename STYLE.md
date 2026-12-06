@@ -764,7 +764,13 @@ the line with `; lint: flags` stating which flag is live.
 
 ## SIMD
 
-The tree uses **SSE2 only** (baseline x86-64, no runtime `cpuid` dispatch).
+The floor is **x86-64-v2**, with no runtime `cpuid` dispatch. Vector code is
+SSE2. Past SSE2 the tree uses exactly three instructions: `roundsd` (SSE4.1)
+for floor/ceil/trunc, `popcnt`, and `tzcnt` on a value already known nonzero,
+which a pre-BMI1 CPU decodes as `rep bsf` with the same result. No AVX.
+`tests/binary_probe.py` reads every instruction in the binary and fails on
+anything else past SSE2; adding one raises the floor, so it is a decision,
+made in `ISA_ALLOWED` there.
 
 - **Always `movdqu`, never `movdqa`.** Heap buffers and `PyStrObject.data` are
   not guaranteed 16-byte aligned.

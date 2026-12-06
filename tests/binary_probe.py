@@ -154,6 +154,42 @@ def check_unused_externs(errors):
     return n
 
 
+# Instructions past baseline x86-64 (SSE2).  The tree's floor is x86-64-v2,
+# and each of these three is used on purpose: roundsd (SSE4.1) for
+# floor/ceil/trunc, popcnt for the compiler's stack-effect count, and tzcnt
+# on a value already known nonzero -- where a pre-BMI1 CPU decodes it as
+# `rep bsf` and gets the same answer.  Anything else here raises the floor
+# and has to be decided, not slipped in.
+ISA_ALLOWED = {"roundsd", "popcnt", "tzcnt"}
+ISA_BEYOND = re.compile(
+    r"^(?:v[a-z0-9]+|round(?:ss|sd|ps|pd)|popcnt|lzcnt|tzcnt|crc32|ptest|"
+    r"pcmp[ei]str[im]|pcmpeqq|pcmpgtq|pmin[su][bwd]|pmax[su][bwd]|pmulld|"
+    r"pmuldq|packusdw|pshufb|palignr|phadd[wd]|phsub[wd]|pabs[bwd]|psign[bwd]|"
+    r"pmaddubsw|pmulhrsw|p?blendv?(?:b|w|ps|pd)|pextr[bdq]|pinsr[bdq]|"
+    r"pmov[zs]x[bwdq]+|insertps|extractps|dpp[sd]|mpsadbw|phminposuw|"
+    r"movntdqa|lddqu|movddup|movs[hl]dup|haddp[sd]|hsubp[sd]|addsubp[sd]|"
+    r"andn|bextr|blsr|blsi|blsmsk|bzhi|pdep|pext|shlx|shrx|sarx|rorx|mulx|"
+    r"adcx|adox|movbe|aes[a-z]+|pclmulqdq|sha[0-9a-z]+|rdrand|rdseed|"
+    r"xbegin|xend|xabort|xtest)$")
+
+
+def check_isa(errors):
+    out = subprocess.run(["objdump", "-d", "--no-show-raw-insn", BINARY],
+                         capture_output=True, text=True, check=True).stdout
+    seen = {}
+    for line in out.splitlines():
+        parts = line.split("\t")
+        if len(parts) < 2 or not parts[0].strip().endswith(":"):
+            continue
+        mn = parts[1].split()[0] if parts[1].split() else ""
+        if ISA_BEYOND.match(mn) and mn not in ISA_ALLOWED:
+            seen.setdefault(mn, parts[0].strip().rstrip(":"))
+    for mn, addr in sorted(seen.items()):
+        errors.append(f"instruction past the x86-64-v2 floor: {mn}"
+                      f" (first at 0x{addr}); see STYLE.md, SIMD")
+    return len(ISA_ALLOWED)
+
+
 def main():
     if not os.path.exists(BINARY):
         print(f"binary probe: binary not found: {BINARY}", file=sys.stderr)
@@ -164,6 +200,7 @@ def main():
     nobj = check_objects(errors)
     nfunc = check_func_symbols(errors)
     next_ = check_unused_externs(errors)
+    check_isa(errors)
     if errors:
         for e in errors:
             print("  " + e)
@@ -171,7 +208,7 @@ def main():
         return 1
     print(f"PASS binary probe: stack non-exec, RELRO, no TEXTREL,"
           f" {nobj} objects noted, {nfunc} functions sized,"
-          f" {next_} externs used")
+          f" {next_} externs used, ISA within x86-64-v2")
     return 0
 
 
