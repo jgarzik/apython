@@ -9,6 +9,7 @@
 %include "threadstate.inc"
 %include "attach.inc"
 %include "sync.inc"
+%include "errno.inc"
 
 
 extern ap_strlen
@@ -34,7 +35,6 @@ extern shm_open
 extern shm_unlink
 extern __errno_location
 
-EINTR_ERRNO equ 4
 
 section .text
 
@@ -205,7 +205,7 @@ DEF_FUNC_LOCAL psh_shm_open, PSO_FRAME
     mov eax, dword [rbp - PSO_FD]
     test eax, eax
     jns .open_ok
-    cmp dword [rbp - PSO_ERR], EINTR_ERRNO
+    cmp dword [rbp - PSO_ERR], EINTR
     jne .open_oserr
     call signal_run_pending
     test eax, eax
@@ -295,7 +295,7 @@ DEF_FUNC_LOCAL psh_shm_unlink, PSU_FRAME
     mov eax, dword [rbp - PSU_RV]
     test eax, eax
     jns .unlink_ok
-    cmp dword [rbp - PSU_ERR], EINTR_ERRNO
+    cmp dword [rbp - PSU_ERR], EINTR
     jne .unlink_oserr
     call signal_run_pending
     test eax, eax

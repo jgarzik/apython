@@ -23,6 +23,7 @@
 %include "threadstate.inc"
 %include "value.inc"
 %include "syscall.inc"
+%include "errno.inc"
 
 
 extern dict_set_str
@@ -63,7 +64,6 @@ extern structseq_repr
 extern structseq_getattr
 extern type_type
 
-SIG_EINTR     equ 4
 SIG_BLOCK     equ 0
 SIG_UNBLOCK   equ 1
 SIG_SETMASK   equ 2
@@ -79,7 +79,6 @@ SIG_SA_FLAGS  equ 136
 SIG_SA_RESTART equ 0x10000000
 SIG_WAKEUP_ERRORS equ 16
 SIG_WAKEUP_WARN equ 1
-SIG_EAGAIN equ 11
 SIG_F_GETFL equ 3
 
 section .bss
@@ -144,7 +143,7 @@ DEF_FUNC_LOCAL signal_trampoline, ST_FRAME
     call sys_write
     test eax, eax
     jns .st_out
-    cmp eax, -SIG_EAGAIN
+    cmp eax, -EAGAIN
     jne .st_record
     cmp dword [rbp - ST_CONFIG + 4], 0
     je .st_out
@@ -538,7 +537,7 @@ DEF_FUNC_LOCAL signal_method_signal, SMS_FRAME
     ; CPython reports for those two.
     mov rax, [rbp - SS_OLD]
     DECREF_V rax, rcx
-    mov edi, 22                             ; EINVAL
+    mov edi, EINVAL
     xor esi, esi
     call set_oserror
 .ss_fail:
@@ -1829,7 +1828,7 @@ DEF_FUNC_LOCAL signal_method_sigwaitinfo, SWI_FRAME
 
     test r12d, r12d
     jns .swi_ok
-    cmp ebx, SIG_EINTR
+    cmp ebx, EINTR
     jne .swi_oserr
     call signal_run_pending     ; err: pending exc checked below
     cmp qword [gs:ThreadState.current_exception], 0
@@ -1918,9 +1917,9 @@ DEF_FUNC_LOCAL signal_method_sigtimedwait, STW_FRAME
 
     test r12d, r12d
     jns .stw_ok
-    cmp ebx, SIG_EAGAIN
+    cmp ebx, EAGAIN
     je .stw_none
-    cmp ebx, SIG_EINTR
+    cmp ebx, EINTR
     jne .stw_oserr
     call signal_run_pending     ; err: pending exc checked below
     cmp qword [gs:ThreadState.current_exception], 0

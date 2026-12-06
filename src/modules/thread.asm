@@ -34,6 +34,7 @@
 %include "attach.inc"
 %include "sync.inc"
 %include "syscall.inc"
+%include "errno.inc"
 
 
 extern bool_true
@@ -100,7 +101,6 @@ extern __errno_location
 PTHREAD_CREATE_DETACHED equ 1
 SIG_SETMASK             equ 2
 CLOCK_MONOTONIC         equ 1
-EINTR_ERRNO             equ 4
 NS_PER_SEC              equ 1000000000
 SEM_SIZE                equ 32          ; sizeof(sem_t) on x86-64 glibc
 LOCK_ALLOC_SIZE         equ SEM_SIZE + 8 ; sem_t + 32-bit release guard futex
@@ -792,7 +792,7 @@ DEF_FUNC_LOCAL tc_lock_acquire, LA_FRAME
     ALLOW_THREADS_END           ; rax survives
     test eax, eax
     jz .la_taken
-    cmp dword [rbp - LA_ERR], EINTR_ERRNO
+    cmp dword [rbp - LA_ERR], EINTR
     jne .la_not_taken           ; ETIMEDOUT
     call signal_run_pending
     test eax, eax
@@ -1090,7 +1090,7 @@ DEF_FUNC_LOCAL ol_enter, OLE_FRAME
     ALLOW_THREADS_END
     test eax, eax
     jz .ole_acquired
-    cmp dword [rbp - OLE_ERR], EINTR_ERRNO
+    cmp dword [rbp - OLE_ERR], EINTR
     jne .ole_wait
     call signal_run_pending
     test eax, eax
@@ -1311,7 +1311,7 @@ DEF_FUNC_LOCAL il_enter, ILE_FRAME
     ALLOW_THREADS_END
     test eax, eax
     jz .ile_acquired
-    cmp dword [rbp - ILE_ERR], EINTR_ERRNO
+    cmp dword [rbp - ILE_ERR], EINTR
     jne .ile_wait
     call signal_run_pending
     test eax, eax

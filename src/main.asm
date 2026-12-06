@@ -4,6 +4,7 @@
 %include "macros.inc"
 %include "object.inc"
 %include "compiler.inc"
+%include "errno.inc"
 
 extern dict_get_str
 extern dict_set_str
@@ -1421,7 +1422,7 @@ DEF_FUNC_LOCAL main_open_error, MOE_FRAME
     mov eax, [rax]
     test eax, eax
     jnz .have_err
-    mov eax, 2                          ; ENOENT default
+    mov eax, ENOENT                     ; the default
 .have_err:
     push rax
     sub rsp, 8

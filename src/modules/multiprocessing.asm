@@ -16,6 +16,7 @@
 %include "threadstate.inc"
 %include "attach.inc"
 %include "sync.inc"
+%include "errno.inc"
 
 
 extern add_new_staticmethod
@@ -70,9 +71,6 @@ O_CREAT_EXCL    equ 0x000000c0          ; O_CREAT (0x40) | O_EXCL (0x80)
 SEM_OPEN_MODE   equ 0o600
 CLOCK_MONOTONIC equ 1
 NS_PER_SEC      equ 1000000000
-EINTR_ERRNO     equ 4
-EAGAIN_ERRNO    equ 11
-ETIMEDOUT_ERRNO equ 110
 
 struc PySemLockObject
     OB_HEAD
@@ -780,7 +778,7 @@ DEF_FUNC_LOCAL semlock_m_acquire, SLA_FRAME
     jz .acquired
     call __errno_location wrt ..plt
     mov eax, [rax]
-    cmp eax, EINTR_ERRNO
+    cmp eax, EINTR
     jne .try_not_eintr
     call signal_run_pending
     test eax, eax
@@ -788,7 +786,7 @@ DEF_FUNC_LOCAL semlock_m_acquire, SLA_FRAME
     jmp .fail                           ; signal handler raised
 
 .try_not_eintr:
-    cmp eax, EAGAIN_ERRNO
+    cmp eax, EAGAIN
     jne .oserr_eax
     cmp qword [rbp - SLA_BLOCK], 0
     je .ret_false
@@ -818,7 +816,7 @@ DEF_FUNC_LOCAL semlock_m_acquire, SLA_FRAME
     cmp dword [rbp - SLA_RES], 0
     je .acquired
     mov eax, dword [rbp - SLA_ERR]
-    cmp eax, EINTR_ERRNO
+    cmp eax, EINTR
     jne .wait_not_eintr
     call signal_run_pending
     test eax, eax
@@ -826,9 +824,9 @@ DEF_FUNC_LOCAL semlock_m_acquire, SLA_FRAME
     jmp .fail
 
 .wait_not_eintr:
-    cmp eax, ETIMEDOUT_ERRNO
+    cmp eax, ETIMEDOUT
     je .ret_false
-    cmp eax, EAGAIN_ERRNO
+    cmp eax, EAGAIN
     je .ret_false
     jmp .oserr_eax
 

@@ -9,6 +9,7 @@
 %include "object.inc"
 %include "threadstate.inc"
 %include "sync.inc"
+%include "errno.inc"
 
 
 extern ap_strlen
@@ -52,7 +53,6 @@ SPWD_INACT  equ 48
 SPWD_EXPIRE equ 56
 SPWD_FLAG   equ 64
 
-EACCES_VAL  equ 13
 
 section .bss
 alignb 64
@@ -255,7 +255,7 @@ DEF_FUNC_LOCAL spwd_getspnam_fn, GSN_FRAME
     mov [rbp - GSN_ERR], rax
     RT_UNLOCK_GATED spwd_lock
     mov edi, dword [rbp - GSN_ERR]
-    cmp edi, EACCES_VAL
+    cmp edi, EACCES
     jne .key_err
     xor esi, esi
     call set_oserror
@@ -318,7 +318,7 @@ DEF_FUNC_LOCAL spwd_getspall_fn, GSA_FRAME
     call endspent wrt ..plt
     RT_UNLOCK_GATED spwd_lock
     mov edi, dword [rbp - GSA_ERR]
-    cmp edi, EACCES_VAL
+    cmp edi, EACCES
     je .perm_err
     mov rax, [rbp - GSA_LIST]
     leave
@@ -327,7 +327,7 @@ DEF_FUNC_LOCAL spwd_getspall_fn, GSA_FRAME
 .perm_err:
     mov rdi, [rbp - GSA_LIST]
     call obj_decref
-    mov edi, EACCES_VAL
+    mov edi, EACCES
     xor esi, esi
     call set_oserror
     jmp .fail

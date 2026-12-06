@@ -14,6 +14,7 @@
 %include "attach.inc"
 %include "value.inc"
 %include "syscall.inc"
+%include "errno.inc"
 
 extern sys_execve
 extern sys_exit_now
@@ -1112,7 +1113,7 @@ DEF_FUNC_LOCAL posix_putenv, PPE_FRAME
 .ppe_failed_set:
     ; setenv refuses an empty name with EINVAL, and has nothing else to fail
     ; on once the name has been checked.
-    mov edi, 22                     ; EINVAL
+    mov edi, EINVAL
     xor esi, esi
     call set_oserror
     jmp .ppe_fail

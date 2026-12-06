@@ -5,6 +5,7 @@
 %include "object.inc"
 %include "attach.inc"
 %include "threadstate.inc"
+%include "errno.inc"
 extern sys_stdout_obj
 extern ap_malloc
 extern ap_free
@@ -222,7 +223,6 @@ END_FUNC fileobj_write
 ;; A zero-byte return for a non-zero length cannot happen on a blocking
 ;; descriptor, and would spin for ever if it did, so it is reported as EIO.
 ;; ============================================================================
-EIO equ 5
 FWA_FD    equ 8
 FWA_BUF   equ 16
 FWA_LEN   equ 24

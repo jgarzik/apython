@@ -9,6 +9,7 @@
 %include "object.inc"
 %include "attach.inc"
 %include "value.inc"
+%include "errno.inc"
 
 
 extern dict_set_str
@@ -60,8 +61,6 @@ extern sethostname
 AF_INET_VAL      equ 2
 AF_INET6_VAL     equ 10
 EAI_SYSTEM_VAL   equ -11
-ERANGE_VAL       equ 34
-EAFNOSUPPORT_VAL equ 97
 NI_MAXHOST_VAL   equ 1025
 NI_MAXSERV_VAL   equ 32
 INET6_ADDRSTRLEN equ 46
@@ -763,7 +762,7 @@ DEF_FUNC_LOCAL sock_gethostbyname_ex_fn, GHN_FRAME
     mov [rbp - GHN_RC], rax
     ALLOW_THREADS_END
 
-    cmp dword [rbp - GHN_RC], ERANGE_VAL
+    cmp dword [rbp - GHN_RC], ERANGE
     jne .done_call
     mov rdi, [rbp - GHN_BUF]
     call ap_free
@@ -897,7 +896,7 @@ DEF_FUNC_LOCAL sock_gethostbyaddr_fn, GHA_FRAME
     mov [rbp - GHA_RC], rax
     ALLOW_THREADS_END
 
-    cmp dword [rbp - GHA_RC], ERANGE_VAL
+    cmp dword [rbp - GHA_RC], ERANGE
     jne .done_call
     mov rdi, [rbp - GHA_BUF]
     call ap_free

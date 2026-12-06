@@ -9,6 +9,7 @@
 %include "src/include/threadstate.inc"
 %include "src/include/value.inc"
 %include "posixpath.inc"
+%include "errno.inc"
 
 extern dict_set_str
 extern dict_new
@@ -69,7 +70,6 @@ extern pathconf
 PS_F_SETFD         equ 2
 PS_FD_CLOEXEC      equ 1
 PS_AT_FDCWD        equ -100
-PS_EINTR           equ 4
 PS_EFD_SEMAPHORE   equ 1
 PS_EFD_CLOEXEC     equ 0o2000000
 PS_EFD_NONBLOCK    equ 0o4000
@@ -533,7 +533,7 @@ DEF_FUNC_LOCAL psys_getrandom, GR_FRAME
 
     test r12, r12
     jns .gr_ok
-    cmp ebx, PS_EINTR
+    cmp ebx, EINTR
     jne .gr_oserr
     call signal_run_pending     ; err: checked below
     cmp qword [gs:ThreadState.current_exception], 0
@@ -993,7 +993,7 @@ psys_wait34_common:
 
     test r12d, r12d
     jns .w34_ok
-    cmp ebx, PS_EINTR
+    cmp ebx, EINTR
     jne .w34_oserr
     call signal_run_pending     ; err: checked below
     cmp qword [gs:ThreadState.current_exception], 0
@@ -1101,7 +1101,7 @@ DEF_FUNC_LOCAL psys_waitid, WID_FRAME
 
     test r12d, r12d
     jns .wid_ok
-    cmp ebx, PS_EINTR
+    cmp ebx, EINTR
     jne .wid_oserr
     call signal_run_pending     ; err: checked below
     cmp qword [gs:ThreadState.current_exception], 0
@@ -1332,7 +1332,7 @@ DEF_FUNC_LOCAL psys_lockf, PF_FRAME
     ALLOW_THREADS_END
     test r12d, r12d
     jns .lf_ok
-    cmp ebx, PS_EINTR
+    cmp ebx, EINTR
     jne .lf_oserr
     call signal_run_pending     ; err: checked below
     cmp qword [gs:ThreadState.current_exception], 0

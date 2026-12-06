@@ -11,6 +11,7 @@
 %include "macros.inc"
 %include "object.inc"
 %include "syscall.inc"
+%include "errno.inc"
 
 
 ;; ============================================================================
@@ -33,7 +34,6 @@ section .text
 ;; etc.) use sys_read/sys_write which retry EINTR directly; _iocore file objects
 ;; use sys_read_intr/sys_write_intr to run signal handlers between retries.
 ;; ============================================================================
-EINTR equ 4
 
 ;; ============================================================================
 ;; sys_write(int fd, const void *buf, size_t len) -> ssize_t

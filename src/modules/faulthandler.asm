@@ -5,6 +5,7 @@
 %include "object.inc"
 %include "attach.inc"
 %include "syscall.inc"
+%include "errno.inc"
 
 
 extern faultdump_dump, faultdump_refresh, faultdump_write
@@ -28,7 +29,6 @@ FH_NSIG equ 65
 FH_FUTEX_WAKE_PRIVATE equ 129
 FH_FUTEX_WAIT_BITSET_PRIVATE equ 137
 FH_CLOCK_MONOTONIC equ 1
-FH_ETIMEDOUT equ 110
 FH_WATCH_TEXT_MAX equ 96
 FH_SIGILL equ 4
 FH_SIGABRT equ 6
@@ -836,11 +836,11 @@ DEF_FUNC_LOCAL fh_watch_thread, 16
     mov r9d, -1
     mov eax, SYS_futex
     syscall
-    cmp eax, -4                 ; EINTR
+    cmp eax, -EINTR
     je .wait
-    cmp eax, -11                ; EAGAIN from the cancelling thread
+    cmp eax, -EAGAIN            ; from the cancelling thread
     je .wait
-    cmp eax, -FH_ETIMEDOUT
+    cmp eax, -ETIMEDOUT
     jne .finish
     cmp dword [rel fh_watch_cancel], 0
     jne .finish

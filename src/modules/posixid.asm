@@ -23,6 +23,7 @@
 %include "src/include/value.inc"
 %include "attach.inc"
 %include "syscall.inc"
+%include "errno.inc"
 
 extern dict_set_str
 extern posix_int_arg
@@ -633,7 +634,7 @@ DEF_FUNC_LOCAL posixid_pread, PR_FRAME
 .pr_negative:
     ; CPython answers OSError(EINVAL) here, not ValueError: its clinic takes
     ; the length as a Py_ssize_t and the refusal comes from the call.
-    mov edi, 22                     ; EINVAL
+    mov edi, EINVAL
     xor esi, esi
     call set_oserror
 .pr_fail:

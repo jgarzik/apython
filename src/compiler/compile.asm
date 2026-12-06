@@ -19,6 +19,7 @@
 %include "object.inc"
 %include "opcodes.inc"
 %include "value.inc"
+%include "errno.inc"
 %include "compiler.inc"
 
 PYCF_ALLOW_TOP_LEVEL_AWAIT equ 0x2000
@@ -2052,7 +2053,7 @@ DEF_FUNC_LOCAL src_read_file, SR_FRAME
     call sys_read
     test rax, rax
     jz .read_done
-    cmp rax, -4                         ; -EINTR: interrupted, not finished
+    cmp rax, -EINTR                     ; interrupted, not finished
     je .read_loop
     js .read_error
     add [rbp - SR_GOT], rax

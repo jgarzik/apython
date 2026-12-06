@@ -24,6 +24,7 @@
 %include "src/include/value.inc"
 %include "attach.inc"
 %include "syscall.inc"
+%include "errno.inc"
 
 ; Local copy of posix_path_arg's kind constant and release macro.
 POSIX_PATH_KIND_PLAIN equ 0
@@ -391,7 +392,7 @@ DEF_FUNC_LOCAL direntry_statbuf, DSB_FRAME
     leave
     ret
 .dsb_einval:
-    mov eax, 22                 ; EINVAL
+    mov eax, EINVAL
     leave
     ret
 .dsb_ok:

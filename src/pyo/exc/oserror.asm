@@ -5,6 +5,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "errno.inc"
 
 ; --- objects ---
 extern obj_decref
@@ -920,24 +921,24 @@ align 8
 ; Objects/exceptions.c).  Terminated by a zero errno; errno 0 never maps.
 align 8
 oserror_errnomap:
-    dq 11,  exc_BlockingIOError_type        ; EAGAIN (and EWOULDBLOCK)
-    dq 114, exc_BlockingIOError_type        ; EALREADY
-    dq 115, exc_BlockingIOError_type        ; EINPROGRESS
-    dq 32,  exc_BrokenPipeError_type        ; EPIPE
-    dq 108, exc_BrokenPipeError_type        ; ESHUTDOWN
-    dq 10,  exc_ChildProcessError_type      ; ECHILD
-    dq 103, exc_ConnectionAbortedError_type ; ECONNABORTED
-    dq 111, exc_ConnectionRefusedError_type ; ECONNREFUSED
-    dq 104, exc_ConnectionResetError_type   ; ECONNRESET
-    dq 17,  exc_FileExistsError_type        ; EEXIST
-    dq 2,   exc_FileNotFoundError_type      ; ENOENT
-    dq 21,  exc_IsADirectoryError_type      ; EISDIR
-    dq 20,  exc_NotADirectoryError_type     ; ENOTDIR
-    dq 4,   exc_InterruptedError_type       ; EINTR
-    dq 13,  exc_PermissionError_type        ; EACCES
-    dq 1,   exc_PermissionError_type        ; EPERM
-    dq 3,   exc_ProcessLookupError_type     ; ESRCH
-    dq 110, exc_TimeoutError_type           ; ETIMEDOUT
+    dq EAGAIN,       exc_BlockingIOError_type ; (and EWOULDBLOCK)
+    dq EALREADY,     exc_BlockingIOError_type
+    dq EINPROGRESS,  exc_BlockingIOError_type
+    dq EPIPE,        exc_BrokenPipeError_type
+    dq ESHUTDOWN,    exc_BrokenPipeError_type
+    dq ECHILD,       exc_ChildProcessError_type
+    dq ECONNABORTED, exc_ConnectionAbortedError_type
+    dq ECONNREFUSED, exc_ConnectionRefusedError_type
+    dq ECONNRESET,   exc_ConnectionResetError_type
+    dq EEXIST,       exc_FileExistsError_type
+    dq ENOENT,       exc_FileNotFoundError_type
+    dq EISDIR,       exc_IsADirectoryError_type
+    dq ENOTDIR,      exc_NotADirectoryError_type
+    dq EINTR,        exc_InterruptedError_type
+    dq EACCES,       exc_PermissionError_type
+    dq EPERM,        exc_PermissionError_type
+    dq ESRCH,        exc_ProcessLookupError_type
+    dq ETIMEDOUT,    exc_TimeoutError_type
     dq 0,   0
 
 align 8

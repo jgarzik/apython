@@ -9,6 +9,7 @@
 %include "attach.inc"
 %include "src/include/threadstate.inc"
 %include "src/include/value.inc"
+%include "errno.inc"
 
 extern dict_set_str
 extern list_new
@@ -53,8 +54,6 @@ extern listxattr
 extern llistxattr
 extern flistxattr
 
-PIO_EINTR          equ 4
-PIO_ERANGE         equ 34
 PIO_IOV_MAX        equ 1024
 PIO_SPLICE_MOVE    equ 1
 PIO_SPLICE_NONBLK  equ 2
@@ -307,7 +306,7 @@ DEF_FUNC_LOCAL pio_iov_common, IOV_FRAME
 
     test r12, r12
     jns .iov_ok
-    cmp ebx, PIO_EINTR
+    cmp ebx, EINTR
     jne .iov_oserr
     call signal_run_pending     ; err: checked below
     cmp qword [gs:ThreadState.current_exception], 0
@@ -615,7 +614,7 @@ DEF_FUNC_LOCAL pio_zerocopy_common, ZC_FRAME
 
     test r12, r12
     jns .zc_ok
-    cmp ebx, PIO_EINTR
+    cmp ebx, EINTR
     jne .zc_oserr
     call signal_run_pending     ; err: checked below
     cmp qword [gs:ThreadState.current_exception], 0
@@ -870,7 +869,7 @@ DEF_FUNC_LOCAL pio_getxattr, XA_FRAME
 .gxa_err:
     call __errno_location
     mov ebx, [rax]
-    cmp ebx, PIO_ERANGE
+    cmp ebx, ERANGE
     jne .gxa_oserr
     cmp qword [rbp - XA_BUF], 0
     je .gxa_oserr
@@ -1268,7 +1267,7 @@ DEF_FUNC_LOCAL pio_listxattr, XA_FRAME
 .lxa_err:
     call __errno_location
     mov ebx, [rax]
-    cmp ebx, PIO_ERANGE
+    cmp ebx, ERANGE
     jne .lxa_oserr
     cmp qword [rbp - XA_BUF], 0
     je .lxa_oserr

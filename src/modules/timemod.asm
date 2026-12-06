@@ -5,6 +5,7 @@
 %include "object.inc"
 %include "attach.inc"
 %include "syscall.inc"
+%include "errno.inc"
 
 extern dict_get
 extern dict_set
@@ -767,7 +768,7 @@ DEF_FUNC_LOCAL time_sleep_func, TSL_FRAME
     lea rsi, [rbp - TSL_REM]
     syscall
     ALLOW_THREADS_END           ; rax survives
-    cmp rax, -4                 ; -EINTR
+    cmp rax, -EINTR
     jne .sleep_finished
     extern signal_run_pending
     call signal_run_pending
@@ -2351,7 +2352,7 @@ DEF_FUNC_LOCAL time_pthread_getcpuclockid_func, TPG_FRAME
     leave
     ret
 .tpg_esrch:
-    mov eax, 3                          ; ESRCH
+    mov eax, ESRCH
 .tpg_oserr:
     mov edi, eax
     xor esi, esi

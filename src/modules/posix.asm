@@ -32,6 +32,7 @@
 extern dict_set_str
 extern posix_path_arg
 %include "posixpath.inc"
+%include "errno.inc"
 
 
 extern ap_malloc
@@ -687,14 +688,14 @@ DEF_FUNC_LOCAL posix_getcwd_impl, 40
     mov rdi, rax
     mov rsi, [rbp - PCW_SIZE]
     call sys_getcwd
-    cmp rax, -34                ; -ERANGE: the buffer was too small
+    cmp rax, -ERANGE            ; the buffer was too small
     jne .pcw_have
     mov rdi, [rbp - PCW_BUF]
     call ap_free
     shl qword [rbp - PCW_SIZE], 1
     cmp qword [rbp - PCW_SIZE], 1 << 20
     jb .pcw_try
-    mov edi, 36                 ; ENAMETOOLONG
+    mov edi, ENAMETOOLONG
     xor esi, esi
     call set_oserror
     jmp .pcw_fail
@@ -1145,7 +1146,7 @@ DEF_FUNC_LOCAL posix_readlink, PRL_FRAME
     cmp qword [rbp - PRL_SIZE], 1 << 20
     jb .prl_try
     POSIX_PATH_DONE [rbp - PRL_OWNED]
-    mov edi, 36                     ; ENAMETOOLONG
+    mov edi, ENAMETOOLONG
     mov rsi, [rbp - PRL_PATH]
     call set_oserror
     jmp .prl_fail
@@ -1443,7 +1444,7 @@ DEF_FUNC_LOCAL posix_read, PRD_FRAME
     ; os.read, so CPython's test_io hangs on this one too.
     extern io_read_retry
     call io_read_retry
-    cmp rax, -4
+    cmp rax, -EINTR
     je .prd_handler_raised
     cmp rax, -4095
     jb .prd_ok
@@ -1527,7 +1528,7 @@ DEF_FUNC_LOCAL posix_write, 24
     pop rdi
     extern io_write_retry
     call io_write_retry
-    cmp rax, -4
+    cmp rax, -EINTR
     je .pwr_handler_raised
     POSIX_CHECK_RET rax, 0, .pwr_fail
     mov rdi, rax

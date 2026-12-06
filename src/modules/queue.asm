@@ -12,6 +12,7 @@
 %include "threadstate.inc"
 %include "sync.inc"
 %include "attach.inc"
+%include "errno.inc"
 
 
 extern __errno_location
@@ -55,7 +56,6 @@ extern type_stamp_methods
 extern type_type
 
 CLOCK_MONOTONIC equ 1
-EINTR_ERRNO     equ 4
 NS_PER_SEC      equ 1000000000
 SEM_T_SIZE      equ 32
 SQ_INIT_CAP     equ 8
@@ -735,7 +735,7 @@ DEF_FUNC_LOCAL sq_m_get, SMG_FRAME
     ALLOW_THREADS_END                   ; rax survives
     test eax, eax
     jz .pop
-    cmp dword [rbp - SMG_ERR], EINTR_ERRNO
+    cmp dword [rbp - SMG_ERR], EINTR
     jne .raise_empty
     call signal_run_pending
     test eax, eax

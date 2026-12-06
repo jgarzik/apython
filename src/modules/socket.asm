@@ -21,6 +21,7 @@
 %include "attach.inc"
 %include "value.inc"
 %include "eventloop.inc"
+%include "errno.inc"
 
 
 extern dict_set_str
@@ -1907,7 +1908,7 @@ DEF_FUNC_LOCAL sock_poll_fn, 56
     ; funnel would start the whole timeout again and run no handler at all --
     ; an unkillable wait.  CPython's select_poll_poll keeps a deadline for
     ; exactly this.
-    cmp rax, -4
+    cmp rax, -EINTR
     jne .spl_failed
     test qword [rel eval_breaker], EB_SIGNAL
     jz .spl_remaining
@@ -2147,7 +2148,7 @@ DEF_FUNC_LOCAL sock_epoll_wait_fn, SEW_FRAME
     BLOCKING_CALL sys_epoll_wait
     cmp rax, -4095
     jb .sew_waited
-    cmp rax, -4
+    cmp rax, -EINTR
     jne .sew_failed
     test qword [rel eval_breaker], EB_SIGNAL
     jz .sew_remaining

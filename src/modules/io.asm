@@ -23,6 +23,7 @@
 %include "io.inc"
 %include "attach.inc"
 %include "posixpath.inc"
+%include "errno.inc"
 
 
 ; --- from io_bytesio.asm ---
@@ -58,9 +59,6 @@ IO_DEFAULT_BUFFER_SIZE equ 8192
 ; EAGAIN, the one read/write error that is not an error: on a non-blocking
 ; descriptor it means "nothing yet", and CPython answers None rather than
 ; raising so the caller can tell it apart from EOF.
-EAGAIN equ 11
-EISDIR equ 21
-EINVAL equ 22
 S_IFMT  equ 0o170000
 S_IFDIR equ 0o040000
 
@@ -1205,7 +1203,7 @@ DEF_FUNC_LOCAL fileio_init_fn, FI_FRAME
     mov rcx, IO_DEFAULT_BUFFER_SIZE
     test rax, rax
     jns .fi_fstat_ok
-    cmp rax, -9                 ; -EBADF
+    cmp rax, -EBADF
     je .fi_ebadf
     jmp .fi_blk_default
 .fi_fstat_ok:
@@ -1258,7 +1256,7 @@ DEF_FUNC_LOCAL fileio_init_fn, FI_FRAME
     mov rax, [rbp - FI_SELF]
     and qword [rax + PyFileIOObject.fio_flags], ~FIO_OPEN
     FI_DROP_MODE
-    mov edi, 9                  ; EBADF
+    mov edi, EBADF
     mov rsi, [rbp - FI_FILE]
     extern set_oserror
     call set_oserror
@@ -1419,7 +1417,7 @@ DEF_FUNC_LOCAL fileio_read_fn, FR_FRAME
     ret
 
 .fr_failed:
-    cmp rax, -EINTR_ERRNO
+    cmp rax, -EINTR
     je .fr_handler_raised
     neg rax
     cmp rax, EAGAIN
@@ -1497,7 +1495,7 @@ DEF_FUNC io_%1_retry, IRR_FRAME
     mov rsi, [rbp - IRR_BUF]
     mov rdx, [rbp - IRR_LEN]
     BLOCKING_CALL %2
-    cmp rax, -EINTR_ERRNO
+    cmp rax, -EINTR
     jne %%out
     test qword [rel eval_breaker], EB_SIGNAL
     jz %%again                  ; interrupted by something with no handler
@@ -1509,13 +1507,12 @@ DEF_FUNC io_%1_retry, IRR_FRAME
     leave
     ret
 %%raised:
-    mov rax, -EINTR_ERRNO
+    mov rax, -EINTR
     leave
     ret
 END_FUNC io_%1_retry
 %endmacro
 
-EINTR_ERRNO equ 4
 DEF_IO_RETRY read, sys_read_intr
 DEF_IO_RETRY write, sys_write_intr
 
@@ -1589,7 +1586,7 @@ DEF_FUNC_LOCAL fileio_readall_impl, FRA_FRAME
     ret
 
 .fra_failed:
-    cmp rax, -EINTR_ERRNO
+    cmp rax, -EINTR
     je .fra_handler_raised
     neg rax
     cmp rax, EAGAIN
@@ -1693,7 +1690,7 @@ DEF_FUNC_LOCAL fileio_readinto_fn, FRI_FRAME
     leave
     ret
 .fri_failed:
-    cmp rax, -EINTR_ERRNO
+    cmp rax, -EINTR
     je .fri_handler_raised
     neg rax
     cmp rax, EAGAIN
@@ -1819,7 +1816,7 @@ DEF_FUNC_LOCAL fileio_write_fn, FW_FRAME
     leave
     ret
 .fw_failed:
-    cmp rax, -EINTR_ERRNO
+    cmp rax, -EINTR
     je .fw_handler_raised
     neg rax
     cmp rax, EAGAIN
