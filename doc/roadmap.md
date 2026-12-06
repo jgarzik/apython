@@ -129,6 +129,9 @@ Each item is mechanical but wide.
   `multiprocessing`, and `posixshmem` report "C ssize_t" where CPython says
   "C long", and `socket.socket(fileno=-N)` raises `ValueError` where CPython
   raises `OSError`.
+- **A bound method over a number.** `classmethod(5)` as a class attribute
+  crashes when looked up: `method_new` and the readers of `im_func` assume a
+  pointer. Check every reader, then let `method_new` take any Value.
 - **Stale doc references in comments.** Some source and test comments cite
   `CLAUDE.md`, this file, or `divergences.md` for content those files no
   longer carry. Fix each comment to state its own invariant.
