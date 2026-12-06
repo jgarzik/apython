@@ -351,7 +351,10 @@ END_FUNC sym_enclosing_binds_ex
 SCL_SCOPE equ 16
 SCL_NAME  equ 24
 SCL_FLAGS equ 32
-SCL_FRAME equ 40          ; + 1 push = 48
+SCL_PRE   equ 40          ; a name error's two message halves
+SCL_SUF   equ 48
+SCL_MSG   equ 56          ; and its buffer
+SCL_FRAME equ 56          ; + 1 push = 64, 16-aligned
 DEF_FUNC sym_classify, SCL_FRAME
     push rbx
     mov rbx, rdi
@@ -429,22 +432,21 @@ DEF_FUNC sym_classify, SCL_FRAME
     CSTRING rax, "no binding for nonlocal '"
     CSTRING rcx, "' found"
 .name_error:
-    push rcx                            ; [rsp + 16] once the buffer is pushed
-    push rax                            ; [rsp + 8]
+    mov [rbp - SCL_SUF], rcx
+    mov [rbp - SCL_PRE], rax
     call comp_msg_start
-    push rax                            ; the buffer, which is the message
+    mov [rbp - SCL_MSG], rax            ; the buffer, which is the message
     mov rdi, rax
-    mov rsi, [rsp + 8]
+    mov rsi, [rbp - SCL_PRE]
     call comp_msg_cstr
     mov rdi, rax
     mov rsi, [rbp - SCL_NAME]
     add rsi, PyStrObject.data
     call comp_msg_cstr
     mov rdi, rax
-    mov rsi, [rsp + 16]
+    mov rsi, [rbp - SCL_SUF]
     call comp_msg_cstr
-    pop rdx                             ; the message
-    add rsp, 16                         ; the two halves
+    mov rdx, [rbp - SCL_MSG]            ; the message
     mov rdi, rbx
     mov rsi, [rbp - SCL_SCOPE]
     mov rcx, rdx
@@ -893,6 +895,7 @@ SF_ARGS  equ 24
 SF_I     equ 32
 SF_N     equ 40
 SF_NAME  equ 56
+SF_IDX   equ 48           ; the copy loops' index, across the push
 SF_FRAME equ 56           ; + 3 pushes = 80
 DEF_FUNC sym_finalize, SF_FRAME
     push rbx
@@ -1080,10 +1083,10 @@ DEF_FUNC sym_finalize, SF_FRAME
     jae .lp_cells
     mov rdx, [r13 + Scope.varnames + Buf.data]
     mov rsi, [rdx + rcx*8]
-    push rcx
+    mov [rbp - SF_IDX], rcx
     lea rdi, [r13 + Scope.localsplus]
     call buf_push_ptr
-    pop rcx
+    mov rcx, [rbp - SF_IDX]
     inc rcx
     jmp .lp_vars
 .lp_cells:
@@ -1094,10 +1097,10 @@ DEF_FUNC sym_finalize, SF_FRAME
     jae .lp_frees
     mov rdx, [r13 + Scope.cellvars + Buf.data]
     mov rsi, [rdx + rcx*8]
-    push rcx
+    mov [rbp - SF_IDX], rcx
     lea rdi, [r13 + Scope.localsplus]
     call sym_add_unique                 ; a cell that is also a parameter stays put
-    pop rcx
+    mov rcx, [rbp - SF_IDX]
     inc rcx
     jmp .lp_cell_loop
 .lp_frees:
@@ -1110,10 +1113,10 @@ DEF_FUNC sym_finalize, SF_FRAME
     jae .lp_done
     mov rdx, [r13 + Scope.freevars + Buf.data]
     mov rsi, [rdx + rcx*8]
-    push rcx
+    mov [rbp - SF_IDX], rcx
     lea rdi, [r13 + Scope.localsplus]
     call buf_push_ptr
-    pop rcx
+    mov rcx, [rbp - SF_IDX]
     inc rcx
     jmp .lp_free_loop
 .lp_done:

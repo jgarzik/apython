@@ -732,6 +732,7 @@ CEW_C     equ 8
 CEW_FN    equ 16
 CEW_MOD   equ 24
 CEW_ARGS  equ 64            ; four Values, ending here
+CEW_TMP   equ 72            ; a temporary held across a call
 CEW_FRAME equ 72            ; + 1 push = 80, 16-aligned
 global comp_emit_warnings
 DEF_FUNC comp_emit_warnings, CEW_FRAME
@@ -764,10 +765,10 @@ DEF_FUNC comp_emit_warnings, CEW_FRAME
     lea rcx, [rdi + Comp.warns]
     imul eax, ebx, CompWarn_size
     add rcx, rax
-    push rcx
+    mov [rbp - CEW_TMP], rcx
     lea rdi, [rcx + CompWarn.msg]
     call str_from_cstr_heap
-    pop rcx
+    mov rcx, [rbp - CEW_TMP]
     test rax, rax
     jz .cew_failed
     mov [rbp - CEW_ARGS], rax
@@ -785,10 +786,10 @@ DEF_FUNC comp_emit_warnings, CEW_FRAME
     lea rsi, [rbp - CEW_ARGS]
     mov edx, 4
     call obj_call_n             ; err: .cew_raised, below
-    push rax
+    mov [rbp - CEW_TMP], rax
     mov rdi, [rbp - CEW_ARGS]
     call obj_decref
-    pop rax
+    mov rax, [rbp - CEW_TMP]
     test rax, rax
     jz .cew_raised
     XDECREF_V rax, rcx
@@ -921,6 +922,7 @@ END_FUNC comp_defer_warnings
 ;; ============================================================================
 CFW_ARGS  equ 32            ; four Values, ending here
 CFW_FN    equ 40
+CFW_TMP   equ 48            ; a temporary held across a call
 CFW_FRAME equ 56            ; + 1 push = 64, 16-aligned
 global comp_flush_warnings
 DEF_FUNC comp_flush_warnings, CFW_FRAME
@@ -943,10 +945,10 @@ DEF_FUNC comp_flush_warnings, CFW_FRAME
     lea rcx, [rel cpw_warns]
     imul eax, ebx, CompWarn_size
     add rcx, rax
-    push rcx
+    mov [rbp - CFW_TMP], rcx
     lea rdi, [rcx + CompWarn.msg]
     call str_from_cstr_heap
-    pop rcx
+    mov rcx, [rbp - CFW_TMP]
     test rax, rax
     jz .cfw_drop
     mov [rbp - CFW_ARGS], rax
@@ -962,10 +964,10 @@ DEF_FUNC comp_flush_warnings, CFW_FRAME
     lea rsi, [rbp - CFW_ARGS]
     mov edx, 4
     call obj_call_n             ; err: .cfw_drop, below
-    push rax
+    mov [rbp - CFW_TMP], rax
     mov rdi, [rbp - CFW_ARGS]
     call obj_decref
-    pop rax
+    mov rax, [rbp - CFW_TMP]
     test rax, rax
     jz .cfw_drop                ; a filter set to "error" raised it
     XDECREF_V rax, rcx
@@ -1059,9 +1061,11 @@ END_FUNC cew_lookup_warn_explicit
 DEF_FUNC_BARE comp_error
     push r9
     push r10
+    sub rsp, 8                  ; entry 8 + two pushes + 8: 16-aligned call
     mov r9d, ecx
     lea r10d, [r8d + 1]
     call comp_error_span
+    add rsp, 8
     pop r10
     pop r9
     ret

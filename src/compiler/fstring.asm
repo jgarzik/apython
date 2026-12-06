@@ -64,7 +64,9 @@ section .text
 ;; pointers instead, against the line start the caller carries down.
 ;; ============================================================================
 DEF_FUNC_BARE fs_pos
+    sub rsp, 8                  ; entry 8 + 8: 16-aligned call
     call fs_walk                ; rsi = line delta, rdx = the line's start
+    add rsp, 8
     mov rax, rcx
     sub rax, rdx
     shl rax, 32

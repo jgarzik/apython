@@ -71,7 +71,9 @@ LR_SKIP   equ 96         ; an FsSkip, at [rbp-96, rbp-56): the f-string
                          ; above it
 LR_ALTCOL equ 104        ; alternate indentation column (tab=1) for TabError
 LR_BADESC equ 112        ; first invalid escape char in current non-raw string (or 0)
-LR_FRAME  equ 120        ; + 5 pushes = 160, 16-aligned
+LR_TMP    equ 120        ; a temporary held across a call
+LR_MSG    equ 128        ; an error message buffer
+LR_FRAME  equ 136        ; + 5 pushes = 176, 16-aligned
 section .bss
 ;; Set around .sub_type_comment: was the `#` the first thing on its line?
 
@@ -2068,13 +2070,13 @@ DEF_FUNC lex_run, LR_FRAME
     call comp_error_span
     jmp .fail
 .str_unterm_hard:
-    push r8
+    mov [rbp - LR_TMP], r8
     mov r15d, r11d                      ; preserve 1 vs 3 (triple-quoted) across calls
     ; CPython names the line the scan gave up on, which for a triple-quoted
     ; literal is not the line the token started on, and ends the span where it
     ; begins rather than one character later.
     call comp_msg_start
-    push rax                    ; the buffer, which is the message
+    mov [rbp - LR_MSG], rax     ; the buffer, which is the message
     mov rdi, rax
     test qword [rbp - LR_FLAGS], TF_STR_FMT
     jnz .str_unterm_fstring
@@ -2102,8 +2104,8 @@ DEF_FUNC lex_run, LR_FRAME
     mov rdi, rax
     CSTRING rsi, ")"
     call comp_msg_cstr
-    pop rdx                     ; the message
-    pop r8
+    mov rdx, [rbp - LR_MSG]     ; the message
+    mov r8, [rbp - LR_TMP]
     mov rdi, rbx
     lea rsi, [rel exc_SyntaxError_type]
     mov ecx, [r14 + Lexer.lineno]

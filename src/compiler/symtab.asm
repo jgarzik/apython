@@ -204,7 +204,8 @@ END_FUNC sym_push_u32
 ;; ============================================================================
 ;; sym_free_all(rdi=Comp *c) -> nothing; release every scope's maps & buffers.
 ;; ============================================================================
-DEF_FUNC sym_free_all, 8
+SFA_SCOPE equ 8                 ; the scope being released
+DEF_FUNC sym_free_all, 8        ; + 3 pushes = 32, 16-aligned
     push rbx
     push r12
     push r13
@@ -217,27 +218,26 @@ DEF_FUNC sym_free_all, 8
     mov rdi, rbx
     mov rsi, r12
     call sym_at
-    push rax
+    mov [rbp - SFA_SCOPE], rax
     mov rdi, [rax + Scope.symbols]
     test rdi, rdi
     jz .no_dict
     call obj_decref
 .no_dict:
-    pop rax
+    mov rax, [rbp - SFA_SCOPE]
     mov qword [rax + Scope.symbols], 0
-    push rax
     lea rdi, [rax + Scope.varnames]
     call buf_free
-    mov rax, [rsp]
+    mov rax, [rbp - SFA_SCOPE]
     lea rdi, [rax + Scope.cellvars]
     call buf_free
-    mov rax, [rsp]
+    mov rax, [rbp - SFA_SCOPE]
     lea rdi, [rax + Scope.freevars]
     call buf_free
-    mov rax, [rsp]
+    mov rax, [rbp - SFA_SCOPE]
     lea rdi, [rax + Scope.localsplus]
     call buf_free
-    pop rax
+    mov rax, [rbp - SFA_SCOPE]
     lea rdi, [rax + Scope.children]
     call buf_free
     inc r12
@@ -345,6 +345,7 @@ SV_TASCOPE equ 72        ; a `type` statement's own block, before PEP 695's
 SV_J     equ 80          ; inner loop index (e.g. duplicate kwarg check)
 SV_TARGET equ 88         ; a walrus's target NAME node, which PEP 572's two
 SV_MSG    equ 96         ; refusals blame, and the message one of them builds
+SV_TMP   equ 104         ; a temporary held across a call
 SV_FRAME equ 104         ; + 3 pushes = 128
 DEF_FUNC sym_visit, SV_FRAME
     push rbx
@@ -429,9 +430,9 @@ DEF_FUNC sym_visit, SV_FRAME
     movzx ecx, byte [rax + AstNode.subkind]
     mov esi, [rax + AstNode.a]
     mov rdi, rbx
-    push rcx
+    mov [rbp - SV_TMP], rcx
     call ast_obj_at
-    pop rcx
+    mov rcx, [rbp - SV_TMP]
     mov rdx, rax
     mov r8d, DEF_USE
     cmp ecx, CTX_LOAD
@@ -1148,11 +1149,11 @@ DEF_FUNC sym_visit, SV_FRAME
     je .ne_decl_kind
     mov ecx, DEF_GLOBAL | DEF_COMP_WALRUS
 .ne_decl_kind:
-    push rcx
+    mov [rbp - SV_TMP], rcx
     mov rdi, rbx
     mov rsi, r13
     mov rdx, [rbp - SV_NAME]
-    pop rcx
+    mov rcx, [rbp - SV_TMP]
     call sym_add
     mov rdi, rbx
     mov rsi, r13
@@ -1198,11 +1199,11 @@ DEF_FUNC sym_visit, SV_FRAME
     mov ecx, [rax + AstNode.b]
     test ecx, ecx
     jz .children
-    push rcx
+    mov [rbp - SV_TMP], rcx
     mov rax, [rbp - SV_NPTR]
     mov ecx, [rax + AstNode.nchild]
     mov [rbp - SV_N], rcx
-    pop rcx
+    mov rcx, [rbp - SV_TMP]
     mov esi, ecx
     mov rdi, rbx
     call ast_obj_at
@@ -1843,6 +1844,7 @@ SD_I     equ 32
 SD_N     equ 40
 SD_ARGS  equ 48
 SD_ANN   equ 56
+SD_TMP   equ 64          ; a temporary held across a call
 SD_FRAME equ 72          ; + 3 pushes = 96
 DEF_FUNC sym_visit_defaults, SD_FRAME
     push rbx
@@ -1885,11 +1887,11 @@ DEF_FUNC sym_visit_defaults, SD_FRAME
     mov edx, [rax + AstNode.c]          ; the default expression
     test edx, edx
     jz .child_ann
-    push rax
+    mov [rbp - SD_TMP], rax
     mov rdi, rbx
     mov rsi, r12
     call sym_visit
-    pop rcx
+    mov rcx, [rbp - SD_TMP]
     test eax, eax
     jz .fail
 .child_ann:

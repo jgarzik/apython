@@ -918,6 +918,7 @@ CAR_TREE  equ 48
 CAR_COMP  equ 56
 CAR_WANTTC equ 64           ; PyCF_TYPE_COMMENTS
 CAR_FV     equ 72           ; _feature_version minor (default 12)
+CAR_TMP    equ 80           ; a temporary held across a call
 CAR_FRAME  equ 88           ; + 1 push = 96, 16-byte aligned
 
 global compile_ast_raw
@@ -983,7 +984,7 @@ DEF_FUNC compile_ast_raw, CAR_FRAME
     ; so the kind is never dispatched on.
     cmp qword [rbp - CAR_MODE], CMODE_SINGLE
     jne .car_parsed
-    push rax
+    mov [rbp - CAR_TMP], rax
     mov rdi, rbx
     mov esi, eax
     call ast_at
@@ -991,7 +992,7 @@ DEF_FUNC compile_ast_raw, CAR_FRAME
     mov rdi, rbx
     mov rsi, rax
     call par_single_check
-    pop rax
+    mov rax, [rbp - CAR_TMP]
     test eax, eax
     jz .car_failed
     jmp .car_parsed
@@ -1089,7 +1090,8 @@ CS_UNIT  equ 48 + CompUnit_size
 CS_COMP  equ CS_UNIT + 8
 CS_RAW   equ CS_COMP + 8
 CS_FV    equ CS_RAW + 8
-CS_FRAME equ ((CS_FV + 15) / 16) * 16 + 8        ; + 3 pushes = 16-aligned
+CS_TMP   equ CS_FV + 8      ; a temporary held across a call
+CS_FRAME equ ((CS_TMP + 15) / 16) * 16 + 8        ; + 3 pushes = 16-aligned
 DEF_FUNC_BARE compile_source
     xor r8d, r8d
     xor r9d, r9d
@@ -1176,14 +1178,14 @@ DEF_FUNC compile_source_ex, CS_FRAME
     ; `single` is exec with a narrower start symbol; par_single_check is what
     ; enforces the narrowing, and compile_ast_raw applies it to the tree it
     ; hands back for the same reason.
-    push rax
+    mov [rbp - CS_TMP], rax
     mov rdi, rbx
     mov esi, eax
     call ast_at
     mov rdi, rbx
     mov rsi, rax
     call par_single_check
-    pop rcx
+    mov rcx, [rbp - CS_TMP]
     test eax, eax
     jz .failed
     mov rax, rcx
@@ -1554,7 +1556,9 @@ CIN_NAME  equ 8
 CIN_P     equ 16
 CIN_LEN   equ 24
 CIN_BUF   equ 56
-DEF_FUNC_LOCAL comp_mangle_name, 80
+CIN_TMP   equ 64          ; a temporary held across a call
+CIN_FRAME equ 80          ; + 2 pushes = 96, 16-aligned
+DEF_FUNC_LOCAL comp_mangle_name, CIN_FRAME
     push rbx
     push r12
     mov [rbp - CIN_NAME], rsi
@@ -1628,10 +1632,10 @@ DEF_FUNC_LOCAL comp_mangle_name, 80
     mov rdi, [rbp - CIN_BUF + Buf.data]
     mov rsi, [rbp - CIN_BUF + Buf.len]
     call comp_intern_forced
-    push rax
+    mov [rbp - CIN_TMP], rax
     lea rdi, [rbp - CIN_BUF]
     call buf_free
-    pop rax
+    mov rax, [rbp - CIN_TMP]
     pop r12
     pop rbx
     leave
@@ -1747,7 +1751,8 @@ CLS_LINE  equ 32
 CLS_IDX   equ 40
 CLS_BASE  equ 48          ; where the span's line begins, for its columns
 CLS_SAVE  equ 56 + Lexer_size
-CLS_FRAME equ ((CLS_SAVE + 15) / 16) * 16 + 8      ; + 1 push = 16-aligned
+CLS_TMP   equ CLS_SAVE + 8  ; a temporary held across a call
+CLS_FRAME equ ((CLS_TMP + 15) / 16) * 16 + 8      ; + 1 push = 16-aligned
 DEF_FUNC comp_lex_span, CLS_FRAME
     push rbx
     mov rbx, rdi
@@ -1770,12 +1775,12 @@ DEF_FUNC comp_lex_span, CLS_FRAME
     mov rcx, [rbp - CLS_LINE]
     mov r8, [rbp - CLS_BASE]
     call lex_run
-    push rax
+    mov [rbp - CLS_TMP], rax
     lea rdi, [rbx + Comp.lex]
     lea rsi, [rbp - CLS_SAVE]
     mov edx, Lexer_size
     call ap_memcpy
-    pop rax
+    mov rax, [rbp - CLS_TMP]
     test eax, eax
     jz .fail
     mov rax, [rbp - CLS_IDX]
@@ -2307,7 +2312,8 @@ NS_NARGS  equ 16
 NS_GLOB   equ 24
 NS_LOC    equ 32
 NS_OWNLOC equ 40
-NS_FRAME  equ 40         ; + 1 push = 48, 16-aligned
+NS_TMP    equ 48         ; a temporary held across a call
+NS_FRAME  equ 56         ; + 1 push = 64, 16-aligned
 DEF_FUNC ev_resolve_ns, NS_FRAME
     push rbx
     mov qword [rbp - NS_OWNLOC], 0
@@ -2361,11 +2367,11 @@ DEF_FUNC ev_resolve_ns, NS_FRAME
     ; function raised NameError for a name two words away, and why
     ; exec("out = ...") wrote to the module.  Materialise them instead.  The
     ; dict is ours; ev_locals_owned hands it to the caller to release.
-    push rax
+    mov [rbp - NS_TMP], rax
     mov rdi, rax
     extern frame_fast_to_locals
     call frame_fast_to_locals
-    pop rcx
+    mov rcx, [rbp - NS_TMP]
     test rax, rax
     jz .ftl_failed
     mov [rbp - NS_OWNLOC], rax

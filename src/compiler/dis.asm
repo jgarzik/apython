@@ -191,6 +191,7 @@ END_FUNC code_disassemble
 ;; dis_main(const char *expr) -> rax = exit status
 ;; Compiles one expression and prints its bytecode.
 ;; ============================================================================
+DM_TMP equ 8                    ; the filename str, across compile_source
 DEF_FUNC dis_main, 16           ; + 2 pushes = 32
     push rbx
     push r12
@@ -199,14 +200,14 @@ DEF_FUNC dis_main, 16           ; + 2 pushes = 32
     mov r12, rax
     lea rdi, [rel dis_filename]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - DM_TMP], rax
     mov rdi, rbx
     mov rsi, r12
     mov rdx, rax
     mov ecx, [rel dis_mode]
     call compile_source
     mov rbx, rax
-    pop rdi
+    mov rdi, [rbp - DM_TMP]
     call obj_decref
     test rbx, rbx
     jz .failed
@@ -347,7 +348,8 @@ section .text
 ;; the recursion is the point.
 ;; ============================================================================
 DA_I     equ 16
-DA_FRAME equ 32           ; + 2 pushes = 40
+DA_TMP   equ 24           ; a temporary held across a call
+DA_FRAME equ 32           ; + 2 pushes = 48, 16-aligned
 DEF_FUNC code_dump_all, DA_FRAME
     push rbx
     push r12
@@ -377,10 +379,10 @@ DEF_FUNC code_dump_all, DA_FRAME
     lea rcx, [rel code_type]
     cmp rdx, rcx
     jne .next
-    push rax
+    mov [rbp - DA_TMP], rax
     CSTRING rdi, `--- nested code object\n`
     call dis_puts
-    pop rdi
+    mov rdi, [rbp - DA_TMP]
     call code_dump_all
 .next:
     inc qword [rbp - DA_I]
