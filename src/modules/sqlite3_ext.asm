@@ -42,8 +42,6 @@ extern sq_cb_trace
 extern str_from_cstr_heap
 extern bytes_from_data
 extern tuple_new
-extern obj_decref
-extern obj_dealloc
 extern set_exception
 extern ap_malloc
 extern ap_free

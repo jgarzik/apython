@@ -21,15 +21,6 @@ extern dict_get_mro
 extern type_type
 extern type_is_subtype
 extern type_mro_next
-extern dict_get
-extern method_new
-extern property_descr_get
-extern property_type
-extern staticmethod_type
-extern classmethod_type
-extern func_type
-extern builtin_func_type
-extern gc_alloc
 extern gc_track
 extern gc_dealloc
 extern obj_incref
@@ -40,7 +31,6 @@ extern exc_TypeError_type
 extern exc_RuntimeError_type
 extern none_singleton
 extern value_type
-extern obj_dealloc
 extern exc_AttributeError_type
 
 ; Room for a message plus a type name; a tp_name is a literal in an assembled

@@ -16,7 +16,6 @@ extern bytearray_mod
 extern bytearray_range_msg
 extern bytearray_repr
 extern bytes_compare
-extern bytes_like_ptr_len
 extern byteslike_source
 extern exc_BufferError_type
 extern exc_IndexError_type
@@ -29,9 +28,7 @@ extern memoryview_iter_next
 extern none_singleton
 extern obj_as_index
 extern obj_as_index_seq
-extern seq_repeat_check_count
 extern set_exception
-extern slice_indices
 extern slice_indices_live
 extern slice_type
 section .text

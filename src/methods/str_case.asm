@@ -23,11 +23,9 @@ extern uflag_starts
 extern ap_malloc
 extern ap_free
 extern ap_memcpy
-extern str_new_heap
 extern str_alloc_bytes
 extern str_set_length
 extern set_exception
-extern exc_TypeError_type
 extern exc_MemoryError_type
 
 ; ucase_ranges entry, 32 bytes

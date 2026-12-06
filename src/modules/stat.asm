@@ -18,8 +18,6 @@ extern dict_new
 extern dict_set_str
 extern exc_OverflowError_type
 extern exc_TypeError_type
-extern int_fits_i64
-extern int_to_i64
 extern module_new
 extern obj_as_index
 extern obj_decref

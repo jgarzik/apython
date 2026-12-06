@@ -211,7 +211,6 @@ DEF_FUNC par_escape_one, PSE_FRAME
     jne .e_unknown_nowarn
     mov dword [rbx + Comp.str_warned], 1
     ; Format "invalid escape sequence '\X'" into comp_msg_start buffer.
-    extern comp_warn
     push rax
     sub rsp, 8
     call comp_msg_start

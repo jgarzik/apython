@@ -28,7 +28,6 @@ extern bool_false
 extern bool_true
 extern builtin_func_new_checked
 extern bytes_from_data
-extern bytes_type
 extern dict_new
 extern dict_set_str
 extern exc_AttributeError_type

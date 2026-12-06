@@ -26,10 +26,8 @@ ASM_INIT
 
 extern dict_set_str
 extern dict_new
-extern dict_set
 extern module_new
 extern str_from_cstr_heap
-extern str_new_heap
 extern builtin_func_new
 extern obj_decref
 extern int_is_integer
@@ -37,7 +35,6 @@ extern int_fits_i64
 extern obj_as_index
 extern bytes_from_data
 extern bytes_like_ptr_len
-extern bytearray_type
 extern memoryview_type
 extern list_new
 extern list_append
@@ -50,9 +47,7 @@ extern exc_OverflowError_type
 extern ap_malloc
 extern ap_free
 extern ap_memcpy
-extern ap_strlen
 extern none_singleton
-extern obj_dealloc
 extern list_type
 extern bool_true
 extern bool_false

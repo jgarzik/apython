@@ -30,8 +30,6 @@ extern bytes_utf8_check
 extern tuple_new
 extern builtin_func_new
 extern obj_decref
-extern obj_dealloc
-extern obj_incref
 extern obj_as_index
 extern int_fits_i64
 extern int_to_i64
@@ -41,19 +39,8 @@ extern ap_malloc
 extern ap_realloc
 extern ap_free
 extern ap_memset
-extern ap_memcpy
 extern dlsym
 
-extern sq_cb_destroy
-extern sq_cb_func
-extern sq_cb_step
-extern sq_cb_final
-extern sq_cb_value
-extern sq_cb_inverse
-extern sq_cb_collation
-extern sq_cb_authorizer
-extern sq_cb_progress
-extern sq_cb_trace
 extern sq_cb_print_or_clear_pending
 extern sq_set_cb_tracebacks
 extern sq_create_function
@@ -92,7 +79,6 @@ extern exc_TypeError_type
 extern exc_ValueError_type
 extern exc_OverflowError_type
 extern exc_MemoryError_type
-extern exc_RuntimeError_type
 extern exc_BufferError_type
 
 ; libsqlite3 entry points (core, present since SQLite 3.7.15).
@@ -137,26 +123,9 @@ extern sqlite3_bind_int64
 extern sqlite3_bind_double
 extern sqlite3_bind_text
 extern sqlite3_bind_blob
-extern sqlite3_create_function_v2
-extern sqlite3_create_collation_v2
 extern sqlite3_set_authorizer
 extern sqlite3_progress_handler
 extern sqlite3_trace_v2
-extern sqlite3_limit
-extern sqlite3_db_config
-extern sqlite3_malloc64
-extern sqlite3_free
-extern sqlite3_blob_open
-extern sqlite3_blob_close
-extern sqlite3_blob_bytes
-extern sqlite3_blob_read
-extern sqlite3_blob_write
-extern sqlite3_backup_init
-extern sqlite3_backup_step
-extern sqlite3_backup_finish
-extern sqlite3_backup_remaining
-extern sqlite3_backup_pagecount
-extern sqlite3_sleep
 
 ; Handle table descriptor layout (24 bytes in .data).
 struc SqTable

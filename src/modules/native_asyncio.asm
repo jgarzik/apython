@@ -23,9 +23,7 @@ extern getset_descr_new
 extern import_module
 extern module_new
 extern obj_call_n
-extern obj_dealloc
 extern obj_decref
-extern obj_incref
 extern set_exception
 extern str_from_cstr_heap
 extern sys_modules_dict

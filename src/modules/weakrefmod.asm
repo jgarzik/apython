@@ -19,18 +19,14 @@
 %include "value.inc"
 %include "opcodes.inc"
 
-extern dict_get_mro
 extern dict_get
 extern dict_get_str
 extern dict_set_str
-extern ap_malloc
-extern ap_free
 extern gc_alloc
 extern gc_track
 extern gc_dealloc
 extern obj_incref
 extern obj_decref
-extern obj_dealloc
 extern obj_hash
 extern obj_repr
 extern obj_richcompare
@@ -43,7 +39,6 @@ extern dict_del
 extern dict_type
 extern list_new
 extern list_append
-extern list_type
 extern str_from_cstr_heap
 extern str_new_heap
 extern module_new

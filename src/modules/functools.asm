@@ -21,18 +21,14 @@ extern ap_memcpy
 extern ap_realloc
 extern bool_false
 extern bool_true
-extern builtin_func_new
 extern builtin_func_new_checked
 extern call_iternext
 extern dict_copy_shallow
-extern dict_get
 extern dict_new
 extern dict_set
 extern dict_set_str
 extern dict_type
-extern exc_AttributeError_type
 extern exc_TypeError_type
-extern exc_ValueError_type
 extern gc_alloc
 extern gc_dealloc
 extern gc_track
@@ -47,7 +43,6 @@ extern math_bind_kw_named
 extern module_new
 extern none_singleton
 extern obj_call_n
-extern obj_dealloc
 extern obj_decref
 extern obj_getattr_opt
 extern obj_repr
@@ -59,7 +54,6 @@ extern repr_push
 extern set_exception
 extern str_from_cstr_heap
 extern str_new_heap
-extern str_set_length
 extern str_type
 extern tuple_new
 extern tuple_type

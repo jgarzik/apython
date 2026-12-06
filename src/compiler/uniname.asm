@@ -26,7 +26,6 @@ extern uniname_blob_end
 extern uniname_cjk_ranges
 extern uniname_cjk_ranges_end
 extern ap_memcmp
-extern ap_memcpy
 extern ap_malloc
 
 section .rodata

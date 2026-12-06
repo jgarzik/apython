@@ -9,7 +9,6 @@
 %include "eventloop.inc"
 %include "attach.inc"
 
-extern ap_malloc
 extern ap_realloc
 extern ready_enqueue
 extern none_singleton

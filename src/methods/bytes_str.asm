@@ -24,7 +24,6 @@ extern obj_is_true
 extern bytes_like_ptr_len
 extern bytes_from_data
 extern bytes_new
-extern bytes_type
 extern obj_as_index
 extern obj_decref
 extern ap_memcpy

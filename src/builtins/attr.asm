@@ -14,19 +14,13 @@
 %include "object.inc"
 
 extern str_type
-extern obj_getattr_opt
 extern exc_AttributeError_type
 extern type_is_subtype
 extern obj_decref
-extern obj_incref
 extern none_singleton
 extern bool_true
 extern bool_false
 extern instance_setattr
-extern type_setattr
-extern obj_dealloc
-extern str_from_cstr
-extern dict_get
 
 ; The frame slots the two attribute builtins use.  They were defined in
 ; builtins_obj.asm beside the functions and moved with them.

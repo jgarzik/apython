@@ -41,8 +41,6 @@ extern module_new
 extern none_singleton
 extern obj_decref
 extern obj_is_true
-extern rt_detach
-extern rt_reattach
 extern rt_threaded
 extern sem_clockwait
 extern sem_destroy

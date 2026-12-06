@@ -47,9 +47,7 @@
 
 extern ap_malloc
 extern ap_free
-extern ap_memcpy
 extern ap_memmove
-extern ap_memcmp
 extern obj_richcompare_bool
 extern str_type
 extern tuple_type

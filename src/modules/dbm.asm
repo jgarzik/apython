@@ -41,8 +41,6 @@ extern exc_OverflowError_type
 extern exc_TypeError_type
 extern exc_ValueError_type
 extern exc_install
-extern rt_detach
-extern rt_attach
 extern int_fits_i64
 extern int_is_integer
 extern list_append
@@ -50,7 +48,6 @@ extern list_new
 extern module_new
 extern none_singleton
 extern obj_as_index
-extern obj_dealloc
 extern obj_decref
 extern oserror_new
 extern posix_path_arg

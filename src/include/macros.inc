@@ -581,6 +581,7 @@
 %macro SET_EXC 2                ; %1 = exception type symbol, %2 = message
     lea rdi, [rel %1]
     CSTRING rsi, %2
+    extern set_exception
     call set_exception
 %endmacro
 
@@ -821,6 +822,7 @@
 
 ; Push the None singleton (immortal: no refcount write).
 %macro VPUSH_NONE 0
+    extern none_singleton
     mov qword [r13], none_singleton
     add r13, 8
 %endmacro
@@ -829,6 +831,7 @@
 %macro VPUSH_BOOL 1             ; %1 = 0 (False) or 1 (True)
     test %1, %1
     jz %%false
+    extern bool_true, bool_false
     lea %1, [rel bool_true]
     jmp %%store
 %%false:
@@ -872,20 +875,24 @@
 
 ; Return None (immortal).  Clobbers rax.
 %macro RET_NONE 0
+    extern none_singleton
     lea rax, [rel none_singleton]
 %endmacro
 
 ; Return a constant bool (immortal).
 %macro RET_TRUE 0
+    extern bool_true
     lea rax, [rel bool_true]
 %endmacro
 
 %macro RET_FALSE 0
+    extern bool_false
     lea rax, [rel bool_false]
 %endmacro
 
 ; Return a bool Value from a 0/1 value already in rax (immortal).
 %macro RET_BOOL_RAX 0
+    extern bool_true, bool_false
     lea rdx, [rel bool_false]
     test rax, rax
     jz %%false
@@ -896,12 +903,14 @@
 
 ; Compare a value against the None singleton; ZF is set when it is None.
 %macro IS_NONE 2                ; %1 = Value reg/mem, %2 = scratch reg
+    extern none_singleton
     lea %2, [rel none_singleton]
     cmp %1, %2
 %endmacro
 
 ; Load the None singleton (immortal) into a register.  Clobbers only %1.
 %macro LOAD_NONE 1              ; %1 = dest
+    extern none_singleton
     lea %1, [rel none_singleton]
 %endmacro
 
@@ -925,6 +934,7 @@
 ; %1 = frame register, %2 = scratch register (clobbered)
 %macro FRAME_PUSH_NONE 2
     mov %2, [%1 + PyFrame.stack_ptr]
+    extern none_singleton
     mov qword [%2], none_singleton
     add %2, 8
     mov [%1 + PyFrame.stack_ptr], %2
@@ -946,6 +956,7 @@
 %macro C_RECURSION_ENTER 1
     inc qword [gs:ThreadState.c_recursion_depth]
     mov rax, [gs:ThreadState.c_recursion_depth]
+    extern recursion_limit
     cmp rax, [rel recursion_limit]
     jg %1
 %endmacro
@@ -1384,6 +1395,7 @@ ASM_INIT
 ;; clobbered.
 ;; ============================================================================
 %macro VREPLACE2_BOOL 2         ; %1 = 0/1 (clobbered), %2 = scratch
+    extern bool_true, bool_false
     lea %2, [rel bool_true]
     test %1, %1
     lea %1, [rel bool_false]

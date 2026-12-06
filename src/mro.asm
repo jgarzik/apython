@@ -17,7 +17,6 @@
 extern ap_malloc
 extern ap_free
 extern tuple_new
-extern obj_dealloc
 extern obj_incref
 extern obj_decref
 extern object_type

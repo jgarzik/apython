@@ -43,7 +43,6 @@ extern posix_stat_result
 extern posix_name_object
 extern posix_listdir
 extern tuple_type
-extern list_type
 extern sys_dup
 extern sys_lseek
 extern sys_close

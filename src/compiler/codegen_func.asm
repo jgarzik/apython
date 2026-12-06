@@ -26,7 +26,6 @@ extern cg_set_loc
 extern ast_obj_at
 extern ast_obj
 extern asm_assemble
-extern cg_body
 extern cg_body_from
 extern cg_const
 extern cg_emit
@@ -37,7 +36,6 @@ extern cg_unit_init
 extern comp_error
 extern cg_error
 extern cg_unwind_finallys
-extern obj_incref
 extern comp_intern_cstr
 extern obj_decref
 extern str_from_cstr_heap
@@ -47,7 +45,6 @@ extern cg_call_args_only
 extern sym_finalize
 extern sym_scope_of
 extern sym_flags_of
-extern sym_is_function_like
 extern sym_lp_index
 
 extern exc_SyntaxError_type

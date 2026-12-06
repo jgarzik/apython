@@ -37,12 +37,8 @@ ASM_INIT
 extern dict_get_str
 extern dict_set_str
 extern dict_new
-extern dict_get
-extern dict_set
 extern dict_del
 extern list_new
-extern list_append
-extern obj_decref
 extern obj_try_incref
 extern ap_malloc
 extern ap_realloc

@@ -61,12 +61,10 @@ extern str_new_heap
 extern tuple_new
 extern bytes_from_data
 extern ap_malloc
-extern gc_alloc
 extern ap_free
 extern str_type
 extern bytes_type
 extern tuple_type
-extern obj_dealloc
 extern ap_realloc
 extern __gmpz_init
 extern int_type

@@ -36,8 +36,6 @@ extern gc_dealloc
 extern gc_track
 extern gc_untrack
 extern getset_descr_new
-extern rt_detach
-extern rt_attach
 extern int_fits_i64
 extern int_is_integer
 extern math_bind_kw_named
@@ -45,9 +43,7 @@ extern math_to_double
 extern module_new
 extern none_singleton
 extern obj_as_index
-extern obj_dealloc
 extern obj_decref
-extern obj_incref
 extern obj_is_true
 extern set_exception
 extern set_oserror

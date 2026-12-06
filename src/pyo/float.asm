@@ -16,19 +16,16 @@ extern set_exception
 extern str_from_cstr
 extern bool_true
 extern bool_false
-extern none_singleton
 extern int_type
 extern exc_ZeroDivisionError_type
 extern exc_OverflowError_type
 extern exc_ValueError_type
-extern obj_incref
 
 ; libc functions for float formatting
 extern snprintf
 extern strtod
 
 ; GMP for int-to-double conversion
-extern __gmpz_get_d
 
 ;; ============================================================================
 ;; float_from_f64(xmm0 = double) -> rax = Value

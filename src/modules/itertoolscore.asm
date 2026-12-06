@@ -28,7 +28,6 @@ extern module_new
 extern none_singleton
 extern obj_as_index
 extern obj_decref
-extern obj_incref
 extern set_exception
 extern set_type_error_counted
 extern str_from_cstr_heap

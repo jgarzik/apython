@@ -13,8 +13,6 @@ extern ap_malloc
 extern ap_free
 extern ap_memcpy
 extern obj_decref
-extern obj_incref
-extern obj_dealloc
 extern str_from_cstr_heap
 extern str_new_heap
 extern dict_new

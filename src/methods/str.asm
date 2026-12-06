@@ -16,18 +16,15 @@ extern ap_malloc
 extern ap_free
 extern ap_realloc
 extern ap_memcpy
-extern ap_memcmp
 extern obj_decref
 extern obj_repr
 extern obj_str
 extern str_from_cstr_heap
 extern str_new_heap
 extern list_new
-extern list_append
 extern obj_as_index
 extern list_type
 extern tuple_type
-extern dict_get
 extern none_singleton
 extern bool_true
 extern bool_false
@@ -37,7 +34,6 @@ extern exc_TypeError_type
 extern exc_ValueError_type
 extern exc_IndexError_type
 extern exc_KeyError_type
-extern obj_dealloc
 extern str_type
 
 ; Set entry layout constants (must match set.asm)

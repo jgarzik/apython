@@ -15,9 +15,7 @@ extern obj_incref
 extern iter_traverse_one
 extern iter_clear_one
 extern obj_decref
-extern obj_dealloc
 extern obj_is_true
-extern fatal_error
 extern exc_TypeError_type
 extern exc_StopIteration_type
 extern none_singleton
@@ -26,7 +24,6 @@ extern list_new
 extern obj_richcompare_bool
 extern set_exception
 extern int_type
-extern float_type
 extern list_append
 extern int_to_i64
 extern list_method_sort

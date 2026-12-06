@@ -31,7 +31,6 @@ extern obj_decref
 extern sre_new_slice
 extern str_type
 extern bytes_type
-extern bytearray_type
 extern bool_false
 extern str_method_isidentifier
 extern exc_TypeError_type
@@ -49,7 +48,6 @@ extern exc_IndexError_type
 extern exc_ValueError_type
 extern exc_MemoryError_type
 extern exc_new
-extern str_from_cstr
 extern str_from_cstr_heap
 extern obj_getattr_opt
 extern obj_call_n

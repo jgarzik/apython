@@ -15,9 +15,7 @@
 extern ap_malloc
 extern ap_free
 extern ap_memset
-extern ap_memcpy
 extern obj_decref
-extern obj_dealloc
 extern obj_is_true
 extern obj_as_index
 extern obj_call_n

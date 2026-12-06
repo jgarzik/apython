@@ -27,7 +27,6 @@ extern fileio_writable_buffer
 extern bytesio_flush_fn
 
 ; --- the rest of the tree ---
-extern ap_malloc
 extern ap_free
 extern ap_realloc
 extern ap_memcpy
@@ -40,8 +39,6 @@ extern instance_new
 extern int_is_integer
 extern obj_decref
 extern obj_incref
-extern bytes_new
-extern bytes_type
 extern str_from_cstr_heap
 extern none_singleton
 extern bool_true
@@ -59,26 +56,18 @@ extern gc_track
 
 extern dict_new
 extern io_msg_binto
-extern io_msg_readinto
 extern ap_strlen
 extern bytes_from_data
-extern bytes_like_ptr_len
-extern dict_set
 extern exc_BufferError_type
 extern exc_OSError_type
 extern exc_OverflowError_type
 extern exc_StopIteration_type
 extern im_a_closed
 extern im_modattr
-extern io_msgbuf
-extern io_msg_byteslike
 extern io_msg_negseek
 extern io_msg_negsize
 extern io_msg_whence
 extern io_msg_whence2
-extern io_readinto_msg
-extern memoryview_type
-extern mv_format_B
 extern type_stamp_methods
 extern im_n_close
 extern im_n_enter

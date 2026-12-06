@@ -16,7 +16,6 @@ extern int_view
 extern int_alloc_cap
 extern int_finish
 extern int_from_sm2
-extern int_heap_sm2
 extern set_exception
 extern set_type_error_with_name
 extern exc_OverflowError_type

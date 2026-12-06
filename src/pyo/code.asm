@@ -19,7 +19,6 @@ extern ap_memcmp
 extern ap_memset
 extern ap_strcmp
 extern obj_decref
-extern obj_dealloc
 extern obj_incref
 extern obj_richcompare_bool
 extern str_from_cstr

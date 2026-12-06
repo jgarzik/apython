@@ -17,7 +17,6 @@ extern exc_TypeError_type
 extern exc_OverflowError_type
 extern str_type
 
-extern obj_dealloc
 extern str_new_heap
 section .rodata
 ; The conversion characters `%` accepts, in CPython's order.  %b is bytes'

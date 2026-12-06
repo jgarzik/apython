@@ -25,7 +25,6 @@ extern obj_decref
 extern int_type
 extern tuple_type
 extern complex_type
-extern str_type
 extern ellipsis_singleton
 
 ; Precedence levels matching CPython's Python/ast_unparse.c

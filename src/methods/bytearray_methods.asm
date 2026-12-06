@@ -32,26 +32,16 @@ extern exc_MemoryError_type
 extern none_singleton
 extern bytes_type
 extern bytearray_type
-extern str_type
 extern exc_TypeError_type
-extern exc_ValueError_type
-extern exc_IndexError_type
 extern set_exception
 extern obj_decref
-extern obj_incref
 extern bytearray_new
 extern bytearray_data
 extern bytes_from_data
-extern bytearray_from_data
 extern bytearray_subscript
 extern bytearray_ass_subscript
 extern bytearray_contains
 extern bytearray_tp_iter
-extern bytes_from_bytes_like
-extern list_type
-extern list_new
-extern list_append
-extern tuple_type
 
 section .text
 

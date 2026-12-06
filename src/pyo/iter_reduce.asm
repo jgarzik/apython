@@ -49,7 +49,6 @@ extern builtins_dict_global
 extern str_byte_to_cp
 extern str_cp_offset
 extern str_iter_type
-extern str_type
 extern none_singleton
 extern exc_TypeError_type
 extern set_exception
@@ -57,8 +56,6 @@ extern range_new
 extern range_new_v
 extern range_obj_type
 extern slice_type
-extern range_iter_type
-extern longrange_iter_type
 
 section .text
 

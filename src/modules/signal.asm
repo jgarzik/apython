@@ -27,14 +27,10 @@ ASM_INIT
 
 extern dict_set_str
 extern dict_new
-extern dict_set
 extern module_new
 extern str_from_cstr_heap
 extern str_from_cstr
 extern obj_decref
-extern obj_incref
-extern obj_dealloc
-extern int_to_i64
 extern obj_as_index
 extern builtin_func_new
 extern none_singleton

@@ -27,10 +27,7 @@ extern type_type
 extern object_type
 extern str_from_cstr
 extern user_type_metatype
-extern obj_dealloc
-extern property_type
 extern func_type
-extern builtin_func_type
 extern method_new
 extern ap_strcmp
 extern str_type
@@ -2157,7 +2154,6 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     test rdi, rdi
     jz .tga_module_builtin
     mov rsi, rbx
-    extern dict_get
     call dict_get_mro
     test rax, rax
     jz .tga_module_builtin

@@ -13,7 +13,6 @@ extern dict_reserve
 extern dict_set
 extern dict_get
 extern dict_method_update
-extern obj_incref
 extern obj_decref
 extern obj_richcompare_bool
 extern bool_true

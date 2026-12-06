@@ -15,14 +15,12 @@ extern gc_dealloc
 extern ap_free
 extern obj_hash
 extern obj_decref
-extern obj_dealloc
 extern obj_incref
 extern str_type
 extern str_char_table
 extern obj_richcompare_bool
 extern ap_memcpy
 extern ap_memset
-extern fatal_error
 extern type_type
 
 ; Set entry layout constants

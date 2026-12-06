@@ -26,7 +26,6 @@
 %include "macros.inc"
 %include "object.inc"
 
-extern ap_malloc
 extern dict_new
 extern dict_set
 extern module_new
@@ -44,7 +43,6 @@ extern exc_ValueError_type
 extern exc_OverflowError_type
 extern set_exception
 extern math_to_double
-extern obj_dealloc
 
 section .text
 

@@ -30,7 +30,6 @@
 
 extern dict_set_str
 extern dict_new
-extern dict_set
 extern module_new
 extern obj_decref
 extern str_from_cstr_heap
@@ -45,7 +44,6 @@ extern exc_TypeError_type
 extern exc_ValueError_type
 extern exc_KeyError_type
 extern set_exception
-extern obj_incref
 extern float_from_f64
 extern udp_category_starts
 extern udp_category_count

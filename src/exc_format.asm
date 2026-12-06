@@ -16,10 +16,8 @@ extern ap_free
 extern ap_memcpy
 extern ap_strlen
 extern realloc
-extern free
 extern str_alloc_bytes
 extern str_set_length
-extern str_type
 extern none_type
 extern value_type
 extern obj_repr

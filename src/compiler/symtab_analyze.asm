@@ -13,28 +13,16 @@ extern ast_at
 extern ast_child
 extern ast_obj_at
 extern buf_push_ptr
-extern buf_reserve
 extern comp_msg_start
 extern comp_msg_cstr
-extern comp_error
-extern comp_error_node
 extern comp_intern_cstr
 
-extern dict_get
-extern dict_new
-extern dict_set
-extern obj_decref
-extern obj_dealloc
-extern exc_SyntaxError_type
 
 extern sym_at
 extern sym_new
 extern sym_get
 extern sym_set
-extern sym_add
 extern sym_visit
-extern sym_note_super
-extern sym_note_classdict
 extern sym_class_name
 extern sym_classdict_name
 

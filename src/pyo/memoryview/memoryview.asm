@@ -11,10 +11,8 @@ extern ap_strcmp
 extern bool_false
 extern bool_true
 extern bufferwrapper_type
-extern bytearray_type
 extern bytes_compare
 extern bytes_from_data
-extern bytes_like_ptr_len
 extern bytes_method_hex
 extern bytes_type
 extern exc_BufferError_type
@@ -24,10 +22,6 @@ extern gc_alloc
 extern gc_dealloc
 extern gc_track
 extern gc_untrack
-extern hash_not_implemented
-extern int_is_integer
-extern list_append
-extern list_new
 extern mbuf_from_object
 extern mbuf_from_raw_view
 extern mbuf_release
@@ -38,7 +32,6 @@ extern mv_format_L
 extern mv_format_Q
 extern none_singleton
 extern obj_as_index
-extern obj_dealloc
 extern PyBuffer_IsContiguous
 extern PyObject_CheckBuffer
 extern str_from_cstr_heap
@@ -60,14 +53,10 @@ extern ap_malloc
 extern ap_free
 extern ap_memcpy
 extern type_type
-extern obj_incref
 extern obj_decref
 extern set_exception
 extern exc_TypeError_type
-extern int_type
-extern bool_type
 extern exc_IndexError_type
-extern int_to_i64
 extern slice_type
 extern slice_indices
 

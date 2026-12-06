@@ -17,12 +17,8 @@
 
 section .text
 
-extern obj_dealloc
 extern opcode_dispatch_table
-extern dict_type
-extern eval_dispatch
 extern eval_exception_unwind
-extern exc_TypeError_type
 extern exc_ValueError_type
 extern get_iterator_opt
 extern list_append
@@ -30,7 +26,6 @@ extern list_new
 extern list_type
 extern obj_decref
 extern raise_exception
-extern set_type
 extern str_new
 extern str_type
 extern tuple_type

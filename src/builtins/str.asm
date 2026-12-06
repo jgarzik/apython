@@ -8,7 +8,6 @@
 %include "object.inc"
 
 extern str_type
-extern obj_repr
 extern set_type_error_counted
 extern set_type_error_with_name
 extern bytes_type_call
@@ -25,9 +24,6 @@ extern value_type
 extern none_type
 extern obj_str
 extern obj_decref
-extern obj_incref
-extern str_from_cstr_heap
-extern bytes_decode_impl
 extern ap_strcmp
 
 section .rodata

@@ -13,7 +13,6 @@
 %include "macros.inc"
 %include "object.inc"
 
-extern ap_free
 extern ap_strcmp
 extern bfg_get_cached
 extern bfr_close

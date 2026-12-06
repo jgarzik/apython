@@ -23,14 +23,11 @@ extern exc_TypeError_type
 
 section .text
 
-extern eval_dispatch
-extern instance_setattr
 extern raise_exception
 extern obj_incref
 extern obj_decref
 extern func_type
 extern exc_NameError_type
-extern exc_AttributeError_type
 extern method_new
 extern method_type
 extern staticmethod_type
@@ -38,14 +35,8 @@ extern classmethod_type
 extern property_type
 extern property_descr_get
 extern none_singleton
-extern dunder_get
-extern dunder_call_3
-extern dunder_lookup
 extern int_type
 extern float_type
-extern none_type
-extern obj_dealloc
-extern opcode_table
 extern opcode_dispatch_table
 
 ; --- Named frame-layout constants ---
@@ -456,7 +447,6 @@ END_FUNC op_load_name
 ;; Opcode 71: LOAD_BUILD_CLASS
 ;; Pushes the __build_class__ function from the global build_class_obj.
 ;; ============================================================================
-extern build_class_obj
 
 DEF_FUNC_BARE op_load_build_class
     PUBLISH_FRAME

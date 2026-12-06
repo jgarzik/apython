@@ -38,8 +38,6 @@ extern ap_malloc
 extern ap_free
 extern cell_type
 extern obj_decref
-extern obj_dealloc
-extern obj_incref
 extern type_type
 extern dict_new
 extern frame_fast_to_locals
@@ -53,9 +51,7 @@ extern exc_TypeError_type
 extern exc_AttributeError_type
 extern rbt_append_cstr
 extern dict_type
-extern code_addr2line
 extern obj_as_index
-extern str_type
 
 ;; FRAMEOBJ_DROP field -- release one owned field during dealloc.
 %macro FRAMEOBJ_DROP 1

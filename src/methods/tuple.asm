@@ -22,7 +22,6 @@ extern bool_true
 extern exc_ValueError_type
 
 
-extern int_to_i64
 
 extern obj_richcompare_bool
 

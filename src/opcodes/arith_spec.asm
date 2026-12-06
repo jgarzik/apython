@@ -22,13 +22,10 @@
 
 extern opcode_dispatch_table
 extern str_type
-extern obj_dealloc
 extern ap_realloc
 extern ap_memcpy
 extern bool_true
 extern bool_false
-extern op_binary_op
-extern op_compare_op
 extern int_type
 extern int_add
 extern int_sub

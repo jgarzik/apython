@@ -35,7 +35,6 @@ extern cg_nameop
 extern cg_store
 extern cg_unit_free
 extern cg_unit_init
-extern comp_error
 extern comp_intern_cstr
 extern obj_decref
 extern str_from_cstr_heap

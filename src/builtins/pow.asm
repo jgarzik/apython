@@ -21,7 +21,6 @@ extern complex_type
 extern dunder_lookup
 extern exc_TypeError_type
 extern exc_ValueError_type
-extern float_type
 extern int_is_integer
 extern int_shrink
 extern int_type

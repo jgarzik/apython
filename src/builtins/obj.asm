@@ -12,7 +12,6 @@
 ; External symbols used
 extern dict_get
 extern get_iterator_opt
-extern int_add
 extern ap_malloc
 extern ap_free
 extern str_from_cstr
@@ -20,7 +19,6 @@ extern str_from_cstr_heap
 extern obj_str
 extern obj_repr
 extern obj_is_true
-extern obj_incref
 extern obj_decref
 extern type_is_subtype
 extern set_exception
@@ -28,20 +26,12 @@ extern dunder_name_obj
 extern obj_getattr_opt
 extern exc_new
 extern none_singleton
-extern obj_dealloc
 
 extern float_type
 extern str_type
 extern bytes_type
 extern bytearray_type
-extern memoryview_type
-extern bytes_type_call
-extern rbt_append_cstr
-extern msg_append_i64
-extern value_type
 extern set_type_error_counted
-extern _bytes_decode_impl
-extern ba_shared_decode
 extern ap_strcmp
 extern set_type_error_with_name
 extern bool_true
@@ -56,9 +46,6 @@ extern list_new
 extern list_append
 extern list_contains
 extern dict_tp_iter
-extern type_type
-extern user_type_metatype
-extern dict_new
 
 ; --- builtin_abs and the str() constructor moved to sibling files by the
 ; --- two splits this file has had.
@@ -2008,8 +1995,6 @@ section .text
 ;; 1 arg:  write str(prompt) to sys.stdout, flush, and read a line from sys.stdin
 ;; Fails: 0
 ;; ============================================================================
-extern sys_write
-extern sys_read
 extern sys_module_obj
 extern str_new_heap
 extern fileobj_flush_std
@@ -2313,9 +2298,7 @@ END_FUNC builtin_input_fn
 ;; 1 arg: open for reading ('r')
 ;; 2 args: open with specified mode
 ;; ============================================================================
-extern sys_open
 extern sys_close
-extern file_type
 
 global builtin_open_fn
 
@@ -3142,11 +3125,7 @@ END_FUNC builtin_anext_fn
 ;; import, and level > 0 is rejected below rather than silently mishandled.
 ;; Fails: 0
 ;; ============================================================================
-extern sys_modules_dict
 extern obj_as_index
-extern exc_NotImplementedError_type
-extern tuple_type
-extern tuple_new
 extern list_type
 extern import_module
 extern import_module_level

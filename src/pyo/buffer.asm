@@ -17,7 +17,6 @@ extern gc_alloc
 extern gc_track
 extern gc_untrack
 extern gc_dealloc
-extern obj_incref
 extern obj_decref
 extern obj_as_index
 extern obj_call_n
@@ -31,8 +30,6 @@ extern exc_BufferError_type
 extern exc_OverflowError_type
 extern none_singleton
 extern type_type
-extern bytes_type
-extern bytearray_type
 extern memoryview_type
 extern memoryview_from_mbuf
 extern memoryview_from_buffer_restricted

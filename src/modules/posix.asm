@@ -40,8 +40,6 @@ extern ap_free
 extern ap_memcpy
 extern ap_strlen
 extern obj_decref
-extern obj_dealloc
-extern obj_incref
 extern set_exception
 extern set_oserror
 extern set_oserror_owned
@@ -57,7 +55,6 @@ extern bytes_from_data
 extern bytes_type
 extern bytearray_type
 extern float_from_f64
-extern val_to_i64
 extern int_is_integer
 extern exc_OverflowError_type
 extern int_fits_i64
@@ -79,7 +76,6 @@ extern structseq_repr
 extern structseq_getattr
 extern structseq_dealloc
 extern dunder_call_1
-extern value_type
 extern strerror
 extern posix_statvfs
 extern posix_fstatvfs
@@ -90,8 +86,6 @@ extern sys_lstat
 extern sys_fstat
 extern sys_open
 extern sys_close
-extern sys_read
-extern sys_write
 extern sys_lseek
 extern posix_dup
 extern posix_dup2
@@ -108,7 +102,6 @@ extern sys_umask
 extern sys_pipe2
 extern sys_getdents64
 extern sys_getrandom
-extern sys_wait4
 extern obj_as_index
 extern obj_is_true
 extern ap_strcmp
@@ -144,12 +137,6 @@ extern posix_register_at_fork
 extern pm_atfork_before
 extern pm_atfork_parent
 extern pm_atfork_child
-extern list_type
-extern sys_fork
-extern sys_execve
-extern sys_exit_now
-extern sys_kill
-extern sys_setsid
 extern sys_utimensat
 extern tuple_type
 extern sys_fcntl

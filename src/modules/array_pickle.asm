@@ -19,7 +19,6 @@ extern array_m_tobytes
 
 extern ap_memcpy
 extern obj_decref
-extern obj_incref
 extern obj_as_index
 extern obj_getattr_opt
 extern type_is_subtype

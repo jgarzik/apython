@@ -3093,7 +3093,6 @@ END_FUNC fcb_trim_dotzero
 extern int_is_integer
 extern int_float
 extern float_int
-extern dunder_lookup
 extern dunder_call_1
 extern type_is_subtype
 

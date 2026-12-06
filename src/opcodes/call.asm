@@ -14,8 +14,6 @@
 
 section .text
 
-extern eval_dispatch
-extern obj_dealloc
 extern obj_decref
 extern raise_exception
 extern func_new
@@ -27,7 +25,6 @@ extern func_type
 extern ap_malloc
 extern ap_free
 extern tuple_new
-extern opcode_table
 extern opcode_dispatch_table
 
 ; --- Named frame-layout constants ---
@@ -1177,9 +1174,7 @@ END_FUNC op_call_function_ex
 ;; Stack effect: +1 (pop mgr, push exit_method + enter_result).
 ;; Exception table depth=1 preserves just the exit_method.
 ;; ============================================================================
-extern dict_get
 extern str_from_cstr_heap
-extern method_new
 
 DEF_FUNC op_before_with
     PUBLISH_FRAME

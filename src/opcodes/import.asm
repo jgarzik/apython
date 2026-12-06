@@ -4,7 +4,6 @@
 %include "object.inc"
 
 extern dict_get
-extern eval_dispatch
 extern import_module_level
 extern builtin_import_key
 extern builtin_import_obj
@@ -13,13 +12,9 @@ extern obj_as_index
 extern obj_call_n
 extern obj_decref
 extern set_exception
-extern raise_exception
 extern exc_ImportError_type
-extern exc_raise_import
 extern str_from_cstr_heap
 extern str_type
-extern obj_dealloc
-extern opcode_table
 extern opcode_dispatch_table
 extern eval_exception_unwind
 
@@ -196,10 +191,7 @@ END_FUNC import_module_dict
 ;; If attr not found on module, tries importing <pkg_name>.<attr_name>
 ;; as a submodule (CPython submodule fallback).
 ;; ============================================================================
-extern dict_set
 extern obj_incref
-extern str_concat
-extern import_find_and_load
 
 IF_ATTR  equ 8
 IF2_MOD  equ 16

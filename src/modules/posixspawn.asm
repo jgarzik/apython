@@ -21,7 +21,6 @@ extern obj_is_true
 extern none_singleton
 extern set_oserror
 extern set_exception
-extern set_type_error_counted
 extern exc_TypeError_type
 extern exc_ValueError_type
 extern ap_strcmp
@@ -33,9 +32,6 @@ extern call_iternext
 extern obj_getattr_raw
 extern obj_call_n
 extern tuple_type
-extern list_type
-extern str_type
-extern bytes_type
 extern sig_iterable_to_sigset
 extern sched_param_type
 extern posix_spawn

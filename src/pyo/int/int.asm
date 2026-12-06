@@ -15,70 +15,29 @@
 %include "object.inc"
 
 extern set_exception
-extern ap_malloc
-extern ap_free
-extern str_from_cstr
-extern str_from_cstr_heap
-extern bool_true
-extern bool_false
-extern none_singleton
 extern type_type
 
 ; GMP functions
 extern bool_type
 extern __gmpz_init
 extern int_true_divide
-extern __gmpz_set
-extern __gmpz_set_si
-extern __gmpz_setbit
-extern __gmpz_fdiv_r_2exp
 extern __gmpz_tstbit
-extern __gmpz_add_ui
-extern __gmpz_tdiv_qr
-extern __gmpz_init_set_si
-extern __gmpz_clear
 extern __gmpz_get_si
 extern __gmpz_get_ui
 extern __gmpz_fits_slong_p
 extern __gmpz_fits_ulong_p
-extern __gmpz_tdiv_ui
-extern __gmpz_get_str
-extern __gmpz_add
-extern __gmpz_sub
-extern __gmpz_mul
-extern __gmpz_fdiv_q
-extern __gmpz_fdiv_r
-extern __gmpz_neg
-extern __gmpz_cmp
 extern __gmpz_cmp_si
 extern __gmpz_sizeinbase
-extern __gmpz_set_str
-extern __gmpz_and
-extern __gmpz_ior
-extern __gmpz_xor
-extern __gmpz_com
-extern __gmpz_mul_2exp
-extern __gmpz_fdiv_q_2exp
 extern __gmpz_pow_ui
-extern __gmpz_get_d
 
-extern strlen
-extern exc_ValueError_type
-extern exc_ZeroDivisionError_type
 extern exc_OverflowError_type
-extern float_from_f64
 extern int_repr           ; pyo/int_str.asm
-extern int_from_cstr_base ; pyo/int_str.asm
-extern int_base_str       ; pyo/int_str.asm
 
 
 extern int_alloc_raw
 extern int_dealloc
 extern int_shrink
 extern int_unwrap
-extern int_view
-extern int_from_limbs
-extern int_new_compact
 extern smallint_to_pyint
 extern int_add
 extern int_sub

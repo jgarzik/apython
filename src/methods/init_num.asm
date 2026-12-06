@@ -11,7 +11,6 @@
 extern dict_set_str
 extern add_method_to_dict_checked
 extern add_new_staticmethod
-extern builtin_func_new
 extern builtin_func_new_checked
 extern builtin_method_format
 extern classmethod_descriptor_type
@@ -21,10 +20,8 @@ extern complex_method_complex
 extern complex_method_conjugate
 extern complex_method_getnewargs
 extern complex_type
-extern dict_add_builtin_func
 extern dict_add_getset
 extern dict_new
-extern dict_set
 extern float_classmethod_fromhex
 extern float_classmethod_getformat
 extern float_dunder_new

@@ -40,22 +40,16 @@ extern module_new
 extern builtin_func_new
 extern obj_decref
 extern obj_incref
-extern obj_dealloc
 extern tuple_new
 extern type_from_parts
 extern none_singleton
 extern set_exception
-extern ap_strlen
-extern posix_embedded_nul
 extern posix_path_arg
 extern exc_TypeError_type
 extern exc_OSError_type
-extern exc_OverflowError_type
 extern exc_ValueError_type
 extern exc_BlockingIOError_type
 extern exc_BufferError_type
-extern exc_StopIteration_type
-extern mv_format_B
 extern str_type
 
 ; The buffer size Lib/io.py exports and _pyio's open() defaults to.  CPython
@@ -468,8 +462,6 @@ END_FUNC io_module_create
 
 extern sys_open
 extern sys_close
-extern sys_read
-extern sys_write
 extern sys_lseek
 extern sys_fstat
 extern sys_ftruncate
@@ -477,26 +469,17 @@ extern sys_ioctl
 extern ap_malloc
 extern ap_free
 extern ap_realloc
-extern ap_memcpy
 extern bytes_from_data
-extern bytes_new
 extern obj_as_index
 extern int_is_integer
-extern val_to_i64
 extern bool_true
 extern bool_false
-extern instance_dealloc
-extern bytes_like_ptr_len
 extern obj_is_true
 extern obj_getattr_opt
 extern ap_strcmp
 extern obj_repr
 extern str_concat
 extern dict_get
-extern exc_IndexError_type
-extern bytes_type
-extern bytearray_type
-extern memoryview_type
 extern property_type
 extern property_construct
 
@@ -616,10 +599,6 @@ END_FUNC fileio_check
 ;; the caller guessing what was wrong with what they passed.
 ;;
 ;; ============================================================================
-section .bss
-global io_msgbuf
-io_msgbuf: resb 256
-
 section .text
 
 ;; io_set_typename(rdi = exc type, rsi = prefix cstr, rdx = Value) -> rax = 0
@@ -2756,11 +2735,6 @@ END_FUNC fileio_mode_str
 section .data
 align 8
 fileio_base_dealloc: dq 0
-; Which of the two readinto messages the shared buffer check should use.  The
-; wording differs between FileIO and BytesIO in CPython and the check is one
-; function.
-global io_readinto_msg
-io_readinto_msg: dq io_msg_readinto
 ; UnsupportedOperation is built at module init, so the raise sites cannot name
 ; it the way RAISE names a static type.
 global io_unsupported_type

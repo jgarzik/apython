@@ -27,7 +27,6 @@ extern bytes_from_data
 extern dict_new
 extern dict_set_str
 extern exc_Exception_type
-extern exc_OSError_type
 extern exc_OverflowError_type
 extern exc_TypeError_type
 extern exc_ValueError_type
@@ -38,7 +37,6 @@ extern list_new
 extern module_new
 extern none_singleton
 extern obj_as_index
-extern obj_dealloc
 extern obj_decref
 extern set_exception
 extern set_oserror

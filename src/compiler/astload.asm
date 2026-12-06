@@ -50,7 +50,6 @@ extern bool_true
 extern exc_ValueError_type
 extern obj_call_n
 extern obj_decref
-extern obj_dealloc
 extern import_module
 extern str_from_cstr_heap
 extern int_type

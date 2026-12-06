@@ -39,8 +39,6 @@ extern module_new
 extern str_from_cstr_heap
 extern builtin_func_new
 extern obj_decref
-extern obj_incref
-extern obj_dealloc
 extern set_type_error_counted
 extern value_type
 extern type_name_message
@@ -58,7 +56,6 @@ extern bool_true
 extern bool_false
 extern none_singleton
 extern tuple_new
-extern dunder_lookup
 extern dunder_call_1
 extern v_int_bias
 
@@ -115,10 +112,8 @@ extern int_dealloc
 extern smallint_to_pyint
 extern int_type
 extern ap_malloc
-extern __gmpz_init
 extern __gmpz_gcd
 extern __gmpz_set_si
-extern __gmpz_addmul
 extern __gmpz_lcm
 extern __gmpz_sqrt
 extern __gmpz_cmp_si

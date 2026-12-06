@@ -44,7 +44,6 @@ section .text
 extern ap_malloc
 extern ap_free
 extern ap_realloc
-extern ap_memcpy
 extern str_new_heap
 extern bool_true
 extern bool_false

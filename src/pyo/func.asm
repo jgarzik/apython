@@ -13,13 +13,11 @@ extern dict_get
 extern dict_set
 extern dict_set_str
 extern none_singleton
-extern ap_malloc
 extern gc_alloc
 extern gc_track
 extern gc_dealloc
 extern obj_decref
 extern obj_incref
-extern obj_dealloc
 extern str_from_cstr
 extern eval_frame
 extern frame_new

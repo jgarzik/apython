@@ -15,11 +15,9 @@
 extern dict_get_mro
 extern ga_name_str
 extern generic_alias_as_number
-extern union_type
 
 ; --- the rest of the tree ---
 extern ap_free
-extern ap_malloc
 extern builtin_sub_alloc
 extern ap_strcmp
 extern bool_false
@@ -27,10 +25,8 @@ extern bool_true
 extern dict_get
 extern ellipsis_singleton
 extern exc_TypeError_type
-extern get_iterator
 extern none_type
 extern obj_decref
-extern obj_dealloc
 extern obj_hash
 extern obj_incref
 extern str_from_cstr_heap

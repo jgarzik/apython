@@ -14,6 +14,11 @@ breaks it is one object among 276 -- or the linker's default:
 - A GNU_RELRO segment exists.
 - Every DEF_FUNC / DEF_FUNC_BARE in src/ became a sized STT_FUNC symbol:
   GDB's function boundaries, align_probe's CFG walk and perf all rely on it.
+- No unused `extern`.  NASM leaves an extern nothing references out of the
+  object, so an extern is unused when its name is missing from the object's
+  undefined symbols AND from the file's own code.  The first catches uses
+  through header macros and %+-pasted names; the second keeps externs used
+  only under a variant's %ifdef, which this build did not assemble.
 
 Usage: python3 tests/binary_probe.py   (APYTHON=binary, APYTHON_OBJDIR=dir)
 """
@@ -105,6 +110,49 @@ def check_func_symbols(errors):
     return len(wanted)
 
 
+EXTERN = re.compile(r"^\s*extern\s+(.*?)\s*$")
+TOKEN = re.compile(r"[A-Za-z_.$?@][A-Za-z0-9_.$?@]*")
+
+
+def check_unused_externs(errors):
+    n = 0
+    src = os.path.join(ROOT, "src")
+    for dirpath, _, filenames in os.walk(src):
+        for fn in filenames:
+            if not fn.endswith(".asm"):
+                continue
+            path = os.path.join(dirpath, fn)
+            obj = os.path.join(OBJDIR, os.path.relpath(path, src)[:-4] + ".o")
+            if not os.path.exists(obj):
+                continue
+            und = {l.split()[-1] for l in readelf("-s", obj).splitlines()
+                   if " UND " in l and len(l.split()) >= 8}
+            lines = open(path).read().split("\n")
+            refs = set()
+            decls = []
+            in_block = 0
+            for i, line in enumerate(lines, 1):
+                code = line.split(";", 1)[0]
+                st = code.strip()
+                if st.startswith(("%macro", "%if")):
+                    in_block += 1
+                elif st.startswith(("%endmacro", "%endif")):
+                    in_block = max(0, in_block - 1)
+                m = EXTERN.match(code)
+                if m:
+                    if not in_block:
+                        decls += [(i, x.strip()) for x in m.group(1).split(",")
+                                  if x.strip() and "%" not in x and ":" not in x]
+                    continue
+                refs.update(TOKEN.findall(code))
+            for i, name in decls:
+                n += 1
+                if name not in und and name not in refs:
+                    errors.append(f"unused extern {name}"
+                                  f" ({os.path.relpath(path, ROOT)}:{i})")
+    return n
+
+
 def main():
     if not os.path.exists(BINARY):
         print(f"binary probe: binary not found: {BINARY}", file=sys.stderr)
@@ -114,13 +162,15 @@ def main():
     check_textrel(errors)
     nobj = check_objects(errors)
     nfunc = check_func_symbols(errors)
+    next_ = check_unused_externs(errors)
     if errors:
         for e in errors:
             print("  " + e)
         print(f"FAIL binary probe: {len(errors)} problem(s)")
         return 1
     print(f"PASS binary probe: stack non-exec, RELRO, no TEXTREL,"
-          f" {nobj} objects noted, {nfunc} functions sized")
+          f" {nobj} objects noted, {nfunc} functions sized,"
+          f" {next_} externs used")
     return 0
 
 

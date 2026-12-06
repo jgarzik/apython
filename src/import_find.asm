@@ -15,40 +15,20 @@
 %include "object.inc"
 
 %include "posix.inc"
-extern dict_get
 extern dict_set
-extern dict_get_str
 extern dict_set_str
-extern ap_malloc
-extern ap_free
 extern ap_memcpy
 extern ap_strlen
 extern sys_getcwd
-extern ap_strcmp
 extern ap_memcmp
 extern obj_decref
-extern obj_incref
-extern obj_dealloc
 extern str_from_cstr_heap
 extern str_new_heap
-extern str_type
 extern none_singleton
-extern module_type
-extern obj_call_n
-extern exc_set_import
-extern set_exception
-extern str_intern_cstr
 extern dict_new
 extern list_new
 extern list_append
-extern type_type
 extern module_new
-extern fatal_error
-extern eval_frame
-extern frame_new
-extern frame_free
-extern code_from_path
-extern path_is_source
 extern sys_open
 extern sys_close
 extern sys_read
@@ -58,14 +38,9 @@ extern sys_stat
 
 ; sys module globals
 extern sys_modules_dict
-extern sys_path_list
-extern sys_module_init
 
 ; builtins
 extern builtins_dict_global
-extern exc_ImportError_type
-extern exc_ModuleNotFoundError_type
-extern str_concat
 
 ; What src/import.asm keeps and this reads
 extern ts_get_path_scratch

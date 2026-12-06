@@ -10,12 +10,9 @@
 
 extern dict_set_str
 extern dict_new
-extern dict_set
-extern str_from_cstr
 extern str_from_cstr_heap
 extern obj_str
 extern obj_decref
-extern obj_dealloc
 extern builtin_isinstance
 extern builtin_issubclass
 extern bool_true
@@ -27,17 +24,11 @@ extern float_type
 extern ap_malloc
 extern ap_free
 extern set_exception
-extern sys_write
-extern fileobj_write_fd
-extern range_new
 extern range_new_v
 extern int_to_i64
-extern obj_as_index
-extern obj_as_index_clamped
 extern init_iter_types
 extern obj_repr
 extern ap_memcpy
-extern user_type_metatype
 extern super_type
 extern staticmethod_type
 extern classmethod_type
@@ -114,26 +105,19 @@ extern exc_DeprecationWarning_type
 extern exc_UserWarning_type
 extern exc_BaseExceptionGroup_type
 extern exc_ExceptionGroup_type
-extern exc_CancelledError_type
 extern exc_StopAsyncIteration_type
 extern exc_TimeoutError_type
 
 ; --- moved to a sibling file by the split ---
 extern builtin___build_class__
 
-extern none_type
 
 extern int_type
 
-extern dict_add_builtin_func
 
-extern bfg_get_builtin
 extern builtin_func_dealloc
-extern builtin_func_dunder_get
 extern builtin_func_getattr
 extern builtin_func_repr
-extern builtin_kind_of
-extern type_stamp_methods
 
 section .text
 
@@ -1024,7 +1008,6 @@ PR_BUF       equ 4200  ; the 4096-byte output buffer, [rbp - PR_BUF, + 4096),
 PR_S1        equ PR_BUF + 8     ; a value held across one call
 PR_FRAME     equ PR_BUF + 16    ; 4216 (S1 + 8 pad), + 5 pushes = 4256, 16-aligned
 
-extern ap_strcmp
 extern math_bind_kw_named
 extern obj_is_true
 extern rbt_append_cstr

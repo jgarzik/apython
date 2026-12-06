@@ -19,23 +19,19 @@ extern bool_false
 extern set_exception
 extern exc_TypeError_type
 extern exc_KeyError_type
-extern set_type
 extern frozenset_hash
 extern tuple_type_call
-extern obj_dealloc
 
 ; Set entry layout constants (must match set.asm)
 SET_ENTRY_KEY     equ 8
 extern set_add
 extern set_contains
 extern set_remove
-extern set_new
 extern set_new_of_type
 extern set_result_type
 extern set_coerce_operand
 extern set_clone_into
 extern set_reserve
-extern set_release_table
 
 ; --- moved to a sibling file by the split ---
 

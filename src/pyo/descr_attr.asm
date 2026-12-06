@@ -21,10 +21,8 @@
 
 extern ap_strcmp
 extern obj_decref
-extern obj_dealloc
 extern method_new
 extern builtin_func_new
-extern prop_new_of
 extern bool_true
 extern bool_false
 extern set_exception

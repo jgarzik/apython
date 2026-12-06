@@ -16,7 +16,6 @@
 
 ASM_INIT
 
-extern add_method_to_dict_checked
 extern ap_free
 extern ap_malloc
 extern ap_memcpy
@@ -34,8 +33,6 @@ extern exc_RecursionError_type
 extern exc_TypeError_type
 extern exc_ValueError_type
 extern float_repr
-extern float_to_f64
-extern float_type
 extern gc_alloc
 extern gc_dealloc
 extern gc_track
@@ -45,10 +42,8 @@ extern getset_descr_new
 extern instance_getattr
 extern instance_setattr
 extern int_repr
-extern int_type
 extern list_append
 extern list_new
-extern list_type
 extern math_bind_kw_named
 extern none_singleton
 extern obj_as_index
@@ -56,15 +51,12 @@ extern obj_call_n
 extern obj_decref
 extern obj_getattr_opt
 extern obj_is_true
-extern obj_repr
 extern recursion_limit
 extern set_exception
 extern set_type_error_with_typename
 extern str_from_cstr_heap
 extern str_new_heap
-extern str_type
 extern tuple_new
-extern tuple_type
 extern type_stamp_methods
 extern type_type
 

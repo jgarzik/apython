@@ -620,7 +620,6 @@ DEF_FUNC slot_tp_richcompare, STRC_FRAME
     ; op -> dunder name
     extern dunder_call_3
     extern dunder_call_2
-    extern obj_dealloc
     extern cmp_dunder_table
     lea rax, [rel cmp_dunder_table]
     movsxd rcx, edx
@@ -1472,7 +1471,6 @@ STC_FRAME equ ((STC_BUF + 15) / 16) * 16 + 8    ; + 3 pushes = 16-aligned
 extern ap_free
 extern dunder_call
 extern exc_MemoryError_type
-extern sub_list_for_type
 extern recursion_limit
 
 global slot_tp_call

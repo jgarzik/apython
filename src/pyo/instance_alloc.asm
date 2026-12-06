@@ -24,7 +24,6 @@ extern exc_TypeError_type
 extern set_exception
 extern str_from_cstr_heap
 extern type_call
-extern dict_get
 extern set_type_error_with_typename
 extern set_type_error_with_name
 extern dunder_lookup_owner
@@ -38,8 +37,6 @@ extern gc_track
 extern gc_dealloc
 extern obj_incref
 extern obj_decref
-extern obj_dealloc
-extern dict_new
 extern dict_alloc_tables
 extern str_set_length
 extern builtin_int_fn

@@ -32,7 +32,6 @@
 ASM_INIT
 
 extern dict_new
-extern dict_set
 extern module_new
 extern str_from_cstr_heap
 extern obj_decref
@@ -54,7 +53,6 @@ extern bool_true
 extern bool_false
 extern none_singleton
 extern str_type
-extern obj_is_true
 extern ap_strcmp
 extern type_is_subtype
 

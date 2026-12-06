@@ -37,9 +37,7 @@ extern ast_make
 extern ast_end_here
 extern ast_mark
 extern ast_obj
-extern ast_obj_at
 extern ast_push
-extern comp_msg_i64
 extern comp_error
 
 extern ap_free
@@ -47,14 +45,11 @@ extern ap_malloc
 extern buf_free
 extern buf_init
 extern buf_push_u8
-extern bytes_from_data
-extern str_new_heap
 extern comp_intern
 extern comp_source_ident
 extern obj_decref
 extern ap_strlen
 extern par_for_target
-extern par_fstring_pieces
 extern par_params
 extern int_from_cstr_base
 extern strtod
@@ -65,13 +60,6 @@ extern bool_true
 extern none_singleton
 
 extern exc_SyntaxError_type
-extern par_escape_one
-extern par_fstring_piece_any
-extern par_hexval
-extern par_run_has_fstring
-extern par_string_body
-extern par_utf8_emit
-extern pf_string
 
 ;; ============================================================================
 ;; Binding powers, in steps of two so that a right-associative operator is

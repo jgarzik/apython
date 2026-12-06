@@ -9,7 +9,6 @@
 %include "listsort.inc"
 extern str_type
 extern str_char_table
-extern ap_memcmp
 extern obj_as_index
 extern obj_as_slice_index
 %include "opcodes.inc"
@@ -20,13 +19,9 @@ extern ap_malloc
 extern ap_free
 extern list_clear
 extern list_grow_items
-extern ap_realloc
-extern ap_memcpy
 extern ap_memmove
 extern ap_strcmp
 extern obj_decref
-extern list_new
-extern list_append
 extern list_append_steal
 extern list_append_slow
 extern list_type
@@ -35,15 +30,12 @@ extern none_singleton
 extern bool_true
 extern bool_false
 extern obj_richcompare_bool
-extern int_to_i64
 extern set_exception
 extern exc_TypeError_type
 extern exc_ValueError_type
 extern exc_IndexError_type
-extern int_type
 extern set_list_sorting_error
 extern list_reverse_values
-extern obj_dealloc
 
 ; Set entry layout constants (must match set.asm)
 
@@ -1048,14 +1040,10 @@ extern list_subscript
 ;; hasattr((1,), '__getitem__') was False and the operators worked solely
 ;; through the type slots -- which is what CPython's seq_tests probes.
 ;; ============================================================================
-extern tuple_subscript
-
-extern tuple_contains
 
 
-extern tuple_concat
 
-extern tuple_repeat
+
 
 
 ;; list_dunder_getitem(rdi = args, rsi = nargs) -> rax = item Value, or 0 on error

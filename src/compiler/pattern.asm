@@ -23,7 +23,6 @@ extern ast_at
 extern ast_make
 extern ast_mark
 extern ast_push
-extern comp_error
 extern par_advance
 extern par_expect
 extern par_expr

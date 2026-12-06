@@ -8,16 +8,11 @@
 extern bytes_type
 extern ap_malloc
 extern ap_free
-extern ap_realloc
 extern obj_decref
 extern obj_incref
-extern obj_dealloc
-extern str_from_cstr_heap
 extern str_new_heap
-extern str_concat
 extern dict_new
 extern list_new
-extern list_append
 extern tuple_new
 extern none_singleton
 extern set_exception
@@ -26,7 +21,6 @@ extern type_type
 extern str_type
 extern builtin_func_new
 extern builtin_func_new_kw
-extern bytearray_type
 extern mappingproxy_new
 extern sp_parse_spe
 extern sp_parse_split
@@ -34,7 +28,6 @@ extern sp_parse_sub
 extern method_new
 extern func_type
 extern method_type
-extern builtin_func_type
 extern bool_true
 extern bool_false
 ; SRE engine functions
@@ -2614,7 +2607,6 @@ END_FUNC sre_pattern_copy_method
 ;; sre_pattern_hash(PyObject* self) -> i64
 ;; hash(pattern_str) XOR flags XOR (groups << 16)
 ;; ============================================================================
-extern str_hash
 
 DEF_FUNC sre_pattern_hash, 8            ; 1 pushes, so rsp is 16-aligned
     push rbx
@@ -2657,7 +2649,6 @@ END_FUNC sre_pattern_hash
 ;;   -> rax = Value
 ;; Supports PY_EQ and PY_NE only. Compares type, flags, groups, pattern string.
 ;; ============================================================================
-extern str_compare
 
 DEF_FUNC sre_pattern_richcompare, 8 ; + 3 pushes = 32, 16-aligned
     push rbx

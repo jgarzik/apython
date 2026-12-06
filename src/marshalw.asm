@@ -61,7 +61,6 @@ extern ap_realloc
 extern ap_free
 extern ap_memcpy
 extern obj_decref
-extern obj_incref
 extern bytes_from_data
 extern str_is_interned
 extern none_singleton
@@ -71,7 +70,6 @@ extern ellipsis_singleton
 extern int_type
 extern str_type
 extern bytes_type
-extern bytearray_type
 extern tuple_type
 extern list_type
 extern dict_type
@@ -83,8 +81,6 @@ extern code_type
 extern exc_ValueError_type
 extern exc_TypeError_type
 extern set_exception
-extern int_to_i64
-extern int_is_compact
 extern __gmpz_sizeinbase
 extern __gmpz_getlimbn
 
@@ -1436,8 +1432,6 @@ END_FUNC marshal_dumps_fn
 ;; object declines -- and the only kind this has.
 ;; ============================================================================
 extern obj_getattr_opt
-extern obj_dealloc
-extern str_from_cstr_heap
 extern obj_call_n
 extern set_no_attribute
 extern str_intern_cstr
@@ -1845,7 +1839,6 @@ extern sys_unlink
 extern sys_rename
 extern sys_getpid
 extern ap_strlen
-extern ap_memset
 extern sys_module_obj
 
 PYCW_MAGIC       equ 0x0a0d0dcb

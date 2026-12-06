@@ -43,7 +43,6 @@ extern ap_malloc
 extern ap_free
 extern ap_strcmp
 extern obj_decref
-extern obj_dealloc
 extern obj_repr
 extern str_from_cstr_heap
 extern str_concat

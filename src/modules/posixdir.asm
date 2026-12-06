@@ -46,13 +46,11 @@ extern dict_set_str
 extern ap_malloc
 extern ap_free
 extern builtin_func_new
-extern dict_set
 extern dict_new
 extern dict_add_builtin_func
 extern exc_TypeError_type
 extern list_append
 extern list_new
-extern method_new
 extern obj_decref
 extern obj_is_true
 extern posix_path_arg
@@ -65,7 +63,6 @@ extern str_from_cstr_heap
 extern posix_name_object
 extern bytes_concat
 extern bytes_repr
-extern bytes_from_data
 extern sys_close
 extern sys_getdents64
 extern sys_lstat

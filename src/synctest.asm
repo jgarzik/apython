@@ -15,8 +15,6 @@ extern pthread_create
 extern pthread_join
 extern free
 extern sys_write
-extern rt_mutex_lock
-extern rt_mutex_unlock
 extern rt_mutex_lock_p
 extern rt_mutex_unlock_p
 extern rt_mutex_lock2_p

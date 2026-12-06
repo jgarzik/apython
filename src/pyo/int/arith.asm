@@ -33,11 +33,8 @@ extern int_heap_sm2
 extern int_heap_sm3
 extern int_heap_sm4
 extern int_heap_sm5
-extern int_dealloc
 extern int_pos
-extern int_hash_i64
 extern int_cmp_result
-extern val_from_i64
 extern set_exception
 extern exc_ZeroDivisionError_type
 extern exc_ValueError_type
@@ -48,7 +45,6 @@ extern lmb_sub_n
 extern lmb_add_1
 extern lmb_sub_1
 extern lmb_cmp
-extern lmb_mul_1
 extern lmb_mul_basecase
 extern lmb_divrem_1
 extern lmb_mod_1

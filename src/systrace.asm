@@ -53,15 +53,11 @@
 ASM_INIT
 
 extern obj_call_n
-extern builtin_func_type
 extern method_type
 extern obj_decref
 extern none_singleton
-extern bool_true
-extern bool_false
 extern frameobj_for
 extern frameobj_refresh_pos
-extern code_addr2line
 extern opcode_dispatch_table
 extern opcode_dispatch_table_s1
 extern opcode_trace_table

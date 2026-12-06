@@ -20,21 +20,15 @@ extern dict_set_steal_v
 extern dict_set_steal_kv
 extern set_add_steal
 extern get_iterator_opt
-extern raise_unpack_count
-extern eval_dispatch
 extern obj_decref
 extern obj_is_true
 extern raise_exception
 extern exc_TypeError_type
 extern eval_exception_unwind
-extern exc_ValueError_type
 extern int_to_i64
 extern type_type
-extern tuple_new
-extern list_new
 extern list_new_filled
 extern ap_memcpy
-extern list_append
 extern list_append_steal
 extern dict_new
 extern slice_new
@@ -45,8 +39,6 @@ extern list_iter_type
 extern dict_type
 extern list_type
 extern tuple_type
-extern obj_dealloc
-extern opcode_table
 extern opcode_dispatch_table
 
 ;; Stack/frame layout constants for handlers.
@@ -2548,8 +2540,6 @@ END_FUNC op_kw_names
 ;; ============================================================================
 extern set_new
 extern set_add
-extern set_type
-extern frozenset_type
 extern set_reserve
 
 BSE_COUNT   equ 8

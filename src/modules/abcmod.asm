@@ -25,7 +25,6 @@
 extern dict_get_mro
 extern dict_set
 extern dict_new
-extern dict_get
 extern set_new
 extern set_add
 extern set_contains
@@ -34,12 +33,9 @@ extern module_new
 extern builtin_func_new
 extern obj_incref
 extern obj_decref
-extern obj_dealloc
 extern obj_is_true
 extern tuple_new
-extern type_getattr
 extern type_is_subtype
-extern sub_list_for_type
 extern type_check_is_class
 extern value_type
 extern ap_strcmp
@@ -50,7 +46,6 @@ extern bool_true
 extern bool_false
 extern none_singleton
 extern notimpl_singleton
-extern type_type
 
 section .text
 

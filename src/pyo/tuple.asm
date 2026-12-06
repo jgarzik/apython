@@ -7,37 +7,24 @@
 extern exc_TypeError_type
 extern bool_true
 extern bool_false
-extern ap_malloc
 extern gc_alloc
 extern gc_track
 extern gc_track_pooled
 extern gc_dealloc
 extern ap_free
 extern obj_decref
-extern obj_dealloc
 extern obj_hash
-extern int_to_i64
-extern fatal_error
 extern exc_IndexError_type
-extern obj_incref
 extern slice_type
 extern slice_indices
 extern ap_memcpy
 extern type_type
-extern gc_untrack
-extern obj_is_true
-extern int_type
 extern obj_richcompare_bool
-extern obj_as_index
 extern obj_as_index_seq
 extern recursion_limit
 extern exc_RecursionError_type
-extern int_fits_i64
 extern exc_OverflowError_type
 extern exc_MemoryError_type
-extern str_type
-extern bool_type
-extern none_type
 
 ;; ============================================================================
 ;; tuple_new(int64_t size) -> PyTupleObject*

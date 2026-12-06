@@ -30,7 +30,6 @@ extern ap_free
 extern ap_realloc
 extern ap_memcpy
 extern dict_new
-extern dict_set
 extern module_new
 extern obj_decref
 extern str_from_cstr_heap

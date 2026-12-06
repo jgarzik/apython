@@ -54,7 +54,6 @@ extern cg_s_try
 extern cg_s_with
 extern cg_s_functiondef
 extern cg_s_return
-extern comp_error
 extern cg_error
 
 extern comp_empty_string
@@ -62,7 +61,6 @@ extern none_singleton
 extern str_from_cstr_heap
 extern tuple_new
 
-extern exc_SyntaxError_type
 
 ; --- Named frame-layout constants ---
 CST_LINE  equ 32

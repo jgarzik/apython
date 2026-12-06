@@ -48,13 +48,7 @@ extern cg_cmpop
 extern cg_label_bind
 extern cg_label_new
 extern cg_nameop
-extern comp_error
-extern cg_error
 extern comp_error_node
-extern exc_SyntaxError_type
-extern none_singleton
-extern bool_true
-extern bool_false
 extern tuple_new
 
 global cg_s_match

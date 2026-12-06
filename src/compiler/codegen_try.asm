@@ -28,7 +28,6 @@ extern cg_nameop
 extern cg_pop_handler
 extern cg_push_handler
 extern cg_store
-extern comp_error
 extern cg_error
 
 extern buf_push_ptr
@@ -39,7 +38,6 @@ extern ap_free
 extern ap_malloc
 extern ap_memcpy
 
-extern exc_SyntaxError_type
 extern cg_set_loc
 
 ; The finally stack holds AST node indices.  A `with` statement that is open

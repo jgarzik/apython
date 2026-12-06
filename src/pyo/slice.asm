@@ -12,21 +12,15 @@
 %include "object.inc"
 
 extern set_exception
-extern ap_malloc
 extern gc_alloc
 extern gc_track
 extern gc_track_pooled
 extern gc_dealloc
-extern gc_untrack
-extern ap_free
-extern obj_incref
-extern obj_dealloc
 extern obj_decref
 extern str_from_cstr
 extern none_singleton
 extern bool_type
 extern exc_ValueError_type
-extern int_type
 extern type_type
 extern exc_TypeError_type
 extern obj_as_index_clamped_msg

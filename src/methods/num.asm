@@ -17,7 +17,6 @@ extern ap_strcmp
 extern str_from_cstr
 extern str_require_str
 extern obj_decref
-extern obj_dealloc
 extern str_new_heap
 extern tuple_new
 extern obj_call_n
@@ -26,7 +25,6 @@ extern set_exception
 extern exc_TypeError_type
 extern exc_ValueError_type
 extern int_type
-extern bytes_new
 extern bytes_type
 extern bool_false
 extern bool_true
@@ -939,7 +937,6 @@ END_FUNC float_method_conjugate
 ;; 0.5 is (1, 2) -- and anything wider goes through GMP and comes back through
 ;; int_shrink, exactly as every other operator that can overflow does.
 ;; ============================================================================
-extern int_new_compact
 extern int_shrink
 extern __gmpz_set_si
 extern __gmpz_mul_2exp

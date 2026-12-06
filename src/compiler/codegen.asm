@@ -33,15 +33,12 @@ extern cg_e_yieldfrom
 extern cg_e_lambda
 extern cg_e_call
 extern cg_super_attr
-extern comp_intern_cstr
 extern sym_at
-extern sym_str_eq
 extern cg_nameop
 extern comp_error
 
 extern ap_memcmp
 extern none_singleton
-extern tuple_new
 extern exc_SyntaxError_type
 
 ; --- Named frame-layout constants ---

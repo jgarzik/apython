@@ -21,20 +21,16 @@ ASM_INIT
 extern add_method_to_dict_checked
 extern ap_free
 extern ap_malloc
-extern bool_false
-extern bool_true
 extern dict_del_opt
 extern dict_get
 extern dict_new
 extern dict_set
-extern dict_set_str
 extern exc_OverflowError_type
 extern exc_TypeError_type
 extern gc_alloc
 extern gc_dealloc
 extern gc_track
 extern gc_untrack
-extern getset_descr_new
 extern instance_getattr
 extern instance_setattr
 extern int_fits_i64
@@ -45,7 +41,6 @@ extern method_new
 extern none_singleton
 extern obj_as_index
 extern obj_call_n
-extern obj_dealloc
 extern obj_decref
 extern obj_hash
 extern obj_is_true
@@ -53,7 +48,6 @@ extern set_exception
 extern str_from_cstr_heap
 extern str_type
 extern tuple_new
-extern type_is_subtype
 extern type_stamp_methods
 extern type_type
 

@@ -10,7 +10,6 @@ extern dict_set
 extern dict_set_str
 extern ap_malloc
 extern obj_decref
-extern obj_incref
 extern str_from_cstr_heap
 extern float_from_f64
 extern dict_new
@@ -38,8 +37,6 @@ extern mktime
 extern strftime
 extern ap_free
 extern ap_strlen
-extern int_to_i64
-extern obj_dealloc
 extern tuple_new
 
 ;; ============================================================================

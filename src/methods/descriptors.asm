@@ -24,8 +24,6 @@
 %include "value.inc"
 
 extern obj_decref
-extern obj_dealloc
-extern obj_incref
 extern none_singleton
 extern exc_TypeError_type
 extern set_exception
@@ -307,7 +305,6 @@ extern mappingproxy_len
 extern mappingproxy_iter
 extern mappingproxy_nb_or
 extern mappingproxy_nb_ior
-extern dict_type
 extern dict_nb_or
 extern dunder_contains
 extern dunder_ror
@@ -322,7 +319,6 @@ extern set_attribute_error
 extern set_binop_type_error
 extern str_from_cstr_heap
 extern val_from_i64
-extern bool_true
 extern notimpl_singleton
 
 ;; ============================================================================
@@ -909,7 +905,6 @@ END_FUNC bool_dunder_new
 ;; Expose __name__, __qualname__, __objclass__ in dir(getset_descriptor).
 ;; Fails: 0
 ;; ============================================================================
-extern getset_descr_type
 extern getset_descr_getattr
 
 ;; Shared helper: gsd_attr_get(rdi = descr, rsi = attr_name_cstr) -> Value or 0
@@ -1019,7 +1014,6 @@ extern str_from_cstr
 extern builtin_func_getattr
 extern builtin_func_call
 extern classmethod_bind
-extern classmethod_descriptor_type
 extern ap_strcmp
 
 section .rodata

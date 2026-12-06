@@ -12,14 +12,12 @@ extern ap_malloc
 extern gc_alloc
 extern gc_track
 extern gc_dealloc
-extern ap_free
 extern obj_decref
 extern obj_incref
 extern eval_frame
 extern frame_free
 extern none_singleton
 extern str_from_cstr
-extern obj_dealloc
 extern type_type
 extern ap_strcmp
 extern set_exception
@@ -29,7 +27,6 @@ extern exc_ValueError_type
 extern exc_StopIteration_type
 extern exc_RuntimeError_type
 extern exc_GeneratorExit_type
-extern sys_write
 extern exc_StopAsyncIteration_type
 extern method_new
 extern builtin_func_new
@@ -2864,7 +2861,6 @@ END_FUNC gen_get_yieldfrom
 ;; frame is what says so: a generator that has never run and one that has
 ;; returned both have none, and one that is RUNNING has gi_running set.
 ;; ============================================================================
-extern frame_object_started
 DEF_FUNC gen_get_suspended, 16        ; + 0 pushes = 16, 16-aligned
     mov rax, [rdi + PyGenObject.gi_running]
     test rax, rax

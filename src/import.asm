@@ -13,12 +13,8 @@ extern ap_malloc
 extern ap_free
 extern ap_memcpy
 extern ap_strlen
-extern sys_getcwd
-extern ap_strcmp
-extern ap_memcmp
 extern obj_decref
 extern obj_incref
-extern obj_dealloc
 extern str_from_cstr_heap
 extern str_new_heap
 extern str_type
@@ -31,7 +27,6 @@ extern str_intern_cstr
 extern dict_new
 extern list_new
 extern list_append
-extern type_type
 extern module_new
 extern fatal_error
 extern eval_frame
@@ -39,10 +34,6 @@ extern frame_new
 extern frame_free
 extern code_from_path
 extern path_is_source
-extern sys_open
-extern sys_close
-extern sys_read
-extern sys_stat
 
 ; Marshal globals (save/restore across nested loads)
 

@@ -55,18 +55,15 @@ extern bytearray_dunder_contains
 extern bytearray_type
 extern gc_alloc
 extern gc_track
-extern obj_incref
 extern obj_decref
 extern str_intern_cstr
 extern str_type
 extern list_type
 extern tuple_type
 extern dict_new
-extern dict_set
 extern dict_type
 extern none_singleton
 extern builtin_func_new
-extern int_type
 extern set_type
 extern object_type
 extern object_new_fn
@@ -76,14 +73,10 @@ extern bytes_dunder_len
 extern bytes_dunder_repr
 extern bytes_dunder_str
 extern bytes_type
-extern classmethod_type
 extern classmethod_descriptor_type
 extern dict_dunder_iter
 extern dict_dunder_len
-extern float_dunder_repr
-extern float_type
 extern frozenset_type
-extern int_dunder_repr
 extern list_dunder_iter
 extern set_dunder_iter
 extern frozenset_dunder_hash
@@ -159,20 +152,14 @@ extern bytes_method_join
 extern bytes_method_replace
 extern bytes_method_split
 extern bytes_method_startswith
-extern container_dunder_new
 extern list_dunder_new
 extern tuple_dunder_new
 extern dict_dunder_new
 extern set_dunder_new
 extern frozenset_dunder_new
-extern int_dunder_new
 extern str_dunder_new
-extern float_dunder_new
-extern complex_dunder_new
 extern module_dunder_new
 extern memoryview_getattr
-extern property_getattr
-extern descr_func_attr
 extern dict_classmethod_fromkeys
 extern dict_dunder_delitem
 extern dict_dunder_getitem
@@ -187,24 +174,8 @@ extern dict_method_popitem
 extern dict_method_setdefault
 extern dict_method_update
 extern dict_method_values
-extern float_classmethod_fromhex
-extern float_classmethod_getformat
-extern float_method_as_integer_ratio
-extern float_method_conjugate
-extern complex_type
-extern complex_dunder_repr
-extern complex_method_conjugate
-extern complex_method_complex
-extern complex_method_getnewargs
-extern float_method_hex
-extern float_method_is_integer
 extern generic_method_contains
 extern generic_method_hash
-extern int_classmethod_from_bytes
-extern int_method_bit_count
-extern int_method_bit_length
-extern int_method_conjugate
-extern int_method_to_bytes
 extern list_dunder_contains
 extern list_dunder_delitem
 extern list_dunder_getitem
@@ -236,7 +207,6 @@ extern object_method_reduce_ex
 extern object_method_repr
 extern object_method_sizeof
 extern object_method_str
-extern scalar_dunder_new
 extern set_method_add
 extern set_method_clear
 extern set_method_copy
@@ -1292,7 +1262,6 @@ DEF_FUNC methods_init, MI_FRAME
     call dict_new
     mov rbx, rax
 
-    extern module_method_new
     mov rdi, rbx
     lea rsi, [rel module_dunder_new]
     call add_new_staticmethod       ; __new__ takes the class, not an instance
@@ -1505,9 +1474,6 @@ DEF_FUNC methods_init, MI_FRAME
     ADD_FN_N mn___aiter__, async_gen_dunder_aiter, 1, 1
     extern async_gen_dunder_anext
     ADD_FN_N mn___anext__, async_gen_dunder_anext, 1, 1
-    extern async_gen_asend
-    extern async_gen_athrow
-    extern async_gen_aclose
 
     ;; The same five a generator and a coroutine answer, under the names an
     ;; async generator spells them with.  The object IS a PyGenObject, so the

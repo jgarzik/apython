@@ -29,7 +29,6 @@ extern sq_callback_tracebacks
 extern sq_data_error_type
 extern sq_cb_free_if_set
 extern sq_arg_int64_strict
-extern sq_arg_bytes_like
 
 extern exc_fetch
 extern exc_restore
@@ -41,8 +40,6 @@ extern obj_getattr_raw
 extern obj_getattr_opt
 extern obj_is_true
 extern obj_decref
-extern obj_dealloc
-extern obj_incref
 extern str_from_cstr_heap
 extern str_new_heap
 extern bytes_from_data
@@ -54,7 +51,6 @@ extern none_singleton
 extern bool_true
 extern bool_type
 extern int_type
-extern float_type
 extern str_type
 extern bytes_type
 extern bytearray_type

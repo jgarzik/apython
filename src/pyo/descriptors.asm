@@ -6,21 +6,17 @@
 
 %include "macros.inc"
 %include "object.inc"
-extern dict_get_mro
 extern str_type
 extern generic_alias_dealloc
 
 extern descr_alloc
-extern prop_new_of
 extern ap_strcmp
 extern ap_malloc
-extern gc_alloc
 extern gc_track
 extern gc_dealloc
 extern ap_free
 extern obj_incref
 extern obj_decref
-extern obj_dealloc
 extern type_type
 extern set_exception
 extern rbt_typename
@@ -29,7 +25,6 @@ extern exc_TypeError_type
 extern exc_AttributeError_type
 extern obj_call_n
 extern method_new
-extern builtin_func_new
 extern property_getattr
 extern descr_func_attr
 
@@ -1024,8 +1019,6 @@ END_FUNC member_descr_dealloc
 ;; distinct from dict before anything downstream of types.py can import.
 ;; Reads delegate to the wrapped dict; there is no write path.
 ;; ============================================================================
-extern dict_get
-extern str_new_heap
 extern str_from_cstr_heap
 extern obj_repr
 ;; ============================================================================
@@ -1521,9 +1514,6 @@ DEF_FUNC getset_descr_getattr, GDA_FRAME
 END_FUNC getset_descr_getattr
 
 section .bss
-extern bool_false
-extern bool_true
-extern none_type
 extern union_getattr
 extern union_hash
 extern union_repr

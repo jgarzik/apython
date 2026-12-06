@@ -14,7 +14,6 @@
 %include "attach.inc"
 %include "value.inc"
 
-extern sys_fork
 extern sys_execve
 extern sys_exit_now
 extern sys_kill
@@ -30,9 +29,7 @@ extern posix_path_arg
 extern posix_embedded_nul
 extern posix_set_missing
 extern set_oserror
-extern obj_dealloc
 extern none_singleton
-extern list_new
 extern list_append
 extern list_type
 extern dict_type
@@ -1052,8 +1049,6 @@ extern obj_decref
 extern setenv
 extern unsetenv
 extern builtin_func_new
-extern str_from_cstr_heap
-extern dict_set
 
 ;; posix_putenv(rdi = args, rsi = nargs) -> rax = Value (None)
 ;; Fails: 0

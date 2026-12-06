@@ -45,8 +45,6 @@ extern exc_ValueError_type
 extern exc_install
 extern exc_isinstance
 extern exc_new
-extern rt_detach
-extern rt_attach
 extern int_fits_i64
 extern int_is_integer
 extern list_append
@@ -54,15 +52,12 @@ extern list_new
 extern module_new
 extern none_singleton
 extern obj_as_index
-extern obj_dealloc
 extern obj_decref
-extern obj_incref
 extern oserror_new
 extern posix_path_arg
 extern set_exception
 extern set_key_error
 extern str_from_cstr_heap
-extern str_intern_cstr
 extern str_type
 extern tuple_new
 extern type_from_parts

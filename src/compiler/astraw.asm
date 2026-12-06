@@ -45,7 +45,6 @@ extern list_new
 extern list_append
 extern obj_decref
 extern none_singleton
-extern obj_dealloc
 
 ;; How a u32 field is to be read.
 AF_NONE equ 0               ; not a field: emit None

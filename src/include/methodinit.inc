@@ -62,6 +62,7 @@
     lea rdx, [rel %3]
     mov rcx, %4
     mov r8, %5
+    extern add_method_to_dict_checked
     call add_method_to_dict_checked
 %endmacro
 
@@ -71,6 +72,7 @@
     lea rdx, [rel %2]
     mov rcx, %3
     mov r8, %4
+    extern add_method_to_dict_checked
     call add_method_to_dict_checked
 %endmacro
 
@@ -92,6 +94,7 @@
     call add_method_to_dict_checked_kw
 %else
     mov r8, BUILTIN_MAX_KW(%4)
+    extern add_method_to_dict_checked
     call add_method_to_dict_checked
 %endif
 %endmacro

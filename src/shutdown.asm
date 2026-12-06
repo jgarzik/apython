@@ -32,7 +32,6 @@ extern list_new
 extern list_append
 extern gc_collect_gen
 extern obj_decref
-extern obj_dealloc
 extern obj_call_n
 extern traceback_print
 extern fileobj_flush_std

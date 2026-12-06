@@ -19,29 +19,16 @@ extern ast_obj_at
 extern ast_rawname_at
 extern buf_free
 extern buf_init
-extern buf_push_ptr
 extern buf_reserve
 extern comp_msg_start
 extern comp_msg_cstr
-extern comp_error
 extern comp_error_node
 extern comp_intern_cstr
 
-extern dict_get
 extern dict_new
-extern dict_set
 extern obj_decref
-extern obj_dealloc
 
-extern exc_SyntaxError_type
 
-extern sym_is_function_like
-extern sym_analyze
-extern sym_build
-extern sym_finalize
-extern sym_scope_of
-extern sym_flags_of
-extern sym_lp_index
 
 ; --- Named frame-layout constants ---
 SN_PARENT equ 16

@@ -47,7 +47,6 @@ extern int_fits_i64
 
 extern int_type
 extern bool_type
-extern float_type
 extern complex_type
 extern str_type
 extern bytes_type

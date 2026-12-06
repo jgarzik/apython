@@ -16,7 +16,6 @@
 
 ; --- objects and refcounting ---
 extern obj_decref
-extern obj_dealloc
 extern obj_getattr_opt
 extern dunder_name_obj
 
@@ -40,7 +39,6 @@ extern bool_false
 extern exc_RecursionError_type
 extern exc_TypeError_type
 extern obj_richcompare_bool
-extern recursion_limit
 extern set_exception
 
 section .text

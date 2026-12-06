@@ -9,37 +9,23 @@
 
 %include "macros.inc"
 %include "object.inc"
-extern bool_true
-extern type_check_is_class
-extern bool_false
 
 extern type_is_subtype
 extern dict_copy_shallow
 extern dict_type
 extern dict_new
-extern dunder_call_3
-extern dunder_lookup
 extern dict_get
 extern dict_set
 extern dict_get_mro
 extern str_from_cstr_heap
-extern obj_getattr_opt
 extern obj_call_n
 extern tuple_new
 extern obj_incref
 extern obj_decref
-extern bool_type
 extern gc_alloc
 extern gc_track
 extern set_exception
-extern eval_frame
-extern frame_new
-extern ap_malloc
-extern ap_free
-extern ap_memcpy
-extern str_new_heap
 extern str_type
-extern frame_free
 extern instance_dealloc
 extern instance_repr
 extern instance_getattr
@@ -55,7 +41,6 @@ extern tuple_type
 extern bytes_type
 extern ap_strcmp
 extern object_type
-extern obj_dealloc
 
 ; New builtin function implementations (in builtins_extra.asm)
 extern bytearray_type
@@ -67,13 +52,11 @@ extern memoryview_type
 extern exc_TypeError_type
 
 ; --- moved to a sibling file by the split ---
-extern builtins_dict_global
 
 ; --- buildclass_ns.asm: the passes over the new class's namespace ---
 extern type_apply_set_name
 extern type_apply_hash_rule
 extern type_wrap_implicit_classmethods
-extern type_mangle_name
 
 ; Used for the __doc__ default.
 extern none_singleton

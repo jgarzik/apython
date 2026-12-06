@@ -11,8 +11,6 @@
 
 ASM_INIT
 
-extern ap_malloc
-extern ap_free
 extern gc_alloc
 extern gc_track
 extern gc_untrack
@@ -22,7 +20,6 @@ extern obj_incref
 extern obj_as_index
 extern str_from_cstr
 extern ap_strcmp
-extern str_type
 extern type_type
 extern frame_object_type
 extern none_singleton
@@ -31,7 +28,6 @@ extern set_type_error_with_name
 extern exc_AttributeError_type
 extern exc_TypeError_type
 extern exc_ValueError_type
-extern obj_dealloc
 
 section .text
 

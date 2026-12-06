@@ -13,7 +13,6 @@ extern dict_del
 extern dict_get
 extern dict_new
 extern dict_set
-extern obj_dealloc
 extern obj_decref
 extern set_exception
 extern set_new

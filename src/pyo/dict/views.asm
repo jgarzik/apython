@@ -20,7 +20,6 @@
 %include "value.inc"
 %include "opcodes.inc"
 
-extern dict_type
 extern dict_get
 extern dict_contains
 extern dict_iter_type
@@ -33,7 +32,6 @@ extern set_type_call
 extern obj_binary_op
 extern obj_richcompare_bool
 extern obj_decref
-extern obj_dealloc
 extern type_type
 extern obj_incref
 extern get_iterator
@@ -49,11 +47,9 @@ extern tuple_type
 extern str_type
 extern list_new
 extern list_append
-extern list_type
 extern obj_repr
 extern str_from_cstr_heap
 extern ap_malloc
-extern ap_free
 extern ap_memcpy
 
 section .text

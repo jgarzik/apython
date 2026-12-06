@@ -20,7 +20,6 @@ extern _bytes_decode_impl
 extern ap_free
 extern ap_malloc
 extern ap_strcmp
-extern ap_strlen
 extern ast_at
 extern ast_obj_at
 extern builtin_func_new_checked

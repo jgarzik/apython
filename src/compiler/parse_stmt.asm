@@ -17,13 +17,9 @@
 %include "compiler.inc"
 
 extern ast_at
-extern ast_commit
 extern ast_make
-extern ast_set_typeparams
-extern ast_end_at
 extern ast_end_here
 extern ast_mark
-extern ast_obj
 extern ast_obj_at
 extern ast_push
 extern ast_set_ctx
@@ -41,12 +37,7 @@ extern ast_take_typecomment
 extern ast_park_typecomment
 extern ast_claim_typecomment
 extern exc_IndentationError_type
-extern ast_span_at
-extern comp_error
 extern par_dotted_name
-extern buf_free
-extern buf_init
-extern buf_push_u8
 
 extern par_advance
 extern par_expect
@@ -54,22 +45,15 @@ extern par_expr
 extern par_finish_list
 extern par_kind
 extern par_peek
-extern par_peek_next
 extern par_syntax_error
 extern par_looks_like_match
 extern par_soft_keyword_is
 extern ps_match
 extern ps_try
 extern ps_with
-extern in_call_public
 
-extern par_params
-extern par_one_param
-extern par_param_here
 extern ps_def
-extern par_suite_into
 extern ps_async
-extern par_type_params
 extern par_looks_like_type_alias
 extern ps_type_alias
 extern ps_class

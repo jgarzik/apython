@@ -25,7 +25,6 @@ extern ap_memset
 extern str_new_heap
 extern bool_true
 extern bool_false
-extern int_to_i64
 extern set_exception
 extern exc_TypeError_type
 extern str_type

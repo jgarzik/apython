@@ -11,11 +11,9 @@
 
 extern dict_set_str
 extern dict_new
-extern dict_set
 extern module_new
 extern str_from_cstr_heap
 extern obj_decref
-extern obj_dealloc
 
 section .text
 

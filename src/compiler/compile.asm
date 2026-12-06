@@ -27,9 +27,6 @@ extern dict_get
 extern dict_set
 extern set_exception
 extern ap_free
-extern ap_strcmp
-extern obj_as_index
-extern obj_call_n
 extern str_from_cstr_heap
 extern ap_malloc
 extern ap_memcpy
@@ -41,11 +38,8 @@ extern buf_reserve
 extern exc_SyntaxError_type
 extern ast_child
 extern exc_IndentationError_type
-extern exc_TabError_type
-extern tuple_new
 extern obj_decref
 extern comp_audit_compile
-extern obj_dealloc
 
 extern lex_run
 extern sym_build
@@ -58,7 +52,6 @@ extern str_all_name_chars
 extern asm_assemble
 extern ast_obj
 extern ast_at
-extern ast_span_at
 extern comp_attach_location
 extern comp_emit_warnings
 extern comp_error
@@ -2267,13 +2260,9 @@ extern dict_type
 extern eval_frame
 extern frame_free
 extern frame_new
-extern obj_incref
-extern str_type
 extern code_type
-extern bytes_type
 
 extern exc_TypeError_type
-extern exc_ValueError_type
 
 ; --- Named frame-layout constants ---
 EV_ARGS  equ 8

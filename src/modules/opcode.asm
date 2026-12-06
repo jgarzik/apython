@@ -15,7 +15,6 @@ ASM_INIT
 
 extern bool_false
 extern bool_true
-extern builtin_func_new
 extern builtin_func_new_checked
 extern dict_new
 extern dict_set_str

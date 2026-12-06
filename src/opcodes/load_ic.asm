@@ -33,14 +33,12 @@ extern rt_threaded
 extern dict_type
 
 extern opcode_dispatch_table
-extern obj_dealloc
 extern obj_decref
 extern op_load_attr
 extern op_load_global
 extern op_store_attr
 
 extern func_type
-extern frame_new
 extern frame_alloc_inline
 extern frame_free
 extern eval_frame

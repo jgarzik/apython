@@ -19,7 +19,6 @@ extern dict_set
 extern dict_set_str
 extern dict_type
 extern et_element_alloc
-extern et_element_type
 extern et_ensure_children
 extern et_is_element
 extern et_iter_new
@@ -28,16 +27,13 @@ extern exc_ValueError_type
 extern get_iterator
 extern import_module
 extern list_append
-extern list_method_insert
 extern list_new
 extern list_type
 extern math_bind_kw_named
 extern none_singleton
-extern obj_as_index
 extern obj_call_n
 extern obj_decref
 extern obj_getattr_opt
-extern obj_richcompare_bool
 extern set_exception
 extern str_from_cstr_heap
 extern sys_modules_dict

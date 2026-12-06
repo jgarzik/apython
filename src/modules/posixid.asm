@@ -33,15 +33,12 @@ extern tuple_new
 extern str_from_cstr_heap
 extern none_singleton
 extern obj_decref
-extern obj_dealloc
-extern dict_set
 extern dict_new
 extern ap_malloc
 extern ap_free
 extern exc_TypeError_type
 extern exc_ValueError_type
 extern set_exception
-extern builtin_type_new
 extern structseq_new
 extern terminal_size_type
 extern structseq_init_type
@@ -50,8 +47,6 @@ extern structseq_repr
 extern structseq_getattr
 extern type_type
 extern sys_ioctl
-extern sys_getrandom
-extern sys_pipe2
 extern str_type
 extern ap_strcmp
 extern sysconf

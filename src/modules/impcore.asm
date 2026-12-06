@@ -30,7 +30,6 @@ extern obj_decref
 extern str_from_cstr_heap
 extern str_type
 extern code_type
-extern tuple_type
 extern none_singleton
 extern builtin_func_new
 extern dict_set

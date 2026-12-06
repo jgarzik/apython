@@ -63,12 +63,9 @@ extern gc_dealloc
 extern gc_track
 extern gen_iternext
 extern gen_type
-extern list_type
 extern none_singleton
 extern obj_call_n
-extern obj_dealloc
 extern obj_decref
-extern obj_incref
 extern obj_is_true
 extern obj_repr
 extern obj_str

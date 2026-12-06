@@ -21,10 +21,6 @@ CF_S56 equ 56
 CF_S64 equ 64
 
 ; --- runtime / objects ---
-extern ap_free
-extern ap_malloc
-extern ap_memcpy
-extern ap_strcmp
 extern ap_strlen
 extern bool_false
 extern bool_true
@@ -37,7 +33,6 @@ extern exc_Exception_type
 extern exc_OverflowError_type
 extern exc_TypeError_type
 extern exc_ValueError_type
-extern fdopen
 extern fclose
 extern int_fits_i64
 extern int_is_integer
@@ -51,7 +46,6 @@ extern obj_getattr_opt
 extern obj_is_true
 extern set_exception
 extern str_from_cstr_heap
-extern str_new_heap
 extern str_type
 extern structseq_dealloc
 extern structseq_getattr

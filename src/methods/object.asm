@@ -23,8 +23,6 @@ extern obj_decref
 extern obj_repr
 extern obj_str
 extern str_type
-extern dict_set
-extern dict_del
 extern none_singleton
 extern bool_true
 extern bool_false
@@ -35,7 +33,6 @@ extern obj_is_true
 extern notimpl_singleton
 extern dict_type
 extern list_type
-extern obj_dealloc
 extern tuple_type
 
 ; Set entry layout constants (must match set.asm)
@@ -2518,7 +2515,6 @@ END_FUNC object_method_hash
 ;; into unbounded recursion.  `dict.__setitem__` means dict's, exactly as it
 ;; does in CPython, where it is a slot wrapper bound to dict.
 ;; ============================================================================
-extern dict_subscript
 
 
 

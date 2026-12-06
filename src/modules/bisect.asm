@@ -12,7 +12,6 @@
 
 ASM_INIT
 
-extern builtin_func_new
 extern builtin_len
 extern dict_new
 extern dict_set_str

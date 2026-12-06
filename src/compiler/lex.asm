@@ -24,7 +24,6 @@ extern buf_reserve
 extern comp_msg_start
 extern comp_msg_utf8
 extern comp_msg_ucode
-extern comp_msg_hex2
 extern uflags_of
 extern comp_msg_cstr
 extern comp_msg_i64

@@ -30,23 +30,15 @@
 %include "value.inc"
 %include "opcodes.inc"
 
-extern dict_get
 extern sys_write
 extern sys_open
 extern sys_read
 extern sys_close
-extern obj_str
 extern str_type
-extern ap_strcmp
-extern tuple_type
 extern obj_decref
 extern none_singleton
-extern exc_SyntaxError_type
-extern exc_isinstance
 extern ap_memcpy
-extern obj_dealloc
 extern traceback_type
-extern ap_malloc
 extern gc_alloc
 extern gc_track
 extern frameobj_for

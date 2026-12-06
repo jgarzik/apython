@@ -21,7 +21,6 @@ extern obj_incref
 extern obj_hash
 extern object_hash
 extern obj_decref
-extern obj_dealloc
 extern obj_repr
 extern obj_repr_address
 extern rbt_append_cstr

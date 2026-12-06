@@ -630,7 +630,6 @@ UES_FRAME   equ 72          ; + 1 push = 80, 16-aligned
 extern rbt_append_cstr
 extern msg_append_hex2
 extern msg_append_escaped_cp
-extern str_cp_at
 global unicode_error_str
 DEF_FUNC unicode_error_str, UES_FRAME
     push rbx

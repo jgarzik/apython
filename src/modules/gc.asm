@@ -21,7 +21,6 @@
 
 extern dict_set_str
 extern dict_new
-extern dict_set
 extern obj_decref
 extern str_from_cstr_heap
 extern builtin_func_new
@@ -48,8 +47,6 @@ extern dict_type
 extern set_type
 extern frozenset_type
 extern list_append
-extern obj_incref
-extern obj_dealloc
 extern gc_get_gen0_count
 extern gc_gen1_collections
 extern gc_gen2_collections

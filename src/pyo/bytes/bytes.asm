@@ -5,42 +5,25 @@
 %include "object.inc"
 
 extern str_new_heap
-extern exc_UnicodeDecodeError_type
 extern exc_new
-extern exc_setattr
 extern tuple_type
 extern tuple_new
-extern bytes_method_hex
 extern str_from_cstr_heap
-extern list_append
-extern list_new
-extern int_is_integer
-extern int_unwrap
 extern type_is_subtype
-extern hash_not_implemented
-extern ap_memcmp
-extern ap_memmove
 extern exc_MemoryError_type
 extern int_fits_i64
-extern exc_BufferError_type
 extern set_exception
 extern ap_realloc
 extern ap_malloc
 extern ap_free
 extern gc_alloc
 extern gc_track
-extern str_from_cstr
-extern str_new
 extern ap_memcpy
 extern type_type
-extern obj_incref
 extern obj_decref
-extern none_singleton
-extern obj_dealloc
 extern exc_IndexError_type
 extern exc_TypeError_type
 extern exc_ValueError_type
-extern exc_NotImplementedError_type
 extern int_type
 extern PyObject_CheckBuffer
 extern PyObject_GetBuffer
@@ -1574,7 +1557,6 @@ DEF_FUNC bytes_mod, BM_FRAME
     mov rbx, rax               ; rbx = temp str
 
     ; Call str_mod(temp_str, args)
-    extern str_mod
     mov rdi, rbx               ; temp str
     mov rsi, [rbp-BM_ARGS]    ; args, a Value -- str_mod is a slot and unpacks
     mov edx, 1                 ; and this one is a BYTES format
@@ -2290,9 +2272,6 @@ DEF_FUNC byteslike_source, BLS_FRAME
     jmp .bls_fail
 
 .bls_not_index:
-extern codec_error_id
-extern exc_LookupError_type
-extern str_set_length
     lea rcx, [rel str_type]
     cmp rax, rcx
     je .bls_need_encoding

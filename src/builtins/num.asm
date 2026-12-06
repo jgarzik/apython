@@ -19,22 +19,16 @@ extern int_to_i64
 extern obj_as_index
 extern int_base_str
 extern int_is_integer
-extern __gmpz_fits_slong_p
 extern int_neg
-extern int_from_cstr_base
 extern float_from_f64
 extern float_int
 extern ap_malloc
 extern ap_free
-extern ap_memcpy
-extern strlen
 extern str_new
 extern str_from_cstr
 extern str_from_cstr_heap
-extern obj_repr
 extern obj_decref
 extern set_exception
-extern exc_new
 
 extern int_type
 extern float_type
@@ -43,11 +37,9 @@ extern builtin_float
 extern str_type
 extern bool_type
 extern bool_true
-extern bool_false
 
 extern exc_TypeError_type
 extern exc_ValueError_type
-extern dunder_lookup
 extern builtin_int_fn
 extern ap_strcmp
 
@@ -1075,15 +1067,10 @@ extern __gmpz_ui_pow_ui
 extern __gmpz_tdiv_qr
 extern __gmpz_mul
 extern __gmpz_add
-extern __gmpz_sub
-extern __gmpz_cmp
 extern __gmpz_cmpabs
 extern __gmpz_mul_2exp
 extern __gmpz_cmp_si
 extern __gmpz_set
-extern __gmpz_powm
-extern __gmpz_invert
-extern __gmpz_neg
 extern __gmpz_clear
 extern __gmpz_tdiv_q_ui
 
@@ -1999,7 +1986,6 @@ BCC_EXC   equ 24
 BCC_DUN   equ 32            ; whether __complex__ may be tried
 BCC_FRAME equ 32            ; + 0 pushes = 32
 
-extern obj_dealloc
 
 DEF_FUNC_LOCAL bcx_coerce, BCC_FRAME
     mov [rbp - BCC_OUT], rsi

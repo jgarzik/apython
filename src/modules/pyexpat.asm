@@ -36,12 +36,9 @@ ASM_INIT
 
 extern dict_set_str
 extern dict_new
-extern dict_set
 extern module_new
 extern str_from_cstr_heap
-extern str_new_heap
 extern obj_decref
-extern obj_dealloc
 extern obj_incref
 extern builtin_func_new
 extern ap_malloc

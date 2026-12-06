@@ -14,7 +14,6 @@ ASM_INIT
 
 extern dict_set_str
 extern str_from_cstr_heap
-extern str_new_heap
 extern str_type
 extern bytes_type
 extern bytes_from_data

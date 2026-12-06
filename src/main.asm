@@ -20,7 +20,6 @@ extern methods_init
 extern import_init
 extern sys_path_add_script_dir
 extern dict_new
-extern dict_set
 extern frame_new
 extern frame_free
 extern frame_pool_drain
@@ -1786,7 +1785,6 @@ MSO_CUR   equ 32
 MSO_KEY   equ 40
 MSO_FRAME equ 48
 DEF_FUNC main_sys_options, MSO_FRAME
-    extern dict_get
     extern str_new_heap
     mov rax, [rel sys_module_obj]
     mov rax, [rax + PyModuleObject.mod_dict]

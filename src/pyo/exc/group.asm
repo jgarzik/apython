@@ -30,7 +30,6 @@ extern exc_metatype
 extern exc_repr
 extern exc_setattr
 extern exc_AttributeError_type
-extern exc_str
 extern exc_TypeError_type
 extern exc_ValueError_type
 extern list_append
@@ -38,7 +37,6 @@ extern list_new
 extern list_type
 extern none_singleton
 extern obj_decref
-extern obj_dealloc
 extern obj_incref
 extern set_exception
 extern tuple_new

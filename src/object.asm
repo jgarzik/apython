@@ -6,10 +6,8 @@
 %include "object.inc"
 
 extern dict_get_mro
-extern ap_malloc
 extern ap_free
 extern str_from_cstr
-extern dict_get
 extern dict_new
 extern ap_strcmp
 extern none_singleton
@@ -21,8 +19,6 @@ extern int_type
 extern int_to_i64
 extern float_type
 extern float_repr
-extern none_repr
-extern bool_repr
 extern type_getattr
 extern type_setattr
 extern type_call

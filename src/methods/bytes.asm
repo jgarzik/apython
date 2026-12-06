@@ -18,15 +18,7 @@ extern bytes_like_ptr_len
 extern int_is_integer
 extern obj_as_index
 extern obj_as_index_clamped
-extern bytearray_data
-extern bytearray_new
-extern bytearray_tp_iter
-extern bytearray_subscript
-extern bytearray_ass_subscript
-extern bytearray_contains
-extern exc_MemoryError_type
 extern none_singleton
-extern _bytes_decode_impl
 extern ap_malloc
 extern ap_free
 extern ap_realloc

@@ -31,13 +31,11 @@ extern obj_as_index
 extern int_is_integer
 extern str_type
 extern list_new
-extern list_append
 extern tuple_new
 extern dict_new
 extern none_singleton
 extern bool_true
 extern bool_false
-extern int_to_i64
 extern set_exception
 extern rbt_append_cstr
 extern str_byte_to_cp
@@ -953,9 +951,7 @@ extern bytearray_type
 extern bytes_type
 extern list_type
 extern tuple_type
-extern type_is_subtype
 extern dunder_call_2
-extern obj_dealloc
 extern set_type_error_with_name
 
 DEF_FUNC str_method_translate, TRN_FRAME

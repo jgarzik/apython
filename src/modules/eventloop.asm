@@ -30,7 +30,6 @@ extern gc_dealloc
 extern ap_free
 extern obj_incref
 extern obj_decref
-extern obj_dealloc
 extern gen_send
 extern gen_throw
 extern none_singleton

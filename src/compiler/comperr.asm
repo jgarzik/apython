@@ -35,8 +35,6 @@ extern none_singleton
 extern rbt_append_cstr
 extern msg_append_i64
 extern type_is_subtype
-extern obj_incref
-extern obj_dealloc
 extern import_module
 extern comp_set_pending
 

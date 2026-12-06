@@ -75,22 +75,14 @@ extern ap_memcpy
 extern ap_strcmp
 extern bool_true
 extern bool_false
-extern int_to_i64
-extern int_unwrap
-extern int_is_integer
-extern fatal_error
 extern exc_IndexError_type
 extern exc_TypeError_type
-extern int_type
-extern obj_as_index
 extern obj_as_index_seq
-extern int_fits_i64
 extern exc_OverflowError_type
 extern exc_MemoryError_type
 extern slice_type
 extern slice_indices
 extern type_type
-extern obj_dealloc
 ; the `%` operator, now pyo/str_mod.asm
 extern str_mod
 
@@ -3142,7 +3134,6 @@ END_FUNC str_getslice
 ;; ============================================================================
 
 extern obj_decref
-extern obj_incref
 extern iter_self
 
 ;; str_tp_iter(PyStrObject *self) -> PyStrIterObject*

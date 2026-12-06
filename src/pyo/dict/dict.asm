@@ -5,10 +5,7 @@
 %include "macros.inc"
 %include "object.inc"
 
-extern ap_memcpy
 extern obj_richcompare_bool
-extern bool_true
-extern bool_false
 extern ap_malloc
 extern gc_alloc
 extern iter_traverse_one
@@ -19,9 +16,7 @@ extern ap_free
 extern ap_memcmp
 extern obj_hash
 extern obj_decref
-extern obj_dealloc
 extern str_type
-extern fatal_error
 extern obj_incref
 extern type_type
 extern tuple_type

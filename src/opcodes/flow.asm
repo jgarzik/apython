@@ -21,7 +21,6 @@
 section .text
 
 extern get_iterator_opt
-extern eval_dispatch
 extern eval_return
 extern obj_is_true
 extern bool_true
@@ -35,8 +34,6 @@ extern raise_exception
 extern exc_TypeError_type
 extern eval_exception_unwind
 extern obj_decref
-extern obj_dealloc
-extern opcode_table
 extern opcode_dispatch_table
 
 ;; Stack layout constants for binary_op / compare_op generic paths.

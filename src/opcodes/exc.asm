@@ -20,7 +20,6 @@
 %include "object.inc"
 %include "opcodes.inc"
 
-extern opcode_table
 extern opcode_dispatch_table
 
 
@@ -36,15 +35,12 @@ extern exc_ExceptionGroup_type
 
 extern exc_isinstance
 
-extern exc_new
 
-extern exc_set_context
 
 extern exc_TypeError_type
 
 extern none_singleton
 
-extern obj_dealloc
 
 extern obj_decref
 

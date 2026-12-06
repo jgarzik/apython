@@ -8,7 +8,6 @@
 
 ; --- objects ---
 extern obj_decref
-extern obj_dealloc
 extern int_to_i64
 extern int_is_integer
 extern str_from_cstr_heap

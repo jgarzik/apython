@@ -24,44 +24,28 @@ extern dict_get
 extern dict_set
 extern set_exception
 extern type_is_subtype
-extern rbt_append_cstr
 extern exc_repr
 extern exc_str
 extern traceback_type
-extern ap_memcpy
-extern oserror_str
-extern oserror_new
-extern oserror_build
 extern type_number_methods
 
-extern ap_malloc
 extern gc_alloc
 extern gc_track
 extern gc_dealloc
-extern ap_free
-extern str_from_cstr
 extern str_from_cstr_heap
 extern obj_decref
-extern obj_dealloc
 extern obj_incref
 extern str_type
 extern type_getattr
 extern type_repr
 extern type_type
-extern str_new_heap
 extern none_singleton
-extern int_is_integer
-extern int_to_i64
-extern int_type
-extern obj_repr
-extern obj_str
 extern tuple_new
 extern tuple_type
 extern ap_strcmp
 extern dict_new
 extern eg_dealloc
 extern exc_BaseExceptionGroup_type
-extern exc_ExceptionGroup_type
 
 ;; ============================================================================
 ;; exc_new(PyTypeObject *type, PyObject *msg_str, int msg_tag) -> PyExceptionObject*
@@ -2262,7 +2246,6 @@ DEF_FUNC exc_install_methods, EIM_FRAME
     mov rbx, rax
     mov [rel exc_BaseException_type + PyTypeObject.tp_dict], rbx
 
-    extern builtin_func_new
     EXC_ADD_METHOD_KW exc_method_init, "__init__"
     EXC_ADD_METHOD exc_method_with_traceback, "with_traceback"
     EXC_ADD_METHOD exc_method_add_note, "add_note"

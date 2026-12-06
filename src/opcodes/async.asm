@@ -21,7 +21,6 @@
 
 section .text
 
-extern eval_dispatch
 extern obj_decref
 extern gen_type
 extern coro_type
@@ -35,16 +34,11 @@ extern exc_StopIteration_type
 extern exc_isinstance
 extern exc_new
 extern none_singleton
-extern str_from_cstr_heap
-extern dict_get
-extern method_new
 extern async_gen_type
 extern dunder_call_1
 extern dunder_aiter
 extern dunder_anext
 extern eval_exception_unwind
-extern obj_dealloc
-extern opcode_table
 extern opcode_dispatch_table
 
 ;; ============================================================================

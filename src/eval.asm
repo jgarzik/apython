@@ -216,31 +216,19 @@ extern op_binary_op_add_int_store_fast_s1
 extern op_binary_op_subtract_int_store_fast_s1
 
 ; External error handler
-extern error_unimplemented_opcode
 
 ; Exception infrastructure
 extern exc_table_find_handler
-extern exc_isinstance
-extern exc_new
 extern exc_from_cstr
 extern exc_set_context
 extern obj_decref
-extern obj_incref
-extern obj_dealloc
 extern sys_write
 extern sys_exit
 extern str_type
-extern none_singleton
 
 ; Exception type singletons (for raising)
-extern exc_TypeError_type
-extern exc_ExceptionGroup_type
 
 ; ExceptionGroup support
-extern eg_is_base_exception_group
-extern eg_new
-extern eg_split
-extern tuple_new
 
 ; eval_frame(PyFrame *frame) -> PyObject*
 ; Main entry point: sets up registers from the frame and enters the dispatch loop.

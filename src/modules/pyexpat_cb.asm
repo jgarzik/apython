@@ -48,8 +48,6 @@ extern dict_set
 extern dict_set_str
 extern obj_call_n
 extern obj_decref
-extern obj_dealloc
-extern obj_incref
 extern str_from_cstr_heap
 extern str_new_heap
 extern dict_new
@@ -65,22 +63,8 @@ extern ap_memcpy
 
 extern XML_StopParser
 extern XML_FreeContentModel
-extern XML_SetCharacterDataHandler
 extern px_installers
 extern XML_GetSpecifiedAttributeCount
-extern XML_SetProcessingInstructionHandler
-extern XML_SetCommentHandler
-extern XML_SetStartCdataSectionHandler
-extern XML_SetEndCdataSectionHandler
-extern XML_SetUnparsedEntityDeclHandler
-extern XML_SetNotationDeclHandler
-extern XML_SetStartNamespaceDeclHandler
-extern XML_SetEndNamespaceDeclHandler
-extern XML_SetStartDoctypeDeclHandler
-extern XML_SetEndDoctypeDeclHandler
-extern XML_SetXmlDeclHandler
-extern XML_SetAttlistDeclHandler
-extern XML_SetSkippedEntityHandler
 extern list_new_filled
 
 section .text

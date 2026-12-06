@@ -22,7 +22,6 @@ extern obj_is_true
 extern none_singleton
 extern set_oserror
 extern set_exception
-extern set_type_error_counted
 extern exc_TypeError_type
 extern exc_ValueError_type
 extern ap_strcmp

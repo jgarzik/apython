@@ -31,7 +31,6 @@ ASM_INIT
 
 extern none_singleton
 extern dict_new
-extern dict_set
 extern module_new
 extern str_from_cstr_heap
 extern obj_decref

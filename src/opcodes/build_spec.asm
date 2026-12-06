@@ -30,15 +30,12 @@
 %include "opcodes.inc"
 
 extern opcode_dispatch_table
-extern obj_dealloc
 extern obj_decref
 extern list_iter_type
 extern range_iter_type
 extern list_type
 extern tuple_type
 extern op_for_iter
-extern op_binary_subscr
-extern op_store_subscr
 extern op_unpack_sequence
 
 section .text

@@ -4,20 +4,13 @@
 %include "macros.inc"
 %include "object.inc"
 extern type_number_methods
-extern type_refresh_attr_flags
 
-extern gc_alloc
-extern gc_track
 extern gc_dealloc
 extern ap_free
 extern obj_decref
-extern obj_dealloc
 extern set_exception
 extern none_singleton
-extern obj_incref
-extern dict_new
 extern dict_get_mro
-extern str_from_cstr
 extern str_from_cstr_heap
 extern type_getattr
 extern type_getattr_meta
@@ -25,30 +18,21 @@ extern type_lookup_cached
 extern dunder_name_obj
 extern ap_strcmp
 extern type_repr
-extern exc_AttributeError_type
 extern exc_TypeError_type
 extern func_type
 extern type_type
-extern sub_list_for_type
-extern object_method_getattribute
 extern dunder_get
 extern dunder_call_3
 extern dunder_lookup
-extern dunder_call_2
-extern builtin_func_type
-extern dict_type
 extern tuple_type
 extern int_type
 extern str_type
-extern staticmethod_type
 extern method_new
 extern instance_new
 extern int_sub_new
 extern str_sub_new
 extern tuple_sub_fill
 extern builtin_sub_init_base
-extern classmethod_type
-extern property_type
 
 
 ;; ============================================================================

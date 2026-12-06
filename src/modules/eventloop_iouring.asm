@@ -18,7 +18,6 @@ extern ready_enqueue
 extern obj_incref
 extern obj_decref
 extern task_set_send_value
-extern ap_malloc
 extern none_singleton
 
 ; mmap constants

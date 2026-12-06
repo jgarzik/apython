@@ -9,30 +9,23 @@
 %include "compiler.inc"
 
 extern ast_at
-extern ast_commit
 extern ast_make
 extern ast_set_typeparams
 extern ast_end_at
 extern ast_end_here
 extern ast_mark
-extern ast_obj
 extern ast_obj_at
 extern ast_push
-extern ast_set_ctx
 extern ast_take_typecomment
 extern ast_park_typecomment
 extern ast_claim_typecomment
-extern ast_span_at
 extern ast_child
 
 extern comp_msg_start
 extern comp_msg_cstr
-extern comp_msg_i64
 extern comp_error
-extern comp_error_node
 extern comp_error_span
 extern exc_SyntaxError_type
-extern exc_IndentationError_type
 extern ap_strcmp
 
 extern par_advance
@@ -43,12 +36,9 @@ extern par_kind
 extern par_peek
 extern par_peek_next
 extern par_syntax_error
-extern par_soft_keyword_is
 extern par_name_obj
-extern par_suite
 extern par_statement
 extern par_statement_any
-extern par_exprlist_stmt
 extern par_simple_stmts
 extern psu_no_block
 extern ps_for

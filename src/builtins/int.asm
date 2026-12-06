@@ -17,24 +17,14 @@
 %include "object.inc"
 %include "opcodes.inc"
 
-extern obj_incref
 extern obj_decref
-extern obj_dealloc
 extern obj_repr
-extern obj_as_index
 extern int_to_i64
-extern int_base_str
-extern int_is_integer
-extern int_neg
 extern int_from_cstr_base
-extern float_from_f64
 extern float_int
 extern ap_malloc
 extern ap_free
 extern ap_memcpy
-extern ap_strcmp
-extern str_new
-extern str_from_cstr
 extern str_from_cstr_heap
 extern set_exception
 extern set_type_error_with_name

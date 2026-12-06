@@ -7,35 +7,27 @@
 extern dict_get_str
 extern dict_set
 extern dict_set_str
-extern ap_malloc
 extern ap_strlen
 extern obj_decref
 extern obj_incref
-extern obj_dealloc
 extern ap_strcmp
 extern str_from_cstr_heap
 extern str_new
 extern str_type
-extern int_type
-extern bool_type
 extern int_to_i64
 extern none_singleton
 extern bool_true
 extern bool_false
 extern dict_new
 extern str_intern
-extern dict_get
 extern list_new
 extern list_append
 extern tuple_new
-extern type_type
 extern module_new
 extern obj_call_n
-extern obj_getattr_opt
 extern dunder_call_1
 extern fileobj_new
 extern builtin_func_new
-extern fatal_error
 extern set_exception
 
 ;; SYS_ADD_FUNC impl, name -- the module dict is in r15 here, not r12, so

@@ -12,13 +12,10 @@ extern builtin_func_type
 extern dict_get
 extern dict_set
 extern dict_set_str
-extern ap_malloc
 extern gc_alloc
 extern gc_track
 extern gc_dealloc
-extern ap_free
 extern obj_decref
-extern obj_dealloc
 extern set_exception
 extern exc_TypeError_type
 extern obj_incref

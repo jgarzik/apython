@@ -26,7 +26,6 @@ extern exc_metatype
 extern frame_free
 extern frame_new
 extern func_type
-extern obj_dealloc
 extern obj_decref
 extern obj_getattr_opt
 extern obj_incref

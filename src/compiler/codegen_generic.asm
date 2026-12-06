@@ -18,36 +18,22 @@ extern ast_at
 extern ast_child
 extern ast_obj
 extern ast_obj_at
-extern cg_body
-extern cg_call_args_only
 extern cg_cell_prologue
 extern cg_class_value
 extern cg_closure_tuple
 extern cg_const
 extern cg_emit
-extern cg_error
 extern cg_expr
 extern cg_function
 extern cg_name
 extern cg_nameop
-extern cg_set_loc
 extern cg_unit_free
 extern cg_unit_init
-extern cg_unwind_finallys
-extern comp_error
 extern comp_intern_cstr
-extern comp_keep
-extern exc_SyntaxError_type
 extern obj_decref
 extern obj_incref
 extern str_from_cstr_heap
-extern str_type
-extern sym_at
 extern sym_finalize
-extern sym_flags_of
-extern sym_is_function_like
-extern sym_lp_index
-extern sym_scope_of
 
 ASM_INIT
 section .text

@@ -28,7 +28,6 @@ extern sre_charset
 extern sre_at
 extern sre_ascii_tolower
 extern sre_unicode_tolower
-extern sre_uni_isword
 
 
 

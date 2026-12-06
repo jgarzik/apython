@@ -13,7 +13,6 @@
 extern dict_set
 extern ap_malloc
 extern ap_free
-extern obj_dealloc
 extern obj_decref
 
 ; The pool's constants live in object.inc, beside PyFrame: the specialized

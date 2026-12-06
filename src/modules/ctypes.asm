@@ -43,9 +43,7 @@ extern dict_new
 extern module_new
 extern str_from_cstr_heap
 extern obj_decref
-extern obj_dealloc
 extern builtin_func_new
-extern dict_set
 extern bytes_from_data
 extern bytes_type
 extern bytearray_type

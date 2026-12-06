@@ -24,8 +24,6 @@
 extern ap_malloc
 extern ap_free
 extern obj_decref
-extern obj_incref
-extern obj_dealloc
 extern none_singleton
 extern type_type
 extern set_exception
@@ -39,13 +37,9 @@ extern exc_StopAsyncIteration_type
 extern builtin_func_new
 extern type_is_subtype
 extern type_is_exc_subclass
-extern user_type_metatype
-extern exc_metatype
 extern deprecation_warn
 extern type_call
 extern gen_throw
-extern gen_close
-extern gen_send
 extern async_gen_type
 extern async_gen_wrapped_type
 extern async_gen_asend_type
@@ -2190,7 +2184,6 @@ DEF_FUNC aa_method_throw, 56
     test rdi, rdi
     jz .aamt_bad_exc
     mov rax, [rdi + PyObject.ob_type]
-    extern exc_type_is_base
     test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_METATYPE
     jz .aamt_inst
     ; Instantiate type

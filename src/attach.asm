@@ -34,7 +34,6 @@ extern sigemptyset
 extern pthread_sigmask
 extern thread_running_reset
 extern signal_run_pending
-extern fatal_error
 extern rt_threaded
 extern rt_mutex_lock
 extern rt_mutex_unlock

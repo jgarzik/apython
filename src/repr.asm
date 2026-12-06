@@ -17,11 +17,9 @@ SET_ENTRY_KEY     equ 8
 extern ap_malloc
 extern ap_free
 extern ap_realloc
-extern obj_dealloc
 extern obj_repr
 extern obj_decref
 extern str_from_cstr_heap
-extern str_type
 
 ; Recursion detection for container repr: the objects currently being repr'd,
 ; so that a container holding itself prints "..." instead of recursing.

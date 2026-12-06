@@ -23,20 +23,16 @@ section .text
 
 extern str_type
 extern int_is_integer
-extern eval_dispatch
 extern obj_is_true
 extern bool_true
 extern bool_false
 extern int_type
 extern float_type
-extern bool_type
 extern float_number_methods
 extern raise_exception
 extern exc_TypeError_type
 extern obj_decref
 extern none_singleton
-extern obj_dealloc
-extern opcode_table
 extern opcode_dispatch_table
 
 ;; Stack layout constants for binary_op / compare_op generic paths.
@@ -125,7 +121,6 @@ CO_SIZE  equ 32
 ;; Stack layout constants for op_match_keys (DEF_FUNC, 32 bytes).
 
 ; --- moved to a sibling file by the split ---
-extern op_send
 
 section .text
 

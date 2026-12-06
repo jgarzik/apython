@@ -18,7 +18,6 @@
 %include "opcodes.inc"
 %include "compiler.inc"
 
-extern ast_commit
 extern ast_make
 extern ast_mark
 extern ast_obj
@@ -26,7 +25,6 @@ extern ast_push
 extern buf_free
 extern buf_init
 extern buf_push_u8
-extern comp_error
 extern comp_intern
 extern comp_lex_span
 

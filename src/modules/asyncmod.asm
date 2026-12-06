@@ -25,10 +25,8 @@ extern gc_dealloc
 extern ap_free
 extern obj_decref
 extern obj_incref
-extern obj_dealloc
 extern str_from_cstr_heap
 extern dict_new
-extern dict_set
 extern module_new
 extern builtin_func_new
 extern none_singleton

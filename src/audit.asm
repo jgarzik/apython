@@ -13,11 +13,9 @@ extern ap_realloc
 extern ap_free
 extern ap_memcpy
 extern ap_strlen
-extern ap_strcmp
 extern getenv
 extern obj_decref
 extern obj_incref
-extern obj_dealloc
 extern obj_call_n
 extern obj_getattr_opt
 extern obj_is_true
@@ -32,8 +30,6 @@ extern set_reserve
 extern set_add
 extern frozenset_type
 extern none_singleton
-extern bool_true
-extern bool_false
 extern set_exception
 extern exc_TypeError_type
 extern exc_Exception_type

@@ -9,7 +9,6 @@
 %include "object.inc"
 %include "value.inc"
 
-extern array_type
 extern array_find_code
 extern array_new_empty
 extern array_reserve
@@ -26,7 +25,6 @@ extern ap_free
 extern ap_memcpy
 extern ap_memmove
 extern obj_decref
-extern obj_incref
 extern obj_as_index
 extern obj_as_slice_index
 extern obj_richcompare_bool

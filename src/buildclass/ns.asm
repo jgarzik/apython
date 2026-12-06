@@ -14,7 +14,6 @@ extern ap_malloc
 extern ap_memcpy
 extern ap_strcmp
 extern dunder_call_3
-extern obj_dealloc
 extern obj_decref
 extern str_new_heap
 extern str_type

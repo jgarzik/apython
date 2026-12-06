@@ -9,8 +9,6 @@
 %include "object.inc"
 
 extern str_from_cstr
-extern __gmpz_init
-extern __gmpz_set_si
 extern int_add
 extern int_sub
 extern int_mul

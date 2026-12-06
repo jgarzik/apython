@@ -8,7 +8,6 @@
 extern ap_malloc
 extern ap_free
 extern obj_decref
-extern obj_dealloc
 extern str_from_cstr
 extern str_from_cstr_heap
 extern str_type

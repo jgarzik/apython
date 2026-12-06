@@ -6,7 +6,6 @@
 %include "opcodes.inc"
 extern set_exception
 extern none_singleton
-extern obj_dealloc
 global range_new_v
 extern obj_richcompare_bool
 
@@ -14,7 +13,6 @@ extern ap_malloc
 extern gc_alloc
 extern ap_free
 extern obj_decref
-extern fatal_error
 extern list_type
 extern tuple_type
 extern type_type

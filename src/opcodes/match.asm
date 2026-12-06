@@ -24,8 +24,6 @@ section .text
 extern dict_get_mro
 extern dict_get
 extern dict_set
-extern eval_dispatch
-extern fatal_error
 extern async_gen_wrap_value
 extern none_singleton
 extern bool_true
@@ -42,8 +40,6 @@ extern obj_decref
 extern prep_reraise_star
 extern tuple_new
 extern list_type
-extern obj_dealloc
-extern opcode_table
 extern opcode_dispatch_table
 
 ;; Stack layout constants for binary_op / compare_op generic paths.
@@ -63,7 +59,6 @@ MK_I       equ 40           ; loop index (in frame; 40 is the 16-byte aligned si
 MK_FRAME   equ 40
 
 ; --- moved to a sibling file by the split ---
-extern op_send
 
 section .text
 

@@ -17,14 +17,12 @@ extern tstate_main_ptr
 extern tstate_list_head
 extern tstate_list_lock
 extern tstate_install
-extern tstate_link
 extern tstate_unlink
 extern malloc
 extern realloc
 extern aligned_alloc
 extern free
 extern pthread_self
-extern pthread_key_create
 extern pthread_getspecific
 extern pthread_setspecific
 extern pause

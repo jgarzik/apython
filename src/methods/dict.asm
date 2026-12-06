@@ -25,11 +25,9 @@ extern none_singleton
 extern set_exception
 extern set_key_error
 extern exc_TypeError_type
-extern exc_ValueError_type
 extern exc_KeyError_type
 extern tuple_type_call
 extern dict_type
-extern obj_dealloc
 extern ap_malloc
 extern ap_memcpy
 extern dict_release_tables
