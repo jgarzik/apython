@@ -577,6 +577,7 @@ END_FUNC set_update_one
 ; half of it: __eq__ may also have RESIZED the set, which frees the array.
 SMI_KEY   equ 8
 SMI_IDX   equ 16
+SMI_HASH  equ 24
 SMI_FRAME equ 24            ; + 5 pushes = 64, 16-aligned
 DEF_FUNC_LOCAL set_binop_intersection, SMI_FRAME
     push rbx
@@ -633,13 +634,15 @@ DEF_FUNC_LOCAL set_binop_intersection, SMI_FRAME
     mov rsi, [rdx + rax*8 + SET_ENTRY_KEY]
     test rsi, rsi                        ; occupied?
     jz .smi_unlock_next
+    mov rdx, [rdx + rax*8 + SET_ENTRY_HASH]
+    mov [rbp - SMI_HASH], rdx
     dec r14
 
     INCREF_V rsi, rax                    ; pin under OBJ_LOCK
     OBJ_UNLOCK r12
     mov [rbp - SMI_KEY], rsi
     mov rdi, r13            ; the side being probed
-    call set_contains
+    call set_contains_prehashed
     ERR_M1 .smi_fail_key
     mov rsi, [rbp - SMI_KEY]
     test eax, eax
@@ -647,7 +650,8 @@ DEF_FUNC_LOCAL set_binop_intersection, SMI_FRAME
 
     ; In both — add to result
     mov rdi, rbx
-    call set_add
+    mov rdx, [rbp - SMI_HASH]
+    call set_add_prehashed
     ERR_M1 .smi_fail_key
 
 .smi_drop:

@@ -24,3 +24,8 @@ assert calls == []
 
 assert len({2}.union([key])) == 2
 assert calls == ["hash"]
+
+calls.clear()
+assert {key, 2} >= source
+assert len({key, 2} & source) == 1
+assert calls == ["hash", "hash"]  # Each literal hashes its own key once.

@@ -1493,28 +1493,16 @@ DEF_FUNC set_contains, SCT_FRAME
 END_FUNC set_contains
 
 ;; ============================================================================
-;; set_richcompare(self, other, op, self_tag, other_tag) -> (rax, edx)
-;; Compares two sets. Only PY_EQ and PY_NE implemented.
+;; set_richcompare(rdi = self, rsi = other, edx = op) -> comparison Value
 ;; Fails: 0?
 ;; ============================================================================
-SRC_SELF  equ 8
-SRC_OTHER equ 16
-SRC_OP    equ 24
-; The key each of the three subset walks below probes with is BORROWED from
-; the table it is walking, and set_contains runs __eq__ -- arbitrary Python,
-; which may clear that set and take the key's last reference with it.  Held
-; here for the turn, the way CPython holds it.
-SRC_KEY   equ 32
-SRC_IDX   equ 40
-SRC_FRAME equ 56            ; + 3 pushes = 80, 16-aligned
+SRC_KEY   equ 8
+SRC_FRAME equ 16            ; + 4 pushes = 48, 16-aligned
 DEF_FUNC set_richcompare, SRC_FRAME
     push rbx
     push r12
     push r13
-
-    mov [rbp - SRC_SELF], rdi
-    mov [rbp - SRC_OTHER], rsi
-    mov [rbp - SRC_OP], rdx
+    push r14
 
     ; Check that other is a set, frozenset, or a subclass of either: both
     ; static types carry TYPE_FLAG_SET_SUBCLASS and subclasses inherit it.
@@ -1561,149 +1549,65 @@ DEF_FUNC set_richcompare, SRC_FRAME
     cmp rax, rcx
     jne .src_false
 .src_eq_walk:
-
-    ; Every element of self must be in other
-    mov rbx, rdi               ; self (set)
-    mov r12, rsi               ; other (set)
-    mov r13, [rbx + PySetObject.ob_size]   ; live elements still to visit
-    xor ecx, ecx               ; index
-.src_eq_loop:
-    test r13, r13
-    jz .src_true
-    OBJ_LOCK rbx
-    cmp rcx, [rbx + PySetObject.capacity]
-    jge .src_eq_unlock_true
-    mov [rbp - SRC_IDX], rcx
-
-    ; Get entry at index
-    imul rax, rcx, SET_ENTRY_SIZE
-    add rax, [rbx + PySetObject.entries]
-    ; Occupied entries have a non-zero key Value
-    mov rsi, [rax + SET_ENTRY_KEY]
-    test rsi, rsi                        ; occupied?
-    jz .src_eq_unlock_next
-    dec r13
-
-    ; Pin key under OBJ_LOCK before calling set_contains unlocked
-    INCREF_V rsi, rax
-    OBJ_UNLOCK rbx
-    mov [rbp - SRC_KEY], rsi
-    mov rdi, r12               ; other set
-    call set_contains
-    ERR_M1 .src_raised
-    mov rdi, [rbp - SRC_KEY]
-    push rax
-    push rax                             ; pad
-    DECREF_V rdi, rcx
-    pop rax
-    pop rcx
-    test eax, eax
-    jz .src_false              ; not found → not equal
-    jmp .src_eq_next
-
-.src_eq_unlock_next:
-    OBJ_UNLOCK rbx
-.src_eq_next:
-    mov rcx, [rbp - SRC_IDX]
-    inc rcx
-    jmp .src_eq_loop
-.src_eq_unlock_true:
-    OBJ_UNLOCK rbx
-    jmp .src_true
+    mov rbx, rdi
+    mov r12, rsi
+    jmp .src_walk
 
 .src_le:
-    ; self <= other: self is subset of other (every elem of self in other)
     mov rax, [rdi + PySetObject.ob_size]
     cmp rax, [rsi + PySetObject.ob_size]
     ja .src_false
-    mov rbx, rdi               ; self
-    mov r12, rsi               ; other
-    mov r13, [rbx + PySetObject.ob_size]   ; live elements still to visit
-    xor ecx, ecx               ; index
-.src_le_loop:
-    test r13, r13
-    jz .src_true
-    OBJ_LOCK rbx
-    cmp rcx, [rbx + PySetObject.capacity]
-    jge .src_le_unlock_true
-    mov [rbp - SRC_IDX], rcx
-    imul rax, rcx, SET_ENTRY_SIZE
-    add rax, [rbx + PySetObject.entries]
-    mov rsi, [rax + SET_ENTRY_KEY]
-    test rsi, rsi                        ; occupied?
-    jz .src_le_unlock_next
-    dec r13
-    INCREF_V rsi, rax
-    OBJ_UNLOCK rbx
-    mov [rbp - SRC_KEY], rsi
-    mov rdi, r12
-    call set_contains
-    ERR_M1 .src_raised
-    mov rdi, [rbp - SRC_KEY]
-    push rax
-    push rax                             ; pad
-    DECREF_V rdi, rcx
-    pop rax
-    pop rcx
-    test eax, eax
-    jz .src_false
-    jmp .src_le_next
-.src_le_unlock_next:
-    OBJ_UNLOCK rbx
-.src_le_next:
-    mov rcx, [rbp - SRC_IDX]
-    inc rcx
-    jmp .src_le_loop
-.src_le_unlock_true:
-    OBJ_UNLOCK rbx
-    jmp .src_true
+    mov rbx, rdi
+    mov r12, rsi
+    jmp .src_walk
 
 .src_ge:
-    ; self >= other: other is subset of self → swap and do <=
     mov rax, [rsi + PySetObject.ob_size]
     cmp rax, [rdi + PySetObject.ob_size]
-    ja .src_false              ; other is the bigger one; see .src_le
-    mov rbx, rsi               ; other (check all of other in self)
-    mov r12, rdi               ; self
-    mov r13, [rbx + PySetObject.ob_size]   ; live elements still to visit
-    xor ecx, ecx               ; index
-.src_ge_loop:
+    ja .src_false
+    mov rbx, rsi
+    mov r12, rdi
+
+.src_walk:
+    ; Every key in rbx must be in r12. Save the source hash and pin the key
+    ; under the lock. A destination comparison can run Python after unlock.
+    mov r13, [rbx + PySetObject.ob_size]
+    xor r14d, r14d
+.src_loop:
     test r13, r13
     jz .src_true
     OBJ_LOCK rbx
-    cmp rcx, [rbx + PySetObject.capacity]
-    jge .src_ge_unlock_true
-    mov [rbp - SRC_IDX], rcx
-    imul rax, rcx, SET_ENTRY_SIZE
-    add rax, [rbx + PySetObject.entries]
-    mov rsi, [rax + SET_ENTRY_KEY]
-    test rsi, rsi                        ; occupied?
-    jz .src_ge_unlock_next
+    cmp r14, [rbx + PySetObject.capacity]
+    jae .src_unlock_true
+    mov rax, [rbx + PySetObject.entries]
+    lea rcx, [r14 + r14]
+    mov rsi, [rax + rcx*8 + SET_ENTRY_KEY]
+    test rsi, rsi
+    jz .src_unlock_next
+    mov rdx, [rax + rcx*8 + SET_ENTRY_HASH]
     dec r13
-    INCREF_V rsi, rax
+    INCREF_V rsi, rcx
     OBJ_UNLOCK rbx
     mov [rbp - SRC_KEY], rsi
     mov rdi, r12
-    call set_contains
+    call set_contains_prehashed
     ERR_M1 .src_raised
     mov rdi, [rbp - SRC_KEY]
-    push rax
-    push rax                             ; pad
-    DECREF_V rdi, rcx
-    pop rax
-    pop rcx
     test eax, eax
-    jz .src_false
-    jmp .src_ge_next
-.src_ge_unlock_next:
+    jz .src_missing
+    DECREF_V rdi, rcx
+    jmp .src_next
+.src_unlock_next:
     OBJ_UNLOCK rbx
-.src_ge_next:
-    mov rcx, [rbp - SRC_IDX]
-    inc rcx
-    jmp .src_ge_loop
-.src_ge_unlock_true:
+.src_next:
+    inc r14
+    jmp .src_loop
+.src_unlock_true:
     OBJ_UNLOCK rbx
     jmp .src_true
+.src_missing:
+    DECREF_V rdi, rcx
+    jmp .src_false
 
 .src_lt:
     ; self < other: proper subset (self <= other AND len(self) < len(other))
@@ -1738,6 +1642,7 @@ DEF_FUNC set_richcompare, SRC_FRAME
 .src_true:
     extern bool_true
     RET_TRUE
+    pop r14
     pop r13
     pop r12
     pop rbx
@@ -1746,6 +1651,7 @@ DEF_FUNC set_richcompare, SRC_FRAME
 
 .src_false:
     RET_FALSE
+    pop r14
     pop r13
     pop r12
     pop rbx
@@ -1758,6 +1664,7 @@ DEF_FUNC set_richcompare, SRC_FRAME
     DECREF_V rdi, rcx
 .src_not_impl:
     RET_NULL
+    pop r14
     pop r13
     pop r12
     pop rbx
