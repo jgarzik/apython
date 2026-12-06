@@ -1571,61 +1571,21 @@ DEF_FUNC type_call
     jmp .lookup_init
 
 .new_found:
-    ; rax = __new__ Value (owned)
+    ; rax = __new__ Value (owned).  Invoke tp_descr_get(descr, NULL, cls) for
+    ; any descriptor (staticmethod, classmethod, classmethod_descriptor,
+    ; func, partialmethod, or custom __get__).
     V_TEST_PTR rax, rdx
     ja .tc_new_not_ptr
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel staticmethod_type]
-    cmp rcx, rdx
-    je .tc_new_staticmethod
-    extern classmethod_type
-    lea rdx, [rel classmethod_type]
-    cmp rcx, rdx
-    je .tc_new_classmethod
-    extern classmethod_descriptor_type
-    lea rdx, [rel classmethod_descriptor_type]
-    cmp rcx, rdx
-    jne .tc_new_check_descr
-.tc_new_classmethod:
-    ; Bind classmethod to cls (rbx) so `@classmethod def __new__(*args)`
-    ; receives (cls, cls, *args).
-    mov rdi, [rax + PyClassMethodObject.cm_callable]
-    V_TEST_PTR rdi, r8
-    ja .tc_new_cm_imm
-    test rdi, rdi
-    jz .tc_new_cm_imm
-    push rax
-    sub rsp, 8
-    mov rsi, rbx
-    extern method_new
-    call method_new
-    mov rcx, rax
-    add rsp, 8
-    pop rdi
-    push rcx
-    sub rsp, 8
-    call obj_decref
-    add rsp, 8
-    pop rax
-    jmp .tc_new_unwrapped
-.tc_new_check_descr:
-    ; Custom descriptor __new__ (e.g. functools.partialmethod): invoke __get__(None, cls).
-    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE | TYPE_FLAG_DESCRIPTOR
+    mov r8, [rcx + PyTypeObject.tp_descr_get]
+    test r8, r8
     jz .tc_new_unwrapped
     mov [rbp - TC_NEW_FUNC], rax
-    mov rdi, rcx
-    lea rsi, [rel dunder_get]
-    extern dunder_exists
-    call dunder_exists
-    test eax, eax
-    mov rax, [rbp - TC_NEW_FUNC]
-    jz .tc_new_unwrapped
     mov qword [gs:ThreadState.kw_names_pending], 0
     mov rdi, rax
-    lea rsi, [rel none_singleton]
-    mov rdx, rbx
-    lea rcx, [rel dunder_get]
-    call dunder_call_3          ; err: 0 checked below after decref
+    xor esi, esi                ; obj = NULL (class access: __get__(None, cls))
+    mov rdx, rbx                ; owner = cls
+    call r8                     ; err: 0 checked below after decref
     mov rcx, rax
     mov rdi, [rbp - TC_NEW_FUNC]
     mov qword [rbp - TC_NEW_FUNC], 0
@@ -1640,20 +1600,6 @@ DEF_FUNC type_call
     ja .tc_new_not_ptr
     mov rcx, [rbp - TC_KWNAMES]
     mov [gs:ThreadState.kw_names_pending], rcx
-    jmp .tc_new_unwrapped
-.tc_new_cm_imm:
-    mov rdi, rax
-    call obj_decref
-    jmp .tc_new_not_ptr
-.tc_new_staticmethod:
-    mov rcx, [rax + PyStaticMethodObject.sm_callable]
-    INCREF_V rcx, r8
-    push rcx
-    sub rsp, 8
-    mov rdi, rax
-    call obj_decref
-    add rsp, 8
-    pop rax
     jmp .tc_new_unwrapped
 .tc_new_not_ptr:
     mov qword [rbp - TC_NEW_FUNC], 0

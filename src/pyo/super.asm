@@ -372,140 +372,27 @@ DEF_FUNC super_lookup, SL_FRAME
     ja .sl_plain                ; an immediate is never a descriptor
 
     mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel staticmethod_type]
-    cmp rcx, rdx
-    je .sl_staticmethod
-    lea rdx, [rel classmethod_type]
-    cmp rcx, rdx
-    je .sl_classmethod
-    extern classmethod_descriptor_type
-    lea rdx, [rel classmethod_descriptor_type]
-    cmp rcx, rdx
-    je .sl_classmethod
-    lea rdx, [rel property_type]
-    cmp rcx, rdx
-    je .sl_property
-    extern member_descr_type, getset_descr_type
-    lea rdx, [rel member_descr_type]
-    cmp rcx, rdx
-    je .sl_member
-    lea rdx, [rel getset_descr_type]
-    cmp rcx, rdx
-    je .sl_getset
-    lea rdx, [rel func_type]
-    cmp rcx, rdx
-    je .sl_bind_obj
-    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_BUILTIN_FUNC
-    jnz .sl_bind_obj
-    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
+    mov r8, [rcx + PyTypeObject.tp_descr_get]
+    test r8, r8
     jz .sl_plain
 
-    ; Custom descriptor or subclass of classmethod/staticmethod/property:
-    ; call __get__(obj_or_None, obj_type) via dunder_call_3.
-    mov rsi, [rbp - SL_OBJ]
-    test rsi, rsi
-    jz .sl_descr_none
-    cmp rsi, [rbp - SL_OBJTYPE]
-    jne .sl_descr_call
-.sl_descr_none:
-    lea rsi, [rel none_singleton]
-.sl_descr_call:
     mov rdi, rax
+    mov rsi, [rbp - SL_OBJ]
+    cmp rsi, [rbp - SL_OBJTYPE]
+    jne .sl_have_obj
+    xor esi, esi                ; super(B, B) -> class access (__get__(None, cls))
+.sl_have_obj:
     mov rdx, [rbp - SL_OBJTYPE]
-    test rdx, rdx
-    jnz .sl_descr_have_ot
-    lea rdx, [rel none_singleton]
-.sl_descr_have_ot:
-    extern dunder_get
-    lea rcx, [rel dunder_get]
-    extern dunder_call_3
-    call dunder_call_3          ; err: 0 (absent or raised) checked below
-    test rax, rax
-    jnz .sl_release_descriptor
-    cmp qword [gs:ThreadState.current_exception], 0
-    jne .sl_release_descriptor
+    call r8                     ; err: 0 returned after releasing SL_ATTR
+    mov [rbp - SL_BIND], rax
+    mov rdi, [rbp - SL_ATTR]
+    call obj_decref
+    mov rax, [rbp - SL_BIND]
+    leave
+    ret
 
 .sl_plain:
     mov rax, [rbp - SL_ATTR]
-    leave
-    ret
-
-;; --- a function, bound to __self__ unless __self__ IS the class -------------
-.sl_bind_obj:
-    mov rsi, [rbp - SL_OBJ]
-    test rsi, rsi
-    jz .sl_plain                ; super(B): no instance to bind to
-    cmp rsi, [rbp - SL_OBJTYPE]
-    je .sl_plain                ; super(B, B).m is A.m, not a bound method
-    mov rdi, [rbp - SL_ATTR]
-    call method_new             ; INCREFs both
-    mov [rbp - SL_BIND], rax
-    mov rdi, [rbp - SL_ATTR]
-    call obj_decref             ; drop the reference the walk took
-    mov rax, [rbp - SL_BIND]
-    leave
-    ret
-
-;; --- a staticmethod, unwrapped ---------------------------------------------
-.sl_staticmethod:
-    mov rcx, [rax + PyStaticMethodObject.sm_callable]
-    mov [rbp - SL_BIND], rcx
-    mov rdi, rcx
-    call obj_incref
-    mov rdi, [rbp - SL_ATTR]
-    call obj_decref
-    mov rax, [rbp - SL_BIND]
-    leave
-    ret
-
-;; --- a classmethod, bound to the class -------------------------------------
-.sl_classmethod:
-    mov rdi, [rax + PyClassMethodObject.cm_callable]
-    mov rsi, [rbp - SL_OBJTYPE]
-    call method_new             ; INCREFs both
-    mov [rbp - SL_BIND], rax
-    mov rdi, [rbp - SL_ATTR]
-    call obj_decref
-    mov rax, [rbp - SL_BIND]
-    leave
-    ret
-
-;; --- a property, run --------------------------------------------------------
-.sl_property:
-    ; With no instance -- super(B) unbound, or super(B, B) whose __self__ IS
-    ; the class -- CPython calls __get__(None, type), and a property answers
-    ; that with itself.  Lib/ssl.py depends on it:
-    ; `super(SSLContext, SSLContext).options.__set__(self, value)` reaches
-    ; the base class's property to run its setter.
-    mov rsi, [rbp - SL_OBJ]
-    test rsi, rsi
-    jz .sl_plain
-    cmp rsi, [rbp - SL_OBJTYPE]
-    je .sl_plain
-    mov rdi, rax
-    call property_descr_get     ; -> rax = Value, owned  ; err: 0 is the caller's, as it stands
-    jmp .sl_release_descriptor
-
-.sl_member:
-    extern member_descr_get
-    lea rcx, [rel member_descr_get]
-    jmp .sl_native
-.sl_getset:
-    extern getset_descr_get
-    lea rcx, [rel getset_descr_get]
-.sl_native:
-    mov rsi, [rbp - SL_OBJ]
-    test rsi, rsi
-    jz .sl_plain
-    cmp rsi, [rbp - SL_OBJTYPE]
-    je .sl_plain
-    mov rdi, rax
-    call rcx
-.sl_release_descriptor:
-    mov [rbp - SL_BIND], rax
-    mov rdi, [rbp - SL_ATTR]
-    call obj_decref
-    mov rax, [rbp - SL_BIND]
     leave
     ret
 
@@ -1500,7 +1387,7 @@ super_type:
     dq 0                        ; tp_base
     dq 0                        ; tp_dict
     dq 0                        ; tp_mro
-    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_DESCRIPTOR  ; tp_flags
+    dq TYPE_FLAG_HAVE_GC        ; tp_flags
     dq 0                        ; tp_bases
     dq super_traverse           ; tp_traverse
     dq super_clear              ; tp_clear

@@ -1216,17 +1216,6 @@ TYPE_FLAG_AWAITABLE      equ 0x400000
 ; listed.
 TYPE_FLAG_DECLARED_SLOTS equ 0x800000
 
-; A STATIC type whose tp_dict defines __get__, so an instance of it found in a
-; class dict is a descriptor and has to be bound on the way out.
-;
-; The attribute paths ask "is this a descriptor?" by looking __get__ up on the
-; attribute's own type, gated on TYPE_FLAG_HEAPTYPE (builtin descriptors like
-; property, getset, classmethod, staticmethod, function are special-cased by
-; identity above it).  `super` (and any other static type defining __get__ in
-; tp_dict) sets this flag so attribute lookup binds it without widening the
-; gate to every static type.
-TYPE_FLAG_DESCRIPTOR     equ 0x1000000
-
 ; TYPE_FLAG_MRO_HAS_DATA_DESCR narrowed to the HEAPTYPES of the MRO: some class
 ; written in Python, in this type's MRO, keeps something that may be a data
 ; descriptor in its dict.  The same over-approximation, from the same scan.

@@ -5,7 +5,7 @@
 ;   - `_lru_cache_wrapper(user_function, maxsize, typed, cache_info_type)`
 ;   - Three modes: uncached (maxsize == 0), unbounded (maxsize is None), and
 ;     bounded doubly-linked LRU ring (maxsize > 0).
-;   - Descriptor protocol (`__get__` + TYPE_FLAG_DESCRIPTOR) so `@lru_cache`
+;   - Descriptor protocol (tp_descr_get / __get__) so `@lru_cache`
 ;     binds methods cleanly, plus instance `__dict__` (`tp_dictoffset`) for
 ;     `functools.update_wrapper`.
 ;   - Methods: `cache_info`, `cache_clear`, `__reduce__`, `__copy__`,
@@ -1314,7 +1314,7 @@ lru_cache_type:
     dq 0                                ; tp_base
     dq 0                                ; tp_dict (set in lru_init_type)
     dq 0                                ; tp_mro
-    dq TYPE_FLAG_HAVE_GC | TYPE_FLAG_DESCRIPTOR ; tp_flags
+    dq TYPE_FLAG_HAVE_GC                ; tp_flags
     dq 0                                ; tp_bases
     dq lru_cache_traverse               ; tp_traverse
     dq lru_cache_clear_slot             ; tp_clear

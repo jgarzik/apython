@@ -3001,38 +3001,12 @@ DEF_FUNC_LOCAL ts_meta_descr_set, TSM_FRAME
     jz .tsm_no
     mov [rbp - TSM_DESC], rax
     mov rcx, [rax + PyObject.ob_type]
-    lea r8, [rel property_type]
-    cmp rcx, r8
-    jne .tsm_general
+    mov r8, [rcx + PyTypeObject.tp_descr_set]
     mov rdi, rax
     mov rsi, [rbp - TSM_CLS]
-    mov rdx, [rbp - TSM_VAL]    ; 0 is the deleter's
-    extern property_descr_set
-    call property_descr_set
+    mov rdx, [rbp - TSM_VAL]    ; 0 is delete
+    call r8
     ERR_M1 .tsm_raised
-    jmp .tsm_yes
-.tsm_general:
-    cmp qword [rbp - TSM_VAL], 0
-    je .tsm_delete
-    mov rdx, [rbp - TSM_VAL]
-    mov rdi, [rbp - TSM_DESC]
-    mov rsi, [rbp - TSM_CLS]
-    extern dunder_set
-    lea rcx, [rel dunder_set]
-    extern dunder_call_3
-    call dunder_call_3
-    ERR_PENDING .tsm_raised
-    jmp .tsm_result
-.tsm_delete:
-    mov rdi, [rbp - TSM_DESC]
-    mov rsi, [rbp - TSM_CLS]
-    CSTRING rdx, "__delete__"
-    extern dunder_call_2
-    call dunder_call_2
-    ERR_PENDING .tsm_raised
-.tsm_result:
-    DECREF_V rax, rcx           ; the answer is None, or 0 for no such dunder
-.tsm_yes:
     mov rdi, [rbp - TSM_DESC]
     call obj_decref
     mov eax, 1
@@ -3065,18 +3039,8 @@ DEF_FUNC type_meta_data_descr, TMD_FRAME
     test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
     jz .tmd_drop_no
     mov rdx, [rax + PyObject.ob_type]
-    lea r8, [rel property_type]
-    cmp rdx, r8
-    je .tmd_yes
-    test qword [rdx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE
-    jz .tmd_drop_no
-    mov rdi, rax
-    extern attr_is_data_descr
-    call attr_is_data_descr
-    test eax, eax
-    jz .tmd_drop_no
-    mov rax, [rbp - TMD_DESCR]
-.tmd_yes:
+    cmp qword [rdx + PyTypeObject.tp_descr_set], 0
+    je .tmd_drop_no
     leave
     ret
 .tmd_drop_no:

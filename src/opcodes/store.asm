@@ -287,44 +287,23 @@ DEF_FUNC op_store_attr, SA_FRAME
 .sa_found_in_type:
     mov [rbp - SA_DESC], rax      ; owned ref from type_lookup_cached
     mov rcx, [rax + PyObject.ob_type]
-
-    ; Check property first (fast path)
-    lea rdx, [rel property_type]
+    mov r8, [rcx + PyTypeObject.tp_descr_set]
+    test r8, r8
+    jz .sa_drop_no_property
+    ; Member descriptors and getset descriptors fall through to tp_setattr so
+    ; STORE_ATTR_SLOT specialization and layout-getset (__dict__/__weakref__)
+    ; handling stay intact.
+    lea rdx, [rel member_descr_type]
     cmp rcx, rdx
-    jne .sa_check_general_set
-
-    ; Found property descriptor — call fset(obj, value)
-    mov rdi, rax                  ; property
-    mov rsi, [rbp - SA_OBJ]      ; obj
-    mov rdx, [rbp - SA_VAL]      ; value Value
-    call property_descr_set     ; err: .sa_descr_cleanup asks whether anything was raised
-    mov rdi, [rbp - SA_DESC]
-    call obj_decref
-    jmp .sa_descr_cleanup
-
-.sa_check_general_set:
-    ; Check for general __set__ on heaptype descriptor
-    mov rdx, [rcx + PyTypeObject.tp_flags]
-    test rdx, TYPE_FLAG_HEAPTYPE
-    jz .sa_drop_no_property
-
-    ; Check if descriptor's type has __set__
-    mov rdi, rcx                  ; descriptor's type
-    lea rsi, [rel dunder_set]
-    extern dunder_exists
-    call dunder_exists
-    test eax, eax
-    jz .sa_drop_no_property
-
-    ; Has __set__! Call descriptor.__set__(obj, value)
-    mov rdi, [rbp - SA_DESC]     ; descriptor
-    mov rsi, [rbp - SA_OBJ]     ; obj
-    mov rdx, [rbp - SA_VAL]     ; value Value
-    lea rcx, [rel dunder_set]
-    call dunder_call_3          ; err: 0, absent or raised, goes to .sa_descr_cleanup
-    ; DECREF result if non-NULL
-    XDECREF_V_VM rax, rdx
-.sa_drop_descr_cleanup:
+    je .sa_drop_no_property
+    extern getset_descr_type
+    lea rdx, [rel getset_descr_type]
+    cmp rcx, rdx
+    je .sa_drop_no_property
+    mov rdi, rax
+    mov rsi, [rbp - SA_OBJ]
+    mov rdx, [rbp - SA_VAL]
+    call r8                     ; err: .sa_descr_cleanup checks DUNDER_RAISED
     mov rdi, [rbp - SA_DESC]
     call obj_decref
     jmp .sa_descr_cleanup

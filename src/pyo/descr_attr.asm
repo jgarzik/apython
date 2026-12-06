@@ -976,52 +976,11 @@ DEF_FUNC classmethod_bind, CMB_FRAME
     test rdi, rdi
     jz .cmb_method
     mov rcx, [rdi + PyObject.ob_type]
-    extern property_type
-    lea rdx, [rel property_type]
-    cmp rcx, rdx
-    je .cmb_property
-    extern getset_descr_type
-    lea rdx, [rel getset_descr_type]
-    cmp rcx, rdx
-    je .cmb_getset
-    extern member_descr_type
-    lea rdx, [rel member_descr_type]
-    cmp rcx, rdx
-    je .cmb_member
-    test qword [rcx + PyTypeObject.tp_flags], TYPE_FLAG_HEAPTYPE | TYPE_FLAG_DESCRIPTOR
+    mov rax, [rcx + PyTypeObject.tp_descr_get]
+    test rax, rax
     jz .cmb_method
-    push rcx
-    sub rsp, 8
-    mov rdi, rcx
-    CSTRING rsi, "__get__"
-    extern dunder_exists
-    call dunder_exists
-    add rsp, 8
-    pop rcx
-    test eax, eax
-    jz .cmb_method
-    mov rdi, [rbp - CMB_CALL]
-    mov rsi, [rbp - CMB_CLS]
     mov rdx, [rsi + PyObject.ob_type]
-    CSTRING rcx, "__get__"
-    extern dunder_call_3
-    call dunder_call_3          ; err: 0 returned directly to caller
-    leave
-    ret
-
-.cmb_property:
-    extern property_descr_get
-    call property_descr_get     ; err: 0 returned directly to caller
-    leave
-    ret
-.cmb_getset:
-    extern getset_descr_get
-    call getset_descr_get       ; err: 0 returned directly to caller
-    leave
-    ret
-.cmb_member:
-    extern member_descr_get
-    call member_descr_get       ; err: 0 returned directly to caller
+    call rax                    ; err: 0 returned directly to caller
     leave
     ret
 
