@@ -466,6 +466,17 @@
 ; and exception.asm defines the exception types, so an extern here would
 ; collide with the definition.  Declare them per file, as before.
 
+; NORETURN_ALIGN -- first instruction of a helper that never returns but
+; jumps to eval_exception_unwind (or of a path into one that never returns).  Such a helper is reached two ways: by
+; `call` (rsp 8 off at entry, 16-aligned after the prologue) and by a
+; handler's tail `jmp` (rsp ALIGNED at entry, 8 off after the prologue), so
+; no frame size suits both.  Rounding rsp down makes every call it makes
+; aligned either way; `leave` still restores rsp from rbp, and the unwinder
+; reloads rsp from ThreadState.eval_base_rsp regardless.
+%macro NORETURN_ALIGN 0
+    and rsp, -16
+%endmacro
+
 %macro RAISE 2                  ; %1 = exception type symbol, %2 = message
     lea rdi, [rel %1]
     CSTRING rsi, %2

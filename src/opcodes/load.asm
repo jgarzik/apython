@@ -1703,6 +1703,7 @@ ULR_SLOT  equ 280
 ULR_NAME  equ 288           ; PyStrObject* name (for NameError.name), or 0
 ULR_FRAME equ 288           ; + 0 pushes = 288
 DEF_FUNC unbound_local_raise, ULR_FRAME
+    NORETURN_ALIGN
     mov [rbp - ULR_SLOT], rdi
     mov qword [rbp - ULR_FREE], 0
     mov qword [rbp - ULR_NAME], 0

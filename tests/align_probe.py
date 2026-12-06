@@ -142,8 +142,24 @@ def disassemble(binary):
     return insns
 
 
+# Reached by `ret` rather than call or jmp: the poisoned return address an
+# inline frame push leaves where `call eval_frame` would have.  The handler
+# pushed it at handler parity, so popping it lands back there.
+RET_ENTERED = {"eval_inline_ret_bug": 0}
+
+# name -> {(parity, jumping function, jump address)}, for --why.
+ENTRY_SOURCES = {}
+
+
 def scan(binary):
     """Walk every function's CFG over global instruction indices.
+
+    Entry parity: opcode handlers run with rsp 16-aligned (0); a function
+    that is ever `call`ed directly, or never referenced directly at all
+    (reached through a pointer), is entered at 8.  A function reached ONLY
+    by jumps -- a shared error tail, eval_return -- inherits the parity of
+    every jump that reaches it, found by iterating to a fixpoint, and is
+    walked once per distinct parity.
 
     A jump may leave the function's own [start, end) range for code that
     belongs to NO function: the cold fragments COLD_BEGIN lays down in
@@ -158,43 +174,159 @@ def scan(binary):
     addrs = [a for a, _ in all_insns]
     addr2g = {a: i for i, a in enumerate(addrs)}
     starts = [s for s, _, _ in syms]
+    start2k = {s: k for k, s in enumerate(starts)}
 
     def owner(addr):
         k = bisect.bisect_right(starts, addr) - 1
         return k if k >= 0 and addr < syms[k][1] else None
 
-    plt_bad = []
-    indirect_bad = []
-    internal_bad = {}
-    checked_calls = 0
+    # ThreadState.eval_base_rsp: the rsp every handler runs at.  The
+    # unwinder reloads it, so a load of it lands at handler parity 0.
+    base_load = None
+    for line in subprocess.run(["readelf", "-W", "-s", binary],
+                               capture_output=True, text=True).stdout.splitlines():
+        if line.endswith(" ABS ThreadState.eval_base_rsp"):
+            base_load = "mov    %#x(%%r15),%%rsp" % int(line.split()[1], 16)
+            break
 
-    for k, (start, end, name) in enumerate(syms):
+    called, jumped = set(), set()
+    for _, ins in all_insns:
+        mm = re.search(r"^(\w+)\s+([0-9a-f]+)\s+<", ins)
+        if not mm:
+            continue
+        k = start2k.get(int(mm.group(2), 16))
+        if k is None:
+            continue
+        if mm.group(1) in ("call", "callq"):
+            called.add(k)
+        elif mm.group(1).startswith("j"):
+            jumped.add(k)
+
+    rng = []
+    for start, end, _ in syms:
+        rng.append((bisect.bisect_left(addrs, start),
+                    bisect.bisect_left(addrs, end)))
+
+    # Functions that never return to their caller: no `ret` and no indirect
+    # jump is REACHABLE from the entry (local subroutines may have their
+    # own), and every tail jump goes to another noreturn function.  Seeded by
+    # the unwinder, which leaves for the dispatch loop.  A call to one does
+    # not fall through.  Iterated to a fixpoint, since a raise helper is
+    # noreturn only because the helper it calls is.
+    def returns(k, noreturn):
+        start, end, _ = syms[k]
         lo = bisect.bisect_left(addrs, start)
         hi = bisect.bisect_left(addrs, end)
         if lo >= hi:
-            continue
-        init_p = 0 if name in handlers else 8
+            return True
+        seen = set()
+        q = [lo]
+        while q:
+            i = q.pop()
+            if i in seen:
+                continue
+            if i >= len(addrs) or not (lo <= i < hi or owner(addrs[i]) is None):
+                return True                 # runs on past its own end
+            seen.add(i)
+            ins = all_insns[i][1]
+            op = ins.split()[0]
+            if op in ("ret", "retq"):
+                return True
+            if op in ("ud2", "hlt"):
+                continue
+            mm = re.search(r"\s([0-9a-f]+)\s+<", ins)
+            if op in ("call", "callq"):
+                if mm:
+                    t = int(mm.group(1), 16)
+                    k2 = start2k.get(t)
+                    if k2 is not None and k2 in noreturn:
+                        continue
+                q.append(i + 1)
+                continue
+            if op.startswith("j"):
+                if not mm:
+                    return True             # indirect jump
+                t = int(mm.group(1), 16)
+                gi = addr2g.get(t)
+                if gi is None:
+                    return True
+                if lo <= gi < hi or owner(t) is None:
+                    q.append(gi)
+                else:
+                    k2 = start2k.get(t)
+                    if k2 is None or k2 not in noreturn:
+                        return True
+                if op not in ("jmp", "jmpq"):
+                    q.append(i + 1)
+                continue
+            q.append(i + 1)
+        return False
+
+    noreturn = {k for k, (_, _, n) in enumerate(syms)
+                if n == "eval_exception_unwind"}
+    changed = True
+    while changed:
+        changed = False
+        for k in range(len(syms)):
+            if k not in noreturn and not returns(k, noreturn):
+                noreturn.add(k)
+                changed = True
+    noreturn_names = {syms[k][2] for k in noreturn}
+
+    # Callees that realign rsp themselves (`and rsp, -16`, NORETURN_ALIGN)
+    # before their first call: a call to one is safe from either parity.
+    self_aligning = set()
+    for k, (lo, hi) in enumerate(rng):
+        for i in range(lo, min(hi, lo + 8)):
+            ins = all_insns[i][1]
+            if re.search(r"^and\s+\$(0xfffffffffffffff0|-0x10),%rsp", ins):
+                self_aligning.add(syms[k][2])
+                break
+            if ins.split()[0] in ("call", "callq", "ret", "retq") \
+                    or ins.startswith("j"):
+                break
+    if os.environ.get("ALIGN_PROBE_NORETURN"):
+        print("\n".join(sorted(noreturn_names)))
+
+    plt_bad = []
+    indirect_bad = []
+    internal_bad = {}
+    checked = set()
+
+    def walk(k, init_p, tails):
+        start, end, name = syms[k]
+        lo = bisect.bisect_left(addrs, start)
+        hi = bisect.bisect_left(addrs, end)
+        if lo >= hi:
+            return
 
         def walkable(gi):
             if lo <= gi < hi:
                 return True
             return gi < len(addrs) and owner(addrs[gi]) is None
 
-        def target(ins):
+        def target(ins, p, i):
             mm = re.search(r"\s([0-9a-f]+)\s+<", ins)
             if not mm:
                 return None
-            gi = addr2g.get(int(mm.group(1), 16))
-            return gi if gi is not None and walkable(gi) else None
+            a = int(mm.group(1), 16)
+            gi = addr2g.get(a)
+            if gi is not None and walkable(gi):
+                return gi
+            k2 = start2k.get(a)
+            if k2 is not None and k2 != k:
+                tails.append((k2, p, name, addrs[i]))
+            return None
 
         seen = {}
+        saved = {}                      # where `mov %rsp, X` left rsp -> parity
         q = deque([(lo, init_p)])
 
         while q:
             i, p = q.popleft()
-            if i >= len(addrs) or i in seen or not walkable(i):
+            if i >= len(addrs) or (i, p) in seen or not walkable(i):
                 continue
-            seen[i] = p
+            seen[(i, p)] = p
             addr, ins = all_insns[i]
             op = ins.split()[0]
             np = p
@@ -215,11 +347,19 @@ def scan(binary):
                     np = 0
             elif op == "leave":
                 np = init_p
-            elif op == "mov" and ins.endswith(",%rsp"):
-                if "%rbp,%rsp" in ins:
+            elif op == "mov" and ins.startswith("mov") and ",%rsp" in ins \
+                    and ins.endswith(",%rsp"):
+                src = ins.split(None, 1)[1].rsplit(",", 1)[0]
+                if src == "%rbp":
                     np = (init_p + 8) & 15
+                elif base_load and " ".join(ins.split()) == " ".join(base_load.split()):
+                    np = 0
+                elif src in saved:
+                    np = saved[src]
                 else:
                     continue
+            elif op == "mov" and ins.split(None, 1)[1].startswith("%rsp,"):
+                saved.setdefault(ins.split(None, 1)[1].split(",", 1)[1], p)
             elif op in ("call", "callq"):
                 mm = re.search(r"callq?\s+([0-9a-f]+)\s+<([^>]+)>", ins)
                 if mm:
@@ -227,7 +367,7 @@ def scan(binary):
                     if gi is not None and lo <= gi < hi:
                         q.append((i + 1, np))   # local subroutine
                         continue
-                checked_calls += 1
+                checked.add(addr)
                 if p != 0:
                     if not mm:
                         indirect_bad.append((name, hex(addr), ins))
@@ -235,27 +375,62 @@ def scan(binary):
                         tgt = mm.group(2)
                         if "@plt" in tgt:
                             plt_bad.append((name, hex(addr), tgt))
-                        elif tgt not in PRESERVE_HELPERS:
-                            internal_bad.setdefault(name, []).append(
-                                (addr, tgt)
-                            )
+                        elif tgt not in PRESERVE_HELPERS \
+                                and tgt not in self_aligning:
+                            sites = internal_bad.setdefault(name, [])
+                            if (addr, tgt) not in sites:
+                                sites.append((addr, tgt))
+                if mm and mm.group(2) in noreturn_names:
+                    continue
 
             if op in ("ret", "retq", "ud2", "hlt"):
                 continue
             if op in ("jmp", "jmpq"):
-                gi = target(ins)
+                gi = target(ins, np, i)
                 if gi is not None:
                     q.append((gi, np))
                 continue
             if op.startswith("j"):
-                gi = target(ins)
+                gi = target(ins, np, i)
                 if gi is not None:
                     q.append((gi, np))
                 q.append((i + 1, np))
                 continue
             q.append((i + 1, np))
 
-    return len(syms), checked_calls, plt_bad, indirect_bad, internal_bad
+    entry = {}
+    for k, (_, _, name) in enumerate(syms):
+        if name in handlers:
+            entry[k] = {0}
+        elif name in RET_ENTERED:
+            entry[k] = {RET_ENTERED[name]}
+        elif k in called or k not in jumped:
+            entry[k] = {8}
+        else:
+            entry[k] = set()            # jump-only: filled from its sources
+
+    work = deque((k, p) for k, ps in entry.items() for p in ps)
+    done = set()
+    while work:
+        k, p = work.popleft()
+        if (k, p) in done:
+            continue
+        done.add((k, p))
+        tails = []
+        walk(k, p, tails)
+        for k2, p2, src, at in tails:
+            ENTRY_SOURCES.setdefault(syms[k2][2], set()).add((p2, src, at))
+            if p2 not in entry[k2]:
+                entry[k2].add(p2)
+                work.append((k2, p2))
+
+    # A jump-only function no walked jump reached (its only jumps come from
+    # code outside every function symbol): assume a call.
+    for k, ps in entry.items():
+        if not ps:
+            walk(k, 8, [])
+
+    return len(syms), len(checked), plt_bad, indirect_bad, internal_bad
 
 
 def load_floor():
@@ -308,6 +483,15 @@ def main():
             f"align probe: recorded {len(internal_bad)} internal-call floor"
             f" func(s) ({nfuncs} funcs, {ncalls} calls, 0 @plt, 0 indirect)"
         )
+        return 0
+
+    if "--why" in sys.argv:
+        name = sys.argv[sys.argv.index("--why") + 1]
+        for p, src, at in sorted(ENTRY_SOURCES.get(name, ())):
+            loc = subprocess.run(["addr2line", "-e", BINARY, hex(at)],
+                                 capture_output=True, text=True).stdout.strip()
+            loc = loc[loc.rfind("src/"):] if "src/" in loc else loc
+            print(f"{name} entered at parity {p} by jump from {src} @ {loc}")
         return 0
 
     if "--sites" in sys.argv:

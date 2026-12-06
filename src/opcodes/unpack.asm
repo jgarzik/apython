@@ -750,6 +750,7 @@ END_FUNC op_unpack_ex
 ;; took it from, and eval_exception_unwind is what gives that reference back.
 ;; ============================================================================
 DEF_FUNC_BARE unpack_bad_type
+    NORETURN_ALIGN
     V_TEST_PTR rdi, rax
     ja .ubt_imm
     mov rsi, [rdi + PyObject.ob_type]

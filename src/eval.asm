@@ -1297,6 +1297,7 @@ END_FUNC set_exception
 
 ;; raise_exception(rdi=exc_type, rsi=msg_cstr) -> noreturn
 DEF_FUNC raise_exception
+    NORETURN_ALIGN
     call exc_from_cstr
     mov rdi, rax
     call exc_install
@@ -1310,6 +1311,7 @@ END_FUNC raise_exception
 ;; Takes ownership of the exc reference (caller must pass an owned ref).
 ;; ============================================================================
 DEF_FUNC raise_exception_obj
+    NORETURN_ALIGN
     call exc_install
     leave
     jmp eval_exception_unwind
