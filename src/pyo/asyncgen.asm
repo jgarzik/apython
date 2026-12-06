@@ -1350,11 +1350,7 @@ END_FUNC _get_agen_asend_builtin
 ;; return value on exhaustion automatically.
 ;; ============================================================================
 struc AnextAwaitable
-    .ob_ref_local:   resd 1
-    .ob_ref_shared:  resd 1
-    .ob_tid:         resd 1
-    .ob_mutex:       resd 1
-    .ob_type:        resq 1
+    OB_HEAD
     .aa_awaitable:   resq 1     ; +24: inner awaitable Value (owned)
     .aa_iter:        resq 1     ; +32: resolved awaitable iterator (owned)
     .aa_default:     resq 1     ; +40: default Value (owned)

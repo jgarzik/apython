@@ -84,11 +84,7 @@ DBM_INT_MAX equ 0x7FFFFFFF
 
 ; PyDbmObject layout (48 bytes, non-GC)
 struc PyDbmObject
-    .ob_ref_local:  resd 1  ; +0
-    .ob_ref_shared: resd 1  ; +4
-    .ob_tid:        resd 1  ; +8
-    .ob_mutex:      resd 1  ; +12
-    .ob_type:       resq 1  ; +16
+    OB_HEAD
     .di_flags:      resq 1  ; +24  O_* flags passed to dbm_open
     .di_size:       resq 1  ; +32  cached entry count, -1 = unknown
     .di_dbm:        resq 1  ; +40  DBM* handle, 0 = closed

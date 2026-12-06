@@ -7,6 +7,7 @@
 ;; ============================================================================
 
 %include "src/include/object.inc"
+%include "posix.inc"
 %include "src/include/macros.inc"
 %include "attach.inc"
 %include "src/include/threadstate.inc"

@@ -59,11 +59,7 @@ extern type_type
 
 ; PyLruElemObject (56 bytes, non-GC; owned by cache dict)
 struc PyLruElemObject
-    .ob_ref_local:  resd 1  ; +0
-    .ob_ref_shared: resd 1  ; +4
-    .ob_tid:        resd 1  ; +8
-    .ob_mutex:      resd 1  ; +12
-    .ob_type:       resq 1  ; +16
+    OB_HEAD
     .le_prev:       resq 1  ; +24  borrowed ring link
     .le_next:       resq 1  ; +32  borrowed ring link
     .le_key:        resq 1  ; +40  owned Value
@@ -75,11 +71,7 @@ endstruc
 ; as PyLruElemObject.le_prev (+24) and .le_next (+32), so `self` itself acts
 ; as the circular ring sentinel without pointer adjustment!
 struc PyLruCacheObject
-    .ob_ref_local:  resd 1  ; +0
-    .ob_ref_shared: resd 1  ; +4
-    .ob_tid:        resd 1  ; +8
-    .ob_mutex:      resd 1  ; +12
-    .ob_type:       resq 1  ; +16
+    OB_HEAD
     .lc_root_prev:  resq 1  ; +24  MRU end (or self when empty)
     .lc_root_next:  resq 1  ; +32  LRU/oldest end (or self when empty)
     .lc_func:       resq 1  ; +40  owned Value

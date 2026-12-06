@@ -13,6 +13,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "asyncio.inc"
 %include "threadstate.inc"
 %include "value.inc"
 

@@ -81,11 +81,7 @@ EAGAIN_ERRNO    equ 11
 ETIMEDOUT_ERRNO equ 110
 
 struc PySemLockObject
-    .ob_ref_local:  resd 1              ; +0
-    .ob_ref_shared: resd 1              ; +4
-    .ob_tid:        resd 1              ; +8
-    .ob_mutex:      resd 1              ; +12
-    .ob_type:       resq 1              ; +16
+    OB_HEAD
     .sl_handle:     resq 1              ; +24  sem_t* (0 = SEM_FAILED)
     .sl_last_tid:   resq 1              ; +32  owner ts_tid
     .sl_count:      resq 1              ; +40  net acquire count in this process

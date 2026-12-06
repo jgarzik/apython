@@ -10,6 +10,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "asyncio.inc"
 %include "eventloop.inc"
 
 extern dict_set_str

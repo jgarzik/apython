@@ -125,11 +125,7 @@ endstruc
 ; Acquire+owner store and owner clear+release execute atomically in native
 ; code so no Python signal handler can run between them or inside __enter__.
 struc PyOwnedLockObject
-    .ob_ref_local:  resd 1  ; +0
-    .ob_ref_shared: resd 1  ; +4
-    .ob_tid:        resd 1  ; +8
-    .ob_mutex:      resd 1  ; +12
-    .ob_type:       resq 1  ; +16
+    OB_HEAD
     .sem:           resb 32 ; +24
     .guard:         resd 1  ; +56
     .pad:           resd 1  ; +60
@@ -143,11 +139,7 @@ endstruc
 ; reinitializes after os.fork() so a thread parked at a safepoint inside a
 ; stand-in method never deadlocks a forked child.
 struc PyInternalLockObject
-    .ob_ref_local:  resd 1  ; +0
-    .ob_ref_shared: resd 1  ; +4
-    .ob_tid:        resd 1  ; +8
-    .ob_mutex:      resd 1  ; +12
-    .ob_type:       resq 1  ; +16
+    OB_HEAD
     .sem:           resb 32 ; +24
     .guard:         resd 1  ; +56
     .pad:           resd 1  ; +60

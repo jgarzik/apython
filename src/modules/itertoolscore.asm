@@ -37,11 +37,7 @@ extern type_stamp_methods
 extern type_type
 
 struc PyISliceObject
-    .ob_ref_local:  resd 1  ; +0
-    .ob_ref_shared: resd 1  ; +4
-    .ob_tid:        resd 1  ; +8
-    .ob_mutex:      resd 1  ; +12
-    .ob_type:       resq 1  ; +16
+    OB_HEAD
     .is_it:         resq 1  ; +24: owned iterator object, or 0 when exhausted
     .is_next:       resq 1  ; +32: next index to yield
     .is_stop:       resq 1  ; +40: stop index, or -1 for None

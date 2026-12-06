@@ -14,6 +14,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "asyncio.inc"
 %include "eventloop.inc"
 
 %if EventLoop_size != TS_EVENTLOOP_SIZE

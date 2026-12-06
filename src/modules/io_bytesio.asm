@@ -11,6 +11,7 @@
 %include "macros.inc"
 %include "object.inc"
 
+%include "io.inc"
 ASM_INIT
 
 ; --- from io.asm, the half this came out of ---

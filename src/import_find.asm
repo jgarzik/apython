@@ -14,6 +14,7 @@
 %include "macros.inc"
 %include "object.inc"
 
+%include "posix.inc"
 extern dict_get
 extern dict_set
 extern dict_get_str

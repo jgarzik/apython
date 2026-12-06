@@ -70,11 +70,7 @@ extern type_type
 
 ; PyJsonEncoderObject (96 bytes, GC-tracked)
 struc PyJsonEncoderObject
-    .ob_ref_local:      resd 1  ; +0
-    .ob_ref_shared:     resd 1  ; +4
-    .ob_tid:            resd 1  ; +8
-    .ob_mutex:          resd 1  ; +12
-    .ob_type:           resq 1  ; +16
+    OB_HEAD
     .je_markers:        resq 1  ; +24  dict or none_singleton (owned)
     .je_default:        resq 1  ; +32  callable or none_singleton (owned)
     .je_encoder:        resq 1  ; +40  callable (owned)

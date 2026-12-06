@@ -101,11 +101,7 @@ extern type_type
 
 ; Mirror of PyElementObject from elementtree.asm
 struc PyElementObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .el_tag:        resq 1
     .el_text:       resq 1
     .el_tail:       resq 1
@@ -115,11 +111,7 @@ endstruc
 
 ; PyTreeBuilderObject (104 bytes, GC-tracked, basetype)
 struc PyTreeBuilderObject
-    .ob_ref_local:       resd 1 ; +0
-    .ob_ref_shared:      resd 1 ; +4
-    .ob_tid:             resd 1 ; +8
-    .ob_mutex:           resd 1 ; +12
-    .ob_type:            resq 1 ; +16
+    OB_HEAD
     .tb_factory:         resq 1 ; +24  owned Value (Element or custom factory)
     .tb_comment_factory: resq 1 ; +32  owned Value
     .tb_pi_factory:      resq 1 ; +40  owned Value
@@ -134,11 +126,7 @@ endstruc
 
 ; PyXmlParserObject (88 bytes, GC-tracked, basetype)
 struc PyXmlParserObject
-    .ob_ref_local:  resd 1      ; +0
-    .ob_ref_shared: resd 1      ; +4
-    .ob_tid:        resd 1      ; +8
-    .ob_mutex:      resd 1      ; +12
-    .ob_type:       resq 1      ; +16
+    OB_HEAD
     .xp_parser:     resq 1      ; +24  XML_Parser handle or 0
     .xp_target:     resq 1      ; +32  owned Value or 0 (uninitialized -> None)
     .xp_entity:     resq 1      ; +40  owned PyDictObject* or 0

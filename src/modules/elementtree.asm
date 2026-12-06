@@ -77,11 +77,7 @@ extern type_type
 
 ; PyElementObject (64 bytes, GC-tracked, basetype, weakrefable)
 struc PyElementObject
-    .ob_ref_local:  resd 1  ; +0
-    .ob_ref_shared: resd 1  ; +4
-    .ob_tid:        resd 1  ; +8
-    .ob_mutex:      resd 1  ; +12
-    .ob_type:       resq 1  ; +16
+    OB_HEAD
     .el_tag:        resq 1  ; +24  owned Value (None initially)
     .el_text:       resq 1  ; +32  owned Value (None initially)
     .el_tail:       resq 1  ; +40  owned Value (None initially)
@@ -92,11 +88,7 @@ endstruc
 ; PyElementIterObject (48 bytes, GC-tracked, non-instantiable)
 ; Used for both elem.iter(tag=None) (mode=0) and elem.itertext() (mode=1).
 struc PyElementIterObject
-    .ob_ref_local:  resd 1  ; +0
-    .ob_ref_shared: resd 1  ; +4
-    .ob_tid:        resd 1  ; +8
-    .ob_mutex:      resd 1  ; +12
-    .ob_type:       resq 1  ; +16
+    OB_HEAD
     .ei_stack:      resq 1  ; +24  owned PyListObject* of pending items
     .ei_tag:        resq 1  ; +32  owned filter Value (0 = match all)
     .ei_mode:       resq 1  ; +40  0 = iter(tag), 1 = itertext()

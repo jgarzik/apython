@@ -5,6 +5,8 @@
 %ifndef EVENTLOOP_INC
 %define EVENTLOOP_INC
 
+
+%include "asyncio.inc"
 ; I/O backend vtable — each backend fills in function pointers
 struc IOBackend
     .init:           resq 1  ; () -> 0 ok, -1 fail

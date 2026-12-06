@@ -69,22 +69,14 @@ extern type_type
 
 ; PyKeyWrapperObject (40 bytes, GC-tracked)
 struc PyKeyWrapperObject
-    .ob_ref_local:  resd 1  ; +0
-    .ob_ref_shared: resd 1  ; +4
-    .ob_tid:        resd 1  ; +8
-    .ob_mutex:      resd 1  ; +12
-    .ob_type:       resq 1  ; +16
+    OB_HEAD
     .kw_cmp:        resq 1  ; +24  owned Value
     .kw_obj:        resq 1  ; +32  owned Value or 0
 endstruc
 
 ; PyPartialObject (56 bytes, GC-tracked basetype)
 struc PyPartialObject
-    .ob_ref_local:  resd 1  ; +0
-    .ob_ref_shared: resd 1  ; +4
-    .ob_tid:        resd 1  ; +8
-    .ob_mutex:      resd 1  ; +12
-    .ob_type:       resq 1  ; +16
+    OB_HEAD
     .p_func:        resq 1  ; +24  owned Value
     .p_args:        resq 1  ; +32  owned PyTupleObject*
     .p_kw:          resq 1  ; +40  owned PyDictObject*

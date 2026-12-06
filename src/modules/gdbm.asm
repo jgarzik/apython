@@ -104,11 +104,7 @@ GDBM_INT_MAX        equ 0x7FFFFFFF
 
 ; PyGdbmObject layout (40 bytes, non-GC: holds no Python object references)
 struc PyGdbmObject
-    .ob_ref_local:  resd 1  ; +0
-    .ob_ref_shared: resd 1  ; +4
-    .ob_tid:        resd 1  ; +8
-    .ob_mutex:      resd 1  ; +12
-    .ob_type:       resq 1  ; +16
+    OB_HEAD
     .di_size:       resq 1  ; +24  cached entry count, -1 = unknown
     .di_dbm:        resq 1  ; +32  GDBM_FILE handle, 0 = closed
 endstruc

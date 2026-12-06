@@ -66,11 +66,7 @@ SQ_INIT_CAP     equ 8
 
 ; PySimpleQueueObject (64 bytes, GC-tracked)
 struc PySimpleQueueObject
-    .ob_ref_local:  resd 1  ; +0
-    .ob_ref_shared: resd 1  ; +4
-    .ob_tid:        resd 1  ; +8
-    .ob_mutex:      resd 1  ; +12
-    .ob_type:       resq 1  ; +16
+    OB_HEAD
     .sq_buf:        resq 1  ; +24  Value* ring buffer (power-of-2 cap) or 0
     .sq_head:       resq 1  ; +32  read index
     .sq_count:      resq 1  ; +40  number of live items

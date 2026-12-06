@@ -80,11 +80,7 @@ struc MHandle
 endstruc
 
 struc PyMmapBufObject
-    .ob_ref_local:  resd 1
-    .ob_ref_shared: resd 1
-    .ob_tid:        resd 1
-    .ob_mutex:      resd 1
-    .ob_type:       resq 1
+    OB_HEAD
     .mb_handle:     resq 1
     .mb_writable:   resq 1
 endstruc

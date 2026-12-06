@@ -110,11 +110,7 @@ struc ProfilerContext
 endstruc
 
 struc PyProfilerObject
-    .ob_ref_local:      resd 1  ; +0
-    .ob_ref_shared:     resd 1  ; +4
-    .ob_tid:            resd 1  ; +8
-    .ob_mutex:          resd 1  ; +12
-    .ob_type:           resq 1  ; +16
+    OB_HEAD
     .entries:           resq 1  ; +24  ProfilerEntry* root
     .current_ctx:       resq 1  ; +32  ProfilerContext*
     .freelist_ctx:      resq 1  ; +40  ProfilerContext*

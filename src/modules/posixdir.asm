@@ -19,6 +19,7 @@
 ;; ============================================================================
 
 %include "src/include/object.inc"
+%include "posix.inc"
 %include "src/include/macros.inc"
 %include "src/include/value.inc"
 %include "attach.inc"

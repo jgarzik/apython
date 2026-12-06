@@ -19,6 +19,8 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "posix.inc"
+%include "io.inc"
 %include "attach.inc"
 %include "posixpath.inc"
 

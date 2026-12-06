@@ -5,6 +5,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "asyncio.inc"
 %include "eventloop.inc"
 %include "attach.inc"
 

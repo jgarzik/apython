@@ -45,11 +45,7 @@ extern tuple_new
 
 ; Mirror of PyElementObject from elementtree.asm
 struc PyElementObject
-    .ob_ref_local:  resd 1  ; +0
-    .ob_ref_shared: resd 1  ; +4
-    .ob_tid:        resd 1  ; +8
-    .ob_mutex:      resd 1  ; +12
-    .ob_type:       resq 1  ; +16
+    OB_HEAD
     .el_tag:        resq 1  ; +24
     .el_text:       resq 1  ; +32
     .el_tail:       resq 1  ; +40

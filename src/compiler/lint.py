@@ -21,9 +21,26 @@ def dword_fields(paths):
         src = open(p).read()
         for m in re.finditer(r'struc\s+(\w+)(.*?)endstruc', src, re.S):
             st, body = m.group(1), m.group(2)
+            if re.search(r'^\s*OB_HEAD\b', body, re.M):
+                for hf in ('ob_ref_local', 'ob_ref_shared', 'ob_tid', 'ob_mutex'):
+                    out.add("%s.%s" % (st, hf))
             for f in re.finditer(r'^\s*\.(\w+):\s*resd\s+1\s*(?:;.*)?$', body, re.M):
                 out.add("%s.%s" % (st, f.group(1)))
     return out
+
+def check_no_raw_ob_head(paths):
+    """Object structs must use OB_HEAD instead of pasting the 5 header fields."""
+    bad = []
+    for p in paths:
+        src = open(p).read()
+        for m in re.finditer(r'struc\s+(\w+)(.*?)endstruc', src, re.S):
+            st, body = m.group(1), m.group(2)
+            if re.search(r'^\s*\.ob_ref_local:\s*resd\s+1', body, re.M):
+                line = src[:m.start()].count('\n') + 1
+                bad.append((p, line,
+                            "struc %s expands object header by hand" % st,
+                            "use OB_HEAD instead of repeating .ob_ref_local..ob_type"))
+    return bad
 
 def check_field_widths(files, fields):
     bad = []
@@ -692,8 +709,11 @@ def type_field_count(headers):
     for path in headers:
         m = re.search(r'struc\s+PyTypeObject(.*?)endstruc', open(path).read(), re.S)
         if m:
-            nq = len(re.findall(r'^\s*\.\w+:\s*resq\s+1', m.group(1), re.M))
-            nd = len(re.findall(r'^\s*\.\w+:\s*resd\s+1', m.group(1), re.M))
+            body = m.group(1)
+            nq = len(re.findall(r'^\s*\.\w+:\s*resq\s+1', body, re.M))
+            nd = len(re.findall(r'^\s*\.\w+:\s*resd\s+1', body, re.M))
+            if re.search(r'^\s*OB_HEAD\b', body, re.M):
+                nq += 3  # 4 resd + 1 resq = 24 bytes = 3 qwords
             return nq + nd // 2
     return None
 
@@ -2037,7 +2057,8 @@ def main():
                 + check_lazy_publish(everything)
                 + check_abi_contracts(everything)
                 + check_gmp_immutability(everything)
-                + check_tp_flags_writes(everything))
+                + check_tp_flags_writes(everything)
+                + check_no_raw_ob_head(everything + headers))
     for path, n, what, detail in problems:
         where = "%s:%d" % (path, n) if n else path
         print("%s: %s\n    %s" % (where, what, detail))
