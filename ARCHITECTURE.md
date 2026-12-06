@@ -192,10 +192,10 @@ for `Fails:` docblocks, `ERR_*` macros, and `check_raise_wall`).
 `python3 src/compiler/raisemap.py` maps handler jump targets,
 `tests/raise_probe.sh` verifies error-path leak counts against
 `tests/raise_leak_floor.txt`, and `tests/align_probe.py` walks the
-disassembled CFG of every `STT_FUNC` symbol to verify SysV 16-byte `rsp`
-alignment (`0` misaligned `@plt`/indirect calls allowed; internal calls
-ratcheted in `tests/align_floor.txt`, with `;; ABI: preserve` helpers
-auto-discovered from `src/`). Internal frameless (`;; ABI: leaf`) and
+disassembled CFG of every function, cold fragments included, to verify
+SysV 16-byte `rsp` alignment at every call, with no floor (`;; ABI:
+preserve` helpers are auto-discovered from `src/`; entry parity follows tail
+jumps, so a helper a handler jumps to is checked at handler parity). Internal frameless (`;; ABI: leaf`) and
 register-preserving (`;; ABI: preserve`) calling conventions are verified
 statically by `check_abi_contracts` in `src/compiler/lint.py`. Hot container
 mutators expose steal-on-success entry points (`list_append_steal`,

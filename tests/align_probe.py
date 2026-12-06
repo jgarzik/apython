@@ -1,18 +1,17 @@
 #!/usr/bin/env python3
 """Binary-level CFG rsp-alignment probe over ./apython.
 
-Walks the intra-function control-flow graph of every STT_FUNC symbol in the
-linked binary (via `readelf -sW` + `objdump -d`) so expanded NASM macros,
-DEF_FUNC_BARE functions, symbolic frame sizes, and mid-function push/pop
+Walks the control-flow graph of every function in the linked binary (via
+`readelf -sW` + `objdump -d`) so expanded NASM macros, DEF_FUNC_BARE
+functions, symbolic frame sizes, cold fragments and mid-function push/pop
 sequences are all verified at the actual machine-instruction level.
 
-Rules:
-- Direct `@plt` calls and indirect `call *reg` calls MUST have `rsp % 16 == 0`
-  (0 violations allowed).
-- Remaining internal-call unpaired-push functions ratchet against
-  `tests/align_floor.txt`: a new one fails, a fixed one is reported
-  (re-record with `--record`).  `--sites` lists every misaligned call as
-  `file:line func -> callee`.
+Rule: every call -- `@plt`, indirect, and internal -- runs with
+`rsp % 16 == 0`, save calls to `;; ABI: preserve` helpers and to callees
+that realign rsp themselves.  There is no floor: one misaligned call fails.
+
+- `--sites` lists every misaligned call as `def-file:line func -> callee`.
+- `--why NAME` lists the jumps that give NAME each of its entry parities.
 - File-local (DEF_FUNC_LOCAL) functions are paired with their END_FUNC
   `.end` label, so they are walked too.
 """
@@ -25,7 +24,6 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FLOOR_PATH = os.path.join(ROOT, "tests", "align_floor.txt")
 BINARY = os.environ.get("APYTHON", os.path.join(ROOT, "apython"))
 
 # Register-preserving internal helpers (`;; ABI: preserve`) intentionally
@@ -433,29 +431,6 @@ def scan(binary):
     return len(syms), len(checked), plt_bad, indirect_bad, internal_bad
 
 
-def load_floor():
-    if not os.path.exists(FLOOR_PATH):
-        return set()
-    out = set()
-    for line in open(FLOOR_PATH):
-        s = line.split("#", 1)[0].strip()
-        if s:
-            out.add(s)
-    return out
-
-
-def write_floor(names):
-    with open(FLOOR_PATH, "w") as f:
-        f.write(
-            "# Functions with internal-call rsp-parity mismatches found by\n"
-            "# tests/align_probe.py (all @plt and indirect calls must be 0).\n"
-            "# New entries fail; fixed entries are reported.  Re-record with:\n"
-            "#   python3 tests/align_probe.py --record\n"
-        )
-        for name in sorted(names):
-            f.write(name + "\n")
-
-
 def main():
     if not shutil.which("objdump") or not shutil.which("readelf"):
         print("align probe: SKIP (no objdump/readelf)")
@@ -477,14 +452,6 @@ def main():
     if plt_bad or indirect_bad:
         return 1
 
-    if "--record" in sys.argv:
-        write_floor(internal_bad.keys())
-        print(
-            f"align probe: recorded {len(internal_bad)} internal-call floor"
-            f" func(s) ({nfuncs} funcs, {ncalls} calls, 0 @plt, 0 indirect)"
-        )
-        return 0
-
     if "--why" in sys.argv:
         name = sys.argv[sys.argv.index("--why") + 1]
         for p, src, at in sorted(ENTRY_SOURCES.get(name, ())):
@@ -498,32 +465,19 @@ def main():
         print_sites(internal_bad)
         return 0
 
-    floor = load_floor()
-    found = set(internal_bad.keys())
-    new = sorted(found - floor)
-    fixed = sorted(floor - found)
-
-    for name in new:
-        addr, tgt = internal_bad[name][0]
-        print(f"NEW misaligned func: {name} ({addr:#x}: call {tgt})")
-    # One-way while the backlog is burned down in parallel: a fixed entry
-    # is reported, not failed, so independent fixes do not all have to
-    # rewrite the floor file.
-    for name in fixed:
-        print(f"fixed (drop from the floor): {name}")
-
-    if new:
+    if internal_bad:
+        for name in sorted(internal_bad):
+            addr, tgt = internal_bad[name][0]
+            print(f"misaligned: {name} ({addr:#x}: call {tgt})")
         print(
-            f"FAIL align probe: {nfuncs} funcs, {ncalls} calls,"
-            f" 0 @plt, 0 indirect, {len(found)} internal"
-            f" (floor {len(floor)}); {len(new)} new, {len(fixed)} fixed"
+            f"FAIL align probe: {len(internal_bad)} function(s) make a"
+            f" misaligned internal call ({nfuncs} funcs, {ncalls} calls);"
+            f" see --sites"
         )
         return 1
 
     print(
-        f"PASS align probe: {nfuncs} funcs, {ncalls} calls,"
-        f" 0 @plt, 0 indirect, {len(found)} internal (floor {len(floor)},"
-        f" {len(fixed)} fixed)"
+        f"PASS align probe: {nfuncs} funcs, {ncalls} calls, 0 misaligned"
     )
     return 0
 
