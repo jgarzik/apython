@@ -668,7 +668,9 @@ SC_NEG    equ 32
 SC_HOOK   equ 40
 SC_IDX    equ 48
 SC_REG    equ 56
-SC_FRAME  equ 64            ; + 2 pushes = 80
+SC_S1     equ 72            ; spill slots, by nesting depth
+SC_S2     equ 80
+SC_FRAME  equ 80            ; 64 + 16 slots, + 2 pushes = 96, 16-aligned
 DEF_FUNC abc_subclasscheck, SC_FRAME
     push rbx
     push r12
@@ -685,19 +687,18 @@ DEF_FUNC abc_subclasscheck, SC_FRAME
     jz .no_state
     mov rdi, rax
     mov rsi, [rbp - SC_SUB]
-    push rdi
+    mov [rbp - SC_S1], rdi
     mov rdi, rsi
     call abc_ref                ; what the set holds: a weak reference
-    pop rdi
-    push rax
+    mov rdi, [rbp - SC_S1]
+    mov [rbp - SC_S1], rax
     mov rsi, rax
     call set_contains
     ERR_M1 .error_ref
-    push rax
-    mov rdi, [rsp + 8]
+    mov [rbp - SC_S2], rax
+    mov rdi, [rbp - SC_S1]
     call obj_decref
-    pop rax
-    add rsp, 8
+    mov rax, [rbp - SC_S2]
     test eax, eax
     jnz .yes
 
@@ -707,11 +708,9 @@ DEF_FUNC abc_subclasscheck, SC_FRAME
     call abc_state_get
     mov rcx, rax
     V_TO_I64 rax
-    push rax
-    sub rsp, 8
+    mov [rbp - SC_S1], rax
     DECREF_V rcx, rdx
-    add rsp, 8
-    pop rax
+    mov rax, [rbp - SC_S1]
     cmp rax, [rel abc_invalidation_counter]
     jge .neg_current
     mov rdi, [rbp - SC_CLS]
@@ -737,19 +736,18 @@ DEF_FUNC abc_subclasscheck, SC_FRAME
     jz .hook
     mov rdi, rax
     mov rsi, [rbp - SC_SUB]
-    push rdi
+    mov [rbp - SC_S1], rdi
     mov rdi, rsi
     call abc_ref
-    pop rdi
-    push rax
+    mov rdi, [rbp - SC_S1]
+    mov [rbp - SC_S1], rax
     mov rsi, rax
     call set_contains
     ERR_M1 .error_ref
-    push rax
-    mov rdi, [rsp + 8]
+    mov [rbp - SC_S2], rax
+    mov rdi, [rbp - SC_S1]
     call obj_decref
-    pop rax
-    add rsp, 8
+    mov rax, [rbp - SC_S2]
     test eax, eax
     jnz .no
 
@@ -792,29 +790,25 @@ DEF_FUNC abc_subclasscheck, SC_FRAME
     mov rcx, [rcx + PyTypeObject.tp_call]
     test rcx, rcx
     jz .hook_release
-    sub rsp, 16
     mov rax, [rbp - SC_CLS]
-    mov [rsp], rax
+    mov [rbp - SC_S2], rax
     mov rax, [rbp - SC_SUB]
-    mov [rsp + 8], rax
+    mov [rbp - SC_S1], rax
     mov rdi, rdx
-    mov rsi, rsp
+    lea rsi, [rbp - SC_S2]
     mov edx, 2
     call rcx
-    add rsp, 16
     jmp .hook_have_result
 .hook_plain:
     mov rcx, [rcx + PyTypeObject.tp_call]
     test rcx, rcx
     jz .hook_release
-    sub rsp, 16
     mov rax, [rbp - SC_SUB]
-    mov [rsp], rax
+    mov [rbp - SC_S2], rax
     mov rdi, [rbp - SC_HOOK]
-    mov rsi, rsp
+    lea rsi, [rbp - SC_S2]
     mov edx, 1
     call rcx
-    add rsp, 16
 .hook_have_result:
     mov rbx, rax                ; rbx = the hook's result
     mov rdi, [rbp - SC_HOOK]
@@ -878,8 +872,8 @@ DEF_FUNC abc_subclasscheck, SC_FRAME
     jz .reg_unlock_next
     INCREF rdi
     OBJ_UNLOCK r8
-    push rdi
-    push rdi                    ; 16-byte align
+    mov [rbp - SC_S1], rdi
+    mov [rbp - SC_S2], rdi
     call abc_deref              ; a weak reference, unless it could not be one
     test rax, rax
     jz .reg_drop_pin            ; the registered class has been collected
@@ -887,13 +881,13 @@ DEF_FUNC abc_subclasscheck, SC_FRAME
     mov rdi, [rbp - SC_SUB]
     call abc_call_issubclass    ; err: checked below after dropping pin
     mov rcx, rax
-    pop rdi
-    pop rdi
-    push rcx
-    push rcx
+    mov rdi, [rbp - SC_S2]
+    mov rdi, [rbp - SC_S1]
+    mov [rbp - SC_S1], rcx
+    mov [rbp - SC_S2], rcx
     call obj_decref
-    pop rax
-    pop rax
+    mov rax, [rbp - SC_S2]
+    mov rax, [rbp - SC_S1]
     cmp eax, -1
     je .reg_error_drop
     test eax, eax
@@ -902,8 +896,8 @@ DEF_FUNC abc_subclasscheck, SC_FRAME
     call obj_decref
     jmp .cache_yes
 .reg_drop_pin:
-    pop rdi
-    pop rdi
+    mov rdi, [rbp - SC_S2]
+    mov rdi, [rbp - SC_S1]
     call obj_decref
     jmp .reg_loop
 .reg_unlock_next:
@@ -963,15 +957,15 @@ DEF_FUNC abc_subclasscheck, SC_FRAME
     mov rdi, [rbp - SC_CACHE]
     test rdi, rdi
     jz .yes
-    push rdi
+    mov [rbp - SC_S1], rdi
     mov rdi, [rbp - SC_SUB]
     call abc_ref
-    pop rdi
-    push rax
+    mov rdi, [rbp - SC_S1]
+    mov [rbp - SC_S1], rax
     mov rsi, rax
     call set_add
     ERR_M1 .error_ref
-    pop rdi
+    mov rdi, [rbp - SC_S1]
     call obj_decref
 .yes:
     mov rdi, [rbp - SC_CACHE]
@@ -994,15 +988,15 @@ DEF_FUNC abc_subclasscheck, SC_FRAME
     mov rdi, [rbp - SC_NEG]
     test rdi, rdi
     jz .no
-    push rdi
+    mov [rbp - SC_S1], rdi
     mov rdi, [rbp - SC_SUB]
     call abc_ref
-    pop rdi
-    push rax
+    mov rdi, [rbp - SC_S1]
+    mov [rbp - SC_S1], rax
     mov rsi, rax
     call set_add
     ERR_M1 .error_ref
-    pop rdi
+    mov rdi, [rbp - SC_S1]
     call obj_decref
 .no:
     mov rdi, [rbp - SC_CACHE]
@@ -1034,7 +1028,7 @@ DEF_FUNC abc_subclasscheck, SC_FRAME
 .error_ref:
     ; Comparing the weak reference with what a cache already holds ran a
     ; class's __eq__, and it raised.  The reference is on top of the stack.
-    pop rdi
+    mov rdi, [rbp - SC_S1]
     call obj_decref
 .error:
     mov rdi, [rbp - SC_CACHE]

@@ -156,7 +156,14 @@ BI_LEN    equ 48       ; the source length: bytes and bytearray keep it in
 BI_ARRLEN equ 88       ; the byte length of a buffer source: an array
                        ; counts ITEMS in ob_size, so it is not ob_size
 BI_BOUND  equ 96       ; dunder_bind's verdict: whether self is an argument
-BI_FRAME  equ 104           ; + 1 push = 112, 16-byte aligned
+BI_S1     equ 112            ; S1..S10: temporaries spilled across calls, by
+BI_S2     equ 120            ;   nesting depth; S9..S4 also the error-message
+BI_S3     equ 128            ;   buffer below
+BI_S4     equ 136
+BI_S5     equ 144
+BI_S9     equ 176
+BI_S10    equ 184
+BI_FRAME  equ 184           ; 104 + 80 slots, + 1 push = 192, 16-aligned
 
 global builtin_int_fn
 DEF_FUNC builtin_int_fn, BI_FRAME
@@ -332,11 +339,9 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     mov qword [rbp - BI_BASE], 10     ; base 10
     mov rcx, [rbx + PyBytesObject.ob_size]
     lea rdi, [rcx + 8]       ; size + 8-byte NUL padding
-    sub rsp, 8
-    push rcx
+    mov [rbp - BI_S2], rcx
     call ap_malloc
-    pop rcx
-    add rsp, 8
+    mov rcx, [rbp - BI_S2]
     mov [rbp - BI_DATA], rax          ; save buffer ptr
     ; Copy bytes data
     mov rdi, rax
@@ -394,11 +399,11 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     mov rsi, [rbx + PyByteArrayObject.ob_bytes]
 .int_bytes_common:
     lea rdi, [rcx + 8]
-    push rsi
-    push rcx
+    mov [rbp - BI_S1], rsi
+    mov [rbp - BI_S2], rcx
     call ap_malloc
-    pop rcx
-    pop rsi
+    mov rcx, [rbp - BI_S2]
+    mov rsi, [rbp - BI_S1]
     mov [rbp - BI_DATA], rax
     mov rdi, rax
     mov rdx, rcx
@@ -435,11 +440,9 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     mov qword [rbp - BI_BASE], 10
     mov rcx, [rbx + PyMemoryViewObject.mv_len]
     lea rdi, [rcx + 8]
-    sub rsp, 8
-    push rcx
+    mov [rbp - BI_S2], rcx
     call ap_malloc
-    pop rcx
-    add rsp, 8
+    mov rcx, [rbp - BI_S2]
     mov [rbp - BI_DATA], rax
     mov rdi, rax
     mov rsi, [rbx + PyMemoryViewObject.mv_buf]
@@ -662,11 +665,11 @@ DEF_FUNC builtin_int_fn, BI_FRAME
 
 .int_call_dunder_trunc:
     ; rax = __trunc__ func (owned), rbx = self
-    push rax
+    mov [rbp - BI_S1], rax
     lea rdi, [rel int_trunc_deprecated]
     call deprecation_warn
     test eax, eax
-    pop rax
+    mov rax, [rbp - BI_S1]
     jnz .int_trunc_warn_ok
     DECREF_V rax, rcx
     jmp .int_trunc_warn_raised
@@ -711,10 +714,10 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     ; Get type name from __trunc__ result
     mov rax, [rbx + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_name]  ; C string
-    push rax                               ; save type name
+    mov [rbp - BI_S1], rax ; save type name
     mov rdi, rbx
     call obj_decref
-    pop rsi                                ; type name
+    mov rsi, [rbp - BI_S1] ; type name
     jmp .int_trunc_type_error_with_name
 
 .int_call_trunc_index:
@@ -729,22 +732,18 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     call obj_decref
     jmp .int_trunc_no_index
 .int_trunc_idx_call:
-    push rax
-    sub rsp, 8
-    SPUSH_PTR rbx                ; args[0] = __trunc__ result (fat arg)
+    mov [rbp - BI_S1], rax
+    mov [rbp - BI_S4], rbx
     mov rdi, rax
-    mov rsi, rsp
+    lea rsi, [rbp - BI_S4]
     mov edx, 1
     call rcx
-    add rsp, 24                 ; drop fat arg (16) + pad (8)
-    pop rdi                     ; owned __index__ func
-    push rax
-    sub rsp, 8
+    mov rdi, [rbp - BI_S1] ; owned __index__ func
+    mov [rbp - BI_S1], rax
     call obj_decref
     mov rdi, rbx
     call obj_decref              ; DECREF __trunc__ result
-    add rsp, 8
-    pop rax
+    mov rax, [rbp - BI_S1]
     ; Now check __index__ result
     test rax, rax
     jz .int_dunder_error
@@ -772,63 +771,62 @@ DEF_FUNC builtin_int_fn, BI_FRAME
 .int_trunc_no_index:
     mov rax, [rbx + PyObject.ob_type]
     mov rax, [rax + PyTypeObject.tp_name]
-    push rax                               ; save type name
+    mov [rbp - BI_S1], rax ; save type name
     mov rdi, rbx
     call obj_decref
-    pop rsi                                ; type name
+    mov rsi, [rbp - BI_S1] ; type name
     jmp .int_trunc_type_error_with_name
 
 .int_trunc_type_error_with_name:
     ; rsi = type name (C string ptr)
     ; Build: "__trunc__ returned non-Integral (type <name>)"
     ; Use str_from_cstr + str_concat approach
-    push rsi                               ; save type name
+    mov [rbp - BI_S1], rsi ; save type name
     CSTRING rdi, "__trunc__ returned non-Integral (type "
     call str_from_cstr_heap
-    push rax                               ; save prefix str
+    mov [rbp - BI_S2], rax ; save prefix str
 
     ; Create type name str
-    mov rdi, [rsp + 8]                     ; type name C string
+    mov rdi, [rbp - BI_S1]                     ; type name C string
     call str_from_cstr_heap
-    push rax                               ; save name str
+    mov [rbp - BI_S3], rax ; save name str
 
     ; Create suffix str
     CSTRING rdi, ")"
     call str_from_cstr_heap
-    push rax                               ; save suffix str
+    mov [rbp - BI_S4], rax ; save suffix str
 
     ; Concat: prefix + name
     extern str_concat
-    mov rdi, [rsp + 16]                    ; prefix str
-    mov rsi, [rsp + 8]                     ; name str
+    mov rdi, [rbp - BI_S2]                    ; prefix str
+    mov rsi, [rbp - BI_S3]                     ; name str
     call str_concat           ; err: both strs were built from C strings just above
-    push rax                               ; save partial
+    mov [rbp - BI_S5], rax ; save partial
 
     ; Concat: partial + suffix
     mov rdi, rax                           ; partial
-    mov rsi, [rsp + 8]                     ; suffix str
+    mov rsi, [rbp - BI_S4]                     ; suffix str
     call str_concat           ; err: both strs were built from C strings just above
     mov rbx, rax                           ; rbx = full message str
 
     ; DECREF intermediate strings (5 items on stack: partial, suffix, name, prefix, type_name_cstr)
-    pop rdi                                ; partial
+    mov rdi, [rbp - BI_S5] ; partial
     call obj_decref
-    pop rdi                                ; suffix
+    mov rdi, [rbp - BI_S4] ; suffix
     call obj_decref
-    pop rdi                                ; name
+    mov rdi, [rbp - BI_S3] ; name
     call obj_decref
-    pop rdi                                ; prefix
+    mov rdi, [rbp - BI_S2] ; prefix
     call obj_decref
-    add rsp, 8                             ; pop type name C string
 
     ; Raise TypeError with the message
     lea rdi, [rel exc_TypeError_type]
     mov rsi, rbx
     call exc_new
-    push rax                               ; save exc
+    mov [rbp - BI_S1], rax ; save exc
     mov rdi, rbx
     call obj_decref                        ; DECREF msg str
-    pop rax                                ; exc obj
+    mov rax, [rbp - BI_S1] ; exc obj
 
     ; Record the exception; the error exit does the rest
     mov rdi, rax
@@ -893,7 +891,7 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     test rdx, TYPE_FLAG_INT_SUBCLASS
     jnz .int_base_heap_int
     ; Try __index__ protocol on base
-    SPUSH_PTR rax                 ; save base obj as fat arg
+    mov [rbp - BI_S2], rax
     mov rdi, rcx                  ; type
     CSTRING rsi, "__index__"
     call dunder_lookup
@@ -909,35 +907,27 @@ DEF_FUNC builtin_int_fn, BI_FRAME
     mov rdi, rax
     call obj_decref
     jmp .int_base_no_index
-BI_BASE_ARG equ 16
 .int_base_idx_call:
-    push rax
-    sub rsp, 8
+    mov [rbp - BI_S3], rax
     mov rdi, rax
-    lea rsi, [rsp + BI_BASE_ARG] ; args[0] = base_obj (fat arg on stack)
+    lea rsi, [rbp - BI_S2] ; args[0] = base_obj (fat arg on stack)
     mov edx, 1
     call rcx
-    add rsp, 8                  ; drop align pad
-    pop rdi                     ; owned __index__ func
-    add rsp, 16                 ; drop fat arg
-    push rax
-    sub rsp, 8
+    mov rdi, [rbp - BI_S3] ; owned __index__ func
+    mov [rbp - BI_S1], rax
     call obj_decref
-    add rsp, 8
-    pop rax
+    mov rax, [rbp - BI_S1]
     ; rax = __index__ result Value, should be int
     test rax, rax
     jz .int_dunder_error         ; __index__ raised exception
     V_IS_INT rax, rdx
     jae .int_base_smallint_val
     ; heap int — check if it fits in i64 first
-    push rax
-    sub rsp, 8
+    mov [rbp - BI_S1], rax
     lea rdi, [rax + PyIntObject.mpz]
     call __gmpz_fits_slong_p wrt ..plt
-    add rsp, 8
     test eax, eax
-    pop rdi                      ; rdi = __index__ result
+    mov rdi, [rbp - BI_S1] ; rdi = __index__ result
     jz .int_base_range_error     ; doesn't fit → definitely out of 2-36 range
     call int_to_i64
     jmp .int_have_base
@@ -945,22 +935,19 @@ BI_BASE_ARG equ 16
     V_TO_I64 rax
     jmp .int_have_base
 .int_base_no_index:
-    add rsp, 16                  ; pop fat arg
     jmp .int_base_type_error
 .int_base_heap_int:
     ; rax = heap int object (GMP). Check if it fits in i64.
-    push rax
-    sub rsp, 8                   ; the lone push flips the parity, and the
+    mov [rbp - BI_S1], rax
                                  ; next call is into GMP.  tests/
                                  ; gmp_align_probe.sh found this one; only an
                                  ; INT_STRESS=1 build reaches it, because an
                                  ; ordinary base is a small int.
     lea rdi, [rax + PyIntObject.mpz]
     call __gmpz_fits_slong_p wrt ..plt
-    add rsp, 8                   ; before the test: `add` writes ZF, and the
                                  ; branch below reads the one `test` sets
     test eax, eax
-    pop rdi                      ; rdi = heap int obj
+    mov rdi, [rbp - BI_S1] ; rdi = heap int obj
     jz .int_base_range_error     ; doesn't fit → out of 2-36 range
     call int_to_i64
     jmp .int_have_base
@@ -1077,12 +1064,12 @@ BI_BASE_ARG equ 16
 
 .int_base_bytes_have:
     mov [rbp - BI_LEN], rcx
-    push rsi
+    mov [rbp - BI_S1], rsi
     lea rdi, [rcx + 8]
-    push rcx
+    mov [rbp - BI_S2], rcx
     call ap_malloc
-    pop rcx
-    pop rsi
+    mov rcx, [rbp - BI_S2]
+    mov rsi, [rbp - BI_S1]
     mov [rbp - BI_DATA], rax
     mov rdi, rax
     mov rdx, rcx
@@ -1136,19 +1123,18 @@ BI_BASE_ARG equ 16
     ; Strategy: build "...base N: " as C string in stack buffer, then
     ; create ONE PyStr, concat with repr, minimal DECREF.
     ;
-    ; Stack layout (sub rsp, 72, aligned to 16):
-    ;   [rsp+0..47]  = C string buffer (48 bytes)
-    ;   [rsp+48]     = saved prefix_str
-    ;   [rsp+56]     = saved repr_str
-    ;   [rsp+64]     = saved full_msg / exc
-    sub rsp, 72                         ; rsp ≡ 0 (mod 16) — aligned
+    ; Frame slots (at ascending addresses from BI_S9):
+    ;   BI_S9..BI_S4 = C string buffer (48 bytes)
+    ;   BI_S3        = saved prefix_str
+    ;   BI_S2        = saved repr_str
+    ;   BI_S1        = saved full_msg / exc
 
     ; --- Build "invalid literal for int() with base N: " as C string ---
-    mov rdi, rsp
+    lea rdi, [rbp - BI_S9]
     CSTRING rsi, "invalid literal for int() with base "
     mov edx, 36
     call ap_memcpy
-    ; rdi = rsp + 36 (past prefix, ap_memcpy advances rdi via rep movsb)
+    ; rdi = buffer + 36 (past prefix, ap_memcpy advances rdi via rep movsb)
 
     ; Append base as decimal (0-36)
     mov rax, [rbp - BI_BASE]
@@ -1175,9 +1161,9 @@ BI_BASE_ARG equ 16
     mov byte [rdi+2], 0
 
     ; Create PyStr from buffer (heap — passed to str_concat, DECREFed)
-    mov rdi, rsp
+    lea rdi, [rbp - BI_S9]
     call str_from_cstr_heap
-    mov [rsp + 48], rax
+    mov [rbp - BI_S3], rax
 
     ; Get repr of original object (always a heap ptr).  CPython renders a
     ; bytearray argument as the BYTES it holds -- int(bytearray(b"x"))
@@ -1193,13 +1179,13 @@ BI_BASE_ARG equ 16
     call bytes_from_data
     test rax, rax
     jz .ile_no_repr
-    mov [rsp + 56], rax
+    mov [rbp - BI_S2], rax
     mov rdi, rax
     call obj_repr               ; err: 0 checked below
-    push rax
-    mov rdi, [rsp + 64]         ; the temporary bytes, under the pushed repr
+    mov [rbp - BI_S10], rax
+    mov rdi, [rbp - BI_S2]         ; the temporary bytes, under the pushed repr
     call obj_decref
-    pop rax
+    mov rax, [rbp - BI_S10]
     test rax, rax
     jnz .ile_have_repr
     jmp .ile_no_repr
@@ -1215,28 +1201,28 @@ BI_BASE_ARG equ 16
 .ile_have_repr:
     ; rax = repr string (heap ptr)
 .ile_repr_ready:
-    mov [rsp + 56], rax
+    mov [rbp - BI_S2], rax
 
     ; Concat prefix_str + repr_str → full message
-    mov rdi, [rsp + 48]
-    mov rsi, [rsp + 56]
+    mov rdi, [rbp - BI_S3]
+    mov rsi, [rbp - BI_S2]
     call str_concat           ; err: obj_repr answered, and it answers a str
-    mov [rsp + 64], rax
+    mov [rbp - BI_S1], rax
 
     ; DECREF prefix_str and repr_str
-    mov rdi, [rsp + 48]
+    mov rdi, [rbp - BI_S3]
     call obj_decref
-    mov rdi, [rsp + 56]
+    mov rdi, [rbp - BI_S2]
     call obj_decref
 
     ; Create ValueError
     lea rdi, [rel exc_ValueError_type]
-    mov rsi, [rsp + 64]
+    mov rsi, [rbp - BI_S1]
     call exc_new
     mov rbx, rax                        ; rbx = exc (callee-saved)
 
     ; DECREF full message
-    mov rdi, [rsp + 64]
+    mov rdi, [rbp - BI_S1]
     call obj_decref
 
     mov rdi, rbx

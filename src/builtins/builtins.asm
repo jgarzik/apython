@@ -1701,12 +1701,10 @@ DEF_FUNC builtin_range, RNG_FRAME
     call range_arg_value
     ERR_NULL .range_fail
     mov r13, rax               ; start, kept where the error exit finds it
-    push rax
     mov rdi, [rbx + 8]         ; args[1]
     call range_arg_value
     ERR_NULL .range_fail_start
     mov r12, rax               ; stop, likewise: nargs is no longer needed
-    push rax
     mov rdi, [rbx + 16]        ; args[2]
     call range_arg_value
     ERR_NULL .range_fail_stop
@@ -1718,8 +1716,8 @@ DEF_FUNC builtin_range, RNG_FRAME
     V_PACK_I64 rcx, r8
     cmp rdx, rcx
     je .range_zero_step
-    pop rsi                    ; stop
-    pop rdi                    ; start
+    mov rsi, r12               ; stop
+    mov rdi, r13               ; start
     call range_new_v
     jmp .range_done
 
@@ -1731,8 +1729,6 @@ DEF_FUNC builtin_range, RNG_FRAME
 .range_fail_start:
     DECREF_V r13, rax
 .range_fail:
-    ; The three-argument form arrives with its two pushes outstanding.
-    lea rsp, [rbp - RNG_FRAME - 24]
     RET_NULL                    ; range's tp_new answers the pair
     pop r13
     pop r12

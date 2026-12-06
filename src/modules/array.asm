@@ -1284,7 +1284,9 @@ ARP_LIST  equ 16
 ARP_INNER equ 24
 ARP_BUF   equ 32
 ARP_END   equ 40        ; where the inner repr is copied to
-ARP_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
+ARP_NAME  equ 48 + 128     ; a 128-byte buffer for the empty-array repr
+ARP_S1    equ ARP_NAME + 8  ; the result string, across the releases
+ARP_FRAME equ ARP_NAME + 16 ; 192 (S1 + 8 pad), + 0 pushes, 16-aligned
 DEF_FUNC array_repr, ARP_FRAME
     mov [rbp - ARP_ARR], rdi
     mov qword [rbp - ARP_LIST], 0
@@ -1294,8 +1296,7 @@ DEF_FUNC array_repr, ARP_FRAME
     jne .arp_with_items
 
     ; <short_type_name>('X') -- strip leading "module." (like CPython _PyType_Name)
-    sub rsp, 128
-    mov rdi, rsp
+    lea rdi, [rbp - ARP_NAME]
     mov rcx, [rbp - ARP_ARR]
     mov rcx, [rcx + PyObject.ob_type]
     mov rsi, [rcx + PyTypeObject.tp_name]
@@ -1311,9 +1312,8 @@ DEF_FUNC array_repr, ARP_FRAME
     lea rdi, [rax + 1]
     lea rsi, [rel arp_tail_empty]
     call rbt_append_cstr
-    mov rdi, rsp
+    lea rdi, [rbp - ARP_NAME]
     call str_from_cstr_heap
-    add rsp, 128
     leave
     ret
 
@@ -1376,14 +1376,14 @@ DEF_FUNC array_repr, ARP_FRAME
 
     mov rdi, [rbp - ARP_BUF]
     call str_from_cstr_heap
-    push rax
+    mov [rbp - ARP_S1], rax
     mov rdi, [rbp - ARP_BUF]
     call ap_free
     mov rdi, [rbp - ARP_INNER]
     call obj_decref
     mov rdi, [rbp - ARP_LIST]
     call obj_decref
-    pop rax
+    mov rax, [rbp - ARP_S1]
     leave
     ret
 

@@ -234,7 +234,8 @@ NX_EXC   equ 8              ; current_exception before __next__ ran
 ; args[0] as it arrived, for the refusal: CPython names the type, and this
 ; said only "object is not an iterator".
 NX_ARG   equ 16
-NX_FRAME equ 24            ; + 1 push = 32, 16-aligned
+NX_DEF   equ 24             ; next(it, default): the default Value
+NX_FRAME equ 40            ; + 1 push = 48, 16-aligned
 
 DEF_FUNC builtin_next_fn, NX_FRAME
     push rbx
@@ -253,9 +254,8 @@ DEF_FUNC builtin_next_fn, NX_FRAME
     ; next(iterator, default) — return default on StopIteration
     mov rax, [rdi]
     mov [rbp - NX_ARG], rax        ; the refusal below names its type
-    push qword [rdi + 8]           ; save the default Value
-    push qword [rdi + 8]           ; keep rsp 16-byte aligned
-    ; Fall through to same iterator logic, but with default on stack
+    mov rcx, [rdi + 8]
+    mov [rbp - NX_DEF], rcx        ; the default Value
     V_TEST_PTR_M [rdi], r11      ; args[0] a pointer?
     ja .next_two_type_error
     mov rdi, [rdi]                 ; args[0] = iterator
@@ -266,8 +266,6 @@ DEF_FUNC builtin_next_fn, NX_FRAME
     call rax
     test rax, rax
     jz .next_two_default           ; exhausted → return default
-    ; Got value — discard saved default
-    add rsp, 16
     pop rbx
     leave
     ret
@@ -284,24 +282,19 @@ DEF_FUNC builtin_next_fn, NX_FRAME
     lea rdx, [rel exc_StopIteration_type]
     cmp rcx, rdx
     jne .next_two_raised
-    push rdi
     mov rdi, rax
     mov qword [gs:ThreadState.current_exception], 0
     call obj_decref
-    pop rdi
 .next_two_ret_default:
-    pop rax                        ; the default Value
-    add rsp, 8                     ; drop the alignment copy
+    mov rax, [rbp - NX_DEF]        ; the default Value
     INCREF_V rax, rdx
     pop rbx
     leave
     ret
 .next_two_raised:
-    add rsp, 16                    ; discard saved default
     jmp .next_got_val_null
 
 .next_two_type_error:
-    add rsp, 16                    ; discard saved default
     jmp .next_type_error
 
 .next_one_arg:
@@ -1813,15 +1806,13 @@ END_FUNC dir_default
 BD_OBJ    equ 8       ; the object, as a Value
 BD_SORT   equ 24      ; END of the two-Value args buffer for extend and sort
 BD_EXC    equ 32      ; current_exception before __dir__ was called
-; 40 and not 48: the `push rbx` below is a push even though DUNDER_EXC_SAVE --
-; whose own push and pop balance -- stands above it.  lint counts only the
-; pushes before the first non-push instruction and so read this frame as
-; pushless, while every call in the body was made eight out.
-BD_FRAME  equ 40            ; + 1 push = 48, 16-aligned
+BD_S1     equ 48            ; spill slots, by nesting depth
+BD_S2     equ 56
+BD_FRAME  equ 56            ; 40 + 16 slots, + 1 push = 64, 16-aligned
 
-DEF_FUNC builtin_dir, BD_FRAME  ; lint: pushes=1 -- see BD_FRAME above
-    DUNDER_EXC_SAVE [rbp - BD_EXC]
+DEF_FUNC builtin_dir, BD_FRAME
     push rbx
+    DUNDER_EXC_SAVE [rbp - BD_EXC]
 
     ; dir() with no argument is the names in the current scope, which is
     ; sorted(locals()) -- CPython's own rule.  It was a TypeError here, and
@@ -1873,9 +1864,9 @@ DEF_FUNC builtin_dir, BD_FRAME  ; lint: pushes=1 -- see BD_FRAME above
     mov esi, 2
     extern list_method_extend
     call list_method_extend     ; err: tested below, once the argument is released
-    push rax
+    mov [rbp - BD_S1], rax
     DECREF_V rbx, rcx           ; the iterable __dir__ handed us
-    pop rax
+    mov rax, [rbp - BD_S1]
     mov rbx, [rbp - BD_SORT]
     test rax, rax
     jz .bd_list_failed          ; iterating what __dir__ answered raised
@@ -1937,35 +1928,29 @@ DEF_FUNC builtin_dir, BD_FRAME  ; lint: pushes=1 -- see BD_FRAME above
     ; Non-exact dict locals: call locals.keys()
     CSTRING rdi, "keys"
     call str_from_cstr
-    push rax
-    sub rsp, 8
+    mov [rbp - BD_S1], rax
     mov rdi, rbx
     mov rsi, rax
     call obj_getattr_opt        ; err: tested after releasing name & locals
-    mov [rsp], rax
-    mov rdi, [rsp + 8]
+    mov [rbp - BD_S2], rax
+    mov rdi, [rbp - BD_S1]
     call obj_decref
-    pop rax
-    add rsp, 8
+    mov rax, [rbp - BD_S2]
     test rax, rax
     jz .bd_no_args_keys_miss
-    push rax
-    sub rsp, 8
+    mov [rbp - BD_S1], rax
     mov rdi, rax
     xor esi, esi
     xor edx, edx
     extern obj_call_n
     call obj_call_n             ; err: tested after releasing bound keys method
-    mov [rsp], rax
-    mov rdi, [rsp + 8]
+    mov [rbp - BD_S2], rax
+    mov rdi, [rbp - BD_S1]
     DECREF_V rdi, rcx
-    pop rax
-    add rsp, 8
-    push rax
-    sub rsp, 8
+    mov rax, [rbp - BD_S2]
+    mov [rbp - BD_S1], rax
     DECREF_V rbx, rcx
-    pop rbx
-    add rsp, 8
+    mov rbx, [rbp - BD_S2]
     test rbx, rbx
     jz .bd_propagate
     jmp .bd_no_args_extend
@@ -1982,9 +1967,9 @@ DEF_FUNC builtin_dir, BD_FRAME  ; lint: pushes=1 -- see BD_FRAME above
     lea rdi, [rbp - BD_SORT]
     mov esi, 2
     call list_method_extend     ; err: tested below, once the argument is released
-    push rax
+    mov [rbp - BD_S1], rax
     DECREF_V rbx, rcx           ; the mapping/keys handed us
-    pop rax
+    mov rax, [rbp - BD_S1]
     mov rbx, [rbp - BD_SORT]
     test rax, rax
     jz .bd_list_failed

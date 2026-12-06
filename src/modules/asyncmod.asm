@@ -381,7 +381,8 @@ END_FUNC io_wait_awaitable_traverse
 ;; ============================================================================
 WF_INNER equ 8
 WF_DELAY equ 16
-WF_FRAME equ 24            ; + 1 push = 32, 16-aligned
+WF_S1     equ 32            ; spill slots, by nesting depth
+WF_FRAME  equ 40            ; 24 + 8 slots + 8 pad, + 1 push = 48, 16-aligned
 DEF_FUNC asyncio_wait_for_func, WF_FRAME
     push rbx
 
@@ -389,7 +390,7 @@ DEF_FUNC asyncio_wait_for_func, WF_FRAME
     jne .wf_error
 
     ; args[0] = coro, args[1] = timeout
-    push rdi                   ; save args
+    mov [rbp - WF_S1], rdi ; save args
 
     ; Create inner task from coro
     mov rdi, [rdi]             ; coro = args[0] payload
@@ -403,16 +404,16 @@ DEF_FUNC asyncio_wait_for_func, WF_FRAME
     call ready_enqueue
 
     ; Convert timeout (args[1]) to nanoseconds
-    pop rdi                    ; restore args
+    mov rdi, [rbp - WF_S1] ; restore args
     mov rax, [rdi + 8]       ; args[1] payload
     ; Normalize: int_unwrap flattens bool, compact heap ints and int
     ; subclasses to (value, INT_KIND_I64); floats pass through as Value.
     extern int_unwrap
-    push rdi
+    mov [rbp - WF_S1], rdi
     mov rdi, rax
     call int_unwrap
     mov rax, rdi
-    pop rdi
+    mov rdi, [rbp - WF_S1]
 
     cmp edx, INT_KIND_I64
     je .wf_int_timeout
@@ -448,23 +449,18 @@ DEF_FUNC asyncio_wait_for_func, WF_FRAME
     mov dword [rax + WaitForAwaitable.state], 0
     mov qword [rax + WaitForAwaitable.unused], 0
     mov qword [rax + WaitForAwaitable.gi_return_value], 0
-    push rax
+    mov [rbp - WF_S1], rax
     mov rdi, rax
     call gc_track
-    pop rax
+    mov rax, [rbp - WF_S1]
 
     pop rbx
     leave
     ret
 
 .wf_failed:
-    ; task_new recorded the TypeError; the saved args are still on the stack.
-    add rsp, 8
-    pop rbx
-    xor eax, eax
-    xor edx, edx
-    leave
-    ret
+    ; task_new recorded the TypeError.
+    jmp .wf_fail
 
 .wf_error:
     FAIL exc_TypeError_type, "asyncio.wait_for() takes exactly 2 arguments", .wf_fail
