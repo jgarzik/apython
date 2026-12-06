@@ -406,6 +406,16 @@ DEF_FUNC_LOCAL thread_entry, TE_FRAME
     jz .te_no_qsbr
     call free
 .te_no_qsbr:
+    mov rdi, [r12 + ThreadState.ts_marshal]
+    test rdi, rdi
+    jz .te_no_marshal
+    call free
+.te_no_marshal:
+    mov rdi, [r12 + ThreadState.ts_eventloop]
+    test rdi, rdi
+    jz .te_no_eventloop
+    call free
+.te_no_eventloop:
     mov rdi, r12
     extern faulthandler_free_altstack
     call faulthandler_free_altstack

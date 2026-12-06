@@ -12,6 +12,7 @@
 %include "object.inc"
 %include "asyncio.inc"
 %include "eventloop.inc"
+%include "eventloop.inc"
 
 extern dict_set_str
 extern ap_strcmp
@@ -70,8 +71,12 @@ DEF_FUNC asyncio_run_func, AR_FRAME
     mov rbx, rax               ; rbx = coro
 
     ; Check if loop already running
-    cmp dword [gs:ThreadState.eventloop + EventLoop.running], 1
+    mov rax, [gs:ThreadState.ts_eventloop]
+    test rax, rax
+    jz .ar_not_running
+    cmp dword [rax + EventLoopState.eventloop + EventLoop.running], 1
     je .ar_reentrant
+.ar_not_running:
 
     ; Initialize event loop
     call eventloop_init
@@ -103,7 +108,8 @@ DEF_FUNC asyncio_run_func, AR_FRAME
 
     ; An exception that reached the root task is re-raised here, once the
     ; loop is down: the run() call is where the caller expects to see it.
-    mov rcx, [gs:ThreadState.eventloop_root_exception]
+    mov r11, [gs:ThreadState.ts_eventloop]
+    mov rcx, [r11 + EventLoopState.eventloop_root_exception]
     test rcx, rcx
     jnz .ar_raise_root
 
@@ -113,7 +119,7 @@ DEF_FUNC asyncio_run_func, AR_FRAME
     ret
 
 .ar_raise_root:
-    mov qword [gs:ThreadState.eventloop_root_exception], 0
+    mov qword [r11 + EventLoopState.eventloop_root_exception], 0
     mov rdi, rcx
     extern exc_install
     call exc_install            ; takes the reference
@@ -1107,7 +1113,10 @@ END_FUNC gather_awaitable_clear
 ;; Fails: 0
 ;; ============================================================================
 DEF_FUNC asyncio_get_running_loop_func
-    cmp dword [gs:ThreadState.eventloop + EventLoop.running], 1
+    mov rax, [gs:ThreadState.ts_eventloop]
+    test rax, rax
+    jz .grl_error
+    cmp dword [rax + EventLoopState.eventloop + EventLoop.running], 1
     jne .grl_error
 
     ; Return None as a placeholder for the loop object

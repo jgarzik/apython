@@ -2197,6 +2197,16 @@ DEF_FUNC rt_foreign_leave, 8            ; + 1 push = 16, 16-aligned
     jz .rfl_no_qsbr
     call free wrt ..plt
 .rfl_no_qsbr:
+    mov rdi, [rbx + ThreadState.ts_marshal]
+    test rdi, rdi
+    jz .rfl_no_marshal
+    call free wrt ..plt
+.rfl_no_marshal:
+    mov rdi, [rbx + ThreadState.ts_eventloop]
+    test rdi, rdi
+    jz .rfl_no_eventloop
+    call free wrt ..plt
+.rfl_no_eventloop:
     mov rdi, rbx
     call free wrt ..plt
 

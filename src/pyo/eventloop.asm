@@ -17,10 +17,6 @@
 %include "asyncio.inc"
 %include "eventloop.inc"
 
-%if EventLoop_size != TS_EVENTLOOP_SIZE
-%error "ThreadState.eventloop is not EventLoop_size bytes: fix TS_EVENTLOOP_SIZE in threadstate.inc"
-%endif
-
 extern bool_true
 extern bool_false
 extern coro_type
@@ -54,10 +50,29 @@ extern poll_backend
 extern uring_backend
 
 ;; ============================================================================
+;; eventloop_ensure_state() -> rax = EventLoopState*
+;; Lazily allocates per-thread EventLoopState via libc calloc (freed on thread exit).
+;; ============================================================================
+DEF_FUNC_LOCAL eventloop_ensure_state
+    mov rax, [gs:ThreadState.ts_eventloop]
+    test rax, rax
+    jnz .ees_done
+    mov edi, 1
+    mov esi, EventLoopState_size
+    extern calloc
+    call calloc
+    mov [gs:ThreadState.ts_eventloop], rax
+.ees_done:
+    leave
+    ret
+END_FUNC eventloop_ensure_state
+
+;; ============================================================================
 ;; eventloop_init() -> 0 ok, -1 fail
 ;; Initialize the event loop. Try io_uring first, fall back to poll.
 ;; ============================================================================
 DEF_FUNC eventloop_init
+    call eventloop_ensure_state
     ; Check APYTHON_IO_BACKEND env var
     CSTRING rdi, "APYTHON_IO_BACKEND"
     call getenv
@@ -70,7 +85,8 @@ DEF_FUNC eventloop_init
 .try_uring:
     ; Set uring backend, then call init via vtable
     lea rax, [rel uring_backend]
-    mov [gs:ThreadState.eventloop + EventLoop.backend], rax
+    mov r11, [gs:ThreadState.ts_eventloop]
+    mov [r11 + EventLoopState.eventloop + EventLoop.backend], rax
     call [rax + IOBackend.init]
     test eax, eax
     js .try_poll
@@ -81,7 +97,8 @@ DEF_FUNC eventloop_init
 .try_poll:
     ; Use poll backend
     lea rax, [rel poll_backend]
-    mov [gs:ThreadState.eventloop + EventLoop.backend], rax
+    mov r11, [gs:ThreadState.ts_eventloop]
+    mov [r11 + EventLoopState.eventloop + EventLoop.backend], rax
 
     ; Call poll init via vtable
     call [rax + IOBackend.init]
@@ -89,10 +106,14 @@ DEF_FUNC eventloop_init
 .init_done:
     ; Initialize ready queue (eventloop_teardown drains any queued tasks and
     ; clears root_task between runs).
-    mov qword [gs:ThreadState.eventloop + EventLoop.ready_head], 0
-    mov qword [gs:ThreadState.eventloop + EventLoop.ready_tail], 0
-    mov dword [gs:ThreadState.eventloop + EventLoop.running], 1
-    mov qword [gs:ThreadState.eventloop + EventLoop.root_task], 0
+    mov r11, [gs:ThreadState.ts_eventloop]
+    mov qword [r11 + EventLoopState.eventloop + EventLoop.ready_head], 0
+    mov r11, [gs:ThreadState.ts_eventloop]
+    mov qword [r11 + EventLoopState.eventloop + EventLoop.ready_tail], 0
+    mov r11, [gs:ThreadState.ts_eventloop]
+    mov dword [r11 + EventLoopState.eventloop + EventLoop.running], 1
+    mov r11, [gs:ThreadState.ts_eventloop]
+    mov qword [r11 + EventLoopState.eventloop + EventLoop.root_task], 0
 
     xor eax, eax               ; return 0 = success
     leave
@@ -115,13 +136,15 @@ DEF_FUNC eventloop_teardown
     jmp .tdn_drain
 .tdn_drained:
 
-    mov rax, [gs:ThreadState.eventloop + EventLoop.backend]
+    mov r11, [gs:ThreadState.ts_eventloop]
+    mov rax, [r11 + EventLoopState.eventloop + EventLoop.backend]
     test rax, rax
     jz .td_done
     mov rax, [rax + IOBackend.teardown]
     call rax
 .td_done:
-    mov dword [gs:ThreadState.eventloop + EventLoop.running], 0
+    mov r11, [gs:ThreadState.ts_eventloop]
+    mov dword [r11 + EventLoopState.eventloop + EventLoop.running], 0
     leave
     ret
 END_FUNC eventloop_teardown
@@ -460,19 +483,23 @@ DEF_FUNC_BARE ready_enqueue
     mov dword [rdi + AsyncTask.queued], 1
     INCREF rdi
     mov qword [rdi + AsyncTask.next], 0
-    mov rax, [gs:ThreadState.eventloop + EventLoop.ready_tail]
+    mov r11, [gs:ThreadState.ts_eventloop]
+    mov rax, [r11 + EventLoopState.eventloop + EventLoop.ready_tail]
     test rax, rax
     jz .re_empty
 
     ; Append to tail
     mov [rax + AsyncTask.next], rdi
-    mov [gs:ThreadState.eventloop + EventLoop.ready_tail], rdi
+    mov r11, [gs:ThreadState.ts_eventloop]
+    mov [r11 + EventLoopState.eventloop + EventLoop.ready_tail], rdi
     ret
 
 .re_empty:
     ; Queue was empty
-    mov [gs:ThreadState.eventloop + EventLoop.ready_head], rdi
-    mov [gs:ThreadState.eventloop + EventLoop.ready_tail], rdi
+    mov r11, [gs:ThreadState.ts_eventloop]
+    mov [r11 + EventLoopState.eventloop + EventLoop.ready_head], rdi
+    mov r11, [gs:ThreadState.ts_eventloop]
+    mov [r11 + EventLoopState.eventloop + EventLoop.ready_tail], rdi
     ret
 .re_already:
     ret
@@ -483,18 +510,21 @@ END_FUNC ready_enqueue
 ;; O(1) pop from ready queue head.
 ;; ============================================================================
 DEF_FUNC_BARE ready_dequeue
-    mov rax, [gs:ThreadState.eventloop + EventLoop.ready_head]
+    mov r11, [gs:ThreadState.ts_eventloop]
+    mov rax, [r11 + EventLoopState.eventloop + EventLoop.ready_head]
     test rax, rax
     jz .rd_empty
     mov dword [rax + AsyncTask.queued], 0
 
     ; Advance head
     mov rcx, [rax + AsyncTask.next]
-    mov [gs:ThreadState.eventloop + EventLoop.ready_head], rcx
+    mov r11, [gs:ThreadState.ts_eventloop]
+    mov [r11 + EventLoopState.eventloop + EventLoop.ready_head], rcx
     test rcx, rcx
     jnz .rd_done
     ; Queue now empty
-    mov qword [gs:ThreadState.eventloop + EventLoop.ready_tail], 0
+    mov r11, [gs:ThreadState.ts_eventloop]
+    mov qword [r11 + EventLoopState.eventloop + EventLoop.ready_tail], 0
 .rd_done:
     mov qword [rax + AsyncTask.next], 0
 .rd_empty:
@@ -598,7 +628,8 @@ DEF_FUNC task_step, TS_FRAME
     ; submit_timeout(task, delay_ns)
     mov rdi, rbx
     mov rsi, rax
-    mov rax, [gs:ThreadState.eventloop + EventLoop.backend]
+    mov r11, [gs:ThreadState.ts_eventloop]
+    mov rax, [r11 + EventLoopState.eventloop + EventLoop.backend]
     call [rax + IOBackend.submit_timeout]
     jmp .ts_ret
 
@@ -611,7 +642,8 @@ DEF_FUNC task_step, TS_FRAME
     mov rdi, rbx
     mov esi, eax               ; fd
     mov edx, r12d              ; events
-    mov rax, [gs:ThreadState.eventloop + EventLoop.backend]
+    mov r11, [gs:ThreadState.ts_eventloop]
+    mov rax, [r11 + EventLoopState.eventloop + EventLoop.backend]
     call [rax + IOBackend.submit_poll_fd]
     jmp .ts_ret
 
@@ -679,7 +711,8 @@ DEF_FUNC task_step, TS_FRAME
     ; Submit timeout for outer task
     mov rdi, rbx               ; task
     mov rsi, [r12 + WaitForAwaitable.timeout_ns]
-    mov rax, [gs:ThreadState.eventloop + EventLoop.backend]
+    mov r11, [gs:ThreadState.ts_eventloop]
+    mov rax, [r11 + EventLoopState.eventloop + EventLoop.backend]
     call [rax + IOBackend.submit_timeout]
 
     ; DECREF wfa
@@ -957,9 +990,11 @@ DEF_FUNC eventloop_run, ER_FRAME
     ; is read on every pass round the loop for the done check, and a raw
     ; pointer there was safe only while tasks could not be collected.
     call obj_incref
-    mov [gs:ThreadState.eventloop + EventLoop.root_task], rbx
+    mov r11, [gs:ThreadState.ts_eventloop]
+    mov [r11 + EventLoopState.eventloop + EventLoop.root_task], rbx
     mov [rbp - ER_ROOT], rbx
-    mov qword [gs:ThreadState.eventloop_root_exception], 0
+    mov r11, [gs:ThreadState.ts_eventloop]
+    mov qword [r11 + EventLoopState.eventloop_root_exception], 0
 
     ; Enqueue root task
     mov rdi, rbx
@@ -988,7 +1023,8 @@ DEF_FUNC eventloop_run, ER_FRAME
     je .er_done
 
     ; Wait for I/O events
-    mov rax, [gs:ThreadState.eventloop + EventLoop.backend]
+    mov r11, [gs:ThreadState.ts_eventloop]
+    mov rax, [r11 + EventLoopState.eventloop + EventLoop.backend]
     call [rax + IOBackend.wait_and_drain]
 
     jmp .er_loop
@@ -1003,7 +1039,8 @@ DEF_FUNC eventloop_run, ER_FRAME
     test rax, rax
     jz .er_result
     INCREF rax
-    mov [gs:ThreadState.eventloop_root_exception], rax
+    mov r11, [gs:ThreadState.ts_eventloop]
+    mov [r11 + EventLoopState.eventloop_root_exception], rax
     xor eax, eax
     xor edx, edx
     jmp .er_release
@@ -1016,8 +1053,10 @@ DEF_FUNC eventloop_run, ER_FRAME
 .er_release:
 
     ; And let go of the root task.
-    mov rdi, [gs:ThreadState.eventloop + EventLoop.root_task]
-    mov qword [gs:ThreadState.eventloop + EventLoop.root_task], 0
+    mov r11, [gs:ThreadState.ts_eventloop]
+    mov rdi, [r11 + EventLoopState.eventloop + EventLoop.root_task]
+    mov r11, [gs:ThreadState.ts_eventloop]
+    mov qword [r11 + EventLoopState.eventloop + EventLoop.root_task], 0
     test rdi, rdi
     jz .er_out
     push rax

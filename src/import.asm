@@ -3,6 +3,7 @@
 
 %include "macros.inc"
 %include "object.inc"
+%include "marshal.inc"
 
 extern dict_get
 extern dict_set
@@ -2243,23 +2244,33 @@ DEF_FUNC import_load_module, IF_FRAME
     DUNDER_EXC_SAVE [rbp - IF_EXC]
 
     ; Save marshal globals
-    mov rax, [gs:ThreadState.marshal_buf]
+    ENSURE_MARSHAL
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_buf]
     mov [rbp - IF_MBUF], rax
-    mov rax, [gs:ThreadState.marshal_pos]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_pos]
     mov [rbp - IF_MPOS], rax
-    mov rax, [gs:ThreadState.marshal_len]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_len]
     mov [rbp - IF_MLEN], rax
-    mov rax, [gs:ThreadState.marshal_refs]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_refs]
     mov [rbp - IF_MREFS], rax
-    mov rax, [gs:ThreadState.marshal_ref_count]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_ref_count]
     mov [rbp - IF_MRCNT], rax
-    mov rax, [gs:ThreadState.marshal_ref_cap]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rax, [r11 + MarshalState.marshal_ref_cap]
     mov [rbp - IF_MRCAP], rax
 
     ; Reset marshal refs so inner import allocates fresh arrays
-    mov qword [gs:ThreadState.marshal_refs], 0
-    mov qword [gs:ThreadState.marshal_ref_count], 0
-    mov qword [gs:ThreadState.marshal_ref_cap], 0
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.marshal_refs], 0
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.marshal_ref_count], 0
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov qword [r11 + MarshalState.marshal_ref_cap], 0
 
     ; Read the file -> code object; a .py is compiled on the spot.
     mov rdi, r12
@@ -2278,7 +2289,8 @@ DEF_FUNC import_load_module, IF_FRAME
     call pyc_write_cache
 
     ; Free inner import's marshal refs array (if allocated)
-    mov rdi, [gs:ThreadState.marshal_refs]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rdi, [r11 + MarshalState.marshal_refs]
     test rdi, rdi
     jz .skip_inner_refs_free
     call ap_free
@@ -2286,17 +2298,23 @@ DEF_FUNC import_load_module, IF_FRAME
 
     ; Restore marshal globals
     mov rax, [rbp - IF_MBUF]
-    mov [gs:ThreadState.marshal_buf], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_buf], rax
     mov rax, [rbp - IF_MPOS]
-    mov [gs:ThreadState.marshal_pos], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_pos], rax
     mov rax, [rbp - IF_MLEN]
-    mov [gs:ThreadState.marshal_len], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_len], rax
     mov rax, [rbp - IF_MREFS]
-    mov [gs:ThreadState.marshal_refs], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_refs], rax
     mov rax, [rbp - IF_MRCNT]
-    mov [gs:ThreadState.marshal_ref_count], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_ref_count], rax
     mov rax, [rbp - IF_MRCAP]
-    mov [gs:ThreadState.marshal_ref_cap], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_ref_cap], rax
 
     ; Create module dict
     call dict_new
@@ -2640,7 +2658,8 @@ DEF_FUNC import_load_module, IF_FRAME
     mov rdi, r12
     call ap_free
     ; Free inner import's marshal refs array (if allocated)
-    mov rdi, [gs:ThreadState.marshal_refs]
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov rdi, [r11 + MarshalState.marshal_refs]
     test rdi, rdi
     jz .skip_fail_refs_free
     call ap_free
@@ -2648,17 +2667,23 @@ DEF_FUNC import_load_module, IF_FRAME
 
     ; Restore marshal globals even on failure
     mov rax, [rbp - IF_MBUF]
-    mov [gs:ThreadState.marshal_buf], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_buf], rax
     mov rax, [rbp - IF_MPOS]
-    mov [gs:ThreadState.marshal_pos], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_pos], rax
     mov rax, [rbp - IF_MLEN]
-    mov [gs:ThreadState.marshal_len], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_len], rax
     mov rax, [rbp - IF_MREFS]
-    mov [gs:ThreadState.marshal_refs], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_refs], rax
     mov rax, [rbp - IF_MRCNT]
-    mov [gs:ThreadState.marshal_ref_count], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_ref_count], rax
     mov rax, [rbp - IF_MRCAP]
-    mov [gs:ThreadState.marshal_ref_cap], rax
+    mov r11, [gs:ThreadState.ts_marshal]
+    mov [r11 + MarshalState.marshal_ref_cap], rax
 
     xor eax, eax
     pop r15
