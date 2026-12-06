@@ -2029,6 +2029,37 @@ DEF_FUNC_BARE op_map_add
     DISPATCH
 END_FUNC op_map_add
 
+;; clone_empty_unpack_dict(rdi = target dict, rsi = exact source dict) -> eax = handled
+;; Clone an empty, unshared destination while no concurrent mutation is possible.
+DEF_FUNC_LOCAL clone_empty_unpack_dict, 8  ; + 1 push = 16, 16-aligned
+    push rbx
+    xor eax, eax
+    cmp byte [rel rt_threaded], 0
+    jne .out
+    cmp qword [rdi + PyDictObject.ob_size], 0
+    jne .out
+    cmp dword [rdi + PyDictObject.dk_flags], 0
+    jne .out
+    cmp qword [rsi + PyDictObject.ob_size], 0
+    je .handled
+    mov rbx, rdi
+    extern dict_clone_tables
+    call dict_clone_tables
+    test eax, eax
+    jz .handled
+    cmp qword [rbx - GC_HEAD_SIZE + PyGC_Head.gc_next], 0
+    jne .handled
+    mov rdi, rbx
+    extern gc_track
+    call gc_track
+.handled:
+    mov eax, 1
+.out:
+    pop rbx
+    leave
+    ret
+END_FUNC clone_empty_unpack_dict
+
 ;; ============================================================================
 ;; op_dict_update(ecx=pos, stack: ..., mapping) -> DISPATCH (updates dict)
 ;;
@@ -2070,6 +2101,19 @@ DEF_FUNC op_dict_update
     mov rax, [rsi + PyObject.ob_type]
     REQUIRE_DICT_TYPE rax, rdx, .du_mapping
 
+    lea rdx, [rel dict_type]
+    cmp [rsi + PyObject.ob_type], rdx
+    jne .du_reserve
+    mov rdi, [rbp - DU_DICT]
+    cmp qword [rdi + PyDictObject.ob_size], 0
+    jne .du_reserve
+    push rsi
+    call clone_empty_unpack_dict
+    pop rsi
+    test eax, eax
+    jnz .du_done
+
+.du_reserve:
     ; Iterate over the source's DENSE array, with room taken once.
     mov rdi, [rbp - DU_DICT]
     push rsi                    ; ONE push: these handlers carve an odd frame,
@@ -2292,6 +2336,19 @@ DEF_FUNC op_dict_merge
     REQUIRE_DICT_TYPE rax, rdx, .dm_try_mapping
 .dm_have_dict:
 
+    lea rdx, [rel dict_type]
+    cmp [rsi + PyObject.ob_type], rdx
+    jne .dm_reserve
+    mov rdi, [rbp - DM_DICT]
+    cmp qword [rdi + PyDictObject.ob_size], 0
+    jne .dm_reserve
+    push rsi
+    call clone_empty_unpack_dict
+    pop rsi
+    test eax, eax
+    jnz .dm_done
+
+.dm_reserve:
     ; Iterate over the source's DENSE array, with room taken once.
     mov rdi, [rbp - DM_DICT]
     push rsi                    ; ONE push: these handlers carve an odd frame,
