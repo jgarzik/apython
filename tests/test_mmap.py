@@ -9,7 +9,7 @@
 #
 # The one thing this cannot do is the BUFFER protocol: a Python class has no
 # tp_as_buffer, so memoryview(m) refuses and so does anything -- re.search,
-# say -- that wants one.  That is recorded in DIVERGENCES.md, and it is the
+# say -- that wants one.  That is recorded in doc/divergences.md, and it is the
 # single test in CPython's test_mmap that still fails.
 import os
 import sys

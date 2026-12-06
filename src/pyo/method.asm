@@ -478,7 +478,7 @@ DEF_FUNC method_repr, MR_FRAME
     ; and its three siblings are builtins wrapped in a classmethod object,
     ; and binding one produces a bound method here where CPython produces a
     ; builtin_function_or_method -- which is a divergence of its own, and one
-    ; DIVERGENCES.md records; the repr is not.
+    ; doc/divergences.md records; the repr is not.
     mov rax, [rdi + PyMethodObject.im_func]
 .mr_ordinary:
     CSTRING rsi, "<bound method "

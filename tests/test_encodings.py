@@ -86,7 +86,7 @@ print("☃☄★".encode("cp1252", "xmlcharrefreplace"))
 print("--- a name nobody ships is a LookupError, not something worse ---")
 #
 # The multi-byte CJK codecs and the transform codecs (base64_codec, rot_13)
-# are not tables and are not here; DIVERGENCES.md says so.  What is tested is
+# are not tables and are not here; see doc/divergences.md.  What is tested is
 # that an unknown name fails the same way in both, since that is the shape a
 # program catches.
 for name in ("no-such-codec", "cp9999", "cp1252x", "iso8859_99"):

@@ -2665,7 +2665,7 @@ END_FUNC sym_enter_typealias
 ;; Two keep a scope.  A GENERATOR expression has to: its body runs later,
 ;; from a frame of its own.  And a comprehension written at module or class
 ;; scope does too, because the saving needs the target to be a FAST local and
-;; nothing at those scopes is one -- DIVERGENCES.md records that.
+;; nothing at those scopes is one -- doc/divergences.md records that.
 ;;
 ;; So this either makes a scope and gives it the implicit `.0` parameter the
 ;; outermost iterable arrives in, or uses the parent's and gives it nothing:

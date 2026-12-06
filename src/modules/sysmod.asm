@@ -1587,7 +1587,7 @@ END_FUNC sys_module_init
 ;; ob_size * tp_itemsize for a variable-size type, and there is no
 ;; tp_itemsize in this tree's PyTypeObject -- the types that carry their data
 ;; inline each know their own stride and nothing central records it -- so a
-;; str, a tuple and a bytes all report the header alone.  DIVERGENCES.md
+;; str, a tuple and a bytes all report the header alone.  doc/divergences.md
 ;; records it; what reads this wants an int, and one that a type can override.
 ;;
 ;; The default argument is reached only when there is no __sizeof__ at all,
@@ -2190,7 +2190,7 @@ sm_version:      db "version", 0
 ; "failed to parse CPython sys.version".  The name a program should read for
 ; the implementation is sys.implementation.name, which is "apython";
 ; platform.python_implementation() has no hook for one and answers "CPython".
-; DIVERGENCES.md records that.
+; doc/divergences.md records that.
 sm_version_val:  db "3.12.9 (apython ", VERSION_STR, ") [NASM x86-64]", 0
 sm_version_info: db "version_info", 0
 sm_float_info:   db "float_info", 0
