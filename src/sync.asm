@@ -6,6 +6,7 @@
 %include "threadstate.inc"
 %include "gil.inc"
 %include "sync.inc"
+%include "helgrind.inc"
 
 ASM_INIT
 
@@ -98,6 +99,19 @@ global rt_enable_threading
 DEF_FUNC_BARE rt_enable_threading
     ; Register Linux PRIVATE_EXPEDITED membarrier once before threads start
     ; so IC_READ_LOCK_VM / IC_READ_UNLOCK_VM can use zero-atomic asymmetric RCU.
+%ifdef HELGRIND
+    ; Under Helgrind keep ic_membarrier_ok == 0 so IC readers use striped futex
+    ; locks visible to Helgrind, and mark atomic control words untracked.
+    HG_DISABLE_CHECKING_SYM rt_threaded, 1
+    HG_DISABLE_CHECKING_SYM gil_threaded, 8
+    HG_DISABLE_CHECKING_SYM gil_finalizing, 8
+    HG_DISABLE_CHECKING_SYM eval_breaker, 8
+    HG_DISABLE_CHECKING_SYM stw_requested, 4
+    HG_DISABLE_CHECKING_SYM stw_remaining, 4
+    HG_DISABLE_CHECKING_SYM brc_pending_total, 8
+    HG_DISABLE_CHECKING_SYM rt_next_tid, 4
+    jmp .ret_mb_done
+%endif
     cmp byte [rel ic_membarrier_ok], 0
     jne .ret_mb_done
     mov eax, SYS_membarrier
@@ -137,6 +151,7 @@ END_FUNC rt_tid_alloc
 ;; ============================================================================
 global rt_mutex_lock
 DEF_FUNC_BARE rt_mutex_lock
+    HG_MUTEX_LOCK_PRE rdi
     xor eax, eax
     mov edx, 1
     lock cmpxchg [rdi], edx
@@ -160,6 +175,7 @@ DEF_FUNC_BARE rt_mutex_lock
     test eax, eax
     jnz .rml_wait
 .rml_done:
+    HG_MUTEX_LOCK_POST rdi
     ret
 END_FUNC rt_mutex_lock
 
@@ -168,6 +184,7 @@ END_FUNC rt_mutex_lock
 ;; ============================================================================
 global rt_mutex_unlock
 DEF_FUNC_BARE rt_mutex_unlock
+    HG_MUTEX_UNLOCK_PRE rdi
     xor eax, eax
     xchg [rdi], eax
     cmp eax, 2
@@ -181,6 +198,7 @@ DEF_FUNC_BARE rt_mutex_unlock
     xor r9d, r9d
     syscall
 .rmu_done:
+    HG_MUTEX_UNLOCK_POST rdi
     ret
 END_FUNC rt_mutex_unlock
 
@@ -194,6 +212,7 @@ END_FUNC rt_mutex_unlock
 ;; ============================================================================
 global rt_mutex_lock_p
 DEF_FUNC_BARE rt_mutex_lock_p
+    HG_MUTEX_LOCK_PRE rdi
     push rax
     push rdx
     xor eax, eax
@@ -202,6 +221,7 @@ DEF_FUNC_BARE rt_mutex_lock_p
     jnz .rmlp_slow
     pop rdx
     pop rax
+    HG_MUTEX_LOCK_POST rdi
     ret
 .rmlp_slow:
     push rcx
@@ -232,6 +252,7 @@ DEF_FUNC_BARE rt_mutex_lock_p
     pop rcx
     pop rdx
     pop rax
+    HG_MUTEX_LOCK_POST rdi
     ret
 END_FUNC rt_mutex_lock_p
 
@@ -245,12 +266,14 @@ END_FUNC rt_mutex_lock_p
 ;; ============================================================================
 global rt_mutex_unlock_p
 DEF_FUNC_BARE rt_mutex_unlock_p
+    HG_MUTEX_UNLOCK_PRE rdi
     push rax
     xor eax, eax
     xchg [rdi], eax
     cmp eax, 2
     je .rmup_wake
     pop rax
+    HG_MUTEX_UNLOCK_POST rdi
     ret
 .rmup_wake:
     push rcx
@@ -275,6 +298,7 @@ DEF_FUNC_BARE rt_mutex_unlock_p
     pop rdx
     pop rcx
     pop rax
+    HG_MUTEX_UNLOCK_POST rdi
     ret
 END_FUNC rt_mutex_unlock_p
 
@@ -296,6 +320,13 @@ DEF_FUNC_BARE ic_read_lock_vm
     shl rdi, 6
     lea rax, [rel ic_read_locks]
     add rdi, rax
+%ifdef HELGRIND
+    call rt_mutex_lock_p
+    pop rdi
+    pop rdx
+    pop rax
+    ret
+%endif
     xor eax, eax
     mov edx, 1
     lock cmpxchg [rdi], edx
@@ -328,6 +359,12 @@ DEF_FUNC_BARE ic_read_unlock_vm
     shl rdi, 6
     lea rax, [rel ic_read_locks]
     add rdi, rax
+%ifdef HELGRIND
+    call rt_mutex_unlock_p
+    pop rdi
+    pop rax
+    ret
+%endif
     xor eax, eax
     xchg [rdi], eax
     cmp eax, 2
@@ -507,6 +544,10 @@ DEF_FUNC brc_register_thread
     push rbx
     push r12
     mov rbx, rdi
+%ifdef HELGRIND
+    lea rax, [rbx + ThreadState.ts_brc_len]
+    HG_DISABLE_CHECKING rax, 8
+%endif
     mov eax, [rbx + ThreadState.ts_tid]
     and eax, BRC_BUCKET_MASK
     shl eax, 6                          ; * 64 (BRC_BUCKET_STRIDE)
@@ -776,6 +817,8 @@ DEF_FUNC_BARE obj_decref_local_zero
     cmp dword [rdi + PyObject.ob_ref_shared], 0
     je obj_dealloc
 .odlz_conc:
+    HG_HAPPENS_BEFORE rdi
+    HG_DISABLE_CHECKING rdi, 12
     mov dword [rdi + PyObject.ob_tid], REF_TID_MERGED
     mov eax, [rdi + PyObject.ob_ref_shared]
 .odlz_cas:
@@ -784,8 +827,12 @@ DEF_FUNC_BARE obj_decref_local_zero
     lock cmpxchg [rdi + PyObject.ob_ref_shared], edx
     jne .odlz_cas
     cmp edx, REF_MERGED_BIT
-    je obj_dealloc
+    je .odlz_dealloc
     ret
+.odlz_dealloc:
+    HG_HAPPENS_AFTER rdi
+    HG_HAPPENS_FORGET rdi
+    jmp obj_dealloc
 END_FUNC obj_decref_local_zero
 
 ;; ============================================================================
@@ -799,6 +846,8 @@ global obj_decref_shared
 DEF_FUNC obj_decref_shared, 8           ; + 1 push (rbx) = 16, 16-aligned
     push rbx
     mov rbx, rdi
+    HG_HAPPENS_BEFORE rbx
+    HG_DISABLE_CHECKING rbx, 12
     mov eax, [rbx + PyObject.ob_ref_shared]
 .ods_cas:
     test eax, REF_MERGED_BIT
@@ -831,6 +880,8 @@ DEF_FUNC obj_decref_shared, 8           ; + 1 push (rbx) = 16, 16-aligned
     jne .ods_orphan_cas
     cmp edx, REF_MERGED_BIT
     jne .ods_done
+    HG_HAPPENS_AFTER rbx
+    HG_HAPPENS_FORGET rbx
     mov rdi, rbx
     pop rbx
     leave
@@ -849,6 +900,8 @@ DEF_FUNC obj_decref_shared, 8           ; + 1 push (rbx) = 16, 16-aligned
     jne .ods_cas
     cmp edx, REF_MERGED_BIT
     jne .ods_done
+    HG_HAPPENS_AFTER rbx
+    HG_HAPPENS_FORGET rbx
     mov rdi, rbx
     pop rbx
     leave
@@ -895,6 +948,8 @@ global obj_decref_no_dealloc
 DEF_FUNC obj_decref_no_dealloc, 8       ; + 1 push (rbx) = 16, 16-aligned
     push rbx
     mov rbx, rdi
+    HG_HAPPENS_BEFORE rbx
+    HG_DISABLE_CHECKING rbx, 12
     mov eax, [rbx + PyObject.ob_tid]
     test eax, eax
     jz .odnd_alive
@@ -917,6 +972,7 @@ DEF_FUNC obj_decref_no_dealloc, 8       ; + 1 push (rbx) = 16, 16-aligned
     leave
     ret
 .odnd_dead:
+    HG_HAPPENS_AFTER rbx
     xor eax, eax
     pop rbx
     leave
@@ -974,6 +1030,7 @@ END_FUNC obj_decref_no_dealloc
 ;; ============================================================================
 global obj_try_incref
 DEF_FUNC_BARE obj_try_incref
+    HG_DISABLE_CHECKING rdi, 12
     mov eax, [rdi + PyObject.ob_tid]
     test eax, eax
     jz .oti_ok
@@ -1010,6 +1067,7 @@ END_FUNC obj_try_incref
 ;; ============================================================================
 global obj_get_refcount
 DEF_FUNC_BARE obj_get_refcount
+    HG_DISABLE_CHECKING rdi, 12
     mov ecx, [rdi + PyObject.ob_tid]
     test ecx, ecx
     jz .ogr_immortal
@@ -1032,6 +1090,7 @@ END_FUNC obj_get_refcount
 ;; ============================================================================
 global obj_addref_bulk
 DEF_FUNC_BARE obj_addref_bulk
+    HG_DISABLE_CHECKING rdi, 12
     mov eax, [rdi + PyObject.ob_tid]
     cmp eax, [gs:ThreadState.ts_tid]
     jne .oab_nonlocal
@@ -1069,6 +1128,8 @@ DEF_FUNC brc_drain_thread, BDT_FRAME
     jae .bdt_free
     mov rdi, [rbx + r13*8]
     inc r13
+    HG_HAPPENS_BEFORE rdi
+    HG_DISABLE_CHECKING rdi, 12
     mov r8d, [rdi + PyObject.ob_ref_local]
     mov dword [rdi + PyObject.ob_ref_local], 0
     mov dword [rdi + PyObject.ob_tid], REF_TID_MERGED
@@ -1083,6 +1144,8 @@ DEF_FUNC brc_drain_thread, BDT_FRAME
     jne .bdt_cas
     cmp edx, REF_MERGED_BIT
     jne .bdt_loop
+    HG_HAPPENS_AFTER rdi
+    HG_HAPPENS_FORGET rdi
     call obj_dealloc
     jmp .bdt_loop
 .bdt_free:
@@ -1142,6 +1205,7 @@ DEF_FUNC brc_drain_all_stw, BDA_FRAME
     jae .bda_free_q
     mov r14, [rbx + r13*8]
     inc r13
+    HG_DISABLE_CHECKING r14, 12
     mov r8d, [r14 + PyObject.ob_ref_local]
     mov dword [r14 + PyObject.ob_ref_local], 0
     shl r8d, REF_SHARED_SHIFT
@@ -1221,6 +1285,7 @@ DEF_FUNC rt_detach
     cmp dword [rax + ThreadState.ts_state], TS_STATE_ATTACHED
     jne .rtd_unlock
     mov dword [rax + ThreadState.ts_state], TS_STATE_DETACHED
+    HG_HAPPENS_BEFORE_SYM stw_remaining
     cmp dword [rel stw_requested], 0
     je .rtd_unlock
     cmp rax, [rel stw_owner_ts]
@@ -1273,6 +1338,7 @@ DEF_FUNC rt_reattach
     jne .rtr_wait
     mov rax, [gs:ThreadState.ts_self]
     mov dword [rax + ThreadState.ts_state], TS_STATE_ATTACHED
+    HG_HAPPENS_AFTER_SYM stw_requested
     lea rdi, [rel tstate_list_lock]
     call rt_mutex_unlock
 .rtr_done:
@@ -1319,6 +1385,7 @@ DEF_FUNC stw_safepoint
     cmp dword [rax + ThreadState.ts_state], TS_STATE_ATTACHED
     jne .sp_unlock_wait
     mov dword [rax + ThreadState.ts_state], TS_STATE_PARKED
+    HG_HAPPENS_BEFORE_SYM stw_remaining
     dec dword [rel stw_remaining]
     jnz .sp_unlock_wait
     mov eax, SYS_futex
@@ -1358,6 +1425,7 @@ DEF_FUNC stw_safepoint
     jne .sp_unlock_wait
     mov rax, [gs:ThreadState.ts_self]
     mov dword [rax + ThreadState.ts_state], TS_STATE_ATTACHED
+    HG_HAPPENS_AFTER_SYM stw_requested
 .sp_unlock_done:
     lea rdi, [rel tstate_list_lock]
     call rt_mutex_unlock
@@ -1419,7 +1487,7 @@ DEF_FUNC stw_stop_world
 .ssw_wait:
     mov edx, [rel stw_remaining]
     test edx, edx
-    jz .ssw_done
+    jz .ssw_parked
     mov eax, SYS_futex
     lea rdi, [rel stw_remaining]
     mov esi, FUTEX_WAIT_PRIVATE
@@ -1429,6 +1497,8 @@ DEF_FUNC stw_stop_world
     xor r9d, r9d
     syscall
     jmp .ssw_wait
+.ssw_parked:
+    HG_HAPPENS_AFTER_SYM stw_remaining
 .ssw_done:
     leave
     ret
@@ -1447,6 +1517,7 @@ DEF_FUNC stw_start_world
     call rt_mutex_lock
     lock and qword [rel eval_breaker], ~EB_STOP_WORLD
     mov qword [rel stw_owner_ts], 0
+    HG_HAPPENS_BEFORE_SYM stw_requested
     mov dword [rel stw_requested], 0
     mov eax, SYS_futex
     lea rdi, [rel stw_requested]
@@ -1496,6 +1567,7 @@ DEF_FUNC_BARE stw_notify_unlink
     cmp dword [rdi + ThreadState.ts_state], TS_STATE_ATTACHED
     jne .snu_done
     mov dword [rdi + ThreadState.ts_state], TS_STATE_DETACHED
+    HG_HAPPENS_BEFORE_SYM stw_remaining
     cmp dword [rel stw_requested], 0
     je .snu_done
     cmp rdi, [rel stw_owner_ts]

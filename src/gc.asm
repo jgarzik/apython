@@ -159,6 +159,10 @@ DEF_FUNC_BARE gc_get_gen0_count
     xor eax, eax
     xor edx, edx
 .ggc_loop:
+%ifdef HELGRIND
+    lea r8, [rcx + GCS_COUNT]
+    HG_DISABLE_CHECKING r8, 8
+%endif
     add rax, [rcx + GCS_COUNT]
     add rcx, GC_SHARD_STRIDE
     inc edx
@@ -299,6 +303,7 @@ DEF_FUNC gc_alloc
 
     mov qword [rax + PyGC_Head.gc_next], 0
     mov qword [rax + PyGC_Head.gc_prev], 0
+    HG_DISABLE_CHECKING rax, 8
 
     lea rbx, [rax + GC_HEAD_SIZE]
 
@@ -1135,6 +1140,7 @@ DEF_FUNC gc_collect_gen, GCG_FRAME
 
     ; Atomically claim gc_collecting (0 -> 1).  Reentrant calls from finalizers
     ; or concurrent callers return 0 immediately, matching CPython.
+    HG_DISABLE_CHECKING_SYM gc_collecting, 8
     xor eax, eax
     mov ecx, 1
     lock cmpxchg [rel gc_collecting], rcx

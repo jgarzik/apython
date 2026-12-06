@@ -112,6 +112,11 @@ DEF_FUNC_BARE op_load_global_module
     jne .lgm_mt_deopt
     test dword [rdi + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
     je .lgm_mt_deopt
+%ifdef HELGRIND
+    HG_HAPPENS_AFTER rdi
+    lea rax, [rdi + PyDictObject.dk_nentries]
+    HG_DISABLE_CHECKING rax, 16
+%endif
     movzx eax, word [rbx + 2]
     cmp rax, [rdi + PyDictObject.dk_nentries]
     jae .lgm_mt_deopt
@@ -241,6 +246,11 @@ DEF_FUNC_BARE op_load_global_builtin
     jne .lgb_mt_deopt
     test dword [rdi + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
     je .lgb_mt_deopt
+%ifdef HELGRIND
+    HG_HAPPENS_AFTER rdi
+    lea rax, [rdi + PyDictObject.dk_nentries]
+    HG_DISABLE_CHECKING rax, 16
+%endif
     movzx eax, word [rbx + 2]
     cmp rax, [rdi + PyDictObject.dk_nentries]
     jae .lgb_mt_deopt

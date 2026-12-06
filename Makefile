@@ -72,6 +72,14 @@ ifdef NO_THREADED_IC
 NASMFLAGS += -DNO_THREADED_IC
 endif
 
+# HELGRIND=1 compiles Valgrind Helgrind client-request annotations into
+# src/sync.asm so `valgrind --tool=helgrind` understands custom futex locks,
+# STW barriers, and BRC handoffs, and uses striped IC reader locks instead of
+# asymmetric SYS_membarrier RCU.  Zero cost when unset.
+ifdef HELGRIND
+NASMFLAGS += -DHELGRIND
+endif
+
 CC = cc
 # -lm is for complex: hypot, pow, atan2, exp, log, cos and sin, which
 # src/pyo/complex.asm calls for the general complex power and for abs().
@@ -114,7 +122,7 @@ $(shell mkdir -p build; printf '%s\n' '$(NASMFLAGS)' | cmp -s - $(FLAGSTAMP) \
 # Python compiler for tests
 PYTHON = python3
 
-.PHONY: all install clean regen check gen-cpython-tests check-cpython check-cpython-source check-stdlib check-pkg rc-sweep rc-sweep-control conformance check-re check-source check-pyc check-arity check-syntax check-dtoa check-round lib-pyc
+.PHONY: all install clean regen check gen-cpython-tests check-cpython check-cpython-source check-stdlib check-pkg rc-sweep rc-sweep-control conformance check-re check-source check-pyc check-arity check-syntax check-dtoa check-round check-helgrind lib-pyc
 
 all: $(TARGET) lib-pyc build/_ctypes_test.so
 
@@ -296,6 +304,12 @@ check-dtoa: $(TARGET)
 # gated by default, for the same reason.
 check-round: $(TARGET)
 	@bash tests/round_probe.sh
+
+# Run Valgrind Helgrind over the free-threaded test suite.  Not in `make check`
+# because Valgrind instrumentation takes ~2 minutes.
+check-helgrind:
+	$(MAKE) HELGRIND=1 NO_INT_FREELIST=1 $(TARGET)
+	@bash tests/helgrind_probe.sh
 
 # CPython test suite targets
 # The CPython-derived test corpus.  One list, used by both the compile step

@@ -531,6 +531,7 @@ END_FUNC tc_start
 ;; ============================================================================
 global thread_running_reset
 DEF_FUNC_BARE thread_running_reset
+    HG_DISABLE_CHECKING_SYM tc_running, 8
     mov qword [rel tc_running], 0
     ret
 END_FUNC thread_running_reset

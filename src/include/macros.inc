@@ -39,6 +39,7 @@
 %define MACROS_INC
 
 %include "threadstate.inc"
+%include "helgrind.inc"
 %include "sync.inc"
 %include "value.inc"
 
@@ -131,6 +132,7 @@
 %%nonlocal:
     test _R32_%+%2, _R32_%+%2
     jz %%done
+    HG_DISABLE_CHECKING %1, 12
     lock add dword [%1 + PyObject.ob_ref_shared], REF_SHARED_ONE
 %%done:
 %endmacro

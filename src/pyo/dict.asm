@@ -1120,6 +1120,7 @@ DEF_FUNC dict_resize_to, DR_FRAME
     jmp .dr_loop
 
 .dr_done:
+    HG_HAPPENS_BEFORE rbx
     mov [rbx + PyDictObject.dk_nentries], r14
     mov rdi, [rbp - DR_OLDE]
     lea rax, [rel dict_empty_entries]
@@ -1490,6 +1491,7 @@ DEF_FUNC_LOCAL dict_set_impl, DS_FRAME
     ; point the sparse slot at it
     mov rcx, [rbx + PyDictObject.dk_indices]
     mov [rcx + r12*8], rax
+    HG_HAPPENS_BEFORE rbx
     inc qword [rbx + PyDictObject.dk_nentries]
     inc qword [rbx + PyDictObject.ob_size]
 
@@ -1612,6 +1614,7 @@ DEF_FUNC dict_setdefault, DSD_FRAME
 
     mov rcx, [rbx + PyDictObject.dk_indices]
     mov [rcx + r12*8], rax
+    HG_HAPPENS_BEFORE rbx
     inc qword [rbx + PyDictObject.dk_nentries]
     inc qword [rbx + PyDictObject.ob_size]
     DICT_STAMP_VERSION rbx, rax
