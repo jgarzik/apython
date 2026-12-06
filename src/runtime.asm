@@ -87,6 +87,7 @@ SYS_chown           equ 92
 SYS_fchmod          equ 91
 SYS_fsync           equ 74
 SYS_dup2            equ 33
+SYS_dup3            equ 292
 SYS_utimensat       equ 280
 SYS_fork            equ 57
 SYS_execve          equ 59
@@ -474,6 +475,16 @@ DEF_FUNC_BARE sys_dup2
     syscall
     ret
 END_FUNC sys_dup2
+
+;; ============================================================================
+;; sys_dup3(int oldfd, int newfd, int flags) -> int
+;; ============================================================================
+global sys_dup3
+DEF_FUNC_BARE sys_dup3
+    mov rax, SYS_dup3
+    syscall
+    ret
+END_FUNC sys_dup3
 
 ;; ============================================================================
 ;; sys_utimensat(int dirfd, const char *path, const struct timespec times[2],

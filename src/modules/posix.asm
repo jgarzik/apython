@@ -93,7 +93,8 @@ extern sys_close
 extern sys_read
 extern sys_write
 extern sys_lseek
-extern sys_dup
+extern posix_dup
+extern posix_dup2
 extern sys_getpid
 extern sys_getcwd
 extern sys_mkdir
@@ -149,7 +150,6 @@ extern sys_execve
 extern sys_exit_now
 extern sys_kill
 extern sys_setsid
-extern sys_dup2
 extern sys_utimensat
 extern tuple_type
 extern sys_fcntl
@@ -1610,28 +1610,6 @@ DEF_FUNC posix_lseek, 16
     ret
 END_FUNC posix_lseek
 
-;; posix_dup(rdi=args, rsi=nargs) -> rax=int fd Value (0 on error)
-DEF_FUNC posix_dup, 16
-    test rsi, rsi
-    jz .pdp_argerr
-    mov rdi, [rdi]
-    call posix_int_arg
-    ERR_M1 .pdp_fail
-    mov rdi, rax
-    call sys_dup
-    POSIX_CHECK_RET rax, 0, .pdp_fail
-    mov rdi, rax
-    call val_from_i64
-    leave
-    ret
-.pdp_argerr:
-    FAIL exc_TypeError_type, "dup() takes exactly 1 argument", .pdp_fail
-.pdp_fail:
-    xor eax, eax
-    leave
-    ret
-END_FUNC posix_dup
-
 ;; posix.access(path, mode) -> bool -- and it answers False rather than
 ;; raising, which is the one call in the family that swallows its errno.
 PAC_OWNED equ 8
@@ -2189,44 +2167,6 @@ END_FUNC %1
 %endmacro
 POSIX_FD_INT posix_fchmod, sys_fchmod, "fchmod", "mode", 2
 
-;; posix.dup2(fd, fd2) -> fd2.  Unlike the others this ANSWERS the descriptor.
-DEF_FUNC posix_dup2, 8         ; lint: pushes=1 -- the `push rbx` below sits after the
-                            ; argument test, and lint counts only the pushes before
-                            ; the first non-push instruction.  Unannotated it read
-                            ; this frame as pushless and demanded the size that
-                            ; MISALIGNS it.
-    cmp rsi, 2
-    jl .pd2_argerr
-    push rbx
-    mov rbx, rdi
-    mov rdi, [rbx]
-    call posix_int_arg
-    ERR_M1 .pd2_fail
-    push rax
-    push rax
-    mov rdi, [rbx + 8]
-    call posix_int_arg
-    ERR_M1 .pd2_fail2
-    mov rsi, rax
-    pop rdi
-    pop rdi
-    call sys_dup2
-    POSIX_CHECK_RET rax, 0, .pd2_fail
-    V_PACK_I64 rax, rdx
-    pop rbx
-    leave
-    ret
-.pd2_argerr:
-    PM_MISSING "dup2", "fd2", 2, .pd2_fail0
-.pd2_fail2:
-    add rsp, 16                 ; the descriptor, parked twice
-.pd2_fail:
-    pop rbx
-.pd2_fail0:
-    xor eax, eax
-    leave
-    ret
-END_FUNC posix_dup2
 ;;
 ;; The argv array is built on the machine stack rather than the heap: this
 ;; runs in a freshly forked child, where the allocator's locks belong to a
@@ -2914,7 +2854,7 @@ DEF_FUNC posix_module_create, 40
     MODULE_ADD_FUNC posix_chown, pm_n_chown
     MODULE_ADD_FUNC posix_fchmod, pm_n_fchmod
     MODULE_ADD_FUNC posix_fsync, pm_n_fsync
-    MODULE_ADD_FUNC posix_dup2, pm_n_dup2
+    MODULE_ADD_FUNC_KW posix_dup2, pm_n_dup2
     ; The three fork-hook lists.  Built here rather than lazily so that
     ; register_at_fork and fork can both assume they exist.
     xor edi, edi
