@@ -1332,8 +1332,9 @@ DEF_FUNC type_setattr
 .ts_pre_mut_done:
     test rdx, rdx
     jz .ts_dict_del
-    ; dict_set(dict, name Value, value Value)
-    pop rcx
+    ; dict_set(dict, name Value, value Value).  The tag is read in place: its
+    ; word stays pushed until .ts_done, so every call below is aligned.
+    mov rcx, [rsp]
     call dict_set
     ERR_M1 .ts_restore_fail
     jmp .ts_wrote
@@ -1358,13 +1359,12 @@ DEF_FUNC type_setattr
     ret
 
 .ts_dict_del:
-    ; The alignment push is still on the stack here, so this call is aligned
-    ; where the dict_set above is not; borrow that word to carry the name
-    ; across, since rsi does not survive a call and there is no frame.
+    ; The alignment push is still on the stack here (it stays until
+    ; .ts_done); borrow that word to carry the name across, since rsi does
+    ; not survive a call and there is no frame.
     mov [rsp], rsi
     call dict_del_opt           ; -1 when it was never there -- err: the key is an attribute name, a str
     mov rsi, [rsp]
-    pop rcx
     test eax, eax
     jnz .ts_del_missing
 
@@ -1388,6 +1388,7 @@ DEF_FUNC type_setattr
 .ts_done:
 
     xor eax, eax
+    pop rcx
     pop rbx
     leave
     ret
@@ -1654,6 +1655,7 @@ TGA_FALLBACK equ 32         ; 0 = none, 1 = empty __annotations__, 2 = empty __t
 TGA_MRO      equ 40         ; pinned owned tp_mro tuple during walk (or 0)
 TGA_MRO_I    equ 48         ; current index in pinned tp_mro
 TGA_NOHOOK   equ 56         ; 1 when direct slot fetch / object.__getattribute__ skip
+TGA_TMP      equ 64         ; the lone base, across tuple_new
 TGA_FRAME    equ 64         ; + 2 pushes = 80, 16-aligned
 DEF_FUNC_BARE type_getattr
     xor edx, edx                ; no caller wants to know where it came from
@@ -1972,10 +1974,10 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     cmp rcx, [rbp - TGA_ORIGIN]
     je .tga_empty_tuple
 .tga_bases_one:
-    push rcx
+    mov [rbp - TGA_TMP], rcx
     mov edi, 1
     call tuple_new
-    pop rcx
+    mov rcx, [rbp - TGA_TMP]
     mov rdx, [rax + PyTupleObject.ob_item]
     mov [rdx], rcx
     push rax
@@ -1992,10 +1994,8 @@ DEF_FUNC type_getattr_meta, TGA_FRAME
     mov rdi, [rbp - TGA_ORIGIN]
     extern type_mro_len
     call type_mro_len
-    push rax
     mov rdi, rax
     call tuple_new
-    pop rcx
     mov r12, rax
     mov rdi, [rbp - TGA_ORIGIN]
     mov rsi, [rax + PyTupleObject.ob_item]

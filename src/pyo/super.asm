@@ -279,7 +279,8 @@ END_FUNC super_check
 ;; ============================================================================
 SF_ORIGIN equ 8
 SF_NAME   equ 16
-SF_FRAME  equ 32                ; 16 used + 16 pad = 32, 16-aligned
+SF_TYPE   equ 24                ; the type being searched, across dict_get_mro
+SF_FRAME  equ 32                ; + 0 pushes = 32, 16-aligned
 global super_find
 DEF_FUNC super_find, SF_FRAME
     mov [rbp - SF_ORIGIN], rdi
@@ -296,10 +297,10 @@ DEF_FUNC super_find, SF_FRAME
     test rdi, rdi
     jz .sf_next
 
-    push rax
+    mov [rbp - SF_TYPE], rax
     mov rsi, [rbp - SF_NAME]
     call dict_get_mro
-    pop rcx
+    mov rcx, [rbp - SF_TYPE]
     test rax, rax
     jnz .sf_done
 

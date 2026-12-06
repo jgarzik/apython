@@ -78,7 +78,9 @@ END_FUNC method_new
 ;; method_new_exact(func, self) -> PyMethodObject* (always method_type)
 ;; Used by types.MethodType(func, obj) and method_new for Python functions.
 ;; ============================================================================
-DEF_FUNC method_new_exact
+MNE_RES   equ 8             ; the new method, across the increfs
+MNE_FRAME equ 16            ; + 2 pushes = 32, 16-aligned
+DEF_FUNC method_new_exact, MNE_FRAME
     push rbx
     push r12
 
@@ -96,15 +98,15 @@ DEF_FUNC method_new_exact
     ; binding a builtin method to an immediate int is what `getattr(5,
     ; "bit_length")` asks for, and an unguarded incref would treat the encoded
     ; number as an address.
-    push rax
+    mov [rbp - MNE_RES], rax
     mov rdi, rbx
     call obj_incref
     INCREF_V r12, rax
 
     ; Track in GC
-    mov rdi, [rsp]
+    mov rdi, [rbp - MNE_RES]
     call gc_track
-    pop rax
+    mov rax, [rbp - MNE_RES]
 
     pop r12
     pop rbx
@@ -116,7 +118,9 @@ END_FUNC method_new_exact
 ;; method_wrapper_new(rdi = wrapper_descriptor*, rsi = self Value) -> PyMethodObject*
 ;; Create a method-wrapper (types.MethodWrapperType) binding wrapper_descriptor.
 ;; ============================================================================
-DEF_FUNC method_wrapper_new
+MWN_RES   equ 8             ; the new method-wrapper, across the increfs
+MWN_FRAME equ 16            ; + 2 pushes = 32, 16-aligned
+DEF_FUNC method_wrapper_new, MWN_FRAME
     push rbx
     push r12
 
@@ -129,13 +133,13 @@ DEF_FUNC method_wrapper_new
     mov [rax + PyMethodObject.im_func], rbx
     mov [rax + PyMethodObject.im_self], r12
 
-    push rax
+    mov [rbp - MWN_RES], rax
     mov rdi, rbx
     call obj_incref
     INCREF_V r12, rax
-    mov rdi, [rsp]
+    mov rdi, [rbp - MWN_RES]
     call gc_track
-    pop rax
+    mov rax, [rbp - MWN_RES]
 
     pop r12
     pop rbx

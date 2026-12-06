@@ -41,7 +41,9 @@ extern descr_func_attr
 ;; tp_new for staticmethod_type.  The class is NOT always staticmethod: see
 ;; descr_alloc above.
 ;; ============================================================================
-DEF_FUNC staticmethod_construct, 8            ; 1 pushes, so rsp is 16-aligned
+SMC_RES   equ 8             ; the new descriptor, across the calls
+SMC_FRAME equ 8             ; + 1 push = 16, 16-aligned
+DEF_FUNC staticmethod_construct, SMC_FRAME
     push rbx
 
     ; A SUBCLASS's arguments belong to its __init__, and CPython's __new__
@@ -73,15 +75,15 @@ DEF_FUNC staticmethod_construct, 8            ; 1 pushes, so rsp is 16-aligned
     mov qword [rax + PyStaticMethodObject.sm_dict], 0
 
     ; A VALUE, as classmethod's is: `staticmethod(0)` is an ordinary call.
-    push rax
+    mov [rbp - SMC_RES], rax
     mov rax, rbx
     INCREF_V rax, rcx
-    mov rdi, [rsp]
+    mov rdi, [rbp - SMC_RES]
     call gc_track
     ; Copy wrapper metadata (__module__, __name__, __qualname__, __doc__,
     ; __annotations__) into sm_dict on exact staticmethod() construction
     ; (subclasses populate it via staticmethod.__init__).
-    mov rdi, [rsp]
+    mov rdi, [rbp - SMC_RES]
     lea rax, [rel staticmethod_type]
     cmp [rdi + PyObject.ob_type], rax
     jne .sm_ret_ok
@@ -90,13 +92,13 @@ DEF_FUNC staticmethod_construct, 8            ; 1 pushes, so rsp is 16-aligned
     call descr_wraps_copy
     ERR_M1 .sm_wraps_fail
 .sm_ret_ok:
-    pop rax
+    mov rax, [rbp - SMC_RES]
 
     pop rbx
     leave
     ret
 .sm_wraps_fail:
-    pop rdi
+    mov rdi, [rbp - SMC_RES]
     call obj_decref
     jmp .sm_kw_fail
 
@@ -185,7 +187,9 @@ END_FUNC staticmethod_call
 ;; descr_alloc above.
 ;; ============================================================================
 global classmethod_construct
-DEF_FUNC classmethod_construct, 8            ; 1 pushes, so rsp is 16-aligned
+CMC_RES   equ 8             ; the new descriptor, across the calls
+CMC_FRAME equ 8             ; + 1 push = 16, 16-aligned
+DEF_FUNC classmethod_construct, CMC_FRAME
     push rbx
 
     ; A SUBCLASS's arguments belong to its __init__, and CPython's __new__
@@ -218,14 +222,14 @@ DEF_FUNC classmethod_construct, 8            ; 1 pushes, so rsp is 16-aligned
 
     ; A VALUE, not a pointer: `classmethod(0)` is an ordinary call and
     ; obj_incref on a small integer's Value writes through the number.
-    push rax
+    mov [rbp - CMC_RES], rax
     mov rax, rbx
     INCREF_V rax, rcx
-    mov rdi, [rsp]
+    mov rdi, [rbp - CMC_RES]
     call gc_track
     ; Copy wrapper metadata on exact classmethod() construction
     ; (subclasses populate it via classmethod.__init__).
-    mov rdi, [rsp]
+    mov rdi, [rbp - CMC_RES]
     lea rax, [rel classmethod_type]
     cmp [rdi + PyObject.ob_type], rax
     jne .cm_ret_ok
@@ -233,13 +237,13 @@ DEF_FUNC classmethod_construct, 8            ; 1 pushes, so rsp is 16-aligned
     call descr_wraps_copy
     ERR_M1 .cm_wraps_fail
 .cm_ret_ok:
-    pop rax
+    mov rax, [rbp - CMC_RES]
 
     pop rbx
     leave
     ret
 .cm_wraps_fail:
-    pop rdi
+    mov rdi, [rbp - CMC_RES]
     call obj_decref
     jmp .cm_kw_fail
 
@@ -2063,6 +2067,7 @@ END_FUNC member_descr_set
 ;; over the sibling type; the fields differ, so the two cannot be shared.
 ;; ============================================================================
 MDA_SELF  equ 8
+MDA_NAME  equ 16            ; the name str, across ap_strcmp
 MDA_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 DEF_FUNC_LOCAL member_descr_getattr, MDA_FRAME
     mov [rbp - MDA_SELF], rdi
@@ -2074,26 +2079,26 @@ DEF_FUNC_LOCAL member_descr_getattr, MDA_FRAME
     jne .mda_miss
 
     lea rdi, [rsi + PyStrObject.data]
-    push rsi
+    mov [rbp - MDA_NAME], rsi
     CSTRING rsi, "__name__"
     call ap_strcmp
-    pop rsi
+    mov rsi, [rbp - MDA_NAME]
     test eax, eax
     jz .mda_name
 
     lea rdi, [rsi + PyStrObject.data]
-    push rsi
+    mov [rbp - MDA_NAME], rsi
     CSTRING rsi, "__qualname__"
     call ap_strcmp
-    pop rsi
+    mov rsi, [rbp - MDA_NAME]
     test eax, eax
     jz .mda_qualname
 
     lea rdi, [rsi + PyStrObject.data]
-    push rsi
+    mov [rbp - MDA_NAME], rsi
     CSTRING rsi, "__objclass__"
     call ap_strcmp
-    pop rsi
+    mov rsi, [rbp - MDA_NAME]
     test eax, eax
     jz .mda_objclass
 
