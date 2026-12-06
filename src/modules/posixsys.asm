@@ -356,13 +356,13 @@ END_FUNC psys_login_tty
 ;; system(command) -> int exit status
 ;; Fails: 0
 ;; ============================================================================
-SYS_CMD   equ 8
-SYS_OWN   equ 16
-SYS_FRAME equ 16            ; + 2 pushes = 32
-DEF_FUNC_LOCAL psys_system, SYS_FRAME
+PSYSTEM_CMD   equ 8
+PSYSTEM_OWN   equ 16
+PSYSTEM_FRAME equ 16            ; + 2 pushes = 32
+DEF_FUNC_LOCAL psys_system, PSYSTEM_FRAME
     push rbx
     push r12
-    mov qword [rbp - SYS_OWN], 0
+    mov qword [rbp - PSYSTEM_OWN], 0
     cmp rsi, 1
     jne .sy_argerr
     mov rdi, [rdi]
@@ -370,16 +370,16 @@ DEF_FUNC_LOCAL psys_system, SYS_FRAME
     mov edx, -1
     call posix_path_arg
     ERR_NULL .sy_fail
-    mov [rbp - SYS_CMD], rax
-    mov [rbp - SYS_OWN], rdx
+    mov [rbp - PSYSTEM_CMD], rax
+    mov [rbp - PSYSTEM_OWN], rdx
 
     ALLOW_THREADS_BEGIN
-    mov rdi, [rbp - SYS_CMD]
+    mov rdi, [rbp - PSYSTEM_CMD]
     call system
     mov ebx, eax
     ALLOW_THREADS_END
 
-    mov rdi, [rbp - SYS_OWN]
+    mov rdi, [rbp - PSYSTEM_OWN]
     test rdi, rdi
     jz .sy_no_own
     call obj_decref

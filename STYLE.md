@@ -56,6 +56,8 @@ runs inside `make check`.
 | Functions with `;; ABI: leaf` / `;; ABI: preserve` and optional `;; Clobbers:` obey their frameless, call, and register-preservation contracts | `check_abi_contracts` | error |
 | Every `%macro` / `%define` in a header has a user somewhere in `src/` | `check_unused_macros` | error |
 | No explicit `ASM_INIT` in an `.asm` (`macros.inc` runs it); write `section .text` | `check_asm_init` | error |
+| No instruction in a `.text*` section outside a `DEF_FUNC*`/`END_FUNC` pair: code there has no symbol size, so no rule or probe judges it | `check_orphan_code` | error |
+| Syscall numbers come from `syscall.inc`: no local `SYS_* equ`, no bare number loaded for `syscall` | `check_syscall_numbers` | error |
 | `LOAD_NONE`, `RET_NONE`/`TRUE`/`FALSE`, `RET_NULL` and `ERR_NULL` are written as macros, not their expansions | `check_hand_inlined` | error |
 | A function no other file names is `DEF_FUNC_LOCAL` / `DEF_FUNC_BARE_LOCAL` (or `; lint: exported`) | `check_narrow_exports` | error |
 | A `.bss` / `.data` / `.rodata` label is referenced somewhere outside its own definition | `check_dead_data_symbols` | error |

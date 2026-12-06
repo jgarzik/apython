@@ -116,6 +116,8 @@ RULES = {
     'unused_macros':     lambda p: lint.check_unused_macros(
         sorted(glob.glob('%s/unused_macros/use_*.asm' % FIX)), [p]),
     'asm_init':          one(lint.check_asm_init),
+    'orphan_code':       one(lint.check_orphan_code),
+    'syscall_numbers':   one(lint.check_syscall_numbers),
     'hand_inlined':      one(lint.check_hand_inlined),
     'narrow_exports':    one(lint.check_narrow_exports),
     'duplicate_externs': one(lint.check_duplicate_externs),

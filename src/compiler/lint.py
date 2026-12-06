@@ -2169,6 +2169,89 @@ def check_asm_init(files):
     return bad
 
 
+ORPHAN_INSN = re.compile(
+    r'^\s+(?!(?:db|dw|dd|dq|dt|do|dy|resb|resw|resd|resq|rest|reso|resy|'
+    r'times|align|alignb|extern|global|static|section|default|bits|cpu|'
+    r'istruc|iend|at)\b)[a-z][a-z0-9]*\b')
+
+
+def check_orphan_code(files):
+    """Every instruction in an executable section sits between a DEF_FUNC*
+    and its END_FUNC.
+
+    Code after an END_FUNC -- a shared error stub, a tail two functions jump
+    into -- has no symbol size, so no rule here and no probe over the binary
+    judges it: alignment, callee-saved balance, must-check and docblocks all
+    pass over it.  Move the END_FUNC down to take it in, or make it a
+    function of its own.  %macro bodies and struc definitions are not code.
+    """
+    bad = []
+    for p in files:
+        in_fn = in_macro = in_struc = False
+        sec = '.text'
+        for n, line in enumerate(open(p), 1):
+            c = line.split(';', 1)[0].rstrip()
+            t = c.strip()
+            if t.startswith('%macro'):
+                in_macro = True
+                continue
+            if t.startswith('%endmacro'):
+                in_macro = False
+                continue
+            if in_macro:
+                continue
+            if re.match(r'^struc\b', t):
+                in_struc = True
+                continue
+            if re.match(r'^endstruc\b', t):
+                in_struc = False
+                continue
+            m = re.match(r'^\[?section\s+([^\s\]]+)', t)
+            if m:
+                sec = m.group(1)
+                continue
+            if re.match(r'^DEF_FUNC\w*\s', c):
+                in_fn = True
+                continue
+            if re.match(r'^END_FUNC\b', c):
+                in_fn = False
+                continue
+            if in_fn or in_struc or not sec.startswith('.text'):
+                continue
+            if ORPHAN_INSN.match(c):
+                bad.append((p, n, "instruction outside any function: %s" % t,
+                            "move END_FUNC below it, or wrap it in a"
+                            " DEF_FUNC_BARE_LOCAL with a docblock"))
+    return bad
+
+
+def check_syscall_numbers(files):
+    """Linux syscall numbers live in src/include/syscall.inc, once.
+
+    A local `SYS_x equ N` duplicates it (NASM accepts an identical
+    redefinition silently, so a wrong copy is the only kind that shows), and
+    a bare number loaded for `syscall` names nothing at all.
+    """
+    bad = []
+    for p in files:
+        if p.endswith('src/include/syscall.inc'):
+            continue
+        prev = None
+        for n, line in enumerate(open(p), 1):
+            c = line.split(';', 1)[0].rstrip()
+            t = c.strip()
+            if re.match(r'^SYS_\w+\s+equ\b', t):
+                bad.append((p, n, "local syscall number: %s" % t,
+                            "use the name from syscall.inc"))
+            if t == 'syscall' and prev and re.match(
+                    r'^mov\s+[er]ax\s*,\s*(?:0x[0-9a-fA-F]+|\d+)$', prev[1]):
+                bad.append((p, prev[0], "raw syscall number: %s" % prev[1],
+                            "load a SYS_* name from syscall.inc"))
+            if t and not t.endswith(':'):
+                prev = (n, t)
+    return bad
+
+
 HAND_EPILOGUE = re.compile(r'^(?:pop\s+\w+|leave|ret)$')
 HAND_SINGLETON = re.compile(
     r'^lea\s+(\w+),\s*\[rel (none_singleton|bool_true|bool_false)\]$')
@@ -2380,6 +2463,8 @@ def main():
                 + check_returns_contract(everything)
                 + check_unused_macros(everything, headers)
                 + check_asm_init(everything)
+                + check_orphan_code(everything)
+                + check_syscall_numbers(everything + headers)
                 + check_hand_inlined(everything)
                 + check_narrow_exports(everything)
                 + check_style_table()
