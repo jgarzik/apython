@@ -72,7 +72,9 @@ END_FUNC iter_clear_one
 ;; list_iter_new(rdi = PyListObject*) -> rax = PyListIterObject*
 ;; Allocate and GC-track a new list iterator.
 ;; ============================================================================
-DEF_FUNC list_iter_new, 8            ; 1 pushes, so rsp is 16-aligned
+LIN_RES   equ 8
+LIN_FRAME equ 8             ; + 1 push = 16, 16-aligned
+DEF_FUNC list_iter_new, LIN_FRAME
     push rbx
 
     mov rbx, rdi               ; save list
@@ -90,11 +92,11 @@ DEF_FUNC list_iter_new, 8            ; 1 pushes, so rsp is 16-aligned
     ; INCREF the list
     INCREF rbx
 
-    push rax
+    mov [rbp - LIN_RES], rax
     mov rdi, rax
     extern gc_track
     call gc_track
-    pop rax
+    mov rax, [rbp - LIN_RES]
 
     pop rbx
     leave
@@ -189,7 +191,9 @@ END_FUNC list_tp_iter
 ;; tuple_iter_new(PyTupleObject *tuple) -> PyTupleIterObject*
 ;; Create a new tuple iterator
 ;; ============================================================================
-DEF_FUNC tuple_iter_new, 8            ; 1 pushes, so rsp is 16-aligned
+TIN_RES   equ 8
+TIN_FRAME equ 8             ; + 1 push = 16, 16-aligned
+DEF_FUNC tuple_iter_new, TIN_FRAME
     push rbx
 
     mov rbx, rdi
@@ -203,10 +207,10 @@ DEF_FUNC tuple_iter_new, 8            ; 1 pushes, so rsp is 16-aligned
 
     INCREF rbx
 
-    push rax
+    mov [rbp - TIN_RES], rax
     mov rdi, rax
     call gc_track
-    pop rax
+    mov rax, [rbp - TIN_RES]
 
     pop rbx
     leave
@@ -756,6 +760,7 @@ END_FUNC range_obj_sq_length
 ;; is PyNumber_AsSsize_t's, which is what its len() ends up calling.
 ;; ============================================================================
 RWL_LEN   equ 8             ; the length as a Value
+RWL_I64   equ 16            ; the length as an int64
 RWL_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 DEF_FUNC_LOCAL range_wide_length, RWL_FRAME
     call range_len_value
@@ -769,12 +774,11 @@ DEF_FUNC_LOCAL range_wide_length, RWL_FRAME
     test eax, eax
     jz .rwl_too_wide
     mov rdi, [rbp - RWL_LEN]
-    push rdi
     call int_to_i64
-    pop rdi
-    push rax
+    mov [rbp - RWL_I64], rax
+    mov rdi, [rbp - RWL_LEN]
     DECREF_V rdi, rcx
-    pop rax
+    mov rax, [rbp - RWL_I64]
     leave
     ret
 .rwl_immediate:
@@ -955,7 +959,11 @@ END_FUNC range_obj_mp_subscript
 RREV_SELF equ 8
 RREV_LEN  equ 16
 RREV_CUR  equ 24
-RREV_FRAME equ 40           ; + 1 push = 48, 16-aligned
+RREV_STOP equ 32
+RREV_STEP equ 40
+RREV_TMP  equ 48
+RREV_ITER equ 56
+RREV_FRAME equ 56           ; + 1 push = 64, 16-aligned
 DEF_FUNC range_obj_reversed, RREV_FRAME
     push rbx
     mov rbx, rdi               ; self = range object
@@ -973,17 +981,17 @@ DEF_FUNC range_obj_reversed, RREV_FRAME
     dec rax
     imul rax, [rbx + PyRangeObject.step]
     add rax, [rbx + PyRangeObject.start]
-    push rax                   ; save last_element
+    mov [rbp - RREV_CUR], rax  ; save last_element
 
     ; Compute new stop = start - step (one before the first element)
     mov rcx, [rbx + PyRangeObject.start]
     mov rdx, [rbx + PyRangeObject.step]
     sub rcx, rdx
-    push rcx                   ; save new_stop
+    mov [rbp - RREV_STOP], rcx ; save new_stop
 
     ; New step = -step
     neg rdx
-    push rdx                   ; save new_step
+    mov [rbp - RREV_STEP], rdx ; save new_step
 
     ; Allocate range iterator
     mov edi, PyRangeIterObject_size
@@ -993,11 +1001,11 @@ DEF_FUNC range_obj_reversed, RREV_FRAME
     lea rcx, [rel range_iter_type]
     mov [rax + PyObject.ob_type], rcx
 
-    pop rcx                    ; new_step
+    mov rcx, [rbp - RREV_STEP]
     mov [rax + PyRangeIterObject.it_step], rcx
-    pop rcx                    ; new_stop
+    mov rcx, [rbp - RREV_STOP]
     mov [rax + PyRangeIterObject.it_stop], rcx
-    pop rcx                    ; last_element = current
+    mov rcx, [rbp - RREV_CUR]  ; last_element = current
     mov [rax + PyRangeIterObject.it_current], rcx
 
     pop rbx
@@ -1029,10 +1037,10 @@ DEF_FUNC range_obj_reversed, RREV_FRAME
     mov rsi, [rbx + PyRangeObject.vstep]
     mov edx, NB_MULTIPLY
     call range_binop
-    push rax
+    mov [rbp - RREV_TMP], rax
     mov rdi, [rbp - RREV_CUR]
     DECREF_V rdi, rcx
-    pop rax
+    mov rax, [rbp - RREV_TMP]
     test rax, rax
     jz .rev_wide_fail
     mov [rbp - RREV_CUR], rax
@@ -1040,10 +1048,10 @@ DEF_FUNC range_obj_reversed, RREV_FRAME
     mov rsi, [rbx + PyRangeObject.vstart]
     mov edx, NB_ADD
     call range_binop
-    push rax
+    mov [rbp - RREV_TMP], rax
     mov rdi, [rbp - RREV_CUR]
     DECREF_V rdi, rcx
-    pop rax
+    mov rax, [rbp - RREV_TMP]
     test rax, rax
     jz .rev_wide_fail
     mov [rbp - RREV_CUR], rax
@@ -1059,7 +1067,7 @@ DEF_FUNC range_obj_reversed, RREV_FRAME
     mov [rax + PyLongRangeIterObject.it_current], rcx
     mov rcx, [rbp - RREV_LEN]
     mov [rax + PyLongRangeIterObject.it_len], rcx
-    push rax
+    mov [rbp - RREV_ITER], rax
     ; -step, which is a subtraction from zero: negation over objects has no
     ; slot of its own here.
     xor eax, eax
@@ -1068,7 +1076,7 @@ DEF_FUNC range_obj_reversed, RREV_FRAME
     mov rsi, [rbx + PyRangeObject.vstep]
     mov edx, NB_SUBTRACT
     call range_binop
-    pop rcx
+    mov rcx, [rbp - RREV_ITER]
     test rax, rax
     jz .rev_wide_fail_iter
     mov [rcx + PyLongRangeIterObject.it_step], rax
@@ -1125,7 +1133,9 @@ END_FUNC range_obj_reversed
 ;; other -- range(0) == range(5, 3) -- a one-element range ignores its step,
 ;; and only from two elements up does the step matter.  So range(0, 3, 1)
 ;; == range(3) even though the objects differ.
-DEF_FUNC range_obj_richcompare, 8            ; 3 pushes, so rsp is 16-aligned
+RRC_LEN   equ 8             ; self's length
+RRC_FRAME equ 8             ; + 3 pushes = 32, 16-aligned
+DEF_FUNC range_obj_richcompare, RRC_FRAME
     push rbx
     push r12
     push r13
@@ -1158,11 +1168,10 @@ DEF_FUNC range_obj_richcompare, 8            ; 3 pushes, so rsp is 16-aligned
 
     mov rdi, rbx
     call range_obj_sq_length  ; err: a narrow range, whose length is arithmetic
-    mov rdi, rax                ; our length
-    push rdi
+    mov [rbp - RRC_LEN], rax    ; our length
     mov rdi, r12
     call range_obj_sq_length  ; err: a narrow range, whose length is arithmetic
-    pop rdi
+    mov rdi, [rbp - RRC_LEN]
     cmp rdi, rax
     jne .rrc_false
     test rdi, rdi
@@ -1932,6 +1941,7 @@ END_FUNC range_len_value
 RWI_SELF  equ 8
 RWI_I     equ 16
 RWI_LEN   equ 24
+RWI_RES   equ 32
 RWI_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 DEF_FUNC_LOCAL range_wide_item, RWI_FRAME
     mov [rbp - RWI_SELF], rdi
@@ -1997,12 +2007,12 @@ DEF_FUNC_LOCAL range_wide_item, RWI_FRAME
     mov rsi, [rax + PyRangeObject.vstart]
     mov edx, NB_ADD
     call range_binop
-    push rax
+    mov [rbp - RWI_RES], rax
     mov rdi, [rbp - RWI_I]
     DECREF_V rdi, rcx
     mov rdi, [rbp - RWI_LEN]
     DECREF_V rdi, rcx
-    pop rax
+    mov rax, [rbp - RWI_RES]
     leave
     ret
 
@@ -2038,6 +2048,7 @@ RWX_SELF  equ 8
 RWX_D     equ 16
 RWX_I     equ 24
 RWX_LEN   equ 32
+RWX_RES   equ 40
 RWX_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
 DEF_FUNC_LOCAL range_wide_index, RWX_FRAME
     mov [rbp - RWX_SELF], rdi
@@ -2070,11 +2081,11 @@ DEF_FUNC_LOCAL range_wide_index, RWX_FRAME
     mov rsi, rax
     mov edx, PY_EQ
     call obj_richcompare_bool   ; err: -1 checked below
-    push rax
+    mov [rbp - RWX_RES], rax
     mov rdi, [rbp - RWX_I]
     mov qword [rbp - RWX_I], 0
     DECREF_V rdi, rcx
-    pop rax
+    mov rax, [rbp - RWX_RES]
     test eax, eax
     jle .rwx_no
 
@@ -2139,6 +2150,7 @@ RWE_A     equ 8
 RWE_B     equ 16
 RWE_LA    equ 24
 RWE_LB    equ 32
+RWE_RES   equ 40
 RWE_FRAME equ 48            ; + 0 pushes = 48, 16-aligned
 DEF_FUNC_LOCAL range_wide_eq, RWE_FRAME
     mov [rbp - RWE_A], rdi
@@ -2210,12 +2222,12 @@ DEF_FUNC_LOCAL range_wide_eq, RWE_FRAME
 .rwe_err:
     mov eax, -1
 .rwe_out:
-    push rax
+    mov [rbp - RWE_RES], rax
     mov rdi, [rbp - RWE_LA]
     XDECREF_V rdi, rcx
     mov rdi, [rbp - RWE_LB]
     XDECREF_V rdi, rcx
-    pop rax
+    mov rax, [rbp - RWE_RES]
     leave
     ret
 END_FUNC range_wide_eq
@@ -2225,6 +2237,7 @@ END_FUNC range_wide_eq
 ;; Whether it has any elements, which for a wide range is an object question.
 ;; ============================================================================
 ROB_LEN   equ 8             ; the length as a Value
+ROB_RES   equ 16
 ROB_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 DEF_FUNC_LOCAL range_obj_bool, ROB_FRAME
     cmp qword [rdi + PyRangeObject.wide], 0
@@ -2246,10 +2259,10 @@ DEF_FUNC_LOCAL range_obj_bool, ROB_FRAME
     mov rsi, rcx
     mov edx, PY_EQ
     call obj_richcompare_bool   ; err: -1 checked below
-    push rax
+    mov [rbp - ROB_RES], rax
     mov rdi, [rbp - ROB_LEN]
     DECREF_V rdi, rcx
-    pop rax
+    mov rax, [rbp - ROB_RES]
     test eax, eax
     js .rob_failed
     xor eax, 1                  ; equal to zero means false
@@ -2277,6 +2290,7 @@ RCB_LOWER equ 24
 RCB_UPPER equ 32
 RCB_NEG   equ 40
 RCB_CUR   equ 48
+RCB_RES   equ 56
 RCB_FRAME equ 64            ; + 0 pushes = 64, 16-aligned
 DEF_FUNC_LOCAL range_clamp_bound, RCB_FRAME
     mov [rbp - RCB_GIVEN], rdi
@@ -2318,10 +2332,10 @@ DEF_FUNC_LOCAL range_clamp_bound, RCB_FRAME
     mov rsi, [rbp - RCB_LEN]
     mov edx, NB_ADD
     call range_binop
-    push rax
+    mov [rbp - RCB_RES], rax
     mov rdi, [rbp - RCB_CUR]
     DECREF_V rdi, rcx
-    pop rax
+    mov rax, [rbp - RCB_RES]
     test rax, rax
     jz .rcb_fail_cleared
     mov [rbp - RCB_CUR], rax

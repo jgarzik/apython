@@ -250,16 +250,19 @@ END_FUNC slice_richcompare
 ;; A slice has been hashable since 3.12, and hashes as its (start, stop, step)
 ;; tuple does -- which is also what it compares as, so equal slices hash equal.
 ;; ============================================================================
-DEF_FUNC slice_hash
+SH_TUP   equ 8
+SH_HASH  equ 16
+SH_FRAME equ 16                 ; + 0 pushes = 16, 16-aligned
+DEF_FUNC slice_hash, SH_FRAME
     call slice_richcompare.slc_make_tuple
-    push rax
+    mov [rbp - SH_TUP], rax
     mov rdi, rax
     extern obj_hash
     call obj_hash               ; err: the tuple's -1, with the exception, is the slice's
-    pop rdi
-    push rax
+    mov [rbp - SH_HASH], rax
+    mov rdi, [rbp - SH_TUP]
     call obj_decref
-    pop rax
+    mov rax, [rbp - SH_HASH]
     leave
     ret
 END_FUNC slice_hash
@@ -267,7 +270,9 @@ END_FUNC slice_hash
 ;; ============================================================================
 ;; slice_repr(PySliceObject *self) -> PyStrObject*
 ;; ============================================================================
-DEF_FUNC slice_repr, 8            ; 3 pushes, so rsp is 16-aligned
+SR_RES   equ 8
+SR_FRAME equ 8                  ; + 3 pushes = 32, 16-aligned
+DEF_FUNC slice_repr, SR_FRAME
     push rbx
     push r12
     push r13
@@ -295,14 +300,14 @@ DEF_FUNC slice_repr, 8            ; 3 pushes, so rsp is 16-aligned
     extern str_concat
     call str_concat           ; err: the repr of a tuple is a str
 
-    push rax
+    mov [rbp - SR_RES], rax
     mov rdi, r13
     call obj_decref
     mov rdi, r12
     call obj_decref
     mov rdi, rbx
     call obj_decref
-    pop rax
+    mov rax, [rbp - SR_RES]
 
     ; obj_str hands its caller (rax, rdx), and builtin_print reads that tag to
     ; decide whether there is anything to print.  The decrefs above are calls,

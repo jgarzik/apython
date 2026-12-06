@@ -111,6 +111,8 @@ END_FUNC bool_from_int
 ;; CPython never compiles `True & False` as a runtime operation (its folder
 ;; settles it), so nothing running from a .pyc had reached this.
 
+BB_FRAME equ 8                  ; + 1 push = 16, 16-aligned
+
 ; %1 = the int_* implementation to delegate to
 %macro BOOL_BITWISE_BODY 1
     push rbx
@@ -143,19 +145,19 @@ END_FUNC bool_from_int
 
 ;; bool_and(rdi = left, rsi = right) -> Value
 global bool_and
-DEF_FUNC bool_and
+DEF_FUNC bool_and, BB_FRAME
     BOOL_BITWISE_BODY int_and
 END_FUNC bool_and
 
 ;; bool_or(rdi = left, rsi = right) -> Value
 global bool_or
-DEF_FUNC bool_or
+DEF_FUNC bool_or, BB_FRAME
     BOOL_BITWISE_BODY int_or
 END_FUNC bool_or
 
 ;; bool_xor(rdi = left, rsi = right) -> Value
 global bool_xor
-DEF_FUNC bool_xor
+DEF_FUNC bool_xor, BB_FRAME
     BOOL_BITWISE_BODY int_xor
 END_FUNC bool_xor
 
