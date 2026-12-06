@@ -127,9 +127,9 @@ struc ThreadState
     .ts_fault_ip_end:      resq 1
     .ts_fault_budget:      resq 1  ; dispatches until the next sampled snapshot
     .ts_altstack:          resq 1  ; mmap'd 64 KiB alternate signal stack base
-    .ts_tid:              resd 1  ; compact monotonic owner ID (main=1; 0=immortal)
+    .ts_tid:              resd 1  ; compact recycled owner ID (main=1; 0=immortal)
     .ts_state:            resd 1  ; TS_STATE_ATTACHED / DETACHED / PARKED
-    .ts_dict_ver:         resq 1  ; thread-local dict version clock ((tid<<40)|seq)
+    .ts_dict_ver:         resq 1  ; thread-local dict version cursor (4096-block from dict_version_clock)
     .ts_brc_hash_next:    resq 1  ; next ThreadState* in brc_buckets[tid & 63]
     .ts_brc_buf:          resq 1  ; libc-malloc'd PyObject** BRC merge queue
     .ts_brc_len:          resq 1  ; queued object count in ts_brc_buf

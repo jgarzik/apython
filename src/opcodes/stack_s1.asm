@@ -479,7 +479,7 @@ DEF_FUNC_BARE op_load_global_builtin_s1
     mov rax, [rdi + PyDictObject.dk_version]
     cmp eax, dword [rbx + 4]
     jne .lgb_s1_deopt
-    shr rax, 40
+    shr rax, 32
     or ax, 0x8000
     cmp ax, word [rbx]
     jne .lgb_s1_deopt
@@ -525,7 +525,7 @@ DEF_FUNC_BARE op_load_global_builtin_s1
     mov rax, [rdi + PyDictObject.dk_version]
     cmp eax, dword [rbx + 4]
     jne .lgb_s1_mt_deopt
-    shr rax, 40
+    shr rax, 32
     or ax, 0x8000
     cmp ax, word [rbx]
     jne .lgb_s1_mt_deopt

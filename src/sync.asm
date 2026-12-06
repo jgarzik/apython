@@ -10,6 +10,7 @@
 
 ASM_INIT
 
+extern dict_version_clock
 extern eval_breaker
 extern gil_threaded
 extern gil_finalizing
@@ -86,6 +87,13 @@ alignb 64
 ; PRIVATE_EXPEDITED is unavailable).
 global ic_read_locks
 ic_read_locks:  resb (IC_READ_LOCK_CNT * IC_READ_LOCK_STRIDE)
+alignb 64
+; Thread ID recycling free list (protected by rt_tid_lock).
+rt_tid_lock:     resd 1
+                 resd 1
+rt_tid_free_buf: resq 1
+rt_tid_free_len: resq 1
+rt_tid_free_cap: resq 1
 
 section .text
 
@@ -110,6 +118,7 @@ DEF_FUNC_BARE rt_enable_threading
     HG_DISABLE_CHECKING_SYM stw_remaining, 4
     HG_DISABLE_CHECKING_SYM brc_pending_total, 8
     HG_DISABLE_CHECKING_SYM rt_next_tid, 4
+    HG_DISABLE_CHECKING_SYM dict_version_clock, 8
     jmp .ret_mb_done
 %endif
     cmp byte [rel ic_membarrier_ok], 0
@@ -130,18 +139,94 @@ END_FUNC rt_enable_threading
 
 ;; ============================================================================
 ;; rt_tid_alloc() -> eax = unique non-zero compact tid (1..0xFFFFFFFE)
+;;
+;; Reuses recycled tids from rt_tid_free_buf so live tids stay dense and
+;; bounded by peak concurrency rather than monotonically exhausting 32 bits.
 ;; ============================================================================
 global rt_tid_alloc
-DEF_FUNC_BARE rt_tid_alloc
-.retry:
-    mov eax, 1
-    lock xadd [rel rt_next_tid], eax
-    test eax, eax
-    jz .retry
-    cmp eax, REF_TID_MERGED
-    je .retry
+DEF_FUNC rt_tid_alloc, 8                ; + 1 push (rbx) = 16, 16-aligned
+    push rbx
+    lea rdi, [rel rt_tid_lock]
+    call rt_mutex_lock
+    mov rcx, [rel rt_tid_free_len]
+    test rcx, rcx
+    jz .rta_fresh
+    dec rcx
+    mov [rel rt_tid_free_len], rcx
+    mov rax, [rel rt_tid_free_buf]
+    mov ebx, [rax + rcx*4]
+    jmp .rta_unlock
+.rta_fresh:
+    mov ebx, [rel rt_next_tid]
+    inc dword [rel rt_next_tid]
+    test ebx, ebx
+    jz .rta_fresh
+    cmp ebx, REF_TID_MERGED
+    je .rta_fresh
+.rta_unlock:
+    lea rdi, [rel rt_tid_lock]
+    call rt_mutex_unlock
+    mov eax, ebx
+    pop rbx
+    leave
     ret
 END_FUNC rt_tid_alloc
+
+;; ============================================================================
+;; rt_tid_free(edi = uint32_t tid) -> nothing
+;;
+;; Return an exited thread's tid to the free list.  Must be called only after
+;; brc_unregister_thread + brc_drain_thread + tstate_unlink so any racing
+;; brc_enqueue has either seen the old thread or completed orphan-merge under
+;; the bucket lock before a new thread can register the recycled tid.
+;; ============================================================================
+global rt_tid_free
+DEF_FUNC rt_tid_free, 8                 ; + 1 push (rbx) = 16, 16-aligned
+    push rbx
+    cmp edi, 1
+    jbe .rtf_ret
+    cmp edi, REF_TID_MERGED
+    je .rtf_ret
+    mov ebx, edi
+    lea rdi, [rel rt_tid_lock]
+    call rt_mutex_lock
+    mov rcx, [rel rt_tid_free_len]
+    cmp rcx, [rel rt_tid_free_cap]
+    jb .rtf_push
+    mov rax, [rel rt_tid_free_cap]
+    test rax, rax
+    jnz .rtf_double
+    mov eax, 64
+    jmp .rtf_grow
+.rtf_double:
+    shl rax, 1
+.rtf_grow:
+    push rax
+    sub rsp, 8
+    mov rdi, [rel rt_tid_free_buf]
+    lea rsi, [rax * 4]
+    call realloc wrt ..plt
+    add rsp, 8
+    pop rcx                             ; new cap
+    test rax, rax
+    jnz .rtf_grown
+    CSTRING rdi, "out of memory growing tid free list"
+    call fatal_error
+.rtf_grown:
+    mov [rel rt_tid_free_buf], rax
+    mov [rel rt_tid_free_cap], rcx
+    mov rcx, [rel rt_tid_free_len]
+.rtf_push:
+    mov rax, [rel rt_tid_free_buf]
+    mov [rax + rcx*4], ebx
+    inc qword [rel rt_tid_free_len]
+    lea rdi, [rel rt_tid_lock]
+    call rt_mutex_unlock
+.rtf_ret:
+    pop rbx
+    leave
+    ret
+END_FUNC rt_tid_free
 
 ;; ============================================================================
 ;; rt_mutex_lock(rdi = uint32_t *mutex) -> nothing
@@ -613,11 +698,12 @@ END_FUNC brc_unregister_thread
 
 ;; ============================================================================
 ;; brc_enqueue(edi = owner_tid, rsi = PyObject *obj) -> eax = 1 if queued to
-;;   live owner, 0 if owner has exited (orphaned)
+;;   live owner, 0 if owner exited and merged (still alive), 2 if owner exited
+;;   and total refcount reached 0 (caller must obj_dealloc after return)
 ;;
 ;; Called by a remote thread when ob_ref_shared drops below 0 on a non-merged
-;; object.  Uses libc malloc/realloc for the queue array so it never recurses
-;; into ap_malloc.
+;; object.  Orphan merge runs under the bucket lock so a recycled tid cannot
+;; register and touch ob_ref_local concurrently with orphan merging.
 ;; ============================================================================
 BE_TID   equ 8
 BE_OBJ   equ 16
@@ -694,9 +780,29 @@ DEF_FUNC brc_enqueue, BE_FRAME
     ret
 
 .be_orphan:
+    ; Owner thread exited: merge ob_ref_local into ob_ref_shared while holding
+    ; the bucket lock so a new thread registering a recycled tid cannot race on
+    ; ob_ref_local or ob_tid.
+    mov rbx, [rbp - BE_OBJ]
+    mov r8d, [rbx + PyObject.ob_ref_local]
+    mov dword [rbx + PyObject.ob_ref_local], 0
+    mov dword [rbx + PyObject.ob_tid], REF_TID_MERGED
+    shl r8d, REF_SHARED_SHIFT
+    mov eax, [rbx + PyObject.ob_ref_shared]
+.be_orphan_cas:
+    mov edx, eax
+    add edx, r8d
+    and edx, ~REF_QUEUED_BIT
+    or edx, REF_MERGED_BIT
+    lock cmpxchg [rbx + PyObject.ob_ref_shared], edx
+    jne .be_orphan_cas
+    xor ebx, ebx
+    cmp edx, REF_MERGED_BIT
+    sete bl
+    add ebx, ebx                        ; 2 = dead (must dealloc), 0 = alive
     mov rdi, r12
     call rt_mutex_unlock
-    xor eax, eax
+    mov eax, ebx
     pop r12
     pop rbx
     leave
@@ -792,6 +898,8 @@ DEF_FUNC brc_reset_after_fork
 .braf_clear_eb:
     lock and qword [rel eval_breaker], ~EB_BRC_MERGE
 .braf_reg:
+    mov dword [rel rt_tid_lock], 0
+    mov qword [rel rt_tid_free_len], 0
     mov byte [rel rt_threaded], 0
     mov rdi, rbx
     call brc_register_thread
@@ -864,21 +972,7 @@ DEF_FUNC obj_decref_shared, 8           ; + 1 push (rbx) = 16, 16-aligned
     mov edi, [rbx + PyObject.ob_tid]
     mov rsi, rbx
     call brc_enqueue
-    test eax, eax
-    jnz .ods_done
-    mov r8d, [rbx + PyObject.ob_ref_local]
-    mov dword [rbx + PyObject.ob_ref_local], 0
-    mov dword [rbx + PyObject.ob_tid], REF_TID_MERGED
-    shl r8d, REF_SHARED_SHIFT
-    mov eax, [rbx + PyObject.ob_ref_shared]
-.ods_orphan_cas:
-    mov edx, eax
-    add edx, r8d
-    and edx, ~REF_QUEUED_BIT
-    or edx, REF_MERGED_BIT
-    lock cmpxchg [rbx + PyObject.ob_ref_shared], edx
-    jne .ods_orphan_cas
-    cmp edx, REF_MERGED_BIT
+    cmp eax, 2
     jne .ods_done
     HG_HAPPENS_AFTER rbx
     HG_HAPPENS_FORGET rbx
@@ -994,21 +1088,7 @@ DEF_FUNC obj_decref_no_dealloc, 8       ; + 1 push (rbx) = 16, 16-aligned
     mov edi, [rbx + PyObject.ob_tid]
     mov rsi, rbx
     call brc_enqueue
-    test eax, eax
-    jnz .odnd_alive
-    mov r8d, [rbx + PyObject.ob_ref_local]
-    mov dword [rbx + PyObject.ob_ref_local], 0
-    mov dword [rbx + PyObject.ob_tid], REF_TID_MERGED
-    shl r8d, REF_SHARED_SHIFT
-    mov eax, [rbx + PyObject.ob_ref_shared]
-.odnd_ocas:
-    mov edx, eax
-    add edx, r8d
-    and edx, ~REF_QUEUED_BIT
-    or edx, REF_MERGED_BIT
-    lock cmpxchg [rbx + PyObject.ob_ref_shared], edx
-    jne .odnd_ocas
-    cmp edx, REF_MERGED_BIT
+    cmp eax, 2
     je .odnd_dead
     jmp .odnd_alive
 .odnd_sstore:
@@ -1656,9 +1736,6 @@ DEF_FUNC rt_foreign_enter
     call pthread_setspecific wrt ..plt
     call rt_tid_alloc
     mov [rbx + ThreadState.ts_tid], eax
-    mov ecx, eax
-    shl rcx, 40
-    mov [rbx + ThreadState.ts_dict_ver], rcx
     mov dword [rbx + ThreadState.ts_state], TS_STATE_DETACHED
     mov rdi, rbx
     call brc_register_thread
@@ -1734,6 +1811,8 @@ DEF_FUNC rt_foreign_leave, 8            ; + 1 push = 16, 16-aligned
     call brc_drain_thread
     call alloc_thread_flush
     call tstate_unlink
+    mov edi, [rbx + ThreadState.ts_tid]
+    call rt_tid_free
 
     ; Clear pthread TLS key and gs_base before freeing ThreadState
     mov edi, [rel rt_tstate_key]

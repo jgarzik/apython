@@ -26,18 +26,19 @@ extern obj_incref
 extern type_type
 extern tuple_type
 
-; DICT_STAMP_VERSION dict, scratch -- give a dict a fresh dk_version.
-;
-; The version is drawn from one process-wide clock rather than counted per
-; dict, so no two dicts ever hold the same value and none repeats: an inline
-; cache that remembers "this dict, unchanged" in a version alone cannot be
-; satisfied by a different dict.  LOAD_GLOBAL_BUILTIN is that cache.
-%macro DICT_STAMP_VERSION 2
-    mov %2, [gs:ThreadState.ts_dict_ver]
-    inc %2
-    mov [gs:ThreadState.ts_dict_ver], %2
-    mov [%1 + PyDictObject.dk_version], %2
-%endmacro
+;; ============================================================================
+;; dict_ver_refill() -> rax = first version of a fresh 4096-version block
+;; ABI: preserve
+;; Clobbers: rax
+;; ============================================================================
+global dict_ver_refill
+DEF_FUNC_BARE dict_ver_refill
+    mov eax, 0x1000
+    lock xadd [rel dict_version_clock], rax
+    inc rax
+    mov [gs:ThreadState.ts_dict_ver], rax
+    ret
+END_FUNC dict_ver_refill
 
 ; Initial capacity (must be power of 2)
 ; DICT_INIT_CAP now lives in object.inc, shared with the subclass path
@@ -60,7 +61,7 @@ DEF_FUNC dict_new, 8            ; 1 pushes, so rsp is 16-aligned
     mov rbx, rax
     mov qword [rbx + PyDictObject.ob_size], 0
     mov qword [rbx + PyDictObject.capacity], DICT_INIT_CAP
-    DICT_STAMP_VERSION rbx, rdx
+    DICT_STAMP_VERSION rbx, rax
     mov qword [rbx + PyDictObject.dk_tombstones], 0
     mov qword [rbx + PyDictObject.dk_nentries], 0
     mov qword [rbx + PyDictObject.dk_kind], 1   ; vacuously all-str
@@ -2764,7 +2765,7 @@ END_FUNC dict_rev_iter_next
 section .data
 
 global dict_version_clock
-dict_version_clock: dq 1
+dict_version_clock: dq 0x1000
 
 ; dict_repr_str removed - repr now in src/repr.asm
 dict_iter_name: db "dict_keyiterator", 0

@@ -126,9 +126,6 @@ DEF_FUNC gil_init
     mov rax, [gs:ThreadState.ts_self]
     mov dword [rax + ThreadState.ts_tid], 1
     mov dword [rax + ThreadState.ts_state], TS_STATE_ATTACHED
-    mov ecx, 1
-    shl rcx, 40
-    mov [rax + ThreadState.ts_dict_ver], rcx
     mov [rel tstate_main_ptr], rax
     mov [rel tstate_list_head], rax
     mov rdi, rax

@@ -252,6 +252,10 @@ DEF_FUNC_BARE op_load_global
     ja .lg_mt_push
     cmp rcx, [rsp]
     jne .lg_mt_push
+    mov rsi, [rsp + 8]
+    mov rdi, 0x7FFFFFFFFFFF
+    cmp rsi, rdi
+    ja .lg_mt_push
     mov rdi, [r12 + PyFrame.builtins]
     lock or dword [rdi + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
     extern ic_spec_lock
@@ -266,12 +270,12 @@ DEF_FUNC_BARE op_load_global
     pop rdx
     pop rax
 .lg_mt_bi_write:
-    mov rsi, [rsp + 8]         ; saved globals->dk_version
-    mov dword [rbx + 4], esi   ; CACHE[2..3] = low 32 bits (seq)
+    mov rsi, [rsp + 8]         ; saved globals->dk_version (<= 47 bits)
+    mov dword [rbx + 4], esi   ; CACHE[2..3] = version[31:0]
     mov word [rbx + 2], dx     ; CACHE[1] = dense index into builtins
-    shr rsi, 40
-    or si, 0x8000              ; bit 15 = published as BUILTIN + thread id
-    mov word [rbx], si         ; CACHE[0] = (tid | 0x8000)
+    shr rsi, 32
+    or si, 0x8000              ; bit 15 = published BUILTIN + version[46:32]
+    mov word [rbx], si         ; CACHE[0] = (ver_hi15 | 0x8000)
     mov byte [rbx - 2], OP_LOAD_GLOBAL_BUILTIN
     RT_UNLOCK ic_spec_lock
 
@@ -319,20 +323,23 @@ DEF_FUNC_BARE op_load_global
     add rdi, rdx               ; rdi = entry ptr
 
     ; Specialize to LOAD_GLOBAL_BUILTIN on the same two conditions.  The
-    ; cache holds [+0]=(tid|0x8000), [+2]=index, [+4]=globals dk_version lo32.
+    ; cache holds [+0]=(ver[46:32]|0x8000), [+2]=index, [+4]=ver[31:0].
     cmp rax, 0xFFFF
     ja .lg_bi_generic
     mov rdx, [rsp]
     cmp [rdi + DictEntry.key], rdx
     jne .lg_bi_generic
-    or dword [rsi + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
-    mov word [rbx + 2], ax     ; CACHE[1] = index
     mov rdx, [r12 + PyFrame.globals]
     mov rdx, [rdx + PyDictObject.dk_version]
-    mov dword [rbx + 4], edx   ; CACHE[2..3] = globals version lo32
-    shr rdx, 40
+    mov rcx, 0x7FFFFFFFFFFF
+    cmp rdx, rcx
+    ja .lg_bi_generic
+    or dword [rsi + PyDictObject.dk_flags], DICT_FLAG_IC_SHARED
+    mov word [rbx + 2], ax     ; CACHE[1] = index
+    mov dword [rbx + 4], edx   ; CACHE[2..3] = globals version[31:0]
+    shr rdx, 32
     or dx, 0x8000
-    mov word [rbx], dx         ; CACHE[0] = (tid | 0x8000)
+    mov word [rbx], dx         ; CACHE[0] = (globals version[46:32] | 0x8000)
     mov byte [rbx - 2], OP_LOAD_GLOBAL_BUILTIN
 .lg_bi_generic:
     mov rax, [rdi + DictEntry.value]

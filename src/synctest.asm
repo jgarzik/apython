@@ -5,6 +5,7 @@
 ; and merge queue under real 4-thread pthread contention.
 
 %include "macros.inc"
+%include "object.inc"
 %include "threadstate.inc"
 %include "sync.inc"
 
@@ -21,6 +22,7 @@ extern rt_mutex_unlock_p
 extern rt_mutex_lock2_p
 extern rt_mutex_unlock2_p
 extern rt_tid_alloc
+extern rt_tid_free
 extern brc_register_thread
 extern brc_unregister_thread
 extern brc_enqueue
@@ -344,14 +346,39 @@ DEF_FUNC sync_selftest_main, STM_FRAME
     mov rdi, rax
     call free wrt ..plt
 
-    ; Unregister -> subsequent enqueue must report orphan (0).
+    ; Unregister -> subsequent enqueue must orphan-merge under the bucket lock.
+    ; Prepare a dummy PyObject header (ob_ref_local=2, ob_ref_shared=-1|QUEUED)
+    ; -> merged total = +1 (still alive, returns 0) and ob_tid = REF_TID_MERGED.
     mov rdi, rbx
     call brc_unregister_thread
+    sub rsp, 32
+    mov dword [rsp + PyObject.ob_ref_local], 2
+    mov dword [rsp + PyObject.ob_ref_shared], (-REF_SHARED_ONE) | REF_QUEUED_BIT
+    mov [rsp + PyObject.ob_tid], r12d
     mov edi, r12d
-    mov esi, 0x1000
+    mov rsi, rsp
     call brc_enqueue
     test eax, eax
-    jnz .fail
+    jnz .t3_orphan_fail
+    cmp dword [rsp + PyObject.ob_tid], REF_TID_MERGED
+    jne .t3_orphan_fail
+    cmp dword [rsp + PyObject.ob_ref_shared], REF_SHARED_ONE | REF_MERGED_BIT
+    jne .t3_orphan_fail
+    add rsp, 32
+
+    ; Recycle tid and verify next rt_tid_alloc reuses it.
+    mov edi, r12d
+    call rt_tid_free
+    call rt_tid_alloc
+    cmp eax, r12d
+    jne .fail
+    mov edi, eax
+    call rt_tid_free
+    jmp .t3_ok
+.t3_orphan_fail:
+    add rsp, 32
+    jmp .fail
+.t3_ok:
 
     ; --- Test 4: 4-thread STW coordinator stress (stop/start/safepoint/detach) ---
     mov qword [rel st_reg_err], 0

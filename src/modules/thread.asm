@@ -202,9 +202,6 @@ DEF_FUNC_LOCAL thread_entry, TE_FRAME
     extern rt_tid_alloc
     call rt_tid_alloc
     mov [gs:ThreadState.ts_tid], eax
-    mov ecx, eax
-    shl rcx, 40
-    mov [gs:ThreadState.ts_dict_ver], rcx
     mov dword [gs:ThreadState.ts_state], TS_STATE_DETACHED
     mov rdi, [gs:ThreadState.ts_self]
     extern brc_register_thread
@@ -374,6 +371,9 @@ DEF_FUNC_LOCAL thread_entry, TE_FRAME
     mov r12, [gs:ThreadState.ts_self]
     ; tstate_unlink atomically detaches (notifying STW if waiting) and unlinks.
     call tstate_unlink
+    mov edi, [r12 + ThreadState.ts_tid]
+    extern rt_tid_free
+    call rt_tid_free
     lock dec qword [rel tc_running]
 
     ; Past this line the thread is detached/unlinked and touches no Python state.

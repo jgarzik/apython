@@ -415,6 +415,27 @@ endstruc
 DICT_ENTRY_SIZE equ DictEntry_size  ; 24
 DICT_INIT_CAP   equ 8               ; initial hash-table slots for dict and set
 
+; DICT_STAMP_VERSION dict, scratch -- give a dict a globally unique 64-bit
+; dk_version drawn from 4096-version thread-local blocks reserved from
+; dict_version_clock.  Scratch must be rax (dict_ver_refill returns in rax
+; and preserves all other GPRs).
+%macro DICT_STAMP_VERSION 2
+    mov %2, [gs:ThreadState.ts_dict_ver]
+    test %2, 0xFFF
+    jnz %%fast
+    extern dict_ver_refill
+    call dict_ver_refill
+%ifnidni %2, rax
+    mov %2, rax
+%endif
+    jmp %%store
+%%fast:
+    inc %2
+    mov [gs:ThreadState.ts_dict_ver], %2
+%%store:
+    mov [%1 + PyDictObject.dk_version], %2
+%endmacro
+
 ; How far the hash is shifted down for each step of the probe recurrence,
 ; i = (i*5 + perturb + 1) & mask.  CPython's PERTURB_SHIFT, and Tim Peters'
 ; note that 4 and 6 were not significantly worse.

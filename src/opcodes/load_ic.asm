@@ -163,11 +163,10 @@ END_FUNC op_load_global_module
 ;; The specialized LOAD_GLOBAL for a name that was not in the module globals
 ;; and was found in builtins.  The builtins entry is verified the way the
 ;; module one is, by bounds and key.  The globals dict has to be shown NOT to
-;; have gained the name, which only a version can say: low 32 bits (seq) +
-;; high tid bits (>> 40 | 0x8000) of dk_version, preventing cross-thread
-;; low-32-bit sequence collisions.
+;; have gained the name, which the full 47-bit dk_version proves
+;; (ver[31:0] in CACHE[+4..+7], ver[46:32]|0x8000 in CACHE[+0..+1]).
 ;;
-;; CACHE layout at rbx: [+0]=(tid|0x8000) [+2]=index [+4]=globals version lo32
+;; CACHE layout at rbx: [+0]=(ver[46:32]|0x8000) [+2]=index [+4]=ver[31:0]
 ;; ============================================================================
 DEF_FUNC_BARE op_load_global_builtin
     extern rt_threaded
@@ -185,7 +184,7 @@ DEF_FUNC_BARE op_load_global_builtin
     mov rax, [rdi + PyDictObject.dk_version]
     cmp eax, dword [rbx + 4]
     jne .lgb_deopt
-    shr rax, 40
+    shr rax, 32
     or ax, 0x8000
     cmp ax, word [rbx]
     jne .lgb_deopt
@@ -234,7 +233,7 @@ DEF_FUNC_BARE op_load_global_builtin
     mov rax, [rdi + PyDictObject.dk_version]
     cmp eax, dword [rbx + 4]
     jne .lgb_mt_deopt
-    shr rax, 40
+    shr rax, 32
     or ax, 0x8000
     cmp ax, word [rbx]
     jne .lgb_mt_deopt
