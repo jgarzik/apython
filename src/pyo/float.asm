@@ -114,12 +114,8 @@ END_FUNC float_to_f64
 ;; Uses shortest representation that round-trips.
 ;; ============================================================================
 ; Named slots for the second buffer the notation choice needs.
-FR_VAL   equ 8
 FR_PREC  equ 16
 FR_BUF   equ 64          ; 48 bytes, [rbp-64, rbp-16)
-FR_EBUF  equ 128         ; 48 bytes, [rbp-128, rbp-80)
-FR_EXP   equ 136
-FR_BUMP  equ 144         ; the last digit was carried up by one; the frame
                          ; below grew from 160 to 176 to make room
 
 FR_VALUE equ 8              ; the double being rendered
@@ -127,54 +123,6 @@ FR_PREC  equ 16             ; precision counter (low 4 bytes)
 FR_BUF   equ 64             ; 48-byte render buffer
                             ; (the frame is built by hand below: `and rsp,-16`
                             ; then `sub rsp,176`, for libc's aligned SSE)
-;; ============================================================================
-;; fr_bump_last(rdi = a NUL-terminated "d.ddd[e+dd]") -> eax = 1 on success
-;;
-;; Carry one into the last significant digit.  The exponent part, if any, is
-;; left alone; a carry that escapes the leading digit would change the
-;; exponent, and that candidate is refused rather than fixed up -- it can
-;; only arise from an all-nines mantissa, where the next precision answers.
-;; ============================================================================
-DEF_FUNC_BARE fr_bump_last
-    ; Find the end of the mantissa: the 'e', or the terminator.
-    xor ecx, ecx
-.fbl_scan:
-    movzx eax, byte [rdi + rcx]
-    test al, al
-    jz .fbl_at_end
-    cmp al, 'e'
-    je .fbl_at_end
-    cmp al, 'E'
-    je .fbl_at_end
-    inc rcx
-    jmp .fbl_scan
-.fbl_at_end:
-    dec rcx                     ; the last character of the mantissa
-.fbl_carry:
-    test rcx, rcx
-    js .fbl_overflow
-    movzx eax, byte [rdi + rcx]
-    cmp al, '.'
-    je .fbl_skip
-    cmp al, '0'
-    jb .fbl_overflow
-    cmp al, '9'
-    ja .fbl_overflow
-    cmp al, '9'
-    je .fbl_nine
-    inc al
-    mov [rdi + rcx], al
-    mov eax, 1
-    ret
-.fbl_nine:
-    mov byte [rdi + rcx], '0'
-.fbl_skip:
-    dec rcx
-    jmp .fbl_carry
-.fbl_overflow:
-    xor eax, eax
-    ret
-END_FUNC fr_bump_last
 
 ;; ============================================================================
 ;; float_repr(rdi = Value: float immediate or PyFloatObject*) -> rax = PyStrObject*
@@ -1015,10 +963,6 @@ END_FUNC float_pos
 ;; (C99 Annex F).
 ;; Fails: 0?
 ;; ============================================================================
-FP_LEFT   equ 8             ; iv
-FP_RIGHT  equ 16            ; iw
-FP_NEG    equ 24            ; negate the result?
-FP_FRAME  equ 32            ; + 0 pushes = 32
 DEF_FUNC float_pow, FB_FRAME
     FLOAT_BINOP_SETUP
     ; [rbp - FB_LEFT] = iv, [rbp - FB_RIGHT] = iw.  FB_FRAME is 48 and the

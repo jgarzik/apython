@@ -62,45 +62,6 @@ CN_FRAME equ 16             ; + 2 pushes = 32
 ;;     either can sit on the last instruction of the object.
 ;; ============================================================================
 
-;; ============================================================================
-;; code_traverse(rdi=self) -> void
-;;
-;; A code object holds nine owned objects, and one of them -- co_consts -- can
-;; hold another code object.  With no tp_traverse the collector could not see
-;; through any of them, so a module's code holding a function's code holding
-;; a reference back through func_globals was a cycle it could not break.
-;;
-;; The nine are not contiguous: co_code_len, co_posonlyargcount and
-;; co_firstlineno sit between co_exceptiontable and co_linetable, so this
-;; cannot be a strided loop the way code_spec_clear is.
-;; ============================================================================
-global code_traverse
-DEF_FUNC code_traverse, 8        ; rsp 16-aligned at the call the macros below expand to
-    push rbx
-    mov rbx, rdi
-    mov rdi, [rbx + PyCodeObject.co_consts]
-    VISIT_PTR rdi
-    mov rdi, [rbx + PyCodeObject.co_names]
-    VISIT_PTR rdi
-    mov rdi, [rbx + PyCodeObject.co_localsplusnames]
-    VISIT_PTR rdi
-    mov rdi, [rbx + PyCodeObject.co_localspluskinds]
-    VISIT_PTR rdi
-    mov rdi, [rbx + PyCodeObject.co_filename]
-    VISIT_PTR rdi
-    mov rdi, [rbx + PyCodeObject.co_name]
-    VISIT_PTR rdi
-    mov rdi, [rbx + PyCodeObject.co_qualname]
-    VISIT_PTR rdi
-    mov rdi, [rbx + PyCodeObject.co_exceptiontable]
-    VISIT_PTR rdi
-    mov rdi, [rbx + PyCodeObject.co_linetable]
-    VISIT_PTR rdi
-    pop rbx
-    leave
-    ret
-END_FUNC code_traverse
-
 ;; No tp_clear.  Clearing co_consts is not something a code object can
 ;; survive: a generator suspended on it keeps the code alive through its frame,
 ;; and closing that generator later in the same collection -- gen_dealloc runs
@@ -1458,7 +1419,6 @@ CCE_A     equ 8
 CCE_B     equ 16
 CCE_I     equ 24
 CCE_N     equ 32
-CCE_J     equ 40
 CCE_M     equ 48
 CCE_HASH  equ 56
 CCE_FRAME equ 64                ; + 2 pushes = 80, 16-aligned

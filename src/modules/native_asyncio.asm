@@ -45,7 +45,6 @@ async_cache_task_getstack: resq 1
 async_cache_task_prtstack: resq 1
 async_cache_iscoroutine:   resq 1
 async_cache_ctx_kwnames:   resq 1
-async_cache_msg_kwnames:   resq 1
 
 section .text
 
@@ -343,13 +342,6 @@ END_FUNC async_get_context_kwnames
 
 ;; async_get_msg_kwnames() -> borrowed 1-tuple ("msg",)
 ;; Fails: 0
-DEF_FUNC async_get_msg_kwnames
-    lea rdi, [rel async_cache_msg_kwnames]
-    lea rsi, [rel async_kw_msg_name]
-    call async_get_kwnames_1    ; err: propagate
-    leave
-    ret
-END_FUNC async_get_msg_kwnames
 
 ;; async_call_soon(rdi = loop (borrowed), rsi = func (borrowed),
 ;;                 rdx = arg (borrowed or 0), rcx = ctx (borrowed or 0)) -> 0 / -1

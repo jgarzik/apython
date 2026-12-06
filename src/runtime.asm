@@ -2386,15 +2386,6 @@ list_modified_msg: db "list modified during sort", 0
 section .text
 
 ;; ============================================================================
-;; sys_fork(void) -> pid_t
-;; ============================================================================
-DEF_FUNC_BARE sys_fork
-    mov rax, SYS_fork
-    syscall
-    ret
-END_FUNC sys_fork
-
-;; ============================================================================
 ;; sys_execve(const char *path, char *const argv[], char *const envp[]) -> int
 ;; Only ever returns on failure.
 ;; ============================================================================

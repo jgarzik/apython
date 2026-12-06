@@ -26,7 +26,6 @@ extern set_binop_type_error_ex
 extern set_typed_message
 extern set_callable_arg
 extern set_attribute_error
-extern exc_set_import
 
 section .text
 
@@ -110,17 +109,6 @@ DEF_FUNC raise_no_attribute
     leave
     jmp eval_exception_unwind
 END_FUNC raise_no_attribute
-
-;; ============================================================================
-;; exc_raise_import(exc_set_import's arguments)
-;;   -> does not return: the twin, then the unwind
-;; ============================================================================
-DEF_FUNC exc_raise_import
-    NORETURN_ALIGN
-    call exc_set_import
-    leave
-    jmp eval_exception_unwind
-END_FUNC exc_raise_import
 
 ;; ============================================================================
 ;; exc_raise_import_from(exc_set_import_from's arguments) -> does not return

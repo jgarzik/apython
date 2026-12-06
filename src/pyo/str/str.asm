@@ -1196,34 +1196,6 @@ DEF_FUNC codec_via_python, CVP_FRAME
     ret
 END_FUNC codec_via_python
 
-;; ============================================================================
-;; codec_unknown_encoding(rdi = encoding str or 0) -> void (sets LookupError)
-;; Sets the LookupError CPython raises, naming the encoding AS WRITTEN.
-;; ============================================================================
-CUE_MSG   equ 264
-CUE_FRAME equ 280            ; + 1 push = 288, 16-aligned
-global codec_unknown_encoding
-DEF_FUNC codec_unknown_encoding, CUE_FRAME
-    push rbx
-    mov rbx, rdi
-    lea rdi, [rbp - CUE_MSG]
-    CSTRING rsi, "unknown encoding: "
-    extern rbt_append_cstr
-    call rbt_append_cstr
-    test rbx, rbx
-    jz .cue_raise
-    mov rdi, rax
-    lea rsi, [rbx + PyStrObject.data]
-    call rbt_append_cstr
-.cue_raise:
-    lea rdi, [rel exc_LookupError_type]
-    lea rsi, [rbp - CUE_MSG]
-    extern set_exception
-    call set_exception
-    pop rbx
-    leave
-    ret
-END_FUNC codec_unknown_encoding
 
 ;; ============================================================================
 ;; codec_id(rdi = encoding str, or 0 for the default) -> eax
@@ -1234,7 +1206,6 @@ END_FUNC codec_unknown_encoding
 ;; which consults the codec registry, cache, and error handlers.
 ;; ============================================================================
 CI_BUF   equ 48
-CI_MSG   equ 240            ; the "unknown encoding: x" message, built in place
 CI_FRAME equ 264            ; + 1 push = 272, 16-aligned
 DEF_FUNC codec_id, CI_FRAME
     push rbx

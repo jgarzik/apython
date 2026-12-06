@@ -34,7 +34,6 @@ extern str_from_cstr_heap
 ; is BELOW where the unwind lands, which are the reprs whose frames it just
 ; discarded.  One the unwind landed inside is still running, still needs its
 ; entry to recognise a cycle, and still pops on its way out.
-RS_ENTRY equ 16
 RS_PTR   equ 0
 RS_RSP   equ 8
 
@@ -196,29 +195,6 @@ RB_FRAME3 equ 40           ; + 3 pushes = 64, 16-aligned
     inc qword [rbp - RB_USED]
 %endmacro
 
-;; ============================================================================
-;; repr_held(rdi = Value) -> rax = its repr, or NULL
-;;
-;; obj_repr with the element held for the duration.  A container hands its
-;; elements over borrowed, and a __repr__ is arbitrary Python: one that
-;; deleted its own neighbour from the list left the loop calling the repr of
-;; freed memory.  CPython's list_repr and dict_repr take a reference for the
-;; same reason.  The loops also re-read the container's size on every pass.
-;; ============================================================================
-RH_RESULT equ 8
-DEF_FUNC repr_held, 8               ; + 1 push = 16, 16-aligned
-    push rbx
-    mov rbx, rdi
-    INCREF_V rbx, rax
-    mov rdi, rbx
-    call obj_repr               ; err: 0 returned after cleanup
-    mov [rbp - RH_RESULT], rax
-    DECREF_V rbx, rax
-    mov rax, [rbp - RH_RESULT]
-    pop rbx
-    leave
-    ret
-END_FUNC repr_held
 
 ;; ============================================================================
 ;; list_repr(PyListObject *self) -> PyStrObject*

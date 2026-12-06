@@ -144,39 +144,6 @@ set_empty_entries:
 section .text
 
 ;; ============================================================================
-;; set_release_table(rdi = set) -> void
-;;
-;; Give the table back and point the set at the shared empty one.  What
-;; clear() means: the alternative is to keep a table whose every slot is now
-;; dead, which leaves a set that held a million elements holding a million
-;; slots.  CPython's set_clear does the same -- it calls set_table_resize
-;; down to PySet_MINSIZE -- and dict_release_tables is this function for
-;; dicts.
-;;
-;; The keys are the CALLER's to release; this only touches storage.
-;; ============================================================================
-global set_release_table
-DEF_FUNC set_release_table, 8           ; + 1 push = 16, 16-aligned
-    push rbx
-    mov rbx, rdi
-    mov rdi, [rbx + PySetObject.entries]
-    lea rax, [rel set_empty_entries]
-    cmp rdi, rax
-    je .srt_done                        ; already shared; nothing to release
-    call ap_free
-    lea rax, [rel set_empty_entries]
-    mov [rbx + PySetObject.entries], rax
-    mov qword [rbx + PySetObject.capacity], SET_EMPTY_CAP
-    mov qword [rbx + PySetObject.dk_tombstones], 0
-    mov qword [rbx + PySetObject.set_finger], 0
-    mov qword [rbx + PySetObject.set_hash], -1
-.srt_done:
-    pop rbx
-    leave
-    ret
-END_FUNC set_release_table
-
-;; ============================================================================
 ;; set_result_type(rdi = a set or frozenset) -> rax = the type a derived set
 ;; should be built with: set_type or frozenset_type.
 ;;

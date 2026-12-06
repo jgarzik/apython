@@ -6,8 +6,6 @@
 
 extern str_new_heap
 extern exc_new
-extern tuple_type
-extern tuple_new
 extern str_from_cstr_heap
 extern type_is_subtype
 extern exc_MemoryError_type
@@ -1219,41 +1217,6 @@ END_FUNC bytes_latin1_to_str
 ;; ("%b requires a bytes-like object..."); it accepts one for %r and %a, which
 ;; is why only the wide ones are refused here rather than all of them.
 ;; Fails: -1
-DEF_FUNC bytes_mod_reject_wide
-    V_TEST_PTR rdi, rax
-    ja .bmw_ok
-    test rdi, rdi
-    jz .bmw_ok
-    mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel str_type]
-    cmp rax, rcx
-    je .bmw_is_str
-    ; A subclass has str's layout and str's data, so it reaches the same
-    ; latin-1 re-encode.  Testing the type pointer alone let one straight
-    ; past this guard and into the overflow it exists to prevent:
-    ; `class S(str): pass` then b"%s" % (S("中"*20),) wrote past the
-    ; allocation, because the size came from code points and the re-encode
-    ; assumed two bytes for each of them.
-    test qword [rax + PyTypeObject.tp_flags], TYPE_FLAG_STR_SUBCLASS
-    jz .bmw_ok
-.bmw_is_str:
-    mov rax, [rdi + PyStrObject.ob_size]
-    cmp rax, [rdi + PyStrObject.ob_length]
-    jne .bmw_wide               ; more bytes than code points: not ASCII
-.bmw_ok:
-    xor eax, eax
-    leave
-    ret
-.bmw_wide:
-    ; The class, not the literal word "str": CPython names the argument's own
-    ; type, which for a subclass is the subclass.
-    mov rsi, rdi
-    CSTRING rdi, `%b requires a bytes-like object, or an object that implements __bytes__, not '\x01'`
-    call set_type_error_with_name
-    mov rax, -1
-    leave
-    ret
-END_FUNC bytes_mod_reject_wide
 
 ;; bytes_mod_is_byteslike(rdi=val) -> eax = 1 if bytes/bytearray/memoryview else 0
 global bytes_mod_is_byteslike
@@ -1279,124 +1242,6 @@ DEF_FUNC_BARE bytes_mod_is_byteslike
     ret
 END_FUNC bytes_mod_is_byteslike
 
-;; ============================================================================
-;; bytes_mod_prepare_args(rdi = the right operand Value) -> a Value to format
-;; bytes_mod_release_args(rdi = what it returned)
-;;
-;; %s on a bytes format means "insert these bytes", not "insert str(x)".
-;; Decoding each bytes-like argument as latin-1 turns it into a str whose code
-;; points are its bytes, and bytes_mod re-encodes the result the same way, so
-;; the round trip is exact.  Anything else is passed through untouched.
-;;
-;; A tuple is rebuilt only if it contains something bytes-like; a lone
-;; argument is converted in place.  Nothing else here allocates, so
-;; release_args frees exactly what prepare_args made.
-;; ============================================================================
-BMP_ARGS  equ 8
-BMP_OUT   equ 16
-BMP_I     equ 24
-BMP_N     equ 32
-BMP_FRAME equ 48            ; + 0 pushes = 48
-
-DEF_FUNC_LOCAL bytes_mod_prepare_args, BMP_FRAME
-    mov [rbp - BMP_ARGS], rdi
-    V_TEST_PTR rdi, rax
-    ja .bmp_asis
-    test rdi, rdi
-    jz .bmp_asis
-    mov rax, [rdi + PyObject.ob_type]
-    lea rcx, [rel tuple_type]
-    cmp rax, rcx
-    je .bmp_tuple
-
-    ; A single argument.
-    call bytes_mod_reject_wide
-    ERR_M1 .bmp_fail
-    mov rdi, [rbp - BMP_ARGS]
-    call bytes_mod_as_str
-    test rax, rax
-    jnz .bmp_out
-.bmp_asis:
-    mov rax, [rbp - BMP_ARGS]
-    leave
-    ret
-.bmp_out:
-    leave
-    ret
-.bmp_fail:                      ; nothing is owned yet; `leave` drops the saves
-    xor eax, eax
-    leave
-    ret
-
-.bmp_tuple:
-    mov rcx, [rdi + PyTupleObject.ob_size]
-    mov [rbp - BMP_N], rcx
-    ; Only rebuild if there is something to convert.  Building a copy
-    ; unconditionally meant that when str_mod raised -- which it does for a
-    ; wrong argument count, and a raise abandons the C stack -- the copy was
-    ; never released.
-    mov rax, [rdi + PyTupleObject.ob_item]
-    xor rdx, rdx
-.bmp_scan:
-    cmp rdx, rcx
-    jge .bmp_asis
-    mov rdi, [rax + rdx*8]
-    push rax
-    push rcx
-    push rdx
-    sub rsp, 8
-    call bytes_mod_reject_wide
-    ERR_M1 .bmp_fail
-    mov rax, [rsp + 8 + 16]
-    mov rcx, [rsp + 8 + 8]
-    mov rdx, [rsp + 8]
-    mov rdi, [rax + rdx*8]
-    call bytes_mod_is_byteslike
-    add rsp, 8
-    pop rdx
-    pop rcx
-    pop rax
-    test eax, eax
-    jnz .bmp_rebuild
-    inc rdx
-    jmp .bmp_scan
-
-.bmp_rebuild:
-    mov rdi, [rbp - BMP_N]
-    call tuple_new
-    test rax, rax
-    jz .bmp_asis
-    mov [rbp - BMP_OUT], rax
-    mov qword [rbp - BMP_I], 0
-.bmp_loop:
-    mov rcx, [rbp - BMP_I]
-    cmp rcx, [rbp - BMP_N]
-    jge .bmp_tuple_done
-    mov rax, [rbp - BMP_ARGS]
-    mov rax, [rax + PyTupleObject.ob_item]
-    mov rdi, [rax + rcx*8]
-    call bytes_mod_as_str
-    test rax, rax
-    jnz .bmp_store
-    mov rax, [rbp - BMP_ARGS]           ; not bytes-like: keep it, with a
-    mov rax, [rax + PyTupleObject.ob_item]   ; reference of its own
-    mov rcx, [rbp - BMP_I]
-    mov rax, [rax + rcx*8]
-    push rax
-    INCREF_V rax, rcx
-    pop rax
-.bmp_store:
-    mov rcx, [rbp - BMP_OUT]
-    mov rcx, [rcx + PyTupleObject.ob_item]
-    mov rdx, [rbp - BMP_I]
-    mov [rcx + rdx*8], rax
-    inc qword [rbp - BMP_I]
-    jmp .bmp_loop
-.bmp_tuple_done:
-    mov rax, [rbp - BMP_OUT]
-    leave
-    ret
-END_FUNC bytes_mod_prepare_args
 
 ;; ============================================================================
 ;; bytes_latin1_from_str(rdi = a str whose code points are all below 256)

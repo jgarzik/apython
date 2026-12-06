@@ -836,7 +836,6 @@ DEF_FUNC_BARE memoryview_item_value
 END_FUNC memoryview_item_value
 
 ;; memoryview_decode_ptr(rdi = self, rsi = byte ptr) -> rax = Value
-MIV_SELF  equ 8
 MIV_FRAME equ 16            ; + 0 pushes = 16, 16-aligned
 global memoryview_decode_ptr
 DEF_FUNC memoryview_decode_ptr, MIV_FRAME
@@ -1169,59 +1168,6 @@ DEF_FUNC_LOCAL mrc_substitute
     ret
 END_FUNC mrc_substitute
 
-;; ============================================================================
-;; memoryview_copy_out(rdi = self, rsi = destination) -> rax = bytes written
-;;
-;; The view's items laid out contiguously, which is what tobytes(), bytes(),
-;; hex() and every comparison want.  A contiguous view is one memcpy; a
-;; strided one is a walk, because there is no contiguous run to copy.
-;; ============================================================================
-MCO_SELF equ 8
-MCO_DST  equ 16
-MCO_I    equ 24
-MCO_N    equ 32
-MCO_FRAME equ 48            ; 32 used + 16 pad = 48, 16-aligned
-global memoryview_copy_out
-DEF_FUNC memoryview_copy_out, MCO_FRAME
-    mov [rbp - MCO_SELF], rdi
-    mov [rbp - MCO_DST], rsi
-
-    cmp qword [rdi + PyMemoryViewObject.mv_stride], 1
-    jne .mco_strided
-    mov rdx, [rdi + PyMemoryViewObject.mv_len]
-    test rdx, rdx
-    jz .mco_done_len
-    mov rdi, rsi
-    mov rsi, [rbp - MCO_SELF]
-    mov rsi, [rsi + PyMemoryViewObject.mv_buf]
-    call ap_memcpy
-    jmp .mco_done_len
-
-.mco_strided:
-    call memoryview_nitems
-    mov [rbp - MCO_N], rax
-    mov qword [rbp - MCO_I], 0
-.mco_loop:
-    mov rcx, [rbp - MCO_I]
-    cmp rcx, [rbp - MCO_N]
-    jge .mco_done_len
-    mov rdi, [rbp - MCO_SELF]
-    MV_ITEM_ADDR rsi, rdi, rcx, r8
-    mov rdx, [rdi + PyMemoryViewObject.mv_itemsize]
-    mov rdi, [rbp - MCO_DST]
-    mov rax, [rbp - MCO_I]
-    imul rax, rdx
-    add rdi, rax
-    call ap_memcpy              ; the loop reloads rdx, so nothing to keep
-    inc qword [rbp - MCO_I]
-    jmp .mco_loop
-
-.mco_done_len:
-    mov rdi, [rbp - MCO_SELF]
-    mov rax, [rdi + PyMemoryViewObject.mv_len]
-    leave
-    ret
-END_FUNC memoryview_copy_out
 
 ;; ============================================================================
 ;; memoryview_getattr(rdi = self, rsi = name str) -> rax = Value, or NULL
@@ -1595,8 +1541,6 @@ END_FUNC memoryview_method_exit
 
 ;; memoryview.cast(fmt) -- what re._compiler._bytes_to_codes calls with 'I'.
 MVC_SELF  equ 8
-MVC_FMT   equ 16
-MVC_SIZE  equ 24
 MVC_STR   equ 32
 MVC_ARGS  equ 40
 MVC_KW1   equ 48            ; shape  (out[1])
@@ -1707,10 +1651,6 @@ DEF_FUNC memoryview_method_cast, MVC_FRAME
 END_FUNC memoryview_method_cast
 
 ;; memoryview.tolist() and .hex()
-MVL_SELF  equ 8
-MVL_OUT   equ 16
-MVL_N     equ 24
-MVL_FRAME equ 32            ; + 1 push = 40
 
 ;; memoryview.tolist(): (rdi = args, rsi = nargs) -> rax = Value (scalar or nested list)
 ;; Fails: 0
@@ -2368,7 +2308,6 @@ MA_COUNT  equ 40
 MA_STEP   equ 48
 MA_SRC    equ 56
 MA_I      equ 64
-MA_FMT    equ 72
 MA_VIEW   equ 168           ; Py_buffer (96 bytes) at [rbp-168..rbp-72]
 MA_IDX    equ 176           ; an int key, across memoryview_nitems
 MA_FRAME  equ 176           ; + 0 pushes = 176, 16-aligned

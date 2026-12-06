@@ -36,29 +36,6 @@ section .text
 ;; ============================================================================
 
 ;; ============================================================================
-;; traceback_new() -> PyTracebackObject*
-;; Allocates a new GC-tracked traceback with all fields zeroed.
-;; ============================================================================
-DEF_FUNC traceback_new, 8            ; + 1 push = 16, 16-aligned
-    push rbx
-    mov edi, PyTracebackObject_size
-    lea rsi, [rel traceback_type]
-    call gc_alloc
-    mov rbx, rax
-    mov qword [rbx + PyTracebackObject.tb_next], 0
-    mov qword [rbx + PyTracebackObject.tb_lineno], 0
-    mov qword [rbx + PyTracebackObject.tb_code], 0
-    mov qword [rbx + PyTracebackObject.tb_lasti], 0
-    mov qword [rbx + PyTracebackObject.tb_frame], 0
-    mov rdi, rbx
-    call gc_track
-    mov rax, rbx
-    pop rbx
-    leave
-    ret
-END_FUNC traceback_new
-
-;; ============================================================================
 ;; traceback_dealloc(PyTracebackObject *tb) -> void
 ;; Untrack, release tb_code, tb_frame, iteratively walk tb_next, gc_dealloc.
 ;; ============================================================================

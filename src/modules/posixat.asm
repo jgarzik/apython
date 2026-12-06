@@ -77,7 +77,6 @@ PAT_AT_SYMLINK_FOLLOW   equ 0x400
 PAT_AT_EACCESS          equ 0x200
 PAT_O_CLOEXEC           equ 0o2000000
 PAT_BUFSZ               equ 32768
-PAT_EFAULT              equ 14
 PAT_KIND_PLAIN          equ 0
 PAT_KIND_FD             equ 1
 
@@ -124,18 +123,6 @@ DEF_FUNC_LOCAL pat_ret_errno_owned2, PREO2_FRAME
 END_FUNC pat_ret_errno_owned2
 
 ;; pat_ret_errno(rdi = path_obj_or_0) -> 0 (sets OSError from errno)
-PRE_PATH  equ 8
-PRE_FRAME equ 16
-DEF_FUNC_LOCAL pat_ret_errno, PRE_FRAME
-    mov [rbp - PRE_PATH], rdi
-    call __errno_location
-    mov edi, [rax]
-    mov rsi, [rbp - PRE_PATH]
-    call set_oserror
-    xor eax, eax
-    leave
-    ret
-END_FUNC pat_ret_errno
 
 ;; pat_is_int(rdi = Value) -> eax = 1 if int/int-subclass, else 0
 DEF_FUNC_BARE pat_is_int

@@ -36,7 +36,6 @@ extern memoryview_from_buffer_restricted
 extern memoryview_release_internal
 extern memoryview_bf_getbuffer
 extern array_bf_getbuffer
-extern mmapbuf_bf_getbuffer
 
 section .text
 
@@ -1292,11 +1291,6 @@ END_FUNC array_dunder_buffer
 
 ;; mmapbuf_dunder_buffer(rdi = args, rsi = nargs) -> memoryview or 0
 ;; Fails: 0
-global mmapbuf_dunder_buffer
-DEF_FUNC_BARE mmapbuf_dunder_buffer
-    lea rdx, [rel mmapbuf_bf_getbuffer]
-    jmp wrap_buffer_common
-END_FUNC mmapbuf_dunder_buffer
 
 ;; ============================================================================
 ;; wrap_releasebuffer(rdi = args, rsi = nargs) -> None or 0

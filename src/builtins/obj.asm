@@ -1435,7 +1435,6 @@ END_FUNC minmax_impl
 ;; ============================================================================
 ;; 17. builtin_getattr(args, nargs) - getattr(obj, name[, default])
 ;; ============================================================================
-GA_EXC    equ 8              ; current_exception before the lookup
 
 ;; ============================================================================
 ;; builtin_globals(rdi = args, rsi = nargs) - globals()
@@ -2298,50 +2297,10 @@ END_FUNC builtin_input_fn
 ;; 1 arg: open for reading ('r')
 ;; 2 args: open with specified mode
 ;; ============================================================================
-extern sys_close
 
 global builtin_open_fn
 
-;; ============================================================================
-;; open_reject_dir(rdi = fd, rsi = filename str)
-;;   -> rax = 0
-;; Fails: -1
-;; The failure is IsADirectoryError.
-;;
-;; Linux lets open(2) succeed on a directory (failing only later on read(2)
-;; with EISDIR).  Match CPython by fstat'ing the fd and raising
-;; IsADirectoryError immediately when S_ISDIR is set.
-;; ============================================================================
-ORD_FD    equ 8
-ORD_NAME  equ 16
 ORD_STAT  equ 16 + 144      ; struct stat; only st_mode, at byte 24, is read
-ORD_FRAME equ ORD_STAT      ; + 0 pushes = 160
-DEF_FUNC_LOCAL open_reject_dir, ORD_FRAME
-    mov [rbp - ORD_FD], rdi
-    mov [rbp - ORD_NAME], rsi
-    lea rsi, [rbp - ORD_STAT]
-    extern sys_fstat
-    call sys_fstat
-    test rax, rax
-    js .ord_ok                          ; fstat failed: let the read report it
-    mov eax, [rbp - ORD_STAT + 24]      ; st_mode is a 4-byte field
-    and eax, 0o170000                   ; S_IFMT
-    cmp eax, 0o40000                    ; S_IFDIR
-    jne .ord_ok
-    mov rdi, [rbp - ORD_FD]
-    call sys_close
-    mov edi, 21                         ; EISDIR
-    mov rsi, [rbp - ORD_NAME]
-    extern set_oserror
-    call set_oserror
-    mov rax, -1
-    leave
-    ret
-.ord_ok:
-    xor eax, eax
-    leave
-    ret
-END_FUNC open_reject_dir
 
 section .data
 align 8
@@ -3005,7 +2964,6 @@ END_FUNC builtin_aiter_fn
 global builtin_anext_fn
 AN_ITER    equ 8
 AN_DEFAULT equ 16
-AN_DEFTAG  equ 24
 AN_NARGS   equ 32
 AN_FRAME   equ 48            ; + 0 pushes = 48, 16-aligned
 DEF_FUNC builtin_anext_fn, AN_FRAME

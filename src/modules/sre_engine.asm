@@ -481,23 +481,6 @@ extern bytes_new
 END_FUNC sre_require_subject
 
 ;; ============================================================================
-;; sre_subject_data(r13 = the subject) -> rax = the data, rdx = its length
-;;
-;; bytes keeps its data inline at +24 and a bytearray keeps it out of line, so
-;; the two need different reads; str is handled by the caller, which knows it
-;; is not here.  Nothing is copied: the state points into the object, which
-;; the caller holds for the length of the match.
-;; ============================================================================
-global sre_subject_data
-DEF_FUNC sre_subject_data
-    mov rdi, r13
-    call bytes_like_ptr_len
-    mov rdx, r10
-    leave
-    ret
-END_FUNC sre_subject_data
-
-;; ============================================================================
 ;; sre_new_slice(rdi = the data, rsi = its length, edx = 1 for bytes)
 ;;   -> rax = a str or a bytes
 ;;

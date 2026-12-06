@@ -1416,28 +1416,6 @@ arp_tail_items:  db "', ", 0
 arp_close_paren: db ")", 0
 section .text
 
-;; ============================================================================
-;; array_subscript(rdi = the array, rsi = the key Value) -> rax = a Value
-;; Integer indices only for now; a slice is the one thing left out.
-;; ============================================================================
-DEF_FUNC array_subscript, 8   ; + 1 push = 16, 16-aligned
-    push rbx
-    mov rbx, rdi
-    mov rdi, rsi
-    call obj_as_index
-    ERR_M1 .asub_fail
-    mov rdi, rbx
-    mov rsi, rax
-    pop rbx
-    leave
-    jmp array_sq_item
-.asub_fail:
-    xor eax, eax
-    pop rbx
-    leave
-    ret
-END_FUNC array_subscript
-
 extern array_concat
 extern array_inplace_concat
 extern array_repeat
@@ -2810,7 +2788,6 @@ END_FUNC array_m_byteswap
 
 ;; array_m_buffer_info(args, nargs) -> (address, length)
 ABI_TUP   equ 8
-ABI_FRAME equ 16            ; + 1 push = 24 ... padded below
 DEF_FUNC array_m_buffer_info, 24
     push rbx
     cmp rsi, 1

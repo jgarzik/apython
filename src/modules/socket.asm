@@ -308,25 +308,7 @@ DEF_FUNC sock_dup_fn, 16
     ret
 END_FUNC sock_dup_fn
 
-;; ============================================================================
-;; sock_addr_setup() -> void (unused stub)
-;; bind(fd, addr) / connect(fd, addr) / connect_ex(fd, addr)
-;;
-;; connect_ex answers the errno rather than raising it: that is the whole
-;; difference between the two, and non-blocking connect() reports EINPROGRESS
-;; through it.
-;; ============================================================================
-SKA_FD    equ 8
-SKA_LEN   equ 16
 SKA_BUF   equ 16 + SOCKADDR_MAX
-SKA_FRAME equ ((SKA_BUF + 15) / 16) * 16
-
-DEF_FUNC_LOCAL sock_addr_setup, SKA_FRAME
-    ; rdi = args, returns rax = fd, rsi = &buf, rdx = len -- but the buffer is
-    ; the CALLER's frame, so this is spelled out at each call site instead.
-    leave
-    ret
-END_FUNC sock_addr_setup
 
 ;; sock_bind_like(rdi = args, rsi = nargs, rdx = the syscall) -> rax = result
 ;; The result is the kernel's, -errno included; a refused ARGUMENT is -1 with
@@ -1828,7 +1810,6 @@ SPL_TMO   equ 32
 SPL_OUT   equ 40
 SPL_I     equ 48
 SPL_DEADLINE equ 56         ; monotonic ns at which the wait expires, or -1
-SPL_FRAME equ 64            ; + 1 push = 72... see the pad below
 DEF_FUNC sock_poll_fn, 56
     push rbx
     cmp rsi, 2

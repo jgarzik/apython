@@ -432,13 +432,6 @@ EN_S4     equ 88
 EN_S5     equ 96
 EN_S6     equ 104
 EN_FRAME  equ 104           ; 56 + 48 slots, + 3 pushes = 128, 16-aligned
-DEF_FUNC builtin_enumerate, EN_FRAME
-    push rbx
-    push r12
-    push r13
-    lea rdx, [rel enumerate_iter_type]
-    jmp builtin_enumerate_for_type.en_body
-END_FUNC builtin_enumerate
 
 ;; builtin_enumerate_for_type(rdi = args, rsi = nargs, rdx = cls) -> obj or 0
 ;; Fails: 0

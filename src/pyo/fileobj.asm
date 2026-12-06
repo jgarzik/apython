@@ -5,6 +5,7 @@
 %include "object.inc"
 %include "attach.inc"
 %include "threadstate.inc"
+extern sys_stdout_obj
 extern ap_malloc
 extern ap_free
 extern obj_decref
@@ -410,54 +411,6 @@ DEF_FUNC fileobj_drain, FD_FRAME
     ret
 END_FUNC fileobj_drain
 
-;; ============================================================================
-;; fileobj_write_fd(rdi = fd, rsi = data, rdx = length) -> rax = 0, or -errno
-;;
-;; What print() writes through.  print assembles a line in a stack buffer and
-;; hands it to a descriptor rather than to a file object -- the `file=`
-;; keyword is read as an fd -- so this is where the two meet: a write to the
-;; descriptor sys.stdout owns goes through its buffer, and anything else goes
-;; straight out.  Without it print bypassed the buffer entirely and the
-;; interleaving was unchanged.
-;; ============================================================================
-WFD_FD   equ 8
-WFD_BUF  equ 16
-WFD_LEN  equ 24
-WFD_FRAME equ 32            ; 24 used + 8 pad = 32, 16-aligned
-global fileobj_write_fd
-DEF_FUNC fileobj_write_fd, WFD_FRAME
-    mov [rbp - WFD_FD], rdi
-    mov [rbp - WFD_BUF], rsi
-    mov [rbp - WFD_LEN], rdx
-
-    extern sys_stdout_obj
-    mov rax, [rel sys_stdout_obj]
-    test rax, rax
-    jz .wfd_direct
-    mov rcx, [rax + PyObject.ob_type]
-    lea rdx, [rel file_type]
-    cmp rcx, rdx
-    jne .wfd_direct             ; sys.stdout was replaced by a Python object
-    cmp qword [rax + PyFileObject.file_buffered], 0
-    je .wfd_direct
-    cmp rdi, [rax + PyFileObject.file_fd]
-    jne .wfd_direct
-
-    mov rdi, rax
-    mov rsi, [rbp - WFD_BUF]
-    mov rdx, [rbp - WFD_LEN]
-    call fileobj_emit
-    leave
-    ret
-
-.wfd_direct:
-    mov rdi, [rbp - WFD_FD]
-    mov rsi, [rbp - WFD_BUF]
-    mov rdx, [rbp - WFD_LEN]
-    call fileobj_write_all
-    leave
-    ret
-END_FUNC fileobj_write_fd
 
 ;; ============================================================================
 ;; fileobj_flush_std() -> rax = 0, or -errno, which every caller ignores
