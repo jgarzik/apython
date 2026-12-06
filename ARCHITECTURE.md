@@ -113,20 +113,23 @@ the Python surface, and `src/shutdown.asm` runs `threading._shutdown()`,
 `atexit` callbacks, and parks daemon threads at STW safepoints before
 single-threaded teardown.
 
-- **`rt_threaded` gate:** Global flag (`0` until the first worker thread or
-  foreign ctypes callback closure is created; reset to `0` in a forked child).
-  All leaf locks (`OBJ_LOCK`, `OBJ_LOCK2`, `RT_LOCK_GATED`) and
-  `ALLOW_THREADS` / `BLOCKING_CALL` detach/reattach are single-branch no-ops
-  while `rt_threaded == 0`, preserving single-threaded speed.
-- **24-byte `PyObject` + Biased Reference Counting (BRC):** `ob_ref_local` (+0,
-  owner non-atomic RC), `ob_ref_shared` (+4, atomic RC `<< 2` +
-  `REF_MERGED_BIT`/`REF_QUEUED_BIT`), `ob_tid` (+8, owner `ts_tid`; `0` =
-  immortal, `0xFFFFFFFF` = merged), `ob_mutex` (+12, direct 32-bit Linux futex),
-  `ob_type` (+16). Owner `INCREF`/`DECREF` are non-atomic 32-bit inc/dec; remote
-  decrements below zero enqueue onto the owner's `ts_brc_buf` via the 64-bucket
-  `brc_buckets` registry (or merge directly if the owner exited). Static
-  singletons, static builtin methods/descriptors, and interned strings are
-  immortal (`ob_tid == 0`).
+- **`rt_threaded` gate:** Global flag (`0` until a worker thread or foreign
+  ctypes callback closure is active; un-latched back to `0` once all worker
+  threads join and reset to `0` in a forked child). All leaf locks (`OBJ_LOCK`,
+  `OBJ_LOCK2`, `RT_LOCK_GATED`) and `ALLOW_THREADS` / `BLOCKING_CALL`
+  detach/reattach are single-branch no-ops while `rt_threaded == 0`, preserving
+  single-threaded speed.
+- **24-byte `PyObject` + Biased & Sharded Reference Counting (BRC):**
+  `ob_ref_local` (+0, owner non-atomic RC), `ob_ref_shared` (+4, atomic RC
+  `<< 2` + `REF_MERGED_BIT`/`REF_QUEUED_BIT`), `ob_tid` (+8, owner `ts_tid`;
+  `0` = immortal, `0xFFFFFFFF` = merged, `0xFFFFFFFE` = `REF_TID_SHARDED`),
+  `ob_mutex` (+12, direct 32-bit Linux futex), `ob_type` (+16). Owner
+  `INCREF`/`DECREF` are non-atomic 32-bit inc/dec; remote decrements below zero
+  enqueue onto the owner's `ts_brc_buf` via the 64-bucket `brc_buckets`
+  registry (or merge directly if the owner exited). Shared callables and types
+  promote to per-thread slotted refcount shards (`REF_TID_SHARDED`) to avoid
+  atomic contention. Static singletons, static builtin methods/descriptors,
+  module builtins, and interned strings are immortal (`ob_tid == 0`).
 - **Strictly leaf object locks:** `OBJ_LOCK` / `OBJ_UNLOCK` guard mutable
   containers (`dict`, `set`, `list`, `bytearray`, `array`, `memoryview`, cells,
   user instances/types). Never hold a leaf lock across Python callbacks
@@ -155,9 +158,10 @@ single-threaded teardown.
   finalizers, and `tp_clear` run unlocked outside STW. While threaded, auto-GC
   in `gc_track` defers via `ts_gc_pending` + `EB_GC_COLLECT` so STW never runs
   under a leaf `OBJ_LOCK`.
-- **Eval-breaker checkpoints (`CHECK_EVAL_SIGNALS`):** Polls `eval_breaker`
-  (`EB_STOP_WORLD`, `EB_SIGNAL`, `EB_BRC_MERGE`, `EB_GC_COLLECT`) on `RESUME`,
-  backward jumps, and call returns; `sre.asm` and `list_sort.asm` also poll
+- **Eval-breaker checkpoints (`CHECK_EVAL_SIGNALS`):** Polls global
+  `eval_breaker` (`EB_STOP_WORLD`, `EB_SIGNAL`) and per-thread
+  `ts_eval_breaker` (`EB_BRC_MERGE`, `EB_GC_COLLECT`) on `RESUME`, backward
+  jumps, and call returns; `sre.asm` and `list_sort.asm` also poll
   `stw_requested`. Signals run on the main thread without stalling workers.
 - **Blocking calls (`ALLOW_THREADS_BEGIN/END`, `BLOCKING_CALL`):** Mark the
   thread `TS_STATE_DETACHED` around blocking syscalls (`sleep`, `sem_wait`,
@@ -169,7 +173,8 @@ single-threaded teardown.
   child, resumes in the parent, and resets single-threaded state in the child.
 
 Concurrency gates: `--selftest-sync`, `tests/test_thread_*.py`,
-`tests/run_thread_bench.sh`, and `tests/reentry_probe.sh`.
+`make check-helgrind` (`HELGRIND=1`), `tests/run_thread_bench.sh`, and
+`tests/reentry_probe.sh`.
 
 ---
 
@@ -209,7 +214,7 @@ relies on these contracts:
 `op_call` converts a `0` return with no pending exception into `SystemError`.
 `type_call` releases the half-built instance if `__new__` or `__init__` returns `0`.
 
-### Dict Lookup Contracts (`src/pyo/dict.asm`)
+### Dict Lookup Contracts (`src/pyo/dict/*.asm`)
 
 | Entry | Use for | Failure behavior |
 |-------|---------|------------------|
@@ -260,7 +265,7 @@ All heap objects begin with the 24-byte `PyObject` header (`ob_ref_local` +0,
   must set both (`str_set_length` or direct arithmetic); `str_cp_offset` and
   `str_byte_to_cp` convert between byte and code-point indices.
 - **`PyWeakRefObject`**: `wr_object` is a borrowed referent zeroed on death.
-  Links live in a side table (`src/pyo/weakrefmod.asm`) behind a lock-free
+  Links live in a side table (`src/modules/weakrefmod.asm`) behind a lock-free
   2048-bucket presence filter consulted by `obj_dealloc` only when
   `weakref_live != 0`.
 
@@ -278,29 +283,39 @@ only generated tables may.
   `store`, `call`, `call_spec`, `build`, `build_spec`, `unpack`, `arith`,
   `arith_spec`, `flow`, `match`, `async`, `import`, `exc`, `raise`, `stack_s1`,
   `stack_s1_spec`).
-- **`src/pyo/*.asm`** — Core object types (`int`, `str`, `str_mod`, `list`,
-  `dict`, `dict_views`, `tuple`, `func`, `class`, `typeattr`, `instance_alloc`,
-  `method`, `descriptors`, `descr_attr`, `iter`, `singleton`, `bytes`,
-  `bytes_decode`, `bytearray`, `memoryview`, `code`, `generator`, `asyncgen`,
-  `exception`, `exc_oserror`, `exc_str`, `weakrefmod`).
-- **`src/methods/*.asm`** — Builtin type methods (`str`, `str_pred`,
+- **`src/pyo/*.asm` and `src/pyo/{bytes,dict,exc,int,memoryview,sre,str}/*.asm`**
+  — Core object types (`list`, `tuple`, `set`, `func`, `class`, `typeattr`,
+  `instance_alloc`, `instance_attr`, `method`, `descriptors`, `descr_attr`,
+  `iter`, `iter_reduce`, `singleton`, `slice`, `structseq`, `subclasses`,
+  `super`, `code`, `frameobj`, `tracebackobj`, `generator`, `asyncgen`,
+  `buffer`, `complex`, `float`, `fileobj`, `module`, `genericalias`,
+  `uniontype`, plus multi-file subdirectories for `bytes/`, `dict/`, `exc/`,
+  `int/`, `memoryview/`, `sre/`, and `str/`).
+- **`src/methods/*.asm`** — Builtin type methods (`str`, `str_case`, `str_pred`,
   `str_parts`, `list`, `list_sort` timsort engine, `tuple`, `dict`, `set`,
-  `num`, `bytes`, `bytearray_methods`, `descriptors`, `object`, `init` +
-  `init_attrs` + `init_descr` + `init_num`).
+  `num`, `bytes`, `bytes_str`, `bytearray_methods`, `descriptors`, `object`,
+  `init` + `init_attrs` + `init_descr` + `init_iter` + `init_num` + `init_repr`).
   Basenames mirror `src/pyo/` intentionally (`methods/dict.asm` = dict methods;
-  `pyo/dict.asm` = dict core).
-- **`src/modules/*.asm`** — Native builtin modules and C-library shims (`array`,
-  `bisect`, `bz2`, `cmath`, `crypt`, `ctypes`, `curses`, `dbm`, `elementtree`,
-  `errno`, `functools`, `gc`, `gdbm`, `hashlib`, `heapq`, `impcore`, `io`,
-  `itertoolscore`, `json`, `locale`, `lzma`, `math`, `mmap`, `multiprocessing`,
-  `native_asyncio`, `opcode`, `posix*`, `posixshmem`, `pyexpat`, `queue`,
-  `random`, `readline`, `signal`, `socket*`, `spwd`, `sqlite3*`, `sre`, `ssl`, `stat`,
-  `statistics`, `symtable`, `thread`, `unicodedata*`, `unicodenorm*`, `ucd32*`,
-  `uuid`, `zlib`). `table.asm` is the single registry for both `import_init` and
-  `sys.builtin_module_names`. Several C-library shims use a split pattern
-  (`_<name>core` in `src/modules/` behind a handle table + thin Python object
-  surface in `lib/_<name>.py`): `_io`, `_socket`, `_zlib`, `_bz2`, `_lzma`,
-  `_ctypes`, `_hashlib`, `_ssl`, `_thread`, `_typing`.
+  `pyo/dict/` = dict core).
+- **`src/modules/*.asm`** — Native builtin modules and C-library shims (`abcmod`,
+  `array*`, `asyncio_*`, `asyncmod`, `bisect`, `bz2`, `cmath`, `crypt`,
+  `ctypes`, `curses*`, `dbm`, `elementtree*`, `errno`, `eventloop*`,
+  `faulthandler`, `functools*`, `gc`, `gdbm`, `hashlib`, `heapq`, `impcore`,
+  `io*`, `itertools`, `itertoolscore`, `json*`, `locale`, `lsprof`, `lzma`,
+  `math*`, `mmap`, `multiprocessing`, `native_asyncio`, `opcode`, `picklebuf`,
+  `posix*`, `pyexpat*`, `queue`, `random`, `readline`, `signal`, `socket*`,
+  `spwd`, `sqlite3*`, `sre*`, `ssl`, `stat`, `statistics`, `symtable`,
+  `syshooks`, `sysmod`, `thread`, `timemod`, `tracemalloc`, `ucd32*`,
+  `unicodedata*`, `unicodenorm*`, `uuid`, `weakrefmod`, `zlib`). `table.asm` is
+  the single registry for both `import_init` and `sys.builtin_module_names`.
+  Several C-library shims use a split pattern (`_<name>core` in `src/modules/`
+  behind a handle table + thin Python object surface in `lib/_<name>.py`):
+  `_io`, `_socket`, `_zlib`, `_bz2`, `_lzma`, `_ctypes`, `_hashlib`, `_ssl`,
+  `_thread`, `_typing`.
+- **`src/builtins/*.asm` and `src/buildclass/*.asm`** — Builtin functions
+  (`attr`, `builtins`, `compile`, `doc`, `exec`, `func`, `int`, `num`, `obj`,
+  `pow`, `str`, `type`) and class construction (`buildclass`, `ns`, `stmt`,
+  `type`).
 - **`src/alloc.asm`** — Size-class pool allocator (`ap_malloc`/`ap_free`/
   `ap_realloc`) over one contiguous reservation, falling back to libc above
   512 B. `APYTHON_MALLOC=libc` disables pooling at runtime (required under
@@ -310,21 +325,26 @@ only generated tables may.
   `src/marshalw.asm`** — `sys.modules` fast path, bootstrap finder, and `.pyc`
   reader/writer (`apython-312` cache tag). Normal imports delegate to CPython's
   `importlib._bootstrap` via `lib/_importlib_bootstrap.py`.
-- **`src/builtins*.asm`, `src/buildclass*.asm`, `src/slots.asm`, `src/mro.asm`,
-  `src/dunder.asm`, `src/itertools.asm`, `src/format.asm`, `src/repr.asm`,
-  `src/traceback.asm`, `src/excprint.asm`, `src/suggest.asm`, `src/frame.asm`, `src/object.asm`, `src/objerr.asm`,
+- **`src/slots.asm`, `src/mro.asm`, `src/dunder.asm`, `src/format.asm`,
+  `src/repr.asm`, `src/traceback.asm`, `src/excprint.asm`, `src/exc_format.asm`,
+  `src/suggest.asm`, `src/frame.asm`, `src/object.asm`, `src/objerr.asm`,
   `src/gc.asm`, `src/sync.asm`, `src/attach.asm`, `src/shutdown.asm`,
-  `src/systrace.asm`, `src/monitoring.asm`, `src/sre*.asm`,
-  `src/runtime.asm`** — Core VM runtime subsystems.
+  `src/systrace.asm`, `src/systrace_jump.asm`, `src/monitoring.asm`,
+  `src/typecache.asm`, `src/val.asm`, `src/audit.asm`, `src/dtoa.asm`,
+  `src/faultdump.asm`, `src/pathconfig.asm`, `src/runtime.asm`** — Core VM
+  runtime subsystems.
 - **`src/valtest.asm`, `src/alloctest.asm`, `src/synctest.asm`** — Built-in
   low-level selftests (`--selftest-value`, `--selftest-alloc`, `--selftest-sync`).
 - **`stdlib/` and `lib/`** — `stdlib/` is unmodified CPython 3.12 `Lib/`
   (vendored by `tools/vendor_stdlib.sh`; tag in `stdlib/VENDORED`). `lib/` comes
   *after* `stdlib/` on `sys.path` and holds pure-Python stand-ins for CPython's
   C extension modules (see [lib/README.md](lib/README.md)).
-- **`src/include/*.inc`** — Structs (`object.inc`, `threadstate.inc`), macros
-  (`macros.inc`, `value.inc`, `sync.inc`, `gil.inc`, `opcodes.inc`), and private
-  ABIs (`posixpath.inc`, `sre.inc`, `eventloop.inc`, `listsort.inc`).
+- **`src/include/*.inc`** — Structs (`object.inc`, `threadstate.inc`, `io.inc`,
+  `asyncio.inc`, `posix.inc`, `pyexpat.inc`, `sqlite3.inc`), macros
+  (`macros.inc`, `value.inc`, `sync.inc`, `attach.inc`, `helgrind.inc`,
+  `ic_guards.inc`, `opcodes.inc`, `methodinit.inc`, `builtins_types.inc`), and
+  private ABIs (`posixpath.inc`, `sre.inc`, `eventloop.inc`, `listsort.inc`,
+  `marshal.inc`).
 
 ---
 

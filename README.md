@@ -38,7 +38,8 @@ and passes **97.5%** of CPython 3.12.9's mission-scope matched test
 suite (**41,155 / 42,224**; **95.1%** of the full denominator,
 **41,251 / 43,387**).
 See [ROADMAP.md](ROADMAP.md) for live numbers, per-suite breakdowns, and
-remaining gaps.
+remaining gaps, and [DIVERGENCES.md](DIVERGENCES.md#permanent-scope-boundaries)
+for permanent scope boundaries.
 
 ## Key Highlights
 
@@ -147,6 +148,7 @@ in-tree compiler end to end.
 | `make check-stdlib` | Import ratchet across a CPython 3.12 `Lib/` checkout (`CPYTHON_LIB=...`) |
 | `make check-pkg` | Package test ratchet (`test_email`, `test_sqlite3`, etc., needs `CPYTHON_LIB`) |
 | `make conformance` | Matched-ID CPython 3.12 conformance report |
+| `make check-helgrind` | Helgrind race-detection probe over `HELGRIND=1` annotated build (`tests/helgrind_probe.sh`) |
 
 ## Debugging
 
@@ -181,6 +183,8 @@ in-tree compiler end to end.
   - `POOL_TINY=1` — shrinks the pool reservation to 1 MiB to stress
     pool-to-libc fallback crossover.
   - `NO_POOL=1` — compiles out the pool allocator entirely.
+  - `HELGRIND=1` — emits Valgrind Helgrind client-request annotations for
+    futex locks, BRC/sharded RC handoffs, and STW/QSBR boundaries.
 
 ## Documentation
 

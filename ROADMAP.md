@@ -79,27 +79,30 @@ full gate set, both sweeps and the benchmarks.
 
 ### Phase 8 -- The long tail
 
-Everything left is a module a handful of tests short.  168 suites have a
-mission gap; 143 of them are within ten tests and sum to 473.  The larger ones:
+Remaining suites with non-trivial mission gaps:
 
-`test_buffer` 75, `test_dis` 55, `test_array` 39, `test_sys` 34,
-`test_decimal` 34, `test_re` 28, `test_pickle` 28, `test_os` 21,
-`test_codecs` 21, `test_datetime` 20, `test_unicode` 17, `test_coroutines` 17,
-`test_code` 17, `test_asyncgen` 17, `test_threading` 16, `test_time` 13,
-`test_math` 13 (`gamma`, `lgamma`, n-ary `hypot` round differently),
-`test_long` 13, `test_itertools` 12, `test_io` 12, `test_exceptions` 11,
-`test_sys_settrace` 10, `test_subprocess` 10, `test_codeccallbacks` 10.
+`test_buffer` 75, `test_dis` 55, `test_array` 39, `test_decimal` 34,
+`test_pickle` 28, `test_sys` 24, `test_datetime` 20, `test_threading` 16,
+`test_time` 13, `test_math` 13 (`gamma`, `lgamma`, n-ary `hypot` round
+differently), `test_itertools` 12, `test_io` 12, `test_re` 12,
+`test_exceptions` 11, `test_sys_settrace` 10, `test_subprocess` 10,
+`test_coroutines` 8.
 
 And in the packages: `test_import` 25, `test_importlib` 23, `test_warnings` 19,
-`test_ctypes` 16, `test_module` 10.
+`test_ctypes` 16.
 
 Work these by clustering failure messages across modules rather than module
 by module: "TypeError not raised" and "AssertionError: ... != ..." span dozens
 of modules and mostly reflect small argument-validation or formatting edges.
+Also audit `tests/conformance_scope.txt` against
+[DIVERGENCES.md](DIVERGENCES.md#permanent-scope-boundaries) and re-run
+`make conformance` to refresh the full matched-ID baseline.
 
-### Phase 9 -- Debt that blocks nothing and costs something
+### Deferred architectural track -- Subinterpreters
 
-- **Concurrency sanitizer audit:** helgrind/tsan has never been run.
+`test_interpreters`, `test__xxsubinterpreters`, and `test__xxinterpchannels`
+require isolated per-interpreter state (`sys.modules`, builtins, import state,
+interned tables, and cross-interpreter channels) within a single process.
 
 ## Performance
 
