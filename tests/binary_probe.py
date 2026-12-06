@@ -186,7 +186,7 @@ def check_isa(errors):
             seen.setdefault(mn, parts[0].strip().rstrip(":"))
     for mn, addr in sorted(seen.items()):
         errors.append(f"instruction past the x86-64-v2 floor: {mn}"
-                      f" (first at 0x{addr}); see STYLE.md, SIMD")
+                      f" (first at 0x{addr}); see doc/asm-style.md, SIMD")
     return len(ISA_ALLOWED)
 
 
