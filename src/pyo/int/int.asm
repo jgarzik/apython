@@ -144,7 +144,9 @@ DEF_FUNC_BARE int_to_i64
     ; it a PyInstanceObject layout, not a PyIntObject -- so reading limb fields
     ; directly here would read the wrapper's header.  int_unwrap flattens bool,
     ; 1-limb int64 heap ints, and int subclasses to INT_KIND_I64.
+    sub rsp, 8                  ; no frame: keeps the call 16-aligned
     call int_unwrap
+    add rsp, 8
     cmp edx, INT_KIND_I64
     je .smallint
     cmp edx, INT_KIND_GMP
@@ -289,6 +291,8 @@ END_FUNC int_binop_unpack
 ;; ============================================================================
 IPW_ETAG  equ 8             ; the exponent's tag, across the GMP calls
 IPW_BASED equ 16            ; the base as a double, likewise
+IPW_FLAG  equ 24            ; nonzero: the base is a temporary to release
+IPW_RES   equ 32            ; the result being built
 IPW_FRAME equ 32            ; + 0 pushes = 32, 16-aligned
 ; The widest result int_power will build: 2^34 bits is two gigabytes of digits,
 ; far past anything a program means to compute and far short of the size GMP
@@ -454,30 +458,26 @@ DEF_FUNC int_power, IPW_FRAME
     ja .pow_too_big
 .pow_size_ok:
 
-    push rcx
+    mov [rbp - IPW_FLAG], rcx
     call int_alloc_raw
-    push rax
+    mov [rbp - IPW_RES], rax
     INIT_OBJ_RC_S rax, rcx
     lea rcx, [rel int_type]
     mov [rax + PyObject.ob_type], rcx
     lea rdi, [rax + PyIntObject.mpz]
     call __gmpz_init wrt ..plt
-    mov rax, [rsp]
+    mov rax, [rbp - IPW_RES]
     lea rdi, [rax + PyIntObject.mpz]
     lea rsi, [rbx + PyIntObject.mpz]
     mov rdx, r13           ; exponent (unsigned)
     call __gmpz_pow_ui wrt ..plt
-    pop rax
-    pop rcx
+    mov rax, [rbp - IPW_RES]
+    mov rcx, [rbp - IPW_FLAG]
     test cl, cl
     jz .pow_done
-    push rax
-    sub rsp, 8              ; the lone push above flips the parity, and
-                            ;   int_dealloc reaches __gmpz_clear
     mov rdi, rbx
     call int_dealloc
-    add rsp, 8
-    pop rax
+    mov rax, [rbp - IPW_RES]
 .pow_done:
     mov rdi, rax
     call int_shrink

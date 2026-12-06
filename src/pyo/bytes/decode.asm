@@ -58,7 +58,9 @@ section .text
 ;; Absent is "strict"; anything present must be a str, None included --
 ;; which is what CPython requires here, unlike open()'s errors=.
 ;; ============================================================================
-DEF_FUNC bytes_check_errors_type
+BCET_VAL   equ 8            ; the rejected value, named in the message
+BCET_FRAME equ 16           ; + 0 pushes = 16, 16-aligned
+DEF_FUNC bytes_check_errors_type, BCET_FRAME
     test rdi, rdi
     jz .bcet_ok                 ; the argument was not passed at all
     V_TEST_PTR rdi, rax
@@ -71,11 +73,11 @@ DEF_FUNC bytes_check_errors_type
     jnz .bcet_ok
 .bcet_bad:
     ; CPython names the type: "must be str, not None".
-    push rdi
+    mov [rbp - BCET_VAL], rdi
     TS_LEA rdi, ts_errbuf
     lea rsi, [rel bd_msg_errtype]
     call bd_copy
-    pop rsi
+    mov rsi, [rbp - BCET_VAL]
     mov rdi, rax
     call bd_append_typename
     lea rdi, [rel exc_TypeError_type]

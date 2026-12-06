@@ -677,7 +677,8 @@ BSU_STEP  equ 32
 BSU_LEN   equ 40
 BSU_OUT   equ 48
 BSU_KEYTAG equ 56
-BSU_FRAME equ 64            ; + 0 pushes = 64
+BSU_IDX   equ 64            ; the index, across bytearray_data
+BSU_FRAME equ 64            ; + 0 pushes = 64, 16-aligned
 
 DEF_FUNC bytearray_subscript, BSU_FRAME
     mov [rbp - BSU_SELF], rdi
@@ -706,10 +707,10 @@ DEF_FUNC bytearray_subscript, BSU_FRAME
     jl .bsu_unlock_range
     cmp rax, rdx
     jge .bsu_unlock_range
-    push rax
+    mov [rbp - BSU_IDX], rax
     mov rdi, rcx
     call bytearray_data
-    pop rcx
+    mov rcx, [rbp - BSU_IDX]
     movzx eax, byte [rax + rcx]
     mov rcx, [rbp - BSU_SELF]
     OBJ_UNLOCK rcx
@@ -852,9 +853,10 @@ BAS_STEP  equ 72
 BAS_N     equ 80            ; the slice's element count
 BAS_TMP   equ 88            ; a copy, when source and target are the same object
 BAS_SPAN  equ 96            ; bytes the span gives up, across the two calls below
-BAS_FRAME equ 96            ; + 1 push = 104... padded to 112 below
+BAS_SAVE  equ 104           ; a scratch value held across one call
+BAS_FRAME equ 104           ; + 1 push = 112, 16-aligned
 
-DEF_FUNC bytearray_ass_subscript, 104
+DEF_FUNC bytearray_ass_subscript, BAS_FRAME
     push rbx
     mov [rbp - BAS_SELF], rdi
     mov [rbp - BAS_VAL], rdx
@@ -895,9 +897,9 @@ DEF_FUNC bytearray_ass_subscript, 104
     jl .bas_unlock_range
     cmp rbx, rdx
     jge .bas_unlock_range
-    push rcx
+    mov [rbp - BAS_SAVE], rcx
     call bytearray_data
-    pop rcx
+    mov rcx, [rbp - BAS_SAVE]
     mov [rax + rbx], cl
     mov rdi, [rbp - BAS_SELF]
     OBJ_UNLOCK rdi
@@ -1112,10 +1114,10 @@ DEF_FUNC bytearray_ass_subscript, 104
     mov r9, [rbp - BAS_START]
     lea rdi, [rax + r9]
     mov rsi, [rbp - BAS_SRC]
-    push rdx
+    mov [rbp - BAS_SAVE], rdx
     mov rdx, rcx
     call ap_memcpy
-    pop rdx
+    mov rdx, [rbp - BAS_SAVE]
 .bas_no_fill:
     mov rdi, [rbp - BAS_SELF]
     mov rsi, rdx
@@ -1874,6 +1876,7 @@ BAO_SLEN  equ 32
 BAO_OUT   equ 40
 BAO_OWNED equ 48
 BAO_VIEW  equ 144           ; Py_buffer (96 bytes) at [rbp-144..rbp-48]
+BAO_LEN   equ 152           ; self's length, across the copies
 BAO_FRAME equ 160           ; + 0 pushes = 160, 16-aligned
 
 ;; bytearray_concat(rdi = self, rsi = the other Value) -> a new bytearray
@@ -1920,18 +1923,15 @@ DEF_FUNC bytearray_concat, BAO_FRAME
 
     mov rdi, [rbp - BAO_SELF]
     mov r8, [rdi + PyByteArrayObject.ob_size]
-    push r8
+    mov [rbp - BAO_LEN], r8
     call bytearray_data
-    pop r8
+    mov r8, [rbp - BAO_LEN]
     mov rsi, rax
     mov rax, [rbp - BAO_OUT]
     mov rdi, [rax + PyByteArrayObject.ob_bytes]
     mov rdx, r8
-    push r8
-    push r8
     call ap_memcpy
-    pop r8
-    pop r8
+    mov r8, [rbp - BAO_LEN]
     mov rdi, [rbp - BAO_SELF]
     OBJ_UNLOCK rdi
     mov rax, [rbp - BAO_OUT]

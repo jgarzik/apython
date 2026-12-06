@@ -183,9 +183,15 @@ END_FUNC bytes_getitem
 ;; mp_subscript: handles both int and slice keys
 ;; Fails: 0
 ;; ============================================================================
-DEF_FUNC bytes_subscript
+BS_RES   equ 8              ; the new bytes of a slice
+BS_LEN   equ 16             ; an extended slice's length
+BS_FRAME equ 24             ; + 5 pushes = 64, 16-aligned
+DEF_FUNC bytes_subscript, BS_FRAME
     push rbx
     push r12
+    push r13
+    push r14
+    push r15
 
     mov rbx, rdi               ; bytes obj
     mov r12, rsi               ; key Value
@@ -217,17 +223,20 @@ DEF_FUNC bytes_subscript
     mov rdi, rbx
     call bytes_getitem          ; already returns a Value -- err: its 0 is this slot's own
 
+    pop r15
+    pop r14
+    pop r13
     pop r12
     pop rbx
     leave
     ret
 
 .bs_slice_fail:
+.bs_fail:
+    RET_NULL
     pop r15
     pop r14
     pop r13
-.bs_fail:
-    RET_NULL
     pop r12
     pop rbx
     leave
@@ -235,10 +244,6 @@ DEF_FUNC bytes_subscript
 
 .bs_slice:
     ; Slice: create new bytes from slice
-    push r13
-    push r14
-    push r15
-
     mov rdi, r12               ; slice
     mov rsi, [rbx + PyBytesObject.ob_size]
     call slice_indices
@@ -258,10 +263,8 @@ DEF_FUNC bytes_subscript
     jle .bs_empty
 
     ; Create new bytes
-    push rdi                   ; save length
     call bytes_new
-    pop rdi                    ; length
-    push rax                   ; save new bytes
+    mov [rbp - BS_RES], rax    ; save new bytes
 
     ; Copy data
     lea rsi, [rbx + PyBytesObject.data]
@@ -271,7 +274,7 @@ DEF_FUNC bytes_subscript
     sub rdx, r13               ; count
     call ap_memcpy
 
-    pop rax                    ; new bytes
+    mov rax, [rbp - BS_RES]    ; new bytes
     jmp .bs_slice_done
 
 .bs_step_slice:
@@ -306,29 +309,28 @@ DEF_FUNC bytes_subscript
     jmp .bs_have_slen
 
 .bs_have_slen:
-    push rax                   ; slicelength
+    mov [rbp - BS_LEN], rax    ; slicelength
     mov rdi, rax
     call bytes_new
-    push rax                   ; new bytes obj
+    mov [rbp - BS_RES], rax    ; new bytes obj
 
     ; Fill items
     xor ecx, ecx              ; i = 0
 .bs_step_loop:
-    cmp rcx, [rsp + 8]        ; slicelength
+    cmp rcx, [rbp - BS_LEN]   ; slicelength
     jge .bs_step_done
     ; idx = start + i * step
     mov rax, rcx
     imul rax, r15
     add rax, r13
     movzx edx, byte [rbx + PyBytesObject.data + rax]
-    mov rdi, [rsp]             ; new bytes obj
+    mov rdi, [rbp - BS_RES]    ; new bytes obj
     mov [rdi + PyBytesObject.data + rcx], dl
     inc rcx
     jmp .bs_step_loop
 
 .bs_step_done:
-    pop rax                    ; new bytes
-    add rsp, 8                 ; discard slicelength
+    mov rax, [rbp - BS_RES]    ; new bytes
     jmp .bs_slice_done
 
 .bs_empty:
@@ -1687,6 +1689,8 @@ END_FUNC bytes_mod
 ;; ============================================================================
 BMOD_ARGS  equ 8
 BMOD_TMP   equ 16
+BMOD_SELF  equ 24
+BMOD_RES   equ 32
 BMOD_FRAME equ 40            ; + 1 push = 48, 16-aligned
 
 DEF_FUNC bytearray_mod, BMOD_FRAME
@@ -1699,9 +1703,9 @@ DEF_FUNC bytearray_mod, BMOD_FRAME
     cmp rax, rcx
     jne .bam_decline
 
-    push rdi
+    mov [rbp - BMOD_SELF], rdi
     call bytearray_data         ; rax = the payload, rdx = the length
-    pop rdi
+    mov rdi, [rbp - BMOD_SELF]
     mov rsi, [rdi + PyByteArrayObject.ob_size]
     mov rdi, rax
     call bytes_from_data
@@ -1723,10 +1727,10 @@ DEF_FUNC bytearray_mod, BMOD_FRAME
     lea rdi, [rbx + PyBytesObject.data]
     mov rsi, [rbx + PyBytesObject.ob_size]
     call bytearray_new
-    push rax
+    mov [rbp - BMOD_RES], rax
     mov rdi, rbx
     call obj_decref
-    pop rbx
+    mov rbx, [rbp - BMOD_RES]
 .bam_out:
     mov rax, rbx
     pop rbx
@@ -1932,10 +1936,9 @@ DEF_FUNC bytes_repeat
     ; with an __rmul__ never reached it.  op_binary_op words the failure when
     ; nothing else answers either.
     mov rdi, rsi
-    push rsi
     extern binop_is_count
     call binop_is_count
-    pop rsi
+    mov rsi, r14                ; the count, kept in r14 across the call
     test eax, eax
     jz .brep_decline
     extern seq_repeat_count
@@ -2131,7 +2134,8 @@ BLS_CONVMSG equ 80
 ; What __index__ answered, held across int_fits_i64 and int_to_i64.  A frame
 ; slot rather than a push, because the calls below have to stay aligned.
 BLS_IDXOBJ equ 88
-BLS_FRAME equ 96            ; + 2 pushes = 112, 16-aligned
+BLS_SAVE  equ 96            ; a scratch value held across one call
+BLS_FRAME equ 112           ; + 2 pushes = 128, 16-aligned
 DEF_FUNC byteslike_source, BLS_FRAME
     push rbx
     push r12
@@ -2329,9 +2333,9 @@ extern str_set_length
 .bls_count_obj:
     ; A count that does not fit is an OverflowError, not a truncation:
     ; bytes(2**70) answered b"" and bytearray(-(2**70)) "negative count".
-    push rdi
+    mov [rbp - BLS_SAVE], rdi
     call int_fits_i64
-    pop rdi
+    mov rdi, [rbp - BLS_SAVE]
     test eax, eax
     jz .bls_count_overflow
     call int_to_i64
@@ -2382,12 +2386,12 @@ extern str_set_length
     jz .bls_copy_empty
     lea rdi, [rbx + 8]
     call ap_malloc
-    push rax
+    mov [rbp - BLS_SAVE], rax
     mov rdi, rax
     mov rsi, r12
     mov rdx, rbx
     call ap_memcpy
-    pop rax
+    mov rax, [rbp - BLS_SAVE]
     mov qword [rax + rbx], 0
     mov rdx, rbx
     push rax

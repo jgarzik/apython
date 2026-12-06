@@ -273,7 +273,9 @@ END_FUNC set_key_error
 ;; exc_from_cstr(PyTypeObject *type, const char *msg) -> PyExceptionObject*
 ;; Creates exception with a C string message (converted to PyStrObject).
 ;; ============================================================================
-DEF_FUNC exc_from_cstr, 8            ; 1 pushes, so rsp is 16-aligned
+EFC_RES   equ 8             ; the new exception, across the decref
+EFC_FRAME equ 8             ; + 1 push = 16, 16-aligned
+DEF_FUNC exc_from_cstr, EFC_FRAME
     push rbx
 
     mov rbx, rdi            ; save type
@@ -289,10 +291,10 @@ DEF_FUNC exc_from_cstr, 8            ; 1 pushes, so rsp is 16-aligned
     call exc_new
     ; rax = exception obj
     ; exc_new INCREFs the str, so we need to DECREF our copy
-    push rax
+    mov [rbp - EFC_RES], rax
     mov rdi, [rax + PyExceptionObject.exc_value]
     DECREF_V rdi, rsi
-    pop rax
+    mov rax, [rbp - EFC_RES]
 
     pop rbx
     leave
@@ -1149,7 +1151,8 @@ END_FUNC exc_getattr_where
 ESA_VAL   equ 8
 ESA_TAG   equ 16
 ESA_ISTB  equ 24            ; the field takes a traceback, not an exception
-ESA_FRAME equ 32            ; + 2 pushes = 48
+ESA_NAME  equ 32            ; the name, across dict_new
+ESA_FRAME equ 32            ; + 2 pushes = 48, 16-aligned
 DEF_FUNC exc_setattr, ESA_FRAME
     push rbx
     push r12
@@ -1229,14 +1232,12 @@ DEF_FUNC exc_setattr, ESA_FRAME
     mov rax, [rbx + PyExceptionObject.exc_dict]
     test rax, rax
     jnz .esa_have_dict
-    push rsi
-    push rdx
-    push rcx
+    mov [rbp - ESA_NAME], rsi
     call dict_new
     mov [rbx + PyExceptionObject.exc_dict], rax
-    pop rcx
-    pop rdx
-    pop rsi
+    mov rsi, [rbp - ESA_NAME]
+    mov rdx, [rbp - ESA_VAL]
+    mov rcx, [rbp - ESA_TAG]
 .esa_have_dict:
     mov rdi, [rbx + PyExceptionObject.exc_dict]
     ; rsi = name and rdx = value are both already Values
@@ -2089,6 +2090,7 @@ END_FUNC exc_method_add_note
 ;; ============================================================================
 EIM_KEY   equ 8
 EIM_FN    equ 16
+EIM_TMP   equ 24            ; the staticmethod, across the decref
 EIM_FRAME equ 40            ; + 1 push = 48, 16-aligned
 
 ;; EXC_ADD_METHOD impl, "name" -- register a method entry in BaseException's
@@ -2114,10 +2116,10 @@ EIM_FRAME equ 40            ; + 1 push = 48, 16-aligned
     extern staticmethod_construct
     call staticmethod_construct
     add rsp, 16
-    push rax
+    mov [rbp - EIM_TMP], rax
     mov rdi, [rbp - EIM_FN]
     call obj_decref             ; the staticmethod holds it now
-    pop rax
+    mov rax, [rbp - EIM_TMP]
     mov [rbp - EIM_FN], rax
     mov rdi, rbx
     mov rsi, [rbp - EIM_KEY]
@@ -2715,9 +2717,10 @@ DEF_FUNC exc_type_call, ETC_FRAME
     mov rdx, [rsp + 8]
     xor ecx, ecx
     call exc_setattr            ; err: storing 'object' on UnicodeDecodeError
-    pop rdi
-    call obj_decref
-    pop rdi
+    mov rdi, [rsp]              ; the "object" name; its slot stays until the
+    call obj_decref             ; call is made, so rsp is still aligned
+    add rsp, 8
+    pop rdi                     ; the converted bytes
     call obj_decref
 
 .done:

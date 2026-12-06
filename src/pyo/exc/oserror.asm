@@ -768,7 +768,8 @@ END_FUNC oserror_is_field
 ;; ============================================================================
 RO_ARGS  equ 40             ; five Values: errno, strerror, filename,
                             ; winerror, filename2 -- CPython's full form
-RO_FRAME equ 48             ; + 0 pushes = 48
+RO_ERRNO equ 48             ; oserror_build: the errno, across val_from_i64
+RO_FRAME equ 48             ; + 0 pushes = 48, 16-aligned
 ;; set_oserror_owned(rdi = errno, rsi = the caller's path Value,
 ;;                   rdx = a resolved path the caller owns, or 0)
 ;;   -> rax = 0, always, with the OSError pending
@@ -876,10 +877,10 @@ DEF_FUNC oserror_build, RO_FRAME
     mov [rbp - RO_ARGS + 16], rsi   ; args[2] = filename, or NULL for now
     mov [rbp - RO_ARGS + 24], rdx   ; args[3] = winerror; overwritten below
     mov [rbp - RO_ARGS + 32], rdx   ; args[4] = filename2, or NULL
-    push rdi
+    mov [rbp - RO_ERRNO], rdi
     call val_from_i64
     mov [rbp - RO_ARGS], rax        ; args[0] = errno
-    pop rdi
+    mov rdi, [rbp - RO_ERRNO]
     call strerror wrt ..plt
     mov rdi, rax
     call str_from_cstr_heap

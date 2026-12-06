@@ -1223,9 +1223,7 @@ DEF_FUNC memoryview_copy_out, MCO_FRAME
     mov rax, [rbp - MCO_I]
     imul rax, rdx
     add rdi, rax
-    push rdx
-    call ap_memcpy
-    pop rdx
+    call ap_memcpy              ; the loop reloads rdx, so nothing to keep
     inc qword [rbp - MCO_I]
     jmp .mco_loop
 
@@ -1894,7 +1892,9 @@ DEF_FUNC_BARE memoryview_iter_next
     cmp rcx, rax
     jge .mvin_pop_done
     mov rsi, rcx
+    sub rsp, 8                  ; no frame: 2 pushes + 8 keeps the call aligned
     call memoryview_item_value
+    add rsp, 8
     pop r8                      ; the view
     OBJ_UNLOCK r8
     pop rdi                     ; the iterator
@@ -1941,7 +1941,8 @@ MS_START equ 24
 MS_COUNT equ 32
 MS_STEP  equ 40
 MS_NEW   equ 48
-MS_FRAME equ 48             ; + 0 pushes = 48, 16-aligned
+MS_IDX   equ 56             ; an int key, across memoryview_nitems
+MS_FRAME equ 64             ; + 0 pushes = 64, 16-aligned
 ;; memoryview_subscript(rdi = self, rsi = key Value) -> rax = an item Value or a new view
 ;; Fails: 0
 DEF_FUNC memoryview_subscript, MS_FRAME
@@ -2058,9 +2059,9 @@ DEF_FUNC memoryview_subscript, MS_FRAME
     mov rdi, [rbp - MS_OBJ]
     OBJ_LOCK rdi
     MV_LIVE_OR rdi, .ms_int_unlock_released
-    push rsi
+    mov [rbp - MS_IDX], rsi
     call memoryview_nitems             ; rax = item count
-    pop rsi
+    mov rsi, [rbp - MS_IDX]
     mov rcx, rax
     test rsi, rsi
     jns .ms_check_bounds
@@ -2380,7 +2381,8 @@ MA_SRC    equ 56
 MA_I      equ 64
 MA_FMT    equ 72
 MA_VIEW   equ 168           ; Py_buffer (96 bytes) at [rbp-168..rbp-72]
-MA_FRAME  equ 176           ; 168 used + 8 pad = 176, + 0 pushes, 16-aligned
+MA_IDX    equ 176           ; an int key, across memoryview_nitems
+MA_FRAME  equ 176           ; + 0 pushes = 176, 16-aligned
 
 ;; memoryview_ass_subscript(rdi = self, rsi = key Value, rdx = value Value) -> rax = 0 / -1
 ;; Fails: -1
@@ -2414,9 +2416,9 @@ DEF_FUNC memoryview_ass_subscript, MA_FRAME
     mov rsi, rax
     mov rdi, [rbp - MA_OBJ]
     MV_LIVE_OR rdi, .ma_released       ; the key's __index__ ran
-    push rsi
+    mov [rbp - MA_IDX], rsi
     call memoryview_nitems
-    pop rsi
+    mov rsi, [rbp - MA_IDX]
     mov rcx, rax
     test rsi, rsi
     jns .ma_bounds
