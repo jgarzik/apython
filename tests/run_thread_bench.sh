@@ -139,26 +139,35 @@ workloads = [
     ("inst_attr 2M", inst_attr, 2_000_000),
 ]
 
-print(f"{'workload':18s} {'1T(ms)':>8s} {'2T(x)':>8s} {'4T(x)':>8s} {'8T(x)':>8s}")
-print("-" * 54)
+# Measure ALL untaxed single-threaded baselines BEFORE starting any thread.
+t1_untaxed = {}
+for name, fn, n in workloads:
+    t1_untaxed[name] = measure(fn, n, 1)
+gw_base = measure(builtin_len, 2_000_000, 1)
+
+print(f"{'workload':18s} {'1T(ms)':>8s} {'2T(x)':>8s} {'4T(x)':>8s} {'8T(x)':>8s} {'post1T':>8s}")
+print("-" * 63)
 speedups_4t = []
 for name, fn, n in workloads:
-    t1 = measure(fn, n, 1)
+    t1 = t1_untaxed[name]
     t2 = measure(fn, n, 2)
     t4 = measure(fn, n, 4)
     t8 = measure(fn, n, 8)
+    t1_post = measure(fn, n, 1)
     s2 = (2.0 * t1) / t2
     s4 = (4.0 * t1) / t4
     s8 = (8.0 * t1) / t8
     speedups_4t.append((name, s4))
-    print(f"{name:18s} {t1*1000:8.1f} {s2:7.2f}x {s4:7.2f}x {s8:7.2f}x")
+    print(f"{name:18s} {t1*1000:8.1f} {s2:7.2f}x {s4:7.2f}x {s8:7.2f}x {t1_post*1000:7.1f}ms")
+    assert t1_post <= t1 * 1.5, (
+        f"rt_threaded failed to unlatch for {name}: pre={t1*1000:.1f}ms post={t1_post*1000:.1f}ms"
+    )
 
 avg_4t = sum(s for _, s in speedups_4t) / len(speedups_4t)
-print("-" * 54)
-print(f"4-thread mean speedup: {avg_4t:.2f}x")
-assert avg_4t >= 3.0, f"expected >= 3.0x mean 4-thread speedup, got {avg_4t:.2f}x"
+print("-" * 63)
+print(f"4-thread mean speedup (vs untaxed 1T): {avg_4t:.2f}x")
+assert avg_4t >= 2.0, f"expected >= 2.0x untaxed mean 4-thread speedup, got {avg_4t:.2f}x"
 
-gw_base = measure(builtin_len, 2_000_000, 1)
 gw_4r = measure_with_global_writer(2_000_000, 4)
 gw_s4 = (4.0 * gw_base) / gw_4r
 print(f"{'global_writer 2M':18s} {gw_base*1000:8.1f} {'-':>8s} {gw_s4:7.2f}x {'-':>8s}")

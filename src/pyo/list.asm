@@ -1527,9 +1527,13 @@ END_FUNC list_ass_subscript
 ;; Clobbers: rax
 ;; ============================================================================
 DEF_FUNC_BARE list_len
+%ifdef HELGRIND
     OBJ_LOCK rdi
     mov rax, [rdi + PyListObject.ob_size]
     OBJ_UNLOCK rdi
+%else
+    mov rax, [rdi + PyListObject.ob_size]
+%endif
     ret
 END_FUNC list_len
 

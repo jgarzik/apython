@@ -214,7 +214,8 @@ DEF_FUNC_LOCAL thread_entry, TE_FRAME
 
     ; Link while DETACHED, then attach via gil_take (waits out any active STW
     ; or parks permanently if shutdown already began).
-    call tstate_link
+    extern tstate_link_started
+    call tstate_link_started
     call gil_take
     lock inc qword [rel tc_running]
 
@@ -476,8 +477,10 @@ DEF_FUNC tc_start, TS_FRAME
     xor eax, eax
     rep stosq
 
-    ; Enable free-threaded synchronization BEFORE spawning the first worker.
-    call rt_enable_threading
+    ; Enable free-threaded synchronization BEFORE spawning the worker,
+    ; serialized against unlatching via rt_thread_starting.
+    extern rt_begin_thread_start
+    call rt_begin_thread_start
 
     lea rdi, [rbp - TS_ATTR]
     call pthread_attr_init
@@ -513,7 +516,7 @@ DEF_FUNC tc_start, TS_FRAME
     call pthread_attr_destroy
 
     cmp dword [rbp - TS_RC], 0
-    jne .ts_failed
+    jne .ts_create_failed
 
     mov rdi, [rbp - TS_TID]
     call val_from_i64
@@ -522,6 +525,9 @@ DEF_FUNC tc_start, TS_FRAME
     leave
     ret
 
+.ts_create_failed:
+    extern rt_cancel_thread_start
+    call rt_cancel_thread_start
 .ts_failed:
     ; Nothing started: give back what the thread would have released.
     mov rdi, [rbx + ThreadStart.tstate]

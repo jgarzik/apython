@@ -342,6 +342,48 @@ DEF_FUNC_BARE rt_mutex_lock_p
 END_FUNC rt_mutex_lock_p
 
 ;; ============================================================================
+;; rt_mutex_lock_slow_p(rdi = uint32_t *mutex) -> nothing
+;; ABI: preserve
+;; Clobbers: none
+;;
+;; Contended slow path for inline OBJ_LOCK (xchg [m], 1 returned non-zero).
+;; ============================================================================
+global rt_mutex_lock_slow_p
+DEF_FUNC_BARE rt_mutex_lock_slow_p
+    push rax
+    push rcx
+    push rdx
+    push rsi
+    push r8
+    push r9
+    push r10
+    push r11
+.rmlsp_xchg:
+    mov eax, 2
+    xchg [rdi], eax
+    test eax, eax
+    jz .rmlsp_done
+    mov eax, SYS_futex
+    mov esi, FUTEX_WAIT_PRIVATE
+    mov edx, 2
+    xor r10d, r10d
+    xor r8d, r8d
+    xor r9d, r9d
+    syscall
+    jmp .rmlsp_xchg
+.rmlsp_done:
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rsi
+    pop rdx
+    pop rcx
+    pop rax
+    ret
+END_FUNC rt_mutex_lock_slow_p
+
+;; ============================================================================
 ;; rt_mutex_unlock_p(rdi = uint32_t *mutex) -> nothing
 ;; ABI: preserve
 ;; Clobbers: none
@@ -386,6 +428,44 @@ DEF_FUNC_BARE rt_mutex_unlock_p
     HG_MUTEX_UNLOCK_POST rdi
     ret
 END_FUNC rt_mutex_unlock_p
+
+;; ============================================================================
+;; rt_mutex_unlock_slow_p(rdi = uint32_t *mutex) -> nothing
+;; ABI: preserve
+;; Clobbers: none
+;;
+;; Contended slow path for inline OBJ_UNLOCK (lock dec 2 -> 1 left ZF=0).
+;; Releases the mutex to 0 and wakes one kernel futex waiter.
+;; ============================================================================
+global rt_mutex_unlock_slow_p
+DEF_FUNC_BARE rt_mutex_unlock_slow_p
+    push rax
+    push rcx
+    push rdx
+    push rsi
+    push r8
+    push r9
+    push r10
+    push r11
+    xor eax, eax
+    xchg [rdi], eax
+    mov eax, SYS_futex
+    mov esi, FUTEX_WAKE_PRIVATE
+    mov edx, 1
+    xor r10d, r10d
+    xor r8d, r8d
+    xor r9d, r9d
+    syscall
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rsi
+    pop rdx
+    pop rcx
+    pop rax
+    ret
+END_FUNC rt_mutex_unlock_slow_p
 
 ;; ============================================================================
 ;; ic_read_lock_vm() -> nothing (r15 = ThreadState*)
@@ -1917,7 +1997,8 @@ DEF_FUNC rt_foreign_enter
     ; Foreign C pthread with no ThreadState: park if interpreter is shutting down.
     cmp qword [rel gil_finalizing], 0
     jne .rfe_park_forever
-    call rt_enable_threading
+    extern rt_begin_thread_start
+    call rt_begin_thread_start
     mov edi, 64
     mov esi, TSTATE_ALLOC_SZ
     call aligned_alloc wrt ..plt
@@ -1944,7 +2025,8 @@ DEF_FUNC rt_foreign_enter
     mov eax, SYS_gettid_sync
     syscall
     mov [rbx + ThreadState.ts_native_id], rax
-    call tstate_link
+    extern tstate_link_started
+    call tstate_link_started
     call rt_reattach
     mov eax, 2
     pop r12

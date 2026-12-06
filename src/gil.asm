@@ -94,6 +94,13 @@ tstate_list_head:   dq 0
 global tstate_list_lock
 tstate_list_lock:   dd 0
                     dd 0
+; Thread-count and startup/foreign-pin counters (protected by tstate_list_lock).
+; When tstate_count drops back to 1 with zero threads starting and zero foreign
+; callback pins, tstate_unlink raises EB_UNLATCH_THREADING so the sole thread
+; clears rt_threaded at its next eval safepoint.
+tstate_count:         dq 1
+rt_thread_starting:   dq 0
+rt_foreign_pin_count: dq 0
 
 ; Monotonic fork generation counter (incremented in every forked child) and a
 ; futex serializing lazy post-fork reinit of internal stand-in locks.
@@ -142,6 +149,73 @@ DEF_FUNC gil_init
 END_FUNC gil_init
 
 ;; ============================================================================
+;; rt_begin_thread_start() -> nothing
+;;
+;; Mark a thread startup in progress and enable threading under tstate_list_lock
+;; so concurrent unlatching cannot clear rt_threaded before tstate_link_started.
+;; ============================================================================
+global rt_begin_thread_start
+DEF_FUNC rt_begin_thread_start
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_lock
+    inc qword [rel rt_thread_starting]
+    extern rt_enable_threading
+    call rt_enable_threading
+    lock and qword [rel eval_breaker], ~EB_UNLATCH_THREADING
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_unlock
+    leave
+    ret
+END_FUNC rt_begin_thread_start
+
+;; ============================================================================
+;; rt_cancel_thread_start() -> nothing
+;;
+;; Undo rt_begin_thread_start when pthread_create fails, raising
+;; EB_UNLATCH_THREADING if this thread is again the sole thread.
+;; ============================================================================
+global rt_cancel_thread_start
+DEF_FUNC rt_cancel_thread_start
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_lock
+    dec qword [rel rt_thread_starting]
+    cmp qword [rel tstate_count], 1
+    jne .rcts_unlock
+    cmp qword [rel rt_thread_starting], 0
+    jne .rcts_unlock
+    cmp qword [rel rt_foreign_pin_count], 0
+    jne .rcts_unlock
+    cmp byte [rel rt_threaded], 0
+    je .rcts_unlock
+    lock or qword [rel eval_breaker], EB_UNLATCH_THREADING
+.rcts_unlock:
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_unlock
+    leave
+    ret
+END_FUNC rt_cancel_thread_start
+
+;; ============================================================================
+;; rt_pin_threading() -> nothing
+;;
+;; Permanently enable concurrent mode when a ctypes callback closure is exposed
+;; to native C code that may invoke it from a foreign pthread at any time.
+;; ============================================================================
+global rt_pin_threading
+DEF_FUNC rt_pin_threading
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_lock
+    inc qword [rel rt_foreign_pin_count]
+    extern rt_enable_threading
+    call rt_enable_threading
+    lock and qword [rel eval_breaker], ~EB_UNLATCH_THREADING
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_unlock
+    leave
+    ret
+END_FUNC rt_pin_threading
+
+;; ============================================================================
 ;; tstate_link() -> nothing
 ;;
 ;; Put the calling thread's ThreadState at the head of tstate_list_head.
@@ -158,11 +232,41 @@ DEF_FUNC tstate_link
     mov [rcx + ThreadState.ts_prev], rax
 .tl_head:
     mov [rel tstate_list_head], rax
+    inc qword [rel tstate_count]
+    lock and qword [rel eval_breaker], ~EB_UNLATCH_THREADING
     lea rdi, [rel tstate_list_lock]
     call rt_mutex_unlock
     leave
     ret
 END_FUNC tstate_link
+
+;; ============================================================================
+;; tstate_link_started() -> nothing
+;;
+;; Same as tstate_link, atomically transferring one count from
+;; rt_thread_starting to tstate_count under tstate_list_lock.
+;; ============================================================================
+global tstate_link_started
+DEF_FUNC tstate_link_started
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_lock
+    mov rax, [gs:ThreadState.ts_self]
+    mov rcx, [rel tstate_list_head]
+    mov [rax + ThreadState.ts_next], rcx
+    mov qword [rax + ThreadState.ts_prev], 0
+    test rcx, rcx
+    jz .tls_head
+    mov [rcx + ThreadState.ts_prev], rax
+.tls_head:
+    mov [rel tstate_list_head], rax
+    inc qword [rel tstate_count]
+    dec qword [rel rt_thread_starting]
+    lock and qword [rel eval_breaker], ~EB_UNLATCH_THREADING
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_unlock
+    leave
+    ret
+END_FUNC tstate_link_started
 
 ;; ============================================================================
 ;; tstate_unlink() -> nothing
@@ -207,11 +311,66 @@ DEF_FUNC tstate_unlink
 .tu_no_gc_pend:
     mov rdi, rax
     call stw_notify_unlink
+    dec qword [rel tstate_count]
+    cmp qword [rel tstate_count], 1
+    jne .tu_unlock
+    cmp qword [rel rt_thread_starting], 0
+    jne .tu_unlock
+    cmp qword [rel rt_foreign_pin_count], 0
+    jne .tu_unlock
+    cmp byte [rel rt_threaded], 0
+    je .tu_unlock
+    lock or qword [rel eval_breaker], EB_UNLATCH_THREADING
+.tu_unlock:
     lea rdi, [rel tstate_list_lock]
     call rt_mutex_unlock
     leave
     ret
 END_FUNC tstate_unlink
+
+;; ============================================================================
+;; rt_try_unlatch_threading() -> nothing
+;;
+;; Called at a VM eval safepoint (zero leaf locks or IC read locks held) when
+;; EB_UNLATCH_THREADING is raised.  Flushes any remaining QSBR/BRC queues, then
+;; rechecks under tstate_list_lock that this thread is the sole thread with no
+;; threads starting or foreign callbacks pinned, and clears rt_threaded = 0.
+;; ============================================================================
+DEF_FUNC_LOCAL rt_try_unlatch_threading
+.rtut_retry:
+    lock and qword [rel eval_breaker], ~EB_UNLATCH_THREADING
+    extern ic_qsbr_flush
+    call ic_qsbr_flush
+    mov rdi, [gs:ThreadState.ts_self]
+    call brc_drain_thread
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_lock
+    cmp qword [rel tstate_count], 1
+    jne .rtut_unlock
+    cmp qword [rel rt_thread_starting], 0
+    jne .rtut_unlock
+    cmp qword [rel rt_foreign_pin_count], 0
+    jne .rtut_unlock
+    cmp byte [rel rt_threaded], 0
+    je .rtut_unlock
+    ; If a __del__ during flush retired or queued more objects, drain once more.
+    cmp qword [gs:ThreadState.ts_qsbr_len], 0
+    jne .rtut_redrain
+    cmp qword [gs:ThreadState.ts_brc_len], 0
+    jne .rtut_redrain
+    mov qword [rel gil_threaded], 0
+    xor eax, eax
+    xchg [rel rt_threaded], al
+.rtut_unlock:
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_unlock
+    leave
+    ret
+.rtut_redrain:
+    lea rdi, [rel tstate_list_lock]
+    call rt_mutex_unlock
+    jmp .rtut_retry
+END_FUNC rt_try_unlatch_threading
 
 ;; ============================================================================
 ;; gil_take() -> nothing
@@ -321,9 +480,9 @@ DEF_FUNC eval_breaker_slow
     call brc_drain_thread
 .ebs_gc:
     test qword [rel eval_breaker], EB_GC_COLLECT
-    jz .ebs_none
+    jz .ebs_unlatch
     cmp byte [gs:ThreadState.ts_gc_pending], 0
-    je .ebs_none
+    je .ebs_unlatch
     mov byte [gs:ThreadState.ts_gc_pending], 0
     lock dec dword [rel gc_pending_threads]
     jnz .ebs_gc_run
@@ -336,11 +495,15 @@ DEF_FUNC eval_breaker_slow
     extern gc_collecting
     extern gc_collect_gen
     cmp qword [rel gc_enabled], 0
-    je .ebs_none
+    je .ebs_unlatch
     cmp qword [rel gc_collecting], 0
-    jne .ebs_none
+    jne .ebs_unlatch
     xor edi, edi
     call gc_collect_gen
+.ebs_unlatch:
+    test qword [rel eval_breaker], EB_UNLATCH_THREADING
+    jz .ebs_none
+    call rt_try_unlatch_threading
 .ebs_none:
     xor eax, eax
     leave
@@ -414,6 +577,10 @@ DEF_FUNC gil_fork, GF_FRAME
     mov dword [rax + ThreadState.ts_state], TS_STATE_ATTACHED
     mov [rel tstate_list_head], rax
     mov dword [rel tstate_list_lock], 0
+    mov qword [rel tstate_count], 1
+    mov qword [rel rt_thread_starting], 0
+    mov qword [rel rt_foreign_pin_count], 0
+    lock and qword [rel eval_breaker], ~EB_UNLATCH_THREADING
     mov qword [rax + ThreadState.ts_next], 0
     mov qword [rax + ThreadState.ts_prev], 0
     call alloc_reset_after_fork

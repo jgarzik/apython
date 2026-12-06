@@ -79,11 +79,33 @@ IC_READ_LOCK_STRIDE equ 64
     extern rt_threaded
     cmp byte [rel rt_threaded], 0
     je %%skip
+%ifdef HELGRIND
     push rdi
     lea rdi, [%1 + PyObject.ob_mutex]
     extern rt_mutex_lock_p
     call rt_mutex_lock_p
     pop rdi
+%else
+%ifidni %1, rax
+    push rcx
+    mov ecx, 1
+    xchg [%1 + PyObject.ob_mutex], ecx
+    test ecx, ecx
+    pop rcx
+%else
+    push rax
+    mov eax, 1
+    xchg [%1 + PyObject.ob_mutex], eax
+    test eax, eax
+    pop rax
+%endif
+    jz %%skip
+    push rdi
+    lea rdi, [%1 + PyObject.ob_mutex]
+    extern rt_mutex_lock_slow_p
+    call rt_mutex_lock_slow_p
+    pop rdi
+%endif
 %%skip:
 %endmacro
 
@@ -91,11 +113,21 @@ IC_READ_LOCK_STRIDE equ 64
     extern rt_threaded
     cmp byte [rel rt_threaded], 0
     je %%skip
+%ifdef HELGRIND
     push rdi
     lea rdi, [%1 + PyObject.ob_mutex]
     extern rt_mutex_unlock_p
     call rt_mutex_unlock_p
     pop rdi
+%else
+    lock dec dword [%1 + PyObject.ob_mutex]
+    jz %%skip
+    push rdi
+    lea rdi, [%1 + PyObject.ob_mutex]
+    extern rt_mutex_unlock_slow_p
+    call rt_mutex_unlock_slow_p
+    pop rdi
+%endif
 %%skip:
 %endmacro
 

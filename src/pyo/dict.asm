@@ -1724,9 +1724,13 @@ END_FUNC dict_dealloc
 ;; ============================================================================
 global dict_len
 dict_len:
+%ifdef HELGRIND
     OBJ_LOCK rdi
     mov rax, [rdi + PyDictObject.ob_size]
     OBJ_UNLOCK rdi
+%else
+    mov rax, [rdi + PyDictObject.ob_size]
+%endif
     ret
 
 ;; ============================================================================
